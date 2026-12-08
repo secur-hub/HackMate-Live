@@ -1,0 +1,63 @@
+# Costruisce la ISO di HackMate-Live su GitHub.
+#
+#   - a ogni push su main e nelle pull request: test + build, la ISO resta
+#     scaricabile per 14 giorni tra gli "Artifacts" dell'esecuzione;
+#   - a ogni tag "v*" (es. v1.0): in più la ISO viene pubblicata in una
+#     Release, da cui si scarica con un clic;
+#   - a mano, dalla scheda Actions ("Run workflow").
+name: build-iso
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dipendenze dei test
+        run: pip install "textual>=8,<9"
+      - name: Controllo degli script di shell
+        run: |
+          for f in build.sh scripts/*.sh config/*.sh config/initramfs-init \
+                   rootfs-overlay/usr/local/bin/* rootfs-overlay/usr/local/lib/hackmate-live/i18n.sh; do
+            sh -n "$f"
+          done
+      - name: Test (guida, rete e chiavette, sonda hardware)
+        run: python3 -m unittest discover -s tests
+
+  build:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build della ISO
+        run: sudo ./build.sh
+      - name: Verifica dell'impronta
+        run: cd iso && sha256sum -c ./*.sha256 && ls -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hackmate-live-iso
+          path: |
+            iso/*.iso
+            iso/*.sha256
+          retention-days: 14
+          compression-level: 0
+      - name: Pubblica la Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" iso/*.iso iso/*.sha256 \
+            --title "HackMate-Live ${GITHUB_REF_NAME#v}" \
+            --notes "ISO avviabile (UEFI + Legacy BIOS). Scrivila su una chiavetta in modalità immagine (Rufus «DD», balenaEtcher, dd) e avvia il computer da lì. Istruzioni: docs/come-usare.md / Bootable ISO (UEFI + Legacy BIOS): write it to a USB stick in image mode and boot from it."

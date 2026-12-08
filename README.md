@@ -1,0 +1,303 @@
+# HackMate-Live
+
+Una chiavetta USB avviabile, leggerissima, che accende il computer e porta
+dritto dentro [HackMate](https://github.com/riftaway7-code/hackmate) – lo
+strumento che prepara la chiavetta di installazione di macOS (OpenCore) su
+misura per un PC – senza installare nulla, senza login, senza comandi.
+
+- **Base**: Alpine Linux (ramo stabile corrente), kernel `linux-lts`, OpenRC.
+- **Vive in RAM**: squashfs + overlay su tmpfs; con 3 GB o più di RAM la
+  chiavetta di avvio si può togliere (o riusare come destinazione).
+- **Avvio**: UEFI e Legacy BIOS dalla stessa ISO, da chiavetta o da CD.
+- **Rete**: DHCP automatico via cavo; Wi-Fi configurabile dalla guida.
+- **Interfaccia**: una procedura guidata **in italiano o in inglese** (si
+  sceglie nella primissima schermata) che dice subito cosa serve, controlla Internet, riconosce l'hardware, fa scegliere la
+  chiavetta giusta e solo dopo lancia HackMate.
+- **Riconoscimento hardware a basso livello**: una sonda (`hwprobe`) legge
+  direttamente CPUID, PCI, SMBIOS, ACPI, codec audio, variabili EFI e MSR,
+  corregge gli errori del riconoscimento standard e avvisa *prima* di ciò
+  che non funzionerà.
+- **Dimensione**: ISO di circa 425 MB.
+
+```
+ accensione ─► menu di avvio ─► [1 Benvenuto] ─► [2 Internet] ─► [3 Il tuo computer]
+                                                                        │
+   spegni/riavvia ◄─ [Cosa fare adesso] ◄─ HackMate ◄─ [5 Si parte] ◄─ [4 Chiavetta]
+```
+
+> **Stato del collaudo.** Tutto è stato provato in macchina virtuale (QEMU,
+> UEFI e BIOS). Non è stato possibile provare su computer reali, né il
+> download/scrittura finale di HackMate (la VM di prova non aveva
+> Internet). I dettagli, senza sconti, sono in
+> [docs/limitazioni.md](docs/limitazioni.md).
+
+> **English.** HackMate-Live is a tiny Alpine-based live USB/ISO that boots
+> straight into a step-by-step guide (Italian or English, chosen on the
+> very first screen) and then into
+> [HackMate](https://github.com/riftaway7-code/hackmate), the tool that
+> builds a macOS/OpenCore install stick tailored to your PC. Get the ISO
+> from the *Releases* page (or build it with `sudo ./build.sh`), write it
+> to a USB stick in image mode (Rufus "DD", balenaEtcher, `dd`), boot from
+> it and follow the guide. The documentation below is in Italian.
+
+## Uso in tre passi
+
+1. **Procurati la ISO**: scaricala dalla pagina *Releases* del repository
+   (la costruisce GitHub Actions a ogni versione), oppure costruiscila
+   (Linux x86_64, root):
+   ```sh
+   sudo ./build.sh
+   ```
+2. **Scrivila su una chiavetta** in modalità immagine (Rufus «DD»,
+   balenaEtcher, oppure):
+   ```sh
+   sudo dd if=iso/hackmate-live-1.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   ```
+3. **Avvia il computer dalla chiavetta** e segui la guida.
+
+Documentazione:
+
+- [docs/come-usare.md](docs/come-usare.md) – per chi usa la chiavetta;
+- [docs/come-costruire.md](docs/come-costruire.md) – build, opzioni, prove;
+- [docs/limitazioni.md](docs/limitazioni.md) – cosa non fa e cosa non è
+  stato verificato.
+
+## Cosa vede l'utente
+
+1. **Menu di avvio** (grafico, in italiano e inglese, parte da solo dopo
+   6 secondi) con le alternative per i casi difficili: solo testo, driver
+   video nativi, senza copia in memoria.
+2. **Lingua** – Italiano o English: è la prima domanda, e si può cambiare
+   in ogni momento (pulsante nella schermata di benvenuto o menu F9). Chi
+   sceglie l'inglese con la tastiera ancora italiana riceve subito la
+   domanda sulla tastiera.
+2. **Benvenuto** – "cosa ti serve" con lo stato dal vivo: Internet,
+   chiavetta, alimentazione del portatile, tempo necessario. Dice
+   esplicitamente se serve una **seconda chiavetta** o se si può riusare
+   quella di avvio.
+3. **Internet** – con il cavo è automatico. Altrimenti: elenco delle reti
+   Wi-Fi, password, collegamento. La verifica è una vera connessione TLS a
+   GitHub; se l'orologio del PC è sbagliato (batteria della scheda madre
+   scarica) viene corretto, perché altrimenti i download sicuri fallirebbero.
+4. **Il tuo computer** – riepilogo dell'hardware e avvisi a tre livelli
+   (blocco / attenzione / nota), ognuno con «Cosa fare».
+5. **Chiavetta** – elenco che si aggiorna da solo, con marca, dimensione e
+   contenuto di ogni chiavetta; avviso se sono collegati altri dischi USB;
+   la chiavetta di avvio, se non serve più, viene scollegata via software
+   così non può essere scelta per errore.
+6. **Si parte** – promemoria delle schermate (in inglese) di HackMate,
+   personalizzato con il nome della chiavetta scelta.
+7. **HackMate.**
+8. **Cosa fare adesso** – la guida controlla che la chiavetta contenga
+   davvero OpenCore, `config.plist` e la Recovery; poi spiega BIOS, avvio e
+   installazione, e può salvare sulla chiavetta il rapporto hardware.
+
+Tasti: frecce e Invio; **F2** tastiera; **F9** menu (shell, riavvia,
+spegni). Su `Ctrl+Alt+F2` c'è sempre una shell di root.
+
+Schermate reali, catturate dalla ISO avviata in QEMU:
+
+| | |
+|---|---|
+| ![Menu di avvio](docs/img/1-menu-avvio.png) | ![Benvenuto](docs/img/2-benvenuto.png) |
+| ![Il tuo computer](docs/img/3-il-tuo-computer.png) | ![Chiavetta](docs/img/4-chiavetta.png) |
+| ![Si parte](docs/img/5-si-parte.png) | ![Scelta della lingua](docs/img/0-lingua.png) |
+| ![La guida in inglese](docs/img/2-welcome-english.png) | ![Riconoscimento hardware in inglese](docs/img/3-your-computer-english.png) |
+
+## Struttura del repository
+
+```
+build.sh                      script principale: produce la ISO
+config/
+  build.conf                  valori predefiniti (versioni, repository, etichetta)
+  packages.txt                pacchetti del sistema live, commentati
+  alpine-keys/                chiavi pubbliche Alpine per verificare apk.static
+  initramfs-init              init dell'initramfs (trova il supporto, toram, overlay)
+  mkinitfs-features/          moduli e file da includere nell'initramfs
+  grub.cfg, grub-theme/       menu di avvio
+  hackmate.initd              servizio OpenRC  -> /etc/init.d/hackmate
+  hackmate-launcher.sh        launcher         -> /usr/local/bin/hackmate-launcher
+  local.d-hackmate.start      metodo alternativo di avvio automatico (disattivato)
+  interfaces, inittab         rete di base e console
+rootfs-overlay/               file copiati tali e quali nel sistema live
+  usr/local/bin/hackmate            wrapper: avvia HackMate da /opt/hackmate
+  usr/local/bin/hml-session         ciclo guida -> HackMate -> guida
+  usr/local/bin/hml-run-hackmate    aggiorna e avvia HackMate, gestisce gli errori
+  usr/local/lib/hackmate-live/
+    guide.py                  procedura guidata (Textual)
+    hmli18n.py, i18n.sh       lingua (italiano/inglese) per Python e per la shell
+    hmlsys.py                 rete, Wi-Fi, chiavette, orologio: senza interfaccia
+    hwprobe/                  sonda hardware a basso livello
+    check_deps.py             verifica le dipendenze Python di HackMate
+  etc/hackmate-live/foot.ini  aspetto del terminale grafico
+  etc/modprobe.d/, etc/profile.d/
+scripts/
+  lib.sh                      funzioni comuni
+  01-install-packages.sh      rootfs + pacchetti
+  02-install-hackmate.sh      HackMate in /opt/hackmate (+ SSDTTime)
+  03-configure-autostart.sh   overlay, servizi, avvio automatico
+  04-cleanup.sh               alleggerimento
+  05-make-iso.sh              initramfs, squashfs, GRUB, ISO
+tests/
+  qemu-boot.sh                avvia la ISO in QEMU
+  test_guide.py               la guida pilotata come farebbe un utente (anche in inglese)
+  test_hmlsys.py              rete, Wi-Fi, chiavette
+  test_hwprobe_*.py           la sonda hardware su macchine simulate
+.github/workflows/            build della ISO e Release automatiche su GitHub
+docs/                         come-costruire, come-usare, limitazioni
+iso/                          qui finisce la ISO (non versionata)
+```
+
+## Scelte tecniche, e perché
+
+Il criterio, come chiede la specifica, è stato "semplice e robusto":
+quando c'erano due strade si è scelta quella con meno parti in movimento,
+e dove qualcosa può fallire c'è sempre un ripiego.
+
+### Sistema di base
+
+| Scelta | Perché |
+|---|---|
+| **Alpine Linux `latest-stable`** (oggi v3.25) | Piccola, musl + busybox, pacchetti aggiornati. Il ramo stabile corrente ha già `py3-textual` 8.x, la versione richiesta da HackMate. `--alpine-branch` permette di fissarne uno. |
+| **`linux-lts`** | Il kernel con il supporto hardware più ampio tra quelli Alpine; con i moduli non necessari rimossi (multimedia, InfiniBand, file system di rete...). |
+| **OpenRC** | L'init nativo di Alpine: nessun motivo per cambiarlo. |
+| **eudev** (non mdev) | HackMate e la sonda usano `lsblk`, `/dev/disk/by-*`, proprietà dei dispositivi: con udev sono affidabili. |
+| **`gcompat`** | Alcuni strumenti scaricati da HackMate sono compilati per glibc. |
+
+### Build
+
+| Scelta | Perché |
+|---|---|
+| **`apk.static` firmato, non una ISO o un minirootfs di partenza** | Un solo file da scaricare, la cui **firma viene verificata** con le chiavi Alpine incluse nel repository. Da lì in poi tutto arriva dai repository firmati di Alpine. |
+| **Ambiente di build Alpine in chroot** (`work/builder`) | L'host non deve avere xorriso, GRUB, squashfs-tools...: bastano `tar`, `openssl`, `chroot`. La build è identica su qualsiasi distribuzione. |
+| **Cinque script numerati** | Uno per fase, leggibili dall'inizio alla fine. La specifica ne prevedeva quattro: il quinto (`05-make-iso.sh`) separa la creazione della ISO dalla pulizia. |
+| **`--resume`** | Rifà solo configurazione e ISO in circa un minuto: comodo quando si lavora sulla guida. |
+| **squashfs zstd -19, blocchi da 1 MB** | Decompressione molto più rapida di xz (avvio più veloce) con una ISO praticamente uguale: 422 MB contro i 411 MB misurati con `--comp xz`. |
+
+### Avvio
+
+| Scelta | Perché |
+|---|---|
+| **GRUB con `grub-mkrescue`** | Un solo strumento produce una ISO ibrida BIOS + UEFI, valida sia come CD sia scritta su chiavetta. Niente combinazione syslinux + GRUB da mantenere. |
+| **initramfs con init proprio** (via `mkinitfs`) | L'init standard di Alpine è pensato per installazioni "diskless" con apkovl; qui serve una cosa sola: trovare il supporto con etichetta `HACKMATE_LIVE`, montare lo squashfs, mettere sopra un overlay tmpfs. Sono 200 righe di shell commentate, con una schermata d'emergenza in italiano se il supporto non si trova. |
+| **`toram` automatico da 3 GB di RAM** | Con il sistema in memoria la chiavetta di avvio è libera: si può togliere o riusare come destinazione ("basta una chiavetta"). Sotto soglia si resta sul supporto, senza rischiare di esaurire la RAM. |
+| **`nomodeset` + `gfxpayload=keep` come predefinito** | Lo schermo resta quello preparato dal firmware e il kernel lo usa tramite `simpledrm`: funziona con qualsiasi scheda video senza driver né firmware (che infatti non sono inclusi). Le alternative sono nel menu. |
+| **Dipendenze OpenRC precalcolate** | OpenRC a ogni avvio ricostruirebbe la mappa delle dipendenze: su un sistema live è sempre la stessa, quindi si calcola in fase di build. |
+| **`log_buf_len=4M`** | HackMate cerca informazioni sull'hardware in `dmesg`: il buffer più grande evita che le prime righe vadano perse. |
+
+### Avvio automatico di HackMate
+
+| Scelta | Perché |
+|---|---|
+| **Servizio OpenRC `hackmate` con `supervise-daemon`** | È il metodo principale indicato dalla specifica. Il supervisore rilancia l'interfaccia se si chiude, quindi l'utente non resta mai davanti a uno schermo vuoto. |
+| **`use net` invece di `need net`** | Differenza voluta rispetto alla specifica. Con `need net` un cavo scollegato impedirebbe al servizio di partire: schermo nero senza spiegazioni. Così l'interfaccia parte sempre ed è la guida a dire, in chiaro, che manca Internet e come rimediare. |
+| **`dhcpcd` in background** | Non blocca l'avvio in attesa di un indirizzo e gestisce da solo cavo, Wi-Fi e tethering USB appena compaiono. |
+| **Launcher con ripiego** | Prova la modalità grafica; se non compare entro pochi secondi passa alla console di testo e se lo ricorda. Lo stesso programma funziona in entrambe. |
+| **`/etc/local.d/hackmate.start`** | Il metodo alternativo previsto dalla specifica è incluso ma non eseguibile, per non avviare due interfacce. |
+| **Nessun login** | Il sistema è monoutente (root) e non offre servizi di rete: non c'è niente da proteggere con una password, e chiederla sarebbe solo un ostacolo. Le console 2 e 3 offrono una shell a chi sa cosa farne. |
+
+### Interfaccia
+
+| Scelta | Perché |
+|---|---|
+| **cage + foot** (Wayland in modalità chiosco, disegno software `pixman`) | La console di Linux ha 16 colori, pochi simboli e caratteri piccoli sugli schermi ad alta risoluzione. Un terminale grafico a tutto schermo dà colori veri, caratteri dimensionati sulla risoluzione e mouse. Il costo sono circa 60 MB di ISO (Mesa/LLVM sono dipendenze di wlroots anche se non usate). |
+| **`seatd-launch`** | Concede a cage l'accesso a schermo e tastiera senza logind/elogind. |
+| **Guida in Python + Textual** | Sono già nella ISO perché servono a HackMate: nessuna dipendenza in più. |
+| **Guida *prima* di HackMate, non modifiche a HackMate** | HackMate viene aggiornato spesso: modificarlo vorrebbe dire rincorrerlo. La guida gli sta intorno e gli passa solo un file (`--spec`), che HackMate già prevede. |
+| **Solo ASCII in modalità testo** | La console non ha i simboli grafici: la guida usa `[OK]`, `[!!]`, `->` e funziona fino a 80×25. |
+| **Due lingue, testi affiancati nel codice** (`L("Avanti", "Next")`) | Con due sole lingue un catalogo di traduzioni separato è solo un file in più che resta indietro: così chi cambia una frase vede subito anche l'altra. La scelta sta in `/run/hml/lang`, letta anche dagli script di shell; `hml.lang=it\|en` al boot salta la domanda. Menu di avvio e messaggi dell'initramfs, che vengono *prima* della scelta, sono scritti in entrambe le lingue. |
+| **Tastiera italiana predefinita, F2 per cambiarla** | La conferma finale di HackMate richiede di scrivere `/`: con la tastiera sbagliata sarebbe un rompicapo. |
+
+### HackMate
+
+| Scelta | Perché |
+|---|---|
+| **`git clone` in `/opt/hackmate`, solo `src/`** | Come da specifica; il clone "sparse" evita documentazione e file non necessari. |
+| **`py3-textual` da Alpine, niente `pip` in build** | La versione di Alpine soddisfa il vincolo di HackMate (`textual>=8,<9`): niente virtualenv, niente compilazioni. `pip` resta nel sistema solo per il caso in cui un aggiornamento di HackMate chieda una dipendenza nuova. |
+| **Aggiornamento all'avvio con `git`** | HackMate si aggiornerebbe comunque da solo, chiedendo conferma in inglese. Lo fa `hml-run-hackmate` prima, in silenzio, con un limite di tempo; se la nuova versione non parte si può tornare a quella inclusa. `hml.noupdate` lo disattiva. |
+| **SSDTTime già incluso, con `iasl` di Alpine** | HackMate scarica SSDTTime e un `iasl` compilato per glibc che su Alpine non funzionerebbe: la build li prepara in anticipo collegando l'`iasl` nativo. |
+| **Cache della Recovery disattivata con poca RAM** | HackMate tiene una seconda copia della Recovery come cache: utile su un PC, inutile in un sistema che vive in RAM. Sotto i 6 GB disponibili viene evitata. |
+
+### Riconoscimento hardware (`hwprobe`)
+
+Su Linux HackMate riconosce l'hardware leggendo l'output testuale di
+`lspci`, `/proc/cpuinfo` e `dmesg`. Funziona nei casi comuni ma ha errori
+sistematici. La sonda di HackMate-Live legge le stesse informazioni alla
+fonte e corregge il profilo che HackMate userà:
+
+| Fonte | Cosa se ne ricava |
+|---|---|
+| CPUID (`/dev/cpu/*/cpuid`, `/proc/cpuinfo`) | famiglia/modello/stepping reali → generazione e piattaforma anche quando il nome commerciale inganna (Pentium, Celeron, "Core 7 150U", Comet Lake scambiato per Ice Lake) |
+| Spazio di configurazione PCI (`/sys/bus/pci`) | classe, ID, sottosistema e **percorso completo attraverso i bridge** di GPU, audio, rete, NVMe, Thunderbolt, USB4, VMD/RST |
+| Codec HDA (`/sys/class/sound`, `/proc/asound`) | il codec analogico vero (non quello HDMI), con i nomi OEM Dell/HP/Lenovo ricondotti al modello Realtek |
+| SMBIOS/DMI grezzo | modello, tipo di chassis (portatile o fisso senza indovinare dalla batteria), memoria, BIOS |
+| ACPI (`/sys/firmware/acpi`) | touchpad I2C vero o PS/2, tabelle presenti |
+| Variabili EFI, MSR 0xE2 | Secure Boot, modalità UEFI/Legacy, CFG Lock |
+
+Errori di HackMate su Linux che vengono corretti (riscontrati leggendo
+`hardware.py`):
+
+1. il produttore della CPU resta `genuineintel`/`authenticamd` mentre il
+   resto del programma confronta con `intel`/`amd` (saltano SSDT e quirk);
+2. l'indirizzo PCI viene letto senza il numero di bus: i dispositivi
+   dietro un bridge risultano sul bridge principale;
+3. alcune CPU di 10ª generazione vengono trattate come Ice Lake;
+4. Pentium, Celeron, Core m e i nuovi "Core 7" risultano di generazione 0;
+5. viene letto solo il primo codec audio (spesso quello HDMI);
+6. qualsiasi "i2c" nei messaggi del kernel fa scegliere il driver I2C per
+   il touchpad, anche quando è PS/2;
+7. il tipo di macchina dipende dalla sola presenza di una batteria.
+
+Le correzioni vengono passate a HackMate con la sua opzione `--spec`, solo
+se servono; ognuna è elencata con la motivazione nella guida e nel
+rapporto. Dove il dato non è certo la sonda **non** corregge e lo annota.
+Dai fatti rilevati nascono anche i controlli preventivi: Secure Boot
+attivo, avvio Legacy, SATA in modalità RAID/RST, VMD, SSD incompatibili,
+GPU non supportate, e così via.
+
+## Differenze rispetto alla specifica
+
+| Specifica | Realizzazione | Motivo |
+|---|---|---|
+| partire da una ISO/minirootfs Alpine | `apk.static` firmato + repository | un solo file verificato, niente archivi da estrarre |
+| `need net` nel servizio | `use net` | l'interfaccia deve partire anche senza rete, per poterlo spiegare |
+| quattro script in `scripts/` | cinque (+ `lib.sh`) | la creazione della ISO ha uno script suo |
+| HackMate avviato direttamente | procedura guidata, poi HackMate | richiesta successiva: interfaccia chiara, passi guidati |
+| dipendenze con `pip`/venv | pacchetto `py3-textual` di Alpine | stessa versione, meno parti |
+| console di testo | terminale grafico con ripiego sulla console | leggibilità; il ripiego garantisce la robustezza |
+| – | sonda hardware `hwprobe` | richiesta successiva: riconoscimento più preciso, a basso livello |
+
+Criteri di completamento della specifica:
+
+| Criterio | Stato |
+|---|---|
+| `build.sh` produce una ISO avviabile | sì, verificato |
+| UEFI e Legacy BIOS | sì, verificati entrambi in QEMU |
+| avvio in RAM, rete via DHCP | sì, verificati in QEMU |
+| HackMate parte da solo, come root, senza login | sì, verificato (preceduto dalla guida) |
+| ISO sotto i 600-700 MB | sì: circa 425 MB |
+| HackMate entro 30-40 secondi | **stimato, non misurato**: senza KVM l'emulazione è 10-20 volte più lenta dell'hardware reale (circa 2 minuti nella VM di prova) |
+| errori gestiti in modo comprensibile | sì: ripiego grafico → testo, guida per la rete, menu di recupero se HackMate o la guida si chiudono male |
+| limitazioni documentate | [docs/limitazioni.md](docs/limitazioni.md) |
+
+## Sicurezza e riservatezza
+
+- La build verifica la firma di `apk.static` e usa solo repository Alpine
+  firmati; HackMate e SSDTTime vengono clonati via HTTPS da GitHub.
+- Il sistema live non ha servizi in ascolto sulla rete, non ha password e
+  non salva nulla sul computer: allo spegnimento sparisce.
+- HackMate-Live non invia dati. Per verificare la connessione apre una
+  connessione a `github.com` e a `osrecovery.apple.com`, gli stessi server
+  da cui HackMate scaricherà.
+- HackMate, a sua volta, contatta GitHub e Apple e chiede il consenso
+  prima di condividere un riepilogo dell'hardware.
+- Il rapporto hardware salvato sulla chiavetta contiene, in `dmi/DMI.bin`,
+  numero di serie e UUID della macchina.
+
+## Licenza
+
+Gli script e i file di questo repository sono distribuiti con licenza MIT
+(vedi [LICENSE](LICENSE)). La ISO contiene software di terzi con le
+rispettive licenze: Alpine Linux, kernel Linux, firmware, HackMate (MIT),
+SSDTTime. macOS è software Apple: installarlo su hardware non Apple può
+violarne la licenza.
