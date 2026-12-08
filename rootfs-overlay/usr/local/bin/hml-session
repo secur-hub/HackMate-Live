@@ -1,0 +1,114 @@
+#!/bin/sh
+# HackMate-Live — sessione interattiva (gira dentro il terminale).
+#
+# Ciclo: procedura guidata -> HackMate -> procedura guidata ("cosa fare ora").
+# La procedura guidata (guide.py) comunica cosa fare col codice di uscita:
+#    0  avvia HackMate
+#   42  riavvia il terminale (es. dopo un cambio di tastiera)
+#   43  apri una shell di root
+#   44  riavvia il computer          45  spegni il computer
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+export LANG=C.UTF-8
+export LC_ALL=C.UTF-8
+
+RUN=/run/hml
+LIB=/usr/local/lib/hackmate-live
+export PYTHONPATH="$LIB"
+# shellcheck source=/dev/null
+. "$LIB/i18n.sh"
+
+mkdir -p "$RUN"
+[ -e "$RUN/text-mode" ] && export TERM=linux
+touch "$RUN/session-started"
+cd /root 2>/dev/null || cd /
+
+goodbye() {
+	clear
+	printf '\n\n   %s\n\n' "$1"
+}
+
+fallback_menu() {
+	# Usato solo se la procedura guidata si chiude in modo inatteso.
+	clear
+	# Se la lingua non è ancora stata scelta il menu compare in entrambe.
+	if ! hml_lang_chosen || [ "$(hml_lang)" = it ]; then
+		cat <<MENU
+
+   La procedura guidata si è chiusa in modo inatteso (codice $1).
+   Dettagli tecnici: /var/log/hml-guide.log
+
+     1) Riapri la procedura guidata
+     2) Avvia subito HackMate
+     3) Apri una shell (per esperti)
+     4) Riavvia il computer
+     5) Spegni il computer
+
+MENU
+	fi
+	if ! hml_lang_chosen || [ "$(hml_lang)" = en ]; then
+		cat <<MENU
+
+   The guide closed unexpectedly (code $1).
+   Technical details: /var/log/hml-guide.log
+
+     1) Reopen the guide
+     2) Start HackMate now
+     3) Open a shell (for experts)
+     4) Reboot the computer
+     5) Power off the computer
+
+MENU
+	fi
+	if hml_lang_chosen; then
+		printf '   %s' "$(L 'Scegli [1-5] e premi Invio: ' 'Choose [1-5] and press Enter: ')"
+	else
+		printf '   [1-5] + Invio / Enter: '
+	fi
+	read -r choice
+	case "$choice" in
+		2) return 0 ;;
+		3) return 43 ;;
+		4) return 44 ;;
+		5) return 45 ;;
+		*) return 1 ;;
+	esac
+}
+
+while :; do
+	python3 "$LIB/guide.py"
+	rc=$?
+	case "$rc" in
+		0 | 42 | 43 | 44 | 45) ;;
+		*)
+			fallback_menu "$rc"
+			rc=$?
+			[ "$rc" = 1 ] && continue
+			;;
+	esac
+	case "$rc" in
+		0)
+			/usr/local/bin/hml-run-hackmate
+			echo post >"$RUN/guide-stage"
+			;;
+		42) exit 42 ;;
+		43)
+			clear
+			printf '\n   %s\n\n' "$(L 'Shell di root. Scrivi "exit" e premi Invio per tornare alla guida.' \
+				'Root shell. Type "exit" and press Enter to go back to the guide.')"
+			sh -l
+			;;
+		44)
+			goodbye "$(L 'Riavvio del computer in corso...' 'Rebooting the computer...')"
+			reboot
+			sleep 60
+			;;
+		45)
+			goodbye "$(L 'Spegnimento in corso... Puoi togliere la chiavetta quando lo schermo si spegne.' \
+				'Powering off... You can unplug the stick when the screen goes dark.')"
+			poweroff
+			sleep 60
+			;;
+	esac
+done

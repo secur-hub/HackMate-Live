@@ -1,0 +1,1600 @@
+#!/usr/bin/env python3
+"""Procedura guidata di HackMate-Live.
+
+Accompagna l'utente, in italiano o in inglese e un passo alla volta, fino all'avvio di
+HackMate: cosa serve, Internet (anche Wi-Fi), riconoscimento del computer,
+scelta della chiavetta da preparare, istruzioni per le schermate (in inglese)
+di HackMate. Dopo HackMate spiega cosa fare con la chiavetta appena creata.
+
+Comunica con /usr/local/bin/hml-session tramite il codice di uscita:
+    0 avvia HackMate      42 riavvia il terminale (cambio tastiera)
+   43 shell di root       44 riavvia il computer      45 spegni il computer
+
+Funziona sia nel terminale grafico (foot) sia nella console di Linux, dove
+usa soltanto caratteri e colori disponibili ovunque.
+"""
+
+from __future__ import annotations
+
+import sys
+import traceback
+
+from textual import work
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
+from textual.screen import ModalScreen, Screen
+from textual.widgets import Button, Input, LoadingIndicator, OptionList, Static
+from textual.widgets.option_list import Option
+
+import hmlsys as hs
+from hmli18n import LANGS, L, get_lang, lang_chosen, lang_name, set_lang
+
+
+def escape(text: str) -> str:
+    """Rende innocuo un testo qualsiasi (nomi di reti, modelli...) dentro il
+    markup di Textual: senza questo, «[Casa]» verrebbe letto come un comando."""
+    out = str(text).replace("[", "\\[")
+    return out + " " if out.endswith("\\") else out
+
+
+EXIT_HACKMATE, EXIT_RESTART, EXIT_SHELL, EXIT_REBOOT, EXIT_POWEROFF = 0, 42, 43, 44, 45
+
+C_OK, C_WARN, C_BAD, C_ACC, C_DIM = "#3fb950", "#d29922", "#ff7b72", "#58a6ff", "#8b949e"
+C_SEL = "#1f6feb"
+
+
+def use_console_palette() -> None:
+    """La console di Linux ha 16 colori fissi: quelli "eleganti" del terminale
+    grafico verrebbero approssimati con tinte scure, poco leggibili sul nero.
+    Qui si scelgono direttamente i colori chiari della tavolozza standard."""
+    global C_OK, C_WARN, C_BAD, C_ACC, C_DIM, C_SEL
+    C_OK, C_WARN, C_BAD, C_ACC, C_DIM = "#55ff55", "#ffff55", "#ff5555", "#55ffff", "#aaaaaa"
+    C_SEL = "#0000aa"
+
+
+def step_names() -> list[str]:
+    return [L("Benvenuto", "Welcome"), "Internet", L("Il tuo computer", "Your computer"),
+            L("Chiavetta", "USB stick"), L("Si parte", "Ready")]
+
+
+class Sym:
+    """Simboli: belli nel terminale grafico, solo ASCII nella console."""
+
+    def __init__(self, ascii_only: bool) -> None:
+        if ascii_only:
+            self.ok, self.bad, self.warn, self.wait = "[OK]", "[NO]", "[!!]", "[..]"
+            self.info, self.todo, self.arrow, self.back, self.bullet = "[i]", "[  ]", "->", "<-", "-"
+            self.sep, self.bar_on, self.bar_off = ">", "#", "."
+        else:
+            self.ok, self.bad, self.warn, self.wait = "✔", "✘", "⚠", "…"
+            self.info, self.todo, self.arrow, self.back, self.bullet = "●", "○", "→", "←", "•"
+            self.sep, self.bar_on, self.bar_off = "─", "█", "░"
+
+    def badge(self, level: str) -> str:
+        """Marcatore colorato (già in markup) per un livello ok/info/warn/block/wait/todo."""
+        table = {
+            "ok": (C_OK, self.ok), "info": (C_ACC, self.info), "warn": (C_WARN, self.warn),
+            "block": (C_BAD, self.bad), "wait": (C_DIM, self.wait), "todo": (C_DIM, self.todo),
+        }
+        color, mark = table.get(level, (C_DIM, self.todo))
+        return f"[{color}]{escape(mark)}[/]"
+
+
+CSS = """
+Screen { background: #0d1117; color: #e6edf3; }
+#trail { height: 1; padding: 0 2; background: #161b22; color: #8b949e; }
+#heading { height: auto; padding: 1 2 0 2; color: #58a6ff; text-style: bold; }
+#body { padding: 0 2; height: 1fr; scrollbar-size-vertical: 1; }
+#actions { height: auto; padding: 0 2; background: #0d1117; }
+#actions Button { margin: 0 2 0 0; min-width: 14; }
+#hint { height: 1; padding: 0 2; background: #161b22; color: #8b949e; }
+.lead { margin: 1 0 0 0; }
+.section { margin: 1 0 0 0; color: #58a6ff; text-style: bold; }
+.req { margin: 0 0 0 1; }
+.note { margin: 1 0 0 0; color: #8b949e; }
+.card { border: round #30363d; padding: 0 1; margin: 1 0 0 0; height: auto; }
+.banner { padding: 0 1; margin: 1 0 0 0; height: auto; border: round #30363d; }
+.banner.ok { border: round #3fb950; }
+.banner.warn { border: round #d29922; }
+.banner.block { border: round #ff7b72; }
+OptionList { height: auto; max-height: 12; margin: 1 0 0 0; border: round #30363d; background: #0d1117; }
+OptionList:focus { border: round #58a6ff; }
+LoadingIndicator { height: 3; }
+Button { background: #21262d; color: #c9d1d9; border: tall #30363d; }
+Button.-primary { background: #0d419d; color: #ffffff; border: tall #1f6feb; }
+Button.-error { background: #8e1519; color: #ffffff; border: tall #da3633; }
+Button:focus { background: #1f6feb; color: #ffffff; border: tall #79c0ff; text-style: bold; }
+Button.-error:focus { background: #da3633; border: tall #ffa198; }
+Button:disabled { background: #161b22; color: #484f58; border: tall #21262d; }
+.textmode Button { height: 1; min-width: 0; border: none; padding: 0 2; margin: 1 1 0 0;
+                   background: #0000aa; color: #ffffff; }
+.textmode Button:focus { border: none; background: #aaaaaa; color: #000000; text-style: bold; }
+.textmode Button:disabled { border: none; background: #000000; color: #555555; }
+.textmode #heading, .textmode .section, .textmode .dialog-title { color: #55ffff; }
+.textmode #trail, .textmode #hint { color: #aaaaaa; background: #000000; }
+.textmode .note, .textmode .row .k { color: #aaaaaa; }
+.textmode .card, .textmode .banner, .textmode OptionList { border: solid #aaaaaa; }
+.textmode .banner.ok { border: solid #55ff55; }
+.textmode .banner.warn { border: solid #ffff55; }
+.textmode .banner.block { border: solid #ff5555; }
+.textmode OptionList:focus { border: solid #55ffff; }
+.textmode .dialog { border: solid #55ffff; background: #000000; }
+.textmode { background: #000000; color: #ffffff; }
+#hw-summary, #hw-checks { height: auto; }
+.row { height: auto; }
+.row .k { width: 22; color: #8b949e; }
+.row .v { width: 1fr; }
+.check { margin: 0; }
+.indent { margin: 0 0 0 2; }
+.textmode .indent { margin: 0 0 0 5; }
+.hidden { display: none; }
+#lang-wrap { height: 1fr; align: center middle; }
+#lang-box { width: 72; max-width: 96%; height: auto; padding: 1 2; border: round #58a6ff; background: #161b22; }
+#lang-box OptionList { max-height: 6; }
+.textmode #lang-box { border: solid #55ffff; background: #000000; }
+
+ModalScreen { align: center middle; background: #010409 70%; }
+.dialog { width: 76; max-width: 96%; height: auto; max-height: 90%; padding: 1 2;
+          border: round #58a6ff; background: #161b22; }
+.dialog VerticalScroll { height: auto; max-height: 18; }
+.dialog-title { color: #58a6ff; text-style: bold; margin: 0 0 1 0; }
+.dialog-actions { height: auto; margin: 1 0 0 0; }
+.dialog-actions Button { margin: 0 2 0 0; }
+.dialog Input { margin: 1 0 0 0; }
+"""
+
+
+# --------------------------------------------------------------------------
+# Finestre di dialogo
+# --------------------------------------------------------------------------
+
+class ConfirmModal(ModalScreen[bool]):
+    """Domanda con due risposte; Esc = no."""
+
+    BINDINGS = [Binding("escape", "no", show=False)]
+
+    def __init__(self, title: str, text: str, yes: str, no: str = "", danger: bool = False) -> None:
+        super().__init__()
+        no = no or L("Annulla", "Cancel")
+        self._title, self._text, self._yes, self._no, self._danger = title, text, yes, no, danger
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static(self._title, classes="dialog-title")
+            with VerticalScroll():
+                yield Static(self._text)
+            with Horizontal(classes="dialog-actions"):
+                yield Button(self._no, id="no")
+                yield Button(self._yes, id="yes", variant="error" if self._danger else "primary")
+
+    def on_mount(self) -> None:
+        # Per le azioni distruttive il fuoco parte dal pulsante prudente.
+        self.query_one("#no" if self._danger else "#yes", Button).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "yes")
+
+    def action_no(self) -> None:
+        self.dismiss(False)
+
+    def on_key(self, event) -> None:
+        if event.key in ("left", "up"):
+            self.focus_previous()
+        elif event.key in ("right", "down"):
+            self.focus_next()
+
+
+class ChoiceModal(ModalScreen[str]):
+    """Elenco di scelte; restituisce l'id scelto oppure ''."""
+
+    BINDINGS = [Binding("escape", "cancel", show=False)]
+
+    def __init__(self, title: str, choices: list[tuple[str, str]], text: str = "", current: str = "") -> None:
+        super().__init__()
+        self._title, self._choices, self._text, self._current = title, choices, text, current
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static(self._title, classes="dialog-title")
+            if self._text:
+                yield Static(self._text)
+            yield OptionList(*[Option(escape(label), id=key) for key, label in self._choices], id="choices")
+            yield Static(L("Frecce per scegliere, Invio per confermare, Esc per annullare.",
+                           "Arrow keys to choose, Enter to confirm, Esc to cancel."), classes="note")
+
+    def on_mount(self) -> None:
+        lst = self.query_one("#choices", OptionList)
+        for i, (key, _) in enumerate(self._choices):
+            if key == self._current:
+                lst.highlighted = i
+        lst.focus()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss(event.option.id or "")
+
+    def action_cancel(self) -> None:
+        self.dismiss("")
+
+
+class PasswordModal(ModalScreen[str]):
+    """Chiede la password del Wi-Fi; restituisce '' se annullato."""
+
+    BINDINGS = [Binding("escape", "cancel", show=False)]
+
+    def __init__(self, ssid: str, keymap_label: str) -> None:
+        super().__init__()
+        self._ssid, self._keymap = ssid, keymap_label
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            ssid, kbd = escape(self._ssid), escape(self._keymap)
+            yield Static(L(f"Password della rete «{ssid}»", f'Password for the network "{ssid}"'),
+                         classes="dialog-title")
+            yield Static(L("Scrivi la password del Wi-Fi e premi Invio.", "Type the Wi-Fi password and press Enter."))
+            yield Input(placeholder=L("password del Wi-Fi", "Wi-Fi password"), id="pw")
+            yield Static(
+                L("La password resta visibile, così puoi controllare di non aver sbagliato.\n"
+                  f"Tastiera attuale: {kbd}. Se i simboli escono diversi da quelli che premi, "
+                  "annulla e cambia tastiera con F2.",
+                  "The password stays visible, so you can check you typed it right.\n"
+                  f"Current keyboard: {kbd}. If the symbols that appear differ from the keys you press, "
+                  "cancel and change keyboard with F2."),
+                classes="note",
+            )
+            with Horizontal(classes="dialog-actions"):
+                yield Button(L("Annulla", "Cancel"), id="cancel")
+                yield Button(L("Collega", "Connect"), id="ok", variant="primary")
+
+    def on_mount(self) -> None:
+        self.query_one("#pw", Input).focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self.dismiss(event.value)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(self.query_one("#pw", Input).value if event.button.id == "ok" else "")
+
+    def action_cancel(self) -> None:
+        self.dismiss("")
+
+
+# --------------------------------------------------------------------------
+# Base comune dei passi
+# --------------------------------------------------------------------------
+
+class StepScreen(Screen):
+    INDEX = 0
+
+    def heading(self) -> str:
+        return ""
+
+    def hint(self) -> str:
+        return L("Frecce: sposta/scorri  Invio: conferma  F2: tastiera  F9: menu (spegni...)",
+                 "Arrows: move/scroll  Enter: confirm  F2: keyboard  F9: menu (power off...)")
+
+    def compose(self) -> ComposeResult:
+        yield Static(self._trail(), id="trail")
+        yield Static(self.heading(), id="heading")
+        with VerticalScroll(id="body", can_focus=False):
+            yield from self.body()
+        with Horizontal(id="actions"):
+            yield from self.actions()
+        yield Static(self.hint(), id="hint")
+
+    def body(self) -> ComposeResult:
+        yield from ()
+
+    def actions(self) -> ComposeResult:
+        yield from ()
+
+    @property
+    def sym(self) -> Sym:
+        return self.app.sym  # type: ignore[attr-defined]
+
+    def _trail(self) -> str:
+        if self.INDEX < 0:
+            return "[b]HackMate-Live[/b]"
+        parts = []
+        for i, name in enumerate(step_names()):
+            label = f"{i + 1} {name}"
+            if i < self.INDEX:
+                parts.append(f"[{C_OK}]{label}[/]")
+            elif i == self.INDEX:
+                parts.append(f"[b #ffffff on {C_SEL}] {label} [/]")
+            else:
+                parts.append(f"[{C_DIM}]{label}[/]")
+        return f" [{C_DIM}]{self.sym.sep}[/] ".join(parts)
+
+    def set_text(self, selector: str, text: str) -> None:
+        """Aggiorna un testo; ignora la chiamata se lo schermo non c'è più."""
+        try:
+            self.query_one(selector, Static).update(text)
+        except NoMatches:
+            pass
+
+    def focus_primary(self) -> None:
+        try:
+            btn = self.query_one("#primary", Button)
+        except NoMatches:
+            return
+        if not btn.disabled:
+            btn.focus()
+
+    def on_mount(self) -> None:
+        self.focus_primary()
+
+    def on_key(self, event) -> None:
+        """Le frecce bastano per muoversi: non serve conoscere il tasto Tab."""
+        focused = self.focused
+        if not isinstance(focused, Button):
+            return
+        if event.key == "right":
+            self.focus_next()
+        elif event.key == "left":
+            self.focus_previous()
+        elif event.key in ("down", "up", "pagedown", "pageup"):
+            body = self.query_one("#body", VerticalScroll)
+            if body.max_scroll_y > 0:
+                page = max(3, body.size.height - 2)
+                step = {"down": 2, "up": -2, "pagedown": page, "pageup": -page}[event.key]
+                body.scroll_relative(y=step, animate=False)
+            elif event.key == "down":
+                self.focus_next()
+            elif event.key == "up":
+                self.focus_previous()
+        else:
+            return
+        event.stop()
+
+    def goto(self, index: int) -> None:
+        self.app.goto(index)  # type: ignore[attr-defined]
+
+
+# --------------------------------------------------------------------------
+# Passo 1 — Benvenuto
+# --------------------------------------------------------------------------
+
+class WelcomeScreen(StepScreen):
+    INDEX = 0
+
+    def heading(self) -> str:
+        return L("Prepariamo la chiavetta per installare macOS su questo computer",
+                 "Let's prepare the USB stick to install macOS on this computer")
+
+    def body(self) -> ComposeResult:
+        yield Static(
+            L("Ti guido un passo alla volta. Alla fine avrai una chiavetta USB avviabile con "
+              "OpenCore e l'installazione di macOS, fatta su misura per questo computer.",
+              "I will guide you one step at a time. At the end you will have a bootable USB stick with "
+              "OpenCore and the macOS installer, tailored to this computer."),
+            classes="lead",
+        )
+        yield Static(L("COSA TI SERVE", "WHAT YOU NEED"), classes="section")
+        yield Static(f"{self.sym.badge('wait')} " + L("Controllo Internet...", "Checking the Internet..."),
+                     id="req-net", classes="req")
+        yield Static(f"{self.sym.badge('wait')} " + L("Cerco le chiavette USB...", "Looking for USB sticks..."),
+                     id="req-usb", classes="req")
+        yield Static("", id="req-power", classes="req hidden")
+        yield Static(
+            f"{self.sym.badge('info')} "
+            + L("Circa 20-40 minuti: quasi tutto il tempo è il download di macOS (circa 700 MB).",
+                "About 20-40 minutes: nearly all of it is the macOS download (about 700 MB)."),
+            classes="req",
+        )
+        yield Static(L("COSA SUCCEDE ADESSO", "WHAT HAPPENS NOW"), classes="section")
+        a = escape(self.sym.arrow)
+        yield Static(L(
+            f" 1  Internet        {a} controllo la connessione (cavo o Wi-Fi)\n"
+            f" 2  Il tuo computer {a} riconosco processore, scheda video, audio, rete...\n"
+            f" 3  Chiavetta       {a} scegli quale chiavetta USB preparare\n"
+            f" 4  HackMate        {a} scarica macOS e OpenCore e li scrive sulla chiavetta\n"
+            f" 5  Fine            {a} ti spiego come avviare l'installazione di macOS",
+            f" 1  Internet        {a} I check the connection (cable or Wi-Fi)\n"
+            f" 2  Your computer   {a} I identify processor, graphics, audio, network...\n"
+            f" 3  USB stick       {a} you choose which USB stick to prepare\n"
+            f" 4  HackMate        {a} downloads macOS and OpenCore, then writes the stick\n"
+            f" 5  Done            {a} I explain how to start the macOS installation",
+        ))
+        yield Static(
+            L("Il disco interno del computer non viene toccato: si scrive solo sulla chiavetta che scegli tu.",
+              "The computer's internal disk is not touched: only the stick you choose is written."),
+            classes="note",
+        )
+
+    def actions(self) -> ComposeResult:
+        yield Button(L("Inizia", "Start") + f" {self.sym.arrow}", id="primary", variant="primary")
+        yield Button(self._keyboard_label(), id="kbd")
+        yield Button(L("Lingua", "Language") + f": {lang_name()}", id="lang")
+        if not self.app.text_mode:  # type: ignore[attr-defined]
+            # A 80 colonne quattro pulsanti non ci stanno: il menu resta su F9,
+            # come ricorda l'ultima riga dello schermo.
+            yield Button("Menu (F9)", id="menu")
+
+    def on_mount(self) -> None:
+        super().on_mount()
+        self._label_keyboard()
+        self.refresh_requirements()
+        self.set_interval(2.5, self.refresh_requirements)
+
+    def _label_keyboard(self) -> None:
+        btn = self.query_one("#kbd", Button)
+        btn.label = self._keyboard_label()
+        btn.refresh(layout=True)        # la larghezza segue la nuova etichetta
+
+    def _keyboard_label(self) -> str:
+        return L("Tastiera", "Keyboard") + f": {self.app.keymap_label()}"  # type: ignore[attr-defined]
+
+    @work(thread=True, exclusive=True, group="req")
+    def refresh_requirements(self) -> None:
+        ifs = hs.interfaces()
+        disks = hs.usb_disks()
+        power = hs.on_battery()
+        mode = hs.live_mode()
+        self.app.call_from_thread(self._show_requirements, ifs, disks, power, mode)
+
+    def _show_requirements(self, ifs: list, disks: list, power: dict, mode: str) -> None:
+        s = self.sym
+        wired = [i for i in ifs if not i["wifi"]]
+        wifi = [i for i in ifs if i["wifi"]]
+        if any(i["ip"] for i in ifs):
+            via = "Wi-Fi" if any(i["ip"] and i["wifi"] for i in ifs) and not any(
+                i["ip"] and not i["wifi"] for i in ifs) else L("cavo", "cable")
+            net = f"{s.badge('ok')} " + L(
+                f"Internet: collegato alla rete ({via}). Lo verifico al prossimo passo.",
+                f"Internet: connected to the network ({via}). I will verify it at the next step.")
+        elif any(i["carrier"] for i in wired):
+            net = f"{s.badge('wait')} " + L("Internet: cavo collegato, attendo l'indirizzo dal router...",
+                                            "Internet: cable plugged in, waiting for an address from the router...")
+        elif wifi:
+            net = f"{s.badge('todo')} " + L(
+                "Internet: nessun cavo collegato. Va bene anche il Wi-Fi: lo configuriamo al prossimo passo.",
+                "Internet: no cable plugged in. Wi-Fi is fine too: we set it up at the next step.")
+        elif wired:
+            net = f"{s.badge('warn')} " + L(
+                "Internet: collega un cavo di rete al router (nessuna scheda Wi-Fi riconosciuta).",
+                "Internet: plug a network cable into the router (no Wi-Fi adapter detected).")
+        else:
+            net = f"{s.badge('warn')} " + L(
+                "Internet: nessuna scheda di rete riconosciuta. Al prossimo passo ti spiego le alternative.",
+                "Internet: no network adapter detected. At the next step I explain the alternatives.")
+        self.set_text("#req-net", net)
+
+        others = [d for d in disks if not d["boot"]]
+        boot_is_usb = any(d["boot"] for d in disks)
+        if others:
+            d = others[0]
+            more = len(others) - 1
+            extra = "" if more == 0 else L(" (e un'altra)", " (and one more)") if more == 1 else L(
+                f" (e altre {more})", f" (and {more} more)")
+            model, size = escape(d["model"]), hs.human_size(d["size"])
+            usb = f"{s.badge('ok')} " + L(
+                f"Chiavetta da preparare: trovata «{model}», {size}{extra}. "
+                "[b]Verrà cancellata[/b]: la scegli al passo 3.",
+                f'USB stick to prepare: found "{model}", {size}{extra}. '
+                "[b]It will be erased[/b]: you choose it at step 3.")
+        elif boot_is_usb and mode == "ram":
+            usb = f"{s.badge('todo')} " + L(
+                "Una chiavetta USB da 4 GB o più, che [b]verrà cancellata[/b].\n"
+                "     Puoi inserirne una seconda (consigliato) oppure riusare quella da cui hai avviato:\n"
+                "     HackMate-Live ormai è in memoria e non ne ha più bisogno.",
+                "A USB stick of 4 GB or more, which [b]will be erased[/b].\n"
+                "     You can plug in a second one (recommended) or reuse the one you booted from:\n"
+                "     HackMate-Live is now in memory and no longer needs it.")
+        elif boot_is_usb:
+            usb = f"{s.badge('warn')} " + L(
+                "Serve una [b]seconda[/b] chiavetta USB da 4 GB o più, che verrà cancellata.\n"
+                "     Quella da cui hai avviato è in uso e deve restare inserita. Inserisci l'altra adesso.",
+                "You need a [b]second[/b] USB stick of 4 GB or more, which will be erased.\n"
+                "     The one you booted from is in use and must stay plugged in. Plug in the other one now.")
+        else:
+            usb = f"{s.badge('todo')} " + L(
+                "Una chiavetta USB da 4 GB o più, che [b]verrà cancellata[/b]. Inseriscila adesso.",
+                "A USB stick of 4 GB or more, which [b]will be erased[/b]. Plug it in now.")
+        self.set_text("#req-usb", usb)
+
+        try:
+            row = self.query_one("#req-power", Static)
+        except NoMatches:
+            return
+        if power["laptop"] and power["ac"] is False:
+            pct = ""
+            if power["percent"] is not None:
+                pct = L(f" (batteria al {power['percent']}%)", f" (battery at {power['percent']}%)")
+            row.update(f"{s.badge('warn')} " + L(
+                f"Collega l'alimentatore{pct}: se il portatile si spegne a metà lavoro, la chiavetta resta incompleta.",
+                f"Plug in the charger{pct}: if the laptop turns off halfway, the stick is left incomplete."))
+            row.remove_class("hidden")
+        else:
+            row.add_class("hidden")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "primary":
+            self.goto(1)
+        elif event.button.id == "kbd":
+            self.app.action_keyboard()  # type: ignore[attr-defined]
+        elif event.button.id == "lang":
+            self.app.action_language()  # type: ignore[attr-defined]
+        elif event.button.id == "menu":
+            self.app.action_menu()  # type: ignore[attr-defined]
+
+
+# --------------------------------------------------------------------------
+# Passo 2 — Internet
+# --------------------------------------------------------------------------
+
+class NetScreen(StepScreen):
+    INDEX = 1
+
+    def heading(self) -> str:
+        return L("Internet: serve per scaricare macOS e OpenCore",
+                 "Internet: needed to download macOS and OpenCore")
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._ok = False
+        self._busy = False          # collegamento Wi-Fi in corso
+        self._scanned = False
+        self._nets: list[dict] = []
+        self._wifi_iface = ""
+
+    def body(self) -> ComposeResult:
+        yield Static(f"{self.sym.badge('wait')} " + L("Controllo la connessione...", "Checking the connection..."),
+                     id="net-status", classes="banner")
+        yield Static("", id="net-help")
+        with Vertical(id="wifi-box", classes="hidden"):
+            yield Static(L("RETI WI-FI", "WI-FI NETWORKS"), classes="section")
+            yield Static("", id="wifi-msg")
+            yield OptionList(id="wifi-list")
+
+    def actions(self) -> ComposeResult:
+        yield Button(f"{self.sym.back} " + L("Indietro", "Back"), id="back")
+        yield Button(L("Cerca reti Wi-Fi", "Scan for Wi-Fi"), id="scan", classes="hidden")
+        yield Button(L("Avanti", "Next") + f" {self.sym.arrow}", id="primary", variant="primary", disabled=True)
+        yield Button(L("Salta", "Skip"), id="skip")
+
+    def on_mount(self) -> None:
+        self.query_one("#back", Button).focus()
+        self.check()
+        self.set_interval(4, self._tick)
+
+    def _tick(self) -> None:
+        if not self._ok and not self._busy:
+            self.check()
+
+    @work(thread=True, exclusive=True, group="netcheck")
+    def check(self) -> None:
+        res = hs.check_internet()
+        ifs = hs.interfaces()
+        rf = hs.rfkill_state()
+        self.app.call_from_thread(self._show, res, ifs, rf)
+
+    def _show(self, res: dict, ifs: list, rf: dict) -> None:
+        s = self.sym
+        try:
+            banner = self.query_one("#net-status", Static)
+        except NoMatches:
+            return
+        wifi = [i for i in ifs if i["wifi"]]
+        wired = [i for i in ifs if not i["wifi"]]
+        self._wifi_iface = wifi[0]["name"] if wifi else ""
+        banner.remove_class("ok", "warn", "block")
+        if res["ok"]:
+            self._ok = True
+            active = next((i for i in ifs if i["ip"]), None)
+            via = "Wi-Fi" if active and active["wifi"] else L("cavo di rete", "network cable")
+            lines = [f"{s.badge('ok')} " + L(f"[b]Internet funziona[/b] ({via}). Puoi andare avanti.",
+                                             f"[b]The Internet works[/b] ({via}). You can go on.")]
+            if res["clock_fixed"]:
+                lines.append(f"{s.badge('info')} " + L(
+                    "L'orologio del computer era sbagliato: l'ho corretto "
+                    "(succede quando la batteria della scheda madre è scarica).",
+                    "The computer's clock was wrong: I fixed it "
+                    "(it happens when the motherboard battery is flat)."))
+            if not res["apple"]:
+                lines.append(f"{s.badge('warn')} " + L(
+                    "I server Apple non rispondono in questo momento: se il download "
+                    "di macOS non parte, riprova tra qualche minuto.",
+                    "Apple's servers are not answering right now: if the macOS download "
+                    "does not start, try again in a few minutes."))
+            banner.update("\n".join(lines))
+            banner.add_class("ok")
+            self.set_text("#net-help", "")
+            primary = self.query_one("#primary", Button)
+            was_disabled = primary.disabled
+            primary.disabled = False
+            self.query_one("#skip", Button).add_class("hidden")
+            if was_disabled and not isinstance(self.app.screen, ModalScreen):
+                primary.focus()
+            return
+
+        self._ok = False
+        self.query_one("#primary", Button).disabled = True
+        waiting = res["stage"] == "noip"
+        banner.update(f"{s.badge('wait' if waiting else 'warn')} [b]"
+                      + L("Non sei ancora collegato a Internet", "You are not connected to the Internet yet")
+                      + f"[/b]\n{escape(res['message'])}")
+        banner.add_class("warn")
+
+        b = escape(s.bullet)
+        tips = []
+        if res["stage"] in ("nolink", "noip"):
+            if wired:
+                tips.append(f"{b} " + L(
+                    "[b]Cavo (la via più semplice):[/b] collega un cavo di rete dal computer al router. "
+                    "Si attiva da solo in pochi secondi.",
+                    "[b]Cable (the easiest way):[/b] plug a network cable from the computer into the router. "
+                    "It comes up by itself within seconds."))
+            if wifi and rf["hard"]:
+                tips.append(f"{b} " + L(
+                    "[b]Wi-Fi spento:[/b] la scheda è disattivata da un interruttore o da un tasto "
+                    "(Fn + tasto con l'antenna). Riattivala e attendi.",
+                    "[b]Wi-Fi off:[/b] the adapter is turned off by a switch or a key "
+                    "(Fn + the key with the antenna). Turn it back on and wait."))
+            elif wifi:
+                tips.append(f"{b} " + L(
+                    "[b]Wi-Fi:[/b] scegli la tua rete dall'elenco qui sotto e scrivi la password.",
+                    "[b]Wi-Fi:[/b] pick your network from the list below and type the password."))
+            else:
+                tips.append(f"{b} " + L(
+                    "[b]Wi-Fi:[/b] nessuna scheda Wi-Fi riconosciuta (alcune schede Broadcom e Realtek "
+                    "non hanno driver liberi).",
+                    "[b]Wi-Fi:[/b] no Wi-Fi adapter detected (some Broadcom and Realtek adapters "
+                    "have no free drivers)."))
+            tips.append(f"{b} " + L(
+                "[b]Telefono Android:[/b] collegalo con il cavo USB e attiva "
+                "Impostazioni > Hotspot e tethering > Tethering USB.",
+                "[b]Android phone:[/b] connect it with the USB cable and turn on "
+                "Settings > Hotspot & tethering > USB tethering."))
+        tips.append(f"[{C_DIM}]" + L(
+            "Ricontrollo da solo ogni pochi secondi: appena Internet funziona potrai andare avanti.",
+            "I check again every few seconds: as soon as the Internet works you can go on.") + "[/]")
+        self.set_text("#net-help", "\n".join(tips))
+
+        box = self.query_one("#wifi-box")
+        scan_btn = self.query_one("#scan", Button)
+        if wifi and not rf["hard"]:
+            box.remove_class("hidden")
+            scan_btn.remove_class("hidden")
+            if not self._scanned and not any(i["carrier"] for i in wired):
+                self.scan()
+        else:
+            box.add_class("hidden")
+            scan_btn.add_class("hidden")
+
+    # -- Wi-Fi ---------------------------------------------------------------
+
+    @work(thread=True, exclusive=True, group="wifi")
+    def scan(self) -> None:
+        iface = self._wifi_iface
+        if not iface:
+            return
+        self._scanned = True
+        self.app.call_from_thread(self.set_text, "#wifi-msg", f"{self.sym.badge('wait')} " + L("Cerco le reti Wi-Fi...", "Scanning for Wi-Fi networks..."))
+        nets = hs.wifi_scan(iface)
+        self.app.call_from_thread(self._show_nets, nets)
+
+    def _bars(self, dbm: int) -> str:
+        n = hs.signal_bars(dbm)
+        return self.sym.bar_on * n + self.sym.bar_off * (4 - n)
+
+    def _show_nets(self, nets: list[dict]) -> None:
+        try:
+            lst = self.query_one("#wifi-list", OptionList)
+        except NoMatches:
+            return
+        self._nets = nets
+        lst.clear_options()
+        kinds = {"open": L("aperta", "open"), "psk": L("con password", "password"),
+                 "sae": L("con password (WPA3)", "password (WPA3)"), "wep": L("con password (WEP)", "password (WEP)"),
+                 "eap": L("aziendale - non supportata", "enterprise - not supported"),
+                 "owe": L("aperta cifrata", "open, encrypted")}
+        for i, n in enumerate(nets[:30]):
+            band = "5 GHz" if n["freq"] > 4000 else L("2,4 GHz", "2.4 GHz")
+            lst.add_option(Option(
+                f"{escape(self._bars(n['signal']))}  {escape(n['ssid'])}  "
+                f"[{C_DIM}]{kinds.get(n['security'], '')}, {band}[/]", id=f"net{i}"))
+        if nets:
+            self.set_text("#wifi-msg", L("Scegli la tua rete con le frecce e premi Invio.",
+                                         "Pick your network with the arrow keys and press Enter."))
+            if not self._ok and not isinstance(self.app.screen, ModalScreen):
+                lst.highlighted = 0
+                lst.focus()
+        else:
+            self.set_text("#wifi-msg", f"{self.sym.badge('warn')} " + L(
+                "Nessuna rete trovata. Avvicinati al router e premi «Cerca reti Wi-Fi».",
+                'No network found. Move closer to the router and press "Scan for Wi-Fi".'))
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if event.option_list.id != "wifi-list" or self._busy:
+            return
+        try:
+            net = self._nets[int((event.option.id or "net0")[3:])]
+        except (ValueError, IndexError):
+            return
+        if net["security"] in ("psk", "sae", "wep"):
+            def got(password: str | None) -> None:
+                if password:
+                    self.connect(net, password)
+            self.app.push_screen(PasswordModal(net["ssid"], self.app.keymap_label()), got)  # type: ignore[attr-defined]
+        else:
+            self.connect(net, "")
+
+    @work(thread=True, exclusive=True, group="wifi")
+    def connect(self, net: dict, password: str) -> None:
+        self._busy = True
+        s = self.sym
+        self.app.call_from_thread(
+            self.set_text, "#wifi-msg",
+            f"{s.badge('wait')} " + L(f"Mi collego a «{escape(net['ssid'])}»... (fino a 30 secondi)",
+                                      f'Connecting to "{escape(net["ssid"])}"... (up to 30 seconds)'))
+        try:
+            ok, msg = hs.wifi_connect(self._wifi_iface, net["ssid"], password, net["security"])
+        finally:
+            self._busy = False
+        self.app.call_from_thread(self.set_text, "#wifi-msg", f"{s.badge('ok' if ok else 'bad')} {escape(msg)}")
+        if ok:
+            self.app.call_from_thread(self.check)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        bid = event.button.id
+        if bid == "back":
+            self.goto(0)
+        elif bid == "scan":
+            self.scan()
+        elif bid == "primary":
+            self.goto(2)
+        elif bid == "skip":
+            def answer(yes: bool | None) -> None:
+                if yes:
+                    self.goto(2)
+            self.app.push_screen(ConfirmModal(
+                L("Continuare senza Internet?", "Continue without the Internet?"),
+                L("Senza Internet HackMate non può scaricare macOS né OpenCore: la chiavetta non verrà creata.\n"
+                  "Ha senso continuare solo per dare un'occhiata al riconoscimento del computer.",
+                  "Without the Internet HackMate cannot download macOS or OpenCore: the stick will not be made.\n"
+                  "Going on only makes sense to have a look at what is detected on this computer."),
+                L("Continua comunque", "Continue anyway"), L("Resto qui", "Stay here")), answer)
+
+
+# --------------------------------------------------------------------------
+# Passo 3 — Il tuo computer
+# --------------------------------------------------------------------------
+
+LEVEL_ORDER = {"block": 0, "warn": 1, "info": 2, "ok": 3}
+
+
+class HwScreen(StepScreen):
+    INDEX = 2
+
+    def heading(self) -> str:
+        return L("Il tuo computer: cosa ho riconosciuto",
+                 "Your computer: what I detected")
+
+    def body(self) -> ComposeResult:
+        yield LoadingIndicator(id="hw-wait")
+        yield Static(L("Sto esaminando il computer componente per componente (10-30 secondi)...",
+                       "Examining the computer one component at a time (10-30 seconds)..."), id="hw-status")
+        yield Static("", id="hw-verdict", classes="banner hidden")
+        yield Vertical(id="hw-summary", classes="card hidden")
+        yield Vertical(id="hw-checks", classes="hidden")
+        yield Static("", id="hw-corr", classes="note hidden")
+
+    def actions(self) -> ComposeResult:
+        yield Button(f"{self.sym.back} " + L("Indietro", "Back"), id="back")
+        yield Button(L("Ripeti", "Run again"), id="again", disabled=True)
+        yield Button(L("Avanti", "Next") + f" {self.sym.arrow}", id="primary", variant="primary", disabled=True)
+
+    def on_mount(self) -> None:
+        self.query_one("#back", Button).focus()
+        cached = hs.cached_hardware()
+        if cached:
+            self._show(cached)
+        else:
+            self.probe()
+
+    @work(thread=True, exclusive=True, group="hw")
+    def probe(self) -> None:
+        doc = hs.probe_hardware()
+        self.app.call_from_thread(self._show, doc)
+
+    def _show(self, doc: dict) -> None:
+        s = self.sym
+        try:
+            self.query_one("#hw-wait").add_class("hidden")
+            verdict = self.query_one("#hw-verdict", Static)
+        except NoMatches:
+            return
+        self.set_text("#hw-status", "")
+        self.query_one("#hw-status").add_class("hidden")
+        verdict.remove_class("hidden", "ok", "warn", "block")
+        self.query_one("#again", Button).disabled = False
+        primary = self.query_one("#primary", Button)
+        primary.disabled = False
+
+        if doc.get("error"):
+            verdict.update(f"{s.badge('warn')} [b]{escape(doc['error'])}[/b]\n" + L(
+                "Puoi andare avanti lo stesso: HackMate farà il proprio riconoscimento.",
+                "You can go on anyway: HackMate will run its own detection."))
+            verdict.add_class("warn")
+            primary.focus()
+            return
+
+        checks = sorted(doc.get("checks") or [], key=lambda c: LEVEL_ORDER.get(c.get("level"), 9))
+        worst = doc.get("worst_level") or "ok"
+        blocks = [c for c in checks if c.get("level") == "block"]
+        warns = [c for c in checks if c.get("level") == "warn"]
+        if worst == "block":
+            verdict.update(f"{s.badge('block')} " + L(
+                "[b]C'è un ostacolo serio[/b]: con questa configurazione macOS "
+                "molto probabilmente non si avvia. Leggi qui sotto cosa fare.",
+                "[b]There is a serious obstacle[/b]: with this configuration macOS "
+                "will most likely not boot. Read below what to do."))
+            verdict.add_class("block")
+            primary.label = L("Continua comunque", "Continue anyway") + f" {s.arrow}"
+        elif worst == "warn":
+            n = len(warns)
+            verdict.update(f"{s.badge('warn')} " + L(
+                f"[b]Si può fare[/b], con {n} {'punto' if n == 1 else 'punti'} da sistemare o da sapere: "
+                "leggi gli avvisi qui sotto.",
+                f"[b]It can be done[/b], with {n} {'point' if n == 1 else 'points'} to fix or to know about: "
+                "read the notices below."))
+            verdict.add_class("warn")
+        else:
+            verdict.update(f"{s.badge('ok')} " + L(
+                "[b]Questo computer sembra adatto.[/b] Nessun problema rilevato.",
+                "[b]This computer looks suitable.[/b] No problems found."))
+            verdict.add_class("ok")
+
+        rows = doc.get("summary") or []
+        if rows:
+            summary = self.query_one("#hw-summary", Vertical)
+            summary.mount(*[
+                Horizontal(Static(escape(str(label)), classes="k"), Static(escape(str(value)), classes="v"),
+                           classes="row")
+                for label, value in rows])
+            summary.remove_class("hidden")
+
+        widgets: list[Static] = []
+        shown = [c for c in checks if c.get("level") in ("block", "warn", "info")]
+        if shown:
+            widgets.append(Static(L("DA SAPERE", "GOOD TO KNOW"), classes="section"))
+        for c in shown:
+            widgets.append(Static(f"{s.badge(c['level'])} [b]{escape(str(c.get('title', '')))}[/b]", classes="check"))
+            if c.get("detail"):
+                widgets.append(Static(escape(str(c["detail"])), classes="indent"))
+            if c.get("fix"):
+                widgets.append(Static(f"[{C_ACC}]" + L("Cosa fare:", "What to do:") + f"[/] {escape(str(c['fix']))}", classes="indent"))
+        oks = [c for c in checks if c.get("level") == "ok"]
+        if oks:
+            widgets.append(Static(L("A POSTO", "ALL GOOD"), classes="section"))
+            widgets += [Static(f"{s.badge('ok')} {escape(str(c.get('title', '')))}", classes="check") for c in oks]
+        if widgets:
+            box = self.query_one("#hw-checks", Vertical)
+            box.mount(*widgets)
+            box.remove_class("hidden")
+
+        corr = doc.get("corrections") or []
+        note = self.query_one("#hw-corr", Static)
+        if corr:
+            fields = ", ".join(sorted({str(c.get("field", "")) for c in corr})[:8])
+            note.update(L(
+                f"Riconoscimento di precisione: ho letto i dati direttamente dall'hardware e corretto {len(corr)} "
+                f"{'dettaglio' if len(corr) == 1 else 'dettagli'} che il riconoscimento standard di HackMate "
+                f"sbaglia ({escape(fields)}). HackMate userà i dati corretti.\n"
+                "Il rapporto completo verrà salvato anche sulla chiavetta, a fine lavoro.",
+                f"Precision detection: I read the data straight from the hardware and corrected {len(corr)} "
+                f"{'detail' if len(corr) == 1 else 'details'} that HackMate's standard detection gets wrong "
+                f"({escape(fields)}). HackMate will use the corrected data.\n"
+                "The full report will also be saved on the stick when the work is done."))
+        else:
+            note.update(L("Riconoscimento di precisione: i dati letti direttamente dall'hardware coincidono con "
+                          "quelli di HackMate. Nessuna correzione necessaria.",
+                          "Precision detection: the data read straight from the hardware match "
+                          "HackMate's. No correction needed."))
+        note.remove_class("hidden")
+        if not blocks:
+            primary.focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        bid = event.button.id
+        if bid == "back":
+            self.goto(1)
+        elif bid == "primary":
+            self.goto(3)
+        elif bid == "again":
+            hs.HW_CACHE.unlink(missing_ok=True)
+            self.goto(2)
+
+
+# --------------------------------------------------------------------------
+# Passo 4 — Chiavetta di destinazione
+# --------------------------------------------------------------------------
+
+class UsbScreen(StepScreen):
+    INDEX = 3
+
+    def heading(self) -> str:
+        return L("Quale chiavetta preparo?",
+                 "Which USB stick shall I prepare?")
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._disks: list[dict] = []
+        self._signature = None
+
+    def body(self) -> ComposeResult:
+        yield Static(
+            L("La chiavetta scelta [b]verrà cancellata completamente[/b] e diventerà la chiavetta di installazione "
+              "di macOS. Se contiene qualcosa che ti serve, toglila e usane un'altra.",
+              "The stick you choose [b]will be completely erased[/b] and become the macOS installation stick. "
+              "If it holds anything you need, unplug it and use another one."),
+            classes="lead",
+        )
+        yield Static("", id="usb-mode", classes="note")
+        yield OptionList(id="usb-list")
+        yield Static("", id="usb-detail", classes="card")
+
+    def actions(self) -> ComposeResult:
+        yield Button(f"{self.sym.back} " + L("Indietro", "Back"), id="back")
+        yield Button(L("Usa questa chiavetta", "Use this stick") + f" {self.sym.arrow}", id="primary",
+                     variant="primary", disabled=True)
+
+    def on_mount(self) -> None:
+        mode = hs.live_mode()
+        if mode == "ram":
+            self.set_text("#usb-mode", L(
+                "HackMate-Live sta funzionando dalla memoria: la chiavetta da cui hai avviato "
+                "è libera. Puoi toglierla, oppure riusarla come destinazione.",
+                "HackMate-Live is running from memory: the stick you booted from "
+                "is free. You can unplug it, or reuse it as the target."))
+        else:
+            self.set_text("#usb-mode", L(
+                "HackMate-Live sta funzionando dalla chiavetta di avvio (poca memoria): "
+                "non toglierla. Serve una seconda chiavetta come destinazione.",
+                "HackMate-Live is running from the boot stick (low memory): "
+                "do not unplug it. A second stick is needed as the target."))
+        self.query_one("#usb-list", OptionList).focus()
+        self.poll()
+        self.set_interval(1.5, self.poll)
+
+    @work(thread=True, exclusive=True, group="usb")
+    def poll(self) -> None:
+        disks = hs.usb_disks()
+        self.app.call_from_thread(self._show, disks)
+
+    def _usable(self, d: dict) -> tuple[bool, str]:
+        if d["boot"] and hs.live_mode() != "ram":
+            return False, L("è la chiavetta da cui sta funzionando HackMate-Live: non si può cancellare",
+                            "it is the stick HackMate-Live is running from: it cannot be erased")
+        if d["size"] < hs.MIN_USB_BYTES:
+            return False, L("è troppo piccola: servono almeno 4 GB", "it is too small: at least 4 GB are needed")
+        return True, ""
+
+    def _show(self, disks: list[dict]) -> None:
+        try:
+            lst = self.query_one("#usb-list", OptionList)
+        except NoMatches:
+            return
+        signature = [(d["name"], d["size"], d["boot"], len(d["parts"])) for d in disks]
+        if signature == self._signature:
+            return
+        self._signature = signature
+        previous = None
+        if lst.highlighted is not None and lst.highlighted < len(self._disks):
+            previous = self._disks[lst.highlighted]["name"]
+        # Prima le chiavette utilizzabili, per ultima quella di avvio.
+        self._disks = sorted(disks, key=lambda d: (not self._usable(d)[0], d["boot"], d["name"]))
+        lst.clear_options()
+        for d in self._disks:
+            usable, _ = self._usable(d)
+            tag = ""
+            if d["boot"]:
+                tag = f"  [{C_WARN}]" + L("(chiavetta di avvio)", "(boot stick)") + "[/]"
+            elif not usable:
+                tag = f"  [{C_BAD}]" + L("(troppo piccola)", "(too small)") + "[/]"
+            lst.add_option(Option(
+                f"{escape(d['model'])}   {hs.human_size(d['size'])}   [{C_DIM}]{d['dev']}[/]{tag}", id=d["name"]))
+        if not self._disks:
+            self.set_text("#usb-detail", f"{self.sym.badge('wait')} " + L(
+                "[b]Nessuna chiavetta USB rilevata.[/b]\n"
+                "Inseriscila adesso: comparirà qui da sola in un paio di secondi.\n"
+                f"[{C_DIM}]Le schede SD nei lettori interni non sono utilizzabili: "
+                "HackMate lavora solo con dispositivi USB.[/]",
+                "[b]No USB stick detected.[/b]\n"
+                "Plug it in now: it will show up here by itself in a couple of seconds.\n"
+                f"[{C_DIM}]SD cards in built-in readers cannot be used: "
+                "HackMate only works with USB devices.[/]"))
+            self.query_one("#primary", Button).disabled = True
+            return
+        index = 0
+        for i, d in enumerate(self._disks):
+            if d["name"] == previous:
+                index = i
+        lst.highlighted = index
+        self._detail(index)
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        if event.option_list.id == "usb-list":
+            self._detail(event.option_index)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if event.option_list.id == "usb-list":
+            self._detail(event.option_index)
+            if not self.query_one("#primary", Button).disabled:
+                self._confirm()
+
+    def _detail(self, index: int) -> None:
+        if not 0 <= index < len(self._disks):
+            return
+        s = self.sym
+        d = self._disks[index]
+        usable, why = self._usable(d)
+        lines = [f"[b]{escape(d['model'])}[/b]  {hs.human_size(d['size'])}  ({d['dev']})",
+                 escape(hs.describe_contents(d))]
+        if not usable:
+            lines.append(f"{s.badge('block')} " + L(f"Non utilizzabile: {why}.", f"Cannot be used: {why}."))
+        elif d["boot"]:
+            lines.append(f"{s.badge('warn')} " + L(
+                "Se la scegli, HackMate-Live verrà cancellato dalla chiavetta. Continuerà "
+                "a funzionare fino allo spegnimento, perché è in memoria.",
+                "If you choose it, HackMate-Live will be erased from the stick. It keeps "
+                "working until you power off, because it is in memory."))
+        else:
+            lines.append(f"{s.badge('ok')} " + L(
+                "Va bene. Premi Invio per usarla: tutto il suo contenuto verrà cancellato.",
+                "This one is fine. Press Enter to use it: everything on it will be erased."))
+        self.set_text("#usb-detail", "\n".join(lines))
+        self.query_one("#primary", Button).disabled = not usable
+
+    def _selected(self) -> dict | None:
+        lst = self.query_one("#usb-list", OptionList)
+        if lst.highlighted is None or not 0 <= lst.highlighted < len(self._disks):
+            return None
+        return self._disks[lst.highlighted]
+
+    def _confirm(self) -> None:
+        d = self._selected()
+        if not d or not self._usable(d)[0]:
+            return
+        b = self.sym.bullet
+        others = [o for o in self._disks if o["name"] != d["name"] and not o["boot"]]
+        text = (L("Chiavetta scelta:", "Chosen stick:")
+                + f"\n\n   [b]{escape(d['model'])}[/b]  {hs.human_size(d['size'])}  ({d['dev']})\n"
+                f"   {escape(hs.describe_contents(d))}\n\n"
+                + L("Tutto quello che contiene verrà cancellato quando, in HackMate, darai la conferma finale.",
+                    "Everything on it will be erased when you give the final confirmation in HackMate."))
+        if d["boot"]:
+            text += "\n\n" + L(
+                "[b]È la chiavetta di avvio:[/b] dopo la scrittura non conterrà più HackMate-Live. "
+                "Se qualcosa va storto dovrai ricrearla da un altro computer.",
+                "[b]This is the boot stick:[/b] after writing it will no longer contain HackMate-Live. "
+                "If something goes wrong you will have to recreate it from another computer.")
+        if others:
+            names = "\n".join(f"   {b} {escape(o['model'])}  {hs.human_size(o['size'])}  ({o['dev']})"
+                              for o in others)
+            text += (f"\n\n[{C_WARN}]" + L("Sono collegati anche altri dischi USB:",
+                                            "Other USB disks are plugged in too:") + f"[/]\n{names}\n"
+                     + L("Per non rischiare di cancellarli per sbaglio, [b]scollegali adesso[/b] prima di continuare.",
+                         "To avoid erasing them by mistake, [b]unplug them now[/b] before going on."))
+
+        def answer(yes: bool | None) -> None:
+            if yes:
+                self._accept(d)
+
+        self.app.push_screen(ConfirmModal(
+            L("Confermi la chiavetta?", "Use this stick?"), text,
+            L("Sì, usa questa", "Yes, use this one"), L("No, torno indietro", "No, go back")), answer)
+
+    def _accept(self, d: dict) -> None:
+        state = self.app.state  # type: ignore[attr-defined]
+        target = f"/dev/{d['parts'][0]['name']}" if d["parts"] else d["dev"]
+        state["target"] = {"name": d["name"], "dev": d["dev"], "model": d["model"],
+                           "size": hs.human_size(d["size"]), "bytes": d["size"], "listed": target,
+                           "boot": d["boot"]}
+        # La chiavetta di avvio, se non è la destinazione e non serve più, viene
+        # scollegata: così in HackMate non può essere scelta per errore.
+        state["boot_detached"] = False
+        boot = hs.boot_disk()
+        if hs.live_mode() == "ram" and not d["boot"] and any(o["boot"] for o in self._disks):
+            state["boot_detached"] = hs.detach_disk(boot)
+        self.goto(4)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "back":
+            self.goto(2)
+        elif event.button.id == "primary":
+            self._confirm()
+
+
+# --------------------------------------------------------------------------
+# Passo 5 — Istruzioni e avvio di HackMate
+# --------------------------------------------------------------------------
+
+class GoScreen(StepScreen):
+    INDEX = 4
+
+    def heading(self) -> str:
+        return L("Tutto pronto: ora parte HackMate",
+                 "All set: HackMate starts now")
+
+    def body(self) -> ComposeResult:
+        s = self.sym
+        a = escape(s.arrow)
+        state = self.app.state  # type: ignore[attr-defined]
+        t = state.get("target") or {}
+        dev = t.get("dev", "/dev/sdX")
+        listed = t.get("listed", dev)
+        model = escape(t.get("model") or L("la tua chiavetta", "your stick"))
+        size = hs.human_size(t["bytes"]) if isinstance(t.get("bytes"), int) else t.get("size", "")
+        yield Static(
+            L("HackMate è in [b]inglese[/b]. Niente paura: qui sotto c'è cosa scegliere in ogni schermata. "
+              "Ci si muove con Tab o con il mouse, si conferma con Invio.",
+              "HackMate has several screens: below is what to choose on each one. "
+              "Move with Tab or the mouse, confirm with Enter."),
+            classes="lead",
+        )
+        if state.get("boot_detached"):
+            yield Static(f"{s.badge('ok')} " + L(
+                "Ho scollegato la chiavetta di avvio: puoi toglierla. In HackMate vedrai "
+                "solo la chiavetta da preparare.",
+                "I disconnected the boot stick: you can unplug it. In HackMate you will only see "
+                "the stick to prepare."), classes="req")
+        slash = ""
+        if self.app.keymap_code() == "it":  # type: ignore[attr-defined]
+            slash = "\n      " + L("Sulla tastiera italiana la barra  /  si scrive con  Maiusc + 7.",
+                                   "On the Italian keyboard the slash  /  is typed with  Shift + 7.")
+        yield Static(L(
+            f"[b {C_ACC}]SCHERMATA PER SCHERMATA[/]\n"
+            f" 1  Avvisi iniziali (condivisione dati, Discord)\n"
+            f"      {a} scegli come preferisci: «No, don't share anything» e «Maybe later» vanno benissimo.\n"
+            f" 2  Menu principale\n"
+            f"      {a} [b]Build EFI[/b]\n"
+            f" 3  Scanning Hardware  (riepilogo del computer)\n"
+            f"      {a} [b]Continue {a} Select macOS[/b]\n"
+            f" 4  Scelta di macOS\n"
+            f"      {a} lascia la versione proposta, poi [b]Continue {a} Select USB[/b]\n"
+            f" 5  Select Target USB Drive\n"
+            f"      {a} scegli la riga che inizia con [b]{listed}[/b]  ({model} {size})\n"
+            f"      {a} poi [b]Build & Install EFI[/b]\n"
+            f" 6  Domande successive (tipo di build, scheda video, Wi-Fi)\n"
+            f"      {a} [b]Full Build[/b]; per le altre lascia la prima risposta proposta.\n"
+            f" 7  Confirm  (ultima conferma prima di cancellare la chiavetta)\n"
+            f"      {a} scrivi esattamente la frase indicata, cioè  [b]WRITE {listed}[/b]  poi [b]Proceed[/b].{slash}\n"
+            f" 8  Download e scrittura (10-30 minuti)\n"
+            f"      {a} aspetta la fine senza togliere la chiavetta né spegnere.\n"
+            f" 9  BIOS checklist\n"
+            f"      {a} [b]Got it[/b]: te la rispiego io in italiano subito dopo.",
+            f"[b {C_ACC}]SCREEN BY SCREEN[/]\n"
+            f" 1  First notices (data sharing, Discord)\n"
+            f"      {a} answer as you like: \"No, don't share anything\" and \"Maybe later\" are perfectly fine.\n"
+            f" 2  Main menu\n"
+            f"      {a} [b]Build EFI[/b]\n"
+            f" 3  Scanning Hardware  (summary of the computer)\n"
+            f"      {a} [b]Continue {a} Select macOS[/b]\n"
+            f" 4  macOS version\n"
+            f"      {a} keep the suggested version, then [b]Continue {a} Select USB[/b]\n"
+            f" 5  Select Target USB Drive\n"
+            f"      {a} pick the row that starts with [b]{listed}[/b]  ({model} {size})\n"
+            f"      {a} then [b]Build & Install EFI[/b]\n"
+            f" 6  Further questions (build type, graphics card, Wi-Fi)\n"
+            f"      {a} [b]Full Build[/b]; for the others keep the first suggested answer.\n"
+            f" 7  Confirm  (last confirmation before the stick is erased)\n"
+            f"      {a} type exactly the phrase shown, that is  [b]WRITE {listed}[/b]  then [b]Proceed[/b].{slash}\n"
+            f" 8  Download and writing (10-30 minutes)\n"
+            f"      {a} wait until the end without unplugging the stick or powering off.\n"
+            f" 9  BIOS checklist\n"
+            f"      {a} [b]Got it[/b]: I go through it again right afterwards.",
+        ))
+        yield Static(
+            L("Per uscire da HackMate in qualsiasi momento: [b]Quit[/b] nel menu principale oppure Ctrl+Q. "
+              "Tornerai a questa guida, che ti dirà cosa fare con la chiavetta.",
+              "To leave HackMate at any time: [b]Quit[/b] in the main menu or Ctrl+Q. "
+              "You come back to this guide, which tells you what to do with the stick."),
+            classes="note",
+        )
+
+    def actions(self) -> ComposeResult:
+        yield Button(f"{self.sym.back} " + L("Indietro", "Back"), id="back")
+        yield Button(L("Avvia HackMate", "Start HackMate"), id="primary", variant="primary")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "back":
+            self.goto(3)
+        elif event.button.id == "primary":
+            self.app.finish(EXIT_HACKMATE)  # type: ignore[attr-defined]
+
+
+# --------------------------------------------------------------------------
+# Dopo HackMate
+# --------------------------------------------------------------------------
+
+def bios_generic() -> list[tuple[str, str]]:
+    return [
+        ("Secure Boot", L("Disattivato (Disabled)", "Disabled")),
+        ("Fast Boot", L("Disattivato", "Disabled")),
+        ("CSM / Legacy Boot", L("Disattivato: avvio solo UEFI", "Disabled: UEFI boot only")),
+        ("SATA Mode", L("AHCI (non RAID, non Intel RST/Optane)", "AHCI (not RAID, not Intel RST/Optane)")),
+        ("CFG Lock", L("Disattivato, se la voce esiste", "Disabled, if the option exists")),
+        ("VT-d", L("Disattivato (se non c'è la voce, va bene lo stesso)",
+                   "Disabled (if the option is missing, that is fine)")),
+        ("Above 4G Decoding", L("Attivato", "Enabled")),
+        ("XHCI Hand-off", L("Attivato", "Enabled")),
+        ("Intel SGX, TPM / Platform Trust", L("Disattivati", "Disabled")),
+        (L("DVMT Pre-Allocated (grafica integrata Intel)", "DVMT Pre-Allocated (Intel integrated graphics)"),
+         L("64 MB o più", "64 MB or more")),
+    ]
+
+
+class PostScreen(StepScreen):
+    INDEX = -1
+
+    def heading(self) -> str:
+        return L("HackMate si è chiuso: ecco cosa fare adesso",
+                 "HackMate has closed: here is what to do next")
+
+    def body(self) -> ComposeResult:
+        yield Static(f"{self.sym.badge('wait')} " + L("Controllo la chiavetta...", "Checking the stick..."),
+                     id="post-verdict", classes="banner")
+        yield Static("", id="post-steps")
+        yield Static("", id="post-msg", classes="note")
+
+    def actions(self) -> ComposeResult:
+        yield Button(L("Salva rapporto", "Save report"), id="report", disabled=True)
+        yield Button(L("Riapri HackMate", "Reopen HackMate"), id="hackmate")
+        yield Button(L("Ricomincia", "Start over"), id="restart")
+        yield Button(L("Spegni", "Power off"), id="primary", variant="primary")
+        yield Button(L("Riavvia", "Reboot"), id="reboot")
+
+    def on_mount(self) -> None:
+        self.verify()
+
+    @work(thread=True, exclusive=True, group="verify")
+    def verify(self) -> None:
+        res = hs.verify_stick()
+        self.app.call_from_thread(self._show, res)
+
+    def _show(self, res: dict) -> None:
+        s = self.sym
+        try:
+            verdict = self.query_one("#post-verdict", Static)
+        except NoMatches:
+            return
+        verdict.remove_class("ok", "warn", "block")
+        complete = res["found"] and res["opencore"] and res["config"] and res["recovery"]
+        if complete:
+            verdict.update(f"{s.badge('ok')} " + L(
+                "[b]La chiavetta è pronta.[/b] Contiene OpenCore, la configurazione per "
+                "questo computer e l'installazione di macOS.",
+                "[b]The stick is ready.[/b] It holds OpenCore, the configuration for "
+                "this computer and the macOS installer."))
+            verdict.add_class("ok")
+            self.query_one("#report", Button).disabled = False
+            self._steps_done()
+            self.query_one("#primary", Button).focus()
+        elif res["found"]:
+            missing = [name for key, name in (
+                ("opencore", "OpenCore"),
+                ("config", L("la configurazione (config.plist)", "the configuration (config.plist)")),
+                ("recovery", L("l'installazione di macOS (Recovery)", "the macOS installer (Recovery)")),
+            ) if not res[key]]
+            verdict.update(f"{s.badge('warn')} " + L(
+                f"[b]La chiavetta non è completa[/b]: manca {', '.join(missing)}.\n"
+                "Probabilmente HackMate è stato chiuso prima della fine o un download è fallito. "
+                "Scegli «Riapri HackMate» e ripeti la preparazione.",
+                f"[b]The stick is not complete[/b]: missing {', '.join(missing)}.\n"
+                "HackMate was probably closed before the end, or a download failed. "
+                'Choose "Reopen HackMate" and run the preparation again.'))
+            verdict.add_class("warn")
+            self.query_one("#report", Button).disabled = False
+            self.set_text("#post-steps", "")
+            self.query_one("#hackmate", Button).focus()
+        else:
+            verdict.update(f"{s.badge('warn')} " + L(
+                "[b]Non trovo una chiavetta preparata da HackMate.[/b]\n"
+                "Se hai solo dato un'occhiata, scegli «Riapri HackMate» o «Ricomincia». "
+                "Se invece HackMate ha segnalato un errore, controlla Internet e riprova.",
+                "[b]I cannot find a stick prepared by HackMate.[/b]\n"
+                'If you were only having a look, choose "Reopen HackMate" or "Start over". '
+                "If HackMate reported an error instead, check the Internet and try again."))
+            verdict.add_class("warn")
+            self.set_text("#post-steps", "")
+            self.query_one("#hackmate", Button).focus()
+
+    def _steps_done(self) -> None:
+        s = self.sym
+        a = escape(s.arrow)
+        b = escape(s.bullet)
+        doc = hs.cached_hardware() or {}
+        todo = [c for c in doc.get("checks") or [] if c.get("level") in ("block", "warn") and c.get("fix")]
+        bios = bios_generic()
+        lines = [f"[b {C_ACC}]" + L("1. IMPOSTA IL BIOS DI QUESTO COMPUTER", "1. SET UP THIS COMPUTER'S BIOS") + "[/]",
+                 L("   Riavvia e premi subito Canc, F2, F10 o Esc (dipende dalla marca) per entrare nel BIOS.",
+                   "   Restart and immediately press Del, F2, F10 or Esc (depends on the brand) to enter the BIOS.")]
+        if todo:
+            lines.append(L("   [b]Per il tuo computer in particolare:[/b]", "   [b]For your computer in particular:[/b]"))
+            lines += [f"   {b} {escape(str(c['title']))}: {escape(str(c['fix']))}" for c in todo]
+            lines.append(L("   [b]In generale:[/b]", "   [b]In general:[/b]"))
+        width = max(len(k) for k, _ in bios)
+        lines += [f"   {b} {escape(k):<{width}}  {a} {escape(v)}" for k, v in bios]
+        lines.append(f"   [{C_DIM}]" + L("Non tutte le voci esistono in ogni BIOS: imposta quelle che trovi.",
+                                         "Not every option exists in every BIOS: set the ones you find.") + "[/]")
+        lines += L([
+            "",
+            f"[b {C_ACC}]2. AVVIA DALLA CHIAVETTA[/]",
+            "   Lascia inserita la chiavetta appena preparata e, all'accensione, apri il menu di avvio",
+            "   (F12, F11, F8 o Esc). Scegli la voce [b]UEFI[/b] con il nome della chiavetta.",
+            f"   Compare OpenCore {a} scegli la voce di macOS (Base System / Install macOS).",
+            "",
+            f"[b {C_ACC}]3. INSTALLA macOS[/]",
+            f"   {b} Utility Disco {a} Vista {a} Mostra tutti i dispositivi {a} seleziona il disco intero",
+            "     e inizializzalo come [b]APFS[/b] con schema [b]Mappa partizioni GUID[/b].",
+            f"     [{C_WARN}]Attenzione: questo cancella il disco scelto (Windows compreso).[/]",
+            f"   {b} Poi «Reinstalla macOS»: serve Internet con il [b]cavo di rete[/b]. Il computer si",
+            "     riavvia più volte: ogni volta riparti dalla chiavetta e scegli il disco appena creato.",
+            "",
+            f"[b {C_ACC}]4. A INSTALLAZIONE FINITA[/]",
+            "   Per avviare macOS senza chiavetta va copiata la cartella EFI sul disco interno:",
+            "   è spiegato, con la mappatura delle porte USB, nel file POST_INSTALL.md di HackMate",
+            "   (github.com/riftaway7-code/hackmate).",
+        ], [
+            "",
+            f"[b {C_ACC}]2. BOOT FROM THE STICK[/]",
+            "   Leave the stick you just prepared plugged in and, at power-on, open the boot menu",
+            "   (F12, F11, F8 or Esc). Pick the [b]UEFI[/b] entry with the name of the stick.",
+            f"   OpenCore appears {a} pick the macOS entry (Base System / Install macOS).",
+            "",
+            f"[b {C_ACC}]3. INSTALL macOS[/]",
+            f"   {b} Disk Utility {a} View {a} Show All Devices {a} select the whole disk",
+            "     and erase it as [b]APFS[/b] with the [b]GUID Partition Map[/b] scheme.",
+            f"     [{C_WARN}]Warning: this erases the chosen disk (Windows included).[/]",
+            f"   {b} Then \"Reinstall macOS\": it needs the Internet over a [b]network cable[/b]. The computer",
+            "     restarts several times: each time boot from the stick again and pick the new disk.",
+            "",
+            f"[b {C_ACC}]4. WHEN THE INSTALLATION IS DONE[/]",
+            "   To boot macOS without the stick, the EFI folder must be copied to the internal disk:",
+            "   this is explained, together with USB port mapping, in HackMate's POST_INSTALL.md file",
+            "   (github.com/riftaway7-code/hackmate).",
+        ])
+        self.set_text("#post-steps", "\n".join(lines))
+
+    @work(thread=True, exclusive=True, group="report")
+    def save_report(self) -> None:
+        self.app.call_from_thread(self.set_text, "#post-msg", f"{self.sym.badge('wait')} " + L("Salvo il rapporto...", "Saving the report..."))
+        if not hs.REPORT_DIR.is_dir():
+            hs.probe_hardware()
+        ok, msg = hs.copy_report_to_stick(hs.REPORT_DIR)
+        self.app.call_from_thread(self.set_text, "#post-msg",
+                                  f"{self.sym.badge('ok' if ok else 'warn')} {escape(msg)}")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        bid = event.button.id
+        app = self.app
+        if bid == "report":
+            self.save_report()
+        elif bid == "hackmate":
+            app.finish(EXIT_HACKMATE)  # type: ignore[attr-defined]
+        elif bid == "restart":
+            hs.write(hs.RUN / "guide-stage", "")
+            self.goto(0)
+        elif bid == "primary":
+            app.ask_power(EXIT_POWEROFF)  # type: ignore[attr-defined]
+        elif bid == "reboot":
+            app.ask_power(EXIT_REBOOT)  # type: ignore[attr-defined]
+
+
+# --------------------------------------------------------------------------
+# Applicazione
+# --------------------------------------------------------------------------
+
+class LanguageScreen(Screen):
+    """La primissima schermata: Italiano o English. È l'unica scritta in
+    entrambe le lingue, perché ancora non si sa quale parla l'utente."""
+
+    def compose(self) -> ComposeResult:
+        yield Static("[b]HackMate-Live[/b]", id="trail")
+        with Vertical(id="lang-wrap"):
+            with Vertical(id="lang-box"):
+                yield Static("Lingua  /  Language", classes="dialog-title")
+                yield Static("Scegli la lingua con le frecce e premi Invio.\n"
+                             "Choose your language with the arrow keys and press Enter.")
+                yield OptionList(*[Option(name, id=code) for code, name in LANGS], id="lang-list")
+                yield Static("Si può cambiare anche dopo.  /  You can change it later.", classes="note")
+        yield Static("Frecce + Invio   /   Arrow keys + Enter", id="hint")
+
+    def on_mount(self) -> None:
+        lst = self.query_one("#lang-list", OptionList)
+        lst.highlighted = 0
+        lst.focus()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        self.app.language_picked(event.option.id or "it")  # type: ignore[attr-defined]
+
+
+SCREENS = [WelcomeScreen, NetScreen, HwScreen, UsbScreen, GoScreen]
+
+
+class Guide(App):
+    CSS = CSS
+    ENABLE_COMMAND_PALETTE = False
+    BINDINGS = [
+        Binding("f2", "keyboard", "Keyboard", priority=True),
+        Binding("f9", "menu", "Menu", priority=True),
+        Binding("ctrl+q", "menu", "Menu", show=False, priority=True),
+    ]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.text_mode = hs.text_mode()
+        if self.text_mode:
+            use_console_palette()
+        self.sym = Sym(self.text_mode)
+        self.state = hs.load_state()
+
+    # -- utilità -------------------------------------------------------------
+
+    def keymap_code(self) -> str:
+        return hs.current_keymap()
+
+    def keymap_label(self) -> str:
+        code = hs.current_keymap()
+        return dict(hs.KEYMAPS).get(code, code)
+
+    def goto(self, index: int) -> None:
+        index = max(0, min(index, len(SCREENS) - 1))
+        self.state["step"] = index
+        hs.save_state(self.state)
+        self.switch_screen(SCREENS[index]())
+
+    def finish(self, code: int) -> None:
+        hs.save_state(self.state)
+        self.exit(result=code)
+
+    def on_mount(self) -> None:
+        if self.text_mode:
+            self.screen.add_class("textmode")
+        if lang_chosen():
+            self.push_screen(self._first_screen())
+        else:
+            self.push_screen(LanguageScreen())
+
+    def _first_screen(self) -> Screen:
+        if hs.read(hs.RUN / "guide-stage") == "post":
+            return PostScreen()
+        step = self.state.get("step", 0)
+        if not isinstance(step, int) or not 0 <= step < len(SCREENS):
+            step = 0
+        # Dopo un riavvio del terminale si riparte dal passo in corso, ma mai
+        # direttamente dalle istruzioni finali senza una chiavetta scelta.
+        if step == 4 and not self.state.get("target"):
+            step = 3
+        return SCREENS[step]()
+
+    # -- lingua --------------------------------------------------------------
+
+    def language_picked(self, code: str) -> None:
+        """Scelta iniziale della lingua (dalla LanguageScreen)."""
+        set_lang(code)
+        hs.log(f"lingua scelta: {get_lang()}")
+        self.switch_screen(self._first_screen())
+        if get_lang() == "en" and hs.current_keymap() == "it":
+            # Chi sceglie l'inglese raramente ha una tastiera italiana: meglio
+            # chiederlo subito che scoprirlo scrivendo la password del Wi-Fi.
+            self.set_timer(0.3, lambda: self.action_keyboard(suggest="us"))
+
+    def action_language(self) -> None:
+        if isinstance(self.screen, (ModalScreen, LanguageScreen)):
+            return
+        current = get_lang()
+
+        def chosen(code: str | None) -> None:
+            if not code or code == current:
+                return
+            set_lang(code)
+            hs.log(f"lingua cambiata: {get_lang()}")
+            # Si ridisegna il passo in corso nella nuova lingua.
+            if isinstance(self.screen, PostScreen):
+                self.switch_screen(PostScreen())
+            else:
+                self.goto(self.state.get("step", 0) if isinstance(self.state.get("step"), int) else 0)
+
+        self.push_screen(ChoiceModal("Lingua  /  Language", list(LANGS), current=current), chosen)
+
+    def push_screen(self, screen, *args, **kwargs):  # type: ignore[override]
+        if self.text_mode:
+            screen.add_class("textmode")
+        return super().push_screen(screen, *args, **kwargs)
+
+    def switch_screen(self, screen):  # type: ignore[override]
+        if self.text_mode and not isinstance(screen, str):
+            screen.add_class("textmode")
+        return super().switch_screen(screen)
+
+    # -- azioni globali ------------------------------------------------------
+
+    def action_keyboard(self, suggest: str = "") -> None:
+        if isinstance(self.screen, (ModalScreen, LanguageScreen)):
+            return
+        current = hs.current_keymap()
+
+        def chosen(code: str | None) -> None:
+            if not code or code == current:
+                return
+            hs.set_keymap(code)
+            if self.text_mode:
+                self.notify(L("Tastiera", "Keyboard") + f": {self.keymap_label()}", timeout=3)
+                if isinstance(self.screen, WelcomeScreen):
+                    self.screen._label_keyboard()
+            else:
+                # Nel terminale grafico la tastiera si cambia riavviandolo:
+                # la guida riparte dallo stesso passo.
+                self.finish(EXIT_RESTART)
+
+        self.push_screen(ChoiceModal(
+            L("Che tastiera stai usando?", "Which keyboard are you using?"), list(hs.KEYMAPS),
+            L("Serve per scrivere correttamente la password del Wi-Fi e i simboli come  /  e  -",
+              "Needed to type the Wi-Fi password and symbols such as  /  and  -  correctly"),
+            suggest or current), chosen)
+
+    def action_menu(self) -> None:
+        if isinstance(self.screen, (ModalScreen, LanguageScreen)):
+            return
+        choices = [
+            ("stay", L("Torna alla guida", "Back to the guide")),
+            ("first", L("Ricomincia la guida dal primo passo", "Restart the guide from the first step")),
+            ("lang", "Lingua / Language: " + lang_name()),
+            ("hackmate", L("Avvia subito HackMate (salta la guida)", "Start HackMate now (skip the guide)")),
+            ("shell", L("Apri una shell di root (per esperti)", "Open a root shell (for experts)")),
+            ("reboot", L("Riavvia il computer", "Reboot the computer")),
+            ("poweroff", L("Spegni il computer", "Power off the computer")),
+        ]
+
+        def chosen(key: str | None) -> None:
+            if key == "first":
+                hs.write(hs.RUN / "guide-stage", "")
+                self.goto(0)
+            elif key == "lang":
+                self.set_timer(0.1, self.action_language)
+            elif key == "hackmate":
+                self.finish(EXIT_HACKMATE)
+            elif key == "shell":
+                self.finish(EXIT_SHELL)
+            elif key == "reboot":
+                self.ask_power(EXIT_REBOOT)
+            elif key == "poweroff":
+                self.ask_power(EXIT_POWEROFF)
+
+        self.push_screen(ChoiceModal("Menu", choices), chosen)
+
+    def ask_power(self, code: int) -> None:
+        off = code == EXIT_POWEROFF
+        title = (L("Spegnere il computer?", "Power off the computer?") if off
+                 else L("Riavviare il computer?", "Reboot the computer?"))
+        text = L("HackMate-Live non salva nulla sul computer: allo spegnimento sparisce dalla memoria.\n"
+                 "La chiavetta preparata resta com'è.",
+                 "HackMate-Live saves nothing on the computer: at power-off it vanishes from memory.\n"
+                 "The prepared stick stays as it is.")
+
+        def answer(yes: bool | None) -> None:
+            if yes:
+                self.finish(code)
+
+        self.push_screen(ConfirmModal(title, text, L("Spegni", "Power off") if off else L("Riavvia", "Reboot")),
+                         answer)
+
+
+def main() -> int:
+    try:
+        result = Guide().run()
+    except Exception:  # noqa: BLE001 - qualunque errore finisce nel registro
+        hs.log("errore non gestito:\n" + traceback.format_exc())
+        return 1
+    if isinstance(result, int):
+        return result
+    hs.log(f"la guida si è chiusa senza un codice valido: {result!r}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

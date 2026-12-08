@@ -1,0 +1,10 @@
+#!/bin/sh
+# Wrapper: avvia HackMate come root dalla sua cartella.
+#   hackmate              interfaccia testuale (TUI)
+#   hackmate --doctor ... e le altre opzioni di HackMate vengono passate tali e quali
+if [ "$(id -u)" != 0 ]; then
+	echo "HackMate richiede i privilegi di root." >&2
+	exit 1
+fi
+cd /opt/hackmate || exit 1
+exec python3 src/hackmate.py "$@"
