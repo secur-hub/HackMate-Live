@@ -139,7 +139,7 @@ tests/
   test_hmlsys.py              rete, Wi-Fi, chiavette
   test_hwprobe_*.py           la sonda hardware su macchine simulate
 .github/workflows/            build della ISO e Release automatiche su GitHub
-docs/                         come-costruire, come-usare, limitazioni
+docs/                         come costruire, come usare, limitazioni (it/en)
 iso/                          qui finisce la ISO (non versionata)
 ```
 

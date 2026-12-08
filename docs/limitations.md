@@ -1,0 +1,145 @@
+**English** · [Italiano](limitazioni.md)
+
+# Known limitations
+
+This document lists frankly what HackMate-Live does **not** do, what could
+not be verified and where care is advisable.
+
+## What was verified and what was not
+
+The project was developed and tested in an environment without physical
+hardware: all tests were run in **QEMU with software emulation** (no KVM).
+
+Verified in a virtual machine:
+
+- complete, repeatable build of the ISO (about 425 MB);
+- **UEFI** boot (OVMF) from CD: graphical GRUB menu, initramfs, copy to
+  RAM, OpenRC, graphical session (cage + foot on `simpledrm`), step-by-step
+  guide, hardware probe, HackMate start and return to the guide;
+- **Legacy BIOS** boot (SeaBIOS): kernel, initramfs, OpenRC, automatic
+  fallback to the text console when there is no framebuffer;
+- automatic fallback from graphics to text when the graphical session does
+  not start (really exercised: the first build lacked `seatd`);
+- hardware probe: more than 200 automated tests on simulated `/sys` and
+  `/proc` trees of five reference machines, plus the real run in the VM.
+
+**Not** verified, because it was not possible here:
+
+- **booting on real computers** (graphics cards, keyboards, sticks,
+  vendor UEFI firmware): choosing `nomodeset` + `simpledrm` is as
+  conservative as it gets, but only real use can confirm it;
+- **real Wi-Fi**: the code that drives `wpa_supplicant` was tested only in
+  its logic (parsing of results, key derivation), not with a real adapter;
+- **HackMate's download and write step** (OpenCore, kexts, macOS Recovery,
+  formatting the stick): the test virtual machine had no Internet access.
+  HackMate was started up to its first screens;
+- **real boot times**: under software emulation the boot takes about
+  2 minutes; on real hardware the estimate is 20-40 seconds (the kernel and
+  the 390 MB copy to RAM from a USB 3 stick take a few seconds, OpenRC has
+  its dependencies precomputed), but it is an **estimate, not a
+  measurement**;
+- **low-level reads on real hardware** (MSR 0xE2 for CFG Lock, EFI
+  variables, audio codecs behind SOF drivers): verified only with simulated
+  files.
+
+## Limits of HackMate-Live
+
+- **x86_64 only.** No ARM, no 32-bit.
+- **Memory**: below 3 GB of RAM the system is not copied to memory and the
+  boot stick must stay plugged in (a second stick is needed as the target).
+  Below 2 GB the macOS download (700 MB, kept in RAM) may not fit.
+- **No persistence**: everything lives in RAM. At power-off everything is
+  lost except what was written to the target stick. This is a choice: no
+  state to corrupt, no data left behind.
+- **Secure Boot**: the ISO is not signed. It must be turned off in the BIOS
+  (for macOS it has to be off anyway).
+- **Ventoy and the like**: not guaranteed. The initramfs looks for media
+  labelled `HACKMATE_LIVE`; write the ISO directly to the stick (Rufus in
+  DD mode, balenaEtcher, `dd`).
+- **SD cards in built-in readers**: cannot be used as the target, because
+  HackMate only lists devices with USB transport.
+- **Wi-Fi**:
+  - adapters without a free driver (some Broadcom ones) or whose firmware
+    is not included do not work: use a cable or the USB tethering of an
+    Android phone;
+  - company/university networks with a user name (802.1X/EAP, eduroam) and
+    networks with a sign-in page (hotels) are not supported;
+  - iPhone USB tethering is not supported (it would need `usbmuxd`).
+- **Included firmware**: only that of the most common network adapters
+  (Intel, Realtek, Atheros, MediaTek, wired Broadcom). Native AMD/NVIDIA
+  video drivers were removed to keep the size down: the screen uses the
+  firmware framebuffer, which is enough for a character interface. The
+  "Native video drivers" entry is therefore useful almost only for Intel
+  graphics.
+- **Language**: the guide is in Italian and English (chosen at startup);
+  HackMate is in English (it also has Spanish, Portuguese and Chinese, but
+  the bundled font does not contain the ideographs). The guide provides a
+  cheat sheet screen by screen. The English translation was checked with
+  the automated tests and in a virtual machine, not by a native speaker.
+- **Size**: about 425 MB. More than the 150-200 MB of a minimal Alpine
+  because the graphical terminal brings in Mesa and LLVM (wlroots
+  dependencies even when rendering is software-only) and because Wi-Fi
+  firmware is included. It stays under the 600-700 MB limit of the
+  specification.
+
+## Limits that come from HackMate
+
+HackMate-Live starts HackMate; it does not replace it.
+
+- **Hardware compatibility with macOS**: it is what it is. Recent NVIDIA
+  cards, many Wi-Fi adapters, some SSDs (Samsung PM981/PM991, Micron 2200S)
+  and quite a few laptops do not work or only half work. The guide says so
+  before you start, when it can recognise it.
+- **Automatic update**: at startup HackMate is updated from GitHub to the
+  latest version of the `main` branch. This is what HackMate does by itself
+  as well, and it lets an old ISO run a recent HackMate; but it means
+  running code newer than what was in the ISO at build time. If the new
+  version does not start, the guide offers to go back to the bundled one;
+  with `hml.noupdate` no update takes place.
+- **Screens that are not always linear**: HackMate's stick list does not
+  refresh by itself (that is why the guide makes you choose the stick
+  *beforehand*), and the final confirmation requires typing a phrase
+  containing `/`, awkward on some keyboards (the guide reminds you how to
+  type it).
+- **Data sent**: HackMate contacts GitHub (updates, public project
+  statistics) and Apple's servers (Recovery download). At startup it asks
+  whether to share a hardware summary with its public database: you can
+  answer no without losing anything. HackMate-Live itself sends nothing: it
+  only makes a test connection to GitHub and to Apple to check that the
+  Internet works.
+
+## Limits of the hardware probe (`hwprobe`)
+
+The probe reads CPUID, PCI configuration space, SMBIOS and ACPI tables, HDA
+codecs, EFI variables and MSRs directly, and corrects some systematic
+errors of HackMate's detection on Linux (see the README). It is more
+precise than reading the output of `lspci`/`dmesg`, but:
+
+- **it has not been tested on real hardware** (see above);
+- some tables were compiled from memory out of public sources and may
+  contain errors or be incomplete: the *stepping* distinction of Intel
+  06_8E/06_9E CPUs, the mapping of some Ethernet controllers (Killer
+  E2600/E3000, 82579, 82574L) to kexts, the Realtek codec exceptions, the
+  list of problematic NVMe SSDs;
+- on laptops with SOF audio the HDA codec is visible only if the classic
+  HDA driver manages to load (the ISO forces it with
+  `snd_intel_dspcfg dsp_driver=1`, not verified on real hardware);
+- CFG Lock can be read only on real Intel CPUs, not in a virtual machine;
+- when the probe and HackMate disagree but the data is not certain, the
+  probe does **not** correct: it notes it in the report. The corrections
+  applied are listed in the guide and in the report saved on the stick
+  (`HackMate-Live-Report/`), so they can always be checked;
+- the report contains, in the file `dmi/DMI.bin`, the machine's serial
+  number and UUID: keep that in mind before sharing it. `facts.json` and
+  the text report contain no serial numbers or MAC addresses.
+
+## Warnings
+
+- Installing macOS on non-Apple hardware may violate the macOS license.
+  HackMate-Live is a technical tool: how you use it is your responsibility.
+- The target stick is **erased**. The guide does all it can to prevent
+  mistakes (it shows brand, size and contents, warns if other USB disks
+  are plugged in, disconnects the boot stick), but the final confirmation
+  in HackMate is yours: read the device name before typing `WRITE`.
+- Installing macOS (later, from the stick you created) erases the disk you
+  choose in Disk Utility. Back up your data first.

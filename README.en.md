@@ -32,7 +32,7 @@ install, no login and no commands.
 > and BIOS). It could not be tested on real computers, nor could HackMate's
 > final download/write step be tested (the test VM had no Internet access).
 > The details, with no sugar-coating, are in
-> [docs/limitazioni.md](docs/limitazioni.md) (in Italian).
+> [docs/limitations.md](docs/limitations.md).
 
 ## Three steps
 
@@ -48,11 +48,11 @@ install, no login and no commands.
    ```
 3. **Boot the computer from the stick** and follow the guide.
 
-Documentation (in Italian; the guide on the stick itself is bilingual):
+Documentation:
 
-- [docs/come-usare.md](docs/come-usare.md) – for those who use the stick;
-- [docs/come-costruire.md](docs/come-costruire.md) – build, options, tests;
-- [docs/limitazioni.md](docs/limitazioni.md) – what it does not do and what
+- [docs/how-to-use.md](docs/how-to-use.md) – for those who use the stick;
+- [docs/how-to-build.md](docs/how-to-build.md) – build, options, tests;
+- [docs/limitations.md](docs/limitations.md) – what it does not do and what
   has not been verified.
 
 ## What the user sees
@@ -136,7 +136,7 @@ tests/
   test_hmlsys.py              network, Wi-Fi, sticks
   test_hwprobe_*.py           the hardware probe on simulated machines
 .github/workflows/            ISO build and Releases on GitHub
-docs/                         how to build, how to use, limitations (Italian)
+docs/                         how to build, how to use, limitations (it/en)
 iso/                          the ISO ends up here (not versioned)
 ```
 
@@ -271,7 +271,7 @@ Completion criteria of the specification:
 | ISO under 600-700 MB | yes: about 425 MB |
 | HackMate within 30-40 seconds | **estimated, not measured**: without KVM, emulation is 10-20 times slower than real hardware (about 2 minutes in the test VM) |
 | errors handled understandably | yes: graphics → text fallback, network guidance, recovery menu if HackMate or the guide close badly |
-| limitations documented | [docs/limitazioni.md](docs/limitazioni.md) |
+| limitations documented | [docs/limitations.md](docs/limitations.md) |
 
 ## Security and privacy
 

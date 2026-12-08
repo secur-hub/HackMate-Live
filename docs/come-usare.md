@@ -1,3 +1,5 @@
+[English](how-to-use.md) · **Italiano**
+
 # Come usare HackMate-Live
 
 HackMate-Live è una chiavetta avviabile: accendi il computer dalla chiavetta

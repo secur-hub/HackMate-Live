@@ -1,3 +1,5 @@
+[English](limitations.md) · **Italiano**
+
 # Limitazioni note
 
 Questo documento elenca con franchezza cosa HackMate-Live **non** fa, cosa
