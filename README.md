@@ -50,6 +50,12 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
    ```
 3. **Avvia il computer dalla chiavetta** e segui la guida.
 
+**Quale macOS?** Fino a **macOS Tahoe (26)**, l'ultima versione pubblicata
+da Apple per processori Intel, e le precedenti (Sequoia, Sonoma, Ventura,
+Monterey...) per i computer meno recenti. macOS 27 e successivi esistono
+solo per Apple Silicon e non si possono installare su un PC con nessun
+metodo: vedi [quale versione di macOS](docs/come-usare.md#quale-versione-di-macos).
+
 Documentazione:
 
 - [docs/come-usare.md](docs/come-usare.md) – per chi usa la chiavetta;

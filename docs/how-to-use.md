@@ -109,6 +109,33 @@ report" copies the full hardware report to the stick (folder
   HackMate-Live keeps working until you power off; to use it again you will
   have to write the ISO again.
 
+## Which macOS version?
+
+You choose the version inside HackMate (screen 4, "macOS version").
+HackMate suggests the one suited to your computer: when in doubt, keep the
+suggested one.
+
+| Version | Intel processor required (according to HackMate) |
+|---|---|
+| **macOS Tahoe (26)** – the newest one that can be installed | 7th generation or later; an NVIDIA card, if present, must be disabled in the BIOS |
+| macOS Sequoia (15), Sonoma (14) | 7th generation or later |
+| macOS Ventura (13) | 6th generation or later |
+| macOS Monterey (12) | from the 2nd generation: it is the last one for processors older than Skylake |
+| macOS Big Sur (11) and earlier, down to Yosemite (10.10) | for older computers |
+
+With AMD Ryzen processors and with some graphics cards (NVIDIA in
+particular) the list gets shorter: HackMate shows only the versions that
+are possible.
+
+**macOS 27 and later cannot be installed on a PC**, neither with HackMate
+nor with any other method: Apple declared macOS Tahoe (26) the last version
+for Intel processors, and from 27 onwards macOS exists only for Macs with
+Apple Silicon. This is not a limit of HackMate-Live: there is no macOS 27
+that a PC could run.
+
+The exact list depends on HackMate, which updates itself at startup: if it
+changes, what you see on the screen is what counts.
+
 ## Useful keys
 
 | Key | What it does |

@@ -107,6 +107,32 @@ aiuto.
   chiavetta di macOS. HackMate-Live continua a funzionare fino allo
   spegnimento; per riusarlo dovrai riscrivere la ISO.
 
+## Quale versione di macOS?
+
+La versione si sceglie dentro HackMate (schermata 4, «macOS version»).
+HackMate propone quella adatta al tuo computer: in caso di dubbio tieni
+quella suggerita.
+
+| Versione | Processore Intel richiesto (secondo HackMate) |
+|---|---|
+| **macOS Tahoe (26)** – la più recente installabile | 7ª generazione o successiva; l'eventuale scheda NVIDIA va disattivata nel BIOS |
+| macOS Sequoia (15), Sonoma (14) | 7ª generazione o successiva |
+| macOS Ventura (13) | 6ª generazione o successiva |
+| macOS Monterey (12) | dalla 2ª generazione: è l'ultima per i processori precedenti a Skylake |
+| macOS Big Sur (11) e precedenti, fino a Yosemite (10.10) | per i computer più vecchi |
+
+Con i processori AMD Ryzen e con alcune schede video (NVIDIA in particolare)
+l'elenco si restringe: è HackMate a mostrare solo le versioni possibili.
+
+**macOS 27 e successivi non si possono installare su un PC**, né con
+HackMate né con altri metodi: Apple ha dichiarato macOS Tahoe (26) l'ultima
+versione per processori Intel, e dalla 27 macOS esiste solo per i Mac con
+processore Apple Silicon. Non è un limite di HackMate-Live: non esiste una
+versione di macOS 27 che un PC possa eseguire.
+
+L'elenco esatto dipende da HackMate, che si aggiorna da solo all'avvio: se
+cambia, vale quello che vedi sullo schermo.
+
 ## Tasti utili
 
 | Tasto | Cosa fa |
