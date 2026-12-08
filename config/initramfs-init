@@ -1,0 +1,222 @@
+#!/bin/sh
+# HackMate-Live — init dell'initramfs.
+#
+# Compito: trovare il supporto di avvio (etichetta HACKMATE_LIVE), montare
+# il rootfs squashfs con un overlay scrivibile in RAM e passare il controllo
+# a OpenRC. Se la RAM basta, lo squashfs viene copiato in RAM ("toram") e la
+# chiavetta di avvio viene liberata.
+#
+# Parametri kernel riconosciuti:
+#   hml.label=NOME   etichetta del supporto di avvio (default HACKMATE_LIVE)
+#   hml.toram=auto|yes|no   copia in RAM (default auto: sì se RAM >= 3 GB)
+#   hml.wait=SECONDI tempo massimo di attesa del supporto (default 45)
+#   hml.shell        apre una shell di emergenza prima di cercare il supporto
+#   hml.init=PERCORSO programma da avviare al posto di /sbin/init (debug)
+#   hml.text         (letto più tardi dalla sessione) forza la console testuale
+#   quiet            nasconde i messaggi di dettaglio
+
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+LABEL=HACKMATE_LIVE
+TORAM=auto
+WAIT=45
+QUIET=no
+WANT_SHELL=no
+INIT=/sbin/init
+SQUASH_REL=live/rootfs.squashfs
+MIN_TORAM_KB=3000000
+
+/bin/busybox mkdir -p /proc /sys /dev /run /tmp /newroot /usr/bin /usr/sbin
+/bin/busybox --install -s
+/bin/busybox mount -t proc -o noexec,nosuid,nodev proc /proc
+/bin/busybox mount -t sysfs -o noexec,nosuid,nodev sysfs /sys
+/bin/busybox mount -t devtmpfs -o exec,nosuid,mode=0755,size=2M devtmpfs /dev 2>/dev/null \
+	|| /bin/busybox mount -t tmpfs -o exec,nosuid,mode=0755,size=2M tmpfs /dev
+[ -c /dev/null ] || mknod -m 666 /dev/null c 1 3
+[ -c /dev/console ] || mknod -m 600 /dev/console c 5 1
+[ -c /dev/kmsg ] || mknod -m 660 /dev/kmsg c 1 11
+mount -t tmpfs -o nosuid,nodev,mode=0755 tmpfs /run
+exec </dev/console >/dev/console 2>&1
+
+# shellcheck disable=SC2013
+for opt in $(cat /proc/cmdline); do
+	case "$opt" in
+		hml.label=*) LABEL=${opt#hml.label=} ;;
+		hml.toram=*) TORAM=${opt#hml.toram=} ;;
+		hml.wait=*) WAIT=${opt#hml.wait=} ;;
+		hml.shell) WANT_SHELL=yes ;;
+		hml.lang=it | hml.lang=en) HLANG=${opt#hml.lang=} ;;
+		hml.init=*) INIT=${opt#hml.init=} ;;
+		quiet) QUIET=yes ;;
+	esac
+done
+
+C_TITLE='\033[1;36m'
+C_OK='\033[1;32m'
+C_ERR='\033[1;31m'
+C_OFF='\033[0m'
+
+# L 'italiano' 'english': la lingua si sceglie più tardi, nella guida; qui si
+# usa quella indicata con hml.lang=, altrimenti entrambe.
+L() {
+	case "${HLANG:-}" in
+		it) printf '%s' "$1" ;;
+		en) printf '%s' "$2" ;;
+		*) printf '%s  /  %s' "$1" "$2" ;;
+	esac
+}
+say() { printf '%b  HackMate-Live%b  %s\n' "$C_TITLE" "$C_OFF" "$*"; }
+detail() { [ "$QUIET" = yes ] || printf '                 %s\n' "$*"; }
+klog() { echo "hackmate-live-init: $*" >/dev/kmsg 2>/dev/null; }
+
+emergency() {
+	# $1 = messaggio in italiano, $2 = in inglese
+	if [ "${HLANG:-}" != en ]; then
+		printf '\n%b  ERRORE DI AVVIO%b\n\n' "$C_ERR" "$C_OFF"
+		printf '  %s\n\n' "$1"
+		cat <<-EOF
+		  Cosa puoi provare:
+		    1. Spegni il PC, sposta la chiavetta su un'altra porta USB
+		       (meglio una porta USB 2.0, di solito nera) e riavvia.
+		    2. Riscrivi la chiavetta HackMate-Live e riprova.
+		    3. Nel menu di avvio scegli "Meno di 4 GB di RAM".
+
+		  Si apre ora una shell di emergenza (per utenti esperti).
+		  Scrivi "reboot -f" per riavviare, "poweroff -f" per spegnere.
+
+		EOF
+	fi
+	if [ "${HLANG:-}" != it ]; then
+		printf '\n%b  BOOT ERROR%b\n\n' "$C_ERR" "$C_OFF"
+		printf '  %s\n\n' "$2"
+		cat <<-EOF
+		  Things you can try:
+		    1. Power off the PC, move the stick to another USB port
+		       (a USB 2.0 port, usually black, is best) and restart.
+		    2. Write the HackMate-Live stick again and retry.
+		    3. In the boot menu choose "Less than 4 GB of RAM".
+
+		  An emergency shell opens now (for expert users).
+		  Type "reboot -f" to restart, "poweroff -f" to power off.
+
+		EOF
+	fi
+	klog "emergency: $1"
+	setsid sh -c 'exec sh </dev/console >/dev/console 2>&1' || sh
+	reboot -f
+}
+
+printf '\n'
+say "$(L 'Avvio in corso...' 'Starting...')"
+klog "start (label=$LABEL toram=$TORAM)"
+
+# Driver indispensabili per raggiungere il supporto di avvio. Il resto lo
+# carica nlplug-findfs seguendo gli uevent del kernel (modalias).
+# shellcheck disable=SC2046
+modprobe -a -q loop squashfs overlay simpledrm isofs vfat nls_cp437 nls_utf8 \
+	sd_mod sr_mod usb_storage uas usbhid hid_generic 2>/dev/null
+
+[ "$WANT_SHELL" = yes ] && {
+	say "$(L "Shell richiesta con hml.shell: esci con 'exit' per proseguire." \
+		"Shell requested with hml.shell: type 'exit' to continue.")"
+	setsid sh -c 'exec sh </dev/console >/dev/console 2>&1'
+}
+
+say "$(L 'Cerco la chiavetta di avvio...' 'Looking for the boot stick...')"
+found=""
+waited=0
+# Primo tentativo: nlplug-findfs carica i driver via modalias e termina
+# appena compare il filesystem con l'etichetta richiesta.
+nlplug-findfs -p /sbin/mdev -t 10000 "LABEL=$LABEL" >/dev/null 2>&1
+while :; do
+	found=$(findfs "LABEL=$LABEL" 2>/dev/null) && [ -n "$found" ] && break
+	found=""
+	[ "$waited" -ge "$WAIT" ] && break
+	# Le chiavette lente compaiono in ritardo: riprova a intervalli brevi.
+	nlplug-findfs -p /sbin/mdev -t 3000 "LABEL=$LABEL" >/dev/null 2>&1
+	sleep 1
+	waited=$((waited + 4))
+	detail "$(L "ancora in attesa del supporto di avvio (${waited}s)..." "still waiting for the boot media (${waited}s)...")"
+done
+[ -n "$found" ] || emergency "Non trovo la chiavetta di avvio (etichetta $LABEL) dopo ${WAIT} secondi." \
+	"The boot stick (label $LABEL) was not found after ${WAIT} seconds."
+detail "$(L 'supporto di avvio' 'boot media'): $found"
+klog "boot media $found"
+
+mkdir -p /run/live/media /run/live/ro /run/live/rw /run/hml
+mounted=no
+for fstype in iso9660 vfat ext4 auto; do
+	if [ "$fstype" = auto ]; then
+		mount -o ro "$found" /run/live/media 2>/dev/null && mounted=yes
+	else
+		mount -t "$fstype" -o ro "$found" /run/live/media 2>/dev/null && mounted=yes
+	fi
+	[ "$mounted" = yes ] && break
+done
+[ "$mounted" = yes ] || emergency "Non riesco a leggere la chiavetta di avvio ($found)." \
+	"The boot stick ($found) cannot be read."
+[ -f "/run/live/media/$SQUASH_REL" ] || emergency "Sulla chiavetta manca il file di sistema ($SQUASH_REL)." \
+	"The system file ($SQUASH_REL) is missing from the stick."
+
+# Disco "padre" del supporto di avvio (es. /dev/sdb1 -> sdb): serve alla
+# procedura guidata per non proporlo come destinazione per errore.
+bootdisk=""
+devname=${found#/dev/}
+if [ -e "/sys/class/block/$devname/partition" ]; then
+	parent=$(readlink -f "/sys/class/block/$devname/..") && bootdisk=${parent##*/}
+else
+	bootdisk=$devname
+fi
+echo "$found" >/run/hml/bootdev
+echo "$bootdisk" >/run/hml/bootdisk
+
+memkb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+sqkb=$(du -k "/run/live/media/$SQUASH_REL" | awk '{print $1}')
+case "$TORAM" in
+	yes | no) ;;
+	*)
+		if [ "${memkb:-0}" -ge "$MIN_TORAM_KB" ]; then TORAM=yes; else TORAM=no; fi
+		;;
+esac
+
+squash="/run/live/media/$SQUASH_REL"
+if [ "$TORAM" = yes ]; then
+	say "$(L 'Carico il sistema in memoria' 'Loading the system into memory') ($((sqkb / 1024)) MB)..."
+	mkdir -p /run/live/ram
+	if mount -t tmpfs -o "size=$((sqkb + 8192))k,mode=0755" tmpfs /run/live/ram \
+		&& cp "/run/live/media/$SQUASH_REL" /run/live/ram/rootfs.squashfs; then
+		squash=/run/live/ram/rootfs.squashfs
+		umount /run/live/media 2>/dev/null && rmdir /run/live/media 2>/dev/null
+		echo ram >/run/hml/mode
+	else
+		detail "$(L 'copia in memoria non riuscita: proseguo dalla chiavetta' \
+			'copy to memory failed: continuing from the stick')"
+		umount /run/live/ram 2>/dev/null
+		TORAM=no
+	fi
+fi
+[ "$TORAM" = yes ] || echo media >/run/hml/mode
+klog "mode $(cat /run/hml/mode)"
+
+mount -t squashfs -o ro,loop "$squash" /run/live/ro \
+	|| emergency "Il file di sistema è danneggiato: riscrivi la chiavetta HackMate-Live." \
+		"The system file is damaged: write the HackMate-Live stick again."
+
+# Overlay scrivibile in RAM: qui finiscono anche i download di HackMate
+# (/tmp, /root). tmpfs occupa memoria solo per quello che viene scritto.
+mount -t tmpfs -o size=85%,mode=0755 tmpfs /run/live/rw \
+	|| emergency "Impossibile creare l'area di lavoro in memoria." \
+		"Could not create the work area in memory."
+mkdir -p /run/live/rw/upper /run/live/rw/work
+mount -t overlay -o lowerdir=/run/live/ro,upperdir=/run/live/rw/upper,workdir=/run/live/rw/work \
+	overlay /newroot || emergency "Impossibile preparare il sistema (overlay)." \
+	"Could not prepare the system (overlay)."
+
+mkdir -p /newroot/run /newroot/proc /newroot/sys /newroot/dev
+mount -o move /run /newroot/run
+mount -o move /proc /newroot/proc
+mount -o move /sys /newroot/sys
+mount -o move /dev /newroot/dev
+
+printf '%b  HackMate-Live%b  %s\n' "$C_OK" "$C_OFF" "$(L 'Sistema pronto, avvio dei servizi...' 'System ready, starting services...')"
+exec switch_root /newroot "$INIT"

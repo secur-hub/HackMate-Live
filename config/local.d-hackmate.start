@@ -1,0 +1,18 @@
+#!/bin/sh
+# Metodo ALTERNATIVO di autostart (non attivo di default).
+#
+# HackMate-Live usa il servizio OpenRC /etc/init.d/hackmate. Se preferisci il
+# meccanismo "local.d" di OpenRC:
+#   rc-update del hackmate default
+#   chmod +x /etc/local.d/hackmate.start
+#   rc-update add local default
+# OpenRC esegue gli script eseguibili di /etc/local.d/*.start a fine avvio.
+# Qui il launcher viene mandato in background con un ciclo di riavvio, perché
+# local.d non supervisiona i processi.
+
+(
+	while :; do
+		/usr/local/bin/hackmate-launcher >>/var/log/hackmate-launcher.log 2>&1
+		sleep 1
+	done
+) &

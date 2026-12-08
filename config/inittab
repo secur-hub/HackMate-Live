@@ -1,0 +1,15 @@
+# /etc/inittab di HackMate-Live
+#
+# Nessun login: lo schermo principale (tty1) è gestito dal servizio OpenRC
+# "hackmate". tty2 e tty3 offrono una shell di root di emergenza
+# (Ctrl+Alt+F2 / Ctrl+Alt+F3, poi Invio).
+
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+
+tty2::askfirst:-/bin/sh
+tty3::askfirst:-/bin/sh
+
+::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/openrc shutdown

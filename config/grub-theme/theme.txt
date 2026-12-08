@@ -1,0 +1,82 @@
+# Tema del menu di avvio di HackMate-Live.
+
+title-text: ""
+desktop-color: "#0d1117"
+terminal-font: "HML Regular 16"
+terminal-left: "10%"
+terminal-top: "10%"
+terminal-width: "80%"
+terminal-height: "80%"
+
++ label {
+	top = 9%
+	left = 0
+	width = 100%
+	align = "center"
+	text = "HackMate-Live"
+	font = "HML Bold 40"
+	color = "#58a6ff"
+}
+
++ label {
+	top = 9%+62
+	left = 0
+	width = 100%
+	align = "center"
+	text = "Chiavetta di installazione macOS  /  macOS install stick"
+	font = "HML Regular 16"
+	color = "#c9d1d9"
+}
+
++ label {
+	top = 9%+100
+	left = 0
+	width = 100%
+	align = "center"
+	text = "Parte da solo tra pochi secondi  /  Starts by itself in a few seconds"
+	font = "HML Regular 16"
+	color = "#8b949e"
+}
+
++ boot_menu {
+	left = 6%
+	top = 32%
+	width = 88%
+	height = 48%
+	item_font = "HML Regular 20"
+	item_color = "#c9d1d9"
+	selected_item_font = "HML Regular 20"
+	selected_item_color = "#ffffff"
+	item_height = 34
+	item_padding = 12
+	item_spacing = 4
+	icon_width = 0
+	icon_height = 0
+	item_icon_space = 0
+	selected_item_pixmap_style = "select_*.png"
+	scrollbar = false
+}
+
++ progress_bar {
+	id = "__timeout__"
+	left = 6%
+	top = 82%
+	width = 88%
+	height = 26
+	font = "HML Regular 16"
+	text_color = "#ffffff"
+	fg_color = "#1f6feb"
+	bg_color = "#21262d"
+	border_color = "#30363d"
+	text = "Avvio automatico / Starting in  %d s"
+}
+
++ label {
+	top = 90%
+	left = 0
+	width = 100%
+	align = "center"
+	text = "Frecce + Invio  /  Arrow keys + Enter   -   v@VERSION@"
+	font = "HML Regular 16"
+	color = "#8b949e"
+}

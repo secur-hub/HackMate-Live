@@ -1,0 +1,7 @@
+# Configurazione di rete di HackMate-Live.
+#
+# Qui c'è solo il loopback: le interfacce reali (cavo e Wi-Fi) sono gestite
+# da dhcpcd, che richiede un indirizzo via DHCP su ogni interfaccia non
+# appena ha portante, anche se il cavo viene collegato dopo l'avvio.
+auto lo
+iface lo inet loopback

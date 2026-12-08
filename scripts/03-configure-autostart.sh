@@ -1,0 +1,73 @@
+#!/bin/sh
+# Fase 3 — copia rootfs-overlay/ e i file di config/ nel rootfs, configura
+# l'avvio automatico di HackMate e abilita i servizi OpenRC.
+set -eu
+. /src/scripts/lib.sh
+trap umount_target EXIT
+mount_target
+
+log "Copio rootfs-overlay/"
+cp -R "$SRC/rootfs-overlay/." "$T/"
+# Residui di eventuali prove fatte sul computer di build.
+find "$T/usr/local/lib/hackmate-live" -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null || true
+find "$T/usr/local" "$T/etc/hackmate-live" -name '.gitkeep' -delete 2>/dev/null || true
+chmod 755 "$T"/usr/local/bin/*
+
+log "Installo servizio, launcher e configurazioni"
+install -m 755 "$SRC/config/hackmate.initd" "$T/etc/init.d/hackmate"
+install -m 755 "$SRC/config/hackmate-launcher.sh" "$T/usr/local/bin/hackmate-launcher"
+mkdir -p "$T/etc/local.d" "$T/etc/network"
+# Metodo alternativo: installato ma NON eseguibile (vedi il file).
+install -m 644 "$SRC/config/local.d-hackmate.start" "$T/etc/local.d/hackmate.start"
+install -m 644 "$SRC/config/interfaces" "$T/etc/network/interfaces"
+install -m 644 "$SRC/config/inittab" "$T/etc/inittab"
+
+mkdir -p "$T/etc/hackmate-live"
+echo "$DEFAULT_KEYMAP" >"$T/etc/hackmate-live/keymap"
+kver=$(kernel_version)
+hm_commit=$(sed -n "s/^HACKMATE_BUILD_COMMIT='\(.*\)'/\1/p" "$T/etc/hackmate-live/hackmate.conf")
+cat >"$T/etc/hackmate-live/release" <<REL
+HML_VERSION='$HML_VERSION'
+HML_BUILD_DATE='$BUILD_DATE'
+HML_ALPINE='$ALPINE_BRANCH'
+HML_KERNEL='$kver'
+HML_HACKMATE_COMMIT='$hm_commit'
+REL
+
+echo hackmate-live >"$T/etc/hostname"
+cat >"$T/etc/hosts" <<'HOSTS'
+127.0.0.1	localhost hackmate-live
+::1		localhost hackmate-live
+HOSTS
+: >"$T/etc/motd"
+# Il sistema vive in RAM: non c'è nulla da montare da disco. La riga "noauto"
+# serve solo a evitare l'avviso "empty fstab" di OpenRC durante l'avvio.
+cat >"$T/etc/fstab" <<'FSTAB'
+tmpfs	/dev/shm	tmpfs	noauto,nosuid,nodev	0 0
+FSTAB
+
+# dhcpcd: non bloccare l'avvio in attesa di un indirizzo (cavo scollegato)
+# e non perdere secondi nel controllo ARP dell'indirizzo ricevuto.
+if [ -f "$T/etc/dhcpcd.conf" ] && ! grep -q '^# HackMate-Live' "$T/etc/dhcpcd.conf"; then
+	cat >>"$T/etc/dhcpcd.conf" <<'DHCP'
+
+# HackMate-Live
+background
+noarp
+DHCP
+fi
+
+log "Abilito i servizi OpenRC"
+add_service() {
+	if [ -e "$T/etc/init.d/$1" ]; then
+		in_target rc-update add "$1" "$2" >/dev/null
+	else
+		warn "servizio $1 non presente: saltato"
+	fi
+}
+for s in devfs dmesg udev udev-trigger; do add_service "$s" sysinit; done
+for s in modules sysctl hostname bootmisc syslog networking; do add_service "$s" boot; done
+for s in dhcpcd acpid hackmate; do add_service "$s" default; done
+for s in mount-ro killprocs; do add_service "$s" shutdown; done
+
+in_target rc-update show | sed 's/^/     /'

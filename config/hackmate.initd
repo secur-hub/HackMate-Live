@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+# Servizio OpenRC che avvia HackMate-Live sullo schermo principale.
+#
+# Il launcher è tenuto in vita da supervise-daemon: se l'interfaccia si chiude
+# (uscita da HackMate, cambio tastiera, errore grafico) viene rilanciata.
+
+name="HackMate"
+description="Procedura guidata HackMate-Live e HackMate"
+
+supervisor=supervise-daemon
+command="/usr/local/bin/hackmate-launcher"
+respawn_delay=1
+respawn_max=0
+output_log="/var/log/hackmate-launcher.log"
+error_log="/var/log/hackmate-launcher.log"
+
+depend() {
+	# Volutamente NON «need net»: senza cavo di rete il servizio non
+	# partirebbe mai e l'utente resterebbe davanti a uno schermo vuoto.
+	# La rete (cavo o Wi-Fi) la gestisce la procedura guidata.
+	use net dhcpcd
+	after udev udev-trigger bootmisc hostname dhcpcd acpid syslog
+}

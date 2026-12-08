@@ -1,0 +1,84 @@
+# Pacchetti installati nel sistema live (uno per riga, '#' = commento).
+# Tenere la lista corta: ogni pacchetto finisce nella ISO.
+
+# --- Sistema di base -------------------------------------------------------
+alpine-base
+openrc
+busybox
+busybox-openrc
+busybox-suid
+eudev
+eudev-hwids
+udev-init-scripts
+udev-init-scripts-openrc
+kmod
+gcompat
+
+# --- Kernel e firmware -----------------------------------------------------
+# Il firmware è scelto a mano: solo schede di rete cablate e Wi-Fi.
+# (linux-firmware-none evita che il kernel si porti dietro tutto linux-firmware.)
+linux-lts
+mkinitfs
+linux-firmware-none
+linux-firmware-intel
+linux-firmware-rtl_nic
+linux-firmware-rtlwifi
+linux-firmware-rtw88
+linux-firmware-rtw89
+linux-firmware-ath9k_htc
+linux-firmware-ath10k
+linux-firmware-ath11k
+linux-firmware-mediatek
+linux-firmware-brcm
+linux-firmware-bnx2
+linux-firmware-tigon
+linux-firmware-e100
+wireless-regdb
+
+# --- Rete ------------------------------------------------------------------
+dhcpcd
+dhcpcd-openrc
+wpa_supplicant
+iw
+ca-certificates
+curl
+
+# --- Hardware e dischi -----------------------------------------------------
+util-linux-misc
+lsblk
+blkid
+parted
+sgdisk
+dosfstools
+e2fsprogs
+e2fsprogs-extra
+ntfs-3g-progs
+pciutils
+usbutils
+hwdata-pci
+hwdata-usb
+dmidecode
+acpid
+acpica
+iasl
+
+# --- Python e dipendenze di HackMate ---------------------------------------
+python3
+py3-textual
+py3-pip
+git
+
+# --- Interfaccia -----------------------------------------------------------
+# cage + foot: terminale grafico a schermo intero (colori veri, font
+# scalabile, mouse). Se non parte si ricade sulla console testuale.
+cage
+seatd
+seatd-launch
+foot
+font-dejavu
+font-terminus
+kbd-bkeymaps
+
+# --- Emergenza -------------------------------------------------------------
+nano
+htop

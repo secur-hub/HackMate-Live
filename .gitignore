@@ -1,0 +1,6 @@
+work/
+iso/*.iso
+iso/*.sha256
+__pycache__/
+*.pyc
+.ruff_cache/
