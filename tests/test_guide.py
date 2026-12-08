@@ -214,6 +214,27 @@ class GuideFlow(unittest.TestCase):
                 self.assertIn("Disattiva Secure Boot.", text)
                 self.assertIn("Scheda video supportata", text)
                 self.assertIn("Dettaglio [y]", text)          # le parentesi quadre restano testo
+                # Il riquadro deve occupare spazio sullo schermo, non solo esistere:
+                # un contenitore senza altezza resta invisibile anche se pieno.
+                box = app.screen.query_one("#hw-stambha")
+                self.assertGreaterEqual(box.outer_size.height, 5)
+                self.assertTrue(all(w.outer_size.height > 0 for w in box.children))
+        self._run(go())
+
+    def test_stambha_card_keeps_its_height_on_a_long_page(self):
+        # Su un computer vero gli avvisi riempiono più di una schermata: il
+        # riquadro di Stambha, in fondo, non deve ridursi a zero righe.
+        guide = self.guide
+        self._hardware_with(STAMBHA_OK)
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 16)) as pilot:
+                app.goto(2)
+                await pilot.pause(1.0)
+                box = app.screen.query_one("#hw-stambha")
+                self.assertGreaterEqual(box.outer_size.height, 5)
+                self.assertTrue(all(w.outer_size.height > 0 for w in box.children))
         self._run(go())
 
     def test_no_stambha_data_no_card(self):

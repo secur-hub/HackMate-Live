@@ -139,7 +139,7 @@ Button:disabled { background: #161b22; color: #484f58; border: tall #21262d; }
 .textmode OptionList:focus { border: solid #55ffff; }
 .textmode .dialog { border: solid #55ffff; background: #000000; }
 .textmode { background: #000000; color: #ffffff; }
-#hw-summary, #hw-checks { height: auto; }
+#hw-summary, #hw-checks, #hw-stambha { height: auto; }
 .row { height: auto; }
 .row .k { width: 22; color: #8b949e; }
 .row .v { width: 1fr; }
