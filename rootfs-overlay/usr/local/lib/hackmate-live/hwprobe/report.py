@@ -7,6 +7,7 @@ import os
 import re
 
 from .checks import run_checks
+from .stambha import assess as assess_stambha, headline as stambha_headline
 from .i18n import N_, _, localize, ordinal
 from .util import Tree
 
@@ -289,6 +290,19 @@ def render_text(facts: dict, profile: dict | None = None, corrections: list | No
             lines.append("    " + _("Cosa fare: {fix}").format(fix=c["fix"]))
     if not checks:
         lines.append(_("(nessuno)"))
+
+    # A different route to macOS (27, Apple-silicon build translated): its own requirements.
+    result = assess_stambha(facts, profile)
+    lines += section(_("macOS 27 CON STAMBHA (SPERIMENTALE)"))
+    lines.append(_("Esito: {verdict} — requisiti di Stambha {version}").format(
+        verdict=stambha_headline(result), version=result.get("version", "")))
+    for c in result.get("items") or []:
+        level = _LEVEL_LABEL.get(c.get("level"))
+        lines.append(f"[{_(level) if level else '?'}] {c.get('title', '')}")
+        if c.get("detail"):
+            lines.append(f"    {c['detail']}")
+        if c.get("fix"):
+            lines.append("    " + _("Cosa fare: {fix}").format(fix=c["fix"]))
 
     if corrections is not None:
         lines += section(_("CORREZIONI AL PROFILO DI HACKMATE"))

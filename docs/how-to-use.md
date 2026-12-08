@@ -18,6 +18,10 @@ there are no users or passwords.
 | Internet | network cable (recommended), Wi-Fi or an Android phone with USB tethering |
 | 20-40 minutes | nearly all of it downloading (about 700 MB) |
 
+**macOS 27** (the experimental route with Stambha) needs more: an 8 GB
+stick, 8 GB of RAM, 60 GB of unallocated disk space. See
+[macOS 27 with Stambha](#macos-27-with-stambha-experimental-route).
+
 ## 1. Write the ISO to the stick
 
 The ISO must be written "as is" (image/DD mode), not copied as a file.
@@ -26,11 +30,11 @@ The ISO must be written "as is" (image/DD mode), not copied as a file.
   for the mode choose **"Write in DD Image mode"**. Alternatively
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, or from the Terminal
-  `sudo dd if=hackmate-live-1.0-x86_64.iso of=/dev/rdiskN bs=4m` (where
+  `sudo dd if=hackmate-live-1.1-x86_64.iso of=/dev/rdiskN bs=4m` (where
   `diskN` is the stick, see `diskutil list`; unmount it first with
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (where `/dev/sdX` is the stick, see `lsblk`).
 
 Always double-check the disk name: `dd` erases without asking.
@@ -83,7 +87,10 @@ mouse) and confirm with **Enter**.
 3. **Your computer** – hardware detection: processor, graphics, audio,
    network, disks, firmware settings. The notices say plainly what will not
    work and **what to do** (for example "Secure Boot is on → turn it off in
-   the BIOS").
+   the BIOS"). At the bottom there is the **macOS 27 with Stambha** box,
+   with the outcome of the check of its requirements. When you press "Next"
+   the guide asks **which macOS you want to install**: up to Tahoe 26 with
+   HackMate (already selected: just press Enter) or macOS 27 with Stambha.
 4. **USB stick** – choose which stick to prepare. The list refreshes by
    itself when you plug one in. The guide shows brand, size and contents of
    each, so you recognise it, and warns you if other USB disks are plugged
@@ -127,25 +134,92 @@ With AMD Ryzen processors and with some graphics cards (NVIDIA in
 particular) the list gets shorter: HackMate shows only the versions that
 are possible.
 
+The exact list depends on HackMate, which updates itself at startup: if it
+changes, what you see on the screen is what counts.
+
 **macOS 27 and later cannot be installed with HackMate**, nor with any
 other OpenCore-based method: Apple declared macOS Tahoe (26) the last
 version for Intel processors, and from 27 onwards macOS exists only for
 Macs with Apple Silicon. There is no x86 macOS left to boot, so this is not
-a limit of HackMate-Live, nor something an update could fix.
+something an update of HackMate could fix. For macOS 27 HackMate-Live
+offers a second route, of a completely different kind.
 
-For macOS 27 on a PC there are projects of a completely different kind,
-such as [Stela](https://github.com/tylertms/Stela) and
-[Stambha](https://github.com/garvitsurana271/stambha) (derived from it):
-they do not use OpenCore, they boot the Apple Silicon macOS and translate
-its code on the fly. As of late 2026 they are under heavy development and
-their own authors call them experimental: slower than a real Mac and not
-guaranteed to boot on every computer; the supported graphics are NVIDIA
-(GTX 16, RTX 20-50), while AMD and Intel are being tested. HackMate-Live
-neither uses nor prepares them: for those, follow the instructions of the
-respective projects. With HackMate the newest version remains Tahoe.
+## macOS 27 with Stambha (experimental route)
 
-The exact list depends on HackMate, which updates itself at startup: if it
-changes, what you see on the screen is what counts.
+[Stambha](https://github.com/garvitsurana271/stambha), built on
+[Stela](https://github.com/tylertms/Stela), does not use OpenCore: it boots
+the real Apple Silicon macOS on a PC, translating its code as it runs. It
+is a project by other authors, under heavy development, and they call it
+**experimental** themselves: "It may not boot on your hardware, and it's
+slower than a real Mac". HackMate-Live does not modify it: it checks
+whether your computer meets its requirements, downloads it and runs it on
+the stick you chose.
+
+### What you need (requirements of Stambha 0.6.5)
+
+| What | Requirement |
+|---|---|
+| Processor | Intel or AMD x86-64-v2 (from Intel Nehalem, AMD Bulldozer) |
+| Memory | 8 GB with a dedicated graphics card (16 GB recommended); 12 GB or more with built-in graphics |
+| Firmware | 64-bit UEFI, Secure Boot off |
+| Graphics | NVIDIA GeForce GTX 16 or RTX 20/30/40/50. AMD (RX 6000/7000) and Intel (Iris Xe, UHD): experimental. Laptops with a MUX: "dedicated card only" mode |
+| Disk | NVMe, or SATA in AHCI mode, with **at least 60 GB of unallocated space** (shrink a partition and leave the space empty: Stambha does not touch existing partitions) |
+| Network (to install) | cable (Intel, Realtek, Broadcom, Aquantia, Qualcomm Atheros, common USB adapters) or a supported Wi-Fi: Realtek RTL8852CE, Intel AX201/AX211, MediaTek MT7922; others are experimental; Broadcom and RTL8852BE have no driver |
+| USB stick | **8 GB** or larger, it will be erased |
+
+In the "Your computer" step the **macOS 27 with Stambha** box compares
+these requirements with what the probe read from the computer and gives an
+outcome:
+
+- **requirements met** – nothing prevents it (this is no guarantee that it
+  will boot);
+- **experimental** – the graphics card is among those Stambha considers
+  under test;
+- **not suitable** – a requirement is missing (for example unsupported
+  graphics card, Legacy boot, no NVMe/AHCI disk): the guide says which one
+  and, when it can be fixed, how;
+- the items "to fix first" are things you can correct yourself: Secure Boot
+  on, SATA in RAID mode, not enough unallocated space.
+
+### How it goes
+
+1. At the question "Which macOS do you want to install?" choose **macOS 27
+   - Stambha**. If the computer turns out not to be suitable the guide asks
+   for confirmation.
+2. **USB stick**: choose one of at least 8 GB.
+3. **Ready**: HackMate-Live downloads the latest Stambha version (about
+   35 MB), verifies its SHA-256 checksum and runs it on the chosen stick.
+   The guide leaves a cheat sheet:
+   - *Installer* → **Online** (already selected; the "Offline" one needs a
+     32 GB stick and would download 18 GB into the memory of the live
+     system);
+   - *Wi-Fi during installation* → "No Wi-Fi (Ethernet)" if you will use a
+     cable, otherwise your network (the password is stored in plain text
+     on the stick);
+   - *Create the installer?* → **Erase and create**;
+   - *Type its model or size to erase it* → type the size of the stick as
+     the guide shows it (for example `32.0GB`): an extra safety check by
+     Stambha.
+4. When it closes, the guide comes back, checks that Stambha's boot files
+   are on the stick and explains the next steps.
+
+### Afterwards: installing macOS 27
+
+1. Prepare **at least 60 GB of unallocated space** on the computer's disk
+   (from Windows: Disk Management → "Shrink Volume"). Stambha installs
+   only into empty space.
+2. In the BIOS: Secure Boot off, SATA in AHCI mode.
+3. Boot from the stick and choose **Install macOS**. To use Wi-Fi during
+   the installation press **W** in Stambha's menu.
+4. If it does not boot: the boot log is on the stick, in
+   `EFI/stela/boot.log`. For help and bug reports turn to Stambha (GitHub
+   and their Discord): it is their program that does the work.
+
+Good to know, according to Stambha's authors (version 0.6.5): microphones
+do not work, there is no real sleep, sound and Bluetooth are new.
+
+The boot parameter `hml.stambha=0.6.5` uses that exact Stambha version
+instead of the latest.
 
 ## Useful keys
 
@@ -154,7 +228,7 @@ changes, what you see on the screen is what counts.
 | Arrows, Tab | move around; ↑ ↓ scroll the text when it is longer than the screen |
 | Enter | confirm |
 | **F2** | change keyboard layout |
-| **F9** | menu: start over, language, start HackMate now, shell, reboot, power off |
+| **F9** | menu: start over, language, start HackMate or Stambha now, shell, reboot, power off |
 | Ctrl+Alt+F2 | a root shell on another console (Ctrl+Alt+F1 to go back) |
 
 ## If something goes wrong
@@ -168,9 +242,12 @@ changes, what you see on the screen is what counts.
   rear/USB 2.0 port is best). SD cards in built-in readers cannot be used.
 - **HackMate closes with an error** → the guide comes back and offers to
   retry or to go back to the HackMate version bundled in the ISO.
+- **Stambha does not download or does not start** → a menu appears: try
+  again (check the Internet connection) or go back to the guide. If the
+  file's checksum does not match the published one, the file is not used.
 - **For those who want to investigate** → the logs are in `/var/log/`:
   `hackmate-launcher.log`, `hml-gui.log`, `hml-guide.log`,
-  `hml-hackmate.log`.
+  `hml-hackmate.log`, `hml-stambha.log`.
 
 ## Boot options (for experts)
 
@@ -185,6 +262,7 @@ boot with F10.
 | `hml.fontpx=24` | character height, in pixels, in the graphical terminal |
 | `hml.toram=yes` / `no` | force or prevent copying the system to memory |
 | `hml.noupdate` | do not update HackMate at startup: use the bundled version |
+| `hml.stambha=0.6.5` | macOS 27 route: use this Stambha version instead of the latest |
 | `hml.wait=90` | maximum seconds to wait for the boot stick (default 45) |
 | `hml.shell` | opens a shell in the initramfs, before starting the system |
 | `hml.serial` | root shell on the `ttyS0` serial port (testing in a virtual machine) |

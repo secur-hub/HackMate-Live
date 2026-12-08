@@ -588,6 +588,163 @@ EN: dict[str, str] = {
     "non pubblicarlo su forum o siti pubblici.": "do not post it on forums or public websites.",
     "Rapporto non generato per un errore interno: {error}":
         "Report not generated because of an internal error: {error}",
+    # ------------------------------------------------------------------ stambha.py (macOS 27)
+    'macOS 27 con Stambha (sperimentale): {verdict}':
+        'macOS 27 with Stambha (experimental): {verdict}',
+    'macOS 27 CON STAMBHA (SPERIMENTALE)':
+        'macOS 27 WITH STAMBHA (EXPERIMENTAL)',
+    'Esito: {verdict} — requisiti di Stambha {version}':
+        'Result: {verdict} — requirements of Stambha {version}',
+    'questo processore':
+        'this processor',
+    'requisiti soddisfatti':
+        'requirements met',
+    'possibile solo con grafica sperimentale':
+        'possible only with experimental graphics',
+    'requisiti non soddisfatti':
+        'requirements not met',
+    'non verificabile':
+        'could not be checked',
+    '({n} da sistemare prima)':
+        '({n} to fix first)',
+    'Processore non adatto a Stambha':
+        'Processor not suitable for Stambha',
+    'Stambha funziona solo su processori Intel e AMD a 64 bit.':
+        'Stambha only runs on 64-bit Intel and AMD processors.',
+    'Processore troppo vecchio per Stambha':
+        'Processor too old for Stambha',
+    '{name}: Stambha richiede un processore di livello x86-64-v2 (Intel dal 2008, AMD dal 2011) e a questo mancano le istruzioni {missing}.':
+        '{name}: Stambha requires an x86-64-v2 processor (Intel from 2008, AMD from 2011) and this one lacks the {missing} instructions.',
+    "Non c'è una modifica da fare: serve un computer più recente.":
+        'There is nothing to change: a newer computer is needed.',
+    'Processore: istruzioni non leggibili':
+        'Processor: instruction set could not be read',
+    'Non ho potuto verificare se il processore è di livello x86-64-v2, richiesto da Stambha.':
+        'I could not check whether the processor is x86-64-v2, which Stambha requires.',
+    "Nessuna azione necessaria: Stambha lo verifica da sé all'avvio.":
+        'Nothing to do: Stambha checks it by itself when it starts.',
+    'AVX2 e AVX-512':
+        'AVX2 and AVX-512',
+    'Processore adatto':
+        'Suitable processor',
+    '{name}: ha anche {extra}, che Stambha usa per tradurre più in fretta.':
+        '{name}: it also has {extra}, which Stambha uses to translate faster.',
+    'Processore adatto, ma senza AVX2':
+        'Suitable processor, but without AVX2',
+    '{name}: è sufficiente, ma senza le istruzioni AVX2 la traduzione di macOS sarà più lenta.':
+        '{name}: it is enough, but without the AVX2 instructions translating macOS will be slower.',
+    'Scheda video supportata':
+        'Supported graphics card',
+    '{name}: è tra le NVIDIA che Stambha accelera (GTX 16, RTX 20/30/40/50).':
+        '{name}: it is one of the NVIDIA cards Stambha accelerates (GTX 16, RTX 20/30/40/50).',
+    'Portatile con due schede video':
+        'Laptop with two graphics cards',
+    "Stambha disegna con la scheda NVIDIA. Se lo schermo interno è collegato alla grafica integrata, l'immagine viene copiata da una scheda all'altra ed è più lenta.":
+        'Stambha draws with the NVIDIA card. If the built-in screen is wired to the integrated graphics, each frame is copied from one card to the other and the picture is slower.',
+    'Se il BIOS o il programma del produttore ha un selettore della grafica (MUX), scegli la modalità «solo scheda dedicata» (dGPU only).':
+        'If the BIOS or the manufacturer\'s utility has a graphics switch (MUX), choose the "discrete graphics only" (dGPU only) mode.',
+    '{name}: Stambha dichiara le Radeon RX 6000 e RX 7000 capaci di avviare macOS, ma ancora sperimentali (le RX 9000 sono in prova).':
+        '{name}: Stambha says Radeon RX 6000 and RX 7000 cards boot macOS, but calls them experimental (RX 9000 is in testing).',
+    '{name}: Stambha dichiara la grafica integrata Intel (Iris Xe, UHD) capace di arrivare alla scrivania di macOS, ma ancora sperimentale.':
+        '{name}: Stambha says Intel built-in graphics (Iris Xe, UHD) reach the macOS desktop, but calls them experimental.',
+    'Scheda video: supporto sperimentale':
+        'Graphics card: experimental support',
+    'Si può provare, mettendo in conto blocchi e lentezza. Il supporto pieno oggi è solo per le NVIDIA GTX 16 e RTX 20/30/40/50.':
+        'You can try, expecting freezes and slowness. Full support today is only for NVIDIA GTX 16 and RTX 20/30/40/50 cards.',
+    'Questa è una macchina virtuale: Stambha ha bisogno della scheda video di un PC reale.':
+        'This is a virtual machine: Stambha needs the graphics card of a real PC.',
+    'Non ho riconosciuto alcuna scheda video.':
+        'I did not recognise any graphics card.',
+    '{names}: non è tra le schede che Stambha sa usare. Le NVIDIA GTX 10 e precedenti, le AMD fino alla serie RX 5000 e le grafiche Intel più vecchie non sono previste.':
+        '{names}: not one of the cards Stambha can use. NVIDIA GTX 10 and earlier, AMD up to the RX 5000 series and older Intel graphics are not covered.',
+    'Scheda video non supportata da Stambha':
+        'Graphics card not supported by Stambha',
+    'Serve una NVIDIA GeForce GTX 16 o RTX 20/30/40/50 (in via sperimentale: Radeon RX 6000/7000, grafica integrata Intel recente).':
+        'An NVIDIA GeForce GTX 16 or RTX 20/30/40/50 is needed (experimentally: Radeon RX 6000/7000, recent Intel built-in graphics).',
+    'Poca memoria per Stambha':
+        'Not enough memory for Stambha',
+    'Memoria rilevata: circa {gb} GB. Stambha ne richiede almeno 8 (16 consigliati).':
+        'Memory detected: about {gb} GB. Stambha requires at least 8 (16 recommended).',
+    'Aggiungi memoria RAM, se il computer lo permette.':
+        'Add RAM, if the computer allows it.',
+    'Memoria scarsa per la grafica integrata':
+        'Little memory for built-in graphics',
+    'Memoria rilevata: circa {gb} GB. La grafica integrata prende in prestito parte della RAM: in questo caso Stambha ne chiede almeno 12.':
+        'Memory detected: about {gb} GB. Built-in graphics borrow part of the RAM: in this case Stambha asks for at least 12.',
+    'Aggiungi memoria RAM, oppure usa una scheda video NVIDIA dedicata.':
+        'Add RAM, or use a discrete NVIDIA graphics card.',
+    'Memoria sufficiente':
+        'Enough memory',
+    'Memoria rilevata: circa {gb} GB. Bastano, ma Stambha ne consiglia 16.':
+        'Memory detected: about {gb} GB. That is enough, but Stambha recommends 16.',
+    'Stambha si avvia solo su firmware UEFI a 64 bit e questo sistema è partito in modalità Legacy.':
+        'Stambha only boots on 64-bit UEFI firmware and this system was started in Legacy mode.',
+    'Nel BIOS disattiva «CSM» / «Legacy Boot» e avvia la chiavetta dalla voce che inizia con «UEFI:». Se il BIOS non ha alcuna opzione UEFI, il computer è troppo vecchio.':
+        'In the BIOS turn off "CSM" / "Legacy Boot" and boot the stick from the entry that starts with "UEFI:". If the BIOS has no UEFI option at all, the computer is too old.',
+    'Stambha richiede un firmware UEFI a 64 bit; quello di questo computer è a 32 bit.':
+        "Stambha requires 64-bit UEFI firmware; this computer's is 32-bit.",
+    'Firmware UEFI a 64 bit':
+        '64-bit UEFI firmware',
+    'È quello che Stambha richiede.':
+        'This is what Stambha requires.',
+    'Con Secure Boot attivo il computer rifiuta di avviare la chiavetta di Stambha.':
+        'With Secure Boot on, the computer refuses to boot the Stambha stick.',
+    'Nel BIOS, sezione «Security» o «Boot», imposta «Secure Boot» su Disabled (se usi BitLocker tieni a portata di mano la chiave di ripristino).':
+        'In the BIOS, under "Security" or "Boot", set "Secure Boot" to Disabled (if you use BitLocker keep the recovery key at hand).',
+    'Stambha usa i dischi NVMe e i dischi SATA solo in modalità AHCI.':
+        'Stambha uses NVMe disks, and SATA disks only in AHCI mode.',
+    "Nel BIOS imposta «SATA Mode» su AHCI. Attenzione: se c'è Windows, cambiare questa impostazione senza preparazione gli impedisce di avviarsi.":
+        'In the BIOS set "SATA Mode" to AHCI. Warning: if Windows is installed, changing this setting without preparation stops it from booting.',
+    'Nessun disco adatto a Stambha':
+        'No disk suitable for Stambha',
+    'Stambha installa macOS su un disco interno NVMe o SATA (AHCI): qui non ne vedo.':
+        'Stambha installs macOS on an internal NVMe or SATA (AHCI) disk: I see none here.',
+    'Controlla che il disco sia collegato e che il controller non sia in modalità RAID.':
+        'Check that the disk is connected and that the controller is not in RAID mode.',
+    'Spazio libero sul disco: non verificato':
+        'Free space on the disk: not checked',
+    'Stambha installa macOS solo in spazio non allocato: ne servono almeno 60 GB.':
+        'Stambha installs macOS only into unallocated space: at least 60 GB are needed.',
+    'Controlla da Windows (Gestione disco) che ci siano 60 GB non allocati.':
+        'Check from Windows (Disk Management) that there are 60 GB of unallocated space.',
+    'Spazio non allocato sufficiente':
+        'Enough unallocated space',
+    '{gb} GB non allocati su {disk}: Stambha installerà macOS lì, senza toccare le partizioni esistenti.':
+        '{gb} GB unallocated on {disk}: Stambha will install macOS there, without touching the existing partitions.',
+    'Serve spazio vuoto sul disco':
+        'Empty space is needed on the disk',
+    'Stambha installa macOS solo in spazio non allocato, cioè fuori da ogni partizione: ne servono almeno 60 GB e il tratto più grande che trovo è di {gb} GB (su {disk}).':
+        'Stambha installs macOS only into unallocated space, that is outside every partition: at least 60 GB are needed and the largest run I find is {gb} GB (on {disk}).',
+    'Da Windows apri «Gestione disco», clic destro sulla partizione più grande, «Riduci volume» di almeno 60 GB e lascia lo spazio «non allocato», senza crearci una partizione. Prima fai una copia dei tuoi dati.':
+        'In Windows open "Disk Management", right-click the largest partition, "Shrink Volume" by at least 60 GB and leave the space "unallocated", without creating a partition in it. Back up your data first.',
+    'Rete cablata adatta':
+        'Suitable wired network',
+    "{name}: Stambha la usa durante l'installazione.":
+        '{name}: Stambha uses it during the installation.',
+    'Wi-Fi supportato':
+        'Supported Wi-Fi',
+    '{name}: secondo Stambha funziona dal menu Wi-Fi di macOS.':
+        "{name}: according to Stambha it works from macOS's own Wi-Fi menu.",
+    'Wi-Fi: potrebbe funzionare':
+        'Wi-Fi: it might work',
+    '{name}: Stambha lo indica come sperimentale.':
+        '{name}: Stambha lists it as experimental.',
+    '{name}: funziona se il modulo radio è un AX201 o un AX211; i più vecchi (9560, 9462) non sono supportati.':
+        '{name}: it works if the radio module is an AX201 or an AX211; older ones (9560, 9462) are not supported.',
+    "Per l'installazione è più sicuro il cavo di rete.":
+        'For the installation a network cable is the safer choice.',
+    'Wi-Fi non supportato da Stambha':
+        'Wi-Fi not supported by Stambha',
+    '{name}: Stambha non ha un driver per questa scheda.':
+        '{name}: Stambha has no driver for this card.',
+    'Usa il cavo di rete.':
+        'Use a network cable.',
+    "Rete per l'installazione da verificare":
+        'Network for the installation to be checked',
+    "L'installazione scarica macOS da Internet: serve una rete che Stambha sappia usare, e qui non ne vedo una sicura.":
+        'The installation downloads macOS from the Internet: a network Stambha can use is needed, and I see no certain one here.',
+    'Collega un adattatore Ethernet USB comune, oppure un telefono in tethering USB.':
+        'Plug in a common USB Ethernet adapter, or a phone with USB tethering.',
 }
 
 

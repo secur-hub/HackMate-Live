@@ -21,7 +21,12 @@ Verified in a virtual machine:
 - automatic fallback from graphics to text when the graphical session does
   not start (really exercised: the first build lacked `seatd`);
 - hardware probe: more than 200 automated tests on simulated `/sys` and
-  `/proc` trees of five reference machines, plus the real run in the VM.
+  `/proc` trees of five reference machines, plus the real run in the VM;
+- macOS 27 route: the check of Stambha's requirements (automated tests on
+  the simulated machines), the screens of the guide, and – on an Alpine
+  system identical to the one in the ISO, connected to the Internet – the
+  download of the latest Stambha version, the SHA-256 checksum
+  verification and the start of its tool (`stambha --version`, `--help`).
 
 **Not** verified, because it was not possible here:
 
@@ -40,7 +45,14 @@ Verified in a virtual machine:
   measurement**;
 - **low-level reads on real hardware** (MSR 0xE2 for CFG Lock, EFI
   variables, audio codecs behind SOF drivers): verified only with simulated
-  files.
+  files;
+- **creating Stambha's stick and booting macOS 27**: neither a real stick
+  nor a suitable computer was available here, and Stambha's tool has to
+  download files from Apple. That Stambha, started from HackMate-Live,
+  writes a working stick therefore **remains to be confirmed in the
+  field**. The same holds for recognising its boot files on the finished
+  stick (`EFI/stela/...`): that comes from the code of Stambha 0.6.5, not
+  from a real stick.
 
 ## Limits of HackMate-Live
 
@@ -90,13 +102,12 @@ HackMate-Live starts HackMate; it does not replace it.
   cards, many Wi-Fi adapters, some SSDs (Samsung PM981/PM991, Micron 2200S)
   and quite a few laptops do not work or only half work. The guide says so
   before you start, when it can recognise it.
-- **macOS versions**: the newest one is **macOS Tahoe (26)**, the last
-  version Apple released for Intel processors. macOS 27 and later exist
-  only for Macs with Apple Silicon: they cannot be installed with HackMate
-  or with any other OpenCore-based method (experimental projects that
-  translate Apple Silicon code, such as Stela and Stambha, are a different
-  thing and are not supported). The available versions and the requirements of each
-  are in
+- **macOS versions**: with HackMate the newest one is **macOS Tahoe
+  (26)**, the last version Apple released for Intel processors. macOS 27
+  and later exist only for Macs with Apple Silicon: they cannot be
+  installed with HackMate or with any other OpenCore-based method. For
+  macOS 27 there is the experimental route with Stambha (see below). The
+  available versions and the requirements of each are in
   [How to use](how-to-use.md#which-macos-version).
 - **Automatic update**: at startup HackMate is updated from GitHub to the
   latest version of the `main` branch. This is what HackMate does by itself
@@ -115,6 +126,48 @@ HackMate-Live starts HackMate; it does not replace it.
   answer no without losing anything. HackMate-Live itself sends nothing: it
   only makes a test connection to GitHub and to Apple to check that the
   Internet works.
+
+## Limits of the macOS 27 route (Stambha)
+
+HackMate-Live downloads and runs [Stambha](https://github.com/garvitsurana271/stambha);
+it neither replaces nor modifies it.
+
+- **It is experimental, by its authors' own statement**: "It may not boot
+  on your hardware, and it's slower than a real Mac". HackMate-Live makes
+  it neither faster nor more compatible.
+- **Not tested end to end here** (see above): creating the stick and
+  booting macOS 27 remain to be confirmed on real hardware.
+- **The requirements check is a snapshot of Stambha 0.6.5** (December
+  2026), taken from its documentation and from the tables in its code:
+  NVIDIA cards by PCI ID, "experimental" AMD and Intel cards, supported
+  Wi-Fi. Stambha changes fast: a later version may support hardware that
+  shows up here as "not suitable", or the other way round. The outcome is
+  an indication, not a guarantee: "requirements met" does not promise that
+  macOS 27 will boot. The guide lets you go on even with a "not suitable"
+  outcome, after a confirmation.
+- **Unallocated space**: the probe computes the largest free gap between
+  the partitions of each disk by reading `/sys/block`. It does not see
+  free space *inside* a partition (that has to be freed by shrinking it)
+  and it was not tested with real disks.
+- **The Internet is needed twice**: to download Stambha (about 35 MB, from
+  GitHub) and then because Stambha downloads the macOS files from Apple.
+  Without a network this route does not start.
+- **Tool built for glibc**: it runs on Alpine thanks to `gcompat`,
+  `libgcc` and a one-function library (`config/glibc-shim.c`). Tested with
+  version 0.6.5; if a future version needed other glibc functions it would
+  not start, and HackMate-Live says so instead of going on ("This Stambha
+  version does not start"). In that case `hml.stambha=0.6.5` goes back to
+  a version that works.
+- **"Online" installer only**: the "Offline" one copies about 18 GB of
+  macOS to the stick by way of the user's folder, which on the live system
+  is RAM. The guide preselects "Online".
+- **No bundled copy**: if GitHub cannot be reached there is no fallback
+  version in the ISO.
+- **Wi-Fi password in plain text**: if you pick a Wi-Fi network in Stambha
+  for the installation, the password is written in plain text on the
+  stick.
+- **Support**: problems booting or installing macOS 27 should be reported
+  to Stambha, not to HackMate or HackMate-Live.
 
 ## Limits of the hardware probe (`hwprobe`)
 
@@ -145,6 +198,10 @@ precise than reading the output of `lspci`/`dmesg`, but:
 
 - Installing macOS on non-Apple hardware may violate the macOS license.
   HackMate-Live is a technical tool: how you use it is your responsibility.
+- With Stambha, macOS 27 is installed into the **unallocated space** of
+  the disk, next to the other systems: Stambha states that it does not
+  touch existing partitions, but it is experimental software. Back up your
+  data first.
 - The target stick is **erased**. The guide does all it can to prevent
   mistakes (it shows brand, size and contents, warns if other USB disks
   are plugged in, disconnects the boot stick), but the final confirmation

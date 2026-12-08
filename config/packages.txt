@@ -13,6 +13,8 @@ udev-init-scripts
 udev-init-scripts-openrc
 kmod
 gcompat
+# Stambha (macOS 27) è compilato per glibc: gcompat + libgcc + config/glibc-shim.c
+libgcc
 
 # --- Kernel e firmware -----------------------------------------------------
 # Il firmware è scelto a mano: solo schede di rete cablate e Wi-Fi.

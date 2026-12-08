@@ -1,0 +1,207 @@
+#!/bin/sh
+# HackMate-Live — scarica e avvia Stambha (macOS 27 su PC, sperimentale).
+#
+# Stambha (https://github.com/garvitsurana271/stambha, GPL-2.0) non è incluso
+# nella ISO: cambia spesso, quindi si prende ogni volta l'ultima versione
+# pubblicata dai suoi autori.
+# 1. Trova l'ultima versione e ne scarica lo strumento per Linux.
+# 2. Ne controlla l'impronta SHA-256 con quella pubblicata accanto al file.
+# 3. Lo avvia sulla chiavetta scelta nella guida ("stambha create").
+# Lo strumento è compilato per glibc: su Alpine gira con gcompat più una
+# piccola libreria di compatibilità (vedi config/glibc-shim.c).
+# Parametro kernel: hml.stambha=0.6.5 (usa quella versione invece dell'ultima).
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+RUN=${HML_RUN:-/run/hml}
+LIB=/usr/local/lib/hackmate-live
+LOG=${HML_STAMBHA_LOG:-/var/log/hml-stambha.log}
+DIR=${HML_STAMBHA_DIR:-/opt/stambha}
+SHIM=${HML_STAMBHA_SHIM:-$LIB/libhml-glibc-shim.so}
+# shellcheck source=/dev/null
+. "${HML_I18N:-$LIB/i18n.sh}"
+
+STAMBHA_REPO=https://github.com/garvitsurana271/stambha
+# Usata solo se non si riesce a sapere qual è l'ultima versione.
+STAMBHA_FALLBACK_VERSION=0.6.5
+# shellcheck source=/dev/null
+CONF=${HML_STAMBHA_CONF:-/etc/hackmate-live/stambha.conf}
+[ -r "$CONF" ] && . "$CONF"
+
+say() { printf '   \033[1;36m%s\033[0m\n' "$*"; }
+note() { printf '   %s\n' "$*"; }
+
+param_value() {
+	# param_value hml.stambha -> valore di hml.stambha=... sulla riga del kernel
+	for word in $(cat /proc/cmdline 2>/dev/null); do
+		case "$word" in "$1"=*) printf '%s' "${word#*=}"; return 0 ;; esac
+	done
+	return 1
+}
+
+valid_version() {
+	case "$1" in
+		'' | *[!0-9A-Za-z.-]*) return 1 ;;
+	esac
+	return 0
+}
+
+latest_version() {
+	# GitHub risponde a .../releases/latest/download/x con un rinvio a
+	# .../releases/download/v<versione>/x: la versione si legge da lì.
+	url=$(curl -sS -o /dev/null --max-time 25 -w '%{redirect_url}' \
+		"$STAMBHA_REPO/releases/latest/download/version" 2>>"$LOG")
+	v=${url#*/releases/download/}
+	[ "$v" != "$url" ] || return 1
+	v=${v%%/*}
+	v=${v#v}
+	valid_version "$v" || return 1
+	printf '%s' "$v"
+}
+
+installed_version() {
+	[ -x "$DIR/stambha" ] && cat "$DIR/.version" 2>/dev/null
+}
+
+run_stambha() {
+	if [ -r "$SHIM" ]; then
+		LD_PRELOAD="$SHIM" "$DIR/stambha" "$@"
+	else
+		"$DIR/stambha" "$@"
+	fi
+}
+
+fetch_stambha() {
+	# fetch_stambha VERSIONE: scarica, verifica ed estrae in $DIR. 0 se è pronto.
+	v=$1
+	name="stambha-$v-linux-x86_64.tar.gz"
+	base="$STAMBHA_REPO/releases/download/v$v"
+	tmp="$DIR.download"
+	rm -rf "$tmp"
+	mkdir -p "$tmp" || return 1
+	say "$(L "Scarico Stambha $v (circa 35 MB)..." "Downloading Stambha $v (about 35 MB)...")"
+	if ! curl -fL --retry 2 --connect-timeout 20 --progress-bar -o "$tmp/$name" "$base/$name" 2>&1; then
+		note "$(L 'Download non riuscito: controlla la connessione a Internet.' \
+			'Download failed: check the Internet connection.')"
+		return 1
+	fi
+	# L'impronta pubblicata accanto al file: <nome>.sha256 oppure SHA256SUMS.
+	sum=""
+	if curl -fsSL --max-time 30 -o "$tmp/sum" "$base/$name.sha256" 2>>"$LOG" \
+		|| curl -fsSL --max-time 30 -o "$tmp/sum" "$base/SHA256SUMS" 2>>"$LOG"; then
+		sum=$(awk -v n="$name" '$2 == n || $2 == "*" n || NF == 1 { print $1; exit }' "$tmp/sum")
+	fi
+	got=$(sha256sum "$tmp/$name" | cut -d' ' -f1)
+	echo "stambha $v sha256 $got (pubblicata: ${sum:-nessuna})" >>"$LOG"
+	if [ -z "$sum" ]; then
+		note "$(L "Non trovo l'impronta pubblicata per questo file: non posso verificarlo." \
+			'The published checksum for this file was not found: it cannot be verified.')"
+		printf '   %s' "$(L 'Lo uso lo stesso? [s/N]: ' 'Use it anyway? [y/N]: ')"
+		read -r answer
+		case "$answer" in s | S | y | Y) ;; *) return 1 ;; esac
+	elif [ "$sum" != "$got" ]; then
+		note "$(L "L'impronta del file scaricato NON coincide con quella pubblicata: non lo uso." \
+			'The checksum of the downloaded file does NOT match the published one: not using it.')"
+		return 1
+	else
+		note "$(L 'Impronta SHA-256 verificata.' 'SHA-256 checksum verified.')"
+	fi
+	if ! tar -xzf "$tmp/$name" -C "$tmp" 2>>"$LOG" || [ ! -f "$tmp/stambha-$v-linux-x86_64/stambha" ]; then
+		note "$(L "L'archivio scaricato non contiene lo strumento atteso." \
+			'The downloaded archive does not contain the expected tool.')"
+		return 1
+	fi
+	rm -rf "$DIR"
+	mv "$tmp/stambha-$v-linux-x86_64" "$DIR" || return 1
+	rm -rf "$tmp"
+	chmod 755 "$DIR/stambha"
+	if ! run_stambha --version >>"$LOG" 2>&1; then
+		note "$(L 'Questa versione di Stambha non parte su HackMate-Live (dettagli nel registro).' \
+			'This Stambha version does not start on HackMate-Live (details in the log).')"
+		note "  $LOG"
+		rm -f "$DIR/.version"
+		return 1
+	fi
+	printf '%s\n' "$v" >"$DIR/.version"
+	return 0
+}
+
+prepare_stambha() {
+	want=$(param_value hml.stambha) || want=""
+	if [ -n "$want" ] && ! valid_version "$want"; then
+		want=""
+	fi
+	if [ -z "$want" ]; then
+		say "$(L "Cerco l'ultima versione di Stambha..." 'Looking for the latest Stambha version...')"
+		want=$(latest_version) || want=""
+	fi
+	have=$(installed_version)
+	if [ -z "$want" ]; then
+		if [ -n "$have" ]; then
+			note "$(L "Non riesco a controllare gli aggiornamenti: uso Stambha $have, già scaricato." \
+				"Could not check for updates: using Stambha $have, already downloaded.")"
+			return 0
+		fi
+		want=$STAMBHA_FALLBACK_VERSION
+		note "$(L "Non riesco a sapere qual è l'ultima versione: provo con la $want." \
+			"Could not find out the latest version: trying $want.")"
+	fi
+	if [ "$have" = "$want" ]; then
+		note "$(L "Stambha $have è già pronto." "Stambha $have is ready.")"
+		return 0
+	fi
+	fetch_stambha "$want"
+}
+
+target_stick() {
+	t=$(head -n 1 "$RUN/stambha-target" 2>/dev/null)
+	case "$t" in
+		/dev/*) [ -b "$t" ] && printf '%s' "$t" ;;
+	esac
+}
+
+mkdir -p "$(dirname "$LOG")" 2>/dev/null
+clear
+printf '\n'
+say "HackMate-Live  -  Stambha (macOS 27)"
+note "$(L 'Stambha è un progetto sperimentale di altri autori: github.com/garvitsurana271/stambha' \
+	'Stambha is an experimental project by other authors: github.com/garvitsurana271/stambha')"
+printf '\n'
+while :; do
+	if prepare_stambha; then
+		printf '\n'
+		say "$(L 'Avvio Stambha...' 'Starting Stambha...')"
+		sleep 1
+		stick=$(target_stick)
+		if [ -n "$stick" ]; then
+			# "Online" è preselezionato: l'altro copierebbe 18 GB in memoria.
+			run_stambha create "$stick" --installer online
+		else
+			run_stambha
+		fi
+		rc=$?
+	else
+		rc=97
+	fi
+	echo "$rc" >"$RUN/stambha-rc"
+	[ "$rc" = 0 ] && exit 0
+
+	printf '\n\n'
+	if [ "$rc" = 97 ]; then
+		say "$(L 'Non sono riuscito a preparare Stambha.' 'Stambha could not be prepared.')"
+	else
+		say "$(L "Stambha si è chiuso senza finire (codice $rc)." "Stambha closed without finishing (code $rc).")"
+		note "$(L 'Qui sopra trovi il suo messaggio. Se hai scelto tu di uscire, va bene così.' \
+			'Its message is shown above. If you chose to quit, that is fine.')"
+	fi
+	printf '\n'
+	note "  1) $(L 'Riprova' 'Try again')"
+	note "  2) $(L 'Torna alla guida' 'Back to the guide')"
+	printf '\n   %s' "$(L 'Scegli [1-2] e premi Invio: ' 'Choose [1-2] and press Enter: ')"
+	read -r choice
+	case "$choice" in
+		1) ;;
+		*) exit "$rc" ;;
+	esac
+	clear
+done

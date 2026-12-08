@@ -18,6 +18,10 @@ nulla, non ci sono utenti né password.
 | Internet | cavo di rete (consigliato), Wi-Fi oppure telefono Android in tethering USB |
 | 20-40 minuti | quasi tutti di download (circa 700 MB) |
 
+Per **macOS 27** (strada sperimentale con Stambha) serve di più: chiavetta
+da 8 GB, 8 GB di RAM, 60 GB di spazio non allocato sul disco. Vedi
+[macOS 27 con Stambha](#macos-27-con-stambha-strada-sperimentale).
+
 ## 1. Scrivi la ISO sulla chiavetta
 
 La ISO va scritta "così com'è" (modalità immagine/DD), non copiata come file.
@@ -26,11 +30,11 @@ La ISO va scritta "così com'è" (modalità immagine/DD), non copiata come file.
   la modalità scegli **«Scrivi in modalità Immagine DD»**. In alternativa
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, oppure dal Terminale
-  `sudo dd if=hackmate-live-1.0-x86_64.iso of=/dev/rdiskN bs=4m` (dove
+  `sudo dd if=hackmate-live-1.1-x86_64.iso of=/dev/rdiskN bs=4m` (dove
   `diskN` è la chiavetta, vedi `diskutil list`; smontala prima con
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (dove `/dev/sdX` è la chiavetta, vedi `lsblk`).
 
 Controlla sempre due volte il nome del disco: `dd` cancella senza chiedere.
@@ -80,7 +84,10 @@ conferma con **Invio**.
 3. **Il tuo computer** – il riconoscimento dell'hardware: processore, scheda
    video, audio, rete, dischi, impostazioni del firmware. Gli avvisi dicono
    in chiaro cosa non andrà e **cosa fare** (per esempio "Secure Boot attivo
-   → disattivalo nel BIOS").
+   → disattivalo nel BIOS"). In fondo c'è il riquadro **macOS 27 con
+   Stambha**, con l'esito del controllo dei suoi requisiti. Quando premi
+   «Avanti» la guida chiede **quale macOS vuoi installare**: fino a Tahoe 26
+   con HackMate (già selezionato: basta Invio) oppure macOS 27 con Stambha.
 4. **Chiavetta** – scegli quale chiavetta preparare. L'elenco si aggiorna
    da solo quando ne inserisci una. La guida ti mostra marca, dimensione e
    contenuto di ciascuna, così la riconosci, e ti avvisa se sono collegati
@@ -124,26 +131,89 @@ quella suggerita.
 Con i processori AMD Ryzen e con alcune schede video (NVIDIA in particolare)
 l'elenco si restringe: è HackMate a mostrare solo le versioni possibili.
 
+L'elenco esatto dipende da HackMate, che si aggiorna da solo all'avvio: se
+cambia, vale quello che vedi sullo schermo.
+
 **macOS 27 e successivi non si possono installare con HackMate**, né con
 nessun altro metodo basato su OpenCore: Apple ha dichiarato macOS Tahoe (26)
 l'ultima versione per processori Intel, e dalla 27 macOS esiste solo per i
 Mac con processore Apple Silicon. Non c'è più un macOS per x86 da avviare,
-quindi non è un limite di HackMate-Live né qualcosa che un aggiornamento
-possa sistemare.
+quindi non è qualcosa che un aggiornamento di HackMate possa sistemare.
+Per macOS 27 HackMate-Live offre una seconda strada, di tutt'altro tipo.
 
-Per macOS 27 su PC esistono progetti di tutt'altro tipo, come
-[Stela](https://github.com/tylertms/Stela) e
-[Stambha](https://github.com/garvitsurana271/stambha) (che ne deriva): non
-usano OpenCore, ma avviano il macOS per Apple Silicon traducendone il
-codice al volo. A fine 2026 sono in pieno sviluppo e i loro stessi autori
-li dichiarano sperimentali: più lenti di un vero Mac, con l'avvio non
-garantito su ogni computer; la grafica supportata è NVIDIA (GTX 16,
-RTX 20-50), mentre AMD e Intel sono in prova. HackMate-Live non li usa e
-non li prepara: per quelli segui le istruzioni dei rispettivi progetti. Con
-HackMate la versione più recente resta Tahoe.
+## macOS 27 con Stambha (strada sperimentale)
 
-L'elenco esatto dipende da HackMate, che si aggiorna da solo all'avvio: se
-cambia, vale quello che vedi sullo schermo.
+[Stambha](https://github.com/garvitsurana271/stambha), costruito su
+[Stela](https://github.com/tylertms/Stela), non usa OpenCore: avvia il vero
+macOS per Apple Silicon su un PC, traducendone il codice mentre gira. È un
+progetto di altri autori, in pieno sviluppo, che loro stessi dichiarano
+**sperimentale**: «può non avviarsi sul tuo hardware ed è più lento di un
+vero Mac». HackMate-Live non lo modifica: controlla se il tuo computer ne
+rispetta i requisiti, lo scarica e lo avvia sulla chiavetta che hai scelto.
+
+### Cosa serve (requisiti di Stambha 0.6.5)
+
+| Cosa | Requisito |
+|---|---|
+| Processore | Intel o AMD x86-64-v2 (da Intel Nehalem, AMD Bulldozer) |
+| Memoria | 8 GB con una scheda video dedicata (16 GB consigliati); 12 GB o più con la grafica integrata |
+| Firmware | UEFI a 64 bit, Secure Boot disattivato |
+| Scheda video | NVIDIA GeForce GTX 16 o RTX 20/30/40/50. AMD (RX 6000/7000) e Intel (Iris Xe, UHD): sperimentali. Portatili con MUX: modalità «solo scheda dedicata» |
+| Disco | NVMe, oppure SATA in modalità AHCI, con **almeno 60 GB di spazio non allocato** (riduci una partizione e lascia lo spazio vuoto: Stambha non tocca le partizioni esistenti) |
+| Rete (per installare) | cavo (Intel, Realtek, Broadcom, Aquantia, Qualcomm Atheros, adattatori USB comuni) oppure un Wi-Fi supportato: Realtek RTL8852CE, Intel AX201/AX211, MediaTek MT7922; altri sono sperimentali; Broadcom e RTL8852BE non hanno driver |
+| Chiavetta | da **8 GB** in su, verrà cancellata |
+
+Nel passo «Il tuo computer» il riquadro **macOS 27 con Stambha** confronta
+questi requisiti con ciò che la sonda ha letto dal computer e dà un esito:
+
+- **requisiti soddisfatti** – niente che lo impedisca (non è una garanzia
+  che si avvii);
+- **sperimentale** – la scheda video è tra quelle che Stambha considera in
+  prova;
+- **non adatto** – manca un requisito (per esempio scheda video non
+  supportata, avvio Legacy, niente disco NVMe/AHCI): viene detto quale e,
+  quando si può rimediare, come;
+- le voci «da sistemare prima» sono cose che puoi correggere tu: Secure
+  Boot attivo, SATA in modalità RAID, spazio non allocato insufficiente.
+
+### Come procede
+
+1. Alla domanda «Quale macOS vuoi installare?» scegli **macOS 27 -
+   Stambha**. Se il computer risulta non adatto la guida chiede conferma.
+2. **Chiavetta**: scegline una da almeno 8 GB.
+3. **Si parte**: HackMate-Live scarica l'ultima versione di Stambha (circa
+   35 MB), ne verifica l'impronta SHA-256 e lo avvia sulla chiavetta
+   scelta. Stambha è in inglese; la guida lascia il promemoria:
+   - *Installer* → **Online** (è già selezionato; quello «Offline» richiede
+     una chiavetta da 32 GB e scaricherebbe 18 GB nella memoria del sistema
+     live);
+   - *Wi-Fi during installation* → «No Wi-Fi (Ethernet)» se userai il
+     cavo, altrimenti la tua rete (la password viene salvata in chiaro
+     sulla chiavetta);
+   - *Create the installer?* → **Erase and create**;
+   - *Type its model or size to erase it* → scrivi la dimensione della
+     chiavetta così come la indica la guida (per esempio `32.0GB`): è una
+     sicurezza in più di Stambha.
+4. Alla chiusura la guida ricompare, controlla che sulla chiavetta ci siano
+   i file di avvio di Stambha e spiega i passi successivi.
+
+### Dopo: installare macOS 27
+
+1. Prepara sul disco del computer **almeno 60 GB di spazio non allocato**
+   (da Windows: Gestione disco → «Riduci volume»). Stambha installa solo
+   nello spazio vuoto.
+2. Nel BIOS: Secure Boot disattivato, SATA in AHCI.
+3. Avvia dalla chiavetta e scegli **Install macOS**. Per usare il Wi-Fi
+   durante l'installazione premi **W** nel menu di Stambha.
+4. Se non parte: il registro dell'avvio è sulla chiavetta, in
+   `EFI/stela/boot.log`. Per aiuto e segnalazioni rivolgiti a Stambha
+   (GitHub e il loro Discord): è il loro programma a fare il lavoro.
+
+Da sapere, secondo gli autori di Stambha (versione 0.6.5): i microfoni non
+funzionano, la sospensione vera non c'è, audio e Bluetooth sono recenti.
+
+Con il parametro di avvio `hml.stambha=0.6.5` si usa una versione precisa
+di Stambha invece dell'ultima.
 
 ## Tasti utili
 
@@ -152,7 +222,7 @@ cambia, vale quello che vedi sullo schermo.
 | Frecce, Tab | spostarsi; ↑ ↓ scorrono il testo quando è più lungo dello schermo |
 | Invio | confermare |
 | **F2** | cambiare tastiera |
-| **F9** | menu: ricomincia, lingua, avvia subito HackMate, shell, riavvia, spegni |
+| **F9** | menu: ricomincia, lingua, avvia subito HackMate o Stambha, shell, riavvia, spegni |
 | Ctrl+Alt+F2 | una shell di root su un'altra console (Ctrl+Alt+F1 per tornare) |
 
 ## Se qualcosa non va
@@ -166,8 +236,12 @@ cambia, vale quello che vedi sullo schermo.
   non sono utilizzabili.
 - **HackMate si chiude con un errore** → la guida ricompare e propone di
   riprovare o di tornare alla versione di HackMate inclusa nella ISO.
+- **Stambha non si scarica o non parte** → compare un menu: riprova
+  (controlla Internet) o torna alla guida. Se l'impronta del file non
+  coincide con quella pubblicata, il file non viene usato.
 - **Per chi vuole indagare** → i registri sono in `/var/log/`:
-  `hackmate-launcher.log`, `hml-gui.log`, `hml-guide.log`, `hml-hackmate.log`.
+  `hackmate-launcher.log`, `hml-gui.log`, `hml-guide.log`,
+  `hml-hackmate.log`, `hml-stambha.log`.
 
 ## Opzioni di avvio (per esperti)
 
@@ -182,6 +256,7 @@ con F10.
 | `hml.fontpx=24` | altezza dei caratteri, in pixel, nel terminale grafico |
 | `hml.toram=yes` / `no` | forza o impedisce la copia del sistema in memoria |
 | `hml.noupdate` | non aggiornare HackMate all'avvio: usa la versione inclusa |
+| `hml.stambha=0.6.5` | strada per macOS 27: usa questa versione di Stambha invece dell'ultima |
 | `hml.wait=90` | secondi di attesa massima della chiavetta di avvio (predefinito 45) |
 | `hml.shell` | apre una shell nell'initramfs, prima di avviare il sistema |
 | `hml.serial` | shell di root sulla porta seriale `ttyS0` (collaudo in macchina virtuale) |

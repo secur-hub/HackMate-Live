@@ -192,7 +192,7 @@ make_builder() {
 	"$APK_STATIC" --root "$BUILDER" --arch "$ALPINE_ARCH" --initdb --no-progress \
 		--keys-dir "$HERE/config/alpine-keys" --repositories-file "$DL/repositories" \
 		--cache-dir "$APK_CACHE" \
-		add alpine-base apk-tools ca-certificates git curl unzip \
+		add alpine-base apk-tools ca-certificates git curl unzip gcc \
 		xorriso squashfs-tools grub grub-bios grub-efi grub-mkfont mtools \
 		|| die "creazione dell'ambiente di build non riuscita"
 	cp "$DL/repositories" "$BUILDER/etc/apk/repositories"

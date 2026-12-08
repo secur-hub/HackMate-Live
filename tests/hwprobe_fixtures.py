@@ -413,6 +413,14 @@ class Machine:
             self.link(f"{d}/device", device_target)
         self.link(f"/sys/block/{name}", d)
 
+    def partition(self, disk: str, number: int, start_gb: float, size_gb: float) -> None:
+        """A partition of ``disk`` as sysfs shows it: start and size in 512-byte sectors."""
+        base = "/" + os.path.relpath(os.path.realpath(self._abs(f"/sys/block/{disk}")), os.path.realpath(self.root))
+        name = f"{disk}p{number}" if disk[-1].isdigit() else f"{disk}{number}"
+        self.file(f"{base}/{name}/partition", str(number))
+        self.file(f"{base}/{name}/start", str(int(start_gb * 10**9 / 512)))
+        self.file(f"{base}/{name}/size", str(int(size_gb * 10**9 / 512)))
+
     # -- input ----------------------------------------------------------------
     def input_device(self, bus: int, vendor: int, product: int, name: str, sysfs: str, prop: int = 0,
                      abs_bits: str = "", handlers: str = "event5") -> None:
