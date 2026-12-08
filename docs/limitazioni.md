@@ -95,8 +95,10 @@ HackMate-Live avvia HackMate, non lo sostituisce.
   prima di iniziare, quando riesce a riconoscerlo.
 - **Versioni di macOS**: si arriva fino a **macOS Tahoe (26)**, l'ultima
   versione che Apple ha pubblicato per processori Intel. macOS 27 e
-  successivi esistono solo per i Mac con Apple Silicon e non si possono
-  installare su un PC con nessun metodo. Le versioni disponibili e i
+  successivi esistono solo per i Mac con Apple Silicon: non si possono
+  installare con HackMate né con altri metodi basati su OpenCore (i
+  progetti sperimentali che traducono il codice Apple Silicon, come Stela,
+  sono un'altra cosa e non sono supportati). Le versioni disponibili e i
   requisiti di ciascuna sono in
   [Come usare](come-usare.md#quale-versione-di-macos).
 - **Aggiornamento automatico**: all'avvio HackMate viene aggiornato da
