@@ -30,11 +30,11 @@ The ISO must be written "as is" (image/DD mode), not copied as a file.
   for the mode choose **"Write in DD Image mode"**. Alternatively
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, or from the Terminal
-  `sudo dd if=hackmate-live-1.1.1-x86_64.iso of=/dev/rdiskN bs=4m` (where
+  `sudo dd if=hackmate-live-1.2-x86_64.iso of=/dev/rdiskN bs=4m` (where
   `diskN` is the stick, see `diskutil list`; unmount it first with
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (where `/dev/sdX` is the stick, see `lsblk`).
 
 Always double-check the disk name: `dd` erases without asking.
@@ -87,7 +87,10 @@ mouse) and confirm with **Enter**.
 3. **Your computer** – hardware detection: processor, graphics, audio,
    network, disks, firmware settings. The notices say plainly what will not
    work and **what to do** (for example "Secure Boot is on → turn it off in
-   the BIOS"). At the bottom there is the **macOS 27 with Stambha** box,
+   the BIOS"). Below the notices there is **which macOS to pick**: the
+   version recommended for this computer, with the reason when it is not
+   the newest one (see [further down](#which-macos-version)). At the bottom
+   there is the **macOS 27 with Stambha** box,
    with the outcome of the check of its requirements. When you press "Next"
    the guide asks **which macOS you want to install**: up to Tahoe 26 with
    HackMate (already selected: just press Enter) or macOS 27 with Stambha.
@@ -96,12 +99,16 @@ mouse) and confirm with **Enter**.
    each, so you recognise it, and warns you if other USB disks are plugged
    in that you might erase by mistake.
 5. **Ready** – the guide leaves you a cheat sheet, screen by screen, of
-   what to choose in HackMate, including the exact phrase to type for the
-   final confirmation (`WRITE /dev/sdX1`).
+   what to choose in HackMate: the row of the recommended macOS version and
+   the exact phrase to type for the final confirmation (`WRITE /dev/sdX1`).
 
 When HackMate closes, the guide comes back, **checks the stick** (are
 OpenCore, the configuration and the macOS Recovery there?) and explains the
-next steps: BIOS settings, booting from the stick, installation. "Save
+next steps: BIOS settings, booting from the stick, installation. It also
+checks the **drivers (kexts)**: if the stick lacks the one for a part
+detected in your computer – the network card, for example – it tells you,
+with the name of the kext and what would not work (see
+[The driver check](#the-driver-kext-check)). "Save
 report" copies the full hardware report to the stick (folder
 `HackMate-Live-Report`), useful if you need to ask for help.
 
@@ -119,9 +126,43 @@ report" copies the full hardware report to the stick (folder
 
 ## Which macOS version?
 
-You choose the version inside HackMate (screen 4, "macOS version").
-HackMate suggests the one suited to your computer: when in doubt, keep the
-suggested one.
+You choose the version inside HackMate (screen 4, "Select macOS
+Version"). HackMate lists every version your processor and your graphics
+card allow, **from the newest down**. The newest, however, is not always
+the best choice: it can install and still leave a part of your very
+computer without a driver.
+
+That is why, on the "Your computer" step, the guide tells you **which
+version it recommends**: the newest one among those HackMate offers that
+takes nothing away from what it detected (with later ones something more
+stops working).
+When it is not the first of the list it explains why, and the cheat sheet
+on the "Ready" step tells you which row to take. It remains advice: you can
+pick another version, and at the end the guide reminds you what that
+implies.
+
+![The recommended version on the "Your computer" step (Italian)](img/9-macos-consigliato.png)
+
+(Screen taken in a virtual machine: the hardware is the simulated one.)
+
+The limits it takes into account (source: the Dortania guides):
+
+| If the computer has… | …the recommended version is at most | Why |
+|---|---|---|
+| a built-in audio chip (nearly all do) | **macOS Sequoia (15)** | in Tahoe (26) Apple removed the audio driver AppleALC builds on: speakers, headphones and microphone stay silent unless the system is modified. HDMI/DisplayPort and USB audio work |
+| a processor without AVX2 | macOS Monterey (12) | from Ventura (13) on Apple requires AVX2 |
+| a processor without SSE4.2 | macOS High Sierra (10.13) | from Mojave (10.14) on Apple requires SSE4.2 |
+| only 4th or 5th generation Intel integrated graphics | macOS Monterey (12) | driver removed in Ventura |
+| only 3rd generation Intel integrated graphics | macOS Big Sur (11) | driver removed in Monterey |
+| only 2nd generation Intel integrated graphics | macOS High Sierra (10.13) | driver removed in Mojave |
+| a Radeon HD 7000/8000 or R7/R9 200-300 series card | macOS Monterey (12) | driver removed in Ventura |
+
+On top of that the guide points out, without changing its advice, what
+depends on the version for Wi-Fi: Broadcom cards work by themselves up to
+Ventura (13), Intel cards appear in the Wi-Fi menu only up to Sonoma (14)
+and are managed with HeliPort afterwards.
+
+The versions HackMate offers, by processor:
 
 | Version | Intel processor required (according to HackMate) |
 |---|---|
@@ -144,6 +185,34 @@ version for Intel processors, and from 27 onwards macOS exists only for
 Macs with Apple Silicon. There is no x86 macOS left to boot, so this is not
 something an update of HackMate could fix. For macOS 27 HackMate-Live
 offers a second route, of a completely different kind.
+
+## The driver (kext) check
+
+Kexts are macOS drivers: HackMate chooses and downloads them while it
+prepares the stick. If one download fails, the stick is written anyway and
+nobody tells you that a part of the computer was left without its driver.
+
+At the end the guide opens the stick read-only, reads the `EFI/OC/Kexts`
+folder and compares it with the hardware it detected:
+
+- **everything there** → one confirmation line with the number of kexts;
+- **an important driver is missing** (Lilu, VirtualSMC, graphics card, wired
+  network, laptop keyboard) → the stick is reported as "written, but an
+  important driver is missing": choose "Reopen HackMate" and run the
+  preparation again, it is nearly always a failed download;
+- **a secondary driver is missing** (Wi-Fi, Bluetooth, audio, touchpad,
+  battery, NVMe, USB ports) → a note: the stick works, that part does not.
+
+![The kext check on the final screen (Italian)](img/10-controllo-kext.png)
+
+(Test stick in a virtual machine, from which the kext of the network card
+had been removed on purpose.)
+
+If you told HackMate to leave the built-in Wi-Fi alone, its kexts are not
+looked for. The guide **adds and changes nothing** on the stick: a kext
+also has to be written into OpenCore's configuration, in the right order,
+and that is HackMate's job. On the same screen you find the macOS version
+you chose, compared with the recommended one.
 
 ## macOS 27 with Stambha (experimental route)
 

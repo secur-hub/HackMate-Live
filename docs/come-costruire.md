@@ -16,9 +16,9 @@ allega alla pagina *Releases* a ogni tag `v*`.)
 
 Dopo qualche minuto trovi in `iso/`:
 
-- `hackmate-live-1.1.1-x86_64.iso` – la ISO avviabile (UEFI + Legacy BIOS,
+- `hackmate-live-1.2-x86_64.iso` – la ISO avviabile (UEFI + Legacy BIOS,
   va bene sia su chiavetta USB sia su CD/macchina virtuale);
-- `hackmate-live-1.1.1-x86_64.iso.sha256` – la sua impronta.
+- `hackmate-live-1.2-x86_64.iso.sha256` – la sua impronta.
 
 Prova rapida in macchina virtuale: `tests/qemu-boot.sh` (vedi sotto).
 

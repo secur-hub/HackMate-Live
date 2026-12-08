@@ -51,7 +51,7 @@ install, no login and no commands.
    ```
 2. **Write it to a USB stick** in image mode (Rufus "DD", balenaEtcher, or):
    ```sh
-   sudo dd if=iso/hackmate-live-1.1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Boot the computer from the stick** and follow the guide.
 
@@ -97,7 +97,10 @@ Documentation:
    GitHub; if the PC clock is wrong (flat motherboard battery) it is fixed,
    because secure downloads would fail otherwise.
 5. **Your computer** – hardware summary and notices at three levels
-   (blocker / warning / note), each with a "What to do". At the bottom, the
+   (blocker / warning / note), each with a "What to do". Then **which macOS
+   to pick**: the version recommended for the detected hardware and, when
+   it is not the newest, the reason (for example: in Tahoe 26 the built-in
+   audio stays silent). At the bottom, the
    **macOS 27 with Stambha** box: requirements met, experimental or not
    suitable, with the reason. On "Next" the guide asks **which macOS** to
    install: up to Tahoe 26 with HackMate (the default) or macOS 27 with
@@ -107,11 +110,16 @@ Documentation:
    stick, when no longer needed, is disconnected in software so it cannot be
    picked by mistake.
 7. **Ready** – a cheat sheet for HackMate's screens, personalised with the
-   name of the chosen stick.
+   name of the chosen stick and with the row of the recommended macOS
+   version.
 8. **HackMate** (or **Stambha**: it is downloaded, verified and run on the
    chosen stick).
 9. **What to do next** – the guide checks that the stick really contains
-   OpenCore, `config.plist` and the Recovery; then it explains BIOS
+   OpenCore, `config.plist` and the Recovery, and that among the **drivers
+   (kexts)** the one for a detected part is not missing (network, graphics
+   card, laptop keyboard, Wi-Fi…): if it is, it says so, without touching
+   the stick. It also compares the macOS version you chose with the
+   recommended one; then it explains BIOS
    settings, booting and installation, and can save the hardware report on
    the stick. For Stambha it checks the boot files and explains its own
    steps (unallocated disk space, "Install macOS").
@@ -127,9 +135,12 @@ Real screens, captured from the ISO booted in QEMU:
 | ![Welcome, in English](docs/img/2-welcome-english.png) | ![Hardware detection, in English](docs/img/3-your-computer-english.png) |
 | ![USB stick (Italian)](docs/img/4-chiavetta.png) | ![Ready (Italian)](docs/img/5-si-parte.png) |
 | ![Stambha's requirements for macOS 27 (Italian)](docs/img/6-macos27-stambha.png) | ![Which macOS do you want to install? (Italian)](docs/img/7-quale-macos.png) |
+| ![The macOS version recommended for this computer (Italian)](docs/img/9-macos-consigliato.png) | ![The kext check on the stick (Italian)](docs/img/10-controllo-kext.png) |
 
 (In the test virtual machine the outcome for Stambha is "not suitable": the
-graphics card is virtual and the disk is 40 GB.)
+graphics card is virtual and the disk is 40 GB. The last screen was
+obtained with a test stick from which the kext of the network card had been
+removed on purpose.)
 
 ## Repository layout
 
@@ -158,6 +169,8 @@ rootfs-overlay/               files copied as they are into the live system
     hmlsys.py                 network, Wi-Fi, sticks, clock: no interface
     hwprobe/                  low-level hardware probe
     hwprobe/stambha.py        Stambha's requirements checked against the detected facts
+    hwprobe/macos.py          which macOS version suits this computer
+    hwprobe/kexts.py          which kexts the HackMate stick must carry
     check_deps.py             checks HackMate's Python dependencies
   etc/hackmate-live/foot.ini  look of the graphical terminal
   etc/modprobe.d/, etc/profile.d/
@@ -295,6 +308,22 @@ report. Where the data is not certain the probe does **not** correct and
 notes it instead. The detected facts also feed the preventive checks:
 Secure Boot on, Legacy boot, SATA in RAID/RST mode, VMD, incompatible SSDs,
 unsupported GPUs, and so on.
+
+Two more answers come from the same facts, both informative only:
+
+- **which macOS to pick** (`hwprobe/macos.py`). The list of possible
+  versions is asked to HackMate itself (`recovery.compatible_versions`), so
+  it matches what the user will see; from there the probe goes down to the
+  newest version that adds no limits for the detected hardware, applying
+  those documented by the Dortania
+  guides (AVX2, SSE4.2, drivers of the older Intel and AMD graphics, analog
+  audio gone in Tahoe). Each limit is shown with its explanation;
+- **which kexts the stick must carry** (`hwprobe/kexts.py`). When the work
+  is done the guide reads `EFI/OC/Kexts` and reports a missing driver for a
+  detected part. It downloads and adds nothing: adding a kext also means
+  writing it into `config.plist` in the right order, which is HackMate's
+  trade. A test compares the rules with HackMate's own selection, so the
+  check gives no false alarms when HackMate changes.
 
 ## Differences from the specification
 

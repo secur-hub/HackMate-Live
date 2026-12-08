@@ -16,9 +16,9 @@ push and attaches it to the *Releases* page for every `v*` tag.)
 
 After a few minutes you will find in `iso/`:
 
-- `hackmate-live-1.1.1-x86_64.iso` – the bootable ISO (UEFI + Legacy BIOS,
+- `hackmate-live-1.2-x86_64.iso` – the bootable ISO (UEFI + Legacy BIOS,
   good both for a USB stick and for a CD/virtual machine);
-- `hackmate-live-1.1.1-x86_64.iso.sha256` – its checksum.
+- `hackmate-live-1.2-x86_64.iso.sha256` – its checksum.
 
 Quick test in a virtual machine: `tests/qemu-boot.sh` (see below).
 

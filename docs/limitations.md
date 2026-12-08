@@ -22,6 +22,17 @@ Verified in a virtual machine:
   not start (really exercised: the first build lacked `seatd`);
 - hardware probe: more than 200 automated tests on simulated `/sys` and
   `/proc` trees of five reference machines, plus the real run in the VM;
+- recommended macOS version and kext check: automated tests on the
+  simulated machines; a comparison, combination by combination, between the
+  list of versions computed by the probe and HackMate's own; and a run with
+  real kexts, extracted by HackMate's code from the original archives
+  (Lilu, VirtualSMC, WhateverGreen, AppleALC, IntelMausi and others): the
+  guide recognised the ones that were there and reported the ones whose
+  download had failed. In the virtual machine, from the ISO: the box with
+  the recommended version, the row named in the cheat sheet and the final
+  screen with a test stick prepared by hand (same layout as HackMate's,
+  empty kext folders), once complete and once without the kext of the
+  network card;
 - macOS 27 route: the check of Stambha's requirements (automated tests on
   the simulated machines), the screens of the guide in the virtual machine
   (requirements box, choice of the route, stick, cheat sheet, message when
@@ -180,6 +191,38 @@ it neither replaces nor modifies it.
   in Stambha's boot menu (W key).
 - **Support**: problems booting or installing macOS 27 should be reported
   to Stambha, not to HackMate or HackMate-Live.
+
+## Limits of the version advice and of the kext check
+
+- **The recommended version is advice, not a guarantee.** It names the
+  newest version with no *known* limit for the detected hardware; it cannot
+  know whether that particular laptop model or motherboard has other
+  problems. The limits applied are those documented by the Dortania guides
+  as of this release: if the community finds a remedy (for audio in Tahoe,
+  for example) the advice stays cautious until it is updated.
+- The advice says which version **adds no limits**, not that everything
+  works: a part macOS supports in no version (an audio codec with no ready
+  configuration, for example) is still reported separately in the checks. A
+  version newer than the recommended one can still be installed: it will
+  work with the limit shown.
+- The list of versions comes from HackMate. When HackMate cannot be
+  imported the probe uses a copy of its rules, which a test keeps aligned;
+  between an update of HackMate and the next one of HackMate-Live the two
+  may differ.
+- **The kext check says whether a file is there, not whether it works.** It
+  checks that the stick holds the kext folder with its `Info.plist`; it
+  does not verify that it is the right build for the chosen macOS, nor that
+  `config.plist` loads it correctly.
+- It covers the parts the probe recognises (wired network, Intel and
+  Broadcom Wi-Fi and Bluetooth, audio, graphics card, laptop keyboard and
+  touchpad, battery, NVMe, USB). For what it does not recognise it reports
+  nothing: no notice does not prove that everything is there.
+- The guide **downloads no kexts and does not change the stick**: when one
+  is missing, the remedy is to run the preparation with HackMate again.
+- The macOS version you chose is read from the history HackMate keeps in
+  `~/.hackmate/history`: if HackMate changes that format, the guide simply
+  stops showing that comparison.
+- Not tried with a stick really written by HackMate on a real PC.
 
 ## Limits of the hardware probe (`hwprobe`)
 

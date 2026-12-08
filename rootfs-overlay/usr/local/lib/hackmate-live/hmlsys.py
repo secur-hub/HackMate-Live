@@ -749,9 +749,12 @@ def save_state(state: dict) -> None:
 def verify_stick() -> dict:
     """Controlla (in sola lettura) che la chiavetta contenga ciò che serve.
 
-    {'found': bool, 'part': str, 'opencore': bool, 'config': bool, 'recovery': bool}
+    {'found': bool, 'part': str, 'opencore': bool, 'config': bool, 'recovery': bool,
+     'kexts': [nomi] | None}
+    'kexts' sono i driver di macOS trovati in EFI/OC/Kexts (None se la
+    cartella non si legge).
     """
-    res = {"found": False, "part": "", "opencore": False, "config": False, "recovery": False}
+    res = {"found": False, "part": "", "opencore": False, "config": False, "recovery": False, "kexts": None}
     run(["udevadm", "settle", "--timeout=5"], timeout=8)
     part = find_partition_by_label("HACKINTOSH")
     if not part:
@@ -772,8 +775,111 @@ def verify_stick() -> dict:
             res["recovery"] = any(n.lower().endswith((".dmg", ".chunklist")) for n in os.listdir(rec))
         except OSError:
             res["recovery"] = False
+        res["kexts"] = list_kexts(mnt / "EFI/OC/Kexts")
     finally:
         run(["umount", str(mnt)], timeout=30)
+    return res
+
+
+def list_kexts(folder) -> list[str] | None:
+    """Nomi (senza '.kext') dei kext di una cartella EFI/OC/Kexts che hanno
+    almeno il proprio Info.plist; None se la cartella non si legge."""
+    try:
+        names = sorted(os.listdir(folder), key=str.lower)
+    except OSError:
+        return None
+    out = []
+    for name in names:
+        if name.startswith(".") or not name.lower().endswith(".kext"):
+            continue
+        if (Path(folder) / name / "Contents" / "Info.plist").exists():
+            out.append(name[:-5])
+    return out
+
+
+HACKMATE_HISTORY = Path(os.environ.get("HML_HACKMATE_HOME", "/root/.hackmate")) / "history"
+
+
+def last_build() -> dict:
+    """L'ultima preparazione registrata da HackMate in questa sessione:
+    {'macos': 'macOS Sequoia (15)', 'wifi': 'itlwm'}; vuoto se non ce n'è.
+    Il sistema vive in memoria: ciò che si trova è di questa accensione."""
+    best: dict = {}
+    try:
+        files = list(HACKMATE_HISTORY.glob("*.json"))
+    except OSError:
+        return {}
+    for path in files:
+        try:
+            rec = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and isinstance(rec.get("timestamp"), (int, float)):
+            if not best or rec["timestamp"] > best["timestamp"]:
+                best = rec
+    if not best:
+        return {}
+    name = str(best.get("macos_version") or "")
+    return {"macos": "" if name == "unknown" else name, "wifi": str(best.get("wifi_kext_mode") or "")}
+
+
+def _version_key(text: str) -> tuple[int, ...]:
+    """'macOS Catalina (10.15)' oppure '10.15' -> (10, 15); () se non si legge."""
+    import re
+    m = re.search(r"(\d+(?:\.\d+)*)\)?\s*$", str(text))
+    return tuple(int(x) for x in m.group(1).split(".")) if m else ()
+
+
+def compare_macos(build: dict | None = None, doc: dict | None = None) -> dict:
+    """La versione di macOS scelta in HackMate rispetto a quella consigliata
+    per questo computer (sezione 'macos' dell'ultima rilevazione).
+
+    {'chosen': nome, 'recommended': nome, 'relation': 'same'|'newer'|'older'|'unknown', 'reasons': [...]}
+    'reasons' sono i limiti che la versione scelta, più recente, non evita.
+    """
+    build = last_build() if build is None else build
+    doc = cached_hardware() if doc is None else doc
+    advice = (doc or {}).get("macos") or {}
+    chosen = str((build or {}).get("macos") or "")
+    recommended = str((advice.get("recommended") or {}).get("name") or "")
+    res = {"chosen": chosen, "recommended": recommended, "relation": "unknown", "reasons": []}
+    a, b = _version_key(chosen), _version_key(recommended)
+    if not a or not b:
+        return res
+    if a == b:
+        res["relation"] = "same"
+    elif a < b:
+        res["relation"] = "older"
+    else:
+        res["relation"] = "newer"
+        res["reasons"] = [r for r in advice.get("reasons") or []
+                          if isinstance(r, dict) and _version_key(r.get("max", "")) < a]
+    return res
+
+
+def check_kexts(present: list[str] | None, doc: dict | None = None, build: dict | None = None) -> dict:
+    """Confronta i kext trovati sulla chiavetta con quelli che servono
+    all'hardware rilevato (sezione 'kexts' dell'ultima rilevazione).
+
+    {'checked': bool, 'count': int, 'level': 'ok'|'info'|'warn', 'items': [...], 'others': [nomi]}
+    'checked' è falso se manca uno dei due termini del confronto: in quel
+    caso non si afferma nulla.
+    """
+    res = {"checked": False, "count": len(present or []), "level": "ok", "items": [], "others": []}
+    doc = cached_hardware() if doc is None else doc
+    expected = (doc or {}).get("kexts")
+    if present is None or not isinstance(expected, dict) or not expected.get("items"):
+        return res
+    wireless = (build if build is not None else last_build()).get("wifi") != "none"
+    try:
+        from hwprobe import kexts as rules
+        found = rules.missing(expected, present, wireless=wireless)
+    except Exception as exc:  # noqa: BLE001 - è un controllo in più: non deve fermare la guida
+        log(f"controllo kext: {type(exc).__name__}: {exc}")
+        return res
+    res.update(checked=True, level=found["level"], items=found["items"], others=found["others"])
+    log(f"kext sulla chiavetta: {res['count']}; mancanti: "
+        f"{[i.get('id') for i in res['items']]} altri: {res['others']}")
     return res
 
 

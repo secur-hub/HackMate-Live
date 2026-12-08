@@ -47,6 +47,26 @@ STAMBHA_OK = {
         {"id": "stambha-gpu", "level": "ok", "title": "Scheda video supportata", "detail": "RTX 3060", "fix": ""},
     ],
 }
+MACOS_SEQUOIA = {
+    "status": "ok", "recommended": {"version": "15", "name": "macOS Sequoia (15)"}, "position": 2,
+    "source": "hackmate",
+    "available": [{"version": "26", "name": "macOS Tahoe (26)"}, {"version": "15", "name": "macOS Sequoia (15)"},
+                  {"version": "14", "name": "macOS Sonoma (14)"}],
+    "reasons": [{"id": "macos-audio", "max": "15", "title": "Audio integrato: in macOS Tahoe (26) resta muto",
+                 "detail": "ALC257 [z]: Apple ha tolto AppleHDA."}],
+    "notes": [{"id": "macos-wifi-intel", "title": "Wi-Fi Intel", "detail": "Si gestisce con HeliPort."}],
+}
+KEXTS = {
+    "items": [
+        {"id": "kext-lilu", "level": "warn", "any_of": ["Lilu"], "what": "Base di quasi tutti gli altri kext",
+         "effect": "senza, macOS non si avvia"},
+        {"id": "kext-ethernet", "level": "warn", "any_of": ["LucyRTL8125Ethernet"],
+         "what": "Rete cablata: Realtek RTL8125 (2.5GbE)", "effect": "senza, la presa di rete non funziona"},
+        {"id": "kext-wifi", "level": "info", "any_of": ["itlwm", "AirportItlwm"], "what": "Wi-Fi Intel",
+         "effect": "senza, il Wi-Fi integrato non funziona in macOS"},
+    ],
+    "hackmate": ["Lilu", "LucyRTL8125Ethernet", "itlwm", "RestrictEvents"],
+}
 STAMBHA_NO = {
     "version": "0.6.5", "verdict": "no", "todo": 0,
     "items": [{"id": "stambha-gpu", "level": "block", "title": "Scheda video non supportata da Stambha",
@@ -61,6 +81,7 @@ class GuideFlow(unittest.TestCase):
         os.environ["HML_RUN"] = str(self.run_dir)
         os.environ["HML_GUIDE_LOG"] = str(self.run_dir / "guide.log")
         os.environ.pop("HML_LANG", None)
+        os.environ["HML_HACKMATE_HOME"] = str(self.run_dir / "hackmate")     # nessuna cronologia vera
         for mod in ("guide", "hmlsys", "hmli18n"):
             sys.modules.pop(mod, None)
         import hmlsys as hs
@@ -236,6 +257,239 @@ class GuideFlow(unittest.TestCase):
                 self.assertGreaterEqual(box.outer_size.height, 5)
                 self.assertTrue(all(w.outer_size.height > 0 for w in box.children))
         self._run(go())
+
+    # ------------------------------------------------------------------
+    # Quale macOS scegliere e controllo dei kext sulla chiavetta
+    # ------------------------------------------------------------------
+    def _hardware_doc(self, **extra) -> dict:
+        hs = self.hs
+        doc = dict(HW, **extra)
+        hs.probe_hardware = lambda: (hs.write(hs.HW_CACHE, json.dumps(doc)), doc)[1]
+        return doc
+
+    def _stick(self, kexts, macos="", wifi="itlwm") -> None:
+        """Chiavetta completa con questi kext; HackMate ha registrato questa scelta."""
+        hs = self.hs
+        hs.verify_stick = lambda: {"found": True, "part": "/dev/sdb1", "opencore": True, "config": True,
+                                   "recovery": True, "kexts": kexts}
+        if macos:
+            hs.HACKMATE_HISTORY.mkdir(parents=True, exist_ok=True)
+            (hs.HACKMATE_HISTORY / "1.json").write_text(json.dumps(
+                {"timestamp": 1.0, "macos_version": macos, "wifi_kext_mode": wifi}))
+
+    def test_recommended_macos_on_the_hardware_step(self):
+        guide = self.guide
+        self._hardware_doc(macos=MACOS_SEQUOIA)
+
+        async def go(size):
+            app = guide.Guide()
+            async with app.run_test(size=size) as pilot:
+                app.goto(2)
+                await pilot.pause(1.0)
+                text = self._texts(app.screen)
+                self.assertIn("QUALE MACOS SCEGLIERE", text)
+                self.assertIn("Consigliato per questo computer: macOS Sequoia (15)", text)
+                self.assertIn("Perché non una più recente:", text)
+                self.assertIn("in macOS Tahoe (26) resta muto", text)
+                self.assertIn("ALC257 [z]", text)                    # le parentesi quadre restano testo
+                self.assertIn("tra 3 versioni, da macOS Sonoma (14) a macOS Tahoe (26)", text)
+                self.assertIn("Si gestisce con HeliPort.", text)
+                box = app.screen.query_one("#hw-macos")
+                self.assertGreaterEqual(box.outer_size.height, 6)
+                self.assertTrue(all(w.outer_size.height > 0 for w in box.children))
+                await pilot.press("enter")                          # Avanti: quale macOS?
+                await pilot.pause(0.5)
+                self.assertIn("per questo computer consiglio macOS Sequoia (15)", self._texts(app.screen))
+        self._run(go((100, 40)))
+        self._run(go((100, 16)))          # pagina più lunga dello schermo: il riquadro non si azzera
+
+    def test_macos_box_variants(self):
+        guide = self.guide
+        cases = (
+            (dict(MACOS_SEQUOIA, position=1, reasons=[], notes=[],
+                  recommended={"version": "26", "name": "macOS Tahoe (26)"}),
+             ("Consigliato per questo computer: macOS Tahoe (26)", "È anche la più recente"), "Perché non"),
+            (dict(MACOS_SEQUOIA, status="compromise"),
+             ("La più adatta tra quelle che HackMate propone: macOS Sequoia (15)",), "Consigliato per"),
+            (dict(MACOS_SEQUOIA, status="blocked", recommended=None, position=0, reasons=[], notes=[]),
+             ("Nessun consiglio finché restano gli ostacoli",), "Consigliato per"),
+            (dict(MACOS_SEQUOIA, status="none", recommended=None, position=0, available=[], reasons=[], notes=[]),
+             ("HackMate non propone alcuna versione",), "Consigliato per"),
+        )
+
+        async def go(advice, present, absent):
+            self._hardware_doc(macos=advice)
+            self.hs.HW_CACHE.unlink(missing_ok=True)
+            app = guide.Guide()
+            async with app.run_test(size=(100, 40)) as pilot:
+                app.goto(2)
+                await pilot.pause(1.0)
+                text = self._texts(app.screen)
+                for needle in present:
+                    self.assertIn(needle, text)
+                self.assertNotIn(absent, text)
+        for advice, present, absent in cases:
+            with self.subTest(status=advice["status"], position=advice["position"]):
+                self._run(go(advice, present, absent))
+
+    def test_no_macos_data_no_box(self):
+        guide = self.guide
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 37)) as pilot:
+                app.goto(2)
+                await pilot.pause(1.0)
+                self.assertNotIn("QUALE MACOS SCEGLIERE", self._texts(app.screen))
+                self.assertTrue(app.screen.query_one("#hw-macos").has_class("hidden"))
+        self._run(go())
+
+    def test_cheat_sheet_says_which_row_to_take(self):
+        guide, hs = self.guide, self.hs
+        target = {"name": "sdb", "dev": "/dev/sdb", "listed": "/dev/sdb1", "model": "SanDisk", "bytes": 31 * 10**9}
+
+        async def go(advice):
+            doc = dict(HW, **({"macos": advice} if advice else {}))
+            hs.write(hs.HW_CACHE, json.dumps(doc))
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                app.state["target"] = target
+                app.goto(4)
+                await pilot.pause(0.8)
+                return self._texts(app.screen)
+
+        text = self._run(go(MACOS_SEQUOIA))
+        self.assertIn("scendi con la freccia giù fino a macOS Sequoia (15) (riga 2 dell'elenco)", text)
+        self.assertIn("La prima riga, macOS Tahoe (26)", text)
+        self.assertNotIn("lascia la versione proposta", text)
+        first = dict(MACOS_SEQUOIA, position=1, recommended={"version": "26", "name": "macOS Tahoe (26)"})
+        text = self._run(go(first))
+        self.assertIn("lascia la prima riga, macOS Tahoe (26)", text)
+        self.assertNotIn("freccia giù", text)
+        for advice in (None, dict(MACOS_SEQUOIA, status="blocked", recommended=None, position=0)):
+            text = self._run(go(advice))
+            self.assertIn("lascia la versione proposta", text)
+        self.assertIn("WRITE /dev/sdb1", text)
+
+    def test_post_screen_confirms_kexts_and_version(self):
+        guide, hs = self.guide, self.hs
+        (self.run_dir / "guide-stage").write_text("post")
+        hs.write(hs.HW_CACHE, json.dumps(dict(HW, macos=MACOS_SEQUOIA, kexts=KEXTS)))
+        self._stick(["Lilu", "LucyRTL8125Ethernet", "itlwm", "RestrictEvents"], "macOS Sequoia (15)")
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                await pilot.pause(1.0)
+                text = self._texts(app.screen)
+                self.assertIn("La chiavetta è pronta.", text)
+                self.assertIn("CONTROLLI SULLA CHIAVETTA", text)
+                self.assertIn("Driver (kext): 4 sulla chiavetta; ci sono tutti", text)
+                self.assertIn("macOS scelto: macOS Sequoia (15), la versione consigliata", text)
+                self.assertIn("1. IMPOSTA IL BIOS", text)
+                self.assertEqual(app.focused.id, "primary")          # Spegni
+        self._run(go())
+
+    def test_post_screen_reports_a_missing_important_kext(self):
+        guide, hs = self.guide, self.hs
+        (self.run_dir / "guide-stage").write_text("post")
+        hs.write(hs.HW_CACHE, json.dumps(dict(HW, macos=MACOS_SEQUOIA, kexts=KEXTS)))
+        self._stick(["Lilu", "itlwm"], "macOS Tahoe (26)")
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 50)) as pilot:
+                await pilot.pause(1.0)
+                text = self._texts(app.screen)
+                self.assertIn("le manca un driver importante", text)
+                self.assertNotIn("La chiavetta è pronta.", text)
+                self.assertIn("Rete cablata: Realtek RTL8125 (2.5GbE)", text)
+                self.assertIn("manca LucyRTL8125Ethernet", text)
+                self.assertIn("senza, la presa di rete non funziona", text)
+                self.assertIn("altri che HackMate di solito include: RestrictEvents", text)
+                self.assertIn("Io non modifico la chiavetta.", text)
+                self.assertNotIn("Wi-Fi Intel", text)                 # quello c'è
+                # versione più recente di quella consigliata: lo dico, con il motivo
+                self.assertIn("macOS scelto: macOS Tahoe (26).", text)
+                self.assertIn("consigliavo macOS Sequoia (15)", text)
+                self.assertIn("in macOS Tahoe (26) resta muto", text)
+                self.assertIn("1. IMPOSTA IL BIOS", text)             # le istruzioni restano
+                self.assertEqual(app.focused.id, "hackmate")         # Riapri HackMate
+                self.assertTrue(app.screen.query_one("#post-verdict").has_class("warn"))
+        self._run(go())
+
+    def test_post_screen_minor_kext_and_wifi_left_alone(self):
+        guide, hs = self.guide, self.hs
+        (self.run_dir / "guide-stage").write_text("post")
+        hs.write(hs.HW_CACHE, json.dumps(dict(HW, macos=MACOS_SEQUOIA, kexts=KEXTS)))
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 50)) as pilot:
+                await pilot.pause(1.0)
+                return self._texts(app.screen)
+
+        # Wi-Fi mancante: una nota, la chiavetta resta "pronta"
+        self._stick(["Lilu", "LucyRTL8125Ethernet", "RestrictEvents"], "macOS Sonoma (14)")
+        text = self._run(go())
+        self.assertIn("La chiavetta è pronta.", text)
+        self.assertIn("manca itlwm oppure AirportItlwm", text)
+        self.assertIn("più vecchio di quello consigliato (macOS Sequoia (15))", text)
+        # ...ma se in HackMate si è scelto di non toccare il Wi-Fi, non è una mancanza
+        self._stick(["Lilu", "LucyRTL8125Ethernet", "RestrictEvents"], "macOS Sonoma (14)", wifi="none")
+        text = self._run(go())
+        self.assertIn("ci sono tutti quelli che servono", text)
+
+    def test_post_screen_says_nothing_it_cannot_check(self):
+        guide = self.guide
+        (self.run_dir / "guide-stage").write_text("post")     # rilevazione vecchia, chiavetta senza elenco
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                await pilot.pause(1.0)
+                text = self._texts(app.screen)
+                self.assertIn("La chiavetta è pronta.", text)
+                self.assertNotIn("CONTROLLI SULLA CHIAVETTA", text)
+                self.assertNotIn("kext", text)
+        self._run(go())
+
+    def test_macos_and_kexts_in_english(self):
+        guide, hs = self.guide, self.hs
+        (self.run_dir / "lang").write_text("en\n")
+        doc = dict(HW, lang="en", macos=MACOS_SEQUOIA, kexts=KEXTS)
+        hs.probe_hardware = lambda: (hs.write(hs.HW_CACHE, json.dumps(doc)), doc)[1]
+        self._stick(["Lilu", "itlwm"], "macOS Tahoe (26)")
+
+        async def go():
+            app = guide.Guide()
+            seen = {}
+            async with app.run_test(size=(100, 50)) as pilot:
+                app.goto(2)
+                await pilot.pause(1.0)
+                seen["hw"] = self._texts(app.screen)
+                app.state["target"] = {"name": "sdb", "dev": "/dev/sdb", "listed": "/dev/sdb1", "bytes": 31 * 10**9}
+                app.goto(4)
+                await pilot.pause(0.8)
+                seen["go"] = self._texts(app.screen)
+                app.switch_screen(guide.PostScreen())
+                await pilot.pause(1.0)
+                seen["post"] = self._texts(app.screen)
+            return seen
+
+        seen = self._run(go())
+        self.assertIn("WHICH MACOS TO PICK", seen["hw"])
+        self.assertIn("Recommended for this computer: macOS Sequoia (15)", seen["hw"])
+        self.assertIn("Why not a newer one:", seen["hw"])
+        self.assertIn("go down with the arrow key to macOS Sequoia (15) (row 2 of the list)", seen["go"])
+        self.assertIn("SCREEN BY SCREEN", seen["go"])
+        self.assertIn("an important driver is missing", seen["post"])
+        self.assertIn("LucyRTL8125Ethernet is missing", seen["post"])
+        self.assertIn("CHECKS ON THE STICK", seen["post"])
+        self.assertIn("For this computer I recommended macOS Sequoia (15)", seen["post"])
+        for name, text in seen.items():
+            for word in ("Consigliato", "Perché", "scelto", "manca ", "CONTROLLI", "riga "):
+                self.assertNotIn(word, text, f"parola italiana «{word}» nella schermata {name}")
 
     def test_no_stambha_data_no_card(self):
         guide = self.guide

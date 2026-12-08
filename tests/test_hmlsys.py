@@ -194,5 +194,124 @@ class StambhaStick(unittest.TestCase):
         self.assertLess(hs.MIN_USB_BYTES_STAMBHA, 7_800_000_000)
 
 
+class HackMateStick(unittest.TestCase):
+    """Chiavetta di HackMate: elenco dei kext, confronto con l'hardware
+    rilevato e con la versione di macOS consigliata. Nessun disco vero."""
+
+    EXPECTED = {
+        "items": [
+            {"id": "kext-lilu", "level": "warn", "any_of": ["Lilu"], "what": "Base", "effect": "e"},
+            {"id": "kext-ethernet", "level": "warn", "any_of": ["LucyRTL8125Ethernet"],
+             "what": "Rete cablata: Realtek RTL8125 (2.5GbE)", "effect": "e"},
+            {"id": "kext-wifi", "level": "info", "any_of": ["itlwm", "AirportItlwm"], "what": "Wi-Fi Intel",
+             "effect": "e"},
+        ],
+        "hackmate": ["Lilu", "LucyRTL8125Ethernet", "itlwm", "RestrictEvents"],
+    }
+    ADVICE = {"status": "ok", "recommended": {"version": "15", "name": "macOS Sequoia (15)"},
+              "reasons": [{"id": "macos-audio", "max": "15", "title": "Audio integrato", "detail": "d"},
+                          {"id": "macos-igpu", "max": "12", "title": "Grafica", "detail": "d"}]}
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="hml-stick-"))
+        self._saved = (hs.run, hs.find_partition_by_label, hs.HACKMATE_HISTORY)
+        hs.HACKMATE_HISTORY = self.tmp / "history"
+
+    def tearDown(self):
+        hs.run, hs.find_partition_by_label, hs.HACKMATE_HISTORY = self._saved
+
+    def _kext(self, folder: Path, name: str, plist: bool = True) -> None:
+        d = folder / name / "Contents"
+        d.mkdir(parents=True)
+        if plist:
+            (d / "Info.plist").write_text("<plist/>")
+
+    def _history(self, name: str, stamp: float, macos: str, wifi: str = "itlwm") -> None:
+        import json
+        hs.HACKMATE_HISTORY.mkdir(parents=True, exist_ok=True)
+        (hs.HACKMATE_HISTORY / name).write_text(json.dumps(
+            {"id": name, "timestamp": stamp, "macos_version": macos, "wifi_kext_mode": wifi}))
+
+    def test_list_kexts(self):
+        folder = self.tmp / "Kexts"
+        folder.mkdir()
+        self._kext(folder, "Lilu.kext")
+        self._kext(folder, "itlwm.KEXT")
+        self._kext(folder, "Vuoto.kext", plist=False)          # scaricato a metà
+        self._kext(folder, "._Lilu.kext")                      # file di servizio di macOS
+        (folder / "leggimi.txt").write_text("x")
+        self.assertEqual(hs.list_kexts(folder), ["itlwm", "Lilu"])
+        self.assertIsNone(hs.list_kexts(self.tmp / "non-esiste"))
+
+    def test_verify_stick_reports_the_kexts(self):
+        def fake_run(cmd, timeout=None, **kw):
+            if cmd[0] == "mount":
+                mnt = Path(cmd[-1])
+                for rel in ("EFI/OC/OpenCore.efi", "EFI/BOOT/BOOTx64.efi", "EFI/OC/config.plist",
+                            "com.apple.recovery.boot/BaseSystem.dmg", "EFI/OC/Kexts/Lilu.kext/Contents/Info.plist",
+                            "EFI/OC/Kexts/VirtualSMC.kext/Contents/Info.plist"):
+                    f = mnt / rel
+                    f.parent.mkdir(parents=True, exist_ok=True)
+                    f.write_text("x")
+            elif cmd[0] == "umount":
+                import shutil
+                for child in Path(cmd[-1]).iterdir():
+                    shutil.rmtree(child)
+            return 0, ""
+
+        hs.run = fake_run
+        hs.find_partition_by_label = lambda label: "/dev/sdb1"
+        res = hs.verify_stick()
+        self.assertTrue(res["found"] and res["opencore"] and res["config"] and res["recovery"])
+        self.assertEqual(res["kexts"], ["Lilu", "VirtualSMC"])
+        hs.find_partition_by_label = lambda label: ""
+        self.assertIsNone(hs.verify_stick()["kexts"])
+
+    def test_last_build_is_the_newest_record(self):
+        self.assertEqual(hs.last_build(), {})
+        self._history("a.json", 100.0, "macOS Sequoia (15)")
+        self._history("b.json", 200.0, "macOS Tahoe (26)", wifi="none")
+        (hs.HACKMATE_HISTORY / "rotto.json").write_text("{")
+        self.assertEqual(hs.last_build(), {"macos": "macOS Tahoe (26)", "wifi": "none"})
+        self._history("c.json", 300.0, "unknown")
+        self.assertEqual(hs.last_build()["macos"], "")
+
+    def test_check_kexts_all_there(self):
+        doc = {"kexts": self.EXPECTED}
+        res = hs.check_kexts(["Lilu", "LucyRTL8125Ethernet", "AirportItlwm", "RestrictEvents"], doc, {})
+        self.assertEqual((res["checked"], res["level"], res["count"]), (True, "ok", 4))
+        self.assertEqual((res["items"], res["others"]), ([], []))
+
+    def test_check_kexts_missing_ethernet(self):
+        res = hs.check_kexts(["Lilu", "itlwm"], {"kexts": self.EXPECTED}, {})
+        self.assertEqual(res["level"], "warn")
+        self.assertEqual([i["id"] for i in res["items"]], ["kext-ethernet"])
+        self.assertEqual(res["others"], ["RestrictEvents"])
+
+    def test_check_kexts_respects_the_wifi_choice(self):
+        present = ["Lilu", "LucyRTL8125Ethernet", "RestrictEvents"]
+        doc = {"kexts": self.EXPECTED}
+        self.assertEqual(hs.check_kexts(present, doc, {"wifi": "itlwm"})["level"], "info")
+        self.assertEqual(hs.check_kexts(present, doc, {"wifi": "none"})["level"], "ok")
+
+    def test_check_kexts_says_nothing_without_both_sides(self):
+        self.assertFalse(hs.check_kexts(None, {"kexts": self.EXPECTED}, {})["checked"])
+        self.assertFalse(hs.check_kexts(["Lilu"], {}, {})["checked"])
+        self.assertFalse(hs.check_kexts(["Lilu"], {"kexts": {"items": []}}, {})["checked"])
+
+    def test_compare_macos(self):
+        doc = {"macos": self.ADVICE}
+        same = hs.compare_macos({"macos": "macOS Sequoia (15)"}, doc)
+        self.assertEqual((same["relation"], same["reasons"]), ("same", []))
+        newer = hs.compare_macos({"macos": "macOS Tahoe (26)"}, doc)
+        self.assertEqual(newer["relation"], "newer")
+        self.assertEqual([r["id"] for r in newer["reasons"]], ["macos-audio", "macos-igpu"])
+        self.assertEqual(newer["recommended"], "macOS Sequoia (15)")
+        older = hs.compare_macos({"macos": "macOS Catalina (10.15)"}, doc)
+        self.assertEqual((older["relation"], older["reasons"]), ("older", []))
+        for build, hw in (({}, doc), ({"macos": "macOS Tahoe (26)"}, {}), ({"macos": "boh"}, doc)):
+            self.assertEqual(hs.compare_macos(build, hw)["relation"], "unknown")
+
+
 if __name__ == "__main__":
     unittest.main()

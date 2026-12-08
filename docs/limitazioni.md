@@ -23,6 +23,17 @@ Verificato in macchina virtuale:
   parte (provato davvero: nella prima build mancava `seatd`);
 - sonda hardware: oltre 200 test automatici su alberi `/sys` e `/proc` simulati
   di cinque macchine di riferimento, più l'esecuzione reale nella VM;
+- versione di macOS consigliata e controllo dei kext: test automatici
+  sulle macchine simulate; confronto, combinazione per combinazione, tra
+  l'elenco delle versioni calcolato dalla sonda e quello di HackMate; e una
+  prova con kext veri, estratti dal codice di HackMate dagli archivi
+  originali (Lilu, VirtualSMC, WhateverGreen, AppleALC, IntelMausi e altri):
+  la guida ha riconosciuto quelli presenti e segnalato quelli il cui
+  download non era riuscito. Nella macchina virtuale, dalla ISO: il
+  riquadro con la versione consigliata, la riga indicata nel promemoria e
+  la schermata finale con una chiavetta di prova preparata a mano (stessa
+  struttura di quella di HackMate, cartelle dei kext vuote), una volta
+  completa e una volta senza il kext della scheda di rete;
 - strada per macOS 27: il controllo dei requisiti di Stambha (test
   automatici sulle macchine simulate), le schermate della guida nella
   macchina virtuale (riquadro dei requisiti, scelta della strada,
@@ -184,6 +195,39 @@ non lo sostituisce e non lo modifica.
   avvio di Stambha (tasto W).
 - **Assistenza**: i problemi di avvio o di installazione di macOS 27 vanno
   segnalati a Stambha, non a HackMate o a HackMate-Live.
+
+## Limiti del consiglio sulla versione e del controllo dei kext
+
+- **La versione consigliata è un consiglio, non una garanzia.** Dice qual è
+  la versione più recente senza limiti *noti* per l'hardware riconosciuto;
+  non può sapere se quel particolare modello di portatile o di scheda madre
+  ha altri problemi. I limiti applicati sono quelli documentati dalle guide
+  Dortania alla data di questa versione: se la comunità trova un rimedio
+  (per esempio per l'audio in Tahoe) il consiglio resta prudente finché non
+  viene aggiornato.
+- Il consiglio dice quale versione **non aggiunge limiti**, non che tutto
+  funzioni: un componente che macOS non supporta in nessuna versione (per
+  esempio un codec audio senza configurazione pronta) resta segnalato a
+  parte nei controlli. Una versione più recente di quella consigliata resta
+  installabile: funzionerà con il limite indicato.
+- L'elenco delle versioni viene da HackMate. Se HackMate non è importabile
+  la sonda usa una copia delle sue regole, che un test tiene allineata; tra
+  un aggiornamento di HackMate e il successivo di HackMate-Live le due
+  possono differire.
+- **Il controllo dei kext dice se un file c'è, non se funziona.** Controlla
+  che sulla chiavetta ci sia la cartella del kext con il suo `Info.plist`;
+  non verifica che sia la versione giusta per il macOS scelto né che
+  `config.plist` lo carichi nel modo corretto.
+- Copre i componenti che la sonda riconosce (rete cablata, Wi-Fi e
+  Bluetooth Intel e Broadcom, audio, scheda video, tastiera e touchpad dei
+  portatili, batteria, NVMe, USB). Per ciò che non riconosce non segnala
+  nulla: l'assenza di avvisi non prova che ci sia tutto.
+- La guida **non scarica kext e non modifica la chiavetta**: quando ne
+  manca uno, il rimedio è ripetere la preparazione con HackMate.
+- La versione di macOS scelta viene letta dalla cronologia che HackMate
+  tiene in `~/.hackmate/history`: se HackMate cambia quel formato, la guida
+  smette semplicemente di mostrare quel confronto.
+- Non provato con una chiavetta scritta davvero da HackMate su un PC reale.
 
 ## Limiti della sonda hardware (`hwprobe`)
 

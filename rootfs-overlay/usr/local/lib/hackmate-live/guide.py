@@ -139,7 +139,7 @@ Button:disabled { background: #161b22; color: #484f58; border: tall #21262d; }
 .textmode OptionList:focus { border: solid #55ffff; }
 .textmode .dialog { border: solid #55ffff; background: #000000; }
 .textmode { background: #000000; color: #ffffff; }
-#hw-summary, #hw-checks, #hw-stambha { height: auto; }
+#hw-summary, #hw-checks, #hw-macos, #hw-stambha { height: auto; }
 .row { height: auto; }
 .row .k { width: 22; color: #8b949e; }
 .row .v { width: 1fr; }
@@ -800,6 +800,7 @@ class HwScreen(StepScreen):
         yield Static("", id="hw-verdict", classes="banner hidden")
         yield Vertical(id="hw-summary", classes="card hidden")
         yield Vertical(id="hw-checks", classes="hidden")
+        yield Vertical(id="hw-macos", classes="hidden")
         yield Static("", id="hw-corr", classes="note hidden")
         yield Vertical(id="hw-stambha", classes="hidden")
 
@@ -897,6 +898,12 @@ class HwScreen(StepScreen):
             box.mount(*widgets)
             box.remove_class("hidden")
 
+        advice = doc.get("macos")
+        if isinstance(advice, dict) and advice.get("status"):
+            box = self.query_one("#hw-macos", Vertical)
+            box.mount(*self._macos_widgets(advice))
+            box.remove_class("hidden")
+
         corr = doc.get("corrections") or []
         note = self.query_one("#hw-corr", Static)
         if corr:
@@ -923,6 +930,74 @@ class HwScreen(StepScreen):
             box.remove_class("hidden")
         if not blocks:
             primary.focus()
+
+    def _macos_widgets(self, advice: dict) -> list[Static]:
+        """Quale versione di macOS scegliere in HackMate per questo computer."""
+        s = self.sym
+        b = escape(s.bullet)
+        status = advice.get("status")
+        name = escape(str((advice.get("recommended") or {}).get("name") or ""))
+        available = advice.get("available") or []
+        reasons = advice.get("reasons") or []
+        widgets = [Static(L("QUALE MACOS SCEGLIERE (FINO A TAHOE 26, CON HACKMATE)",
+                            "WHICH MACOS TO PICK (UP TO TAHOE 26, WITH HACKMATE)"), classes="section")]
+        if status == "ok" and name:
+            widgets.append(Static(f"{s.badge('ok')} " + L(
+                f"Consigliato per questo computer: [b]{name}[/b]",
+                f"Recommended for this computer: [b]{name}[/b]"), classes="check"))
+            if reasons:
+                widgets.append(Static(L(
+                    "È la versione più recente che non toglie nulla a ciò che ho riconosciuto: con le "
+                    "successive qualcosa in più smette di funzionare.",
+                    "It is the newest version that takes nothing away from what I detected: with later "
+                    "ones something more stops working."), classes="indent"))
+            else:
+                widgets.append(Static(L(
+                    "È anche la più recente che esista per i PC: per questo hardware non conosco limiti che "
+                    "consiglino una versione precedente.",
+                    "It is also the newest one that exists for PCs: for this hardware I know of no limit "
+                    "that calls for an earlier version."), classes="indent"))
+        elif status == "compromise" and name:
+            widgets.append(Static(f"{s.badge('warn')} " + L(
+                f"La più adatta tra quelle che HackMate propone: [b]{name}[/b]",
+                f"The best fit among those HackMate offers: [b]{name}[/b]"), classes="check"))
+            widgets.append(Static(L(
+                "Nessuna delle versioni proposte evita tutti i limiti elencati qui sotto.",
+                "None of the versions on offer avoids all the limits listed below."), classes="indent"))
+        elif status == "blocked":
+            widgets.append(Static(f"{s.badge('info')} " + L(
+                "Nessun consiglio finché restano gli ostacoli segnalati qui sopra.",
+                "No recommendation while the obstacles reported above remain."), classes="check"))
+            return widgets
+        else:
+            widgets.append(Static(f"{s.badge('info')} " + L(
+                "HackMate non propone alcuna versione per questo hardware.",
+                "HackMate offers no version for this hardware."), classes="check"))
+        if reasons:
+            widgets.append(Static(L("[b]Perché non una più recente:[/b]", "[b]Why not a newer one:[/b]"),
+                                  classes="indent"))
+        for r in reasons:
+            widgets.append(Static(f"{b} {escape(str(r.get('title', '')))}", classes="indent"))
+            if r.get("detail"):
+                widgets.append(Static(f"  {escape(str(r['detail']))}", classes="indent"))
+        if len(available) > 1 and name:
+            oldest, newest = (escape(str(available[i].get("name", ""))) for i in (-1, 0))
+            more = ""
+            if status == "ok" and advice.get("position", 1) > 1:
+                more = L(" Quelle più recenti della consigliata si possono installare, con i limiti scritti "
+                         "qui sopra.",
+                         " Those newer than the recommended one can be installed, with the limits written "
+                         "above.")
+            widgets.append(Static(L(
+                f"HackMate ti farà scegliere tra {len(available)} versioni, da {oldest} a {newest}.{more} "
+                "Al momento della scelta ti ricordo quale riga prendere.",
+                f"HackMate will let you choose among {len(available)} versions, from {oldest} to {newest}.{more} "
+                "When it is time to choose I remind you which row to take."), classes="indent"))
+        for n in advice.get("notes") or []:
+            widgets.append(Static(f"{s.badge('info')} [b]{escape(str(n.get('title', '')))}[/b]", classes="check"))
+            if n.get("detail"):
+                widgets.append(Static(escape(str(n["detail"])), classes="indent"))
+        return widgets
 
     def _stambha_widgets(self, st: dict) -> list[Static]:
         """La seconda strada: macOS 27 con Stambha, con i suoi requisiti."""
@@ -997,6 +1072,11 @@ class HwScreen(StepScreen):
             "The first is the classic one: an OpenCore stick tailored to this computer.\n"
             "The second boots the macOS of Apple Silicon Macs by translating it: it is new, slower and "
             "does not always boot.")
+        advice = doc.get("macos") or {}
+        best = escape(str((advice.get("recommended") or {}).get("name") or ""))
+        if best and advice.get("status") in ("ok", "compromise"):
+            text += "\n" + L(f"Con la prima strada, per questo computer consiglio {best}.",
+                             f"On the first route, for this computer I recommend {best}.")
 
         def chosen(key: str | None) -> None:
             if key == "stambha" and verdict == "no":
@@ -1345,6 +1425,27 @@ class GoScreen(StepScreen):
                 "solo la chiavetta da preparare.",
                 "I disconnected the boot stick: you can unplug it. In HackMate you will only see "
                 "the stick to prepare."), classes="req")
+        pick_it = f"      {a} lascia la versione proposta, poi [b]Continue {a} Select USB[/b]"
+        pick_en = f"      {a} keep the suggested version, then [b]Continue {a} Select USB[/b]"
+        advice = (hs.cached_hardware() or {}).get("macos") or {}
+        best = escape(str((advice.get("recommended") or {}).get("name") or ""))
+        row = advice.get("position") or 0
+        if best and row and advice.get("status") in ("ok", "compromise"):
+            if row == 1:
+                pick_it = (f"      {a} lascia la prima riga, [b]{best}[/b]: è quella consigliata per questo computer\n"
+                           f"      {a} poi [b]Continue {a} Select USB[/b]")
+                pick_en = (f"      {a} keep the first row, [b]{best}[/b]: it is the one recommended for this computer\n"
+                           f"      {a} then [b]Continue {a} Select USB[/b]")
+            else:
+                first = escape(str((advice.get("available") or [{}])[0].get("name") or ""))
+                pick_it = (f"      {a} scendi con la freccia giù fino a [b]{best}[/b] (riga {row} dell'elenco):\n"
+                           f"        è quella consigliata per questo computer. La prima riga, {first},\n"
+                           f"        è più recente ma qui ha i limiti che ti ho scritto nel passo «Il tuo computer».\n"
+                           f"      {a} poi [b]Continue {a} Select USB[/b]")
+                pick_en = (f"      {a} go down with the arrow key to [b]{best}[/b] (row {row} of the list):\n"
+                           f"        it is the one recommended for this computer. The first row, {first},\n"
+                           f"        is newer but here it has the limits I listed on the \"Your computer\" step.\n"
+                           f"      {a} then [b]Continue {a} Select USB[/b]")
         slash = ""
         if self.app.keymap_code() == "it":  # type: ignore[attr-defined]
             slash = "\n      " + L("Sulla tastiera italiana la barra  /  si scrive con  Maiusc + 7.",
@@ -1358,7 +1459,7 @@ class GoScreen(StepScreen):
             f" 3  Scanning Hardware  (riepilogo del computer)\n"
             f"      {a} [b]Continue {a} Select macOS[/b]\n"
             f" 4  Scelta di macOS\n"
-            f"      {a} lascia la versione proposta, poi [b]Continue {a} Select USB[/b]\n"
+            f"{pick_it}\n"
             f" 5  Select Target USB Drive\n"
             f"      {a} scegli la riga che inizia con [b]{listed}[/b]  ({model} {size})\n"
             f"      {a} poi [b]Build & Install EFI[/b]\n"
@@ -1378,7 +1479,7 @@ class GoScreen(StepScreen):
             f" 3  Scanning Hardware  (summary of the computer)\n"
             f"      {a} [b]Continue {a} Select macOS[/b]\n"
             f" 4  macOS version\n"
-            f"      {a} keep the suggested version, then [b]Continue {a} Select USB[/b]\n"
+            f"{pick_en}\n"
             f" 5  Select Target USB Drive\n"
             f"      {a} pick the row that starts with [b]{listed}[/b]  ({model} {size})\n"
             f"      {a} then [b]Build & Install EFI[/b]\n"
@@ -1465,6 +1566,9 @@ class PostScreen(StepScreen):
             self.app.call_from_thread(self._show_stambha, res)
             return
         res = hs.verify_stick()
+        build = hs.last_build()
+        res["kext_check"] = hs.check_kexts(res.get("kexts"), build=build)
+        res["macos_check"] = hs.compare_macos(build)
         self.app.call_from_thread(self._show, res)
 
     def _show_stambha(self, res: dict) -> None:
@@ -1570,7 +1674,18 @@ class PostScreen(StepScreen):
             return
         verdict.remove_class("ok", "warn", "block")
         complete = res["found"] and res["opencore"] and res["config"] and res["recovery"]
-        if complete:
+        kexts = res.get("kext_check") or {}
+        if complete and kexts.get("checked") and kexts.get("level") == "warn":
+            verdict.update(f"{s.badge('warn')} " + L(
+                "[b]La chiavetta è scritta, ma le manca un driver importante[/b] per questo computer: "
+                "leggi qui sotto prima di usarla.",
+                "[b]The stick is written, but an important driver is missing[/b] for this computer: "
+                "read below before using it."))
+            verdict.add_class("warn")
+            self.query_one("#report", Button).disabled = False
+            self._steps_done(res)
+            self.query_one("#hackmate", Button).focus()
+        elif complete:
             verdict.update(f"{s.badge('ok')} " + L(
                 "[b]La chiavetta è pronta.[/b] Contiene OpenCore, la configurazione per "
                 "questo computer e l'installazione di macOS.",
@@ -1578,7 +1693,7 @@ class PostScreen(StepScreen):
                 "this computer and the macOS installer."))
             verdict.add_class("ok")
             self.query_one("#report", Button).disabled = False
-            self._steps_done()
+            self._steps_done(res)
             self.query_one("#primary", Button).focus()
         elif res["found"]:
             missing = [name for key, name in (
@@ -1609,14 +1724,75 @@ class PostScreen(StepScreen):
             self.set_text("#post-steps", "")
             self.query_one("#hackmate", Button).focus()
 
-    def _steps_done(self) -> None:
+    def _stick_checks(self, res: dict) -> list[str]:
+        """Driver (kext) presenti sulla chiavetta e versione di macOS scelta,
+        rispetto a ciò che serve a questo computer. Solo segnalazioni."""
+        s = self.sym
+        b = escape(s.bullet)
+        a = escape(s.arrow)
+        lines: list[str] = []
+        kexts = res.get("kext_check") or {}
+        if kexts.get("checked"):
+            n = kexts.get("count", 0)
+            items, others = kexts.get("items") or [], kexts.get("others") or []
+            if not items and not others:
+                lines.append(f" {s.badge('ok')} " + L(
+                    f"Driver (kext): {n} sulla chiavetta; ci sono tutti quelli che servono all'hardware riconosciuto.",
+                    f"Drivers (kexts): {n} on the stick; all those the detected hardware needs are there."))
+            else:
+                lines.append(f" {s.badge(kexts.get('level', 'info'))} " + L(
+                    f"[b]Driver (kext): {n} sulla chiavetta, ma ne manca qualcuno[/b] che questo computer richiede:",
+                    f"[b]Drivers (kexts): {n} on the stick, but some are missing[/b] that this computer needs:"))
+                for item in items:
+                    names = L(" oppure ", " or ").join(str(x) for x in item.get("any_of") or [])
+                    lines.append(f"     {b} [b]{escape(str(item.get('what', '')))}[/b] {a} " + L(
+                        f"manca {escape(names)}", f"{escape(names)} is missing"))
+                    if item.get("effect"):
+                        lines.append(f"       [{C_DIM}]{escape(str(item['effect']))}[/]")
+                if others:
+                    lines.append(f"     {b} " + L("altri che HackMate di solito include: ",
+                                                  "others that HackMate usually includes: ")
+                                 + escape(", ".join(str(x) for x in others)))
+                lines.append("     " + L(
+                    "Di solito è un download non riuscito: scegli «Riapri HackMate» e ripeti la preparazione.",
+                    'It is usually a failed download: choose "Reopen HackMate" and run the preparation again.'))
+                lines.append("     " + L(
+                    "Se manca ancora, «Salva rapporto» e segnalalo agli autori di HackMate. Io non modifico la chiavetta.",
+                    'If it is still missing, "Save report" and tell HackMate\'s authors. I do not change the stick.'))
+        macos = res.get("macos_check") or {}
+        chosen, best = escape(str(macos.get("chosen", ""))), escape(str(macos.get("recommended", "")))
+        relation = macos.get("relation")
+        if relation == "same":
+            lines.append(f" {s.badge('ok')} " + L(
+                f"macOS scelto: {chosen}, la versione consigliata per questo computer.",
+                f"macOS chosen: {chosen}, the version recommended for this computer."))
+        elif relation == "newer":
+            lines.append(f" {s.badge('warn' if macos.get('reasons') else 'info')} " + L(
+                f"[b]macOS scelto: {chosen}.[/b] Per questo computer consigliavo {best}:",
+                f"[b]macOS chosen: {chosen}.[/b] For this computer I recommended {best}:"))
+            for r in macos.get("reasons") or []:
+                lines.append(f"     {b} {escape(str(r.get('title', '')))}")
+            lines.append("     " + L(
+                "Puoi tenerla sapendolo, oppure «Riapri HackMate» e scegliere l'altra versione.",
+                'You can keep it knowing this, or "Reopen HackMate" and pick the other version.'))
+        elif relation == "older":
+            lines.append(f" {s.badge('info')} " + L(
+                f"macOS scelto: {chosen}, più vecchio di quello consigliato ({best}). Va bene lo stesso.",
+                f"macOS chosen: {chosen}, older than the recommended one ({best}). That is fine too."))
+        if lines:
+            lines.insert(0, f"[b {C_ACC}]" + L("CONTROLLI SULLA CHIAVETTA", "CHECKS ON THE STICK") + "[/]")
+            lines.append("")
+        return lines
+
+    def _steps_done(self, res: dict | None = None) -> None:
         s = self.sym
         a = escape(s.arrow)
         b = escape(s.bullet)
         doc = hs.cached_hardware() or {}
         todo = [c for c in doc.get("checks") or [] if c.get("level") in ("block", "warn") and c.get("fix")]
         bios = bios_generic()
-        lines = [f"[b {C_ACC}]" + L("1. IMPOSTA IL BIOS DI QUESTO COMPUTER", "1. SET UP THIS COMPUTER'S BIOS") + "[/]",
+        lines = self._stick_checks(res or {})
+        lines += [f"[b {C_ACC}]" + L("1. IMPOSTA IL BIOS DI QUESTO COMPUTER", "1. SET UP THIS COMPUTER'S BIOS") + "[/]",
                  L("   Riavvia e premi subito Canc, F2, F10 o Esc (dipende dalla marca) per entrare nel BIOS.",
                    "   Restart and immediately press Del, F2, F10 or Esc (depends on the brand) to enter the BIOS.")]
         if todo:

@@ -7,6 +7,7 @@ import os
 import re
 
 from .checks import run_checks
+from .macos import advise as advise_macos, headline as macos_headline
 from .stambha import assess as assess_stambha, headline as stambha_headline
 from .i18n import N_, _, localize, ordinal
 from .util import Tree
@@ -290,6 +291,21 @@ def render_text(facts: dict, profile: dict | None = None, corrections: list | No
             lines.append("    " + _("Cosa fare: {fix}").format(fix=c["fix"]))
     if not checks:
         lines.append(_("(nessuno)"))
+
+    advice = advise_macos(facts, profile, checks)
+    lines += section(_("QUALE macOS SCEGLIERE IN HACKMATE"))
+    lines.append(_("Consigliato per questo computer: {name}").format(name=macos_headline(advice)))
+    for item in advice.get("reasons") or []:
+        lines.append(_("Perché non una versione più recente: {title}").format(title=item["title"]))
+        lines.append(f"    {item['detail']}")
+    level = _LEVEL_LABEL["info"]
+    for item in advice.get("notes") or []:
+        lines.append(f"[{_(level)}] {item['title']}")
+        lines.append(f"    {item['detail']}")
+    offered = advice.get("available") or []
+    if offered:
+        lines.append(_("HackMate propone: da {oldest} a {newest}").format(
+            oldest=offered[-1]["name"], newest=offered[0]["name"]))
 
     # A different route to macOS (27, Apple-silicon build translated): its own requirements.
     result = assess_stambha(facts, profile)

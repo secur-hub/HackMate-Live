@@ -15,6 +15,8 @@ Standard library only.  Typical use::
     profile, corrections = hwprobe.reconcile(hackmate_profile_dict, facts)
     checks = hwprobe.run_checks(facts, profile)
     stambha = hwprobe.assess_stambha(facts, profile)      # macOS 27, a different route
+    macos = hwprobe.advise_macos(facts, profile, checks)  # which version to pick in HackMate
+    kexts = hwprobe.expected_kexts(facts, profile)        # what the finished stick should carry
 
 Every text for the user exists in Italian and in English.  The language is
 ``$HML_LANG`` (``it`` or ``en``, Italian otherwise) until
@@ -30,6 +32,8 @@ from __future__ import annotations
 from .checks import LEVELS, run_checks, worst_level
 from .collect import FACTS_VERSION, collect
 from .i18n import get_language, set_language
+from .kexts import expected as expected_kexts, missing as missing_kexts
+from .macos import advise as advise_macos
 from .reconcile import reconcile, reconcile_full
 from .report import render_text, summary, write_report
 from .stambha import assess as assess_stambha
@@ -38,9 +42,12 @@ from .upstream import set_src as set_hackmate_src
 __all__ = [
     "FACTS_VERSION",
     "LEVELS",
+    "advise_macos",
     "assess_stambha",
     "collect",
+    "expected_kexts",
     "get_language",
+    "missing_kexts",
     "reconcile",
     "reconcile_full",
     "render_text",
