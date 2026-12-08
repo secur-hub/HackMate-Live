@@ -131,13 +131,16 @@ Mac con processore Apple Silicon. Non c'è più un macOS per x86 da avviare,
 quindi non è un limite di HackMate-Live né qualcosa che un aggiornamento
 possa sistemare.
 
-Per macOS 27 su PC esistono solo progetti sperimentali di tutt'altro tipo,
-come [Stela](https://github.com/tylertms/Stela), che traduce al volo il
-codice per Apple Silicon. A fine 2026 è alle prime versioni: i suoi stessi
-autori lo descrivono lento e dall'avvio non garantito, e richiede una
-scheda NVIDIA recente. HackMate-Live non lo usa e non lo prepara. Chi vuole
-un Mac «fatto in casa» utilizzabile oggi trova in Tahoe la versione più
-recente.
+Per macOS 27 su PC esistono progetti di tutt'altro tipo, come
+[Stela](https://github.com/tylertms/Stela) e
+[Stambha](https://github.com/garvitsurana271/stambha) (che ne deriva): non
+usano OpenCore, ma avviano il macOS per Apple Silicon traducendone il
+codice al volo. A fine 2026 sono in pieno sviluppo e i loro stessi autori
+li dichiarano sperimentali: più lenti di un vero Mac, con l'avvio non
+garantito su ogni computer; la grafica supportata è NVIDIA (GTX 16,
+RTX 20-50), mentre AMD e Intel sono in prova. HackMate-Live non li usa e
+non li prepara: per quelli segui le istruzioni dei rispettivi progetti. Con
+HackMate la versione più recente resta Tahoe.
 
 L'elenco esatto dipende da HackMate, che si aggiorna da solo all'avvio: se
 cambia, vale quello che vedi sullo schermo.

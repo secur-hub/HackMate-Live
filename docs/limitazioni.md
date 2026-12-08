@@ -97,8 +97,8 @@ HackMate-Live avvia HackMate, non lo sostituisce.
   versione che Apple ha pubblicato per processori Intel. macOS 27 e
   successivi esistono solo per i Mac con Apple Silicon: non si possono
   installare con HackMate né con altri metodi basati su OpenCore (i
-  progetti sperimentali che traducono il codice Apple Silicon, come Stela,
-  sono un'altra cosa e non sono supportati). Le versioni disponibili e i
+  progetti sperimentali che traducono il codice Apple Silicon, come Stela
+  e Stambha, sono un'altra cosa e non sono supportati). Le versioni disponibili e i
   requisiti di ciascuna sono in
   [Come usare](come-usare.md#quale-versione-di-macos).
 - **Aggiornamento automatico**: all'avvio HackMate viene aggiornato da
