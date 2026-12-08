@@ -283,7 +283,10 @@ class GuideFlow(unittest.TestCase):
         self.assertEqual(hs.read(hs.STAMBHA_TARGET).strip(), "/dev/sdb")
         self.assertIn("in Stambha", seen["confirm"])
         self.assertIn("ora parte Stambha", seen["go"])
-        self.assertIn("Erase and create", seen["go"])
+        self.assertIn("Everything on it is deleted", seen["go"])
+        self.assertIn("Erase sdb (", seen["go"])                     # la domanda come la scrive Stambha
+        self.assertIn("parte da «No»", seen["go"])
+        self.assertNotIn("Erase and create", seen["go"])             # quella è la procedura senza chiavetta
         self.assertIn("Online", seen["go"])
         self.assertIn("sperimentale", seen["go"])
         self.assertIn("Avvia Stambha", seen["go"])
@@ -476,7 +479,9 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("You can try", seen["hw"])
         self.assertIn("2 points have to be fixed", seen["hw"])
         self.assertIn("Start Stambha", seen["go"])
-        self.assertIn("Erase and create", seen["go"])
+        self.assertIn("Everything on it is deleted", seen["go"])
+        self.assertIn("WHAT STAMBHA ASKS", seen["go"])
+        self.assertIn("starts on \"No\"", seen["go"])
         self.assertIn("Stambha has closed", seen["post"])
         self.assertIn("Install macOS", seen["post"])
         italian = ("Avanti", "Indietro", "chiavetta", "Spegni", "sperimentale", "requisiti", "Riapri", "Avvia ")

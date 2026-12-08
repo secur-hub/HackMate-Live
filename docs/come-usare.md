@@ -30,11 +30,11 @@ La ISO va scritta "così com'è" (modalità immagine/DD), non copiata come file.
   la modalità scegli **«Scrivi in modalità Immagine DD»**. In alternativa
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, oppure dal Terminale
-  `sudo dd if=hackmate-live-1.1-x86_64.iso of=/dev/rdiskN bs=4m` (dove
+  `sudo dd if=hackmate-live-1.1.1-x86_64.iso of=/dev/rdiskN bs=4m` (dove
   `diskN` è la chiavetta, vedi `diskutil list`; smontala prima con
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (dove `/dev/sdX` è la chiavetta, vedi `lsblk`).
 
 Controlla sempre due volte il nome del disco: `dd` cancella senza chiedere.
@@ -112,7 +112,8 @@ aiuto.
   memoria (succede in automatico con 3 GB di RAM o più). Nella guida scegli
   come destinazione la chiavetta di avvio: verrà cancellata e diventerà la
   chiavetta di macOS. HackMate-Live continua a funzionare fino allo
-  spegnimento; per riusarlo dovrai riscrivere la ISO.
+  spegnimento; per riusarlo dovrai riscrivere la ISO. Vale anche per la
+  strada di macOS 27, con una chiavetta da almeno 8 GB.
 
 ## Quale versione di macOS?
 
@@ -185,17 +186,20 @@ questi requisiti con ciò che la sonda ha letto dal computer e dà un esito:
 2. **Chiavetta**: scegline una da almeno 8 GB.
 3. **Si parte**: HackMate-Live scarica l'ultima versione di Stambha (circa
    35 MB), ne verifica l'impronta SHA-256 e lo avvia sulla chiavetta
-   scelta. Stambha è in inglese; la guida lascia il promemoria:
-   - *Installer* → **Online** (è già selezionato; quello «Offline» richiede
-     una chiavetta da 32 GB e scaricherebbe 18 GB nella memoria del sistema
-     live);
-   - *Wi-Fi during installation* → «No Wi-Fi (Ethernet)» se userai il
-     cavo, altrimenti la tua rete (la password viene salvata in chiaro
-     sulla chiavetta);
-   - *Create the installer?* → **Erase and create**;
-   - *Type its model or size to erase it* → scrivi la dimensione della
-     chiavetta così come la indica la guida (per esempio `32.0GB`): è una
-     sicurezza in più di Stambha.
+   scelta, con il programma di installazione «Online» (quello «Offline»
+   richiede una chiavetta da 32 GB e scaricherebbe 18 GB nella memoria del
+   sistema live). Stambha è in inglese e fa una sola domanda; la guida
+   lascia il promemoria:
+   - *Erase sdX (modello, dimensione)? Everything on it is deleted.* →
+     controlla che sia la tua chiavetta; la risposta parte da «No»: freccia
+     **su** per passare a **Yes**, poi Invio;
+   - *Type its model or size to erase it* (solo con alcuni dischi USB) →
+     scrivi la dimensione della chiavetta così come la indica la guida (per
+     esempio `32.0GB`): è una sicurezza in più di Stambha.
+
+   Poi Stambha scarica i file di avvio (circa mezzo GB) e scrive la
+   chiavetta. Prima scarica e solo dopo cancella: se il download non
+   riesce, la chiavetta resta com'era.
 4. Alla chiusura la guida ricompare, controlla che sulla chiavetta ci siano
    i file di avvio di Stambha e spiega i passi successivi.
 

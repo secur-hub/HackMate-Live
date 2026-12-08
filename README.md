@@ -53,7 +53,7 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
 2. **Scrivila su una chiavetta** in modalità immagine (Rufus «DD»,
    balenaEtcher, oppure):
    ```sh
-   sudo dd if=iso/hackmate-live-1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Avvia il computer dalla chiavetta** e segui la guida.
 
@@ -340,9 +340,7 @@ Criteri di completamento della specifica:
   prima di condividere un riepilogo dell'hardware.
 - Stambha viene scaricato da GitHub solo se scegli la strada per macOS 27;
   l'impronta SHA-256 del file viene confrontata con quella pubblicata dagli
-  autori. Poi è Stambha a scaricare macOS dai server Apple. Se durante la
-  sua procedura scegli una rete Wi-Fi, Stambha ne salva la password in
-  chiaro sulla chiavetta (lo dice lui stesso).
+  autori. Poi è Stambha a scaricare macOS dai server Apple.
 - Il rapporto hardware salvato sulla chiavetta contiene, in `dmi/DMI.bin`,
   numero di serie e UUID della macchina.
 

@@ -30,11 +30,11 @@ The ISO must be written "as is" (image/DD mode), not copied as a file.
   for the mode choose **"Write in DD Image mode"**. Alternatively
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, or from the Terminal
-  `sudo dd if=hackmate-live-1.1-x86_64.iso of=/dev/rdiskN bs=4m` (where
+  `sudo dd if=hackmate-live-1.1.1-x86_64.iso of=/dev/rdiskN bs=4m` (where
   `diskN` is the stick, see `diskutil list`; unmount it first with
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (where `/dev/sdX` is the stick, see `lsblk`).
 
 Always double-check the disk name: `dd` erases without asking.
@@ -114,7 +114,8 @@ report" copies the full hardware report to the stick (folder
   happens automatically with 3 GB of RAM or more). In the guide choose the
   boot stick as the target: it will be erased and become the macOS stick.
   HackMate-Live keeps working until you power off; to use it again you will
-  have to write the ISO again.
+  have to write the ISO again. The same holds for the macOS 27 route, with
+  a stick of at least 8 GB.
 
 ## Which macOS version?
 
@@ -191,17 +192,19 @@ outcome:
 2. **USB stick**: choose one of at least 8 GB.
 3. **Ready**: HackMate-Live downloads the latest Stambha version (about
    35 MB), verifies its SHA-256 checksum and runs it on the chosen stick.
-   The guide leaves a cheat sheet:
-   - *Installer* → **Online** (already selected; the "Offline" one needs a
-     32 GB stick and would download 18 GB into the memory of the live
-     system);
-   - *Wi-Fi during installation* → "No Wi-Fi (Ethernet)" if you will use a
-     cable, otherwise your network (the password is stored in plain text
-     on the stick);
-   - *Create the installer?* → **Erase and create**;
-   - *Type its model or size to erase it* → type the size of the stick as
-     the guide shows it (for example `32.0GB`): an extra safety check by
-     Stambha.
+   It uses the "Online" installer (the "Offline" one needs a 32 GB stick
+   and would download 18 GB into the memory of the live system). Stambha
+   asks a single question; the guide leaves a cheat sheet:
+   - *Erase sdX (model, size)? Everything on it is deleted.* → check that
+     it is your stick; the answer starts on "No": **up** arrow to move to
+     **Yes**, then Enter;
+   - *Type its model or size to erase it* (only with some USB disks) →
+     type the size of the stick as the guide shows it (for example
+     `32.0GB`): an extra safety check by Stambha.
+
+   Then Stambha downloads the boot files (about half a GB) and writes the
+   stick. It downloads first and erases only afterwards: if the download
+   fails, the stick stays as it was.
 4. When it closes, the guide comes back, checks that Stambha's boot files
    are on the stick and explains the next steps.
 

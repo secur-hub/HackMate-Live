@@ -28,7 +28,14 @@ Verified in a virtual machine:
   the download fails), and – on an Alpine
   system identical to the one in the ISO, connected to the Internet – the
   download of the latest Stambha version, the SHA-256 checksum
-  verification and the start of its tool (`stambha --version`, `--help`).
+  verification and the start of its tool (`stambha --version`, `--help`);
+- reusing the boot stick as Stambha's target: virtual machine booted from
+  a 16 GB virtual USB stick, system in memory. The guide offered that
+  stick, Stambha 0.6.5 (downloaded and verified by the guide) accepted it
+  and asked "Erase sda?"; after the yes it went looking for the list of
+  macOS releases. The stick was then erased, repartitioned and formatted
+  by hand while the system kept running from memory, and the guide came
+  back normally.
 
 **Not** verified, because it was not possible here:
 
@@ -50,7 +57,10 @@ Verified in a virtual machine:
   files;
 - **creating Stambha's stick and booting macOS 27**: neither a real stick
   nor a suitable computer was available here, and Stambha's tool has to
-  download files from Apple. That Stambha, started from HackMate-Live,
+  download the list of releases (api.ipsw.me) and files from Apple, which
+  could not be reached from the test environment: Stambha downloads before
+  it erases, so it stopped there, with the stick untouched. That Stambha,
+  started from HackMate-Live,
   writes a working stick therefore **remains to be confirmed in the
   field**. The same holds for recognising its boot files on the finished
   stick (`EFI/stela/...`): that comes from the code of Stambha 0.6.5, not
@@ -165,9 +175,9 @@ it neither replaces nor modifies it.
   is RAM. The guide preselects "Online".
 - **No bundled copy**: if GitHub cannot be reached there is no fallback
   version in the ISO.
-- **Wi-Fi password in plain text**: if you pick a Wi-Fi network in Stambha
-  for the installation, the password is written in plain text on the
-  stick.
+- **Wi-Fi for the installation**: the guide does not set it up. With a
+  cable nothing else is needed; to install over Wi-Fi you pick the network
+  in Stambha's boot menu (W key).
 - **Support**: problems booting or installing macOS 27 should be reported
   to Stambha, not to HackMate or HackMate-Live.
 

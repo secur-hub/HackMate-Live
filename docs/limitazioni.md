@@ -29,7 +29,15 @@ Verificato in macchina virtuale:
   chiavetta, promemoria, messaggio quando il download non riesce), e – su un
   sistema Alpine identico a quello della ISO, collegato a Internet – il
   download dell'ultima versione di Stambha, la verifica dell'impronta
-  SHA-256 e l'avvio del suo strumento (`stambha --version`, `--help`).
+  SHA-256 e l'avvio del suo strumento (`stambha --version`, `--help`);
+- riuso della chiavetta di avvio come destinazione di Stambha: macchina
+  virtuale avviata da una chiavetta USB virtuale da 16 GB, sistema in
+  memoria. La guida ha proposto quella chiavetta, Stambha 0.6.5 (scaricato
+  e verificato dalla guida) l'ha accettata e ha chiesto «Erase sda?»; dopo
+  il sì ha cercato l'elenco delle versioni di macOS. La chiavetta è stata
+  poi cancellata, ripartizionata e formattata a mano mentre il sistema
+  continuava a funzionare dalla memoria, e la guida è ricomparsa
+  regolarmente.
 
 **Non** verificato, perché qui non era possibile:
 
@@ -51,7 +59,10 @@ Verificato in macchina virtuale:
   simulati;
 - **creazione della chiavetta di Stambha e avvio di macOS 27**: qui non
   c'erano né una chiavetta vera né un computer adatto, e lo strumento di
-  Stambha deve scaricare i file da Apple. Che Stambha, avviato da
+  Stambha deve scaricare l'elenco delle versioni (api.ipsw.me) e i file da
+  Apple, che dall'ambiente di prova non erano raggiungibili: Stambha
+  scarica prima di cancellare, quindi si è fermato lì, a chiavetta
+  intatta. Che Stambha, avviato da
   HackMate-Live, scriva una chiavetta funzionante è quindi **da
   confermare sul campo**. Lo stesso vale per il riconoscimento, a
   chiavetta finita, dei suoi file di avvio (`EFI/stela/...`): è ricavato
@@ -168,8 +179,9 @@ non lo sostituisce e non lo modifica.
   «Online».
 - **Nessuna copia inclusa**: se GitHub non è raggiungibile non c'è una
   versione di riserva nella ISO.
-- **Password Wi-Fi in chiaro**: se in Stambha scegli una rete Wi-Fi per
-  l'installazione, la password viene scritta in chiaro sulla chiavetta.
+- **Wi-Fi per l'installazione**: la guida non lo configura. Con il cavo
+  non serve altro; per installare via Wi-Fi la rete si sceglie nel menu di
+  avvio di Stambha (tasto W).
 - **Assistenza**: i problemi di avvio o di installazione di macOS 27 vanno
   segnalati a Stambha, non a HackMate o a HackMate-Live.
 
