@@ -58,6 +58,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Se la Release è già stata creata a mano dalla pagina di GitHub
+          # (che crea anche il tag), la ISO viene allegata a quella.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" iso/*.iso iso/*.sha256 --clobber
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" iso/*.iso iso/*.sha256 \
             --title "HackMate-Live ${GITHUB_REF_NAME#v}" \
             --notes "ISO avviabile (UEFI + Legacy BIOS). Scrivila su una chiavetta in modalità immagine (Rufus «DD», balenaEtcher, dd) e avvia il computer da lì. Istruzioni: docs/come-usare.md / Bootable ISO (UEFI + Legacy BIOS): write it to a USB stick in image mode and boot from it."
