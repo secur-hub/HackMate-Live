@@ -51,7 +51,8 @@ install, no login and no commands.
 **Which macOS?** Up to **macOS Tahoe (26)**, the last version Apple
 released for Intel processors, and the earlier ones (Sequoia, Sonoma,
 Ventura, Monterey...) for older computers. macOS 27 and later exist only
-for Apple Silicon and cannot be installed on a PC by any method: see
+for Apple Silicon and cannot be installed with HackMate or any other
+OpenCore-based method: see
 [which macOS version](docs/how-to-use.md#which-macos-version).
 
 Documentation:

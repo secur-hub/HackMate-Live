@@ -127,11 +127,19 @@ With AMD Ryzen processors and with some graphics cards (NVIDIA in
 particular) the list gets shorter: HackMate shows only the versions that
 are possible.
 
-**macOS 27 and later cannot be installed on a PC**, neither with HackMate
-nor with any other method: Apple declared macOS Tahoe (26) the last version
-for Intel processors, and from 27 onwards macOS exists only for Macs with
-Apple Silicon. This is not a limit of HackMate-Live: there is no macOS 27
-that a PC could run.
+**macOS 27 and later cannot be installed with HackMate**, nor with any
+other OpenCore-based method: Apple declared macOS Tahoe (26) the last
+version for Intel processors, and from 27 onwards macOS exists only for
+Macs with Apple Silicon. There is no x86 macOS left to boot, so this is not
+a limit of HackMate-Live, nor something an update could fix.
+
+For macOS 27 on a PC there are only experimental projects of a completely
+different kind, such as [Stela](https://github.com/tylertms/Stela), which
+translates Apple Silicon code on the fly. As of late 2026 it is at its
+first versions: its own authors describe it as slow and not guaranteed to
+boot, and it requires a recent NVIDIA card. HackMate-Live neither uses nor
+prepares it. If you want a home-made Mac you can actually use today, Tahoe
+is the newest version.
 
 The exact list depends on HackMate, which updates itself at startup: if it
 changes, what you see on the screen is what counts.
