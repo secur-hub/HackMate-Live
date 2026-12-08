@@ -126,6 +126,10 @@ Real screens, captured from the ISO booted in QEMU:
 | ![Boot menu](docs/img/1-menu-avvio.png) | ![Language choice](docs/img/0-lingua.png) |
 | ![Welcome, in English](docs/img/2-welcome-english.png) | ![Hardware detection, in English](docs/img/3-your-computer-english.png) |
 | ![USB stick (Italian)](docs/img/4-chiavetta.png) | ![Ready (Italian)](docs/img/5-si-parte.png) |
+| ![Stambha's requirements for macOS 27 (Italian)](docs/img/6-macos27-stambha.png) | ![Which macOS do you want to install? (Italian)](docs/img/7-quale-macos.png) |
+
+(In the test virtual machine the outcome for Stambha is "not suitable": the
+graphics card is virtual and the disk is 40 GB.)
 
 ## Repository layout
 

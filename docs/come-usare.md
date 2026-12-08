@@ -176,6 +176,8 @@ questi requisiti con ciò che la sonda ha letto dal computer e dà un esito:
 - le voci «da sistemare prima» sono cose che puoi correggere tu: Secure
   Boot attivo, SATA in modalità RAID, spazio non allocato insufficiente.
 
+![Il riquadro di Stambha nel passo «Il tuo computer»](img/6-macos27-stambha.png)
+
 ### Come procede
 
 1. Alla domanda «Quale macOS vuoi installare?» scegli **macOS 27 -
@@ -196,6 +198,8 @@ questi requisiti con ciò che la sonda ha letto dal computer e dà un esito:
      sicurezza in più di Stambha.
 4. Alla chiusura la guida ricompare, controlla che sulla chiavetta ci siano
    i file di avvio di Stambha e spiega i passi successivi.
+
+![Il promemoria prima di avviare Stambha](img/8-stambha-si-parte.png)
 
 ### Dopo: installare macOS 27
 

@@ -24,7 +24,9 @@ Verificato in macchina virtuale:
 - sonda hardware: oltre 200 test automatici su alberi `/sys` e `/proc` simulati
   di cinque macchine di riferimento, più l'esecuzione reale nella VM;
 - strada per macOS 27: il controllo dei requisiti di Stambha (test
-  automatici sulle macchine simulate), le schermate della guida, e – su un
+  automatici sulle macchine simulate), le schermate della guida nella
+  macchina virtuale (riquadro dei requisiti, scelta della strada,
+  chiavetta, promemoria, messaggio quando il download non riesce), e – su un
   sistema Alpine identico a quello della ISO, collegato a Internet – il
   download dell'ultima versione di Stambha, la verifica dell'impronta
   SHA-256 e l'avvio del suo strumento (`stambha --version`, `--help`).

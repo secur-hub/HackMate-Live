@@ -23,7 +23,9 @@ Verified in a virtual machine:
 - hardware probe: more than 200 automated tests on simulated `/sys` and
   `/proc` trees of five reference machines, plus the real run in the VM;
 - macOS 27 route: the check of Stambha's requirements (automated tests on
-  the simulated machines), the screens of the guide, and – on an Alpine
+  the simulated machines), the screens of the guide in the virtual machine
+  (requirements box, choice of the route, stick, cheat sheet, message when
+  the download fails), and – on an Alpine
   system identical to the one in the ISO, connected to the Internet – the
   download of the latest Stambha version, the SHA-256 checksum
   verification and the start of its tool (`stambha --version`, `--help`).

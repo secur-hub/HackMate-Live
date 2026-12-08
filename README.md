@@ -130,6 +130,10 @@ Schermate reali, catturate dalla ISO avviata in QEMU:
 | ![Il tuo computer](docs/img/3-il-tuo-computer.png) | ![Chiavetta](docs/img/4-chiavetta.png) |
 | ![Si parte](docs/img/5-si-parte.png) | ![Scelta della lingua](docs/img/0-lingua.png) |
 | ![La guida in inglese](docs/img/2-welcome-english.png) | ![Riconoscimento hardware in inglese](docs/img/3-your-computer-english.png) |
+| ![Requisiti di Stambha per macOS 27](docs/img/6-macos27-stambha.png) | ![Quale macOS vuoi installare?](docs/img/7-quale-macos.png) |
+
+(Nella macchina virtuale di prova l'esito per Stambha è «non adatto»: la
+scheda video è virtuale e il disco è da 40 GB.)
 
 ## Struttura del repository
 

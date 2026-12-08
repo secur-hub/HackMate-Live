@@ -181,6 +181,8 @@ outcome:
 - the items "to fix first" are things you can correct yourself: Secure Boot
   on, SATA in RAID mode, not enough unallocated space.
 
+![The Stambha box in the "Your computer" step (Italian)](img/6-macos27-stambha.png)
+
 ### How it goes
 
 1. At the question "Which macOS do you want to install?" choose **macOS 27
@@ -202,6 +204,8 @@ outcome:
      Stambha.
 4. When it closes, the guide comes back, checks that Stambha's boot files
    are on the stick and explains the next steps.
+
+![The cheat sheet before starting Stambha (Italian)](img/8-stambha-si-parte.png)
 
 ### Afterwards: installing macOS 27
 
