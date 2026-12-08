@@ -53,7 +53,7 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
 2. **Scrivila su una chiavetta** in modalità immagine (Rufus «DD»,
    balenaEtcher, oppure):
    ```sh
-   sudo dd if=iso/hackmate-live-1.1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Avvia il computer dalla chiavetta** e segui la guida.
 
@@ -100,7 +100,10 @@ Documentazione:
    GitHub; se l'orologio del PC è sbagliato (batteria della scheda madre
    scarica) viene corretto, perché altrimenti i download sicuri fallirebbero.
 5. **Il tuo computer** – riepilogo dell'hardware e avvisi a tre livelli
-   (blocco / attenzione / nota), ognuno con «Cosa fare». In fondo, il
+   (blocco / attenzione / nota), ognuno con «Cosa fare». Poi **quale macOS
+   scegliere**: la versione consigliata per l'hardware riconosciuto e, se
+   non è la più recente, il motivo (per esempio: in Tahoe 26 l'audio
+   integrato resta muto). In fondo, il
    riquadro **macOS 27 con Stambha**: requisiti soddisfatti, sperimentale o
    non adatto, con il motivo. Con «Avanti» la guida chiede **quale macOS**
    installare: fino a Tahoe 26 con HackMate (predefinito) oppure macOS 27
@@ -110,11 +113,16 @@ Documentazione:
    la chiavetta di avvio, se non serve più, viene scollegata via software
    così non può essere scelta per errore.
 7. **Si parte** – promemoria delle schermate (in inglese) di HackMate,
-   personalizzato con il nome della chiavetta scelta.
+   personalizzato con il nome della chiavetta scelta e con la riga della
+   versione di macOS consigliata.
 8. **HackMate** (oppure **Stambha**: viene scaricato, verificato e avviato
    sulla chiavetta scelta).
 9. **Cosa fare adesso** – la guida controlla che la chiavetta contenga
-   davvero OpenCore, `config.plist` e la Recovery; poi spiega BIOS, avvio e
+   davvero OpenCore, `config.plist` e la Recovery, e che tra i **driver
+   (kext)** non manchi quello di un componente riconosciuto (rete, scheda
+   video, tastiera del portatile, Wi-Fi…): se manca lo dice, senza toccare
+   la chiavetta. Confronta anche la versione di macOS scelta con quella
+   consigliata; poi spiega BIOS, avvio e
    installazione, e può salvare sulla chiavetta il rapporto hardware. Per
    Stambha controlla i file di avvio e spiega i suoi passi (spazio non
    allocato sul disco, «Install macOS»).
@@ -131,9 +139,12 @@ Schermate reali, catturate dalla ISO avviata in QEMU:
 | ![Si parte](docs/img/5-si-parte.png) | ![Scelta della lingua](docs/img/0-lingua.png) |
 | ![La guida in inglese](docs/img/2-welcome-english.png) | ![Riconoscimento hardware in inglese](docs/img/3-your-computer-english.png) |
 | ![Requisiti di Stambha per macOS 27](docs/img/6-macos27-stambha.png) | ![Quale macOS vuoi installare?](docs/img/7-quale-macos.png) |
+| ![La versione di macOS consigliata per questo computer](docs/img/9-macos-consigliato.png) | ![Il controllo dei kext sulla chiavetta](docs/img/10-controllo-kext.png) |
 
 (Nella macchina virtuale di prova l'esito per Stambha è «non adatto»: la
-scheda video è virtuale e il disco è da 40 GB.)
+scheda video è virtuale e il disco è da 40 GB. L'ultima schermata è stata
+ottenuta con una chiavetta di prova da cui il kext della scheda di rete era
+stato tolto apposta.)
 
 ## Struttura del repository
 
@@ -162,6 +173,8 @@ rootfs-overlay/               file copiati tali e quali nel sistema live
     hmlsys.py                 rete, Wi-Fi, chiavette, orologio: senza interfaccia
     hwprobe/                  sonda hardware a basso livello
     hwprobe/stambha.py        requisiti di Stambha confrontati con i fatti rilevati
+    hwprobe/macos.py          quale versione di macOS conviene a questo computer
+    hwprobe/kexts.py          quali kext deve avere la chiavetta di HackMate
     check_deps.py             verifica le dipendenze Python di HackMate
   etc/hackmate-live/foot.ini  aspetto del terminale grafico
   etc/modprobe.d/, etc/profile.d/
@@ -299,6 +312,23 @@ rapporto. Dove il dato non è certo la sonda **non** corregge e lo annota.
 Dai fatti rilevati nascono anche i controlli preventivi: Secure Boot
 attivo, avvio Legacy, SATA in modalità RAID/RST, VMD, SSD incompatibili,
 GPU non supportate, e così via.
+
+Dagli stessi fatti nascono altre due risposte, entrambe solo informative:
+
+- **quale macOS scegliere** (`hwprobe/macos.py`). L'elenco delle versioni
+  possibili viene chiesto a HackMate stesso (`recovery.compatible_versions`),
+  così coincide con quello che l'utente vedrà; da lì la sonda scende alla
+  versione più recente che non aggiunge limiti all'hardware rilevato,
+  applicando quelli documentati dalle
+  guide Dortania (AVX2, SSE4.2, driver delle grafiche Intel e AMD più
+  vecchie, audio analogico assente in Tahoe). Ogni limite compare con la
+  sua spiegazione;
+- **quali kext deve avere la chiavetta** (`hwprobe/kexts.py`). A lavoro
+  finito la guida legge `EFI/OC/Kexts` e segnala se manca il driver di un
+  componente riconosciuto. Non scarica e non aggiunge nulla: aggiungere un
+  kext vuol dire anche scriverlo in `config.plist` nell'ordine giusto, ed è
+  il mestiere di HackMate. Un test confronta le regole con la selezione di
+  HackMate, così il controllo non dà falsi allarmi quando HackMate cambia.
 
 ## Differenze rispetto alla specifica
 

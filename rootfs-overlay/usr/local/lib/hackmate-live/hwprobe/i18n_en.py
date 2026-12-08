@@ -745,6 +745,96 @@ EN: dict[str, str] = {
         'The installation downloads macOS from the Internet: a network Stambha can use is needed, and I see no certain one here.',
     'Collega un adattatore Ethernet USB comune, oppure un telefono in tethering USB.':
         'Plug in a common USB Ethernet adapter, or a phone with USB tethering.',
+    # ------------------------------------------------------------------ macos.py
+    "nessuna: prima vanno risolti gli ostacoli segnalati": "none: the obstacles reported have to be solved first",
+    "{name} (con dei limiti)": "{name} (with some limits)",
+    "HackMate non propone alcuna versione per questo hardware": "HackMate offers no version for this hardware",
+    "Da macOS Mojave (10.14) Apple richiede le istruzioni SSE4.2, che questo processore non ha.":
+        "From macOS Mojave (10.14) on Apple requires the SSE4.2 instructions, which this processor lacks.",
+    "Da macOS Ventura (13) Apple richiede le istruzioni AVX2: su questo processore le versioni più recenti hanno "
+    "bisogno di componenti aggiuntivi e si aggiornano con più fatica.":
+        "From macOS Ventura (13) on Apple requires the AVX2 instructions: on this processor the newer versions "
+        "need extra components and are harder to keep updated.",
+    "Grafica integrata Intel di {ordinal} generazione": "{ordinal} generation Intel integrated graphics",
+    "{name}: Apple ha tolto il suo driver dopo {last}. Con le versioni successive lo schermo funziona "
+    "senza accelerazione grafica, lento e a scatti.":
+        "{name}: Apple removed its driver after {last}. On later versions the display works without graphics "
+        "acceleration, slow and jerky.",
+    "Scheda video AMD di vecchia generazione": "Older-generation AMD graphics card",
+    "{name}: le Radeon HD 7000/8000 e R7/R9 serie 200 e 300 hanno il driver solo fino a macOS "
+    "Monterey (12).":
+        "{name}: the Radeon HD 7000/8000 and the R7/R9 200 and 300 series only have a driver up to macOS "
+        "Monterey (12).",
+    "Audio integrato: in macOS Tahoe (26) resta muto": "Built-in audio: silent in macOS Tahoe (26)",
+    "{name}: in macOS Tahoe Apple ha tolto il driver audio (AppleHDA) su cui si appoggia AppleALC. "
+    "Casse, cuffie e microfono del computer non funzionano finché non si modifica il sistema dopo "
+    "l'installazione; funzionano invece l'audio via HDMI/DisplayPort e le periferiche audio "
+    "USB.":
+        "{name}: in macOS Tahoe Apple removed the audio driver (AppleHDA) that AppleALC builds on. The "
+        "computer's speakers, headphones and microphone do not work until the system is modified after the "
+        "installation; audio over HDMI/DisplayPort and USB audio devices do work.",
+    "Chip audio": "Audio chip",
+    "Nessuna versione avrà l'accelerazione grafica": "No version will have graphics acceleration",
+    "Su questo computer manca una scheda video con driver macOS (vedi gli avvisi): "
+    "cambiare versione non toglie questo limite.":
+        "This computer has no graphics card with a macOS driver (see the notices): picking another version "
+        "does not remove this limit.",
+    "Con {name} il Wi-Fi richiede una modifica dopo l'installazione; fino a macOS Ventura (13) "
+    "funziona da solo. Se il Wi-Fi integrato ti serve subito, scegli Ventura.":
+        "On {name} the Wi-Fi needs a change after the installation; up to macOS Ventura (13) it works "
+        "by itself. If you need the built-in Wi-Fi right away, pick Ventura.",
+    "Wi-Fi Intel": "Intel Wi-Fi",
+    "Con {name} il Wi-Fi si gestisce con la piccola applicazione HeliPort. Solo fino a macOS Sonoma "
+    "(14) può comparire nel menu Wi-Fi come su un Mac.":
+        "On {name} the Wi-Fi is managed with the small HeliPort application. Only up to macOS Sonoma "
+        "(14) can it appear in the Wi-Fi menu as on a Mac.",
+    "Limite di HackMate per questo hardware": "HackMate's limit for this hardware",
+    "Per questo processore e questa scheda video HackMate propone al massimo {name}.":
+        "For this processor and this graphics card HackMate offers {name} at most.",
+    "macOS consigliato per questo computer: {name}": "Recommended macOS for this computer: {name}",
+    "Perché non una versione più recente:": "Why not a newer version:",
+    "HackMate propone: da {oldest} a {newest}": "HackMate offers: from {oldest} to {newest}",
+    "QUALE macOS SCEGLIERE IN HACKMATE": "WHICH macOS TO PICK IN HACKMATE",
+    "Consigliato per questo computer: {name}": "Recommended for this computer: {name}",
+    "Perché non una versione più recente: {title}": "Why not a newer version: {title}",
+
+    # ------------------------------------------------------------------ kexts.py
+    "Base di quasi tutti gli altri kext": "Foundation of almost every other kext",
+    "senza, la maggior parte dei driver non si carica e macOS non si avvia":
+        "without it most drivers do not load and macOS does not start",
+    "Emulazione del chip SMC dei Mac": "Emulation of the Macs' SMC chip",
+    "senza, macOS non si avvia": "without it macOS does not start",
+    "Scheda video: {name}": "Graphics card: {name}",
+    "senza, lo schermo può restare nero o senza accelerazione":
+        "without it the display may stay black or have no acceleration",
+    "Rete cablata: {name}": "Wired network: {name}",
+    "senza, la presa di rete non funziona e l'installazione di macOS non può scaricare "
+    "i propri file":
+        "without it the network socket does not work and the macOS installer cannot download its files",
+    "senza, il Wi-Fi integrato non funziona in macOS": "without it the built-in Wi-Fi does not work in macOS",
+    "Bluetooth Intel": "Intel Bluetooth",
+    "senza, il Bluetooth integrato non funziona in macOS": "without it the built-in Bluetooth does not work in macOS",
+    "Wi-Fi Broadcom": "Broadcom Wi-Fi",
+    "senza, il Wi-Fi integrato può non funzionare in macOS": "without it the built-in Wi-Fi may not work in macOS",
+    "Bluetooth Broadcom": "Broadcom Bluetooth",
+    "Audio integrato: {name}": "Built-in audio: {name}",
+    "senza, casse, cuffie e microfono del computer restano muti":
+        "without it the computer's speakers, headphones and microphone stay silent",
+    "Tastiera del portatile": "Laptop keyboard",
+    "senza, la tastiera integrata (e spesso il touchpad) non risponde: servono tastiera "
+    "e mouse USB":
+        "without it the built-in keyboard (and often the touchpad) does not respond: a USB keyboard and mouse "
+        "are needed",
+    "Touchpad del portatile": "Laptop touchpad",
+    "senza, il touchpad integrato non risponde: serve un mouse USB":
+        "without it the built-in touchpad does not respond: a USB mouse is needed",
+    "Batteria del portatile": "Laptop battery",
+    "senza, macOS non mostra la carica della batteria": "without it macOS does not show the battery charge",
+    "Disco NVMe": "NVMe drive",
+    "senza, alcuni dischi NVMe consumano di più o sono meno stabili":
+        "without it some NVMe drives draw more power or are less stable",
+    "Porte USB": "USB ports",
+    "senza, alcune porte USB possono non funzionare in macOS": "without it some USB ports may not work in macOS",
 }
 
 

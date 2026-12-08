@@ -20,6 +20,8 @@ from . import i18n, upstream
 from .checks import run_checks, worst_level
 from .collect import collect
 from .i18n import N_, _
+from .kexts import expected as expected_kexts
+from .macos import advise as advise_macos, headline as macos_headline
 from .reconcile import reconcile_full
 from .report import summary, write_report
 from .stambha import assess as assess_stambha, headline as stambha_headline
@@ -107,6 +109,23 @@ def _print_checks(checks) -> None:
             print("    " + _("Cosa fare: {fix}").format(fix=c["fix"]))
 
 
+def _print_macos(result) -> None:
+    print(_("macOS consigliato per questo computer: {name}").format(name=macos_headline(result)))
+    if result.get("reasons"):
+        print("  " + _("Perché non una versione più recente:"))
+    for item in result.get("reasons") or []:
+        print(f"    - {item['title']}")
+        print(f"      {item['detail']}")
+    mark = _LEVEL_MARK["info"]
+    for item in result.get("notes") or []:
+        print(f"  {_(mark)} {item['title']}")
+        print(f"      {item['detail']}")
+    available = result.get("available") or []
+    if available:
+        print("  " + _("HackMate propone: da {oldest} a {newest}").format(
+            oldest=available[-1]["name"], newest=available[0]["name"]))
+
+
 def _print_stambha(result) -> None:
     print(_("macOS 27 con Stambha (sperimentale): {verdict}").format(verdict=stambha_headline(result)))
     _print_checks(result.get("items") or [])
@@ -171,6 +190,7 @@ def _run(args: argparse.Namespace) -> int:
 
     checks = run_checks(facts, profile)
     stambha = assess_stambha(facts, profile)
+    macos = advise_macos(facts, profile, checks)
     rows = summary(facts, profile)
 
     written, spec_writer = [], ""
@@ -191,6 +211,8 @@ def _run(args: argparse.Namespace) -> int:
         if args.checks:
             doc["checks"] = checks
             doc["stambha"] = stambha
+            doc["macos"] = macos
+            doc["kexts"] = expected_kexts(facts, profile)
         if profile is not None:
             doc["profile"] = profile
             doc["profile_source"] = origin if scanned else "hwprobe"
@@ -212,6 +234,8 @@ def _run(args: argparse.Namespace) -> int:
         if show_summary:
             print()
         _print_checks(checks)
+        print()
+        _print_macos(macos)
         print()
         _print_stambha(stambha)
     if args.spec:

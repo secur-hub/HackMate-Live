@@ -166,3 +166,38 @@ def save_spec(profile: dict, path: str, src: str | None = None) -> bool:
         return True
     except Exception:  # noqa: BLE001
         return False
+
+
+def macos_versions(profile: dict, src: str | None = None) -> list[tuple[str, str]] | None:
+    """The macOS versions HackMate will offer for this profile, newest first,
+    as (version, name) pairs - exactly the list of its "Select macOS Version"
+    screen.  None when HackMate cannot be asked."""
+    recovery = _module("recovery", src)
+    if recovery is None:
+        return None
+    try:
+        versions = recovery.compatible_versions(
+            int(profile.get("cpu_generation") or 0),
+            str(profile.get("gpu_vendor") or ""),
+            str(profile.get("cpu_vendor") or ""),
+            str(profile.get("cpu_codename") or ""),
+            str(profile.get("gpu_name") or ""),
+            str(profile.get("cpu_name") or ""),
+        )
+        return [(str(v.version), str(v.name)) for v in versions]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def selected_kexts(profile: dict, src: str | None = None) -> list[str] | None:
+    """Names of the kexts HackMate selects for this profile (the ones it
+    downloads itself), in its own order.  None when HackMate cannot be asked."""
+    hw = _module("hardware", src)
+    kexts = _module("kexts", src)
+    if hw is None or kexts is None:
+        return None
+    try:
+        chosen = kexts.select_kexts(hw.profile_from_dict(profile))
+        return [str(k.name) for k in chosen if getattr(k, "repo", "")]
+    except Exception:  # noqa: BLE001
+        return None

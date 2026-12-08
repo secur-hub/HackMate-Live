@@ -30,11 +30,11 @@ La ISO va scritta "così com'è" (modalità immagine/DD), non copiata come file.
   la modalità scegli **«Scrivi in modalità Immagine DD»**. In alternativa
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, oppure dal Terminale
-  `sudo dd if=hackmate-live-1.1.1-x86_64.iso of=/dev/rdiskN bs=4m` (dove
+  `sudo dd if=hackmate-live-1.2-x86_64.iso of=/dev/rdiskN bs=4m` (dove
   `diskN` è la chiavetta, vedi `diskutil list`; smontala prima con
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (dove `/dev/sdX` è la chiavetta, vedi `lsblk`).
 
 Controlla sempre due volte il nome del disco: `dd` cancella senza chiedere.
@@ -84,7 +84,10 @@ conferma con **Invio**.
 3. **Il tuo computer** – il riconoscimento dell'hardware: processore, scheda
    video, audio, rete, dischi, impostazioni del firmware. Gli avvisi dicono
    in chiaro cosa non andrà e **cosa fare** (per esempio "Secure Boot attivo
-   → disattivalo nel BIOS"). In fondo c'è il riquadro **macOS 27 con
+   → disattivalo nel BIOS"). Sotto gli avvisi c'è **quale macOS
+   scegliere**: la versione consigliata per questo computer, con il motivo
+   quando non è la più recente (vedi [più avanti](#quale-versione-di-macos)).
+   In fondo c'è il riquadro **macOS 27 con
    Stambha**, con l'esito del controllo dei suoi requisiti. Quando premi
    «Avanti» la guida chiede **quale macOS vuoi installare**: fino a Tahoe 26
    con HackMate (già selezionato: basta Invio) oppure macOS 27 con Stambha.
@@ -93,12 +96,17 @@ conferma con **Invio**.
    contenuto di ciascuna, così la riconosci, e ti avvisa se sono collegati
    altri dischi USB che potresti cancellare per sbaglio.
 5. **Si parte** – HackMate è in inglese: la guida ti lascia un promemoria,
-   schermata per schermata, di cosa scegliere, compresa la frase esatta da
-   scrivere per la conferma finale (`WRITE /dev/sdX1`).
+   schermata per schermata, di cosa scegliere: la riga della versione di
+   macOS consigliata e la frase esatta da scrivere per la conferma finale
+   (`WRITE /dev/sdX1`).
 
 Alla chiusura di HackMate la guida ricompare, **controlla la chiavetta**
 (OpenCore, configurazione e Recovery di macOS ci sono?) e ti spiega i passi
 successivi: impostazioni del BIOS, avvio dalla chiavetta, installazione.
+Controlla anche i **driver (kext)**: se sulla chiavetta manca quello di un
+componente riconosciuto nel tuo computer – per esempio la scheda di rete –
+te lo dice, con il nome del kext e cosa non funzionerebbe (vedi
+[Il controllo dei driver](#il-controllo-dei-driver-kext)).
 Con «Salva rapporto» copia sulla chiavetta il rapporto completo
 dell'hardware (cartella `HackMate-Live-Rapporto`), utile se dovrai chiedere
 aiuto.
@@ -117,9 +125,42 @@ aiuto.
 
 ## Quale versione di macOS?
 
-La versione si sceglie dentro HackMate (schermata 4, «macOS version»).
-HackMate propone quella adatta al tuo computer: in caso di dubbio tieni
-quella suggerita.
+La versione si sceglie dentro HackMate (schermata 4, «Select macOS
+Version»). HackMate elenca tutte quelle che il tuo processore e la tua
+scheda video permettono, **dalla più recente in giù**. La più recente però
+non è sempre la scelta migliore: può installarsi e lasciare senza driver un
+pezzo proprio del tuo computer.
+
+Per questo, nel passo «Il tuo computer», la guida ti dice **quale versione
+consiglia**: la più recente tra quelle proposte da HackMate che non toglie
+nulla a ciò che ha riconosciuto (con le successive qualcosa in più smette
+di funzionare). Se
+non è la prima dell'elenco spiega perché, e nel promemoria del passo «Si
+parte» ti indica la riga da scegliere. Resta un consiglio: puoi scegliere
+un'altra versione, e alla fine la guida ti ricorda cosa comporta.
+
+![La versione consigliata nel passo «Il tuo computer»](img/9-macos-consigliato.png)
+
+(Schermata presa in una macchina virtuale: l'hardware è quello simulato.)
+
+I limiti di cui tiene conto (fonte: le guide Dortania):
+
+| Se il computer ha… | …la versione consigliata non supera | Perché |
+|---|---|---|
+| un chip audio integrato (quasi tutti) | **macOS Sequoia (15)** | in Tahoe (26) Apple ha tolto il driver audio su cui si appoggia AppleALC: casse, cuffie e microfono restano muti senza modifiche al sistema. HDMI/DisplayPort e audio USB funzionano |
+| un processore senza AVX2 | macOS Monterey (12) | da Ventura (13) Apple richiede AVX2 |
+| un processore senza SSE4.2 | macOS High Sierra (10.13) | da Mojave (10.14) Apple richiede SSE4.2 |
+| solo la grafica integrata Intel di 4ª o 5ª generazione | macOS Monterey (12) | driver tolto da Ventura |
+| solo la grafica integrata Intel di 3ª generazione | macOS Big Sur (11) | driver tolto da Monterey |
+| solo la grafica integrata Intel di 2ª generazione | macOS High Sierra (10.13) | driver tolto da Mojave |
+| una Radeon HD 7000/8000 o R7/R9 serie 200-300 | macOS Monterey (12) | driver tolto da Ventura |
+
+In più la guida segnala, senza cambiare il consiglio, ciò che dipende dalla
+versione per il Wi-Fi: le schede Broadcom funzionano da sole fino a Ventura
+(13), quelle Intel compaiono nel menu Wi-Fi solo fino a Sonoma (14) e poi si
+gestiscono con HeliPort.
+
+Le versioni che HackMate propone, per processore:
 
 | Versione | Processore Intel richiesto (secondo HackMate) |
 |---|---|
@@ -141,6 +182,37 @@ l'ultima versione per processori Intel, e dalla 27 macOS esiste solo per i
 Mac con processore Apple Silicon. Non c'è più un macOS per x86 da avviare,
 quindi non è qualcosa che un aggiornamento di HackMate possa sistemare.
 Per macOS 27 HackMate-Live offre una seconda strada, di tutt'altro tipo.
+
+## Il controllo dei driver (kext)
+
+I kext sono i driver di macOS: HackMate li sceglie e li scarica mentre
+prepara la chiavetta. Se uno scaricamento non riesce, la chiavetta viene
+scritta lo stesso e nessuno ti avvisa che un pezzo del computer è rimasto
+senza driver.
+
+Alla fine la guida apre la chiavetta in sola lettura, legge la cartella
+`EFI/OC/Kexts` e la confronta con l'hardware che ha riconosciuto:
+
+- **tutto presente** → una riga di conferma con il numero dei kext;
+- **manca un driver importante** (Lilu, VirtualSMC, scheda video, rete
+  cablata, tastiera del portatile) → la chiavetta è segnalata come «scritta,
+  ma le manca un driver importante»: conviene scegliere «Riapri HackMate» e
+  ripetere la preparazione, quasi sempre è stato un download non riuscito;
+- **manca un driver secondario** (Wi-Fi, Bluetooth, audio, touchpad,
+  batteria, NVMe, porte USB) → una nota: la chiavetta funziona, quel
+  componente no.
+
+![Il controllo dei kext nella schermata finale](img/10-controllo-kext.png)
+
+(Chiavetta di prova in macchina virtuale, da cui il kext della scheda di
+rete era stato tolto apposta.)
+
+Se in HackMate hai scelto di lasciare stare il Wi-Fi integrato, i suoi kext
+non vengono cercati. La guida **non aggiunge e non modifica nulla** sulla
+chiavetta: un kext va anche scritto nella configurazione di OpenCore,
+nell'ordine giusto, e quello è il lavoro di HackMate. Nella stessa schermata
+trovi la versione di macOS che hai scelto, confrontata con quella
+consigliata.
 
 ## macOS 27 con Stambha (strada sperimentale)
 
