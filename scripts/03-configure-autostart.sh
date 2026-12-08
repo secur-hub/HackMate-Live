@@ -13,6 +13,16 @@ find "$T/usr/local/lib/hackmate-live" -name '__pycache__' -prune -exec rm -rf {}
 find "$T/usr/local" "$T/etc/hackmate-live" -name '.gitkeep' -delete 2>/dev/null || true
 chmod 755 "$T"/usr/local/bin/*
 
+log "Compilo la libreria di compatibilità per Stambha"
+# Una sola funzione, senza libc (vedi config/glibc-shim.c). Con --resume
+# l'ambiente di build può essere stato creato prima che servisse gcc.
+command -v gcc >/dev/null 2>&1 || apk add --no-progress --quiet gcc >/dev/null \
+	|| die "gcc non disponibile nell'ambiente di build"
+gcc -shared -fPIC -nostdlib -O2 -Wall -Werror \
+	-o "$T/usr/local/lib/hackmate-live/libhml-glibc-shim.so" "$SRC/config/glibc-shim.c" \
+	|| die "compilazione di config/glibc-shim.c non riuscita"
+chmod 644 "$T/usr/local/lib/hackmate-live/libhml-glibc-shim.so"
+
 log "Installo servizio, launcher e configurazioni"
 install -m 755 "$SRC/config/hackmate.initd" "$T/etc/init.d/hackmate"
 install -m 755 "$SRC/config/hackmate-launcher.sh" "$T/usr/local/bin/hackmate-launcher"

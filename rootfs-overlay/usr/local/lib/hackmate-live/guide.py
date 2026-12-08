@@ -6,9 +6,14 @@ HackMate: cosa serve, Internet (anche Wi-Fi), riconoscimento del computer,
 scelta della chiavetta da preparare, istruzioni per le schermate (in inglese)
 di HackMate. Dopo HackMate spiega cosa fare con la chiavetta appena creata.
 
+Dal passo "Il tuo computer" le strade sono due: HackMate (OpenCore, fino a
+macOS Tahoe 26) oppure Stambha (macOS 27, sperimentale). La guida dice quale
+delle due questo computer può percorrere e accompagna in entrambe.
+
 Comunica con /usr/local/bin/hml-session tramite il codice di uscita:
     0 avvia HackMate      42 riavvia il terminale (cambio tastiera)
    43 shell di root       44 riavvia il computer      45 spegni il computer
+   46 avvia Stambha
 
 Funziona sia nel terminale grafico (foot) sia nella console di Linux, dove
 usa soltanto caratteri e colori disponibili ovunque.
@@ -40,6 +45,18 @@ def escape(text: str) -> str:
 
 
 EXIT_HACKMATE, EXIT_RESTART, EXIT_SHELL, EXIT_REBOOT, EXIT_POWEROFF = 0, 42, 43, 44, 45
+EXIT_STAMBHA = 46
+STAMBHA_URL = "github.com/garvitsurana271/stambha"
+
+
+def route_of(app) -> str:
+    """La strada scelta: 'hackmate' (predefinita) oppure 'stambha'."""
+    route = getattr(app, "state", {}).get("route")
+    return route if route in hs.ROUTES else "hackmate"
+
+
+def tool_of(app) -> str:
+    return "Stambha" if route_of(app) == "stambha" else "HackMate"
 
 C_OK, C_WARN, C_BAD, C_ACC, C_DIM = "#3fb950", "#d29922", "#ff7b72", "#58a6ff", "#8b949e"
 C_SEL = "#1f6feb"
@@ -387,19 +404,23 @@ class WelcomeScreen(StepScreen):
         a = escape(self.sym.arrow)
         yield Static(L(
             f" 1  Internet        {a} controllo la connessione (cavo o Wi-Fi)\n"
-            f" 2  Il tuo computer {a} riconosco processore, scheda video, audio, rete...\n"
+            f" 2  Il tuo computer {a} riconosco l'hardware e ti dico quale macOS può installare\n"
             f" 3  Chiavetta       {a} scegli quale chiavetta USB preparare\n"
             f" 4  HackMate        {a} scarica macOS e OpenCore e li scrive sulla chiavetta\n"
             f" 5  Fine            {a} ti spiego come avviare l'installazione di macOS",
             f" 1  Internet        {a} I check the connection (cable or Wi-Fi)\n"
-            f" 2  Your computer   {a} I identify processor, graphics, audio, network...\n"
+            f" 2  Your computer   {a} I identify the hardware and tell you which macOS it can run\n"
             f" 3  USB stick       {a} you choose which USB stick to prepare\n"
             f" 4  HackMate        {a} downloads macOS and OpenCore, then writes the stick\n"
             f" 5  Done            {a} I explain how to start the macOS installation",
         ))
         yield Static(
-            L("Il disco interno del computer non viene toccato: si scrive solo sulla chiavetta che scegli tu.",
-              "The computer's internal disk is not touched: only the stick you choose is written."),
+            L("Il disco interno del computer non viene toccato: si scrive solo sulla chiavetta che scegli tu.\n"
+              "Fino a macOS Tahoe (26) si usa HackMate; per macOS 27 c'è la strada sperimentale con Stambha: "
+              "la scegli al passo 2.",
+              "The computer's internal disk is not touched: only the stick you choose is written.\n"
+              "Up to macOS Tahoe (26) HackMate is used; for macOS 27 there is the experimental Stambha route: "
+              "you choose it at step 2."),
             classes="note",
         )
 
@@ -780,6 +801,7 @@ class HwScreen(StepScreen):
         yield Vertical(id="hw-summary", classes="card hidden")
         yield Vertical(id="hw-checks", classes="hidden")
         yield Static("", id="hw-corr", classes="note hidden")
+        yield Vertical(id="hw-stambha", classes="hidden")
 
     def actions(self) -> ComposeResult:
         yield Button(f"{self.sym.back} " + L("Indietro", "Back"), id="back")
@@ -894,15 +916,123 @@ class HwScreen(StepScreen):
                           "Precision detection: the data read straight from the hardware match "
                           "HackMate's. No correction needed."))
         note.remove_class("hidden")
+        stambha = doc.get("stambha")
+        if isinstance(stambha, dict) and stambha.get("verdict"):
+            box = self.query_one("#hw-stambha", Vertical)
+            box.mount(*self._stambha_widgets(stambha))
+            box.remove_class("hidden")
         if not blocks:
             primary.focus()
+
+    def _stambha_widgets(self, st: dict) -> list[Static]:
+        """La seconda strada: macOS 27 con Stambha, con i suoi requisiti."""
+        s = self.sym
+        verdict = st.get("verdict")
+        todo = st.get("todo") or 0
+        if verdict == "ok":
+            badge, text = "ok", L("[b]Questo computer ha i requisiti di Stambha.[/b]",
+                                  "[b]This computer meets Stambha's requirements.[/b]")
+        elif verdict == "experimental":
+            badge, text = "warn", L(
+                "[b]Si può provare[/b], ma solo con una scheda video che Stambha chiama sperimentale.",
+                "[b]You can try[/b], but only on graphics that Stambha calls experimental.")
+        elif verdict == "no":
+            badge, text = "block", L("[b]Questo computer non ha i requisiti di Stambha.[/b]",
+                                     "[b]This computer does not meet Stambha's requirements.[/b]")
+        else:
+            badge, text = "info", L("Non ho potuto verificare i requisiti di Stambha.",
+                                    "I could not check Stambha's requirements.")
+        if todo and verdict in ("ok", "experimental"):
+            text += " " + L(f"Prima {'va sistemato 1 punto' if todo == 1 else f'vanno sistemati {todo} punti'}.",
+                            f"First {'1 point has' if todo == 1 else f'{todo} points have'} to be fixed.")
+        widgets = [
+            Static(L("MACOS 27 CON STAMBHA (STRADA SPERIMENTALE)", "MACOS 27 WITH STAMBHA (EXPERIMENTAL ROUTE)"),
+                   classes="section"),
+            Static(L(
+                "macOS 27 non esiste più per i processori dei PC. Stambha avvia la versione per i Mac con Apple "
+                "Silicon traducendola mentre gira: non usa OpenCore, è più lento di un vero Mac e i suoi stessi "
+                f"autori lo dichiarano sperimentale. Requisiti controllati: quelli di Stambha {st.get('version', '')}.",
+                "macOS 27 no longer exists for PC processors. Stambha boots the version made for Apple Silicon "
+                "Macs and translates it as it runs: it does not use OpenCore, it is slower than a real Mac and its "
+                f"own authors call it experimental. Requirements checked: those of Stambha {st.get('version', '')}."),
+                classes="indent"),
+            Static(f"{s.badge(badge)} {text}", classes="check"),
+        ]
+        items = st.get("items") or []
+        for c in items:
+            if c.get("level") not in ("block", "warn", "info"):
+                continue
+            widgets.append(Static(f"{s.badge(c['level'])} [b]{escape(str(c.get('title', '')))}[/b]", classes="check"))
+            if c.get("detail"):
+                widgets.append(Static(escape(str(c["detail"])), classes="indent"))
+            if c.get("fix"):
+                widgets.append(Static(f"[{C_ACC}]" + L("Cosa fare:", "What to do:") + f"[/] {escape(str(c['fix']))}",
+                                      classes="indent"))
+        oks = [escape(str(c.get("title", ""))) for c in items if c.get("level") == "ok"]
+        if oks:
+            widgets.append(Static(f"{s.badge('ok')} " + ", ".join(oks), classes="check"))
+        return widgets
+
+    def _choose_route(self) -> None:
+        """Avanti: quale macOS? Le due strade, con l'esito per questo computer."""
+        doc = hs.cached_hardware() or {}
+        verdict = (doc.get("stambha") or {}).get("verdict") or "unknown"
+        tag = {
+            "ok": L("requisiti soddisfatti", "requirements met"),
+            "experimental": L("grafica sperimentale", "experimental graphics"),
+            "no": L("questo computer non ha i requisiti", "this computer does not qualify"),
+        }.get(verdict, L("requisiti non verificati", "requirements not checked"))
+        choices = [
+            ("hackmate", L("Fino a macOS Tahoe 26 - HackMate e OpenCore (collaudato)",
+                           "Up to macOS Tahoe 26 - HackMate and OpenCore (proven)")),
+            ("stambha", L(f"macOS 27 - Stambha, sperimentale ({tag})",
+                          f"macOS 27 - Stambha, experimental ({tag})")),
+        ]
+        text = L(
+            "Sono due strade diverse.\n"
+            "La prima è quella classica: una chiavetta OpenCore fatta su misura per questo computer.\n"
+            "La seconda avvia il macOS dei Mac con Apple Silicon traducendolo: è nuova, più lenta e non "
+            "sempre si avvia.",
+            "These are two different routes.\n"
+            "The first is the classic one: an OpenCore stick tailored to this computer.\n"
+            "The second boots the macOS of Apple Silicon Macs by translating it: it is new, slower and "
+            "does not always boot.")
+
+        def chosen(key: str | None) -> None:
+            if key == "stambha" and verdict == "no":
+                def answer(yes: bool | None) -> None:
+                    if yes:
+                        self._set_route("stambha")
+                self.app.push_screen(ConfirmModal(
+                    L("Questo computer non ha i requisiti", "This computer does not qualify"),
+                    L("Stambha qui non si avvierebbe: i motivi sono nell'elenco del passo precedente.\n"
+                      "La chiavetta di Stambha però non è legata a questo computer: ha senso prepararla "
+                      "solo se la userai su un altro PC che ha i requisiti.",
+                      "Stambha would not boot here: the reasons are listed on the previous step.\n"
+                      "A Stambha stick, however, is not tied to this computer: preparing it makes sense "
+                      "only if you will use it on another PC that qualifies."),
+                    L("Prepara lo stesso", "Prepare it anyway"), L("Torno indietro", "Go back")), answer)
+            elif key in hs.ROUTES:
+                self._set_route(key)
+
+        self.app.push_screen(ChoiceModal(
+            L("Quale macOS vuoi installare?", "Which macOS do you want to install?"),
+            choices, text, route_of(self.app)), chosen)
+
+    def _set_route(self, route: str) -> None:
+        state = self.app.state  # type: ignore[attr-defined]
+        if state.get("route", "hackmate") != route:
+            state.pop("target", None)      # la chiavetta adatta non è la stessa
+        state["route"] = route
+        hs.log(f"strada scelta: {route}")
+        self.goto(3)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         bid = event.button.id
         if bid == "back":
             self.goto(1)
         elif bid == "primary":
-            self.goto(3)
+            self._choose_route()
         elif bid == "again":
             hs.HW_CACHE.unlink(missing_ok=True)
             self.goto(2)
@@ -968,8 +1098,11 @@ class UsbScreen(StepScreen):
         if d["boot"] and hs.live_mode() != "ram":
             return False, L("è la chiavetta da cui sta funzionando HackMate-Live: non si può cancellare",
                             "it is the stick HackMate-Live is running from: it cannot be erased")
-        if d["size"] < hs.MIN_USB_BYTES:
-            return False, L("è troppo piccola: servono almeno 4 GB", "it is too small: at least 4 GB are needed")
+        route = route_of(self.app)
+        if d["size"] < hs.min_usb_bytes(route):
+            gb = 8 if route == "stambha" else 4
+            return False, L(f"è troppo piccola: servono almeno {gb} GB",
+                            f"it is too small: at least {gb} GB are needed")
         return True, ""
 
     def _show(self, disks: list[dict]) -> None:
@@ -1001,11 +1134,11 @@ class UsbScreen(StepScreen):
                 "[b]Nessuna chiavetta USB rilevata.[/b]\n"
                 "Inseriscila adesso: comparirà qui da sola in un paio di secondi.\n"
                 f"[{C_DIM}]Le schede SD nei lettori interni non sono utilizzabili: "
-                "HackMate lavora solo con dispositivi USB.[/]",
+                f"{tool_of(self.app)} lavora solo con dispositivi USB.[/]",
                 "[b]No USB stick detected.[/b]\n"
                 "Plug it in now: it will show up here by itself in a couple of seconds.\n"
                 f"[{C_DIM}]SD cards in built-in readers cannot be used: "
-                "HackMate only works with USB devices.[/]"))
+                f"{tool_of(self.app)} only works with USB devices.[/]"))
             self.query_one("#primary", Button).disabled = True
             return
         index = 0
@@ -1063,8 +1196,9 @@ class UsbScreen(StepScreen):
         text = (L("Chiavetta scelta:", "Chosen stick:")
                 + f"\n\n   [b]{escape(d['model'])}[/b]  {hs.human_size(d['size'])}  ({d['dev']})\n"
                 f"   {escape(hs.describe_contents(d))}\n\n"
-                + L("Tutto quello che contiene verrà cancellato quando, in HackMate, darai la conferma finale.",
-                    "Everything on it will be erased when you give the final confirmation in HackMate."))
+                + L(f"Tutto quello che contiene verrà cancellato quando, in {tool_of(self.app)}, darai la "
+                    "conferma finale.",
+                    f"Everything on it will be erased when you give the final confirmation in {tool_of(self.app)}."))
         if d["boot"]:
             text += "\n\n" + L(
                 "[b]È la chiavetta di avvio:[/b] dopo la scrittura non conterrà più HackMate-Live. "
@@ -1089,7 +1223,10 @@ class UsbScreen(StepScreen):
 
     def _accept(self, d: dict) -> None:
         state = self.app.state  # type: ignore[attr-defined]
+        # HackMate elenca le partizioni (/dev/sdb1), Stambha i dischi interi.
         target = f"/dev/{d['parts'][0]['name']}" if d["parts"] else d["dev"]
+        if route_of(self.app) == "stambha":
+            target = d["dev"]
         state["target"] = {"name": d["name"], "dev": d["dev"], "model": d["model"],
                            "size": hs.human_size(d["size"]), "bytes": d["size"], "listed": target,
                            "boot": d["boot"]}
@@ -1116,10 +1253,83 @@ class GoScreen(StepScreen):
     INDEX = 4
 
     def heading(self) -> str:
-        return L("Tutto pronto: ora parte HackMate",
-                 "All set: HackMate starts now")
+        tool = tool_of(self.app)
+        return L(f"Tutto pronto: ora parte {tool}", f"All set: {tool} starts now")
+
+    def _body_stambha(self) -> ComposeResult:
+        s = self.sym
+        a = escape(s.arrow)
+        state = self.app.state  # type: ignore[attr-defined]
+        t = state.get("target") or {}
+        model = escape(t.get("model") or L("la tua chiavetta", "your stick"))
+        size = hs.human_size(t["bytes"]) if isinstance(t.get("bytes"), int) else t.get("size", "")
+        dev = t.get("dev", "/dev/sdX")
+        # La dimensione come la mostra (e la accetta) Stambha: GB decimali, una cifra.
+        typed = f"{t['bytes'] / 1e9:.1f}GB" if isinstance(t.get("bytes"), int) and t["bytes"] else "32.0GB"
+        yield Static(
+            L("Scarico l'ultima versione di Stambha e la avvio sulla chiavetta scelta "
+              f"([b]{model} {size}[/b], {dev}). Stambha è in [b]inglese[/b]: qui sotto c'è cosa scegliere. "
+              "Ci si muove con le frecce, si conferma con Invio.",
+              "I download the latest Stambha and start it on the chosen stick "
+              f"([b]{model} {size}[/b], {dev}). Below is what to choose on each screen. "
+              "Move with the arrow keys, confirm with Enter."),
+            classes="lead",
+        )
+        yield Static(f"{s.badge('warn')} " + L(
+            "Stambha è sperimentale: può non avviarsi sul tuo computer ed è più lento di un vero Mac. "
+            "macOS verrà installato dopo, dalla chiavetta, nello spazio non allocato del disco interno "
+            "(ne servono 60 GB).",
+            "Stambha is experimental: it may not boot on your computer and it is slower than a real Mac. "
+            "macOS is installed later, from the stick, into the unallocated space of the internal disk "
+            "(60 GB are needed)."), classes="req")
+        if state.get("boot_detached"):
+            yield Static(f"{s.badge('ok')} " + L(
+                "Ho scollegato la chiavetta di avvio: puoi toglierla.",
+                "I disconnected the boot stick: you can unplug it."), classes="req")
+        yield Static(L(
+            f"[b {C_ACC}]SCHERMATA PER SCHERMATA[/]\n"
+            f" 1  Installer\n"
+            f"      {a} [b]Online[/b] (già selezionato): piccolo e veloce da creare, macOS si scarica durante\n"
+            f"        l'installazione. «Offline» copierebbe qui circa 18 GB: su questo sistema, che lavora in\n"
+            f"        memoria, non conviene.\n"
+            f" 2  Wi-Fi during installation\n"
+            f"      {a} [b]No Wi-Fi (Ethernet)[/b] se userai il cavo di rete (consigliato);\n"
+            f"        altrimenti scegli la tua rete: la password viene salvata in chiaro sulla chiavetta.\n"
+            f" 3  Create the installer?\n"
+            f"      {a} controlla che la chiavetta indicata sia la tua, poi [b]Erase and create[/b].\n"
+            f" 4  Type its model or size to erase it\n"
+            f"      {a} è una sicurezza in più di Stambha: scrivi la dimensione della chiavetta,\n"
+            f"        [b]{typed}[/b] , e premi Invio.\n"
+            f" 5  Download e scrittura (circa mezzo GB, pochi minuti)\n"
+            f"      {a} aspetta la fine senza togliere la chiavetta né spegnere.",
+            f"[b {C_ACC}]SCREEN BY SCREEN[/]\n"
+            f" 1  Installer\n"
+            f"      {a} [b]Online[/b] (already selected): small and quick to make, macOS is downloaded during\n"
+            f"        the installation. \"Offline\" would copy about 18 GB here: on this system, which works\n"
+            f"        in memory, it is not worth it.\n"
+            f" 2  Wi-Fi during installation\n"
+            f"      {a} [b]No Wi-Fi (Ethernet)[/b] if you will use a network cable (recommended);\n"
+            f"        otherwise pick your network: the password is stored in plain text on the stick.\n"
+            f" 3  Create the installer?\n"
+            f"      {a} check that the stick shown is yours, then [b]Erase and create[/b].\n"
+            f" 4  Type its model or size to erase it\n"
+            f"      {a} an extra safety check by Stambha: type the size of the stick,\n"
+            f"        [b]{typed}[/b] , and press Enter.\n"
+            f" 5  Download and writing (about half a GB, a few minutes)\n"
+            f"      {a} wait until the end without unplugging the stick or powering off.",
+        ))
+        yield Static(
+            L("Per uscire da Stambha in qualsiasi momento: [b]Quit[/b] oppure Ctrl+C. "
+              "Tornerai a questa guida, che ti dirà cosa fare con la chiavetta.",
+              "To leave Stambha at any time: [b]Quit[/b] or Ctrl+C. "
+              "You come back to this guide, which tells you what to do with the stick."),
+            classes="note",
+        )
 
     def body(self) -> ComposeResult:
+        if route_of(self.app) == "stambha":
+            yield from self._body_stambha()
+            return
         s = self.sym
         a = escape(s.arrow)
         state = self.app.state  # type: ignore[attr-defined]
@@ -1197,13 +1407,14 @@ class GoScreen(StepScreen):
 
     def actions(self) -> ComposeResult:
         yield Button(f"{self.sym.back} " + L("Indietro", "Back"), id="back")
-        yield Button(L("Avvia HackMate", "Start HackMate"), id="primary", variant="primary")
+        tool = tool_of(self.app)
+        yield Button(L(f"Avvia {tool}", f"Start {tool}"), id="primary", variant="primary")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "back":
             self.goto(3)
         elif event.button.id == "primary":
-            self.app.finish(EXIT_HACKMATE)  # type: ignore[attr-defined]
+            self.app.start_tool()  # type: ignore[attr-defined]
 
 
 # --------------------------------------------------------------------------
@@ -1231,8 +1442,9 @@ class PostScreen(StepScreen):
     INDEX = -1
 
     def heading(self) -> str:
-        return L("HackMate si è chiuso: ecco cosa fare adesso",
-                 "HackMate has closed: here is what to do next")
+        tool = tool_of(self.app)
+        return L(f"{tool} si è chiuso: ecco cosa fare adesso",
+                 f"{tool} has closed: here is what to do next")
 
     def body(self) -> ComposeResult:
         yield Static(f"{self.sym.badge('wait')} " + L("Controllo la chiavetta...", "Checking the stick..."),
@@ -1242,7 +1454,8 @@ class PostScreen(StepScreen):
 
     def actions(self) -> ComposeResult:
         yield Button(L("Salva rapporto", "Save report"), id="report", disabled=True)
-        yield Button(L("Riapri HackMate", "Reopen HackMate"), id="hackmate")
+        tool = tool_of(self.app)
+        yield Button(L(f"Riapri {tool}", f"Reopen {tool}"), id="hackmate")
         yield Button(L("Ricomincia", "Start over"), id="restart")
         yield Button(L("Spegni", "Power off"), id="primary", variant="primary")
         yield Button(L("Riavvia", "Reboot"), id="reboot")
@@ -1252,8 +1465,108 @@ class PostScreen(StepScreen):
 
     @work(thread=True, exclusive=True, group="verify")
     def verify(self) -> None:
+        if route_of(self.app) == "stambha":
+            target = self.app.state.get("target") or {}  # type: ignore[attr-defined]
+            res = hs.verify_stambha_stick(str(target.get("name") or ""))
+            self.app.call_from_thread(self._show_stambha, res)
+            return
         res = hs.verify_stick()
         self.app.call_from_thread(self._show, res)
+
+    def _show_stambha(self, res: dict) -> None:
+        s = self.sym
+        try:
+            verdict = self.query_one("#post-verdict", Static)
+        except NoMatches:
+            return
+        verdict.remove_class("ok", "warn", "block")
+        self._report_part = res.get("part", "")
+        if res["found"] and res["boot"] and res["config"]:
+            verdict.update(f"{s.badge('ok')} " + L(
+                "[b]La chiavetta è pronta.[/b] Contiene Stambha e la sua configurazione: "
+                "macOS 27 si installa avviando il computer da questa chiavetta.",
+                "[b]The stick is ready.[/b] It holds Stambha and its configuration: "
+                "macOS 27 is installed by booting the computer from this stick."))
+            verdict.add_class("ok")
+            self.query_one("#report", Button).disabled = False
+            self._steps_stambha()
+            self.query_one("#primary", Button).focus()
+            return
+        if res["found"]:
+            verdict.update(f"{s.badge('warn')} " + L(
+                "[b]La chiavetta non è completa.[/b]\n"
+                "Probabilmente Stambha è stato chiuso prima della fine o un download è fallito. "
+                "Scegli «Riapri Stambha»: riprende da dove si era fermato.",
+                "[b]The stick is not complete.[/b]\n"
+                "Stambha was probably closed before the end, or a download failed. "
+                'Choose "Reopen Stambha": it picks up where it stopped.'))
+        else:
+            verdict.update(f"{s.badge('warn')} " + L(
+                "[b]Non trovo una chiavetta preparata da Stambha.[/b]\n"
+                "Se hai solo dato un'occhiata, scegli «Riapri Stambha» o «Ricomincia». "
+                "Se invece Stambha ha segnalato un errore, controlla Internet e riprova.",
+                "[b]I cannot find a stick prepared by Stambha.[/b]\n"
+                'If you were only having a look, choose "Reopen Stambha" or "Start over". '
+                "If Stambha reported an error instead, check the Internet and try again."))
+        verdict.add_class("warn")
+        self.set_text("#post-steps", "")
+        self.query_one("#hackmate", Button).focus()
+
+    def _steps_stambha(self) -> None:
+        s = self.sym
+        a = escape(s.arrow)
+        b = escape(s.bullet)
+        doc = hs.cached_hardware() or {}
+        items = (doc.get("stambha") or {}).get("items") or []
+        todo = [c for c in items if c.get("level") in ("block", "warn") and c.get("fix")
+                and c.get("id") != "stambha-gpu"]
+        lines = [f"[b {C_ACC}]" + L("1. PRIMA DI INSTALLARE", "1. BEFORE INSTALLING") + "[/]"]
+        if todo:
+            lines.append(L("   [b]Per il tuo computer in particolare:[/b]", "   [b]For your computer in particular:[/b]"))
+            lines += [f"   {b} {escape(str(c['title']))}: {escape(str(c['fix']))}" for c in todo]
+            lines.append(L("   [b]In generale:[/b]", "   [b]In general:[/b]"))
+        lines += L([
+            f"   {b} Sul disco interno servono [b]60 GB non allocati[/b] (fuori da ogni partizione): Stambha",
+            "     installa macOS solo lì e non tocca Windows o Linux. Fai comunque una copia dei tuoi dati.",
+            f"   {b} Nel BIOS: Secure Boot {a} Disabled, avvio solo UEFI (CSM disattivato), SATA Mode {a} AHCI.",
+            f"   {b} Portatile con due schede video e selettore (MUX): modalità «solo scheda dedicata».",
+            "",
+            f"[b {C_ACC}]2. AVVIA DALLA CHIAVETTA[/]",
+            "   Lascia inserita la chiavetta appena preparata e, all'accensione, apri il menu di avvio",
+            "   (F12, F11, F8 o Esc). Scegli la voce [b]UEFI[/b] con il nome della chiavetta.",
+            f"   Compare il menu di Stambha {a} [b]Install macOS[/b].",
+            "",
+            f"[b {C_ACC}]3. INSTALLA macOS 27[/]",
+            f"   {b} Serve Internet: il [b]cavo di rete[/b], oppure il Wi-Fi scelto prima (nel menu di",
+            "     Stambha la pagina Wi-Fi si apre con il tasto W).",
+            f"   {b} Il primo avvio è lento: Stambha traduce macOS mentre lo esegue. È normale.",
+            "",
+            f"[b {C_ACC}]4. SE NON PARTE[/]",
+            "   Stambha è sperimentale: su alcuni computer non si avvia. Il registro di avvio resta sulla",
+            "   chiavetta (EFI/stela/boot.log): è quello che gli autori chiedono per dare una mano.",
+            f"   Aiuto e novità: {STAMBHA_URL} (Discord e Issues).",
+        ], [
+            f"   {b} The internal disk needs [b]60 GB of unallocated space[/b] (outside every partition): Stambha",
+            "     installs macOS only there and does not touch Windows or Linux. Back up your data anyway.",
+            f"   {b} In the BIOS: Secure Boot {a} Disabled, UEFI boot only (CSM off), SATA Mode {a} AHCI.",
+            f"   {b} Laptop with two graphics cards and a switch (MUX): \"discrete graphics only\" mode.",
+            "",
+            f"[b {C_ACC}]2. BOOT FROM THE STICK[/]",
+            "   Leave the stick you just prepared plugged in and, at power-on, open the boot menu",
+            "   (F12, F11, F8 or Esc). Pick the [b]UEFI[/b] entry with the name of the stick.",
+            f"   Stambha's menu appears {a} [b]Install macOS[/b].",
+            "",
+            f"[b {C_ACC}]3. INSTALL macOS 27[/]",
+            f"   {b} The Internet is needed: a [b]network cable[/b], or the Wi-Fi chosen earlier (in",
+            "     Stambha's menu the W key opens the Wi-Fi page).",
+            f"   {b} The first boot is slow: Stambha translates macOS as it runs it. That is normal.",
+            "",
+            f"[b {C_ACC}]4. IF IT DOES NOT START[/]",
+            "   Stambha is experimental: on some computers it does not boot. The boot log stays on the",
+            "   stick (EFI/stela/boot.log): it is what the authors ask for in order to help.",
+            f"   Help and news: {STAMBHA_URL} (Discord and Issues).",
+        ])
+        self.set_text("#post-steps", "\n".join(lines))
 
     def _show(self, res: dict) -> None:
         s = self.sym
@@ -1364,7 +1677,7 @@ class PostScreen(StepScreen):
         self.app.call_from_thread(self.set_text, "#post-msg", f"{self.sym.badge('wait')} " + L("Salvo il rapporto...", "Saving the report..."))
         if not hs.REPORT_DIR.is_dir():
             hs.probe_hardware()
-        ok, msg = hs.copy_report_to_stick(hs.REPORT_DIR)
+        ok, msg = hs.copy_report_to_stick(hs.REPORT_DIR, getattr(self, "_report_part", ""))
         self.app.call_from_thread(self.set_text, "#post-msg",
                                   f"{self.sym.badge('ok' if ok else 'warn')} {escape(msg)}")
 
@@ -1374,7 +1687,7 @@ class PostScreen(StepScreen):
         if bid == "report":
             self.save_report()
         elif bid == "hackmate":
-            app.finish(EXIT_HACKMATE)  # type: ignore[attr-defined]
+            app.start_tool()  # type: ignore[attr-defined]
         elif bid == "restart":
             hs.write(hs.RUN / "guide-stage", "")
             self.goto(0)
@@ -1451,6 +1764,18 @@ class Guide(App):
         hs.save_state(self.state)
         self.exit(result=code)
 
+    def start_tool(self, route: str = "") -> None:
+        """Chiude la guida per avviare lo strumento della strada scelta."""
+        if route in hs.ROUTES:
+            self.state["route"] = route
+        if route_of(self) != "stambha":
+            self.finish(EXIT_HACKMATE)
+            return
+        # hml-run-stambha legge da qui la chiavetta scelta; senza, la chiede Stambha.
+        target = self.state.get("target") or {}
+        hs.write(hs.STAMBHA_TARGET, str(target.get("dev") or "") + "\n")
+        self.finish(EXIT_STAMBHA)
+
     def on_mount(self) -> None:
         if self.text_mode:
             self.screen.add_class("textmode")
@@ -1461,6 +1786,11 @@ class Guide(App):
 
     def _first_screen(self) -> Screen:
         if hs.read(hs.RUN / "guide-stage") == "post":
+            # Quale strumento è appena stato chiuso lo dice hml-session: vale
+            # anche quando è partito dal menu di recupero, senza passare di qui.
+            last = hs.read(hs.RUN / "last-tool").strip()
+            if last in hs.ROUTES:
+                self.state["route"] = last
             return PostScreen()
         step = self.state.get("step", 0)
         if not isinstance(step, int) or not 0 <= step < len(SCREENS):
@@ -1545,6 +1875,8 @@ class Guide(App):
             ("first", L("Ricomincia la guida dal primo passo", "Restart the guide from the first step")),
             ("lang", "Lingua / Language: " + lang_name()),
             ("hackmate", L("Avvia subito HackMate (salta la guida)", "Start HackMate now (skip the guide)")),
+            ("stambha", L("Avvia subito Stambha, per macOS 27 (salta la guida)",
+                          "Start Stambha now, for macOS 27 (skip the guide)")),
             ("shell", L("Apri una shell di root (per esperti)", "Open a root shell (for experts)")),
             ("reboot", L("Riavvia il computer", "Reboot the computer")),
             ("poweroff", L("Spegni il computer", "Power off the computer")),
@@ -1556,8 +1888,10 @@ class Guide(App):
                 self.goto(0)
             elif key == "lang":
                 self.set_timer(0.1, self.action_language)
-            elif key == "hackmate":
-                self.finish(EXIT_HACKMATE)
+            elif key in ("hackmate", "stambha"):
+                if key != route_of(self):
+                    self.state.pop("target", None)
+                self.start_tool(key)
             elif key == "shell":
                 self.finish(EXIT_SHELL)
             elif key == "reboot":

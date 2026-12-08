@@ -22,6 +22,7 @@ from .collect import collect
 from .i18n import N_, _
 from .reconcile import reconcile_full
 from .report import summary, write_report
+from .stambha import assess as assess_stambha, headline as stambha_headline
 
 # Translated when printed.
 _LEVEL_MARK = {"block": N_("[BLOCCO]"), "warn": N_("[ATTENZIONE]"), "info": N_("[NOTA]"), "ok": N_("[OK]")}
@@ -106,6 +107,11 @@ def _print_checks(checks) -> None:
             print("    " + _("Cosa fare: {fix}").format(fix=c["fix"]))
 
 
+def _print_stambha(result) -> None:
+    print(_("macOS 27 con Stambha (sperimentale): {verdict}").format(verdict=stambha_headline(result)))
+    _print_checks(result.get("items") or [])
+
+
 def _print_corrections(corrections, stream) -> None:
     if not corrections:
         print(_("Nessuna correzione al profilo di HackMate."), file=stream)
@@ -164,6 +170,7 @@ def _run(args: argparse.Namespace) -> int:
         profile, corrections, notes = result["profile"], result["corrections"], result["notes"]
 
     checks = run_checks(facts, profile)
+    stambha = assess_stambha(facts, profile)
     rows = summary(facts, profile)
 
     written, spec_writer = [], ""
@@ -183,6 +190,7 @@ def _run(args: argparse.Namespace) -> int:
             doc["summary"] = [[label, value] for label, value in rows]
         if args.checks:
             doc["checks"] = checks
+            doc["stambha"] = stambha
         if profile is not None:
             doc["profile"] = profile
             doc["profile_source"] = origin if scanned else "hwprobe"
@@ -204,6 +212,8 @@ def _run(args: argparse.Namespace) -> int:
         if show_summary:
             print()
         _print_checks(checks)
+        print()
+        _print_stambha(stambha)
     if args.spec:
         _print_corrections(corrections or [], sys.stdout)
         for n in notes:

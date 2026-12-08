@@ -7,6 +7,7 @@
 #   42  riavvia il terminale (es. dopo un cambio di tastiera)
 #   43  apri una shell di root
 #   44  riavvia il computer          45  spegni il computer
+#   46  avvia Stambha (macOS 27, strada sperimentale)
 
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export HOME=/root
@@ -44,6 +45,7 @@ fallback_menu() {
      3) Apri una shell (per esperti)
      4) Riavvia il computer
      5) Spegni il computer
+     6) Avvia subito Stambha (macOS 27, sperimentale)
 
 MENU
 	fi
@@ -58,13 +60,14 @@ MENU
      3) Open a shell (for experts)
      4) Reboot the computer
      5) Power off the computer
+     6) Start Stambha now (macOS 27, experimental)
 
 MENU
 	fi
 	if hml_lang_chosen; then
-		printf '   %s' "$(L 'Scegli [1-5] e premi Invio: ' 'Choose [1-5] and press Enter: ')"
+		printf '   %s' "$(L 'Scegli [1-6] e premi Invio: ' 'Choose [1-6] and press Enter: ')"
 	else
-		printf '   [1-5] + Invio / Enter: '
+		printf '   [1-6] + Invio / Enter: '
 	fi
 	read -r choice
 	case "$choice" in
@@ -72,6 +75,10 @@ MENU
 		3) return 43 ;;
 		4) return 44 ;;
 		5) return 45 ;;
+		6)
+			: >"$RUN/stambha-target"
+			return 46
+			;;
 		*) return 1 ;;
 	esac
 }
@@ -80,7 +87,7 @@ while :; do
 	python3 "$LIB/guide.py"
 	rc=$?
 	case "$rc" in
-		0 | 42 | 43 | 44 | 45) ;;
+		0 | 42 | 43 | 44 | 45 | 46) ;;
 		*)
 			fallback_menu "$rc"
 			rc=$?
@@ -90,6 +97,12 @@ while :; do
 	case "$rc" in
 		0)
 			/usr/local/bin/hml-run-hackmate
+			echo hackmate >"$RUN/last-tool"
+			echo post >"$RUN/guide-stage"
+			;;
+		46)
+			/usr/local/bin/hml-run-stambha
+			echo stambha >"$RUN/last-tool"
 			echo post >"$RUN/guide-stage"
 			;;
 		42) exit 42 ;;

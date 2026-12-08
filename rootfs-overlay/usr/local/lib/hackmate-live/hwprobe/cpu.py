@@ -346,6 +346,13 @@ def collect_cpu(tree: Tree) -> dict:
             "avx": flag("avx"),
             "avx2": flag("avx2"),
             "sse4_2": flag("sse4_2"),
+            # the rest of x86-64-v2, and AVX-512: asked for by Stambha
+            "ssse3": flag("ssse3"),
+            "sse4_1": flag("sse4_1"),
+            "popcnt": flag("popcnt"),
+            "cx16": flag("cx16"),
+            "lahf_lm": flag("lahf_lm"),
+            "avx512f": flag("avx512f"),
             "vmx": flag("vmx"),
             "svm": flag("svm"),
             "ht": flag("ht"),

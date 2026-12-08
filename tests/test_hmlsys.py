@@ -117,5 +117,82 @@ class Misc(unittest.TestCase):
         self.assertEqual(hs.live_mode(), "media")
 
 
+
+class StambhaStick(unittest.TestCase):
+    """Riconoscimento di una chiavetta preparata da Stambha, senza dischi veri:
+    'mount' viene sostituito da una funzione che riempie il punto di montaggio."""
+
+    def setUp(self):
+        self.mounted = []
+        self.contents = {}
+        self._saved = (hs.run, hs.usb_disks)
+
+        def fake_run(cmd, timeout=None, **kw):
+            if cmd[0] == "mount":
+                part, mnt = cmd[-2], Path(cmd[-1])
+                files = self.contents.get(part)
+                if files is None:
+                    return 32, "mount: wrong fs type"
+                self.mounted.append(part)
+                for rel in files:
+                    f = mnt / rel
+                    f.parent.mkdir(parents=True, exist_ok=True)
+                    f.write_text("x")
+                return 0, ""
+            if cmd[0] == "umount":
+                import shutil
+                for child in Path(cmd[-1]).iterdir():
+                    shutil.rmtree(child) if child.is_dir() else child.unlink()
+                return 0, ""
+            return 0, ""
+
+        hs.run = fake_run
+
+    def tearDown(self):
+        hs.run, hs.usb_disks = self._saved
+
+    def _disks(self, *disks):
+        hs.usb_disks = lambda: [
+            {"name": name, "parts": [{"name": pn, "fstype": fs} for pn, fs in parts]}
+            for name, parts in disks
+        ]
+
+    def test_complete_stick(self):
+        self._disks(("sdb", [("sdb1", "vfat"), ("sdb2", "")]))
+        self.contents["/dev/sdb1"] = ["EFI/stela/stela.cfg", "EFI/BOOT/BOOTX64.EFI"]
+        res = hs.verify_stambha_stick("sdb")
+        self.assertEqual(res, {"found": True, "part": "/dev/sdb1", "boot": True, "config": True})
+
+    def test_incomplete_stick(self):
+        self._disks(("sdb", [("sdb1", "vfat")]))
+        self.contents["/dev/sdb1"] = ["EFI/stela/boot.log"]
+        res = hs.verify_stambha_stick("sdb")
+        self.assertTrue(res["found"])
+        self.assertFalse(res["boot"])
+        self.assertFalse(res["config"])
+
+    def test_other_sticks_are_not_stambha(self):
+        # Una chiavetta di HackMate (OpenCore) e una non leggibile.
+        self._disks(("sdb", [("sdb1", "vfat")]), ("sdc", [("sdc1", "vfat"), ("sdc2", "ntfs")]))
+        self.contents["/dev/sdb1"] = ["EFI/OC/OpenCore.efi", "EFI/BOOT/BOOTx64.efi"]
+        res = hs.verify_stambha_stick()
+        self.assertEqual(res, {"found": False, "part": "", "boot": False, "config": False})
+        self.assertEqual(self.mounted, ["/dev/sdb1"])   # sdc1 non si monta, sdc2 non è FAT
+
+    def test_chosen_disk_is_checked_first(self):
+        self._disks(("sdb", [("sdb1", "vfat")]), ("sdc", [("sdc1", "vfat")]))
+        for part in ("/dev/sdb1", "/dev/sdc1"):
+            self.contents[part] = ["EFI/stela/stela.cfg", "EFI/BOOT/BOOTX64.EFI"]
+        self.assertEqual(hs.verify_stambha_stick("sdc")["part"], "/dev/sdc1")
+        self.assertEqual(self.mounted, ["/dev/sdc1"])
+
+    def test_minimum_size_depends_on_route(self):
+        self.assertEqual(hs.min_usb_bytes(), hs.MIN_USB_BYTES)
+        self.assertEqual(hs.min_usb_bytes("stambha"), hs.MIN_USB_BYTES_STAMBHA)
+        self.assertGreater(hs.MIN_USB_BYTES_STAMBHA, hs.MIN_USB_BYTES)
+        # Una chiavetta "da 8 GB" vera ne ha un po' meno.
+        self.assertLess(hs.MIN_USB_BYTES_STAMBHA, 7_800_000_000)
+
+
 if __name__ == "__main__":
     unittest.main()

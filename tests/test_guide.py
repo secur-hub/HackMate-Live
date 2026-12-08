@@ -39,6 +39,19 @@ HW = {
     ],
     "corrections": [{"field": "cpu_vendor", "old": "genuineintel", "new": "intel", "reason": "r"}],
 }
+STAMBHA_OK = {
+    "version": "0.6.5", "verdict": "ok", "todo": 1,
+    "items": [
+        {"id": "stambha-secure-boot", "level": "warn", "title": "Secure Boot attivo", "detail": "Dettaglio [y]",
+         "fix": "Disattiva Secure Boot."},
+        {"id": "stambha-gpu", "level": "ok", "title": "Scheda video supportata", "detail": "RTX 3060", "fix": ""},
+    ],
+}
+STAMBHA_NO = {
+    "version": "0.6.5", "verdict": "no", "todo": 0,
+    "items": [{"id": "stambha-gpu", "level": "block", "title": "Scheda video non supportata da Stambha",
+               "detail": "GTX 1060", "fix": "Serve una NVIDIA più recente."}],
+}
 
 
 @unittest.skipUnless(HAVE_TEXTUAL, "Textual non installato")
@@ -88,6 +101,9 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(1.0)
                 self.assertIsInstance(app.screen, guide.HwScreen)
                 await pilot.press("enter")              # Avanti
+                await pilot.pause(0.5)
+                self.assertIsInstance(app.screen, guide.ChoiceModal)    # quale macOS?
+                await pilot.press("enter")              # la prima: fino a Tahoe, con HackMate
                 await pilot.pause(1.0)
                 self.assertIsInstance(app.screen, guide.UsbScreen)
                 await pilot.press("enter")              # prima chiavetta utilizzabile
@@ -167,13 +183,285 @@ class GuideFlow(unittest.TestCase):
                 self.assertEqual(app.sym.ok, "[OK]")
                 await pilot.press("f9")
                 await pilot.pause(0.3)
-                for _ in range(4):
+                for _ in range(5):
                     await pilot.press("down")
                 await pilot.press("enter")              # Apri una shell
                 await pilot.pause(0.3)
             return app.return_value
 
         self.assertEqual(self._run(go()), guide.EXIT_SHELL)
+
+    # -- la seconda strada: macOS 27 con Stambha -------------------------------
+
+    def _hardware_with(self, stambha: dict) -> None:
+        hs = self.hs
+        doc = dict(HW, stambha=stambha)
+        hs.probe_hardware = lambda: (hs.write(hs.HW_CACHE, json.dumps(doc)), doc)[1]
+
+    def test_stambha_card_on_the_hardware_step(self):
+        guide = self.guide
+        self._hardware_with(STAMBHA_OK)
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 37)) as pilot:
+                app.goto(2)
+                await pilot.pause(1.0)
+                text = self._texts(app.screen)
+                self.assertIn("MACOS 27 CON STAMBHA", text)
+                self.assertIn("ha i requisiti di Stambha", text)
+                self.assertIn("va sistemato 1 punto", text)
+                self.assertIn("Disattiva Secure Boot.", text)
+                self.assertIn("Scheda video supportata", text)
+                self.assertIn("Dettaglio [y]", text)          # le parentesi quadre restano testo
+        self._run(go())
+
+    def test_no_stambha_data_no_card(self):
+        guide = self.guide
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 37)) as pilot:
+                app.goto(2)
+                await pilot.pause(1.0)
+                self.assertNotIn("STAMBHA", self._texts(app.screen))
+        self._run(go())
+
+    def test_stambha_full_path(self):
+        guide, hs = self.guide, self.hs
+        self._hardware_with(STAMBHA_OK)
+        seen = {}
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 40)) as pilot:
+                app.goto(2)
+                await pilot.pause(1.0)
+                await pilot.press("enter")              # Avanti
+                await pilot.pause(0.5)
+                self.assertIsInstance(app.screen, guide.ChoiceModal)
+                await pilot.press("down")               # macOS 27 - Stambha
+                await pilot.press("enter")
+                await pilot.pause(1.0)
+                self.assertIsInstance(app.screen, guide.UsbScreen)
+                await pilot.press("enter")
+                await pilot.pause(0.5)
+                seen["confirm"] = self._texts(app.screen)
+                await pilot.press("enter")              # Sì, usa questa
+                await pilot.pause(0.5)
+                self.assertIsInstance(app.screen, guide.GoScreen)
+                seen["go"] = self._texts(app.screen)
+                await pilot.press("enter")              # Avvia Stambha
+                await pilot.pause(0.3)
+            return app.return_value
+
+        self.assertEqual(self._run(go()), guide.EXIT_STAMBHA)
+        state = hs.load_state()
+        self.assertEqual(state["route"], "stambha")
+        self.assertEqual(state["target"]["listed"], "/dev/sdb")      # Stambha vuole il disco intero
+        self.assertEqual(hs.read(hs.STAMBHA_TARGET).strip(), "/dev/sdb")
+        self.assertIn("in Stambha", seen["confirm"])
+        self.assertIn("ora parte Stambha", seen["go"])
+        self.assertIn("Erase and create", seen["go"])
+        self.assertIn("Online", seen["go"])
+        self.assertIn("sperimentale", seen["go"])
+        self.assertIn("Avvia Stambha", seen["go"])
+        self.assertNotIn("WRITE /dev", seen["go"])
+
+    def test_stambha_needs_an_8_gb_stick(self):
+        guide, hs = self.guide, self.hs
+        stick = {"name": "sdd", "dev": "/dev/sdd", "size": 4_000_000_000, "model": "Quattro GB", "boot": False,
+                 "mounted": False, "parts": []}
+        hs.usb_disks = lambda: [stick]
+
+        async def go(route):
+            app = guide.Guide()
+            async with app.run_test(size=(100, 37)) as pilot:
+                app.state["route"] = route
+                app.goto(3)
+                await pilot.pause(1.0)
+                return app.screen._usable(stick)
+        self.assertEqual(self._run(go("hackmate")), (True, ""))
+        usable, why = self._run(go("stambha"))
+        self.assertFalse(usable)
+        self.assertIn("8 GB", why)
+
+    def test_unsuitable_computer_asks_before_going_on(self):
+        guide, hs = self.guide, self.hs
+        self._hardware_with(STAMBHA_NO)
+
+        async def go(confirm_key):
+            app = guide.Guide()
+            async with app.run_test(size=(100, 37)) as pilot:
+                app.goto(2)
+                await pilot.pause(1.0)
+                await pilot.press("enter")
+                await pilot.pause(0.5)
+                await pilot.press("down")
+                await pilot.press("enter")              # Stambha, ma il computer non ha i requisiti
+                await pilot.pause(0.5)
+                self.assertIsInstance(app.screen, guide.ConfirmModal)
+                self.assertIn("non ha i requisiti", self._texts(app.screen))
+                await pilot.press(confirm_key)
+                await pilot.pause(0.8)
+                return type(app.screen).__name__, app.state.get("route")
+        self.assertEqual(self._run(go("escape")), ("HwScreen", None))
+        self.assertEqual(self._run(go("enter")), ("UsbScreen", "stambha"))
+
+    def test_changing_route_forgets_the_stick(self):
+        guide, hs = self.guide, self.hs
+        self._hardware_with(STAMBHA_OK)
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 37)) as pilot:
+                app.state["target"] = {"name": "sdb", "dev": "/dev/sdb", "listed": "/dev/sdb1"}
+                app.goto(2)
+                await pilot.pause(1.0)
+                await pilot.press("enter")
+                await pilot.pause(0.5)
+                await pilot.press("down")
+                await pilot.press("enter")
+                await pilot.pause(0.8)
+                return app.state.get("target")
+        self.assertIsNone(self._run(go()))
+
+    def test_post_screen_for_stambha(self):
+        guide, hs = self.guide, self.hs
+        (self.run_dir / "guide-stage").write_text("post")
+        hs.save_state({"route": "stambha", "target": {"name": "sdb", "dev": "/dev/sdb"}})
+        hs.write(hs.HW_CACHE, json.dumps(dict(HW, stambha=STAMBHA_OK)))
+        asked = []
+        hs.verify_stambha_stick = lambda preferred="": (asked.append(preferred), {
+            "found": True, "part": "/dev/sdb1", "boot": True, "config": True})[1]
+        saved = []
+        hs.copy_report_to_stick = lambda report_dir, part="": (saved.append(part), (True, "ok"))[1]
+        hs.REPORT_DIR.mkdir(parents=True, exist_ok=True)
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                await pilot.pause(1.0)
+                self.assertIsInstance(app.screen, guide.PostScreen)
+                text = self._texts(app.screen)
+                self.assertIn("Stambha si è chiuso", text)
+                self.assertIn("Contiene Stambha", text)
+                self.assertIn("Install macOS", text)
+                self.assertIn("60 GB non allocati", text)
+                self.assertIn("Disattiva Secure Boot.", text)       # il punto da sistemare di questo computer
+                self.assertIn("Riapri Stambha", text)
+                self.assertNotIn("OpenCore", text)
+                app.screen.query_one("#report").press()
+                await pilot.pause(0.8)
+                app.screen.query_one("#hackmate").press()           # Riapri Stambha
+                await pilot.pause(0.3)
+            return app.return_value
+
+        self.assertEqual(self._run(go()), guide.EXIT_STAMBHA)
+        self.assertEqual(asked, ["sdb"])
+        self.assertEqual(saved, ["/dev/sdb1"])                       # il rapporto va sulla chiavetta di Stambha
+
+    def test_post_screen_follows_the_tool_that_just_ran(self):
+        # hml-session annota quale strumento si è appena chiuso: vale più della
+        # strada salvata (es. Stambha avviato dal menu di recupero).
+        guide, hs = self.guide, self.hs
+        (self.run_dir / "guide-stage").write_text("post")
+        (self.run_dir / "last-tool").write_text("stambha\n")
+        hs.save_state({"route": "hackmate"})
+        hs.verify_stambha_stick = lambda preferred="": {"found": False, "part": "", "boot": False, "config": False}
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                await pilot.pause(1.0)
+                text = self._texts(app.screen)
+                self.assertIn("Stambha si è chiuso", text)
+                self.assertIn("Riapri Stambha", text)
+        self._run(go())
+
+        (self.run_dir / "last-tool").write_text("hackmate\n")
+        hs.save_state({"route": "stambha"})
+
+        async def back():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                await pilot.pause(1.0)
+                self.assertNotIn("Stambha si è chiuso", self._texts(app.screen))
+        self._run(back())
+
+    def test_incomplete_stambha_stick(self):
+        guide, hs = self.guide, self.hs
+        (self.run_dir / "guide-stage").write_text("post")
+        hs.save_state({"route": "stambha"})
+        hs.verify_stambha_stick = lambda preferred="": {"found": False, "part": "", "boot": False, "config": False}
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 37)) as pilot:
+                await pilot.pause(1.0)
+                text = self._texts(app.screen)
+                self.assertIn("Non trovo una chiavetta preparata da Stambha", text)
+                self.assertNotIn("Install macOS", text)
+        self._run(go())
+
+    def test_menu_starts_stambha_without_a_stick(self):
+        guide, hs = self.guide, self.hs
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 37)) as pilot:
+                await pilot.pause(0.5)
+                await pilot.press("f9")
+                await pilot.pause(0.3)
+                for _ in range(4):
+                    await pilot.press("down")
+                await pilot.press("enter")              # Avvia subito Stambha
+                await pilot.pause(0.3)
+            return app.return_value
+
+        self.assertEqual(self._run(go()), guide.EXIT_STAMBHA)
+        self.assertEqual(hs.read(hs.STAMBHA_TARGET).strip(), "")     # la chiavetta la chiederà Stambha
+        self.assertEqual(hs.load_state()["route"], "stambha")
+
+    def test_stambha_screens_in_english(self):
+        guide, hs = self.guide, self.hs
+        (self.run_dir / "lang").write_text("en\n")
+        en = {"version": "0.6.5", "verdict": "experimental", "todo": 2, "items": [
+            {"id": "stambha-gpu", "level": "warn", "title": "Graphics card: experimental support",
+             "detail": "UHD 630", "fix": "You can try."}]}
+        doc = dict(HW, lang="en", stambha=en)
+        hs.probe_hardware = lambda: (hs.write(hs.HW_CACHE, json.dumps(doc)), doc)[1]
+        seen = {}
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                app.goto(2)
+                await pilot.pause(1.0)
+                seen["hw"] = self._texts(app.screen)
+                app.state["route"] = "stambha"
+                app.state["target"] = {"name": "sdb", "dev": "/dev/sdb", "model": "SanDisk", "bytes": 31 * 10**9,
+                                       "listed": "/dev/sdb"}
+                app.goto(4)
+                await pilot.pause(0.8)
+                seen["go"] = self._texts(app.screen)
+                hs.verify_stambha_stick = lambda preferred="": {"found": True, "part": "/dev/sdb1", "boot": True,
+                                                                "config": True}
+                app.switch_screen(guide.PostScreen())
+                await pilot.pause(1.0)
+                seen["post"] = self._texts(app.screen)
+        self._run(go())
+        self.assertIn("MACOS 27 WITH STAMBHA", seen["hw"])
+        self.assertIn("You can try", seen["hw"])
+        self.assertIn("2 points have to be fixed", seen["hw"])
+        self.assertIn("Start Stambha", seen["go"])
+        self.assertIn("Erase and create", seen["go"])
+        self.assertIn("Stambha has closed", seen["post"])
+        self.assertIn("Install macOS", seen["post"])
+        italian = ("Avanti", "Indietro", "chiavetta", "Spegni", "sperimentale", "requisiti", "Riapri", "Avvia ")
+        for name, text in seen.items():
+            for word in italian:
+                self.assertNotIn(word, text, f"parola italiana «{word}» nella schermata {name}")
 
     # -- lingua ---------------------------------------------------------------
 
@@ -259,9 +547,14 @@ class GuideFlow(unittest.TestCase):
             app = guide.Guide()
             async with app.run_test(size=(100, 37)) as pilot:
                 await pilot.pause(0.5)
-                for name in ("welcome", "net", "hw"):
+                for name in ("welcome", "net", "hw", "route"):
                     await pilot.pause(0.8)
                     seen[name] = self._texts(app.screen)
+                    if name == "route":
+                        from textual.widgets import OptionList
+                        options = app.screen.query_one(OptionList)
+                        seen[name] += "\n" + "\n".join(
+                            str(options.get_option_at_index(i).prompt) for i in range(options.option_count))
                     await pilot.press("enter")
                 await pilot.pause(1.0)
                 seen["usb"] = self._texts(app.screen)
@@ -280,6 +573,9 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("The Internet works", seen["net"])
         self.assertIn("It can be done", seen["hw"])
         self.assertIn("What to do:", seen["hw"])
+        self.assertIn("Which macOS do you want to install?", seen["route"])
+        self.assertIn("Up to macOS Tahoe 26", seen["route"])
+        self.assertIn("macOS 27 - Stambha, experimental", seen["route"])
         self.assertIn("will be completely erased", seen["usb"])
         self.assertIn("Use this stick?", seen["confirm"])
         self.assertIn("WRITE /dev/sdb1", seen["go"])

@@ -20,18 +20,25 @@ install, no login and no commands.
   SMBIOS, ACPI, audio codecs, EFI variables and MSRs directly, corrects the
   mistakes of the standard detection and warns *beforehand* about what will
   not work.
+- **macOS 27, experimentally**: after the detection the guide says whether
+  the computer meets the requirements of
+  [Stambha](https://github.com/garvitsurana271/stambha) and, if you want,
+  prepares its stick instead of HackMate's.
 - **Size**: an ISO of about 425 MB.
 
 ```
  power on ─► boot menu ─► [1 Welcome] ─► [2 Internet] ─► [3 Your computer]
                                                                 │
  power off/reboot ◄─ [What to do next] ◄─ HackMate ◄─ [5 Ready] ◄─ [4 USB stick]
+                                     (or Stambha, for macOS 27)
 ```
 
 > **Testing status.** Everything was tested in a virtual machine (QEMU, UEFI
 > and BIOS). It could not be tested on real computers, nor could HackMate's
 > final download/write step be tested (the test VM had no Internet access).
-> The details, with no sugar-coating, are in
+> Of the macOS 27 route, the requirements check, the guide and the verified
+> download of Stambha were tested; creating its stick and booting macOS 27
+> were **not**. The details, with no sugar-coating, are in
 > [docs/limitations.md](docs/limitations.md).
 
 ## Three steps
@@ -44,16 +51,27 @@ install, no login and no commands.
    ```
 2. **Write it to a USB stick** in image mode (Rufus "DD", balenaEtcher, or):
    ```sh
-   sudo dd if=iso/hackmate-live-1.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Boot the computer from the stick** and follow the guide.
 
-**Which macOS?** Up to **macOS Tahoe (26)**, the last version Apple
-released for Intel processors, and the earlier ones (Sequoia, Sonoma,
-Ventura, Monterey...) for older computers. macOS 27 and later exist only
-for Apple Silicon and cannot be installed with HackMate or any other
-OpenCore-based method: see
-[which macOS version](docs/how-to-use.md#which-macos-version).
+**Which macOS?** There are two routes; the guide offers them after
+detecting the computer:
+
+- **up to macOS Tahoe (26)**, with HackMate and OpenCore: this is the
+  tested route. Tahoe is the last version Apple released for Intel
+  processors; older computers get the earlier ones (Sequoia, Sonoma,
+  Ventura, Monterey...);
+- **macOS 27**, **experimentally**, with
+  [Stambha](https://github.com/garvitsurana271/stambha). macOS 27 exists
+  only for Apple Silicon and cannot be installed with OpenCore: Stambha
+  boots that macOS on a PC by translating its code on the fly. HackMate-Live
+  checks the requirements, downloads Stambha's tool and runs it on the
+  chosen stick. Stambha's authors call it experimental: slower than a real
+  Mac, and not guaranteed to boot on every computer.
+
+See [which macOS version](docs/how-to-use.md#which-macos-version) and
+[macOS 27 with Stambha](docs/how-to-use.md#macos-27-with-stambha-experimental-route).
 
 Documentation:
 
@@ -79,21 +97,27 @@ Documentation:
    GitHub; if the PC clock is wrong (flat motherboard battery) it is fixed,
    because secure downloads would fail otherwise.
 5. **Your computer** – hardware summary and notices at three levels
-   (blocker / warning / note), each with a "What to do".
+   (blocker / warning / note), each with a "What to do". At the bottom, the
+   **macOS 27 with Stambha** box: requirements met, experimental or not
+   suitable, with the reason. On "Next" the guide asks **which macOS** to
+   install: up to Tahoe 26 with HackMate (the default) or macOS 27 with
+   Stambha.
 6. **USB stick** – a self-refreshing list with brand, size and contents of
    every stick; a warning if other USB disks are plugged in; the boot
    stick, when no longer needed, is disconnected in software so it cannot be
    picked by mistake.
 7. **Ready** – a cheat sheet for HackMate's screens, personalised with the
    name of the chosen stick.
-8. **HackMate.**
+8. **HackMate** (or **Stambha**: it is downloaded, verified and run on the
+   chosen stick).
 9. **What to do next** – the guide checks that the stick really contains
    OpenCore, `config.plist` and the Recovery; then it explains BIOS
    settings, booting and installation, and can save the hardware report on
-   the stick.
+   the stick. For Stambha it checks the boot files and explains its own
+   steps (unallocated disk space, "Install macOS").
 
-Keys: arrows and Enter; **F2** keyboard; **F9** menu (language, shell,
-reboot, power off). A root shell is always available on `Ctrl+Alt+F2`.
+Keys: arrows and Enter; **F2** keyboard; **F9** menu (language, start
+HackMate or Stambha directly, shell, reboot, power off). A root shell is always available on `Ctrl+Alt+F2`.
 
 Real screens, captured from the ISO booted in QEMU:
 
@@ -117,16 +141,19 @@ config/
   hackmate.initd              OpenRC service   -> /etc/init.d/hackmate
   hackmate-launcher.sh        launcher         -> /usr/local/bin/hackmate-launcher
   local.d-hackmate.start      alternative autostart method (disabled)
+  glibc-shim.c                compatibility library (one function) for Stambha
   interfaces, inittab         basic network and consoles
 rootfs-overlay/               files copied as they are into the live system
   usr/local/bin/hackmate            wrapper: starts HackMate from /opt/hackmate
-  usr/local/bin/hml-session         loop guide -> HackMate -> guide
+  usr/local/bin/hml-session         loop guide -> HackMate or Stambha -> guide
   usr/local/bin/hml-run-hackmate    updates and starts HackMate, handles errors
+  usr/local/bin/hml-run-stambha     downloads, verifies and starts Stambha (macOS 27)
   usr/local/lib/hackmate-live/
     guide.py                  step-by-step guide (Textual)
     hmli18n.py, i18n.sh       language (Italian/English) for Python and the shell
     hmlsys.py                 network, Wi-Fi, sticks, clock: no interface
     hwprobe/                  low-level hardware probe
+    hwprobe/stambha.py        Stambha's requirements checked against the detected facts
     check_deps.py             checks HackMate's Python dependencies
   etc/hackmate-live/foot.ini  look of the graphical terminal
   etc/modprobe.d/, etc/profile.d/
@@ -161,7 +188,7 @@ wherever something can fail there is always a fallback.
 | **`linux-lts`** | The Alpine kernel with the widest hardware support; unneeded modules are removed (multimedia, InfiniBand, network file systems...). |
 | **OpenRC** | Alpine's native init: no reason to change it. |
 | **eudev** (not mdev) | HackMate and the probe use `lsblk`, `/dev/disk/by-*` and device properties: with udev they are reliable. |
-| **`gcompat`** | Some tools HackMate downloads are built for glibc. |
+| **`gcompat`** | Some tools HackMate downloads are built for glibc, and so is Stambha's tool. |
 
 ### Build
 
@@ -217,6 +244,17 @@ wherever something can fail there is always a fallback.
 | **SSDTTime bundled, with Alpine's `iasl`** | HackMate downloads SSDTTime and an `iasl` built for glibc that would not run on Alpine: the build prepares them in advance, linking the native `iasl`. |
 | **Recovery cache disabled on low RAM** | HackMate keeps a second copy of the Recovery as a cache: useful on a PC, useless in a system that lives in RAM. Below 6 GB available it is avoided. |
 
+### macOS 27 with Stambha
+
+| Choice | Why |
+|---|---|
+| **A second route, not a replacement** | There is no macOS 27 for x86: HackMate and OpenCore cannot install it. [Stambha](https://github.com/garvitsurana271/stambha) (GPL-2.0, built on [Stela](https://github.com/tylertms/Stela)) does something else: it boots the Apple Silicon macOS and translates it. The guide asks which route to take after the hardware detection; HackMate remains the default. |
+| **Requirements check inside the probe** (`hwprobe/stambha.py`) | The same facts read at a low level (CPUID, PCI, SMBIOS, EFI variables, partitions in `/sys/block`) are compared with the requirements published by Stambha 0.6.5: x86-64-v2 CPU, memory, UEFI, Secure Boot, graphics card (by PCI ID), NVMe or AHCI disk with 60 GB unallocated, network. You see the outcome *before* erasing a stick. |
+| **Stambha downloaded on demand, not bundled in the ISO** | It is updated often and weighs 100 MB: a bundled copy would soon be old. `hml-run-stambha` fetches the latest version published by its authors and compares the file's SHA-256 checksum with the one published next to it; if they differ it does not run it. |
+| **`gcompat` + `libgcc` + a one-function library** | The tool is built for glibc. On Alpine it runs with gcompat, except for one symbol gcompat lacks (`__res_init`): `config/glibc-shim.c` provides it and is loaded for Stambha only. |
+| **"Online" installer preselected** | The "Offline" one would download about 18 GB of macOS into the user's folder, which on a live system is RAM. "Online" downloads only the boot files (about 0.5 GB); the rest arrives during installation. |
+| **No changes to Stambha** | As with HackMate, the guide wraps around it: no modified copies to keep up to date, and credit and bug reports stay with its authors. |
+
 ### Hardware detection (`hwprobe`)
 
 On Linux, HackMate detects hardware by reading the text output of `lspci`,
@@ -266,6 +304,7 @@ unsupported GPUs, and so on.
 | text console | graphical terminal with console fallback | readability; the fallback guarantees robustness |
 | – | `hwprobe` hardware probe | later request: more precise, low-level detection |
 | – | Italian/English language choice | later request |
+| – | second route: macOS 27 with Stambha | later request; macOS 27 cannot be installed with HackMate |
 
 Completion criteria of the specification:
 
@@ -292,6 +331,11 @@ Completion criteria of the specification:
   HackMate will download from.
 - HackMate, in turn, contacts GitHub and Apple and asks for consent before
   sharing a hardware summary.
+- Stambha is downloaded from GitHub only if you choose the macOS 27 route;
+  the file's SHA-256 checksum is compared with the one published by its
+  authors. After that it is Stambha that downloads macOS from Apple's
+  servers. If you pick a Wi-Fi network during its procedure, Stambha stores
+  the password in plain text on the stick (it says so itself).
 - The hardware report saved on the stick contains, in `dmi/DMI.bin`, the
   machine's serial number and UUID.
 
@@ -300,5 +344,6 @@ Completion criteria of the specification:
 The scripts and files in this repository are distributed under the MIT
 license (see [LICENSE](LICENSE)). The ISO contains third-party software
 under its own licenses: Alpine Linux, the Linux kernel, firmware, HackMate
-(MIT), SSDTTime. macOS is Apple software: installing it on non-Apple
+(MIT), SSDTTime. Stambha (GPL-2.0) is **not** in the ISO: it is downloaded
+from its own repository when you use it, unmodified. macOS is Apple software: installing it on non-Apple
 hardware may violate its license.

@@ -22,7 +22,12 @@ Verificato in macchina virtuale:
 - ripiego automatico da grafica a testo quando la sessione grafica non
   parte (provato davvero: nella prima build mancava `seatd`);
 - sonda hardware: oltre 200 test automatici su alberi `/sys` e `/proc` simulati
-  di cinque macchine di riferimento, più l'esecuzione reale nella VM.
+  di cinque macchine di riferimento, più l'esecuzione reale nella VM;
+- strada per macOS 27: il controllo dei requisiti di Stambha (test
+  automatici sulle macchine simulate), le schermate della guida, e – su un
+  sistema Alpine identico a quello della ISO, collegato a Internet – il
+  download dell'ultima versione di Stambha, la verifica dell'impronta
+  SHA-256 e l'avvio del suo strumento (`stambha --version`, `--help`).
 
 **Non** verificato, perché qui non era possibile:
 
@@ -41,7 +46,14 @@ Verificato in macchina virtuale:
   OpenRC ha le dipendenze precalcolate), ma è una **stima, non una misura**;
 - **letture a basso livello su hardware reale** (MSR 0xE2 per CFG Lock,
   variabili EFI, codec audio dietro driver SOF): verificate solo con file
-  simulati.
+  simulati;
+- **creazione della chiavetta di Stambha e avvio di macOS 27**: qui non
+  c'erano né una chiavetta vera né un computer adatto, e lo strumento di
+  Stambha deve scaricare i file da Apple. Che Stambha, avviato da
+  HackMate-Live, scriva una chiavetta funzionante è quindi **da
+  confermare sul campo**. Lo stesso vale per il riconoscimento, a
+  chiavetta finita, dei suoi file di avvio (`EFI/stela/...`): è ricavato
+  dal codice di Stambha 0.6.5, non da una chiavetta vera.
 
 ## Limiti di HackMate-Live
 
@@ -93,13 +105,12 @@ HackMate-Live avvia HackMate, non lo sostituisce.
   recenti, molti Wi-Fi, alcuni SSD (Samsung PM981/PM991, Micron 2200S) e
   parecchi portatili non funzionano o funzionano a metà. La guida lo dice
   prima di iniziare, quando riesce a riconoscerlo.
-- **Versioni di macOS**: si arriva fino a **macOS Tahoe (26)**, l'ultima
-  versione che Apple ha pubblicato per processori Intel. macOS 27 e
-  successivi esistono solo per i Mac con Apple Silicon: non si possono
-  installare con HackMate né con altri metodi basati su OpenCore (i
-  progetti sperimentali che traducono il codice Apple Silicon, come Stela
-  e Stambha, sono un'altra cosa e non sono supportati). Le versioni disponibili e i
-  requisiti di ciascuna sono in
+- **Versioni di macOS**: con HackMate si arriva fino a **macOS Tahoe
+  (26)**, l'ultima versione che Apple ha pubblicato per processori Intel.
+  macOS 27 e successivi esistono solo per i Mac con Apple Silicon: non si
+  possono installare con HackMate né con altri metodi basati su OpenCore.
+  Per macOS 27 c'è la strada sperimentale con Stambha (vedi sotto). Le
+  versioni disponibili e i requisiti di ciascuna sono in
   [Come usare](come-usare.md#quale-versione-di-macos).
 - **Aggiornamento automatico**: all'avvio HackMate viene aggiornato da
   GitHub all'ultima versione del ramo `main`. È ciò che fa anche HackMate
@@ -117,6 +128,48 @@ HackMate-Live avvia HackMate, non lo sostituisce.
   database pubblico: si può rispondere di no senza perdere nulla.
   HackMate-Live di suo non invia nulla: fa solo una connessione di prova a
   GitHub e ad Apple per verificare che Internet funzioni.
+
+## Limiti della strada per macOS 27 (Stambha)
+
+HackMate-Live scarica e avvia [Stambha](https://github.com/garvitsurana271/stambha),
+non lo sostituisce e non lo modifica.
+
+- **È sperimentale, per dichiarazione dei suoi autori**: «può non avviarsi
+  sul tuo hardware ed è più lento di un vero Mac». HackMate-Live non lo
+  rende né più veloce né più compatibile.
+- **Non collaudato qui fino in fondo** (vedi sopra): la creazione della
+  chiavetta e l'avvio di macOS 27 sono da confermare su hardware reale.
+- **Il controllo dei requisiti è una fotografia di Stambha 0.6.5**
+  (dicembre 2026), ricavata dalla sua documentazione e dalle tabelle del
+  suo codice: schede video NVIDIA per ID PCI, schede AMD e Intel
+  «sperimentali», Wi-Fi supportati. Stambha cambia in fretta: una versione
+  successiva può supportare hardware che qui risulta «non adatto», o il
+  contrario. L'esito è un'indicazione, non una garanzia: «requisiti
+  soddisfatti» non promette che macOS 27 si avvii. La guida lascia
+  proseguire anche con esito «non adatto», dopo una conferma.
+- **Spazio non allocato**: la sonda calcola il più grande intervallo libero
+  tra le partizioni di ogni disco leggendo `/sys/block`. Non vede lo
+  spazio libero *dentro* una partizione (quello va liberato riducendola) e
+  non è stata provata con dischi reali.
+- **Serve Internet due volte**: per scaricare Stambha (circa 35 MB, da
+  GitHub) e poi perché Stambha scarica i file di macOS da Apple. Senza
+  rete questa strada non parte.
+- **Strumento compilato per glibc**: gira su Alpine grazie a `gcompat`,
+  `libgcc` e a una libreria di una funzione (`config/glibc-shim.c`).
+  Provato con la versione 0.6.5; se una versione futura richiedesse altre
+  funzioni di glibc non partirebbe, e HackMate-Live lo dice invece di
+  proseguire («Questa versione di Stambha non parte»). In quel caso
+  `hml.stambha=0.6.5` permette di tornare a una versione che funziona.
+- **Solo il programma di installazione «Online»**: quello «Offline» copia
+  circa 18 GB di macOS sulla chiavetta passando dalla cartella
+  dell'utente, che nel sistema live è la RAM. La guida preseleziona
+  «Online».
+- **Nessuna copia inclusa**: se GitHub non è raggiungibile non c'è una
+  versione di riserva nella ISO.
+- **Password Wi-Fi in chiaro**: se in Stambha scegli una rete Wi-Fi per
+  l'installazione, la password viene scritta in chiaro sulla chiavetta.
+- **Assistenza**: i problemi di avvio o di installazione di macOS 27 vanno
+  segnalati a Stambha, non a HackMate o a HackMate-Live.
 
 ## Limiti della sonda hardware (`hwprobe`)
 
@@ -148,6 +201,10 @@ più precisa della lettura dell'output di `lspci`/`dmesg`, ma:
 - Installare macOS su hardware non Apple può violare la licenza di macOS.
   HackMate-Live è uno strumento tecnico: l'uso che ne fai è una tua
   responsabilità.
+- Con Stambha macOS 27 viene installato nello **spazio non allocato**
+  del disco, accanto agli altri sistemi: Stambha dichiara di non toccare
+  le partizioni esistenti, ma è software sperimentale. Fai una copia dei
+  tuoi dati prima.
 - La chiavetta di destinazione viene **cancellata**. La guida fa di tutto
   per evitare errori (mostra marca, dimensione e contenuto, avvisa se ci
   sono altri dischi USB, scollega la chiavetta di avvio), ma la conferma

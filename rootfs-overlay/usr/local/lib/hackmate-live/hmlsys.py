@@ -31,6 +31,15 @@ LOG = Path(os.environ.get("HML_GUIDE_LOG", "/var/log/hml-guide.log"))
 # Dimensione minima della chiavetta di destinazione. HackMate vi scrive
 # OpenCore e la "Recovery" di macOS (circa 700 MB): 4 GB bastano con margine.
 MIN_USB_BYTES = 3_500_000_000
+# Le due strade verso macOS: HackMate (OpenCore, fino a Tahoe 26) e Stambha
+# (macOS 27 per Apple Silicon, tradotto: sperimentale). Stambha chiede 8 GB.
+ROUTES = ("hackmate", "stambha")
+MIN_USB_BYTES_STAMBHA = 7_500_000_000
+STAMBHA_TARGET = RUN / "stambha-target"
+
+
+def min_usb_bytes(route: str = "hackmate") -> int:
+    return MIN_USB_BYTES_STAMBHA if route == "stambha" else MIN_USB_BYTES
 
 # Tastiere proposte: (codice usato da XKB e da bkeymaps, nome mostrato).
 KEYMAPS = [
@@ -607,13 +616,15 @@ def find_partition_by_label(label: str) -> str:
     return out.strip().splitlines()[0] if rc == 0 and out.strip() else ""
 
 
-def copy_report_to_stick(report_dir: Path) -> tuple[bool, str]:
-    """Copia il rapporto hardware sulla chiavetta preparata da HackMate
-    (partizione con etichetta HACKINTOSH)."""
-    part = find_partition_by_label("HACKINTOSH")
+def copy_report_to_stick(report_dir: Path, part: str = "") -> tuple[bool, str]:
+    """Copia il rapporto hardware sulla chiavetta preparata: la partizione
+    indicata (strada Stambha) oppure quella con etichetta HACKINTOSH, che è
+    quella creata da HackMate."""
     if not part:
-        return False, L("Non trovo la chiavetta preparata da HackMate (etichetta HACKINTOSH).",
-                        "The stick prepared by HackMate (label HACKINTOSH) was not found.")
+        part = find_partition_by_label("HACKINTOSH")
+        if not part:
+            return False, L("Non trovo la chiavetta preparata da HackMate (etichetta HACKINTOSH).",
+                            "The stick prepared by HackMate (label HACKINTOSH) was not found.")
     if not report_dir.is_dir():
         return False, L("Il rapporto hardware non è disponibile: ripeti la rilevazione.",
                         "The hardware report is not available: run the detection again.")
@@ -764,3 +775,43 @@ def verify_stick() -> dict:
     finally:
         run(["umount", str(mnt)], timeout=30)
     return res
+
+
+def verify_stambha_stick(preferred: str = "") -> dict:
+    """Controlla (in sola lettura) che una chiavetta USB contenga Stambha:
+    il suo programma di avvio e la sua configurazione su una partizione FAT.
+
+    {'found': bool, 'part': str, 'boot': bool, 'config': bool}
+    'preferred' è il nome del disco scelto nella guida (es. 'sdb'): viene
+    guardato per primo.
+    """
+    res = {"found": False, "part": "", "boot": False, "config": False}
+    run(["udevadm", "settle", "--timeout=5"], timeout=8)
+    disks = sorted(usb_disks(), key=lambda d: d["name"] != preferred)
+    mnt = RUN / "mnt-verify"
+    mnt.mkdir(parents=True, exist_ok=True)
+    for disk in disks:
+        for p in disk["parts"]:
+            if p["fstype"] != "vfat" or not p["name"]:
+                continue
+            part = f"/dev/{p['name']}"
+            rc, out = run(["mount", "-t", "vfat", "-o", "ro", part, str(mnt)], timeout=20)
+            if rc != 0:
+                log(f"verify mount {part}: {out.strip()}")
+                continue
+            try:
+                folder = mnt / "EFI" / "stela"
+                if not folder.is_dir():
+                    continue
+                res.update(found=True, part=part)
+                res["config"] = (folder / "stela.cfg").exists()
+                boot = mnt / "EFI" / "BOOT"
+                try:
+                    res["boot"] = any(n.lower() == "bootx64.efi" for n in os.listdir(boot))
+                except OSError:
+                    res["boot"] = False
+                return res
+            finally:
+                run(["umount", str(mnt)], timeout=30)
+    return res
+

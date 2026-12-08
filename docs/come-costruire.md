@@ -16,9 +16,9 @@ allega alla pagina *Releases* a ogni tag `v*`.)
 
 Dopo qualche minuto trovi in `iso/`:
 
-- `hackmate-live-1.0-x86_64.iso` – la ISO avviabile (UEFI + Legacy BIOS,
+- `hackmate-live-1.1-x86_64.iso` – la ISO avviabile (UEFI + Legacy BIOS,
   va bene sia su chiavetta USB sia su CD/macchina virtuale);
-- `hackmate-live-1.0-x86_64.iso.sha256` – la sua impronta.
+- `hackmate-live-1.1-x86_64.iso.sha256` – la sua impronta.
 
 Prova rapida in macchina virtuale: `tests/qemu-boot.sh` (vedi sotto).
 
@@ -44,14 +44,14 @@ il risultato è lo stesso su Debian, Ubuntu, Fedora, Arch o Alpine.
    Alpine conservate in `config/alpine-keys/`. Se la firma non torna, si
    ferma.
 2. **Crea l'ambiente di build** in `work/builder` (Alpine minimale +
-   xorriso, squashfs-tools, GRUB per BIOS e UEFI, mtools, git).
+   xorriso, squashfs-tools, GRUB per BIOS e UEFI, mtools, git, gcc).
 3. Esegue, dentro quell'ambiente, gli script in `scripts/`:
 
    | Script | Cosa fa |
    |---|---|
    | `01-install-packages.sh` | crea il rootfs del sistema live e installa i pacchetti di `config/packages.txt` |
    | `02-install-hackmate.sh` | clona HackMate in `/opt/hackmate`, controlla le dipendenze Python, prepara SSDTTime |
-   | `03-configure-autostart.sh` | copia `rootfs-overlay/` e `config/`, abilita i servizi OpenRC e l'avvio automatico |
+   | `03-configure-autostart.sh` | copia `rootfs-overlay/` e `config/`, compila la libreria di compatibilità per Stambha (`config/glibc-shim.c`), abilita i servizi OpenRC e l'avvio automatico |
    | `04-cleanup.sh` | toglie documentazione, firmware e moduli non necessari; precalcola le dipendenze di OpenRC |
    | `05-make-iso.sh` | genera initramfs, squashfs, menu GRUB e la ISO ibrida |
 
@@ -76,7 +76,7 @@ sudo ./build.sh [opzioni]
 ```
 
 I valori predefiniti stanno in `config/build.conf`; ogni variabile può
-essere impostata anche dall'ambiente (`HML_VERSION=1.1 sudo -E ./build.sh`).
+essere impostata anche dall'ambiente (`HML_VERSION=1.2 sudo -E ./build.sh`).
 
 - **`--comp xz`** produce una ISO appena più piccola (misurato: 411 MB
   contro 422, circa il 3%) ma più lenta da decomprimere all'avvio: per
@@ -123,6 +123,8 @@ HACKMATE_SRC=/percorso/hackmate/src python3 -m unittest discover -s tests
 | cambiare il menu di avvio | `config/grub.cfg`, `config/grub-theme/` |
 | cambiare i testi della guida | `rootfs-overlay/usr/local/lib/hackmate-live/guide.py`: ogni frase è una coppia `L("italiano", "english")` |
 | cambiare cosa viene rilevato o corretto dell'hardware | `rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/` |
+| aggiornare i requisiti di Stambha (schede video, Wi-Fi, soglie) | `rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/stambha.py` |
+| cambiare come Stambha viene scaricato e avviato | `rootfs-overlay/usr/local/bin/hml-run-stambha` |
 | fissare una versione precisa di HackMate | `--hackmate-ref <tag>` e, all'avvio, `hml.noupdate` |
 | aggiungere driver all'initramfs | `config/mkinitfs-features/hml.modules` |
 

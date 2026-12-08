@@ -14,6 +14,7 @@ Standard library only.  Typical use::
     facts = hwprobe.collect()
     profile, corrections = hwprobe.reconcile(hackmate_profile_dict, facts)
     checks = hwprobe.run_checks(facts, profile)
+    stambha = hwprobe.assess_stambha(facts, profile)      # macOS 27, a different route
 
 Every text for the user exists in Italian and in English.  The language is
 ``$HML_LANG`` (``it`` or ``en``, Italian otherwise) until
@@ -31,11 +32,13 @@ from .collect import FACTS_VERSION, collect
 from .i18n import get_language, set_language
 from .reconcile import reconcile, reconcile_full
 from .report import render_text, summary, write_report
+from .stambha import assess as assess_stambha
 from .upstream import set_src as set_hackmate_src
 
 __all__ = [
     "FACTS_VERSION",
     "LEVELS",
+    "assess_stambha",
     "collect",
     "get_language",
     "reconcile",
