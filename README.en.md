@@ -48,6 +48,12 @@ install, no login and no commands.
    ```
 3. **Boot the computer from the stick** and follow the guide.
 
+**Which macOS?** Up to **macOS Tahoe (26)**, the last version Apple
+released for Intel processors, and the earlier ones (Sequoia, Sonoma,
+Ventura, Monterey...) for older computers. macOS 27 and later exist only
+for Apple Silicon and cannot be installed on a PC by any method: see
+[which macOS version](docs/how-to-use.md#which-macos-version).
+
 Documentation:
 
 - [docs/how-to-use.md](docs/how-to-use.md) – for those who use the stick;

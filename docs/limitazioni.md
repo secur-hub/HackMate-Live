@@ -93,6 +93,12 @@ HackMate-Live avvia HackMate, non lo sostituisce.
   recenti, molti Wi-Fi, alcuni SSD (Samsung PM981/PM991, Micron 2200S) e
   parecchi portatili non funzionano o funzionano a metà. La guida lo dice
   prima di iniziare, quando riesce a riconoscerlo.
+- **Versioni di macOS**: si arriva fino a **macOS Tahoe (26)**, l'ultima
+  versione che Apple ha pubblicato per processori Intel. macOS 27 e
+  successivi esistono solo per i Mac con Apple Silicon e non si possono
+  installare su un PC con nessun metodo. Le versioni disponibili e i
+  requisiti di ciascuna sono in
+  [Come usare](come-usare.md#quale-versione-di-macos).
 - **Aggiornamento automatico**: all'avvio HackMate viene aggiornato da
   GitHub all'ultima versione del ramo `main`. È ciò che fa anche HackMate
   da solo, e permette di usare una ISO vecchia con un HackMate recente; ma
