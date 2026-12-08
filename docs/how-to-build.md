@@ -142,7 +142,8 @@ boot media, whatever name the kernel gives it (`sdb`, `sr0`, `nvme0n1`...).
 
 ## Common problems
 
-- **"serve root" (root is required)** → use `sudo ./build.sh`.
+- **"build.sh va eseguito come root"** (the build needs root; its own messages
+  are in Italian) → use `sudo ./build.sh`.
 - **Invalid apk.static signature** → the mirror rotated its keys or the
   download is corrupt. Retry with a different `--mirror`; if Alpine has
   published new keys, add them to `config/alpine-keys/`, taking them from a

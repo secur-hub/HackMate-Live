@@ -142,7 +142,7 @@ supporto di avvio, qualunque nome gli dia il kernel (`sdb`, `sr0`,
 
 ## Problemi frequenti
 
-- **«serve root»** → usa `sudo ./build.sh`.
+- **«build.sh va eseguito come root»** → usa `sudo ./build.sh`.
 - **Firma di apk.static non valida** → il mirror ha ruotato le chiavi o il
   download è corrotto. Riprova con `--mirror` diverso; se Alpine ha
   pubblicato chiavi nuove, aggiungile in `config/alpine-keys/` prendendole
