@@ -1,0 +1,297 @@
+**English** · [Italiano](README.md)
+
+# HackMate-Live
+
+A tiny bootable USB stick that powers the computer on and takes you straight
+into [HackMate](https://github.com/riftaway7-code/hackmate) – the tool that
+prepares a macOS (OpenCore) install stick tailored to a PC – with nothing to
+install, no login and no commands.
+
+- **Base**: Alpine Linux (current stable branch), `linux-lts` kernel, OpenRC.
+- **Lives in RAM**: squashfs + overlay on tmpfs; with 3 GB of RAM or more the
+  boot stick can be unplugged (or reused as the target).
+- **Boot**: UEFI and Legacy BIOS from the same ISO, from a USB stick or a CD.
+- **Network**: automatic DHCP over cable; Wi-Fi can be set up from the guide.
+- **Interface**: a step-by-step guide **in Italian or English** (chosen on
+  the very first screen) that tells you right away what you need, checks the
+  Internet connection, detects the hardware, makes you pick the right stick
+  and only then launches HackMate.
+- **Low-level hardware detection**: a probe (`hwprobe`) reads CPUID, PCI,
+  SMBIOS, ACPI, audio codecs, EFI variables and MSRs directly, corrects the
+  mistakes of the standard detection and warns *beforehand* about what will
+  not work.
+- **Size**: an ISO of about 425 MB.
+
+```
+ power on ─► boot menu ─► [1 Welcome] ─► [2 Internet] ─► [3 Your computer]
+                                                                │
+ power off/reboot ◄─ [What to do next] ◄─ HackMate ◄─ [5 Ready] ◄─ [4 USB stick]
+```
+
+> **Testing status.** Everything was tested in a virtual machine (QEMU, UEFI
+> and BIOS). It could not be tested on real computers, nor could HackMate's
+> final download/write step be tested (the test VM had no Internet access).
+> The details, with no sugar-coating, are in
+> [docs/limitazioni.md](docs/limitazioni.md) (in Italian).
+
+## Three steps
+
+1. **Get the ISO**: download it from the repository's
+   [Releases](../../releases) page (GitHub Actions builds it for every
+   version), or build it yourself (Linux x86_64, root):
+   ```sh
+   sudo ./build.sh
+   ```
+2. **Write it to a USB stick** in image mode (Rufus "DD", balenaEtcher, or):
+   ```sh
+   sudo dd if=iso/hackmate-live-1.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   ```
+3. **Boot the computer from the stick** and follow the guide.
+
+Documentation (in Italian; the guide on the stick itself is bilingual):
+
+- [docs/come-usare.md](docs/come-usare.md) – for those who use the stick;
+- [docs/come-costruire.md](docs/come-costruire.md) – build, options, tests;
+- [docs/limitazioni.md](docs/limitazioni.md) – what it does not do and what
+  has not been verified.
+
+## What the user sees
+
+1. **Boot menu** (graphical, in Italian and English, starts by itself after
+   6 seconds) with alternatives for difficult cases: text only, native video
+   drivers, no copy to memory.
+2. **Language** – Italiano or English: it is the first question, and it can
+   be changed at any time (button on the welcome screen or F9 menu). Whoever
+   picks English while the keyboard is still Italian is asked about the
+   keyboard right away.
+3. **Welcome** – "what you need" with live status: Internet, USB stick,
+   laptop power, time required. It says explicitly whether a **second
+   stick** is needed or the boot stick can be reused.
+4. **Internet** – automatic with a cable. Otherwise: list of Wi-Fi
+   networks, password, connection. The check is a real TLS connection to
+   GitHub; if the PC clock is wrong (flat motherboard battery) it is fixed,
+   because secure downloads would fail otherwise.
+5. **Your computer** – hardware summary and notices at three levels
+   (blocker / warning / note), each with a "What to do".
+6. **USB stick** – a self-refreshing list with brand, size and contents of
+   every stick; a warning if other USB disks are plugged in; the boot
+   stick, when no longer needed, is disconnected in software so it cannot be
+   picked by mistake.
+7. **Ready** – a cheat sheet for HackMate's screens, personalised with the
+   name of the chosen stick.
+8. **HackMate.**
+9. **What to do next** – the guide checks that the stick really contains
+   OpenCore, `config.plist` and the Recovery; then it explains BIOS
+   settings, booting and installation, and can save the hardware report on
+   the stick.
+
+Keys: arrows and Enter; **F2** keyboard; **F9** menu (language, shell,
+reboot, power off). A root shell is always available on `Ctrl+Alt+F2`.
+
+Real screens, captured from the ISO booted in QEMU:
+
+| | |
+|---|---|
+| ![Boot menu](docs/img/1-menu-avvio.png) | ![Language choice](docs/img/0-lingua.png) |
+| ![Welcome, in English](docs/img/2-welcome-english.png) | ![Hardware detection, in English](docs/img/3-your-computer-english.png) |
+| ![USB stick (Italian)](docs/img/4-chiavetta.png) | ![Ready (Italian)](docs/img/5-si-parte.png) |
+
+## Repository layout
+
+```
+build.sh                      main script: produces the ISO
+config/
+  build.conf                  defaults (versions, repositories, label)
+  packages.txt                packages of the live system, commented
+  alpine-keys/                Alpine public keys used to verify apk.static
+  initramfs-init              initramfs init (finds the media, toram, overlay)
+  mkinitfs-features/          modules and files to include in the initramfs
+  grub.cfg, grub-theme/       boot menu
+  hackmate.initd              OpenRC service   -> /etc/init.d/hackmate
+  hackmate-launcher.sh        launcher         -> /usr/local/bin/hackmate-launcher
+  local.d-hackmate.start      alternative autostart method (disabled)
+  interfaces, inittab         basic network and consoles
+rootfs-overlay/               files copied as they are into the live system
+  usr/local/bin/hackmate            wrapper: starts HackMate from /opt/hackmate
+  usr/local/bin/hml-session         loop guide -> HackMate -> guide
+  usr/local/bin/hml-run-hackmate    updates and starts HackMate, handles errors
+  usr/local/lib/hackmate-live/
+    guide.py                  step-by-step guide (Textual)
+    hmli18n.py, i18n.sh       language (Italian/English) for Python and the shell
+    hmlsys.py                 network, Wi-Fi, sticks, clock: no interface
+    hwprobe/                  low-level hardware probe
+    check_deps.py             checks HackMate's Python dependencies
+  etc/hackmate-live/foot.ini  look of the graphical terminal
+  etc/modprobe.d/, etc/profile.d/
+scripts/
+  lib.sh                      shared functions
+  01-install-packages.sh      rootfs + packages
+  02-install-hackmate.sh      HackMate in /opt/hackmate (+ SSDTTime)
+  03-configure-autostart.sh   overlay, services, autostart
+  04-cleanup.sh               slimming down
+  05-make-iso.sh              initramfs, squashfs, GRUB, ISO
+tests/
+  qemu-boot.sh                boots the ISO in QEMU
+  test_guide.py               the guide driven as a user would (in English too)
+  test_hmlsys.py              network, Wi-Fi, sticks
+  test_hwprobe_*.py           the hardware probe on simulated machines
+.github/workflows/            ISO build and Releases on GitHub
+docs/                         how to build, how to use, limitations (Italian)
+iso/                          the ISO ends up here (not versioned)
+```
+
+## Technical choices, and why
+
+The criterion, as the specification asks, was "simple and robust": when
+there were two ways, the one with fewer moving parts was chosen, and
+wherever something can fail there is always a fallback.
+
+### Base system
+
+| Choice | Why |
+|---|---|
+| **Alpine Linux `latest-stable`** (v3.25 today) | Small, musl + busybox, up-to-date packages. The current stable branch already has `py3-textual` 8.x, the version HackMate requires. `--alpine-branch` lets you pin one. |
+| **`linux-lts`** | The Alpine kernel with the widest hardware support; unneeded modules are removed (multimedia, InfiniBand, network file systems...). |
+| **OpenRC** | Alpine's native init: no reason to change it. |
+| **eudev** (not mdev) | HackMate and the probe use `lsblk`, `/dev/disk/by-*` and device properties: with udev they are reliable. |
+| **`gcompat`** | Some tools HackMate downloads are built for glibc. |
+
+### Build
+
+| Choice | Why |
+|---|---|
+| **Signed `apk.static`, not a starting ISO or minirootfs** | A single file to download, whose **signature is verified** with the Alpine keys kept in the repository. From there on everything comes from Alpine's signed repositories. |
+| **Alpine build environment in a chroot** (`work/builder`) | The host needs no xorriso, GRUB, squashfs-tools...: `tar`, `openssl` and `chroot` are enough. The build is identical on any distribution. |
+| **Five numbered scripts** | One per phase, readable from top to bottom. The specification had four: the fifth (`05-make-iso.sh`) separates ISO creation from cleanup. |
+| **`--resume`** | Redoes only configuration and ISO in about a minute: handy when working on the guide. |
+| **squashfs zstd -19, 1 MB blocks** | Much faster to decompress than xz (quicker boot) with a practically identical ISO: 422 MB against the 411 MB measured with `--comp xz`. |
+
+### Boot
+
+| Choice | Why |
+|---|---|
+| **GRUB with `grub-mkrescue`** | One tool produces a hybrid BIOS + UEFI ISO, valid both as a CD and written to a stick. No syslinux + GRUB combination to maintain. |
+| **initramfs with its own init** (via `mkinitfs`) | Alpine's standard init is designed for "diskless" installs with an apkovl; here only one thing is needed: find the media labelled `HACKMATE_LIVE`, mount the squashfs, put a tmpfs overlay on top. It is 200 lines of commented shell, with an emergency screen in Italian and English if the media cannot be found. |
+| **Automatic `toram` from 3 GB of RAM** | With the system in memory the boot stick is free: it can be unplugged or reused as the target ("one stick is enough"). Below the threshold the system stays on the media, without risking running out of RAM. |
+| **`nomodeset` + `gfxpayload=keep` by default** | The screen stays as the firmware set it up and the kernel uses it through `simpledrm`: it works with any graphics card without drivers or firmware (which are in fact not included). The alternatives are in the menu. |
+| **Precomputed OpenRC dependencies** | OpenRC would rebuild its dependency map at every boot: on a live system it is always the same, so it is computed at build time. |
+| **`log_buf_len=4M`** | HackMate looks for hardware information in `dmesg`: the larger buffer keeps the first lines from being lost. |
+
+### Starting HackMate automatically
+
+| Choice | Why |
+|---|---|
+| **OpenRC service `hackmate` with `supervise-daemon`** | It is the main method named by the specification. The supervisor relaunches the interface if it closes, so the user is never left in front of an empty screen. |
+| **`use net` instead of `need net`** | A deliberate difference from the specification. With `need net` an unplugged cable would keep the service from starting: a black screen with no explanation. This way the interface always starts and it is the guide that says, plainly, that the Internet is missing and how to fix it. |
+| **`dhcpcd` in the background** | It does not block the boot waiting for an address and handles cable, Wi-Fi and USB tethering by itself as soon as they appear. |
+| **Launcher with fallback** | It tries graphical mode; if that does not come up within a few seconds it switches to the text console and remembers it. The same program works in both. |
+| **`/etc/local.d/hackmate.start`** | The alternative method foreseen by the specification is included but not executable, so that two interfaces are not started. |
+| **No login** | The system is single-user (root) and offers no network services: there is nothing to protect with a password, and asking for one would only be an obstacle. Consoles 2 and 3 offer a shell to those who know what to do with it. |
+
+### Interface
+
+| Choice | Why |
+|---|---|
+| **cage + foot** (Wayland in kiosk mode, `pixman` software rendering) | The Linux console has 16 colours, few symbols and tiny characters on high-resolution screens. A full-screen graphical terminal gives true colours, characters sized to the resolution and a mouse. The cost is about 60 MB of ISO (Mesa/LLVM are wlroots dependencies even when unused). |
+| **`seatd-launch`** | Gives cage access to screen and keyboard without logind/elogind. |
+| **Guide in Python + Textual** | They are already in the ISO because HackMate needs them: no extra dependency. |
+| **Guide *before* HackMate, no changes to HackMate** | HackMate is updated often: modifying it would mean chasing it. The guide stays around it and hands it only one file (`--spec`), which HackMate already supports. |
+| **ASCII only in text mode** | The console lacks the graphical symbols: the guide uses `[OK]`, `[!!]`, `->` and works down to 80×25. |
+| **Two languages, texts side by side in the code** (`L("Avanti", "Next")`) | With only two languages a separate translation catalogue is just one more file that falls behind: this way whoever changes a sentence sees the other one too. The choice is stored in `/run/hml/lang`, which the shell scripts read as well; `hml.lang=it\|en` at boot skips the question. The boot menu and the initramfs messages, which come *before* the choice, are written in both languages. |
+| **Italian keyboard by default, F2 to change it** | HackMate's final confirmation requires typing `/`: with the wrong layout that would be a puzzle. Choosing English prompts for the keyboard immediately. |
+
+### HackMate
+
+| Choice | Why |
+|---|---|
+| **`git clone` into `/opt/hackmate`, `src/` only** | As per the specification; the sparse clone leaves out documentation and unneeded files. |
+| **`py3-textual` from Alpine, no `pip` at build time** | Alpine's version satisfies HackMate's constraint (`textual>=8,<9`): no virtualenv, no compiling. `pip` stays in the system only in case a HackMate update asks for a new dependency. |
+| **Update at startup with `git`** | HackMate would update itself anyway, asking for confirmation. `hml-run-hackmate` does it first, silently, with a time limit; if the new version does not start you can go back to the bundled one. `hml.noupdate` turns it off. |
+| **SSDTTime bundled, with Alpine's `iasl`** | HackMate downloads SSDTTime and an `iasl` built for glibc that would not run on Alpine: the build prepares them in advance, linking the native `iasl`. |
+| **Recovery cache disabled on low RAM** | HackMate keeps a second copy of the Recovery as a cache: useful on a PC, useless in a system that lives in RAM. Below 6 GB available it is avoided. |
+
+### Hardware detection (`hwprobe`)
+
+On Linux, HackMate detects hardware by reading the text output of `lspci`,
+`/proc/cpuinfo` and `dmesg`. That works in common cases but has systematic
+errors. HackMate-Live's probe reads the same information at the source and
+corrects the profile HackMate will use:
+
+| Source | What it yields |
+|---|---|
+| CPUID (`/dev/cpu/*/cpuid`, `/proc/cpuinfo`) | real family/model/stepping → generation and platform even when the marketing name misleads (Pentium, Celeron, "Core 7 150U", Comet Lake mistaken for Ice Lake) |
+| PCI configuration space (`/sys/bus/pci`) | class, IDs, subsystem and the **full path through the bridges** of GPU, audio, network, NVMe, Thunderbolt, USB4, VMD/RST |
+| HDA codecs (`/sys/class/sound`, `/proc/asound`) | the real analog codec (not the HDMI one), with Dell/HP/Lenovo OEM names mapped back to the Realtek model |
+| Raw SMBIOS/DMI | model, chassis type (laptop or desktop without guessing from the battery), memory, BIOS |
+| ACPI (`/sys/firmware/acpi`) | real I2C or PS/2 touchpad, tables present |
+| EFI variables, MSR 0xE2 | Secure Boot, UEFI/Legacy mode, CFG Lock |
+
+HackMate errors on Linux that get corrected (found by reading
+`hardware.py`):
+
+1. the CPU vendor stays `genuineintel`/`authenticamd` while the rest of the
+   program compares against `intel`/`amd` (SSDTs and quirks are skipped);
+2. the PCI address is read without the bus number: devices behind a bridge
+   appear to sit on the root bridge;
+3. some 10th-generation CPUs are treated as Ice Lake;
+4. Pentium, Celeron, Core m and the new "Core 7" come out as generation 0;
+5. only the first audio codec is read (often the HDMI one);
+6. any "i2c" in the kernel messages selects the I2C touchpad driver, even
+   when the touchpad is PS/2;
+7. the machine type depends solely on whether a battery is present.
+
+The corrections are passed to HackMate through its own `--spec` option,
+only when needed; each is listed with its reason in the guide and in the
+report. Where the data is not certain the probe does **not** correct and
+notes it instead. The detected facts also feed the preventive checks:
+Secure Boot on, Legacy boot, SATA in RAID/RST mode, VMD, incompatible SSDs,
+unsupported GPUs, and so on.
+
+## Differences from the specification
+
+| Specification | Implementation | Reason |
+|---|---|---|
+| start from an Alpine ISO/minirootfs | signed `apk.static` + repositories | one verified file, no archives to unpack |
+| `need net` in the service | `use net` | the interface must start even without a network, to be able to explain it |
+| four scripts in `scripts/` | five (+ `lib.sh`) | ISO creation has its own script |
+| HackMate started directly | step-by-step guide, then HackMate | later request: clear interface, guided steps |
+| dependencies via `pip`/venv | Alpine's `py3-textual` package | same version, fewer parts |
+| text console | graphical terminal with console fallback | readability; the fallback guarantees robustness |
+| – | `hwprobe` hardware probe | later request: more precise, low-level detection |
+| – | Italian/English language choice | later request |
+
+Completion criteria of the specification:
+
+| Criterion | Status |
+|---|---|
+| `build.sh` produces a bootable ISO | yes, verified |
+| UEFI and Legacy BIOS | yes, both verified in QEMU |
+| boot to RAM, network via DHCP | yes, verified in QEMU |
+| HackMate starts by itself, as root, with no login | yes, verified (preceded by the guide) |
+| ISO under 600-700 MB | yes: about 425 MB |
+| HackMate within 30-40 seconds | **estimated, not measured**: without KVM, emulation is 10-20 times slower than real hardware (about 2 minutes in the test VM) |
+| errors handled understandably | yes: graphics → text fallback, network guidance, recovery menu if HackMate or the guide close badly |
+| limitations documented | [docs/limitazioni.md](docs/limitazioni.md) |
+
+## Security and privacy
+
+- The build verifies the signature of `apk.static` and uses only signed
+  Alpine repositories; HackMate and SSDTTime are cloned over HTTPS from
+  GitHub.
+- The live system has no services listening on the network, no password,
+  and saves nothing on the computer: at power-off it is gone.
+- HackMate-Live sends no data. To check the connection it opens a
+  connection to `github.com` and to `osrecovery.apple.com`, the same servers
+  HackMate will download from.
+- HackMate, in turn, contacts GitHub and Apple and asks for consent before
+  sharing a hardware summary.
+- The hardware report saved on the stick contains, in `dmi/DMI.bin`, the
+  machine's serial number and UUID.
+
+## License
+
+The scripts and files in this repository are distributed under the MIT
+license (see [LICENSE](LICENSE)). The ISO contains third-party software
+under its own licenses: Alpine Linux, the Linux kernel, firmware, HackMate
+(MIT), SSDTTime. macOS is Apple software: installing it on non-Apple
+hardware may violate its license.

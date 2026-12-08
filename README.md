@@ -1,3 +1,5 @@
+[English](README.en.md) · **Italiano**
+
 # HackMate-Live
 
 Una chiavetta USB avviabile, leggerissima, che accende il computer e porta
@@ -11,8 +13,9 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
 - **Avvio**: UEFI e Legacy BIOS dalla stessa ISO, da chiavetta o da CD.
 - **Rete**: DHCP automatico via cavo; Wi-Fi configurabile dalla guida.
 - **Interfaccia**: una procedura guidata **in italiano o in inglese** (si
-  sceglie nella primissima schermata) che dice subito cosa serve, controlla Internet, riconosce l'hardware, fa scegliere la
-  chiavetta giusta e solo dopo lancia HackMate.
+  sceglie nella primissima schermata) che dice subito cosa serve,
+  controlla Internet, riconosce l'hardware, fa scegliere la chiavetta
+  giusta e solo dopo lancia HackMate.
 - **Riconoscimento hardware a basso livello**: una sonda (`hwprobe`) legge
   direttamente CPUID, PCI, SMBIOS, ACPI, codec audio, variabili EFI e MSR,
   corregge gli errori del riconoscimento standard e avvisa *prima* di ciò
@@ -31,18 +34,10 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
 > Internet). I dettagli, senza sconti, sono in
 > [docs/limitazioni.md](docs/limitazioni.md).
 
-> **English.** HackMate-Live is a tiny Alpine-based live USB/ISO that boots
-> straight into a step-by-step guide (Italian or English, chosen on the
-> very first screen) and then into
-> [HackMate](https://github.com/riftaway7-code/hackmate), the tool that
-> builds a macOS/OpenCore install stick tailored to your PC. Get the ISO
-> from the *Releases* page (or build it with `sudo ./build.sh`), write it
-> to a USB stick in image mode (Rufus "DD", balenaEtcher, `dd`), boot from
-> it and follow the guide. The documentation below is in Italian.
-
 ## Uso in tre passi
 
-1. **Procurati la ISO**: scaricala dalla pagina *Releases* del repository
+1. **Procurati la ISO**: scaricala dalla pagina [Releases](../../releases)
+   del repository
    (la costruisce GitHub Actions a ogni versione), oppure costruiscila
    (Linux x86_64, root):
    ```sh
@@ -71,29 +66,29 @@ Documentazione:
    in ogni momento (pulsante nella schermata di benvenuto o menu F9). Chi
    sceglie l'inglese con la tastiera ancora italiana riceve subito la
    domanda sulla tastiera.
-2. **Benvenuto** – "cosa ti serve" con lo stato dal vivo: Internet,
+3. **Benvenuto** – "cosa ti serve" con lo stato dal vivo: Internet,
    chiavetta, alimentazione del portatile, tempo necessario. Dice
    esplicitamente se serve una **seconda chiavetta** o se si può riusare
    quella di avvio.
-3. **Internet** – con il cavo è automatico. Altrimenti: elenco delle reti
+4. **Internet** – con il cavo è automatico. Altrimenti: elenco delle reti
    Wi-Fi, password, collegamento. La verifica è una vera connessione TLS a
    GitHub; se l'orologio del PC è sbagliato (batteria della scheda madre
    scarica) viene corretto, perché altrimenti i download sicuri fallirebbero.
-4. **Il tuo computer** – riepilogo dell'hardware e avvisi a tre livelli
+5. **Il tuo computer** – riepilogo dell'hardware e avvisi a tre livelli
    (blocco / attenzione / nota), ognuno con «Cosa fare».
-5. **Chiavetta** – elenco che si aggiorna da solo, con marca, dimensione e
+6. **Chiavetta** – elenco che si aggiorna da solo, con marca, dimensione e
    contenuto di ogni chiavetta; avviso se sono collegati altri dischi USB;
    la chiavetta di avvio, se non serve più, viene scollegata via software
    così non può essere scelta per errore.
-6. **Si parte** – promemoria delle schermate (in inglese) di HackMate,
+7. **Si parte** – promemoria delle schermate (in inglese) di HackMate,
    personalizzato con il nome della chiavetta scelta.
-7. **HackMate.**
-8. **Cosa fare adesso** – la guida controlla che la chiavetta contenga
+8. **HackMate.**
+9. **Cosa fare adesso** – la guida controlla che la chiavetta contenga
    davvero OpenCore, `config.plist` e la Recovery; poi spiega BIOS, avvio e
    installazione, e può salvare sulla chiavetta il rapporto hardware.
 
-Tasti: frecce e Invio; **F2** tastiera; **F9** menu (shell, riavvia,
-spegni). Su `Ctrl+Alt+F2` c'è sempre una shell di root.
+Tasti: frecce e Invio; **F2** tastiera; **F9** menu (lingua, shell,
+riavvia, spegni). Su `Ctrl+Alt+F2` c'è sempre una shell di root.
 
 Schermate reali, catturate dalla ISO avviata in QEMU:
 
@@ -179,7 +174,7 @@ e dove qualcosa può fallire c'è sempre un ripiego.
 | Scelta | Perché |
 |---|---|
 | **GRUB con `grub-mkrescue`** | Un solo strumento produce una ISO ibrida BIOS + UEFI, valida sia come CD sia scritta su chiavetta. Niente combinazione syslinux + GRUB da mantenere. |
-| **initramfs con init proprio** (via `mkinitfs`) | L'init standard di Alpine è pensato per installazioni "diskless" con apkovl; qui serve una cosa sola: trovare il supporto con etichetta `HACKMATE_LIVE`, montare lo squashfs, mettere sopra un overlay tmpfs. Sono 200 righe di shell commentate, con una schermata d'emergenza in italiano se il supporto non si trova. |
+| **initramfs con init proprio** (via `mkinitfs`) | L'init standard di Alpine è pensato per installazioni "diskless" con apkovl; qui serve una cosa sola: trovare il supporto con etichetta `HACKMATE_LIVE`, montare lo squashfs, mettere sopra un overlay tmpfs. Sono 200 righe di shell commentate, con una schermata d'emergenza in italiano e inglese se il supporto non si trova. |
 | **`toram` automatico da 3 GB di RAM** | Con il sistema in memoria la chiavetta di avvio è libera: si può togliere o riusare come destinazione ("basta una chiavetta"). Sotto soglia si resta sul supporto, senza rischiare di esaurire la RAM. |
 | **`nomodeset` + `gfxpayload=keep` come predefinito** | Lo schermo resta quello preparato dal firmware e il kernel lo usa tramite `simpledrm`: funziona con qualsiasi scheda video senza driver né firmware (che infatti non sono inclusi). Le alternative sono nel menu. |
 | **Dipendenze OpenRC precalcolate** | OpenRC a ogni avvio ricostruirebbe la mappa delle dipendenze: su un sistema live è sempre la stessa, quindi si calcola in fase di build. |
@@ -266,6 +261,7 @@ GPU non supportate, e così via.
 | dipendenze con `pip`/venv | pacchetto `py3-textual` di Alpine | stessa versione, meno parti |
 | console di testo | terminale grafico con ripiego sulla console | leggibilità; il ripiego garantisce la robustezza |
 | – | sonda hardware `hwprobe` | richiesta successiva: riconoscimento più preciso, a basso livello |
+| – | scelta della lingua, italiano o inglese | richiesta successiva |
 
 Criteri di completamento della specifica:
 
