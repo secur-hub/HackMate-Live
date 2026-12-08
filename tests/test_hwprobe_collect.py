@@ -541,6 +541,12 @@ class LowLevelParsers(ProbeCase):
         if not path:
             self.skipTest("no pci.ids on this machine")
         db = IdDatabase(Tree("/"), (), (path,))
+        # The system copy can be years older than the tables (Ubuntu 24.04 ships the March 2024
+        # one): an id it does not know yet proves nothing. A *wrong* name fails with any copy.
+        strict = bool(src) and path.startswith(src)
+
+        def known(name: str) -> bool:
+            return bool(name) or strict
         expect = {"i217": ("I217", "82579"), "i218": ("I218",), "i219": ("I219", "GbE Controller"),
                   "i210": ("I210",), "i211": ("I211",), "i225": ("I225", "E3100"), "i226": ("I226",),
                   "e1000e": ("82574",), "rtl8111": ("8111", "8168", "E2600"), "rtl8100": ("810",),
@@ -549,20 +555,25 @@ class LowLevelParsers(ProbeCase):
         for (vid, did), (key, _label) in tables.ETHERNET_IDS.items():
             with self.subTest(ethernet=f"{vid:04x}:{did:04x}"):
                 name = db.device(vid, did)
+                if not known(name):
+                    continue
                 self.assertTrue(name, "id not in pci.ids")
                 self.assertTrue(any(word in name for word in expect[key]), name)
         for did in tables.INTEL_VMD:
             with self.subTest(vmd=f"{did:04x}"):
-                self.assertRegex(db.device(0x8086, did), r"Volume Management Device|VMD")
+                if known(db.device(0x8086, did)):
+                    self.assertRegex(db.device(0x8086, did), r"Volume Management Device|VMD")
         for did in tables.THUNDERBOLT_IDS:
             with self.subTest(thunderbolt=f"{did:04x}"):
-                self.assertIn("Thunderbolt", db.device(0x8086, did))
+                if known(db.device(0x8086, did)):
+                    self.assertIn("Thunderbolt", db.device(0x8086, did))
         for did in tables.AMD_APU_GPU:
             with self.subTest(apu=f"{did:04x}"):
-                self.assertTrue(db.device(0x1002, did))
+                self.assertTrue(db.device(0x1002, did) or not strict)
         for did, label in tables.BROADCOM_NATIVE.items():
             with self.subTest(broadcom=f"{did:04x}"):
-                self.assertIn(label, db.device(0x14E4, did))
+                if known(db.device(0x14E4, did)):
+                    self.assertIn(label, db.device(0x14E4, did))
 
     def test_usb4_host_is_usb_class_progif_40(self):
         fx.build_laptop_tigerlake(self.root())
