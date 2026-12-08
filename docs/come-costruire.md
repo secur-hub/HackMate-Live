@@ -1,3 +1,5 @@
+[English](how-to-build.md) · **Italiano**
+
 # Come costruire la ISO
 
 ## In breve
