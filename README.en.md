@@ -51,7 +51,7 @@ install, no login and no commands.
    ```
 2. **Write it to a USB stick** in image mode (Rufus "DD", balenaEtcher, or):
    ```sh
-   sudo dd if=iso/hackmate-live-1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Boot the computer from the stick** and follow the guide.
 
@@ -338,8 +338,7 @@ Completion criteria of the specification:
 - Stambha is downloaded from GitHub only if you choose the macOS 27 route;
   the file's SHA-256 checksum is compared with the one published by its
   authors. After that it is Stambha that downloads macOS from Apple's
-  servers. If you pick a Wi-Fi network during its procedure, Stambha stores
-  the password in plain text on the stick (it says so itself).
+  servers.
 - The hardware report saved on the stick contains, in `dmi/DMI.bin`, the
   machine's serial number and UUID.
 

@@ -1266,12 +1266,14 @@ class GoScreen(StepScreen):
         dev = t.get("dev", "/dev/sdX")
         # La dimensione come la mostra (e la accetta) Stambha: GB decimali, una cifra.
         typed = f"{t['bytes'] / 1e9:.1f}GB" if isinstance(t.get("bytes"), int) and t["bytes"] else "32.0GB"
+        typed_sp = typed.replace("GB", " GB")
+        dev_name = escape(str(dev).rsplit("/", 1)[-1])
         yield Static(
             L("Scarico l'ultima versione di Stambha e la avvio sulla chiavetta scelta "
-              f"([b]{model} {size}[/b], {dev}). Stambha è in [b]inglese[/b]: qui sotto c'è cosa scegliere. "
+              f"([b]{model} {size}[/b], {dev}). Stambha è in [b]inglese[/b]: qui sotto c'è cosa ti chiede. "
               "Ci si muove con le frecce, si conferma con Invio.",
               "I download the latest Stambha and start it on the chosen stick "
-              f"([b]{model} {size}[/b], {dev}). Below is what to choose on each screen. "
+              f"([b]{model} {size}[/b], {dev}). Below is what it asks. "
               "Move with the arrow keys, confirm with Enter."),
             classes="lead",
         )
@@ -1287,41 +1289,33 @@ class GoScreen(StepScreen):
                 "Ho scollegato la chiavetta di avvio: puoi toglierla.",
                 "I disconnected the boot stick: you can unplug it."), classes="req")
         yield Static(L(
-            f"[b {C_ACC}]SCHERMATA PER SCHERMATA[/]\n"
-            f" 1  Installer\n"
-            f"      {a} [b]Online[/b] (già selezionato): piccolo e veloce da creare, macOS si scarica durante\n"
-            f"        l'installazione. «Offline» copierebbe qui circa 18 GB: su questo sistema, che lavora in\n"
-            f"        memoria, non conviene.\n"
-            f" 2  Wi-Fi during installation\n"
-            f"      {a} [b]No Wi-Fi (Ethernet)[/b] se userai il cavo di rete (consigliato);\n"
-            f"        altrimenti scegli la tua rete: la password viene salvata in chiaro sulla chiavetta.\n"
-            f" 3  Create the installer?\n"
-            f"      {a} controlla che la chiavetta indicata sia la tua, poi [b]Erase and create[/b].\n"
-            f" 4  Type its model or size to erase it\n"
-            f"      {a} è una sicurezza in più di Stambha: scrivi la dimensione della chiavetta,\n"
-            f"        [b]{typed}[/b] , e premi Invio.\n"
-            f" 5  Download e scrittura (circa mezzo GB, pochi minuti)\n"
-            f"      {a} aspetta la fine senza togliere la chiavetta né spegnere.",
-            f"[b {C_ACC}]SCREEN BY SCREEN[/]\n"
-            f" 1  Installer\n"
-            f"      {a} [b]Online[/b] (already selected): small and quick to make, macOS is downloaded during\n"
-            f"        the installation. \"Offline\" would copy about 18 GB here: on this system, which works\n"
-            f"        in memory, it is not worth it.\n"
-            f" 2  Wi-Fi during installation\n"
-            f"      {a} [b]No Wi-Fi (Ethernet)[/b] if you will use a network cable (recommended);\n"
-            f"        otherwise pick your network: the password is stored in plain text on the stick.\n"
-            f" 3  Create the installer?\n"
-            f"      {a} check that the stick shown is yours, then [b]Erase and create[/b].\n"
-            f" 4  Type its model or size to erase it\n"
-            f"      {a} an extra safety check by Stambha: type the size of the stick,\n"
-            f"        [b]{typed}[/b] , and press Enter.\n"
-            f" 5  Download and writing (about half a GB, a few minutes)\n"
-            f"      {a} wait until the end without unplugging the stick or powering off.",
+            f"[b {C_ACC}]COSA TI CHIEDE STAMBHA[/]\n"
+            f" 1  Erase {dev_name} ({model}, {typed_sp})? Everything on it is deleted.\n"
+            f"      {a} controlla che sia la tua chiavetta. La risposta parte da «No»:\n"
+            f"        premi la freccia [b]su[/b] per passare a [b]Yes[/b], poi Invio.\n"
+            f" 2  Type its model or size to erase it  (solo con alcuni dischi USB)\n"
+            f"      {a} è una sicurezza in più di Stambha: scrivi la dimensione,  [b]{typed}[/b] , e premi Invio.\n"
+            f" 3  Download e scrittura (circa mezzo GB, pochi minuti)\n"
+            f"      {a} aspetta la fine senza togliere la chiavetta né spegnere.\n"
+            f"Il programma di installazione è quello «Online»: piccolo e veloce da creare, macOS si scarica\n"
+            f"durante l'installazione. Per installare via Wi-Fi invece che con il cavo, la rete si sceglie\n"
+            f"dopo, nel menu di avvio di Stambha (tasto [b]W[/b]).",
+            f"[b {C_ACC}]WHAT STAMBHA ASKS[/]\n"
+            f" 1  Erase {dev_name} ({model}, {typed_sp})? Everything on it is deleted.\n"
+            f"      {a} check that it is your stick. The answer starts on \"No\":\n"
+            f"        press the [b]up[/b] arrow to move to [b]Yes[/b], then Enter.\n"
+            f" 2  Type its model or size to erase it  (only with some USB disks)\n"
+            f"      {a} an extra safety check by Stambha: type the size,  [b]{typed}[/b] , and press Enter.\n"
+            f" 3  Download and writing (about half a GB, a few minutes)\n"
+            f"      {a} wait until the end without unplugging the stick or powering off.\n"
+            f"The installer is the \"Online\" one: small and quick to make, macOS is downloaded during the\n"
+            f"installation. To install over Wi-Fi instead of a cable, you pick the network later, in\n"
+            f"Stambha's boot menu ([b]W[/b] key).",
         ))
         yield Static(
-            L("Per uscire da Stambha in qualsiasi momento: [b]Quit[/b] oppure Ctrl+C. "
+            L("Per rinunciare: rispondi [b]No[/b] oppure premi Esc o Ctrl+C. "
               "Tornerai a questa guida, che ti dirà cosa fare con la chiavetta.",
-              "To leave Stambha at any time: [b]Quit[/b] or Ctrl+C. "
+              "To give up: answer [b]No[/b] or press Esc or Ctrl+C. "
               "You come back to this guide, which tells you what to do with the stick."),
             classes="note",
         )
