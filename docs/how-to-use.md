@@ -133,13 +133,16 @@ version for Intel processors, and from 27 onwards macOS exists only for
 Macs with Apple Silicon. There is no x86 macOS left to boot, so this is not
 a limit of HackMate-Live, nor something an update could fix.
 
-For macOS 27 on a PC there are only experimental projects of a completely
-different kind, such as [Stela](https://github.com/tylertms/Stela), which
-translates Apple Silicon code on the fly. As of late 2026 it is at its
-first versions: its own authors describe it as slow and not guaranteed to
-boot, and it requires a recent NVIDIA card. HackMate-Live neither uses nor
-prepares it. If you want a home-made Mac you can actually use today, Tahoe
-is the newest version.
+For macOS 27 on a PC there are projects of a completely different kind,
+such as [Stela](https://github.com/tylertms/Stela) and
+[Stambha](https://github.com/garvitsurana271/stambha) (derived from it):
+they do not use OpenCore, they boot the Apple Silicon macOS and translate
+its code on the fly. As of late 2026 they are under heavy development and
+their own authors call them experimental: slower than a real Mac and not
+guaranteed to boot on every computer; the supported graphics are NVIDIA
+(GTX 16, RTX 20-50), while AMD and Intel are being tested. HackMate-Live
+neither uses nor prepares them: for those, follow the instructions of the
+respective projects. With HackMate the newest version remains Tahoe.
 
 The exact list depends on HackMate, which updates itself at startup: if it
 changes, what you see on the screen is what counts.
