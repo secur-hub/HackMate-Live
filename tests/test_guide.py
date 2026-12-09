@@ -258,6 +258,44 @@ class GuideFlow(unittest.TestCase):
                 self.assertTrue(all(w.outer_size.height > 0 for w in box.children))
         self._run(go())
 
+    def test_stambha_speed_estimate_on_the_hardware_step(self):
+        guide = self.guide
+        speed = {"level": "fair", "title": "Velocità attesa: discreta, con qualche freno",
+                 "brakes": [{"id": "stambha-speed-core", "weight": "mild", "text": "Il processore ha 4 core [k]."}],
+                 "helps": ["processore con AVX2", "disco NVMe"],
+                 "note": "È una stima dai componenti, non una misura."}
+        self._hardware_with(dict(STAMBHA_OK, speed=speed))
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 16)) as pilot:
+                app.goto(2)
+                await pilot.pause(1.0)
+                text = self._texts(app.screen)
+                self.assertIn("Velocità attesa: discreta, con qualche freno", text)
+                self.assertIn("• Il processore ha 4 core [k].", text)
+                self.assertIn("A favore: processore con AVX2, disco NVMe.", text)
+                self.assertIn("non una misura", text)
+                box = app.screen.query_one("#hw-stambha")
+                self.assertTrue(all(w.outer_size.height > 0 for w in box.children))
+        self._run(go())
+
+    def test_no_speed_estimate_no_lines(self):
+        guide = self.guide
+        for speed in (None, "x", {}):
+            self._hardware_with(dict(STAMBHA_NO, speed=speed))
+
+            async def go():
+                app = guide.Guide()
+                async with app.run_test(size=(100, 37)) as pilot:
+                    app.goto(2)
+                    await pilot.pause(1.0)
+                    text = self._texts(app.screen)
+                    self.assertIn("non ha i requisiti di Stambha", text)
+                    self.assertNotIn("Velocità", text)
+                    self.assertNotIn("A favore", text)
+            self._run(go())
+
     # ------------------------------------------------------------------
     # Quale macOS scegliere e controllo dei kext sulla chiavetta
     # ------------------------------------------------------------------
@@ -706,7 +744,10 @@ class GuideFlow(unittest.TestCase):
         (self.run_dir / "lang").write_text("en\n")
         en = {"version": "0.6.5", "verdict": "experimental", "todo": 2, "items": [
             {"id": "stambha-gpu", "level": "warn", "title": "Graphics card: experimental support",
-             "detail": "UHD 630", "fix": "You can try."}]}
+             "detail": "UHD 630", "fix": "You can try."}],
+            "speed": {"level": "slow", "title": "Expected speed: low", "note": "It is an estimate.",
+                      "brakes": [{"id": "stambha-speed-avx2", "weight": "strong", "text": "No AVX2."}],
+                      "helps": ["NVMe disk"]}}
         doc = dict(HW, lang="en", stambha=en)
         hs.probe_hardware = lambda: (hs.write(hs.HW_CACHE, json.dumps(doc)), doc)[1]
         seen = {}
@@ -732,6 +773,8 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("MACOS 27 WITH STAMBHA", seen["hw"])
         self.assertIn("You can try", seen["hw"])
         self.assertIn("2 points have to be fixed", seen["hw"])
+        self.assertIn("Expected speed: low", seen["hw"])
+        self.assertIn("In its favour: NVMe disk.", seen["hw"])
         self.assertIn("Start Stambha", seen["go"])
         self.assertIn("Everything on it is deleted", seen["go"])
         self.assertIn("WHAT STAMBHA ASKS", seen["go"])

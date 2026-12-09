@@ -51,7 +51,7 @@ install, no login and no commands.
    ```
 2. **Write it to a USB stick** in image mode (Rufus "DD", balenaEtcher, or):
    ```sh
-   sudo dd if=iso/hackmate-live-1.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.2.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Boot the computer from the stick** and follow the guide.
 
@@ -102,7 +102,8 @@ Documentation:
    it is not the newest, the reason (for example: in Tahoe 26 the built-in
    audio stays silent). At the bottom, the
    **macOS 27 with Stambha** box: requirements met, experimental or not
-   suitable, with the reason. On "Next" the guide asks **which macOS** to
+   suitable, with the reason, and the expected speed (an estimate from the
+   parts). On "Next" the guide asks **which macOS** to
    install: up to Tahoe 26 with HackMate (the default) or macOS 27 with
    Stambha.
 6. **USB stick** – a self-refreshing list with brand, size and contents of

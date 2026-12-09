@@ -1046,6 +1046,17 @@ class HwScreen(StepScreen):
         oks = [escape(str(c.get("title", ""))) for c in items if c.get("level") == "ok"]
         if oks:
             widgets.append(Static(f"{s.badge('ok')} " + ", ".join(oks), classes="check"))
+        speed = st.get("speed")
+        if isinstance(speed, dict) and speed.get("title"):
+            badge = {"good": "ok", "fair": "info", "slow": "warn"}.get(speed.get("level"), "info")
+            widgets.append(Static(f"{s.badge(badge)} [b]{escape(str(speed['title']))}[/b]", classes="check"))
+            for b in speed.get("brakes") or []:
+                widgets.append(Static("• " + escape(str(b.get("text", ""))), classes="indent"))
+            helps = [escape(str(h)) for h in speed.get("helps") or []]
+            if helps:
+                widgets.append(Static(L("A favore: ", "In its favour: ") + ", ".join(helps) + ".", classes="indent"))
+            if speed.get("note"):
+                widgets.append(Static(f"[{C_DIM}]{escape(str(speed['note']))}[/]", classes="indent"))
         return widgets
 
     def _choose_route(self) -> None:

@@ -34,8 +34,10 @@ Verificato in macchina virtuale:
   la schermata finale con una chiavetta di prova preparata a mano (stessa
   struttura di quella di HackMate, cartelle dei kext vuote), una volta
   completa e una volta senza il kext della scheda di rete;
-- strada per macOS 27: il controllo dei requisiti di Stambha (test
-  automatici sulle macchine simulate), le schermate della guida nella
+- strada per macOS 27: il controllo dei requisiti di Stambha e la stima
+  della velocità attesa (test automatici sulle macchine simulate; la stima
+  è stata vista anche nella ISO, dando alla sonda i dati di un portatile
+  simulato), le schermate della guida nella
   macchina virtuale (riquadro dei requisiti, scelta della strada,
   chiavetta, promemoria, messaggio quando il download non riesce), e – su un
   sistema Alpine identico a quello della ISO, collegato a Internet – il
@@ -171,6 +173,14 @@ non lo sostituisce e non lo modifica.
   contrario. L'esito è un'indicazione, non una garanzia: «requisiti
   soddisfatti» non promette che macOS 27 si avvii. La guida lascia
   proseguire anche con esito «non adatto», dopo una conferma.
+- **La velocità attesa è una stima, non una misura.** Nessuna prova di
+  velocità è stata fatta: l'indicazione nasce da ciò che Stambha stesso
+  dichiara (usa AVX2 quando c'è, consiglia 16 GB, la grafica integrata
+  prende in prestito la RAM) e da regole generali (pochi core, disco
+  meccanico). Le soglie sono una scelta di HackMate-Live, non di Stambha.
+  Non tiene conto della frequenza del processore né del modello preciso
+  della scheda video: due computer con la stessa indicazione possono
+  andare in modo diverso.
 - **Spazio non allocato**: la sonda calcola il più grande intervallo libero
   tra le partizioni di ogni disco leggendo `/sys/block`. Non vede lo
   spazio libero *dentro* una partizione (quello va liberato riducendola) e

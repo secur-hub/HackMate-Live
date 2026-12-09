@@ -16,9 +16,9 @@ push and attaches it to the *Releases* page for every `v*` tag.)
 
 After a few minutes you will find in `iso/`:
 
-- `hackmate-live-1.2-x86_64.iso` – the bootable ISO (UEFI + Legacy BIOS,
+- `hackmate-live-1.2.1-x86_64.iso` – the bootable ISO (UEFI + Legacy BIOS,
   good both for a USB stick and for a CD/virtual machine);
-- `hackmate-live-1.2-x86_64.iso.sha256` – its checksum.
+- `hackmate-live-1.2.1-x86_64.iso.sha256` – its checksum.
 
 Quick test in a virtual machine: `tests/qemu-boot.sh` (see below).
 
@@ -76,7 +76,7 @@ sudo ./build.sh [options]
 ```
 
 The defaults live in `config/build.conf`; every variable can also be set
-from the environment (`HML_VERSION=1.2 sudo -E ./build.sh`).
+from the environment (`HML_VERSION=1.2.1 sudo -E ./build.sh`).
 
 - **`--comp xz`** produces a slightly smaller ISO (measured: 411 MB against
   422, about 3%) but slower to decompress at boot: that is why zstd is the

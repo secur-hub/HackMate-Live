@@ -30,11 +30,11 @@ The ISO must be written "as is" (image/DD mode), not copied as a file.
   for the mode choose **"Write in DD Image mode"**. Alternatively
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, or from the Terminal
-  `sudo dd if=hackmate-live-1.2-x86_64.iso of=/dev/rdiskN bs=4m` (where
+  `sudo dd if=hackmate-live-1.2.1-x86_64.iso of=/dev/rdiskN bs=4m` (where
   `diskN` is the stick, see `diskutil list`; unmount it first with
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.2.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (where `/dev/sdX` is the stick, see `lsblk`).
 
 Always double-check the disk name: `dd` erases without asking.
@@ -250,6 +250,30 @@ outcome:
   and, when it can be fixed, how;
 - the items "to fix first" are things you can correct yourself: Secure Boot
   on, SATA in RAID mode, not enough unallocated space.
+
+When the requirements are met, the box adds the **expected speed**: good,
+fair or low. With Stambha macOS is translated as it runs, so the hardware
+matters a lot. The guide lists what brakes it:
+
+| What brakes it | How much |
+|---|---|
+| processor without the AVX2 instructions | a lot |
+| processor with 2 cores or fewer | a lot |
+| mechanical disk (HDD) | a lot |
+| 8 GB of memory with built-in graphics only | a lot |
+| processor with 3-4 cores | a little |
+| less than 16 GB of memory | a little |
+| built-in graphics only | a little |
+
+One strong brake is enough for "low"; with mild brakes only it is "fair".
+It is an **estimate from the parts, not a measurement**: in any case macOS
+with Stambha is slower than on a real Mac.
+
+![The expected speed in the Stambha box (Italian)](img/11-stambha-velocita.png)
+
+(Screen of the ISO in a virtual machine that was given the data of a
+simulated reference laptop: the virtual machine has no graphics card
+suitable for Stambha.)
 
 ![The Stambha box in the "Your computer" step (Italian)](img/6-macos27-stambha.png)
 

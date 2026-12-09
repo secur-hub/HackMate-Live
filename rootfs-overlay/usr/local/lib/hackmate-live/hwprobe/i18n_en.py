@@ -745,6 +745,32 @@ EN: dict[str, str] = {
         'The installation downloads macOS from the Internet: a network Stambha can use is needed, and I see no certain one here.',
     'Collega un adattatore Ethernet USB comune, oppure un telefono in tethering USB.':
         'Plug in a common USB Ethernet adapter, or a phone with USB tethering.',
+    # speed estimate
+    'Il processore non ha le istruzioni AVX2, che Stambha usa per tradurre più in fretta.':
+        'The processor lacks the AVX2 instructions, which Stambha uses to translate faster.',
+    'processore con AVX2 e AVX-512': 'processor with AVX2 and AVX-512',
+    'processore con AVX2': 'processor with AVX2',
+    'Il processore ha {n} core: pochi per tradurre un intero sistema mentre gira.':
+        'The processor has {n} cores: few for translating a whole system as it runs.',
+    '{n} core': '{n} cores',
+    'Memoria: circa {gb} GB, e la grafica integrata ne prende in prestito una parte.':
+        'Memory: about {gb} GB, and the built-in graphics borrow part of it.',
+    'Memoria: circa {gb} GB. Stambha ne consiglia 16.':
+        'Memory: about {gb} GB. Stambha recommends 16.',
+    'circa {gb} GB di memoria': 'about {gb} GB of memory',
+    'Grafica integrata: è meno potente di una scheda dedicata e usa la memoria del computer.':
+        'Built-in graphics: less powerful than a dedicated card, and they use the computer\'s memory.',
+    'scheda video NVIDIA supportata': 'supported NVIDIA graphics card',
+    'disco NVMe': 'NVMe disk',
+    'Disco meccanico (HDD): macOS si avvia e apre i programmi molto lentamente. Meglio un SSD.':
+        'Mechanical disk (HDD): macOS boots and opens programs very slowly. An SSD is better.',
+    'disco SSD': 'SSD disk',
+    'Velocità attesa: bassa': 'Expected speed: low',
+    'Velocità attesa: discreta, con qualche freno': 'Expected speed: fair, with some brakes',
+    'Velocità attesa: buona, per Stambha': 'Expected speed: good, for Stambha',
+    'È una stima dai componenti, non una misura: in ogni caso macOS con Stambha è più lento che su un vero Mac.':
+        'It is an estimate from the parts, not a measurement: in any case macOS with Stambha is slower than on a real Mac.',
+    'A favore: {list}.': 'In its favour: {list}.',
     # ------------------------------------------------------------------ macos.py
     "nessuna: prima vanno risolti gli ostacoli segnalati": "none: the obstacles reported have to be solved first",
     "{name} (con dei limiti)": "{name} (with some limits)",

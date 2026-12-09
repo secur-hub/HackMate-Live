@@ -28,7 +28,21 @@ class StambhaCase(ProbeCase):
         return result, self.by_id(result["items"]), facts
 
     def assert_well_formed(self, result):
-        self.assertEqual(set(result), {"version", "verdict", "todo", "items"})
+        self.assertEqual(set(result), {"version", "verdict", "todo", "items", "speed"})
+        speed = result["speed"]
+        if result["verdict"] in ("no", "unknown"):
+            self.assertIsNone(speed, "no estimate for a computer that cannot run it")
+        else:
+            self.assertEqual(set(speed), {"level", "title", "brakes", "helps", "note"})
+            self.assertIn(speed["level"], stambha.SPEEDS)
+            self.assertTrue(speed["title"].strip() and speed["note"].strip())
+            weights = [b["weight"] for b in speed["brakes"]]
+            self.assertTrue(set(weights) <= {"strong", "mild"})
+            self.assertEqual(weights, sorted(weights, key=lambda w: w != "strong"), "strong brakes first")
+            for b in speed["brakes"]:
+                self.assertTrue(b["id"].startswith("stambha-speed-") and b["text"].strip())
+            expected = "slow" if "strong" in weights else "fair" if weights else "good"
+            self.assertEqual(speed["level"], expected)
         self.assertIn(result["verdict"], stambha.VERDICTS)
         self.assertEqual(result["version"], stambha.REQUIREMENTS_VERSION)
         ids = [c["id"] for c in result["items"]]
@@ -107,6 +121,104 @@ class Machines(StambhaCase):
         self.assertEqual(result["verdict"], "no")
         self.assertEqual(by_id["stambha-cpu"]["level"], "block")
         self.assertIn("SSE4.2", by_id["stambha-cpu"]["detail"])
+
+
+class Speed(StambhaCase):
+    """An estimate from the parts: which ones brake the translation."""
+
+    def brakes(self, result):
+        return {b["id"][len("stambha-speed-"):]: b["weight"] for b in result["speed"]["brakes"]}
+
+    def test_ryzen_with_rtx_has_no_brakes(self):
+        result, _, _ = self.assess(fx.build_desktop_ryzen)
+        speed = result["speed"]
+        self.assertEqual(speed["level"], "good")
+        self.assertEqual(speed["brakes"], [])
+        helps = " ".join(speed["helps"])
+        for word in ("AVX2", "6 core", "16 GB", "NVIDIA", "SSD"):
+            self.assertIn(word, helps)
+        self.assertIn("non una misura", speed["note"])
+        self.assertIn("più lento", speed["note"])
+
+    def test_four_core_laptop_on_built_in_graphics_is_fair(self):
+        result, _, _ = self.assess(fx.build_thinkpad_t480s)
+        self.assertEqual(result["speed"]["level"], "fair")
+        self.assertEqual(self.brakes(result), {"core": "mild", "grafica": "mild"})
+        self.assertIn("disco NVMe", result["speed"]["helps"])
+
+    def test_eight_cores_on_built_in_graphics_have_one_brake(self):
+        result, _, _ = self.assess(fx.build_desktop_z390)          # NVMe + a hard disk: the NVMe counts
+        self.assertEqual(self.brakes(result), {"grafica": "mild"})
+        self.assertIn("8 core", result["speed"]["helps"])
+
+    def test_no_avx2_is_slow(self):
+        def ivy_bridge(m):
+            m.cpu("GenuineIntel", 6, 0x3A, 9, "Intel(R) Core(TM) i7-3770 CPU @ 3.40GHz", cores=4, threads=8,
+                  flags=fx.INTEL_FLAGS.replace(" avx2", ""))
+        result, by_id, _ = self.assess(fx.build_desktop_ryzen, ivy_bridge)
+        self.assertEqual(result["verdict"], "ok", "AVX2 is not a requirement")
+        self.assertEqual(result["speed"]["level"], "slow")
+        self.assertEqual(self.brakes(result), {"avx2": "strong", "core": "mild"})
+        self.assertEqual(result["speed"]["brakes"][0]["id"], "stambha-speed-avx2")
+        self.assertNotIn("AVX2", " ".join(result["speed"]["helps"]))
+
+    def test_two_cores_are_slow(self):
+        def dual(m):
+            m.cpu("GenuineIntel", 6, 0x9E, 10, "Intel(R) Pentium(R) Gold G5400 CPU @ 3.70GHz", cores=2, threads=4)
+        result, _, _ = self.assess(fx.build_desktop_ryzen, dual)
+        self.assertEqual(self.brakes(result)["core"], "strong")
+        self.assertEqual(result["speed"]["level"], "slow")
+
+    def test_eight_gb_is_a_mild_brake(self):
+        result, _, _ = self.assess(fx.build_desktop_ryzen, lambda m: m.meminfo(8000))
+        self.assertEqual(self.brakes(result), {"ram": "mild"})
+        self.assertEqual(result["speed"]["level"], "fair")
+
+    def test_eight_gb_shared_with_built_in_graphics_is_a_strong_one(self):
+        result, by_id, _ = self.assess(fx.build_thinkpad_t480s, lambda m: m.meminfo(8000))
+        self.assertEqual(by_id["stambha-ram"]["level"], "warn")
+        self.assertEqual(self.brakes(result)["ram"], "strong")
+        self.assertEqual(result["speed"]["level"], "slow")
+
+    def test_hard_disk_is_slow(self):
+        def hdd(m):
+            m.disk_sata("sda", "0c:00.0", "WDC WD10EZEX-08WN4A0", 1000, rotational=True)
+        result, _, _ = self.assess(fx.build_desktop_ryzen, hdd)
+        self.assertEqual(self.brakes(result), {"disco": "strong"})
+        self.assertIn("SSD", result["speed"]["brakes"][0]["text"])
+
+    def test_no_estimate_when_the_requirements_are_not_met(self):
+        result, _, _ = self.assess(fx.build_desktop_pentium)
+        self.assertEqual(result["verdict"], "no")
+        self.assertIsNone(result["speed"])
+        self.assertEqual(stambha.speed_lines(result), [])
+
+    def test_unreadable_parts_are_left_out_not_guessed(self):
+        result = stambha.assess({"cpu": {"vendor": "intel", "flags": {}}, "pci": [1]})
+        self.assert_well_formed(result)
+        if result["speed"]:
+            self.assertEqual(result["speed"]["brakes"], [])
+            self.assertEqual(result["speed"]["helps"], [])
+
+    def test_lines_for_report_and_terminal(self):
+        result, _, facts = self.assess(fx.build_thinkpad_t480s)
+        lines = stambha.speed_lines(result)
+        self.assertEqual(lines[0], "Velocità attesa: discreta, con qualche freno")
+        self.assertTrue(any("A favore:" in line for line in lines))
+        self.assertIn("Velocità attesa", hwprobe.render_text(facts))
+
+    def test_english(self):
+        fx.build_thinkpad_t480s(self.root())
+        facts = hwprobe.collect(self.root())
+        previous = hwprobe.get_language()
+        self.addCleanup(hwprobe.set_language, previous)
+        hwprobe.set_language("en")
+        result = stambha.assess(facts)
+        text = " ".join(stambha.speed_lines(result))
+        self.assertIn("Expected speed: fair", text)
+        self.assertIn("In its favour:", text)
+        for word in (" non ", " per ", " che ", "Memoria", "processore", "Velocità"):
+            self.assertNotIn(word, text)
 
 
 class FreeSpace(StambhaCase):
@@ -245,6 +357,7 @@ class Output(StambhaCase):
         rc, out, _ = self.run_cli("--root", self.root(), "--checks", "--lang", "en")
         self.assertIn("macOS 27 with Stambha (experimental): requirements met (1 to fix first)", out)
         self.assertIn("Supported graphics card", out)
+        self.assertIn("Expected speed: good, for Stambha", out)
         facts = hwprobe.collect(self.root())
         self.assertIn("macOS 27 CON STAMBHA", hwprobe.render_text(facts))
 

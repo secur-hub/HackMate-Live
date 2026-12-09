@@ -16,7 +16,15 @@ Wi-Fi identity tables).  Stambha moves fast: when in doubt the wording says
     {"version": "0.6.5",
      "verdict": "ok" | "experimental" | "no" | "unknown",
      "todo": <number of things to fix first>,
-     "items": [{"id", "level", "title", "detail", "fix"}, ...]}
+     "items": [{"id", "level", "title", "detail", "fix"}, ...],
+     "speed": None | {"level": "good" | "fair" | "slow", "title", "note",
+                      "brakes": [{"id", "weight": "strong" | "mild", "text"}],
+                      "helps": [<short text>, ...]}}
+
+``speed`` is what the parts suggest about how fast the translated macOS will
+feel.  It is an estimate from documented factors (AVX2, cores, memory, kind of
+graphics and of disk), never a measurement, and it is only given when the
+requirements are met.
 
 ``ok``            every published requirement is met (after the fixes listed)
 ``experimental``  it can start, but only on graphics Stambha calls experimental
@@ -36,6 +44,9 @@ from .reconcile import reconcile
 REQUIREMENTS_VERSION = "0.6.5"
 VERDICTS = ("ok", "experimental", "no", "unknown")
 LEVELS = ("block", "warn", "info", "ok")
+SPEEDS = ("good", "fair", "slow")
+CORES_FEW = 2                # at most this many cores: a strong brake
+CORES_MODEST = 4             # at most this many: a mild one
 
 RAM_MIN_MB = 7200            # "8 GB" machines report 7.4-7.9 GiB usable
 RAM_IGPU_MIN_MB = 11200      # built-in graphics borrow RAM: 12 GB
@@ -349,10 +360,74 @@ def _network(facts, ctx, out):
             _("Collega un adattatore Ethernet USB comune, oppure un telefono in tethering USB.")))
 
 
+def _brake(cid: str, weight: str, text: str) -> dict:
+    return {"id": f"stambha-speed-{cid}", "weight": weight, "text": text}
+
+
+def speed(facts: dict, ctx: dict) -> dict:
+    """What the hardware suggests about speed.  An estimate, not a measurement."""
+    brakes: list[dict] = []
+    helps: list[str] = []
+    cpu = facts.get("cpu") or {}
+    flags = cpu.get("flags") or {}
+    if flags.get("avx2") is False:
+        brakes.append(_brake("avx2", "strong", _(
+            "Il processore non ha le istruzioni AVX2, che Stambha usa per tradurre più in fretta.")))
+    elif flags.get("avx2"):
+        helps.append(_("processore con AVX2 e AVX-512") if flags.get("avx512f") else _("processore con AVX2"))
+    try:
+        cores = int(cpu.get("cores") or 0)
+    except (TypeError, ValueError):
+        cores = 0
+    if 0 < cores <= CORES_MODEST:
+        brakes.append(_brake("core", "strong" if cores <= CORES_FEW else "mild", _(
+            "Il processore ha {n} core: pochi per tradurre un intero sistema mentre gira.").format(n=cores)))
+    elif cores:
+        helps.append(_("{n} core").format(n=cores))
+
+    mem = facts.get("memory") or {}
+    installed = mem.get("installed_mb") or mem.get("usable_mb") or 0
+    gb = f"{installed / 1024:.0f}"
+    if installed and ctx.get("igpu_only") and installed < RAM_IGPU_MIN_MB:
+        brakes.append(_brake("ram", "strong", _(
+            "Memoria: circa {gb} GB, e la grafica integrata ne prende in prestito una parte.").format(gb=gb)))
+    elif installed and installed < RAM_GOOD_MB:
+        brakes.append(_brake("ram", "mild", _("Memoria: circa {gb} GB. Stambha ne consiglia 16.").format(gb=gb)))
+    elif installed:
+        helps.append(_("circa {gb} GB di memoria").format(gb=gb))
+
+    if ctx.get("igpu_only"):
+        brakes.append(_brake("grafica", "mild", _(
+            "Grafica integrata: è meno potente di una scheda dedicata e usa la memoria del computer.")))
+    elif ctx.get("gpu") == "ok":
+        helps.append(_("scheda video NVIDIA supportata"))
+
+    disks = [d for d in (facts.get("storage") or {}).get("disks") or []
+             if d.get("internal") and d.get("transport") in ("nvme", "sata")]
+    if any(d.get("transport") == "nvme" for d in disks):
+        helps.append(_("disco NVMe"))
+    elif disks and all(d.get("rotational") for d in disks):
+        brakes.append(_brake("disco", "strong", _(
+            "Disco meccanico (HDD): macOS si avvia e apre i programmi molto lentamente. Meglio un SSD.")))
+    elif disks:
+        helps.append(_("disco SSD"))
+
+    if any(b["weight"] == "strong" for b in brakes):
+        level, title = "slow", _("Velocità attesa: bassa")
+    elif brakes:
+        level, title = "fair", _("Velocità attesa: discreta, con qualche freno")
+    else:
+        level, title = "good", _("Velocità attesa: buona, per Stambha")
+    brakes.sort(key=lambda b: b["weight"] != "strong")
+    return {"level": level, "title": title, "brakes": brakes, "helps": helps,
+            "note": _("È una stima dai componenti, non una misura: in ogni caso macOS con Stambha è più lento "
+                      "che su un vero Mac.")}
+
+
 def assess(facts: dict, profile: dict | None = None) -> dict:
     """Stambha's requirements against ``facts``.  Never raises."""
     facts = facts if isinstance(facts, dict) else {}
-    result = {"version": REQUIREMENTS_VERSION, "verdict": "unknown", "todo": 0, "items": []}
+    result = {"version": REQUIREMENTS_VERSION, "verdict": "unknown", "todo": 0, "items": [], "speed": None}
     if not facts.get("cpu") and not facts.get("pci"):
         return result
     if profile is None:
@@ -391,7 +466,26 @@ def assess(facts: dict, profile: dict | None = None) -> dict:
     # the experimental-graphics notice is part of the verdict, not a thing to fix
     todo = sum(1 for c in out if c["level"] == "warn" and c["id"] != "stambha-gpu")
     result.update(verdict=verdict, todo=todo, items=out)
+    if verdict != "no":
+        try:
+            result["speed"] = speed(facts, ctx)
+        except Exception:  # noqa: BLE001 - the estimate is optional
+            result["speed"] = None
     return result
+
+
+def speed_lines(result: dict) -> list[str]:
+    """The speed estimate as plain lines, for the report and the terminal."""
+    sp = (result or {}).get("speed")
+    if not isinstance(sp, dict):
+        return []
+    lines = [sp.get("title", "")]
+    lines += [f"  - {b.get('text', '')}" for b in sp.get("brakes") or []]
+    if sp.get("helps"):
+        lines.append("  " + _("A favore: {list}.").format(list=", ".join(sp["helps"])))
+    if sp.get("note"):
+        lines.append("  " + sp["note"])
+    return lines
 
 
 def headline(result: dict) -> str:
@@ -411,4 +505,5 @@ def headline(result: dict) -> str:
     return text
 
 
-__all__ = ["REQUIREMENTS_VERSION", "STICK_MIN_BYTES", "VERDICTS", "assess", "gpu_class", "headline", "wifi_class"]
+__all__ = ["REQUIREMENTS_VERSION", "SPEEDS", "STICK_MIN_BYTES", "VERDICTS", "assess", "gpu_class", "headline",
+           "speed", "speed_lines", "wifi_class"]
