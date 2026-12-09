@@ -24,7 +24,7 @@ from .kexts import expected as expected_kexts
 from .macos import advise as advise_macos, headline as macos_headline
 from .reconcile import reconcile_full
 from .report import summary, write_report
-from .stambha import assess as assess_stambha, headline as stambha_headline
+from .stambha import assess as assess_stambha, headline as stambha_headline, speed_lines as stambha_speed
 
 # Translated when printed.
 _LEVEL_MARK = {"block": N_("[BLOCCO]"), "warn": N_("[ATTENZIONE]"), "info": N_("[NOTA]"), "ok": N_("[OK]")}
@@ -129,6 +129,8 @@ def _print_macos(result) -> None:
 def _print_stambha(result) -> None:
     print(_("macOS 27 con Stambha (sperimentale): {verdict}").format(verdict=stambha_headline(result)))
     _print_checks(result.get("items") or [])
+    for line in stambha_speed(result):
+        print("  " + line)
 
 
 def _print_corrections(corrections, stream) -> None:

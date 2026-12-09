@@ -53,7 +53,7 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
 2. **Scrivila su una chiavetta** in modalità immagine (Rufus «DD»,
    balenaEtcher, oppure):
    ```sh
-   sudo dd if=iso/hackmate-live-1.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.2.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Avvia il computer dalla chiavetta** e segui la guida.
 
@@ -105,7 +105,8 @@ Documentazione:
    non è la più recente, il motivo (per esempio: in Tahoe 26 l'audio
    integrato resta muto). In fondo, il
    riquadro **macOS 27 con Stambha**: requisiti soddisfatti, sperimentale o
-   non adatto, con il motivo. Con «Avanti» la guida chiede **quale macOS**
+   non adatto, con il motivo, e la velocità attesa (una stima dai
+   componenti). Con «Avanti» la guida chiede **quale macOS**
    installare: fino a Tahoe 26 con HackMate (predefinito) oppure macOS 27
    con Stambha.
 6. **Chiavetta** – elenco che si aggiorna da solo, con marca, dimensione e

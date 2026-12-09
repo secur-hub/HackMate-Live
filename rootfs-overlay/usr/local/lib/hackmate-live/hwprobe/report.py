@@ -8,7 +8,7 @@ import re
 
 from .checks import run_checks
 from .macos import advise as advise_macos, headline as macos_headline
-from .stambha import assess as assess_stambha, headline as stambha_headline
+from .stambha import assess as assess_stambha, headline as stambha_headline, speed_lines as stambha_speed
 from .i18n import N_, _, localize, ordinal
 from .util import Tree
 
@@ -319,6 +319,7 @@ def render_text(facts: dict, profile: dict | None = None, corrections: list | No
             lines.append(f"    {c['detail']}")
         if c.get("fix"):
             lines.append("    " + _("Cosa fare: {fix}").format(fix=c["fix"]))
+    lines += stambha_speed(result)
 
     if corrections is not None:
         lines += section(_("CORREZIONI AL PROFILO DI HACKMATE"))

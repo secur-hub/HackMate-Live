@@ -16,9 +16,9 @@ allega alla pagina *Releases* a ogni tag `v*`.)
 
 Dopo qualche minuto trovi in `iso/`:
 
-- `hackmate-live-1.2-x86_64.iso` – la ISO avviabile (UEFI + Legacy BIOS,
+- `hackmate-live-1.2.1-x86_64.iso` – la ISO avviabile (UEFI + Legacy BIOS,
   va bene sia su chiavetta USB sia su CD/macchina virtuale);
-- `hackmate-live-1.2-x86_64.iso.sha256` – la sua impronta.
+- `hackmate-live-1.2.1-x86_64.iso.sha256` – la sua impronta.
 
 Prova rapida in macchina virtuale: `tests/qemu-boot.sh` (vedi sotto).
 
@@ -76,7 +76,7 @@ sudo ./build.sh [opzioni]
 ```
 
 I valori predefiniti stanno in `config/build.conf`; ogni variabile può
-essere impostata anche dall'ambiente (`HML_VERSION=1.2 sudo -E ./build.sh`).
+essere impostata anche dall'ambiente (`HML_VERSION=1.2.1 sudo -E ./build.sh`).
 
 - **`--comp xz`** produce una ISO appena più piccola (misurato: 411 MB
   contro 422, circa il 3%) ma più lenta da decomprimere all'avvio: per

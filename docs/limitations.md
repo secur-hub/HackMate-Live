@@ -33,7 +33,9 @@ Verified in a virtual machine:
   screen with a test stick prepared by hand (same layout as HackMate's,
   empty kext folders), once complete and once without the kext of the
   network card;
-- macOS 27 route: the check of Stambha's requirements (automated tests on
+- macOS 27 route: the expected-speed estimate (automated tests on the
+  simulated machines; also seen in the ISO, by giving the probe the data of
+  a simulated laptop) and the check of Stambha's requirements (automated tests on
   the simulated machines), the screens of the guide in the virtual machine
   (requirements box, choice of the route, stick, cheat sheet, message when
   the download fails), and – on an Alpine
@@ -168,6 +170,13 @@ it neither replaces nor modifies it.
   an indication, not a guarantee: "requirements met" does not promise that
   macOS 27 will boot. The guide lets you go on even with a "not suitable"
   outcome, after a confirmation.
+- **The expected speed is an estimate, not a measurement.** No speed test
+  was run: the indication comes from what Stambha itself states (it uses
+  AVX2 when present, recommends 16 GB, built-in graphics borrow RAM) and
+  from general rules (few cores, mechanical disk). The thresholds are a
+  choice of HackMate-Live, not of Stambha. It takes into account neither
+  the processor's frequency nor the exact graphics card model: two
+  computers with the same indication can perform differently.
 - **Unallocated space**: the probe computes the largest free gap between
   the partitions of each disk by reading `/sys/block`. It does not see
   free space *inside* a partition (that has to be freed by shrinking it)

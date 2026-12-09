@@ -30,11 +30,11 @@ La ISO va scritta "così com'è" (modalità immagine/DD), non copiata come file.
   la modalità scegli **«Scrivi in modalità Immagine DD»**. In alternativa
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, oppure dal Terminale
-  `sudo dd if=hackmate-live-1.2-x86_64.iso of=/dev/rdiskN bs=4m` (dove
+  `sudo dd if=hackmate-live-1.2.1-x86_64.iso of=/dev/rdiskN bs=4m` (dove
   `diskN` è la chiavetta, vedi `diskutil list`; smontala prima con
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.2.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (dove `/dev/sdX` è la chiavetta, vedi `lsblk`).
 
 Controlla sempre due volte il nome del disco: `dd` cancella senza chiedere.
@@ -248,6 +248,30 @@ questi requisiti con ciò che la sonda ha letto dal computer e dà un esito:
   quando si può rimediare, come;
 - le voci «da sistemare prima» sono cose che puoi correggere tu: Secure
   Boot attivo, SATA in modalità RAID, spazio non allocato insufficiente.
+
+Se i requisiti ci sono, il riquadro aggiunge la **velocità attesa**: buona,
+discreta o bassa. Con Stambha macOS viene tradotto mentre gira, quindi
+conta molto l'hardware. La guida elenca ciò che frena:
+
+| Cosa frena | Quanto |
+|---|---|
+| processore senza istruzioni AVX2 | molto |
+| processore con 2 core o meno | molto |
+| disco meccanico (HDD) | molto |
+| 8 GB di memoria con la sola grafica integrata | molto |
+| processore con 3-4 core | un po' |
+| meno di 16 GB di memoria | un po' |
+| solo grafica integrata | un po' |
+
+Basta un freno forte per «bassa»; con soli freni leggeri è «discreta». È
+una **stima dai componenti, non una misura**: in ogni caso macOS con
+Stambha è più lento che su un vero Mac.
+
+![La velocità attesa nel riquadro di Stambha](img/11-stambha-velocita.png)
+
+(Schermata della ISO in macchina virtuale, a cui sono stati dati i dati di
+un portatile di riferimento simulato: la macchina virtuale non ha una
+scheda video adatta a Stambha.)
 
 ![Il riquadro di Stambha nel passo «Il tuo computer»](img/6-macos27-stambha.png)
 
