@@ -51,7 +51,7 @@ install, no login and no commands.
    ```
 2. **Write it to a USB stick** in image mode (Rufus "DD", balenaEtcher, or):
    ```sh
-   sudo dd if=iso/hackmate-live-1.2.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.3-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Boot the computer from the stick** and follow the guide.
 
@@ -126,7 +126,8 @@ Documentation:
    steps (unallocated disk space, "Install macOS").
 
 Keys: arrows and Enter; **F2** keyboard; **F9** menu (language, start
-HackMate or Stambha directly, shell, reboot, power off). A root shell is always available on `Ctrl+Alt+F2`.
+HackMate or Stambha directly, hardware report for Anathema, shell, reboot,
+power off). A root shell is always available on `Ctrl+Alt+F2`.
 
 Real screens, captured from the ISO booted in QEMU:
 
@@ -172,6 +173,7 @@ rootfs-overlay/               files copied as they are into the live system
     hwprobe/stambha.py        Stambha's requirements checked against the detected facts
     hwprobe/macos.py          which macOS version suits this computer
     hwprobe/kexts.py          which kexts the HackMate stick must carry
+    hwprobe/anathema.py       hardware report in Anathema's format (anathema-hwdb)
     check_deps.py             checks HackMate's Python dependencies
   etc/hackmate-live/foot.ini  look of the graphical terminal
   etc/modprobe.d/, etc/profile.d/
@@ -324,7 +326,13 @@ Two more answers come from the same facts, both informative only:
   detected part. It downloads and adds nothing: adding a kext also means
   writing it into `config.plist` in the right order, which is HackMate's
   trade. A test compares the rules with HackMate's own selection, so the
-  check gives no false alarms when HackMate changes.
+  check gives no false alarms when HackMate changes;
+- **a hardware report for Anathema** (`hwprobe/anathema.py`), a research
+  project for macOS 27 without OpenCore. The verdicts come from its
+  database ([anathema-hwdb](https://github.com/summythq/anathema-hwdb), MIT
+  licence): the probe uses the same lookup order as their library (id with
+  subsystem, id, most specific class rule) and prepares the issue in their
+  template. The tests repeat, on the included copy, those of their library.
 
 ## Differences from the specification
 

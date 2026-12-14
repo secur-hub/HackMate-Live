@@ -53,7 +53,7 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
 2. **Scrivila su una chiavetta** in modalità immagine (Rufus «DD»,
    balenaEtcher, oppure):
    ```sh
-   sudo dd if=iso/hackmate-live-1.2.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.3-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Avvia il computer dalla chiavetta** e segui la guida.
 
@@ -129,7 +129,8 @@ Documentazione:
    allocato sul disco, «Install macOS»).
 
 Tasti: frecce e Invio; **F2** tastiera; **F9** menu (lingua, avvio diretto
-di HackMate o di Stambha, shell, riavvia, spegni). Su `Ctrl+Alt+F2` c'è sempre una shell di root.
+di HackMate o di Stambha, rapporto hardware per Anathema, shell, riavvia,
+spegni). Su `Ctrl+Alt+F2` c'è sempre una shell di root.
 
 Schermate reali, catturate dalla ISO avviata in QEMU:
 
@@ -176,6 +177,7 @@ rootfs-overlay/               file copiati tali e quali nel sistema live
     hwprobe/stambha.py        requisiti di Stambha confrontati con i fatti rilevati
     hwprobe/macos.py          quale versione di macOS conviene a questo computer
     hwprobe/kexts.py          quali kext deve avere la chiavetta di HackMate
+    hwprobe/anathema.py       rapporto hardware nel formato di Anathema (anathema-hwdb)
     check_deps.py             verifica le dipendenze Python di HackMate
   etc/hackmate-live/foot.ini  aspetto del terminale grafico
   etc/modprobe.d/, etc/profile.d/
@@ -329,7 +331,14 @@ Dagli stessi fatti nascono altre due risposte, entrambe solo informative:
   componente riconosciuto. Non scarica e non aggiunge nulla: aggiungere un
   kext vuol dire anche scriverlo in `config.plist` nell'ordine giusto, ed è
   il mestiere di HackMate. Un test confronta le regole con la selezione di
-  HackMate, così il controllo non dà falsi allarmi quando HackMate cambia.
+  HackMate, così il controllo non dà falsi allarmi quando HackMate cambia;
+- **un rapporto hardware per Anathema** (`hwprobe/anathema.py`), progetto
+  di ricerca per macOS 27 senza OpenCore. I giudizi vengono dal loro
+  database ([anathema-hwdb](https://github.com/summythq/anathema-hwdb),
+  licenza MIT): la sonda usa lo stesso ordine di ricerca della loro
+  libreria (identificativo con sottosistema, identificativo, regola di
+  classe più specifica) e prepara la segnalazione nel loro modello. I test
+  ripetono, sulla copia inclusa, quelli della loro libreria.
 
 ## Differenze rispetto alla specifica
 

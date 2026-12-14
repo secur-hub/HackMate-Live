@@ -16,7 +16,7 @@ import json
 import os
 import sys
 
-from . import i18n, upstream
+from . import anathema, i18n, upstream
 from .checks import run_checks, worst_level
 from .collect import collect
 from .i18n import N_, _
@@ -52,6 +52,14 @@ def _parser() -> argparse.ArgumentParser:
                        default=upstream.DEFAULT_SRC))
     p.add_argument("--root", metavar="DIR", default="/",
                    help=_("radice da cui leggere /sys, /proc e /dev (per alberi di prova)"))
+    p.add_argument("--anathema", action="store_true",
+                   help=_("rapporto hardware per Anathema (macOS 27, progetto di ricerca): solo questo, senza la "
+                          "scansione di HackMate"))
+    p.add_argument("--anathema-compat", metavar="FILE", default=None,
+                   help=_("compat.json di anathema-hwdb più recente di quello incluso"))
+    p.add_argument("--anathema-out", metavar="DIR", default=None,
+                   help=_("con --anathema, scrive anche i file da inviare (testo, pagina con il collegamento, elenco "
+                          "dei dispositivi)"))
     p.add_argument("--lang", metavar="it|en", default=None,
                    help=_("lingua dei testi: it (italiano) o en (inglese). Predefinita: $HML_LANG, altrimenti it"))
     return p
@@ -159,6 +167,29 @@ def main(argv: list[str] | None = None) -> int:
         i18n.set_language(previous)
 
 
+def _run_anathema(args: argparse.Namespace, facts: dict) -> int:
+    """The Anathema report on its own: it needs no HackMate scan, so it is quick."""
+    rep = anathema.report(facts, args.anathema_compat,
+                          version=None if os.path.abspath(args.root) == "/" else "")
+    if args.anathema_out:
+        rep["files"] = anathema.write_files(rep, args.anathema_out)
+    rep["text"] = anathema.render_text(rep)
+    rep["instructions"] = anathema.instructions()
+    if args.json:
+        json.dump(rep, sys.stdout, indent=2, ensure_ascii=False)
+        print()
+        return 0
+    print(anathema.render_text(rep))
+    print(anathema.instructions())
+    print()
+    print(_("Collegamento alla segnalazione già compilata:"))
+    print(rep["url"])
+    if rep.get("files"):
+        print()
+        print(_("File scritti in {path}").format(path=args.anathema_out))
+    return 0
+
+
 def _run(args: argparse.Namespace) -> int:
     if args.hackmate_src:
         upstream.set_src(args.hackmate_src)
@@ -166,6 +197,8 @@ def _run(args: argparse.Namespace) -> int:
     live = os.path.abspath(args.root) == "/"
 
     facts = collect(args.root, extra_pci_ids=(os.path.join(src, "assets", "data", "pci.ids"),))
+    if args.anathema:
+        return _run_anathema(args, facts)
 
     # HackMate's own view of the machine, when there is one to correct.
     profile = None

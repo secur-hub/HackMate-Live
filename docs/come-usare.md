@@ -30,11 +30,11 @@ La ISO va scritta "così com'è" (modalità immagine/DD), non copiata come file.
   la modalità scegli **«Scrivi in modalità Immagine DD»**. In alternativa
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, oppure dal Terminale
-  `sudo dd if=hackmate-live-1.2.1-x86_64.iso of=/dev/rdiskN bs=4m` (dove
+  `sudo dd if=hackmate-live-1.3-x86_64.iso of=/dev/rdiskN bs=4m` (dove
   `diskN` è la chiavetta, vedi `diskutil list`; smontala prima con
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.2.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.3-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (dove `/dev/sdX` è la chiavetta, vedi `lsblk`).
 
 Controlla sempre due volte il nome del disco: `dd` cancella senza chiedere.
@@ -319,6 +319,44 @@ funzionano, la sospensione vera non c'è, audio e Bluetooth sono recenti.
 Con il parametro di avvio `hml.stambha=0.6.5` si usa una versione precisa
 di Stambha invece dell'ultima.
 
+## Rapporto hardware per Anathema (progetto di ricerca)
+
+[Anathema](https://github.com/summythq/anathema) è un altro progetto per
+macOS 27 sui PC: avvia il kernel Intel di macOS con un proprio programma di
+avvio, senza OpenCore. **Non è una strada per installare**: secondo i suoi
+sviluppatori nessuno ha ancora avviato macOS 27.3 su un PC reale, e per
+capire su quali PC lavorare chiedono rapporti sull'hardware.
+
+HackMate-Live può prepararne uno: menu **F9** → «Rapporto hardware per
+Anathema». La guida:
+
+1. prova a scaricare il database aggiornato di Anathema
+   ([anathema-hwdb](https://github.com/summythq/anathema-hwdb)); senza
+   Internet usa la copia inclusa, e dice di quale giorno è;
+2. mostra, componente per componente, che cosa dice quel database:
+   funziona (provato su un PC reale), in parte, c'è un driver ma nessuno
+   l'ha provato, nessun driver;
+3. con «Salva su chiavetta USB» scrive tre file in una cartella
+   `Anathema-Rapporto` su una chiavetta formattata FAT32 o exFAT (non quella
+   di HackMate-Live). Non cancella nulla di ciò che c'è già.
+
+Da un computer con Internet apri `anathema-segnalazione.html` e premi il
+collegamento: si apre su GitHub la segnalazione già compilata nel loro
+modello (serve un account GitHub). Le ultime tre voci restano a te: che cosa
+hai provato, il risultato, i log; se non hai provato Anathema scrivi «not
+tried». Il file `anathema-dispositivi.txt` contiene tutti i dispositivi PCI
+nel formato che il loro strumento `hwdb check` legge.
+
+Il rapporto contiene modello del computer, scheda madre e versione del BIOS,
+processore e codici dei dispositivi. **Niente numeri di serie, UUID,
+indirizzi di rete o nomi utente**: la sonda non li legge.
+
+![Il rapporto per Anathema dal menu F9](img/12-rapporto-anathema.png)
+
+(Schermata presa in una macchina virtuale, senza Internet: per questo la
+guida avvisa che il computer è virtuale e usa la copia inclusa del
+database.)
+
 ## Tasti utili
 
 | Tasto | Cosa fa |
@@ -326,7 +364,7 @@ di Stambha invece dell'ultima.
 | Frecce, Tab | spostarsi; ↑ ↓ scorrono il testo quando è più lungo dello schermo |
 | Invio | confermare |
 | **F2** | cambiare tastiera |
-| **F9** | menu: ricomincia, lingua, avvia subito HackMate o Stambha, shell, riavvia, spegni |
+| **F9** | menu: ricomincia, lingua, avvia subito HackMate o Stambha, rapporto per Anathema, shell, riavvia, spegni |
 | Ctrl+Alt+F2 | una shell di root su un'altra console (Ctrl+Alt+F1 per tornare) |
 
 ## Se qualcosa non va

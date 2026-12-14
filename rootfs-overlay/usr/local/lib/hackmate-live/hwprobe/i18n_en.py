@@ -771,6 +771,58 @@ EN: dict[str, str] = {
     'È una stima dai componenti, non una misura: in ogni caso macOS con Stambha è più lento che su un vero Mac.':
         'It is an estimate from the parts, not a measurement: in any case macOS with Stambha is slower than on a real Mac.',
     'A favore: {list}.': 'In its favour: {list}.',
+    # ------------------------------------------------------------------ anathema.py
+    "anathema-segnalazione.txt": "anathema-report.txt",
+    "anathema-segnalazione.html": "anathema-report.html",
+    "anathema-dispositivi.txt": "anathema-devices.txt",
+    "supportato (provato su un PC reale)": "supported (tried on a real PC)",
+    "supportato in parte": "partly supported",
+    "non ancora provato": "not tried yet",
+    "non supportato": "not supported",
+    "funziona (provato su un PC reale)": "works (tried on a real PC)",
+    "in parte, o provato su un solo PC": "partly, or tried on one PC only",
+    "c'è un driver, ma nessuno l'ha provato": "there is a driver, but nobody has tried it",
+    "nessun driver": "no driver",
+    "Giudizi dal database di Anathema scaricato adesso.":
+        "Verdicts from Anathema's database, downloaded just now.",
+    "Giudizi dalla copia del database di Anathema inclusa in HackMate-Live ({date}): "
+    "senza Internet non posso aggiornarla.":
+        "Verdicts from the copy of Anathema's database included in HackMate-Live ({date}): "
+        "without the Internet I cannot update it.",
+    "RAPPORTO HARDWARE PER ANATHEMA (macOS 27, progetto di ricerca)":
+        "HARDWARE REPORT FOR ANATHEMA (macOS 27, research project)",
+    "Anathema è un progetto separato, ancora sperimentale: nessuno ha ancora avviato macOS 27.3 "
+    "su un PC reale. Questo rapporto serve ai suoi sviluppatori e non installa nulla.":
+        "Anathema is a separate project, still experimental: nobody has booted macOS 27.3 on a real PC "
+        "yet. This report is for its developers and installs nothing.",
+    "Attenzione: questo è un computer virtuale. Agli sviluppatori servono rapporti da PC reali.":
+        "Note: this is a virtual computer. The developers need reports from real PCs.",
+    "Computer: {name}": "Computer model: {name}",
+    "Scheda madre: {name}": "Motherboard: {name}",
+    "Dispositivi: {s} funzionano, {p} in parte, {u} da provare, {n} senza driver.":
+        "Devices: {s} work, {p} partly, {u} to be tried, {n} without a driver.",
+    "Come inviarlo: da un computer con Internet apri il file «{page}» e premi il collegamento: si "
+    "apre su GitHub la segnalazione già compilata (serve un account GitHub). Completa le ultime tre "
+    "voci, che restano a te: che cosa hai provato, il risultato e i log. Se non hai provato Anathema, "
+    "scrivi «not tried». In alternativa copia il testo qui sotto in una nuova segnalazione su "
+    "{repo}/issues.":
+        "How to send it: on a computer with the Internet open the file \"{page}\" and click the link: "
+        "the report opens on GitHub already filled in (a GitHub account is needed). Complete the last three "
+        "items, which are up to you: what you tried, the result and the logs. If you have not tried "
+        "Anathema, write \"not tried\". Otherwise copy the text below into a new issue at {repo}/issues.",
+    "Collegamento alla segnalazione già compilata:": "Link to the report, already filled in:",
+    "Rapporto hardware per Anathema": "Hardware report for Anathema",
+    "Apri la segnalazione già compilata su GitHub": "Open the filled-in report on GitHub",
+    # __main__.py (--anathema)
+    "rapporto hardware per Anathema (macOS 27, progetto di ricerca): solo questo, senza la "
+    "scansione di HackMate":
+        "hardware report for Anathema (macOS 27, research project): only this, without HackMate's scan",
+    "compat.json di anathema-hwdb più recente di quello incluso":
+        "an anathema-hwdb compat.json newer than the included one",
+    "con --anathema, scrive anche i file da inviare (testo, pagina con il collegamento, elenco "
+    "dei dispositivi)":
+        "with --anathema, also writes the files to send (text, page with the link, device list)",
+    "File scritti in {path}": "Files written to {path}",
     # ------------------------------------------------------------------ macos.py
     "nessuna: prima vanno risolti gli ostacoli segnalati": "none: the obstacles reported have to be solved first",
     "{name} (con dei limiti)": "{name} (with some limits)",

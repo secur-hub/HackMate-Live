@@ -30,11 +30,11 @@ The ISO must be written "as is" (image/DD mode), not copied as a file.
   for the mode choose **"Write in DD Image mode"**. Alternatively
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, or from the Terminal
-  `sudo dd if=hackmate-live-1.2.1-x86_64.iso of=/dev/rdiskN bs=4m` (where
+  `sudo dd if=hackmate-live-1.3-x86_64.iso of=/dev/rdiskN bs=4m` (where
   `diskN` is the stick, see `diskutil list`; unmount it first with
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.2.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.3-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (where `/dev/sdX` is the stick, see `lsblk`).
 
 Always double-check the disk name: `dd` erases without asking.
@@ -321,6 +321,43 @@ do not work, there is no real sleep, sound and Bluetooth are new.
 The boot parameter `hml.stambha=0.6.5` uses that exact Stambha version
 instead of the latest.
 
+## Hardware report for Anathema (research project)
+
+[Anathema](https://github.com/summythq/anathema) is another project for
+macOS 27 on PCs: it boots macOS's Intel kernel with its own boot loader,
+without OpenCore. **It is not a route to install**: according to its
+developers nobody has booted macOS 27.3 on a real PC yet, and to know which
+PCs to work on they ask for hardware reports.
+
+HackMate-Live can prepare one: **F9** menu → "Hardware report for
+Anathema". The guide:
+
+1. tries to download Anathema's updated database
+   ([anathema-hwdb](https://github.com/summythq/anathema-hwdb)); without the
+   Internet it uses the included copy, and says which day it is from;
+2. shows, part by part, what that database says: works (tried on a real
+   PC), partly, there is a driver but nobody has tried it, no driver;
+3. with "Save to a USB stick" writes three files in an `Anathema-Report`
+   folder on a stick formatted FAT32 or exFAT (not the HackMate-Live one).
+   It erases nothing that is already there.
+
+On a computer with the Internet open `anathema-report.html` and click the
+link: the report opens on GitHub already filled in with their template (a
+GitHub account is needed). The last three items are up to you: what you
+tried, the result, the logs; if you have not tried Anathema write "not
+tried". The `anathema-devices.txt` file holds every PCI device in the format
+their `hwdb check` tool reads.
+
+The report holds the computer model, motherboard and BIOS version,
+processor and device codes. **No serial numbers, UUIDs, network addresses
+or user names**: the probe does not read them.
+
+![The report for Anathema from the F9 menu (Italian)](img/12-rapporto-anathema.png)
+
+(Screen taken in a virtual machine without the Internet: that is why the
+guide warns that the computer is virtual and uses the included copy of the
+database.)
+
 ## Useful keys
 
 | Key | What it does |
@@ -328,7 +365,7 @@ instead of the latest.
 | Arrows, Tab | move around; ↑ ↓ scroll the text when it is longer than the screen |
 | Enter | confirm |
 | **F2** | change keyboard layout |
-| **F9** | menu: start over, language, start HackMate or Stambha now, shell, reboot, power off |
+| **F9** | menu: start over, language, start HackMate or Stambha now, report for Anathema, shell, reboot, power off |
 | Ctrl+Alt+F2 | a root shell on another console (Ctrl+Alt+F1 to go back) |
 
 ## If something goes wrong

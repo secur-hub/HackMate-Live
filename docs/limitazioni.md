@@ -239,6 +239,28 @@ non lo sostituisce e non lo modifica.
   smette semplicemente di mostrare quel confronto.
 - Non provato con una chiavetta scritta davvero da HackMate su un PC reale.
 
+## Limiti del rapporto per Anathema
+
+- **I giudizi sono di Anathema, non nostri.** Vengono dal loro database,
+  che si basa su quale driver di Apple reclama un dispositivo e sui pochi
+  risultati provati davvero. «C'è un driver» non vuol dire che funzioni:
+  lo scrivono loro stessi.
+- **La copia inclusa invecchia.** Il file di compatibilità non è ancora
+  sul ramo principale del loro database (dicembre 2026): HackMate-Live
+  include la copia del 13 dicembre 2026 (commit `248655e`) e prova a
+  scaricare quella aggiornata dall'indirizzo che i loro installer useranno.
+  Finché non viene pubblicata lì, si usa la copia inclusa.
+- **Il rapporto non viene inviato da HackMate-Live.** La live non ha un
+  browser: si salva su una chiavetta e si invia da un altro computer, con un
+  proprio account GitHub.
+- **Si controllano le stesse classi di dispositivi del loro installer**
+  (dischi, rete, scheda video, audio, controller USB) più gli adattatori
+  Bluetooth e di rete USB. L'elenco completo dei dispositivi PCI è nel file
+  a parte.
+- Verificato con test automatici e in macchina virtuale; il formato della
+  segnalazione è quello del loro modello, ma nessuna segnalazione vera è
+  stata inviata da qui.
+
 ## Limiti della sonda hardware (`hwprobe`)
 
 La sonda legge direttamente CPUID, spazio di configurazione PCI, tabelle
