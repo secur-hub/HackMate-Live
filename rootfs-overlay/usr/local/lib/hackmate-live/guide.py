@@ -159,6 +159,8 @@ ModalScreen { align: center middle; background: #010409 70%; }
 .dialog-title { color: #58a6ff; text-style: bold; margin: 0 0 1 0; }
 .dialog-actions { height: auto; margin: 1 0 0 0; }
 .dialog-actions Button { margin: 0 2 0 0; }
+#ana-box { width: 110; height: 90%; }
+#ana-box VerticalScroll { height: 1fr; max-height: 100%; }
 .dialog Input { margin: 1 0 0 0; }
 """
 
@@ -275,6 +277,92 @@ class PasswordModal(ModalScreen[str]):
 
     def action_cancel(self) -> None:
         self.dismiss("")
+
+
+class AnathemaModal(ModalScreen[None]):
+    """Rapporto hardware per Anathema (macOS 27, progetto di ricerca): lo
+    prepara la sonda, si legge qui e si salva su una chiavetta USB per inviarlo
+    da un altro computer. Non installa e non modifica nulla."""
+
+    BINDINGS = [Binding("escape", "close", show=False)]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog", id="ana-box"):
+            yield Static(L("Rapporto hardware per Anathema", "Hardware report for Anathema"), classes="dialog-title")
+            with VerticalScroll(id="ana-scroll"):
+                yield Static(L("Preparo il rapporto: provo anche a scaricare il database aggiornato di Anathema...",
+                               "Preparing the report: I am also trying to download Anathema's updated database..."),
+                             id="ana-text")
+            yield Static("", id="ana-msg")
+            with Horizontal(classes="dialog-actions"):
+                yield Button(L("Salva su chiavetta USB", "Save to a USB stick"), id="save", disabled=True)
+                yield Button(L("Chiudi", "Close"), id="close", variant="primary")
+
+    def on_mount(self) -> None:
+        self._files: list[str] = []
+        self.query_one("#close", Button).focus()
+        self.prepare()
+
+    @work(thread=True, exclusive=True, group="anathema")
+    def prepare(self) -> None:
+        doc = hs.anathema_report()
+        self.app.call_from_thread(self._show, doc)
+
+    def _show(self, doc: dict) -> None:
+        if doc.get("error"):
+            self.query_one("#ana-text", Static).update(f"{self.app.sym.badge('warn')} {escape(doc['error'])}")
+            return
+        intro = L("Anathema è un altro progetto per macOS 27 sui PC: usa un proprio programma di avvio, senza "
+                  "OpenCore. È ricerca, non una strada per installare: i suoi sviluppatori chiedono rapporti "
+                  "sull'hardware per capire su quali PC lavorare. Questo rapporto contiene solo modelli e codici "
+                  "dei componenti: niente numeri di serie, indirizzi di rete o nomi utente.",
+                  "Anathema is another project for macOS 27 on PCs: it uses its own boot loader, without "
+                  "OpenCore. It is research, not a route to install: its developers ask for hardware reports to "
+                  "know which PCs to work on. This report holds only models and component codes: no serial "
+                  "numbers, network addresses or user names.")
+        text = "\n".join([intro, "", escape(doc.get("text", "")).rstrip(), "", escape(doc.get("instructions", ""))])
+        self.query_one("#ana-text", Static).update(text)
+        self._files = [f for f in doc.get("files") or [] if isinstance(f, str)]
+        self.query_one("#save", Button).disabled = not self._files
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "save":
+            self.choose_target()
+        else:
+            self.dismiss(None)
+
+    def choose_target(self) -> None:
+        targets = hs.save_targets()
+        if not targets:
+            self.query_one("#ana-msg", Static).update(f"{self.app.sym.badge('warn')} " + L(
+                "Inserisci una chiavetta USB formattata FAT32 o exFAT (non quella di HackMate-Live) e premi di "
+                "nuovo «Salva». Non viene cancellato nulla.",
+                "Plug in a USB stick formatted FAT32 or exFAT (not the HackMate-Live one) and press \"Save\" "
+                "again. Nothing is erased."))
+            return
+        kinds = {t["part"]: t.get("fstype") or "vfat" for t in targets}
+        if len(targets) == 1:
+            self.save(targets[0]["part"], kinds[targets[0]["part"]])
+            return
+        choices = [(t["part"], f"{t['part']}  {t['label'] or t['model']}  ({hs.human_size(t['size'])})")
+                   for t in targets]
+        self.app.push_screen(ChoiceModal(L("Su quale chiavetta salvo?", "Which stick should I save to?"), choices),
+                             lambda part: self.save(part, kinds[part]) if part else None)
+
+    @work(thread=True, exclusive=True, group="anathema-save")
+    def save(self, part: str, fstype: str = "vfat") -> None:
+        self.app.call_from_thread(self.query_one("#ana-msg", Static).update,
+                                  f"{self.app.sym.badge('wait')} " + L("Salvo...", "Saving..."))
+        ok, msg = hs.copy_files_to_partition(part, self._files, L("Anathema-Rapporto", "Anathema-Report"), fstype)
+        self.app.call_from_thread(self.query_one("#ana-msg", Static).update,
+                                  f"{self.app.sym.badge('ok' if ok else 'warn')} {escape(msg)}")
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+    def on_key(self, event) -> None:
+        if event.key in ("left", "right") and isinstance(self.focused, Button):
+            (self.focus_previous if event.key == "left" else self.focus_next)()
 
 
 # --------------------------------------------------------------------------
@@ -1057,6 +1145,11 @@ class HwScreen(StepScreen):
                 widgets.append(Static(L("A favore: ", "In its favour: ") + ", ".join(helps) + ".", classes="indent"))
             if speed.get("note"):
                 widgets.append(Static(f"[{C_DIM}]{escape(str(speed['note']))}[/]", classes="indent"))
+        widgets.append(Static(f"[{C_DIM}]" + L(
+            "Segui anche Anathema, un altro progetto di ricerca per macOS 27? Dal menu F9 puoi preparare un "
+            "rapporto hardware per i suoi sviluppatori.",
+            "Do you also follow Anathema, another research project for macOS 27? From the F9 menu you can "
+            "prepare a hardware report for its developers.") + "[/]", classes="note"))
         return widgets
 
     def _choose_route(self) -> None:
@@ -2058,6 +2151,8 @@ class Guide(App):
             ("hackmate", L("Avvia subito HackMate (salta la guida)", "Start HackMate now (skip the guide)")),
             ("stambha", L("Avvia subito Stambha, per macOS 27 (salta la guida)",
                           "Start Stambha now, for macOS 27 (skip the guide)")),
+            ("anathema", L("Rapporto hardware per Anathema (macOS 27, ricerca)",
+                           "Hardware report for Anathema (macOS 27, research)")),
             ("shell", L("Apri una shell di root (per esperti)", "Open a root shell (for experts)")),
             ("reboot", L("Riavvia il computer", "Reboot the computer")),
             ("poweroff", L("Spegni il computer", "Power off the computer")),
@@ -2073,6 +2168,8 @@ class Guide(App):
                 if key != route_of(self):
                     self.state.pop("target", None)
                 self.start_tool(key)
+            elif key == "anathema":
+                self.set_timer(0.1, lambda: self.push_screen(AnathemaModal()))
             elif key == "shell":
                 self.finish(EXIT_SHELL)
             elif key == "reboot":

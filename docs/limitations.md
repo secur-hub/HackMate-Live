@@ -233,6 +233,26 @@ it neither replaces nor modifies it.
   stops showing that comparison.
 - Not tried with a stick really written by HackMate on a real PC.
 
+## Limits of the report for Anathema
+
+- **The verdicts are Anathema's, not ours.** They come from its database,
+  which is based on which Apple driver claims a device and on the few
+  results really tried. "There is a driver" does not mean it works: they
+  say so themselves.
+- **The included copy ages.** The compatibility file is not on the main
+  branch of their database yet (December 2026): HackMate-Live includes the
+  copy of 13 December 2026 (commit `248655e`) and tries to download the
+  updated one from the address their installers will use. Until it is
+  published there, the included copy is used.
+- **HackMate-Live does not send the report.** The live system has no
+  browser: it is saved to a stick and sent from another computer, with
+  one's own GitHub account.
+- **The same device classes as their installer are checked** (disks,
+  network, graphics, audio, USB controllers) plus USB Bluetooth and network
+  adapters. The full list of PCI devices is in the separate file.
+- Verified with automated tests and in a virtual machine; the issue follows
+  their template, but no real issue was sent from here.
+
 ## Limits of the hardware probe (`hwprobe`)
 
 The probe reads CPUID, PCI configuration space, SMBIOS and ACPI tables, HDA

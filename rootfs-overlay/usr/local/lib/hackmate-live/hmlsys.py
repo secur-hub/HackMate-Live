@@ -654,6 +654,113 @@ def copy_report_to_stick(report_dir: Path, part: str = "") -> tuple[bool, str]:
 
 
 # --------------------------------------------------------------------------
+# Rapporto hardware per Anathema (macOS 27, progetto di ricerca)
+# --------------------------------------------------------------------------
+
+ANATHEMA_URL = "https://raw.githubusercontent.com/summythq/anathema-hwdb/main/data/compat.json"
+ANATHEMA_COMPAT = RUN / "anathema-compat.json"
+ANATHEMA_DIR = RUN / "anathema"
+
+
+def fetch_anathema_compat(timeout: int = 20) -> Path | None:
+    """Scarica il compat.json più recente di anathema-hwdb. Senza rete, o se il
+    file non c'è ancora o non ha la forma attesa, None: la sonda usa la copia
+    inclusa. Il file vecchio non viene mai sostituito da uno guasto."""
+    part = RUN / "anathema-compat.part"
+    RUN.mkdir(parents=True, exist_ok=True)
+    rc, out = run(["curl", "-fsSL", "--max-time", str(timeout), "-o", str(part), ANATHEMA_URL], timeout=timeout + 5)
+    if rc != 0:
+        log(f"anathema compat: curl {rc} {out.strip()[:200]}")
+        part.unlink(missing_ok=True)
+        return ANATHEMA_COMPAT if ANATHEMA_COMPAT.is_file() else None
+    try:
+        import sys
+        if str(LIB) not in sys.path:
+            sys.path.insert(0, str(LIB))
+        from hwprobe.anathema import valid_compat
+        ok = valid_compat(json.loads(part.read_text(encoding="utf-8")))
+    except (OSError, ValueError, ImportError) as exc:
+        log(f"anathema compat: {exc}")
+        ok = False
+    if not ok:
+        part.unlink(missing_ok=True)
+        return ANATHEMA_COMPAT if ANATHEMA_COMPAT.is_file() else None
+    part.replace(ANATHEMA_COMPAT)
+    return ANATHEMA_COMPAT
+
+
+def anathema_report(online: bool = True) -> dict:
+    """Il rapporto della sonda (python3 -m hwprobe --anathema), con i file da
+    inviare scritti in ANATHEMA_DIR. In caso di errore {'error': testo}."""
+    compat = fetch_anathema_compat() if online else None
+    run(["rm", "-rf", str(ANATHEMA_DIR)], timeout=10)
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(LIB) + (":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    cmd = ["python3", "-m", "hwprobe", "--lang", get_lang(), "--anathema", "--json",
+           "--anathema-out", str(ANATHEMA_DIR)]
+    if compat:
+        cmd += ["--anathema-compat", str(compat)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env,
+                              errors="replace", check=False, cwd="/")
+        doc = json.loads(proc.stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        log(f"anathema report: {exc}")
+        return {"error": L("Non sono riuscito a preparare il rapporto.", "I could not prepare the report.")}
+    if proc.stderr.strip():
+        log("anathema report stderr: " + proc.stderr.strip()[-1000:])
+    return doc if isinstance(doc, dict) else {"error": L("Rapporto non valido.", "Invalid report.")}
+
+
+def save_targets() -> list[dict]:
+    """Partizioni FAT32 o exFAT delle chiavette USB su cui si può scrivere un
+    file: esclusa quella da cui è partito HackMate-Live.
+    [{'part': '/dev/sdb1', 'label', 'fstype', 'model', 'size'}]"""
+    out = []
+    for disk in usb_disks():
+        if disk.get("boot"):
+            continue
+        for p in disk.get("parts") or []:
+            if p.get("fstype") in ("vfat", "exfat") and (p.get("size") or 0) >= 1_000_000 and p.get("name"):
+                out.append({"part": f"/dev/{p['name']}", "label": p.get("label") or "", "fstype": p["fstype"],
+                            "model": disk.get("model") or "", "size": p.get("size") or 0})
+    return out
+
+
+def copy_files_to_partition(part: str, files: list[str], folder: str, fstype: str = "vfat") -> tuple[bool, str]:
+    """Copia dei file in una cartella di una partizione FAT32/exFAT, poi la
+    smonta. Non formatta e non cancella nulla di ciò che c'era. Il tipo va
+    indicato: il modulo exfat del kernel si carica solo se richiesto per nome."""
+    if not part.startswith("/dev/") or "/" in folder or not folder or fstype not in ("vfat", "exfat"):
+        return False, L("Destinazione non valida.", "Invalid destination.")
+    mnt = RUN / "mnt-save"
+    mnt.mkdir(parents=True, exist_ok=True)
+    rc, out = run(["mount", "-t", fstype, "-o", "rw", part, str(mnt)], timeout=20)
+    if rc != 0:
+        log(f"mount {part}: {out.strip()}")
+        return False, L("Non riesco ad aprire la chiavetta: se è aperta altrove, toglila e rimettila.",
+                        "The stick could not be opened: if it is in use elsewhere, unplug it and plug it back.")
+    ok = True
+    try:
+        dest = mnt / folder
+        dest.mkdir(exist_ok=True)
+        for f in files:
+            rc, out = run(["cp", str(f), str(dest)], timeout=60)
+            ok = ok and rc == 0
+    except OSError as exc:
+        log(f"save {part}: {exc}")
+        ok = False
+    finally:
+        run(["sync"], timeout=60)
+        run(["umount", str(mnt)], timeout=30)
+    if not ok:
+        return False, L("Copia non riuscita (chiavetta piena o protetta da scrittura?).",
+                        "The copy failed (stick full or write-protected?).")
+    return True, L(f"Salvato sulla chiavetta, nella cartella «{folder}» ({part}). Ora puoi toglierla.",
+                   f'Saved on the stick, in the "{folder}" folder ({part}). You can unplug it now.')
+
+
+# --------------------------------------------------------------------------
 # Rilevazione hardware (pacchetto hwprobe, in un processo separato)
 # --------------------------------------------------------------------------
 

@@ -313,5 +313,99 @@ class HackMateStick(unittest.TestCase):
             self.assertEqual(hs.compare_macos(build, hw)["relation"], "unknown")
 
 
+class AnathemaHelpers(unittest.TestCase):
+    """Rapporto per Anathema: download del database, chiavette su cui salvare,
+    copia dei file. Nessuna rete e nessun disco veri."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="hml-anathema-"))
+        self._saved = (hs.run, hs.usb_disks, hs.ANATHEMA_COMPAT, hs.RUN)
+        hs.RUN = self.tmp
+        hs.ANATHEMA_COMPAT = self.tmp / "anathema-compat.json"
+        self.calls = []
+
+    def tearDown(self):
+        hs.run, hs.usb_disks, hs.ANATHEMA_COMPAT, hs.RUN = self._saved
+
+    def _curl(self, content, rc=0):
+        def fake(cmd, timeout=15, input_text=None):
+            self.calls.append(cmd)
+            if cmd[0] == "curl" and rc == 0:
+                Path(cmd[cmd.index("-o") + 1]).write_text(content, encoding="utf-8")
+            return rc, ""
+        hs.run = fake
+
+    def _valid(self):
+        import json
+        from hwprobe import anathema
+        return json.dumps(anathema.load_compat()[0])
+
+    def test_download_kept_only_when_valid(self):
+        self._curl(self._valid())
+        self.assertEqual(hs.fetch_anathema_compat(), hs.ANATHEMA_COMPAT)
+        self.assertIn(hs.ANATHEMA_URL, self.calls[0])
+        good = hs.ANATHEMA_COMPAT.read_text(encoding="utf-8")
+        # a broken or unexpected file never replaces the good one, and a failed download keeps it too
+        for content, rc in (("<html>404</html>", 0), ('{"meta": {"schema": 9}}', 0), ("", 22)):
+            self._curl(content, rc)
+            self.assertEqual(hs.fetch_anathema_compat(), hs.ANATHEMA_COMPAT)
+            self.assertEqual(hs.ANATHEMA_COMPAT.read_text(encoding="utf-8"), good)
+        self.assertFalse((self.tmp / "anathema-compat.part").exists())
+
+    def test_no_download_no_file(self):
+        self._curl("", rc=6)                        # no network
+        self.assertIsNone(hs.fetch_anathema_compat())
+        self._curl("not json")
+        self.assertIsNone(hs.fetch_anathema_compat())
+
+    def test_save_targets(self):
+        hs.usb_disks = lambda: [
+            {"name": "sda", "boot": True, "model": "Live", "parts": [
+                {"name": "sda2", "label": "EFI", "fstype": "vfat", "size": 3_000_000}]},
+            {"name": "sdb", "boot": False, "model": "SanDisk Ultra", "parts": [
+                {"name": "sdb1", "label": "DATI", "fstype": "exfat", "size": 60_000_000_000},
+                {"name": "sdb2", "label": "", "fstype": "ntfs", "size": 1_000_000_000}]},
+            {"name": "sdc", "boot": False, "model": "Kingston", "parts": [
+                {"name": "sdc1", "label": "HACKINTOSH", "fstype": "vfat", "size": 30_000_000_000},
+                {"name": "sdc2", "label": "", "fstype": "vfat", "size": 512}]},
+        ]
+        parts = [t["part"] for t in hs.save_targets()]
+        self.assertEqual(parts, ["/dev/sdb1", "/dev/sdc1"])       # never the live stick, never NTFS
+
+    def test_copy_files(self):
+        src = self.tmp / "a.txt"
+        src.write_text("x")
+        mounted = []
+
+        def fake(cmd, timeout=15, input_text=None):
+            self.calls.append(cmd)
+            if cmd[0] == "mount":
+                mounted.append(cmd[-1])
+            elif cmd[0] == "cp":
+                import shutil
+                shutil.copy(cmd[1], cmd[2])
+            return 0, ""
+        hs.run = fake
+        ok, msg = hs.copy_files_to_partition("/dev/sdb1", [str(src)], "Anathema-Rapporto")
+        self.assertTrue(ok, msg)
+        self.assertTrue((Path(mounted[0]) / "Anathema-Rapporto" / "a.txt").is_file())
+        self.assertEqual([c[0] for c in self.calls], ["mount", "cp", "sync", "umount"])
+        self.calls[1:] = []
+        self.assertNotIn("mkfs", " ".join(" ".join(c) for c in self.calls))
+        self.assertEqual(self.calls[0][:3], ["mount", "-t", "vfat"])
+        self.calls.clear()
+        self.assertTrue(hs.copy_files_to_partition("/dev/sdb1", [str(src)], "Anathema-Rapporto", "exfat")[0])
+        self.assertEqual(self.calls[0][:3], ["mount", "-t", "exfat"])
+        for part, folder, kind in (("sdb1", "x", "vfat"), ("/dev/sdb1", "../x", "vfat"), ("/dev/sdb1", "", "vfat"),
+                                   ("/dev/sdb1", "x", "ntfs")):
+            self.assertFalse(hs.copy_files_to_partition(part, [str(src)], folder, kind)[0])
+
+    def test_copy_reports_a_mount_failure(self):
+        hs.run = lambda cmd, timeout=15, input_text=None: (32, "wrong fs type") if cmd[0] == "mount" else (0, "")
+        ok, msg = hs.copy_files_to_partition("/dev/sdb1", ["/x"], "Anathema-Rapporto")
+        self.assertFalse(ok)
+        self.assertIn("chiavetta", msg)
+
+
 if __name__ == "__main__":
     unittest.main()
