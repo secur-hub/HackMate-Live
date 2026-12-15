@@ -81,7 +81,7 @@ class Expected(KextCase):
         self.assertNotIn("kext-audio", by_id)
         self.use_stub_hackmate()
         _doc, by_id, _profile = self.expected(fx.build_desktop_z390, fx.hackmate_profile_z390, "b")
-        self.assertEqual(by_id["kext-audio"]["any_of"], ["AppleALC", "VoodooHDA"])
+        self.assertEqual(by_id["kext-audio"]["any_of"], ["AppleALC", "VoodooHDA", "IOAudioHDA"])
         self.assertIn("ALC1220", by_id["kext-audio"]["what"])
 
     def test_garbage_never_raises(self):
@@ -172,6 +172,7 @@ class Upstream(KextCase):
         for _name, build, profile_of in MACHINES[:1] + MACHINES[3:4]:
             doc, _by_id, _profile = self.expected(build, profile_of, _name)
             names |= {n for i in doc["items"] for n in i["any_of"]}
+        names -= kexts.NOT_FROM_HACKMATE
         self.assertEqual(sorted(n for n in names if n not in catalogue), [])
 
     def test_user_generated_kexts_are_not_expected(self):

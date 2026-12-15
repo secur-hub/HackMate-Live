@@ -195,10 +195,11 @@ def limits(facts: dict, profile: dict) -> list[dict]:
         chip = profile.get("audio_codec") or f"{codec.get('vendor', '')} {codec.get('model', '')}".strip()
         out.append(_limit(
             "audio", "15", _("Audio integrato: in macOS Tahoe (26) resta muto"),
-            _("{name}: in macOS Tahoe Apple ha tolto il driver audio (AppleHDA) su cui si appoggia AppleALC. "
-              "Casse, cuffie e microfono del computer non funzionano finché non si modifica il sistema dopo "
-              "l'installazione; funzionano invece l'audio via HDMI/DisplayPort e le periferiche audio "
-              "USB.").format(name=chip or _("Chip audio"))))
+            _("{name}: in macOS Tahoe Apple ha tolto il driver audio (AppleHDA) su cui si appoggia AppleALC, "
+              "quindi con la configurazione di HackMate casse, cuffie e microfono del computer restano muti; "
+              "funzionano invece l'audio via HDMI/DisplayPort e le periferiche audio USB. Esiste un driver "
+              "nuovo, IOAudioHDA, che su alcuni PC li fa funzionare anche in Tahoe: è sperimentale, e a fine "
+              "lavoro posso provarlo sulla chiavetta.").format(name=chip or _("Chip audio"))))
     return out
 
 

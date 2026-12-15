@@ -51,6 +51,9 @@ ETHERNET = {
 _WIRELESS = {"itlwm", "AirportItlwm", "IntelBluetoothFirmware", "IntelBTPatcher", "IntelBluetoothInjector",
              "BlueToolFixup", "AirportBrcmFixup", "BrcmPatchRAM", "BrcmPatchRAM2", "BrcmPatchRAM3",
              "BrcmFirmwareData", "BrcmFirmwareRepo", "BrcmBluetoothInjector", "ATH9KFixup"}
+# Kexts that HackMate-Live itself may put on the stick (hmlaudio: IOAudioHDA for Tahoe), so they are
+# not in HackMate's catalogue.
+NOT_FROM_HACKMATE = frozenset({"IOAudioHDA"})
 WIRELESS_IDS = ("kext-wifi", "kext-bluetooth")
 
 
@@ -117,7 +120,7 @@ def _rules(facts: dict, profile: dict, out: list[dict]) -> None:
         name = profile.get("audio_codec") or f"{codec.get('vendor', '')} {codec.get('model', '')}".strip()
         # HackMate leaves AppleALC out for a codec it has no layout for.
         if upstream.alc_supported(name) is True:
-            out.append(_item("audio", "info", ["AppleALC", "VoodooHDA"], _("Audio integrato: {name}").format(name=name),
+            out.append(_item("audio", "info", ["AppleALC", "VoodooHDA", "IOAudioHDA"], _("Audio integrato: {name}").format(name=name),
                              _("senza, casse, cuffie e microfono del computer restano muti")))
 
     if laptop:

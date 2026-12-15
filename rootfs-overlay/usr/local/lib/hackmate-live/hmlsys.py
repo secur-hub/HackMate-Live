@@ -857,11 +857,12 @@ def verify_stick() -> dict:
     """Controlla (in sola lettura) che la chiavetta contenga ciò che serve.
 
     {'found': bool, 'part': str, 'opencore': bool, 'config': bool, 'recovery': bool,
-     'kexts': [nomi] | None}
+     'kexts': [nomi] | None, 'audio': hmlaudio.state_from(...) | None}
     'kexts' sono i driver di macOS trovati in EFI/OC/Kexts (None se la
     cartella non si legge).
     """
-    res = {"found": False, "part": "", "opencore": False, "config": False, "recovery": False, "kexts": None}
+    res = {"found": False, "part": "", "opencore": False, "config": False, "recovery": False, "kexts": None,
+           "audio": None}
     run(["udevadm", "settle", "--timeout=5"], timeout=8)
     part = find_partition_by_label("HACKINTOSH")
     if not part:
@@ -883,6 +884,11 @@ def verify_stick() -> dict:
         except OSError:
             res["recovery"] = False
         res["kexts"] = list_kexts(mnt / "EFI/OC/Kexts")
+        try:
+            import hmlaudio
+            res["audio"] = hmlaudio.state_from(mnt / "EFI/OC")
+        except Exception as exc:  # noqa: BLE001 - the audio option is optional
+            log(f"verify audio: {exc}")
     finally:
         run(["umount", str(mnt)], timeout=30)
     return res

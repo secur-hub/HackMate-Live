@@ -844,13 +844,15 @@ EN: dict[str, str] = {
         "{name}: the Radeon HD 7000/8000 and the R7/R9 200 and 300 series only have a driver up to macOS "
         "Monterey (12).",
     "Audio integrato: in macOS Tahoe (26) resta muto": "Built-in audio: silent in macOS Tahoe (26)",
-    "{name}: in macOS Tahoe Apple ha tolto il driver audio (AppleHDA) su cui si appoggia AppleALC. "
-    "Casse, cuffie e microfono del computer non funzionano finché non si modifica il sistema dopo "
-    "l'installazione; funzionano invece l'audio via HDMI/DisplayPort e le periferiche audio "
-    "USB.":
-        "{name}: in macOS Tahoe Apple removed the audio driver (AppleHDA) that AppleALC builds on. The "
-        "computer's speakers, headphones and microphone do not work until the system is modified after the "
-        "installation; audio over HDMI/DisplayPort and USB audio devices do work.",
+    "{name}: in macOS Tahoe Apple ha tolto il driver audio (AppleHDA) su cui si appoggia AppleALC, "
+    "quindi con la configurazione di HackMate casse, cuffie e microfono del computer restano muti; "
+    "funzionano invece l'audio via HDMI/DisplayPort e le periferiche audio USB. Esiste un driver "
+    "nuovo, IOAudioHDA, che su alcuni PC li fa funzionare anche in Tahoe: è sperimentale, e a fine "
+    "lavoro posso provarlo sulla chiavetta.":
+        "{name}: in macOS Tahoe Apple removed the audio driver (AppleHDA) that AppleALC builds on, so with "
+        "HackMate's configuration the computer's speakers, headphones and microphone stay silent; audio over "
+        "HDMI/DisplayPort and USB audio devices do work. A new driver, IOAudioHDA, makes them work in Tahoe on "
+        "some PCs: it is experimental, and at the end I can try it on the stick.",
     "Chip audio": "Audio chip",
     "Nessuna versione avrà l'accelerazione grafica": "No version will have graphics acceleration",
     "Su questo computer manca una scheda video con driver macOS (vedi gli avvisi): "
