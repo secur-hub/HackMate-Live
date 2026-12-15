@@ -239,6 +239,25 @@ non lo sostituisce e non lo modifica.
   smette semplicemente di mostrare quel confronto.
 - Non provato con una chiavetta scritta davvero da HackMate su un PC reale.
 
+## Limiti dell'audio sperimentale per Tahoe (IOAudioHDA)
+
+- **IOAudioHDA è nuovo e poco provato.** Pubblicato il 13 dicembre 2026,
+  provato dal suo autore su quattro computer (tre con Tahoe). Su un chip
+  che non conosce l'audio può non funzionare, e un driver del kernel può
+  anche impedire l'avvio: per questo c'è sempre «Rimetti AppleALC».
+- **Versione fissa.** HackMate-Live scarica la 1.0.3 e ne controlla
+  l'impronta; una versione successiva arriva con un aggiornamento di
+  HackMate-Live, non da sola.
+- **È l'unico caso in cui la guida modifica la chiavetta**, e solo dopo una
+  conferma. La configurazione originale di HackMate resta salvata sulla
+  chiavetta finché non la rimetti.
+- **Se HackMate rifà la preparazione**, la configurazione nuova è di nuovo
+  con AppleALC: la proposta ricompare.
+- Verificato con test automatici (anche sulla configurazione generata dal
+  codice vero di HackMate) e in macchina virtuale su una chiavetta di
+  prova; **non provato su un PC reale con Tahoe**: l'audio vero non si può
+  sentire qui.
+
 ## Limiti del rapporto per Anathema
 
 - **I giudizi sono di Anathema, non nostri.** Vengono dal loro database,

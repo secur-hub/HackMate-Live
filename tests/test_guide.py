@@ -82,7 +82,7 @@ class GuideFlow(unittest.TestCase):
         os.environ["HML_GUIDE_LOG"] = str(self.run_dir / "guide.log")
         os.environ.pop("HML_LANG", None)
         os.environ["HML_HACKMATE_HOME"] = str(self.run_dir / "hackmate")     # nessuna cronologia vera
-        for mod in ("guide", "hmlsys", "hmli18n"):
+        for mod in ("guide", "hmlaudio", "hmlsys", "hmli18n"):
             sys.modules.pop(mod, None)
         import hmlsys as hs
         import guide
@@ -455,6 +455,95 @@ class GuideFlow(unittest.TestCase):
                 self.assertIn("1. IMPOSTA IL BIOS", text)             # le istruzioni restano
                 self.assertEqual(app.focused.id, "hackmate")         # Riapri HackMate
                 self.assertTrue(app.screen.query_one("#post-verdict").has_class("warn"))
+        self._run(go())
+
+    # -- audio sperimentale per Tahoe (IOAudioHDA) ---------------------------
+    def _audio_stick(self, macos, **state):
+        hs = self.hs
+        self._stick(["Lilu", "LucyRTL8125Ethernet", "itlwm", "RestrictEvents", "AppleALC"], macos)
+        audio = dict({"readable": True, "applealc": True, "applied": False, "backup": False}, **state)
+        hs.verify_stick = lambda: {"found": True, "part": "/dev/sdb1", "opencore": True, "config": True,
+                                   "recovery": True, "kexts": ["Lilu", "LucyRTL8125Ethernet", "itlwm",
+                                                               "RestrictEvents", "AppleALC"], "audio": audio}
+        (self.run_dir / "guide-stage").write_text("post")
+        hs.write(hs.HW_CACHE, json.dumps(dict(HW, macos=MACOS_SEQUOIA, kexts=KEXTS)))
+
+    def test_post_screen_offers_ioaudiohda_for_tahoe(self):
+        guide = self.guide
+        self._audio_stick("macOS Tahoe (26)")
+        calls = []
+        guide.hmlaudio.fetch = lambda: (calls.append("fetch"), (Path("/k/IOAudioHDA.kext"), ""))[1]
+        guide.hmlaudio.apply = lambda part, kext: (calls.append(("apply", part, str(kext))), (True, "IOAudioHDA ok"))[1]
+        seen = {}
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                await pilot.pause(1.0)
+                seen["post"] = self._texts(app.screen)
+                box = app.screen.query_one("#post-audio")
+                self.assertFalse(box.has_class("hidden"))
+                self.assertTrue(all(w.outer_size.height > 0 for w in box.children))
+                app.screen.query_one("#audio-apply").press()
+                await pilot.pause(0.5)
+                self.assertIsInstance(app.screen, guide.ConfirmModal)
+                seen["confirm"] = self._texts(app.screen)
+                self.assertEqual(app.focused.id, "no")              # azione rischiosa: si parte da Annulla
+                app.screen.query_one("#yes").press()
+                await pilot.pause(1.0)
+                seen["after"] = self._texts(app.screen)
+        self._run(go())
+        self.assertIn("AUDIO INTEGRATO IN TAHOE (SPERIMENTALE)", seen["post"])
+        self.assertIn("Prova IOAudioHDA 1.0.3", seen["post"])
+        self.assertIn("disattivo AppleALC (non lo cancello)", seen["confirm"])
+        self.assertIn("«Rimetti AppleALC»", seen["confirm"])
+        self.assertEqual(calls, ["fetch", ("apply", "/dev/sdb1", "/k/IOAudioHDA.kext")])
+        self.assertIn("IOAudioHDA ok", seen["after"])
+
+    def test_post_screen_can_put_applealc_back(self):
+        guide = self.guide
+        self._audio_stick("macOS Tahoe (26)", applealc=False, applied=True, backup=True)
+        calls = []
+        guide.hmlaudio.revert = lambda part: (calls.append(part), (True, "AppleALC di nuovo"))[1]
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                await pilot.pause(1.0)
+                text = self._texts(app.screen)
+                self.assertIn("Sulla chiavetta c'è IOAudioHDA 1.0.3", text)
+                self.assertIn("sulla chiavetta c'è IOAudioHDA al posto di AppleALC", text)
+                self.assertNotIn("in macOS Tahoe (26) resta muto", text)
+                self.assertNotIn("Prova IOAudioHDA", text)
+                app.screen.query_one("#audio-revert").press()
+                await pilot.pause(0.5)
+                app.screen.query_one("#yes").press()
+                await pilot.pause(1.0)
+                self.assertIn("AppleALC di nuovo", self._texts(app.screen))
+        self._run(go())
+        self.assertEqual(calls, ["/dev/sdb1"])
+
+    def test_no_audio_offer_without_tahoe_or_on_failure(self):
+        guide = self.guide
+        self._audio_stick("macOS Sequoia (15)")
+        guide.hmlaudio.fetch = lambda: (None, "Download non riuscito: serve Internet (cavo o Wi-Fi).")
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                await pilot.pause(1.0)
+                self.assertTrue(app.screen.query_one("#post-audio").has_class("hidden"))
+                self.assertNotIn("IOAudioHDA", self._texts(app.screen))
+                # con Tahoe la proposta c'è; se il download non riesce lo dico e non tocco nulla
+                self.hs.HACKMATE_HISTORY.joinpath("1.json").write_text(json.dumps(
+                    {"timestamp": 1.0, "macos_version": "macOS Tahoe (26)", "wifi_kext_mode": "itlwm"}))
+                app.screen.verify()
+                await pilot.pause(1.0)
+                app.screen.query_one("#audio-apply").press()
+                await pilot.pause(0.5)
+                app.screen.query_one("#yes").press()
+                await pilot.pause(1.0)
+                self.assertIn("serve Internet", self._texts(app.screen))
         self._run(go())
 
     def test_post_screen_minor_kext_and_wifi_left_alone(self):

@@ -53,7 +53,7 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
 2. **Scrivila su una chiavetta** in modalità immagine (Rufus «DD»,
    balenaEtcher, oppure):
    ```sh
-   sudo dd if=iso/hackmate-live-1.3-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.4-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Avvia il computer dalla chiavetta** e segui la guida.
 
@@ -173,6 +173,7 @@ rootfs-overlay/               file copiati tali e quali nel sistema live
     guide.py                  procedura guidata (Textual)
     hmli18n.py, i18n.sh       lingua (italiano/inglese) per Python e per la shell
     hmlsys.py                 rete, Wi-Fi, chiavette, orologio: senza interfaccia
+    hmlaudio.py               audio sperimentale per Tahoe: IOAudioHDA al posto di AppleALC
     hwprobe/                  sonda hardware a basso livello
     hwprobe/stambha.py        requisiti di Stambha confrontati con i fatti rilevati
     hwprobe/macos.py          quale versione di macOS conviene a questo computer
@@ -192,6 +193,7 @@ tests/
   qemu-boot.sh                avvia la ISO in QEMU
   test_guide.py               la guida pilotata come farebbe un utente (anche in inglese)
   test_hmlsys.py              rete, Wi-Fi, chiavette
+  test_hmlaudio.py            IOAudioHDA: download, config.plist, ripristino
   test_hwprobe_*.py           la sonda hardware su macchine simulate
 .github/workflows/            build della ISO e Release automatiche su GitHub
 docs/                         come costruire, come usare, limitazioni (it/en)

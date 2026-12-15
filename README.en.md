@@ -51,7 +51,7 @@ install, no login and no commands.
    ```
 2. **Write it to a USB stick** in image mode (Rufus "DD", balenaEtcher, or):
    ```sh
-   sudo dd if=iso/hackmate-live-1.3-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.4-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Boot the computer from the stick** and follow the guide.
 
@@ -169,6 +169,7 @@ rootfs-overlay/               files copied as they are into the live system
     guide.py                  step-by-step guide (Textual)
     hmli18n.py, i18n.sh       language (Italian/English) for Python and the shell
     hmlsys.py                 network, Wi-Fi, sticks, clock: no interface
+    hmlaudio.py               experimental Tahoe audio: IOAudioHDA instead of AppleALC
     hwprobe/                  low-level hardware probe
     hwprobe/stambha.py        Stambha's requirements checked against the detected facts
     hwprobe/macos.py          which macOS version suits this computer
@@ -188,6 +189,7 @@ tests/
   qemu-boot.sh                boots the ISO in QEMU
   test_guide.py               the guide driven as a user would (in English too)
   test_hmlsys.py              network, Wi-Fi, sticks
+  test_hmlaudio.py            IOAudioHDA: download, config.plist, restore
   test_hwprobe_*.py           the hardware probe on simulated machines
 .github/workflows/            ISO build and Releases on GitHub
 docs/                         how to build, how to use, limitations (it/en)

@@ -33,6 +33,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Input, LoadingIndicator, OptionList, Static
 from textual.widgets.option_list import Option
 
+import hmlaudio
 import hmlsys as hs
 from hmli18n import LANGS, L, get_lang, lang_chosen, lang_name, set_lang
 
@@ -139,7 +140,8 @@ Button:disabled { background: #161b22; color: #484f58; border: tall #21262d; }
 .textmode OptionList:focus { border: solid #55ffff; }
 .textmode .dialog { border: solid #55ffff; background: #000000; }
 .textmode { background: #000000; color: #ffffff; }
-#hw-summary, #hw-checks, #hw-macos, #hw-stambha { height: auto; }
+#hw-summary, #hw-checks, #hw-macos, #hw-stambha, #post-audio { height: auto; }
+#post-audio Button { margin: 1 0 0 2; }
 .row { height: auto; }
 .row .k { width: 22; color: #8b949e; }
 .row .v { width: 1fr; }
@@ -1648,6 +1650,8 @@ class PostScreen(StepScreen):
     def body(self) -> ComposeResult:
         yield Static(f"{self.sym.badge('wait')} " + L("Controllo la chiavetta...", "Checking the stick..."),
                      id="post-verdict", classes="banner")
+        yield Static("", id="post-checks")
+        yield Vertical(id="post-audio", classes="hidden")
         yield Static("", id="post-steps")
         yield Static("", id="post-msg", classes="note")
 
@@ -1673,6 +1677,8 @@ class PostScreen(StepScreen):
         build = hs.last_build()
         res["kext_check"] = hs.check_kexts(res.get("kexts"), build=build)
         res["macos_check"] = hs.compare_macos(build)
+        res["audio_offer"] = hmlaudio.offer(res, (build or {}).get("macos", ""),
+                                            (hs.cached_hardware() or {}).get("macos") or {})
         self.app.call_from_thread(self._show, res)
 
     def _show_stambha(self, res: dict) -> None:
@@ -1712,6 +1718,8 @@ class PostScreen(StepScreen):
                 "If Stambha reported an error instead, check the Internet and try again."))
         verdict.add_class("warn")
         self.set_text("#post-steps", "")
+        self.set_text("#post-checks", "")
+        self._audio_section({})
         self.query_one("#hackmate", Button).focus()
 
     def _steps_stambha(self) -> None:
@@ -1815,6 +1823,8 @@ class PostScreen(StepScreen):
             verdict.add_class("warn")
             self.query_one("#report", Button).disabled = False
             self.set_text("#post-steps", "")
+            self.set_text("#post-checks", "")
+            self._audio_section({})
             self.query_one("#hackmate", Button).focus()
         else:
             verdict.update(f"{s.badge('warn')} " + L(
@@ -1826,7 +1836,105 @@ class PostScreen(StepScreen):
                 "If HackMate reported an error instead, check the Internet and try again."))
             verdict.add_class("warn")
             self.set_text("#post-steps", "")
+            self.set_text("#post-checks", "")
+            self._audio_section({})
             self.query_one("#hackmate", Button).focus()
+
+    def _audio_section(self, res: dict) -> None:
+        """Audio integrato in Tahoe: proposta di IOAudioHDA (sperimentale), o
+        come tornare alla configurazione di HackMate se è già sulla chiavetta."""
+        self._report_part = res.get("part", "") or getattr(self, "_report_part", "")
+        # i vecchi pulsanti vanno tolti del tutto prima di montare i nuovi (stessi id)
+        self.call_later(self._render_audio, dict(res))
+
+    async def _render_audio(self, res: dict) -> None:
+        try:
+            box = self.query_one("#post-audio", Vertical)
+        except NoMatches:
+            return
+        await box.remove_children()
+        offer = res.get("audio_offer") or "none"
+        if offer == "none":
+            box.add_class("hidden")
+            return
+        s = self.sym
+        widgets: list = [Static(L("AUDIO INTEGRATO IN TAHOE (SPERIMENTALE)", "BUILT-IN AUDIO IN TAHOE (EXPERIMENTAL)"),
+                                classes="section")]
+        if offer == "applied":
+            backup = ((res.get("audio") or {}).get("backup"))
+            widgets.append(Static(f"{s.badge('info')} " + L(
+                f"Sulla chiavetta c'è [b]IOAudioHDA {hmlaudio.VERSION}[/b] al posto di AppleALC. Se macOS non parte "
+                "o l'audio non funziona, rimetti la configurazione audio di HackMate.",
+                f"The stick has [b]IOAudioHDA {hmlaudio.VERSION}[/b] instead of AppleALC. If macOS does not boot "
+                "or the audio does not work, put HackMate's audio configuration back."), classes="check"))
+            if backup:
+                widgets.append(Button(L("Rimetti AppleALC (configurazione di HackMate)",
+                                        "Put AppleALC back (HackMate's configuration)"), id="audio-revert"))
+        else:
+            widgets.append(Static(f"{s.badge('info')} " + L(
+                "Hai scelto macOS Tahoe: con AppleALC casse, cuffie e microfono del computer restano muti, perché "
+                "Apple ha tolto il driver su cui si appoggia. [b]IOAudioHDA[/b] è un driver nuovo che comanda "
+                "direttamente il chip audio e su alcuni PC li fa funzionare. È sperimentale: provato dal suo "
+                "autore su pochi computer.",
+                "You chose macOS Tahoe: with AppleALC the computer's speakers, headphones and microphone stay "
+                "silent, because Apple removed the driver it builds on. [b]IOAudioHDA[/b] is a new driver that "
+                "drives the audio chip directly and makes them work on some PCs. It is experimental: tried by its "
+                "author on a few computers."), classes="check"))
+            widgets.append(Button(L(f"Prova IOAudioHDA {hmlaudio.VERSION}", f"Try IOAudioHDA {hmlaudio.VERSION}"),
+                                  id="audio-apply"))
+        await box.mount(*widgets)
+        box.remove_class("hidden")
+
+    def ask_audio(self, apply: bool) -> None:
+        if apply:
+            b = escape(self.sym.bullet)
+            title = L(f"Provare IOAudioHDA {hmlaudio.VERSION}?", f"Try IOAudioHDA {hmlaudio.VERSION}?")
+            text = L(
+                f"IOAudioHDA è un driver audio nuovo (di chris1111, {hmlaudio.PROJECT}), provato dal suo autore su "
+                "pochi computer. Sulla chiavetta:\n"
+                f" {b} lo scarico dalla pagina ufficiale e ne controllo l'impronta;\n"
+                f" {b} lo aggiungo e disattivo AppleALC (non lo cancello);\n"
+                f" {b} tolgo il layout audio (layout-id e alcid), che con IOAudioHDA non serve;\n"
+                f" {b} prima salvo una copia della configurazione di HackMate.\n\n"
+                "Se poi macOS non parte o l'audio non va, riavvia con HackMate-Live e scegli «Rimetti AppleALC»: "
+                "la chiavetta torna com'era. Serve Internet.",
+                f"IOAudioHDA is a new audio driver (by chris1111, {hmlaudio.PROJECT}), tried by its author on a few "
+                "computers. On the stick I:\n"
+                f" {b} download it from the official page and check its checksum;\n"
+                f" {b} add it and switch AppleALC off (without deleting it);\n"
+                f" {b} remove the audio layout (layout-id and alcid), which IOAudioHDA does not need;\n"
+                f" {b} save a copy of HackMate's configuration first.\n\n"
+                "If macOS then does not boot or the audio does not work, boot HackMate-Live again and choose "
+                "\"Put AppleALC back\": the stick goes back to how it was. The Internet is needed.")
+            yes = L("Prova IOAudioHDA", "Try IOAudioHDA")
+        else:
+            title = L("Rimettere AppleALC?", "Put AppleALC back?")
+            text = L("Rimetto sulla chiavetta la configurazione audio preparata da HackMate (AppleALC) e tolgo "
+                     "IOAudioHDA.",
+                     "I put the audio configuration prepared by HackMate (AppleALC) back on the stick and remove "
+                     "IOAudioHDA.")
+            yes = L("Rimetti AppleALC", "Put AppleALC back")
+        self.app.push_screen(ConfirmModal(title, text, yes, danger=apply),
+                             lambda ok: self.change_audio(apply) if ok else None)
+
+    @work(thread=True, exclusive=True, group="audio")
+    def change_audio(self, apply: bool) -> None:
+        part = getattr(self, "_report_part", "")
+        say = lambda badge, msg: self.app.call_from_thread(  # noqa: E731
+            self.set_text, "#post-msg", f"{self.sym.badge(badge)} {escape(msg)}")
+        if apply:
+            say("wait", L("Scarico IOAudioHDA e controllo l'impronta...", "Downloading IOAudioHDA and checking it..."))
+            kext, why = hmlaudio.fetch()
+            if kext is None:
+                say("warn", why)
+                return
+            say("wait", L("Scrivo sulla chiavetta...", "Writing to the stick..."))
+            ok, msg = hmlaudio.apply(part, kext)
+        else:
+            ok, msg = hmlaudio.revert(part)
+        say("ok" if ok else "warn", msg)
+        if ok:
+            self.verify()
 
     def _stick_checks(self, res: dict) -> list[str]:
         """Driver (kext) presenti sulla chiavetta e versione di macOS scelta,
@@ -1874,7 +1982,14 @@ class PostScreen(StepScreen):
             lines.append(f" {s.badge('warn' if macos.get('reasons') else 'info')} " + L(
                 f"[b]macOS scelto: {chosen}.[/b] Per questo computer consigliavo {best}:",
                 f"[b]macOS chosen: {chosen}.[/b] For this computer I recommended {best}:"))
+            audio_swapped = bool((res.get("audio") or {}).get("applied"))
             for r in macos.get("reasons") or []:
+                if r.get("id") == "macos-audio" and audio_swapped:
+                    lines.append(f"     {b} " + L(
+                        "Audio integrato: sulla chiavetta c'è IOAudioHDA al posto di AppleALC (sperimentale, "
+                        "vedi sotto)",
+                        "Built-in audio: the stick has IOAudioHDA instead of AppleALC (experimental, see below)"))
+                    continue
                 lines.append(f"     {b} {escape(str(r.get('title', '')))}")
             lines.append("     " + L(
                 "Puoi tenerla sapendolo, oppure «Riapri HackMate» e scegliere l'altra versione.",
@@ -1895,7 +2010,9 @@ class PostScreen(StepScreen):
         doc = hs.cached_hardware() or {}
         todo = [c for c in doc.get("checks") or [] if c.get("level") in ("block", "warn") and c.get("fix")]
         bios = bios_generic()
-        lines = self._stick_checks(res or {})
+        self.set_text("#post-checks", "\n".join(self._stick_checks(res or {})).rstrip("\n"))
+        self._audio_section(res or {})
+        lines = [""]
         lines += [f"[b {C_ACC}]" + L("1. IMPOSTA IL BIOS DI QUESTO COMPUTER", "1. SET UP THIS COMPUTER'S BIOS") + "[/]",
                  L("   Riavvia e premi subito Canc, F2, F10 o Esc (dipende dalla marca) per entrare nel BIOS.",
                    "   Restart and immediately press Del, F2, F10 or Esc (depends on the brand) to enter the BIOS.")]
@@ -1960,6 +2077,8 @@ class PostScreen(StepScreen):
         app = self.app
         if bid == "report":
             self.save_report()
+        elif bid in ("audio-apply", "audio-revert"):
+            self.ask_audio(bid == "audio-apply")
         elif bid == "hackmate":
             app.start_tool()  # type: ignore[attr-defined]
         elif bid == "restart":

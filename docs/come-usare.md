@@ -30,11 +30,11 @@ La ISO va scritta "così com'è" (modalità immagine/DD), non copiata come file.
   la modalità scegli **«Scrivi in modalità Immagine DD»**. In alternativa
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, oppure dal Terminale
-  `sudo dd if=hackmate-live-1.3-x86_64.iso of=/dev/rdiskN bs=4m` (dove
+  `sudo dd if=hackmate-live-1.4-x86_64.iso of=/dev/rdiskN bs=4m` (dove
   `diskN` è la chiavetta, vedi `diskutil list`; smontala prima con
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.3-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.4-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (dove `/dev/sdX` è la chiavetta, vedi `lsblk`).
 
 Controlla sempre due volte il nome del disco: `dd` cancella senza chiedere.
@@ -147,7 +147,7 @@ I limiti di cui tiene conto (fonte: le guide Dortania):
 
 | Se il computer ha… | …la versione consigliata non supera | Perché |
 |---|---|---|
-| un chip audio integrato (quasi tutti) | **macOS Sequoia (15)** | in Tahoe (26) Apple ha tolto il driver audio su cui si appoggia AppleALC: casse, cuffie e microfono restano muti senza modifiche al sistema. HDMI/DisplayPort e audio USB funzionano |
+| un chip audio integrato (quasi tutti) | **macOS Sequoia (15)** | in Tahoe (26) Apple ha tolto il driver audio su cui si appoggia AppleALC: con la configurazione di HackMate casse, cuffie e microfono restano muti. HDMI/DisplayPort e audio USB funzionano. Con il driver sperimentale IOAudioHDA possono funzionare anche in Tahoe (vedi sotto) |
 | un processore senza AVX2 | macOS Monterey (12) | da Ventura (13) Apple richiede AVX2 |
 | un processore senza SSE4.2 | macOS High Sierra (10.13) | da Mojave (10.14) Apple richiede SSE4.2 |
 | solo la grafica integrata Intel di 4ª o 5ª generazione | macOS Monterey (12) | driver tolto da Ventura |
@@ -208,11 +208,51 @@ Alla fine la guida apre la chiavetta in sola lettura, legge la cartella
 rete era stato tolto apposta.)
 
 Se in HackMate hai scelto di lasciare stare il Wi-Fi integrato, i suoi kext
-non vengono cercati. La guida **non aggiunge e non modifica nulla** sulla
-chiavetta: un kext va anche scritto nella configurazione di OpenCore,
+non vengono cercati. Il controllo **non aggiunge e non modifica nulla**
+sulla chiavetta: un kext va anche scritto nella configurazione di OpenCore,
 nell'ordine giusto, e quello è il lavoro di HackMate. Nella stessa schermata
 trovi la versione di macOS che hai scelto, confrontata con quella
-consigliata.
+consigliata. L'unica eccezione, solo se la chiedi tu, è l'audio sperimentale
+per Tahoe qui sotto.
+
+### Audio integrato in Tahoe: IOAudioHDA (sperimentale)
+
+In macOS Tahoe (26) Apple ha tolto il driver su cui si appoggia AppleALC:
+con la configurazione di HackMate casse, cuffie e microfono del computer
+restano muti. [IOAudioHDA](https://github.com/chris1111/IOAudioHDA), di
+chris1111, è un driver nuovo che comanda direttamente il chip audio e legge
+dal chip stesso come sono collegati altoparlanti, cuffie e microfono: non
+servono AppleALC né il layout.
+
+Se hai scelto Tahoe e la guida ha riconosciuto un chip audio integrato, la
+schermata finale mostra la sezione **«Audio integrato in Tahoe
+(sperimentale)»** con il pulsante **«Prova IOAudioHDA»**. Dopo una
+conferma, la guida:
+
+1. scarica IOAudioHDA 1.0.3 dalla pagina ufficiale e ne controlla
+   l'impronta SHA-256 (serve Internet);
+2. salva una copia identica della configurazione di HackMate,
+   `EFI/OC/config.plist.prima-di-IOAudioHDA`;
+3. copia `IOAudioHDA.kext` in `EFI/OC/Kexts` e lo aggiunge alla
+   configurazione;
+4. disattiva AppleALC (e SimpleHDA, VoodooHDA, HDAUniversal se ci sono)
+   senza cancellarli, mette `#` davanti a `layout-id` (OpenCore ignora le
+   voci che iniziano con `#`) e toglie `alcid=` dagli argomenti di avvio,
+   come indica l'autore di IOAudioHDA.
+
+Se poi macOS non parte o l'audio non funziona, avvia di nuovo HackMate-Live,
+arriva alla schermata finale (menu **F9** → «Avvia subito HackMate» e poi
+«Quit», oppure dopo una nuova preparazione) e scegli **«Rimetti AppleALC»**:
+la configurazione di HackMate torna al suo posto e IOAudioHDA viene tolto.
+
+È sperimentale: l'autore l'ha provato su pochi computer, e un driver del
+kernel che non va d'accordo con un chip può impedire l'avvio. Per questo la
+guida non lo usa mai da sola e lascia sempre la strada per tornare indietro.
+
+![La proposta di IOAudioHDA nella schermata finale](img/13-audio-tahoe.png)
+
+(Chiavetta di prova in macchina virtuale, con un `config.plist` generato
+dal codice di HackMate per macOS Tahoe.)
 
 ## macOS 27 con Stambha (strada sperimentale)
 
