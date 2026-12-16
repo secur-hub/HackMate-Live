@@ -981,7 +981,7 @@ class GuideFlow(unittest.TestCase):
     # ------------------------------------------------------------------
     # Anathema: costruzione sul disco fisso (menu F9)
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
-              programs=False, login=("", "")):
+              programs=False, login=("", ""), mem_ok=True):
         hana = self.guide.hana
         calls = []
         hana._mounted = lambda p: opened and str(p) == str(hana.area_mnt())
@@ -990,7 +990,8 @@ class GuideFlow(unittest.TestCase):
         hana.load_state = lambda: {"phase": phase, "dev": "/dev/nvme0n1p3", "fstype": "ntfs"}
         hana.progress = lambda: dict({"done": [], "current": "", "failed": "", "tail": [], "finished": False,
                                       "running": running}, **(progress or {}))
-        hana.requirements = lambda online=None: [{"id": "ram", "ok": True, "text": "Memoria: 32 GB"},
+        hana.enough_memory_to_build = lambda: mem_ok
+        hana.requirements = lambda online=None: [{"id": "ram", "ok": mem_ok, "text": "Memoria: 32 GB"},
                                                  {"id": "rete", "ok": True, "text": "Internet: collegato"},
                                                  {"id": "uefi", "ok": True, "text": "Avvio UEFI: sì"}]
         hana.candidates = lambda: cands if cands is not None else [
@@ -1126,6 +1127,29 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.4)
         self._run(go())
         self.assertIn(("start", "scrivi", "/dev/sdc", False), calls)
+
+    def test_anathema_little_memory_can_still_use_a_copy(self):
+        guide = self.guide
+        self._hana(mem_ok=False)
+
+        async def start():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                self.assertFalse(app.screen.query_one("#primary").disabled, "the area opens without 16 GB")
+        self._run(start())
+        self._hana(opened=True, mem_ok=False)
+
+        async def opened():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                self.assertIn("Per costruire servono almeno 16 GB", self._texts(app.screen))
+                self.assertTrue(app.screen.query_one("#primary").disabled, "no build without the memory")
+                self.assertFalse(app.screen.query_one("#third").disabled, "«Usa la mia copia» stays")
+        self._run(opened())
 
     def test_anathema_use_my_copy(self):
         guide = self.guide

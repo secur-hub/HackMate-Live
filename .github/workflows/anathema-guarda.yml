@@ -1,0 +1,182 @@
+# «Sala di visione»: la ISO di HackMate-Live in una macchina virtuale con KVM su una macchina di GitHub, da guardare
+# e usare dal browser (noVNC dietro un tunnel Cloudflare, protetto da password). Serve al proprietario per provare
+# tutto il percorso di Anathema come su un PC vero:
+#
+#   1. la live parte dalla ISO dell'ultima costruzione riuscita (build-iso), con un disco da 150 GB con una
+#      partizione NTFS «Windows» e un disco USB virtuale da 40 GB;
+#   2. la copia personale cifrata (risultato finale di una prova anathema-prova con copia_personale) è servita alla
+#      macchina virtuale all'indirizzo http://10.0.2.2:8000/...: nella live «Usa la mia copia» → «Da Internet»;
+#   3. quando la live si spegne o si riavvia, la macchina riparte dal disco USB scritto, con i parametri della prova
+#      di avvio di Anathema (vm.sh): si guarda macOS 27 partire.
+#
+# Accesso: utente «hackmate», password = il segreto CHIAVE_PERSONALE. L'indirizzo compare nel registro pubblico, ma
+# senza password si vede solo la richiesta di accesso. Nulla viene caricato: alla fine la macchina si cancella.
+name: anathema-guarda
+
+on:
+  workflow_dispatch:
+    inputs:
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "49830567687"
+      minuti:
+        description: "Quanto resta aperta la sala (minuti, al massimo 320)"
+        type: string
+        default: "240"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: anathema-guarda
+  cancel-in-progress: false
+
+jobs:
+  sala:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MINUTI: ${{ github.event.inputs.minuti }}
+    steps:
+      - name: Controllo della password
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE (almeno 12 caratteri)."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          [ "$MINUTI" -le 320 ] || { echo "::error::al massimo 320 minuti"; exit 1; }
+          ls -l /dev/kvm; echo "processori: $(nproc) ($(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-))"; free -h
+
+      - name: Spazio di lavoro (disco di sistema + disco temporaneo, un solo volume)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          sudo docker image prune -af >/dev/null 2>&1 || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          if [ "$root_free" -gt $((10 * GB)) ]; then
+            sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          fi
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            if [ "$mnt_free" -gt $((10 * GB)) ]; then
+              sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+            fi
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: ISO della live e copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          iso_run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow build-iso.yml --branch main --status success -L 1 \
+                    --json databaseId,headSha -q '.[0] | "\(.databaseId) \(.headSha)"')
+          echo "ISO della costruzione ${iso_run#* } (prova ${iso_run%% *})"
+          gh run download "${iso_run%% *}" -R "$GITHUB_REPOSITORY" -n hackmate-live-iso -D /work/iso
+          gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D /work/copia
+          ls -lh /work/iso /work/copia
+
+      - name: Attrezzi (QEMU, noVNC, tunnel)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils ovmf ntfs-3g parted socat >/dev/null
+          python3 -m venv /work/ws && /work/ws/bin/pip install -q websockify==0.11.0
+          curl -fsSL https://github.com/novnc/noVNC/archive/refs/tags/v1.5.0.tar.gz | tar -xz -C /work
+          curl -fsSL -o /work/cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.11.1/cloudflared-linux-amd64 \
+            || curl -fsSL -o /work/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x /work/cloudflared && /work/cloudflared --version
+
+      - name: Dischi della macchina virtuale
+        run: |
+          cd /work
+          truncate -s 150G windows.raw
+          parted -s windows.raw mklabel gpt mkpart Windows ntfs 1MiB 100%
+          loop=$(sudo losetup -P --find --show windows.raw)
+          sudo mkfs.ntfs -Q -q -L Windows "${loop}p1" && sudo losetup -d "$loop"
+          qemu-img create -q -f qcow2 usb.qcow2 40G
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd vars-live.fd && cp /usr/share/OVMF/OVMF_VARS_4M.fd vars-macos.fd
+          ls -ls /work
+
+      - name: Apertura della sala (indirizzo qui sotto)
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          cd /work
+          # la copia, per la macchina virtuale: http://10.0.2.2:8000/<nome>
+          (cd copia && nohup python3 -m http.server 8000 --bind 127.0.0.1 > ../http.log 2>&1 &)
+          nohup /work/ws/bin/websockify --web /work/noVNC-1.5.0 --web-auth --auth-plugin BasicHTTPAuth \
+            --auth-source "hackmate:$CHIAVE" 6080 127.0.0.1:5900 > ws.log 2>&1 &
+          nohup /work/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 > cf.log 2>&1 &
+          for i in $(seq 60); do url=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' cf.log | head -1); [ -n "$url" ] && break; sleep 2; done
+          [ -n "$url" ] || { cat cf.log; echo "::error::il tunnel non è partito"; exit 1; }
+          aes=$(cd copia && ls *.aes)
+          {
+            echo "## Sala di visione"
+            echo ""
+            echo "- Apri: **$url/vnc.html?autoconnect=1&reconnect=1&resize=scale**"
+            echo "- Utente: **hackmate** — password: quella del segreto CHIAVE_PERSONALE"
+            echo "- Nella live: «Usa la mia copia» → «Da Internet» → **http://10.0.2.2:8000/$aes**"
+            echo "- Spegnendo o riavviando la live, la macchina riparte dal disco USB scritto (macOS 27 con Anathema)."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "$url" > url.txt
+
+      - name: Macchina virtuale (resta aperta per il tempo scelto)
+        run: |
+          cd /work
+          fine=$(( $(date +%s) + MINUTI * 60 ))
+          resta() { echo $(( fine - $(date +%s) )); }
+          # ogni 3 minuti, nel registro, solo dimensioni e colori dello schermo (nessuna immagine)
+          cat > schermo.py <<'PY'
+          import sys
+          d = open(sys.argv[1], "rb").read()
+          parts = d.split(b"\n", 3)
+          w, h = parts[1].split()
+          px = parts[3]
+          print(f"schermo {w.decode()}x{h.decode()}: {len(set(px[i:i + 3] for i in range(0, len(px), 3 * 97)))} colori (campione), "
+                f"luminosità {sum(px[::97]) / max(1, len(px[::97])) / 255:.2f}")
+          PY
+          ( while sleep 180; do
+              echo "screendump /work/s.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 && sleep 2 \
+                && sudo python3 schermo.py /work/s.ppm | sed "s/^/[$(date -u +%H:%M)] /"
+            done ) &
+          common=(-machine q35,accel=kvm -cpu host -vga std -vnc 127.0.0.1:0 -no-reboot
+                  -monitor unix:/work/mon.sock,server,nowait
+                  -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+                  -netdev user,id=n0 -device e1000e,netdev=n0)
+          iso=$(ls iso/*.iso)
+          echo "[$(date -u +%H:%M)] 1. la live (ISO $(basename "$iso"))"
+          sudo timeout "$(resta)" qemu-system-x86_64 -name live "${common[@]}" -m 10G -smp 4 \
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+            -drive if=pflash,format=raw,file=vars-live.fd \
+            -device usb-tablet,bus=xhci.0 \
+            -drive file="$iso",media=cdrom,if=none,id=cd,readonly=on -device ide-cd,drive=cd,bootindex=0 \
+            -drive file=windows.raw,format=raw,if=none,id=win -device nvme,drive=win,serial=WINDOWS1 \
+            -drive file=usb.qcow2,format=qcow2,if=none,id=usb -device usb-storage,bus=xhci.0,drive=usb,removable=on \
+            || true
+          ls -ls usb.qcow2 windows.raw
+          n=0
+          while [ "$(resta)" -gt 60 ]; do
+            n=$((n + 1))
+            echo "[$(date -u +%H:%M)] 2. macOS 27 dal disco USB scritto (avvio $n)"
+            # come la prova di avvio di Anathema (vm.sh): un processore, 8 GB, tastiera e mouse USB
+            sudo timeout "$(resta)" qemu-system-x86_64 -name macos "${common[@]}" -m 8G -smp 1 \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+              -drive if=pflash,format=raw,file=vars-macos.fd \
+              -device usb-mouse,bus=xhci.0 -device usb-tablet,bus=xhci.0 \
+              -drive file=usb.qcow2,format=qcow2,if=none,id=usb -device usb-storage,bus=xhci.0,drive=usb,bootindex=0 \
+              || true
+            [ "$n" -ge 5 ] && break
+          done
+          echo "[$(date -u +%H:%M)] sala chiusa"
+
+      - name: Registri della sala (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0
+          tail -n 20 http.log ws.log 2>/dev/null | sed -E 's/hackmate:[^ ]*/hackmate:***/g' || true
