@@ -11,7 +11,9 @@
 #                                       usa la copia personale cifrata fatta dalla prova su GitHub (opzione
 #                                       copia_personale): TIPO risultato = disco e chiavetta già pronti,
 #                                       TIPO programmi = i programmi ricompilati (la costruzione salta il passo 40).
-#                                       FILE è il .tar.zst.aes oppure lo .zip scaricato da GitHub; la password
+#                                       FILE è il .tar.zst.aes oppure lo .zip scaricato da GitHub, su un disco
+#                                       oppure a un indirizzo http(s):// (uno spazio personale su Internet: il
+#                                       file si scarica nell'area, riprendendo se si interrompe); la password
 #                                       arriva nella variabile HML_CHIAVE, mai sulla riga di comando.
 #
 # Gira come root in un contenitore Alpine 3.25 con /work montato (almeno 100 GB per "completa").
@@ -34,6 +36,7 @@ LOGS=$W/logs
 mkdir -p "$T/bin" "$T/lib" "$LOGS"
 
 log() { printf '\n=== [%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+exec 3>&1   # il registro principale, anche da dentro un passo (che scrive nel suo)
 passo() {  # passo NOME comando...: esegue, registra durata ed esito in $LOGS/riepilogo.txt
 	local nome=$1; shift
 	local t0=$SECONDS rc=0
@@ -61,11 +64,36 @@ tenta() {  # tenta comando...: per i passi che scaricano da Apple; un errore di 
 if [ "$FASE" = importa ]; then
 	TIPO=${2:?serve il tipo: risultato o programmi}; FILE=${3:?serve il file della copia}
 	[ -n "${HML_CHIAVE:-}" ] || { echo "manca la password (HML_CHIAVE)"; exit 2; }
-	[ -f "$FILE" ] || { echo "non trovo $FILE"; exit 2; }
-	for t in python3 openssl zstd; do command -v $t >/dev/null || { passo importa-pacchetti apk add --no-cache python3 openssl zstd tar; break; }; done
+	for t in python3 openssl zstd curl; do
+		command -v $t >/dev/null || { passo importa-pacchetti apk add --no-cache python3 openssl zstd tar curl; break; }
+	done
+	SCARICATA=""
+	case $FILE in
+	http://*|https://*)
+		URL=$FILE; nome=${URL%%[?#]*}; nome=${nome##*/}; [ -n "$nome" ] || nome=copia
+		mkdir -p "$W/scaricata"; FILE=$W/scaricata/$nome; SCARICATA=$FILE
+		if [ -f "$FILE.completo" ]; then
+			log "copia già scaricata: $nome"
+		else
+			scarica() {  # riprende da dove era arrivato; ogni 30 secondi dice quanto ha scaricato
+				curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 -C - -o "$FILE" "$URL" & local pid=$!
+				while kill -0 $pid 2>/dev/null; do
+					sleep 30; echo "scaricati $(du -h "$FILE" 2>/dev/null | cut -f1)" >&3
+				done
+				wait $pid
+			}
+			passo importa-download tenta scarica || { echo "il download non è riuscito"; exit 4; }
+			if head -c 1024 "$FILE" | grep -qi '<html\|<!doctype'; then
+				rm -f "$FILE"; echo "il link porta a una pagina web, non direttamente al file"
+				printf '%-28s %s  %4d min\n' importa-download "ERRORE 9" 0 >>"$LOGS/riepilogo.txt"; exit 4
+			fi
+			: >"$FILE.completo"
+		fi ;;
+	*) [ -f "$FILE" ] || { echo "non trovo $FILE"; exit 2; } ;;
+	esac
 	leggi() {  # il file cifrato, anche dentro lo .zip che GitHub dà da scaricare (zip64, senza compressione)
-		case $FILE in
-		*.zip) python3 -I -c 'import sys, zipfile, shutil
+		case $(head -c 2 "$FILE") in
+		PK) python3 -I -c 'import sys, zipfile, shutil
 z = zipfile.ZipFile(sys.argv[1]); n = [i for i in z.namelist() if i.endswith(".aes")]
 if len(n) != 1: sys.exit("nello zip non trovo un solo file .aes: %s" % n)
 shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
@@ -93,6 +121,8 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 	*) echo "tipo sconosciuto: $TIPO"; exit 2 ;;
 	esac
 	rm -rf "$N"
+	# il file scaricato non serve più (se la password era sbagliata resta, per riprovare senza riscaricarlo)
+	[ -n "$SCARICATA" ] && rm -f "$SCARICATA" "$SCARICATA.completo"
 	log "fatto: copia importata ($TIPO)"
 	exit 0
 fi

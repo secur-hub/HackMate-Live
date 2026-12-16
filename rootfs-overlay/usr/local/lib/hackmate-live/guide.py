@@ -498,19 +498,21 @@ class TypeModal(ModalScreen[bool]):
 
 
 class PasswordModal(ModalScreen[str]):
-    """Chiede una password (scritta nascosta). Restituisce "" se si annulla."""
+    """Chiede un testo: una password (scritta nascosta) o, con hidden=False, un indirizzo.
+    Restituisce "" se si annulla."""
 
     BINDINGS = [Binding("escape", "cancel", show=False)]
 
-    def __init__(self, title: str, text: str, yes: str) -> None:
+    def __init__(self, title: str, text: str, yes: str, hidden: bool = True, placeholder: str = "") -> None:
         super().__init__()
         self._title, self._text, self._yes = title, text, yes
+        self._hidden, self._placeholder = hidden, placeholder
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield Static(self._title, classes="dialog-title")
             yield Static(self._text)
-            yield Input(password=True, id="secret")
+            yield Input(password=self._hidden, placeholder=self._placeholder, id="secret")
             with Horizontal(classes="dialog-actions"):
                 yield Button(L("Annulla", "Cancel"), id="no")
                 yield Button(self._yes, id="yes", variant="primary")
@@ -559,6 +561,7 @@ class AnathemaScreen(StepScreen):
         "usb-pacchetti": ("strumenti per la scrittura", "writing tools"),
         "importa-pacchetti": ("strumenti per aprire la copia", "tools to open the copy"),
         "importa-copia": ("apertura della tua copia", "opening your copy"),
+        "importa-download": ("download della tua copia", "downloading your copy"),
     }
 
     def heading(self) -> str:
@@ -661,10 +664,11 @@ class AnathemaScreen(StepScreen):
             self.set_text("#hana-state", "\n".join([
                 f"{s.badge('wait')} " + (L("[b]Scrittura del disco USB in corso.[/b] Non toglierlo.",
                                            "[b]Writing the USB disk.[/b] Do not unplug it.") if writing else
-                                         L("[b]Apro la tua copia.[/b] Ci vogliono alcuni minuti; non togliere il "
-                                           "disco dove si trova.",
-                                           "[b]Opening your copy.[/b] It takes a few minutes; do not unplug the "
-                                           "disk it is on.") if importing else
+                                         L("[b]Scarico e apro la tua copia.[/b] Il download dipende dalla "
+                                           "connessione (circa 15–20 GB); se si interrompe riprende da dove era.",
+                                           "[b]Downloading and opening your copy.[/b] The download depends on the "
+                                           "connection (about 15–20 GB); if it stops it resumes where it was.")
+                                         if importing else
                                          L("[b]Costruzione in corso.[/b] Ci vogliono ore: puoi tornare alla guida, "
                                            "continua da sola. Non spegnere il computer.",
                                            "[b]Build running.[/b] It takes hours: you can go back to the guide, it "
@@ -707,6 +711,12 @@ class AnathemaScreen(StepScreen):
             self._mode = "open"
             failed = prog.get("failed")
             lines = []
+            if failed == "importa-download":
+                lines += [f"{s.badge('block')} " + L("[b]Il download della tua copia non è riuscito:[/b] controlla "
+                                                    "l'indirizzo e la rete. Riprovando riprende da dove era.",
+                                                    "[b]Downloading your copy failed:[/b] check the address and "
+                                                    "the network. Trying again resumes where it was."), ""]
+                failed = ""
             if failed in ("importa-copia", "importa-pacchetti"):
                 lines += [f"{s.badge('block')} " + L("[b]La tua copia non si è aperta:[/b] password sbagliata, "
                                                     "file incompleto o rete assente. Puoi riprovare.",
@@ -804,7 +814,7 @@ class AnathemaScreen(StepScreen):
             {"start": self._ask_open, "open": self._start_build, "running": self._ask_stop,
              "built": self._ask_write, "written": self._ask_write}.get(self._mode, lambda: None)()
         elif bid == "third":
-            self._find_copies()
+            self._ask_copy_source()
         elif bid == "second":
             if self._mode == "open":
                 self._close()
@@ -860,6 +870,51 @@ class AnathemaScreen(StepScreen):
                       f"To log in to macOS 27: user [b]{escape(user)}[/b], password [b]{escape(password)}[/b] "
                       "(write it down).")]
 
+    def _ask_copy_source(self) -> None:
+        choices = [("internet", L("Da Internet: il tuo spazio personale (indirizzo https://...)",
+                                  "From the Internet: your personal space (https://... address)")),
+                   ("disco", L("Da un disco USB o dalla partizione dell'area di lavoro",
+                               "From a USB disk or the work area's partition"))]
+
+        def chosen(key: str) -> None:
+            if key == "internet":
+                self.app.push_screen(PasswordModal(
+                    L("Indirizzo della copia", "Address of the copy"),
+                    L("L'indirizzo che scarica direttamente il file (.zip o .aes) dal tuo spazio personale.",
+                      "The address that downloads the file (.zip or .aes) directly from your personal space."),
+                    L("Avanti", "Next"), hidden=False, placeholder="https://"), self._url_given)
+            elif key == "disco":
+                self._find_copies()
+        self.app.push_screen(ChoiceModal(L("Da dove prendo la tua copia?", "Where do I take your copy from?"),
+                                         choices), chosen)
+
+    def _url_given(self, url: str) -> None:
+        url = (url or "").strip()
+        if not url:
+            return
+        kind = hana.url_kind(url)
+        if kind:
+            self._ask_password(lambda pw: self._import_url(url, kind, pw))
+            return
+        choices = [("risultato", L("Risultato finale (disco e chiavetta pronti)", "Final result (disk and stick ready)")),
+                   ("programmi", L("Programmi ricompilati", "Recompiled programs"))]
+        self.app.push_screen(ChoiceModal(L("Che copia è?", "Which copy is it?"), choices),
+                             lambda k: self._ask_password(lambda pw: self._import_url(url, k, pw)) if k else None)
+
+    def _ask_password(self, then) -> None:
+        self.app.push_screen(PasswordModal(
+            L("Password della copia", "The copy's password"),
+            L("La password che hai messo nel segreto CHIAVE_PERSONALE su GitHub. Non viene salvata.",
+              "The password you put in the CHIAVE_PERSONALE secret on GitHub. It is not saved."),
+            L("Apri", "Open")),
+            lambda pw: then(pw) if pw else None)
+
+    @work(thread=True, exclusive=True, group="hana-do")
+    def _import_url(self, url: str, kind: str, password: str) -> None:
+        ok, why = hana.start_import_url(url, kind, password)
+        self.app.call_from_thread(self._say, "ok" if ok else "warn", "" if ok else why)
+        self.refresh_state(light=True)
+
     @work(thread=True, exclusive=True, group="hana-do")
     def _find_copies(self) -> None:
         say = lambda b, m: self.app.call_from_thread(self._say, b, m)  # noqa: E731
@@ -886,12 +941,7 @@ class AnathemaScreen(StepScreen):
             if not key:
                 return
             copy = copies[int(key)]
-            self.app.push_screen(PasswordModal(
-                L("Password della copia", "The copy's password"),
-                L("La password che hai messo nel segreto CHIAVE_PERSONALE su GitHub. Non viene salvata.",
-                  "The password you put in the CHIAVE_PERSONALE secret on GitHub. It is not saved."),
-                L("Apri", "Open")),
-                lambda pw: self._import(copy, pw) if pw else None)
+            self._ask_password(lambda pw: self._import(copy, pw))
         self.app.push_screen(ChoiceModal(L("Quale copia?", "Which copy?"), choices), chosen)
 
     @work(thread=True, exclusive=True, group="hana-do")

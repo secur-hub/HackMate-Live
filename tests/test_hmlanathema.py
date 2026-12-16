@@ -319,6 +319,19 @@ class PersonalCopy(Build):
         self.assertNotIn("segreta", json.dumps(hana.load_state()), "never written to disk")
         self.assertFalse(hana.start_import(copy, "")[0], "a password is needed")
 
+    def test_import_from_an_address(self):
+        url = "https://spazio.example/x/PERSONALE-cifrato-anathema-programmi-ricompilati.zip?dl=1"
+        self.assertEqual(hana.url_kind(url), "programmi")
+        self.assertEqual(hana.url_kind("https://nas.example/s/Ab12"), "")
+        self.assertFalse(hana.start_import_url("ftp://x/y", "risultato", "pw")[0])
+        self.assertFalse(hana.start_import_url(url, "", "pw")[0])
+        ok, msg = hana.start_import_url(url, "programmi", "segreta-123")
+        self.assertTrue(ok, msg)
+        cmd, kw = self.popen[-1]
+        self.assertEqual(cmd[-3:], ["importa", "programmi", url])
+        self.assertNotIn("segreta-123", " ".join(cmd))
+        self.assertEqual(kw["env"]["HML_CHIAVE"], "segreta-123")
+
     def test_import_finished_and_login(self):
         logs = hana.work_dir() / "logs"
         logs.mkdir(parents=True)
@@ -381,6 +394,37 @@ class ImportScript(unittest.TestCase):
         self.assertEqual((out / "deb/pipe273.target.qcow2").read_bytes(), (src / "deb/pipe273.target.qcow2").read_bytes())
         self.assertEqual((out / "credentials/password").read_text(), "Xy7\n")
         self.assertEqual((out / "credentials/password").stat().st_mode & 0o777, 0o600)
+
+    def test_downloaded_from_an_address(self):
+        import functools
+        import http.server
+        import threading
+        web = self.tmp / "web"
+        web.mkdir()
+        src = self.tmp / "m27"
+        (src / "deb").mkdir(parents=True)
+        (src / "stick").mkdir()
+        (src / "deb/pipe273.target.qcow2").write_bytes(os.urandom(100000))
+        (src / "stick/stick.img").write_bytes(b"stick")
+        self.encrypt(src, ["deb/pipe273.target.qcow2", "stick/stick.img"], web / "copia.aes")
+        (web / "pagina").write_text("<!DOCTYPE html><html>Accedi</html>")
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(web))
+        handler.log_message = lambda *a: None
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_port}"
+        page = self.run_import("risultato", base + "/pagina", self.key)
+        self.assertEqual(page.returncode, 4)
+        self.assertIn("pagina web", page.stdout)
+        wrong = self.run_import("risultato", base + "/copia.aes", "sbagliata")
+        self.assertEqual(wrong.returncode, 3)
+        self.assertTrue((self.tmp / "w/scaricata/copia.aes.completo").exists(), "kept for the next try")
+        good = self.run_import("risultato", base + "/copia.aes", self.key)
+        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+        self.assertIn("già scaricata", good.stdout, "not downloaded twice")
+        self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_bytes(), b"stick")
+        self.assertFalse((self.tmp / "w/scaricata/copia.aes").exists(), "the download is deleted once opened")
 
     def test_recompiled_programs(self):
         pay = self.tmp / "pay"
