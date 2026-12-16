@@ -370,9 +370,9 @@ class ImportScript(unittest.TestCase):
         subprocess.run(["bash", "-o", "pipefail", "-c", sh], check=True, env=dict(os.environ, CHIAVE=self.key,
                                                                                     OUT=str(out)))
 
-    def run_import(self, kind: str, path: Path, key: str) -> subprocess.CompletedProcess:
+    def run_import(self, kind: str, path, key: str, extra: dict | None = None) -> subprocess.CompletedProcess:
         env = {"PATH": os.environ["PATH"], "ANATHEMA_W": str(self.tmp / "w"), "ANATHEMA_REV": hana.ANATHEMA_REV,
-               "HML_CHIAVE": key}
+               "HML_CHIAVE": key, **(extra or {})}
         return subprocess.run(["bash", str(LIB / "anathema/costruisci-in-alpine.sh"), "importa", kind, str(path)],
                               env=env, capture_output=True, text=True)
 
@@ -430,6 +430,63 @@ class ImportScript(unittest.TestCase):
         self.assertIn("già scaricata", good.stdout, "not downloaded twice")
         self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_bytes(), b"stick")
         self.assertFalse((self.tmp / "w/scaricata/copia.aes").exists(), "the download is deleted once opened")
+
+    def test_google_drive_link(self):
+        import http.server
+        import threading
+        src = self.tmp / "m27"
+        (src / "deb").mkdir(parents=True)
+        (src / "stick").mkdir()
+        (src / "deb/pipe273.target.qcow2").write_bytes(os.urandom(50000))
+        (src / "stick/stick.img").write_bytes(b"stick")
+        aes = self.tmp / "copia.aes"
+        self.encrypt(src, ["deb/pipe273.target.qcow2", "stick/stick.img"], aes)
+        data = aes.read_bytes()
+        seen = []
+
+        class FakeDrive(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def send(self, ctype, body):
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                seen.append(self.path)
+                port = self.server.server_port
+                if self.path.startswith("/download") and "id=PRIVATO" in self.path:
+                    self.send("text/html; charset=utf-8", b"<html>Accedi</html>")
+                elif self.path.startswith("/download"):   # the virus-scan warning page, as Google sends it
+                    page = (f'<!DOCTYPE html><html><form id="download-form" action="http://127.0.0.1:{port}/vero" '
+                            'method="get"><input type="submit" value="Scarica comunque">'
+                            '<input type="hidden" name="id" value="ABCDEFGHIJKL1234">'
+                            '<input type="hidden" name="export" value="download">'
+                            '<input type="hidden" name="confirm" value="t">'
+                            '<input type="hidden" name="uuid" value="u-1&amp;2"></form></html>')
+                    self.send("text/html; charset=utf-8", page.encode())
+                elif self.path.startswith("/vero?") and "uuid=u-1%262" in self.path:
+                    self.send("application/octet-stream", data)
+                else:
+                    self.send_error(404)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeDrive)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_port}/download"
+        os.environ["HML_DRIVE_BASE"] = base
+        self.addCleanup(os.environ.pop, "HML_DRIVE_BASE", None)
+        res = self.run_import("risultato", "https://drive.google.com/file/d/ABCDEFGHIJKL1234/view?usp=sharing",
+                              self.key, extra={"HML_DRIVE_BASE": base})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_bytes(), b"stick")
+        self.assertTrue(any(p.startswith("/vero?") for p in seen), "went past the warning page")
+        private = self.run_import("risultato", "https://drive.google.com/open?id=PRIVATO12345", self.key,
+                                  extra={"HML_DRIVE_BASE": base})
+        self.assertNotEqual(private.returncode, 0)
+        self.assertIn("Chiunque abbia il link", private.stdout + private.stderr)
 
     def test_recompiled_programs(self):
         pay = self.tmp / "pay"

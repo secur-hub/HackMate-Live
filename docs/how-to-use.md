@@ -446,8 +446,10 @@ It is the same procedure HackMate-Live's CI tries on GitHub
 `copia_personale` option has a copy encrypted with their password (the
 repository's `CHIAVE_PERSONALE` secret). With the area open, press "Use my
 copy" and choose where to take it from: **from the Internet**, typing the
-address that downloads the file directly from your personal space (the
-download resumes if it stops and is deleted once opened), or **from a disk**,
+address that downloads the file directly from your personal space or the
+**Google Drive** share link (the file must be shared with "Anyone with the
+link"; Google's "virus scan" page is passed on its own). The download resumes
+if it stops and is deleted once opened. Or **from a disk**,
 with the file (`PERSONALE-cifrato-anathema-....zip`) on a USB disk in exFAT or
 NTFS or on the work area's partition. Then type the password, which is not
 saved. The **final result** is written

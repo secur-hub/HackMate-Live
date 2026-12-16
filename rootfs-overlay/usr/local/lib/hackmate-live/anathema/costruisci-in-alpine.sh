@@ -71,11 +71,41 @@ if [ "$FASE" = importa ]; then
 	case $FILE in
 	http://*|https://*)
 		URL=$FILE; nome=${URL%%[?#]*}; nome=${nome##*/}; [ -n "$nome" ] || nome=copia
+		# Google Drive: il link di condivisione non porta al file; dall'identificativo si chiede il download
+		DRIVE=$(printf '%s' "$URL" | python3 -I -c 'import re, sys
+u = sys.stdin.read()
+if re.match(r"https://(drive|docs)\.google\.com/|https://drive\.usercontent\.google\.com/", u):
+    m = re.search(r"/file/d/([\w-]{10,})", u) or re.search(r"[?&]id=([\w-]{10,})", u)
+    print(m.group(1) if m else "")')
+		[ -n "$DRIVE" ] && nome=drive-$DRIVE
 		mkdir -p "$W/scaricata"; FILE=$W/scaricata/$nome; SCARICATA=$FILE
 		if [ -f "$FILE.completo" ]; then
 			log "copia già scaricata: $nome"
 		else
+			drive_link() {  # l'indirizzo vero del file su Google Drive (anche oltre la pagina «controllo antivirus»)
+				HML_DRIVE_ID=$DRIVE python3 -I - <<'PY'
+import html, os, re, sys, urllib.parse, urllib.request
+base = os.environ.get("HML_DRIVE_BASE", "https://drive.usercontent.google.com/download")
+url = base + "?" + urllib.parse.urlencode({"id": os.environ["HML_DRIVE_ID"], "export": "download", "confirm": "t"})
+req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 HackMate-Live"})
+with urllib.request.urlopen(req, timeout=60) as r:
+    if "text/html" not in r.headers.get("Content-Type", ""):
+        print(r.geturl())          # è già il file
+        sys.exit(0)
+    page = r.read(500000).decode("utf-8", "replace")
+form = re.search(r'<form[^>]*id="download-form"[^>]*action="([^"]+)"', page)
+if not form:
+    sys.exit("Google Drive non dà il file: va condiviso con «Chiunque abbia il link»")
+fields = {}
+for tag in re.findall(r"<input[^>]*>", page):
+    name, value = re.search(r'name="([^"]*)"', tag), re.search(r'value="([^"]*)"', tag)
+    if name and 'type="hidden"' in tag:
+        fields[name.group(1)] = html.unescape(value.group(1)) if value else ""
+print(html.unescape(form.group(1)) + "?" + urllib.parse.urlencode(fields))
+PY
+			}
 			scarica() {  # riprende da dove era arrivato; ogni 30 secondi dice quanto ha scaricato
+				if [ -n "$DRIVE" ]; then URL=$(drive_link) || return 1; fi
 				curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 -C - -o "$FILE" "$URL" & local pid=$! n=0
 				while kill -0 $pid 2>/dev/null; do   # controlla spesso, scrive ogni 30 secondi
 					sleep 2; n=$((n + 1))
@@ -83,6 +113,10 @@ if [ "$FASE" = importa ]; then
 				done
 				wait $pid
 			}
+			# un file di Drive non condiviso non diventa condiviso riprovando: lo si dice subito
+			if [ -n "$DRIVE" ] && ! drive_link >/dev/null; then
+				printf '%-28s %s  %4d min\n' importa-download "ERRORE 8" 0 >>"$LOGS/riepilogo.txt"; exit 4
+			fi
 			passo importa-download tenta scarica || { echo "il download non è riuscito"; exit 4; }
 			if head -c 1024 "$FILE" | grep -qi '<html\|<!doctype'; then
 				rm -f "$FILE"; echo "il link porta a una pagina web, non direttamente al file"

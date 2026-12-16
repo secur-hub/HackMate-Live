@@ -447,8 +447,10 @@ Come procede:
 l'opzione `copia_personale` ne ha una copia cifrata con la sua password
 (segreto `CHIAVE_PERSONALE` dell'archivio). Ad area aperta premi «Usa la mia
 copia» e scegli da dove prenderla: **da Internet**, scrivendo l'indirizzo che
-scarica direttamente il file dal tuo spazio personale (il download riprende se
-si interrompe e si cancella dopo l'apertura), oppure **da un disco**, con il
+scarica direttamente il file dal tuo spazio personale oppure il link di
+condivisione di **Google Drive** (il file va condiviso con «Chiunque abbia il
+link»; la pagina «controllo antivirus» di Google viene superata da sola). Il
+download riprende se si interrompe e si cancella dopo l'apertura. Oppure **da un disco**, con il
 file (`PERSONALE-cifrato-anathema-....zip`) su un disco USB in exFAT o NTFS o
 nella partizione dell'area. Poi scrivi la password, che non viene salvata. Il **risultato finale** si
 scrive subito sul disco USB, senza download da Apple né compilazione; i
