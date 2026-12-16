@@ -33,6 +33,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Input, LoadingIndicator, OptionList, Static
 from textual.widgets.option_list import Option
 
+import hmlanathema as hana
 import hmlaudio
 import hmlsys as hs
 from hmli18n import LANGS, L, get_lang, lang_chosen, lang_name, set_lang
@@ -162,6 +163,9 @@ ModalScreen { align: center middle; background: #010409 70%; }
 .dialog-actions { height: auto; margin: 1 0 0 0; }
 .dialog-actions Button { margin: 0 2 0 0; }
 #ana-box { width: 110; height: 90%; }
+#hana-list { max-height: 10; }
+#hana-agree { margin: 1 0 0 0; width: 40; }
+#hana-log { margin: 1 0 0 0; color: #8b949e; }
 #ana-box VerticalScroll { height: 1fr; max-height: 100%; }
 .dialog Input { margin: 1 0 0 0; }
 """
@@ -457,6 +461,398 @@ class StepScreen(Screen):
 
     def goto(self, index: int) -> None:
         self.app.goto(index)  # type: ignore[attr-defined]
+
+
+class TypeModal(ModalScreen[bool]):
+    """Conferma che chiede di riscrivere un testo (per esempio il nome di un disco da cancellare)."""
+
+    BINDINGS = [Binding("escape", "cancel", show=False)]
+
+    def __init__(self, title: str, text: str, expected: str, yes: str) -> None:
+        super().__init__()
+        self._title, self._text, self._expected, self._yes = title, text, expected, yes
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static(self._title, classes="dialog-title")
+            yield Static(self._text)
+            yield Input(placeholder=self._expected, id="typed")
+            with Horizontal(classes="dialog-actions"):
+                yield Button(L("Annulla", "Cancel"), id="no")
+                yield Button(self._yes, id="yes", variant="error")
+
+    def on_mount(self) -> None:
+        self.query_one("#typed", Input).focus()
+
+    def _value_ok(self) -> bool:
+        return self.query_one("#typed", Input).value.strip() == self._expected
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self.dismiss(self._value_ok())
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "yes" and self._value_ok())
+
+    def action_cancel(self) -> None:
+        self.dismiss(False)
+
+
+class _Btn:
+    """Descrizione di un pulsante (testo, attivo, visibile): la schermata lo ricrea se cambia."""
+
+    def __init__(self) -> None:
+        self.label, self.disabled, self.hidden = "...", False, True
+
+
+class AnathemaScreen(StepScreen):
+    """macOS 27 con Anathema, costruito dalla live su un'area di lavoro nel disco fisso (hmlanathema).
+    Lo stato si legge dal disco: si può uscire e rientrare, la costruzione continua da sola."""
+
+    INDEX = -1
+    STEP_NAMES = {
+        "pacchetti": ("strumenti di Alpine", "Alpine tools"), "rust": ("Rust", "Rust"),
+        "media-kextld": ("strumenti di Anathema", "Anathema tools"), "loader-uefi": ("caricatore UEFI", "UEFI loader"),
+        "m27aot": ("ricompilatore", "recompiler"), "liblzraven": ("decompressore", "decompressor"),
+        "m27src": ("estrattore", "extractor"), "libcxx": ("intestazioni C++", "C++ headers"),
+        "runtime": ("runtime del ricompilatore", "recompiler runtime"),
+        "sdk-intestazioni": ("intestazioni dell'SDK Apple", "Apple SDK headers"),
+        "kdk": ("kernel di macOS 27.3 (KDK)", "macOS 27.3 kernel (KDK)"),
+        "05-src": ("download ed estrazione di macOS 27.3", "macOS 27.3 download and extraction"),
+        "20-exports": ("analisi delle librerie", "library analysis"), "30-root": ("sistema di base", "base system"),
+        "40-aot": ("ricompilazione dei programmi (la più lunga)", "recompiling programs (the longest)"),
+        "50-payload": ("correzioni al sistema", "system fixes"), "81-install": ("volume APFS", "APFS volume"),
+        "82-disk": ("disco completo", "complete disk"), "70-stick": ("caricatore e driver", "loader and drivers"),
+        "usb-disco": ("scrittura del disco USB", "writing the USB disk"),
+        "usb-gpt": ("tabella delle partizioni", "partition table"),
+        "usb-caricatore": ("caricatore sul disco USB", "loader on the USB disk"),
+    }
+
+    def heading(self) -> str:
+        return L("macOS 27 con Anathema: costruzione sul disco fisso (ricerca)",
+                 "macOS 27 with Anathema: build on the hard disk (research)")
+
+    def body(self) -> ComposeResult:
+        yield Static(f"{self.sym.badge('wait')} " + L("Controllo il computer e i dischi...",
+                                                      "Checking the computer and the disks..."), id="hana-state")
+        yield OptionList(id="hana-list", classes="hidden")
+        yield Input(placeholder="AGREE", id="hana-agree", classes="hidden")
+        yield Static("", id="hana-msg")
+        yield Static("", id="hana-log")
+
+    def actions(self) -> ComposeResult:
+        yield Button(L("← Torna alla guida", "← Back to the guide"), id="back")
+        yield Button("...", id="primary", variant="primary", disabled=True)
+
+    def on_mount(self) -> None:
+        self._buttons: tuple = ()
+        self._mode = ""
+        self._cands: list[dict] = []
+        self._reqs: list[dict] | None = None
+        self.refresh_state()
+        self.set_interval(5, self._tick)
+
+    def _tick(self) -> None:
+        if self._mode == "running":
+            self.refresh_state(light=True)
+
+    @work(thread=True, exclusive=True, group="hana-state")
+    def refresh_state(self, light: bool = False) -> None:
+        st = {"open": hana._mounted(hana.area_mnt()), "running": hana.running()}
+        st["progress"] = hana.progress() if st["open"] else {}
+        st["built"] = st["open"] and hana.built()
+        st["phase"] = hana.load_state().get("phase", "")
+        if not light:
+            if self._reqs is None:
+                self._reqs = hana.requirements()
+            if not st["open"]:
+                self._cands = hana.candidates()
+        self.app.call_from_thread(self._show_state, st)
+
+    # -- disegno ---------------------------------------------------------------------------------
+    def _steps_text(self, prog: dict) -> str:
+        s = self.sym
+        lines = []
+        for name, outcome, minutes in prog.get("done") or []:
+            label = self.STEP_NAMES.get(name, (name, name))[0 if get_lang() == "it" else 1]
+            badge = s.badge("ok" if outcome == "OK" else ("info" if name == "00-preflight" else "block"))
+            lines.append(f" {badge} {escape(label)}  [{C_DIM}]{minutes} min[/]")
+        if prog.get("current") and prog.get("running"):
+            cur = prog["current"]
+            label = self.STEP_NAMES.get(cur, (cur, cur))[0 if get_lang() == "it" else 1]
+            lines.append(f" {s.badge('wait')} [b]{escape(label)}[/b]")
+        return "\n".join(lines)
+
+    def _show_state(self, st: dict) -> None:
+        primary, second = _Btn(), _Btn()
+        self._draw(st, primary, second)
+        spec = (str(primary.label), primary.disabled, None if second.hidden else str(second.label))
+        if spec != self._buttons:
+            self._buttons = spec
+            # pulsanti nuovi invece di cambiare scritta: così la larghezza segue sempre il testo
+            self.call_later(self._remount_buttons, spec)
+
+    async def _remount_buttons(self, spec: tuple) -> None:
+        try:
+            bar = self.query_one("#actions", Horizontal)
+        except NoMatches:
+            return
+        for bid in ("#primary", "#second"):
+            for old in bar.query(bid):
+                await old.remove()
+        label, disabled, second = spec
+        new = [Button(label, id="primary", variant="primary", disabled=disabled)]
+        if second is not None:
+            new.append(Button(second, id="second"))
+        await bar.mount(*new)
+
+    def _draw(self, st: dict, primary: "_Btn", second: "_Btn") -> None:
+        try:
+            lst = self.query_one("#hana-list", OptionList)
+            agree = self.query_one("#hana-agree", Input)
+        except NoMatches:
+            return
+        s = self.sym
+        prog = st.get("progress") or {}
+        lst.add_class("hidden")
+        agree.add_class("hidden")
+        tail = "\n".join(escape(x) for x in (prog.get("tail") or [])[-8:])
+        self.set_text("#hana-log", tail if st["open"] else "")
+        if st["running"]:
+            self._mode = "running"
+            writing = st.get("phase") == "scrivi"
+            self.set_text("#hana-state", "\n".join([
+                f"{s.badge('wait')} " + (L("[b]Scrittura del disco USB in corso.[/b] Non toglierlo.",
+                                           "[b]Writing the USB disk.[/b] Do not unplug it.") if writing else
+                                         L("[b]Costruzione in corso.[/b] Ci vogliono ore: puoi tornare alla guida, "
+                                           "continua da sola. Non spegnere il computer.",
+                                           "[b]Build running.[/b] It takes hours: you can go back to the guide, it "
+                                           "carries on by itself. Do not power off the computer.")),
+                "", self._steps_text(prog)]))
+            primary.label = L("Ferma", "Stop")
+            return
+        if st["built"] and st.get("phase") == "scrivi" and prog.get("finished"):
+            self._mode = "written"
+            self.set_text("#hana-state", "\n".join([
+                f"{s.badge('ok')} " + L("[b]Il disco USB è pronto.[/b]", "[b]The USB disk is ready.[/b]"),
+                L("Avvia questo PC dal disco USB (menu di avvio, voce UEFI), con Secure Boot disattivato. È una "
+                  "prova di ricerca: fermati alla schermata di accesso o alla scrivania, annota fin dove arriva e "
+                  "se tastiera e mouse rispondono, e manda il rapporto (menu F9 → Rapporto hardware per Anathema).",
+                  "Boot this PC from the USB disk (boot menu, UEFI entry) with Secure Boot off. It is a research "
+                  "test: stop at the login screen or the desktop, note how far it gets and whether keyboard and "
+                  "mouse respond, and send the report (F9 menu → Hardware report for Anathema)."),
+                "", L("Quando hai finito, elimina l'area di lavoro per liberare lo spazio sul disco.",
+                      "When you are done, delete the work area to free the space on the disk.")]))
+            primary.label = L("Scrivi su un altro disco USB", "Write to another USB disk")
+            second.label = L("Elimina l'area di lavoro", "Delete the work area")
+            second.hidden = False
+            return
+        if st["built"]:
+            self._mode = "built"
+            self.set_text("#hana-state", "\n".join([
+                f"{s.badge('ok')} " + L("[b]Costruzione finita.[/b]", "[b]Build finished.[/b]"),
+                self._steps_text(prog), "",
+                L(f"Ora serve un disco USB da almeno {hs.human_size(hana.TARGET_BYTES)} (una chiavetta da 64 GB "
+                  "o un disco esterno): verrà cancellato e ci verrà scritto macOS 27 già installato.",
+                  f"Now a USB disk of at least {hs.human_size(hana.TARGET_BYTES)} is needed (a 64 GB stick or an "
+                  "external disk): it will be erased and macOS 27, already installed, written to it.")]))
+            primary.label = L("Scrivi sul disco USB", "Write to the USB disk")
+            second.label = L("Elimina l'area di lavoro", "Delete the work area")
+            second.hidden = False
+            return
+        if st["open"]:
+            self._mode = "open"
+            failed = prog.get("failed")
+            lines = []
+            if failed:
+                label = self.STEP_NAMES.get(failed, (failed, failed))[0 if get_lang() == "it" else 1]
+                lines += [f"{s.badge('block')} " + L(f"[b]La costruzione si è fermata a: {escape(label)}.[/b] "
+                                                    "Puoi riprovare: riparte da lì.",
+                                                    f"[b]The build stopped at: {escape(label)}.[/b] "
+                                                    "You can try again: it resumes from there."),
+                          self._steps_text(prog), ""]
+            lines += [
+                f"{s.badge('ok')} " + L("[b]Area di lavoro pronta.[/b]", "[b]Work area ready.[/b]"),
+                L("La costruzione scarica da Apple macOS 27.3 beta (circa 19 GB) e le intestazioni dell'SDK di "
+                  "macOS. Le loro licenze le devi accettare tu: quella della beta chiede riservatezza, quella "
+                  "dell'SDK di norma ne consente l'uso solo su computer Apple. Se le hai lette e le accetti, "
+                  "scrivi AGREE qui sotto.",
+                  "The build downloads from Apple macOS 27.3 beta (about 19 GB) and the macOS SDK headers. You "
+                  "must accept their licenses yourself: the beta's asks for confidentiality, the SDK's normally "
+                  "allows its use on Apple computers only. If you have read and accept them, type AGREE below."),
+                L("Poi ci vogliono ore. Il computer deve restare acceso e collegato a Internet.",
+                  "Then it takes hours. The computer must stay on and connected to the Internet.")]
+            self.set_text("#hana-state", "\n".join(lines))
+            agree.remove_class("hidden")
+            primary.label = L("Avvia la costruzione", "Start the build") if not failed else L("Riprova", "Try again")
+            second.label = L("Chiudi l'area di lavoro", "Close the work area")
+            second.hidden = False
+            return
+        self._mode = "start"
+        reqs = self._reqs or []
+        lines = [L("Anathema avvia macOS 27 sui PC con un proprio caricatore, senza OpenCore. È un progetto di "
+                   "ricerca: su PC reali è arrivato alla scrivania solo in pochi casi. La costruzione richiede ore e "
+                   "molto spazio, quindi si fa sul disco fisso: su una partizione con almeno "
+                   f"{hs.human_size(hana.MIN_FREE)} liberi creo un solo file (cartella {hana.AREA_DIR}). Non "
+                   "formatto e non ridimensiono nulla; alla fine quel file si elimina e lo spazio torna libero.",
+                   "Anathema boots macOS 27 on PCs with its own loader, without OpenCore. It is a research "
+                   "project: on real PCs it has reached the desktop only in a few cases. The build takes hours and "
+                   "a lot of space, so it is done on the hard disk: on a partition with at least "
+                   f"{hs.human_size(hana.MIN_FREE)} free I create a single file (folder {hana.AREA_DIR}). Nothing "
+                   "is formatted or resized; at the end that file is deleted and the space is free again."), ""]
+        lines += [f" {s.badge('ok' if r['ok'] else 'block')} {escape(r['text'])}" for r in reqs]
+        usable = [c for c in self._cands if c["ok"] or c["has_area"]]
+        lines += ["", L("[b]Dove lavorare:[/b]", "[b]Where to work:[/b]")]
+        if not self._cands:
+            lines.append(L("   Non trovo partizioni adatte (NTFS, exFAT o Linux) su un disco del computer.",
+                           "   No suitable partitions (NTFS, exFAT or Linux) found on the computer's disks."))
+        for c in self._cands:
+            if not (c["ok"] or c["has_area"]):
+                lines.append(f"   [{C_DIM}]{escape(c['dev'])} {escape(hana.FS_NAMES.get(c['fstype'], c['fstype']))}"
+                             f" {escape(c['label'])}: {escape(c['why'])}[/]")
+        self.set_text("#hana-state", "\n".join(lines))
+        lst.clear_options()
+        for i, c in enumerate(usable):
+            where = " ".join(x for x in (c["label"], c["model"]) if x)
+            extra = L("area già presente: riprendi", "work area already there: resume") if c["has_area"] else \
+                L(f"{hs.human_size(c['free'])} liberi", f"{hs.human_size(c['free'])} free")
+            lst.add_option(Option(escape(f"{c['dev']}  {hana.FS_NAMES.get(c['fstype'], c['fstype'])}  {where}  "
+                                         f"({extra})"), id=str(i)))
+        self._usable = usable
+        if usable:
+            lst.remove_class("hidden")
+            lst.highlighted = 0
+        ready = all(r["ok"] for r in reqs if r["id"] in ("ram", "rete")) and bool(usable)
+        primary.label = L("Prepara l'area di lavoro", "Prepare the work area")
+        primary.disabled = not ready
+        if any(c["has_area"] for c in usable):
+            second.label = L("Elimina l'area di lavoro", "Delete the work area")
+            second.hidden = False
+
+    # -- azioni ----------------------------------------------------------------------------------
+    def _say(self, badge: str, text: str) -> None:
+        self.set_text("#hana-msg", f"{self.sym.badge(badge)} {escape(text)}" if text else "")
+
+    def _selected(self) -> dict | None:
+        lst = self.query_one("#hana-list", OptionList)
+        usable = getattr(self, "_usable", [])
+        if lst.highlighted is None or lst.highlighted >= len(usable):
+            return None
+        return usable[lst.highlighted]
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        bid = event.button.id
+        if bid == "back":
+            self.app.pop_screen()
+        elif bid == "primary":
+            {"start": self._ask_open, "open": self._start_build, "running": self._ask_stop,
+             "built": self._ask_write, "written": self._ask_write}.get(self._mode, lambda: None)()
+        elif bid == "second":
+            if self._mode == "open":
+                self._close()
+            else:
+                self._ask_remove()
+
+    def _ask_open(self) -> None:
+        c = self._selected()
+        if not c:
+            return
+        text = L(f"Su {c['dev']} creo la cartella {hana.AREA_DIR} con un file di lavoro da "
+                 f"{hs.human_size(hana.AREA_BYTES)} (occupa spazio solo man mano che serve). Non cancello e non "
+                 "sposto nulla di ciò che c'è già. Poi scarico i pacchetti di Alpine e il codice di Anathema.",
+                 f"On {c['dev']} I create the {hana.AREA_DIR} folder with a {hs.human_size(hana.AREA_BYTES)} work "
+                 "file (it takes space only as needed). I delete and move nothing that is already there. Then I "
+                 "download Alpine's packages and Anathema's source.")
+        self.app.push_screen(ConfirmModal(L("Preparare l'area di lavoro?", "Prepare the work area?"), text,
+                                          L("Prepara", "Prepare")),
+                             lambda ok: self._open(c) if ok else None)
+
+    @work(thread=True, exclusive=True, group="hana-do")
+    def _open(self, c: dict) -> None:
+        say = lambda b, m: self.app.call_from_thread(self._say, b, m)  # noqa: E731
+        say("wait", L("Preparo l'area di lavoro...", "Preparing the work area..."))
+        for fn, msg in ((lambda: hana.open_area(c["dev"], c["fstype"]), ""),
+                        (hana.bootstrap, L("Scarico i pacchetti di Alpine...", "Downloading Alpine's packages...")),
+                        (hana.source, L("Scarico il codice di Anathema...", "Downloading Anathema's source..."))):
+            if msg:
+                say("wait", msg)
+            ok, why = fn()
+            if not ok:
+                say("warn", why)
+                self.refresh_state()
+                return
+        say("", "")
+        self.refresh_state()
+
+    def _start_build(self) -> None:
+        if self.query_one("#hana-agree", Input).value.strip() != "AGREE":
+            self._say("warn", L("Per avviare scrivi AGREE: vuol dire che accetti le licenze Apple.",
+                                "To start, type AGREE: it means you accept Apple's licenses."))
+            return
+        ok, why = hana.start("completa", licenses=True)
+        self._say("ok" if ok else "warn", "" if ok else why)
+        self.refresh_state(light=True)
+
+    def _ask_stop(self) -> None:
+        self.app.push_screen(ConfirmModal(L("Fermare?", "Stop?"),
+                                          L("Il lavoro fatto resta: riprovando riparte dal passo interrotto.",
+                                            "The work done stays: trying again resumes from the interrupted step."),
+                                          L("Ferma", "Stop"), danger=True),
+                             lambda ok: (hana.stop(), self.refresh_state(light=True)) if ok else None)
+
+    def _ask_write(self) -> None:
+        disks = hana.usb_targets()
+        if not disks:
+            self._say("warn", L(f"Collega un disco USB da almeno {hs.human_size(hana.TARGET_BYTES)} (non quello di "
+                                "HackMate-Live) e premi di nuovo.",
+                                f"Plug in a USB disk of at least {hs.human_size(hana.TARGET_BYTES)} (not the "
+                                "HackMate-Live one) and press again."))
+            return
+        choices = [(d["dev"], f"{d['dev']}  {d['model']}  ({hs.human_size(d['size'])})") for d in disks]
+
+        def chosen(dev: str) -> None:
+            if not dev:
+                return
+            name = dev.rsplit("/", 1)[-1]
+            self.app.push_screen(TypeModal(
+                L(f"Cancellare {dev}?", f"Erase {dev}?"),
+                L(f"Tutto il contenuto di {dev} verrà cancellato. Per confermare scrivi il suo nome: {name}",
+                  f"Everything on {dev} will be erased. To confirm, type its name: {name}"),
+                name, L("Cancella e scrivi", "Erase and write")),
+                lambda ok: self._write(dev) if ok else None)
+        self.app.push_screen(ChoiceModal(L("Su quale disco USB?", "Which USB disk?"), choices), chosen)
+
+    def _write(self, dev: str) -> None:
+        ok, why = hana.start("scrivi", dev)
+        self._say("ok" if ok else "warn", "" if ok else why)
+        self.refresh_state(light=True)
+
+    @work(thread=True, exclusive=True, group="hana-do")
+    def _close(self) -> None:
+        hana.close_area()
+        self.refresh_state()
+
+    def _ask_remove(self) -> None:
+        st = hana.load_state()
+        dev, fstype = st.get("dev", ""), st.get("fstype", "")
+        if not dev:
+            c = next((c for c in getattr(self, "_usable", []) if c["has_area"]), None)
+            dev, fstype = (c["dev"], c["fstype"]) if c else ("", "")
+        if not dev:
+            return
+        self.app.push_screen(ConfirmModal(
+            L("Eliminare l'area di lavoro?", "Delete the work area?"),
+            L(f"Cancello {hana.AREA_DIR} su {dev}: tutto il lavoro fatto si perde e lo spazio torna libero. Il "
+              "disco USB già scritto non viene toccato.",
+              f"I delete {hana.AREA_DIR} on {dev}: all the work done is lost and the space is free again. The "
+              "USB disk already written is not touched."),
+            L("Elimina", "Delete"), danger=True),
+            lambda ok: self._remove(dev, fstype) if ok else None)
+
+    @work(thread=True, exclusive=True, group="hana-do")
+    def _remove(self, dev: str, fstype: str) -> None:
+        ok, msg = hana.remove_area(dev, fstype)
+        self.app.call_from_thread(self._say, "ok" if ok else "warn", msg)
+        self.refresh_state()
 
 
 # --------------------------------------------------------------------------
@@ -2272,6 +2668,8 @@ class Guide(App):
                           "Start Stambha now, for macOS 27 (skip the guide)")),
             ("anathema", L("Rapporto hardware per Anathema (macOS 27, ricerca)",
                            "Hardware report for Anathema (macOS 27, research)")),
+            ("anathema-build", L("Anathema: costruisci macOS 27 sul disco fisso (ricerca)",
+                                 "Anathema: build macOS 27 on the hard disk (research)")),
             ("shell", L("Apri una shell di root (per esperti)", "Open a root shell (for experts)")),
             ("reboot", L("Riavvia il computer", "Reboot the computer")),
             ("poweroff", L("Spegni il computer", "Power off the computer")),
@@ -2289,6 +2687,8 @@ class Guide(App):
                 self.start_tool(key)
             elif key == "anathema":
                 self.set_timer(0.1, lambda: self.push_screen(AnathemaModal()))
+            elif key == "anathema-build":
+                self.set_timer(0.1, lambda: self.push_screen(AnathemaScreen()))
             elif key == "shell":
                 self.finish(EXIT_SHELL)
             elif key == "reboot":

@@ -82,7 +82,7 @@ class GuideFlow(unittest.TestCase):
         os.environ["HML_GUIDE_LOG"] = str(self.run_dir / "guide.log")
         os.environ.pop("HML_LANG", None)
         os.environ["HML_HACKMATE_HOME"] = str(self.run_dir / "hackmate")     # nessuna cronologia vera
-        for mod in ("guide", "hmlaudio", "hmlsys", "hmli18n"):
+        for mod in ("guide", "hmlanathema", "hmlaudio", "hmlsys", "hmli18n"):
             sys.modules.pop(mod, None)
         import hmlsys as hs
         import guide
@@ -204,9 +204,9 @@ class GuideFlow(unittest.TestCase):
                 self.assertEqual(app.sym.ok, "[OK]")
                 await pilot.press("f9")
                 await pilot.pause(0.3)
-                for _ in range(6):
+                for _ in range(7):
                     await pilot.press("down")
-                await pilot.press("enter")              # Apri una shell (dopo il rapporto per Anathema)
+                await pilot.press("enter")              # Apri una shell (dopo le due voci di Anathema)
                 await pilot.pause(0.3)
             return app.return_value
 
@@ -977,6 +977,194 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("Hardware report for Anathema", seen["text"])
         self.assertIn("I could not prepare the report.", seen["text"])
         self.assertIn("Save to a USB stick", seen["text"])
+
+    # ------------------------------------------------------------------
+    # Anathema: costruzione sul disco fisso (menu F9)
+    def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None):
+        hana = self.guide.hana
+        calls = []
+        hana._mounted = lambda p: opened and str(p) == str(hana.area_mnt())
+        hana.running = lambda: running
+        hana.built = lambda: built
+        hana.load_state = lambda: {"phase": phase, "dev": "/dev/nvme0n1p3", "fstype": "ntfs"}
+        hana.progress = lambda: dict({"done": [], "current": "", "failed": "", "tail": [], "finished": False,
+                                      "running": running}, **(progress or {}))
+        hana.requirements = lambda online=None: [{"id": "ram", "ok": True, "text": "Memoria: 32 GB"},
+                                                 {"id": "rete", "ok": True, "text": "Internet: collegato"},
+                                                 {"id": "uefi", "ok": True, "text": "Avvio UEFI: sì"}]
+        hana.candidates = lambda: cands if cands is not None else [
+            {"dev": "/dev/nvme0n1p3", "fstype": "ntfs", "label": "Windows", "model": "Samsung", "size": 800 * 10**9,
+             "free": 300 * 10**9, "ok": True, "why": "", "has_area": False, "usb": False},
+            {"dev": "/dev/nvme0n1p4", "fstype": "ext4", "label": "dati", "model": "Samsung", "size": 150 * 10**9,
+             "free": 60 * 10**9, "ok": False, "why": "solo 60 GB liberi", "has_area": False, "usb": False}]
+        hana.open_area = lambda dev, fs: (calls.append(("open", dev, fs)), (True, ""))[1]
+        hana.bootstrap = lambda: (calls.append(("bootstrap",)), (True, ""))[1]
+        hana.source = lambda: (calls.append(("source",)), (True, ""))[1]
+        hana.start = lambda phase, *a, licenses=False: (calls.append(("start", phase, *a, licenses)), (True, ""))[1]
+        hana.stop = lambda: calls.append(("stop",))
+        hana.close_area = lambda: calls.append(("close",))
+        hana.remove_area = lambda dev, fs: (calls.append(("remove", dev, fs)), (True, "Area eliminata"))[1]
+        hana.usb_targets = lambda: [{"dev": "/dev/sdc", "model": "SanDisk Extreme", "size": 64 * 10**9}]
+        return calls
+
+    async def _open_hana(self, app, pilot):
+        app.push_screen(self.guide.AnathemaScreen())
+        await pilot.pause(1.2)
+
+    def test_anathema_build_starts_from_a_partition(self):
+        guide = self.guide
+        calls = self._hana()
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                text = self._texts(app.screen)
+                self.assertIn("costruzione sul disco fisso", text)
+                self.assertIn("Non formatto e non ridimensiono nulla", text)
+                self.assertIn("solo 60 GB liberi", text)               # shown, but not offered
+                lst = app.screen.query_one("#hana-list")
+                self.assertEqual(lst.option_count, 1)
+                primary = app.screen.query_one("#primary")
+                self.assertGreaterEqual(primary.content_size.width, len("Prepara l'area di lavoro"),
+                                        "the button grows with its new label")
+                self.assertIn("/dev/nvme0n1p3  NTFS (Windows)  Windows Samsung  (300 GB liberi)",
+                              str(lst.get_option_at_index(0).prompt))
+                app.screen.query_one("#primary").press()
+                await pilot.pause(0.4)
+                self.assertIsInstance(app.screen, guide.ConfirmModal)
+                app.screen.query_one("#yes").press()
+                await pilot.pause(1.0)
+        self._run(go())
+        self.assertEqual(calls[:3], [("open", "/dev/nvme0n1p3", "ntfs"), ("bootstrap",), ("source",)])
+
+    def test_anathema_build_needs_agree(self):
+        guide = self.guide
+        calls = self._hana(opened=True)
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                text = self._texts(app.screen)
+                self.assertIn("Area di lavoro pronta", text)
+                self.assertIn("scrivi AGREE qui sotto", text)
+                app.screen.query_one("#primary").press()
+                await pilot.pause(0.3)
+                self.assertIn("Per avviare scrivi AGREE", self._texts(app.screen))
+                self.assertEqual([c for c in calls if c[0] == "start"], [])
+                app.screen.query_one("#hana-agree").value = "AGREE"
+                app.screen.query_one("#primary").press()
+                await pilot.pause(0.3)
+        self._run(go())
+        self.assertIn(("start", "completa", True), calls)
+
+    def test_anathema_build_progress_and_failure(self):
+        guide = self.guide
+        self._hana(opened=True, running=True, phase="completa",
+                   progress={"done": [("pacchetti", "OK", 0), ("05-src", "OK", 12)], "current": "40-aot",
+                             "tail": ["m27aot: 312/1008 [x]"]})
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                text = self._texts(app.screen)
+                self.assertIn("Costruzione in corso", text)
+                self.assertIn("download ed estrazione di macOS 27.3", text)
+                self.assertIn("ricompilazione dei programmi (la più lunga)", text)
+                self.assertIn("m27aot: 312/1008 [x]", text)              # text, not markup
+                self.assertIn("Ferma", str(app.screen.query_one("#primary").label))
+        self._run(go())
+        self._hana(opened=True, phase="completa", progress={"done": [("05-src", "ERRORE 137", 3)], "failed": "05-src"})
+
+        async def go2():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                text = self._texts(app.screen)
+                self.assertIn("La costruzione si è fermata a: download ed estrazione", text)
+                self.assertIn("Riprova", str(app.screen.query_one("#primary").label))
+        self._run(go2())
+
+    def test_anathema_write_needs_the_disk_name(self):
+        guide = self.guide
+        calls = self._hana(opened=True, built=True, phase="completa", progress={"finished": True})
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                self.assertIn("Costruzione finita", self._texts(app.screen))
+                app.screen.query_one("#primary").press()
+                await pilot.pause(0.4)
+                self.assertIsInstance(app.screen, guide.ChoiceModal)
+                await pilot.press("enter")
+                await pilot.pause(0.4)
+                self.assertIsInstance(app.screen, guide.TypeModal)
+                app.screen.query_one("#typed").value = "sdb"          # wrong name: nothing happens
+                app.screen.query_one("#yes").press()
+                await pilot.pause(0.4)
+                self.assertEqual([c for c in calls if c[0] == "start"], [])
+                app.screen.query_one("#primary").press()
+                await pilot.pause(0.4)
+                await pilot.press("enter")
+                await pilot.pause(0.4)
+                app.screen.query_one("#typed").value = "sdc"
+                app.screen.query_one("#yes").press()
+                await pilot.pause(0.4)
+        self._run(go())
+        self.assertIn(("start", "scrivi", "/dev/sdc", False), calls)
+
+    def test_anathema_written_and_remove(self):
+        guide = self.guide
+        calls = self._hana(opened=True, built=True, phase="scrivi", progress={"finished": True})
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                text = self._texts(app.screen)
+                self.assertIn("Il disco USB è pronto", text)
+                self.assertIn("Rapporto hardware per Anathema", text)
+                app.screen.query_one("#second").press()
+                await pilot.pause(0.4)
+                self.assertEqual(app.focused.id, "no")
+                app.screen.query_one("#yes").press()
+                await pilot.pause(1.0)
+                self.assertIn("Area eliminata", self._texts(app.screen))
+        self._run(go())
+        self.assertIn(("remove", "/dev/nvme0n1p3", "ntfs"), calls)
+
+    def test_anathema_build_in_english_and_menu(self):
+        guide = self.guide
+        (self.run_dir / "lang").write_text("en\n")
+        self._hana()
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await pilot.press("f9")
+                await pilot.pause(0.3)
+                for _ in range(6):
+                    await pilot.press("down")
+                await pilot.press("enter")
+                await pilot.pause(1.5)
+                self.assertIsInstance(app.screen, guide.AnathemaScreen)
+                text = self._texts(app.screen)
+                self.assertIn("build on the hard disk (research)", text)
+                self.assertIn("Nothing is formatted or resized", text)
+                app.screen.query_one("#back").press()
+                await pilot.pause(0.3)
+                self.assertNotIsInstance(app.screen, guide.AnathemaScreen)
+        self._run(go())
 
     def _texts(self, screen) -> str:
         from textual.widgets import Button, Static

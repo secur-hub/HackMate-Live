@@ -1,0 +1,264 @@
+"""hmlanathema: area di lavoro sul disco e costruzione di Anathema dalla live.
+
+I comandi di sistema (mount, mkfs, losetup, chroot) sono simulati: le cartelle
+sono temporanee. La prova vera, con un Alpine e la compilazione, la fa la CI
+(.github/workflows/anathema-prova.yml) con lo stesso script.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+LIB = Path(__file__).resolve().parent.parent / "rootfs-overlay/usr/local/lib/hackmate-live"
+sys.path.insert(0, str(LIB))
+_TMP = tempfile.mkdtemp(prefix="hml-ana-")
+os.environ.setdefault("HML_RUN", _TMP)
+
+import hmlanathema as hana  # noqa: E402
+import hmlsys as hs  # noqa: E402
+
+GB = 10**9
+LSBLK = {"blockdevices": [
+    {"name": "sda", "path": "/dev/sda", "size": 32 * GB, "type": "disk", "tran": "usb", "model": "Live",
+     "children": [{"name": "sda1", "path": "/dev/sda1", "size": 32 * GB, "type": "part", "fstype": "iso9660"},
+                  {"name": "sda2", "path": "/dev/sda2", "size": 4 * GB, "type": "part", "fstype": "ext4"}]},
+    {"name": "nvme0n1", "path": "/dev/nvme0n1", "size": 1000 * GB, "type": "disk", "tran": "nvme",
+     "model": "Samsung SSD 980",
+     "children": [{"name": "nvme0n1p1", "path": "/dev/nvme0n1p1", "size": GB // 10, "type": "part", "fstype": "vfat"},
+                  {"name": "nvme0n1p3", "path": "/dev/nvme0n1p3", "size": 800 * GB, "type": "part",
+                   "fstype": "ntfs", "label": "Windows"},
+                  {"name": "nvme0n1p4", "path": "/dev/nvme0n1p4", "size": 150 * GB, "type": "part",
+                   "fstype": "ext4", "label": "dati"}]},
+    {"name": "sdb", "path": "/dev/sdb", "size": 500 * GB, "type": "disk", "tran": "usb", "model": "WD Passport",
+     "children": [{"name": "sdb1", "path": "/dev/sdb1", "size": 500 * GB, "type": "part", "fstype": "exfat"}]},
+]}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="hml-ana-t-"))
+        self._saved = (hs.run, hs.RUN, hs.boot_disk, hana._free_bytes, hana._mounted, hs.read)
+        hs.RUN = self.tmp
+        hs.boot_disk = lambda: "sda"
+        self.calls = []
+        self.mounted = set()
+        self.fail = set()
+        self.busybox = False
+        hs.run = self._run
+        hana._mounted = lambda p: str(p) in self.mounted
+
+    def tearDown(self):
+        hs.run, hs.RUN, hs.boot_disk, hana._free_bytes, hana._mounted, hs.read = self._saved
+
+    def _run(self, cmd, timeout=15, input_text=None):
+        self.calls.append(cmd)
+        name = cmd[0]
+        if name in self.fail:
+            return 32, "wrong fs type, bad option, bad superblock"
+        if name == "lsblk":
+            return 0, json.dumps(LSBLK)
+        if name == "mount":
+            self.mounted.add(cmd[-1])
+            return 0, ""
+        if name == "umount":
+            self.mounted.discard(cmd[-1])
+            return 0, ""
+        if name == "losetup" and self.busybox and len(cmd) > 2 and cmd[1].startswith("--"):
+            return 1, "losetup: unrecognized option: find\nBusyBox v1.38.0 multi-call binary."
+        if name == "losetup" and "--show" in cmd:
+            return 0, "/dev/loop7\n"
+        if name == "losetup" and cmd[1:] == ["-f"]:
+            return 0, "/dev/loop3\n"
+        return 0, ""
+
+
+class Requirements(Base):
+    def test_memory_internet_uefi(self):
+        hs.read = lambda path: "MemTotal:       16303104 kB\n" if path == "/proc/meminfo" else ""
+        reqs = {r["id"]: r for r in hana.requirements(online=False)}
+        self.assertTrue(reqs["ram"]["ok"])
+        self.assertIn("16 GB", reqs["ram"]["text"])
+        self.assertFalse(reqs["rete"]["ok"])
+        hs.read = lambda path: "MemTotal:        8000000 kB\n" if path == "/proc/meminfo" else ""
+        self.assertFalse({r["id"]: r for r in hana.requirements(online=True)}["ram"]["ok"])
+
+
+class Candidates(Base):
+    def test_which_partitions(self):
+        free = {"/dev/nvme0n1p3": 300 * GB, "/dev/nvme0n1p4": 60 * GB, "/dev/sdb1": 400 * GB}
+        probed = []
+
+        def fake_free(path):
+            dev = [c for c in self.calls if c[0] == "mount"][-1][-2]
+            probed.append(dev)
+            return free.get(dev, 0)
+        hana._free_bytes = fake_free
+        cands = {c["dev"]: c for c in hana.candidates()}
+        self.assertEqual(set(cands), {"/dev/nvme0n1p3", "/dev/nvme0n1p4", "/dev/sdb1"})  # no vfat, no live stick
+        self.assertTrue(cands["/dev/nvme0n1p3"]["ok"])
+        self.assertFalse(cands["/dev/nvme0n1p4"]["ok"])
+        self.assertIn("liberi", cands["/dev/nvme0n1p4"]["why"])
+        self.assertTrue(cands["/dev/sdb1"]["usb"])
+        mounts = [c for c in self.calls if c[0] == "mount"]
+        self.assertTrue(all("ro" in c for c in mounts), "probing is read-only")
+        self.assertIn(["mount", "-t", "ntfs3", "-o", "ro", "/dev/nvme0n1p3", str(self.tmp / "anathema-probe")], mounts)
+        self.assertFalse(self.mounted, "everything probed is unmounted again")
+
+    def test_windows_not_fully_shut_down(self):
+        self.fail.add("mount")
+        cands = {c["dev"]: c for c in hana.candidates()}
+        self.assertFalse(cands["/dev/nvme0n1p3"]["ok"])
+        self.assertIn("Windows", cands["/dev/nvme0n1p3"]["why"])
+
+
+class Area(Base):
+    def test_open_with_busybox_losetup(self):
+        """The live has BusyBox losetup: no --find --show, so -f then attach."""
+        hana._free_bytes = lambda p: 200 * GB
+        self.busybox = True
+        ok, msg = hana.open_area("/dev/nvme0n1p3", "ntfs")
+        self.assertTrue(ok, msg)
+        image = hana.part_mnt() / hana.AREA_DIR / hana.AREA_FILE
+        loops = [c for c in self.calls if c[0] == "losetup"]
+        self.assertEqual(loops[1:], [["losetup", "-f"], ["losetup", "/dev/loop3", str(image)]])
+        self.assertEqual(self.calls[-1][-2:], ["/dev/loop3", str(hana.area_mnt())])
+        self.assertEqual(hana.load_state()["loop"], "/dev/loop3")
+
+    def test_open_creates_one_sparse_file(self):
+        hana._free_bytes = lambda p: 200 * GB
+        ok, msg = hana.open_area("/dev/nvme0n1p3", "ntfs")
+        self.assertTrue(ok, msg)
+        image = hana.part_mnt() / hana.AREA_DIR / hana.AREA_FILE
+        self.assertEqual(image.stat().st_size, hana.AREA_BYTES)
+        self.assertLess(image.stat().st_blocks * 512, 10**6, "sparse: nothing written yet")
+        names = [c[0] for c in self.calls]
+        self.assertEqual(names, ["mount", "mkfs.ext4", "losetup", "mount"])
+        self.assertEqual(self.calls[0][:5], ["mount", "-t", "ntfs3", "-o", "rw,sparse"])   # else 110 GB of zeros
+        self.assertIn(str(image), self.calls[1])
+        self.assertNotIn("/dev/nvme0n1p3", self.calls[1], "the partition itself is never formatted")
+        self.assertEqual(hana.load_state()["loop"], "/dev/loop7")
+        # reopening reuses the file
+        self.calls.clear()
+        self.mounted.clear()
+        self.assertTrue(hana.open_area("/dev/nvme0n1p3", "ntfs")[0])
+        self.assertNotIn("mkfs.ext4", [c[0] for c in self.calls])
+
+    def test_not_enough_space_or_windows_locked(self):
+        hana._free_bytes = lambda p: 50 * GB
+        ok, msg = hana.open_area("/dev/sdb1", "exfat")
+        self.assertFalse(ok)
+        self.assertFalse((hana.part_mnt() / hana.AREA_DIR / hana.AREA_FILE).exists())
+        self.fail.add("mount")
+        ok, msg = hana.open_area("/dev/nvme0n1p3", "ntfs")
+        self.assertFalse(ok)
+        self.assertIn("Avvio rapido", msg)
+        self.assertFalse(hana.open_area("/dev/sda1", "vfat")[0])
+
+    def test_mkfs_failure_leaves_nothing(self):
+        hana._free_bytes = lambda p: 200 * GB
+        self.fail.add("mkfs.ext4")
+        self.assertFalse(hana.open_area("/dev/sdb1", "exfat")[0])
+        self.assertFalse((hana.part_mnt() / hana.AREA_DIR / hana.AREA_FILE).exists())
+
+    def test_close_and_remove(self):
+        hana._free_bytes = lambda p: 200 * GB
+        hana.open_area("/dev/sdb1", "exfat")
+        self.calls.clear()
+        hana.close_area()
+        names = [c[0] for c in self.calls]
+        self.assertIn("losetup", names)
+        self.assertFalse(self.mounted)
+        ok, msg = hana.remove_area("/dev/sdb1", "exfat")
+        self.assertTrue(ok, msg)
+        self.assertFalse((hana.part_mnt() / hana.AREA_DIR).exists())
+        self.assertFalse(self.mounted)
+
+
+class Build(Base):
+    def setUp(self):
+        super().setUp()
+        self.popen = []
+        self._popen = subprocess.Popen
+
+        class FakeProc:
+            pid = 999999
+
+        def fake_popen(cmd, **kw):
+            self.popen.append((cmd, kw))
+            return FakeProc()
+        subprocess.Popen = fake_popen
+        hana.chroot_dir().mkdir(parents=True)
+
+    def tearDown(self):
+        subprocess.Popen = self._popen
+        super().tearDown()
+
+    def test_licenses_are_required(self):
+        ok, msg = hana.start("completa")
+        self.assertFalse(ok)
+        self.assertIn("licenze", msg)
+        self.assertEqual(self.popen, [])
+
+    def test_start_runs_the_script_in_the_area(self):
+        os.environ["SSL_CERT_FILE"] = "/somewhere/host-only.pem"
+        os.environ["HTTPS_PROXY"] = "http://proxy:3128"
+        self.addCleanup(os.environ.pop, "SSL_CERT_FILE", None)
+        self.addCleanup(os.environ.pop, "HTTPS_PROXY", None)
+        ok, msg = hana.start("completa", licenses=True)
+        self.assertTrue(ok, msg)
+        cmd, kw = self.popen[0]
+        self.assertEqual(cmd, ["chroot", str(hana.chroot_dir()), "/bin/bash", "/hml/costruisci-in-alpine.sh",
+                               "completa"])
+        self.assertEqual(kw["env"]["LICENZE_APPLE"], "AGREE")
+        self.assertEqual(kw["env"]["ANATHEMA_REV"], hana.ANATHEMA_REV)
+        self.assertEqual(kw["env"]["SKIP_BOOT"], "1")
+        self.assertEqual(kw["env"]["HTTPS_PROXY"], "http://proxy:3128")
+        self.assertNotIn("SSL_CERT_FILE", kw["env"], "nothing from the live's environment leaks in")
+        self.assertTrue(kw["start_new_session"], "the build survives the guide")
+        self.assertTrue((hana.chroot_dir() / "hml/costruisci-in-alpine.sh").is_file())
+        self.assertTrue((hana.chroot_dir() / "hml/patches").is_dir())
+        self.assertEqual(hana.load_state()["phase"], "completa")
+
+    def test_progress(self):
+        logs = hana.work_dir() / "logs"
+        logs.mkdir(parents=True)
+        (logs / "riepilogo.txt").write_text("pacchetti                    OK     0 min\n"
+                                            "00-preflight                 ERRORE 1     0 min\n"
+                                            "05-src                       ERRORE 137     3 min\n")
+        (logs / "hml-completa.log").write_text("=== [00:47:40] 05-src\nKilled\n")
+        hana.save_state(phase="completa")
+        p = hana.progress()
+        self.assertEqual(p["failed"], "05-src", "the preflight is only informative")
+        self.assertEqual(p["done"][0], ("pacchetti", "OK", 0))
+        self.assertIn("Killed", p["tail"])
+        self.assertFalse(p["finished"])
+
+    def test_usb_targets(self):
+        hs_usb = hs.usb_disks
+        self.addCleanup(setattr, hs, "usb_disks", hs_usb)
+        hs.usb_disks = lambda: [{"dev": "/dev/sdb", "size": 64 * GB, "boot": False},
+                                {"dev": "/dev/sdc", "size": 32 * GB, "boot": False},
+                                {"dev": "/dev/sda", "size": 128 * GB, "boot": True}]
+        self.assertEqual([d["dev"] for d in hana.usb_targets()], ["/dev/sdb"])
+
+
+class Script(unittest.TestCase):
+    def test_shell_syntax_and_pins(self):
+        script = LIB / "anathema/costruisci-in-alpine.sh"
+        subprocess.run(["bash", "-n", str(script)], check=True)
+        text = script.read_text()
+        for phase in ("strumenti", "completa", "scrivi"):
+            self.assertIn(phase, text)
+        workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/anathema-prova.yml").read_text()
+        self.assertIn(f"ANATHEMA_REV: {hana.ANATHEMA_REV}", workflow, "live and CI build the same version")
+        self.assertTrue((LIB / f"anathema/m27src-{hana.ANATHEMA_REV[:7]}.Cargo.lock").is_file())
+        for patch in (LIB / "anathema/patches").glob("*.patch"):
+            self.assertIn("diff --git", patch.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
