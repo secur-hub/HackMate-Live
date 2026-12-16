@@ -145,13 +145,14 @@ jobs:
               echo "screendump /work/s.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 && sleep 2 \
                 && sudo python3 schermo.py /work/s.ppm | sed "s/^/[$(date -u +%H:%M)] /"
             done ) &
-          common=(-machine q35,accel=kvm -cpu host -vga std -vnc 127.0.0.1:0 -no-reboot
+          common=(-machine q35,accel=kvm -cpu host -vnc 127.0.0.1:0 -no-reboot
                   -monitor unix:/work/mon.sock,server,nowait
                   -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
                   -netdev user,id=n0 -device e1000e,netdev=n0)
           iso=$(ls iso/*.iso)
           echo "[$(date -u +%H:%M)] 1. la live (ISO $(basename "$iso"))"
-          sudo timeout "$(resta)" qemu-system-x86_64 -name live "${common[@]}" -m 10G -smp 4 \
+          # la live con la scheda «bochs-display»: con -vga std il suo schermo esce scomposto
+          sudo timeout "$(resta)" qemu-system-x86_64 -name live "${common[@]}" -m 10G -smp 4 -vga none -device bochs-display \
             -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
             -drive if=pflash,format=raw,file=vars-live.fd \
             -device usb-tablet,bus=xhci.0 \
@@ -165,7 +166,7 @@ jobs:
             n=$((n + 1))
             echo "[$(date -u +%H:%M)] 2. macOS 27 dal disco USB scritto (avvio $n)"
             # come la prova di avvio di Anathema (vm.sh): un processore, 8 GB, tastiera e mouse USB
-            sudo timeout "$(resta)" qemu-system-x86_64 -name macos "${common[@]}" -m 8G -smp 1 \
+            sudo timeout "$(resta)" qemu-system-x86_64 -name macos "${common[@]}" -m 8G -smp 1 -vga std \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
               -drive if=pflash,format=raw,file=vars-macos.fd \
               -device usb-mouse,bus=xhci.0 -device usb-tablet,bus=xhci.0 \
