@@ -2,10 +2,8 @@
 # (risultato finale di una prova anathema-prova) fa quello che fa la live, con lo stesso script:
 # «importa risultato» e poi «scrivi» su un disco USB virtuale. Poi avvia in QEMU/KVM, uno dopo l'altro:
 #   A  il disco USB, firmware OVMF di Ubuntu (come la sala di visione)
-#   B  il disco USB, firmware OVMF di Alpine con SMM (come la prova di avvio di anathema-prova)
-#   C  solo il caricatore sulla chiavetta, il sistema su un disco IDE, firmware di Ubuntu
 #   D  come la prova di avvio di anathema-prova (che arriva alla scrivania): C con il firmware di Alpine e SMM
-# e registra, solo in testo, la porta seriale e i numeri dello schermo. Nessuna immagine, nessun file Apple esce.
+# con il processore giusto (su AMD EPYC-Rome, come vm.sh; con -cpu host il kernel si ferma), e registra, solo in testo, la porta seriale e i numeri dello schermo. Nessuna immagine, nessun file Apple esce.
 name: anathema-avvio-usb
 
 on:
@@ -69,7 +67,7 @@ jobs:
           sudo losetup -d "$loop"; rm -f /work/copia/*.aes
           ls -ls /work/usb.raw /work/m27/deb /work/m27/stick /work/ovmf-alpine
 
-      - name: Avvii A, B, C (solo testo)
+      - name: Avvii A e D (solo testo)
         run: |
           cd /work
           cat > schermo.py <<'PY'
@@ -81,11 +79,14 @@ jobs:
           print(f"schermo {w.decode()}x{h.decode()}: {len(set(px[i:i + 3] for i in range(0, len(px), 3 * 97)))} colori, "
                 f"luminosità {sum(px[::97]) / max(1, len(px[::97])) / 255:.2f}")
           PY
+          # su AMD il kernel si ferma con -cpu host: il modello che indica vm.sh di Anathema
+          if grep -q AuthenticAMD /proc/cpuinfo; then CPU="EPYC-Rome,kvm=on"; else CPU=host; fi
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-) -> -cpu $CPU"
           avvia() {  # nome, poi le opzioni di QEMU che cambiano
             local nome=$1; shift
             echo "=== avvio $nome"
             rm -f mon.sock serial-$nome.log
-            sudo qemu-system-x86_64 -name "$nome" -machine q35,accel=kvm -cpu host -m 8G -smp 1 -vga std -display none \
+            sudo qemu-system-x86_64 -name "$nome" -machine q35,accel=kvm -cpu "$CPU" -m 8G -smp 1 -vga std -display none \
               -monitor unix:/work/mon.sock,server,nowait -serial file:/work/serial-$nome.log -no-reboot \
               -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
               "$@" > qemu-$nome.err 2>&1 &
@@ -99,15 +100,9 @@ jobs:
             echo "--- $nome: prime 60 righe della seriale"; sudo head -n 60 serial-$nome.log
             echo "--- $nome: ultime 60 righe della seriale"; sudo tail -n 60 serial-$nome.log
           }
-          cp /usr/share/OVMF/OVMF_VARS_4M.fd va.fd; cp ovmf-alpine/OVMF_VARS.fd vb.fd; cp /usr/share/OVMF/OVMF_VARS_4M.fd vc.fd
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd va.fd
           avvia A -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file=va.fd \
             -drive file=usb.raw,format=raw,if=none,id=usb,snapshot=on -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0
-          avvia B -machine smm=on -global driver=cfi.pflash01,property=secure,value=on \
-            -drive if=pflash,format=raw,readonly=on,file=ovmf-alpine/OVMF_CODE.fd -drive if=pflash,format=raw,file=vb.fd \
-            -drive file=usb.raw,format=raw,if=none,id=usb,snapshot=on -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0
-          avvia C -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file=vc.fd \
-            -drive file=m27/stick/stick.img,format=raw,if=none,id=stick,snapshot=on -device usb-storage,bus=xhci.0,port=1,drive=stick,bootindex=0 \
-            -drive file=m27/deb/pipe273.target.qcow2,format=qcow2,if=none,id=target,snapshot=on -device ide-hd,bus=ide.0,drive=target
           cp ovmf-alpine/OVMF_VARS.fd vd.fd
           avvia D -machine smm=on -global driver=cfi.pflash01,property=secure,value=on \
             -drive if=pflash,format=raw,readonly=on,file=ovmf-alpine/OVMF_CODE.fd -drive if=pflash,format=raw,file=vd.fd \
