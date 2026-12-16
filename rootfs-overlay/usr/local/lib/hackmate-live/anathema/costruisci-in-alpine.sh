@@ -223,7 +223,12 @@ export ANATHEMA_MEDIA=$T/bin/anathema-media M27AOT=$T/bin/m27aot AOT_RT_OBJS=$T/
 export LZRAVEN_LIB_DIR=$T/lib LOADER_EFI=$T/bin/BOOTX64.EFI
 export M27_KEXT_LINUX=1 SDK=$M/sdk/MacOSX.sdk
 export OVMF_CODE=$OVMF_C OVMF_VARS=$OVMF_V
+# l'OVMF di Alpine è compilato con SMM obbligatorio: senza, il firmware si ferma prima di accendere lo schermo
+export M27_QEMU_EXTRA="-machine smm=on -global driver=cfi.pflash01,property=secure,value=on"
 EOF
+# su un processore AMD la prova di avvio usa il modello che indica vm.sh di Anathema
+if grep -q AuthenticAMD /proc/cpuinfo; then echo 'export CPU="EPYC-Rome,kvm=on"' >>"$M/config.local.sh"; fi
+log "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
 cat "$M/config.local.sh"
 export WORK=$M
 . "$M/config.local.sh"
@@ -275,8 +280,14 @@ passo 70-stick ./70-stick-portable.sh
 # Risultato dell'avvio: quante schermate e il testo che il caricatore lascia sulla chiavetta (niente immagini).
 {
 	echo "schermate: $(ls "$M/shots/"*/ 2>/dev/null | wc -l)"
-	ls -la "$M/shots/"*/ 2>/dev/null | tail -5
-	for f in "$M"/deb/*.serial*.log "$M"/deb/*-boot.log; do [ -f "$f" ] && { echo "--- $f"; tail -n 80 "$f"; }; done
+	# di ogni schermata solo dimensioni, numero di colori e luminosità media: si capisce se lo schermo è nero,
+	# fermo o cambia, senza pubblicare immagini
+	for f in "$M"/shots/*/*.png; do
+		[ -f "$f" ] && magick "$f" -format "$(basename "$f"): %wx%h, %k colori, luminosità %[fx:mean]\n" info: 2>/dev/null
+	done
+	for f in "$M"/deb/*-boot.err "$M"/deb/*.serial*.log "$M"/deb/*-boot.log; do
+		[ -f "$f" ] && { echo "--- $f ($(wc -l < "$f") righe)"; tail -n 80 "$f"; }
+	done
 } >"$LOGS/avvio-esito.txt" 2>&1 || true
 cat "$LOGS/avvio-esito.txt"
 log "fine"

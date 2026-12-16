@@ -255,6 +255,8 @@ class Build(Base):
             self.assertIn(mark, text)
         # FERMA_DOPO=50 (copia personale nella prova su GitHub) esce prima di cancellare payload.tar
         self.assertLess(text.index('"${FERMA_DOPO:-}" = 50'), text.index('rm -f "$M/payload.tar"'))
+        # la prova di avvio in QEMU: l'OVMF di Alpine richiede SMM (senza, schermo nero dall'inizio)
+        self.assertIn('M27_QEMU_EXTRA="-machine smm=on -global driver=cfi.pflash01,property=secure,value=on"', text)
         # programmi ricompilati della copia personale rimessi al loro posto prima del passo 40
         self.assertLess(text.index('"$W/copia/aot/list.tsv"'), text.index("passo 40-aot"))
         workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/anathema-prova.yml").read_text()

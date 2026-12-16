@@ -81,7 +81,7 @@ jobs:
 
       - name: Risorse della macchina
         run: |
-          echo "processori: $(nproc)"; free -h; df -h / /mnt || true; lsblk
+          echo "processori: $(nproc) ($(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-))"; free -h; df -h / /mnt || true; lsblk
           ls -l /dev/kvm || echo "KVM non disponibile: QEMU sarà lento"
 
       - name: Spazio di lavoro (disco di sistema + disco temporaneo, un solo volume)
