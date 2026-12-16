@@ -39,6 +39,14 @@ passo() {  # passo NOME comando...: esegue, registra durata ed esito in $LOGS/ri
 	return $rc
 }
 spazio() { df -h "$W" | tail -1 | tee -a "$LOGS/spazio.txt"; }
+tenta() {  # tenta comando...: per i passi che scaricano da Apple; un errore di rete passeggero non ferma tutto
+	local n
+	for n in 1 2 3; do
+		"$@" && return 0
+		[ $n = 3 ] && return 1
+		echo "tentativo $n non riuscito: riprovo tra $((n * 60)) secondi"; sleep $((n * 60))
+	done
+}
 
 # --------------------------------------------------------------------------- scrittura del disco USB
 # Il passo 82 ha fatto il disco completo (GPT: p1 EFI 200 MiB a LBA 40, p2 APFS con il sistema installato),
@@ -138,13 +146,13 @@ export WORK=$M
 . "$M/config.local.sh"
 P=$SRC/tools/m27/r273/pipeline
 
-passo sdk-intestazioni python3 -I "$SRC/tools/m27/kext/fetch_kernel_headers.py" --accept-license --dest "$M/sdk"
-passo kdk bash -c 'dmg=$("$ANATHEMA_MEDIA" kdk fetch 26C5056a --out "$KDK_DIR") && \
+passo sdk-intestazioni tenta python3 -I "$SRC/tools/m27/kext/fetch_kernel_headers.py" --accept-license --dest "$M/sdk"
+passo kdk tenta bash -c 'dmg=$("$ANATHEMA_MEDIA" kdk fetch 26C5056a --out "$KDK_DIR") && \
 	"$ANATHEMA_MEDIA" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files" && rm -f "$dmg"'
 spazio
 cd "$P"
 passo 00-preflight ./00-preflight.sh || true          # solo informativo: segnala cosa manca
-passo 05-src ./05-src-portable.sh;          rm -f "$M"/dl27/*.dmg "$M"/dl27/*.pkg; spazio
+passo 05-src tenta ./05-src-portable.sh;          rm -f "$M"/dl27/*.dmg "$M"/dl27/*.pkg; spazio
 passo 20-exports ./20-exports-portable.sh;  spazio
 passo 30-root ./30-root-portable.sh;        spazio
 passo 40-aot ./40-aot-portable.sh;          spazio
