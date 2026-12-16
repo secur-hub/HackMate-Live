@@ -39,8 +39,8 @@ passo() {  # passo NOME comando...: esegue, registra durata ed esito in $LOGS/ri
 	return $rc
 }
 spazio() {  # spazio libero, e quanto occupa ogni cartella del lavoro (per tarare la dimensione dell'area)
-	{ df -h "$W" | tail -1; [ -d "$W/m27" ] && du -sh "$W"/m27/* "$W"/m27/deb/* 2>/dev/null | sort -h | tail -12; } \
-		| tee -a "$LOGS/spazio.txt"
+	{ df -h "$W" | tail -1; du -sh "$W"/m27/* "$W"/m27/deb/* 2>/dev/null | sort -h | tail -12; } \
+		| tee -a "$LOGS/spazio.txt" || true
 }
 tenta() {  # tenta comando...: per i passi che scaricano da Apple; un errore di rete passeggero non ferma tutto
 	local n
