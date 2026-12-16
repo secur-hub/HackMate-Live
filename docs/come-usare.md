@@ -30,11 +30,11 @@ La ISO va scritta "così com'è" (modalità immagine/DD), non copiata come file.
   la modalità scegli **«Scrivi in modalità Immagine DD»**. In alternativa
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, oppure dal Terminale
-  `sudo dd if=hackmate-live-1.4-x86_64.iso of=/dev/rdiskN bs=4m` (dove
+  `sudo dd if=hackmate-live-1.5-x86_64.iso of=/dev/rdiskN bs=4m` (dove
   `diskN` è la chiavetta, vedi `diskutil list`; smontala prima con
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.4-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.5-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (dove `/dev/sdX` è la chiavetta, vedi `lsblk`).
 
 Controlla sempre due volte il nome del disco: `dd` cancella senza chiedere.
@@ -396,6 +396,49 @@ indirizzi di rete o nomi utente**: la sonda non li legge.
 (Schermata presa in una macchina virtuale, senza Internet: per questo la
 guida avvisa che il computer è virtuale e usa la copia inclusa del
 database.)
+
+## Costruire Anathema sul disco fisso (ricerca, sperimentale)
+
+Dal menu **F9** → «Anathema: costruisci macOS 27 sul disco fisso (ricerca)»
+la live prepara da sola il disco di Anathema, senza Mac e senza un altro
+Linux. È per chi vuole provare il progetto e mandare un riscontro: **non è
+un'installazione da usare tutti i giorni**.
+
+Cosa serve:
+
+- **16 GB di RAM**, **Internet** (circa 22 GB da scaricare) e avvio **UEFI**;
+- una partizione del computer con almeno **115 GB liberi**: Windows (NTFS),
+  exFAT oppure Linux (ext4, XFS, Btrfs), anche su un disco esterno;
+- un **disco USB da almeno 40 GB** (una chiavetta da 64 GB o un disco
+  esterno), che verrà cancellato;
+- **ore** di lavoro con il computer acceso.
+
+Come procede:
+
+1. **Area di lavoro.** Scegli la partizione: la live ci crea la cartella
+   `HackMate-Live-Anathema` con un solo file da 110 GB, che occupa spazio solo
+   man mano che serve. Non formatta e non ridimensiona nulla. Se Windows non è
+   stato spento del tutto (avvio rapido), la partizione NTFS non si può
+   scrivere: la guida lo dice e spiega come fare.
+2. **Strumenti.** Dentro quel file la live installa un piccolo Alpine con i
+   pacchetti ufficiali e scarica il codice di Anathema a una versione fissata.
+3. **Licenze Apple.** La costruzione scarica da Apple macOS 27.3 beta e le
+   intestazioni dell'SDK di macOS: le loro licenze le accetti tu, scrivendo
+   AGREE. Quella della beta chiede riservatezza; quella dell'SDK di norma ne
+   consente l'uso solo su computer Apple.
+4. **Costruzione.** Ore. La schermata mostra i passi fatti e quello in
+   corso; si può tornare alla guida, la costruzione continua. Se si ferma, si
+   riprende dal passo interrotto.
+5. **Disco USB.** Scegli il disco e riscrivine il nome per confermare: la
+   live ci scrive macOS 27 già installato e il caricatore di Anathema. Avvia il
+   PC da lì (voce UEFI, Secure Boot disattivato), fermati alla schermata di
+   accesso o alla scrivania e manda il rapporto (F9 → «Rapporto hardware per
+   Anathema»).
+6. **Pulizia.** «Elimina l'area di lavoro» cancella il file: lo spazio torna
+   libero.
+
+È la stessa procedura che la CI di HackMate-Live prova su GitHub
+(`rootfs-overlay/usr/local/lib/hackmate-live/anathema/`).
 
 ## Tasti utili
 

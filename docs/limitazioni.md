@@ -258,6 +258,31 @@ non lo sostituisce e non lo modifica.
   prova; **non provato su un PC reale con Tahoe**: l'audio vero non si può
   sentire qui.
 
+## Limiti della costruzione di Anathema sul disco fisso
+
+- **È ricerca.** Anathema stesso dichiara che su PC reali è arrivato alla
+  scrivania solo in pochi casi; il disco USB che la live scrive è una prova di
+  avvio, non un sistema da usare.
+- **Il disco USB contiene il sistema già installato**, avviato da lì: non c'è
+  l'installazione sul disco interno, perché l'app di installazione di Anathema
+  si costruisce ancora su Mac.
+- **I driver di Anathema sono compilati su Linux** (opzione `M27_KEXT_LINUX`):
+  il progetto dice che non è ancora dimostrato che siano equivalenti a quelli
+  fatti su Mac.
+- **Due correzioni nostre al codice ufficiale**, finché non le accolgono:
+  il `Cargo.lock` di m27src (rimasto indietro dopo il loro aggiornamento #80)
+  e la lettura a pezzi dell'immagine Apple (senza, l'estrazione esaurisce la
+  memoria anche con 15 GB). Sono nella cartella `anathema/` e spiegate lì.
+- **Versione fissata.** La live costruisce sempre la versione del codice
+  provata dalla CI; una versione nuova arriva con un aggiornamento di
+  HackMate-Live.
+- **Provato:** su GitHub (Alpine in un contenitore, 4 processori, 15 GB)
+  strumenti, intestazioni dell'SDK, kit del kernel e download di macOS 27.3;
+  qui, con comandi veri, l'area di lavoro su una partizione ext4 finta, Alpine
+  dentro l'area, il codice e gli strumenti. **Non ancora provato** fino in
+  fondo: la costruzione completa, la scrittura del disco USB e l'avvio su un PC
+  reale.
+
 ## Limiti del rapporto per Anathema
 
 - **I giudizi sono di Anathema, non nostri.** Vengono dal loro database,

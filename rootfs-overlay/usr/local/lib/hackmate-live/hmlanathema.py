@@ -1,0 +1,505 @@
+"""Anathema (macOS 27 sui PC, progetto di ricerca) costruito dalla live, sul disco fisso.
+
+La live gira in memoria: la costruzione di Anathema chiede invece circa 75 GB e
+ore di lavoro. Questo modulo prepara un'«area di lavoro» sul disco del PC senza
+formattare né ridimensionare nulla:
+
+* su una partizione con abbastanza spazio libero (ext4, xfs, btrfs, NTFS o
+  exFAT) crea **un solo file**, ``HackMate-Live-Anathema/officina.img``, lo
+  formatta ext4 al suo interno e lo monta: dentro c'è un piccolo Alpine con
+  clang, Python e Rust (pacchetti firmati di Alpine) e la cartella di lavoro;
+* lì esegue ``anathema/costruisci-in-alpine.sh``, lo stesso script che la CI
+  di GitHub prova: compila gli strumenti di Anathema dal codice ufficiale a una
+  versione fissata, scarica da Apple macOS 27.3 beta (solo dopo che l'utente ha
+  scritto AGREE) e costruisce disco e caricatore;
+* alla fine scrive il disco costruito su un disco USB da almeno 40 GB, che
+  avvia macOS 27 da lì;
+* «Elimina l'area di lavoro» cancella quel file e lo spazio torna libero.
+
+Se la costruzione si interrompe si riprende da dove era arrivata: l'area resta
+sul disco e i passi già fatti non si ripetono.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+import hmlsys as hs
+from hmli18n import L
+
+ANATHEMA_REV = "b2e6c1d280551fd15cf06b167862e342ffa04d5a"   # come in .github/workflows/anathema-prova.yml
+ANATHEMA_REPO = "https://github.com/summythq/anathema"
+AREA_DIR = "HackMate-Live-Anathema"
+AREA_FILE = "officina.img"
+AREA_BYTES = 110 * 10**9          # file sparso: occupa solo ciò che si usa (picco della costruzione ~75 GB)
+MIN_FREE = 115 * 10**9            # libero richiesto sulla partizione per creare l'area
+MIN_RAM_MB = 15 * 1024            # «16 GB»: il sistema ne vede un po' meno
+TARGET_BYTES = 36_507_222_016     # il disco costruito (passo 82): il disco USB deve contenerlo
+FS_OK = {"ext4": "ext4", "ext3": "ext3", "ext2": "ext2", "xfs": "xfs", "btrfs": "btrfs",
+         "ntfs": "ntfs3", "exfat": "exfat"}
+# Opzioni di montaggio in scrittura: con ntfs3 un file nuovo è sparso solo con "sparse", altrimenti
+# allungarlo scrive davvero tutti gli zeri (110 GB: visto in prova).
+RW_OPTIONS = {"ntfs": "rw,sparse"}
+FS_NAMES = {"ntfs": "NTFS (Windows)", "exfat": "exFAT", "ext4": "Linux ext4", "ext3": "Linux ext3",
+            "ext2": "Linux ext2", "xfs": "Linux XFS", "btrfs": "Linux Btrfs"}
+PACKAGES = ["alpine-base", "bash"]
+APK_ETC = Path(os.environ.get("HML_APK_ETC", "/etc/apk"))   # chiavi e repository di Alpine della live
+STEPS = ["pacchetti", "rust", "media-kextld", "loader-uefi", "m27aot", "liblzraven", "m27src", "libcxx",
+         "runtime", "sdk-intestazioni", "kdk", "00-preflight", "05-src", "20-exports", "30-root", "40-aot",
+         "50-payload", "81-install", "82-disk", "70-stick"]
+
+
+def part_mnt() -> Path:
+    return hs.RUN / "anathema-part"
+
+
+def area_mnt() -> Path:
+    return hs.RUN / "anathema"
+
+
+def chroot_dir() -> Path:
+    return area_mnt() / "alpine"
+
+
+def work_dir() -> Path:
+    return chroot_dir() / "work"
+
+
+def script_dir() -> Path:
+    return hs.LIB / "anathema"
+
+
+def state_file() -> Path:
+    return hs.RUN / "anathema-state.json"
+
+
+def load_state() -> dict:
+    try:
+        st = json.loads(state_file().read_text(encoding="utf-8"))
+        return st if isinstance(st, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(**values) -> dict:
+    st = load_state()
+    st.update(values)
+    hs.write(state_file(), json.dumps(st))
+    return st
+
+
+# --------------------------------------------------------------------------
+# Requisiti
+def memory_mb() -> int:
+    for line in hs.read("/proc/meminfo").splitlines():
+        if line.startswith("MemTotal:"):
+            try:
+                return int(line.split()[1]) // 1024
+            except (IndexError, ValueError):
+                return 0
+    return 0
+
+
+def requirements(online: bool | None = None) -> list[dict]:
+    """[{'id', 'ok', 'text'}] per la schermata: memoria, Internet, UEFI."""
+    out = []
+    mb = memory_mb()
+    out.append({"id": "ram", "ok": mb >= MIN_RAM_MB,
+                "text": L(f"Memoria: {mb / 1024:.0f} GB (ne servono almeno 16)",
+                          f"Memory: {mb / 1024:.0f} GB (at least 16 are needed)")})
+    if online is None:
+        online = bool(hs.check_internet().get("ok"))
+    out.append({"id": "rete", "ok": online,
+                "text": L("Internet: collegato" if online else "Internet: non collegato (servono circa 22 GB di download)",
+                          "Internet: connected" if online else "Internet: not connected (about 22 GB to download)")})
+    uefi = Path("/sys/firmware/efi").exists()
+    out.append({"id": "uefi", "ok": uefi,
+                "text": L("Avvio UEFI: sì" if uefi else "Avvio UEFI: no (il caricatore di Anathema richiede UEFI)",
+                          "UEFI boot: yes" if uefi else "UEFI boot: no (Anathema's loader needs UEFI)")})
+    return out
+
+
+# --------------------------------------------------------------------------
+# Partizioni per l'area di lavoro
+def _lsblk() -> list[dict]:
+    rc, out = hs.run(["lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT,TRAN,MODEL,PKNAME"],
+                     timeout=10)
+    if rc != 0:
+        return []
+    try:
+        devs = json.loads(out).get("blockdevices") or []
+    except ValueError:
+        return []
+    flat = []
+
+    def walk(items, parent):
+        for d in items:
+            d = dict(d)
+            d["_disk"] = parent or d
+            flat.append(d)
+            walk(d.get("children") or [], parent or d)
+    walk(devs, None)
+    return flat
+
+
+def _free_bytes(path: Path) -> int:
+    try:
+        st = os.statvfs(path)
+        return st.f_bavail * st.f_frsize
+    except OSError:
+        return 0
+
+
+def _probe(dev: str, fstype: str) -> tuple[int, str, bool]:
+    """(byte liberi, motivo se non si può usare, c'è già un'area). Monta in sola lettura un momento."""
+    mnt = hs.RUN / "anathema-probe"
+    mnt.mkdir(parents=True, exist_ok=True)
+    rc, out = hs.run(["mount", "-t", FS_OK[fstype], "-o", "ro", dev, str(mnt)], timeout=30)
+    if rc != 0:
+        hs.log(f"anathema probe {dev}: {out.strip()}")
+        if fstype == "ntfs":
+            return 0, L("Windows non l'ha chiusa del tutto (avvio rapido o ibernazione)",
+                        "Windows did not fully close it (Fast Startup or hibernation)"), False
+        return 0, L("non si riesce ad aprire", "it cannot be opened"), False
+    try:
+        return _free_bytes(mnt), "", (mnt / AREA_DIR / AREA_FILE).is_file()
+    finally:
+        hs.run(["umount", str(mnt)], timeout=30)
+
+
+def candidates() -> list[dict]:
+    """Partizioni dove si può mettere l'area di lavoro, con lo spazio libero.
+    [{'dev', 'fstype', 'label', 'model', 'size', 'free', 'ok', 'why', 'has_area'}]"""
+    boot = hs.boot_disk()
+    out = []
+    for d in _lsblk():
+        if d.get("type") != "part" or (d.get("fstype") or "") not in FS_OK:
+            continue
+        disk = d["_disk"]
+        if disk.get("name") == boot:
+            continue
+        dev = d.get("path") or f"/dev/{d.get('name')}"
+        fstype = d["fstype"]
+        if d.get("mountpoint"):
+            mp = Path(d["mountpoint"])
+            free, why, has_area = _free_bytes(mp), "", (mp / AREA_DIR / AREA_FILE).is_file()
+        else:
+            free, why, has_area = _probe(dev, fstype)
+        if not why and not has_area:
+            why = "" if free >= MIN_FREE else L(
+                f"solo {hs.human_size(free)} liberi (ne servono {hs.human_size(MIN_FREE)})",
+                f"only {hs.human_size(free)} free ({hs.human_size(MIN_FREE)} needed)")
+        out.append({"dev": dev, "fstype": fstype, "label": d.get("label") or "",
+                    "model": " ".join(str(disk.get("model") or "").split()), "size": int(d.get("size") or 0),
+                    "free": free, "ok": not why, "why": why, "has_area": has_area,
+                    "usb": (disk.get("tran") or "") == "usb"})
+    return out
+
+
+# --------------------------------------------------------------------------
+# L'area di lavoro
+def _mounted(path: Path) -> bool:
+    return any(line.split()[1] == str(path) for line in hs.read("/proc/mounts").splitlines()
+               if len(line.split()) > 1)
+
+
+def open_area(dev: str, fstype: str) -> tuple[bool, str]:
+    """Monta la partizione, crea (o riapre) il file dell'area e lo monta."""
+    if fstype not in FS_OK or not dev.startswith("/dev/"):
+        return False, L("Partizione non adatta.", "Unsuitable partition.")
+    if _mounted(area_mnt()):
+        return True, ""
+    pm, am = part_mnt(), area_mnt()
+    pm.mkdir(parents=True, exist_ok=True)
+    am.mkdir(parents=True, exist_ok=True)
+    if not _mounted(pm):
+        rc, out = hs.run(["mount", "-t", FS_OK[fstype], "-o", RW_OPTIONS.get(fstype, "rw"), dev, str(pm)], timeout=60)
+        if rc != 0:
+            hs.log(f"anathema mount {dev}: {out.strip()}")
+            if fstype == "ntfs":
+                return False, L("Non posso scrivere su questa partizione di Windows: Windows non l'ha chiusa del "
+                                "tutto. Avvia Windows, disattiva «Avvio rapido» (Pannello di controllo → Opzioni "
+                                "risparmio energia) e spegni il computer con Maiusc + Arresta; poi riprova.",
+                                "I cannot write to this Windows partition: Windows did not fully close it. Start "
+                                "Windows, turn off \"Fast startup\" (Control Panel → Power Options) and shut down "
+                                "holding Shift; then try again.")
+            return False, L("Non riesco ad aprire la partizione in scrittura.", "The partition cannot be opened for writing.")
+    folder = pm / AREA_DIR
+    image = folder / AREA_FILE
+    try:
+        folder.mkdir(exist_ok=True)
+        fresh = not image.exists()
+        if fresh:
+            if _free_bytes(pm) < MIN_FREE:
+                hs.run(["umount", str(pm)], timeout=60)
+                return False, L("Lo spazio libero non basta più.", "There is no longer enough free space.")
+            with open(image, "wb") as fh:
+                fh.truncate(AREA_BYTES)
+            rc, out = hs.run(["mkfs.ext4", "-F", "-q", "-m", "0", "-L", "hml-anathema",
+                              "-E", "nodiscard,lazy_itable_init=1,lazy_journal_init=1", str(image)], timeout=600)
+            if rc != 0:
+                hs.log(f"anathema mkfs: {out.strip()}")
+                image.unlink(missing_ok=True)
+                return False, L("Non riesco a preparare l'area di lavoro.", "The work area could not be prepared.")
+    except OSError as exc:
+        hs.log(f"anathema area: {exc}")
+        return False, L("Non riesco a creare il file dell'area di lavoro.", "The work area file could not be created.")
+    loop = _attach_loop(image)
+    if not loop:
+        return False, L("Non riesco ad aprire l'area di lavoro.", "The work area could not be opened.")
+    rc, out = hs.run(["mount", "-t", "ext4", loop, str(am)], timeout=60)
+    if rc != 0:
+        hs.log(f"anathema mount area: {out.strip()}")
+        hs.run(["losetup", "-d", loop], timeout=30)
+        return False, L("Non riesco ad aprire l'area di lavoro.", "The work area could not be opened.")
+    save_state(dev=dev, fstype=fstype, loop=loop)
+    return True, ""
+
+
+def _last_line(out: str) -> str:
+    out = out.strip()
+    return out.splitlines()[-1].strip() if out else ""
+
+
+def _attach_loop(image: Path) -> str:
+    """Collega il file a un dispositivo loop e ne restituisce il nome ("" se non riesce).
+
+    Il losetup di util-linux sa fare tutto in un colpo (--find --show); quello di BusyBox,
+    che è quello della live, no: lì si chiede il primo loop libero (-f) e poi lo si collega."""
+    rc, out = hs.run(["losetup", "--find", "--show", str(image)], timeout=30)
+    loop = _last_line(out)
+    if rc == 0 and loop.startswith("/dev/loop"):
+        return loop
+    rc, out = hs.run(["losetup", "-f"], timeout=30)
+    loop = _last_line(out)
+    if rc != 0 or not loop.startswith("/dev/loop"):
+        hs.log(f"anathema losetup -f: {out.strip()}")
+        return ""
+    rc, out = hs.run(["losetup", loop, str(image)], timeout=30)
+    if rc != 0:
+        hs.log(f"anathema losetup {loop}: {out.strip()}")
+        return ""
+    return loop
+
+
+def _bind_mounts() -> list[Path]:
+    root = chroot_dir()
+    return [root / "proc", root / "sys", root / "dev"]
+
+
+def close_area() -> None:
+    """Smonta tutto, nell'ordine inverso. Non cancella nulla."""
+    stop()
+    for m in reversed(_bind_mounts()):
+        if _mounted(m):
+            hs.run(["umount", "-R", str(m)], timeout=60)
+    if _mounted(area_mnt()):
+        hs.run(["umount", str(area_mnt())], timeout=120)
+    loop = load_state().get("loop")
+    if loop:
+        hs.run(["losetup", "-d", str(loop)], timeout=30)
+    if _mounted(part_mnt()):
+        hs.run(["sync"], timeout=120)
+        hs.run(["umount", str(part_mnt())], timeout=120)
+    save_state(loop="")
+
+
+def remove_area(dev: str, fstype: str) -> tuple[bool, str]:
+    """Cancella il file dell'area (e la sua cartella): lo spazio torna libero."""
+    close_area()
+    pm = part_mnt()
+    pm.mkdir(parents=True, exist_ok=True)
+    rc, _out = hs.run(["mount", "-t", FS_OK.get(fstype, fstype), "-o", RW_OPTIONS.get(fstype, "rw"), dev, str(pm)],
+                      timeout=60)
+    if rc != 0:
+        return False, L("Non riesco ad aprire la partizione.", "The partition cannot be opened.")
+    try:
+        folder = pm / AREA_DIR
+        (folder / AREA_FILE).unlink(missing_ok=True)
+        try:
+            folder.rmdir()
+        except OSError:
+            pass
+    finally:
+        hs.run(["sync"], timeout=120)
+        hs.run(["umount", str(pm)], timeout=120)
+    save_state(dev="", fstype="", loop="", phase="")
+    return True, L("Area di lavoro eliminata: lo spazio è di nuovo libero.", "Work area deleted: the space is free again.")
+
+
+# --------------------------------------------------------------------------
+# Alpine dentro l'area
+def sync_scripts() -> None:
+    """Lo script e le patch della live, copiati nell'area (sempre quelli di questa versione della live)."""
+    hml = chroot_dir() / "hml"
+    if hml.exists():
+        shutil.rmtree(hml)
+    shutil.copytree(script_dir(), hml)
+
+
+def bootstrap() -> tuple[bool, str]:
+    """Un Alpine minimo nell'area (pacchetti firmati, con le chiavi della live); lo script installa il resto."""
+    root = chroot_dir()
+    if not (root / "etc/alpine-release").exists():
+        root.mkdir(parents=True, exist_ok=True)
+        rc, out = hs.run(["apk", "--root", str(root), "--initdb", "--keys-dir", str(APK_ETC / "keys"),
+                          "--repositories-file", str(APK_ETC / "repositories"), "--no-interactive", "add", *PACKAGES],
+                         timeout=1800)
+        if rc != 0:
+            hs.log(f"anathema apk: {out.strip()[-500:]}")
+            return False, L("Non riesco a scaricare i pacchetti di Alpine: controlla Internet.",
+                            "Alpine's packages could not be downloaded: check the Internet.")
+        (root / "etc/apk").mkdir(parents=True, exist_ok=True)
+        shutil.copy(APK_ETC / "repositories", root / "etc/apk/repositories")
+    for name in ("resolv.conf",):
+        try:
+            shutil.copy(f"/etc/{name}", root / "etc" / name)
+        except OSError:
+            pass
+    sync_scripts()
+    (root / "work").mkdir(exist_ok=True)
+    for m, src in zip(_bind_mounts(), ("/proc", "/sys", "/dev")):
+        m.mkdir(parents=True, exist_ok=True)
+        if not _mounted(m):
+            rc, out = hs.run(["mount", "--rbind", src, str(m)], timeout=30)
+            if rc != 0:
+                hs.log(f"anathema bind {src}: {out.strip()}")
+                return False, L("Non riesco a preparare l'ambiente di costruzione.",
+                                "The build environment could not be prepared.")
+    return True, ""
+
+
+def _clean_env() -> dict:
+    """L'ambiente dei comandi nell'Alpine dell'area: pulito, tranne l'eventuale proxy."""
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root"}
+    for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "no_proxy"):
+        if os.environ.get(k):
+            env[k] = os.environ[k]
+    return env
+
+
+def in_chroot(command: str, timeout: float = 1800) -> tuple[int, str]:
+    """Esegue un comando di shell nell'Alpine dell'area. Mai eccezioni."""
+    cmd = ["env", "-i", *[f"{k}={v}" for k, v in _clean_env().items()],
+           "chroot", str(chroot_dir()), "/bin/sh", "-c", command]
+    return hs.run(cmd, timeout=timeout)
+
+
+def source() -> tuple[bool, str]:
+    """Il codice ufficiale di Anathema alla versione fissata (git verifica il commit)."""
+    src = work_dir() / "src"
+    if (src / ".git").exists():
+        rc, head = in_chroot("git -C /work/src rev-parse HEAD", timeout=30)
+        if rc == 0 and head.strip().endswith(ANATHEMA_REV):
+            return True, ""
+        shutil.rmtree(src, ignore_errors=True)
+    cmd = (f"apk add --no-cache git >/dev/null && git init -q /work/src && "
+           f"git -C /work/src fetch -q --depth 1 {ANATHEMA_REPO} {ANATHEMA_REV} && "
+           f"git -C /work/src -c advice.detachedHead=false checkout -q FETCH_HEAD")
+    rc, out = in_chroot(cmd)
+    if rc != 0:
+        hs.log(f"anathema source: {out.strip()[-500:]}")
+        return False, L("Non riesco a scaricare il codice di Anathema.", "Anathema's source could not be downloaded.")
+    return True, ""
+
+
+# --------------------------------------------------------------------------
+# La costruzione, in un processo separato che sopravvive alla schermata
+def log_file(phase: str) -> Path:
+    return work_dir() / "logs" / f"hml-{phase}.log"
+
+
+def pid_file() -> Path:
+    return hs.RUN / "anathema.pid"
+
+
+def running() -> bool:
+    try:
+        pid = int(pid_file().read_text().strip())
+    except (OSError, ValueError):
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        return stat.split(") ", 1)[1].split()[0] not in ("Z", "X")
+    except (OSError, IndexError):
+        return True
+
+
+def start(phase: str, *args: str, licenses: bool = False) -> tuple[bool, str]:
+    """Avvia lo script nell'area: 'completa' (strumenti + costruzione) o 'scrivi DEV'."""
+    if running():
+        return False, L("Una costruzione è già in corso.", "A build is already running.")
+    if phase == "completa" and not licenses:
+        return False, L("Senza l'accettazione delle licenze Apple la costruzione non parte.",
+                        "Without accepting Apple's licenses the build does not start.")
+    (work_dir() / "logs").mkdir(parents=True, exist_ok=True)
+    try:
+        sync_scripts()
+    except OSError as exc:
+        hs.log(f"anathema scripts: {exc}")
+        return False, L("Non riesco a preparare lo script di costruzione.", "The build script could not be prepared.")
+    env = dict(_clean_env(), ANATHEMA_REV=ANATHEMA_REV, SKIP_BOOT="1",
+               LICENZE_APPLE="AGREE" if licenses else "")
+    log = open(log_file(phase), "ab")
+    try:
+        proc = subprocess.Popen(["chroot", str(chroot_dir()), "/bin/bash", "/hml/costruisci-in-alpine.sh",
+                                 phase, *args], stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                env=env, start_new_session=True)
+    except OSError as exc:
+        hs.log(f"anathema start: {exc}")
+        return False, L("Non riesco ad avviare la costruzione.", "The build could not be started.")
+    finally:
+        log.close()
+    hs.write(pid_file(), str(proc.pid))
+    save_state(phase=phase, started=time.time())
+    return True, ""
+
+
+def stop() -> None:
+    try:
+        pid = int(pid_file().read_text().strip())
+        os.killpg(pid, signal.SIGTERM)
+    except (OSError, ValueError, ProcessLookupError):
+        pass
+
+
+def progress() -> dict:
+    """{'done': [(passo, esito, minuti)], 'current': passo|'', 'failed': passo|'', 'tail': [righe],
+        'finished': bool, 'running': bool}"""
+    res = {"done": [], "current": "", "failed": "", "tail": [], "finished": False, "running": running()}
+    summary = work_dir() / "logs" / "riepilogo.txt"
+    for line in hs.read(str(summary)).splitlines():
+        m = re.match(r"^(\S+)\s+(OK|ERRORE \d+)\s+(\d+) min", line)
+        if m:
+            res["done"].append((m.group(1), m.group(2), int(m.group(3))))
+            if m.group(2) != "OK" and m.group(1) != "00-preflight":
+                res["failed"] = m.group(1)
+    phase = load_state().get("phase") or "completa"
+    text = hs.read(str(log_file(phase)))
+    steps = re.findall(r"^=== \[[0-9:]+\] (.+)$", text, re.M)
+    if steps and res["running"]:
+        res["current"] = steps[-1]
+    res["tail"] = [line for line in text.splitlines() if line.strip()][-12:]
+    res["finished"] = "=== " in text and ("] fine" in text or "] fatto: disco scritto" in text)
+    return res
+
+
+def built() -> bool:
+    w = work_dir() / "m27"
+    return (w / "deb/pipe273.target.qcow2").is_file() and (w / "stick/stick.img").is_file()
+
+
+def usb_targets() -> list[dict]:
+    """Dischi USB abbastanza grandi per il disco costruito (mai quello della live)."""
+    return [d for d in hs.usb_disks() if not d.get("boot") and int(d.get("size") or 0) >= TARGET_BYTES]
