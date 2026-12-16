@@ -1,0 +1,58 @@
+# Porta la copia personale cifrata di Anathema (i file PERSONALE-cifrato-* delle prove anathema-prova) nello spazio
+# Oracle Cloud del proprietario, così la live la scarica da lì con «Usa la mia copia» → «Da Internet».
+#
+# I file passano solo tra GitHub e Oracle: restano cifrati con la password del proprietario (segreto CHIAVE_PERSONALE),
+# che qui non serve e non viene letta. L'indirizzo di scrittura è il segreto ORACLE_PAR: una «richiesta
+# pre-autenticata» di Oracle sul bucket, con scrittura permessa, del tipo
+#   https://objectstorage.<regione>.oraclecloud.com/p/<codice>/n/<namespace>/b/<bucket>/o/
+# Contengono software Apple: sono solo per uso personale e non vanno condivisi.
+name: copia-su-oracle
+
+on:
+  workflow_dispatch:
+    inputs:
+      prove:
+        description: "Numeri delle prove anathema-prova da cui prendere i file PERSONALE-cifrato-* (separati da spazi)"
+        type: string
+        default: "49830567687 49765344799"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  carica:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Controllo dell'indirizzo Oracle
+        env:
+          PAR: ${{ secrets.ORACLE_PAR }}
+        run: |
+          case "$PAR" in
+            https://objectstorage.*.oraclecloud.com/p/*/n/*/b/*/o/) echo "indirizzo Oracle: ok" ;;
+            *) echo "::error::Il segreto ORACLE_PAR manca o non è l'indirizzo di una richiesta pre-autenticata sul bucket (deve finire con /o/)."
+               exit 1 ;;
+          esac
+
+      - name: Scarica dalle prove e carica su Oracle
+        env:
+          PAR: ${{ secrets.ORACLE_PAR }}
+          GH_TOKEN: ${{ github.token }}
+          PROVE: ${{ github.event.inputs.prove }}
+        run: |
+          d=$RUNNER_TEMP/copia
+          mkdir -p "$d"
+          for r in $PROVE; do
+            gh run download "$r" -R "$GITHUB_REPOSITORY" -p 'PERSONALE-cifrato-*' -D "$d/$r"
+          done
+          n=0
+          while IFS= read -r f; do
+            name=$(basename "$f")
+            # PUT di un solo pezzo (Oracle ne accetta fino a 50 GiB); l'indirizzo non compare nel registro
+            curl -fsS --retry 3 --retry-delay 20 -T "$f" "$PAR$name" -o /dev/null
+            echo "caricato: $name ($(du -h "$f" | cut -f1))"
+            n=$((n + 1))
+          done < <(find "$d" -type f \( -name '*.aes' -o -name '*.aes.sha256' \) | sort)
+          [ "$n" -gt 0 ] || { echo "::error::Nelle prove indicate non ci sono file PERSONALE-cifrato-*"; exit 1; }
+          echo "fatto: $n file su Oracle"
