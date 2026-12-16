@@ -886,8 +886,10 @@ class AnathemaScreen(StepScreen):
             if key == "internet":
                 self.app.push_screen(PasswordModal(
                     L("Indirizzo della copia", "Address of the copy"),
-                    L("L'indirizzo che scarica direttamente il file (.zip o .aes) dal tuo spazio personale.",
-                      "The address that downloads the file (.zip or .aes) directly from your personal space."),
+                    L("L'indirizzo che scarica direttamente il file (.zip o .aes) dal tuo spazio personale, "
+                      "oppure il link di condivisione di Google Drive (condiviso con «Chiunque abbia il link»).",
+                      "The address that downloads the file (.zip or .aes) directly from your personal space, "
+                      "or the Google Drive share link (shared with \"Anyone with the link\")."),
                     L("Avanti", "Next"), hidden=False, placeholder="https://"), self._url_given)
             elif key == "disco":
                 self._find_copies()
