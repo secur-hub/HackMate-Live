@@ -442,6 +442,16 @@ How it goes:
 It is the same procedure HackMate-Live's CI tries on GitHub
 (`rootfs-overlay/usr/local/lib/hackmate-live/anathema/`).
 
+**Use my copy.** Whoever ran the build with the GitHub workflow and the
+`copia_personale` option has a copy encrypted with their password (the
+repository's `CHIAVE_PERSONALE` secret). Put the downloaded file
+(`PERSONALE-cifrato-anathema-....zip`) on a USB disk in exFAT or NTFS, or on
+the work area's partition; then, with the area open, press "Use my copy" and
+type the password, which is not saved. The **final result** is written
+straight to the USB disk, with no download from Apple and no compiling; the
+**recompiled programs** make the build skip its longest step. The copy holds
+Apple software: it is for personal use only and must not be shared.
+
 ## Useful keys
 
 | Key | What it does |

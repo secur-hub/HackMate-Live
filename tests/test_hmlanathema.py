@@ -7,10 +7,12 @@ sono temporanee. La prova vera, con un Alpine e la compilazione, la fa la CI
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 LIB = Path(__file__).resolve().parent.parent / "rootfs-overlay/usr/local/lib/hackmate-live"
@@ -253,6 +255,8 @@ class Build(Base):
             self.assertIn(mark, text)
         # FERMA_DOPO=50 (copia personale nella prova su GitHub) esce prima di cancellare payload.tar
         self.assertLess(text.index('"${FERMA_DOPO:-}" = 50'), text.index('rm -f "$M/payload.tar"'))
+        # programmi ricompilati della copia personale rimessi al loro posto prima del passo 40
+        self.assertLess(text.index('"$W/copia/aot/list.tsv"'), text.index("passo 40-aot"))
         workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/anathema-prova.yml").read_text()
         self.assertIn("secrets.CHIAVE_PERSONALE", workflow)
         self.assertIn("-pass env:CHIAVE", workflow, "the password never appears on a command line")
@@ -267,6 +271,134 @@ class Build(Base):
                                 {"dev": "/dev/sdc", "size": 32 * GB, "boot": False},
                                 {"dev": "/dev/sda", "size": 128 * GB, "boot": True}]
         self.assertEqual([d["dev"] for d in hana.usb_targets()], ["/dev/sdb"])
+
+
+class PersonalCopy(Build):
+    def test_names_and_version(self):
+        rev = hana.ANATHEMA_REV[:7]
+        self.assertEqual(hana.copy_kind(f"anathema-risultato-{rev}.tar.zst.aes"), "risultato")
+        self.assertEqual(hana.copy_kind(f"anathema-programmi-ricompilati-{rev}.tar.zst.aes"), "programmi")
+        self.assertEqual(hana.copy_kind("anathema-risultato-0000000.tar.zst.aes"), "", "another Anathema version")
+        self.assertEqual(hana.copy_kind("PERSONALE-cifrato-anathema-risultato-finale.zip"), "risultato")
+        self.assertEqual(hana.copy_kind("PERSONALE-cifrato-anathema-programmi-ricompilati (1).zip"), "programmi")
+        self.assertEqual(hana.copy_kind("foto.zip"), "")
+
+    def test_found_on_a_usb_disk_only_where_mounted(self):
+        found_dir = hs.RUN / "anathema-cerca" / "Download"
+        found_dir.mkdir(parents=True)
+        (found_dir / "PERSONALE-cifrato-anathema-risultato-finale.zip").write_bytes(b"x" * 10)
+        (found_dir / "altro.zip").write_bytes(b"y")
+        run = hs.run
+
+        def only_sdb1(cmd, timeout=15, input_text=None):
+            if cmd[0] == "mount" and "/dev/sdb1" not in cmd:
+                return 32, "no"
+            return run(cmd, timeout, input_text)
+        hs.run = only_sdb1
+        copies = hana.personal_copies()
+        self.assertEqual(len(copies), 1, copies)
+        c = copies[0]
+        self.assertEqual((c["dev"], c["fstype"], c["kind"], c["size"]), ("/dev/sdb1", "exfat", "risultato", 10))
+        self.assertEqual(c["path"], "Download/PERSONALE-cifrato-anathema-risultato-finale.zip")
+        mounts = [cmd for cmd in self.calls if cmd[0] == "mount" and "/dev/sdb1" in cmd]
+        self.assertIn("ro", mounts[0], "searching never writes")
+
+    def test_import_keeps_the_password_off_the_command_line(self):
+        copy = {"dev": "/dev/sdb1", "fstype": "exfat", "kind": "risultato",
+                "path": "Download/PERSONALE-cifrato-anathema-risultato-finale.zip"}
+        ok, msg = hana.start_import(copy, "segreta-123")
+        self.assertTrue(ok, msg)
+        mount = [cmd for cmd in self.calls if cmd[0] == "mount"][-1]
+        self.assertEqual(mount[-2:], ["/dev/sdb1", str(hana.copy_mnt())])
+        self.assertIn("ro", mount)
+        cmd, kw = self.popen[-1]
+        self.assertEqual(cmd[-3:], ["importa", "risultato", "/copia-src/" + copy["path"]])
+        self.assertNotIn("segreta-123", " ".join(cmd))
+        self.assertEqual(kw["env"]["HML_CHIAVE"], "segreta-123")
+        self.assertEqual(hana.load_state()["phase"], "importa")
+        self.assertNotIn("segreta", json.dumps(hana.load_state()), "never written to disk")
+        self.assertFalse(hana.start_import(copy, "")[0], "a password is needed")
+
+    def test_import_finished_and_login(self):
+        logs = hana.work_dir() / "logs"
+        logs.mkdir(parents=True)
+        (logs / "hml-importa.log").write_text("=== [10:00:00] importa-copia\n\n=== [10:04:00] fatto: copia importata "
+                                              "(risultato)\n")
+        hana.save_state(phase="importa")
+        self.assertTrue(hana.progress()["finished"])
+        creds = hana.work_dir() / "m27" / "credentials"
+        creds.mkdir(parents=True)
+        (creds / "user").write_text("anathema\n")
+        (creds / "password").write_text("Xy7\n")
+        self.assertEqual(hana.macos_login(), ("anathema", "Xy7"))
+
+
+@unittest.skipUnless(all(shutil.which(t) for t in ("openssl", "zstd")) and
+                     "GNU" in subprocess.run(["tar", "--version"], capture_output=True, text=True).stdout,
+                     "needs openssl, zstd and GNU tar")
+class ImportScript(unittest.TestCase):
+    """The script opens copies encrypted exactly as the GitHub workflow encrypts them."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="hml-imp-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.key = "password-di-prova-123"
+        workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/anathema-prova.yml").read_text()
+        self.assertIn("openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:CHIAVE", workflow)
+
+    def encrypt(self, folder: Path, members: list[str], out: Path) -> None:
+        sh = (f'tar -C "{folder}" -cf - {" ".join(members)} | zstd -q -3 | '
+              'openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:CHIAVE -out "$OUT"')
+        subprocess.run(["bash", "-o", "pipefail", "-c", sh], check=True, env=dict(os.environ, CHIAVE=self.key,
+                                                                                    OUT=str(out)))
+
+    def run_import(self, kind: str, path: Path, key: str) -> subprocess.CompletedProcess:
+        env = {"PATH": os.environ["PATH"], "ANATHEMA_W": str(self.tmp / "w"), "ANATHEMA_REV": hana.ANATHEMA_REV,
+               "HML_CHIAVE": key}
+        return subprocess.run(["bash", str(LIB / "anathema/costruisci-in-alpine.sh"), "importa", kind, str(path)],
+                              env=env, capture_output=True, text=True)
+
+    def test_final_result_from_the_github_zip(self):
+        src = self.tmp / "m27"
+        for rel, data in (("deb/pipe273.target.qcow2", os.urandom(200000)), ("stick/stick.img", b"stick"),
+                          ("target_uuid", b"UUID-1\n"), ("credentials/user", b"anathema\n"),
+                          ("credentials/password", b"Xy7\n")):
+            (src / rel).parent.mkdir(parents=True, exist_ok=True)
+            (src / rel).write_bytes(data)
+        aes = self.tmp / f"anathema-risultato-{hana.ANATHEMA_REV[:7]}.tar.zst.aes"
+        self.encrypt(src, ["deb/pipe273.target.qcow2", "stick/stick.img", "target_uuid", "credentials/user",
+                           "credentials/password"], aes)
+        zipped = self.tmp / "PERSONALE-cifrato-anathema-risultato-finale.zip"
+        with zipfile.ZipFile(zipped, "w", zipfile.ZIP_STORED) as z:
+            z.write(aes, aes.name)
+            z.writestr(aes.name + ".sha256", "x")
+        bad = self.run_import("risultato", zipped, "sbagliata")
+        self.assertEqual(bad.returncode, 3, bad.stdout + bad.stderr)
+        self.assertFalse((self.tmp / "w/m27/deb/pipe273.target.qcow2").exists(), "nothing half-done stays")
+        good = self.run_import("risultato", zipped, self.key)
+        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+        out = self.tmp / "w/m27"
+        self.assertEqual((out / "deb/pipe273.target.qcow2").read_bytes(), (src / "deb/pipe273.target.qcow2").read_bytes())
+        self.assertEqual((out / "credentials/password").read_text(), "Xy7\n")
+        self.assertEqual((out / "credentials/password").stat().st_mode & 0o777, 0o600)
+
+    def test_recompiled_programs(self):
+        pay = self.tmp / "pay"
+        (pay / "aot").mkdir(parents=True)
+        (pay / "cache").mkdir()
+        (pay / "aot/Dock.x86").write_bytes(b"x86")
+        (pay / "aot/list.tsv").write_text("System/Dock\tDock.x86\n")
+        (pay / "cache/big").write_bytes(b"c")
+        subprocess.run(["tar", "-C", str(pay), "-cf", str(self.tmp / "payload.tar"), "."], check=True)
+        aes = self.tmp / f"anathema-programmi-ricompilati-{hana.ANATHEMA_REV[:7]}.tar.zst.aes"
+        sh = ('zstd -q -3 -c "$IN" | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:CHIAVE '
+              '-out "$OUT"')     # as the workflow does with payload.tar
+        subprocess.run(["bash", "-o", "pipefail", "-c", sh], check=True,
+                       env=dict(os.environ, CHIAVE=self.key, IN=str(self.tmp / "payload.tar"), OUT=str(aes)))
+        res = self.run_import("programmi", aes, self.key)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual((self.tmp / "w/copia/aot/Dock.x86").read_bytes(), b"x86")
+        self.assertFalse((self.tmp / "w/copia/cache").exists(), "only the recompiled programs are kept")
 
 
 class Script(unittest.TestCase):
