@@ -23,3 +23,9 @@ strada sperimentale che lavora sul disco fisso.
 Il workflow `.github/workflows/anathema-prova.yml` esegue la fase `strumenti` a ogni modifica di
 questa cartella; la fase `completa` si avvia a mano dalla scheda Actions. Vengono caricati solo i
 registri di testo e gli strumenti compilati: nessun file Apple.
+
+- `patches/` — correzioni al codice ufficiale che non sono ancora state accolte lì. Lo script le applica
+  dopo aver scaricato il codice; ognuna spiega perché e da dove viene:
+  - `01-udif-blocchi-giganti.patch`: `SharedSupport.dmg` di macOS 27.3 contiene un blocco non compresso
+    da 13 GiB che `anathema-media` caricava tutto in memoria, così l'estrazione (passo 05) veniva uccisa
+    anche con 15 GB di RAM (provato su GitHub). Da tejaskhanna989/anathema_unofficial_installer (MIT).

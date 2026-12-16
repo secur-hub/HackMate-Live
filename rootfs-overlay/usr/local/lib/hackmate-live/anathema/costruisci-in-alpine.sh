@@ -6,6 +6,7 @@
 #   costruisci-in-alpine.sh strumenti   compila gli strumenti di Anathema (nessun file Apple)
 #   costruisci-in-alpine.sh completa    in più scarica da Apple macOS 27.3 beta e le intestazioni
 #                                       dell'SDK, costruisce il sistema, la chiavetta e lo avvia in QEMU
+#   costruisci-in-alpine.sh scrivi DEV  scrive il disco costruito (sistema + caricatore) sul disco USB DEV
 #
 # Gira come root in un contenitore Alpine 3.25 con /work montato (almeno 100 GB per "completa").
 # Variabili:
@@ -13,6 +14,7 @@
 #   LICENZE_APPLE     deve valere AGREE per "completa": vuol dire che chi ha avviato la prova ha letto
 #                     e accettato la licenza di macOS 27.3 beta e quella dell'SDK di macOS
 #   BOOT_SECS         quanto lasciare acceso QEMU nella prova di avvio (predefinito 900)
+#   SKIP_BOOT=1       niente prova di avvio in QEMU (HackMate-Live: si prova sul PC vero)
 #
 # Nulla di Apple esce da /work: i registri in /work/logs sono solo testo prodotto dagli script.
 set -euo pipefail
@@ -38,11 +40,33 @@ passo() {  # passo NOME comando...: esegue, registra durata ed esito in $LOGS/ri
 }
 spazio() { df -h "$W" | tail -1 | tee -a "$LOGS/spazio.txt"; }
 
+# --------------------------------------------------------------------------- scrittura del disco USB
+# Il passo 82 ha fatto il disco completo (GPT: p1 EFI 200 MiB a LBA 40, p2 APFS con il sistema installato),
+# il passo 70 l'immagine EFI con il caricatore e boot-uuid = volume di quel disco. Qui: disco -> USB, poi i
+# file del caricatore nella sua partizione EFI (mtools all'offset di p1, senza montare nulla).
+if [ "$FASE" = scrivi ]; then
+	DEV=${2:?serve il disco di destinazione, es. /dev/sdb}
+	M=$W/m27; DISK=$M/deb/pipe273.target.qcow2; STICK=$M/stick/stick.img
+	[ -b "$DEV" ] || { echo "$DEV non è un disco"; exit 2; }
+	[ -f "$DISK" ] && [ -f "$STICK" ] || { echo "manca il disco costruito ($DISK) o il caricatore ($STICK)"; exit 2; }
+	need=$(qemu-img info --output=json "$DISK" | python3 -c 'import json,sys; print(json.load(sys.stdin)["virtual-size"])')
+	have=$(blockdev --getsize64 "$DEV")
+	[ "$have" -ge "$need" ] || { echo "$DEV è troppo piccolo: servono $need byte, ne ha $have"; exit 2; }
+	passo usb-disco qemu-img convert -p -O raw "$DISK" "$DEV"
+	passo usb-gpt bash -c "sgdisk -e '$DEV' && sync && blockdev --rereadpt '$DEV' || true"
+	rm -rf "$W/esp" && mkdir -p "$W/esp"
+	passo usb-caricatore bash -c "export MTOOLS_SKIP_CHECK=1; cd '$W/esp' && mcopy -s -n -i '$STICK' ::/EFI ::/anathema . && \
+		mcopy -s -o -i '$DEV@@20480' EFI anathema ::/ && mdir -i '$DEV@@20480' ::/EFI/BOOT"
+	sync
+	log "fatto: disco scritto su $DEV"
+	exit 0
+fi
+
 # --------------------------------------------------------------------------- 1. pacchetti
 log "Alpine $(cat /etc/alpine-release), $(nproc) processori, $(free -g | awk '/Mem:/{print $2}') GB di RAM"
 passo pacchetti apk add --no-cache bash coreutils util-linux findutils grep sed gawk procps-ng \
 	python3 gcc clang lld llvm git make zstd xz tar mtools dosfstools curl musl-dev openssl-dev pkgconf \
-	e2fsprogs rustup file qemu-system-x86_64 qemu-img ovmf socat netpbm imagemagick
+	e2fsprogs rustup file sgdisk qemu-system-x86_64 qemu-img ovmf socat netpbm imagemagick
 # la versione di Rust e il bersaglio UEFI li fissa il file rust-toolchain.toml del progetto
 passo rust bash -c 'rustup-init -y --profile minimal --default-toolchain none && . "$HOME/.cargo/env" && cd '"$SRC"' && rustup toolchain install'
 . "$HOME/.cargo/env"
@@ -50,6 +74,14 @@ log "$(cd "$SRC" && rustc --version) / $(clang --version | head -1)"
 
 # --------------------------------------------------------------------------- 2. strumenti
 cd "$SRC"
+# Correzioni al codice ufficiale che non sono ancora lì (patches/*.patch, ciascuna spiega perché).
+# Una patch già applicata (ripresa dopo un'interruzione) si riconosce e si salta.
+for pt in "$(cd "$(dirname "$0")" && pwd)"/patches/*.patch; do
+	[ -f "$pt" ] || continue
+	if git apply --check "$pt" 2>/dev/null; then git apply "$pt" && log "patch applicata: $(basename "$pt")"
+	elif git apply --reverse --check "$pt" 2>/dev/null; then log "patch già presente: $(basename "$pt")"
+	else echo "la patch $(basename "$pt") non si applica a $ANATHEMA_REV"; exit 4; fi
+done
 passo media-kextld cargo build --release --locked -p anathema-media -p anathema-kc
 # /Brepro: niente data di creazione nell'intestazione PE, così il caricatore è identico a ogni costruzione
 passo loader-uefi env RUSTFLAGS="-Clink-arg=/Brepro" cargo build --release --locked -p anathema-xboot --target x86_64-unknown-uefi
@@ -95,7 +127,7 @@ OVMF_C=$(ls /usr/share/OVMF/OVMF_CODE*.fd /usr/share/ovmf/OVMF_CODE*.fd 2>/dev/n
 OVMF_V=$(ls /usr/share/OVMF/OVMF_VARS*.fd /usr/share/ovmf/OVMF_VARS*.fd 2>/dev/null | head -1 || true)
 cat >"$M/config.local.sh" <<EOF
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$M/kdk
-export M27_DMG=apple ACCEPT_APPLE_LICENSE=1
+export M27_DMG=apple ACCEPT_APPLE_LICENSE=1 MIN_FREE_GB=90
 export ANATHEMA_MEDIA=$T/bin/anathema-media M27AOT=$T/bin/m27aot AOT_RT_OBJS=$T/rt
 export LZRAVEN_LIB_DIR=$T/lib LOADER_EFI=$T/bin/BOOTX64.EFI
 export M27_KEXT_LINUX=1 SDK=$M/sdk/MacOSX.sdk
@@ -121,7 +153,7 @@ passo 81-install ./81-install-host.sh
 rm -f "$M"/deb/*.inst.img "$M"/deb/*.overlay.tar "$M"/deb/*.signed.tar; rm -rf "$M/payload"; spazio
 passo 82-disk env DELETE_CONTAINER=1 ./82-disk-host.sh; spazio
 passo 70-stick ./70-stick-portable.sh
-passo 90-boot env SECS="${BOOT_SECS:-900}" ./90-boot.sh || true
+[ "${SKIP_BOOT:-0}" = 1 ] || passo 90-boot env SECS="${BOOT_SECS:-900}" ./90-boot.sh || true
 # Risultato dell'avvio: quante schermate e il testo che il caricatore lascia sulla chiavetta (niente immagini).
 {
 	echo "schermate: $(ls "$M/shots/"*/ 2>/dev/null | wc -l)"
