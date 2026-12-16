@@ -104,7 +104,7 @@ jobs:
           kvm=(); [ -e /dev/kvm ] && kvm=(--device /dev/kvm)
           sudo docker run --rm --privileged "${kvm[@]}" \
             -v /work:/work -v "$PWD/tools/anathema:/hml:ro" \
-            -e ANATHEMA_REV -e LICENZE_APPLE -e BOOT_SECS=900 \
+            -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE="$LICENZE_APPLE" -e BOOT_SECS=900 \
             alpine:3.25 sh -c 'apk add --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh "$0"' "$FASE"
 
       - name: Registri
