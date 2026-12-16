@@ -113,13 +113,18 @@ def memory_mb() -> int:
     return 0
 
 
+def enough_memory_to_build() -> bool:
+    return memory_mb() >= MIN_RAM_MB
+
+
 def requirements(online: bool | None = None) -> list[dict]:
     """[{'id', 'ok', 'text'}] per la schermata: memoria, Internet, UEFI."""
     out = []
     mb = memory_mb()
     out.append({"id": "ram", "ok": mb >= MIN_RAM_MB,
-                "text": L(f"Memoria: {mb / 1024:.0f} GB (ne servono almeno 16)",
-                          f"Memory: {mb / 1024:.0f} GB (at least 16 are needed)")})
+                "text": L(f"Memoria: {mb / 1024:.0f} GB (per costruire ne servono almeno 16; per usare una tua "
+                          "copia bastano meno)",
+                          f"Memory: {mb / 1024:.0f} GB (building needs at least 16; using your copy needs less)")})
     if online is None:
         online = bool(hs.check_internet().get("ok"))
     out.append({"id": "rete", "ok": online,

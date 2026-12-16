@@ -752,8 +752,17 @@ class AnathemaScreen(StepScreen):
                   "allows its use on Apple computers only. If you have read and accept them, type AGREE below."),
                 L("Poi ci vogliono ore. Il computer deve restare acceso e collegato a Internet.",
                   "Then it takes hours. The computer must stay on and connected to the Internet.")]
+            can_build = hana.enough_memory_to_build()
+            if not can_build:
+                lines += ["", f"{s.badge('warn')} " + L(
+                    "[b]Per costruire servono almeno 16 GB di memoria[/b] e questo computer ne ha meno: puoi usare "
+                    "una tua copia già pronta («Usa la mia copia»).",
+                    "[b]Building needs at least 16 GB of memory[/b] and this computer has less: you can use a ready "
+                    "copy of yours (\"Use my copy\").")]
             self.set_text("#hana-state", "\n".join(lines))
-            agree.remove_class("hidden")
+            if can_build:
+                agree.remove_class("hidden")
+            primary.disabled = not can_build
             primary.label = L("Avvia la costruzione", "Start the build") if not failed else L("Riprova", "Try again")
             second.label = L("Chiudi l'area di lavoro", "Close the work area")
             second.hidden = False
@@ -794,7 +803,8 @@ class AnathemaScreen(StepScreen):
         if usable:
             lst.remove_class("hidden")
             lst.highlighted = 0
-        ready = all(r["ok"] for r in reqs if r["id"] in ("ram", "rete")) and bool(usable)
+        # la memoria serve per costruire, non per aprire l'area e usare una propria copia: lì basta la rete
+        ready = all(r["ok"] for r in reqs if r["id"] == "rete") and bool(usable)
         primary.label = L("Prepara l'area di lavoro", "Prepare the work area")
         primary.disabled = not ready
         if any(c["has_area"] for c in usable):
