@@ -485,6 +485,8 @@ def progress() -> dict:
             res["done"].append((m.group(1), m.group(2), int(m.group(3))))
             if m.group(2) != "OK" and m.group(1) != "00-preflight":
                 res["failed"] = m.group(1)
+            elif res["failed"] == m.group(1):   # ripreso e riuscito dopo un'interruzione
+                res["failed"] = ""
     phase = load_state().get("phase") or "completa"
     text = hs.read(str(log_file(phase)))
     steps = re.findall(r"^=== \[[0-9:]+\] (.+)$", text, re.M)
