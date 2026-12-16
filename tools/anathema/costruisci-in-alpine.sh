@@ -41,7 +41,7 @@ spazio() { df -h "$W" | tail -1 | tee -a "$LOGS/spazio.txt"; }
 # --------------------------------------------------------------------------- 1. pacchetti
 log "Alpine $(cat /etc/alpine-release), $(nproc) processori, $(free -g | awk '/Mem:/{print $2}') GB di RAM"
 passo pacchetti apk add --no-cache bash coreutils util-linux findutils grep sed gawk procps-ng \
-	python3 clang lld llvm git make zstd xz tar mtools dosfstools curl musl-dev openssl-dev pkgconf \
+	python3 gcc clang lld llvm git make zstd xz tar mtools dosfstools curl musl-dev openssl-dev pkgconf \
 	e2fsprogs rustup file qemu-system-x86_64 qemu-img ovmf socat netpbm imagemagick
 # la versione di Rust e il bersaglio UEFI li fissa il file rust-toolchain.toml del progetto
 passo rust bash -c 'rustup-init -y --profile minimal --default-toolchain none && . "$HOME/.cargo/env" && cd '"$SRC"' && rustup toolchain install'
