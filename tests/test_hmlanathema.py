@@ -262,6 +262,17 @@ class Build(Base):
 
 
 class Script(unittest.TestCase):
+    def test_space_report_never_stops_the_build(self):
+        """spazio() runs under set -euo pipefail, also before the m27 folder exists."""
+        script = LIB / "anathema/costruisci-in-alpine.sh"
+        with tempfile.TemporaryDirectory() as w:
+            prog = (f'set -euo pipefail; W={w}; LOGS={w}/logs; mkdir -p "$LOGS"\n'
+                    f'eval "$(sed -n \'/^spazio() {{/,/^}}/p\' {script})"\n'
+                    'spazio; mkdir -p "$W/m27/deb"; spazio; echo arrivato')
+            out = subprocess.run(["bash", "-c", prog], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("arrivato", out.stdout)
+
     def test_shell_syntax_and_pins(self):
         script = LIB / "anathema/costruisci-in-alpine.sh"
         subprocess.run(["bash", "-n", str(script)], check=True)
