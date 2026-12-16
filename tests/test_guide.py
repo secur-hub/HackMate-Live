@@ -1008,6 +1008,7 @@ class GuideFlow(unittest.TestCase):
         hana.usb_targets = lambda: [{"dev": "/dev/sdc", "model": "SanDisk Extreme", "size": 64 * 10**9}]
         hana.personal_copies = lambda: list(copies or [])
         hana.start_import = lambda copy, pw: (calls.append(("import", copy["kind"], copy["path"], pw)), (True, ""))[1]
+        hana.start_import_url = lambda url, kind, pw: (calls.append(("import-url", kind, url, pw)), (True, ""))[1]
         hana.has_programs_copy = lambda: programs
         hana.macos_login = lambda: login
         return calls
@@ -1138,6 +1139,9 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.5)
                 await self._open_hana(app, pilot)
                 app.screen.query_one("#third").press()                 # «Usa la mia copia»
+                await pilot.pause(0.5)
+                self.assertIsInstance(app.screen, guide.ChoiceModal)     # da dove: Internet o disco
+                await pilot.press("down", "enter")
                 await pilot.pause(0.8)
                 self.assertIsInstance(app.screen, guide.ChoiceModal)
                 self.assertIn("risultato finale", str(app.screen.query_one("#choices").get_option_at_index(0).prompt))
@@ -1152,6 +1156,58 @@ class GuideFlow(unittest.TestCase):
         self._run(go())
         self.assertIn(("import", "risultato", copy["path"], "la-mia-password"), calls)
 
+    def test_anathema_copy_from_my_web_space(self):
+        guide = self.guide
+        calls = self._hana(opened=True)
+        url = "https://mio-spazio.example/anathema/PERSONALE-cifrato-anathema-risultato-finale.zip"
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                app.screen.query_one("#third").press()
+                await pilot.pause(0.5)
+                await pilot.press("enter")                              # Internet
+                await pilot.pause(0.4)
+                field = app.screen.query_one("#secret")
+                self.assertFalse(field.password, "the address is visible while typing")
+                field.value = url
+                await pilot.press("enter")
+                await pilot.pause(0.4)
+                field = app.screen.query_one("#secret")                 # the kind comes from the name
+                self.assertTrue(field.password)
+                field.value = "la-mia-password"
+                await pilot.press("enter")
+                await pilot.pause(0.6)
+        self._run(go())
+        self.assertIn(("import-url", "risultato", url, "la-mia-password"), calls)
+
+    def test_anathema_copy_address_without_a_name_asks_the_kind(self):
+        guide = self.guide
+        calls = self._hana(opened=True)
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                app.screen.query_one("#third").press()
+                await pilot.pause(0.5)
+                await pilot.press("enter")
+                await pilot.pause(0.4)
+                app.screen.query_one("#secret").value = "https://nas.example/s/Ab12Cd"
+                await pilot.press("enter")
+                await pilot.pause(0.4)
+                self.assertIsInstance(app.screen, guide.ChoiceModal)    # risultato / programmi
+                await pilot.press("down", "enter")
+                await pilot.pause(0.4)
+                app.screen.query_one("#secret").value = "pw-12345678"
+                await pilot.press("enter")
+                await pilot.pause(0.6)
+        self._run(go())
+        self.assertIn(("import-url", "programmi", "https://nas.example/s/Ab12Cd", "pw-12345678"), calls)
+
     def test_anathema_no_copy_found_says_where_to_put_it(self):
         guide = self.guide
         calls = self._hana(opened=True, copies=[])
@@ -1163,6 +1219,8 @@ class GuideFlow(unittest.TestCase):
                 await self._open_hana(app, pilot)
                 self.assertEqual(str(app.screen.query_one("#third").label), "Usa la mia copia")
                 app.screen.query_one("#third").press()
+                await pilot.pause(0.5)
+                await pilot.press("down", "enter")
                 await pilot.pause(0.8)
                 self.assertIn("Non trovo copie", self._texts(app.screen))
         self._run(go())

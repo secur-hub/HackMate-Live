@@ -445,10 +445,12 @@ Come procede:
 
 **Usa la mia copia.** Chi ha fatto la costruzione con la prova su GitHub e
 l'opzione `copia_personale` ne ha una copia cifrata con la sua password
-(segreto `CHIAVE_PERSONALE` dell'archivio). Metti il file scaricato
-(`PERSONALE-cifrato-anathema-....zip`) su un disco USB in exFAT o NTFS, oppure
-nella partizione dell'area di lavoro; poi, ad area aperta, premi «Usa la mia
-copia» e scrivi la password, che non viene salvata. Il **risultato finale** si
+(segreto `CHIAVE_PERSONALE` dell'archivio). Ad area aperta premi «Usa la mia
+copia» e scegli da dove prenderla: **da Internet**, scrivendo l'indirizzo che
+scarica direttamente il file dal tuo spazio personale (il download riprende se
+si interrompe e si cancella dopo l'apertura), oppure **da un disco**, con il
+file (`PERSONALE-cifrato-anathema-....zip`) su un disco USB in exFAT o NTFS o
+nella partizione dell'area. Poi scrivi la password, che non viene salvata. Il **risultato finale** si
 scrive subito sul disco USB, senza download da Apple né compilazione; i
 **programmi ricompilati** fanno saltare il passo più lungo della costruzione.
 La copia contiene software Apple: è solo per uso personale e non va condivisa.

@@ -519,6 +519,24 @@ def start_import(copy: dict, password: str) -> tuple[bool, str]:
     return start("importa", copy["kind"], f"/copia-src/{copy['path']}", secret=password)
 
 
+def start_import_url(url: str, kind: str, password: str) -> tuple[bool, str]:
+    """Scarica la copia da un indirizzo (uno spazio personale su Internet) e la apre nell'area."""
+    url = url.strip()
+    if not re.match(r"^https?://\S+$", url):
+        return False, L("L'indirizzo deve cominciare con https:// (o http://).",
+                        "The address must start with https:// (or http://).")
+    if kind not in ("risultato", "programmi"):
+        return False, L("Scegli che tipo di copia è.", "Choose which kind of copy it is.")
+    if not password:
+        return False, L("Scrivi la password della copia.", "Type the copy's password.")
+    return start("importa", kind, url, secret=password)
+
+
+def url_kind(url: str) -> str:
+    """Il tipo di copia dal nome del file nell'indirizzo, se si capisce."""
+    return copy_kind(url.split("?", 1)[0].split("#", 1)[0].rstrip("/").rsplit("/", 1)[-1])
+
+
 def password_file() -> Path:
     return work_dir() / "m27" / "credentials" / "password"
 
