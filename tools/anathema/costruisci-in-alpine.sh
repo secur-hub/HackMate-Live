@@ -51,7 +51,8 @@ log "$(cd "$SRC" && rustc --version) / $(clang --version | head -1)"
 # --------------------------------------------------------------------------- 2. strumenti
 cd "$SRC"
 passo media-kextld cargo build --release --locked -p anathema-media -p anathema-kc
-passo loader-uefi cargo build --release --locked -p anathema-xboot --target x86_64-unknown-uefi
+# /Brepro: niente data di creazione nell'intestazione PE, così il caricatore è identico a ogni costruzione
+passo loader-uefi env RUSTFLAGS="-Clink-arg=/Brepro" cargo build --release --locked -p anathema-xboot --target x86_64-unknown-uefi
 passo m27aot cargo build --release --locked --manifest-path tools/m27/aot/Cargo.toml
 # Il Cargo.lock di m27src nel codice ufficiale è rimasto indietro rispetto alle dipendenze di anathema-media
 # (aggiornamento automatico #80): con --locked la compilazione si ferma. Usiamo il nostro, che aggiunge solo
