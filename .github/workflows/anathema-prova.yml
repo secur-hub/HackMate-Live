@@ -38,9 +38,14 @@ on:
         description: "Solo per «completa»: conserva una copia cifrata (segreto CHIAVE_PERSONALE) dei programmi ricompilati e del risultato finale (90 giorni, li cancelli tu)"
         type: boolean
         default: false
+      riusa_programmi_da:
+        description: "Solo con copia_personale: numero di una prova precedente di cui riusare i programmi ricompilati cifrati (salta le ~3 ore del passo 40)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
+  actions: read     # per scaricare la copia personale di una prova precedente
 
 concurrency:
   group: anathema-prova
@@ -55,6 +60,7 @@ jobs:
       ANATHEMA_REV: b2e6c1d280551fd15cf06b167862e342ffa04d5a
       FASE: ${{ github.event.inputs.fase || 'strumenti' }}
       COPIA: ${{ github.event.inputs.fase == 'completa' && github.event.inputs.copia_personale == 'true' && 'si' || 'no' }}
+      RIUSA: ${{ github.event.inputs.fase == 'completa' && github.event.inputs.copia_personale == 'true' && github.event.inputs.riusa_programmi_da || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -119,12 +125,35 @@ jobs:
           sudo git -C /work/src -c advice.detachedHead=false checkout -q FETCH_HEAD
           sudo git -C /work/src log -1 --format='%H %ad %s' --date=iso
 
+      - name: "Copia personale: scarica i programmi ricompilati di una prova precedente"
+        if: env.RIUSA != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: PERSONALE-cifrato-anathema-programmi-ricompilati
+          run-id: ${{ env.RIUSA }}
+          github-token: ${{ github.token }}
+          path: /work/copia-scaricata
+
+      - name: "Copia personale: apri i programmi ricompilati (stessa strada di «Usa la mia copia» della live)"
+        if: env.RIUSA != ''
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          ls -l /work/copia-scaricata
+          f=$(ls /work/copia-scaricata/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE \
+            -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" \
+            -e ANATHEMA_REV="$ANATHEMA_REV" \
+            alpine:3.25 sh -c 'apk add --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa programmi "$0"' "$f"
+          sudo rm -rf /work/copia-scaricata
+
       - name: Costruzione dentro Alpine
         env:
           LICENZE_APPLE: ${{ github.event.inputs.licenze_apple }}
         run: |
-          # con la copia personale ci si ferma dopo il passo 50, per salvare i programmi ricompilati (payload.tar)
-          ferma=""; [ "$COPIA" = si ] && ferma=50
+          # con la copia personale ci si ferma dopo il passo 50, per salvare i programmi ricompilati (payload.tar);
+          # se sono riusati da una prova precedente non serve
+          ferma=""; [ "$COPIA" = si ] && [ -z "$RIUSA" ] && ferma=50
           kvm=(); [ -e /dev/kvm ] && kvm=(--device /dev/kvm)
           sudo docker run --rm --privileged "${kvm[@]}" \
             -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" \
@@ -132,7 +161,7 @@ jobs:
             alpine:3.25 sh -c 'apk add --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh "$0"' "$FASE"
 
       - name: "Copia personale: programmi ricompilati (cifrati)"
-        if: env.COPIA == 'si'
+        if: env.COPIA == 'si' && env.RIUSA == ''
         env:
           CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
         run: |
@@ -143,7 +172,7 @@ jobs:
           sha256sum "$f" | tee "$f.sha256"; ls -lh /work/consegna
 
       - name: "Copia personale: carica i programmi ricompilati"
-        if: env.COPIA == 'si'
+        if: env.COPIA == 'si' && env.RIUSA == ''
         uses: actions/upload-artifact@v4
         with:
           name: PERSONALE-cifrato-anathema-programmi-ricompilati
@@ -152,7 +181,7 @@ jobs:
           retention-days: 90   # il massimo di GitHub; il proprietario li cancella quando vuole
 
       - name: Costruzione dentro Alpine (seguito, dal passo 81)
-        if: env.COPIA == 'si'
+        if: env.COPIA == 'si' && env.RIUSA == ''
         env:
           LICENZE_APPLE: ${{ github.event.inputs.licenze_apple }}
         run: |
