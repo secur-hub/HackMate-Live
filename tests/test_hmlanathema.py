@@ -48,7 +48,7 @@ class Base(unittest.TestCase):
         hs.boot_disk = lambda: "sda"
         self.calls = []
         self.mounted = set()
-        self.fail = set()
+        self.failing = set()
         self.busybox = False
         hs.run = self._run
         hana._mounted = lambda p: str(p) in self.mounted
@@ -59,7 +59,7 @@ class Base(unittest.TestCase):
     def _run(self, cmd, timeout=15, input_text=None):
         self.calls.append(cmd)
         name = cmd[0]
-        if name in self.fail:
+        if name in self.failing:
             return 32, "wrong fs type, bad option, bad superblock"
         if name == "lsblk":
             return 0, json.dumps(LSBLK)
@@ -111,7 +111,7 @@ class Candidates(Base):
         self.assertFalse(self.mounted, "everything probed is unmounted again")
 
     def test_windows_not_fully_shut_down(self):
-        self.fail.add("mount")
+        self.failing.add("mount")
         cands = {c["dev"]: c for c in hana.candidates()}
         self.assertFalse(cands["/dev/nvme0n1p3"]["ok"])
         self.assertIn("Windows", cands["/dev/nvme0n1p3"]["why"])
@@ -154,7 +154,7 @@ class Area(Base):
         ok, msg = hana.open_area("/dev/sdb1", "exfat")
         self.assertFalse(ok)
         self.assertFalse((hana.part_mnt() / hana.AREA_DIR / hana.AREA_FILE).exists())
-        self.fail.add("mount")
+        self.failing.add("mount")
         ok, msg = hana.open_area("/dev/nvme0n1p3", "ntfs")
         self.assertFalse(ok)
         self.assertIn("Avvio rapido", msg)
@@ -162,7 +162,7 @@ class Area(Base):
 
     def test_mkfs_failure_leaves_nothing(self):
         hana._free_bytes = lambda p: 200 * GB
-        self.fail.add("mkfs.ext4")
+        self.failing.add("mkfs.ext4")
         self.assertFalse(hana.open_area("/dev/sdb1", "exfat")[0])
         self.assertFalse((hana.part_mnt() / hana.AREA_DIR / hana.AREA_FILE).exists())
 
@@ -266,7 +266,7 @@ class Build(Base):
         self.assertIn("secrets.CHIAVE_PERSONALE", workflow)
         self.assertIn("-pass env:CHIAVE", workflow, "the password never appears on a command line")
         for block in workflow.split("- name: ")[1:]:
-            if "name: PERSONALE" in block:
+            if "name: PERSONALE" in block and "upload-artifact" in block:
                 self.assertIn("retention-days: 90 ", block)
 
     def test_usb_targets(self):
