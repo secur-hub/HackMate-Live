@@ -125,6 +125,10 @@ jobs:
           sudo git -C /work/src -c advice.detachedHead=false checkout -q FETCH_HEAD
           sudo git -C /work/src log -1 --format='%H %ad %s' --date=iso
 
+      - name: "Copia personale: cartella per la copia della prova precedente"
+        if: env.RIUSA != ''
+        run: sudo mkdir -p /work/copia-scaricata && sudo chmod 777 /work/copia-scaricata
+
       - name: "Copia personale: scarica i programmi ricompilati di una prova precedente"
         if: env.RIUSA != ''
         uses: actions/download-artifact@v4
