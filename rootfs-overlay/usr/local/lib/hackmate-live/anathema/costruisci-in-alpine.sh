@@ -127,7 +127,7 @@ OVMF_C=$(ls /usr/share/OVMF/OVMF_CODE*.fd /usr/share/ovmf/OVMF_CODE*.fd 2>/dev/n
 OVMF_V=$(ls /usr/share/OVMF/OVMF_VARS*.fd /usr/share/ovmf/OVMF_VARS*.fd 2>/dev/null | head -1 || true)
 cat >"$M/config.local.sh" <<EOF
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$M/kdk
-export M27_DMG=apple ACCEPT_APPLE_LICENSE=1 MIN_FREE_GB=90
+export M27_DMG=apple ACCEPT_APPLE_LICENSE=1 MIN_FREE_GB=60
 export ANATHEMA_MEDIA=$T/bin/anathema-media M27AOT=$T/bin/m27aot AOT_RT_OBJS=$T/rt
 export LZRAVEN_LIB_DIR=$T/lib LOADER_EFI=$T/bin/BOOTX64.EFI
 export M27_KEXT_LINUX=1 SDK=$M/sdk/MacOSX.sdk
