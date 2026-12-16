@@ -62,7 +62,7 @@ jobs:
           truncate -s 40G /work/usb.raw
           loop=$(sudo losetup --find --show /work/usb.raw); echo "disco USB: $loop"
           f=$(ls /work/copia/*.aes)
-          a=(sudo --preserve-env=HML_CHIAVE docker run --rm --privileged -v /dev:/dev -e HML_CHIAVE -e ANATHEMA_REV
+          a=(sudo --preserve-env=HML_CHIAVE docker run --rm --privileged -v /dev:/dev -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV"
              -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 sh -c)
           "${a[@]}" 'apk add -q --no-cache bash ovmf >/dev/null && cp -r /usr/share/OVMF /work/ovmf-alpine && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
           "${a[@]}" 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop"
