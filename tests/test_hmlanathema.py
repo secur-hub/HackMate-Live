@@ -251,6 +251,15 @@ class Build(Base):
         text = (LIB / "anathema/costruisci-in-alpine.sh").read_text()
         for mark in ("fatto 50", "fatto 81", "fatto 82", "DELETE_TARS=1", "DELETE_CONTAINER=1"):
             self.assertIn(mark, text)
+        # FERMA_DOPO=50 (copia personale nella prova su GitHub) esce prima di cancellare payload.tar
+        self.assertLess(text.index('"${FERMA_DOPO:-}" = 50'), text.index('rm -f "$M/payload.tar"'))
+        workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/anathema-prova.yml").read_text()
+        self.assertIn("secrets.CHIAVE_PERSONALE", workflow)
+        self.assertIn("-pass env:CHIAVE", workflow, "the password never appears on a command line")
+        self.assertNotIn("retention-days: 30\n          name: PERSONALE", workflow)
+        for block in workflow.split("- name: ")[1:]:
+            if "name: PERSONALE" in block:
+                self.assertIn("retention-days: 3\n", block)
 
     def test_usb_targets(self):
         hs_usb = hs.usb_disks

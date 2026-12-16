@@ -9,6 +9,11 @@
 #     chiavetta e li avvia in QEMU.
 #
 # Nessun file Apple viene pubblicato: si caricano solo i registri di testo e gli strumenti compilati.
+#
+# Copia personale (opzione copia_personale, solo con «completa»): il proprietario dell'archivio può conservare la
+# sua costruzione. I file vengono compressi e cifrati (AES-256) con la password del segreto CHIAVE_PERSONALE, che
+# conosce solo lui; senza quella password sono dati illeggibili. Restano 3 giorni e non vanno condivisi:
+# contengono software Apple, che non si può ridistribuire.
 name: anathema-prova
 
 on:
@@ -28,6 +33,10 @@ on:
         description: "Solo per «completa»: scrivi AGREE se hai letto e accetti le licenze Apple di macOS 27.3 beta e dell'SDK di macOS"
         type: string
         default: ""
+      copia_personale:
+        description: "Solo per «completa»: conserva una copia cifrata (segreto CHIAVE_PERSONALE) dei programmi ricompilati e del risultato finale, per 3 giorni"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,6 +53,7 @@ jobs:
       # Versione fissata del codice ufficiale (summythq/anathema): si cambia solo dopo averla provata.
       ANATHEMA_REV: b2e6c1d280551fd15cf06b167862e342ffa04d5a
       FASE: ${{ github.event.inputs.fase || 'strumenti' }}
+      COPIA: ${{ github.event.inputs.fase == 'completa' && github.event.inputs.copia_personale == 'true' && 'si' || 'no' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -56,6 +66,17 @@ jobs:
             echo "::error::La prova completa scarica file Apple: avviala scrivendo AGREE se accetti le loro licenze."
             exit 1
           fi
+
+      - name: Copia personale (controllo della password)
+        if: env.COPIA == 'si'
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          if [ "${#CHIAVE}" -lt 12 ]; then
+            echo "::error::Manca il segreto CHIAVE_PERSONALE (almeno 12 caratteri): Settings > Secrets and variables > Actions > New repository secret."
+            exit 1
+          fi
+          command -v zstd >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq zstd; }
 
       - name: Risorse della macchina
         run: |
@@ -101,11 +122,69 @@ jobs:
         env:
           LICENZE_APPLE: ${{ github.event.inputs.licenze_apple }}
         run: |
+          # con la copia personale ci si ferma dopo il passo 50, per salvare i programmi ricompilati (payload.tar)
+          ferma=""; [ "$COPIA" = si ] && ferma=50
+          kvm=(); [ -e /dev/kvm ] && kvm=(--device /dev/kvm)
+          sudo docker run --rm --privileged "${kvm[@]}" \
+            -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" \
+            -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE="$LICENZE_APPLE" -e BOOT_SECS=900 -e FERMA_DOPO="$ferma" \
+            alpine:3.25 sh -c 'apk add --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh "$0"' "$FASE"
+
+      - name: "Copia personale: programmi ricompilati (cifrati)"
+        if: env.COPIA == 'si'
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          sudo mkdir -p /work/consegna && sudo chmod 777 /work/consegna
+          f=/work/consegna/anathema-programmi-ricompilati-${ANATHEMA_REV:0:7}.tar.zst.aes
+          sudo zstd -q -T0 -3 -c /work/m27/payload.tar \
+            | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:CHIAVE -out "$f"
+          sha256sum "$f" | tee "$f.sha256"; ls -lh /work/consegna
+
+      - name: "Copia personale: carica i programmi ricompilati"
+        if: env.COPIA == 'si'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PERSONALE-cifrato-anathema-programmi-ricompilati
+          path: /work/consegna/
+          compression-level: 0
+          retention-days: 3
+
+      - name: Costruzione dentro Alpine (seguito, dal passo 81)
+        if: env.COPIA == 'si'
+        env:
+          LICENZE_APPLE: ${{ github.event.inputs.licenze_apple }}
+        run: |
+          sudo rm -rf /work/consegna /work/m27/payload.tar
           kvm=(); [ -e /dev/kvm ] && kvm=(--device /dev/kvm)
           sudo docker run --rm --privileged "${kvm[@]}" \
             -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" \
             -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE="$LICENZE_APPLE" -e BOOT_SECS=900 \
             alpine:3.25 sh -c 'apk add --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh "$0"' "$FASE"
+
+      - name: "Copia personale: risultato finale (cifrato)"
+        if: env.COPIA == 'si'
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          sudo mkdir -p /work/consegna && sudo chmod 777 /work/consegna
+          f=/work/consegna/anathema-risultato-${ANATHEMA_REV:0:7}.tar.zst.aes
+          # disco con macOS 27 installato, immagine della chiavetta di Anathema, UUID del volume e la password
+          # dell'utente «anathema» creato nel sistema
+          sudo tar -C /work/m27 -cf - deb/pipe273.target.qcow2 stick/stick.img target_uuid credentials/user \
+              credentials/password \
+            | zstd -q -T0 -3 \
+            | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:CHIAVE -out "$f"
+          sha256sum "$f" | tee "$f.sha256"; ls -lh /work/consegna
+
+      - name: "Copia personale: carica il risultato finale"
+        if: env.COPIA == 'si'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PERSONALE-cifrato-anathema-risultato-finale
+          path: /work/consegna/
+          compression-level: 0
+          retention-days: 3
 
       - name: Registri
         if: always()
