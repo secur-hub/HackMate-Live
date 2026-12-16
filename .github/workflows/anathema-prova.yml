@@ -1,7 +1,7 @@
 # Prova di Anathema (macOS 27 sui PC, progetto di ricerca) costruito dentro Alpine Linux, la base di
 # HackMate-Live, su una macchina di GitHub: niente Ubuntu nella costruzione, niente Mac.
 #
-#   - a ogni modifica di questo file o di tools/anathema/: fase "strumenti" (compila gli strumenti di
+#   - a ogni modifica di questo file o della cartella anathema della live: fase "strumenti" (compila gli strumenti di
 #     Anathema da una versione fissata del codice ufficiale; nessun file Apple);
 #   - a mano, dalla scheda Actions ("Run workflow"): fase "strumenti" oppure "completa". La completa
 #     scarica da Apple macOS 27.3 beta e le intestazioni dell'SDK di macOS: parte solo se chi la avvia
@@ -16,7 +16,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/anathema-prova.yml"
-      - "tools/anathema/**"
+      - "rootfs-overlay/usr/local/lib/hackmate-live/anathema/**"
   workflow_dispatch:
     inputs:
       fase:
@@ -103,7 +103,7 @@ jobs:
         run: |
           kvm=(); [ -e /dev/kvm ] && kvm=(--device /dev/kvm)
           sudo docker run --rm --privileged "${kvm[@]}" \
-            -v /work:/work -v "$PWD/tools/anathema:/hml:ro" \
+            -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" \
             -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE="$LICENZE_APPLE" -e BOOT_SECS=900 \
             alpine:3.25 sh -c 'apk add --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh "$0"' "$FASE"
 
