@@ -76,9 +76,10 @@ if [ "$FASE" = importa ]; then
 			log "copia già scaricata: $nome"
 		else
 			scarica() {  # riprende da dove era arrivato; ogni 30 secondi dice quanto ha scaricato
-				curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 -C - -o "$FILE" "$URL" & local pid=$!
-				while kill -0 $pid 2>/dev/null; do
-					sleep 30; echo "scaricati $(du -h "$FILE" 2>/dev/null | cut -f1)" >&3
+				curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 -C - -o "$FILE" "$URL" & local pid=$! n=0
+				while kill -0 $pid 2>/dev/null; do   # controlla spesso, scrive ogni 30 secondi
+					sleep 2; n=$((n + 1))
+					[ $((n % 15)) = 0 ] && echo "scaricati $(du -h "$FILE" 2>/dev/null | cut -f1)" >&3
 				done
 				wait $pid
 			}

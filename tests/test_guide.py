@@ -1240,8 +1240,8 @@ class GuideFlow(unittest.TestCase):
                 self.assertIn("salterà il passo più lungo", text)
                 self.assertNotIn("La costruzione si è fermata", text)
         self._run(go())
-        self._hana(opened=True, built=True, phase="importa", progress={"finished": True},
-                   login=("anathema", "Xy7-pass"))
+        self._hana(opened=True, built=True, phase="importa", login=("anathema", "Xy7-pass"),
+                   progress={"finished": True, "done": [("importa-copia", "ERRORE 2", 0), ("importa-copia", "OK", 0)]})
 
         async def built():
             app = guide.Guide()
@@ -1249,8 +1249,9 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.5)
                 await self._open_hana(app, pilot)
                 text = self._texts(app.screen)
-                self.assertIn("Costruzione finita", text)
+                self.assertIn("La tua copia è pronta", text)
                 self.assertIn("utente anathema, password Xy7-pass", text)
+                self.assertEqual(text.count("apertura della tua copia"), 1, "only the last attempt is listed")
         self._run(built())
 
     def test_anathema_written_and_remove(self):

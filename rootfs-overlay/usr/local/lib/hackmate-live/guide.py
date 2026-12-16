@@ -609,7 +609,11 @@ class AnathemaScreen(StepScreen):
     def _steps_text(self, prog: dict) -> str:
         s = self.sym
         lines = []
-        for name, outcome, minutes in prog.get("done") or []:
+        last = {}
+        for name, outcome, minutes in prog.get("done") or []:   # di un passo riprovato conta l'ultimo esito
+            last.pop(name, None)
+            last[name] = (outcome, minutes)
+        for name, (outcome, minutes) in last.items():
             label = self.STEP_NAMES.get(name, (name, name))[0 if get_lang() == "it" else 1]
             badge = s.badge("ok" if outcome == "OK" else ("info" if name == "00-preflight" else "block"))
             lines.append(f" {badge} {escape(label)}  [{C_DIM}]{minutes} min[/]")
@@ -696,7 +700,9 @@ class AnathemaScreen(StepScreen):
         if st["built"]:
             self._mode = "built"
             self.set_text("#hana-state", "\n".join([
-                f"{s.badge('ok')} " + L("[b]Costruzione finita.[/b]", "[b]Build finished.[/b]"),
+                f"{s.badge('ok')} " + (L("[b]La tua copia è pronta.[/b]", "[b]Your copy is ready.[/b]")
+                                       if st.get("phase") == "importa" else
+                                       L("[b]Costruzione finita.[/b]", "[b]Build finished.[/b]")),
                 self._steps_text(prog), "",
                 L(f"Ora serve un disco USB da almeno {hs.human_size(hana.TARGET_BYTES)} (una chiavetta da 64 GB "
                   "o un disco esterno): verrà cancellato e ci verrà scritto macOS 27 già installato.",
