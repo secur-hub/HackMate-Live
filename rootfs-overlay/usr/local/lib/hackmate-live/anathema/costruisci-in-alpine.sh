@@ -167,10 +167,16 @@ else
 	passo 30-root ./30-root-portable.sh;        spazio
 	passo 40-aot ./40-aot-portable.sh;          spazio
 	passo 50-payload ./50-payload-portable.sh
-	# dopo il passo 50 servono solo payload/ e i tre archivi in deb/: via l'albero 27.3, i programmi ricompilati
-	# (copiati in payload/aot) e payload.tar (serviva solo all'installazione con la macchina virtuale di aiuto)
-	rm -rf "$M/root27" "$M/aot" "$M/exports.tmp"; rm -f "$M/payload.tar"; segna 50; spazio
+	segna 50
 fi
+# Dopo il passo 50 servono solo payload/ e i tre archivi in deb/: via l'albero 27.3 e i programmi ricompilati
+# (copiati in payload/aot). payload.tar serviva solo all'installazione con la macchina virtuale di aiuto;
+# FERMA_DOPO=50 si ferma qui e lo lascia, per chi vuole conservarne una copia sua prima di proseguire.
+rm -rf "$M/root27" "$M/aot" "$M/exports.tmp"
+if [ "${FERMA_DOPO:-}" = 50 ]; then
+	spazio; log "fermo dopo il passo 50 (FERMA_DOPO=50): $M/payload.tar resta"; exit 0
+fi
+rm -f "$M/payload.tar"; spazio
 if ! fatto 81; then
 	passo 81-install env FORCE=1 DELETE_TARS=1 ./81-install-host.sh
 	rm -f "$M"/deb/*.inst.img "$M"/deb/*.overlay.tar "$M"/deb/*.signed.tar; rm -rf "$M/payload"; segna 81; spazio
