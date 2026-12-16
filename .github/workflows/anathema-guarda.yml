@@ -108,20 +108,21 @@ jobs:
           CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
         run: |
           cd /work
-          # la copia, per la macchina virtuale: http://10.0.2.2:8000/<nome>
+          # la copia, per la macchina virtuale: http://10.0.2.2:8000/c (nome corto, da scrivere a mano nella live)
+          aes=$(cd copia && ls *.aes)
+          ln -sf "$aes" copia/c
           (cd copia && nohup python3 -m http.server 8000 --bind 127.0.0.1 > ../http.log 2>&1 &)
           nohup /work/ws/bin/websockify --web /work/noVNC-1.5.0 --web-auth --auth-plugin BasicHTTPAuth \
             --auth-source "hackmate:$CHIAVE" 6080 127.0.0.1:5900 > ws.log 2>&1 &
           nohup /work/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 > cf.log 2>&1 &
           for i in $(seq 60); do url=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' cf.log | head -1); [ -n "$url" ] && break; sleep 2; done
           [ -n "$url" ] || { cat cf.log; echo "::error::il tunnel non è partito"; exit 1; }
-          aes=$(cd copia && ls *.aes)
           {
             echo "## Sala di visione"
             echo ""
             echo "- Apri: **$url/vnc.html?autoconnect=1&reconnect=1&resize=scale**"
             echo "- Utente: **hackmate** — password: quella del segreto CHIAVE_PERSONALE"
-            echo "- Nella live: «Usa la mia copia» → «Da Internet» → **http://10.0.2.2:8000/$aes**"
+            echo "- Nella live: «Usa la mia copia» → «Da Internet» → **http://10.0.2.2:8000/c** → «Risultato finale»"
             echo "- Spegnendo o riavviando la live, la macchina riparte dal disco USB scritto (macOS 27 con Anathema)."
           } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "$url" > url.txt
@@ -145,7 +146,10 @@ jobs:
               echo "screendump /work/s.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 && sleep 2 \
                 && sudo python3 schermo.py /work/s.ppm | sed "s/^/[$(date -u +%H:%M)] /"
             done ) &
-          common=(-machine q35,accel=kvm -cpu host -vnc 127.0.0.1:0 -no-reboot
+          # su AMD il kernel di macOS si ferma con -cpu host: il modello che indica vm.sh di Anathema
+          if grep -q AuthenticAMD /proc/cpuinfo; then CPU="EPYC-Rome,kvm=on"; else CPU=host; fi
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-) -> -cpu $CPU"
+          common=(-machine q35,accel=kvm -cpu "$CPU" -vnc 127.0.0.1:0 -no-reboot
                   -monitor unix:/work/mon.sock,server,nowait
                   -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
                   -netdev user,id=n0 -device e1000e,netdev=n0)
