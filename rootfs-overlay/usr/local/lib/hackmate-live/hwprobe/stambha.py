@@ -13,7 +13,7 @@ Wi-Fi identity tables).  Stambha moves fast: when in doubt the wording says
 
 ``assess(facts)`` returns::
 
-    {"version": "0.6.5",
+    {"version": "0.6.6",
      "verdict": "ok" | "experimental" | "no" | "unknown",
      "todo": <number of things to fix first>,
      "items": [{"id", "level", "title", "detail", "fix"}, ...],
@@ -41,7 +41,7 @@ import re
 from .i18n import _
 from .reconcile import reconcile
 
-REQUIREMENTS_VERSION = "0.6.5"
+REQUIREMENTS_VERSION = "0.6.6"
 VERDICTS = ("ok", "experimental", "no", "unknown")
 LEVELS = ("block", "warn", "info", "ok")
 SPEEDS = ("good", "fair", "slow")
@@ -82,8 +82,16 @@ _WIFI_EXPERIMENTAL = {
     "14c3:7961": "MediaTek MT7921", "14c3:0608": "MediaTek MT7921",
     "14c3:7925": "MediaTek MT7925", "14c3:0717": "MediaTek MT7925", "14c3:7902": "MediaTek MT7902",
     "10ec:c822": "Realtek RTL8822CE", "10ec:c82f": "Realtek RTL8822CE",
+    # new in 0.6.6
+    "14c3:7920": "MediaTek MT7920", "10ec:c821": "Realtek RTL8821CE",
+    "10ec:b852": "Realtek RTL8852BE", "10ec:b85b": "Realtek RTL8852BE",
+    "14e4:43a3": "Broadcom BCM4350 (DW1820A)",
 }
-_WIFI_NO_DRIVER = {"10ec:b852": "Realtek RTL8852BE", "10ec:b85b": "Realtek RTL8852BE"}
+# Intel built-in graphics with a known problem in the release notes of the
+# version above: the GPU starts but the desktop can stay black (Lunar Lake),
+# or the GPU does not start (Arrow Lake).
+_INTEL_GPU_LUNAR_LAKE = {0x6420, 0x64a0, 0x64b0}
+_INTEL_GPU_ARROW_LAKE = {0x7d41, 0x7d51, 0x7d67, 0x7dd1}
 # Intel radios built into the chipset (CNVi): the PCI id names the chipset,
 # the radio module (AX201, AX211 or an unsupported 9560/9462) only shows in
 # the name.
@@ -136,8 +144,6 @@ def wifi_class(card: dict) -> tuple[str, str]:
         return "works", _WIFI_WORKS[ids]
     if ids in _WIFI_EXPERIMENTAL:
         return "experimental", _WIFI_EXPERIMENTAL[ids]
-    if ids in _WIFI_NO_DRIVER:
-        return "no", _WIFI_NO_DRIVER[ids]
     vendor, _sep, device = ids.partition(":")
     if vendor == "8086":
         if _INTEL_OLD_RADIO.search(name):
@@ -215,6 +221,8 @@ def _graphics(facts, ctx, out):
         out.append(_item("gpu", "warn", _("Scheda video: supporto sperimentale"), detail,
                          _("Si può provare, mettendo in conto blocchi e lentezza. Il supporto pieno oggi è solo "
                            "per le NVIDIA GTX 16 e RTX 20/30/40/50.")))
+        if chosen.get("vendor") == "intel":
+            _intel_known_issue(chosen, label, out)
         return
     if not gpus:
         if ctx["vm"]:
@@ -228,6 +236,20 @@ def _graphics(facts, ctx, out):
     out.append(_item("gpu", "block", _("Scheda video non supportata da Stambha"), detail,
                      _("Serve una NVIDIA GeForce GTX 16 o RTX 20/30/40/50 (in via sperimentale: Radeon RX "
                        "6000/7000, grafica integrata Intel recente).")))
+
+
+def _intel_known_issue(gpu: dict, label: str, out: list) -> None:
+    device = _device_id(gpu.get("ids", ""))
+    if device in _INTEL_GPU_ARROW_LAKE:
+        out.append(_item("gpu-noto", "warn", _("Grafica Arrow Lake: problema noto"),
+                         _("{name}: secondo Stambha, su questa grafica (Arrow Lake) la scheda video non parte ancora "
+                           "e non c'è una correzione conosciuta.").format(name=label),
+                         _("Conviene aspettare una versione di Stambha che la segnali come risolta.")))
+    elif device in _INTEL_GPU_LUNAR_LAKE:
+        out.append(_item("gpu-noto", "warn", _("Grafica Lunar Lake: problema noto"),
+                         _("{name}: secondo Stambha la grafica Lunar Lake ora si avvia, ma la scrivania di macOS può "
+                           "restare nera con il solo puntatore.").format(name=label),
+                         _("Si può provare, ma è probabile che non si arrivi alla scrivania.")))
 
 
 def _memory(facts, ctx, out):
@@ -244,7 +266,8 @@ def _memory(facts, ctx, out):
     elif ctx.get("igpu_only") and installed < RAM_IGPU_MIN_MB:
         out.append(_item("ram", "warn", _("Memoria scarsa per la grafica integrata"),
                          _("Memoria rilevata: circa {gb} GB. La grafica integrata prende in prestito parte della "
-                           "RAM: in questo caso Stambha ne chiede almeno 12.").format(gb=gb),
+                           "RAM: in questo caso Stambha ne consiglia almeno 12. Con 8 GB ora si può provare, in "
+                           "via sperimentale.").format(gb=gb),
                          _("Aggiungi memoria RAM, oppure usa una scheda video NVIDIA dedicata.")))
     elif installed < RAM_GOOD_MB:
         out.append(_item("ram", "ok", _("Memoria sufficiente"),
