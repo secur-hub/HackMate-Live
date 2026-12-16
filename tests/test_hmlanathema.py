@@ -256,10 +256,9 @@ class Build(Base):
         workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/anathema-prova.yml").read_text()
         self.assertIn("secrets.CHIAVE_PERSONALE", workflow)
         self.assertIn("-pass env:CHIAVE", workflow, "the password never appears on a command line")
-        self.assertNotIn("retention-days: 30\n          name: PERSONALE", workflow)
         for block in workflow.split("- name: ")[1:]:
             if "name: PERSONALE" in block:
-                self.assertIn("retention-days: 3\n", block)
+                self.assertIn("retention-days: 90 ", block)
 
     def test_usb_targets(self):
         hs_usb = hs.usb_disks

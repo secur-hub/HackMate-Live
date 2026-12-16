@@ -12,7 +12,8 @@
 #
 # Copia personale (opzione copia_personale, solo con «completa»): il proprietario dell'archivio può conservare la
 # sua costruzione. I file vengono compressi e cifrati (AES-256) con la password del segreto CHIAVE_PERSONALE, che
-# conosce solo lui; senza quella password sono dati illeggibili. Restano 3 giorni e non vanno condivisi:
+# conosce solo lui; senza quella password sono dati illeggibili. Restano 90 giorni (il massimo di GitHub),
+# salvo che il proprietario li cancelli prima, e non vanno condivisi:
 # contengono software Apple, che non si può ridistribuire.
 name: anathema-prova
 
@@ -34,7 +35,7 @@ on:
         type: string
         default: ""
       copia_personale:
-        description: "Solo per «completa»: conserva una copia cifrata (segreto CHIAVE_PERSONALE) dei programmi ricompilati e del risultato finale, per 3 giorni"
+        description: "Solo per «completa»: conserva una copia cifrata (segreto CHIAVE_PERSONALE) dei programmi ricompilati e del risultato finale (90 giorni, li cancelli tu)"
         type: boolean
         default: false
 
@@ -148,7 +149,7 @@ jobs:
           name: PERSONALE-cifrato-anathema-programmi-ricompilati
           path: /work/consegna/
           compression-level: 0
-          retention-days: 3
+          retention-days: 90   # il massimo di GitHub; il proprietario li cancella quando vuole
 
       - name: Costruzione dentro Alpine (seguito, dal passo 81)
         if: env.COPIA == 'si'
@@ -184,7 +185,7 @@ jobs:
           name: PERSONALE-cifrato-anathema-risultato-finale
           path: /work/consegna/
           compression-level: 0
-          retention-days: 3
+          retention-days: 90   # il massimo di GitHub; il proprietario li cancella quando vuole
 
       - name: Registri
         if: always()
