@@ -162,7 +162,7 @@ it neither replaces nor modifies it.
   it neither faster nor more compatible.
 - **Not tested end to end here** (see above): creating the stick and
   booting macOS 27 remain to be confirmed on real hardware.
-- **The requirements check is a snapshot of Stambha 0.6.5** (December
+- **The requirements check is a snapshot of Stambha 0.6.6** (December
   2026), taken from its documentation and from the tables in its code:
   NVIDIA cards by PCI ID, "experimental" AMD and Intel cards, supported
   Wi-Fi. Stambha changes fast: a later version may support hardware that
@@ -186,7 +186,7 @@ it neither replaces nor modifies it.
   Without a network this route does not start.
 - **Tool built for glibc**: it runs on Alpine thanks to `gcompat`,
   `libgcc` and a one-function library (`config/glibc-shim.c`). Tested with
-  version 0.6.5; if a future version needed other glibc functions it would
+  versions 0.6.5 and 0.6.6; if a future version needed other glibc functions it would
   not start, and HackMate-Live says so instead of going on ("This Stambha
   version does not start"). In that case `hml.stambha=0.6.5` goes back to
   a version that works.

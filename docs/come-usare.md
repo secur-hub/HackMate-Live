@@ -264,16 +264,16 @@ progetto di altri autori, in pieno sviluppo, che loro stessi dichiarano
 vero Mac». HackMate-Live non lo modifica: controlla se il tuo computer ne
 rispetta i requisiti, lo scarica e lo avvia sulla chiavetta che hai scelto.
 
-### Cosa serve (requisiti di Stambha 0.6.5)
+### Cosa serve (requisiti di Stambha 0.6.6)
 
 | Cosa | Requisito |
 |---|---|
 | Processore | Intel o AMD x86-64-v2 (da Intel Nehalem, AMD Bulldozer) |
-| Memoria | 8 GB con una scheda video dedicata (16 GB consigliati); 12 GB o più con la grafica integrata |
+| Memoria | 8 GB con una scheda video dedicata (16 GB consigliati); 12 GB o più con la grafica integrata (dalla 0.6.6 si può provare anche con 8, in via sperimentale) |
 | Firmware | UEFI a 64 bit, Secure Boot disattivato |
 | Scheda video | NVIDIA GeForce GTX 16 o RTX 20/30/40/50. AMD (RX 6000/7000) e Intel (Iris Xe, UHD): sperimentali. Portatili con MUX: modalità «solo scheda dedicata» |
 | Disco | NVMe, oppure SATA in modalità AHCI, con **almeno 60 GB di spazio non allocato** (riduci una partizione e lascia lo spazio vuoto: Stambha non tocca le partizioni esistenti) |
-| Rete (per installare) | cavo (Intel, Realtek, Broadcom, Aquantia, Qualcomm Atheros, adattatori USB comuni) oppure un Wi-Fi supportato: Realtek RTL8852CE, Intel AX201/AX211, MediaTek MT7922; altri sono sperimentali; Broadcom e RTL8852BE non hanno driver |
+| Rete (per installare) | cavo (Intel, Realtek, Broadcom, Aquantia, Qualcomm Atheros, adattatori USB comuni) oppure un Wi-Fi supportato: Realtek RTL8852CE, Intel AX201/AX211, MediaTek MT7922; altri sono sperimentali (dalla 0.6.6 anche Realtek RTL8852BE e RTL8821CE, MediaTek MT7920, Broadcom BCM4350/DW1820A); gli altri Broadcom non hanno driver |
 | Chiavetta | da **8 GB** in su, verrà cancellata |
 
 Nel passo «Il tuo computer» il riquadro **macOS 27 con Stambha** confronta
@@ -353,8 +353,11 @@ scheda video adatta a Stambha.)
    `EFI/stela/boot.log`. Per aiuto e segnalazioni rivolgiti a Stambha
    (GitHub e il loro Discord): è il loro programma a fare il lavoro.
 
-Da sapere, secondo gli autori di Stambha (versione 0.6.5): i microfoni non
-funzionano, la sospensione vera non c'è, audio e Bluetooth sono recenti.
+Da sapere, secondo gli autori di Stambha (versione 0.6.6): i microfoni non
+funzionano, la sospensione vera non c'è, audio e Bluetooth sono recenti,
+AirDrop non funziona e l'aggiornamento di macOS a 27.3 non è ancora
+supportato (resta su 27.2). Grafica Intel: su Lunar Lake la scrivania può
+restare nera, su Arrow Lake la scheda video non parte ancora.
 
 Con il parametro di avvio `hml.stambha=0.6.5` si usa una versione precisa
 di Stambha invece dell'ultima.

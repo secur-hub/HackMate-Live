@@ -669,8 +669,20 @@ EN: dict[str, str] = {
         'Add RAM, if the computer allows it.',
     'Memoria scarsa per la grafica integrata':
         'Little memory for built-in graphics',
-    'Memoria rilevata: circa {gb} GB. La grafica integrata prende in prestito parte della RAM: in questo caso Stambha ne chiede almeno 12.':
-        'Memory detected: about {gb} GB. Built-in graphics borrow part of the RAM: in this case Stambha asks for at least 12.',
+    'Memoria rilevata: circa {gb} GB. La grafica integrata prende in prestito parte della RAM: in questo caso Stambha ne consiglia almeno 12. Con 8 GB ora si può provare, in via sperimentale.':
+        'Memory detected: about {gb} GB. Built-in graphics borrow part of the RAM: in this case Stambha recommends at least 12. With 8 GB you can now try, experimentally.',
+    'Grafica Arrow Lake: problema noto':
+        'Arrow Lake graphics: known problem',
+    "{name}: secondo Stambha, su questa grafica (Arrow Lake) la scheda video non parte ancora e non c'è una correzione conosciuta.":
+        '{name}: according to Stambha, on this graphics (Arrow Lake) the GPU does not start yet and there is no known fix.',
+    'Conviene aspettare una versione di Stambha che la segnali come risolta.':
+        'Better to wait for a Stambha version that reports it as fixed.',
+    'Grafica Lunar Lake: problema noto':
+        'Lunar Lake graphics: known problem',
+    '{name}: secondo Stambha la grafica Lunar Lake ora si avvia, ma la scrivania di macOS può restare nera con il solo puntatore.':
+        '{name}: according to Stambha, Lunar Lake graphics now start, but the macOS desktop can stay black with only the pointer.',
+    "Si può provare, ma è probabile che non si arrivi alla scrivania.":
+        'You can try, but it will probably not reach the desktop.',
     'Aggiungi memoria RAM, oppure usa una scheda video NVIDIA dedicata.':
         'Add RAM, or use a discrete NVIDIA graphics card.',
     'Memoria sufficiente':

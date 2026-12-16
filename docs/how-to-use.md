@@ -264,16 +264,16 @@ slower than a real Mac". HackMate-Live does not modify it: it checks
 whether your computer meets its requirements, downloads it and runs it on
 the stick you chose.
 
-### What you need (requirements of Stambha 0.6.5)
+### What you need (requirements of Stambha 0.6.6)
 
 | What | Requirement |
 |---|---|
 | Processor | Intel or AMD x86-64-v2 (from Intel Nehalem, AMD Bulldozer) |
-| Memory | 8 GB with a dedicated graphics card (16 GB recommended); 12 GB or more with built-in graphics |
+| Memory | 8 GB with a dedicated graphics card (16 GB recommended); 12 GB or more with built-in graphics (since 0.6.6 you can also try with 8, experimentally) |
 | Firmware | 64-bit UEFI, Secure Boot off |
 | Graphics | NVIDIA GeForce GTX 16 or RTX 20/30/40/50. AMD (RX 6000/7000) and Intel (Iris Xe, UHD): experimental. Laptops with a MUX: "dedicated card only" mode |
 | Disk | NVMe, or SATA in AHCI mode, with **at least 60 GB of unallocated space** (shrink a partition and leave the space empty: Stambha does not touch existing partitions) |
-| Network (to install) | cable (Intel, Realtek, Broadcom, Aquantia, Qualcomm Atheros, common USB adapters) or a supported Wi-Fi: Realtek RTL8852CE, Intel AX201/AX211, MediaTek MT7922; others are experimental; Broadcom and RTL8852BE have no driver |
+| Network (to install) | cable (Intel, Realtek, Broadcom, Aquantia, Qualcomm Atheros, common USB adapters) or a supported Wi-Fi: Realtek RTL8852CE, Intel AX201/AX211, MediaTek MT7922; others are experimental (since 0.6.6 also Realtek RTL8852BE and RTL8821CE, MediaTek MT7920, Broadcom BCM4350/DW1820A); other Broadcom cards have no driver |
 | USB stick | **8 GB** or larger, it will be erased |
 
 In the "Your computer" step the **macOS 27 with Stambha** box compares
@@ -354,8 +354,11 @@ suitable for Stambha.)
    `EFI/stela/boot.log`. For help and bug reports turn to Stambha (GitHub
    and their Discord): it is their program that does the work.
 
-Good to know, according to Stambha's authors (version 0.6.5): microphones
-do not work, there is no real sleep, sound and Bluetooth are new.
+Good to know, according to Stambha's authors (version 0.6.6): microphones
+do not work, there is no real sleep, sound and Bluetooth are new, AirDrop
+does not work and updating macOS to 27.3 is not supported yet (stay on
+27.2). Intel graphics: on Lunar Lake the desktop can stay black, on Arrow
+Lake the GPU does not start yet.
 
 The boot parameter `hml.stambha=0.6.5` uses that exact Stambha version
 instead of the latest.

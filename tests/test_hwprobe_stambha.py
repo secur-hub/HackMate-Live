@@ -86,6 +86,18 @@ class Machines(StambhaCase):
         self.assertEqual(by_id["stambha-wifi"]["level"], "ok")
         self.assertNotIn("stambha-rete", by_id)
 
+    def test_intel_graphics_known_problems_of_066(self):
+        result, by_id, _ = self.assess(fx.build_laptop_tigerlake)
+        self.assertNotIn("stambha-gpu-noto", by_id)
+        for device, word in ((0x7d51, "Arrow Lake"), (0x64a0, "Lunar Lake")):
+            def newer_gpu(m, device=device):
+                m.pci("00:02.0", 0x8086, device, 0x030000, driver="i915", boot_vga=True)
+            with self.subTest(word):
+                result, by_id, _ = self.assess(fx.build_laptop_tigerlake, newer_gpu)
+                self.assertEqual(result["verdict"], "experimental")
+                self.assertEqual(by_id["stambha-gpu-noto"]["level"], "warn")
+                self.assertIn(word, by_id["stambha-gpu-noto"]["title"])
+
     def test_no_wired_network_and_unsupported_wifi(self):
         result, by_id, _ = self.assess(fx.build_laptop_tigerlake, wifi=(0x14e4, 0x43a0))   # Broadcom
         self.assertEqual(by_id["stambha-wifi"]["level"], "info")
@@ -306,7 +318,10 @@ class Tables(unittest.TestCase):
             ("8086:a0f0", "Wireless-AC 9560"): "no",
             ("8086:2723", "Wi-Fi 6 AX200"): "experimental",
             ("14c3:7961", "MT7921"): "experimental",
-            ("10ec:b852", "RTL8852BE"): "no",
+            ("10ec:b852", "RTL8852BE"): "experimental",      # driver since 0.6.6
+            ("14c3:7920", "MT7920"): "experimental",
+            ("14e4:43a3", "BCM4350 802.11ac"): "experimental",
+            ("8086:7af0", "Wi-Fi 6E AX211 160MHz"): "works",
             ("14e4:43a0", "BCM4360"): "no",
             ("8086:24fd", "Wireless 8265 / 8275"): "no",
             ("168c:003e", "QCA6174"): "no",
