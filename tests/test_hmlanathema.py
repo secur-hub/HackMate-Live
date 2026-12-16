@@ -237,6 +237,21 @@ class Build(Base):
         self.assertIn("Killed", p["tail"])
         self.assertFalse(p["finished"])
 
+    def test_progress_after_resume(self):
+        """A step that failed and then succeeded on resume is no longer reported as failed."""
+        logs = hana.work_dir() / "logs"
+        logs.mkdir(parents=True)
+        (logs / "riepilogo.txt").write_text("50-payload                   OK     1 min\n"
+                                            "81-install                   ERRORE 1     6 min\n"
+                                            "81-install                   OK     9 min\n")
+        hana.save_state(phase="completa")
+        self.assertEqual(hana.progress()["failed"], "")
+
+    def test_resume_points_in_script(self):
+        text = (LIB / "anathema/costruisci-in-alpine.sh").read_text()
+        for mark in ("fatto 50", "fatto 81", "fatto 82", "DELETE_TARS=1", "DELETE_CONTAINER=1"):
+            self.assertIn(mark, text)
+
     def test_usb_targets(self):
         hs_usb = hs.usb_disks
         self.addCleanup(setattr, hs, "usb_disks", hs_usb)

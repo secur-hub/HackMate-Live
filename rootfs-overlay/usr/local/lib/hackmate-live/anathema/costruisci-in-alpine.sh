@@ -38,7 +38,10 @@ passo() {  # passo NOME comando...: esegue, registra durata ed esito in $LOGS/ri
 		| tee -a "$LOGS/riepilogo.txt"
 	return $rc
 }
-spazio() { df -h "$W" | tail -1 | tee -a "$LOGS/spazio.txt"; }
+spazio() {  # spazio libero, e quanto occupa ogni cartella del lavoro (per tarare la dimensione dell'area)
+	{ df -h "$W" | tail -1; [ -d "$W/m27" ] && du -sh "$W"/m27/* "$W"/m27/deb/* 2>/dev/null | sort -h | tail -12; } \
+		| tee -a "$LOGS/spazio.txt"
+}
 tenta() {  # tenta comando...: per i passi che scaricano da Apple; un errore di rete passeggero non ferma tutto
 	local n
 	for n in 1 2 3; do
@@ -151,15 +154,30 @@ passo kdk tenta bash -c 'dmg=$("$ANATHEMA_MEDIA" kdk fetch 26C5056a --out "$KDK_
 	"$ANATHEMA_MEDIA" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files" && rm -f "$dmg"'
 spazio
 cd "$P"
-passo 00-preflight ./00-preflight.sh || true          # solo informativo: segnala cosa manca
-passo 05-src tenta ./05-src-portable.sh;          rm -f "$M"/dl27/*.dmg "$M"/dl27/*.pkg; spazio
-passo 20-exports ./20-exports-portable.sh;  spazio
-passo 30-root ./30-root-portable.sh;        spazio
-passo 40-aot ./40-aot-portable.sh;          spazio
-passo 50-payload ./50-payload-portable.sh;  rm -rf "$M/root27"; spazio
-passo 81-install ./81-install-host.sh
-rm -f "$M"/deb/*.inst.img "$M"/deb/*.overlay.tar "$M"/deb/*.signed.tar; rm -rf "$M/payload"; spazio
-passo 82-disk env DELETE_CONTAINER=1 ./82-disk-host.sh; spazio
+# Punti di ripresa: dopo i passi 50, 81 e 82 si cancella quello che non serve più (lo spazio dell'area di lavoro
+# non basta per tenere tutto), quindi una ripresa dopo un'interruzione deve saltare i passi già fatti.
+fatto() { [ -f "$M/.fatto-$1" ]; }
+segna() { : >"$M/.fatto-$1"; }
+if fatto 50; then
+	log "passi 05-50 già fatti: riprendo dal passo 81"
+else
+	passo 00-preflight ./00-preflight.sh || true          # solo informativo: segnala cosa manca
+	passo 05-src tenta ./05-src-portable.sh;          rm -f "$M"/dl27/*.dmg "$M"/dl27/*.pkg; spazio
+	passo 20-exports ./20-exports-portable.sh;  spazio
+	passo 30-root ./30-root-portable.sh;        spazio
+	passo 40-aot ./40-aot-portable.sh;          spazio
+	passo 50-payload ./50-payload-portable.sh
+	# dopo il passo 50 servono solo payload/ e i tre archivi in deb/: via l'albero 27.3, i programmi ricompilati
+	# (copiati in payload/aot) e payload.tar (serviva solo all'installazione con la macchina virtuale di aiuto)
+	rm -rf "$M/root27" "$M/aot" "$M/exports.tmp"; rm -f "$M/payload.tar"; segna 50; spazio
+fi
+if ! fatto 81; then
+	passo 81-install env FORCE=1 DELETE_TARS=1 ./81-install-host.sh
+	rm -f "$M"/deb/*.inst.img "$M"/deb/*.overlay.tar "$M"/deb/*.signed.tar; rm -rf "$M/payload"; segna 81; spazio
+fi
+if ! fatto 82; then
+	passo 82-disk env FORCE=1 DELETE_CONTAINER=1 ./82-disk-host.sh; segna 82; spazio
+fi
 passo 70-stick ./70-stick-portable.sh
 [ "${SKIP_BOOT:-0}" = 1 ] || passo 90-boot env SECS="${BOOT_SECS:-900}" ./90-boot.sh || true
 # Risultato dell'avvio: quante schermate e il testo che il caricatore lascia sulla chiavetta (niente immagini).
