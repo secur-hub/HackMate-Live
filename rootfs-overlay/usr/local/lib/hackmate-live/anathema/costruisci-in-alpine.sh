@@ -234,15 +234,23 @@ export WORK=$M
 . "$M/config.local.sh"
 P=$SRC/tools/m27/r273/pipeline
 
-passo sdk-intestazioni tenta python3 -I "$SRC/tools/m27/kext/fetch_kernel_headers.py" --accept-license --dest "$M/sdk"
-passo kdk tenta bash -c 'dmg=$("$ANATHEMA_MEDIA" kdk fetch 26C5056a --out "$KDK_DIR") && \
-	"$ANATHEMA_MEDIA" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files" && rm -f "$dmg"'
-spazio
-cd "$P"
 # Punti di ripresa: dopo i passi 50, 81 e 82 si cancella quello che non serve più (lo spazio dell'area di lavoro
 # non basta per tenere tutto), quindi una ripresa dopo un'interruzione deve saltare i passi già fatti.
 fatto() { [ -f "$M/.fatto-$1" ]; }
 segna() { : >"$M/.fatto-$1"; }
+
+passo sdk-intestazioni tenta python3 -I "$SRC/tools/m27/kext/fetch_kernel_headers.py" --accept-license --dest "$M/sdk"
+# il KDK si estrae una volta sola: «kdk extract» rifiuta una cartella non vuota, quindi a una ripresa lo si salta,
+# e un'estrazione interrotta a metà (cartella piena ma senza il segno) si rifà da zero
+if fatto kdk; then
+	log "kdk già pronto"
+else
+	passo kdk tenta bash -c 'rm -rf "$KDK_DIR/k_26C5056a/kdk_files" && dmg=$("$ANATHEMA_MEDIA" kdk fetch 26C5056a --out "$KDK_DIR") && \
+		"$ANATHEMA_MEDIA" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files" && rm -f "$dmg"'
+	segna kdk
+fi
+spazio
+cd "$P"
 if fatto 50; then
 	log "passi 05-50 già fatti: riprendo dal passo 81"
 else

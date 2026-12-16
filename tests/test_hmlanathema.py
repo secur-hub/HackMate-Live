@@ -255,6 +255,9 @@ class Build(Base):
             self.assertIn(mark, text)
         # FERMA_DOPO=50 (copia personale nella prova su GitHub) esce prima di cancellare payload.tar
         self.assertLess(text.index('"${FERMA_DOPO:-}" = 50'), text.index('rm -f "$M/payload.tar"'))
+        # il KDK si estrae una volta sola: a una ripresa «kdk extract» rifiuterebbe la cartella già piena
+        self.assertIn("if fatto kdk; then", text)
+        self.assertLess(text.index("segna() {"), text.index("passo kdk"))
         # la prova di avvio in QEMU: l'OVMF di Alpine richiede SMM (senza, schermo nero dall'inizio)
         self.assertIn('M27_QEMU_EXTRA="-machine smm=on -global driver=cfi.pflash01,property=secure,value=on"', text)
         # programmi ricompilati della copia personale rimessi al loro posto prima del passo 40
