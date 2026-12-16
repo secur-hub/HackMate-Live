@@ -980,7 +980,8 @@ class GuideFlow(unittest.TestCase):
 
     # ------------------------------------------------------------------
     # Anathema: costruzione sul disco fisso (menu F9)
-    def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None):
+    def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
+              programs=False, login=("", "")):
         hana = self.guide.hana
         calls = []
         hana._mounted = lambda p: opened and str(p) == str(hana.area_mnt())
@@ -1005,6 +1006,10 @@ class GuideFlow(unittest.TestCase):
         hana.close_area = lambda: calls.append(("close",))
         hana.remove_area = lambda dev, fs: (calls.append(("remove", dev, fs)), (True, "Area eliminata"))[1]
         hana.usb_targets = lambda: [{"dev": "/dev/sdc", "model": "SanDisk Extreme", "size": 64 * 10**9}]
+        hana.personal_copies = lambda: list(copies or [])
+        hana.start_import = lambda copy, pw: (calls.append(("import", copy["kind"], copy["path"], pw)), (True, ""))[1]
+        hana.has_programs_copy = lambda: programs
+        hana.macos_login = lambda: login
         return calls
 
     async def _open_hana(self, app, pilot):
@@ -1120,6 +1125,75 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.4)
         self._run(go())
         self.assertIn(("start", "scrivi", "/dev/sdc", False), calls)
+
+    def test_anathema_use_my_copy(self):
+        guide = self.guide
+        copy = {"dev": "/dev/sdb1", "fstype": "exfat", "path": "PERSONALE-cifrato-anathema-risultato-finale.zip",
+                "kind": "risultato", "size": 17 * 10**9, "where": "Samsung T7"}
+        calls = self._hana(opened=True, copies=[copy])
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                app.screen.query_one("#third").press()                 # «Usa la mia copia»
+                await pilot.pause(0.8)
+                self.assertIsInstance(app.screen, guide.ChoiceModal)
+                self.assertIn("risultato finale", str(app.screen.query_one("#choices").get_option_at_index(0).prompt))
+                await pilot.press("enter")
+                await pilot.pause(0.4)
+                self.assertIsInstance(app.screen, guide.PasswordModal)
+                field = app.screen.query_one("#secret")
+                self.assertTrue(field.password, "the password is not shown")
+                field.value = "la-mia-password"
+                await pilot.press("enter")
+                await pilot.pause(0.6)
+        self._run(go())
+        self.assertIn(("import", "risultato", copy["path"], "la-mia-password"), calls)
+
+    def test_anathema_no_copy_found_says_where_to_put_it(self):
+        guide = self.guide
+        calls = self._hana(opened=True, copies=[])
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                self.assertEqual(str(app.screen.query_one("#third").label), "Usa la mia copia")
+                app.screen.query_one("#third").press()
+                await pilot.pause(0.8)
+                self.assertIn("Non trovo copie", self._texts(app.screen))
+        self._run(go())
+        self.assertEqual([c for c in calls if c[0] == "import"], [])
+
+    def test_anathema_copy_states(self):
+        guide = self.guide
+        self._hana(opened=True, programs=True, progress={"failed": "importa-copia"})
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                text = self._texts(app.screen)
+                self.assertIn("La tua copia non si è aperta", text)
+                self.assertIn("salterà il passo più lungo", text)
+                self.assertNotIn("La costruzione si è fermata", text)
+        self._run(go())
+        self._hana(opened=True, built=True, phase="importa", progress={"finished": True},
+                   login=("anathema", "Xy7-pass"))
+
+        async def built():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                text = self._texts(app.screen)
+                self.assertIn("Costruzione finita", text)
+                self.assertIn("utente anathema, password Xy7-pass", text)
+        self._run(built())
 
     def test_anathema_written_and_remove(self):
         guide = self.guide

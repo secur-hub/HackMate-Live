@@ -7,6 +7,12 @@
 #   costruisci-in-alpine.sh completa    in più scarica da Apple macOS 27.3 beta e le intestazioni
 #                                       dell'SDK, costruisce il sistema, la chiavetta e lo avvia in QEMU
 #   costruisci-in-alpine.sh scrivi DEV  scrive il disco costruito (sistema + caricatore) sul disco USB DEV
+#   costruisci-in-alpine.sh importa TIPO FILE
+#                                       usa la copia personale cifrata fatta dalla prova su GitHub (opzione
+#                                       copia_personale): TIPO risultato = disco e chiavetta già pronti,
+#                                       TIPO programmi = i programmi ricompilati (la costruzione salta il passo 40).
+#                                       FILE è il .tar.zst.aes oppure lo .zip scaricato da GitHub; la password
+#                                       arriva nella variabile HML_CHIAVE, mai sulla riga di comando.
 #
 # Gira come root in un contenitore Alpine 3.25 con /work montato (almeno 100 GB per "completa").
 # Variabili:
@@ -20,7 +26,7 @@
 set -euo pipefail
 
 FASE=${1:-strumenti}
-W=/work
+W=${ANATHEMA_W:-/work}   # cartella di lavoro (le prove automatiche ne usano una temporanea)
 SRC=$W/src
 T=$W/strumenti
 LOGS=$W/logs
@@ -51,6 +57,46 @@ tenta() {  # tenta comando...: per i passi che scaricano da Apple; un errore di 
 	done
 }
 
+# --------------------------------------------------------------------------- copia personale
+if [ "$FASE" = importa ]; then
+	TIPO=${2:?serve il tipo: risultato o programmi}; FILE=${3:?serve il file della copia}
+	[ -n "${HML_CHIAVE:-}" ] || { echo "manca la password (HML_CHIAVE)"; exit 2; }
+	[ -f "$FILE" ] || { echo "non trovo $FILE"; exit 2; }
+	for t in python3 openssl zstd; do command -v $t >/dev/null || { passo importa-pacchetti apk add --no-cache python3 openssl zstd tar; break; }; done
+	leggi() {  # il file cifrato, anche dentro lo .zip che GitHub dà da scaricare (zip64, senza compressione)
+		case $FILE in
+		*.zip) python3 -I -c 'import sys, zipfile, shutil
+z = zipfile.ZipFile(sys.argv[1]); n = [i for i in z.namelist() if i.endswith(".aes")]
+if len(n) != 1: sys.exit("nello zip non trovo un solo file .aes: %s" % n)
+shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
+		*) cat "$FILE" ;;
+		esac
+	}
+	# stessi parametri della prova su GitHub: AES-256-CBC, PBKDF2 con 200000 iterazioni
+	apri() { leggi | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:HML_CHIAVE | zstd -d -q; }
+	M=$W/m27; N=$W/importa.tmp
+	rm -rf "$N"; mkdir -p "$N" "$M"
+	case $TIPO in
+	risultato)
+		importa() { apri | tar -x -C "$N" && [ -f "$N/deb/pipe273.target.qcow2" ] && [ -f "$N/stick/stick.img" ]; }
+		passo importa-copia importa || { rm -rf "$N"; echo "la copia non si apre: password sbagliata o file incompleto"; exit 3; }
+		mkdir -p "$M/deb" "$M/stick" "$M/credentials"
+		mv -f "$N/deb/pipe273.target.qcow2" "$M/deb/"; mv -f "$N/stick/stick.img" "$M/stick/"
+		[ -f "$N/target_uuid" ] && mv -f "$N/target_uuid" "$M/"
+		for f in user password; do [ -f "$N/credentials/$f" ] && mv -f "$N/credentials/$f" "$M/credentials/"; done
+		chmod 600 "$M/credentials/password" 2>/dev/null || true ;;
+	programmi)
+		importa() { apri | tar -x -C "$N" ./aot && [ -s "$N/aot/list.tsv" ]; }
+		passo importa-copia importa || { rm -rf "$N"; echo "la copia non si apre: password sbagliata o file incompleto"; exit 3; }
+		rm -rf "$W/copia"; mkdir -p "$W/copia"; mv "$N/aot" "$W/copia/aot"
+		log "programmi ricompilati pronti: $(wc -l < "$W/copia/aot/list.tsv"); la costruzione salterà il passo 40" ;;
+	*) echo "tipo sconosciuto: $TIPO"; exit 2 ;;
+	esac
+	rm -rf "$N"
+	log "fatto: copia importata ($TIPO)"
+	exit 0
+fi
+
 # --------------------------------------------------------------------------- scrittura del disco USB
 # Il passo 82 ha fatto il disco completo (GPT: p1 EFI 200 MiB a LBA 40, p2 APFS con il sistema installato),
 # il passo 70 l'immagine EFI con il caricatore e boot-uuid = volume di quel disco. Qui: disco -> USB, poi i
@@ -59,6 +105,10 @@ if [ "$FASE" = scrivi ]; then
 	DEV=${2:?serve il disco di destinazione, es. /dev/sdb}
 	M=$W/m27; DISK=$M/deb/pipe273.target.qcow2; STICK=$M/stick/stick.img
 	[ -b "$DEV" ] || { echo "$DEV non è un disco"; exit 2; }
+	# dopo una copia personale importata la costruzione non c'è stata: gli attrezzi vanno installati qui
+	for t in qemu-img sgdisk mcopy python3 blockdev; do
+		command -v $t >/dev/null || { passo usb-pacchetti apk add --no-cache qemu-img sgdisk mtools python3 util-linux; break; }
+	done
 	[ -f "$DISK" ] && [ -f "$STICK" ] || { echo "manca il disco costruito ($DISK) o il caricatore ($STICK)"; exit 2; }
 	need=$(qemu-img info --output=json "$DISK" | python3 -c 'import json,sys; print(json.load(sys.stdin)["virtual-size"])')
 	have=$(blockdev --getsize64 "$DEV")
@@ -165,6 +215,12 @@ else
 	passo 05-src tenta ./05-src-portable.sh;          rm -f "$M"/dl27/*.dmg "$M"/dl27/*.pkg; spazio
 	passo 20-exports ./20-exports-portable.sh;  spazio
 	passo 30-root ./30-root-portable.sh;        spazio
+	if [ -s "$W/copia/aot/list.tsv" ]; then
+		# programmi ricompilati dalla copia personale: più recenti dello strumento e dei file 27.3, il passo 40
+		# li trova «up to date» e li salta (resta da rifare solo quello che manca)
+		mkdir -p "$M/aot"; cp "$W"/copia/aot/*.x86 "$M/aot/"; touch "$M"/aot/*.x86
+		log "programmi ricompilati presi dalla copia personale: $(ls "$M"/aot/*.x86 | wc -l)"
+	fi
 	passo 40-aot ./40-aot-portable.sh;          spazio
 	passo 50-payload ./50-payload-portable.sh
 	segna 50
@@ -172,7 +228,7 @@ fi
 # Dopo il passo 50 servono solo payload/ e i tre archivi in deb/: via l'albero 27.3 e i programmi ricompilati
 # (copiati in payload/aot). payload.tar serviva solo all'installazione con la macchina virtuale di aiuto;
 # FERMA_DOPO=50 si ferma qui e lo lascia, per chi vuole conservarne una copia sua prima di proseguire.
-rm -rf "$M/root27" "$M/aot" "$M/exports.tmp"
+rm -rf "$M/root27" "$M/aot" "$M/exports.tmp" "$W/copia"
 if [ "${FERMA_DOPO:-}" = 50 ]; then
 	spazio; log "fermo dopo il passo 50 (FERMA_DOPO=50): $M/payload.tar resta"; exit 0
 fi

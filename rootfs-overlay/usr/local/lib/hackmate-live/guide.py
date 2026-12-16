@@ -497,6 +497,37 @@ class TypeModal(ModalScreen[bool]):
         self.dismiss(False)
 
 
+class PasswordModal(ModalScreen[str]):
+    """Chiede una password (scritta nascosta). Restituisce "" se si annulla."""
+
+    BINDINGS = [Binding("escape", "cancel", show=False)]
+
+    def __init__(self, title: str, text: str, yes: str) -> None:
+        super().__init__()
+        self._title, self._text, self._yes = title, text, yes
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static(self._title, classes="dialog-title")
+            yield Static(self._text)
+            yield Input(password=True, id="secret")
+            with Horizontal(classes="dialog-actions"):
+                yield Button(L("Annulla", "Cancel"), id="no")
+                yield Button(self._yes, id="yes", variant="primary")
+
+    def on_mount(self) -> None:
+        self.query_one("#secret", Input).focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self.dismiss(event.value)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(self.query_one("#secret", Input).value if event.button.id == "yes" else "")
+
+    def action_cancel(self) -> None:
+        self.dismiss("")
+
+
 class _Btn:
     """Descrizione di un pulsante (testo, attivo, visibile): la schermata lo ricrea se cambia."""
 
@@ -525,6 +556,9 @@ class AnathemaScreen(StepScreen):
         "usb-disco": ("scrittura del disco USB", "writing the USB disk"),
         "usb-gpt": ("tabella delle partizioni", "partition table"),
         "usb-caricatore": ("caricatore sul disco USB", "loader on the USB disk"),
+        "usb-pacchetti": ("strumenti per la scrittura", "writing tools"),
+        "importa-pacchetti": ("strumenti per aprire la copia", "tools to open the copy"),
+        "importa-copia": ("apertura della tua copia", "opening your copy"),
     }
 
     def heading(self) -> str:
@@ -583,9 +617,10 @@ class AnathemaScreen(StepScreen):
         return "\n".join(lines)
 
     def _show_state(self, st: dict) -> None:
-        primary, second = _Btn(), _Btn()
-        self._draw(st, primary, second)
-        spec = (str(primary.label), primary.disabled, None if second.hidden else str(second.label))
+        primary, second, third = _Btn(), _Btn(), _Btn()
+        self._draw(st, primary, second, third)
+        spec = (str(primary.label), primary.disabled, None if second.hidden else str(second.label),
+                None if third.hidden else str(third.label))
         if spec != self._buttons:
             self._buttons = spec
             # pulsanti nuovi invece di cambiare scritta: così la larghezza segue sempre il testo
@@ -596,16 +631,18 @@ class AnathemaScreen(StepScreen):
             bar = self.query_one("#actions", Horizontal)
         except NoMatches:
             return
-        for bid in ("#primary", "#second"):
+        for bid in ("#primary", "#second", "#third"):
             for old in bar.query(bid):
                 await old.remove()
-        label, disabled, second = spec
+        label, disabled, second, third = spec
         new = [Button(label, id="primary", variant="primary", disabled=disabled)]
+        if third is not None:
+            new.append(Button(third, id="third"))
         if second is not None:
             new.append(Button(second, id="second"))
         await bar.mount(*new)
 
-    def _draw(self, st: dict, primary: "_Btn", second: "_Btn") -> None:
+    def _draw(self, st: dict, primary: "_Btn", second: "_Btn", third: "_Btn") -> None:
         try:
             lst = self.query_one("#hana-list", OptionList)
             agree = self.query_one("#hana-agree", Input)
@@ -620,9 +657,14 @@ class AnathemaScreen(StepScreen):
         if st["running"]:
             self._mode = "running"
             writing = st.get("phase") == "scrivi"
+            importing = st.get("phase") == "importa"
             self.set_text("#hana-state", "\n".join([
                 f"{s.badge('wait')} " + (L("[b]Scrittura del disco USB in corso.[/b] Non toglierlo.",
                                            "[b]Writing the USB disk.[/b] Do not unplug it.") if writing else
+                                         L("[b]Apro la tua copia.[/b] Ci vogliono alcuni minuti; non togliere il "
+                                           "disco dove si trova.",
+                                           "[b]Opening your copy.[/b] It takes a few minutes; do not unplug the "
+                                           "disk it is on.") if importing else
                                          L("[b]Costruzione in corso.[/b] Ci vogliono ore: puoi tornare alla guida, "
                                            "continua da sola. Non spegnere il computer.",
                                            "[b]Build running.[/b] It takes hours: you can go back to the guide, it "
@@ -640,6 +682,7 @@ class AnathemaScreen(StepScreen):
                   "Boot this PC from the USB disk (boot menu, UEFI entry) with Secure Boot off. It is a research "
                   "test: stop at the login screen or the desktop, note how far it gets and whether keyboard and "
                   "mouse respond, and send the report (F9 menu → Hardware report for Anathema)."),
+                *self._login_lines(),
                 "", L("Quando hai finito, elimina l'area di lavoro per liberare lo spazio sul disco.",
                       "When you are done, delete the work area to free the space on the disk.")]))
             primary.label = L("Scrivi su un altro disco USB", "Write to another USB disk")
@@ -654,7 +697,8 @@ class AnathemaScreen(StepScreen):
                 L(f"Ora serve un disco USB da almeno {hs.human_size(hana.TARGET_BYTES)} (una chiavetta da 64 GB "
                   "o un disco esterno): verrà cancellato e ci verrà scritto macOS 27 già installato.",
                   f"Now a USB disk of at least {hs.human_size(hana.TARGET_BYTES)} is needed (a 64 GB stick or an "
-                  "external disk): it will be erased and macOS 27, already installed, written to it.")]))
+                  "external disk): it will be erased and macOS 27, already installed, written to it."),
+                *self._login_lines()]))
             primary.label = L("Scrivi sul disco USB", "Write to the USB disk")
             second.label = L("Elimina l'area di lavoro", "Delete the work area")
             second.hidden = False
@@ -663,6 +707,17 @@ class AnathemaScreen(StepScreen):
             self._mode = "open"
             failed = prog.get("failed")
             lines = []
+            if failed in ("importa-copia", "importa-pacchetti"):
+                lines += [f"{s.badge('block')} " + L("[b]La tua copia non si è aperta:[/b] password sbagliata, "
+                                                    "file incompleto o rete assente. Puoi riprovare.",
+                                                    "[b]Your copy did not open:[/b] wrong password, incomplete "
+                                                    "file or no network. You can try again."), ""]
+                failed = ""
+            if hana.has_programs_copy():
+                lines += [f"{s.badge('ok')} " + L("[b]Programmi ricompilati dalla tua copia pronti:[/b] la "
+                                                 "costruzione salterà il passo più lungo.",
+                                                 "[b]Recompiled programs from your copy ready:[/b] the build "
+                                                 "will skip the longest step."), ""]
             if failed:
                 label = self.STEP_NAMES.get(failed, (failed, failed))[0 if get_lang() == "it" else 1]
                 lines += [f"{s.badge('block')} " + L(f"[b]La costruzione si è fermata a: {escape(label)}.[/b] "
@@ -686,6 +741,8 @@ class AnathemaScreen(StepScreen):
             primary.label = L("Avvia la costruzione", "Start the build") if not failed else L("Riprova", "Try again")
             second.label = L("Chiudi l'area di lavoro", "Close the work area")
             second.hidden = False
+            third.label = L("Usa la mia copia", "Use my copy")
+            third.hidden = False
             return
         self._mode = "start"
         reqs = self._reqs or []
@@ -746,6 +803,8 @@ class AnathemaScreen(StepScreen):
         elif bid == "primary":
             {"start": self._ask_open, "open": self._start_build, "running": self._ask_stop,
              "built": self._ask_write, "written": self._ask_write}.get(self._mode, lambda: None)()
+        elif bid == "third":
+            self._find_copies()
         elif bid == "second":
             if self._mode == "open":
                 self._close()
@@ -790,6 +849,55 @@ class AnathemaScreen(StepScreen):
             return
         ok, why = hana.start("completa", licenses=True)
         self._say("ok" if ok else "warn", "" if ok else why)
+        self.refresh_state(light=True)
+
+    def _login_lines(self) -> list[str]:
+        user, password = hana.macos_login()
+        if not (user and password):
+            return []
+        return ["", L(f"Per entrare in macOS 27: utente [b]{escape(user)}[/b], password [b]{escape(password)}[/b] "
+                      "(annotala).",
+                      f"To log in to macOS 27: user [b]{escape(user)}[/b], password [b]{escape(password)}[/b] "
+                      "(write it down).")]
+
+    @work(thread=True, exclusive=True, group="hana-do")
+    def _find_copies(self) -> None:
+        say = lambda b, m: self.app.call_from_thread(self._say, b, m)  # noqa: E731
+        say("wait", L("Cerco la tua copia sui dischi...", "Looking for your copy on the disks..."))
+        copies = hana.personal_copies()
+        if not copies:
+            say("warn", L("Non trovo copie. Metti il file scaricato da GitHub (PERSONALE-cifrato-anathema-....zip) "
+                          "su un disco USB in exFAT o NTFS, oppure nella partizione dell'area di lavoro, e riprova.",
+                          "No copies found. Put the file downloaded from GitHub (PERSONALE-cifrato-anathema-....zip) "
+                          "on a USB disk in exFAT or NTFS, or on the work area's partition, and try again."))
+            return
+        say("", "")
+        self.app.call_from_thread(self._choose_copy, copies)
+
+    def _choose_copy(self, copies: list[dict]) -> None:
+        kinds = {"risultato": L("risultato finale: si scrive subito sul disco USB",
+                                "final result: written straight to the USB disk"),
+                 "programmi": L("programmi ricompilati: la costruzione salta il passo più lungo",
+                                "recompiled programs: the build skips the longest step")}
+        choices = [(str(i), f"{c['path']}  ({hs.human_size(c['size'])}, {c['dev']})  —  {kinds[c['kind']]}")
+                   for i, c in enumerate(copies)]
+
+        def chosen(key: str) -> None:
+            if not key:
+                return
+            copy = copies[int(key)]
+            self.app.push_screen(PasswordModal(
+                L("Password della copia", "The copy's password"),
+                L("La password che hai messo nel segreto CHIAVE_PERSONALE su GitHub. Non viene salvata.",
+                  "The password you put in the CHIAVE_PERSONALE secret on GitHub. It is not saved."),
+                L("Apri", "Open")),
+                lambda pw: self._import(copy, pw) if pw else None)
+        self.app.push_screen(ChoiceModal(L("Quale copia?", "Which copy?"), choices), chosen)
+
+    @work(thread=True, exclusive=True, group="hana-do")
+    def _import(self, copy: dict, password: str) -> None:
+        ok, why = hana.start_import(copy, password)
+        self.app.call_from_thread(self._say, "ok" if ok else "warn", "" if ok else why)
         self.refresh_state(light=True)
 
     def _ask_stop(self) -> None:

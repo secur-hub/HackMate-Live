@@ -18,6 +18,12 @@ formattare né ridimensionare nulla:
 
 Se la costruzione si interrompe si riprende da dove era arrivata: l'area resta
 sul disco e i passi già fatti non si ripetono.
+
+Copia personale: chi ha fatto la costruzione con la prova su GitHub (opzione
+copia_personale) ne ha una copia cifrata con la sua password. Su un disco USB o
+sulla partizione dell'area, ``personal_copies()`` la trova e ``start_import()``
+la apre nell'area: il risultato finale si scrive subito sul disco USB, i
+programmi ricompilati fanno saltare il passo più lungo della costruzione.
 """
 
 from __future__ import annotations
@@ -291,7 +297,7 @@ def _attach_loop(image: Path) -> str:
 
 def _bind_mounts() -> list[Path]:
     root = chroot_dir()
-    return [root / "proc", root / "sys", root / "dev"]
+    return [root / "proc", root / "sys", root / "dev", copy_mnt()]
 
 
 def close_area() -> None:
@@ -412,6 +418,121 @@ def source() -> tuple[bool, str]:
 
 # --------------------------------------------------------------------------
 # La costruzione, in un processo separato che sopravvive alla schermata
+# --------------------------------------------------------------------------
+# Copia personale (dalla prova su GitHub, cifrata con la password del proprietario)
+_COPY_AES = re.compile(r"^anathema-(risultato|programmi-ricompilati)-([0-9a-f]{7})\.tar\.zst\.aes$")
+_COPY_ZIP = re.compile(r"^PERSONALE-cifrato-anathema-(risultato-finale|programmi-ricompilati)(?: ?\(\d+\))?\.zip$")
+COPY_FS = {k: v for k, v in FS_OK.items()}    # i file sono grandi: niente FAT32
+
+
+def copy_mnt() -> Path:
+    """Dove la partizione con la copia si vede dentro Alpine (in sola lettura)."""
+    return chroot_dir() / "copia-src"
+
+
+def copy_kind(name: str) -> str:
+    """'risultato', 'programmi' o '' dal nome del file scaricato da GitHub."""
+    m = _COPY_AES.match(name)
+    if m:
+        return "" if m.group(2) != ANATHEMA_REV[:7] else ("risultato" if m.group(1) == "risultato" else "programmi")
+    m = _COPY_ZIP.match(name)
+    if m:
+        return "risultato" if m.group(1) == "risultato-finale" else "programmi"
+    return ""
+
+
+def _scan_copies(root: Path, depth: int = 3) -> list[tuple[str, str, int]]:
+    """[(percorso relativo, tipo, byte)] delle copie sotto root, fino a depth cartelle di profondità."""
+    found = []
+
+    def walk(folder: Path, level: int) -> None:
+        try:
+            entries = sorted(os.scandir(folder), key=lambda e: e.name)
+        except OSError:
+            return
+        for e in entries:
+            if e.name == AREA_DIR or e.name.startswith((".", "$")):
+                continue
+            try:
+                if e.is_file(follow_symlinks=False):
+                    kind = copy_kind(e.name)
+                    if kind:
+                        found.append((os.path.relpath(e.path, root), kind, e.stat().st_size))
+                elif e.is_dir(follow_symlinks=False) and level < depth:
+                    walk(Path(e.path), level + 1)
+            except OSError:
+                continue
+    walk(root, 1)
+    return found
+
+
+def personal_copies() -> list[dict]:
+    """Le copie personali sui dischi del computer (non quello della live).
+    [{'dev', 'fstype', 'path', 'kind', 'size', 'where'}]"""
+    boot = hs.boot_disk()
+    area_dev = load_state().get("dev", "")
+    out = []
+    for d in _lsblk():
+        if d.get("type") != "part" or (d.get("fstype") or "") not in COPY_FS:
+            continue
+        disk = d["_disk"]
+        if disk.get("name") == boot:
+            continue
+        dev = d.get("path") or f"/dev/{d.get('name')}"
+        fstype = d["fstype"]
+        where = " ".join(x for x in (d.get("label") or "", " ".join(str(disk.get("model") or "").split())) if x)
+        if dev == area_dev and _mounted(part_mnt()):
+            hits = _scan_copies(part_mnt())
+        else:
+            mnt = hs.RUN / "anathema-cerca"
+            mnt.mkdir(parents=True, exist_ok=True)
+            rc, _o = hs.run(["mount", "-t", COPY_FS[fstype], "-o", "ro", dev, str(mnt)], timeout=30)
+            if rc != 0:
+                continue
+            try:
+                hits = _scan_copies(mnt)
+            finally:
+                hs.run(["umount", str(mnt)], timeout=30)
+        out += [{"dev": dev, "fstype": fstype, "path": rel, "kind": kind, "size": size, "where": where}
+                for rel, kind, size in hits]
+    return out
+
+
+def start_import(copy: dict, password: str) -> tuple[bool, str]:
+    """Apre la copia nell'area: la partizione si monta in sola lettura dentro Alpine, la password
+    passa allo script nell'ambiente (mai sulla riga di comando né sul disco)."""
+    if running():
+        return False, L("Una costruzione è già in corso.", "A build is already running.")
+    if not password:
+        return False, L("Scrivi la password della copia.", "Type the copy's password.")
+    cm = copy_mnt()
+    if _mounted(cm):
+        hs.run(["umount", str(cm)], timeout=60)
+    cm.mkdir(parents=True, exist_ok=True)
+    if copy["dev"] == load_state().get("dev") and _mounted(part_mnt()):
+        rc, _o = hs.run(["mount", "--bind", "-o", "ro", str(part_mnt()), str(cm)], timeout=30)
+    else:
+        rc, _o = hs.run(["mount", "-t", COPY_FS.get(copy["fstype"], copy["fstype"]), "-o", "ro", copy["dev"], str(cm)],
+                        timeout=60)
+    if rc != 0:
+        return False, L("Non riesco ad aprire il disco con la copia.", "The disk with the copy cannot be opened.")
+    return start("importa", copy["kind"], f"/copia-src/{copy['path']}", secret=password)
+
+
+def password_file() -> Path:
+    return work_dir() / "m27" / "credentials" / "password"
+
+
+def macos_login() -> tuple[str, str]:
+    """(utente, password) dell'utente creato nel macOS costruito, se l'area li ha."""
+    creds = work_dir() / "m27" / "credentials"
+    return hs.read(str(creds / "user")).strip(), hs.read(str(password_file())).strip()
+
+
+def has_programs_copy() -> bool:
+    return (work_dir() / "copia" / "aot" / "list.tsv").is_file()
+
+
 def log_file(phase: str) -> Path:
     return work_dir() / "logs" / f"hml-{phase}.log"
 
@@ -436,8 +557,8 @@ def running() -> bool:
         return True
 
 
-def start(phase: str, *args: str, licenses: bool = False) -> tuple[bool, str]:
-    """Avvia lo script nell'area: 'completa' (strumenti + costruzione) o 'scrivi DEV'."""
+def start(phase: str, *args: str, licenses: bool = False, secret: str = "") -> tuple[bool, str]:
+    """Avvia lo script nell'area: 'completa' (strumenti + costruzione), 'scrivi DEV' o 'importa TIPO FILE'."""
     if running():
         return False, L("Una costruzione è già in corso.", "A build is already running.")
     if phase == "completa" and not licenses:
@@ -451,6 +572,8 @@ def start(phase: str, *args: str, licenses: bool = False) -> tuple[bool, str]:
         return False, L("Non riesco a preparare lo script di costruzione.", "The build script could not be prepared.")
     env = dict(_clean_env(), ANATHEMA_REV=ANATHEMA_REV, SKIP_BOOT="1",
                LICENZE_APPLE="AGREE" if licenses else "")
+    if secret:
+        env["HML_CHIAVE"] = secret
     log = open(log_file(phase), "ab")
     try:
         proc = subprocess.Popen(["chroot", str(chroot_dir()), "/bin/bash", "/hml/costruisci-in-alpine.sh",
@@ -493,7 +616,8 @@ def progress() -> dict:
     if steps and res["running"]:
         res["current"] = steps[-1]
     res["tail"] = [line for line in text.splitlines() if line.strip()][-12:]
-    res["finished"] = "=== " in text and ("] fine" in text or "] fatto: disco scritto" in text)
+    res["finished"] = "=== " in text and any(f"] {w}" in text for w in ("fine", "fatto: disco scritto",
+                                                                       "fatto: copia importata"))
     return res
 
 
