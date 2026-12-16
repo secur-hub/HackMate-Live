@@ -121,7 +121,7 @@ spazio
 [ "${LICENZE_APPLE:-}" = AGREE ] || { echo "per la prova completa chi la avvia deve accettare le licenze Apple (LICENZE_APPLE=AGREE)"; exit 3; }
 
 M=$W/m27
-mkdir -p "$M/tahoe" "$M/deb"
+mkdir -p "$M/tahoe" "$M/tahoe_x86" "$M/tahoe_x86b" "$M/deb"   # cartelle Tahoe vuote
 : >"$M/tahoe/.done"     # strada senza Tahoe (macOS 26): niente sostituti presi da Tahoe
 OVMF_C=$(ls /usr/share/OVMF/OVMF_CODE*.fd /usr/share/ovmf/OVMF_CODE*.fd 2>/dev/null | head -1 || true)
 OVMF_V=$(ls /usr/share/OVMF/OVMF_VARS*.fd /usr/share/ovmf/OVMF_VARS*.fd 2>/dev/null | head -1 || true)
