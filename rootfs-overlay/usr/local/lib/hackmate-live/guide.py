@@ -1740,16 +1740,22 @@ class HwScreen(StepScreen):
                            "Up to macOS Tahoe 26 - HackMate and OpenCore (proven)")),
             ("stambha", L(f"macOS 27 - Stambha, sperimentale ({tag})",
                           f"macOS 27 - Stambha, experimental ({tag})")),
+            ("anathema", L("macOS 27 - Anathema, ricerca (costruzione sul disco fisso o una tua copia)",
+                           "macOS 27 - Anathema, research (built on the hard disk, or a copy of yours)")),
         ]
         text = L(
-            "Sono due strade diverse.\n"
+            "Sono strade diverse.\n"
             "La prima è quella classica: una chiavetta OpenCore fatta su misura per questo computer.\n"
             "La seconda avvia il macOS dei Mac con Apple Silicon traducendolo: è nuova, più lenta e non "
-            "sempre si avvia.",
-            "These are two different routes.\n"
+            "sempre si avvia.\n"
+            "La terza, Anathema, è un progetto di ricerca: costruisce macOS 27 sul disco fisso (ore di lavoro) "
+            "oppure usa una tua copia già pronta, e lo scrive su un disco USB da almeno 64 GB.",
+            "These are different routes.\n"
             "The first is the classic one: an OpenCore stick tailored to this computer.\n"
             "The second boots the macOS of Apple Silicon Macs by translating it: it is new, slower and "
-            "does not always boot.")
+            "does not always boot.\n"
+            "The third, Anathema, is a research project: it builds macOS 27 on the hard disk (hours of work) "
+            "or uses a ready copy of yours, and writes it to a USB disk of at least 64 GB.")
         advice = doc.get("macos") or {}
         best = escape(str((advice.get("recommended") or {}).get("name") or ""))
         if best and advice.get("status") in ("ok", "compromise"):
@@ -1757,6 +1763,9 @@ class HwScreen(StepScreen):
                              f"On the first route, for this computer I recommend {best}.")
 
         def chosen(key: str | None) -> None:
+            if key == "anathema":
+                self.app.push_screen(AnathemaScreen())
+                return
             if key == "stambha" and verdict == "no":
                 def answer(yes: bool | None) -> None:
                     if yes:
