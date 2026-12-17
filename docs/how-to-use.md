@@ -30,11 +30,11 @@ The ISO must be written "as is" (image/DD mode), not copied as a file.
   for the mode choose **"Write in DD Image mode"**. Alternatively
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, or from the Terminal
-  `sudo dd if=hackmate-live-1.5.1-x86_64.iso of=/dev/rdiskN bs=4m` (where
+  `sudo dd if=hackmate-live-1.5.2-x86_64.iso of=/dev/rdiskN bs=4m` (where
   `diskN` is the stick, see `diskutil list`; unmount it first with
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.5.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.5.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (where `/dev/sdX` is the stick, see `lsblk`).
 
 Always double-check the disk name: `dd` erases without asking.
@@ -448,7 +448,9 @@ repository's `CHIAVE_PERSONALE` secret). With the area open, press "Use my
 copy" and choose where to take it from: **from the Internet**, typing the
 address that downloads the file directly from your personal space or the
 **Google Drive** share link (the file must be shared with "Anyone with the
-link"; Google's "virus scan" page is passed on its own). The download resumes
+link"; Google's "virus scan" page is passed on its own). A shortened link
+(tinyurl.com, is.gd...) works too: on the PC the link is typed by hand, and a
+short one is harder to get wrong. The download resumes
 if it stops and is deleted once opened. Or **from a disk**,
 with the file (`PERSONALE-cifrato-anathema-....zip`) on a USB disk in exFAT or
 NTFS or on the work area's partition. Then type the password, which is not

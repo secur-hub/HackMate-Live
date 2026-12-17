@@ -30,11 +30,11 @@ La ISO va scritta "così com'è" (modalità immagine/DD), non copiata come file.
   la modalità scegli **«Scrivi in modalità Immagine DD»**. In alternativa
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, oppure dal Terminale
-  `sudo dd if=hackmate-live-1.5.1-x86_64.iso of=/dev/rdiskN bs=4m` (dove
+  `sudo dd if=hackmate-live-1.5.2-x86_64.iso of=/dev/rdiskN bs=4m` (dove
   `diskN` è la chiavetta, vedi `diskutil list`; smontala prima con
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.5.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.5.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (dove `/dev/sdX` è la chiavetta, vedi `lsblk`).
 
 Controlla sempre due volte il nome del disco: `dd` cancella senza chiedere.
@@ -449,7 +449,9 @@ l'opzione `copia_personale` ne ha una copia cifrata con la sua password
 copia» e scegli da dove prenderla: **da Internet**, scrivendo l'indirizzo che
 scarica direttamente il file dal tuo spazio personale oppure il link di
 condivisione di **Google Drive** (il file va condiviso con «Chiunque abbia il
-link»; la pagina «controllo antivirus» di Google viene superata da sola). Il
+link»; la pagina «controllo antivirus» di Google viene superata da sola). Va
+bene anche un link accorciato (tinyurl.com, is.gd...): sul PC il link va scritto
+a mano, e uno corto si sbaglia meno. Il
 download riprende se si interrompe e si cancella dopo l'apertura. Oppure **da un disco**, con il
 file (`PERSONALE-cifrato-anathema-....zip`) su un disco USB in exFAT o NTFS o
 nella partizione dell'area. Poi scrivi la password, che non viene salvata. Il **risultato finale** si

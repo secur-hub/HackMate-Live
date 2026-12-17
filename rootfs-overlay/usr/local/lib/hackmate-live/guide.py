@@ -897,9 +897,11 @@ class AnathemaScreen(StepScreen):
                 self.app.push_screen(PasswordModal(
                     L("Indirizzo della copia", "Address of the copy"),
                     L("L'indirizzo che scarica direttamente il file (.zip o .aes) dal tuo spazio personale, "
-                      "oppure il link di condivisione di Google Drive (condiviso con «Chiunque abbia il link»).",
+                      "oppure il link di condivisione di Google Drive (condiviso con «Chiunque abbia il link»). Va bene "
+                      "anche un link accorciato (tinyurl.com, is.gd...).",
                       "The address that downloads the file (.zip or .aes) directly from your personal space, "
-                      "or the Google Drive share link (shared with \"Anyone with the link\")."),
+                      "or the Google Drive share link (shared with \"Anyone with the link\"). A shortened link "
+                      "(tinyurl.com, is.gd...) works too."),
                     L("Avanti", "Next"), hidden=False, placeholder="https://"), self._url_given)
             elif key == "disco":
                 self._find_copies()

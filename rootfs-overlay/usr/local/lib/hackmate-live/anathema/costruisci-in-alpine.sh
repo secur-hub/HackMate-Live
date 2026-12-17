@@ -70,7 +70,18 @@ if [ "$FASE" = importa ]; then
 	SCARICATA=""
 	case $FILE in
 	http://*|https://*)
-		URL=$FILE; nome=${URL%%[?#]*}; nome=${nome##*/}; [ -n "$nome" ] || nome=copia
+		risolvi() {  # un link accorciato (tinyurl, is.gd...): segue i rimandi, fino a 5, senza scaricare nulla
+			local u=$1 n r
+			for n in 1 2 3 4 5; do
+				case $u in https://drive.google.com/*|https://docs.google.com/*|https://drive.usercontent.google.com/*) break ;; esac
+				r=$(curl -sS -o /dev/null -I --max-time 30 -w '%{redirect_url}' "$u" 2>/dev/null) || break
+				[ -n "$r" ] || break
+				u=$r
+			done
+			printf '%s' "$u"
+		}
+		URL=$(risolvi "$FILE"); [ "$URL" = "$FILE" ] || log "il link porta a: ${URL%%\?*}"
+		nome=${URL%%[?#]*}; nome=${nome##*/}; [ -n "$nome" ] || nome=copia
 		# Google Drive: il link di condivisione non porta al file; dall'identificativo si chiede il download
 		DRIVE=$(printf '%s' "$URL" | python3 -I -c 'import re, sys
 u = sys.stdin.read()
