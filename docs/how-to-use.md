@@ -30,11 +30,11 @@ The ISO must be written "as is" (image/DD mode), not copied as a file.
   for the mode choose **"Write in DD Image mode"**. Alternatively
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, or from the Terminal
-  `sudo dd if=hackmate-live-1.5.2-x86_64.iso of=/dev/rdiskN bs=4m` (where
+  `sudo dd if=hackmate-live-1.5.3-x86_64.iso of=/dev/rdiskN bs=4m` (where
   `diskN` is the stick, see `diskutil list`; unmount it first with
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.5.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.5.3-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (where `/dev/sdX` is the stick, see `lsblk`).
 
 Always double-check the disk name: `dd` erases without asking.
@@ -438,6 +438,11 @@ How it goes:
    the desktop and send the report (F9 → "Hardware report for Anathema").
 6. **Cleanup.** "Delete the work area" deletes the file: the space is free
    again.
+
+The longest step recompiles about a thousand macOS 27 programs: the live
+system decides by itself how many pieces to compile at once from the memory
+(about one every 3 GB, keeping 4 in reserve), so the computer does not end up
+swapping and looking stuck for hours.
 
 It is the same procedure HackMate-Live's CI tries on GitHub
 (`rootfs-overlay/usr/local/lib/hackmate-live/anathema/`).

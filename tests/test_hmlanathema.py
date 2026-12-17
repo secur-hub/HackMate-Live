@@ -523,6 +523,18 @@ class ImportScript(unittest.TestCase):
 
 
 class Script(unittest.TestCase):
+    def test_recompiler_jobs_follow_the_memory(self):
+        script = LIB / "anathema/costruisci-in-alpine.sh"
+        cases = {(16, 4): 4, (16, 16): 4, (32, 16): 9, (64, 8): 8, (8, 8): 1, (12, 2): 2, (4, 4): 1}
+        for (gb, cpus), expected in cases.items():
+            prog = (f'eval "$(sed -n \'/^lavori_aot() {{/,/^}}/p\' {script})"\n'
+                    f'lavori_aot {gb * 1024 * 1024 - 300000} {cpus}')    # a little less than nominal, as /proc/meminfo
+            out = subprocess.run(["bash", "-c", prog], capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), str(expected), (gb, cpus, out.stderr))
+        text = script.read_text()
+        self.assertIn('if [ -z "${AOT_JOBS:-}" ]; then', text, "a value set by hand is kept")
+        self.assertLess(text.index("export AOT_JOBS="), text.index("passo 40-aot"))
+
     def test_space_report_never_stops_the_build(self):
         """spazio() runs under set -euo pipefail, also before the m27 folder exists."""
         script = LIB / "anathema/costruisci-in-alpine.sh"

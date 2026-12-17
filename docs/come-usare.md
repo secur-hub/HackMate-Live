@@ -30,11 +30,11 @@ La ISO va scritta "così com'è" (modalità immagine/DD), non copiata come file.
   la modalità scegli **«Scrivi in modalità Immagine DD»**. In alternativa
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, oppure dal Terminale
-  `sudo dd if=hackmate-live-1.5.2-x86_64.iso of=/dev/rdiskN bs=4m` (dove
+  `sudo dd if=hackmate-live-1.5.3-x86_64.iso of=/dev/rdiskN bs=4m` (dove
   `diskN` è la chiavetta, vedi `diskutil list`; smontala prima con
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.5.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.5.3-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (dove `/dev/sdX` è la chiavetta, vedi `lsblk`).
 
 Controlla sempre due volte il nome del disco: `dd` cancella senza chiedere.
@@ -439,6 +439,11 @@ Come procede:
    Anathema»).
 6. **Pulizia.** «Elimina l'area di lavoro» cancella il file: lo spazio torna
    libero.
+
+Il passo più lungo è la ricompilazione di circa mille programmi di macOS 27: la
+live decide da sola quanti pezzi compilare insieme secondo la memoria (circa
+uno ogni 3 GB, tenendone 4 di riserva), così il computer non finisce nello swap
+e non sembra fermo per ore.
 
 È la stessa procedura che la CI di HackMate-Live prova su GitHub
 (`rootfs-overlay/usr/local/lib/hackmate-live/anathema/`).
