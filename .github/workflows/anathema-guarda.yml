@@ -24,6 +24,11 @@ on:
         description: "Quanto resta aperta la sala (minuti, al massimo 320)"
         type: string
         default: "240"
+      parti_da:
+        description: "live = si usa la live e si scrive il disco USB a mano; macos = la sala scrive da sola il disco USB (stesso script della live) e avvia subito macOS 27"
+        type: choice
+        options: [live, macos]
+        default: live
 
 permissions:
   contents: read
@@ -40,7 +45,11 @@ jobs:
     env:
       COPIA_DA: ${{ github.event.inputs.copia_da }}
       MINUTI: ${{ github.event.inputs.minuti }}
+      PARTI_DA: ${{ github.event.inputs.parti_da || 'live' }}
+      ANATHEMA_REV: b2e6c1d280551fd15cf06b167862e342ffa04d5a
     steps:
+      - uses: actions/checkout@v4
+
       - name: Controllo della password
         env:
           CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
@@ -107,6 +116,23 @@ jobs:
           qemu-img create -q -f qcow2 usb.qcow2 40G
           ls -ls /work
 
+      - name: Disco USB scritto dalla sala (solo se si parte da macOS)
+        if: env.PARTI_DA == 'macos'
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          truncate -s 40G /work/usb.raw
+          loop=$(sudo losetup --find --show /work/usb.raw)
+          f=$(ls /work/copia/*.aes)
+          a=(sudo --preserve-env=HML_CHIAVE docker run --rm --privileged -v /dev:/dev -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV"
+             -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 sh -c)
+          "${a[@]}" 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          "${a[@]}" 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop"
+          sudo losetup -d "$loop"
+          sudo cat /work/m27/credentials/password >/dev/null && echo "password dell'utente anathema: nella copia (non scritta qui)"
+          sudo rm -rf /work/m27/deb
+          ls -ls /work/usb.raw
+
       - name: Apertura della sala (indirizzo qui sotto)
         env:
           CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
@@ -148,7 +174,7 @@ jobs:
           PY
           ( while sleep 180; do
               echo "screendump /work/s.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 && sleep 2 \
-                && sudo python3 schermo.py /work/s.ppm | sed "s/^/[$(date -u +%H:%M)] /"
+                && echo "[$(date -u +%H:%M)] $(sudo python3 schermo.py /work/s.ppm), seriale $(sudo wc -l < /work/serial-macos.log 2>/dev/null || echo 0) righe"
             done ) &
           # su AMD il kernel di macOS si ferma con -cpu host: il modello che indica vm.sh di Anathema
           if grep -q AuthenticAMD /proc/cpuinfo; then CPU="EPYC-Rome,kvm=on"; else CPU=host; fi
@@ -163,27 +189,32 @@ jobs:
                   -global driver=cfi.pflash01,property=secure,value=on
                   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd
                   -monitor unix:/work/mon.sock,server,nowait
-                  -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
-                  -netdev user,id=n0 -device e1000e,netdev=n0)
-          iso=$(ls iso/*.iso)
-          echo "[$(date -u +%H:%M)] 1. la live (ISO $(basename "$iso"))"
-          # la live con la scheda «bochs-display»: con -vga std il suo schermo esce scomposto
-          qemu "$(resta)" -name live "${common[@]}" -m 10G -smp 4 -vga none -device bochs-display \
-            -drive if=pflash,format=raw,file=vars-live.fd \
-            -device usb-tablet,bus=xhci.0 \
-            -drive file="$iso",media=cdrom,if=none,id=cd,readonly=on -device ide-cd,drive=cd,bootindex=0 \
-            -drive file=windows.raw,format=raw,if=none,id=win -device nvme,drive=win,serial=WINDOWS1 \
-            -drive file=usb.qcow2,format=qcow2,if=none,id=usb -device usb-storage,bus=xhci.0,drive=usb,removable=on
-          ls -ls usb.qcow2 windows.raw
+                  -device qemu-xhci,id=xhci)
+          if [ "$PARTI_DA" = macos ]; then
+            usb=(-drive file=usb.raw,format=raw,if=none,id=usb)
+          else
+            usb=(-drive file=usb.qcow2,format=qcow2,if=none,id=usb)
+            iso=$(ls iso/*.iso)
+            echo "[$(date -u +%H:%M)] 1. la live (ISO $(basename "$iso"))"
+            # la live con la scheda «bochs-display»: con -vga std il suo schermo esce scomposto
+            qemu "$(resta)" -name live "${common[@]}" -m 10G -smp 4 -vga none -device bochs-display \
+              -drive if=pflash,format=raw,file=vars-live.fd \
+              -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0 -netdev user,id=n0 -device e1000e,netdev=n0 \
+              -drive file="$iso",media=cdrom,if=none,id=cd,readonly=on -device ide-cd,drive=cd,bootindex=0 \
+              -drive file=windows.raw,format=raw,if=none,id=win -device nvme,drive=win,serial=WINDOWS1 \
+              "${usb[@]}" -device usb-storage,bus=xhci.0,drive=usb,removable=on
+            ls -ls usb.qcow2 windows.raw
+          fi
           n=0
           while [ "$(resta)" -gt 60 ]; do
             n=$((n + 1))
             echo "[$(date -u +%H:%M)] 2. macOS 27 dal disco USB scritto (avvio $n)"
-            # come la prova di avvio di Anathema (vm.sh): un processore, 8 GB, tastiera e mouse USB
+            # identico all'avvio riuscito di anathema-avvio-usb (e a vm.sh): un processore, 8 GB, tastiera e mouse USB
+            # sulle porte 3 e 4, il disco sulla porta 1, la porta seriale (il kernel ci scrive: serial=3), niente rete
             qemu "$(resta)" -name macos "${common[@]}" -m 8G -smp 1 -vga std \
-              -drive if=pflash,format=raw,file=vars-macos.fd \
-              -device usb-mouse,bus=xhci.0 -device usb-tablet,bus=xhci.0 \
-              -drive file=usb.qcow2,format=qcow2,if=none,id=usb -device usb-storage,bus=xhci.0,drive=usb,bootindex=0
+              -drive if=pflash,format=raw,file=vars-macos.fd -serial file:/work/serial-macos.log \
+              -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+              "${usb[@]}" -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0
             [ "$n" -ge 5 ] && break
           done
           echo "[$(date -u +%H:%M)] sala chiusa"
