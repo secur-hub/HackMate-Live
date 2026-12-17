@@ -29,10 +29,14 @@ on:
         type: choice
         options: [live, macos]
         default: live
+      tentativo:
+        description: "Numero del tentativo (la sala si rilancia da sola se GitHub le dà una macchina Intel)"
+        type: string
+        default: "1"
 
 permissions:
   contents: read
-  actions: read
+  actions: write    # per rilanciarsi su un'altra macchina se questa è Intel
 
 concurrency:
   group: anathema-guarda
@@ -48,6 +52,26 @@ jobs:
       PARTI_DA: ${{ github.event.inputs.parti_da || 'live' }}
       ANATHEMA_REV: b2e6c1d280551fd15cf06b167862e342ffa04d5a
     steps:
+      - name: Macchina AMD (su Intel il kernel di macOS 27 non parte in macchina virtuale)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TENTATIVO: ${{ github.event.inputs.tentativo || '1' }}
+          COPIA: ${{ github.event.inputs.copia_da }}
+          PARTI: ${{ github.event.inputs.parti_da || 'live' }}
+        run: |
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+          grep -q AuthenticAMD /proc/cpuinfo && { echo "macchina AMD: si apre la sala"; exit 0; }
+          # anathema-avvio-usb: sui server Intel Xeon di GitHub il kernel si ferma subito dopo il caricatore con
+          # qualunque modello di processore; sugli AMD EPYC arriva alla scrivania con tutti
+          if [ "$TENTATIVO" -lt 6 ]; then
+            gh workflow run anathema-guarda.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+              -f copia_da="$COPIA" -f minuti="$MINUTI" -f parti_da="$PARTI" -f tentativo=$((TENTATIVO + 1))
+            echo "::warning::Macchina Intel: la sala riparte da sola su un'altra macchina (tentativo $((TENTATIVO + 1))). Apri l'ultima prova anathema-guarda."
+          else
+            echo "::error::Sei macchine Intel di fila: rilancia la sala più tardi."
+          fi
+          exit 1
+
       - uses: actions/checkout@v4
 
       - name: Controllo della password
