@@ -51,7 +51,7 @@ install, no login and no commands.
    ```
 2. **Write it to a USB stick** in image mode (Rufus "DD", balenaEtcher, or):
    ```sh
-   sudo dd if=iso/hackmate-live-1.5-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.5.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Boot the computer from the stick** and follow the guide.
 

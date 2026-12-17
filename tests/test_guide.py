@@ -732,6 +732,32 @@ class GuideFlow(unittest.TestCase):
                 return app.state.get("target")
         self.assertIsNone(self._run(go()))
 
+    def test_route_choice_offers_anathema(self):
+        guide = self.guide
+        self._hardware_with(STAMBHA_OK)
+        hana = guide.hana
+        saved = {k: getattr(hana, k) for k in ("_mounted", "running", "requirements", "candidates")}
+        self.addCleanup(lambda: [setattr(hana, k, v) for k, v in saved.items()])
+        hana._mounted = lambda p: False
+        hana.running = lambda: False
+        hana.requirements = lambda online=None: []
+        hana.candidates = lambda: []
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 40)) as pilot:
+                app.goto(2)
+                await pilot.pause(1.0)
+                await pilot.press("enter")
+                await pilot.pause(0.5)
+                self.assertIsInstance(app.screen, guide.ChoiceModal)
+                self.assertIn("Anathema", str(app.screen.query_one("#choices").get_option_at_index(2).prompt))
+                await pilot.press("down", "down", "enter")
+                await pilot.pause(1.0)
+                self.assertIsInstance(app.screen, guide.AnathemaScreen)
+                return app.state.get("route", "hackmate")
+        self.assertEqual(self._run(go()), "hackmate", "choosing Anathema does not change the route")
+
     def test_post_screen_for_stambha(self):
         guide, hs = self.guide, self.hs
         (self.run_dir / "guide-stage").write_text("post")
