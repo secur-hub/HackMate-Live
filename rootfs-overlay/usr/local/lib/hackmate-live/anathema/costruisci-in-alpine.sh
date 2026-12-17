@@ -47,6 +47,16 @@ passo() {  # passo NOME comando...: esegue, registra durata ed esito in $LOGS/ri
 		| tee -a "$LOGS/riepilogo.txt"
 	return $rc
 }
+lavori_aot() {  # lavori_aot KB_DI_MEMORIA PROCESSORI: quanti pezzi il ricompilatore (m27aot) compila insieme.
+	# Ogni pezzo di un programma grande può chiedere qualche GB a clang: un lavoro ogni 3 GB, tenendone 4 per la live e
+	# il sistema, mai più dei processori. Con 16 GB e 4 processori (le macchine di GitHub, collaudate) restano 4; con
+	# 16 GB e 16 processori 4 invece di 16, che finivano nello swap e sembravano fermi per ore.
+	local gb=$((($1 + 524288) / 1048576)) cpus=$2 n   # GB arrotondati: un PC «da 16 GB» ne mostra circa 15,6
+	n=$(((gb - 4) / 3))
+	[ "$n" -lt 1 ] && n=1
+	[ "$n" -gt "$cpus" ] && n=$cpus
+	echo "$n"
+}
 spazio() {  # spazio libero, e quanto occupa ogni cartella del lavoro (per tarare la dimensione dell'area)
 	{ df -h "$W" | tail -1; du -sh "$W"/m27/* "$W"/m27/deb/* 2>/dev/null | sort -h | tail -12; } \
 		| tee -a "$LOGS/spazio.txt" || true
@@ -275,6 +285,12 @@ EOF
 # su un processore AMD la prova di avvio usa il modello che indica vm.sh di Anathema
 if grep -q AuthenticAMD /proc/cpuinfo; then echo 'export CPU="EPYC-Rome,kvm=on"' >>"$M/config.local.sh"; fi
 log "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+# quanti pezzi ricompilare insieme, secondo la memoria (AOT_JOBS già impostato a mano resta com'è)
+if [ -z "${AOT_JOBS:-}" ]; then
+	AOT_JOBS=$(lavori_aot "$(awk '/^MemTotal:/{print $2}' /proc/meminfo)" "$(nproc)")
+	echo "export AOT_JOBS=$AOT_JOBS" >>"$M/config.local.sh"
+fi
+log "ricompilatore: $AOT_JOBS lavori insieme ($(free -g | awk '/Mem:/{print $2}') GB di memoria, $(nproc) processori)"
 cat "$M/config.local.sh"
 export WORK=$M
 . "$M/config.local.sh"
