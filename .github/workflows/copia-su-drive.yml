@@ -1,0 +1,61 @@
+# Porta la copia personale cifrata di Anathema (risultato finale di una prova anathema-prova con copia_personale)
+# nel Google Drive del proprietario, senza passare dal suo computer: la scarica dalla prova e la carica con rclone.
+#
+# Il permesso di scrittura è il segreto RCLONE_DRIVE_TOKEN: il testo che stampa «rclone authorize "drive"» sul computer
+# del proprietario dopo l'accesso a Google (meglio un account Google dedicato a HackMate). Il file resta cifrato con
+# la password del proprietario; la condivisione («Chiunque abbia il link») la fa lui da Drive, così il link non
+# compare in questo registro pubblico. Contiene software Apple: solo per uso personale.
+name: copia-su-drive
+
+on:
+  workflow_dispatch:
+    inputs:
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "49830567687"
+      cartella:
+        description: "Cartella di Google Drive in cui metterla"
+        type: string
+        default: "HackMate"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  carica:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Controllo del permesso
+        env:
+          TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
+        run: |
+          case "$TOKEN" in
+            *access_token*refresh_token*|*refresh_token*access_token*) echo "permesso di Google Drive: ok" ;;
+            *) echo "::error::Manca il segreto RCLONE_DRIVE_TOKEN (il testo tra parentesi graffe stampato da rclone authorize \"drive\")."
+               exit 1 ;;
+          esac
+
+      - name: Scarica la copia dalla prova
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COPIA_DA: ${{ github.event.inputs.copia_da }}
+        run: |
+          gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "$RUNNER_TEMP/copia"
+          ls -lh "$RUNNER_TEMP/copia"
+
+      - name: Carica su Google Drive
+        env:
+          TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
+          CARTELLA: ${{ github.event.inputs.cartella }}
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash >/dev/null 2>&1 || sudo apt-get install -y -qq rclone >/dev/null
+          rclone version | head -1
+          # configurazione solo in memoria (variabili d'ambiente), niente file con il permesso sul disco
+          export RCLONE_CONFIG_DRIVE_TYPE=drive RCLONE_CONFIG_DRIVE_SCOPE=drive RCLONE_CONFIG_DRIVE_TOKEN="$TOKEN"
+          rclone copy "$RUNNER_TEMP/copia" "drive:$CARTELLA" --drive-chunk-size 256M --transfers 2 --stats 60s --stats-one-line -v 2>&1 \
+            | grep -v -i token
+          rclone lsl "drive:$CARTELLA"
+          echo "Fatto: in Google Drive, cartella «$CARTELLA». Condividi il file .aes con «Chiunque abbia il link» e accorcia il link."
