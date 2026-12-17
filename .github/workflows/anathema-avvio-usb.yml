@@ -16,7 +16,7 @@ on:
       minuti:
         description: "Minuti per ogni avvio"
         type: string
-        default: "10"
+        default: "5"
 
 permissions:
   contents: read
@@ -24,6 +24,11 @@ permissions:
 
 jobs:
   avvio:
+    # tre macchine insieme: GitHub assegna Intel o AMD a caso, così si provano entrambi
+    strategy:
+      fail-fast: false
+      matrix:
+        macchina: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -67,7 +72,7 @@ jobs:
           sudo losetup -d "$loop"; rm -f /work/copia/*.aes
           ls -ls /work/usb.raw /work/m27/deb /work/m27/stick /work/ovmf-alpine
 
-      - name: Avvii A e D con il QEMU di Alpine (solo testo)
+      - name: Avvii dal disco USB con tre modelli di processore (solo testo)
         run: |
           cd /work
           cat > schermo.py <<'PY'
@@ -84,8 +89,7 @@ jobs:
           printf 'FROM alpine:3.25\nRUN apk add --no-cache qemu-system-x86_64 qemu-img ovmf\n' | sudo docker build -q -t hml-qemu - >/dev/null
           echo "QEMU di Ubuntu: $(qemu-system-x86_64 --version | head -1)"
           echo "QEMU di Alpine: $(sudo docker run --rm hml-qemu qemu-system-x86_64 --version | head -1)"
-          if grep -q AuthenticAMD /proc/cpuinfo; then CPU="EPYC-Rome,kvm=on"; else CPU=host; fi
-          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-) -> -cpu $CPU"
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
           avvia() {  # nome, poi le opzioni di QEMU che cambiano (percorsi sotto /work, firmware di Alpine)
             local nome=$1; shift
             echo "=== avvio $nome"
@@ -106,9 +110,12 @@ jobs:
             sudo docker stop -t 5 "q$nome" >/dev/null 2>&1 || true
             echo "--- $nome: ultime 40 righe della seriale"; sudo tail -n 40 serial-$nome.log
           }
-          cp ovmf-alpine/OVMF_VARS.fd vA.fd; cp ovmf-alpine/OVMF_VARS.fd vD.fd
-          # A: il disco USB scritto dalla live, da solo (come un PC vero)
-          avvia A -drive file=/work/usb.raw,format=raw,if=none,id=usb,snapshot=on -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0
-          # D: come la prova di avvio di anathema-prova
-          avvia D -drive file=/work/m27/stick/stick.img,format=raw,if=none,id=stick,snapshot=on -device usb-storage,bus=xhci.0,port=1,drive=stick,bootindex=0 \
-            -drive file=/work/m27/deb/pipe273.target.qcow2,format=qcow2,if=none,id=target,snapshot=on -device ide-hd,bus=ide.0,drive=target
+          # il disco USB scritto dalla live, da solo (come un PC vero), con tre modelli di processore
+          if grep -q AuthenticAMD /proc/cpuinfo; then modelli="EPYC-Rome,kvm=on Cascadelake-Server-v5,kvm=on host"
+          else modelli="Cascadelake-Server-v5,kvm=on Skylake-Client-v4,kvm=on EPYC-Rome,kvm=on"; fi
+          for CPU in $modelli; do
+            nome=$(printf '%s' "$CPU" | cut -d, -f1)
+            cp ovmf-alpine/OVMF_VARS.fd "v$nome.fd"
+            echo "### -cpu $CPU"
+            avvia "$nome" -drive file=/work/usb.raw,format=raw,if=none,id=usb,snapshot=on -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0
+          done
