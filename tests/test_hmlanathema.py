@@ -455,10 +455,18 @@ class ImportScript(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(body)
 
+            def do_HEAD(self):
+                self.do_GET()
+
             def do_GET(self):
                 seen.append(self.path)
                 port = self.server.server_port
-                if self.path.startswith("/download") and "id=PRIVATO" in self.path:
+                if self.path == "/corto":
+                    self.send_response(301)
+                    self.send_header("Location", "https://drive.google.com/file/d/ABCDEFGHIJKL1234/view?usp=sharing")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                elif self.path.startswith("/download") and "id=PRIVATO" in self.path:
                     self.send("text/html; charset=utf-8", b"<html>Accedi</html>")
                 elif self.path.startswith("/download"):   # the virus-scan warning page, as Google sends it
                     page = (f'<!DOCTYPE html><html><form id="download-form" action="http://127.0.0.1:{port}/vero" '
@@ -483,6 +491,13 @@ class ImportScript(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_bytes(), b"stick")
         self.assertTrue(any(p.startswith("/vero?") for p in seen), "went past the warning page")
+        # a shortened link (tinyurl and the like) that redirects to the Drive share link
+        shutil.rmtree(self.tmp / "w", ignore_errors=True)
+        short = self.run_import("risultato", f"http://127.0.0.1:{server.server_port}/corto", self.key,
+                                extra={"HML_DRIVE_BASE": base})
+        self.assertEqual(short.returncode, 0, short.stdout + short.stderr)
+        self.assertIn("drive.google.com/file/d/ABCDEFGHIJKL1234", short.stdout)
+        self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_bytes(), b"stick")
         private = self.run_import("risultato", "https://drive.google.com/open?id=PRIVATO12345", self.key,
                                   extra={"HML_DRIVE_BASE": base})
         self.assertNotEqual(private.returncode, 0)
