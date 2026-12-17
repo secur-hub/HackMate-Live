@@ -67,7 +67,7 @@ jobs:
           sudo losetup -d "$loop"; rm -f /work/copia/*.aes
           ls -ls /work/usb.raw /work/m27/deb /work/m27/stick /work/ovmf-alpine
 
-      - name: Avvii A e D (solo testo)
+      - name: Avvii A e D con il QEMU di Alpine (solo testo)
         run: |
           cd /work
           cat > schermo.py <<'PY'
@@ -79,32 +79,36 @@ jobs:
           print(f"schermo {w.decode()}x{h.decode()}: {len(set(px[i:i + 3] for i in range(0, len(px), 3 * 97)))} colori, "
                 f"luminosità {sum(px[::97]) / max(1, len(px[::97])) / 255:.2f}")
           PY
-          # su AMD il kernel si ferma con -cpu host: il modello che indica vm.sh di Anathema
+          # QEMU di Alpine 3.25 in un contenitore, come la prova di avvio di anathema-prova (quella arrivata alla sessione
+          # utente girava lì); il QEMU di Ubuntu 24.04 (8.2) si ferma dopo «kdp_core zlib memory» anche su Intel
+          printf 'FROM alpine:3.25\nRUN apk add --no-cache qemu-system-x86_64 qemu-img ovmf\n' | sudo docker build -q -t hml-qemu - >/dev/null
+          echo "QEMU di Ubuntu: $(qemu-system-x86_64 --version | head -1)"
+          echo "QEMU di Alpine: $(sudo docker run --rm hml-qemu qemu-system-x86_64 --version | head -1)"
           if grep -q AuthenticAMD /proc/cpuinfo; then CPU="EPYC-Rome,kvm=on"; else CPU=host; fi
           echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-) -> -cpu $CPU"
-          avvia() {  # nome, poi le opzioni di QEMU che cambiano
+          avvia() {  # nome, poi le opzioni di QEMU che cambiano (percorsi sotto /work, firmware di Alpine)
             local nome=$1; shift
             echo "=== avvio $nome"
-            rm -f mon.sock serial-$nome.log
-            sudo qemu-system-x86_64 -name "$nome" -machine q35,accel=kvm -cpu "$CPU" -m 8G -smp 1 -vga std -display none \
+            sudo rm -f mon.sock serial-$nome.log
+            sudo docker run -d --rm --name "q$nome" --privileged --device /dev/kvm -v /work:/work hml-qemu \
+              qemu-system-x86_64 -name "$nome" -machine q35,accel=kvm,smm=on -cpu "$CPU" -m 8G -smp 1 -vga std -display none \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=/work/v$nome.fd \
               -monitor unix:/work/mon.sock,server,nowait -serial file:/work/serial-$nome.log -no-reboot \
               -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
-              "$@" > qemu-$nome.err 2>&1 &
+              "$@" >/dev/null
             for i in $(seq "$MINUTI"); do
               sleep 60
               echo "screendump /work/s.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 && sleep 1 \
                 && echo "  $i min: $(sudo python3 schermo.py s.ppm), seriale $(sudo wc -l < serial-$nome.log) righe"
             done
-            echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; sleep 2; sudo pkill -f "qemu-system-x86_64 -name $nome" || true
-            echo "--- $nome: errori di QEMU"; cat qemu-$nome.err
-            echo "--- $nome: prime 60 righe della seriale"; sudo head -n 60 serial-$nome.log
-            echo "--- $nome: ultime 60 righe della seriale"; sudo tail -n 60 serial-$nome.log
+            echo "--- $nome: messaggi di QEMU"; sudo docker logs "q$nome" 2>&1 | tail -5
+            sudo docker stop -t 5 "q$nome" >/dev/null 2>&1 || true
+            echo "--- $nome: ultime 40 righe della seriale"; sudo tail -n 40 serial-$nome.log
           }
-          cp /usr/share/OVMF/OVMF_VARS_4M.fd va.fd
-          avvia A -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file=va.fd \
-            -drive file=usb.raw,format=raw,if=none,id=usb,snapshot=on -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0
-          cp ovmf-alpine/OVMF_VARS.fd vd.fd
-          avvia D -machine smm=on -global driver=cfi.pflash01,property=secure,value=on \
-            -drive if=pflash,format=raw,readonly=on,file=ovmf-alpine/OVMF_CODE.fd -drive if=pflash,format=raw,file=vd.fd \
-            -drive file=m27/stick/stick.img,format=raw,if=none,id=stick,snapshot=on -device usb-storage,bus=xhci.0,port=1,drive=stick,bootindex=0 \
-            -drive file=m27/deb/pipe273.target.qcow2,format=qcow2,if=none,id=target,snapshot=on -device ide-hd,bus=ide.0,drive=target
+          cp ovmf-alpine/OVMF_VARS.fd vA.fd; cp ovmf-alpine/OVMF_VARS.fd vD.fd
+          # A: il disco USB scritto dalla live, da solo (come un PC vero)
+          avvia A -drive file=/work/usb.raw,format=raw,if=none,id=usb,snapshot=on -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0
+          # D: come la prova di avvio di anathema-prova
+          avvia D -drive file=/work/m27/stick/stick.img,format=raw,if=none,id=stick,snapshot=on -device usb-storage,bus=xhci.0,port=1,drive=stick,bootindex=0 \
+            -drive file=/work/m27/deb/pipe273.target.qcow2,format=qcow2,if=none,id=target,snapshot=on -device ide-hd,bus=ide.0,drive=target
