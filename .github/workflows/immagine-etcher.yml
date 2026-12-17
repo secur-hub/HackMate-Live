@@ -1,0 +1,106 @@
+# Immagine di Anathema pronta da scrivere con balenaEtcher, per il solo proprietario. Dalla copia personale cifrata
+# (risultato finale di una prova anathema-prova con copia_personale) fa quello che fa «Scrivi sul disco USB» della
+# live, ma su un file: il disco con macOS 27 installato diventa un'immagine raw e nella sua partizione EFI vanno i file
+# del caricatore di Anathema. L'immagine, con un LEGGIMI.txt (utente e password di macOS), viene chiusa in un archivio
+# 7z cifrato (AES-256, nomi compresi) con la password del segreto CHIAVE_PERSONALE: si apre con 7-Zip e si scrive con
+# Etcher su una chiavetta da almeno 64 GB. Contiene software Apple: solo per uso personale, resta 90 giorni.
+name: immagine-etcher
+
+on:
+  workflow_dispatch:
+    inputs:
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "49830567687"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  immagine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      ANATHEMA_REV: b2e6c1d280551fd15cf06b167862e342ffa04d5a
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Controllo della password
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: '[ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }'
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work && sudo chmod 777 /work
+          command -v 7z >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full; }
+          df -h /work
+
+      - name: Copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COPIA_DA: ${{ github.event.inputs.copia_da }}
+        run: gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D /work/copia && ls -lh /work/copia
+
+      - name: Apertura e immagine (come «Scrivi sul disco USB» della live, ma su un file)
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" \
+            -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          sudo docker run --rm -v /work:/work alpine:3.25 sh -c '
+            set -e
+            apk add -q --no-cache qemu-img mtools >/dev/null
+            M=/work/m27; IMG=/work/uscita/anathema-macos27.img
+            mkdir -p /work/uscita /work/esp
+            qemu-img convert -O raw "$M/deb/pipe273.target.qcow2" "$IMG"
+            rm -f "$M/deb/pipe273.target.qcow2"
+            export MTOOLS_SKIP_CHECK=1
+            # come la fase «scrivi» dello script: i file del caricatore nella partizione EFI (p1, a LBA 40 = byte 20480)
+            cd /work/esp && mcopy -s -n -i "$M/stick/stick.img" ::/EFI ::/anathema . && mcopy -s -o -i "$IMG@@20480" EFI anathema ::/
+            mdir -i "$IMG@@20480" ::/EFI/BOOT
+            {
+              echo "macOS 27 con Anathema (progetto di ricerca) - immagine personale, da non condividere"
+              echo
+              echo "1. Scrivi anathema-macos27.img con balenaEtcher su una chiavetta da almeno 64 GB (verra cancellata)."
+              echo "2. Avvia il PC dalla chiavetta: menu di avvio, voce UEFI, Secure Boot disattivato."
+              echo "3. Per entrare in macOS 27:"
+              echo "   utente:   $(cat "$M/credentials/user")"
+              echo "   password: $(cat "$M/credentials/password")"
+              echo
+              echo "Volume di sistema (boot-uuid): $(cat "$M/target_uuid" 2>/dev/null)"
+            } > /work/uscita/LEGGIMI.txt
+            ls -ls /work/uscita'
+          sudo chown -R "$(id -u)" /work/uscita
+
+      - name: Archivio 7z cifrato con la tua password
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          mkdir -p /work/consegna && cd /work/uscita
+          # AES-256 con i nomi dei file cifrati (-mhe=on); compressione veloce, l'immagine è in gran parte vuota
+          7z a -t7z -mx=1 -mmt=on -mhe=on -p"$CHIAVE" /work/consegna/anathema-macos27-etcher.7z anathema-macos27.img LEGGIMI.txt >/dev/null
+          rm -f anathema-macos27.img LEGGIMI.txt
+          ls -lh /work/consegna; sha256sum /work/consegna/*.7z
+
+      - name: Carica l'archivio
+        uses: actions/upload-artifact@v4
+        with:
+          name: PERSONALE-cifrato-anathema-immagine-etcher
+          path: /work/consegna/
+          compression-level: 0
+          retention-days: 90
