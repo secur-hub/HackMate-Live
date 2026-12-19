@@ -30,11 +30,11 @@ The ISO must be written "as is" (image/DD mode), not copied as a file.
   for the mode choose **"Write in DD Image mode"**. Alternatively
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, or from the Terminal
-  `sudo dd if=hackmate-live-1.5.3-x86_64.iso of=/dev/rdiskN bs=4m` (where
+  `sudo dd if=hackmate-live-1.6-x86_64.iso of=/dev/rdiskN bs=4m` (where
   `diskN` is the stick, see `diskutil list`; unmount it first with
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.5.3-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.6-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (where `/dev/sdX` is the stick, see `lsblk`).
 
 Always double-check the disk name: `dd` erases without asking.
@@ -412,8 +412,9 @@ What is needed:
 - **16 GB of RAM**, **Internet** (about 22 GB to download) and **UEFI** boot;
 - a partition of the computer with at least **115 GB free**: Windows (NTFS),
   exFAT or Linux (ext4, XFS, Btrfs), also on an external disk;
-- a **USB disk of at least 40 GB** (a 64 GB stick or an external disk), which
-  will be erased;
+- a **disk of at least 40 GB** to install macOS 27 on, which will be erased
+  completely: a **free SSD or internal disk**, or a 64 GB stick or external USB
+  disk;
 - **hours** of work with the computer on.
 
 How it goes:
@@ -432,10 +433,16 @@ How it goes:
 4. **Build.** Hours. The screen shows the steps done and the one running; you
    can go back to the guide, the build carries on. If it stops, it resumes
    from the interrupted step.
-5. **USB disk.** Pick the disk and retype its name to confirm: the live
-   system writes macOS 27, already installed, and Anathema's loader to it. Boot
-   the PC from it (UEFI entry, Secure Boot off), stop at the login screen or
-   the desktop and send the report (F9 → "Hardware report for Anathema").
+5. **Install on a disk.** "Install on a disk" lists SSDs and internal disks as
+   well as USB ones (never the live system's disk or the work area's). For an
+   internal disk the guide first shows what it holds and warns if Windows is
+   there; then you retype the disk name to confirm. The live system writes
+   macOS 27, already installed, and Anathema's loader to it and, on an internal
+   disk, adds a **"macOS 27 (Anathema)"** entry to the PC's boot menu. Restart
+   (Secure Boot off) and pick that entry, or the USB disk's UEFI entry; note how
+   far it gets and send the report (F9 → "Hardware report for Anathema"). For
+   now the whole disk is used: installing next to Windows on the same disk will
+   come later.
 6. **Cleanup.** "Delete the work area" deletes the file: the space is free
    again.
 

@@ -683,17 +683,18 @@ class AnathemaScreen(StepScreen):
         if st["built"] and st.get("phase") == "scrivi" and prog.get("finished"):
             self._mode = "written"
             self.set_text("#hana-state", "\n".join([
-                f"{s.badge('ok')} " + L("[b]Il disco USB è pronto.[/b]", "[b]The USB disk is ready.[/b]"),
-                L("Avvia questo PC dal disco USB (menu di avvio, voce UEFI), con Secure Boot disattivato. È una "
-                  "prova di ricerca: fermati alla schermata di accesso o alla scrivania, annota fin dove arriva e "
-                  "se tastiera e mouse rispondono, e manda il rapporto (menu F9 → Rapporto hardware per Anathema).",
-                  "Boot this PC from the USB disk (boot menu, UEFI entry) with Secure Boot off. It is a research "
-                  "test: stop at the login screen or the desktop, note how far it gets and whether keyboard and "
-                  "mouse respond, and send the report (F9 menu → Hardware report for Anathema)."),
+                f"{s.badge('ok')} " + L("[b]macOS 27 è sul disco.[/b]", "[b]macOS 27 is on the disk.[/b]"),
+                L("Riavvia e, con Secure Boot disattivato, scegli nel menu di avvio la voce «macOS 27 (Anathema)» "
+                  "(su un disco interno) o la voce UEFI del disco USB. È una prova di ricerca: annota fin dove "
+                  "arriva e se tastiera e mouse rispondono, e manda il rapporto (menu F9 → Rapporto hardware per "
+                  "Anathema).",
+                  "Restart and, with Secure Boot off, pick «macOS 27 (Anathema)» in the boot menu (internal disk) "
+                  "or the USB disk's UEFI entry. It is a research test: note how far it gets and whether keyboard "
+                  "and mouse respond, and send the report (F9 menu → Hardware report for Anathema)."),
                 *self._login_lines(),
                 "", L("Quando hai finito, elimina l'area di lavoro per liberare lo spazio sul disco.",
                       "When you are done, delete the work area to free the space on the disk.")]))
-            primary.label = L("Scrivi su un altro disco USB", "Write to another USB disk")
+            primary.label = L("Installa su un altro disco", "Install on another disk")
             second.label = L("Elimina l'area di lavoro", "Delete the work area")
             second.hidden = False
             return
@@ -704,12 +705,14 @@ class AnathemaScreen(StepScreen):
                                        if st.get("phase") == "importa" else
                                        L("[b]Costruzione finita.[/b]", "[b]Build finished.[/b]")),
                 self._steps_text(prog), "",
-                L(f"Ora serve un disco USB da almeno {hs.human_size(hana.TARGET_BYTES)} (una chiavetta da 64 GB "
-                  "o un disco esterno): verrà cancellato e ci verrà scritto macOS 27 già installato.",
-                  f"Now a USB disk of at least {hs.human_size(hana.TARGET_BYTES)} is needed (a 64 GB stick or an "
-                  "external disk): it will be erased and macOS 27, already installed, written to it."),
+                L(f"Ora macOS 27 va installato su un disco da almeno {hs.human_size(hana.TARGET_BYTES)}: un SSD o "
+                  "un disco interno libero, oppure una chiavetta da 64 GB o un disco esterno. Il disco scelto viene "
+                  "cancellato tutto e ci vanno macOS 27 e il caricatore di Anathema.",
+                  f"Now macOS 27 goes onto a disk of at least {hs.human_size(hana.TARGET_BYTES)}: a free SSD or "
+                  "internal disk, or a 64 GB stick or external disk. The chosen disk is erased completely and gets "
+                  "macOS 27 and Anathema's loader."),
                 *self._login_lines()]))
-            primary.label = L("Scrivi sul disco USB", "Write to the USB disk")
+            primary.label = L("Installa su un disco", "Install on a disk")
             second.label = L("Elimina l'area di lavoro", "Delete the work area")
             second.hidden = False
             return
@@ -978,26 +981,62 @@ class AnathemaScreen(StepScreen):
                              lambda ok: (hana.stop(), self.refresh_state(light=True)) if ok else None)
 
     def _ask_write(self) -> None:
-        disks = hana.usb_targets()
-        if not disks:
-            self._say("warn", L(f"Collega un disco USB da almeno {hs.human_size(hana.TARGET_BYTES)} (non quello di "
-                                "HackMate-Live) e premi di nuovo.",
-                                f"Plug in a USB disk of at least {hs.human_size(hana.TARGET_BYTES)} (not the "
-                                "HackMate-Live one) and press again."))
+        disks = hana.install_targets()
+        usable = [d for d in disks if d["ok"]]
+        if not usable:
+            others = "; ".join(f"{d['dev']}: {d['why']}" for d in disks)
+            self._say("warn", L(f"Nessun disco adatto: serve un SSD, un disco interno o una chiavetta da almeno "
+                                f"{hs.human_size(hana.TARGET_BYTES)}, diverso da quello di HackMate-Live e da quello "
+                                f"dell'area di lavoro. {others}",
+                                f"No suitable disk: an SSD, internal disk or stick of at least "
+                                f"{hs.human_size(hana.TARGET_BYTES)} is needed, other than HackMate-Live's and the work "
+                                f"area's. {others}"))
             return
-        choices = [(d["dev"], f"{d['dev']}  {d['model']}  ({hs.human_size(d['size'])})") for d in disks]
+        kinds = {"usb": L("USB", "USB"), "nvme": L("interno NVMe", "internal NVMe"),
+                 "sata": L("interno SATA", "internal SATA")}
+
+        def label(d: dict) -> str:
+            text = f"{d['dev']}  {d['model']}  ({hs.human_size(d['size'])}, {kinds[d['kind']]})"
+            if d["windows"]:
+                text += L("  —  ATTENZIONE: contiene Windows o dati NTFS", "  —  WARNING: holds Windows or NTFS data")
+            return text
+        choices = [(d["dev"], label(d)) for d in usable]
+
+        def type_name(d: dict) -> None:
+            self.app.push_screen(TypeModal(
+                L(f"Cancellare {d['dev']}?", f"Erase {d['dev']}?"),
+                L(f"Tutto il contenuto di {d['dev']} verrà cancellato. Per confermare scrivi il suo nome: {d['name']}",
+                  f"Everything on {d['dev']} will be erased. To confirm, type its name: {d['name']}"),
+                d["name"], L("Cancella e installa", "Erase and install")),
+                lambda ok: self._write(d["dev"]) if ok else None)
 
         def chosen(dev: str) -> None:
-            if not dev:
+            d = next((x for x in usable if x["dev"] == dev), None)
+            if not d:
                 return
-            name = dev.rsplit("/", 1)[-1]
-            self.app.push_screen(TypeModal(
-                L(f"Cancellare {dev}?", f"Erase {dev}?"),
-                L(f"Tutto il contenuto di {dev} verrà cancellato. Per confermare scrivi il suo nome: {name}",
-                  f"Everything on {dev} will be erased. To confirm, type its name: {name}"),
-                name, L("Cancella e scrivi", "Erase and write")),
-                lambda ok: self._write(dev) if ok else None)
-        self.app.push_screen(ChoiceModal(L("Su quale disco USB?", "Which USB disk?"), choices), chosen)
+            if d["usb"]:
+                type_name(d)
+                return
+            # un disco interno: prima si dice chiaramente cosa c'è sopra e cosa succede
+            now = ", ".join(d["contents"]) or L("nessuna partizione", "no partitions")
+            text = L(f"{d['dev']} ({d['model']}, {hs.human_size(d['size'])}) è un disco DENTRO il computer.\n"
+                     f"Ora contiene: {now}.\n"
+                     "Verrà cancellato TUTTO e ci andranno macOS 27 e il caricatore di Anathema; nel menu di avvio "
+                     "comparirà «macOS 27 (Anathema)».",
+                     f"{d['dev']} ({d['model']}, {hs.human_size(d['size'])}) is a disk INSIDE the computer.\n"
+                     f"It now holds: {now}.\n"
+                     "EVERYTHING on it will be erased and macOS 27 with Anathema's loader written to it; the boot "
+                     "menu will show «macOS 27 (Anathema)».")
+            if d["windows"]:
+                text += "\n" + L("ATTENZIONE: su questo disco c'è Windows o ci sono dati NTFS. Se è il disco da cui "
+                                 "avvii Windows, Windows non partirà più.",
+                                 "WARNING: this disk holds Windows or NTFS data. If it is the disk Windows starts "
+                                 "from, Windows will no longer start.")
+            self.app.push_screen(ConfirmModal(L("Installare su un disco interno?", "Install on an internal disk?"),
+                                              text, L("Continua", "Continue"), danger=True),
+                                 lambda ok: type_name(d) if ok else None)
+        self.app.push_screen(ChoiceModal(L("Su quale disco installare macOS 27?", "Which disk should macOS 27 go on?"),
+                                         choices), chosen)
 
     def _write(self, dev: str) -> None:
         ok, why = hana.start("scrivi", dev)

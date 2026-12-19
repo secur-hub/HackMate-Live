@@ -1033,6 +1033,13 @@ class GuideFlow(unittest.TestCase):
         hana.close_area = lambda: calls.append(("close",))
         hana.remove_area = lambda dev, fs: (calls.append(("remove", dev, fs)), (True, "Area eliminata"))[1]
         hana.usb_targets = lambda: [{"dev": "/dev/sdc", "model": "SanDisk Extreme", "size": 64 * 10**9}]
+        hana.install_targets = lambda: [
+            {"dev": "/dev/sdc", "name": "sdc", "model": "SanDisk Extreme", "size": 64 * 10**9, "usb": True,
+             "kind": "usb", "contents": ["exFAT 64 GB"], "windows": False, "ok": True, "why": ""},
+            {"dev": "/dev/nvme1n1", "name": "nvme1n1", "model": "Samsung 970", "size": 500 * 10**9, "usb": False,
+             "kind": "nvme", "contents": ["NTFS (Windows) Dati 500 GB"], "windows": True, "ok": True, "why": ""},
+            {"dev": "/dev/nvme0n1", "name": "nvme0n1", "model": "Samsung 980", "size": 1000 * 10**9, "usb": False,
+             "kind": "nvme", "contents": [], "windows": True, "ok": False, "why": "qui c'è l'area di lavoro"}]
         hana.personal_copies = lambda: list(copies or [])
         hana.start_import = lambda copy, pw: (calls.append(("import", copy["kind"], copy["path"], pw)), (True, ""))[1]
         hana.start_import_url = lambda url, kind, pw: (calls.append(("import-url", kind, url, pw)), (True, ""))[1]
@@ -1153,6 +1160,38 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.4)
         self._run(go())
         self.assertIn(("start", "scrivi", "/dev/sdc", False), calls)
+
+    def test_anathema_install_on_an_internal_disk(self):
+        guide = self.guide
+        calls = self._hana(opened=True, built=True, phase="importa", progress={"finished": True})
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(120, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                self.assertEqual(str(app.screen.query_one("#primary").label), "Installa su un disco")
+                app.screen.query_one("#primary").press()
+                await pilot.pause(0.4)
+                lst = app.screen.query_one("#choices")
+                self.assertEqual(lst.option_count, 2, "the work area's disk is never offered")
+                self.assertIn("interno NVMe", str(lst.get_option_at_index(1).prompt))
+                self.assertIn("ATTENZIONE", str(lst.get_option_at_index(1).prompt))
+                await pilot.press("down", "enter")
+                await pilot.pause(0.4)
+                self.assertIsInstance(app.screen, guide.ConfirmModal)      # internal: what is on it, first
+                text = self._texts(app.screen)
+                self.assertIn("DENTRO il computer", text)
+                self.assertIn("NTFS (Windows) Dati 500 GB", text)
+                self.assertIn("Windows non partirà più", text)
+                app.screen.query_one("#yes").press()
+                await pilot.pause(0.4)
+                self.assertIsInstance(app.screen, guide.TypeModal)
+                app.screen.query_one("#typed").value = "nvme1n1"
+                app.screen.query_one("#yes").press()
+                await pilot.pause(0.4)
+        self._run(go())
+        self.assertIn(("start", "scrivi", "/dev/nvme1n1", False), calls)
 
     def test_anathema_little_memory_can_still_use_a_copy(self):
         guide = self.guide
@@ -1314,7 +1353,7 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.5)
                 await self._open_hana(app, pilot)
                 text = self._texts(app.screen)
-                self.assertIn("Il disco USB è pronto", text)
+                self.assertIn("macOS 27 è sul disco", text)
                 self.assertIn("Rapporto hardware per Anathema", text)
                 app.screen.query_one("#second").press()
                 await pilot.pause(0.4)

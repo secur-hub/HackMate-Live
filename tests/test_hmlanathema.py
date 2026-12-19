@@ -258,6 +258,9 @@ class Build(Base):
         # il KDK si estrae una volta sola: a una ripresa «kdk extract» rifiuterebbe la cartella già piena
         self.assertIn("if fatto kdk; then", text)
         self.assertLess(text.index("segna() {"), text.index("passo kdk"))
+        # installazione su un disco interno: voce «macOS 27 (Anathema)» nel menu di avvio, non per le chiavette USB
+        self.assertIn('efibootmgr -c -d "$DEV" -p 1 -L "macOS 27 (Anathema)"', text)
+        self.assertLess(text.index('!= usb ]'), text.index("efibootmgr -c"))
         # la prova di avvio in QEMU: l'OVMF di Alpine richiede SMM (senza, schermo nero dall'inizio)
         self.assertIn('M27_QEMU_EXTRA="-machine smm=on -global driver=cfi.pflash01,property=secure,value=on"', text)
         # programmi ricompilati della copia personale rimessi al loro posto prima del passo 40
@@ -268,6 +271,23 @@ class Build(Base):
         for block in workflow.split("- name: ")[1:]:
             if "name: PERSONALE" in block and "upload-artifact" in block:
                 self.assertIn("retention-days: 90 ", block)
+
+    def test_install_targets_include_internal_disks(self):
+        hana.save_state(dev="/dev/nvme0n1p3", fstype="ntfs")
+        by = {d["dev"]: d for d in hana.install_targets()}
+        self.assertNotIn("/dev/sda", by, "never the live system's disk")
+        self.assertFalse(by["/dev/nvme0n1"]["ok"])
+        self.assertIn("area di lavoro", by["/dev/nvme0n1"]["why"])
+        self.assertTrue(by["/dev/nvme0n1"]["windows"])
+        usb = by["/dev/sdb"]
+        self.assertTrue(usb["ok"] and usb["usb"])
+        self.assertEqual(usb["kind"], "usb")
+        self.assertEqual(usb["contents"], ["exFAT 500 GB"])
+        hana.save_state(dev="/dev/sdb1", fstype="exfat")    # area on the USB disk: the internal one is free now
+        by = {d["dev"]: d for d in hana.install_targets()}
+        self.assertTrue(by["/dev/nvme0n1"]["ok"])
+        self.assertEqual(by["/dev/nvme0n1"]["kind"], "nvme")
+        self.assertFalse(by["/dev/sdb"]["ok"])
 
     def test_usb_targets(self):
         hs_usb = hs.usb_disks
