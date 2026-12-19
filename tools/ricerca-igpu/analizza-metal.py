@@ -195,6 +195,14 @@ def class_dump(dsc, image, tag):
         if line.startswith("@end"):
             cur = None
             continue
+        m = re.match(r"\s*([-+])\[(\w+)(?:\(\w*\))? ([^\]]+)\]", line)   # formato di ipsw: -[Classe metodo:]
+        if m:
+            owner = cur if cur in res and not line.lstrip().startswith(("-[" + m.group(2), "+[" + m.group(2))) else m.group(2)
+            if owner == m.group(2) and owner not in res:
+                res[owner] = ("", set())
+            if owner in res:
+                res[owner][1].add(m.group(1) + m.group(3).strip())
+            continue
         m = re.search(r"(?:^|[\s*/])([-+])\s*\(([^)]*(?:\([^)]*\))?[^)]*)\)\s*([A-Za-z_][^;{]*)", line)
         if cur and m:
             rest = re.sub(r"\([^()]*(?:\([^()]*\)[^()]*)*\)", " ", m.group(3))   # via i tipi degli argomenti
