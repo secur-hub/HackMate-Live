@@ -160,6 +160,9 @@ def lib_path(short, used):
     return None
 
 
+SHOWN = set()
+
+
 def class_dump(dsc, image, tag):
     """{classe: (superclasse, {metodi})} da ipsw class-dump (vuoto se non riesce)."""
     os.makedirs(os.path.join(A.work, tag), exist_ok=True)
@@ -171,6 +174,12 @@ def class_dump(dsc, image, tag):
         with open(out_file, "w") as f:
             f.write(text if rc == 0 else "")
     text = open(out_file).read()
+    if text and out_file not in SHOWN and len(SHOWN) < 2:
+        SHOWN.add(out_file)
+        sample = [l for l in text.splitlines() if l.strip()][:12]
+        say("      (esempio di class-dump, " + os.path.basename(image) + "):")
+        for l in sample:
+            say("         | " + l[:160])
     res, cur = {}, None
     for line in text.splitlines():
         m = re.match(r"@interface (\w+)\s*:\s*(\w+)", line)
@@ -186,9 +195,11 @@ def class_dump(dsc, image, tag):
         if line.startswith("@end"):
             cur = None
             continue
-        m = re.match(r"\s*([-+])\s*\([^)]*\)\s*([\w:]+(?:\s*\([^)]*\)\s*\w+\s*[\w:]*)*)", line)
+        m = re.search(r"(?:^|[\s*/])([-+])\s*\(([^)]*(?:\([^)]*\))?[^)]*)\)\s*([A-Za-z_][^;{]*)", line)
         if cur and m:
-            sel = "".join(re.findall(r"(\w+:)", m.group(2))) or m.group(2).split()[0]
+            rest = re.sub(r"\([^()]*(?:\([^()]*\)[^()]*)*\)", " ", m.group(3))   # via i tipi degli argomenti
+            parts = re.findall(r"([A-Za-z_]\w*):", rest)
+            sel = "".join(p + ":" for p in parts) if parts else rest.split()[0]
             res[cur][1].add(m.group(1) + sel)
     return res
 
