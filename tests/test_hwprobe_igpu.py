@@ -1,0 +1,152 @@
+"""Grafica Intel nel rapporto per Anathema: OpRegion, tabella video del BIOS (VBT), convertitore LSPCON."""
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+LIB = Path(__file__).resolve().parent.parent / "rootfs-overlay/usr/local/lib/hackmate-live"
+sys.path.insert(0, str(LIB))
+
+from hwprobe import i18n, igpu  # noqa: E402
+
+ASLS = 0x7A000000
+
+
+def child(dtype, dvo_port, aux, lspcon=False, hdmi=False, dp=False, size=38):
+    c = bytearray(size)
+    struct.pack_into("<HH", c, 0, 0x100 + dvo_port, dtype)
+    c[16] = dvo_port
+    c[19] = 0x05
+    c[23] = 4 if lspcon else 0
+    c[24] = (1 if hdmi else 0) | (2 if dp else 0)
+    c[25] = aux
+    return bytes(c)
+
+
+def vbt(children, version=221):
+    """Una VBT come quelle vere: intestazione $VBT, BDB con un blocco qualsiasi e poi il blocco 2."""
+    csize = len(children[0])
+    gen = bytes([0x02, 0, 0, 0, csize]) + b"".join(children)
+    blocks = bytes([1]) + struct.pack("<H", 4) + b"\x00" * 4          # blocco 1, da saltare
+    blocks += bytes([2]) + struct.pack("<H", len(gen)) + gen
+    bdb = b"BIOS_DATA_BLOCK " + struct.pack("<HHH", version, 22, 22 + len(blocks)) + blocks
+    head = bytearray(48)
+    head[:20] = b"$VBT KABYLAKE      "[:20].ljust(20, b" ")
+    struct.pack_into("<HHH", head, 20, 100, 48, 48 + len(bdb))
+    struct.pack_into("<I", head, 28, 48)
+    return bytes(head) + bdb
+
+
+def opregion(vbt_bytes, rvda=0, rvds=0, major=2, minor=1):
+    op = bytearray(8192)
+    op[:16] = b"IntelGraphicsMem"
+    struct.pack_into("<I", op, 16, 8)
+    op[22], op[23] = minor, major
+    struct.pack_into("<QI", op, 0x300 + 186, rvda, rvds)
+    if not rvda:
+        op[0x400:0x400 + len(vbt_bytes)] = vbt_bytes
+    return bytes(op)
+
+
+NUC8 = [child(0x60D6, 1, 0x10, lspcon=True, hdmi=True, dp=True),     # HDMI B con LSPCON
+        child(0x68C6, 8, 0x20, dp=True)]                              # DisplayPort C (USB-C)
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="hml-igpu-t-"))
+        self.addCleanup(shutil.rmtree, self.root, True)
+        i18n.set_language("it")
+
+    def machine(self, op: bytes, extra: dict | None = None, asls: int = ASLS):
+        dev = self.root / "sys/bus/pci/devices/0000:00:02.0"
+        dev.mkdir(parents=True)
+        for k, v in {"vendor": "0x8086", "device": "0x3ea5", "class": "0x030000", "subsystem_vendor": "0x8086",
+                     "subsystem_device": "0x2074", "revision": "0x01"}.items():
+            (dev / k).write_text(v + "\n")
+        cfg = bytearray(256)
+        struct.pack_into("<I", cfg, 0xFC, asls)
+        (dev / "config").write_bytes(bytes(cfg))
+        mem = self.root / "dev/mem"
+        mem.parent.mkdir(parents=True)
+        with open(mem, "wb") as fh:                      # file sparso: solo le zone scritte occupano spazio
+            fh.seek(asls)
+            fh.write(op)
+            for addr, data in (extra or {}).items():
+                fh.seek(addr)
+                fh.write(data)
+        return str(mem)
+
+
+class Parse(Fixture):
+    def test_nuc8_ports_and_lspcon(self):
+        out = igpu.parse_vbt(vbt(NUC8))
+        self.assertEqual(out["version"], 221)
+        hdmi, dp = out["children"]
+        self.assertEqual((hdmi["port"], hdmi["aux"], hdmi["lspcon"], hdmi["hdmi"], hdmi["dp"]), ("HDMI B", "B", True, True, True))
+        self.assertEqual((dp["port"], dp["aux"], dp["lspcon"], dp["hdmi"]), ("DP C", "C", False, False))
+
+    def test_old_vbt_has_no_lspcon_bit(self):
+        out = igpu.parse_vbt(vbt(NUC8, version=180))
+        self.assertFalse(out["children"][0]["lspcon"], "the LSPCON bit exists only from version 192")
+
+    def test_garbage_is_an_error_not_an_exception(self):
+        self.assertIn("error", igpu.parse_vbt(b"x" * 100))
+        self.assertIn("error", igpu.parse_vbt(b"$VBT" + b"\0" * 60))
+
+
+class Collect(Fixture):
+    def test_mailbox4(self):
+        mem = self.machine(opregion(vbt(NUC8), major=2, minor=0))
+        doc = igpu.collect(str(self.root), mem)
+        self.assertEqual(doc["vbt_source"], "mailbox 4")
+        self.assertEqual(doc["gpu"]["device"], "0x3ea5")
+        self.assertTrue(doc["vbt"]["children"][0]["lspcon"])
+        text = igpu.render_text(doc)
+        self.assertIn("HDMI B: HDMI/DisplayPort (canale AUX B, convertitore LSPCON", text)
+        self.assertIn("ha bisogno di una correzione", text)
+
+    def test_rvda_relative_from_opregion_2_1(self):
+        big = vbt(NUC8)
+        mem = self.machine(opregion(big, rvda=0x10000, rvds=len(big)), extra={ASLS + 0x10000: big})
+        doc = igpu.collect(str(self.root), mem)
+        self.assertEqual(doc["vbt_source"], "RVDA")
+        self.assertEqual(len(doc["vbt"]["children"]), 2)
+
+    def test_no_opregion(self):
+        mem = self.machine(b"\0" * 8192)
+        doc = igpu.collect(str(self.root), mem)
+        self.assertEqual(doc["errors"], ["OpRegion"])
+        self.assertIn("non letta: OpRegion", igpu.render_text(doc))
+
+    def test_no_intel_gpu(self):
+        self.assertEqual(igpu.collect(str(self.root), "/nonexistent"), {})
+
+    def test_files(self):
+        doc = igpu.collect(str(self.root), self.machine(opregion(vbt(NUC8))))
+        out = self.root / "out"
+        files = igpu.write_files(doc, str(out))
+        self.assertEqual(sorted(os.path.basename(f) for f in files), ["grafica-intel.json", "grafica-intel.txt", "vbt.bin"])
+        self.assertEqual((out / "vbt.bin").read_bytes()[:4], b"$VBT")
+        self.assertNotIn("vbt_b64", json.loads((out / "grafica-intel.json").read_text()))
+
+    def test_in_the_anathema_report(self):
+        self.machine(opregion(vbt(NUC8)))
+        out = self.root / "rapporto"
+        env = dict(os.environ, PYTHONPATH=str(LIB), HML_LANG="it")
+        proc = subprocess.run([sys.executable, "-m", "hwprobe", "--root", str(self.root), "--anathema", "--json",
+                               "--anathema-out", str(out)], capture_output=True, text=True, env=env, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        rep = json.loads(proc.stdout)
+        self.assertIn("GRAFICA INTEL", rep["text"])
+        self.assertTrue(rep["igpu"]["vbt"]["children"][0]["lspcon"])
+        self.assertIn(str(out / "vbt.bin"), rep["files"])
+
+
+if __name__ == "__main__":
+    unittest.main()

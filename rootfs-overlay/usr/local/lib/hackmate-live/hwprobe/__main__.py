@@ -16,7 +16,7 @@ import json
 import os
 import sys
 
-from . import anathema, i18n, upstream
+from . import anathema, i18n, igpu, upstream
 from .checks import run_checks, worst_level
 from .collect import collect
 from .i18n import N_, _
@@ -171,15 +171,19 @@ def _run_anathema(args: argparse.Namespace, facts: dict) -> int:
     """The Anathema report on its own: it needs no HackMate scan, so it is quick."""
     rep = anathema.report(facts, args.anathema_compat,
                           version=None if os.path.abspath(args.root) == "/" else "")
+    # la grafica Intel (tabella video del BIOS, convertitore LSPCON) per la ricerca sui driver di Tahoe
+    gfx = igpu.collect(args.root, os.path.join(args.root, "dev/mem"))
+    if gfx:
+        rep["igpu"] = {k: v for k, v in gfx.items() if k != "vbt_b64"}
     if args.anathema_out:
-        rep["files"] = anathema.write_files(rep, args.anathema_out)
-    rep["text"] = anathema.render_text(rep)
+        rep["files"] = anathema.write_files(rep, args.anathema_out) + igpu.write_files(gfx, args.anathema_out)
+    rep["text"] = anathema.render_text(rep) + ("\n\n" + igpu.render_text(gfx) if gfx else "")
     rep["instructions"] = anathema.instructions()
     if args.json:
         json.dump(rep, sys.stdout, indent=2, ensure_ascii=False)
         print()
         return 0
-    print(anathema.render_text(rep))
+    print(rep["text"])
     print(anathema.instructions())
     print()
     print(_("Collegamento alla segnalazione già compilata:"))
