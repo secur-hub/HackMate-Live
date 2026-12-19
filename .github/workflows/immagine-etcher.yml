@@ -46,7 +46,10 @@ jobs:
           sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
           sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work && sudo chmod 777 /work
           # il 7-Zip ufficiale (7zz), lo stesso programma di Windows: la password passa uguale anche con lettere accentate
-          sudo apt-get update -qq && sudo apt-get install -y -qq 7zip >/dev/null && 7zz | head -2
+          sudo apt-get update -qq && sudo apt-get install -y -qq 7zip p7zip-full >/dev/null || true
+          Z=$(command -v 7zz || command -v 7z) || { echo "::error::7-Zip non installato"; exit 1; }
+          echo "7-Zip: $Z"; "$Z" i | head -3 || true
+          echo "SETTE_ZIP=$Z" >> "$GITHUB_ENV"
           df -h /work
 
       - name: Copia personale cifrata
@@ -98,9 +101,9 @@ jobs:
           if [ -n "$ETCHER" ]; then CHIAVE=$ETCHER; echo "password dell'archivio: segreto CHIAVE_ETCHER"
           else CHIAVE=$PERSONALE; echo "password dell'archivio: segreto CHIAVE_PERSONALE"; fi
           # AES-256 con i nomi dei file cifrati (-mhe=on); compressione veloce, l'immagine è in gran parte vuota
-          LC_ALL=C.UTF-8 7zz a -t7z -mx=1 -mmt=on -mhe=on -p"$CHIAVE" /work/consegna/anathema-macos27-etcher.7z anathema-macos27.img LEGGIMI.txt >/dev/null
+          LC_ALL=C.UTF-8 "$SETTE_ZIP" a -t7z -mx=1 -mmt=on -mhe=on -p"$CHIAVE" /work/consegna/anathema-macos27-etcher.7z anathema-macos27.img LEGGIMI.txt >/dev/null
           # prova: l'archivio si apre con la stessa password
-          LC_ALL=C.UTF-8 7zz t -p"$CHIAVE" /work/consegna/anathema-macos27-etcher.7z | tail -3
+          LC_ALL=C.UTF-8 "$SETTE_ZIP" t -p"$CHIAVE" /work/consegna/anathema-macos27-etcher.7z | tail -3
           rm -f anathema-macos27.img LEGGIMI.txt
           ls -lh /work/consegna; sha256sum /work/consegna/*.7z
 
