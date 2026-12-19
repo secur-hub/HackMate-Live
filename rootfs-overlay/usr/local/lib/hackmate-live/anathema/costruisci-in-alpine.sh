@@ -75,7 +75,7 @@ if [ "$FASE" = importa ]; then
 	TIPO=${2:?serve il tipo: risultato o programmi}; FILE=${3:?serve il file della copia}
 	[ -n "${HML_CHIAVE:-}" ] || { echo "manca la password (HML_CHIAVE)"; exit 2; }
 	for t in python3 openssl zstd curl; do
-		command -v $t >/dev/null || { passo importa-pacchetti apk add --no-cache python3 openssl zstd tar curl; break; }
+		command -v $t >/dev/null || { passo importa-pacchetti apk add --no-cache python3 openssl zstd tar curl efibootmgr; break; }
 	done
 	SCARICATA=""
 	case $FILE in
@@ -193,7 +193,7 @@ if [ "$FASE" = scrivi ]; then
 	[ -b "$DEV" ] || { echo "$DEV non è un disco"; exit 2; }
 	# dopo una copia personale importata la costruzione non c'è stata: gli attrezzi vanno installati qui
 	for t in qemu-img sgdisk mcopy python3 blockdev; do
-		command -v $t >/dev/null || { passo usb-pacchetti apk add --no-cache qemu-img sgdisk mtools python3 util-linux; break; }
+		command -v $t >/dev/null || { passo usb-pacchetti apk add --no-cache qemu-img sgdisk mtools python3 util-linux efibootmgr; break; }
 	done
 	[ -f "$DISK" ] && [ -f "$STICK" ] || { echo "manca il disco costruito ($DISK) o il caricatore ($STICK)"; exit 2; }
 	need=$(qemu-img info --output=json "$DISK" | python3 -c 'import json,sys; print(json.load(sys.stdin)["virtual-size"])')
@@ -205,6 +205,19 @@ if [ "$FASE" = scrivi ]; then
 	passo usb-caricatore bash -c "export MTOOLS_SKIP_CHECK=1; cd '$W/esp' && mcopy -s -n -i '$STICK' ::/EFI ::/anathema . && \
 		mcopy -s -o -i '$DEV@@20480' EFI anathema ::/ && mdir -i '$DEV@@20480' ::/EFI/BOOT"
 	sync
+	# su un disco interno (SSD, NVMe, SATA) anche una voce nel menu di avvio del PC; una chiavetta USB si avvia comunque
+	# dalla voce UEFI del disco. Se non si riesce, il disco resta avviabile dal menu di avvio del firmware.
+	if [ "$(lsblk -dno TRAN "$DEV" 2>/dev/null | tr -d ' ')" != usb ] && [ -d /sys/firmware/efi ]; then
+		command -v efibootmgr >/dev/null || apk add -q --no-cache efibootmgr >/dev/null 2>&1 || true
+		if [ -d /sys/firmware/efi/efivars ] && ! mountpoint -q /sys/firmware/efi/efivars; then
+			mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
+		fi
+		if efibootmgr -c -d "$DEV" -p 1 -L "macOS 27 (Anathema)" -l '\EFI\BOOT\BOOTX64.EFI' >/dev/null 2>&1; then
+			log "voce di avvio «macOS 27 (Anathema)» aggiunta"
+		else
+			log "voce di avvio non aggiunta: si sceglie il disco dal menu di avvio del PC"
+		fi
+	fi
 	log "fatto: disco scritto su $DEV"
 	exit 0
 fi
@@ -213,7 +226,7 @@ fi
 log "Alpine $(cat /etc/alpine-release), $(nproc) processori, $(free -g | awk '/Mem:/{print $2}') GB di RAM"
 passo pacchetti apk add --no-cache bash coreutils util-linux findutils grep sed gawk procps-ng \
 	python3 gcc clang lld llvm git make zstd xz tar mtools dosfstools curl musl-dev openssl-dev pkgconf \
-	e2fsprogs rustup file sgdisk qemu-system-x86_64 qemu-img ovmf socat netpbm imagemagick
+	e2fsprogs rustup file sgdisk qemu-system-x86_64 qemu-img ovmf socat netpbm imagemagick efibootmgr
 # la versione di Rust e il bersaglio UEFI li fissa il file rust-toolchain.toml del progetto
 passo rust bash -c 'rustup-init -y --profile minimal --default-toolchain none && . "$HOME/.cargo/env" && cd '"$SRC"' && rustup toolchain install'
 . "$HOME/.cargo/env"

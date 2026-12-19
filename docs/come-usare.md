@@ -30,11 +30,11 @@ La ISO va scritta "così com'è" (modalità immagine/DD), non copiata come file.
   la modalità scegli **«Scrivi in modalità Immagine DD»**. In alternativa
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, oppure dal Terminale
-  `sudo dd if=hackmate-live-1.5.3-x86_64.iso of=/dev/rdiskN bs=4m` (dove
+  `sudo dd if=hackmate-live-1.6-x86_64.iso of=/dev/rdiskN bs=4m` (dove
   `diskN` è la chiavetta, vedi `diskutil list`; smontala prima con
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.5.3-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.6-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (dove `/dev/sdX` è la chiavetta, vedi `lsblk`).
 
 Controlla sempre due volte il nome del disco: `dd` cancella senza chiedere.
@@ -412,8 +412,9 @@ Cosa serve:
 - **16 GB di RAM**, **Internet** (circa 22 GB da scaricare) e avvio **UEFI**;
 - una partizione del computer con almeno **115 GB liberi**: Windows (NTFS),
   exFAT oppure Linux (ext4, XFS, Btrfs), anche su un disco esterno;
-- un **disco USB da almeno 40 GB** (una chiavetta da 64 GB o un disco
-  esterno), che verrà cancellato;
+- un **disco da almeno 40 GB** su cui installare macOS 27, che verrà cancellato
+  tutto: un **SSD o un disco interno libero**, oppure una chiavetta da 64 GB o un
+  disco esterno USB;
 - **ore** di lavoro con il computer acceso.
 
 Come procede:
@@ -432,11 +433,16 @@ Come procede:
 4. **Costruzione.** Ore. La schermata mostra i passi fatti e quello in
    corso; si può tornare alla guida, la costruzione continua. Se si ferma, si
    riprende dal passo interrotto.
-5. **Disco USB.** Scegli il disco e riscrivine il nome per confermare: la
-   live ci scrive macOS 27 già installato e il caricatore di Anathema. Avvia il
-   PC da lì (voce UEFI, Secure Boot disattivato), fermati alla schermata di
-   accesso o alla scrivania e manda il rapporto (F9 → «Rapporto hardware per
-   Anathema»).
+5. **Installazione su un disco.** «Installa su un disco» elenca gli SSD e i
+   dischi interni e quelli USB (mai il disco della live né quello dell'area di
+   lavoro). Per un disco interno la guida mostra prima cosa contiene e avvisa se
+   c'è Windows; poi si riscrive il nome del disco per confermare. La live ci
+   scrive macOS 27 già installato e il caricatore di Anathema e, su un disco
+   interno, aggiunge la voce **«macOS 27 (Anathema)»** al menu di avvio del PC.
+   Riavvia (Secure Boot disattivato) e scegli quella voce, o la voce UEFI del
+   disco USB; annota fin dove arriva e manda il rapporto (F9 → «Rapporto
+   hardware per Anathema»). Per ora il disco viene usato tutto: l'installazione
+   accanto a Windows sullo stesso disco arriverà più avanti.
 6. **Pulizia.** «Elimina l'area di lavoro» cancella il file: lo spazio torna
    libero.
 
