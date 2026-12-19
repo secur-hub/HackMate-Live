@@ -68,7 +68,11 @@ jobs:
           rclone version | head -1
           # configurazione solo in memoria (variabili d'ambiente), niente file con il permesso sul disco
           export RCLONE_CONFIG_DRIVE_TYPE=drive RCLONE_CONFIG_DRIVE_SCOPE=drive RCLONE_CONFIG_DRIVE_TOKEN="$TOKEN"
-          rclone copy "$RUNNER_TEMP/copia" "drive:$CARTELLA" --drive-chunk-size 256M --transfers 2 --stats 60s --stats-one-line -v 2>&1 \
-            | grep -v -i token
+          # Google a volte risponde 429 («richieste automatiche») agli indirizzi dei centri dati: più tentativi, più lenti
+          set -o pipefail
+          rclone copy "$RUNNER_TEMP/copia" "drive:$CARTELLA" --drive-chunk-size 64M --transfers 1 --tpslimit 2 \
+            --retries 6 --retries-sleep 60s --low-level-retries 30 --stats 60s --stats-one-line -v 2>&1 \
+            | grep -v -i -E 'token|<html|<body|<div|font face' \
+            || { echo "::error::La copia su Google Drive non è riuscita (vedi sopra): si può rilanciare."; exit 1; }
           rclone lsl "drive:$CARTELLA"
-          echo "Fatto: in Google Drive, cartella «$CARTELLA». Condividi il file .aes con «Chiunque abbia il link» e accorcia il link."
+          echo "Fatto: in Google Drive, cartella «$CARTELLA». Il file è nella cartella: per la live condividilo con «Chiunque abbia il link»; per Etcher basta scaricarlo."
