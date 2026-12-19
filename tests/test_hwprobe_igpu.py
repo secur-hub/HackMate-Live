@@ -91,6 +91,13 @@ class Parse(Fixture):
         self.assertEqual((hdmi["port"], hdmi["aux"], hdmi["lspcon"], hdmi["hdmi"], hdmi["dp"]), ("HDMI B", "B", True, True, True))
         self.assertEqual((dp["port"], dp["aux"], dp["lspcon"], dp["hdmi"]), ("DP C", "C", False, False))
 
+    def test_support_bits_empty_like_the_real_nuc8(self):
+        """Nella VBT vera dei NUC8 (BIOS 0087, versione 228) i bit di supporto sono vuoti: conta il tipo 0x60D6."""
+        real = [child(0x60D6, 7, 0x10, lspcon=True), child(0x60D6, 8, 0x20)]
+        b, c = igpu.parse_vbt(vbt(real, version=228))["children"]
+        self.assertEqual((b["port"], b["hdmi"], b["dp"], b["lspcon"], b["aux"]), ("DP B", True, True, True, "B"))
+        self.assertEqual((c["hdmi"], c["dp"], c["lspcon"]), (True, True, False))
+
     def test_old_vbt_has_no_lspcon_bit(self):
         out = igpu.parse_vbt(vbt(NUC8, version=180))
         self.assertFalse(out["children"][0]["lspcon"], "the LSPCON bit exists only from version 192")
