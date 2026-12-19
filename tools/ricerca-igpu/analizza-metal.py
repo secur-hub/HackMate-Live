@@ -281,38 +281,41 @@ def main():
             if len(syms) > 25:
                 say(f"           ... e altri {len(syms) - 25}")
 
-    # 4. Objective-C: le classi madri del driver (in Metal, IOGPU...) hanno ancora i metodi di Tahoe?
-    say("\n== 4. Classi madri Objective-C (metodi in Tahoe -> macOS 27)")
+    # 4. Objective-C: le classi di Metal, IOGPU... che il driver usa o da cui deriva hanno ancora i metodi di Tahoe?
+    say("\n== 4. Classi Objective-C esterne usate dal driver (metodi in Tahoe -> macOS 27)")
+    from_cache = set(in_cache)
     for t, p in targets.items():
-        own = class_dump(None, p, "tahoe")
-        supers = sorted({s for s, _ in own.values() if s and s not in own})
-        say(f"   {os.path.basename(t)}: {len(own)} classi proprie, classi madri esterne: {', '.join(supers) or '-'}")
-        for sup in supers:
-            sym = f"_OBJC_CLASS_$_{sup}"
-            lib = next((l for l, ss in undefined_by_lib(p).items() if sym in ss), None)
-            full = lib_path(lib, dylibs_used(p)) if lib else None
+        by_lib = undefined_by_lib(p)
+        used = dylibs_used(p)
+        ext_classes = sorted((s[len("_OBJC_CLASS_$_"):], lib) for lib, ss in by_lib.items() for s in ss
+                             if s.startswith("_OBJC_CLASS_$_"))
+        if not ext_classes:
+            continue
+        own = class_dump(d26, t, "tahoe") if t in from_cache else class_dump(None, p, "tahoe")
+        supers = {sup for sup, _ in own.values()}
+        say(f"   {os.path.basename(t)}: {len(own)} classi proprie, {len(ext_classes)} classi esterne")
+        for cls, lib in ext_classes:
+            full = lib_path(lib, used)
             if not full:
-                say(f"      {sup}: libreria non trovata")
+                say(f"      {cls}: libreria {lib} non trovata"); continue
+            old, new = class_dump(d26, full, "tahoe"), class_dump(d27, full, "m27")
+            def chain(d, c):
+                ms, seen = set(), set()
+                while c in d and c not in seen:
+                    seen.add(c); ms |= d[c][1]; c = d[c][0]
+                return ms
+            a, b = chain(old, cls), chain(new, cls)
+            role = "madre" if cls in supers else "usata"
+            if not old or not new:
+                say(f"      {cls} ({role}, {os.path.basename(full)}): class-dump non riuscito ({'Tahoe' if not old else 'macOS 27'})")
                 continue
-            old = class_dump(d26, full, "tahoe") if d26 else {}
-            new = class_dump(d27, full, "m27")
-            chain_old, chain_new, c = set(), set(), sup
-            while c in old:
-                chain_old |= old[c][1]; c = old[c][0]
-            c = sup
-            while c in new:
-                chain_new |= new[c][1]; c = new[c][0]
-            if not new:
-                say(f"      {sup} ({os.path.basename(full)}): class-dump di macOS 27 non riuscito")
-                continue
-            gone, added = sorted(chain_old - chain_new), sorted(chain_new - chain_old)
-            used_by_driver = set().union(*(m for _, m in own.values()))
-            say(f"      {sup} ({os.path.basename(full)}): {len(chain_old)} -> {len(chain_new)} metodi; tolti {len(gone)}, "
-                f"aggiunti {len(added)}; il driver ne ridefinisce {len(used_by_driver & chain_old)}")
-            for m in gone[:20]:
-                say(f"         - tolto  {m}" + ("   (il driver lo ridefinisce)" if m in used_by_driver else ""))
-            for m in added[:20]:
-                say(f"         + nuovo  {m}")
+            gone, added = sorted(a - b), sorted(b - a)
+            mark = "uguale" if not gone and not added else f"tolti {len(gone)}, aggiunti {len(added)}"
+            say(f"      {cls} ({role}, {os.path.basename(full)}): {len(a)} -> {len(b)} metodi, {mark}")
+            for m in gone[:15]:
+                say(f"         - {m}")
+            for m in added[:15]:
+                say(f"         + {m}")
     say(f"\nRiepilogo: simboli mancanti in macOS 27 per il driver Metal Intel: {total_missing}")
 
 
