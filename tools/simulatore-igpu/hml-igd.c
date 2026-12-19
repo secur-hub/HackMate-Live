@@ -175,6 +175,7 @@ struct HmlIgd {
     uint32_t xres, yres;
     uint32_t lspcon_vendor;    /* 0 = MegaChips, 1 = Parade */
     bool debug;
+    bool lspcon_locked;        /* prova: il convertitore ignora il cambio di modo (resta come all'avvio) */
 };
 
 #define LOG(s, ...) do { if ((s)->debug) { fprintf(stderr, "hml-igd: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
@@ -309,7 +310,9 @@ static void i2c_write(HmlIgd *s, Sink *k, uint8_t b)
         return;
     }
     if (k->i2c_addr == I2C_LSPCON) {
-        if (k->lspcon_ptr == 0x40) {               /* cambio di modo */
+        if (k->lspcon_ptr == 0x40 && s->lspcon_locked) {
+            SAY("LSPCON: chiesto il modo %s, ma il chip è bloccato (prova)", b & 1 ? "PCON" : "LS");
+        } else if (k->lspcon_ptr == 0x40) {        /* cambio di modo */
             k->lspcon_target = b & 1;
             k->lspcon_pending = 3;
             SAY("LSPCON: chiesto il modo %s", b & 1 ? "PCON (DisplayPort -> HDMI 2.0)" : "LS (HDMI 1.4)");
@@ -1136,6 +1139,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_UINT32("xres", HmlIgd, xres, 1920),
     DEFINE_PROP_UINT32("yres", HmlIgd, yres, 1080),
     DEFINE_PROP_BOOL("debug", HmlIgd, debug, false),
+    DEFINE_PROP_BOOL("lspcon-locked", HmlIgd, lspcon_locked, false),
 };
 
 static const VMStateDescription vmstate_hml_igd = {
