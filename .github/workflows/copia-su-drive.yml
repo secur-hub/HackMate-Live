@@ -10,10 +10,15 @@ name: copia-su-drive
 on:
   workflow_dispatch:
     inputs:
+      cosa:
+        description: "Quale copia: l'archivio per Etcher (immagine-etcher) o il risultato finale per la live"
+        type: choice
+        options: [immagine-etcher, risultato-finale]
+        default: immagine-etcher
       copia_da:
-        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        description: "Numero della prova da cui prenderla (vuoto = l'ultima riuscita che ce l'ha)"
         type: string
-        default: "49830567687"
+        default: ""
       cartella:
         description: "Cartella di Google Drive in cui metterla"
         type: string
@@ -42,8 +47,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           COPIA_DA: ${{ github.event.inputs.copia_da }}
+          COSA: ${{ github.event.inputs.cosa }}
         run: |
-          gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "$RUNNER_TEMP/copia"
+          nome="PERSONALE-cifrato-anathema-$COSA"
+          if [ -z "$COPIA_DA" ]; then   # l'ultima prova che ha quel file e non è scaduto
+            COPIA_DA=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$nome&per_page=20" \
+                       -q '[.artifacts[] | select(.expired | not)][0].workflow_run.id')
+          fi
+          [ -n "$COPIA_DA" ] || { echo "::error::Nessuna prova con $nome"; exit 1; }
+          echo "copia $nome dalla prova $COPIA_DA"
+          gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n "$nome" -D "$RUNNER_TEMP/copia"
           ls -lh "$RUNNER_TEMP/copia"
 
       - name: Carica su Google Drive
