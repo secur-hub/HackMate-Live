@@ -1,0 +1,26 @@
+diff --git a/crates/anathema-media/src/m27.rs b/crates/anathema-media/src/m27.rs
+index c4d543f..f63ed21 100644
+--- a/crates/anathema-media/src/m27.rs
++++ b/crates/anathema-media/src/m27.rs
+@@ -950,11 +950,12 @@ pub struct ExtractOpts {
+     pub full_images: bool,
+ }
+ 
+-const PARTS: [(&str, &str); 4] = [
++const PARTS: [(&str, &str); 5] = [
+     ("system", "OS"),
+     ("cryptex-os", "Cryptex1,SystemOS"),
+     ("cryptex-app", "Cryptex1,AppOS"),
+     ("cryptex-rosetta", "Cryptex1,RosettaOS"),
++    ("cryptex-x86", "Cryptex1,SystemOS"),
+ ];
+ 
+ fn component(part: &str) -> Result<&'static str> {
+@@ -1259,6 +1260,7 @@ const INSTALLER_CRYPTEX: &[(&str, &str)] = &[
+     ("cryptex-os", "AssetData/payloadv2/image_patches/cryptex-system-arm64e"),
+     ("cryptex-app", "AssetData/payloadv2/image_patches/cryptex-app"),
+     ("cryptex-rosetta", "AssetData/payloadv2/image_patches/cryptex-system-rosetta"),
++    ("cryptex-x86", "AssetData/payloadv2/image_patches/cryptex-system-x86_64"),
+ ];
+ 
+ /// Every wanted part of an installer: the system volume from the Apple Archive payload, the
