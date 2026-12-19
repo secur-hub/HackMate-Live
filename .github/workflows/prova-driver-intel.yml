@@ -59,8 +59,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /work/ipsw && cd /work/ipsw
-          gh release download -R blacktop/ipsw --pattern '*_linux_x86_64.tar.gz' -D .
-          tar xzf ./*.tar.gz
+          gh release download -R blacktop/ipsw --pattern 'ipsw_*_linux_x86_64.tar.gz' -D .
+          tar xzf ./ipsw_*_linux_x86_64.tar.gz
           IPSW=$(find /work/ipsw -type f -name ipsw | head -1); chmod +x "$IPSW"
           "$IPSW" version || true
           echo "IPSW=$IPSW" >> "$GITHUB_ENV"
