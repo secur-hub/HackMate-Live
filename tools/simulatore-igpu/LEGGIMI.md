@@ -21,3 +21,13 @@ monitor sull'uscita (DP-1 collegato, 1920x1080) e accende l'immagine: sul monito
 
 Caso negativo (`lspcon-locked=on`): il driver di Linux non riesce a portare il convertitore in PCON («LSPCON mode
 change to PCON failed», «Failed to probe lspcon») e l'uscita resta spenta, come su un PC vero con quel problema.
+
+## La tabella video vera dei NUC8
+
+`vbt-nuc8.sh CARTELLA` estrae la VBT dal BIOS Intel BE0087 dei NUC8 (NUC8i3BEx / i5BEx / i7BEx), che si trova
+nell'archivio pubblico github.com/mackonsti/nuc8i7beh: un file di 4517 byte, «$VBT SKYLAKE», versione 228. Il file non
+è nel nostro repository; lo script lo rifà. Si usa con `-device hml-igd,vbt=CARTELLA/vbt-nuc8.bin`.
+
+Dice: uscita B DisplayPort/HDMI (DP++) con LSPCON, canale AUX B, piedino I2C 1; uscita C DisplayPort/HDMI senza
+LSPCON, USB-C, AUX C, piedino 2. Con questa tabella il driver i915 di Linux, nel simulatore, trova l'LSPCON, lo porta in
+PCON («Success: LSPCON init») e accende l'immagine sull'uscita B, come sul NUC vero.

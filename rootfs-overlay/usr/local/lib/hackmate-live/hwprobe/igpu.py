@@ -139,8 +139,9 @@ def parse_vbt(vbt: bytes) -> dict:
                 continue
             kind, letter = DVO_PORTS.get(c[16], (f"DVO {c[16]}", ""))
             newer = version >= 158
-            hdmi = bool(c[24] & 1) if newer else bool(dtype & DEVICE_TYPE_TMDS and not dtype & DEVICE_TYPE_NOT_HDMI)
-            dp = bool(c[24] & 2) if newer else bool(dtype & DEVICE_TYPE_DISPLAYPORT)
+            # come il driver i915: dal tipo di dispositivo (i bit di supporto del byte 24 spesso sono vuoti)
+            hdmi = bool(dtype & DEVICE_TYPE_TMDS and not dtype & DEVICE_TYPE_NOT_HDMI) or (newer and bool(c[24] & 1))
+            dp = bool(dtype & DEVICE_TYPE_DISPLAYPORT) or (newer and bool(c[24] & 2))
             out["children"].append({
                 "handle": f"0x{struct.unpack_from('<H', c, 0)[0]:04x}", "device_type": f"0x{dtype:04x}",
                 "port": f"{kind} {letter}".strip(), "letter": letter, "hdmi": hdmi, "dp": dp,

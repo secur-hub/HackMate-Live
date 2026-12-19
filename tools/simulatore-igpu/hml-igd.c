@@ -467,10 +467,10 @@ static void aux_ctl_write(HmlIgd *s, int port, uint32_t val)
 /* --- GMBUS (I2C delle uscite HDMI) -------------------------------------------------------------------- */
 static int gmbus_pin_port(int pin)
 {
-    switch (pin) {                 /* piedini dei PCH 100/300 serie: 4 = C, 5 = B, 6 = D */
-    case 4: return PORT_C;
-    case 5: return PORT_B;
-    case 6: return PORT_D;
+    switch (pin) {                 /* piedini del PCH Cannon Point (quello dei NUC8): 1 = B, 2 = C, 4 = D */
+    case 1: return PORT_B;
+    case 2: return PORT_C;
+    case 4: return PORT_D;
     default: return -1;
     }
 }
@@ -961,14 +961,14 @@ static size_t default_vbt(uint8_t *out, size_t max)
     child[0][0] = 0x04; child[0][1] = 0x01;              /* handle */
     child[0][2] = 0xD6; child[0][3] = 0x60;              /* DP dual mode (DP + HDMI) */
     child[0][16] = 1;                                    /* DVO_PORT_HDMIB */
-    child[0][19] = 0x05;                                 /* DDC pin B */
+    child[0][19] = 0x01;                                 /* DDC pin B (Cannon Point) */
     child[0][23] = 0x04;                                 /* lspcon */
     child[0][24] = 0x03;                                 /* hdmi + dp */
     child[0][25] = 0x10;                                 /* AUX B */
     child[1][0] = 0x02; child[1][1] = 0x02;
     child[1][2] = 0xC6; child[1][3] = 0x68;              /* DisplayPort */
     child[1][16] = 8;                                    /* DVO_PORT_DPC */
-    child[1][19] = 0x04;
+    child[1][19] = 0x02;                                 /* DDC pin C */
     child[1][24] = 0x02;                                 /* dp */
     child[1][25] = 0x20;                                 /* AUX C */
     uint8_t gen[5 + sizeof(child)];
