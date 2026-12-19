@@ -37,8 +37,12 @@ def is_macho(p):
 
 
 def cache(root):
-    p = os.path.join(root, "System/Library/dyld/dyld_shared_cache_x86_64")
-    return p if os.path.exists(p) else None
+    """La cache x86_64 (in Tahoe per i processori dalla generazione Haswell si chiama dyld_shared_cache_x86_64h)."""
+    for n in ("dyld_shared_cache_x86_64", "dyld_shared_cache_x86_64h"):
+        p = os.path.join(root, "System/Library/dyld", n)
+        if os.path.exists(p):
+            return p
+    return None
 
 
 IMAGES = {}
@@ -78,9 +82,17 @@ def nm(path, *flags):
     return out if rc == 0 else ""
 
 
+def dylib_id(path):
+    rc, out = run(["llvm-objdump", "--macho", "--arch=x86_64", "--dylib-id", path])
+    lines = [l.strip() for l in out.splitlines()[1:] if l.strip()]
+    return lines[0] if lines else ""
+
+
 def dylibs_used(path):
+    """Le librerie che carica (senza il suo stesso nome, che per una libreria llvm-objdump elenca per primo)."""
     rc, out = run(["llvm-objdump", "--macho", "--arch=x86_64", "--dylibs-used", path])
-    return [l.strip().split(" (")[0] for l in out.splitlines()[1:] if l.strip().startswith("/")]
+    own = dylib_id(path)
+    return [x for x in (l.strip().split(" (")[0] for l in out.splitlines()[1:] if l.strip().startswith("/")) if x != own]
 
 
 def reexports(path):
@@ -135,7 +147,8 @@ def lib_path(short, used):
 
 def class_dump(dsc, image, tag):
     """{classe: (superclasse, {metodi})} da ipsw class-dump (vuoto se non riesce)."""
-    out_file = os.path.join(A.work, tag, "classdump_" + image.strip("/").replace("/", "_") + ".h")
+    os.makedirs(os.path.join(A.work, tag), exist_ok=True)
+    out_file = os.path.join(A.work, tag, "classdump_" + image.strip("/").replace("/", "_")[-150:] + ".h")
     if not os.path.exists(out_file):
         rc, text = run([A.ipsw, "class-dump", dsc, image]) if dsc else run([A.ipsw, "class-dump", image])
         with open(out_file, "w") as f:
