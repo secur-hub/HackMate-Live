@@ -38,6 +38,14 @@ Classi Objective-C esterne del driver Metal (62): nessun metodo tolto, tranne du
 Gli altri cambiamenti sono metodi aggiunti in macOS 27 (tensori, nuove capacità `supports...`), che la classe madre
 fornisce già.
 
+## Collegamento vero (kcbuild di Anathema)
+
+`kc-con-intel.sh`: con lo strumento di Anathema v0.1.0-beta1 (tools/kcbuild.py) l'insieme dei driver del kernel di
+macOS 27.3 (KDK 26C60) si costruisce con dentro AppleIntelCFLGraphicsFramebuffer e AppleIntelKBLGraphics di Tahoe:
+71 driver, e i soli simboli non risolti sono i 3 di AppleMobileFileIntegrity che Anathema lascia aperti anche nella sua
+costruzione normale. I due driver Intel non usano IOUserClient::copyClientEntitlement (il controllo dei permessi che
+Anathema sostituisce negli altri driver grafici).
+
 ## Cosa non dice
 
 Che il driver funzioni. Restano da provare su un NUC vero: l'identità della piattaforma (ig-platform-id) senza
