@@ -77,26 +77,41 @@ def extract(dsc, image, tag):
     return found[0]
 
 
+ARCH = {}
+
+
+def arch(path):
+    """L'architettura da leggere: x86_64 oppure x86_64h (in Tahoe le librerie della cache sono x86_64h)."""
+    if path not in ARCH:
+        ARCH[path] = "x86_64"
+        for a in ("x86_64", "x86_64h"):
+            rc, out = run(["llvm-objdump", "--macho", f"--arch={a}", "--private-headers", path])
+            if rc == 0 and "cmd LC_" in out:
+                ARCH[path] = a
+                break
+    return ARCH[path]
+
+
 def nm(path, *flags):
-    rc, out = run(["llvm-nm", "--arch=x86_64", *flags, path])
+    rc, out = run(["llvm-nm", f"--arch={arch(path)}", *flags, path])
     return out if rc == 0 else ""
 
 
 def dylib_id(path):
-    rc, out = run(["llvm-objdump", "--macho", "--arch=x86_64", "--dylib-id", path])
+    rc, out = run(["llvm-objdump", "--macho", f"--arch={arch(path)}", "--dylib-id", path])
     lines = [l.strip() for l in out.splitlines()[1:] if l.strip()]
     return lines[0] if lines else ""
 
 
 def dylibs_used(path):
     """Le librerie che carica (senza il suo stesso nome, che per una libreria llvm-objdump elenca per primo)."""
-    rc, out = run(["llvm-objdump", "--macho", "--arch=x86_64", "--dylibs-used", path])
+    rc, out = run(["llvm-objdump", "--macho", f"--arch={arch(path)}", "--dylibs-used", path])
     own = dylib_id(path)
     return [x for x in (l.strip().split(" (")[0] for l in out.splitlines()[1:] if l.strip().startswith("/")) if x != own]
 
 
 def reexports(path):
-    rc, out = run(["llvm-objdump", "--macho", "--arch=x86_64", "--private-headers", path])
+    rc, out = run(["llvm-objdump", "--macho", f"--arch={arch(path)}", "--private-headers", path])
     res, cur = [], None
     for line in out.splitlines():
         s = line.strip()
@@ -151,6 +166,8 @@ def class_dump(dsc, image, tag):
     out_file = os.path.join(A.work, tag, "classdump_" + image.strip("/").replace("/", "_")[-150:] + ".h")
     if not os.path.exists(out_file):
         rc, text = run([A.ipsw, "class-dump", dsc, image]) if dsc else run([A.ipsw, "class-dump", image])
+        if rc != 0 or "@interface" not in text:
+            say(f"      (class-dump di {os.path.basename(image)}: rc={rc}, {text.strip().splitlines()[-1][:200] if text.strip() else 'nessun testo'})")
         with open(out_file, "w") as f:
             f.write(text if rc == 0 else "")
     text = open(out_file).read()
