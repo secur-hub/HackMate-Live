@@ -555,9 +555,9 @@ class AnathemaScreen(StepScreen):
         "40-aot": ("ricompilazione dei programmi (la più lunga)", "recompiling programs (the longest)"),
         "50-payload": ("correzioni al sistema", "system fixes"), "81-install": ("volume APFS", "APFS volume"),
         "82-disk": ("disco completo", "complete disk"), "70-stick": ("caricatore e driver", "loader and drivers"),
-        "usb-disco": ("scrittura del disco USB", "writing the USB disk"),
+        "usb-disco": ("scrittura di macOS 27 sul disco", "writing macOS 27 to the disk"),
         "usb-gpt": ("tabella delle partizioni", "partition table"),
-        "usb-caricatore": ("caricatore sul disco USB", "loader on the USB disk"),
+        "usb-caricatore": ("caricatore di Anathema sul disco", "Anathema's loader on the disk"),
         "usb-pacchetti": ("strumenti per la scrittura", "writing tools"),
         "importa-pacchetti": ("strumenti per aprire la copia", "tools to open the copy"),
         "importa-copia": ("apertura della tua copia", "opening your copy"),
@@ -565,6 +565,9 @@ class AnathemaScreen(StepScreen):
     }
 
     def heading(self) -> str:
+        if hana.on_stick() or hana.stick_copy_part():
+            return L("macOS 27 con Anathema: installazione dalla chiavetta (ricerca)",
+                     "macOS 27 with Anathema: install from the stick (research)")
         return L("macOS 27 con Anathema: costruzione sul disco fisso (ricerca)",
                  "macOS 27 with Anathema: build on the hard disk (research)")
 
@@ -585,6 +588,7 @@ class AnathemaScreen(StepScreen):
         self._mode = ""
         self._cands: list[dict] = []
         self._reqs: list[dict] | None = None
+        self._stick_tried = False
         self.refresh_state()
         self.set_interval(5, self._tick)
 
@@ -594,7 +598,15 @@ class AnathemaScreen(StepScreen):
 
     @work(thread=True, exclusive=True, group="hana-state")
     def refresh_state(self, light: bool = False) -> None:
+        if not light and not self._stick_tried and not hana._mounted(hana.area_mnt()):
+            # la «chiavetta completa»: macOS 27 è già sulla chiavetta, si apre da solo (niente Internet né disco fisso)
+            self._stick_tried = True
+            if hana.stick_copy_part():
+                ok, why = hana.open_stick_copy()
+                if not ok:
+                    self.app.call_from_thread(self._say, "warn", why)
         st = {"open": hana._mounted(hana.area_mnt()), "running": hana.running()}
+        st["stick"] = st["open"] and hana.on_stick()
         st["progress"] = hana.progress() if st["open"] else {}
         st["built"] = st["open"] and hana.built()
         st["phase"] = hana.load_state().get("phase", "")
@@ -648,6 +660,8 @@ class AnathemaScreen(StepScreen):
         if second is not None:
             new.append(Button(second, id="second"))
         await bar.mount(*new)
+        if self.focused is None and not disabled:
+            new[0].focus()       # Invio funziona subito, senza Tab
 
     def _draw(self, st: dict, primary: "_Btn", second: "_Btn", third: "_Btn") -> None:
         try:
@@ -666,8 +680,10 @@ class AnathemaScreen(StepScreen):
             writing = st.get("phase") == "scrivi"
             importing = st.get("phase") == "importa"
             self.set_text("#hana-state", "\n".join([
-                f"{s.badge('wait')} " + (L("[b]Scrittura del disco USB in corso.[/b] Non toglierlo.",
-                                           "[b]Writing the USB disk.[/b] Do not unplug it.") if writing else
+                f"{s.badge('wait')} " + (L("[b]Installo macOS 27 sul disco.[/b] Non spegnere il computer e non "
+                                           "togliere chiavette o dischi.",
+                                           "[b]Installing macOS 27 on the disk.[/b] Do not power off the "
+                                           "computer or unplug sticks or disks.") if writing else
                                          L("[b]Scarico e apro la tua copia.[/b] Il download dipende dalla "
                                            "connessione (circa 15–20 GB); se si interrompe riprende da dove era.",
                                            "[b]Downloading and opening your copy.[/b] The download depends on the "
@@ -692,16 +708,22 @@ class AnathemaScreen(StepScreen):
                   "or the USB disk's UEFI entry. It is a research test: note how far it gets and whether keyboard "
                   "and mouse respond, and send the report (F9 menu → Hardware report for Anathema)."),
                 *self._login_lines(),
-                "", L("Quando hai finito, elimina l'area di lavoro per liberare lo spazio sul disco.",
-                      "When you are done, delete the work area to free the space on the disk.")]))
+                *([] if st.get("stick") else
+                  ["", L("Quando hai finito, elimina l'area di lavoro per liberare lo spazio sul disco.",
+                         "When you are done, delete the work area to free the space on the disk.")])]))
             primary.label = L("Installa su un altro disco", "Install on another disk")
             second.label = L("Elimina l'area di lavoro", "Delete the work area")
-            second.hidden = False
+            second.hidden = bool(st.get("stick"))
             return
         if st["built"]:
             self._mode = "built"
             self.set_text("#hana-state", "\n".join([
-                f"{s.badge('ok')} " + (L("[b]La tua copia è pronta.[/b]", "[b]Your copy is ready.[/b]")
+                f"{s.badge('ok')} " + (L("[b]macOS 27 è già su questa chiavetta, pronto da installare.[/b] "
+                                         "Non servono Internet né spazio sul disco fisso.",
+                                         "[b]macOS 27 is already on this stick, ready to install.[/b] Neither "
+                                         "the Internet nor space on the hard disk is needed.")
+                                       if st.get("stick") else
+                                       L("[b]La tua copia è pronta.[/b]", "[b]Your copy is ready.[/b]")
                                        if st.get("phase") == "importa" else
                                        L("[b]Costruzione finita.[/b]", "[b]Build finished.[/b]")),
                 self._steps_text(prog), "",
@@ -714,7 +736,7 @@ class AnathemaScreen(StepScreen):
                 *self._login_lines()]))
             primary.label = L("Installa su un disco", "Install on a disk")
             second.label = L("Elimina l'area di lavoro", "Delete the work area")
-            second.hidden = False
+            second.hidden = bool(st.get("stick"))
             return
         if st["open"]:
             self._mode = "open"
@@ -953,8 +975,8 @@ class AnathemaScreen(StepScreen):
         self.app.call_from_thread(self._choose_copy, copies)
 
     def _choose_copy(self, copies: list[dict]) -> None:
-        kinds = {"risultato": L("risultato finale: si scrive subito sul disco USB",
-                                "final result: written straight to the USB disk"),
+        kinds = {"risultato": L("risultato finale: si installa subito su un disco",
+                                "final result: installed straight onto a disk"),
                  "programmi": L("programmi ricompilati: la costruzione salta il passo più lungo",
                                 "recompiled programs: the build skips the longest step")}
         choices = [(str(i), f"{c['path']}  ({hs.human_size(c['size'])}, {c['dev']})  —  {kinds[c['kind']]}")
@@ -1141,6 +1163,16 @@ class WelcomeScreen(StepScreen):
         self._label_keyboard()
         self.refresh_requirements()
         self.set_interval(2.5, self.refresh_requirements)
+        self.look_for_full_stick()
+
+    @work(thread=True, exclusive=True, group="full-stick")
+    def look_for_full_stick(self) -> None:
+        """Sulla «chiavetta completa» c'è già macOS 27: la prima volta si va dritti all'installazione."""
+        flag = hs.RUN / "chiavetta-completa-vista"
+        if flag.exists() or not hana.stick_copy_part():
+            return
+        hs.write(flag, "1")
+        self.app.call_from_thread(self.app.push_screen, AnathemaScreen())
 
     def _label_keyboard(self) -> None:
         btn = self.query_one("#kbd", Button)
@@ -1790,13 +1822,13 @@ class HwScreen(StepScreen):
             "La seconda avvia il macOS dei Mac con Apple Silicon traducendolo: è nuova, più lenta e non "
             "sempre si avvia.\n"
             "La terza, Anathema, è un progetto di ricerca: costruisce macOS 27 sul disco fisso (ore di lavoro) "
-            "oppure usa una tua copia già pronta, e lo scrive su un disco USB da almeno 64 GB.",
+            "oppure usa una tua copia già pronta, e lo installa su un SSD o un disco che scegli.",
             "These are different routes.\n"
             "The first is the classic one: an OpenCore stick tailored to this computer.\n"
             "The second boots the macOS of Apple Silicon Macs by translating it: it is new, slower and "
             "does not always boot.\n"
             "The third, Anathema, is a research project: it builds macOS 27 on the hard disk (hours of work) "
-            "or uses a ready copy of yours, and writes it to a USB disk of at least 64 GB.")
+            "or uses a ready copy of yours, and installs it on an SSD or disk of your choice.")
         advice = doc.get("macos") or {}
         best = escape(str((advice.get("recommended") or {}).get("name") or ""))
         if best and advice.get("status") in ("ok", "compromise"):

@@ -470,6 +470,19 @@ scrive subito sul disco USB, senza download da Apple né compilazione; i
 **programmi ricompilati** fanno saltare il passo più lungo della costruzione.
 La copia contiene software Apple: è solo per uso personale e non va condivisa.
 
+**La chiavetta completa.** C'è anche un modo senza area di lavoro e senza
+Internet: il flusso `chiavetta-completa` su GitHub prende la copia personale e
+la ISO e prepara un'immagine da scrivere con balenaEtcher. Contiene la live e,
+in una partizione in più (`HML-MACOS27`), macOS 27 già pronto con gli
+attrezzi per installarlo. Arriva in un archivio 7z cifrato con la password
+`CHIAVE_PERSONALE`: si apre con 7-Zip, non con altri programmi. Si scrive
+l'immagine sulla chiavetta (Etcher avvisa se è troppo piccola) e si avvia il PC
+da lì. Parte Linux, si sceglie la lingua e la guida apre da sola la schermata di
+Anathema con «Installa su un disco». Si sceglie l'SSD o il disco, e la live ci
+scrive macOS 27 e il caricatore di Anathema e aggiunge la voce di avvio, come
+sopra. La chiavetta resta com'è: con la stessa si può installare di nuovo.
+Contiene software Apple: è solo per uso personale.
+
 ## Tasti utili
 
 | Tasto | Cosa fa |
