@@ -2,7 +2,8 @@
 # (risultato finale di una prova anathema-prova con copia_personale) fa quello che fa «Scrivi sul disco USB» della
 # live, ma su un file: il disco con macOS 27 installato diventa un'immagine raw e nella sua partizione EFI vanno i file
 # del caricatore di Anathema. L'immagine, con un LEGGIMI.txt (utente e password di macOS), viene chiusa in un archivio
-# 7z cifrato (AES-256, nomi compresi) con la password del segreto CHIAVE_PERSONALE: si apre con 7-Zip e si scrive con
+# 7z cifrato (AES-256, nomi compresi) con la password del segreto CHIAVE_ETCHER se c'è, altrimenti CHIAVE_PERSONALE
+# (che serve comunque ad aprire la copia: un segreto non si rilegge, ma GitHub lo usa): si apre con 7-Zip e si scrive con
 # Etcher su una chiavetta da almeno 64 GB. Contiene software Apple: solo per uso personale, resta 90 giorni.
 name: immagine-etcher
 
@@ -44,7 +45,8 @@ jobs:
           fi
           sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
           sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work && sudo chmod 777 /work
-          command -v 7z >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full; }
+          # il 7-Zip ufficiale (7zz), lo stesso programma di Windows: la password passa uguale anche con lettere accentate
+          sudo apt-get update -qq && sudo apt-get install -y -qq 7zip >/dev/null && 7zz | head -2
           df -h /work
 
       - name: Copia personale cifrata
@@ -89,11 +91,16 @@ jobs:
 
       - name: Archivio 7z cifrato con la tua password
         env:
-          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          ETCHER: ${{ secrets.CHIAVE_ETCHER }}
+          PERSONALE: ${{ secrets.CHIAVE_PERSONALE }}
         run: |
           mkdir -p /work/consegna && cd /work/uscita
+          if [ -n "$ETCHER" ]; then CHIAVE=$ETCHER; echo "password dell'archivio: segreto CHIAVE_ETCHER"
+          else CHIAVE=$PERSONALE; echo "password dell'archivio: segreto CHIAVE_PERSONALE"; fi
           # AES-256 con i nomi dei file cifrati (-mhe=on); compressione veloce, l'immagine è in gran parte vuota
-          7z a -t7z -mx=1 -mmt=on -mhe=on -p"$CHIAVE" /work/consegna/anathema-macos27-etcher.7z anathema-macos27.img LEGGIMI.txt >/dev/null
+          LC_ALL=C.UTF-8 7zz a -t7z -mx=1 -mmt=on -mhe=on -p"$CHIAVE" /work/consegna/anathema-macos27-etcher.7z anathema-macos27.img LEGGIMI.txt >/dev/null
+          # prova: l'archivio si apre con la stessa password
+          LC_ALL=C.UTF-8 7zz t -p"$CHIAVE" /work/consegna/anathema-macos27-etcher.7z | tail -3
           rm -f anathema-macos27.img LEGGIMI.txt
           ls -lh /work/consegna; sha256sum /work/consegna/*.7z
 
