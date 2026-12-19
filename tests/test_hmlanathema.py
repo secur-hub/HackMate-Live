@@ -298,6 +298,58 @@ class Build(Base):
         self.assertEqual([d["dev"] for d in hana.usb_targets()], ["/dev/sdb"])
 
 
+class FullStick(Base):
+    """La «chiavetta completa»: la live con una partizione HML-MACOS27 dove macOS 27 è già pronto."""
+
+    def setUp(self):
+        super().setUp()
+        self._bootstrap = hana.bootstrap
+        hana.bootstrap = lambda: (True, "")
+        disks = json.loads(json.dumps(LSBLK))
+        disks["blockdevices"][0]["children"].append(
+            {"name": "sda5", "path": "/dev/sda5", "size": 30 * GB, "type": "part", "fstype": "ext4",
+             "label": hana.STICK_LABEL})
+        disks["blockdevices"][2]["children"].append(     # un'altra chiavetta completa, non quella di avvio
+            {"name": "sdb2", "path": "/dev/sdb2", "size": 30 * GB, "type": "part", "fstype": "ext4",
+             "label": hana.STICK_LABEL})
+        self.lsblk = json.dumps(disks)
+
+    def tearDown(self):
+        hana.bootstrap = self._bootstrap
+        super().tearDown()
+
+    def _run(self, cmd, timeout=15, input_text=None):
+        if cmd[0] == "lsblk":
+            self.calls.append(cmd)
+            return 0, self.lsblk
+        return super()._run(cmd, timeout, input_text)
+
+    def test_found_on_the_boot_stick_first(self):
+        self.assertEqual(hana.stick_copy_part(), "/dev/sda5")
+        hs.boot_disk = lambda: "sdc"
+        self.assertIn(hana.stick_copy_part(), ("/dev/sda5", "/dev/sdb2"))
+        self.lsblk = json.dumps(LSBLK)
+        self.assertEqual(hana.stick_copy_part(), "")
+
+    def test_opens_without_internet_and_is_never_deleted(self):
+        ok, why = hana.open_stick_copy()
+        self.assertFalse(ok, "no Alpine on the partition: incomplete stick")
+        self.assertIn("incompleta", why)
+        self.assertIn(["mount", "-t", "ext4", "-o", "rw", "/dev/sda5", str(hana.area_mnt())], self.calls)
+        (hana.chroot_dir() / "etc").mkdir(parents=True)
+        (hana.chroot_dir() / "etc/alpine-release").write_text("3.25.0\n")
+        self.assertEqual(hana.open_stick_copy(), (True, ""))
+        self.assertFalse([c for c in self.calls if c[0] == "losetup"], "no work file, no loop device")
+        self.assertTrue(hana.on_stick())
+        self.assertEqual(hana.load_state()["dev"], "/dev/sda5")
+        ok, _why = hana.remove_area("/dev/sda5", "ext4")
+        self.assertFalse(ok)
+        self.assertFalse([c for c in self.calls if c[0] == "umount"], "refused before closing anything")
+        hana.close_area()
+        self.assertFalse(hana.load_state()["stick"])
+        self.assertFalse(hana.on_stick())
+
+
 class PersonalCopy(Build):
     def test_names_and_version(self):
         rev = hana.ANATHEMA_REV[:7]

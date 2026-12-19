@@ -471,6 +471,19 @@ straight to the USB disk, with no download from Apple and no compiling; the
 **recompiled programs** make the build skip its longest step. The copy holds
 Apple software: it is for personal use only and must not be shared.
 
+**The full stick.** There is also a way with no work area and no Internet: the
+`chiavetta-completa` workflow on GitHub takes the personal copy and the ISO and
+prepares an image to write with balenaEtcher. It holds the live system and, in
+an extra partition (`HML-MACOS27`), macOS 27 ready to go with the tools to
+install it. It comes in a 7z archive encrypted with the `CHIAVE_PERSONALE`
+password: open it with 7-Zip, not other programs. Write the image to the stick
+(Etcher warns if it is too small) and boot the PC from it. Linux starts, you
+pick the language and the guide opens the Anathema screen by itself with
+"Install on a disk". Choose the SSD or disk, and the live system writes macOS 27
+and Anathema's loader to it and adds the boot entry, as above. The stick stays
+as it is: the same stick can install again. It holds Apple software: it is for
+personal use only.
+
 ## Useful keys
 
 | Key | What it does |

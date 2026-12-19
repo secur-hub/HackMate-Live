@@ -1007,9 +1007,12 @@ class GuideFlow(unittest.TestCase):
     # ------------------------------------------------------------------
     # Anathema: costruzione sul disco fisso (menu F9)
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
-              programs=False, login=("", ""), mem_ok=True):
+              programs=False, login=("", ""), mem_ok=True, stick=False, stick_part=""):
         hana = self.guide.hana
         calls = []
+        hana.stick_copy_part = lambda: stick_part
+        hana.on_stick = lambda: stick
+        hana.open_stick_copy = lambda part="": (calls.append(("open-stick",)), (True, ""))[1]
         hana._mounted = lambda p: opened and str(p) == str(hana.area_mnt())
         hana.running = lambda: running
         hana.built = lambda: built
@@ -1192,6 +1195,36 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.4)
         self._run(go())
         self.assertIn(("start", "scrivi", "/dev/nvme1n1", False), calls)
+
+    def test_anathema_full_stick(self):
+        guide = self.guide
+        calls = self._hana(opened=True, built=True, stick=True, login=("utente", "segreta"))
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(120, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                text = self._texts(app.screen)
+                self.assertIn("macOS 27 è già su questa chiavetta", text)
+                self.assertEqual(str(app.screen.query_one("#primary").label), "Installa su un disco")
+                self.assertFalse(app.screen.query("#second"), "nothing to delete on the stick")
+        self._run(go())
+
+    def test_anathema_full_stick_opens_by_itself(self):
+        guide = self.guide
+        calls = self._hana(stick_part="/dev/sda5")
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(120, 45)) as pilot:
+                await pilot.pause(0.5)
+                if isinstance(app.screen, guide.LanguageScreen):
+                    await pilot.press("enter")
+                await pilot.pause(1.5)
+                self.assertIsInstance(app.screen, guide.AnathemaScreen)
+        self._run(go())
+        self.assertIn(("open-stick",), calls)
 
     def test_anathema_little_memory_can_still_use_a_copy(self):
         guide = self.guide

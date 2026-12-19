@@ -48,6 +48,7 @@ AREA_BYTES = 110 * 10**9          # file sparso: occupa solo ciò che si usa (pi
 MIN_FREE = 115 * 10**9            # libero richiesto sulla partizione per creare l'area
 MIN_RAM_MB = 15 * 1024            # «16 GB»: il sistema ne vede un po' meno
 TARGET_BYTES = 36_507_222_016     # il disco costruito (passo 82): il disco USB deve contenerlo
+STICK_LABEL = "HML-MACOS27"       # partizione della «chiavetta completa»: la live con macOS 27 già pronto
 FS_OK = {"ext4": "ext4", "ext3": "ext3", "ext2": "ext2", "xfs": "xfs", "btrfs": "btrfs",
          "ntfs": "ntfs3", "exfat": "exfat"}
 # Opzioni di montaggio in scrittura: con ntfs3 un file nuovo è sparso solo con "sparse", altrimenti
@@ -270,8 +271,42 @@ def open_area(dev: str, fstype: str) -> tuple[bool, str]:
         hs.log(f"anathema mount area: {out.strip()}")
         hs.run(["losetup", "-d", loop], timeout=30)
         return False, L("Non riesco ad aprire l'area di lavoro.", "The work area could not be opened.")
-    save_state(dev=dev, fstype=fstype, loop=loop)
+    save_state(dev=dev, fstype=fstype, loop=loop, stick=False)
     return True, ""
+
+
+def stick_copy_part() -> str:
+    """La partizione HML-MACOS27 della «chiavetta completa» (la live con macOS 27 già pronto da installare):
+    prima sul disco da cui è partita la live, poi su qualunque disco. "" se non c'è."""
+    boot = hs.boot_disk()
+    found = [p for p in _lsblk() if p.get("type") == "part" and (p.get("label") or "") == STICK_LABEL
+             and (p.get("fstype") or "") == "ext4"]
+    found.sort(key=lambda p: (p.get("_disk") or {}).get("name") != boot)
+    return (found[0].get("path") or f"/dev/{found[0].get('name')}") if found else ""
+
+
+def on_stick() -> bool:
+    """L'area aperta è la partizione della chiavetta completa (niente da eliminare)."""
+    return bool(load_state().get("stick")) and _mounted(area_mnt())
+
+
+def open_stick_copy(part: str = "") -> tuple[bool, str]:
+    """Apre la partizione della chiavetta completa come area di lavoro: c'è già l'Alpine con gli attrezzi e
+    macOS 27 pronto, quindi non serve né Internet né spazio sul disco fisso."""
+    part = part or stick_copy_part()
+    if not part:
+        return False, L("Su questa chiavetta non c'è macOS 27.", "macOS 27 is not on this stick.")
+    if not _mounted(area_mnt()):
+        area_mnt().mkdir(parents=True, exist_ok=True)
+        rc, out = hs.run(["mount", "-t", "ext4", "-o", "rw", part, str(area_mnt())], timeout=60)
+        if rc != 0:
+            hs.log(f"anathema chiavetta {part}: {out.strip()}")
+            return False, L("Non riesco ad aprire macOS 27 sulla chiavetta.", "macOS 27 on the stick cannot be opened.")
+        save_state(dev=part, fstype="ext4", loop="", stick=True, phase="")
+    if not (chroot_dir() / "etc/alpine-release").exists():
+        return False, L("La partizione di macOS 27 sulla chiavetta è incompleta: riscrivi la chiavetta.",
+                        "The macOS 27 partition on the stick is incomplete: write the stick again.")
+    return bootstrap()
 
 
 def _last_line(out: str) -> str:
@@ -319,11 +354,13 @@ def close_area() -> None:
     if _mounted(part_mnt()):
         hs.run(["sync"], timeout=120)
         hs.run(["umount", str(part_mnt())], timeout=120)
-    save_state(loop="")
+    save_state(loop="", stick=False)
 
 
 def remove_area(dev: str, fstype: str) -> tuple[bool, str]:
     """Cancella il file dell'area (e la sua cartella): lo spazio torna libero."""
+    if load_state().get("stick"):
+        return False, L("macOS 27 della chiavetta non si elimina da qui.", "macOS 27 on the stick is not deleted here.")
     close_area()
     pm = part_mnt()
     pm.mkdir(parents=True, exist_ok=True)

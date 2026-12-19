@@ -1,0 +1,133 @@
+# «Chiavetta completa», per il solo proprietario: un'immagine da scrivere con balenaEtcher che contiene la live di
+# HackMate-Live e, in una partizione in più (HML-MACOS27), macOS 27 già costruito con Anathema con gli attrezzi per
+# installarlo. Si avvia la chiavetta, parte Linux, la guida trova macOS 27 e lo installa sul disco che scegli (SSD,
+# disco interno o esterno) con il caricatore di Anathema e la voce di avvio nel firmware: senza Internet e senza area di
+# lavoro sul disco fisso. Parte dalla copia personale cifrata (risultato finale di una prova anathema-prova con
+# copia_personale) e dalla ISO costruita da build-iso. L'immagine, con un LEGGIMI.txt (utente e password di macOS), va
+# in un archivio 7z cifrato (AES-256, nomi compresi) con la password del segreto CHIAVE_PERSONALE: si apre con 7-Zip.
+# Contiene software Apple: solo per uso personale, resta 90 giorni.
+name: chiavetta-completa
+
+on:
+  workflow_dispatch:
+    inputs:
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "49830567687"
+      iso_da:
+        description: "Numero della prova build-iso da cui prendere la ISO (vuoto: l'ultima riuscita su main)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  chiavetta:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      ANATHEMA_REV: b2e6c1d280551fd15cf06b167862e342ffa04d5a
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Controllo della password
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: '[ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }'
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work && sudo chmod 777 /work
+          sudo apt-get update -qq && sudo apt-get install -y -qq 7zip p7zip-full >/dev/null || true
+          Z=$(command -v 7zz || command -v 7z) || { echo "::error::7-Zip non installato"; exit 1; }
+          echo "SETTE_ZIP=$Z" >> "$GITHUB_ENV"
+          df -h /work
+
+      - name: ISO di HackMate-Live
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISO_DA: ${{ github.event.inputs.iso_da }}
+        run: |
+          run=$ISO_DA
+          [ -n "$run" ] || run=$(gh run list -R "$GITHUB_REPOSITORY" -w build-iso.yml -b main -s success -L 1 \
+                                   --json databaseId -q '.[0].databaseId')
+          echo "ISO dalla prova build-iso $run"
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n hackmate-live-iso -D /work/iso
+          (cd /work/iso && sha256sum -c ./*.sha256) && ls -lh /work/iso
+
+      - name: Copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COPIA_DA: ${{ github.event.inputs.copia_da }}
+        run: gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D /work/copia && ls -lh /work/copia
+
+      - name: Apertura della copia e partizione di macOS 27 (Alpine con gli attrezzi + il disco costruito)
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" \
+            -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          sudo docker run --rm -v /work:/work -v "$PWD/tools:/tools:ro" alpine:3.25 sh -c '
+            set -e
+            apk add -q --no-cache coreutils e2fsprogs sgdisk >/dev/null
+            D=/work/dati; A=$D/alpine
+            mkdir -p "$A"
+            # lo stesso Alpine che la live prepara nell area di lavoro, già con gli attrezzi della fase «scrivi»
+            apk --root "$A" --initdb --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories \
+              --no-interactive --no-cache -q add alpine-base bash qemu-img sgdisk mtools python3 util-linux efibootmgr
+            mkdir -p "$A/etc/apk" "$A/work"
+            cp /etc/apk/repositories "$A/etc/apk/repositories"
+            mv /work/m27 "$A/work/m27"
+            du -sh "$A" "$A/work/m27"
+            mkdir -p /work/uscita
+            sh /tools/chiavetta-completa.sh "$(ls /work/iso/*.iso)" "$D" /work/uscita/hackmate-live-macos27.img
+            M=$A/work/m27
+            {
+              echo "HackMate-Live con macOS 27 (Anathema, progetto di ricerca) - chiavetta personale, da non condividere"
+              echo
+              echo "1. Scrivi hackmate-live-macos27.img con balenaEtcher su una chiavetta abbastanza grande"
+              echo "   (Etcher avvisa se e troppo piccola). La chiavetta viene cancellata."
+              echo "2. Avvia il PC dalla chiavetta: menu di avvio, voce UEFI, Secure Boot disattivato."
+              echo "3. Parte HackMate-Live: scegli la lingua, la guida trova macOS 27 sulla chiavetta."
+              echo "   Premi «Installa su un disco» e scegli l SSD o il disco: viene cancellato tutto."
+              echo "   Non servono Internet ne spazio sul disco fisso."
+              echo "4. Riavvia e scegli «macOS 27 (Anathema)» nel menu di avvio. Per entrare in macOS 27:"
+              echo "   utente:   $(cat "$M/credentials/user")"
+              echo "   password: $(cat "$M/credentials/password")"
+            } > /work/uscita/LEGGIMI.txt
+            rm -rf "$D"
+            ls -ls /work/uscita'
+          sudo chown -R "$(id -u)" /work/uscita
+
+      - name: Archivio 7z cifrato con la tua password (CHIAVE_PERSONALE)
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          mkdir -p /work/consegna && cd /work/uscita
+          LC_ALL=C.UTF-8 "$SETTE_ZIP" a -t7z -mx=1 -mmt=on -mhe=on -p"$CHIAVE" /work/consegna/hackmate-live-macos27.7z hackmate-live-macos27.img LEGGIMI.txt >/dev/null
+          LC_ALL=C.UTF-8 "$SETTE_ZIP" t -p"$CHIAVE" /work/consegna/hackmate-live-macos27.7z | tail -3
+          rm -f hackmate-live-macos27.img LEGGIMI.txt
+          ls -lh /work/consegna; sha256sum /work/consegna/*.7z
+
+      - name: Carica l'archivio
+        uses: actions/upload-artifact@v4
+        with:
+          name: PERSONALE-cifrato-chiavetta-completa
+          path: /work/consegna/
+          compression-level: 0
+          retention-days: 90
