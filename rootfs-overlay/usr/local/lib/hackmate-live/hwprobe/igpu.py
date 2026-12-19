@@ -1,0 +1,231 @@
+"""Grafica integrata Intel, per la ricerca sui driver di Tahoe in macOS 27 (Anathema).
+
+Legge la tabella video del BIOS (VBT) dalla OpRegion della scheda grafica: quali uscite ci sono, se sono HDMI o
+DisplayPort, su quale canale AUX e se il BIOS indica un convertitore LSPCON (DisplayPort -> HDMI 2.0, come sui
+NUC8). Solo lettura: nessun registro della scheda viene scritto. La live parte con «nomodeset», quindi il driver
+Intel di Linux non è caricato e il convertitore resta come lo ha lasciato il BIOS.
+
+Formati dal driver i915 di Linux (intel_opregion.c, intel_vbt_defs.h, intel_bios.c).
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import struct
+
+from .i18n import _
+
+OPREGION_SIGNATURE = b"IntelGraphicsMem"
+OPREGION_SIZE = 8 * 1024
+OPREGION_VBT_OFFSET = 0x400
+ASLE_RVDA = 0x300 + 186          # struct opregion_asle: rvda (u64), poi rvds (u32)
+ASLE_RVDS = 0x300 + 194
+VBT_SIGNATURE = b"$VBT"
+BDB_SIGNATURE = b"BIOS_DATA_BLOCK"
+BDB_GENERAL_DEFINITIONS = 2
+BDB_MIPI_SEQUENCE = 53
+
+DVO_PORTS = {0: ("HDMI", "A"), 1: ("HDMI", "B"), 2: ("HDMI", "C"), 3: ("HDMI", "D"), 4: ("LVDS", ""),
+             5: ("TV", ""), 6: ("VGA", ""), 7: ("DP", "B"), 8: ("DP", "C"), 9: ("DP", "D"), 10: ("DP", "A"),
+             11: ("DP", "E"), 12: ("HDMI", "E"), 13: ("DP", "F"), 14: ("HDMI", "F")}
+AUX = {0x40: "A", 0x10: "B", 0x20: "C", 0x30: "D", 0x50: "E", 0x60: "F"}
+DEVICE_TYPE_DISPLAYPORT = 1 << 2
+DEVICE_TYPE_TMDS = 1 << 4
+DEVICE_TYPE_NOT_HDMI = 1 << 11
+DEVICE_TYPE_INTERNAL = 1 << 12
+
+
+def find_gpu(root: str = "/") -> dict | None:
+    """La scheda grafica Intel (classe display, fornitore 8086) sotto ``root``."""
+    base = os.path.join(root, "sys/bus/pci/devices")
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return None
+
+    def rd(dev: str, name: str) -> str:
+        try:
+            with open(os.path.join(base, dev, name), encoding="ascii") as fh:
+                return fh.read().strip()
+        except OSError:
+            return ""
+
+    for dev in names:
+        if rd(dev, "vendor").lower() == "0x8086" and rd(dev, "class").lower().startswith("0x03"):
+            return {"bdf": dev, "device": rd(dev, "device").lower(), "subsystem_vendor": rd(dev, "subsystem_vendor").lower(),
+                    "subsystem_device": rd(dev, "subsystem_device").lower(), "revision": rd(dev, "revision").lower()}
+    return None
+
+
+def read_asls(root: str, bdf: str) -> int:
+    """L'indirizzo della OpRegion (registro ASLS, 0xFC dello spazio di configurazione PCI): 0 se non si legge."""
+    try:
+        with open(os.path.join(root, "sys/bus/pci/devices", bdf, "config"), "rb") as fh:
+            cfg = fh.read(256)
+    except OSError:
+        return 0
+    return struct.unpack_from("<I", cfg, 0xFC)[0] if len(cfg) >= 0x100 else 0
+
+
+def read_mem(path: str, addr: int, size: int) -> bytes:
+    """Legge ``size`` byte all'indirizzo fisico ``addr`` (da /dev/mem, o da un file di prova). b"" se non si può."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return b""
+    try:
+        return os.pread(fd, size, addr)
+    except OSError:
+        return b""
+    finally:
+        os.close(fd)
+
+
+def vbt_from_opregion(op: bytes, asls: int, mem: str) -> tuple[bytes, str]:
+    """(VBT, da dove) dalla OpRegion: dalla zona RVDA (OpRegion 2.0+) o dalla casella 4."""
+    if len(op) < OPREGION_SIZE or op[:16] != OPREGION_SIGNATURE:
+        return b"", ""
+    minor, major = op[22], op[23]
+    rvda, rvds = struct.unpack_from("<QI", op, ASLE_RVDA)
+    if major >= 2 and rvda and rvds:
+        addr = asls + rvda if (major > 2 or minor >= 1) else rvda
+        raw = read_mem(mem, addr, min(rvds, 64 * 1024))
+        if raw[:4] == VBT_SIGNATURE:
+            return raw, "RVDA"
+    raw = op[OPREGION_VBT_OFFSET:]
+    if raw[:4] == VBT_SIGNATURE:
+        size = struct.unpack_from("<H", raw, 24)[0]
+        return raw[:size] if 0 < size <= len(raw) else raw, "mailbox 4"
+    return b"", ""
+
+
+def _blocks(bdb: bytes, header_size: int, bdb_size: int):
+    i = header_size
+    end = min(bdb_size, len(bdb))
+    while i + 3 <= end:
+        bid = bdb[i]
+        size = struct.unpack_from("<H", bdb, i + 1)[0]
+        if bid == BDB_MIPI_SEQUENCE and i + 8 <= end and bdb[i + 3] >= 3:
+            size = struct.unpack_from("<I", bdb, i + 4)[0]
+        data = bdb[i + 3:i + 3 + size]
+        yield bid, data
+        if size == 0:
+            break
+        i += 3 + size
+
+
+def parse_vbt(vbt: bytes) -> dict:
+    """Versione della VBT e uscite (child device) del blocco 2. Mai eccezioni: {'error': ...} se non si legge."""
+    if len(vbt) < 48 or vbt[:4] != VBT_SIGNATURE:
+        return {"error": "no $VBT"}
+    bdb_off = struct.unpack_from("<I", vbt, 28)[0]
+    bdb = vbt[bdb_off:]
+    if bdb[:15] != BDB_SIGNATURE:
+        return {"error": "no BIOS_DATA_BLOCK"}
+    version, header_size, bdb_size = struct.unpack_from("<HHH", bdb, 16)
+    out = {"version": version, "children": []}
+    for bid, data in _blocks(bdb, header_size, bdb_size):
+        if bid != BDB_GENERAL_DEFINITIONS or len(data) < 5:
+            continue
+        csize = data[4]
+        if csize < 27:
+            out["error"] = f"child_dev_size {csize}"
+            break
+        for n in range((len(data) - 5) // csize):
+            c = data[5 + n * csize:5 + (n + 1) * csize]
+            dtype = struct.unpack_from("<H", c, 2)[0]
+            if not dtype:
+                continue
+            kind, letter = DVO_PORTS.get(c[16], (f"DVO {c[16]}", ""))
+            newer = version >= 158
+            hdmi = bool(c[24] & 1) if newer else bool(dtype & DEVICE_TYPE_TMDS and not dtype & DEVICE_TYPE_NOT_HDMI)
+            dp = bool(c[24] & 2) if newer else bool(dtype & DEVICE_TYPE_DISPLAYPORT)
+            out["children"].append({
+                "handle": f"0x{struct.unpack_from('<H', c, 0)[0]:04x}", "device_type": f"0x{dtype:04x}",
+                "port": f"{kind} {letter}".strip(), "letter": letter, "hdmi": hdmi, "dp": dp,
+                "internal": bool(dtype & DEVICE_TYPE_INTERNAL),
+                "lspcon": bool(c[23] & 4) if version >= 192 else False,
+                "aux": AUX.get(c[25], f"0x{c[25]:02x}" if c[25] else ""),
+                "ddc_pin": f"0x{c[19]:02x}", "hpd_invert": bool(c[23] & 16) if version >= 196 else False,
+                "hdmi_level_shifter": (c[5] & 0x1F) if newer else None,
+                "raw": c.hex()})
+    return out
+
+
+def collect(root: str = "/", mem: str = "/dev/mem") -> dict:
+    """Tutto quello che si sa della grafica Intel senza toccarla. Mai eccezioni."""
+    gpu = find_gpu(root)
+    if not gpu:
+        return {}
+    doc: dict = {"gpu": gpu, "errors": []}
+    asls = read_asls(root, gpu["bdf"])
+    doc["asls"] = f"0x{asls:08x}"
+    if not asls:
+        doc["errors"].append("ASLS")
+        return doc
+    op = read_mem(mem, asls, OPREGION_SIZE)
+    if op[:16] != OPREGION_SIGNATURE:
+        doc["errors"].append("OpRegion")
+        return doc
+    doc["opregion_version"] = f"{op[23]}.{op[22]}"
+    vbt, where = vbt_from_opregion(op, asls, mem)
+    if not vbt:
+        doc["errors"].append("VBT")
+        return doc
+    doc["vbt_source"] = where
+    doc["vbt_b64"] = base64.b64encode(vbt).decode()
+    doc["vbt"] = parse_vbt(vbt)
+    return doc
+
+
+def render_text(doc: dict) -> str:
+    if not doc:
+        return ""
+    g = doc["gpu"]
+    lines = [_("GRAFICA INTEL (per la ricerca sui driver di Tahoe in macOS 27)"),
+             _("Scheda: 8086:{dev} (sottosistema {sv}:{sd}, revisione {rev})").format(
+                 dev=g["device"][2:], sv=g["subsystem_vendor"][2:], sd=g["subsystem_device"][2:], rev=g["revision"][2:])]
+    if "vbt" not in doc:
+        lines.append(_("Tabella video del BIOS non letta: {what}").format(what=", ".join(doc.get("errors") or [])))
+        return "\n".join(lines)
+    v = doc["vbt"]
+    lines.append(_("Tabella video del BIOS: versione {ver} (OpRegion {op}, {src})").format(
+        ver=v.get("version", "?"), op=doc.get("opregion_version", "?"), src=doc.get("vbt_source", "")))
+    for c in v.get("children") or []:
+        kinds = "/".join(k for k, on in (("HDMI", c["hdmi"]), ("DisplayPort", c["dp"])) if on) or "-"
+        extra = [_("canale AUX {aux}").format(aux=c["aux"])] if c["aux"] else []
+        if c["lspcon"]:
+            extra.append(_("convertitore LSPCON (DisplayPort -> HDMI 2.0)"))
+        if c["internal"]:
+            extra.append(_("schermo interno"))
+        lines.append(f"  - {c['port']}: {kinds}" + (f" ({', '.join(extra)})" if extra else ""))
+    if any(c["lspcon"] for c in v.get("children") or []):
+        lines.append(_("Il BIOS indica un convertitore LSPCON: è l'uscita HDMI che con i driver di Apple ha bisogno di "
+                       "una correzione."))
+    return "\n".join(lines)
+
+
+def write_files(doc: dict, out_dir: str) -> list[str]:
+    """grafica-intel.txt (da leggere), grafica-intel.json (dati completi) e vbt.bin (la tabella così com'è)."""
+    if not doc:
+        return []
+    os.makedirs(out_dir, exist_ok=True)
+    files = []
+    txt = os.path.join(out_dir, "grafica-intel.txt")
+    with open(txt, "w", encoding="utf-8") as fh:
+        fh.write(render_text(doc) + "\n")
+    files.append(txt)
+    js = os.path.join(out_dir, "grafica-intel.json")
+    with open(js, "w", encoding="utf-8") as fh:
+        json.dump({k: v for k, v in doc.items() if k != "vbt_b64"}, fh, indent=2, ensure_ascii=False)
+    files.append(js)
+    if doc.get("vbt_b64"):
+        vb = os.path.join(out_dir, "vbt.bin")
+        with open(vb, "wb") as fh:
+            fh.write(base64.b64decode(doc["vbt_b64"]))
+        files.append(vb)
+    return files
+
+
+__all__ = ["collect", "find_gpu", "parse_vbt", "render_text", "vbt_from_opregion", "write_files"]

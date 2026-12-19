@@ -16,6 +16,18 @@ AHCI, VT-d, CFG Lock), product names untouched.
 from __future__ import annotations
 
 EN: dict[str, str] = {
+    # ------------------------------------------------------------------ igpu.py
+    "GRAFICA INTEL (per la ricerca sui driver di Tahoe in macOS 27)":
+        "INTEL GRAPHICS (for the research on Tahoe's drivers in macOS 27)",
+    "Scheda: 8086:{dev} (sottosistema {sv}:{sd}, revisione {rev})":
+        "Device: 8086:{dev} (subsystem {sv}:{sd}, revision {rev})",
+    "Tabella video del BIOS non letta: {what}": "BIOS video table not read: {what}",
+    "Tabella video del BIOS: versione {ver} (OpRegion {op}, {src})": "BIOS video table: version {ver} (OpRegion {op}, {src})",
+    "canale AUX {aux}": "AUX channel {aux}",
+    "convertitore LSPCON (DisplayPort -> HDMI 2.0)": "LSPCON converter (DisplayPort -> HDMI 2.0)",
+    "schermo interno": "built-in screen",
+    "Il BIOS indica un convertitore LSPCON: è l'uscita HDMI che con i driver di Apple ha bisogno di una correzione.":
+        "The BIOS lists an LSPCON converter: that is the HDMI output that needs a fix with Apple's drivers.",
     # ------------------------------------------------------------------ __main__.py
     "[BLOCCO]": "[BLOCKER]",
     "[ATTENZIONE]": "[WARNING]",
