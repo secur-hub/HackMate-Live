@@ -1,0 +1,17 @@
+# Ricerca: grafica Intel Coffee Lake / Kaby Lake su macOS 27 (Anathema)
+
+macOS 27 non ha driver grafici Intel. Questa è una **prova a tavolino**: i driver di Tahoe 26.7.3 per Kaby Lake e
+Coffee Lake (per esempio la Iris Plus 655 dei NUC8i7BEH e NUC8i3BEK) si aggancerebbero a macOS 27.3? Nessun file di
+Apple finisce nel repository o negli artefatti: i programmi leggono i file scaricati sul momento e scrivono solo
+testo (nomi di file, simboli, classi, metodi, grandezze).
+
+- `kernel_simboli.py TAHOE_KDK M27_KDK OUT.json`: i simboli che AppleIntelCFLGraphicsFramebuffer e
+  AppleIntelKBLGraphics chiedono ci sono nel kernel e nei driver di macOS 27?
+- `kernel-taglie.py TAHOE_KDK M27_KDK`: le classi madri hanno la stessa grandezza in Tahoe e in macOS 27?
+- `kernel-vtable.py TAHOE_KDK M27_KDK`: versioni dei driver di base e grandezza delle tabelle dei metodi.
+- `analizza-metal.py`: la parte Metal (nei programmi) contro le librerie x86_64 di macOS 27 (cache Rosetta).
+- `anathema-media-x86.patch`: aggiunge ad `anathema-media m27-extract` la parte `cryptex-x86` (la cryptex x86_64
+  di un installer, dove sta la cache delle librerie di Tahoe).
+
+Il flusso `.github/workflows/prova-driver-intel.yml` fa tutto su GitHub. Scarica da Apple solo con
+`licenze_apple=AGREE`.

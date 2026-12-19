@@ -1,0 +1,125 @@
+# Prova a tavolino: i driver grafici Intel di Tahoe 26.7.3 (Kaby Lake / Coffee Lake, per esempio la Iris Plus 655 dei
+# NUC8) si aggancerebbero a macOS 27.3 come lo costruisce Anathema? Parte kernel (dai KDK) e parte Metal (dal sistema
+# di Tahoe e dalla cache Rosetta x86_64 di macOS 27.3, letti direttamente dai server di Apple). Nessun file di Apple
+# viene salvato: il rapporto è solo testo. Vedi tools/ricerca-igpu/LEGGIMI.md.
+name: prova-driver-intel
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti la licenza software di Apple per Tahoe 26.7.3 e macOS 27.3 (si scaricano solo le parti necessarie)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      ANATHEMA_TAG_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Licenza Apple
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: '[ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }'
+
+      - name: Spazio di lavoro e strumenti
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work && sudo chmod 777 /work
+          sudo apt-get update -qq && sudo apt-get install -y -qq llvm >/dev/null
+          llvm-nm --version | head -2
+          df -h /work
+
+      - name: anathema-media (Anathema v0.1.0-beta1, più la parte cryptex-x86)
+        run: |
+          git init -q /work/anathema && cd /work/anathema
+          git remote add origin https://github.com/summythq/anathema
+          git fetch -q --depth 1 origin "$ANATHEMA_TAG_REV" && git checkout -q FETCH_HEAD
+          git apply "$GITHUB_WORKSPACE/tools/ricerca-igpu/anathema-media-x86.patch"
+          cargo build -q --release -p anathema-media
+          echo "AM=/work/anathema/target/release/anathema-media" >> "$GITHUB_ENV"
+
+      - name: ipsw (per leggere la cache delle librerie di macOS)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /work/ipsw && cd /work/ipsw
+          gh release download -R blacktop/ipsw --pattern '*_linux_x86_64.tar.gz' -D .
+          tar xzf ./*.tar.gz
+          IPSW=$(find /work/ipsw -type f -name ipsw | head -1); chmod +x "$IPSW"
+          "$IPSW" version || true
+          echo "IPSW=$IPSW" >> "$GITHUB_ENV"
+          "$IPSW" dyld extract --help 2>&1 | sed -n '1,25p' || true
+          "$IPSW" class-dump --help 2>&1 | sed -n '1,20p' || true
+
+      - name: Parte kernel (KDK di Tahoe 26.7.3 e di macOS 27.3)
+        run: |
+          mkdir -p /work/kdk
+          for b in 25G342 26C60; do
+            "$AM" kdk fetch "$b" --out /work/kdk 2>&1 | tail -1
+            dmg=$(ls /work/kdk/*"_$b.dmg")
+            "$AM" kdk extract "$dmg" "/work/kdk/k_$b" | tail -1
+            rm -f "$dmg"
+          done
+          cd tools/ricerca-igpu
+          python3 -I kernel_simboli.py /work/kdk/k_25G342 /work/kdk/k_26C60 /work/simboli-kernel.json
+          python3 -I kernel-vtable.py /work/kdk/k_25G342 /work/kdk/k_26C60
+          python3 -I kernel-taglie.py /work/kdk/k_25G342 /work/kdk/k_26C60
+          rm -rf /work/kdk
+
+      - name: Indirizzi degli installer di Apple (licenze salvate e accettate)
+        run: |
+          P=/work/anathema/tools/m27/r273/pipeline
+          mkdir -p /work/licenze
+          for b in 25G342 26C62; do
+            python3 -I "$P/fetch_apple.py" "$b" --dest /work/licenze --license-only
+            echo "accettata con licenze_apple=AGREE il $(date -u +%F) dal proprietario del repository" > "/work/licenze/$b-accettata.txt"
+          done
+          url() { python3 -c "import sys; sys.path.insert(0, '$P'); import fetch_apple as f; print(f.find_product('$1')[1])"; }
+          echo "URL_TAHOE=$(url 25G342)" >> "$GITHUB_ENV"
+          echo "URL_M27=$(url 26C62)" >> "$GITHUB_ENV"
+
+      - name: Tahoe 26.7.3 - driver Intel e cache x86_64 (solo le parti che servono)
+        run: |
+          "$AM" m27-extract "$URL_TAHOE" --out /work/tahoe --work /work/tahoe-lavoro --parts system,cryptex-x86 \
+            --filter System/Library/Extensions 2>&1 | grep -vE '^\s*[0-9.]+%' | tail -25
+          rm -rf /work/tahoe-lavoro
+          ls /work/tahoe; ls /work/tahoe/cryptex-x86/System/Library/dyld 2>/dev/null | head; df -h /work | tail -1
+
+      - name: macOS 27.3 - cache Rosetta x86_64
+        run: |
+          "$AM" m27-extract "$URL_M27" --out /work/m27 --work /work/m27-lavoro --parts cryptex-rosetta \
+            --skip cryptex-rosetta:System/Library/dyld/aot_shared_cache 2>&1 | grep -vE '^\s*[0-9.]+%' | tail -25
+          rm -rf /work/m27-lavoro
+          ls /work/m27/cryptex-rosetta/System/Library/dyld 2>/dev/null | head; df -h /work | tail -1
+
+      - name: Parte Metal - il driver Intel di Tahoe contro macOS 27
+        run: |
+          python3 -I tools/ricerca-igpu/analizza-metal.py --ipsw "$IPSW" --tahoe-sys /work/tahoe/system \
+            --tahoe-x86 /work/tahoe/cryptex-x86 --m27 /work/m27/cryptex-rosetta --work /work/analisi | tee /work/rapporto-metal.txt
+
+      - name: Rapporto (solo testo)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapporto-driver-intel
+          path: |
+            /work/rapporto-metal.txt
+            /work/simboli-kernel.json
+          if-no-files-found: ignore
+          retention-days: 30
