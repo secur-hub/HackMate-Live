@@ -31,3 +31,14 @@ nell'archivio pubblico github.com/mackonsti/nuc8i7beh: un file di 4517 byte, «$
 Dice: uscita B DisplayPort/HDMI (DP++) con LSPCON, canale AUX B, piedino I2C 1; uscita C DisplayPort/HDMI senza
 LSPCON, USB-C, AUX C, piedino 2. Con questa tabella il driver i915 di Linux, nel simulatore, trova l'LSPCON, lo porta in
 PCON («Success: LSPCON init») e accende l'immagine sull'uscita B, come sul NUC vero.
+
+## L'uscita accesa dal firmware («boot pipe»)
+
+Su un NUC vero lo schermo di avvio è la grafica Intel stessa, accesa dal BIOS. `gop/` è il driver UEFI della finta
+scheda (option ROM, Rust senza librerie): scrive il registro `FW_MODESET` della scheda, che accende l'uscita B come la
+lascia il BIOS (pipe A, 1920x1080 a 60 Hz, piano lineare XRGB nella «memoria rubata» all'inizio dell'apertura;
+DisplayPort se l'LSPCON è in PCON, HDMI se è in LS) e offre lo schermo ai programmi UEFI (GOP).
+`crea-rom.py` lo impacchetta: `-device hml-igd,romfile=hml-gop.rom` e niente altra scheda video (`-vga none`).
+
+Con Linux: il firmware UEFI disegna sul monitor finto, poi i915 trova «[CRTC:pipe A] hw state readout: enabled» e
+«DDI B ... enabled, pipe A», l'LSPCON già in PCON, e usa «BIOS fb for initial console», come su un NUC vero.

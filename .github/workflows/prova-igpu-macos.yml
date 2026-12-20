@@ -27,10 +27,10 @@ on:
         options: [ls, pcon]
         default: ls
       schermo:
-        description: "Schermo del firmware: vga = una scheda VGA a parte (macOS la usa con IONDRV); ramfb = il firmware disegna in memoria, nessuna scheda in più; nessuno = niente schermo del firmware"
+        description: "Schermo del firmware: intel = la grafica Intel stessa, accesa dal suo driver UEFI come sul NUC; vga = una scheda VGA a parte (IONDRV); ramfb = il firmware disegna in memoria; nessuno = niente"
         type: choice
-        options: [vga, ramfb, nessuno]
-        default: vga
+        options: [intel, vga, ramfb, nessuno]
+        default: intel
       traccia:
         description: "Traccia dei registri dello schermo e del canale AUX nel registro del simulatore"
         type: boolean
@@ -54,7 +54,7 @@ jobs:
       MINUTI: ${{ github.event.inputs.minuti }}
       LSPCON: ${{ github.event.inputs.lspcon || 'ls' }}
       TRACCIA: ${{ github.event.inputs.traccia == 'true' && ',trace=on,debug=on' || '' }}
-      SCHERMO: ${{ github.event.inputs.schermo || 'vga' }}
+      SCHERMO: ${{ github.event.inputs.schermo || 'intel' }}
     steps:
       - name: Macchina AMD (su Intel il kernel di macOS 27 non parte in macchina virtuale)
         env:
@@ -110,8 +110,11 @@ jobs:
           tools/simulatore-igpu/vbt-nuc8.sh /work/vbt
           ls -lh /work/copia /work/vbt/vbt-nuc8.bin
 
-      - name: QEMU 11.1.4 con la finta grafica Intel
+      - name: QEMU 11.1.4 con la finta grafica Intel (e la ROM della scheda)
         run: |
+          rustup target add x86_64-unknown-uefi >/dev/null
+          (cd tools/simulatore-igpu/gop && cargo build -q --release)
+          python3 -I tools/simulatore-igpu/crea-rom.py tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi /work/hml-gop.rom
           sudo docker build -q -t hml-qemu-igd tools/simulatore-igpu
           sudo docker run --rm hml-qemu-igd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep hml-igd'
 
@@ -154,7 +157,9 @@ jobs:
           sudo docker run --rm -v /work:/work hml-qemu-igd sh -c 'cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd'
           CPU="EPYC-Rome,kvm=on"
           secs=$((MINUTI * 60)); t0=$(date +%s)
+          IGD_EXTRA=
           case "$SCHERMO" in
+            intel) VGA="-vga none"; IGD_EXTRA=",romfile=/work/hml-gop.rom" ;;
             ramfb) VGA="-vga none -device ramfb" ;;
             nessuno) VGA="-vga none" ;;
             *) VGA="-vga std" ;;
@@ -173,7 +178,7 @@ jobs:
             timeout "$secs" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$CPU" -display none -no-reboot \
               -global driver=cfi.pflash01,property=secure,value=on \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
-              -device "hml-igd,id=igd,addr=02.0,vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON$TRACCIA" \
+              -device "hml-igd,id=igd,addr=02.0,vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON$TRACCIA$IGD_EXTRA" \
               -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
               -m 8G -smp 1 $VGA -serial file:/work/serial.log -nic none \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
