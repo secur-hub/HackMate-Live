@@ -26,6 +26,10 @@ on:
         type: choice
         options: [ls, pcon]
         default: ls
+      traccia:
+        description: "Traccia dei registri dello schermo e del canale AUX nel registro del simulatore"
+        type: boolean
+        default: false
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
         type: string
@@ -44,6 +48,7 @@ jobs:
       COPIA_DA: ${{ github.event.inputs.copia_da }}
       MINUTI: ${{ github.event.inputs.minuti }}
       LSPCON: ${{ github.event.inputs.lspcon || 'ls' }}
+      TRACCIA: ${{ github.event.inputs.traccia == 'true' && ',trace=on,debug=on' || '' }}
     steps:
       - name: Macchina AMD (su Intel il kernel di macOS 27 non parte in macchina virtuale)
         env:
@@ -56,7 +61,8 @@ jobs:
           grep -q AuthenticAMD /proc/cpuinfo && exit 0
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f tentativo=$((TENTATIVO + 1))
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'false' }}" \
+              -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina Intel: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
             echo "::error::Sei macchine Intel di fila: riprova più tardi."
@@ -155,7 +161,7 @@ jobs:
             timeout "$secs" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$CPU" -display none -no-reboot \
               -global driver=cfi.pflash01,property=secure,value=on \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
-              -device "hml-igd,id=igd,addr=02.0,vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON" \
+              -device "hml-igd,id=igd,addr=02.0,vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON$TRACCIA" \
               -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
               -m 8G -smp 1 -vga std -serial file:/work/serial.log -nic none \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
@@ -171,7 +177,9 @@ jobs:
         run: |
           cd /work 2>/dev/null || exit 0
           sudo chmod a+r serial.log igd.log kcbuild-intel.log 2>/dev/null || true
-          echo "== monitor finto"; grep -a "hml-igd" igd.log | grep -v "TCG" | uniq | head -40
+          echo "== monitor finto"; grep -a "hml-igd" igd.log | grep -v "TCG\|AUX\|hml-igd: [RW] " | uniq | head -40
+          echo "== canale AUX (transazioni)"; grep -a "hml-igd: AUX" igd.log | sort | uniq -c | sort -rn | head -40
+          echo "== registri scritti (traccia)"; grep -ac "hml-igd: W " igd.log || true
           echo "== kernel: grafica Intel"; grep -aiE "AppleIntel|IGFB|IGPU|AGDC|IOAccel|framebuffer|AppleGraphics|ig-platform|3ea5" serial.log | head -120
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
