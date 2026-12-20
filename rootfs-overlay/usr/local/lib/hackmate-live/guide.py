@@ -1023,6 +1023,12 @@ class AnathemaScreen(StepScreen):
                 text += L("  —  ATTENZIONE: contiene Windows o dati NTFS", "  —  WARNING: holds Windows or NTFS data")
             return text
         choices = [(d["dev"], label(d)) for d in usable]
+        # i dischi che non si possono usare restano visibili sotto l'elenco, con il motivo
+        excluded = "\n".join(f"{d['dev']} {d['model']}: {d['why']}" for d in disks if not d["ok"])
+        note = L("Si può scegliere anche un disco pieno o con Windows: viene cancellato dopo una conferma.",
+                 "A full disk or one with Windows can be chosen too: it is erased after a confirmation.")
+        if excluded:
+            note += "\n" + L("Non disponibili:", "Not available:") + "\n" + excluded
 
         def type_name(d: dict) -> None:
             self.app.push_screen(TypeModal(
@@ -1058,7 +1064,7 @@ class AnathemaScreen(StepScreen):
                                               text, L("Continua", "Continue"), danger=True),
                                  lambda ok: type_name(d) if ok else None)
         self.app.push_screen(ChoiceModal(L("Su quale disco installare macOS 27?", "Which disk should macOS 27 go on?"),
-                                         choices), chosen)
+                                         choices, note), chosen)
 
     def _write(self, dev: str) -> None:
         ok, why = hana.start("scrivi", dev)
@@ -2392,6 +2398,8 @@ class PostScreen(StepScreen):
         lines += L([
             f"   {b} Sul disco interno servono [b]60 GB non allocati[/b] (fuori da ogni partizione): Stambha",
             "     installa macOS solo lì e non tocca Windows o Linux. Fai comunque una copia dei tuoi dati.",
+            "     Un disco tutto occupato da partizioni [b]non compare[/b] nell'installazione: non serve",
+            "     cancellarlo, basta ridurre una partizione da Windows (Gestione disco, «Riduci volume»).",
             f"   {b} Nel BIOS: Secure Boot {a} Disabled, avvio solo UEFI (CSM disattivato), SATA Mode {a} AHCI.",
             f"   {b} Portatile con due schede video e selettore (MUX): modalità «solo scheda dedicata».",
             "",
@@ -2412,6 +2420,8 @@ class PostScreen(StepScreen):
         ], [
             f"   {b} The internal disk needs [b]60 GB of unallocated space[/b] (outside every partition): Stambha",
             "     installs macOS only there and does not touch Windows or Linux. Back up your data anyway.",
+            "     A disk fully taken by partitions [b]does not show up[/b] in the installation: no need to",
+            "     erase it, just shrink a partition from Windows (Disk Management, \"Shrink Volume\").",
             f"   {b} In the BIOS: Secure Boot {a} Disabled, UEFI boot only (CSM off), SATA Mode {a} AHCI.",
             f"   {b} Laptop with two graphics cards and a switch (MUX): \"discrete graphics only\" mode.",
             "",
