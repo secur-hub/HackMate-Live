@@ -227,6 +227,10 @@ bool HMLGraficaIntel::start(IOService *provider)
         pci->setProperty("AAPL,ig-platform-id", plat);
     }
     pci->setProperty("hml-identita-originale", real, 32);
+    // al primo giro (identità vecchia) il posto dello schermo lo prenderebbe IONDRVFramebuffer, lo schermo di riserva
+    // del firmware, e al secondo giro il driver Intel lo troverebbe occupato («could not register with Framebuffer
+    // driver»): IONDRV lascia stare i dispositivi con questa proprietà (IONDRVFramebuffer::probe, kIONDRVIgnoreKey)
+    pci->setProperty("AAPL,iokit-ignore-ndrv", kOSBooleanTrue);
     IOLog("HMLGraficaIntel: %04x:%04x si presenta come %04x:%04x (letta: %04x), nuova ricerca dei driver\n", vendor,
           real, vendor, id, pci->configRead16(kIOPCIConfigDeviceID));
     pci->registerService();
