@@ -13,7 +13,8 @@
  *     modo PCON) e un monitor HDMI (EDID);
  *   - il monitor mostra l'immagine solo se il segnale è coerente: LSPCON in LS e sorgente HDMI/DVI, oppure LSPCON in
  *     PCON e sorgente DisplayPort con il collegamento addestrato; altrimenti resta nero e lo dice nel registro.
- * Non imita la parte 3D (anelli di comando, GuC): i driver che la usano la trovano ferma.
+ * La parte 3D è un motore «vuoto»: esegue i comandi con cui il driver si sincronizza (scritture in memoria,
+ *     interruzioni, fine del contesto come la GPU vera, execlist di Gen9) e salta il disegno; niente GuC.
  *
  * Riferimenti: il driver i915 di Linux e la sua scheda virtuale GVT-g (drivers/gpu/drm/i915/gvt), WhateverGreen per
  * il convertitore LSPCON. Licenza: GPL-2.0-or-later, come QEMU.
@@ -151,6 +152,17 @@ typedef struct Sink {
     uint8_t edid_ptr;
 } Sink;
 
+#define NENGINES 5                     /* rcs, bcs, vcs, vcs2, vecs */
+#define EQ 16
+typedef struct Engine {
+    uint32_t elsp[4];
+    int elsp_n;
+    uint64_t q[EQ][2];       /* richieste (elemento 0, elemento 1) in attesa */
+    int qh, qn;
+    uint32_t csb_wp;
+    uint64_t runs, cmds;
+} Engine;
+
 struct HmlIgd {
     PCIDevice parent_obj;
     MemoryRegion bar0, aperture, opregion_mr, stolen_mr;
@@ -183,6 +195,12 @@ struct HmlIgd {
     uint32_t gt_reads[0x40000 / 4]; /* letture GT dall'ultimo riepilogo: chi viene interrogato in attesa */
     uint32_t ticks;
     GHashTable *seen;
+    /* motore 3D vuoto */
+    bool gt;
+    bool gt_started;
+    bool gt_debug;
+    Engine eng[NENGINES];
+    QEMUTimer *gt_timer;
 };
 
 #define LOG(s, ...) do { if ((s)->debug) { fprintf(stderr, "hml-igd: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
@@ -190,6 +208,9 @@ struct HmlIgd {
 
 static inline uint32_t R(HmlIgd *s, uint32_t off) { return s->regs[off / 4]; }
 static inline void W(HmlIgd *s, uint32_t off, uint32_t v) { s->regs[off / 4] = v; }
+
+static bool gt_reg_write(HmlIgd *s, uint32_t off, uint32_t val);
+static bool gt_reg_read(HmlIgd *s, uint32_t off, uint32_t *v);
 
 /* --- interruzioni ------------------------------------------------------------------------------------- */
 static uint32_t pending_master(HmlIgd *s)
@@ -206,6 +227,10 @@ static uint32_t pending_master(HmlIgd *s)
     if (R(s, SDEIIR)) {
         m |= MASTER_DE_PCH;
     }
+    /* GT: banco 0 = render (bit 0) e copia (bit 1), banco 1 = video (2, 3), banco 2 = PM (4), banco 3 = vecs (6) */
+    uint32_t g0 = R(s, 0x44308), g1 = R(s, 0x44318);
+    m |= ((g0 & 0xFFFF) ? 1u : 0) | ((g0 >> 16) ? 2u : 0) | ((g1 & 0xFFFF) ? 4u : 0) | ((g1 >> 16) ? 8u : 0);
+    m |= (R(s, 0x44328) ? 0x10u : 0) | (R(s, 0x44338) ? 0x40u : 0);
     return m;
 }
 
@@ -696,12 +721,18 @@ static uint32_t reg_read(HmlIgd *s, uint32_t off)
 static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
 {
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    uint32_t gv;
+    if (gt_reg_read(s, off, &gv)) {
+        return gv;
+    }
     switch (off) {
     case FORCEWAKE_ACK_RENDER:  return R(s, FORCEWAKE_RENDER) & 0xffff;
     case FORCEWAKE_ACK_MEDIA:   return R(s, FORCEWAKE_MEDIA) & 0xffff;
     case FORCEWAKE_ACK_BLITTER: return R(s, FORCEWAKE_BLITTER) & 0xffff;
     case GT_THREAD_STATUS:      return 0;
     case 0x941C:                return 0;          /* GDRST: il reset è già finito */
+    case 0x4260: case 0x4264: case 0x4268: case 0x426C: case 0x4270:
+        return 0;                                  /* invalidazione dei TLB dei motori: già fatta */
     case SKL_FUSE_STATUS:       return 0xFE000000;
     case DBUF_CTL:              return (R(s, off) & ~(1u << 30)) | ((R(s, off) >> 1) & (1u << 30));
     case LCPLL1_CTL: case LCPLL2_CTL: case WRPLL_CTL1: case WRPLL_CTL2:
@@ -766,6 +797,9 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
 static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
 {
     trace_reg(s, 'W', off, val);
+    if (gt_reg_write(s, off, val)) {
+        return;
+    }
     switch (off) {
     case FW_MODESET:
         firmware_modeset(s, val);
@@ -927,6 +961,496 @@ static const MemoryRegionOps aperture_ops = {
     .impl = { .min_access_size = 1, .max_access_size = 8 },
 };
 
+/* --- motore 3D «vuoto» --------------------------------------------------------------------------------------
+ * Non disegna: legge i comandi che il driver manda ai motori (execlist, come Gen9), esegue quelli che servono a
+ * sincronizzarsi (scritture in memoria, interruzioni, registri) e salta il resto, poi dice «finito» come la GPU
+ * vera (voci nel buffer di stato dei contesti, CSB, anche nella pagina di stato; interruzione di cambio contesto).
+ * Così un driver che aspetta il proprio lavoro (stamp, seqno) va avanti; le immagini 3D restano vuote.
+ * Riferimenti: i915 (gt/intel_execlists_submission.c, intel_lrc.c, intel_gpu_commands.h) e GVT-g (cmd_parser.c).
+ */
+static const uint32_t eng_base[NENGINES]  = { 0x2000, 0x22000, 0x12000, 0x1C000, 0x1A000 };
+static const char *const eng_name[NENGINES] = { "rcs", "bcs", "vcs", "vcs2", "vecs" };
+static const int eng_bank[NENGINES]  = { 0, 0, 1, 1, 3 };     /* GT_IIR(n) = 0x44308 + 0x10 * n */
+static const int eng_shift[NENGINES] = { 0, 16, 0, 16, 0 };
+#define GT_ISR(n)          (0x44300 + 0x10 * (n))
+#define GT_USER_IRQ        (1u << 0)
+#define GT_CTX_SWITCH_IRQ  (1u << 8)
+#define CSB_ENTRIES        6
+#define CTX_IDLE_ACTIVE    (1u << 0)
+#define CTX_ELEMENT_SWITCH (1u << 2)
+#define CTX_ACTIVE_IDLE    (1u << 3)
+#define CTX_COMPLETE       (1u << 4)
+#define PT_ADDR            0x0000FFFFFFFFF000ull
+
+typedef struct GtCtx {
+    int e;
+    uint64_t lrca;           /* indirizzo GGTT del contesto (pagina 0 = PPHWSP, pagina 1 = registri) */
+    int mode;                /* 1 = PPGTT a 3 livelli (4 PDP), 3 = a 4 livelli (PML4) */
+    uint64_t pdp[4];
+    uint32_t dwords;         /* comandi letti (limite contro i cicli) */
+    bool bad;
+} GtCtx;
+
+static int gt_engine_of(uint32_t off)
+{
+    for (int e = 0; e < NENGINES; e++) {
+        if (off >= eng_base[e] && off < eng_base[e] + 0x800) {
+            return e;
+        }
+    }
+    return -1;
+}
+
+static uint64_t gt_rd64(HmlIgd *s, uint64_t pa)
+{
+    uint64_t v = 0;
+    pci_dma_read(PCI_DEVICE(s), pa, &v, 8);
+    return le64_to_cpu(v);
+}
+
+/* indirizzo della GPU -> indirizzo fisico (GGTT oppure la PPGTT del contesto) */
+static bool gt_xlate(HmlIgd *s, GtCtx *c, bool ggtt, uint64_t va, uint64_t *pa)
+{
+    if (ggtt || !c) {
+        return ggtt_phys(s, va & 0xFFFFFFFFull, pa);
+    }
+    uint64_t e;
+    if (c->mode == 3) {
+        e = gt_rd64(s, (c->pdp[0] & PT_ADDR) + ((va >> 39) & 511) * 8);
+        if (!(e & 1)) {
+            return false;
+        }
+        e = gt_rd64(s, (e & PT_ADDR) + ((va >> 30) & 511) * 8);
+    } else {
+        e = c->pdp[(va >> 30) & 3];
+    }
+    if (!(e & 1)) {
+        return false;
+    }
+    if (c->mode == 3 && (e & 0x80)) {
+        *pa = (e & PT_ADDR & ~0x3FFFFFFFull) | (va & 0x3FFFFFFF);
+        return true;
+    }
+    e = gt_rd64(s, (e & PT_ADDR) + ((va >> 21) & 511) * 8);           /* PDE */
+    if (!(e & 1)) {
+        return false;
+    }
+    if (e & 0x80) {
+        *pa = (e & PT_ADDR & ~0x1FFFFFull) | (va & 0x1FFFFF);
+        return true;
+    }
+    if (e & (1u << 11)) {                                                 /* tabella di pagine da 64 KiB */
+        e = gt_rd64(s, (e & PT_ADDR) + ((va >> 16) & 31) * 8);
+        *pa = (e & PT_ADDR & ~0xFFFFull) | (va & 0xFFFF);
+        return e & 1;
+    }
+    e = gt_rd64(s, (e & PT_ADDR) + ((va >> 12) & 511) * 8);
+    *pa = (e & PT_ADDR) | (va & 0xFFF);
+    return e & 1;
+}
+
+static bool gt_mem(HmlIgd *s, GtCtx *c, bool ggtt, uint64_t va, void *buf, int len, bool write)
+{
+    uint8_t *b = buf;
+    while (len > 0) {
+        int chunk = MIN(len, 4096 - (int)(va & 0xFFF));
+        uint64_t pa;
+        if (!gt_xlate(s, c, ggtt, va, &pa)) {
+            if (!write) {
+                memset(b, 0, len);
+            }
+            return false;
+        }
+        if (write) {
+            pci_dma_write(PCI_DEVICE(s), pa, b, chunk);
+        } else {
+            pci_dma_read(PCI_DEVICE(s), pa, b, chunk);
+        }
+        va += chunk;
+        b += chunk;
+        len -= chunk;
+    }
+    return true;
+}
+
+static void gt_store(HmlIgd *s, GtCtx *c, bool ggtt, uint64_t va, const uint32_t *data, int n)
+{
+    uint32_t le[4];
+    n = MIN(n, 4);
+    for (int i = 0; i < n; i++) {
+        le[i] = cpu_to_le32(data[i]);
+    }
+    if (s->gt_debug) {
+        SAY("gt:   scrivo %08x%s a %#" PRIx64 " (%s)", data[0], n > 1 ? "+" : "", va, ggtt ? "GGTT" : "PPGTT");
+    }
+    if (!gt_mem(s, c, ggtt, va, le, 4 * n, true)) {
+        LOG(s, "gt: scrittura fuori dalla memoria mappata a %#" PRIx64 " (%s)", va, ggtt ? "GGTT" : "PPGTT");
+    }
+}
+
+static uint64_t gt_timestamp(void)
+{
+    return (uint64_t)qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) * 12 / 1000;    /* 12 MHz, come Gen9 */
+}
+
+static void gt_irq(HmlIgd *s, int e, uint32_t bit)
+{
+    raise_event(s, GT_ISR(eng_bank[e]), bit << eng_shift[e]);
+}
+
+static void gt_unknown(HmlIgd *s, const char *what, uint32_t dw)
+{
+    uint64_t key = (3ull << 62) | dw >> 16;
+    if (g_hash_table_size(s->seen) < 20000 && !g_hash_table_contains(s->seen, &key)) {
+        uint64_t *k = g_new(uint64_t, 1);
+        *k = key;
+        g_hash_table_add(s->seen, k);
+        SAY("gt: %s %08x (saltato)", what, dw);
+    }
+}
+
+/* Esegue una sequenza di comandi; buf = i comandi già letti (anello) oppure NULL e si legge dalla memoria (batch). */
+static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool ggtt, uint64_t va, int depth)
+{
+    uint32_t i = 0;
+    while (!c->bad) {
+        uint32_t d[8] = { 0 };
+        if (buf) {
+            if (i >= nbuf) {
+                return;
+            }
+            for (int k = 0; k < 8 && i + k < nbuf; k++) {
+                d[k] = buf[i + k];
+            }
+        } else {
+            gt_mem(s, c, ggtt, va + 4ull * i, d, sizeof(d), false);
+            for (int k = 0; k < 8; k++) {
+                d[k] = le32_to_cpu(d[k]);
+            }
+        }
+        if (++c->dwords > 4000000) {
+            SAY("gt: %s: troppi comandi, fermo (ciclo?)", eng_name[c->e]);
+            c->bad = true;
+            return;
+        }
+        uint32_t h = d[0], type = h >> 29, len = 1;
+        if (s->gt_debug && c->dwords < 400) {
+            SAY("gt:   %s[%u] %08x %08x %08x %08x %08x %08x", depth ? "batch" : "anello", i, d[0], d[1], d[2], d[3],
+                d[4], d[5]);
+        }
+        if (type == 0) {                                          /* MI_* */
+            uint32_t op = (h >> 23) & 0x3F;
+            /* lunghezza: 6 bit di solito (gli altri sono flag), 8 per LRI/MATH/SRM/LRM/ATOMIC, 10 per STORE_DATA_IMM */
+            uint32_t lm = op == 0x20 ? 0x3FF : (op == 0x22 || op == 0x1A || op == 0x24 || op == 0x29 || op == 0x2F)
+                          ? 0xFF : 0x3F;
+            len = op < 0x10 ? 1 : (h & lm) + 2;
+            switch (op) {
+            case 0x00: case 0x03: case 0x04: case 0x05: case 0x08: case 0x0B:   /* NOOP, WAIT_FOR_EVENT, ARB, ... */
+                break;
+            case 0x02:                                            /* MI_USER_INTERRUPT */
+                gt_irq(s, c->e, GT_USER_IRQ);
+                break;
+            case 0x0A:                                            /* MI_BATCH_BUFFER_END */
+                if (!buf) {
+                    return;
+                }
+                break;
+            case 0x20: {                                          /* MI_STORE_DATA_IMM */
+                uint64_t a = ((uint64_t)(d[2] & 0xFFFF) << 32) | (d[1] & ~3u);
+                gt_store(s, c, h & (1u << 22), a, &d[3], MIN(len - 3, 2));
+                break;
+            }
+            case 0x21: {                                          /* MI_STORE_DATA_INDEX: nella PPHWSP */
+                gt_store(s, c, true, c->lrca + (d[1] & 0xFFC), &d[2], MIN(len - 2, 2));
+                break;
+            }
+            case 0x22:                                            /* MI_LOAD_REGISTER_IMM */
+                for (uint32_t k = 1; k + 1 < len; k += 2) {
+                    uint32_t r, v;
+                    if (buf) {
+                        r = i + k + 1 < nbuf ? buf[i + k] : 0;
+                        v = i + k + 1 < nbuf ? buf[i + k + 1] : 0;
+                    } else {
+                        uint32_t p[2];
+                        gt_mem(s, c, ggtt, va + 4ull * (i + k), p, 8, false);
+                        r = le32_to_cpu(p[0]);
+                        v = le32_to_cpu(p[1]);
+                    }
+                    r &= 0x7FFFFC;
+                    if (display_reg(r)) {
+                        reg_write(s, r, v);                        /* per esempio un cambio di immagine */
+                    }
+                }
+                break;
+            case 0x24: {                                          /* MI_STORE_REGISTER_MEM */
+                uint32_t v = reg_read_raw(s, d[1] & 0x7FFFFC);
+                gt_store(s, c, h & (1u << 22), ((uint64_t)(d[3] & 0xFFFF) << 32) | (d[2] & ~3u), &v, 1);
+                break;
+            }
+            case 0x26: {                                          /* MI_FLUSH_DW */
+                uint32_t op2 = (h >> 14) & 3;
+                uint64_t a = ((uint64_t)(d[2] & 0xFFFF) << 32) | (d[1] & ~7u);
+                bool idx = h & (1u << 21), g = idx || (d[1] & (1u << 2));
+                if (idx) {
+                    a = c->lrca + (d[1] & 0xFF8);
+                }
+                if (op2 == 1) {
+                    gt_store(s, c, g, a, &d[3], len >= 5 ? 2 : 1);
+                } else if (op2 == 3) {
+                    uint64_t t = gt_timestamp();
+                    uint32_t tv[2] = { (uint32_t)t, (uint32_t)(t >> 32) };
+                    gt_store(s, c, g, a, tv, 2);
+                }
+                if (h & (1u << 8)) {
+                    gt_irq(s, c->e, GT_USER_IRQ);
+                }
+                break;
+            }
+            case 0x31: {                                          /* MI_BATCH_BUFFER_START */
+                uint64_t a = ((uint64_t)(d[2] & 0xFFFF) << 32) | (d[1] & ~3u);
+                bool g = !(h & (1u << 8));
+                if (buf || (h & (1u << 22))) {                    /* dall'anello, o batch di secondo livello */
+                    if (depth < 3) {
+                        gt_run(s, c, NULL, 0, g, a, depth + 1);
+                    }
+                    break;
+                }
+                ggtt = g;                                         /* batch concatenato: si continua di là */
+                va = a;
+                i = 0;
+                continue;
+            }
+            case 0x14: {                                          /* MI_DISPLAY_FLIP (SKL: piano in 12:8) */
+                int pipe = (h >> 8) & 0x1F;
+                if (pipe < 3) {
+                    reg_write(s, PLANE_SURF(pipe), d[2] & ~0xFFFu);
+                    raise_event(s, DE_PIPE_ISR(pipe), 1u << 3);   /* PLANE1_FLIP_DONE */
+                }
+                gt_unknown(s, "MI_DISPLAY_FLIP", h);
+                break;
+            }
+            case 0x1A: case 0x1C: case 0x29: case 0x2A: case 0x2F: case 0x36: case 0x12: case 0x13: case 0x28:
+                break;                                            /* MATH, SEMAPHORE_WAIT, LRM, LRR, ATOMIC, ... */
+            default:
+                gt_unknown(s, "MI", h);
+            }
+        } else if (type == 3) {                                   /* 3D / media */
+            uint32_t op = h >> 16;
+            len = (op == 0x6904 || op == 0x780B || (h >> 27) == 0x0D) ? 1 : (h & 0xFF) + 2;
+            if ((h & 0xFFFF0000) == 0x7A000000) {                 /* PIPE_CONTROL */
+                uint32_t f = d[1], op2 = (f >> 14) & 3;
+                bool idx = f & (1u << 21), g = idx || (f & (1u << 24));
+                uint64_t a = idx ? c->lrca + (d[2] & 0xFF8) : ((uint64_t)(d[3] & 0xFFFF) << 32) | (d[2] & ~7u);
+                if (op2 == 1) {
+                    gt_store(s, c, g, a, &d[4], len >= 6 ? 2 : 1);
+                } else if (op2 == 2 || op2 == 3) {
+                    uint64_t t = op2 == 3 ? gt_timestamp() : 0;
+                    uint32_t tv[2] = { (uint32_t)t, (uint32_t)(t >> 32) };
+                    gt_store(s, c, g, a, tv, 2);
+                }
+                if (f & (1u << 8)) {
+                    gt_irq(s, c->e, GT_USER_IRQ);
+                }
+            }
+        } else if (type == 2) {                                   /* 2D (copia) */
+            len = (h & 0xFF) + 2;
+        } else {
+            gt_unknown(s, "comando", h);
+        }
+        i += len;
+    }
+}
+
+/* Un contesto: legge i registri salvati (anello, PDP), esegue l'anello da HEAD a TAIL e salva HEAD = TAIL. */
+static void gt_run_context(HmlIgd *s, int e, uint64_t desc)
+{
+    uint32_t base = eng_base[e];
+    GtCtx c = { .e = e, .lrca = desc & 0xFFFFF000u, .mode = (desc >> 3) & 3 };
+    uint32_t st[1024];
+    gt_mem(s, NULL, true, c.lrca + 4096, st, sizeof(st), false);
+    int head_i = -1, tail_i = -1, start_i = -1, ctl_i = -1;
+    for (int i = 0; i < 1024;) {
+        uint32_t dw = le32_to_cpu(st[i]);
+        if ((dw >> 23) == 0x22) {                                 /* MI_LOAD_REGISTER_IMM */
+            int n = (dw & 0xFF) + 1;
+            for (int k = i + 1; k + 1 <= i + n && k + 1 < 1024; k += 2) {
+                uint32_t r = le32_to_cpu(st[k]) & 0x7FFFFC;
+                uint32_t v = le32_to_cpu(st[k + 1]);
+                if (r == base + 0x34) {
+                    head_i = k + 1;
+                } else if (r == base + 0x30) {
+                    tail_i = k + 1;
+                } else if (r == base + 0x38) {
+                    start_i = k + 1;
+                } else if (r == base + 0x3C) {
+                    ctl_i = k + 1;
+                } else if (r >= base + 0x270 && r < base + 0x290) {
+                    int p = (r - base - 0x270) / 8;
+                    c.pdp[p] = (r & 4) ? deposit64(c.pdp[p], 32, 32, v) : deposit64(c.pdp[p], 0, 32, v);
+                }
+            }
+            i += n + 1;
+        } else if (dw == 0x05000000) {                            /* MI_BATCH_BUFFER_END */
+            break;
+        } else {
+            i++;
+        }
+    }
+    if (head_i < 0 || tail_i < 0 || start_i < 0 || ctl_i < 0) {
+        SAY("gt: %s: contesto %#" PRIx64 " senza registri dell'anello", eng_name[e], c.lrca);
+        return;
+    }
+    uint32_t head = le32_to_cpu(st[head_i]), tail = le32_to_cpu(st[tail_i]) & 0x1FFFF8;
+    uint32_t start = le32_to_cpu(st[start_i]) & ~0xFFFu, ctl = le32_to_cpu(st[ctl_i]);
+    uint32_t size = (((ctl >> 12) & 0x1FF) + 1) * 4096, h = head & 0x1FFFFC;
+    if (h >= size || tail >= size) {
+        SAY("gt: %s: anello non valido (head %#x tail %#x size %#x)", eng_name[e], h, tail, size);
+        return;
+    }
+    uint32_t n = ((tail + size - h) % size) / 4;
+    if (s->gt_debug) {
+        SAY("gt: %s: contesto %#" PRIx64 " modo %d, anello %#x head %#x tail %#x (%u comandi)", eng_name[e], c.lrca,
+            c.mode, start, h, tail, n);
+    }
+    if (n) {
+        uint32_t *ring = g_new(uint32_t, n);
+        for (uint32_t k = 0, o = h; k < n; k++, o = (o + 4) % size) {
+            uint32_t v;
+            gt_mem(s, NULL, true, start + o, &v, 4, false);
+            ring[k] = le32_to_cpu(v);
+        }
+        gt_run(s, &c, ring, n, true, 0, 0);
+        g_free(ring);
+    }
+    uint32_t nh = cpu_to_le32((head & ~0x1FFFFCu) | tail);
+    gt_mem(s, NULL, true, c.lrca + 4096 + 4ull * head_i, &nh, 4, true);
+    W(s, base + 0x34, le32_to_cpu(nh));
+    W(s, base + 0x30, tail);
+    W(s, base + 0x38, start);
+    W(s, base + 0x3C, ctl);
+    s->eng[e].runs++;
+    s->eng[e].cmds += n;
+}
+
+static void gt_csb(HmlIgd *s, int e, uint32_t status, uint32_t id)
+{
+    Engine *g = &s->eng[e];
+    uint32_t base = eng_base[e];
+    g->csb_wp = (g->csb_wp + 1) % CSB_ENTRIES;
+    if (s->gt_debug) {
+        SAY("gt: %s: CSB[%u] = %#x contesto %#x (HWS %#x)", eng_name[e], g->csb_wp, status, id,
+            R(s, eng_base[e] + 0x80));
+    }
+    W(s, base + 0x370 + 8 * g->csb_wp, status);
+    W(s, base + 0x374 + 8 * g->csb_wp, id);
+    W(s, base + 0x3A0, (R(s, base + 0x3A0) & ~0xFu) | g->csb_wp);
+    uint32_t hws = R(s, base + 0x80) & ~0xFFFu;
+    if (hws) {
+        uint32_t v[2] = { cpu_to_le32(status), cpu_to_le32(id) }, wp = cpu_to_le32(g->csb_wp);
+        gt_mem(s, NULL, true, hws + 4 * (0x10 + 2 * g->csb_wp), v, 8, true);
+        gt_mem(s, NULL, true, hws + 4 * 0x1F, &wp, 4, true);
+    }
+}
+
+static void gt_tick(void *opaque)
+{
+    HmlIgd *s = opaque;
+    for (int e = 0; e < NENGINES; e++) {
+        Engine *g = &s->eng[e];
+        while (g->qn) {
+            uint64_t *el = g->q[g->qh];
+            g->qh = (g->qh + 1) % EQ;
+            g->qn--;
+            bool v0 = el[0] & 1, v1 = el[1] & 1;
+            if (!v0 && !v1) {
+                continue;
+            }
+            gt_csb(s, e, CTX_IDLE_ACTIVE, (uint32_t)((v0 ? el[0] : el[1]) >> 32));
+            if (v0) {
+                gt_run_context(s, e, el[0]);
+            }
+            if (v0 && v1) {
+                gt_csb(s, e, CTX_ELEMENT_SWITCH | CTX_COMPLETE, (uint32_t)(el[0] >> 32));
+            }
+            if (v1) {
+                gt_run_context(s, e, el[1]);
+            }
+            gt_csb(s, e, CTX_ACTIVE_IDLE | CTX_COMPLETE, (uint32_t)((v1 ? el[1] : el[0]) >> 32));
+            W(s, eng_base[e] + 0x234, 0);                          /* EXECLIST_STATUS: fermo */
+            W(s, eng_base[e] + 0x238, (uint32_t)((v1 ? el[1] : el[0]) >> 32));
+            gt_irq(s, e, GT_CTX_SWITCH_IRQ);
+        }
+    }
+}
+
+/* ELSP: quattro scritture (elemento 1 alto, basso, elemento 0 alto, basso); alla quarta il motore parte */
+static void gt_elsp(HmlIgd *s, int e, uint32_t val)
+{
+    Engine *g = &s->eng[e];
+    g->elsp[g->elsp_n++] = val;
+    if (g->elsp_n < 4) {
+        return;
+    }
+    g->elsp_n = 0;
+    if (g->qn == EQ) {
+        SAY("gt: %s: troppe richieste in coda", eng_name[e]);
+        return;
+    }
+    uint64_t *el = g->q[(g->qh + g->qn++) % EQ];
+    el[1] = ((uint64_t)g->elsp[0] << 32) | g->elsp[1];
+    el[0] = ((uint64_t)g->elsp[2] << 32) | g->elsp[3];
+    if (!s->gt_started) {
+        s->gt_started = true;
+        SAY("gt: primo lavoro sul motore %s (contesto %#x)", eng_name[e], g->elsp[3] & ~0xFFFu);
+    }
+    timer_mod(s->gt_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 20000);   /* 20 µs dopo, come una GPU svelta */
+}
+
+/* registri dei motori: true se gestito qui */
+static bool gt_reg_write(HmlIgd *s, uint32_t off, uint32_t val)
+{
+    int e = gt_engine_of(off);
+    if (e < 0 || !s->gt) {
+        return false;
+    }
+    uint32_t r = off - eng_base[e];
+    if (r == 0x230) {
+        gt_elsp(s, e, val);
+        return true;
+    }
+    if (r == 0x3A0) {                                             /* RING_CONTEXT_STATUS_PTR, «masked» */
+        uint32_t mask = val >> 16, v = (R(s, off) & ~mask) | (val & mask);
+        W(s, off, v & 0xFFFF);
+        if (mask & 0xF) {
+            s->eng[e].csb_wp = (v & 0xF) < CSB_ENTRIES ? (v & 0xF) : CSB_ENTRIES - 1;
+        }
+        return true;
+    }
+    if (r == 0x29C || r == 0x244 || r == 0x9C) {                  /* MODE, CONTEXT_CONTROL, MI_MODE: «masked» */
+        uint32_t mask = val >> 16;
+        W(s, off, (R(s, off) & ~mask) | (val & mask));
+        return true;
+    }
+    return false;
+}
+
+static bool gt_reg_read(HmlIgd *s, uint32_t off, uint32_t *v)
+{
+    int e = gt_engine_of(off);
+    if (e < 0) {
+        return false;
+    }
+    uint32_t r = off - eng_base[e];
+    switch (r) {
+    case 0x358: *v = (uint32_t)gt_timestamp(); return true;        /* RING_TIMESTAMP */
+    case 0x35C: *v = gt_timestamp() >> 32; return true;
+    case 0x3A8: *v = (uint32_t)gt_timestamp(); return true;        /* CTX_TIMESTAMP */
+    case 0x9C:  *v = R(s, off) | (1u << 9); return true;           /* MI_MODE: MODE_IDLE */
+    case 0x74:  *v = R(s, eng_base[e] + 0x34) & 0x1FFFFC; return true;  /* ACTHD = HEAD */
+    }
+    return false;
+}
+
 /* --- vblank e immagine ------------------------------------------------------------------------------- */
 static void vblank_tick(void *opaque)
 {
@@ -956,6 +1480,11 @@ static void vblank_tick(void *opaque)
         }
         memset(s->gt_reads, 0, sizeof(s->gt_reads));
         fprintf(stderr, "hml-igd: gt letture %us:%s\n", s->ticks / 60, g->len ? g->str : " nessuna");
+        g_string_truncate(g, 0);
+        for (int e = 0; e < NENGINES; e++) {
+            g_string_append_printf(g, " %s=%" PRIu64 "/%" PRIu64, eng_name[e], s->eng[e].runs, s->eng[e].cmds);
+        }
+        fprintf(stderr, "hml-igd: gt lavori (contesti/comandi dell'anello):%s\n", g->str);
         g_string_free(g, true);
     }
     timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 60);
@@ -1251,6 +1780,10 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     }
     s->con = qemu_graphic_console_create(DEVICE(dev), 0, &gfx_ops, s);
     s->vblank = timer_new_ns(QEMU_CLOCK_VIRTUAL, vblank_tick, s);
+    s->gt_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, gt_tick, s);
+    for (int e = 0; e < NENGINES; e++) {
+        s->eng[e].csb_wp = CSB_ENTRIES - 1;
+    }
     timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 60);
     SAY("8086:3EA5 pronta: monitor sull'uscita %c, LSPCON %s all'avvio (%s)", 'A' + port,
         s->sink[PORT_B].lspcon_mode ? "in PCON" : "in LS", s->lspcon_vendor ? "Parade" : "MegaChips");
@@ -1268,6 +1801,7 @@ static void hml_igd_exit(PCIDevice *dev)
 {
     HmlIgd *s = HML_IGD(dev);
     timer_free(s->vblank);
+    timer_free(s->gt_timer);
     msi_uninit(dev);
     g_free(s->regs);
     g_free(s->gtt);
@@ -1286,6 +1820,8 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("lspcon-locked", HmlIgd, lspcon_locked, false),
     DEFINE_PROP_BOOL("trace", HmlIgd, trace, false),
     DEFINE_PROP_BOOL("trace-gt", HmlIgd, trace_gt, false),
+    DEFINE_PROP_BOOL("gt", HmlIgd, gt, true),
+    DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),             /* motore 3D vuoto (off = motori fermi, come prima) */
 };
 
 static const VMStateDescription vmstate_hml_igd = {
