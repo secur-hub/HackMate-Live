@@ -1,0 +1,18 @@
+[package]
+name = "hml-gop"
+version = "0.1.0"
+edition = "2021"
+description = "Driver UEFI (option ROM) della finta grafica Intel hml-igd: accende l'uscita come il firmware del NUC e offre lo schermo (GOP)"
+license = "GPL-2.0-or-later"
+
+[[bin]]
+name = "hml-gop"
+path = "src/main.rs"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+
+[profile.dev]
+panic = "abort"

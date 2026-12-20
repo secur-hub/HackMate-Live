@@ -42,6 +42,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlIgd, HML_IGD)
 #define APERTURE_SIZE  (256 * MiB)
 #define OPREGION_SIZE  (8 * KiB)
 #define OPREGION_OFF   0x7F0000          /* la OpRegion sta in BAR0, fra i registri e la GGTT: ASLS punta qui */
+#define STOLEN_SIZE    (64 * MiB)        /* «memoria rubata»: qui il firmware tiene l'immagine dello schermo */
+#define FW_MODESET     0x1FFF00          /* registro nostro: il driver UEFI della scheda (gop/) chiede l'uscita accesa */
 #define NPORTS 5                       /* A..E */
 
 enum { PORT_A, PORT_B, PORT_C, PORT_D, PORT_E };
@@ -151,7 +153,7 @@ typedef struct Sink {
 
 struct HmlIgd {
     PCIDevice parent_obj;
-    MemoryRegion bar0, aperture, opregion_mr;
+    MemoryRegion bar0, aperture, opregion_mr, stolen_mr;
     QemuConsole *con;
     uint32_t *regs;
     uint64_t *gtt;
@@ -574,6 +576,74 @@ static void gmbus3_write(HmlIgd *s, uint32_t v)
     gmbus_irq(s);
 }
 
+/* --- l'uscita accesa dal firmware ----------------------------------------------------------------------
+ * Come la lascia il BIOS di un NUC8: pipe A sull'uscita B, 1920x1080 a 60 Hz, piano 1 lineare XRGB all'inizio della
+ * memoria rubata (GGTT 0, cioè l'inizio dell'apertura). Con l'LSPCON in PCON il segnale è DisplayPort (collegamento
+ * già addestrato), in LS è HDMI. Il driver UEFI della scheda (gop/) lo chiede scrivendo (larghezza<<16)|altezza. */
+static void firmware_modeset(HmlIgd *s, uint32_t req)
+{
+    PCIDevice *pd = PCI_DEVICE(s);
+    int w = req >> 16, h = req & 0xffff;
+    pcibus_t ap = pci_get_bar_addr(pd, 2);
+    Sink *k = &s->sink[PORT_B];
+    bool dp = !k->lspcon || k->lspcon_mode == 1;
+    if (w < 64 || h < 64 || ap == PCI_BAR_UNMAPPED) {
+        SAY("firmware: richiesta non valida %dx%d", w, h);
+        return;
+    }
+    /* GGTT: le prime pagine puntano all'inizio dell'apertura, che è la memoria rubata */
+    for (uint64_t i = 0; i < STOLEN_SIZE / 4096; i++) {
+        s->gtt[i] = (ap + i * 4096) | 1;
+    }
+    pci_set_long(pd->config + 0x5C, (uint32_t)ap);                     /* BDSM: dove sta la memoria rubata */
+    for (uint32_t o = PWR_WELL_CTL1; o <= PWR_WELL_CTL4; o += 4) {
+        W(s, o, 0);
+    }
+    W(s, PWR_WELL_CTL1, 0xAAAAAAAA);                                     /* il BIOS ha chiesto tutti i power well */
+    W(s, DBUF_CTL, 1u << 31);
+    W(s, 0x46000, 0x382);                                                /* CDCLK 450 MHz */
+    W(s, LCPLL1_CTL, 1u << 31);
+    /* temporizzazioni CEA 1080p60: 1920 2008 2052 2200 / 1080 1084 1089 1125 */
+    W(s, 0x60000, ((2200 - 1) << 16) | (w - 1));
+    W(s, 0x60004, ((2200 - 1) << 16) | (w - 1));
+    W(s, 0x60008, ((2052 - 1) << 16) | (2008 - 1));
+    W(s, 0x6000C, ((1125 - 1) << 16) | (h - 1));
+    W(s, 0x60010, ((1125 - 1) << 16) | (h - 1));
+    W(s, 0x60014, ((1089 - 1) << 16) | (1084 - 1));
+    W(s, PIPESRC(0), ((w - 1) << 16) | (h - 1));
+    W(s, 0x46140, (PORT_B + 1) << 29);                                   /* TRANS_CLK_SEL A: orologio dell'uscita B */
+    if (dp) {
+        W(s, 0x6C058, 1u << 6);                                          /* DPLL_CTRL1: DPLL1 per DisplayPort 5,4 Gbit/s */
+        W(s, 0x6C05C, (1u << 4) | (1u << 3));                            /* DPLL_CTRL2: uscita B da DPLL1 */
+        W(s, LCPLL2_CTL, 1u << 31);
+        W(s, 0x60030, (63u << 25) | 0x1A6666);                           /* DATA_M/N, LINK_M/N per 148,5 MHz su 4 corsie */
+        W(s, 0x60034, 0x800000);
+        W(s, 0x60040, 0x23333);
+        W(s, 0x60044, 0x80000);
+        W(s, DP_TP_CTL(PORT_B), (1u << 31) | (1u << 18) | (3u << 8));
+        W(s, DDI_BUF_CTL(PORT_B), (1u << 31) | (3u << 1));
+        W(s, TRANS_DDI_FUNC_CTL(0), (1u << 31) | (PORT_B << 28) | (2u << 24) | (3u << 16) | (3u << 1));
+        k->dpcd[0x100] = 0x14; k->dpcd[0x101] = 0x84; k->dpcd[0x600] = 1;
+        k->dpcd[0x202] = 0x77; k->dpcd[0x203] = 0x77; k->dpcd[0x204] = 0x01; k->dpcd[0x205] = 0x03;
+        k->trained = true;
+    } else {
+        W(s, 0x6C058, 1u << 17);                                         /* DPLL_CTRL1: DPLL2 in modo HDMI */
+        W(s, 0x6C05C, (2u << 4) | (1u << 3));                            /* DPLL_CTRL2: uscita B da DPLL2 */
+        W(s, WRPLL_CTL1, 1u << 31);
+        W(s, DDI_BUF_CTL(PORT_B), 1u << 31);
+        W(s, TRANS_DDI_FUNC_CTL(0), (1u << 31) | (PORT_B << 28) | (0u << 24) | (3u << 16));
+    }
+    W(s, PIPECONF(0), 1u << 31);
+    W(s, PLANE_STRIDE(0), (w * 4) / 64);
+    W(s, PLANE_OFFSET(0), 0);
+    W(s, 0x7018C, 0);                                                    /* PLANE_POS */
+    W(s, 0x70190, ((h - 1) << 16) | (w - 1));                            /* PLANE_SIZE */
+    W(s, PLANE_SURF(0), 0);
+    W(s, PLANE_CTL(0), (1u << 31) | (4u << 24));                         /* acceso, XRGB 8888, lineare */
+    SAY("firmware: uscita B accesa %dx%d (%s), immagine all'inizio dell'apertura %#" PRIx64,
+        w, h, dp ? "DisplayPort via LSPCON in PCON" : "HDMI via LSPCON in LS", (uint64_t)ap);
+}
+
 /* --- registri ------------------------------------------------------------------------------------------ */
 static uint32_t pwr_well_state(HmlIgd *s)
 {
@@ -685,6 +755,9 @@ static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
 {
     trace_reg(s, 'W', off, val);
     switch (off) {
+    case FW_MODESET:
+        firmware_modeset(s, val);
+        return;
     case FORCEWAKE_RENDER: case FORCEWAKE_MEDIA: case FORCEWAKE_BLITTER: {
         uint32_t mask = val >> 16;                  /* registri «masked» */
         W(s, off, (R(s, off) & ~mask) | (val & mask));
@@ -1134,8 +1207,11 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     memory_region_add_subregion_overlap(&s->bar0, OPREGION_OFF, &s->opregion_mr, 1);
     memory_region_init_io(&s->aperture, obj, &aperture_ops, s, "hml-igd-aperture", APERTURE_SIZE);
     pci_register_bar(dev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->bar0);         /* 32 bit: ASLS è a 32 bit */
-    pci_register_bar(dev, 2, PCI_BASE_ADDRESS_SPACE_MEMORY | PCI_BASE_ADDRESS_MEM_TYPE_64 |
-                     PCI_BASE_ADDRESS_MEM_PREFETCH, &s->aperture);
+    /* memoria rubata: l'inizio dell'apertura è memoria vera (veloce), il resto passa dalla GGTT */
+    memory_region_init_ram(&s->stolen_mr, obj, "hml-igd-stolen", STOLEN_SIZE, &error_fatal);
+    memory_region_add_subregion_overlap(&s->aperture, 0, &s->stolen_mr, 1);
+    /* a 32 bit: BDSM (0x5C) è a 32 bit e indica l'inizio dell'apertura */
+    pci_register_bar(dev, 2, PCI_BASE_ADDRESS_SPACE_MEMORY | PCI_BASE_ADDRESS_MEM_PREFETCH, &s->aperture);
     if (msi_init(dev, 0xAC, 1, true, false, errp) < 0) {
         return;
     }
