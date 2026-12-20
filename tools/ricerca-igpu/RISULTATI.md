@@ -65,6 +65,15 @@ macOS acceso per tutti i 25 minuti con i due driver Intel caricati. L'uscita B r
 usa» per il monitor finto): il driver dello schermo la tratta come DisplayPort e con l'LSPCON in modo LS il canale AUX
 non risponde (WriteAUX Timeout). Prossima prova: LSPCON in PCON.
 
+LSPCON in PCON (prove 50571189079 e 50576049840, con la traccia): spariti gli errori AUX. Il driver dello schermo scrive
+e rilegge il DPCD 0x600 (alimentazione) e legge 0x200 (numero di monitor): il convertitore risponde a tutto. Poi si
+ferma: niente lettura dell'EDID, niente addestramento del collegamento, 39 scritture ai registri dello schermo in 15
+minuti, uscita spenta. Il driver è pronto ma nessuno gli chiede di accendere uno schermo: nella macchina virtuale lo
+schermo di sistema è quello del firmware (IONDRV sulla scheda VGA a parte) e lo stack grafico di Anathema usa solo
+quello. Sul NUC vero la situazione è diversa: lo schermo del firmware è già acceso dalla grafica Intel stessa («boot
+pipe») e il driver Apple lo prende in carico. Per imitarlo il simulatore deve partire con l'uscita già accesa come la
+lascia il firmware, e dare al firmware della macchina virtuale quella stessa immagine.
+
 ## Cosa non dice
 
 Che il driver funzioni. Restano da provare su un NUC vero: l'identità della piattaforma (ig-platform-id) senza
