@@ -74,6 +74,13 @@ quello. Sul NUC vero la situazione è diversa: lo schermo del firmware è già a
 pipe») e il driver Apple lo prende in carico. Per imitarlo il simulatore deve partire con l'uscita già accesa come la
 lascia il firmware, e dare al firmware della macchina virtuale quella stessa immagine.
 
+Schermo del firmware (prove 50596923713, 50596930022, 50598677675): con «ramfb» o senza schermo il driver resta
+fermo come prima e i programmi grafici di macOS vanno in crash a ripetizione. Con la grafica Intel accesa dal suo
+driver UEFI (simulatore, `gop/`) come sul NUC: il caricatore usa quello schermo («framebuffer: 1920x1080 at
+0x80000000»), il driver Apple trova la boot pipe (sparito «Boot pipe could not be found»), il monitor finto ha
+l'immagine per tutti i 20 minuti e il WindowServer prova ad aprire i tre AppleIntelFramebuffer. L'apertura però scade:
+«newUserClient waitQuietController failed: 0xe00002d6» e «FB: 0 of 3 opened». Qualcosa sotto il driver resta occupato.
+
 ## Cosa non dice
 
 Che il driver funzioni. Restano da provare su un NUC vero: l'identità della piattaforma (ig-platform-id) senza
