@@ -97,6 +97,28 @@ registered. Unmanaged display» (normale senza AppleGraphicsDevicePolicy). Gli 8
 virtuale con una sola CPU (nello stesso momento il disco AHCI impiega 44 s). Le chiusure con NSAssertionHandler che
 restano ci sono in tutte le prove, anche senza grafica Intel.
 
+HDMI dei NUC8 (prove 50655807255, 50663529576, 50668704180). Il caricatore mette AAPL,ig-platform-id nelle
+device-properties EFI, ma in macOS 27 non arrivano al dispositivo (le portava AppleACPIPlatform): la piattaforma si
+sceglie cambiando la predefinita del driver (getPlatformID, «mov eax, 0x3ea50000»). Con l'uscita dichiarata HDMI il
+driver CFL di Tahoe si ferma: «[Getonline_info] Should not reach here. System supports TypeC only» (non gestisce più
+l'HDMI nativa). La strada è quella dei Mac: uscita DisplayPort e convertitore LSPCON in PCON (DisplayPort -> HDMI 2.0).
+Il driver Apple non comanda il convertitore: lo fa HMLGraficaIntel (I2C sopra AUX, indirizzo 0x40, registro 0x40 = 1,
+come i915 e WhateverGreen). Prova 50668704180, convertitore lasciato in LS e HDMI accesa dal firmware: «LSPCON
+sull'uscita B: ora in PCON», poi il driver Apple riaccende l'uscita in DisplayPort, monitor con l'immagine e
+WindowServer che disegna (98% di punti accesi, contenuto che cambia) fino alla fine.
+
+Rete Intel (prova 50678615649, M27_NET=1, e1000e di QEMU con lo stesso AnathemaGbE delle I219): «link up, 1000
+Mbit/s», indirizzo da DHCP, 242 domande DNS con risposta, 150 connessioni (443 e 80), nessun panic.
+
+HD 530 di Skylake (simulatore modello=skl, 8086:1912; prove 50656803317 ... 50689747346). I driver di Tahoe non la
+conoscono: HMLGraficaIntel le dà l'identità della HD 630 (5912) come WhateverGreen: proprietà device-id, copia dello
+spazio PCI con cui si scelgono i driver (savedConfig) e letture dello spazio PCI intercettate (IntelAccelerator::probe
+rilegge l'identità con extendedConfigRead32(2): «Failed to map Device ID: 0x19128086 to GPU SKU» senza), tutto nella
+prova (probe), prima che IONDRVFramebuffer prenda il posto dello schermo («AAPL,iokit-ignore-ndrv»). Piattaforma
+0x59120000 (HD 630 da fisso) e uscita B dichiarata HDMI: il driver KBL, a differenza di quello CFL, gestisce ancora
+l'HDMI nativa. Prova 50689747346: «PlatformID found: 59120000», EDID letto dal GMBUS (piedino 5), l'uscita resta HDMI
+e il driver la riprende con il suo piano; WindowServer disegna (contenuto che cambia).
+
 ## Cosa non dice
 
 Che il driver funzioni. Restano da provare su un NUC vero: l'identità della piattaforma (ig-platform-id) senza
