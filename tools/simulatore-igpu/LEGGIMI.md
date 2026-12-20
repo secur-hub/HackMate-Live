@@ -5,13 +5,19 @@ la parte schermo: registri, tabella video del BIOS (VBT) nella OpRegion, canali 
 LSPCON sull'uscita B (parte in modo LS, come lo lasciano alcuni BIOS) e un monitor HDMI finto. Il monitor mostra
 l'immagine solo se il segnale è coerente: LSPCON in LS con sorgente HDMI, oppure LSPCON in PCON con sorgente
 DisplayPort e collegamento addestrato. Altrimenti resta nero e scrive il motivo («NESSUN SEGNALE: ...»).
-Niente 3D: i driver che lo usano lo trovano fermo.
+La parte 3D è un motore «vuoto»: legge i comandi che il driver manda ai cinque motori (execlist come Gen9, con la
+PPGTT a 3 o 4 livelli), esegue quelli con cui il driver si sincronizza (scritture in memoria, interruzioni, fine del
+contesto nel buffer di stato) e salta il disegno. Il driver vede il proprio lavoro finire; le immagini 3D restano
+vuote.
 
 - `hml-igd.c` il dispositivo; `applica.sh QEMU` lo aggiunge ai sorgenti di QEMU (provato con QEMU 11.1.4).
 - Opzioni: `vbt=FILE` (per esempio il `vbt.bin` del rapporto della live di un NUC vero), `edid=FILE`,
   `lspcon=ls|pcon` (modo all'avvio, predefinito `ls`), `lspcon-vendor=0|1` (MegaChips o Parade),
   `monitor=B|C`, `xres`, `yres`, `debug=on` (scrive ogni transazione AUX), `lspcon-locked=on` (prova: il
-  convertitore ignora il cambio di modo).
+  convertitore ignora il cambio di modo), `trace=on` (registri dello schermo), `trace-gt=on` (registri dei motori e,
+  ogni 30 s, i registri letti più spesso e il lavoro fatto), `gt=off` (motori fermi), `gt-debug=on` (ogni
+  comando e ogni scrittura del motore).
+- `prove/gpu-prova.c`: nel sistema Linux di prova fa scrivere alla GPU tre numeri in memoria; atteso «PROVA GPU OK».
 - `crea-sistema-prova.sh` e `prova-linux.sh`: la taratura con il driver i915 di Linux.
 
 Taratura con Linux 7.3 (i915), 19 dicembre 2026: il driver legge la VBT dalla OpRegion («Port B ... LSPCON:1»),
@@ -21,6 +27,10 @@ monitor sull'uscita (DP-1 collegato, 1920x1080) e accende l'immagine: sul monito
 
 Caso negativo (`lspcon-locked=on`): il driver di Linux non riesce a portare il convertitore in PCON («LSPCON mode
 change to PCON failed», «Failed to probe lspcon») e l'uscita resta spenta, come su un PC vero con quel problema.
+
+Motore vuoto con Linux 7.3, 20 dicembre 2026: i915 non dichiara più la GPU bloccata (prima la bloccava all'avvio
+perché il lavoro di prova non finiva mai), registra i cinque motori (rcs0, bcs0, vcs0, vcs1, vecs0) e `gpu-prova`
+scrive «PROVA GPU OK».
 
 ## La tabella video vera dei NUC8
 
