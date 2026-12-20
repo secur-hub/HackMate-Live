@@ -641,7 +641,7 @@ static void firmware_modeset(HmlIgd *s, uint32_t req)
     W(s, PIPESRC(0), ((w - 1) << 16) | (h - 1));
     W(s, 0x46140, (PORT_B + 1) << 29);                                   /* TRANS_CLK_SEL A: orologio dell'uscita B */
     if (dp) {
-        W(s, 0x6C058, 1u << 6);                                          /* DPLL_CTRL1: DPLL1 per DisplayPort 5,4 Gbit/s */
+        W(s, 0x6C058, 0x5 | (1u << 6));                                  /* DPLL_CTRL1: DPLL0 (CDCLK, VCO 8100) e DPLL1 per DP 5,4 Gbit/s */
         W(s, 0x6C05C, (1u << 4) | (1u << 3));                            /* DPLL_CTRL2: uscita B da DPLL1 */
         W(s, LCPLL2_CTL, 1u << 31);
         W(s, 0x60030, (63u << 25) | 0x1A6666);                           /* DATA_M/N, LINK_M/N per 148,5 MHz su 4 corsie */
@@ -655,8 +655,11 @@ static void firmware_modeset(HmlIgd *s, uint32_t req)
         k->dpcd[0x202] = 0x77; k->dpcd[0x203] = 0x77; k->dpcd[0x204] = 0x01; k->dpcd[0x205] = 0x03;
         k->trained = true;
     } else {
-        W(s, 0x6C058, 1u << 17);                                         /* DPLL_CTRL1: DPLL2 in modo HDMI */
+        W(s, 0x6C058, 0x5 | (1u << 12) | (1u << 17));                    /* DPLL_CTRL1: DPLL0 (CDCLK) e DPLL2 in modo HDMI */
         W(s, 0x6C05C, (2u << 4) | (1u << 3));                            /* DPLL_CTRL2: uscita B da DPLL2 */
+        /* DPLL2 per 148,5 MHz: DCO 8910 MHz (371 + 0,25 volte 24 MHz), divisori p0=2 p1=3 p2=2 (x5) */
+        W(s, 0x6C048, (1u << 31) | (0x2000u << 9) | 371);                /* DPLL2_CFGCR1 */
+        W(s, 0x6C04C, (3u << 8) | (1u << 7) | (1u << 5) | (1u << 2) | 1); /* DPLL2_CFGCR2: qdiv 3, kdiv 2, pdiv 2, 9 GHz */
         W(s, WRPLL_CTL1, 1u << 31);
         W(s, DDI_BUF_CTL(PORT_B), 1u << 31);
         W(s, TRANS_DDI_FUNC_CTL(0), (1u << 31) | (PORT_B << 28) | (0u << 24) | (3u << 16));
@@ -731,6 +734,11 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
     case FORCEWAKE_ACK_BLITTER: return R(s, FORCEWAKE_BLITTER) & 0xffff;
     case GT_THREAD_STATUS:      return 0;
     case 0x941C:                return 0;          /* GDRST: il reset è già finito */
+    /* fusibili della Iris Plus 655 (GT3e): 2 slice, 3 subslice ciascuna (la quarta spenta), 8 EU ognuna = 48 EU */
+    case 0x9120:                return (0x3u << 25) | (0x8u << 20);         /* GEN8_FUSE2 */
+    case 0x9134: case 0x9138: case 0x913C:
+        return off == 0x913C ? 0xFFFFFFFF : 0;                               /* GEN9_EU_DISABLE(slice) */
+    case 0xC000:                return 1;                                    /* GUC_STATUS: microcontrollore in reset */
     case 0x4260: case 0x4264: case 0x4268: case 0x426C: case 0x4270:
         return 0;                                  /* invalidazione dei TLB dei motori: già fatta */
     case SKL_FUSE_STATUS:       return 0xFE000000;
@@ -849,7 +857,8 @@ static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
         }
     }
     if (off == DE_PORT_ISR + 8 || off == DE_MISC_ISR + 8 || off == PCU_ISR + 8 ||
-        off == 0x44308 || off == 0x44318 || off == 0x44328 || off == 0x44338) {         /* IIR del GT */
+        off == 0x44308 || off == 0x44318 || off == 0x44328 || off == 0x44338 ||          /* IIR del GT */
+        off == 0x64838) {                                                               /* IIR di un blocco DDI */
         W(s, off, R(s, off) & ~val);
         update_irq(s);
         return;
