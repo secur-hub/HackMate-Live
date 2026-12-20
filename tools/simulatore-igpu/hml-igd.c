@@ -182,6 +182,7 @@ struct HmlIgd {
     int64_t t0;
     uint32_t frames[4];
     char last_status[160];
+    uint32_t last_hash, img_changes;
     DisplaySurface *ds;
     int dw, dh;
     /* proprietà */
@@ -1484,7 +1485,7 @@ static void vblank_tick(void *opaque)
             if (!best) {
                 break;
             }
-            g_string_append_printf(g, " %05x=%u(%08x)", bo * 4, best, R(s, bo * 4));
+            g_string_append_printf(g, " %05x=%u(%08x)", bo * 4, best, reg_read_raw(s, bo * 4));
             s->gt_reads[bo] = 0;
         }
         memset(s->gt_reads, 0, sizeof(s->gt_reads));
@@ -1622,6 +1623,22 @@ static bool gfx_update(void *opaque)
             }
         }
         memcpy(out + y * ostride, line + ox * 4, MIN((uint32_t)w * 4, stride > (uint32_t)ox * 4 ? stride - ox * 4 : 0));
+    }
+    /* solo numeri nel registro (nessuna immagine): quanto è acceso lo schermo e se il contenuto cambia */
+    uint32_t hash = 2166136261u;
+    uint64_t lit = 0;
+    for (int y = 0; y < h; y += 4) {
+        const uint32_t *px = (const uint32_t *)(out + y * ostride);
+        for (int x = 0; x < w; x += 4) {
+            hash = (hash ^ (px[x] & 0xFFFFFF)) * 16777619u;
+            lit += (px[x] & 0xF0F0F0) != 0;
+        }
+    }
+    if (hash != s->last_hash) {
+        s->last_hash = hash;
+        s->img_changes++;
+        SAY("monitor: contenuto %dx%d da %#x (tiling %d): %u%% di punti accesi, cambiato %u volte", w, h, surf, tiling,
+            (unsigned)(lit * 100 / ((uint64_t)((w + 3) / 4) * ((h + 3) / 4))), s->img_changes);
     }
     qemu_console_update_full(s->con);
     return true;
