@@ -55,6 +55,22 @@ rm -rf "$W/intel" && mkdir -p "$W/intel"
 for k in AppleIntelCFLGraphicsFramebuffer AppleIntelKBLGraphics; do
 	cp -R "$W/kdk/k_25G342/kdk_files/System/Library/Extensions/$k.kext" "$W/intel/"
 done
+# Pianificatore della grafica: «Host Preemptive» (5) invece del firmware dei Mac (GuC). Senza, il driver vuole il
+# firmware e si ferma con «Failed to wake the ME» (panic in IGGuC.cpp, visto nel simulatore). È quello che fa
+# WhateverGreen sui PC da macOS 10.15 in poi (kern_igfx.cpp, applyDevelopmentPatches), qui scritto nel driver.
+python3 -I - "$W/intel/AppleIntelKBLGraphics.kext/Contents/Info.plist" "${HML_SCHEDULER:-5}" <<'PYEND'
+import plistlib, sys
+path, sched = sys.argv[1], int(sys.argv[2])
+p = plistlib.load(open(path, "rb"))
+n = 0
+for name, pers in p.get("IOKitPersonalities", {}).items():
+    dev = pers.get("Development")
+    if isinstance(dev, dict):
+        dev["GraphicsSchedulerSelect"] = sched
+        n += 1
+plistlib.dump(p, open(path, "wb"))
+print(f"GraphicsSchedulerSelect = {sched} in {n} personalità di AppleIntelKBLGraphics")
+PYEND
 
 log "passo 70 con i driver Intel"
 M=$W/m27

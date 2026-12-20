@@ -46,6 +46,20 @@ macOS 27.3 (KDK 26C60) si costruisce con dentro AppleIntelCFLGraphicsFramebuffer
 costruzione normale. I due driver Intel non usano IOUserClient::copyClientEntitlement (il controllo dei permessi che
 Anathema sostituisce negli altri driver grafici).
 
+## Nel simulatore (prova-igpu-macos, prova 50563731249)
+
+macOS 27.3 beta della copia, con i due driver Intel nella chiavetta e la finta Iris Plus 655 (tabella video vera del
+NUC8, LSPCON in LS). I driver partono davvero:
+
+- schermo (IGFB): «PlatformID found: 3ea50000» (nessun ig-platform-id: quello predefinito); «Boot pipe could not be
+  found» (il firmware non aveva acceso l'uscita); «ME PCI ACPI device not found - PAVP services will be disabled»;
+  poi «FB1: WriteAUX/ReadAUX Timeout for addr 600»: tratta l'uscita B come DisplayPort, ma il convertitore LSPCON è in
+  modo LS e non risponde sul canale AUX. È il problema dell'HDMI dei NUC8.
+- accelerazione (IGPU): anelli, pianificatore «Apple Firmware Scheduler», poi caricamento del firmware GuC e
+  panic «[IGPU] Failed to wake the ME: reload=0, retries=50» (IGGuC.cpp:1698) dopo circa 3 minuti e mezzo.
+  WhateverGreen evita proprio questo impostando `GraphicsSchedulerSelect = 5` (Host Preemptive): senza, anche sul NUC
+  vero il driver cercherebbe il firmware dei Mac. chiavetta-intel.sh ora lo scrive nel driver.
+
 ## Cosa non dice
 
 Che il driver funzioni. Restano da provare su un NUC vero: l'identità della piattaforma (ig-platform-id) senza
