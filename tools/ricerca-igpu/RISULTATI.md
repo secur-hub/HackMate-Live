@@ -60,6 +60,11 @@ NUC8, LSPCON in LS). I driver partono davvero:
   WhateverGreen evita proprio questo impostando `GraphicsSchedulerSelect = 5` (Host Preemptive): senza, anche sul NUC
   vero il driver cercherebbe il firmware dei Mac. chiavetta-intel.sh ora lo scrive nel driver.
 
+Con `GraphicsSchedulerSelect = 5` (prova 50566842163): «[IGPU] Forced to use Host Preemptive Scheduler», nessun panic,
+macOS acceso per tutti i 25 minuti con i due driver Intel caricati. L'uscita B resta spenta («nessun transcoder la
+usa» per il monitor finto): il driver dello schermo la tratta come DisplayPort e con l'LSPCON in modo LS il canale AUX
+non risponde (WriteAUX Timeout). Prossima prova: LSPCON in PCON.
+
 ## Cosa non dice
 
 Che il driver funzioni. Restano da provare su un NUC vero: l'identità della piattaforma (ig-platform-id) senza
