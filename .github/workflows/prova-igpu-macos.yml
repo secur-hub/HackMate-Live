@@ -40,6 +40,10 @@ on:
         type: choice
         options: [cfl, skl]
         default: cfl
+      rete:
+        description: "Rete Ethernet di Anathema (M27_NET=1, AnathemaGbE) con una scheda Intel 82574L finta (e1000e di QEMU, stesso driver delle I219)"
+        type: boolean
+        default: false
       piattaforma:
         description: "AAPL,ig-platform-id per il driver dello schermo, in esadecimale (per esempio 3ea50004 come i NUC8 con OpenCore; 3ea50004-hdmi = con l'uscita 1 come HDMI); vuoto = quello predefinito del driver"
         type: string
@@ -72,6 +76,7 @@ jobs:
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
       PIATTAFORMA: ${{ github.event.inputs.piattaforma }}
       MODELLO: ${{ github.event.inputs.modello || 'cfl' }}
+      RETE: ${{ github.event.inputs.rete == 'true' && '1' || '0' }}
     steps:
       - name: Macchina AMD (su Intel il kernel di macOS 27 non parte in macchina virtuale)
         env:
@@ -84,7 +89,7 @@ jobs:
           grep -q AuthenticAMD /proc/cpuinfo && exit 0
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f rete="${{ github.event.inputs.rete || 'false' }}" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina Intel: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
@@ -150,7 +155,7 @@ jobs:
       - name: Chiavetta con i driver Intel di Tahoe (solo il passo 70)
         run: |
           set -o pipefail
-          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_MODELLO="$MODELLO" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -v /work:/work \
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_MODELLO="$MODELLO" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
             alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tail -60
           grep -A6 '^UNRESOLVED' /work/kcbuild-intel.log || true
@@ -190,15 +195,17 @@ jobs:
             done ) &
           watcher=$!
           # come l'avvio riuscito della sala (vm.sh): un processore, 8 GB, tastiera e mouse USB, la porta seriale;
-          # in più la finta grafica Intel all'indirizzo dei PC veri (00:02.0); niente scheda di rete, che QEMU
-          # metterebbe proprio lì (la copia non ha il driver di rete)
+          # in più la finta grafica Intel all'indirizzo dei PC veri (00:02.0); la scheda di rete solo con rete=true,
+          # a 00:03.0 (senza indirizzo QEMU la metterebbe proprio a 00:02.0), con la cattura del traffico
+          NET="-nic none"
+          [ "$RETE" = 1 ] && NET="-netdev user,id=n0 -device e1000e,netdev=n0,addr=03.0 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap"
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-igd \
             timeout "$secs" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$CPU" -display none -no-reboot \
               -global driver=cfi.pflash01,property=secure,value=on \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
               -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO$([ "$MODELLO" = skl ] || echo ",vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON")$TRACCIA$IGD_EXTRA" \
               -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
-              -m 8G -smp 1 $VGA -serial file:/work/serial.log -nic none \
+              -m 8G -smp 1 $VGA -serial file:/work/serial.log $NET \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
               -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
               2> /work/igd.log || true
@@ -221,6 +228,10 @@ jobs:
           echo "== motore 3D: registri letti più spesso, ogni 30 s"; grep -a "hml-igd: gt letture" igd.log | head -60 || true
           echo "== motore 3D: lavoro fatto e messaggi"; grep -a "hml-igd: gt: \|hml-igd: gt lavori" igd.log | awk '!s[$0]++' | head -60 || true
           echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
+          if [ -f rete.pcap ]; then
+            echo "== rete: traffico (solo numeri)"; sudo python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/conta-rete.py" rete.pcap || true
+            echo "== rete: kernel"; grep -aiE "AnathemaGbE|IONetworking|Ethernet|en0|link (up|down)|sandbox_check_network" serial.log | awk '!s[$0]++' | head -40
+          fi
           echo "== uscite: stato a ogni cambiamento"; grep -a "hml-igd: stato" igd.log | head -80 || true
           echo "== GMBUS (DDC delle uscite HDMI)"; grep -ai "hml-igd: gmbus" igd.log | sort | uniq -c | sort -rn | head -30 || true
           echo "== kernel: grafica Intel"; grep -aiE "AppleIntel|IGFB|IGPU|AGDC|IOAccel|framebuffer|AppleGraphics|ig-platform|3ea5|HMLGraficaIntel|PlatformID" serial.log | head -120
