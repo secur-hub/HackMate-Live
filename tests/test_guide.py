@@ -1178,6 +1178,10 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.4)
                 lst = app.screen.query_one("#choices")
                 self.assertEqual(lst.option_count, 2, "the work area's disk is never offered")
+                note = self._texts(app.screen)
+                self.assertIn("anche un disco pieno o con Windows", note)
+                self.assertIn("Non disponibili:", note)                 # but it is listed, with the reason
+                self.assertIn("/dev/nvme0n1 Samsung 980: qui c'è l'area di lavoro", note)
                 self.assertIn("interno NVMe", str(lst.get_option_at_index(1).prompt))
                 self.assertIn("ATTENZIONE", str(lst.get_option_at_index(1).prompt))
                 await pilot.press("down", "enter")

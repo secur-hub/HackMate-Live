@@ -289,6 +289,32 @@ class Build(Base):
         self.assertEqual(by["/dev/nvme0n1"]["kind"], "nvme")
         self.assertFalse(by["/dev/sdb"]["ok"])
 
+    def test_install_targets_after_importing_a_copy(self):
+        """The copy is read from a partition of a full internal disk: once imported, that disk can be chosen."""
+        hana.save_state(dev="/dev/sdb1", fstype="exfat")
+        cm = str(hana.copy_mnt())
+        disks = json.loads(json.dumps(LSBLK))
+        base_run = self._run
+
+        def run(cmd, timeout=15, input_text=None):
+            if cmd[0] == "lsblk":
+                disks["blockdevices"][1]["children"][1]["mountpoint"] = cm if cm in self.mounted else None
+                return 0, json.dumps(disks)
+            return base_run(cmd, timeout, input_text)
+        hs.run = run
+        self.mounted.add(cm)                                 # left open by the import
+        by = {d["dev"]: d for d in hana.install_targets()}
+        self.assertNotIn(cm, self.mounted)
+        self.assertTrue(by["/dev/nvme0n1"]["ok"], by["/dev/nvme0n1"]["why"])
+        self.assertTrue(by["/dev/nvme0n1"]["windows"])
+        # something else still open on it: not offered, and the reason says which mount
+        disks["blockdevices"][1]["children"][2]["mountpoint"] = "/mnt/dati"
+        hs.run = lambda cmd, timeout=15, input_text=None: (0, json.dumps(disks)) if cmd[0] == "lsblk" \
+            else base_run(cmd, timeout, input_text)
+        by = {d["dev"]: d for d in hana.install_targets()}
+        self.assertFalse(by["/dev/nvme0n1"]["ok"])
+        self.assertIn("/mnt/dati", by["/dev/nvme0n1"]["why"])
+
     def test_usb_targets(self):
         hs_usb = hs.usb_disks
         self.addCleanup(setattr, hs, "usb_disks", hs_usb)

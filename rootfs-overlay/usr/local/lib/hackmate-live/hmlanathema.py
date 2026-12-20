@@ -686,10 +686,18 @@ def built() -> bool:
     return (w / "deb/pipe273.target.qcow2").is_file() and (w / "stick/stick.img").is_file()
 
 
+def release_copy() -> None:
+    """La partizione con la copia personale resta aperta (in sola lettura) solo mentre la copia si importa. Dopo va
+    lasciata: altrimenti il suo disco risulta «in uso» e non si può scegliere per installarci macOS 27."""
+    if not running() and _mounted(copy_mnt()):
+        hs.run(["umount", str(copy_mnt())], timeout=60)
+
+
 def install_targets() -> list[dict]:
     """Dischi su cui installare macOS 27 (il disco costruito più il caricatore di Anathema): chiavette e dischi USB,
-    ma anche SSD e dischi interni. Mai quello da cui gira la live né quello che contiene l'area di lavoro.
-    [{'dev', 'name', 'model', 'size', 'usb', 'kind', 'contents', 'windows', 'ok', 'why'}]"""
+    ma anche SSD e dischi interni, vuoti o con partizioni (si cancellano). Mai quello da cui gira la live né quello
+    che contiene l'area di lavoro. [{'dev', 'name', 'model', 'size', 'usb', 'kind', 'contents', 'windows', 'ok', 'why'}]"""
+    release_copy()
     boot = hs.boot_disk()
     area_dev = load_state().get("dev", "")
     flat = _lsblk()
@@ -702,21 +710,25 @@ def install_targets() -> list[dict]:
         tran = (d.get("tran") or "").lower()
         kind = "usb" if tran == "usb" else ("nvme" if tran == "nvme" or name.startswith("nvme") else "sata")
         size = int(d.get("size") or 0)
-        items, windows, mounted = [], False, False
+        items, windows, mounted = [], False, ""
         for p in parts:
             fs = (p.get("fstype") or "").lower()
             windows = windows or fs == "ntfs"
-            mounted = mounted or bool(p.get("mountpoint"))
+            mounted = mounted or (p.get("mountpoint") or "")
             what = FS_NAMES.get(fs, fs.upper() if fs else L("senza file system", "no file system"))
             items.append(" ".join(x for x in (what, p.get("label") or "", hs.human_size(int(p.get("size") or 0))) if x))
         why = ""
         if area_dev and any((p.get("path") or f"/dev/{p.get('name')}") == area_dev for p in parts):
-            why = L("qui c'è l'area di lavoro", "the work area is here")
+            why = L("qui c'è l'area di lavoro, da cui si copia macOS 27: per installare su questo disco metti l'area su "
+                    "un altro disco (per esempio uno USB)",
+                    "the work area is here, macOS 27 is copied from it: to install on this disk put the area on "
+                    "another disk (a USB one, for example)")
         elif size < TARGET_BYTES:
             why = L(f"troppo piccolo (servono {hs.human_size(TARGET_BYTES)})",
                     f"too small ({hs.human_size(TARGET_BYTES)} needed)")
         elif mounted:
-            why = L("ha partizioni in uso", "has partitions in use")
+            why = L(f"ha una partizione aperta ({mounted}): chiudila e riprova",
+                    f"a partition is open ({mounted}): close it and try again")
         out.append({"dev": d.get("path") or f"/dev/{name}", "name": name,
                     "model": " ".join(str(d.get("model") or "").split()), "size": size, "usb": kind == "usb",
                     "kind": kind, "contents": items, "windows": windows, "ok": not why, "why": why})
