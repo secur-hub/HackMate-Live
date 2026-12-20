@@ -176,6 +176,8 @@ struct HmlIgd {
     uint32_t lspcon_vendor;    /* 0 = MegaChips, 1 = Parade */
     bool debug;
     bool lspcon_locked;        /* prova: il convertitore ignora il cambio di modo (resta come all'avvio) */
+    bool trace;                /* scrive le letture e scritture dei registri dello schermo (una volta per valore) */
+    GHashTable *seen;
 };
 
 #define LOG(s, ...) do { if ((s)->debug) { fprintf(stderr, "hml-igd: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
@@ -582,7 +584,37 @@ static uint32_t pwr_well_state(HmlIgd *s)
     return req >> 1;
 }
 
+/* traccia: solo la parte schermo (0x40000-0x7FFFF, PCH 0xC0000-0xCFFFF), una riga per coppia registro/valore */
+static bool display_reg(uint32_t off)
+{
+    return (off >= 0x40000 && off < 0x80000) || (off >= 0xC0000 && off < 0xD0000);
+}
+
+static void trace_reg(HmlIgd *s, char rw, uint32_t off, uint32_t v)
+{
+    if (!s->trace || !display_reg(off)) {
+        return;
+    }
+    uint64_t key = ((uint64_t)(rw == 'W') << 63) | ((uint64_t)off << 32) | v;
+    if (g_hash_table_size(s->seen) > 20000 || g_hash_table_contains(s->seen, &key)) {
+        return;
+    }
+    uint64_t *k = g_new(uint64_t, 1);
+    *k = key;
+    g_hash_table_add(s->seen, k);
+    fprintf(stderr, "hml-igd: %c %06x %08x\n", rw, off, v);
+}
+
+static uint32_t reg_read_raw(HmlIgd *s, uint32_t off);
+
 static uint32_t reg_read(HmlIgd *s, uint32_t off)
+{
+    uint32_t v = reg_read_raw(s, off);
+    trace_reg(s, 'R', off, v);
+    return v;
+}
+
+static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
 {
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     switch (off) {
@@ -651,6 +683,7 @@ static uint32_t reg_read(HmlIgd *s, uint32_t off)
 
 static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
 {
+    trace_reg(s, 'W', off, val);
     switch (off) {
     case FORCEWAKE_RENDER: case FORCEWAKE_MEDIA: case FORCEWAKE_BLITTER: {
         uint32_t mask = val >> 16;                  /* registri «masked» */
@@ -1069,6 +1102,7 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     }
     build_edid(s);
     s->regs = g_new0(uint32_t, REGS_SIZE / 4);
+    s->seen = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
     s->gtt = g_new0(uint64_t, GTT_ENTRIES);
 
     int port = s->monitor_port && s->monitor_port[0] ? toupper(s->monitor_port[0]) - 'A' : PORT_B;
@@ -1140,6 +1174,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_UINT32("yres", HmlIgd, yres, 1080),
     DEFINE_PROP_BOOL("debug", HmlIgd, debug, false),
     DEFINE_PROP_BOOL("lspcon-locked", HmlIgd, lspcon_locked, false),
+    DEFINE_PROP_BOOL("trace", HmlIgd, trace, false),
 };
 
 static const VMStateDescription vmstate_hml_igd = {
