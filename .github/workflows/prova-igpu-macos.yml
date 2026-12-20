@@ -36,9 +36,10 @@ on:
         type: string
         default: ""
       traccia:
-        description: "Traccia dei registri dello schermo e del canale AUX nel registro del simulatore"
-        type: boolean
-        default: false
+        description: "Traccia nel registro del simulatore: schermo = registri dello schermo e canale AUX; gt = registri del motore 3D e chi viene interrogato in attesa; tutto = entrambe"
+        type: choice
+        options: ["no", schermo, gt, tutto]
+        default: "no"
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
         type: string
@@ -57,7 +58,7 @@ jobs:
       COPIA_DA: ${{ github.event.inputs.copia_da }}
       MINUTI: ${{ github.event.inputs.minuti }}
       LSPCON: ${{ github.event.inputs.lspcon || 'ls' }}
-      TRACCIA: ${{ github.event.inputs.traccia == 'true' && ',trace=on,debug=on' || '' }}
+      TRACCIA: ${{ (github.event.inputs.traccia == 'schermo' || github.event.inputs.traccia == 'true') && ',trace=on,debug=on' || github.event.inputs.traccia == 'gt' && ',trace-gt=on' || github.event.inputs.traccia == 'tutto' && ',trace=on,debug=on,trace-gt=on' || '' }}
       SCHERMO: ${{ github.event.inputs.schermo || 'intel' }}
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
     steps:
@@ -72,7 +73,7 @@ jobs:
           grep -q AuthenticAMD /proc/cpuinfo && exit 0
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'false' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina Intel: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
@@ -203,6 +204,9 @@ jobs:
           echo "== canale AUX (transazioni)"; grep -a "hml-igd: AUX" igd.log | sort | uniq -c | sort -rn | head -40
           echo "== registri scritti (traccia)"; grep -ac "hml-igd: W " igd.log || true
           echo "== traccia dei registri dello schermo (prime righe)"; grep -a "hml-igd: [RW] " igd.log | head -600 || true
+          echo "== traccia del motore 3D (prime righe)"; grep -a "hml-igd: gt [RW] " igd.log | head -500 || true
+          echo "== traccia del motore 3D (ultime righe)"; grep -a "hml-igd: gt [RW] " igd.log | tail -300 || true
+          echo "== motore 3D: registri letti più spesso, ogni 30 s"; grep -a "hml-igd: gt letture" igd.log | head -60 || true
           echo "== kernel: grafica Intel"; grep -aiE "AppleIntel|IGFB|IGPU|AGDC|IOAccel|framebuffer|AppleGraphics|ig-platform|3ea5" serial.log | head -120
           echo "== kernel: driver della grafica (avvio, attese)"; grep -aiE "AppleIntel|AGDP|AGDC|DevicePolicy|GPUWrangler|GraphicsDevice|IOFB|busy|quiet|IntelAccelerator" serial.log | awk '!s[$0]++' | head -250
           echo "== kernel: albero dei driver sotto la grafica (attach/start, in ordine)"

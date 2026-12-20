@@ -179,6 +179,9 @@ struct HmlIgd {
     bool debug;
     bool lspcon_locked;        /* prova: il convertitore ignora il cambio di modo (resta come all'avvio) */
     bool trace;                /* scrive le letture e scritture dei registri dello schermo (una volta per valore) */
+    bool trace_gt;             /* come trace, ma per la parte 3D/GT (tutto ciò che non è schermo) */
+    uint32_t gt_reads[0x40000 / 4]; /* letture GT dall'ultimo riepilogo: chi viene interrogato in attesa */
+    uint32_t ticks;
     GHashTable *seen;
 };
 
@@ -662,7 +665,10 @@ static bool display_reg(uint32_t off)
 
 static void trace_reg(HmlIgd *s, char rw, uint32_t off, uint32_t v)
 {
-    if (!s->trace || !display_reg(off)) {
+    if (off >= 0x800000) {
+        return;                                     /* GGTT: non è un registro */
+    }
+    if (display_reg(off) ? !s->trace : !s->trace_gt) {
         return;
     }
     uint64_t key = ((uint64_t)(rw == 'W') << 63) | ((uint64_t)off << 32) | v;
@@ -672,7 +678,7 @@ static void trace_reg(HmlIgd *s, char rw, uint32_t off, uint32_t v)
     uint64_t *k = g_new(uint64_t, 1);
     *k = key;
     g_hash_table_add(s->seen, k);
-    fprintf(stderr, "hml-igd: %c %06x %08x\n", rw, off, v);
+    fprintf(stderr, "hml-igd: %s%c %06x %08x\n", display_reg(off) ? "" : "gt ", rw, off, v);
 }
 
 static uint32_t reg_read_raw(HmlIgd *s, uint32_t off);
@@ -680,6 +686,9 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off);
 static uint32_t reg_read(HmlIgd *s, uint32_t off)
 {
     uint32_t v = reg_read_raw(s, off);
+    if (s->trace_gt && off < 0x40000) {
+        s->gt_reads[off / 4]++;
+    }
     trace_reg(s, 'R', off, v);
     return v;
 }
@@ -718,6 +727,9 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
         return v;
     }
     case MASTER_IRQ:            return (R(s, off) & MASTER_ENABLE) | pending_master(s);
+    /* RING_MI_MODE dei motori (render, video, video 2, enhance, copia): niente gira, quindi sempre «fermo» (MODE_IDLE) */
+    case 0x0209C: case 0x1209C: case 0x1C09C: case 0x1A09C: case 0x2209C:
+        return R(s, off) | (1u << 9);
     case GMBUS2:                return s->gm_status | GMBUS_INUSE;
     case GMBUS3:                return gmbus3_read(s);
     }
@@ -758,7 +770,8 @@ static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
     case FW_MODESET:
         firmware_modeset(s, val);
         return;
-    case FORCEWAKE_RENDER: case FORCEWAKE_MEDIA: case FORCEWAKE_BLITTER: {
+    case FORCEWAKE_RENDER: case FORCEWAKE_MEDIA: case FORCEWAKE_BLITTER:
+    case 0x0209C: case 0x1209C: case 0x1C09C: case 0x1A09C: case 0x2209C: {
         uint32_t mask = val >> 16;                  /* registri «masked» */
         W(s, off, (R(s, off) & ~mask) | (val & mask));
         return;
@@ -923,6 +936,27 @@ static void vblank_tick(void *opaque)
             s->frames[p]++;
             raise_event(s, DE_PIPE_ISR(p), PIPE_VBLANK);
         }
+    }
+    /* ogni 30 s: i registri GT letti più spesso (un driver che aspetta il motore 3D li interroga in giro) */
+    if (s->trace_gt && ++s->ticks % (60 * 30) == 0) {
+        GString *g = g_string_new(NULL);
+        for (int k = 0; k < 8; k++) {
+            uint32_t best = 0, bo = 0;
+            for (uint32_t i = 0; i < 0x40000 / 4; i++) {
+                if (s->gt_reads[i] > best) {
+                    best = s->gt_reads[i];
+                    bo = i;
+                }
+            }
+            if (!best) {
+                break;
+            }
+            g_string_append_printf(g, " %05x=%u(%08x)", bo * 4, best, R(s, bo * 4));
+            s->gt_reads[bo] = 0;
+        }
+        memset(s->gt_reads, 0, sizeof(s->gt_reads));
+        fprintf(stderr, "hml-igd: gt letture %us:%s\n", s->ticks / 60, g->len ? g->str : " nessuna");
+        g_string_free(g, true);
     }
     timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 60);
 }
@@ -1251,6 +1285,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("debug", HmlIgd, debug, false),
     DEFINE_PROP_BOOL("lspcon-locked", HmlIgd, lspcon_locked, false),
     DEFINE_PROP_BOOL("trace", HmlIgd, trace, false),
+    DEFINE_PROP_BOOL("trace-gt", HmlIgd, trace_gt, false),
 };
 
 static const VMStateDescription vmstate_hml_igd = {
