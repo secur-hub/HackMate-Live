@@ -74,6 +74,22 @@ PYEND
 # Uscita 1 della piattaforma 0x3EA50004 (busid 5, l'HDMI dei NUC8) come HDMI invece di DisplayPort, come la
 # configurazione di mackonsti con OpenCore (framebuffer-con1-type 00080000): con il convertitore LSPCON in modo LS il
 # segnale HDMI passa così com'è (HDMI 1.4). Una sola istruzione del driver di Tahoe 25G342 (mov rax, 0x3c700000400).
+# Piattaforma predefinita del driver dello schermo. Il caricatore mette AAPL,ig-platform-id nelle device-properties
+# EFI, ma in macOS 27 nessuno le porta più al dispositivo PCI (lo faceva AppleACPIPlatform): il driver non la vede e
+# usa la sua predefinita, 0x3EA50000 (getPlatformID: mov eax, 0x3ea50000). La si cambia lì.
+if [ -n "${HML_IGPU:-}" ]; then
+	python3 -I - "$W/intel/AppleIntelCFLGraphicsFramebuffer.kext/Contents/MacOS/AppleIntelCFLGraphicsFramebuffer" "$HML_IGPU" <<'PYEND'
+import struct, sys
+p, want = sys.argv[1], int(sys.argv[2].strip().removeprefix("0x"), 16)
+d = open(p, "rb").read()
+old = bytes.fromhex("b80000a53ee960ffffff")
+if d.count(old) != 1:
+    sys.exit("getPlatformID: valore predefinito non trovato (driver diverso da Tahoe 25G342?)")
+new = b"\xb8" + struct.pack("<I", want) + old[5:]
+open(p, "wb").write(d.replace(old, new))
+print(f"piattaforma predefinita del driver dello schermo: {want:#010x}")
+PYEND
+fi
 if [ "${HML_FB_HDMI:-0}" = 1 ]; then
 	python3 -I - "$W/intel/AppleIntelCFLGraphicsFramebuffer.kext/Contents/MacOS/AppleIntelCFLGraphicsFramebuffer" <<'PYEND'
 import sys
