@@ -91,6 +91,13 @@ grep -c AppleIntel "$M/stick/xkc_raw.bin.map" | sed 's/^/driver Intel nella coll
 if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -q AppleIntel; then
 	echo "simboli non risolti nei driver Intel"; exit 5
 fi
+# argomenti di avvio in più per macOS (prove: per esempio io=0x7 per il registro dell'avvio dei driver)
+if [ -n "${HML_XARGS:-}" ]; then
+	cur=$(mcopy -n -i "$M/stick/stick.img" ::/anathema/xargs.txt -)
+	printf '%s %s' "$cur" "$HML_XARGS" > "$W/xargs.txt"
+	mcopy -o -i "$M/stick/stick.img" "$W/xargs.txt" ::/anathema/xargs.txt
+	echo "xargs.txt: $(mcopy -n -i "$M/stick/stick.img" ::/anathema/xargs.txt -)"
+fi
 [ -f /work/m27/stick/stick.img.originale ] || cp /work/m27/stick/stick.img /work/m27/stick/stick.img.originale
 cp "$M/stick/stick.img" /work/m27/stick/stick.img
 log "fatto: chiavetta con i driver Intel in /work/m27/stick/stick.img"
