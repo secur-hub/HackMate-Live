@@ -43,6 +43,9 @@ Read32S o32s; Read16S o16s; Read8S o8s;
 // i byte 0-3 dello spazio PCI (vendor e device) con l'identità nuova, il resto com'è
 UInt32 fix(UInt8 off, unsigned size, UInt32 v)
 {
+    // come l'hardware: una lettura a 32 (16) bit si allinea a 4 (2) byte. IntelAccelerator::probe legge
+    // extendedConfigRead32(2) e si aspetta vendor | device << 16 (sulla scheda vera arriva la doppia parola 0)
+    off &= ~(size - 1);
     for (unsigned i = 0; i < size; i++) {
         unsigned b = off + i;
         if (b < 4) {
