@@ -184,6 +184,7 @@ struct HmlIgd {
     uint32_t frames[4];
     char last_status[160];
     uint32_t last_hash, img_changes;
+    char last_state[256];
     DisplaySurface *ds;
     int dw, dh;
     /* proprietà */
@@ -551,6 +552,12 @@ static void gmbus1_write(HmlIgd *s, uint32_t val)
     s->gm_len = (val >> 16) & 0x1ff;
     s->gm_pos = 0;
     s->gm_active = true;
+    /* una riga per transazione (pin, uscita, indirizzo, verso): si legge con trace=on */
+    if (s->trace) {
+        fprintf(stderr, "hml-igd: GMBUS pin %u (uscita %c) indirizzo %02x %s %d byte -> %s\n", R(s, GMBUS0) & 7,
+                port >= 0 ? 'A' + port : '?', addr, (val & 1) ? "lettura" : "scrittura", s->gm_len,
+                (port < 0 || !i2c_present(&s->sink[port], addr)) ? "nessuna risposta" : "ok");
+    }
     if (port < 0 || !i2c_present(&s->sink[port], addr)) {
         s->gm_status = GMBUS_SATOER | GMBUS_ACTIVE;
         gmbus_irq(s);
@@ -1482,8 +1489,32 @@ static void vblank_tick(void *opaque)
             raise_event(s, DE_PIPE_ISR(p), PIPE_VBLANK);
         }
     }
+    /* stato delle uscite, scritto a ogni cambiamento (controllato ogni 1/4 di secondo) */
+    if (s->ticks % 15 == 0) {
+        char st[256];
+        int o = 0;
+        for (int t = 0; t < 3; t++) {
+            uint32_t f = R(s, TRANS_DDI_FUNC_CTL(t));
+            o += snprintf(st + o, sizeof(st) - o, "T%c:%s ", 'A' + t, !(f & (1u << 31)) ? "-" :
+                          (const char *[]){ "HDMI", "DVI", "DP", "MST", "FDI", "?", "?", "?" }[(f >> 24) & 7]);
+            if (f & (1u << 31)) {
+                o += snprintf(st + o, sizeof(st) - o, "->%c ", 'A' + (int)((f >> 28) & 7));
+            }
+            o += snprintf(st + o, sizeof(st) - o, "pipe%s piano%s ", (R(s, PIPECONF(t)) & (1u << 31)) ? "+" : "-",
+                          (R(s, PLANE_CTL(t)) & (1u << 31)) ? "+" : "-");
+        }
+        o += snprintf(st + o, sizeof(st) - o, "| DDI B%s C%s D%s | DPLL_CTRL2 %08x | LSPCON %s",
+                      (R(s, DDI_BUF_CTL(PORT_B)) & (1u << 31)) ? "+" : "-",
+                      (R(s, DDI_BUF_CTL(PORT_C)) & (1u << 31)) ? "+" : "-",
+                      (R(s, DDI_BUF_CTL(PORT_D)) & (1u << 31)) ? "+" : "-", R(s, 0x6C05C),
+                      s->sink[PORT_B].lspcon ? (s->sink[PORT_B].lspcon_mode ? "PCON" : "LS") : "assente");
+        if (strcmp(st, s->last_state)) {
+            pstrcpy(s->last_state, sizeof(s->last_state), st);
+            SAY("stato %us: %s", s->ticks / 60, st);
+        }
+    }
     /* ogni 30 s: i registri GT letti più spesso (un driver che aspetta il motore 3D li interroga in giro) */
-    if (s->trace_gt && ++s->ticks % (60 * 30) == 0) {
+    if (++s->ticks % (60 * 30) == 0 && s->trace_gt) {
         GString *g = g_string_new(NULL);
         for (int k = 0; k < 8; k++) {
             uint32_t best = 0, bo = 0;
