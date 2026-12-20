@@ -1,0 +1,80 @@
+#!/bin/bash
+# Rifà solo la chiavetta di Anathema (passo 70-stick: caricatore, kernel e insieme dei driver) per una copia già
+# costruita, con in più i driver grafici Intel di Tahoe (AppleIntelCFLGraphicsFramebuffer e AppleIntelKBLGraphics).
+# Il sistema (il disco con macOS 27) non cambia. Si esegue come root in alpine:3.25, con:
+#   /hml       rootfs-overlay/usr/local/lib/hackmate-live/anathema (le nostre patch al codice ufficiale)
+#   /ricerca   tools/ricerca-igpu
+#   /work/m27  la copia aperta (costruisci-in-alpine.sh importa): stick/stick.img e target_uuid
+# LICENZE_APPLE=AGREE: si scaricano i KDK e le intestazioni del kernel dall'SDK di Apple.
+# Risultato: /work/m27/stick/stick.img sostituita (la vecchia resta in stick.img.originale) e /work/kcbuild-intel.log.
+set -euo pipefail
+REV=${ANATHEMA_REV:?serve ANATHEMA_REV}
+[ "${LICENZE_APPLE:-}" = AGREE ] || { echo "serve LICENZE_APPLE=AGREE"; exit 3; }
+W=/work/kci
+log() { echo "=== [$(date +%H:%M:%S)] $*"; }
+mkdir -p "$W"
+
+log "pacchetti"
+apk add -q --no-cache bash coreutils util-linux findutils grep sed gawk python3 gcc clang lld llvm git make \
+	zstd xz tar mtools dosfstools curl musl-dev openssl-dev pkgconf rustup file >/dev/null
+
+log "Anathema $REV"
+if [ ! -d "$W/src/.git" ]; then
+	git init -q "$W/src"
+	git -C "$W/src" remote add origin https://github.com/summythq/anathema
+fi
+git -C "$W/src" fetch -q --depth 1 origin "$REV"
+git -C "$W/src" -c advice.detachedHead=false checkout -q -f FETCH_HEAD
+for pt in /hml/patches/*.patch; do
+	[ -f "$pt" ] || continue
+	git -C "$W/src" apply "$pt" && echo "patch: $(basename "$pt")"
+done
+cd "$W/src"
+
+log "Rust"
+command -v cargo >/dev/null || { rustup-init -y --profile minimal --default-toolchain none >/dev/null; }
+. "$HOME/.cargo/env"
+rustup toolchain install >/dev/null
+cargo build -q --release --locked -p anathema-media -p anathema-kc
+AM=$W/src/target/release/anathema-media
+
+log "intestazioni del kernel (SDK di Apple)"
+[ -d "$W/sdk/MacOSX.sdk" ] || python3 -I tools/m27/kext/fetch_kernel_headers.py --accept-license --dest "$W/sdk"
+
+log "KDK di macOS 27.3 beta (26C5056a) e di Tahoe (25G342)"
+for b in 26C5056a 25G342; do
+	if [ ! -d "$W/kdk/k_$b/kdk_files/System" ]; then
+		"$AM" kdk fetch "$b" --out "$W/kdk" | tail -1
+		dmg=$(ls "$W/kdk"/*"_$b.dmg")
+		rm -rf "$W/kdk/k_$b/kdk_files"
+		"$AM" kdk extract "$dmg" "$W/kdk/k_$b/kdk_files" | tail -1
+		rm -f "$dmg"
+	fi
+done
+rm -rf "$W/intel" && mkdir -p "$W/intel"
+for k in AppleIntelCFLGraphicsFramebuffer AppleIntelKBLGraphics; do
+	cp -R "$W/kdk/k_25G342/kdk_files/System/Library/Extensions/$k.kext" "$W/intel/"
+done
+
+log "passo 70 con i driver Intel"
+M=$W/m27
+mkdir -p "$M/deb"
+cp /work/m27/target_uuid "$M/target_uuid"
+mcopy -n -i /work/m27/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI "$W/BOOTX64.EFI"
+P=tools/m27/r273/pipeline
+sed -i -e 's|--ext "$S/ext_ana" --ext "$KDK273/Extensions"|--ext "$S/ext_ana" --ext "$INTEL_EXT" --ext "$KDK273/Extensions"|' \
+	-e 's|com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel|com.apple.AppleGraphicsDeviceControl com.apple.driver.AppleIntelCFLGraphicsFramebuffer com.apple.driver.AppleIntelKBLGraphics net.summyt.anathema.accel|' \
+	"$P/70-stick-portable.sh"
+grep -q 'INTEL_EXT' "$P/70-stick-portable.sh" && grep -q 'AppleIntelKBLGraphics' "$P/70-stick-portable.sh" \
+	|| { echo "il passo 70 di questa versione non ha la riga di kcbuild attesa"; exit 4; }
+export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sdk/MacOSX.sdk \
+	LOADER_EFI=$W/BOOTX64.EFI INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
+(cd "$P" && ./70-stick-portable.sh)
+cp "$M/stick/kcbuild.log" /work/kcbuild-intel.log
+grep -c AppleIntel "$M/stick/xkc_raw.bin.map" | sed 's/^/driver Intel nella collezione: /'
+if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -q AppleIntel; then
+	echo "simboli non risolti nei driver Intel"; exit 5
+fi
+[ -f /work/m27/stick/stick.img.originale ] || cp /work/m27/stick/stick.img /work/m27/stick/stick.img.originale
+cp "$M/stick/stick.img" /work/m27/stick/stick.img
+log "fatto: chiavetta con i driver Intel in /work/m27/stick/stick.img"

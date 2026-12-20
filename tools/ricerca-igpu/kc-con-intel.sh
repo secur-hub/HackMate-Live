@@ -10,8 +10,13 @@ set -eu
 A=$1; K=$2/System/Library; T=$3/System/Library/Extensions; W=$4
 rm -rf "$W" && mkdir -p "$W/intel" "$W/ana"
 cp -R "$T/AppleIntelCFLGraphicsFramebuffer.kext" "$T/AppleIntelKBLGraphics.kext" "$W/intel/"
-python3 -I "$A/tools/m27/r273/pipeline/gen_kext_overrides.py" "$W/ext_ovr" "$K/Extensions" "$K/Extensions" \
-	IOGraphicsFamily AppleGPUWrangler AppleGraphicsDeviceControl IOAcceleratorFamily2 CoreAnalyticsFamily >/dev/null
+G=$A/tools/m27/r273/pipeline/gen_kext_overrides.py
+if ! grep -q "sys.argv\[4:\]" "$G"; then   # versione vecchia: un insieme fisso di driver, tre argomenti
+	python3 -I "$G" "$W/ext_ovr" "$K/Extensions" "$K/Extensions" >/dev/null
+else
+	python3 -I "$G" "$W/ext_ovr" "$K/Extensions" "$K/Extensions" \
+		IOGraphicsFamily AppleGPUWrangler AppleGraphicsDeviceControl IOAcceleratorFamily2 CoreAnalyticsFamily >/dev/null
+fi
 O=$W/ext_ovr
 python3 -I "$A/tools/kcbuild.py" --kernel "$K/Kernels/kernel" --ext "$W/ana" --ext "$W/intel" --ext "$K/Extensions" \
 	--override com.apple.iokit.CoreAnalyticsFamily="$O/CoreAnalyticsFamily.kext" \
