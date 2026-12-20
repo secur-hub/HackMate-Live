@@ -138,6 +138,7 @@ static const uint32_t sde_hpd_bit[NPORTS] = { 0, 1u << 21, 1u << 22, 1u << 23, 0
 typedef struct Sink {
     bool connected;          /* un monitor attaccato */
     bool lspcon;             /* convertitore LSPCON sull'uscita (DisplayPort -> HDMI 2.0) */
+    bool hdmi_only;          /* monitor HDMI collegato direttamente (senza convertitore): niente canale AUX */
     uint8_t lspcon_regs[256];
     int lspcon_mode;         /* 0 = LS (HDMI 1.4), 1 = PCON (HDMI 2.0) */
     int lspcon_pending;      /* letture prima che il nuovo modo sia attivo (come il chip vero) */
@@ -193,6 +194,8 @@ struct HmlIgd {
     bool lspcon_locked;        /* prova: il convertitore ignora il cambio di modo (resta come all'avvio) */
     bool trace;                /* scrive le letture e scritture dei registri dello schermo (una volta per valore) */
     bool trace_gt;             /* come trace, ma per la parte 3D/GT (tutto ciò che non è schermo) */
+    char *model;               /* cfl (predefinito: Iris Plus 655 dei NUC8) o skl (HD 530 di un PC Skylake) */
+    bool skl;
     uint32_t gt_reads[0x40000 / 4]; /* letture GT dall'ultimo riepilogo: chi viene interrogato in attesa */
     uint32_t ticks;
     GHashTable *seen;
@@ -306,8 +309,8 @@ static void dpcd_init(Sink *k, bool branch, uint32_t vendor)
 
 static bool native_aux_ok(Sink *k)
 {
-    /* senza monitor nessuno risponde; con l'LSPCON in LS il canale AUX non è DisplayPort */
-    return k->connected && (!k->lspcon || k->lspcon_mode == 1);
+    /* senza monitor nessuno risponde; con l'LSPCON in LS il canale AUX non è DisplayPort; un monitor HDMI non ce l'ha */
+    return k->connected && (k->lspcon ? k->lspcon_mode == 1 : !k->hdmi_only);
 }
 
 static bool i2c_present(Sink *k, uint8_t addr)
@@ -443,7 +446,7 @@ static void aux_ctl_write(HmlIgd *s, int port, uint32_t val)
     } else {                                            /* I2C sopra AUX */
         bool mot = cmd & 0x4, read = (cmd & 0x3) == 0x1;
         uint8_t a = addr & 0x7f;
-        if (!k->lspcon && !k->connected) {
+        if ((!k->lspcon && !k->connected) || (!k->lspcon && k->hdmi_only)) {
             timeout = true;
         } else if (!i2c_present(k, a)) {
             rx[0] = 0x40;                               /* I2C NAK */
@@ -498,8 +501,13 @@ static void aux_ctl_write(HmlIgd *s, int port, uint32_t val)
 }
 
 /* --- GMBUS (I2C delle uscite HDMI) -------------------------------------------------------------------- */
+static bool skl_model;             /* modello=skl: un dispositivo per processo, basta una variabile */
+
 static int gmbus_pin_port(int pin)
 {
+    if (skl_model) {               /* piedini del PCH Sunrise Point (Skylake): 5 = B, 4 = C, 6 = D */
+        return pin == 5 ? PORT_B : pin == 4 ? PORT_C : pin == 6 ? PORT_D : -1;
+    }
     switch (pin) {                 /* piedini del PCH Cannon Point (quello dei NUC8): 1 = B, 2 = C, 4 = D */
     case 1: return PORT_B;
     case 2: return PORT_C;
@@ -615,7 +623,7 @@ static void firmware_modeset(HmlIgd *s, uint32_t req)
     int w = req >> 16, h = req & 0xffff;
     pcibus_t ap = pci_get_bar_addr(pd, 2);
     Sink *k = &s->sink[PORT_B];
-    bool dp = !k->lspcon || k->lspcon_mode == 1;
+    bool dp = k->lspcon ? k->lspcon_mode == 1 : !k->hdmi_only;
     if (w < 64 || h < 64 || ap == PCI_BAR_UNMAPPED) {
         SAY("firmware: richiesta non valida %dx%d", w, h);
         return;
@@ -673,7 +681,8 @@ static void firmware_modeset(HmlIgd *s, uint32_t req)
     W(s, PLANE_SURF(0), 0);
     W(s, PLANE_CTL(0), (1u << 31) | (4u << 24));                         /* acceso, XRGB 8888, lineare */
     SAY("firmware: uscita B accesa %dx%d (%s), immagine all'inizio dell'apertura %#" PRIx64,
-        w, h, dp ? "DisplayPort via LSPCON in PCON" : "HDMI via LSPCON in LS", (uint64_t)ap);
+        w, h, !k->lspcon ? (dp ? "DisplayPort" : "HDMI") : dp ? "DisplayPort via LSPCON in PCON" : "HDMI via LSPCON in LS",
+        (uint64_t)ap);
 }
 
 /* --- registri ------------------------------------------------------------------------------------------ */
@@ -735,10 +744,12 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
     case FORCEWAKE_ACK_BLITTER: return R(s, FORCEWAKE_BLITTER) & 0xffff;
     case GT_THREAD_STATUS:      return 0;
     case 0x941C:                return 0;          /* GDRST: il reset è già finito */
-    /* fusibili della Iris Plus 655 (GT3e): 2 slice, 3 subslice ciascuna (la quarta spenta), 8 EU ognuna = 48 EU */
-    case 0x9120:                return (0x3u << 25) | (0x8u << 20);         /* GEN8_FUSE2 */
-    case 0x9134: case 0x9138: case 0x913C:
-        return off == 0x913C ? 0xFFFFFFFF : 0;                               /* GEN9_EU_DISABLE(slice) */
+    /* fusibili della Iris Plus 655 (GT3e): 2 slice, 3 subslice ciascuna (la quarta spenta), 8 EU ognuna = 48 EU;
+     * della HD 530 (GT2): 1 slice, 24 EU */
+    case 0x9120:                                                             /* GEN8_FUSE2 */
+        return ((s->skl ? 0x1u : 0x3u) << 25) | (0x8u << 20);
+    case 0x9134: case 0x9138: case 0x913C:                                   /* GEN9_EU_DISABLE(slice) */
+        return (off == 0x913C || (s->skl && off == 0x9138)) ? 0xFFFFFFFF : 0;
     case 0xC000:                return 1;                                    /* GUC_STATUS: microcontrollore in reset */
     case 0x4260: case 0x4264: case 0x4268: case 0x426C: case 0x4270:
         return 0;                                  /* invalidazione dei TLB dei motori: già fatta */
@@ -1532,6 +1543,10 @@ static int monitor_source(HmlIgd *s, int port, char *why, size_t n)
                      modes[mode]);
             return -1;
         }
+        if (k->hdmi_only && mode > 1) {
+            snprintf(why, n, "NESSUN SEGNALE: il monitor HDMI è collegato direttamente ma la scheda manda %s", modes[mode]);
+            return -1;
+        }
         if (mode == 2 && !k->trained) {
             snprintf(why, n, "NESSUN SEGNALE: collegamento DisplayPort non addestrato");
             return -1;
@@ -1651,7 +1666,8 @@ static const GraphicHwOps gfx_ops = {
 /* --- OpRegion, VBT ed EDID ------------------------------------------------------------------------------ */
 static size_t default_vbt(uint8_t *out, size_t max)
 {
-    /* Come un NUC8: HDMI sull'uscita B con LSPCON, DisplayPort (USB-C) sull'uscita C. VBT versione 221. */
+    /* Come un NUC8: HDMI sull'uscita B con LSPCON, DisplayPort (USB-C) sull'uscita C. VBT versione 221.
+     * modello=skl: come una scheda madre Skylake, HDMI sull'uscita B (senza convertitore), DisplayPort sulla C. */
     uint8_t child[2][39] = { { 0 } };
     child[0][0] = 0x04; child[0][1] = 0x01;              /* handle */
     child[0][2] = 0xD6; child[0][3] = 0x60;              /* DP dual mode (DP + HDMI) */
@@ -1666,6 +1682,13 @@ static size_t default_vbt(uint8_t *out, size_t max)
     child[1][19] = 0x02;                                 /* DDC pin C */
     child[1][24] = 0x02;                                 /* dp */
     child[1][25] = 0x20;                                 /* AUX C */
+    if (skl_model) {
+        child[0][2] = 0xD2; child[0][3] = 0x60;          /* HDMI */
+        child[0][19] = 0x05;                             /* DDC pin B (Sunrise Point) */
+        child[0][23] = 0x00;                             /* niente lspcon */
+        child[0][24] = 0x01;                             /* hdmi */
+        child[1][19] = 0x04;                             /* DDC pin C */
+    }
     uint8_t gen[5 + sizeof(child)];
     gen[0] = 0x02; gen[1] = 0; gen[2] = 0; gen[3] = 0; gen[4] = 39;
     memcpy(gen + 5, child, sizeof(child));
@@ -1676,7 +1699,7 @@ static size_t default_vbt(uint8_t *out, size_t max)
         return 0;
     }
     memset(out, 0, total);
-    memcpy(out, "$VBT KABYLAKE      ", 20);
+    memcpy(out, skl_model ? "$VBT SKYLAKE       " : "$VBT KABYLAKE      ", 20);
     stw_le_p(out + 20, 100);
     stw_le_p(out + 22, 48);
     stw_le_p(out + 24, total);
@@ -1759,6 +1782,12 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     HmlIgd *s = HML_IGD(dev);
     Object *obj = OBJECT(dev);
 
+    s->skl = s->model && !strcmp(s->model, "skl");
+    if (s->model && *s->model && !s->skl && strcmp(s->model, "cfl")) {
+        error_setg(errp, "hml-igd: modello sconosciuto: %s (cfl o skl)", s->model);
+        return;
+    }
+    skl_model = s->skl;
     if (!build_opregion(s, errp)) {
         return;
     }
@@ -1768,11 +1797,14 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     s->gtt = g_new0(uint64_t, GTT_ENTRIES);
 
     int port = s->monitor_port && s->monitor_port[0] ? toupper(s->monitor_port[0]) - 'A' : PORT_B;
-    s->sink[PORT_B].lspcon = true;
-    lspcon_init(&s->sink[PORT_B], s->lspcon_mode_prop && !strcmp(s->lspcon_mode_prop, "pcon") ? 1 : 0,
-                s->lspcon_vendor);
+    if (!s->skl) {                                      /* NUC8: LSPCON sull'uscita B */
+        s->sink[PORT_B].lspcon = true;
+        lspcon_init(&s->sink[PORT_B], s->lspcon_mode_prop && !strcmp(s->lspcon_mode_prop, "pcon") ? 1 : 0,
+                    s->lspcon_vendor);
+    }
     if (port >= 0 && port < NPORTS) {
         s->sink[port].connected = true;
+        s->sink[port].hdmi_only = s->skl;               /* Skylake: monitor HDMI sulla presa HDMI della scheda madre */
     }
     for (int p = 0; p < NPORTS; p++) {
         dpcd_init(&s->sink[p], s->sink[p].lspcon, s->lspcon_vendor);
@@ -1780,11 +1812,11 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     s->gm_port = -1;
 
     pci_config_set_vendor_id(dev->config, 0x8086);
-    pci_config_set_device_id(dev->config, 0x3EA5);
+    pci_config_set_device_id(dev->config, s->skl ? 0x1912 : 0x3EA5);
     pci_config_set_class(dev->config, PCI_CLASS_DISPLAY_VGA);
     pci_set_word(dev->config + PCI_SUBSYSTEM_VENDOR_ID, 0x8086);
-    pci_set_word(dev->config + PCI_SUBSYSTEM_ID, 0x2074);
-    pci_set_byte(dev->config + PCI_REVISION_ID, 0x01);
+    pci_set_word(dev->config + PCI_SUBSYSTEM_ID, s->skl ? 0x2212 : 0x2074);
+    pci_set_byte(dev->config + PCI_REVISION_ID, s->skl ? 0x06 : 0x01);   /* HD 530: stepping di serie */
     pci_set_byte(dev->config + PCI_INTERRUPT_PIN, 1);
     /* GGC: GTT da 8 MiB (GGMS=3), 64 MiB di memoria riservata (GMS=2), VGA spenta */
     pci_set_word(dev->config + 0x50, (2 << 8) | (3 << 6) | (1 << 1));
@@ -1811,7 +1843,8 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
         s->eng[e].csb_wp = CSB_ENTRIES - 1;
     }
     timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 60);
-    SAY("8086:3EA5 pronta: monitor sull'uscita %c, LSPCON %s all'avvio (%s)", 'A' + port,
+    SAY("8086:%04X pronta (%s): monitor sull'uscita %c, LSPCON %s all'avvio (%s)", s->skl ? 0x1912 : 0x3EA5,
+        s->skl ? "HD 530, Skylake" : "Iris Plus 655, Coffee Lake", 'A' + port,
         s->sink[PORT_B].lspcon_mode ? "in PCON" : "in LS", s->lspcon_vendor ? "Parade" : "MegaChips");
 }
 
@@ -1836,6 +1869,7 @@ static void hml_igd_exit(PCIDevice *dev)
 
 static const Property hml_igd_properties[] = {
     DEFINE_PROP_STRING("vbt", HmlIgd, vbt_file),
+    DEFINE_PROP_STRING("modello", HmlIgd, model),
     DEFINE_PROP_STRING("edid", HmlIgd, edid_file),
     DEFINE_PROP_STRING("lspcon", HmlIgd, lspcon_mode_prop),
     DEFINE_PROP_STRING("monitor", HmlIgd, monitor_port),

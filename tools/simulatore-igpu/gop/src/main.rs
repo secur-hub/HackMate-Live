@@ -212,7 +212,8 @@ pub extern "efiapi" fn efi_main(_image: Handle, st: *mut SystemTable) -> Status 
                 continue;
             }
             let pci = p as *mut PciIo;
-            if cfg32(pci, 0) != 0x3EA5_8086 {
+            let id = cfg32(pci, 0);
+            if id != 0x3EA5_8086 && id != 0x1912_8086 {         // Iris Plus 655 (NUC8) o HD 530 (modello=skl)
                 continue;
             }
             ((*pci).attributes)(pci, PCI_ATTR_ENABLE, PCI_DEVICE_ENABLE, null_mut());

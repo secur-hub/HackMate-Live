@@ -1,6 +1,7 @@
 #!/bin/bash
 # Rifà solo la chiavetta di Anathema (passo 70-stick: caricatore, kernel e insieme dei driver) per una copia già
-# costruita, con in più i driver grafici Intel di Tahoe (AppleIntelCFLGraphicsFramebuffer e AppleIntelKBLGraphics).
+# costruita, con in più i driver grafici Intel di Tahoe (AppleIntelCFLGraphicsFramebuffer o, per Skylake,
+# AppleIntelKBLGraphicsFramebuffer con HMLGraficaIntel; e AppleIntelKBLGraphics).
 # Il sistema (il disco con macOS 27) non cambia. Si esegue come root in alpine:3.25, con:
 #   /hml       rootfs-overlay/usr/local/lib/hackmate-live/anathema (le nostre patch al codice ufficiale)
 #   /ricerca   tools/ricerca-igpu
@@ -51,10 +52,26 @@ for b in 26C5056a 25G342; do
 		rm -f "$dmg"
 	fi
 done
+# HML_MODELLO: cfl (Coffee Lake, i NUC8: driver dello schermo CFL) oppure skl (Skylake, per esempio HD 530: driver
+# dello schermo KBL e HMLGraficaIntel, che le dà l'identità della sorella Kaby Lake)
+MODELLO=${HML_MODELLO:-cfl}
+case $MODELLO in
+	cfl) FB=AppleIntelCFLGraphicsFramebuffer ;;
+	skl) FB=AppleIntelKBLGraphicsFramebuffer ;;
+	*) echo "HML_MODELLO sconosciuto: $MODELLO"; exit 3 ;;
+esac
 rm -rf "$W/intel" && mkdir -p "$W/intel"
-for k in AppleIntelCFLGraphicsFramebuffer AppleIntelKBLGraphics; do
+for k in $FB AppleIntelKBLGraphics; do
 	cp -R "$W/kdk/k_25G342/kdk_files/System/Library/Extensions/$k.kext" "$W/intel/"
 done
+ROOTS="com.apple.driver.$FB com.apple.driver.AppleIntelKBLGraphics"
+if [ "$MODELLO" = skl ]; then
+	log "HMLGraficaIntel (identità Kaby Lake per Skylake)"
+	rm -rf "$W/hmlgi" && cp -R /ricerca/HMLGraficaIntel "$W/hmlgi"
+	SDK=$W/sdk/MacOSX.sdk KEXTLD=$W/src/target/release/anathema-kextld bash tools/m27/kext/portable/build.sh "$W/hmlgi"
+	cp -R "$W/hmlgi/HMLGraficaIntel.kext" "$W/intel/"
+	ROOTS="$ROOTS org.hackmate-live.grafica-intel"
+fi
 # Pianificatore della grafica: «Host Preemptive» (5) invece del firmware dei Mac (GuC). Senza, il driver vuole il
 # firmware e si ferma con «Failed to wake the ME» (panic in IGGuC.cpp, visto nel simulatore). È quello che fa
 # WhateverGreen sui PC da macOS 10.15 in poi (kern_igfx.cpp, applyDevelopmentPatches), qui scritto nel driver.
@@ -71,13 +88,10 @@ for name, pers in p.get("IOKitPersonalities", {}).items():
 plistlib.dump(p, open(path, "wb"))
 print(f"GraphicsSchedulerSelect = {sched} in {n} personalità di AppleIntelKBLGraphics")
 PYEND
-# Uscita 1 della piattaforma 0x3EA50004 (busid 5, l'HDMI dei NUC8) come HDMI invece di DisplayPort, come la
-# configurazione di mackonsti con OpenCore (framebuffer-con1-type 00080000): con il convertitore LSPCON in modo LS il
-# segnale HDMI passa così com'è (HDMI 1.4). Una sola istruzione del driver di Tahoe 25G342 (mov rax, 0x3c700000400).
 # Piattaforma predefinita del driver dello schermo. Il caricatore mette AAPL,ig-platform-id nelle device-properties
 # EFI, ma in macOS 27 nessuno le porta più al dispositivo PCI (lo faceva AppleACPIPlatform): il driver non la vede e
 # usa la sua predefinita, 0x3EA50000 (getPlatformID: mov eax, 0x3ea50000). La si cambia lì.
-if [ -n "${HML_IGPU:-}" ]; then
+if [ -n "${HML_IGPU:-}" ] && [ "$MODELLO" = cfl ]; then
 	python3 -I - "$W/intel/AppleIntelCFLGraphicsFramebuffer.kext/Contents/MacOS/AppleIntelCFLGraphicsFramebuffer" "$HML_IGPU" <<'PYEND'
 import struct, sys
 p, want = sys.argv[1], int(sys.argv[2].strip().removeprefix("0x"), 16)
@@ -90,6 +104,9 @@ open(p, "wb").write(d.replace(old, new))
 print(f"piattaforma predefinita del driver dello schermo: {want:#010x}")
 PYEND
 fi
+# Uscita 1 della piattaforma 0x3EA50004 (busid 5, l'HDMI dei NUC8) come HDMI invece di DisplayPort, come la
+# configurazione di mackonsti con OpenCore (framebuffer-con1-type 00080000): con il convertitore LSPCON in modo LS il
+# segnale HDMI passa così com'è (HDMI 1.4). Una sola istruzione del driver di Tahoe 25G342 (mov rax, 0x3c700000400).
 if [ "${HML_FB_HDMI:-0}" = 1 ]; then
 	python3 -I - "$W/intel/AppleIntelCFLGraphicsFramebuffer.kext/Contents/MacOS/AppleIntelCFLGraphicsFramebuffer" <<'PYEND'
 import sys
@@ -111,7 +128,7 @@ cp /work/m27/target_uuid "$M/target_uuid"
 mcopy -n -i /work/m27/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI "$W/BOOTX64.EFI"
 P=tools/m27/r273/pipeline
 sed -i -e 's|--ext "$S/ext_ana" --ext "$KDK273/Extensions"|--ext "$S/ext_ana" --ext "$INTEL_EXT" --ext "$KDK273/Extensions"|' \
-	-e 's|com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel|com.apple.AppleGraphicsDeviceControl com.apple.driver.AppleIntelCFLGraphicsFramebuffer com.apple.driver.AppleIntelKBLGraphics net.summyt.anathema.accel|' \
+	-e "s|com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel|com.apple.AppleGraphicsDeviceControl $ROOTS net.summyt.anathema.accel|" \
 	"$P/70-stick-portable.sh"
 grep -q 'INTEL_EXT' "$P/70-stick-portable.sh" && grep -q 'AppleIntelKBLGraphics' "$P/70-stick-portable.sh" \
 	|| { echo "il passo 70 di questa versione non ha la riga di kcbuild attesa"; exit 4; }
