@@ -98,6 +98,12 @@ if [ -n "${HML_XARGS:-}" ]; then
 	mcopy -o -i "$M/stick/stick.img" "$W/xargs.txt" ::/anathema/xargs.txt
 	echo "xargs.txt: $(mcopy -n -i "$M/stick/stick.img" ::/anathema/xargs.txt -)"
 fi
+# identità della piattaforma per il driver dello schermo (AAPL,ig-platform-id), letta dal caricatore in \anathema\xigpu
+if [ -n "${HML_IGPU:-}" ]; then
+	printf '%s' "$HML_IGPU" > "$W/xigpu"
+	mcopy -o -i "$M/stick/stick.img" "$W/xigpu" ::/anathema/xigpu
+	echo "xigpu: $(mcopy -n -i "$M/stick/stick.img" ::/anathema/xigpu -)"
+fi
 [ -f /work/m27/stick/stick.img.originale ] || cp /work/m27/stick/stick.img /work/m27/stick/stick.img.originale
 cp "$M/stick/stick.img" /work/m27/stick/stick.img
 log "fatto: chiavetta con i driver Intel in /work/m27/stick/stick.img"
