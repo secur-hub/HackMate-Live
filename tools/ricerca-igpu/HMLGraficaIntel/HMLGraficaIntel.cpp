@@ -25,6 +25,7 @@
 class HMLGraficaIntel : public IOService {
     OSDeclareDefaultStructors(HMLGraficaIntel)
 public:
+    IOService *probe(IOService *provider, SInt32 *score) override;
     bool start(IOService *provider) override;
 };
 
@@ -198,25 +199,24 @@ void lspcon_pcon(IOPCIDevice *pci, int port)
 
 }  // namespace
 
-bool HMLGraficaIntel::start(IOService *provider)
+// Il cambio d'identità avviene nella prova (probe): macOS prova tutti i candidati prima di avviarne uno, e questo
+// driver, con la priorità più alta, è provato per primo. Così IONDRVFramebuffer (lo schermo di riserva del firmware),
+// provato dopo, trova già «AAPL,iokit-ignore-ndrv» e lascia libero il posto dello schermo al driver Intel.
+IOService *HMLGraficaIntel::probe(IOService *provider, SInt32 *score)
 {
     IOPCIDevice *pci = OSDynamicCast(IOPCIDevice, provider);
     OSNumber *want = OSDynamicCast(OSNumber, getProperty("hml-device-id"));
-    OSNumber *lspcon = OSDynamicCast(OSNumber, getProperty("hml-lspcon-pcon"));
-    if (!pci || gDev || !IOService::start(provider)) {
-        return false;
+    if (!pci || !IOService::probe(provider, score)) {
+        return nullptr;
     }
-    if (lspcon) {
-        lspcon_pcon(pci, (int)lspcon->unsigned32BitValue());
-    }
-    if (!want) {
-        return true;
+    if (!want || gDev) {
+        return this;
     }
     uint32_t vendor = pci->configRead16(kIOPCIConfigVendorID), real = pci->configRead16(kIOPCIConfigDeviceID);
     uint32_t id = want->unsigned32BitValue() & 0xffff;
     gId = (id << 16) | vendor;
     if (!hook(pci)) {
-        return false;
+        return nullptr;
     }
     uint32_t le = id;
     pci->setProperty("device-id", &le, sizeof(le));
@@ -227,12 +227,25 @@ bool HMLGraficaIntel::start(IOService *provider)
         pci->setProperty("AAPL,ig-platform-id", plat);
     }
     pci->setProperty("hml-identita-originale", real, 32);
-    // al primo giro (identità vecchia) il posto dello schermo lo prenderebbe IONDRVFramebuffer, lo schermo di riserva
-    // del firmware, e al secondo giro il driver Intel lo troverebbe occupato («could not register with Framebuffer
-    // driver»): IONDRV lascia stare i dispositivi con questa proprietà (IONDRVFramebuffer::probe, kIONDRVIgnoreKey)
-    pci->setProperty("AAPL,iokit-ignore-ndrv", kOSBooleanTrue);
-    IOLog("HMLGraficaIntel: %04x:%04x si presenta come %04x:%04x (letta: %04x), nuova ricerca dei driver\n", vendor,
-          real, vendor, id, pci->configRead16(kIOPCIConfigDeviceID));
-    pci->registerService();
+    pci->setProperty("AAPL,iokit-ignore-ndrv", kOSBooleanTrue);     // IONDRVFramebuffer::probe, kIONDRVIgnoreKey
+    IOLog("HMLGraficaIntel: %04x:%04x si presenta come %04x:%04x (letta: %04x)\n", vendor, real, vendor, id,
+          pci->configRead16(kIOPCIConfigDeviceID));
+    return this;
+}
+
+bool HMLGraficaIntel::start(IOService *provider)
+{
+    IOPCIDevice *pci = OSDynamicCast(IOPCIDevice, provider);
+    OSNumber *lspcon = OSDynamicCast(OSNumber, getProperty("hml-lspcon-pcon"));
+    if (!pci || !IOService::start(provider)) {
+        return false;
+    }
+    if (lspcon) {
+        lspcon_pcon(pci, (int)lspcon->unsigned32BitValue());
+    }
+    if (gDev == pci) {
+        IOLog("HMLGraficaIntel: nuova ricerca dei driver con l'identità nuova\n");
+        pci->registerService();                  // i driver Intel ora corrispondono (savedConfig) e partono
+    }
     return true;
 }
