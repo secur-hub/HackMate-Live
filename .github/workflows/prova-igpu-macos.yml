@@ -205,6 +205,8 @@ jobs:
           echo "== traccia dei registri dello schermo (prime righe)"; grep -a "hml-igd: [RW] " igd.log | head -600 || true
           echo "== kernel: grafica Intel"; grep -aiE "AppleIntel|IGFB|IGPU|AGDC|IOAccel|framebuffer|AppleGraphics|ig-platform|3ea5" serial.log | head -120
           echo "== kernel: driver della grafica (avvio, attese)"; grep -aiE "AppleIntel|AGDP|AGDC|DevicePolicy|GPUWrangler|GraphicsDevice|IOFB|busy|quiet|IntelAccelerator" serial.log | awk '!s[$0]++' | head -250
+          echo "== kernel: albero dei driver sotto la grafica (attach/start, in ordine)"
+          awk '/AppleIntelFramebufferController/{f=1} f' serial.log | grep -aE '::(attach|start|probe|detach|terminate)\(|took|busy|IOFB|IMEI|HECI|MEI' | head -500 || true
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
           mkdir -p /work/rapporto && cp serial.log igd.log kcbuild-intel.log /work/rapporto/ 2>/dev/null || true
