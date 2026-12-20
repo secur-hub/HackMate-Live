@@ -36,7 +36,7 @@ on:
         type: string
         default: ""
       piattaforma:
-        description: "AAPL,ig-platform-id per il driver dello schermo, in esadecimale (per esempio 3ea50004 come i NUC8 con OpenCore); vuoto = quello predefinito del driver"
+        description: "AAPL,ig-platform-id per il driver dello schermo, in esadecimale (per esempio 3ea50004 come i NUC8 con OpenCore; 3ea50004-hdmi = con l'uscita 1 come HDMI); vuoto = quello predefinito del driver"
         type: string
         default: ""
       traccia:
@@ -143,7 +143,7 @@ jobs:
       - name: Chiavetta con i driver Intel di Tahoe (solo il passo 70)
         run: |
           set -o pipefail
-          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="$PIATTAFORMA" -v /work:/work \
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
             alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tail -60
           grep -A6 '^UNRESOLVED' /work/kcbuild-intel.log || true

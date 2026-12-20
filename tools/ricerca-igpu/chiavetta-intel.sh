@@ -71,6 +71,22 @@ for name, pers in p.get("IOKitPersonalities", {}).items():
 plistlib.dump(p, open(path, "wb"))
 print(f"GraphicsSchedulerSelect = {sched} in {n} personalità di AppleIntelKBLGraphics")
 PYEND
+# Uscita 1 della piattaforma 0x3EA50004 (busid 5, l'HDMI dei NUC8) come HDMI invece di DisplayPort, come la
+# configurazione di mackonsti con OpenCore (framebuffer-con1-type 00080000): con il convertitore LSPCON in modo LS il
+# segnale HDMI passa così com'è (HDMI 1.4). Una sola istruzione del driver di Tahoe 25G342 (mov rax, 0x3c700000400).
+if [ "${HML_FB_HDMI:-0}" = 1 ]; then
+	python3 -I - "$W/intel/AppleIntelCFLGraphicsFramebuffer.kext/Contents/MacOS/AppleIntelCFLGraphicsFramebuffer" <<'PYEND'
+import sys
+p = sys.argv[1]
+d = open(p, "rb").read()
+old = bytes.fromhex("48b800040000c703000048890599370b00")
+new = bytes.fromhex("48b800080000c703000048890599370b00")
+if d.count(old) != 1:
+    sys.exit("istruzione dell'uscita 1 di 0x3EA50004 non trovata (driver diverso da Tahoe 25G342?)")
+open(p, "wb").write(d.replace(old, new))
+print("0x3EA50004: uscita 1 (busid 5) ora HDMI (0x800)")
+PYEND
+fi
 
 log "passo 70 con i driver Intel"
 M=$W/m27
