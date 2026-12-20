@@ -7,8 +7,14 @@
  *   - la copia dello spazio PCI con cui IOPCIFamily sceglie i driver (savedConfig);
  *   - le letture dello spazio PCI: i driver Intel rileggono l'identità dalla scheda (IntelAccelerator::probe va in
  *     panic con «Failed to map Device ID: 0x19128086 to GPU SKU»). Come WhateverGreen, che le intercetta con Lilu,
- *     qui il dispositivo riceve una copia della sua tabella dei metodi virtuali in cui configRead32/16/8 rispondono
- *     con l'identità nuova ai byte 0-3; tutto il resto va alle funzioni originali.
+ *     qui il dispositivo riceve una copia della sua tabella dei metodi virtuali in cui configRead32/16/8 (quelli con
+ *     l'indirizzo PCI, dove passano anche le extendedConfigRead* usate dai driver Intel; nell'SDK di macOS 27 le
+ *     versioni con l'offset a 8 bit non ci sono più) rispondono con l'identità nuova ai byte 0-3; il resto è com'era.
+ * Per i NUC8 (hml-lspcon-pcon): il convertitore LSPCON dell'uscita HDMI (DisplayPort -> HDMI 2.0) va messo in modo
+ * PCON prima che parta il driver dello schermo di Apple, che lo tratta come DisplayPort e non lo comanda (il driver di
+ * Tahoe non gestisce più le uscite HDMI native: «System supports TypeC only»). È quello che fanno Linux (i915,
+ * intel_lspcon.c) e WhateverGreen: scrittura I2C sopra il canale AUX dell'uscita, indirizzo 0x40, registro 0x40 = 1,
+ * poi si rilegge il registro 0x41 finché vale 1.
  * Poi la ricerca dei driver riparte e quelli Intel trovano la scheda. Il driver resta attaccato (con una sua
  * categoria, senza togliere il posto a nessuno): le funzioni nuove stanno nel suo codice.
  */
@@ -29,13 +35,10 @@ namespace {
 typedef UInt32 (*Read32S)(IOPCIDevice *, IOPCIAddressSpace, UInt8);
 typedef UInt16 (*Read16S)(IOPCIDevice *, IOPCIAddressSpace, UInt8);
 typedef UInt8 (*Read8S)(IOPCIDevice *, IOPCIAddressSpace, UInt8);
-typedef UInt32 (*Read32)(IOPCIDevice *, UInt8);
-typedef UInt16 (*Read16)(IOPCIDevice *, UInt8);
-typedef UInt8 (*Read8)(IOPCIDevice *, UInt8);
 
 IOPCIDevice *gDev;          // un solo dispositivo grafico integrato
 UInt32 gId;                 // vendor | device << 16, come lo leggono i driver
-Read32S o32s; Read16S o16s; Read8S o8s; Read32 o32; Read16 o16; Read8 o8;
+Read32S o32s; Read16S o16s; Read8S o8s;
 
 // i byte 0-3 dello spazio PCI (vendor e device) con l'identità nuova, il resto com'è
 UInt32 fix(UInt8 off, unsigned size, UInt32 v)
@@ -58,9 +61,6 @@ bool mine(IOPCIDevice *d, IOPCIAddressSpace s)
 UInt32 r32s(IOPCIDevice *d, IOPCIAddressSpace s, UInt8 o) { UInt32 v = o32s(d, s, o); return mine(d, s) ? fix(o, 4, v) : v; }
 UInt16 r16s(IOPCIDevice *d, IOPCIAddressSpace s, UInt8 o) { UInt16 v = o16s(d, s, o); return mine(d, s) ? fix(o, 2, v) : v; }
 UInt8 r8s(IOPCIDevice *d, IOPCIAddressSpace s, UInt8 o) { UInt8 v = o8s(d, s, o); return mine(d, s) ? fix(o, 1, v) : v; }
-UInt32 r32(IOPCIDevice *d, UInt8 o) { UInt32 v = o32(d, o); return d == gDev ? fix(o, 4, v) : v; }
-UInt16 r16(IOPCIDevice *d, UInt8 o) { UInt16 v = o16(d, o); return d == gDev ? fix(o, 2, v) : v; }
-UInt8 r8(IOPCIDevice *d, UInt8 o) { UInt8 v = o8(d, o); return d == gDev ? fix(o, 1, v) : v; }
 
 // posizione di un metodo virtuale nella tabella (ABI Itanium: puntatore a membro virtuale = 1 + offset in byte)
 template <typename T> long slot(T mp)
@@ -76,10 +76,7 @@ bool hook(IOPCIDevice *d)
     long i32s = slot(static_cast<UInt32 (IOPCIDevice::*)(IOPCIAddressSpace, UInt8)>(&IOPCIDevice::configRead32));
     long i16s = slot(static_cast<UInt16 (IOPCIDevice::*)(IOPCIAddressSpace, UInt8)>(&IOPCIDevice::configRead16));
     long i8s = slot(static_cast<UInt8 (IOPCIDevice::*)(IOPCIAddressSpace, UInt8)>(&IOPCIDevice::configRead8));
-    long i32 = slot(static_cast<UInt32 (IOPCIDevice::*)(UInt8)>(&IOPCIDevice::configRead32));
-    long i16 = slot(static_cast<UInt16 (IOPCIDevice::*)(UInt8)>(&IOPCIDevice::configRead16));
-    long i8 = slot(static_cast<UInt8 (IOPCIDevice::*)(UInt8)>(&IOPCIDevice::configRead8));
-    if (i32s < 0 || i16s < 0 || i8s < 0 || i32 < 0 || i16 < 0 || i8 < 0) {
+    if (i32s < 0 || i16s < 0 || i8s < 0) {
         IOLog("HMLGraficaIntel: metodi di lettura non virtuali, niente da fare\n");
         return false;
     }
@@ -90,8 +87,7 @@ bool hook(IOPCIDevice *d)
         n++;
     }
     long need = i32s > i16s ? i32s : i16s;
-    need = need > i8s ? need : i8s; need = need > i32 ? need : i32; need = need > i16 ? need : i16;
-    need = need > i8 ? need : i8;
+    need = need > i8s ? need : i8s;
     if (n <= need) {
         IOLog("HMLGraficaIntel: tabella dei metodi troppo corta (%ld voci)\n", n);
         return false;
@@ -107,14 +103,94 @@ bool hook(IOPCIDevice *d)
     }
     uintptr_t *nv = copy + 2;
     o32s = (Read32S)vt[i32s]; o16s = (Read16S)vt[i16s]; o8s = (Read8S)vt[i8s];
-    o32 = (Read32)vt[i32]; o16 = (Read16)vt[i16]; o8 = (Read8)vt[i8];
     nv[i32s] = (uintptr_t)&r32s; nv[i16s] = (uintptr_t)&r16s; nv[i8s] = (uintptr_t)&r8s;
-    nv[i32] = (uintptr_t)&r32; nv[i16] = (uintptr_t)&r16; nv[i8] = (uintptr_t)&r8;
     gDev = d;
     *(uintptr_t **)d = nv;
-    IOLog("HMLGraficaIntel: letture dello spazio PCI intercettate (%ld metodi, voci %ld %ld %ld %ld %ld %ld)\n", n,
-          i32s, i16s, i8s, i32, i16, i8);
+    IOLog("HMLGraficaIntel: letture dello spazio PCI intercettate (%ld metodi, voci %ld %ld %ld)\n", n, i32s, i16s,
+          i8s);
     return true;
+}
+
+// --- convertitore LSPCON, attraverso il canale AUX dell'uscita (registri come in i915: DP_AUX_CH_CTL/DATA) ---
+constexpr uint32_t AUX_BUSY = 1u << 31, AUX_DONE = 1u << 30, AUX_TIMEOUT = 1u << 28, AUX_RXERR = 1u << 25;
+
+bool aux(volatile uint32_t *mmio, int port, const uint8_t *tx, int txlen, uint8_t *rx, int *rxlen)
+{
+    uint32_t ctl = (0x64010 + 0x100 * port) / 4, data = ctl + 1;
+    for (int i = 0; i < 100 && (mmio[ctl] & AUX_BUSY); i++) {
+        IODelay(100);
+    }
+    for (int i = 0; i < txlen; i += 4) {
+        uint32_t v = 0;
+        for (int j = 0; j < 4; j++) {
+            v |= (uint32_t)(i + j < txlen ? tx[i + j] : 0) << (24 - 8 * j);
+        }
+        mmio[data + i / 4] = v;
+    }
+    // invio; tempo massimo 1,6 ms; impulsi di sincronia 32 (come i915 su Skylake e successivi)
+    mmio[ctl] = AUX_BUSY | AUX_DONE | AUX_TIMEOUT | AUX_RXERR | (3u << 26) | ((uint32_t)txlen << 20) | (31u << 5) | 31u;
+    uint32_t st = 0;
+    for (int i = 0; i < 200; i++) {
+        st = mmio[ctl];
+        if (!(st & AUX_BUSY)) {
+            break;
+        }
+        IODelay(50);
+    }
+    mmio[ctl] = st | AUX_DONE | AUX_TIMEOUT | AUX_RXERR;           // azzera lo stato
+    if ((st & AUX_BUSY) || (st & (AUX_TIMEOUT | AUX_RXERR)) || !(st & AUX_DONE)) {
+        return false;
+    }
+    int n = (st >> 20) & 0x1f;
+    for (int i = 0; i < n && i < 20; i++) {
+        rx[i] = (uint8_t)(mmio[data + i / 4] >> (24 - 8 * (i % 4)));
+    }
+    *rxlen = n;
+    return n > 0 && (rx[0] & 0xf0) == 0;                             // AUX ACK e I2C ACK
+}
+
+// scrive (reg, valore) o, con val < 0, legge reg; indirizzo I2C 0x40 (registri DP++ / LSPCON)
+int lspcon_reg(volatile uint32_t *mmio, int port, uint8_t reg, int val)
+{
+    uint8_t rx[20];
+    int rxlen = 0;
+    if (val >= 0) {
+        const uint8_t tx[6] = { 0x00, 0x00, 0x40, 1, reg, (uint8_t)val };        // I2C write, poi STOP
+        return aux(mmio, port, tx, 6, rx, &rxlen) ? 0 : -1;
+    }
+    const uint8_t wr[5] = { 0x40, 0x00, 0x40, 0, reg };                      // I2C write con MOT: il registro
+    const uint8_t rd[4] = { 0x10, 0x00, 0x40, 0 };                           // I2C read di un byte, poi STOP
+    if (!aux(mmio, port, wr, 5, rx, &rxlen) || !aux(mmio, port, rd, 4, rx, &rxlen) || rxlen < 2) {
+        return -1;
+    }
+    return rx[1];
+}
+
+void lspcon_pcon(IOPCIDevice *pci, int port)
+{
+    pci->setMemoryEnable(true);
+    IOMemoryMap *map = pci->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0);
+    if (!map) {
+        IOLog("HMLGraficaIntel: LSPCON: registri della scheda non accessibili\n");
+        return;
+    }
+    volatile uint32_t *mmio = (volatile uint32_t *)map->getVirtualAddress();
+    int mode = lspcon_reg(mmio, port, 0x41, -1);
+    if (mode < 0) {
+        IOLog("HMLGraficaIntel: LSPCON sull'uscita %c: non risponde (forse non c'è)\n", 'A' + port);
+    } else if ((mode & 1) == 1) {
+        IOLog("HMLGraficaIntel: LSPCON sull'uscita %c: già in PCON\n", 'A' + port);
+    } else if (lspcon_reg(mmio, port, 0x40, 1) < 0) {
+        IOLog("HMLGraficaIntel: LSPCON sull'uscita %c: cambio di modo rifiutato\n", 'A' + port);
+    } else {
+        for (int i = 0; i < 40 && (mode & 1) != 1; i++) {                    // fino a 200 ms, come i915
+            IOSleep(5);
+            mode = lspcon_reg(mmio, port, 0x41, -1);
+        }
+        IOLog("HMLGraficaIntel: LSPCON sull'uscita %c: %s\n", 'A' + port,
+              (mode & 1) == 1 ? "ora in PCON (DisplayPort -> HDMI 2.0)" : "resta in LS");
+    }
+    map->release();
 }
 
 }  // namespace
@@ -123,8 +199,15 @@ bool HMLGraficaIntel::start(IOService *provider)
 {
     IOPCIDevice *pci = OSDynamicCast(IOPCIDevice, provider);
     OSNumber *want = OSDynamicCast(OSNumber, getProperty("hml-device-id"));
-    if (!pci || !want || gDev || !IOService::start(provider)) {
+    OSNumber *lspcon = OSDynamicCast(OSNumber, getProperty("hml-lspcon-pcon"));
+    if (!pci || gDev || !IOService::start(provider)) {
         return false;
+    }
+    if (lspcon) {
+        lspcon_pcon(pci, (int)lspcon->unsigned32BitValue());
+    }
+    if (!want) {
+        return true;
     }
     uint32_t vendor = pci->configRead16(kIOPCIConfigVendorID), real = pci->configRead16(kIOPCIConfigDeviceID);
     uint32_t id = want->unsigned32BitValue() & 0xffff;

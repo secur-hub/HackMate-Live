@@ -53,7 +53,7 @@ for b in 26C5056a 25G342; do
 	fi
 done
 # HML_MODELLO: cfl (Coffee Lake, i NUC8: driver dello schermo CFL) oppure skl (Skylake, per esempio HD 530: driver
-# dello schermo KBL e HMLGraficaIntel, che le dà l'identità della sorella Kaby Lake)
+# dello schermo KBL). HML_GRAFICA_INTEL=0 lascia fuori HMLGraficaIntel (prove senza).
 MODELLO=${HML_MODELLO:-cfl}
 case $MODELLO in
 	cfl) FB=AppleIntelCFLGraphicsFramebuffer ;;
@@ -65,8 +65,9 @@ for k in $FB AppleIntelKBLGraphics; do
 	cp -R "$W/kdk/k_25G342/kdk_files/System/Library/Extensions/$k.kext" "$W/intel/"
 done
 ROOTS="com.apple.driver.$FB com.apple.driver.AppleIntelKBLGraphics"
-if [ "$MODELLO" = skl ]; then
-	log "HMLGraficaIntel (identità Kaby Lake per Skylake)"
+# HMLGraficaIntel: per Skylake l'identità Kaby Lake, per i NUC8 il convertitore LSPCON in PCON (HDMI 2.0)
+if [ "${HML_GRAFICA_INTEL:-1}" = 1 ]; then
+	log "HMLGraficaIntel"
 	rm -rf "$W/hmlgi" && cp -R /ricerca/HMLGraficaIntel "$W/hmlgi"
 	SDK=$W/sdk/MacOSX.sdk KEXTLD=$W/src/target/release/anathema-kextld bash tools/m27/kext/portable/build.sh "$W/hmlgi"
 	cp -R "$W/hmlgi/HMLGraficaIntel.kext" "$W/intel/"
