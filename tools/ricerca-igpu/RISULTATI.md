@@ -81,6 +81,22 @@ driver UEFI (simulatore, `gop/`) come sul NUC: il caricatore usa quello schermo 
 l'immagine per tutti i 20 minuti e il WindowServer prova ad aprire i tre AppleIntelFramebuffer. L'apertura però scade:
 «newUserClient waitQuietController failed: 0xe00002d6» e «FB: 0 of 3 opened». Qualcosa sotto il driver resta occupato.
 
+Cosa restava occupato (prove 50603203901, 50608037025, 50612464647, con l'albero dei driver e la traccia dei motori):
+il driver dello schermo parte in circa 10 s e attacca i tre AppleIntelFramebuffer; poi parte l'acceleratore
+(IntelAccelerator) e non finisce mai: «busy timeout (240s): 'display'». La traccia mostra perché: l'acceleratore manda
+lavoro al motore 3D (ELSP) e aspetta che finisca, svegliando e riaddormentando la GPU di continuo (circa 2700 letture
+al secondo delle conferme di forcewake 0xD84 e 0xD88, per tutta la prova). Il simulatore fingeva solo lo schermo e il
+lavoro non finiva mai: su un NUC vero il motore 3D c'è.
+
+Con il motore 3D «vuoto» nel simulatore (prova 50615094271; provato prima con Linux, vedi simulatore-igpu/LEGGIMI.md):
+«IntelAccelerator::start took 81953 ms», nessun «busy timeout», le attese finiscono dopo 2 minuti. Il WindowServer
+apre i tre AppleIntelFramebuffer (IOFramebufferUserClient), il monitor compare (display0 sull'uscita), crea contesti
+2D e superfici sull'acceleratore Intel (IGAccel2DContext, IGAccelSurface, IOAccelDisplayPipeUserClient2); sparito
+«FB: 0 of 3 opened»; loginwindow avvia la schermata di accesso. Unico messaggio del driver: «[AGDC] AGDC not
+registered. Unmanaged display» (normale senza AppleGraphicsDevicePolicy). Gli 82 s sono probabilmente la macchina
+virtuale con una sola CPU (nello stesso momento il disco AHCI impiega 44 s). Le chiusure con NSAssertionHandler che
+restano ci sono in tutte le prove, anche senza grafica Intel.
+
 ## Cosa non dice
 
 Che il driver funzioni. Restano da provare su un NUC vero: l'identità della piattaforma (ig-platform-id) senza
