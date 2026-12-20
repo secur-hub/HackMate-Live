@@ -65,6 +65,37 @@ for k in $FB AppleIntelKBLGraphics; do
 	cp -R "$W/kdk/k_25G342/kdk_files/System/Library/Extensions/$k.kext" "$W/intel/"
 done
 ROOTS="com.apple.driver.$FB com.apple.driver.AppleIntelKBLGraphics"
+# Skylake (driver dello schermo KBL di Tahoe 25G342): piattaforma predefinita 0x59120000 (HD 630 da fisso, tre
+# uscite DisplayPort: B busid 5, C busid 4, D busid 6) invece di 0x59160000 (portatile), e l'uscita con la presa HDMI
+# della scheda madre dichiarata HDMI (come framebuffer-conN-type 00080000 con OpenCore). Il driver KBL, a differenza
+# di quello CFL, gestisce ancora l'HDMI nativa. HML_HDMI: B (predefinita), C, D o «no».
+if [ "$MODELLO" = skl ]; then
+	python3 -I - "$W/intel/AppleIntelKBLGraphicsFramebuffer.kext/Contents/MacOS/AppleIntelKBLGraphicsFramebuffer" \
+		"${HML_IGPU:-59120000}" "${HML_HDMI:-B}" <<'PYEND'
+import struct, sys
+p, want, port = sys.argv[1], int(sys.argv[2].strip().removeprefix("0x"), 16), sys.argv[3].upper()
+d = bytearray(open(p, "rb").read())
+def patch(old, new, what):
+    old, new = bytes.fromhex(old), bytes.fromhex(new)
+    if d.count(old) != 1:
+        sys.exit(f"{what}: istruzione non trovata (driver diverso da Tahoe 25G342?)")
+    i = d.find(old)
+    d[i:i + len(new)] = new
+    print(what)
+# getPlatformID: mov eax, 0x59160000 (predefinita senza AAPL,ig-platform-id)
+patch("b800001659e960ffffff", "b8" + struct.pack("<I", want).hex() + "e960ffffff",
+      f"piattaforma predefinita del driver dello schermo KBL: {want:#010x}")
+# 0x59120000: intestazione e tipo di ogni uscita in un mov a 64 bit (tipo 0x400 DisplayPort -> 0x800 HDMI)
+conn = {"B": ("48ba0105090000040000488915100b0b00", "48ba0105090000080000488915100b0b00"),
+        "C": ("48b80004000087010000488905420b0b00", "48b80008000087010000488905420b0b00"),
+        "D": ("48ba03060a0000040000488915fc0a0b00", "48ba03060a0000080000488915fc0a0b00")}
+if port in conn:
+    if port == "D":
+        print("attenzione: per l'uscita D il registro è riusato dalla piattaforma che segue 0x59120000 nella tabella")
+    patch(*conn[port], f"0x59120000: uscita {port} ora HDMI (0x800)")
+open(p, "wb").write(d)
+PYEND
+fi
 # HMLGraficaIntel: per Skylake l'identità Kaby Lake, per i NUC8 il convertitore LSPCON in PCON (HDMI 2.0)
 if [ "${HML_GRAFICA_INTEL:-1}" = 1 ]; then
 	log "HMLGraficaIntel"
