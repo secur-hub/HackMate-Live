@@ -172,7 +172,7 @@ jobs:
           esac
           echo "schermo del firmware: $SCHERMO ($VGA)"
           ( sleep 60; while true; do
-              echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; $(sudo grep -a 'monitor:' /work/igd.log 2>/dev/null | tail -1)"
+              echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; $(sudo grep -a 'monitor:' /work/igd.log 2>/dev/null | grep -v contenuto | tail -1 | cut -c10-); $(sudo grep -a 'monitor: contenuto' /work/igd.log 2>/dev/null | tail -1 | cut -c19-)"
               echo "screendump /work/igd.ppm igd" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
               sleep 60
             done ) &
@@ -207,6 +207,8 @@ jobs:
           echo "== traccia del motore 3D (prime righe)"; grep -a "hml-igd: gt [RW] " igd.log | head -500 || true
           echo "== traccia del motore 3D (ultime righe)"; grep -a "hml-igd: gt [RW] " igd.log | tail -300 || true
           echo "== motore 3D: registri letti più spesso, ogni 30 s"; grep -a "hml-igd: gt letture" igd.log | head -60 || true
+          echo "== motore 3D: lavoro fatto e messaggi"; grep -a "hml-igd: gt: \|hml-igd: gt lavori" igd.log | awk '!s[$0]++' | head -60 || true
+          echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
           echo "== kernel: grafica Intel"; grep -aiE "AppleIntel|IGFB|IGPU|AGDC|IOAccel|framebuffer|AppleGraphics|ig-platform|3ea5" serial.log | head -120
           echo "== kernel: driver della grafica (avvio, attese)"; grep -aiE "AppleIntel|AGDP|AGDC|DevicePolicy|GPUWrangler|GraphicsDevice|IOFB|busy|quiet|IntelAccelerator" serial.log | awk '!s[$0]++' | head -250
           echo "== kernel: albero dei driver sotto la grafica (attach/start, in ordine)"
