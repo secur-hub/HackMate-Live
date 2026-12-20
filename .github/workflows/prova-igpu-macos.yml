@@ -1,0 +1,183 @@
+# Ricerca: macOS 27 (la copia personale) con i driver grafici Intel di Tahoe, nella macchina virtuale con la finta
+# grafica dei NUC8 (hml-igd: Iris Plus 655 con LSPCON, tabella video vera del BIOS BE0087). Si rifà solo la chiavetta
+# (caricatore e insieme dei driver, con AppleIntelCFLGraphicsFramebuffer e AppleIntelKBLGraphics), si scrive il disco
+# come fa la live e si avvia macOS. Si guarda il registro del kernel (porta seriale) e cosa dice il monitor finto
+# («IMMAGINE» o «NESSUN SEGNALE» con il motivo). Solo testo nei registri: nessuna immagine dello schermo, nessun file
+# di Apple caricato. Vedi tools/ricerca-igpu e tools/simulatore-igpu.
+name: prova-igpu-macos
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (KDK di macOS 27.3 beta e di Tahoe, intestazioni dell'SDK)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "49830567687"
+      minuti:
+        description: "Per quanti minuti far girare macOS"
+        type: string
+        default: "25"
+      lspcon:
+        description: "Modo del convertitore LSPCON all'avvio (come lo lascia il BIOS)"
+        type: choice
+        options: [ls, pcon]
+        default: ls
+      tentativo:
+        description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
+        type: string
+        default: "1"
+
+permissions:
+  contents: read
+  actions: write    # per rilanciarsi su un'altra macchina se questa è Intel
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      ANATHEMA_REV: b2e6c1d280551fd15cf06b167862e342ffa04d5a
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MINUTI: ${{ github.event.inputs.minuti }}
+      LSPCON: ${{ github.event.inputs.lspcon || 'ls' }}
+    steps:
+      - name: Macchina AMD (su Intel il kernel di macOS 27 non parte in macchina virtuale)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TENTATIVO: ${{ github.event.inputs.tentativo || '1' }}
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+          grep -q AuthenticAMD /proc/cpuinfo && exit 0
+          if [ "$TENTATIVO" -lt 6 ]; then
+            gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f tentativo=$((TENTATIVO + 1))
+            echo "::warning::Macchina Intel: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
+          else
+            echo "::error::Sei macchine Intel di fila: riprova più tardi."
+          fi
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - name: Controlli
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: Copia personale cifrata e tabella video del NUC8
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -qq python3-venv socat >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq python3-venv socat; }
+          gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D /work/copia
+          tools/simulatore-igpu/vbt-nuc8.sh /work/vbt
+          ls -lh /work/copia /work/vbt/vbt-nuc8.bin
+
+      - name: QEMU 11.1.4 con la finta grafica Intel
+        run: |
+          sudo docker build -q -t hml-qemu-igd tools/simulatore-igpu
+          sudo docker run --rm hml-qemu-igd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep hml-igd'
+
+      - name: Apertura della copia
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          ls -l /work/m27/stick /work/m27/deb
+
+      - name: Chiavetta con i driver Intel di Tahoe (solo il passo 70)
+        run: |
+          set -o pipefail
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
+            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tail -60
+          grep -A6 '^UNRESOLVED' /work/kcbuild-intel.log || true
+
+      - name: Disco con macOS 27 (scritto come fa la live)
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          set -o pipefail
+          truncate -s 40G /work/usb.raw
+          loop=$(sudo losetup --find --show /work/usb.raw)
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
+          sudo losetup -d "$loop"
+          sudo rm -rf /work/m27/deb /work/kci/kdk /work/kci/src/target
+          ls -ls /work/usb.raw
+
+      - name: macOS 27 con la finta Iris Plus 655 (registro del kernel e del monitor)
+        run: |
+          cd /work
+          sudo docker run --rm -v /work:/work hml-qemu-igd sh -c 'cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd'
+          CPU="EPYC-Rome,kvm=on"
+          secs=$((MINUTI * 60))
+          ( sleep 60; while true; do
+              echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; $(sudo grep -a 'monitor:' /work/igd.log 2>/dev/null | tail -1)"
+              echo "screendump /work/igd.ppm igd" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
+              sleep 60
+            done ) &
+          watcher=$!
+          # come l'avvio riuscito della sala (vm.sh): un processore, 8 GB, tastiera e mouse USB, la porta seriale;
+          # in più la finta grafica Intel all'indirizzo dei PC veri (00:02.0)
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-igd \
+            timeout "$secs" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$CPU" -display none -no-reboot \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
+              -m 8G -smp 1 -vga std -serial file:/work/serial.log \
+              -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
+              -device "hml-igd,id=igd,addr=02.0,vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON" 2> /work/igd.log || true
+          kill "$watcher" 2>/dev/null || true
+          echo "macOS fermato dopo $MINUTI minuti"
+
+      - name: Registri (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0
+          sudo chmod a+r serial.log igd.log kcbuild-intel.log 2>/dev/null || true
+          echo "== monitor finto"; grep -a "hml-igd" igd.log | grep -v "TCG" | uniq | head -40
+          echo "== kernel: grafica Intel"; grep -aiE "AppleIntel|IGFB|IGPU|AGDC|IOAccel|framebuffer|AppleGraphics|ig-platform|3ea5" serial.log | head -120
+          echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
+          echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
+          mkdir -p /work/rapporto && cp serial.log igd.log kcbuild-intel.log /work/rapporto/ 2>/dev/null || true
+
+      - name: Carica i registri
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registri-igpu-macos
+          path: /work/rapporto/
+          if-no-files-found: ignore
+          retention-days: 30
