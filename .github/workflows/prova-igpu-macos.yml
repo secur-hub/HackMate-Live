@@ -141,7 +141,7 @@ jobs:
           cd /work
           sudo docker run --rm -v /work:/work hml-qemu-igd sh -c 'cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd'
           CPU="EPYC-Rome,kvm=on"
-          secs=$((MINUTI * 60))
+          secs=$((MINUTI * 60)); t0=$(date +%s)
           ( sleep 60; while true; do
               echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; $(sudo grep -a 'monitor:' /work/igd.log 2>/dev/null | tail -1)"
               echo "screendump /work/igd.ppm igd" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
@@ -155,13 +155,16 @@ jobs:
             timeout "$secs" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$CPU" -display none -no-reboot \
               -global driver=cfi.pflash01,property=secure,value=on \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -device "hml-igd,id=igd,addr=02.0,vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON" \
               -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
               -m 8G -smp 1 -vga std -serial file:/work/serial.log -nic none \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
               -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
-              -device "hml-igd,id=igd,addr=02.0,vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON" 2> /work/igd.log || true
+              2> /work/igd.log || true
           kill "$watcher" 2>/dev/null || true
-          echo "macOS fermato dopo $MINUTI minuti"
+          run=$(( $(date +%s) - t0 ))
+          echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
+          [ "$run" -ge 60 ] || { sudo cat /work/igd.log; echo "::error::QEMU si è fermato subito"; exit 1; }
 
       - name: Registri (solo testo)
         if: always()
