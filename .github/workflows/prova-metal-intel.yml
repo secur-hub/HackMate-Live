@@ -103,10 +103,10 @@ jobs:
 
       - name: Metal fase 1b - quanto il driver estratto è ancora legato alla cache di Tahoe
         run: |
-          python3 -m pip install -q capstone
+          python3 -m venv /work/venv && /work/venv/bin/pip install -q capstone
           d=$(find /work/pezzi/estratto -type f | head -1)
           c=$(ls /work/tahoe/cryptex-x86/System/Library/dyld/dyld_shared_cache_x86_64h 2>/dev/null || ls /work/tahoe/cryptex-x86/System/Library/dyld/dyld_shared_cache_x86_64)
-          python3 -I tools/ricerca-igpu/metal-legami.py --dylib "$d" --cache "$c" | tee -a /work/rapporto-metal-fase1.txt
+          /work/venv/bin/python -I tools/ricerca-igpu/metal-legami.py --dylib "$d" --cache "$c" | tee -a /work/rapporto-metal-fase1.txt
           "$IPSW" dyld --help 2>&1 | sed -n '/Available Commands/,/Flags/p' | head -60
 
       - name: Pezzi estratti, cifrati (per la fase 2)
