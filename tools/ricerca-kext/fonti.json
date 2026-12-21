@@ -1,0 +1,17 @@
+{
+  "_nota": "Fonti dei 20 kext che HackMate non riesce a scaricare (ricerca del 21/12/2026). Solo verifica: nessun file viene salvato nel repository.",
+  "file": [
+    {"kext": "RealtekRTL8100", "url": "https://github.com/lzhoang2801/lzhoang2801.github.io/raw/main/public/extra-files/RealtekRTL8100-v2.0.1.zip", "fonte": "copia comunitaria (OpCore-Simplify)"},
+    {"kext": "XHCI-unsupported", "url": "https://github.com/daliansky/OS-X-USB-Inject-All/releases/download/v0.8.1/XHCI-unsupported.zip", "fonte": "release GitHub daliansky"},
+    {"kext": "VoodooTSCSync", "url": "https://github.com/lzhoang2801/lzhoang2801.github.io/raw/refs/heads/main/public/extra-files/VoodooTSCSync-v1.1.zip", "fonte": "copia comunitaria (OpCore-Simplify)"},
+    {"kext": "RealtekR1000", "url": "https://github.com/SergeySlice/RealtekLANv3/releases/download/v3.1.2/RealtekR1000SL.kext.zip", "fonte": "release GitHub SergeySlice"},
+    {"kext": "USBInjectAll", "url": "https://github.com/daliansky/OS-X-USB-Inject-All/releases/download/v0.8.1/USBInjectAll_v0.8.1.zip", "fonte": "release GitHub daliansky"},
+    {"kext": "AppleIntelI210Ethernet", "url": "https://raw.githubusercontent.com/luchina-gabriel/youtube-files/main/AppleIntelI210Ethernet.kext.zip", "fonte": "copia comunitaria"}
+  ],
+  "release": [
+    "daliansky/OS-X-USB-Inject-All", "SergeySlice/RealtekLANv3", "chris1111/AppleIntelE1000e", "chris1111/BCM5722D",
+    "corpnewt/NullCPUPowerManagement", "baservand/NullCPUPowerManagement", "Mieze/RealtekRTL8100", "Mieze/RTL8100",
+    "RehabMan/OS-X-ACPI-Battery-Driver", "RehabMan/OS-X-Fake-PCI-ID", "RehabMan/VoodooTSCSync", "RehabMan/OS-X-USB-Inject-All",
+    "ChefKissInc/NootRX", "donatengit/AppleIGB", "SavageAUS/BCM5722D", "donatengit/AppleIntelI210Ethernet"
+  ]
+}

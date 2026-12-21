@@ -1,0 +1,21 @@
+# Verifica le fonti dei kext che HackMate non riesce a scaricare (tools/ricerca-kext): scarica ogni file in una
+# cartella temporanea, controlla lo zip e i .kext che contiene, calcola lo sha256 e chiede a GitHub lo stato dei
+# repository. Solo un rapporto di testo: nessun file viene conservato.
+name: verifica-kext
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verifica:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verifica delle fonti
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/ricerca-kext/verifica.py tools/ricerca-kext/fonti.json
