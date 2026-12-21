@@ -228,6 +228,10 @@ write_build_env() {
 		case "$val" in *"'"*) continue ;; esac
 		printf "export %s='%s'\n" "$var" "$val" >>"$envfile"
 	done
+	# Token di GitHub (facoltativo): solo per scaricare i kext in fase 2.
+	if [ -n "${GITHUB_TOKEN:-}" ]; then
+		case "$GITHUB_TOKEN" in *"'"*) ;; *) printf "export GITHUB_TOKEN='%s'\n" "$GITHUB_TOKEN" >>"$envfile" ;; esac
+	fi
 	if [ -n "${SSL_CERT_FILE:-}" ] && [ -f "$SSL_CERT_FILE" ]; then
 		cat "$SSL_CERT_FILE" >"$BUILDER/etc/ssl/hml-build-ca.crt"
 		{
