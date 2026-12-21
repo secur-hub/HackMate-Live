@@ -274,8 +274,16 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
    - documentato in `docs/limitazioni.md` e `limitations.md`.
 
    Nasce da un amico a cui, installando Sequoia, mancavano Lilu.kext e VoodooPS2Controller.kext (rete caduta o
-   limite di GitHub). Build di prova dal ramo: run **50860398945** (`build-iso`, solo artifact). Da controllare nel
-   registro: righe «kext pronti», «non scaricato» e «cache: ... MiB».
+   limite di GitHub).
+   - Prima build di prova, run 50860398945: 0 kext, perché il rootfs live non ha `resolv.conf` (niente DNS nel
+     chroot). Corretto nel commit `dde463a`: usa il DNS del builder solo per quel passo, più una prova di rete
+     iniziale.
+   - Seconda build, run **50868131342**: OpenCore 1.0.8 e **83 kext su 103**.
+     - I 20 mancanti non hanno release su GitHub: progetti vecchi come FakePCIID, RealtekRTL8100, NullCPUPowerManagement.
+       Neanche HackMate li scarica.
+     - La cache pesa **143 MiB**: l'artifact della ISO passa da 444 a 592 MB.
+     - Da decidere con il proprietario se togliere qualcosa, per esempio le build di AirportItlwm per i macOS più
+       vecchi.
 
 ---
 
@@ -305,7 +313,7 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
 
 1. **Run in corso da controllare:**
    - `50842167900`: copia beta1 (§ 3.5);
-   - `50860398945`: build ISO con i kext, ramo `prossima-versione`;
+   - (build ISO con i kext: fatta, vedi § 3.6;)
    - (`50861482220`, Metal fase 2a: finito, vedi § 3.4.)
 2. **Metal fase 2**, dopo la 2a:
    - chiudere i due punti aperti della fase 2a (§ 3.4);
