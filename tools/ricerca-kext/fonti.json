@@ -55,6 +55,21 @@
       "kext": "BCM5722D",
       "url": "https://www.insanelymac.com/forum/files/file/79-bcm5722d/",
       "fonte": "InsanelyMac"
+    },
+    {
+      "kext": "AHCIPortInjector",
+      "url": "https://github.com/khronokernel/Legacy-Kexts/raw/master/Injectors/Zip/AHCIPortInjector.kext.zip",
+      "fonte": "khronokernel/Legacy-Kexts (raccolta di kext storici)"
+    },
+    {
+      "kext": "NullCPUPowerManagement",
+      "url": "https://github.com/khronokernel/Legacy-Kexts/raw/master/FAT/Zip/NullCPUPowerManagement.kext.zip",
+      "fonte": "khronokernel/Legacy-Kexts (raccolta di kext storici)"
+    },
+    {
+      "kext": "JMicronATA",
+      "url": "https://www.insanelymac.com/applications/core/interface/file/attachment.php?id=15478",
+      "fonte": "allegato InsanelyMac"
     }
   ],
   "release": [
@@ -73,7 +88,10 @@
     "ChefKissInc/NootRX",
     "donatengit/AppleIGB",
     "SavageAUS/BCM5722D",
-    "donatengit/AppleIntelI210Ethernet"
+    "donatengit/AppleIntelI210Ethernet",
+    "chris1111/Fix-AppleIntelE1000e-macOS-Catalina",
+    "adlan/BCM5722D",
+    "khronokernel/Legacy-Kexts"
   ],
   "wayback": [
     {
