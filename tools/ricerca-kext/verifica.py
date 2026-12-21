@@ -3,9 +3,13 @@
 elenca i .kext che contiene con identificativo, versione, librerie richieste e architetture, calcola lo sha256; poi
 chiede a GitHub lo stato dei repository (esiste, archiviato, ultima release e file allegati). Rapporto solo testo.
 
-    verifica.py fonti.json   (con GH_TOKEN per l'API di GitHub)
+    verifica.py fonti.json [--salva CARTELLA]   (con GH_TOKEN per l'API di GitHub)
+
+Con --salva, ogni zip valido che contiene almeno un .kext non di Apple viene copiato in CARTELLA. Le voci "wayback"
+cercano nell'Internet Archive le copie degli zip che RehabMan pubblicava su Bitbucket (oggi cancellati).
 """
 import hashlib
+import re
 import io
 import json
 import os
@@ -42,12 +46,14 @@ def archi(dati):
 
 
 def esamina_zip(dati):
+    """Stampa i .kext dello zip; restituisce True se ce n'è almeno uno non di Apple."""
     z = zipfile.ZipFile(io.BytesIO(dati))
     rotto = z.testzip()
     print(f"    zip valido: {'sì' if rotto is None else 'NO (' + rotto + ')'}; voci: {len(z.namelist())}")
     plists = [n for n in z.namelist() if n.endswith(".kext/Contents/Info.plist") and "__MACOSX" not in n]
     if not plists:
         print("    nessun .kext dentro")
+    buoni = False
     for p in plists:
         radice = p[: -len("Contents/Info.plist")]
         try:
@@ -59,29 +65,94 @@ def esamina_zip(dati):
         arch = "senza eseguibile (injector)"
         if exe and radice + "Contents/MacOS/" + exe in z.namelist():
             arch = archi(z.read(radice + "Contents/MacOS/" + exe))
+        if str(info.get("CFBundleIdentifier", "")).startswith("com.apple."):
+            print(f"    {radice}: è un driver di Apple, escluso")
+            continue
+        buoni = True
         libs = ", ".join(sorted(k for k in info.get("OSBundleLibraries", {}) if not k.startswith("com.apple.kpi")))
         print(f"    {radice}  id={info.get('CFBundleIdentifier')}  versione={info.get('CFBundleShortVersionString') or info.get('CFBundleVersion')}"
               f"  eseguibile={arch}" + (f"  richiede={libs}" if libs else ""))
+    return buoni
+
+
+SALVA = None
+
+
+def prova_file(etichetta, url, nome_salvato):
+    try:
+        st, finale, dati = get(url)
+    except urllib.error.HTTPError as e:
+        print(f"    HTTP {e.code}: NON scaricabile")
+        return False
+    except Exception as e:  # noqa: BLE001
+        print(f"    errore: {e}")
+        return False
+    print(f"    HTTP {st}, {len(dati)} byte, sha256 {hashlib.sha256(dati).hexdigest()}")
+    if not dati.startswith(b"PK"):
+        tipo = "una pagina web (serve l'accesso al sito?)" if b"<html" in dati[:2000].lower() else repr(dati[:20])
+        print(f"    NON è uno zip: {tipo}")
+        return False
+    try:
+        buoni = esamina_zip(dati)
+    except zipfile.BadZipFile as e:
+        print(f"    zip rotto: {e}")
+        return False
+    if buoni and SALVA:
+        os.makedirs(SALVA, exist_ok=True)
+        with open(os.path.join(SALVA, nome_salvato), "wb") as f:
+            f.write(dati)
+        print(f"    salvato come {nome_salvato}")
+    return buoni
+
+
+def wayback(voce):
+    """Le copie degli zip di una pagina Downloads di Bitbucket nell'Internet Archive: per ogni nome di file la cattura
+    più recente che dà un file vero."""
+    progetto = voce["bitbucket"]
+    cdx = ("https://web.archive.org/cdx/search/cdx?output=json&collapse=digest&url="
+           + urllib.request.quote(f"bitbucket.org/{progetto}/downloads/*"))
+    try:
+        _, _, d = get(cdx)
+        righe = json.loads(d or b"[]")
+    except Exception as e:  # noqa: BLE001
+        print(f"    indice dell'Internet Archive non raggiungibile: {e}")
+        return
+    righe = [dict(zip(righe[0], r)) for r in righe[1:]] if righe else []
+    zip_ = {}
+    for r in righe:
+        orig = r["original"].split("?")[0]
+        if orig.lower().endswith(".zip"):
+            zip_.setdefault(orig.rsplit("/", 1)[-1], []).append(r)
+    if not zip_:
+        print(f"    nessuno zip catturato ({len(righe)} catture della pagina)")
+        return
+    nomi = sorted(zip_, key=lambda n: re.sub(r"\D", "", n), reverse=True)
+    print(f"    zip catturati: {len(nomi)} (" + ", ".join(nomi[:6]) + (" ..." if len(nomi) > 6 else "") + ")")
+    for nome in nomi[:2]:
+        for r in sorted(zip_[nome], key=lambda r: r["timestamp"], reverse=True)[:3]:
+            url = f"https://web.archive.org/web/{r['timestamp']}id_/{r['original']}"
+            print(f"\n  {voce['kext']}: {nome} (cattura {r['timestamp'][:8]}, stato {r['statuscode']})\n    {url}")
+            if prova_file(voce["kext"], url, "wayback-" + nome):
+                break
 
 
 def main():
+    global SALVA
+    if "--salva" in sys.argv:
+        SALVA = sys.argv[sys.argv.index("--salva") + 1]
     fonti = json.load(open(sys.argv[1], encoding="utf-8"))
     print("== File")
     for f in fonti["file"]:
         print(f"\n  {f['kext']}  ({f['fonte']})\n    {f['url']}")
-        try:
-            st, finale, dati = get(f["url"])
-        except urllib.error.HTTPError as e:
-            print(f"    HTTP {e.code}: NON scaricabile")
-            continue
-        except Exception as e:  # noqa: BLE001
-            print(f"    errore: {e}")
-            continue
-        print(f"    HTTP {st}, {len(dati)} byte, sha256 {hashlib.sha256(dati).hexdigest()}")
-        if not dati.startswith(b"PK"):
-            print(f"    NON è uno zip (inizia con {dati[:20]!r})")
-            continue
-        esamina_zip(dati)
+        nome = f["url"].rstrip("/").rsplit("/", 1)[-1]
+        if not nome.lower().endswith(".zip"):
+            nome = f["kext"] + ".zip"
+        prova_file(f["kext"], f["url"], nome)
+
+    print("\n== Internet Archive (zip di RehabMan cancellati da Bitbucket)")
+    for v in fonti.get("wayback", []):
+        print(f"\n  {v['kext']}: bitbucket.org/{v['bitbucket']}/downloads")
+        wayback(v)
 
     print("\n== Repository su GitHub")
     for repo in fonti["release"]:
