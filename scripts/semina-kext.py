@@ -28,6 +28,16 @@ def main() -> int:
     import kexts as K  # noqa: E402  (modulo di HackMate)
 
     cache = K._CACHE_ROOT
+    # Prova di rete: senza GitHub ogni kext aspetterebbe i suoi tempi massimi.
+    try:
+        prova = K._get_latest_release("acidanthera/Lilu")
+    except RuntimeError as e:
+        prova, motivo = None, str(e)
+    else:
+        motivo = "nessuna risposta (rete o DNS)"
+    if not prova:
+        print(f"  GitHub non raggiungibile: {motivo}. Niente cache dei kext in questa build.")
+        return 0
     tmp = Path(tempfile.mkdtemp(prefix="hml-semina-"))
     errori = []
     try:
