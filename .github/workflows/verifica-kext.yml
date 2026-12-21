@@ -1,7 +1,8 @@
 # Verifica le fonti dei kext che HackMate non riesce a scaricare (tools/ricerca-kext): scarica ogni file in una
 # cartella temporanea, controlla lo zip e i .kext che contiene, calcola lo sha256 e chiede a GitHub lo stato dei
 # repository; cerca anche nell'Internet Archive gli zip di RehabMan cancellati da Bitbucket. I kext trovati (mai
-# quelli di Apple) finiscono nell'artifact kext-recuperati, per 30 giorni.
+# quelli di Apple) finiscono nell'artifact kext-recuperati, per 30 giorni; i driver di Apple solo cifrati con
+# CHIAVE_PERSONALE, nell'artifact PERSONALE-cifrato-kext-apple.
 name: verifica-kext
 
 on:
@@ -20,12 +21,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 -I tools/ricerca-kext/verifica.py tools/ricerca-kext/fonti.json --salva /tmp/kext-recuperati | tee /tmp/rapporto-kext.txt
+          python3 -I tools/ricerca-kext/verifica.py tools/ricerca-kext/fonti.json --salva /tmp/kext-recuperati --salva-apple /tmp/kext-apple | tee /tmp/rapporto-kext.txt
           cp /tmp/rapporto-kext.txt /tmp/kext-recuperati/ 2>/dev/null || true
           ls -la /tmp/kext-recuperati || true
       - uses: actions/upload-artifact@v4
         with:
           name: kext-recuperati
           path: /tmp/kext-recuperati/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Driver di Apple, cifrati con la prima chiave
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          mkdir -p /tmp/cifrato
+          if [ -d /tmp/kext-apple ] && [ -n "$(ls -A /tmp/kext-apple)" ]; then
+            [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+            tar -C /tmp/kext-apple -cf - . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:CHIAVE -out /tmp/cifrato/kext-apple.tar.enc
+            rm -rf /tmp/kext-apple
+            ls -la /tmp/cifrato
+          else
+            echo "nessun driver di Apple trovato"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PERSONALE-cifrato-kext-apple
+          path: /tmp/cifrato/
           if-no-files-found: ignore
           retention-days: 30
