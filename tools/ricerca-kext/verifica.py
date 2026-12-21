@@ -5,7 +5,8 @@ chiede a GitHub lo stato dei repository (esiste, archiviato, ultima release e fi
 
     verifica.py fonti.json [--salva CARTELLA]   (con GH_TOKEN per l'API di GitHub)
 
-Con --salva, ogni zip valido che contiene almeno un .kext non di Apple viene copiato in CARTELLA. Le voci "wayback"
+Con --salva, ogni zip valido che contiene almeno un .kext non di Apple viene copiato in CARTELLA; con
+--salva-apple CARTELLA2 quelli che contengono solo driver di Apple vanno in CARTELLA2, che il workflow cifra. Le voci "wayback"
 cercano nell'Internet Archive le copie degli zip che RehabMan pubblicava su Bitbucket (oggi cancellati).
 """
 import hashlib
@@ -46,14 +47,14 @@ def archi(dati):
 
 
 def esamina_zip(dati):
-    """Stampa i .kext dello zip; restituisce True se ce n'è almeno uno non di Apple."""
+    """Stampa i .kext dello zip; restituisce (ce n'è uno non di Apple, ce n'è uno di Apple)."""
     z = zipfile.ZipFile(io.BytesIO(dati))
     rotto = z.testzip()
     print(f"    zip valido: {'sì' if rotto is None else 'NO (' + rotto + ')'}; voci: {len(z.namelist())}")
     plists = [n for n in z.namelist() if n.endswith(".kext/Contents/Info.plist") and "__MACOSX" not in n]
     if not plists:
         print("    nessun .kext dentro")
-    buoni = False
+    buoni = apple = False
     for p in plists:
         radice = p[: -len("Contents/Info.plist")]
         try:
@@ -66,16 +67,18 @@ def esamina_zip(dati):
         if exe and radice + "Contents/MacOS/" + exe in z.namelist():
             arch = archi(z.read(radice + "Contents/MacOS/" + exe))
         if str(info.get("CFBundleIdentifier", "")).startswith("com.apple."):
-            print(f"    {radice}: è un driver di Apple, escluso")
+            print(f"    {radice}: driver di Apple (versione {info.get('CFBundleShortVersionString')}), solo nel pacchetto cifrato")
+            apple = True
             continue
         buoni = True
         libs = ", ".join(sorted(k for k in info.get("OSBundleLibraries", {}) if not k.startswith("com.apple.kpi")))
         print(f"    {radice}  id={info.get('CFBundleIdentifier')}  versione={info.get('CFBundleShortVersionString') or info.get('CFBundleVersion')}"
               f"  eseguibile={arch}" + (f"  richiede={libs}" if libs else ""))
-    return buoni
+    return buoni, apple
 
 
 SALVA = None
+SALVA_APPLE = None
 
 
 def prova_file(etichetta, url, nome_salvato):
@@ -93,7 +96,7 @@ def prova_file(etichetta, url, nome_salvato):
         print(f"    NON è uno zip: {tipo}")
         return False
     try:
-        buoni = esamina_zip(dati)
+        buoni, apple = esamina_zip(dati)
     except zipfile.BadZipFile as e:
         print(f"    zip rotto: {e}")
         return False
@@ -102,7 +105,12 @@ def prova_file(etichetta, url, nome_salvato):
         with open(os.path.join(SALVA, nome_salvato), "wb") as f:
             f.write(dati)
         print(f"    salvato come {nome_salvato}")
-    return buoni
+    elif apple and SALVA_APPLE:
+        os.makedirs(SALVA_APPLE, exist_ok=True)
+        with open(os.path.join(SALVA_APPLE, nome_salvato), "wb") as f:
+            f.write(dati)
+        print(f"    salvato (Apple, da cifrare) come {nome_salvato}")
+    return buoni or apple
 
 
 def wayback(voce):
@@ -137,9 +145,11 @@ def wayback(voce):
 
 
 def main():
-    global SALVA
+    global SALVA, SALVA_APPLE
     if "--salva" in sys.argv:
         SALVA = sys.argv[sys.argv.index("--salva") + 1]
+    if "--salva-apple" in sys.argv:
+        SALVA_APPLE = sys.argv[sys.argv.index("--salva-apple") + 1]
     fonti = json.load(open(sys.argv[1], encoding="utf-8"))
     print("== File")
     for f in fonti["file"]:
