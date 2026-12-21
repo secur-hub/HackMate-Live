@@ -145,6 +145,12 @@ HackMate-Live starts HackMate; it does not replace it.
   HackMate still tries the latest versions; if the network drops or GitHub
   answers "rate limit" (60 requests an hour without an account), it uses the
   bundled ones, which may be a few weeks older.
+- **Legacy kexts (`kext-extra` folder)**: some kexts HackMate knows can no
+  longer be downloaded anywhere (for example RehabMan's, deleted from
+  Bitbucket). Recovered and checked copies are in the stick's `kext-extra`
+  folder, with a `README.txt`. HackMate does not use them by itself: if the
+  guide's final check reports one is missing, it tells you which zip to copy
+  by hand.
 - **Screens that are not always linear**: HackMate's stick list does not
   refresh by itself (that is why the guide makes you choose the stick
   *beforehand*), and the final confirmation requires typing a phrase

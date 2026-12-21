@@ -110,6 +110,19 @@ chroot "$T" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root $ca_en
 	${https_proxy:+https_proxy="$https_proxy"} ${HTTPS_PROXY:+HTTPS_PROXY="$HTTPS_PROXY"} \
 	python3 /tmp/hml-semina-kext.py /opt/hackmate/src \
 	|| warn "cache dei kext non completa: HackMate scaricherà il resto all'uso"
+
+# Kext storici che HackMate non sa più scaricare (fonti originali sparite): finiscono nella cartella kext-extra,
+# dentro la live e sulla chiavetta (fase 5), da copiare a mano se servono. Ognuno con la sua impronta controllata.
+log "Kext extra (storici, da usare a mano)"
+cp "$SRC/scripts/kext-extra.py" "$T/tmp/hml-kext-extra.py"
+cp "$SRC/config/kext-extra.json" "$T/tmp/hml-kext-extra.json"
+rm -rf "$T/usr/share/hackmate-live/kext-extra"
+# shellcheck disable=SC2086
+chroot "$T" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root $ca_env \
+	${https_proxy:+https_proxy="$https_proxy"} ${HTTPS_PROXY:+HTTPS_PROXY="$HTTPS_PROXY"} \
+	python3 /tmp/hml-kext-extra.py /tmp/hml-kext-extra.json /usr/share/hackmate-live/kext-extra \
+	|| warn "kext extra non preparati"
+rm -f "$T/tmp/hml-kext-extra.py" "$T/tmp/hml-kext-extra.json"
 rm -f "$T/tmp/hml-semina-kext.py" "$T/tmp/hml-build-ca.crt" "$T/etc/resolv.conf"
 [ "$resolv_saved" = no ] || mv "$T/etc/resolv.conf.hml-build" "$T/etc/resolv.conf"
 rm -rf "$T/root/.hackmate/cache/hackmate_kexts_"* 2>/dev/null || true

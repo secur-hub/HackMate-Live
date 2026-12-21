@@ -70,6 +70,13 @@ step by step.
 TXT
 cp "$ISO/LEGGIMI.txt" "$ISO/README.txt"
 
+# Kext storici (fase 2): anche sulla chiavetta, così si vedono da qualunque computer.
+if [ -d "$T/usr/share/hackmate-live/kext-extra" ]; then
+	rm -rf "$ISO/kext-extra"
+	cp -r "$T/usr/share/hackmate-live/kext-extra" "$ISO/kext-extra"
+	log "kext extra sulla chiavetta: $(find "$ISO/kext-extra" -name '*.zip' | wc -l) file"
+fi
+
 # --- ISO --------------------------------------------------------------------
 log "Creo la ISO (UEFI + Legacy BIOS)"
 rm -f "/out/$ISO_NAME" "/out/$ISO_NAME.sha256"

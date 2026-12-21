@@ -970,6 +970,24 @@ def compare_macos(build: dict | None = None, doc: dict | None = None) -> dict:
     return res
 
 
+KEXT_EXTRA = "/usr/share/hackmate-live/kext-extra"
+
+
+def kext_extra(root: str = KEXT_EXTRA) -> dict:
+    """{nome del kext: file zip} dei kext storici inclusi nella chiavetta (cartella kext-extra), letti da
+    elenco.json, che scrive la build. Vuoto se la cartella non c'è."""
+    try:
+        with open(os.path.join(root, "elenco.json"), encoding="utf-8") as f:
+            voci = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    out: dict = {}
+    for v in voci if isinstance(voci, list) else []:
+        for k in v.get("kexts") or []:
+            out.setdefault(str(k), str(v.get("file", "")))
+    return out
+
+
 def check_kexts(present: list[str] | None, doc: dict | None = None, build: dict | None = None) -> dict:
     """Confronta i kext trovati sulla chiavetta con quelli che servono
     all'hardware rilevato (sezione 'kexts' dell'ultima rilevazione).

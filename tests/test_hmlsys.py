@@ -409,3 +409,20 @@ class AnathemaHelpers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KextExtra(unittest.TestCase):
+    def test_elenco(self):
+        d = tempfile.mkdtemp(prefix="hml-kext-extra-")
+        Path(d, "elenco.json").write_text(
+            '[{"file": "FakePCIID.zip", "kexts": ["FakePCIID", "FakePCIID_Intel_HDMI_Audio"]},'
+            ' {"file": "TSC.zip", "kexts": ["VoodooTSCSync"]}]', encoding="utf-8")
+        m = hs.kext_extra(d)
+        self.assertEqual(m["FakePCIID_Intel_HDMI_Audio"], "FakePCIID.zip")
+        self.assertEqual(m["VoodooTSCSync"], "TSC.zip")
+
+    def test_assente_o_rotto(self):
+        d = tempfile.mkdtemp(prefix="hml-kext-extra-")
+        self.assertEqual(hs.kext_extra(d), {})
+        Path(d, "elenco.json").write_text("non json", encoding="utf-8")
+        self.assertEqual(hs.kext_extra(d), {})

@@ -2629,6 +2629,19 @@ class PostScreen(StepScreen):
                     lines.append(f"     {b} " + L("altri che HackMate di solito include: ",
                                                   "others that HackMate usually includes: ")
                                  + escape(", ".join(str(x) for x in others)))
+                extra = hs.kext_extra()
+                wanted = [str(x) for it in items for x in (it.get("any_of") or [])] + [str(x) for x in others]
+                trovati = sorted({(k, extra[k]) for k in wanted if k in extra})
+                if trovati:
+                    lines.append("     " + L(
+                        "Questi non si scaricano più da nessuna parte, ma una copia è nella cartella [b]kext-extra[/b] "
+                        "della chiavetta HackMate-Live (leggi LEGGIMI.txt): copiali a mano in EFI/OC/Kexts e aggiungili "
+                        "al config.plist.",
+                        "These can no longer be downloaded anywhere, but a copy is in the [b]kext-extra[/b] folder of the "
+                        "HackMate-Live stick (read README.txt): copy them by hand to EFI/OC/Kexts and add them to "
+                        "config.plist."))
+                    for k, f in trovati:
+                        lines.append(f"       {b} {escape(k)} {a} {escape(f)}")
                 lines.append("     " + L(
                     "Di solito è un download non riuscito: scegli «Riapri HackMate» e ripeti la preparazione.",
                     'It is usually a failed download: choose "Reopen HackMate" and run the preparation again.'))

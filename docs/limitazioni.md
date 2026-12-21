@@ -149,6 +149,12 @@ HackMate-Live avvia HackMate, non lo sostituisce.
   prova comunque le versioni più recenti; se la rete cade o GitHub risponde
   "rate limit" (60 richieste l'ora senza account), usa quelli inclusi, che
   possono essere di qualche settimana più vecchi.
+- **Kext storici (cartella `kext-extra`)**: alcuni kext che HackMate
+  conosce non si scaricano più da nessuna parte (per esempio quelli di
+  RehabMan, cancellati da Bitbucket). Le copie recuperate e controllate
+  sono nella cartella `kext-extra` della chiavetta, con un `LEGGIMI.txt`.
+  HackMate non le usa da solo: se il controllo finale della guida segnala
+  che ne manca uno, la guida dice quale zip copiare a mano.
 - **Schermate in inglese e non sempre lineari**: l'elenco delle chiavette
   di HackMate non si aggiorna da solo (per questo la guida fa scegliere la
   chiavetta *prima*), e la conferma finale richiede di scrivere una frase
