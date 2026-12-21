@@ -1,4 +1,4 @@
-# Metal, fase 1 (a tavolino): i pezzi Metal Intel di Tahoe 26.7.3 (il driver Metal Kaby Lake / Coffee Lake, estratto
+# Metal, fase 1 e 2a (a tavolino): i pezzi Metal Intel di Tahoe 26.7.3 (il driver Metal Kaby Lake / Coffee Lake, estratto
 # dalla cache x86_64h, libigdmd, il compilatore degli shader libigc) si possono portare in macOS 27.3? Rapporto solo
 # testo; i pezzi estratti, per la fase 2, solo cifrati con CHIAVE_PERSONALE (mai in chiaro). Vedi
 # tools/ricerca-igpu/LEGGIMI.md.
@@ -11,6 +11,10 @@ on:
         description: "Scrivi AGREE se accetti la licenza software di Apple per Tahoe 26.7.3 e macOS 27.3 (si scaricano solo le parti necessarie)"
         type: string
         default: ""
+      solo_fase2:
+        description: "Salta le fasi 1b e 1c (già fatte) e passa subito alla ricostruzione con cache-dylib"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -21,6 +25,10 @@ jobs:
     timeout-minutes: 240
     env:
       ANATHEMA_TAG_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      # cache-dylib di hao (github.com/lythka/hao, MIT): commit e impronte fissati.
+      HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
+      HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
+      HAO_SHA_DSC: 724e63e109ab6aa1f3d4ad47f010c5795540ca27b49806e88ae63e7fa0e3ad77
     steps:
       - uses: actions/checkout@v4
 
@@ -102,6 +110,7 @@ jobs:
             --tahoe-x86 /work/tahoe/cryptex-x86 --m27 /work/m27/cryptex-rosetta --out /work/pezzi | tee /work/rapporto-metal-fase1.txt
 
       - name: Metal fase 1b - quanto il driver estratto è ancora legato alla cache di Tahoe
+        if: ${{ github.event.inputs.solo_fase2 != 'true' }}
         run: |
           python3 -m venv /work/venv && /work/venv/bin/pip install -q capstone
           d=$(find /work/pezzi/estratto -type f | head -1)
@@ -110,6 +119,7 @@ jobs:
           "$IPSW" dyld --help 2>&1 | sed -n '/Available Commands/,/Flags/p' | head -60
 
       - name: Metal fase 1c - i nomi dei legami esterni, e se ci sono in macOS 27
+        if: ${{ github.event.inputs.solo_fase2 != 'true' }}
         run: |
           d=$(find /work/pezzi/estratto -type f | head -1)
           c=$(ls /work/tahoe/cryptex-x86/System/Library/dyld/dyld_shared_cache_x86_64h 2>/dev/null || ls /work/tahoe/cryptex-x86/System/Library/dyld/dyld_shared_cache_x86_64)
@@ -121,6 +131,30 @@ jobs:
           python3 -I tools/ricerca-igpu/metal-nomi.py --dylib "$d" --cache "$c" --tree /work/albero-tahoe \
             --tree27 /work/albero-27 --json /work/pezzi/legami.json | tee -a /work/rapporto-metal-fase1.txt
           rm -rf /work/albero-tahoe /work/albero-27
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: cache-dylib di hao (commit fissato, impronte controllate)
+        run: |
+          git init -q /work/hao && cd /work/hao
+          git remote add origin https://github.com/lythka/hao
+          git config core.sparseCheckout true
+          echo release/host-tools/cache-dylib/ > .git/info/sparse-checkout
+          git fetch -q --depth 1 origin "$HAO_REV" && git checkout -q FETCH_HEAD
+          T=/work/hao/release/host-tools/cache-dylib
+          echo "$HAO_SHA_CACHE_DYLIB  $T/cache_dylib.py" | sha256sum -c -
+          echo "$HAO_SHA_DSC  $T/dsc.py" | sha256sum -c -
+          python3 -I -m unittest discover -s "$T/tests" 2>&1 | tail -3
+          echo "HAO_CD=$T" >> "$GITHUB_ENV"
+
+      - name: Metal fase 2a - driver Intel ricostruito con cache-dylib, e i suoi simboli in macOS 27
+        run: |
+          python3 --version
+          python3 -I tools/ricerca-igpu/metal-taglio.py --strumento "$HAO_CD" \
+            --tahoe /work/tahoe/cryptex-x86/System/Library/dyld --m27 /work/m27/cryptex-rosetta/System/Library/dyld \
+            --out /work/pezzi/ricostruiti | tee -a /work/rapporto-metal-fase1.txt
 
       - name: Pezzi estratti, cifrati (per la fase 2)
         env:

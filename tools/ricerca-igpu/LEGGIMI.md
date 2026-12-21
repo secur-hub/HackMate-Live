@@ -14,6 +14,10 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
   Tahoe (ipsw dyld extract) con i suoi pacchetti (libigdmd, libigc), controlla il file estratto e le librerie che chiede
   contro la cache x86_64 di macOS 27, i 12 metodi tolti in macOS 27, e se il Metal di macOS 27 carica ancora un
   driver esterno (MetalPluginName). Rapporto solo testo; i pezzi solo cifrati con CHIAVE_PERSONALE.
+- `metal-taglio.py` (fase 2a, nello stesso flusso): ricostruisce dalla cache di Tahoe i pezzi Metal Intel come
+  librerie caricabili con `cache-dylib` di [hao](https://github.com/lythka/hao) (licenza MIT; preso a un commit fisso,
+  con le impronte controllate, mai copiato qui) e controlla che ogni simbolo che usano esista in macOS 27. I file
+  ricostruiti sono di Apple: solo cifrati.
 - `anathema-media-x86.patch`: aggiunge ad `anathema-media m27-extract` la parte `cryptex-x86` (la cryptex x86_64
   di un installer, dove sta la cache delle librerie di Tahoe).
 
