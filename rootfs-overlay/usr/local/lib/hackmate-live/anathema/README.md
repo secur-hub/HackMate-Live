@@ -30,7 +30,9 @@ registri di testo e gli strumenti compilati: nessun file Apple.
 - `patches/<versione>/` — correzioni al codice ufficiale che non sono ancora state accolte lì, una cartella per
   versione (le prime 7 cifre di `ANATHEMA_REV`). Lo script le applica dopo aver scaricato il codice; ognuna spiega
   perché e da dove viene. In `9a5310c/` (v0.1.0-beta1) resta solo la 03: la 01 e la 02 sono state risolte dagli
-  autori (i blocchi non compressi si leggono sul posto; il passo 20 senza Tahoe). In `b2e6c1d/`:
+  autori (i blocchi non compressi si leggono sul posto; il passo 20 senza Tahoe); in più la 04
+  (`04-aot-senza-cryptex-app.patch`): il passo 40 salta i due programmi della cryptex App (servizi di Safari e delle
+  password) che il passo 05 senza Mac non estrae, invece di fermarsi dopo tre ore. In `b2e6c1d/`:
   - `01-udif-blocchi-giganti.patch`: `SharedSupport.dmg` di macOS 27.3 contiene un blocco non compresso
     da 13 GiB che `anathema-media` caricava tutto in memoria, così l'estrazione (passo 05) veniva uccisa
     anche con 15 GB di RAM (provato su GitHub). Da tejaskhanna989/anathema_unofficial_installer (MIT).

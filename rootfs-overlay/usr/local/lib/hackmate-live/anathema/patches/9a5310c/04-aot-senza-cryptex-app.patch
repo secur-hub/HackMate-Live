@@ -1,0 +1,18 @@
+Passo 40 senza Mac: la lista dei programmi da ricompilare (aot_targets.txt) finisce con due programmi della cryptex
+App (PasswordBreachAgent, com.apple.Safari.History), ma il passo 05 portabile estrae solo le cryptex Rosetta e OS:
+la costruzione si fermava dopo più di tre ore («missing in SRC_ROOT: .../System/Cryptexes/App/...»). Qui quei due
+si saltano con un avviso (servizi di Safari e delle password, non servono all'avvio). Per v0.1.0-beta1 (9a5310c).
+
+diff --git a/tools/m27/r273/pipeline/40-aot-portable.sh b/tools/m27/r273/pipeline/40-aot-portable.sh
+index c9bf96a..a0e3dbe 100755
+--- a/tools/m27/r273/pipeline/40-aot-portable.sh
++++ b/tools/m27/r273/pipeline/40-aot-portable.sh
+@@ -38,6 +38,8 @@ bootlog_targets "$SRC_ROOT"
+ : > "$O/list.tsv.tmp"
+ for rel in "${TARGETS[@]}"; do
+ 	n=$(printf %s "$rel" | tr -c 'A-Za-z0-9._-' _); src=$SRC_ROOT/$rel
++	# the portable step 05 lays out the Rosetta and OS cryptexes, not the App one (Safari's agents): skip those
++	case $rel in System/Cryptexes/App/*) [ -f "$src" ] || { log "aot $n: not in SRC_ROOT (App cryptex), skipped"; continue; } ;; esac
+ 	[ -f "$src" ] || die "missing in SRC_ROOT: $src"
+ 	if [ -f "$O/$n.x86" ] && [ "$O/$n.x86" -nt "$AOT" ] && [ "$O/$n.x86" -nt "$src" ] && [ "$O/$n.x86" -nt "$AOT_RT_OBJS/rt.stamp" ]; then
+ 		log "aot $n: up to date"
