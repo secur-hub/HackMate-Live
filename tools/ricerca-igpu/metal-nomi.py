@@ -43,6 +43,20 @@ def segments(d):
     return out
 
 
+def sections(d):
+    """(segmento, sezione, indirizzo, grandezza, offset nel file)"""
+    out = []
+    for o, c, _ in load_cmds(d):
+        if c == 0x19:
+            seg = d[o + 8:o + 24].split(b"\0")[0].decode()
+            for i in range(struct.unpack_from("<I", d, o + 64)[0]):
+                q = o + 72 + i * 80
+                addr, size = struct.unpack_from("<QQ", d, q + 32)
+                out.append((seg, d[q:q + 16].split(b"\0")[0].decode(), addr, size,
+                            struct.unpack_from("<I", d, q + 48)[0]))
+    return out
+
+
 def dylib_name(d, cmd):
     for o, c, _ in load_cmds(d):
         if c == cmd:
@@ -52,7 +66,7 @@ def dylib_name(d, cmd):
 
 class Index:
     def __init__(self, root):
-        self.root, self.ranges, self.files, self.exp = root, [], {}, {}
+        self.root, self.ranges, self.files, self.exp, self.secs = root, [], {}, {}, []
         for dp, _, fs in os.walk(root):
             for f in fs:
                 p = os.path.join(dp, f)
@@ -71,10 +85,31 @@ class Index:
                     for sname, va, vs in segments(hd):
                         if vs and sname != "__LINKEDIT":
                             self.ranges.append((va, va + vs, name, sname))
+                    for seg, sec, va, vs, fo in sections(hd):
+                        if vs:
+                            self.secs.append((va, va + vs, name, seg + "," + sec, p, fo))
                 except (struct.error, ValueError):
                     continue
         self.ranges.sort()
         self.starts = [r[0] for r in self.ranges]
+        self.secs.sort()
+        self.sstarts = [r[0] for r in self.secs]
+
+    def section(self, a):
+        """(immagine, segmento,sezione, è una stringa C) dell'indirizzo a"""
+        i = bisect.bisect_right(self.sstarts, a) - 1
+        if i < 0 or not self.secs[i][0] <= a < self.secs[i][1]:
+            return None
+        lo, hi, img, sec, path, fo = self.secs[i]
+        try:
+            with open(path, "rb") as h:
+                h.seek(fo + a - lo)
+                b = h.read(128)
+        except OSError:
+            b = b""
+        z = b.find(b"\0")
+        text = z > 0 and all(32 <= x < 127 for x in b[:z])
+        return img, sec, text
 
     def owner(self, a):
         i = bisect.bisect_right(self.starts, a) - 1
@@ -159,6 +194,15 @@ def main():
     print(f"indirizzi esterni diversi: {len(found)}; con un nome {ok}; senza {len(found) - ok}")
     for k, v in why.most_common():
         print(f"  senza nome, {k}: {v}")
+    where = collections.Counter()
+    for t, r in found.items():
+        if r:
+            continue
+        sct = idx.section(t)
+        where[(sct[0].split("/")[-1], sct[1], "stringa" if sct[2] else "dati") if sct else ("?", "?", "?")] += 1
+    print("  dove cadono quelli senza nome (immagine, sezione, contenuto):")
+    for (img, sec, kind), v in where.most_common(25):
+        print(f"    {v:5}  {img}  {sec}  {kind}")
     with_add = sum(1 for v in found.values() if v and v[2])
     print(f"  con scarto dal simbolo (simbolo+N): {with_add}")
     print("librerie a cui il driver è legato (indirizzi diversi):")
