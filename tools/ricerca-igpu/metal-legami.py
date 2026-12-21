@@ -46,6 +46,8 @@ class Cache:
                 continue
             with open(f, "rb") as h:
                 hd = h.read(0x200)
+            if not hd.startswith(b"dyld_v1"):       # per esempio l'indice .a2s che ipsw scrive accanto alla cache
+                continue
             magic = hd[:16].split(b"\0")[0].decode(errors="replace")
             # mappingWithSlideOffset / mappingWithSlideCount (dyld 4: 0x138)
             o, c = struct.unpack_from("<II", hd, 0x138)
