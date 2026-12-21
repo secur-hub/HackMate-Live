@@ -10,6 +10,10 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
 - `kernel-taglie.py TAHOE_KDK M27_KDK`: le classi madri hanno la stessa grandezza in Tahoe e in macOS 27?
 - `kernel-vtable.py TAHOE_KDK M27_KDK`: versioni dei driver di base e grandezza delle tabelle dei metodi.
 - `analizza-metal.py`: la parte Metal (nei programmi) contro le librerie x86_64 di macOS 27 (cache Rosetta).
+- `metal-fase1.py` e il flusso `prova-metal-intel`: Metal, fase 1. Estrae il driver Metal Intel dalla cache x86_64h di
+  Tahoe (ipsw dyld extract) con i suoi pacchetti (libigdmd, libigc), controlla il file estratto e le librerie che chiede
+  contro la cache x86_64 di macOS 27, i 12 metodi tolti in macOS 27, e se il Metal di macOS 27 carica ancora un
+  driver esterno (MetalPluginName). Rapporto solo testo; i pezzi solo cifrati con CHIAVE_PERSONALE.
 - `anathema-media-x86.patch`: aggiunge ad `anathema-media m27-extract` la parte `cryptex-x86` (la cryptex x86_64
   di un installer, dove sta la cache delle librerie di Tahoe).
 
