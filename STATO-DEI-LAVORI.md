@@ -285,6 +285,15 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
      - Da decidere con il proprietario se togliere qualcosa, per esempio le build di AirportItlwm per i macOS più
        vecchi.
 
+3. **DNS di riserva** (`rootfs-overlay/etc/dhcpcd.exit-hook`):
+   - dopo ogni indirizzo ottenuto da dhcpcd aggiunge in `/etc/resolv.conf` 1.1.1.1, 9.9.9.9 e 8.8.8.8, fino a 3
+     server in tutto, dopo quelli del router. musl interroga tutti i server insieme e usa la prima risposta;
+   - documentato in `limitazioni.md` e `limitations.md`.
+
+   Nasce da una foto di un amico: HackMate «Building EFI» con 20 kext scaricati e 6 falliti (Lilu, VirtualSMC,
+   HibernationFixup, IntelBluetoothFirmware, IntelBTPatcher, RealtekCardReaderFriend) per `<urlopen error [Errno -3]
+   Try again>`, cioè il DNS del router che risponde a singhiozzo. Insieme alla cache dei kext copre il problema.
+
 ---
 
 ## 4. Domande degli amici a cui si è già risposto
