@@ -81,4 +81,37 @@ else
 	rm -rf "$ssdt_dir"
 fi
 
+# --- Kext e OpenCore già nella cache ------------------------------------------
+# HackMate scarica kext e OpenCore da GitHub a ogni installazione: se la rete
+# cade a metà, o GitHub risponde "rate limit" (60 richieste l'ora senza
+# account), l'EFI resta senza kext. Li mettiamo già nella cache di HackMate,
+# con le sue stesse funzioni: all'uso HackMate prova comunque l'ultima
+# versione online e, se non ci riesce, ripiega da solo su questi file.
+log "Metto nella cache di HackMate i kext e OpenCore"
+cp "$SRC/scripts/semina-kext.py" "$T/tmp/hml-semina-kext.py"
+# Il rootfs live non ha ancora un resolv.conf suo: per questo solo passo usa
+# quello dell'ambiente di build, poi rimette le cose come erano.
+resolv_saved=no
+if [ -e "$T/etc/resolv.conf" ] || [ -L "$T/etc/resolv.conf" ]; then
+	mv "$T/etc/resolv.conf" "$T/etc/resolv.conf.hml-build"
+	resolv_saved=yes
+fi
+cp /etc/resolv.conf "$T/etc/resolv.conf" 2>/dev/null || true
+ca_env=""
+if [ -n "${SSL_CERT_FILE:-}" ] && [ -f "$SSL_CERT_FILE" ]; then
+	cp "$SSL_CERT_FILE" "$T/tmp/hml-build-ca.crt"
+	ca_env="SSL_CERT_FILE=/tmp/hml-build-ca.crt"
+fi
+# Il token (se c'è) alza il limite di GitHub a 5000 richieste l'ora: vive solo
+# nell'ambiente di questo comando, mai su disco nel sistema live.
+# shellcheck disable=SC2086
+chroot "$T" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root $ca_env \
+	${GITHUB_TOKEN:+GITHUB_TOKEN="$GITHUB_TOKEN"} \
+	${https_proxy:+https_proxy="$https_proxy"} ${HTTPS_PROXY:+HTTPS_PROXY="$HTTPS_PROXY"} \
+	python3 /tmp/hml-semina-kext.py /opt/hackmate/src \
+	|| warn "cache dei kext non completa: HackMate scaricherà il resto all'uso"
+rm -f "$T/tmp/hml-semina-kext.py" "$T/tmp/hml-build-ca.crt" "$T/etc/resolv.conf"
+[ "$resolv_saved" = no ] || mv "$T/etc/resolv.conf.hml-build" "$T/etc/resolv.conf"
+rm -rf "$T/root/.hackmate/cache/hackmate_kexts_"* 2>/dev/null || true
+
 touch /var/hml-stage-hackmate

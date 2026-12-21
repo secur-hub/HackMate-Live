@@ -42,7 +42,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build della ISO
-        run: sudo ./build.sh
+        env:
+          # Per scaricare i kext di HackMate senza il limite di 60 richieste l'ora.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: sudo --preserve-env=GITHUB_TOKEN ./build.sh
       - name: Verifica dell'impronta
         run: cd iso && sha256sum -c ./*.sha256 && ls -l
       - uses: actions/upload-artifact@v4

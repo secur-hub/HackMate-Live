@@ -1,0 +1,22 @@
+# HackMate-Live — DNS di riserva.
+# dhcpcd scrive in /etc/resolv.conf i DNS del router. Se quel DNS risponde a
+# singhiozzo, i download di HackMate falliscono con "[Errno -3] Try again".
+# La libreria C di Alpine (musl) interroga tutti i server elencati insieme e
+# usa la prima risposta: aggiungendo fino a 3 server pubblici, un router lento
+# non blocca più nulla. I DNS del router restano i primi.
+# Questo file viene letto (non eseguito) da dhcpcd-run-hooks: niente "exit".
+case "$reason" in
+BOUND | RENEW | REBIND | REBOOT | INFORM | STATIC | BOUND6 | RENEW6 | REBIND6 | REBOOT6 | INFORM6 | ROUTERADVERT)
+	hml_rc="${HML_RESOLV_CONF:-/etc/resolv.conf}"
+	if [ -f "$hml_rc" ]; then
+		hml_n=$(grep -c '^nameserver' "$hml_rc" 2>/dev/null)
+		for hml_s in 1.1.1.1 9.9.9.9 8.8.8.8; do
+			[ "${hml_n:-0}" -lt 3 ] || break
+			grep -q "^nameserver $hml_s\$" "$hml_rc" && continue
+			echo "nameserver $hml_s" >>"$hml_rc"
+			hml_n=$((${hml_n:-0} + 1))
+		done
+	fi
+	unset hml_rc hml_n hml_s
+	;;
+esac
