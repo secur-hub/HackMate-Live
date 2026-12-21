@@ -140,6 +140,11 @@ HackMate-Live starts HackMate; it does not replace it.
   running code newer than what was in the ISO at build time. If the new
   version does not start, the guide offers to go back to the bundled one;
   with `hml.noupdate` no update takes place.
+- **Kexts already on the stick**: the kexts and OpenCore that HackMate
+  downloads from GitHub are already in its cache, taken at build time.
+  HackMate still tries the latest versions; if the network drops or GitHub
+  answers "rate limit" (60 requests an hour without an account), it uses the
+  bundled ones, which may be a few weeks older.
 - **Screens that are not always linear**: HackMate's stick list does not
   refresh by itself (that is why the guide makes you choose the stick
   *beforehand*), and the final confirmation requires typing a phrase
@@ -151,6 +156,11 @@ HackMate-Live starts HackMate; it does not replace it.
   answer no without losing anything. HackMate-Live itself sends nothing: it
   only makes a test connection to GitHub and to Apple to check that the
   Internet works.
+- **Fallback DNS**: besides the router's DNS servers, the live system uses
+  the public ones of Cloudflare (1.1.1.1), Quad9 (9.9.9.9) and Google
+  (8.8.8.8) as a fallback, up to three servers in all. This way a router that
+  answers intermittently does not make downloads fail ("[Errno -3] Try
+  again"). The same name lookups may therefore also reach these services.
 
 ## Limits of the macOS 27 route (Stambha)
 
