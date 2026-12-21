@@ -55,7 +55,7 @@ repository. Chi lavora qui lo aggiorna quando chiude un pezzo di lavoro.
 | **Stambha** | macOS 27, con [Stambha](https://github.com/garvitsurana271/stambha) | `rootfs-overlay/usr/local/bin/hml-run-stambha` |
 | **Anathema** | macOS 27 (ricerca) con [Anathema](https://github.com/summythq/anathema): copia personale cifrata, installazione sul disco | `rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py`, cartella `.../anathema/` |
 
-Versione pubblicata: **1.9** (`config/build.conf`: `HML_VERSION:=1.9`). Sulla pagina Releases ci sono i tag fino a
+Versione attuale: **1.10** (`config/build.conf`: `HML_VERSION:=1.10`), con dentro tutto il ramo `prossima-versione` (§ 3.6). Sulla pagina Releases ci sono i tag fino a
 `v1.9`. Per v1.7, v1.8 e v1.9 il proprietario ha avuto i link: verificare con lui se sono state pubblicate davvero.
 
 Struttura utile:
@@ -253,7 +253,7 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
        `prova-igpu-macos.yml`, `copia-su-oracle.yml`, il valore predefinito di `anathema-prova.yml`;
      - i test in `tests/test_hmlanathema.py`.
 
-### 3.6 Ramo `prossima-versione` (non pubblicato, niente cambio di versione)
+### 3.6 Versione 1.10 (ex ramo `prossima-versione`, unito in `main` il 21/12)
 
 1. **Chiavetta senza etichetta** (commit `74eb082`), in `config/initramfs-init`:
    - se l'etichetta `HACKMATE_LIVE` non si trova, cerca su `/dev/sd* /dev/sr* /dev/vd* /dev/nvme*n* /dev/mmcblk*`;
@@ -261,7 +261,11 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
    - nel messaggio d'errore il consiglio è balenaEtcher o Rufus in modalità DD, non Ventoy.
 
    Nasce dall'errore di un amico: «HACKMATE_LIVE non trovata dopo 45 s», chiavetta fatta con Rufus in modalità ISO
-   o con Ventoy. **Da provare** in una macchina virtuale con una chiavetta FAT32 stile Rufus prima di pubblicare.
+   o con Ventoy.
+   - **Provato in QEMU** con il kernel e l'initramfs della ISO e una chiavetta FAT32 etichettata `HACKMATE_LI`: trova
+     `/dev/sda` dal contenuto e avvia fino a HackMate.
+   - La prova ha scoperto un difetto che c'era anche nel montaggio normale: le FAT non si montavano («IO charset
+     ascii not found»). Ora si montano con `iocharset=utf8` (funzione `ro_opts`, commit `b2ca4ab`).
 2. **Kext già nella cache di HackMate** (commit `c987d5e`):
    - `scripts/semina-kext.py`, chiamato dalla fase 2 (`scripts/02-install-hackmate.sh`) dentro il rootfs, usa le
      funzioni di HackMate stesso (`kexts.download_kexts` per tutto `DB`, AirportItlwm per ogni versione,
@@ -335,8 +339,8 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
 3. **Driver Intel nella guida della live:** varianti NUC8, Skylake da fisso e KBL da portatile (0x59160000, eDP da
    provare nel simulatore), uscita HDMI automatica da `hdmi_outputs`, opzione rete (`M27_NET`).
 4. **Passaggio a beta1** (§ 3.5, punto 3).
-5. **Prossima versione:** provare la chiavetta senza etichetta. Poi, quando il proprietario lo chiede, unire
-   `prossima-versione` in `main`, alzare `HML_VERSION` e dargli il link della release.
+5. **Versione 1.10:** unita in `main` il 21/12. Il proprietario deve creare la release `v1.10` dal link. Le prossime
+   modifiche alla live che lui chiede «per la prossima» vanno di nuovo su `prossima-versione`, ripartendo da `main`.
 6. **AMD (futuro):** prova di collegamento dei kext AMD con il `kcbuild` di Anathema, riusando lo strumento della
    parte Metal.
 
