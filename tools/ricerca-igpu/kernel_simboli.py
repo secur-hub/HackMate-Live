@@ -41,7 +41,9 @@ def main():
     tahoe, m27, out = sys.argv[1], sys.argv[2], sys.argv[3]
     d26, d27 = defined(tahoe), defined(m27)
     report = {}
-    for k in ("AppleIntelCFLGraphicsFramebuffer", "AppleIntelKBLGraphics"):
+    # 4° argomento facoltativo: i driver da controllare, separati da virgole (predefiniti: i due Intel)
+    kexts = sys.argv[4].split(",") if len(sys.argv) > 4 else ["AppleIntelCFLGraphicsFramebuffer", "AppleIntelKBLGraphics"]
+    for k in kexts:
         binp = f"{tahoe}/System/Library/Extensions/{k}.kext/Contents/MacOS/{k}"
         und = nm(binp, "-u")
         missing = defaultdict(list)
