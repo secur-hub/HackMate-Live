@@ -140,6 +140,11 @@ while :; do
 	waited=$((waited + 4))
 	detail "$(L "ancora in attesa del supporto di avvio (${waited}s)..." "still waiting for the boot media (${waited}s)...")"
 done
+# Opzioni di montaggio in sola lettura. FAT: il kernel userebbe il set di caratteri "ascii", che nell'initramfs
+# non c'è ("IO charset ascii not found"); utf8 invece c'è.
+ro_opts() {
+	case "$1" in vfat) echo ro,iocharset=utf8 ;; *) echo ro ;; esac
+}
 # Piano B: nessun supporto con l'etichetta. Succede se la chiavetta è stata scritta con Rufus in modalità «ISO»
 # (rifà la chiavetta in FAT32, dove un'etichetta ha al massimo 11 caratteri: HACKMATE_LIVE diventa HACKMATE_LI)
 # o con altri programmi che cambiano il nome. Si cerca il file del sistema in ogni disco e partizione, in sola lettura.
@@ -150,7 +155,7 @@ if [ -z "$found" ]; then
 	for dev in /dev/sd[a-z]* /dev/sr[0-9]* /dev/vd[a-z]* /dev/nvme[0-9]*n[0-9]* /dev/mmcblk[0-9]*; do
 		[ -b "$dev" ] || continue
 		for fstype in iso9660 vfat ext4; do
-			mount -t "$fstype" -o ro "$dev" /run/live/probe 2>/dev/null || continue
+			mount -t "$fstype" -o "$(ro_opts "$fstype")" "$dev" /run/live/probe 2>/dev/null || continue
 			[ -f "/run/live/probe/$SQUASH_REL" ] && found=$dev
 			umount /run/live/probe 2>/dev/null
 			break
@@ -170,7 +175,7 @@ for fstype in iso9660 vfat ext4 auto; do
 	if [ "$fstype" = auto ]; then
 		mount -o ro "$found" /run/live/media 2>/dev/null && mounted=yes
 	else
-		mount -t "$fstype" -o ro "$found" /run/live/media 2>/dev/null && mounted=yes
+		mount -t "$fstype" -o "$(ro_opts "$fstype")" "$found" /run/live/media 2>/dev/null && mounted=yes
 	fi
 	[ "$mounted" = yes ] && break
 done
