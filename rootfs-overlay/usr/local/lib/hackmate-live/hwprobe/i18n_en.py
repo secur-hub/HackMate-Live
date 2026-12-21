@@ -26,6 +26,10 @@ EN: dict[str, str] = {
     "canale AUX {aux}": "AUX channel {aux}",
     "convertitore LSPCON (DisplayPort -> HDMI 2.0)": "LSPCON converter (DisplayPort -> HDMI 2.0)",
     "schermo interno": "built-in screen",
+    "Uscite da dichiarare HDMI per i driver di Apple (Skylake/Kaby Lake): {out}":
+        "Outputs to declare HDMI for Apple's drivers (Skylake/Kaby Lake): {out}",
+    "nessuna (solo DisplayPort)": "none (DisplayPort only)",
+    "B, C e D (tabella incompleta)": "B, C and D (incomplete table)",
     "Il BIOS indica un convertitore LSPCON: è l'uscita HDMI che con i driver di Apple ha bisogno di una correzione.":
         "The BIOS lists an LSPCON converter: that is the HDMI output that needs a fix with Apple's drivers.",
     # ------------------------------------------------------------------ __main__.py

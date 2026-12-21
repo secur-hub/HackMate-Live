@@ -154,6 +154,19 @@ def parse_vbt(vbt: bytes) -> dict:
     return out
 
 
+def hdmi_outputs(vbt: dict) -> str:
+    """Le uscite da dichiarare HDMI nel driver dello schermo di Apple (Skylake/Kaby Lake), dalla tabella del BIOS:
+    le prese solo HDMI (non DisplayPort, non interne, senza convertitore LSPCON) fra B, C e D. «BCD» (tutte) se la
+    tabella non si legge, «no» se le prese HDMI non ci sono (solo DisplayPort: restano DisplayPort)."""
+    kids = (vbt or {}).get("children")
+    if not kids:
+        return "BCD"
+    pure = sorted({c["letter"] for c in kids
+                   if c.get("hdmi") and not c.get("dp") and not c.get("internal") and not c.get("lspcon")
+                   and c.get("letter") in ("B", "C", "D")})
+    return "".join(pure) or "no"
+
+
 def collect(root: str = "/", mem: str = "/dev/mem") -> dict:
     """Tutto quello che si sa della grafica Intel senza toccarla. Mai eccezioni."""
     gpu = find_gpu(root)
@@ -177,6 +190,7 @@ def collect(root: str = "/", mem: str = "/dev/mem") -> dict:
     doc["vbt_source"] = where
     doc["vbt_b64"] = base64.b64encode(vbt).decode()
     doc["vbt"] = parse_vbt(vbt)
+    doc["hdmi_outputs"] = hdmi_outputs(doc["vbt"])
     return doc
 
 
@@ -201,6 +215,10 @@ def render_text(doc: dict) -> str:
         if c["internal"]:
             extra.append(_("schermo interno"))
         lines.append(f"  - {c['port']}: {kinds}" + (f" ({', '.join(extra)})" if extra else ""))
+    hdmi = doc.get("hdmi_outputs") or hdmi_outputs(v)
+    lines.append(_("Uscite da dichiarare HDMI per i driver di Apple (Skylake/Kaby Lake): {out}").format(
+        out={"no": _("nessuna (solo DisplayPort)"), "BCD": _("B, C e D (tabella incompleta)")}.get(
+            hdmi, ", ".join(hdmi))))
     if any(c["lspcon"] for c in v.get("children") or []):
         lines.append(_("Il BIOS indica un convertitore LSPCON: è l'uscita HDMI che con i driver di Apple ha bisogno di "
                        "una correzione."))

@@ -68,12 +68,14 @@ ROOTS="com.apple.driver.$FB com.apple.driver.AppleIntelKBLGraphics"
 # Skylake (driver dello schermo KBL di Tahoe 25G342): piattaforma predefinita 0x59120000 (HD 630 da fisso, tre
 # uscite DisplayPort: B busid 5, C busid 4, D busid 6) invece di 0x59160000 (portatile), e l'uscita con la presa HDMI
 # della scheda madre dichiarata HDMI (come framebuffer-conN-type 00080000 con OpenCore). Il driver KBL, a differenza
-# di quello CFL, gestisce ancora l'HDMI nativa. HML_HDMI: B (predefinita), C, D o «no».
+# di quello CFL, gestisce ancora l'HDMI nativa. HML_HDMI: una o più lettere fra B, C e D (BCD = tutte; la live le
+# ricava dalla tabella video del BIOS, hwprobe/igpu.py hdmi_outputs), oppure «no». Predefinita: B.
 if [ "$MODELLO" = skl ]; then
 	python3 -I - "$W/intel/AppleIntelKBLGraphicsFramebuffer.kext/Contents/MacOS/AppleIntelKBLGraphicsFramebuffer" \
 		"${HML_IGPU:-59120000}" "${HML_HDMI:-B}" <<'PYEND'
 import struct, sys
-p, want, port = sys.argv[1], int(sys.argv[2].strip().removeprefix("0x"), 16), sys.argv[3].upper()
+p, want, ports = sys.argv[1], int(sys.argv[2].strip().removeprefix("0x"), 16), sys.argv[3].upper()
+ports = "BCD" if ports in ("TUTTE", "ALL") else ("" if ports == "NO" else ports)
 d = bytearray(open(p, "rb").read())
 def patch(old, new, what):
     old, new = bytes.fromhex(old), bytes.fromhex(new)
@@ -89,7 +91,9 @@ patch("b800001659e960ffffff", "b8" + struct.pack("<I", want).hex() + "e960ffffff
 conn = {"B": ("48ba0105090000040000488915100b0b00", "48ba0105090000080000488915100b0b00"),
         "C": ("48b80004000087010000488905420b0b00", "48b80008000087010000488905420b0b00"),
         "D": ("48ba03060a0000040000488915fc0a0b00", "48ba03060a0000080000488915fc0a0b00")}
-if port in conn:
+for port in sorted(set(ports)):
+    if port not in conn:
+        sys.exit(f"uscita sconosciuta: {port} (B, C o D)")
     if port == "D":
         print("attenzione: per l'uscita D il registro è riusato dalla piattaforma che segue 0x59120000 nella tabella")
     patch(*conn[port], f"0x59120000: uscita {port} ora HDMI (0x800)")

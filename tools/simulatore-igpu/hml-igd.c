@@ -503,6 +503,7 @@ static void aux_ctl_write(HmlIgd *s, int port, uint32_t val)
 
 /* --- GMBUS (I2C delle uscite HDMI) -------------------------------------------------------------------- */
 static bool skl_model;             /* modello=skl: un dispositivo per processo, basta una variabile */
+static int skl_hdmi_port = 1;      /* modello=skl: l'uscita con la presa HDMI della scheda madre (monitor=B|C|D) */
 
 static int gmbus_pin_port(int pin)
 {
@@ -629,7 +630,9 @@ static void firmware_modeset(HmlIgd *s, uint32_t req)
     PCIDevice *pd = PCI_DEVICE(s);
     int w = req >> 16, h = req & 0xffff;
     pcibus_t ap = pci_get_bar_addr(pd, 2);
-    Sink *k = &s->sink[PORT_B];
+    /* l'uscita con il monitor, come fa il BIOS: B sui NUC8, quella della presa HDMI con modello=skl */
+    int fp = s->skl ? skl_hdmi_port : PORT_B;
+    Sink *k = &s->sink[fp];
     bool dp = k->lspcon ? k->lspcon_mode == 1 : !k->hdmi_only;
     if (w < 64 || h < 64 || ap == PCI_BAR_UNMAPPED) {
         SAY("firmware: richiesta non valida %dx%d", w, h);
@@ -655,30 +658,30 @@ static void firmware_modeset(HmlIgd *s, uint32_t req)
     W(s, 0x60010, ((1125 - 1) << 16) | (h - 1));
     W(s, 0x60014, ((1089 - 1) << 16) | (1084 - 1));
     W(s, PIPESRC(0), ((w - 1) << 16) | (h - 1));
-    W(s, 0x46140, (PORT_B + 1) << 29);                                   /* TRANS_CLK_SEL A: orologio dell'uscita B */
+    W(s, 0x46140, (uint32_t)(fp + 1) << 29);                             /* TRANS_CLK_SEL A: orologio dell'uscita */
     if (dp) {
         W(s, 0x6C058, 0x5 | (1u << 6));                                  /* DPLL_CTRL1: DPLL0 (CDCLK, VCO 8100) e DPLL1 per DP 5,4 Gbit/s */
-        W(s, 0x6C05C, (1u << 4) | (1u << 3));                            /* DPLL_CTRL2: uscita B da DPLL1 */
+        W(s, 0x6C05C, (1u << (fp * 3 + 1)) | (1u << (fp * 3)));          /* DPLL_CTRL2: l'uscita da DPLL1 */
         W(s, LCPLL2_CTL, 1u << 31);
         W(s, 0x60030, (63u << 25) | 0x1A6666);                           /* DATA_M/N, LINK_M/N per 148,5 MHz su 4 corsie */
         W(s, 0x60034, 0x800000);
         W(s, 0x60040, 0x23333);
         W(s, 0x60044, 0x80000);
-        W(s, DP_TP_CTL(PORT_B), (1u << 31) | (1u << 18) | (3u << 8));
-        W(s, DDI_BUF_CTL(PORT_B), (1u << 31) | (3u << 1));
-        W(s, TRANS_DDI_FUNC_CTL(0), (1u << 31) | (PORT_B << 28) | (2u << 24) | (3u << 16) | (3u << 1));
+        W(s, DP_TP_CTL(fp), (1u << 31) | (1u << 18) | (3u << 8));
+        W(s, DDI_BUF_CTL(fp), (1u << 31) | (3u << 1));
+        W(s, TRANS_DDI_FUNC_CTL(0), (1u << 31) | ((uint32_t)fp << 28) | (2u << 24) | (3u << 16) | (3u << 1));
         k->dpcd[0x100] = 0x14; k->dpcd[0x101] = 0x84; k->dpcd[0x600] = 1;
         k->dpcd[0x202] = 0x77; k->dpcd[0x203] = 0x77; k->dpcd[0x204] = 0x01; k->dpcd[0x205] = 0x03;
         k->trained = true;
     } else {
         W(s, 0x6C058, 0x5 | (1u << 12) | (1u << 17));                    /* DPLL_CTRL1: DPLL0 (CDCLK) e DPLL2 in modo HDMI */
-        W(s, 0x6C05C, (2u << 4) | (1u << 3));                            /* DPLL_CTRL2: uscita B da DPLL2 */
+        W(s, 0x6C05C, (2u << (fp * 3 + 1)) | (1u << (fp * 3)));          /* DPLL_CTRL2: l'uscita da DPLL2 */
         /* DPLL2 per 148,5 MHz: DCO 8910 MHz (371 + 0,25 volte 24 MHz), divisori p0=2 p1=3 p2=2 (x5) */
         W(s, 0x6C048, (1u << 31) | (0x2000u << 9) | 371);                /* DPLL2_CFGCR1 */
         W(s, 0x6C04C, (3u << 8) | (1u << 7) | (1u << 5) | (1u << 2) | 1); /* DPLL2_CFGCR2: qdiv 3, kdiv 2, pdiv 2, 9 GHz */
         W(s, WRPLL_CTL1, 1u << 31);
-        W(s, DDI_BUF_CTL(PORT_B), 1u << 31);
-        W(s, TRANS_DDI_FUNC_CTL(0), (1u << 31) | (PORT_B << 28) | (0u << 24) | (3u << 16));
+        W(s, DDI_BUF_CTL(fp), 1u << 31);
+        W(s, TRANS_DDI_FUNC_CTL(0), (1u << 31) | ((uint32_t)fp << 28) | (0u << 24) | (3u << 16));
     }
     W(s, PIPECONF(0), 1u << 31);
     W(s, PLANE_STRIDE(0), (w * 4) / 64);
@@ -687,8 +690,8 @@ static void firmware_modeset(HmlIgd *s, uint32_t req)
     W(s, 0x70190, ((h - 1) << 16) | (w - 1));                            /* PLANE_SIZE */
     W(s, PLANE_SURF(0), 0);
     W(s, PLANE_CTL(0), (1u << 31) | (4u << 24));                         /* acceso, XRGB 8888, lineare */
-    SAY("firmware: uscita B accesa %dx%d (%s), immagine all'inizio dell'apertura %#" PRIx64,
-        w, h, !k->lspcon ? (dp ? "DisplayPort" : "HDMI") : dp ? "DisplayPort via LSPCON in PCON" : "HDMI via LSPCON in LS",
+    SAY("firmware: uscita %c accesa %dx%d (%s), immagine all'inizio dell'apertura %#" PRIx64,
+        'A' + fp, w, h, !k->lspcon ? (dp ? "DisplayPort" : "HDMI") : dp ? "DisplayPort via LSPCON in PCON" : "HDMI via LSPCON in LS",
         (uint64_t)ap);
 }
 
@@ -1714,11 +1717,18 @@ static size_t default_vbt(uint8_t *out, size_t max)
     child[1][24] = 0x02;                                 /* dp */
     child[1][25] = 0x20;                                 /* AUX C */
     if (skl_model) {
+        /* la presa HDMI sull'uscita del monitor, la DisplayPort su un'altra; piedini Sunrise Point B=5 C=4 D=6 */
+        static const uint8_t pin[4] = { 0, 0x05, 0x04, 0x06 }, aux[4] = { 0, 0x10, 0x20, 0x30 };
+        int h = skl_hdmi_port, d = h == 2 ? 1 : 2;
         child[0][2] = 0xD2; child[0][3] = 0x60;          /* HDMI */
-        child[0][19] = 0x05;                             /* DDC pin B (Sunrise Point) */
+        child[0][16] = h;                                /* DVO_PORT_HDMIB/C/D = 1/2/3 */
+        child[0][19] = pin[h];
         child[0][23] = 0x00;                             /* niente lspcon */
         child[0][24] = 0x01;                             /* hdmi */
-        child[1][19] = 0x04;                             /* DDC pin C */
+        child[0][25] = aux[h];
+        child[1][16] = 6 + d;                            /* DVO_PORT_DPB/C = 7/8 */
+        child[1][19] = pin[d];
+        child[1][25] = aux[d];
     }
     uint8_t gen[5 + sizeof(child)];
     gen[0] = 0x02; gen[1] = 0; gen[2] = 0; gen[3] = 0; gen[4] = 39;
@@ -1819,6 +1829,14 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
         return;
     }
     skl_model = s->skl;
+    if (s->skl && s->monitor_port && s->monitor_port[0]) {
+        int mp = toupper(s->monitor_port[0]) - 'A';
+        if (mp < PORT_B || mp > PORT_D) {
+            error_setg(errp, "hml-igd: con modello=skl il monitor va sull'uscita B, C o D");
+            return;
+        }
+        skl_hdmi_port = mp;
+    }
     if (!build_opregion(s, errp)) {
         return;
     }
