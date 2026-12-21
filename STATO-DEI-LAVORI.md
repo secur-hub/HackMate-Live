@@ -298,6 +298,22 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
    HibernationFixup, IntelBluetoothFirmware, IntelBTPatcher, RealtekCardReaderFriend) per `<urlopen error [Errno -3]
    Try again>`, cioè il DNS del router che risponde a singhiozzo. Insieme alla cache dei kext copre il problema.
 
+### 3.7 Ramo `prossima-versione` dopo la 1.10 (non pubblicato)
+
+- **Kext storici nella cartella `kext-extra`** (commit `bbb4071`):
+  - `config/kext-extra.json` elenca 9 zip (10 kext) che HackMate non sa più scaricare, con fonte e sha256;
+  - `scripts/kext-extra.py`, chiamato dalla fase 2, li scarica controllando l'impronta e scrive `LEGGIMI.txt`,
+    `README.txt` e `elenco.json` in `/usr/share/hackmate-live/kext-extra`; la fase 5 copia la cartella anche nella
+    radice della chiavetta;
+  - la guida (`hs.kext_extra()` in `hmlsys.py`) indica lo zip quando il controllo finale trova un kext mancante
+    che è tra gli extra; due test nuovi in `tests/test_hmlsys.py`.
+  - Build di prova `50905824820`: 9 zip su 9.
+  - La ricerca sta in `tools/ricerca-kext/` (`fonti.json`, `verifica.py`) e nel workflow `verifica-kext`, che
+    scarica, apre e controlla ogni fonte; i kext di Apple trovati (AppleIntelI210Ethernet) vanno solo nell'artifact
+    cifrato `PERSONALE-cifrato-kext-apple` e non si distribuiscono.
+  - Dei 20 kext che HackMate non scarica: 10 recuperati, 3 solo a 32 bit (inutili), 1 di Apple, 6 introvabili
+    (JMicronATA, BCM5722D, 4 injector di FakePCIID).
+
 ---
 
 ## 4. Domande degli amici a cui si è già risposto
