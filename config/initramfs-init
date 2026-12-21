@@ -78,7 +78,8 @@ emergency() {
 		  Cosa puoi provare:
 		    1. Spegni il PC, sposta la chiavetta su un'altra porta USB
 		       (meglio una porta USB 2.0, di solito nera) e riavvia.
-		    2. Riscrivi la chiavetta HackMate-Live e riprova.
+		    2. Riscrivi la chiavetta con balenaEtcher (con Rufus scegli la
+		       modalità "immagine DD"; Ventoy non va bene) e riprova.
 		    3. Nel menu di avvio scegli "Meno di 4 GB di RAM".
 
 		  Si apre ora una shell di emergenza (per utenti esperti).
@@ -93,7 +94,8 @@ emergency() {
 		  Things you can try:
 		    1. Power off the PC, move the stick to another USB port
 		       (a USB 2.0 port, usually black, is best) and restart.
-		    2. Write the HackMate-Live stick again and retry.
+		    2. Write the stick again with balenaEtcher (with Rufus pick
+		       "DD image" mode; Ventoy does not work) and retry.
 		    3. In the boot menu choose "Less than 4 GB of RAM".
 
 		  An emergency shell opens now (for expert users).
@@ -138,6 +140,25 @@ while :; do
 	waited=$((waited + 4))
 	detail "$(L "ancora in attesa del supporto di avvio (${waited}s)..." "still waiting for the boot media (${waited}s)...")"
 done
+# Piano B: nessun supporto con l'etichetta. Succede se la chiavetta è stata scritta con Rufus in modalità «ISO»
+# (rifà la chiavetta in FAT32, dove un'etichetta ha al massimo 11 caratteri: HACKMATE_LIVE diventa HACKMATE_LI)
+# o con altri programmi che cambiano il nome. Si cerca il file del sistema in ogni disco e partizione, in sola lettura.
+if [ -z "$found" ]; then
+	detail "$(L "nessun supporto con l'etichetta $LABEL: cerco il file del sistema nei dischi..." \
+		"no media labelled $LABEL: looking for the system file on the disks...")"
+	mkdir -p /run/live/probe
+	for dev in /dev/sd[a-z]* /dev/sr[0-9]* /dev/vd[a-z]* /dev/nvme[0-9]*n[0-9]* /dev/mmcblk[0-9]*; do
+		[ -b "$dev" ] || continue
+		for fstype in iso9660 vfat ext4; do
+			mount -t "$fstype" -o ro "$dev" /run/live/probe 2>/dev/null || continue
+			[ -f "/run/live/probe/$SQUASH_REL" ] && found=$dev
+			umount /run/live/probe 2>/dev/null
+			break
+		done
+		[ -n "$found" ] && break
+	done
+	[ -n "$found" ] && klog "boot media found by content (label $(blkid -s LABEL -o value "$found" 2>/dev/null))"
+fi
 [ -n "$found" ] || emergency "Non trovo la chiavetta di avvio (etichetta $LABEL) dopo ${WAIT} secondi." \
 	"The boot stick (label $LABEL) was not found after ${WAIT} seconds."
 detail "$(L 'supporto di avvio' 'boot media'): $found"
