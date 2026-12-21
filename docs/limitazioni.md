@@ -159,6 +159,11 @@ HackMate-Live avvia HackMate, non lo sostituisce.
   database pubblico: si può rispondere di no senza perdere nulla.
   HackMate-Live di suo non invia nulla: fa solo una connessione di prova a
   GitHub e ad Apple per verificare che Internet funzioni.
+- **DNS di riserva**: oltre ai DNS del router, la live usa come riserva
+  quelli pubblici di Cloudflare (1.1.1.1), Quad9 (9.9.9.9) e Google
+  (8.8.8.8), fino a tre server in tutto. Così un router che risponde a
+  singhiozzo non fa fallire i download ("[Errno -3] Try again"). Le stesse
+  richieste di nomi possono quindi arrivare anche a questi servizi.
 
 ## Limiti della strada per macOS 27 (Stambha)
 

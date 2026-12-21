@@ -156,6 +156,11 @@ HackMate-Live starts HackMate; it does not replace it.
   answer no without losing anything. HackMate-Live itself sends nothing: it
   only makes a test connection to GitHub and to Apple to check that the
   Internet works.
+- **Fallback DNS**: besides the router's DNS servers, the live system uses
+  the public ones of Cloudflare (1.1.1.1), Quad9 (9.9.9.9) and Google
+  (8.8.8.8) as a fallback, up to three servers in all. This way a router that
+  answers intermittently does not make downloads fail ("[Errno -3] Try
+  again"). The same name lookups may therefore also reach these services.
 
 ## Limits of the macOS 27 route (Stambha)
 
