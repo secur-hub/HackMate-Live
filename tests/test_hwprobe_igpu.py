@@ -107,6 +107,34 @@ class Parse(Fixture):
         self.assertIn("error", igpu.parse_vbt(b"$VBT" + b"\0" * 60))
 
 
+class HdmiOutputs(Fixture):
+    """Quali uscite dichiarare HDMI nel driver dello schermo KBL (Skylake): la live le ricava dalla tabella del BIOS."""
+
+    def test_skylake_board_with_hdmi_on_d(self):
+        board = [child(0x60D6, 7, 0x10, hdmi=True, dp=True),        # DisplayPort B (DP++)
+                 child(0x60D2, 3, 0x30, hdmi=True)]                 # presa HDMI sull'uscita D
+        self.assertEqual(igpu.hdmi_outputs(igpu.parse_vbt(vbt(board, version=200))), "D")
+
+    def test_two_hdmi_sockets(self):
+        board = [child(0x60D2, 2, 0x20, hdmi=True), child(0x60D2, 3, 0x30, hdmi=True)]
+        self.assertEqual(igpu.hdmi_outputs(igpu.parse_vbt(vbt(board))), "CD")
+
+    def test_nuc8_has_no_native_hdmi(self):
+        """L'HDMI dei NUC8 passa dal convertitore LSPCON: resta DisplayPort (lo porta in PCON HMLGraficaIntel)."""
+        self.assertEqual(igpu.hdmi_outputs(igpu.parse_vbt(vbt(NUC8))), "no")
+
+    def test_unreadable_table_means_all(self):
+        self.assertEqual(igpu.hdmi_outputs({}), "BCD")
+        self.assertEqual(igpu.hdmi_outputs(igpu.parse_vbt(b"x" * 100)), "BCD")
+
+    def test_in_the_report(self):
+        board = [child(0x60D2, 1, 0x10, hdmi=True), child(0x68C6, 8, 0x20, dp=True)]
+        doc = {"gpu": {"device": "0x1912", "subsystem_vendor": "0x1458", "subsystem_device": "0xd000",
+                       "revision": "0x06"}, "vbt": igpu.parse_vbt(vbt(board))}
+        doc["hdmi_outputs"] = igpu.hdmi_outputs(doc["vbt"])
+        self.assertIn("Uscite da dichiarare HDMI per i driver di Apple (Skylake/Kaby Lake): B", igpu.render_text(doc))
+
+
 class Collect(Fixture):
     def test_mailbox4(self):
         mem = self.machine(opregion(vbt(NUC8), major=2, minor=0))

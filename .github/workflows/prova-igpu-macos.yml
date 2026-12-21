@@ -44,10 +44,15 @@ on:
         description: "Rete Ethernet di Anathema (M27_NET=1, AnathemaGbE) con una scheda Intel 82574L finta (e1000e di QEMU, stesso driver delle I219)"
         type: boolean
         default: false
-      uscita_hdmi:
-        description: "Solo per skl: l'uscita della grafica collegata alla presa HDMI della scheda madre (B, C, D; no = nessuna)"
+      presa_hdmi:
+        description: "Solo per skl, nel simulatore: su quale uscita la scheda madre finta ha la presa HDMI (il monitor)"
         type: choice
-        options: [B, C, D, "no"]
+        options: [B, C, D]
+        default: B
+      uscita_hdmi:
+        description: "Solo per skl: l'uscita della grafica collegata alla presa HDMI della scheda madre (B, C, D; BCD = tutte, quando la tabella del BIOS non si legge; no = nessuna)"
+        type: choice
+        options: [B, C, D, BCD, "no"]
         default: B
       piattaforma:
         description: "AAPL,ig-platform-id per il driver dello schermo, in esadecimale (per esempio 3ea50004 come i NUC8 con OpenCore; 3ea50004-hdmi = con l'uscita 1 come HDMI); vuoto = quello predefinito del driver"
@@ -94,7 +99,7 @@ jobs:
           grep -q AuthenticAMD /proc/cpuinfo && exit 0
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina Intel: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
@@ -208,7 +213,7 @@ jobs:
             timeout "$secs" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$CPU" -display none -no-reboot \
               -global driver=cfi.pflash01,property=secure,value=on \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
-              -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO$([ "$MODELLO" = skl ] || echo ",vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON")$TRACCIA$IGD_EXTRA" \
+              -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO$([ "$MODELLO" = skl ] && echo ",monitor=${{ github.event.inputs.presa_hdmi || 'B' }}" || echo ",vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON")$TRACCIA$IGD_EXTRA" \
               -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
               -m 8G -smp 1 $VGA -serial file:/work/serial.log $NET \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
