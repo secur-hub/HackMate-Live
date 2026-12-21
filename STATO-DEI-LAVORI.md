@@ -1,0 +1,336 @@
+# Stato dei lavori (passaggio di consegne)
+
+Aggiornato al 21 dicembre 2026. Questo file serve a chi riprende il lavoro su HackMate-Live in un'altra sessione:
+dentro c'è tutto quello che è stato fatto, come, dove sta e cosa resta. Va letto per intero prima di toccare il
+repository. Chi lavora qui lo aggiorna quando chiude un pezzo di lavoro.
+
+---
+
+## 1. Regole di lavoro (da rispettare sempre)
+
+- **Lingua:** il proprietario scrive in italiano e legge spesso con la traduzione automatica. Si risponde in
+  italiano, in modo discorsivo e semplice, senza gergo inutile. Quando deve girare una risposta a qualcuno che parla
+  inglese, gli si prepara il testo in inglese pronto da incollare.
+- **Commit:** sempre con l'identità del proprietario e nient'altro:
+  `git -c user.name=secur-hub -c user.email=secur-hub@users.noreply.github.com commit ...`.
+  Niente righe aggiuntive di attribuzione, niente firme di strumenti o assistenti nei messaggi di commit o nei file.
+- **Dati personali:** l'indirizzo email del proprietario è privato e non va scritto da nessuna parte.
+- **Segreti** (`CHIAVE_PERSONALE`, `CHIAVE_ETCHER`, `RCLONE_DRIVE_TOKEN`, `ORACLE_PAR`): stanno nei segreti di GitHub.
+  Non si chiedono mai in chat. Se il proprietario ne incolla uno, non si usa e non si ripete, e gli si consiglia di
+  revocarlo. È già successo con un token di rclone.
+- **File Apple:** non si pubblicano mai file di Apple né schermate di macOS. I registri si pubblicano solo come
+  testo. Le copie di macOS sono per uso personale del proprietario e stanno solo cifrate con `CHIAVE_PERSONALE`
+  (artifact dal nome `PERSONALE-cifrato-*`). Il blob VBT di Intel non va nel repository.
+- **Rilasci:** non si spingono tag. Quando una versione è pronta si dà al proprietario il link già compilato per
+  creare la release dalla pagina di GitHub, così:
+  `https://github.com/secur-hub/HackMate-Live/releases/new?tag=vX.Y&target=main&title=HackMate-Live%20X.Y&body=...`
+  Il tag `v*` fa partire `build-iso`, che allega la ISO.
+- **Pull request:** solo se il proprietario le chiede.
+- **"Prossima versione":** quando il proprietario dice «aggiungilo alla prossima ma non la fare ancora», le modifiche
+  alla live vanno sul ramo **`prossima-versione`**, non su `main`. Niente cambio di versione e niente release.
+  `build-iso` parte da solo solo su `main` e sui tag.
+- **Cancellazioni:** `rm` solo con percorsi scritti per intero. Si fermano solo i programmi avviati da sé.
+- **Avvio dei workflow:** si usa l'API, perché `gh workflow run` può essere bloccato:
+  `gh api -X POST repos/secur-hub/HackMate-Live/actions/workflows/NOME.yml/dispatches -f ref=main -f 'inputs[chiave]=valore'`.
+  - Un workflow appena creato risponde 404 per qualche minuto: si riprova più tardi.
+  - Gli artifact si scaricano male da fuori GitHub. I risultati si leggono dai registri del job:
+    `gh api repos/secur-hub/HackMate-Live/actions/jobs/ID/logs`.
+- **Licenze Apple:** i workflow che scaricano da Apple vogliono l'input `licenze_apple=AGREE`. Il proprietario ha già
+  accettato per le prove fatte finora.
+
+---
+
+## 2. Il progetto in breve
+
+**HackMate-Live** (repository pubblico `secur-hub/HackMate-Live`) è una ISO live basata su **Alpine 3.25**.
+- Si scrive su una chiavetta con balenaEtcher, oppure con Rufus in modalità «immagine DD». Ventoy e la modalità
+  ISO di Rufus non vanno bene.
+- Parte da sola in una guida grafica bilingue (Textual, `rootfs-overlay/usr/local/lib/hackmate-live/guide.py`).
+- Prima fa un rapporto dell'hardware (`hwprobe`).
+- Poi propone tre strade:
+
+| Strada | Cosa fa | Dove sta |
+| --- | --- | --- |
+| **HackMate / OpenCore** | prepara una chiavetta di installazione di macOS fino a **Tahoe 26** con [HackMate](https://github.com/riftaway7-code/hackmate) | `scripts/02-install-hackmate.sh`, `rootfs-overlay/usr/local/bin/hml-run-hackmate` |
+| **Stambha** | macOS 27, con [Stambha](https://github.com/garvitsurana271/stambha) | `rootfs-overlay/usr/local/bin/hml-run-stambha` |
+| **Anathema** | macOS 27 (ricerca) con [Anathema](https://github.com/summythq/anathema): copia personale cifrata, installazione sul disco | `rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py`, cartella `.../anathema/` |
+
+Versione pubblicata: **1.9** (`config/build.conf`: `HML_VERSION:=1.9`). Sulla pagina Releases ci sono i tag fino a
+`v1.9`. Per v1.7, v1.8 e v1.9 il proprietario ha avuto i link: verificare con lui se sono state pubblicate davvero.
+
+Struttura utile:
+- `build.sh`, `scripts/0[1-5]-*.sh`: costruzione della ISO dentro un chroot Alpine.
+  - `run_stage` usa `env -i`: le variabili passano solo da `write_build_env`, verso `/etc/hml-build.env` del builder.
+- `config/initramfs-init`: l'avvio, che cerca la chiavetta per etichetta `HACKMATE_LIVE`.
+- `rootfs-overlay/`: i file della live (guida, sonda hardware `hwprobe/`, script).
+- `tests/`: 479 test, tutti verdi, con `python3 -m unittest discover -s tests` (servono `textual>=8,<9`).
+- `docs/`: documentazione per gli utenti, in italiano e in inglese (`limitazioni.md` / `limitations.md`, ...).
+- `tools/simulatore-igpu/`: il simulatore della grafica Intel in QEMU.
+- `tools/ricerca-igpu/`: la ricerca sui driver Intel e Metal per macOS 27 (`LEGGIMI.md`, `RISULTATI.md`).
+- `tools/chiavetta-completa.sh` e i workflow `chiavetta-completa`, `immagine-etcher`: immagini personali con macOS 27
+  già pronto, solo per il proprietario e solo cifrate.
+
+Cose esterne da non toccare: nelle copie locali di `nullmoth/liberator` e `garvitsurana271/stambha`, se presenti,
+ci sono cancellazioni in sospeso che non sono nostre. Non vanno mai committate né spinte.
+
+---
+
+## 3. Lavoro fatto, in ordine
+
+### 3.1 Versione 1.9 (pubblicata su `main`)
+
+- **Bug dei dischi pieni:** la live non mostrava i dischi pieni di partizioni o occupati.
+  - Ora Anathema libera il disco con la copia personale dopo l'importazione (`release_copy()`), e si può installare
+    macOS 27 anche sul disco da cui si è importata la copia (`install_targets()`).
+  - I dischi non disponibili si vedono, con il motivo.
+  - In Stambha la guida spiega perché un disco senza spazio non allocato non compare.
+- È stata rifatta la «chiavetta completa» cifrata con la prima chiave (live più macOS 27 installabile su disco):
+  workflow `chiavetta-completa.yml`, copia da `49830567687`.
+
+### 3.2 Simulatore della grafica Intel (`tools/simulatore-igpu/`)
+
+**Cos'è.** Un dispositivo QEMU 11.1.4 scritto da noi, `hml-igd` (`hml-igd.c`), che finge una grafica Intel.
+- `modello=cfl`: 8086:3EA5, Iris Plus 655 dei NUC8. Usa la tabella video vera (VBT) del BIOS BE0087, ricavata da
+  `vbt-nuc8.sh` senza committare il blob. Ha il convertitore LSPCON sulla porta B.
+- `modello=skl`: 8086:1912, HD 530 Skylake da fisso. Pin GMBUS B=5, C=4, D=6, 24 EU, niente LSPCON. La presa HDMI si
+  sceglie con `monitor=B|C|D` (sink solo HDMI).
+
+**Cosa fa:**
+- Un motore 3D «vuoto» ma credibile, in stile Gen9:
+  - execlist (ELSP), lettura delle LRI dell'immagine di contesto, PPGTT a 3 e 4 livelli;
+  - scritture MI e PIPE_CONTROL, CSB nell'HWSP (0x10 e 0x1f), interrupt GT nel master.
+- Accensione dello schermo dal firmware con una ROM GOP nostra, in Rust (`gop/`). Accetta 3EA5 e 1912.
+- Registro in numeri, mai immagini:
+  - una riga di stato a ogni cambio delle uscite;
+  - il contenuto del monitor come «% punti accesi» e numero di cambi;
+  - con `trace=on` la traccia GMBUS e dei registri, con `trace-gt` quella del motore.
+
+**Correzioni fatte per farlo accettare a i915 e ai driver Apple:**
+- MI_MODE sempre fermo (MODE_IDLE).
+- Lunghezza dei comandi MI: 6 bit di base, 8 per LRI/MATH/SRM/LRM/ATOMIC, 10 per SDI.
+- Registri di invalidazione TLB 0x4260-0x4270 a 0.
+- DPLL0 in DPLL_CTRL1, DPLL2 CFGCR1/2 per l'HDMI a 148,5 MHz.
+- IIR 0x64838 che si azzera scrivendo 1.
+- GUC_STATUS 0xC000=1 e i fusibili 0x9120/0x9134.
+
+**Taratura con Linux:** `prova-linux.sh` e `prove/gpu-prova.c` (scrittura dalla GPU, stampa «PROVA GPU OK»). Su
+entrambi i modelli i915 è pulito, a parte l'errore noto sugli infoframe LSPCON e alcuni avvisi sseu/uc.
+
+### 3.3 Driver grafici Intel di Tahoe su macOS 27 (`tools/ricerca-igpu/`)
+
+**Prova a tavolino** (`prova-driver-intel.yml`, risultati in `RISULTATI.md`):
+- AppleIntelCFLGraphicsFramebuffer e AppleIntelKBLGraphics di Tahoe 26.7.3 (25G342) hanno 0 simboli mancanti nel
+  kernel di macOS 27.3 (KDK 26C60).
+- La collezione dei driver si costruisce con il `kcbuild` di Anathema (`kc-con-intel.sh`).
+
+**Chiavetta di prova** `chiavetta-intel.sh`, usata da `prova-igpu-macos.yml`, che avvia la copia personale nel
+simulatore:
+- `HML_MODELLO=cfl|skl`: framebuffer CFL oppure KBL.
+- `GraphicsSchedulerSelect=5` (Host Preemptive): senza, il driver va in panic aspettando la ME.
+- **Le device-properties EFI non arrivano più ai dispositivi PCI in macOS 27**, perché manca AppleACPIPlatform. Per
+  questo la piattaforma si sceglie cambiando il valore predefinito nell'istruzione di `getPlatformID`:
+  - CFL: `b80000a53ee960ffffff`;
+  - KBL: 0x59120000, `b800001659e960ffffff`.
+- `HML_HDMI=B|C|D|BCD|no` (solo skl) dichiara HDMI le uscite giuste nel framebuffer KBL, con i byte scritti nello
+  script.
+- `HML_RETE=1` esporta `M27_NET=1`.
+- Altre opzioni: `HML_XARGS` (argomenti di avvio), patch da `/hml/patches/${REV:0:7}/`, KDK da `builds.conf`.
+
+**Kext nostro `HMLGraficaIntel`** (`tools/ricerca-igpu/HMLGraficaIntel/`, compilato con
+`tools/m27/kext/portable/build.sh` di Anathema):
+- **NUC8 (3EA5):** il framebuffer CFL di Tahoe non gestisce l'HDMI nativa («System supports TypeC only»). Il kext
+  porta l'LSPCON in modo PCON via I2C-over-AUX (indirizzo 0x40, registro 0x40=1, controllo su 0x41), così l'uscita
+  è DisplayPort per il driver Apple e HDMI per il monitor. Si attiva con `hml-lspcon-pcon=1`.
+- **Skylake (HD 530 1912, e 191B, 1916, 191E, 1926, 1927):** gli dà l'identità Kaby Lake (5912 ecc.).
+  - Imposta la proprietà `device-id` e cambia `savedConfig`, usato da IOPCIMatch.
+  - Copia la vtable per intercettare `configRead32/16/8(IOPCIAddressSpace, UInt8)`, allineando come l'hardware
+    (`off &= ~(size-1)`).
+  - Fa tutto in `probe()`, prima che IONDRV prenda lo schermo, e mette `AAPL,iokit-ignore-ndrv`. Poi
+    `registerService` in `start()`.
+  - Personalità in `Info.plist`: `IOProbeScore 200000`, `IOMatchCategory HMLGraficaIntel`.
+
+**Risultati nel simulatore:**
+
+| Prova | Run | Esito |
+| --- | --- | --- |
+| HDMI del NUC8 | 50668704180 | LSPCON in PCON con il nostro kext, driver Apple su DP, immagine sul monitor, contenuto che cambia al 98% |
+| Rete Intel | 50678615649 | link a 1000 Mbit, DHCP 2/2, 242 DNS, 150 connessioni TCP (443/80), nessun panic |
+| HD 530 | 50689747346 | PlatformID 59120000, EDID via GMBUS pin 5, HDMI tenuta |
+| HD 530, presa D, uscita BCD | 50747686012 | immagine |
+| HD 530, presa D, uscita D | 50753860539 | immagine, nessun panic |
+
+La rete Intel (I217/I218/I219 e 82574L) funziona con `M27_NET=1` (AnathemaGbE di Anathema). Nella prova la scheda
+è la e1000e di QEMU, il traffico è contato con `conta-rete.py`.
+
+**Uscita HDMI automatica nella live:** `rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/igpu.py`, funzione
+`hdmi_outputs(vbt)`.
+- Legge la VBT e dà le lettere delle uscite HDMI pure (B/C/D), escluse DP, interne e LSPCON.
+- Dà «BCD» se la VBT è illeggibile e «no» se non ce n'è nessuna.
+- Il risultato va in `doc["hdmi_outputs"]` e nel rapporto. Traduzioni in `i18n_en.py`, 5 test in
+  `tests/test_hwprobe_igpu.py`.
+
+**Workflow `prova-igpu-macos.yml`**, input:
+- `licenze_apple`, `copia_da` (49830567687), `minuti`;
+- `lspcon`, `schermo`, `argomenti`, `traccia` (no/schermo/gt/tutto);
+- `modello` (cfl/skl), `presa_hdmi` (B/C/D), `uscita_hdmi` (B/C/D/BCD/no), `rete`, `piattaforma`, `tentativo`.
+
+macOS 27 parte solo sulle macchine GitHub con processore AMD: su quelle Intel il workflow si rilancia da solo (fino
+a 6 volte). Il rapporto contiene rete, stato delle uscite, GMBUS, contenuto del monitor e motore 3D.
+
+### 3.4 Metal (accelerazione grafica dei programmi)
+
+Su Anathema WindowServer disegna via software: lo forza Anathema stesso, con fix39 `useIOP NO` e fix65 con le
+variabili `CA_*` (vedi `IGPU.md` di Anathema). Per avere la grafica fluida servono i pezzi Metal Intel di Tahoe dentro
+macOS 27.
+
+Workflow `prova-metal-intel.yml` (solo testo; i pezzi estratti solo cifrati, artifact
+`PERSONALE-cifrato-metal-intel-tahoe`):
+- **Fase 1** (`metal-fase1.py`):
+  - il driver `AppleIntelKBLGraphicsMTLDriver` sta nella cache x86_64h di Tahoe;
+  - libigdmd, libigc, libMTLIGCCompilerPlugin e libISAProfilerDyn hanno 0 simboli mancanti in macOS 27;
+  - la cache x86 Rosetta del 27 ha Metal, IOAccelerator e il caricatore `MetalPluginName`;
+  - in macOS 27 mancano 12 metodi Objective-C che il driver usa: i 10 `set*GlobalConstantsBase/Size:` di
+    `_MTLRenderPipelineState` e i 2 di `_MTLComputePipelineState`. Serve un adattatore.
+- **Fase 1b** (`metal-legami.py`):
+  - il file che dà `ipsw dyld extract` non è caricabile (niente DYLD_INFO né chained fixups);
+  - legami: 12.691 puntatori ai dati (9.940 rebase, 2.751 bind, 2.223 distinti), 157 chiamate agli stub e 40
+    accessi RIP-relativi verso 6 destinazioni esterne.
+- **Fase 1c** (`metal-nomi.py`): 102 legami con nome, tutti presenti nel 27. Di quelli senza nome, 2.024 non cadono
+  in nessuna sezione (probabilmente i selettori Objective-C condivisi) e 97 cadono in libSC.dylib.
+- **Fase 2a** (`metal-taglio.py`, aggiunta il 21/12):
+  - usa `cache-dylib` di [hao](https://github.com/lythka/hao) (`release/host-tools/cache-dylib`, licenza MIT) per
+    ricostruire dalla cache di Tahoe i pezzi Intel come librerie caricabili:
+    - rebase e bind veri;
+    - GOT privata;
+    - selettori, liste dei metodi e protocolli Objective-C riportati nell'immagine.
+  - Lo strumento è preso al commit `63b057bdd84307c0dba9582d0945977cafe4d1f2`, con le impronte sha256 controllate
+    nel workflow, e non è copiato nel repository.
+  - Poi controlla che ogni simbolo legato esista nella cache x86_64 di macOS 27, e fa controlli con `llvm-objdump`.
+  - Input del workflow: `solo_fase2` (salta 1b e 1c).
+  - **Risultato del run 50861482220 (21/12):** nella cache di Tahoe ci sono 4 immagini Intel grafiche:
+    `AppleIntel{KBL,ICL}Graphics{MTL,GL}Driver`. Tutte e 4 sono ricostruite e hanno **0 simboli mancanti in
+    macOS 27**. Il driver Metal KBL viene 7,9 MB:
+    - 902 bind, 12.001 rebase, 36 classi, 58 protocolli;
+    - 1.966 riferimenti ai selettori, 309 posti della GOT legati.
+
+    I pezzi sono nell'artifact cifrato `PERSONALE-cifrato-metal-intel-tahoe`, in `ricostruiti/`.
+  - **Due punti aperti nei controlli su Linux:**
+    1. `llvm-objdump --macho --rebase` si ferma sui due driver MTL con «malformed object
+       (REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULE)». Sui driver GL no. Va capito se è un limite di llvm o un rebase
+       davvero fuori segmento: per esempio nel segmento `__CACHE_GOT`, o con le intestazioni di sezione tolte.
+    2. Il conteggio degli accessi RIP-relativi «fuori dalla libreria» (circa 1.360 su 10.200 nel driver MTL) non è
+       affidabile. `metal-taglio.py` usa le intestazioni di sezione, ma `cache-dylib` ha tolto quella di
+       `__TEXT,__const` perché non c'era spazio. Va rifatto con i segmenti (il campo `segments` del rapporto JSON).
+
+Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
+- ci servono `cache-dylib` e, come appunti, `metal/adapter`. Quest'ultimo descrive i problemi che hanno avuto
+  usando il Metal del 27 con driver più vecchi: valori ivar mancanti, compilatore degli shader da reindirizzare,
+  WindowServer che si blocca al primo avvio sulle richieste di tipo 15.
+- Da controllare: `intel/display/display-state` (correzione per «Error deserializing display system state» in
+  WindowServer).
+- Non ci servono la loro strada OCLP con MetalOld, il loro traduttore ARM e il loro installatore.
+
+### 3.5 Passaggio ad Anathema v0.1.0-beta1 e macOS 27.3 definitivo
+
+- Versione vecchia fissata ovunque: `b2e6c1d280551fd15cf06b167862e342ffa04d5a`, con la copia personale 27.3 beta
+  **26C5056a** dal run `49830567687`.
+- Nuova: v0.1.0-beta1 = `9a5310c95e9ec7d8efaacf913426f472496748a1`, macOS 27.3 **26C62**, KDK **26C60**.
+- Pronto in `rootfs-overlay/usr/local/lib/hackmate-live/anathema/`:
+  - patch per versione in `patches/9a5310c/`:
+    - `03-install-libera-spazio.patch` (aggiunge `DELETE_TARS`, compreso il tar compagno);
+    - `04-aot-senza-cryptex-app.patch` (il passo 40 salta i programmi della cryptex App che mancano senza Mac);
+  - le patch 01 e 02 non servono più, risolte dagli autori;
+  - `m27src-9a5310c.Cargo.lock`, verificato con `--locked`;
+  - `costruisci-in-alpine.sh`, che applica le patch per versione e prende il KDK da `builds.conf`;
+  - `anathema-prova.yml` con l'input `versione`.
+- Prima costruzione della copia beta1: run `50785471793`, fallito al passo 40 dopo 206 minuti. Da lì è nata la patch 04.
+- **Ricostruzione in corso: run `50842167900`.** Quando finisce:
+  1. controllare gli artifact cifrati; se la seconda parte va oltre il tempo, rilanciare con `riusa_programmi_da`;
+  2. rifare le prove del simulatore con la nuova copia;
+  3. poi cambiare `ANATHEMA_REV` **tutto insieme** e i `copia_da` predefiniti, in:
+     - `hmlanathema.py` (riga `ANATHEMA_REV = ...`);
+     - `chiavetta-completa.yml`, `immagine-etcher.yml`, `anathema-avvio-usb.yml`, `anathema-guarda.yml`,
+       `prova-igpu-macos.yml`, `copia-su-oracle.yml`, il valore predefinito di `anathema-prova.yml`;
+     - i test in `tests/test_hmlanathema.py`.
+
+### 3.6 Ramo `prossima-versione` (non pubblicato, niente cambio di versione)
+
+1. **Chiavetta senza etichetta** (commit `74eb082`), in `config/initramfs-init`:
+   - se l'etichetta `HACKMATE_LIVE` non si trova, cerca su `/dev/sd* /dev/sr* /dev/vd* /dev/nvme*n* /dev/mmcblk*`;
+   - monta in sola lettura (iso9660/vfat/ext4) su `/run/live/probe` e cerca il file del sistema (`$SQUASH_REL`);
+   - nel messaggio d'errore il consiglio è balenaEtcher o Rufus in modalità DD, non Ventoy.
+
+   Nasce dall'errore di un amico: «HACKMATE_LIVE non trovata dopo 45 s», chiavetta fatta con Rufus in modalità ISO
+   o con Ventoy. **Da provare** in una macchina virtuale con una chiavetta FAT32 stile Rufus prima di pubblicare.
+2. **Kext già nella cache di HackMate** (commit `c987d5e`):
+   - `scripts/semina-kext.py`, chiamato dalla fase 2 (`scripts/02-install-hackmate.sh`) dentro il rootfs, usa le
+     funzioni di HackMate stesso (`kexts.download_kexts` per tutto `DB`, AirportItlwm per ogni versione,
+     `fetch_opencore`);
+   - riempie `/root/.hackmate/cache/{gh_release,kexts,opencore}`;
+   - all'uso HackMate prova comunque GitHub. Se la rete cade o arriva il «rate limit» (60 richieste l'ora senza
+     token), ripiega da solo sui file inclusi: lo fa già il suo `_get_latest_release` con i metadati vecchi;
+   - il token: `build-iso.yml` passa `GITHUB_TOKEN: ${{ github.token }}` con `sudo --preserve-env=GITHUB_TOKEN`;
+     `build.sh` lo scrive solo nell'ambiente del builder e la fase 2 lo dà solo al comando, mai su disco nella live;
+   - documentato in `docs/limitazioni.md` e `limitations.md`.
+
+   Nasce da un amico a cui, installando Sequoia, mancavano Lilu.kext e VoodooPS2Controller.kext (rete caduta o
+   limite di GitHub). Build di prova dal ramo: run **50860398945** (`build-iso`, solo artifact). Da controllare nel
+   registro: righe «kext pronti», «non scaricato» e «cache: ... MiB».
+
+---
+
+## 4. Domande degli amici a cui si è già risposto
+
+- **Dell Latitude 5285:**
+  - i5-7300U, HD 620 (5916, già nell'elenco KBL di Tahoe), schermo eDP;
+  - Wi-Fi Intel 8265 non supportato da Anathema: serve un adattatore Ethernet USB-C;
+  - nel BIOS va messo AHCI.
+  - Consiglio: oggi meglio Tahoe con HackMate.
+- **AMD Ryzen 5950X + RX 6800 XT:**
+  - su HackMate con Tahoe va bene (Navi21 0x73BF è supportata);
+  - per macOS 27 non ci sono driver AMD;
+  - nella KDK di Tahoe ci sono AMDRadeonX6000, framebuffer, HWServices con X6800, AMDSupport ecc. e il controllo a
+    tavolino dà 0 simboli mancanti (`kernel_simboli.py` con il 4° argomento, elenco dei driver).
+  - Una scheda AMD non si può simulare. È lavoro futuro.
+- **Errore di avvio della chiavetta:** riscriverla con balenaEtcher o Rufus DD, usare una porta USB-A, e da una shell
+  provare `blkid`.
+- **Kext mancanti su Sequoia:** riaprire HackMate, usare il cavo, aspettare un'ora per il limite di GitHub. La
+  soluzione stabile è quella del § 3.6.
+- **NUC8 e HD 530 (i5-6600 da fisso, monitor sull'HDMI):** vedi § 3.3. Desktop o portatile cambia la piattaforma
+  (0x59120000 da fisso, 0x59160000 da portatile, con l'eDP).
+
+---
+
+## 5. Cosa resta da fare (in ordine di priorità)
+
+1. **Run in corso da controllare:**
+   - `50842167900`: copia beta1 (§ 3.5);
+   - `50860398945`: build ISO con i kext, ramo `prossima-versione`;
+   - (`50861482220`, Metal fase 2a: finito, vedi § 3.4.)
+2. **Metal fase 2**, dopo la 2a:
+   - chiudere i due punti aperti della fase 2a (§ 3.4);
+   - scrivere l'adattatore Objective-C per i 12 metodi;
+   - mettere i pezzi nel volume di sistema della copia;
+   - togliere fix39 e fix65 quando c'è la grafica Intel;
+   - provare nel simulatore: contare i comandi 3D e i client IGAccel.
+
+   Gli appunti di `metal/adapter` di hao servono qui.
+3. **Driver Intel nella guida della live:** varianti NUC8, Skylake da fisso e KBL da portatile (0x59160000, eDP da
+   provare nel simulatore), uscita HDMI automatica da `hdmi_outputs`, opzione rete (`M27_NET`).
+4. **Passaggio a beta1** (§ 3.5, punto 3).
+5. **Prossima versione:** provare la chiavetta senza etichetta. Poi, quando il proprietario lo chiede, unire
+   `prossima-versione` in `main`, alzare `HML_VERSION` e dargli il link della release.
+6. **AMD (futuro):** prova di collegamento dei kext AMD con il `kcbuild` di Anathema, riusando lo strumento della
+   parte Metal.
+
+---
+
+## 6. Lavorare in due sessioni in parallelo
+
+- Prima di iniziare: `git fetch` e `git log origin/main origin/prossima-versione`, per vedere cosa ha fatto l'altra
+  sessione.
+- Dividersi i pezzi: per esempio una sessione su Metal (§ 5.2), l'altra sulla guida e sulla prossima versione
+  (§ 5.3 e 5.5). Lo stesso file non va toccato da tutte e due.
+- Commit piccoli e `git pull --rebase` prima di ogni `push`.
+- Ogni run lanciato va scritto qui, con il numero e lo scopo, così l'altra sessione non lo rilancia.
+- Quando si chiude un pezzo, si aggiorna questo file nello stesso commit.
