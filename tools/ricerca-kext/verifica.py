@@ -21,7 +21,18 @@ import urllib.request
 import zipfile
 
 
-def get(url, api=False):
+def get(url, api=False, tentativi=3):
+    import time
+    for n in range(tentativi):
+        try:
+            return _get(url, api)
+        except urllib.error.HTTPError as e:
+            if e.code not in (502, 503, 504, 429) or n == tentativi - 1:
+                raise
+            time.sleep(10 * (n + 1))
+
+
+def _get(url, api=False):
     h = {"User-Agent": "hml-verifica-kext"}
     if api:
         h["Accept"] = "application/vnd.github+json"
@@ -97,6 +108,13 @@ def prova_file(etichetta, url, nome_salvato):
         return False
     try:
         buoni, apple = esamina_zip(dati)
+        if not (buoni or apple):
+            # Zip dentro lo zip (per esempio gli Artifacts.zip di ChefKiss): si guardano anche quelli.
+            z = zipfile.ZipFile(io.BytesIO(dati))
+            for interno in [n for n in z.namelist() if n.lower().endswith(".zip")]:
+                print(f"    zip interno: {interno}")
+                b2, a2 = esamina_zip(z.read(interno))
+                buoni, apple = buoni or b2, apple or a2
     except zipfile.BadZipFile as e:
         print(f"    zip rotto: {e}")
         return False
