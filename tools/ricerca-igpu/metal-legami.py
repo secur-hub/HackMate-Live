@@ -125,20 +125,26 @@ def main():
     a = ap.parse_args()
     data = open(a.dylib, "rb").read()
     segs, secs = segments(data)
-    lo = min(s[1] for s in segs if s[0] != "__LINKEDIT")
-    hi = max(s[1] + s[2] for s in segs if s[0] != "__LINKEDIT")
-    print(f"immagine: {lo:#x}-{hi:#x}, segmenti: " + ", ".join(f"{s[0]} {s[2] // 1024} KiB" for s in segs))
+    # nella cache i segmenti di un'immagine stanno lontani fra loro: si conta per segmento, non da min a max
+    ranges = [(s[1], s[1] + s[2]) for s in segs if s[0] != "__LINKEDIT"]
+    mine = lambda x: any(a <= x < b for a, b in ranges)
+    print("segmenti: " + ", ".join(f"{s[0]} {s[1]:#x} {s[2] // 1024} KiB" for s in segs))
     print("sezioni di collegamento: " + ", ".join(f"{s[0]},{s[1]} {s[3]} byte" for s in secs
                                                     if s[1] in ("__stubs", "__got", "__la_symbol_ptr", "__auth_got",
                                                                 "__stub_helper", "__auth_stubs", "__const")))
     c = Cache(a.cache)
     print(f"cache: {c.magic}, {len(c.maps)} mappe")
-    ptrs = c.pointers_in(lo, hi)
+    ptrs = []
+    for s in segs:
+        if s[0].startswith("__DATA") or s[0].startswith("__AUTH"):
+            ptrs += c.pointers_in(s[1], s[1] + s[2])
     vers = sorted({str(p[2]) for p in ptrs})
-    inside = sum(1 for p in ptrs if p[1] and lo <= p[1] < hi)
-    outside = sum(1 for p in ptrs if p[1] and not lo <= p[1] < hi)
+    inside = sum(1 for p in ptrs if p[1] and mine(p[1]))
+    outside = sum(1 for p in ptrs if p[1] and not mine(p[1]))
     print(f"puntatori nei dati (slide info {', '.join(vers) or '-'}): {len(ptrs)}; dentro l'immagine (rebase) "
           f"{inside}; verso altre immagini (bind) {outside}; nulli o non letti {len(ptrs) - inside - outside}")
+    ext = {p[1] for p in ptrs if p[1] and not mine(p[1])}
+    print(f"indirizzi diversi fuori dall'immagine (simboli da trovare per i bind): {len(ext)}")
     try:
         import capstone
     except ImportError:
@@ -147,6 +153,7 @@ def main():
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
     md.detail = True
     calls_out = calls_stub = rip_out = 0
+    call_targets, rip_targets = set(), set()
     stubs = [s for s in secs if s[1] in ("__stubs", "__auth_stubs")]
     for sg, sn, addr, size, off in secs:
         if sn != "__text":
@@ -155,17 +162,20 @@ def main():
         for ins in md.disasm(code, addr):
             if ins.mnemonic in ("call", "jmp") and ins.operands and ins.operands[0].type == capstone.x86.X86_OP_IMM:
                 t = ins.operands[0].imm
-                if not lo <= t < hi:
+                if not mine(t):
                     calls_out += 1
+                    call_targets.add(t)
                 elif any(s[2] <= t < s[2] + s[3] for s in stubs):
                     calls_stub += 1
             for op in ins.operands:
                 if op.type == capstone.x86.X86_OP_MEM and op.mem.base == capstone.x86.X86_REG_RIP:
                     t = ins.address + ins.size + op.mem.disp
-                    if not lo <= t < hi:
+                    if not mine(t):
                         rip_out += 1
+                        rip_targets.add(t)
     print(f"codice: chiamate/salti diretti verso altre immagini {calls_out} (da far passare per ponti nuovi); "
           f"chiamate ai ponti dell'immagine {calls_stub}; accessi RIP-relativi fuori dall'immagine {rip_out}")
+    print(f"destinazioni diverse: chiamate {len(call_targets)}, accessi RIP-relativi {len(rip_targets)}")
 
 
 main()
