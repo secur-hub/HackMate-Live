@@ -144,6 +144,11 @@ HackMate-Live avvia HackMate, non lo sostituisce.
   significa eseguire codice più nuovo di quello che era nella ISO al
   momento della build. Se la nuova versione non parte, la guida propone di
   tornare a quella inclusa; con `hml.noupdate` l'aggiornamento non avviene.
+- **Kext già nella chiavetta**: i kext e OpenCore che HackMate scarica da
+  GitHub sono già nella sua cache, presi al momento della build. HackMate
+  prova comunque le versioni più recenti; se la rete cade o GitHub risponde
+  "rate limit" (60 richieste l'ora senza account), usa quelli inclusi, che
+  possono essere di qualche settimana più vecchi.
 - **Schermate in inglese e non sempre lineari**: l'elenco delle chiavette
   di HackMate non si aggiorna da solo (per questo la guida fa scegliere la
   chiavetta *prima*), e la conferma finale richiede di scrivere una frase

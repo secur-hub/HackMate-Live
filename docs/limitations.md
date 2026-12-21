@@ -140,6 +140,11 @@ HackMate-Live starts HackMate; it does not replace it.
   running code newer than what was in the ISO at build time. If the new
   version does not start, the guide offers to go back to the bundled one;
   with `hml.noupdate` no update takes place.
+- **Kexts already on the stick**: the kexts and OpenCore that HackMate
+  downloads from GitHub are already in its cache, taken at build time.
+  HackMate still tries the latest versions; if the network drops or GitHub
+  answers "rate limit" (60 requests an hour without an account), it uses the
+  bundled ones, which may be a few weeks older.
 - **Screens that are not always linear**: HackMate's stick list does not
   refresh by itself (that is why the guide makes you choose the stick
   *beforehand*), and the final confirmation requires typing a phrase
