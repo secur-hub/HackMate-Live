@@ -651,9 +651,11 @@ class Script(unittest.TestCase):
         for phase in ("strumenti", "completa", "scrivi"):
             self.assertIn(phase, text)
         workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/anathema-prova.yml").read_text()
-        self.assertIn(f"ANATHEMA_REV: {hana.ANATHEMA_REV}", workflow, "live and CI build the same version")
+        line = next(l for l in workflow.splitlines() if l.strip().startswith("ANATHEMA_REV:"))
+        self.assertIn(f"'{hana.ANATHEMA_REV}'", line, "live and CI build the same version (unless «versione» is given)")
         self.assertTrue((LIB / f"anathema/m27src-{hana.ANATHEMA_REV[:7]}.Cargo.lock").is_file())
-        for patch in (LIB / "anathema/patches").glob("*.patch"):
+        self.assertTrue(list((LIB / f"anathema/patches/{hana.ANATHEMA_REV[:7]}").glob("*.patch")), "patches per version")
+        for patch in (LIB / "anathema/patches").glob("*/*.patch"):
             self.assertIn("diff --git", patch.read_text())
 
 

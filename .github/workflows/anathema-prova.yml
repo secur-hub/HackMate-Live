@@ -38,6 +38,10 @@ on:
         description: "Solo per «completa»: conserva una copia cifrata (segreto CHIAVE_PERSONALE) dei programmi ricompilati e del risultato finale (90 giorni, li cancelli tu)"
         type: boolean
         default: false
+      versione:
+        description: "Commit del codice ufficiale da usare al posto di quello fissato (per provare una versione nuova prima di passarci; vuoto = quello fissato). Per esempio 9a5310c95e9ec7d8efaacf913426f472496748a1 = v0.1.0-beta1, con macOS 27.3 26C62"
+        type: string
+        default: ""
       riusa_programmi_da:
         description: "Solo con copia_personale: numero di una prova precedente di cui riusare i programmi ricompilati cifrati (salta le ~3 ore del passo 40)"
         type: string
@@ -56,8 +60,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     env:
-      # Versione fissata del codice ufficiale (summythq/anathema): si cambia solo dopo averla provata.
-      ANATHEMA_REV: b2e6c1d280551fd15cf06b167862e342ffa04d5a
+      # Versione fissata del codice ufficiale (summythq/anathema): si cambia solo dopo averla provata (con «versione»).
+      ANATHEMA_REV: ${{ github.event.inputs.versione || 'b2e6c1d280551fd15cf06b167862e342ffa04d5a' }}
       FASE: ${{ github.event.inputs.fase || 'strumenti' }}
       COPIA: ${{ github.event.inputs.fase == 'completa' && github.event.inputs.copia_personale == 'true' && 'si' || 'no' }}
       RIUSA: ${{ github.event.inputs.fase == 'completa' && github.event.inputs.copia_personale == 'true' && github.event.inputs.riusa_programmi_da || '' }}

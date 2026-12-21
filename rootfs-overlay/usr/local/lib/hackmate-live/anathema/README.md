@@ -19,13 +19,18 @@ strada sperimentale che lavora sul disco fisso.
   la compilazione con `--locked` si ferma, anche nella loro pipeline. Questo file aggiunge solo le
   versioni richieste: 35 su 36 sono quelle già fissate nel `Cargo.lock` principale del progetto,
   l'unica in più è `autocfg 1.5.2` (usato solo durante la compilazione).
+- `m27src-9a5310c.Cargo.lock` — lo stesso per v0.1.0-beta1 (9a5310c, macOS 27.3 26C62 con il KDK 26C60): il
+  `Cargo.lock` ufficiale ha ancora una riga in più (`windows-sys` fra le dipendenze di un pacchetto) e con `--locked`
+  la compilazione si ferma; qui quella riga è tolta, nient'altro cambia.
 
 Il workflow `.github/workflows/anathema-prova.yml` esegue la fase `strumenti` a ogni modifica di
 questa cartella; la fase `completa` si avvia a mano dalla scheda Actions. Vengono caricati solo i
 registri di testo e gli strumenti compilati: nessun file Apple.
 
-- `patches/` — correzioni al codice ufficiale che non sono ancora state accolte lì. Lo script le applica
-  dopo aver scaricato il codice; ognuna spiega perché e da dove viene:
+- `patches/<versione>/` — correzioni al codice ufficiale che non sono ancora state accolte lì, una cartella per
+  versione (le prime 7 cifre di `ANATHEMA_REV`). Lo script le applica dopo aver scaricato il codice; ognuna spiega
+  perché e da dove viene. In `9a5310c/` (v0.1.0-beta1) resta solo la 03: la 01 e la 02 sono state risolte dagli
+  autori (i blocchi non compressi si leggono sul posto; il passo 20 senza Tahoe). In `b2e6c1d/`:
   - `01-udif-blocchi-giganti.patch`: `SharedSupport.dmg` di macOS 27.3 contiene un blocco non compresso
     da 13 GiB che `anathema-media` caricava tutto in memoria, così l'estrazione (passo 05) veniva uccisa
     anche con 15 GB di RAM (provato su GitHub). Da tejaskhanna989/anathema_unofficial_installer (MIT).

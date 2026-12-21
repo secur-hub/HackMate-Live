@@ -26,7 +26,7 @@ if [ ! -d "$W/src/.git" ]; then
 fi
 git -C "$W/src" fetch -q --depth 1 origin "$REV"
 git -C "$W/src" -c advice.detachedHead=false checkout -q -f FETCH_HEAD
-for pt in /hml/patches/*.patch; do
+for pt in /hml/patches/"${REV:0:7}"/*.patch; do
 	[ -f "$pt" ] || continue
 	git -C "$W/src" apply "$pt" && echo "patch: $(basename "$pt")"
 done
@@ -42,8 +42,10 @@ AM=$W/src/target/release/anathema-media
 log "intestazioni del kernel (SDK di Apple)"
 [ -d "$W/sdk/MacOSX.sdk" ] || python3 -I tools/m27/kext/fetch_kernel_headers.py --accept-license --dest "$W/sdk"
 
-log "KDK di macOS 27.3 beta (26C5056a) e di Tahoe (25G342)"
-for b in 26C5056a 25G342; do
+# il KDK del kernel della copia (builds.conf della versione di Anathema; prima di quel file la beta 26C5056a)
+K27=$(sed -n 's/^M27_KDK_BUILD=//p' tools/m27/r273/pipeline/builds.conf 2>/dev/null); K27=${K27:-26C5056a}
+log "KDK di macOS 27.3 ($K27) e di Tahoe (25G342)"
+for b in $K27 25G342; do
 	if [ ! -d "$W/kdk/k_$b/kdk_files/System" ]; then
 		"$AM" kdk fetch "$b" --out "$W/kdk" | tail -1
 		dmg=$(ls "$W/kdk"/*"_$b.dmg")

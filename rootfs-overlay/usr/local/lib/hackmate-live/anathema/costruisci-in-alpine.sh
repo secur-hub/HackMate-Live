@@ -236,7 +236,8 @@ log "$(cd "$SRC" && rustc --version) / $(clang --version | head -1)"
 cd "$SRC"
 # Correzioni al codice ufficiale che non sono ancora lì (patches/*.patch, ciascuna spiega perché).
 # Una patch già applicata (ripresa dopo un'interruzione) si riconosce e si salta.
-for pt in "$(cd "$(dirname "$0")" && pwd)"/patches/*.patch; do
+# Le patch sono per versione: patches/<prime 7 cifre di ANATHEMA_REV>/.
+for pt in "$(cd "$(dirname "$0")" && pwd)"/patches/"${ANATHEMA_REV:0:7}"/*.patch; do
 	[ -f "$pt" ] || continue
 	if git apply --check "$pt" 2>/dev/null; then git apply "$pt" && log "patch applicata: $(basename "$pt")"
 	elif git apply --reverse --check "$pt" 2>/dev/null; then log "patch già presente: $(basename "$pt")"
@@ -317,11 +318,16 @@ segna() { : >"$M/.fatto-$1"; }
 passo sdk-intestazioni tenta python3 -I "$SRC/tools/m27/kext/fetch_kernel_headers.py" --accept-license --dest "$M/sdk"
 # il KDK si estrae una volta sola: «kdk extract» rifiuta una cartella non vuota, quindi a una ripresa lo si salta,
 # e un'estrazione interrotta a metà (cartella piena ma senza il segno) si rifà da zero
+# il KDK (kernel e driver) che vuole questa versione: tools/m27/r273/pipeline/builds.conf (M27_KDK_BUILD, da
+# Anathema v0.1.0-beta1: 26C60 per macOS 27.3 26C62); le versioni prima di quel file usavano la beta 26C5056a
+KDKB=$(sed -n 's/^M27_KDK_BUILD=//p' "$SRC/tools/m27/r273/pipeline/builds.conf" 2>/dev/null)
+export KDKB=${KDKB:-26C5056a}
+log "KDK $KDKB, sistema $(sed -n 's/^M27_BUILD=//p' "$SRC/tools/m27/r273/pipeline/builds.conf" 2>/dev/null || echo 26C5056a)"
 if fatto kdk; then
 	log "kdk già pronto"
 else
-	passo kdk tenta bash -c 'rm -rf "$KDK_DIR/k_26C5056a/kdk_files" && dmg=$("$ANATHEMA_MEDIA" kdk fetch 26C5056a --out "$KDK_DIR") && \
-		"$ANATHEMA_MEDIA" kdk extract "$dmg" "$KDK_DIR/k_26C5056a/kdk_files" && rm -f "$dmg"'
+	passo kdk tenta bash -c 'rm -rf "$KDK_DIR/k_$KDKB/kdk_files" && dmg=$("$ANATHEMA_MEDIA" kdk fetch "$KDKB" --out "$KDK_DIR") && \
+		"$ANATHEMA_MEDIA" kdk extract "$dmg" "$KDK_DIR/k_$KDKB/kdk_files" && rm -f "$dmg"'
 	segna kdk
 fi
 spazio
