@@ -55,8 +55,9 @@ class Esportazioni:
         return nomi
 
 
-def controlla_llvm(dylib):
-    """Controlli che si possono fare su Linux con llvm-objdump."""
+def controlla_llvm(dylib, segmenti=None):
+    """Controlli che si possono fare su Linux con llvm-objdump. SEGMENTI: {"NOME@0xINDIRIZZO": dimensione} dal
+    rapporto di cache-dylib; meglio delle sezioni, perché alcune intestazioni di sezione possono essere tolte."""
     righe = []
 
     def conta(*opz):
@@ -79,8 +80,12 @@ def controlla_llvm(dylib):
         n = "?" if out is None else sum(1 for r in out.splitlines() if re.match(r"^\s*__\w+\s+__\w+", r))
         righe.append(f"    {nome} letti da llvm: {n}" + (f" ({err})" if err else ""))
     # Ogni accesso RIP-relativo del codice deve cadere dentro la libreria.
-    out, err = conta("--section-headers")
     segs = []
+    for chiave, dim in (segmenti or {}).items():
+        nome, _, ind = chiave.partition("@")
+        if nome != "__LINKEDIT":
+            segs.append((int(ind, 16), int(ind, 16) + dim))
+    out, err = (None, None) if segs else conta("--section-headers")
     if out:
         for m in re.finditer(r"^\s*\d+\s+(\S+)\s+([0-9a-f]+)\s+([0-9a-f]+)", out, re.M):
             ini, dim = int(m[3], 16), int(m[2], 16)
@@ -174,7 +179,7 @@ def main():
                 if len(mancanti) > 25:
                     print(f"      ... e altri {len(mancanti) - 25}")
             print("  controlli su Linux:")
-            for r in controlla_llvm(str(dest)):
+            for r in controlla_llvm(str(dest), rec["stats"].get("segments")):
                 print(r)
             riassunto.append((nome, "ricostruito", manca_tot))
     finally:
