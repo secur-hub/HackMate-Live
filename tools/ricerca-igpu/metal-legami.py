@@ -178,4 +178,5 @@ def main():
     print(f"destinazioni diverse: chiamate {len(call_targets)}, accessi RIP-relativi {len(rip_targets)}")
 
 
-main()
+if __name__ == "__main__":
+    main()

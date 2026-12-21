@@ -109,6 +109,19 @@ jobs:
           /work/venv/bin/python -I tools/ricerca-igpu/metal-legami.py --dylib "$d" --cache "$c" | tee -a /work/rapporto-metal-fase1.txt
           "$IPSW" dyld --help 2>&1 | sed -n '/Available Commands/,/Flags/p' | head -60
 
+      - name: Metal fase 1c - i nomi dei legami esterni, e se ci sono in macOS 27
+        run: |
+          d=$(find /work/pezzi/estratto -type f | head -1)
+          c=$(ls /work/tahoe/cryptex-x86/System/Library/dyld/dyld_shared_cache_x86_64h 2>/dev/null || ls /work/tahoe/cryptex-x86/System/Library/dyld/dyld_shared_cache_x86_64)
+          c27=/work/m27/cryptex-rosetta/System/Library/dyld/dyld_shared_cache_x86_64
+          t0=$(date +%s)
+          "$IPSW" dyld extract "$c" --all --output /work/albero-tahoe >/dev/null 2>&1 || echo "estrazione di Tahoe con errori"
+          "$IPSW" dyld extract "$c27" --all --output /work/albero-27 >/dev/null 2>&1 || echo "estrazione di macOS 27 con errori"
+          echo "alberi estratti in $(( $(date +%s) - t0 )) s: $(find /work/albero-tahoe -type f | wc -l) e $(find /work/albero-27 -type f | wc -l) file"; df -h /work | tail -1
+          python3 -I tools/ricerca-igpu/metal-nomi.py --dylib "$d" --cache "$c" --tree /work/albero-tahoe \
+            --tree27 /work/albero-27 --json /work/pezzi/legami.json | tee -a /work/rapporto-metal-fase1.txt
+          rm -rf /work/albero-tahoe /work/albero-27
+
       - name: Pezzi estratti, cifrati (per la fase 2)
         env:
           CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
