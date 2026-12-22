@@ -224,7 +224,8 @@ def metodi_objc(m):
 # nome, base); ("ind", indirizzo); ("fn", nome); ("sel", s); ("str", s); ("classe", nome); ("ivoff", nome);
 # ("sp", n) indirizzo nella pila; ("bit", v, maschera); ("esito", testo) il risultato di un confronto;
 # ("calc", v) ricavato da v; ("ptr", base, n) indirizzo base+n; ("locale", n) variabile della pila di cui non si sa
-# nulla; ("uscita", posizione, funzione, dettagli, n, byte) byte +n della struttura riempita dal kernel. None = non si sa.
+# nulla; ("uscita", posizione, funzione, dettagli, n, byte) byte +n della struttura riempita dal
+# kernel; ("oppure", (v, ...)) uno di questi, secondo la strada percorsa. None = non si sa.
 NOME = re.compile(r"^[\w.$:+\-/,@%#]{1,120}$")
 
 
@@ -258,6 +259,8 @@ def descrivi(v, livello=0):
         return f"variabile locale {v[1]:+#x}"
     if t == "ptr":
         return f"indirizzo di [{descrivi(v[1], livello + 1)}]+{v[2]:#x}"
+    if t == "oppure":
+        return " oppure ".join(descrivi(x, livello + 1) for x in v[1])
     if t == "calc":
         return f"un valore calcolato da {descrivi(v[1], livello + 1)}"
     if t == "bit":
@@ -279,13 +282,25 @@ class Stato:
         return Stato(self.reg, self.pila, self.confronto)
 
     def unisci(self, altro):
-        """Tiene solo ciò su cui i due stati sono d'accordo; dice se è cambiato."""
-        prima = len(self.reg) + len(self.pila)
-        self.reg = {k: v for k, v in self.reg.items() if altro.reg.get(k) == v}
-        self.pila = {k: v for k, v in self.pila.items() if altro.pila.get(k) == v}
-        if self.confronto and self.confronto != altro.confronto:
-            self.confronto, prima = None, -1
-        return len(self.reg) + len(self.pila) != prima
+        """Dopo un incrocio: ciò su cui i due stati concordano, o al massimo tre alternative. Dice se è cambiato."""
+        reg, pila = self._insieme(self.reg, altro.reg), self._insieme(self.pila, altro.pila)
+        confronto = self.confronto if self.confronto == altro.confronto else None
+        cambiato = (reg, pila, confronto) != (self.reg, self.pila, self.confronto)
+        self.reg, self.pila, self.confronto = reg, pila, confronto
+        return cambiato
+
+    @staticmethod
+    def _insieme(uno, due):
+        out = {}
+        for k in uno.keys() & due.keys():
+            a, b = uno[k], due[k]
+            if a == b:
+                out[k] = a
+            elif not isinstance(k, tuple):                            # le aree riempite dal kernel: solo se uguali
+                voci = {x for v in (a, b) for x in (v[1] if v[0] == "oppure" else (v,))}
+                if len(voci) <= 3 and not any("oppure" in repr(x) for x in voci):
+                    out[k] = ("oppure", tuple(sorted(voci, key=repr)))
+        return out
 
     def area(self, base, disp, byte):
         """Il valore letto a base+disp, se sta in una struttura riempita dal kernel (chiavi ("area", base, inizio))."""
@@ -568,6 +583,9 @@ class Analizzatore:
             v = st.pila.get(lung[1])
             if v and v[0] == "k":
                 out.append(f"byte in uscita {v[1] & 0xFFFFFFFF:#x}")
+        dove = self.argomento(st, USCITE[nome][0])
+        if dove and dove != ("k", 0):
+            out.append("uscita in " + (f"pila {dove[1]:+#x}" if dove[0] == "sp" else descrivi(dove)))
         return ", " + ", ".join(out) if out else ""
 
     def _riempi(self, pos, nome, st):
@@ -719,7 +737,7 @@ class Funzione:
     def __init__(self, an, inizio, nome, blocchi, ignoti):
         self.an, self.inizio, self.nome, self.blocchi, self.ignoti = an, inizio, nome, blocchi, ignoti
         self.chiamate, self.bivi, self.esiti, self.incompleta = [], [], set(), False
-        self.condizioni, self.finali, self.dettagli = {}, [], {}
+        self.condizioni, self.finali, self.dettagli, self.locali = {}, [], {}, {}
         if blocchi:
             self._valori()
             self._esiti()
@@ -775,6 +793,12 @@ class Funzione:
                             a = self.an.m.u64(a + 16)
                         if a in self.an.insieme:
                             self.riferite.append(a)
+                elif i.id == X.X86_INS_MOV and i.operands[0].type == X.X86_OP_MEM:
+                    base, disp = self.an._base(i, i.operands[0], st)      # che cosa finisce nelle variabili locali
+                    if base and base[0] == "sp":
+                        v = self.an._valore(i, i.operands[1], st)
+                        testo = f"pila {v[1]:+#x}" if v and v[0] == "sp" else descrivi(v)
+                        self.locali.setdefault(base[1] + disp, []).append(f"+{i.address - self.inizio:#x} {testo}")
                 self.an.passo(i, st, self.inizio)
             # il valore restituito, visto da ogni blocco che esce o che porta all'uscita comune
             b, seg = self.blocchi[t]
@@ -949,6 +973,10 @@ def _scrivi_funzione(an, f, livello, scrivi):
     scrivi(f"{r}  bivi decisivi ({len(f.bivi)}): restituisce solo 0 se")
     for p, testo, _ in f.bivi:
         scrivi(f"{r}    +{p:#x} {testo}")
+    ignote = re.findall(r"variabile locale ([-+]0x[0-9a-f]+)", " ".join(testo for _, testo, _ in f.bivi))
+    for n in sorted({int(x, 16) for x in ignote}):
+        da = "; ".join(f.locali.get(n, ["niente di riconosciuto"]))
+        scrivi(f"{r}    dove la variabile locale {n:+#x} riceve: {da}")
 
 
 def main():
