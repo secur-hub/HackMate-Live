@@ -169,6 +169,26 @@ La rete Intel (I217/I218/I219 e 82574L) funziona con `M27_NET=1` (AnathemaGbE di
 - Il risultato va in `doc["hdmi_outputs"]` e nel rapporto. Traduzioni in `i18n_en.py`, 5 test in
   `tests/test_hwprobe_igpu.py`.
 
+**Driver Intel nella guida (22/12, ramo `guida/driver-intel`, da `prossima-versione`):** scritto, **mai eseguito per
+intero** (né ISO, né simulatore, né PC vero).
+- Pulsante «Driver Intel» nella schermata di Anathema (`guide.py`) quando macOS 27 è pronto e la grafica è conosciuta:
+  aggiungi i driver, aggiungi anche la rete, oppure togli. Vuole AGREE.
+- `hwprobe/igpu.py`, `tahoe_driver()`:
+  - 3EA5 non portatile → `cfl`, piattaforma del driver (provato nel simulatore);
+  - 1912 da fisso → `skl`, 59120000, HDMI da `hdmi_outputs` (provato nel simulatore); 5912 uguale, mai provato;
+  - portatili 5916, 1916, 191B, 191E, 1926, 1927 → `skl`, 59160000, senza HDMI: **mai provati**, la guida lo dice.
+- `hmlanathema.py`: `intel_plan`, `intel_state`, `start_intel` (vuole 12 GB liberi nell'area: è una stima),
+  `remove_intel`.
+- `costruisci-in-alpine.sh intel` lancia `chiavetta-intel.sh`, che resta in `tools/ricerca-igpu` con `HMLGraficaIntel`:
+  `scripts/03-configure-autostart.sh` li copia nella ISO. Una modifica lì vale per la live e per `prova-igpu-macos`.
+- `chiavetta-intel.sh` ora si può fermare e riprendere (segni `.fatto-*` in `/work/kci`), riusa il KDK di macOS 27 di
+  una costruzione completa e accetta `HML_RICERCA`.
+- Rete: con la beta1 `M27_NET=1` compila **AnathemaEM**, non più AnathemaGbE (che ora vuole `M27_NET_GBE=1`). Copre
+  anche I210, I211, I350, 82576; l'elenco è `ETHERNET_EM` in `igpu.py`.
+- Prove su Windows: 19 test nuovi verdi. Gli altri errori sono gli stessi del codice di partenza e dipendono da
+  Windows; la suite completa va eseguita su Linux.
+- Su Windows non lanciare `test_hmlanathema.Area`: crea un file vero da 110 GB.
+
 **Workflow `prova-igpu-macos.yml`**, input:
 - `licenze_apple`, `copia_da` (49830567687), `minuti`;
 - `lspcon`, `schermo`, `argomenti`, `traccia` (no/schermo/gt/tutto);
@@ -392,11 +412,13 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
      Apple) o altri controlli a runtime.
    - Quando il dispositivo nasce: togliere fix39/fix65 (`metal=si`), contare comandi 3D e client IGAccel.
    Gli appunti di `metal/adapter` di hao servono qui.
-3. **Driver Intel nella guida della live:** varianti NUC8, Skylake da fisso e KBL da portatile (0x59160000, eDP da
-   provare nel simulatore), uscita HDMI automatica da `hdmi_outputs`, opzione rete (`M27_NET`).
+3. **Driver Intel nella guida della live:** scritto sul ramo `guida/driver-intel` (§ 3.3). Resta:
+   - test su Linux e ISO (run `51089600192` in corso), poi unione in `prossima-versione`;
+   - una prova di `prova-igpu-macos` con il nuovo `chiavetta-intel.sh`, e una ISO di prova;
+   - KBL da portatile (0x59160000): aggiungere lo schermo eDP al simulatore e provarlo.
 4. **Passaggio a beta1: fatto il 22/12** (§ 3.5). Resta: mettere la copia nuova in Drive/Oracle prima di pubblicare
    la prossima versione della live.
-5. **Versione 1.10:** unita in `main` il 21/12. Il proprietario deve creare la release `v1.10` dal link. Le prossime
+5. **Versione 1.10:** unita in `main` il 21/12. La release `v1.10` è pubblicata. Le prossime
    modifiche alla live che lui chiede «per la prossima» vanno di nuovo su `prossima-versione`, ripartendo da `main`.
 6. **AMD (futuro):** prova di collegamento dei kext AMD con il `kcbuild` di Anathema, riusando lo strumento della
    parte Metal.
@@ -413,6 +435,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | Da quando | Sessione | Lavoro | Run / ramo |
 | --- | --- | --- | --- |
 | 22/12 14:41 | A (questa) | Metal fase 2b: perché `initializeDevice:sharedRef:` rifiuta (§ 3.4c) | run `51085250581`, `main` |
+| 22/12 14:47 | B | Driver Intel nella guida (§ 3.3 e 5.3): `guide.py`, `hmlanathema.py`, `hwprobe/igpu.py`, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`, `scripts/03-configure-autostart.sh` | ramo `guida/driver-intel` (432eb14), run `51089600192` (`build-iso`: test su Linux e ISO, niente da Apple) |
 
 ### Regole
 
