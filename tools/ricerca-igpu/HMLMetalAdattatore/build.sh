@@ -10,6 +10,6 @@ clang -target x86_64-apple-macos13 -O2 -fPIC -fno-stack-protector -ffreestanding
 # file Apple serve per costruirlo.
 lld -flavor darwin -arch x86_64 -dylib -platform_version macos 13.0 13.0 \
 	-install_name /usr/lib/HMLMetalAdattatore.dylib -adhoc_codesign \
-	-o "$out/HMLMetalAdattatore.dylib" "$out/adattatore.o" stub/libSystem.B.tbd stub/libobjc.A.tbd
+	-o "$out/HMLMetalAdattatore.dylib" "$out/adattatore.o" stub/libSystem.B.tbd stub/libobjc.A.tbd stub/IOKit.tbd
 rm -f "$out/adattatore.o"
 echo "HMLMetalAdattatore.dylib: $(wc -c <"$out/HMLMetalAdattatore.dylib") byte"

@@ -177,6 +177,104 @@ static unsigned int porta_acceleratore(void)
 	return IOServiceMatching && IOServiceGetMatchingService ? IOServiceGetMatchingService(0, IOServiceMatching("IOAccelerator")) : 0;
 }
 
+/* ---- Ascolto delle chiamate a IOKit (solo durante la creazione a mano del dispositivo) ---------------------- */
+typedef int kern_return_t;
+extern kern_return_t IOServiceOpen(unsigned int, unsigned int, unsigned int, unsigned int *);
+extern kern_return_t IOConnectCallMethod(unsigned int, unsigned int, const uint64_t *, unsigned int, const void *, size_t,
+					 uint64_t *, unsigned int *, void *, size_t *);
+extern kern_return_t IOConnectCallScalarMethod(unsigned int, unsigned int, const uint64_t *, unsigned int, uint64_t *,
+					       unsigned int *);
+extern kern_return_t IOConnectCallStructMethod(unsigned int, unsigned int, const void *, size_t, void *, size_t *);
+extern void *IORegistryEntryCreateCFProperty(unsigned int, void *, void *, unsigned int);
+extern void *IORegistryEntrySearchCFProperty(unsigned int, const char *, void *, void *, unsigned int);
+
+static int ascolto, righe_ascolto;
+
+static const char *esa(uint64_t v, char *buf)
+{
+	const char *h = "0123456789abcdef";
+	char *p = buf + 18;
+	*p = 0;
+	do { *--p = h[v & 15]; v >>= 4; } while (v && p > buf + 2);
+	*--p = 'x'; *--p = '0';
+	return p;
+}
+
+static void nota(const char *cosa, uint64_t a, uint64_t b, kern_return_t kr)
+{
+	if (!ascolto || righe_ascolto > 200)
+		return;
+	righe_ascolto++;
+	char b1[20], b2[20], b3[20], riga[96];
+	const char *pa = esa(a, b1), *pb = esa(b, b2), *pk = esa((uint64_t)(unsigned int)kr, b3);
+	size_t n = 0;
+	const char *parti[] = {" ", pa, " ", pb, " -> ", pk};
+	for (int i = 0; i < 6; i++)
+		for (const char *t = parti[i]; *t && n < sizeof riga - 1; t++) riga[n++] = *t;
+	riga[n] = 0;
+	scrivi("  IOKit ", cosa, riga);
+}
+
+static kern_return_t my_IOServiceOpen(unsigned int s, unsigned int t, unsigned int tipo, unsigned int *c)
+{
+	kern_return_t kr = IOServiceOpen(s, t, tipo, c);
+	nota("IOServiceOpen tipo", tipo, c ? *c : 0, kr);
+	return kr;
+}
+static kern_return_t my_IOConnectCallMethod(unsigned int c, unsigned int sel, const uint64_t *in, unsigned int nin,
+					    const void *ins, size_t nins, uint64_t *out, unsigned int *nout, void *outs,
+					    size_t *nouts)
+{
+	kern_return_t kr = IOConnectCallMethod(c, sel, in, nin, ins, nins, out, nout, outs, nouts);
+	nota("CallMethod selettore", sel, nins, kr);
+	return kr;
+}
+static kern_return_t my_IOConnectCallScalarMethod(unsigned int c, unsigned int sel, const uint64_t *in, unsigned int nin,
+						  uint64_t *out, unsigned int *nout)
+{
+	kern_return_t kr = IOConnectCallScalarMethod(c, sel, in, nin, out, nout);
+	nota("CallScalarMethod selettore", sel, nin, kr);
+	return kr;
+}
+static kern_return_t my_IOConnectCallStructMethod(unsigned int c, unsigned int sel, const void *ins, size_t nins, void *outs,
+						  size_t *nouts)
+{
+	kern_return_t kr = IOConnectCallStructMethod(c, sel, ins, nins, outs, nouts);
+	nota("CallStructMethod selettore", sel, nins, kr);
+	return kr;
+}
+static const char *testo_cf(void *cf, char *buf, int n);
+static void *my_IORegistryEntryCreateCFProperty(unsigned int e, void *k, void *a, unsigned int o)
+{
+	void *v = IORegistryEntryCreateCFProperty(e, k, a, o);
+	if (ascolto && righe_ascolto <= 200) {
+		char buf[128];
+		righe_ascolto++;
+		scrivi("  IOKit proprietà ", testo_cf(k, buf, sizeof buf), v ? " trovata" : " NON trovata");
+	}
+	return v;
+}
+static void *my_IORegistryEntrySearchCFProperty(unsigned int e, const char *piano, void *k, void *a, unsigned int o)
+{
+	void *v = IORegistryEntrySearchCFProperty(e, piano, k, a, o);
+	if (ascolto && righe_ascolto <= 200) {
+		char buf[128];
+		righe_ascolto++;
+		scrivi("  IOKit cerca proprietà ", testo_cf(k, buf, sizeof buf), v ? " trovata" : " NON trovata");
+	}
+	return v;
+}
+
+#define INTERPONI(nuova, vecchia) \
+	__attribute__((used)) static const struct { const void *n, *v; } interponi_##vecchia \
+		__attribute__((section("__DATA,__interpose"))) = {(const void *)&nuova, (const void *)&vecchia};
+INTERPONI(my_IOServiceOpen, IOServiceOpen)
+INTERPONI(my_IOConnectCallMethod, IOConnectCallMethod)
+INTERPONI(my_IOConnectCallScalarMethod, IOConnectCallScalarMethod)
+INTERPONI(my_IOConnectCallStructMethod, IOConnectCallStructMethod)
+INTERPONI(my_IORegistryEntryCreateCFProperty, IORegistryEntryCreateCFProperty)
+INTERPONI(my_IORegistryEntrySearchCFProperty, IORegistryEntrySearchCFProperty)
+
 /* Sul thread principale di WindowServer: Metal e SkyLight lo pretendono. */
 static void diagnosi_principale(void *x)
 {
@@ -203,7 +301,10 @@ static void diagnosi_principale(void *x)
 		if (!porta)
 			continue;
 		id o = ((msg0)objc_msgSend)((id)c, sel_registerName("alloc"));
+		righe_ascolto = 0;
+		ascolto = 1;
 		id d = o ? ((id (*)(id, SEL, unsigned int))objc_msgSend)(o, init, porta) : 0;
+		ascolto = 0;
 		if (!d) {
 			scrivi("  initWithAcceleratorPort: ha restituito nil", "", "");
 			continue;
