@@ -93,7 +93,7 @@ class Analisi(ma.Analizzatore):
                     base, disp = self._base(i, op, st)
                     if base is None:                                      # lettura con un indice: tabella o vettore
                         pezzi = [st.reg.get(self.famiglia.get(i.reg_name(r))) for r in (op.mem.base, op.mem.index) if r]
-                        vs.append(("indice", op.mem.disp, *pezzi))
+                        vs.append(("indice", op.mem.disp, op.size, op.mem.scale, *pezzi))
                     else:
                         vs.append(self._valore(i, op, st))
                 elif n or len(i.operands) == 1 or i.id not in self.MOSSE:
@@ -365,6 +365,17 @@ class Ricerca:
         self.scrivi("  letture da registri o campi lontani:")
         for pos, v in self.letture(f):
             self.scrivi(f"  +{pos:#x} {self.dice(v)}")
+        self.scrivi("  letture con indice (tutte, anche nei cicli srotolati):")
+        for t in sorted(f.ingressi):
+            for i in f.blocchi[t][0]:
+                for v in self.an.origini.get(i.address, []):
+                    if v[0] == "indice":
+                        self.scrivi(f"  +{i.address - f.inizio:#x} {self.origine(v)}")
+        self.scrivi("  scritture nella pila (valori riconosciuti):")
+        for dove, righe in sorted(f.locali.items()):
+            for riga in righe:
+                if "campo" in riga or "risultato" in riga:
+                    self.scrivi(f"  pila {dove:+#x}: {re.sub(r'__Z[0-9A-Za-z_]+', lambda m: corto(m[0]), riga)}")
         self.scrivi("  scritture fuori dalla pila:")
         ignoti = []
         for pos, base, disp, byte, v in scr[:120]:
@@ -394,7 +405,8 @@ class Ricerca:
     def origine(self, v):
         if v[0] != "indice":
             return self.dice(v)
-        return f"lettura con indice +{v[1]:#x} da " + " e ".join(self.dice(x) for x in v[2:])
+        pezzi = [f"pila {x[1]:+#x}" if x and x[0] == "sp" else self.dice(x) for x in v[4:]]
+        return f"lettura con indice di {v[2]} byte, passo {v[3]}, a {v[1]:+#x} da " + " e ".join(pezzi)
 
     def quali(self, f, v, ignoti):
         """« #posizione» dei valori calcolati dentro V, e li mette in coda per spiegarli."""
