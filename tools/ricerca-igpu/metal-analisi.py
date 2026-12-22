@@ -263,7 +263,7 @@ def descrivi(v, livello=0):
     if t == "oppure":
         return " oppure ".join(descrivi(x, livello + 1) for x in v[1])
     if t == "calc":
-        return f"un valore calcolato da {descrivi(v[1], livello + 1)}"
+        return "un valore calcolato da " + " e ".join(descrivi(x, livello + 1) for x in v[1:])
     if t == "bit":
         return f"i bit {v[2]:#x} di {descrivi(v[1], livello + 1)}"
     if t == "sp":
@@ -323,8 +323,13 @@ class Stato:
 
 # ---------------------------------------------------------------------------------------------- una funzione
 class Analizzatore:
+    macho, solo_valori = MachO, False                                   # kernel-campo.py li cambia
+    MOSSE = {getattr(X, "X86_INS_" + n) for n in (
+        "MOV", "MOVABS", "MOVZX", "MOVSX", "MOVSXD", "MOVUPS", "MOVAPS", "MOVDQU", "MOVDQA", "MOVUPD", "MOVAPD", "MOVQ",
+        "MOVD", "MOVSS", "VMOVUPS", "VMOVAPS", "VMOVDQU", "VMOVDQA", "VMOVQ", "VMOVD")} if X else set()
+
     def __init__(self, dati):
-        self.m = MachO(dati)
+        self.m = self.macho(dati)
         self.metodi, self.variabili = metodi_objc(self.m)
         self.inizi = sorted(set(self.m.funzioni) | set(self.metodi) |
                             {a for a in self.m.simboli if self.m.in_sezione(a, "__text")})
@@ -339,6 +344,8 @@ class Analizzatore:
         for n in range(8, 16):
             for s in ("", "d", "w", "b"):
                 self.famiglia[f"r{n}{s}"] = f"r{n}"
+        for n in range(16):
+            self.famiglia[f"xmm{n}"] = self.famiglia[f"ymm{n}"] = f"xmm{n}"
 
     def nome_di(self, ind):
         if ind in self.metodi:
@@ -491,7 +498,7 @@ class Analizzatore:
         return va, vb, zero
 
     def _passo(self, i, st, inizio, n, ops, reg):
-        if n in (X.X86_INS_MOV, X.X86_INS_MOVABS, X.X86_INS_MOVZX, X.X86_INS_MOVSX, X.X86_INS_MOVSXD):
+        if n in self.MOSSE and len(ops) == 2 and not ops[0].type == ops[1].type == X.X86_OP_MEM:
             self._scrivi(i, ops[0], self._valore(i, ops[1], st), st)
         elif n == X.X86_INS_LEA:
             base, disp = self._base(i, ops[1], st)
@@ -506,7 +513,8 @@ class Analizzatore:
                 else:
                     v = ("ptr", base, disp)
             self._scrivi(i, ops[0], v, st)
-        elif n in (X.X86_INS_XOR, X.X86_INS_SUB) and ops[0].type == ops[1].type == X.X86_OP_REG \
+        elif n in (X.X86_INS_XOR, X.X86_INS_SUB, X.X86_INS_XORPS, X.X86_INS_PXOR) \
+                and ops[0].type == ops[1].type == X.X86_OP_REG \
                 and ops[0].reg == ops[1].reg:
             self._scrivi(i, ops[0], ("k", 0), st)
         elif n in (X.X86_INS_ADD, X.X86_INS_SUB):
@@ -520,6 +528,10 @@ class Analizzatore:
             elif n == X.X86_INS_ADD and a and b and "ivoff" in (a[0], b[0]):
                 iv, og = (a, b) if a[0] == "ivoff" else (b, a)
                 v = ("ptr", ("posto", iv[1], og), 0)
+            elif a and b and b[0] == "k" and ops[0].size == 8 and a[0] not in ("str", "sel", "fn", "calc", "esito"):
+                k = (b[1] - (1 << 64) if b[1] >> 63 else b[1]) * (1 if n == X.X86_INS_ADD else -1)
+                v = ("ptr", a[1], a[2] + k) if a[0] == "ptr" else ("ptr", a, k)     # indirizzo di un campo
+            v = v or self._calcolo(i, st)
             self._scrivi(i, ops[0], v, st)
         elif n == X.X86_INS_PUSH:
             v = self._valore(i, ops[0], st)
@@ -539,7 +551,7 @@ class Analizzatore:
             nome, _, _ = self.chiamata(i, st)
             primo = reg.get("rdi")
             self._riempi(i.address - inizio, nome, st)
-            for r in ("rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"):
+            for r in ("rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", *(f"xmm{k}" for k in range(16))):
                 reg.pop(r, None)
             reg["rax"] = primo if nome in PASSANTI and primo else ("ret", i.address - inizio, nome)
         elif n in (X.X86_INS_CMP, X.X86_INS_TEST, X.X86_INS_NOP):
@@ -554,14 +566,27 @@ class Analizzatore:
                 v = ("bit", v, ops[1].imm & 0xFFFFFFFF)
             self._scrivi(i, ops[0], v if ops[1].imm else ("k", 0), st)
         else:
+            v = self._calcolo(i, st)
             for r in i.regs_access()[1]:
                 r = self.famiglia.get(i.reg_name(r))
                 if r == "rsp":
                     reg.pop(r, None)
                 elif r:
-                    reg[r] = ("ignoto", i.address)
+                    reg[r] = v or ("ignoto", i.address)
             if ops and ops[0].type == X.X86_OP_MEM:
                 self._scrivi(i, ops[0], None, st)
+
+    def _calcolo(self, i, st):
+        """Il risultato di un'istruzione che non si segue in dettaglio: da quali valori dipende."""
+        vs = []
+        for op in i.operands:
+            if op.access & 1:
+                v = self._valore(i, op, st)
+                if v and v[0] not in ("k", "sp", "ignoto", "locale", "ind", "ptr"):
+                    vs += [x for x in (v[1:] if v[0] == "calc" else (v,)) if x not in vs]
+        if not vs or len(vs) > 4 or len(repr(vs)) > 900:
+            return None
+        return ("calc", *sorted(vs, key=repr))
 
     @staticmethod
     def argomento(st, n):
@@ -742,7 +767,8 @@ class Funzione:
         self.condizioni, self.finali, self.dettagli, self.locali = {}, [], {}, {}
         if blocchi:
             self._valori()
-            self._esiti()
+            if not an.solo_valori:
+                self._esiti()
 
     def _iniziale(self):
         st = Stato({"rsp": ("sp", 0)})

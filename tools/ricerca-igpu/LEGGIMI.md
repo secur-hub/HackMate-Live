@@ -23,6 +23,9 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
   quali funzioni chiama e in quali condizioni restituisce solo 0 («bivi decisivi»). Solo nomi e numeri, mai
   istruzioni; le frasi trovate nel driver non si riportano. `prova-metal-analisi/` la prova su un driver finto scritto
   da noi (`prova.py`: Linux con capstone, clang e lld, oppure zig).
+- `kernel-campo.py` (flusso `prova-kernel-campo.yml`): nella parte kernel del driver Intel, chi scrive un campo di una
+  struttura restituita ai programmi (per hwCaps: +0x14) e da dove prende il valore. Solo nomi e numeri. Riusa
+  `metal-analisi.py`; `prova-kernel-campo/` la prova su un driver finto scritto da noi.
 - `anathema-media-x86.patch`: aggiunge ad `anathema-media m27-extract` la parte `cryptex-x86` (la cryptex x86_64
   di un installer, dove sta la cache delle librerie di Tahoe).
 
