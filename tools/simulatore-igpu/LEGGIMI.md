@@ -10,8 +10,10 @@ PPGTT a 3 o 4 livelli), esegue quelli con cui il driver si sincronizza (scrittur
 contesto nel buffer di stato) e salta il disegno. Il driver vede il proprio lavoro finire; le immagini 3D restano
 vuote.
 
-- `hml-igd.c` il dispositivo; `applica.sh QEMU` lo aggiunge ai sorgenti di QEMU (provato con QEMU 11.1.4).
-- Opzioni: `vbt=FILE` (per esempio il `vbt.bin` del rapporto della live di un NUC vero), `edid=FILE`,
+- `hml-igd.c` il dispositivo, `hml-igd-kbl.h` i dati del modello `kbl`; `applica.sh QEMU` li aggiunge ai sorgenti di
+  QEMU (provato con QEMU 11.1.4).
+- Opzioni: `modello=cfl|skl|kbl` (predefinito `cfl`, il NUC8; `skl` = HD 530 di un PC Skylake; `kbl` = portatile, vedi
+  in fondo), `vbt=FILE` (per esempio il `vbt.bin` del rapporto della live di un NUC vero), `edid=FILE`,
   `lspcon=ls|pcon` (modo all'avvio, predefinito `ls`), `lspcon-vendor=0|1` (MegaChips o Parade),
   `monitor=B|C`, `xres`, `yres`, `debug=on` (scrive ogni transazione AUX), `lspcon-locked=on` (prova: il
   convertitore ignora il cambio di modo), `trace=on` (registri dello schermo), `trace-gt=on` (registri dei motori e,
@@ -52,3 +54,18 @@ DisplayPort se l'LSPCON è in PCON, HDMI se è in LS) e offre lo schermo ai prog
 
 Con Linux: il firmware UEFI disegna sul monitor finto, poi i915 trova «[CRTC:pipe A] hw state readout: enabled» e
 «DDI B ... enabled, pipe A», l'LSPCON già in PCON, e usa «BIOS fb for initial console», come su un NUC vero.
+
+## Il portatile Kaby Lake (modello=kbl)
+
+Dell Latitude 5285: HD 620 `8086:5916`, pannello interno eDP 1920x1280 sull'uscita A con il transcoder EDP. **Non ancora
+provato né con Linux né con macOS**: i registri vengono dalla lettura di i915. Il pannello finto (EDID, VBT, 2 corsie a
+2,7 Gbit/s) è scritto da zero in `hml-igd-kbl.h`: non è la copia di quello vero.
+
+- `-device hml-igd,modello=kbl`: monitor sull'uscita A e 1920x1280 senza doverli dare. `vbt=` ed `edid=` valgono come
+  sempre. `stolen=32` riserva 32 MB invece di 64, come fanno certi Dell.
+- Senza ROM il pannello parte spento e lo accende il driver; con la ROM (`crea-rom.py ... 8086 5916`) lo accende il
+  firmware.
+- Il pannello risponde su AUX solo se alimentato (PP_CONTROL, acceso o VDD forzata); quando si spegne il collegamento va
+  addestrato di nuovo. Le attese vere dell'alimentazione non sono imitate: tutto è immediato.
+- «IMMAGINE» vuol dire segnale giusto, non pannello illuminato. La retroilluminazione ha una riga sua: «pannello:
+  retroilluminazione accesa (P%)» oppure «SPENTA: sul PC vero lo schermo sarebbe nero».
