@@ -209,6 +209,15 @@ IOService *HMLGraficaIntel::probe(IOService *provider, SInt32 *score)
     if (!pci || !IOService::probe(provider, score)) {
         return nullptr;
     }
+    // Come sui Mac (e come aggiungono WhateverGreen/OpenCore): la grafica integrata è «built-in» e ha uno slot
+    // «Built In». Il driver Metal Intel le cerca mentre crea il dispositivo.
+    if (!pci->getProperty("built-in")) {
+        static const uint8_t uno = 1;
+        pci->setProperty("built-in", (void *)&uno, 1);
+    }
+    if (!pci->getProperty("AAPL,slot-name")) {
+        pci->setProperty("AAPL,slot-name", (void *)"Built In", 9);
+    }
     if (!want || gDev) {
         return this;
     }
