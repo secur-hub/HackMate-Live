@@ -63,6 +63,11 @@ on:
         type: choice
         options: ["no", schermo, gt, tutto]
         default: "no"
+      metal:
+        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65"
+        type: choice
+        options: ["no", si, "si-con-fix39"]
+        default: "no"
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
         type: string
@@ -87,6 +92,11 @@ jobs:
       PIATTAFORMA: ${{ github.event.inputs.piattaforma }}
       MODELLO: ${{ github.event.inputs.modello || 'cfl' }}
       RETE: ${{ github.event.inputs.rete == 'true' && '1' || '0' }}
+      METAL: ${{ github.event.inputs.metal || 'no' }}
+      # cache-dylib di hao (github.com/lythka/hao, MIT): commit e impronte fissati, come in prova-metal-intel
+      HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
+      HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
+      HAO_SHA_DSC: 724e63e109ab6aa1f3d4ad47f010c5795540ca27b49806e88ae63e7fa0e3ad77
     steps:
       - name: Macchina AMD (su Intel il kernel di macOS 27 non parte in macchina virtuale)
         env:
@@ -99,7 +109,7 @@ jobs:
           grep -q AuthenticAMD /proc/cpuinfo && exit 0
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina Intel: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
@@ -162,6 +172,18 @@ jobs:
           rm -f /work/copia/*.aes
           ls -l /work/m27/stick /work/m27/deb
 
+      - uses: actions/setup-python@v5
+        if: env.METAL != 'no'
+        with:
+          python-version: "3.13"
+
+      - name: "Metal: i pezzi Intel (driver ricostruito dalla cache di Tahoe, librerie, adattatore)"
+        if: env.METAL != 'no'
+        run: |
+          command -v ld64.lld >/dev/null || command -v lld >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lld; }
+          LICENZE_APPLE=AGREE W=/work bash tools/ricerca-igpu/metal-pezzi.sh
+          df -h /work | tail -1
+
       - name: Chiavetta con i driver Intel di Tahoe (solo il passo 70)
         run: |
           set -o pipefail
@@ -181,6 +203,13 @@ jobs:
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
           sudo losetup -d "$loop"
+          if [ "$METAL" != no ]; then
+            echo "== Metal: pezzi nel disco (apfs-edit)"
+            fix39=--togli-fix39; [ "$METAL" = si-con-fix39 ] && fix39=
+            sudo python3 -I tools/ricerca-igpu/metal-installa.py --am /work/metal/anathema-media --img /work/usb.raw \
+              --radice /work/metal/radice $fix39 --togli-fix65 --inserisci /usr/lib/HMLMetalAdattatore.dylib
+            sudo rm -rf /work/metal/tahoe /work/metal/anathema/target /work/metal/aot-target
+          fi
           sudo rm -rf /work/m27/deb /work/kci/kdk /work/kci/src/target
           ls -ls /work/usb.raw
 
@@ -248,6 +277,11 @@ jobs:
           echo "== kernel: driver della grafica (avvio, attese)"; grep -aiE "AppleIntel|AGDP|AGDC|DevicePolicy|GPUWrangler|GraphicsDevice|IOFB|busy|quiet|IntelAccelerator" serial.log | awk '!s[$0]++' | head -250
           echo "== kernel: albero dei driver sotto la grafica (attach/start, in ordine)"
           awk '/AppleIntelFramebufferController/{f=1} f' serial.log | grep -aE '::(attach|start|probe|detach|terminate)\(|took|busy|IOFB|IMEI|HECI|MEI' | head -500 || true
+          if [ "$METAL" != no ]; then
+            echo "== Metal: kernel e programmi (acceleratore, client, driver Metal, adattatore)"
+            grep -aiE "IGAccel|IOAccel.*(Device|Queue|Context|Shared|Memory)|MTL|Metal|HMLMetal|libigdmd|libigc|GPUCompiler|MTLCompiler|WindowServer.*(GPU|accel)" serial.log | awk '!s[$0]++' | head -120
+            echo "== Metal: lavoro del motore 3D (dal simulatore)"; grep -a "hml-igd: gt lavori\|hml-igd: gt: " igd.log | awk '!s[$0]++' | tail -40 || true
+          fi
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
           mkdir -p /work/rapporto && cp serial.log igd.log kcbuild-intel.log /work/rapporto/ 2>/dev/null || true
