@@ -504,6 +504,28 @@ and Anathema's loader to it and adds the boot entry, as above. The stick stays
 as it is: the same stick can install again. It holds Apple software: it is for
 personal use only.
 
+## Assisted mode: getting remote help
+
+If someone you trust is helping you, they can follow what happens on your
+computer from their web console. It needs the Internet.
+
+1. Once the Internet works, press "Assistance" at the Internet step, or menu
+   **F9** → "Assisted mode". If the guide asks for an address, your helper gives
+   it to you.
+2. A 16-character **code** appears, new every time. Read it out to your helper
+   and to nobody else.
+3. When they enter, the guide asks whether to accept them. No data leaves before
+   you say yes.
+
+Your helper sees the hardware report, the disks (names, sizes and labels), the
+logs with the errors, and the HackMate and Stambha screens. They can show you a
+message and ask you to open a step or a tool: **you decide each time**. They
+cannot write to a disk, use a shell or read your documents; erasing, passwords
+and licences stay on your keyboard.
+
+Serial numbers, network addresses, the Wi-Fi name and passwords are removed
+before sending. **F10** stops it at once; nothing is left after power-off.
+
 ## Useful keys
 
 | Key | What it does |
@@ -511,7 +533,8 @@ personal use only.
 | Arrows, Tab | move around; ↑ ↓ scroll the text when it is longer than the screen |
 | Enter | confirm |
 | **F2** | change keyboard layout |
-| **F9** | menu: start over, language, start HackMate or Stambha now, report for Anathema, shell, reboot, power off |
+| **F10** | stops assisted mode |
+| **F9** | menu: assisted mode, start over, language, start HackMate or Stambha now, report for Anathema, shell, reboot, power off |
 | Ctrl+Alt+F2 | a root shell on another console (Ctrl+Alt+F1 to go back) |
 
 ## If something goes wrong

@@ -503,6 +503,28 @@ scrive macOS 27 e il caricatore di Anathema e aggiunge la voce di avvio, come
 sopra. La chiavetta resta com'è: con la stessa si può installare di nuovo.
 Contiene software Apple: è solo per uso personale.
 
+## Modalità assistita: farsi seguire a distanza
+
+Se qualcuno di cui ti fidi ti sta aiutando, può seguire dalla sua console web
+quello che succede sul tuo computer. Serve Internet.
+
+1. Quando Internet funziona premi «Assistenza» nel passo Internet, oppure menu
+   **F9** → «Modalità assistita». Se la guida chiede un indirizzo, te lo dà chi
+   ti aiuta.
+2. Compare un **codice** di 16 caratteri, nuovo ogni volta. Dettalo a chi ti
+   aiuta e a nessun altro.
+3. Quando la persona entra, la guida ti chiede se accettarla. Prima del tuo sì
+   non parte nessun dato.
+
+Chi ti assiste vede il rapporto dell'hardware, i dischi (nomi, dimensioni ed
+etichette), i registri con gli errori e lo schermo di HackMate e di Stambha. Può
+farti comparire un messaggio e chiederti di aprire un passo o uno strumento:
+**ogni volta decidi tu**. Non può scrivere su un disco, usare una shell o leggere
+i tuoi documenti; cancellazioni, password e licenze restano alla tua tastiera.
+
+Numeri di serie, indirizzi di rete, nome del Wi-Fi e password vengono tolti prima
+di spedire. **F10** interrompe subito; allo spegnimento non resta nulla.
+
 ## Tasti utili
 
 | Tasto | Cosa fa |
@@ -510,7 +532,8 @@ Contiene software Apple: è solo per uso personale.
 | Frecce, Tab | spostarsi; ↑ ↓ scorrono il testo quando è più lungo dello schermo |
 | Invio | confermare |
 | **F2** | cambiare tastiera |
-| **F9** | menu: ricomincia, lingua, avvia subito HackMate o Stambha, rapporto per Anathema, shell, riavvia, spegni |
+| **F10** | interrompe la modalità assistita |
+| **F9** | menu: modalità assistita, ricomincia, lingua, avvia subito HackMate o Stambha, rapporto per Anathema, shell, riavvia, spegni |
 | Ctrl+Alt+F2 | una shell di root su un'altra console (Ctrl+Alt+F1 per tornare) |
 
 ## Se qualcosa non va

@@ -52,7 +52,9 @@ jobs:
         env:
           # Per scaricare i kext di HackMate senza il limite di 60 richieste l'ora.
           GITHUB_TOKEN: ${{ github.token }}
-        run: sudo --preserve-env=GITHUB_TOKEN ./build.sh
+          # Indirizzo del portalino della modalità assistita (Settings > Variables; facoltativo, non è un segreto).
+          HML_ASSIST_URL: ${{ vars.HML_ASSIST_URL }}
+        run: sudo --preserve-env=GITHUB_TOKEN,HML_ASSIST_URL ./build.sh
       - name: Verifica dell'impronta
         run: cd iso && sha256sum -c ./*.sha256 && ls -l
       - uses: actions/upload-artifact@v4

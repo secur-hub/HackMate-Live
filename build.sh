@@ -216,7 +216,7 @@ write_build_env() {
 	envfile="$BUILDER/etc/hml-build.env"
 	: >"$envfile"
 	for var in HML_VERSION ALPINE_BRANCH ALPINE_ARCH HACKMATE_REPO HACKMATE_REF \
-		SSDTTIME_REPO ISO_LABEL DEFAULT_KEYMAP SQUASHFS_COMP ISO_NAME BUILD_DATE; do
+		SSDTTIME_REPO ISO_LABEL DEFAULT_KEYMAP SQUASHFS_COMP ISO_NAME BUILD_DATE HML_ASSIST_URL; do
 		eval "val=\${$var}"
 		case "$val" in *"'"*) die "il valore di $var non può contenere apici" ;; esac
 		printf "%s='%s'\n" "$var" "$val" >>"$envfile"

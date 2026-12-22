@@ -312,6 +312,21 @@ it neither replaces nor modifies it.
 - Verified with automated tests and in a virtual machine; the issue follows
   their template, but no real issue was sent from here.
 
+## Limits of assisted mode
+
+- **It works only while the live system is running.** When the computer restarts
+  into macOS or its installer the connection drops. Boot the live system again and
+  the "boot logs" check looks in the EFI partitions for those left by OpenCore, if
+  "OC file logging" was on in HackMate.
+- **Inside HackMate and Stambha the "assisted mode on" notice is not shown**, and F10
+  does not stop it: go back to the guide to stop. At those times the helper can only
+  watch. The screen is visible if assisted mode was already on when the tool started.
+- **Data removal recognises known forms** (serial numbers, addresses, the Wi-Fi
+  name...). Personal data written differently, in a disk label for example, gets
+  through.
+- **The portal cannot read the messages**, which are encrypted end to end, but whoever
+  runs it sees the Internet addresses and times of the connections.
+
 ## Limits of the hardware probe (`hwprobe`)
 
 The probe reads CPUID, PCI configuration space, SMBIOS and ACPI tables, HDA

@@ -51,6 +51,7 @@ HML_ALPINE='$ALPINE_BRANCH'
 HML_KERNEL='$kver'
 HML_HACKMATE_COMMIT='$hm_commit'
 REL
+echo "HML_ASSIST_URL='$HML_ASSIST_URL'" >"$T/etc/hackmate-live/assistenza.conf"
 
 echo hackmate-live >"$T/etc/hostname"
 cat >"$T/etc/hosts" <<'HOSTS'

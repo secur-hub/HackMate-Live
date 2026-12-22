@@ -325,6 +325,21 @@ non lo sostituisce e non lo modifica.
   segnalazione è quello del loro modello, ma nessuna segnalazione vera è
   stata inviata da qui.
 
+## Limiti della modalità assistita
+
+- **Funziona solo mentre è accesa la live.** Quando il computer riparte in macOS o
+  nel suo installatore il collegamento cade. Riavviando la live, il controllo
+  «Registri di avvio» cerca nelle partizioni EFI quelli lasciati da OpenCore, se
+  in HackMate era attivo «OC file logging».
+- **Dentro HackMate e Stambha l'avviso «assistenza attiva» non si vede**, e F10 non
+  la interrompe: si interrompe tornando alla guida. In quei momenti chi assiste può
+  solo guardare. Lo schermo si vede se l'assistenza era già accesa all'avvio dello strumento.
+- **La pulizia dei dati riconosce forme note** (numeri di serie, indirizzi, nome del
+  Wi-Fi...). Un dato personale scritto in altro modo, per esempio nell'etichetta di
+  un disco, passa.
+- **Il portalino non legge i messaggi**, che sono cifrati fra i due capi, ma chi lo
+  gestisce vede gli indirizzi Internet e gli orari dei collegamenti.
+
 ## Limiti della sonda hardware (`hwprobe`)
 
 La sonda legge direttamente CPUID, spazio di configurazione PCI, tabelle

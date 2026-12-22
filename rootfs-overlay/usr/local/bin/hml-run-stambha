@@ -63,11 +63,28 @@ installed_version() {
 	[ -x "$DIR/stambha" ] && cat "$DIR/.version" 2>/dev/null
 }
 
+mirror() {
+	# Modalità assistita accesa: chi assiste vede anche questo schermo (vedi hmlschermo.py).
+	if [ -e "$RUN/assist/attiva" ]; then
+		python3 "$LIB/hmlschermo.py" "$RUN/assist/schermo.txt" "$@"
+	else
+		"$@"
+	fi
+}
+
 run_stambha() {
 	if [ -r "$SHIM" ]; then
 		LD_PRELOAD="$SHIM" "$DIR/stambha" "$@"
 	else
 		"$DIR/stambha" "$@"
+	fi
+}
+
+stambha_tui() {
+	if [ -r "$SHIM" ]; then
+		mirror env LD_PRELOAD="$SHIM" "$DIR/stambha" "$@"
+	else
+		mirror "$DIR/stambha" "$@"
 	fi
 }
 
@@ -175,9 +192,9 @@ while :; do
 		stick=$(target_stick)
 		if [ -n "$stick" ]; then
 			# "Online" è preselezionato: l'altro copierebbe 18 GB in memoria.
-			run_stambha create "$stick" --installer online
+			stambha_tui create "$stick" --installer online
 		else
-			run_stambha
+			stambha_tui
 		fi
 		rc=$?
 	else

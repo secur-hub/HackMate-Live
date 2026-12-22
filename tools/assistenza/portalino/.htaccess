@@ -1,0 +1,4 @@
+# Il resto del sito puo riscrivere gli indirizzi (per esempio togliendo .php): qui no, api.php riceve solo POST.
+<IfModule mod_rewrite.c>
+RewriteEngine Off
+</IfModule>

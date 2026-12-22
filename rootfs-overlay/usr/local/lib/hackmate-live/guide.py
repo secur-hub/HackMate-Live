@@ -34,6 +34,7 @@ from textual.widgets import Button, Input, LoadingIndicator, OptionList, Static
 from textual.widgets.option_list import Option
 
 import hmlanathema as hana
+import hmlassist as hassist
 import hmlaudio
 import hmlsys as hs
 from hmli18n import LANGS, L, get_lang, lang_chosen, lang_name, set_lang
@@ -168,6 +169,7 @@ ModalScreen { align: center middle; background: #010409 70%; }
 #hana-log { margin: 1 0 0 0; color: #8b949e; }
 #ana-box VerticalScroll { height: 1fr; max-height: 100%; }
 .dialog Input { margin: 1 0 0 0; }
+#as-code { padding: 1 2; }
 """
 
 
@@ -1424,6 +1426,7 @@ class NetScreen(StepScreen):
         yield Button(L("Cerca reti Wi-Fi", "Scan for Wi-Fi"), id="scan", classes="hidden")
         yield Button(L("Avanti", "Next") + f" {self.sym.arrow}", id="primary", variant="primary", disabled=True)
         yield Button(L("Salta", "Skip"), id="skip")
+        yield Button(L("Assistenza", "Assistance"), id="assist", classes="hidden")
 
     def on_mount(self) -> None:
         self.query_one("#back", Button).focus()
@@ -1476,6 +1479,7 @@ class NetScreen(StepScreen):
             was_disabled = primary.disabled
             primary.disabled = False
             self.query_one("#skip", Button).add_class("hidden")
+            self.query_one("#assist", Button).remove_class("hidden")
             if was_disabled and not isinstance(self.app.screen, ModalScreen):
                 primary.focus()
             return
@@ -1614,6 +1618,8 @@ class NetScreen(StepScreen):
             self.goto(0)
         elif bid == "scan":
             self.scan()
+        elif bid == "assist":
+            self.app.push_screen(AssistScreen())
         elif bid == "primary":
             self.goto(2)
         elif bid == "skip":
@@ -2876,6 +2882,152 @@ class PostScreen(StepScreen):
             app.ask_power(EXIT_REBOOT)  # type: ignore[attr-defined]
 
 
+class AssistScreen(StepScreen):
+    """Modalità assistita: una persona di fiducia segue questo computer dalla sua console (vedi hmlassist.py)."""
+
+    INDEX = -1
+    BINDINGS = [Binding("escape", "back", show=False)]
+
+    def heading(self) -> str:
+        return L("Modalità assistita: una persona di fiducia ti segue a distanza",
+                 "Assisted mode: someone you trust follows you remotely")
+
+    def body(self) -> ComposeResult:
+        yield Static("", id="as-status", classes="banner")
+        yield Static("", id="as-code", classes="card hidden")
+        yield Static("", id="as-text", classes="lead")
+
+    def actions(self) -> ComposeResult:
+        yield Button(f"{self.sym.back} " + L("Torna alla guida", "Back to the guide"), id="back")
+        yield Button(L("Avvia l'assistenza", "Start assisted mode"), id="primary", variant="primary")
+        yield Button(L("Indirizzo", "Address"), id="address")
+        yield Button(L("Interrompi", "Stop"), id="stop", variant="error", classes="hidden")
+
+    def on_mount(self) -> None:
+        self._busy = ""
+        self.show()
+        super().on_mount()
+        self.set_interval(1, self.show)
+
+    def show(self) -> None:
+        s, st = self.sym, hassist.stato()
+        b = escape(s.bullet)
+        on = bool(st)
+        try:
+            banner, code = self.query_one("#as-status", Static), self.query_one("#as-code", Static)
+            for bid, hidden in (("#primary", on), ("#address", on), ("#stop", not on)):
+                btn = self.query_one(bid, Button)
+                btn.set_class(hidden, "hidden")
+                btn.disabled = bool(self._busy)
+        except NoMatches:
+            return
+        banner.remove_class("ok", "warn", "block")
+        code.set_class(st.get("fase") != "attesa", "hidden")
+        if self._busy:
+            banner.update(f"{s.badge('wait')} {escape(self._busy)}")
+            return
+        if not on:
+            where = hassist.indirizzo()
+            banner.update(f"{s.badge('todo')} " + L("L'assistenza è spenta. Portalino: ", "Assisted mode is off. Portal: ")
+                          + (escape(where) if where else L("da indicare", "not set")))
+            self.set_text("#as-text", "\n".join(L([
+                "Usala solo con una persona che conosci e con cui stai parlando adesso.",
+                "",
+                f"{b} Ti do un codice nuovo: lo detti a chi ti aiuta, che lo scrive nella sua console.",
+                f"{b} Vede il rapporto dell'hardware, i dischi (nomi e dimensioni), i registri e gli errori, e lo",
+                "  schermo di HackMate e di Stambha. Non può leggere i tuoi documenti.",
+                f"{b} Può chiederti di aprire un passo o uno strumento: ogni volta decidi tu, da qui.",
+                f"{b} Cancellare dischi, password e licenze restano a te, con questa tastiera.",
+                f"{b} Numeri di serie, indirizzi di rete e nome del Wi-Fi vengono tolti prima di partire.",
+                f"{b} Con F10 interrompi in qualsiasi momento.",
+            ], [
+                "Use it only with someone you know and are talking to right now.",
+                "",
+                f"{b} You get a new code: read it out to your helper, who types it in their console.",
+                f"{b} They see the hardware report, the disks (names and sizes), logs and errors, and the",
+                "  HackMate and Stambha screens. They cannot read your documents.",
+                f"{b} They can ask you to open a step or a tool: you decide each time, from here.",
+                f"{b} Erasing disks, passwords and licences stay with you, on this keyboard.",
+                f"{b} Serial numbers, network addresses and the Wi-Fi name are removed before sending.",
+                f"{b} Press F10 to stop at any time.",
+            ])))
+            return
+        who = escape(st.get("chi") or "")
+        if st.get("errore"):
+            banner.update(f"{s.badge('warn')} " + L("Il portalino non risponde: riprovo da solo.",
+                                                    "The portal is not answering: I keep trying.")
+                          + f"\n{escape(st['errore'])}")
+            banner.add_class("warn")
+        elif st.get("fase") == "collegato":
+            banner.update(f"{s.badge('ok')} " + L(f"[b]{who}[/b] ti sta seguendo.", f"[b]{who}[/b] is following you."))
+            banner.add_class("ok")
+        else:
+            banner.update(f"{s.badge('wait')} " + L("Aspetto che la persona si colleghi...",
+                                                    "Waiting for the person to connect..."))
+        code.update(L("Detta questo codice a chi ti aiuta:", "Read this code out to your helper:")
+                    + f"\n\n    [b]{escape(st.get('codice', ''))}[/b]\n\n"
+                    + L("Vale solo per questa volta. Non darlo a nessun altro.",
+                        "It works only this time. Do not give it to anyone else."))
+        lines = []
+        if st.get("messaggi"):
+            lines += [f"[b]{L('MESSAGGI', 'MESSAGES')}[/b]"] + [escape(m.get("testo", "")) for m in st["messaggi"][-5:]] + [""]
+        if st.get("fatti"):
+            lines += [f"[b]{L('CHE COSA HA CHIESTO', 'WHAT THEY ASKED FOR')}[/b]"] + [escape(x) for x in st["fatti"][-12:]]
+        self.set_text("#as-text", "\n".join(lines))
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        bid = event.button.id
+        if bid == "back":
+            self.action_back()
+        elif bid == "address":
+            self.ask_address()
+        elif bid == "stop":
+            self.app.action_assist_stop()  # type: ignore[attr-defined]
+        elif bid == "primary":
+            if hassist.indirizzo():
+                self.start()
+            else:
+                self.ask_address(then_start=True)
+
+    def ask_address(self, then_start: bool = False) -> None:
+        def got(text: str | None) -> None:
+            if not text or not text.strip():
+                return
+            if not hassist.imposta_indirizzo(text):
+                self.app.notify(L("L'indirizzo non è valido: serve https://...", "The address is not valid: https://... is needed"),
+                                severity="warning")
+                return
+            self.show()
+            if then_start:
+                self.start()
+
+        self.app.push_screen(PasswordModal(
+            L("Indirizzo del portalino", "Portal address"),
+            L("Scrivi l'indirizzo che ti ha dato chi ti aiuta.", "Type the address your helper gave you."),
+            L("Usa questo", "Use this"), hidden=False, placeholder="https://"), got)
+
+    @work(thread=True, exclusive=True, group="assist")
+    def start(self) -> None:
+        self._busy = L("Preparo il codice...", "Preparing the code...")
+        self.app.call_from_thread(self.show)
+        ok, msg = hassist.avvia()
+        self._busy = ""
+        self.app.call_from_thread(self._started, ok, msg)
+
+    def _started(self, ok: bool, msg: str) -> None:
+        self.show()
+        if not ok:
+            self.app.notify(msg, severity="error", timeout=10, markup=False)
+        elif self.is_current:
+            self.query_one("#back", Button).focus()
+
+    def action_back(self) -> None:
+        if len(self.app.screen_stack) > 2:
+            self.app.pop_screen()
+        else:
+            self.goto(0)
+
+
 # --------------------------------------------------------------------------
 # Applicazione
 # --------------------------------------------------------------------------
@@ -2914,6 +3066,7 @@ class Guide(App):
         Binding("f2", "keyboard", "Keyboard", priority=True),
         Binding("f9", "menu", "Menu", priority=True),
         Binding("ctrl+q", "menu", "Menu", show=False, priority=True),
+        Binding("f10", "assist_stop", "Stop assistance", show=False, priority=True),
     ]
 
     def __init__(self) -> None:
@@ -2923,6 +3076,9 @@ class Guide(App):
             use_console_palette()
         self.sym = Sym(self.text_mode)
         self.state = hs.load_state()
+        self._assist_seen: set = set()      # richieste già mostrate
+        self._assist_msg: int | None = None  # numero dell'ultimo messaggio mostrato
+        self._assist_on = False
 
     # -- utilità -------------------------------------------------------------
 
@@ -2962,6 +3118,7 @@ class Guide(App):
             self.push_screen(self._first_screen())
         else:
             self.push_screen(LanguageScreen())
+        self.set_interval(1, self.assist_tick)
 
     def _first_screen(self) -> Screen:
         if hs.read(hs.RUN / "guide-stage") == "post":
@@ -3061,6 +3218,7 @@ class Guide(App):
             ("anathema-build", L("Anathema: costruisci macOS 27 sul disco fisso (ricerca)",
                                  "Anathema: build macOS 27 on the hard disk (research)")),
             ("shell", L("Apri una shell di root (per esperti)", "Open a root shell (for experts)")),
+            ("assist", L("Modalità assistita: fatti seguire a distanza", "Assisted mode: get remote help")),
             ("reboot", L("Riavvia il computer", "Reboot the computer")),
             ("poweroff", L("Spegni il computer", "Power off the computer")),
         ]
@@ -3069,6 +3227,9 @@ class Guide(App):
             if key == "first":
                 hs.write(hs.RUN / "guide-stage", "")
                 self.goto(0)
+            elif key == "assist":
+                if not isinstance(self.screen, AssistScreen):
+                    self.set_timer(0.1, lambda: self.push_screen(AssistScreen()))
             elif key == "lang":
                 self.set_timer(0.1, self.action_language)
             elif key in ("hackmate", "stambha"):
@@ -3087,6 +3248,105 @@ class Guide(App):
                 self.ask_power(EXIT_POWEROFF)
 
         self.push_screen(ChoiceModal("Menu", choices), chosen)
+
+    # -- modalità assistita ----------------------------------------------------
+
+    def assist_tick(self) -> None:
+        """Una volta al secondo: avviso sullo schermo, richieste di chi assiste, messaggi."""
+        st = hassist.stato()
+        screen = self.screen
+        if st or self._assist_on:
+            for step in (s for s in self.screen_stack if isinstance(s, StepScreen)):
+                who = escape(st.get("chi") or "")
+                step.set_text("#hint", f"[b {C_WARN}]" + L("ASSISTENZA ATTIVA", "ASSISTED MODE ON") + (f" ({who})" if who else "")
+                              + "[/]  " + L("F10: interrompi  F9: menu", "F10: stop  F9: menu") if st else step.hint())
+        self._assist_on = bool(st)
+        if not st:
+            return
+        messages = st.get("messaggi") or []
+        last = messages[-1].get("n", 0) if messages else 0
+        if self._assist_msg is not None:
+            for m in messages:
+                if m.get("n", 0) > self._assist_msg:
+                    self.notify(m.get("testo", ""), title=L("Messaggio da chi ti assiste", "Message from your helper"),
+                                timeout=20, markup=False)
+        self._assist_msg = last
+        if isinstance(screen, (ModalScreen, LanguageScreen)):
+            return                          # una domanda alla volta: questa aspetta
+        guest, req = st.get("ospite") or {}, st.get("richiesta") or {}
+        if guest.get("cid") and guest["cid"] not in self._assist_seen:
+            self._assist_seen.add(guest["cid"])
+            self._assist_ask_access(guest)
+        elif req.get("id") and req["id"] not in self._assist_seen:
+            self._assist_seen.add(req["id"])
+            self._assist_ask_step(req, st.get("chi") or "?")
+
+    def _assist_ask_access(self, guest: dict) -> None:
+        def answer(yes: bool | None) -> None:
+            hassist.rispondi(tipo="accesso", ok=bool(yes), cid=guest["cid"])
+
+        name = escape(guest.get("nome") or "?")
+        self.push_screen(ConfirmModal(
+            L("Qualcuno chiede di assisterti", "Someone asks to assist you"),
+            L(f"Si presenta come «{name}» e conosce il tuo codice.\n\n"
+              "Accetta solo se è la persona con cui stai parlando in questo momento.",
+              f'They call themselves "{name}" and know your code.\n\n'
+              "Accept only if it is the person you are talking to right now."),
+            L("Accetta", "Accept"), L("Rifiuta", "Refuse"), danger=True), answer)
+
+    def _assist_ask_step(self, req: dict, who: str) -> None:
+        step, name = req.get("passo"), dict(hassist.passi()).get(req.get("passo"), "?")
+
+        def answer(yes: bool | None) -> None:
+            if not yes:
+                hassist.rispondi(tipo="passo", ok=False, id=req["id"])
+                return
+            if step == "vai-pronti" and not self.state.get("target"):
+                hassist.rispondi(tipo="passo", ok=False, id=req["id"],
+                                 motivo=L("Prima va scelta la chiavetta", "The stick must be chosen first"))
+                return
+            hassist.rispondi(tipo="passo", ok=True, id=req["id"])
+            self._assist_do(step)
+
+        extra = {
+            "riavvia": L("Alla riaccensione il collegamento sarà chiuso: per riaverlo serve un codice nuovo.",
+                         "After the restart the connection is closed: a new code is needed to get it back."),
+            "hackmate": L("La guida lascia il posto a HackMate, che ti farà le sue domande.",
+                          "The guide makes way for HackMate, which will ask its own questions."),
+            "stambha": L("La guida lascia il posto a Stambha, che ti farà le sue domande.",
+                         "The guide makes way for Stambha, which will ask its own questions."),
+        }.get(step, L("Si apre solo la schermata: le domande restano a te.",
+                      "Only the screen opens: the questions stay with you."))
+        self.push_screen(ConfirmModal(
+            L("Richiesta di chi ti assiste", "Request from your helper"),
+            L(f"«{escape(who)}» chiede: ", f'"{escape(who)}" asks: ') + f"[b]{escape(name)}[/b]\n\n{extra}",
+            L("Sì, fallo", "Yes, do it"), "No", danger=step == "riavvia"), answer)
+
+    def _assist_do(self, step: str) -> None:
+        if step in ("hackmate", "stambha"):
+            if step != route_of(self):
+                self.state.pop("target", None)
+            self.start_tool(step)
+            return
+        if step == "riavvia":
+            self.finish(EXIT_REBOOT)
+            return
+        while len(self.screen_stack) > 2:   # le schermate aperte sopra il passo in corso
+            self.pop_screen()
+        if step == "schermata-anathema":
+            self.push_screen(AnathemaScreen())
+        else:
+            self.goto({"vai-internet": 1, "vai-computer": 2, "vai-chiavetta": 3, "vai-pronti": 4}[step])
+
+    def action_assist_stop(self) -> None:
+        if hassist.stato():
+            self._assist_stop()
+
+    @work(thread=True, exclusive=True, group="assist-stop")
+    def _assist_stop(self) -> None:
+        hassist.ferma()
+        self.call_from_thread(self.notify, L("Assistenza interrotta: nessuno è più collegato.",
+                                             "Assisted mode stopped: nobody is connected any more."), timeout=6)
 
     def ask_power(self, code: int) -> None:
         off = code == EXIT_POWEROFF

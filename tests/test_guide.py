@@ -82,7 +82,7 @@ class GuideFlow(unittest.TestCase):
         os.environ["HML_GUIDE_LOG"] = str(self.run_dir / "guide.log")
         os.environ.pop("HML_LANG", None)
         os.environ["HML_HACKMATE_HOME"] = str(self.run_dir / "hackmate")     # nessuna cronologia vera
-        for mod in ("guide", "hmlanathema", "hmlaudio", "hmlsys", "hmli18n"):
+        for mod in ("guide", "hmlassist", "hmlanathema", "hmlaudio", "hmlsys", "hmli18n"):
             sys.modules.pop(mod, None)
         import hmlsys as hs
         import guide
@@ -237,6 +237,92 @@ class GuideFlow(unittest.TestCase):
 
         self._run(go())
         self.assertEqual(joined, [("wlan0", "Casa [5G]", "segreta-1", "psk")])
+
+    # -- modalità assistita ------------------------------------------------------
+
+    def _assist(self, **state) -> list:
+        """L'agente finto: stato() restituisce 'state', le risposte della guida finiscono nell'elenco."""
+        ha, answers = self.guide.hassist, []
+        self.assist = dict({"pid": 1, "fase": "attesa", "codice": "ABCD-EFGH-JKMN-2345"}, **state)
+        ha.stato = lambda: self.assist
+        ha.rispondi = lambda **c: answers.append(c)
+        ha.indirizzo = lambda: "https://esempio.it/a/"
+        return answers
+
+    def test_assisted_mode_start_and_stop(self):
+        guide = self.guide
+        self._assist()
+        code, self.assist = self.assist, {}
+        guide.hassist.avvia = lambda: (setattr(self, "assist", code), (True, ""))[1]
+        guide.hassist.ferma = lambda: setattr(self, "assist", {})
+
+        async def go():
+            for size in ((80, 25), (110, 37)):
+                app = guide.Guide()
+                async with app.run_test(size=size) as pilot:
+                    await pilot.pause(0.5)
+                    await pilot.press("f9", *["down"] * 8, "enter")
+                    await pilot.pause(0.6)
+                    self.assertIsInstance(app.screen, guide.AssistScreen)
+                    self.assertIn("https://esempio.it/a/", self._texts(app.screen))
+                    await pilot.press("enter")              # Avvia
+                    await pilot.pause(1.5)
+                    self.assertIn("ABCD-EFGH-JKMN-2345", self._texts(app.screen))
+                    self.assertIn("F10", self._texts(app.screen))
+                    await pilot.press("enter")              # Torna alla guida: l'avviso resta
+                    await pilot.pause(1.3)
+                    self.assertIsInstance(app.screen, guide.WelcomeScreen)
+                    self.assertIn("ASSISTENZA ATTIVA", self._texts(app.screen))
+                    await pilot.press("f10")
+                    await pilot.pause(1.5)
+                    self.assertEqual(self.assist, {})
+                    self.assertNotIn("ASSISTENZA ATTIVA", self._texts(app.screen))
+
+        self._run(go())
+
+    def test_assisted_mode_asks_every_time(self):
+        guide = self.guide
+        answers = self._assist(fase="chiede", ospite={"cid": "c1", "nome": "Peppe [x]"})
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(80, 25)) as pilot:
+                await pilot.pause(1.5)
+                self.assertIsInstance(app.screen, guide.ConfirmModal)
+                self.assertIn("Peppe [x]", self._texts(app.screen))
+                await pilot.press("enter")                  # il fuoco è sul no
+                await pilot.pause(1.3)
+                self.assertEqual(answers.pop(), {"tipo": "accesso", "ok": False, "cid": "c1"})
+                self.assertNotIsInstance(app.screen, guide.ConfirmModal)    # la stessa domanda non torna
+                self.assist.update(ospite={"cid": "c2", "nome": "Peppe"})
+                await pilot.pause(1.3)
+                await pilot.press("right", "enter")
+                self.assertEqual(answers.pop(), {"tipo": "accesso", "ok": True, "cid": "c2"})
+                self.assist.update(fase="collegato", chi="Peppe", ospite={}, richiesta={"id": "1", "passo": "vai-pronti"})
+                await pilot.pause(1.3)
+                await pilot.press("enter")                  # sì, ma senza chiavetta scelta non si può
+                await pilot.pause(0.2)
+                self.assertFalse(answers.pop()["ok"])
+                self.assertIsInstance(app.screen, guide.WelcomeScreen)
+                self.assist.update(richiesta={"id": "2", "passo": "vai-internet"})
+                await pilot.pause(1.3)
+                await pilot.press("enter")
+                await pilot.pause(0.5)
+                self.assertEqual(answers.pop(), {"tipo": "passo", "ok": True, "id": "2"})
+                self.assertIsInstance(app.screen, guide.NetScreen)
+                self.assist.update(richiesta={"id": "3", "passo": "hackmate"})
+                await pilot.pause(1.3)
+                await pilot.press("escape")                 # Esc = no
+                await pilot.pause(0.2)
+                self.assertFalse(answers.pop()["ok"])
+                self.assist.update(richiesta={"id": "4", "passo": "hackmate"})
+                await pilot.pause(1.3)
+                await pilot.press("enter")
+                await pilot.pause(0.3)
+            return app.return_value
+
+        self.assertEqual(self._run(go()), guide.EXIT_HACKMATE)
+        self.assertEqual(answers.pop(), {"tipo": "passo", "ok": True, "id": "4"})
 
     # -- la seconda strada: macOS 27 con Stambha -------------------------------
 

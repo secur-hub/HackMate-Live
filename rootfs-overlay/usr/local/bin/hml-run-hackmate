@@ -91,13 +91,22 @@ tune_memory() {
 	fi
 }
 
+mirror() {
+	# Modalità assistita accesa: chi assiste vede anche questo schermo (vedi hmlschermo.py).
+	if [ -e "$RUN/assist/attiva" ]; then
+		python3 "$LIB/hmlschermo.py" "$RUN/assist/schermo.txt" "$@"
+	else
+		"$@"
+	fi
+}
+
 run_hackmate() {
 	set --
 	# Il profilo corretto viene usato solo se la procedura guidata lo ha
 	# preparato e l'utente non lo ha disattivato.
 	[ -s "$RUN/spec.json" ] && [ ! -e "$RUN/spec-disabled" ] && set -- --spec "$RUN/spec.json"
 	cd "$HM" || return 1
-	python3 src/hackmate.py "$@"
+	mirror python3 src/hackmate.py "$@"
 }
 
 clear

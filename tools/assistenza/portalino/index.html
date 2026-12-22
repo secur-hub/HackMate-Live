@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<title>HackMate-Live - Assistenza</title>
+<link rel="stylesheet" href="console.css">
+<script src="console.js" defer></script>
+</head>
+<body>
+<header>
+  <strong>HackMate-Live</strong> <span class="tenue">assistenza</span>
+  <span id="stato" class="stato" role="status">non collegato</span>
+  <span class="spazio"></span>
+  <button id="salva" hidden>Salva la sessione</button>
+  <button id="esci" hidden>Scollegati</button>
+</header>
+
+<main id="ingresso">
+  <form id="modulo">
+    <h1>Entra con il codice</h1>
+    <p>Il codice compare sul computer da assistere: menu F9, «Modalità assistita».</p>
+    <label for="codice">Codice</label>
+    <input id="codice" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" required>
+    <label for="nome">Il tuo nome, come lo conosce l'altra persona</label>
+    <input id="nome" autocomplete="off" maxlength="40" required>
+    <button id="entra" class="primario">Entra</button>
+    <p id="avviso" class="avviso" role="alert"></p>
+  </form>
+</main>
+
+<main id="lavoro" hidden>
+  <nav aria-label="Comandi">
+    <h2>Controlli</h2>
+    <p class="tenue">Partono subito, leggono e basta.</p>
+    <div id="controlli"></div>
+    <h2>Passi</h2>
+    <p class="tenue">Chiedono ogni volta il sì sul computer.</p>
+    <div id="passi"></div>
+    <h2>Messaggio</h2>
+    <form id="scrivi">
+      <textarea id="testo" rows="3" maxlength="500" aria-label="Messaggio da mostrare sul computer"
+                placeholder="Compare sullo schermo dell'altra persona"></textarea>
+      <button id="invia">Invia</button>
+    </form>
+  </nav>
+  <section aria-label="Che cosa succede">
+    <h2>Che cosa succede</h2>
+    <div id="eventi" aria-live="polite"></div>
+  </section>
+  <section aria-label="Schermo e registri">
+    <h2>Schermo di HackMate o Stambha</h2>
+    <pre id="schermo">Compare quando uno dei due è aperto.</pre>
+    <h2>Registri in diretta</h2>
+    <label class="riga"><input type="checkbox" id="soloerrori"> solo le righe con errori</label>
+    <pre id="registri"></pre>
+  </section>
+</main>
+</body>
+</html>
