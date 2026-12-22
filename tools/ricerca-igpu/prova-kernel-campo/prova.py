@@ -107,6 +107,21 @@ class Campo(unittest.TestCase):
                 self.assertIn(pezzo, fine)
             self.assertRegex(testo, r"(?s)confronti:.*campo \+0x100c di \[argomento 1\] con 9")
 
+    def test_registri_sommati_dalla_pila(self):
+        for liv, dati in self.driver.items():
+            righe = []
+            kc.rapporto([("finto", dati)], 0x5C, 0x14, dettagli=["Scheda::somma"], scrivi=righe.append)
+            testo = f"compilato con {liv}\n" + "\n".join(righe)
+            primo = re.search(r"pila (-0x\w+): \+0x\w+ campo \+0xa260 di", testo)
+            self.assertIsNotNone(primo, testo)
+            base = int(primo[1], 16)
+            for n, reg in ((4, "0xa264"), (8, "0xa268")):
+                self.assertRegex(testo, rf"pila {base + n:+#x}: \+0x\w+ campo \+{reg} di")
+            if liv != "-O0":                                              # a -O0 la somma passa da una variabile
+                letti = re.findall(r"  \+0x\w+ lettura con indice di \d byte, passo 4, a ([-+]0x\w+) da .*?"
+                                   r"pila ([-+]0x\w+)", testo)
+                self.assertIn(base, [int(a, 16) + int(b, 16) for a, b in letti], testo)
+
     def test_rilocazioni_dei_kext(self):
         righe = []
         kc.rapporto([("mano", kext_a_mano())], 0x5C, 0x14, segui=[0x1234], scrivi=righe.append)

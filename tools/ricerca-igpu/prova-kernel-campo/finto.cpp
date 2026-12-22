@@ -7,7 +7,7 @@ struct Caps { u32 v[23]; };
 class Scheda {
 public:
 	virtual u32 leggi(u32 registro);
-	void prepara(); void accendi(u32 n); int dammi(Caps *out, u64 *quanti); int perCampi(Caps *out); int dallaPila(Caps *out); void info(); void unita();
+	void prepara(); void accendi(u32 n); int dammi(Caps *out, u64 *quanti); int perCampi(Caps *out); int dallaPila(Caps *out); void info(); void unita(); void somma(u32 quanti);
 	char spazio[0x1000]; u32 banchi; u32 altro; char spazio2[0x200]; Caps caps;
 };
 u32 Scheda::leggi(u32 r) { return ((volatile u32 *)spazio)[r / 4]; }
@@ -39,5 +39,11 @@ __attribute__((noinline)) void Scheda::unita() {
 	case 3: n = r[0x3000]; break; case 4: n = altro; break; default: n = 0; }
 	usa(this); if (altro != 9) n = n * 8 + 1;
 	usa(this); banchi = n; }
+// come getGPUInfo: i registri finiscono in un vettore nella pila, poi un ciclo li somma
+__attribute__((noinline)) void Scheda::somma(u32 quanti) {
+	volatile u32 *r = *(volatile u32 **)(spazio + 0x100); volatile u32 v[3];
+	v[0] = r[0xa260 / 4]; v[1] = r[0xa264 / 4]; v[2] = r[0xa268 / 4]; usa(this);
+	u32 n = 0; for (u32 i = 0; i < quanti; i++) n += v[i] & 0xff;
+	banchi = n; }
 struct Voce { void *chi; int (Scheda::*f)(Caps *, u64 *); u64 tipo, entra, esce; };
 extern const Voce tabella[2]; extern const Voce tabella[2] = {{0, 0, 0, 0, 0}, {0, &Scheda::dammi, 4, 0, 92}};
