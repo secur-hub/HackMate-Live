@@ -203,6 +203,7 @@ struct HmlIgd {
     /* motore 3D vuoto */
     bool gt;
     bool gt_started;
+    int gt_reports;            /* diagnosi del motore già scritte */
     bool gt_debug;
     Engine eng[NENGINES];
     QEMUTimer *gt_timer;
@@ -1018,13 +1019,21 @@ static const int eng_shift[NENGINES] = { 0, 16, 0, 16, 0 };
 #define CTX_COMPLETE       (1u << 4)
 #define PT_ADDR            0x0000FFFFFFFFF000ull
 
+#define GT_LAST            8          /* quanti comandi e salti si ricordano per la diagnosi */
+#define GT_MAX_CMDS        4000000    /* oltre, il batch è considerato un ciclo */
+#define GT_MAX_REPORTS     20         /* diagnosi scritte al massimo, per non riempire il registro */
+
 typedef struct GtCtx {
     int e;
     uint64_t lrca;           /* indirizzo GGTT del contesto (pagina 0 = PPHWSP, pagina 1 = registri) */
     int mode;                /* 1 = PPGTT a 3 livelli (4 PDP), 3 = a 4 livelli (PML4) */
     uint64_t pdp[4];
     uint32_t dwords;         /* comandi letti (limite contro i cicli) */
-    bool bad;
+    bool bad;                /* il batch in corso si abbandona (l'anello invece continua) */
+    /* per la diagnosi: conteggi, ultimi comandi e ultimi salti del batch in corso */
+    uint32_t noops, jumps, too_deep;
+    struct { uint64_t va; uint32_t h; int depth; } last[GT_LAST];
+    struct { uint64_t from, to; uint32_t h; } jump[GT_LAST];
 } GtCtx;
 
 static int gt_engine_of(uint32_t off)
@@ -1145,6 +1154,25 @@ static void gt_unknown(HmlIgd *s, const char *what, uint32_t dw)
     }
 }
 
+/* Perché un batch è stato abbandonato: solo numeri (indirizzi della GPU e intestazioni dei comandi). */
+static void gt_report(HmlIgd *s, GtCtx *c, const char *why, bool ggtt, uint64_t va, int depth)
+{
+    if (s->gt_reports >= GT_MAX_REPORTS) {
+        return;
+    }
+    s->gt_reports++;
+    SAY("gt: %s: %s a %#" PRIx64 " (%s, livello %d): %u comandi, %u NOOP, %u salti, %u batch troppo annidati",
+        eng_name[c->e], why, va, ggtt ? "GGTT" : "PPGTT", depth, c->dwords, c->noops, c->jumps, c->too_deep);
+    for (uint32_t k = c->jumps > GT_LAST ? c->jumps - GT_LAST : 0; k < c->jumps; k++) {
+        SAY("gt:   salto %u: %08x da %#" PRIx64 " a %#" PRIx64, k + 1, c->jump[k % GT_LAST].h,
+            c->jump[k % GT_LAST].from, c->jump[k % GT_LAST].to);
+    }
+    for (uint32_t k = c->dwords > GT_LAST ? c->dwords - GT_LAST : 0; k < c->dwords; k++) {
+        SAY("gt:   comando %u: %08x a %#" PRIx64 " (livello %d)", k + 1, c->last[k % GT_LAST].h,
+            c->last[k % GT_LAST].va, c->last[k % GT_LAST].depth);
+    }
+}
+
 /* Esegue una sequenza di comandi; buf = i comandi già letti (anello) oppure NULL e si legge dalla memoria (batch). */
 static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool ggtt, uint64_t va, int depth)
 {
@@ -1159,17 +1187,30 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 d[k] = buf[i + k];
             }
         } else {
+            uint64_t pa;
+            /* memoria non mappata: una GPU vera darebbe un errore di pagina. Letta come zeri sarebbe una fila di NOOP
+             * senza fine: il batch si chiude qui e l'anello continua. */
+            if (!gt_xlate(s, c, ggtt, va + 4ull * i, &pa)) {
+                gt_report(s, c, "batch in memoria non mappata, chiuso", ggtt, va + 4ull * i, depth);
+                c->bad = true;
+                return;
+            }
             gt_mem(s, c, ggtt, va + 4ull * i, d, sizeof(d), false);
             for (int k = 0; k < 8; k++) {
                 d[k] = le32_to_cpu(d[k]);
             }
         }
-        if (++c->dwords > 4000000) {
-            SAY("gt: %s: troppi comandi, fermo (ciclo?)", eng_name[c->e]);
+        if (c->dwords >= GT_MAX_CMDS) {
+            gt_report(s, c, "troppi comandi, batch chiuso (ciclo?)", ggtt, va + 4ull * i, depth);
             c->bad = true;
             return;
         }
         uint32_t h = d[0], type = h >> 29, len = 1;
+        c->last[c->dwords % GT_LAST].va = va + 4ull * i;
+        c->last[c->dwords % GT_LAST].h = h;
+        c->last[c->dwords % GT_LAST].depth = depth;
+        c->dwords++;
+        c->noops += h == 0;
         if (s->gt_debug && c->dwords < 400) {
             SAY("gt:   %s[%u] %08x %08x %08x %08x %08x %08x", depth ? "batch" : "anello", i, d[0], d[1], d[2], d[3],
                 d[4], d[5]);
@@ -1245,9 +1286,22 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
             case 0x31: {                                          /* MI_BATCH_BUFFER_START */
                 uint64_t a = ((uint64_t)(d[2] & 0xFFFF) << 32) | (d[1] & ~3u);
                 bool g = !(h & (1u << 8));
+                if (buf) {                                        /* un batch nuovo: limite e conteggi ripartono */
+                    c->dwords = c->noops = c->jumps = c->too_deep = 0;
+                }
+                c->jump[c->jumps % GT_LAST].from = va + 4ull * i;
+                c->jump[c->jumps % GT_LAST].to = a;
+                c->jump[c->jumps % GT_LAST].h = h;
+                c->jumps++;
                 if (buf || (h & (1u << 22))) {                    /* dall'anello, o batch di secondo livello */
                     if (depth < 3) {
                         gt_run(s, c, NULL, 0, g, a, depth + 1);
+                    } else {
+                        c->too_deep++;
+                    }
+                    if (buf) {
+                        /* batch abbandonato: l'anello va avanti lo stesso, così il driver riceve il suo «finito» */
+                        c->bad = false;
                     }
                     break;
                 }
@@ -1255,6 +1309,21 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 va = a;
                 i = 0;
                 continue;
+            }
+            case 0x36: {                                          /* MI_CONDITIONAL_BATCH_BUFFER_END */
+                uint64_t a = ((uint64_t)(d[3] & 0xFFFF) << 32) | (d[2] & ~7u);
+                uint32_t v[2] = { 0, 0 };
+                /* il batch continua solo se il valore in memoria è maggiore di quello nel comando */
+                if (!buf && (h & (1u << 21)) && gt_mem(s, c, h & (1u << 22), a, v, sizeof(v), false)) {
+                    uint32_t m = le32_to_cpu(v[0]);
+                    if (h & (1u << 19)) {                         /* con maschera: la seconda parola */
+                        m &= le32_to_cpu(v[1]);
+                    }
+                    if (m <= d[1]) {
+                        return;
+                    }
+                }
+                break;
             }
             case 0x14: {                                          /* MI_DISPLAY_FLIP (SKL: piano in 12:8) */
                 int pipe = (h >> 8) & 0x1F;
@@ -1265,7 +1334,7 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 gt_unknown(s, "MI_DISPLAY_FLIP", h);
                 break;
             }
-            case 0x1A: case 0x1C: case 0x29: case 0x2A: case 0x2F: case 0x36: case 0x12: case 0x13: case 0x28:
+            case 0x1A: case 0x1C: case 0x29: case 0x2A: case 0x2F: case 0x12: case 0x13: case 0x28:
                 break;                                            /* MATH, SEMAPHORE_WAIT, LRM, LRR, ATOMIC, ... */
             default:
                 gt_unknown(s, "MI", h);
