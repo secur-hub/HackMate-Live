@@ -59,6 +59,7 @@ class Prova:
         self.immagine = ""             # l'ultima riga di stato del monitor finto
         self.misura = ""               # WxH dell'ultima immagine
         self.nera = True
+        self.luce = ""                # l'ultima riga «pannello: retroilluminazione ...» (solo kbl)
         self.finita = False
         self.manca_modello = False
         self._linux(righe(cartella, "serial.log"))
@@ -164,6 +165,8 @@ class Prova:
             elif t.startswith("monitor: "):
                 self.immagine = t[9:]
                 viste.append(self.immagine)
+            elif t.startswith("pannello: retroilluminazione "):
+                self.luce = t[len("pannello: retroilluminazione "):]
             elif t.startswith("stato "):
                 stato = t.split(": ", 1)[-1]
             elif t.startswith("firmware: "):
@@ -182,6 +185,8 @@ class Prova:
             self.metti("monitor", f"immagine {self.misura}, tiling {tiling}, {'NERA' if self.nera else 'con qualcosa di acceso'}")
         for v in viste[:-1]:
             self.metti("notizie", f"durante l'avvio il monitor ha detto: {v}")
+        if self.luce:
+            self.metti("monitor", f"retroilluminazione {self.luce}")
         self._stato(stato)
 
     def _stato(self, st):
@@ -254,6 +259,8 @@ def mancanze_kbl(p):
         no.append(f"l'immagine è {p.misura or 'di misura ignota'}, non {PANNELLO}")
     elif p.nera:
         no.append("l'immagine è tutta nera")
+    if not p.luce.startswith("accesa"):
+        no.append(f"la retroilluminazione non è accesa ({p.luce or 'la scheda non ne parla'})")
     return no
 
 
