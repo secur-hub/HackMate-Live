@@ -230,6 +230,19 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
   WindowServer).
 - Non ci servono la loro strada OCLP con MetalOld, il loro traduttore ARM e il loro installatore.
 
+### 3.4b Metal, aggiornamento del 22/12
+
+- Rebase dei driver Metal ricostruiti: il nostro lettore (`leggi_rebase` in `metal-taglio.py`) trova tutte le 12.001
+  voci dentro un segmento e una sezione. L'errore di llvm-objdump riguarda solo un `SET_SEGMENT_AND_OFFSET` intermedio:
+  per dyld il file è valido. Accessi RIP-relativi fuori dalla libreria: 1-2 su 10.000 nei driver Metal.
+- **Fase 2b preparata:**
+  - `HMLMetalAdattatore/` (C, compilato su Linux con clang e lld, stub .tbd) rimette i 12 metodi;
+  - `metal-pezzi.sh` prepara driver ricostruito, firmato ad hoc con m27aot, AppleIntelGraphicsShared e adattatore;
+  - `metal-installa.py` li scrive nel disco della copia con `anathema-media apfs-edit` (beta1), toglie fix39
+    (useIOP) e fix65 (variabili CA_*) e aggiunge `DYLD_INSERT_LIBRARIES` a WindowServer;
+  - nel workflow `prova-igpu-macos` c'è l'opzione `metal` (`no` / `si` / `si-con-fix39`).
+- Da fare: la prima prova Metal nel simulatore, poi leggere il rapporto (client IGAccel, lavori del motore 3D).
+
 ### 3.5 Passaggio ad Anathema v0.1.0-beta1 e macOS 27.3 definitivo
 
 - Versione vecchia fissata ovunque: `b2e6c1d280551fd15cf06b167862e342ffa04d5a`, con la copia personale 27.3 beta
@@ -244,7 +257,11 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
   - `costruisci-in-alpine.sh`, che applica le patch per versione e prende il KDK da `builds.conf`;
   - `anathema-prova.yml` con l'input `versione`.
 - Prima costruzione della copia beta1: run `50785471793`, fallito al passo 40 dopo 206 minuti. Da lì è nata la patch 04.
-- **Ricostruzione in corso: run `50842167900`.** Quando finisce:
+- **Copia beta1 fatta: run `50842167900`** (tutti i passi OK, compreso 90-boot; risultato e programmi ricompilati
+  cifrati, 30 giorni). Passaggio fatto il 22/12: workflow su `main` (commit `5e04e05`), live su `prossima-versione`
+  (commit `78de10a`). La live riconosce solo le copie `anathema-risultato-9a5310c...`: va messa in Drive/Oracle la
+  copia nuova (`copia-su-drive` con `risultato-finale` e `copia_da=50842167900`, oppure `copia-su-oracle`).
+  Prove della grafica Intel sulla copia nuova lanciate il 22/12. Il vecchio elenco qui sotto è storico:
   1. controllare gli artifact cifrati; se la seconda parte va oltre il tempo, rilanciare con `riusa_programmi_da`;
   2. rifare le prove del simulatore con la nuova copia;
   3. poi cambiare `ANATHEMA_REV` **tutto insieme** e i `copia_da` predefiniti, in:
