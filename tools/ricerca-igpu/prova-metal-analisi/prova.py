@@ -43,7 +43,7 @@ class Analisi(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             for liv in ("-O0", "-O2", "-Os"):
                 righe, cls.ultimo = [], compila(liv, t)
-                ma.rapporto(cls.ultimo, [INIT, "-[Finto scelta:]", "-[Finto chiede:]", "-[Finto doppio:]", "-[Finto manca:]"], 2, righe.append)
+                ma.rapporto(cls.ultimo, [INIT, "-[Finto scelta:]", "-[Finto chiede:]", "-[Finto doppio:]", "-[Finto strano:]", "-[Finto manca:]"], 2, righe.append)
                 cls.testi[liv] = f"compilato con {liv}\n" + "\n".join(righe)
 
     def per_tutti(self):
@@ -84,6 +84,12 @@ class Analisi(unittest.TestCase):
             self.assertIn("_malloc", pezzo.split("bivi decisivi")[1])
             self.assertIn("argomento doppio:", pezzo.split("bivi decisivi")[1])
 
+    def test_puntatore_non_capito_ma_riconosciuto(self):
+        for testo in (t for liv, t in self.testi.items() if liv != "-O0"):
+            pezzo = testo.split("== -[Finto strano:]")[1].split("\n==")[0]
+            self.assertRegex(pezzo, r"byte \+0x38 \(letti 4\) dell'uscita di _IOConnectCallStructMethod \(\+0x[0-9a-f]+, "
+                                    r"selettore 0xb[^)]*\) è uguale a 0")
+
     def test_salti_a_tabella(self):
         for testo in self.per_tutti():
             self.assertIn("valori restituiti: 0x0, 0x2, 0x7, 0x9, 0xb, 0xd", testo)
@@ -110,7 +116,7 @@ class Analisi(unittest.TestCase):
             e = lista + 8 + i * 12
             struct.pack_into("<iii", d, posto(e), selref[m.stringa(nome)] - e, tipi - e - 4, imp - e - 8)
         prima, dopo = ma.metodi_objc(m), ma.metodi_objc(ma.MachO(bytes(d)))
-        self.assertEqual(n, 5)
+        self.assertEqual(n, 6)
         self.assertNotEqual(bytes(d), self.ultimo)
         self.assertEqual(prima, dopo)
 

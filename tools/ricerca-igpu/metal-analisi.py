@@ -221,11 +221,12 @@ def metodi_objc(m):
 
 # ---------------------------------------------------------------------------------------------- valori
 # Un valore è una tupla: ("k", n) costante; ("arg", nome); ("ret", posizione, nome); ("campo", base, n); ("ivar",
-# nome, base); ("ind", indirizzo); ("fn", nome); ("sel", s); ("str", s); ("classe", nome); ("ivoff", nome);
-# ("sp", n) indirizzo nella pila; ("bit", v, maschera); ("esito", testo) il risultato di un confronto;
-# ("calc", v) ricavato da v; ("ptr", base, n) indirizzo base+n; ("locale", n) variabile della pila di cui non si sa
-# nulla; ("uscita", posizione, funzione, dettagli, n, byte) byte +n della struttura riempita dal
-# kernel; ("oppure", (v, ...)) uno di questi, secondo la strada percorsa. None = non si sa.
+# nome, base); ("ind", indirizzo); ("fn", nome); ("sel", s); ("str", s); ("classe", nome); ("ivoff", nome); ("sp", n)
+# indirizzo nella pila; ("bit", v, maschera); ("esito", testo) il risultato di un confronto; ("calc", v) ricavato da
+# v; ("ptr", base, n) indirizzo base+n; ("locale", n) variabile della pila di cui non si sa nulla; ("uscita",
+# posizione, funzione, dettagli, n, byte) byte +n della struttura riempita dal kernel; ("ignoto", indirizzo) il
+# risultato, non capito, dell'istruzione a quell'indirizzo; ("oppure", (v, ...)) uno di questi, secondo la strada
+# percorsa. None = non si sa.
 NOME = re.compile(r"^[\w.$:+\-/,@%#]{1,120}$")
 
 
@@ -451,10 +452,7 @@ class Analizzatore:
                 return
             if op.size < 4 and not (v and v[0] == "k"):                # scrittura parziale: resta quello che c'è
                 v = v if v and v[0] in ("ret", "campo", "ivar", "calc", "bit", "esito", "uscita", "locale") else None
-            if v is None:
-                st.reg.pop(r, None)
-            else:
-                st.reg[r] = v
+            st.reg[r] = v or ("ignoto", i.address)                    # non si sa che cos'è, ma si riconosce dopo
         elif op.type == X.X86_OP_MEM:
             base, disp = self._base(i, op, st)
             if base and base[0] == "sp" and disp is not None:
@@ -557,7 +555,11 @@ class Analizzatore:
             self._scrivi(i, ops[0], v if ops[1].imm else ("k", 0), st)
         else:
             for r in i.regs_access()[1]:
-                reg.pop(self.famiglia.get(i.reg_name(r)), None)
+                r = self.famiglia.get(i.reg_name(r))
+                if r == "rsp":
+                    reg.pop(r, None)
+                elif r:
+                    reg[r] = ("ignoto", i.address)
             if ops and ops[0].type == X.X86_OP_MEM:
                 self._scrivi(i, ops[0], None, st)
 
@@ -599,9 +601,9 @@ class Analizzatore:
             v = st.pila.pop(lung[1], None)
             if v and v[0] == "k":
                 n = v[1] & 0xFFFFFFFF
-        if not dove or dove[0] not in ("sp", "ptr"):
+        if not dove or dove[0] in ("k", "str", "sel", "fn", "classe"):
             return
-        base, ini = ("sp", dove[1]) if dove[0] == "sp" else dove[1:]
+        base, ini = ("sp", dove[1]) if dove[0] == "sp" else dove[1:] if dove[0] == "ptr" else (dove, 0)
         for k in list(st.pila):
             if (base == "sp" and isinstance(k, int) and ini <= k < ini + n) or \
                     (isinstance(k, tuple) and k[1] == base and k[2] < ini + n and k[2] + st.pila[k][4] > ini):
@@ -811,7 +813,7 @@ class Funzione:
                         self.an.passo(i, uscite[-1], self.inizio)
             for x in uscite:
                 v = x.reg.get("rax")
-                if v and v[0] not in ("k", "sp", "arg", "locale"):
+                if v and v[0] not in ("k", "sp", "arg", "locale", "ignoto"):
                     self.finali.append((b[-1].address - self.inizio, descrivi(v)))
 
     def _condizione(self, t):
