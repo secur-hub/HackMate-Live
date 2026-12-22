@@ -1,0 +1,53 @@
+# Metal: da cosa dipende il compilatore degli shader Intel di Tahoe che MTLCompilerService carica in macOS 27.
+# Usa i pezzi già cifrati di una corsa riuscita di prova-metal-intel, senza scaricare nulla da Apple. Si aprono con
+# CHIAVE_PERSONALE solo nella macchina della prova e non si pubblicano. Rapporto solo testo: nomi e numeri.
+name: prova-metal-compilatore
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "Numero della corsa di prova-metal-intel da cui prendere i pezzi"
+        type: string
+        default: "51092888990"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  analisi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Strumenti
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq llvm zstd >/dev/null
+
+      - name: Pezzi, dall'artifact cifrato
+        uses: actions/download-artifact@v4
+        with:
+          name: PERSONALE-cifrato-metal-intel-tahoe
+          path: ${{ runner.temp }}/cifrato
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+
+      - name: Analisi (solo nomi e numeri)
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/pezzi"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE \
+            -in "$RUNNER_TEMP/cifrato/metal-intel-tahoe-25G342.tar.zst.enc" | zstd -dq |
+            tar -xf - -C "$RUNNER_TEMP/pezzi" ./Extensions/AppleIntelGraphicsShared.bundle
+          python3 -I tools/ricerca-igpu/metal-compilatore.py --dir "$RUNNER_TEMP/pezzi" |
+            tee "$RUNNER_TEMP/rapporto-metal-compilatore.txt"
+
+      - name: Rapporto (solo testo)
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapporto-metal-compilatore
+          path: ${{ runner.temp }}/rapporto-metal-compilatore.txt
+          retention-days: 30

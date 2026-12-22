@@ -26,6 +26,8 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
 - `kernel-campo.py` (flusso `prova-kernel-campo.yml`): nella parte kernel del driver Intel, chi scrive un campo di una
   struttura restituita ai programmi (per hwCaps: +0x14) e da dove prende il valore. Solo nomi e numeri. Riusa
   `metal-analisi.py`; `prova-kernel-campo/` la prova su un driver finto scritto da noi.
+- `metal-compilatore.py` (flusso `prova-metal-compilatore.yml`, senza scaricare da Apple): librerie, firma e simboli
+  esterni del compilatore degli shader Intel di Tahoe, quello che `MTLCompilerService` carica. Solo nomi e numeri.
 - `anathema-media-x86.patch`: aggiunge ad `anathema-media m27-extract` la parte `cryptex-x86` (la cryptex x86_64
   di un installer, dove sta la cache delle librerie di Tahoe).
 
