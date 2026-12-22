@@ -53,6 +53,15 @@ DRV=AppleIntelKBLGraphicsMTLDriver
 python3 -I "$T/cache_dylib.py" extract "$C" "$ARCH" \
 	"/System/Library/Extensions/$DRV.bundle/Contents/MacOS/$DRV" "$R/$DRV.dylib" --report "$R/$DRV.json" | tail -4
 
+log "funzioni che il driver Metal usa dalle librerie di sistema (solo i nomi)"
+python3 -I -c "
+import json, sys
+r = json.load(open(sys.argv[1]))
+for lib, nomi in r['binds'].items():
+    if any(k in lib for k in ('IOAccelerator', 'IOKit', 'IOSurface', 'libSystem', 'CoreFoundation')):
+        print(f'  {lib.rsplit(\"/\", 1)[-1]}: ' + ', '.join(nomi))
+" "$R/$DRV.json" | cut -c1-3000
+
 log "radice dei pezzi"
 E=$R/radice/System/Library/Extensions
 rm -rf "$R/radice"; mkdir -p "$E" "$R/radice/usr/lib"

@@ -368,6 +368,43 @@ static void my_os_log_fault_impl(void *d, void *l, unsigned char t, const char *
 	_os_log_fault_impl(d, l, t, f, b, n);
 }
 
+/* letture di sistema: sysctl e variabili d'ambiente */
+extern int sysctlbyname(const char *, void *, size_t *, void *, size_t);
+extern int sysctl(int *, unsigned int, void *, size_t *, void *, size_t);
+extern char *getenv(const char *);
+static int my_sysctlbyname(const char *nome, void *old, size_t *oldn, void *nuovo, size_t nn)
+{
+	int r = sysctlbyname(nome, old, oldn, nuovo, nn);
+	if (ascolto && righe_ascolto <= 200) {
+		righe_ascolto++;
+		scrivi("  sysctlbyname ", nome ? nome : "?", r == 0 ? " ok" : " NON riuscito");
+		if (r == 0 && old && oldn)
+			byte_esa("    valore ", old, *oldn);
+	}
+	return r;
+}
+static int my_sysctl(int *mib, unsigned int n, void *old, size_t *oldn, void *nuovo, size_t nn)
+{
+	int r = sysctl(mib, n, old, oldn, nuovo, nn);
+	if (ascolto && righe_ascolto <= 200) {
+		char b1[12], b2[12];
+		righe_ascolto++;
+		scrivi("  sysctl ", numero(n > 0 ? mib[0] : -1, b1), numero(n > 1 ? mib[1] : -1, b2));
+		if (r == 0 && old && oldn)
+			byte_esa("    valore ", old, *oldn);
+	}
+	return r;
+}
+static char *my_getenv(const char *nome)
+{
+	char *v = getenv(nome);
+	if (ascolto && righe_ascolto <= 200) {
+		righe_ascolto++;
+		scrivi("  getenv ", nome ? nome : "?", v ? " impostata" : " non impostata");
+	}
+	return v;
+}
+
 #define INTERPONI(nuova, vecchia) \
 	__attribute__((used)) static const struct { const void *n, *v; } interponi_##vecchia \
 		__attribute__((section("__DATA,__interpose"))) = {(const void *)&nuova, (const void *)&vecchia};
@@ -383,6 +420,9 @@ INTERPONI(my_open, open)
 INTERPONI(my_os_log_impl, _os_log_impl)
 INTERPONI(my_os_log_error_impl, _os_log_error_impl)
 INTERPONI(my_os_log_fault_impl, _os_log_fault_impl)
+INTERPONI(my_sysctlbyname, sysctlbyname)
+INTERPONI(my_sysctl, sysctl)
+INTERPONI(my_getenv, getenv)
 
 /* ---- Risultato di ogni livello di initWithAcceleratorPort: (driver Intel e classi di Metal sopra) ------------- */
 extern Class class_getSuperclass(Class);
