@@ -165,6 +165,56 @@ static const char *testo_cf(void *cf, char *buf, int n)
 	return CFStringGetCString(cf, buf, n, 0x08000100) ? buf : "(testo illeggibile)";
 }
 
+extern const char **objc_copyClassNamesForImage(const char *, unsigned int *);
+extern id objc_msgSend(id, SEL, ...);
+
+static unsigned int porta_acceleratore(void)
+{
+	typedef void *(*fmatch)(const char *);
+	typedef unsigned int (*fget)(unsigned int, void *);
+	fmatch IOServiceMatching = (fmatch)dlsym(RTLD_DEFAULT, "IOServiceMatching");
+	fget IOServiceGetMatchingService = (fget)dlsym(RTLD_DEFAULT, "IOServiceGetMatchingService");
+	return IOServiceMatching && IOServiceGetMatchingService ? IOServiceGetMatchingService(0, IOServiceMatching("IOAccelerator")) : 0;
+}
+
+/* Sul thread principale di WindowServer: Metal e SkyLight lo pretendono. */
+static void diagnosi_principale(void *x)
+{
+	(void)x;
+	char b1[12];
+	typedef id (*fdev)(void);
+	fdev MTLCopyAllDevices = (fdev)dlsym(RTLD_DEFAULT, "MTLCopyAllDevices");
+	if (MTLCopyAllDevices) {
+		id tutti = MTLCopyAllDevices();
+		unsigned long n = tutti ? ((msgul)objc_msgSend)(tutti, sel_registerName("count")) : 0;
+		scrivi("dispositivi Metal (MTLCopyAllDevices): ", numero((int)n, b1), "");
+	} else
+		scrivi("Metal non caricato in questo processo", "", "");
+	/* il dispositivo creato a mano, come fa Metal: classe del driver + initWithAcceleratorPort: */
+	unsigned int porta = porta_acceleratore();
+	unsigned int nc = 0;
+	const char **classi = objc_copyClassNamesForImage(DRIVER, &nc);
+	SEL init = sel_registerName("initWithAcceleratorPort:");
+	for (unsigned int i = 0; classi && i < nc; i++) {
+		Class c = objc_getClass(classi[i]);
+		if (!c || !class_getInstanceMethod(c, init))
+			continue;
+		scrivi("classe con initWithAcceleratorPort: ", classi[i], porta ? " (porta dell'acceleratore trovata)" : " (porta NON trovata)");
+		if (!porta)
+			continue;
+		id o = ((msg0)objc_msgSend)((id)c, sel_registerName("alloc"));
+		id d = o ? ((id (*)(id, SEL, unsigned int))objc_msgSend)(o, init, porta) : 0;
+		if (!d) {
+			scrivi("  initWithAcceleratorPort: ha restituito nil", "", "");
+			continue;
+		}
+		id nome = class_getInstanceMethod(c, sel_registerName("name")) ? ((msg0)objc_msgSend)(d, sel_registerName("name")) : 0;
+		const char *t = nome ? ((msgstr)objc_msgSend)(nome, sel_registerName("UTF8String")) : 0;
+		scrivi("  dispositivo creato a mano: ", t ? t : "(senza nome)", "");
+	}
+	scrivi("fine della diagnosi", "", "");
+}
+
 static void *diagnosi(void *x)
 {
 	(void)x;
@@ -178,48 +228,35 @@ static void *diagnosi(void *x)
 		const char *e = dlerror();
 		scrivi("dlopen del driver Metal Intel NON riuscito: ", e ? e : "?", "");
 	}
-	/* 2. il plugin Metal che annuncia l'acceleratore */
-	typedef void *(*fmatch)(const char *);
-	typedef unsigned int (*fget)(unsigned int, void *);
+	/* 2. le classi Objective-C del driver */
+	unsigned int nc = 0;
+	const char **classi = objc_copyClassNamesForImage(DRIVER, &nc);
+	scrivi("classi Objective-C del driver: ", numero((int)nc, b1), "");
+	for (unsigned int i = 0; classi && i < nc; i++)
+		scrivi("  classe ", classi[i], "");
+	/* 3. il plugin Metal che annuncia l'acceleratore */
 	typedef void *(*fprop)(unsigned int, void *, void *, unsigned int);
 	typedef void *(*fstr)(void *, const char *, unsigned int);
-	fmatch IOServiceMatching = (fmatch)dlsym(RTLD_DEFAULT, "IOServiceMatching");
-	fget IOServiceGetMatchingService = (fget)dlsym(RTLD_DEFAULT, "IOServiceGetMatchingService");
 	fprop IORegistryEntryCreateCFProperty = (fprop)dlsym(RTLD_DEFAULT, "IORegistryEntryCreateCFProperty");
 	fstr CFStringCreateWithCString = (fstr)dlsym(RTLD_DEFAULT, "CFStringCreateWithCString");
-	if (IOServiceMatching && IOServiceGetMatchingService && IORegistryEntryCreateCFProperty && CFStringCreateWithCString) {
-		unsigned int svc = IOServiceGetMatchingService(0, IOServiceMatching("IOAccelerator"));
-		scrivi("servizio IOAccelerator: ", svc ? "trovato" : "NON trovato", "");
-		if (svc) {
-			const char *chiavi[] = {"MetalPluginName", "MetalPluginClassName", "IOGLBundleName", "MetalStatisticsName"};
-			for (int i = 0; i < 4; i++) {
-				void *k = CFStringCreateWithCString(0, chiavi[i], 0x08000100);
-				void *v = IORegistryEntryCreateCFProperty(svc, k, 0, 0);
-				scrivi(chiavi[i], " = ", testo_cf(v, buf, sizeof buf));
-			}
+	unsigned int svc = porta_acceleratore();
+	scrivi("servizio IOAccelerator: ", svc ? "trovato" : "NON trovato", "");
+	if (svc && IORegistryEntryCreateCFProperty && CFStringCreateWithCString) {
+		const char *chiavi[] = {"MetalPluginName", "MetalPluginClassName", "IOGLBundleName", "IOClass"};
+		for (int i = 0; i < 4; i++) {
+			void *k = CFStringCreateWithCString(0, chiavi[i], 0x08000100);
+			void *v = IORegistryEntryCreateCFProperty(svc, k, 0, 0);
+			scrivi(chiavi[i], " = ", testo_cf(v, buf, sizeof buf));
 		}
-	} else
-		scrivi("IOKit non raggiungibile", "", "");
-	/* 3. i dispositivi Metal */
-	typedef id (*fdev)(void);
-	fdev MTLCopyAllDevices = (fdev)dlsym(RTLD_DEFAULT, "MTLCopyAllDevices");
-	fdev MTLCreateSystemDefaultDevice = (fdev)dlsym(RTLD_DEFAULT, "MTLCreateSystemDefaultDevice");
-	extern id objc_msgSend(id, SEL, ...);
-	if (MTLCopyAllDevices) {
-		id tutti = MTLCopyAllDevices();
-		unsigned long n = tutti ? ((msgul)objc_msgSend)(tutti, sel_registerName("count")) : 0;
-		scrivi("dispositivi Metal: ", numero((int)n, b1), "");
-	} else
-		scrivi("Metal non caricato in questo processo", "", "");
-	if (MTLCreateSystemDefaultDevice) {
-		id d = MTLCreateSystemDefaultDevice();
-		if (d) {
-			id nome = ((msg0)objc_msgSend)(d, sel_registerName("name"));
-			const char *t = nome ? ((msgstr)objc_msgSend)(nome, sel_registerName("UTF8String")) : 0;
-			scrivi("dispositivo Metal predefinito: ", t ? t : "(senza nome)", "");
-		} else
-			scrivi("dispositivo Metal predefinito: nessuno", "", "");
 	}
+	/* 4. il resto sul thread principale */
+	typedef void (*fasync)(void *, void *, void (*)(void *));
+	fasync dispatch_async_f = (fasync)dlsym(RTLD_DEFAULT, "dispatch_async_f");
+	void *coda = dlsym(RTLD_DEFAULT, "_dispatch_main_q");
+	if (dispatch_async_f && coda)
+		dispatch_async_f(coda, 0, diagnosi_principale);
+	else
+		scrivi("coda principale non trovata: diagnosi di Metal saltata", "", "");
 	return 0;
 }
 
