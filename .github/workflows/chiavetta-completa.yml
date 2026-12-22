@@ -14,7 +14,7 @@ on:
       copia_da:
         description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
         type: string
-        default: "49830567687"
+        default: "50842167900"
       iso_da:
         description: "Numero della prova build-iso da cui prendere la ISO (vuoto: l'ultima riuscita su main)"
         type: string
@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
-      ANATHEMA_REV: b2e6c1d280551fd15cf06b167862e342ffa04d5a
+      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
     steps:
       - uses: actions/checkout@v4
 

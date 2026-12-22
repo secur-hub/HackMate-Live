@@ -19,7 +19,7 @@ on:
       copia_da:
         description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
         type: string
-        default: "49830567687"
+        default: "50842167900"
       minuti:
         description: "Quanto resta aperta la sala (minuti, al massimo 320)"
         type: string
@@ -50,7 +50,7 @@ jobs:
       COPIA_DA: ${{ github.event.inputs.copia_da }}
       MINUTI: ${{ github.event.inputs.minuti }}
       PARTI_DA: ${{ github.event.inputs.parti_da || 'live' }}
-      ANATHEMA_REV: b2e6c1d280551fd15cf06b167862e342ffa04d5a
+      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
     steps:
       - name: Macchina AMD (su Intel il kernel di macOS 27 non parte in macchina virtuale)
         env:
