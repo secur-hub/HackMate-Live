@@ -356,9 +356,17 @@ una funzione mancante è poco probabile. Da guardare: firma o caricamento delle 
   compreso il driver ricostruito, sono `x86_64`. Spiegherebbe anche il crash del servizio (la funzione di `MTLCompiler` che
   chiama il plugin non controlla `AIRNTEmitPipelineImage` e `AIRNTInitCompilationContext`).
   (Che anche il crash del servizio nasca da qui resta dedotto.)
-- **correzione in prova: run `51180607498`** (NUC8, `metal=diagnosi`, ramo `prova/plugin-generico`): `metal-plugin-generico.sh` cambia l'etichetta del plugin in `x86_64` e lo rifirma ad
-  hoc (file verificato nella run `51170331539`: 46 funzioni prima e dopo; in macOS lo dice questa prova). **Per A:** se la prova va bene la porto io su `main`; è una chiamata in `metal-pezzi.sh` dopo la copia di
-  `AppleIntelGraphicsShared.bundle`: `metal-plugin-generico.sh "$E/AppleIntelGraphicsShared.bundle" "$M27AOT"`.
+- **CORREZIONE RIUSCITA (run `51180607498`, NUC8, `metal=diagnosi`):** con il plugin portato a `x86_64` da
+  `metal-plugin-generico.sh` si caricano plugin e `libigc`, e riescono le pipeline di calcolo e di disegno. WindowServer parte
+  una volta sola e non si ferma più; schermo al 100% di punti accesi (prima 0%), cambiato però solo 3 volte. **Unita in
+  `main`** (`metal-pezzi.sh`). In crash resta solo `mds` («Expected boot data disk to be non-null»): Anathema 0.1.0 monta
+  quel volume prima di `mds` (loro #394), da verificare con la copia nuova (§ 3.5b);
+- **blocco nuovo, nel nostro simulatore:** «rcs: troppi comandi, fermo (ciclo?)». In `hml-igd.c`, `gt_run` si ferma dopo 4
+  milioni di comandi del primo lavoro vero di WindowServer. Due spiegazioni possibili, da distinguere: un indirizzo che non si
+  traduce viene letto come zeri, cioè NOOP senza fine; oppure `MI_CONDITIONAL_BATCH_BUFFER_END` (0x36) e i salti con
+  predicato, oggi ignorati, chiudono un ciclo. **Lo fa D**, che tiene il file: al limite scrivere profondità, indirizzo, numero
+  di NOOP, salti e traduzioni fallite, poi correggere. Il simulatore comunque non disegna il 3D: il contenuto
+  accelerato della scrivania si vedrà solo su una scheda vera.
 
 Prossimi passi:
 - **capire il crash di `MTLCompilerService` (lo fa A, § 6).** Da WindowServer si vede solo «connessione interrotta»: uno
@@ -518,8 +526,8 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
 
 ## 5. Cosa resta da fare (in ordine di priorità)
 
-1. **Metal, compilatore degli shader** (§ 3.4c): il dispositivo ora nasce (run `51109293717`), ma `MTLCompilerService` va
-   in crash e WindowServer si arresta. Trovare perché.
+1. **Metal, compilatore degli shader: risolto** (§ 3.4c, run `51180607498`). Ora il motore 3D del simulatore: `gt_run` si
+   ferma al limite dei comandi (sessione D).
 2. **Metal fase 2b**, dopo il punto 1: togliere fix39/fix65 (`metal=si`), contare comandi 3D e client IGAccel.
    Gli appunti di `metal/adapter` di hao servono qui.
 3. **Driver Intel nella guida della live:** unito in `prossima-versione` insieme a `main` (§ 3.3). Resta:
@@ -563,7 +571,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
 | 22/12 23:15 | D | **Simulatore KBL portatile (HD 620 8086:5916, pannello eDP) e prove dei driver video** per il Latitude 5285 (§ 5 punto 3, assegnato a B: passato alla sessione D per volontà del proprietario). Lavora con più agenti; tiene `hml-igd.c` e i file nuovi del modello; per `prova-igpu-macos.yml` si accorda con A | ramo `simulatore/kbl-edp` |
 | 22/12 22:50 | B | **Anathema installer 0.1.0** (`8083935`): preparazione e prova sul ramo `anathema/0.1.0` (§ 3.5b). Sessione release: non cambiare `ANATHEMA_REV`, `patches/` e `costruisci-in-alpine.sh` su `prossima-versione` | run `51176837815` (riuscita), `51178794578` (copia completa, in corso) |
-| 22/12 22:15 | B | Metal, schermo nero del NUC8 (solo simulatore): **perché va in crash `MTLCompilerService`**, a tavolino, con `metal-compilatore.py`, `metal-funzioni-cercate.py` e `prova-metal-compilatore.yml`. Risultati qui sopra in § 3.4c («Analisi a tavolino del compilatore»). Causa confermata da `51169832892`; **prova con il plugin corretto in corso: `51180607498`** (ramo `prova/plugin-generico`, chiesta dal proprietario; A non la lanci anche lei). Non tocco `HMLMetalAdattatore/` né `prova-igpu-macos.yml` | `main`; run `51128177957`, `51135281849`, `51165113582`, `51165403184`, `51165861662` (riuscite), `51128791044` (percorso sbagliato), `51135310176` (doppione fermato) |
+| 22/12 22:15 | B | Metal, schermo nero del NUC8 (solo simulatore): **perché va in crash `MTLCompilerService`**, a tavolino, con `metal-compilatore.py`, `metal-funzioni-cercate.py` e `prova-metal-compilatore.yml`. Risultati qui sopra in § 3.4c («Analisi a tavolino del compilatore»). **Risolto:** causa in `51169832892`, correzione riuscita in `51180607498` e unita in `main`. Il motore 3D del simulatore passa a D. Non tocco `HMLMetalAdattatore/` né `prova-igpu-macos.yml` | `main`; run `51128177957`, `51135281849`, `51165113582`, `51165403184`, `51165861662` (riuscite), `51128791044` (percorso sbagliato), `51135310176` (doppione fermato) |
 
 **Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
 - A tiene `HMLMetalAdattatore/` e le prove nel simulatore (`prova-igpu-macos.yml`, opzione `metal`).
