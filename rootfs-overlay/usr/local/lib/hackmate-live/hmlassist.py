@@ -12,10 +12,12 @@ Sono due pezzi:
 Che cosa può fare chi assiste:
 
 * i CONTROLLI (rapporto hardware, rete, dischi, registri...) partono subito: leggono e basta;
-* i PASSI aprono una schermata o uno strumento e aspettano ogni volta il sì di chi sta davanti al computer.
+* i PASSI aprono una schermata o uno strumento e aspettano ogni volta il sì di chi sta davanti al computer;
+* il CONTROLLO COMPLETO (hmlcomandi.py) esegue comandi come root e scarica file. È spento finché chi è davanti al
+  computer non lo accetta a parte, vale solo mentre il riquadro dei comandi è sul suo schermo, chiede ancora per i
+  comandi che riconosce come pericolosi e si spegne con F10, a fine collegamento o quando si apre un altro passo.
 
-Non esiste un comando per eseguire altro, scrivere su un disco o inserire password e licenze: tutto quello resta alle
-domande della guida, da rispondere con la tastiera di questo computer. Prima che la persona sia accettata non parte
+Senza il controllo completo non si può eseguire altro, scrivere su un disco o inserire password e licenze. Prima che la persona sia accettata non parte
 nessun dato, e da ogni testo mandato si tolgono numeri di serie, indirizzi e password (pulisci()).
 """
 
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import base64
 import collections
+import hashlib
 import json
 import os
 import queue
@@ -35,6 +38,7 @@ import time
 import traceback
 from pathlib import Path
 
+import hmlcomandi as hc
 import hmlsys as hs
 from hmlassist_rete import MAX_MESSAGGIO, Cifra, ErroreRete, Portalino, normalizza_indirizzo, nuovo_codice
 from hmli18n import L
@@ -44,6 +48,7 @@ STATO = DIR / "stato.json"          # agente -> guida
 RISPOSTE = DIR / "risposte.jsonl"   # guida -> agente
 ATTIVA = DIR / "attiva"             # c'è mentre l'agente è acceso: hml-run-* copiano lo schermo degli strumenti
 SCHERMO = DIR / "schermo.txt"       # lo scrive hmlschermo.py
+VISTA = DIR / "vista"               # la guida ci scrive l'ora ogni secondo mentre mostra il riquadro dei comandi
 STRUMENTO = hs.RUN / "tool-running"  # hml-session: quale strumento ha preso il posto della guida
 CONF = Path(os.environ.get("HML_ASSIST_CONF", "/etc/hackmate-live/assistenza.conf"))
 LOG_DIR = Path(os.environ.get("HML_LOG_DIR", "/var/log"))
@@ -51,7 +56,8 @@ LOG_DIR = Path(os.environ.get("HML_LOG_DIR", "/var/log"))
 PAUSA = 3.0                 # secondi tra una lettura e l'altra del portalino
 PAUSA_ATTESA = 6.0          # quando non è ancora collegato nessuno
 SCADENZA_PASSO = 600        # dopo dieci minuti senza risposta una richiesta decade
-STRUTTURA = ("t", "stato", "cid", "id", "passo")    # parti fisse dei messaggi: non sono testo di questo computer
+VISTA_VALE = 6.0            # secondi senza vedere il riquadro dei comandi: il controllo completo si spegne
+STRUTTURA = ("t", "stato", "cid", "id", "passo", "b64", "sha256")    # parti fisse dei messaggi: non sono testo di questo computer
 MAX_RIGHE = 150             # righe di un registro in un solo invio
 
 
@@ -87,6 +93,7 @@ def passi() -> list[tuple[str, str]]:
         ("stambha", L("Avvia Stambha", "Start Stambha")),
         ("schermata-anathema", L("Apri Anathema (macOS 27)", "Open Anathema (macOS 27)")),
         ("riavvia", L("Riavvia il computer", "Reboot the computer")),
+        ("comandi", L("Chiedi il controllo completo", "Ask for full control")),
     ]
 
 
@@ -231,7 +238,7 @@ def avvia() -> tuple[bool, str]:
         return False, L("Manca l'indirizzo del portalino.", "The portal address is missing.")
     try:
         _cartella()
-        for f in (STATO, RISPOSTE, SCHERMO):
+        for f in (STATO, RISPOSTE, SCHERMO, VISTA):
             f.unlink(missing_ok=True)
         with open(LOG_DIR / "hml-assistenza.log", "ab") as log:
             proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--agente"], stdout=log, stderr=log,
@@ -258,6 +265,18 @@ def rispondi(**campi) -> None:
         hs.log(f"assistenza, risposta: {exc}")
 
 
+def mostra() -> None:
+    """La guida: il riquadro dei comandi è sullo schermo adesso."""
+    hs.write(VISTA, f"{time.monotonic():.1f}\n")
+
+
+def _in_vista() -> bool:
+    try:
+        return abs(time.monotonic() - float(hs.read(VISTA))) < VISTA_VALE
+    except ValueError:
+        return False
+
+
 def ferma() -> None:
     """Chiude il collegamento. L'agente ha due secondi per salutare, poi viene fermato comunque."""
     pid = stato().get("pid")
@@ -274,7 +293,8 @@ def ferma() -> None:
                 time.sleep(0.1)
             if not _vivo(pid):
                 break
-    for f in (ATTIVA, STATO, RISPOSTE, SCHERMO):
+    hc.spegni_tutto()               # di solito l'ha già fatto l'agente
+    for f in (ATTIVA, STATO, RISPOSTE, SCHERMO, VISTA):
         f.unlink(missing_ok=True)
 
 
@@ -605,6 +625,23 @@ class Osservatore:
 # L'agente
 # --------------------------------------------------------------------------
 
+def _per_schermo(testo: str) -> str:
+    """La fine di una risposta, senza sequenze che cambierebbero lo schermo."""
+    return _CONTROLLO.sub("", ANSI.sub("", testo.replace("\r\n", "\n")))[-3000:]
+
+
+def _file_grafica() -> dict[str, bytes]:
+    try:
+        from hwprobe import igpu
+        doc = igpu.collect("/", "/dev/mem")
+        testo = _grafica_intel()
+        return dict({"grafica-intel.txt": testo.encode()} if testo else {},
+                    **({"vbt.bin": base64.b64decode(doc["vbt_b64"])} if doc.get("vbt_b64") else {}))
+    except Exception as exc:  # noqa: BLE001 - gli altri file partono comunque
+        hs.log(f"assistenza, file della grafica: {exc}")
+        return {}
+
+
 class Agente:
     def __init__(self, url: str, codice: str = "") -> None:
         self.codice = codice or nuovo_codice()
@@ -627,6 +664,12 @@ class Agente:
         self._privati: list[str] = []
         self._scritto = ""
         self.osservatore: Osservatore | None = None
+        self.comandi = False                        # il controllo completo, acceso solo da chi è davanti al computer
+        self.voci: list[dict] = []                  # comandi e risposte, per lo schermo: {'n', 'ora', 'testo', 'uscita', 'esito'}
+        self._acceso = 0.0
+        self._in_corso = False
+        self._fermo = ""                            # perché fermare il comando in corso
+        self._inviati = 0
 
     # -- verso la console ------------------------------------------------------
 
@@ -687,7 +730,16 @@ class Agente:
                     self.messaggi = (self.messaggi + [{"n": n, "testo": testo}])[-20:]
             elif tipo == "esegui":
                 self._esegui(str(m.get("id") or "")[:40], str(m.get("passo") or "")[:40])
+            elif tipo == "comando":
+                self._comando(str(m.get("id") or "")[:40], m.get("testo"))
+            elif tipo == "prendi":
+                self._prendi(str(m.get("id") or "")[:40], str(m.get("percorso") or "")[:500])
+            elif tipo == "ferma-comando":
+                self._fermo = L("Fermato da chi assiste", "Stopped by the helper")
+            elif tipo == "fine-comandi":
+                self.spegni_comandi(L("Lasciato da chi assiste", "Given up by the helper"))
             elif tipo == "fine":
+                self.spegni_comandi(L("La persona si è scollegata", "The person disconnected"))
                 self.fase, self.cid, self.chi, self.richiesta = "attesa", "", "", {}
                 self.fatti.append(L("La persona si è scollegata", "The person disconnected"))
 
@@ -705,6 +757,9 @@ class Agente:
             except queue.Full:
                 self._esito(r, "errore", L("Troppe richieste in coda", "Too many queued requests"))
             return
+        if passo == "comandi" and self.comandi:
+            self._esito(r, "ok", L("È già acceso", "It is already on"))
+            return
         if self.richiesta:
             self._esito(r, "errore", L("C'è già una richiesta che aspetta risposta", "Another request is still waiting"))
             return
@@ -718,6 +773,139 @@ class Agente:
 
     def _presentati(self) -> None:
         self.manda({"t": "stato", "stato": "collegato", "cid": self.cid, "versione": versione(), "controlli": controlli(), "passi": passi()})
+        if self.comandi:
+            self._stato_comandi()
+
+    # -- il controllo completo --------------------------------------------------
+
+    def _stato_comandi(self, motivo: str = "") -> None:
+        self.manda({"t": "stato", "stato": "comandi", "cid": self.cid, "attivo": self.comandi, "motivo": motivo})
+
+    def _accendi_comandi(self) -> None:
+        self.comandi, self._acceso, self.voci = True, time.monotonic(), []
+        VISTA.unlink(missing_ok=True)
+        self._registra(L("controllo completo acceso", "full control on"))
+        self._stato_comandi()
+
+    def spegni_comandi(self, motivo: str) -> None:
+        with self._lucchetto:
+            if not self.comandi:
+                return
+            self.comandi, self._fermo = False, motivo
+            if self.richiesta.get("passo") == "comando":
+                self.richiesta = {}
+            self._registra(L("controllo completo spento: ", "full control off: ") + motivo)
+            self._stato_comandi(motivo)
+        hc.spegni_tutto()
+
+    def _registra(self, testo: str) -> None:
+        """In /var/log/hml-assistenza.log resta che cosa è stato eseguito."""
+        print(time.strftime("%H:%M:%S"), self.chi, testo, file=sys.stderr, flush=True)
+
+    def _controlla_vista(self) -> None:
+        if self.comandi and time.monotonic() - self._acceso > VISTA_VALE and not _in_vista():
+            self.spegni_comandi(L("Il riquadro dei comandi non è più sullo schermo",
+                                  "The command panel is no longer on the screen"))
+
+    def _voce(self, testo: str) -> dict:
+        voce = {"n": self.voci[-1]["n"] + 1 if self.voci else 1, "ora": time.strftime("%H:%M:%S"), "testo": testo,
+                "uscita": "", "esito": ""}
+        self.voci = (self.voci + [voce])[-15:]
+        return voce
+
+    def _non_si_puo(self, r: dict) -> bool:
+        if not self.comandi:
+            problema = L("Il controllo completo è spento", "Full control is off")
+        elif not _in_vista():
+            problema = L("Il riquadro dei comandi non è ancora sullo schermo: riprova",
+                         "The command panel is not on the screen yet: try again")
+        elif self._in_corso:
+            problema = L("Un altro comando è ancora in corso", "Another command is still running")
+        elif self.richiesta:
+            problema = L("C'è già una richiesta che aspetta risposta", "Another request is still waiting")
+        else:
+            return False
+        self._esito(r, "errore", problema)
+        return True
+
+    def _comando(self, id_: str, testo) -> None:
+        buono = hc.testo_valido(testo)
+        r = {"id": id_, "passo": "comando", "nome": "$ " + (buono.split("\n")[0][:80] or "?")}
+        if self._non_si_puo(r):
+            return
+        if not buono:
+            self._esito(r, "errore", L(f"Comando vuoto, oltre {hc.MAX_TESTO} caratteri o con caratteri invisibili",
+                                       f"Empty command, over {hc.MAX_TESTO} characters or with invisible characters"))
+        elif hc.pericoloso(buono):
+            self.richiesta = dict(r, testo=buono, scade=time.time() + SCADENZA_PASSO)
+            self._esito(r, "attesa", L("Può toccare dischi o dati: aspetto il sì sul computer",
+                                       "It may touch disks or data: waiting for the yes on the computer"))
+        else:
+            self._avvia_comando(r, buono)
+
+    def _avvia_comando(self, r: dict, testo: str) -> None:
+        self._in_corso, self._fermo = True, ""
+        voce = self._voce(testo)
+        self._registra("$ " + testo)
+        self._esito(r, "corso", L("In corso...", "Working..."))
+        threading.Thread(target=self._giro_comando, args=(r, testo, voce), daemon=True).start()
+
+    def _giro_comando(self, r: dict, testo: str, voce: dict) -> None:
+        prossimo = [time.monotonic() + 2]
+
+        def uscita(scritto: str) -> None:
+            voce["uscita"] = _per_schermo(scritto)
+            if time.monotonic() >= prossimo[0]:
+                prossimo[0] = time.monotonic() + 3
+                self._esito(r, "corso", L("In corso...", "Working..."), scritto[-4000:])
+
+        try:
+            codice, scritto, motivo = hc.esegui(testo, lambda: self._fermo or ("" if self.vivo else "fine"), uscita)
+        except Exception as exc:  # noqa: BLE001 - il motivo serve a chi assiste
+            codice, scritto, motivo = None, traceback.format_exc(), f"{type(exc).__name__}: {exc}"
+        if motivo == "tempo":
+            motivo = L("Fermato: troppo lungo", "Stopped: it took too long")
+        esito = motivo or L(f"Finito, codice {codice}", f"Finished, code {codice}")
+        with self._lucchetto:
+            voce["uscita"], voce["esito"] = _per_schermo(scritto), esito
+            self._in_corso = False
+        self._esito(r, "ok" if codice == 0 else "errore", esito, scritto)
+
+    def _prendi(self, id_: str, percorso: str) -> None:
+        """Un file intero verso la console, o il .tar.gz dei rapporti con percorso 'rapporto'."""
+        r = {"id": id_, "passo": "file", "nome": L("File: ", "File: ") + percorso}
+        if self._non_si_puo(r):
+            return
+        self._in_corso, self._fermo = True, ""
+        voce = self._voce(L("[copia di un file] ", "[file copy] ") + _per_schermo(percorso))
+        self._registra("file " + percorso)
+        self._esito(r, "corso", L("In corso...", "Working..."))
+        threading.Thread(target=self._giro_file, args=(r, percorso, voce), daemon=True).start()
+
+    def _giro_file(self, r: dict, percorso: str, voce: dict) -> None:
+        try:
+            if percorso == "rapporto":
+                nome, dati = "rapporto.tar.gz", hc.rapporto(
+                    [hs.REPORT_DIR, hs.ANATHEMA_DIR],
+                    dict(_file_grafica(), **{f"registri/{f.name}": pulisci("\n".join(coda(f, 5000, 500_000)),
+                                                                          self._privati).encode() for f in registri()}))
+            else:
+                nome, dati = Path(percorso).name, hc.leggi_file(percorso)
+            if self._inviati + len(dati) > hc.MAX_TOTALE_FILE:
+                raise ValueError(L("troppi file in questa sessione", "too many files in this session"))
+            self._inviati += len(dati)
+            impronta, parti = hashlib.sha256(dati).hexdigest(), max(1, -(-len(dati) // hc.PEZZO))
+            for i in range(parti):
+                if self._fermo:
+                    raise ValueError(self._fermo)
+                self.manda({"t": "file", "id": r["id"], "nome": nome, "parte": i, "parti": parti, "sha256": impronta,
+                            "b64": base64.b64encode(dati[i * hc.PEZZO:(i + 1) * hc.PEZZO]).decode()})
+            livello, esito = "ok", L(f"Copiato: {nome}, {len(dati)} byte", f"Copied: {nome}, {len(dati)} bytes")
+        except Exception as exc:  # noqa: BLE001
+            livello, esito = "errore", L("Non riesco a copiarlo: ", "It cannot be copied: ") + str(exc)
+        with self._lucchetto:
+            voce["esito"], self._in_corso = esito, False
+        self._esito(r, livello, esito)
 
     # -- dalla guida -----------------------------------------------------------
 
@@ -740,11 +928,14 @@ class Agente:
         with self._lucchetto:
             if r.get("tipo") == "fine":
                 self.vivo = False
+            elif r.get("tipo") == "comandi-fine":
+                self.spegni_comandi(L("Tolto sul computer", "Withdrawn on the computer"))
             elif r.get("tipo") == "accesso" and self.ospite and r.get("cid") == self.ospite["cid"]:
                 ospite, self.ospite = self.ospite, {}
                 if not r.get("ok"):
                     self.manda({"t": "stato", "stato": "rifiutato", "cid": ospite["cid"]})
                     return
+                self.spegni_comandi(L("Si è collegata un'altra console", "Another console connected"))
                 self.fase, self.cid, self.chi = "collegato", ospite["cid"], ospite["nome"]
                 self.richiesta = {}
                 self._privati = valori_privati()
@@ -752,8 +943,16 @@ class Agente:
                 self._presentati()
             elif r.get("tipo") == "passo" and self.richiesta and r.get("id") == self.richiesta["id"]:
                 fatta, self.richiesta = self.richiesta, {}
-                if r.get("ok"):
+                if r.get("ok") and fatta["passo"] == "comandi":
+                    self._esito(fatta, "ok", L("Controllo completo acceso", "Full control is on"))
+                    self._accendi_comandi()
+                elif r.get("ok") and fatta["passo"] == "comando":
+                    if self.comandi:
+                        self._avvia_comando(fatta, fatta["testo"])
+                elif r.get("ok"):
                     self._esito(fatta, "ok", L("Accettato e avviato", "Accepted and started"))
+                    self.spegni_comandi(L("È stato aperto un altro passo: se serve, chiedilo di nuovo",
+                                          "Another step was opened: ask again if you need it"))
                 else:
                     self._esito(fatta, "errore", str(r.get("motivo") or L("Rifiutato sul computer",
                                                                           "Refused on the computer")))
@@ -777,6 +976,7 @@ class Agente:
                 if exc.codice == "sessione-sconosciuta":     # cancellata dalla console o scaduta
                     self.errore = L("La sessione è stata chiusa. Interrompi e riavvia l'assistenza per un codice nuovo.",
                                     "The session was closed. Stop and restart assisted mode to get a new code.")
+                    self.spegni_comandi(self.errore)
                     with self._lucchetto:
                         self.fase, self.cid, self.chi, self.richiesta, self.ospite = "attesa", "", "", {}, {}
             self._sveglia.clear()
@@ -822,7 +1022,8 @@ class Agente:
         with self._lucchetto:
             doc = {"pid": os.getpid(), "fase": "chiede" if self.ospite else self.fase, "codice": self.codice,
                    "portalino": self.rete.url.rsplit("/", 1)[0] + "/", "chi": self.chi, "ospite": self.ospite,
-                   "errore": self.errore, "richiesta": self.richiesta, "messaggi": self.messaggi, "fatti": self.fatti}
+                   "errore": self.errore, "richiesta": self.richiesta, "messaggi": self.messaggi, "fatti": self.fatti,
+                   "comandi": {"attivo": self.comandi, "voci": self.voci if self.comandi else []}}
         testo = json.dumps(doc, ensure_ascii=False)
         if testo != self._scritto:
             nuovo = STATO.with_suffix(".nuovo")
@@ -839,6 +1040,7 @@ class Agente:
         prossimo = privati = 0.0
         while self.vivo:
             self._dalla_guida()
+            self._controlla_vista()
             with self._lucchetto:
                 if self.richiesta and time.time() > self.richiesta["scade"]:
                     scaduta, self.richiesta = self.richiesta, {}
@@ -854,7 +1056,8 @@ class Agente:
         self.saluta()
 
     def saluta(self) -> None:
-        """Ultimo messaggio, se la rete risponde in fretta."""
+        """Prima si ferma quello che sta girando; poi l'ultimo messaggio, se la rete risponde in fretta."""
+        self.spegni_comandi(L("Interrotto sul computer", "Stopped on the computer"))
         self.manda({"t": "stato", "stato": "fine", "cid": self.cid})
         self.rete.attesa = 1.5
         try:

@@ -324,6 +324,73 @@ class GuideFlow(unittest.TestCase):
         self.assertEqual(self._run(go()), guide.EXIT_HACKMATE)
         self.assertEqual(answers.pop(), {"tipo": "passo", "ok": True, "id": "4"})
 
+    def test_full_control_is_a_separate_yes_and_always_visible(self):
+        guide = self.guide
+        answers = self._assist(fase="collegato", chi="Peppe", richiesta={"id": "1", "passo": "comandi"})
+        shown = []
+        guide.hassist.mostra = lambda: shown.append(1)
+        guide.hassist.ferma = lambda: setattr(self, "assist", {})
+
+        async def go():
+            for size in ((80, 25), (110, 37)):
+                app = guide.Guide()
+                self.assist.update(richiesta={"id": f"a{size[0]}", "passo": "comandi"}, comandi={})
+                async with app.run_test(size=size) as pilot:
+                    await pilot.pause(1.5)
+                    self.assertIsInstance(app.screen, guide.TypeModal)
+                    self.assertIn("qualsiasi comando", self._texts(app.screen))
+                    for button in app.screen.query("Button"):       # si deve vedere tutto anche a 80x25
+                        self.assertTrue(app.screen.region.contains_region(button.region), (size, button.region))
+                    await pilot.press("enter")                      # senza la parola è un no
+                    await pilot.pause(0.2)
+                    self.assertEqual(answers.pop(), {"tipo": "passo", "ok": False, "id": f"a{size[0]}"})
+                    self.assist.update(richiesta={"id": f"b{size[0]}", "passo": "comandi"})
+                    await pilot.pause(1.3)
+                    await pilot.press(*"ACCETTO", "enter")
+                    await pilot.pause(0.2)
+                    self.assertTrue(answers.pop()["ok"])
+                    self.assertEqual(shown, [])
+                    voce = {"n": 1, "ora": "10:00:00", "testo": "ls [b]x", "uscita": "uno\ndue [/x]", "esito": ""}
+                    self.assist.update(richiesta={}, comandi={"attivo": True, "voci": [voce]})
+                    await pilot.pause(2.3)
+                    self.assertIsInstance(app.screen, guide.AssistCommandsScreen)
+                    text = self._texts(app.screen)
+                    for part in ("Peppe", "ls [b]x", "due [/x]", "in corso"):
+                        self.assertIn(part, text)
+                    self.assertTrue(shown)
+                    await pilot.press("escape", "f9")               # non si nasconde
+                    await pilot.pause(0.2)
+                    self.assertIsInstance(app.screen, guide.AssistCommandsScreen)
+                    self.assist.update(richiesta={"id": f"c{size[0]}", "passo": "comando", "testo": "mkfs.vfat /dev/sdb1"})
+                    await pilot.pause(1.3)
+                    self.assertIsInstance(app.screen, guide.ConfirmModal)
+                    self.assertIn("mkfs.vfat /dev/sdb1", self._texts(app.screen))
+                    shown.clear()
+                    await pilot.pause(1.2)
+                    self.assertTrue(shown)                          # sotto la domanda il riquadro c'è ancora
+                    await pilot.press("enter")                      # il fuoco è sul no
+                    await pilot.pause(0.2)
+                    self.assertEqual(answers.pop(), {"tipo": "passo", "ok": False, "id": f"c{size[0]}"})
+                    await pilot.press("enter")                      # Togli il controllo completo
+                    await pilot.pause(0.2)
+                    self.assertEqual(answers.pop(), {"tipo": "comandi-fine"})
+                    self.assist.update(richiesta={}, comandi={"attivo": False})
+                    await pilot.pause(1.3)
+                    self.assertIsInstance(app.screen, guide.WelcomeScreen)
+                    shown.clear()
+                    self.assist.update(comandi={"attivo": True, "voci": []})
+                    await pilot.pause(1.3)
+                    await pilot.press("f10")
+                    await pilot.pause(1.5)
+                    self.assertEqual(self.assist, {})
+                    self.assertIsInstance(app.screen, guide.WelcomeScreen)
+                answers.clear(), shown.clear()
+                self._assist(fase="collegato", chi="Peppe").clear()
+                guide.hassist.mostra = lambda: shown.append(1)
+                guide.hassist.rispondi = lambda **c: answers.append(c)
+
+        self._run(go())
+
     # -- la seconda strada: macOS 27 con Stambha -------------------------------
 
     def _hardware_with(self, stambha: dict) -> None:

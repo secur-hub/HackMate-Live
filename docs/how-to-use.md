@@ -519,12 +519,19 @@ computer from their web console. It needs the Internet.
 
 Your helper sees the hardware report, the disks (names, sizes and labels), the
 logs with the errors, and the HackMate and Stambha screens. They can show you a
-message and ask you to open a step or a tool: **you decide each time**. They
-cannot write to a disk, use a shell or read your documents; erasing, passwords
+message and ask you to open a step or a tool: **you decide each time**. On
+their own they cannot write to a disk, use a shell or read your documents; erasing, passwords
 and licences stay on your keyboard.
 
-Serial numbers, network addresses, the Wi-Fi name and passwords are removed
-before sending. **F10** stops it at once; nothing is left after power-off.
+**Full control** is a separate permission, off until you type "ACCEPT". With it your
+helper can run **any command** as administrator: copy your files, change settings,
+erase disks. Accept it only if you trust that person and have a copy of your data. A
+panel shows you every command with its answer; for those recognised as dangerous the
+guide asks again. It goes off with "Withdraw full control", with F10, when the
+connection ends and when another step is opened.
+
+Serial numbers, network addresses, the Wi-Fi name and passwords are removed from texts
+before sending; files copied with full control are sent as they are. **F10** stops it at once; nothing is left after power-off.
 
 ## Useful keys
 

@@ -445,6 +445,10 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
     manda memoria riservata dal BIOS (GGC, con avviso sotto 64 MB), registri dello schermo interno (Skylake/Kaby Lake),
     EDID dello schermo di avvio senza numero di serie e VBT intera in base64 con sha256, che `pulisci()` lascia identica.
     Prima `grafica-intel.txt` c'era solo dopo il rapporto per Anathema. Mai letti su un PC vero.
+  - **Controllo completo** (chiesto e confermato dal proprietario il 23/12): comandi liberi e copia di file dalla console, spento
+    finché chi è davanti al computer non lo accetta a parte (`hmlcomandi.py`, `AssistCommandsScreen`; regole in
+    `tools/assistenza/LEGGIMI.md`). Provato in locale con la console vera. **Da provare** nella ISO avviata.
+  - Anathema nuovo (`8083935`): in una seconda ISO, dopo il via libera di B. Questa resta con `ANATHEMA_REV` attuale.
   - La variabile `HML_ASSIST_URL` su GitHub contiene l'indirizzo: le ISO costruite dalla CI lo propongono già.
 - **Password del Wi-Fi** (sessione C, 22/12): dalla 1.8 alla 1.10 scegliere una rete con password mandava in errore la guida,
   perché due classi di `guide.py` si chiamavano `PasswordModal`. Corretto, con un test (`0e8844a`).

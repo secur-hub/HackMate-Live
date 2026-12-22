@@ -120,7 +120,7 @@ function avviaPagina() {
     'casella-piena': 'La sessione è piena: fatene partire una nuova.',
   };
   let cifra = null, io = null, punto = 0, letto = 0, numero = 0, accettato = false, finita = false, orologio = 0, giro = 0;
-  let diario = [], schede = new Map();
+  let diario = [], schede = new Map(), arrivi = new Map(), comandi = false, ultimo = '';
 
   const testo = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
 
@@ -137,7 +137,8 @@ function avviaPagina() {
   }
 
   function attivi() {
-    for (const b of document.querySelectorAll('nav button')) b.disabled = !accettato || finita;
+    for (const b of document.querySelectorAll('nav button, #comandi button')) b.disabled = !accettato || finita;
+    $('comandi').hidden = !comandi || !accettato || finita;
   }
 
   async function chiedi(azione, campi) {
@@ -167,7 +168,7 @@ function avviaPagina() {
   function evento(m) {
     const livello = LIVELLI.includes(m.livello) ? m.livello : 'info';
     const titolo = m.t === 'esito' ? testo(m.nome) : '';
-    diario.push(`${testo(m.ora)}  [${livello}]  ${titolo ? titolo + ': ' : ''}${testo(m.testo)}`
+    if (livello !== 'corso' || !m.dettagli) diario.push(`${testo(m.ora)}  [${livello}]  ${titolo ? titolo + ': ' : ''}${testo(m.testo)}`
       + (m.dettagli ? '\n' + testo(m.dettagli) : ''));
     let scheda = m.t === 'esito' ? schede.get(testo(m.id)) : null;
     if (!scheda) {
@@ -180,10 +181,43 @@ function avviaPagina() {
     if (m.t === 'esito') scheda.append(nuovo('span', 'segno', SEGNI[livello] || ''), nuovo('div', '', testo(m.testo)));
     if (m.dettagli) {
       const d = nuovo('details');
-      d.open = livello === 'errore';
+      d.open = livello === 'errore' || m.passo === 'comando';
       d.append(nuovo('summary', '', 'Dettagli'), nuovo('pre', '', testo(m.dettagli)));
       scheda.append(d);
     }
+  }
+
+  function ora() { return new Date().toLocaleTimeString('it'); }
+
+  function salva(nome, blob) {
+    const a = nuovo('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = nome;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
+  /* Un file arriva a pezzi: si offre solo intero e con l'impronta giusta. */
+  async function pezzo(m) {
+    const id = testo(m.id), parti = Number(m.parti), parte = Number(m.parte);
+    if (!(parti >= 1 && parti <= 200 && parte >= 0 && parte < parti)) return;
+    if (!arrivi.has(id)) arrivi.set(id, []);
+    const pezzi = arrivi.get(id);
+    pezzi[parte] = daBase64(testo(m.b64));
+    if (pezzi.filter(Boolean).length < parti) return;
+    arrivi.delete(id);
+    const tutto = unisci(...pezzi);
+    const impronta = [...new Uint8Array(await crypto.subtle.digest('SHA-256', tutto))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const nome = testo(m.nome).replace(/[^\w.+-]+/g, '_').replace(/^\.+/, '_').slice(-120) || 'file';
+    const buono = impronta === m.sha256;
+    evento({ t: 'evento', livello: buono ? 'ok' : 'errore', ora: m.ora,
+      testo: buono ? `Ricevuto ${nome}, ${tutto.length} byte` : `${nome} è arrivato rovinato: chiedilo di nuovo.`,
+      dettagli: buono ? 'sha256 ' + impronta : '' });
+    if (!buono) return;
+    const b = nuovo('button', '', 'Salva ' + nome);
+    b.type = 'button';
+    b.addEventListener('click', () => salva(nome, new Blob([tutto], { type: 'application/octet-stream' })));
+    $('eventi').firstElementChild.append(b);
   }
 
   function registro(m) {
@@ -206,8 +240,9 @@ function avviaPagina() {
     }));
   }
 
-  function ricevi(m) {
+  async function ricevi(m) {
     if (m.t === 'evento' || m.t === 'esito') evento(m);
+    else if (m.t === 'file') await pezzo(m);
     else if (m.t === 'registro') registro(m);
     else if (m.t === 'schermo') {
       $('schermo').textContent = testo(m.testo);
@@ -220,9 +255,13 @@ function avviaPagina() {
         evento({ t: 'evento', livello: 'avviso', ora: m.ora, testo: 'Il collegamento è stato chiuso dal computer.' });
       } else if (m.cid === io.cid && m.stato === 'collegato') {
         accettato = true;
+        comandi = false;                                     // se è acceso, il computer lo dice subito dopo
         pulsanti('controlli', m.controlli);
         pulsanti('passi', m.passi);
         stato('collegato' + (m.versione ? ', live ' + testo(m.versione) : ''), 'ok');
+      } else if (m.cid === io.cid && m.stato === 'comandi') {
+        comandi = m.attivo === true;
+        if (!comandi) evento({ t: 'evento', livello: 'avviso', ora: m.ora, testo: 'Controllo completo spento', dettagli: testo(m.motivo) });
       } else if (m.cid === io.cid && m.stato === 'rifiutato') {
         accettato = false;
         stato('rifiutato', 'errore');
@@ -242,7 +281,7 @@ function avviaPagina() {
         const aperto = await cifra.apri('a', riga);
         if (aperto && aperto.numero > letto) {
           letto = aperto.numero;
-          ricevi(aperto.oggetto);
+          await ricevi(aperto.oggetto);
         }
       }
       punto = doc.fine;
@@ -285,8 +324,10 @@ function avviaPagina() {
     io = { codice: normalizzaCodice(codice), nome, cid: cid || crypto.randomUUID() };
     punto = letto = 0;
     accettato = finita = false;
+    comandi = false;
     diario = [];
     schede = new Map();
+    arrivi = new Map();
     for (const id of ['eventi', 'registri', 'controlli', 'passi']) $(id).replaceChildren();
     await manda({ t: 'ciao', nome });
     sessionStorage.setItem('hml', JSON.stringify(io));      // ricaricando la pagina non serve un altro sì
@@ -334,14 +375,41 @@ function avviaPagina() {
     }
   });
 
+  async function comanda() {
+    const t = $('comando').value.trim();
+    if (!t || !accettato || !comandi) return;
+    if (await prova(() => manda({ t: 'comando', id: crypto.randomUUID(), testo: t }))) {
+      diario.push(`${ora()}  Comando mandato:\n${t}`);
+      ultimo = t;
+      $('comando').value = '';
+    }
+  }
+  const prendi = (percorso) => prova(() => manda({ t: 'prendi', id: crypto.randomUUID(), percorso }));
+
+  $('esegui').addEventListener('submit', (e) => { e.preventDefault(); comanda(); });
+  $('comando').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      comanda();
+    } else if (e.key === 'ArrowUp' && !$('comando').value) {
+      e.preventDefault();
+      $('comando').value = ultimo;
+    }
+  });
+  $('ferma').addEventListener('click', () => prova(() => manda({ t: 'ferma-comando' })));
+  $('lascia').addEventListener('click', () => prova(() => manda({ t: 'fine-comandi' })));
+  $('rapporto').addEventListener('click', () => prendi('rapporto'));
+  $('prendi').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const p = $('percorso').value.trim();
+    if (p && comandi && await prendi(p)) $('percorso').value = '';
+  });
+
   $('soloerrori').addEventListener('change', (e) => $('registri').classList.toggle('solo', e.target.checked));
 
   $('salva').addEventListener('click', () => {
-    const a = nuovo('a');
-    a.href = URL.createObjectURL(new Blob([diario.join('\n\n') + '\n'], { type: 'text/plain;charset=utf-8' }));
-    a.download = 'assistenza-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.txt';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    salva('assistenza-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.txt',
+      new Blob([diario.join('\n\n') + '\n'], { type: 'text/plain;charset=utf-8' }));
   });
 
   $('esci').addEventListener('click', async () => {

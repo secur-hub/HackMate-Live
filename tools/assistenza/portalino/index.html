@@ -49,6 +49,21 @@
     </form>
   </nav>
   <section aria-label="Che cosa succede">
+    <div id="comandi" hidden>
+      <h2>Controllo completo</h2>
+      <p class="tenue">I comandi girano come root e l'altra persona li vede. Quelli che toccano i dischi chiedono il suo sì.</p>
+      <form id="esegui">
+        <textarea id="comando" rows="2" maxlength="4000" spellcheck="false" autocapitalize="off" autocomplete="off"
+                  aria-label="Comando da eseguire" placeholder="Invio esegue, Maiusc+Invio va a capo, freccia su richiama"></textarea>
+        <div class="fila"><button class="primario">Esegui</button> <button type="button" id="ferma">Ferma</button></div>
+      </form>
+      <form id="prendi">
+        <input id="percorso" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="File da copiare"
+               placeholder="/percorso/del/file (fino a 3 MB)">
+        <div class="fila"><button>Copia il file</button> <button type="button" id="rapporto">Copia tutti i rapporti</button>
+          <button type="button" id="lascia">Lascia il controllo</button></div>
+      </form>
+    </div>
     <h2>Che cosa succede</h2>
     <div id="eventi" aria-live="polite"></div>
   </section>

@@ -324,6 +324,11 @@ it neither replaces nor modifies it.
 - **Data removal recognises known forms** (serial numbers, addresses, the Wi-Fi
   name...). Personal data written differently, in a disk label for example, gets
   through.
+- **Full control gives administrator powers.** The safeguards (a panel that is always
+  visible, a second question for dangerous commands, F10) help against mistakes, but do
+  not stop someone who wants to do harm: a command can be written so that it is not
+  recognised, and a program can escape being stopped. It works only inside the guide:
+  not in the BIOS, not in HackMate or Stambha, not in macOS.
 - **The portal cannot read the messages**, which are encrypted end to end, but whoever
   runs it sees the Internet addresses and times of the connections.
 

@@ -519,11 +519,19 @@ quello che succede sul tuo computer. Serve Internet.
 Chi ti assiste vede il rapporto dell'hardware, i dischi (nomi, dimensioni ed
 etichette), i registri con gli errori e lo schermo di HackMate e di Stambha. Può
 farti comparire un messaggio e chiederti di aprire un passo o uno strumento:
-**ogni volta decidi tu**. Non può scrivere su un disco, usare una shell o leggere
+**ogni volta decidi tu**. Da sola non può scrivere su un disco, usare una shell o leggere
 i tuoi documenti; cancellazioni, password e licenze restano alla tua tastiera.
 
-Numeri di serie, indirizzi di rete, nome del Wi-Fi e password vengono tolti prima
-di spedire. **F10** interrompe subito; allo spegnimento non resta nulla.
+**Il controllo completo** è un permesso a parte, spento finché non scrivi «ACCETTO».
+Con quello chi ti assiste può eseguire **qualsiasi comando** come amministratore:
+copiare i tuoi file, cambiare impostazioni, cancellare dischi. Accettalo solo se ti
+fidi di quella persona e hai una copia dei tuoi dati. Un riquadro ti mostra ogni
+comando con la risposta; per quelli riconosciuti come pericolosi la guida chiede
+ancora. Si spegne con «Togli il controllo completo», con F10, a fine collegamento e
+quando si apre un altro passo.
+
+Numeri di serie, indirizzi di rete, nome del Wi-Fi e password vengono tolti dai testi
+prima di spedire; i file copiati con il controllo completo partono invece come sono. **F10** interrompe subito; allo spegnimento non resta nulla.
 
 ## Tasti utili
 

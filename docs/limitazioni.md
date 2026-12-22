@@ -337,6 +337,11 @@ non lo sostituisce e non lo modifica.
 - **La pulizia dei dati riconosce forme note** (numeri di serie, indirizzi, nome del
   Wi-Fi...). Un dato personale scritto in altro modo, per esempio nell'etichetta di
   un disco, passa.
+- **Il controllo completo dà i poteri di amministratore.** Le protezioni (riquadro
+  sempre visibile, seconda domanda per i comandi pericolosi, F10) aiutano contro gli
+  errori, ma non fermano chi vuole fare danni: un comando può essere scritto in modo da
+  non essere riconosciuto, e un programma può sottrarsi all'interruzione. Funziona solo
+  dentro la guida: non nel BIOS, non in HackMate o Stambha, non in macOS.
 - **Il portalino non legge i messaggi**, che sono cifrati fra i due capi, ma chi lo
   gestisce vede gli indirizzi Internet e gli orari dei collegamenti.
 

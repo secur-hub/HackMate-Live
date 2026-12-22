@@ -36,7 +36,7 @@ class Base(unittest.TestCase):
                           HML_SYS=str(self.dir / "sys"), HML_ASSIST_CONF=str(self.dir / "assistenza.conf"))
         self.addCleanup(lambda: [os.environ.pop(k, None) for k in
                                  ("HML_RUN", "HML_GUIDE_LOG", "HML_LOG_DIR", "HML_SYS", "HML_ASSIST_CONF")])
-        for mod in ("hmlassist", "hmlassist_rete", "hmlanathema", "hmlsys", "hmli18n"):
+        for mod in ("hmlassist", "hmlassist_rete", "hmlcomandi", "hmlanathema", "hmlsys", "hmli18n"):
             sys.modules.pop(mod, None)
         import hmlassist
         import hmlassist_rete
@@ -170,8 +170,8 @@ class FintaRete:
     attesa, url = 1, "https://esempio.it/api.php"
 
 
-class Permessi(Base):
-    """L'agente senza rete: che cosa accetta, da chi, e che cosa manda prima e dopo il sì."""
+class SenzaRete(Base):
+    """L'agente senza rete: quello che riceve e quello che manda."""
 
     def setUp(self):
         super().setUp()
@@ -187,6 +187,10 @@ class Permessi(Base):
         self.ag.ricevi({"t": "ciao", "cid": cid, "nome": "Peppe"})
         self.ag.risposta({"tipo": "accesso", "ok": True, "cid": cid})
         self.usciti()
+
+
+class Permessi(SenzaRete):
+    """Che cosa accetta, da chi, e che cosa manda prima e dopo il sì."""
 
     def test_nothing_before_the_yes(self):
         self.ag.manda({"t": "evento", "testo": "segreto"})
@@ -256,6 +260,170 @@ class Permessi(Base):
         self.collega()
         self.ag.manda({"t": "evento", "testo": "x", "dettagli": os.urandom(600_000).hex()})
         self.assertLessEqual(len(self.ag._uscita[-1][1]), self.rete.MAX_MESSAGGIO)
+
+
+class ControlloCompleto(SenzaRete):
+    """Spento finché non lo accetta chi è davanti al computer, e solo mentre i comandi si vedono."""
+
+    def aspetta(self, id_: str, secondi: float = 10) -> dict:
+        scade = time.time() + secondi
+        while time.time() < scade:
+            for m in self.usciti():
+                self.visti.append(m)
+            finiti = [m for m in self.visti if m.get("id") == id_ and m["t"] == "esito" and m["livello"] in ("ok", "errore")]
+            if finiti:
+                return finiti[-1]
+            time.sleep(0.05)
+        self.fail(f"nessun esito per {id_}: {self.visti}")
+
+    def accendi(self) -> None:
+        self.visti = []
+        self.collega()
+        self.ag.ricevi({"t": "esegui", "cid": "c1", "id": "cc", "passo": "comandi"})
+        self.assertFalse(self.ag.comandi)
+        self.ag.risposta({"tipo": "passo", "ok": True, "id": "cc"})
+        self.ha.mostra()
+        self.assertTrue(self.ag.comandi)
+        self.addCleanup(self.ag.spegni_comandi, "fine prova")
+
+    def comando(self, testo: str, id_: str = "k", cid: str = "c1") -> None:
+        self.ag.ricevi({"t": "comando", "cid": cid, "id": id_, "testo": testo})
+
+    def test_off_by_default(self):
+        self.visti = []
+        self.collega()
+        prova = self.dir / "non-deve-esserci"
+        self.comando(f"echo x > '{prova.as_posix()}'")
+        self.assertIn("spento", self.aspetta("k")["testo"])
+        self.ag.ricevi({"t": "prendi", "cid": "c1", "id": "f", "percorso": str(self.dir / "hml-guide.log")})
+        self.assertIn("spento", self.aspetta("f")["testo"])
+        self.ag.ricevi({"t": "esegui", "cid": "c1", "id": "cc", "passo": "comandi"})
+        self.ag.risposta({"tipo": "passo", "ok": False, "id": "cc"})
+        self.comando(f"echo x > '{prova.as_posix()}'", "k2")
+        self.assertEqual(self.aspetta("k2")["livello"], "errore")
+        self.assertFalse(prova.exists())
+
+    def test_command_and_answer(self):
+        self.accendi()
+        self.comando("echo ciao 10.0.0.1; exit 3")
+        esito = self.aspetta("k")
+        self.assertEqual((esito["livello"], esito["dettagli"]), ("errore", "ciao [ip]\n"))
+        self.assertIn("3", esito["testo"])
+        voce = self.ag.voci[-1]
+        self.assertEqual((voce["testo"], voce["uscita"]), ("echo ciao 10.0.0.1; exit 3", "ciao 10.0.0.1\n"))
+
+    def test_only_while_visible(self):
+        self.accendi()
+        self.ha.VISTA.unlink()
+        self.comando("echo ciao")
+        self.assertEqual(self.aspetta("k")["livello"], "errore")
+        self.ag._controlla_vista()
+        self.assertTrue(self.ag.comandi)                    # appena acceso: il riquadro sta arrivando
+        self.ag._acceso -= 60
+        self.ag._controlla_vista()
+        self.assertFalse(self.ag.comandi)
+
+    def test_dangerous_ones_ask_again(self):
+        self.accendi()
+        prova = self.dir / "rm-prova"
+        prova.write_text("x")
+        testo = f"rm '{prova.as_posix()}'"
+        self.comando(testo)
+        self.assertEqual((self.ag.richiesta["passo"], self.ag.richiesta["testo"]), ("comando", testo))
+        self.ag.risposta({"tipo": "passo", "ok": False, "id": "k"})
+        self.assertTrue(prova.exists())
+        self.comando(testo, "k2")
+        self.ag.risposta({"tipo": "passo", "ok": True, "id": "k2"})
+        self.assertEqual(self.aspetta("k2")["livello"], "ok")
+        self.assertFalse(prova.exists())
+        self.comando(testo, "k3")
+        self.ag.spegni_comandi("prova")
+        self.assertEqual(self.ag.richiesta, {})             # la domanda rimasta aperta non vale più
+
+    def test_what_counts_as_dangerous(self):
+        from hmlcomandi import pericoloso, testo_valido
+        for si in ("dd if=/dev/zero of=x", "mkfs.vfat x", "echo 1 >/dev/sda", "r'm' -rf /mnt", "a; reboot", "find / -delete",
+                   "sgdisk -Z x", "ls\nwipefs -a x", "/sbin/fdisk -l", "efibootmgr", "echo b > /proc/sysrq-trigger"):
+            self.assertTrue(pericoloso(si), si)
+        for no in ("lsblk", "dmesg | tail", "lspci -nnvv -s 02.0", "cat /etc/issue", "add x", "cat form.txt", "ls -la"):
+            self.assertFalse(pericoloso(no), no)
+        for no in ("", "  ", "ls \u202e x", "ls\x1b[2J", "echo a\u200bb", "x" * 5000):
+            self.assertEqual(testo_valido(no), "", repr(no))
+
+    def test_who_and_when_it_ends(self):
+        self.accendi()
+        self.comando("echo x", cid="c2")
+        self.assertEqual(self.ag.voci, [])
+        self.ag.ricevi({"t": "esegui", "cid": "c1", "id": "p", "passo": "vai-internet"})
+        self.ag.risposta({"tipo": "passo", "ok": True, "id": "p"})
+        self.assertFalse(self.ag.comandi)                   # si apre un altro passo: il riquadro non c'è più
+        for fine in (lambda: self.ag.risposta({"tipo": "comandi-fine"}), lambda: self.ag.ricevi({"t": "fine-comandi", "cid": "c1"}),
+                     lambda: self.ag.ricevi({"t": "fine", "cid": "c1"})):
+            self.accendi()
+            fine()
+            self.assertFalse(self.ag.comandi)
+
+    @unittest.skipIf(os.name == "nt", "servono i processi di Linux")
+    def test_everything_stops(self):
+        self.accendi()
+        segno = self.dir / "vivo"
+        self.comando(f"(while :; do date +%N > '{segno}'; sleep 0.1; done) & setsid sleep 987 & sleep 987")
+        scade = time.time() + 5
+        while not segno.exists() and time.time() < scade:
+            time.sleep(0.05)
+        self.assertTrue(segno.exists())
+        self.ag.spegni_comandi("basta")
+        esito = self.aspetta("k")
+        self.assertEqual((esito["livello"], esito["testo"]), ("errore", "basta"))
+        time.sleep(0.3)
+        prima = segno.read_text()
+        time.sleep(0.5)
+        self.assertEqual(segno.read_text(), prima)
+        import hmlcomandi
+        self.assertEqual(hmlcomandi.spegni_tutto(), 0)
+
+    @unittest.skipIf(os.name == "nt", "servono i processi di Linux")
+    def test_stop_button(self):
+        self.accendi()
+        self.comando("echo prima; sleep 987")
+        time.sleep(0.5)
+        self.comando("echo altro", "k2")
+        self.assertIn("in corso", self.aspetta("k2")["testo"])
+        self.ag.ricevi({"t": "ferma-comando", "cid": "c1"})
+        self.assertEqual(self.aspetta("k")["dettagli"], "prima\n")
+        self.assertTrue(self.ag.comandi)
+
+    def test_files(self):
+        self.accendi()
+        dati = random.Random(1).randbytes(400_000)
+        (self.dir / "tabella.bin").write_bytes(dati)
+        self.ag.ricevi({"t": "prendi", "cid": "c1", "id": "f", "percorso": str(self.dir / "tabella.bin")})
+        self.assertEqual(self.aspetta("f")["livello"], "ok")
+        pezzi = [m for m in self.visti if m["t"] == "file"]
+        self.assertEqual([(m["parte"], m["parti"]) for m in pezzi], [(0, 3), (1, 3), (2, 3)])
+        self.assertEqual(b"".join(base64.b64decode(m["b64"]) for m in pezzi), dati)
+        self.assertEqual({m["sha256"] for m in pezzi}, {hashlib.sha256(dati).hexdigest()})
+        for i, no in enumerate(("relativo", str(self.dir), str(self.dir / "manca"))):
+            self.ag.ricevi({"t": "prendi", "cid": "c1", "id": f"no{i}", "percorso": no})
+            self.assertEqual(self.aspetta(f"no{i}")["livello"], "errore", no)
+
+    def test_report_archive(self):
+        import io
+        import tarfile
+        self.accendi()
+        for nome in ("report/facts.json", "report/acpi/DSDT.aml", "report/acpi/MSDM.aml", "report/dmi/DMI.bin", "anathema/a.txt"):
+            (self.dir / nome).parent.mkdir(parents=True, exist_ok=True)
+            (self.dir / nome).write_bytes(b"x")
+        self.hs.log("router 10.0.0.1")
+        self.ag.ricevi({"t": "prendi", "cid": "c1", "id": "r", "percorso": "rapporto"})
+        self.assertEqual(self.aspetta("r")["livello"], "ok", self.visti)
+        dati = b"".join(base64.b64decode(m["b64"]) for m in self.visti if m["t"] == "file")
+        with tarfile.open(fileobj=io.BytesIO(dati)) as tar:
+            nomi = {n.removeprefix("rapporto/") for n in tar.getnames()}
+            registro = tar.extractfile("rapporto/registri/hml-guide.log").read().decode()
+        self.assertTrue({"report/facts.json", "report/acpi/DSDT.aml", "anathema/a.txt"} <= nomi, nomi)
+        self.assertFalse({n for n in nomi if "MSDM" in n or "DMI" in n})
+        self.assertIn("router [ip]", registro)
 
 
 class Osserva(Base):
