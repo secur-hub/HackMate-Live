@@ -256,7 +256,8 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
 | `51025673596` | `HMLGraficaIntel` mette `built-in` e `AAPL,slot-name`; os_log intercettato | `AAPL,slot-name` ora trovata, poi cerca `IOPCIExpressLinkStatus` (assente); ancora nil; nessun os_log dal driver |
 | `51039410879` | messaggi Objective-C (`instrumentObjcMessageSends`) | **fallisce `-[MTLIGAccelDevice initializeDevice:sharedRef:]`**, dopo `lazyInitialize` e la memoria condivisa; poi `dealloc`/`terminateDevice` |
 | `51053701059` | contenuto dei comandi (esadecimale) | il comando rifiutato (9) è `"Metal"` (Metal di 27 che si annuncia, il kernel di Tahoe non lo conosce; non blocca); il selettore 0xb dà 92 byte con 8086:3EA5; l'ultimo comando (0xa, 187 byte, `IOProviderClass`) riesce; poi il driver si ferma senza altre chiamate al kernel |
-| `51067679671` | letture `sysctl`/`getenv` e funzioni di sistema usate dal driver | **in corso**. Ipotesi: il driver controlla che il processore sia Intel (la macchina virtuale usa un EPYC AMD) |
+| `51067679671` | letture `sysctl`/`getenv` e funzioni di sistema usate dal driver | nessun `sysctl` (l'ipotesi del processore AMD cade); solo `getenv MTL_*`. Il driver usa anche `gpu_bundle_find_trusted`/`gpu_bundle_is_path_trusted`, `IORegistryEntryCreateCFProperties`, `CFBundleGetBundleWithIdentifier`, `CFPreferencesCopyAppValue` |
+| `51085250581` | queste ultime funzioni (fiducia nei pacchetti grafici, preferenze, registro in blocco) | **in corso**. Ipotesi: il driver ricostruito o i file di Tahoe non risultano «fidati» |
 
 Conclusione per ora: il driver Metal ricostruito si carica e Metal di macOS 27 fa la sua parte; il rifiuto è un controllo
 interno di `initializeDevice:sharedRef:` del driver Intel, dopo l'ultima risposta (riuscita) del kernel.
@@ -384,10 +385,9 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
 
 ## 5. Cosa resta da fare (in ordine di priorità)
 
-1. **Run in corso da controllare:** `51067679671` (Metal, letture sysctl/getenv, § 3.4c).
+1. **Run in corso da controllare:** `51085250581` (Metal, fiducia nei pacchetti grafici, § 3.4c).
 2. **Metal fase 2b** (§ 3.4c): capire perché `initializeDevice:sharedRef:` rifiuta.
-   - Se è il controllo del processore (AMD nella macchina virtuale): nel simulatore fargli vedere un processore Intel
-     (per esempio interponendo sysctl/cpuid nell'adattatore). Su un PC Intel vero il problema non ci sarebbe.
+   - Il controllo del processore è escluso (nessun sysctl). Candidato attuale: `gpu_bundle_*` (fiducia nei pacchetti).
    - Se no: analisi della funzione nel driver ricostruito (solo nella macchina della prova, mai pubblicando codice
      Apple) o altri controlli a runtime.
    - Quando il dispositivo nasce: togliere fix39/fix65 (`metal=si`), contare comandi 3D e client IGAccel.
