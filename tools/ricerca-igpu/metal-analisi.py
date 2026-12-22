@@ -35,6 +35,9 @@ PASSANTI = {"_objc_retain", "_objc_autorelease", "_objc_retainAutorelease", "_ob
 RUMORE = PASSANTI | {"_objc_release", "_objc_storeStrong", "___stack_chk_fail"}
 CONSERVATI = ("rbx", "rbp", "r12", "r13", "r14", "r15")
 MASSIMO_STATI = 60000
+# le chiamate al kernel che riempiono una struttura: (argomento con l'uscita, argomento con la sua lunghezza)
+USCITE = {"_IOConnectCallMethod": (8, 9), "_IOConnectCallStructMethod": (4, 5)}
+ARGOMENTI = ("rdi", "rsi", "rdx", "rcx", "r8", "r9")
 
 
 # ---------------------------------------------------------------------------------------------- il file Mach-O
@@ -220,7 +223,8 @@ def metodi_objc(m):
 # Un valore è una tupla: ("k", n) costante; ("arg", nome); ("ret", posizione, nome); ("campo", base, n); ("ivar",
 # nome, base); ("ind", indirizzo); ("fn", nome); ("sel", s); ("str", s); ("classe", nome); ("ivoff", nome);
 # ("sp", n) indirizzo nella pila; ("bit", v, maschera); ("esito", testo) il risultato di un confronto;
-# ("calc", v) ricavato da v. None = non si sa.
+# ("calc", v) ricavato da v; ("ptr", base, n) indirizzo base+n; ("locale", n) variabile della pila di cui non si sa
+# nulla; ("uscita", posizione, funzione, dettagli, n, byte) byte +n della struttura riempita dal kernel. None = non si sa.
 NOME = re.compile(r"^[\w.$:+\-/,@%#]{1,120}$")
 
 
@@ -238,14 +242,22 @@ def descrivi(v, livello=0):
         return v[1]
     if t == "ret":
         return f"risultato di {v[2]} (+{v[1]:#x})"
+    if t == "campo" and v[1] and v[1][0] == "posto":
+        return f"variabile {v[1][1]}+{v[2]:#x}"
     if t == "campo":
         return f"campo +{v[2]:#x} di [{descrivi(v[1], livello + 1)}]"
-    if t == "ivar":
+    if t in ("ivar", "posto"):
         return f"variabile {v[1]}"
     if t in ("sel", "str"):
         return pubblica(v[1])
     if t in ("fn", "classe", "esito"):
         return v[1]
+    if t == "uscita":
+        return f"byte +{v[4]:#x} (letti {v[5]}) dell'uscita di {v[2]} (+{v[1]:#x}{v[3]})"
+    if t == "locale":
+        return f"variabile locale {v[1]:+#x}"
+    if t == "ptr":
+        return f"indirizzo di [{descrivi(v[1], livello + 1)}]+{v[2]:#x}"
     if t == "calc":
         return f"un valore calcolato da {descrivi(v[1], livello + 1)}"
     if t == "bit":
@@ -275,13 +287,22 @@ class Stato:
             self.confronto, prima = None, -1
         return len(self.reg) + len(self.pila) != prima
 
+    def area(self, base, disp, byte):
+        """Il valore letto a base+disp, se sta in una struttura riempita dal kernel (chiavi ("area", base, inizio))."""
+        meglio = None
+        for k, v in self.pila.items():
+            if isinstance(k, tuple) and k[1] == base and 0 <= disp - k[2] < v[4] \
+                    and (meglio is None or k[2] > meglio[0]):
+                meglio = (k[2], v)
+        return ("uscita", *meglio[1][1:4], disp - meglio[0], byte) if meglio else None
+
     def costanti(self):
         utili = ("rax", "rsp") + CONSERVATI
         reg = {k: v for k, v in self.reg.items() if k in utili and v[0] in ("k", "sp")}
         return Stato(reg, {k: v for k, v in self.pila.items() if v[0] in ("k", "sp")})
 
     def chiave(self):
-        return (tuple(sorted(self.reg.items())), tuple(sorted(self.pila.items())))
+        return (tuple(sorted(self.reg.items())), tuple(sorted(self.pila.items())))   # qui solo costanti
 
 
 # ---------------------------------------------------------------------------------------------- una funzione
@@ -380,7 +401,7 @@ class Analizzatore:
             if mem.scale == 1:
                 for x, y in ((a, b), (b, a)):                         # oggetto + posizione di una sua variabile
                     if y and y[0] == "ivoff":
-                        return ("ivar", y[1], x), None
+                        return ("posto", y[1], x), mem.disp
             return None, 0
         if mem.index or not mem.base:
             return None, 0
@@ -394,16 +415,19 @@ class Analizzatore:
         base, disp = self._base(i, op, st)
         if base is None:
             return None
-        if disp is None:
-            return base
         if base[0] == "ind":
             v = self._caricato(base[1] + disp)
             if op.size == 8 or (v and v[0] == "ivoff"):
                 return v
             return ("campo", base, disp)
         if base[0] == "sp":
-            return st.pila.get(base[1] + disp)
-        return ("campo", base, disp)
+            n = base[1] + disp
+            return st.pila.get(n) or st.area("sp", n, op.size) or ("locale", n)
+        if base[0] == "ptr":
+            base, disp = base[1], base[2] + disp
+        if base[0] == "posto" and disp == 0:
+            return st.area(base, 0, op.size) or ("ivar", *base[1:])
+        return st.area(base, disp, op.size) or ("campo", base, disp)
 
     def _scrivi(self, i, op, v, st):
         if op.type == X.X86_OP_REG:
@@ -411,7 +435,7 @@ class Analizzatore:
             if not r:
                 return
             if op.size < 4 and not (v and v[0] == "k"):                # scrittura parziale: resta quello che c'è
-                v = v if v and v[0] in ("ret", "campo", "ivar", "calc", "bit", "esito") else None
+                v = v if v and v[0] in ("ret", "campo", "ivar", "calc", "bit", "esito", "uscita", "locale") else None
             if v is None:
                 st.reg.pop(r, None)
             else:
@@ -464,6 +488,10 @@ class Analizzatore:
                     v = self._indirizzo(base[1] + disp)
                 elif base[0] in ("sp", "k"):
                     v = (base[0], base[1] + disp)
+                elif base[0] == "ptr":
+                    v = ("ptr", base[1], base[2] + disp)
+                else:
+                    v = ("ptr", base, disp)
             self._scrivi(i, ops[0], v, st)
         elif n in (X.X86_INS_XOR, X.X86_INS_SUB) and ops[0].type == ops[1].type == X.X86_OP_REG \
                 and ops[0].reg == ops[1].reg:
@@ -478,7 +506,7 @@ class Analizzatore:
                     v = ("k", v[1] & 0xFFFFFFFFFFFFFFFF)
             elif n == X.X86_INS_ADD and a and b and "ivoff" in (a[0], b[0]):
                 iv, og = (a, b) if a[0] == "ivoff" else (b, a)
-                v = ("ivar", iv[1], og)
+                v = ("ptr", ("posto", iv[1], og), 0)
             self._scrivi(i, ops[0], v, st)
         elif n == X.X86_INS_PUSH:
             v = self._valore(i, ops[0], st)
@@ -497,6 +525,7 @@ class Analizzatore:
         elif n == X.X86_INS_CALL:
             nome, _, _ = self.chiamata(i, st)
             primo = reg.get("rdi")
+            self._riempi(i.address - inizio, nome, st)
             for r in ("rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"):
                 reg.pop(r, None)
             reg["rax"] = primo if nome in PASSANTI and primo else ("ret", i.address - inizio, nome)
@@ -516,6 +545,50 @@ class Analizzatore:
                 reg.pop(self.famiglia.get(i.reg_name(r)), None)
             if ops and ops[0].type == X.X86_OP_MEM:
                 self._scrivi(i, ops[0], None, st)
+
+    @staticmethod
+    def argomento(st, n):
+        """L'argomento N (da 0) di una chiamata: nei registri, poi nella pila."""
+        if n < 6:
+            return st.reg.get(ARGOMENTI[n])
+        sp = st.reg.get("rsp")
+        return st.pila.get(sp[1] + (n - 6) * 8) if sp and sp[0] == "sp" else None
+
+    def _dettagli(self, nome, st):
+        """Selettore e lunghezze di una chiamata al kernel, quando sono costanti."""
+        if nome not in USCITE:
+            return ""
+        out = []
+        sel, lung = self.argomento(st, 1), self.argomento(st, USCITE[nome][1])
+        entra = self.argomento(st, 5 if nome == "_IOConnectCallMethod" else 3)
+        for v, parola in ((sel, "selettore"), (entra, "byte in entrata")):
+            if v and v[0] == "k":
+                out.append(f"{parola} {v[1] & 0xFFFFFFFF:#x}")
+        if lung and lung[0] == "sp":
+            v = st.pila.get(lung[1])
+            if v and v[0] == "k":
+                out.append(f"byte in uscita {v[1] & 0xFFFFFFFF:#x}")
+        return ", " + ", ".join(out) if out else ""
+
+    def _riempi(self, pos, nome, st):
+        """Segna la struttura che una chiamata al kernel riempie, e dimentica ciò che c'era prima."""
+        if nome not in USCITE:
+            return
+        dett = self._dettagli(nome, st)
+        dove, lung = (self.argomento(st, n) for n in USCITE[nome])
+        n = 0x200
+        if lung and lung[0] == "sp":
+            v = st.pila.pop(lung[1], None)
+            if v and v[0] == "k":
+                n = v[1] & 0xFFFFFFFF
+        if not dove or dove[0] not in ("sp", "ptr"):
+            return
+        base, ini = ("sp", dove[1]) if dove[0] == "sp" else dove[1:]
+        for k in list(st.pila):
+            if (base == "sp" and isinstance(k, int) and ini <= k < ini + n) or \
+                    (isinstance(k, tuple) and k[1] == base and k[2] < ini + n and k[2] + st.pila[k][4] > ini):
+                del st.pila[k]
+        st.pila[("area", base, ini)] = ("area", pos, nome, dett, n)
 
     def chiamata(self, i, st):
         """(nome, indirizzo se è una funzione del driver, selettore) di una call o di un salto finale."""
@@ -646,7 +719,7 @@ class Funzione:
     def __init__(self, an, inizio, nome, blocchi, ignoti):
         self.an, self.inizio, self.nome, self.blocchi, self.ignoti = an, inizio, nome, blocchi, ignoti
         self.chiamate, self.bivi, self.esiti, self.incompleta = [], [], set(), False
-        self.condizioni, self.finali = {}, []
+        self.condizioni, self.finali, self.dettagli = {}, [], {}
         if blocchi:
             self._valori()
             self._esiti()
@@ -691,6 +764,9 @@ class Funzione:
                     arg = [st.reg.get(r) for r in ("rdi", "rsi", "rdx", "rcx", "r8")]
                     nomi = [pubblica(v[1]) for v in arg if v and v[0] == "str"]
                     self.chiamate.append((i.address - self.inizio, nome, dentro, nomi))
+                    d = self.an._dettagli(nome, st)
+                    if d:
+                        self.dettagli[i.address - self.inizio] = d[2:]
                 elif i.id == X.X86_INS_LEA:
                     base, disp = self.an._base(i, i.operands[1], st)
                     if base and base[0] == "ind" and disp == 0:   # blocchi e funzioni passate ad altri
@@ -711,7 +787,7 @@ class Funzione:
                         self.an.passo(i, uscite[-1], self.inizio)
             for x in uscite:
                 v = x.reg.get("rax")
-                if v and v[0] not in ("k", "sp", "arg"):
+                if v and v[0] not in ("k", "sp", "arg", "locale"):
                     self.finali.append((b[-1].address - self.inizio, descrivi(v)))
 
     def _condizione(self, t):
@@ -868,7 +944,8 @@ def _scrivi_funzione(an, f, livello, scrivi):
     utili = [c for c in f.chiamate if c[1] not in RUMORE]
     scrivi(f"{r}  chiamate ({len(utili)}):")
     for p, nome, _, nomi in utili:
-        scrivi(f"{r}    +{p:#x} {nome}" + (f"  [{', '.join(nomi)}]" if nomi else ""))
+        scrivi(f"{r}    +{p:#x} {nome}" + (f"  [{', '.join(nomi)}]" if nomi else "") +
+               (f"  ({f.dettagli[p]})" if p in f.dettagli else ""))
     scrivi(f"{r}  bivi decisivi ({len(f.bivi)}): restituisce solo 0 se")
     for p, testo, _ in f.bivi:
         scrivi(f"{r}    +{p:#x} {testo}")
