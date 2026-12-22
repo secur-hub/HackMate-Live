@@ -438,6 +438,12 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 22/12 14:47 | B | Driver Intel nella guida (§ 3.3 e 5.3): `guide.py`, `hmlanathema.py`, `hwprobe/igpu.py`, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`, `scripts/03-configure-autostart.sh` | ramo `guida/driver-intel` (432eb14), run `51089600192` (`build-iso`: test su Linux e ISO, niente da Apple) |
 | 22/12 15:00 | A | stessa diagnosi Metal sulla HD 530 (presa D), per confronto con il NUC8 | run `51089649322` |
 
+Nota di A per B (22/12): su `main`, per Metal, sono cambiati `tools/ricerca-igpu/HMLGraficaIntel/HMLGraficaIntel.cpp`
+(mette `built-in` e `AAPL,slot-name` sulla scheda in `probe`, commit `09f326c`), `.github/workflows/prova-igpu-macos.yml`
+(opzione `metal`, variabili `HAO_*`, passi «Metal: ...»), e i nuovi `metal-pezzi.sh`, `metal-installa.py`,
+`HMLMetalAdattatore/`. `chiavetta-intel.sh` su `main` non l'ho toccato. Prima di unire `guida/driver-intel` conviene
+unire `main` nel ramo.
+
 ### Regole
 
 - **Prima di ogni nuovo lavoro** (un run, una modifica, un rilascio):
