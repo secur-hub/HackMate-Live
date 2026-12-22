@@ -275,6 +275,7 @@ def descrivi(v, livello=0):
 
 class Stato:
     __slots__ = ("reg", "pila", "confronto")
+    alternative, annidate, misura = 3, False, 900                                    # kernel-campo.py li allarga
 
     def __init__(self, reg=None, pila=None, confronto=None):
         self.reg, self.pila, self.confronto = dict(reg or {}), dict(pila or {}), confronto
@@ -299,7 +300,8 @@ class Stato:
                 out[k] = a
             elif not isinstance(k, tuple):                            # le aree riempite dal kernel: solo se uguali
                 voci = {x for v in (a, b) for x in (v[1] if v[0] == "oppure" else (v,))}
-                if len(voci) <= 3 and not any("oppure" in repr(x) for x in voci):
+                if len(voci) <= Stato.alternative and (
+                        len(repr(voci)) < Stato.misura if Stato.annidate else not any("oppure" in repr(x) for x in voci)):
                     out[k] = ("oppure", tuple(sorted(voci, key=repr)))
         return out
 
@@ -316,6 +318,9 @@ class Stato:
         utili = ("rax", "rsp") + CONSERVATI
         reg = {k: v for k, v in self.reg.items() if k in utili and v[0] in ("k", "sp")}
         return Stato(reg, {k: v for k, v in self.pila.items() if v[0] in ("k", "sp")})
+
+    def chiave_piena(self):
+        return self.reg, self.pila, self.confronto
 
     def chiave(self):
         return (tuple(sorted(self.reg.items())), tuple(sorted(self.pila.items())))   # qui solo costanti
@@ -584,7 +589,7 @@ class Analizzatore:
                 v = self._valore(i, op, st)
                 if v and v[0] not in ("k", "sp", "ignoto", "locale", "ind", "ptr"):
                     vs += [x for x in (v[1:] if v[0] == "calc" else (v,)) if x not in vs]
-        if not vs or len(vs) > 4 or len(repr(vs)) > 900:
+        if not vs or len(vs) > 4 or len(repr(vs)) > Stato.misura:
             return None
         return ("calc", *sorted(vs, key=repr))
 
@@ -787,6 +792,9 @@ class Funzione:
         """Lo stato all'ingresso di ogni blocco (punto fisso), poi le chiamate con i loro argomenti."""
         self.ingressi = {self.inizio: self._iniziale()}
         coda = [self.inizio]
+        if Stato.annidate:
+            self._ingressi_in_ordine()
+            coda = []
         while coda:
             t = coda.pop()
             st = self.ingressi[t].copia()
@@ -841,6 +849,44 @@ class Funzione:
                 v = x.reg.get("rax")
                 if v and v[0] not in ("k", "sp", "arg", "locale", "ignoto"):
                     self.finali.append((b[-1].address - self.inizio, descrivi(v)))
+
+    def _ingressi_in_ordine(self, giri=6):
+        """Come il punto fisso, ma ogni incrocio si ricalcola da capo dai blocchi che ci arrivano: con molte alternative
+        non restano le versioni intermedie. I cicli si fermano dopo GIRI passate (basta per descrivere i valori)."""
+        ordine, visti, pila = [], {self.inizio}, [(self.inizio, iter(self.blocchi[self.inizio][1]))]
+        while pila:                                                       # visita in profondità, ordine inverso d'uscita
+            t, figli = pila[-1]
+            s = next((x for x in figli if x in self.blocchi and x not in visti), None)
+            if s is None:
+                ordine.append(t)
+                pila.pop()
+            else:
+                visti.add(s)
+                pila.append((s, iter(self.blocchi[s][1])))
+        ordine.reverse()
+        prima = {}
+        for t in ordine:
+            for s in self.blocchi[t][1]:
+                prima.setdefault(s, []).append(t)
+        uscite = {}
+        for _ in range(giri):
+            cambiato = False
+            for t in ordine:
+                arrivi = [uscite[p] for p in prima.get(t, ()) if p in uscite]
+                if t == self.inizio:
+                    arrivi.insert(0, self._iniziale())
+                st = arrivi[0].copia()
+                for a in arrivi[1:]:
+                    st.unisci(a)
+                if t in uscite and st.chiave_piena() == self.ingressi[t].chiave_piena():
+                    continue
+                self.ingressi[t], cambiato = st, True
+                st = st.copia()
+                for i in self.blocchi[t][0]:
+                    self.an.passo(i, st, self.inizio)
+                uscite[t] = st
+            if not cambiato:
+                break
 
     def _condizione(self, t):
         """L'ultimo confronto prima del salto che chiude il blocco (vedi Analizzatore._confronto)."""
