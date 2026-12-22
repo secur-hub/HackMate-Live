@@ -347,9 +347,11 @@ una funzione mancante è poco probabile. Da guardare: firma o caricamento delle 
   tutte e la funzione di `MTLCompiler` (32023 e 32024) che chiama il plugin controlla le due che la riguardano
   (`AIRNTEmitPipelineImageWithModuleRef`, `AIRNTEmitDylibImageWithModuleRef`);
 - i file esterni nominati dal plugin (`runtime.igc64.split`, `runtime.gpuencode.split`) stanno nei pacchetti già installati;
-- **restano:** formato degli shader (AIR/bitcode) di macOS 27 non letto dalla LLVM interna di `libigc`; plugin che non si carica
+- **poco probabile** il formato degli shader: il plugin dichiara la versione di bitcode 3902 e `GPUCompiler` di macOS 27 la
+  prevede (3600, 3702, 3901, 3902, 31001). Che la converta davvero bene non è provato (run `51165861662`);
+- **restano:** plugin che non si carica
   (è l'unico pezzo solo `x86_64h`, e la CPU simulata è EPYC-Rome); crash dentro `libigc`. Le distingue la prova di A con il
-  compilatore dentro WindowServer: se si vede `libigc` caricata, la seconda cade; serve la pila del crash.
+  compilatore dentro WindowServer: se si vede `libigc` caricata, la prima cade; serve la pila del crash.
 
 Prossimi passi:
 - **capire il crash di `MTLCompilerService` (lo fa A, § 6).** Da WindowServer si vede solo «connessione interrotta»: uno
@@ -516,7 +518,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 22/12 19:40 | A | Metal: crash di `MTLCompilerService`. Run `51144628279`: l'adattatore **non entra** in `MTLCompilerService` (nessun messaggio; probabilmente il programma di Apple ignora `DYLD_INSERT_LIBRARIES`). Ora la strada di hao: compilatore dentro WindowServer (`MTL_MONOLITHIC_COMPILER=1` e risposta «build interna» a `os_variant_*` solo per Metal, variabile `HML_METAL_INTERNO=1`) | run `51157329505` (rilanciato da `51157249960` dopo due macchine Intel), `main` |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
-| 22/12 21:55 | B | Metal, schermo nero del NUC8 (solo simulatore): **perché va in crash `MTLCompilerService`**, a tavolino, con `metal-compilatore.py`, `metal-funzioni-cercate.py` e `prova-metal-compilatore.yml`. Risultati qui sopra in § 3.4c («Analisi a tavolino del compilatore»). Non tocco `HMLMetalAdattatore/` né `prova-igpu-macos.yml` | `main`; run `51128177957`, `51135281849`, `51165113582`, `51165403184` (riuscite), `51128791044` (percorso sbagliato), `51135310176` (doppione fermato) |
+| 22/12 21:55 | B | Metal, schermo nero del NUC8 (solo simulatore): **perché va in crash `MTLCompilerService`**, a tavolino, con `metal-compilatore.py`, `metal-funzioni-cercate.py` e `prova-metal-compilatore.yml`. Risultati qui sopra in § 3.4c («Analisi a tavolino del compilatore»). Non tocco `HMLMetalAdattatore/` né `prova-igpu-macos.yml` | `main`; run `51128177957`, `51135281849`, `51165113582`, `51165403184`, `51165861662` (riuscite), `51128791044` (percorso sbagliato), `51135310176` (doppione fermato) |
 
 **Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
 - A tiene `HMLMetalAdattatore/` e le prove nel simulatore (`prova-igpu-macos.yml`, opzione `metal`).
