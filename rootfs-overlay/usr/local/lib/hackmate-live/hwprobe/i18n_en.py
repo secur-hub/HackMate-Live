@@ -21,6 +21,10 @@ EN: dict[str, str] = {
         "INTEL GRAPHICS (for the research on Tahoe's drivers in macOS 27)",
     "Scheda: 8086:{dev} (sottosistema {sv}:{sd}, revisione {rev})":
         "Device: 8086:{dev} (subsystem {sv}:{sd}, revision {rev})",
+    "Memoria riservata dal BIOS alla grafica: {mb} MB (GGC {ggc})":
+        "Memory the BIOS reserves for the graphics: {mb} MB (GGC {ggc})",
+    "ATTENZIONE: sono meno di {mb} MB. Se il BIOS ha la voce DVMT, conviene alzarla: ai driver di Apple può non bastare.":
+        "WARNING: that is less than {mb} MB. If the BIOS has a DVMT setting, raise it: Apple's drivers may need more.",
     "Tabella video del BIOS non letta: {what}": "BIOS video table not read: {what}",
     "Tabella video del BIOS: versione {ver} (OpRegion {op}, {src})": "BIOS video table: version {ver} (OpRegion {op}, {src})",
     "canale AUX {aux}": "AUX channel {aux}",

@@ -441,6 +441,10 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
   - Portalino caricato il 22/12 sullo spazio web del proprietario e provato lì: agente vero con dati finti, console vera nel
     browser (ingresso, controllo, passo con conferma, schermo, registri, messaggio).
   - Test con PHP e su Linux (copia dello schermo) passati nella run 51171466528. **Da provare:** la ISO avviata, un PC vero.
+  - Dati per il simulatore (chiesti da D, 23/12): il controllo «Rapporto hardware» legge sul momento la grafica Intel e
+    manda memoria riservata dal BIOS (GGC, con avviso sotto 64 MB), registri dello schermo interno (Skylake/Kaby Lake),
+    EDID dello schermo di avvio senza numero di serie e VBT intera in base64 con sha256, che `pulisci()` lascia identica.
+    Prima `grafica-intel.txt` c'era solo dopo il rapporto per Anathema. Mai letti su un PC vero.
   - La variabile `HML_ASSIST_URL` su GitHub contiene l'indirizzo: le ISO costruite dalla CI lo propongono già.
 - **Password del Wi-Fi** (sessione C, 22/12): dalla 1.8 alla 1.10 scegliere una rete con password mandava in errore la guida,
   perché due classi di `guide.py` si chiamavano `PasswordModal`. Corretto, con un test (`0e8844a`).

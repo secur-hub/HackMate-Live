@@ -1,4 +1,6 @@
 """Grafica Intel nel rapporto per Anathema: OpRegion, tabella video del BIOS (VBT), convertitore LSPCON."""
+import base64
+import hashlib
 import json
 import os
 import shutil
@@ -135,7 +137,81 @@ class HdmiOutputs(Fixture):
         self.assertIn("Uscite da dichiarare HDMI per i driver di Apple (Skylake/Kaby Lake): B", igpu.render_text(doc))
 
 
+def edid(serial=b"ABC123456"):
+    e = bytearray(128)
+    e[:8] = igpu.EDID_HEADER
+    e[8:12] = b"\x30\xe4\x01\x02"
+    struct.pack_into("<I", e, 12, 0xDEADBEEF)
+    e[54:72] = b"\0\0\0\xff\0" + serial.ljust(13, b" ")
+    e[72:90] = b"\0\0\0\xfe\0" + b"LP123WQ1".ljust(13, b" ")
+    e[126] = 1
+    e[127] = -sum(e[:127]) & 0xFF
+    return bytes(e)
+
+
+class RawData(unittest.TestCase):
+    """Quello che serve al simulatore: memoria riservata, EDID, registri e tabella video identica."""
+
+    def test_stolen_memory(self):
+        for gms, mb in ((0x01, 32), (0x02, 64), (0x10, 512), (0xF0, 4), (0xF7, 32), (0xFE, 60)):
+            cfg = bytearray(256)
+            struct.pack_into("<H", cfg, 0x50, gms << 8 | 0xC1)
+            self.assertEqual(igpu.stolen_memory(bytes(cfg))["stolen_mb"], mb, hex(gms))
+        self.assertEqual(igpu.stolen_memory(b"\0" * 64), {})             # senza permessi se ne leggono solo 64
+
+    def test_low_memory_is_a_warning(self):
+        i18n.set_language("it")
+        doc = {"gpu": dict.fromkeys(("device", "subsystem_vendor", "subsystem_device", "revision"), "0x5916"),
+               "errors": ["ASLS"], "ggc": "0x01c1", "stolen_mb": 32}
+        self.assertIn("ATTENZIONE", igpu.render_text(doc))
+        self.assertNotIn("ATTENZIONE", igpu.render_text(dict(doc, stolen_mb=64)))
+
+    def test_edid_loses_its_serial_number(self):
+        clean = igpu.edid_without_serial(edid())
+        self.assertNotIn(b"ABC123456", clean)
+        self.assertEqual(clean[12:16], bytes(4))
+        self.assertIn(b"LP123WQ1", clean)
+        self.assertEqual(sum(clean) & 0xFF, 0)
+        self.assertEqual(igpu.edid_without_serial(clean), clean)
+        self.assertEqual(igpu.edid_without_serial(bytes(128)), b"")
+
+    def test_panel_registers(self):
+        root = Path(tempfile.mkdtemp(prefix="hml-igpu-t-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        dev = root / "sys/bus/pci/devices/gpu"
+        dev.mkdir(parents=True)
+        area = bytearray(0x1000000 // 16)
+        struct.pack_into("<I", area, 0xC7204, 0x67)
+        (dev / "resource0").write_bytes(area)
+        on, off = b"\x86\x80\x16\x59\x07\x04", b"\x86\x80\x16\x59\x00\x00"
+        self.assertEqual(igpu.panel_registers(str(root), "gpu", on)["PP_CONTROL 0xC7204"], "0x00000067")
+        self.assertEqual(igpu.panel_registers(str(root), "gpu", off), {})
+        (dev / "power_state").write_text("D3hot\n")
+        self.assertEqual(igpu.panel_registers(str(root), "gpu", on), {})
+
+
 class Collect(Fixture):
+    def test_everything_for_the_simulator(self):
+        table = vbt(NUC8)
+        mem = self.machine(opregion(table))
+        dev = self.root / "sys/bus/pci/devices/0000:00:02.0"
+        cfg = bytearray((dev / "config").read_bytes())
+        cfg[4], cfg[0x51] = 7, 2
+        (dev / "config").write_bytes(bytes(cfg))
+        (dev / "resource0").write_bytes(bytes(igpu.REGISTERS_SIZE))
+        params = self.root / "sys/kernel/boot_params"
+        params.mkdir(parents=True)
+        (params / "data").write_bytes(bytes(0x140) + edid() + bytes(4096 - 0x140 - 128))
+        doc = igpu.collect(str(self.root), mem)
+        self.assertEqual((doc["stolen_mb"], doc["errors"]), (64, []))
+        igpu.write_files(doc, str(self.root / "out"))
+        text = (self.root / "out/grafica-intel.txt").read_text(encoding="utf-8")
+        body = text.split("-----BEGIN VBT-----\n")[1].split("\n-----END VBT-----")[0]
+        self.assertEqual(base64.b64decode(body), table)
+        self.assertIn(f"{len(table)} byte, sha256 {hashlib.sha256(table).hexdigest()}", text)
+        self.assertIn("PP_STATUS 0xC7200 = 0x00000000", text)
+        self.assertIn("BEGIN EDID", text)
+
     def test_mailbox4(self):
         mem = self.machine(opregion(vbt(NUC8), major=2, minor=0))
         doc = igpu.collect(str(self.root), mem)

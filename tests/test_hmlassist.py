@@ -4,8 +4,11 @@ Le prove con PHP (il portalino vero) e con node (la console) si saltano se i pro
 Esecuzione: python3 -m unittest discover -s tests
 """
 
+import base64
+import hashlib
 import json
 import os
+import random
 import shutil
 import socket
 import subprocess
@@ -125,6 +128,41 @@ class Pulizia(Base):
     def test_nested(self):
         self.assertEqual(self.ha.pulisci_tutto({"a": ["x 10.0.0.1", 3], "b": ("Nome",)}, ["Nome"]),
                          {"a": ["x [ip]", 3], "b": ["[privato]"]})
+
+    def test_graphics_data_arrive_identical(self):
+        from hwprobe import igpu
+        caso = random.Random(5285)
+        for _n in range(40):
+            tabella = b"$VBT" + caso.randbytes(9000)
+            b64 = base64.b64encode(tabella).decode()
+            doc = {"vbt_b64": b64, "vbt_length": len(tabella), "vbt_sha256": hashlib.sha256(tabella).hexdigest()}
+            testo = "router 10.0.0.1\n" + igpu.render_data(doc) + "\nseriale S4EVNF0M123"
+            pulito = self.ha.pulisci(testo, ["S4EVNF0M123", b64[:6]])
+            self.assertIn(igpu.render_data(doc), pulito)
+            self.assertNotIn("10.0.0.1", pulito)
+            self.assertNotIn("S4EVNF0M123", pulito)
+
+    def test_only_real_graphics_data_skip_the_cleaning(self):
+        edid = bytes.fromhex("00ffffffffffff00") + b"\x30\xe4\x01\x02" + b"\xde\xad\xbe\xef" + bytes(112)
+        for nome, dati in (("VBT", b"segreto del computer"), ("EDID", edid), ("EDID", b"altro")):
+            b64 = base64.b64encode(dati).decode()
+            testo = f"-----BEGIN {nome}-----\n{b64}\n-----END {nome}-----"
+            self.assertNotIn(b64.rstrip("="), self.ha.pulisci(testo, [b64.rstrip("=")]), nome)
+
+    def test_hardware_check_always_has_the_graphics(self):
+        """Anche se nessuno ha ancora fatto il rapporto per Anathema."""
+        from unittest import mock
+        from hwprobe import igpu
+        tabella = b"$VBT" + bytes(range(256)) * 20
+        doc = {"gpu": dict.fromkeys(("device", "subsystem_vendor", "subsystem_device", "revision"), "0x5916"),
+               "errors": [], "ggc": "0x01c1", "stolen_mb": 32, "vbt": {"version": 209, "children": []},
+               "vbt_b64": base64.b64encode(tabella).decode(), "vbt_length": len(tabella), "vbt_sha256": "x"}
+        with mock.patch.object(self.ha.hs, "cached_hardware", return_value={"summary": [], "checks": []}), \
+                mock.patch.object(igpu, "collect", return_value=doc):
+            testo = self.ha.controllo_hardware()[2]
+        self.assertIn("32 MB (GGC 0x01c1)", testo)
+        corpo = self.ha.pulisci(testo).split("-----BEGIN VBT-----\n")[1].split("\n-----END")[0]
+        self.assertEqual(base64.b64decode(corpo), tabella)
 
 
 class FintaRete:

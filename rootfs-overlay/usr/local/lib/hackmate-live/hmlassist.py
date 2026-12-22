@@ -21,6 +21,7 @@ nessun dato, e da ogni testo mandato si tolgono numeri di serie, indirizzi e pas
 
 from __future__ import annotations
 
+import base64
 import collections
 import json
 import os
@@ -110,6 +111,8 @@ _REGOLE = [
 ]
 # Quattro numeri con i punti: un indirizzo, a meno che la riga non parli di versioni (1.0.0.8 di un kext).
 _IPV4 = re.compile(r"(?<![\w.-])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w-]|\.\d)")
+# I dati grezzi di hwprobe/igpu.py: servono identici, quindi non passano dalle regole. Solo se sono davvero quelli.
+_BLOCCO = re.compile(r"(-----BEGIN (VBT|EDID)-----\n([A-Za-z0-9+/=\n]{1,100000})\n-----END \2-----)")
 _INUTILI = {"to be filled by o.e.m.", "default string", "none", "not specified", "system serial number", "0123456789",
             "not applicable", "unknown", "123456789", "empty", "oem", "n/a"}
 
@@ -135,8 +138,27 @@ def valori_privati() -> list[str]:
                   key=len, reverse=True)
 
 
+def _dati_grafica(nome: str, b64: str) -> bool:
+    """Vero se il blocco è una tabella video del BIOS o un EDID già senza numero di serie."""
+    from hwprobe import igpu
+    try:
+        dati = base64.b64decode(b64.replace("\n", ""), validate=True)
+    except ValueError:
+        return False
+    return dati[:4] == igpu.VBT_SIGNATURE if nome == "VBT" else bool(dati) and igpu.edid_without_serial(dati) == dati
+
+
 def pulisci(testo: str, privati: list[str] = ()) -> str:
     testo = _CONTROLLO.sub("", ANSI.sub("", str(testo).replace("\r\n", "\n")))
+    pezzi, da = [], 0
+    for m in _BLOCCO.finditer(testo):
+        if _dati_grafica(m.group(2), m.group(3)):
+            pezzi += [_pulisci(testo[da:m.start()], privati), m.group(1)]
+            da = m.end()
+    return "".join(pezzi) + _pulisci(testo[da:], privati)
+
+
+def _pulisci(testo: str, privati: list[str]) -> str:
     for valore in privati:
         testo = re.sub(r"(?<!\w)" + re.escape(valore) + r"(?!\w)", "[privato]", testo, flags=re.I)
     for regola, al_posto in _REGOLE:
@@ -260,6 +282,18 @@ def ferma() -> None:
 # I controlli: (livello, testo, dettagli). Livelli: ok, avviso, errore.
 # --------------------------------------------------------------------------
 
+def _grafica_intel() -> str:
+    """Letta sul momento: il file c'è solo dopo il rapporto per Anathema."""
+    try:
+        from hwprobe import i18n, igpu
+        i18n.set_language(hs.get_lang())
+        doc = igpu.collect("/", "/dev/mem")
+        return "\n\n".join(t for t in (igpu.render_text(doc), igpu.render_data(doc)) if t) if doc else ""
+    except Exception as exc:  # noqa: BLE001 - è un'aggiunta: il resto del rapporto parte comunque
+        hs.log(f"assistenza, grafica Intel: {exc}")
+        return ""
+
+
 def controllo_hardware() -> tuple[str, str, str]:
     doc = hs.cached_hardware() or hs.probe_hardware()
     if doc.get("error"):
@@ -269,7 +303,11 @@ def controllo_hardware() -> tuple[str, str, str]:
     for c in problemi:
         righe.append(f"[{'NO' if c['level'] == 'block' else '!!'}] {c.get('title', '')} - {c.get('detail', '')} {c.get('fix', '')}")
     for f in sorted(hs.REPORT_DIR.glob("*.txt")) if hs.REPORT_DIR.is_dir() else []:
-        righe += ["", f"=== {f.name}", hs.read(f)]
+        if f.name != "grafica-intel.txt":
+            righe += ["", f"=== {f.name}", hs.read(f)]
+    grafica = _grafica_intel()               # per ultima: se il testo è troppo lungo si taglia l'inizio
+    if grafica:
+        righe += ["", "=== grafica-intel.txt", grafica]
     livello = "errore" if any(c["level"] == "block" for c in problemi) else "avviso" if problemi else "ok"
     return livello, L(f"Hardware riconosciuto, {len(problemi)} avvisi", f"Hardware detected, {len(problemi)} warnings"), \
         "\n".join(righe)
