@@ -1,0 +1,9 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/usr/lib/libfinta.dylib'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [ _objc_msgSend, _objc_msgSendSuper2, _objc_alloc, _IORegistryEntryCreateCFProperty, _CFBundleGetBundleWithIdentifier, _gpu_bundle_is_path_trusted, _CFRelease, _malloc, _registra, _chiama, __objc_empty_cache, __NSConcreteStackBlock, __NSConcreteGlobalBlock, dyld_stub_binder, _objc_retain, _objc_release ]
+    objc-classes: [ Base ]
+...

@@ -282,6 +282,14 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
 Conclusione per ora: il driver Metal ricostruito si carica e Metal di macOS 27 fa la sua parte; il rifiuto è un controllo
 interno di `initializeDevice:sharedRef:` del driver Intel, dopo l'ultima risposta (riuscita) del kernel.
 
+**Analisi a tavolino (sessione B, 22/12, pronta e non ancora lanciata sul driver vero):** `metal-analisi.py`, nuovo passo
+«Metal fase 2b» di `prova-metal-intel.yml` (rapporto `rapporto-metal-analisi.txt` nell'artifact
+`rapporto-metal-fase1`). Per `initializeDevice:sharedRef:` e `initWithAcceleratorPort:` elenca le funzioni chiamate e i
+«bivi decisivi», cioè le condizioni in cui restituisce solo 0, e segue le funzioni interne che decidono l'esito. Provata
+su un driver finto scritto da noi, compilato a -O0, -O2 e -Os (7 prove, su Windows con zig; con clang e lld gira
+all'inizio del workflow, mai ancora eseguita lì). Il rapporto dirà quali condizioni *possono* far rifiutare il driver:
+quale scatta davvero lo dicono le prove nel simulatore di A.
+
 Strumenti della diagnosi, tutti in `HMLMetalAdattatore/adattatore.c` (attivi solo durante la creazione a mano del
 dispositivo, in un thread e poi sulla coda principale di WindowServer; tutto sulla console, cioè nel registro seriale):
 interposizione (`__DATA,__interpose`) di IOServiceOpen, IOConnectCall*Method (con i primi 64 byte), IORegistryEntry
@@ -435,8 +443,8 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | Da quando | Sessione | Lavoro | Run / ramo |
 | --- | --- | --- | --- |
 | 22/12 14:41 | A | Metal fase 2b: perché `initializeDevice:sharedRef:` rifiuta (§ 3.4c) | run `51085250581`, `main` |
-| 22/12 14:47 | B | Driver Intel nella guida (§ 3.3 e 5.3): `guide.py`, `hmlanathema.py`, `hwprobe/igpu.py`, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`, `scripts/03-configure-autostart.sh` | ramo `guida/driver-intel` (432eb14), run `51089600192` (`build-iso`: test su Linux e ISO, niente da Apple) |
-| 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-intel.yml` | nessun run ancora |
+| 22/12 14:47 | B | Driver Intel nella guida (§ 3.3 e 5.3): `guide.py`, `hmlanathema.py`, `hwprobe/igpu.py`, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`, `scripts/03-configure-autostart.sh` | ramo `guida/driver-intel` (432eb14), run `51089600192` (`build-iso`): **riuscito**, test su Linux e ISO costruita; mancano l'unione con `main` e in `prossima-versione`, e la prova nel simulatore |
+| 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | scritto e provato su un driver finto; **non ancora lanciato sul driver vero** (scarica da Apple: si aspetta il sì del proprietario) |
 | 22/12 15:00 | A | stessa diagnosi Metal sulla HD 530 (presa D), per confronto con il NUC8 | run `51089649322` |
 
 **Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
