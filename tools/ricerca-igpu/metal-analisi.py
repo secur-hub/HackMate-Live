@@ -262,6 +262,8 @@ def descrivi(v, livello=0):
         return f"indirizzo di [{descrivi(v[1], livello + 1)}]+{v[2]:#x}"
     if t == "oppure":
         return " oppure ".join(descrivi(x, livello + 1) for x in v[1])
+    if t == "fa":                                                          # formula con un numero (kernel-campo.py)
+        return f"({descrivi(v[1])}) {v[2]}"
     if t == "calc":
         return "un valore calcolato da " + " e ".join(descrivi(x, livello + 1) for x in v[1:])
     if t == "bit":

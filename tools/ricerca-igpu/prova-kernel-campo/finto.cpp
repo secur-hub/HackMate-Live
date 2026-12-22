@@ -42,7 +42,7 @@ __attribute__((noinline)) void Scheda::unita() {
 // come getGPUInfo: i registri finiscono in un vettore nella pila, poi un ciclo li somma
 __attribute__((noinline)) void Scheda::somma(u32 quanti) {
 	volatile u32 *r = *(volatile u32 **)(spazio + 0x100); volatile u32 v[3];
-	v[0] = r[0xa260 / 4]; v[1] = r[0xa264 / 4]; v[2] = r[0xa268 / 4]; usa(this);
+	v[0] = r[0xa260 / 4]; v[1] = (r[0xa264 / 4] >> 9) & 0x3f; v[2] = r[0xa268 / 4]; usa(this);
 	u32 n = 0; for (u32 i = 0; i < quanti; i++) n += v[i] & 0xff;
 	banchi = n; }
 struct Voce { void *chi; int (Scheda::*f)(Caps *, u64 *); u64 tipo, entra, esce; };
