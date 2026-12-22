@@ -11,6 +11,9 @@ WindowServer senza scheda grafica.
 --togli-fix39  toglie useIOP / useIOP_onIG = NO da Library/Preferences/com.apple.CoreDisplay.plist
 --togli-fix65  toglie le variabili CA_* dall'ambiente di WindowServer (LaunchDaemons/com.apple.WindowServer.plist)
 --inserisci    aggiunge DYLD_INSERT_LIBRARIES all'ambiente di WindowServer (l'adattatore dei 12 metodi)
+--ambiente K=V altre variabili per WindowServer (per esempio OS_ACTIVITY_DT_MODE=1: i messaggi di sistema anche
+               sullo stderr)
+--stderr-console  stdout e stderr di WindowServer sulla console (finiscono nel registro seriale della prova)
 --prova        non scrive niente (apfs-edit --dry-run)
 
 Tutte le modifiche sono una sola transazione di apfs-edit. Rapporto solo testo.
@@ -58,6 +61,8 @@ def main():
     ap.add_argument("--togli-fix65", action="store_true")
     ap.add_argument("--inserisci", default="")
     ap.add_argument("--prova", action="store_true")
+    ap.add_argument("--ambiente", action="append", default=[], help="K=V in più nell'ambiente di WindowServer")
+    ap.add_argument("--stderr-console", action="store_true", help="stdout e stderr di WindowServer su /dev/console")
     A = ap.parse_args()
 
     print("== Metal fase 2b: pezzi Intel nel disco di macOS 27")
@@ -93,6 +98,13 @@ def main():
     if A.inserisci:
         prima = env.get("DYLD_INSERT_LIBRARIES", "")
         env["DYLD_INSERT_LIBRARIES"] = A.inserisci if not prima else prima + ":" + A.inserisci
+    for kv in A.ambiente:
+        k, _, v = kv.partition("=")
+        env[k] = v
+    if A.stderr_console:
+        d["StandardErrorPath"] = "/dev/console"
+        d["StandardOutPath"] = "/dev/console"
+        print("  WindowServer: stdout e stderr sulla console")
     if env:
         d["EnvironmentVariables"] = env
     else:
