@@ -356,7 +356,7 @@ una funzione mancante è poco probabile. Da guardare: firma o caricamento delle 
   chiama il plugin non controlla `AIRNTEmitPipelineImage` e `AIRNTInitCompilationContext`). **Non ancora provato:** manca
   l'errore di `dlopen`, che la diagnosi di A `51169832892` dovrebbe scrivere;
 - **correzione pronta, non ancora usata:** `metal-plugin-generico.sh` cambia l'etichetta del plugin in `x86_64` e lo rifirma ad
-  hoc. **Per A:** se l'errore di `dlopen` parla di architettura, va chiamato in `metal-pezzi.sh` dopo la copia di
+  hoc (file verificato nella run `51170331539`: 46 funzioni prima e dopo; mai provato in macOS). **Per A:** se l'errore di `dlopen` parla di architettura, va chiamato in `metal-pezzi.sh` dopo la copia di
   `AppleIntelGraphicsShared.bundle`: `metal-plugin-generico.sh "$E/AppleIntelGraphicsShared.bundle" "$M27AOT"`.
 
 Prossimi passi:
