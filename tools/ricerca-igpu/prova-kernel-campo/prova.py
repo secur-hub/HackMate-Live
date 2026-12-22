@@ -124,6 +124,13 @@ class Campo(unittest.TestCase):
                                    r"pila ([-+]0x\w+)", testo)
                 self.assertIn(base, [int(a, 16) + int(b, 16) for a, b in letti], testo)
 
+    def test_maschera_in_un_registro(self):
+        for liv, dati in self.driver.items():
+            righe = []
+            kc.rapporto([("finto", dati)], 0x5C, 0x14, dettagli=["Scheda::maschera"], scrivi=righe.append)
+            testo = f"compilato con {liv}\n" + "\n".join(righe)
+            self.assertRegex(testo, r"pila -0x\w+: \+0x\w+ \(campo \+0xa260 di .*\) & 0x1f")
+
     def test_rilocazioni_dei_kext(self):
         righe = []
         kc.rapporto([("mano", kext_a_mano())], 0x5C, 0x14, segui=[0x1234], scrivi=righe.append)
