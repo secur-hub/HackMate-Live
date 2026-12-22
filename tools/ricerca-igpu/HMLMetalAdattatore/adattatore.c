@@ -597,6 +597,40 @@ static void my_abort_with_payload(uint32_t ns, uint64_t code, void *pl, uint32_t
 	abort_with_payload(ns, code, pl, n, motivo, fl);
 }
 
+/* «Build interna»: con HML_METAL_INTERNO=1, per i sottosistemi di Metal e dei compilatori GPU si risponde sì, così
+   Metal (con MTL_MONOLITHIC_COMPILER=1) compila gli shader nel processo invece che in MTLCompilerService */
+extern int os_variant_has_internal_content(const char *);
+extern int os_variant_has_internal_diagnostics(const char *);
+extern int os_variant_allows_internal_security_policies(const char *);
+static int variante_righe;
+static int e_metal(const char *sub)
+{
+	return sub && (strstr(sub, "Metal") || strstr(sub, "metal") || strstr(sub, "GPU") || strstr(sub, "MTL") ||
+		       strstr(sub, "Compiler"));
+}
+static int variante(const char *quale, const char *sub, int r)
+{
+	const char *e = getenv("HML_METAL_INTERNO");
+	int forza = e && e[0] == '1' && e_metal(sub);
+	if (variante_righe < 40) {
+		variante_righe++;
+		scrivi(quale, sub ? sub : "(nessuno)", forza ? " -> sì (forzato)" : (r ? " -> sì" : " -> no"));
+	}
+	return forza ? 1 : r;
+}
+static int my_os_variant_has_internal_content(const char *sub)
+{
+	return variante("os_variant_has_internal_content ", sub, os_variant_has_internal_content(sub));
+}
+static int my_os_variant_has_internal_diagnostics(const char *sub)
+{
+	return variante("os_variant_has_internal_diagnostics ", sub, os_variant_has_internal_diagnostics(sub));
+}
+static int my_os_variant_allows_internal_security_policies(const char *sub)
+{
+	return variante("os_variant_allows_internal_security_policies ", sub, os_variant_allows_internal_security_policies(sub));
+}
+
 #define INTERPONI(nuova, vecchia) \
 	__attribute__((used)) static const struct { const void *n, *v; } interponi_##vecchia \
 		__attribute__((section("__DATA,__interpose"))) = {(const void *)&nuova, (const void *)&vecchia};
@@ -624,6 +658,9 @@ INTERPONI(my_CFBundleGetBundleWithIdentifier, CFBundleGetBundleWithIdentifier)
 INTERPONI(my_CFPreferencesCopyAppValue, CFPreferencesCopyAppValue)
 INTERPONI(my_abort_with_reason, abort_with_reason)
 INTERPONI(my_abort_with_payload, abort_with_payload)
+INTERPONI(my_os_variant_has_internal_content, os_variant_has_internal_content)
+INTERPONI(my_os_variant_has_internal_diagnostics, os_variant_has_internal_diagnostics)
+INTERPONI(my_os_variant_allows_internal_security_policies, os_variant_allows_internal_security_policies)
 
 /* ---- Risultato di ogni livello di initWithAcceleratorPort: (driver Intel e classi di Metal sopra) ------------- */
 extern Class class_getSuperclass(Class);
