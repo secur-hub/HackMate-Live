@@ -11,6 +11,13 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    # i commit che toccano solo questi file non cambiano la ISO: niente costruzione (i tag v* la fanno sempre)
+    paths-ignore:
+      - "STATO-DEI-LAVORI.md"
+      - "tools/simulatore-igpu/**"
+      - "tools/ricerca-kext/**"
+      - ".github/workflows/prova-*.yml"
+      - ".github/workflows/verifica-kext.yml"
   pull_request:
   workflow_dispatch:
 
