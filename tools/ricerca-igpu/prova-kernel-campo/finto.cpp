@@ -15,7 +15,7 @@ u32 Scheda::leggi(u32 r) { return ((volatile u32 *)spazio)[r / 4]; }
 __attribute__((noinline)) void Scheda::accendi(u32 n) { banchi = popcount32(leggi(0x9120)) * n; altro = 7; }
 __attribute__((noinline)) void Scheda::prepara() {
 	caps.v[0] = 1; caps.v[2] = 0x3ea58086; caps.v[4] = 2; caps.v[5] = banchi; caps.v[6] = altro;
-	for (int i = 7; i < 11; i++) caps.v[i] = 336;
+	for (int i = 7; i < 11; i++) caps.v[i] = 336 + i * i;
 	caps.v[14] = 6; caps.v[15] = 2; }
 __attribute__((noinline)) int Scheda::dammi(Caps *out, u64 *q) { if (*q != 92) return 1; memcpy(out, &caps, 92); return 0; }
 __attribute__((noinline)) int Scheda::perCampi(Caps *o) {
