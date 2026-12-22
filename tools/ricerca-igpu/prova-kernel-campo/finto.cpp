@@ -7,7 +7,7 @@ struct Caps { u32 v[23]; };
 class Scheda {
 public:
 	virtual u32 leggi(u32 registro);
-	void prepara(); void accendi(u32 n); int dammi(Caps *out, u64 *quanti); int perCampi(Caps *out); int dallaPila(Caps *out);
+	void prepara(); void accendi(u32 n); int dammi(Caps *out, u64 *quanti); int perCampi(Caps *out); int dallaPila(Caps *out); void info();
 	char spazio[0x1000]; u32 banchi; u32 altro; char spazio2[0x200]; Caps caps;
 };
 u32 Scheda::leggi(u32 r) { return ((volatile u32 *)spazio)[r / 4]; }
@@ -27,5 +27,10 @@ __attribute__((noinline)) int Scheda::dallaPila(Caps *o) {
 	volatile Caps c; for (int i = 0; i < 23; i++) c.v[i] = 0;
 	c.v[0] = 1; c.v[1] = 9; c.v[2] = 3; c.v[3] = 4; c.v[4] = 5; c.v[5] = banchi; c.v[6] = 6;
 	memcpy(o, (const void *)&c, 92); return 0; }
+// come nel driver vero: un registro letto direttamente, contato con un ciclo, e una tabella
+extern const unsigned char bit[16]; extern const unsigned char bit[16] = {0,1,1,2,1,2,2,3,1,2,2,3,2,3,3,4};
+__attribute__((noinline)) void Scheda::info() {
+	volatile u32 *r = *(volatile u32 **)(spazio + 0x100); u32 f = r[0x9120 / 4]; usa(this);
+	banchi = bit[(f >> 25) & 7] * bit[(f >> 20) & 15]; }
 struct Voce { void *chi; int (Scheda::*f)(Caps *, u64 *); u64 tipo, entra, esce; };
 extern const Voce tabella[2]; extern const Voce tabella[2] = {{0, 0, 0, 0, 0}, {0, &Scheda::dammi, 4, 0, 92}};
