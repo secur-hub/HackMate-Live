@@ -6,5 +6,6 @@ current-version: 1351
 exports:
   - targets:     [ x86_64-macos ]
     symbols:     [ _strlen, _memcpy, _write, __dyld_register_func_for_add_image, dyld_stub_binder, _open, _sleep,
-                   _getprogname, _dlopen, _dlsym, _dlerror, _pthread_create ]
+                   _getprogname, _dlopen, _dlsym, _dlerror, _pthread_create, _strstr,
+                   __dyld_image_count, __dyld_get_image_name ]
 ...

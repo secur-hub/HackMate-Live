@@ -15,6 +15,7 @@ typedef __INTPTR_TYPE__ intptr_t;
 typedef __PTRDIFF_TYPE__ ptrdiff_t;
 typedef __SIZE_TYPE__ size_t;
 extern size_t strlen(const char *);
+extern char *strstr(const char *, const char *);
 extern void *memcpy(void *, const void *, size_t);
 extern long write(int, const void *, size_t);
 extern int open(const char *, int, ...);
@@ -265,6 +266,52 @@ static void *my_IORegistryEntrySearchCFProperty(unsigned int e, const char *pian
 	return v;
 }
 
+/* caricamenti di librerie, funzioni cercate e file aperti: solo i fallimenti */
+static void *my_dlopen(const char *path, int modo)
+{
+	void *h = dlopen(path, modo);
+	if (ascolto && righe_ascolto <= 200) {
+		righe_ascolto++;
+		if (h)
+			scrivi("  dlopen ", path ? path : "(processo)", " riuscito");
+		else {
+			const char *e = dlerror();
+			scrivi("  dlopen NON riuscito: ", path ? path : "?", e ? e : "");
+		}
+	}
+	return h;
+}
+static void *my_dlsym(void *h, const char *nome)
+{
+	void *r = dlsym(h, nome);
+	if (ascolto && !r && righe_ascolto <= 200) {
+		righe_ascolto++;
+		scrivi("  dlsym NON trovata: ", nome ? nome : "?", "");
+	}
+	return r;
+}
+extern int open(const char *, int, ...);
+static int my_open(const char *path, int flag, int modo)
+{
+	int fd = open(path, flag, modo);
+	if (ascolto && fd < 0 && righe_ascolto <= 200) {
+		righe_ascolto++;
+		scrivi("  open NON riuscito: ", path ? path : "?", "");
+	}
+	return fd;
+}
+extern unsigned int _dyld_image_count(void);
+extern const char *_dyld_get_image_name(unsigned int);
+static void librerie_intel(void)
+{
+	for (unsigned int i = 0; i < _dyld_image_count(); i++) {
+		const char *n = _dyld_get_image_name(i);
+		if (n && (strstr(n, "Intel") || strstr(n, "igdmd") || strstr(n, "igc") || strstr(n, "MTLCompiler") ||
+			  strstr(n, "GPUCompiler")))
+			scrivi("  caricata: ", n, "");
+	}
+}
+
 #define INTERPONI(nuova, vecchia) \
 	__attribute__((used)) static const struct { const void *n, *v; } interponi_##vecchia \
 		__attribute__((section("__DATA,__interpose"))) = {(const void *)&nuova, (const void *)&vecchia};
@@ -274,6 +321,9 @@ INTERPONI(my_IOConnectCallScalarMethod, IOConnectCallScalarMethod)
 INTERPONI(my_IOConnectCallStructMethod, IOConnectCallStructMethod)
 INTERPONI(my_IORegistryEntryCreateCFProperty, IORegistryEntryCreateCFProperty)
 INTERPONI(my_IORegistryEntrySearchCFProperty, IORegistryEntrySearchCFProperty)
+INTERPONI(my_dlopen, dlopen)
+INTERPONI(my_dlsym, dlsym)
+INTERPONI(my_open, open)
 
 /* ---- Risultato di ogni livello di initWithAcceleratorPort: (driver Intel e classi di Metal sopra) ------------- */
 extern Class class_getSuperclass(Class);
@@ -358,6 +408,7 @@ static void diagnosi_principale(void *x)
 		ascolto = 1;
 		id d = o ? ((id (*)(id, SEL, unsigned int))objc_msgSend)(o, init, porta) : 0;
 		ascolto = 0;
+		librerie_intel();
 		if (!d) {
 			scrivi("  initWithAcceleratorPort: ha restituito nil", "", "");
 			continue;
