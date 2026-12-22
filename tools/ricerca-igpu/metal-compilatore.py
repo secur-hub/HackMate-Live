@@ -12,7 +12,7 @@ macOS 27 nomina con quelle che la libreria Intel esporta: chiamarne una che manc
 --servizio: il programma MTLCompilerService di macOS 27 (processore, librerie, firma).
 Scrive solo nomi e numeri, mai istruzioni. Vuole llvm-nm e llvm-cxxfilt.
 """
-import argparse, collections, glob, os, re, shutil, struct, subprocess, sys
+import argparse, collections, glob, mmap, os, re, shutil, struct, subprocess, sys
 
 COMANDI = {0xc: "richiede", 0x80000018: "richiede (debole)", 0x8000001f: "riesporta", 0xd: "nome proprio",
            0x20: "richiede (ritardata)", 0x8000001c: "rpath"}
@@ -124,6 +124,9 @@ def libreria(p):
     print(f"  esportati: {len(esp)}; in C: {len(c)}: {', '.join(sorted(c)[:60])}")
     if "CompilerPlugin" in p:
         ESPORTATI.update(n[1:] for n in esp)
+    perc = sorted({x.decode() for x in re.findall(rb"[A-Za-z0-9_@./-]*/[A-Za-z0-9_@./-]+\.(?:dylib|bundle|split|framework)", d)
+                   if b"AppleInternal" not in x})
+    print(f"  file nominati: {', '.join(perc) or 'nessuno'}")
     da = collections.defaultdict(list)
     for r in nm(p, "-m", "--undefined-only"):
         m = re.search(r"external (\S+)(?: \(from ([^)]+)\))?", r)
@@ -140,10 +143,18 @@ def libreria(p):
                 print(f"        {n:3d}  {k}")
 
 
+def _fine(c, inizio, file):
+    return next(e - s for s, e, f, *_ in c.mappings if s == inizio and f == file)
+
+
 def confronto(cartella, strumento_hao):
     sys.path.insert(0, strumento_hao)
     import dsc
     c = dsc.Cache(cartella, "x86_64")
+    print("\n== Compilatori nella cache x86_64 di macOS 27")
+    for _, nome in c.image_list:
+        if re.search(r"MTLCompiler|GPUCompiler|IGC|/Metal$", nome):
+            print(f"  {nome}")
     print("\n== Il compilatore di macOS 27 (cache x86_64) e le funzioni AIRNT*")
     chiesti = {}
     for _, nome in c.image_list:
@@ -159,6 +170,23 @@ def confronto(cartella, strumento_hao):
         print(f"  {breve}: nomi AIRNT cercati {len(n)}, esportati {propri}")
         for x in n:
             chiesti.setdefault(x, []).append(breve)
+    # la cache può unire le stringhe uguali di più librerie: si guarda anche dappertutto
+    ovunque = collections.defaultdict(set)
+    for inizio, _, file, off, *_ in c.mappings:
+        with open(os.path.join(cartella, file), "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            fine = off + _fine(c, inizio, file)
+            for r in re.finditer(rb"\0(AIRNT[A-Za-z0-9_]+)(?=\0)", m):
+                if off <= r.start(1) < fine:
+                    try:
+                        im = c.image_at(inizio + r.start(1) - off)
+                    except Exception:
+                        im = None
+                    ovunque[r.group(1).decode()].add(os.path.basename(im.path) if im else "fuori dalle librerie")
+    dove = collections.Counter(x for v in ovunque.values() for x in v)
+    print(f"  in tutta la cache: {len(ovunque)} nomi AIRNT cercati; dove: "
+          + ", ".join(f"{k} {n}" for k, n in dove.most_common(12)))
+    for x in sorted(set(ovunque) - set(chiesti)):
+        print(f"    solo altrove: {x}  ({', '.join(sorted(ovunque[x]))}){'' if x in ESPORTATI else '  <- assente nella libreria Intel'}")
     print(f"  chiesti da macOS 27: {len(chiesti)}; esportati dalla libreria Intel: "
           f"{sum(e.startswith('AIRNT') for e in ESPORTATI)}")
     manca = sorted(set(chiesti) - ESPORTATI)
