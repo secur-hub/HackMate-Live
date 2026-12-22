@@ -30,8 +30,20 @@ Serve la chiavetta di HackMate-Live, scritta con balenaEtcher oppure con Rufus i
 Se esce `01`, guardare nel BIOS se c'è una voce sulla memoria video (di solito «Video» o «DVMT Pre-Allocated») e portarla a
 64 MB. Su molti Dell quella voce non c'è: allora va prima corretto il driver.
 
-Da mandare: il valore di `setpci` e, dalla cartella del rapporto, `grafica-intel.txt`, `grafica-intel.json` e `vbt.bin`. La tabella
-`vbt.bin` serve a rifare nel simulatore proprio questo pannello. **Non mandare** `dmi/DMI.bin`: contiene il numero di serie.
+### Farlo a distanza, con la modalità assistita
+
+La prima parte si può seguire da lontano con la modalità assistita (menu F9; serve una ISO che la contiene e Internet nella
+live). Davanti al portatile serve comunque una persona, che detta il codice, accetta chi entra e conferma i passi.
+
+- Dalla console, il controllo «Rapporto hardware» manda anche `grafica-intel.txt`.
+- La console non ha una shell: il comando `setpci` lo scrive chi è davanti al portatile (F9, oppure Ctrl+Alt+F2) e ne detta il
+  risultato.
+- La console non trasferisce file: `vbt.bin` si prende dalla cartella del rapporto sulla chiavetta.
+- L'assistenza funziona solo mentre è accesa la live. Nel BIOS e dentro macOS 27 non si vede niente da lontano: lì servono
+  gli occhi, o le foto, di chi è davanti.
+
+I dati che servono sono il valore di `setpci`, `grafica-intel.txt` e `vbt.bin`, con cui il simulatore può rifare proprio questo
+pannello. `dmi/DMI.bin` non serve e contiene il numero di serie: non va condiviso.
 
 ## Seconda parte: macOS 27 con i driver Intel
 
