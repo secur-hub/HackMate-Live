@@ -115,8 +115,10 @@ class Campo(unittest.TestCase):
             primo = re.search(r"pila (-0x\w+): \+0x\w+ campo \+0xa260 di", testo)
             self.assertIsNotNone(primo, testo)
             base = int(primo[1], 16)
-            for n, reg in ((4, "0xa264"), (8, "0xa268")):
-                self.assertRegex(testo, rf"pila {base + n:+#x}: \+0x\w+ campo \+{reg} di")
+            self.assertRegex(testo, rf"pila {base + 8:+#x}: \+0x\w+ campo \+0xa268 di")
+            formula = re.search(rf"pila {base + 4:+#x}: \+0x\w+ (.*campo \+0xa264 di.*)", testo)
+            self.assertIsNotNone(formula, testo)
+            self.assertRegex(formula[1], r">> 0x9\b.*& 0x3f|0x7e00.*>> 0x9\b")          # i bit 9-14 del registro
             if liv != "-O0":                                              # a -O0 la somma passa da una variabile
                 letti = re.findall(r"  \+0x\w+ lettura con indice di \d byte, passo 4, a ([-+]0x\w+) da .*?"
                                    r"pila ([-+]0x\w+)", testo)

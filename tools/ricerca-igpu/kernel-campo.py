@@ -99,7 +99,40 @@ class Analisi(ma.Analizzatore):
                 elif n or len(i.operands) == 1 or i.id not in self.MOSSE:
                     vs.append(self._valore(i, op, st))
         self.origini[i.address] = [v for v in vs if v]
+        fa = self.formula(i, st)
         super().passo(i, st, inizio)
+        if fa:
+            self._scrivi(i, i.operands[0], fa, st)
+
+    # i conti con un numero fisso, scritti come formula: dicono quali bit di un registro della scheda contano
+    CONTI = {X.X86_INS_SHR: ">>", X.X86_INS_SAR: ">>", X.X86_INS_SHL: "<<", X.X86_INS_AND: "&", X.X86_INS_ADD: "+",
+             X.X86_INS_SUB: "-", X.X86_INS_XOR: "^", X.X86_INS_OR: "|", X.X86_INS_IMUL: "*"}
+
+    def formula(self, i, st):
+        ops = i.operands
+        if not ops or ops[0].type != X.X86_OP_REG:
+            return None
+        da = ("campo", "bit", "fa")
+        if i.id in (X.X86_INS_NOT, X.X86_INS_NEG, X.X86_INS_POPCNT):
+            v = self._valore(i, ops[-1], st)
+            testo = {X.X86_INS_NOT: "con i bit invertiti", X.X86_INS_NEG: "cambiato di segno"}.get(i.id, "contando i bit a 1")
+        elif i.id == X.X86_INS_MOVZX and ops[1].type == X.X86_OP_REG:
+            v, nome = self._valore(i, ops[1], st), i.reg_name(ops[1].reg)
+            testo = "& 0xffff" if ops[1].size == 2 else ">> 8 & 0xff" if nome in ("ah", "bh", "ch", "dh") else "& 0xff"
+        elif i.id in self.CONTI and len(ops) in (1, 2, 3):
+            a, b = self._valore(i, ops[-2 if len(ops) > 1 else 0], st), self._valore(i, ops[-1], st)
+            if len(ops) == 1:                                             # spostamento di un bit
+                b = ("k", 1)
+            if a and a[0] == "k" and i.id in (X.X86_INS_AND, X.X86_INS_ADD, X.X86_INS_OR, X.X86_INS_IMUL):
+                a, b = b, a
+            if not b or b[0] != "k" or i.id == X.X86_INS_AND and a and a[0] == "campo":   # c'è già «bit»
+                return None
+            if ops[0].size == 8 and i.id in (X.X86_INS_ADD, X.X86_INS_SUB):              # è un indirizzo
+                return None
+            v, testo = a, f"{self.CONTI[i.id]} {b[1] & 0xFFFFFFFF:#x}"
+        else:
+            return None
+        return ("fa", v, testo) if v and v[0] in da and len(repr(v)) < 1000 else None
 
     def chiamata(self, i, st):
         op = i.operands[0]
