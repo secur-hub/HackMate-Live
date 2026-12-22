@@ -97,6 +97,16 @@ class Campo(unittest.TestCase):
             self.assertRegex(testo, r"\]\+0x1008 \(4 byte\): [^\n]*#0x")
             self.assertRegex(testo, r"(?s)valori calcolati.*lettura con indice.*campo \+0x9120 di")
 
+    def test_tante_strade(self):
+        for liv, dati in self.driver.items():
+            righe = []
+            kc.rapporto([("finto", dati)], 0x5C, 0x14, dettagli=["Scheda::unita"], scrivi=righe.append)
+            testo = f"compilato con {liv}\n" + "\n".join(righe)
+            fine = testo.split("scritture fuori dalla pila")[1]
+            for pezzo in ("campo +0x8000 di", "campo +0xc000 di", "_popcount32", "campo +0x100c di"):
+                self.assertIn(pezzo, fine)
+            self.assertRegex(testo, r"(?s)confronti:.*campo \+0x100c di \[argomento 1\] con 9")
+
     def test_rilocazioni_dei_kext(self):
         righe = []
         kc.rapporto([("mano", kext_a_mano())], 0x5C, 0x14, segui=[0x1234], scrivi=righe.append)

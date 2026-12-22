@@ -22,6 +22,7 @@ spec = importlib.util.spec_from_file_location("metal_analisi", Path(__file__).re
 ma = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ma)
 X = ma.X
+ma.Stato.alternative, ma.Stato.annidate, ma.Stato.misura = 8, True, 4000
 
 NOMI = re.compile(r"caps|gpuinfo|gtinfo|slice|eucount|numeu|edram|l3bank|l3cache|llc|fuse|sku|accelconfig|hwinfo|"
                   r"topology", re.I)
@@ -351,6 +352,16 @@ class Ricerca:
             self.scrivi(f"  +{v[0]:#x} restituisce solo 0 se {v[1]}")
         for pos, testo in f.finali:
             self.scrivi(f"  +{pos:#x} restituisce: {testo}")
+        self.scrivi("  confronti:")
+        for t in sorted(f.ingressi):
+            st, (b, seg) = f.ingressi[t].copia(), f.blocchi[t]
+            for i in b:
+                if i.id in (X.X86_INS_CMP, X.X86_INS_TEST):
+                    c = self.an._confronto(i, st)
+                    salto = " e +".join(f"{s - f.inizio:#x}" for s in seg) if len(seg) == 2 and i in b[-2:] else ""
+                    self.scrivi(f"  +{i.address - f.inizio:#x} {self.dice(c[0])} con {self.dice(c[1])}" +
+                                (f": da qui si va a +{salto}" if salto else ""))
+                self.an.passo(i, st, f.inizio)
         self.scrivi("  letture da registri o campi lontani:")
         for pos, v in self.letture(f):
             self.scrivi(f"  +{pos:#x} {self.dice(v)}")
