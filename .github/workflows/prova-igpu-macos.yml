@@ -69,9 +69,9 @@ on:
         options: ["no", si, "si-con-fix39", diagnosi]
         default: "no"
       processore:
-        description: "Macchina di GitHub: amd (macOS con un EPYC, come finora), intel (macOS con il processore Intel vero della macchina, -cpu host), qualsiasi (prende quella che arriva)"
+        description: "Macchina di GitHub: amd (macOS con un EPYC, come finora), intel (macchina Intel, macOS con un Skylake simulato), intel-host (macchina Intel, processore così com'è: -cpu host, il 23/12 macOS si ferma subito dopo il bootloader), qualsiasi (prende quella che arriva)"
         type: choice
-        options: [amd, intel, qualsiasi]
+        options: [amd, intel, intel-host, qualsiasi]
         default: amd
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
@@ -113,11 +113,13 @@ jobs:
           [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
           echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
           if grep -q AuthenticAMD /proc/cpuinfo; then qui=amd; else qui=intel; fi
-          # amd: un EPYC simulato (le correzioni di Anathema per la macchina virtuale sono provate così); intel: il
-          # processore della macchina così com'è (-cpu host), più vicino a un PC Intel vero
-          if [ "$PROCESSORE" = qualsiasi ] || [ "$PROCESSORE" = "$qui" ]; then
+          # amd: un EPYC simulato (le correzioni di Anathema per la macchina virtuale sono provate così);
+          # intel: un Skylake simulato sulla macchina Intel (vicino a KBL/CFL, senza AVX-512, AMX e paginazione a
+          # 5 livelli dei Xeon nuovi di GitHub); intel-host: il processore della macchina così com'è (-cpu host)
+          if [ "$PROCESSORE" = qualsiasi ] || [ "${PROCESSORE%-host}" = "$qui" ]; then
             if [ "$qui" = amd ]; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
-            else echo "CPU_QEMU=host,kvm=on,+invtsc" >> "$GITHUB_ENV"; fi
+            elif [ "$PROCESSORE" = intel-host ]; then echo "CPU_QEMU=host,kvm=on,+invtsc" >> "$GITHUB_ENV"
+            else echo "CPU_QEMU=Skylake-Client-noTSX-IBRS,kvm=on,+invtsc" >> "$GITHUB_ENV"; fi
             echo "macchina $qui: processore per macOS $(tail -1 "$GITHUB_ENV" | cut -d= -f2-)"
             exit 0
           fi
