@@ -190,6 +190,7 @@ typedef struct Engine {
 struct HmlIgd {
     PCIDevice parent_obj;
     MemoryRegion bar0, aperture, opregion_mr, stolen_mr;
+    MemoryRegion stolen_win[64];   /* solo kbl: la memoria riservata nell'apertura, a pezzi da 1 MiB */
     QemuConsole *con;
     uint32_t *regs;
     uint64_t *gtt;
@@ -224,6 +225,7 @@ struct HmlIgd {
     uint32_t stolen_mb;        /* «memoria rubata», dove il firmware tiene l'immagine dello schermo: 64 MB (o 32, solo kbl) */
     uint64_t stolen_size;
     int backlight;             /* ultima percentuale detta: -1 = ancora niente, 0 = spenta */
+    int backlight_lines;      /* cambi di luce già scritti */
     uint32_t gt_reads[0x40000 / 4]; /* letture GT dall'ultimo riepilogo: chi viene interrogato in attesa */
     uint32_t ticks;
     GHashTable *seen;
@@ -580,6 +582,13 @@ static void backlight_say(HmlIgd *s, bool percent_too)
         return;
     }
     s->backlight = p;
+    if (s->backlight_lines >= 500) {                     /* un sistema impazzito non deve riempire il registro */
+        return;
+    }
+    if (++s->backlight_lines == 500) {
+        SAY("pannello: troppi cambi di luce, non li scrivo più");
+        return;
+    }
     if (p) {
         SAY("pannello: retroilluminazione accesa (%d%%)", p);
     } else {
@@ -844,12 +853,15 @@ static void firmware_modeset(HmlIgd *s, uint32_t req)
         s->gtt[i] = (ap + i * 4096) | 1;
     }
     pci_set_long(pd->config + 0x5C, (uint32_t)ap);                     /* BDSM: dove sta la memoria rubata */
+    for (uint64_t i = 0; s->kbl && i < s->stolen_size / MiB; i++) {
+        memory_region_set_enabled(&s->stolen_win[i], true);
+    }
     for (uint32_t o = PWR_WELL_CTL1; o <= PWR_WELL_CTL4; o += 4) {
         W(s, o, 0);
     }
     W(s, PWR_WELL_CTL1, 0xAAAAAAAA);                                     /* il BIOS ha chiesto tutti i power well */
     W(s, DBUF_CTL, 1u << 31);
-    W(s, 0x46000, 0x382);                                                /* CDCLK 450 MHz */
+    W(s, 0x46000, s->kbl ? 0x080002A1 : 0x382);                          /* CDCLK 450 MHz; kbl 337,5, quanto basta al pannello */
     W(s, LCPLL1_CTL, 1u << 31);
     if (s->kbl) {
         firmware_edp(s, ap);
@@ -1107,6 +1119,48 @@ static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
     W(s, off, val);
 }
 
+/* --- la memoria riservata alla grafica (kbl) --------------------------------------------------------------
+ * L'inizio dell'apertura è memoria vera, veloce, finché la GGTT lì punta alla memoria riservata, come la lascia il
+ * firmware. Se il driver ci mappa altro, quel pezzo (1 MiB) torna a passare dalla GGTT: altrimenti il processore
+ * scriverebbe l'immagine nella memoria riservata e lo schermo la leggerebbe altrove, nera.
+ * cfl e skl restano come sono sempre stati: lì i primi 64 MB sono sempre memoria riservata. */
+static uint8_t *stolen_ptr(HmlIgd *s, uint64_t phys, int len)
+{
+    uint64_t base = pci_get_long(PCI_DEVICE(s)->config + 0x5C) & 0xFFF00000u;      /* BDSM */
+    if (!s->kbl || !base || phys < base || phys + len > base + s->stolen_size) {
+        return NULL;
+    }
+    return (uint8_t *)memory_region_get_ram_ptr(&s->stolen_mr) + (phys - base);
+}
+
+static void gpu_read(HmlIgd *s, uint64_t phys, void *buf, int len)
+{
+    uint8_t *m = stolen_ptr(s, phys, len);
+    if (m) {
+        memcpy(buf, m, len);
+    } else {
+        pci_dma_read(PCI_DEVICE(s), phys, buf, len);
+    }
+}
+
+static void gpu_write(HmlIgd *s, uint64_t phys, const void *buf, int len)
+{
+    uint8_t *m = stolen_ptr(s, phys, len);
+    if (m) {
+        memcpy(m, buf, len);
+    } else {
+        pci_dma_write(PCI_DEVICE(s), phys, buf, len);
+    }
+}
+
+static void stolen_check(HmlIgd *s, uint64_t page)
+{
+    uint64_t base = pci_get_long(PCI_DEVICE(s)->config + 0x5C) & 0xFFF00000u, e = s->gtt[page];
+    if (s->kbl && page < s->stolen_size / 4096 && !((e & 1) && (e & 0x7FFFFFF000ull) == base + page * 4096)) {
+        memory_region_set_enabled(&s->stolen_win[page / 256], false);
+    }
+}
+
 /* --- BAR0: registri e GGTT -------------------------------------------------------------------------- */
 static uint64_t bar0_read(void *opaque, hwaddr addr, unsigned size)
 {
@@ -1135,6 +1189,7 @@ static void bar0_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
         } else {
             *e = deposit64(*e, 8 * (addr & 4), 32, val);
         }
+        stolen_check(s, (addr - GTT_OFFSET) / 8);
         return;
     }
     if (addr >= REGS_SIZE) {
@@ -1175,7 +1230,7 @@ static uint64_t aperture_read(void *opaque, hwaddr addr, unsigned size)
     HmlIgd *s = opaque;
     uint64_t phys, v = 0;
     if (ggtt_phys(s, addr, &phys)) {
-        pci_dma_read(PCI_DEVICE(s), phys, &v, size);
+        gpu_read(s, phys, &v, size);
     }
     return le64_to_cpu(v);
 }
@@ -1185,7 +1240,7 @@ static void aperture_write(void *opaque, hwaddr addr, uint64_t val, unsigned siz
     HmlIgd *s = opaque;
     uint64_t phys, v = cpu_to_le64(val);
     if (ggtt_phys(s, addr, &phys)) {
-        pci_dma_write(PCI_DEVICE(s), phys, &v, size);
+        gpu_write(s, phys, &v, size);
     }
 }
 
@@ -1220,6 +1275,7 @@ static const int eng_shift[NENGINES] = { 0, 16, 0, 16, 0 };
 
 #define GT_LAST            8          /* quanti comandi e salti si ricordano per la diagnosi */
 #define GT_MAX_CMDS        4000000    /* oltre, il batch è considerato un ciclo */
+#define GT_MAX_TOTAL       (4 * GT_MAX_CMDS)  /* per contesto: oltre, i batch che restano si saltano */
 #define GT_MAX_REPORTS     20         /* diagnosi scritte al massimo, per non riempire il registro */
 
 typedef struct GtCtx {
@@ -1227,7 +1283,8 @@ typedef struct GtCtx {
     uint64_t lrca;           /* indirizzo GGTT del contesto (pagina 0 = PPHWSP, pagina 1 = registri) */
     int mode;                /* 1 = PPGTT a 3 livelli (4 PDP), 3 = a 4 livelli (PML4) */
     uint64_t pdp[4];
-    uint32_t dwords;         /* comandi letti (limite contro i cicli) */
+    uint32_t dwords;         /* comandi letti nel batch in corso (limite contro i cicli) */
+    uint32_t total;          /* comandi letti nei batch di tutto il contesto */
     bool bad;                /* il batch in corso si abbandona (l'anello invece continua) */
     /* per la diagnosi: conteggi, ultimi comandi e ultimi salti del batch in corso */
     uint32_t noops, jumps, too_deep;
@@ -1248,7 +1305,7 @@ static int gt_engine_of(uint32_t off)
 static uint64_t gt_rd64(HmlIgd *s, uint64_t pa)
 {
     uint64_t v = 0;
-    pci_dma_read(PCI_DEVICE(s), pa, &v, 8);
+    gpu_read(s, pa, &v, 8);
     return le64_to_cpu(v);
 }
 
@@ -1306,9 +1363,9 @@ static bool gt_mem(HmlIgd *s, GtCtx *c, bool ggtt, uint64_t va, void *buf, int l
             return false;
         }
         if (write) {
-            pci_dma_write(PCI_DEVICE(s), pa, b, chunk);
+            gpu_write(s, pa, b, chunk);
         } else {
-            pci_dma_read(PCI_DEVICE(s), pa, b, chunk);
+            gpu_read(s, pa, b, chunk);
         }
         va += chunk;
         b += chunk;
@@ -1409,6 +1466,7 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
         c->last[c->dwords % GT_LAST].h = h;
         c->last[c->dwords % GT_LAST].depth = depth;
         c->dwords++;
+        c->total += !buf;
         c->noops += h == 0;
         if (s->gt_debug && c->dwords < 400) {
             SAY("gt:   %s[%u] %08x %08x %08x %08x %08x %08x", depth ? "batch" : "anello", i, d[0], d[1], d[2], d[3],
@@ -1493,7 +1551,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 c->jump[c->jumps % GT_LAST].h = h;
                 c->jumps++;
                 if (buf || (h & (1u << 22))) {                    /* dall'anello, o batch di secondo livello */
-                    if (depth < 3) {
+                    if (c->total >= GT_MAX_TOTAL) {
+                        gt_report(s, c, "contesto troppo lungo, batch saltato", g, a, depth);
+                    } else if (depth < 3) {
                         gt_run(s, c, NULL, 0, g, a, depth + 1);
                     } else {
                         c->too_deep++;
@@ -1501,6 +1561,7 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                     if (buf) {
                         /* batch abbandonato: l'anello va avanti lo stesso, così il driver riceve il suo «finito» */
                         c->bad = false;
+                        c->dwords = 0;
                     }
                     break;
                 }
@@ -1519,6 +1580,7 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                         m &= le32_to_cpu(v[1]);
                     }
                     if (m <= d[1]) {
+                        c->bad = depth > 1;                       /* da un secondo livello chiude anche il primo */
                         return;
                     }
                 }
@@ -1947,7 +2009,7 @@ static void read_gfx(HmlIgd *s, uint64_t gaddr, uint8_t *dst, int len)
         int chunk = MIN(len, 4096 - (int)(gaddr & 0xfff));
         uint64_t phys;
         if (ggtt_phys(s, gaddr, &phys)) {
-            pci_dma_read(PCI_DEVICE(s), phys, dst, chunk);
+            gpu_read(s, phys, dst, chunk);
         } else {
             memset(dst, 0, chunk);
         }
@@ -2249,7 +2311,15 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     pci_register_bar(dev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->bar0);         /* 32 bit: ASLS è a 32 bit */
     /* memoria rubata: l'inizio dell'apertura è memoria vera (veloce), il resto passa dalla GGTT */
     memory_region_init_ram(&s->stolen_mr, obj, "hml-igd-stolen", s->stolen_size, &error_fatal);
-    memory_region_add_subregion_overlap(&s->aperture, 0, &s->stolen_mr, 1);
+    if (s->kbl) {                                       /* a pezzi, accesi dal firmware (vedi stolen_check) */
+        for (uint64_t i = 0; i < s->stolen_size / MiB; i++) {
+            memory_region_init_alias(&s->stolen_win[i], obj, "hml-igd-stolen-win[*]", &s->stolen_mr, i * MiB, MiB);
+            memory_region_set_enabled(&s->stolen_win[i], false);
+            memory_region_add_subregion_overlap(&s->aperture, i * MiB, &s->stolen_win[i], 1);
+        }
+    } else {
+        memory_region_add_subregion_overlap(&s->aperture, 0, &s->stolen_mr, 1);
+    }
     /* a 32 bit: BDSM (0x5C) è a 32 bit e indica l'inizio dell'apertura */
     pci_register_bar(dev, 2, PCI_BASE_ADDRESS_SPACE_MEMORY | PCI_BASE_ADDRESS_MEM_PREFETCH, &s->aperture);
     if (msi_init(dev, 0xAC, 1, true, false, errp) < 0) {
