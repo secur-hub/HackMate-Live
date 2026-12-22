@@ -66,7 +66,7 @@ on:
       metal:
         description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65"
         type: choice
-        options: ["no", si, "si-con-fix39"]
+        options: ["no", si, "si-con-fix39", diagnosi]
         default: "no"
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
@@ -205,9 +205,12 @@ jobs:
           sudo losetup -d "$loop"
           if [ "$METAL" != no ]; then
             echo "== Metal: pezzi nel disco (apfs-edit)"
-            fix39=--togli-fix39; [ "$METAL" = si-con-fix39 ] && fix39=
+            # si: senza fix39 e fix65; si-con-fix39: senza fix65; diagnosi: con tutte e due (WindowServer disegna come
+            # sempre, l'adattatore dice solo se il driver Metal si carica e cosa vede)
+            fix39=--togli-fix39; fix65=--togli-fix65
+            case "$METAL" in si-con-fix39) fix39= ;; diagnosi) fix39=; fix65= ;; esac
             sudo python3 -I tools/ricerca-igpu/metal-installa.py --am /work/metal/anathema-media --img /work/usb.raw \
-              --radice /work/metal/radice $fix39 --togli-fix65 --inserisci /usr/lib/HMLMetalAdattatore.dylib
+              --radice /work/metal/radice $fix39 $fix65 --inserisci /usr/lib/HMLMetalAdattatore.dylib
             sudo rm -rf /work/metal/tahoe /work/metal/anathema/target /work/metal/aot-target
           fi
           sudo rm -rf /work/m27/deb /work/kci/kdk /work/kci/src/target
@@ -280,6 +283,7 @@ jobs:
           if [ "$METAL" != no ]; then
             echo "== Metal: kernel e programmi (acceleratore, client, driver Metal, adattatore)"
             grep -aiE "IGAccel|IOAccel.*(Device|Queue|Context|Shared|Memory)|MTL|Metal|HMLMetal|libigdmd|libigc|GPUCompiler|MTLCompiler|WindowServer.*(GPU|accel)" serial.log | awk '!s[$0]++' | head -120
+            echo "== Metal: arresti anomali dei programmi"; grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)" serial.log | awk '!s[$0]++' | cut -c1-600 | head -30
             echo "== Metal: lavoro del motore 3D (dal simulatore)"; grep -a "hml-igd: gt lavori\|hml-igd: gt: " igd.log | awk '!s[$0]++' | tail -40 || true
           fi
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40

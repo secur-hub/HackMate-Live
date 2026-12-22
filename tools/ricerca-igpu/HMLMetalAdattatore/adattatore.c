@@ -17,14 +17,33 @@ typedef __SIZE_TYPE__ size_t;
 extern size_t strlen(const char *);
 extern void *memcpy(void *, const void *, size_t);
 extern long write(int, const void *, size_t);
+extern int open(const char *, int, ...);
+extern unsigned int sleep(unsigned int);
+extern const char *getprogname(void);
+extern void *dlopen(const char *, int);
+extern void *dlsym(void *, const char *);
+extern char *dlerror(void);
+typedef struct { long _[8]; } *pthread_t_;
+extern int pthread_create(void *, const void *, void *(*)(void *), void *);
 
+/* Sulla console (finisce nel registro seriale della prova), altrimenti sullo stderr. */
+static int fd_console = -1;
 static void scrivi(const char *a, const char *b, const char *c)
 {
-	write(2, "HMLMetalAdattatore: ", 20);
-	write(2, a, strlen(a));
-	if (b) write(2, b, strlen(b));
-	if (c) write(2, c, strlen(c));
-	write(2, "\n", 1);
+	if (fd_console < 0) {
+		fd_console = open("/dev/console", 1 | 0x20000); /* O_WRONLY | O_NOCTTY */
+		if (fd_console < 0) fd_console = 2;
+	}
+	char riga[512];
+	size_t n = 0;
+	const char *parti[] = {"HMLMetal[", getprogname(), "]: ", a, b, c, "\n"};
+	for (int i = 0; i < 7; i++) {
+		const char *t = parti[i];
+		if (!t) continue;
+		for (; *t && n < sizeof riga - 2; t++) riga[n++] = *t;
+	}
+	if (riga[n - 1] != '\n') riga[n++] = '\n';
+	write(fd_console, riga, n);
 }
 
 static const char *numero(int v, char *buf)
@@ -125,8 +144,89 @@ static void prova(const void *mh, intptr_t slide)
 	scrivi("metodi aggiunti: _MTLComputePipelineState ", numero(c, b2), "");
 }
 
+/* Diagnosi, una volta sola, qualche secondo dopo l'avvio (non dentro la callback di dyld, che tiene un lock). */
+#define RTLD_DEFAULT ((void *)-2)
+typedef id (*msg0)(id, SEL);
+typedef unsigned long (*msgul)(id, SEL);
+typedef const char *(*msgstr)(id, SEL);
+
+static const char *DRIVER = "/System/Library/Extensions/AppleIntelKBLGraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelKBLGraphicsMTLDriver";
+
+static const char *testo_cf(void *cf, char *buf, int n)
+{
+	if (!cf) return "(assente)";
+	typedef unsigned long (*tid)(void *);
+	typedef int (*cstr)(void *, char *, long, unsigned int);
+	tid CFGetTypeID = (tid)dlsym(RTLD_DEFAULT, "CFGetTypeID");
+	tid CFStringGetTypeID0 = (tid)dlsym(RTLD_DEFAULT, "CFStringGetTypeID");
+	cstr CFStringGetCString = (cstr)dlsym(RTLD_DEFAULT, "CFStringGetCString");
+	if (!CFGetTypeID || !CFStringGetTypeID0 || !CFStringGetCString) return "(CF assente)";
+	if (CFGetTypeID(cf) != ((unsigned long (*)(void))CFStringGetTypeID0)()) return "(non è un testo)";
+	return CFStringGetCString(cf, buf, n, 0x08000100) ? buf : "(testo illeggibile)";
+}
+
+static void *diagnosi(void *x)
+{
+	(void)x;
+	char b1[12], buf[256];
+	sleep(8);
+	/* 1. il driver Metal Intel si carica? */
+	void *h = dlopen(DRIVER, 2 /* RTLD_NOW */);
+	if (h)
+		scrivi("dlopen del driver Metal Intel: riuscito", "", "");
+	else {
+		const char *e = dlerror();
+		scrivi("dlopen del driver Metal Intel NON riuscito: ", e ? e : "?", "");
+	}
+	/* 2. il plugin Metal che annuncia l'acceleratore */
+	typedef void *(*fmatch)(const char *);
+	typedef unsigned int (*fget)(unsigned int, void *);
+	typedef void *(*fprop)(unsigned int, void *, void *, unsigned int);
+	typedef void *(*fstr)(void *, const char *, unsigned int);
+	fmatch IOServiceMatching = (fmatch)dlsym(RTLD_DEFAULT, "IOServiceMatching");
+	fget IOServiceGetMatchingService = (fget)dlsym(RTLD_DEFAULT, "IOServiceGetMatchingService");
+	fprop IORegistryEntryCreateCFProperty = (fprop)dlsym(RTLD_DEFAULT, "IORegistryEntryCreateCFProperty");
+	fstr CFStringCreateWithCString = (fstr)dlsym(RTLD_DEFAULT, "CFStringCreateWithCString");
+	if (IOServiceMatching && IOServiceGetMatchingService && IORegistryEntryCreateCFProperty && CFStringCreateWithCString) {
+		unsigned int svc = IOServiceGetMatchingService(0, IOServiceMatching("IOAccelerator"));
+		scrivi("servizio IOAccelerator: ", svc ? "trovato" : "NON trovato", "");
+		if (svc) {
+			const char *chiavi[] = {"MetalPluginName", "MetalPluginClassName", "IOGLBundleName", "MetalStatisticsName"};
+			for (int i = 0; i < 4; i++) {
+				void *k = CFStringCreateWithCString(0, chiavi[i], 0x08000100);
+				void *v = IORegistryEntryCreateCFProperty(svc, k, 0, 0);
+				scrivi(chiavi[i], " = ", testo_cf(v, buf, sizeof buf));
+			}
+		}
+	} else
+		scrivi("IOKit non raggiungibile", "", "");
+	/* 3. i dispositivi Metal */
+	typedef id (*fdev)(void);
+	fdev MTLCopyAllDevices = (fdev)dlsym(RTLD_DEFAULT, "MTLCopyAllDevices");
+	fdev MTLCreateSystemDefaultDevice = (fdev)dlsym(RTLD_DEFAULT, "MTLCreateSystemDefaultDevice");
+	extern id objc_msgSend(id, SEL, ...);
+	if (MTLCopyAllDevices) {
+		id tutti = MTLCopyAllDevices();
+		unsigned long n = tutti ? ((msgul)objc_msgSend)(tutti, sel_registerName("count")) : 0;
+		scrivi("dispositivi Metal: ", numero((int)n, b1), "");
+	} else
+		scrivi("Metal non caricato in questo processo", "", "");
+	if (MTLCreateSystemDefaultDevice) {
+		id d = MTLCreateSystemDefaultDevice();
+		if (d) {
+			id nome = ((msg0)objc_msgSend)(d, sel_registerName("name"));
+			const char *t = nome ? ((msgstr)objc_msgSend)(nome, sel_registerName("UTF8String")) : 0;
+			scrivi("dispositivo Metal predefinito: ", t ? t : "(senza nome)", "");
+		} else
+			scrivi("dispositivo Metal predefinito: nessuno", "", "");
+	}
+	return 0;
+}
+
 __attribute__((constructor)) static void avvio(void)
 {
+	char t[16];
+	pthread_create(t, 0, diagnosi, 0);
 	/* Chiamata subito per ogni libreria già caricata, poi per ogni nuova. */
 	_dyld_register_func_for_add_image(prova);
 }
