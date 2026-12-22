@@ -363,6 +363,26 @@ class ControlloCompleto(SenzaRete):
             fine()
             self.assertFalse(self.ag.comandi)
 
+    def test_killed_from_outside_keeps_the_reason(self):
+        """F10 uccide il processo da un altro filo: l'esito deve dire perché, non un codice -9."""
+        from unittest import mock
+        import hmlcomandi
+
+        class Ucciso:
+            returncode, pid = -9, 0
+
+            def __init__(self, *_a, **_k):
+                r, w = os.pipe()
+                os.close(w)
+                self.stdout = os.fdopen(r, "rb")
+
+            def poll(self):
+                return -9
+
+        with mock.patch.object(hmlcomandi.subprocess, "Popen", Ucciso):
+            self.assertEqual(hmlcomandi.esegui("x", lambda: "interrotto"), (None, "", "interrotto"))
+            self.assertEqual(hmlcomandi.esegui("x", lambda: ""), (-9, "", ""))
+
     @unittest.skipIf(os.name == "nt", "servono i processi di Linux")
     def test_everything_stops(self):
         self.accendi()

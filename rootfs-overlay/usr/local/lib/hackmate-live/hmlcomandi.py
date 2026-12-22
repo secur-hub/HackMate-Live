@@ -95,7 +95,7 @@ def _ferma(proc: subprocess.Popen) -> None:
 def esegui(testo: str, fermo, uscita=lambda t: None, durata: float = MAX_DURATA) -> tuple[int | None, str, str]:
     """(codice, risposta, motivo). fermo() dà il motivo per cui smettere, '' per andare avanti; uscita(testo) riceve
     la risposta mentre cresce. codice None se il comando è stato fermato o non è partito."""
-    casa = "/root" if os.path.isdir("/root") else None
+    casa = "/root" if os.access("/root", os.R_OK | os.X_OK) else None       # chi non è root (i test) non ci entra
     ambiente = dict(os.environ, **{MARCA: "1", "TERM": "dumb", "PAGER": "cat", "HOME": casa or os.path.expanduser("~")})
     try:
         proc = subprocess.Popen([shutil.which("sh") or "/bin/sh", "-c", testo], stdin=subprocess.DEVNULL,
@@ -135,6 +135,8 @@ def esegui(testo: str, fermo, uscita=lambda t: None, durata: float = MAX_DURATA)
             lungo = len(dati) + tagliati[0]
             uscita(scritto())
         time.sleep(0.1)
+    if not motivo and (proc.returncode or 0) < 0:
+        motivo = fermo()                # spegni_tutto() è arrivato prima di questo giro
     lettore.join(1)                     # un figlio in sottofondo può tenere aperta l'uscita: non si aspetta oltre
     return (None if motivo else proc.returncode), scritto(), motivo
 
