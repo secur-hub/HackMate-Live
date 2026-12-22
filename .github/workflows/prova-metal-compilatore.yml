@@ -11,7 +11,7 @@ on:
         type: string
         default: "51092888990"
       copia_da:
-        description: "Copia personale di macOS 27 (anathema-prova) da confrontare; vuoto: solo le librerie Intel"
+        description: "Copia personale di macOS 27 (anathema-prova) da confrontare; no: solo le librerie Intel"
         type: string
         default: "50842167900"
 
@@ -44,7 +44,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Spazio di lavoro
-        if: inputs.copia_da != ''
+        if: inputs.copia_da != 'no'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
                       /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
@@ -61,7 +61,7 @@ jobs:
           sudo chmod 777 /work && df -h /work
 
       - name: macOS 27 dalla copia cifrata (cache x86_64 e MTLCompilerService)
-        if: inputs.copia_da != ''
+        if: inputs.copia_da != 'no'
         env:
           GH_TOKEN: ${{ github.token }}
           CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
