@@ -500,6 +500,7 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
   - Wi-Fi Intel 8265 non supportato da Anathema: serve un adattatore Ethernet USB-C;
   - nel BIOS va messo AHCI.
   - Consiglio: oggi meglio Tahoe con HackMate.
+  - 22/12: per Anathema è il candidato migliore per i driver Intel e Metal (proprio Kaby Lake); compiti in § 5.3, per B.
 - **AMD Ryzen 5950X + RX 6800 XT:**
   - su HackMate con Tahoe va bene (Navi21 0x73BF è supportata);
   - per macOS 27 non ci sono driver AMD;
@@ -524,6 +525,20 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
 3. **Driver Intel nella guida della live:** unito in `prossima-versione` insieme a `main` (§ 3.3). Resta:
    - una prova di `prova-igpu-macos` con il nuovo `chiavetta-intel.sh`, e una ISO di prova;
    - KBL da portatile (0x59160000): aggiungere lo schermo eDP al simulatore e provarlo.
+   - **Per B (chiesto dal proprietario, 22/12): il Dell Latitude 5285 di un amico** è il primo portatile vero su cui
+     provare. Dati dal BIOS: i5-7300U (Kaby Lake, ID 806E9), **HD 620 (8086:5916)**, pannello interno **eDP 12,3"
+     1920×1280**, 8 GB LPDDR3, M.2 SATA 256 GB, audio Realtek ALC3253, Wi-Fi Intel, niente presa Ethernet, 2-in-1 con
+     tastiera staccabile e touchscreen. Da fare, in ordine:
+     1. nel simulatore (`hml-igd.c`) un modello **KBL portatile 5916** con **pannello eDP** sulla porta A (EDID del
+        pannello, AUX dell'eDP, potenza del pannello e retroilluminazione quanto basta al driver), con la sua tabella
+        video; poi `prova-igpu-macos` con la piattaforma **0x59160000** (oggi «mai provata» nella guida);
+     2. Metal sullo stesso modello, quando il compilatore degli shader funziona sul NUC8 (§ 3.4c): la HD 620 usa
+        proprio il driver Metal Kaby Lake che stiamo facendo partire; su un processore Intel vero il plugin `x86_64h`
+        si carica e le unità di calcolo sono vere;
+     3. istruzioni per la prova sul PC vero: SATA in **AHCI** nel BIOS, adattatore **USB-C → Ethernet** (Wi-Fi Intel
+        non supportato da Anathema; quale adattatore funzioni su macOS 27 non è verificato), cosa guardare nel
+        rapporto. Da non aspettarsi: Wi-Fi, touchscreen (I2C), batteria, sospensione; audio ALC3253 da verificare.
+     Il proprietario sa che per l'uso quotidiano oggi è meglio Tahoe con HackMate (lì la HD 620 è supportata da Apple).
 4. **Passaggio a beta1: fatto il 22/12** (§ 3.5). Resta: mettere la copia nuova in Drive/Oracle prima di pubblicare
    la prossima versione della live.
 5. **Versione 1.10:** unita in `main` il 21/12. La release `v1.10` è pubblicata. Le prossime
