@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Metal: da cosa dipende il compilatore degli shader Intel di Tahoe (AppleIntelGraphicsShared.bundle)?
 
-  metal-compilatore.py --dir CARTELLA_CON_LE_LIBRERIE
+  metal-compilatore.py --dir CARTELLA_CON_LE_LIBRERIE [--cache27 DIR --dsc CARTELLA_CACHE_DYLIB] [--servizio FILE]
 
 MTLCompilerService (macOS 27) carica libMTLIGCCompilerPlugin.dylib, che usa libigc.dylib. Qui, per ogni libreria:
 comandi di caricamento, librerie richieste con le versioni, percorsi @rpath, firma (tipo e opzioni), funzioni
 esportate, e i simboli presi da fuori, divisi per libreria. Per quelli di LLVM (C++) si contano le classi: le
 strutture interne di LLVM cambiano da una versione all'altra anche quando i nomi restano uguali.
+Con --cache27 (cache x86_64 di macOS 27, letta con dsc.py di hao) confronta le funzioni AIRNT* che il compilatore di
+macOS 27 nomina con quelle che la libreria Intel esporta: chiamarne una che manca vuol dire saltare all'indirizzo 0.
+--servizio: il programma MTLCompilerService di macOS 27 (processore, librerie, firma).
 Scrive solo nomi e numeri, mai istruzioni. Vuole llvm-nm e llvm-cxxfilt.
 """
 import argparse, collections, glob, os, re, shutil, struct, subprocess, sys
@@ -15,6 +18,9 @@ COMANDI = {0xc: "richiede", 0x80000018: "richiede (debole)", 0x8000001f: "riespo
            0x20: "richiede (ritardata)", 0x8000001c: "rpath"}
 OPZIONI = {0x2: "adhoc", 0x100: "hard", 0x200: "kill", 0x800: "restrict", 0x2000: "library-validation",
            0x10000: "runtime", 0x20000: "linker-signed"}
+
+
+ESPORTATI = set()   # le funzioni esportate da libMTLIGCCompilerPlugin
 
 
 def strumento(nome):
@@ -115,7 +121,9 @@ def libreria(p):
     comandi(d)
     esp = [r.split()[-1] for r in nm(p, "--defined-only", "--extern-only", "--no-sort") if r.split()]
     c = [n for n in esp if not n.startswith(("__Z", "___"))]
-    print(f"  esportati: {len(esp)}; in C: {len(c)}: {', '.join(sorted(c)[:40])}")
+    print(f"  esportati: {len(esp)}; in C: {len(c)}: {', '.join(sorted(c)[:60])}")
+    if "CompilerPlugin" in p:
+        ESPORTATI.update(n[1:] for n in esp)
     da = collections.defaultdict(list)
     for r in nm(p, "-m", "--undefined-only"):
         m = re.search(r"external (\S+)(?: \(from ([^)]+)\))?", r)
@@ -132,15 +140,50 @@ def libreria(p):
                 print(f"        {n:3d}  {k}")
 
 
+def confronto(cartella, strumento_hao):
+    sys.path.insert(0, strumento_hao)
+    import dsc
+    c = dsc.Cache(cartella, "x86_64")
+    print("\n== Il compilatore di macOS 27 (cache x86_64) e le funzioni AIRNT*")
+    chiesti = {}
+    for _, nome in c.image_list:
+        if not re.search(r"/(MTLCompiler|GPUCompiler)\.framework/", nome):
+            continue
+        im = c.image(nome)
+        s = im.section("__cstring", "__TEXT")
+        testo = c.read(s.addr, s.size) if s and s.size else b""
+        # senza trattino basso davanti: sono i nomi cercati con dlsym, non i simboli della libreria stessa
+        n = {x.decode() for x in testo.split(b"\0") if re.fullmatch(rb"AIRNT[A-Za-z0-9_]+", x)}
+        breve = nome.split("PrivateFrameworks/")[-1]
+        propri = sum(e.startswith("_AIRNT") for e in im.exports())
+        print(f"  {breve}: nomi AIRNT cercati {len(n)}, esportati {propri}")
+        for x in n:
+            chiesti.setdefault(x, []).append(breve)
+    print(f"  chiesti da macOS 27: {len(chiesti)}; esportati dalla libreria Intel: "
+          f"{sum(e.startswith('AIRNT') for e in ESPORTATI)}")
+    manca = sorted(set(chiesti) - ESPORTATI)
+    print(f"  CHIESTI MA ASSENTI nella libreria Intel: {len(manca)}")
+    for x in manca:
+        print(f"    {x}  ({', '.join(chiesti[x])})")
+    print("  esportati ma non chiesti: " + (", ".join(sorted(e for e in ESPORTATI - set(chiesti) if e[0] == "A")) or "nessuno"))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True)
+    ap.add_argument("--cache27")
+    ap.add_argument("--dsc")
+    ap.add_argument("--servizio")
     a = ap.parse_args()
     f = [os.path.join(r, x) for r, _, n in os.walk(a.dir) for x in n if x.endswith(".dylib")]
     if not f:
         sys.exit("nessuna libreria")
     for p in sorted(f):
         libreria(p)
+    if a.servizio:
+        libreria(a.servizio)
+    if a.cache27:
+        confronto(a.cache27, a.dsc)
 
 
 if __name__ == "__main__":
