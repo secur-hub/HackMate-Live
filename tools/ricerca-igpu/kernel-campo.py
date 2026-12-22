@@ -125,7 +125,8 @@ class Analisi(ma.Analizzatore):
                 b = ("k", 1)
             if a and a[0] == "k" and i.id in (X.X86_INS_AND, X.X86_INS_ADD, X.X86_INS_OR, X.X86_INS_IMUL):
                 a, b = b, a
-            if not b or b[0] != "k" or i.id == X.X86_INS_AND and a and a[0] == "campo":   # c'è già «bit»
+            if not b or b[0] != "k" or \
+                    i.id == X.X86_INS_AND and ops[-1].type == X.X86_OP_IMM and a and a[0] == "campo":   # c'è già «bit»
                 return None
             if ops[0].size == 8 and i.id in (X.X86_INS_ADD, X.X86_INS_SUB):              # è un indirizzo
                 return None
