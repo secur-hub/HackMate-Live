@@ -319,7 +319,7 @@ su un PC vero quei registri dovrebbero contenere le unità accese (non verificat
 intero e macOS. 0x145998 è rimasto a 0, per cambiare una cosa alla volta.
 
 Prossimi passi:
-- **per A:** rilanciare `prova-igpu-macos` con `metal` (NUC8) dal `main` attuale: nella risposta al selettore 0xb la sesta
+- **prova `prova-igpu-macos` con `metal` (NUC8), lanciata da B (§ 6):** nella risposta al selettore 0xb la sesta
   parola deve essere `30000000` (48) e `initWithAcceleratorPort:` di `MTLIGAccelDevice` dovrebbe dare un oggetto. Non serve
   più forzare il numero nell'adattatore. Se si ferma più avanti, il primo candidato è 0x145998 (frequenze a 0).
   La prova HD 530 `51089649322` è partita prima della correzione: lì il rifiuto è atteso;
@@ -451,7 +451,7 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
 
 ## 5. Cosa resta da fare (in ordine di priorità)
 
-1. **Metal, prova da fare (A):** NUC8 con `hml-igd.c` corretto (unità di calcolo, § 3.4c).
+1. **Metal, prova lanciata da B (§ 6):** NUC8 con `hml-igd.c` corretto (unità di calcolo, § 3.4c).
 2. **Metal fase 2b** (§ 3.4c): `initializeDevice:sharedRef:` rifiuta perché il simulatore dichiara 0 unità di calcolo.
    - Quando il dispositivo nasce: togliere fix39/fix65 (`metal=si`), contare comandi 3D e client IGAccel.
    Gli appunti di `metal/adapter` di hao servono qui.
@@ -480,6 +480,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 22/12 14:41 | A | Metal fase 2b: perché `initializeDevice:sharedRef:` rifiuta (§ 3.4c) | run `51085250581`, `main` |
 | 22/12 14:47 | B | Driver Intel nella guida (§ 3.3 e 5.3): `guide.py`, `hmlanathema.py`, `hwprobe/igpu.py`, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`, `scripts/03-configure-autostart.sh` | ramo `guida/driver-intel` (432eb14), run `51089600192` (`build-iso`): **riuscito**, test su Linux e ISO costruita; mancano l'unione con `main` e in `prossima-versione`, e la prova nel simulatore |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
+| 22/12 17:35 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario. **A: non rilanciarla** | in partenza |
 | 22/12 15:00 | A | stessa diagnosi Metal sulla HD 530 (presa D), per confronto con il NUC8 | run `51089649322` |
 
 **Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
