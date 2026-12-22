@@ -275,6 +275,57 @@ INTERPONI(my_IOConnectCallStructMethod, IOConnectCallStructMethod)
 INTERPONI(my_IORegistryEntryCreateCFProperty, IORegistryEntryCreateCFProperty)
 INTERPONI(my_IORegistryEntrySearchCFProperty, IORegistryEntrySearchCFProperty)
 
+/* ---- Risultato di ogni livello di initWithAcceleratorPort: (driver Intel e classi di Metal sopra) ------------- */
+extern Class class_getSuperclass(Class);
+extern const char *class_getName(Class);
+extern IMP method_getImplementation(void *);
+extern IMP method_setImplementation(void *, IMP);
+typedef id (*init_porta)(id, SEL, unsigned int);
+static init_porta livelli_orig[4];
+static const char *livelli_nome[4];
+#define LIVELLO(i) \
+	static id livello##i(id self, SEL s, unsigned int porta) \
+	{ \
+		id r = livelli_orig[i](self, s, porta); \
+		scrivi("  initWithAcceleratorPort: di ", livelli_nome[i], r ? " -> oggetto" : " -> nil"); \
+		return r; \
+	}
+LIVELLO(0)
+LIVELLO(1)
+LIVELLO(2)
+LIVELLO(3)
+static init_porta livelli_nuovi[4] = {livello0, livello1, livello2, livello3};
+
+static void avvolgi_livelli(Class c)
+{
+	SEL init = sel_registerName("initWithAcceleratorPort:");
+	IMP prima = 0;
+	int n = 0;
+	for (Class k = c; k && n < 4; k = class_getSuperclass(k)) {
+		void *m = class_getInstanceMethod(k, init);
+		if (!m)
+			break;
+		IMP imp = method_getImplementation(m);
+		if (imp == prima)
+			continue; /* ereditato, non suo */
+		/* solo se il metodo è proprio della classe (non quello della madre) */
+		Class madre = class_getSuperclass(k);
+		void *mm = madre ? class_getInstanceMethod(madre, init) : 0;
+		if (mm && method_getImplementation(mm) == imp)
+			continue;
+		livelli_nome[n] = class_getName(k);
+		livelli_orig[n] = (init_porta)imp;
+		method_setImplementation(m, (IMP)livelli_nuovi[n]);
+		scrivi("  avvolto initWithAcceleratorPort: di ", class_getName(k), "");
+		prima = imp;
+		n++;
+	}
+	char b1[12];
+	Class k = c;
+	for (int i = 0; k && i < 6; i++, k = class_getSuperclass(k))
+		scrivi("  catena delle classi: ", numero(i, b1), class_getName(k));
+}
+
 /* Sul thread principale di WindowServer: Metal e SkyLight lo pretendono. */
 static void diagnosi_principale(void *x)
 {
@@ -300,6 +351,8 @@ static void diagnosi_principale(void *x)
 		scrivi("classe con initWithAcceleratorPort: ", classi[i], porta ? " (porta dell'acceleratore trovata)" : " (porta NON trovata)");
 		if (!porta)
 			continue;
+		static int avvolto;
+		if (!avvolto && classi[i][0] == 'M') { avvolgi_livelli(c); avvolto = 1; }
 		id o = ((msg0)objc_msgSend)((id)c, sel_registerName("alloc"));
 		righe_ascolto = 0;
 		ascolto = 1;
