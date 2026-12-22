@@ -349,14 +349,15 @@ una funzione mancante è poco probabile. Da guardare: firma o caricamento delle 
 - i file esterni nominati dal plugin (`runtime.igc64.split`, `runtime.gpuencode.split`) stanno nei pacchetti già installati;
 - **poco probabile** il formato degli shader: il plugin dichiara la versione di bitcode 3902 e `GPUCompiler` di macOS 27 la
   prevede (3600, 3702, 3901, 3902, 31001). Che la converta davvero bene non è provato (run `51165861662`);
-- **sospetto principale: il plugin non si carica.** Nel registro di A `51157329505`, quando la compilazione fallisce dentro
+- **CAUSA CONFERMATA: il plugin non si carica.** La diagnosi di A `51169832892` riporta l'errore di `dlopen`: architettura
+  incompatibile, il file è `x86_64h` e serve `x86_64`. Nel registro di A `51157329505`, quando la compilazione fallisce dentro
   WindowServer, sono caricati `MTLCompiler`, `GPUCompiler`, il driver KBL e `libigdmd`, ma **non** `libMTLIGCCompilerPlugin`
   né `libigc`, che pure sono nel disco. Quel plugin è l'unico pezzo installato solo `x86_64h` (run `51170049925`): gli altri,
   compreso il driver ricostruito, sono `x86_64`. Spiegherebbe anche il crash del servizio (la funzione di `MTLCompiler` che
-  chiama il plugin non controlla `AIRNTEmitPipelineImage` e `AIRNTInitCompilationContext`). **Non ancora provato:** manca
-  l'errore di `dlopen`, che la diagnosi di A `51169832892` dovrebbe scrivere;
-- **correzione pronta, non ancora usata:** `metal-plugin-generico.sh` cambia l'etichetta del plugin in `x86_64` e lo rifirma ad
-  hoc (file verificato nella run `51170331539`: 46 funzioni prima e dopo; mai provato in macOS). **Per A:** se l'errore di `dlopen` parla di architettura, va chiamato in `metal-pezzi.sh` dopo la copia di
+  chiama il plugin non controlla `AIRNTEmitPipelineImage` e `AIRNTInitCompilationContext`).
+  (Che anche il crash del servizio nasca da qui resta dedotto.)
+- **correzione in prova: run `51180607498`** (NUC8, `metal=diagnosi`, ramo `prova/plugin-generico`): `metal-plugin-generico.sh` cambia l'etichetta del plugin in `x86_64` e lo rifirma ad
+  hoc (file verificato nella run `51170331539`: 46 funzioni prima e dopo; in macOS lo dice questa prova). **Per A:** se la prova va bene la porto io su `main`; è una chiamata in `metal-pezzi.sh` dopo la copia di
   `AppleIntelGraphicsShared.bundle`: `metal-plugin-generico.sh "$E/AppleIntelGraphicsShared.bundle" "$M27AOT"`.
 
 Prossimi passi:
@@ -545,7 +546,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
 | 22/12 22:50 | B | **Anathema installer 0.1.0** (`8083935`): preparazione e prova sul ramo `anathema/0.1.0` (§ 3.5b). Sessione release: non cambiare `ANATHEMA_REV`, `patches/` e `costruisci-in-alpine.sh` su `prossima-versione` | run `51176837815` (riuscita), `51178794578` (copia completa, in corso) |
-| 22/12 22:15 | B | Metal, schermo nero del NUC8 (solo simulatore): **perché va in crash `MTLCompilerService`**, a tavolino, con `metal-compilatore.py`, `metal-funzioni-cercate.py` e `prova-metal-compilatore.yml`. Risultati qui sopra in § 3.4c («Analisi a tavolino del compilatore»). **Pronta sul ramo `prova/plugin-generico`** la prova del NUC8 (`metal=diagnosi`) con il plugin corretto: il proprietario ha detto sì, B la lancia **solo se** `51169832892` conferma che il plugin non si carica per l'architettura; A non la lanci anche lei. Non tocco `HMLMetalAdattatore/` né `prova-igpu-macos.yml` | `main`; run `51128177957`, `51135281849`, `51165113582`, `51165403184`, `51165861662` (riuscite), `51128791044` (percorso sbagliato), `51135310176` (doppione fermato) |
+| 22/12 22:15 | B | Metal, schermo nero del NUC8 (solo simulatore): **perché va in crash `MTLCompilerService`**, a tavolino, con `metal-compilatore.py`, `metal-funzioni-cercate.py` e `prova-metal-compilatore.yml`. Risultati qui sopra in § 3.4c («Analisi a tavolino del compilatore»). Causa confermata da `51169832892`; **prova con il plugin corretto in corso: `51180607498`** (ramo `prova/plugin-generico`, chiesta dal proprietario; A non la lanci anche lei). Non tocco `HMLMetalAdattatore/` né `prova-igpu-macos.yml` | `main`; run `51128177957`, `51135281849`, `51165113582`, `51165403184`, `51165861662` (riuscite), `51128791044` (percorso sbagliato), `51135310176` (doppione fermato) |
 
 **Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
 - A tiene `HMLMetalAdattatore/` e le prove nel simulatore (`prova-igpu-macos.yml`, opzione `metal`).
