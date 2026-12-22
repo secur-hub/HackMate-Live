@@ -10,5 +10,6 @@ exports:
                    __dyld_image_count, __dyld_get_image_name, __os_log_impl,
                    __os_log_error_impl, __os_log_fault_impl, _getpid, _read, _close, _unlink,
                    _sysctlbyname, _sysctl, _getenv, _gpu_bundle_find_trusted,
-                   _gpu_bundle_is_path_trusted ]
+                   _gpu_bundle_is_path_trusted, _abort_with_reason, _abort_with_payload,
+                   _signal, _backtrace, _backtrace_symbols_fd, _raise, _dladdr ]
 ...

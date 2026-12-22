@@ -14,6 +14,7 @@ WindowServer senza scheda grafica.
 --ambiente K=V altre variabili per WindowServer (per esempio OS_ACTIVITY_DT_MODE=1: i messaggi di sistema anche
                sullo stderr)
 --stderr-console  stdout e stderr di WindowServer sulla console (finiscono nel registro seriale della prova)
+--xpc-ambiente PERCORSO:K=V  variabile nell'ambiente di un servizio XPC (Info.plist, XPCService.EnvironmentVariables)
 --prova        non scrive niente (apfs-edit --dry-run)
 
 Tutte le modifiche sono una sola transazione di apfs-edit. Rapporto solo testo.
@@ -63,6 +64,8 @@ def main():
     ap.add_argument("--prova", action="store_true")
     ap.add_argument("--ambiente", action="append", default=[], help="K=V in più nell'ambiente di WindowServer")
     ap.add_argument("--stderr-console", action="store_true", help="stdout e stderr di WindowServer su /dev/console")
+    ap.add_argument("--xpc-ambiente", action="append", default=[],
+                    help="PERCORSO_INFO_PLIST:K=V, variabile nell'ambiente di un servizio XPC (XPCService.EnvironmentVariables)")
     A = ap.parse_args()
 
     print("== Metal fase 2b: pezzi Intel nel disco di macOS 27")
@@ -113,6 +116,24 @@ def main():
     with open(ws, "wb") as f:
         plistlib.dump(d, f, fmt=plistlib.FMT_XML)
     ops += ["put", "/" + WS, "--from", ws, "--mode", "644", "--owner", "0:0"]
+
+    # servizi XPC (per esempio MTLCompilerService): variabili d'ambiente nel loro Info.plist
+    for i, voce in enumerate(A.xpc_ambiente):
+        percorso, _, kv = voce.partition(":")
+        k, _, v = kv.partition("=")
+        loc = os.path.join(tmp, f"xpc{i}.plist")
+        if ae(A.am, dove, "--volume", "M27", "get", percorso, "--out", loc, controlla=False).returncode:
+            print(f"  servizio XPC: {percorso} NON trovato")
+            continue
+        with open(loc, "rb") as f:
+            d = plistlib.load(f)
+        xs = d.setdefault("XPCService", {})
+        amb = xs.setdefault("EnvironmentVariables", {})
+        amb[k] = v
+        with open(loc, "wb") as f:
+            plistlib.dump(d, f, fmt=plistlib.FMT_XML)
+        print(f"  servizio XPC {percorso.rsplit('/', 3)[-3]}: ambiente {', '.join(sorted(amb))}")
+        ops += ["put", percorso, "--from", loc, "--mode", "644", "--owner", "0:0"]
 
     # CoreDisplay: useIOP
     if A.togli_fix39:
