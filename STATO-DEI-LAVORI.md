@@ -405,6 +405,23 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
 
 ## 6. Lavorare in due sessioni in parallelo
 
+### In lavorazione adesso
+
+Ogni sessione segna qui il lavoro che prende (una riga, con data e ora) e la toglie quando lo finisce. Prima di
+prendere un lavoro si controlla che nessuno lo abbia già segnato.
+
+| Da quando | Sessione | Lavoro | Run / ramo |
+| --- | --- | --- | --- |
+| 22/12 14:41 | A (questa) | Metal fase 2b: perché `initializeDevice:sharedRef:` rifiuta (§ 3.4c) | run `51085250581`, `main` |
+
+### Regole
+
+- **Prima di ogni nuovo lavoro** (un run, una modifica, un rilascio):
+  1. `git fetch` e `git pull --rebase`, poi rileggere questo file;
+  2. `git log origin/main origin/prossima-versione` per vedere i commit dell'altra sessione;
+  3. i workflow in corso: `gh api "repos/secur-hub/HackMate-Live/actions/runs?per_page=30" --jq '.workflow_runs[]|select(.status!="completed")|"\(.id) \(.name) \(.created_at)"'`;
+  4. segnare il lavoro nella tabella qui sopra, in un commit a sé, prima di cominciare.
+
 - Prima di iniziare: `git fetch` e `git log origin/main origin/prossima-versione`, per vedere cosa ha fatto l'altra
   sessione.
 - Dividersi i pezzi: per esempio una sessione su Metal (§ 5.2), l'altra sulla guida e sulla prossima versione
