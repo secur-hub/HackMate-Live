@@ -107,7 +107,7 @@ def analizza(m, plugin, uso):
     print(f"\n== {m.nome}: {len(va)} nomi nel testo, {len(trovati)} riferimenti dal codice, "
           f"{len(m.fun)} funzioni, {td} byte di codice")
     esport = {s[1:] for s in m.sim.values() if s.startswith("_AIRNT")}
-    campi = {}
+    campi, righe = {}, collections.Counter()
     for ind, n in sorted(trovati):
         a, b = m.funzione(ind)
         ist = m.istruzioni(a, b)
@@ -130,42 +130,52 @@ def analizza(m, plugin, uso):
                         break
                     if x[2] == "call":
                         break
-        print(f"  {'ASSENTE ' if n not in plugin else 'presente'} {n}: {stato}; "
-              f"in «{leggibile(m.sim.get(a))}»; cercatore {bers}{'; anche esportata da qui' if n in esport else ''}")
+        righe[f"  {'ASSENTE ' if n not in plugin else 'presente'} {n}: {stato}; "
+              f"in «{leggibile(m.sim.get(a))}»; cercatore {bers}{'; anche esportata da qui' if n in esport else ''}"] += 1
+    for x, k in sorted(righe.items()):
+        print(x + (f"  (x{k})" if k > 1 else ""))
     if not (uso and campi):
         return
-    # uso dei campi salvati, funzione per funzione
-    print("  -- uso dei campi delle funzioni assenti")
-    interesse = {v: sorted(n - plugin) for v, n in campi.items() if n - plugin}
-    esiti = collections.defaultdict(list)
+    # Uso dei campi salvati, funzione per funzione. Una chiamata [R+48] dove R è appena stato letto da [oggetto+0] è una
+    # chiamata virtuale del C++, non una funzione del plugin: si conta a parte.
+    print("  -- uso dei campi con le funzioni del plugin (le chiamate virtuali del C++ sono contate a parte)")
+    esiti, virtuali = collections.defaultdict(list), collections.Counter()
     for a in m.fun:
         ist = m.istruzioni(*m.funzione(a))
-        visti = {}
+        visti, tabella = set(), set()
         for i, x in enumerate(ist):
+            primo = x[3].split(",")[0]
             g = CAMPO.search(x[3])
-            if not g or g.group(1) in ("rip", "rsp", "rbp"):
-                continue
-            v = int(g.group(2) or "0", 0)
-            if v not in interesse:
-                continue
-            if x[2] == "cmp" and x[3].endswith(", 0"):
-                visti[v] = True
-            elif x[2] in ("call", "jmp"):
-                esiti[v].append((a, visti.get(v, False)))
-            elif x[2] == "mov" and x[3].split(",")[0].isalnum():
-                reg = x[3].split(",")[0]
-                for y in ist[i + 1:i + 40]:
-                    if y[2] == "test" and y[3] == f"{reg}, {reg}":
-                        visti[v] = True
-                    elif y[2] in ("call", "jmp") and y[3] == reg:
-                        esiti[v].append((a, visti.get(v, False)))
-                        break
-                    elif y[2] in ("mov", "lea", "xor", "pop") and y[3].split(",")[0] == reg:
-                        break
-    for v, n in sorted(interesse.items()):
-        print(f"  campo {v} ({', '.join(n)}): {len(esiti[v])} chiamate")
-        for (a, ok), q in collections.Counter(esiti[v]).most_common(20):
-            print(f"      {'controllata' if ok else 'SENZA CONTROLLO'} x{q} in «{leggibile(m.sim.get(a))}»")
+            v = int(g.group(2) or "0", 0) if g else None
+            if g and v in campi and g.group(1) not in ("rip", "rsp", "rbp"):
+                if g.group(1) in tabella:
+                    virtuali[v] += x[2] in ("call", "jmp", "mov")
+                elif x[2] == "cmp" and x[3].endswith(", 0"):
+                    visti.add(v)
+                elif x[2] in ("call", "jmp"):
+                    esiti[v].append((a, v in visti))
+                elif x[2] == "mov" and primo.isalnum():
+                    for y in ist[i + 1:i + 60]:
+                        if y[2] == "test" and y[3] == f"{primo}, {primo}":
+                            visti.add(v)
+                        elif y[2] in ("call", "jmp") and y[3] == primo:
+                            esiti[v].append((a, v in visti))
+                            break
+                        elif y[2] in ("mov", "lea", "xor", "pop") and y[3].split(",")[0] == primo:
+                            break
+            if x[2] == "mov" and g and not x[3].startswith("qword") and primo.isalnum():
+                (tabella.add if g.group(2) is None and g.group(1) != "rip" else tabella.discard)(primo)
+            elif x[2] in ("mov", "lea", "xor", "pop") and primo.isalnum():
+                tabella.discard(primo)
+            elif x[2] == "call":
+                tabella -= {"rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"}
+    for v, n in sorted(campi.items()):
+        q = "ASSENTE" if n - plugin else "presente"
+        print(f"  campo {v} {q} ({', '.join(sorted(n))}): {len(esiti[v])} chiamate, {virtuali[v]} virtuali escluse")
+        for (a, ok), k in sorted(collections.Counter(esiti[v]).items()):
+            altri = sorted(w for w in campi if w != v and any(b == a for b, _ in esiti[w]))
+            print(f"      {'controllata' if ok else 'SENZA CONTROLLO'} x{k} nella funzione n. {m.fun.index(a)}"
+                  f"{'; usa anche i campi ' + ', '.join(map(str, altri)) if altri else ''}")
 
 
 def main():
