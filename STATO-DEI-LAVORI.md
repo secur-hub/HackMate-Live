@@ -407,6 +407,26 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
        `prova-igpu-macos.yml`, `copia-su-oracle.yml`, il valore predefinito di `anathema-prova.yml`;
      - i test in `tests/test_hmlanathema.py`.
 
+### 3.5b Anathema installer 0.1.0 (beta 1), uscita il 22/12 (la prepara B, ramo `anathema/0.1.0`)
+
+- È **più nuova** della nostra anche se il nome somiglia: noi v0.1.0-beta1 `9a5310c`, lei `installer-v0.1.0` =
+  `808393528dd1d0b67622ff80588ea7dceb16d011` (75 commit in più). Stesso macOS 27.3 26C62.
+- Cosa porta: correzioni a m27aot (Finder, Dock, widget, accesso remoto), tutti i processori accesi (via `cpus=1`), mai
+  scritture su altri dischi, avvio fermato se c'è la copia esatta di un disco, avviso per i processori Intel non riconosciuti
+  dal kernel, macOS sulla chiavetta. **Quasi niente sui driver.** Avviso degli autori: i permessi della privacy di
+  macOS non proteggono ancora; da riportare nella nostra guida.
+- WindowServer (fix65) ha ora solo `CA_DISABLE_OCCLUSION_CULLING`: `metal-installa.py --togli-fix65` va bene per tutte e due.
+- Sul ramo: `patches/8083935/` (la 03 e la 04 si applicano senza modifiche, come `anathema-media-x86.patch`) e
+  `m27src-8083935.Cargo.lock` (dipendenze di m27src invariate). Prova degli strumenti, senza file di Apple: run `51176837815`.
+- **`ANATHEMA_REV` non è cambiato:** serve prima una copia personale nuova (`anathema-prova` completa con `versione`, circa 6
+  ore, licenze Apple: decide il proprietario), poi le prove del simulatore, poi il cambio tutto insieme come in § 3.5.
+- **Dal loro `main` (non ancora pubblicato, `2b8bd0ee`)** idee per i nostri driver:
+  - **ripiego automatico:** se Metal non può funzionare, il loro cancello lo spegne, WindowServer esce una volta e riparte
+    disegnando con il processore, invece di restare nero. Da imitare nell'adattatore (A): così un NUC non resterebbe mai nero;
+  - `anathema-kc` elenca le funzioni del kernel che un driver chiede fuori dalle librerie dichiarate: utile per i nostri kext;
+  - hanno un Metal loro sopra Vulkan (`tools/m27/metal`), per schede virtuali e NVIDIA. Per le Intel vere manca il
+    driver Vulkan per macOS: non sostituisce il nostro lavoro.
+
 ### 3.6 Versione 1.10 (ex ramo `prossima-versione`, unito in `main` il 21/12)
 
 1. **Chiavetta senza etichetta** (commit `74eb082`), in `config/initramfs-init`:
@@ -524,6 +544,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 22/12 19:40 | A | Metal: compilatore degli shader. Run `51157329505` (compilatore dentro WindowServer): l'errore cambia da `XPC_ERROR_CONNECTION_INTERRUPTED` a **`CompilerError Code=2 "Compilation failed"`** (il compilatore risponde); nessuna domanda `os_variant_*` su Metal. Ora: librerie caricate, funzioni cercate (`AIRNT*`) e file durante la compilazione di prova | run `51169832892`, `main` |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
+| 22/12 22:50 | B | **Anathema installer 0.1.0** (`8083935`): preparazione e prova sul ramo `anathema/0.1.0` (§ 3.5b). Sessione release: non cambiare `ANATHEMA_REV`, `patches/` e `costruisci-in-alpine.sh` su `prossima-versione` | run `51176837815` |
 | 22/12 22:15 | B | Metal, schermo nero del NUC8 (solo simulatore): **perché va in crash `MTLCompilerService`**, a tavolino, con `metal-compilatore.py`, `metal-funzioni-cercate.py` e `prova-metal-compilatore.yml`. Risultati qui sopra in § 3.4c («Analisi a tavolino del compilatore»). **Pronta sul ramo `prova/plugin-generico`** la prova del NUC8 (`metal=diagnosi`) con il plugin corretto: il proprietario ha detto sì, B la lancia **solo se** `51169832892` conferma che il plugin non si carica per l'architettura; A non la lanci anche lei. Non tocco `HMLMetalAdattatore/` né `prova-igpu-macos.yml` | `main`; run `51128177957`, `51135281849`, `51165113582`, `51165403184`, `51165861662` (riuscite), `51128791044` (percorso sbagliato), `51135310176` (doppione fermato) |
 
 **Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
