@@ -280,10 +280,10 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
 | `51085250581` | queste ultime funzioni (fiducia nei pacchetti grafici, preferenze, registro in blocco) | **in corso**. Ipotesi: il driver ricostruito o i file di Tahoe non risultano «fidati» |
 
 Conclusione per ora: il driver Metal ricostruito si carica e Metal di macOS 27 fa la sua parte; il rifiuto è un controllo
-interno di `initializeDevice:sharedRef:` del driver Intel, dopo l'ultima risposta (riuscita) del kernel.
+interno di `initializeDevice:sharedRef:` del driver Intel: un campo a zero nelle capacità della scheda (vedi sotto).
 
 **Analisi a tavolino (sessione B, 22/12):** `metal-analisi.py` elenca le funzioni chiamate da un metodo del driver
-ricostruito e i «bivi decisivi», cioè le condizioni in cui restituisce solo 0 (8 prove su un driver finto nostro, verdi).
+ricostruito e i «bivi decisivi», cioè le condizioni in cui restituisce solo 0 (10 prove su un driver finto nostro, verdi).
 **Run `51092888990` (driver vero, riuscito):** `initializeDevice:sharedRef:` può restituire 0 solo in 8 punti:
 
 | Punto | Restituisce 0 se | Nel simulatore (run `51053701059`) |
@@ -291,17 +291,25 @@ ricostruito e i «bivi decisivi», cioè le condizioni in cui restituisce solo 0
 | +0x129 | `IOAccelDeviceGetConnect` dà 0 | escluso: la chiamata dopo parte |
 | +0x15d | `IOConnectCallStructMethod` fallisce (selettore 0xb) | escluso: riesce |
 | +0x1da | `IOConnectCallMethod` fallisce (selettore 0xa, 187 byte) | escluso: riesce |
-| **+0x1ff** | **un valore calcolato è 0** | **possibile** |
-| **+0x209** | **un valore calcolato è 0** | **possibile** |
+| +0x1ff | il campo +0x38 di `hwCaps` (risposta al selettore 0xb) è 0 | escluso: vale 6 |
+| **+0x209** | **il campo +0x14 di `hwCaps` (risposta al selettore 0xb) è 0** | **è questo: vale 0** |
 | +0x255 | `MTLIGCommonCounterManager::Init` dà 0 | escluso: restituisce sempre 1 |
 | +0x26f | la chiamata al kernel successiva fallisce | escluso: non parte mai |
 | +0x7ba | un valore è diverso da 0xd | escluso: viene dopo |
 
-Quindi il rifiuto avviene in **uno dei due controlli +0x1ff / +0x209**, subito dopo la risposta al selettore 0xa: quasi
-certamente un campo a zero in quella risposta (187 byte) o in quella del selettore 0xb (92 byte). **Non c'entrano** la fiducia nei
-pacchetti (`gpu_bundle_*`), le preferenze o i file: in questo metodo non compaiono, tranne la lettura delle opzioni in
-`Info.plist`, che non decide l'esito. **Per A:** l'adattatore stampa solo i primi 64 byte; servono le due risposte
-per intero (92 e 187 byte).
+**Causa trovata (run `51098294301`, analisi breve):** il kernel riempie `MTLIGAccelDevice.hwCaps` (92 byte, selettore 0xb) e il
+driver Metal rifiuta se il campo **+0x14** o il +0x38 è zero. Nel simulatore la risposta è (parole da 4 byte):
+`1, 0, 3ea58086, 0, 2, `**`0`**`, c, 150, 150, 150, 150, 180, 0, 0, 6, 2...`: il +0x14 è la sesta parola, zero. Non c'entrano
+la fiducia nei pacchetti (`gpu_bundle_*`), le preferenze o i file.
+
+Non si sa ancora che cosa sia il campo +0x14 né chi lo calcola (`AppleIntelKBLGraphics`, parte kernel). La scheda del
+simulatore è finta: può darsi che le manchi un registro da cui il driver ricava quel valore, e che **su un PC vero lo zero
+non ci sia**. Prossimi passi:
+- **per A (prova rapida):** nell'adattatore, in `my_IOConnectCallStructMethod`, dopo il selettore 0xb con uscita da 92 byte
+  mettere un valore diverso da zero a +0x14 (solo in `diagnosi`): se il dispositivo si crea, la causa è dimostrata.
+  Confrontare anche la risposta della HD 530 (run `51089649322`). Utile stampare tutti i 92 byte;
+- **per B:** cercare nel kext `AppleIntelKBLGraphics` di Tahoe quale funzione scrive hwCaps+0x14 e da quale registro o
+  valore, per correggere `hml-igd.c` invece di forzare il numero.
 
 `prova-metal-analisi.yml` (nuovo) ripete l'analisi in un paio di minuti dal pezzo già cifrato, senza scaricare da Apple.
 
@@ -459,7 +467,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | --- | --- | --- | --- |
 | 22/12 14:41 | A | Metal fase 2b: perché `initializeDevice:sharedRef:` rifiuta (§ 3.4c) | run `51085250581`, `main` |
 | 22/12 14:47 | B | Driver Intel nella guida (§ 3.3 e 5.3): `guide.py`, `hmlanathema.py`, `hwprobe/igpu.py`, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`, `scripts/03-configure-autostart.sh` | ramo `guida/driver-intel` (432eb14), run `51089600192` (`build-iso`): **riuscito**, test su Linux e ISO costruita; mancano l'unione con `main` e in `prossima-versione`, e la prova nel simulatore |
-| 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | run `51092888990` riuscito (risultati in § 3.4c); ora si cercano i campi controllati a +0x1ff e +0x209 con `prova-metal-analisi` |
+| 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. Manca: chi calcola quel campo nel kext (non cominciato) |
 | 22/12 15:00 | A | stessa diagnosi Metal sulla HD 530 (presa D), per confronto con il NUC8 | run `51089649322` |
 
 **Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
