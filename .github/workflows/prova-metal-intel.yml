@@ -52,9 +52,14 @@ jobs:
           fi
           sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
           sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work && sudo chmod 777 /work
-          sudo apt-get update -qq && sudo apt-get install -y -qq llvm >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq llvm clang lld >/dev/null
           llvm-nm --version | head -2
           df -h /work
+
+      - name: Prova di metal-analisi.py su un driver finto (codice nostro)
+        run: |
+          python3 -m venv /work/venv-analisi && /work/venv-analisi/bin/pip install -q capstone==5.0.7
+          /work/venv-analisi/bin/python tools/ricerca-igpu/prova-metal-analisi/prova.py
 
       - name: anathema-media (Anathema v0.1.0-beta1, più la parte cryptex-x86)
         run: |
@@ -156,6 +161,13 @@ jobs:
             --tahoe /work/tahoe/cryptex-x86/System/Library/dyld --m27 /work/m27/cryptex-rosetta/System/Library/dyld \
             --out /work/pezzi/ricostruiti | tee -a /work/rapporto-metal-fase1.txt
 
+      - name: Metal fase 2b - perché il driver rifiuta (analisi a tavolino, solo nomi e numeri)
+        run: |
+          /work/venv-analisi/bin/python -I tools/ricerca-igpu/metal-analisi.py \
+            --dylib /work/pezzi/ricostruiti/AppleIntelKBLGraphicsMTLDriver.dylib \
+            --metodo '-[MTLIGAccelDevice initializeDevice:sharedRef:]' \
+            --metodo '-[MTLIGAccelDevice initWithAcceleratorPort:]' | tee /work/rapporto-metal-analisi.txt
+
       - name: Pezzi estratti, cifrati (per la fase 2)
         env:
           CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
@@ -177,6 +189,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rapporto-metal-fase1
-          path: /work/rapporto-metal-fase1.txt
+          path: |
+            /work/rapporto-metal-fase1.txt
+            /work/rapporto-metal-analisi.txt
           if-no-files-found: ignore
           retention-days: 30

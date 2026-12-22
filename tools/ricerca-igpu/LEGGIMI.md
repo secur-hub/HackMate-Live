@@ -18,6 +18,10 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
   librerie caricabili con `cache-dylib` di [hao](https://github.com/lythka/hao) (licenza MIT; preso a un commit fisso,
   con le impronte controllate, mai copiato qui) e controlla che ogni simbolo che usano esista in macOS 27. I file
   ricostruiti sono di Apple: solo cifrati.
+- `metal-analisi.py` (fase 2b, nello stesso flusso): analisi a tavolino di un metodo del driver ricostruito. Dice
+  quali funzioni chiama e in quali condizioni restituisce solo 0 («bivi decisivi»). Solo nomi e numeri, mai
+  istruzioni; le frasi trovate nel driver non si riportano. `prova-metal-analisi/` la prova su un driver finto scritto
+  da noi (`prova.py`: Linux con capstone, clang e lld, oppure zig).
 - `anathema-media-x86.patch`: aggiunge ad `anathema-media m27-extract` la parte `cryptex-x86` (la cryptex x86_64
   di un installer, dove sta la cache delle librerie di Tahoe).
 
