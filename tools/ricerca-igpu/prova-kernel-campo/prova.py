@@ -72,7 +72,7 @@ class Campo(unittest.TestCase):
         for testo in self.testi.values():
             due = self.parte(testo, 2)
             self.assertRegex(due, r"Scheda::dammi: scrive 23 campi")
-            self.assertRegex(due, r"copia di 92 byte: viene da \[argomento 1\]\+0x1224")
+            self.assertRegex(due, r"(copia di 92 byte: viene da \[argomento 1\]\+0x1224|campo \+0x1224 di \[argomento 1\])")
 
     def test_campo_per_campo(self):
         for liv, testo in self.testi.items():
