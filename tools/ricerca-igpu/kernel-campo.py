@@ -80,6 +80,26 @@ class Analisi(ma.Analizzatore):
     macho = Kext
     solo_valori = True
 
+    def __init__(self, dati):
+        self.origini = {}                                             # {istruzione: valori da cui dipende il risultato}
+        super().__init__(dati)
+
+    def passo(self, i, st, inizio):
+        vs = []
+        if i.id != X.X86_INS_CALL:
+            for n, op in enumerate(i.operands):
+                if op.type == X.X86_OP_MEM and (n or len(i.operands) == 1 or op.access & 1):
+                    base, disp = self._base(i, op, st)
+                    if base is None:                                      # lettura con un indice: tabella o vettore
+                        pezzi = [st.reg.get(self.famiglia.get(i.reg_name(r))) for r in (op.mem.base, op.mem.index) if r]
+                        vs.append(("indice", op.mem.disp, *pezzi))
+                    else:
+                        vs.append(self._valore(i, op, st))
+                elif n or len(i.operands) == 1 or i.id not in self.MOSSE:
+                    vs.append(self._valore(i, op, st))
+        self.origini[i.address] = [v for v in vs if v]
+        super().passo(i, st, inizio)
+
     def chiamata(self, i, st):
         op = i.operands[0]
         if op.type == X.X86_OP_IMM and i.size >= 5:
@@ -327,9 +347,60 @@ class Ricerca:
         self.scrivi(f"\n{titolo} {corto(f.nome)}: chiamate")
         for pos, nome, _, nomi in f.chiamate[:60]:
             self.scrivi(f"  +{pos:#x} {corto(nome)}" + (f"  [{', '.join(nomi)}]" if nomi else ""))
+        for v in f.bivi:
+            self.scrivi(f"  +{v[0]:#x} restituisce solo 0 se {v[1]}")
+        for pos, testo in f.finali:
+            self.scrivi(f"  +{pos:#x} restituisce: {testo}")
+        self.scrivi("  letture da registri o campi lontani:")
+        for pos, v in self.letture(f):
+            self.scrivi(f"  +{pos:#x} {self.dice(v)}")
         self.scrivi("  scritture fuori dalla pila:")
+        ignoti = []
         for pos, base, disp, byte, v in scr[:120]:
-            self.scrivi(f"  +{pos:#x} [{self.dice(base)}]+{disp:#x} ({byte} byte): {self.dice(v)}")
+            self.scrivi(f"  +{pos:#x} [{self.dice(base)}]+{disp:#x} ({byte} byte): {self.dice(v)}{self.quali(f, v, ignoti)}")
+        self.scrivi("  valori calcolati, da che cosa dipendono:")
+        for a in ignoti:                                              # la lista cresce mentre si scorre
+            if len(ignoti) > 150:
+                break
+            da = [self.origine(x) + self.quali(f, x, ignoti) for x in self.an.origini.get(a, [])]
+            self.scrivi(f"  #{a - f.inizio:#x}: {'; '.join(da) or 'niente di riconosciuto'}")
+
+    def letture(self, f):
+        """Le letture da un campo oltre 0x1000 di un oggetto: di solito registri della scheda."""
+        out = []
+        for t in sorted(f.ingressi):
+            st = f.ingressi[t].copia()
+            for i in f.blocchi[t][0]:
+                for op in i.operands:
+                    if op.type == X.X86_OP_MEM and i.id != X.X86_INS_LEA:
+                        v = self.an._valore(i, op, st)
+                        if v and v[0] == "campo" and v[2] >= 0x1000 and (op is not i.operands[0] or
+                                                                          i.id not in self.an.MOSSE):
+                            out.append((i.address - f.inizio, v))
+                self.an.passo(i, st, f.inizio)
+        return out
+
+    def origine(self, v):
+        if v[0] != "indice":
+            return self.dice(v)
+        return f"lettura con indice +{v[1]:#x} da " + " e ".join(self.dice(x) for x in v[2:])
+
+    def quali(self, f, v, ignoti):
+        """« #posizione» dei valori calcolati dentro V, e li mette in coda per spiegarli."""
+        out = []
+
+        def scendi(x):
+            if isinstance(x, tuple) and x:
+                if x[0] == "ignoto":
+                    if x[1] not in ignoti:
+                        ignoti.append(x[1])
+                    if x[1] not in out:
+                        out.append(x[1])
+                else:
+                    for y in x:
+                        scendi(y)
+        scendi(v)
+        return "".join(f" #{a - f.inizio:#x}" for a in out)
 
 
 def rapporto(kext, misura, campo, segui=(), dettagli=(), scrivi=print):

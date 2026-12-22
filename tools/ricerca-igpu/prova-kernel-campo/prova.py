@@ -54,11 +54,11 @@ def kext_a_mano():
 class Campo(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.testi = {}
+        cls.testi, cls.driver = {}, {}
         with tempfile.TemporaryDirectory() as t:
             for liv in ("-O0", "-O2", "-Os"):
-                righe = []
-                kc.rapporto([("finto", compila(liv, t))], 0x5C, 0x14, scrivi=righe.append)
+                righe, cls.driver[liv] = [], compila(liv, t)
+                kc.rapporto([("finto", cls.driver[liv])], 0x5C, 0x14, scrivi=righe.append)
                 cls.testi[liv] = f"compilato con {liv}\n" + "\n".join(righe)
 
     def parte(self, testo, n):
@@ -87,6 +87,15 @@ class Campo(unittest.TestCase):
             self.assertRegex(tre, r"(?s)Scheda::prepara\n    \+0x\w+ [^\n]*campo \+0x1008 di \[argomento 1\]")
             self.assertRegex(tre, r"(?s)campo \+0x1008 di un oggetto.*Scheda::accendi\n    \+0x\w+ un valore "
                                   r"calcolato da [^\n]*risultato di _popcount32")
+
+    def test_dettaglio_con_registri_e_tabelle(self):
+        for liv, dati in self.driver.items():
+            righe = []
+            kc.rapporto([("finto", dati)], 0x5C, 0x14, dettagli=["Scheda::info"], scrivi=righe.append)
+            testo = f"compilato con {liv}\n" + "\n".join(righe)
+            self.assertRegex(testo, r"letture da registri[^\n]*\n  \+0x\w+ campo \+0x9120 di \[campo \+0x108 di \[arg")
+            self.assertRegex(testo, r"\]\+0x1008 \(4 byte\): [^\n]*#0x")
+            self.assertRegex(testo, r"(?s)valori calcolati.*lettura con indice.*campo \+0x9120 di")
 
     def test_rilocazioni_dei_kext(self):
         righe = []
