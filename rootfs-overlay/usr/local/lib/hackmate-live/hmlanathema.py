@@ -24,6 +24,10 @@ copia_personale) ne ha una copia cifrata con la sua password. Su un disco USB o
 sulla partizione dell'area, ``personal_copies()`` la trova e ``start_import()``
 la apre nell'area: il risultato finale si scrive subito sul disco USB, i
 programmi ricompilati fanno saltare il passo più lungo della costruzione.
+
+Driver Intel: con una copia pronta, sui computer con una grafica Intel conosciuta
+(``intel_plan()``), ``start_intel()`` rifà solo il caricatore aggiungendo i driver
+grafici di Tahoe; ``remove_intel()`` rimette quello di prima.
 """
 
 from __future__ import annotations
@@ -48,6 +52,7 @@ AREA_BYTES = 110 * 10**9          # file sparso: occupa solo ciò che si usa (pi
 MIN_FREE = 115 * 10**9            # libero richiesto sulla partizione per creare l'area
 MIN_RAM_MB = 15 * 1024            # «16 GB»: il sistema ne vede un po' meno
 TARGET_BYTES = 36_507_222_016     # il disco costruito (passo 82): il disco USB deve contenerlo
+INTEL_FREE = 12 * 10**9           # libero nell'area per i driver Intel (stima: due KDK aperti, SDK, clang e Rust)
 STICK_LABEL = "HML-MACOS27"       # partizione della «chiavetta completa»: la live con macOS 27 già pronto
 FS_OK = {"ext4": "ext4", "ext3": "ext3", "ext2": "ext2", "xfs": "xfs", "btrfs": "btrfs",
          "ntfs": "ntfs3", "exfat": "exfat"}
@@ -617,11 +622,13 @@ def running() -> bool:
         return True
 
 
-def start(phase: str, *args: str, licenses: bool = False, secret: str = "") -> tuple[bool, str]:
-    """Avvia lo script nell'area: 'completa' (strumenti + costruzione), 'scrivi DEV' o 'importa TIPO FILE'."""
+def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
+          extra: dict | None = None) -> tuple[bool, str]:
+    """Avvia lo script nell'area: 'completa' (strumenti + costruzione), 'intel' (driver Intel nel caricatore),
+    'scrivi DEV' o 'importa TIPO FILE'. extra: altre variabili per lo script."""
     if running():
         return False, L("Una costruzione è già in corso.", "A build is already running.")
-    if phase == "completa" and not licenses:
+    if phase in ("completa", "intel") and not licenses:
         return False, L("Senza l'accettazione delle licenze Apple la costruzione non parte.",
                         "Without accepting Apple's licenses the build does not start.")
     (work_dir() / "logs").mkdir(parents=True, exist_ok=True)
@@ -631,7 +638,7 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "") -> t
         hs.log(f"anathema scripts: {exc}")
         return False, L("Non riesco a preparare lo script di costruzione.", "The build script could not be prepared.")
     env = dict(_clean_env(), ANATHEMA_REV=ANATHEMA_REV, SKIP_BOOT="1",
-               LICENZE_APPLE="AGREE" if licenses else "")
+               LICENZE_APPLE="AGREE" if licenses else "", **(extra or {}))
     if secret:
         env["HML_CHIAVE"] = secret
     log = open(log_file(phase), "ab")
@@ -677,7 +684,7 @@ def progress() -> dict:
         res["current"] = steps[-1]
     res["tail"] = [line for line in text.splitlines() if line.strip()][-12:]
     res["finished"] = "=== " in text and any(f"] {w}" in text for w in ("fine", "fatto: disco scritto",
-                                                                       "fatto: copia importata"))
+                                                                       "fatto: copia importata", "fatto: driver Intel"))
     return res
 
 
@@ -733,6 +740,64 @@ def install_targets() -> list[dict]:
                     "model": " ".join(str(d.get("model") or "").split()), "size": size, "usb": kind == "usb",
                     "kind": kind, "contents": items, "windows": windows, "ok": not why, "why": why})
     return out
+
+
+# --------------------------------------------------------------------------
+# Driver grafici Intel di Tahoe nel caricatore (sperimentale: provati solo nel simulatore)
+def intel_plan() -> dict:
+    """I driver Intel adatti a questo computer, {} se non ce ne sono (o se la live non li ha).
+    Quello di hwprobe.igpu.tahoe_driver() più 'network': la scheda Ethernet Intel che Anathema sa guidare, o ""."""
+    if not (script_dir() / "intel" / "chiavetta-intel.sh").is_file():
+        return {}
+    from hwprobe import igpu
+    doc = igpu.collect("/", "/dev/mem")
+    if not doc:
+        return {}
+    plan = igpu.tahoe_driver(doc["gpu"]["device"], igpu.is_laptop(), doc.get("hdmi_outputs") or "BCD")
+    return dict(plan, network=igpu.ethernet_em()) if plan else {}
+
+
+def _intel_file() -> Path:
+    return work_dir() / "m27" / "intel.txt"
+
+
+def intel_state() -> dict:
+    """Che cosa c'è nel caricatore: {} senza driver Intel, altrimenti {'modello', 'piattaforma', 'hdmi', 'rete'}."""
+    pairs = (line.partition("=") for line in hs.read(str(_intel_file())).splitlines() if "=" in line)
+    return {k.strip(): v.strip() for k, _sep, v in pairs}
+
+
+def start_intel(plan: dict, network: bool = False, licenses: bool = False) -> tuple[bool, str]:
+    """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesto, la rete Ethernet."""
+    if not plan or not built():
+        return False, L("Prima serve macOS 27 pronto e una grafica Intel conosciuta.",
+                        "macOS 27 must be ready first, and the Intel graphics must be a known one.")
+    free = _free_bytes(area_mnt())
+    if free < INTEL_FREE:
+        return False, L(f"Per i driver Intel servono circa {hs.human_size(INTEL_FREE)} liberi nell'area di lavoro, ce ne "
+                        f"sono {hs.human_size(free)}. Sulla chiavetta completa lo spazio non basta: usa un'area di lavoro "
+                        "su un disco.",
+                        f"The Intel drivers need about {hs.human_size(INTEL_FREE)} free in the work area, there are "
+                        f"{hs.human_size(free)}. The complete stick has too little space: use a work area on a disk.")
+    return start("intel", licenses=licenses, extra={
+        "HML_MODELLO": plan["model"], "HML_IGPU": plan["platform"], "HML_HDMI": plan["hdmi"],
+        "HML_RETE": "1" if network else "0"})
+
+
+def remove_intel() -> tuple[bool, str]:
+    """Rimette il caricatore senza driver Intel, messo da parte quando sono stati aggiunti."""
+    if running():
+        return False, L("Una costruzione è già in corso.", "A build is already running.")
+    stick = work_dir() / "m27" / "stick" / "stick.img"
+    try:
+        os.replace(stick.with_name("stick.img.originale"), stick)
+        _intel_file().unlink(missing_ok=True)
+    except OSError as exc:
+        hs.log(f"anathema driver Intel: {exc}")
+        return False, L("Non riesco a rimettere il caricatore di prima.", "The previous loader could not be restored.")
+    save_state(phase="")
+    return True, L("Driver Intel tolti: il caricatore è quello di prima.",
+                   "Intel drivers removed: the loader is the previous one.")
 
 
 def usb_targets() -> list[dict]:

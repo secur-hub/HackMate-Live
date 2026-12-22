@@ -16,10 +16,15 @@
 #                                       file si scarica nell'area, riprendendo se si interrompe); la password
 #                                       arriva nella variabile HML_CHIAVE, mai sulla riga di comando.
 #
+#   costruisci-in-alpine.sh intel       rifà solo il caricatore di una copia già pronta, con in più i driver grafici Intel
+#                                       di Tahoe (intel/chiavetta-intel.sh, copiato nella ISO da tools/ricerca-igpu):
+#                                       HML_MODELLO, HML_IGPU, HML_HDMI, HML_RETE; vuole LICENZE_APPLE=AGREE. Il disco
+#                                       con macOS non cambia; il caricatore di prima resta in stick.img.originale.
+#
 # Gira come root in un contenitore Alpine 3.25 con /work montato (almeno 100 GB per "completa").
 # Variabili:
 #   ANATHEMA_REV      commit del codice ufficiale (obbligatoria: la versione è sempre fissata)
-#   LICENZE_APPLE     deve valere AGREE per "completa": vuol dire che chi ha avviato la prova ha letto
+#   LICENZE_APPLE     deve valere AGREE per "completa" e "intel": vuol dire che chi ha avviato la prova ha letto
 #                     e accettato la licenza di macOS 27.3 beta e quella dell'SDK di macOS
 #   BOOT_SECS         quanto lasciare acceso QEMU nella prova di avvio (predefinito 900)
 #   SKIP_BOOT=1       niente prova di avvio in QEMU (HackMate-Live: si prova sul PC vero)
@@ -165,6 +170,8 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 		importa() { apri | tar -x -C "$N" && [ -f "$N/deb/pipe273.target.qcow2" ] && [ -f "$N/stick/stick.img" ]; }
 		passo importa-copia importa || { rm -rf "$N"; echo "la copia non si apre: password sbagliata o file incompleto"; exit 3; }
 		mkdir -p "$M/deb" "$M/stick" "$M/credentials"
+		# un caricatore con i driver Intel fatto per la copia di prima non vale per questa
+		rm -f "$M/stick/stick.img.originale" "$M/intel.txt"
 		mv -f "$N/deb/pipe273.target.qcow2" "$M/deb/"; mv -f "$N/stick/stick.img" "$M/stick/"
 		[ -f "$N/target_uuid" ] && mv -f "$N/target_uuid" "$M/"
 		for f in user password; do [ -f "$N/credentials/$f" ] && mv -f "$N/credentials/$f" "$M/credentials/"; done
@@ -219,6 +226,26 @@ if [ "$FASE" = scrivi ]; then
 		fi
 	fi
 	log "fatto: disco scritto su $DEV"
+	exit 0
+fi
+
+# --------------------------------------------------------------------------- driver grafici Intel
+if [ "$FASE" = intel ]; then
+	[ "${LICENZE_APPLE:-}" = AGREE ] || { echo "per i driver Intel vanno accettate le licenze Apple (LICENZE_APPLE=AGREE)"; exit 3; }
+	M=$W/m27; INTEL=$(cd "$(dirname "$0")" && pwd)/intel
+	[ -f "$INTEL/chiavetta-intel.sh" ] || { echo "in questa live mancano i driver Intel ($INTEL)"; exit 2; }
+	[ -f "$M/stick/stick.img" ] && [ -f "$M/target_uuid" ] || { echo "manca una copia pronta (stick.img e target_uuid)"; exit 2; }
+	con_driver() {  # il registro completo va in logs/intel-driver.log; i titoli dei pezzi anche in quello principale
+		HML_RICERCA=$INTEL bash "$INTEL/chiavetta-intel.sh" 2>&1 | while IFS= read -r riga; do
+			printf '%s\n' "$riga"
+			case $riga in "=== ["*) printf '  %s\n' "${riga#*] }" >&3 ;; esac
+		done
+	}
+	passo intel-driver con_driver || { echo "driver Intel non aggiunti: il caricatore resta quello di prima"; exit 5; }
+	# la guida legge da qui che cosa c'è nel caricatore
+	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\n' "${HML_MODELLO:-cfl}" "${HML_IGPU:-}" "${HML_HDMI:-}" \
+		"${HML_RETE:-0}" >"$M/intel.txt"
+	log "fatto: driver Intel nel caricatore"
 	exit 0
 fi
 
@@ -364,6 +391,7 @@ fi
 if ! fatto 82; then
 	passo 82-disk env FORCE=1 DELETE_CONTAINER=1 ./82-disk-host.sh; segna 82; spazio
 fi
+rm -f "$M/stick/stick.img.originale" "$M/intel.txt"   # il caricatore si rifà senza driver Intel
 passo 70-stick ./70-stick-portable.sh
 [ "${SKIP_BOOT:-0}" = 1 ] || passo 90-boot env SECS="${BOOT_SECS:-900}" ./90-boot.sh || true
 # Risultato dell'avvio: quante schermate e il testo che il caricatore lascia sulla chiavetta (niente immagini).

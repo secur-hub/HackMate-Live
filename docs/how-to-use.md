@@ -471,6 +471,26 @@ straight to the USB disk, with no download from Apple and no compiling; the
 **recompiled programs** make the build skip its longest step. The copy holds
 Apple software: it is for personal use only and must not be shared.
 
+**Intel graphics drivers (experimental, optional).** macOS 27 has no drivers for
+Intel graphics. When macOS 27 is ready (built, or from your copy) and the
+computer has known graphics, the "Intel drivers" button appears: the live system
+downloads the macOS 26 (Tahoe) drivers from Apple, adapts them and rebuilds only
+the loader. Do it **before** "Install on a disk".
+
+| Graphics | Computer | Tested |
+|---|---|---|
+| Iris Plus 655 (`3EA5`) | NUC8, not laptops | only in a simulator |
+| HD 530 (`1912`) | Skylake desktop PCs | only in a simulator |
+| HD 630 (`5912`) | Kaby Lake desktop PCs | never |
+| HD 515, 520, 530, 620, Iris 540 and 550 | Skylake and Kaby Lake laptops | never |
+
+It needs the Internet, about 12 GB free in the work area (the full stick has too
+little room) and accepting Apple's licenses (AGREE). On desktop PCs the live
+system reads the HDMI outputs from the BIOS. If there is a suitable Intel Ethernet
+card (I217, I218, I219, I210 and the like) Anathema's **wired networking**,
+experimental too, can be added as well. "Remove the Intel drivers" puts the
+previous loader back; a disk already written has to be installed again.
+
 **The full stick.** There is also a way with no work area and no Internet: the
 `chiavetta-completa` workflow on GitHub takes the personal copy and the ISO and
 prepares an image to write with balenaEtcher. It holds the live system and, in

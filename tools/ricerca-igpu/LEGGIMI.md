@@ -18,6 +18,8 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
   librerie caricabili con `cache-dylib` di [hao](https://github.com/lythka/hao) (licenza MIT; preso a un commit fisso,
   con le impronte controllate, mai copiato qui) e controlla che ogni simbolo che usano esista in macOS 27. I file
   ricostruiti sono di Apple: solo cifrati.
+- `chiavetta-intel.sh` e `HMLGraficaIntel/`: il caricatore di Anathema con i driver Intel. Li usano `prova-igpu-macos`
+  e la **live** (copiati nella ISO da `scripts/03-configure-autostart.sh`): una modifica qui vale per tutte e due.
 - `anathema-media-x86.patch`: aggiunge ad `anathema-media m27-extract` la parte `cryptex-x86` (la cryptex x86_64
   di un installer, dove sta la cache delle librerie di Tahoe).
 

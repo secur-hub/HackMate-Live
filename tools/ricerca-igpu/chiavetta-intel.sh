@@ -4,14 +4,17 @@
 # AppleIntelKBLGraphicsFramebuffer con HMLGraficaIntel; e AppleIntelKBLGraphics).
 # Il sistema (il disco con macOS 27) non cambia. Si esegue come root in alpine:3.25, con:
 #   /hml       rootfs-overlay/usr/local/lib/hackmate-live/anathema (le nostre patch al codice ufficiale)
-#   /ricerca   tools/ricerca-igpu
+#   /ricerca   tools/ricerca-igpu (HML_RICERCA: un'altra cartella con HMLGraficaIntel; nella live è /hml/intel)
 #   /work/m27  la copia aperta (costruisci-in-alpine.sh importa): stick/stick.img e target_uuid
 # LICENZE_APPLE=AGREE: si scaricano i KDK e le intestazioni del kernel dall'SDK di Apple.
+# La usano la prova nel simulatore (prova-igpu-macos.yml) e la live (costruisci-in-alpine.sh intel). Si può fermare e
+# rilanciare: quello che è già scaricato per intero non si riscarica, e la chiavetta si sostituisce solo alla fine.
 # Risultato: /work/m27/stick/stick.img sostituita (la vecchia resta in stick.img.originale) e /work/kcbuild-intel.log.
 set -euo pipefail
 REV=${ANATHEMA_REV:?serve ANATHEMA_REV}
 [ "${LICENZE_APPLE:-}" = AGREE ] || { echo "serve LICENZE_APPLE=AGREE"; exit 3; }
 W=/work/kci
+RICERCA=${HML_RICERCA:-/ricerca}
 log() { echo "=== [$(date +%H:%M:%S)] $*"; }
 mkdir -p "$W"
 
@@ -40,18 +43,31 @@ cargo build -q --release --locked -p anathema-media -p anathema-kc
 AM=$W/src/target/release/anathema-media
 
 log "intestazioni del kernel (SDK di Apple)"
-[ -d "$W/sdk/MacOSX.sdk" ] || python3 -I tools/m27/kext/fetch_kernel_headers.py --accept-license --dest "$W/sdk"
+if [ ! -f "$W/.fatto-sdk" ]; then     # senza il segno: mai scaricate, o scaricate a metà
+	rm -rf "$W/sdk"
+	python3 -I tools/m27/kext/fetch_kernel_headers.py --accept-license --dest "$W/sdk"
+	: >"$W/.fatto-sdk"
+fi
 
 # il KDK del kernel della copia (builds.conf della versione di Anathema; prima di quel file la beta 26C5056a)
 K27=$(sed -n 's/^M27_KDK_BUILD=//p' tools/m27/r273/pipeline/builds.conf 2>/dev/null); K27=${K27:-26C5056a}
 log "KDK di macOS 27.3 ($K27) e di Tahoe (25G342)"
 for b in $K27 25G342; do
-	if [ ! -d "$W/kdk/k_$b/kdk_files/System" ]; then
+	if [ ! -f "$W/.fatto-kdk-$b" ]; then
+		mkdir -p "$W/kdk"
+		rm -rf "$W/kdk/k_$b"
+		# dopo una costruzione completa nella live il KDK di macOS 27 c'è già
+		if [ "$b" = "$K27" ] && [ -f /work/m27/.fatto-kdk ] && [ -d "/work/m27/kdk/k_$b/kdk_files/System" ]; then
+			ln -s "/work/m27/kdk/k_$b" "$W/kdk/k_$b"
+			: >"$W/.fatto-kdk-$b"
+			continue
+		fi
+		rm -f "$W/kdk"/*"_$b.dmg"
 		"$AM" kdk fetch "$b" --out "$W/kdk" | tail -1
 		dmg=$(ls "$W/kdk"/*"_$b.dmg")
-		rm -rf "$W/kdk/k_$b/kdk_files"
 		"$AM" kdk extract "$dmg" "$W/kdk/k_$b/kdk_files" | tail -1
 		rm -f "$dmg"
+		: >"$W/.fatto-kdk-$b"
 	fi
 done
 # HML_MODELLO: cfl (Coffee Lake, i NUC8: driver dello schermo CFL) oppure skl (Skylake, per esempio HD 530: driver
@@ -105,7 +121,7 @@ fi
 # HMLGraficaIntel: per Skylake l'identità Kaby Lake, per i NUC8 il convertitore LSPCON in PCON (HDMI 2.0)
 if [ "${HML_GRAFICA_INTEL:-1}" = 1 ]; then
 	log "HMLGraficaIntel"
-	rm -rf "$W/hmlgi" && cp -R /ricerca/HMLGraficaIntel "$W/hmlgi"
+	rm -rf "$W/hmlgi" && cp -R "$RICERCA/HMLGraficaIntel" "$W/hmlgi"
 	SDK=$W/sdk/MacOSX.sdk KEXTLD=$W/src/target/release/anathema-kextld bash tools/m27/kext/portable/build.sh "$W/hmlgi"
 	cp -R "$W/hmlgi/HMLGraficaIntel.kext" "$W/intel/"
 	ROOTS="$ROOTS org.hackmate-live.grafica-intel"
@@ -194,6 +210,11 @@ if [ -n "${HML_IGPU:-}" ]; then
 	mcopy -o -i "$M/stick/stick.img" "$W/xigpu" ::/anathema/xigpu
 	echo "xigpu: $(mcopy -n -i "$M/stick/stick.img" ::/anathema/xigpu -)"
 fi
-[ -f /work/m27/stick/stick.img.originale ] || cp /work/m27/stick/stick.img /work/m27/stick/stick.img.originale
-cp "$M/stick/stick.img" /work/m27/stick/stick.img
+# copia e poi cambio di nome: se ci si ferma qui a metà, non resta mai una chiavetta incompleta
+if [ ! -f /work/m27/stick/stick.img.originale ]; then
+	cp /work/m27/stick/stick.img /work/m27/stick/originale.tmp
+	mv /work/m27/stick/originale.tmp /work/m27/stick/stick.img.originale
+fi
+cp "$M/stick/stick.img" /work/m27/stick/nuova.tmp
+mv /work/m27/stick/nuova.tmp /work/m27/stick/stick.img
 log "fatto: chiavetta con i driver Intel in /work/m27/stick/stick.img"

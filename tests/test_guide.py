@@ -1007,7 +1007,7 @@ class GuideFlow(unittest.TestCase):
     # ------------------------------------------------------------------
     # Anathema: costruzione sul disco fisso (menu F9)
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
-              programs=False, login=("", ""), mem_ok=True, stick=False, stick_part=""):
+              programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None):
         hana = self.guide.hana
         calls = []
         hana.stick_copy_part = lambda: stick_part
@@ -1048,11 +1048,103 @@ class GuideFlow(unittest.TestCase):
         hana.start_import_url = lambda url, kind, pw: (calls.append(("import-url", kind, url, pw)), (True, ""))[1]
         hana.has_programs_copy = lambda: programs
         hana.macos_login = lambda: login
+        hana.intel_plan = lambda: dict(intel or {})
+        hana.intel_state = lambda: dict(intel_on or {})
+        hana.start_intel = lambda plan, network=False, licenses=False: (
+            calls.append(("intel", plan["model"], network, licenses)), (True, ""))[1]
+        hana.remove_intel = lambda: (calls.append(("intel-via",)), (True, "Driver Intel tolti"))[1]
         return calls
 
     async def _open_hana(self, app, pilot):
         app.push_screen(self.guide.AnathemaScreen())
         await pilot.pause(1.2)
+
+    INTEL = {"model": "skl", "platform": "59120000", "hdmi": "D", "name": "HD 530", "laptop": False,
+             "simulated": True, "network": "15b8"}
+
+    def _intel(self, steps, **state):
+        """Opens the screen with a ready copy, presses «Driver Intel» and hands over to steps(app, pilot)."""
+        calls = self._hana(opened=True, built=True, **state)
+
+        async def go():
+            app = self.guide.Guide()
+            async with app.run_test(size=(120, 50)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                await steps(app, pilot)
+        self._run(go())
+        return calls
+
+    def test_intel_drivers_with_network(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = self._texts(app.screen)
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choice"] = self._texts(app.screen)
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("down", "enter")
+            await pilot.pause(0.3)
+            seen["license"] = self._texts(app.screen)
+            await pilot.press(*"AGREE", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=self.INTEL)
+        self.assertIn("Grafica Intel HD 530", seen["state"])
+        self.assertIn("solo in un simulatore", seen["choice"])
+        self.assertEqual(seen["count"], 2)
+        self.assertIn("scrivi AGREE", seen["license"])
+        self.assertIn(("intel", "skl", True, True), calls)
+
+    def test_intel_drivers_need_agree(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choice"] = self._texts(app.screen)
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            await pilot.press(*"no", "enter")
+            await pilot.pause(0.3)
+            seen["end"] = self._texts(app.screen)
+        calls = self._intel(steps, intel=dict(self.INTEL, name="HD 620", laptop=True, simulated=False, network=""))
+        self.assertIn("mai stati provati", seen["choice"])
+        self.assertEqual(seen["count"], 1, "no network card, no network choice")
+        self.assertIn("serve AGREE", seen["end"])
+        self.assertFalse([c for c in calls if c[0] == "intel"])
+
+    def test_intel_drivers_removed(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = self._texts(app.screen)
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            await pilot.press("end", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=self.INTEL, intel_on={"modello": "skl", "rete": "1"})
+        self.assertIn("ci sono i driver grafici Intel e la rete Ethernet", seen["state"])
+        self.assertIn(("intel-via",), calls)
+
+    def test_no_intel_button_without_known_graphics(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["third"] = len(app.screen.query("#third"))
+            seen["state"] = self._texts(app.screen)
+        self._intel(steps)
+        self.assertEqual(seen["third"], 0)
+        self.assertNotIn("Grafica Intel", seen["state"])
+
+    def test_intel_drivers_failed(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = self._texts(app.screen)
+        self._intel(steps, intel=self.INTEL, phase="intel", progress={"failed": "intel-driver"})
+        self.assertIn("non sono stati aggiunti", seen["state"])
 
     def test_anathema_build_starts_from_a_partition(self):
         guide = self.guide

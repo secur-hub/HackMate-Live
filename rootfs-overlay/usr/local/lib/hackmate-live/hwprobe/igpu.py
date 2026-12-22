@@ -167,6 +167,83 @@ def hdmi_outputs(vbt: dict) -> str:
     return "".join(pure) or "no"
 
 
+# --------------------------------------------------------------------------
+# Driver grafici Intel di Tahoe in macOS 27 (tools/ricerca-igpu): quale variante va su questo computer.
+# Chassis SMBIOS dei portatili (portable, laptop, notebook, hand held, sub notebook, tablet, convertible, detachable).
+LAPTOP_CHASSIS = {8, 9, 10, 11, 14, 30, 31, 32}
+# Skylake e Kaby Lake da portatile: identificativo PCI -> nome. 5916 è già nell'elenco del driver di Tahoe, alle altre
+# HMLGraficaIntel dà l'identità della sorella Kaby Lake (le stesse del suo Info.plist).
+KBL_LAPTOP = {"5916": "HD 620", "1916": "HD 520", "191b": "HD 530", "191e": "HD 515", "1926": "Iris 540",
+              "1927": "Iris 550"}
+KBL_DESKTOP = {"1912": "HD 530", "5912": "HD 630"}
+# Schede Ethernet Intel guidate da AnathemaEM (M27_NET=1): IOPCIMatch di tools/m27/kext/AnathemaEM/Info.plist alla
+# versione di Anathema fissata nella live (hmlanathema.ANATHEMA_REV).
+ETHERNET_EM = frozenset("""
+    1533 1534 1535 157b 1539 1521 10c9 10e8 1526 150a 100e 10d3 10f6 10ea 10eb 10ef 10f0 1502 1503 153a 153b
+    155a 1559 15a0 15a1 15a2 15a3 156f 1570 15b7 15b8 15b9 15d7 15d8 15e3 15d6 0d53 0d55 15bd 15be 15bb 15bc
+    15df 15e0 15e1 15e2 0d4e 0d4f 0d4c 0d4d 15fb 15fc 15f9 15fa 15f4 15f5 1a1e 1a1f 1a1c 1a1d 0dc7 0dc8 0dc5
+    0dc6 550a 550b 550c 550d 550e 550f 5510 5511 57a0 57a1 57b3 57b4 57b7 57b8
+""".split())
+
+
+def _sysfs(root: str, *parts: str) -> str:
+    try:
+        with open(os.path.join(root, "sys", *parts), encoding="ascii", errors="replace") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def is_laptop(root: str = "/") -> bool:
+    """Portatile o no, dal tipo di chassis del BIOS; se il BIOS non lo dice (altro, sconosciuto) decide la batteria."""
+    try:
+        chassis = int(_sysfs(root, "class/dmi/id/chassis_type"))
+    except ValueError:
+        chassis = 0
+    if chassis > 2:
+        return chassis in LAPTOP_CHASSIS
+    try:
+        supplies = os.listdir(os.path.join(root, "sys/class/power_supply"))
+    except OSError:
+        return False
+    return any(s.startswith("BAT") for s in supplies)
+
+
+def ethernet_em(root: str = "/") -> str:
+    """L'identificativo PCI della scheda Ethernet Intel che la rete di Anathema sa guidare, "" se non c'è."""
+    try:
+        names = sorted(os.listdir(os.path.join(root, "sys/bus/pci/devices")))
+    except OSError:
+        return ""
+    for dev in names:
+        base = ("bus/pci/devices", dev)
+        device = _sysfs(root, *base, "device").lower().removeprefix("0x")
+        if (_sysfs(root, *base, "vendor").lower() == "0x8086" and device in ETHERNET_EM
+                and _sysfs(root, *base, "class").lower().startswith("0x0200")):
+            return device
+    return ""
+
+
+def tahoe_driver(device: str, laptop: bool, hdmi: str = "BCD") -> dict:
+    """La variante dei driver di Tahoe per una grafica Intel, {} se non ce n'è una.
+
+    {'model': 'cfl'|'skl', 'platform': ig-platform-id ('' = quella del driver), 'hdmi': uscite da dichiarare HDMI,
+     'name', 'laptop', 'simulated': provata nel simulatore (STATO-DEI-LAVORI.md, 3.3)}. Nessuna su un PC vero."""
+    dev = (device or "").lower().removeprefix("0x")
+    if dev == "3ea5" and not laptop:             # NUC8: l'HDMI passa dal convertitore LSPCON, niente da dichiarare
+        return {"model": "cfl", "platform": "", "hdmi": "no", "name": "Iris Plus 655", "laptop": False,
+                "simulated": True}
+    if dev in KBL_DESKTOP and not laptop:
+        return {"model": "skl", "platform": "59120000", "hdmi": hdmi or "BCD", "name": KBL_DESKTOP[dev],
+                "laptop": False, "simulated": dev == "1912"}
+    if dev in KBL_LAPTOP and laptop:
+        # 0x59160000: schermo interno (eDP) e uscite DisplayPort; le istruzioni che dichiarano HDMI un'uscita si
+        # conoscono solo per 0x59120000, quindi qui non si toccano
+        return {"model": "skl", "platform": "59160000", "hdmi": "no", "name": KBL_LAPTOP[dev], "laptop": True,
+                "simulated": False}
+    return {}
+
+
 def collect(root: str = "/", mem: str = "/dev/mem") -> dict:
     """Tutto quello che si sa della grafica Intel senza toccarla. Mai eccezioni."""
     gpu = find_gpu(root)
@@ -247,4 +324,5 @@ def write_files(doc: dict, out_dir: str) -> list[str]:
     return files
 
 
-__all__ = ["collect", "find_gpu", "parse_vbt", "render_text", "vbt_from_opregion", "write_files"]
+__all__ = ["collect", "ethernet_em", "find_gpu", "is_laptop", "parse_vbt", "render_text", "tahoe_driver",
+           "vbt_from_opregion", "write_files"]

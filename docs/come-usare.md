@@ -470,6 +470,26 @@ scrive subito sul disco USB, senza download da Apple né compilazione; i
 **programmi ricompilati** fanno saltare il passo più lungo della costruzione.
 La copia contiene software Apple: è solo per uso personale e non va condivisa.
 
+**Driver grafici Intel (sperimentale, facoltativo).** macOS 27 non ha driver per
+le grafiche Intel. Quando macOS 27 è pronto (costruito o dalla tua copia) e il
+computer ha una grafica conosciuta, compare il pulsante «Driver Intel»: la live
+scarica da Apple i driver di macOS 26 (Tahoe), li adatta e rifà solo il
+caricatore. Va fatto **prima** di «Installa su un disco».
+
+| Grafica | Computer | Prova |
+|---|---|---|
+| Iris Plus 655 (`3EA5`) | NUC8, non portatili | solo in un simulatore |
+| HD 530 (`1912`) | PC Skylake da fisso | solo in un simulatore |
+| HD 630 (`5912`) | PC Kaby Lake da fisso | mai provata |
+| HD 515, 520, 530, 620, Iris 540 e 550 | portatili Skylake e Kaby Lake | mai provata |
+
+Servono Internet, circa 12 GB liberi nell'area di lavoro (sulla chiavetta
+completa non ci stanno) e l'accettazione delle licenze Apple (AGREE). Le uscite
+HDMI dei PC da fisso la live le ricava dal BIOS. Se c'è una scheda Ethernet Intel
+adatta (I217, I218, I219, I210 e simili) si può aggiungere anche la **rete via
+cavo** di Anathema, anch'essa sperimentale. Con «Togli i driver Intel» torna il
+caricatore di prima; per cambiare un disco già scritto bisogna reinstallarlo.
+
 **La chiavetta completa.** C'è anche un modo senza area di lavoro e senza
 Internet: il flusso `chiavetta-completa` su GitHub prende la copia personale e
 la ISO e prepara un'immagine da scrivere con balenaEtcher. Contiene la live e,

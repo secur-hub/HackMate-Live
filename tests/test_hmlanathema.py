@@ -449,6 +449,128 @@ class PersonalCopy(Build):
         self.assertEqual(hana.macos_login(), ("anathema", "Xy7"))
 
 
+class IntelDrivers(Build):
+    PLAN = {"model": "skl", "platform": "59120000", "hdmi": "D", "name": "HD 530", "laptop": False, "simulated": True,
+            "network": "15b8"}
+
+    def setUp(self):
+        super().setUp()
+        self.m27 = hana.work_dir() / "m27"
+        for name in ("deb/pipe273.target.qcow2", "stick/stick.img"):
+            (self.m27 / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.m27 / name).write_text("prima")
+        hana._free_bytes = lambda p: 60 * GB
+
+    def test_plan_from_the_hardware(self):
+        from hwprobe import igpu
+        saved = igpu.collect, igpu.is_laptop, igpu.ethernet_em
+        self.addCleanup(lambda: [setattr(igpu, k, v) for k, v in zip(("collect", "is_laptop", "ethernet_em"), saved)])
+        igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x1912"}, "errors": [], "hdmi_outputs": "D"}
+        igpu.is_laptop = lambda root="/": False
+        igpu.ethernet_em = lambda root="/": "15b8"
+        self.assertEqual(hana.intel_plan(), {}, "no sources in this folder: they are added when the ISO is made")
+        src = self.tmp / "script"
+        (src / "intel").mkdir(parents=True)
+        (src / "intel/chiavetta-intel.sh").write_text("")
+        real, hana.script_dir = hana.script_dir, lambda: src
+        self.addCleanup(setattr, hana, "script_dir", real)
+        self.assertEqual(hana.intel_plan(), self.PLAN)
+        igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x5912"}, "errors": ["VBT"]}
+        self.assertEqual(hana.intel_plan()["hdmi"], "BCD", "BIOS table not read")
+        igpu.collect = lambda root="/", mem="/dev/mem": {}
+        self.assertEqual(hana.intel_plan(), {})
+
+    def test_start_needs_licenses_a_copy_and_space(self):
+        ok, msg = hana.start_intel(self.PLAN)
+        self.assertFalse(ok)
+        self.assertIn("licenze", msg)
+        hana._free_bytes = lambda p: GB
+        ok, msg = hana.start_intel(self.PLAN, licenses=True)
+        self.assertFalse(ok)
+        self.assertIn("liberi", msg)
+        (self.m27 / "stick/stick.img").unlink()
+        self.assertFalse(hana.start_intel(self.PLAN, licenses=True)[0])
+        self.assertEqual(self.popen, [])
+
+    def test_start_passes_the_variant(self):
+        ok, msg = hana.start_intel(self.PLAN, network=True, licenses=True)
+        self.assertTrue(ok, msg)
+        cmd, kw = self.popen[0]
+        self.assertEqual(cmd[-1], "intel")
+        self.assertEqual({k: v for k, v in kw["env"].items() if k.startswith(("HML_", "LIC"))},
+                         {"HML_MODELLO": "skl", "HML_IGPU": "59120000", "HML_HDMI": "D", "HML_RETE": "1",
+                          "LICENZE_APPLE": "AGREE"})
+        self.assertEqual(hana.load_state()["phase"], "intel")
+        hana.start_intel(self.PLAN, licenses=True)
+        self.assertEqual(self.popen[1][1]["env"]["HML_RETE"], "0")
+
+    def test_state_and_removal(self):
+        self.assertEqual(hana.intel_state(), {})
+        self.assertFalse(hana.remove_intel()[0], "nothing to put back")
+        self.assertEqual((self.m27 / "stick/stick.img").read_text(), "prima")
+        (self.m27 / "stick/stick.img.originale").write_text("originale")
+        (self.m27 / "intel.txt").write_text("modello=skl\npiattaforma=59120000\nhdmi=D\nrete=1\n")
+        self.assertEqual(hana.intel_state(), {"modello": "skl", "piattaforma": "59120000", "hdmi": "D", "rete": "1"})
+        self.assertTrue(hana.remove_intel()[0])
+        self.assertEqual((self.m27 / "stick/stick.img").read_text(), "originale")
+        self.assertEqual(hana.intel_state(), {})
+
+
+@unittest.skipUnless(shutil.which("bash"), "needs bash")
+class IntelScript(unittest.TestCase):
+    """The «intel» phase, with a stand-in for tools/ricerca-igpu/chiavetta-intel.sh."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="hml-int-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        (self.tmp / "hml/intel").mkdir(parents=True)
+        shutil.copy(LIB / "anathema/costruisci-in-alpine.sh", self.tmp / "hml")
+        (self.tmp / "w/m27/stick").mkdir(parents=True)
+        (self.tmp / "w/m27/stick/stick.img").write_text("prima")
+        (self.tmp / "w/m27/target_uuid").write_text("UUID\n")
+
+    def run_phase(self, body: str, licenses: str = "AGREE") -> subprocess.CompletedProcess:
+        (self.tmp / "hml/intel/chiavetta-intel.sh").write_bytes(("set -e\n" + body).encode())
+        env = dict(os.environ, ANATHEMA_W="w", ANATHEMA_REV=hana.ANATHEMA_REV, LICENZE_APPLE=licenses,
+                   HML_MODELLO="skl", HML_IGPU="59120000", HML_HDMI="D", HML_RETE="1")
+        return subprocess.run(["bash", "hml/costruisci-in-alpine.sh", "intel"], env=env, cwd=self.tmp,
+                              capture_output=True, text=True, encoding="utf-8")
+
+    def test_success(self):
+        out = self.run_phase('echo "=== [10:00:00] KDK di prova"; echo "dettaglio $HML_MODELLO"; '
+                             'test -f "$HML_RICERCA/chiavetta-intel.sh"\n')
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("\n  KDK di prova\n", out.stdout, "titles reach the main log, but not as steps of ours")
+        self.assertIn("fatto: driver Intel", out.stdout)
+        self.assertRegex((self.tmp / "w/logs/riepilogo.txt").read_text(), r"intel-driver +OK")
+        self.assertIn("dettaglio skl", (self.tmp / "w/logs/intel-driver.log").read_text())
+        self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
+                         ["modello=skl", "piattaforma=59120000", "hdmi=D", "rete=1"])
+
+    def test_failure_leaves_the_loader(self):
+        out = self.run_phase("echo provo; false; echo mai\n")
+        self.assertEqual(out.returncode, 5, out.stdout + out.stderr)
+        self.assertRegex((self.tmp / "w/logs/riepilogo.txt").read_text(), r"intel-driver +ERRORE 1")
+        self.assertFalse((self.tmp / "w/m27/intel.txt").exists())
+        self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_text(), "prima")
+
+    def test_licenses(self):
+        self.assertEqual(self.run_phase("echo mai\n", licenses="").returncode, 3)
+        self.assertFalse((self.tmp / "w/logs/intel-driver.log").exists())
+
+    def test_the_iso_carries_the_research_sources(self):
+        repo = Path(__file__).resolve().parent.parent
+        script = repo / "tools/ricerca-igpu/chiavetta-intel.sh"
+        subprocess.run(["bash", "-n", script.as_posix()], check=True)
+        text = script.read_text(encoding="utf-8")
+        self.assertIn('cp -R "$RICERCA/HMLGraficaIntel"', text)
+        self.assertLess(text.index("stick/nuova.tmp"), text.index("mv /work/m27/stick/nuova.tmp"))
+        phase3 = (repo / "scripts/03-configure-autostart.sh").read_text(encoding="utf-8")
+        for name in ("chiavetta-intel.sh", "HMLGraficaIntel"):
+            self.assertTrue((repo / "tools/ricerca-igpu" / name).exists())
+            self.assertIn(f"$SRC/tools/ricerca-igpu/{name}", phase3)
+
+
 @unittest.skipUnless(all(shutil.which(t) for t in ("openssl", "zstd")) and
                      "GNU" in subprocess.run(["tar", "--version"], capture_output=True, text=True).stdout,
                      "needs openssl, zstd and GNU tar")

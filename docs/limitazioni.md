@@ -289,6 +289,10 @@ non lo sostituisce e non lo modifica.
   il `Cargo.lock` di m27src (rimasto indietro dopo il loro aggiornamento #80)
   e la lettura a pezzi dell'immagine Apple (senza, l'estrazione esaurisce la
   memoria anche con 15 GB). Sono nella cartella `anathema/` e spiegate lì.
+- **Driver grafici Intel: mai provati su un PC vero.** NUC8 e HD 530 da fisso
+  solo in un simulatore scritto da noi; HD 630 da fisso e portatili nemmeno lì, e
+  lo schermo può restare nero. Sui portatili le uscite HDMI esterne non sono
+  adattate. Non c'è accelerazione grafica per i programmi (Metal).
 - **Versione fissata.** La live costruisce sempre la versione del codice
   provata dalla CI; una versione nuova arriva con un aggiornamento di
   HackMate-Live.

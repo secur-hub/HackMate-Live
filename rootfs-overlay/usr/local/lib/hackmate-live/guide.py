@@ -562,6 +562,7 @@ class AnathemaScreen(StepScreen):
         "importa-pacchetti": ("strumenti per aprire la copia", "tools to open the copy"),
         "importa-copia": ("apertura della tua copia", "opening your copy"),
         "importa-download": ("download della tua copia", "downloading your copy"),
+        "intel-driver": ("caricatore con i driver grafici Intel", "loader with the Intel graphics drivers"),
     }
 
     def heading(self) -> str:
@@ -589,6 +590,8 @@ class AnathemaScreen(StepScreen):
         self._cands: list[dict] = []
         self._reqs: list[dict] | None = None
         self._stick_tried = False
+        self._plan: dict | None = None       # driver grafici Intel adatti a questo computer (hana.intel_plan)
+        self._intel_on: dict = {}            # quelli che ci sono già nel caricatore
         self.refresh_state()
         self.set_interval(5, self._tick)
 
@@ -610,6 +613,10 @@ class AnathemaScreen(StepScreen):
         st["progress"] = hana.progress() if st["open"] else {}
         st["built"] = st["open"] and hana.built()
         st["phase"] = hana.load_state().get("phase", "")
+        if st["built"]:
+            if self._plan is None:
+                self._plan = hana.intel_plan()
+            self._intel_on = hana.intel_state()
         if not light:
             if self._reqs is None:
                 self._reqs = hana.requirements()
@@ -679,6 +686,7 @@ class AnathemaScreen(StepScreen):
             self._mode = "running"
             writing = st.get("phase") == "scrivi"
             importing = st.get("phase") == "importa"
+            intel = st.get("phase") == "intel"
             self.set_text("#hana-state", "\n".join([
                 f"{s.badge('wait')} " + (L("[b]Installo macOS 27 sul disco.[/b] Non spegnere il computer e non "
                                            "togliere chiavette o dischi.",
@@ -689,6 +697,12 @@ class AnathemaScreen(StepScreen):
                                            "[b]Downloading and opening your copy.[/b] The download depends on the "
                                            "connection (about 15–20 GB); if it stops it resumes where it was.")
                                          if importing else
+                                         L("[b]Aggiungo i driver grafici Intel al caricatore.[/b] Scarico i driver da "
+                                           "Apple e li preparo: di solito meno di mezz'ora, dipende dalla connessione.",
+                                           "[b]Adding the Intel graphics drivers to the loader.[/b] I download the "
+                                           "drivers from Apple and prepare them: usually under half an hour, it "
+                                           "depends on the connection.")
+                                         if intel else
                                          L("[b]Costruzione in corso.[/b] Ci vogliono ore: puoi tornare alla guida, "
                                            "continua da sola. Non spegnere il computer.",
                                            "[b]Build running.[/b] It takes hours: you can go back to the guide, it "
@@ -708,10 +722,12 @@ class AnathemaScreen(StepScreen):
                   "or the USB disk's UEFI entry. It is a research test: note how far it gets and whether keyboard "
                   "and mouse respond, and send the report (F9 menu → Hardware report for Anathema)."),
                 *self._login_lines(),
+                *self._intel_lines(st),
                 *([] if st.get("stick") else
                   ["", L("Quando hai finito, elimina l'area di lavoro per liberare lo spazio sul disco.",
                          "When you are done, delete the work area to free the space on the disk.")])]))
             primary.label = L("Installa su un altro disco", "Install on another disk")
+            self._intel_button(third)
             second.label = L("Elimina l'area di lavoro", "Delete the work area")
             second.hidden = bool(st.get("stick"))
             return
@@ -733,8 +749,10 @@ class AnathemaScreen(StepScreen):
                   f"Now macOS 27 goes onto a disk of at least {hs.human_size(hana.TARGET_BYTES)}: a free SSD or "
                   "internal disk, or a 64 GB stick or external disk. The chosen disk is erased completely and gets "
                   "macOS 27 and Anathema's loader."),
-                *self._login_lines()]))
+                *self._login_lines(),
+                *self._intel_lines(st)]))
             primary.label = L("Installa su un disco", "Install on a disk")
+            self._intel_button(third)
             second.label = L("Elimina l'area di lavoro", "Delete the work area")
             second.hidden = bool(st.get("stick"))
             return
@@ -855,7 +873,10 @@ class AnathemaScreen(StepScreen):
             {"start": self._ask_open, "open": self._start_build, "running": self._ask_stop,
              "built": self._ask_write, "written": self._ask_write}.get(self._mode, lambda: None)()
         elif bid == "third":
-            self._ask_copy_source()
+            if self._mode == "open":
+                self._ask_copy_source()
+            else:
+                self._ask_intel()
         elif bid == "second":
             if self._mode == "open":
                 self._close()
@@ -910,6 +931,94 @@ class AnathemaScreen(StepScreen):
                       "(annotala).",
                       f"To log in to macOS 27: user [b]{escape(user)}[/b], password [b]{escape(password)}[/b] "
                       "(write it down).")]
+
+    # -- driver grafici Intel --------------------------------------------------------------------
+    def _intel_button(self, btn: "_Btn") -> None:
+        if self._plan or self._intel_on:
+            btn.label, btn.hidden = L("Driver Intel", "Intel drivers"), False
+
+    def _intel_lines(self, st: dict) -> list[str]:
+        """Lo stato dei driver Intel; niente se il computer non ha una grafica Intel conosciuta."""
+        s, plan, on = self.sym, self._plan or {}, self._intel_on
+        lines = []
+        prog = st.get("progress") or {}
+        if st.get("phase") == "intel" and prog.get("failed") == "intel-driver":
+            lines.append(f"{s.badge('block')} " + L(
+                "[b]I driver Intel non sono stati aggiunti:[/b] il caricatore è quello di prima. Controlla Internet e "
+                "riprova.",
+                "[b]The Intel drivers were not added:[/b] the loader is the previous one. Check the Internet and try "
+                "again."))
+        if on:
+            net = on.get("rete") == "1"
+            lines.append(f"{s.badge('ok')} " + L(
+                "[b]Nel caricatore ci sono i driver grafici Intel" + (" e la rete Ethernet" if net else "") + ".[/b] Valgono "
+                "per i dischi installati da ora in poi.",
+                "[b]The loader has the Intel graphics drivers" + (" and Ethernet networking" if net else "") + ".[/b] They "
+                "apply to disks installed from now on."))
+        elif plan:
+            name = escape(plan["name"])
+            lines.append(f"{s.badge('info')} " + L(
+                f"[b]Grafica Intel {name}:[/b] prima di installare puoi aggiungere i suoi driver con «Driver Intel» "
+                "(sperimentale, facoltativo).",
+                f"[b]Intel {name} graphics:[/b] before installing you can add its drivers with \"Intel drivers\" "
+                "(experimental, optional)."))
+        return ["", *lines] if lines else []
+
+    def _ask_intel(self) -> None:
+        plan, on = self._plan or {}, self._intel_on
+        choices, note = [], ""
+        if plan:
+            choices.append(("schermo", L("Aggiungi i driver grafici Intel", "Add the Intel graphics drivers")))
+            if plan.get("network"):
+                choices.append(("rete", L("Aggiungi i driver grafici Intel e la rete Ethernet",
+                                          "Add the Intel graphics drivers and Ethernet networking")))
+            tested = L("Su questo modello sono stati provati solo in un simulatore, mai su un computer vero.",
+                       "On this model they were tested only in a simulator, never on a real computer.") \
+                if plan["simulated"] else \
+                L("ATTENZIONE: su questo modello non sono mai stati provati, nemmeno nel simulatore. Lo schermo potrebbe "
+                  "restare nero.",
+                  "WARNING: on this model they were never tested, not even in the simulator. The screen may stay black.")
+            where = L("Vale lo schermo del portatile; le uscite esterne HDMI potrebbero non funzionare.",
+                      "This is for the laptop's own screen; external HDMI outputs may not work.") if plan["laptop"] else \
+                L("Il monitor va collegato all'uscita video della scheda madre.",
+                  "The monitor must be connected to the motherboard's video output.")
+            note = "\n".join([f"Intel {plan['name']}", tested, where, L(
+                "I programmi restano senza accelerazione grafica (Metal). Se qualcosa non va, da qui si torna al "
+                "caricatore di prima e si reinstalla.",
+                "Programs still have no graphics acceleration (Metal). If something goes wrong, you can go back to the "
+                "previous loader here and install again.")])
+        if on:
+            choices.append(("via", L("Togli i driver Intel dal caricatore", "Remove the Intel drivers from the loader")))
+        if not choices:
+            return
+
+        def chosen(key: str) -> None:
+            if key == "via":
+                self._intel_remove()
+            elif key:
+                self.app.push_screen(TypeModal(
+                    L("Licenze Apple", "Apple's licenses"),
+                    L("I driver arrivano dai kit di sviluppo del kernel di macOS 26 e 27 e dalle intestazioni dell'SDK, "
+                      "che scarico da Apple. L'SDK di norma si può usare solo su computer Apple. Se hai letto le licenze "
+                      "e le accetti, scrivi AGREE.",
+                      "The drivers come from the macOS 26 and 27 Kernel Debug Kits and from the SDK headers, which I "
+                      "download from Apple. The SDK may normally be used on Apple computers only. If you have read the "
+                      "licenses and accept them, type AGREE."),
+                    "AGREE", L("Aggiungi", "Add")),
+                    lambda ok: self._intel_add(key == "rete") if ok else self._say("warn", L(
+                        "Driver Intel non aggiunti: serve AGREE.", "Intel drivers not added: AGREE is needed.")))
+        self.app.push_screen(ChoiceModal(L("Driver grafici Intel (sperimentali)", "Intel graphics drivers (experimental)"),
+                                         choices, note), chosen)
+
+    def _intel_add(self, network: bool) -> None:
+        ok, why = hana.start_intel(self._plan or {}, network, licenses=True)
+        self._say("ok" if ok else "warn", "" if ok else why)
+        self.refresh_state(light=True)
+
+    def _intel_remove(self) -> None:
+        ok, msg = hana.remove_intel()
+        self._say("ok" if ok else "warn", msg)
+        self.refresh_state(light=True)
 
     def _ask_copy_source(self) -> None:
         choices = [("internet", L("Da Internet: il tuo spazio personale (indirizzo https://...)",

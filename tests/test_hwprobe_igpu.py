@@ -183,5 +183,67 @@ class Collect(Fixture):
         self.assertIn(str(out / "vbt.bin"), rep["files"])
 
 
+class TahoeDriver(unittest.TestCase):
+    """La variante dei driver Intel di Tahoe per macOS 27 (tools/ricerca-igpu)."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="hml-igpu-"))
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def put(self, path, text):
+        f = self.root / "sys" / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text + "\n")
+
+    def test_simulated_models(self):
+        nuc = igpu.tahoe_driver("0x3ea5", False, "no")
+        self.assertEqual((nuc["model"], nuc["platform"], nuc["simulated"]), ("cfl", "", True))
+        hd530 = igpu.tahoe_driver("0x1912", False, "D")
+        self.assertEqual((hd530["model"], hd530["platform"], hd530["hdmi"], hd530["simulated"]),
+                         ("skl", "59120000", "D", True))
+        self.assertEqual(igpu.tahoe_driver("1912", False, "")["hdmi"], "BCD", "unreadable table: every output")
+
+    def test_laptops_were_never_tried(self):
+        for dev in igpu.KBL_LAPTOP:
+            plan = igpu.tahoe_driver(dev, True, "B")
+            self.assertEqual((plan["model"], plan["platform"], plan["hdmi"]), ("skl", "59160000", "no"), dev)
+            self.assertFalse(plan["simulated"], dev)
+
+    def test_nothing_for_the_others(self):
+        # Coffee Lake da fisso, Iris Xe, Haswell; e chi non è nella forma prevista (mini PC con HD 620, 3EA5 portatile)
+        for dev, laptop in (("3e92", False), ("9a49", True), ("0412", False), ("5916", False), ("3ea5", True),
+                            ("1912", True), ("", False)):
+            self.assertEqual(igpu.tahoe_driver(dev, laptop, "B"), {}, (dev, laptop))
+
+    def test_skylake_ids_are_those_of_our_kext(self):
+        import plistlib
+        plist = Path(__file__).resolve().parent.parent / "tools/ricerca-igpu/HMLGraficaIntel/Info.plist"
+        kext = {p["IOPCIMatch"][2:6].lower() for p in plistlib.loads(plist.read_bytes())["IOKitPersonalities"].values()}
+        native = {"5916", "5912"}                                      # già nell'elenco del driver di Tahoe
+        self.assertEqual(kext, ({"3ea5"} | set(igpu.KBL_LAPTOP) | set(igpu.KBL_DESKTOP)) - native)
+
+    def test_laptop_from_the_chassis_or_the_battery(self):
+        self.assertFalse(igpu.is_laptop(str(self.root)))
+        self.put("class/dmi/id/chassis_type", "10")
+        self.assertTrue(igpu.is_laptop(str(self.root)))
+        self.put("class/dmi/id/chassis_type", "35")                    # mini PC
+        self.put("class/power_supply/BAT0/type", "Battery")
+        self.assertFalse(igpu.is_laptop(str(self.root)))
+        self.put("class/dmi/id/chassis_type", "2")                     # sconosciuto: decide la batteria
+        self.assertTrue(igpu.is_laptop(str(self.root)))
+
+    def test_ethernet(self):
+        def card(name, vendor, device, klass):
+            for k, v in (("vendor", vendor), ("device", device), ("class", klass)):
+                self.put(f"bus/pci/devices/{name}/{k}", v)
+        self.assertEqual(igpu.ethernet_em(str(self.root)), "")
+        card("a", "0x10ec", "0x8168", "0x020000")                       # Realtek
+        card("b", "0x8086", "0x15f3", "0x020000")                       # I225: un altro driver, non quello di M27_NET
+        card("c", "0x8086", "0x2723", "0x028000")                       # Wi-Fi
+        self.assertEqual(igpu.ethernet_em(str(self.root)), "")
+        card("d", "0x8086", "0x15b8", "0x020000")                       # I219-V
+        self.assertEqual(igpu.ethernet_em(str(self.root)), "15b8")
+
+
 if __name__ == "__main__":
     unittest.main()

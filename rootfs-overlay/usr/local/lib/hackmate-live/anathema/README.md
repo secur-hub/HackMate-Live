@@ -14,6 +14,9 @@ strada sperimentale che lavora sul disco fisso.
     macOS, esegue i passi Linux della pipeline ufficiale (05, 20, 30, 40, 50, 81, 82, 70) e avvia
     il risultato in QEMU (passo 90). Richiede `LICENZE_APPLE=AGREE`, cioè che chi la avvia abbia
     letto e accettato le licenze Apple, e circa 100 GB su `/work`.
+  - `intel`: rifà solo il caricatore di una copia già pronta, con i driver grafici Intel di Tahoe. Usa
+    `intel/chiavetta-intel.sh` e `intel/HMLGraficaIntel/`, che qui non ci sono: li copia
+    `scripts/03-configure-autostart.sh` da `tools/ricerca-igpu/` quando si crea la ISO.
 - `m27src-b2e6c1d.Cargo.lock` — alla versione fissata il `Cargo.lock` di m27src nel codice ufficiale
   è rimasto indietro rispetto alle dipendenze di `anathema-media` (aggiornamento automatico #80) e
   la compilazione con `--locked` si ferma, anche nella loro pipeline. Questo file aggiunge solo le

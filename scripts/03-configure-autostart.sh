@@ -13,6 +13,14 @@ find "$T/usr/local/lib/hackmate-live" -name '__pycache__' -prune -exec rm -rf {}
 find "$T/usr/local" "$T/etc/hackmate-live" -name '.gitkeep' -delete 2>/dev/null || true
 chmod 755 "$T"/usr/local/bin/*
 
+log "Aggiungo i driver grafici Intel per Anathema (sorgenti, da tools/ricerca-igpu)"
+# Una sola versione per la live e per le prove nel simulatore: lo script e il nostro kext, da compilare sul PC.
+I="$T/usr/local/lib/hackmate-live/anathema/intel"
+rm -rf "$I"
+mkdir -p "$I"
+cp "$SRC/tools/ricerca-igpu/chiavetta-intel.sh" "$I/"
+cp -R "$SRC/tools/ricerca-igpu/HMLGraficaIntel" "$I/"
+
 log "Compilo la libreria di compatibilità per Stambha"
 # Una sola funzione, senza libc (vedi config/glibc-shim.c). Con --resume
 # l'ambiente di build può essere stato creato prima che servisse gcc.

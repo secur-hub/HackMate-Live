@@ -280,6 +280,10 @@ it neither replaces nor modifies it.
   `Cargo.lock` (left behind after their update #80) and chunked reading of
   Apple's image (without it, extraction runs out of memory even with 15 GB).
   They are in the `anathema/` folder and explained there.
+- **Intel graphics drivers: never tried on a real PC.** NUC8 and desktop HD 530
+  only in a simulator we wrote; desktop HD 630 and laptops not even there, and the
+  screen may stay black. On laptops the external HDMI outputs are not adapted.
+  Programs have no graphics acceleration (Metal).
 - **Fixed version.** The live system always builds the version of the code
   the CI tried; a new version comes with an update of HackMate-Live.
 - **Tried:** on GitHub (Alpine in a container, 4 CPUs, 15 GB) the tools, the
