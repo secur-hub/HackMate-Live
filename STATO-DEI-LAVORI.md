@@ -1,6 +1,6 @@
 # Stato dei lavori (passaggio di consegne)
 
-Aggiornato al 21 dicembre 2026. Questo file serve a chi riprende il lavoro su HackMate-Live in un'altra sessione:
+Aggiornato al 22 dicembre 2026. Questo file serve a chi riprende il lavoro su HackMate-Live in un'altra sessione:
 dentro c'è tutto quello che è stato fatto, come, dove sta e cosa resta. Va letto per intero prima di toccare il
 repository. Chi lavora qui lo aggiorna quando chiude un pezzo di lavoro.
 
@@ -240,8 +240,33 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
   - `metal-pezzi.sh` prepara driver ricostruito, firmato ad hoc con m27aot, AppleIntelGraphicsShared e adattatore;
   - `metal-installa.py` li scrive nel disco della copia con `anathema-media apfs-edit` (beta1), toglie fix39
     (useIOP) e fix65 (variabili CA_*) e aggiunge `DYLD_INSERT_LIBRARIES` a WindowServer;
-  - nel workflow `prova-igpu-macos` c'è l'opzione `metal` (`no` / `si` / `si-con-fix39`).
-- Da fare: la prima prova Metal nel simulatore, poi leggere il rapporto (client IGAccel, lavori del motore 3D).
+  - nel workflow `prova-igpu-macos` c'è l'opzione `metal` (`no` / `si` / `si-con-fix39` / `diagnosi`).
+    `diagnosi` lascia fix39 e fix65 (WindowServer disegna come sempre) e l'adattatore fa solo la diagnosi.
+
+### 3.4c Metal, prove nel simulatore del 22/12 (NUC8, copia beta1)
+
+| Run | Cosa | Risultato |
+| --- | --- | --- |
+| `50962669381` | `metal=si` | pezzi scritti nel disco senza errori; CoreDisplay: `MTLDevice: 0x0`; WindowServer si ferma (senza Metal e senza fix39); schermo nero |
+| `50974871135` | `diagnosi` | adattatore caricato in WindowServer, 12 metodi aggiunti; **`dlopen` del driver Metal ricostruito riuscito**; `MetalPluginName = AppleIntelKBLGraphicsMTLDriver`; **Metal vede 0 dispositivi** |
+| `50983489658` | classi e creazione a mano | 36 classi nel driver; `[MTLIGAccelDevice initWithAcceleratorPort:]` restituisce **nil** (la classe dei contatori si crea) |
+| `50993564681` | chiamate a IOKit | connessioni tipo 5 e 6 aperte; 9 comandi, uno solo rifiutato (selettore 9, 16 byte, errore 1); cercate `AAPL,slot-name` e `built-in` (assenti) |
+| `51004025198` | ogni livello di init | `MTLIOAccelDevice` (Metal di macOS 27) → oggetto; `MTLIGAccelDevice` (driver Intel) → nil; os_log mandato sulla console: non esce |
+| `51014618879` | librerie, funzioni, file | nessun `dlopen`, `dlsym` o `open` fallito; libigdmd non viene caricata in questa fase |
+| `51025673596` | `HMLGraficaIntel` mette `built-in` e `AAPL,slot-name`; os_log intercettato | `AAPL,slot-name` ora trovata, poi cerca `IOPCIExpressLinkStatus` (assente); ancora nil; nessun os_log dal driver |
+| `51039410879` | messaggi Objective-C (`instrumentObjcMessageSends`) | **fallisce `-[MTLIGAccelDevice initializeDevice:sharedRef:]`**, dopo `lazyInitialize` e la memoria condivisa; poi `dealloc`/`terminateDevice` |
+| `51053701059` | contenuto dei comandi (esadecimale) | il comando rifiutato (9) è `"Metal"` (Metal di 27 che si annuncia, il kernel di Tahoe non lo conosce; non blocca); il selettore 0xb dà 92 byte con 8086:3EA5; l'ultimo comando (0xa, 187 byte, `IOProviderClass`) riesce; poi il driver si ferma senza altre chiamate al kernel |
+| `51067679671` | letture `sysctl`/`getenv` e funzioni di sistema usate dal driver | **in corso**. Ipotesi: il driver controlla che il processore sia Intel (la macchina virtuale usa un EPYC AMD) |
+
+Conclusione per ora: il driver Metal ricostruito si carica e Metal di macOS 27 fa la sua parte; il rifiuto è un controllo
+interno di `initializeDevice:sharedRef:` del driver Intel, dopo l'ultima risposta (riuscita) del kernel.
+
+Strumenti della diagnosi, tutti in `HMLMetalAdattatore/adattatore.c` (attivi solo durante la creazione a mano del
+dispositivo, in un thread e poi sulla coda principale di WindowServer; tutto sulla console, cioè nel registro seriale):
+interposizione (`__DATA,__interpose`) di IOServiceOpen, IOConnectCall*Method (con i primi 64 byte), IORegistryEntry
+Create/SearchCFProperty, dlopen, dlsym, open, `_os_log_*_impl`, sysctl, sysctlbyname, getenv; avvolgimento di ogni
+livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto del workflow ha le sezioni
+«Metal: kernel e programmi», «Metal: messaggi di WindowServer», «Metal: arresti anomali dei programmi».
 
 ### 3.5 Passaggio ad Anathema v0.1.0-beta1 e macOS 27.3 definitivo
 
@@ -261,7 +286,9 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
   cifrati, 30 giorni). Passaggio fatto il 22/12: workflow su `main` (commit `5e04e05`), live su `prossima-versione`
   (commit `78de10a`). La live riconosce solo le copie `anathema-risultato-9a5310c...`: va messa in Drive/Oracle la
   copia nuova (`copia-su-drive` con `risultato-finale` e `copia_da=50842167900`, oppure `copia-su-oracle`).
-  Prove della grafica Intel sulla copia nuova lanciate il 22/12. Il vecchio elenco qui sotto è storico:
+  Prove della grafica Intel sulla copia nuova, 22/12: **NUC8** (`50954368452`: LSPCON in PCON, immagine, rete con
+  DHCP e 49 connessioni, nessun panic) e **HD 530** presa D (`50954321836`: PlatformID 59120000, HDMI su D, immagine,
+  rete, nessun panic). I nostri driver funzionano con macOS 27.3 definitivo. Il vecchio elenco qui sotto è storico:
   1. controllare gli artifact cifrati; se la seconda parte va oltre il tempo, rilanciare con `riusa_programmi_da`;
   2. rifare le prove del simulatore con la nuova copia;
   3. poi cambiare `ANATHEMA_REV` **tutto insieme** e i `copia_da` predefiniti, in:
@@ -357,21 +384,18 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
 
 ## 5. Cosa resta da fare (in ordine di priorità)
 
-1. **Run in corso da controllare:**
-   - `50842167900`: copia beta1 (§ 3.5);
-   - (build ISO con i kext: fatta, vedi § 3.6;)
-   - (`50861482220`, Metal fase 2a: finito, vedi § 3.4.)
-2. **Metal fase 2**, dopo la 2a:
-   - chiudere i due punti aperti della fase 2a (§ 3.4);
-   - scrivere l'adattatore Objective-C per i 12 metodi;
-   - mettere i pezzi nel volume di sistema della copia;
-   - togliere fix39 e fix65 quando c'è la grafica Intel;
-   - provare nel simulatore: contare i comandi 3D e i client IGAccel.
-
+1. **Run in corso da controllare:** `51067679671` (Metal, letture sysctl/getenv, § 3.4c).
+2. **Metal fase 2b** (§ 3.4c): capire perché `initializeDevice:sharedRef:` rifiuta.
+   - Se è il controllo del processore (AMD nella macchina virtuale): nel simulatore fargli vedere un processore Intel
+     (per esempio interponendo sysctl/cpuid nell'adattatore). Su un PC Intel vero il problema non ci sarebbe.
+   - Se no: analisi della funzione nel driver ricostruito (solo nella macchina della prova, mai pubblicando codice
+     Apple) o altri controlli a runtime.
+   - Quando il dispositivo nasce: togliere fix39/fix65 (`metal=si`), contare comandi 3D e client IGAccel.
    Gli appunti di `metal/adapter` di hao servono qui.
 3. **Driver Intel nella guida della live:** varianti NUC8, Skylake da fisso e KBL da portatile (0x59160000, eDP da
    provare nel simulatore), uscita HDMI automatica da `hdmi_outputs`, opzione rete (`M27_NET`).
-4. **Passaggio a beta1** (§ 3.5, punto 3).
+4. **Passaggio a beta1: fatto il 22/12** (§ 3.5). Resta: mettere la copia nuova in Drive/Oracle prima di pubblicare
+   la prossima versione della live.
 5. **Versione 1.10:** unita in `main` il 21/12. Il proprietario deve creare la release `v1.10` dal link. Le prossime
    modifiche alla live che lui chiede «per la prossima» vanno di nuovo su `prossima-versione`, ripartendo da `main`.
 6. **AMD (futuro):** prova di collegamento dei kext AMD con il `kcbuild` di Anathema, riusando lo strumento della
