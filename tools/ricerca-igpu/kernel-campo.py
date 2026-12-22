@@ -161,7 +161,9 @@ def scritture(an, f):
                             out.append((pos, base, disp, n[1], ("copia", *piatto(s, 0))))
                     elif d and d[0] not in ("k", "sp") and n and n[0] == "k":
                         out.append((pos, *piatto(d, 0), n[1], ("ignoto", i.address)))
-            elif i.operands and i.operands[0].type == X.X86_OP_MEM and i.operands[0].access & 2:
+            # capstone non segna come scritture le mov a 16 byte: per le mov il primo operando lo è sempre
+            elif i.operands and i.operands[0].type == X.X86_OP_MEM and \
+                    (i.operands[0].access & 2 or i.id in an.MOSSE and len(i.operands) == 2):
                 op = i.operands[0]
                 base, disp = an._base(i, op, st)
                 if base and base[0] != "sp" and disp is not None:
@@ -270,6 +272,10 @@ class Ricerca:
                 self.scrivi(f"{rientro}+{pos:#x} copia di {byte} byte: viene da [{self.dice(base)}]+{off:#x}")
                 if base[0] not in ("dati", "k", "sp"):
                     segui.append(off)
+            elif v[0] == "campo":                                         # il campo esatto, anche dentro una copia larga
+                v = ("campo", v[1], v[2] + dove - disp)
+                self.scrivi(f"{rientro}+{pos:#x} {self.dice(v)} ({byte} byte)")
+                segui += self.campi(v)
             else:
                 parte = f" (parte +{dove - disp:#x} di {byte} byte)" if disp != dove else f" ({byte} byte)"
                 self.scrivi(f"{rientro}+{pos:#x} {self.dice(v)}{parte}")
