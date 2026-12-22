@@ -282,13 +282,28 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
 Conclusione per ora: il driver Metal ricostruito si carica e Metal di macOS 27 fa la sua parte; il rifiuto è un controllo
 interno di `initializeDevice:sharedRef:` del driver Intel, dopo l'ultima risposta (riuscita) del kernel.
 
-**Analisi a tavolino (sessione B, 22/12, pronta e non ancora lanciata sul driver vero):** `metal-analisi.py`, nuovo passo
-«Metal fase 2b» di `prova-metal-intel.yml` (rapporto `rapporto-metal-analisi.txt` nell'artifact
-`rapporto-metal-fase1`). Per `initializeDevice:sharedRef:` e `initWithAcceleratorPort:` elenca le funzioni chiamate e i
-«bivi decisivi», cioè le condizioni in cui restituisce solo 0, e segue le funzioni interne che decidono l'esito. Provata
-su un driver finto scritto da noi, compilato a -O0, -O2 e -Os (7 prove, su Windows con zig; con clang e lld gira
-all'inizio del workflow, mai ancora eseguita lì). Il rapporto dirà quali condizioni *possono* far rifiutare il driver:
-quale scatta davvero lo dicono le prove nel simulatore di A.
+**Analisi a tavolino (sessione B, 22/12):** `metal-analisi.py` elenca le funzioni chiamate da un metodo del driver
+ricostruito e i «bivi decisivi», cioè le condizioni in cui restituisce solo 0 (8 prove su un driver finto nostro, verdi).
+**Run `51092888990` (driver vero, riuscito):** `initializeDevice:sharedRef:` può restituire 0 solo in 8 punti:
+
+| Punto | Restituisce 0 se | Nel simulatore (run `51053701059`) |
+| --- | --- | --- |
+| +0x129 | `IOAccelDeviceGetConnect` dà 0 | escluso: la chiamata dopo parte |
+| +0x15d | `IOConnectCallStructMethod` fallisce (selettore 0xb) | escluso: riesce |
+| +0x1da | `IOConnectCallMethod` fallisce (selettore 0xa, 187 byte) | escluso: riesce |
+| **+0x1ff** | **un valore calcolato è 0** | **possibile** |
+| **+0x209** | **un valore calcolato è 0** | **possibile** |
+| +0x255 | `MTLIGCommonCounterManager::Init` dà 0 | escluso: restituisce sempre 1 |
+| +0x26f | la chiamata al kernel successiva fallisce | escluso: non parte mai |
+| +0x7ba | un valore è diverso da 0xd | escluso: viene dopo |
+
+Quindi il rifiuto avviene in **uno dei due controlli +0x1ff / +0x209**, subito dopo la risposta al selettore 0xa: quasi
+certamente un campo a zero in quella risposta (187 byte) o in quella del selettore 0xb (92 byte). **Non c'entrano** la fiducia nei
+pacchetti (`gpu_bundle_*`), le preferenze o i file: in questo metodo non compaiono, tranne la lettura delle opzioni in
+`Info.plist`, che non decide l'esito. **Per A:** l'adattatore stampa solo i primi 64 byte; servono le due risposte
+per intero (92 e 187 byte).
+
+`prova-metal-analisi.yml` (nuovo) ripete l'analisi in un paio di minuti dal pezzo già cifrato, senza scaricare da Apple.
 
 Strumenti della diagnosi, tutti in `HMLMetalAdattatore/adattatore.c` (attivi solo durante la creazione a mano del
 dispositivo, in un thread e poi sulla coda principale di WindowServer; tutto sulla console, cioè nel registro seriale):
@@ -444,7 +459,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | --- | --- | --- | --- |
 | 22/12 14:41 | A | Metal fase 2b: perché `initializeDevice:sharedRef:` rifiuta (§ 3.4c) | run `51085250581`, `main` |
 | 22/12 14:47 | B | Driver Intel nella guida (§ 3.3 e 5.3): `guide.py`, `hmlanathema.py`, `hwprobe/igpu.py`, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`, `scripts/03-configure-autostart.sh` | ramo `guida/driver-intel` (432eb14), run `51089600192` (`build-iso`): **riuscito**, test su Linux e ISO costruita; mancano l'unione con `main` e in `prossima-versione`, e la prova nel simulatore |
-| 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | run `51092888990` (`prova-metal-intel`, sul driver vero; licenza accettata dal proprietario): in corso |
+| 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | run `51092888990` riuscito (risultati in § 3.4c); ora si cercano i campi controllati a +0x1ff e +0x209 con `prova-metal-analisi` |
 | 22/12 15:00 | A | stessa diagnosi Metal sulla HD 530 (presa D), per confronto con il NUC8 | run `51089649322` |
 
 **Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
