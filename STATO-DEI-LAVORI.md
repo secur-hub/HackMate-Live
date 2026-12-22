@@ -302,16 +302,31 @@ driver Metal rifiuta se il campo **+0x14** o il +0x38 è zero. Nel simulatore la
 `1, 0, 3ea58086, 0, 2, `**`0`**`, c, 150, 150, 150, 150, 180, 0, 0, 6, 2...`: il +0x14 è la sesta parola, zero. Non c'entrano
 la fiducia nei pacchetti (`gpu_bundle_*`), le preferenze o i file.
 
-Non si sa ancora che cosa sia il campo +0x14 né chi lo calcola (`AppleIntelKBLGraphics`, parte kernel). La scheda del
-simulatore è finta: può darsi che le manchi un registro da cui il driver ricava quel valore, e che **su un PC vero lo zero
-non ci sia**. Prossimi passi:
-- **per A (prova rapida):** nell'adattatore, in `my_IOConnectCallStructMethod`, dopo il selettore 0xb con uscita da 92 byte
-  mettere un valore diverso da zero a +0x14 (solo in `diagnosi`): se il dispositivo si crea, la causa è dimostrata.
-  Confrontare anche la risposta della HD 530 (run `51089649322`). Utile stampare tutti i 92 byte;
-- **per B:** cercare nel kext `AppleIntelKBLGraphics` di Tahoe quale funzione scrive hwCaps+0x14 e da quale registro o
-  valore, per correggere `hml-igd.c` invece di forzare il numero.
+**Che cos'è il campo +0x14 (sessione B, run `51103024731`…`51107540830` di `prova-kernel-campo`, sul kext vero):** è il
+**numero di unità di calcolo (EU) della scheda**. Il giro nel kext `AppleIntelKBLGraphics` di Tahoe:
+- `IGAccelDevice::get_hw_caps` (selettore 0xb) copia 92 byte da `IntelAccelerator`+0x10e8: hwCaps+0x14 è quindi il campo
+  `IntelAccelerator`+0x10fc, lo stesso che restituisce `IntelAccelerator::getEUCount`;
+- lo scrive solo `IntelAccelerator::getGPUInfo`: legge i registri **0xA260, 0xA264, 0xA268** (uno per slice), tiene i 24
+  bit bassi di ognuno, **conta i bit a 1** e somma. Le slice lette sono `IntelAccelerator`+0x1390: 2 o 3 per le schede di
+  livello 2 e 3 (hwCaps+0x10), altrimenti 1;
+- hwCaps+0x30 e +0x34 (anch'essi 0 nel simulatore) sono due frequenze dal registro 0x145998: byte basso e terzo byte, per 50
+  (MHz). Il driver Metal non li controlla per rifiutare.
 
-`prova-metal-analisi.yml` (nuovo) ripete l'analisi in un paio di minuti dal pezzo già cifrato, senza scaricare da Apple.
+`hml-igd.c` non prevedeva quei tre registri e rispondeva 0: **0 unità, quindi Metal rifiuta. È un difetto del simulatore**;
+su un PC vero quei registri dovrebbero contenere le unità accese (non verificato su hardware).
+**Corretto in `hml-igd.c`:** 0xA260/64/68 danno 48 unità alla 655 (2 slice da 24) e 24 alla HD 530, come i fusibili
+0x9120/0x9134 che già fingeva. Provato solo il pezzo che legge i registri, compilato fuori da QEMU; **da provare** QEMU
+intero e macOS. 0x145998 è rimasto a 0, per cambiare una cosa alla volta.
+
+Prossimi passi:
+- **per A:** rilanciare `prova-igpu-macos` con `metal` (NUC8) dal `main` attuale: nella risposta al selettore 0xb la sesta
+  parola deve essere `30000000` (48) e `initWithAcceleratorPort:` di `MTLIGAccelDevice` dovrebbe dare un oggetto. Non serve
+  più forzare il numero nell'adattatore. Se si ferma più avanti, il primo candidato è 0x145998 (frequenze a 0).
+  La prova HD 530 `51089649322` è partita prima della correzione: lì il rifiuto è atteso;
+- **per B:** se il dispositivo ancora non nasce, ripetere l'analisi sul punto nuovo.
+
+`prova-metal-analisi.yml` e `prova-kernel-campo.yml` (con `run=51103024731`) ripetono le analisi in un paio di minuti dai
+pezzi già cifrati, senza scaricare da Apple.
 
 Strumenti della diagnosi, tutti in `HMLMetalAdattatore/adattatore.c` (attivi solo durante la creazione a mano del
 dispositivo, in un thread e poi sulla coda principale di WindowServer; tutto sulla console, cioè nel registro seriale):
@@ -436,11 +451,8 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
 
 ## 5. Cosa resta da fare (in ordine di priorità)
 
-1. **Run in corso da controllare:** `51085250581` (Metal, fiducia nei pacchetti grafici, § 3.4c).
-2. **Metal fase 2b** (§ 3.4c): capire perché `initializeDevice:sharedRef:` rifiuta.
-   - Il controllo del processore è escluso (nessun sysctl). Candidato attuale: `gpu_bundle_*` (fiducia nei pacchetti).
-   - Se no: analisi della funzione nel driver ricostruito (solo nella macchina della prova, mai pubblicando codice
-     Apple) o altri controlli a runtime.
+1. **Metal, prova da fare (A):** NUC8 con `hml-igd.c` corretto (unità di calcolo, § 3.4c).
+2. **Metal fase 2b** (§ 3.4c): `initializeDevice:sharedRef:` rifiuta perché il simulatore dichiara 0 unità di calcolo.
    - Quando il dispositivo nasce: togliere fix39/fix65 (`metal=si`), contare comandi 3D e client IGAccel.
    Gli appunti di `metal/adapter` di hao servono qui.
 3. **Driver Intel nella guida della live:** scritto sul ramo `guida/driver-intel` (§ 3.3). Resta:
@@ -467,7 +479,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | --- | --- | --- | --- |
 | 22/12 14:41 | A | Metal fase 2b: perché `initializeDevice:sharedRef:` rifiuta (§ 3.4c) | run `51085250581`, `main` |
 | 22/12 14:47 | B | Driver Intel nella guida (§ 3.3 e 5.3): `guide.py`, `hmlanathema.py`, `hwprobe/igpu.py`, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`, `scripts/03-configure-autostart.sh` | ramo `guida/driver-intel` (432eb14), run `51089600192` (`build-iso`): **riuscito**, test su Linux e ISO costruita; mancano l'unione con `main` e in `prossima-versione`, e la prova nel simulatore |
-| 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **In corso:** chi calcola quel campo nel kext `AppleIntelKBLGraphics` (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; ora run `51103024731` (licenza accettata dal proprietario) |
+| 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
 | 22/12 15:00 | A | stessa diagnosi Metal sulla HD 530 (presa D), per confronto con il NUC8 | run `51089649322` |
 
 **Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
