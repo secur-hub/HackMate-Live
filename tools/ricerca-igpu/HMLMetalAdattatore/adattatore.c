@@ -11,6 +11,7 @@
  */
 /* Niente intestazioni di sistema: si compila su Linux per macOS. */
 typedef __UINT64_TYPE__ uint64_t;
+typedef __UINT32_TYPE__ uint32_t;
 typedef __INTPTR_TYPE__ intptr_t;
 typedef __PTRDIFF_TYPE__ ptrdiff_t;
 typedef __SIZE_TYPE__ size_t;
@@ -72,6 +73,9 @@ extern ptrdiff_t ivar_getOffset(Ivar);
 extern void _dyld_register_func_for_add_image(void (*)(const void *, intptr_t));
 extern IMP method_getImplementation(void *);
 extern IMP method_setImplementation(void *, IMP);
+static int ascolto, righe_ascolto;
+static int nome_uguale(const char *, const char *);
+static int fd_console;
 
 static const char *const RENDER[] = {
 	"setVertexGlobalConstantsBase:", "setVertexGlobalConstantsSize:",
@@ -193,9 +197,18 @@ static void trappole(void)
 
 static int pronto;
 
+extern int dladdr(const void *, void *);
 static void prova(const void *mh, intptr_t slide)
 {
-	(void)mh, (void)slide;
+	(void)slide;
+	if (ascolto && mh && fd_console >= 0) {
+		struct { const char *fname; void *fbase; const char *sname; void *saddr; } info;
+		const char *nome = getprogname();
+		if (nome && nome_uguale(nome, "MTLCompilerService") && dladdr(mh, &info) && info.fname &&
+		    (strstr(info.fname, "Intel") || strstr(info.fname, "igc") || strstr(info.fname, "MTLCompiler") ||
+		     strstr(info.fname, "GPUCompiler") || strstr(info.fname, "LLVM") || strstr(info.fname, "llvm")))
+			scrivi("  caricata nel compilatore: ", info.fname, "");
+	}
 	trappole();
 	if (pronto)
 		return;
@@ -253,7 +266,6 @@ extern kern_return_t IOConnectCallStructMethod(unsigned int, unsigned int, const
 extern void *IORegistryEntryCreateCFProperty(unsigned int, void *, void *, unsigned int);
 extern void *IORegistryEntrySearchCFProperty(unsigned int, const char *, void *, void *, unsigned int);
 
-static int ascolto, righe_ascolto;
 
 static const char *esa(uint64_t v, char *buf)
 {
@@ -569,6 +581,22 @@ static void *my_CFPreferencesCopyAppValue(void *k, void *app)
 	return r;
 }
 
+/* interruzioni con un motivo scritto (dyld, libobjc, Metal li usano) */
+extern void abort_with_reason(uint32_t, uint64_t, const char *, uint64_t);
+extern void abort_with_payload(uint32_t, uint64_t, void *, uint32_t, const char *, uint64_t);
+static void my_abort_with_reason(uint32_t ns, uint64_t code, const char *motivo, uint64_t fl)
+{
+	char b1[20];
+	scrivi("abort_with_reason ", esa(code, b1), motivo ? motivo : "");
+	abort_with_reason(ns, code, motivo, fl);
+}
+static void my_abort_with_payload(uint32_t ns, uint64_t code, void *pl, uint32_t n, const char *motivo, uint64_t fl)
+{
+	char b1[20];
+	scrivi("abort_with_payload ", esa(code, b1), motivo ? motivo : "");
+	abort_with_payload(ns, code, pl, n, motivo, fl);
+}
+
 #define INTERPONI(nuova, vecchia) \
 	__attribute__((used)) static const struct { const void *n, *v; } interponi_##vecchia \
 		__attribute__((section("__DATA,__interpose"))) = {(const void *)&nuova, (const void *)&vecchia};
@@ -594,6 +622,8 @@ INTERPONI(my_IORegistryEntryFromPath, IORegistryEntryFromPath)
 INTERPONI(my_IOServiceGetMatchingServices, IOServiceGetMatchingServices)
 INTERPONI(my_CFBundleGetBundleWithIdentifier, CFBundleGetBundleWithIdentifier)
 INTERPONI(my_CFPreferencesCopyAppValue, CFPreferencesCopyAppValue)
+INTERPONI(my_abort_with_reason, abort_with_reason)
+INTERPONI(my_abort_with_payload, abort_with_payload)
 
 /* ---- Risultato di ogni livello di initWithAcceleratorPort: (driver Intel e classi di Metal sopra) ------------- */
 extern Class class_getSuperclass(Class);
@@ -842,9 +872,46 @@ static void *diagnosi(void *x)
 	return 0;
 }
 
+/* Nel compilatore degli shader: tutto quello che carica e, se cade, segnale e pila */
+extern void *signal(int, void (*)(int));
+extern int backtrace(void **, int);
+extern void backtrace_symbols_fd(void *const *, int, int);
+extern int raise(int);
+static void caduta(int sig)
+{
+	char b1[12];
+	void *pila[64];
+	scrivi("SEGNALE ", numero(sig, b1), " nel processo: pila qui sotto");
+	int n = backtrace(pila, 64);
+	if (fd_console >= 0)
+		backtrace_symbols_fd(pila, n, fd_console);
+	signal(sig, 0);
+	raise(sig);
+}
+static int nome_uguale(const char *a, const char *b)
+{
+	while (*a && *a == *b) a++, b++;
+	return *a == *b;
+}
+
 __attribute__((constructor)) static void avvio(void)
 {
 	char t[16];
+	const char *nome = getprogname();
+	if (nome && nome_uguale(nome, "MTLCompilerService")) {
+		scrivi("adattatore caricato nel compilatore degli shader", "", "");
+		int segnali[] = {4, 5, 6, 8, 10, 11, 12};
+		for (int i = 0; i < 7; i++)
+			signal(segnali[i], caduta);
+		righe_ascolto = 0;
+		ascolto = 1; /* qui si registra tutto, dall'inizio */
+		_dyld_register_func_for_add_image(prova);
+		return;
+	}
+	if (!nome || !nome_uguale(nome, "WindowServer")) {
+		_dyld_register_func_for_add_image(prova);
+		return;
+	}
 	pthread_create(t, 0, diagnosi, 0);
 	/* Chiamata subito per ogni libreria già caricata, poi per ogni nuova. */
 	_dyld_register_func_for_add_image(prova);

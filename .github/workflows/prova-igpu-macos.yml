@@ -211,7 +211,7 @@ jobs:
             case "$METAL" in si-con-fix39) fix39= ;; diagnosi) fix39=; fix65= ;; esac
             sudo python3 -I tools/ricerca-igpu/metal-installa.py --am /work/metal/anathema-media --img /work/usb.raw \
               --radice /work/metal/radice $fix39 $fix65 --inserisci /usr/lib/HMLMetalAdattatore.dylib \
-              $([ "$METAL" = diagnosi ] && echo "--stderr-console --ambiente OS_ACTIVITY_DT_MODE=1")
+              $([ "$METAL" = diagnosi ] && echo "--stderr-console --ambiente OS_ACTIVITY_DT_MODE=1 --xpc-ambiente /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib")
             sudo rm -rf /work/metal/tahoe /work/metal/anathema/target /work/metal/aot-target
           fi
           sudo rm -rf /work/m27/deb /work/kci/kdk /work/kci/src/target
@@ -286,6 +286,8 @@ jobs:
             grep -aiE "IGAccel|IOAccel.*(Device|Queue|Context|Shared|Memory)|MTL|Metal|HMLMetal|libigdmd|libigc|GPUCompiler|MTLCompiler|WindowServer.*(GPU|accel)" serial.log | awk '!s[$0]++' | head -120
             echo "== Metal: messaggi di WindowServer su Metal e sul driver Intel"
             grep -aiE "MTLIG|IGAccel|MTLIOAccel|IOAccel|Metal|igdmd|AppleIntelKBL|accelerator" serial.log | grep -v "^HMLMetal" | awk '!s[$0]++' | cut -c1-300 | head -80
+            echo "== Metal: dentro il compilatore degli shader (MTLCompilerService)"
+            grep -a "HMLMetal\[MTLCompilerService\]\|^[0-9]\+ \+[A-Za-z_.+-]\+ \+0x" serial.log | awk '!s[$0]++' | cut -c1-300 | head -120
             echo "== Metal: arresti anomali dei programmi"; grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)" serial.log | awk '!s[$0]++' | cut -c1-600 | head -30
             echo "== Metal: lavoro del motore 3D (dal simulatore)"; grep -a "hml-igd: gt lavori\|hml-igd: gt: " igd.log | awk '!s[$0]++' | tail -40 || true
           fi
