@@ -768,11 +768,11 @@ class AnathemaScreen(StepScreen):
                           self._steps_text(prog), ""]
             lines += [
                 f"{s.badge('ok')} " + L("[b]Area di lavoro pronta.[/b]", "[b]Work area ready.[/b]"),
-                L("La costruzione scarica da Apple macOS 27.3 beta (circa 19 GB) e le intestazioni dell'SDK di "
+                L("La costruzione scarica da Apple macOS 27.3 (circa 19 GB) e le intestazioni dell'SDK di "
                   "macOS. Le loro licenze le devi accettare tu: quella della beta chiede riservatezza, quella "
                   "dell'SDK di norma ne consente l'uso solo su computer Apple. Se le hai lette e le accetti, "
                   "scrivi AGREE qui sotto.",
-                  "The build downloads from Apple macOS 27.3 beta (about 19 GB) and the macOS SDK headers. You "
+                  "The build downloads from Apple macOS 27.3 (about 19 GB) and the macOS SDK headers. You "
                   "must accept their licenses yourself: the beta's asks for confidentiality, the SDK's normally "
                   "allows its use on Apple computers only. If you have read and accept them, type AGREE below."),
                 L("Poi ci vogliono ore. Il computer deve restare acceso e collegato a Internet.",

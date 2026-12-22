@@ -10,7 +10,7 @@ strada sperimentale che lavora sul disco fisso.
     `anathema-media`, `anathema-kextld`, `m27aot`, `m27src` (con `liblzraven` alla versione che
     indica il progetto), il caricatore UEFI e gli oggetti di runtime del ricompilatore senza SDK
     Apple (`--sdkfree`, che il progetto dichiara identici a quelli fatti su Mac). Nessun file Apple.
-  - `completa`: in più scarica da Apple macOS 27.3 beta (26C5056a) e le intestazioni dell'SDK di
+  - `completa`: in più scarica da Apple macOS 27.3 (26C62, con il KDK 26C60) e le intestazioni dell'SDK di
     macOS, esegue i passi Linux della pipeline ufficiale (05, 20, 30, 40, 50, 81, 82, 70) e avvia
     il risultato in QEMU (passo 90). Richiede `LICENZE_APPLE=AGREE`, cioè che chi la avvia abbia
     letto e accettato le licenze Apple, e circa 100 GB su `/work`.

@@ -426,7 +426,7 @@ Come procede:
    scrivere: la guida lo dice e spiega come fare.
 2. **Strumenti.** Dentro quel file la live installa un piccolo Alpine con i
    pacchetti ufficiali e scarica il codice di Anathema a una versione fissata.
-3. **Licenze Apple.** La costruzione scarica da Apple macOS 27.3 beta e le
+3. **Licenze Apple.** La costruzione scarica da Apple macOS 27.3 e le
    intestazioni dell'SDK di macOS: le loro licenze le accetti tu, scrivendo
    AGREE. Quella della beta chiede riservatezza; quella dell'SDK di norma ne
    consente l'uso solo su computer Apple.

@@ -10,7 +10,7 @@ formattare né ridimensionare nulla:
   clang, Python e Rust (pacchetti firmati di Alpine) e la cartella di lavoro;
 * lì esegue ``anathema/costruisci-in-alpine.sh``, lo stesso script che la CI
   di GitHub prova: compila gli strumenti di Anathema dal codice ufficiale a una
-  versione fissata, scarica da Apple macOS 27.3 beta (solo dopo che l'utente ha
+  versione fissata, scarica da Apple macOS 27.3 (solo dopo che l'utente ha
   scritto AGREE) e costruisce disco e caricatore;
 * alla fine scrive il disco costruito su un disco USB da almeno 40 GB, che
   avvia macOS 27 da lì;
@@ -40,7 +40,7 @@ from pathlib import Path
 import hmlsys as hs
 from hmli18n import L
 
-ANATHEMA_REV = "b2e6c1d280551fd15cf06b167862e342ffa04d5a"   # come in .github/workflows/anathema-prova.yml
+ANATHEMA_REV = "9a5310c95e9ec7d8efaacf913426f472496748a1"   # come in .github/workflows/anathema-prova.yml
 ANATHEMA_REPO = "https://github.com/summythq/anathema"
 AREA_DIR = "HackMate-Live-Anathema"
 AREA_FILE = "officina.img"

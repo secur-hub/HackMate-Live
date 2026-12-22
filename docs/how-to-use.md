@@ -426,7 +426,7 @@ How it goes:
    the guide says so and explains what to do.
 2. **Tools.** Inside that file the live system installs a small Alpine with
    the official packages and downloads Anathema's source at a fixed version.
-3. **Apple licenses.** The build downloads from Apple macOS 27.3 beta and the
+3. **Apple licenses.** The build downloads from Apple macOS 27.3 and the
    macOS SDK headers: you accept their licenses yourself by typing AGREE. The
    beta's asks for confidentiality; the SDK's normally allows its use on Apple
    computers only.
