@@ -1,0 +1,14 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos ]
+install-name:    '/usr/lib/libSystem.B.dylib'
+current-version: 1351
+exports:
+  - targets:     [ x86_64-macos ]
+    symbols:     [ _strlen, _memcpy, _write, __dyld_register_func_for_add_image, dyld_stub_binder, _open, _sleep,
+                   _getprogname, _dlopen, _dlsym, _dlerror, _pthread_create, _strstr,
+                   __dyld_image_count, __dyld_get_image_name, __os_log_impl,
+                   __os_log_error_impl, __os_log_fault_impl, _getpid, _read, _close, _unlink,
+                   _sysctlbyname, _sysctl, _getenv, _gpu_bundle_find_trusted,
+                   _gpu_bundle_is_path_trusted ]
+...

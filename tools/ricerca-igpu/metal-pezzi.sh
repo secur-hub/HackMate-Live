@@ -1,0 +1,77 @@
+#!/bin/bash
+# Metal, fase 2b: prepara i pezzi Metal Intel da mettere nel disco di macOS 27 (metal-installa.py).
+#   - anathema-media (con la parte cryptex-x86) e m27aot (che firma ad hoc), alla versione ANATHEMA_REV;
+#   - da Tahoe 26.7.3: i pacchetti AppleIntelKBLGraphicsMTLDriver e AppleIntelGraphicsShared e la cache x86_64h;
+#   - il driver Metal ricostruito dalla cache con cache-dylib di hao (commit e impronte fissati), firmato ad hoc;
+#   - HMLMetalAdattatore (i 12 metodi tolti in macOS 27).
+# Risultato: $W/metal/radice (percorsi come nel disco) e $W/metal/anathema-media. Sono file di Apple: restano nella
+# macchina della prova, mai pubblicati. Va lanciato dalla cartella del repository, con LICENZE_APPLE=AGREE.
+# Variabili: ANATHEMA_REV, HAO_REV, HAO_SHA_CACHE_DYLIB, HAO_SHA_DSC, W (predefinita /work).
+set -euo pipefail
+[ "${LICENZE_APPLE:-}" = AGREE ] || { echo "serve LICENZE_APPLE=AGREE"; exit 1; }
+REPO=$PWD
+W=${W:-/work}; R=$W/metal; mkdir -p "$R"
+log() { echo "== $*"; }
+
+log "anathema-media e m27aot ($ANATHEMA_REV)"
+if [ ! -x "$R/anathema/target/release/anathema-media" ]; then
+	rm -rf "$R/anathema"; git init -q "$R/anathema"
+	git -C "$R/anathema" remote add origin https://github.com/summythq/anathema
+	git -C "$R/anathema" fetch -q --depth 1 origin "$ANATHEMA_REV"; git -C "$R/anathema" checkout -q FETCH_HEAD
+	git -C "$R/anathema" apply "$REPO/tools/ricerca-igpu/anathema-media-x86.patch"
+	(cd "$R/anathema" && cargo build -q --release -p anathema-media)
+fi
+AM=$R/anathema/target/release/anathema-media
+M27AOT=$R/aot-target/release/m27aot
+[ -x "$M27AOT" ] || (cd "$R/anathema/tools/m27/aot" && CARGO_TARGET_DIR=$R/aot-target cargo build -q --release)
+cp "$AM" "$R/anathema-media"
+
+log "Tahoe 26.7.3: pacchetti Intel e cache x86_64h"
+P=$R/anathema/tools/m27/r273/pipeline
+python3 -I "$P/fetch_apple.py" 25G342 --dest "$R/licenze" --license-only >/dev/null
+URL=$(python3 -c "import sys; sys.path.insert(0, '$P'); import fetch_apple as f; print(f.find_product('25G342')[1])")
+if [ ! -d "$R/tahoe/system/System/Library/Extensions/AppleIntelKBLGraphicsMTLDriver.bundle" ]; then
+	"$AM" m27-extract "$URL" --out "$R/tahoe" --work "$R/tahoe-lavoro" --parts system,cryptex-x86 \
+		--filter System/Library/Extensions 2>&1 | grep -vE '^\s*[0-9.]+%' | tail -6
+	rm -rf "$R/tahoe-lavoro"
+fi
+C=$R/tahoe/cryptex-x86/System/Library/dyld
+ARCH=x86_64h; [ -f "$C/dyld_shared_cache_x86_64h" ] || ARCH=x86_64
+
+log "cache-dylib di hao ($HAO_REV)"
+if [ ! -f "$R/hao/release/host-tools/cache-dylib/cache_dylib.py" ]; then
+	rm -rf "$R/hao"; git init -q "$R/hao"
+	git -C "$R/hao" remote add origin https://github.com/lythka/hao
+	git -C "$R/hao" config core.sparseCheckout true
+	echo release/host-tools/cache-dylib/ > "$R/hao/.git/info/sparse-checkout"
+	git -C "$R/hao" fetch -q --depth 1 origin "$HAO_REV"; git -C "$R/hao" checkout -q FETCH_HEAD
+fi
+T=$R/hao/release/host-tools/cache-dylib
+echo "$HAO_SHA_CACHE_DYLIB  $T/cache_dylib.py" | sha256sum -c - >/dev/null
+echo "$HAO_SHA_DSC  $T/dsc.py" | sha256sum -c - >/dev/null
+DRV=AppleIntelKBLGraphicsMTLDriver
+python3 -I "$T/cache_dylib.py" extract "$C" "$ARCH" \
+	"/System/Library/Extensions/$DRV.bundle/Contents/MacOS/$DRV" "$R/$DRV.dylib" --report "$R/$DRV.json" | tail -4
+
+log "funzioni che il driver Metal usa dalle librerie di sistema (solo i nomi)"
+python3 -I -c "
+import json, sys
+r = json.load(open(sys.argv[1]))
+for lib, nomi in r['binds'].items():
+    if any(k in lib for k in ('IOAccelerator', 'IOKit', 'IOSurface', 'libSystem', 'CoreFoundation')):
+        print(f'  {lib.rsplit(\"/\", 1)[-1]}: ' + ', '.join(nomi))
+" "$R/$DRV.json" | cut -c1-3000
+
+log "radice dei pezzi"
+E=$R/radice/System/Library/Extensions
+rm -rf "$R/radice"; mkdir -p "$E" "$R/radice/usr/lib"
+for b in "$DRV.bundle" AppleIntelGraphicsShared.bundle; do
+	cp -a "$R/tahoe/system/System/Library/Extensions/$b" "$E/"
+done
+install -m 755 "$R/$DRV.dylib" "$E/$DRV.bundle/Contents/MacOS/$DRV"
+# la firma del pacchetto copre l'eseguibile di Tahoe, che qui non c'è più: si toglie, l'eseguibile nuovo è firmato
+# ad hoc da solo (come fanno gli strumenti di Anathema per i programmi ricompilati)
+rm -rf "$E/$DRV.bundle/Contents/_CodeSignature"
+"$M27AOT" --sign "$E/$DRV.bundle/Contents/MacOS/$DRV" --ident "com.apple.driver.$DRV"
+"$REPO/tools/ricerca-igpu/HMLMetalAdattatore/build.sh" "$R/radice/usr/lib"
+(cd "$R/radice" && find . -type f -printf '%s\t%p\n' | sort -k2)

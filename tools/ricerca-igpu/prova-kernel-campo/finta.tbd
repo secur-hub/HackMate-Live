@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/usr/lib/libfinta.dylib'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [ _memcpy, _popcount32, _usa, _memset, _memset_pattern16, _bzero, ___bzero, __ZTVN10__cxxabiv117__class_type_infoE, dyld_stub_binder ]
+...

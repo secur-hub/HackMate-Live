@@ -1,6 +1,6 @@
 # Stato dei lavori (passaggio di consegne)
 
-Aggiornato al 21 dicembre 2026. Questo file serve a chi riprende il lavoro su HackMate-Live in un'altra sessione:
+Aggiornato al 22 dicembre 2026. Questo file serve a chi riprende il lavoro su HackMate-Live in un'altra sessione:
 dentro c'è tutto quello che è stato fatto, come, dove sta e cosa resta. Va letto per intero prima di toccare il
 repository. Chi lavora qui lo aggiorna quando chiude un pezzo di lavoro.
 
@@ -169,6 +169,26 @@ La rete Intel (I217/I218/I219 e 82574L) funziona con `M27_NET=1` (AnathemaGbE di
 - Il risultato va in `doc["hdmi_outputs"]` e nel rapporto. Traduzioni in `i18n_en.py`, 5 test in
   `tests/test_hwprobe_igpu.py`.
 
+**Driver Intel nella guida (22/12, ramo `guida/driver-intel`, da `prossima-versione`):** scritto, **mai eseguito per
+intero** (né ISO, né simulatore, né PC vero).
+- Pulsante «Driver Intel» nella schermata di Anathema (`guide.py`) quando macOS 27 è pronto e la grafica è conosciuta:
+  aggiungi i driver, aggiungi anche la rete, oppure togli. Vuole AGREE.
+- `hwprobe/igpu.py`, `tahoe_driver()`:
+  - 3EA5 non portatile → `cfl`, piattaforma del driver (provato nel simulatore);
+  - 1912 da fisso → `skl`, 59120000, HDMI da `hdmi_outputs` (provato nel simulatore); 5912 uguale, mai provato;
+  - portatili 5916, 1916, 191B, 191E, 1926, 1927 → `skl`, 59160000, senza HDMI: **mai provati**, la guida lo dice.
+- `hmlanathema.py`: `intel_plan`, `intel_state`, `start_intel` (vuole 12 GB liberi nell'area: è una stima),
+  `remove_intel`.
+- `costruisci-in-alpine.sh intel` lancia `chiavetta-intel.sh`, che resta in `tools/ricerca-igpu` con `HMLGraficaIntel`:
+  `scripts/03-configure-autostart.sh` li copia nella ISO. Una modifica lì vale per la live e per `prova-igpu-macos`.
+- `chiavetta-intel.sh` ora si può fermare e riprendere (segni `.fatto-*` in `/work/kci`), riusa il KDK di macOS 27 di
+  una costruzione completa e accetta `HML_RICERCA`.
+- Rete: con la beta1 `M27_NET=1` compila **AnathemaEM**, non più AnathemaGbE (che ora vuole `M27_NET_GBE=1`). Copre
+  anche I210, I211, I350, 82576; l'elenco è `ETHERNET_EM` in `igpu.py`.
+- Prove su Windows: 19 test nuovi verdi. Gli altri errori sono gli stessi del codice di partenza e dipendono da
+  Windows; la suite completa va eseguita su Linux.
+- Su Windows non lanciare `test_hmlanathema.Area`: crea un file vero da 110 GB.
+
 **Workflow `prova-igpu-macos.yml`**, input:
 - `licenze_apple`, `copia_da` (49830567687), `minuti`;
 - `lspcon`, `schermo`, `argomenti`, `traccia` (no/schermo/gt/tutto);
@@ -230,6 +250,111 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
   WindowServer).
 - Non ci servono la loro strada OCLP con MetalOld, il loro traduttore ARM e il loro installatore.
 
+### 3.4b Metal, aggiornamento del 22/12
+
+- Rebase dei driver Metal ricostruiti: il nostro lettore (`leggi_rebase` in `metal-taglio.py`) trova tutte le 12.001
+  voci dentro un segmento e una sezione. L'errore di llvm-objdump riguarda solo un `SET_SEGMENT_AND_OFFSET` intermedio:
+  per dyld il file è valido. Accessi RIP-relativi fuori dalla libreria: 1-2 su 10.000 nei driver Metal.
+- **Fase 2b preparata:**
+  - `HMLMetalAdattatore/` (C, compilato su Linux con clang e lld, stub .tbd) rimette i 12 metodi;
+  - `metal-pezzi.sh` prepara driver ricostruito, firmato ad hoc con m27aot, AppleIntelGraphicsShared e adattatore;
+  - `metal-installa.py` li scrive nel disco della copia con `anathema-media apfs-edit` (beta1), toglie fix39
+    (useIOP) e fix65 (variabili CA_*) e aggiunge `DYLD_INSERT_LIBRARIES` a WindowServer;
+  - nel workflow `prova-igpu-macos` c'è l'opzione `metal` (`no` / `si` / `si-con-fix39` / `diagnosi`).
+    `diagnosi` lascia fix39 e fix65 (WindowServer disegna come sempre) e l'adattatore fa solo la diagnosi.
+
+### 3.4c Metal, prove nel simulatore del 22/12 (NUC8, copia beta1)
+
+| Run | Cosa | Risultato |
+| --- | --- | --- |
+| `50962669381` | `metal=si` | pezzi scritti nel disco senza errori; CoreDisplay: `MTLDevice: 0x0`; WindowServer si ferma (senza Metal e senza fix39); schermo nero |
+| `50974871135` | `diagnosi` | adattatore caricato in WindowServer, 12 metodi aggiunti; **`dlopen` del driver Metal ricostruito riuscito**; `MetalPluginName = AppleIntelKBLGraphicsMTLDriver`; **Metal vede 0 dispositivi** |
+| `50983489658` | classi e creazione a mano | 36 classi nel driver; `[MTLIGAccelDevice initWithAcceleratorPort:]` restituisce **nil** (la classe dei contatori si crea) |
+| `50993564681` | chiamate a IOKit | connessioni tipo 5 e 6 aperte; 9 comandi, uno solo rifiutato (selettore 9, 16 byte, errore 1); cercate `AAPL,slot-name` e `built-in` (assenti) |
+| `51004025198` | ogni livello di init | `MTLIOAccelDevice` (Metal di macOS 27) → oggetto; `MTLIGAccelDevice` (driver Intel) → nil; os_log mandato sulla console: non esce |
+| `51014618879` | librerie, funzioni, file | nessun `dlopen`, `dlsym` o `open` fallito; libigdmd non viene caricata in questa fase |
+| `51025673596` | `HMLGraficaIntel` mette `built-in` e `AAPL,slot-name`; os_log intercettato | `AAPL,slot-name` ora trovata, poi cerca `IOPCIExpressLinkStatus` (assente); ancora nil; nessun os_log dal driver |
+| `51039410879` | messaggi Objective-C (`instrumentObjcMessageSends`) | **fallisce `-[MTLIGAccelDevice initializeDevice:sharedRef:]`**, dopo `lazyInitialize` e la memoria condivisa; poi `dealloc`/`terminateDevice` |
+| `51053701059` | contenuto dei comandi (esadecimale) | il comando rifiutato (9) è `"Metal"` (Metal di 27 che si annuncia, il kernel di Tahoe non lo conosce; non blocca); il selettore 0xb dà 92 byte con 8086:3EA5; l'ultimo comando (0xa, 187 byte, `IOProviderClass`) riesce; poi il driver si ferma senza altre chiamate al kernel |
+| `51067679671` | letture `sysctl`/`getenv` e funzioni di sistema usate dal driver | nessun `sysctl` (l'ipotesi del processore AMD cade); solo `getenv MTL_*`. Il driver usa anche `gpu_bundle_find_trusted`/`gpu_bundle_is_path_trusted`, `IORegistryEntryCreateCFProperties`, `CFBundleGetBundleWithIdentifier`, `CFPreferencesCopyAppValue` |
+| `51085250581` | queste ultime funzioni (fiducia nei pacchetti grafici, preferenze, registro in blocco) | **in corso**. Ipotesi: il driver ricostruito o i file di Tahoe non risultano «fidati» |
+| `51109293717` (B) | `diagnosi` con `hml-igd.c` corretto (48 unità di calcolo) | **il dispositivo Metal nasce**: `MTLIGAccelDevice` → oggetto, Metal vede 1 dispositivo. Nuovo blocco: va in crash `MTLCompilerService` (il compilatore degli shader), WindowServer si arresta, schermo nero (sotto) |
+
+Conclusione per ora: il driver Metal ricostruito si carica e, con il simulatore corretto, **Metal di macOS 27 accetta la
+scheda**. Il rifiuto di prima veniva da un campo a zero nelle capacità della scheda. Ora si ferma al compilatore degli
+shader (vedi sotto).
+
+**Analisi a tavolino (sessione B, 22/12):** `metal-analisi.py` elenca le funzioni chiamate da un metodo del driver
+ricostruito e i «bivi decisivi», cioè le condizioni in cui restituisce solo 0 (10 prove su un driver finto nostro, verdi).
+**Run `51092888990` (driver vero, riuscito):** `initializeDevice:sharedRef:` può restituire 0 solo in 8 punti:
+
+| Punto | Restituisce 0 se | Nel simulatore (run `51053701059`) |
+| --- | --- | --- |
+| +0x129 | `IOAccelDeviceGetConnect` dà 0 | escluso: la chiamata dopo parte |
+| +0x15d | `IOConnectCallStructMethod` fallisce (selettore 0xb) | escluso: riesce |
+| +0x1da | `IOConnectCallMethod` fallisce (selettore 0xa, 187 byte) | escluso: riesce |
+| +0x1ff | il campo +0x38 di `hwCaps` (risposta al selettore 0xb) è 0 | escluso: vale 6 |
+| **+0x209** | **il campo +0x14 di `hwCaps` (risposta al selettore 0xb) è 0** | **è questo: vale 0** |
+| +0x255 | `MTLIGCommonCounterManager::Init` dà 0 | escluso: restituisce sempre 1 |
+| +0x26f | la chiamata al kernel successiva fallisce | escluso: non parte mai |
+| +0x7ba | un valore è diverso da 0xd | escluso: viene dopo |
+
+**Causa trovata (run `51098294301`, analisi breve):** il kernel riempie `MTLIGAccelDevice.hwCaps` (92 byte, selettore 0xb) e il
+driver Metal rifiuta se il campo **+0x14** o il +0x38 è zero. Nel simulatore la risposta è (parole da 4 byte):
+`1, 0, 3ea58086, 0, 2, `**`0`**`, c, 150, 150, 150, 150, 180, 0, 0, 6, 2...`: il +0x14 è la sesta parola, zero. Non c'entrano
+la fiducia nei pacchetti (`gpu_bundle_*`), le preferenze o i file.
+
+**Che cos'è il campo +0x14 (sessione B, run `51103024731`…`51107540830` di `prova-kernel-campo`, sul kext vero):** è il
+**numero di unità di calcolo (EU) della scheda**. Il giro nel kext `AppleIntelKBLGraphics` di Tahoe:
+- `IGAccelDevice::get_hw_caps` (selettore 0xb) copia 92 byte da `IntelAccelerator`+0x10e8: hwCaps+0x14 è quindi il campo
+  `IntelAccelerator`+0x10fc, lo stesso che restituisce `IntelAccelerator::getEUCount`;
+- lo scrive solo `IntelAccelerator::getGPUInfo`: legge i registri **0xA260, 0xA264, 0xA268** (uno per slice), tiene i 24
+  bit bassi di ognuno, **conta i bit a 1** e somma. Le slice lette sono `IntelAccelerator`+0x1390: 2 o 3 per le schede di
+  livello 2 e 3 (hwCaps+0x10), altrimenti 1;
+- hwCaps+0x30 e +0x34 (anch'essi 0 nel simulatore) sono due frequenze dal registro 0x145998: byte basso e terzo byte, per 50
+  (MHz). Il driver Metal non li controlla per rifiutare.
+
+`hml-igd.c` non prevedeva quei tre registri e rispondeva 0: **0 unità, quindi Metal rifiuta. È un difetto del simulatore**;
+su un PC vero quei registri dovrebbero contenere le unità accese (non verificato su hardware).
+**Corretto in `hml-igd.c`:** 0xA260/64/68 danno 48 unità alla 655 (2 slice da 24) e 24 alla HD 530, come i fusibili
+0x9120/0x9134 che già fingeva. **Provato con
+QEMU intero e macOS (run `51109293717`): funziona.** 0x145998 è ancora a 0 e non impedisce al dispositivo di nascere.
+
+**Nuovo blocco: il compilatore degli shader (run `51109293717`, 22/12).** Che cosa si vede nel registro seriale:
+- risposta al selettore 0xb: sesta parola `30000000` (48); `initWithAcceleratorPort:` di `MTLIGAccelDevice` → oggetto;
+  `MTLCopyAllDevices` → 1; CoreDisplay ha un `MTLDevice` vero (prima 0x0);
+- ora WindowServer disegna con Metal **anche in `diagnosi`**, cioè con fix39 e fix65 al loro posto;
+- al primo disegno `MTLCompilerService` va in crash 4 volte di fila (processi 176-179) e WindowServer si arresta (SIGABRT)
+  in `CA::OGL::MetalContext::create_pipeline_state`, col messaggio «Compilation failed due to an interrupted connection:
+  XPC_ERROR_CONNECTION_INTER…»;
+- WindowServer riparte, ma la nuova diagnosi si ferma dopo `IOClass = IntelAccelerator`, prima di contare i dispositivi:
+  nessun altro suo messaggio o crash. Lo schermo resta nero fino alla fine (0% di punti accesi; nella prova
+  `51085250581`, senza dispositivo Metal, era al 100%).
+
+**Non si sa ancora perché il compilatore va in crash:** il kernel dice solo «Too many corpses being created», senza segnale
+né pila. I simboli di `libigc` e `libMTLIGCCompilerPlugin` risultano tutti presenti in macOS 27 (`RISULTATI.md`), quindi
+una funzione mancante è poco probabile. Da guardare: firma o caricamento delle due librerie di Tahoe dentro
+`MTLCompilerService`, versione del formato degli shader, sandbox del servizio.
+
+Prossimi passi:
+- **capire il crash di `MTLCompilerService` (lo fa A, § 6).** Da WindowServer si vede solo «connessione interrotta»: uno
+  shader di prova compilato lì probabilmente darà lo stesso messaggio. Serve anche far uscire sulla console segnale, pila e messaggi di
+  dyld di quel processo, e leggere gli appunti di hao (`metal/adapter`) sul compilatore degli shader da reindirizzare;
+- **`metal=si` per ora non aggiunge niente:** WindowServer usa già Metal in `diagnosi`, quindi è probabile che si
+  fermi nello stesso punto;
+- la prova HD 530 `51089649322` (partita prima della correzione) conferma la causa: hwCaps+0x14 = 0, +0x38 = 3, dispositivo
+  nil. Con il simulatore corretto non è ancora stata ripetuta.
+
+`prova-metal-analisi.yml` e `prova-kernel-campo.yml` (con `run=51103024731`) ripetono le analisi in un paio di minuti dai
+pezzi già cifrati, senza scaricare da Apple.
+
+Strumenti della diagnosi, tutti in `HMLMetalAdattatore/adattatore.c` (attivi solo durante la creazione a mano del
+dispositivo, in un thread e poi sulla coda principale di WindowServer; tutto sulla console, cioè nel registro seriale):
+interposizione (`__DATA,__interpose`) di IOServiceOpen, IOConnectCall*Method (con i primi 64 byte), IORegistryEntry
+Create/SearchCFProperty, dlopen, dlsym, open, `_os_log_*_impl`, sysctl, sysctlbyname, getenv; avvolgimento di ogni
+livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto del workflow ha le sezioni
+«Metal: kernel e programmi», «Metal: messaggi di WindowServer», «Metal: arresti anomali dei programmi».
+
 ### 3.5 Passaggio ad Anathema v0.1.0-beta1 e macOS 27.3 definitivo
 
 - Versione vecchia fissata ovunque: `b2e6c1d280551fd15cf06b167862e342ffa04d5a`, con la copia personale 27.3 beta
@@ -244,7 +369,13 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
   - `costruisci-in-alpine.sh`, che applica le patch per versione e prende il KDK da `builds.conf`;
   - `anathema-prova.yml` con l'input `versione`.
 - Prima costruzione della copia beta1: run `50785471793`, fallito al passo 40 dopo 206 minuti. Da lì è nata la patch 04.
-- **Ricostruzione in corso: run `50842167900`.** Quando finisce:
+- **Copia beta1 fatta: run `50842167900`** (tutti i passi OK, compreso 90-boot; risultato e programmi ricompilati
+  cifrati, 30 giorni). Passaggio fatto il 22/12: workflow su `main` (commit `5e04e05`), live su `prossima-versione`
+  (commit `78de10a`). La live riconosce solo le copie `anathema-risultato-9a5310c...`: va messa in Drive/Oracle la
+  copia nuova (`copia-su-drive` con `risultato-finale` e `copia_da=50842167900`, oppure `copia-su-oracle`).
+  Prove della grafica Intel sulla copia nuova, 22/12: **NUC8** (`50954368452`: LSPCON in PCON, immagine, rete con
+  DHCP e 49 connessioni, nessun panic) e **HD 530** presa D (`50954321836`: PlatformID 59120000, HDMI su D, immagine,
+  rete, nessun panic). I nostri driver funzionano con macOS 27.3 definitivo. Il vecchio elenco qui sotto è storico:
   1. controllare gli artifact cifrati; se la seconda parte va oltre il tempo, rilanciare con `riusa_programmi_da`;
   2. rifare le prove del simulatore con la nuova copia;
   3. poi cambiare `ANATHEMA_REV` **tutto insieme** e i `copia_da` predefiniti, in:
@@ -340,22 +471,17 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
 
 ## 5. Cosa resta da fare (in ordine di priorità)
 
-1. **Run in corso da controllare:**
-   - `50842167900`: copia beta1 (§ 3.5);
-   - (build ISO con i kext: fatta, vedi § 3.6;)
-   - (`50861482220`, Metal fase 2a: finito, vedi § 3.4.)
-2. **Metal fase 2**, dopo la 2a:
-   - chiudere i due punti aperti della fase 2a (§ 3.4);
-   - scrivere l'adattatore Objective-C per i 12 metodi;
-   - mettere i pezzi nel volume di sistema della copia;
-   - togliere fix39 e fix65 quando c'è la grafica Intel;
-   - provare nel simulatore: contare i comandi 3D e i client IGAccel.
-
+1. **Metal, compilatore degli shader** (§ 3.4c): il dispositivo ora nasce (run `51109293717`), ma `MTLCompilerService` va
+   in crash e WindowServer si arresta. Trovare perché.
+2. **Metal fase 2b**, dopo il punto 1: togliere fix39/fix65 (`metal=si`), contare comandi 3D e client IGAccel.
    Gli appunti di `metal/adapter` di hao servono qui.
-3. **Driver Intel nella guida della live:** varianti NUC8, Skylake da fisso e KBL da portatile (0x59160000, eDP da
-   provare nel simulatore), uscita HDMI automatica da `hdmi_outputs`, opzione rete (`M27_NET`).
-4. **Passaggio a beta1** (§ 3.5, punto 3).
-5. **Versione 1.10:** unita in `main` il 21/12. Il proprietario deve creare la release `v1.10` dal link. Le prossime
+3. **Driver Intel nella guida della live:** scritto sul ramo `guida/driver-intel` (§ 3.3). Resta:
+   - test su Linux e ISO (run `51089600192` in corso), poi unione in `prossima-versione`;
+   - una prova di `prova-igpu-macos` con il nuovo `chiavetta-intel.sh`, e una ISO di prova;
+   - KBL da portatile (0x59160000): aggiungere lo schermo eDP al simulatore e provarlo.
+4. **Passaggio a beta1: fatto il 22/12** (§ 3.5). Resta: mettere la copia nuova in Drive/Oracle prima di pubblicare
+   la prossima versione della live.
+5. **Versione 1.10:** unita in `main` il 21/12. La release `v1.10` è pubblicata. Le prossime
    modifiche alla live che lui chiede «per la prossima» vanno di nuovo su `prossima-versione`, ripartendo da `main`.
 6. **AMD (futuro):** prova di collegamento dei kext AMD con il `kcbuild` di Anathema, riusando lo strumento della
    parte Metal.
@@ -363,6 +489,43 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
 ---
 
 ## 6. Lavorare in due sessioni in parallelo
+
+### In lavorazione adesso
+
+Ogni sessione segna qui il lavoro che prende (una riga, con data e ora) e la toglie quando lo finisce. Prima di
+prendere un lavoro si controlla che nessuno lo abbia già segnato.
+
+| Da quando | Sessione | Lavoro | Run / ramo |
+| --- | --- | --- | --- |
+| 22/12 18:00 | A | Metal: con il simulatore corretto (run di B `51109293717`) **il dispositivo nasce** (CoreDisplay `MTLDevice` non nullo, `libigdmd` caricata); WindowServer si ferma in `CA::OGL::MetalContext::create_pipeline_state` (compilazione degli shader). A: l'adattatore compila uno shader minimo e scrive l'errore di Metal (run `51125568054`, NUC8, `diagnosi`) | `main`, `HMLMetalAdattatore/` |
+| 22/12 14:47 | B | Driver Intel nella guida (§ 3.3 e 5.3): `guide.py`, `hmlanathema.py`, `hwprobe/igpu.py`, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`, `scripts/03-configure-autostart.sh` | ramo `guida/driver-intel` (432eb14), run `51089600192` (`build-iso`): **riuscito**, test su Linux e ISO costruita; mancano l'unione con `main` e in `prossima-versione`, e la prova nel simulatore |
+| 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
+| 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
+
+**Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
+- A tiene `HMLMetalAdattatore/` e le prove nel simulatore (`prova-igpu-macos.yml`, opzione `metal`).
+- B, se vuole: **analisi a tavolino** di `-[MTLIGAccelDevice initializeDevice:sharedRef:]` nel driver ricostruito.
+  Nuovo `tools/ricerca-igpu/metal-analisi.py`, lanciato da `prova-metal-intel.yml`, che ora A non usa: dal driver
+  ricostruito con cache-dylib trova la funzione tramite i dati Objective-C e ne elenca solo funzioni chiamate (per
+  nome), selettori usati e punti di uscita con errore. **Nei rapporti solo nomi e numeri, mai codice Apple
+  disassemblato.** Indizi in § 3.4c: si ferma dopo il selettore 0xa (187 byte, riuscito), senza altre chiamate al
+  kernel; tra le funzioni importate ci sono `IORegistryEntryCreateCFProperties`, `CFBundleGetBundleWithIdentifier`,
+  `CFPreferencesCopyAppValue`, `gpu_bundle_find_trusted`, `gpu_bundle_is_path_trusted`.
+- Chi prende uno dei due lavori lo segna nella tabella.
+
+Nota di A per B (22/12): su `main`, per Metal, sono cambiati `tools/ricerca-igpu/HMLGraficaIntel/HMLGraficaIntel.cpp`
+(mette `built-in` e `AAPL,slot-name` sulla scheda in `probe`, commit `09f326c`), `.github/workflows/prova-igpu-macos.yml`
+(opzione `metal`, variabili `HAO_*`, passi «Metal: ...»), e i nuovi `metal-pezzi.sh`, `metal-installa.py`,
+`HMLMetalAdattatore/`. `chiavetta-intel.sh` su `main` non l'ho toccato. Prima di unire `guida/driver-intel` conviene
+unire `main` nel ramo.
+
+### Regole
+
+- **Prima di ogni nuovo lavoro** (un run, una modifica, un rilascio):
+  1. `git fetch` e `git pull --rebase`, poi rileggere questo file;
+  2. `git log origin/main origin/prossima-versione` per vedere i commit dell'altra sessione;
+  3. i workflow in corso: `gh api "repos/secur-hub/HackMate-Live/actions/runs?per_page=30" --jq '.workflow_runs[]|select(.status!="completed")|"\(.id) \(.name) \(.created_at)"'`;
+  4. segnare il lavoro nella tabella qui sopra, in un commit a sé, prima di cominciare.
 
 - Prima di iniziare: `git fetch` e `git log origin/main origin/prossima-versione`, per vedere cosa ha fatto l'altra
   sessione.

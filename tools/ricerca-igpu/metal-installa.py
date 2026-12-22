@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Metal, fase 2b: mette i pezzi Metal Intel nel disco di macOS 27 della copia, senza ricostruirlo, con
+`anathema-media apfs-edit` (Anathema v0.1.0-beta1), e toglie le due correzioni con cui Anathema fa disegnare
+WindowServer senza scheda grafica.
+
+    metal-installa.py --am ANATHEMA_MEDIA --img DISCO.raw --radice CARTELLA
+                      [--togli-fix39] [--togli-fix65] [--inserisci /usr/lib/HMLMetalAdattatore.dylib] [--prova]
+
+--radice  cartella che rispecchia i percorsi del disco (System/Library/Extensions/..., usr/lib/...): ogni cartella
+          che manca viene creata, ogni file viene scritto (proprietario root:wheel, permessi del file locale).
+--togli-fix39  toglie useIOP / useIOP_onIG = NO da Library/Preferences/com.apple.CoreDisplay.plist
+--togli-fix65  toglie le variabili CA_* dall'ambiente di WindowServer (LaunchDaemons/com.apple.WindowServer.plist)
+--inserisci    aggiunge DYLD_INSERT_LIBRARIES all'ambiente di WindowServer (l'adattatore dei 12 metodi)
+--ambiente K=V altre variabili per WindowServer (per esempio OS_ACTIVITY_DT_MODE=1: i messaggi di sistema anche
+               sullo stderr)
+--stderr-console  stdout e stderr di WindowServer sulla console (finiscono nel registro seriale della prova)
+--prova        non scrive niente (apfs-edit --dry-run)
+
+Tutte le modifiche sono una sola transazione di apfs-edit. Rapporto solo testo.
+"""
+import argparse
+import os
+import plistlib
+import subprocess
+import sys
+import tempfile
+
+WS = "System/Library/LaunchDaemons/com.apple.WindowServer.plist"
+CD = "Library/Preferences/com.apple.CoreDisplay.plist"
+CA = ("CA_DISABLE_DIRTY_REGIONS", "CA_DISABLE_BACKDROP_CACHE", "CA_DISABLE_WINDOW_FLATTENING",
+      "CA_DISABLE_OCCLUSION_CULLING", "CA_ALWAYS_RENDER")
+
+
+def ae(am, dove, *args, controlla=True):
+    r = subprocess.run([am, "apfs-edit", dove, *args], capture_output=True, text=True)
+    if controlla and r.returncode:
+        sys.exit(f"apfs-edit {' '.join(args[:3])}: {r.stderr.strip() or r.stdout.strip()}")
+    return r
+
+
+def trova_volume(am, img):
+    """IMAGE@pN della partizione con il volume di sistema modificabile (M27)."""
+    for n in range(1, 6):
+        r = ae(am, f"{img}@p{n}", controlla=False)
+        print(f"  partizione {n}: " + (r.stdout.strip().replace("\n", " | ") or r.stderr.strip()[:200]))
+        if r.returncode == 0 and "editable" in r.stdout and "M27" in r.stdout:
+            return f"{img}@p{n}"
+    sys.exit("nessun volume M27 modificabile nel disco")
+
+
+def esiste(am, dove, path):
+    return ae(am, dove, "--volume", "M27", "stat", path, controlla=False).returncode == 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--am", required=True)
+    ap.add_argument("--img", required=True)
+    ap.add_argument("--radice", required=True)
+    ap.add_argument("--togli-fix39", action="store_true")
+    ap.add_argument("--togli-fix65", action="store_true")
+    ap.add_argument("--inserisci", default="")
+    ap.add_argument("--prova", action="store_true")
+    ap.add_argument("--ambiente", action="append", default=[], help="K=V in più nell'ambiente di WindowServer")
+    ap.add_argument("--stderr-console", action="store_true", help="stdout e stderr di WindowServer su /dev/console")
+    A = ap.parse_args()
+
+    print("== Metal fase 2b: pezzi Intel nel disco di macOS 27")
+    dove = trova_volume(A.am, A.img)
+    ops, cartelle, file_ = [], 0, 0
+    for base, dirs, files in os.walk(A.radice):
+        dirs.sort()
+        rel = os.path.relpath(base, A.radice)
+        if rel != "." and not esiste(A.am, dove, "/" + rel):
+            ops += ["mkdir", "/" + rel, "--mode", "755", "--owner", "0:0"]
+            cartelle += 1
+        for f in sorted(files):
+            loc = os.path.join(base, f)
+            if os.path.islink(loc):
+                continue
+            dest = "/" + os.path.normpath(os.path.join(rel, f))
+            modo = "755" if os.stat(loc).st_mode & 0o111 else "644"
+            ops += ["put", dest, "--from", loc, "--mode", modo, "--owner", "0:0"]
+            file_ += 1
+    print(f"  dalla cartella dei pezzi: {cartelle} cartelle nuove, {file_} file")
+
+    tmp = tempfile.mkdtemp(prefix="hml-metal-")
+    # WindowServer: le variabili d'ambiente
+    ws = os.path.join(tmp, "ws.plist")
+    ae(A.am, dove, "--volume", "M27", "get", "/" + WS, "--out", ws)
+    with open(ws, "rb") as f:
+        d = plistlib.load(f)
+    env = d.get("EnvironmentVariables") or {}
+    print(f"  WindowServer, ambiente prima: {', '.join(sorted(env)) or '(vuoto)'}")
+    if A.togli_fix65:
+        for v in CA:
+            env.pop(v, None)
+    if A.inserisci:
+        prima = env.get("DYLD_INSERT_LIBRARIES", "")
+        env["DYLD_INSERT_LIBRARIES"] = A.inserisci if not prima else prima + ":" + A.inserisci
+    for kv in A.ambiente:
+        k, _, v = kv.partition("=")
+        env[k] = v
+    if A.stderr_console:
+        d["StandardErrorPath"] = "/dev/console"
+        d["StandardOutPath"] = "/dev/console"
+        print("  WindowServer: stdout e stderr sulla console")
+    if env:
+        d["EnvironmentVariables"] = env
+    else:
+        d.pop("EnvironmentVariables", None)
+    print(f"  WindowServer, ambiente dopo: {', '.join(sorted(env)) or '(vuoto)'}")
+    with open(ws, "wb") as f:
+        plistlib.dump(d, f, fmt=plistlib.FMT_XML)
+    ops += ["put", "/" + WS, "--from", ws, "--mode", "644", "--owner", "0:0"]
+
+    # CoreDisplay: useIOP
+    if A.togli_fix39:
+        cd = os.path.join(tmp, "cd.plist")
+        if ae(A.am, dove, "--volume", "M27", "get", "/" + CD, "--out", cd, controlla=False).returncode == 0:
+            with open(cd, "rb") as f:
+                d = plistlib.load(f)
+            via = [k for k in ("useIOP", "useIOP_onIG") if d.pop(k, None) is not None]
+            print(f"  CoreDisplay: tolte {', '.join(via) or 'nessuna chiave'}; restano {', '.join(sorted(d)) or 'nessuna'}")
+            with open(cd, "wb") as f:
+                plistlib.dump(d, f, fmt=plistlib.FMT_XML)
+            ops += ["put", "/" + CD, "--from", cd, "--mode", "644", "--owner", "0:0"]
+        else:
+            print("  CoreDisplay: nessuna preferenza (fix39 non c'era)")
+
+    r = ae(A.am, dove, "--volume", "M27", *(["--dry-run"] if A.prova else []), *ops)
+    righe = r.stdout.strip().splitlines()
+    print(f"  apfs-edit: {len(righe)} righe di esito" + (" (prova, niente scritto)" if A.prova else ""))
+    for x in righe[-8:]:
+        print("    " + x)
+    # controllo: i file ci sono davvero
+    for x in ("/System/Library/Extensions/AppleIntelKBLGraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelKBLGraphicsMTLDriver",
+              A.inserisci):
+        if x and not A.prova:
+            s = ae(A.am, dove, "--volume", "M27", "stat", x, controlla=False)
+            print(f"  {x}: " + (s.stdout.strip().splitlines() or ["?"])[0][:150] if s.returncode == 0 else f"  {x}: MANCA")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

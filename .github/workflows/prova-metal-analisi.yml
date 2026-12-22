@@ -1,0 +1,70 @@
+# Metal, analisi a tavolino ripetibile in un paio di minuti: rilancia metal-analisi.py sul driver già ricostruito da una
+# corsa riuscita di prova-metal-intel, senza scaricare nulla da Apple. Il pezzo si prende dall'artifact cifrato
+# (PERSONALE-cifrato-metal-intel-tahoe), si apre con CHIAVE_PERSONALE solo nella macchina della prova e non si
+# pubblica. Rapporto solo testo: nomi e numeri.
+name: prova-metal-analisi
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "Numero della corsa di prova-metal-intel da cui prendere il driver ricostruito"
+        type: string
+        default: "51092888990"
+      metodi:
+        description: "Metodi da analizzare, separati da punto e virgola"
+        type: string
+        default: "-[MTLIGAccelDevice initializeDevice:sharedRef:]"
+      immagine:
+        description: "Nome del driver ricostruito"
+        type: string
+        default: "AppleIntelKBLGraphicsMTLDriver"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  analisi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Strumenti e prova su un driver finto (codice nostro)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang lld zstd >/dev/null
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q capstone==5.0.7
+          "$RUNNER_TEMP/venv/bin/python" tools/ricerca-igpu/prova-metal-analisi/prova.py
+
+      - name: Driver ricostruito, dall'artifact cifrato
+        uses: actions/download-artifact@v4
+        with:
+          name: PERSONALE-cifrato-metal-intel-tahoe
+          path: ${{ runner.temp }}/cifrato
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+
+      - name: Analisi (solo nomi e numeri)
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          METODI: ${{ inputs.metodi }}
+          IMMAGINE: ${{ inputs.immagine }}
+        run: |
+          set -o pipefail
+          [[ "$IMMAGINE" =~ ^[A-Za-z0-9]+$ ]] || { echo "::error::Nome del driver non valido."; exit 1; }
+          mkdir -p "$RUNNER_TEMP/pezzi"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE \
+            -in "$RUNNER_TEMP/cifrato/metal-intel-tahoe-25G342.tar.zst.enc" | zstd -dq |
+            tar -xf - -C "$RUNNER_TEMP/pezzi" "./ricostruiti/$IMMAGINE.dylib"
+          IFS=';' read -ra M <<< "$METODI"; opz=()
+          for m in "${M[@]}"; do opz+=("--metodo=$m"); done
+          "$RUNNER_TEMP/venv/bin/python" -I tools/ricerca-igpu/metal-analisi.py \
+            --dylib "$RUNNER_TEMP/pezzi/ricostruiti/$IMMAGINE.dylib" "${opz[@]}" | tee "$RUNNER_TEMP/rapporto-metal-analisi.txt"
+
+      - name: Rapporto (solo testo)
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapporto-metal-analisi
+          path: ${{ runner.temp }}/rapporto-metal-analisi.txt
+          retention-days: 30

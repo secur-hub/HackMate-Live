@@ -55,6 +55,95 @@ class Esportazioni:
         return nomi
 
 
+def leggi_rebase(dylib):
+    """Legge da sé la tabella dei rebase (LC_DYLD_INFO_ONLY) e controlla ogni voce come dyld (dentro un segmento,
+    allineata a 8) e come llvm-objdump (dentro una sezione). Restituisce righe di rapporto."""
+    import struct
+    d = open(dylib, "rb").read()
+    ncmds = struct.unpack_from("<I", d, 16)[0]
+    off, segs, secs, rinfo = 32, [], [], None
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from("<II", d, off)
+        if cmd == 0x19:  # LC_SEGMENT_64
+            nome = d[off + 8:off + 24].split(b"\0")[0].decode()
+            vmaddr, vmsize, fileoff, filesize = struct.unpack_from("<QQQQ", d, off + 24)
+            nsect = struct.unpack_from("<I", d, off + 64)[0]
+            segs.append((nome, vmaddr, vmsize, fileoff, filesize))
+            for k in range(nsect):
+                so = off + 72 + k * 80
+                sn = d[so:so + 16].split(b"\0")[0].decode()
+                saddr, ssize = struct.unpack_from("<QQ", d, so + 32)
+                secs.append((nome + "," + sn, saddr, ssize))
+        elif cmd in (0x22, 0x80000022):  # LC_DYLD_INFO(_ONLY)
+            rinfo = struct.unpack_from("<II", d, off + 8)
+        off += size
+    if not rinfo:
+        return ["    rebase: nessun LC_DYLD_INFO"]
+    buf, i, end = d, rinfo[0], rinfo[0] + rinfo[1]
+
+    def uleb():
+        nonlocal i
+        v = sh = 0
+        while True:
+            b = buf[i]; i += 1
+            v |= (b & 0x7F) << sh; sh += 7
+            if not b & 0x80:
+                return v
+
+    seg, addr, n = 0, 0, 0
+    fuori_seg, fuori_sez, storti, esempi = 0, 0, 0, []
+    per_seg = {}
+
+    def rebase_a(a):
+        nonlocal n, fuori_seg, fuori_sez, storti
+        n += 1
+        nome, vm, vs, _, _ = segs[seg] if seg < len(segs) else ("?", 0, 0, 0, 0)
+        per_seg[nome] = per_seg.get(nome, 0) + 1
+        if not vm <= a < vm + vs:
+            fuori_seg += 1
+            if len(esempi) < 6:
+                esempi.append(f"0x{a:x} fuori dal segmento {nome}")
+        elif not any(sa <= a < sa + ss for _, sa, ss in secs):
+            fuori_sez += 1
+            if len(esempi) < 6:
+                esempi.append(f"0x{a:x} nel segmento {nome} ma in nessuna sezione")
+        if a % 8:
+            storti += 1
+
+    while i < end:
+        b = buf[i]; i += 1
+        op, imm = b & 0xF0, b & 0x0F
+        if op == 0x00:
+            break
+        elif op == 0x10:
+            pass
+        elif op == 0x20:
+            seg = imm; addr = segs[seg][1] + uleb() if seg < len(segs) else uleb()
+        elif op == 0x30:
+            addr += uleb()
+        elif op == 0x40:
+            addr += imm * 8
+        elif op == 0x50:
+            for _ in range(imm):
+                rebase_a(addr); addr += 8
+        elif op == 0x60:
+            for _ in range(uleb()):
+                rebase_a(addr); addr += 8
+        elif op == 0x70:
+            rebase_a(addr); addr += uleb() + 8
+        elif op == 0x80:
+            cnt = uleb(); skip = uleb()
+            for _ in range(cnt):
+                rebase_a(addr); addr += skip + 8
+        else:
+            return [f"    rebase: codice sconosciuto 0x{b:02x}"]
+    righe = [f"    rebase letti da noi: {n} (" + ", ".join(f"{k} {v}" for k, v in per_seg.items()) + ")",
+             f"    rebase fuori da un segmento (dyld li rifiuta): {fuori_seg}; dentro un segmento ma in nessuna "
+             f"sezione (solo llvm se ne lamenta): {fuori_sez}; non allineati: {storti}"]
+    righe += [f"      {e}" for e in esempi]
+    return righe
+
+
 def controlla_llvm(dylib, segmenti=None):
     """Controlli che si possono fare su Linux con llvm-objdump. SEGMENTI: {"NOME@0xINDIRIZZO": dimensione} dal
     rapporto di cache-dylib; meglio delle sezioni, perché alcune intestazioni di sezione possono essere tolte."""
@@ -67,7 +156,7 @@ def controlla_llvm(dylib, segmenti=None):
         except FileNotFoundError:
             return None, "llvm-objdump assente"
         if out.returncode:
-            return None, (out.stderr.strip().splitlines() or ["errore"])[-1][:160]
+            return None, (out.stderr.strip().splitlines() or ["errore"])[-1][:400]
         return out.stdout, None
 
     testa, err = conta("--private-headers")
@@ -99,6 +188,10 @@ def controlla_llvm(dylib, segmenti=None):
         if segs and not any(i <= a < f for i, f in segs):
             fuori += 1
     righe.append(f"    accessi RIP-relativi: {tot}, fuori dalla libreria: {fuori}")
+    try:
+        righe += leggi_rebase(dylib)
+    except Exception as e:  # noqa: BLE001
+        righe.append(f"    lettura dei rebase non riuscita: {type(e).__name__}: {e}")
     return righe
 
 
