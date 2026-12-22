@@ -760,6 +760,11 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
         return ((s->skl ? 0x1u : 0x3u) << 25) | (0x8u << 20);
     case 0x9134: case 0x9138: case 0x913C:                                   /* GEN9_EU_DISABLE(slice) */
         return (off == 0x913C || (s->skl && off == 0x9138)) ? 0xFFFFFFFF : 0;
+    /* le unità accese di ogni slice, un bit per EU (3 subslice x 8): il driver di macOS le conta e le passa a Metal, che
+     * con 0 unità rifiuta la scheda. Stessi numeri dei fusibili qui sopra: 48 EU la 655, 24 la HD 530 */
+    case 0xA260:                return 0xFFFFFF;                             /* slice 0 */
+    case 0xA264:                return s->skl ? 0 : 0xFFFFFF;                /* slice 1 */
+    case 0xA268:                return 0;                                    /* slice 2 */
     case 0xC000:                return 1;                                    /* GUC_STATUS: microcontrollore in reset */
     case 0x4260: case 0x4264: case 0x4268: case 0x426C: case 0x4270:
         return 0;                                  /* invalidazione dei TLB dei motori: già fatta */
