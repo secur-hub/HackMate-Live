@@ -144,7 +144,9 @@ class Confronta(unittest.TestCase):
         s = dict(ident="5916", porta="A", misura="1920x1280", ddi="A+ B- C-", tr="TEDP:DP ->A pipeA+ piano+ ")
         u = {x: k.pop(x) for x in ("modo", "uscita", "stato") if x in k}
         s.update(k)
-        return self.prova(nome, linux(**{"uscita": "eDP-1", "modo": "1920x1280", **u}), scheda(**s))
+        luce = s.pop("luce", "accesa (100%)")
+        return self.prova(nome, linux(**{"uscita": "eDP-1", "modo": "1920x1280", **u}),
+                          scheda(**s) + (f"hml-igd: pannello: retroilluminazione {luce}\n" if luce else ""))
 
     def test_kbl_acceso(self):
         d = self.kbl("kbl")
@@ -165,6 +167,8 @@ class Confronta(unittest.TestCase):
         for nome, k, atteso in (
                 ("modo", dict(modo="1920x1080"), "non ha il modo 1920x1280"),
                 ("edp", dict(uscita="DP-1"), "nessuna uscita eDP"),
+                ("buio", dict(luce="SPENTA: sul PC vero lo schermo sarebbe nero"), "retroilluminazione non è accesa (SPENTA"),
+                ("muto", dict(luce=""), "la scheda non ne parla"),
                 ("staccato", dict(stato="disconnected disabled"), "non risulta collegato"),
                 ("spento", dict(stato="connected disabled"), "non ha acceso il pannello"),
                 ("nero", dict(pct=0), "tutta nera"),
