@@ -11,9 +11,13 @@ on:
         type: string
         default: "51092888990"
       copia_da:
-        description: "Copia personale di macOS 27 (anathema-prova) da confrontare; no: solo le librerie Intel"
+        description: "Copia personale di macOS 27 (anathema-prova) da confrontare, per esempio 50842167900 (mezz'ora); no: saltare"
         type: string
-        default: "50842167900"
+        default: "no"
+      pezzi27_da:
+        description: "Corsa di questa prova da cui prendere i compilatori di macOS 27 cifrati; no: saltare"
+        type: string
+        default: "51135281849"
 
 permissions:
   contents: read
@@ -118,7 +122,31 @@ jobs:
           python3 -I tools/ricerca-igpu/metal-compilatore.py --dir "$RUNNER_TEMP/pezzi" ${CONFRONTO:-} |
             tee "$RUNNER_TEMP/rapporto-metal-compilatore.txt"
 
+      - name: Compilatori di macOS 27 già estratti (cifrati)
+        if: inputs.pezzi27_da != 'no'
+        uses: actions/download-artifact@v4
+        with:
+          name: PERSONALE-cifrato-compilatori-m27
+          path: ${{ runner.temp }}/cifrato27
+          run-id: ${{ inputs.pezzi27_da }}
+          github-token: ${{ github.token }}
+
+      - name: Funzioni cercate e controllate (solo nomi e numeri)
+        if: inputs.pezzi27_da != 'no'
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          set -o pipefail
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q capstone==5.0.3
+          mkdir -p "$RUNNER_TEMP/pezzi27"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE \
+            -in "$RUNNER_TEMP/cifrato27/compilatori-m27-26C62.tar.zst.enc" | zstd -dq | tar -xf - -C "$RUNNER_TEMP/pezzi27"
+          "$RUNNER_TEMP/venv/bin/python" -I tools/ricerca-igpu/metal-funzioni-cercate.py --pezzi27 "$RUNNER_TEMP/pezzi27" \
+            --plugin "$(find "$RUNNER_TEMP/pezzi" -name libMTLIGCCompilerPlugin.dylib | head -1)" |
+            tee -a "$RUNNER_TEMP/rapporto-metal-compilatore.txt"
+
       - name: Rapporto (solo testo)
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: rapporto-metal-compilatore
