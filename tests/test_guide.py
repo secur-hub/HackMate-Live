@@ -212,6 +212,32 @@ class GuideFlow(unittest.TestCase):
 
         self.assertEqual(self._run(go()), guide.EXIT_SHELL)
 
+    def test_wifi_network_with_a_password(self):
+        """Dalla 1.8 alla 1.10 la finestra della password del Wi-Fi non si apriva: due classi con lo stesso nome."""
+        guide, hs = self.guide, self.hs
+        joined = []
+        hs.interfaces = lambda: [{"name": "wlan0", "wifi": True, "carrier": False, "ip": "", "driver": "iwlwifi"}]
+        hs.check_internet = lambda timeout=7: {"ok": False, "stage": "nolink", "message": "Nessun cavo",
+                                               "clock_fixed": "", "apple": True}
+        hs.wifi_scan = lambda iface: [{"ssid": "Casa [5G]", "signal": -50, "freq": 5200, "security": "psk"}]
+        hs.wifi_connect = lambda *a: (joined.append(a), (True, "Collegato"))[1]
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 37)) as pilot:
+                await pilot.pause(0.5)
+                app.goto(1)
+                await pilot.pause(1.5)
+                await pilot.press("enter")              # la prima rete dell'elenco
+                await pilot.pause(0.3)
+                self.assertIsInstance(app.screen, guide.WifiPasswordModal)
+                self.assertIn("Casa [5G]", self._texts(app.screen))
+                await pilot.press(*"segreta-1", "enter")
+                await pilot.pause(0.5)
+
+        self._run(go())
+        self.assertEqual(joined, [("wlan0", "Casa [5G]", "segreta-1", "psk")])
+
     # -- la seconda strada: macOS 27 con Stambha -------------------------------
 
     def _hardware_with(self, stambha: dict) -> None:

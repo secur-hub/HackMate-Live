@@ -243,7 +243,7 @@ class ChoiceModal(ModalScreen[str]):
         self.dismiss("")
 
 
-class PasswordModal(ModalScreen[str]):
+class WifiPasswordModal(ModalScreen[str]):
     """Chiede la password del Wi-Fi; restituisce '' se annullato."""
 
     BINDINGS = [Binding("escape", "cancel", show=False)]
@@ -1588,7 +1588,7 @@ class NetScreen(StepScreen):
             def got(password: str | None) -> None:
                 if password:
                     self.connect(net, password)
-            self.app.push_screen(PasswordModal(net["ssid"], self.app.keymap_label()), got)  # type: ignore[attr-defined]
+            self.app.push_screen(WifiPasswordModal(net["ssid"], self.app.keymap_label()), got)  # type: ignore[attr-defined]
         else:
             self.connect(net, "")
 
