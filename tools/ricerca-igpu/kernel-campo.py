@@ -404,7 +404,8 @@ class Ricerca:
             for i in f.blocchi[t][0]:
                 for v in self.an.origini.get(i.address, []):
                     if v[0] == "indice":
-                        self.scrivi(f"  +{i.address - f.inizio:#x} {self.origine(v)}")
+                        come = {X.X86_INS_POPCNT: ", contando i bit a 1", X.X86_INS_ADD: ", sommata"}.get(i.id, "")
+                        self.scrivi(f"  +{i.address - f.inizio:#x} {self.origine(v)}{come}")
         self.scrivi("  scritture nella pila (valori riconosciuti):")
         for dove, righe in sorted(f.locali.items()):
             for riga in righe:

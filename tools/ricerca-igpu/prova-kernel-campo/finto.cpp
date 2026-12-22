@@ -7,7 +7,7 @@ struct Caps { u32 v[23]; };
 class Scheda {
 public:
 	virtual u32 leggi(u32 registro);
-	void prepara(); void accendi(u32 n); int dammi(Caps *out, u64 *quanti); int perCampi(Caps *out); int dallaPila(Caps *out); void info(); void unita(); void somma(u32 quanti); void maschera();
+	void prepara(); void accendi(u32 n); int dammi(Caps *out, u64 *quanti); int perCampi(Caps *out); int dallaPila(Caps *out); void info(); void unita(); void somma(u32 quanti); void maschera(); void conta(u64 quanti);
 	char spazio[0x1000]; u32 banchi; u32 altro; char spazio2[0x200]; Caps caps;
 };
 u32 Scheda::leggi(u32 r) { return ((volatile u32 *)spazio)[r / 4]; }
@@ -50,5 +50,10 @@ __attribute__((noinline)) void Scheda::maschera() {
 	volatile u32 *r = *(volatile u32 **)(spazio + 0x100); volatile u32 v[3]; u32 m;
 	__asm__ volatile("movl $0x1f, %k0; movl 0xa260(%1), %%ecx; andl %k0, %%ecx; movl %%ecx, %2" : "=&r"(m) : "r"(r), "m"(v[0]) : "ecx");
 	usa(this); banchi = v[0]; }
+// conta i bit a 1 di un vettore nella pila, letto con un indice
+__attribute__((noinline)) void Scheda::conta(u64 quanti) {
+	volatile u32 v[3]; v[0] = altro; v[1] = altro; v[2] = altro; usa(this); u32 n = 0, x;
+	for (u64 i = 0; i < quanti; i++) { __asm__ volatile("popcntl (%1,%2,4), %0" : "=r"(x) : "r"(v), "r"(i)); n += x; }
+	banchi = n; }
 struct Voce { void *chi; int (Scheda::*f)(Caps *, u64 *); u64 tipo, entra, esce; };
 extern const Voce tabella[2]; extern const Voce tabella[2] = {{0, 0, 0, 0, 0}, {0, &Scheda::dammi, 4, 0, 92}};

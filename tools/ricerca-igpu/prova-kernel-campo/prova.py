@@ -131,6 +131,13 @@ class Campo(unittest.TestCase):
             testo = f"compilato con {liv}\n" + "\n".join(righe)
             self.assertRegex(testo, r"pila -0x\w+: \+0x\w+ \(campo \+0xa260 di .*\) & 0x1f")
 
+    def test_conteggio_dei_bit(self):
+        for liv, dati in self.driver.items():
+            for metodo, atteso in (("Scheda::conta", self.assertRegex), ("Scheda::somma", self.assertNotRegex)):
+                righe = []
+                kc.rapporto([("finto", dati)], 0x5C, 0x14, dettagli=[metodo], scrivi=righe.append)
+                atteso(f"compilato con {liv}\n" + "\n".join(righe), r"lettura con indice.*contando i bit a 1")
+
     def test_rilocazioni_dei_kext(self):
         righe = []
         kc.rapporto([("mano", kext_a_mano())], 0x5C, 0x14, segui=[0x1234], scrivi=righe.append)
