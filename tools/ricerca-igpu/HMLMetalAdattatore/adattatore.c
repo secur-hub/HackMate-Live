@@ -405,6 +405,106 @@ static char *my_getenv(const char *nome)
 	return v;
 }
 
+/* fiducia nei pacchetti grafici, pacchetti per identificativo, preferenze, letture del registro in blocco */
+typedef unsigned __int128 u128;
+extern u128 gpu_bundle_find_trusted(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+extern u128 gpu_bundle_is_path_trusted(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+static const char *forse_testo(uint64_t a)
+{
+	/* un indirizzo che sembra un testo del processo (heap o immagini da 4 GB in su) */
+	if (a < 0x100000000ULL || (a >> 47))
+		return "(non è un testo)";
+	const char *t = (const char *)a;
+	for (int i = 0; i < 200; i++) {
+		if (!t[i])
+			return i ? t : "(vuoto)";
+		if ((unsigned char)t[i] < 0x20 || (unsigned char)t[i] > 0x7e)
+			return "(non è un testo)";
+	}
+	return "(troppo lungo)";
+}
+static u128 my_gpu_bundle_find_trusted(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
+{
+	u128 r = gpu_bundle_find_trusted(a, b, c, d, e, f);
+	if (ascolto && righe_ascolto <= 200) {
+		char b1[20], b2[20];
+		righe_ascolto++;
+		scrivi("  gpu_bundle_find_trusted ", forse_testo(a), "");
+		scrivi("    secondo argomento ", forse_testo(b), "");
+		scrivi("    risultato ", esa((uint64_t)r, b1), esa((uint64_t)(r >> 64), b2));
+	}
+	return r;
+}
+static u128 my_gpu_bundle_is_path_trusted(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
+{
+	u128 r = gpu_bundle_is_path_trusted(a, b, c, d, e, f);
+	if (ascolto && righe_ascolto <= 200) {
+		char b1[20];
+		righe_ascolto++;
+		scrivi("  gpu_bundle_is_path_trusted ", forse_testo(a), "");
+		scrivi("    risultato ", esa((uint64_t)r, b1), "");
+	}
+	return r;
+}
+extern kern_return_t IORegistryEntryCreateCFProperties(unsigned int, void **, void *, unsigned int);
+extern unsigned int IORegistryEntryFromPath(unsigned int, const char *);
+extern kern_return_t IOServiceGetMatchingServices(unsigned int, void *, unsigned int *);
+extern void *CFBundleGetBundleWithIdentifier(void *);
+extern void *CFPreferencesCopyAppValue(void *, void *);
+static kern_return_t my_IORegistryEntryCreateCFProperties(unsigned int e, void **d, void *a, unsigned int o)
+{
+	kern_return_t kr = IORegistryEntryCreateCFProperties(e, d, a, o);
+	if (ascolto && righe_ascolto <= 200) {
+		typedef long (*fcount)(void *);
+		fcount CFDictionaryGetCount = (fcount)dlsym(RTLD_DEFAULT, "CFDictionaryGetCount");
+		char b1[12];
+		righe_ascolto++;
+		scrivi("  IORegistryEntryCreateCFProperties: chiavi ",
+		       numero(kr == 0 && d && *d && CFDictionaryGetCount ? (int)CFDictionaryGetCount(*d) : -1, b1), "");
+	}
+	return kr;
+}
+static unsigned int my_IORegistryEntryFromPath(unsigned int m, const char *path)
+{
+	unsigned int r = IORegistryEntryFromPath(m, path);
+	if (ascolto && righe_ascolto <= 200) {
+		righe_ascolto++;
+		scrivi("  IORegistryEntryFromPath ", path ? path : "?", r ? " trovato" : " NON trovato");
+	}
+	return r;
+}
+static kern_return_t my_IOServiceGetMatchingServices(unsigned int m, void *dict, unsigned int *it)
+{
+	kern_return_t kr = IOServiceGetMatchingServices(m, dict, it);
+	if (ascolto && righe_ascolto <= 200) {
+		char b1[20];
+		righe_ascolto++;
+		scrivi("  IOServiceGetMatchingServices -> ", esa((uint64_t)(unsigned int)kr, b1), "");
+	}
+	return kr;
+}
+static void *my_CFBundleGetBundleWithIdentifier(void *id_)
+{
+	void *r = CFBundleGetBundleWithIdentifier(id_);
+	if (ascolto && righe_ascolto <= 200) {
+		char buf[160];
+		righe_ascolto++;
+		scrivi("  CFBundleGetBundleWithIdentifier ", testo_cf(id_, buf, sizeof buf), r ? " trovato" : " NON trovato");
+	}
+	return r;
+}
+static void *my_CFPreferencesCopyAppValue(void *k, void *app)
+{
+	void *r = CFPreferencesCopyAppValue(k, app);
+	if (ascolto && righe_ascolto <= 200) {
+		char b1[160], b2[160];
+		righe_ascolto++;
+		scrivi("  CFPreferencesCopyAppValue ", testo_cf(k, b1, sizeof b1), r ? " impostata" : " non impostata");
+		scrivi("    dominio ", testo_cf(app, b2, sizeof b2), "");
+	}
+	return r;
+}
+
 #define INTERPONI(nuova, vecchia) \
 	__attribute__((used)) static const struct { const void *n, *v; } interponi_##vecchia \
 		__attribute__((section("__DATA,__interpose"))) = {(const void *)&nuova, (const void *)&vecchia};
@@ -423,6 +523,13 @@ INTERPONI(my_os_log_fault_impl, _os_log_fault_impl)
 INTERPONI(my_sysctlbyname, sysctlbyname)
 INTERPONI(my_sysctl, sysctl)
 INTERPONI(my_getenv, getenv)
+INTERPONI(my_gpu_bundle_find_trusted, gpu_bundle_find_trusted)
+INTERPONI(my_gpu_bundle_is_path_trusted, gpu_bundle_is_path_trusted)
+INTERPONI(my_IORegistryEntryCreateCFProperties, IORegistryEntryCreateCFProperties)
+INTERPONI(my_IORegistryEntryFromPath, IORegistryEntryFromPath)
+INTERPONI(my_IOServiceGetMatchingServices, IOServiceGetMatchingServices)
+INTERPONI(my_CFBundleGetBundleWithIdentifier, CFBundleGetBundleWithIdentifier)
+INTERPONI(my_CFPreferencesCopyAppValue, CFPreferencesCopyAppValue)
 
 /* ---- Risultato di ogni livello di initWithAcceleratorPort: (driver Intel e classi di Metal sopra) ------------- */
 extern Class class_getSuperclass(Class);

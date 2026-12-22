@@ -6,5 +6,6 @@ current-version: 275
 exports:
   - targets:     [ x86_64-macos ]
     symbols:     [ _IOServiceOpen, _IOConnectCallMethod, _IOConnectCallScalarMethod, _IOConnectCallStructMethod,
-                   _IORegistryEntryCreateCFProperty, _IORegistryEntrySearchCFProperty ]
+                   _IORegistryEntryCreateCFProperty, _IORegistryEntrySearchCFProperty,
+                   _IORegistryEntryCreateCFProperties, _IORegistryEntryFromPath, _IOServiceGetMatchingServices ]
 ...
