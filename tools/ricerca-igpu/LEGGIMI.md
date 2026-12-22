@@ -30,6 +30,8 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
   esterni del compilatore degli shader Intel di Tahoe, quello che `MTLCompilerService` carica. Solo nomi e numeri.
 - `metal-funzioni-cercate.py` (stesso flusso): quali funzioni `AIRNT*` del plugin cerca macOS 27 e se le controlla prima di
   chiamarle. Parte dai compilatori già estratti (`pezzi27_da`), senza riaprire la copia personale.
+- `metal-tipi.py`: tipo di processore e firma dei pezzi Intel. `metal-plugin-generico.sh`: plugin del compilatore da
+  `x86_64h` a `x86_64`, rifirmato (opzione `correzione` dello stesso flusso per verificarlo).
 - `anathema-media-x86.patch`: aggiunge ad `anathema-media m27-extract` la parte `cryptex-x86` (la cryptex x86_64
   di un installer, dove sta la cache delle librerie di Tahoe).
 
