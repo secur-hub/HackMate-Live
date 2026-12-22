@@ -28,6 +28,8 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
   `metal-analisi.py`; `prova-kernel-campo/` la prova su un driver finto scritto da noi.
 - `metal-compilatore.py` (flusso `prova-metal-compilatore.yml`, senza scaricare da Apple): librerie, firma e simboli
   esterni del compilatore degli shader Intel di Tahoe, quello che `MTLCompilerService` carica. Solo nomi e numeri.
+- `metal-funzioni-cercate.py` (stesso flusso): quali funzioni `AIRNT*` del plugin cerca macOS 27 e se le controlla prima di
+  chiamarle. Parte dai compilatori già estratti (`pezzi27_da`), senza riaprire la copia personale.
 - `anathema-media-x86.patch`: aggiunge ad `anathema-media m27-extract` la parte `cryptex-x86` (la cryptex x86_64
   di un installer, dove sta la cache delle librerie di Tahoe).
 

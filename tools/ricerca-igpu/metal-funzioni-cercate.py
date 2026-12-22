@@ -178,6 +178,26 @@ def analizza(m, plugin, uso):
                   f"{'; usa anche i campi ' + ', '.join(map(str, altri)) if altri else ''}")
 
 
+IMM = re.compile(r", (0x[0-9a-f]+|\d+)$")
+
+
+def versioni(plugin, m):
+    """Numeri di versione: quelli che il plugin dichiara e quelli con cui macOS 27 li confronta."""
+    print("\n== Versioni: costanti nelle funzioni del plugin")
+    pl = MachO(plugin)
+    for a, n in sorted(pl.sim.items(), key=lambda x: x[1]):
+        if re.search(r"_AIRNTGet(LLVMVersion|Version|SupportedBitcodeVersion|PreferredAIRArch|DefaultArch|VendorName)$", n):
+            ist = pl.istruzioni(*pl.funzione(a))
+            k = [int(g.group(1), 0) for x in ist if x[2] in ("mov", "movabs", "push") and (g := IMM.search(x[3]))]
+            print(f"  {n[1:]}: {len(ist)} istruzioni, costanti {k[:12]}")
+    print("== Versioni: costanti confrontate da macOS 27 dopo aver caricato il plugin")
+    for a, n in m.sim.items():
+        if "airnt6Plugin4load" in n or "BitcodeVersion" in n:
+            k = collections.Counter(int(g.group(1), 0) for x in m.istruzioni(*m.funzione(a))
+                                    if x[2] == "cmp" and (g := IMM.search(x[3])))
+            print(f"  {leggibile(n)}: {sorted(v for v in k if v > 3)[:40]}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pezzi27", required=True)
@@ -194,6 +214,8 @@ def main():
         if re.search(r"3202[34].*_MTLCompiler\.dylib|libGPUCompilerImpl|MTLCompilerService$", p):
             m = MachO(p)
             analizza(m, plugin, "GPUCompilerImpl" not in p)
+            if "GPUCompilerImpl" in p:
+                versioni(a.plugin, m)
 
 
 if __name__ == "__main__":
