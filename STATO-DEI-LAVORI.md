@@ -278,9 +278,11 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
 | `51053701059` | contenuto dei comandi (esadecimale) | il comando rifiutato (9) è `"Metal"` (Metal di 27 che si annuncia, il kernel di Tahoe non lo conosce; non blocca); il selettore 0xb dà 92 byte con 8086:3EA5; l'ultimo comando (0xa, 187 byte, `IOProviderClass`) riesce; poi il driver si ferma senza altre chiamate al kernel |
 | `51067679671` | letture `sysctl`/`getenv` e funzioni di sistema usate dal driver | nessun `sysctl` (l'ipotesi del processore AMD cade); solo `getenv MTL_*`. Il driver usa anche `gpu_bundle_find_trusted`/`gpu_bundle_is_path_trusted`, `IORegistryEntryCreateCFProperties`, `CFBundleGetBundleWithIdentifier`, `CFPreferencesCopyAppValue` |
 | `51085250581` | queste ultime funzioni (fiducia nei pacchetti grafici, preferenze, registro in blocco) | **in corso**. Ipotesi: il driver ricostruito o i file di Tahoe non risultano «fidati» |
+| `51109293717` (B) | `diagnosi` con `hml-igd.c` corretto (48 unità di calcolo) | **il dispositivo Metal nasce**: `MTLIGAccelDevice` → oggetto, Metal vede 1 dispositivo. Nuovo blocco: va in crash `MTLCompilerService` (il compilatore degli shader), WindowServer si arresta, schermo nero (sotto) |
 
-Conclusione per ora: il driver Metal ricostruito si carica e Metal di macOS 27 fa la sua parte; il rifiuto è un controllo
-interno di `initializeDevice:sharedRef:` del driver Intel: un campo a zero nelle capacità della scheda (vedi sotto).
+Conclusione per ora: il driver Metal ricostruito si carica e, con il simulatore corretto, **Metal di macOS 27 accetta la
+scheda**. Il rifiuto di prima veniva da un campo a zero nelle capacità della scheda. Ora si ferma al compilatore degli
+shader (vedi sotto).
 
 **Analisi a tavolino (sessione B, 22/12):** `metal-analisi.py` elenca le funzioni chiamate da un metodo del driver
 ricostruito e i «bivi decisivi», cioè le condizioni in cui restituisce solo 0 (10 prove su un driver finto nostro, verdi).
@@ -315,16 +317,33 @@ la fiducia nei pacchetti (`gpu_bundle_*`), le preferenze o i file.
 `hml-igd.c` non prevedeva quei tre registri e rispondeva 0: **0 unità, quindi Metal rifiuta. È un difetto del simulatore**;
 su un PC vero quei registri dovrebbero contenere le unità accese (non verificato su hardware).
 **Corretto in `hml-igd.c`:** 0xA260/64/68 danno 48 unità alla 655 (2 slice da 24) e 24 alla HD 530, come i fusibili
-0x9120/0x9134 che già fingeva. Provato solo il pezzo che legge i registri, compilato fuori da QEMU; **da provare** QEMU
-intero e macOS. 0x145998 è rimasto a 0, per cambiare una cosa alla volta.
+0x9120/0x9134 che già fingeva. **Provato con
+QEMU intero e macOS (run `51109293717`): funziona.** 0x145998 è ancora a 0 e non impedisce al dispositivo di nascere.
+
+**Nuovo blocco: il compilatore degli shader (run `51109293717`, 22/12).** Che cosa si vede nel registro seriale:
+- risposta al selettore 0xb: sesta parola `30000000` (48); `initWithAcceleratorPort:` di `MTLIGAccelDevice` → oggetto;
+  `MTLCopyAllDevices` → 1; CoreDisplay ha un `MTLDevice` vero (prima 0x0);
+- ora WindowServer disegna con Metal **anche in `diagnosi`**, cioè con fix39 e fix65 al loro posto;
+- al primo disegno `MTLCompilerService` va in crash 4 volte di fila (processi 176-179) e WindowServer si arresta (SIGABRT)
+  in `CA::OGL::MetalContext::create_pipeline_state`, col messaggio «Compilation failed due to an interrupted connection:
+  XPC_ERROR_CONNECTION_INTER…»;
+- WindowServer riparte, ma la nuova diagnosi si ferma dopo `IOClass = IntelAccelerator`, prima di contare i dispositivi:
+  nessun altro suo messaggio o crash. Lo schermo resta nero fino alla fine (0% di punti accesi; nella prova
+  `51085250581`, senza dispositivo Metal, era al 100%).
+
+**Non si sa ancora perché il compilatore va in crash:** il kernel dice solo «Too many corpses being created», senza segnale
+né pila. I simboli di `libigc` e `libMTLIGCCompilerPlugin` risultano tutti presenti in macOS 27 (`RISULTATI.md`), quindi
+una funzione mancante è poco probabile. Da guardare: firma o caricamento delle due librerie di Tahoe dentro
+`MTLCompilerService`, versione del formato degli shader, sandbox del servizio.
 
 Prossimi passi:
-- **prova `prova-igpu-macos` con `metal` (NUC8), lanciata da B (§ 6):** nella risposta al selettore 0xb la sesta
-  parola deve essere `30000000` (48) e `initWithAcceleratorPort:` di `MTLIGAccelDevice` dovrebbe dare un oggetto. Non serve
-  più forzare il numero nell'adattatore. Se si ferma più avanti, il primo candidato è 0x145998 (frequenze a 0).
-  La prova HD 530 `51089649322` (partita prima della correzione, finita) conferma: anche lì hwCaps+0x14 = 0, +0x38 = 3, e
-  `MTLIGAccelDevice` dà nil;
-- **per B:** se il dispositivo ancora non nasce, ripetere l'analisi sul punto nuovo.
+- **capire il crash di `MTLCompilerService` (lo fa A, § 6).** Da WindowServer si vede solo «connessione interrotta»: uno
+  shader di prova compilato lì probabilmente darà lo stesso messaggio. Serve anche far uscire sulla console segnale, pila e messaggi di
+  dyld di quel processo, e leggere gli appunti di hao (`metal/adapter`) sul compilatore degli shader da reindirizzare;
+- **`metal=si` per ora non aggiunge niente:** WindowServer usa già Metal in `diagnosi`, quindi è probabile che si
+  fermi nello stesso punto;
+- la prova HD 530 `51089649322` (partita prima della correzione) conferma la causa: hwCaps+0x14 = 0, +0x38 = 3, dispositivo
+  nil. Con il simulatore corretto non è ancora stata ripetuta.
 
 `prova-metal-analisi.yml` e `prova-kernel-campo.yml` (con `run=51103024731`) ripetono le analisi in un paio di minuti dai
 pezzi già cifrati, senza scaricare da Apple.
@@ -452,9 +471,9 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
 
 ## 5. Cosa resta da fare (in ordine di priorità)
 
-1. **Metal, prova lanciata da B (§ 6):** NUC8 con `hml-igd.c` corretto (unità di calcolo, § 3.4c).
-2. **Metal fase 2b** (§ 3.4c): `initializeDevice:sharedRef:` rifiuta perché il simulatore dichiara 0 unità di calcolo.
-   - Quando il dispositivo nasce: togliere fix39/fix65 (`metal=si`), contare comandi 3D e client IGAccel.
+1. **Metal, compilatore degli shader** (§ 3.4c): il dispositivo ora nasce (run `51109293717`), ma `MTLCompilerService` va
+   in crash e WindowServer si arresta. Trovare perché.
+2. **Metal fase 2b**, dopo il punto 1: togliere fix39/fix65 (`metal=si`), contare comandi 3D e client IGAccel.
    Gli appunti di `metal/adapter` di hao servono qui.
 3. **Driver Intel nella guida della live:** scritto sul ramo `guida/driver-intel` (§ 3.3). Resta:
    - test su Linux e ISO (run `51089600192` in corso), poi unione in `prossima-versione`;
@@ -481,7 +500,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 22/12 18:00 | A | Metal: con il simulatore corretto (run di B `51109293717`) **il dispositivo nasce** (CoreDisplay `MTLDevice` non nullo, `libigdmd` caricata); WindowServer si ferma in `CA::OGL::MetalContext::create_pipeline_state` (compilazione degli shader). A: l'adattatore compila uno shader minimo e scrive l'errore di Metal (run `51125568054`, NUC8, `diagnosi`) | `main`, `HMLMetalAdattatore/` |
 | 22/12 14:47 | B | Driver Intel nella guida (§ 3.3 e 5.3): `guide.py`, `hmlanathema.py`, `hwprobe/igpu.py`, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`, `scripts/03-configure-autostart.sh` | ramo `guida/driver-intel` (432eb14), run `51089600192` (`build-iso`): **riuscito**, test su Linux e ISO costruita; mancano l'unione con `main` e in `prossima-versione`, e la prova nel simulatore |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
-| 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario. **A: non rilanciarla** | run `51109293717`, in corso (circa 80 minuti) |
+| 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
 
 **Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
 - A tiene `HMLMetalAdattatore/` e le prove nel simulatore (`prova-igpu-macos.yml`, opzione `metal`).
