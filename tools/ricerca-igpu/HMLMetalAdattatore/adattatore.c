@@ -386,12 +386,13 @@ static void *my_dlopen(const char *path, int modo)
 	}
 	return h;
 }
+static int compilando;
 static void *my_dlsym(void *h, const char *nome)
 {
 	void *r = dlsym(h, nome);
-	if (ascolto && !r && righe_ascolto <= 200) {
+	if (ascolto && (!r || compilando) && righe_ascolto <= 200) {
 		righe_ascolto++;
-		scrivi("  dlsym NON trovata: ", nome ? nome : "?", "");
+		scrivi(r ? "  dlsym trovata: " : "  dlsym NON trovata: ", nome ? nome : "?", "");
 	}
 	return r;
 }
@@ -412,7 +413,7 @@ static void librerie_intel(void)
 	for (unsigned int i = 0; i < _dyld_image_count(); i++) {
 		const char *n = _dyld_get_image_name(i);
 		if (n && (strstr(n, "Intel") || strstr(n, "igdmd") || strstr(n, "igc") || strstr(n, "MTLCompiler") ||
-			  strstr(n, "GPUCompiler")))
+			  strstr(n, "GPUCompiler") || strstr(n, "LLVM") || strstr(n, "IGC")))
 			scrivi("  caricata: ", n, "");
 	}
 }
@@ -786,10 +787,14 @@ static void prova_compilazione(id dev)
 		"struct V { float4 p [[position]]; };\n"
 		"vertex V vertice(uint v [[vertex_id]]) { V o; o.p = float4(float(v & 1), float(v >> 1), 0, 1); return o; }\n"
 		"fragment float4 frammento() { return float4(1, 0, 0, 1); }\n";
+	righe_ascolto = 0;
+	ascolto = 1;
+	compilando = 1;
 	id err = 0;
 	id lib = ((id (*)(id, SEL, id, id, id *))objc_msgSend)(dev, sel_registerName("newLibraryWithSource:options:error:"),
 							     ns(sorgente), 0, &err);
 	if (!lib) {
+		ascolto = compilando = 0;
 		scrivi("compilazione del sorgente NON riuscita: ", testo_ns(err), "");
 		return;
 	}
@@ -797,6 +802,9 @@ static void prova_compilazione(id dev)
 	id fk = ((id (*)(id, SEL, id))objc_msgSend)(lib, sel_registerName("newFunctionWithName:"), ns("doppio"));
 	err = 0;
 	id pc = fk ? ((id (*)(id, SEL, id, id *))objc_msgSend)(dev, sel_registerName("newComputePipelineStateWithFunction:error:"), fk, &err) : 0;
+	ascolto = 0;
+	compilando = 0;
+	librerie_intel();
 	scrivi("pipeline di calcolo (backend Intel): ", pc ? "riuscita" : "NON riuscita: ", pc ? "" : testo_ns(err));
 	id fv = ((id (*)(id, SEL, id))objc_msgSend)(lib, sel_registerName("newFunctionWithName:"), ns("vertice"));
 	id ff = ((id (*)(id, SEL, id))objc_msgSend)(lib, sel_registerName("newFunctionWithName:"), ns("frammento"));
