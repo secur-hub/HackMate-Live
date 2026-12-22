@@ -70,6 +70,8 @@ extern int class_addMethod(Class, SEL, IMP, const char *);
 extern Ivar class_getInstanceVariable(Class, const char *);
 extern ptrdiff_t ivar_getOffset(Ivar);
 extern void _dyld_register_func_for_add_image(void (*)(const void *, intptr_t));
+extern IMP method_getImplementation(void *);
+extern IMP method_setImplementation(void *, IMP);
 
 static const char *const RENDER[] = {
 	"setVertexGlobalConstantsBase:", "setVertexGlobalConstantsSize:",
@@ -128,11 +130,73 @@ static int aggiungi(const char *classe, const char *const *nomi, int n)
 	return fatti;
 }
 
+/* ---- Trappola sui metodi di Metal che creano librerie e pipeline: se falliscono, l'errore di Metal ------------ */
+#define MAXT 12
+static SEL trap_sel[MAXT];
+static IMP trap_imp[MAXT];
+static int trap_n, trap_righe;
+static IMP originale(SEL s)
+{
+	for (int i = 0; i < trap_n; i++)
+		if (trap_sel[i] == s)
+			return trap_imp[i];
+	return 0;
+}
+static const char *testo_ns(id o);
+static void riporta(SEL s, id r, id *err)
+{
+	if (r || trap_righe > 40)
+		return;
+	trap_righe++;
+	scrivi("FALLITO ", sel_getName(s), err && *err ? testo_ns(*err) : " (senza errore)");
+}
+static id t1(id self, SEL s, id a, id *err)
+{
+	id r = ((id (*)(id, SEL, id, id *))originale(s))(self, s, a, err);
+	riporta(s, r, err);
+	return r;
+}
+static id t3(id self, SEL s, id a, uint64_t b, id c, id *err)
+{
+	id r = ((id (*)(id, SEL, id, uint64_t, id, id *))originale(s))(self, s, a, b, c, err);
+	riporta(s, r, err);
+	return r;
+}
+static void trappola(Class c, const char *nome, IMP nuova)
+{
+	SEL s = sel_registerName(nome);
+	void *m = class_getInstanceMethod(c, s);
+	if (!m || trap_n >= MAXT || originale(s))
+		return;
+	trap_sel[trap_n] = s;
+	trap_imp[trap_n] = method_getImplementation(m);
+	trap_n++;
+	method_setImplementation(m, nuova);
+}
+static void trappole(void)
+{
+	static int fatto;
+	Class c = objc_getClass("MTLIGAccelDevice");
+	if (fatto || !c)
+		return;
+	fatto = 1;
+	trappola(c, "newRenderPipelineStateWithDescriptor:error:", (IMP)t1);
+	trappola(c, "newComputePipelineStateWithFunction:error:", (IMP)t1);
+	trappola(c, "newLibraryWithData:error:", (IMP)t1);
+	trappola(c, "newLibraryWithURL:error:", (IMP)t1);
+	trappola(c, "newDefaultLibraryWithBundle:error:", (IMP)t1);
+	trappola(c, "newRenderPipelineStateWithDescriptor:options:reflection:error:", (IMP)t3);
+	trappola(c, "newComputePipelineStateWithFunction:options:reflection:error:", (IMP)t3);
+	char b1[12];
+	scrivi("trappole su librerie e pipeline di MTLIGAccelDevice: ", numero(trap_n, b1), "");
+}
+
 static int pronto;
 
 static void prova(const void *mh, intptr_t slide)
 {
 	(void)mh, (void)slide;
+	trappole();
 	if (pronto)
 		return;
 	int r = aggiungi("_MTLRenderPipelineState", RENDER, 10);
@@ -632,6 +696,58 @@ static void copia_messaggi(void)
 	scrivi("messaggi Objective-C copiati: ", numero(righe, b1), "");
 }
 
+/* ---- Compilazione di prova sul dispositivo Metal: dove si ferma, con l'errore di Metal ------------------------ */
+static const char *testo_ns(id o)
+{
+	if (!o)
+		return "(nessuno)";
+	id d = ((msg0)objc_msgSend)(o, sel_registerName("description"));
+	const char *t = d ? ((msgstr)objc_msgSend)(d, sel_registerName("UTF8String")) : 0;
+	return t ? t : "(senza descrizione)";
+}
+static id ns(const char *t)
+{
+	return ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), t);
+}
+static void prova_compilazione(id dev)
+{
+	id nome = ((msg0)objc_msgSend)(dev, sel_registerName("name"));
+	scrivi("dispositivo Metal: ", nome ? ((msgstr)objc_msgSend)(nome, sel_registerName("UTF8String")) : "?", "");
+	const char *sorgente =
+		"#include <metal_stdlib>\nusing namespace metal;\n"
+		"kernel void doppio(device float *a [[buffer(0)]], uint i [[thread_position_in_grid]]) { a[i] = a[i] * 2.0f; }\n"
+		"struct V { float4 p [[position]]; };\n"
+		"vertex V vertice(uint v [[vertex_id]]) { V o; o.p = float4(float(v & 1), float(v >> 1), 0, 1); return o; }\n"
+		"fragment float4 frammento() { return float4(1, 0, 0, 1); }\n";
+	id err = 0;
+	id lib = ((id (*)(id, SEL, id, id, id *))objc_msgSend)(dev, sel_registerName("newLibraryWithSource:options:error:"),
+							     ns(sorgente), 0, &err);
+	if (!lib) {
+		scrivi("compilazione del sorgente NON riuscita: ", testo_ns(err), "");
+		return;
+	}
+	scrivi("compilazione del sorgente (frontend): riuscita", "", "");
+	id fk = ((id (*)(id, SEL, id))objc_msgSend)(lib, sel_registerName("newFunctionWithName:"), ns("doppio"));
+	err = 0;
+	id pc = fk ? ((id (*)(id, SEL, id, id *))objc_msgSend)(dev, sel_registerName("newComputePipelineStateWithFunction:error:"), fk, &err) : 0;
+	scrivi("pipeline di calcolo (backend Intel): ", pc ? "riuscita" : "NON riuscita: ", pc ? "" : testo_ns(err));
+	id fv = ((id (*)(id, SEL, id))objc_msgSend)(lib, sel_registerName("newFunctionWithName:"), ns("vertice"));
+	id ff = ((id (*)(id, SEL, id))objc_msgSend)(lib, sel_registerName("newFunctionWithName:"), ns("frammento"));
+	id desc = ((msg0)objc_msgSend)(((msg0)objc_msgSend)((id)objc_getClass("MTLRenderPipelineDescriptor"), sel_registerName("alloc")), sel_registerName("init"));
+	if (!desc || !fv || !ff) {
+		scrivi("pipeline di disegno: descrittore o funzioni mancanti", "", "");
+		return;
+	}
+	((void (*)(id, SEL, id))objc_msgSend)(desc, sel_registerName("setVertexFunction:"), fv);
+	((void (*)(id, SEL, id))objc_msgSend)(desc, sel_registerName("setFragmentFunction:"), ff);
+	id att = ((id (*)(id, SEL, unsigned long))objc_msgSend)(((msg0)objc_msgSend)(desc, sel_registerName("colorAttachments")),
+								sel_registerName("objectAtIndexedSubscript:"), 0);
+	((void (*)(id, SEL, unsigned long))objc_msgSend)(att, sel_registerName("setPixelFormat:"), 80 /* BGRA8Unorm */);
+	err = 0;
+	id pr = ((id (*)(id, SEL, id, id *))objc_msgSend)(dev, sel_registerName("newRenderPipelineStateWithDescriptor:error:"), desc, &err);
+	scrivi("pipeline di disegno (backend Intel): ", pr ? "riuscita" : "NON riuscita: ", pr ? "" : testo_ns(err));
+}
+
 /* Sul thread principale di WindowServer: Metal e SkyLight lo pretendono. */
 static void diagnosi_principale(void *x)
 {
@@ -643,6 +759,8 @@ static void diagnosi_principale(void *x)
 		id tutti = MTLCopyAllDevices();
 		unsigned long n = tutti ? ((msgul)objc_msgSend)(tutti, sel_registerName("count")) : 0;
 		scrivi("dispositivi Metal (MTLCopyAllDevices): ", numero((int)n, b1), "");
+		if (n)
+			prova_compilazione(((id (*)(id, SEL, unsigned long))objc_msgSend)(tutti, sel_registerName("objectAtIndex:"), 0));
 	} else
 		scrivi("Metal non caricato in questo processo", "", "");
 	/* il dispositivo creato a mano, come fa Metal: classe del driver + initWithAcceleratorPort: */
