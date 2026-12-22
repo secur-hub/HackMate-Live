@@ -119,8 +119,13 @@ jobs:
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE \
             -in "$RUNNER_TEMP/cifrato/metal-intel-tahoe-25G342.tar.zst.enc" | zstd -dq |
             tar -xf - -C "$RUNNER_TEMP/pezzi" ./Extensions/AppleIntelGraphicsShared.bundle
-          python3 -I tools/ricerca-igpu/metal-compilatore.py --dir "$RUNNER_TEMP/pezzi" ${CONFRONTO:-} |
+          mkdir -p "$RUNNER_TEMP/tutti"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE \
+            -in "$RUNNER_TEMP/cifrato/metal-intel-tahoe-25G342.tar.zst.enc" | zstd -dq | tar -xf - -C "$RUNNER_TEMP/tutti"
+          { echo "== Tipo di processore di tutti i pezzi Intel"; python3 -I tools/ricerca-igpu/metal-tipi.py "$RUNNER_TEMP/tutti"; } |
             tee "$RUNNER_TEMP/rapporto-metal-compilatore.txt"
+          python3 -I tools/ricerca-igpu/metal-compilatore.py --dir "$RUNNER_TEMP/pezzi" ${CONFRONTO:-} |
+            tee -a "$RUNNER_TEMP/rapporto-metal-compilatore.txt"
 
       - name: Compilatori di macOS 27 già estratti (cifrati)
         if: inputs.pezzi27_da != 'no'
