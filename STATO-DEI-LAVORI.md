@@ -478,11 +478,10 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 
 | Da quando | Sessione | Lavoro | Run / ramo |
 | --- | --- | --- | --- |
-| 22/12 14:41 | A | Metal fase 2b: perché `initializeDevice:sharedRef:` rifiuta (§ 3.4c) | run `51085250581`, `main` |
+| 22/12 14:41 | A | Metal fase 2b: aspetto `51109293717` di B; se il dispositivo nasce, prova `metal=si` (senza fix39/fix65) e conto dei comandi 3D. Ultimi run di A finiti: `51085250581` (nessuna chiamata a `gpu_bundle_*`, preferenze o letture in blocco; solo `CFBundleGetBundleWithIdentifier` del driver, trovato) e `51089649322` (HD 530, stesso rifiuto) | `main` |
 | 22/12 14:47 | B | Driver Intel nella guida (§ 3.3 e 5.3): `guide.py`, `hmlanathema.py`, `hwprobe/igpu.py`, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`, `scripts/03-configure-autostart.sh` | ramo `guida/driver-intel` (432eb14), run `51089600192` (`build-iso`): **riuscito**, test su Linux e ISO costruita; mancano l'unione con `main` e in `prossima-versione`, e la prova nel simulatore |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario. **A: non rilanciarla** | run `51109293717`, in corso (circa 80 minuti) |
-| 22/12 15:00 | A | stessa diagnosi Metal sulla HD 530 (presa D), per confronto con il NUC8 | run `51089649322` |
 
 **Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
 - A tiene `HMLMetalAdattatore/` e le prove nel simulatore (`prova-igpu-macos.yml`, opzione `metal`).
