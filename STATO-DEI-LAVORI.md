@@ -438,6 +438,17 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 22/12 14:47 | B | Driver Intel nella guida (§ 3.3 e 5.3): `guide.py`, `hmlanathema.py`, `hwprobe/igpu.py`, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`, `scripts/03-configure-autostart.sh` | ramo `guida/driver-intel` (432eb14), run `51089600192` (`build-iso`: test su Linux e ISO, niente da Apple) |
 | 22/12 15:00 | A | stessa diagnosi Metal sulla HD 530 (presa D), per confronto con il NUC8 | run `51089649322` |
 
+**Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
+- A tiene `HMLMetalAdattatore/` e le prove nel simulatore (`prova-igpu-macos.yml`, opzione `metal`).
+- B, se vuole: **analisi a tavolino** di `-[MTLIGAccelDevice initializeDevice:sharedRef:]` nel driver ricostruito.
+  Nuovo `tools/ricerca-igpu/metal-analisi.py`, lanciato da `prova-metal-intel.yml`, che ora A non usa: dal driver
+  ricostruito con cache-dylib trova la funzione tramite i dati Objective-C e ne elenca solo funzioni chiamate (per
+  nome), selettori usati e punti di uscita con errore. **Nei rapporti solo nomi e numeri, mai codice Apple
+  disassemblato.** Indizi in § 3.4c: si ferma dopo il selettore 0xa (187 byte, riuscito), senza altre chiamate al
+  kernel; tra le funzioni importate ci sono `IORegistryEntryCreateCFProperties`, `CFBundleGetBundleWithIdentifier`,
+  `CFPreferencesCopyAppValue`, `gpu_bundle_find_trusted`, `gpu_bundle_is_path_trusted`.
+- Chi prende uno dei due lavori lo segna nella tabella.
+
 Nota di A per B (22/12): su `main`, per Metal, sono cambiati `tools/ricerca-igpu/HMLGraficaIntel/HMLGraficaIntel.cpp`
 (mette `built-in` e `AAPL,slot-name` sulla scheda in `probe`, commit `09f326c`), `.github/workflows/prova-igpu-macos.yml`
 (opzione `metal`, variabili `HAO_*`, passi «Metal: ...»), e i nuovi `metal-pezzi.sh`, `metal-installa.py`,
