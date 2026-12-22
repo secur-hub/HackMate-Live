@@ -216,6 +216,27 @@ static void nota(const char *cosa, uint64_t a, uint64_t b, kern_return_t kr)
 	scrivi("  IOKit ", cosa, riga);
 }
 
+/* i primi byte di un blocco, in esadecimale */
+static void byte_esa(const char *cosa, const void *p, size_t n)
+{
+	if (!ascolto || righe_ascolto > 200 || !p || !n)
+		return;
+	righe_ascolto++;
+	char riga[3 * 64 + 24], b1[12];
+	const char *h = "0123456789abcdef";
+	size_t m = n < 64 ? n : 64, k = 0;
+	for (size_t i = 0; i < m; i++) {
+		unsigned char c = ((const unsigned char *)p)[i];
+		riga[k++] = h[c >> 4];
+		riga[k++] = h[c & 15];
+		if (i % 4 == 3)
+			riga[k++] = ' ';
+	}
+	riga[k] = 0;
+	scrivi(cosa, numero((int)n, b1), riga[0] ? " byte: " : "");
+	scrivi("      ", riga, "");
+}
+
 static kern_return_t my_IOServiceOpen(unsigned int s, unsigned int t, unsigned int tipo, unsigned int *c)
 {
 	kern_return_t kr = IOServiceOpen(s, t, tipo, c);
@@ -228,6 +249,10 @@ static kern_return_t my_IOConnectCallMethod(unsigned int c, unsigned int sel, co
 {
 	kern_return_t kr = IOConnectCallMethod(c, sel, in, nin, ins, nins, out, nout, outs, nouts);
 	nota("CallMethod selettore", sel, nins, kr);
+	byte_esa("    entrata scalari ", in, nin * 8);
+	byte_esa("    entrata struttura ", ins, nins);
+	byte_esa("    uscita scalari ", out, nout ? *nout * 8 : 0);
+	byte_esa("    uscita struttura ", outs, nouts ? *nouts : 0);
 	return kr;
 }
 static kern_return_t my_IOConnectCallScalarMethod(unsigned int c, unsigned int sel, const uint64_t *in, unsigned int nin,
@@ -235,6 +260,8 @@ static kern_return_t my_IOConnectCallScalarMethod(unsigned int c, unsigned int s
 {
 	kern_return_t kr = IOConnectCallScalarMethod(c, sel, in, nin, out, nout);
 	nota("CallScalarMethod selettore", sel, nin, kr);
+	byte_esa("    entrata scalari ", in, nin * 8);
+	byte_esa("    uscita scalari ", out, nout ? *nout * 8 : 0);
 	return kr;
 }
 static kern_return_t my_IOConnectCallStructMethod(unsigned int c, unsigned int sel, const void *ins, size_t nins, void *outs,
@@ -242,6 +269,8 @@ static kern_return_t my_IOConnectCallStructMethod(unsigned int c, unsigned int s
 {
 	kern_return_t kr = IOConnectCallStructMethod(c, sel, ins, nins, outs, nouts);
 	nota("CallStructMethod selettore", sel, nins, kr);
+	byte_esa("    entrata struttura ", ins, nins);
+	byte_esa("    uscita struttura ", outs, nouts ? *nouts : 0);
 	return kr;
 }
 static const char *testo_cf(void *cf, char *buf, int n);
