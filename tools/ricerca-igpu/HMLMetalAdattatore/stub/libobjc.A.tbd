@@ -6,5 +6,5 @@ current-version: 228
 exports:
   - targets:     [ x86_64-macos ]
     symbols:     [ _objc_getClass, _object_getClass, _sel_registerName, _sel_getName, _class_getInstanceMethod,
-                   _class_addMethod, _class_getInstanceVariable, _ivar_getOffset ]
+                   _class_addMethod, _class_getInstanceVariable, _ivar_getOffset, _objc_msgSend ]
 ...
