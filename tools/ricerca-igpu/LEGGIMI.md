@@ -23,3 +23,7 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
 
 Il flusso `.github/workflows/prova-driver-intel.yml` fa tutto su GitHub. Scarica da Apple solo con
 `licenze_apple=AGREE`.
+- `HMLMetalAdattatore/`: piccola libreria x86_64 (C, compilata su Linux con clang e lld, firmata ad hoc) che rimette
+  nelle classi `_MTLRenderPipelineState` e `_MTLComputePipelineState` di macOS 27 i 12 metodi
+  `set*GlobalConstants{Base,Size}:` che il driver Metal Intel di Tahoe usa. `build.sh` la costruisce; `stub/` sono le
+  descrizioni testuali delle sole funzioni di libSystem e libobjc che usa (nessun file Apple).
