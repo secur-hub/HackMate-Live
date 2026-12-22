@@ -169,8 +169,8 @@ La rete Intel (I217/I218/I219 e 82574L) funziona con `M27_NET=1` (AnathemaGbE di
 - Il risultato va in `doc["hdmi_outputs"]` e nel rapporto. Traduzioni in `i18n_en.py`, 5 test in
   `tests/test_hwprobe_igpu.py`.
 
-**Driver Intel nella guida (22/12, ramo `guida/driver-intel`, da `prossima-versione`):** scritto, **mai eseguito per
-intero** (né ISO, né simulatore, né PC vero).
+**Driver Intel nella guida (22/12, unito in `prossima-versione`, d174d1f):** test su Linux e ISO riusciti (run
+`51126833461`, 508 test); **mai eseguito** nel simulatore né su un PC vero.
 - Pulsante «Driver Intel» nella schermata di Anathema (`guide.py`) quando macOS 27 è pronto e la grafica è conosciuta:
   aggiungi i driver, aggiungi anche la rete, oppure togli. Vuole AGREE.
 - `hwprobe/igpu.py`, `tahoe_driver()`:
@@ -431,6 +431,8 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
 
 ### 3.7 Ramo `prossima-versione` dopo la 1.10 (non pubblicato)
 
+- **Driver Intel nella guida** (22/12, d174d1f, § 3.3): pulsante «Driver Intel» nella schermata di Anathema. Unito anche
+  `main` fino a 48b2b05.
 - **Kext storici nella cartella `kext-extra`** (commit `bbb4071`):
   - `config/kext-extra.json` elenca 9 zip (10 kext) che HackMate non sa più scaricare, con fonte e sha256;
   - `scripts/kext-extra.py`, chiamato dalla fase 2, li scarica controllando l'impronta e scrive `LEGGIMI.txt`,
@@ -475,8 +477,7 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
    in crash e WindowServer si arresta. Trovare perché.
 2. **Metal fase 2b**, dopo il punto 1: togliere fix39/fix65 (`metal=si`), contare comandi 3D e client IGAccel.
    Gli appunti di `metal/adapter` di hao servono qui.
-3. **Driver Intel nella guida della live:** scritto sul ramo `guida/driver-intel` (§ 3.3). Resta:
-   - test su Linux e ISO (run `51089600192` in corso), poi unione in `prossima-versione`;
+3. **Driver Intel nella guida della live:** unito in `prossima-versione` insieme a `main` (§ 3.3). Resta:
    - una prova di `prova-igpu-macos` con il nuovo `chiavetta-intel.sh`, e una ISO di prova;
    - KBL da portatile (0x59160000): aggiungere lo schermo eDP al simulatore e provarlo.
 4. **Passaggio a beta1: fatto il 22/12** (§ 3.5). Resta: mettere la copia nuova in Drive/Oracle prima di pubblicare
@@ -498,7 +499,6 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | Da quando | Sessione | Lavoro | Run / ramo |
 | --- | --- | --- | --- |
 | 22/12 18:00 | A | Metal: con il simulatore corretto (run di B `51109293717`) **il dispositivo nasce** (CoreDisplay `MTLDevice` non nullo, `libigdmd` caricata); WindowServer si ferma in `CA::OGL::MetalContext::create_pipeline_state` (compilazione degli shader). A: l'adattatore compila uno shader minimo e scrive l'errore di Metal (run `51125568054`, NUC8, `diagnosi`) | `main`, `HMLMetalAdattatore/` |
-| 22/12 14:47 | B | Driver Intel nella guida (§ 3.3 e 5.3): `guide.py`, `hmlanathema.py`, `hwprobe/igpu.py`, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`, `scripts/03-configure-autostart.sh` | ramo `guida/driver-intel` (432eb14), run `51089600192` (`build-iso`): **riuscito**, test su Linux e ISO costruita; mancano l'unione con `main` e in `prossima-versione`, e la prova nel simulatore |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
 | 22/12 19:05 | B | Metal, schermo nero del NUC8: **perché va in crash `MTLCompilerService`**, a tavolino (librerie e LLVM usati da `libMTLIGCCompilerPlugin` e `libigc` di Tahoe, appunti di hao). Nuovi `metal-compilatore.py` e `prova-metal-compilatore.yml`. Non tocco `HMLMetalAdattatore/` né `prova-igpu-macos.yml` | `main` |
