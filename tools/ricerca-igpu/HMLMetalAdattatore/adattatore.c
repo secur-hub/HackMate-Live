@@ -406,6 +406,56 @@ static void avvolgi_livelli(Class c)
 		scrivi("  catena delle classi: ", numero(i, b1), class_getName(k));
 }
 
+/* ---- Messaggi Objective-C mandati durante la creazione (instrumentObjcMessageSends di libobjc) --------------- */
+extern int getpid(void);
+extern long read(int, void *, size_t);
+extern int close(int);
+extern int unlink(const char *);
+static void messaggi(int acceso)
+{
+	typedef void (*finst)(int);
+	finst instr = (finst)dlsym(RTLD_DEFAULT, "instrumentObjcMessageSends");
+	if (instr)
+		instr(acceso);
+	else if (acceso)
+		scrivi("instrumentObjcMessageSends non disponibile", "", "");
+}
+static void copia_messaggi(void)
+{
+	char nome[64], b1[12];
+	const char *base = "/tmp/msgSends-";
+	size_t n = 0;
+	for (const char *t = base; *t; t++) nome[n++] = *t;
+	for (const char *t = numero(getpid(), b1); *t; t++) nome[n++] = *t;
+	nome[n] = 0;
+	int fd = open(nome, 0);
+	if (fd < 0) {
+		scrivi("nessun file dei messaggi: ", nome, "");
+		return;
+	}
+	static char buf[1 << 18];
+	long letti = 0, r;
+	while (letti < (long)sizeof buf - 1 && (r = read(fd, buf + letti, sizeof buf - 1 - letti)) > 0)
+		letti += r;
+	close(fd);
+	unlink(nome);
+	buf[letti] = 0;
+	/* una riga per messaggio: «+ Classe Classe selettore» o «- Classe ClasseDelMetodo selettore» */
+	int righe = 0;
+	char *riga = buf;
+	for (char *q = buf; *q && righe < 400; q++) {
+		if (*q != '\n')
+			continue;
+		*q = 0;
+		if (strstr(riga, "MTLIG") || strstr(riga, "MTLIOAccel") || strstr(riga, "_MTLDevice") || strstr(riga, "IGAccel")) {
+			scrivi("  msg", riga, "");
+			righe++;
+		}
+		riga = q + 1;
+	}
+	scrivi("messaggi Objective-C copiati: ", numero(righe, b1), "");
+}
+
 /* Sul thread principale di WindowServer: Metal e SkyLight lo pretendono. */
 static void diagnosi_principale(void *x)
 {
@@ -436,8 +486,11 @@ static void diagnosi_principale(void *x)
 		id o = ((msg0)objc_msgSend)((id)c, sel_registerName("alloc"));
 		righe_ascolto = 0;
 		ascolto = 1;
+		messaggi(1);
 		id d = o ? ((id (*)(id, SEL, unsigned int))objc_msgSend)(o, init, porta) : 0;
+		messaggi(0);
 		ascolto = 0;
+		copia_messaggi();
 		librerie_intel();
 		if (!d) {
 			scrivi("  initWithAcceleratorPort: ha restituito nil", "", "");
