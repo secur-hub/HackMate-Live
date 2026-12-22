@@ -18,6 +18,10 @@ on:
         description: "Corsa di questa prova da cui prendere i compilatori di macOS 27 cifrati; no: saltare"
         type: string
         default: "51135281849"
+      correzione:
+        description: "Prova anche la correzione del plugin (x86_64h -> x86_64 e nuova firma)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -125,6 +129,22 @@ jobs:
           { echo "== Tipo di processore di tutti i pezzi Intel"; python3 -I tools/ricerca-igpu/metal-tipi.py "$RUNNER_TEMP/tutti"; } |
             tee "$RUNNER_TEMP/rapporto-metal-compilatore.txt"
           python3 -I tools/ricerca-igpu/metal-compilatore.py --dir "$RUNNER_TEMP/pezzi" ${CONFRONTO:-} |
+            tee -a "$RUNNER_TEMP/rapporto-metal-compilatore.txt"
+
+      - name: Plugin Intel da x86_64h a x86_64, rifirmato
+        if: inputs.correzione
+        run: |
+          set -o pipefail
+          git init -q "$RUNNER_TEMP/anathema" && cd "$RUNNER_TEMP/anathema"
+          git remote add origin https://github.com/summythq/anathema
+          git fetch -q --depth 1 origin "$ANATHEMA_REV" && git checkout -q FETCH_HEAD
+          (cd tools/m27/aot && CARGO_TARGET_DIR="$RUNNER_TEMP/aot" cargo build -q --release)
+          cd "$GITHUB_WORKSPACE"; B=$(find "$RUNNER_TEMP/pezzi" -type d -name AppleIntelGraphicsShared.bundle | head -1)
+          P=$B/Contents/MacOS/libMTLIGCCompilerPlugin.dylib; cp "$P" "$RUNNER_TEMP/prima"
+          { echo "== Correzione del plugin"; bash tools/ricerca-igpu/metal-plugin-generico.sh "$B" "$RUNNER_TEMP/aot/release/m27aot"
+            python3 -I tools/ricerca-igpu/metal-tipi.py "$B"
+            echo "  funzioni esportate prima e dopo: $(llvm-nm -gU "$RUNNER_TEMP/prima" | wc -l) $(llvm-nm -gU "$P" | wc -l)"
+            llvm-objdump --macho --private-headers "$P" >/dev/null && echo "  file leggibile da llvm-objdump"; } |
             tee -a "$RUNNER_TEMP/rapporto-metal-compilatore.txt"
 
       - name: Compilatori di macOS 27 già estratti (cifrati)
