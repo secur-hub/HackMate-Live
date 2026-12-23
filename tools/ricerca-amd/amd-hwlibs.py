@@ -9,7 +9,7 @@ Per ogni kext AMD di Tahoe (plug-in compresi):
     vega10 ...) nei nomi dei simboli e nelle stringhe;
   - negli altri kext (controller, acceleratori, HWServices, framebuffer): le stringhe che nominano una HWLibs.
 Scrive CARTELLA/hwlibs.json e CARTELLA/gruppi-ridotti.txt: per ogni chip delle schede degli amici un gruppo di prova con
-una sola HWLibs (quella dove il nome del chip compare di più). Nessun contenuto dei file di Apple nei rapporti: solo
+una sola HWLibs, quella che l'HWServices sceglie per una scheda da PC (vedi SCHEDE e amd-loadplugin.py). Nessun contenuto dei file di Apple nei rapporti: solo
 nomi di classi, chiavi di matching, nomi in codice e numeri.
 """
 import json, os, plistlib, re, subprocess, sys
@@ -32,15 +32,20 @@ CHIP = {
     "navi23": ["navi23", "dimgrey_cavefish", "dimgreycavefish", "dimgrey"], "navi24": ["navi24", "beige_goby", "beigegoby"],
     "vangogh": ["vangogh", "van_gogh"], "navi31": ["navi31"], "navi32": ["navi32"], "navi33": ["navi33"],
 }
-# i chip delle schede degli amici (e dei più comuni) -> famiglia di kext; il gruppo ridotto è la famiglia + una HWLibs
+# i chip delle schede degli amici (e dei più comuni) -> famiglia di kext e HWLibs; il gruppo ridotto è la famiglia + una
+# HWLibs. La HWLibs NON dipende dal chip: ogni HWLibs si aggancia con IOPropertyMatch {LoadPlugIn: LoadXXXX} e il valore
+# lo pubblica l'HWServices (amd-loadplugin.py, run 51238225171): una tabella per le sole schede dei Mac (numero PCI con
+# sottosistema Apple 106b nelle Polaris, nome del progetto nelle Vega e Navi) e altrimenti il valore predefinito della
+# famiglia (getMatchProperty): Load4000, Load5000, Load6000. Per una scheda da PC quindi X4000/X5000/X6000HWLibs; le altre
+# sono per le schede di Apple. I conteggi dei nomi dei chip qui sotto restano solo come informazione (non distinguono).
+NAVI = ["AMDRadeonX6000", "AMDRadeonX6000Framebuffer", "AMDRadeonX6000HWServices", "AMDRadeonX6000HWLibs"]
+POLARIS = ["AMD9500Controller", "AMDRadeonX4000", "AMDRadeonX4000HWServices", "AMDRadeonX4000HWLibs"]
+VEGA = ["AMD10000Controller", "AMDRadeonX5000", "AMDRadeonX5000HWServices", "AMDRadeonX5000HWLibs"]
 SCHEDE = {
-    "navi21": ("RX 6800/6800 XT/6900 XT (73BF)", ["AMDRadeonX6000", "AMDRadeonX6000Framebuffer", "AMDRadeonX6000HWServices"]),
-    "navi10": ("RX 5600/5700 (731F)", ["AMDRadeonX6000", "AMDRadeonX6000Framebuffer", "AMDRadeonX6000HWServices"]),
-    "navi14": ("RX 5500 (7340)", ["AMDRadeonX6000", "AMDRadeonX6000Framebuffer", "AMDRadeonX6000HWServices"]),
-    "navi23": ("RX 6600 (73FF)", ["AMDRadeonX6000", "AMDRadeonX6000Framebuffer", "AMDRadeonX6000HWServices"]),
-    "polaris10": ("RX 470/480/570/580/590 (67DF)", ["AMD9500Controller", "AMDRadeonX4000", "AMDRadeonX4000HWServices"]),
-    "polaris11": ("RX 460/560 (67EF/67FF)", ["AMD9500Controller", "AMDRadeonX4000", "AMDRadeonX4000HWServices"]),
-    "vega10": ("Vega 56/64 (687F)", ["AMD10000Controller", "AMDRadeonX5000", "AMDRadeonX5000HWServices"]),
+    "navi21": ("RX 6800/6800 XT/6900 XT (73BF)", NAVI), "navi10": ("RX 5600/5700 (731F)", NAVI),
+    "navi14": ("RX 5500 (7340)", NAVI), "navi23": ("RX 6600 (73FF)", NAVI),
+    "polaris10": ("RX 470/480/570/580/590 (67DF)", POLARIS), "polaris11": ("RX 460/560 (67EF/67FF)", POLARIS),
+    "vega10": ("Vega 56/64 (687F)", VEGA),
 }
 CHIAVI = ("IOClass", "IOProviderClass", "IOPCIMatch", "IOPCIPrimaryMatch", "IOPCISecondaryMatch", "IOPropertyMatch",
           "IONameMatch", "IOMatchCategory", "IOProbeScore", "IOResourceMatch", "IOParentMatch", "IOPathMatch")
@@ -161,20 +166,13 @@ def main(ext, out):
             for x in s:
                 print("   " + x)
 
-    print("\n== chip -> HWLibs (dove il nome del chip compare di più) e gruppi ridotti")
+    print("\n== chip -> HWLibs per una scheda da PC (valore predefinito di LoadPlugIn) e gruppi ridotti")
     righe = []
     for chip, (desc, fam) in SCHEDE.items():
-        pref = fam[1][:len("AMDRadeonX6")]          # AMDRadeonX4 / X5 / X6: solo le HWLibs della stessa famiglia
-        cand = [(v["simboli"].get(chip, 0) + v["stringhe"].get(chip, 0), n)
-                for n, v in ris["hwlibs"].items() if n.startswith(pref)]
-        cand.sort(reverse=True)
-        if not cand or cand[0][0] == 0:
-            print("   %-10s %-32s nessuna HWLibs nomina il chip" % (chip, desc))
-            continue
-        sec = cand[1][0] if len(cand) > 1 else 0
-        print("   %-10s %-32s -> %s (%d; la seconda %s con %d)" % (chip, desc, cand[0][1], cand[0][0],
-              cand[1][1] if len(cand) > 1 else "-", sec))
-        righe.append("%s %s" % (chip, " ".join("com.apple.kext." + k for k in fam + [cand[0][1]])))
+        n = ris["hwlibs"].get(fam[-1], {})
+        print("   %-10s %-32s -> %s (%.1f MB; il nome del chip vi compare %d volte)" % (
+            chip, desc, fam[-1], n.get("byte", 0) / 2**20, n.get("simboli", {}).get(chip, 0) + n.get("stringhe", {}).get(chip, 0)))
+        righe.append("%s %s" % (chip, " ".join("com.apple.kext." + k for k in fam)))
     open(os.path.join(out, "gruppi-ridotti.txt"), "w").write("\n".join(righe) + "\n")
     json.dump(ris, open(os.path.join(out, "hwlibs.json"), "w"), indent=1)
 
