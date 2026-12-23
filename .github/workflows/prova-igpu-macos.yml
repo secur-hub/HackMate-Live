@@ -64,9 +64,9 @@ on:
         options: ["no", schermo, gt, tutto]
         default: "no"
       metal:
-        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255); si-con-fix65 = si senza togliere le variabili CA_ (toglie solo fix39); si-ca = si che tiene le sole variabili CA_ scritte in argomenti come hml_ca=NOME,NOME (per esempio hml_ca=DIRTY_REGIONS; tutte, nessuna), con hml_comp=1 la traccia della composizione, con hml_roi=1 l'analisi del crash in QuartzCore (2: anche chi scrive i campi del contesto), con hml_cap=1 le capacità chieste al dispositivo, con hml_finta=sel/arg/valore risposte finte e con hml_identita=MODELLO:BOARD-ID un Mac finto per WindowServer, solo per le prove (questi pezzi non vanno negli argomenti di avvio)"
+        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255); si-con-fix65 = si senza togliere le variabili CA_ (toglie solo fix39); si-ca = si che tiene le sole variabili CA_ scritte in argomenti come hml_ca=NOME,NOME (per esempio hml_ca=DIRTY_REGIONS; tutte, nessuna), con hml_comp=1 la traccia della composizione, con hml_roi=1 l'analisi del crash in QuartzCore (2: anche chi scrive i campi del contesto), con hml_cap=1 le capacità chieste al dispositivo, con hml_finta=sel/arg/valore risposte finte e con hml_identita=MODELLO:BOARD-ID un Mac finto per WindowServer, solo per le prove (questi pezzi non vanno negli argomenti di avvio); si-sw = si-ca con in più l'analisi di chi sceglie il disegno dello schermo in software (SkyLight, CoreDisplay, QuartzCore: metal-sw.py)"
         type: choice
-        options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale", "si-compilatore-interno", "si-servizio", "si-con-fix65", "si-ca"]
+        options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale", "si-compilatore-interno", "si-servizio", "si-con-fix65", "si-ca", "si-sw"]
         default: "no"
       processore:
         description: "Macchina di GitHub: amd (macOS con un EPYC, come finora), intel (macchina Intel, macOS con un Haswell simulato, stepping 3: parte, 23/12), intel-host (macchina Intel, processore così com'è: -cpu host, macOS si ferma subito dopo il bootloader), qualsiasi (prende quella che arriva)"
@@ -220,6 +220,8 @@ jobs:
           if [ "$METAL" = si-servizio ]; then echo "ARGOMENTI=${ARGOMENTI:+$ARGOMENTI }anx_dyld_flags=255" >> "$GITHUB_ENV"; fi
           # si-ca: hml_ca=..., hml_comp=1, hml_roi=1|2, hml_cap=1, hml_finta=sel/arg/valore,..., hml_identita=MODELLO:BOARD-ID si leggono dagli argomenti
           # (così passano anche nel rilancio su un'altra macchina) e si tolgono da quelli di avvio
+          # si-sw: come si-ca (stessi pezzi hml_*), più l'analisi di chi sceglie il disegno in software (metal-sw.py)
+          if [ "$METAL" = si-sw ]; then METAL=si-ca; { echo "METAL=si-ca"; echo "HML_SW=1"; } >> "$GITHUB_ENV"; fi
           if [ "$METAL" = si-ca ]; then
             resto=; ca=nessuna; comp=0; roi=0; cap=0; finta=; identita=
             for a in $ARGOMENTI; do
@@ -297,6 +299,23 @@ jobs:
               python3 -I tools/ricerca-igpu/metal-roi.py --hao /work/metal/hao/release/host-tools/cache-dylib --cache /work/cache27 \
                 --pc-c 0x1122bfaf --nella 0x125 $([ "$HML_ROI" = 2 ] && echo --campi) 2>&1 | cut -c1-300 || true
               sudo rm -rf /work/cache27 ) || true
+            fi
+            # si-sw: chi sceglie il disegno dello schermo in software (SkyLight, CoreDisplay, QuartzCore), dalla stessa cache
+            if [ "${HML_SW:-0}" = 1 ]; then ( set +e +o pipefail
+              echo "== Metal: chi sceglie il disegno dello schermo in software (cache x86_64 di macOS 27)"
+              python3 -m pip install -q capstone >/dev/null 2>&1 || pip install -q capstone
+              AMM=/work/metal/anathema-media; dove=
+              for n in 1 2 3 4 5; do
+                v=$(sudo "$AMM" apfs-edit "/work/usb.raw@p$n" 2>/dev/null)
+                case "$v" in *M27*) dove="/work/usb.raw@p$n"; break ;; esac
+              done
+              mkdir -p /work/cache27sw
+              sudo "$AMM" apfs-edit "$dove" --volume M27 ls /System/Library/dyld | grep -oE 'dyld_shared_cache_x86_64[.0-9a-z]*' | grep -v '\.map$' | sort -u |
+                while read -r f; do sudo "$AMM" apfs-edit "$dove" --volume M27 get "/System/Library/dyld/$f" --out "/work/cache27sw/$f" >/dev/null; done
+              sudo chmod -R a+r /work/cache27sw
+              timeout 40m python3 -I tools/ricerca-igpu/metal-sw.py --hao /work/metal/hao/release/host-tools/cache-dylib \
+                --cache /work/cache27sw 2>&1 | cut -c1-300 || true
+              sudo rm -rf /work/cache27sw ) || true
             fi
             sudo rm -rf /work/metal/tahoe /work/metal/anathema/target /work/metal/aot-target
           fi
