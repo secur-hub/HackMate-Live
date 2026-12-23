@@ -535,9 +535,12 @@ download, and a processor with AVX2. **It was never tested on a real computer.**
 
 | Graphics | Metal in the simulator |
 |---|---|
-| Iris Plus 655 (`3EA5`) | draws the desktop |
+| Iris Plus 655 (`3EA5`) | macOS uses it for the desktop, 30 minutes without errors |
 | HD 530 (`1912`) | the driver starts; desktop never tested |
 | all the others in the table | never tested |
+
+The simulator counts the card's jobs but does not show the picture: only a real
+computer can tell whether the desktop looks right.
 
 If the screen stays black or freezes, use "Intel drivers" again, choose
 "without Metal" and reinstall. Metal's log stays in macOS in the file

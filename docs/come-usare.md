@@ -534,9 +534,12 @@ processore con AVX2. **Su un computer vero non è mai stato provato.**
 
 | Grafica | Metal nel simulatore |
 |---|---|
-| Iris Plus 655 (`3EA5`) | disegna la scrivania |
+| Iris Plus 655 (`3EA5`) | macOS lo usa per la scrivania, 30 minuti senza errori |
 | HD 530 (`1912`) | il driver parte; scrivania mai provata |
 | tutte le altre della tabella | mai provato |
+
+Il simulatore conta i lavori della scheda ma non mostra l'immagine: che la
+scrivania si veda giusta si può sapere solo su un computer vero.
 
 Se lo schermo resta nero o si blocca, rifai «Driver Intel» scegliendo «senza
 Metal» e reinstalla. Il registro di Metal resta in macOS nel file

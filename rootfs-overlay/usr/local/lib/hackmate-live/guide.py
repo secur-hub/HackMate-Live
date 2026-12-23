@@ -1048,10 +1048,12 @@ class AnathemaScreen(StepScreen):
                         f"The BIOS reserves only {plan['stolen_mb']} MB for the graphics: the driver is adapted to fit.")] \
                 if plan.get("memory") else []
             accel = {
-                "desktop": L("Metal (accelerazione grafica): su questo modello ha disegnato la scrivania nel simulatore, mai su "
-                             "un computer vero.",
-                             "Metal (graphics acceleration): on this model it drew the desktop in the simulator, never on a "
-                             "real computer."),
+                "desktop": L("Metal (accelerazione grafica): su questo modello macOS lo usa per la scrivania nel simulatore, "
+                             "che però non mostra l'immagine. Mai provato su un computer vero: lo schermo potrebbe restare "
+                             "nero o sbagliato.",
+                             "Metal (graphics acceleration): on this model macOS uses it for the desktop in the simulator, "
+                             "which does not show the picture. Never tested on a real computer: the screen may stay black or "
+                             "look wrong."),
                 "shaders": L("Metal (accelerazione grafica): su questo modello il driver parte nel simulatore, ma la scrivania "
                              "non è ancora stata provata. Lo schermo potrebbe restare nero.",
                              "Metal (graphics acceleration): on this model the driver starts in the simulator, but the desktop "
