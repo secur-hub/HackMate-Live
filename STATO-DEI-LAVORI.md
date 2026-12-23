@@ -911,8 +911,11 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
   simulatore **non** aveva scritto «troppi comandi», nelle due senza (`51180607498`, `51217972424`) sì. Da guardare in
   `hml-igd.c` (D): che cosa legge il driver sullo stato degli execlist quando il motore è fermo e gli si toglie corrente.
   Le prove da 25 minuti arrivano appena a quel punto: per vederlo servono almeno 30 minuti.
-- **`ANATHEMA_REV` non è ancora cambiato.** Resta: (1) cambio di `ANATHEMA_REV` e dei `copia_da` tutto insieme (§ 3.5), B lo
-  prepara sul ramo `anathema/0.1.0`; (2) copia nuova su Drive/Oracle; (3) avviso sulla privacy nella guida.
+- **Cambio di versione pronto sul ramo `anathema/0.1.0`** (`5fa535c`, con dentro `prossima-versione` fino a `53a5f0b`):
+  `ANATHEMA_REV`, i `copia_da`, il README e l'avviso nella guida (protezioni e permessi della privacy di macOS 27 non valgono
+  ancora). I flussi di ricerca con `ANATHEMA_TAG_REV` restano alla beta1. ISO di prova: `build-iso` `51285377872`, in corso.
+  **Non ancora unito** in `prossima-versione` né in `main`: finché non si unisce, le prove su `main` usano la beta1. Poi il
+  proprietario mette la copia nuova su Drive/Oracle: con la ISO nuova la copia beta1 non viene più riconosciuta.
 - **Dal loro `main` (non ancora pubblicato, `2b8bd0ee`)** idee per i nostri driver:
   - **ripiego automatico:** se Metal non può funzionare, il loro cancello lo spegne, WindowServer esce una volta e riparte
     disegnando con il processore, invece di restare nero. Da imitare nell'adattatore (A): così un NUC non resterebbe mai nero;
