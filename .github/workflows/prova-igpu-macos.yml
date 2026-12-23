@@ -280,7 +280,7 @@ jobs:
             altro=
             case "$METAL" in
               si-con-fix65) altro="--ambiente HML_METAL_SONDA=1" ;;
-              si-ca) altro="--stderr-console$([ "$HML_COMP" = 1 ] && echo " --ambiente HML_METAL_COMPOSIZIONE=1")" ;;
+              si-ca) altro=--stderr-console; [ "$HML_COMP" != 1 ] || altro="$altro --ambiente HML_METAL_COMPOSIZIONE=1" ;;
               si-compilatore-interno) altro="--ambiente HML_METAL_SONDA=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1" ;;
               si-servizio) altro="--ambiente HML_METAL_SONDA=1 --xpc-ambiente $XS/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib --xpc-ambiente $XS/Info.plist:HML_METAL_TRACCIA=1 --xpc-ambiente $XS/Info.plist:HML_XPC_INFOPLIST=1 --xpc-lanciatore $XS/MacOS/MTLCompilerService:/work/metal/HMLLanciatoreCompilatore" ;;
             esac
