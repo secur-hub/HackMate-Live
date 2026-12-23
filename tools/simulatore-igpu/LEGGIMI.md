@@ -63,8 +63,9 @@ registri vengono dalla lettura di i915. Il pannello finto (EDID, VBT, 2 corsie a
 
 - **Linux** (run `51197827331`): pannello acceso con immagine, con e senza ROM, 0 errori di i915.
 - **macOS 27** (run `51203025392`, piattaforma `0x59160000`, senza Metal, processore AMD): schermo pieno e aggiornato per
-  25 minuti, nessun panic. macOS ha tenuto lo schermo acceso dal firmware: non ha mai riacceso il pannello né toccato la
-  luce, quindi quelle parti con macOS restano da provare. Non provati: Metal, `stolen=32`, sospensione.
+  25 minuti, nessun panic. macOS imposta lui la luce al 100% (0xC8254 = 0x056C056C, periodo 1388 al posto dei 7500
+  del firmware), ma tiene il pannello acceso dal firmware: spegnerlo e riaccenderlo resta da provare. Non provati: Metal,
+  luce più bassa, `stolen=32`, sospensione.
 - Solo con kbl, se il driver rimappa la GGTT sotto la memoria riservata, l'apertura la segue (a pezzi da 1 MiB). Con cfl e
   skl no: lì, senza ROM, lo schermo di Linux resta nero.
 
