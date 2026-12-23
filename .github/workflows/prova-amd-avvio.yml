@@ -204,11 +204,13 @@ jobs:
           watcher=$!
           # come l'avvio riuscito della sala (vm.sh) e prova-igpu-macos: un processore, 8 GB, tastiera e mouse USB, la
           # porta seriale; lo schermo è la VGA standard di QEMU (nessuna grafica Intel o AMD)
-          # scheda=73bf: QEMU costruito con hml-amd e la finta Navi 21 dietro una porta PCIe (come una scheda vera in uno
-          # slot x16); il registro del dispositivo (righe «hml-amd: ...») va in qemu.log
+          # scheda=73bf: QEMU costruito con hml-amd e la finta Navi 21 sul bus 0 (00:05.0), BAR a 32 bit. Dietro una porta
+          # PCIe (pcie-root-port, come una scheda vera in uno slot x16) macOS non la vedeva (run 51255060283: nessun
+          # accesso, nessun «display» in più sotto AnathemaPCIRoot). Il registro del dispositivo (righe «hml-amd: ...») va
+          # in qemu.log
           IMG=alpine:3.25; AMD=
           if [ "$SCHEDA" != nessuna ]; then
-            IMG=hml-qemu-amd; AMD="-device pcie-root-port,id=rp1,slot=1,chassis=1 -device hml-amd,id=amd,bus=rp1"
+            IMG=hml-qemu-amd; AMD="-device hml-amd,id=amd,addr=05.0,bar64=off"
             [ "$SCHEDA" != 73bf-rom ] || AMD="$AMD,romfile=/work/hml-amd.rom"
           fi
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e AMD="$AMD" "$IMG" sh -c '
@@ -254,8 +256,10 @@ jobs:
           if [ "$SCHEDA" != nessuna ]; then
             echo "== kernel: la scheda nel registro di IOKit (display, pci1002; con argomenti io=... anche attach/probe/start)"
             grep -aiE "display|pci1002|73bf|::probe\(|::start\(" serial.log | grep -aiE "display|pci1002|73bf|AMD|ATI|Radeon" | awk '!s[$0]++' | cut -c1-240 | head -80
+            echo "== kernel: radice PCI di Anathema e ponti"
+            grep -aiE "AnathemaPCIRoot|pci-bridge|IOPCI2PCIBridge|00:05\.0" serial.log | awk '!s[$0]++' | cut -c1-240 | head -40
             echo "== finta Navi 21: dispositivo, spazio PCI, SMU, doorbell"
-            grep -a "hml-amd: \(1002\|pci \|SMU\|doorbell\)" qemu.log | head -120
+            grep -a "hml-amd: \(1002\|pci\|SMU\|doorbell\)" qemu.log | head -160
             echo "== finta Navi 21: riepiloghi ogni 30 s (registri più letti e scritti, ultimi accessi)"
             grep -a "hml-amd: \(riepilogo\|  \)" qemu.log | grep -v finale | head -160
             echo "== finta Navi 21: riepilogo finale"
