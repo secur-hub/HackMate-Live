@@ -21,6 +21,8 @@
 #                                       HML_MODELLO, HML_IGPU, HML_HDMI, HML_RETE, HML_MEMORIA (meno memoria
 #                                       riservata, per i portatili con 32 MB); vuole LICENZE_APPLE=AGREE. Il disco
 #                                       con macOS non cambia; il caricatore di prima resta in stick.img.originale.
+#                                       HML_METAL=1: prepara anche i pezzi Metal Intel di Tahoe (intel/metal-pezzi.sh);
+#                                       «scrivi» li mette nel disco scelto, dopo averci scritto macOS 27.
 #
 # Gira come root in un contenitore Alpine 3.25 con /work montato (almeno 100 GB per "completa").
 # Variabili:
@@ -62,6 +64,19 @@ lavori_aot() {  # lavori_aot KB_DI_MEMORIA PROCESSORI: quanti pezzi il ricompila
 	[ "$n" -lt 1 ] && n=1
 	[ "$n" -gt "$cpus" ] && n=$cpus
 	echo "$n"
+}
+metal_disco() {  # metal_disco DISCO CARTELLA: i pezzi Metal nel disco con macOS 27 appena scritto (come nella prova 51424006639).
+	local dev=$1 intel=$2 am=$W/metal/anathema-media rc=0
+	[ -x "$am" ] && [ -f "$W/metal/.pronto" ] || { echo "mancano i pezzi Metal ($W/metal)"; return 1; }
+	# prima si guarda soltanto: 3 = la correzione di Anathema da togliere c'è, 0 = già tolta; altro = cache inattesa
+	python3 -I "$intel/metal-iop.py" --am "$am" --img "$dev" --verifica || rc=$?
+	[ $rc = 3 ] || [ $rc = 0 ] || return 1
+	python3 -I "$intel/metal-installa.py" --am "$am" --img "$dev" --radice "$W/metal/radice" \
+		--togli-fix39 --togli-fix65 --tieni-ca OCCLUSION_CULLING --coredisplay useIOP=YES --coredisplay useIOP_onIG=YES \
+		--inserisci /usr/lib/HMLMetalAdattatore.dylib --ambiente HML_METAL_TRACCIA=1 \
+		--ambiente HML_METAL_REGISTRO=/private/var/tmp/HMLMetal.log || return 1
+	python3 -I "$intel/metal-iop.py" --am "$am" --img "$dev" || return 1
+	sync
 }
 spazio() {  # spazio libero, e quanto occupa ogni cartella del lavoro (per tarare la dimensione dell'area)
 	{ df -h "$W" | tail -1; du -sh "$W"/m27/* "$W"/m27/deb/* 2>/dev/null | sort -h | tail -12; } \
@@ -213,6 +228,11 @@ if [ "$FASE" = scrivi ]; then
 	passo usb-caricatore bash -c "export MTOOLS_SKIP_CHECK=1; cd '$W/esp' && mcopy -s -n -i '$STICK' ::/EFI ::/anathema . && \
 		mcopy -s -o -i '$DEV@@20480' EFI anathema ::/ && mdir -i '$DEV@@20480' ::/EFI/BOOT"
 	sync
+	# Metal (fase intel con HML_METAL=1): i pezzi vanno nel disco appena scritto, non nella copia, così senza Metal basta
+	# riscriverlo. Prima si controlla che la cache di macOS sia quella attesa: se non lo è non si tocca niente.
+	if grep -qx 'metal=1' "$M/intel.txt" 2>/dev/null; then
+		passo usb-metal metal_disco "$DEV" "$(cd "$(dirname "$0")" && pwd)/intel" || { echo "Metal non aggiunto: riscrivi il disco, oppure togli Metal da «Driver Intel» e riscrivilo"; exit 6; }
+	fi
 	# su un disco interno (SSD, NVMe, SATA) anche una voce nel menu di avvio del PC; una chiavetta USB si avvia comunque
 	# dalla voce UEFI del disco. Se non si riesce, il disco resta avviabile dal menu di avvio del firmware.
 	if [ "$(lsblk -dno TRAN "$DEV" 2>/dev/null | tr -d ' ')" != usb ] && [ -d /sys/firmware/efi ]; then
@@ -243,9 +263,29 @@ if [ "$FASE" = intel ]; then
 		done
 	}
 	passo intel-driver con_driver || { echo "driver Intel non aggiunti: il caricatore resta quello di prima"; exit 5; }
+	# Metal: i pezzi si preparano qui e restano in $W/metal finché non si scrive un disco. Se non riesce, i driver dello
+	# schermo appena aggiunti valgono lo stesso (come senza Metal).
+	metal=0; esito=0
+	if [ "${HML_METAL:-0}" = 1 ]; then
+		con_metal() {
+			if [ -f "$W/metal/.pronto" ] && [ "$(cat "$W/metal/.pronto")" = "$ANATHEMA_REV" ]; then
+				echo "pezzi Metal già pronti"; return 0
+			fi
+			[ ! -f "$HOME/.cargo/env" ] || . "$HOME/.cargo/env"
+			HML_RICERCA=$INTEL W=$W bash "$INTEL/metal-pezzi.sh" 2>&1 | while IFS= read -r riga; do
+				printf '%s\n' "$riga"
+				case $riga in "== "*) printf '  %s\n' "${riga#== }" >&3 ;; esac
+			done || return 1
+			# servono solo i pezzi e l'attrezzo che li scrive: via Tahoe e le cartelle di compilazione (circa 8 GB)
+			rm -rf "$W/metal/tahoe" "$W/metal/.fatto-tahoe" "$W/metal/anathema" "$W/metal/aot-target"
+			printf '%s' "$ANATHEMA_REV" >"$W/metal/.pronto"
+		}
+		if passo metal-pezzi con_metal; then metal=1; else esito=6; fi
+	fi
 	# la guida legge da qui che cosa c'è nel caricatore
-	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\n' "${HML_MODELLO:-cfl}" "${HML_IGPU:-}" "${HML_HDMI:-}" \
-		"${HML_RETE:-0}" "${HML_MEMORIA:-}" >"$M/intel.txt"
+	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\n' "${HML_MODELLO:-cfl}" "${HML_IGPU:-}" \
+		"${HML_HDMI:-}" "${HML_RETE:-0}" "${HML_MEMORIA:-}" "$metal" >"$M/intel.txt"
+	[ $esito = 0 ] || { echo "driver Intel nel caricatore, ma Metal non è pronto"; exit $esito; }
 	log "fatto: driver Intel nel caricatore"
 	exit 0
 fi

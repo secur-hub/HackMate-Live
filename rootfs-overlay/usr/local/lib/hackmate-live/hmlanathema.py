@@ -52,6 +52,7 @@ AREA_BYTES = 110 * 10**9          # file sparso: occupa solo ciò che si usa (pi
 MIN_FREE = 115 * 10**9            # libero richiesto sulla partizione per creare l'area
 MIN_RAM_MB = 15 * 1024            # «16 GB»: il sistema ne vede un po' meno
 TARGET_BYTES = 36_507_222_016     # il disco costruito (passo 82): il disco USB deve contenerlo
+METAL_FREE = 10 * 10**9           # in più per Metal: cache di Tahoe aperta (6 GB, misurati) e strumenti da compilare
 INTEL_FREE = 12 * 10**9           # libero nell'area per i driver Intel (stima: due KDK aperti, SDK, clang e Rust)
 STICK_LABEL = "HML-MACOS27"       # partizione della «chiavetta completa»: la live con macOS 27 già pronto
 FS_OK = {"ext4": "ext4", "ext3": "ext3", "ext2": "ext2", "xfs": "xfs", "btrfs": "btrfs",
@@ -672,6 +673,11 @@ def progress() -> dict:
     for line in hs.read(str(summary)).splitlines():
         m = re.match(r"^(\S+)\s+(OK|ERRORE \d+)\s+(\d+) min", line)
         if m:
+            # disco riscritto da capo o driver Intel rifatti: l'esito di Metal di prima non vale più
+            stale = {"usb-disco": "usb-metal", "intel-driver": "metal-pezzi"}.get(m.group(1))
+            if stale:
+                res["done"] = [d for d in res["done"] if d[0] != stale]
+                res["failed"] = "" if res["failed"] == stale else res["failed"]
             res["done"].append((m.group(1), m.group(2), int(m.group(3))))
             if m.group(2) != "OK" and m.group(1) != "00-preflight":
                 res["failed"] = m.group(1)
@@ -746,7 +752,8 @@ def install_targets() -> list[dict]:
 # Driver grafici Intel di Tahoe nel caricatore (sperimentale: provati solo nel simulatore)
 def intel_plan() -> dict:
     """I driver Intel adatti a questo computer, {} se non ce ne sono (o se la live non li ha).
-    Quello di hwprobe.igpu.tahoe_driver() più 'network': la scheda Ethernet Intel che Anathema sa guidare, o ""."""
+    Quello di hwprobe.igpu.tahoe_driver() più 'network': la scheda Ethernet Intel che Anathema sa guidare, o "".
+    'metal' diventa "no" se il processore non ha AVX2 (lo vuole il compilatore degli shader di Tahoe)."""
     if not (script_dir() / "intel" / "chiavetta-intel.sh").is_file():
         return {}
     from hwprobe import igpu
@@ -755,7 +762,13 @@ def intel_plan() -> dict:
         return {}
     plan = igpu.tahoe_driver(doc["gpu"]["device"], igpu.is_laptop(), doc.get("hdmi_outputs") or "BCD",
                              doc.get("stolen_mb"))
+    if plan and not _avx2():
+        plan["metal"] = "no"
     return dict(plan, network=igpu.ethernet_em()) if plan else {}
+
+
+def _avx2() -> bool:
+    return bool(re.search(r"^flags\s*:.*\bavx2\b", hs.read("/proc/cpuinfo"), re.M))
 
 
 def _intel_file() -> Path:
@@ -764,7 +777,7 @@ def _intel_file() -> Path:
 
 def intel_state() -> dict:
     """Che cosa c'è nel caricatore: {} senza driver Intel, altrimenti {'modello', 'piattaforma', 'hdmi', 'rete',
-    'memoria'}."""
+    'memoria', 'metal'}. metal=1: i pezzi Metal sono pronti e vanno sui dischi installati da ora in poi."""
     pairs = (line.partition("=") for line in hs.read(str(_intel_file())).splitlines() if "=" in line)
     return {k.strip(): v.strip() for k, _sep, v in pairs}
 
@@ -778,23 +791,25 @@ def intel_memory_text(plan: dict) -> str:
              "startup. Raise the BIOS entry DVMT Pre-Allocated to 64 MB, if there is one, and try again.")
 
 
-def start_intel(plan: dict, network: bool = False, licenses: bool = False) -> tuple[bool, str]:
-    """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesto, la rete Ethernet."""
+def start_intel(plan: dict, network: bool = False, licenses: bool = False, metal: bool = False) -> tuple[bool, str]:
+    """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesti, la rete Ethernet e Metal."""
     if not plan or not built():
         return False, L("Prima serve macOS 27 pronto e una grafica Intel conosciuta.",
                         "macOS 27 must be ready first, and the Intel graphics must be a known one.")
     if plan.get("needs_mb"):
         return False, intel_memory_text(plan)
-    free = _free_bytes(area_mnt())
-    if free < INTEL_FREE:
-        return False, L(f"Per i driver Intel servono circa {hs.human_size(INTEL_FREE)} liberi nell'area di lavoro, ce ne "
+    metal = metal and plan.get("metal") != "no"
+    free, need = _free_bytes(area_mnt()), INTEL_FREE + (METAL_FREE if metal else 0)
+    if free < need:
+        return False, L(f"Per i driver Intel servono circa {hs.human_size(need)} liberi nell'area di lavoro, ce ne "
                         f"sono {hs.human_size(free)}. Sulla chiavetta completa lo spazio non basta: usa un'area di lavoro "
                         "su un disco.",
-                        f"The Intel drivers need about {hs.human_size(INTEL_FREE)} free in the work area, there are "
+                        f"The Intel drivers need about {hs.human_size(need)} free in the work area, there are "
                         f"{hs.human_size(free)}. The complete stick has too little space: use a work area on a disk.")
     return start("intel", licenses=licenses, extra={
         "HML_MODELLO": plan["model"], "HML_IGPU": plan["platform"], "HML_HDMI": plan["hdmi"],
-        "HML_RETE": "1" if network else "0", "HML_MEMORIA": plan.get("memory", "")})
+        "HML_RETE": "1" if network else "0", "HML_MEMORIA": plan.get("memory", ""),
+        "HML_METAL": "1" if metal else "0"})
 
 
 def remove_intel() -> tuple[bool, str]:

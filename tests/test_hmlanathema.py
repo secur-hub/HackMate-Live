@@ -451,7 +451,7 @@ class PersonalCopy(Build):
 
 class IntelDrivers(Build):
     PLAN = {"model": "skl", "platform": "59120000", "hdmi": "D", "name": "HD 530", "laptop": False, "simulated": True,
-            "network": "15b8", "memory": "", "needs_mb": 0, "stolen_mb": 64}
+            "network": "15b8", "memory": "", "needs_mb": 0, "stolen_mb": 64, "metal": "shaders"}
 
     def setUp(self):
         super().setUp()
@@ -463,6 +463,8 @@ class IntelDrivers(Build):
 
     def test_plan_from_the_hardware(self):
         from hwprobe import igpu
+        real_avx2, hana._avx2 = hana._avx2, lambda: True
+        self.addCleanup(setattr, hana, "_avx2", real_avx2)
         saved = igpu.collect, igpu.is_laptop, igpu.ethernet_em
         self.addCleanup(lambda: [setattr(igpu, k, v) for k, v in zip(("collect", "is_laptop", "ethernet_em"), saved)])
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x1912"}, "errors": [], "hdmi_outputs": "D",
@@ -476,6 +478,9 @@ class IntelDrivers(Build):
         real, hana.script_dir = hana.script_dir, lambda: src
         self.addCleanup(setattr, hana, "script_dir", real)
         self.assertEqual(hana.intel_plan(), self.PLAN)
+        hana._avx2 = lambda: False
+        self.assertEqual(hana.intel_plan(), dict(self.PLAN, metal="no"))
+        hana._avx2 = lambda: True
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x5912"}, "errors": ["VBT"]}
         self.assertEqual(hana.intel_plan()["hdmi"], "BCD", "BIOS table not read")
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x5916"}, "errors": [], "stolen_mb": 32}
@@ -503,10 +508,31 @@ class IntelDrivers(Build):
         self.assertEqual(cmd[-1], "intel")
         self.assertEqual({k: v for k, v in kw["env"].items() if k.startswith(("HML_", "LIC"))},
                          {"HML_MODELLO": "skl", "HML_IGPU": "59120000", "HML_HDMI": "D", "HML_RETE": "1",
-                          "HML_MEMORIA": "", "LICENZE_APPLE": "AGREE"})
+                          "HML_MEMORIA": "", "HML_METAL": "0", "LICENZE_APPLE": "AGREE"})
         self.assertEqual(hana.load_state()["phase"], "intel")
         hana.start_intel(self.PLAN, licenses=True)
         self.assertEqual(self.popen[1][1]["env"]["HML_RETE"], "0")
+
+    def test_metal_needs_more_space_and_the_right_processor(self):
+        self.assertTrue(hana.start_intel(self.PLAN, licenses=True, metal=True)[0])
+        self.assertTrue(hana.start_intel(dict(self.PLAN, metal="no"), licenses=True, metal=True)[0])
+        self.assertEqual([p[1]["env"]["HML_METAL"] for p in self.popen], ["1", "0"])
+        hana._free_bytes = lambda p: 15 * GB
+        self.assertFalse(hana.start_intel(self.PLAN, licenses=True, metal=True)[0])
+        self.assertTrue(hana.start_intel(self.PLAN, licenses=True)[0], "enough without Metal")
+
+    def test_an_old_metal_failure_does_not_stay(self):
+        logs = hana.work_dir() / "logs"
+        logs.mkdir(parents=True)
+        hana.save_state(phase="scrivi")
+        disk = "usb-disco OK 9 min\nusb-caricatore OK 0 min\n"
+        (logs / "riepilogo.txt").write_text(disk + "usb-metal ERRORE 1 1 min\n")
+        self.assertEqual(hana.progress()["failed"], "usb-metal")
+        (logs / "riepilogo.txt").write_text(disk + "usb-metal ERRORE 1 1 min\n" + disk)
+        p = hana.progress()
+        self.assertEqual((p["failed"], [d for d in p["done"] if d[0] == "usb-metal"]), ("", []))
+        (logs / "riepilogo.txt").write_text("intel-driver OK 9 min\nmetal-pezzi ERRORE 1 1 min\nintel-driver OK 1 min\n")
+        self.assertEqual(hana.progress()["failed"], "")
 
     def test_little_reserved_memory(self):
         laptop = dict(self.PLAN, platform="59160000", laptop=True, memory="19,9", stolen_mb=32)
@@ -543,9 +569,11 @@ class IntelScript(unittest.TestCase):
         (self.tmp / "w/m27/stick/stick.img").write_text("prima")
         (self.tmp / "w/m27/target_uuid").write_text("UUID\n")
 
-    def run_phase(self, body: str, licenses: str = "AGREE") -> subprocess.CompletedProcess:
+    def run_phase(self, body: str, licenses: str = "AGREE", metal: str = "") -> subprocess.CompletedProcess:
         (self.tmp / "hml/intel/chiavetta-intel.sh").write_bytes(("set -e\n" + body).encode())
+        (self.tmp / "hml/intel/metal-pezzi.sh").write_bytes(("set -e\n" + metal).encode())
         env = dict(os.environ, ANATHEMA_W="w", ANATHEMA_REV=hana.ANATHEMA_REV, LICENZE_APPLE=licenses,
+                   HML_METAL="1" if metal else "0",
                    HML_MODELLO="skl", HML_IGPU="59120000", HML_HDMI="D", HML_RETE="1",
                    HML_MEMORIA="19,9")
         return subprocess.run(["bash", "hml/costruisci-in-alpine.sh", "intel"], env=env, cwd=self.tmp,
@@ -560,7 +588,53 @@ class IntelScript(unittest.TestCase):
         self.assertRegex((self.tmp / "w/logs/riepilogo.txt").read_text(), r"intel-driver +OK")
         self.assertIn("dettaglio skl", (self.tmp / "w/logs/intel-driver.log").read_text())
         self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
-                         ["modello=skl", "piattaforma=59120000", "hdmi=D", "rete=1", "memoria=19,9"])
+                         ["modello=skl", "piattaforma=59120000", "hdmi=D", "rete=1", "memoria=19,9", "metal=0"])
+
+    PIECES = ('echo "== cache-dylib"; echo volta >>w/volte; mkdir -p "$W/metal/tahoe" "$W/metal/anathema" "$W/metal/radice"; '
+              'echo x >"$W/metal/anathema-media"; test -f "$HML_RICERCA/chiavetta-intel.sh"\n')
+
+    def test_metal_pieces_are_prepared_once(self):
+        first, second = (self.run_phase("echo driver\n", metal=self.PIECES) for _ in range(2))
+        self.assertEqual((first.returncode, second.returncode), (0, 0), first.stdout + first.stderr + second.stdout)
+        self.assertIn("\n  cache-dylib\n", first.stdout, "titles reach the main log")
+        self.assertEqual((self.tmp / "w/volte").read_text().split(), ["volta"], "the second time they are ready")
+        self.assertIn("metal=1", (self.tmp / "w/m27/intel.txt").read_text().split())
+        self.assertFalse((self.tmp / "w/metal/tahoe").exists(), "Apple's leftovers are gone")
+        self.assertTrue((self.tmp / "w/metal/radice").exists())
+
+    def test_metal_failure_keeps_the_display_drivers(self):
+        out = self.run_phase("echo driver\n", metal="echo provo; false; echo mai\n")
+        self.assertEqual(out.returncode, 6, out.stdout + out.stderr)
+        self.assertNotIn("fatto: driver Intel", out.stdout)
+        self.assertRegex((self.tmp / "w/logs/riepilogo.txt").read_text(), r"metal-pezzi +ERRORE 1")
+        self.assertIn("metal=0", (self.tmp / "w/m27/intel.txt").read_text().split())
+        self.assertFalse((self.tmp / "w/metal/.pronto").exists())
+
+    def metal_disk(self, check: int, install: int = 0) -> tuple[int, list[str]]:
+        """metal_disco() with stand-ins for the two tools that write the disk."""
+        (self.tmp / "w/metal").mkdir(parents=True, exist_ok=True)
+        for name in ("anathema-media", ".pronto"):
+            (self.tmp / "w/metal" / name).write_text("#!/bin/sh\n")
+            os.chmod(self.tmp / "w/metal" / name, 0o755)
+        log = "import sys; open('w/chiamate', 'a').write(sys.argv[0].rsplit('/', 1)[-1] + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        (self.tmp / "hml/intel/metal-iop.py").write_text(log + f"sys.exit({check} if '--verifica' in sys.argv else 0)\n")
+        (self.tmp / "hml/intel/metal-installa.py").write_text(log + f"sys.exit({install})\n")
+        (self.tmp / "w/chiamate").write_text("")
+        prog = ('set -euo pipefail; W=w; eval "$(sed -n \'/^metal_disco() {/,/^}/p\' hml/costruisci-in-alpine.sh)"; rc=0; '
+                'metal_disco /dev/finto hml/intel || rc=$?; exit $rc')
+        out = subprocess.run(["bash", "-c", prog], cwd=self.tmp, capture_output=True, text=True, encoding="utf-8")
+        return out.returncode, (self.tmp / "w/chiamate").read_text().splitlines()
+
+    def test_metal_on_the_disk(self):
+        rc, calls = self.metal_disk(3)
+        self.assertEqual((rc, [c.split()[0] for c in calls]), (0, ["metal-iop.py", "metal-installa.py", "metal-iop.py"]))
+        self.assertTrue(all("--img /dev/finto" in c for c in calls))
+        for option in ("--togli-fix39", "--togli-fix65", "--tieni-ca OCCLUSION_CULLING", "--coredisplay useIOP=YES"):
+            self.assertIn(option, calls[1])
+        rc, calls = self.metal_disk(1)
+        self.assertEqual((rc, len(calls)), (1, 1), "an unexpected cache: nothing is written")
+        rc, calls = self.metal_disk(3, install=1)
+        self.assertEqual((rc, len(calls)), (1, 2), "without the driver, Anathema's own fix stays")
 
     def test_failure_leaves_the_loader(self):
         out = self.run_phase("echo provo; false; echo mai\n")
@@ -581,9 +655,14 @@ class IntelScript(unittest.TestCase):
         self.assertIn('cp -R "$RICERCA/HMLGraficaIntel"', text)
         self.assertLess(text.index("stick/nuova.tmp"), text.index("mv /work/m27/stick/nuova.tmp"))
         phase3 = (repo / "scripts/03-configure-autostart.sh").read_text(encoding="utf-8")
-        for name in ("chiavetta-intel.sh", "HMLGraficaIntel"):
+        for name in ("chiavetta-intel.sh", "HMLGraficaIntel", "HMLMetalAdattatore"):
             self.assertTrue((repo / "tools/ricerca-igpu" / name).exists())
             self.assertIn(f"$SRC/tools/ricerca-igpu/{name}", phase3)
+        for name in ("metal-pezzi.sh", "metal-installa.py", "metal-iop.py", "metal-plugin-generico.sh",
+                     "anathema-media-x86.patch"):
+            self.assertTrue((repo / "tools/ricerca-igpu" / name).is_file())
+            self.assertIn(name, phase3)
+        subprocess.run(["bash", "-n", (repo / "tools/ricerca-igpu/metal-pezzi.sh").as_posix()], check=True)
 
 
 @unittest.skipUnless(all(shutil.which(t) for t in ("openssl", "zstd")) and

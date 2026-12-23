@@ -253,6 +253,10 @@ LESS_MEMORY = "19,9"
 LESS_MEMORY_MB = 29
 # Schede Ethernet Intel guidate da AnathemaEM (M27_NET=1): IOPCIMatch di tools/m27/kext/AnathemaEM/Info.plist alla
 # versione di Anathema fissata nella live (hmlanathema.ANATHEMA_REV).
+# Metal (tools/ricerca-igpu/metal-pezzi.sh): tutte queste schede usano lo stesso driver Metal di Tahoe, quello Kaby Lake.
+# Fin dove è arrivato nel simulatore: «desktop» compone la scrivania (run 51424006639), «shaders» il dispositivo nasce e
+# compila (run 51217972424); per le altre «never».
+METAL_TESTED = {"3ea5": "desktop", "1912": "shaders"}
 ETHERNET_EM = frozenset("""
     1533 1534 1535 157b 1539 1521 10c9 10e8 1526 150a 100e 10d3 10f6 10ea 10eb 10ef 10f0 1502 1503 153a 153b
     155a 1559 15a0 15a1 15a2 15a3 156f 1570 15b7 15b8 15b9 15d7 15d8 15e3 15d6 0d53 0d55 15bd 15be 15bb 15bc
@@ -314,20 +318,21 @@ def tahoe_driver(device: str, laptop: bool, hdmi: str = "BCD", stolen_mb: int | 
     """La variante dei driver di Tahoe per una grafica Intel, {} se non ce n'è una.
 
     {'model': 'cfl'|'skl', 'platform': ig-platform-id ('' = quella del driver), 'hdmi': uscite da dichiarare HDMI,
-     'name', 'laptop', 'simulated': provata nel simulatore (STATO-DEI-LAVORI.md, 3.3)}, più driver_memory(). Nessuna su
-    un PC vero."""
+     'name', 'laptop', 'simulated': provata nel simulatore (STATO-DEI-LAVORI.md, 3.3), 'metal': METAL_TESTED}, più
+    driver_memory(). Nessuna su un PC vero."""
     dev = (device or "").lower().removeprefix("0x")
+    metal = METAL_TESTED.get(dev, "never")
     if dev == "3ea5" and not laptop:             # NUC8: l'HDMI passa dal convertitore LSPCON, niente da dichiarare
         return {"model": "cfl", "platform": "", "hdmi": "no", "name": "Iris Plus 655", "laptop": False,
-                "simulated": True, **driver_memory("", stolen_mb)}
+                "simulated": True, "metal": metal, **driver_memory("", stolen_mb)}
     if dev in KBL_DESKTOP and not laptop:
         return {"model": "skl", "platform": "59120000", "hdmi": hdmi or "BCD", "name": KBL_DESKTOP[dev],
-                "laptop": False, "simulated": dev == "1912", **driver_memory("59120000", stolen_mb)}
+                "laptop": False, "simulated": dev == "1912", "metal": metal, **driver_memory("59120000", stolen_mb)}
     if dev in KBL_LAPTOP and laptop:
         # 0x59160000: schermo interno (eDP) e uscite DisplayPort; le istruzioni che dichiarano HDMI un'uscita si
         # conoscono solo per 0x59120000, quindi qui non si toccano
         return {"model": "skl", "platform": "59160000", "hdmi": "no", "name": KBL_LAPTOP[dev], "laptop": True,
-                "simulated": dev == "5916", **driver_memory("59160000", stolen_mb)}
+                "simulated": dev == "5916", "metal": metal, **driver_memory("59160000", stolen_mb)}
     return {}
 
 

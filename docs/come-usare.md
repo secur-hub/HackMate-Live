@@ -526,6 +526,23 @@ adatta (I217, I218, I219, I210 e simili) si può aggiungere anche la **rete via
 cavo** di Anathema, anch'essa sperimentale. Con «Togli i driver Intel» torna il
 caricatore di prima; per cambiare un disco già scritto bisogna reinstallarlo.
 
+**Metal, l'accelerazione grafica (prova).** Nel pulsante «Driver Intel» la live
+propone per prima la scelta «con Metal»: prende da macOS 26 il driver Metal
+della grafica trovata, lo adatta e lo mette nel disco quando si preme «Installa
+su un disco». Servono altri 10 GB liberi e circa 1,6 GB di download in più, e un
+processore con AVX2. **Su un computer vero non è mai stato provato.**
+
+| Grafica | Metal nel simulatore |
+|---|---|
+| Iris Plus 655 (`3EA5`) | disegna la scrivania |
+| HD 530 (`1912`) | il driver parte; scrivania mai provata |
+| tutte le altre della tabella | mai provato |
+
+Se lo schermo resta nero o si blocca, rifai «Driver Intel» scegliendo «senza
+Metal» e reinstalla. Il registro di Metal resta in macOS nel file
+`/private/var/tmp/HMLMetal.log`: allegalo alla segnalazione. Le schede AMD e
+NVIDIA non sono comprese.
+
 **La chiavetta completa.** C'è anche un modo senza area di lavoro e senza
 Internet: il flusso `chiavetta-completa` su GitHub prende la copia personale e
 la ISO e prepara un'immagine da scrivere con balenaEtcher. Contiene la live e,

@@ -1283,8 +1283,8 @@ class GuideFlow(unittest.TestCase):
         hana.macos_login = lambda: login
         hana.intel_plan = lambda: dict(intel or {})
         hana.intel_state = lambda: dict(intel_on or {})
-        hana.start_intel = lambda plan, network=False, licenses=False: (
-            calls.append(("intel", plan["model"], network, licenses)), (True, ""))[1]
+        hana.start_intel = lambda plan, network=False, licenses=False, metal=False: (
+            calls.append(("intel", plan["model"], network, licenses, metal)), (True, ""))[1]
         hana.remove_intel = lambda: (calls.append(("intel-via",)), (True, "Driver Intel tolti"))[1]
         return calls
 
@@ -1293,7 +1293,7 @@ class GuideFlow(unittest.TestCase):
         await pilot.pause(1.2)
 
     INTEL = {"model": "skl", "platform": "59120000", "hdmi": "D", "name": "HD 530", "laptop": False,
-             "simulated": True, "network": "15b8"}
+             "simulated": True, "network": "15b8", "metal": "shaders"}
 
     def _intel(self, steps, **state):
         """Opens the screen with a ready copy, presses «Driver Intel» and hands over to steps(app, pilot)."""
@@ -1325,9 +1325,25 @@ class GuideFlow(unittest.TestCase):
         calls = self._intel(steps, intel=self.INTEL)
         self.assertIn("Grafica Intel HD 530", seen["state"])
         self.assertIn("solo in un simulatore", seen["choice"])
-        self.assertEqual(seen["count"], 2)
+        self.assertIn("la scrivania non è ancora stata provata", " ".join(seen["choice"].split()))
+        self.assertEqual(seen["count"], 4, "with and without Metal, with and without the network")
         self.assertIn("scrivi AGREE", seen["license"])
-        self.assertIn(("intel", "skl", True, True), calls)
+        self.assertIn(("intel", "skl", True, True, True), calls)
+
+    def test_intel_drivers_without_metal(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choice"] = self._texts(app.screen)
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            await pilot.press(*"AGREE", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=dict(self.INTEL, network="", metal="no"))
+        self.assertIn("AVX2", seen["choice"])
+        self.assertIn(("intel", "skl", False, True, False), calls)
 
     def test_intel_drivers_need_agree(self):
         seen = {}
@@ -1342,9 +1358,11 @@ class GuideFlow(unittest.TestCase):
             await pilot.press(*"no", "enter")
             await pilot.pause(0.3)
             seen["end"] = self._texts(app.screen)
-        calls = self._intel(steps, intel=dict(self.INTEL, name="HD 620", laptop=True, simulated=False, network=""))
+        calls = self._intel(steps, intel=dict(self.INTEL, name="HD 620", laptop=True, simulated=False, network="",
+                                              metal="never"))
         self.assertIn("mai stati provati", seen["choice"])
-        self.assertEqual(seen["count"], 1, "no network card, no network choice")
+        self.assertIn("non è mai stato provato", " ".join(seen["choice"].split()))
+        self.assertEqual(seen["count"], 2, "no network card, no network choices")
         self.assertIn("serve AGREE", seen["end"])
         self.assertFalse([c for c in calls if c[0] == "intel"])
 
