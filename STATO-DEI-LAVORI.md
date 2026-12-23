@@ -1294,7 +1294,18 @@ nella run dalle release ufficiali con sha256 controllato, niente nel repository.
   supportabili:** OV5670 e OV8858 su IPU3 (CIO2) con TPS68470, non UVC. USB funziona (xHCI sul bus 0, AnathemaUSBMap).
   `51274672525` annullata dall'agente stesso (argomento sbagliato).
 
-**Cosa chiedere al proprietario dal PC vero** (dalla live, in sola lettura):
+**Raccolta in un colpo solo (per il proprietario):** sul Latitude, avviata la live e collegata la rete (Wi-Fi della live o
+adattatore), aprire la shell di root con F9, agganciare la cover, inserire una seconda chiavetta FAT32/exFAT e scrivere:
+
+    curl -fsSL https://raw.githubusercontent.com/secur-hub/HackMate-Live/main/tools/ricerca-latitude/raccogli.sh | sh
+
+Lo script (`tools/ricerca-latitude/raccogli.sh`, sola lettura, 1-2 minuti) esegue tutti i comandi qui sotto, rifà il rapporto
+`hwprobe` togliendo MSDM, SLIC e `dmi/DMI.bin`, maschera numeri di serie, MAC e UUID nei testi e scrive
+`latitude-dati-DATA-ORA.tar.gz` sulla seconda chiavetta (se non c'è, in `/root`, che si perde allo spegnimento); il percorso
+è stampato alla fine. Senza rete: copiare il file sulla seconda chiavetta e lanciare `sh /percorso/raccogli.sh`. Provato
+solo su Linux generico (flusso e mascheratura), non ancora nella live.
+
+**Cosa chiedere al proprietario dal PC vero** (dalla live, in sola lettura; lo fa tutto `raccogli.sh`):
 - la cartella `hwprobe` completa: `facts.json` e `acpi/DSDT.aml` + `SSDT*.aml` (**non** `acpi/MSDM.aml`, che ha la chiave di
   Windows, e **non** `dmi/DMI.bin`);
 - dalla shell di root (F9), con la cover agganciata e l'adattatore Ethernet collegato: `lspci -nnvv`, `lspci -tv`, `lsusb`,
