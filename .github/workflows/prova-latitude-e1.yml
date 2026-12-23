@@ -1,0 +1,351 @@
+# Ricerca Latitude 5285 (sessione E, E1): Wi-Fi Intel 8265 (8086:24FD) sotto macOS 27.3 con Anathema v0.1.0-beta1.
+# Anathema ha già i suoi driver Wi-Fi Intel (AnathemaWiFi, AnxWiFi80211) ma solo dalla serie 9000 in su: la 8265 no.
+# Qui si prova itlwm di OpenIntelWireless (interfaccia Ethernet finta, si appoggia a IONetworkingFamily come i driver di
+# rete di Anathema) e, per confronto, AirportItlwm (si appoggia a IO80211Family).
+#   collega: collegamento vero nella collezione dei driver di macOS 27.3 con il kcbuild di Anathema (simboli aperti),
+#            conflitti (bundle id, classi, chi prende 8086:24FD), confronto delle vtable con le classi di macOS 27.
+#   avvio:   la copia personale di macOS 27 in QEMU con itlwm nella collezione e la rete di Anathema (e1000e finta):
+#            QEMU non ha una scheda Wi-Fi Intel, si guarda solo che itlwm non rompa l'avvio né la rete.
+# I kext di terze parti si scaricano dalle release ufficiali di GitHub con sha256 fissato (licenza GPL-2.0, con dentro
+# il firmware Intel). Nessun file di Apple salvato: rapporti solo testo. Vedi tools/ricerca-latitude/e1/RISULTATI.md.
+name: prova-latitude-e1
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (KDK di macOS 27.3, intestazioni dell'SDK)"
+        type: string
+        default: ""
+      prova:
+        description: "collega = solo collegamento e analisi (senza avviare macOS); avvio = macOS 27 in QEMU con itlwm; entrambe"
+        type: choice
+        options: [collega, avvio, entrambe]
+        default: entrambe
+      gruppo_avvio:
+        description: "Nell'avvio: itlwm nella collezione, oppure nessuno (prova di controllo con la sola rete di Anathema)"
+        type: choice
+        options: [itlwm, nessuno]
+        default: itlwm
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "50842167900"
+      minuti:
+        description: "Per quanti minuti far girare macOS"
+        type: string
+        default: "20"
+      argomenti:
+        description: "Argomenti di avvio di macOS in più"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+  # release ufficiali di OpenIntelWireless/itlwm, v2.3.0 (l'ultima, giugno 2024), sha256 controllati il 23/12/2026
+  ITLWM_URL: https://github.com/OpenIntelWireless/itlwm/releases/download/v2.3.0/itlwm_v2.3.0_stable.kext.zip
+  ITLWM_SHA: 31ed2e5b4bca92645bfab0a397a1f50212c72a04ea15591c061fe74233e4f82b
+  AIRPORT_URL: https://github.com/OpenIntelWireless/itlwm/releases/download/v2.3.0/AirportItlwm_v2.3.0_stable_Sonoma14.4.kext.zip
+  AIRPORT_SHA: 7ef12a8037eb9bc795828c348f4fa0728b8ade57aa0984b037816ef91c2d5119
+
+jobs:
+  collega:
+    if: github.event.inputs.prova != 'avvio'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Licenza Apple
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: '[ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }'
+
+      - name: Spazio di lavoro e strumenti
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          sudo mkdir -p /work && sudo chmod 777 /work && df -h /work
+
+      - name: itlwm e AirportItlwm (release ufficiali, sha256 controllati)
+        run: |
+          mkdir -p /work/terzi /work/z && cd /work/z
+          curl -fsSL --retry 3 -o itlwm.zip "$ITLWM_URL" && curl -fsSL --retry 3 -o airport.zip "$AIRPORT_URL"
+          echo "$ITLWM_SHA  itlwm.zip" | sha256sum -c && echo "$AIRPORT_SHA  airport.zip" | sha256sum -c
+          mkdir -p /work/terzi/itlwm /work/terzi/airport
+          unzip -q itlwm.zip -d /work/terzi/itlwm && unzip -q airport.zip -d /work/terzi/airport
+          find /work/terzi -maxdepth 2 -name '*.kext'
+
+      - name: anathema-media e kcbuild (Anathema v0.1.0-beta1)
+        run: |
+          git init -q /work/anathema && cd /work/anathema
+          git remote add origin https://github.com/summythq/anathema
+          git fetch -q --depth 1 origin "$ANATHEMA_REV" && git checkout -q FETCH_HEAD
+          cargo build -q --release -p anathema-media
+          echo "AM=/work/anathema/target/release/anathema-media" >> "$GITHUB_ENV"
+          K27=$(sed -n 's/^M27_KDK_BUILD=//p' tools/m27/r273/pipeline/builds.conf)
+          echo "K27=$K27" >> "$GITHUB_ENV"; echo "KDK di macOS 27: $K27"
+
+      - name: KDK di macOS 27.3
+        run: |
+          mkdir -p /work/kdk
+          for t in 1 2 3; do
+            "$AM" kdk fetch "$K27" --out /work/kdk 2>&1 | tail -1 && break
+            echo "KDK: tentativo $t fallito"; rm -f /work/kdk/*"_$K27.dmg"; sleep 30
+          done
+          dmg=$(ls /work/kdk/*"_$K27.dmg")
+          "$AM" kdk extract "$dmg" "/work/kdk/k_$K27" | tail -1
+          rm -f "$dmg"
+
+      - name: Famiglie di rete e Wi-Fi in macOS 27 (nomi e versioni)
+        run: |
+          E=/work/kdk/k_$K27/System/Library/Extensions
+          python3 -I - "$E" <<'PY'
+          import os, plistlib, sys
+          for n in sorted(os.listdir(sys.argv[1])):
+              if any(k in n for k in ("80211", "Skywalk", "IONetworking", "corecapture", "IOPCIFamily", "Bluetooth", "WLAN", "Airport", "AirPort")):
+                  p = os.path.join(sys.argv[1], n, "Contents", "Info.plist")
+                  if os.path.isfile(p):
+                      i = plistlib.load(open(p, "rb"))
+                      exe = i.get("CFBundleExecutable")
+                      print("  %-55s %-40s %-14s eseguibile %s" % (n, i.get("CFBundleIdentifier"), i.get("CFBundleVersion"),
+                            "sì" if exe and os.path.isfile(os.path.join(sys.argv[1], n, "Contents", "MacOS", exe)) else "no"))
+          PY
+
+      - name: Collegamento con kcbuild (base, itlwm, AirportItlwm)
+        run: |
+          set -o pipefail
+          K=/work/kdk/k_$K27
+          sh -c 'cd /work/anathema && git log -1 --format="kcbuild di Anathema %h %s"'
+          for g in base itlwm airport; do
+            echo; echo "=================== gruppo $g"
+            case $g in
+              base) T=/work/vuota; mkdir -p $T; R= ;;
+              itlwm) T=/work/terzi/itlwm; R=com.zxystd.itlwm ;;
+              airport) T=/work/terzi/airport; R="com.apple.iokit.IOSkywalkFamily com.apple.driver.corecapture com.apple.iokit.IO80211Family com.zxystd.AirportItlwm" ;;
+            esac
+            rc=0; sh tools/ricerca-latitude/e1/kc-con-itlwm.sh /work/anathema "$K" "$T" "/work/kc/$g" $R || rc=$?
+            case $rc in 0) e=COLLEGATO ;; 1) e="collegato con simboli aperti" ;; *) e="kcbuild FERMO" ;; esac
+            echo "esito gruppo $g: $e"
+          done 2>&1 | tee /work/rapporto-kc.txt
+
+      - name: Conflitti e vtable (solo nomi)
+        run: |
+          K=/work/kdk/k_$K27/System/Library
+          exe() { find "$K/Extensions" -ipath "*/$1.kext/Contents/MacOS/$1" | head -1; }
+          for k in /work/terzi/itlwm/itlwm.kext /work/terzi/airport/AirportItlwm.kext; do
+            echo; echo "=================== $(basename "$k")"
+            python3 -I tools/ricerca-latitude/e1/conflitti.py /work/anathema/tools/kcbuild.py "$k" "$K/Kernels/kernel" \
+              "$K/Extensions" /work/anathema 0x24fd8086 0x9df08086 0x15d78086 || true
+            echo "-- vtable del kext contro macOS 27"
+            python3 -I tools/ricerca-latitude/e1/vt-confronto.py /work/anathema/tools/kcbuild.py "$k/Contents/MacOS/$(basename "$k" .kext)" \
+              "$K/Kernels/kernel" $(exe IONetworkingFamily) $(exe IOPCIFamily) $(exe IO80211Family) $(exe IOSkywalkFamily) $(exe corecapture) || true
+          done 2>&1 | tee /work/rapporto-conflitti.txt
+
+      - name: Rapporto (solo testo)
+        if: always()
+        run: |
+          mkdir -p /work/rapporto
+          cp /work/rapporto-*.txt /work/rapporto/ 2>/dev/null || true
+          for d in /work/kc/*/; do
+            [ -d "$d" ] || continue
+            g=$(basename "$d"); cp "$d/kcbuild.log" "/work/rapporto/kcbuild-$g.log" 2>/dev/null || true
+            [ -f "$d/xkc_raw.bin.map" ] && awk '{print $1, $2, $3}' "$d/xkc_raw.bin.map" > "/work/rapporto/mappa-$g.txt"
+          done
+          ls -la /work/rapporto
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapporto-latitude-e1-collega
+          path: /work/rapporto
+          if-no-files-found: ignore
+          retention-days: 30
+
+  avvio:
+    if: github.event.inputs.prova != 'collega'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MINUTI: ${{ github.event.inputs.minuti }}
+      ARGOMENTI: ${{ github.event.inputs.argomenti }}
+      GRUPPO: ${{ github.event.inputs.gruppo_avvio || 'itlwm' }}
+    steps:
+      - name: Licenza Apple e processore
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+          # come prova-amd-avvio: su AMD un EPYC simulato; su una macchina Intel lo stesso EPYC con vendor AMD
+          if grep -q AuthenticAMD /proc/cpuinfo; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
+          else echo "CPU_QEMU=EPYC-Rome,kvm=on,vendor=AuthenticAMD" >> "$GITHUB_ENV"; fi
+          tail -1 "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - name: Controlli
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: itlwm (release ufficiale, sha256 controllato)
+        run: |
+          mkdir -p /work/terzi /work/z
+          if [ "$GRUPPO" = itlwm ]; then
+            curl -fsSL --retry 3 -o /work/z/itlwm.zip "$ITLWM_URL"
+            (cd /work/z && echo "$ITLWM_SHA  itlwm.zip" | sha256sum -c)
+            unzip -q /work/z/itlwm.zip -d /work/terzi
+            echo "HML_TERZI_RADICI=com.zxystd.itlwm" >> "$GITHUB_ENV"
+          else
+            echo "HML_TERZI_RADICI=" >> "$GITHUB_ENV"
+          fi
+          ls /work/terzi
+
+      - name: Copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -qq socat >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq socat; }
+          for t in 1 2 3; do
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
+          ls -lh /work/copia
+
+      - name: Apertura della copia
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          ls -l /work/m27/stick /work/m27/deb
+
+      - name: Chiavetta con la rete di Anathema e itlwm (solo il passo 70)
+        run: |
+          set -o pipefail
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" \
+            -e HML_TERZI_RADICI="$HML_TERZI_RADICI" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-latitude/e1:/e1:ro" \
+            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /e1/chiavetta-itlwm.sh' 2>&1 | tail -40
+
+      - name: Disco con macOS 27 (scritto come fa la live)
+        run: |
+          set -o pipefail
+          truncate -s 40G /work/usb.raw
+          loop=$(sudo losetup --find --show /work/usb.raw)
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
+          sudo losetup -d "$loop"
+          sudo rm -rf /work/m27/deb /work/kce1/kdk /work/kce1/src/target
+          ls -ls /work/usb.raw
+
+      - name: macOS 27 con itlwm e la rete (QEMU, VGA, e1000e finta)
+        run: |
+          cd /work
+          secs=$((MINUTI * 60)); t0=$(date +%s)
+          echo "processore per macOS: $CPU_QEMU"
+          # schermo misurato in numeri ogni minuto (come prova-amd-avvio), nessuna immagine resta
+          ( sleep 60; prima=; cambi=0; while true; do
+              echo "screendump /work/schermo.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
+              sleep 2
+              r=$(sudo python3 -I - /work/schermo.ppm 2>/dev/null <<'PY'
+          import hashlib, sys
+          d = open(sys.argv[1], "rb").read()
+          parti = d.split(b"\n", 3)
+          px = parti[3]
+          acc = sum(1 for i in range(0, len(px) - 2, 3 * 7) if px[i] | px[i + 1] | px[i + 2])
+          tot = len(range(0, len(px) - 2, 3 * 7))
+          print("%s %.0f %s" % (parti[1].decode().replace(" ", "x"), 100.0 * acc / max(tot, 1), hashlib.sha1(px).hexdigest()[:12]))
+          PY
+              ) || r=
+              sudo rm -f /work/schermo.ppm
+              set -- $r
+              [ -n "${3:-}" ] && [ "$3" != "$prima" ] && { cambi=$((cambi + 1)); prima=$3; }
+              echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; schermo ${1:-?} ${2:-?}% di punti accesi, cambiato $cambi volte" | sudo tee -a /work/andamento.txt
+              sleep 58
+            done ) &
+          watcher=$!
+          # come prova-amd-avvio, più la scheda di rete Intel finta (e1000e, 8086:10D3: la prende AnathemaEM; itlwm prova
+          # tutte le periferiche Intel e deve lasciarla stare) con la cattura del traffico
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
+            apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
+            qemu-system-x86_64 --version | head -1 >&2
+            cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+            exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
+              -m 8G -smp 1 -vga std -serial file:/work/serial.log \
+              -netdev user,id=n0 -device e1000e,netdev=n0,addr=03.0 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap \
+              -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0' \
+            "$secs" "$CPU_QEMU" 2> /work/qemu.log || true
+          kill "$watcher" 2>/dev/null || true
+          run=$(( $(date +%s) - t0 ))
+          echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
+          [ "$run" -ge 60 ] || { sudo cat /work/qemu.log; echo "::error::QEMU si è fermato subito"; exit 1; }
+
+      - name: Registri (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0
+          sudo chmod a+r serial.log qemu.log kcbuild-e1.log mappa-e1.txt andamento.txt rete.pcap 2>/dev/null || true
+          echo "== gruppo $GRUPPO"
+          echo "== collezione: kext di rete e di terze parti (mappa di kcbuild)"
+          grep -E "zxystd|anathema\.em|IONetworking" mappa-e1.txt || true
+          echo "== QEMU"; head -5 qemu.log
+          echo "== caricatore (collezione, area dei registri)"
+          grep -aiE "kext collection|LOG AREA|log area|load area|overlaps|jumping|exiting boot services|fail" serial.log | awk '!s[$0]++' | cut -c1-220 | head -30
+          echo "== andamento (righe della seriale e schermo, ogni minuto)"; cat andamento.txt 2>/dev/null
+          echo "== kernel: itlwm (nome, classi, firmware, MSI)"
+          grep -aiE "itlwm|zxystd|ItlIwm|ItlIwx|ItlIwn|ItlNetwork|HeliPort|iwm|No MSI" serial.log | awk '!s[$0]++' | cut -c1-240 | head -80
+          echo "== rete: traffico (solo numeri)"; python3 -I "$GITHUB_WORKSPACE/tools/ricerca-latitude/e1/conta-rete.py" rete.pcap || true
+          echo "== rete: kernel"; grep -aiE "AnathemaEM|IONetworking|Ethernet|en0|en1|link (up|down)|sandbox_check_network" serial.log | awk '!s[$0]++' | cut -c1-220 | head -40
+          echo "== kernel: kext che non si caricano o simboli mancanti"
+          grep -aiE "kext.*(fail|error|not load|unable)|OSKext.*(fail|error)|undefined symbol|unresolved" serial.log | awk '!s[$0]++' | cut -c1-220 | head -30
+          echo "== programmi della scrivania"
+          for p in WindowServer loginwindow Dock Finder SystemUIServer mds; do echo "   $p: $(grep -ac "$p" serial.log) righe"; done
+          echo "== arresti anomali"; grep -aE "m27aot-crash|Crashed|SIGSEGV|SIGABRT" serial.log | awk '!s[$0]++' | cut -c1-300 | head -30
+          echo "== kernel: errori"; grep -aiE "panic|backtrace|page fault|assert" serial.log | awk '!s[$0]++' | head -30
+          echo "== panic del kernel (motivo e pila)"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
+          echo "== righe della seriale: $(wc -l < serial.log)"
+          echo "== ultime righe"; tail -n 30 serial.log | cut -c1-220
+          mkdir -p /work/rapporto && cp serial.log qemu.log kcbuild-e1.log mappa-e1.txt andamento.txt /work/rapporto/ 2>/dev/null || true
+
+      - name: Carica i registri
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registri-latitude-e1-avvio
+          path: /work/rapporto/
+          if-no-files-found: ignore
+          retention-days: 30
