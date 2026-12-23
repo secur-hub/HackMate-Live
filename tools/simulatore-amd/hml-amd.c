@@ -7,7 +7,7 @@
  *   - spazio PCI di una RX 6800 XT da PC (sottosistema Sapphire 1DA2:E438, revisione C1), PCI Express se sta dietro una
  *     porta PCIe, risparmio energetico e MSI agli stessi indirizzi della scheda vera (0x50, 0x64, 0xA0);
  *   - BAR0 «VRAM» (memoria vera, 256 MB come una scheda senza Resizable BAR), BAR2 doorbell (2 MB), BAR4 porte I/O (256
- *     byte), BAR5 registri (1 MB, come Navi 21); la ROM solo se data con romfile= (QEMU la gestisce da sé);
+ *     byte), BAR5 registri (1 MB, come Navi 21); la ROM con vbios=FILE (almeno 256 KB, vedi sotto);
  *   - registri: un registro vale l'ultimo valore scritto (0 all'inizio), tranne quelli elencati in reg_fixed() e
  *     reg_special(), ognuno con il motivo. Accesso indiretto ai registri e alla VRAM con MM_INDEX/MM_INDEX_HI/MM_DATA,
  *     ai registri SMN con PCIE_INDEX/PCIE_DATA e PCIE_INDEX2/PCIE_DATA2, alla ROM con ROM_INDEX/ROM_DATA (SMUIO), come
