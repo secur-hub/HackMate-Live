@@ -30,6 +30,14 @@ PCI, nomi di simboli).
   `.github/workflows/prova-amd-avvio.yml`: avvio in QEMU **senza scheda AMD** (schermo VGA), per vedere se il
   caricatore accetta la collezione e se macOS arriva a WindowServer come senza i kext AMD. Rapporto solo testo.
 
+- `amd-funzioni.py EXT_AMD KEXT FILTRO...`: le funzioni di un kext scelte per nome del simbolo (`AmdGpuWrangler`), per
+  stringa usata (`usa:LoadController`) o per funzione chiamata (`chiama:createBiosParser`): funzioni chiamate (con
+  l'indirizzo letto nello spazio PCI quando è un numero fisso), spostamenti delle chiamate virtuali, nomi di proprietà
+  usati, numeri confrontati. Solo nomi e numeri (serve capstone). In `prova-amd-kc` con l'input `funzioni`
+  (`KEXT:FILTRO,FILTRO ...`).
+- Con `scheda=73bf` / `73bf-rom`, `prova-amd-avvio` mette in QEMU la finta Navi 21 di `tools/simulatore-amd/` (`hml-amd.c`,
+  1002:73BF, solo identità, BAR e registri contati; `crea-rom.py`: ROM minima scritta da zero, solo intestazioni ATOM).
+
 Il flusso `.github/workflows/prova-amd-kc.yml` fa tutto su GitHub (input `gruppi`: famiglie, ridotti, entrambi;
 `entitlement`); scarica da Apple solo con `licenze_apple=AGREE`.
 `fonte=installer` prende i kext dalla parte `system` dell'installer di Tahoe (come `metal-pezzi.sh`) e li confronta
