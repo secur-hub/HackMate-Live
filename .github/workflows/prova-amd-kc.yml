@@ -22,6 +22,10 @@ on:
         type: choice
         options: [famiglie, ridotti, entrambi, nessuno]
         default: ridotti
+      funzioni:
+        description: "Solo nomi: funzioni da descrivere con amd-funzioni.py, come KEXT:FILTRO separati da spazi (per esempio AMDRadeonX6000Framebuffer:AmdGpuWrangler); vuoto = niente"
+        type: string
+        default: ""
       entitlement:
         description: "Correzione dell'entitlement negli acceleratori AMD (copyClientEntitlement -> OSBoolean::withBoolean, amd-entitlement.py)"
         type: boolean
@@ -138,6 +142,16 @@ jobs:
           python3 -I tools/ricerca-amd/amd-analisi.py elenco "$EXT" /work/kdk/k_25G342 "/work/kdk/k_$K27" /work/amd \
             | tee /work/amd/rapporto-elenco.txt
           cat /work/amd/gruppi.txt
+
+      - name: Funzioni dei kext AMD, per nomi (amd-funzioni.py)
+        if: github.event.inputs.funzioni != ''
+        env:
+          FUNZIONI: ${{ github.event.inputs.funzioni }}
+        run: |
+          pip install -q capstone 2>&1 | tail -1 || true
+          for f in $FUNZIONI; do
+            python3 tools/ricerca-amd/amd-funzioni.py "$EXT_AMD" "${f%%:*}" $(echo "${f#*:}" | tr ',' ' ') | tee -a /work/amd/rapporto-funzioni.txt || true
+          done
 
       - name: HWLibs - quale per quale chip (personalità, nomi dei chip nei simboli e nelle stringhe)
         run: |
