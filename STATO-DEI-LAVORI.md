@@ -1205,6 +1205,105 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
   - Dei 20 kext che HackMate non scarica: 10 recuperati, 3 solo a 32 bit (inutili), 1 di Apple, 6 introvabili
     (JMicronATA, BCM5722D, 4 injector di FakePCIID).
 
+### 3.8 Latitude 5285: hardware oltre la grafica (sessione E, agenti E1-E8, 23/12)
+
+Il PC di un amico (Dell Latitude 5285 2-in-1, § 4) sotto macOS 27 con Anathema beta1 (`9a5310c`), tutto tranne la
+grafica (che segue D). Ogni filone ha i suoi file in `tools/ricerca-latitude/eN/` (`RISULTATI.md` con fonti, sha256 e
+licenze) e il suo workflow `prova-latitude-eN*.yml`. Nessun file di Apple pubblicato; i kext di terze parti si scaricano
+nella run dalle release ufficiali con sha256 controllato, niente nel repository. Le prove in QEMU usano la copia `50842167900`.
+
+**Scoperte che valgono per tutto il PC:**
+- **Lilu non funziona sotto Anathema** (E6 run `51275288117`, E2 run `51276751080`): si collega con kcbuild, ma all'avvio
+  ripete per sempre «failed to obtain model information, retrying» (il caricatore non mette `board-id` nel device tree), e
+  comunque non troverebbe i simboli: kcbuild toglie le tabelle dei simboli, la collezione non è un fileset e il kernel è
+  caricato in un altro modo. **Quindi niente AppleALC, VirtualSMC, BlueToolFixup, IntelBTPatcher, CPUFriend,
+  HibernationFixup, RealtekCardReaderFriend, BrightnessKeys.** I kext di Apple si correggono a file prima di kcbuild.
+- **ACPI in 27:** al posto di AppleACPIPlatform c'è `AnathemaACPIPlatform` (con ACPICA), in ogni chiavetta: pubblica veri
+  `IOACPIPlatformDevice` (nome, `compatible`, `_CRS`, `evaluateObject`/`_DSM`), `_OSI` risponde Windows; non mette
+  `acpi-path` sui dispositivi PCI e non traduce i `GpioInt` (E5).
+- **Interruttori di Anathema che servono al Latitude** (oggi la nostra copia e `chiavetta-intel.sh` non li passano):
+  `M27_LAPTOP=1` (AnathemaPlatform: batteria, alimentatore, coperchio, EC; AnathemaI2CHID; AnathemaPanel), `M27_HDA=1`
+  (AnathemaHDA), `M27_NET=1 M27_NET_URE=1` (rete USB Realtek; `M27_NET_AXEN=1` per ASIX). Senza `M27_NET=1` nessuna rete:
+  i dext di DriverKit non partono sotto Anathema.
+- **Porte PCIe:** AnathemaPCIRoot non si ferma al bus 0 (E8). In QEMU q35 le `pcie-root-port` lasciano spento «Data Link
+  Layer Link Active» e IOPCIFamily segna la porta `nolink`; con `-global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off`
+  macOS 27 vede un xHCI sul bus 1 (e ci monta la radice) e un NVMe sul bus 2 (run `51274897351` senza, `51282694679` con).
+  Sul PC vero Wi-Fi e lettore SD dietro le porte dovrebbero quindi essere visti: da verificare (`pci_log=0x600
+  pci_log_mode=0x1`, niente `nolink`). Girato ad A per la scheda AMD finta (A8/A14).
+- **Il 5285 non ha Thunderbolt:** 2 USB-C (USB 3.1 Gen 1, DisplayPort, ricarica) e 1 USB-A, tutte sul controller del chipset
+  8086:9d2f (bus 0). Il limite di 15 porte lo gestisce AnathemaUSBMap (tiene prima le porte con un dispositivo collegato).
+
+**Per filone:**
+- **E1 Wi-Fi 8265 (8086:24FD):** strada **itlwm 2.3.0** (OpenIntelWireless, GPL-2.0, firmware dentro; progetto fermo dal
+  2024), vista come Ethernet, con `M27_NET=1`. Run `51275144282`: si collega senza simboli aperti (collezione 27 MB, sotto
+  l'area dei registri) e l'avvio regge (itlwm si carica e scarta le schede di QEMU; AnathemaEM con DHCP e 50 connessioni;
+  nessun panic). `51276226436`, `51277423931`: vtable uguali a quelle di 27. Esclusi: AirportItlwm (37 simboli aperti, manca
+  `IO80211FamilyLegacy`), i Wi-Fi di Anathema (dalla serie 9000), chiavette Wi-Fi USB (nessun driver). Rischi: itlwm prende
+  ogni Intel (non insieme a `M27_WIFI`), senza MSI rinuncia; `WiFiConfig` lascia la password in chiaro sulla chiavetta.
+- **E2 Bluetooth (USB 8087:0a2b):** run `51275290900` (a tavolino): in 27 come in Tahoe la radio la guida `bluetoothd`;
+  IntelBluetoothFirmware 2.4.0 (firmware `ibt-12-16` dentro, senza Lilu) e IOBluetoothFamily si collegano senza simboli
+  aperti; QEMU 11 non ha più adattatori Bluetooth. Run `51276751080` con Lilu: bloccato; `51283955009` senza Lilu, con
+  `bluetoothd` riacceso (Anathema lo spegne): login, nessun panic. **Da fare:** rimettere a ogni avvio le variabili NVRAM
+  `bluetoothExternalDongleFailed` e `bluetoothInternalControllerInfo` (l'NVRAM di Anathema sta in memoria) e correggere a file
+  i tre controlli di `bluetoothd` che toglieva BlueToolFixup (firma ad hoc, come `fix88-patch-da.py` di Anathema).
+- **E3 Ethernet USB-C:** in Anathema c'è già tutto: RTL8153/RTL8156 con i driver di Apple (patcher Realtek + AppleUSBECM/NCM)
+  con `M27_NET=1 M27_NET_URE=1`, provati dagli autori nelle loro macchine virtuali; AX88179 con AnathemaAXEN sperimentale;
+  RNDIS no. **Consiglio: adattatore Realtek RTL8153** (es. TP-Link UE300/UE300C), da verificare prima con la live (driver
+  Linux `r8152`), collegato prima di accendere. Prova `prova-latitude-e3` (QEMU di Anthem `caafa7ff` con usb-rtl8153,
+  usb-rtl8156, usb-ax88179, usb-net; più usb-net su QEMU di Alpine): run `51300216222`, esito sotto.
+- **E4 Audio:** «ALC3253» è l'**ALC225** (0x10ec0225), non l'ALC255 (tabella dei nomi Dell di Linux; da confermare). In 27
+  **non ci sono AppleHDA né IOHDAFamily** (c'è IOAudioFamily 800.1): AppleALC non ha niente da correggere. In QEMU (`intel-hda`
+  + `hda-duplex`) **AnathemaHDA (`M27_HDA=1`) funziona** (run `51276122977`: «Built-in Output», tono di 1000 Hz arrivato
+  all'uscita, nessun panic); riserva **IOAudioHDA 2.0.0** (GPL-3.0, sa fare anche l'HDMI Intel; run `51286573879` riuscita,
+  `51279079500` fallita per un errore nostro poi corretto). VoodooHDA si collega ma prende solo un dispositivo ACPI `HDAS`.
+  Rischi: altoparlanti muti (Linux cambia il coefficiente 0x10 bit 9 dell'ALC225, AnathemaHDA no: correzione di una riga da
+  proporre a B o agli autori), microfono della presa combinata non visto, niente HDMI e sospensione in AnathemaHDA, i
+  programmi registrano silenzio sotto Anathema. Run `51275105002` fallita prima di scaricare.
+- **E5 Input:** run `51277541989` (QEMU di Anthem con I2C 8086:9d60 e touchpad HID su I2C, tastiera e tavoletta USB): gli
+  eventi arrivano a macOS, **AnathemaI2CHID (`M27_LAPTOP=1`) funziona** con l'interrupt, nessun panic. VoodooI2C 2.9.1 (+
+  GPIO, Services, Input, I2CHID) e VoodooPS2 2.3.7 si collegano senza simboli aperti, ma VoodooI2C non parte da solo (manca
+  `acpi-path`): con il nostro kext `HMLAcpiPath` (`tools/ricerca-latitude/e5/HMLAcpiPath/`) parte e VoodooI2CHID si aggancia
+  (run `51285767435`, `51296296826`), però in QEMU il trasferimento I2C scade: seconda scelta. `51275771171` fallita per il
+  nome del bus. PS/2 probabilmente non serve; per i tasti del tablet (`INT33D5`/`INT33D6`) nessun driver: un kext nostro dopo
+  aver visto il DSDT. Da Linux il controller I2C4 del 5285 è in modo ACPI (`INT3446`): se anche quello del touchscreen lo è,
+  AnathemaI2CHID va esteso.
+- **E6 Batteria, luminosità, sensori:** run `51275284966` con `M27_LAPTOP=1` e un SSDT da portatile finto: «AnathemaBattery:
+  75%, 3000/4000 mAh, on battery», «AnathemaLid: lid open», EC ed eventi ACPI attivi, nessun panic (`pmset` non letto). Il KDK
+  di 27 ha AppleSMC, AppleSmartBatteryManager, IOSMBusFamily, AppleBacklight; non AppleACPIEC, AppleSMCLMU. **Conflitto:**
+  AppleSmartBatteryManager e AnathemaPlatform definiscono entrambi `AppleSmartBattery`, mai insieme. Luminosità: `_BCM` via
+  AnathemaPanel, oppure un kext «PNLF» nostro con AppleBacklight, da concordare con D. Accelerometro (ISH), rotazione,
+  sensore di luce, temperature, ventole: in 27 i driver Apple sono solo arm64, non supportabili. QEMU 11 non ha `acpi-battery`.
+- **E7 Sospensione ed energia:** run `51274992456` (Intel, Haswell simulato): senza schermo S3 vero due volte (risveglio
+  da `system_wakeup` e da RTC a 60 s), nessun panic; con lo schermo del firmware la sospensione è bloccata
+  (`.Display_boot`); senza `_S3` Anathema scrive «no S3 on this machine» e spegne solo lo schermo. Il 5285 ha
+  probabilmente solo Modern Standby (s2idle): **niente sospensione, solo schermo spento**. **XCPM è spento su ogni Intel**
+  (correzioni MSR/xcpm di `xpatch-amd`, `machdep.xcpm.mode` 0): frequenze lasciate dal BIOS, niente stati profondi, più
+  consumo; `cpus=1` (1 thread su 4); ibernazione assente. AppleIntelCPUPowerManagement non c'è in 27; X86PlatformPlugin si
+  collega ma non partirebbe (vuole `AppleACPICPU`, in 27 c'è `AnathemaCPU`). Non togliere `xpatch-amd`: mai provato su un
+  Intel vero, con CFG Lock dà panic. BIOS: ultima trovata 1.23.0 (avviso Dell DSA-2023-221, agosto 2023), da confermare sul
+  sito Dell; solo documentata.
+- **E8 microSD, fotocamere, USB:** **RealtekCardReader 0.9.8** (BSD-3-Clause, senza Lilu) si collega senza simboli aperti
+  propri e l'avvio regge (run `51274897351`); il chip del lettore non è noto (PCIe `10ec:` o USB `0bda:`). **Fotocamere non
+  supportabili:** OV5670 e OV8858 su IPU3 (CIO2) con TPS68470, non UVC. USB funziona (xHCI sul bus 0, AnathemaUSBMap).
+  `51274672525` annullata dall'agente stesso (argomento sbagliato).
+
+**Cosa chiedere al proprietario dal PC vero** (dalla live, in sola lettura):
+- la cartella `hwprobe` completa: `facts.json` e `acpi/DSDT.aml` + `SSDT*.aml` (**non** `acpi/MSDM.aml`, che ha la chiave di
+  Windows, e **non** `dmi/DMI.bin`);
+- dalla shell di root (F9), con la cover agganciata e l'adattatore Ethernet collegato: `lspci -nnvv`, `lspci -tv`, `lsusb`,
+  `lsusb -t`, `rfkill list`, `cat /sys/power/mem_sleep`, `cat /proc/asound/card*/codec#*`, `cat /proc/bus/input/devices`,
+  `ls -l /sys/bus/i2c/devices/`, `dmidecode -s bios-version` e `-s bios-release-date`, i flag `hwp` di `/proc/cpuinfo`, i tipi
+  in `/sys/class/backlight`, `power_supply`, `iio`, `hwmon` (senza numeri di serie). Comandi esatti nei `RISULTATI.md` di E4,
+  E5, E7, E8;
+- dal BIOS: le voci del Wi-Fi e la versione; il modello della penna.
+
+**Proposte per altri file (non fatte):** `hwprobe` dovrebbe salvare il contenuto del codec, l'elenco USB completo con
+`bcdDevice` e il controller di ogni root hub, input, I2C e descrittori HID, `rfkill`, stato delle porte PCIe, `mem_sleep`,
+`power_supply`/`backlight`/`iio`/`hwmon`; `chiavetta-intel.sh` (`HML_RETE=1` anche `M27_NET_URE=1` e `M27_NET_AXEN=1`) e
+`costruisci-in-alpine.sh` (`M27_LAPTOP=1`, `M27_HDA=1`) e un modo di avere la rete senza i driver Intel (sul Latitude i driver
+Intel non vanno installati finché non è pronta la correzione dei 32 MB di D); la voce 0bda:8153 di `anathema-compat.json`
+(Anathema) indica solo `AppleUSBHostMergeProperties`, fuorviante.
+
 ---
 
 ## 4. Domande degli amici a cui si è già risposto
@@ -1220,6 +1319,28 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
     disco nei messaggi del kernel letti alle 01:40. Entro le 01:44 però lo **scambio sulla stessa presa** c'è: ricevitore della
     tastiera inserito e tolto dopo 6 s, chiavetta reinserita 3 s dopo (da sdb a sdc). Quindi la presa unica spiega la chiavetta
     sparita e il menu corto di OpenCore; per il riquadro sparito è solo un'ipotesi. L'hub lento non c'era ancora (dalle 09:13).
+  - 23/12, **hardware oltre la grafica** (sessione E, § 3.8), sotto macOS 27 con Anathema beta1:
+
+    | Componente | Esito | Con che cosa |
+    | --- | --- | --- |
+    | Ethernet con adattatore USB-C | **funziona con** un adattatore Realtek RTL8153 (da provare sul PC) | `M27_NET=1 M27_NET_URE=1`, driver di Apple |
+    | Wi-Fi Intel 8265 | **da provare sul PC** | itlwm 2.3.0 come Ethernet, `M27_NET=1` |
+    | Bluetooth Intel | **da provare sul PC**, manca la correzione di `bluetoothd` | IntelBluetoothFirmware, senza Lilu |
+    | Audio ALC3253 (= ALC225) | **funziona con** AnathemaHDA in QEMU, da provare sul PC | `M27_HDA=1`; riserva IOAudioHDA |
+    | Tastiera della cover (USB) | **funziona** in QEMU, da provare sul PC | driver USB di Apple |
+    | Touchpad e touchscreen I2C | **funziona con** AnathemaI2CHID in QEMU, da provare sul PC | `M27_LAPTOP=1`; riserva VoodooI2C con `HMLAcpiPath` |
+    | Tasti volume/accensione del tablet | **non supportabile oggi** (serve un kext nostro, dopo il DSDT) | |
+    | Batteria, alimentatore, coperchio | **funziona con** AnathemaPlatform in QEMU, da provare sul PC | `M27_LAPTOP=1` |
+    | Luminosità e tasti Fn | **da provare sul PC** | AnathemaPanel (`_BCM`) o kext nostro con D |
+    | Accelerometro, rotazione, sensore di luce, ventole | **non supportabile** | |
+    | Sospensione | **non supportabile** (solo Modern Standby: si spegne solo lo schermo) | `pmset -a sleep 0`, `xnosleep` |
+    | Gestione energia del processore | **funziona male**: XCPM spento, 1 thread su 4 | da non toccare |
+    | Lettore microSD | **da provare sul PC** | RealtekCardReader 0.9.8 (se il chip è Realtek) |
+    | Fotocamere | **non supportabile** (IPU3) | |
+    | USB-A e USB-C | **funziona** (niente Thunderbolt sul 5285) | AnathemaUSBMap |
+    | Dispositivi dietro le porte PCIe (Wi-Fi, SD) | **da provare sul PC** (in QEMU visti) | `pci_log=0x600 pci_log_mode=0x1` |
+
+    Da nessuna parte serve Lilu (sotto Anathema blocca l'avvio). Per la prova vera servono prima i dati della live (§ 3.8).
 - **AMD Ryzen 5950X + RX 6800 XT:**
   - su HackMate con Tahoe va bene (Navi21 0x73BF è supportata);
   - per macOS 27 non ci sono driver AMD;
@@ -1259,6 +1380,12 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
         non supportato da Anathema; quale adattatore funzioni su macOS 27 non è verificato), cosa guardare nel
         rapporto. Da non aspettarsi: Wi-Fi, touchscreen (I2C), batteria, sospensione; audio ALC3253 da verificare.
      Il proprietario sa che per l'uso quotidiano oggi è meglio Tahoe con HackMate (lì la HD 620 è supportata da Apple).
+   - **Hardware oltre la grafica (sessione E, § 3.8):** (a) chiedere al proprietario i dati della live dal PC vero (elenco in
+     § 3.8); (b) chiavetta con `M27_LAPTOP=1 M27_HDA=1 M27_NET=1 M27_NET_URE=1`, itlwm, IntelBluetoothFirmware,
+     RealtekCardReader (se il lettore è Realtek), senza driver Intel finché i 32 MB non sono corretti (D); (c) Bluetooth:
+     variabili NVRAM e correzione a file di `bluetoothd`; (d) proporre a B o agli autori la riga dell'ALC225 in AnathemaHDA;
+     (e) le aggiunte a `hwprobe` elencate in § 3.8; (f) dopo il DSDT, un kext per i tasti del tablet e, se serve, l'estensione
+     di AnathemaI2CHID ai controller I2C in modo ACPI.
 4. **Passaggio a beta1: fatto il 22/12** (§ 3.5). Resta: mettere la copia nuova in Drive/Oracle prima di pubblicare
    la prossima versione della live.
 5. **Versione 1.10:** unita in `main` il 21/12. La release `v1.10` è pubblicata. Le prossime
@@ -1325,7 +1452,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 23/12 10:00 | A16 (agente di A) | **Metal `si`, seguito di A13: chi deve riempire il vettore a `MetalContext`+0x248** (il puntatore nullo di `prepare_layers_roi`+0x125), con `metal-roi.py` sulla cache x86_64 di macOS 27 (scritture a +0x248, conteggio vicino, bit `[ctx+0x56b] & 4`, capacità del dispositivo chieste prima); con l'adattatore in WindowServer tutte le domande di capacità di Core Animation al `MTLDevice` con la risposta, confronto con un Mac Intel vero (Iris Plus 655, UHD 630); se c'è una risposta anomala, correzione di prova con `metal=si-ca hml_ca=nessuna`. Esito della run `51296814902` di A13. File: `HMLMetalAdattatore/`, `metal-pezzi.sh`, `metal-installa.py`, `metal-roi.py`, passo Metal di `prova-igpu-macos.yml` | in corso; ramo di prova `prova/a16` (lavoro + motore 3D di D) |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
-| 23/12 | E (sessione nuova, chiesta dal proprietario) | **Latitude 5285, tutto tranne la grafica:** Wi-Fi Intel 8265 e Bluetooth, adattatori Ethernet USB-C, audio ALC3253, touchscreen e touchpad I2C, tastiera staccabile, batteria e sensori ACPI, luminosità/tasti, sospensione, lettore SD, fotocamera, porte USB-C/Thunderbolt. Con più agenti in parallelo. Tiene `tools/ricerca-latitude/**` e i suoi `prova-latitude-*.yml`. **Non tocca** la grafica e `tools/simulatore-igpu/**` (D), i file Metal e AMD (A), patch e `ANATHEMA_REV` (B) | agenti E1-E8 lanciati (righe sotto); riepilogo in § 4 (Dell) quando finiscono |
+| 23/12 | E (sessione nuova, chiesta dal proprietario) | **Latitude 5285, tutto tranne la grafica:** Wi-Fi Intel 8265 e Bluetooth, adattatori Ethernet USB-C, audio ALC3253, touchscreen e touchpad I2C, tastiera staccabile, batteria e sensori ACPI, luminosità/tasti, sospensione, lettore SD, fotocamera, porte USB-C/Thunderbolt. Con più agenti in parallelo. Tiene `tools/ricerca-latitude/**` e i suoi `prova-latitude-*.yml`. **Non tocca** la grafica e `tools/simulatore-igpu/**` (D), i file Metal e AMD (A), patch e `ANATHEMA_REV` (B) | agenti E1-E8 **finiti**; risultati in § 3.8, tabella in § 4 (Dell), passi in § 5 punto 3. Resta: esito di `51300216222` (E3) e i dati della live dal PC vero |
 | 23/12 07:30 | E1 (agente di E) | **Latitude 5285, Wi-Fi Intel 8265: itlwm/AirportItlwm sotto macOS 27/Anathema, collegamento nella collezione con kcbuild, firmware.** File solo suoi: `tools/ricerca-latitude/e1-*` o `tools/ricerca-latitude/e1/`, workflow `prova-latitude-e1*.yml` | **finito.** Esito: **da provare sul PC** con itlwm 2.3.0 (release ufficiale, sha256 fisso) nella collezione e `M27_NET=1`. Run `51275144282` (collegamento + avvio), `51276226436` e `51277423931` (collegamento, `prova-latitude-e1`). itlwm si collega senza simboli aperti e con le vtable uguali a quelle di 27.3; **avvio in QEMU riuscito** (itlwm prova e scarta le periferiche Intel di QEMU, AnathemaEM tiene la rete: DHCP, 50 connessioni TCP; schermo al 100%, nessun panic). AirportItlwm **non supportabile** (37 simboli aperti, vtable di `IO80211Controller` spostate). AnathemaWiFi/AnxWiFi80211 non coprono la serie 8000. Niente Lilu né ACPI. **Rischio principale:** la 8265 sta dietro una root port PCIe e la beta1 in QEMU non pubblica i dispositivi fuori dal bus 0 (sessione A, run `51248515765`; verificano A14 ed E8): se vale anche sul PC, itlwm non parte. Dal PC vero servono: `lspci -tv` e `lspci -vvv` della 8265 (MSI, ponte), `rfkill list`, le voci Wi-Fi del BIOS. Piano e fonti in `tools/ricerca-latitude/e1/RISULTATI.md` |
 | 23/12 07:30 | E2 (agente di E) | **Latitude 5285, Bluetooth Intel 8265: IntelBluetoothFirmware, IntelBTPatcher, BlueToolFixup su macOS 27.** File solo suoi: `tools/ricerca-latitude/e2-*` o `tools/ricerca-latitude/e2/`, workflow `prova-latitude-e2*.yml` | run `51275290900` (a tavolino: KDK 27 = Tahoe per il Bluetooth, nessun trasporto USB nel kernel; IntelBluetoothFirmware e IOBluetoothFamily si collegano senza simboli aperti; `bluetoothd` 27.3 x86_64 ha le sequenze di BlueToolFixup; QEMU 11 senza adattatori Bluetooth), `51276751080` (avvio con Lilu: **bloccato**, Lilu cicla su «failed to obtain model information», manca `board-id` nell'albero), `51283955009` (avvio senza Lilu, `bluetoothd` riacceso: arriva al login). Esito: **da provare sul PC**, senza Lilu (correzioni a `bluetoothd` nel file, variabili NVRAM a ogni avvio). `tools/ricerca-latitude/e2/RISULTATI.md`. **finito** |
 | 23/12 07:30 | E3 (agente di E) | **Latitude 5285, Ethernet USB-C: fatto a tavolino, prova in QEMU pronta ma non avviata** (`tools/ricerca-latitude/e3/RISULTATI.md`). Anathema beta1 ha già tutto: senza `M27_NET=1` nessuna rete (e i dext di DriverKit non partono); `M27_NET=1 M27_NET_URE=1` = RTL8153/8156 con i driver di **Apple** (patcher Realtek + AppleUSBECM/NCM), `M27_NET_AXEN=1` = AX88179 con AnathemaAXEN (sperimentale); gli autori li hanno provati sui modelli QEMU di Anthem. Il 5285 non ha Thunderbolt (2 USB-C + 1 USB-A sul chipset). **Consiglio: adattatore Realtek RTL8153**, verificato prima con la live (driver `r8152`). Esito: «funziona con un RTL8153 e `M27_NET=1 M27_NET_URE=1`», da provare sul PC. Proposte: `HML_RETE=1` anche con `M27_NET_URE`/`AXEN`, rete senza driver Intel, correzioni a `hwprobe` | run **`51300216222`** (`prova-latitude-e3`, AGREE, lanciata dalla sessione E col sì del proprietario, 23/12 09:40), in corso; prima: il lancio di `prova-latitude-e3.yml` (QEMU di Anthem con usb-net, usb-rtl8153, usb-ax88179, usb-rtl8156, più usb-net su QEMU di serie) è stato rifiutato dai permessi della sessione, da lanciare con `licenze_apple=AGREE` |
