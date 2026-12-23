@@ -1268,28 +1268,83 @@ Prossimi passi (A16):
 - `hml_identita`: se serve per il video (A12), provarla senza il modello (solo `board-id`) per vedere se il blocco del
   framebuffer viene da `machine_is_hidpi`.
 
-**A18: chi sceglie il disegno in software dello schermo (23/12, primo esito; ramo `prova/a18`, run `51358546492`):**
-- valore nuovo `metal=si-sw`: come `si-ca` (stessi pezzi `hml_*`), più `metal-sw.py`, che guarda nella cache x86_64 di
-  macOS 27 SkyLight, CoreDisplay e QuartzCore (nomi, chiamanti, racconto delle scelte, stringhe; solo nomi e distanze);
-- **a scegliere il software non è Core Animation e non è `CA_DISABLE_OCCLUSION_CULLING`: è SkyLight.** Lo schermo lo
-  compone `CompositorSW` (il compositore in software di SkyLight): `layer_blit_entry_block` lo manda in coda solo il blocco
-  di `CompositorSW::CompositeLayersToDestination`, e da lì `layer_blit_entry` → `layer_blit_byte` → `CGLayerKitFetch` →
-  `CARenderOGLRender` fa disegnare a Core Animation il contenuto delle finestre in memoria (`CA::OGL::SWContext`). Il
-  compositore lo dà `WSGetCompositorForAccelerator`: va a `WSGetCompositorMetal` solo se l'acceleratore chiesto non è zero
-  e se `WSSystemCanCompositeWithMetal` ha detto sì (quella guarda i dispositivi di `MTLCopyAllDevices` e chiede
-  `isHeadless`, qui 0: dice sì); altrimenti dà il compositore in software. Quindi lo schermo simulato per SkyLight **non ha
-  acceleratore** (`CDDisplay::accelerator()`/`is_accelerated()`), mentre la cattura dello schermo usa il compositore Metal;
-- **anche il crash di `prepare_layers_roi` è su questa strada** (per A17): nella pila del crash di `51278885737`
+**A18: chi sceglie il disegno in software dello schermo (23/12; ramo `prova/a18`, strumenti in `main`):**
+- **strumenti** (solo prove, tutti sotto `metal=si-sw`, che fa come `si-ca` con gli stessi pezzi `hml_*`, `si-ca` non cambia):
+  `metal-sw.py` guarda nella cache x86_64 di macOS 27 SkyLight, CoreDisplay, QuartzCore e IOPresentment (nomi, chi
+  chiama chi, racconto delle funzioni che scelgono, blocchi di `dispatch_once`, preferenze lette e stringhe vicine; solo
+  nomi e distanze); `hml_pref=1` (`HMLMetalAdattatore/preferenze.c`) scrive le preferenze che CoreDisplay, SkyLight e
+  Metal leggono, i formati di `os_log` di CoreDisplay, SkyLight e IOPresentment, l'acceleratore che CoreDisplay dà per lo
+  schermo (`CGXAcceleratorForDisplayDevice`) e lo stato di CoreDisplay (`CoreDisplay_CopyCurrentState`, in un processo
+  figlio); `hml_pref=2` in più risponde con l'IOAccelerator quando CoreDisplay dà 0; `hml_cd=K=V,...` scrive chiavi in
+  `com.apple.CoreDisplay.plist` (`metal-installa.py --coredisplay`). Il figlio cade a volte in `_os_log_preferences_refresh`
+  (SIGBUS, si vede come `m27aot-crash[CursorAsset:...]` con un pid diverso da WindowServer): è il figlio, non WindowServer;
+- **a scegliere il software è SkyLight, non Core Animation e non `CA_DISABLE_OCCLUSION_CULLING`.** Lo schermo lo compone
+  `CompositorSW`: `layer_blit_entry_block` lo manda in coda solo il blocco di `CompositorSW::CompositeLayersToDestination`,
+  e da lì `layer_blit_entry` → `layer_blit_byte` → `CGLayerKitFetch` → `CARenderOGLRender` fa disegnare a Core Animation
+  il contenuto delle finestre in memoria (`CA::OGL::SWContext`). Il compositore lo dà `WSGetCompositorForAccelerator`
+  (chiamata da `CDDisplay::compositor()` con `CDDisplay::accelerator()` = `CGXGLDisplayDeviceAccelerator`): va a
+  `WSGetCompositorMetal` solo se l'acceleratore dello schermo non è zero e se `WSSystemCanCompositeWithMetal` ha detto
+  sì (scorre `MTLCopyAllDevices` e chiede solo `isHeadless`, qui 0, quindi sì). **CoreDisplay dà acceleratore 0 per lo
+  schermo** per tutta la prova (`CGXAcceleratorForDisplayDevice` = 0, ~70 volte al secondo, run `51386849244`). La cattura
+  dello schermo usa invece il compositore Metal (l'unico command buffer di WindowServer);
+- **anche il crash di `prepare_layers_roi` è su questa strada** (detto ad A17): nella pila del crash di `51278885737`
   (`hml_ca=nessuna`) sotto `prepare_layers_roi` ci sono `CA::OGL::Renderer::render` ← `CARenderOGLRender` ←
-  `CGLayerKitFetch` ← `layer_blit_byte` ← `layer_blit_entry`, cioè il disegno in software di `CompositorSW`, non
-  `MetalContext`. La variabile dell'occlusione evita il crash ma non cambia la scelta del compositore;
-- lato CoreDisplay la presentazione è quella vecchia (`CoreDisplay::Display::Present` → `CGXReleaseDisplayDeviceSurface`
-  → `MPHWSync` del motore 2D): la strada di IOPresentment (transazioni della `IOAccelDisplayPipe`) non si usa. Le chiavi
-  di CoreDisplay che contano: `useIOP`/`useIOP_onIG` (quelle di fix39, qui tolte) e `enableWSAA`, `enableWSAA_onIG`
-  (`_onAMD`, `_onNVIDIA`, `_onAPV`) lette in `CGXMappedDisplayStart`, con `CoreDisplay::EnableWSAA()` e
-  `CoreDisplay::UseIOPresentment()`; SkyLight ne stampa lo stato (`IsWSAAEnabled`, `IsIOPEnabled`, `IsMetalUsed`,
-  `BootToMetalCompositor`). In corso: le preferenze lette e lo stato di CoreDisplay (`hml_pref=1`) e una prova con quelle
-  chiavi a sì (`hml_cd=...`, solo prove).
+  `CGLayerKitFetch` ← `layer_blit_byte` ← `layer_blit_entry`, cioè il disegno in software di `CompositorSW`;
+- **perché l'acceleratore è 0:** la presentazione è quella vecchia (`CoreDisplay::Display::Present` →
+  `CGXReleaseDisplayDeviceSurface` → `MPHWSync` del motore 2D; `present_update` ha la strada «legacy»), la strada di
+  IOPresentment non si usa. Stato di CoreDisplay (`51370285865`): **`IsIOPEnabled` = no**, `IsWSAAEnabled` = sì,
+  `IsMetalUsed` = sì; `CoreDisplay_UseIOPresentment()` = 0. Le chiavi lette da CoreDisplay (`GetBoolCFPreference`, dominio
+  `com.apple.CoreDisplay`) sono `enableWSAA`, `enableWSAA_onIG/_onAMD/_onNVIDIA/_onAPV`, `useIOP`, `useIOP_onIG/...`,
+  `useIOP_gamma_on*`, `useMetal` e altre ~90, tutte assenti con `si-sw`. `update_gl_acceleration` di CoreDisplay chiede
+  `UseIOPresentment()` prima di dare l'accelerazione allo schermo (quando il byte +0x12e del dispositivo è 1). Con
+  `useIOP`, `useIOP_onIG`, `enableWSAA`, `enableWSAA_onIG` a sì (`51370116143`) CoreDisplay le legge (sì) ma `IsIOPEnabled`
+  resta no e lo schermo resta in software: la causa l'ha trovata D nel sorgente di Anathema, **fix40** in `gen_cache.py`
+  fa rispondere sempre «no» a `CoreDisplay::UseIOPresentment()` nella cache (la prima istruzione della funzione manca
+  anche nel mio racconto). Forzare l'acceleratore dello schermo (`hml_pref=2`, `51386881735`: 0 → la porta
+  dell'IOAccelerator, decine di migliaia di volte) **non basta**: lo schermo resta a `CompositorSW`, nessun crash, commit
+  Metal sempre 1. Il perché è nel racconto intero di `CGXGLDisplayDeviceAccelerator` (`51399552968`): dopo un
+  acceleratore diverso da 0 guarda anche il byte +0x133 del dispositivo (l'accelerazione «OpenGL» dello schermo, che mette
+  `CGXSetOpenGLAcceleration`/`update_gl_acceleration` di CoreDisplay, cioè di nuovo `UseIOPresentment()`), e prima ancora
+  `WSMetalCompositorEnabled`. `UseIOPresentment()` calcola una volta sola i fornitori delle GPU dai servizi
+  `IOFramebuffer` (`GetSystemGPUVendors`) e li confronta con le preferenze `useIOP*`; con fix40 non ci arriva;
+- IOPresentment, all'avvio di CoreDisplay: «Valid ADGC node found», «AGDC Plane Scaler/Pipeline Scaler/Linearization/Gamma
+  successful», «Successfully created presentment object», ma anche **«Warning: Unable to acquire capabilities for
+  %#llx:%#llx:%#llx, return code: %#x»** (`IOPresentmentCapabilities::...Create`+0x249, due volte; solo il formato, i valori
+  non si vedono). La `IOAccelDisplayPipe` (client tipo 4) si apre, `CopyCapabilities` (selettore 2) riesce, una delle
+  sette creazioni (selettore 0) risponde 0xe00002c5. A tavolino (`51399552968`): l'avviso lo scrive
+  `IOPresentmentCapabilities::IOPresentmentCreateCapabilities` quando `__gatherCapabilities` restituisce un codice diverso
+  da 0 (0x821 vuol dire «in corso, riprova»); `__gatherCapabilities` fa `__GatherAGDCLogicalDeviceCapabilities` e poi
+  `__GatherAGDCDisplayPipelineCapabilities` (le domande AGDC al framebuffer, `IntelFBClientControl` selettori 0x921,
+  0x925, 0x988, 0x711). Quale delle due dà l'errore non si vede ancora (il codice non è nel registro). Da guardare quando
+  fix40 sarà tolta (lo fa D, ramo `prova/schermo-metal`, `metal=si-iop`);
+- **le capacità del dispositivo non c'entrano con questa scelta:** SkyLight al dispositivo chiede solo `isHeadless`
+  (e `acceleratorPort`, `supportPriorityBand`, `recommendedMaxWorkingSetSize`, `peerGroupID` dopo, per creare il
+  compositore Metal). Per questo **non ho provato `hml_finta`** (c'è già per più risposte, fino a 16). Valori pubblici
+  di una UHD 630 vera (non visti su un Mac): famiglia Mac2; tabelle di Apple 2026 senza colonna Mac2 (Intel non più
+  supportato), tile shader, lettura del framebuffer (programmable blending), compressione con perdita e SIMD shift/fill
+  solo GPU Apple; dal sorgente di MoltenVK: Mac1/Mac2 danno layered rendering, threadgroup non uniformi, array di
+  texture, permute SIMD e di quad, BC sempre su Mac; le riduzioni SIMD la UHD 630 le dichiara ma sbagliate; ROG dal
+  dispositivo (`areRasterOrderGroupsSupported`, valore sul Mac vero non trovato); un registro pubblico di MoltenVK su una
+  UHD 630 (MSL 3.1) dà «Read-Write Texture Tier 2» solo per la AMD accanto, quindi tier 1 come nel simulatore. Che
+  `_MTLDeviceFeatureQueries` dia 0 dalla classe base resta un'anomalia del driver di Tahoe sotto Metal 27, senza effetto
+  su questa scelta;
+- run (tutte `si-sw`, cfl, AMD, `traccia=gt`, `hml_ca=OCCLUSION_CULLING`): `51358546492` (`hml_comp=1 hml_cap=1`, 15
+  min: lo schermo da `CompositorSW`, analisi a tavolino); `51370285865` (`hml_pref=1`: preferenze e stato); `51370116143`
+  (`hml_pref=1 hml_cd=useIOP,useIOP_onIG,enableWSAA,enableWSAA_onIG=YES`: `IsIOPEnabled` resta no); `51386849244`
+  (`hml_pref=1`: acceleratore 0); `51386881735` (`hml_pref=2`: acceleratore forzato, niente cambia); in tutte nessun crash
+  di WindowServer, commit Metal 1, schermo 100%, rcs 28-56 lavori; cadono solo `mds` e il figlio dello stato;
+  `51399552968` (10 min, `hml_pref=1 hml_cd=useIOP,useIOP_onIG=YES`, analisi anche di IOPresentment e dei blocchi di
+  `dispatch_once`). Rilanci automatici da macchine Intel: `51357966318`→`51358003147` (annullata da me per correggere
+  lo script), `51370088913`→…→`51370285865`, `51399515105`→`51399552968`.
+
+Prossimi passi (A18, il seguito lo tiene D su `prova/schermo-metal`):
+- togliere fix40 (fatto da D in `metal=si-iop`) e vedere se `IsIOPEnabled` diventa sì, se CoreDisplay dà l'acceleratore e
+  il byte +0x133 allo schermo e se `CDDisplay::compositor()` passa a `CompositorMetal` (con `hml_pref=1` di `si-sw` e lo
+  `schermo.c` di D);
+- se IOPresentment non legge le capacità (`__gatherCapabilities` ≠ 0): quale domanda AGDC al framebuffer simulato
+  risponde male (codice di ritorno nell'adattatore o con un punto di arresto come quelli di A17);
+- con il compositore Metal sullo schermo ricontare i command buffer di WindowServer, i lavori rcs e il crash di
+  `prepare_layers_roi` (che oggi è nel disegno in software: con `CompositorMetal` la strada è `MetalCompositeLayer`).
 
 **A17: perché `prepare_layers_roi` trova il conteggio dei backdrop senza la loro tabella (23/12; ramo `prova/a17`, run nella tabella del § 6):**
 - strumenti nuovi (solo `metal=si-ca`, solo prove): `hml_roi=3` fa `metal-roi.py --chiamanti` (chi chiama `finalize_backdrop_invalidations`,
@@ -1891,7 +1946,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 23/12 09:30 | A15 (agente di A) | **OpenGL accelerato Intel su macOS 27 (passo 2 della proposta di A11):** taglio di `AppleIntelKBLGraphicsGLDriver` dalla cache x86_64h di Tahoe 26.7.3 con hao, firma ad hoc, con il suo `libigdmd`; programma di prova x86_64 con CGL lanciato da launchd nel simulatore NUC8 (cfl, AMD). File nuovi solo miei: `tools/ricerca-igpu/gl-pezzi.sh`, `tools/ricerca-igpu/HMLProvaGL/`, `.github/workflows/prova-gl-intel.yml` | **fatto** (§ 3.3, «OpenGL accelerato Intel di Tahoe sotto macOS 27»): **macOS 27 vede il renderer OpenGL accelerato Intel e crea i contesti** con il driver GL di Tahoe ricostruito (nessun adattatore): renderer 0x1024506, «Intel(R) Iris(TM) Plus Graphics 655», OpenGL 4.1 e 2.1 INTEL-24.5.9 (`51303074293`, `51314528402`); HD 530 come 5912: 0x1024501 «KBL Graphics» (`51314544441`); controllo `gl=no`: solo il renderer software (`51303004497`); con `metal=si-con-fix65` i programmi CGL restano fermi alla connessione con WindowServer (`51314584702`); `metal=diagnosi` `51326392226` riuscita (tutti i passi finiti, letta da A) |
 | 23/12 10:00 | A16 (agente di A) | **Metal `si`, seguito di A13: fatto** (§ 3.4c, «Chi deve riempire il vettore nullo e le capacità del dispositivo»). (0) Run `51296814902` di A13: con la sola `CA_DISABLE_OCCLUSION_CULLING` Core Animation disegna in software. (1) **Il vettore nullo non è di `MetalContext`**: `Renderer`+0x8 è il `CA::Render::Update` del fotogramma; +0x248 è la lista delle invalidazioni dei backdrop, la scrive solo `Update::finalize_backdrop_invalidations`, che accende anche il bit `[+0x56b] & 4`; il conteggio +0x218 lo scrive `Updater::prepare_layer`; nessuna domanda al dispositivo prima. (2) Capacità chieste (statico e dinamico, con chiamante): famiglie come un Mac Intel (Mac2 sì, Apple no); anomalia da verificare su un Mac vero: quasi tutti i `supports*` di `_MTLDeviceFeatureQueries` a 0 dalla classe base. (3) Nessuna correzione provata: nessuna risposta porta al vettore. Identità finta di A12 (MacBookPro15,2) per WindowServer: la chiede solo CoreDisplay, e WindowServer resta fermo nel cambio di modo del framebuffer. File: `HMLMetalAdattatore/adattatore.c` (`hml_cap`, `hml_finta`, `hml_identita`), `metal-roi.py` (`--campi`, `hml_roi=2`), passo Metal e rapporto di `prova-igpu-macos.yml` | **finito**; ramo di prova `prova/a16` (lavoro + motore 3D di D, non va in `main`). Run `metal=si-ca`, AMD: `51310121715`, `51314329592`, `51322092755` (rilancio di `51322057857`), tutte riuscite |
 | 23/12 14:00 | A17 (agente di A) | **Metal, il crash di `prepare_layers_roi`** (seguito di A16): fatto (§ 3.4c, «A17»). **Il crash è l'assert di Apple «finalize dei backdrop non fatta» che fix63 di Anathema ha cambiato in un nop.** +0x218 conta i backdrop (layer con sfocatura), +0x248 è la loro tabella, che crea solo `finalize_backdrop_invalidations`. SkyLight chiama `CARenderUpdateSetWillClipBackdrops(update, 1)` su ogni aggiornamento («la potatura la faccio io»): la strada Metal (`MetalCompositeLayer`) poi chiama `ClipBackdropInvalidations2` e la finalize c'è; la strada in software di `CompositorSW` (`layer_tile_traverse` → `CGLayerKitFetch` → `CARenderOGLRender`) no, e alla prima finestra con backdrop (+0x218 = 3, 6, 10) cade. Niente driver, dispositivo, variabile o preferenza: è SkyLight in software (lo stesso crash che Anathema evita con `CA_DISABLE_OCCLUSION_CULLING`). Strumenti: `hml_roi=3` (`metal-roi.py --chiamanti`, `hml_nomi`), `hml_bd=1..4` (punti di arresto in QuartzCore, `backdrop.c`, solo prove). **Correzione di prova `hml_bd=2`: WindowServer non cade più senza la variabile** (15 min, schermo 100%), **ma non compone con Metal** (command buffer 1, resta `CompositorSW`: il seguito è di D e A18; con `CompositorMetal` il crash dovrebbe sparire da solo, da verificare). `hml_bd=4` non dimostrata | **finito**; ramo di prova `prova/a17` (lavoro + motore 3D di D, il motore non va in `main`, il lavoro sì). Run `metal=si-ca`, `hml_ca=nessuna`, AMD: `51357663130` (`hml_roi=3`, statico), `51359573101` (`hml_bd=3`) e `51359550890` (`hml_bd=2`), cadute per un mio errore dopo 3-4 correzioni riuscite, `51373354439` (`hml_bd=2` corretto e `hml_roi=3`: nessun crash), `51391536816` → rilancio `51391566161` (`hml_bd=4`, `hml_comp=1`: nessun crash ma scrivania non arrivata), tutte riuscite |
-| 23/12 14:00 | A18 (agente di A) | **Metal, perché Core Animation disegna in software** con `CA_DISABLE_OCCLUSION_CULLING` (`SWContext` invece di `MetalContext`): chi sceglie il contesto, e le risposte `supports*` del dispositivo (anomalia di `_MTLDeviceFeatureQueries`, A16) confrontate con quelle di una Iris Plus 655/UHD 630 vera, con `hml_finta`. Nuovo valore `metal=si-sw` se serve; non tocca `si-ca`. **Primo esito** (§ 3.4c, «A18»): a scegliere il software è SkyLight (`CompositorSW`, lo schermo senza acceleratore), non Core Animation; anche il crash di `prepare_layers_roi` è su quella strada (per A17) | in corso, ramo `prova/a18`; run `51358546492` (riuscita; prima `51357966318`→`51358003147`, annullata da me per correggere lo script) |
+| 23/12 14:00 | A18 (agente di A) | **Metal, perché Core Animation disegna in software** con `CA_DISABLE_OCCLUSION_CULLING` (`SWContext` invece di `MetalContext`): chi sceglie il contesto, e le risposte `supports*` del dispositivo (anomalia di `_MTLDeviceFeatureQueries`, A16) confrontate con quelle di una Iris Plus 655/UHD 630 vera, con `hml_finta`. Nuovo valore `metal=si-sw` se serve; non tocca `si-ca`. **Fatto** (§ 3.4c, «A18»): a scegliere il software è SkyLight (`CompositorSW`), non Core Animation né `CA_DISABLE_OCCLUSION_CULLING`: CoreDisplay dà acceleratore 0 allo schermo perché IOPresentment è spento (`IsIOPEnabled` = no; la causa è fix40 di Anathema, trovata da D); le preferenze `useIOP*`/`enableWSAA*` a sì e l'acceleratore forzato non bastano; anche il crash di `prepare_layers_roi` è su quella strada (per A17); le capacità `supports*` del dispositivo non entrano in questa scelta (SkyLight chiede solo `isHeadless`), quindi niente prove con `hml_finta`. Strumenti in `main`: `metal=si-sw`, `metal-sw.py`, `HMLMetalAdattatore/preferenze.c` (`hml_pref`), `metal-installa.py --coredisplay` (`hml_cd`). Il seguito (fix40, IOPresentment) lo tiene D | **finito**; ramo `prova/a18` (lavoro + motore 3D di D, non va in `main`). Run `si-sw`, cfl, AMD, tutte riuscite: `51358546492`, `51370285865`, `51370116143`, `51386849244`, `51386881735`, `51399552968`; rilanci da macchine Intel `51357966318`→`51358003147` (annullata da me), `51370088913`→`51370135401`→`51370167565`→`51370206064`→`51370242739`→`51370285865`, `51399515105`→`51399552968` |
 | 23/12 14:00 | A19 (agente di A) | **OpenGL accelerato Intel nella guida per la v1.12**: `gl-pezzi.sh` dentro il passo «Driver Intel» della live (`chiavetta-intel.sh` o il sistema di macOS 27, `hmlanathema.py`, `costruisci-in-alpine.sh intel`), test e prova nel simulatore. Ramo nuovo `guida/opengl-intel` da `prossima-versione`, **non unito**: si unisce dopo la v1.11 | **finito** (§ 3.3, «A19: OpenGL nella guida»): ramo `guida/opengl-intel` (commit `467f643`, `402c5a5`, `bab4a2a`, `43df89c`), **non unito**. Parte facoltativa «OpenGL accelerato» di «Driver Intel»: `tools/ricerca-igpu/opengl-intel.sh` (prepara durante `intel` con `HML_GL=1`, installa nel volume M27 durante `scrivi`), guida e documenti in italiano e inglese, test. Strada della live provata intera nel simulatore con `prova-opengl-live.yml`: cfl `51361978146` (renderer 0x1024506, contesti 4.1 creati) e skl `51374803706` (0x1024501); build-iso sul ramo `51361984958`, `51378202197` riuscite. `AppleIntelGraphicsShared` non serve |
 | 23/12 14:00 | A20 (agente di A) | **Video, l'identità di un Mac che ferma WindowServer** (A12, A16 `51322092755`): perché con MacBookPro15,2 WindowServer resta fermo nel selettore 4 del framebuffer (CoreDisplay, `VorpalBlade`, `machine_is_hidpi`, AppleGraphicsDevicePolicy/AppleGraphicsControl per board-id), prova di altre identità (per esempio Macmini8,1) per tutto il sistema, con video e schermo insieme | **finito** (§ 3.3, «A20: l'identità di un Mac non ferma WindowServer»). Con `metal=no` e con Metal (`si-ca` + `CA_DISABLE_OCCLUSION_CULLING`) WindowServer disegna (schermo 100%) e la decodifica hardware è accettata insieme, con MacBookPro15,2, Macmini8,1 e con l'identità di sistema di A21; il blocco nel selettore 4 visto da A16 era in un secondo WindowServer, dopo la fine del primo (lo stesso blocco del framebuffer di dopo ogni crash), non dell'identità; AGDP non è nella collezione. Ramo `prova/a20` (e `prova/a20-metal`, non vanno in `main`). Run `51358139499`, `51358177916`, `51358130056`, `51358145233`, `51371772877`, `51378529329`, `51373942943` riuscite (rilanci per macchina Intel `51358098939`, `51358113073`, `51358140357`, `51371729039`); `51371750636` copia non scaricata, `51378315189` annullata |
 | 23/12 14:00 | A21 (agente di A) | **Video, come dare l'identità di un Mac sotto Anathema in modo pulito** (`hw.model`, `board-id`, piattaforma: da dove li prende Anathema, NVRAM o albero dei dispositivi) e la codifica H.264 che si ferma al terzo fotogramma (A12). Solo a tavolino e prove `prova-video-intel`; si accorda con A20 sull'identità | **finito** (§ 3.3, «A21: identità di un Mac per tutto il sistema e codifica H.264 ferma al terzo fotogramma»). (1) In Anathema `hw.model` è fisso nel driver della piattaforma (`getModelName`), `model`/`compatible` della radice li scrive il caricatore, il `board-id` non lo pubblica nessuno (AppleSMBIOS non c'è più), la NVRAM è solo in memoria. **Proposta per B: `tools/ricerca-igpu/anathema-identita.patch`** (argomenti di avvio `anacpi_model`/`anacpi_board`); provata: **decodifica hardware H.264 e HEVC con l'identità dal sistema, e basta il solo `board-id`**; WindowServer con l'identità per tutto il sistema disegna (schermo 100%, cambiato 9 volte, `metal=no`). (2) **Codifica H.264: limite del simulatore** — il codificatore comincia al terzo fotogramma per il riordino (al primo con `hwrt`), poi ripete 314 volte invio + attesa sul `vcs` perché il batch PAK è a zero (lo riempirebbe il kernel VME sul `rcs`, che il simulatore non esegue); poi panic «EL[0] was invalidated!!» (per D). Run `51358060355`, `51358099363` (rilancio di `51358075305`), `51360036910`, `51369789639` (rilanci di `51369705866`, `51369745513`), `51380773811`; `51373797040` (rilancio di `51373771656`) non partita (copia non scaricata). Ramo `prova/a21` |
