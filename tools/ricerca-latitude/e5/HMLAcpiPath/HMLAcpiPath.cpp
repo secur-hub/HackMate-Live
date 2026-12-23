@@ -2,6 +2,9 @@
 // AppleACPIPlatform sui Mac Intel e come AnathemaACPIPlatform non fa. VoodooI2C (VoodooI2CPCIController) la legge per
 // trovare il nodo ACPI del controller e, senza, non parte. Il nodo è il figlio della radice PCI (PNP0A08/PNP0A03) nel
 // piano IOACPIPlane con lo stesso _ADR (dispositivo << 16 | funzione), come lo cerca AnathemaI2CHID.
+// Poi, sui figli ACPI del controller con il _CID HID-over-I2C (PNP0C50 o ACPI0C50), "compatible" diventa solo quel
+// nome, come lo mette AppleACPIPlatform: Anathema mette _HID e _CID insieme ("QEMU0050\0PNP0C50\0") e la personalità
+// di VoodooI2CHID (IOPropertyMatch compatible = "PNP0C50") così non trova niente. "name" resta il _HID.
 // Solo probe: punteggio più alto di VoodooI2C (9999) e di AnathemaI2CHID (1000), così gira prima di loro; non si
 // aggancia mai (probe restituisce nullptr) e non tocca l'hardware.
 #include <IOKit/IOService.h>
@@ -34,6 +37,35 @@ static IORegistryEntry *acpiNode(IOPCIDevice *pci, const IORegistryPlane *plane)
     return found;
 }
 
+static bool hasName(OSData *d, const char *want) {
+    const char *p = (const char *)d->getBytesNoCopy(), *end = p + d->getLength();
+    size_t n = strlen(want);
+    while (p < end) {
+        size_t l = strnlen(p, end - p);
+        if (l == n && !memcmp(p, want, n)) return true;
+        p += l + 1;
+    }
+    return false;
+}
+
+static void fixCompatible(IORegistryEntry *node, const IORegistryPlane *plane) {
+    static const char *const hid[] = {"PNP0C50", "ACPI0C50"};
+    OSIterator *it = node->getChildIterator(plane);
+    while (IORegistryEntry *child = it ? OSDynamicCast(IORegistryEntry, it->getNextObject()) : nullptr) {
+        OSData *c = OSDynamicCast(OSData, child->getProperty("compatible"));
+        for (const char *h : hid) {
+            if (!c || !hasName(c, h) || c->getLength() == strlen(h) + 1) continue;
+            if (OSData *d = OSData::withBytes(h, (unsigned)strlen(h) + 1)) {
+                child->setProperty("compatible", d);
+                d->release();
+                IOLog("HMLAcpiPath: %s: compatible %s\n", child->getName(plane), h);
+            }
+            break;
+        }
+    }
+    OSSafeReleaseNULL(it);
+}
+
 IOService *HMLAcpiPath::probe(IOService *provider, SInt32 *) {
     IOPCIDevice *pci = OSDynamicCast(IOPCIDevice, provider);
     if (!pci || pci->getProperty("acpi-path")) return nullptr;
@@ -54,6 +86,7 @@ IOService *HMLAcpiPath::probe(IOService *provider, SInt32 *) {
         pci->setProperty("acpi-path", path);
         IOLog("HMLAcpiPath: %02x.%x: acpi-path %s\n", pci->getDeviceNumber(), pci->getFunctionNumber(), path);
     }
+    fixCompatible(node, plane);
     node->release();
     return nullptr;
 }

@@ -95,17 +95,6 @@ if [ "${HML_VOODOO:-no}" = si ]; then
 	else
 		echo "HMLAcpiPath NON compilato:"; tail -20 "$W/acpipath-build.log"
 	fi
-	# VoodooI2CHID cerca i dispositivi con IOPropertyMatch compatible = "PNP0C50": con AnathemaACPIPlatform
-	# "compatible" è _HID più _CID ("QEMU0050\0PNP0C50\0"), che non è uguale a "PNP0C50". Nella copia di lavoro
-	# (solo Info.plist, l'eseguibile non cambia) diventa IONameMatch PNP0C50, che guarda ogni nome della lista.
-	python3 -I - "$VI/VoodooI2CHID.kext/Contents/Info.plist" <<'PY'
-import plistlib, sys
-p = plistlib.load(open(sys.argv[1], "rb"))
-d = p["IOKitPersonalities"]["VoodooI2CHIDDevice"]
-d.pop("IOPropertyMatch", None); d["IONameMatch"] = "PNP0C50"
-plistlib.dump(p, open(sys.argv[1], "wb"))
-print("VoodooI2CHID: personalità VoodooI2CHIDDevice con IONameMatch PNP0C50")
-PY
 	sed -i -e 's|--ext "$S/ext_ana" --ext "$KDK273/Extensions"|--ext "$S/ext_ana" --ext "$VOODOO_EXT" --ext "$KDK273/Extensions"|' \
 		-e "s|com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel|com.apple.AppleGraphicsDeviceControl $VOODOO_I2C_ROOTS net.summyt.anathema.accel|" \
 		"$P/70-stick-portable.sh"
