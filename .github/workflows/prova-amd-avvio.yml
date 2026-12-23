@@ -4,6 +4,8 @@
 # macOS arriva a WindowServer come senza i kext AMD. Si rifà solo la chiavetta (tools/ricerca-amd/chiavetta-amd.sh),
 # si scrive il disco come fa la live e si avvia. Solo testo nei registri: niente immagini dello schermo, nessun file di
 # Apple caricato. Vedi tools/ricerca-amd/LEGGIMI.md.
+# Con scheda=73bf si aggiunge una finta AMD Navi 21 (1002:73BF, tools/simulatore-amd/hml-amd.c: solo identità, BAR e
+# pochi registri, ogni accesso contato) dietro una porta PCIe, per vedere fin dove arrivano i driver AMD.
 name: prova-amd-avvio
 
 on:
@@ -34,6 +36,11 @@ on:
         description: "Per quanti minuti far girare macOS"
         type: string
         default: "20"
+      scheda:
+        description: "Scheda AMD finta in QEMU: nessuna (come prima) o 73bf (Navi 21, RX 6800 XT, tools/simulatore-amd)"
+        type: choice
+        options: [nessuna, 73bf]
+        default: nessuna
       argomenti:
         description: "Argomenti di avvio di macOS in più"
         type: string
@@ -53,6 +60,7 @@ jobs:
       GRUPPO: ${{ github.event.inputs.gruppo || 'navi21' }}
       HWLIBS_A_MANO: ${{ github.event.inputs.hwlibs }}
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
+      SCHEDA: ${{ github.event.inputs.scheda || 'nessuna' }}
       HML_AMD_ENTITLEMENT: ${{ github.event.inputs.entitlement == 'false' && '0' || '1' }}
     steps:
       - name: Licenza Apple e processore
@@ -115,6 +123,12 @@ jobs:
           sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
           sudo chmod 777 /work && df -h /work
 
+      - name: QEMU 11.1.4 con la finta AMD Navi 21 (hml-amd)
+        if: env.SCHEDA == '73bf'
+        run: |
+          sudo docker build -q -t hml-qemu-amd tools/simulatore-amd
+          sudo docker run --rm hml-qemu-amd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep hml-amd'
+
       - name: Copia personale cifrata
         env:
           GH_TOKEN: ${{ github.token }}
@@ -160,7 +174,7 @@ jobs:
           sudo rm -rf /work/m27/deb /work/kca/kdk /work/kca/src/target
           ls -ls /work/usb.raw
 
-      - name: macOS 27 con i kext AMD, senza scheda AMD (QEMU di Alpine 3.25, schermo VGA)
+      - name: macOS 27 con i kext AMD (QEMU 11.1.4, schermo VGA; con scheda=73bf anche la finta Navi 21)
         run: |
           cd /work
           secs=$((MINUTI * 60)); t0=$(date +%s)
@@ -189,8 +203,14 @@ jobs:
           watcher=$!
           # come l'avvio riuscito della sala (vm.sh) e prova-igpu-macos: un processore, 8 GB, tastiera e mouse USB, la
           # porta seriale; lo schermo è la VGA standard di QEMU (nessuna grafica Intel o AMD)
-          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
-            apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
+          # scheda=73bf: QEMU costruito con hml-amd e la finta Navi 21 dietro una porta PCIe (come una scheda vera in uno
+          # slot x16); il registro del dispositivo (righe «hml-amd: ...») va in qemu.log
+          IMG=alpine:3.25; AMD=
+          if [ "$SCHEDA" = 73bf ]; then
+            IMG=hml-qemu-amd; AMD="-device pcie-root-port,id=rp1,slot=1,chassis=1 -device hml-amd,id=amd,bus=rp1"
+          fi
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e AMD="$AMD" "$IMG" sh -c '
+            command -v qemu-system-x86_64 >/dev/null || apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
             qemu-system-x86_64 --version | head -1 >&2
             cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
             exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
@@ -199,7 +219,7 @@ jobs:
               -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
               -m 8G -smp 1 -vga std -serial file:/work/serial.log -nic none \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
-              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0' \
+              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 $AMD' \
             "$secs" "$CPU_QEMU" 2> /work/qemu.log || true
           kill "$watcher" 2>/dev/null || true
           run=$(( $(date +%s) - t0 ))
@@ -223,12 +243,26 @@ jobs:
                   t += l; print("   %-48s %#x %6.1f MB" % (b, a, l / 2**20))
           print("   kext AMD in tutto: %.1f MB; ultimo kext finisce a %#x (fisico %#x)" % (t / 2**20, fine, fine - 0xffffff8000000000))
           PY
-          echo "== QEMU"; head -5 qemu.log
+          echo "== QEMU"; grep -av "hml-amd" qemu.log | head -5
           echo "== caricatore (collezione, area dei registri, xmark)"
           grep -aiE "kext collection|LOG AREA|log area|kernel log moved|kprintf (copied|hook)|xmark|load area|overlaps|boot data:|jumping|exiting boot services|fail" serial.log | awk '!s[$0]++' | cut -c1-220 | head -40
           echo "== andamento (righe della seriale e schermo, ogni minuto)"; cat andamento.txt 2>/dev/null
           echo "== kernel: kext AMD (avvio, matching, errori)"
-          grep -aiE "AMD[0-9A-Za-z]*(Controller|Radeon|Support|Framebuffer|HWServices|HWLibs)|ATIRadeon|com\.apple\.kext\.AMD|Radeon" serial.log | awk '!s[$0]++' | cut -c1-220 | head -60
+          grep -aiE "AMD[0-9A-Za-z]*(Controller|Radeon|Support|Framebuffer|HWServices|HWLibs)|ATIRadeon|com\.apple\.kext\.AMD|Radeon|X6000|HWServices|HWLibs|LoadPlugIn|Navi|ATY,|\[AMD|AMD[ :]|1002|73bf|VBIOS|atom" serial.log | grep -v "amd_vanilla" | awk '!s[$0]++' | cut -c1-240 | head -150
+          if [ "$SCHEDA" = 73bf ]; then
+            echo "== finta Navi 21: dispositivo, spazio PCI, SMU, doorbell"
+            grep -a "hml-amd: \(1002\|pci \|SMU\|doorbell\)" qemu.log | head -120
+            echo "== finta Navi 21: riepiloghi ogni 30 s (registri più letti e scritti, ultimi accessi)"
+            grep -a "hml-amd: \(riepilogo\|  \)" qemu.log | grep -v finale | head -160
+            echo "== finta Navi 21: riepilogo finale"
+            grep -a -A3 "hml-amd: riepilogo finale" qemu.log
+            echo "== finta Navi 21: primi accessi uno per uno (prime 400 righe di $(grep -ac 'hml-amd: [RW] ' qemu.log))"
+            grep -a "hml-amd: [RW] " qemu.log | head -400
+            echo "== finta Navi 21: primi accessi a registri nuovi dopo il limite ($(grep -ac 'hml-amd: nuovo' qemu.log))"
+            grep -a "hml-amd: nuovo" qemu.log | head -200
+            echo "== finta Navi 21: ultimi accessi uno per uno"
+            grep -a "hml-amd: [RW] " qemu.log | tail -60
+          fi
           echo "== kernel: kext che non si caricano o simboli mancanti"
           grep -aiE "kext.*(fail|error|not load|unable)|OSKext.*(fail|error)|undefined symbol|kxld|unresolved" serial.log | awk '!s[$0]++' | cut -c1-220 | head -30
           echo "== programmi della scrivania (WindowServer, loginwindow, Dock, Finder)"
