@@ -1,0 +1,39 @@
+# Compila il menu di avvio grafico (tools/menu-grafico) e lo prova in QEMU. Niente da Apple.
+name: prova-menu-grafico
+on:
+  workflow_dispatch:
+  push:
+    branches: [prova/menu-grafico]
+permissions:
+  contents: read
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TEMA_REV: c97da35bc2e0f3905c70a99c9e0ff22435cbf0a7
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          (sudo apt-get update -q && sudo apt-get install -yq qemu-system-x86 ovmf mtools imagemagick) >/dev/null
+          rustup target add x86_64-unknown-uefi; rustc --version
+      - name: Compila
+        working-directory: tools/menu-grafico
+        run: |
+          [ -f Cargo.lock ] && cargo build --release --locked || cargo build --release
+          ls -l target/x86_64-unknown-uefi/release/*.efi
+      - name: Prova
+        run: |
+          git clone -q --filter=blob:none --no-checkout https://github.com/acidanthera/OcBinaryData /tmp/tema
+          git -C /tmp/tema sparse-checkout set Resources/Font Resources/Image/Acidanthera/GoldenGate
+          git -C /tmp/tema checkout -q "$TEMA_REV"
+          sudo chmod 666 /dev/kvm
+          python3 tools/menu-grafico/prova.py tools/menu-grafico/target/x86_64-unknown-uefi/release /tmp/tema/Resources /tmp/esito
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: menu-grafico
+          path: |
+            /tmp/esito
+            tools/menu-grafico/Cargo.lock
+            tools/menu-grafico/target/x86_64-unknown-uefi/release/hml-menu.efi

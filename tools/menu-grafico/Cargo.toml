@@ -1,0 +1,29 @@
+[package]
+name = "hml-menu"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Menu di avvio UEFI con l'aspetto di OpenCanopy: icone in fila, frecce e Invio"
+license = "GPL-2.0-or-later AND BSD-3-Clause"
+publish = false
+
+[[bin]]
+name = "hml-menu"
+path = "src/main.rs"
+
+# Solo per le prove: scrive da quale file è partito e torna al menu.
+[[bin]]
+name = "hml-menu-prova"
+path = "src/bin/prova.rs"
+
+[dependencies]
+uefi = { version = "0.41", default-features = false, features = ["alloc", "global_allocator", "panic_handler"] }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+
+[profile.dev]
+panic = "abort"
