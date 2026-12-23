@@ -1,0 +1,287 @@
+# Ricerca: decodifica e codifica video hardware Intel in macOS 27 (la copia personale) con i driver video di Tahoe 26.7.3
+# (AppleIntelKBLGraphicsVADriver e la VAME del modello), nella macchina virtuale con la finta grafica Intel (hml-igd).
+# Come prova-igpu-macos (chiavetta con i driver Intel, disco scritto come fa la live), più: con video=si i pacchetti video
+# copiati nel disco con apfs-edit (tools/ricerca-igpu/video-pezzi.sh); sempre il programma di prova HMLProvaVideo
+# (tools/ricerca-igpu/HMLProvaVideo), lanciato da launchd, che scrive sulla console VTIsHardwareDecodeSupported, sessioni
+# di decodifica e codifica con l'hardware obbligatorio, gli OSStatus e i dlopen dei pacchetti. Solo testo nei registri:
+# nessuna immagine dello schermo, nessun file di Apple caricato.
+name: prova-video-intel
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (Tahoe 26.7.3, KDK di macOS 27.3)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "50842167900"
+      video:
+        description: "si = pacchetti video Intel di Tahoe nel disco; no = solo il programma di prova (controllo)"
+        type: choice
+        options: ["no", si]
+        default: si
+      firma:
+        description: "Firma dei pacchetti video: apple = così come sono in Tahoe; adhoc = senza _CodeSignature, firmati ad hoc"
+        type: choice
+        options: [apple, adhoc]
+        default: apple
+      vame:
+        description: "Quale VAME: modello = quella del modello (cfl: CFL, skl: KBL); tutte = CFL e KBL"
+        type: choice
+        options: [modello, tutte]
+        default: modello
+      modello:
+        description: "Scheda simulata: cfl = Iris Plus 655 dei NUC8; skl = HD 530 (driver KBL con HMLGraficaIntel)"
+        type: choice
+        options: [cfl, skl]
+        default: cfl
+      traccia:
+        description: "Traccia del simulatore: gt = registri del motore 3D e dei motori video (vcs, vecs) e lavoro sugli anelli"
+        type: choice
+        options: ["no", gt]
+        default: gt
+      argomenti:
+        description: "Argomenti di avvio di macOS in più"
+        type: string
+        default: ""
+      minuti:
+        description: "Per quanti minuti far girare macOS"
+        type: string
+        default: "22"
+      processore:
+        description: "Macchina di GitHub: amd (EPYC simulato), intel (Haswell simulato, stepping 3), qualsiasi"
+        type: choice
+        options: [amd, intel, qualsiasi]
+        default: amd
+      tentativo:
+        description: "(interno) quante volte la prova è ripartita cercando la macchina giusta"
+        type: string
+        default: "1"
+
+permissions:
+  contents: read
+  actions: write    # per rilanciarsi su un'altra macchina
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    env:
+      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MINUTI: ${{ github.event.inputs.minuti }}
+      VIDEO: ${{ github.event.inputs.video || 'si' }}
+      MODELLO: ${{ github.event.inputs.modello || 'cfl' }}
+      ARGOMENTI: ${{ github.event.inputs.argomenti }}
+      TRACCIA: ${{ github.event.inputs.traccia == 'gt' && ',trace-gt=on' || '' }}
+      PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
+    steps:
+      - name: Licenza Apple e macchina giusta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TENTATIVO: ${{ github.event.inputs.tentativo || '1' }}
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+          if grep -q AuthenticAMD /proc/cpuinfo; then qui=amd; else qui=intel; fi
+          # come prova-igpu-macos: su AMD un EPYC simulato, su Intel un Haswell simulato con stepping 3
+          if [ "$PROCESSORE" = qualsiasi ] || [ "$PROCESSORE" = "$qui" ]; then
+            if [ "$qui" = amd ]; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
+            else echo "CPU_QEMU=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc" >> "$GITHUB_ENV"; fi
+            echo "macchina $qui: processore per macOS $(tail -1 "$GITHUB_ENV" | cut -d= -f2-)"
+            exit 0
+          fi
+          if [ "$TENTATIVO" -lt 6 ]; then
+            gh workflow run prova-video-intel.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
+              -f copia_da="$COPIA_DA" -f video="$VIDEO" -f firma="${{ github.event.inputs.firma || 'apple' }}" \
+              -f vame="${{ github.event.inputs.vame || 'modello' }}" -f modello="$MODELLO" \
+              -f traccia="${{ github.event.inputs.traccia || 'gt' }}" -f argomenti="$ARGOMENTI" -f minuti="$MINUTI" \
+              -f processore="$PROCESSORE" -f tentativo=$((TENTATIVO + 1))
+            echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
+          else
+            echo "::error::Sei macchine sbagliate di fila: riprova più tardi."
+          fi
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - name: Controlli
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: Copia personale cifrata e tabella video del NUC8
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -qq python3-venv socat >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq python3-venv socat; }
+          for t in 1 2 3; do                        # la connessione a volte cade a metà: si riprova in una cartella nuova
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
+          tools/simulatore-igpu/vbt-nuc8.sh /work/vbt
+          ls -lh /work/copia /work/vbt/vbt-nuc8.bin
+
+      - name: QEMU 11.1.4 con la finta grafica Intel (e la ROM della scheda)
+        run: |
+          rustup target add x86_64-unknown-uefi >/dev/null
+          (cd tools/simulatore-igpu/gop && cargo build -q --release)
+          python3 -I tools/simulatore-igpu/crea-rom.py tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi /work/hml-gop.rom \
+            8086 "$([ "$MODELLO" = skl ] && echo 1912 || echo 3EA5)"
+          sudo docker build -q -t hml-qemu-igd tools/simulatore-igpu
+          sudo docker run --rm hml-qemu-igd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep hml-igd'
+
+      - name: Apertura della copia
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          ls -l /work/m27/stick /work/m27/deb
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: "Video: pacchetti di Tahoe e programma di prova"
+        run: |
+          command -v ld64.lld >/dev/null || command -v lld >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lld; }
+          LICENZE_APPLE=AGREE W=/work HML_VIDEO="$VIDEO" HML_MODELLO="$MODELLO" \
+            HML_VAME="${{ github.event.inputs.vame || 'modello' }}" HML_VIDEO_FIRMA="${{ github.event.inputs.firma || 'apple' }}" \
+            bash tools/ricerca-igpu/video-pezzi.sh
+          sudo rm -rf /work/video/tahoe /work/video/anathema/target /work/video/aot-target
+          df -h /work | tail -1
+
+      - name: Chiavetta con i driver Intel di Tahoe (solo il passo 70)
+        run: |
+          set -o pipefail
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU= -e HML_HDMI=B -e HML_MODELLO="$MODELLO" -e HML_RETE=0 -e HML_FB_HDMI=0 -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
+            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tail -40
+          grep -A6 '^UNRESOLVED' /work/kcbuild-intel.log || true
+
+      - name: Disco con macOS 27 (scritto come fa la live) e pezzi video
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          set -o pipefail
+          truncate -s 40G /work/usb.raw
+          loop=$(sudo losetup --find --show /work/usb.raw)
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
+          sudo losetup -d "$loop"
+          sudo rm -rf /work/m27/deb /work/kci/kdk /work/kci/src/target
+          # come prova-sottotipo-cpu: una sola transazione di apfs-edit, cartelle che mancano create, root:wheel
+          AM=/work/video/anathema-media; R=/work/video/radice
+          dove=
+          for n in 1 2 3 4 5; do
+            r=$(sudo "$AM" apfs-edit "/work/usb.raw@p$n" 2>&1 || true)
+            if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove="/work/usb.raw@p$n"; break; fi
+          done
+          [ -n "$dove" ] || { echo "::error::nessun volume M27 modificabile"; exit 1; }
+          echo "volume: $dove"
+          ops=()
+          while IFS= read -r d; do
+            rel=${d#$R}
+            [ -n "$rel" ] || continue
+            sudo "$AM" apfs-edit "$dove" --volume M27 stat "$rel" >/dev/null 2>&1 || ops+=(mkdir "$rel" --mode 755 --owner 0:0)
+          done < <(find "$R" -type d | sort)
+          while IFS= read -r f; do
+            rel=${f#$R}; modo=644; [ -x "$f" ] && modo=755
+            ops+=(put "$rel" --from "$f" --mode "$modo" --owner 0:0)
+          done < <(find "$R" -type f | sort)
+          echo "== apfs-edit: ${#ops[@]} parole"
+          sudo "$AM" apfs-edit "$dove" --volume M27 "${ops[@]}" | tail -6
+          for f in /usr/local/hml-video/HMLProvaVideo /Library/LaunchDaemons/org.hackmate.provavideo.plist \
+                   /System/Library/Extensions/AppleIntelKBLGraphicsVADriver.bundle/Contents/MacOS/AppleIntelKBLGraphicsVADriver \
+                   /System/Library/Extensions/AppleIntelCFLGraphicsVAME.bundle/Contents/MacOS/AppleIntelCFLGraphicsVAME \
+                   /System/Library/Extensions/AppleIntelKBLGraphicsVAME.bundle/Contents/MacOS/AppleIntelKBLGraphicsVAME; do
+            echo "   $f: $(sudo "$AM" apfs-edit "$dove" --volume M27 stat "$f" 2>&1 | head -1 | cut -c1-150)"
+          done
+          ls -ls /work/usb.raw
+
+      - name: macOS 27 con la finta grafica Intel
+        run: |
+          cd /work
+          sudo docker run --rm -v /work:/work hml-qemu-igd sh -c 'cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd'
+          echo "processore per macOS: $CPU_QEMU"
+          secs=$((MINUTI * 60)); t0=$(date +%s)
+          ( sleep 60; while true; do
+              echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe, HMLVIDEO $(sudo grep -ac HMLVIDEO /work/serial.log 2>/dev/null || echo 0); $(sudo grep -a 'gt lavori' /work/igd.log 2>/dev/null | tail -1 | cut -c10-)"
+              sleep 60
+            done ) &
+          watcher=$!
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-igd \
+            timeout "$secs" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$CPU_QEMU" -display none -no-reboot \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO$([ "$MODELLO" = skl ] && echo ",monitor=B" || echo ",vbt=/work/vbt/vbt-nuc8.bin,lspcon=ls")$TRACCIA,romfile=/work/hml-gop.rom" \
+              -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
+              -m 8G -smp 1 -vga none -serial file:/work/serial.log -nic none \
+              -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
+              2> /work/igd.log || true
+          kill "$watcher" 2>/dev/null || true
+          run=$(( $(date +%s) - t0 ))
+          echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
+          [ "$run" -ge 60 ] || { sudo cat /work/igd.log; echo "::error::QEMU si è fermato subito"; exit 1; }
+
+      - name: Rapporto (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0
+          sudo chmod a+r serial.log igd.log 2>/dev/null || true
+          echo "== righe della seriale: $(wc -l < serial.log); righe HMLVIDEO: $(grep -ac HMLVIDEO serial.log)"
+          echo "== programma di prova (HMLVIDEO)"; grep -a "HMLVIDEO\[" serial.log | sed 's/^.*HMLVIDEO\[/HMLVIDEO[/' | cut -c1-400 | head -400
+          echo "== programma di prova: esiti in breve"
+          grep -a "HMLVIDEO\[" serial.log | grep -aE "VTIsHardware|SessionCreate\(|Using|passo «|UGUALE|DIVERSO|ERRORE|MANCA|codificatore [0-9]+:.*hardware 1|stato -" | sed 's/^.*HMLVIDEO\[/HMLVIDEO[/' | awk '!s[$0]++' | cut -c1-300 | head -120
+          echo "== messaggi dei framework nel programma (os_log sullo stderr)"
+          grep -a -v "HMLVIDEO\[" serial.log | grep -aE "HMLProvaVideo|VideoToolbox|VTDecoder|VTEncoder|AppleGVA|AppleVA|GVA|VADriver|VAME|IOVA|IOGVA|CoreMedia" | awk '!s[$0]++' | cut -c1-300 | head -150
+          echo "== kernel: video Intel (VA, GVA, ME, motori video)"
+          grep -aiE "IOVA|VARenderer|IGAccelVideo|VideoContext|AppleIntel.*(VA|ME|Video|MFX|VDBox|VEBox)|GVA|VAME|VDBox|VEBox|MEClient|AppleIntelMEVA|HEVC|H264|AVC" serial.log | grep -av "HMLVIDEO\[" | awk '!s[$0]++' | cut -c1-300 | head -120
+          echo "== kernel: acceleratore Intel"; grep -aiE "IntelAccelerator|IGAccel|AppleIntelKBLGraphics|PlatformID" serial.log | grep -av "HMLVIDEO\[" | awk '!s[$0]++' | cut -c1-250 | head -40
+          echo "== crash dei programmi"
+          grep -a "m27aot-crash\[" serial.log | awk '!s[$0]++' | cut -c1-300 | head -40
+          grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)" serial.log | awk '!s[$0]++' | cut -c1-400 | head -40
+          grep -aiE "Crashed|EXC_BAD|SIGSEGV|SIGABRT|SIGBUS|SIGILL|exited abnormally|exited due to|ReportCrash|Corpse|termination reason|Code Signature Invalid|CODESIGNING|Library not loaded|incompatible architecture" serial.log | grep -av "HMLVIDEO\[" | awk '!s[$0]++' | cut -c1-300 | head -60
+          echo "== launchd e il servizio di prova"; grep -aiE "org\.hackmate\.provavideo|hml-video" serial.log | grep -av "HMLVIDEO\[" | awk '!s[$0]++' | cut -c1-250 | head -20
+          echo "== dyld"; grep -a "dyld\[[0-9]*\]" serial.log | awk '!s[$0]++' | cut -c1-300 | head -30
+          echo "== simulatore: lavoro sui motori (contesti/comandi per anello, ogni 30 s)"; grep -a "hml-igd: gt lavori" igd.log | awk '!s[$0]++' | head -60 || true
+          echo "== simulatore: primi lavori e messaggi dei motori"; grep -a "hml-igd: gt: " igd.log | grep -aE "primo lavoro|vcs|vecs|troppi|non valido|fuori" | awk '!s[$0]++' | head -60 || true
+          echo "== simulatore: motori video, contesti (vcs, vcs2, vecs)"; grep -aE "hml-igd: gt: (vcs|vcs2|vecs):" igd.log | head -80 || true
+          echo "== simulatore: registri dei motori video scritti o letti (anelli a 0x12000, 0x1a000, 0x1c000; prime righe)"
+          grep -aE "hml-igd: gt [RW] 01[2ac][0-9a-f]{3} " igd.log | head -150 || true
+          echo "  (in tutto $(grep -acE "hml-igd: gt [RW] 01[2ac][0-9a-f]{3} " igd.log || true) righe)"
+          echo "== simulatore: messaggi non della traccia"; grep -a "hml-igd" igd.log | grep -av "hml-igd: gt\|hml-igd: [RW] \|AUX\|monitor: contenuto" | awk '!s[$0]++' | head -40
+          echo "== kernel: panic"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
+          echo "== programmi della scrivania"; for p in WindowServer loginwindow Dock Finder VTDecoderXPCService VTEncoderXPCService; do echo "   $p: $(grep -ac "$p" serial.log) righe"; done
+          echo "== ultime righe"; tail -n 30 serial.log | cut -c1-220
