@@ -275,8 +275,8 @@ jobs:
           # monitor esterno: il pannello acceso come sempre, e in più l'uscita DisplayPort con immagine vista da i915
           for v in kbl-esterno-b kbl-esterno-b-caldo kbl-esterno-c; do
             d=$W/prove/ramo-$v; rc=0; e=$(conf kbl "$d") || rc=$?
-            dp=$(grep -a '^/sys/class/drm/card0-DP-' "$d/serial.log" 2>/dev/null | cut -d' ' -f1-3 | sed 's#/sys/class/drm/##' | tr '\n' ' ')
-            ext=$(grep -a 'monitor esterno: \(IMMAGINE\|COLLEGATO\)' "$d/igd.log" 2>/dev/null | cut -c10- | tr '|' '/' | tr '\n' ' ' | cut -c1-260)
+            dp=$(grep -ao 'card0-DP-[0-9]* [a-z]* [a-z]*' "$d/serial.log" 2>/dev/null | sort -u | tr '\n' ' ' || true)
+            ext=$(grep -a 'monitor esterno: \(IMMAGINE\|COLLEGATO\)' "$d/igd.log" 2>/dev/null | cut -c10- | tr '|' '/' | tr '\n' ' ' | cut -c1-260 || true)
             if [ "$rc" = 0 ] && grep -aq 'monitor esterno: IMMAGINE' "$d/igd.log" && grep -aq 'card0-DP-[0-9]* connected enabled' "$d/serial.log" &&
                { [ "$v" != kbl-esterno-b-caldo ] || grep -aq 'monitor esterno: COLLEGATO' "$d/igd.log"; }; then
               s="✅ pannello e monitor esterno accesi"
