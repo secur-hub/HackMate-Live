@@ -22,6 +22,10 @@ vuote.
 - Cambi di immagine (flip), con `PLANE_SURF` o `MI_DISPLAY_FLIP`: presi al vblank come sulla scheda vera, con
   `PLANE_SURFLIVE`, contatori e interruzione «flip done» se il driver la chiede. Righe «gt lavori schermo: ...» senza
   opzioni: al 1°, 10°, 100° indirizzo nuovo e un riepilogo ogni 30 s se ce ne sono stati. Provati solo con un QEMU finto.
+- Coda dei motori: una richiesta per volta, la successiva quando il driver ha tolto l'interruzione di quella prima (al
+  massimo 100 ms). Il CSB ha sei voci: con tre richieste insieme il puntatore tornava dov'era e il driver non vedeva
+  finito niente. `GDRST` ora svuota la coda e fa ripartire il CSB dalla voce 0; ai primi quattro riavvii si scrivono gli
+  ultimi 48 eventi («gt lavori riavvio: ...»: L mandato, C voce nel CSB, I interruzione, A interruzione tolta).
 - `prove/gpu-prova.c`: nel sistema Linux di prova fa scrivere alla GPU tre numeri in memoria; atteso «PROVA GPU OK».
 - `crea-sistema-prova.sh` e `prova-linux.sh`: la taratura con il driver i915 di Linux.
 

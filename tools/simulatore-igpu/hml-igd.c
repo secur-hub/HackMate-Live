@@ -184,7 +184,8 @@ typedef struct Sink {
 } Sink;
 
 #define NENGINES 5                     /* rcs, bcs, vcs, vcs2, vecs */
-#define EQ 16
+#define EQ 64
+#define GT_DIARIO 48                   /* ultimi eventi di un motore, scritti quando il driver lo riavvia */
 typedef struct Engine {
     uint32_t elsp[4];
     int elsp_n;
@@ -192,6 +193,11 @@ typedef struct Engine {
     int qh, qn;
     uint32_t csb_wp;
     uint64_t runs, cmds;
+    int64_t next, limit;     /* la prossima richiesta: non prima di, e senza aspettare il driver oltre */
+    int qmax;                /* richieste in attesa, al massimo */
+    uint64_t held, late;     /* richieste trattenute perché il driver non aveva letto; mandate lo stesso */
+    struct { int64_t t; char what; uint32_t a, b; } diary[GT_DIARIO];
+    uint32_t ndiary;
 } Engine;
 
 struct HmlIgd {
@@ -246,6 +252,7 @@ struct HmlIgd {
     bool gt_debug;
     Engine eng[NENGINES];
     QEMUTimer *gt_timer;
+    uint32_t gt_resets;
 };
 
 #define LOG(s, ...) do { if ((s)->debug) { fprintf(stderr, "hml-igd: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
@@ -255,6 +262,8 @@ static inline uint32_t R(HmlIgd *s, uint32_t off) { return s->regs[off / 4]; }
 static inline void W(HmlIgd *s, uint32_t off, uint32_t v) { s->regs[off / 4] = v; }
 
 static bool gt_reg_write(HmlIgd *s, uint32_t off, uint32_t val);
+static void gt_ack(HmlIgd *s, uint32_t off, uint32_t val);
+static void gt_reset(HmlIgd *s, uint32_t val);
 static bool gt_reg_read(HmlIgd *s, uint32_t off, uint32_t *v);
 
 /* --- interruzioni ------------------------------------------------------------------------------------- */
@@ -1198,8 +1207,13 @@ static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
     if (off == DE_PORT_ISR + 8 || off == DE_MISC_ISR + 8 || off == PCU_ISR + 8 ||
         off == 0x44308 || off == 0x44318 || off == 0x44328 || off == 0x44338 ||          /* IIR del GT */
         off == 0x64838) {                                                               /* IIR di un blocco DDI */
+        gt_ack(s, off, val);
         W(s, off, R(s, off) & ~val);
         update_irq(s);
+        return;
+    }
+    if (off == 0x941C && s->gt) {                   /* GDRST */
+        gt_reset(s, val);
         return;
     }
     for (int e = 0; e < 5; e++) {
@@ -1830,9 +1844,66 @@ static void gt_run_context(HmlIgd *s, int e, uint64_t desc)
     s->eng[e].cmds += n;
 }
 
+/* Il diario: L = lavoro mandato dal driver (i due contesti), C = voce nel CSB (stato, contesto), I = interruzione
+ * (IIR, scritture del CSB), A = il driver ha tolto l'interruzione. Solo numeri. */
+static void gt_note(HmlIgd *s, int e, char what, uint32_t a, uint32_t b)
+{
+    Engine *g = &s->eng[e];
+    uint32_t i = g->ndiary++ % GT_DIARIO;
+    g->diary[i].t = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    g->diary[i].what = what;
+    g->diary[i].a = a;
+    g->diary[i].b = b;
+}
+
+/* Il driver toglie un'interruzione del GT (scrive nell'IIR) */
+static void gt_ack(HmlIgd *s, uint32_t off, uint32_t val)
+{
+    for (int e = 0; e < NENGINES; e++) {
+        if (off == GT_ISR(eng_bank[e]) + 8 && (R(s, off) & val & (GT_CTX_SWITCH_IRQ << eng_shift[e]))) {
+            gt_note(s, e, 'A', R(s, off), val);
+        }
+    }
+}
+
+/* GDRST: il driver riavvia uno o più motori. Come la GPU vera: la coda si svuota e il CSB riparte dalla voce 0
+ * (i915, reset_csb_pointers). La pagina di stato non si tocca: la rimette a posto il driver. */
+static void gt_reset(HmlIgd *s, uint32_t val)
+{
+    static const uint32_t bit[NENGINES] = { 1u << 1, 1u << 3, 1u << 2, 1u << 7, 1u << 4 };
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    s->gt_resets++;
+    for (int e = 0; e < NENGINES; e++) {
+        Engine *g = &s->eng[e];
+        uint32_t base = eng_base[e];
+        if (!(val & (bit[e] | 1u))) {
+            continue;
+        }
+        if (s->gt_resets <= 4 && g->ndiary) {
+            SAY("gt lavori riavvio n. %u del motore %s (GDRST %#x): in coda %d, ELSP a meta' %d, IIR %08x IMR %08x IER %08x, "
+                "CSB scritto fino a %u", s->gt_resets, eng_name[e], val, g->qn, g->elsp_n, R(s, GT_ISR(eng_bank[e]) + 8),
+                R(s, GT_ISR(eng_bank[e]) + 4), R(s, GT_ISR(eng_bank[e]) + 0xC), g->csb_wp);
+            for (uint32_t k = g->ndiary > GT_DIARIO ? g->ndiary - GT_DIARIO : 0; k < g->ndiary; k++) {
+                SAY("gt lavori riavvio:   %s -%" PRId64 " us %c %08x %08x", eng_name[e], (now - g->diary[k % GT_DIARIO].t) / 1000,
+                    g->diary[k % GT_DIARIO].what, g->diary[k % GT_DIARIO].a, g->diary[k % GT_DIARIO].b);
+            }
+        }
+        g->qh = g->qn = g->elsp_n = 0;
+        g->next = g->limit = 0;
+        g->ndiary = 0;
+        g->csb_wp = CSB_ENTRIES - 1;
+        W(s, base + 0x3A0, 0x7);                                  /* il valore dopo un riavvio: nessuna voce */
+        W(s, base + 0x234, 0);
+        W(s, base + 0x238, 0);
+        W(s, base + 0x30, 0);
+        W(s, base + 0x34, 0);
+    }
+}
+
 static void gt_csb(HmlIgd *s, int e, uint32_t status, uint32_t id)
 {
     Engine *g = &s->eng[e];
+    gt_note(s, e, 'C', status, id);
     uint32_t base = eng_base[e];
     g->csb_wp = (g->csb_wp + 1) % CSB_ENTRIES;
     if (s->gt_debug) {
@@ -1850,34 +1921,64 @@ static void gt_csb(HmlIgd *s, int e, uint32_t status, uint32_t id)
     }
 }
 
+/* Una richiesta: le voci nel CSB e l'interruzione */
+static void gt_submit(HmlIgd *s, int e, const uint64_t *el)
+{
+    bool v0 = el[0] & 1, v1 = el[1] & 1;
+    if (!v0 && !v1) {
+        return;
+    }
+    gt_csb(s, e, CTX_IDLE_ACTIVE, (uint32_t)((v0 ? el[0] : el[1]) >> 32));
+    if (v0) {
+        gt_run_context(s, e, el[0]);
+    }
+    if (v0 && v1) {
+        gt_csb(s, e, CTX_ELEMENT_SWITCH | CTX_COMPLETE, (uint32_t)(el[0] >> 32));
+    }
+    if (v1) {
+        gt_run_context(s, e, el[1]);
+    }
+    gt_csb(s, e, CTX_ACTIVE_IDLE | CTX_COMPLETE, (uint32_t)((v1 ? el[1] : el[0]) >> 32));
+    W(s, eng_base[e] + 0x234, 0);                                  /* EXECLIST_STATUS: fermo */
+    W(s, eng_base[e] + 0x238, (uint32_t)((v1 ? el[1] : el[0]) >> 32));
+    gt_irq(s, e, GT_CTX_SWITCH_IRQ);
+    gt_note(s, e, 'I', R(s, GT_ISR(eng_bank[e]) + 8), s->eng[e].csb_wp);
+}
+
+/* Una richiesta per volta e per motore. Il CSB ha sei voci e una richiesta ne scrive due o tre: con tre richieste
+ * insieme il puntatore torna dov'era e il driver, che guarda se è cambiato, non vede niente di finito. Perciò la
+ * richiesta dopo parte quando il driver ha tolto l'interruzione di quella prima, più un momento per leggere le voci;
+ * se non la toglie entro 100 ms si va avanti lo stesso. */
 static void gt_tick(void *opaque)
 {
     HmlIgd *s = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    bool again = false;
     for (int e = 0; e < NENGINES; e++) {
         Engine *g = &s->eng[e];
-        while (g->qn) {
-            uint64_t *el = g->q[g->qh];
-            g->qh = (g->qh + 1) % EQ;
-            g->qn--;
-            bool v0 = el[0] & 1, v1 = el[1] & 1;
-            if (!v0 && !v1) {
-                continue;
-            }
-            gt_csb(s, e, CTX_IDLE_ACTIVE, (uint32_t)((v0 ? el[0] : el[1]) >> 32));
-            if (v0) {
-                gt_run_context(s, e, el[0]);
-            }
-            if (v0 && v1) {
-                gt_csb(s, e, CTX_ELEMENT_SWITCH | CTX_COMPLETE, (uint32_t)(el[0] >> 32));
-            }
-            if (v1) {
-                gt_run_context(s, e, el[1]);
-            }
-            gt_csb(s, e, CTX_ACTIVE_IDLE | CTX_COMPLETE, (uint32_t)((v1 ? el[1] : el[0]) >> 32));
-            W(s, eng_base[e] + 0x234, 0);                          /* EXECLIST_STATUS: fermo */
-            W(s, eng_base[e] + 0x238, (uint32_t)((v1 ? el[1] : el[0]) >> 32));
-            gt_irq(s, e, GT_CTX_SWITCH_IRQ);
+        if (!g->qn) {
+            continue;
         }
+        if ((R(s, GT_ISR(eng_bank[e]) + 8) & (GT_CTX_SWITCH_IRQ << eng_shift[e])) && now < g->limit) {
+            g->held++;
+            g->next = now + 100000;
+        }
+        if (now < g->next) {
+            again = true;
+            continue;
+        }
+        g->late += g->limit && now >= g->limit
+                   && (R(s, GT_ISR(eng_bank[e]) + 8) & (GT_CTX_SWITCH_IRQ << eng_shift[e]));
+        uint64_t el[2] = { g->q[g->qh][0], g->q[g->qh][1] };
+        g->qh = (g->qh + 1) % EQ;
+        g->qn--;
+        gt_submit(s, e, el);
+        g->next = now + 100000;
+        g->limit = now + 100000000;
+        again |= g->qn > 0;
+    }
+    if (again) {
+        timer_mod(s->gt_timer, now + 50000);
     }
 }
 
@@ -1897,6 +1998,8 @@ static void gt_elsp(HmlIgd *s, int e, uint32_t val)
     uint64_t *el = g->q[(g->qh + g->qn++) % EQ];
     el[1] = ((uint64_t)g->elsp[0] << 32) | g->elsp[1];
     el[0] = ((uint64_t)g->elsp[2] << 32) | g->elsp[3];
+    g->qmax = MAX(g->qmax, g->qn);
+    gt_note(s, e, 'L', (el[0] & 1) ? g->elsp[2] : ~0u, (el[1] & 1) ? g->elsp[0] : ~0u);
     if (!s->gt_started) {
         s->gt_started = true;
         SAY("gt: primo lavoro sul motore %s (contesto %#x)", eng_name[e], g->elsp[3] & ~0xFFFu);
@@ -2051,6 +2154,13 @@ static void vblank_tick(void *opaque)
             g_string_append_printf(g, " %s=%" PRIu64 "/%" PRIu64, eng_name[e], s->eng[e].runs, s->eng[e].cmds);
         }
         fprintf(stderr, "hml-igd: gt lavori (contesti/comandi dell'anello):%s\n", g->str);
+        g_string_truncate(g, 0);
+        for (int e = 0; e < NENGINES; e++) {
+            g_string_append_printf(g, " %s=%d/%" PRIu64 "/%" PRIu64, eng_name[e], s->eng[e].qmax, s->eng[e].held,
+                                   s->eng[e].late);
+        }
+        fprintf(stderr, "hml-igd: gt lavori in coda (massimo in attesa/controlli in attesa del driver/mandati senza risposta):%s; "
+                "riavvii=%u\n", g->str, s->gt_resets);
         g_string_free(g, true);
     }
     timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 60);
