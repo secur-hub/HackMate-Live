@@ -452,6 +452,10 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
   - La variabile `HML_ASSIST_URL` su GitHub contiene l'indirizzo: le ISO costruite dalla CI lo propongono già.
 - **Password del Wi-Fi** (sessione C, 22/12): dalla 1.8 alla 1.10 scegliere una rete con password mandava in errore la guida,
   perché due classi di `guide.py` si chiamavano `PasswordModal`. Corretto, con un test (`0e8844a`).
+- **Stambha: scelta fra versione stabile e beta ufficiale** (sessione C, 23/12, chiesta dal proprietario). `hml-run-stambha` la propone solo
+  se nel feed dei rilasci c'è una beta più nuova della stabile; Invio = stabile, parametro `hml.stambha=beta`. Il feed e non l'API di
+  GitHub, che dopo 60 richieste all'ora risponde 403. Prove: `51382654485` (`prova-stambha-beta`: 18 test; la 0.6.7-beta.3 vera si
+  scarica e si avvia in Alpine), `51383792915` (`build-iso`, 564 test, ISO costruita). Non provata: una chiavetta fatta con la beta.
 - **Kext storici nella cartella `kext-extra`** (commit `bbb4071`):
   - `config/kext-extra.json` elenca 9 zip (10 kext) che HackMate non sa più scaricare, con fonte e sha256;
   - `scripts/kext-extra.py`, chiamato dalla fase 2, li scarica controllando l'impronta e scrive `LEGGIMI.txt`,
@@ -524,7 +528,6 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
 | 22/12 21:50 | C | Release: modalità assistita (§ 3.7). Tocca `guide.py`, `hmlassist*.py`, `hmlschermo.py`, `hml-session`, `hml-run-*`, `build.sh`, `build-iso.yml`, `tools/assistenza/` | `prossima-versione`; `build-iso` 51171466528 (test e ISO riusciti, senza indirizzo del portalino); 51175963857 con l'indirizzo (538 test, 16 saltati, ISO riuscita; si chiama ancora 1.10); 51196174295 con il controllo completo: 4 test falliti perché la CI non è root, niente ISO; 51197841470 corretta (558 test, 16 saltati, ISO riuscita, si chiama ancora 1.10): è quella da provare, mai avviata |
 | 23/12 10:30 | C | Menu di OpenCore sul Latitude 5285: dopo il menu grafico (bloccato, passato a quello di testo) la scelta del recovery torna a un menu senza la chiavetta. Prove in `tools/prova-menu-opencore/ritorno.py` | ramo `prova/ritorno-al-menu`, run `51294755378` e `51295515113` (`prova-ritorno-menu`, dmg finto): **causa trovata**, la chiavetta non c'è più prima della scelta (una sola presa USB-A usata a turno con la tastiera). Con un hub lento la chiavetta va a 1 MB/s. Nella guida va detto: chiavetta e tastiera collegate insieme, niente hub lenti |
-| 23/12 17:40 | C | Stambha: scelta fra versione stabile e beta ufficiale (`hml-run-stambha`, `tests/test_run_stambha.py`, `docs/`), chiesta dal proprietario. Oggi la 0.6.7-beta.3 non si scarica: il suo file si chiama `stambha-0.6.7-...` | `prossima-versione`; prova vera in Alpine sul ramo `prova/stambha-beta` |
 | 23/12 17:40 | C | Menu di avvio grafico (aspetto OpenCanopy) preso dal codice pubblico di UnixWrap NextGen (GPL-2.0), chiesto dal proprietario: `tools/menu-grafico/`, a parte, non ancora nella ISO | ramo `prova/menu-grafico` |
 
 **Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
