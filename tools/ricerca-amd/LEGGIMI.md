@@ -19,4 +19,5 @@ PCI, nomi di simboli).
 
 Il flusso `.github/workflows/prova-amd-kc.yml` fa tutto su GitHub; scarica da Apple solo con `licenze_apple=AGREE`.
 `fonte=installer` prende i kext dalla parte `system` dell'installer di Tahoe (come `metal-pezzi.sh`) e li confronta
-con quelli del KDK. Risultati in `STATO-DEI-LAVORI.md` (§ 3.3b).
+con quelli del KDK. Nell'installer i kext
+AMD non hanno eseguibile: la fonte giusta è il KDK. Risultati e proposta in `STATO-DEI-LAVORI.md` (§ 3.3b, § 5 punto 6).
