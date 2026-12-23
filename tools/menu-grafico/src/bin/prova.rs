@@ -10,7 +10,7 @@ fn main() -> Status {
     let _ = uefi::helpers::init();
     if let Ok(io) = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle())
         && let Some(file) = io.file_path()
-        && let Ok(nome) = file.to_string(DisplayOnly(true), AllowShortcuts(false))
+        && let Ok(nome) = file.to_string16(DisplayOnly(true), AllowShortcuts(false))
     {
         println!("PROVA AVVIATA: {nome}");
     }
