@@ -3,8 +3,8 @@
  * pannello interno eDP da 12,3" 1920x1280 sull'uscita A: numeri PCI, temporizzazioni, EDID e tabella video (VBT).
  *
  * Solo dati e C puro, niente QEMU: così li può controllare anche un programmino a parte (prove/prova-kbl-dati.c).
- * EDID e VBT sono scritte da zero, non copiate da un PC vero. Dal PC vero vengono solo i numeri PCI, la risoluzione e
- * la misura approssimativa del pannello (un Sharp SHP1479, 259x173 mm):
+ * EDID e VBT sono scritte da zero, non copiate da un PC vero. Dal PC vero (letto il 23/12/2026) vengono i numeri PCI, i
+ * tempi e la misura del pannello (un Sharp LQ123N1, 259x173 mm) e i registri che il BIOS lascia. Altri dati:
  *   https://linux-hardware.org/?probe=9bdef7697e
  *
  * Formato della VBT: drivers/gpu/drm/i915/display/intel_vbt_defs.h e intel_bios.c di Linux 6.12.
@@ -25,11 +25,10 @@
 #define HML_KBL_LPC_DEVICE_ID  0x9D4E          /* ponte LPC Sunrise Point-LP (rev 21): da qui i915 riconosce il PCH */
 
 /* --- temporizzazioni del pannello ----------------------------------------------------------------------------
- * 1920x1280 a 60 Hz con i tempi morti ridotti di CVT (orizzontale 48/32/80, verticale 3/10/24).
- * 164,36 MHz / (2080 * 1317) = 60,00 Hz. Il pannello vero dichiara 168,48 MHz: qui bastano numeri coerenti fra loro.
+ * Quelli dell'EDID del pannello vero: orizzontale 48/32/80, verticale 3/10/57, 168,48 MHz / (2080 * 1350) = 60,00 Hz.
  * Sincronismi tutti e due negativi: nel DTD della VBT i915 legge le polarità in bit diversi da quelli dell'EDID, e
  * «negativo» (zero) è l'unico valore che le due letture intendono allo stesso modo. */
-#define HML_KBL_CLOCK_KHZ      164360
+#define HML_KBL_CLOCK_KHZ      168480
 #define HML_KBL_HACTIVE        1920
 #define HML_KBL_HFRONT         48
 #define HML_KBL_HSYNC          32
@@ -38,13 +37,13 @@
 #define HML_KBL_VACTIVE        1280
 #define HML_KBL_VFRONT         3
 #define HML_KBL_VSYNC          10
-#define HML_KBL_VBLANK         37
-#define HML_KBL_VTOTAL         (HML_KBL_VACTIVE + HML_KBL_VBLANK)      /* 1317 */
-#define HML_KBL_WIDTH_MM       260
+#define HML_KBL_VBLANK         70
+#define HML_KBL_VTOTAL         (HML_KBL_VACTIVE + HML_KBL_VBLANK)      /* 1350 */
+#define HML_KBL_WIDTH_MM       259
 #define HML_KBL_HEIGHT_MM      173
 
 /* --- collegamento eDP -----------------------------------------------------------------------------------------
- * 164,36 MHz * 24 bit = 493 MB/s: ci sta in 2 corsie HBR (540 MB/s), e 2 corsie sono quelle che i915 dà all'uscita A
+ * 168,48 MHz * 24 bit = 505 MB/s: ci sta in 2 corsie HBR (540 MB/s), e 2 corsie sono quelle che i915 dà all'uscita A
  * se DDI_BUF_CTL_A non ha il bit DDI_A_4_LANES. Il DPCD del pannello finto deve dire le stesse cose. */
 #define HML_KBL_EDP_LANES      2
 #define HML_KBL_EDP_RATE_KHZ   270000
@@ -167,8 +166,8 @@ static inline size_t hml_kbl_edid(uint8_t out[128])
     out[18] = 1;
     out[19] = 4;
     out[20] = 0xA5;                                      /* digitale, 8 bit per colore, DisplayPort */
-    out[21] = HML_KBL_WIDTH_MM / 10;
-    out[22] = HML_KBL_HEIGHT_MM / 10;
+    out[21] = (HML_KBL_WIDTH_MM + 5) / 10;
+    out[22] = (HML_KBL_HEIGHT_MM + 5) / 10;
     out[23] = 120;                                       /* gamma 2,2 */
     out[24] = 0x06;                                      /* RGB 4:4:4, sRGB, il primo DTD è il modo nativo */
     memcpy(out + 25, srgb, sizeof(srgb));

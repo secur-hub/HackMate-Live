@@ -791,7 +791,8 @@ static void firmware_plane(HmlIgd *s, int w, int h)
 
 /* modello=kbl: il pannello interno come lo lascia il BIOS di un portatile. Pipe A sul transcoder EDP e uscita A, orologio
  * da DPLL0 (la stessa del CDCLK), pannello alimentato e illuminato. Il transcoder A resta spento: per i915 una pipe con
- * due transcoder accesi è un errore. */
+ * due transcoder accesi è un errore. I valori sono quelli letti da un Latitude 5285 (BIOS 1.16.0); la finestra dello
+ * scaler (0x68174) non è stata letta: qui è la misura del pannello. */
 static void firmware_edp(HmlIgd *s, pcibus_t ap)
 {
     const uint32_t htotal = ((HML_KBL_HTOTAL - 1) << 16) | (HML_KBL_HACTIVE - 1);
@@ -799,11 +800,11 @@ static void firmware_edp(HmlIgd *s, pcibus_t ap)
     const uint32_t hs = HML_KBL_HACTIVE + HML_KBL_HFRONT, vs = HML_KBL_VACTIVE + HML_KBL_VFRONT;
     const uint32_t pwm = 24000000 / (HML_KBL_PWM_HZ * 16);
     Sink *k = &s->sink[PORT_A];
-    W(s, SWF18, 1);                                                      /* con 0 i915 rifà il CDCLK e DPLL0 cambia velocità */
+    W(s, SWF18, 8);                                                      /* con 0 i915 rifà il CDCLK e DPLL0 cambia velocità */
     W(s, 0x6C058, (1u << 1) | 1);                                        /* DPLL_CTRL1: DPLL0 a 2,7 Gbit/s (VCO 8100) */
     W(s, 0x6C05C, 1);                                                    /* DPLL_CTRL2: l'uscita A da DPLL0 */
-    W(s, PP_ON_DELAYS, (HML_KBL_PPS_T1_T3 << 16) | 1);                   /* i tempi della luce a 1, come li vuole i915 */
-    W(s, PP_OFF_DELAYS, (HML_KBL_PPS_T10 << 16) | 1);
+    W(s, PP_ON_DELAYS, 0);                                               /* il BIOS li fa lui: chi li legge non trova niente */
+    W(s, PP_OFF_DELAYS, HML_KBL_PPS_T10 << 16);
     W(s, PP_DIVISOR, (1199u << 8) | (HML_KBL_PPS_T11_T12 / 1000 + 1));   /* 100 us con l'orologio a 24 MHz; pausa + 1 */
     pp_control_write(s, PP_POWER_ON | PP_RESET | PP_BACKLIGHT);
     W(s, 0x6F000, htotal);
@@ -828,7 +829,12 @@ static void firmware_edp(HmlIgd *s, pcibus_t ap)
     k->dpcd[0x202] = 0x77; k->dpcd[0x203] = 0; k->dpcd[0x204] = 0x01; k->dpcd[0x205] = 0x01;
     k->trained = true;
     firmware_plane(s, HML_KBL_HACTIVE, HML_KBL_VACTIVE);
-    W(s, BLC_PWM_PCH_CTL2, (pwm << 16) | pwm);
+    W(s, 0x68170, 0);                                                    /* scaler 1 della pipe A acceso, 1 a 1 */
+    W(s, 0x68174, (HML_KBL_HACTIVE << 16) | HML_KBL_VACTIVE);
+    W(s, 0x68180, 0x90800000);
+    W(s, 0x48254, (pwm << 16) | pwm);                                    /* il PWM del processore: acceso, ma non è il suo */
+    W(s, 0x48250, 1u << 31);
+    W(s, BLC_PWM_PCH_CTL2, (pwm << 16) | (pwm / 2 + 14));                /* luce al 50% (0x1D4C0EB4) */
     W(s, BLC_PWM_PCH_CTL1, 1u << 31);
     SAY("firmware: uscita A accesa %dx%d (DisplayPort), immagine all'inizio dell'apertura %#" PRIx64,
         HML_KBL_HACTIVE, HML_KBL_VACTIVE, (uint64_t)ap);

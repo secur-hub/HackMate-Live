@@ -56,10 +56,10 @@ static void prova_dtd(const uint8_t *d, const char *dove)
     double hz = clock * 1000.0 / ((double)(ha + hb) * (vb + va));
     printf("%s: %ux%u, %u kHz, totale %ux%u, %.3f Hz, %ux%u mm\n", dove, ha, va, clock, ha + hb, va + vb, hz, mmw, mmh);
     controlla(ha == 1920 && va == 1280, "DTD: 1920x1280");
-    controlla(clock == 164360, "DTD: clock 164360 kHz");
+    controlla(clock == 168480 && va + vb == 1350, "DTD: clock 168480 kHz, 1350 righe in tutto");
     controlla(hz > 59.95 && hz < 60.05, "DTD: 60 Hz");
     controlla(hsw && vsw && hso + hsw < hb && vso + vsw < vb, "DTD: sincronismi dentro i tempi morti");
-    controlla(mmw == 260 && mmh == 173, "DTD: 260x173 mm");
+    controlla(mmw == 259 && mmh == 173, "DTD: 259x173 mm");
     controlla(d[17] == 0x18, "DTD: progressivo, sincronismi separati e negativi");
     controlla(clock / 1000.0 * 24 / 8 <= 270.0 * HML_KBL_EDP_LANES, "il modo sta nel collegamento eDP dichiarato");
 }
