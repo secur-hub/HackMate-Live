@@ -387,6 +387,25 @@ Create/SearchCFProperty, dlopen, dlsym, open, `_os_log_*_impl`, sysctl, sysctlby
 livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto del workflow ha le sezioni
 «Metal: kernel e programmi», «Metal: messaggi di WindowServer», «Metal: arresti anomali dei programmi».
 
+**macOS 27 su una macchina Intel di GitHub (23/12, A1).** Le macchine Intel di GitHub sono Xeon 6975P-C (Granite
+Rapids, famiglia 6 modello 0xAD). Nel caricatore `anathema-xboot` della beta1: se il modello Intel non è tra quelli che il
+kernel conosce (`KERNEL_INTEL_MODELS`, fino a 0xA5) fa solo lo spoof Haswell e **non** applica l'insieme AMD; se lo
+conosce (Skylake 0x5E) applica dell'insieme AMD **solo le correzioni degli MSR/xcpm** (tsc_init 0x198/0x194/0xce,
+SYSENTER, xcpm, mitigazioni, rdmsr di i386_init/i386_vm_init). Il kernel scrive il suo registro in un'area in memoria
+fisica `0x6000000` (intestazione `ANXLOG01`, registro a +0x8000, panic a +0x88000, kprintf a +0x8C000).
+
+| Run | Processore per macOS | Esito |
+| --- | --- | --- |
+| `51187168228` | `host` (Xeon 6975P-C, spoof Haswell, nessuna correzione MSR) | fermo dopo «kernel copied, jumping», seriale 75 righe |
+| `51203054464` | `Skylake-Client-noTSX-IBRS` (correzioni MSR applicate) | **uguale**: fermo dopo «jumping», seriale 91 righe per 25 minuti, QEMU non si spegne (nessun triplo errore) |
+| `51204781519` | `host,family=6,model=94` | caduta la connessione scaricando la copia (prima di macOS); in `main` ora lo scaricamento riprova 3 volte (stessa modifica di D) |
+
+Su AMD (EPYC 9V45, `EPYC-Rome`) dopo un minuto la seriale ha già ~860 righe. Quindi su Intel il kernel si ferma prima
+di scrivere qualsiasi cosa, anche con un modello conosciuto e senza AVX-512/AMX: non è solo il modello sconosciuto né le
+funzioni dei Xeon nuovi. Restano diverse dall'AMD le correzioni non-MSR dell'insieme AMD (cpufamily forzata Penryn,
+controllo di versione con panic, cache da 0x8000001d, PAT) e la topologia. Nuova diagnosi nel workflow (se la seriale
+ha meno di 300 righe): RIP del processore virtuale ogni minuto, registri all'ultimo minuto e testo dell'area in memoria.
+
 ### 3.5 Passaggio ad Anathema v0.1.0-beta1 e macOS 27.3 definitivo
 
 - Versione vecchia fissata ovunque: `b2e6c1d280551fd15cf06b167862e342ffa04d5a`, con la copia personale 27.3 beta
