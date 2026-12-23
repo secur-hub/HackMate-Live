@@ -43,7 +43,9 @@ PAROLE = {
     "SkyLight": r"(?i)layer_blit|layerkit|software|_sw_|\bsw_|SWCompos|CompositorSW|CompositorGL|CompositorCPU|"
                 r"compositor_(type|kind|for)|new_compositor|WSGetCompositor|uses?_?metal|can_?use_?metal|metal_(enabled|"
                 r"capable|supported|allowed)|IsMetal|ShouldUseMetal|accelerat|present_update|DisplayDeviceSurface|"
-                r"blit_entry|CGXUpdateDisplay\b|composite_windows|ca_window_prep|prepare_coreanimation|CARenderer",
+                r"blit_entry|CGXUpdateDisplay\b|composite_windows|ca_window_prep|prepare_coreanimation|CARenderer|"
+                r"CanComposite|CompositeWith|WSSystem[A-Za-z]*Metal|Metal[A-Za-z]*(Enabled|Allowed|Disabled|Supported)|"
+                r"SoftwareComposit|WSCompositor|ShouldComposite|Compositor::|compositor_for|GetCompositor",
     "CoreDisplay": r"(?i)DisplayDeviceSurface|software|accelerat|IsMetal|metal_?device|MTLDevice|uses?_?metal|"
                    r"IOPresentment|present|BlitEngine|MPHWSync|IOAccelerator2D|framebuffer_?surface|swap",
     "QuartzCore": r"SWContext::SWContext|new_sw_context|new_metal_context|MetalContext::MetalContext|^CARender|"
@@ -54,7 +56,8 @@ CHIAMATE = {
     "SkyLight": r"layer_blit_entry|layer_blit_byte|CGLayerKitFetch|CGLayerKit|^CARender|WSGetCompositorMetal|"
                 r"CompositorMetal::new_compositor|CompositorMetal::composite|MetalCompositeLayers?\b|"
                 r"CGXGetDisplayDeviceSurface|CGXReleaseDisplayDeviceSurface|present_update|"
-                r"composite_windows_to_destination|CompositeLayersToDestination|layer_blit",
+                r"composite_windows_to_destination|CompositeLayersToDestination|layer_blit|CanCompositeWithMetal|"
+                r"WSSystem[A-Za-z]*Metal|GetCompositor",
     "CoreDisplay": r"CGXGetDisplayDeviceSurface|CGXReleaseDisplayDeviceSurface|MPHWSync|IOPSAllocateBlitEngine|"
                    r"IOFBBlitSurfaceCopy|IOPresentmentCreateForRegistryID|MTLCreateSystemDefaultDevice|MTLCopyAllDevices",
     "QuartzCore": r"SWContext::SWContext|new_sw_context|new_metal_context|MetalContext::MetalContext|"
@@ -64,7 +67,7 @@ CHIAMATE = {
 RACCONTA = {
     "SkyLight": r"layer_blit_entry\(|layer_blit_byte|CGLayerKitFetch|WSGetCompositorMetal|"
                 r"CompositorMetal::new_compositor|CDDisplay::present_update|CGLayerKitCreate|CGLayerKitNew|"
-                r"layer_blit_[a-z]+\(",
+                r"layer_blit_[a-z]+\(|CanCompositeWithMetal|WSSystem[A-Za-z]*Metal|GetCompositor[A-Za-z]*$",
     "CoreDisplay": r"CGXReleaseDisplayDeviceSurface|CGXGetDisplayDeviceSurface",
     "QuartzCore": r"^CARender[A-Za-z]*(New|Create|Set|Update|Begin)|new_sw_context|new_metal_context",
 }
@@ -399,10 +402,11 @@ def main():
             # attorno a ogni punto (al più 40 punti)
             visti = set()
             n = 0
-            for f, a, nome in sky.punti(r"layer_blit_entry|CGLayerKitFetch|WSGetCompositorMetal|"
+            for f, a, nome in sky.punti(r"CanCompositeWithMetal|WSSystem[A-Za-z]*Metal|"
+                                        r"layer_blit_entry|CGLayerKitFetch|WSGetCompositorMetal|"
                                         r"CompositorMetal::composite|MetalCompositeLayers\b|present_update|"
                                         r"CGXGetDisplayDeviceSurface|CGXReleaseDisplayDeviceSurface|^CARender"):
-                if (f, a) in visti or n >= 40:
+                if (f, a) in visti or n >= 60:
                     continue
                 visti.add((f, a))
                 n += 1
