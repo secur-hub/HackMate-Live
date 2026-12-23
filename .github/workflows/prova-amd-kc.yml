@@ -1,0 +1,165 @@
+# Prova a tavolino, grafica AMD: i kext grafici AMD di Tahoe 26.7.3 si collegano nella collezione dei driver del
+# kernel di macOS 27.3 come la costruisce Anathema v0.1.0-beta1 (tools/kcbuild.py)? Stesso metodo di
+# tools/ricerca-igpu/kc-con-intel.sh. Nessun avvio di macOS, nessuna scheda AMD: solo il collegamento statico.
+# Nessun file di Apple viene salvato: il rapporto è solo testo (nomi, bundle id, versioni, numeri PCI, nomi di simboli).
+# Vedi tools/ricerca-amd/LEGGIMI.md.
+name: prova-amd-kc
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti la licenza software di Apple per Tahoe 26.7.3 e macOS 27.3 (si scaricano solo i KDK e, con fonte=installer, i driver dell'installer di Tahoe)"
+        type: string
+        default: ""
+      fonte:
+        description: "Da dove prendere i kext AMD di Tahoe: kdk (KDK 25G342) oppure installer (parte system dell'installer, confrontata con il KDK)"
+        type: choice
+        options: [kdk, installer]
+        default: kdk
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      ANATHEMA_TAG_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      FONTE: ${{ github.event.inputs.fonte }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Licenza Apple
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: '[ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }'
+
+      - name: Spazio di lavoro e strumenti
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work && sudo chmod 777 /work
+          sudo apt-get update -qq && sudo apt-get install -y -qq llvm >/dev/null
+          llvm-nm --version | head -2
+          df -h /work
+
+      - name: anathema-media e kcbuild (Anathema v0.1.0-beta1)
+        run: |
+          git init -q /work/anathema && cd /work/anathema
+          git remote add origin https://github.com/summythq/anathema
+          git fetch -q --depth 1 origin "$ANATHEMA_TAG_REV" && git checkout -q FETCH_HEAD
+          cargo build -q --release -p anathema-media
+          echo "AM=/work/anathema/target/release/anathema-media" >> "$GITHUB_ENV"
+          K27=$(sed -n 's/^M27_KDK_BUILD=//p' tools/m27/r273/pipeline/builds.conf)
+          echo "K27=$K27" >> "$GITHUB_ENV"; echo "KDK di macOS 27: $K27"
+
+      - name: KDK di Tahoe 26.7.3 (25G342) e di macOS 27.3
+        run: |
+          mkdir -p /work/kdk
+          for b in 25G342 "$K27"; do
+            for t in 1 2 3; do
+              "$AM" kdk fetch "$b" --out /work/kdk 2>&1 | tail -1 && break
+              echo "KDK $b: tentativo $t fallito"; rm -f /work/kdk/*"_$b.dmg"; sleep 30
+            done
+            dmg=$(ls /work/kdk/*"_$b.dmg")
+            "$AM" kdk extract "$dmg" "/work/kdk/k_$b" | tail -1
+            rm -f "$dmg"
+          done
+          ls /work/kdk/k_25G342/System/Library/Extensions | grep -E '^(AMD|ATI)' || echo "nessun kext AMD nel KDK di Tahoe"
+          df -h /work | tail -1
+
+      - name: Tahoe 26.7.3 - driver dell'installer (solo con fonte=installer)
+        if: env.FONTE == 'installer'
+        run: |
+          P=/work/anathema/tools/m27/r273/pipeline
+          mkdir -p /work/licenze
+          python3 -I "$P/fetch_apple.py" 25G342 --dest /work/licenze --license-only
+          echo "accettata con licenze_apple=AGREE il $(date -u +%F) dal proprietario del repository" > /work/licenze/25G342-accettata.txt
+          URL=$(python3 -c "import sys; sys.path.insert(0, '$P'); import fetch_apple as f; print(f.find_product('25G342')[1])")
+          "$AM" m27-extract "$URL" --out /work/tahoe --work /work/tahoe-lavoro --parts system \
+            --filter System/Library/Extensions 2>&1 | grep -vE '^\s*[0-9.]+%' | tail -6
+          rm -rf /work/tahoe-lavoro
+          E=$(find /work/tahoe -type d -path '*/System/Library/Extensions' | head -1)
+          echo "EXT_INST=$E" >> "$GITHUB_ENV"
+          echo "== confronto dei kext AMD: installer contro KDK (stessa versione? stesso eseguibile?)"
+          python3 -I - "$E" /work/kdk/k_25G342/System/Library/Extensions <<'PY'
+          import hashlib, os, plistlib, sys
+          def amd(root):
+              out = {}
+              for d, dirs, _ in os.walk(root):
+                  dirs.sort()
+                  if d.endswith(".kext") and os.path.basename(d).startswith(("AMD", "ATI")):
+                      for p in (d + "/Contents/Info.plist", d + "/Info.plist"):
+                          if os.path.isfile(p):
+                              i = plistlib.load(open(p, "rb")); exe = i.get("CFBundleExecutable")
+                              h = None
+                              for c in ((d + "/Contents/MacOS/" + exe, d + "/" + exe) if exe else ()):
+                                  if os.path.isfile(c):
+                                      h = hashlib.sha256(open(c, "rb").read()).hexdigest()
+                              out[os.path.basename(d)] = (i.get("CFBundleVersion"), h)
+                              break
+              return out
+          a, b = amd(sys.argv[1]), amd(sys.argv[2])
+          for n in sorted(set(a) | set(b)):
+              x, y = a.get(n), b.get(n)
+              s = "solo installer" if not y else "solo KDK" if not x else \
+                  ("uguale" if x == y else "versione %s/%s, eseguibile %s" % (x[0], y[0], "uguale" if x[1] == y[1] else "DIVERSO"))
+              print("  %-45s %s" % (n, s))
+          PY
+          df -h /work | tail -1
+
+      - name: Kext AMD - elenco, famiglie, librerie, simboli, conflitti
+        run: |
+          EXT=/work/kdk/k_25G342/System/Library/Extensions
+          [ "$FONTE" = installer ] && EXT=$EXT_INST
+          echo "EXT_AMD=$EXT" >> "$GITHUB_ENV"
+          python3 -I tools/ricerca-amd/amd-analisi.py elenco "$EXT" /work/kdk/k_25G342 "/work/kdk/k_$K27" /work/amd \
+            | tee /work/amd/rapporto-elenco.txt
+          cat /work/amd/gruppi.txt
+
+      - name: Collegamento con kcbuild, per gruppo
+        run: |
+          sh -c 'cd /work/anathema && git log -1 --format="kcbuild di Anathema %h %s"'
+          while read -r g roots; do
+            echo; echo "=================== gruppo $g"
+            W=/work/kc/$g
+            rc=0; sh tools/ricerca-amd/kc-con-amd.sh /work/anathema "/work/kdk/k_$K27" "$EXT_AMD" "$W" $roots || rc=$?
+            if [ $rc = 2 ] && grep -q "plist larger than the reserved" "$W/kcbuild.log"; then
+              tail -3 "$W/kcbuild.log"
+              echo "-- l'elenco dei kext non sta nello spazio riservato da kcbuild: riprovo con 8 MiB, solo per vedere il resto"
+              rc=0; HML_PLIST_RISERVA=0x800000 sh tools/ricerca-amd/kc-con-amd.sh /work/anathema "/work/kdk/k_$K27" "$EXT_AMD" "$W" $roots || rc=$?
+            fi
+            if [ $rc = 2 ]; then tail -20 "$W/kcbuild.log"; fi
+            python3 -I tools/ricerca-amd/amd-analisi.py kc "$W/kcbuild.log" /work/amd || true
+            case $rc in 0) e=COLLEGATO ;; 1) e="collegato con simboli aperti" ;; *) e="kcbuild FERMO" ;; esac
+            echo "esito gruppo $g: $e"
+          done < /work/amd/gruppi.txt 2>&1 | tee /work/amd/rapporto-kc.txt
+
+      - name: Rapporto (solo testo)
+        if: always()
+        run: |
+          mkdir -p /work/rapporto
+          cp /work/amd/rapporto-*.txt /work/amd/elenco.json /work/amd/gruppi.txt /work/rapporto/ 2>/dev/null || true
+          for d in /work/kc/*/; do
+            [ -d "$d" ] || continue
+            g=$(basename "$d"); cp "$d/kcbuild.log" "/work/rapporto/kcbuild-$g.log" 2>/dev/null || true
+            [ -f "$d/xkc_raw.bin.map" ] && awk '{print $1, $2, $3}' "$d/xkc_raw.bin.map" > "/work/rapporto/mappa-$g.txt"
+          done
+          ls -la /work/rapporto
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapporto-amd-kc
+          path: /work/rapporto
+          if-no-files-found: ignore
+          retention-days: 30
