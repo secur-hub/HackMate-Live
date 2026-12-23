@@ -465,7 +465,10 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
     gemello accesa**: il 23/12 sera, con quelle impostazioni, il Dell vero ha aperto l'installazione di Sequoia (foto).
   - Copia di riserva e «Togli le correzioni»; `hml.nofix` le spegne. itlwm 2.3.0 è nella ISO (`scripts/scorta-itlwm.py`).
   - Prove: `prova-correzioni` 51407128834 (EFI vera di HackMate, ocvalidate da 4 errori a nessuno; la 51406880230 ne lasciava
-    1), `build-iso` 51407332360 (586 test, 17 saltati, ISO costruita). **Mai provate con macOS su un PC vero.**
+    1), `build-iso` 51407332360 (586 test, 17 saltati, ISO costruita). Con la grafica del 5285 accesa (61ab967):
+    `prova-correzioni` 51410626188 e `build-iso` 51410643915, riuscite (586 test, 17 saltati, ISO costruita).
+    **Sul Dell vero le impostazioni sono state messe a mano: questa ISO e il passaggio automatico non sono ancora
+    stati provati su un PC vero.** Aperto: la rete nell'installazione di Sequoia (il proprietario dice che il Wi-Fi non va; ci lavora D).
 - **Menu di avvio grafico** (sessione C, 23/12, chiesto dal proprietario): `tools/menu-grafico/`, programma UEFI a sé con l'aspetto di
   OpenCanopy, preso dal codice pubblico di UnixWrap NextGen (GPL-2.0-or-later, vedi `LICENZE.md` lì). NON è nella ISO e non sostituisce il
   menu di OpenCore. Provato solo in QEMU, `51387290793` (`prova-menu-grafico`): con e senza tema, avvio da un secondo disco, 10 controlli
