@@ -1,0 +1,247 @@
+# Latitude 5285, E8 (lettore microSD, USB, PCI dietro le porte PCIe): macOS 27 (la copia personale) avviato in QEMU con
+# RealtekCardReader (0xFireWolf, BSD-3-Clause, release ufficiale su GitHub con sha256 controllato) nella collezione dei
+# driver, e con i dispositivi messi DIETRO porte PCIe (pcie-root-port), come sul PC vero dove Wi-Fi, lettore SD e disco
+# stanno su bus > 0. Tre avvii di fila sullo stesso disco:
+#   A  xHCI (con la chiavetta di avvio) dietro una porta PCIe con hot-plug (come QEMU di solito), NVMe dietro una senza
+#   B  xHCI dietro una porta PCIe SENZA hot-plug, NVMe dietro una con hot-plug
+#   C  controllo: xHCI sul bus 0 (come le prove riuscite), due NVMe dietro porte con e senza hot-plug
+# Si guarda solo il testo della seriale (kernel, IOPCIFamily con pci=0x2, IOKit con io=0x7): nessuna immagine, nessun
+# file di Apple caricato. Vedi tools/ricerca-latitude/e8/RISULTATI.md.
+name: prova-latitude-e8
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (KDK di macOS 27.3, intestazioni dell'SDK)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "50842167900"
+      realtek:
+        description: "RealtekCardReader nella collezione (si = release fissata qui sotto; no = controllo)"
+        type: choice
+        options: [si, no]
+        default: si
+      avvii:
+        description: "Quali avvii fare (lettere tra A, B, C)"
+        type: string
+        default: "ABC"
+      minuti:
+        description: "Minuti per ogni avvio"
+        type: string
+        default: "10"
+      argomenti:
+        description: "Argomenti di avvio di macOS in più (pci=0x2 = IOPCIFamily scrive sulla seriale; io=0x7 = attach/probe/start)"
+        type: string
+        default: "pci=0x2 io=0x7"
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MINUTI: ${{ github.event.inputs.minuti }}
+      AVVII: ${{ github.event.inputs.avvii }}
+      ARGOMENTI: ${{ github.event.inputs.argomenti }}
+      REALTEK: ${{ github.event.inputs.realtek }}
+      # RealtekCardReader, release ufficiale (https://github.com/0xFireWolf/RealtekCardReader/releases), BSD-3-Clause.
+      # RTSX_SHA256 vuoto: la run stampa la sha256 e prosegue (solo la prima volta, poi va fissata qui).
+      RTSX_TAG: v0.9.8
+      RTSX_SHA256: ""
+    steps:
+      - name: Licenza Apple e processore
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+          if grep -q AuthenticAMD /proc/cpuinfo; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
+          else echo "CPU_QEMU=EPYC-Rome,kvm=on,vendor=AuthenticAMD" >> "$GITHUB_ENV"; fi
+          tail -1 "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - name: Controlli
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: RealtekCardReader (release ufficiale, sha256)
+        if: env.REALTEK == 'si'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /work/dl /work/e8ext
+          R="repos/0xFireWolf/RealtekCardReader/releases/tags/$RTSX_TAG"
+          gh api "$R" >/dev/null 2>&1 || { echo "::warning::nessuna release $RTSX_TAG, uso l'ultima"; R=repos/0xFireWolf/RealtekCardReader/releases/latest; }
+          echo "release: $(gh api "$R" --jq '.tag_name + " " + .name + " (" + .published_at + ")"')"
+          gh api "$R" --jq '.assets[] | "  file: \(.name) \(.size) \(.digest // "")"'
+          url=$(gh api "$R" --jq '[.assets[] | select(.name | test("RELEASE"; "i"))][0].browser_download_url')
+          [ -n "$url" ] && [ "$url" != null ] || { echo "::error::nessun file RELEASE nella release $RTSX_TAG"; exit 1; }
+          curl -fsSL -o /work/dl/rtsx.zip "$url"
+          got=$(sha256sum /work/dl/rtsx.zip | cut -d' ' -f1)
+          echo "scaricato: $(basename "$url"), sha256 $got"
+          if [ -n "$RTSX_SHA256" ]; then [ "$got" = "$RTSX_SHA256" ] || { echo "::error::sha256 diversa"; exit 1; }
+          else echo "::warning::RTSX_SHA256 non fissata: $got"; fi
+          cd /work/dl && unzip -q rtsx.zip && find . -maxdepth 3 -name '*.kext' -prune
+          k=$(find /work/dl -maxdepth 3 -name 'RealtekCardReader.kext' -prune | head -1)
+          [ -n "$k" ] || { echo "::error::RealtekCardReader.kext non trovato"; exit 1; }
+          cp -R "$k" /work/e8ext/
+          P=/work/e8ext/RealtekCardReader.kext/Contents/Info.plist
+          python3 -I - "$P" <<'PY'
+          import plistlib, sys
+          p = plistlib.load(open(sys.argv[1], "rb"))
+          print("bundle:", p["CFBundleIdentifier"], p.get("CFBundleVersion"), "OSBundleRequired:", p.get("OSBundleRequired"))
+          print("librerie:", p.get("OSBundleLibraries"))
+          print("personalità:", ", ".join(sorted(p.get("IOKitPersonalities", {}))))
+          PY
+          file /work/e8ext/RealtekCardReader.kext/Contents/MacOS/* || true
+          echo "HML_RADICI=$(python3 -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["CFBundleIdentifier"])' "$P")" >> "$GITHUB_ENV"
+
+      - name: Copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -qq socat >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq socat; }
+          for t in 1 2 3; do
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
+          ls -lh /work/copia
+
+      - name: Apertura della copia
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          ls -l /work/m27/stick /work/m27/deb
+
+      - name: Chiavetta con RealtekCardReader (solo il passo 70)
+        run: |
+          set -o pipefail
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" \
+            -e HML_RADICI="${HML_RADICI:-}" -e HML_EXT=/work/e8ext -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-latitude/e8:/e8:ro" \
+            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /e8/chiavetta-e8.sh' 2>&1 | tail -40
+          echo "== kcbuild: simboli aperti (la base ha i 3 di AppleMobileFileIntegrity)"
+          grep -A60 '^UNRESOLVED' /work/kcbuild-e8.log || echo "nessuna sezione UNRESOLVED"
+          echo "== kcbuild: righe su RealtekCardReader / science.firewolf"
+          grep -aiE 'firewolf|rtsx|Realtek' /work/kcbuild-e8.log | head -40 || true
+          grep -aiE 'firewolf' /work/mappa-e8.txt || true
+
+      - name: Disco con macOS 27 (scritto come fa la live)
+        run: |
+          set -o pipefail
+          truncate -s 40G /work/usb.raw
+          loop=$(sudo losetup --find --show /work/usb.raw)
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
+          sudo losetup -d "$loop"
+          sudo rm -rf /work/m27/deb /work/kca/kdk /work/kca/src/target
+          truncate -s 1G /work/nv1.raw; truncate -s 1G /work/nv2.raw
+          ls -ls /work/usb.raw
+
+      - name: Avvii A, B, C (QEMU di Alpine 3.25)
+        run: |
+          cd /work
+          sudo docker run --rm alpine:3.25 sh -c 'apk add -q --no-cache qemu-system-x86_64 >/dev/null
+            qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device pcie-root-port,help | grep -iE "hotplug|chassis|slot"'
+          for a in A B C; do
+            case "$AVVII" in *$a*) ;; *) continue ;; esac
+            USB="-device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0"
+            NV1="-drive file=nv1.raw,format=raw,if=none,id=nv1"; NV2="-drive file=nv2.raw,format=raw,if=none,id=nv2"
+            case $a in
+              A) DEV="-device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device qemu-xhci,id=xhci,bus=rp1
+                      -device pcie-root-port,id=rp2,chassis=2,slot=2,addr=1d.0,hotplug=off $NV1 -device nvme,serial=e8nv1,drive=nv1,bus=rp2" ;;
+              B) DEV="-device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0,hotplug=off -device qemu-xhci,id=xhci,bus=rp1
+                      -device pcie-root-port,id=rp2,chassis=2,slot=2,addr=1d.0 $NV1 -device nvme,serial=e8nv1,drive=nv1,bus=rp2" ;;
+              C) DEV="-device qemu-xhci,id=xhci
+                      -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 $NV1 -device nvme,serial=e8nv1,drive=nv1,bus=rp1
+                      -device pcie-root-port,id=rp2,chassis=2,slot=2,addr=1d.0,hotplug=off $NV2 -device nvme,serial=e8nv2,drive=nv2,bus=rp2" ;;
+            esac
+            echo "== avvio $a: $(echo $DEV | tr -s ' ')"
+            t0=$(date +%s)
+            sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e DEV="$DEV $USB" alpine:3.25 sh -c '
+              apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
+              cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+              exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
+                -global driver=cfi.pflash01,property=secure,value=on \
+                -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+                -monitor unix:/work/mon.sock,server,nowait \
+                -m 8G -smp 1 -vga std -serial file:/work/serial-$2.log -nic none $DEV' \
+              "$((MINUTI * 60))" "$CPU_QEMU" "$a" 2> "/work/qemu-$a.log" || true
+            run=$(( $(date +%s) - t0 ))
+            echo "   QEMU acceso $((run / 60)) min $((run % 60)) s; seriale $(sudo wc -l < serial-$a.log) righe"
+            [ "$run" -ge 60 ] || sudo cat "/work/qemu-$a.log"
+          done
+
+      - name: Registri (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0
+          sudo chmod a+r serial-*.log qemu-*.log kcbuild-e8.log mappa-e8.txt 2>/dev/null || true
+          for a in A B C; do
+            s=serial-$a.log; [ -f "$s" ] || continue
+            echo; echo "################ avvio $a ($(wc -l < $s) righe)"
+            echo "== QEMU"; head -5 qemu-$a.log
+            echo "== caricatore: mappa USB e PCI"
+            grep -aiE "usb map|xhci|mcfg|pci" $s | grep -avE "IOPCI|AppleUSB|AnathemaUSBMap" | awk '!s[$0]++' | cut -c1-200 | head -25
+            echo "== AnathemaPCIRoot"
+            grep -a "AnathemaPCIRoot" $s | awk '!s[$0]++' | cut -c1-220 | head -25
+            echo "== IOPCIFamily (pci=0x2): configurazione, ponti, hot-plug"
+            grep -aiE "PCI configuration|configure|probe.*bridge|bridge|hotp|hot-plug|presence|link ?up|linkup|\[ *[0-9a-f]+:[0-9a-f]+:[0-9a-f]+|scan|IOPCIConfigurator|split|\bpci\b.*(bus|dev)" $s \
+              | grep -avE "AnathemaPCIRoot|usb map" | awk '!s[$0]++' | cut -c1-220 | head -120
+            echo "== IOKit: ponti, xHCI, NVMe, USB, RealtekCardReader (io=0x7)"
+            grep -aiE "IOPCI2PCIBridge|pci-bridge|AppleUSBXHCI|AnathemaUSBMap|IONVMe|AppleNVMe|NVMe|IOUSBHostDevice|usb-storage|QEMU USB|IOUSBMassStorage|Realtek|firewolf|rtsx|IOSD" $s \
+              | awk '!s[$0]++' | cut -c1-220 | head -80
+            echo "== radice del sistema e programmi"
+            grep -aiE "Still waiting for root|root device|BSD root|rooting from|mounted root|apfs_vfsop_mount" $s | awk '!s[$0]++' | cut -c1-200 | head -10
+            for p in launchd WindowServer loginwindow; do echo "   $p: $(grep -ac "$p" $s) righe"; done
+            echo "== errori del kernel"; grep -aiE "panic|page fault|assert" $s | awk '!s[$0]++' | cut -c1-220 | head -15
+            grep -a -m1 -A25 "panic(cpu" $s | cut -c1-220 || true
+            echo "== ultime righe"; tail -n 15 $s | cut -c1-200
+          done
+          mkdir -p /work/rapporto && cp serial-*.log qemu-*.log kcbuild-e8.log mappa-e8.txt /work/rapporto/ 2>/dev/null || true
+
+      - name: Carica i registri
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registri-latitude-e8
+          path: /work/rapporto/
+          if-no-files-found: ignore
+          retention-days: 30
