@@ -28,15 +28,19 @@ on:
       avvii:
         description: "Quali avvii fare (lettere tra A, B, C)"
         type: string
-        default: "ABC"
+        default: "AB"
       minuti:
         description: "Minuti per ogni avvio"
         type: string
         default: "10"
+      qemu_globali:
+        description: "Opzioni -global di QEMU in più. Predefinito: hot-plug PCIe nativo invece di quello ACPI, così le porte PCIe di QEMU accendono il bit Data Link Layer Link Active come un PC vero (run 51274897351: senza, macOS non guarda dietro le porte, «nolink»)"
+        type: string
+        default: "-global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off"
       argomenti:
         description: "Argomenti di avvio di macOS in più (pci_log=0x600 pci_log_mode=0x1 = IOPCIFamily scrive enumerazione e ciclo di vita sulla seriale con kprintf; io=0x7 = attach/probe/start)"
         type: string
-        default: "pci_log=0x600 pci_log_mode=0x1 io=0x7"
+        default: "pci_log=0x600 pci_log_mode=0x1"
 
 permissions:
   contents: read
@@ -51,11 +55,12 @@ jobs:
       MINUTI: ${{ github.event.inputs.minuti }}
       AVVII: ${{ github.event.inputs.avvii }}
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
+      QEMU_GLOBALI: ${{ github.event.inputs.qemu_globali }}
       REALTEK: ${{ github.event.inputs.realtek }}
       # RealtekCardReader, release ufficiale (https://github.com/0xFireWolf/RealtekCardReader/releases), BSD-3-Clause.
       # RTSX_SHA256 vuoto: la run stampa la sha256 e prosegue (solo la prima volta, poi va fissata qui).
       RTSX_TAG: v0.9.8
-      RTSX_SHA256: ""
+      RTSX_SHA256: 46c8bccdb1fad730b3dfd06ac1b0b986df04c3b0b5a83bd9505d7c8c927026e1   # RealtekCardReader_0.9.8_380819f_RELEASE.zip (uguale al digest di GitHub)
     steps:
       - name: Licenza Apple e processore
         env:
@@ -193,9 +198,9 @@ jobs:
                       -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 $NV1 -device nvme,serial=e8nv1,drive=nv1,bus=rp1
                       -device pcie-root-port,id=rp2,chassis=2,slot=2,addr=1d.0,hotplug=off $NV2 -device nvme,serial=e8nv2,drive=nv2,bus=rp2" ;;
             esac
-            echo "== avvio $a: $(echo $DEV | tr -s ' ')"
+            echo "== avvio $a: $(echo $QEMU_GLOBALI $DEV | tr -s ' ')"
             t0=$(date +%s)
-            sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e DEV="$DEV $USB" alpine:3.25 sh -c '
+            sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e DEV="$QEMU_GLOBALI $DEV $USB" alpine:3.25 sh -c '
               apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
               cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
               exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
@@ -226,7 +231,7 @@ jobs:
             echo "   righe [PCIe:]: $(grep -ac '\[PCIe:' $s)"
             grep -a '\[PCIe:' $s | sed -E 's/\[PCIe:([0-9]+) [0-9]+ ns\]/[PCIe:\1]/' | awk '!s[$0]++' | cut -c1-220 | head -250
             echo "== IOKit: ponti, xHCI, NVMe, USB, RealtekCardReader (io=0x7)"
-            grep -aiE "IOPCI2PCIBridge|pci-bridge|AppleUSBXHCI|AnathemaUSBMap|IONVMe|AppleNVMe|NVMe|IOUSBHostDevice|usb-storage|QEMU USB|IOUSBMassStorage|Realtek|firewolf|rtsx|IOSD" $s \
+            grep -aiE "childPublished|IOPCI2PCIBridge|pci-bridge|AppleUSBXHCI|AnathemaUSBMap|IONVMe|AppleNVMe|NVMe|IOUSBHostDevice|usb-storage|QEMU USB|IOUSBMassStorage|Realtek|firewolf|rtsx|IOSD" $s \
               | awk '!s[$0]++' | cut -c1-220 | head -80
             echo "== radice del sistema e programmi"
             grep -aiE "Still waiting for root|root device|BSD root|rooting from|mounted root|apfs_vfsop_mount" $s | awk '!s[$0]++' | cut -c1-200 | head -10
