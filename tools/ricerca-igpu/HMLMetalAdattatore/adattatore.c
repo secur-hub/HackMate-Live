@@ -682,9 +682,11 @@ static void *my_CFBundleGetBundleWithIdentifier(void *id_)
 	}
 	return r;
 }
+static void pf_copia(void *k, void *app, void *r, void *ra); /* preferenze.c (metal=si-sw, hml_pref=1) */
 static void *my_CFPreferencesCopyAppValue(void *k, void *app)
 {
 	void *r = CFPreferencesCopyAppValue(k, app);
+	pf_copia(k, app, r, __builtin_return_address(0));
 	if (ascolto && righe_ascolto <= 200) {
 		char b1[160], b2[160];
 		righe_ascolto++;
@@ -2580,6 +2582,7 @@ static void riassunto_pipeline(int sempre)
 	manda(&l);
 }
 
+static void pf_ogni_secondo(void); /* preferenze.c */
 static void *filo_traccia(void *x)
 {
 	(void)x;
@@ -2591,6 +2594,7 @@ static void *filo_traccia(void *x)
 	for (;;) {
 		sleep(1);
 		secondi++;
+		pf_ogni_secondo();
 		if (secondi < 180 || secondi % 10 == 0) {
 			if (capacita)
 				cp_cerca();
@@ -2664,6 +2668,8 @@ INTERPONI(my_IOConnectTrap3, IOConnectTrap3)
 INTERPONI(my_IOConnectTrap4, IOConnectTrap4)
 INTERPONI(my_IOConnectTrap5, IOConnectTrap5)
 INTERPONI(my_IOConnectTrap6, IOConnectTrap6)
+
+#include "preferenze.c" /* metal=si-sw con hml_pref=1: preferenze lette e stato di CoreDisplay (A18) */
 
 /* ---- Risultato di ogni livello di initWithAcceleratorPort: (driver Intel e classi di Metal sopra) ------------- */
 extern Class class_getSuperclass(Class);
@@ -2977,6 +2983,7 @@ __attribute__((constructor)) static void avvio(void)
 	composizione = traccia && co && co[0] == '1';
 	const char *ca = getenv("HML_METAL_CAPACITA");
 	capacita = traccia && ca && ca[0] == '1';
+	pf_leggi_ambiente();
 	if (capacita) {
 		leggi_finte(getenv("HML_METAL_FINTA"));
 		id_leggi(getenv("HML_METAL_IDENTITA"));

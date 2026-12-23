@@ -12,6 +12,8 @@ WindowServer senza scheda grafica.
 --togli-fix65  toglie le variabili CA_* dall'ambiente di WindowServer (LaunchDaemons/com.apple.WindowServer.plist)
 --tieni-ca NOME  con --togli-fix65: questa variabile CA_* resta (nome intero o la sua fine, per esempio DIRTY_REGIONS;
                si può ripetere; «tutte» le tiene tutte)
+--coredisplay K=V  scrive K in Library/Preferences/com.apple.CoreDisplay.plist (YES/NO come sì/no, numeri come
+               numeri; si può ripetere), solo per le prove (metal=si-sw, hml_cd=K=V,K=V)
 --inserisci    aggiunge DYLD_INSERT_LIBRARIES all'ambiente di WindowServer (l'adattatore dei 12 metodi)
 --ambiente K=V altre variabili per WindowServer (per esempio OS_ACTIVITY_DT_MODE=1: i messaggi di sistema anche
                sullo stderr)
@@ -66,6 +68,7 @@ def main():
     ap.add_argument("--togli-fix39", action="store_true")
     ap.add_argument("--togli-fix65", action="store_true")
     ap.add_argument("--tieni-ca", action="append", default=[], help="con --togli-fix65, variabile CA_* da lasciare")
+    ap.add_argument("--coredisplay", action="append", default=[], help="K=V in com.apple.CoreDisplay.plist (prove)")
     ap.add_argument("--inserisci", default="")
     ap.add_argument("--prova", action="store_true")
     ap.add_argument("--ambiente", action="append", default=[], help="K=V in più nell'ambiente di WindowServer")
@@ -163,6 +166,38 @@ def main():
             ops += ["put", "/" + CD, "--from", cd, "--mode", "644", "--owner", "0:0"]
         else:
             print("  CoreDisplay: nessuna preferenza (fix39 non c'era)")
+
+    # CoreDisplay: chiavi scritte a mano (solo prove: per esempio useIOP, enableWSAA_onIG)
+    if A.coredisplay:
+        cd = os.path.join(tmp, "cd2.plist")
+        d = {}
+        if ae(A.am, dove, "--volume", "M27", "get", "/" + CD, "--out", cd, controlla=False).returncode == 0:
+            with open(cd, "rb") as f:
+                d = plistlib.load(f)
+            if A.togli_fix39:
+                for k in ("useIOP", "useIOP_onIG"):
+                    d.pop(k, None)
+        for kv in A.coredisplay:
+            k, _, v = kv.partition("=")
+            if v.upper() in ("YES", "TRUE", "SI"):
+                d[k] = True
+            elif v.upper() in ("NO", "FALSE"):
+                d[k] = False
+            elif v.lstrip("-").isdigit():
+                d[k] = int(v)
+            else:
+                d[k] = v
+        print("  CoreDisplay, chiavi scritte (prove): " + ", ".join(f"{k}={d[k]}" for k in sorted(d)))
+        with open(cd, "wb") as f:
+            plistlib.dump(d, f, fmt=plistlib.FMT_XML)
+        # l'ultima put dello stesso file vale: si toglie quella di --togli-fix39
+        i = 0
+        while i < len(ops):
+            if ops[i] == "put" and ops[i + 1] == "/" + CD:
+                del ops[i:i + 8]
+            else:
+                i += 1
+        ops += ["put", "/" + CD, "--from", cd, "--mode", "644", "--owner", "0:0"]
 
     r = ae(A.am, dove, "--volume", "M27", *(["--dry-run"] if A.prova else []), *ops)
     righe = r.stdout.strip().splitlines()

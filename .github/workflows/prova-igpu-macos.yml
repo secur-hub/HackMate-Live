@@ -233,7 +233,17 @@ jobs:
           # si-ca: hml_ca=..., hml_comp=1, hml_roi=1|2, hml_cap=1, hml_finta=sel/arg/valore,..., hml_identita=MODELLO:BOARD-ID si leggono dagli argomenti
           # (così passano anche nel rilancio su un'altra macchina) e si tolgono da quelli di avvio
           # si-sw: come si-ca (stessi pezzi hml_*), più l'analisi di chi sceglie il disegno in software (metal-sw.py)
-          if [ "$METAL" = si-sw ]; then METAL=si-ca; { echo "METAL=si-ca"; echo "HML_SW=1"; } >> "$GITHUB_ENV"; fi
+          # hml_cd=K=V,K=V scrive chiavi in com.apple.CoreDisplay.plist, hml_pref=1 traccia le preferenze lette e lo stato di
+          # CoreDisplay (solo prove); il resto come si-ca
+          if [ "$METAL" = si-sw ]; then
+            METAL=si-ca; resto=; cd=; pref=0
+            for a in $ARGOMENTI; do
+              case "$a" in hml_cd=*) cd=${a#hml_cd=} ;; hml_pref=*) pref=${a#hml_pref=} ;; *) resto="${resto:+$resto }$a" ;; esac
+            done
+            ARGOMENTI=$resto
+            { echo "METAL=si-ca"; echo "HML_SW=1"; echo "HML_CD=$cd"; echo "HML_PREF=$pref"; } >> "$GITHUB_ENV"
+            echo "si-sw: chiavi di CoreDisplay (solo prove): ${cd:-nessuna}; preferenze e stato di CoreDisplay: $pref"
+          fi
           if [ "$METAL" = si-ca ]; then
             resto=; ca=nessuna; comp=0; roi=0; cap=0; finta=; identita=
             for a in $ARGOMENTI; do
@@ -285,7 +295,10 @@ jobs:
               si-ca) altro=--stderr-console; [ "$HML_COMP" != 1 ] || altro="$altro --ambiente HML_METAL_COMPOSIZIONE=1"
                 [ "$HML_CAP" != 1 ] || altro="$altro --ambiente HML_METAL_CAPACITA=1"
                 [ -z "$HML_FINTA" ] || altro="$altro --ambiente HML_METAL_FINTA=$HML_FINTA"
-                [ -z "$HML_IDENTITA" ] || altro="$altro --ambiente HML_METAL_IDENTITA=$HML_IDENTITA" ;;
+                [ -z "$HML_IDENTITA" ] || altro="$altro --ambiente HML_METAL_IDENTITA=$HML_IDENTITA"
+                # si-sw: preferenze e stato di CoreDisplay, chiavi di CoreDisplay scritte a mano (solo prove)
+                [ "${HML_PREF:-0}" != 1 ] || altro="$altro --ambiente HML_METAL_PREF=1"
+                for kv in ${HML_CD//,/ }; do altro="$altro --coredisplay $kv"; done ;;
               si-compilatore-interno) altro="--ambiente HML_METAL_SONDA=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1" ;;
               si-servizio) altro="--ambiente HML_METAL_SONDA=1 --xpc-ambiente $XS/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib --xpc-ambiente $XS/Info.plist:HML_METAL_TRACCIA=1 --xpc-ambiente $XS/Info.plist:HML_XPC_INFOPLIST=1 --xpc-lanciatore $XS/MacOS/MTLCompilerService:/work/metal/HMLLanciatoreCompilatore" ;;
             esac
