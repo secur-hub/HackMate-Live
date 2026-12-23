@@ -14,6 +14,10 @@ tradotti da m27aot, WindowServer compreso).
            dell'immagine (LC_SYMTAB o simboli locali della cache), scritture che coprono +0x248 e +0x56b in tutta
            QuartzCore, le condizioni e le chiamate (selettori Objective-C per nome) prima di ogni scrittura, i
            selettori usati dalle funzioni di CA::OGL::MetalContext
+  --chiamanti (facoltativo) chi chiama finalize/add_backdrop_invalidations, invalidate_backdrop_shapes,
+           added_all_contexts e prepare_layers_roi (con le condizioni prima di ogni chiamata, fino alle funzioni
+           esportate), le funzioni esportate sui backdrop, chi usa le stringhe dell'occlusione, e quali funzioni
+           esportate di QuartzCore chiamano SkyLight e CoreDisplay (con le condizioni per quelle dei backdrop)
 
 Rapporto solo testo, a parole: nomi di funzioni esportate, registri, distanze e numeri. Nessun byte e nessuna riga di
 codice di Apple. Serve capstone (pip).
@@ -69,6 +73,12 @@ IDENTITA = re.compile(r"sysctl|IORegistryEntry|IOServiceMatching|IOServiceGetMat
                       r"MGGet|CFPreferencesCopy|CFPreferencesGet|os_variant|getenv|IOPlatform|board|MTLCreateSystemDefault|"
                       r"MTLCopyAllDevices")
 OBIETTIVO = 0x248
+# --chiamanti: le funzioni di cui si cercano i chiamanti, e le altre immagini che chiamano QuartzCore
+OBIETTIVI_CH = ("Update::finalize_backdrop_invalidations", "Update::add_backdrop_invalidations()",
+                "Update::invalidate_backdrop_shapes(", "OGL::prepare_layers_roi(", "Update::added_all_contexts")
+ALTRE_IMMAGINI = ("/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight",
+                  "/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay")
+STRINGHE_CH = (b"OCCLUSION", b"Occlusion", b"occlusion", b"BACKDROP", b"DIRTY_REGIONS")
 
 
 def uleb(data, at):
@@ -88,6 +98,10 @@ class Campi:
         self.descrivi, self.mem = descrivi, mem
         self.testo = img.section("__text", "__TEXT")
         self.stub_objc = img.section("__objc_stubs", "__TEXT")
+        self.stub_c = [x for x in (img.section("__stubs", "__TEXT"), img.section("__auth_stubs", "__TEXT")) if x]
+        self.chiamate = {}    # destinazione nel testo -> [(funzione, indirizzo della chiamata)] (--chiamanti)
+        self.stringhe = {}    # indirizzo di una stringa cercata -> testo (--chiamanti)
+        self.usi_stringhe = {}  # testo -> {funzione: n}
         self.nomi = {}        # indirizzo -> nome grezzo (simboli dell'immagine)
         self.altri = {}       # indirizzo -> nome esportato (altre immagini)
         self.esportati_visti = set()
@@ -228,6 +242,10 @@ class Campi:
             return f"objc_msgSend [{s}]" if s else "objc_msgSend (stub)"
         if a in self.altri:
             return self.leggibile(self.altri[a], 110)
+        for st in self.stub_c:
+            if st.addr <= a < st.end:
+                dest = self.dest_stub(a)
+                return f"{self.nome_di(dest)} (stub)" if dest is not None and dest != a else "stub"
         im = self.c.image_at(a)
         if im is None:
             return f"{a:#x}"
@@ -270,6 +288,17 @@ class Campi:
             pass
         return None
 
+    def dest_stub(self, a):
+        """la destinazione di uno stub C (jmp [rip+x] o jmp diretto, come lo lascia la cache)"""
+        try:
+            for (ia, isz, mn, op) in self.md.disasm_lite(self.c.read(a, 16), a):
+                if mn == "jmp":
+                    return self.dest_chiamata(ia, isz, op)
+                break
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
     def dest_chiamata(self, ia, isz, op):
         if re.fullmatch(r"0x[0-9a-f]+", op):
             return int(op, 16)
@@ -300,6 +329,17 @@ class Campi:
             ultimo_sel = None
             for (ia, isz, mn, op) in self.md.disasm_lite(dati[ini - t.addr:fine - t.addr], ini):
                 n_ins += 1
+                if mn in ("call", "jmp") and op.startswith("0x"):
+                    dest = int(op, 16)
+                    if t.addr <= dest < t.end and (mn == "call" or (dest in self.inizi and not ini <= dest < fine)):
+                        self.chiamate.setdefault(dest, []).append((ini, ia))
+                if self.stringhe and mn == "lea" and "[rip" in op:
+                    m = re.search(r"\[rip ([+-]) (0x[0-9a-f]+)\]", op)
+                    if m:
+                        dest = ia + isz + int(m.group(2), 16) * (1 if m.group(1) == "+" else -1)
+                        if dest in self.stringhe:
+                            d = self.usi_stringhe.setdefault(self.stringhe[dest], {})
+                            d[ini] = d.get(ini, 0) + 1
                 if op.startswith("rsi, ") and "rip" in op and mn in ("mov", "lea"):
                     m = re.match(r"rsi, (qword ptr )?\[rip ([+-]) (0x[0-9a-f]+)\]", op)
                     if m:
@@ -418,6 +458,154 @@ class Campi:
             elif primo in famiglia and mn not in NON_SCRIVONO:
                 ult = f"+{ia - ini:#x}: {mn} {op}"
         return ult
+
+    # -- --chiamanti: chi chiama le funzioni dei backdrop e di prepare_layers_roi, fino alle funzioni esportate ------
+    def prepara_stringhe(self, parole):
+        cs = self.img.section("__cstring", "__TEXT")
+        if not cs:
+            return
+        testi = self.c.read(cs.addr, cs.size)
+        at = 0
+        for x in testi.split(b"\0"):
+            if any(p in x for p in parole):
+                self.stringhe[cs.addr + at] = x.decode("ascii", "replace")[:80]
+            at += len(x) + 1
+
+    def chi_chiama(self, f):
+        return self.chiamate.get(f, [])
+
+    def albero(self, f, prof, visti, righe, max_prof=6):
+        for (cf, ia) in sorted(set(self.chi_chiama(f)))[:10]:
+            if len(righe) > 120:
+                return
+            nome = self.nome_funzione(cf)
+            esp = " [esportata]" if cf in self.esportate else ""
+            giro = cf in visti
+            righe.append("    " + "  " * prof + f"<- {nome} +{ia - cf:#x}{esp}" + (" (già vista)" if giro else ""))
+            if not giro and not esp and prof + 1 < max_prof:
+                visti.add(cf)
+                self.albero(cf, prof + 1, visti, righe, max_prof)
+
+    def chiamanti(self):
+        try:
+            self.esportate = {self.img.address + v for n, (fl, v) in self.img.exports().items()
+                              if isinstance(v, int) and not (fl & 0x18)}
+        except Exception:  # noqa: BLE001
+            self.esportate = set()
+        print(f"== chiamanti (--chiamanti): chiamate dirette contate in QuartzCore: {sum(len(v) for v in self.chiamate.values())}, "
+              f"funzioni esportate {len(self.esportate)}")
+        for parte in OBIETTIVI_CH:
+            fs = [a for a in self.ordinati if parte in self.leggibile(self.nomi.get(a, ""), 600)]
+            for f in fs[:4]:
+                _, fine = self.funzione_di(f)
+                siti = sorted(set(self.chi_chiama(f)))
+                print(f"== chi chiama {self.nome_funzione(f)} ({fine - f:#x} byte): {len(siti)} punti")
+                for (cf, ia) in siti[:12]:
+                    _, cfine = self.funzione_di(cf)
+                    print(f"  da {self.nome_funzione(cf)} +{ia - cf:#x}" + (" [esportata]" if cf in self.esportate else ""))
+                    for r in self.racconta(cf, ia, cfine, 0x100, 0x8)[-36:]:
+                        print("  " + r)
+                righe = []
+                self.albero(f, 0, {f}, righe)
+                print(f"  albero dei chiamanti (fino a 6 livelli, si ferma alle esportate): {len(righe)} righe")
+                for r in righe[:80]:
+                    print(r)
+        print("== funzioni esportate di QuartzCore con Backdrop, Occlusion, Finali, Roi nel nome")
+        for a in sorted(self.esportate):
+            n = self.nomi.get(a, "")
+            if re.search(r"(?i)backdrop|occlu|finali|roi\b|RenderUpdate", n):
+                print(f"  {self.leggibile(n, 120)}")
+        print("== stringhe cercate e funzioni che le usano (lea)")
+        for testo, d in sorted(self.usi_stringhe.items()):
+            print(f"  «{testo}»: " + "; ".join(f"{self.nome_funzione(f)} ({n})" for f, n in sorted(d.items())[:6]))
+        senza = sorted(set(self.stringhe.values()) - set(self.usi_stringhe))
+        print(f"  stringhe trovate ma senza lea diretta: {len(senza)}: " + " | ".join(senza[:20]))
+        for f in sorted({f for d in self.usi_stringhe.values() for f in d if "OCCLUSION" in " ".join(
+                t for t, dd in self.usi_stringhe.items() if f in dd)})[:3]:
+            _, fine = self.funzione_di(f)
+            righe = self.racconta(f, fine - 1, fine, fine - f, 0)
+            print(f"== racconto intero (legge la variabile dell'occlusione): {self.nome_funzione(f)} ({fine - f:#x} byte)")
+            for r in righe[:120]:
+                print(r)
+        # chi in SkyLight e CoreDisplay chiama le funzioni esportate di QuartzCore sui render update
+        for percorso in ALTRE_IMMAGINI:
+            try:
+                im = self.c.image(percorso)
+            except Exception as e:  # noqa: BLE001
+                print(f"== {percorso}: {e}")
+                continue
+            self.importatori(im)
+
+    def importatori(self, im):
+        altro = Campi(self.c, im, 0, 0, [], self.descrivi, self.mem)
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            altro.carica_simboli()
+        t = altro.testo
+        dati = self.c.read(t.addr, t.size)
+        altro.dati = dati
+        per_dest = {}
+        for k, ini in enumerate(altro.ordinati):
+            fine = altro.ordinati[k + 1] if k + 1 < len(altro.ordinati) else t.end
+            for (ia, isz, mn, op) in altro.md.disasm_lite(dati[ini - t.addr:fine - t.addr], ini):
+                if mn not in ("call", "jmp"):
+                    continue
+                dest = altro.dest_chiamata(ia, isz, op)
+                if dest is None:
+                    continue
+                for st in altro.stub_c:
+                    if st.addr <= dest < st.end:
+                        dest = altro.dest_stub(dest)
+                        break
+                if dest is None or not self.img.contains(dest):
+                    continue
+                if mn == "jmp" and t.addr <= dest < t.end:
+                    continue
+                per_dest.setdefault(dest, []).append((ini, ia))
+        print(f"== {Path(im.path).name}: chiamate verso QuartzCore {sum(len(v) for v in per_dest.values())}, "
+              f"funzioni diverse {len(per_dest)}")
+        for dest, siti in sorted(per_dest.items(), key=lambda kv: self.nomi.get(kv[0], "")):
+            n = self.nomi.get(dest, f"QuartzCore+{dest - self.img.address:#x}")
+            if not re.search(r"(?i)render|update|backdrop|occlu|display|server|context", n):
+                continue
+            chi = sorted({altro.nome_funzione(f) for f, _ in siti})
+            print(f"  {self.leggibile(n, 90)}: {len(siti)} volte, da " + "; ".join(x[:90] for x in chi[:4]) +
+                  (" ..." if len(chi) > 4 else ""))
+        for dest, siti in sorted(per_dest.items()):
+            n = self.nomi.get(dest, "")
+            if not re.search(r"(?i)backdrop|finali|RenderUpdateBegin|RenderUpdateFinish|OGLRender|MetalRender|"
+                             r"RenderUpdateAddContext|occlu", n):
+                continue
+            for (f, ia) in siti[:3]:
+                _, fine = altro.funzione_di(ia)
+                print(f"== in {Path(im.path).name}: {altro.nome_funzione(f)} +{ia - f:#x} chiama {self.leggibile(n, 80)}")
+                for r in altro.racconta(f, ia, fine, 0xc0, 0x8)[-28:]:
+                    print(r)
+
+    def tutto_chiamanti(self):
+        print("== chi chiama le funzioni dei backdrop (--chiamanti): simboli di QuartzCore")
+        self.carica_simboli()
+        self.prepara_stringhe(STRINGHE_CH)
+        self.passa()
+        ini, fine = self.funzione_di(self.pc)
+        # fix63 di Anathema: a +0x103 il salto condizionato (bit 4 di +0x56b spento) è diventato un nop; dove andava
+        print(f"== {self.nome_funzione(ini)}: il pezzo a +0x1084 (dove andava il salto tolto da fix63 a +0x103)")
+        for r in self.racconta(ini, ini + 0x1084, fine, 0x4, 0x24):
+            print(r)
+        self.chiamanti()
+        for f, ia, mn, op, campo, taglia, base, _ in [x for x in self.scritte if x[4] == 0x218]:
+            if "Updater::prepare_layer(" not in self.nome_funzione(f) and "RemoveContextNode" not in self.nome_funzione(f):
+                continue
+            _, fine = self.funzione_di(ia)
+            print(f"== racconto largo del conteggio: {self.nome_funzione(f)} +{ia - f:#x} ({mn} {op})")
+            src = op.split(",")[-1].strip()
+            if re.fullmatch(r"[a-z][a-z0-9]+", src):
+                print(f"    il valore scritto ({src}) viene da: {self.da_dove(f, ia, src)}")
+            for r in self.racconta(f, ia, fine, 0x180, 0x20)[-50:]:
+                print(r)
+        le = self.lette.get(0x218, {})
+        print("== chi legge +0x218 (tutte): " + "; ".join(f"{self.nome_funzione(f)} ({n})" for f, n in sorted(le.items())))
 
     def tutto(self):
         print("== campi del contesto di disegno (--campi): simboli di QuartzCore")
@@ -541,6 +729,7 @@ def main():
     ap.add_argument("--nella", default="0x125")
     ap.add_argument("--fino", default="0x1100")
     ap.add_argument("--campi", action="store_true")
+    ap.add_argument("--chiamanti", action="store_true")
     A = ap.parse_args()
     dsc = carica_dsc(A.hao)
     c = dsc.Cache(A.cache, "x86_64")
@@ -720,6 +909,8 @@ def main():
         print(f"  {n}: a " + ", ".join(f"+{x:#x}" for x in dove[:12]) + (" ..." if len(dove) > 12 else ""))
     if A.campi:
         Campi(c, img, inizio, pc, ins, descrivi, mem).tutto()
+    if A.chiamanti:
+        Campi(c, img, inizio, pc, ins, descrivi, mem).tutto_chiamanti()
     return 0
 
 
