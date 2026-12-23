@@ -17,7 +17,18 @@ PCI, nomi di simboli).
   40) e, solo se chiesto (`HML_PLIST_RISERVA`), più spazio per l'elenco dei kext.
 - `amd-analisi.py kc KCBUILD.LOG CARTELLA`: dal registro di kcbuild, i simboli aperti dei soli kext AMD.
 
-Il flusso `.github/workflows/prova-amd-kc.yml` fa tutto su GitHub; scarica da Apple solo con `licenze_apple=AGREE`.
+- `amd-hwlibs.py EXT_AMD CARTELLA`: quale HWLibs serve a quale chip (personalità, nomi in codice dei chip nei simboli e
+  nelle stringhe, solo conteggi); scrive `gruppi-ridotti.txt`, un gruppo per chip con una sola HWLibs.
+- `amd-entitlement.py CARTELLA`: negli acceleratori AMD (in una copia) l'import `IOUserClient::copyClientEntitlement`
+  diventa `OSBoolean::withBoolean`, come fa `gen_kext_overrides.py` di Anathema per gli altri driver grafici.
+  `kc-con-amd.sh` lo applica con `HML_AMD_ENTITLEMENT=1`; con `HML_HWLIBS="..."` tiene solo quelle HWLibs.
+- `chiavetta-amd.sh`: come `tools/ricerca-igpu/chiavetta-intel.sh`, rifà la chiavetta di una copia personale con un
+  gruppo di kext AMD nella collezione (`HML_AMD_RADICI`, `HML_HWLIBS`, `HML_AMD_ENTITLEMENT`). Lo usa
+  `.github/workflows/prova-amd-avvio.yml`: avvio in QEMU **senza scheda AMD** (schermo VGA), per vedere se il
+  caricatore accetta la collezione e se macOS arriva a WindowServer come senza i kext AMD. Rapporto solo testo.
+
+Il flusso `.github/workflows/prova-amd-kc.yml` fa tutto su GitHub (input `gruppi`: famiglie, ridotti, entrambi;
+`entitlement`); scarica da Apple solo con `licenze_apple=AGREE`.
 `fonte=installer` prende i kext dalla parte `system` dell'installer di Tahoe (come `metal-pezzi.sh`) e li confronta
 con quelli del KDK. Nell'installer i kext
 AMD non hanno eseguibile: la fonte giusta è il KDK. Risultati e proposta in `STATO-DEI-LAVORI.md` (§ 3.3b, § 5 punto 6).

@@ -1,0 +1,252 @@
+# Ricerca AMD: macOS 27 (la copia personale) con dentro la collezione dei driver un gruppo di kext grafici AMD di Tahoe
+# 26.7.3 (KDK 25G342), avviato in QEMU SENZA scheda AMD (una scheda AMD non si può simulare). I driver non trovano niente
+# da prendere: si guarda se il caricatore di Anathema accetta una collezione più grande, dove finisce in memoria e se
+# macOS arriva a WindowServer come senza i kext AMD. Si rifà solo la chiavetta (tools/ricerca-amd/chiavetta-amd.sh),
+# si scrive il disco come fa la live e si avvia. Solo testo nei registri: niente immagini dello schermo, nessun file di
+# Apple caricato. Vedi tools/ricerca-amd/LEGGIMI.md.
+name: prova-amd-avvio
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (KDK di macOS 27.3 e di Tahoe, intestazioni dell'SDK)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "50842167900"
+      gruppo:
+        description: "Kext AMD nella collezione: nessuno = controllo; navi21 (RX 6800/6900), navi10, polaris10, vega10 = con una sola HWLibs; navi-tutte = famiglia Navi con tutte le HWLibs (142 MB, oltre l'area dei registri)"
+        type: choice
+        options: [nessuno, navi21, navi10, polaris10, vega10, navi-tutte, polaris-tutte]
+        default: navi21
+      hwlibs:
+        description: "HWLibs da usare al posto di quella del gruppo (nome, per esempio AMDRadeonX6810HWLibs); vuoto = quella del gruppo"
+        type: string
+        default: ""
+      entitlement:
+        description: "Correzione dell'entitlement negli acceleratori AMD (amd-entitlement.py)"
+        type: boolean
+        default: true
+      minuti:
+        description: "Per quanti minuti far girare macOS"
+        type: string
+        default: "20"
+      argomenti:
+        description: "Argomenti di avvio di macOS in più"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MINUTI: ${{ github.event.inputs.minuti }}
+      GRUPPO: ${{ github.event.inputs.gruppo || 'navi21' }}
+      HWLIBS_A_MANO: ${{ github.event.inputs.hwlibs }}
+      ARGOMENTI: ${{ github.event.inputs.argomenti }}
+      HML_AMD_ENTITLEMENT: ${{ github.event.inputs.entitlement == 'false' && '0' || '1' }}
+    steps:
+      - name: Licenza Apple e processore
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+          # su AMD un EPYC simulato; su una macchina Intel lo stesso EPYC con vendor AMD (A1, run 51213682324: per macOS
+          # è uguale a una macchina AMD)
+          if grep -q AuthenticAMD /proc/cpuinfo; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
+          else echo "CPU_QEMU=EPYC-Rome,kvm=on,vendor=AuthenticAMD" >> "$GITHUB_ENV"; fi
+          tail -1 "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - name: Gruppo di kext AMD
+        run: |
+          K=com.apple.kext
+          NAVI="$K.AMDRadeonX6000 $K.AMDRadeonX6000Framebuffer $K.AMDRadeonX6000HWServices"
+          POLARIS="$K.AMD9500Controller $K.AMDRadeonX4000 $K.AMDRadeonX4000HWServices"
+          VEGA="$K.AMD10000Controller $K.AMDRadeonX5000 $K.AMDRadeonX5000HWServices"
+          # chip -> HWLibs: da amd-hwlibs.py (run 51236155131 di prova-amd-kc, STATO-DEI-LAVORI § 3.3b)
+          case $GRUPPO in
+            nessuno) R=; H= ;;
+            navi21) R=$NAVI; H=AMDRadeonX6810HWLibs ;;
+            navi10) R=$NAVI; H=AMDRadeonX6000HWLibs ;;
+            polaris10) R=$POLARIS; H=AMDRadeonX4000HWLibs ;;
+            vega10) R=$VEGA; H=AMDRadeonX5000HWLibs ;;
+            navi-tutte) R=$NAVI; H="AMDRadeonX6000HWLibs AMDRadeonX6100HWLibs AMDRadeonX6200HWLibs AMDRadeonX6300HWLibs AMDRadeonX6700HWLibs AMDRadeonX6800HWLibs AMDRadeonX6810HWLibs" ;;
+            polaris-tutte) R=$POLARIS; H="AMDRadeonX4000HWLibs AMDRadeonX4100HWLibs AMDRadeonX4400HWLibs AMDRadeonX4700HWLibs" ;;
+          esac
+          [ -z "$HWLIBS_A_MANO" ] || H=$HWLIBS_A_MANO
+          [ -z "$R" ] || R="$R $(for h in $H; do printf '%s.%s ' "$K" "$h"; done)"
+          echo "HML_AMD_RADICI=$R" >> "$GITHUB_ENV"; echo "HML_HWLIBS=$H" >> "$GITHUB_ENV"
+          echo "gruppo $GRUPPO: radici ${R:-nessuna}; HWLibs ${H:-nessuna}; entitlement $HML_AMD_ENTITLEMENT"
+
+      - name: Controlli
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: Copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -qq socat >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq socat; }
+          for t in 1 2 3; do                        # la connessione a volte cade a metà: si riprova in una cartella nuova
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
+          ls -lh /work/copia
+
+      - name: Apertura della copia
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          ls -l /work/m27/stick /work/m27/deb
+
+      - name: Chiavetta con i kext AMD di Tahoe (solo il passo 70)
+        run: |
+          set -o pipefail
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" \
+            -e HML_AMD_RADICI="$HML_AMD_RADICI" -e HML_HWLIBS="$HML_HWLIBS" -e HML_AMD_ENTITLEMENT="$HML_AMD_ENTITLEMENT" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-amd:/ricerca-amd:ro" \
+            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca-amd/chiavetta-amd.sh' 2>&1 | tail -40
+          grep -A8 '^UNRESOLVED' /work/kcbuild-amd.log || true
+
+      - name: Disco con macOS 27 (scritto come fa la live)
+        run: |
+          set -o pipefail
+          truncate -s 40G /work/usb.raw
+          loop=$(sudo losetup --find --show /work/usb.raw)
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
+          sudo losetup -d "$loop"
+          sudo rm -rf /work/m27/deb /work/kca/kdk /work/kca/src/target
+          ls -ls /work/usb.raw
+
+      - name: macOS 27 con i kext AMD, senza scheda AMD (QEMU di Alpine 3.25, schermo VGA)
+        run: |
+          cd /work
+          secs=$((MINUTI * 60)); t0=$(date +%s)
+          echo "processore per macOS: $CPU_QEMU"
+          # schermo: ogni minuto una fotografia dal monitor di QEMU, ridotta subito a due numeri (punti accesi e se è
+          # cambiata), poi cancellata: nessuna immagine resta
+          ( sleep 60; prima=; cambi=0; while true; do
+              echo "screendump /work/schermo.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
+              sleep 2
+              r=$(sudo python3 -I - /work/schermo.ppm 2>/dev/null <<'PY'
+          import hashlib, sys
+          d = open(sys.argv[1], "rb").read()
+          parti = d.split(b"\n", 3)          # P6, larghezza altezza, massimo, punti
+          px = parti[3]
+          acc = sum(1 for i in range(0, len(px) - 2, 3 * 7) if px[i] | px[i + 1] | px[i + 2])
+          tot = len(range(0, len(px) - 2, 3 * 7))
+          print("%s %.0f %s" % (parti[1].decode().replace(" ", "x"), 100.0 * acc / max(tot, 1), hashlib.sha1(px).hexdigest()[:12]))
+          PY
+              ) || r=
+              sudo rm -f /work/schermo.ppm
+              set -- $r
+              [ -n "${3:-}" ] && [ "$3" != "$prima" ] && { cambi=$((cambi + 1)); prima=$3; }
+              echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; schermo ${1:-?} ${2:-?}% di punti accesi, cambiato $cambi volte" | sudo tee -a /work/andamento.txt
+              sleep 58
+            done ) &
+          watcher=$!
+          # come l'avvio riuscito della sala (vm.sh) e prova-igpu-macos: un processore, 8 GB, tastiera e mouse USB, la
+          # porta seriale; lo schermo è la VGA standard di QEMU (nessuna grafica Intel o AMD)
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
+            apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
+            qemu-system-x86_64 --version | head -1 >&2
+            cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+            exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
+              -m 8G -smp 1 -vga std -serial file:/work/serial.log -nic none \
+              -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0' \
+            "$secs" "$CPU_QEMU" 2> /work/qemu.log || true
+          kill "$watcher" 2>/dev/null || true
+          run=$(( $(date +%s) - t0 ))
+          echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
+          [ "$run" -ge 60 ] || { sudo cat /work/qemu.log; echo "::error::QEMU si è fermato subito"; exit 1; }
+
+      - name: Registri (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0
+          sudo chmod a+r serial.log qemu.log kcbuild-amd.log mappa-amd.txt andamento.txt 2>/dev/null || true
+          echo "== gruppo $GRUPPO (HWLibs: ${HML_HWLIBS:-nessuna}; entitlement $HML_AMD_ENTITLEMENT)"
+          echo "== collezione: kext AMD e grandezze (mappa di kcbuild)"
+          python3 -I - mappa-amd.txt <<'PY' || true
+          import sys
+          t = 0; fine = 0
+          for r in open(sys.argv[1]):
+              b, a, l = r.split()[:3]
+              a, l = int(a, 16), int(l, 16); fine = max(fine, a + l)
+              if ".AMD" in b or ".ATI" in b:
+                  t += l; print("   %-48s %#x %6.1f MB" % (b, a, l / 2**20))
+          print("   kext AMD in tutto: %.1f MB; ultimo kext finisce a %#x (fisico %#x)" % (t / 2**20, fine, fine - 0xffffff8000000000))
+          PY
+          echo "== QEMU"; head -5 qemu.log
+          echo "== caricatore (collezione, area dei registri, xmark)"
+          grep -aiE "kext collection|LOG AREA|log area|kernel log moved|kprintf (copied|hook)|xmark|load area|overlaps|boot data:|jumping|exiting boot services|fail" serial.log | awk '!s[$0]++' | cut -c1-220 | head -40
+          echo "== andamento (righe della seriale e schermo, ogni minuto)"; cat andamento.txt 2>/dev/null
+          echo "== kernel: kext AMD (avvio, matching, errori)"
+          grep -aiE "AMD[0-9A-Za-z]*(Controller|Radeon|Support|Framebuffer|HWServices|HWLibs)|ATIRadeon|com\.apple\.kext\.AMD|Radeon" serial.log | awk '!s[$0]++' | cut -c1-220 | head -60
+          echo "== kernel: kext che non si caricano o simboli mancanti"
+          grep -aiE "kext.*(fail|error|not load|unable)|OSKext.*(fail|error)|undefined symbol|kxld|unresolved" serial.log | awk '!s[$0]++' | cut -c1-220 | head -30
+          echo "== programmi della scrivania (WindowServer, loginwindow, Dock, Finder)"
+          for p in WindowServer loginwindow Dock Finder SystemUIServer mds; do
+            echo "   $p: $(grep -ac "$p" serial.log) righe"
+          done
+          grep -aE "WindowServer|loginwindow" serial.log | awk '!s[$0]++' | cut -c1-220 | head -25
+          echo "== arresti anomali"; grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)|m27aot-crash|Crashed|SIGSEGV|SIGABRT" serial.log | awk '!s[$0]++' | cut -c1-300 | head -30
+          echo "== kernel: errori"; grep -aiE "panic|backtrace|page fault|assert" serial.log | awk '!s[$0]++' | head -30
+          echo "== panic del kernel (motivo e pila)"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
+          echo "== righe della seriale: $(wc -l < serial.log)"
+          echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
+          mkdir -p /work/rapporto && cp serial.log qemu.log kcbuild-amd.log mappa-amd.txt andamento.txt /work/rapporto/ 2>/dev/null || true
+
+      - name: Carica i registri
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registri-amd-avvio
+          path: /work/rapporto/
+          if-no-files-found: ignore
+          retention-days: 30
