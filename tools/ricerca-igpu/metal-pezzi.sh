@@ -88,4 +88,6 @@ install -m 755 "$R/$DRV.dylib" "$E/$DRV.bundle/Contents/MacOS/$DRV"
 rm -rf "$E/$DRV.bundle/Contents/_CodeSignature"
 "$M27AOT" --sign "$E/$DRV.bundle/Contents/MacOS/$DRV" --ident "com.apple.driver.$DRV"
 "$REPO/tools/ricerca-igpu/HMLMetalAdattatore/build.sh" "$R/radice/usr/lib"
+# il lanciatore di MTLCompilerService non va nella radice: lo mette metal-installa.py --xpc-lanciatore (si-servizio)
+mv "$R/radice/usr/lib/HMLLanciatoreCompilatore" "$R/HMLLanciatoreCompilatore"
 (cd "$R/radice" && find . -type f -printf '%s\t%p\n' | sort -k2)

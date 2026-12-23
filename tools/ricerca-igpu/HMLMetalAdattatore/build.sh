@@ -1,5 +1,6 @@
 #!/bin/sh
-# Compila HMLMetalAdattatore.dylib (x86_64, macOS 13+) con clang e lld su Linux, firmato ad hoc.
+# Compila HMLMetalAdattatore.dylib (x86_64, macOS 13+) con clang e lld su Linux, firmato ad hoc, e
+# HMLLanciatoreCompilatore (il lanciatore di MTLCompilerService per metal=si-servizio, vedi lanciatore.c).
 # Uso: build.sh [CARTELLA_DI_USCITA]
 set -eu
 cd "$(dirname "$0")"
@@ -13,3 +14,8 @@ lld -flavor darwin -arch x86_64 -dylib -platform_version macos 13.0 13.0 \
 	-o "$out/HMLMetalAdattatore.dylib" "$out/adattatore.o" stub/libSystem.B.tbd stub/libobjc.A.tbd stub/IOKit.tbd stub/CoreFoundation.tbd
 rm -f "$out/adattatore.o"
 echo "HMLMetalAdattatore.dylib: $(wc -c <"$out/HMLMetalAdattatore.dylib") byte"
+clang -target x86_64-apple-macos13 -O2 -fno-stack-protector -ffreestanding -c lanciatore.c -o "$out/lanciatore.o"
+lld -flavor darwin -arch x86_64 -execute -e _main -platform_version macos 13.0 13.0 -adhoc_codesign \
+	-o "$out/HMLLanciatoreCompilatore" "$out/lanciatore.o" stub/libSystem.B.tbd
+rm -f "$out/lanciatore.o"
+echo "HMLLanciatoreCompilatore: $(wc -c <"$out/HMLLanciatoreCompilatore") byte"

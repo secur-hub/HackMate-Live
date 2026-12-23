@@ -15,6 +15,9 @@ WindowServer senza scheda grafica.
                sullo stderr)
 --stderr-console  stdout e stderr di WindowServer sulla console (finiscono nel registro seriale della prova)
 --xpc-ambiente PERCORSO:K=V  variabile nell'ambiente di un servizio XPC (Info.plist, XPCService.EnvironmentVariables)
+--xpc-lanciatore ESEGUIBILE:LANCIATORE  mette il nostro lanciatore (file locale) al posto dell'eseguibile di un servizio
+               XPC; l'originale resta accanto con il nome ESEGUIBILE.originale (transazione a parte: se apfs-edit
+               rifiuta, il resto è già scritto e lo dice)
 --prova        non scrive niente (apfs-edit --dry-run)
 
 Tutte le modifiche sono una sola transazione di apfs-edit. Rapporto solo testo.
@@ -66,6 +69,8 @@ def main():
     ap.add_argument("--stderr-console", action="store_true", help="stdout e stderr di WindowServer su /dev/console")
     ap.add_argument("--xpc-ambiente", action="append", default=[],
                     help="PERCORSO_INFO_PLIST:K=V, variabile nell'ambiente di un servizio XPC (XPCService.EnvironmentVariables)")
+    ap.add_argument("--xpc-lanciatore", action="append", default=[],
+                    help="ESEGUIBILE_NEL_DISCO:LANCIATORE_LOCALE, il lanciatore al posto dell'eseguibile (originale in .originale)")
     A = ap.parse_args()
 
     print("== Metal fase 2b: pezzi Intel nel disco di macOS 27")
@@ -154,6 +159,28 @@ def main():
     print(f"  apfs-edit: {len(righe)} righe di esito" + (" (prova, niente scritto)" if A.prova else ""))
     for x in righe[-8:]:
         print("    " + x)
+    # lanciatori al posto degli eseguibili dei servizi XPC: transazione a parte
+    for i, voce in enumerate(A.xpc_lanciatore):
+        eseg, _, lanc = voce.partition(":")
+        orig = os.path.join(tmp, f"originale{i}")
+        r = ae(A.am, dove, "--volume", "M27", "get", eseg, "--out", orig, controlla=False)
+        if r.returncode or not os.path.isfile(orig):
+            print(f"  lanciatore: {eseg} NON trovato: {(r.stderr or r.stdout).strip()[:200]}")
+            continue
+        print(f"  lanciatore: originale {eseg} ({os.path.getsize(orig)} byte) -> {eseg}.originale; "
+              f"lanciatore {os.path.getsize(lanc)} byte")
+        r = ae(A.am, dove, "--volume", "M27", *(["--dry-run"] if A.prova else []),
+               "put", eseg + ".originale", "--from", orig, "--mode", "755", "--owner", "0:0",
+               "put", eseg, "--from", lanc, "--mode", "755", "--owner", "0:0", controlla=False)
+        if r.returncode:
+            print(f"  lanciatore: apfs-edit NON riuscito: {(r.stderr or r.stdout).strip()[:300]}")
+        else:
+            for x in r.stdout.strip().splitlines()[-3:]:
+                print("    " + x)
+            for x in (eseg, eseg + ".originale"):
+                s = ae(A.am, dove, "--volume", "M27", "stat", x, controlla=False)
+                print(f"  {x}: " + ((s.stdout.strip().splitlines() or ["?"])[0][:150] if s.returncode == 0 else "MANCA"))
+
     # controllo: i file ci sono davvero
     for x in ("/System/Library/Extensions/AppleIntelKBLGraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelKBLGraphicsMTLDriver",
               A.inserisci):
