@@ -8,12 +8,14 @@ amico» (Dell Latitude 5285 2-in-1, i5-7300U, chipset Sunrise Point-LP).
 - **Tastiera USB:** funziona già (la tastiera della cover, se è USB come si pensa, va vista sul PC).
 - **Touchpad e touchscreen I2C-HID:** funzionano con `M27_LAPTOP=1` (AnathemaI2CHID), come mouse. Sul PC vero sono da
   provare.
-- **VoodooI2C:** da solo non parte. Gli serve una piccola aggiunta nostra, HMLAcpiPath (§ 4.2).
+- **VoodooI2C:** si collega senza simboli mancanti, ma da solo non parte (manca `acpi-path`). Con la nostra aggiunta
+  HMLAcpiPath parte e trova il touchpad; in QEMU però i trasferimenti I2C vanno in timeout (§ 4.2, § 4.3). Per ora la
+  strada è AnathemaI2CHID.
 - **Tasti del tablet (volume, accensione):** oggi non funzionano, manca un driver per `INT33D5`/`INT33D6`.
 - **PS/2:** probabilmente non serve.
 
 Run: `51275771171` (fallita subito: nome del bus I2C sbagliato nel workflow), `51277541989` (riuscita, solo i driver di
-Anathema), `51285767435` (VoodooI2C con HMLAcpiPath, § 4.2).
+Anathema), `51285767435` e `51296296826` (VoodooI2C con HMLAcpiPath, § 4.2 e § 4.3).
 
 ## 1. Il punto decisivo: chi fa ACPI in macOS 27 e cosa c'è nel registro di IOKit
 
@@ -152,11 +154,40 @@ Sui controller I2C Intel LPSS in PCI fa questo:
 2. trova il nodo ACPI con lo stesso `_ADR` sotto la radice PCI;
 3. mette `acpi-path` = il suo percorso nel piano `IOACPIPlane`, come fa AppleACPIPlatform sui Mac Intel.
 
-Si compila nella prova come i kext di Anathema (`portable/build.sh`, LLVM e anathema-kextld). In più, nella copia di
-lavoro di VoodooI2CHID (solo `Info.plist`, l'eseguibile non cambia), la personalità `VoodooI2CHIDDevice` passa da
-`IOPropertyMatch compatible` a `IONameMatch PNP0C50`.
+Si compila nella prova come i kext di Anathema (`portable/build.sh`, LLVM e anathema-kextld).
 
-_(risultato: vedi sotto, § 4.3)_
+**Prima versione (run `51285767435`):**
+- HMLAcpiPath si compila, entra nella collezione e funziona: `acpi-path = "IOACPIPlane:/PCI0@0/SA8@150000"` sul
+  9d60.
+- **VoodooI2C parte sotto Anathema:** «Starting I2C controller», «Found valid Synopsys component», «SSCN/FMCN not
+  implemented» (il modello di QEMU non li ha), «Found I2C device: QEMU0050», «Found valid APIC interrupt pin (0x5)».
+  Nel registro c'è la catena `VoodooI2CPCIController` → `VoodooI2CControllerNub` → `VoodooI2CControllerDriver` →
+  `TPD0` (`VoodooI2CDeviceNub`).
+- **VoodooI2CHID però non si aggancia.** Nella copia di lavoro la sua personalità era stata cambiata in `IONameMatch
+  PNP0C50`, ma su un `IOService` normale `IONameMatch` guarda solo il nome del nodo («TPD0»). Il touchpad quindi resta
+  senza driver: nella fase del touchpad arriva un solo evento, il clic, che in QEMU va alla tavoletta. Tastiera e
+  tavoletta USB arrivano come prima.
+- Nessun panic, nessun conflitto con AnathemaI2CHID: vince VoodooI2C, che ha il punteggio più alto, e AnathemaI2CHID
+  non parte.
+
+**Seconda versione (run `51296296826`):** VoodooI2CHID resta originale. HMLAcpiPath mette anche `compatible` =
+`"PNP0C50"` (solo il `_CID`, come AppleACPIPlatform) sui figli ACPI del controller che hanno il `_CID` HID-over-I2C.
+Il nodo di VoodooI2C copia le proprietà del figlio ACPI, quindi la personalità originale (`IOPropertyMatch compatible
+= "PNP0C50"`) dovrebbe trovarlo. Risultato in § 4.3.
+
+### 4.3 VoodooI2C con HMLAcpiPath, seconda versione (run `51296296826`)
+
+- La correzione di `compatible` funziona: **VoodooI2CHID ora si aggancia** al touchpad (`VoodooI2CHIDDevice::QEMU0050`).
+- Subito dopo: «VoodooI2CControllerDriver: Timeout waiting for bus to accept transfer request», «Request for HID
+  descriptor failed», «Could not get HID descriptor». Il touchpad resta senza driver: nella fase del touchpad c'è solo
+  il clic, e la seconda fase non arriva. Tastiera e tavoletta USB arrivano come prima. Nessun panic.
+- Sullo stesso controller simulato AnathemaI2CHID legge il descrittore e funziona (§ 4.1). Il problema quindi sta tra
+  VoodooI2C e il modello DesignWare di QEMU (scritto e provato con i driver di Linux e di Anathema), oppure
+  nell'interrupt del controller. VoodooI2C aspetta l'interrupt PCI del controller, mentre AnathemaI2CHID legge i
+  registri di stato. Non l'ho chiarito: servirebbe una traccia degli accessi al controller in QEMU. **Sul PC vero
+  VoodooI2C con HMLAcpiPath resta da provare**, ed è una seconda scelta dopo AnathemaI2CHID.
+- In ogni caso VoodooI2C porterebbe tre cose in più: gli interrupt GPIO con VoodooGPIO (`INT344B`), i gesti con
+  VoodooInput (le classi multitouch di Apple ci sono in 27, § 3) e i suoi driver per touchscreen e penna.
 
 ## 5. Il Latitude 5285: cosa si sa e cosa no
 
@@ -255,9 +286,15 @@ Proposta (non fatta, `hwprobe/` non è di E5):
 | Tastiera della cover (se USB) | `IOUSBHostHIDDevice` + `IOHIDEventDriver` di Apple, già nella collezione | **funziona** (QEMU, run `51277541989`); bus da verificare sul PC |
 | Touchpad della cover | USB: come la tastiera, in modo mouse. I2C: come il touchscreen | **funziona con** USB HID o `M27_LAPTOP=1` (QEMU), **da provare sul PC** |
 | Touchscreen I2C-HID | AnathemaI2CHID (`M27_LAPTOP=1`), interrupt GPIO letto ogni 8 ms | **funziona con `M27_LAPTOP=1`** (QEMU, touchpad sul 9d60), **da provare sul PC** (bus, GPIO, digitizer) |
-| VoodooI2C + VoodooGPIO + VoodooI2CHID + VoodooInput | si collega senza simboli mancanti; non parte senza `acpi-path` | **funziona con HMLAcpiPath?** § 4.3 |
+| VoodooI2C + VoodooGPIO + VoodooI2CHID + VoodooInput | si collega senza simboli mancanti; con HMLAcpiPath parte e trova il dispositivo, ma in QEMU i trasferimenti vanno in timeout | **da provare sul PC** (seconda scelta) |
 | Penna attiva | collezione Pen sul controller del touchscreen | **da provare sul PC** |
 | Tasti volume e accensione (`INT33D5`/`INT33D6`) | nessun driver | **non supportato oggi** (serve un kext nuovo) |
 | PS/2 (AnathemaPS2 / VoodooPS2) | probabilmente nessun i8042 | **non serve** (da confermare nel DSDT) |
 
-Run fatte: `51275771171` (fallita, bus), `51277541989` (riuscita), `51285767435` (Voodoo).
+Run fatte: `51275771171` (fallita, nome del bus), `51277541989` (driver di Anathema: tutto arriva),
+`51285767435` (VoodooI2C parte, VoodooI2CHID non si aggancia), `51296296826` (VoodooI2CHID si aggancia, timeout I2C).
+
+**Esito del filone: «funziona con `M27_LAPTOP=1`»** per la tastiera USB e per il touchpad e il touchscreen I2C-HID
+come mouse (QEMU). Tutto il resto è **«da provare sul PC»**: il bus della cover, i controller I2C in PCI o in ACPI,
+gli interrupt GPIO, la penna e VoodooI2C. I tasti del tablet sono **«non supportabili oggi»**: serve un kext nuovo,
+dopo aver visto il DSDT.
