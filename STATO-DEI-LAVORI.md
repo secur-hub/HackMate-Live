@@ -913,7 +913,7 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
   Le prove da 25 minuti arrivano appena a quel punto: per vederlo servono almeno 30 minuti.
 - **Cambio di versione pronto sul ramo `anathema/0.1.0`** (`5fa535c`, con dentro `prossima-versione` fino a `53a5f0b`):
   `ANATHEMA_REV`, i `copia_da`, il README e l'avviso nella guida (protezioni e permessi della privacy di macOS 27 non valgono
-  ancora). I flussi di ricerca con `ANATHEMA_TAG_REV` restano alla beta1. ISO di prova: `build-iso` `51285377872`, in corso.
+  ancora). I flussi di ricerca con `ANATHEMA_TAG_REV` restano alla beta1. ISO di prova: `build-iso` `51285377872`, riuscita (558 test, 16 saltati), mai avviata su un PC.
   **Non ancora unito** in `prossima-versione` né in `main`: finché non si unisce, le prove su `main` usano la beta1. Poi il
   proprietario mette la copia nuova su Drive/Oracle: con la ISO nuova la copia beta1 non viene più riconosciuta.
 - **Dal loro `main` (non ancora pubblicato, `2b8bd0ee`)** idee per i nostri driver:
