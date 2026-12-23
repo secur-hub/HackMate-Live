@@ -256,7 +256,7 @@ jobs:
           # righe «HMLGL[PID passo] ...» (il numero del processo c'è da 3f2ba1f)
           ctx=$(grep -aE "HMLGL\[([0-9]+ )?core-acc\] contesto: renderer attuale $id" serial.log | head -1 || true)
           ver=$(grep -aE "HMLGL\[([0-9]+ )?core-acc\] GL_VERSION" serial.log | head -1 | sed 's/^.*GL_VERSION: //' || true)
-          echo "== ESITO: renderer $id accelerato visto $acc volte; contesto core accelerato: ${ctx:+sì}${ctx:-no}; GL_VERSION: ${ver:-nessuna}"
+          echo "== ESITO: renderer $id accelerato visto $acc volte; contesto core accelerato: $([ -n "$ctx" ] && echo sì || echo no); GL_VERSION: ${ver:-nessuna}"
           if [ "$acc" -gt 0 ] && [ -n "$ctx" ]; then
             echo "::notice::OpenGL accelerato Intel dalla strada della live: renderer $id, contesto core creato, $ver"
           else
