@@ -620,6 +620,11 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
 | `51254540884` (A10, stesso ramo; rilancio da `51254480269` e `51254511901`, macchine Intel) | `metal=si-servizio` (`si` + lanciatore al posto di `MTLCompilerService`, ambiente nell'Info.plist del servizio, `anx_dyld_flags=255`) | **il servizio parte e risponde**: lanciatore eseguito (processi 135 e 328, padre launchd), pipeline di disegno 5 riuscite a 30 s, 1 in corso fino a ~100 s, poi 6/0/0; **l'ambiente dell'Info.plist NON arriva** (il servizio riceve solo `XPC_SERVICE_NAME`); con `anx_dyld_flags=255` **l'adattatore si carica nell'originale** (`metodi aggiunti` 10 + 2, nome del programma «MTLCompilerService.originale», per questo il modo «compilatore» non si è acceso); commit 1, **stesso crash in `prepare_layers_roi`** (WindowServer 103), rcs 12/516, bcs 7/122; schermo 0% |
 | `51267081388` (A10, stesso ramo) | `metal=si-servizio` con il nome del servizio corretto (pile del servizio a 15/40/90/200/400 s) e righe `m27aot-crash` nel rapporto | **adattatore e traccia dentro il servizio** (processi 157 e 324, «MTLCompilerService.originale»): caricati `MTLCompiler`, `GPUCompiler`, `libLLVM`, plugin e `libigc` (`dlopen` riusciti), «Compilation BEGIN»/«Compilation SUCCESS»; **a 15 e a 40 s dall'avvio il servizio sta compilando in `libigc`** (LLVM `ScalarEvolution`, poi vISA `preRA_Scheduler`/`PointsToAnalysis`), nessun segnale né errore; pipeline in WindowServer 5/0/1 da 50 a 60 s, 6/0/0 a 110 s. **Crash di WindowServer: `m27aot-crash[CursorAsset:103 uid 0] SIGSEGV(11) pc c+1122bfaf addr 0`**: puntatore nullo in `prepare_layers_roi`+0x125, non pila esaurita. Commit 1; rcs 15/1092, bcs 8/248; schermo 0% |
 | `51267099977` (A10, stesso ramo) | `metal=si-con-fix65` (toglie solo fix39, tiene le variabili `CA_*`) | **nessun crash di WindowServer** (un solo processo, 104, per 25 min; in crash solo `mds`); pipeline 6/0/0; commit Metal sempre 1; **il motore 3D lavora fino alla fine: rcs 56/7440, bcs 177/3986**; schermo **100%**, 3 cambi: come `diagnosi`. Le chiamate al client `IntelAccelerator` tipo 2 (selettore 0xff) crescono per tutta la prova |
+| `51284053822` (A13, ramo `prova/a13` = lavoro + motore 3D di D, `traccia=gt`) | `metal=si-ca`, `hml_ca=DIRTY_REGIONS hml_roi=1` (tiene solo `CA_DISABLE_DIRTY_REGIONS`) | **WindowServer cade lo stesso** (`prepare_layers_roi`+0x125, indirizzo 0x40); rcs 16/1368, bcs 8/248; schermo 0%. Analisi della funzione: legge `[rax + rdx*8]` con `rax` = `Renderer`→+0x8→+0x248 nullo (sotto) |
+| `51284073957` (A13, stesso ramo) | `si-ca`, `hml_ca=OCCLUSION_CULLING` (solo `CA_DISABLE_OCCLUSION_CULLING`) | **nessun crash** (un solo WindowServer per 25 min), pipeline 6/0/0, commit Metal 1; rcs 97/10424, bcs 228/5708; schermo 100%: **è questa la variabile che evita il crash** |
+| `51278869926` (A13, stesso ramo) | `si-ca`, `hml_ca=tutte hml_comp=1` (come `si-con-fix65` + traccia della composizione) | nessun crash di WindowServer; rcs 78/8844, bcs 210/4826; schermo 100%; **panic del kernel a ~20 min** «EL[0] was invalidated!!» (`IGHardwareCommandStreamer.cpp:64`, per D). Client dell'acceleratore per classe, chiamanti con le pile: Core Animation disegna in software (`SWContext`), un solo command buffer Metal (una cattura di SkyLight) |
+| `51278885737` (A13, stesso ramo) | `si-ca`, `hml_ca=nessuna hml_comp=1` (come `si` + traccia) | come `si`: crash in `prepare_layers_roi` a ~150-180 s (registri: rax=0, rdx=0, rdi=0), rcs 12/516, bcs 7/122, schermo 0%; Core Animation usa `MetalContext` e cade al primo disegno, prima di qualunque commit |
+| `51289527133` (A13, stesso ramo) | `si-ca`, `hml_ca=tutte hml_comp=1`, adattatore che riapre la console | traccia fino a 1200 s (prima si fermava a 120-180 s); nessun crash, rcs 82/8856, bcs 210/4910, schermo 100%; commit Metal 1 per tutta la prova; tipo 2 selettore 0x101 (`MPHWSync`) ~4 al secondo, `IOSurfaceClientLock/Unlock` ~40 al secondo |
 
 Conclusione per ora: il driver Metal ricostruito si carica e, con il simulatore corretto, **Metal di macOS 27 accetta la
 scheda**. Il rifiuto di prima veniva da un campo a zero nelle capacità della scheda. Ora si ferma al compilatore degli
@@ -851,6 +856,75 @@ Prossimi passi (A10):
 - `si-servizio` resta utile per guardare dentro `MTLCompilerService`; `anx_dyld_flags=255` vale solo per le prove. Per
   compilare meno a lungo si potrebbe dare alla macchina virtuale più di una CPU (`cpus=1` negli argomenti di avvio della
   copia: non è nostro, da chiedere a chi tiene la chiavetta).
+
+**Variabili `CA_*` e percorso della composizione in `metal=si` (A13, 23/12; run nella tabella sopra):**
+- valore nuovo `metal=si-ca` (passo Metal di `prova-igpu-macos.yml`): come `si` (toglie fix39 e fix65), ma tiene le variabili
+  `CA_*` di fix65 scritte nell'input `argomenti` come `hml_ca=NOME,NOME` (nome intero o la sua fine, `tutte`, `nessuna`);
+  `hml_comp=1` accende la traccia della composizione (`HML_METAL_COMPOSIZIONE=1`), `hml_roi=1` l'analisi del crash in
+  QuartzCore (`metal-roi.py`). Questi pezzi si tolgono dagli argomenti di avvio ma passano nel rilancio su un'altra macchina
+  (nessun input nuovo: restano 17 su 25). In `si-ca` lo stderr di WindowServer va sulla console: m27aot vi scrive i registri
+  del processore quando un programma cade. `metal-installa.py --tieni-ca`. Gli altri valori hanno lo stesso disco di prima;
+- **la variabile che evita il crash è `CA_DISABLE_OCCLUSION_CULLING`**: tenendo solo lei (`51284073957`) WindowServer non
+  cade in 25 minuti (un solo processo), rcs 97/10424, bcs 228/5708, schermo 100%, come `si-con-fix65`. **Con solo
+  `CA_DISABLE_DIRTY_REGIONS` (`51284053822`) cade lo stesso** (stesso punto, indirizzo 0x40), rcs 16/1368, bcs 8/248, schermo
+  0%. Con tutte (`51278869926`, `51289527133`) nessun crash; con nessuna (`51278885737`) crash come `si`;
+- **perché `prepare_layers_roi` legge un puntatore nullo** (`metal-roi.py` sulla cache x86_64 di macOS 27 della copia, solo
+  distanze e nomi; registri dallo stderr di WindowServer): l'istruzione a +0x125 legge 8 byte da `[rax + rdx*8]` (un elemento
+  di un vettore); `rax` viene da `[rcx + 0x248]`, `rcx` da `[r12 + 0x8]` e `r12` è il primo argomento (`Renderer&`): cioè
+  `renderer->(+0x8)` (il contesto di disegno) `->(+0x248)` è un vettore **mai creato (nullo)**, letto all'indice `rdx` (0 in
+  `51278885737`: rax=0, rdx=0; 8 in `51284053822`: indirizzo 0x40). Poco prima la funzione controlla un bit del contesto
+  (`[rcx+0x56b] & 4`), che `rdx` non sia zero e lo confronta con un limite: il conteggio dice che il vettore ha elementi ma il
+  vettore non c'è. Il contesto in quel momento è `CA::OGL::MetalContext` (vedi sotto): con l'occlusione attiva Core Animation
+  passa da questo calcolo delle regioni per strato e trova una tabella del contesto Metal che il nostro driver (o la sua
+  mancanza di qualche capacità) non ha fatto riempire. Il nome della tabella non si vede (funzioni interne di QuartzCore senza
+  nome esportato);
+- **chi sono i client dell'acceleratore** (dal registro di IOKit, a 60 s; `IOObjectGetClass` sulla connessione non funziona,
+  0xe00002c2): tipo 2 = `IGAccel2DContext`, tipo 4 = `IOAccelDisplayPipeUserClient2`, tipo 5 = `IGAccelDevice`; il 6 (aperto da
+  `IOAccelSharedCreate`) e l'8 (da `IOAccelCommandQueueCreateWithQoS`) sono con ogni probabilità `IGAccelSharedUserClient` e
+  `IGAccelCommandQueue`, le classi che si vedono per `SecurityAgent`, che apre anche due code di comandi Metal sue;
+- **il «selettore 0xff» del tipo 2 sono i metodi propri di `IGAccel2DContext`** (0x100 e oltre), usati dal plugin
+  `IOAccelerator2D` che CoreDisplay carica per il suo motore di copia (`IOPSAllocateBlitEngine`): 0x100 = `SetSurface`
+  all'avvio (13 volte), 0x102 = la copia `IOFBBlitSurfaceCopy` (1 volta, all'avvio, rifiutata), **0x101 = `MPHWSync`**, chiamato
+  da `CGXReleaseDisplayDeviceSurface` ← `CDDisplay::present_update` a ogni aggiornamento dello schermo: circa 100-135 ogni
+  30 s per tutta la prova (3837 in 20 min). Non è un invio di comandi Metal né del vecchio GL: è l'attesa che il motore di
+  copia 2D abbia finito, prima che CoreDisplay riprenda la superficie dello schermo;
+- **WindowServer non compone con Metal**, né con tutte le `CA_*` né senza: in tutte le prove fa **un solo command buffer
+  Metal** (a 40 s), che viene da `CaptureSurfaceMetal::Populate` → `WSRedrawWindowsToDestinationAndRegion` →
+  `CompositorMetal::composite` → `MetalContext::Flush` di SkyLight (una cattura dello schermo), sulla sua coda Metal
+  (`MTLIOAccelCommandQueue`, client tipo 8, creata da `MetalContext::InitCommandQueue` di `CompositorMetal::new_compositor`;
+  `submitCommandBuffers:count:` → `IOAccelCommandQueueSubmitCommandBuffers`, selettore 1, una volta). Dopo, i metodi dei
+  command buffer e degli encoder del driver e delle code di Metal (639 metodi contati in 21 classi: `MTLIGAccel*`, `MTLIOAccelCommand*`,
+  `_MTLCommand*`) non sono più chiamati: dopo 60 s solo domande al dispositivo per le compilazioni delle pipeline (fino a ~120
+  s), poi 0 chiamate ogni 30 s (righe visibili: 150 s e da 630 a 1200 s). Con le `CA_*` il server di Core Animation disegna **in software** (`CA::OGL::SWContext::draw_elements`
+  dentro `render_layers`/`ImagingNode::render`, con `IOSurfaceClientLock`/`Unlock` ~40 volte al secondo: 42359 in 20 min),
+  poi CoreDisplay presenta con `present_update` e la sincronizzazione 2D (0x101). Senza le `CA_*` (`51278885737`) Core
+  Animation usa `CA::OGL::MetalContext` (`copy_image_to_texture`, `bind_image`, `create_pipeline_state`) ma cade nel primo
+  disegno, prima di qualunque commit;
+- quindi il lavoro dei motori rcs/bcs che il simulatore vede in `si-con-fix65` **non sono command buffer Metal di
+  WindowServer**: con ogni probabilità sono le code Metal di altri processi (`SecurityAgent`, `loginwindow`, che disegnano le
+  loro finestre con Metal: `IGAccelCommandQueue`) e le sincronizzazioni del contesto 2D. Non verificato con certezza: la traccia
+  gira solo in WindowServer;
+- **difetto della traccia trovato e corretto:** dopo 2-3 minuti la console viene revocata (cambio di sessione) e da lì le righe
+  dell'adattatore non arrivavano più al registro seriale (per questo tutte le tracce di A4 e A10 finivano a 120-180 s). Ora
+  l'adattatore riapre la console (come fa m27aot): in `51289527133` la traccia arriva a 1200 s;
+- nel simulatore: in `51278869926` **panic del kernel a ~20 min**: `"EL[0] was invalidated!!" @IGHardwareCommandStreamer.cpp:64`
+  (dall'interrupt del framebuffer, processo `SecurityAgent`): una lista di esecuzione (execlist) che il driver trova
+  invalidata; non ripetuto nelle altre tre prove lunghe. **Per D.**
+- **più CPU (`cpus=1`):** con l'input `argomenti` no. Gli argomenti in più si aggiungono **dopo** quelli di `xargs.txt` e il
+  kernel prende la **prima** occorrenza (`PE_parse_boot_argn` di XNU esce al primo nome trovato), quindi `cpus=4` aggiunto non
+  conta; in più QEMU parte con `-smp 1` (passo «macOS 27 con la finta...», non del passo Metal) e `cpu_qemu` cambia solo `-cpu`.
+  Servirebbero: togliere `cpus=1` da `xargs.txt` in `chiavetta-intel.sh` (per esempio con un `HML_CPUS`) e `-smp N` nel passo
+  di QEMU. Nella documentazione di Anathema beta1 (`PROGRESS.md`): con `-smp 2`/`-smp 4` il desktop arriva, ma un avvio su tre
+  con `-smp 4` si è fermato con «IPI timeout»; per questo le loro chiavette tengono `cpus=1`. Nessuna prova fatta.
+
+Prossimi passi (A13):
+- `metal=si` con la sola `CA_DISABLE_OCCLUSION_CULLING` è il primo WindowServer stabile senza fix39 (si può proporre come
+  fix65 ridotta), **ma non compone con Metal**: Core Animation disegna in software. Per avere Metal davvero bisogna togliere
+  anche quella variabile e capire quale tabella del `MetalContext` resta vuota: guardare le funzioni chiamate dalla funzione
+  (per esempio quelle che riempiono `+0x248` nel costruttore del contesto) e le capacità chieste al dispositivo
+  (`MTLIGAccelDevice`, `featureProfile`, `supportsFamily:`) prima del crash;
+- contare le code Metal degli altri processi (`SecurityAgent`, `loginwindow`): l'adattatore entra solo in WindowServer;
+- per D: il panic «EL[0] was invalidated».
 
 **HD 530 (skl, 1912) con il simulatore corretto (A3, 23/12):**
 - **Driver Metal:** Tahoe 26.7.3 non ha più i driver Skylake. Elenco dalla run `51204597941` (solo nomi): pacchetti
