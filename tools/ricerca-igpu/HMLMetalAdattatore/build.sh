@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")"
 out=${1:-.}
 mkdir -p "$out"
-clang -target x86_64-apple-macos13 -O2 -fPIC -fno-stack-protector -ffreestanding -c adattatore.c -o "$out/adattatore.o"
+clang -target x86_64-apple-macos13 -O2 -fPIC -fno-stack-protector -ffreestanding -fblocks -c adattatore.c -o "$out/adattatore.o"
 # Si collega a libSystem e libobjc tramite due descrizioni testuali (stub/*.tbd) con i soli simboli usati: nessun
 # file Apple serve per costruirlo.
 lld -flavor darwin -arch x86_64 -dylib -platform_version macos 13.0 13.0 \

@@ -15,6 +15,7 @@ typedef __UINT32_TYPE__ uint32_t;
 typedef __INTPTR_TYPE__ intptr_t;
 typedef __PTRDIFF_TYPE__ ptrdiff_t;
 typedef __SIZE_TYPE__ size_t;
+typedef __UINTPTR_TYPE__ uintptr_t_;
 extern size_t strlen(const char *);
 extern char *strstr(const char *, const char *);
 extern void *memcpy(void *, const void *, size_t);
@@ -313,17 +314,27 @@ static void byte_esa(const char *cosa, const void *p, size_t n)
 	scrivi("      ", riga, "");
 }
 
+/* traccia leggera per tutta la vita del processo (HML_METAL_TRACCIA): definita più sotto */
+static int traccia;
+static void tr_apertura(unsigned int servizio, unsigned int tipo, unsigned int conn, kern_return_t kr);
+static int tr_entra(unsigned int conn, unsigned int sel, int async);
+static void tr_esce(int k, unsigned int sel, kern_return_t kr);
+
 static kern_return_t my_IOServiceOpen(unsigned int s, unsigned int t, unsigned int tipo, unsigned int *c)
 {
 	kern_return_t kr = IOServiceOpen(s, t, tipo, c);
 	nota("IOServiceOpen tipo", tipo, c ? *c : 0, kr);
+	if (traccia)
+		tr_apertura(s, tipo, c && kr == 0 ? *c : 0, kr);
 	return kr;
 }
 static kern_return_t my_IOConnectCallMethod(unsigned int c, unsigned int sel, const uint64_t *in, unsigned int nin,
 					    const void *ins, size_t nins, uint64_t *out, unsigned int *nout, void *outs,
 					    size_t *nouts)
 {
+	int k = traccia ? tr_entra(c, sel, 0) : -1;
 	kern_return_t kr = IOConnectCallMethod(c, sel, in, nin, ins, nins, out, nout, outs, nouts);
+	tr_esce(k, sel, kr);
 	nota("CallMethod selettore", sel, nins, kr);
 	byte_esa("    entrata scalari ", in, nin * 8);
 	byte_esa("    entrata struttura ", ins, nins);
@@ -334,7 +345,9 @@ static kern_return_t my_IOConnectCallMethod(unsigned int c, unsigned int sel, co
 static kern_return_t my_IOConnectCallScalarMethod(unsigned int c, unsigned int sel, const uint64_t *in, unsigned int nin,
 						  uint64_t *out, unsigned int *nout)
 {
+	int k = traccia ? tr_entra(c, sel, 0) : -1;
 	kern_return_t kr = IOConnectCallScalarMethod(c, sel, in, nin, out, nout);
+	tr_esce(k, sel, kr);
 	nota("CallScalarMethod selettore", sel, nin, kr);
 	byte_esa("    entrata scalari ", in, nin * 8);
 	byte_esa("    uscita scalari ", out, nout ? *nout * 8 : 0);
@@ -343,7 +356,9 @@ static kern_return_t my_IOConnectCallScalarMethod(unsigned int c, unsigned int s
 static kern_return_t my_IOConnectCallStructMethod(unsigned int c, unsigned int sel, const void *ins, size_t nins, void *outs,
 						  size_t *nouts)
 {
+	int k = traccia ? tr_entra(c, sel, 0) : -1;
 	kern_return_t kr = IOConnectCallStructMethod(c, sel, ins, nins, outs, nouts);
+	tr_esce(k, sel, kr);
 	nota("CallStructMethod selettore", sel, nins, kr);
 	byte_esa("    entrata struttura ", ins, nins);
 	byte_esa("    uscita struttura ", outs, nouts ? *nouts : 0);
@@ -632,6 +647,607 @@ static int my_os_variant_allows_internal_security_policies(const char *sub)
 	return variante("os_variant_allows_internal_security_policies ", sub, os_variant_allows_internal_security_policies(sub));
 }
 
+/* ---- Traccia leggera (HML_METAL_TRACCIA=1: solo questa; =2: anche la diagnosi) -------------------------------
+ * Per tutta la vita del processo, a basso volume, sulla console con righe «traccia ...»:
+ *  - ogni IOServiceOpen (classe del servizio, tipo del client, esito) e IOServiceClose;
+ *  - le chiamate IOConnectCall*Method contate per client (classe e tipo) e selettore, ogni 30 s le nuove;
+ *    ogni 10 s le chiamate ancora in corso (un thread fermo nel kernel);
+ *  - IOConnectMapMemory64 e IOConnectSetNotificationPort (le prime righe);
+ *  - i command buffer di Metal: commit, programmati, finiti, in attesa, waitUntil*, eventi; ogni 10 s una riga.
+ * Nessuna creazione di dispositivi a mano. */
+extern Class class_getSuperclass(Class);
+extern const char *class_getName(Class);
+extern int getpid(void);
+extern kern_return_t IOObjectGetClass(unsigned int, char *);
+extern kern_return_t IOServiceClose(unsigned int);
+extern kern_return_t IOConnectCallAsyncMethod(unsigned int, unsigned int, unsigned int, uint64_t *, unsigned int,
+					      const uint64_t *, unsigned int, const void *, size_t, uint64_t *, unsigned int *,
+					      void *, size_t *);
+extern kern_return_t IOConnectCallAsyncScalarMethod(unsigned int, unsigned int, unsigned int, uint64_t *, unsigned int,
+						    const uint64_t *, unsigned int, uint64_t *, unsigned int *);
+extern kern_return_t IOConnectCallAsyncStructMethod(unsigned int, unsigned int, unsigned int, uint64_t *, unsigned int,
+						    const void *, size_t, void *, size_t *);
+extern kern_return_t IOConnectMapMemory64(unsigned int, unsigned int, unsigned int, uint64_t *, uint64_t *, unsigned int);
+extern kern_return_t IOConnectSetNotificationPort(unsigned int, unsigned int, unsigned int, uintptr_t_);
+
+static volatile unsigned secondi; /* contati dal thread della traccia */
+
+/* una riga che si allunga a pezzi */
+typedef struct { char b[440]; unsigned n; } linea;
+static void ag(linea *l, const char *t)
+{
+	for (; t && *t && l->n < sizeof l->b - 1; t++) l->b[l->n++] = *t;
+	l->b[l->n] = 0;
+}
+static void agn(linea *l, uint64_t v)
+{
+	char buf[24], *p = buf + 23;
+	*p = 0;
+	do { *--p = (char)('0' + v % 10); v /= 10; } while (v);
+	ag(l, p);
+}
+static void agx(linea *l, uint64_t v)
+{
+	char buf[20];
+	ag(l, esa(v, buf));
+}
+static void manda(linea *l)
+{
+	scrivi("traccia ", l->b, "");
+	l->n = 0;
+	l->b[0] = 0;
+}
+
+static volatile int chiave_tr;
+static void blocca(volatile int *c) { while (__atomic_exchange_n(c, 1, __ATOMIC_ACQUIRE)) ; }
+static void sblocca(volatile int *c) { __atomic_store_n(c, 0, __ATOMIC_RELEASE); }
+
+/* tipi di client: classe del servizio + tipo */
+#define TIPI 24
+#define NSEL 64
+static struct {
+	char classe[48];
+	unsigned tipo, aperti, chiusi;
+	unsigned chiamate[NSEL], errori[NSEL], in_corso[NSEL], async[NSEL], dette[NSEL];
+	int ultimo_errore[NSEL];
+} tipi[TIPI];
+static int n_tipi;
+#define CONN 256
+static struct { unsigned conn; int tipo; } conns[CONN];
+static unsigned righe_aperture, righe_mappe, righe_notifiche, chiamate_ignote;
+
+static int tipo_di(const char *classe, unsigned tipo)
+{
+	for (int i = 0; i < n_tipi; i++)
+		if (tipi[i].tipo == tipo && nome_uguale(tipi[i].classe, classe))
+			return i;
+	if (n_tipi >= TIPI)
+		return TIPI - 1;
+	int i = n_tipi;
+	size_t j = 0;
+	for (; classe[j] && j < sizeof tipi[i].classe - 1; j++) tipi[i].classe[j] = classe[j];
+	tipi[i].classe[j] = 0;
+	tipi[i].tipo = tipo;
+	n_tipi++;
+	return i;
+}
+
+static void tr_apertura(unsigned int servizio, unsigned int tipo, unsigned int conn, kern_return_t kr)
+{
+	char classe[128];
+	classe[0] = 0;
+	if (IOObjectGetClass(servizio, classe) != 0)
+		classe[0] = '?', classe[1] = 0;
+	blocca(&chiave_tr);
+	int k = tipo_di(classe, tipo);
+	tipi[k].aperti++;
+	if (conn && kr == 0) {
+		int libero = -1;
+		for (int i = 0; i < CONN; i++) {
+			if (conns[i].conn == conn) { libero = i; break; }
+			if (libero < 0 && !conns[i].conn) libero = i;
+		}
+		if (libero >= 0) {
+			conns[libero].tipo = k;
+			__atomic_store_n(&conns[libero].conn, conn, __ATOMIC_RELEASE);
+		}
+	}
+	unsigned r = righe_aperture++;
+	sblocca(&chiave_tr);
+	if (r < 80) {
+		linea l; l.n = 0; l.b[0] = 0;
+		ag(&l, "IOServiceOpen ");
+		ag(&l, classe);
+		ag(&l, " tipo ");
+		agn(&l, tipo);
+		ag(&l, " -> ");
+		agx(&l, (uint64_t)(unsigned)kr);
+		ag(&l, " connessione ");
+		agx(&l, conn);
+		ag(&l, " a ");
+		agn(&l, secondi);
+		ag(&l, " s");
+		manda(&l);
+	}
+}
+static int tr_tipo(unsigned int conn)
+{
+	for (int i = 0; i < CONN; i++)
+		if (__atomic_load_n(&conns[i].conn, __ATOMIC_ACQUIRE) == conn)
+			return conns[i].tipo;
+	return -1;
+}
+static int tr_entra(unsigned int conn, unsigned int sel, int async)
+{
+	int k = tr_tipo(conn);
+	if (k < 0) {
+		__atomic_fetch_add(&chiamate_ignote, 1, __ATOMIC_RELAXED);
+		return -1;
+	}
+	unsigned s = sel < NSEL ? sel : NSEL - 1;
+	__atomic_fetch_add(&tipi[k].chiamate[s], 1, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&tipi[k].in_corso[s], 1, __ATOMIC_RELAXED);
+	if (async)
+		__atomic_fetch_add(&tipi[k].async[s], 1, __ATOMIC_RELAXED);
+	return k;
+}
+static void tr_esce(int k, unsigned int sel, kern_return_t kr)
+{
+	if (k < 0)
+		return;
+	unsigned s = sel < NSEL ? sel : NSEL - 1;
+	__atomic_fetch_sub(&tipi[k].in_corso[s], 1, __ATOMIC_RELAXED);
+	if (kr) {
+		__atomic_fetch_add(&tipi[k].errori[s], 1, __ATOMIC_RELAXED);
+		tipi[k].ultimo_errore[s] = kr;
+	}
+}
+
+static kern_return_t my_IOServiceClose(unsigned int c)
+{
+	if (traccia) {
+		int k = tr_tipo(c);
+		if (k >= 0) {
+			__atomic_fetch_add(&tipi[k].chiusi, 1, __ATOMIC_RELAXED);
+			for (int i = 0; i < CONN; i++)
+				if (conns[i].conn == c)
+					__atomic_store_n(&conns[i].conn, 0, __ATOMIC_RELEASE);
+		}
+	}
+	return IOServiceClose(c);
+}
+static kern_return_t my_IOConnectCallAsyncMethod(unsigned int c, unsigned int sel, unsigned int porta, uint64_t *ref,
+						 unsigned int nref, const uint64_t *in, unsigned int nin, const void *ins,
+						 size_t nins, uint64_t *out, unsigned int *nout, void *outs, size_t *nouts)
+{
+	int k = traccia ? tr_entra(c, sel, 1) : -1;
+	kern_return_t kr = IOConnectCallAsyncMethod(c, sel, porta, ref, nref, in, nin, ins, nins, out, nout, outs, nouts);
+	tr_esce(k, sel, kr);
+	return kr;
+}
+static kern_return_t my_IOConnectCallAsyncScalarMethod(unsigned int c, unsigned int sel, unsigned int porta, uint64_t *ref,
+						       unsigned int nref, const uint64_t *in, unsigned int nin, uint64_t *out,
+						       unsigned int *nout)
+{
+	int k = traccia ? tr_entra(c, sel, 1) : -1;
+	kern_return_t kr = IOConnectCallAsyncScalarMethod(c, sel, porta, ref, nref, in, nin, out, nout);
+	tr_esce(k, sel, kr);
+	return kr;
+}
+static kern_return_t my_IOConnectCallAsyncStructMethod(unsigned int c, unsigned int sel, unsigned int porta, uint64_t *ref,
+						       unsigned int nref, const void *ins, size_t nins, void *outs, size_t *nouts)
+{
+	int k = traccia ? tr_entra(c, sel, 1) : -1;
+	kern_return_t kr = IOConnectCallAsyncStructMethod(c, sel, porta, ref, nref, ins, nins, outs, nouts);
+	tr_esce(k, sel, kr);
+	return kr;
+}
+static void riga_client(const char *cosa, unsigned int c, uint64_t a, uint64_t b, kern_return_t kr)
+{
+	int k = tr_tipo(c);
+	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, cosa);
+	ag(&l, k >= 0 ? tipi[k].classe : "?");
+	ag(&l, " tipo ");
+	agn(&l, k >= 0 ? tipi[k].tipo : 0);
+	ag(&l, ": ");
+	agx(&l, a);
+	ag(&l, " ");
+	agx(&l, b);
+	ag(&l, " -> ");
+	agx(&l, (uint64_t)(unsigned)kr);
+	manda(&l);
+}
+static kern_return_t my_IOConnectMapMemory64(unsigned int c, unsigned int tipo, unsigned int task, uint64_t *ind,
+					     uint64_t *dim, unsigned int op)
+{
+	kern_return_t kr = IOConnectMapMemory64(c, tipo, task, ind, dim, op);
+	if (traccia && __atomic_fetch_add(&righe_mappe, 1, __ATOMIC_RELAXED) < 40)
+		riga_client("IOConnectMapMemory64 ", c, tipo, dim ? *dim : 0, kr);
+	return kr;
+}
+static kern_return_t my_IOConnectSetNotificationPort(unsigned int c, unsigned int tipo, unsigned int porta, uintptr_t_ ref)
+{
+	kern_return_t kr = IOConnectSetNotificationPort(c, tipo, porta, ref);
+	if (traccia && __atomic_fetch_add(&righe_notifiche, 1, __ATOMIC_RELAXED) < 40)
+		riga_client("IOConnectSetNotificationPort ", c, tipo, porta, kr);
+	return kr;
+}
+
+/* ---- command buffer di Metal ---- */
+static unsigned cb_mandati, cb_programmati, cb_finiti, cb_errori, cb_attese, cb_attese_in_corso, cb_fuori;
+static unsigned ev_segnali, ev_attese;
+static uint64_t ev_ultimo_segnale, ev_ultima_attesa;
+#define VOLO 512
+static struct { id cb; unsigned quando, numero; } volo[VOLO];
+static volatile int chiave_volo;
+
+/* chiamate annidate (la classe figlia che chiama quella madre): si conta solo la più esterna */
+#define DENTRO 32
+static struct { id obj; int cosa; } dentro[DENTRO];
+static volatile int chiave_dentro;
+static int entra_ogg(id o, int cosa)
+{
+	int esterna = 1, libero = -1;
+	blocca(&chiave_dentro);
+	for (int i = 0; i < DENTRO; i++) {
+		if (dentro[i].obj == o && dentro[i].cosa == cosa) { esterna = 0; break; }
+		if (libero < 0 && !dentro[i].obj) libero = i;
+	}
+	if (esterna && libero >= 0)
+		dentro[libero].obj = o, dentro[libero].cosa = cosa;
+	sblocca(&chiave_dentro);
+	return esterna;
+}
+static void esci_ogg(id o, int cosa)
+{
+	blocca(&chiave_dentro);
+	for (int i = 0; i < DENTRO; i++)
+		if (dentro[i].obj == o && dentro[i].cosa == cosa) { dentro[i].obj = 0; break; }
+	sblocca(&chiave_dentro);
+}
+
+static void cb_finito(id cb)
+{
+	__atomic_fetch_add(&cb_finiti, 1, __ATOMIC_RELAXED);
+	unsigned long st = ((msgul)objc_msgSend)(cb, sel_registerName("status"));
+	if (st == 5)
+		__atomic_fetch_add(&cb_errori, 1, __ATOMIC_RELAXED);
+	int trovato = 0;
+	blocca(&chiave_volo);
+	for (int i = 0; i < VOLO; i++)
+		if (volo[i].cb == cb) { volo[i].cb = 0; trovato = 1; break; }
+	sblocca(&chiave_volo);
+	if (trovato)
+		((msg0)objc_msgSend)(cb, sel_registerName("release"));
+	static unsigned errori_detti;
+	if (st == 5 && errori_detti++ < 10) {
+		id e = ((msg0)objc_msgSend)(cb, sel_registerName("error"));
+		scrivi("traccia command buffer finito con errore: ", testo_ns(e), "");
+	}
+}
+static void cb_programmato(id cb)
+{
+	(void)cb;
+	__atomic_fetch_add(&cb_programmati, 1, __ATOMIC_RELAXED);
+}
+static void (^blocco_finito)(id) = ^(id cb) { cb_finito(cb); };
+static void (^blocco_programmato)(id) = ^(id cb) { cb_programmato(cb); };
+
+static void cb_prima_del_commit(id self)
+{
+	unsigned n = __atomic_add_fetch(&cb_mandati, 1, __ATOMIC_RELAXED);
+	((void (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("addScheduledHandler:"), (id)(void *)blocco_programmato);
+	((void (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("addCompletedHandler:"), (id)(void *)blocco_finito);
+	int posto = -1;
+	blocca(&chiave_volo);
+	for (int i = 0; i < VOLO; i++)
+		if (!volo[i].cb) { posto = i; volo[i].cb = self; volo[i].quando = secondi; volo[i].numero = n; break; }
+	sblocca(&chiave_volo);
+	if (posto >= 0)
+		((msg0)objc_msgSend)(self, sel_registerName("retain"));
+	else
+		__atomic_fetch_add(&cb_fuori, 1, __ATOMIC_RELAXED);
+}
+
+/* avvolgimenti per livello di classe: 0 = più vicina al driver */
+#define LIV 3
+static const char *const CLASSI_CB[LIV] = {"MTLIGAccelCommandBuffer", "MTLIOAccelCommandBuffer", "_MTLCommandBuffer"};
+enum { M_COMMIT, M_WAITC, M_WAITS, M_SEGNALE, M_ATTESA, M_N };
+static const char *const NOMI_M[M_N] = {"commit", "waitUntilCompleted", "waitUntilScheduled", "encodeSignalEvent:value:",
+					"encodeWaitForEvent:value:"};
+static IMP orig_m[M_N][LIV];
+static int agganciato[M_N][LIV];
+
+#define AVV0(m, i) \
+	static void m##_##i(id self, SEL s) \
+	{ \
+		int e = entra_ogg(self, m); \
+		if (e) m##_prima(self); \
+		((void (*)(id, SEL))orig_m[m][i])(self, s); \
+		if (e) { m##_dopo(self); esci_ogg(self, m); } \
+	}
+#define AVV2(m, i) \
+	static void m##_##i(id self, SEL s, id ev, uint64_t v) \
+	{ \
+		int e = entra_ogg(self, m); \
+		if (e) m##_prima(self, ev, v); \
+		((void (*)(id, SEL, id, uint64_t))orig_m[m][i])(self, s, ev, v); \
+		if (e) esci_ogg(self, m); \
+	}
+static void M_COMMIT_prima(id o) { cb_prima_del_commit(o); }
+static void M_COMMIT_dopo(id o) { (void)o; }
+static void M_WAITC_prima(id o) { (void)o; __atomic_fetch_add(&cb_attese, 1, __ATOMIC_RELAXED); __atomic_fetch_add(&cb_attese_in_corso, 1, __ATOMIC_RELAXED); }
+static void M_WAITC_dopo(id o) { (void)o; __atomic_fetch_sub(&cb_attese_in_corso, 1, __ATOMIC_RELAXED); }
+#define M_WAITS_prima M_WAITC_prima
+#define M_WAITS_dopo M_WAITC_dopo
+static void M_SEGNALE_prima(id o, id ev, uint64_t v) { (void)o; (void)ev; __atomic_fetch_add(&ev_segnali, 1, __ATOMIC_RELAXED); ev_ultimo_segnale = v; }
+static void M_ATTESA_prima(id o, id ev, uint64_t v) { (void)o; (void)ev; __atomic_fetch_add(&ev_attese, 1, __ATOMIC_RELAXED); ev_ultima_attesa = v; }
+AVV0(M_COMMIT, 0) AVV0(M_COMMIT, 1) AVV0(M_COMMIT, 2)
+AVV0(M_WAITC, 0) AVV0(M_WAITC, 1) AVV0(M_WAITC, 2)
+AVV0(M_WAITS, 0) AVV0(M_WAITS, 1) AVV0(M_WAITS, 2)
+AVV2(M_SEGNALE, 0) AVV2(M_SEGNALE, 1) AVV2(M_SEGNALE, 2)
+AVV2(M_ATTESA, 0) AVV2(M_ATTESA, 1) AVV2(M_ATTESA, 2)
+static const IMP NUOVE_M[M_N][LIV] = {
+	{(IMP)M_COMMIT_0, (IMP)M_COMMIT_1, (IMP)M_COMMIT_2},
+	{(IMP)M_WAITC_0, (IMP)M_WAITC_1, (IMP)M_WAITC_2},
+	{(IMP)M_WAITS_0, (IMP)M_WAITS_1, (IMP)M_WAITS_2},
+	{(IMP)M_SEGNALE_0, (IMP)M_SEGNALE_1, (IMP)M_SEGNALE_2},
+	{(IMP)M_ATTESA_0, (IMP)M_ATTESA_1, (IMP)M_ATTESA_2},
+};
+static int nostra(IMP imp)
+{
+	for (int m = 0; m < M_N; m++)
+		for (int i = 0; i < LIV; i++)
+			if (NUOVE_M[m][i] == imp)
+				return 1;
+	return 0;
+}
+static volatile int chiave_aggancio;
+/* solo dal thread della traccia, mai dentro la callback di dyld (che tiene il suo lock) */
+static void aggancia_metal(void)
+{
+	static int fatti;
+	if (!traccia || fatti == M_N * LIV)
+		return;
+	blocca(&chiave_aggancio);
+	for (int i = 0; i < LIV; i++) {
+		Class c = objc_getClass(CLASSI_CB[i]);
+		if (!c)
+			continue;
+		for (int m = 0; m < M_N; m++) {
+			if (agganciato[m][i])
+				continue;
+			agganciato[m][i] = 1;
+			fatti++;
+			SEL s = sel_registerName(NOMI_M[m]);
+			void *met = class_getInstanceMethod(c, s);
+			if (!met)
+				continue;
+			IMP imp = method_getImplementation(met);
+			Class madre = class_getSuperclass(c);
+			void *mm = madre ? class_getInstanceMethod(madre, s) : 0;
+			if (nostra(imp) || (mm && method_getImplementation(mm) == imp))
+				continue; /* ereditato: lo avvolge il livello della classe madre */
+			orig_m[m][i] = imp;
+			method_setImplementation(met, NUOVE_M[m][i]);
+			linea l; l.n = 0; l.b[0] = 0;
+			ag(&l, "avvolto -[");
+			ag(&l, CLASSI_CB[i]);
+			ag(&l, " ");
+			ag(&l, NOMI_M[m]);
+			ag(&l, "] a ");
+			agn(&l, secondi);
+			ag(&l, " s");
+			manda(&l);
+		}
+	}
+	sblocca(&chiave_aggancio);
+}
+
+/* interi delle variabili d'istanza di un oggetto (per il command buffer più vecchio ancora in attesa) */
+extern Ivar *class_copyIvarList(Class, unsigned int *);
+extern const char *ivar_getName(Ivar);
+extern const char *ivar_getTypeEncoding(Ivar);
+extern void free(void *);
+static void interi_di(id o, const char *chi)
+{
+	for (Class c = object_getClass(o); c; c = class_getSuperclass(c)) {
+		unsigned n = 0;
+		Ivar *iv = class_copyIvarList(c, &n);
+		linea l; l.n = 0; l.b[0] = 0;
+		ag(&l, chi);
+		ag(&l, " ");
+		ag(&l, class_getName(c));
+		ag(&l, ":");
+		int scritti = 0;
+		for (unsigned i = 0; iv && i < n; i++) {
+			const char *t = ivar_getTypeEncoding(iv[i]);
+			if (!t || t[1])
+				continue;
+			uint64_t v;
+			char *p = (char *)o + ivar_getOffset(iv[i]);
+			switch (t[0]) {
+			case 'c': case 'C': case 'B': v = *(unsigned char *)p; break;
+			case 's': case 'S': v = *(unsigned short *)p; break;
+			case 'i': case 'I': v = *(unsigned int *)p; break;
+			case 'l': case 'L': case 'q': case 'Q': v = *(uint64_t *)p; break;
+			default: continue;
+			}
+			if (l.n > sizeof l.b - 60) { manda(&l); ag(&l, chi); ag(&l, "  ..."); }
+			ag(&l, " ");
+			ag(&l, ivar_getName(iv[i]));
+			ag(&l, "=");
+			agx(&l, v);
+			scritti++;
+		}
+		if (scritti)
+			manda(&l);
+		if (iv)
+			free(iv);
+		if (nome_uguale(class_getName(c), "NSObject"))
+			break;
+	}
+}
+
+static void riassunto_metal(int sempre)
+{
+	static unsigned ultimo_m, ultimo_f, ultimo_v;
+	static id ultimo_vecchio;
+	static int dumps;
+	unsigned m = cb_mandati, f = cb_finiti;
+	/* il più vecchio ancora in attesa */
+	id vecchio = 0;
+	unsigned quando = 0, numero_v = 0, in_volo = 0;
+	blocca(&chiave_volo);
+	for (int i = 0; i < VOLO; i++)
+		if (volo[i].cb) {
+			in_volo++;
+			if (!vecchio || volo[i].numero < numero_v)
+				vecchio = volo[i].cb, quando = volo[i].quando, numero_v = volo[i].numero;
+		}
+	if (vecchio)
+		((msg0)objc_msgSend)(vecchio, sel_registerName("retain"));
+	sblocca(&chiave_volo);
+	if (!sempre && m == ultimo_m && f == ultimo_f && in_volo == ultimo_v && !cb_attese_in_corso) {
+		if (vecchio)
+			((msg0)objc_msgSend)(vecchio, sel_registerName("release"));
+		return;
+	}
+	ultimo_m = m, ultimo_f = f, ultimo_v = in_volo;
+	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, "Metal a "); agn(&l, secondi);
+	ag(&l, " s: mandati "); agn(&l, m);
+	ag(&l, ", programmati "); agn(&l, cb_programmati);
+	ag(&l, ", finiti "); agn(&l, f);
+	ag(&l, " (errori "); agn(&l, cb_errori);
+	ag(&l, "), in attesa "); agn(&l, in_volo);
+	if (cb_fuori) { ag(&l, " (+"); agn(&l, cb_fuori); ag(&l, " fuori tabella)"); }
+	ag(&l, "; waitUntil* "); agn(&l, cb_attese);
+	ag(&l, " (in corso "); agn(&l, cb_attese_in_corso);
+	ag(&l, "); eventi: segnali "); agn(&l, ev_segnali);
+	ag(&l, " (ultimo "); agn(&l, ev_ultimo_segnale);
+	ag(&l, "), attese "); agn(&l, ev_attese);
+	ag(&l, " (ultima "); agn(&l, ev_ultima_attesa);
+	ag(&l, ")");
+	manda(&l);
+	if (vecchio) {
+		unsigned long st = ((msgul)objc_msgSend)(vecchio, sel_registerName("status"));
+		id et = ((msg0)objc_msgSend)(vecchio, sel_registerName("label"));
+		const char *t = et ? ((msgstr)objc_msgSend)(et, sel_registerName("UTF8String")) : 0;
+		ag(&l, "  il più vecchio in attesa: n. "); agn(&l, numero_v);
+		ag(&l, ", da "); agn(&l, secondi - quando);
+		ag(&l, " s, stato "); agn(&l, st);
+		ag(&l, ", classe "); ag(&l, class_getName(object_getClass(vecchio)));
+		ag(&l, ", etichetta "); ag(&l, t ? t : "(nessuna)");
+		manda(&l);
+		/* una volta per buffer (al massimo 4): i suoi interi e quelli della sua coda, se è fermo da 20 s */
+		if (vecchio != ultimo_vecchio && secondi - quando >= 20 && dumps < 4) {
+			ultimo_vecchio = vecchio;
+			dumps++;
+			interi_di(vecchio, "  buffer");
+			id coda = ((msg0)objc_msgSend)(vecchio, sel_registerName("commandQueue"));
+			if (coda)
+				interi_di(coda, "  coda");
+		}
+		((msg0)objc_msgSend)(vecchio, sel_registerName("release"));
+	}
+}
+
+static void riassunto_iokit(int ogni30)
+{
+	static unsigned visti[TIPI][NSEL];
+	for (int k = 0; k < n_tipi; k++) {
+		linea l; l.n = 0; l.b[0] = 0;
+		int nuovi = 0, corso = 0;
+		if (ogni30) {
+			ag(&l, "IOKit ");
+			ag(&l, tipi[k].classe);
+			ag(&l, " tipo ");
+			agn(&l, tipi[k].tipo);
+			ag(&l, " (aperti ");
+			agn(&l, tipi[k].aperti);
+			ag(&l, ", chiusi ");
+			agn(&l, tipi[k].chiusi);
+			ag(&l, ") selettore x nuove(totale):");
+			for (int s = 0; s < NSEL; s++) {
+				unsigned c = tipi[k].chiamate[s];
+				if (c == visti[k][s])
+					continue;
+				if (l.n > sizeof l.b - 40) { manda(&l); ag(&l, "  ..."); }
+				ag(&l, " ");
+				agx(&l, (uint64_t)s);
+				ag(&l, "x");
+				agn(&l, c - visti[k][s]);
+				ag(&l, "(");
+				agn(&l, c);
+				ag(&l, ")");
+				if (tipi[k].errori[s]) {
+					ag(&l, "[err ");
+					agn(&l, tipi[k].errori[s]);
+					ag(&l, " ");
+					agx(&l, (uint64_t)(unsigned)tipi[k].ultimo_errore[s]);
+					ag(&l, "]");
+				}
+				if (tipi[k].async[s]) {
+					ag(&l, "[async ");
+					agn(&l, tipi[k].async[s]);
+					ag(&l, "]");
+				}
+				visti[k][s] = c;
+				nuovi++;
+			}
+			if (nuovi)
+				manda(&l);
+			l.n = 0;
+		}
+		for (int s = 0; s < NSEL; s++)
+			if (tipi[k].in_corso[s]) {
+				if (!corso) {
+					ag(&l, "IOKit in corso adesso: ");
+					ag(&l, tipi[k].classe);
+					ag(&l, " tipo ");
+					agn(&l, tipi[k].tipo);
+					ag(&l, ":");
+				}
+				corso++;
+				ag(&l, " selettore ");
+				agx(&l, (uint64_t)s);
+				ag(&l, " x");
+				agn(&l, tipi[k].in_corso[s]);
+			}
+		if (corso)
+			manda(&l);
+	}
+	if (ogni30 && chiamate_ignote) {
+		linea l; l.n = 0; l.b[0] = 0;
+		ag(&l, "IOKit chiamate su connessioni non aperte qui: ");
+		agn(&l, chiamate_ignote);
+		manda(&l);
+	}
+}
+
+static void *filo_traccia(void *x)
+{
+	(void)x;
+	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, "attiva (processo ");
+	agn(&l, (uint64_t)getpid());
+	ag(&l, ")");
+	manda(&l);
+	for (;;) {
+		sleep(1);
+		secondi++;
+		if (secondi < 180 || secondi % 10 == 0)
+			aggancia_metal();
+		if (secondi % 10 == 0) {
+			riassunto_metal(secondi % 60 == 0);
+			riassunto_iokit(secondi % 30 == 0);
+		}
+	}
+	return 0;
+}
+
 #define INTERPONI(nuova, vecchia) \
 	__attribute__((used)) static const struct { const void *n, *v; } interponi_##vecchia \
 		__attribute__((section("__DATA,__interpose"))) = {(const void *)&nuova, (const void *)&vecchia};
@@ -662,6 +1278,12 @@ INTERPONI(my_abort_with_payload, abort_with_payload)
 INTERPONI(my_os_variant_has_internal_content, os_variant_has_internal_content)
 INTERPONI(my_os_variant_has_internal_diagnostics, os_variant_has_internal_diagnostics)
 INTERPONI(my_os_variant_allows_internal_security_policies, os_variant_allows_internal_security_policies)
+INTERPONI(my_IOServiceClose, IOServiceClose)
+INTERPONI(my_IOConnectCallAsyncMethod, IOConnectCallAsyncMethod)
+INTERPONI(my_IOConnectCallAsyncScalarMethod, IOConnectCallAsyncScalarMethod)
+INTERPONI(my_IOConnectCallAsyncStructMethod, IOConnectCallAsyncStructMethod)
+INTERPONI(my_IOConnectMapMemory64, IOConnectMapMemory64)
+INTERPONI(my_IOConnectSetNotificationPort, IOConnectSetNotificationPort)
 
 /* ---- Risultato di ogni livello di initWithAcceleratorPort: (driver Intel e classi di Metal sopra) ------------- */
 extern Class class_getSuperclass(Class);
@@ -957,7 +1579,15 @@ __attribute__((constructor)) static void avvio(void)
 		_dyld_register_func_for_add_image(prova);
 		return;
 	}
-	pthread_create(t, 0, diagnosi, 0);
+	/* HML_METAL_TRACCIA=1: solo la traccia leggera (metal=si); =2: traccia e diagnosi; assente: solo la diagnosi */
+	const char *tr = getenv("HML_METAL_TRACCIA");
+	traccia = tr && (tr[0] == '1' || tr[0] == '2');
+	if (traccia) {
+		char t2[16];
+		pthread_create(t2, 0, filo_traccia, 0);
+	}
+	if (!traccia || tr[0] == '2')
+		pthread_create(t, 0, diagnosi, 0);
 	/* Chiamata subito per ogni libreria già caricata, poi per ogni nuova. */
 	_dyld_register_func_for_add_image(prova);
 }
