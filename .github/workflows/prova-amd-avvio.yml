@@ -252,6 +252,8 @@ jobs:
           echo "== kernel: kext AMD (avvio, matching, errori)"
           grep -aiE "AMD[0-9A-Za-z]*(Controller|Radeon|Support|Framebuffer|HWServices|HWLibs)|ATIRadeon|com\.apple\.kext\.AMD|Radeon|X6000|HWServices|HWLibs|LoadPlugIn|Navi|ATY,|\[AMD|AMD[ :]|1002|73bf|VBIOS|atom" serial.log | grep -v "amd_vanilla" | awk '!s[$0]++' | cut -c1-240 | head -150
           if [ "$SCHEDA" != nessuna ]; then
+            echo "== kernel: la scheda nel registro di IOKit (display, pci1002; con argomenti io=... anche attach/probe/start)"
+            grep -aiE "display|pci1002|73bf|::probe\(|::start\(" serial.log | grep -aiE "display|pci1002|73bf|AMD|ATI|Radeon" | awk '!s[$0]++' | cut -c1-240 | head -80
             echo "== finta Navi 21: dispositivo, spazio PCI, SMU, doorbell"
             grep -a "hml-amd: \(1002\|pci \|SMU\|doorbell\)" qemu.log | head -120
             echo "== finta Navi 21: riepiloghi ogni 30 s (registri più letti e scritti, ultimi accessi)"

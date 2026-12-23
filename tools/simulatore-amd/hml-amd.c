@@ -91,6 +91,7 @@ struct HmlAmd {
 
     uint64_t total[SP_N][2], total_prev[SP_N][2];
     uint32_t logged, first_logged, smu_logged, cfg_logged, db_logged;
+    uint64_t cfg_reads, cfg_reads_prev;
     Last last[NLAST];
     unsigned last_pos;
     QEMUTimer *timer;
@@ -498,6 +499,10 @@ static void tick(void *opaque)
 {
     HmlAmd *s = opaque;
     s->ticks++;
+    if (s->cfg_reads != s->cfg_reads_prev) {    /* chi legge lo spazio PCI (firmware, IOPCIFamily, driver) e quando */
+        SAY("pci: %" PRIu64 " letture dello spazio PCI fino a %u s", s->cfg_reads - s->cfg_reads_prev, s->ticks * 30);
+        s->cfg_reads_prev = s->cfg_reads;
+    }
     if (memcmp(s->total, s->total_prev, sizeof(s->total))) {
         char when[32];
         snprintf(when, sizeof(when), "%us (ultimi 30 s)", s->ticks * 30);
@@ -513,13 +518,20 @@ static void at_exit(Notifier *n, void *data)
 }
 
 /* --- spazio PCI ------------------------------------------------------------------------------------------- */
+static uint32_t cfg_read(PCIDevice *d, uint32_t addr, int len)
+{
+    HML_AMD(d)->cfg_reads++;
+    return pci_default_read_config(d, addr, len);
+}
+
 static void cfg_write(PCIDevice *d, uint32_t addr, uint32_t val, int len)
 {
     HmlAmd *s = HML_AMD(d);
     pci_default_write_config(d, addr, val, len);
     if (s->cfg_logged < 300) {
         s->cfg_logged++;
-        SAY("pci scrittura %#04x (%d byte) <- %#x", addr, len, val);
+        SAY("pci scrittura %#04x (%d byte) <- %#x [%.1f s]", addr, len, val,
+            qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) / 1000.0);
     }
 }
 
@@ -617,6 +629,7 @@ static void hml_amd_class_init(ObjectClass *klass, const void *data)
     k->realize = hml_amd_realize;
     k->exit = hml_amd_exit;
     k->config_write = cfg_write;
+    k->config_read = cfg_read;
     dc->vmsd = &vmstate_hml_amd;
     dc->desc = "finta AMD Navi 21 (1002:73BF), solo identità e registri, per HackMate-Live";
     device_class_set_props(dc, hml_amd_properties);
