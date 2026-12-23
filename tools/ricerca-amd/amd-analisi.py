@@ -10,7 +10,7 @@
 
 Nei rapporti solo nomi di file, bundle id, versioni, numeri PCI e nomi di simboli: nessun contenuto dei file di Apple.
 """
-import json, os, plistlib, re, subprocess, sys
+import json, os, plistlib, re, struct, subprocess, sys
 from collections import defaultdict
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ricerca-igpu"))
@@ -25,6 +25,51 @@ FAMIGLIE = {
     "navi2x": ("Navi 2x, RX 6600/6650/6700/6800/6900 (e 6500/6400)", "73bf 73af 73a3 73df 73ff 73ef 73e3 743f"),
 }
 ENT = "__ZN12IOUserClient21copyClientEntitlementEP4taskPKc"
+
+
+def usi(path, nomi):
+    """Per ogni simbolo importato in `nomi`: quante volte il kext lo usa come puntatore (64 bit, di solito una casella di
+    una vtable: si dice quale) e quante come chiamata diretta. Legge le rilocazioni esterne del Mach-O x86_64."""
+    d = open(path, "rb").read()
+    if d[:4] == b"\xca\xfe\xba\xbe":
+        for i in range(struct.unpack(">I", d[4:8])[0]):
+            ct, _, off, sz, _ = struct.unpack(">iiIII", d[8 + 20 * i:28 + 20 * i])
+            if ct == 0x01000007:
+                d = d[off:off + sz]
+                break
+    ncmds = struct.unpack_from("<I", d, 16)[0]
+    off, sym, dy = 32, None, None
+    for _ in range(ncmds):
+        c, sz = struct.unpack_from("<II", d, off)
+        if c == 2:
+            sym = struct.unpack_from("<IIII", d, off + 8)
+        elif c == 0xb:
+            dy = struct.unpack_from("<18I", d, off + 8)
+        off += sz
+    if not sym or not dy:
+        return {}
+    so, ns, sto, _ = sym
+
+    def voce(i):
+        strx, ty, _, _, val = struct.unpack_from("<IBBHQ", d, so + 16 * i)
+        return d[sto + strx:d.index(b"\0", sto + strx)].decode(errors="replace"), ty, val
+    vtable = sorted((v, n) for n, t, v in map(voce, range(ns)) if (t & 0x0e) == 0x0e and n.startswith("__ZTV"))
+    out = {}
+    for i in range(dy[15]):
+        ra, w = struct.unpack_from("<iI", d, dy[14] + 8 * i)
+        n = voce(w & 0xffffff)[0]
+        if n not in nomi:
+            continue
+        ty, pc = (w >> 28) & 0xf, (w >> 24) & 1
+        u = out.setdefault(n, {"puntatori": 0, "chiamate": 0, "vtable": []})
+        if ty == 2 and pc:
+            u["chiamate"] += 1
+        else:
+            u["puntatori"] += 1
+            prima = [x for x in vtable if x[0] <= ra]
+            if prima:
+                u["vtable"].append("%s+%#x" % (prima[-1][1], ra - prima[-1][0]))
+    return out
 
 
 def deboli(path):
@@ -114,7 +159,7 @@ def elenco(ext, tahoe, m27, out):
         und = ks.nm(exe, "-u") if exe else None
         exp = ks.nm(exe, "-g", "--defined-only") if exe else None
         loc = ks.nm(exe, "--defined-only") if exe else None
-        kexts[bid] = dict(nome=os.path.basename(d)[:-5], percorso=os.path.relpath(d, ext),
+        kexts[bid] = dict(nome=os.path.basename(d)[:-5], percorso=os.path.relpath(d, ext), eseguibile_percorso=exe,
                           versione=info.get("CFBundleVersion", "?"), eseguibile=bool(exe),
                           x86_64=und is not None, librerie=dict(libs), pci=sorted(ids), classi=classi,
                           importati=sorted(und or ()), esportati=sorted(exp or ()),
@@ -194,6 +239,14 @@ def elenco(ext, tahoe, m27, out):
               + ("; usa IOUserClient::copyClientEntitlement" if ENT in k["importati"] else ""))
         for p, v in sorted(manc.items(), key=lambda x: -len(x[1])):
             print(f"     {len(v):4d} da {p}: {' '.join(v[:12])}{' ...' if len(v) > 12 else ''}")
+        if 0 < n <= 40:
+            try:
+                u = usi(k["eseguibile_percorso"], {x for v in manc.values() for x in v})
+            except Exception as e:  # solo diagnosi: non deve fermare il rapporto
+                u = {"errore": str(e)}
+            rapporto[k["nome"]]["usi"] = u
+            for x, y in sorted(u.items()):
+                print(f"        uso di {x}: {y}")
 
     print("\n== conflitti")
     doppi = sorted(b for b in kexts if b in b27)
@@ -217,7 +270,7 @@ def elenco(ext, tahoe, m27, out):
             pci_chi[i].append(k["nome"])
     molti = {i: v for i, v in pci_chi.items() if len(v) > 2}
     print(f"  numeri PCI presi da più di due kext AMD: {len(molti)} (normale: controller + acceleratore + servizi)")
-    json.dump(dict(kext={b: {x: y for x, y in k.items() if x not in ('importati', 'esportati', 'locali')} for b, k in kexts.items()},
+    json.dump(dict(kext={b: {x: y for x, y in k.items() if x not in ('importati', 'esportati', 'locali', 'eseguibile_percorso')} for b, k in kexts.items()},
                    simboli=rapporto, librerie_mancanti=libmancanti, gruppi=gruppi,
                    classi_doppie_amd=dup_amd, classi_gia_in_27=dup27),
               open(os.path.join(out, "elenco.json"), "w"), indent=1)
