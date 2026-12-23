@@ -27,6 +27,12 @@ FAMIGLIE = {
 ENT = "__ZN12IOUserClient21copyClientEntitlementEP4taskPKc"
 
 
+def deboli(path):
+    """simboli importati come riferimento debole (llvm-nm: «w»): se mancano valgono 0, non bloccano il collegamento."""
+    r = subprocess.run(["llvm-nm", "--arch=x86_64", "-u", path], capture_output=True, text=True)
+    return {l.split()[-1] for l in r.stdout.splitlines() if l.split()[:1] == ["w"]}
+
+
 def leggi_plist(d):
     for p in (os.path.join(d, "Contents/Info.plist"), os.path.join(d, "Info.plist")):
         if os.path.isfile(p):
@@ -107,10 +113,12 @@ def elenco(ext, tahoe, m27, out):
         classi = sorted({v.get("IOClass", "?") for v in pers.values() if isinstance(v, dict)})
         und = ks.nm(exe, "-u") if exe else None
         exp = ks.nm(exe, "-g", "--defined-only") if exe else None
+        loc = ks.nm(exe, "--defined-only") if exe else None
         kexts[bid] = dict(nome=os.path.basename(d)[:-5], percorso=os.path.relpath(d, ext),
                           versione=info.get("CFBundleVersion", "?"), eseguibile=bool(exe),
                           x86_64=und is not None, librerie=dict(libs), pci=sorted(ids), classi=classi,
-                          importati=sorted(und or ()), esportati=sorted(exp or ()))
+                          importati=sorted(und or ()), esportati=sorted(exp or ()),
+                          locali=sorted((loc or set()) - (exp or set())), deboli=sorted(deboli(exe)) if exe else [])
         print(f"  {kexts[bid]['nome']:42s} {bid:50s} {kexts[bid]['versione']:12s} "
               f"{'x86_64' if und is not None else ('senza codice' if not exe else 'NO x86_64')}  "
               f"PCI {len(ids)}  classi: {', '.join(classi)[:80]}")
@@ -165,6 +173,10 @@ def elenco(ext, tahoe, m27, out):
     for b, k in kexts.items():
         for s in k["esportati"]:
             esp_amd.setdefault(s, k["nome"])
+    loc_amd = {}
+    for b, k in kexts.items():
+        for s in k["locali"]:
+            loc_amd.setdefault(s, k["nome"] + " (non esportato)")
     rapporto = {}
     for b, k in kexts.items():
         if not k["x86_64"]:
@@ -172,7 +184,8 @@ def elenco(ext, tahoe, m27, out):
         manc = defaultdict(list)
         for s in k["importati"]:
             if s not in d27 and s not in esp_amd:
-                manc[d26.get(s, "?")].append(s)
+                chi = d26.get(s) or loc_amd.get(s) or "?"
+                manc[chi + (", debole" if s in k["deboli"] else "")].append(s)
         n = sum(len(v) for v in manc.values())
         rapporto[k["nome"]] = {"importati": len(k["importati"]), "mancanti": n,
                                "per_fornitore": {p: v for p, v in sorted(manc.items())},
@@ -204,7 +217,7 @@ def elenco(ext, tahoe, m27, out):
             pci_chi[i].append(k["nome"])
     molti = {i: v for i, v in pci_chi.items() if len(v) > 2}
     print(f"  numeri PCI presi da più di due kext AMD: {len(molti)} (normale: controller + acceleratore + servizi)")
-    json.dump(dict(kext={b: {x: y for x, y in k.items() if x not in ('importati', 'esportati')} for b, k in kexts.items()},
+    json.dump(dict(kext={b: {x: y for x, y in k.items() if x not in ('importati', 'esportati', 'locali')} for b, k in kexts.items()},
                    simboli=rapporto, librerie_mancanti=libmancanti, gruppi=gruppi,
                    classi_doppie_amd=dup_amd, classi_gia_in_27=dup27),
               open(os.path.join(out, "elenco.json"), "w"), indent=1)
