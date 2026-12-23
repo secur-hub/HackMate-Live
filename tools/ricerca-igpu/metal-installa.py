@@ -10,6 +10,8 @@ WindowServer senza scheda grafica.
           che manca viene creata, ogni file viene scritto (proprietario root:wheel, permessi del file locale).
 --togli-fix39  toglie useIOP / useIOP_onIG = NO da Library/Preferences/com.apple.CoreDisplay.plist
 --togli-fix65  toglie le variabili CA_* dall'ambiente di WindowServer (LaunchDaemons/com.apple.WindowServer.plist)
+--tieni-ca NOME  con --togli-fix65: questa variabile CA_* resta (nome intero o la sua fine, per esempio DIRTY_REGIONS;
+               si può ripetere; «tutte» le tiene tutte)
 --inserisci    aggiunge DYLD_INSERT_LIBRARIES all'ambiente di WindowServer (l'adattatore dei 12 metodi)
 --ambiente K=V altre variabili per WindowServer (per esempio OS_ACTIVITY_DT_MODE=1: i messaggi di sistema anche
                sullo stderr)
@@ -63,6 +65,7 @@ def main():
     ap.add_argument("--radice", required=True)
     ap.add_argument("--togli-fix39", action="store_true")
     ap.add_argument("--togli-fix65", action="store_true")
+    ap.add_argument("--tieni-ca", action="append", default=[], help="con --togli-fix65, variabile CA_* da lasciare")
     ap.add_argument("--inserisci", default="")
     ap.add_argument("--prova", action="store_true")
     ap.add_argument("--ambiente", action="append", default=[], help="K=V in più nell'ambiente di WindowServer")
@@ -101,8 +104,15 @@ def main():
     env = d.get("EnvironmentVariables") or {}
     print(f"  WindowServer, ambiente prima: {', '.join(sorted(env)) or '(vuoto)'}")
     if A.togli_fix65:
+        tieni = {v for v in CA for t in A.tieni_ca if t and (t == "tutte" or v == t or v.endswith("_" + t.lstrip("_")))}
+        for t in A.tieni_ca:
+            if t and t != "tutte" and not any(v == t or v.endswith("_" + t.lstrip("_")) for v in CA):
+                print(f"  WindowServer: {t} non è una delle variabili di fix65 ({', '.join(CA)})")
         for v in CA:
-            env.pop(v, None)
+            if v in tieni:
+                print(f"  WindowServer: {v} resta" + (f" (= {env[v]})" if v in env else " (ma non c'era)"))
+            else:
+                env.pop(v, None)
     if A.inserisci:
         prima = env.get("DYLD_INSERT_LIBRARIES", "")
         env["DYLD_INSERT_LIBRARIES"] = A.inserisci if not prima else prima + ":" + A.inserisci
