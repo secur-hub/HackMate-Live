@@ -188,6 +188,10 @@ jobs:
               kbl-rom) echo "modello=kbl,romfile=/lavoro/rom/$2-5916.rom" ;;
               kbl-32) echo "modello=kbl,stolen=32" ;;
               kbl-32-rom) echo "modello=kbl,stolen=32,romfile=/lavoro/rom/$2-5916.rom" ;;
+              # monitor DisplayPort esterno dietro una USB-C (esterno=, proposta A24): dall'avvio e a caldo
+              kbl-esterno-b) echo "modello=kbl,esterno=B" ;;
+              kbl-esterno-b-caldo) echo "modello=kbl,esterno=B,esterno-dopo=10" ;;
+              kbl-esterno-c) echo "modello=kbl,esterno=C,romfile=/lavoro/rom/$2-5916.rom" ;;
             esac
           }
           # coppia VARIANTE [CODA]: la stessa prova con i due QEMU, insieme (due processori simulati ciascuno)
@@ -205,6 +209,8 @@ jobs:
             avvia "ramo-$v-rom" ramo "$(opzioni "$v-rom" ramo)" &
             wait
           done
+          for v in kbl-esterno-b kbl-esterno-b-caldo kbl-esterno-c; do avvia "ramo-$v" ramo "$(opzioni "$v" ramo)" & done
+          wait
           for ((n = 1; n <= RIPETI; n++)); do
             for v in kbl-rom kbl-32-rom; do MINUTI=3 avvia "volta-$v-$n" ramo "$(opzioni "$v" ramo)" & done
             wait
@@ -265,6 +271,20 @@ jobs:
             fi
             echo "| $v | $s | | $([ "$rc" = 3 ] || conf fatti "$W/prove/ramo-$v$coda" | cella) | $(secondi "ramo-$v$coda") |" >> "$T"
             printf '%s\n%s\n\n' "$v" "$e" >> "$DETT"
+          done
+          # monitor esterno: il pannello acceso come sempre, e in più l'uscita DisplayPort con immagine vista da i915
+          for v in kbl-esterno-b kbl-esterno-b-caldo kbl-esterno-c; do
+            d=$W/prove/ramo-$v; rc=0; e=$(conf kbl "$d") || rc=$?
+            dp=$(grep -a '^/sys/class/drm/card0-DP-' "$d/serial.log" 2>/dev/null | cut -d' ' -f1-3 | sed 's#/sys/class/drm/##' | tr '\n' ' ')
+            ext=$(grep -a 'monitor esterno: \(IMMAGINE\|COLLEGATO\)' "$d/igd.log" 2>/dev/null | cut -c10- | tr '|' '/' | tr '\n' ' ' | cut -c1-260)
+            if [ "$rc" = 0 ] && grep -aq 'monitor esterno: IMMAGINE' "$d/igd.log" && grep -aq 'card0-DP-[0-9]* connected enabled' "$d/serial.log" &&
+               { [ "$v" != kbl-esterno-b-caldo ] || grep -aq 'monitor esterno: COLLEGATO' "$d/igd.log"; }; then
+              s="✅ pannello e monitor esterno accesi"
+            else
+              s="❌ $(cella <<< "$e")"; male=1; echo "::error::$v: monitor esterno non acceso ($dp)"
+            fi
+            echo "| $v | $s | | $dp $ext | $(secondi "ramo-$v") |" >> "$T"
+            printf '%s\n%s\n%s\n\n' "$v" "$e" "$ext" >> "$DETT"
           done
           for v in kbl-rom kbl-32-rom; do
             [ "$RIPETI" -gt 0 ] || break
