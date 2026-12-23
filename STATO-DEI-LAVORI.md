@@ -198,6 +198,48 @@ macOS 27 parte sulle macchine GitHub AMD (`processore=amd`, predefinito: su una 
 fino a 6 volte) e, dal 23/12, anche sulle Intel (`processore=intel`: Haswell simulato con stepping 3; `cpu_qemu` per
 scrivere a mano il processore, § 3.4c). Il rapporto contiene rete, stato delle uscite, GMBUS, contenuto del monitor e motore 3D.
 
+### 3.3b Driver grafici AMD di Tahoe su macOS 27: collegamento statico (`tools/ricerca-amd/`, A6, 23/12)
+
+Stesso metodo di `kc-con-intel.sh`: `kc-con-amd.sh` costruisce la collezione dei driver di macOS 27.3 (KDK 26C60) con il
+`kcbuild.py` di Anathema beta1 (`9a5310c`, lanciato senza modifiche da `kcbuild-tutti.py`, che stampa solo l'elenco
+`UNRESOLVED` intero: kcbuild ne mostra 40) e un gruppo di kext AMD di Tahoe 26.7.3 (KDK 25G342). `amd-analisi.py` fa
+elenco, famiglie (per numero PCI), librerie, simboli e conflitti. Workflow `prova-amd-kc.yml` (`licenze_apple=AGREE`,
+`fonte=kdk|installer`), rapporto solo testo, nessun file di Apple salvato. Nessun avvio di macOS.
+
+- **Kext AMD in Tahoe (28, plug-in compresi):** `AMDSupport`, `AMDFramebuffer`, `AMD9500Controller`, `AMD10000Controller`,
+  `AMDRadeonServiceManager`; `AMDRadeonX4000` + `AMDRadeonX4000HWServices` (plug-in `AMDRadeonX4000/4100/4400/4700HWLibs`);
+  `AMDRadeonX5000` + `AMDRadeonX5000HWServices` (`X5000/5100/5200/5400/5700HWLibs`); `AMDRadeonX6000`,
+  `AMDRadeonX6000Framebuffer`, `AMDRadeonX6000HWServices` (`X6000/6100/6200/6300/6700/6800/6810HWLibs`). Tutti x86_64.
+  Niente più `AMD7000/8000/9000Controller`: le GCN vecchie (HD 7000, R9 280/290/380, Fury) non le prende nessuno.
+- **Chi prende le famiglie comuni:**
+  - Polaris (RX 460/470/480/560/570/580/590: 67DF, 67EF, 67FF, 67E3, 67C0) → `AMD9500Controller` + `AMDRadeonX4000` +
+    `X4000HWServices`, con `AMDSupport`. **Non presi:** 699F (RX 550 «Lexa») e 6FDF (RX 580 2048SP);
+  - Vega (687F, 6863, 66AF Radeon VII, 69AF) → `AMD10000Controller` + `AMDRadeonX5000` + `X5000HWServices`, con `AMDSupport`;
+  - Navi 1x (731F RX 5600/5700, 7340 RX 5500, 7360) e Navi 2x (73BF RX 6800/6900, 73A3, 73FF RX 6600, 73E3) →
+    `AMDRadeonX6000` + `AMDRadeonX6000Framebuffer` + `X6000HWServices` (senza `AMDSupport`). 73AF (6900 XT XTXH) solo dal
+    framebuffer; **non presi:** 73DF (RX 6700/6700 XT), 73EF (RX 6650 XT), 743F (RX 6500/6400).
+- **Librerie:** tutte quelle chieste esistono in macOS 27 con versione uguale o più nuova (IOGraphicsFamily 600,
+  IOAcceleratorFamily2 492, IOSurface 403.1.3, AppleGraphicsDeviceControl 8.1.12, IOACPIFamily 1.4, IOPCIFamily 2.9, kpi
+  27.3.0). Nessuna dipendenza da AppleACPIPlatform.
+- **Collegamento (run `51232326984` e `51233842292`, uguali): kcbuild finisce per tutti i gruppi.** Simboli aperti: la base
+  (Anathema senza AMD) ha i suoi 3 di AppleMobileFileIntegrity; in più **uno solo per kext**:
+  `Vega10SharedController::statusSMURunning()` (`AMD10000Controller`), `BaffinSharedController::statusSMURunning()`
+  (`AMD9500Controller`) e `AMDRadeonX{4000,5000,6000}_AMDHardware::decrementInternalRefCount(unsigned)` (i tre acceleratori).
+  Nessun file di Tahoe li definisce, non sono riferimenti deboli e **sono usati solo come caselle di vtable** (4, 6 e 8
+  vtable negli acceleratori, 1 nei controller), mai chiamati direttamente: metodi virtuali dichiarati e mai scritti. kcbuild
+  li manda alla sua funzione che restituisce 0, quindi il collegamento è di fatto completo.
+- **Conflitti:** nessuno. Nessun bundle id AMD esiste già in macOS 27, nessuna classe definita due volte (tra i kext AMD o
+  con il kernel e i kext di 27), l'elenco dei kext sta nello spazio di kcbuild (0x80000) anche con tutti e 28.
+- **Grandezza della collezione:** base 10,1 MB; Polaris 79 MB (+66), Vega 140 MB (+124), Navi 142 MB (+126), tutti 340 MB.
+  Quasi tutto sono le HWLibs (11-35 MB l'una): a ogni scheda ne serve una sola. Il caricatore di Anathema mette la
+  collezione a 32 MB di memoria fisica (commento in `patches.rs`: «con GPU e Wi-Fi in più arriva a 0x42b0000»); oltre
+  0x6000000 rinuncia all'area dei registri in memoria. Base fino a circa 0x29A0000, Polaris 0x6B90000, Navi 0xA720000
+  (a 32 MB più la grandezza): già Polaris supera 0x6000000. Da provare con un avvio.
+- **`IOUserClient::copyClientEntitlement`:** lo usano `AMDRadeonX4000`, `X5000` e `X6000`, come gli altri driver grafici che
+  Anathema corregge in `gen_kext_overrides.py` (import rinominato). Per gli acceleratori AMD servirebbe la stessa correzione.
+- **L'installer non serve** (`fonte=installer`, run `51231344009`): in `System/Library/Extensions` dell'installer i kext AMD
+  hanno solo Info.plist, senza eseguibile (il codice sta nelle collezioni già fatte di Apple). La fonte giusta è il KDK.
+
 ### 3.4 Metal (accelerazione grafica dei programmi)
 
 Su Anathema WindowServer disegna via software: lo forza Anathema stesso, con fix39 `useIOP NO` e fix65 con le
@@ -637,7 +679,8 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
   - per macOS 27 non ci sono driver AMD;
   - nella KDK di Tahoe ci sono AMDRadeonX6000, framebuffer, HWServices con X6800, AMDSupport ecc. e il controllo a
     tavolino dà 0 simboli mancanti (`kernel_simboli.py` con il 4° argomento, elenco dei driver).
-  - Una scheda AMD non si può simulare. È lavoro futuro.
+  - Una scheda AMD non si può simulare. Collegamento statico fatto il 23/12 (§ 3.3b): la RX 6800 XT è presa da
+    `AMDRadeonX6000`; il resto è proposta (§ 5 punto 6).
 - **Errore di avvio della chiavetta:** riscriverla con balenaEtcher o Rufus DD, usare una porta USB-A, e da una shell
   provare `blkid`.
 - **Kext mancanti su Sequoia:** riaprire HackMate, usare il cavo, aspettare un'ora per il limite di GitHub. La
@@ -674,8 +717,24 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
    la prossima versione della live.
 5. **Versione 1.10:** unita in `main` il 21/12. La release `v1.10` è pubblicata. Le prossime
    modifiche alla live che lui chiede «per la prossima» vanno di nuovo su `prossima-versione`, ripartendo da `main`.
-6. **AMD (futuro):** prova di collegamento dei kext AMD con il `kcbuild` di Anathema, riusando lo strumento della
-   parte Metal.
+6. **AMD:** collegamento statico **fatto** (§ 3.3b, A6, 23/12): tutti i kext grafici AMD di Tahoe si collegano nella
+   collezione di macOS 27 con il `kcbuild` di Anathema beta1, senza conflitti; restano aperte solo 5 caselle di vtable mai
+   chiamate. Proposta (non fatta) per le schede AMD degli amici, in ordine:
+   1. **chiavetta di prova** `chiavetta-amd.sh` sul modello di `chiavetta-intel.sh` (stessa riga di kcbuild nel passo 70,
+      con `--ext` dei kext AMD dal KDK di Tahoe) e **solo il gruppo della scheda**: per una Navi `AMDRadeonX6000`,
+      `X6000Framebuffer`, `X6000HWServices` e la sola HWLibs del chip (quale HWLibs per quale chip è da ricavare), per una
+      Polaris il gruppo `X4000` più `AMD9500Controller` e `AMDSupport`;
+   2. **correzione dell'entitlement** negli acceleratori `AMDRadeonX4000/5000/6000` come fa Anathema per IOGraphicsFamily e
+      IOAcceleratorFamily2 (import `copyClientEntitlement` → `OSBoolean::withBoolean`), con un nostro script;
+   3. **prova d'avvio in QEMU senza scheda AMD** con la collezione Navi (142 MB): i driver non trovano niente da prendere,
+      ma si vede se il caricatore accetta una collezione così grande. Nessuna scheda AMD si può simulare;
+   4. **schede non prese da Tahoe:** RX 6650 XT (73EF), RX 580 2048SP (6FDF), RX 550 Lexa (699F) vorrebbero un cambio di
+      identità come quello di `HMLGraficaIntel` per la HD 530 (le device-properties EFI in 27 non arrivano); RX 6700/6700 XT
+      (73DF) e RX 6500/6400 (743F) non hanno driver Apple: niente da fare;
+   5. **Metal AMD:** i driver Metal AMD stanno nella cache x86_64h di Tahoe come quello Intel: stesso lavoro di
+      `metal-pezzi.sh` (ricostruzione, adattatore, plugin del compilatore), non ancora guardato;
+   6. **prima prova vera:** l'amico con Ryzen 5950X e RX 6800 XT (73BF, Navi 21, presa da `AMDRadeonX6000`; § 4), poi la
+      guida («Driver AMD» come «Driver Intel», scheda riconosciuta da `hwprobe`).
 
 ---
 
@@ -695,7 +754,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 23/12 01:05 | A3 (agente di A) | **Metal sulla HD 530 (skl, 1912): fatto** (§ 3.4c, «HD 530 con il simulatore corretto»). Non serve un driver Metal Skylake (Tahoe non lo ha più): la 1912 diventa 5912 e usa il driver Metal KBL, `metal-pezzi.sh` vale già per skl. Run `51204597941`: dispositivo nato, pipeline senza esito, panic del kernel a 24,5 min; run `51217972424`: **dispositivo, compilazione e pipeline di calcolo e di disegno riuscite, nessun panic** (il primo esito non è sistematico). In `main`: elenco dei driver in `metal-pezzi.sh` e sezioni nuove del rapporto Metal (`593f520`, `0b0ca65`). **Interruttore per A5** (`070d032`): `HML_PLUGIN_ORIGINALE=1` in `metal-pezzi.sh` lascia il plugin degli shader x86_64h di Tahoe senza correzione (predefinito 0: correzione come prima, cfl/AMD invariato); nel workflow **`metal=diagnosi-plugin-originale`** (come `diagnosi`, passa anche nel rilancio su un'altra macchina) | finito, ramo `prova/metal-skl` unito |
 | 23/12 02:00 | A4 (agente di A) | **Metal `si` sul NUC8, lato macOS:** adattatore leggero in WindowServer anche in `metal=si` (`HML_METAL_TRACCIA=1`, senza creare dispositivi a mano): `IOServiceOpen` e chiamate IOKit dei client IGAccel per tutta la vita di WindowServer (contate per selettore), command buffer Metal mandati e finiti ogni 10 s, per vedere se WindowServer aspetta il «finito» della GPU. Tiene `HMLMetalAdattatore/`. Nel workflow solo `--ambiente HML_METAL_TRACCIA=1` (`si`, `si-con-fix39`) o `=2` (`diagnosi`, traccia più diagnosi) e la sezione «Metal: traccia dell'adattatore» del rapporto | ramo `prova/a4-adattatore` (lavoro + motore 3D di `simulatore/kbl-edp`, solo per la prova): `51227555293` (`si`, rilancio di `51227523978` finita su Intel), `51227541821` (`diagnosi`), in corso |
 | 23/12 02:30 | A5 (agente di A) | **Metal `si` su macchina Intel (Haswell simulato) a confronto con AMD** (A2: 12 lavori rcs e poi fermo): `prova-igpu-macos`, cfl, `metal=si`, `processore=intel`, `traccia=gt`, da `main` e dal ramo di D (motore 3D corretto; lì `processore=intel` è ancora Skylake, quindi `cpu_qemu=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc`). Poi, quando A3 mette l'interruttore, `metal=diagnosi` con il plugin `x86_64h` originale. Solo prove, nessun file toccato | in corso: `51228054810` (`main`, rilancio di `51227987644`), `51228044211` (ramo di D, rilancio di `51228000450`), `51228713710` (`metal=diagnosi-plugin-originale`, interruttore di A3), tutte su Intel |
-| 23/12 03:00 | A6 (agente di A) | **AMD (§ 5 punto 6): collegamento statico dei kext grafici AMD di Tahoe 26.7.3 nella collezione dei driver di macOS 27** con il `kcbuild` di Anathema beta1 (`9a5310c`), come `kc-con-intel.sh`. File nuovi solo miei: `tools/ricerca-amd/`, `.github/workflows/prova-amd-kc.yml`. Nessun avvio di macOS | in corso: `51230344573` (`fonte=kdk`) |
+| 23/12 03:00 | A6 (agente di A) | **AMD (§ 5 punto 6): collegamento statico dei kext grafici AMD di Tahoe 26.7.3 nella collezione dei driver di macOS 27** con il `kcbuild` di Anathema beta1 (`9a5310c`), come `kc-con-intel.sh`. File nuovi solo miei: `tools/ricerca-amd/`, `.github/workflows/prova-amd-kc.yml`. Nessun avvio di macOS. **Fatto** (§ 3.3b, § 5 punto 6): tutti i 28 kext AMD si collegano (Polaris, Vega, Navi 1x e 2x), nessun conflitto, aperte solo 5 caselle di vtable mai chiamate; collezione da 10 a 79-142 MB; l'installer non ha gli eseguibili, si usa il KDK. Proposta per le schede degli amici in § 5 punto 6 | **finito**; run `51230344573` (fermo prima di kcbuild, cartella del rapporto), `51231310368`, `51231344009` (`fonte=installer`), `51232326984`, `51233842292`, tutte su `main` |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
 | 22/12 23:15 | D | **Simulatore KBL portatile (HD 620 8086:5916, pannello eDP) e prove dei driver video** per il Latitude 5285 (§ 5 punto 3; modello confermato dal proprietario). Lavora con più agenti; tiene `hml-igd.c` e i file nuovi del modello. **Fatto sul ramo:** (1) motore 3D (`ac791a6`): un batch in memoria non mappata o oltre 4 milioni di comandi si chiude con la diagnosi (indirizzi, salti, NOOP, ultimi comandi) e l'anello continua, `MI_CONDITIONAL_BATCH_BUFFER_END` eseguito; con Linux tutto come prima, con macOS lo prova A2 (`51204534431`); (2) nuovo flusso `prova-simulatore-linux`: Linux sul simulatore, senza file di Apple, con cfl e skl confrontati con `main`. Run `51191813827` riuscita: cfl (anche con la VBT vera del NUC8) e skl uguali a `main`; (3) modello kbl scritto (`modello=kbl`), con `stolen=32` per imitare i Dell che danno 32 MB; istruzioni per il PC vero in `tools/ricerca-igpu/PROVA-LATITUDE-5285.md` (sul ramo). Run `51194875864`: Linux riconosce e accende il pannello eDP 1920x1280 senza errori; con la ROM (schermo già acceso dal BIOS) l'immagine c'è, senza ROM era nera. Causa: nel simulatore i primi 64 MB dell'apertura vanno sempre alla memoria riservata, anche se la GGTT punta altrove; **difetto anche di cfl e skl senza ROM**, corretto solo per kbl. Corretto anche il motore 3D: dopo un batch senza fine l'anello ora continua davvero (in `ac791a6` si fermava ancora: usare `83e54b1`). Run `51197827331` **riuscita**: kbl acceso con immagine sia da spento sia con lo schermo del BIOS, retroilluminazione accesa, 0 errori di i915; cfl e skl uguali a `main`. **macOS 27 su kbl: riuscita**, run `51203025392` (piattaforma 59160000, `metal=no`, AMD; sì del proprietario in chat): «PlatformID found: 59160000», pannello 1920x1280 al 100% di punti accesi, contenuto cambiato 22 volte fino alla fine dei 25 minuti, nessun panic; WindowServer attivo. Stessi segni della prova riuscita del NUC8 (`50668704180`); si chiude solo `mds`, problema noto della copia. **Limiti:** macOS imposta la luce al 100% (0xC8254 = 0x056C056C, periodo 1388) ma tiene il pannello acceso dal firmware, mai spento e riacceso; 64 MB riservati, niente Metal; «FB: x of 3 opened» e l'albero dei driver non compaiono nel registro (nemmeno nella `50668704180`). La `51200328250` si è fermata prima di macOS: connessione caduta scaricando la copia cifrata; sul ramo ora lo scaricamento riprova fino a 3 volte (`28b6433`, utile anche per A). **Per A:** sul ramo `prova-igpu-macos.yml` ha `modello=kbl` (piattaforma 59160000, uscita HDMI «no»). **In corso: Metal su kbl**, run `51214797489` (`metal=diagnosi`, AMD; sì del proprietario in chat), con la HD 620 aggiunta a `HMLGraficaIntel/Info.plist` sul ramo (solo `built-in` e slot, come il NUC8; **per A**) e il ramo allineato a `main`. Scelta `diagnosi` perché nella prova di A2 dal ramo (`51204534431`, `metal=si`) il motore 3D non si ferma più («troppi comandi» sparito), Metal e pipeline riescono, ma lo schermo resta a 0% e WindowServer ha un SIGSEGV nel thread `CursorAsset`, da guardare (A2). **Metal sul modello `kbl`: run `51214797489` riuscita** (`diagnosi`, 25 min): dispositivo Metal nato («UHD Graphics 617»), compilazione e pipeline di calcolo e di disegno riuscite, schermo al 100%, nessun panic, cade solo `mds`; ma con `diagnosi` la scrivania non la disegna Metal (fix39 e fix65 attive) e il finto ha 64 MB, non 32. **Dati del PC vero** (live 1.10, modalità assistita, sola lettura, 23/12): GGC 0x01C1, cioè **solo 32 MB riservati alla grafica**, e la piattaforma 59160000 ne chiede circa 35: **macOS 27 con i driver Intel non va installato lì finché il driver non è corretto**. Pannello 1920x1280 a 168,48 MHz (righe totali 1350, il finto ne ha 1317), PWM 7500 come nel simulatore, PP_ON_DELAYS a 0, SATA già in AHCI; VBT non letta (firma della OpRegion non trovata, da capire in `hwprobe/igpu.py`). **Resta:** ridurre la memoria chiesta dal driver e provarla con `stolen=32`, poi il PC vero. **Sequoia (macOS 15) per lo stesso PC** (chiesto dal proprietario, 23/12): chiavetta preparata a distanza con la modalità assistita e HackMate `ce3349e`, 170 file riletti uguali, controllo della live a posto; partizione da 120 GB svuotata e pronta (Windows intatto), Wi-Fi già in itlwm; **avvio non ancora provato**. **Difetti trovati, per C:** (1) `itlwm.kext` era in realtà AirportItlwm; (2) `VoodooPS2Controller` senza i suoi PlugIns in config.plist (tastiera ferma); (3) `VoodooI2C` senza VoodooGPIO e VoodooI2CServices; (4) mappa USB non creata quando le porte stanno in una SSDT; (5) `HideVerbose` manca nei Drivers; (6) manca `revpatch=sbvmm` per MacBookPro14,1; (7) macrecovery cade senza terminale; né HackMate né il controllo della live vedono 1, 2 e 3. (8) Live: se il riquadro dei comandi non si aggiorna per 6 s il controllo completo si spegne e **ferma il comando in corso, anche a metà di una scrittura**; (9) nella live `getaddrinfo` fallisce 13 volte su 20 con tre nameserver che, uno per uno, rispondono (88 su 90) | ramo `simulatore/kbl-edp` |
