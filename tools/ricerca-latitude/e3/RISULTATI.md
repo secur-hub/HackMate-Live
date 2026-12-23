@@ -186,3 +186,17 @@ anche lì vale la prova con la live.
   (https://si.cdn.dell.com/sites/doccontent/shared-content/data-sheets/en/Documents/Latitude-5285-2-in-1-spec-sheet.pdf),
   guida visiva Dell (https://www.dell.com/support/kbdoc/en-us/000125768), recensione Windows Central
   (https://m.windowscentral.com/dell-latitude-5285-review).
+
+## Esito della prova in QEMU (run 51300216222, 23/12, lanciata dalla sessione E)
+
+Riuscita, macchina AMD, interruttori `M27_NET=1 M27_NET_URE=1 M27_NET_AXEN=1`, copia `50842167900`, 14 minuti per avvio.
+
+| Adattatore finto | Driver in macOS 27 | Interfaccia | DHCP | DNS | Connessioni TCP |
+| --- | --- | --- | --- | --- | --- |
+| usb-net (CDC ECM) | AppleUSBECMData | en0, 10baseT | 2/2 | 87 | 45 |
+| usb-rtl8153 0bda:8153 | patcher Realtek + AppleUSBECMData | en1, «USB 10/100/1000 LAN», 1000baseT | 2/2 | 2 | 16 |
+| usb-ax88179 | AnathemaAXEN | en2, «AX88179» | 2/2 | 2 | 16 |
+| usb-rtl8156 | AppleUSBNCMData | en3, «USB 10/100/1G/2.5G LAN», 2500Base-T | 2/2 | 2 | 16 |
+
+Avvio di confronto (solo usb-net, QEMU di Alpine): AppleUSBECMData, DHCP, 74 DNS, 62 connessioni. In tutti e due nessun
+panic; cade solo `mds` (problema noto della copia). I DNS si concentrano su en0 perché è l'interfaccia primaria.

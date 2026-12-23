@@ -1765,12 +1765,63 @@ static int cp_n, cp_saltati;
 static unsigned cp_righe;
 static volatile int chiave_cp, chiave_cp_agg;
 static void cp_nota(int k, uint64_t a1, uint64_t a2, u128 r, void *ra);
+/* HML_METAL_FINTA=sel/arg/valore,...: solo per le prove, la risposta di un metodo del dispositivo sostituita (arg «-» =
+   qualunque primo argomento; numeri decimali o 0x...). La riga della capacità dice la risposta vera e quella finta. */
+#define FINTE 16
+static struct { char sel[96]; int con_arg; uint64_t arg, val; } finte[FINTE];
+static int n_finte;
+static signed char cp_finta[CP]; /* -1 nessuna, altrimenti l'indice in finte */
+static unsigned cp_finte_date;
+static uint64_t numero_di(const char *t, const char *fine)
+{
+	uint64_t v = 0;
+	int base = 10;
+	if (t + 1 < fine && t[0] == '0' && (t[1] == 'x' || t[1] == 'X')) { base = 16; t += 2; }
+	for (; t < fine; t++) {
+		int d = *t >= '0' && *t <= '9' ? *t - '0' : *t >= 'a' && *t <= 'f' ? *t - 'a' + 10 :
+			*t >= 'A' && *t <= 'F' ? *t - 'A' + 10 : -1;
+		if (d < 0 || d >= base) break;
+		v = v * (uint64_t)base + (uint64_t)d;
+	}
+	return v;
+}
+static void leggi_finte(const char *e)
+{
+	while (e && *e && n_finte < FINTE) {
+		const char *fine = e;
+		while (*fine && *fine != ',') fine++;
+		const char *b1 = e, *b2;
+		while (b1 < fine && *b1 != '/') b1++;
+		b2 = b1 < fine ? b1 + 1 : fine;
+		while (b2 < fine && *b2 != '/') b2++;
+		if (b1 < fine && b2 < fine && (size_t)(b1 - e) < sizeof finte[0].sel) {
+			memcpy(finte[n_finte].sel, e, (size_t)(b1 - e));
+			finte[n_finte].sel[b1 - e] = 0;
+			finte[n_finte].con_arg = !(b1[1] == '-' && b1 + 2 == b2);
+			finte[n_finte].arg = numero_di(b1 + 1, b2);
+			finte[n_finte].val = numero_di(b2 + 1, fine);
+			n_finte++;
+		}
+		e = *fine ? fine + 1 : fine;
+	}
+}
+__attribute__((noinline)) static u128 cp_cambia(int k, uint64_t a1, u128 r)
+{
+	int f = cp_finta[k];
+	for (; f < n_finte; f++) {
+		if (!nome_uguale(finte[f].sel, cp_nome[k])) continue;
+		if (finte[f].con_arg && finte[f].arg != a1) continue;
+		__atomic_fetch_add(&cp_finte_date, 1, __ATOMIC_RELAXED);
+		return (u128)finte[f].val;
+	}
+	return r;
+}
 #define CPF(nome, i) \
 	static u128 cpf_##nome(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) \
 	{ \
 		u128 r = ((f6)cp_orig[i])(a, b, c, d, e, f); \
 		cp_nota(i, c, d, r, __builtin_return_address(0)); \
-		return r; \
+		return cp_finta[i] >= 0 ? cp_cambia(i, c, r) : r; \
 	}
 #define CPF10(p, b) CPF(p##0, (b) + 0) CPF(p##1, (b) + 1) CPF(p##2, (b) + 2) CPF(p##3, (b) + 3) CPF(p##4, (b) + 4) \
 	CPF(p##5, (b) + 5) CPF(p##6, (b) + 6) CPF(p##7, (b) + 7) CPF(p##8, (b) + 8) CPF(p##9, (b) + 9)
@@ -1900,6 +1951,10 @@ static void cp_nota(int k, uint64_t a1, uint64_t a2, u128 r, void *ra)
 		ag(&l, v ? "non nullo" : "NULLO");
 	else
 		agx(&l, v);
+	if (cp_finta[k] >= 0) {
+		u128 f = cp_cambia(k, a1, r);
+		if (f != r) { ag(&l, " -> FINTA "); agx(&l, (uint64_t)f); }
+	}
 	ag(&l, " (a "); agn(&l, secondi); ag(&l, " s, n. "); agn(&l, n + 1); ag(&l, "; chiamante ");
 	simbolo(&l, (uint64_t)(uintptr_t_)ra);
 	ag(&l, ")");
@@ -1961,6 +2016,14 @@ static void cp_avvolgi_classe(Class c)
 		unsigned due = 0;
 		for (const char *q = nome; *q; q++) due += *q == ':';
 		cp_arg[k] = (unsigned char)due;
+		cp_finta[k] = -1;
+		for (int f = 0; f < n_finte; f++)
+			if (nome_uguale(finte[f].sel, nome) && strstr("cCsSiIlLqQB", (char[]){*p, 0})) { cp_finta[k] = (signed char)f; break; }
+		if (cp_finta[k] >= 0) {
+			linea lf; lf.n = 0; lf.b[0] = 0;
+			ag(&lf, "capacità: risposta FINTA per -["); ag(&lf, class_getName(c)); ag(&lf, " "); ag(&lf, nome); ag(&lf, "]");
+			cp_metti(&lf);
+		}
 		__atomic_store_n(&cp_n, k + 1, __ATOMIC_RELEASE);
 		method_setImplementation(ml[i], CP_IMP[k]);
 		fatti++;
@@ -2028,6 +2091,7 @@ static void cp_riassunto(void)
 		if (cp_conta[i] != cp_visti[i]) { tot += cp_conta[i] - cp_visti[i]; metodi++; }
 	ag(&l, "capacità a "); agn(&l, secondi); ag(&l, " s: "); agn(&l, tot); ag(&l, " chiamate nuove in "); agn(&l, metodi);
 	ag(&l, " metodi; nuove(totale, prima a s):");
+	if (n_finte) { ag(&l, " [risposte finte date: "); agn(&l, cp_finte_date); ag(&l, "]"); }
 	cp_metti(&l);
 	ag(&l, "capacità  ");
 	for (int i = 0; i < n; i++) {
@@ -2815,6 +2879,8 @@ __attribute__((constructor)) static void avvio(void)
 	composizione = traccia && co && co[0] == '1';
 	const char *ca = getenv("HML_METAL_CAPACITA");
 	capacita = traccia && ca && ca[0] == '1';
+	if (capacita)
+		leggi_finte(getenv("HML_METAL_FINTA"));
 	if (traccia) {
 		char t2[16];
 		pthread_create(t2, 0, filo_traccia, 0);
