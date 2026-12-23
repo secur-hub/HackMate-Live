@@ -211,7 +211,7 @@ jobs:
           IMG=alpine:3.25; AMD=
           if [ "$SCHEDA" != nessuna ]; then
             IMG=hml-qemu-amd; AMD="-device hml-amd,id=amd,addr=05.0,bar64=off"
-            [ "$SCHEDA" != 73bf-rom ] || AMD="$AMD,romfile=/work/hml-amd.rom"
+            [ "$SCHEDA" != 73bf-rom ] || AMD="$AMD,vbios=/work/hml-amd.rom"
           fi
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e AMD="$AMD" "$IMG" sh -c '
             command -v qemu-system-x86_64 >/dev/null || apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
@@ -259,7 +259,9 @@ jobs:
             echo "== kernel: radice PCI di Anathema e ponti"
             grep -aiE "AnathemaPCIRoot|pci-bridge|IOPCI2PCIBridge|00:05\.0" serial.log | awk '!s[$0]++' | cut -c1-240 | head -40
             echo "== finta Navi 21: dispositivo, spazio PCI, SMU, doorbell"
-            grep -a "hml-amd: \(1002\|pci\|SMU\|doorbell\)" qemu.log | head -160
+            grep -a "hml-amd: \(1002\|pci\|SMU\|doorbell\)" qemu.log | head -200
+            echo "== finta Navi 21: ROM d'espansione (conteggi; letture una per una solo dopo quelle del firmware)"
+            grep -a "hml-amd: rom" qemu.log | awk '/nuova serie/{f=1} f || /rom: [0-9]/' | head -700
             echo "== finta Navi 21: riepiloghi ogni 30 s (registri più letti e scritti, ultimi accessi)"
             grep -a "hml-amd: \(riepilogo\|  \)" qemu.log | grep -v finale | head -160
             echo "== finta Navi 21: riepilogo finale"
