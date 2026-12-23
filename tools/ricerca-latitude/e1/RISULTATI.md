@@ -6,7 +6,7 @@ Intel sulla stessa scheda ma come dispositivo USB a parte (quello non è di ques
 macOS 27.3 (26C62) avviato con Anathema v0.1.0-beta1 (`9a5310c`), collezione dei driver fatta con il `kcbuild` di
 Anathema sul KDK 26C60.
 
-**Esito in una riga: «da provare sul PC» (strada: itlwm 2.3.0 nella collezione con la rete di Anathema, `M27_NET=1`).**
+**Esito in una riga: «da provare sul PC» (strada: itlwm 2.3.0 nella collezione con la rete di Anathema, `M27_NET=1`), a patto che Anathema pubblichi i dispositivi dietro le root port PCIe (§ 6, rischio 3).**
 itlwm si collega senza simboli mancanti e con le vtable uguali a quelle di macOS 27; AirportItlwm invece no (non
 supportabile in macOS 27). Run: `51275144282` (collegamento + avvio), `51276226436` e `51277423931` (collegamento,
 confronto delle vtable corretto); l'avvio in QEMU con itlwm (job avvio della `51275144282`) è riuscito: nessun panic,
@@ -137,9 +137,13 @@ non c'è), ma toglie il rischio maggiore per la prova sul PC.
    driver Ethernet, che in 27 funziona solo con la correzione dell'entitlement già usata per AnathemaEM.
 2. Interrupt: se Anathema non desse una sorgente MSI alla scheda, itlwm rinuncia (`can't find MSI interrupt
    controller`): **niente panic**, solo niente Wi-Fi.
-3. La scheda sta dietro una porta PCIe del chipset (non sul bus 0). Sul PC vero il disco NVMe/SATA è nella stessa
-   situazione e funziona, ma nel simulatore AMD una scheda dietro una `pcie-root-port` non era vista (§ 3.3b): se
-   itlwm non compare nei registri, il primo sospetto è questo.
+3. **Rischio principale: la porta PCIe.** Sul Latitude la 8265 sta dietro una root port del chipset, non sul bus 0. Con
+   Anathema beta1 in QEMU un dispositivo dietro `pcie-root-port` non viene pubblicato: AnathemaPCIRoot pubblica solo
+   il bus 0 (sessione A, § 3.3b, run `51248515765`). Se vale anche sul PC vero, itlwm non parte nemmeno: niente
+   panic, ma niente Wi-Fi, e lo stesso vale per qualunque altro driver della scheda. Lo stanno verificando A14
+   (sessione A) ed E8. Nella prova QEMU di questo filone la e1000e stava sul bus 0 (`addr=03.0` su `pcie.0`), quindi
+   questo caso non l'ha coperto. Se il problema si conferma, la strada Wi-Fi dipende prima dalla correzione in
+   Anathema e poi da itlwm.
 4. itlwm si aggancia a tutte le periferiche Intel (vedi § 2): `probe()` è innocua, ma se un giorno sul PC ci fosse una
    9000 o una I219 bisogna sapere chi la prende.
 5. Password in chiaro se si usa `WiFiConfig`.
