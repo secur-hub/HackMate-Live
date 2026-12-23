@@ -491,6 +491,20 @@ card (I217, I218, I219, I210 and the like) Anathema's **wired networking**,
 experimental too, can be added as well. "Remove the Intel drivers" puts the
 previous loader back; a disk already written has to be installed again.
 
+**Accelerated Intel OpenGL (experimental, optional).** After choosing the drivers
+the live system asks whether to add accelerated OpenGL too: programs that use
+OpenGL draw with the Intel graphics instead of the processor. The macOS 26
+(Tahoe 26.7.3) OpenGL driver is not a kext but part of the system: the live
+system downloads about 1.7 GB in pieces from the Tahoe installer, rebuilds the
+driver from the library cache, signs it and keeps it ready; it copies it into the
+macOS 27 system at every "Install on a disk". It applies to all the graphics in
+the table (it is the KBL accelerator's driver); it was tried **only in the
+simulator** (Iris Plus 655 and HD 530: accelerated renderer and OpenGL 4.1
+contexts created), never on a real PC. It needs 10 GB more free in the work area
+and the macOS Tahoe license, included in the AGREE. Metal stays without
+acceleration. If it fails, the Intel drivers stay and macOS 27 starts all the
+same, without accelerated OpenGL.
+
 **The full stick.** There is also a way with no work area and no Internet: the
 `chiavetta-completa` workflow on GitHub takes the personal copy and the ISO and
 prepares an image to write with balenaEtcher. It holds the live system and, in

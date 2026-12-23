@@ -27,7 +27,8 @@ programmi ricompilati fanno saltare il passo più lungo della costruzione.
 
 Driver Intel: con una copia pronta, sui computer con una grafica Intel conosciuta
 (``intel_plan()``), ``start_intel()`` rifà solo il caricatore aggiungendo i driver
-grafici di Tahoe; ``remove_intel()`` rimette quello di prima.
+grafici di Tahoe; ``remove_intel()`` rimette quello di prima. Con ``opengl`` prepara in più
+il driver OpenGL accelerato Intel di Tahoe, che «scrivi» copia nel sistema di macOS 27 (sperimentale).
 """
 
 from __future__ import annotations
@@ -53,6 +54,7 @@ MIN_FREE = 115 * 10**9            # libero richiesto sulla partizione per creare
 MIN_RAM_MB = 15 * 1024            # «16 GB»: il sistema ne vede un po' meno
 TARGET_BYTES = 36_507_222_016     # il disco costruito (passo 82): il disco USB deve contenerlo
 INTEL_FREE = 12 * 10**9           # libero nell'area per i driver Intel (stima: due KDK aperti, SDK, clang e Rust)
+GL_FREE = 10 * 10**9              # in più per OpenGL: parti di Tahoe aperte per poco (~7 GB), sorgenti e strumenti
 STICK_LABEL = "HML-MACOS27"       # partizione della «chiavetta completa»: la live con macOS 27 già pronto
 FS_OK = {"ext4": "ext4", "ext3": "ext3", "ext2": "ext2", "xfs": "xfs", "btrfs": "btrfs",
          "ntfs": "ntfs3", "exfat": "exfat"}
@@ -746,7 +748,9 @@ def install_targets() -> list[dict]:
 # Driver grafici Intel di Tahoe nel caricatore (sperimentale: provati solo nel simulatore)
 def intel_plan() -> dict:
     """I driver Intel adatti a questo computer, {} se non ce ne sono (o se la live non li ha).
-    Quello di hwprobe.igpu.tahoe_driver() più 'network': la scheda Ethernet Intel che Anathema sa guidare, o ""."""
+    Quello di hwprobe.igpu.tahoe_driver() più 'network': la scheda Ethernet Intel che Anathema sa guidare, o "", e
+    'opengl': se questa live sa aggiungere l'OpenGL accelerato. Il driver OpenGL è quello dell'acceleratore
+    AppleIntelKBLGraphics, lo stesso per tutte le varianti (Skylake e Kaby Lake come KBL, Coffee Lake)."""
     if not (script_dir() / "intel" / "chiavetta-intel.sh").is_file():
         return {}
     from hwprobe import igpu
@@ -754,7 +758,9 @@ def intel_plan() -> dict:
     if not doc:
         return {}
     plan = igpu.tahoe_driver(doc["gpu"]["device"], igpu.is_laptop(), doc.get("hdmi_outputs") or "BCD")
-    return dict(plan, network=igpu.ethernet_em()) if plan else {}
+    if not plan:
+        return {}
+    return dict(plan, network=igpu.ethernet_em(), opengl=(script_dir() / "intel" / "opengl-intel.sh").is_file())
 
 
 def _intel_file() -> Path:
@@ -762,26 +768,30 @@ def _intel_file() -> Path:
 
 
 def intel_state() -> dict:
-    """Che cosa c'è nel caricatore: {} senza driver Intel, altrimenti {'modello', 'piattaforma', 'hdmi', 'rete'}."""
+    """Che cosa c'è nel caricatore: {} senza driver Intel, altrimenti {'modello', 'piattaforma', 'hdmi', 'rete',
+    'opengl'} ('opengl' = '1': l'OpenGL accelerato è pronto e va nel disco a ogni installazione)."""
     pairs = (line.partition("=") for line in hs.read(str(_intel_file())).splitlines() if "=" in line)
     return {k.strip(): v.strip() for k, _sep, v in pairs}
 
 
-def start_intel(plan: dict, network: bool = False, licenses: bool = False) -> tuple[bool, str]:
-    """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesto, la rete Ethernet."""
+def start_intel(plan: dict, network: bool = False, licenses: bool = False, opengl: bool = False) -> tuple[bool, str]:
+    """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesto, la rete Ethernet; con opengl
+    prepara anche l'OpenGL accelerato Intel per i dischi installati da ora in poi."""
     if not plan or not built():
         return False, L("Prima serve macOS 27 pronto e una grafica Intel conosciuta.",
                         "macOS 27 must be ready first, and the Intel graphics must be a known one.")
+    opengl = bool(opengl and plan.get("opengl"))
+    need = INTEL_FREE + (GL_FREE if opengl else 0)
     free = _free_bytes(area_mnt())
-    if free < INTEL_FREE:
-        return False, L(f"Per i driver Intel servono circa {hs.human_size(INTEL_FREE)} liberi nell'area di lavoro, ce ne "
+    if free < need:
+        return False, L(f"Per i driver Intel servono circa {hs.human_size(need)} liberi nell'area di lavoro, ce ne "
                         f"sono {hs.human_size(free)}. Sulla chiavetta completa lo spazio non basta: usa un'area di lavoro "
                         "su un disco.",
-                        f"The Intel drivers need about {hs.human_size(INTEL_FREE)} free in the work area, there are "
+                        f"The Intel drivers need about {hs.human_size(need)} free in the work area, there are "
                         f"{hs.human_size(free)}. The complete stick has too little space: use a work area on a disk.")
     return start("intel", licenses=licenses, extra={
         "HML_MODELLO": plan["model"], "HML_IGPU": plan["platform"], "HML_HDMI": plan["hdmi"],
-        "HML_RETE": "1" if network else "0"})
+        "HML_RETE": "1" if network else "0", "HML_GL": "1" if opengl else "0"})
 
 
 def remove_intel() -> tuple[bool, str]:
@@ -792,6 +802,7 @@ def remove_intel() -> tuple[bool, str]:
     try:
         os.replace(stick.with_name("stick.img.originale"), stick)
         _intel_file().unlink(missing_ok=True)
+        shutil.rmtree(work_dir() / "m27" / "gl", ignore_errors=True)   # l'OpenGL preparato non va più nei dischi
     except OSError as exc:
         hs.log(f"anathema driver Intel: {exc}")
         return False, L("Non riesco a rimettere il caricatore di prima.", "The previous loader could not be restored.")

@@ -20,6 +20,8 @@ rm -rf "$I"
 mkdir -p "$I"
 cp "$SRC/tools/ricerca-igpu/chiavetta-intel.sh" "$I/"
 cp -R "$SRC/tools/ricerca-igpu/HMLGraficaIntel" "$I/"
+# OpenGL accelerato Intel (facoltativo): lo script e la nostra correzione all'estrattore per le parti x86_64 di Tahoe
+cp "$SRC/tools/ricerca-igpu/opengl-intel.sh" "$SRC/tools/ricerca-igpu/anathema-media-x86.patch" "$I/"
 
 log "Compilo la libreria di compatibilità per Stambha"
 # Una sola funzione, senza libc (vedi config/glibc-shim.c). Con --resume

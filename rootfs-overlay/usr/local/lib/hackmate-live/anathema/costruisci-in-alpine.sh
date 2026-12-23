@@ -20,6 +20,8 @@
 #                                       di Tahoe (intel/chiavetta-intel.sh, copiato nella ISO da tools/ricerca-igpu):
 #                                       HML_MODELLO, HML_IGPU, HML_HDMI, HML_RETE; vuole LICENZE_APPLE=AGREE. Il disco
 #                                       con macOS non cambia; il caricatore di prima resta in stick.img.originale.
+#                                       HML_GL=1: in più prepara l'OpenGL accelerato Intel (intel/opengl-intel.sh), che
+#                                       «scrivi» copia nel volume di macOS 27 dopo averlo scritto (sperimentale).
 #
 # Gira come root in un contenitore Alpine 3.25 con /work montato (almeno 100 GB per "completa").
 # Variabili:
@@ -171,7 +173,7 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 		passo importa-copia importa || { rm -rf "$N"; echo "la copia non si apre: password sbagliata o file incompleto"; exit 3; }
 		mkdir -p "$M/deb" "$M/stick" "$M/credentials"
 		# un caricatore con i driver Intel fatto per la copia di prima non vale per questa
-		rm -f "$M/stick/stick.img.originale" "$M/intel.txt"
+		rm -rf "$M/stick/stick.img.originale" "$M/intel.txt" "$M/gl"
 		mv -f "$N/deb/pipe273.target.qcow2" "$M/deb/"; mv -f "$N/stick/stick.img" "$M/stick/"
 		[ -f "$N/target_uuid" ] && mv -f "$N/target_uuid" "$M/"
 		for f in user password; do [ -f "$N/credentials/$f" ] && mv -f "$N/credentials/$f" "$M/credentials/"; done
@@ -212,6 +214,13 @@ if [ "$FASE" = scrivi ]; then
 	passo usb-caricatore bash -c "export MTOOLS_SKIP_CHECK=1; cd '$W/esp' && mcopy -s -n -i '$STICK' ::/EFI ::/anathema . && \
 		mcopy -s -o -i '$DEV@@20480' EFI anathema ::/ && mdir -i '$DEV@@20480' ::/EFI/BOOT"
 	sync
+	# OpenGL accelerato Intel (facoltativo, preparato dal passo «Driver Intel»): nel volume di macOS 27 appena scritto.
+	# Se non riesce macOS 27 parte lo stesso, senza.
+	if grep -qx 'opengl=1' "$M/intel.txt" 2>/dev/null && [ -f "$(dirname "$0")/intel/opengl-intel.sh" ]; then
+		passo usb-opengl bash "$(dirname "$0")/intel/opengl-intel.sh" installa "$DEV" \
+			|| log "OpenGL accelerato Intel non copiato: macOS 27 resta senza"
+		sync
+	fi
 	# su un disco interno (SSD, NVMe, SATA) anche una voce nel menu di avvio del PC; una chiavetta USB si avvia comunque
 	# dalla voce UEFI del disco. Se non si riesce, il disco resta avviabile dal menu di avvio del firmware.
 	if [ "$(lsblk -dno TRAN "$DEV" 2>/dev/null | tr -d ' ')" != usb ] && [ -d /sys/firmware/efi ]; then
@@ -235,16 +244,28 @@ if [ "$FASE" = intel ]; then
 	M=$W/m27; INTEL=$(cd "$(dirname "$0")" && pwd)/intel
 	[ -f "$INTEL/chiavetta-intel.sh" ] || { echo "in questa live mancano i driver Intel ($INTEL)"; exit 2; }
 	[ -f "$M/stick/stick.img" ] && [ -f "$M/target_uuid" ] || { echo "manca una copia pronta (stick.img e target_uuid)"; exit 2; }
-	con_driver() {  # il registro completo va in logs/intel-driver.log; i titoli dei pezzi anche in quello principale
-		HML_RICERCA=$INTEL bash "$INTEL/chiavetta-intel.sh" 2>&1 | while IFS= read -r riga; do
+	con_titoli() {  # il registro completo va in logs/PASSO.log; i titoli dei pezzi anche in quello principale
+		HML_RICERCA=$INTEL bash "$@" 2>&1 | while IFS= read -r riga; do
 			printf '%s\n' "$riga"
 			case $riga in "=== ["*) printf '  %s\n' "${riga#*] }" >&3 ;; esac
 		done
 	}
+	con_driver() { con_titoli "$INTEL/chiavetta-intel.sh"; }
 	passo intel-driver con_driver || { echo "driver Intel non aggiunti: il caricatore resta quello di prima"; exit 5; }
-	# la guida legge da qui che cosa c'è nel caricatore
-	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\n' "${HML_MODELLO:-cfl}" "${HML_IGPU:-}" "${HML_HDMI:-}" \
-		"${HML_RETE:-0}" >"$M/intel.txt"
+	# OpenGL accelerato (facoltativo): se non riesce, i driver nel caricatore restano
+	gl=0
+	rm -rf "$M/gl"
+	if [ "${HML_GL:-0}" = 1 ]; then
+		con_gl() { con_titoli "$INTEL/opengl-intel.sh" prepara; }
+		if [ -f "$INTEL/opengl-intel.sh" ] && passo intel-opengl con_gl; then
+			gl=1
+		else
+			log "OpenGL accelerato Intel non preparato: i driver Intel nel caricatore restano"
+		fi
+	fi
+	# la guida legge da qui che cosa c'è nel caricatore (e, con opengl=1, che cosa va nel disco)
+	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nopengl=%s\n' "${HML_MODELLO:-cfl}" "${HML_IGPU:-}" \
+		"${HML_HDMI:-}" "${HML_RETE:-0}" "$gl" >"$M/intel.txt"
 	log "fatto: driver Intel nel caricatore"
 	exit 0
 fi
@@ -391,7 +412,7 @@ fi
 if ! fatto 82; then
 	passo 82-disk env FORCE=1 DELETE_CONTAINER=1 ./82-disk-host.sh; segna 82; spazio
 fi
-rm -f "$M/stick/stick.img.originale" "$M/intel.txt"   # il caricatore si rifà senza driver Intel
+rm -rf "$M/stick/stick.img.originale" "$M/intel.txt" "$M/gl"   # il caricatore si rifà senza driver Intel
 passo 70-stick ./70-stick-portable.sh
 [ "${SKIP_BOOT:-0}" = 1 ] || passo 90-boot env SECS="${BOOT_SECS:-900}" ./90-boot.sh || true
 # Risultato dell'avvio: quante schermate e il testo che il caricatore lascia sulla chiavetta (niente immagini).

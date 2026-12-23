@@ -1,0 +1,263 @@
+# Prova della strada della live per l'OpenGL accelerato Intel (passo «Driver Intel» con OpenGL), nel simulatore:
+# la copia personale aperta da costruisci-in-alpine.sh importa, poi costruisci-in-alpine.sh intel con HML_GL=1 (driver
+# nel caricatore e driver GL di Tahoe preparato da tools/ricerca-igpu/opengl-intel.sh), poi costruisci-in-alpine.sh
+# scrivi su un disco di prova (un dispositivo a blocchi, come il disco USB della live), che ci copia l'OpenGL. La
+# cartella anathema/ è quella che fa la ISO (scripts/03-configure-autostart.sh) e le variabili quelle che passa
+# hmlanathema.start_intel. Solo per la prova si aggiungono al disco il programma HMLProvaGL e il suo servizio di launchd
+# (tools/ricerca-igpu/HMLProvaGL, preso da main), che scrive sulla console renderer, contesti e glGetString; l'esito
+# guarda il renderer accelerato Intel (0x1024506 con cfl, 0x1024501 con skl). Solo testo nei registri: nessuna immagine
+# dello schermo, nessun file di Apple caricato.
+name: prova-opengl-live
+
+on:
+  # solo per far conoscere il flusso a GitHub (un flusso nuovo fuori da main non si lancia altrimenti): il lavoro salta
+  push:
+    branches: [guida/opengl-intel]
+    paths: [.github/workflows/prova-opengl-live.yml]
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (Tahoe 26.7.3, KDK di macOS 27.3 e di Tahoe, intestazioni dell'SDK)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "51178794578"
+      modello:
+        description: "Scheda simulata: cfl = Iris Plus 655 dei NUC8; skl = HD 530 (driver KBL con HMLGraficaIntel)"
+        type: choice
+        options: [cfl, skl]
+        default: cfl
+      minuti:
+        description: "Per quanti minuti far girare macOS"
+        type: string
+        default: "22"
+      tentativo:
+        description: "(interno) quante volte la prova è ripartita cercando una macchina AMD"
+        type: string
+        default: "1"
+
+permissions:
+  contents: read
+  actions: write    # per rilanciarsi su un'altra macchina
+
+jobs:
+  prova:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    env:
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MINUTI: ${{ github.event.inputs.minuti }}
+      MODELLO: ${{ github.event.inputs.modello || 'cfl' }}
+    steps:
+      - name: Licenza Apple e macchina AMD (su Intel il kernel di macOS 27 non parte in macchina virtuale)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TENTATIVO: ${{ github.event.inputs.tentativo || '1' }}
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+          grep -q AuthenticAMD /proc/cpuinfo && exit 0
+          if [ "$TENTATIVO" -lt 6 ]; then
+            gh workflow run prova-opengl-live.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
+              -f copia_da="$COPIA_DA" -f modello="$MODELLO" -f minuti="$MINUTI" -f tentativo=$((TENTATIVO + 1))
+            echo "::warning::Macchina Intel: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
+          else
+            echo "::error::Sei macchine Intel di fila: riprova più tardi."
+          fi
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - name: Controlli e versione di Anathema della live
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          rev=$(sed -n 's/^ANATHEMA_REV = "\([0-9a-f]*\)".*/\1/p' rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py)
+          [ ${#rev} = 40 ] || { echo "::error::ANATHEMA_REV della live non trovata"; exit 1; }
+          echo "ANATHEMA_REV=$rev" >> "$GITHUB_ENV"
+          echo "Anathema della live: $rev"
+          ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: La cartella anathema/ come nella ISO
+        run: |
+          T=/work/iso; SRC=$PWD
+          mkdir -p "$T/usr/local/lib/hackmate-live"
+          cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema "$T/usr/local/lib/hackmate-live/"
+          # le righe di scripts/03-configure-autostart.sh che mettono nella ISO i driver Intel e l'OpenGL
+          righe=$(sed -n '/^I="\$T\/usr\/local\/lib\/hackmate-live\/anathema\/intel"$/,/^$/p' scripts/03-configure-autostart.sh)
+          echo "$righe" | grep -q opengl-intel.sh || { echo "::error::righe della ISO non trovate"; exit 1; }
+          eval "$righe"
+          echo "HML=$T/usr/local/lib/hackmate-live/anathema" >> "$GITHUB_ENV"
+          ls -l "$I"
+
+      - name: Copia personale cifrata e tabella video del NUC8
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -qq socat >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq socat; }
+          for t in 1 2 3; do                        # la connessione a volte cade a metà: si riprova in una cartella nuova
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
+          tools/simulatore-igpu/vbt-nuc8.sh /work/vbt
+          ls -lh /work/copia /work/vbt/vbt-nuc8.bin
+
+      - name: QEMU 11.1.4 con la finta grafica Intel (e la ROM della scheda)
+        run: |
+          rustup target add x86_64-unknown-uefi >/dev/null
+          (cd tools/simulatore-igpu/gop && cargo build -q --release)
+          python3 -I tools/simulatore-igpu/crea-rom.py tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi /work/hml-gop.rom \
+            8086 "$([ "$MODELLO" = skl ] && echo 1912 || echo 3EA5)"
+          sudo docker build -q -t hml-qemu-igd tools/simulatore-igpu
+          sudo docker run --rm hml-qemu-igd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep hml-igd'
+
+      - name: "Live: apertura della copia (costruisci-in-alpine.sh importa)"
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$HML:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          ls -l /work/m27/stick /work/m27/deb
+
+      - name: "Live: «Driver Intel» con OpenGL (costruisci-in-alpine.sh intel, HML_GL=1)"
+        run: |
+          set -o pipefail
+          # le variabili di hmlanathema.start_intel per il piano di hwprobe/igpu.py (NUC8: cfl, piattaforma del driver,
+          # hdmi no; HD 530 da fisso: skl, 59120000, l'uscita B)
+          if [ "$MODELLO" = skl ]; then IGPU=59120000; HDMI=B; else IGPU=; HDMI=no; fi
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e SKIP_BOOT=1 \
+            -e HML_MODELLO="$MODELLO" -e HML_IGPU="$IGPU" -e HML_HDMI="$HDMI" -e HML_RETE=0 -e HML_GL=1 \
+            -v /work:/work -v "$HML:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh intel' 2>&1 | tail -40
+          sudo cat /work/logs/riepilogo.txt
+          echo "== intel.txt"; cat /work/m27/intel.txt
+          echo "== OpenGL preparato (registro, ultime righe)"; sudo tail -25 /work/logs/intel-opengl.log || true
+          grep -qx 'opengl=1' /work/m27/intel.txt || { echo "::error::OpenGL non preparato"; exit 1; }
+          (cd /work/m27/gl/radice && find . -type f -printf '%s\t%p\n' | sort -k2)
+          df -h /work | tail -1
+
+      - name: "Live: disco con macOS 27 (costruisci-in-alpine.sh scrivi, con l'OpenGL)"
+        run: |
+          set -o pipefail
+          sudo rm -rf /work/kci/kdk /work/kci/src/target /work/kgl/src/target /work/kgl/aot-target
+          truncate -s 40G /work/usb.raw
+          loop=$(sudo losetup --find --show /work/usb.raw)
+          echo "LOOP=$loop" >> "$GITHUB_ENV"
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$HML:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -12
+          echo "== usb-opengl (registro)"; sudo cat /work/logs/usb-opengl.log || true
+          grep -E '^usb-opengl +OK' /work/logs/riepilogo.txt || { echo "::error::OpenGL non copiato sul disco"; exit 1; }
+
+      - name: "Solo per la prova: HMLProvaGL (da main) e il suo servizio nel disco"
+        run: |
+          set -o pipefail
+          git fetch -q --depth 1 origin main
+          git checkout FETCH_HEAD -- tools/ricerca-igpu/HMLProvaGL
+          command -v ld64.lld >/dev/null || command -v lld >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lld; }
+          R=/work/prova; rm -rf "$R"; D=$R/usr/local/hml-gl; mkdir -p "$D" "$R/Library/LaunchDaemons"
+          tools/ricerca-igpu/HMLProvaGL/build.sh "$D"
+          python3 -I - "$R/Library/LaunchDaemons/org.hackmate.provagl.plist" <<'PY'
+          import plistlib, sys
+          d = {"Label": "org.hackmate.provagl", "ProgramArguments": ["/usr/local/hml-gl/HMLProvaGL"],
+               "RunAtLoad": True, "KeepAlive": False, "StandardOutPath": "/dev/console", "StandardErrorPath": "/dev/console",
+               "EnvironmentVariables": {"OS_ACTIVITY_DT_MODE": "1"}}
+          plistlib.dump(d, open(sys.argv[1], "wb"), fmt=plistlib.FMT_XML)
+          PY
+          # anathema-media della live, compilato in Alpine: si lancia lì
+          am() { sudo docker run --rm --privileged -v /dev:/dev -v /work:/work alpine:3.25 \
+                   sh -c 'apk add -q --no-cache libgcc >/dev/null 2>&1; exec /work/m27/gl/anathema-media "$@"' am "$@"; }
+          dove="$LOOP@p2"; mk=()
+          am apfs-edit "$dove" --volume M27 stat /usr/local >/dev/null 2>&1 || mk=(mkdir /usr/local --mode 755 --owner 0:0)
+          am apfs-edit "$dove" --volume M27 "${mk[@]}" mkdir /usr/local/hml-gl --mode 755 --owner 0:0 \
+            put /usr/local/hml-gl/HMLProvaGL --from "$D/HMLProvaGL" --mode 755 --owner 0:0 \
+            put /Library/LaunchDaemons/org.hackmate.provagl.plist --from "$R/Library/LaunchDaemons/org.hackmate.provagl.plist" --mode 644 --owner 0:0 | tail -3
+          E=/System/Library/Extensions/AppleIntelKBLGraphicsGLDriver.bundle/Contents
+          for f in "$E/MacOS/AppleIntelKBLGraphicsGLDriver" "$E/MacOS/libigdmd.dylib" "$E/Info.plist" "$E/_CodeSignature" \
+                   /System/Library/Extensions/AppleIntelGraphicsShared.bundle /usr/local/hml-gl/HMLProvaGL; do
+            echo "   $f: $(am apfs-edit "$dove" --volume M27 stat "$f" 2>&1 | head -1 | cut -c1-160)"
+          done
+          sudo losetup -d "$LOOP"
+          sudo rm -rf /work/m27/deb
+          ls -ls /work/usb.raw
+
+      - name: macOS 27 con la finta grafica Intel
+        run: |
+          cd /work
+          sudo docker run --rm -v /work:/work hml-qemu-igd sh -c 'cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd'
+          secs=$((MINUTI * 60)); t0=$(date +%s)
+          ( sleep 60; while true; do
+              echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe, HMLGL $(sudo grep -ac "HMLGL\[" /work/serial.log 2>/dev/null || echo 0)"
+              sleep 60
+            done ) &
+          watcher=$!
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-igd \
+            timeout "$secs" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu EPYC-Rome,kvm=on -display none -no-reboot \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO$([ "$MODELLO" = skl ] && echo ",monitor=B" || echo ",vbt=/work/vbt/vbt-nuc8.bin,lspcon=ls"),romfile=/work/hml-gop.rom" \
+              -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
+              -m 8G -smp 1 -vga none -serial file:/work/serial.log -nic none \
+              -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
+              2> /work/igd.log || true
+          kill "$watcher" 2>/dev/null || true
+          run=$(( $(date +%s) - t0 ))
+          echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
+          [ "$run" -ge 60 ] || { sudo cat /work/igd.log; echo "::error::QEMU si è fermato subito"; exit 1; }
+
+      - name: Rapporto (solo testo) ed esito
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0
+          [ -f serial.log ] || exit 1
+          sudo chmod a+r serial.log igd.log 2>/dev/null || true
+          echo "== righe della seriale: $(wc -l < serial.log); righe HMLGL: $(grep -ac 'HMLGL\[' serial.log)"
+          echo "== programma di prova: esiti in breve"
+          grep -a "HMLGL\[" serial.log | grep -aE "renderer [0-9]+:|CGLQueryRendererInfo|CGLChoosePixelFormat|CGLCreateContext|schermo virtuale|GL_RENDERER|GL_VERSION|GL_VENDOR|FBO|glFinish|ERRORE|MANCA|passo \[" | sed 's/^.*HMLGL\[/HMLGL[/' | awk '!s[$0]++' | cut -c1-300 | head -160
+          echo "== crash dei programmi"
+          grep -aiE "Crashed|EXC_BAD|SIGSEGV|SIGABRT|exited abnormally|Code Signature Invalid|Library not loaded|incompatible architecture|not valid for use" serial.log | grep -av "HMLGL\[" | awk '!s[$0]++' | cut -c1-300 | head -40
+          grep -a "m27aot-crash\[" serial.log | grep -v "m27aot-crash\[mds:" | awk '!s[$0]++' | cut -c1-300 | head -20
+          echo "== kernel: panic"; grep -a -m1 -A20 "panic(cpu" serial.log | cut -c1-220 || true
+          echo "== simulatore: lavoro sui motori"; grep -a "hml-igd: gt lavori" igd.log | awk '!s[$0]++' | tail -10 || true
+          echo "== programmi della scrivania"; for p in WindowServer loginwindow Dock Finder HMLProvaGL; do echo "   $p: $(grep -ac "$p" serial.log) righe"; done
+          echo "== ultime righe"; tail -n 20 serial.log | cut -c1-220
+          # esito: il renderer OpenGL accelerato Intel (0x1024506 Iris Plus 655, 0x1024501 «KBL Graphics» della HD 530)
+          # e almeno un contesto accelerato creato
+          id=$([ "$MODELLO" = skl ] && echo 0x1024501 || echo 0x1024506)
+          acc=$(grep -ac "renderer [0-9]*: ID $id, accelerato 1" serial.log || true)
+          ctx=$(grep -a "HMLGL\[core-acc\] contesto: renderer attuale $id" serial.log | head -1 || true)
+          ver=$(grep -a "HMLGL\[core-acc\] GL_VERSION" serial.log | head -1 | sed 's/^.*GL_VERSION: //' || true)
+          echo "== ESITO: renderer $id accelerato visto $acc volte; contesto core accelerato: ${ctx:+sì}${ctx:-no}; GL_VERSION: ${ver:-nessuna}"
+          if [ "$acc" -gt 0 ] && [ -n "$ctx" ]; then
+            echo "::notice::OpenGL accelerato Intel dalla strada della live: renderer $id, contesto core creato, $ver"
+          else
+            echo "::error::Renderer OpenGL accelerato Intel non visto"; exit 1
+          fi

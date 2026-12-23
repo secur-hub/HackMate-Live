@@ -293,6 +293,9 @@ non lo sostituisce e non lo modifica.
   solo in un simulatore scritto da noi; HD 630 da fisso e portatili nemmeno lì, e
   lo schermo può restare nero. Sui portatili le uscite HDMI esterne non sono
   adattate. Non c'è accelerazione grafica per i programmi (Metal).
+- **OpenGL accelerato Intel: solo nel simulatore.** Il driver OpenGL di Tahoe
+  ricostruito crea i contesti nel simulatore, che però non disegna davvero: se
+  il disegno è giusto si vedrà solo su un PC vero.
 - **Versione fissata.** La live costruisce sempre la versione del codice
   provata dalla CI; una versione nuova arriva con un aggiornamento di
   HackMate-Live.
