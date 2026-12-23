@@ -112,9 +112,9 @@ jobs:
           prova() { sudo docker run --rm hml-qemu-e5 sh -c "echo quit | timeout 20 qemu-system-x86_64 -machine $1 -S -display none -nodefaults -monitor stdio -device intel-lpss-i2c,id=lpss0,addr=15.0 $2" >/tmp/p.txt 2>&1; }
           M=q35,i8042=off; prova "$M" "" || { echo "i8042=off non accettato:"; cat /tmp/p.txt; M=q35; }
           BUS=
-          for b in i2c-bus lpss0.i2c-bus lpss0/i2c-bus; do
+          for b in lpss0.0 i2c-bus; do
             if prova "$M" "-device i2c-hid-touchpad,id=tp,bus=$b"; then BUS=$b; break; fi
-            echo "bus $b: $(grep -m1 -i error /tmp/p.txt)"
+            echo "bus $b: $(tail -1 /tmp/p.txt)"
           done
           [ -n "$BUS" ] || { cat /tmp/p.txt; echo "::error::bus I2C del controller non trovato"; exit 1; }
           echo "macchina: $M; touchpad sul bus $BUS"
