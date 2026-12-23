@@ -5,7 +5,7 @@
 #   A  xHCI (con la chiavetta di avvio) dietro una porta PCIe con hot-plug (come QEMU di solito), NVMe dietro una senza
 #   B  xHCI dietro una porta PCIe SENZA hot-plug, NVMe dietro una con hot-plug
 #   C  controllo: xHCI sul bus 0 (come le prove riuscite), due NVMe dietro porte con e senza hot-plug
-# Si guarda solo il testo della seriale (kernel, IOPCIFamily con pci=0x2, IOKit con io=0x7): nessuna immagine, nessun
+# Si guarda solo il testo della seriale (kernel, IOPCIFamily con pci_log, IOKit con io=0x7): nessuna immagine, nessun
 # file di Apple caricato. Vedi tools/ricerca-latitude/e8/RISULTATI.md.
 name: prova-latitude-e8
 
@@ -34,9 +34,9 @@ on:
         type: string
         default: "10"
       argomenti:
-        description: "Argomenti di avvio di macOS in più (pci=0x2 = IOPCIFamily scrive sulla seriale; io=0x7 = attach/probe/start)"
+        description: "Argomenti di avvio di macOS in più (pci_log=0x600 pci_log_mode=0x1 = IOPCIFamily scrive enumerazione e ciclo di vita sulla seriale con kprintf; io=0x7 = attach/probe/start)"
         type: string
-        default: "pci=0x2 io=0x7"
+        default: "pci_log=0x600 pci_log_mode=0x1 io=0x7"
 
 permissions:
   contents: read
@@ -222,9 +222,9 @@ jobs:
             grep -aiE "usb map|xhci|mcfg|pci" $s | grep -avE "IOPCI|AppleUSB|AnathemaUSBMap" | awk '!s[$0]++' | cut -c1-200 | head -25
             echo "== AnathemaPCIRoot"
             grep -a "AnathemaPCIRoot" $s | awk '!s[$0]++' | cut -c1-220 | head -25
-            echo "== IOPCIFamily (pci=0x2): configurazione, ponti, hot-plug"
-            grep -aiE "PCI configuration|configure|probe.*bridge|bridge|hotp|hot-plug|presence|link ?up|linkup|\[ *[0-9a-f]+:[0-9a-f]+:[0-9a-f]+|scan|IOPCIConfigurator|split|\bpci\b.*(bus|dev)" $s \
-              | grep -avE "AnathemaPCIRoot|usb map" | awk '!s[$0]++' | cut -c1-220 | head -120
+            echo "== IOPCIFamily (pci_log): righe [PCIe:...]"
+            echo "   righe [PCIe:]: $(grep -ac '\[PCIe:' $s)"
+            grep -a '\[PCIe:' $s | sed -E 's/\[PCIe:([0-9]+) [0-9]+ ns\]/[PCIe:\1]/' | awk '!s[$0]++' | cut -c1-220 | head -250
             echo "== IOKit: ponti, xHCI, NVMe, USB, RealtekCardReader (io=0x7)"
             grep -aiE "IOPCI2PCIBridge|pci-bridge|AppleUSBXHCI|AnathemaUSBMap|IONVMe|AppleNVMe|NVMe|IOUSBHostDevice|usb-storage|QEMU USB|IOUSBMassStorage|Realtek|firewolf|rtsx|IOSD" $s \
               | awk '!s[$0]++' | cut -c1-220 | head -80
