@@ -25,6 +25,7 @@ strada sperimentale che lavora sul disco fisso.
 - `m27src-9a5310c.Cargo.lock` — lo stesso per v0.1.0-beta1 (9a5310c, macOS 27.3 26C62 con il KDK 26C60): il
   `Cargo.lock` ufficiale ha ancora una riga in più (`windows-sys` fra le dipendenze di un pacchetto) e con `--locked`
   la compilazione si ferma; qui quella riga è tolta, nient'altro cambia.
+- `m27src-8083935.Cargo.lock` — lo stesso per installer-v0.1.0 (8083935, stesso macOS 27.3 26C62): è la versione in uso.
 
 Il workflow `.github/workflows/anathema-prova.yml` esegue la fase `strumenti` a ogni modifica di
 questa cartella; la fase `completa` si avvia a mano dalla scheda Actions. Vengono caricati solo i
@@ -35,7 +36,8 @@ registri di testo e gli strumenti compilati: nessun file Apple.
   perché e da dove viene. In `9a5310c/` (v0.1.0-beta1) resta solo la 03: la 01 e la 02 sono state risolte dagli
   autori (i blocchi non compressi si leggono sul posto; il passo 20 senza Tahoe); in più la 04
   (`04-aot-senza-cryptex-app.patch`): il passo 40 salta i due programmi della cryptex App (servizi di Safari e delle
-  password) che il passo 05 senza Mac non estrae, invece di fermarsi dopo tre ore. In `b2e6c1d/`:
+  password) che il passo 05 senza Mac non estrae, invece di fermarsi dopo tre ore. In `8083935/` (installer-v0.1.0) ci sono le
+  stesse due, senza modifiche. In `b2e6c1d/`:
   - `01-udif-blocchi-giganti.patch`: `SharedSupport.dmg` di macOS 27.3 contiene un blocco non compresso
     da 13 GiB che `anathema-media` caricava tutto in memoria, così l'estrazione (passo 05) veniva uccisa
     anche con 15 GB di RAM (provato su GitHub). Da tejaskhanna989/anathema_unofficial_installer (MIT).

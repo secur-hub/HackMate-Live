@@ -16,7 +16,7 @@ on:
       copia_da:
         description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
         type: string
-        default: "50842167900"
+        default: "51178794578"
       minuti:
         description: "Per quanti minuti far girare macOS"
         type: string
@@ -82,7 +82,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
-      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      ANATHEMA_REV: 808393528dd1d0b67622ff80588ea7dceb16d011   # installer-v0.1.0
       COPIA_DA: ${{ github.event.inputs.copia_da }}
       MINUTI: ${{ github.event.inputs.minuti }}
       LSPCON: ${{ github.event.inputs.lspcon || 'ls' }}

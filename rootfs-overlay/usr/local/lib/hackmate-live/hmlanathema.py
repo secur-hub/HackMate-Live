@@ -44,7 +44,7 @@ from pathlib import Path
 import hmlsys as hs
 from hmli18n import L
 
-ANATHEMA_REV = "9a5310c95e9ec7d8efaacf913426f472496748a1"   # come in .github/workflows/anathema-prova.yml
+ANATHEMA_REV = "808393528dd1d0b67622ff80588ea7dceb16d011"   # come in .github/workflows/anathema-prova.yml
 ANATHEMA_REPO = "https://github.com/summythq/anathema"
 AREA_DIR = "HackMate-Live-Anathema"
 AREA_FILE = "officina.img"

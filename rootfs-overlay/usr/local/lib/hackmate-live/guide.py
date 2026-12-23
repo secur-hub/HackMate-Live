@@ -727,6 +727,7 @@ class AnathemaScreen(StepScreen):
                   "Restart and, with Secure Boot off, pick «macOS 27 (Anathema)» in the boot menu (internal disk) "
                   "or the USB disk's UEFI entry. It is a research test: note how far it gets and whether keyboard "
                   "and mouse respond, and send the report (F9 menu → Hardware report for Anathema)."),
+                self._privacy_line(),
                 *self._login_lines(),
                 *self._intel_lines(st),
                 *([] if st.get("stick") else
@@ -829,7 +830,8 @@ class AnathemaScreen(StepScreen):
                    "project: on real PCs it has reached the desktop only in a few cases. The build takes hours and "
                    "a lot of space, so it is done on the hard disk: on a partition with at least "
                    f"{hs.human_size(hana.MIN_FREE)} free I create a single file (folder {hana.AREA_DIR}). Nothing "
-                   "is formatted or resized; at the end that file is deleted and the space is free again."), ""]
+                   "is formatted or resized; at the end that file is deleted and the space is free again."), "",
+                 self._privacy_line(), ""]
         lines += [f" {s.badge('ok' if r['ok'] else 'block')} {escape(r['text'])}" for r in reqs]
         usable = [c for c in self._cands if c["ok"] or c["has_area"]]
         lines += ["", L("[b]Dove lavorare:[/b]", "[b]Where to work:[/b]")]
@@ -928,6 +930,17 @@ class AnathemaScreen(StepScreen):
         ok, why = hana.start("completa", licenses=True)
         self._say("ok" if ok else "warn", "" if ok else why)
         self.refresh_state(light=True)
+
+    @staticmethod
+    def _privacy_line() -> str:
+        """Gli avvisi di sicurezza degli autori di Anathema (ARCHITECTURE.md, «Security limitations»)."""
+        return f"[{C_WARN}]" + L(
+            "Attenzione: in questo macOS le protezioni di sicurezza e i permessi della privacy non funzionano ancora "
+            "davvero. Un programma può leggere i tuoi dati senza chiedere. Usalo solo per prova: niente password vere, "
+            "account Apple personale o documenti importanti.",
+            "Warning: in this macOS the security protections and privacy permissions do not really work yet. A "
+            "program can read your data without asking. Use it only for testing: no real passwords, personal Apple "
+            "account or important documents.") + "[/]"
 
     def _login_lines(self) -> list[str]:
         user, password = hana.macos_login()
