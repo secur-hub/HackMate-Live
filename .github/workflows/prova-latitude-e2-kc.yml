@@ -1,0 +1,197 @@
+# Latitude 5285 (il PC di un amico), Bluetooth Intel 8265 (USB 8087:0a2b), sessione E, agente E2. Prova a tavolino:
+# - che cosa c'è del Bluetooth nel KDK di macOS 27.3 (26C60) e, per confronto, di Tahoe 26.7.3 (25G342);
+# - se IntelBluetoothFirmware, Lilu, BlueToolFixup e IntelBTPatcher (release ufficiali, sha256 fissati) e IOBluetoothFamily
+#   si collegano nella collezione dei driver di Anathema beta1 (tools/kcbuild.py), con i simboli non risolti per kext;
+# - i simboli che Lilu e i plug-in cercano mentre girano, nel kernel di 27 e in IOUSBHostFamily;
+# - bluetoothd e BlueTool di macOS 27.3 (installer 26C62, sola estrazione di pochi file): architetture e quante volte
+#   compaiono le sequenze che BlueToolFixup corregge;
+# - se il QEMU di Alpine 3.25 ha ancora un adattatore Bluetooth USB simulato.
+# Nessun file di Apple viene salvato o stampato: il rapporto è solo testo (nomi, versioni, conteggi).
+# Vedi tools/ricerca-latitude/e2/RISULTATI.md.
+name: prova-latitude-e2-kc
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti la licenza software di Apple (KDK di macOS 27.3 e di Tahoe 26.7.3, pochi file dell'installer di macOS 27.3)"
+        type: string
+        default: ""
+      installer:
+        description: "Estrarre bluetoothd, BlueTool e il plist di launchd dall'installer di macOS 27.3 (26C62)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      ANATHEMA_TAG_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      INSTALLER: ${{ github.event.inputs.installer }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Licenza Apple
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: '[ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }'
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work && sudo chmod 777 /work
+          df -h /work
+
+      - name: Kext di terze parti (release ufficiali su GitHub, sha256 fissati)
+        run: |
+          mkdir -p /work/zip /work/x /work/terzi
+          cd /work/zip
+          # nome|url|sha256
+          cat > elenco.txt <<'EOF'
+          Lilu-1.7.2|https://github.com/acidanthera/Lilu/releases/download/1.7.2/Lilu-1.7.2-RELEASE.zip|53967d7dcfaab01023a33df2e969a89522f13d6654a6a56ac4711b62dabf3ab8
+          BrcmPatchRAM-2.7.2|https://github.com/acidanthera/BrcmPatchRAM/releases/download/2.7.2/BrcmPatchRAM-2.7.2-RELEASE.zip|e1c1c55347526d031a8ae2fdd1f52efa3019161e497fb38e1cfa809752f8af21
+          IntelBluetooth-2.4.0|https://github.com/OpenIntelWireless/IntelBluetoothFirmware/releases/download/v2.4.0/IntelBluetooth-v2.4.0.zip|78418daa11f620012fc53ba68cbd643c2642a45f2f96c594fd01aaf2bc68fe2b
+          EOF
+          while IFS='|' read -r n u h; do
+            n=$(echo "$n" | tr -d ' ')
+            curl -fsSL --retry 3 -o "$n.zip" "$u"
+            echo "$h  $n.zip" | sha256sum -c - || { echo "::error::sha256 diverso per $n"; exit 1; }
+            mkdir -p "/work/x/$n" && unzip -q -o "$n.zip" -d "/work/x/$n"
+          done < elenco.txt
+          for k in Lilu BlueToolFixup IntelBluetoothFirmware IntelBTPatcher; do
+            cp -R "$(find /work/x -maxdepth 3 -type d -name "$k.kext" | head -1)" /work/terzi/
+          done
+          ls /work/terzi
+          # sorgenti alle stesse versioni, solo per leggere le sequenze di BlueToolFixup
+          git clone -q --depth 1 --branch 2.7.2 https://github.com/acidanthera/BrcmPatchRAM /work/brcm-src
+
+      - name: anathema-media e kcbuild (Anathema v0.1.0-beta1)
+        run: |
+          git init -q /work/anathema && cd /work/anathema
+          git remote add origin https://github.com/summythq/anathema
+          git fetch -q --depth 1 origin "$ANATHEMA_TAG_REV" && git checkout -q FETCH_HEAD
+          cargo build -q --release -p anathema-media
+          echo "AM=/work/anathema/target/release/anathema-media" >> "$GITHUB_ENV"
+          K27=$(sed -n 's/^M27_KDK_BUILD=//p' tools/m27/r273/pipeline/builds.conf)
+          B27=$(sed -n 's/^M27_BUILD=//p' tools/m27/r273/pipeline/builds.conf)
+          echo "K27=$K27" >> "$GITHUB_ENV"; echo "B27=$B27" >> "$GITHUB_ENV"; echo "KDK di macOS 27: $K27, installer $B27"
+
+      - name: KDK di macOS 27.3 e di Tahoe 26.7.3 (25G342)
+        run: |
+          mkdir -p /work/kdk
+          for b in "$K27" 25G342; do
+            for t in 1 2 3; do
+              "$AM" kdk fetch "$b" --out /work/kdk 2>&1 | tail -1 && break
+              echo "KDK $b: tentativo $t fallito"; rm -f /work/kdk/*"_$b.dmg"; sleep 30
+            done
+            dmg=$(ls /work/kdk/*"_$b.dmg")
+            "$AM" kdk extract "$dmg" "/work/kdk/k_$b" | tail -1
+            rm -f "$dmg"
+          done
+          df -h /work | tail -1
+
+      - name: Bluetooth nei KDK (27 e Tahoe)
+        run: |
+          python3 -I tools/ricerca-latitude/e2/bt-analisi.py inventario "/work/kdk/k_$K27/System/Library/Extensions" "macOS 27.3 (KDK $K27)" | tee /work/rapporto-inventario.txt
+          python3 -I tools/ricerca-latitude/e2/bt-analisi.py inventario /work/kdk/k_25G342/System/Library/Extensions "Tahoe 26.7.3 (KDK 25G342)" | tee -a /work/rapporto-inventario.txt
+          echo "== confronto: kext Bluetooth solo in Tahoe o solo in 27 (nomi)"
+          for b in 25G342 "$K27"; do
+            (cd "/work/kdk/k_$b/System/Library/Extensions" && find . -name '*.kext' | grep -iE 'bluetooth|brcm|csr|transport' | sed 's|.*/||' | sort -u) > "/work/bt-$b.txt"
+          done
+          echo "solo in Tahoe:"; comm -23 /work/bt-25G342.txt "/work/bt-$K27.txt" | sed 's/^/   /'
+          echo "solo in 27:"; comm -13 /work/bt-25G342.txt "/work/bt-$K27.txt" | sed 's/^/   /'
+
+      - name: Kext di terze parti - librerie e simboli cercati mentre girano
+        run: |
+          python3 -I tools/ricerca-latitude/e2/bt-analisi.py terzi /work/terzi "/work/kdk/k_$K27/System/Library/Extensions" | tee /work/rapporto-terzi.txt
+          KCBUILD_DIR=/work/anathema/tools python3 -I tools/ricerca-latitude/e2/bt-analisi.py simboli \
+            "/work/kdk/k_$K27/System/Library/Kernels/kernel" "/work/kdk/k_$K27/System/Library/Extensions" | tee -a /work/rapporto-terzi.txt
+
+      - name: macOS 27.3 - bluetoothd e BlueTool dall'installer (solo pochi file)
+        if: env.INSTALLER != 'false'
+        continue-on-error: true
+        run: |
+          P=/work/anathema/tools/m27/r273/pipeline
+          mkdir -p /work/licenze
+          python3 -I "$P/fetch_apple.py" "$B27" --dest /work/licenze --license-only
+          echo "accettata con licenze_apple=AGREE il $(date -u +%F) dal proprietario del repository" > "/work/licenze/$B27-accettata.txt"
+          URL=$(python3 -c "import sys; sys.path.insert(0, '$P'); import fetch_apple as f; print(f.find_product('$B27')[1])")
+          F=usr/sbin/bluetoothd,usr/sbin/BlueTool,usr/libexec/bluetoothuserd,System/Library/LaunchDaemons/com.apple.bluetoothd.plist,System/Library/Extensions/IOBluetoothFamily.kext,System/Library/Extensions/IOUSBHostFamily.kext,System/Library/Kernels
+          "$AM" m27-extract "$URL" --out /work/i27 --work /work/i27-lavoro --parts system --filter "$F" 2>&1 | grep -vE '^\s*[0-9.]+%' | tail -6
+          rm -rf /work/i27-lavoro
+          R=$(find /work/i27 -type d -path '*/usr/sbin' | head -1); R=${R%/usr/sbin}
+          echo "radice estratta: ${R:-nessuna}"
+          echo "== file trovati (nomi e grandezze)"
+          (cd "${R:-/work/i27}" && find . -type f | sort | while read -r f; do echo "   $f $(stat -c %s "$f")"; done) | head -60
+          echo "== /System/Library/Kernels nell'installer: $(ls "$R/System/Library/Kernels" 2>/dev/null | tr '\n' ' ' || echo assente) (Anathema non lo copia: build_root.py lo salta)"
+          echo "== IOUSBHostFamily e IOBluetoothFamily nell'installer: eseguibili presenti?"
+          for k in IOUSBHostFamily IOBluetoothFamily; do
+            ls "$R/System/Library/Extensions/$k.kext/Contents/MacOS/" 2>/dev/null | sed "s|^|   $k: |" || echo "   $k: nessun eseguibile"
+          done
+          echo "== plist di launchd di bluetoothd (solo chiavi)"
+          python3 -I -c 'import plistlib,sys
+          p = plistlib.load(open(sys.argv[1], "rb"))
+          for k, v in p.items():
+              print("   %s: %s" % (k, v if not isinstance(v, (dict, list)) else (sorted(v) if isinstance(v, dict) else v)))' \
+            "$R/System/Library/LaunchDaemons/com.apple.bluetoothd.plist" || true
+          python3 -I tools/ricerca-latitude/e2/bt-analisi.py programmi /work/anathema/tools /work/brcm-src/BrcmPatchRAM/BlueToolFixup.cpp \
+            "$R/usr/sbin/bluetoothd" "$R/usr/sbin/BlueTool" "$R/usr/libexec/bluetoothuserd" | tee /work/rapporto-programmi.txt
+          rm -rf /work/i27
+
+      - name: Collegamento con kcbuild, per gruppo
+        run: |
+          sh -c 'cd /work/anathema && git log -1 --format="kcbuild di Anathema %h %s"'
+          cat > /work/gruppi.txt <<'EOF'
+          base
+          firmware com.zxystd.IntelBluetoothFirmware
+          firmware-iobt com.zxystd.IntelBluetoothFirmware com.apple.iokit.IOBluetoothFamily
+          lilu com.zxystd.IntelBluetoothFirmware com.apple.iokit.IOBluetoothFamily as.vit9696.Lilu as.acidanthera.BlueToolFixup com.zxystd.IntelBTPatcher
+          EOF
+          while read -r g roots; do
+            echo; echo "=================== gruppo $g"
+            W=/work/kc/$g
+            rc=0; sh tools/ricerca-latitude/e2/kc-con-bt.sh /work/anathema "/work/kdk/k_$K27" /work/terzi "$W" $roots || rc=$?
+            python3 -I tools/ricerca-latitude/e2/bt-analisi.py kc "$W/kcbuild.log" "$W/xkc_raw.bin.map" || true
+            case $rc in 0) e=COLLEGATO ;; *) e="kcbuild FERMO" ;; esac
+            echo "esito gruppo $g: $e"
+          done < /work/gruppi.txt 2>&1 | tee /work/rapporto-kc.txt
+
+      - name: QEMU di Alpine 3.25 - adattatori Bluetooth simulati?
+        run: |
+          sudo docker run --rm alpine:3.25 sh -c 'apk add -q --no-cache qemu-system-x86_64 >/dev/null
+            qemu-system-x86_64 --version | head -1
+            echo "dispositivi con bt/bluetooth nel nome:"; qemu-system-x86_64 -device help 2>&1 | grep -iE "bt|blue" || echo "   nessuno"
+            echo "dispositivi USB:"; qemu-system-x86_64 -device help 2>&1 | grep -E "\"usb-" | sed "s/^/   /"
+            echo "opzione -bt:"; qemu-system-x86_64 -bt help 2>&1 | head -2' | tee /work/rapporto-qemu.txt
+
+      - name: Rapporto (solo testo)
+        if: always()
+        run: |
+          mkdir -p /work/rapporto
+          cp /work/rapporto-*.txt /work/rapporto/ 2>/dev/null || true
+          for d in /work/kc/*/; do
+            [ -d "$d" ] || continue
+            g=$(basename "$d"); cp "$d/kcbuild.log" "/work/rapporto/kcbuild-$g.log" 2>/dev/null || true
+            [ -f "$d/xkc_raw.bin.map" ] && awk '{print $1, $2, $3}' "$d/xkc_raw.bin.map" > "/work/rapporto/mappa-$g.txt"
+          done
+          ls -la /work/rapporto
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapporto-latitude-e2-kc
+          path: /work/rapporto
+          if-no-files-found: ignore
+          retention-days: 30
