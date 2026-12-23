@@ -18,7 +18,7 @@ on:
         type: string
         default: "50842167900"
       gruppo:
-        description: "Kext AMD nella collezione: nessuno = controllo; navi21 (RX 6800/6900), navi10, polaris10, vega10 = con una sola HWLibs; navi-tutte = famiglia Navi con tutte le HWLibs (142 MB, oltre l'area dei registri)"
+        description: "Kext AMD nella collezione: nessuno = controllo; navi21 (RX 6800/6900), navi10, polaris10, vega10 = con la sola HWLibs scelta per le schede da PC (X6000/X4000/X5000); navi-tutte = famiglia Navi con tutte le HWLibs (142 MB, oltre l'area dei registri)"
         type: choice
         options: [nessuno, navi21, navi10, polaris10, vega10, navi-tutte, polaris-tutte]
         default: navi21
@@ -75,10 +75,11 @@ jobs:
           NAVI="$K.AMDRadeonX6000 $K.AMDRadeonX6000Framebuffer $K.AMDRadeonX6000HWServices"
           POLARIS="$K.AMD9500Controller $K.AMDRadeonX4000 $K.AMDRadeonX4000HWServices"
           VEGA="$K.AMD10000Controller $K.AMDRadeonX5000 $K.AMDRadeonX5000HWServices"
-          # chip -> HWLibs: da amd-hwlibs.py (run 51236155131 di prova-amd-kc, STATO-DEI-LAVORI § 3.3b)
+          # HWLibs: quella che l'HWServices sceglie per una scheda da PC, cioè il valore predefinito di LoadPlugIn della
+          # famiglia (amd-loadplugin.py, run 51238225171 di prova-amd-kc; le altre HWLibs sono per le schede dei Mac)
           case $GRUPPO in
             nessuno) R=; H= ;;
-            navi21) R=$NAVI; H=AMDRadeonX6810HWLibs ;;
+            navi21) R=$NAVI; H=AMDRadeonX6000HWLibs ;;
             navi10) R=$NAVI; H=AMDRadeonX6000HWLibs ;;
             polaris10) R=$POLARIS; H=AMDRadeonX4000HWLibs ;;
             vega10) R=$VEGA; H=AMDRadeonX5000HWLibs ;;

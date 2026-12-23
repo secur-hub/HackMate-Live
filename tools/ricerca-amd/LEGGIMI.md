@@ -17,8 +17,11 @@ PCI, nomi di simboli).
   40) e, solo se chiesto (`HML_PLIST_RISERVA`), più spazio per l'elenco dei kext.
 - `amd-analisi.py kc KCBUILD.LOG CARTELLA`: dal registro di kcbuild, i simboli aperti dei soli kext AMD.
 
-- `amd-hwlibs.py EXT_AMD CARTELLA`: quale HWLibs serve a quale chip (personalità, nomi in codice dei chip nei simboli e
-  nelle stringhe, solo conteggi); scrive `gruppi-ridotti.txt`, un gruppo per chip con una sola HWLibs.
+- `amd-hwlibs.py EXT_AMD CARTELLA`: personalità dei kext AMD, nomi in codice dei chip nelle HWLibs (solo conteggi: non
+  distinguono, ogni HWLibs nomina quasi tutti i chip); scrive `gruppi-ridotti.txt`, un gruppo per chip con la sola HWLibs
+  che l'HWServices sceglie per una scheda da PC.
+- `amd-loadplugin.py EXT_AMD`: chi pubblica `LoadPlugIn` (la chiave con cui ogni HWLibs si aggancia) e su che cosa
+  decide: tabelle per le sole schede dei Mac, altrimenti `Load4000`/`Load5000`/`Load6000` (serve capstone).
 - `amd-entitlement.py CARTELLA`: negli acceleratori AMD (in una copia) l'import `IOUserClient::copyClientEntitlement`
   diventa `OSBoolean::withBoolean`, come fa `gen_kext_overrides.py` di Anathema per gli altri driver grafici.
   `kc-con-amd.sh` lo applica con `HML_AMD_ENTITLEMENT=1`; con `HML_HWLIBS="..."` tiene solo quelle HWLibs.
