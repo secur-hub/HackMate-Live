@@ -322,6 +322,9 @@ jobs:
           secs=$((MINUTI * 60)); t0=$(date +%s)
           ( sleep 60; while true; do
               echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe, HMLVIDEO $(sudo grep -ac HMLVIDEO /work/serial.log 2>/dev/null || echo 0); $(sudo grep -a 'gt lavori' /work/igd.log 2>/dev/null | tail -1 | cut -c10-); $(sudo grep -a 'monitor: contenuto' /work/igd.log 2>/dev/null | tail -1 | cut -c19-)"
+              # come prova-igpu-macos: la copia dello schermo fa scrivere al simulatore cosa mostra il monitor finto
+              # (solo numeri nel registro; l'immagine resta nella macchina della prova e non si carica)
+              echo "screendump /work/igd.ppm igd" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
               sleep 60
             done ) &
           watcher=$!

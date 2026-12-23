@@ -85,6 +85,7 @@ static int carica_finto(void)
 }
 static int finto_mod(void) { return carica_finto() && finto_modello[0]; }
 
+static void riga(const char *fmt, ...);
 static int acceso(void)
 {
 	if (attiva < 0) {
@@ -93,6 +94,13 @@ static int acceso(void)
 		const char *l = getenv("HML_SONDA_RIGHE");
 		if (l) limite = atoi(l);
 		gettimeofday(&t0, 0);
+		if (attiva == 3) {
+			/* per mettere in fila i processi: da quanto è acceso il sistema */
+			struct hml_tempo avvio = {0, 0, 0};
+			size_t n = sizeof avvio;
+			if (sysctlbyname("kern.boottime", &avvio, &n, 0, 0) == 0 && avvio.s)
+				riga("sonda attiva: %ld s dall'avvio del sistema", t0.s - avvio.s);
+		}
 	}
 	return attiva && righe < limite;
 }
