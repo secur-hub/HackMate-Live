@@ -1,0 +1,32 @@
+# Scelta la voce «dmg», OpenCore torna al menu senza la chiavetta: in quale caso succede? Niente da Apple (dmg finto).
+name: prova-ritorno-menu
+on:
+  workflow_dispatch:
+  push:
+    branches: [prova/ritorno-al-menu]
+permissions:
+  contents: read
+jobs:
+  ritorno:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      HACKMATE_REV: ce3349e6d2aeff91f44da9ece3e9a6e42ac81c18
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq qemu-system-x86 ovmf mtools gdisk dosfstools imagemagick acpica-tools >/dev/null
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git clone -q https://github.com/riftaway7-code/hackmate hackmate && git -C hackmate checkout -q "$HACKMATE_REV"
+          mkdir -p lavoro; sudo cp "/boot/vmlinuz-$(uname -r)" lavoro/kernel; sudo chmod 644 lavoro/kernel
+          sudo -E python3 tools/prova-menu-opencore/prepara.py "$PWD/hackmate/src" "$PWD/lavoro" "$PWD/lavoro/kernel" | grep -E "ESITO|error" || true
+          sudo chown -R "$USER" lavoro
+      - run: |
+          sudo chmod 666 /dev/kvm
+          for c in senza-dmg dmg tolta-menu tolta-carica; do python3 tools/prova-menu-opencore/ritorno.py "$PWD/lavoro" $c > "lavoro/$c.txt" 2>&1 & done; wait
+          for c in senza-dmg dmg tolta-menu tolta-carica; do echo "=== $c"; tail -15 "lavoro/$c.txt"
+            for f in lavoro/ritorno/$c/opencore-*.txt; do [ -e "$f" ] || continue; echo "--- $f"; tr -d "\000" < "$f" | grep -aE "Registering entry|Showing menu|Should boot|OCDI|DMG|ReRun|Nested|StartImage|LoadImage|Version|failed" | cut -c1-190; done; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ritorno-menu, path: lavoro/ritorno}
