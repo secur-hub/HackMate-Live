@@ -221,11 +221,11 @@ jobs:
           # si-ca: hml_ca=..., hml_comp=1, hml_roi=1|2|3, hml_cap=1, hml_bd=1|2|3, hml_bd_altre=PREFISSO,..., hml_finta=sel/arg/valore,..., hml_identita=MODELLO:BOARD-ID si leggono dagli argomenti
           # (così passano anche nel rilancio su un'altra macchina) e si tolgono da quelli di avvio
           if [ "$METAL" = si-ca ]; then
-            resto=; ca=nessuna; comp=0; roi=0; cap=0; finta=; identita=; bd=0; bd_altre=
+            resto=; ca=nessuna; comp=0; roi=0; cap=0; finta=; identita=; bd=0; bd_altre=; nomi=
             for a in $ARGOMENTI; do
-              case "$a" in hml_ca=*) ca=${a#hml_ca=} ;; hml_comp=*) comp=${a#hml_comp=} ;; hml_roi=*) roi=${a#hml_roi=} ;; hml_cap=*) cap=${a#hml_cap=} ;; hml_finta=*) finta=${a#hml_finta=} ;; hml_identita=*) identita=${a#hml_identita=} ;; hml_bd=*) bd=${a#hml_bd=} ;; hml_bd_altre=*) bd_altre=${a#hml_bd_altre=} ;; *) resto="${resto:+$resto }$a" ;; esac
+              case "$a" in hml_ca=*) ca=${a#hml_ca=} ;; hml_comp=*) comp=${a#hml_comp=} ;; hml_roi=*) roi=${a#hml_roi=} ;; hml_cap=*) cap=${a#hml_cap=} ;; hml_finta=*) finta=${a#hml_finta=} ;; hml_identita=*) identita=${a#hml_identita=} ;; hml_bd=*) bd=${a#hml_bd=} ;; hml_bd_altre=*) bd_altre=${a#hml_bd_altre=} ;; hml_nomi=*) nomi=${a#hml_nomi=} ;; *) resto="${resto:+$resto }$a" ;; esac
             done
-            { echo "ARGOMENTI=$resto"; echo "HML_CA=$ca"; echo "HML_COMP=$comp"; echo "HML_ROI=$roi"; echo "HML_CAP=$cap"; echo "HML_FINTA=$finta"; echo "HML_IDENTITA=$identita"; echo "HML_BD=$bd"; echo "HML_BD_ALTRE=$bd_altre"; } >> "$GITHUB_ENV"
+            { echo "ARGOMENTI=$resto"; echo "HML_CA=$ca"; echo "HML_COMP=$comp"; echo "HML_ROI=$roi"; echo "HML_CAP=$cap"; echo "HML_FINTA=$finta"; echo "HML_IDENTITA=$identita"; echo "HML_BD=$bd"; echo "HML_BD_ALTRE=$bd_altre"; echo "HML_NOMI=$nomi"; } >> "$GITHUB_ENV"
             echo "si-ca: variabili CA_ tenute: $ca; traccia della composizione: $comp; analisi del crash: $roi; capacità chieste al dispositivo: $cap; risposte finte (solo prove): ${finta:-nessuna}; identità finta (solo prove): ${identita:-nessuna}; punti di arresto sui backdrop (hml_bd, solo prove): $bd ${bd_altre}; argomenti di avvio in più: ${resto:-nessuno}"
           fi
           df -h /work | tail -1
@@ -298,7 +298,7 @@ jobs:
                 while read -r f; do sudo "$AMM" apfs-edit "$dove" --volume M27 get "/System/Library/dyld/$f" --out "/work/cache27/$f" >/dev/null; done
               sudo chmod -R a+r /work/cache27; ls /work/cache27 | tr '\n' ' '; echo
               python3 -I tools/ricerca-igpu/metal-roi.py --hao /work/metal/hao/release/host-tools/cache-dylib --cache /work/cache27 \
-                --pc-c 0x1122bfaf --nella 0x125 $([ "$HML_ROI" = 2 ] && echo --campi) $([ "$HML_ROI" = 3 ] && echo --chiamanti) 2>&1 | cut -c1-300 || true
+                --pc-c 0x1122bfaf --nella 0x125 $([ "$HML_ROI" = 2 ] && echo --campi) $([ "$HML_ROI" = 3 ] && echo --chiamanti ${HML_NOMI:+--nomi $HML_NOMI}) 2>&1 | cut -c1-300 || true
               sudo rm -rf /work/cache27 ) || true
             fi
             sudo rm -rf /work/metal/tahoe /work/metal/anathema/target /work/metal/aot-target

@@ -73,6 +73,14 @@ IDENTITA = re.compile(r"sysctl|IORegistryEntry|IOServiceMatching|IOServiceGetMat
                       r"MGGet|CFPreferencesCopy|CFPreferencesGet|os_variant|getenv|IOPlatform|board|MTLCreateSystemDefault|"
                       r"MTLCopyAllDevices")
 OBIETTIVO = 0x248
+ARG_REG = ("rdi", "rsi", "rdx", "rcx", "r8", "r9")
+# --chiamanti: funzioni esportate raccontate per intero con gli argomenti (nome esatto)
+RACCONTA_CH = ("_CARenderUpdateClipBackdropInvalidations", "_CARenderUpdateClipBackdropInvalidations2",
+               "_CARenderUpdateSetWillClipBackdrops", "_CARenderUpdateAddedAllContexts", "_CARenderUpdateAddedAllContexts2",
+               "_CARenderUpdateAddedAllContextsWithOptions", "_CARenderUpdateFinish", "_CARenderUpdateSetSkipsBackdropCollect",
+               "_CARenderUpdateInvalidateBackdrops", "_CARenderBackdropCollect", "_CARenderUpdateSetFlattenBackdrops",
+               "_CARenderUpdateSetRegionAndInvalidateBackdrops", "_CARenderUpdateGetBackdropLayerCount",
+               "_CARenderUpdateGetWindowServerAwareBackdropCount")
 # --chiamanti: le funzioni di cui si cercano i chiamanti, e le altre immagini che chiamano QuartzCore
 OBIETTIVI_CH = ("Update::finalize_backdrop_invalidations", "Update::add_backdrop_invalidations()",
                 "Update::invalidate_backdrop_shapes(", "OGL::prepare_layers_roi(", "Update::added_all_contexts")
@@ -102,6 +110,7 @@ class Campi:
         self.chiamate = {}    # destinazione nel testo -> [(funzione, indirizzo della chiamata)] (--chiamanti)
         self.stringhe = {}    # indirizzo di una stringa cercata -> testo (--chiamanti)
         self.usi_stringhe = {}  # testo -> {funzione: n}
+        self.da_nominare = []   # --nomi: distanze dall'inizio di QuartzCore da chiamare per nome
         self.nomi = {}        # indirizzo -> nome grezzo (simboli dell'immagine)
         self.altri = {}       # indirizzo -> nome esportato (altre immagini)
         self.esportati_visti = set()
@@ -399,6 +408,27 @@ class Campi:
         if mn.startswith("j") and mn != "jmp":
             dest = int(op, 16) if re.fullmatch(r"0x[0-9a-f]+", op) else None
             return f"salto condizionato ({mn})" + (f" a +{dest - self.ini_cor:#x}" if dest else "")
+        if getattr(self, "dettaglio", False):
+            # gli argomenti preparati prima delle chiamate, le uscite, i salti e le scritture a +0x56b/+0x218/+0x248
+            parti = [x.strip() for x in op.split(",", 1)]
+            if mn == "jmp":
+                dest = int(op, 16) if re.fullmatch(r"0x[0-9a-f]+", op) else None
+                if dest is not None and self.testo.addr <= dest < self.testo.end and \
+                        self.ini_cor <= dest < self.ini_cor + 0x20000 and dest not in self.inizi:
+                    return f"salto a +{dest - self.ini_cor:#x}"
+                return "salto (fine) a " + (self.nome_di(dest) if dest is not None else op.split(",")[0])
+            if mn == "ret":
+                return "ritorno"
+            if len(parti) == 2 and g(parti[0]) in ARG_REG and mn in ("mov", "xor", "lea", "movzx", "movsx", "movsxd", "or"):
+                if mn == "xor" and parti[0] == parti[1]:
+                    return f"argomento {g(parti[0])} = 0"
+                if mn == "lea":
+                    return f"argomento {g(parti[0])} = indirizzo {parti[1]}"
+                return f"argomento {g(parti[0])} = {parti[1]}" + (f" ({mn})" if mn not in ("mov",) else "")
+            if len(parti) == 2 and re.search(r"\+ 0x(56[89ab]|21[89ab]|24[89a-f])\]", parti[0]) and mn not in NON_SCRIVONO:
+                return f"scrittura ({mn}) {parti[0]} <- {parti[1]}"
+            if mn in ("setne", "sete", "cmove", "cmovne") or (mn in ("and", "or") and "0x56" in op):
+                return f"{mn} {op}"
         return None
 
     def racconta(self, ini, dove, fine_f, finestra=0x120, dopo=0x30):
@@ -545,6 +575,7 @@ class Campi:
         t = altro.testo
         dati = self.c.read(t.addr, t.size)
         altro.dati = dati
+        altro.dettaglio = True
         per_dest = {}
         for k, ini in enumerate(altro.ordinati):
             fine = altro.ordinati[k + 1] if k + 1 < len(altro.ordinati) else t.end
@@ -580,8 +611,18 @@ class Campi:
             for (f, ia) in siti[:3]:
                 _, fine = altro.funzione_di(ia)
                 print(f"== in {Path(im.path).name}: {altro.nome_funzione(f)} +{ia - f:#x} chiama {self.leggibile(n, 80)}")
-                for r in altro.racconta(f, ia, fine, 0xc0, 0x8)[-28:]:
+                for r in altro.racconta(f, ia, fine, 0xc0, 0x8)[-40:]:
                     print(r)
+        # il blocco di SkyLight che compone con Metal: dall'inizio alla chiamata di CARenderOGLRender, a parole
+        for f in altro.ordinati:
+            nf = altro.nome_funzione(f)
+            if "MetalCompositeLayer_block_invoke" not in nf:
+                continue
+            _, fine = altro.funzione_di(f)
+            righe = altro.racconta(f, fine - 1, fine, fine - f, 0)
+            print(f"== racconto intero in {Path(im.path).name}: {nf} ({fine - f:#x} byte, {len(righe)} righe)")
+            for r in righe[:420]:
+                print(r)
 
     def tutto_chiamanti(self):
         print("== chi chiama le funzioni dei backdrop (--chiamanti): simboli di QuartzCore")
@@ -593,7 +634,29 @@ class Campi:
         print(f"== {self.nome_funzione(ini)}: il pezzo a +0x1084 (dove andava il salto tolto da fix63 a +0x103)")
         for r in self.racconta(ini, ini + 0x1084, fine, 0x4, 0x24):
             print(r)
+        self.dettaglio = True
         self.chiamanti()
+        # le funzioni esportate sui backdrop e added_all_contexts, per intero, con gli argomenti delle chiamate
+        per_nome = {self.nomi.get(a): a for a in self.ordinati}
+        for n in RACCONTA_CH + ("__ZN2CA6Render6Update18added_all_contextsEb",):
+            f = per_nome.get(n)
+            if f is None:
+                print(f"== racconto con gli argomenti: {n}: non trovata")
+                continue
+            _, fine = self.funzione_di(f)
+            righe = self.racconta(f, fine - 1, fine, fine - f, 0)
+            print(f"== racconto con gli argomenti: {self.nome_funzione(f)} ({fine - f:#x} byte, {len(righe)} righe)")
+            for r in righe[:140]:
+                print(r)
+        print(f"== chi scrive +0x568...+0x56b (i bit dell'aggiornamento; il bit 0 di +0x56b è il bit 24 di +0x568): {len(self.bit)}")
+        for f, ia, mn, op in self.bit:
+            print(f"  {self.nome_funzione(f)} +{ia - f:#x}: {mn} {op}")
+        if self.da_nominare:
+            print("== nomi degli indirizzi visti nella traccia (QC+distanza dall'inizio di QuartzCore)")
+            for d in self.da_nominare:
+                a = self.img.address + d
+                f, _ = self.funzione_di(a)
+                print(f"  QC+{d:#x} = {self.nome_funzione(f)}+{a - f:#x}" if f is not None else f"  QC+{d:#x} = ?")
         for f, ia, mn, op, campo, taglia, base, _ in [x for x in self.scritte if x[4] == 0x218]:
             if "Updater::prepare_layer(" not in self.nome_funzione(f) and "RemoveContextNode" not in self.nome_funzione(f):
                 continue
@@ -730,6 +793,7 @@ def main():
     ap.add_argument("--fino", default="0x1100")
     ap.add_argument("--campi", action="store_true")
     ap.add_argument("--chiamanti", action="store_true")
+    ap.add_argument("--nomi", default="", help="con --chiamanti: distanze dall'inizio di QuartzCore (0x..,0x..) da chiamare per nome")
     A = ap.parse_args()
     dsc = carica_dsc(A.hao)
     c = dsc.Cache(A.cache, "x86_64")
@@ -910,7 +974,9 @@ def main():
     if A.campi:
         Campi(c, img, inizio, pc, ins, descrivi, mem).tutto()
     if A.chiamanti:
-        Campi(c, img, inizio, pc, ins, descrivi, mem).tutto_chiamanti()
+        k = Campi(c, img, inizio, pc, ins, descrivi, mem)
+        k.da_nominare = [int(x, 16) for x in A.nomi.replace("QC+", "").split(",") if x.strip()]
+        k.tutto_chiamanti()
     return 0
 
 
