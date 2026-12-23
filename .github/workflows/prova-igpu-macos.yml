@@ -218,7 +218,7 @@ jobs:
           # si-servizio: MTLCompilerService è un programma di piattaforma e la politica di dyld di Anathema
           # (AnathemaAMFI) gli toglie le variabili DYLD_; con anx_dyld_flags=255 le hanno tutti i programmi
           if [ "$METAL" = si-servizio ]; then echo "ARGOMENTI=${ARGOMENTI:+$ARGOMENTI }anx_dyld_flags=255" >> "$GITHUB_ENV"; fi
-          # si-ca: hml_ca=..., hml_comp=1, hml_roi=1|2|3, hml_cap=1, hml_bd=1|2|3, hml_bd_altre=PREFISSO,..., hml_finta=sel/arg/valore,..., hml_identita=MODELLO:BOARD-ID si leggono dagli argomenti
+          # si-ca: hml_ca=..., hml_comp=1, hml_roi=1|2|3, hml_cap=1, hml_bd=1|2|3|4, hml_bd_altre=PREFISSO,..., hml_finta=sel/arg/valore,..., hml_identita=MODELLO:BOARD-ID si leggono dagli argomenti
           # (così passano anche nel rilancio su un'altra macchina) e si tolgono da quelli di avvio
           # si-sw: come si-ca (stessi pezzi hml_*), più l'analisi di chi sceglie il disegno in software (metal-sw.py)
           # hml_cd=K=V,K=V scrive chiavi in com.apple.CoreDisplay.plist, hml_pref=1 traccia le preferenze lette, l'acceleratore
