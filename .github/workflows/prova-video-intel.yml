@@ -333,6 +333,7 @@ jobs:
           echo "== simulatore: schermo (monitor: contenuto, ogni minuto quando cambia; prime e ultime righe)"; grep -a "monitor: contenuto" igd.log | head -8 || true; grep -a "monitor: contenuto" igd.log | tail -4 || true
           if grep -aq "hml-igd: gt:   anello" igd.log; then
             echo "== simulatore: comandi del motore vcs (gt-comandi)"; python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/HMLProvaVideo/riassumi-vcs.py" igd.log vcs || true
+            echo "== simulatore: comandi del motore rcs (gt-comandi, senza la prima esecuzione)"; python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/HMLProvaVideo/riassumi-vcs.py" igd.log rcs | sed '/^prima esecuzione/,$d' || true
           fi
           echo "== simulatore: lavoro sui motori (contesti/comandi per anello, ogni 30 s)"; grep -a "hml-igd: gt lavori" igd.log | awk '!s[$0]++' | head -60 || true
           echo "== simulatore: primi lavori e messaggi dei motori"; grep -a "hml-igd: gt: " igd.log | grep -aE "primo lavoro|vcs|vecs|troppi|non valido|fuori" | awk '!s[$0]++' | head -60 || true

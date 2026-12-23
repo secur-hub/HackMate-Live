@@ -5,7 +5,7 @@ Per ogni contesto (indirizzo del contesto) quante volte è stato eseguito e quan
 MFX/MFC (tipo 3) quante volte compaiono; i registri letti con MI_STORE_REGISTER_MEM e quelli caricati con
 MI_LOAD_REGISTER_MEM, i MI_CONDITIONAL_BATCH_BUFFER_END e i MI_SEMAPHORE_WAIT; poi i comandi della prima esecuzione
 del contesto eseguito più volte (di solito il codificatore). Solo numeri: nessun dato dell'immagine.
-Uso: riassumi-vcs.py igd.log [MOTORE]
+Uso: riassumi-vcs.py igd.log [MOTORE] (vcs, predefinito, oppure rcs, bcs, vcs2, vecs)
 """
 import collections
 import re
