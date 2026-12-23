@@ -57,9 +57,16 @@ Con Linux: il firmware UEFI disegna sul monitor finto, poi i915 trova «[CRTC:pi
 
 ## Il portatile Kaby Lake (modello=kbl)
 
-Dell Latitude 5285: HD 620 `8086:5916`, pannello interno eDP 1920x1280 sull'uscita A con il transcoder EDP. **Non ancora
-provato né con Linux né con macOS**: i registri vengono dalla lettura di i915. Il pannello finto (EDID, VBT, 2 corsie a
-2,7 Gbit/s) è scritto da zero in `hml-igd-kbl.h`: non è la copia di quello vero.
+Dell Latitude 5285: HD 620 `8086:5916`, pannello interno eDP 1920x1280 sull'uscita A con il transcoder EDP. I
+registri vengono dalla lettura di i915. Il pannello finto (EDID, VBT, 2 corsie a 2,7 Gbit/s) è scritto da zero in
+`hml-igd-kbl.h`: non è la copia di quello vero.
+
+- **Linux** (run `51197827331`): pannello acceso con immagine, con e senza ROM, 0 errori di i915.
+- **macOS 27** (run `51203025392`, piattaforma `0x59160000`, senza Metal, processore AMD): schermo pieno e aggiornato per
+  25 minuti, nessun panic. macOS ha tenuto lo schermo acceso dal firmware: non ha mai riacceso il pannello né toccato la
+  luce, quindi quelle parti con macOS restano da provare. Non provati: Metal, `stolen=32`, sospensione.
+- Solo con kbl, se il driver rimappa la GGTT sotto la memoria riservata, l'apertura la segue (a pezzi da 1 MiB). Con cfl e
+  skl no: lì, senza ROM, lo schermo di Linux resta nero.
 
 - `-device hml-igd,modello=kbl`: monitor sull'uscita A e 1920x1280 senza doverli dare. `vbt=` ed `edid=` valgono come
   sempre. `stolen=32` riserva 32 MB invece di 64, come fanno certi Dell.
