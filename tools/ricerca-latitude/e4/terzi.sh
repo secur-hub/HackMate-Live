@@ -2,10 +2,9 @@
 # E4: scarica i driver audio di terze parti dalle release ufficiali su GitHub, controlla lo sha256 e mette i .kext in
 # CARTELLA. Niente di tutto questo va nel repository: si scarica a ogni prova.
 #   terzi.sh CARTELLA
-# VoodooHDA non ha ancora uno sha256 fissato qui (la pagina delle release non era leggibile da dove è stato scritto
-# lo script): si prende il file dell'ultima release dall'API di GitHub, lo si accetta solo se il suo sha256 è uguale
-# a quello che l'API stessa dichiara (campo digest) e lo si stampa, per fissarlo qui dopo la prima prova
-# (VOODOO_SHA256). Con VOODOO_SHA256 già scritto si accetta solo quello.
+# VoodooHDA: Release368 (18/09/2026), l'ultima non «alpha»; lo sha256 è quello che l'API delle release di GitHub dà per il
+# file (run 51275105002). C'è anche v3.7.1-alpha (VoodooHDA-v3.7.1-RELEASE-alpha-d9e642d.zip,
+# 1182eb3039268a36525d6eb64d906f0e03cba50a6246d2b0557aaf20fb5b0fa4).
 set -euo pipefail
 D=$1; mkdir -p "$D"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 
@@ -14,8 +13,8 @@ cat > "$T/elenco" <<'EOF'
 Lilu 1.7.2|https://github.com/acidanthera/Lilu/releases/download/1.7.2/Lilu-1.7.2-RELEASE.zip|53967d7dcfaab01023a33df2e969a89522f13d6654a6a56ac4711b62dabf3ab8|BSD-3-Clause
 AppleALC 1.9.8|https://github.com/acidanthera/AppleALC/releases/download/1.9.8/AppleALC-1.9.8-RELEASE.zip|d4d36cd2da7863cf7cbfcb0892d45c08457f4f4ddd065a073dd010e46bd63bcb|BSD-3-Clause
 IOAudioHDA 2.0.0|https://github.com/chris1111/IOAudioHDA/releases/download/v2.0.0/IOAudioHDA-2.0.0.zip|8b131a9c53f44f063df39ca77e2dd34bb199a40d3241b40b8627eea9a309647c|GPL-3.0 (con IOAudioFamily di Apple, APSL)
+VoodooHDA 368|https://github.com/CloverHackyColor/VoodooHDA/releases/download/Release368/VoodooHDA.kext-368.zip|9aaa01b245f4827b2de5edfdc028700b9bc8823f03bfb1daf280b8571f88adb0|BSD-2-Clause
 EOF
-VOODOO_SHA256=${VOODOO_SHA256:-}
 
 prendi() {  # prendi NOME URL SHA256
 	local n=$1 u=$2 s=$3 f
@@ -39,17 +38,4 @@ while IFS='|' read -r n u s l; do
 	prendi "$n" "$u" "$s" && echo "   licenza: $l" || true
 done < "$T/elenco"
 
-# VoodooHDA (CloverHackyColor, BSD-2-Clause): ultima release con un file .zip
-echo "VoodooHDA: release su GitHub"
-gh api "repos/CloverHackyColor/VoodooHDA/releases?per_page=6" --jq '.[] | "\(.tag_name) \(.published_at) \([.assets[] | "\(.name)=\(.digest // "")"] | join(" "))"' \
-	| tee "$T/voodoo-rel" | cut -c1-300 | sed 's/^/   /' || { echo "   API non raggiungibile"; exit 0; }
-riga=$(grep -m1 -i -E 'VoodooHDA[^ =]*\.zip=' "$T/voodoo-rel" || true)
-[ -n "$riga" ] || { echo "   nessuna release con un .zip di VoodooHDA"; exit 0; }
-tag=$(echo "$riga" | cut -d' ' -f1)
-nome=$(echo "$riga" | grep -o -i -E 'VoodooHDA[^ =]*\.zip' | head -1)
-dig=$(echo "$riga" | grep -o -E "$nome=sha256:[0-9a-f]{64}" | sed 's/.*sha256://')
-atteso=${VOODOO_SHA256:-$dig}
-[ -n "$atteso" ] || { echo "   VoodooHDA $tag/$nome: l'API non dà lo sha256 e non ce n'è uno fissato: non si usa"; exit 0; }
-echo "   VoodooHDA $tag, $nome: sha256 ${VOODOO_SHA256:+fissato}${VOODOO_SHA256:-dichiarato dall'API} $atteso"
-prendi "VoodooHDA $tag" "https://github.com/CloverHackyColor/VoodooHDA/releases/download/$tag/$nome" "$atteso" && echo "   licenza: BSD-2-Clause" || true
 ls "$D"
