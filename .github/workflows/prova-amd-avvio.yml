@@ -45,6 +45,11 @@ on:
         description: "Argomenti di avvio di macOS in più"
         type: string
         default: ""
+      ponti:
+        description: "Prova dei ponti PCIe: no (scheda sul bus 0) o si (dietro porte PCIe di QEMU: e1000e su una porta con hotplug, NVMe e la scheda AMD su porte senza hotplug, un altro e1000e dietro uno switch x3130 come le Navi vere)"
+        type: choice
+        options: ["no", "si"]
+        default: "no"
 
 permissions:
   contents: read
@@ -61,6 +66,7 @@ jobs:
       HWLIBS_A_MANO: ${{ github.event.inputs.hwlibs }}
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
       SCHEDA: ${{ github.event.inputs.scheda || 'nessuna' }}
+      PONTI: ${{ github.event.inputs.ponti || 'no' }}
       HML_AMD_ENTITLEMENT: ${{ github.event.inputs.entitlement == 'false' && '0' || '1' }}
     steps:
       - name: Licenza Apple e processore
@@ -213,6 +219,21 @@ jobs:
             IMG=hml-qemu-amd; AMD="-device hml-amd,id=amd,addr=05.0,bar64=off"
             [ "$SCHEDA" != 73bf-rom ] || AMD="$AMD,vbios=/work/hml-amd.rom"
           fi
+          # ponti=si: dispositivi noti dietro porte PCIe (pcie-root-port) come sui PC veri. rp1 con l'hotplug nativo
+          # (come A8), rp2-rp4 senza; dietro rp4 uno switch (x3130 a monte, xio3130 a valle) come quello dentro le
+          # Navi 21 vere (1002:1478/1479). La scheda AMD, se c'è, va dietro rp3
+          if [ "$PONTI" = si ]; then
+            truncate -s 1G /work/nvme.raw
+            P="-device pcie-root-port,id=rp1,chassis=1,slot=1,addr=06.0 -device e1000e,bus=rp1"
+            P="$P -device pcie-root-port,id=rp2,chassis=2,slot=2,addr=07.0,hotplug=off"
+            P="$P -drive file=nvme.raw,format=raw,if=none,id=nv -device nvme,serial=hml1,drive=nv,bus=rp2"
+            P="$P -device pcie-root-port,id=rp3,chassis=3,slot=3,addr=08.0,hotplug=off"
+            P="$P -device pcie-root-port,id=rp4,chassis=4,slot=4,addr=09.0,hotplug=off -device x3130-upstream,id=up1,bus=rp4"
+            P="$P -device xio3130-downstream,id=dn1,bus=up1,chassis=5,slot=5,hotplug=off -device e1000e,bus=dn1"
+            [ -z "$AMD" ] || AMD="$(echo "$AMD" | sed 's/,addr=05\.0/,bus=rp3/')"
+            AMD="$P $AMD"
+          fi
+          echo "dispositivi in più: ${AMD:-nessuno}"
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e AMD="$AMD" "$IMG" sh -c '
             command -v qemu-system-x86_64 >/dev/null || apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
             qemu-system-x86_64 --version | head -1 >&2
@@ -272,6 +293,13 @@ jobs:
             grep -a "hml-amd: nuovo" qemu.log | head -200
             echo "== finta Navi 21: ultimi accessi uno per uno"
             grep -a "hml-amd: [RW] " qemu.log | tail -60
+          fi
+          if [ "$PONTI" = si ]; then
+            echo "== ponti PCIe: nodi sotto i ponti (con io=0x7: attach/probe/start) e IOPCIFamily (con pci_log=...)"
+            grep -aE "pci-bridge|IOPCI2PCIBridge|AnathemaPCIRoot|pci1b36,c|pci104c,|pci8086,10d3|ethernet\[|IONVMe|NVMe|pci1b36,10|\[PCIe:" serial.log \
+              | grep -avE "::detach\(" | awk '!s[$0]++' | cut -c1-240 | head -250
+            echo "== ponti PCIe: righe della seriale con «bridge», «link», «hotplug» ($(grep -aciE 'bridge|hot ?plug|link ?status' serial.log))"
+            grep -aiE "bridge|hot ?plug|link ?status" serial.log | grep -avE "::(attach|detach|probe|start)\(" | awk '!s[$0]++' | cut -c1-240 | head -60
           fi
           echo "== kernel: kext che non si caricano o simboli mancanti"
           grep -aiE "kext.*(fail|error|not load|unable)|OSKext.*(fail|error)|undefined symbol|kxld|unresolved" serial.log | awk '!s[$0]++' | cut -c1-220 | head -30
