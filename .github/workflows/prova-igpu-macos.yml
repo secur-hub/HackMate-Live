@@ -263,6 +263,11 @@ jobs:
           ( sleep 60; while true; do
               echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; $(sudo grep -a 'monitor:' /work/igd.log 2>/dev/null | grep -v contenuto | tail -1 | cut -c10-); $(sudo grep -a 'monitor: contenuto' /work/igd.log 2>/dev/null | tail -1 | cut -c19-)"
               echo "screendump /work/igd.ppm igd" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
+              # per quando macOS si ferma prima di scrivere sulla seriale: registri del processore virtuale e l'area
+              # dei registri del kernel che il caricatore di Anathema tiene in memoria (0x6000000, ANXLOG01)
+              echo "info registers" | sudo socat - UNIX-CONNECT:/work/mon.sock > /work/cpu-stato.txt 2>&1 || true
+              echo "[$(date -u +%H:%M)] $(grep -ao 'RIP=[0-9a-f]*' /work/cpu-stato.txt | head -1)" | sudo tee -a /work/cpu-rip.txt >/dev/null
+              echo "pmemsave 0x6000000 0xcc000 /work/logarea.bin" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
               sleep 60
             done ) &
           watcher=$!
@@ -322,6 +327,19 @@ jobs:
           fi
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
+          if [ "$(wc -l < serial.log 2>/dev/null || echo 0)" -lt 300 ]; then
+            # macOS fermo presto: dove gira il processore virtuale e cosa ha scritto il kernel nella sua area in memoria
+            echo "== processore virtuale: RIP ogni minuto"; sudo cat cpu-rip.txt 2>/dev/null | tail -30
+            echo "== processore virtuale: registri all'ultimo minuto"; sudo cat cpu-stato.txt 2>/dev/null | grep -v "^QEMU\|^(qemu)" | head -40
+            if [ -f logarea.bin ]; then
+              echo "== area dei registri in memoria: intestazione $(sudo head -c 8 logarea.bin | tr -cd 'A-Z0-9')"
+              for parte in "registro del kernel:32768:524288" "panic:557056:16384" "kprintf:573440:262144"; do
+                IFS=: read -r nome da quanti <<< "$parte"
+                echo "== area dei registri in memoria: $nome"
+                sudo dd if=logarea.bin bs=4096 skip=$((da / 4096)) count=$((quanti / 4096)) 2>/dev/null | strings -n 4 | cut -c1-220 | tail -80
+              done
+            fi
+          fi
           mkdir -p /work/rapporto && cp serial.log igd.log kcbuild-intel.log /work/rapporto/ 2>/dev/null || true
 
       - name: Carica i registri
