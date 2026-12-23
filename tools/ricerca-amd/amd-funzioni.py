@@ -2,7 +2,8 @@
 
   amd-funzioni.py EXT_AMD KEXT FILTRO [FILTRO...]
 
-Per ogni funzione definita nel kext KEXT il cui simbolo contiene uno dei FILTRI (per esempio AmdGpuWrangler):
+Per ogni funzione definita nel kext KEXT il cui simbolo contiene uno dei FILTRI (per esempio AmdGpuWrangler), oppure,
+con FILTRO «usa:NOME», che usa la stringa NOME, o con «chiama:NOME», che chiama una funzione il cui nome contiene NOME:
   - il nome (leggibile con llvm-cxxfilt, se c'è) e il numero di istruzioni;
   - le funzioni chiamate, per nome, nell'ordine;
   - le chiamate virtuali (call [registro+N]): solo gli spostamenti N nella vtable;
@@ -54,9 +55,10 @@ def main(ext, kext, filtri):
             continue
         for m in re.finditer(rb"(?<![\x20-\x7e])([A-Za-z@][A-Za-z0-9_,.@-]{2,47})\0", d[foff:foff + size]):
             stringhe[addr + m.start(1)] = m.group(1).decode()
-    scelte = [(a, n) for a, n in simboli if any(f in n for f in filtri)]
-    nomi = leggibili([n for _, n in simboli if any(f in n for f in filtri)] +
-                     sorted(set(esterni.values())) + [n for _, n in simboli])
+    dopo = [f for f in filtri if f.startswith(("usa:", "chiama:"))]
+    filtri = [f for f in filtri if f not in dopo]
+    scelte = [(a, n) for a, n in simboli if dopo or any(f in n for f in filtri)]
+    nomi = leggibili(sorted(set(esterni.values())) + [n for _, n in simboli])
     print("== %s: %d funzioni con %s" % (kext, len(scelte), " o ".join(filtri)))
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
     md.detail = True
@@ -101,6 +103,10 @@ def main(ext, kext, filtri):
             if i.id in (X.X86_INS_CMP, X.X86_INS_TEST) and any(o.type == X.X86_OP_IMM for o in i.operands):
                 v = [o.imm for o in i.operands if o.type == X.X86_OP_IMM][0] & 0xffffffff
                 numeri.append("%#x" % v)
+        if dopo and not any(f in n for f in filtri) and not any(
+                (f.startswith("usa:") and f[4:] in props) or (f.startswith("chiama:") and any(f[7:] in c for c in chiamate))
+                for f in dopo):
+            continue
         print("-- %s (%d istruzioni)" % (nomi.get(n, n), len(ins)))
         print("   chiamate: %s" % (", ".join(dict.fromkeys(chiamate)) or "nessuna"))
         if virtuali:
