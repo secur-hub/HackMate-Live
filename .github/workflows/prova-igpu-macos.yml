@@ -96,7 +96,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
-      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      # la versione di Anathema segue la copia: 51178794578 è fatta con installer-v0.1.0 (quella della live e della
+      # chiavetta completa), le altre con v0.1.0-beta1
+      ANATHEMA_REV: ${{ github.event.inputs.copia_da == '51178794578' && '808393528dd1d0b67622ff80588ea7dceb16d011' || '9a5310c95e9ec7d8efaacf913426f472496748a1' }}
       COPIA_DA: ${{ github.event.inputs.copia_da }}
       MINUTI: ${{ github.event.inputs.minuti }}
       LSPCON: ${{ github.event.inputs.lspcon || 'ls' }}
