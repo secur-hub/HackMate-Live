@@ -86,6 +86,26 @@ cp /work/m27/target_uuid "$M/target_uuid"
 mcopy -n -i /work/m27/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI "$W/BOOTX64.EFI"
 P=tools/m27/r273/pipeline
 if [ "${HML_VOODOO:-no}" = si ]; then
+	# HMLAcpiPath (nostro, solo probe): mette "acpi-path" sui controller I2C PCI, che VoodooI2C cerca e
+	# AnathemaACPIPlatform non mette. Si compila qui come i kext di Anathema (portable/build.sh, LLVM e anathema-kextld)
+	rm -rf "$W/HMLAcpiPath" && cp -R /e5/HMLAcpiPath "$W/HMLAcpiPath"
+	if SDK=$W/sdk/MacOSX.sdk KEXTLD=$W/src/target/release/anathema-kextld bash tools/m27/kext/portable/build.sh "$W/HMLAcpiPath" > "$W/acpipath-build.log" 2>&1; then
+		cp -R "$W/HMLAcpiPath/HMLAcpiPath.kext" "$VI/"; VOODOO_I2C_ROOTS="$VOODOO_I2C_ROOTS org.hackmate.acpipath"
+		echo "HMLAcpiPath compilato"
+	else
+		echo "HMLAcpiPath NON compilato:"; tail -20 "$W/acpipath-build.log"
+	fi
+	# VoodooI2CHID cerca i dispositivi con IOPropertyMatch compatible = "PNP0C50": con AnathemaACPIPlatform
+	# "compatible" è _HID più _CID ("QEMU0050\0PNP0C50\0"), che non è uguale a "PNP0C50". Nella copia di lavoro
+	# (solo Info.plist, l'eseguibile non cambia) diventa IONameMatch PNP0C50, che guarda ogni nome della lista.
+	python3 -I - "$VI/VoodooI2CHID.kext/Contents/Info.plist" <<'PY'
+import plistlib, sys
+p = plistlib.load(open(sys.argv[1], "rb"))
+d = p["IOKitPersonalities"]["VoodooI2CHIDDevice"]
+d.pop("IOPropertyMatch", None); d["IONameMatch"] = "PNP0C50"
+plistlib.dump(p, open(sys.argv[1], "wb"))
+print("VoodooI2CHID: personalità VoodooI2CHIDDevice con IONameMatch PNP0C50")
+PY
 	sed -i -e 's|--ext "$S/ext_ana" --ext "$KDK273/Extensions"|--ext "$S/ext_ana" --ext "$VOODOO_EXT" --ext "$KDK273/Extensions"|' \
 		-e "s|com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel|com.apple.AppleGraphicsDeviceControl $VOODOO_I2C_ROOTS net.summyt.anathema.accel|" \
 		"$P/70-stick-portable.sh"
