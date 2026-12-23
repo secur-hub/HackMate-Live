@@ -49,6 +49,11 @@ on:
         type: choice
         options: ["no", sonda, finto]
         default: "no"
+      metal:
+        description: "Solo prove: si-ca-occlusione = anche Metal come prova-igpu-macos metal=si-ca hml_ca=OCCLUSION_CULLING (driver Metal di Tahoe, adattatore, WindowServer senza fix39 e senza fix65 tranne CA_DISABLE_OCCLUSION_CULLING); con windowserver=finto l'identità a WindowServer la dà l'adattatore (HML_METAL_IDENTITA), non la sonda"
+        type: choice
+        options: ["no", si-ca-occlusione]
+        default: "no"
       modello:
         description: "Scheda simulata: cfl = Iris Plus 655 dei NUC8; skl = HD 530 (driver KBL con HMLGraficaIntel)"
         type: choice
@@ -94,6 +99,11 @@ jobs:
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
       TRACCIA: ${{ github.event.inputs.traccia == 'gt' && ',trace-gt=on' || github.event.inputs.traccia == 'tutto' && ',trace=on,trace-gt=on' || '' }}
       WINDOWSERVER: ${{ github.event.inputs.windowserver || 'no' }}
+      METAL: ${{ github.event.inputs.metal || 'no' }}
+      # cache-dylib di hao per i pezzi Metal (metal=si-ca-occlusione), come prova-igpu-macos
+      HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
+      HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
+      HAO_SHA_DSC: 724e63e109ab6aa1f3d4ad47f010c5795540ca27b49806e88ae63e7fa0e3ad77
       PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
       SERVIZI: ${{ github.event.inputs.servizi || 'si' }}
     steps:
@@ -116,7 +126,7 @@ jobs:
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-video-intel.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
               -f copia_da="$COPIA_DA" -f video="$VIDEO" -f firma="${{ github.event.inputs.firma || 'apple' }}" \
-              -f vame="${{ github.event.inputs.vame || 'modello' }}" -f modello="$MODELLO" -f servizi="$SERVIZI" -f finto="${{ github.event.inputs.finto }}" -f windowserver="$WINDOWSERVER" \
+              -f vame="${{ github.event.inputs.vame || 'modello' }}" -f modello="$MODELLO" -f servizi="$SERVIZI" -f finto="${{ github.event.inputs.finto }}" -f windowserver="$WINDOWSERVER" -f metal="$METAL" \
               -f traccia="${{ github.event.inputs.traccia || 'gt' }}" -f argomenti="$ARGOMENTI" -f minuti="$MINUTI" \
               -f processore="$PROCESSORE" -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
@@ -201,6 +211,12 @@ jobs:
           sudo rm -rf /work/video/tahoe /work/video/anathema/target /work/video/aot-target
           df -h /work | tail -1
 
+      - name: "Metal: i pezzi Intel (come prova-igpu-macos)"
+        if: env.METAL != 'no'
+        run: |
+          LICENZE_APPLE=AGREE W=/work bash tools/ricerca-igpu/metal-pezzi.sh | tail -30
+          df -h /work | tail -1
+
       - name: Chiavetta con i driver Intel di Tahoe (solo il passo 70)
         run: |
           set -o pipefail
@@ -255,9 +271,20 @@ jobs:
               fi
             done
           fi
+          # metal=si-ca-occlusione: come prova-igpu-macos metal=si-ca hml_ca=OCCLUSION_CULLING (adattatore in WindowServer
+          # con la traccia, stderr sulla console); con windowserver=finto l'identità la dà l'adattatore e la sonda non
+          # entra in WindowServer (due librerie che interpongono le stesse funzioni potrebbero chiamarsi a vicenda)
+          if [ "$METAL" != no ]; then
+            echo "== Metal: pezzi nel disco (metal-installa.py)"
+            id=; [ "$WINDOWSERVER" = finto ] && [ -n "${{ github.event.inputs.finto }}" ] && id="--ambiente HML_METAL_IDENTITA=${{ github.event.inputs.finto }}"
+            sudo python3 -I tools/ricerca-igpu/metal-installa.py --am /work/metal/anathema-media --img /work/usb.raw \
+              --radice /work/metal/radice --togli-fix39 --togli-fix65 --tieni-ca OCCLUSION_CULLING \
+              --inserisci /usr/lib/HMLMetalAdattatore.dylib --ambiente HML_METAL_TRACCIA=1 --stderr-console $id | tail -20
+            sudo rm -rf /work/metal/tahoe /work/metal/anathema/target /work/metal/aot-target
+          fi
           # windowserver=sonda|finto: la sonda anche in WindowServer (HML_SONDA=3: solo identità e framebuffer), con finto
           # anche l'identità finta; variabili nel suo servizio di launchd, transazione a parte
-          if [ "$WINDOWSERVER" != no ]; then
+          if [ "$WINDOWSERVER" != no ] && [ "$METAL" = no ]; then
             WS=/System/Library/LaunchDaemons/com.apple.WindowServer.plist
             sudo "$AM" apfs-edit "$dove" --volume M27 get "$WS" --out /work/video/ws.plist >/dev/null
             sudo chmod a+rw /work/video/ws.plist
@@ -368,6 +395,16 @@ jobs:
           if grep -aq "hml-igd: [RW] " igd.log; then
             echo "== schermo: registri dello schermo (traccia, una riga per registro e valore): $(grep -ac 'hml-igd: [RW] ' igd.log) righe; le ultime 300"
             grep -a "hml-igd: [RW] " igd.log | tail -300
+          fi
+          if [ "$METAL" != no ]; then
+            echo "== Metal: identità chiesta in WindowServer (adattatore)"
+            grep -a "HMLMetal\[WindowServer\]: traccia capacit.*identit" serial.log | grep -aE "board-id|hw\.model|hw\.product|HW_MODEL| model:|FINT" | cut -c1-330 | awk '!s[$0]++' | head -40
+            echo "== Metal: client dell'acceleratore e del framebuffer in WindowServer (adattatore)"
+            grep -a "HMLMetal\[WindowServer\]: traccia \(IOKit\|IOServiceOpen AppleIntelFramebuffer\|  pila\|    \.\.\.\|attiva\)" serial.log | cut -c1-420 | head -200
+            echo "== Metal: dispositivo e pipeline (adattatore)"
+            grep -a "HMLMetal\[" serial.log | grep -aE "dispositiv|compilazione|pipeline|FALLITO|NON riuscit|-> nil|MetalPluginName" | awk '!s[$0]++' | cut -c1-300 | head -30 || true
+            echo "== Metal: registri del processore quando un programma cade (m27aot, stderr)"
+            grep -aE "m27aot\[[A-Za-z]+\]: signal|^  (in |rax |mach_thread|crash_info)" serial.log | awk '!s[$0]++' | cut -c1-300 | head -30 || true
           fi
           echo "== kernel: panic"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
           echo "== programmi della scrivania"; for p in WindowServer loginwindow Dock Finder VTDecoderXPCService VTEncoderXPCService; do echo "   $p: $(grep -ac "$p" serial.log) righe"; done
