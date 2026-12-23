@@ -13,5 +13,8 @@ exports:
                    _gpu_bundle_is_path_trusted, _abort_with_reason, _abort_with_payload,
                    _signal, _backtrace, _backtrace_symbols_fd, _raise, _dladdr,
                    _os_variant_has_internal_content, _os_variant_has_internal_diagnostics,
-                   _os_variant_allows_internal_security_policies, _free, __NSConcreteGlobalBlock ]
+                   _os_variant_allows_internal_security_policies, _free, __NSConcreteGlobalBlock,
+                   _mach_task_self_, _task_threads, _thread_suspend, _thread_resume, _thread_get_state,
+                   _mach_thread_self, _mach_vm_read_overwrite, _mach_port_deallocate, _vm_deallocate,
+                   _pthread_from_mach_thread_np, _pthread_getname_np ]
 ...
