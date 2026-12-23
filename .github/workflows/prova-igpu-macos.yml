@@ -64,9 +64,9 @@ on:
         options: ["no", schermo, gt, tutto]
         default: "no"
       metal:
-        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255); si-con-fix65 = si senza togliere le variabili CA_ (toglie solo fix39)"
+        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255); si-con-fix65 = si senza togliere le variabili CA_ (toglie solo fix39); si-ca = si che tiene le sole variabili CA_ scritte in argomenti come hml_ca=NOME,NOME (per esempio hml_ca=DIRTY_REGIONS; tutte, nessuna), con hml_comp=1 la traccia della composizione, con hml_roi=1 l'analisi del crash in QuartzCore (questi pezzi non vanno negli argomenti di avvio)"
         type: choice
-        options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale", "si-compilatore-interno", "si-servizio", "si-con-fix65"]
+        options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale", "si-compilatore-interno", "si-servizio", "si-con-fix65", "si-ca"]
         default: "no"
       processore:
         description: "Macchina di GitHub: amd (macOS con un EPYC, come finora), intel (macchina Intel, macOS con un Haswell simulato, stepping 3: parte, 23/12), intel-host (macchina Intel, processore così com'è: -cpu host, macOS si ferma subito dopo il bootloader), qualsiasi (prende quella che arriva)"
@@ -218,6 +218,16 @@ jobs:
           # si-servizio: MTLCompilerService è un programma di piattaforma e la politica di dyld di Anathema
           # (AnathemaAMFI) gli toglie le variabili DYLD_; con anx_dyld_flags=255 le hanno tutti i programmi
           if [ "$METAL" = si-servizio ]; then echo "ARGOMENTI=${ARGOMENTI:+$ARGOMENTI }anx_dyld_flags=255" >> "$GITHUB_ENV"; fi
+          # si-ca: hml_ca=..., hml_comp=1, hml_roi=1 si leggono dagli argomenti (così passano anche nel rilancio su
+          # un'altra macchina) e si tolgono da quelli di avvio
+          if [ "$METAL" = si-ca ]; then
+            resto=; ca=nessuna; comp=0; roi=0
+            for a in $ARGOMENTI; do
+              case "$a" in hml_ca=*) ca=${a#hml_ca=} ;; hml_comp=*) comp=${a#hml_comp=} ;; hml_roi=*) roi=${a#hml_roi=} ;; *) resto="${resto:+$resto }$a" ;; esac
+            done
+            { echo "ARGOMENTI=$resto"; echo "HML_CA=$ca"; echo "HML_COMP=$comp"; echo "HML_ROI=$roi"; } >> "$GITHUB_ENV"
+            echo "si-ca: variabili CA_ tenute: $ca; traccia della composizione: $comp; analisi del crash: $roi; argomenti di avvio in più: ${resto:-nessuno}"
+          fi
           df -h /work | tail -1
 
       - name: Chiavetta con i driver Intel di Tahoe (solo il passo 70)
@@ -245,6 +255,11 @@ jobs:
             # sempre, l'adattatore dice solo se il driver Metal si carica e cosa vede)
             fix39=--togli-fix39; fix65=--togli-fix65
             case "$METAL" in si-con-fix39) fix39= ;; diagnosi) fix39=; fix65= ;; si-con-fix65) fix65= ;; esac
+            # si-ca: come si, ma le variabili CA_ scritte in hml_ca restano (stderr di WindowServer sulla console: i
+            # registri del processore che m27aot scrive quando un programma cade)
+            if [ "$METAL" = si-ca ]; then
+              for v in ${HML_CA//,/ }; do [ "$v" = nessuna ] || fix65="$fix65 --tieni-ca $v"; done
+            fi
             # si-compilatore-interno: shader compilati dentro WindowServer, come in diagnosi; si-servizio: l'adattatore
             # (con la traccia) e lo stderr anche nel compilatore degli shader, con l'Info.plist del servizio e con un
             # lanciatore al posto del suo eseguibile (l'originale accanto, «.originale»)
@@ -252,6 +267,7 @@ jobs:
             altro=
             case "$METAL" in
               si-con-fix65) altro="--ambiente HML_METAL_SONDA=1" ;;
+              si-ca) altro="--stderr-console$([ "$HML_COMP" = 1 ] && echo " --ambiente HML_METAL_COMPOSIZIONE=1")" ;;
               si-compilatore-interno) altro="--ambiente HML_METAL_SONDA=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1" ;;
               si-servizio) altro="--ambiente HML_METAL_SONDA=1 --xpc-ambiente $XS/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib --xpc-ambiente $XS/Info.plist:HML_METAL_TRACCIA=1 --xpc-ambiente $XS/Info.plist:HML_XPC_INFOPLIST=1 --xpc-lanciatore $XS/MacOS/MTLCompilerService:/work/metal/HMLLanciatoreCompilatore" ;;
             esac
@@ -259,6 +275,25 @@ jobs:
               --radice /work/metal/radice $fix39 $fix65 --inserisci /usr/lib/HMLMetalAdattatore.dylib \
               --ambiente HML_METAL_TRACCIA=$([ "$METAL" = diagnosi ] && echo 2 || echo 1) \
               $([ "$METAL" = diagnosi ] && echo "--stderr-console --ambiente OS_ACTIVITY_DT_MODE=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1 --xpc-ambiente /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib") $altro
+            # si-ca con hml_roi=1: la funzione di QuartzCore in cui cade WindowServer, dalla cache x86_64 di macOS 27
+            # del disco (solo nomi e numeri; la cache resta nella macchina e si cancella)
+            if [ "$METAL" = si-ca ] && [ "$HML_ROI" = 1 ]; then ( set +e +o pipefail
+              echo "== Metal: dove legge il puntatore nullo CA::OGL::prepare_layers_roi (cache x86_64 di macOS 27)"
+              python3 -m pip install -q capstone >/dev/null 2>&1 || pip install -q capstone
+              AMM=/work/metal/anathema-media; dove=
+              for n in 1 2 3 4 5; do
+                v=$(sudo "$AMM" apfs-edit "/work/usb.raw@p$n" 2>/dev/null)
+                case "$v" in *M27*) dove="/work/usb.raw@p$n"; break ;; esac
+              done
+              echo "volume M27: ${dove:-non trovato}"
+              mkdir -p /work/cache27
+              sudo "$AMM" apfs-edit "$dove" --volume M27 ls /System/Library/dyld | grep -oE 'dyld_shared_cache_x86_64[.0-9a-z]*' | grep -v '\.map$' | sort -u |
+                while read -r f; do sudo "$AMM" apfs-edit "$dove" --volume M27 get "/System/Library/dyld/$f" --out "/work/cache27/$f" >/dev/null; done
+              sudo chmod -R a+r /work/cache27; ls /work/cache27 | tr '\n' ' '; echo
+              python3 -I tools/ricerca-igpu/metal-roi.py --hao /work/metal/hao/release/host-tools/cache-dylib --cache /work/cache27 \
+                --pc-c 0x1122bfaf --nella 0x125 2>&1 | cut -c1-300 || true
+              sudo rm -rf /work/cache27 ) || true
+            fi
             sudo rm -rf /work/metal/tahoe /work/metal/anathema/target /work/metal/aot-target
           fi
           sudo rm -rf /work/m27/deb /work/kci/kdk /work/kci/src/target
@@ -348,6 +383,12 @@ jobs:
             echo "== Metal: il compilatore degli shader visto da WindowServer (processi, thread, ambiente) e pipeline create"
             grep -a "HMLMetal\[WindowServer\]: traccia \(compilatore\|  thread:\|  eseguibile\|  ambiente\|pipeline\)" serial.log | cut -c1-460 | head -150 || true
             echo "== Metal: messaggi di dyld"; grep -a "dyld\[[0-9]*\]" serial.log | awk '!s[$0]++' | cut -c1-300 | head -40 || true
+            if [ "$METAL" = si-ca ]; then
+              echo "== Metal: composizione (chi chiama i client dell'acceleratore, metodi di Metal e del driver contati)"
+              grep -a "HMLMetal\[WindowServer\]: traccia \(chiamante\|    \.\.\.\|ObjC\|  -\[\|composizione\|client figli\|IOConnectTrap\|IOServiceOpen Intel\|IOKit IntelAccelerator\|Metal a \)" serial.log | cut -c1-460 | head -700 || true
+              echo "== Metal: registri del processore quando un programma cade (m27aot, stderr)"
+              grep -aE "m27aot\[[A-Za-z]+\]: signal|^  (in |rax |r8 |mach_thread|thread stack|fault frame|rsp\+|\[r[a-z0-9]+ |arm lr|crash_info)" serial.log | awk '!s[$0]++' | cut -c1-300 | head -80 || true
+            fi
             echo "== Metal: arresti anomali dei programmi"; grep -a "m27aot-crash\[" serial.log | awk '!s[$0]++' | cut -c1-300 | head -20; grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)" serial.log | awk '!s[$0]++' | cut -c1-600 | head -30
             echo "== Metal: lavoro del motore 3D (dal simulatore)"; grep -a "hml-igd: gt lavori\|hml-igd: gt: " igd.log | awk '!s[$0]++' | tail -40 || true
             echo "== Metal: esito della diagnosi (dispositivo, compilazione, pipeline)"

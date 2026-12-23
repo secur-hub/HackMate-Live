@@ -364,6 +364,10 @@ static void byte_esa(const char *cosa, const void *p, size_t n)
 static void tr_apertura(unsigned int servizio, unsigned int tipo, unsigned int conn, kern_return_t kr);
 static int tr_entra(unsigned int conn, unsigned int sel, int async);
 static void tr_esce(int k, unsigned int sel, kern_return_t kr);
+/* HML_METAL_COMPOSIZIONE=1 (metal=si-ca con hml_comp=1): chi chiama i client dell'acceleratore (pila del chiamante,
+   dimensioni degli argomenti), definita più sotto */
+static int composizione;
+static void comp_chiamata(int k, unsigned int sel, unsigned nin, size_t nins, unsigned nout, size_t nouts, int trap);
 
 static kern_return_t my_IOServiceOpen(unsigned int s, unsigned int t, unsigned int tipo, unsigned int *c)
 {
@@ -378,6 +382,8 @@ static kern_return_t my_IOConnectCallMethod(unsigned int c, unsigned int sel, co
 					    size_t *nouts)
 {
 	int k = traccia ? tr_entra(c, sel, 0) : -1;
+	if (composizione && k >= 0)
+		comp_chiamata(k, sel, nin, nins, nout ? *nout : 0, nouts ? *nouts : 0, 0);
 	kern_return_t kr = IOConnectCallMethod(c, sel, in, nin, ins, nins, out, nout, outs, nouts);
 	tr_esce(k, sel, kr);
 	nota("CallMethod selettore", sel, nins, kr);
@@ -391,6 +397,8 @@ static kern_return_t my_IOConnectCallScalarMethod(unsigned int c, unsigned int s
 						  uint64_t *out, unsigned int *nout)
 {
 	int k = traccia ? tr_entra(c, sel, 0) : -1;
+	if (composizione && k >= 0)
+		comp_chiamata(k, sel, nin, 0, nout ? *nout : 0, 0, 0);
 	kern_return_t kr = IOConnectCallScalarMethod(c, sel, in, nin, out, nout);
 	tr_esce(k, sel, kr);
 	nota("CallScalarMethod selettore", sel, nin, kr);
@@ -402,6 +410,8 @@ static kern_return_t my_IOConnectCallStructMethod(unsigned int c, unsigned int s
 						  size_t *nouts)
 {
 	int k = traccia ? tr_entra(c, sel, 0) : -1;
+	if (composizione && k >= 0)
+		comp_chiamata(k, sel, 0, nins, 0, nouts ? *nouts : 0, 0);
 	kern_return_t kr = IOConnectCallStructMethod(c, sel, ins, nins, outs, nouts);
 	tr_esce(k, sel, kr);
 	nota("CallStructMethod selettore", sel, nins, kr);
@@ -765,6 +775,26 @@ static int n_tipi;
 static struct { unsigned conn; int tipo; } conns[CONN];
 static unsigned righe_aperture, righe_mappe, righe_notifiche, chiamate_ignote;
 
+/* composizione: i selettori da 0xff in su contati con il loro numero vero (nella tabella sopra stanno tutti in 0xff) */
+#define GRANDI 16
+static struct { unsigned sel, n, err, visti; } grandi[TIPI][GRANDI];
+static volatile int chiave_grandi;
+static void grande(int k, unsigned sel, int errore)
+{
+	blocca(&chiave_grandi);
+	for (int i = 0; i < GRANDI; i++) {
+		if (grandi[k][i].n && grandi[k][i].sel != sel)
+			continue;
+		grandi[k][i].sel = sel;
+		if (errore)
+			grandi[k][i].err++;
+		else
+			grandi[k][i].n++;
+		break;
+	}
+	sblocca(&chiave_grandi);
+}
+
 static int tipo_di(const char *classe, unsigned tipo)
 {
 	for (int i = 0; i < n_tipi; i++)
@@ -813,6 +843,18 @@ static void tr_apertura(unsigned int servizio, unsigned int tipo, unsigned int c
 		agx(&l, (uint64_t)(unsigned)kr);
 		ag(&l, " connessione ");
 		agx(&l, conn);
+		if (composizione && conn && kr == 0) {
+			char cc[128];
+			cc[0] = 0;
+			kern_return_t kc = IOObjectGetClass(conn, cc);
+			ag(&l, " client ");
+			if (kc == 0)
+				ag(&l, cc);
+			else {
+				ag(&l, "? ");
+				agx(&l, (uint64_t)(unsigned)kc);
+			}
+		}
 		ag(&l, " a ");
 		agn(&l, secondi);
 		ag(&l, " s");
@@ -834,6 +876,8 @@ static int tr_entra(unsigned int conn, unsigned int sel, int async)
 		return -1;
 	}
 	unsigned s = sel < NSEL ? sel : NSEL - 1;
+	if (composizione && sel >= NSEL - 1)
+		grande(k, sel, 0);
 	__atomic_fetch_add(&tipi[k].chiamate[s], 1, __ATOMIC_RELAXED);
 	__atomic_fetch_add(&tipi[k].in_corso[s], 1, __ATOMIC_RELAXED);
 	if (async)
@@ -849,6 +893,8 @@ static void tr_esce(int k, unsigned int sel, kern_return_t kr)
 	if (kr) {
 		__atomic_fetch_add(&tipi[k].errori[s], 1, __ATOMIC_RELAXED);
 		tipi[k].ultimo_errore[s] = kr;
+		if (composizione && sel >= NSEL - 1)
+			grande(k, sel, 1);
 	}
 }
 
@@ -870,6 +916,8 @@ static kern_return_t my_IOConnectCallAsyncMethod(unsigned int c, unsigned int se
 						 size_t nins, uint64_t *out, unsigned int *nout, void *outs, size_t *nouts)
 {
 	int k = traccia ? tr_entra(c, sel, 1) : -1;
+	if (composizione && k >= 0)
+		comp_chiamata(k, sel, nin, nins, nout ? *nout : 0, nouts ? *nouts : 0, 0);
 	kern_return_t kr = IOConnectCallAsyncMethod(c, sel, porta, ref, nref, in, nin, ins, nins, out, nout, outs, nouts);
 	tr_esce(k, sel, kr);
 	return kr;
@@ -879,6 +927,8 @@ static kern_return_t my_IOConnectCallAsyncScalarMethod(unsigned int c, unsigned 
 						       unsigned int *nout)
 {
 	int k = traccia ? tr_entra(c, sel, 1) : -1;
+	if (composizione && k >= 0)
+		comp_chiamata(k, sel, nin, 0, nout ? *nout : 0, 0, 0);
 	kern_return_t kr = IOConnectCallAsyncScalarMethod(c, sel, porta, ref, nref, in, nin, out, nout);
 	tr_esce(k, sel, kr);
 	return kr;
@@ -887,6 +937,8 @@ static kern_return_t my_IOConnectCallAsyncStructMethod(unsigned int c, unsigned 
 						       unsigned int nref, const void *ins, size_t nins, void *outs, size_t *nouts)
 {
 	int k = traccia ? tr_entra(c, sel, 1) : -1;
+	if (composizione && k >= 0)
+		comp_chiamata(k, sel, 0, nins, 0, nouts ? *nouts : 0, 0);
 	kern_return_t kr = IOConnectCallAsyncStructMethod(c, sel, porta, ref, nref, ins, nins, outs, nouts);
 	tr_esce(k, sel, kr);
 	return kr;
@@ -1329,6 +1381,353 @@ static void pile(void)
 	vm_deallocate(mach_task_self_, (uintptr_t_)fili, nf * sizeof *fili);
 }
 
+/* ---- Composizione (HML_METAL_COMPOSIZIONE=1, metal=si-ca con hml_comp=1) -------------------------------------
+ * Per dire con che cosa compone WindowServer:
+ *  - per le chiamate ai client di IOKit (non IOHID): le prime 2 di ogni client e selettore, e la prima dopo 150 e dopo
+ *    600 s, con la pila del chiamante (nomi delle funzioni) e le dimensioni degli argomenti; i selettori da 0xff in su
+ *    contati con il loro numero; anche IOConnectTrap*;
+ *  - il nome della classe del client nel kernel (IOObjectGetClass sulla connessione) e, a 60 e 300 s, i client figli
+ *    dell'acceleratore nel registro di IOKit (classe e creatore);
+ *  - ogni metodo d'istanza (con argomenti solo interi o puntatori, al più 4) delle classi del driver Metal Intel
+ *    (MTLIGAccel*) e delle code e dei command buffer di Metal (MTLIOAccelCommand*, _MTLCommand*) contato; ogni 30 s
+ *    i più chiamati. Solo nomi e numeri. */
+#define DETTE 160
+static struct { int k; unsigned sel, n, tardi; } dette_c[DETTE];
+static volatile int chiave_dette;
+static unsigned righe_chiamanti;
+static void comp_chiamata(int k, unsigned int sel, unsigned nin, size_t nins, unsigned nout, size_t nouts, int trap)
+{
+	if (k < 0 || inizia_con(tipi[k].classe, "IOHID") || righe_chiamanti > 220)
+		return;
+	unsigned n = 0, quando = secondi;
+	int dire = 0;
+	blocca(&chiave_dette);
+	for (int i = 0; i < DETTE; i++) {
+		if (dette_c[i].n && (dette_c[i].k != k || dette_c[i].sel != (sel | (trap ? 0x80000000u : 0))))
+			continue;
+		dette_c[i].k = k;
+		dette_c[i].sel = sel | (trap ? 0x80000000u : 0);
+		n = ++dette_c[i].n;
+		unsigned t = quando >= 600 ? 2 : quando >= 150 ? 1 : 0;
+		if (n <= 2) dire = 1;
+		else if (t > dette_c[i].tardi) { dette_c[i].tardi = t; dire = 1; }
+		if (n <= 2 && t > dette_c[i].tardi) dette_c[i].tardi = t;
+		break;
+	}
+	sblocca(&chiave_dette);
+	if (!dire)
+		return;
+	__atomic_fetch_add(&righe_chiamanti, 1, __ATOMIC_RELAXED);
+	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, "chiamante ");
+	ag(&l, tipi[k].classe);
+	ag(&l, " tipo ");
+	agn(&l, tipi[k].tipo);
+	ag(&l, trap ? " trappola " : " sel ");
+	agx(&l, sel);
+	ag(&l, " (n. ");
+	agn(&l, n);
+	ag(&l, ", a ");
+	agn(&l, quando);
+	ag(&l, " s; scalari ");
+	agn(&l, nin);
+	ag(&l, "/");
+	agn(&l, nout);
+	ag(&l, ", struttura ");
+	agn(&l, nins);
+	ag(&l, "/");
+	agn(&l, nouts);
+	ag(&l, "):");
+	/* la pila di questo thread, dai puntatori di cornice; la prima cornice è la nostra funzione (si salta) */
+	uint64_t fp = (uint64_t)(uintptr_t_)__builtin_frame_address(0);
+	int ok, m = 0;
+	for (int i = 0; i < 16 && fp; i++) {
+		uint64_t su = leggi64(fp, &ok);
+		if (!ok) break;
+		uint64_t ret = leggi64(fp + 8, &ok);
+		if (!ok || ret < 4096) break;
+		if (i >= 1) {
+			if (l.n > sizeof l.b - 80) { manda(&l); ag(&l, "    ..."); }
+			ag(&l, m++ ? " < " : " ");
+			simbolo(&l, ret);
+		}
+		if (su <= fp) break;
+		fp = su;
+	}
+	manda(&l);
+}
+
+/* IOConnectTrap0..6 */
+__attribute__((weak_import)) extern kern_return_t IOConnectTrap0(unsigned int, unsigned int);
+__attribute__((weak_import)) extern kern_return_t IOConnectTrap1(unsigned int, unsigned int, uintptr_t_);
+__attribute__((weak_import)) extern kern_return_t IOConnectTrap2(unsigned int, unsigned int, uintptr_t_, uintptr_t_);
+__attribute__((weak_import)) extern kern_return_t IOConnectTrap3(unsigned int, unsigned int, uintptr_t_, uintptr_t_, uintptr_t_);
+__attribute__((weak_import)) extern kern_return_t IOConnectTrap4(unsigned int, unsigned int, uintptr_t_, uintptr_t_, uintptr_t_, uintptr_t_);
+__attribute__((weak_import)) extern kern_return_t IOConnectTrap5(unsigned int, unsigned int, uintptr_t_, uintptr_t_, uintptr_t_, uintptr_t_, uintptr_t_);
+__attribute__((weak_import)) extern kern_return_t IOConnectTrap6(unsigned int, unsigned int, uintptr_t_, uintptr_t_, uintptr_t_, uintptr_t_, uintptr_t_,
+				    uintptr_t_);
+#define TRAPPE 8
+static unsigned trappe_n[TIPI][TRAPPE], trappe_visti[TIPI][TRAPPE], trappe_ignote;
+static void conta_trappa(unsigned int c, unsigned int indice)
+{
+	if (!traccia || !composizione)
+		return;
+	int k = tr_tipo(c);
+	if (k < 0) { __atomic_fetch_add(&trappe_ignote, 1, __ATOMIC_RELAXED); return; }
+	__atomic_fetch_add(&trappe_n[k][indice < TRAPPE ? indice : TRAPPE - 1], 1, __ATOMIC_RELAXED);
+	comp_chiamata(k, indice, 0, 0, 0, 0, 1);
+}
+static kern_return_t my_IOConnectTrap0(unsigned int c, unsigned int i)
+{ conta_trappa(c, i); return IOConnectTrap0(c, i); }
+static kern_return_t my_IOConnectTrap1(unsigned int c, unsigned int i, uintptr_t_ a)
+{ conta_trappa(c, i); return IOConnectTrap1(c, i, a); }
+static kern_return_t my_IOConnectTrap2(unsigned int c, unsigned int i, uintptr_t_ a, uintptr_t_ b)
+{ conta_trappa(c, i); return IOConnectTrap2(c, i, a, b); }
+static kern_return_t my_IOConnectTrap3(unsigned int c, unsigned int i, uintptr_t_ a, uintptr_t_ b, uintptr_t_ d)
+{ conta_trappa(c, i); return IOConnectTrap3(c, i, a, b, d); }
+static kern_return_t my_IOConnectTrap4(unsigned int c, unsigned int i, uintptr_t_ a, uintptr_t_ b, uintptr_t_ d, uintptr_t_ e)
+{ conta_trappa(c, i); return IOConnectTrap4(c, i, a, b, d, e); }
+static kern_return_t my_IOConnectTrap5(unsigned int c, unsigned int i, uintptr_t_ a, uintptr_t_ b, uintptr_t_ d, uintptr_t_ e,
+				       uintptr_t_ f)
+{ conta_trappa(c, i); return IOConnectTrap5(c, i, a, b, d, e, f); }
+static kern_return_t my_IOConnectTrap6(unsigned int c, unsigned int i, uintptr_t_ a, uintptr_t_ b, uintptr_t_ d, uintptr_t_ e,
+				       uintptr_t_ f, uintptr_t_ g)
+{ conta_trappa(c, i); return IOConnectTrap6(c, i, a, b, d, e, f, g); }
+
+/* client figli dell'acceleratore nel registro (classe, creatore) */
+__attribute__((weak_import)) extern void *IOServiceMatching(const char *);
+__attribute__((weak_import)) extern unsigned int IOServiceGetMatchingService(unsigned int, void *);
+__attribute__((weak_import)) extern kern_return_t IORegistryEntryGetChildIterator(unsigned int, const char *, unsigned int *);
+__attribute__((weak_import)) extern unsigned int IOIteratorNext(unsigned int);
+__attribute__((weak_import)) extern kern_return_t IOObjectRelease(unsigned int);
+__attribute__((weak_import)) extern void *CFStringCreateWithCString(void *, const char *, unsigned int);
+__attribute__((weak_import)) extern void CFRelease(const void *);
+static void figli_acceleratore(void)
+{
+	if (!IOServiceGetMatchingService || !IOServiceMatching || !IORegistryEntryGetChildIterator || !IOIteratorNext ||
+	    !IOObjectRelease || !CFStringCreateWithCString || !CFRelease)
+		return;
+	unsigned int acc = IOServiceGetMatchingService(0, IOServiceMatching("IntelAccelerator"));
+	if (!acc) { scrivi("traccia ", "acceleratore: IntelAccelerator non trovato nel registro", ""); return; }
+	unsigned int it = 0;
+	if (IORegistryEntryGetChildIterator(acc, "IOService", &it) != 0) { IOObjectRelease(acc); return; }
+	void *chiave = CFStringCreateWithCString(0, "IOUserClientCreator", 0x08000100 /* UTF-8 */);
+	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, "client figli dell'acceleratore a ");
+	agn(&l, secondi);
+	ag(&l, " s:");
+	unsigned int f;
+	int n = 0;
+	while ((f = IOIteratorNext(it)) && n < 120) {
+		char cl[128], cr[96];
+		cl[0] = 0;
+		IOObjectGetClass(f, cl);
+		void *v = chiave ? IORegistryEntryCreateCFProperty(f, chiave, 0, 0) : 0;
+		const char *t = v ? testo_cf(v, cr, sizeof cr) : "";
+		if (v) CFRelease(v);
+		if (l.n > sizeof l.b - 90) { manda(&l); ag(&l, "  ..."); }
+		ag(&l, " ");
+		ag(&l, cl);
+		if (t && t[0]) { ag(&l, " ("); ag(&l, t); ag(&l, ")"); }
+		ag(&l, ";");
+		IOObjectRelease(f);
+		n++;
+	}
+	manda(&l);
+	if (chiave) CFRelease(chiave);
+	IOObjectRelease(it);
+	IOObjectRelease(acc);
+}
+
+/* metodi Objective-C contati: un posto per metodo (la funzione sa quale originale chiamare); i 6 registri degli
+   interi passano tali e quali e la chiamata all'originale è l'ultima cosa (il valore di ritorno resta quello) */
+#define OS 1200
+static IMP os_orig[OS];
+static const char *os_classe[OS], *os_nome[OS];
+static unsigned os_conta[OS], os_visti[OS], os_primo[OS];
+static int os_n, os_saltati, os_classi;
+typedef u128 (*f6)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+#define OSF(nome, i) \
+	static u128 osf_##nome(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) \
+	{ \
+		if (!__atomic_fetch_add(&os_conta[i], 1, __ATOMIC_RELAXED)) os_primo[i] = secondi; \
+		return ((f6)os_orig[i])(a, b, c, d, e, f); \
+	}
+#define OSF10(p, b) OSF(p##0, (b) + 0) OSF(p##1, (b) + 1) OSF(p##2, (b) + 2) OSF(p##3, (b) + 3) OSF(p##4, (b) + 4) \
+	OSF(p##5, (b) + 5) OSF(p##6, (b) + 6) OSF(p##7, (b) + 7) OSF(p##8, (b) + 8) OSF(p##9, (b) + 9)
+#define OSF100(p, b) OSF10(p##0, (b) + 0) OSF10(p##1, (b) + 10) OSF10(p##2, (b) + 20) OSF10(p##3, (b) + 30) \
+	OSF10(p##4, (b) + 40) OSF10(p##5, (b) + 50) OSF10(p##6, (b) + 60) OSF10(p##7, (b) + 70) OSF10(p##8, (b) + 80) \
+	OSF10(p##9, (b) + 90)
+#define OSF1000(p, b) OSF100(p##0, (b) + 0) OSF100(p##1, (b) + 100) OSF100(p##2, (b) + 200) OSF100(p##3, (b) + 300) \
+	OSF100(p##4, (b) + 400) OSF100(p##5, (b) + 500) OSF100(p##6, (b) + 600) OSF100(p##7, (b) + 700) \
+	OSF100(p##8, (b) + 800) OSF100(p##9, (b) + 900)
+OSF1000(a, 0) OSF100(b, 1000) OSF100(c, 1100)
+#define OST(nome) (IMP)osf_##nome,
+#define OST10(p) OST(p##0) OST(p##1) OST(p##2) OST(p##3) OST(p##4) OST(p##5) OST(p##6) OST(p##7) OST(p##8) OST(p##9)
+#define OST100(p) OST10(p##0) OST10(p##1) OST10(p##2) OST10(p##3) OST10(p##4) OST10(p##5) OST10(p##6) OST10(p##7) \
+	OST10(p##8) OST10(p##9)
+#define OST1000(p) OST100(p##0) OST100(p##1) OST100(p##2) OST100(p##3) OST100(p##4) OST100(p##5) OST100(p##6) \
+	OST100(p##7) OST100(p##8) OST100(p##9)
+static const IMP OS_IMP[OS] = {OST1000(a) OST100(b) OST100(c)};
+
+/* salta un tipo nella codifica di Objective-C; *ok = 0 se non passa in un registro degli interi */
+static const char *salta_tipo(const char *t, int *ok)
+{
+	while (*t == 'r' || *t == 'n' || *t == 'N' || *t == 'o' || *t == 'O' || *t == 'R' || *t == 'V' || *t == 'A')
+		t++;
+	char c = *t;
+	if (!c) { *ok = 0; return t; }
+	if (c == '^') { int x = 1; return salta_tipo(t + 1, &x); }
+	if (c == '{' || c == '(' || c == '[') {
+		*ok = 0;
+		int d = 0;
+		do {
+			if (*t == '{' || *t == '(' || *t == '[') d++;
+			else if (*t == '}' || *t == ')' || *t == ']') d--;
+			t++;
+		} while (*t && d);
+		return t;
+	}
+	if (c == '@') {
+		t++;
+		if (*t == '?') t++;
+		else if (*t == '"') { t++; while (*t && *t != '"') t++; if (*t) t++; }
+		return t;
+	}
+	if (strstr("cCsSiIlLqQB#:*v", (char[]){c, 0}))
+		return t + 1;
+	*ok = 0;
+	return t + 1;
+}
+static int firma_buona(const char *t)
+{
+	if (!t) return 0;
+	int ok = 1, n = 0;
+	t = salta_tipo(t, &ok);
+	while (*t >= '0' && *t <= '9') t++;
+	while (*t && ok) {
+		t = salta_tipo(t, &ok);
+		while (*t >= '0' && *t <= '9') t++;
+		n++;
+	}
+	return ok && n >= 2 && n <= 6;
+}
+static int da_saltare(const char *n)
+{
+	static const char *const no[] = {"dealloc", ".cxx_destruct", ".cxx_construct", "retain", "release", "autorelease",
+		"retainCount", "_tryRetain", "_isDeallocating", "allowsWeakReference", "retainWeakReference", "class",
+		"isKindOfClass:", "respondsToSelector:", "conformsToProtocol:", "hash", "isEqual:", "description",
+		"debugDescription", "methodSignatureForSelector:", "forwardInvocation:", "forwardingTargetForSelector:",
+		"isProxy", "zone", "self"};
+	for (unsigned i = 0; i < sizeof no / sizeof *no; i++)
+		if (nome_uguale(n, no[i])) return 1;
+	return 0;
+}
+static void conta_metodi_di(Class c)
+{
+	struct { const char *fname; void *fbase; const char *sname; void *saddr; } noi, lui;
+	dladdr((const void *)&conta_metodi_di, &noi);
+	unsigned n = 0;
+	void **ml = class_copyMethodList(c, &n);
+	for (unsigned i = 0; ml && i < n; i++) {
+		const char *nome = sel_getName(method_getName(ml[i]));
+		IMP imp = method_getImplementation(ml[i]);
+		if (!nome || da_saltare(nome) || !firma_buona(method_getTypeEncoding(ml[i])) ||
+		    (dladdr((const void *)imp, &lui) && lui.fbase == noi.fbase)) {
+			os_saltati++;
+			continue;
+		}
+		if (os_n >= OS) { os_saltati++; continue; }
+		int k = os_n;
+		os_orig[k] = imp;
+		os_classe[k] = class_getName(c);
+		os_nome[k] = nome;
+		__atomic_store_n(&os_n, k + 1, __ATOMIC_RELEASE);
+		method_setImplementation(ml[i], OS_IMP[k]);
+	}
+	if (ml) free(ml);
+	os_classi++;
+}
+static void conta_metodi(void)
+{
+	static int metal_fatto, driver_fatto;
+	static const char *const METAL[] = {"MTLIOAccelCommandQueue", "MTLIOAccelCommandBuffer", "_MTLCommandQueue",
+		"_MTLCommandBuffer"};
+	if (!metal_fatto && objc_getClass(METAL[0])) {
+		metal_fatto = 1;
+		for (unsigned i = 0; i < sizeof METAL / sizeof *METAL; i++) {
+			Class c = objc_getClass(METAL[i]);
+			if (c) conta_metodi_di(c);
+		}
+		linea l; l.n = 0; l.b[0] = 0;
+		ag(&l, "composizione: metodi di Metal contati a "); agn(&l, secondi); ag(&l, " s: "); agn(&l, (uint64_t)os_n);
+		manda(&l);
+	}
+	if (driver_fatto)
+		return;
+	for (unsigned i = 0; i < _dyld_image_count(); i++) {
+		const char *p = _dyld_get_image_name(i);
+		if (!p || !strstr(p, "MTLDriver"))
+			continue;
+		unsigned nc = 0;
+		const char **nomi = objc_copyClassNamesForImage(p, &nc);
+		int prima = os_n;
+		for (unsigned j = 0; nomi && j < nc; j++)
+			if (inizia_con(nomi[j], "MTLIGAccel")) {
+				Class c = objc_getClass(nomi[j]);
+				if (c) conta_metodi_di(c);
+			}
+		if (nomi) free(nomi);
+		driver_fatto = 1;
+		linea l; l.n = 0; l.b[0] = 0;
+		ag(&l, "composizione: metodi del driver Intel contati a "); agn(&l, secondi); ag(&l, " s: ");
+		agn(&l, (uint64_t)(os_n - prima)); ag(&l, " (in tutto "); agn(&l, (uint64_t)os_n); ag(&l, " metodi di ");
+		agn(&l, (uint64_t)os_classi); ag(&l, " classi, saltati "); agn(&l, (uint64_t)os_saltati); ag(&l, ")");
+		manda(&l);
+	}
+}
+static void riassunto_metodi(void)
+{
+	static unsigned scelto[OS];
+	int n = __atomic_load_n(&os_n, __ATOMIC_ACQUIRE);
+	unsigned nuove_tot = 0, metodi = 0;
+	for (int i = 0; i < n; i++) {
+		scelto[i] = os_conta[i] - os_visti[i];
+		if (scelto[i]) { nuove_tot += scelto[i]; metodi++; }
+	}
+	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, "ObjC a "); agn(&l, secondi); ag(&l, " s: "); agn(&l, nuove_tot); ag(&l, " chiamate nuove in ");
+	agn(&l, metodi); ag(&l, " metodi; i più chiamati, nuove(totale, prima a s):");
+	manda(&l);
+	ag(&l, " ");
+	for (int r = 0; r < 40; r++) {
+		int best = -1;
+		for (int i = 0; i < n; i++)
+			if (scelto[i] && (best < 0 || scelto[i] > scelto[best])) best = i;
+		if (best < 0) break;
+		if (l.n > sizeof l.b - 100) { manda(&l); ag(&l, " "); }
+		ag(&l, " -["); ag(&l, os_classe[best]); ag(&l, " "); ag(&l, os_nome[best]); ag(&l, "] ");
+		agn(&l, scelto[best]); ag(&l, "("); agn(&l, os_conta[best]); ag(&l, ", "); agn(&l, os_primo[best]); ag(&l, ")");
+		scelto[best] = 0;
+	}
+	if (l.n > 1) manda(&l);
+	for (int i = 0; i < n; i++) os_visti[i] = os_conta[i];
+	/* trappole di IOKit */
+	l.n = 0; l.b[0] = 0;
+	for (int k = 0; k < n_tipi; k++)
+		for (int t = 0; t < TRAPPE; t++)
+			if (trappe_n[k][t] != trappe_visti[k][t]) {
+				if (!l.n) ag(&l, "IOConnectTrap nuove(totale):");
+				if (l.n > sizeof l.b - 60) { manda(&l); ag(&l, "  ..."); }
+				ag(&l, " "); ag(&l, tipi[k].classe); ag(&l, " tipo "); agn(&l, tipi[k].tipo); ag(&l, " indice ");
+				agn(&l, (uint64_t)t); ag(&l, " x"); agn(&l, trappe_n[k][t] - trappe_visti[k][t]); ag(&l, "(");
+				agn(&l, trappe_n[k][t]); ag(&l, ")");
+				trappe_visti[k][t] = trappe_n[k][t];
+			}
+	if (trappe_ignote) { if (!l.n) ag(&l, "IOConnectTrap:"); ag(&l, " su connessioni non aperte qui "); agn(&l, trappe_ignote); }
+	if (l.n) manda(&l);
+}
+
 /* interi delle variabili d'istanza di un oggetto (per il command buffer più vecchio ancora in attesa) */
 extern Ivar *class_copyIvarList(Class, unsigned int *);
 extern const char *ivar_getName(Ivar);
@@ -1485,6 +1884,23 @@ static void riassunto_iokit(int ogni30)
 					ag(&l, "]");
 				}
 				visti[k][s] = c;
+				nuovi++;
+			}
+			for (int i = 0; composizione && i < GRANDI && grandi[k][i].n; i++) {
+				unsigned c = grandi[k][i].n;
+				if (c == grandi[k][i].visti)
+					continue;
+				if (l.n > sizeof l.b - 40) { manda(&l); ag(&l, "  ..."); }
+				ag(&l, " [sel ");
+				agx(&l, grandi[k][i].sel);
+				ag(&l, " x");
+				agn(&l, c - grandi[k][i].visti);
+				ag(&l, "(");
+				agn(&l, c);
+				ag(&l, ")");
+				if (grandi[k][i].err) { ag(&l, " err "); agn(&l, grandi[k][i].err); }
+				ag(&l, "]");
+				grandi[k][i].visti = c;
 				nuovi++;
 			}
 			if (nuovi)
@@ -1701,8 +2117,15 @@ static void *filo_traccia(void *x)
 	for (;;) {
 		sleep(1);
 		secondi++;
-		if (secondi < 180 || secondi % 10 == 0)
+		if (secondi < 180 || secondi % 10 == 0) {
 			aggancia_metal();
+			if (composizione)
+				conta_metodi();
+		}
+		if (composizione && (secondi == 60 || secondi == 300))
+			figli_acceleratore();
+		if (composizione && secondi % 30 == 0)
+			riassunto_metodi();
 		if (servizio ? (secondi == 15 || secondi == 40 || secondi == 90 || secondi == 200 || secondi == 400)
 			     : (secondi == 45 || secondi == 150 || secondi == 300 || secondi == 600 || secondi == 1200))
 			pile();
@@ -1753,6 +2176,13 @@ INTERPONI(my_IOConnectCallAsyncScalarMethod, IOConnectCallAsyncScalarMethod)
 INTERPONI(my_IOConnectCallAsyncStructMethod, IOConnectCallAsyncStructMethod)
 INTERPONI(my_IOConnectMapMemory64, IOConnectMapMemory64)
 INTERPONI(my_IOConnectSetNotificationPort, IOConnectSetNotificationPort)
+INTERPONI(my_IOConnectTrap0, IOConnectTrap0)
+INTERPONI(my_IOConnectTrap1, IOConnectTrap1)
+INTERPONI(my_IOConnectTrap2, IOConnectTrap2)
+INTERPONI(my_IOConnectTrap3, IOConnectTrap3)
+INTERPONI(my_IOConnectTrap4, IOConnectTrap4)
+INTERPONI(my_IOConnectTrap5, IOConnectTrap5)
+INTERPONI(my_IOConnectTrap6, IOConnectTrap6)
 
 /* ---- Risultato di ogni livello di initWithAcceleratorPort: (driver Intel e classi di Metal sopra) ------------- */
 extern Class class_getSuperclass(Class);
@@ -2062,6 +2492,8 @@ __attribute__((constructor)) static void avvio(void)
 	traccia = tr && (tr[0] == '1' || tr[0] == '2');
 	const char *so = getenv("HML_METAL_SONDA");
 	sonda = so && so[0] == '1';
+	const char *co = getenv("HML_METAL_COMPOSIZIONE");
+	composizione = traccia && co && co[0] == '1';
 	if (traccia) {
 		char t2[16];
 		pthread_create(t2, 0, filo_traccia, 0);

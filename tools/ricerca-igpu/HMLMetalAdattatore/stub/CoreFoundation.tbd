@@ -5,5 +5,5 @@ install-name:    '/System/Library/Frameworks/CoreFoundation.framework/Versions/A
 current-version: 4000
 exports:
   - targets:     [ x86_64-macos ]
-    symbols:     [ _CFBundleGetBundleWithIdentifier, _CFPreferencesCopyAppValue ]
+    symbols:     [ _CFBundleGetBundleWithIdentifier, _CFPreferencesCopyAppValue, _CFStringCreateWithCString, _CFRelease ]
 ...
