@@ -18,9 +18,9 @@ on:
         options: [kdk, installer]
         default: kdk
       gruppi:
-        description: "Gruppi da collegare: famiglie = un gruppo per famiglia con tutte le HWLibs (come A6); ridotti = un gruppo per chip con una sola HWLibs (amd-hwlibs.py); entrambi"
+        description: "Gruppi da collegare: famiglie = un gruppo per famiglia con tutte le HWLibs (come A6); ridotti = un gruppo per chip con una sola HWLibs (amd-hwlibs.py); entrambi; nessuno = solo la base (per le sole analisi)"
         type: choice
-        options: [famiglie, ridotti, entrambi]
+        options: [famiglie, ridotti, entrambi, nessuno]
         default: ridotti
       entitlement:
         description: "Correzione dell'entitlement negli acceleratori AMD (copyClientEntitlement -> OSBoolean::withBoolean, amd-entitlement.py)"
@@ -143,6 +143,9 @@ jobs:
         run: |
           python3 -I tools/ricerca-amd/amd-hwlibs.py "$EXT_AMD" /work/amd | tee /work/amd/rapporto-hwlibs.txt
           echo "== gruppi ridotti"; cat /work/amd/gruppi-ridotti.txt
+          # chi pubblica «LoadPlugIn» (la chiave con cui ogni HWLibs si aggancia) e su che cosa decide
+          pip install -q capstone 2>&1 | tail -1 || true
+          python3 tools/ricerca-amd/amd-loadplugin.py "$EXT_AMD" | tee /work/amd/rapporto-loadplugin.txt || true
 
       - name: Collegamento con kcbuild, per gruppo
         run: |
@@ -151,8 +154,8 @@ jobs:
           # prima la collezione di Anathema senza kext AMD (base: grandezza e simboli aperti di sempre), poi i gruppi:
           # famiglie (tutte le HWLibs, come A6) e/o ridotti (una sola HWLibs per chip, gruppi-ridotti.txt)
           { echo base
-            [ "$GRUPPI" = ridotti ] || cat /work/amd/gruppi.txt
-            [ "$GRUPPI" = famiglie ] || sed 's/^/ridotto-/' /work/amd/gruppi-ridotti.txt; } > /work/amd/gruppi-kc.txt
+            case $GRUPPI in famiglie|entrambi) cat /work/amd/gruppi.txt ;; esac
+            case $GRUPPI in ridotti|entrambi) sed 's/^/ridotto-/' /work/amd/gruppi-ridotti.txt ;; esac; } > /work/amd/gruppi-kc.txt
           while read -r g roots; do
             echo; echo "=================== gruppo $g"
             W=/work/kc/$g
