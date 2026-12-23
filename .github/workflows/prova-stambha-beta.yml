@@ -1,0 +1,34 @@
+name: prova-stambha-beta
+on:
+  push:
+    branches: [prova/stambha-beta]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck -s sh -S warning rootfs-overlay/usr/local/bin/hml-run-stambha
+      - run: python3 -m unittest -v tests.test_run_stambha
+  alpine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: alpine:3.25
+    steps:
+      - run: apk add --no-cache git gcc musl-dev gcompat libgcc curl python3 ncurses tar
+      - uses: actions/checkout@v4
+      - name: Beta vera scelta alla domanda, dentro Alpine
+        run: |
+          L=/usr/local/lib/hackmate-live; mkdir -p $L /run/hml
+          cp rootfs-overlay/usr/local/lib/hackmate-live/i18n.sh $L/
+          gcc -shared -fPIC -nostdlib -o $L/libhml-glibc-shim.so config/glibc-shim.c
+          export TERM=linux
+          printf '2\n2\n' | sh rootfs-overlay/usr/local/bin/hml-run-stambha | cat -v || true
+          echo "== registro"; cat /var/log/hml-stambha.log
+          v=$(cat /opt/stambha/.version); echo "versione: $v"
+          case "$v" in *-beta.*) ;; *) echo "non è la beta"; exit 1 ;; esac
+          LD_PRELOAD=$L/libhml-glibc-shim.so /opt/stambha/stambha --version
+          LD_PRELOAD=$L/libhml-glibc-shim.so /opt/stambha/stambha create --help | tee /tmp/aiuto
+          grep -q -- --installer /tmp/aiuto
