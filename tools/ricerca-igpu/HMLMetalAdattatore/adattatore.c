@@ -142,6 +142,21 @@ static int aggiungi(const char *classe, const char *const *nomi, int n)
 static SEL trap_sel[MAXT];
 static IMP trap_imp[MAXT];
 static int trap_n, trap_righe;
+/* per la traccia: quante creazioni riuscite, fallite e ancora in corso (una chiamata ferma) per ogni metodo */
+static const char *trap_breve[MAXT];
+static unsigned trap_ok[MAXT], trap_ko[MAXT], trap_corso[MAXT];
+static int trap_indice(SEL s)
+{
+	for (int i = 0; i < trap_n; i++)
+		if (trap_sel[i] == s)
+			return i;
+	return -1;
+}
+static void trap_entra(SEL s)
+{
+	int i = trap_indice(s);
+	if (i >= 0) __atomic_fetch_add(&trap_corso[i], 1, __ATOMIC_RELAXED);
+}
 static IMP originale(SEL s)
 {
 	for (int i = 0; i < trap_n; i++)
@@ -152,6 +167,11 @@ static IMP originale(SEL s)
 static const char *testo_ns(id o);
 static void riporta(SEL s, id r, id *err)
 {
+	int i = trap_indice(s);
+	if (i >= 0) {
+		__atomic_fetch_sub(&trap_corso[i], 1, __ATOMIC_RELAXED);
+		__atomic_fetch_add(r ? &trap_ok[i] : &trap_ko[i], 1, __ATOMIC_RELAXED);
+	}
 	if (r || trap_righe > 40)
 		return;
 	trap_righe++;
@@ -159,23 +179,39 @@ static void riporta(SEL s, id r, id *err)
 }
 static id t1(id self, SEL s, id a, id *err)
 {
+	trap_entra(s);
 	id r = ((id (*)(id, SEL, id, id *))originale(s))(self, s, a, err);
 	riporta(s, r, err);
 	return r;
 }
 static id t3(id self, SEL s, id a, uint64_t b, id c, id *err)
 {
+	trap_entra(s);
 	id r = ((id (*)(id, SEL, id, uint64_t, id, id *))originale(s))(self, s, a, b, c, err);
 	riporta(s, r, err);
 	return r;
 }
-static void trappola(Class c, const char *nome, IMP nuova)
+/* versioni asincrone (con il blocco di completamento): si contano solo le chiamate */
+static void ta2(id self, SEL s, id a, id blocco)
+{
+	int i = trap_indice(s);
+	if (i >= 0) __atomic_fetch_add(&trap_ok[i], 1, __ATOMIC_RELAXED);
+	((void (*)(id, SEL, id, id))originale(s))(self, s, a, blocco);
+}
+static void ta3(id self, SEL s, id a, uint64_t b, id blocco)
+{
+	int i = trap_indice(s);
+	if (i >= 0) __atomic_fetch_add(&trap_ok[i], 1, __ATOMIC_RELAXED);
+	((void (*)(id, SEL, id, uint64_t, id))originale(s))(self, s, a, b, blocco);
+}
+static void trappola(Class c, const char *nome, IMP nuova, const char *breve)
 {
 	SEL s = sel_registerName(nome);
 	void *m = class_getInstanceMethod(c, s);
 	if (!m || trap_n >= MAXT || originale(s))
 		return;
 	trap_sel[trap_n] = s;
+	trap_breve[trap_n] = breve;
 	trap_imp[trap_n] = method_getImplementation(m);
 	trap_n++;
 	method_setImplementation(m, nuova);
@@ -187,13 +223,15 @@ static void trappole(void)
 	if (fatto || !c)
 		return;
 	fatto = 1;
-	trappola(c, "newRenderPipelineStateWithDescriptor:error:", (IMP)t1);
-	trappola(c, "newComputePipelineStateWithFunction:error:", (IMP)t1);
-	trappola(c, "newLibraryWithData:error:", (IMP)t1);
-	trappola(c, "newLibraryWithURL:error:", (IMP)t1);
-	trappola(c, "newDefaultLibraryWithBundle:error:", (IMP)t1);
-	trappola(c, "newRenderPipelineStateWithDescriptor:options:reflection:error:", (IMP)t3);
-	trappola(c, "newComputePipelineStateWithFunction:options:reflection:error:", (IMP)t3);
+	trappola(c, "newRenderPipelineStateWithDescriptor:error:", (IMP)t1, "disegno");
+	trappola(c, "newComputePipelineStateWithFunction:error:", (IMP)t1, "calcolo");
+	trappola(c, "newLibraryWithData:error:", (IMP)t1, "lib-dati");
+	trappola(c, "newLibraryWithURL:error:", (IMP)t1, "lib-url");
+	trappola(c, "newDefaultLibraryWithBundle:error:", (IMP)t1, "lib-pacchetto");
+	trappola(c, "newRenderPipelineStateWithDescriptor:options:reflection:error:", (IMP)t3, "disegno-opz");
+	trappola(c, "newComputePipelineStateWithFunction:options:reflection:error:", (IMP)t3, "calcolo-opz");
+	trappola(c, "newRenderPipelineStateWithDescriptor:completionHandler:", (IMP)ta2, "disegno-asinc");
+	trappola(c, "newRenderPipelineStateWithDescriptor:options:completionHandler:", (IMP)ta3, "disegno-opz-asinc");
 	char b1[12];
 	scrivi("trappole su librerie e pipeline di MTLIGAccelDevice: ", numero(trap_n, b1), "");
 }
@@ -674,6 +712,8 @@ extern kern_return_t IOConnectMapMemory64(unsigned int, unsigned int, unsigned i
 extern kern_return_t IOConnectSetNotificationPort(unsigned int, unsigned int, unsigned int, uintptr_t_);
 
 static volatile unsigned secondi; /* contati dal thread della traccia */
+static int servizio; /* 1 dentro MTLCompilerService */
+static int sonda;    /* HML_METAL_SONDA=1 in WindowServer: il compilatore degli shader visto da fuori */
 
 /* una riga che si allunga a pezzi */
 typedef struct { char b[440]; unsigned n; } linea;
@@ -1471,6 +1511,168 @@ static void riassunto_iokit(int ogni30)
 	}
 }
 
+/* ---- Il compilatore degli shader visto da fuori (da WindowServer, senza entrarci) --------------------------
+ * Solo con HML_METAL_SONDA=1 (metal=si-compilatore-interno e si-servizio). Ogni 2 s l'elenco dei processi
+ * «MTLCompiler...»: quando ne nasce o ne finisce uno, una riga. A 20, 30, 45, 60, 90,
+ * 120, 150, 180 s e poi ogni 120 s, per ognuno: stato, padre, utente, tempo di processore, messaggi Mach mandati e
+ * ricevuti, chiamate al sistema, thread (nome, stato, tempo) e, dagli argomenti del processo, il percorso
+ * dell'eseguibile e le variabili DYLD_*, HML_*, MTL_*, XPC_SERVICE_NAME: così si vede se è vivo, se lavora o aspetta,
+ * e se l'ambiente messo nel suo Info.plist gli arriva. Le letture valgono solo per i processi dello stesso utente. */
+extern int proc_listallpids(void *, int);
+extern int proc_name(int, void *, unsigned int);
+extern int proc_pidinfo(int, int, uint64_t, void *, int);
+#define SC_MAX 8
+static int sc_pid[SC_MAX], sc_n;
+static uint32_t u32(const unsigned char *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static uint64_t u64(const unsigned char *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+static void sc_dettagli(int pid)
+{
+	static unsigned char t[232];
+	static unsigned char args[16384];
+	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, "compilatore "); agn(&l, (uint64_t)pid);
+	int r = proc_pidinfo(pid, 2 /* PROC_PIDTASKALLINFO */, 0, t, sizeof t);
+	if (r != (int)sizeof t) {
+		ag(&l, ": informazioni non leggibili ("); agn(&l, (uint64_t)(r < 0 ? 0 : r)); ag(&l, ")");
+		manda(&l);
+	} else {
+		const unsigned char *ti = t + 136;
+		static const char *const stati[] = {"?", "nascita", "attivo", "dorme", "fermato", "zombie"};
+		uint32_t st = u32(t + 4);
+		ag(&l, ": stato "); ag(&l, st < 6 ? stati[st] : "?");
+		ag(&l, ", padre "); agn(&l, u32(t + 16));
+		ag(&l, ", utente "); agn(&l, u32(t + 20));
+		ag(&l, ", tempo utente "); agn(&l, u64(ti + 16) / 1000000); ag(&l, " ms, sistema "); agn(&l, u64(ti + 24) / 1000000);
+		ag(&l, " ms; messaggi Mach mandati "); agn(&l, u32(ti + 64)); ag(&l, ", ricevuti "); agn(&l, u32(ti + 68));
+		ag(&l, "; chiamate Mach "); agn(&l, u32(ti + 72)); ag(&l, ", Unix "); agn(&l, u32(ti + 76));
+		ag(&l, "; cambi di contesto "); agn(&l, u32(ti + 80));
+		ag(&l, "; thread "); agn(&l, u32(ti + 84)); ag(&l, " ("); agn(&l, u32(ti + 88)); ag(&l, " in esecuzione)");
+		ag(&l, "; memoria "); agn(&l, u64(ti + 8) >> 20); ag(&l, " MB");
+		manda(&l);
+	}
+	/* thread: nome, stato, tempo */
+	uint64_t fili[48];
+	r = proc_pidinfo(pid, 6 /* PROC_PIDLISTTHREADS */, 0, fili, sizeof fili);
+	if (r > 0) {
+		static const char *const st[] = {"?", "esegue", "fermato", "aspetta", "aspetta-non-interr", "finito"};
+		ag(&l, "  thread:");
+		for (int i = 0; i < r / 8; i++) {
+			unsigned char th[112];
+			if (proc_pidinfo(pid, 5 /* PROC_PIDTHREADINFO */, fili[i], th, sizeof th) != (int)sizeof th)
+				continue;
+			if (l.n > sizeof l.b - 90) { manda(&l); ag(&l, "  thread:"); }
+			th[111] = 0;
+			uint32_t rs = u32(th + 24);
+			ag(&l, " ["); ag(&l, th[48] ? (const char *)th + 48 : "-"); ag(&l, "] ");
+			ag(&l, rs < 6 ? st[rs] : "?"); ag(&l, " ");
+			agn(&l, (u64(th) + u64(th + 8)) / 1000000); ag(&l, " ms;");
+		}
+		manda(&l);
+	} else {
+		ag(&l, "  thread: non leggibili"); manda(&l);
+	}
+	/* argomenti e ambiente (KERN_PROCARGS2) */
+	int mib[3] = {1 /* CTL_KERN */, 49 /* KERN_PROCARGS2 */, pid};
+	size_t n = sizeof args;
+	if (sysctl(mib, 3, args, &n, 0, 0) != 0 || n < 8) {
+		ag(&l, "  ambiente: non leggibile"); manda(&l);
+		return;
+	}
+	args[n - 1] = 0;
+	int argc = (int)u32(args);
+	size_t p = 4;
+	ag(&l, "  eseguibile "); ag(&l, (const char *)args + p);
+	p += strlen((const char *)args + p);
+	while (p < n && !args[p]) p++;
+	ag(&l, "; argv:");
+	for (int a = 0; a < argc && p < n; a++) {
+		ag(&l, " "); ag(&l, (const char *)args + p);
+		p += strlen((const char *)args + p) + 1;
+	}
+	manda(&l);
+	ag(&l, "  ambiente:");
+	int trovate = 0;
+	while (p < n) {
+		const char *e = (const char *)args + p;
+		size_t le = strlen(e);
+		if (!le) { p++; continue; }
+		if ((e[0] == 'D' && e[1] == 'Y' && e[2] == 'L' && e[3] == 'D' && e[4] == '_') ||
+		    (e[0] == 'H' && e[1] == 'M' && e[2] == 'L' && e[3] == '_') ||
+		    (e[0] == 'M' && e[1] == 'T' && e[2] == 'L' && e[3] == '_') || strstr(e, "XPC_SERVICE_NAME=") == e) {
+			if (l.n > sizeof l.b - 100) { manda(&l); ag(&l, "  ambiente:"); }
+			ag(&l, " "); ag(&l, e);
+			trovate++;
+		}
+		p += le + 1;
+	}
+	if (!trovate) ag(&l, " nessuna variabile DYLD_/HML_/MTL_/XPC_SERVICE_NAME");
+	manda(&l);
+}
+static void sonda_compilatore(void)
+{
+	static int pids[4096];
+	int n = proc_listallpids(pids, sizeof pids);
+	if (n <= 0)
+		return;
+	if (n > 4096) n = 4096;
+	int visti[SC_MAX], nv = 0;
+	for (int i = 0; i < n && nv < SC_MAX; i++) {
+		char nome[64];
+		if (pids[i] <= 0 || proc_name(pids[i], nome, sizeof nome) <= 0)
+			continue;
+		nome[63] = 0;
+		if (strstr(nome, "MTLCompiler"))
+			visti[nv++] = pids[i];
+	}
+	linea l; l.n = 0; l.b[0] = 0;
+	for (int a = 0; a < sc_n; a++) {
+		int c = 0;
+		for (int b = 0; b < nv; b++) c |= sc_pid[a] == visti[b];
+		if (!c) { ag(&l, "compilatore "); agn(&l, (uint64_t)sc_pid[a]); ag(&l, " finito a "); agn(&l, secondi); ag(&l, " s"); manda(&l); }
+	}
+	int dettagli = secondi == 20 || secondi == 30 || secondi == 45 || secondi == 60 || secondi == 90 ||
+		       secondi == 120 || secondi == 150 || secondi == 180 || (secondi > 180 && secondi % 120 == 0);
+	for (int b = 0; b < nv; b++) {
+		int c = 0;
+		for (int a = 0; a < sc_n; a++) c |= sc_pid[a] == visti[b];
+		if (!c) { ag(&l, "compilatore "); agn(&l, (uint64_t)visti[b]); ag(&l, " nato (visto a "); agn(&l, secondi); ag(&l, " s)"); manda(&l); }
+		if (!c || dettagli)
+			sc_dettagli(visti[b]);
+	}
+	if (dettagli && !nv) { ag(&l, "compilatore: nessun processo a "); agn(&l, secondi); ag(&l, " s"); manda(&l); }
+	memcpy(sc_pid, visti, sizeof visti);
+	sc_n = nv;
+}
+
+/* creazioni di librerie e pipeline (trappole su MTLIGAccelDevice): riuscite/fallite/in corso; asincrone: chiamate */
+static void riassunto_pipeline(int sempre)
+{
+	static unsigned ultimo;
+	unsigned somma = 0;
+	for (int k = 0; k < trap_n; k++)
+		somma += trap_ok[k] * 7 + trap_ko[k] * 3 + trap_corso[k];
+	if (!trap_n || (!sempre && somma == ultimo))
+		return;
+	ultimo = somma;
+	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, "pipeline a "); agn(&l, secondi); ag(&l, " s (riuscite/fallite/in corso):");
+	int vuoto = 1;
+	for (int k = 0; k < trap_n; k++) {
+		if (!trap_ok[k] && !trap_ko[k] && !trap_corso[k])
+			continue;
+		vuoto = 0;
+		ag(&l, " "); ag(&l, trap_breve[k] ? trap_breve[k] : "?"); ag(&l, " ");
+		if (strstr(trap_breve[k] ? trap_breve[k] : "", "asinc")) {
+			agn(&l, trap_ok[k]); ag(&l, " chiamate;");
+			continue;
+		}
+		agn(&l, trap_ok[k]); ag(&l, "/"); agn(&l, trap_ko[k]); ag(&l, "/"); agn(&l, trap_corso[k]); ag(&l, ";");
+	}
+	if (vuoto)
+		ag(&l, " nessuna chiamata");
+	manda(&l);
+}
+
 static void *filo_traccia(void *x)
 {
 	(void)x;
@@ -1484,11 +1686,15 @@ static void *filo_traccia(void *x)
 		secondi++;
 		if (secondi < 180 || secondi % 10 == 0)
 			aggancia_metal();
-		if (secondi == 45 || secondi == 150 || secondi == 300 || secondi == 600 || secondi == 1200)
+		if (servizio ? (secondi == 15 || secondi == 40 || secondi == 90 || secondi == 200 || secondi == 400)
+			     : (secondi == 45 || secondi == 150 || secondi == 300 || secondi == 600 || secondi == 1200))
 			pile();
+		if (sonda && secondi % 2 == 0)
+			sonda_compilatore();
 		if (secondi % 10 == 0) {
 			riassunto_metal(secondi % 60 == 0);
 			riassunto_iokit(secondi % 30 == 0);
+			riassunto_pipeline(secondi % 60 == 0);
 		}
 	}
 	return 0;
@@ -1812,12 +2018,21 @@ __attribute__((constructor)) static void avvio(void)
 	char t[16];
 	const char *nome = getprogname();
 	if (nome && nome_uguale(nome, "MTLCompilerService")) {
-		scrivi("adattatore caricato nel compilatore degli shader", "", "");
+		char b1[12];
+		scrivi("adattatore caricato nel compilatore degli shader, processo ", numero(getpid(), b1), "");
+		scrivi("  eseguibile ", _dyld_get_image_name(0), "");
 		int segnali[] = {4, 5, 6, 8, 10, 11, 12};
 		for (int i = 0; i < 7; i++)
 			signal(segnali[i], caduta);
 		righe_ascolto = 0;
 		ascolto = 1; /* qui si registra tutto, dall'inizio */
+		/* con HML_METAL_TRACCIA anche la traccia leggera (pile dei thread a 15, 40, 90, 200, 400 s) */
+		const char *tr = getenv("HML_METAL_TRACCIA");
+		if (tr && (tr[0] == '1' || tr[0] == '2')) {
+			servizio = traccia = 1;
+			char t2[16];
+			pthread_create(t2, 0, filo_traccia, 0);
+		}
 		_dyld_register_func_for_add_image(prova);
 		return;
 	}
@@ -1828,6 +2043,8 @@ __attribute__((constructor)) static void avvio(void)
 	/* HML_METAL_TRACCIA=1: solo la traccia leggera (metal=si); =2: traccia e diagnosi; assente: solo la diagnosi */
 	const char *tr = getenv("HML_METAL_TRACCIA");
 	traccia = tr && (tr[0] == '1' || tr[0] == '2');
+	const char *so = getenv("HML_METAL_SONDA");
+	sonda = so && so[0] == '1';
 	if (traccia) {
 		char t2[16];
 		pthread_create(t2, 0, filo_traccia, 0);
