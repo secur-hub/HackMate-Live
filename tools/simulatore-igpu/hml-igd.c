@@ -1402,6 +1402,8 @@ typedef struct GtCtx {
     bool bad;                /* il batch in corso si abbandona (l'anello invece continua) */
     /* per la diagnosi: conteggi, ultimi comandi e ultimi salti del batch in corso */
     uint32_t noops, jumps, too_deep;
+    uint32_t head, size;     /* anello: HEAD all'inizio (con i giri, bit 31:21) e grandezza in byte */
+    uint32_t pos;            /* parole dell'anello già lette */
     struct { uint64_t va; uint32_t h; int depth; } last[GT_LAST];
     struct { uint64_t from, to; uint32_t h; } jump[GT_LAST];
 } GtCtx;
@@ -1578,6 +1580,17 @@ static void gt_wait_flip(HmlIgd *s, uint32_t h)
     }
 }
 
+/* HEAD dopo n parole dell'anello, con il conteggio dei giri nei bit 31:21 come il registro vero */
+static uint32_t gt_ring_head(const GtCtx *c, uint32_t n)
+{
+    uint32_t o = (c->head & 0x1FFFFC) + 4 * n, turns = c->head >> 21;
+    if (o >= c->size) {
+        o -= c->size;
+        turns++;
+    }
+    return turns << 21 | o;
+}
+
 /* Esegue una sequenza di comandi; buf = i comandi già letti (anello) oppure NULL e si legge dalla memoria (batch). */
 static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool ggtt, uint64_t va, int depth)
 {
@@ -1633,6 +1646,17 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
             case 0x03:                                            /* MI_WAIT_FOR_EVENT */
                 gt_wait_flip(s, h);
                 break;
+            case 0x07: {                                          /* MI_REPORT_HEAD: fin dove è stato letto l'anello */
+                /* il driver di Apple conta così i posti liberi: senza risposta, dopo un giro (32 KB) crede fermo il
+                 * motore e lo riavvia. Parola 4 della pagina di stato (i915, intel_read_status_page). Non verificato se
+                 * con le execlist sia quella del contesto o quella del motore: si scrive in tutte e due. */
+                uint32_t v = gt_ring_head(c, buf ? i + 1 : c->pos), hws = R(s, eng_base[c->e] + 0x80) & ~0xFFFu;
+                gt_store(s, c, true, c->lrca + 0x10, &v, 1);
+                if (hws) {
+                    gt_store(s, c, true, hws + 0x10, &v, 1);
+                }
+                break;
+            }
             case 0x02:                                            /* MI_USER_INTERRUPT */
                 gt_irq(s, c->e, GT_USER_IRQ);
                 break;
@@ -1696,6 +1720,7 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 uint64_t a = ((uint64_t)(d[2] & 0xFFFF) << 32) | (d[1] & ~3u);
                 bool g = !(h & (1u << 8));
                 if (buf) {                                        /* un batch nuovo: limite e conteggi ripartono */
+                    c->pos = i + len;
                     c->dwords = c->noops = c->jumps = c->too_deep = 0;
                 }
                 c->jump[c->jumps % GT_LAST].from = va + 4ull * i;
@@ -1831,10 +1856,13 @@ static void gt_run_context(HmlIgd *s, int e, uint64_t desc)
             gt_mem(s, NULL, true, start + o, &v, 4, false);
             ring[k] = le32_to_cpu(v);
         }
+        c.head = head;
+        c.size = size;
         gt_run(s, &c, ring, n, true, 0, 0);
         g_free(ring);
     }
-    uint32_t nh = cpu_to_le32((head & ~0x1FFFFCu) | tail);
+    uint32_t turns = (head >> 21) + (tail < h);                   /* un giro in più se si è tornati all'inizio */
+    uint32_t nh = cpu_to_le32(turns << 21 | tail);
     gt_mem(s, NULL, true, c.lrca + 4096 + 4ull * head_i, &nh, 4, true);
     W(s, base + 0x34, le32_to_cpu(nh));
     W(s, base + 0x30, tail);
