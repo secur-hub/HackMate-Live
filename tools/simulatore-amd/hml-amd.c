@@ -10,7 +10,9 @@
  *     byte), BAR5 registri (1 MB, come Navi 21); la ROM solo se data con romfile= (QEMU la gestisce da sé);
  *   - registri: un registro vale l'ultimo valore scritto (0 all'inizio), tranne quelli elencati in reg_fixed() e
  *     reg_special(), ognuno con il motivo. Accesso indiretto ai registri e alla VRAM con MM_INDEX/MM_INDEX_HI/MM_DATA,
- *     ai registri SMN con PCIE_INDEX2/PCIE_DATA2, alla ROM con ROM_INDEX/ROM_DATA (SMUIO), come fa amdgpu di Linux;
+ *     ai registri SMN con PCIE_INDEX/PCIE_DATA e PCIE_INDEX2/PCIE_DATA2, alla ROM con ROM_INDEX/ROM_DATA (SMUIO), come
+ *     fa amdgpu di Linux;
+ *   - la ROM d'espansione (BAR6) la gestisce hml-amd stesso (vbios=FILE), per contare e scrivere le letture;
  *   - SMU 11 (MP1): ogni messaggio ha subito risposta «OK» (1) e alcuni hanno il valore che un driver si aspetta.
  *
  * Registro (sullo standard error di QEMU, righe «hml-amd: ...», poche):
@@ -46,7 +48,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlAmd, HML_AMD)
 #define MM_INDEX        0x0000      /* mmMM_INDEX: bit 31 = VRAM, altrimenti registro (offset in byte) */
 #define MM_DATA         0x0004
 #define MM_INDEX_HI     0x0018
-#define PCIE_INDEX2     0x0038      /* NBIO 2.3 mmPCIE_INDEX2 (0x0e): indirizzo SMN */
+#define PCIE_INDEX      0x0030      /* NBIO 2.3 mmPCIE_INDEX (0x0c): indirizzo SMN (il controller di Apple usa questa) */
+#define PCIE_DATA       0x0034
+#define PCIE_INDEX2     0x0038      /* NBIO 2.3 mmPCIE_INDEX2 (0x0e): indirizzo SMN (amdgpu usa questa) */
 #define PCIE_DATA2      0x003C
 #define RCC_STRAP0      0x34BC      /* mmRCC_DEV0_EPF0_STRAP0 (NBIO seg2 0xD20 + 0x0F): bit 28-31 = revisione */
 #define RCC_MEMSIZE     0x378C      /* mmRCC_DEV0_EPF0_RCC_CONFIG_MEMSIZE (0xD20 + 0xC3): VRAM in MB, != 0 = «già avviata» */
@@ -87,7 +91,14 @@ struct HmlAmd {
     uint32_t *regs;             /* valori del BAR5 */
     GHashTable *ind;            /* registri oltre il BAR5 (indiretti) e SMN: chiave spazio<<48|offset -> valore */
     GHashTable *cnt;            /* conteggi: chiave spazio<<48|offset -> Cnt */
-    uint64_t mm_index, smn_index;
+    uint64_t mm_index, smn_index, smn_index1;
+    char *vbios_file;
+    uint8_t *rom;
+    uint32_t rom_size;
+    MemoryRegion rom_mr;
+    uint64_t rom_reads, rom_reads_prev;
+    uint32_t rom_logged, rom_lo, rom_hi, rom_series;
+    int64_t rom_last_ms;
     uint32_t rom_index;
 
     uint64_t total[SP_N][2], total_prev[SP_N][2];
@@ -119,6 +130,8 @@ static const char *reg_name(int sp, uint64_t off)
     case MM_INDEX: return "MM_INDEX";
     case MM_DATA: return "MM_DATA";
     case MM_INDEX_HI: return "MM_INDEX_HI";
+    case PCIE_INDEX: return "PCIE_INDEX";
+    case PCIE_DATA: return "PCIE_DATA";
     case PCIE_INDEX2: return "PCIE_INDEX2";
     case PCIE_DATA2: return "PCIE_DATA2";
     case RCC_STRAP0: return "RCC_STRAP0";
@@ -235,12 +248,56 @@ static uint32_t vram_rw(HmlAmd *s, uint64_t addr, bool write, uint32_t v)
 
 static uint32_t rom_word(HmlAmd *s, uint32_t idx)
 {
-    PCIDevice *d = PCI_DEVICE(s);
-    if (!d->has_rom || idx + 4 > memory_region_size(&d->rom)) {
+    if (!s->rom || idx + 4 > s->rom_size) {
         return 0;
     }
-    return ldl_le_p((uint8_t *)memory_region_get_ram_ptr(&d->rom) + idx);
+    return ldl_le_p(s->rom + idx);
 }
+
+/* ROM d'espansione (BAR6): letture contate, le prime 400 scritte una per una */
+static uint64_t rom_read(void *opaque, hwaddr addr, unsigned size)
+{
+    HmlAmd *s = opaque;
+    uint64_t v = 0;
+    for (unsigned i = 0; i < size && addr + i < s->rom_size; i++) {
+        v |= (uint64_t)s->rom[addr + i] << (8 * i);
+    }
+    if (!s->rom_reads || addr < s->rom_lo) {
+        s->rom_lo = addr;
+    }
+    if (addr + size > s->rom_hi) {
+        s->rom_hi = addr + size;
+    }
+    s->rom_reads++;
+    /* una nuova serie di letture dopo 5 s di pausa (il firmware legge tutta la ROM all'avvio, poi tocca a macOS):
+     * altre 400 righe, fino a 6 serie */
+    int64_t now = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
+    if (s->rom_reads > 1 && now - s->rom_last_ms > 5000 && s->rom_series < 6) {
+        s->rom_series++;
+        s->rom_logged = 0;
+        SAY("rom: nuova serie di letture (%u) dopo %.1f s di pausa", s->rom_series, (now - s->rom_last_ms) / 1000.0);
+    }
+    s->rom_last_ms = now;
+    if (s->rom_logged < 400) {
+        s->rom_logged++;
+        SAY("rom R %05" PRIx64 " (%u byte) = %" PRIx64 " [%.1f s]", (uint64_t)addr, size, v,
+            qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) / 1000.0);
+    }
+    return v;
+}
+
+static void rom_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+{
+    SAY("rom W %05" PRIx64 " <- %" PRIx64 " (ignorata)", (uint64_t)addr, val);
+}
+
+static const MemoryRegionOps rom_ops = {
+    .read = rom_read,
+    .write = rom_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 1, .max_access_size = 8 },
+    .impl = { .min_access_size = 1, .max_access_size = 8 },
+};
 
 static void smu_message(HmlAmd *s, uint32_t msg)
 {
@@ -274,8 +331,8 @@ static uint32_t reg_read(HmlAmd *s, int sp, uint64_t off)
         v = reg_read(s, a < s->mmio_kb * KiB ? SP_MMIO : SP_IND, a);
         return v;
     }
-    if (sp == SP_MMIO && off == PCIE_DATA2) {
-        return reg_read(s, SP_SMN, s->smn_index);
+    if (sp == SP_MMIO && (off == PCIE_DATA2 || off == PCIE_DATA)) {
+        return reg_read(s, SP_SMN, off == PCIE_DATA ? s->smn_index1 : s->smn_index);
     }
     if (sp == SP_MMIO && off == ROM_DATA) {
         v = rom_word(s, s->rom_index);
@@ -306,8 +363,8 @@ static void reg_write(HmlAmd *s, int sp, uint64_t off, uint32_t v)
         reg_write(s, a < s->mmio_kb * KiB ? SP_MMIO : SP_IND, a, v);
         return;
     }
-    if (sp == SP_MMIO && off == PCIE_DATA2) {
-        reg_write(s, SP_SMN, s->smn_index, v);
+    if (sp == SP_MMIO && (off == PCIE_DATA2 || off == PCIE_DATA)) {
+        reg_write(s, SP_SMN, off == PCIE_DATA ? s->smn_index1 : s->smn_index, v);
         return;
     }
     note(s, sp, 'W', off, v);
@@ -324,6 +381,9 @@ static void reg_write(HmlAmd *s, int sp, uint64_t off, uint32_t v)
         break;
     case PCIE_INDEX2:
         s->smn_index = v;
+        break;
+    case PCIE_INDEX:
+        s->smn_index1 = v;
         break;
     case ROM_INDEX:
         s->rom_index = v;
@@ -504,6 +564,11 @@ static void tick(void *opaque)
         SAY("pci: %" PRIu64 " letture dello spazio PCI fino a %u s", s->cfg_reads - s->cfg_reads_prev, s->ticks * 30);
         s->cfg_reads_prev = s->cfg_reads;
     }
+    if (s->rom_reads != s->rom_reads_prev) {
+        SAY("rom: %" PRIu64 " letture fino a %u s (in tutto %" PRIu64 ", da %#x a %#x)", s->rom_reads - s->rom_reads_prev,
+            s->ticks * 30, s->rom_reads, s->rom_lo, s->rom_hi);
+        s->rom_reads_prev = s->rom_reads;
+    }
     if (memcmp(s->total, s->total_prev, sizeof(s->total))) {
         char when[32];
         snprintf(when, sizeof(when), "%us (ultimi 30 s)", s->ticks * 30);
@@ -569,6 +634,22 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
     pci_register_bar(dev, 4, PCI_BASE_ADDRESS_SPACE_IO, &s->io);
     pci_register_bar(dev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->mmio);
 
+    if (s->vbios_file && *s->vbios_file) {
+        gchar *buf;
+        gsize len;
+        GError *err = NULL;
+        if (!g_file_get_contents(s->vbios_file, &buf, &len, &err)) {
+            error_setg(errp, "hml-amd: vbios %s: %s", s->vbios_file, err->message);
+            g_error_free(err);
+            return;
+        }
+        s->rom_size = pow2ceil(MAX(len, 2048));
+        s->rom = g_malloc0(s->rom_size);
+        memcpy(s->rom, buf, len);
+        g_free(buf);
+        memory_region_init_io(&s->rom_mr, obj, &rom_ops, s, "hml-amd-rom", s->rom_size);
+        pci_register_bar(dev, PCI_ROM_SLOT, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->rom_mr);
+    }
     if (pci_pm_init(dev, 0x50, errp) < 0) {
         return;
     }
@@ -590,7 +671,7 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
     SAY("1002:73BF pronta (Navi 21, RX 6800 XT; sottosistema %04X:%04X, revisione %02X): VRAM %u MB nel BAR0 (%u MB "
         "dichiarati), registri %u KB nel BAR5, PCI Express %s, ROM %s", s->subsys_vendor, s->subsys_id, s->revision,
         s->vram_mb, s->memsize_mb, s->mmio_kb, pci_bus_is_express(pci_get_bus(dev)) ? "sì" : "no",
-        dev->romfile && *dev->romfile ? dev->romfile : "nessuna");
+        s->rom ? s->vbios_file : dev->romfile && *dev->romfile ? dev->romfile : "nessuna");
 }
 
 static void hml_amd_exit(PCIDevice *dev)
@@ -600,6 +681,7 @@ static void hml_amd_exit(PCIDevice *dev)
     notifier_remove(&s->exit_notifier);
     msi_uninit(dev);
     g_free(s->regs);
+    g_free(s->rom);
     g_hash_table_destroy(s->ind);
     g_hash_table_destroy(s->cnt);
 }
@@ -613,6 +695,7 @@ static const Property hml_amd_properties[] = {
     DEFINE_PROP_UINT32("sub-id", HmlAmd, subsys_id, 0xE438),         /* Nitro+ RX 6800 XT */
     DEFINE_PROP_UINT32("revisione", HmlAmd, revision, 0xC1),         /* RX 6800 XT (la 6900 XT è C0, la 6800 C3) */
     DEFINE_PROP_BOOL("bar64", HmlAmd, bar64, true),
+    DEFINE_PROP_STRING("vbios", HmlAmd, vbios_file),                 /* ROM d'espansione con le letture registrate */
 };
 
 static const VMStateDescription vmstate_hml_amd = {
