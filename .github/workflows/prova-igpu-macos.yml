@@ -389,10 +389,11 @@ jobs:
             echo "== Metal: messaggi di dyld"; grep -a "dyld\[[0-9]*\]" serial.log | awk '!s[$0]++' | cut -c1-300 | head -40 || true
             if [ "$METAL" = si-ca ]; then
               echo "== Metal: composizione (chi chiama i client dell'acceleratore, metodi di Metal e del driver contati)"
-              grep -a "HMLMetal\[WindowServer\]: traccia \(chiamante\|    \.\.\.\|  \.\.\.\|ObjC\|  -\[\|composizione\|client figli\|IOConnectTrap\|IOServiceOpen Intel\|IOKit IntelAccelerator\|Metal a \)" serial.log | cut -c1-460 | head -1500 || true
+              grep -a "HMLMetal\[WindowServer\]: traccia \(chiamante\|    \.\.\.\|  \.\.\.\|ObjC\|  -\[\|composizione\|client figli\|IOConnectTrap\|IOServiceOpen Intel\|IOKit IntelAccelerator\|Metal a \)" serial.log | grep -av "traccia capacit" | cut -c1-460 | head -1500 || true
               if [ "${HML_CAP:-0}" = 1 ]; then
                 echo "== Metal: capacità chieste al dispositivo (metodo, argomenti, risposta, chiamante; respondsToSelector:)"
-                grep -a "HMLMetal\[WindowServer\]: traccia capacità" serial.log | cut -c1-460 | head -1800 || true
+                # (la console del simulatore cambia le lettere accentate: «capacità» arriva come «capacitC »)
+                grep -a "HMLMetal\[WindowServer\]: traccia capacit" serial.log | cut -c1-460 | head -1800 || true
               fi
               echo "== Metal: registri del processore quando un programma cade (m27aot, stderr)"
               grep -aE "m27aot\[[A-Za-z]+\]: signal|^  (in |rax |r8 |mach_thread|thread stack|fault frame|rsp\+|\[r[a-z0-9]+ |arm lr|crash_info)" serial.log | awk '!s[$0]++' | cut -c1-300 | head -80 || true

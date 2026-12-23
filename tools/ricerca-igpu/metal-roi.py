@@ -59,7 +59,10 @@ LC_FUNCTION_STARTS = 0x26
 TAGLIE = {"byte": 1, "word": 2, "dword": 4, "qword": 8, "tbyte": 10, "xmmword": 16, "ymmword": 32, "zmmword": 64}
 MEMORIA = re.compile(r"(?:(\w+) ptr )?\[([a-z0-9]+)(?: \+ ([a-z0-9]+)\*(\d))?(?: ([+-]) (0x[0-9a-f]+|\d+))?\]")
 NON_SCRIVONO = ("test", "cmp", "bt", "ucomis", "comis", "prefetch", "push", "call", "jmp", "nop")
-CAMPI = {0x248: "vettore letto al crash", 0x240: "campo prima", 0x250: "campo dopo", 0x258: "campo dopo ancora"}
+CAMPI = {0x248: "vettore letto al crash", 0x218: "conteggio letto al crash (4 byte)", 0x240: "campo prima",
+         0x250: "campo dopo", 0x258: "campo dopo ancora"}
+# funzioni raccontate per intero (chiamate e condizioni), se il nome contiene una di queste parti
+RACCONTA = ("Update::finalize_backdrop_invalidations", "Update::add_backdrop_invalidations", "prepare_layers_roi(")
 BIT = 0x56b
 # funzioni esterne con cui un framework può scegliere per modello, scheda o preferenza
 IDENTITA = re.compile(r"sysctl|IORegistryEntry|IOServiceMatching|IOServiceGetMatching|IOServiceNameMatching|MGCopyAnswer|"
@@ -473,7 +476,24 @@ class Campi:
                 print(f"    il valore scritto ({src}) viene da: {self.da_dove(f, ia, src)}")
             for r in self.racconta(f, ia, fine):
                 print(r)
-        for f, ia, mn, op in self.bit[:6]:
+        for f, ia, mn, op, campo, taglia, base, _ in [x for x in self.scritte if x[4] == 0x218][:8]:
+            _, fine = self.funzione_di(ia)
+            print(f"== racconto del conteggio: {self.nome_funzione(f)} +{ia - f:#x} ({mn} {op})")
+            src = op.split(",")[-1].strip()
+            if re.fullmatch(r"[a-z][a-z0-9]+", src):
+                print(f"    il valore scritto ({src}) viene da: {self.da_dove(f, ia, src)}")
+            for r in self.racconta(f, ia, fine, 0x80, 0x10):
+                print(r)
+        for ini in self.ordinati:
+            n = self.nomi.get(ini, "")
+            if not any(x in self.leggibile(n, 400) for x in RACCONTA):
+                continue
+            _, fine = self.funzione_di(ini)
+            righe = self.racconta(ini, fine - 1, fine, fine - ini, 0)
+            print(f"== racconto intero: {self.nome_funzione(ini)} ({fine - ini:#x} byte, {len(righe)} righe)")
+            for r in righe[:160]:
+                print(r)
+        for f, ia, mn, op in [b for b in self.bit if "0x56b" in b[3]][:8] + self.bit[:2]:
             _, fine = self.funzione_di(ia)
             print(f"== racconto del bit: {self.nome_funzione(f)} +{ia - f:#x} ({mn} {op})")
             for r in self.racconta(f, ia, fine, 0xa0, 0x10):
