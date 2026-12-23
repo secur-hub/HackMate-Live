@@ -10,12 +10,19 @@ tradotti da m27aot, WindowServer compreso).
   --pc-c   indirizzo del crash come lo scrive m27aot («pc c+...»: distanza dall'inizio della cache)
   --nella  distanza del crash dall'inizio della funzione («prepare_layers_roi+0x125»)
   --fino   quanti byte della funzione leggere
+  --campi  (facoltativo) chi scrive e chi legge i campi del contesto di disegno vicini al puntatore nullo: simboli
+           dell'immagine (LC_SYMTAB o simboli locali della cache), scritture che coprono +0x248 e +0x56b in tutta
+           QuartzCore, le condizioni e le chiamate (selettori Objective-C per nome) prima di ogni scrittura, i
+           selettori usati dalle funzioni di CA::OGL::MetalContext
 
 Rapporto solo testo, a parole: nomi di funzioni esportate, registri, distanze e numeri. Nessun byte e nessuna riga di
 codice di Apple. Serve capstone (pip).
 """
 import argparse
 import importlib.util
+import re
+import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -46,6 +53,442 @@ def carica_dsc(hao):
     return m
 
 
+# ---- --campi: chi scrive i campi del contesto di disegno vicini al puntatore nullo ------------------------------------
+LC_SYMTAB = 0x2
+LC_FUNCTION_STARTS = 0x26
+TAGLIE = {"byte": 1, "word": 2, "dword": 4, "qword": 8, "tbyte": 10, "xmmword": 16, "ymmword": 32, "zmmword": 64}
+MEMORIA = re.compile(r"(?:(\w+) ptr )?\[([a-z0-9]+)(?: \+ ([a-z0-9]+)\*(\d))?(?: ([+-]) (0x[0-9a-f]+|\d+))?\]")
+NON_SCRIVONO = ("test", "cmp", "bt", "ucomis", "comis", "prefetch", "push", "call", "jmp", "nop")
+CAMPI = {0x248: "vettore letto al crash", 0x240: "campo prima", 0x250: "campo dopo", 0x258: "campo dopo ancora"}
+BIT = 0x56b
+OBIETTIVO = 0x248
+
+
+def uleb(data, at):
+    v = sh = 0
+    while True:
+        b = data[at]
+        at += 1
+        v |= (b & 0x7f) << sh
+        sh += 7
+        if b < 0x80:
+            return v, at
+
+
+class Campi:
+    def __init__(self, c, img, inizio, pc, ins, descrivi, mem):
+        self.c, self.img, self.inizio_crash, self.pc, self.ins_crash = c, img, inizio, pc, ins
+        self.descrivi, self.mem = descrivi, mem
+        self.testo = img.section("__text", "__TEXT")
+        self.stub_objc = img.section("__objc_stubs", "__TEXT")
+        self.nomi = {}        # indirizzo -> nome grezzo (simboli dell'immagine)
+        self.altri = {}       # indirizzo -> nome esportato (altre immagini)
+        self.esportati_visti = set()
+        self.leggibili = {}   # nome grezzo -> nome leggibile (c++filt)
+        self.md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+
+    # -- simboli --
+    def carica_simboli(self):
+        img, c, t = self.img, self.c, self.testo
+        body = img.command(LC_SYMTAB)
+        nsyms = 0
+        if body:
+            symoff, nsyms, stroff, _ = struct.unpack_from("<IIII", body, 8)
+            seg = next(s for s in img.segments if s.name == "__LINKEDIT")
+            base = seg.vmaddr + stroff - seg.fileoff
+            try:
+                tab = img.linkedit(symoff, nsyms * 16)
+            except Exception as e:  # noqa: BLE001
+                print(f"  LC_SYMTAB non leggibile: {e}")
+                tab = b""
+            for i in range(len(tab) // 16):
+                strx, tipo, _, _, val = struct.unpack_from("<IBBHQ", tab, i * 16)
+                if tipo & 0xe0 or (tipo & 0x0e) != 0x0e or not (t.addr <= val < t.end):
+                    continue
+                try:
+                    n = c.cstring(base + strx, 600).decode("utf-8", "replace")
+                except Exception:  # noqa: BLE001
+                    continue
+                if n and (val not in self.nomi or self.nomi[val].startswith("ltmp")):
+                    self.nomi[val] = n
+        print(f"  LC_SYMTAB di {Path(img.path).name}: {nsyms} voci, {len(self.nomi)} nel testo")
+        if len(self.nomi) < 2000:
+            self.simboli_locali()
+        try:
+            for n, (fl, v) in img.exports().items():
+                if isinstance(v, int) and not (fl & 0x18):
+                    self.nomi.setdefault(img.address + v, n)
+        except Exception:  # noqa: BLE001
+            pass
+        # inizi delle funzioni senza nome (LC_FUNCTION_STARTS): solo per i confini
+        self.inizi = set(self.nomi)
+        body = img.command(LC_FUNCTION_STARTS)
+        if body:
+            off, size = struct.unpack_from("<II", body, 8)
+            try:
+                data = img.linkedit(off, size)
+                testo_seg = next(s for s in img.segments if s.name == "__TEXT")
+                a, at = testo_seg.vmaddr, 0
+                while at < len(data):
+                    d, at = uleb(data, at)
+                    if not d:
+                        break
+                    a += d
+                    self.inizi.add(a)
+            except Exception as e:  # noqa: BLE001
+                print(f"  LC_FUNCTION_STARTS non leggibile: {e}")
+        self.ordinati = sorted(a for a in self.inizi if t.addr <= a < t.end)
+        print(f"  funzioni: {len(self.ordinati)} (con nome {len(self.nomi)})")
+        self.demangla(list(self.nomi.values()))
+
+    def simboli_locali(self):
+        """il blocco dei simboli locali della cache (dyld_cache_local_symbols_info), se c'è nel file principale"""
+        c = self.c
+        try:
+            principale = next(iter(c.files))
+            testa = c._file(principale, 0, 0x60)
+            off, size = struct.unpack_from("<QQ", testa, 0x48)
+            if not off or not size:
+                print("  simboli locali della cache: assenti nel file principale")
+                return
+            info = c._file(principale, off, 24)
+            nl_off, nl_n, st_off, st_size, en_off, en_n = struct.unpack("<6I", info)
+            voci = c._file(principale, off + en_off, en_n * 16)
+            dist = self.img.address - c.base
+            trovato = None
+            for i in range(en_n):
+                d, ini, n = struct.unpack_from("<QII", voci, i * 16)
+                if d == dist:
+                    trovato = (ini, n)
+                    break
+            if trovato is None:
+                voci = c._file(principale, off + en_off, en_n * 12)
+                for i in range(en_n):
+                    d, ini, n = struct.unpack_from("<III", voci, i * 12)
+                    if d == dist:
+                        trovato = (ini, n)
+                        break
+            if trovato is None:
+                print(f"  simboli locali della cache: {en_n} immagini, questa non c'è")
+                return
+            ini, n = trovato
+            tab = c._file(principale, off + nl_off + ini * 16, n * 16)
+            stringhe = c._file(principale, off + st_off, st_size)
+            prima = len(self.nomi)
+            for i in range(n):
+                strx, tipo, _, _, val = struct.unpack_from("<IBBHQ", tab, i * 16)
+                if tipo & 0xe0 or not (self.testo.addr <= val < self.testo.end):
+                    continue
+                e = stringhe.find(b"\0", strx)
+                self.nomi.setdefault(val, stringhe[strx:e].decode("utf-8", "replace"))
+            print(f"  simboli locali della cache: {n} voci per questa immagine, {len(self.nomi) - prima} nuovi")
+        except Exception as e:  # noqa: BLE001
+            print(f"  simboli locali della cache non leggibili: {e}")
+
+    def demangla(self, nomi):
+        grezzi = [n[1:] if n.startswith("__Z") else n for n in nomi]
+        try:
+            r = subprocess.run(["c++filt"], input="\n".join(grezzi), capture_output=True, text=True, timeout=120)
+            fuori = r.stdout.split("\n")
+            for n, f in zip(nomi, fuori):
+                self.leggibili[n] = f
+        except Exception:  # noqa: BLE001
+            pass
+
+    def leggibile(self, n, lungo=150):
+        f = self.leggibili.get(n, n)
+        f = re.sub(r"std::__1::", "std::", f)
+        return f if len(f) <= lungo else f[:lungo] + "..."
+
+    def funzione_di(self, a):
+        import bisect
+        i = bisect.bisect_right(self.ordinati, a) - 1
+        if i < 0:
+            return None, None
+        ini = self.ordinati[i]
+        fine = self.ordinati[i + 1] if i + 1 < len(self.ordinati) else self.testo.end
+        return ini, fine
+
+    def nome_funzione(self, ini):
+        n = self.nomi.get(ini)
+        return self.leggibile(n) if n else f"QuartzCore+{ini - self.img.address:#x} (senza nome)"
+
+    def nome_di(self, a):
+        if a in self.nomi:
+            return self.leggibile(self.nomi[a], 110)
+        if self.stub_objc and self.stub_objc.addr <= a < self.stub_objc.end:
+            s = self.selettore_stub(a)
+            return f"objc_msgSend [{s}]" if s else "objc_msgSend (stub)"
+        if a in self.altri:
+            return self.leggibile(self.altri[a], 110)
+        im = self.c.image_at(a)
+        if im is None:
+            return f"{a:#x}"
+        if im.path not in self.esportati_visti:
+            self.esportati_visti.add(im.path)
+            try:
+                for n, (fl, v) in im.exports().items():
+                    if isinstance(v, int) and not (fl & 0x18):
+                        self.altri.setdefault(im.address + v, n)
+            except Exception:  # noqa: BLE001
+                pass
+            if a in self.altri:
+                self.demangla([self.altri[a]])
+                return self.leggibile(self.altri[a], 110)
+        if im is self.img:
+            ini, _ = self.funzione_di(a)
+            if ini is not None and ini != a:
+                return f"{self.nome_funzione(ini)}+{a - ini:#x}"
+            return self.nome_funzione(a)
+        return f"{Path(im.path).name}+{a - im.address:#x}"
+
+    def selettore_a(self, cella, lea):
+        """il nome del selettore da una selref (mov) o da una stringa (lea)"""
+        try:
+            dest = cella if lea else self.c.pointer(cella)
+            s = self.c.cstring(dest, 200).decode("ascii")
+        except Exception:  # noqa: BLE001
+            return None
+        return s if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_:]*", s) else None
+
+    def selettore_stub(self, a):
+        try:
+            for (ia, isz, mn, op) in self.md.disasm_lite(self.c.read(a, 16), a):
+                m = re.match(r"rsi, (qword ptr )?\[rip ([+-]) (0x[0-9a-f]+)\]", op)
+                if m and mn in ("mov", "lea"):
+                    d = int(m.group(3), 16) * (1 if m.group(2) == "+" else -1)
+                    return self.selettore_a(ia + isz + d, mn == "lea")
+                break
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    def dest_chiamata(self, ia, isz, op):
+        if re.fullmatch(r"0x[0-9a-f]+", op):
+            return int(op, 16)
+        m = re.fullmatch(r"qword ptr \[rip ([+-]) (0x[0-9a-f]+)\]", op)
+        if m:
+            cella = ia + isz + int(m.group(2), 16) * (1 if m.group(1) == "+" else -1)
+            try:
+                return self.c.pointer(cella)
+            except Exception:  # noqa: BLE001
+                return None
+        return None
+
+    # -- passata su tutto il testo --
+    def passa(self):
+        t = self.testo
+        print(f"  testo {t.size:#x} byte: lettura")
+        dati = self.c.read(t.addr, t.size)
+        self.scritte = []   # (funzione, indirizzo, mnemonico, op, campo, taglia, base)
+        self.lette = {}     # campo -> {funzione: n}
+        self.indirizzi = [] # lea [x+0x248]
+        self.bit = []       # scritture che coprono 0x56b
+        self.bit_letto = {} # funzione -> n (test [x+0x56b], 4)
+        self.selettori = {} # funzione -> {selettore: n}
+        n_ins = 0
+        for k, ini in enumerate(self.ordinati):
+            fine = self.ordinati[k + 1] if k + 1 < len(self.ordinati) else t.end
+            ultimo_sel = None
+            for (ia, isz, mn, op) in self.md.disasm_lite(dati[ini - t.addr:fine - t.addr], ini):
+                n_ins += 1
+                if op.startswith("rsi, ") and "rip" in op and mn in ("mov", "lea"):
+                    m = re.match(r"rsi, (qword ptr )?\[rip ([+-]) (0x[0-9a-f]+)\]", op)
+                    if m:
+                        d = int(m.group(3), 16) * (1 if m.group(2) == "+" else -1)
+                        ultimo_sel = self.selettore_a(ia + isz + d, mn == "lea")
+                elif mn == "call" or (mn == "jmp" and "rip" in op):
+                    dest = self.dest_chiamata(ia, isz, op)
+                    sel = None
+                    if dest is not None and self.stub_objc and self.stub_objc.addr <= dest < self.stub_objc.end:
+                        sel = self.selettore_stub(dest)
+                    elif ultimo_sel and dest is not None:
+                        sel = ultimo_sel if "objc_msgSend" in (self.altri.get(dest) or self.nome_di(dest)) else None
+                    if sel:
+                        d = self.selettori.setdefault(ini, {})
+                        d[sel] = d.get(sel, 0) + 1
+                    ultimo_sel = None
+                if "0x2" not in op and "0x5" not in op:
+                    continue
+                for j, m in enumerate(MEMORIA.finditer(op)):
+                    if not m.group(6) or m.group(5) != "+" or m.group(2) == "rip":
+                        continue
+                    disp = int(m.group(6), 0)
+                    taglia = TAGLIE.get(m.group(1) or "", 8)
+                    primo = op.startswith(m.group(0))
+                    if mn.startswith("lea"):
+                        if disp in (0x240, 0x248):
+                            self.indirizzi.append((ini, ia, disp, m.group(2)))
+                        continue
+                    scrive = primo and not mn.startswith(NON_SCRIVONO)
+                    for campo in CAMPI:
+                        if disp <= campo < disp + taglia:
+                            if scrive:
+                                self.scritte.append((ini, ia, mn, op, campo, taglia, m.group(2), disp))
+                            else:
+                                d = self.lette.setdefault(campo, {})
+                                d[ini] = d.get(ini, 0) + 1
+                    if disp <= BIT < disp + taglia:
+                        if scrive:
+                            self.bit.append((ini, ia, mn, op))
+                        elif mn == "test":
+                            self.bit_letto[ini] = self.bit_letto.get(ini, 0) + 1
+        print(f"  istruzioni: {n_ins}")
+        self.dati = dati
+
+    def parole(self, ia, isz, mn, op):
+        """un'istruzione a parole (solo chiamate, confronti, salti condizionati, scritture del campo)"""
+        if mn == "call":
+            dest = self.dest_chiamata(ia, isz, op)
+            return f"chiamata a {self.nome_di(dest)}" if dest is not None else f"chiamata indiretta ({op.split(',')[0]})"
+        if mn in ("test", "cmp"):
+            return f"confronto ({mn}) {op}"
+        if mn.startswith("j") and mn != "jmp":
+            dest = int(op, 16) if re.fullmatch(r"0x[0-9a-f]+", op) else None
+            return f"salto condizionato ({mn})" + (f" a +{dest - self.ini_cor:#x}" if dest else "")
+        return None
+
+    def racconta(self, ini, dove, fine_f, finestra=0x120, dopo=0x30):
+        """le chiamate (con i selettori) e le condizioni prima e subito dopo un punto della funzione"""
+        self.ini_cor = ini
+        da = max(ini, dove - finestra)
+        dati = self.dati[ini - self.testo.addr:fine_f - self.testo.addr]
+        righe = []
+        ultimo_sel = None
+        for (ia, isz, mn, op) in self.md.disasm_lite(dati, ini):
+            if ia > dove + dopo:
+                break
+            if op.startswith("rsi, ") and "rip" in op and mn in ("mov", "lea"):
+                m = re.match(r"rsi, (qword ptr )?\[rip ([+-]) (0x[0-9a-f]+)\]", op)
+                if m:
+                    d = int(m.group(3), 16) * (1 if m.group(2) == "+" else -1)
+                    ultimo_sel = self.selettore_a(ia + isz + d, mn == "lea")
+            if ia < da:
+                if mn == "call":
+                    ultimo_sel = None
+                continue
+            p = self.parole(ia, isz, mn, op)
+            if mn == "call" and ultimo_sel and p and "objc_msgSend" in p and "[" not in p:
+                p += f" [{ultimo_sel}]"
+            if mn == "call":
+                ultimo_sel = None
+            if ia == dove:
+                p = "QUI " + self.descrivi_lite(ia, isz, mn, op)
+            if p:
+                righe.append(f"      +{ia - ini:#x}: {p}")
+        return righe
+
+    def descrivi_lite(self, ia, isz, mn, op):
+        if mn.startswith("lea"):
+            return f"prende l'indirizzo ({op})"
+        if "," in op:
+            return f"scrittura ({mn}) {op}"
+        return f"{mn} {op}"
+
+    def da_dove(self, ini, dove, reg):
+        """chi ha scritto per ultimo il registro (in linea retta, nella funzione), prima di DOVE"""
+        dati = self.dati[ini - self.testo.addr:dove - self.testo.addr]
+        ult, sel = None, None
+        famiglia = {reg, reg.replace("r", "e", 1) if reg[1:] in ("ax", "bx", "cx", "dx", "si", "di", "bp") else reg + "d"}
+        for (ia, isz, mn, op) in self.md.disasm_lite(dati, ini):
+            primo = op.split(",")[0].strip()
+            if op.startswith("rsi, ") and "rip" in op and mn in ("mov", "lea"):
+                m = re.match(r"rsi, (qword ptr )?\[rip ([+-]) (0x[0-9a-f]+)\]", op)
+                if m:
+                    sel = self.selettore_a(ia + isz + int(m.group(3), 16) * (1 if m.group(2) == "+" else -1), mn == "lea")
+            if mn == "call":
+                if reg == "rax":
+                    dest = self.dest_chiamata(ia, isz, op)
+                    n = self.nome_di(dest) if dest is not None else "chiamata indiretta"
+                    ult = f"+{ia - ini:#x}: risultato di {n}" + (f" [{sel}]" if sel and "objc_msgSend" in n and "[" not in n else "")
+                sel = None
+            elif primo in famiglia and mn not in NON_SCRIVONO:
+                ult = f"+{ia - ini:#x}: {mn} {op}"
+        return ult
+
+    def tutto(self):
+        print("== campi del contesto di disegno (--campi): simboli di QuartzCore")
+        self.carica_simboli()
+        ini, _ = self.funzione_di(self.pc)
+        print(f"  la funzione del crash: {self.nome_funzione(ini)} (inizio {'uguale' if ini == self.inizio_crash else 'DIVERSO'} "
+              f"da quello calcolato), crash a +{self.pc - ini:#x}")
+        # il pezzo prima del crash, a parole (da +0xd2 al crash)
+        print("== prima del crash, a parole")
+        for i in self.ins_crash:
+            if self.pc - 0x60 <= i.address <= self.pc:
+                print(f"  +{i.address - self.inizio_crash:#x}: {self.descrivi(i)}")
+        self.passa()
+        for campo, cosa in CAMPI.items():
+            sc = [x for x in self.scritte if x[4] == campo]
+            fn = {}
+            for x in sc:
+                fn.setdefault(x[0], []).append(x)
+            print(f"== scritture che coprono +{campo:#x} ({cosa}): {len(sc)} in {len(fn)} funzioni")
+            for f, xs in sorted(fn.items(), key=lambda kv: ("Context" not in self.nome_funzione(kv[0]), kv[0]))[:40]:
+                print(f"  {self.nome_funzione(f)}: " + "; ".join(
+                    f"+{x[1] - f:#x} {x[2]} {x[5]} byte da +{x[7]:#x} (base {x[6]})" for x in xs[:4]))
+            le = self.lette.get(campo, {})
+            print(f"  letture di +{campo:#x}: {sum(le.values())} in {len(le)} funzioni; le prime: " + "; ".join(
+                f"{self.nome_funzione(f)} ({n})" for f, n in sorted(le.items(), key=lambda kv: -kv[1])[:12]))
+        print(f"== indirizzo preso di +0x240/+0x248 (lea, poi passato a una funzione): {len(self.indirizzi)}")
+        for f, ia, disp, base in self.indirizzi[:30]:
+            print(f"  {self.nome_funzione(f)}: +{ia - f:#x} +{disp:#x} (base {base})")
+        print(f"== scritture che coprono +{BIT:#x} (il bit 4 controllato prima del crash): {len(self.bit)}")
+        for f, ia, mn, op in self.bit[:30]:
+            print(f"  {self.nome_funzione(f)}: +{ia - f:#x} {mn} {op}")
+        print(f"  letture con test di +{BIT:#x}: " + "; ".join(
+            f"{self.nome_funzione(f)} ({n})" for f, n in sorted(self.bit_letto.items(), key=lambda kv: -kv[1])[:20]))
+        # il racconto delle scritture importanti
+        importanti = [x for x in self.scritte if x[4] == OBIETTIVO]
+        importanti.sort(key=lambda x: ("Context" not in self.nome_funzione(x[0]), x[0]))
+        for f, ia, mn, op, campo, taglia, base, _ in importanti[:10]:
+            _, fine = self.funzione_di(ia)
+            print(f"== racconto: {self.nome_funzione(f)} +{ia - f:#x} ({mn} {op})")
+            src = op.split(",")[-1].strip()
+            if re.fullmatch(r"[a-z][a-z0-9]+", src):
+                print(f"    il valore scritto ({src}) viene da: {self.da_dove(f, ia, src)}")
+            for r in self.racconta(f, ia, fine):
+                print(r)
+        for f, ia, mn, op in self.bit[:6]:
+            _, fine = self.funzione_di(ia)
+            print(f"== racconto del bit: {self.nome_funzione(f)} +{ia - f:#x} ({mn} {op})")
+            for r in self.racconta(f, ia, fine, 0xa0, 0x10):
+                print(r)
+        for f, ia, disp, base in self.indirizzi[:6]:
+            _, fine = self.funzione_di(ia)
+            print(f"== racconto dell'indirizzo preso: {self.nome_funzione(f)} +{ia - f:#x} (+{disp:#x})")
+            for r in self.racconta(f, ia, fine, 0x40, 0x30):
+                print(r)
+        # i selettori di Objective-C delle funzioni del contesto Metal e delle sue sorelle
+        cap = re.compile(r"(?i)^(supports|is[A-Z]|has|max|min|recommended|location|are|argumentBuffers|readWrite|"
+                         r"family|feature|gpu|registry|peer|lowPower|headless|removable|sparse|current|should|"
+                         r"architecture|name|vendor|targetDevice|llvm|counter|query|sample|tier)")
+        for etichetta, chiave in (("CA::OGL::MetalContext", "12MetalContext"), ("altre di CA::OGL", "3OGL"),
+                                  ("tutte le altre funzioni di QuartzCore", "")):
+            per_sel = {}
+            for f, d in self.selettori.items():
+                n = self.nomi.get(f, "")
+                if chiave not in n or (chiave and chiave != "12MetalContext" and "12MetalContext" in n) or \
+                        (not chiave and "3OGL" in n):
+                    continue
+                for s in d:
+                    per_sel.setdefault(s, set()).add(f)
+            tutti = sorted(per_sel)
+            capac = [s for s in tutti if cap.match(s)]
+            print(f"== selettori usati da {etichetta}: {len(tutti)}; quelli che sembrano domande di capacità: {len(capac)}")
+            for s in capac[:120]:
+                fs = sorted(per_sel[s])
+                print(f"  {s}: " + "; ".join(self.nome_funzione(f) for f in fs[:4]) + (" ..." if len(fs) > 4 else ""))
+            if etichetta.startswith("CA::OGL::Metal"):
+                riga = "  tutti:"
+                for s in tutti[:400]:
+                    if len(riga) + len(s) > 270:
+                        print(riga)
+                        riga = "   "
+                    riga += " " + s
+                print(riga)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--hao", required=True)
@@ -53,6 +496,7 @@ def main():
     ap.add_argument("--pc-c", default="0x1122bfaf")
     ap.add_argument("--nella", default="0x125")
     ap.add_argument("--fino", default="0x1100")
+    ap.add_argument("--campi", action="store_true")
     A = ap.parse_args()
     dsc = carica_dsc(A.hao)
     c = dsc.Cache(A.cache, "x86_64")
@@ -230,6 +674,8 @@ def main():
             viste.setdefault(bersaglio(i), []).append(i.address - inizio)
     for n, dove in viste.items():
         print(f"  {n}: a " + ", ".join(f"+{x:#x}" for x in dove[:12]) + (" ..." if len(dove) > 12 else ""))
+    if A.campi:
+        Campi(c, img, inizio, pc, ins, descrivi, mem).tutto()
     return 0
 
 

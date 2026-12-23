@@ -1637,6 +1637,7 @@ static int da_saltare(const char *n)
 		if (nome_uguale(n, no[i])) return 1;
 	return 0;
 }
+static int e_cp(IMP);
 static void conta_metodi_di(Class c)
 {
 	struct { const char *fname; void *fbase; const char *sname; void *saddr; } noi, lui;
@@ -1647,7 +1648,7 @@ static void conta_metodi_di(Class c)
 		const char *nome = sel_getName(method_getName(ml[i]));
 		IMP imp = method_getImplementation(ml[i]);
 		if (!nome || da_saltare(nome) || !firma_buona(method_getTypeEncoding(ml[i])) ||
-		    (dladdr((const void *)imp, &lui) && lui.fbase == noi.fbase)) {
+		    (dladdr((const void *)imp, &lui) && lui.fbase == noi.fbase && !e_cp(imp))) {
 			os_saltati++;
 			continue;
 		}
@@ -1740,6 +1741,303 @@ static void riassunto_metodi(void)
 			}
 	if (trappe_ignote) { if (!l.n) ag(&l, "IOConnectTrap:"); ag(&l, " su connessioni non aperte qui "); agn(&l, trappe_ignote); }
 	if (l.n) manda(&l);
+}
+
+/* ---- Capacità (HML_METAL_CAPACITA=1, metal=si-ca con hml_cap=1) -------------------------------------------------
+ * Le domande che WindowServer (Core Animation, SkyLight, CoreDisplay) fa al dispositivo Metal, con la risposta:
+ *  - ogni metodo d'istanza delle classi del dispositivo (dalla classe vera fino a NSObject esclusa: MTLIGAccelDevice,
+ *    MTLIOAccelDevice, _MTLDevice) con argomenti solo interi o puntatori (al più 4) e un ritorno che non sia void,
+ *    avvolto (un posto per metodo); per ogni metodo le prime risposte diverse (argomenti, risposta, chiamante per nome),
+ *    poi solo il numero delle chiamate;
+ *  - respondsToSelector: sul dispositivo (selettore, risposta, chiamante), la prima volta per selettore.
+ * Le classi di Metal si avvolgono appena esistono (thread della traccia); quella del driver appena un init... di una
+ * classe già avvolta restituisce il dispositivo, cioè prima che chiunque altro lo riceva. Solo nomi e numeri. */
+static int capacita;
+#define CP 1600
+#define CPV 6
+static IMP cp_orig[CP];
+static const char *cp_classe[CP], *cp_nome[CP];
+static char cp_ritorno[CP];
+static unsigned char cp_arg[CP];
+static unsigned cp_conta[CP], cp_visti[CP], cp_primo[CP], cp_nv[CP];
+static struct { uint64_t a1, a2, v; } cp_valori[CP][CPV];
+static int cp_n, cp_saltati;
+static unsigned cp_righe;
+static volatile int chiave_cp, chiave_cp_agg;
+static void cp_nota(int k, uint64_t a1, uint64_t a2, u128 r, void *ra);
+#define CPF(nome, i) \
+	static u128 cpf_##nome(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) \
+	{ \
+		u128 r = ((f6)cp_orig[i])(a, b, c, d, e, f); \
+		cp_nota(i, c, d, r, __builtin_return_address(0)); \
+		return r; \
+	}
+#define CPF10(p, b) CPF(p##0, (b) + 0) CPF(p##1, (b) + 1) CPF(p##2, (b) + 2) CPF(p##3, (b) + 3) CPF(p##4, (b) + 4) \
+	CPF(p##5, (b) + 5) CPF(p##6, (b) + 6) CPF(p##7, (b) + 7) CPF(p##8, (b) + 8) CPF(p##9, (b) + 9)
+#define CPF100(p, b) CPF10(p##0, (b) + 0) CPF10(p##1, (b) + 10) CPF10(p##2, (b) + 20) CPF10(p##3, (b) + 30) \
+	CPF10(p##4, (b) + 40) CPF10(p##5, (b) + 50) CPF10(p##6, (b) + 60) CPF10(p##7, (b) + 70) CPF10(p##8, (b) + 80) \
+	CPF10(p##9, (b) + 90)
+CPF100(a0, 0) CPF100(a1, 100) CPF100(a2, 200) CPF100(a3, 300) CPF100(a4, 400) CPF100(a5, 500) CPF100(a6, 600)
+CPF100(a7, 700) CPF100(a8, 800) CPF100(a9, 900) CPF100(b0, 1000) CPF100(b1, 1100) CPF100(b2, 1200) CPF100(b3, 1300)
+CPF100(b4, 1400) CPF100(b5, 1500)
+#define CPT(nome) (IMP)cpf_##nome,
+#define CPT10(p) CPT(p##0) CPT(p##1) CPT(p##2) CPT(p##3) CPT(p##4) CPT(p##5) CPT(p##6) CPT(p##7) CPT(p##8) CPT(p##9)
+#define CPT100(p) CPT10(p##0) CPT10(p##1) CPT10(p##2) CPT10(p##3) CPT10(p##4) CPT10(p##5) CPT10(p##6) CPT10(p##7) \
+	CPT10(p##8) CPT10(p##9)
+static const IMP CP_IMP[CP] = {CPT100(a0) CPT100(a1) CPT100(a2) CPT100(a3) CPT100(a4) CPT100(a5) CPT100(a6) CPT100(a7)
+			       CPT100(a8) CPT100(a9) CPT100(b0) CPT100(b1) CPT100(b2) CPT100(b3) CPT100(b4) CPT100(b5)};
+static int e_cp(IMP imp)
+{
+	for (int i = 0; i < CP; i++)
+		if (CP_IMP[i] == imp) return 1;
+	return 0;
+}
+static int e_os(IMP imp)
+{
+	for (int i = 0; i < OS; i++)
+		if (OS_IMP[i] == imp) return 1;
+	return 0;
+}
+static void cp_aggancia_da(Class c);
+/* le righe della capacità vanno in una coda e le scrive il thread della traccia, aspettando la console se è piena (una
+   raffica di centinaia di righe alla nascita del dispositivo, con la console non bloccante, andrebbe in parte persa) */
+#define CPQ 1700
+static char cp_coda[CPQ][448];
+static unsigned cp_messe, cp_scritte, cp_perse;
+static void cp_metti(linea *l)
+{
+	blocca(&chiave_cp);
+	if (cp_messe - cp_scritte < CPQ) {
+		char *d = cp_coda[cp_messe % CPQ];
+		memcpy(d, l->b, l->n + 1);
+		cp_messe++;
+	} else
+		cp_perse++;
+	sblocca(&chiave_cp);
+	l->n = 0;
+	l->b[0] = 0;
+}
+static void cp_svuota(void)
+{
+	for (;;) {
+		blocca(&chiave_cp);
+		if (cp_scritte == cp_messe) { sblocca(&chiave_cp); break; }
+		char riga[520];
+		size_t n = 0;
+		const char *parti[] = {"HMLMetal[", getprogname(), "]: traccia ", cp_coda[cp_scritte % CPQ], "\n"};
+		for (int i = 0; i < 5; i++)
+			for (const char *t = parti[i]; t && *t && n < sizeof riga - 2; t++) riga[n++] = *t;
+		if (riga[n - 1] != '\n') riga[n++] = '\n';
+		cp_scritte++;
+		sblocca(&chiave_cp);
+		if (fd_console < 0) scrivi("traccia ", "capacità: console aperta", "");
+		int prove = 0;
+		while (write(fd_console, riga, n) < 0 && *__error() == 35 && prove++ < 200)
+			usleep(20000);
+	}
+	if (cp_perse) {
+		linea l; l.n = 0; l.b[0] = 0;
+		ag(&l, "capacità: righe perse (coda piena) "); agn(&l, cp_perse);
+		cp_metti(&l);
+		cp_perse = 0;
+	}
+}
+static void cp_nota(int k, uint64_t a1, uint64_t a2, u128 r, void *ra)
+{
+	unsigned n = __atomic_fetch_add(&cp_conta[k], 1, __ATOMIC_RELAXED);
+	if (!n) cp_primo[k] = secondi;
+	uint64_t v = (uint64_t)r;
+	char t = cp_ritorno[k];
+	if (t == 'c' || t == 'C' || t == 'B') v &= 0xff;
+	else if (t == 's' || t == 'S') v &= 0xffff;
+	else if (t == 'i' || t == 'I') v &= 0xffffffffu;
+	else if (t == '@' || t == '#') v = v ? (uint64_t)(uintptr_t_)object_getClass((id)(uintptr_t_)v) : 0;
+	else if (t == '^' || t == '*' || t == ':') v = v != 0;
+	if (cp_arg[k] < 1) a1 = 0;
+	if (cp_arg[k] < 2) a2 = 0;
+	int nuovo = 0;
+	blocca(&chiave_cp);
+	unsigned nv = cp_nv[k];
+	int c = 0;
+	for (unsigned i = 0; i < nv && i < CPV; i++)
+		c |= cp_valori[k][i].a1 == a1 && cp_valori[k][i].a2 == a2 && cp_valori[k][i].v == v;
+	if (!c && nv < CPV) {
+		cp_valori[k][nv].a1 = a1; cp_valori[k][nv].a2 = a2; cp_valori[k][nv].v = v;
+		cp_nv[k] = nv + 1;
+		nuovo = cp_righe < 1500;
+		if (nuovo) cp_righe++;
+	}
+	sblocca(&chiave_cp);
+	/* il dispositivo appena creato da un init... di una classe già avvolta: si avvolge la sua classe (il driver) */
+	if (t == '@' && v && inizia_con(cp_nome[k], "init"))
+		cp_aggancia_da((Class)(uintptr_t_)v);
+	if (!nuovo)
+		return;
+	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, "capacità -["); ag(&l, cp_classe[k]); ag(&l, " "); ag(&l, cp_nome[k]); ag(&l, "]");
+	if (cp_arg[k]) {
+		ag(&l, "("); agx(&l, a1);
+		if (cp_arg[k] > 1) { ag(&l, ", "); agx(&l, a2); }
+		if (cp_arg[k] > 2) ag(&l, ", ...");
+		ag(&l, ")");
+	}
+	ag(&l, " = ");
+	if (t == '@' || t == '#') {
+		if (!v) ag(&l, "nil");
+		else {
+			const char *cn = class_getName((Class)(uintptr_t_)v);
+			ag(&l, "oggetto "); ag(&l, cn);
+			if (cn && strstr(cn, "String") && (uint64_t)r) {
+				char breve[64];
+				const char *s = testo_ns((id)(uintptr_t_)(uint64_t)r);
+				size_t j = 0;
+				for (; s && s[j] && j < sizeof breve - 1; j++) breve[j] = s[j];
+				breve[j] = 0;
+				ag(&l, " \""); ag(&l, breve); ag(&l, "\"");
+			}
+		}
+	} else if (t == '^' || t == '*' || t == ':')
+		ag(&l, v ? "non nullo" : "NULLO");
+	else
+		agx(&l, v);
+	ag(&l, " (a "); agn(&l, secondi); ag(&l, " s, n. "); agn(&l, n + 1); ag(&l, "; chiamante ");
+	simbolo(&l, (uint64_t)(uintptr_t_)ra);
+	ag(&l, ")");
+	cp_metti(&l);
+}
+/* respondsToSelector: del dispositivo */
+#define RSN 600
+static SEL rs_visti[RSN];
+static int rs_n;
+static IMP rs_super;
+static Class rs_classe;
+static signed char rs_imp(id self, SEL s, SEL q)
+{
+	signed char r = ((signed char (*)(id, SEL, SEL))rs_super)(self, s, q);
+	int nuovo = 0;
+	blocca(&chiave_cp);
+	int c = 0;
+	for (int i = 0; i < rs_n; i++) c |= rs_visti[i] == q;
+	if (!c && rs_n < RSN) { rs_visti[rs_n++] = q; nuovo = cp_righe < 1500; if (nuovo) cp_righe++; }
+	sblocca(&chiave_cp);
+	if (nuovo) {
+		linea l; l.n = 0; l.b[0] = 0;
+		ag(&l, "capacità risponde a "); ag(&l, q ? sel_getName(q) : "(nullo)"); ag(&l, "? ");
+		ag(&l, r ? "sì" : "no"); ag(&l, " ("); ag(&l, class_getName(object_getClass(self))); ag(&l, ", a ");
+		agn(&l, secondi); ag(&l, " s; chiamante ");
+		simbolo(&l, (uint64_t)(uintptr_t_)__builtin_return_address(0));
+		ag(&l, ")");
+		cp_metti(&l);
+	}
+	return r;
+}
+#define CPCL 16
+static Class cp_fatte[CPCL];
+static int cp_nfatte;
+static void cp_avvolgi_classe(Class c)
+{
+	struct { const char *fname; void *fbase; const char *sname; void *saddr; } noi, lui;
+	dladdr((const void *)&cp_avvolgi_classe, &noi);
+	unsigned n = 0, fatti = 0, prima = (unsigned)cp_saltati;
+	void **ml = class_copyMethodList(c, &n);
+	for (unsigned i = 0; ml && i < n; i++) {
+		const char *nome = sel_getName(method_getName(ml[i]));
+		const char *t = method_getTypeEncoding(ml[i]);
+		IMP imp = method_getImplementation(ml[i]);
+		const char *p = t;
+		while (p && (*p == 'r' || *p == 'n' || *p == 'N' || *p == 'o' || *p == 'O' || *p == 'R' || *p == 'V' || *p == 'A')) p++;
+		if (!nome || da_saltare(nome) || !firma_buona(t) || *p == 'v' || e_cp(imp) ||
+		    (dladdr((const void *)imp, &lui) && lui.fbase == noi.fbase && !e_os(imp))) {
+			cp_saltati++;
+			continue;
+		}
+		if (cp_n >= CP) { cp_saltati++; continue; }
+		int k = cp_n;
+		cp_orig[k] = imp;
+		cp_classe[k] = class_getName(c);
+		cp_nome[k] = nome;
+		/* ritorno (primo carattere dopo i qualificatori) e numero degli argomenti dopo self e _cmd */
+		cp_ritorno[k] = *p;
+		unsigned due = 0;
+		for (const char *q = nome; *q; q++) due += *q == ':';
+		cp_arg[k] = (unsigned char)due;
+		__atomic_store_n(&cp_n, k + 1, __ATOMIC_RELEASE);
+		method_setImplementation(ml[i], CP_IMP[k]);
+		fatti++;
+	}
+	if (ml) free(ml);
+	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, "capacità: avvolti "); agn(&l, fatti); ag(&l, " metodi di "); ag(&l, class_getName(c)); ag(&l, " (saltati ");
+	agn(&l, (uint64_t)cp_saltati - prima); ag(&l, ") a "); agn(&l, secondi); ag(&l, " s");
+	cp_metti(&l);
+}
+static void cp_aggancia_da(Class c)
+{
+	if (!capacita || !c)
+		return;
+	blocca(&chiave_cp_agg);
+	Class vera = c;
+	for (; c; c = class_getSuperclass(c)) {
+		const char *n = class_getName(c);
+		if (!n || nome_uguale(n, "NSObject"))
+			break;
+		int gia = 0;
+		for (int i = 0; i < cp_nfatte; i++) gia |= cp_fatte[i] == c;
+		if (gia || cp_nfatte >= CPCL)
+			continue;
+		cp_fatte[cp_nfatte++] = c;
+		cp_avvolgi_classe(c);
+	}
+	/* respondsToSelector: sulla classe del driver (la prima che non è di Metal) */
+	const char *nv = class_getName(vera);
+	if (!rs_classe && nv && inizia_con(nv, "MTLIG")) {
+		SEL s = sel_registerName("respondsToSelector:");
+		void *mio = 0;
+		unsigned n = 0;
+		void **ml = class_copyMethodList(vera, &n);
+		for (unsigned i = 0; ml && i < n; i++)
+			if (method_getName(ml[i]) == s) mio = ml[i];
+		if (ml) free(ml);
+		if (mio) {
+			rs_super = method_getImplementation(mio);
+			method_setImplementation(mio, (IMP)rs_imp);
+		} else {
+			void *su = class_getInstanceMethod(class_getSuperclass(vera), s);
+			rs_super = su ? method_getImplementation(su) : 0;
+			if (rs_super) class_addMethod(vera, s, (IMP)rs_imp, "c24@0:8:16");
+		}
+		rs_classe = vera;
+		{ linea l; l.n = 0; l.b[0] = 0; ag(&l, "capacità: respondsToSelector: avvolto su "); ag(&l, nv); cp_metti(&l); }
+	}
+	sblocca(&chiave_cp_agg);
+}
+static void cp_cerca(void)
+{
+	static const char *const CLASSI[] = {"MTLIOAccelDevice", "MTLIGAccelDevice"};
+	for (unsigned i = 0; i < sizeof CLASSI / sizeof *CLASSI; i++) {
+		Class c = objc_getClass(CLASSI[i]);
+		if (c) cp_aggancia_da(c);
+	}
+}
+static void cp_riassunto(void)
+{
+	int n = __atomic_load_n(&cp_n, __ATOMIC_ACQUIRE);
+	linea l; l.n = 0; l.b[0] = 0;
+	unsigned tot = 0, metodi = 0;
+	for (int i = 0; i < n; i++)
+		if (cp_conta[i] != cp_visti[i]) { tot += cp_conta[i] - cp_visti[i]; metodi++; }
+	ag(&l, "capacità a "); agn(&l, secondi); ag(&l, " s: "); agn(&l, tot); ag(&l, " chiamate nuove in "); agn(&l, metodi);
+	ag(&l, " metodi; nuove(totale, prima a s):");
+	cp_metti(&l);
+	ag(&l, "capacità  ");
+	for (int i = 0; i < n; i++) {
+		if (cp_conta[i] == cp_visti[i]) continue;
+		if (l.n > sizeof l.b - 100) { cp_metti(&l); ag(&l, "capacità  "); }
+		ag(&l, " -["); ag(&l, cp_classe[i]); ag(&l, " "); ag(&l, cp_nome[i]); ag(&l, "] ");
+		agn(&l, cp_conta[i] - cp_visti[i]); ag(&l, "("); agn(&l, cp_conta[i]); ag(&l, ", "); agn(&l, cp_primo[i]); ag(&l, ")");
+		cp_visti[i] = cp_conta[i];
+	}
+	if (l.n > 12) cp_metti(&l);
 }
 
 /* interi delle variabili d'istanza di un oggetto (per il command buffer più vecchio ancora in attesa) */
@@ -2132,10 +2430,17 @@ static void *filo_traccia(void *x)
 		sleep(1);
 		secondi++;
 		if (secondi < 180 || secondi % 10 == 0) {
+			if (capacita)
+				cp_cerca();
 			aggancia_metal();
 			if (composizione)
 				conta_metodi();
 		}
+		if (capacita && (secondi == 30 || secondi == 60 || secondi == 120 || secondi == 180 || secondi == 300 ||
+				 secondi == 600 || secondi == 1200))
+			cp_riassunto();
+		if (capacita)
+			cp_svuota();
 		if (composizione && (secondi == 60 || secondi == 300))
 			figli_acceleratore();
 		if (composizione && secondi % 30 == 0)
@@ -2508,6 +2813,8 @@ __attribute__((constructor)) static void avvio(void)
 	sonda = so && so[0] == '1';
 	const char *co = getenv("HML_METAL_COMPOSIZIONE");
 	composizione = traccia && co && co[0] == '1';
+	const char *ca = getenv("HML_METAL_CAPACITA");
+	capacita = traccia && ca && ca[0] == '1';
 	if (traccia) {
 		char t2[16];
 		pthread_create(t2, 0, filo_traccia, 0);
