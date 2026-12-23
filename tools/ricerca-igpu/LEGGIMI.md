@@ -32,6 +32,11 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
   chiamarle. Parte dai compilatori già estratti (`pezzi27_da`), senza riaprire la copia personale.
 - `metal-tipi.py`: tipo di processore e firma dei pezzi Intel. `metal-plugin-generico.sh`: plugin del compilatore da
   `x86_64h` a `x86_64`, rifirmato (opzione `correzione` dello stesso flusso per verificarlo).
+- `memoria-kbl.py`: nel driver dello schermo KBL la piattaforma `0x59160000` chiede 20 MB (19 + 1; 29 se si può scrivere anche fbmem, che nel driver di Tahoe resta 0) invece di 35, per i
+  portatili che ne riservano 32 alla grafica. Trova la voce seguendo il codice che riempie la tabella, si ferma se non è
+  quella attesa e alla fine ricontrolla. Lo chiama `chiavetta-intel.sh` con `HML_MEMORIA=19,9`; in `prova-igpu-macos` è
+  `memoria=32-corretta` (`memoria=32` è il confronto senza correzione). `prova-memoria-kbl/` la prova su driver finti scritti
+  da noi, anche nel flusso `prova-simulatore-linux`. **Sul driver vero non è ancora stato provato.**
 - `anathema-media-x86.patch`: aggiunge ad `anathema-media m27-extract` la parte `cryptex-x86` (la cryptex x86_64
   di un installer, dove sta la cache delle librerie di Tahoe).
 
