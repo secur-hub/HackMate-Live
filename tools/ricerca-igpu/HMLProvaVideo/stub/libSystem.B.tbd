@@ -9,5 +9,5 @@ exports:
                    _posix_spawn, _sleep, _snprintf, _strcmp, _strlen, _memset, _memcpy, _sysctlbyname, _time,
                    _usleep, _vsnprintf, _waitpid, _write, _exit, _getenv, _atoi,
                    __os_log_impl, __os_log_error_impl, __os_log_fault_impl, __os_log_debug_impl, _os_log_type_enabled,
-                   _dup2, _getppid, _execve, ___error, __exit, __NSGetExecutablePath, _getprogname ]
+                   _dup2, _getppid, _execve, ___error, __exit, __NSGetExecutablePath, _getprogname, _read, _close ]
 ...

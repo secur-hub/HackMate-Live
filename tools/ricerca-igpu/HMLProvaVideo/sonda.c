@@ -4,6 +4,8 @@
  * con i valori), dlopen, apertura dei servizi di IOKit e chiamate ai loro metodi, proprietà del
  * registro lette, sysctl. Ogni riga comincia con «HMLSONDA[pid programma]». Al massimo HML_SONDA_RIGHE righe per processo
  * (predefinite 500). Solo testo ASCII.
+ * HML_SONDA_FINTO=MODELLO:BOARD-ID (solo per le prove): ai framework del processo dà quel modello in hw.model e hw.product e
+ * quel board-id quando lo cercano nel registro e non c'è (per vedere se AppleGVA sceglie l'hardware per modello).
  * Nessun file Apple: solo l'interfaccia pubblica di libSystem e IOKit.
  */
 #include <stdarg.h>
@@ -39,8 +41,32 @@ extern void *IOServiceNameMatching(const char *) DEBOLE;
 extern int CFStringGetCString(const void *, char *, long, uint32_t) DEBOLE;
 extern const void *CFCopyDescription(const void *) DEBOLE;
 extern void CFRelease(const void *) DEBOLE;
+extern const void *CFDataCreate(const void *, const unsigned char *, long) DEBOLE;
+extern int strcmp(const char *, const char *);
+extern size_t strlen(const char *);
+extern void *memcpy(void *, const void *, size_t);
 
 static int attiva = -1, righe, limite = 500, fd = -1, dentro;
+static char finto_modello[64], finto_board[64];
+static int finto = -1;
+
+static int carica_finto(void)
+{
+	if (finto < 0) {
+		finto = 0;
+		const char *e = getenv("HML_SONDA_FINTO");
+		if (e && *e) {
+			size_t i = 0, j = 0;
+			while (e[i] && e[i] != ':' && i < sizeof finto_modello - 1) finto_modello[i] = e[i], i++;
+			finto_modello[i] = 0;
+			if (e[i] == ':') i++;
+			while (e[i] && j < sizeof finto_board - 1) finto_board[j++] = e[i++];
+			finto_board[j] = 0;
+			finto = finto_modello[0] != 0;
+		}
+	}
+	return finto;
+}
 
 static int acceso(void)
 {
@@ -206,6 +232,13 @@ static void *my_dlopen(const char *p, int m)
 static int my_sysctlbyname(const char *nome, void *old, size_t *oldn, void *nuovo, size_t nn)
 {
 	int r = sysctlbyname(nome, old, oldn, nuovo, nn);
+	if (r == 0 && nome && oldn && carica_finto() && (!strcmp(nome, "hw.model") || !strcmp(nome, "hw.product"))) {
+		size_t l = strlen(finto_modello) + 1;
+		if (old && *oldn >= l) memcpy(old, finto_modello, l);
+		*oldn = l;
+		if (acceso()) riga("sysctlbyname %s: FINTO %s", nome, finto_modello);
+		return 0;
+	}
 	if (acceso() && nome) {
 		if (r == 0 && old && oldn && *oldn == 4) riga("sysctlbyname %s = %d", nome, *(int *)old);
 		else if (r == 0 && old && oldn && *oldn == 8) riga("sysctlbyname %s = %lld", nome, *(long long *)old);
@@ -215,6 +248,8 @@ static int my_sysctlbyname(const char *nome, void *old, size_t *oldn, void *nuov
 	}
 	return r;
 }
+
+static void nome_cf(const void *k, char *b, long n);
 
 static int my_IOServiceOpen(io_t s, uint32_t task, uint32_t tipo, io_t *c)
 {
@@ -246,6 +281,15 @@ static void nome_cf(const void *k, char *b, long n)
 static const void *my_IORegistryEntryCreateCFProperty(io_t e, const void *k, const void *a, uint32_t o)
 {
 	const void *v = IORegistryEntryCreateCFProperty(e, k, a, o);
+	char kb[40];
+	if (!v && carica_finto() && finto_board[0] && CFDataCreate) {
+		nome_cf(k, kb, sizeof kb);
+		if (!strcmp(kb, "board-id")) {
+			v = CFDataCreate(0, (const unsigned char *)finto_board, (long)strlen(finto_board) + 1);
+			if (acceso()) riga("IORegistryEntryCreateCFProperty board-id: FINTO %s", finto_board);
+			return v;
+		}
+	}
 	if (acceso()) {
 		char b[120], cl[128] = "?";
 		nome_cf(k, b, sizeof b);
@@ -258,6 +302,15 @@ static const void *my_IORegistryEntryCreateCFProperty(io_t e, const void *k, con
 static const void *my_IORegistryEntrySearchCFProperty(io_t e, const char *piano, const void *k, const void *a, uint32_t o)
 {
 	const void *v = IORegistryEntrySearchCFProperty(e, piano, k, a, o);
+	char kb[40];
+	if (!v && carica_finto() && finto_board[0] && CFDataCreate) {
+		nome_cf(k, kb, sizeof kb);
+		if (!strcmp(kb, "board-id")) {
+			v = CFDataCreate(0, (const unsigned char *)finto_board, (long)strlen(finto_board) + 1);
+			if (acceso()) riga("IORegistryEntrySearchCFProperty board-id: FINTO %s", finto_board);
+			return v;
+		}
+	}
 	if (acceso()) {
 		char b[120], cl[128] = "?";
 		nome_cf(k, b, sizeof b);

@@ -10,7 +10,8 @@
 #     (org.hackmate.provavideo).
 # Risultato: $W/video/radice (percorsi come nel disco), $W/video/anathema-media e $W/video/HMLLanciatoreVideo. I file di Apple restano nella macchina
 # della prova, mai pubblicati. Va lanciato dalla cartella del repository, con LICENZE_APPLE=AGREE.
-# Variabili: ANATHEMA_REV, HML_VIDEO (no|si), HML_MODELLO (cfl|skl|kbl), HML_VAME, HML_VIDEO_FIRMA, W (predefinita /work).
+# Variabili: ANATHEMA_REV, HML_VIDEO (no|si), HML_MODELLO (cfl|skl|kbl), HML_VAME, HML_VIDEO_FIRMA, HML_VIDEO_FINTO,
+# W (predefinita /work).
 set -euo pipefail
 [ "${LICENZE_APPLE:-}" = AGREE ] || { echo "serve LICENZE_APPLE=AGREE"; exit 1; }
 REPO=$PWD
@@ -89,7 +90,9 @@ C=$R/radice/usr/local/hml-video; mkdir -p "$C" "$R/radice/Library/LaunchDaemons"
 "$REPO/tools/ricerca-igpu/HMLProvaVideo/build.sh" "$C"
 # il lanciatore dei servizi XPC dei video non va nella radice: lo mette il workflow al posto degli eseguibili (servizi=si)
 mv "$C/HMLLanciatoreVideo" "$R/HMLLanciatoreVideo"
-python3 -I - "$R/radice/Library/LaunchDaemons/org.hackmate.provavideo.plist" <<'PY'
+# HML_VIDEO_FINTO=MODELLO:BOARD-ID (solo prove): la sonda dà quell'identità ad AppleGVA nel programma e nei servizi XPC
+[ -z "${HML_VIDEO_FINTO:-}" ] || { printf '%s' "$HML_VIDEO_FINTO" > "$C/finto.txt"; echo "  identità finta per la sonda: $HML_VIDEO_FINTO"; }
+python3 -I - "$R/radice/Library/LaunchDaemons/org.hackmate.provavideo.plist" "${HML_VIDEO_FINTO:-}" <<'PY'
 import plistlib, sys
 d = {"Label": "org.hackmate.provavideo", "ProgramArguments": ["/usr/local/hml-video/HMLProvaVideo"],
      "RunAtLoad": True, "KeepAlive": False, "StandardOutPath": "/dev/console", "StandardErrorPath": "/dev/console",
@@ -97,6 +100,8 @@ d = {"Label": "org.hackmate.provavideo", "ProgramArguments": ["/usr/local/hml-vi
      # e la sonda (HMLVideoSonda.dylib): os_log con i valori, dlopen, IOKit, sysctl dei framework video nel processo
      "EnvironmentVariables": {"OS_ACTIVITY_DT_MODE": "1",
                               "DYLD_INSERT_LIBRARIES": "/usr/local/hml-video/HMLVideoSonda.dylib"}}
+if sys.argv[2]:
+    d["EnvironmentVariables"]["HML_SONDA_FINTO"] = sys.argv[2]
 plistlib.dump(d, open(sys.argv[1], "wb"), fmt=plistlib.FMT_XML)
 PY
 (cd "$R/radice" && find . -type f -printf '%s\t%p\n' | sort -k2 | grep -v '/Resources/' | head -40)

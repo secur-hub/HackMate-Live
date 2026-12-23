@@ -38,6 +38,10 @@ on:
         type: choice
         options: ["no", si]
         default: si
+      finto:
+        description: "Solo prove: identità data dalla sonda ad AppleGVA nel programma e nei servizi, MODELLO:BOARD-ID (per esempio MacBookPro15,2:Mac-827FB448E656EC26, Mac con la Iris Plus 655); vuoto = quella vera (Anathema1,1, nessun board-id)"
+        type: string
+        default: ""
       modello:
         description: "Scheda simulata: cfl = Iris Plus 655 dei NUC8; skl = HD 530 (driver KBL con HMLGraficaIntel)"
         type: choice
@@ -104,7 +108,7 @@ jobs:
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-video-intel.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
               -f copia_da="$COPIA_DA" -f video="$VIDEO" -f firma="${{ github.event.inputs.firma || 'apple' }}" \
-              -f vame="${{ github.event.inputs.vame || 'modello' }}" -f modello="$MODELLO" -f servizi="$SERVIZI" \
+              -f vame="${{ github.event.inputs.vame || 'modello' }}" -f modello="$MODELLO" -f servizi="$SERVIZI" -f finto="${{ github.event.inputs.finto }}" \
               -f traccia="${{ github.event.inputs.traccia || 'gt' }}" -f argomenti="$ARGOMENTI" -f minuti="$MINUTI" \
               -f processore="$PROCESSORE" -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
@@ -181,7 +185,7 @@ jobs:
         run: |
           command -v ld64.lld >/dev/null || command -v lld >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lld; }
           LICENZE_APPLE=AGREE W=/work HML_VIDEO="$VIDEO" HML_MODELLO="$MODELLO" \
-            HML_VAME="${{ github.event.inputs.vame || 'modello' }}" HML_VIDEO_FIRMA="${{ github.event.inputs.firma || 'apple' }}" \
+            HML_VAME="${{ github.event.inputs.vame || 'modello' }}" HML_VIDEO_FIRMA="${{ github.event.inputs.firma || 'apple' }}" HML_VIDEO_FINTO="${{ github.event.inputs.finto }}" \
             bash tools/ricerca-igpu/video-pezzi.sh
           # servizi=si: i servizi XPC sono programmi di piattaforma e la politica di dyld di Anathema toglie loro le
           # variabili DYLD_; con anx_dyld_flags=255 le hanno tutti (come metal=si-servizio di prova-igpu-macos)
@@ -296,7 +300,7 @@ jobs:
             grep -a "HMLSONDA\[[0-9]* $prog" serial.log | sed 's/^.*HMLSONDA/HMLSONDA/' | grep -avE "$NOIA" | cut -c1-400 | head -700
           done
           echo "== sonda: righe con errori, video, IOKit (tutti i programmi, senza doppioni)"
-          grep -a "HMLSONDA\[" serial.log | sed 's/^.*HMLSONDA\[[0-9]* \([A-Za-z.]*\)\] /\1: /' | grep -aiE "errore|guasto|fail|error|unsupport|not support|GVA|VA[A-Z_]|decoder|encoder|IOServiceOpen|IOConnect|Intel|board|model" | awk '!s[$0]++' | cut -c1-400 | head -250
+          grep -a "HMLSONDA\[" serial.log | sed 's/^.*HMLSONDA\[[0-9]* \([A-Za-z.]*\)\] /\1: /' | grep -aiE "errore|guasto|fail|error|unsupport|not support|GVA|VA[A-Z_]|decoder|encoder|IOServiceOpen|IOConnect|Intel|board|model|FINTO|dlsym returns" | awk '!s[$0]++' | cut -c1-400 | head -250
           echo "== messaggi dei framework nel programma (os_log sullo stderr)"
           grep -a -v "HMLVIDEO\[" serial.log | grep -aE "HMLProvaVideo|VideoToolbox|VTDecoder|VTEncoder|AppleGVA|AppleVA|GVA|VADriver|VAME|IOVA|IOGVA|CoreMedia" | awk '!s[$0]++' | cut -c1-300 | head -150
           echo "== kernel: video Intel (VA, GVA, ME, motori video)"

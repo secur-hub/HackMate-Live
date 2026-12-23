@@ -2,8 +2,8 @@
  * HMLLanciatoreVideo — prende il posto dell'eseguibile di un servizio XPC dei video (VTDecoderXPCService,
  * VTEncoderXPCService) solo nelle prove con servizi=si; l'originale resta accanto con il nome «<eseguibile>.originale».
  * Come il lanciatore di MTLCompilerService (HMLMetalAdattatore/lanciatore.c): manda lo stderr sulla console, scrive una
- * riga con processo e padre, aggiunge DYLD_INSERT_LIBRARIES=/usr/local/hml-video/HMLVideoSonda.dylib, HML_SONDA=2 e
- * HML_SONDA_RIGHE=1500 e passa all'originale con execve nello stesso processo (stesse porte di launchd: il servizio
+ * riga con processo e padre, aggiunge DYLD_INSERT_LIBRARIES=/usr/local/hml-video/HMLVideoSonda.dylib, HML_SONDA=1 e
+ * HML_SONDA_RIGHE=1500 (e HML_SONDA_FINTO dal file /usr/local/hml-video/finto.txt, se c'è) e passa all'originale con execve nello stesso processo (stesse porte di launchd: il servizio
  * XPC funziona come prima). L'originale si trova dal percorso del lanciatore stesso, quindi lo stesso eseguibile vale
  * per tutti i servizi. Perché dyld carichi la sonda in un programma di piattaforma serve l'argomento di avvio
  * anx_dyld_flags=255 (solo per le prove). Nessun file Apple: si compila su Linux.
@@ -19,6 +19,8 @@ extern int execve(const char *, char *const[], char *const[]);
 extern int *__error(void);
 extern void _exit(int);
 extern int _NSGetExecutablePath(char *, uint32_t *);
+extern long read(int, void *, size_t);
+extern int close(int);
 
 static char riga[1400];
 static size_t n;
@@ -68,8 +70,21 @@ int main(int argc, char **argv, char **envp)
 	for (char **e = envp; *e && j < 500; e++)
 		if (!inizia(*e, "DYLD_INSERT_LIBRARIES=") && !inizia(*e, "HML_SONDA")) nuovo[j++] = *e;
 	nuovo[j++] = "DYLD_INSERT_LIBRARIES=/usr/local/hml-video/HMLVideoSonda.dylib";
-	nuovo[j++] = "HML_SONDA=2";
+	nuovo[j++] = "HML_SONDA=1";
 	nuovo[j++] = "HML_SONDA_RIGHE=1500";
+	/* identità finta per AppleGVA (solo prove): /usr/local/hml-video/finto.txt = MODELLO:BOARD-ID */
+	static char finto[160] = "HML_SONDA_FINTO=";
+	int ff = open("/usr/local/hml-video/finto.txt", 0);
+	if (ff >= 0) {
+		long r = read(ff, finto + 16, sizeof finto - 17);
+		close(ff);
+		if (r > 0) {
+			finto[16 + r] = 0;
+			for (long i = 16; finto[i]; i++)
+				if (finto[i] == '\n') finto[i] = 0;
+			nuovo[j++] = finto;
+		}
+	}
 	nuovo[j] = 0;
 	execve(orig, argv, nuovo);
 	ag("HMLSONDA lanciatore: execve di "); ag(orig); ag(" NON riuscito, errno "); agn(*__error());
