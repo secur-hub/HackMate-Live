@@ -482,6 +482,10 @@ jobs:
             echo "== monitor esterno: contenuto (solo numeri)"; grep -a "hml-igd: monitor esterno: contenuto" igd.log | head -20 || true
             echo "== monitor esterno: canale AUX dell'uscita ${ESTERNO%-dp}"; grep -a "hml-igd: AUX ${ESTERNO%-dp}" igd.log | sort | uniq -c | sort -rn | head -20 || true
             echo "== monitor esterno: rilevamento (SHOTPLUG_CTL, SDEISR) nella traccia"; grep -a "hml-igd: [RW] 0c403[0c] \|hml-igd: [RW] 0c4000 " igd.log | head -20 || true
+            # la traccia dell'uscita esterna: transcoder (0x6x000), pipe e piani (0x7x000) di B e C, DDI e AUX di B e C, PLL
+            echo "== monitor esterno: registri di pipe, piani, transcoder e DDI B/C nella traccia"
+            grep -a "hml-igd: W 0[67][12][0-9a-f]\{3\} \|hml-igd: W 06[4][12][0-9a-f]\{2\} \|hml-igd: W 06c0[0-9a-f]\{2\} \|hml-igd: W 04614[0-9a-f] " igd.log | head -200 || true
+            echo "== monitor esterno: il kernel sulle immagini FB1 e FB2"; grep -a "FB[12]" serial.log | sort | uniq -c | sort -rn | head -30 || true
           fi
           echo "== canale AUX (transazioni)"; grep -a "hml-igd: AUX" igd.log | sort | uniq -c | sort -rn | head -40
           echo "== registri scritti (traccia)"; grep -ac "hml-igd: W " igd.log || true
