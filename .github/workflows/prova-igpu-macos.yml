@@ -329,6 +329,7 @@ jobs:
             echo "== Metal: traccia dell'adattatore in WindowServer (client IOKit, command buffer mandati e finiti)"
             grep -a "HMLMetal\[WindowServer\]: traccia" serial.log | cut -c1-460 > /tmp/traccia.txt || true
             head -250 /tmp/traccia.txt; [ "$(wc -l < /tmp/traccia.txt)" -gt 400 ] && echo "..." && tail -150 /tmp/traccia.txt || tail -n +251 /tmp/traccia.txt
+            echo "(registro seriale: $(wc -l < serial.log) righe; traccia dalla riga $(grep -an -m1 ']: traccia ' serial.log | cut -d: -f1) alla $(grep -an ']: traccia ' serial.log | tail -1 | cut -d: -f1); ultima riga HMLMetal: $(grep -an 'HMLMetal\[' serial.log | tail -1 | cut -d: -f1); «anx enter» $(grep -ac 'anx enter' serial.log) volte, dalla riga $(grep -an -m1 'anx enter' serial.log | cut -d: -f1))"
             echo "== Metal: dentro il compilatore degli shader (MTLCompilerService)"
             grep -a "HMLMetal\[MTLCompilerService\]\|^[0-9]\+ \+[A-Za-z_.+-]\+ \+0x" serial.log | awk '!s[$0]++' | cut -c1-300 | head -120
             echo "== Metal: arresti anomali dei programmi"; grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)" serial.log | awk '!s[$0]++' | cut -c1-600 | head -30
