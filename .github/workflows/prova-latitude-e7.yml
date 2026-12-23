@@ -209,7 +209,7 @@ jobs:
         if: env.FASI != ''
         run: |
           cd /work
-          mon() { echo "$1" | sudo socat - UNIX-CONNECT:/work/mon.sock 2>/dev/null | tr -d '\r' | grep -av '^(qemu)\|QEMU [0-9].*monitor' ; }
+          mon() { echo "$1" | sudo socat - UNIX-CONNECT:/work/mon.sock 2>/dev/null | tr -d '\r' | grep -av '^(qemu)\|QEMU [0-9].*monitor' || true; }
           for fase in $FASI; do
             echo "===== fase $fase ($MINUTI minuti, processore $CPU_QEMU)"
             case $fase in
@@ -222,7 +222,8 @@ jobs:
             # il monitor: ogni 5 s lo stato della macchina; in S3 (suspended) si risveglia con system_wakeup dopo 45 s la
             # prima volta e dopo 150 s le altre (prima deve provarci la sveglia RTC del secondo giro); se dopo un
             # «SLEEPNOW» la macchina non va in S3, dopo 60 s un tasto (shift) per vedere se torna dallo stato «scuro»
-            ( prima=; dal=0; nsosp=0; visti=0; tasto_a=0
+            # (il passo gira con bash -e: senza «set +e» il primo comando che fallisce chiudeva il monitor, run 51274992456)
+            ( set +e; prima=; dal=0; nsosp=0; visti=0; tasto_a=0
               sleep 20
               while true; do
                 now=$(( $(date +%s) - t0 ))
