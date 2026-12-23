@@ -74,7 +74,8 @@ RACCONTA = {
                 r"CDDisplay::set_acceleration_state|initialize_accelerated_compositing|WSMetalCompositorEnabled|"
                 r"HaveMetalCompositorForAccelerator|CGXDisplayDeviceHasAccelerator|DumpWSCDIOPWSAA|"
                 r"SLSServerMightHaveAcceleration_block|CDDisplay::accelerator\(|debug_set_acceleration|"
-                r"CGXWindow::wants_software_rendering|device_composite_windows",
+                r"CGXWindow::wants_software_rendering|device_composite_windows|CGXGLDisplayDeviceAccelerator|"
+                r"CGXInitializeGL|WSCompositorActivateDefault|iop_supported",
     "CoreDisplay": r"UseIOPresentment|EnableWSAA|get_acceleration_flags|UpdateAcceleratorForMetal|"
                    r"FindAcceleratorWithMTLDevice|CoreDisplay_CopyCurrentState|MPAcceleratorForDisplayDevice|"
                    r"UpdateDisplayAccelerators|IsMetalProtectionEnabled|CGXAcceleratorForDisplayDevice|"
@@ -342,6 +343,35 @@ class Immagine(roi.Campi):
                 print("  ... (altre funzioni non raccontate)")
                 break
 
+    def blocchi(self, parole):
+        """i blocchi (dispatch_once e simili) delle funzioni che corrispondono: il letterale del blocco preso con lea
+        fuori dal testo, la funzione del blocco a +0x10; racconto intero di quella funzione"""
+        r = re.compile(parole)
+        visti = set()
+        for ini in self.ordinati:
+            n = self.nomi.get(ini)
+            if not n or not r.search(self.leggibile(n, 400)):
+                continue
+            _, fine = self.funzione_di(ini)
+            for (ia, isz, mn, op) in self.md.disasm_lite(self.dati[ini - self.testo.addr:fine - self.testo.addr], ini):
+                if mn != "lea" or "rip" not in op:
+                    continue
+                m = re.search(r"\[rip ([+-]) (0x[0-9a-f]+)\]", op)
+                if not m:
+                    continue
+                a = ia + isz + int(m.group(2), 16) * (1 if m.group(1) == "+" else -1)
+                if self.testo.addr <= a < self.testo.end or self.stringa_a(a) is not None:
+                    continue
+                try:
+                    f = self.c.pointer(a + 0x10)
+                except Exception:  # noqa: BLE001
+                    continue
+                if not (self.testo.addr <= f < self.testo.end) or f in visti:
+                    continue
+                visti.add(f)
+                print(f"== {self.corto}: blocco preso da {self.nome_funzione(ini)} a +{ia - ini:#x}: {self.nome_funzione(f)}")
+                self.racconto_intero(f, 120)
+
     def mostra_chiavi(self, quanti=120):
         print(f"== {self.corto}: preferenze, ambiente, varianti e proprietà lette (chiamata e stringa vicina): "
               f"{len(self.chiavi)}")
@@ -443,6 +473,16 @@ def main():
                 print(f"  {s}: " + "; ".join(sky.nome_funzione(f)[:60] for f in fs[:3]) + (" ..." if len(fs) > 3 else ""))
         except Exception as e:  # noqa: BLE001
             print(f"  SkyLight, punti: non riuscito: {type(e).__name__}: {e}")
+    # i blocchi di dispatch_once delle scelte (il valore calcolato una volta sola)
+    for corto, parole in (("CoreDisplay", r"UseIOPresentment\(\)|EnableWSAA\(\)"),
+                          ("SkyLight", r"WSMetalCompositorEnabled|CGXGLDisplayDeviceAccelerator|WSGetCompositorForAccelerator|"
+                                       r"WSSystemCanCompositeWithMetal$|HaveMetalCompositorForAccelerator")):
+        a = analisi.get(corto)
+        if a:
+            try:
+                a.blocchi(parole)
+            except Exception as e:  # noqa: BLE001
+                print(f"  {corto}, blocchi: non riuscito: {type(e).__name__}: {e}")
     # attorno alle stringhe delle scelte (preferenze di CoreDisplay e simili)
     for corto, parole in (("CoreDisplay", r"(?i)^(useIOP|enableWSAA|-disable_ws_acceleration$|IOAccelerator$|AccelCaps$|"
                                           r"IOAccelTypes$|disableIOP|forceIOP|SupportsIOPresentment$|WSAA$)"),
