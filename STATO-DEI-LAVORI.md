@@ -456,6 +456,8 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
   se nel feed dei rilasci c'è una beta più nuova della stabile; Invio = stabile, parametro `hml.stambha=beta`. Il feed e non l'API di
   GitHub, che dopo 60 richieste all'ora risponde 403. Prove: `51382654485` (`prova-stambha-beta`: 18 test; la 0.6.7-beta.3 vera si
   scarica e si avvia in Alpine), `51383792915` (`build-iso`, 564 test, ISO costruita). Non provata: una chiavetta fatta con la beta.
+- **Unita `guida/memoria-32mb`** (sessione D): portatili con 32 MB riservati alla grafica, macOS 27. `build-iso` sull'unione, con la beta di
+  Stambha: `51387381636`, 569 test (16 saltati), ISO costruita, non ancora avviata su un PC. Con il driver vero di Apple dalla live: mai.
 - **Menu di avvio grafico** (sessione C, 23/12, chiesto dal proprietario): `tools/menu-grafico/`, programma UEFI a sé con l'aspetto di
   OpenCanopy, preso dal codice pubblico di UnixWrap NextGen (GPL-2.0-or-later, vedi `LICENZE.md` lì). NON è nella ISO e non sostituisce il
   menu di OpenCore. Provato solo in QEMU, `51387290793` (`prova-menu-grafico`): con e senza tema, avvio da un secondo disco, 10 controlli
