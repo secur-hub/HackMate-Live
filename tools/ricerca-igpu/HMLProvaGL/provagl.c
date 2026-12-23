@@ -21,6 +21,7 @@
 
 /* libSystem */
 extern long write(int, const void *, size_t);
+extern int close(int);
 extern int open(const char *, int, ...);
 extern unsigned int sleep(unsigned int);
 extern int usleep(unsigned int);
@@ -63,11 +64,10 @@ static void p(const char *fmt, ...)
 	for (int i = 0; i < n; i++)
 		if (riga[i] == '\n' || riga[i] == '\r') riga[i] = ' ';
 	riga[n++] = '\n';
-	if (fd < 0) {
-		fd = open("/dev/console", 1 | 0x20000); /* O_WRONLY | O_NOCTTY */
-		if (fd < 0) fd = 1;
-	}
-	write(fd, riga, n);
+	/* la console si riapre per ogni riga: nel processo principale, aperta all'avvio, smette di scrivere dopo un po' */
+	fd = open("/dev/console", 1 | 0x20000 | 4); /* O_WRONLY | O_NOCTTY | O_NONBLOCK */
+	if (fd < 0 || write(fd, riga, n) < 0) write(1, riga, n);
+	if (fd >= 0) close(fd);
 }
 
 static int strncmp_(const char *a, const char *b, size_t n)
@@ -210,7 +210,8 @@ static int ambiente(void)
 		OGL "OpenGL", OGL "Libraries/libGL.dylib", OGL "Libraries/libGFXShared.dylib", OGL "Libraries/libGLImage.dylib",
 		OGL "Libraries/libGLProgrammability.dylib", OGL "Libraries/libCoreVMClient.dylib", OGL "Libraries/CVMServer",
 		OGL "Resources/GLEngine.bundle/GLEngine", OGL "Resources/GLRendererFloat.bundle/GLRendererFloat",
-		"/System/Library/PrivateFrameworks/GPUSupport.framework/Versions/A/Libraries/libGPUSupportMercury.dylib", 0};
+		"/System/Library/PrivateFrameworks/GPUSupport.framework/Versions/A/Libraries/libGPUSupportMercury.dylib",
+		"/System/Library/LaunchDaemons/com.apple.cvmsServ.plist", 0};
 	for (int i = 0; FILE_[i]; i++) p("file %s: %s", FILE_[i], access(FILE_[i], 0) == 0 ? "c'e" : "manca");
 	return 0;
 }

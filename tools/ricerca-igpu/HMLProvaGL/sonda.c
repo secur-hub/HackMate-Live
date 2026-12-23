@@ -44,6 +44,19 @@ extern const void *CFCopyDescription(const void *) DEBOLE;
 extern void CFRelease(const void *) DEBOLE;
 
 static int attiva = -1, righe, limite = 500, fd = -1, dentro;
+struct tv_ { long s; int us; };
+extern int gettimeofday(struct tv_ *, void *);
+static long t_inizio = -1;
+
+/* millisecondi dalla prima riga del processo (per vedere dove si perde il tempo) */
+static long ms_(void)
+{
+	struct tv_ t;
+	gettimeofday(&t, 0);
+	long m = t.s * 1000 + t.us / 1000;
+	if (t_inizio < 0) t_inizio = m;
+	return m - t_inizio;
+}
 
 static int acceso(void)
 {
@@ -59,7 +72,7 @@ static int acceso(void)
 static void riga(const char *fmt, ...)
 {
 	char b[900];
-	int n = snprintf(b, sizeof b, "HMLGLSONDA[%d %s] ", getpid(), getprogname());
+	int n = snprintf(b, sizeof b, "HMLGLSONDA[%d %s] +%ld ms ", getpid(), getprogname(), ms_());
 	va_list ap;
 	va_start(ap, fmt);
 	int m = vsnprintf(b + n, sizeof b - n - 2, fmt, ap);
@@ -316,6 +329,23 @@ static void *my_IOServiceNameMatching(const char *n)
 	return IOServiceNameMatching(n);
 }
 
+/* quali servizi di launchd cercano OpenGL e il driver (per esempio il compilatore com.apple.cvmsServ) */
+extern void *xpc_connection_create_mach_service(const char *, void *, uint64_t) DEBOLE;
+extern int bootstrap_look_up(uint32_t, const char *, uint32_t *) DEBOLE;
+static void *my_xpc_connection_create_mach_service(const char *n, void *q, uint64_t f)
+{
+	void *c = xpc_connection_create_mach_service(n, q, f);
+	if (acceso()) riga("xpc_connection_create_mach_service %s (opzioni %#llx): %s", n ? n : "(null)",
+			   (unsigned long long)f, c ? "ok" : "NO");
+	return c;
+}
+static int my_bootstrap_look_up(uint32_t bp, const char *n, uint32_t *sp)
+{
+	int kr = bootstrap_look_up(bp, n, sp);
+	if (acceso()) riga("bootstrap_look_up %s: kr %#x", n ? n : "(null)", kr);
+	return kr;
+}
+
 #define INTERPONI(nuova, vecchia) \
 	__attribute__((used)) static const struct { const void *n, *v; } interponi_##vecchia \
 		__attribute__((section("__DATA,__interpose"))) = {(const void *)&nuova, (const void *)&vecchia};
@@ -333,4 +363,6 @@ INTERPONI(my_IOConnectCallScalarMethod, IOConnectCallScalarMethod)
 INTERPONI(my_IORegistryEntryCreateCFProperty, IORegistryEntryCreateCFProperty)
 INTERPONI(my_IORegistryEntrySearchCFProperty, IORegistryEntrySearchCFProperty)
 INTERPONI(my_IOServiceMatching, IOServiceMatching)
+INTERPONI(my_xpc_connection_create_mach_service, xpc_connection_create_mach_service)
+INTERPONI(my_bootstrap_look_up, bootstrap_look_up)
 INTERPONI(my_IOServiceNameMatching, IOServiceNameMatching)
