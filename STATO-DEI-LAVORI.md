@@ -441,6 +441,14 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
   - Portalino caricato il 22/12 sullo spazio web del proprietario e provato lì: agente vero con dati finti, console vera nel
     browser (ingresso, controllo, passo con conferma, schermo, registri, messaggio).
   - Test con PHP e su Linux (copia dello schermo) passati nella run 51171466528. **Da provare:** la ISO avviata, un PC vero.
+  - Dati per il simulatore (chiesti da D, 23/12): il controllo «Rapporto hardware» legge sul momento la grafica Intel e
+    manda memoria riservata dal BIOS (GGC, con avviso sotto 64 MB), registri dello schermo interno (Skylake/Kaby Lake),
+    EDID dello schermo di avvio senza numero di serie e VBT intera in base64 con sha256, che `pulisci()` lascia identica.
+    Prima `grafica-intel.txt` c'era solo dopo il rapporto per Anathema. Mai letti su un PC vero.
+  - **Controllo completo** (chiesto e confermato dal proprietario il 23/12): comandi liberi e copia di file dalla console, spento
+    finché chi è davanti al computer non lo accetta a parte (`hmlcomandi.py`, `AssistCommandsScreen`; regole in
+    `tools/assistenza/LEGGIMI.md`). Provato in locale con la console vera. **Da provare** nella ISO avviata.
+  - Anathema nuovo (`8083935`): in una seconda ISO, dopo il via libera di B. Questa resta con `ANATHEMA_REV` attuale.
   - La variabile `HML_ASSIST_URL` su GitHub contiene l'indirizzo: le ISO costruite dalla CI lo propongono già.
 - **Password del Wi-Fi** (sessione C, 22/12): dalla 1.8 alla 1.10 scegliere una rete con password mandava in errore la guida,
   perché due classi di `guide.py` si chiamavano `PasswordModal`. Corretto, con un test (`0e8844a`).
@@ -514,7 +522,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 22/12 14:47 | B | Driver Intel nella guida (§ 3.3 e 5.3): `guide.py`, `hmlanathema.py`, `hwprobe/igpu.py`, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`, `scripts/03-configure-autostart.sh` | ramo `guida/driver-intel` (432eb14), run `51089600192` (`build-iso`): **riuscito**, test su Linux e ISO costruita; mancano l'unione con `main` e in `prossima-versione`, e la prova nel simulatore |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
-| 22/12 21:50 | C | Release: modalità assistita (§ 3.7). Tocca `guide.py`, `hmlassist*.py`, `hmlschermo.py`, `hml-session`, `hml-run-*`, `build.sh`, `build-iso.yml`, `tools/assistenza/` | `prossima-versione`; `build-iso` 51171466528 (test e ISO riusciti, senza indirizzo del portalino); poi una seconda run con l'indirizzo |
+| 22/12 21:50 | C | Release: modalità assistita (§ 3.7). Tocca `guide.py`, `hmlassist*.py`, `hmlschermo.py`, `hml-session`, `hml-run-*`, `build.sh`, `build-iso.yml`, `tools/assistenza/` | `prossima-versione`; `build-iso` 51171466528 (test e ISO riusciti, senza indirizzo del portalino); 51175963857 con l'indirizzo (538 test, 16 saltati, ISO riuscita; si chiama ancora 1.10); 51196174295 con il controllo completo: 4 test falliti perché la CI non è root, niente ISO, corretto e rilanciato |
 
 **Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
 - A tiene `HMLMetalAdattatore/` e le prove nel simulatore (`prova-igpu-macos.yml`, opzione `metal`).

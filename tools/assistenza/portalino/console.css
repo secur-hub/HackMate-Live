@@ -36,6 +36,11 @@ body:has(#lavoro:not([hidden])) { height: 100vh; }
 #lavoro > * { overflow: auto; min-width: 0; min-height: 0; }
 nav button { display: block; width: 100%; margin: 0 0 6px; text-align: left; }
 nav p { font-size: 13px; margin: 0 0 6px; }
+#comandi { margin: 0 0 18px; padding: 12px; background: var(--carta); border: 1px solid var(--avviso); border-radius: 6px; }
+#comandi form + form { margin-top: 12px; }
+#comando, #percorso { font: 13px/1.4 ui-monospace, Consolas, monospace; }
+.fila { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.evento > button { margin-top: 6px; }
 .evento { padding: 8px 12px; margin: 0 0 8px; background: var(--carta); border: 1px solid var(--bordo); border-radius: 6px;
           border-left: 4px solid var(--bordo); overflow-wrap: anywhere; }
 .evento.ok { border-left-color: var(--ok); }

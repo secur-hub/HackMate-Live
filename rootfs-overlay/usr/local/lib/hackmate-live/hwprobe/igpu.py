@@ -2,7 +2,8 @@
 
 Legge la tabella video del BIOS (VBT) dalla OpRegion della scheda grafica: quali uscite ci sono, se sono HDMI o
 DisplayPort, su quale canale AUX e se il BIOS indica un convertitore LSPCON (DisplayPort -> HDMI 2.0, come sui
-NUC8). Solo lettura: nessun registro della scheda viene scritto. La live parte con «nomodeset», quindi il driver
+NUC8). Più la memoria che il BIOS riserva alla scheda, l'EDID dello schermo di avvio e, su Skylake e Kaby Lake,
+qualche registro dello schermo interno. Solo lettura: nessun registro della scheda viene scritto. La live parte con «nomodeset», quindi il driver
 Intel di Linux non è caricato e il convertitore resta come lo ha lasciato il BIOS.
 
 Formati dal driver i915 di Linux (intel_opregion.c, intel_vbt_defs.h, intel_bios.c).
@@ -10,7 +11,9 @@ Formati dal driver i915 di Linux (intel_opregion.c, intel_vbt_defs.h, intel_bios
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import mmap
 import os
 import struct
 
@@ -25,6 +28,15 @@ VBT_SIGNATURE = b"$VBT"
 BDB_SIGNATURE = b"BIOS_DATA_BLOCK"
 BDB_GENERAL_DEFINITIONS = 2
 BDB_MIPI_SEQUENCE = 53
+
+GGC = 0x50                       # Graphics Control, spazio di configurazione PCI
+STOLEN_MIN_MB = 64               # sotto, la piattaforma 0x59160000 dei driver di Apple può non starci
+EDID_HEADER = b"\x00\xff\xff\xff\xff\xff\xff\x00"
+BOOT_PARAMS_EDID = 0x140         # struct boot_params di Linux x86: edid_info
+REGISTERS_SIZE = 0xC9000
+# Skylake/Kaby Lake (i915_reg.h): alimentazione del pannello, retroilluminazione e uscita dello schermo interno.
+PANEL_REGISTERS = {"PP_STATUS": 0xC7200, "PP_CONTROL": 0xC7204, "PP_ON_DELAYS": 0xC7208, "PP_OFF_DELAYS": 0xC720C,
+                   "PP_DIVISOR": 0xC7210, "BLC_PWM_CTL1": 0xC8250, "BLC_PWM_CTL2": 0xC8254, "DDI_BUF_CTL_A": 0x64000}
 
 DVO_PORTS = {0: ("HDMI", "A"), 1: ("HDMI", "B"), 2: ("HDMI", "C"), 3: ("HDMI", "D"), 4: ("LVDS", ""),
              5: ("TV", ""), 6: ("VGA", ""), 7: ("DP", "B"), 8: ("DP", "C"), 9: ("DP", "D"), 10: ("DP", "A"),
@@ -58,14 +70,70 @@ def find_gpu(root: str = "/") -> dict | None:
     return None
 
 
-def read_asls(root: str, bdf: str) -> int:
-    """L'indirizzo della OpRegion (registro ASLS, 0xFC dello spazio di configurazione PCI): 0 se non si legge."""
+def read_config(root: str, bdf: str) -> bytes:
+    """Lo spazio di configurazione PCI della scheda (i primi 256 byte), b"" se non si legge."""
     try:
         with open(os.path.join(root, "sys/bus/pci/devices", bdf, "config"), "rb") as fh:
-            cfg = fh.read(256)
+            return fh.read(256)
     except OSError:
-        return 0
+        return b""
+
+
+def read_asls(root: str, bdf: str) -> int:
+    """L'indirizzo della OpRegion (registro ASLS, 0xFC dello spazio di configurazione PCI): 0 se non si legge."""
+    cfg = read_config(root, bdf)
     return struct.unpack_from("<I", cfg, 0xFC)[0] if len(cfg) >= 0x100 else 0
+
+
+def stolen_memory(cfg: bytes) -> dict:
+    """Memoria riservata dal BIOS alla grafica (registro GGC, 0x50; Skylake e successivi, come intel-gtt di Linux)."""
+    if len(cfg) < 0x52:
+        return {}
+    ggc = struct.unpack_from("<H", cfg, GGC)[0]
+    gms = ggc >> 8
+    return {"ggc": f"0x{ggc:04x}", "gms": f"0x{gms:02x}", "stolen_mb": gms * 32 if gms < 0xF0 else (gms - 0xF0 + 1) * 4}
+
+
+def edid_without_serial(edid: bytes) -> bytes:
+    """Il blocco principale dell'EDID senza numero di serie (campo e descrittore 0xFF); b"" se non è un EDID."""
+    if len(edid) < 128 or edid[:8] != EDID_HEADER:
+        return b""
+    out = bytearray(edid[:128])
+    out[12:16] = bytes(4)
+    for i in (54, 72, 90, 108):
+        if out[i:i + 3] == b"\0\0\0" and out[i + 3] == 0xFF:
+            out[i + 5:i + 18] = b"\n" + b" " * 12
+    out[126] = 0                                 # le estensioni non si copiano: potrebbero ripetere il numero di serie
+    out[127] = -sum(out[:127]) & 0xFF
+    return bytes(out)
+
+
+def boot_edid(root: str = "/") -> bytes:
+    """L'EDID dello schermo usato all'avvio, come il firmware lo ha passato a Linux (senza driver Intel non ce n'è un
+    altro), già senza numero di serie. b"" se il firmware non l'ha dato."""
+    try:
+        with open(os.path.join(root, "sys/kernel/boot_params/data"), "rb") as fh:
+            return edid_without_serial(fh.read(BOOT_PARAMS_EDID + 128)[BOOT_PARAMS_EDID:])
+    except OSError:
+        return b""
+
+
+def panel_registers(root: str, bdf: str, cfg: bytes) -> dict:
+    """I registri dello schermo interno lasciati dal BIOS, {} se la scheda è spenta o non si leggono."""
+    if len(cfg) < 6 or not cfg[4] & 2:            # bit 1 di PCI_COMMAND: la memoria della scheda risponde
+        return {}
+    if _sysfs(root, "bus/pci/devices", bdf, "power_state") not in ("", "D0", "unknown"):
+        return {}
+    out = {}
+    try:
+        with open(os.path.join(root, "sys/bus/pci/devices", bdf, "resource0"), "rb") as fh:
+            with mmap.mmap(fh.fileno(), REGISTERS_SIZE, access=mmap.ACCESS_READ) as area:
+                with memoryview(area) as view, view.cast("I") as words:      # parole intere, come le vuole la scheda
+                    for name, offset in PANEL_REGISTERS.items():
+                        out[f"{name} 0x{offset:05X}"] = f"0x{words[offset // 4]:08x}"
+    except (OSError, ValueError):
+        return {}
+    return {} if all(v == "0xffffffff" for v in out.values()) else out
 
 
 def read_mem(path: str, addr: int, size: int) -> bytes:
@@ -250,6 +318,13 @@ def collect(root: str = "/", mem: str = "/dev/mem") -> dict:
     if not gpu:
         return {}
     doc: dict = {"gpu": gpu, "errors": []}
+    if gpu["device"].removeprefix("0x") in KBL_LAPTOP | KBL_DESKTOP | {"3ea5": ""}:
+        cfg = read_config(root, gpu["bdf"])
+        doc.update(stolen_memory(cfg))
+        doc["registers"] = panel_registers(root, gpu["bdf"], cfg)
+    edid = boot_edid(root)
+    if edid:
+        doc["edid_b64"] = base64.b64encode(edid).decode()
     asls = read_asls(root, gpu["bdf"])
     doc["asls"] = f"0x{asls:08x}"
     if not asls:
@@ -266,6 +341,7 @@ def collect(root: str = "/", mem: str = "/dev/mem") -> dict:
         return doc
     doc["vbt_source"] = where
     doc["vbt_b64"] = base64.b64encode(vbt).decode()
+    doc["vbt_length"], doc["vbt_sha256"] = len(vbt), hashlib.sha256(vbt).hexdigest()
     doc["vbt"] = parse_vbt(vbt)
     doc["hdmi_outputs"] = hdmi_outputs(doc["vbt"])
     return doc
@@ -278,6 +354,12 @@ def render_text(doc: dict) -> str:
     lines = [_("GRAFICA INTEL (per la ricerca sui driver di Tahoe in macOS 27)"),
              _("Scheda: 8086:{dev} (sottosistema {sv}:{sd}, revisione {rev})").format(
                  dev=g["device"][2:], sv=g["subsystem_vendor"][2:], sd=g["subsystem_device"][2:], rev=g["revision"][2:])]
+    if "stolen_mb" in doc:
+        lines.append(_("Memoria riservata dal BIOS alla grafica: {mb} MB (GGC {ggc})").format(
+            mb=doc["stolen_mb"], ggc=doc["ggc"]))
+        if doc["stolen_mb"] < STOLEN_MIN_MB:
+            lines.append(_("ATTENZIONE: sono meno di {mb} MB. Se il BIOS ha la voce DVMT, conviene alzarla: ai driver di "
+                           "Apple può non bastare.").format(mb=STOLEN_MIN_MB))
     if "vbt" not in doc:
         lines.append(_("Tabella video del BIOS non letta: {what}").format(what=", ".join(doc.get("errors") or [])))
         return "\n".join(lines)
@@ -302,6 +384,20 @@ def render_text(doc: dict) -> str:
     return "\n".join(lines)
 
 
+def _block(name: str, b64: str) -> list[str]:
+    return [f"-----BEGIN {name}-----", *(b64[i:i + 76] for i in range(0, len(b64), 76)), f"-----END {name}-----"]
+
+
+def render_data(doc: dict) -> str:
+    """I dati grezzi per il simulatore, da ricopiare identici: registri, EDID e tabella video in base64."""
+    lines = [f"{name} = {value}" for name, value in (doc.get("registers") or {}).items()]
+    if doc.get("edid_b64"):
+        lines += _block("EDID", doc["edid_b64"])
+    if doc.get("vbt_b64"):
+        lines += [f"VBT: {doc['vbt_length']} byte, sha256 {doc['vbt_sha256']}", *_block("VBT", doc["vbt_b64"])]
+    return "\n".join(lines)
+
+
 def write_files(doc: dict, out_dir: str) -> list[str]:
     """grafica-intel.txt (da leggere), grafica-intel.json (dati completi) e vbt.bin (la tabella così com'è)."""
     if not doc:
@@ -310,7 +406,7 @@ def write_files(doc: dict, out_dir: str) -> list[str]:
     files = []
     txt = os.path.join(out_dir, "grafica-intel.txt")
     with open(txt, "w", encoding="utf-8") as fh:
-        fh.write(render_text(doc) + "\n")
+        fh.write("\n\n".join(t for t in (render_text(doc), render_data(doc)) if t) + "\n")
     files.append(txt)
     js = os.path.join(out_dir, "grafica-intel.json")
     with open(js, "w", encoding="utf-8") as fh:
@@ -324,5 +420,5 @@ def write_files(doc: dict, out_dir: str) -> list[str]:
     return files
 
 
-__all__ = ["collect", "ethernet_em", "find_gpu", "is_laptop", "parse_vbt", "render_text", "tahoe_driver",
+__all__ = ["collect", "edid_without_serial", "ethernet_em", "find_gpu", "is_laptop", "parse_vbt", "render_data", "render_text", "tahoe_driver",
            "vbt_from_opregion", "write_files"]

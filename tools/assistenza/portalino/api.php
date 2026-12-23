@@ -17,7 +17,7 @@
 define('CARTELLA', dirname(__FILE__) . '/hml-dati');
 define('GUARDIA', "<?php exit; ?>\n");      // i file sono .php: aperti dal browser non mostrano niente, su qualsiasi server
 define('MAX_MESSAGGIO', 300000);
-define('MAX_CASELLA', 12000000);
+define('MAX_CASELLA', 40000000);
 define('MAX_SESSIONI', 30);
 define('MAX_LETTURA', 600000);
 define('VITA', 86400);                      // senza messaggi da un giorno: si cancella
