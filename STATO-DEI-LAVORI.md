@@ -408,6 +408,15 @@ funzioni dei Xeon nuovi. Restano diverse dall'AMD le correzioni non-MSR dell'ins
 controllo di versione con panic, cache da 0x8000001d, PAT) e la topologia. Nuova diagnosi nel workflow (se la seriale
 ha meno di 300 righe): RIP del processore virtuale ogni minuto, registri all'ultimo minuto e testo dell'area in memoria.
 
+**Causa probabile (dalla documentazione di Anathema, `docs/m27-linux.md` e `docs/handoff/drivers.md`):** il kernel 27.3
+porta Skylake e successivi su `tsc_init` con la foglia CPUID 0x15, che KVM lascia a zero: divisione per zero prima
+della prima riga del kernel. Gli autori usano su host Intel **`Haswell-noTSX,stepping=3`** (lo stepping 1 di QEMU dà
+«Haswell pre-C0 steppings are not supported») e tengono `xpatch-amd` (senza, il kernel si ferma subito). Il
+Xeon con `-cpu host` invece non riceve le correzioni MSR (modello sconosciuto). Prova: run `51216166384` con
+`Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc`; `51213634599` (Skylake, con la nuova diagnosi, per vedere la divisione
+per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` su Intel: tutto l'insieme AMD).
+`51212161035` (`host,model=94`, senza la nuova diagnosi) annullata: con un modello Skylake avrebbe la stessa divisione.
+
 ### 3.5 Passaggio ad Anathema v0.1.0-beta1 e macOS 27.3 definitivo
 
 - Versione vecchia fissata ovunque: `b2e6c1d280551fd15cf06b167862e342ffa04d5a`, con la copia personale 27.3 beta
