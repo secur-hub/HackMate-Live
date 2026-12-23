@@ -1,0 +1,289 @@
+# Latitude 5285 (sessione E, E7): sospensione, risveglio e gestione dell'energia sotto macOS 27 / Anathema.
+# 1. A tavolino (KDK 26C60): kext di energia che ci sono in macOS 27.3, simboli XCPM del kernel, collegamento di prova
+#    della collezione con quelli che ci sono (tools/ricerca-latitude/e7/kc-energia.sh); kext dentro la collezione della
+#    copia personale.
+# 2. Avvio della copia personale in QEMU, in più fasi sullo stesso disco, con un servizio di launchd che scrive sulla
+#    console sysctl (processori, xcpm), pmset e due sospensioni (pmset sleepnow; la seconda con sveglia RTC). Dal monitor
+#    di QEMU si guarda lo stato (suspended = S3) e si risveglia con system_wakeup (o un tasto, se non è in S3).
+#    Fasi: vga-s3 (VGA standard, _S3 nelle tabelle), vga-nos3 (senza _S3: come un portatile con solo Modern Standby),
+#    novga-s3 (nessuno schermo: niente framebuffer che blocca la sospensione).
+# Solo testo nei registri, nessuna immagine, nessun file di Apple caricato. Vedi tools/ricerca-latitude/e7/RISULTATI.md.
+name: prova-latitude-e7
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (KDK di macOS 27.3, file della copia di macOS 27.3)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "50842167900"
+      fasi:
+        description: "Avvii in QEMU, in ordine, separati da spazi: vga-s3, vga-nos3, novga-s3 (vuoto = nessun avvio)"
+        type: string
+        default: "vga-s3 vga-nos3 novga-s3"
+      minuti:
+        description: "Minuti per ogni fase"
+        type: string
+        default: "14"
+      kdk:
+        description: "Parte a tavolino con il KDK 26C60 (elenco dei kext di energia, simboli, collegamento)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MINUTI: ${{ github.event.inputs.minuti }}
+      FASI: ${{ github.event.inputs.fasi }}
+      KDK: ${{ github.event.inputs.kdk }}
+    steps:
+      - name: Licenza Apple e processore
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si usa nessun file di Apple."; exit 1; }
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+          # su Intel un Haswell simulato con stepping 3 (modello conosciuto dal kernel, come il Kaby Lake del Latitude:
+          # dell'insieme AMD il caricatore applica solo le correzioni msr/xcpm); su AMD l'EPYC solito
+          if grep -q AuthenticAMD /proc/cpuinfo; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
+          else echo "CPU_QEMU=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc" >> "$GITHUB_ENV"; fi
+          tail -1 "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - name: Controlli
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          for f in $FASI; do case $f in vga-s3|vga-nos3|novga-s3) ;; *) echo "::error::fase sconosciuta: $f"; exit 1 ;; esac; done
+          ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: anathema-media (KDK, apfs-edit)
+        run: |
+          sudo apt-get install -y -qq socat mtools llvm >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq socat mtools llvm; }
+          command -v llvm-nm >/dev/null || sudo ln -sf "$(ls /usr/lib/llvm-*/bin/llvm-nm | tail -1)" /usr/local/bin/llvm-nm
+          A=/work/anathema; git init -q "$A"; git -C "$A" remote add origin https://github.com/summythq/anathema
+          git -C "$A" fetch -q --depth 1 origin "$ANATHEMA_REV"; git -C "$A" checkout -q FETCH_HEAD
+          (cd "$A" && cargo build -q --release -p anathema-media)
+          echo "AM=$A/target/release/anathema-media" >> "$GITHUB_ENV"
+          echo "K27=$(sed -n 's/^M27_KDK_BUILD=//p' "$A/tools/m27/r273/pipeline/builds.conf")" >> "$GITHUB_ENV"
+
+      - name: "1. A tavolino: KDK di macOS 27.3, kext di energia, simboli, collegamento"
+        if: env.KDK == 'true'
+        run: |
+          mkdir -p /work/kdk
+          for t in 1 2 3; do
+            "$AM" kdk fetch "$K27" --out /work/kdk 2>&1 | tail -1 && break
+            echo "KDK $K27: tentativo $t fallito"; rm -f /work/kdk/*"_$K27.dmg"; sleep 30
+          done
+          dmg=$(ls /work/kdk/*"_$K27.dmg")
+          "$AM" kdk extract "$dmg" "/work/kdk/k_$K27" | tail -1
+          rm -f "$dmg"
+          S=/work/kdk/k_$K27/System/Library
+          python3 -I tools/ricerca-latitude/e7/energia.py kdk "$S/Extensions" "$S/Kernels/kernel" /work/anathema/tools/kc-roots.txt
+          # collegamento di prova con i kext di energia che esistono (bundle id dal loro Info.plist)
+          ids=$(python3 -I - "$S/Extensions" <<'PY'
+          import os, plistlib, sys
+          voglio = {"X86PlatformPlugin", "X86PlatformShim", "IOPlatformPluginFamily", "AppleIntelCPUPowerManagement",
+                    "AppleIntelCPUPowerManagementClient", "ACPI_SMC_PlatformPlugin", "AppleRTC", "AppleLPC"}
+          for d, sub, _ in os.walk(sys.argv[1]):
+              for s in sub:
+                  if s.endswith(".kext") and s[:-5] in voglio:
+                      try:
+                          p = plistlib.load(open(os.path.join(d, s, "Contents", "Info.plist"), "rb"))
+                          if p.get("CFBundleExecutable"):
+                              print(p["CFBundleIdentifier"])
+                      except Exception:
+                          pass
+          PY
+          )
+          echo "== kext di energia con codice da collegare: ${ids:-nessuno}"
+          if [ -n "$ids" ]; then
+            for b in $ids; do
+              echo "== collegamento con $b"
+              bash tools/ricerca-latitude/e7/kc-energia.sh /work/anathema "/work/kdk/k_$K27" /work/kce "$b" || true
+            done
+            echo "== collegamento con tutti insieme"
+            bash tools/ricerca-latitude/e7/kc-energia.sh /work/anathema "/work/kdk/k_$K27" /work/kce $ids || true
+          fi
+          rm -rf /work/kdk /work/kce
+
+      - name: Copia personale cifrata
+        if: env.FASI != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for t in 1 2 3; do                        # la connessione a volte cade a metà: si riprova in una cartella nuova
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
+          ls -lh /work/copia
+
+      - name: Apertura della copia
+        if: env.FASI != ''
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          ls -l /work/m27/stick /work/m27/deb
+
+      - name: Chiavetta della copia (argomenti, file del caricatore, kext nella collezione)
+        if: env.FASI != ''
+        run: |
+          export MTOOLS_SKIP_CHECK=1
+          echo "== file in /anathema"; mdir -i /work/m27/stick/stick.img ::/anathema | grep -vE '^\s*$' | head -30
+          echo "== xargs.txt"; mcopy -n -i /work/m27/stick/stick.img ::/anathema/xargs.txt - ; echo
+          echo "== xpatch-amd: $(mcopy -n -i /work/m27/stick/stick.img ::/anathema/xpatch-amd - 2>/dev/null && echo ' (c è)' || echo 'non c è')"
+          mcopy -n -i /work/m27/stick/stick.img ::/anathema/xkc.bin /work/xkc.bin
+          python3 -I tools/ricerca-latitude/e7/energia.py collezione /work/xkc.bin
+          rm -f /work/xkc.bin
+
+      - name: Disco con macOS 27 (scritto come fa la live) e servizio di prova
+        if: env.FASI != ''
+        run: |
+          set -o pipefail
+          truncate -s 40G /work/usb.raw
+          loop=$(sudo losetup --find --show /work/usb.raw)
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
+          sudo losetup -d "$loop"
+          sudo rm -rf /work/m27/deb
+          dove=
+          for n in 1 2 3 4 5; do
+            r=$(sudo "$AM" apfs-edit "/work/usb.raw@p$n" 2>&1 || true)
+            if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove="/work/usb.raw@p$n"; break; fi
+          done
+          [ -n "$dove" ] || { echo "::error::nessun volume M27 modificabile"; exit 1; }
+          R=/work/radice; rm -rf "$R"
+          python3 -I tools/ricerca-latitude/e7/energia.py radice "$R"
+          ops=()
+          for d in /usr/local /usr/local/hml-e7 /Library/LaunchDaemons; do
+            sudo "$AM" apfs-edit "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || ops+=(mkdir "$d" --mode 755 --owner 0:0)
+          done
+          while IFS= read -r f; do
+            rel=${f#$R}; modo=644; [ -x "$f" ] && modo=755
+            ops+=(put "$rel" --from "$f" --mode "$modo" --owner 0:0)
+          done < <(find "$R" -type f | sort)
+          sudo "$AM" apfs-edit "$dove" --volume M27 "${ops[@]}" | tail -5
+          for p in /usr/local/hml-e7/prova.sh /Library/LaunchDaemons/org.hackmate.e7.plist /usr/bin/pmset /usr/sbin/ioreg /usr/sbin/sysctl; do
+            echo "   $p: $(sudo "$AM" apfs-edit "$dove" --volume M27 stat "$p" 2>&1 | head -1 | cut -c1-150)"
+          done
+
+      - name: "2. macOS 27 in QEMU, fasi di sospensione"
+        if: env.FASI != ''
+        run: |
+          cd /work
+          mon() { echo "$1" | sudo socat - UNIX-CONNECT:/work/mon.sock 2>/dev/null | tr -d '\r' | grep -av '^(qemu)\|QEMU [0-9].*monitor' ; }
+          for fase in $FASI; do
+            echo "===== fase $fase ($MINUTI minuti, processore $CPU_QEMU)"
+            case $fase in
+              vga-s3) Q="-vga std -global ICH9-LPC.disable_s3=0" ;;
+              vga-nos3) Q="-vga std -global ICH9-LPC.disable_s3=1" ;;
+              novga-s3) Q="-vga none -global ICH9-LPC.disable_s3=0" ;;
+            esac
+            sudo rm -f /work/serial.log /work/mon.sock; : > "/work/stati-$fase.txt"
+            secs=$((MINUTI * 60)); t0=$(date +%s)
+            # il monitor: ogni 5 s lo stato della macchina; in S3 (suspended) si risveglia con system_wakeup dopo 45 s la
+            # prima volta e dopo 150 s le altre (prima deve provarci la sveglia RTC del secondo giro); se dopo un
+            # «SLEEPNOW» la macchina non va in S3, dopo 60 s un tasto (shift) per vedere se torna dallo stato «scuro»
+            ( prima=; dal=0; nsosp=0; visti=0; tasto_a=0
+              sleep 20
+              while true; do
+                now=$(( $(date +%s) - t0 ))
+                st=$(mon "info status" | grep -ao 'VM status: .*' | head -1)
+                if [ -n "$st" ] && [ "$st" != "$prima" ]; then
+                  echo "[$now s] $st" >> "/work/stati-$fase.txt"; prima=$st
+                  case $st in *suspended*) dal=$now; nsosp=$((nsosp + 1)) ;; esac
+                fi
+                case $st in *suspended*)
+                  lim=150; [ "$nsosp" = 1 ] && lim=45
+                  if [ $((now - dal)) -ge "$lim" ]; then
+                    mon "system_wakeup" >/dev/null; echo "[$now s] system_wakeup dal monitor (dopo $((now - dal)) s in S3)" >> "/work/stati-$fase.txt"
+                  fi ;;
+                esac
+                n=$(sudo grep -ac 'HMLE7 tempo [0-9]* SLEEPNOW' /work/serial.log 2>/dev/null || echo 0)
+                if [ "$n" -gt "$visti" ]; then visti=$n; tasto_a=$((now + 60)); echo "[$now s] visto SLEEPNOW $n sulla seriale" >> "/work/stati-$fase.txt"; fi
+                if [ "$tasto_a" -gt 0 ] && [ "$now" -ge "$tasto_a" ]; then
+                  case $st in *suspended*) ;; *) mon "sendkey shift" >/dev/null; echo "[$now s] tasto shift (non in S3)" >> "/work/stati-$fase.txt" ;; esac
+                  tasto_a=0
+                fi
+                sleep 5
+              done ) &
+            watcher=$!
+            sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e Q="$Q" alpine:3.25 sh -c '
+              apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
+              qemu-system-x86_64 --version | head -1 >&2
+              cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+              exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
+                -global driver=cfi.pflash01,property=secure,value=on \
+                -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+                -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
+                -m 8G -smp 1 $Q -serial file:/work/serial.log -nic none \
+                -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+                -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0' \
+              "$secs" "$CPU_QEMU" 2> "/work/qemu-$fase.log" || true
+            kill "$watcher" 2>/dev/null || true
+            run=$(( $(date +%s) - t0 ))
+            echo "[$run s] QEMU spento (timeout $secs s)" >> "/work/stati-$fase.txt"
+            sudo cp /work/serial.log "/work/serial-$fase.log" 2>/dev/null || true
+            echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
+            head -3 "/work/qemu-$fase.log"
+          done
+
+      - name: Registri (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0
+          sudo chmod a+r serial-*.log qemu-*.log stati-*.txt 2>/dev/null || true
+          for fase in $FASI; do
+            [ -f "serial-$fase.log" ] || continue
+            echo "######## fase $fase"
+            echo "== QEMU"; grep -av '^$' "qemu-$fase.log" | head -5
+            python3 -I "$GITHUB_WORKSPACE/tools/ricerca-latitude/e7/energia.py" rapporto "serial-$fase.log" "stati-$fase.txt"
+          done
+          mkdir -p /work/rapporto && cp serial-*.log qemu-*.log stati-*.txt /work/rapporto/ 2>/dev/null || true
+
+      - name: Carica i registri
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registri-latitude-e7
+          path: /work/rapporto/
+          if-no-files-found: ignore
+          retention-days: 30
