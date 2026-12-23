@@ -221,8 +221,9 @@ jobs:
           # si-ca: hml_ca=..., hml_comp=1, hml_roi=1|2, hml_cap=1, hml_finta=sel/arg/valore,..., hml_identita=MODELLO:BOARD-ID si leggono dagli argomenti
           # (così passano anche nel rilancio su un'altra macchina) e si tolgono da quelli di avvio
           # si-sw: come si-ca (stessi pezzi hml_*), più l'analisi di chi sceglie il disegno in software (metal-sw.py)
-          # hml_cd=K=V,K=V scrive chiavi in com.apple.CoreDisplay.plist, hml_pref=1 traccia le preferenze lette e lo stato di
-          # CoreDisplay (solo prove); il resto come si-ca
+          # hml_cd=K=V,K=V scrive chiavi in com.apple.CoreDisplay.plist, hml_pref=1 traccia le preferenze lette, l'acceleratore
+          # dello schermo e lo stato di CoreDisplay, hml_pref=2 in più dà l'IOAccelerator come acceleratore dello schermo se
+          # CoreDisplay dice 0 (solo prove); il resto come si-ca
           if [ "$METAL" = si-sw ]; then
             METAL=si-ca; resto=; cd=; pref=0
             for a in $ARGOMENTI; do
@@ -284,7 +285,7 @@ jobs:
                 [ -z "$HML_FINTA" ] || altro="$altro --ambiente HML_METAL_FINTA=$HML_FINTA"
                 [ -z "$HML_IDENTITA" ] || altro="$altro --ambiente HML_METAL_IDENTITA=$HML_IDENTITA"
                 # si-sw: preferenze e stato di CoreDisplay, chiavi di CoreDisplay scritte a mano (solo prove)
-                [ "${HML_PREF:-0}" != 1 ] || altro="$altro --ambiente HML_METAL_PREF=1"
+                [ "${HML_PREF:-0}" = 0 ] || altro="$altro --ambiente HML_METAL_PREF=$HML_PREF"
                 for kv in ${HML_CD//,/ }; do altro="$altro --coredisplay $kv"; done ;;
               si-compilatore-interno) altro="--ambiente HML_METAL_SONDA=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1" ;;
               si-servizio) altro="--ambiente HML_METAL_SONDA=1 --xpc-ambiente $XS/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib --xpc-ambiente $XS/Info.plist:HML_METAL_TRACCIA=1 --xpc-ambiente $XS/Info.plist:HML_XPC_INFOPLIST=1 --xpc-lanciatore $XS/MacOS/MTLCompilerService:/work/metal/HMLLanciatoreCompilatore" ;;

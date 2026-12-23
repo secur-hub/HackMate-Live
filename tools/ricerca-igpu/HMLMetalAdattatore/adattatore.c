@@ -525,6 +525,7 @@ static void librerie_intel(void)
 extern void _os_log_impl(void *, void *, unsigned char, const char *, unsigned char *, unsigned int);
 extern void _os_log_error_impl(void *, void *, unsigned char, const char *, unsigned char *, unsigned int);
 extern void _os_log_fault_impl(void *, void *, unsigned char, const char *, unsigned char *, unsigned int);
+static void pf_log(const char *tipo, const char *fmt, void *ra); /* preferenze.c */
 static void nota_log(const char *tipo, const char *fmt)
 {
 	if (ascolto && righe_ascolto <= 200 && fmt) {
@@ -535,16 +536,19 @@ static void nota_log(const char *tipo, const char *fmt)
 static void my_os_log_impl(void *d, void *l, unsigned char t, const char *f, unsigned char *b, unsigned int n)
 {
 	nota_log(t >= 0x10 ? "(errore) " : "", f);
+	pf_log(t >= 0x10 ? "(errore) " : "", f, __builtin_return_address(0));
 	_os_log_impl(d, l, t, f, b, n);
 }
 static void my_os_log_error_impl(void *d, void *l, unsigned char t, const char *f, unsigned char *b, unsigned int n)
 {
 	nota_log("(errore) ", f);
+	pf_log("(errore) ", f, __builtin_return_address(0));
 	_os_log_error_impl(d, l, t, f, b, n);
 }
 static void my_os_log_fault_impl(void *d, void *l, unsigned char t, const char *f, unsigned char *b, unsigned int n)
 {
 	nota_log("(guasto) ", f);
+	pf_log("(guasto) ", f, __builtin_return_address(0));
 	_os_log_fault_impl(d, l, t, f, b, n);
 }
 
