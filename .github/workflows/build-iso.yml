@@ -17,6 +17,7 @@ on:
       - "tools/simulatore-igpu/**"
       - "tools/ricerca-kext/**"
       - "tools/ricerca-amd/**"
+      - "tools/ricerca-latitude/**"
       - "tools/simulatore-amd/**"
       - ".github/workflows/prova-*.yml"
       - ".github/workflows/verifica-kext.yml"
