@@ -122,6 +122,7 @@ jobs:
           EXT=/work/kdk/k_25G342/System/Library/Extensions
           [ "$FONTE" = installer ] && EXT=$EXT_INST
           echo "EXT_AMD=$EXT" >> "$GITHUB_ENV"
+          mkdir -p /work/amd
           python3 -I tools/ricerca-amd/amd-analisi.py elenco "$EXT" /work/kdk/k_25G342 "/work/kdk/k_$K27" /work/amd \
             | tee /work/amd/rapporto-elenco.txt
           cat /work/amd/gruppi.txt
