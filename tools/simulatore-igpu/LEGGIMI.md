@@ -15,7 +15,7 @@ vuote.
 - Opzioni: `modello=cfl|skl|kbl` (predefinito `cfl`, il NUC8; `skl` = HD 530 di un PC Skylake; `kbl` = portatile, vedi
   in fondo), `vbt=FILE` (per esempio il `vbt.bin` del rapporto della live di un NUC vero), `edid=FILE`,
   `lspcon=ls|pcon` (modo all'avvio, predefinito `ls`), `lspcon-vendor=0|1` (MegaChips o Parade),
-  `monitor=B|C`, `xres`, `yres`, `debug=on` (scrive ogni transazione AUX), `lspcon-locked=on` (prova: il
+  `monitor=B|C`, `monitor-4k=on` (vedi sotto), `xres`, `yres`, `debug=on` (scrive ogni transazione AUX), `lspcon-locked=on` (prova: il
   convertitore ignora il cambio di modo), `trace=on` (registri dello schermo), `trace-gt=on` (registri dei motori e,
   ogni 30 s, i registri letti più spesso e il lavoro fatto), `gt=off` (motori fermi), `gt-debug=on` (ogni
   comando e ogni scrittura del motore).
@@ -43,6 +43,19 @@ change to PCON failed», «Failed to probe lspcon») e l'uscita resta spenta, co
 Motore vuoto con Linux 7.3, 20 dicembre 2026: i915 non dichiara più la GPU bloccata (prima la bloccava all'avvio
 perché il lavoro di prova non finiva mai), registra i cinque motori (rcs0, bcs0, vcs0, vcs1, vecs0) e `gpu-prova`
 scrive «PROVA GPU OK».
+
+## Il monitor 4K (`monitor-4k=on`, proposta di A23, spento se non lo si chiede)
+
+Per cfl e skl. Il monitor finto diventa un HDMI 2.0 da 3840x2160: modo preferito a 60 Hz (594 MHz, VIC 97), poi a 30 Hz
+(297 MHz, VIC 95 e VIC HDMI 1) e 1920x1080; blocco HDMI a 340 MHz e blocco HDMI Forum a 600 MHz con SCDC. L'LSPCON in
+PCON dichiara nel DPCD la porta HDMI con le capacità dettagliate e 600 MHz (senza, i915 la tiene a 300 MHz e sceglie i 30 Hz).
+Il firmware accende sempre 1920x1080. A ogni cambiamento una riga «modo: pipe A 3840x2160 (totale 4400x2250), 593999 kHz,
+59.999 Hz, CDCLK 675000 kHz, DisplayPort 540000 kHz x4, ...», con l'orologio ricavato dalle DPLL (HDMI) o da LINK_M/N
+(DisplayPort); vblank e `PIPEDSL` seguono il modo. Il monitor resta nero, con il motivo, se la frequenza dei punti supera
+il CDCLK, se il collegamento DisplayPort non basta, se l'HDMI diretta (skl) o l'LSPCON in LS passano i 300 MHz.
+
+Con Linux 7.3 (i915), 23/12: cfl accende 3840x2160 a 60 Hz via LSPCON (DisplayPort 5,4 Gbit/s x4, CDCLK 675 MHz), skl
+3840x2160 a 30 Hz in HDMI (i 60 Hz scartati, «CLOCK_HIGH»: 300 MHz al massimo), con e senza ROM.
 
 ## La tabella video vera dei NUC8
 

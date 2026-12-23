@@ -188,6 +188,10 @@ jobs:
               kbl-rom) echo "modello=kbl,romfile=/lavoro/rom/$2-5916.rom" ;;
               kbl-32) echo "modello=kbl,stolen=32" ;;
               kbl-32-rom) echo "modello=kbl,stolen=32,romfile=/lavoro/rom/$2-5916.rom" ;;
+              cfl-4k) echo "modello=cfl,monitor-4k=on" ;;
+              cfl-4k-rom) echo "modello=cfl,monitor-4k=on,romfile=/lavoro/rom/$2-3EA5.rom" ;;
+              skl-4k) echo "modello=skl,monitor-4k=on" ;;
+              skl-4k-rom) echo "modello=skl,monitor-4k=on,romfile=/lavoro/rom/$2-1912.rom" ;;
             esac
           }
           # coppia VARIANTE [CODA]: la stessa prova con i due QEMU, insieme (due processori simulati ciascuno)
@@ -201,6 +205,12 @@ jobs:
           for v in cfl cfl-rom skl skl-rom; do coppia "$v"; done
           [ ! -s "$W/vbt/vbt-nuc8.bin" ] || coppia cfl-nuc8
           for v in kbl kbl-32; do                    # 64 MB riservati alla grafica, e 32 come il Latitude vero
+            avvia "ramo-$v" ramo "$(opzioni "$v" ramo)" &
+            avvia "ramo-$v-rom" ramo "$(opzioni "$v-rom" ramo)" &
+            wait
+          done
+          # monitor 4K (solo il ramo): il modo che sceglie i915
+          for v in cfl-4k skl-4k; do
             avvia "ramo-$v" ramo "$(opzioni "$v" ramo)" &
             avvia "ramo-$v-rom" ramo "$(opzioni "$v-rom" ramo)" &
             wait
@@ -265,6 +275,16 @@ jobs:
             fi
             echo "| $v | $s | | $([ "$rc" = 3 ] || conf fatti "$W/prove/ramo-$v$coda" | cella) | $(secondi "ramo-$v$coda") |" >> "$T"
             printf '%s\n%s\n\n' "$v" "$e" >> "$DETT"
+          done
+          # monitor-4k=on: cfl (LSPCON, HDMI 2.0) deve accendere 3840x2160 a 60 Hz (594 MHz), skl (HDMI 1.4) a 30 Hz (297 MHz)
+          for v in cfl-4k cfl-4k-rom skl-4k skl-4k-rom; do
+            d=$W/prove/ramo-$v
+            [ -d "$d" ] || continue
+            case "$v" in cfl*) atteso="3840x2160 (totale 4400x2250), 59[34][0-9]* kHz" ;; *) atteso="3840x2160 (totale 4400x2250), 29[67][0-9]* kHz" ;; esac
+            modo=$(grep -a "hml-igd: modo" "$d/igd.log" | tail -1 | cut -d: -f3- | tr '|' '/')
+            mon=$(grep -a "hml-igd: monitor: " "$d/igd.log" | grep -v contenuto | tail -1 | cut -d: -f3- | tr '|' '/')
+            if grep -q "$atteso" <<< "$modo" && grep -q "IMMAGINE" <<< "$mon" && grep -aq "PROVA GPU OK" "$d/serial.log"; then s="✅"; else s="❌"; male=1; echo "::error::$v: $modo /$mon"; fi
+            echo "| $v | $s$modo | | $mon | $(secondi "ramo-$v") |" >> "$T"
           done
           for v in kbl-rom kbl-32-rom; do
             [ "$RIPETI" -gt 0 ] || break

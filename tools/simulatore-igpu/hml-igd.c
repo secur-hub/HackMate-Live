@@ -227,6 +227,11 @@ struct HmlIgd {
     char last_state[256];
     DisplaySurface *ds;
     int dw, dh;
+    /* monitor-4k=on: il modo che il driver ha acceso, misurato dai registri (vedi mode_check) */
+    bool mon4k;
+    int64_t frame_ns;          /* durata di un fotogramma: 1/60 s, o quella del modo misurato con monitor-4k=on */
+    uint32_t mode_vtotal;      /* righe del modo misurato (PIPEDSL), 0 = quelle del 1080p di sempre */
+    char last_mode[200];
     /* proprietà */
     char *vbt_file, *edid_file, *lspcon_mode_prop, *monitor_port;
     uint32_t xres, yres;
@@ -320,6 +325,8 @@ static void raise_sde(HmlIgd *s, uint32_t bit)
 }
 
 /* --- il convertitore LSPCON e il monitor ------------------------------------------------------------- */
+static bool mon4k_model;           /* monitor-4k=on: un dispositivo per processo, come skl_model */
+
 static void lspcon_init(Sink *k, int mode, uint32_t vendor)
 {
     static const char id[16] = "DP-HDMI ADAPTOR\x04";
@@ -352,6 +359,10 @@ static void dpcd_init(Sink *k, bool branch, uint32_t vendor)
         k->dpcd[0x500] = 0x00;
         k->dpcd[0x501] = vendor == 1 ? 0x1C : 0x60;
         k->dpcd[0x502] = vendor == 1 ? 0xF8 : 0xAD;
+        if (mon4k_model) {      /* monitor-4k=on: capacità dettagliate della porta HDMI, 600 MHz come l'HDMI 2.0 */
+            k->dpcd[0x005] |= 0x10;
+            k->dpcd[0x081] = 600000 / 2500;
+        }
     }
     k->dpcd[0x200] = 0x01;      /* un monitor a valle */
     k->trained = false;
@@ -1132,6 +1143,9 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
             return (v & ~(1u << 30)) | ((v >> 1) & (1u << 30));
         }
         if (p < 3 && off == PIPEDSL(p)) {
+            if (s->mode_vtotal) {                   /* monitor-4k=on: righe e durata del modo acceso */
+                return (now % s->frame_ns) * s->mode_vtotal / s->frame_ns;
+            }
             return (now / 14815) % 1125;
         }
         if (p < 3 && off == PIPE_FRMCOUNT(p)) {
@@ -2103,6 +2117,124 @@ static void edp_state(HmlIgd *s, char *st, size_t n)
              backlight_percent(s) ? "+" : "-");
 }
 
+/* --- monitor-4k=on: il modo acceso dal driver, misurato -------------------------------------------------
+ * Dai registri come li ha scritti il driver: misure e totali dal transcoder, frequenza dei punti dalla DPLL dell'uscita
+ * (HDMI: DCO e divisori di DPLL_CFGCR1/2) o dal rapporto LINK_M/N (DisplayPort), CDCLK da CDCLK_CTL. Le formule sono
+ * quelle di i915 (skl_ddi_wrpll_get_freq, skl_ddi_lcpll_get_freq, intel_dp_get_m_n, skl_get_cdclk). Solo con
+ * monitor-4k=on il monitor rifiuta un segnale fuori dai limiti (mode_limit) e il vblank segue il modo. */
+typedef struct ModeInfo {
+    int w, h, htotal, vtotal, lanes, bpp;
+    uint32_t clock, tmds, link, cdclk, refresh;    /* kHz; refresh in mHz */
+} ModeInfo;
+
+static void mode_read(HmlIgd *s, int t, int port, ModeInfo *m)
+{
+    static const uint32_t dp_rate[8] = { 540000, 270000, 162000, 324000, 216000, 432000, 0, 0 };
+    static const int bpp[8] = { 24, 30, 18, 36, 0, 0, 0, 0 };
+    static const int pdiv[8] = { 1, 2, 3, 0, 7, 0, 0, 0 }, kdiv[4] = { 5, 2, 3, 1 };
+    uint32_t f = R(s, TRANS_DDI_FUNC_CTL(t)), c1 = R(s, 0x6C058), c2 = R(s, 0x6C05C);
+    uint32_t ht = R(s, 0x60000 + 0x1000 * t), vt = R(s, VTOTAL(t));
+    int sel = (c2 >> (port * 3 + 1)) & 3;
+    memset(m, 0, sizeof(*m));
+    m->w = (ht & 0x1fff) + 1;
+    m->htotal = ((ht >> 16) & 0x1fff) + 1;
+    m->h = (vt & 0x1fff) + 1;
+    m->vtotal = ((vt >> 16) & 0x1fff) + 1;
+    m->bpp = bpp[(f >> 20) & 7];
+    m->cdclk = (R(s, 0x46000) & 0x7ff) * 500 + 1000;
+    if (((f >> 24) & 7) == 2) {                          /* DisplayPort: velocità del collegamento dalla DPLL, punti da M/N */
+        uint32_t lm = R(s, 0x60040 + 0x1000 * t) & 0xffffff, ln = R(s, 0x60044 + 0x1000 * t) & 0xffffff;
+        m->link = dp_rate[(c1 >> (sel * 6 + 1)) & 7];
+        m->lanes = ((f >> 1) & 7) + 1;
+        m->clock = ln ? (uint64_t)lm * m->link / ln : 0;
+        m->tmds = m->clock;                              /* l'LSPCON in PCON manda l'HDMI a 8 bit: TMDS = punti */
+    } else if (sel > 0 && ((c1 >> (sel * 6 + 5)) & 1)) {   /* HDMI: DPLL1-3 in modo HDMI */
+        uint32_t r1 = R(s, 0x6C040 + (sel - 1) * 8), r2 = R(s, 0x6C044 + (sel - 1) * 8);
+        int p0 = pdiv[(r2 >> 2) & 7], p1 = (r2 & (1u << 7)) ? (r2 >> 8) & 0xff : 1, p2 = kdiv[(r2 >> 5) & 3];
+        uint64_t dco = (uint64_t)(r1 & 0x1ff) * 24000 + (uint64_t)((r1 >> 9) & 0x7fff) * 24000 / 0x8000;
+        m->tmds = p0 && p1 ? dco / ((uint64_t)p0 * p1 * p2 * 5) : 0;
+        m->clock = m->bpp ? (uint64_t)m->tmds * 24 / m->bpp : m->tmds;
+    } else if (sel > 0) {                                /* HDMI su una DPLL in modo DisplayPort: un orologio fisso */
+        m->tmds = dp_rate[(c1 >> (sel * 6 + 1)) & 7] / 2;
+        m->clock = m->bpp ? (uint64_t)m->tmds * 24 / m->bpp : m->tmds;
+    }
+    if (m->clock && m->htotal > 1 && m->vtotal > 1) {
+        m->refresh = (uint64_t)m->clock * 1000000 / ((uint64_t)m->htotal * m->vtotal);
+    }
+}
+
+/* la pipe (= transcoder) accesa verso l'uscita, o -1 */
+static int mode_pipe(HmlIgd *s, int port)
+{
+    for (int t = 0; t < 3; t++) {
+        uint32_t f = R(s, TRANS_DDI_FUNC_CTL(t));
+        if ((f & (1u << 31)) && ((f >> 28) & 7) == (uint32_t)port && (R(s, PIPECONF(t)) & (1u << 31))) {
+            return t;
+        }
+    }
+    return -1;
+}
+
+/* i limiti veri che il monitor finto controlla: false (e il motivo) se sul PC vero lo schermo resterebbe nero o rotto.
+ * CDCLK: su Gen9 la frequenza dei punti di una pipe non può superarlo (i915, intel_pixel_rate_to_cdclk). HDMI diretta
+ * di Skylake/Kaby Lake/Coffee Lake: 300 MHz (HDMI 1.4, i915 intel_hdmi_source_max_tmds_clock); LSPCON in LS: come un
+ * adattatore DP++ di tipo 2, 300 MHz; il monitor finto: 600 MHz (il suo blocco HDMI Forum). DisplayPort 8b/10b: la
+ * banda del collegamento è velocità x corsie x 8 bit. */
+static bool mode_limit(HmlIgd *s, int t, int port, int mode, char *why, size_t n)
+{
+    Sink *k = &s->sink[port];
+    ModeInfo m;
+    mode_read(s, t, port, &m);
+    if (!m.clock) {
+        return true;                                     /* orologio non letto: il monitor non giudica */
+    }
+    if (m.clock > m.cdclk) {
+        snprintf(why, n, "NESSUN SEGNALE: %ux%d a %u kHz con il CDCLK a %u kHz: sul PC vero l'immagine si rompe", m.w, m.h,
+                 m.clock, m.cdclk);
+    } else if (mode == 2 && m.link && m.bpp && (uint64_t)m.clock * m.bpp > (uint64_t)m.link * 8 * m.lanes) {
+        snprintf(why, n, "NESSUN SEGNALE: il collegamento DisplayPort (%u kHz x%d) non basta per %ux%d a %u kHz", m.link,
+                 m.lanes, m.w, m.h, m.clock);
+    } else if (mode < 2 && k->hdmi_only && m.tmds > 300000) {
+        snprintf(why, n, "NESSUN SEGNALE: HDMI a %u kHz, oltre i 300 MHz dell'uscita HDMI 1.4 della scheda", m.tmds);
+    } else if (mode < 2 && k->lspcon && k->lspcon_mode == 0 && m.tmds > 300000) {
+        snprintf(why, n, "NESSUN SEGNALE: HDMI a %u kHz con l'LSPCON in LS (HDMI 1.4, 300 MHz)", m.tmds);
+    } else if (m.tmds > 600000) {
+        snprintf(why, n, "NESSUN SEGNALE: HDMI a %u kHz, oltre i 600 MHz del monitor", m.tmds);
+    } else {
+        return true;
+    }
+    return false;
+}
+
+/* una riga «modo: ...» a ogni cambiamento; il vblank e PIPEDSL seguono il modo acceso */
+static void mode_say(HmlIgd *s, int port)
+{
+    char st[200];
+    int t = port >= 0 && port < NPORTS ? mode_pipe(s, port) : -1;
+    ModeInfo m;
+    if (t < 0) {
+        snprintf(st, sizeof(st), "nessuna pipe accesa verso l'uscita %c", 'A' + port);
+    } else {
+        int o;
+        mode_read(s, t, port, &m);
+        o = snprintf(st, sizeof(st), "pipe %c %dx%d (totale %dx%d), %u kHz, %u.%03u Hz, CDCLK %u kHz", 'A' + t, m.w, m.h,
+                     m.htotal, m.vtotal, m.clock, m.refresh / 1000, m.refresh % 1000, m.cdclk);
+        if (m.link) {
+            snprintf(st + o, sizeof(st) - o, ", DisplayPort %u kHz x%d, %d bit per punto", m.link, m.lanes, m.bpp);
+        } else {
+            snprintf(st + o, sizeof(st) - o, ", HDMI TMDS %u kHz, %d bit per punto", m.tmds, m.bpp);
+        }
+        if (m.refresh >= 20000 && m.refresh <= 125000) {
+            s->frame_ns = (int64_t)NANOSECONDS_PER_SECOND * 1000 / m.refresh;
+            s->mode_vtotal = m.vtotal;
+        }
+    }
+    if (strcmp(st, s->last_mode)) {
+        pstrcpy(s->last_mode, sizeof(s->last_mode), st);
+        SAY("modo %us: %s", s->ticks / 60, st);
+    }
+}
+
 static void vblank_tick(void *opaque)
 {
     HmlIgd *s = opaque;
@@ -2149,6 +2281,9 @@ static void vblank_tick(void *opaque)
             pstrcpy(s->last_state, sizeof(s->last_state), st);
             SAY("stato %us: %s", s->ticks / 60, st);
         }
+        if (s->mon4k) {
+            mode_say(s, s->skl ? skl_hdmi_port : PORT_B);
+        }
     }
     /* ogni 30 s, solo se ce ne sono stati: i cambi di immagine dall'inizio */
     uint32_t flips = s->flip_from[FLIP_MMIO] + s->flip_from[FLIP_CS] + s->flip_from[FLIP_50080];
@@ -2191,7 +2326,7 @@ static void vblank_tick(void *opaque)
                 "riavvii=%u\n", g->str, s->gt_resets);
         g_string_free(g, true);
     }
-    timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 60);
+    timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + s->frame_ns);
 }
 
 static const char *const modes[] = { "HDMI", "DVI", "DisplayPort", "DisplayPort MST", "FDI", "?", "?", "?" };
@@ -2270,6 +2405,9 @@ static int monitor_source(HmlIgd *s, int port, char *why, size_t n)
         if (!(R(s, PLANE_CTL(t)) & (1u << 31))) {
             snprintf(why, n, "segnale ok (%s%s), ma il piano della pipe %c è spento", modes[mode],
                      k->lspcon ? (k->lspcon_mode ? " via LSPCON PCON" : " via LSPCON LS") : "", 'A' + t);
+            return -1;
+        }
+        if (s->mon4k && !mode_limit(s, t, port, mode, why, n)) {
             return -1;
         }
         snprintf(why, n, "IMMAGINE: uscita %c, %s%s, pipe %c", 'A' + port, modes[mode],
@@ -2389,8 +2527,13 @@ static bool gfx_update(void *opaque)
     if (hash != s->last_hash) {
         s->last_hash = hash;
         s->img_changes++;
-        SAY("monitor: contenuto %dx%d da %#x (tiling %d): %u%% di punti accesi, cambiato %u volte", w, h, surf, tiling,
-            (unsigned)(lit * 100 / ((uint64_t)((w + 3) / 4) * ((h + 3) / 4))), s->img_changes);
+        uint64_t cells = (uint64_t)((w + 3) / 4) * ((h + 3) / 4);
+        char pm[32] = "";
+        if (s->mon4k) {                                     /* a 3840x2160 una console di testo sta sotto l'1% */
+            snprintf(pm, sizeof(pm), " (%u per mille)", (unsigned)(lit * 1000 / cells));
+        }
+        SAY("monitor: contenuto %dx%d da %#x (tiling %d): %u%% di punti accesi%s, cambiato %u volte", w, h, surf, tiling,
+            (unsigned)(lit * 100 / cells), pm, s->img_changes);
     }
     qemu_console_update_full(s->con);
     return true;
@@ -2487,6 +2630,67 @@ static bool build_opregion(HmlIgd *s, Error **errp)
     return true;
 }
 
+/* monitor-4k=on: un monitor HDMI 2.0 da 3840x2160. Modo preferito 3840x2160 a 60 Hz (594 MHz, CTA-861 VIC 97), poi a
+ * 30 Hz (297 MHz, VIC 95, anche come VIC HDMI 1) e 1920x1080 a 60 Hz. Estensione CTA-861 con il blocco HDMI (LLC, 340
+ * MHz) e il blocco HDMI Forum (600 MHz, SCDC): come un monitor 4K vero, senza audio in più (lo stesso 0x70 di sempre). */
+static void edid_dtd(uint8_t *d, uint32_t khz, int ha, int hb, int hf, int hsw, int va, int vb, int vf, int vsw)
+{
+    d[0] = (khz / 10) & 0xff; d[1] = (khz / 10) >> 8;
+    d[2] = ha & 0xff; d[3] = hb & 0xff; d[4] = ((ha >> 8) << 4) | (hb >> 8);
+    d[5] = va & 0xff; d[6] = vb & 0xff; d[7] = ((va >> 8) << 4) | (vb >> 8);
+    d[8] = hf & 0xff; d[9] = hsw & 0xff; d[10] = ((vf & 0xf) << 4) | (vsw & 0xf);
+    d[11] = ((hf >> 8) << 6) | ((hsw >> 8) << 4) | ((vf >> 4) << 2) | (vsw >> 4);
+    d[12] = 600 & 0xff; d[13] = 340 & 0xff; d[14] = ((600 >> 8) << 4) | (340 >> 8);   /* 600 x 340 mm */
+    d[15] = 0; d[16] = 0;
+    d[17] = 0x1E;                                        /* digitale separato, sincronismi positivi */
+}
+
+static void edid_sum(uint8_t *b)
+{
+    uint8_t sum = 0;
+    for (int i = 0; i < 127; i++) {
+        sum += b[i];
+    }
+    b[127] = -sum;
+}
+
+static void build_edid_4k(uint8_t *e)
+{
+    static const uint8_t head[35] = {
+        0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00,
+        0x21, 0xAC, 0x34, 0x4B, 0x01, 0x00, 0x00, 0x00,  /* «HML», prodotto 0x4B34, numero 1 */
+        0x01, 36, 0x01, 0x04,                            /* settimana 1 del 2026, EDID 1.4 */
+        0xA2, 60, 34, 120, 0x0A,                         /* digitale 8 bit HDMI-a, 60x34 cm, gamma 2,2, RGB e YCbCr */
+        0xEE, 0x91, 0xA3, 0x54, 0x4C, 0x99, 0x26, 0x0F, 0x50, 0x54,     /* colori sRGB */
+    };
+    static const uint8_t std[19] = {
+        0x21, 0x08, 0x00,                                /* 640x480, 800x600, 1024x768 a 60 Hz */
+        0xD1, 0xC0, 0x81, 0xC0, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    };
+    static const uint8_t range[18] = { 0, 0, 0, 0xFD, 0, 24, 75, 15, 160, 60, 0x01, 0x0A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20 };
+    static const uint8_t name[18] = { 0, 0, 0, 0xFC, 0, 'H', 'M', 'L', ' ', '4', 'K', '\n', 0x20, 0x20, 0x20, 0x20, 0x20, 0x20 };
+    static const uint8_t blocks[] = {
+        0x44, 97, 95, 16, 4,                             /* modi CTA: 2160p60, 2160p30, 1080p60, 720p60 */
+        0x6B, 0x03, 0x0C, 0x00, 0x10, 0x00, 0x00, 68,    /* HDMI (LLC): indirizzo 1.0.0.0, 340 MHz */
+        0x20, 0x00, 0x20, 0x01,                          /*   con un modo HDMI: VIC HDMI 1 = 2160p30 */
+        0x67, 0xD8, 0x5D, 0xC4, 0x01, 120, 0x80, 0x00,   /* HDMI Forum: versione 1, 600 MHz, SCDC */
+    };
+    uint8_t *c = e + 128;
+    memset(e, 0, 256);
+    memcpy(e, head, sizeof(head));
+    memcpy(e + 35, std, sizeof(std));
+    edid_dtd(e + 54, 594000, 3840, 560, 176, 88, 2160, 90, 8, 10);
+    edid_dtd(e + 72, 148500, 1920, 280, 88, 44, 1080, 45, 4, 5);
+    memcpy(e + 90, range, sizeof(range));                /* 24-75 Hz, 15-160 kHz, fino a 600 MHz */
+    memcpy(e + 108, name, sizeof(name));
+    e[126] = 1;
+    edid_sum(e);
+    c[0] = 0x02; c[1] = 0x03; c[2] = 4 + sizeof(blocks); c[3] = 0x70;
+    memcpy(c + 4, blocks, sizeof(blocks));
+    edid_dtd(c + c[2], 297000, 3840, 560, 176, 88, 2160, 90, 8, 10);
+    edid_sum(c);
+}
+
 static void build_edid(HmlIgd *s)
 {
     qemu_edid_info info = {
@@ -2504,6 +2708,10 @@ static void build_edid(HmlIgd *s)
     }
     if (s->kbl) {                                        /* il pannello interno: un blocco solo, senza la parte HDMI */
         hml_kbl_edid(s->edid);
+        return;
+    }
+    if (s->mon4k) {
+        build_edid_4k(s->edid);
         return;
     }
     qemu_edid_generate(s->edid, 128, &info);
@@ -2540,6 +2748,7 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     }
     skl_model = s->skl;
     kbl_model = s->kbl;
+    mon4k_model = s->mon4k;
     s->xres = s->xres != RES_AUTO ? s->xres : s->kbl ? HML_KBL_HACTIVE : 1920;
     s->yres = s->yres != RES_AUTO ? s->yres : s->kbl ? HML_KBL_VACTIVE : 1080;
     if (s->stolen_mb != 64 && !(s->kbl && s->stolen_mb == 32)) {
@@ -2555,6 +2764,10 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     if (s->kbl && !(s->edid_file && *s->edid_file) && (s->xres != HML_KBL_HACTIVE || s->yres != HML_KBL_VACTIVE)) {
         error_setg(errp, "hml-igd: con modello=kbl il pannello è %dx%d: per un altro servono edid= e vbt=",
                    HML_KBL_HACTIVE, HML_KBL_VACTIVE);
+        return;
+    }
+    if (s->mon4k && s->kbl) {
+        error_setg(errp, "hml-igd: monitor-4k vale per cfl e skl (con kbl il monitor è il pannello interno)");
         return;
     }
     if (s->skl && s->monitor_port && s->monitor_port[0]) {
@@ -2633,7 +2846,8 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     for (int e = 0; e < NENGINES; e++) {
         s->eng[e].csb_wp = CSB_ENTRIES - 1;
     }
-    timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 60);
+    s->frame_ns = NANOSECONDS_PER_SECOND / 60;
+    timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + s->frame_ns);
     if (s->kbl) {
         SAY("8086:%04X pronta (HD 620, Kaby Lake): monitor sull'uscita A, pannello interno eDP, %u MB di memoria riservata",
             HML_KBL_DEVICE_ID, s->stolen_mb);
@@ -2673,6 +2887,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_UINT32("xres", HmlIgd, xres, RES_AUTO),                 /* 1920x1080; con modello=kbl 1920x1280 */
     DEFINE_PROP_UINT32("yres", HmlIgd, yres, RES_AUTO),
     DEFINE_PROP_UINT32("stolen", HmlIgd, stolen_mb, 64),               /* MB di memoria riservata: 32 solo con modello=kbl */
+    DEFINE_PROP_BOOL("monitor-4k", HmlIgd, mon4k, false),             /* monitor HDMI 2.0 3840x2160 (60 e 30 Hz) */
     DEFINE_PROP_BOOL("debug", HmlIgd, debug, false),
     DEFINE_PROP_BOOL("lspcon-locked", HmlIgd, lspcon_locked, false),
     DEFINE_PROP_BOOL("trace", HmlIgd, trace, false),

@@ -82,6 +82,11 @@ on:
         description: "Processore per macOS al posto di quello scelto da «processore», scritto come per QEMU -cpu (per esempio Haswell-noTSX-IBRS,kvm=on,+invtsc oppure host,kvm=on,+invtsc,model=94); vuoto = quello predefinito"
         type: string
         default: ""
+      monitor:
+        description: "Monitor finto (cfl e skl): 1920x1080 come sempre, oppure 4k = HDMI 2.0 da 3840x2160 a 60 e 30 Hz (monitor-4k=on: il simulatore dice il modo acceso, orologio, CDCLK e collegamento, e controlla i limiti)"
+        type: choice
+        options: ["1920x1080", "4k"]
+        default: "1920x1080"
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
         type: string
@@ -114,6 +119,7 @@ jobs:
       RETE: ${{ github.event.inputs.rete == 'true' && '1' || '0' }}
       METAL: ${{ github.event.inputs.metal || 'no' }}
       PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
+      MONITOR: ${{ github.event.inputs.monitor || '1920x1080' }}
       # cache-dylib di hao (github.com/lythka/hao, MIT): commit e impronte fissati, come in prova-metal-intel
       HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
       HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
@@ -127,6 +133,7 @@ jobs:
           CPU_A_MANO: ${{ github.event.inputs.cpu_qemu }}
         run: |
           [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          [ "$MONITOR" != 4k ] || [ "$MODELLO" != kbl ] || { echo "::error::monitor=4k vale per cfl e skl."; exit 1; }
           [ "$MEMORIA" = 64 ] || [ "$MODELLO $PIATTAFORMA" = "kbl 59160000" ] || { echo "::error::memoria=$MEMORIA vale solo con modello=kbl e la piattaforma 59160000."; exit 1; }
           echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
           if grep -q AuthenticAMD /proc/cpuinfo; then qui=amd; else qui=intel; fi
@@ -146,7 +153,7 @@ jobs:
           fi
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f monitor="$MONITOR" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
@@ -398,6 +405,8 @@ jobs:
             kbl) IGD="monitor=A,stolen=${MEMORIA%%-*}" ;;
             *) IGD="vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON" ;;
           esac
+          [ "$MONITOR" != 4k ] || IGD="$IGD,monitor-4k=on"
+          echo "monitor finto: $MONITOR"
           ( sleep 60; while true; do
               echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; $(sudo grep -a 'monitor:' /work/igd.log 2>/dev/null | grep -v contenuto | tail -1 | cut -c10-); $(sudo grep -a 'monitor: contenuto' /work/igd.log 2>/dev/null | tail -1 | cut -c19-)"
               echo "screendump /work/igd.ppm igd" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
@@ -474,6 +483,11 @@ jobs:
           fi
           echo "== motore 3D: lavoro fatto e messaggi"; grep -a "hml-igd: gt: \|hml-igd: gt lavori" igd.log | awk '!s[$0]++' | head -60 || true
           echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
+          if [ "$MONITOR" = 4k ]; then
+            echo "== monitor 4K: modo acceso, a ogni cambiamento (misure, orologio, CDCLK, collegamento)"; grep -a "hml-igd: modo" igd.log | head -60 || true
+            echo "== monitor 4K: kernel (modi, orologi, collegamento, memoria per lo schermo)"
+            grep -aiE "3840|2160|pixel ?clock|pixelclock|link ?rate|HBR|cdclk|dotclock|timing|fbmem|stolen|unifiedmem|VRAM" serial.log | awk '!s[$0]++' | cut -c1-260 | head -80 || true
+          fi
           if [ -f rete.pcap ]; then
             echo "== rete: traffico (solo numeri)"; sudo python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/conta-rete.py" rete.pcap || true
             echo "== rete: kernel"; grep -aiE "AnathemaGbE|IONetworking|Ethernet|en0|link (up|down)|sandbox_check_network" serial.log | awk '!s[$0]++' | head -40
