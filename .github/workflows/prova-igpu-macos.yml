@@ -69,9 +69,9 @@ on:
         options: ["no", schermo, gt, tutto]
         default: "no"
       metal:
-        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255); si-con-fix65 = si senza togliere le variabili CA_ (toglie solo fix39); si-ca = si che tiene le sole variabili CA_ scritte in argomenti come hml_ca=NOME,NOME (per esempio hml_ca=DIRTY_REGIONS; tutte, nessuna), con hml_comp=1 la traccia della composizione, con hml_roi=1 l'analisi del crash in QuartzCore (2: anche chi scrive i campi del contesto), con hml_cap=1 le capacità chieste al dispositivo, con hml_finta=sel/arg/valore risposte finte e con hml_identita=MODELLO:BOARD-ID un Mac finto per WindowServer, solo per le prove (questi pezzi non vanno negli argomenti di avvio); si-sw = si-ca con in più l'analisi di chi sceglie il disegno dello schermo in software (SkyLight, CoreDisplay, QuartzCore: metal-sw.py)"
+        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255); si-con-fix65 = si senza togliere le variabili CA_ (toglie solo fix39); si-ca = si che tiene le sole variabili CA_ scritte in argomenti come hml_ca=NOME,NOME (per esempio hml_ca=DIRTY_REGIONS; tutte, nessuna), con hml_comp=1 la traccia della composizione, con hml_roi=1 l'analisi del crash in QuartzCore (2: anche chi scrive i campi del contesto), con hml_cap=1 le capacità chieste al dispositivo, con hml_finta=sel/arg/valore risposte finte e con hml_identita=MODELLO:BOARD-ID un Mac finto per WindowServer, solo per le prove (questi pezzi non vanno negli argomenti di avvio); si-sw = si-ca con in più l'analisi di chi sceglie il disegno dello schermo in software (SkyLight, CoreDisplay, QuartzCore: metal-sw.py); si-iop = si-sw con hml_pref=1 che toglie dalla cache di macOS 27 anche fix40, così IOPresentment può accendersi (metal-iop.py)"
         type: choice
-        options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale", "si-compilatore-interno", "si-servizio", "si-con-fix65", "si-ca", "si-sw"]
+        options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale", "si-compilatore-interno", "si-servizio", "si-con-fix65", "si-ca", "si-sw", "si-iop"]
         default: "no"
       processore:
         description: "Macchina di GitHub: amd (macOS con un EPYC, come finora), intel (macchina Intel, macOS con un Haswell simulato, stepping 3: parte, 23/12), intel-host (macchina Intel, processore così com'è: -cpu host, macOS si ferma subito dopo il bootloader), qualsiasi (prende quella che arriva)"
@@ -235,6 +235,12 @@ jobs:
           # si-sw: come si-ca (stessi pezzi hml_*), più l'analisi di chi sceglie il disegno in software (metal-sw.py)
           # hml_cd=K=V,K=V scrive chiavi in com.apple.CoreDisplay.plist, hml_pref=1 traccia le preferenze lette e lo stato di
           # CoreDisplay (solo prove); il resto come si-ca
+          # si-iop: come si-sw con hml_pref=1, ma senza fix40 (fix39 la toglie già si-sw): metal-iop.py, più sotto
+          if [ "$METAL" = si-iop ]; then
+            METAL=si-sw; echo "HML_IOP=1" >> "$GITHUB_ENV"
+            case " $ARGOMENTI " in *" hml_pref="*) ;; *) ARGOMENTI="${ARGOMENTI:+$ARGOMENTI }hml_pref=1" ;; esac
+            echo "si-iop: come si-sw, in più toglie fix40 (CoreDisplay::UseIOPresentment)"
+          fi
           if [ "$METAL" = si-sw ]; then
             METAL=si-ca; resto=; cd=; pref=0
             for a in $ARGOMENTI; do
@@ -306,6 +312,10 @@ jobs:
               --radice /work/metal/radice $fix39 $fix65 --inserisci /usr/lib/HMLMetalAdattatore.dylib \
               --ambiente HML_METAL_TRACCIA=$([ "$METAL" = diagnosi ] && echo 2 || echo 1) \
               $([ "$METAL" = diagnosi ] && echo "--stderr-console --ambiente OS_ACTIVITY_DT_MODE=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1 --xpc-ambiente /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib") $altro
+            # si-iop: via fix40 dalla cache x86_64 nel disco, prima delle analisi qui sotto (se non riesce la prova si ferma)
+            if [ "${HML_IOP:-0}" = 1 ]; then
+              sudo python3 -I tools/ricerca-igpu/metal-iop.py --am /work/metal/anathema-media --img /work/usb.raw
+            fi
             # si-ca con hml_roi=1: la funzione di QuartzCore in cui cade WindowServer, dalla cache x86_64 di macOS 27
             # del disco (solo nomi e numeri; la cache resta nella macchina e si cancella); hml_roi=2: anche chi scrive i
             # campi del contesto vicini al puntatore nullo e i selettori di CA::OGL::MetalContext (metal-roi.py --campi)
