@@ -68,8 +68,13 @@ rm -rf "$R/radice"; mkdir -p "$E" "$R/radice/usr/lib"
 for b in "$DRV.bundle" AppleIntelGraphicsShared.bundle; do
 	cp -a "$R/tahoe/system/System/Library/Extensions/$b" "$E/"
 done
-# il plugin del compilatore degli shader è solo x86_64h: in macOS 27 non risulta caricato
-"$REPO/tools/ricerca-igpu/metal-plugin-generico.sh" "$E/AppleIntelGraphicsShared.bundle" "$M27AOT"
+# il plugin del compilatore degli shader è solo x86_64h: in macOS 27 sulla macchina virtuale AMD non risulta caricato.
+# HML_PLUGIN_ORIGINALE=1 lo lascia com'è in Tahoe (per provarlo su un processore Intel)
+if [ "${HML_PLUGIN_ORIGINALE:-0}" = 1 ]; then
+	echo "  plugin del compilatore: originale (x86_64h), nessuna correzione"
+else
+	"$REPO/tools/ricerca-igpu/metal-plugin-generico.sh" "$E/AppleIntelGraphicsShared.bundle" "$M27AOT"
+fi
 install -m 755 "$R/$DRV.dylib" "$E/$DRV.bundle/Contents/MacOS/$DRV"
 # la firma del pacchetto copre l'eseguibile di Tahoe, che qui non c'è più: si toglie, l'eseguibile nuovo è firmato
 # ad hoc da solo (come fanno gli strumenti di Anathema per i programmi ricompilati)
