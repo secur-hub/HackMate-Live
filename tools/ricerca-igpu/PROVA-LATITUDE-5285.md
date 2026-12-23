@@ -33,7 +33,7 @@ Se esce `01`, guardare nel BIOS se c'è una voce sulla memoria video (di solito 
 ### Il primo Latitude letto (23/12/2026, BIOS 1.16.0)
 
 È `01`: **32 MB**. La correzione c'è ma **non è ancora stata provata con macOS**: con `HML_MEMORIA=19,9` `chiavetta-intel.sh`
-fa chiedere al driver 29 MB invece di 35 (`memoria-kbl.py`, valori di WhateverGreen e Dortania per questi PC). La guida della
+fa chiedere al driver 20 MB invece di 35 (`memoria-kbl.py`, valori di WhateverGreen e Dortania per questi PC). La guida della
 live non la usa ancora: finché non è provata nel simulatore, su questo portatile non si installa macOS 27 con i driver Intel.
 
 Altri dati letti: SATA già in AHCI, Secure Boot spento; pannello Sharp LQ123N1 a 168,48 MHz, 2 corsie a 2,7 Gbit/s, luce al 50%.
