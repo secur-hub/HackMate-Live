@@ -34,9 +34,9 @@ jobs:
           sudo chmod 666 /dev/kvm
           prova() { bash tools/prova-menu-opencore/avvia.sh "$1" "$2" "$3" "$PWD/lavoro" > "lavoro/$1-$2.txt" 2>&1 || echo "errore $?" >> "lavoro/$1-$2.txt"; }
           prova chiavetta 1920 1280 & prova testo 1920 1280 & wait
-          prova standard 1920 1280 & prova chiavetta 1280 800 & wait
+          prova standard 1920 1280 & prova sicuro 1920 1280 & wait
           for f in lavoro/*.txt; do echo "=== $f"; cat "$f"; done
-          for f in lavoro/esito/*/opencore-*.txt; do echo "=== $f"; tail -n 60 "$f" | cut -c1-200; done
+          for f in lavoro/esito/*/opencore-*.txt; do [ -e "$f" ] || continue; echo "=== $f"; tr -d "\000" < "$f" | grep -E "Requested resolution|Set screen|Showing menu|Changed resolution" | cut -c1-200; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
