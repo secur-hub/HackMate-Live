@@ -659,11 +659,35 @@ class Inventario:
         self.contorno()
         self.disco27()
         self.riassunto()
-        for f in (self.nomi_pezzi, self.plugin_video, self.chi_cerca):
+        for f in (self.kext_me, self.nomi_pezzi, self.plugin_video, self.chi_cerca):
             try:
                 f()
             except Exception as e:  # noqa: BLE001
                 say(f"  sezione non riuscita: {type(e).__name__}: {str(e)[:300]}")
+
+    def kext_me(self):
+        """I servizi del kernel che VAME apre per nome (AppleIntelMEClientController, AppleIntelMEVA): chi li dà."""
+        say("\n== 13. Kext della ME Intel (li cerca VAME) e altri kext Intel non grafici: Tahoe e macOS 27")
+        rx = re.compile(r"ME|HECI|PAVP|HDCP|Intel", re.I)
+        ext = self.tsys / "System/Library/Extensions"
+        for k in sorted(x for x in ext.iterdir() if x.name.endswith(".kext") and rx.search(x.name)
+                        and "Graphics" not in x.name):
+            info = {}
+            pl = k / "Contents/Info.plist"
+            try:
+                info = plistlib.loads(pl.read_bytes()) if pl.is_file() else {}
+            except Exception:  # noqa: BLE001
+                pass
+            exe = info.get("CFBundleExecutable")
+            f = self.file_tahoe(f"/System/Library/Extensions/{k.name}/Contents/MacOS/{exe}") if exe else None
+            classi = sorted({f"{v.get('IOClass')}<{v.get('IOProviderClass')}" + (f" {v.get('IOPCIMatch') or v.get('IOPCIPrimaryMatch') or v.get('IONameMatch') or ''}")
+                             for v in (info.get("IOKitPersonalities") or {}).values() if isinstance(v, dict)})
+            say(f"  [Tahoe] {k.name}: eseguibile " + (", ".join(archs(f.read_bytes())) if f else "assente")
+                + ("; " + "; ".join(str(c) for c in classi[:6]) if classi else ""))
+        if self.disco.ok:
+            nomi = [n for n in (self.disco.ls("/System/Library/Extensions") or []) if n.endswith(".kext") and rx.search(n)
+                    and "Graphics" not in n]
+            say(f"  [27] kext con ME/HECI/Intel nel nome: {len(nomi)}: " + ", ".join(sorted(nomi)))
 
     def testo_cache(self, c, p):
         img = c.c.image(c.trova(p))
