@@ -85,7 +85,7 @@ typedef struct Last {
 struct HmlAmd {
     PCIDevice parent_obj;
     MemoryRegion vram, doorbell, mmio, io;
-    uint32_t vram_mb, mmio_kb, memsize_mb, log_max, subsys_vendor, subsys_id, revision;
+    uint32_t vram_mb, mmio_kb, memsize_mb, log_max, subsys_vendor, subsys_id, revision, rom_kb;
     bool bar64;
 
     uint32_t *regs;             /* valori del BAR5 */
@@ -643,7 +643,9 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
             g_error_free(err);
             return;
         }
-        s->rom_size = pow2ceil(MAX(len, 2048));
+        /* almeno rom-kb (256 KB): con 128 KB o meno IOPCIFamily mette la ROM a 0xA0000, dove in QEMU risponde la
+         * memoria della VGA standard e il driver non la legge mai (run 51270804272) */
+        s->rom_size = pow2ceil(MAX(len, (gsize)s->rom_kb * KiB));
         s->rom = g_malloc0(s->rom_size);
         memcpy(s->rom, buf, len);
         g_free(buf);
@@ -695,7 +697,8 @@ static const Property hml_amd_properties[] = {
     DEFINE_PROP_UINT32("sub-id", HmlAmd, subsys_id, 0xE438),         /* Nitro+ RX 6800 XT */
     DEFINE_PROP_UINT32("revisione", HmlAmd, revision, 0xC1),         /* RX 6800 XT (la 6900 XT è C0, la 6800 C3) */
     DEFINE_PROP_BOOL("bar64", HmlAmd, bar64, true),
-    DEFINE_PROP_STRING("vbios", HmlAmd, vbios_file),                 /* ROM d'espansione con le letture registrate */
+    DEFINE_PROP_STRING("vbios", HmlAmd, vbios_file),
+    DEFINE_PROP_UINT32("rom-kb", HmlAmd, rom_kb, 256),                /* grandezza minima del BAR della ROM */                 /* ROM d'espansione con le letture registrate */
 };
 
 static const VMStateDescription vmstate_hml_amd = {
