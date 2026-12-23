@@ -67,13 +67,14 @@ jobs:
       - name: Pacchetti
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq busybox-static cpio kmod gcc libc6-dev linux-libc-dev python3-venv zstd clang lld >/dev/null
+          sudo apt-get install -y -qq busybox-static cpio kmod gcc libc6-dev linux-libc-dev python3-venv zstd >/dev/null
 
-      # la correzione del driver dello schermo KBL per 32 MB, su driver finti scritti da noi (niente di Apple)
+      # la correzione del driver dello schermo KBL per 32 MB, su driver finti scritti da noi (niente di Apple) e con lo
+      # stesso Alpine e gli stessi pacchetti di chiavetta-intel.sh
       - name: Memoria del driver KBL (memoria-kbl.py)
         run: |
-          python3 -m venv "$W/venv" && "$W/venv/bin/pip" install -q capstone==5.0.7
-          "$W/venv/bin/python" tools/ricerca-igpu/prova-memoria-kbl/prova.py
+          sudo docker run --rm -v "$PWD/tools/ricerca-igpu:/ricerca:ro" alpine:3.25 sh -c \
+            'apk add -q --no-cache python3 py3-capstone clang lld >/dev/null && python3 -B /ricerca/prova-memoria-kbl/prova.py'
 
       - name: QEMU di riferimento, dalla cache
         id: cache
