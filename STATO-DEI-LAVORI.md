@@ -1129,6 +1129,11 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
   - nel BIOS va messo AHCI.
   - Consiglio: oggi meglio Tahoe con HackMate.
   - 22/12: per Anathema è il candidato migliore per i driver Intel e Metal (proprio Kaby Lake); compiti in § 5.3, per B.
+  - 23/12 (B, riletti i registri della notte): la **scrittura della chiavetta interrotta alle 01:38:30** è stata fermata dalla
+    live, che ha spento il controllo completo perché non vedeva più il riquadro dei comandi. Nessun errore di scrittura o di
+    disco nei messaggi del kernel letti alle 01:40. Entro le 01:44 però lo **scambio sulla stessa presa** c'è: ricevitore della
+    tastiera inserito e tolto dopo 6 s, chiavetta reinserita 3 s dopo (da sdb a sdc). Quindi la presa unica spiega la chiavetta
+    sparita e il menu corto di OpenCore; per il riquadro sparito è solo un'ipotesi. L'hub lento non c'era ancora (dalle 09:13).
 - **AMD Ryzen 5950X + RX 6800 XT:**
   - su HackMate con Tahoe va bene (Navi21 0x73BF è supportata);
   - per macOS 27 non ci sono driver AMD;
