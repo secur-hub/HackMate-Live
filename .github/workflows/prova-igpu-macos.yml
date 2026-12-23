@@ -218,7 +218,7 @@ jobs:
           # si-servizio: MTLCompilerService è un programma di piattaforma e la politica di dyld di Anathema
           # (AnathemaAMFI) gli toglie le variabili DYLD_; con anx_dyld_flags=255 le hanno tutti i programmi
           if [ "$METAL" = si-servizio ]; then echo "ARGOMENTI=${ARGOMENTI:+$ARGOMENTI }anx_dyld_flags=255" >> "$GITHUB_ENV"; fi
-          # si-ca: hml_ca=..., hml_comp=1, hml_roi=1|2, hml_cap=1, hml_finta=sel/arg/valore,..., hml_identita=MODELLO:BOARD-ID si leggono dagli argomenti
+          # si-ca: hml_ca=..., hml_comp=1, hml_roi=1|2|3, hml_cap=1, hml_bd=1|2|3, hml_bd_altre=PREFISSO,..., hml_finta=sel/arg/valore,..., hml_identita=MODELLO:BOARD-ID si leggono dagli argomenti
           # (così passano anche nel rilancio su un'altra macchina) e si tolgono da quelli di avvio
           # si-sw: come si-ca (stessi pezzi hml_*), più l'analisi di chi sceglie il disegno in software (metal-sw.py)
           # hml_cd=K=V,K=V scrive chiavi in com.apple.CoreDisplay.plist, hml_pref=1 traccia le preferenze lette, l'acceleratore
@@ -234,12 +234,12 @@ jobs:
             echo "si-sw: chiavi di CoreDisplay (solo prove): ${cd:-nessuna}; preferenze e stato di CoreDisplay: $pref"
           fi
           if [ "$METAL" = si-ca ]; then
-            resto=; ca=nessuna; comp=0; roi=0; cap=0; finta=; identita=
+            resto=; ca=nessuna; comp=0; roi=0; cap=0; finta=; identita=; bd=0; bd_altre=
             for a in $ARGOMENTI; do
-              case "$a" in hml_ca=*) ca=${a#hml_ca=} ;; hml_comp=*) comp=${a#hml_comp=} ;; hml_roi=*) roi=${a#hml_roi=} ;; hml_cap=*) cap=${a#hml_cap=} ;; hml_finta=*) finta=${a#hml_finta=} ;; hml_identita=*) identita=${a#hml_identita=} ;; *) resto="${resto:+$resto }$a" ;; esac
+              case "$a" in hml_ca=*) ca=${a#hml_ca=} ;; hml_comp=*) comp=${a#hml_comp=} ;; hml_roi=*) roi=${a#hml_roi=} ;; hml_cap=*) cap=${a#hml_cap=} ;; hml_finta=*) finta=${a#hml_finta=} ;; hml_identita=*) identita=${a#hml_identita=} ;; hml_bd=*) bd=${a#hml_bd=} ;; hml_bd_altre=*) bd_altre=${a#hml_bd_altre=} ;; *) resto="${resto:+$resto }$a" ;; esac
             done
-            { echo "ARGOMENTI=$resto"; echo "HML_CA=$ca"; echo "HML_COMP=$comp"; echo "HML_ROI=$roi"; echo "HML_CAP=$cap"; echo "HML_FINTA=$finta"; echo "HML_IDENTITA=$identita"; } >> "$GITHUB_ENV"
-            echo "si-ca: variabili CA_ tenute: $ca; traccia della composizione: $comp; analisi del crash: $roi; capacità chieste al dispositivo: $cap; risposte finte (solo prove): ${finta:-nessuna}; identità finta (solo prove): ${identita:-nessuna}; argomenti di avvio in più: ${resto:-nessuno}"
+            { echo "ARGOMENTI=$resto"; echo "HML_CA=$ca"; echo "HML_COMP=$comp"; echo "HML_ROI=$roi"; echo "HML_CAP=$cap"; echo "HML_FINTA=$finta"; echo "HML_IDENTITA=$identita"; echo "HML_BD=$bd"; echo "HML_BD_ALTRE=$bd_altre"; } >> "$GITHUB_ENV"
+            echo "si-ca: variabili CA_ tenute: $ca; traccia della composizione: $comp; analisi del crash: $roi; capacità chieste al dispositivo: $cap; risposte finte (solo prove): ${finta:-nessuna}; identità finta (solo prove): ${identita:-nessuna}; punti di arresto sui backdrop (hml_bd, solo prove): $bd ${bd_altre}; argomenti di avvio in più: ${resto:-nessuno}"
           fi
           df -h /work | tail -1
 
@@ -286,7 +286,9 @@ jobs:
                 [ -z "$HML_IDENTITA" ] || altro="$altro --ambiente HML_METAL_IDENTITA=$HML_IDENTITA"
                 # si-sw: preferenze e stato di CoreDisplay, chiavi di CoreDisplay scritte a mano (solo prove)
                 [ "${HML_PREF:-0}" = 0 ] || altro="$altro --ambiente HML_METAL_PREF=$HML_PREF"
-                for kv in ${HML_CD//,/ }; do altro="$altro --coredisplay $kv"; done ;;
+                for kv in ${HML_CD//,/ }; do altro="$altro --coredisplay $kv"; done
+                [ "${HML_BD:-0}" = 0 ] || altro="$altro --ambiente HML_METAL_BACKDROP=$HML_BD"
+                [ -z "$HML_BD_ALTRE" ] || altro="$altro --ambiente HML_METAL_BACKDROP_ALTRE=$HML_BD_ALTRE" ;;
               si-compilatore-interno) altro="--ambiente HML_METAL_SONDA=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1" ;;
               si-servizio) altro="--ambiente HML_METAL_SONDA=1 --xpc-ambiente $XS/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib --xpc-ambiente $XS/Info.plist:HML_METAL_TRACCIA=1 --xpc-ambiente $XS/Info.plist:HML_XPC_INFOPLIST=1 --xpc-lanciatore $XS/MacOS/MTLCompilerService:/work/metal/HMLLanciatoreCompilatore" ;;
             esac
@@ -428,6 +430,11 @@ jobs:
                 echo "== Metal: capacità chieste al dispositivo (metodo, argomenti, risposta, chiamante; respondsToSelector:)"
                 # (la console del simulatore cambia le lettere accentate: «capacità» arriva come «capacitC »)
                 grep -a "HMLMetal\[WindowServer\]: traccia capacit" serial.log | cut -c1-460 | head -1800 || true
+              fi
+              if [ "${HML_BD:-0}" != 0 ]; then
+                echo "== Metal: punti di arresto sui backdrop in QuartzCore (hml_bd: conteggio +0x218, tabella +0x248, bit +0x56b)"
+                grep -a "HMLMetal\[WindowServer\]: traccia bd" serial.log | cut -c1-460 | head -900 || true
+                grep -aiE "CODE SIGNING|cs_invalid|invalid page|SIGTRAP" serial.log | awk '!s[$0]++' | cut -c1-300 | head -20 || true
               fi
               echo "== Metal: registri del processore quando un programma cade (m27aot, stderr)"
               grep -aE "m27aot\[[A-Za-z]+\]: signal|^  (in |rax |r8 |mach_thread|thread stack|fault frame|rsp\+|\[r[a-z0-9]+ |arm lr|crash_info)" serial.log | awk '!s[$0]++' | cut -c1-300 | head -80 || true

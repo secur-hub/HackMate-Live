@@ -2587,6 +2587,8 @@ static void riassunto_pipeline(int sempre)
 }
 
 static void pf_ogni_secondo(void); /* preferenze.c */
+#include "backdrop.c" /* metal=si-ca con hml_bd: punti di arresto in QuartzCore sui campi dei backdrop (A17) */
+
 static void *filo_traccia(void *x)
 {
 	(void)x;
@@ -2599,6 +2601,7 @@ static void *filo_traccia(void *x)
 		sleep(1);
 		secondi++;
 		pf_ogni_secondo();
+		bd_ogni_secondo();
 		if (secondi < 180 || secondi % 10 == 0) {
 			if (capacita)
 				cp_cerca();
@@ -2988,6 +2991,8 @@ __attribute__((constructor)) static void avvio(void)
 	const char *ca = getenv("HML_METAL_CAPACITA");
 	capacita = traccia && ca && ca[0] == '1';
 	pf_leggi_ambiente();
+	if (traccia)
+		bd_leggi_ambiente();
 	if (capacita) {
 		leggi_finte(getenv("HML_METAL_FINTA"));
 		id_leggi(getenv("HML_METAL_IDENTITA"));
