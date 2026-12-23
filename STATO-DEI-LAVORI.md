@@ -327,6 +327,9 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
 | `51214765503` (A2, ramo di D, `traccia=gt`) | `metal=si` | WindowServer vivo, **nessun crash** (solo `mds`); il motore 3D riceve **12 lavori rcs (516 comandi dell'anello) e 7 bcs (122) nei primi 2-3 minuti, poi più niente** fino alla fine; schermo 0%, 3 cambi |
 | `51214793271` (A2, ramo di D, `traccia=gt`) | `si-con-fix39` (toglie solo fix65) | identica a `si`: rcs 12/516, bcs 6/122, poi fermo; nessun crash di WindowServer; schermo 0%, 3 cambi |
 | `51214779935` (A2, ramo di D, `traccia=gt`) | `diagnosi` (fix39/fix65 al loro posto) | il lavoro **continua fino alla fine**: rcs 74 lavori / 7956 comandi, bcs 114 / 4532 (circa 3 lavori rcs e 6 bcs ogni 30 s); schermo **100%**, cambiato 5 volte; pipeline di calcolo e disegno riuscite; crash solo `mds` |
+| `51228054810` (A5, `main`, Intel) | `metal=si`, `processore=intel` (Haswell-noTSX, stepping 3), `traccia=gt` | dispositivo, frontend e pipeline riusciti (plugin corretto); motore 3D vecchio: «rcs: troppi comandi, fermo» (rcs 8/348, bcs 2/64); **panic del kernel a 12,9 min**: `AppleIntelFramebuffer::setPowerState(2 -> 1) timed out after 45253 ms`, la macchina riparte e la prova finisce (QEMU 13 min); schermo 0%, 2 cambi. Su AMD con `main` (`51204534088`) nessun panic in 25 min |
+| `51228044211` (A5, ramo di D, Intel) | `metal=si`, `cpu_qemu=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc`, `traccia=gt` | **come su AMD**: WindowServer vivo, nessun crash (solo `mds`, 3 volte), nessun panic in 25 min; rcs **19/1044**, bcs **8/206**, letture del motore fino a ~330 s, poi più niente fino alla fine (AMD: 12/516 e 7/122 in 2-3 min); schermo 0%, 3 cambi |
+| `51228713710` (A5, `main`, Intel) | `metal=diagnosi-plugin-originale` (plugin `x86_64h` non corretto), Haswell-noTSX | **il plugin originale non si carica nemmeno con Haswell**: dyld «incompatible architecture (have 'x86_64h', need 'x86_64')»; frontend riuscito, pipeline di calcolo e di disegno **NON riuscite** («Compilation failed»), WindowServer (104) in abort in `CA::OGL::MetalContext::create_pipeline_state`, schermo 0%, 1 cambio: come su AMD prima della correzione |
 
 Conclusione per ora: il driver Metal ricostruito si carica e, con il simulatore corretto, **Metal di macOS 27 accetta la
 scheda**. Il rifiuto di prima veniva da un campo a zero nelle capacità della scheda. Ora si ferma al compilatore degli
@@ -547,6 +550,26 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
   `x86_64h` ai programmi, quindi il plugin originale dovrebbe caricarsi; sulle macchine AMD (cpufamily Penryn) no.
 - Non provati, ormai poco utili: `host,model=94` (annullata) e `host` con funzioni tolte; con `-cpu host` il Xeon resta un
   modello sconosciuto per il kernel. La nuova diagnosi (RIP e area in memoria) non è ancora stata vista in un rapporto.
+
+**Metal sulla macchina Intel di GitHub, `metal=si` e plugin originale (23/12, A5; run nella tabella in alto).**
+- **`metal=si` su Intel uguale ad AMD:** con il motore 3D di D (`51228044211`) WindowServer manda un po' di lavoro (rcs 19
+  lavori, bcs 8) nei primi ~5 minuti e poi si ferma, senza crash né panic, schermo 0%. Più lavori che su AMD (19 contro 12)
+  ma stesso andamento: il processore della macchina non c'entra, resta l'ipotesi di A2 (WindowServer aspetta il «finito»
+  della GPU). Quindi le prove `metal=si` si possono fare su tutte e due le macchine.
+- **Con `main` (motore 3D vecchio) su Intel, panic a 12,9 min** (`51228054810`): `AppleIntelFramebuffer::setPowerState(2 -> 1)`
+  scade dopo 45 s. Lettura probabile: dopo «troppi comandi» il lavoro di rcs non finisce mai, e quando il sistema abbassa
+  lo stato di energia dello schermo il framebuffer aspetta una GPU ferma che non arriva. Visto 1 volta; su AMD con `main` nessun
+  panic in 25 min. Somiglia al panic di A3 sulla HD 530 a 24,5 min (`AppleIntelKBLGraphics` chiamato dal framebuffer): da
+  confrontare con il motivo uscito in `51217972424`. Un motivo in più per unire in `main` il motore 3D di D.
+- **Plugin `x86_64h` originale con Haswell: NO** (`51228713710`). dyld dice «have 'x86_64h', need 'x86_64'»: in macOS 27 sotto
+  Anathema i programmi accettano solo `x86_64` anche con un processore Haswell simulato. Pipeline fallite e WindowServer in
+  abort come su AMD prima della correzione. **La correzione `x86_64h` → `x86_64` di `metal-pezzi.sh` serve anche con un
+  processore Intel e va lasciata sempre** (non costa niente: `x86_64` gira ovunque). Perché il sottotipo non è `x86_64h` non
+  è visto: o il kernel non lo dà (il modello `Haswell-noTSX` non ha HLE/RTM; oppure le correzioni del caricatore), o dyld di
+  macOS 27 non conosce più `x86_64h`. Prova in corso con TSX: `51239814141` (`cpu_qemu=Haswell-IBRS,stepping=3,kvm=on,+invtsc`,
+  15 min, rilancio di `51239772271`); il Xeon della macchina potrebbe non avere HLE, e allora QEMU lo toglie.
+- **Proposta per A4 (`HMLMetalAdattatore/`):** nella diagnosi scrivere `hw.cpusubtype`, `hw.cpufamily` e
+  `machdep.cpu.leaf7_features` (con `sysctlbyname` dall'adattatore), per sapere che sottotipo dà il kernel.
 
 ### 3.5 Passaggio ad Anathema v0.1.0-beta1 e macOS 27.3 definitivo
 
