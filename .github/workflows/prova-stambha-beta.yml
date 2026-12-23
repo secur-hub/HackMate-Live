@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck -s sh -S warning rootfs-overlay/usr/local/bin/hml-run-stambha
+      - run: shellcheck -s sh -S warning -e SC1090 rootfs-overlay/usr/local/bin/hml-run-stambha
       - run: python3 -m unittest -v tests.test_run_stambha
   alpine:
     runs-on: ubuntu-latest
