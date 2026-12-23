@@ -8,7 +8,7 @@
 #     (HML_VIDEO_FIRMA=adhoc: senza _CodeSignature e con l'eseguibile firmato ad hoc da m27aot);
 #   - sempre: il programma di prova HMLProvaVideo, la sua sonda HMLVideoSonda.dylib e il servizio di launchd che lo lancia
 #     (org.hackmate.provavideo).
-# Risultato: $W/video/radice (percorsi come nel disco) e $W/video/anathema-media. I file di Apple restano nella macchina
+# Risultato: $W/video/radice (percorsi come nel disco), $W/video/anathema-media e $W/video/HMLLanciatoreVideo. I file di Apple restano nella macchina
 # della prova, mai pubblicati. Va lanciato dalla cartella del repository, con LICENZE_APPLE=AGREE.
 # Variabili: ANATHEMA_REV, HML_VIDEO (no|si), HML_MODELLO (cfl|skl|kbl), HML_VAME, HML_VIDEO_FIRMA, W (predefinita /work).
 set -euo pipefail
@@ -87,6 +87,8 @@ fi
 log "programma di prova HMLProvaVideo e servizio di launchd"
 C=$R/radice/usr/local/hml-video; mkdir -p "$C" "$R/radice/Library/LaunchDaemons"
 "$REPO/tools/ricerca-igpu/HMLProvaVideo/build.sh" "$C"
+# il lanciatore dei servizi XPC dei video non va nella radice: lo mette il workflow al posto degli eseguibili (servizi=si)
+mv "$C/HMLLanciatoreVideo" "$R/HMLLanciatoreVideo"
 python3 -I - "$R/radice/Library/LaunchDaemons/org.hackmate.provavideo.plist" <<'PY'
 import plistlib, sys
 d = {"Label": "org.hackmate.provavideo", "ProgramArguments": ["/usr/local/hml-video/HMLProvaVideo"],

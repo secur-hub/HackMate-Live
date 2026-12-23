@@ -33,6 +33,11 @@ on:
         type: choice
         options: [modello, tutte]
         default: modello
+      servizi:
+        description: "si = il nostro lanciatore al posto di VTDecoderXPCService e VTEncoderXPCService (originali accanto), con la sonda dentro; aggiunge anx_dyld_flags=255 (solo prove)"
+        type: choice
+        options: ["no", si]
+        default: si
       modello:
         description: "Scheda simulata: cfl = Iris Plus 655 dei NUC8; skl = HD 530 (driver KBL con HMLGraficaIntel)"
         type: choice
@@ -78,6 +83,7 @@ jobs:
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
       TRACCIA: ${{ github.event.inputs.traccia == 'gt' && ',trace-gt=on' || '' }}
       PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
+      SERVIZI: ${{ github.event.inputs.servizi || 'si' }}
     steps:
       - name: Licenza Apple e macchina giusta
         env:
@@ -98,7 +104,7 @@ jobs:
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-video-intel.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
               -f copia_da="$COPIA_DA" -f video="$VIDEO" -f firma="${{ github.event.inputs.firma || 'apple' }}" \
-              -f vame="${{ github.event.inputs.vame || 'modello' }}" -f modello="$MODELLO" \
+              -f vame="${{ github.event.inputs.vame || 'modello' }}" -f modello="$MODELLO" -f servizi="$SERVIZI" \
               -f traccia="${{ github.event.inputs.traccia || 'gt' }}" -f argomenti="$ARGOMENTI" -f minuti="$MINUTI" \
               -f processore="$PROCESSORE" -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
@@ -177,6 +183,9 @@ jobs:
           LICENZE_APPLE=AGREE W=/work HML_VIDEO="$VIDEO" HML_MODELLO="$MODELLO" \
             HML_VAME="${{ github.event.inputs.vame || 'modello' }}" HML_VIDEO_FIRMA="${{ github.event.inputs.firma || 'apple' }}" \
             bash tools/ricerca-igpu/video-pezzi.sh
+          # servizi=si: i servizi XPC sono programmi di piattaforma e la politica di dyld di Anathema toglie loro le
+          # variabili DYLD_; con anx_dyld_flags=255 le hanno tutti (come metal=si-servizio di prova-igpu-macos)
+          if [ "$SERVIZI" = si ]; then echo "ARGOMENTI=${ARGOMENTI:+$ARGOMENTI }anx_dyld_flags=255" >> "$GITHUB_ENV"; fi
           sudo rm -rf /work/video/tahoe /work/video/anathema/target /work/video/aot-target
           df -h /work | tail -1
 
@@ -221,7 +230,21 @@ jobs:
           done < <(find "$R" -type f | sort)
           echo "== apfs-edit: ${#ops[@]} parole"
           sudo "$AM" apfs-edit "$dove" --volume M27 "${ops[@]}" | tail -6
-          for f in /usr/local/hml-video/HMLProvaVideo /Library/LaunchDaemons/org.hackmate.provavideo.plist \
+          # servizi=si: il lanciatore al posto dell'eseguibile, l'originale accanto (.originale); transazione a parte
+          if [ "$SERVIZI" = si ]; then
+            for s in VTDecoderXPCService VTEncoderXPCService; do
+              X=/System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/$s.xpc/Contents/MacOS/$s
+              if sudo "$AM" apfs-edit "$dove" --volume M27 get "$X" --out "/work/video/$s.orig" >/dev/null 2>&1; then
+                echo "   $s: originale $(stat -c %s "/work/video/$s.orig") byte"
+                sudo "$AM" apfs-edit "$dove" --volume M27 put "$X.originale" --from "/work/video/$s.orig" --mode 755 --owner 0:0 \
+                  put "$X" --from /work/video/HMLLanciatoreVideo --mode 755 --owner 0:0 | tail -2
+              else
+                echo "   $s: eseguibile NON trovato ($X)"
+              fi
+            done
+          fi
+          for f in /usr/local/hml-video/HMLProvaVideo /usr/local/hml-video/HMLVideoSonda.dylib /Library/LaunchDaemons/org.hackmate.provavideo.plist \
+                   /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService.originale \
                    /System/Library/Extensions/AppleIntelKBLGraphicsVADriver.bundle/Contents/MacOS/AppleIntelKBLGraphicsVADriver \
                    /System/Library/Extensions/AppleIntelCFLGraphicsVAME.bundle/Contents/MacOS/AppleIntelCFLGraphicsVAME \
                    /System/Library/Extensions/AppleIntelKBLGraphicsVAME.bundle/Contents/MacOS/AppleIntelKBLGraphicsVAME; do
@@ -264,19 +287,26 @@ jobs:
           echo "== programma di prova (HMLVIDEO)"; grep -a "HMLVIDEO\[" serial.log | sed 's/^.*HMLVIDEO\[/HMLVIDEO[/' | cut -c1-400 | head -400
           echo "== programma di prova: esiti in breve"
           grep -a "HMLVIDEO\[" serial.log | grep -aE "VTIsHardware|SessionCreate\(|Using|passo \[|UGUALE|DIVERSO|ERRORE|MANCA|codificatore [0-9]+:.*hardware 1|stato -" | sed 's/^.*HMLVIDEO\[/HMLVIDEO[/' | awk '!s[$0]++' | cut -c1-300 | head -120
-          echo "== sonda nel programma (HMLVideoSonda: os_log, dlopen, IOKit, sysctl; giro 1 senza, giro 2 con i messaggi di debug)"
-          grep -a "HMLSONDA" serial.log | sed 's/^.*HMLSONDA/HMLSONDA/' | cut -c1-400 | head -900
-          echo "  (in tutto $(grep -ac HMLSONDA serial.log) righe della sonda)"
-          echo "== sonda: righe con errori, video, IOKit"
-          grep -a "HMLSONDA" serial.log | sed 's/^.*HMLSONDA\[[0-9]*\] //' | grep -aiE "errore|guasto|fail|error|unsupport|not support|GVA|VA[A-Z_]|decoder|encoder|IOServiceOpen|IOConnect|Intel|board|model" | awk '!s[$0]++' | cut -c1-400 | head -200
+          echo "== sonda: in tutto $(grep -ac HMLSONDA serial.log) righe; per programma:"
+          grep -ao "HMLSONDA\[[0-9]* [A-Za-z.]*" serial.log | awk '{print $2}' | sort | uniq -c
+          echo "== sonda: lanciatori dei servizi"; grep -a "HMLSONDA lanciatore" serial.log | sed 's/^.*HMLSONDA/HMLSONDA/' | cut -c1-300 | head -20
+          NOIA='activating connection|SCSession|connectToCoreServicesD|cfprefsd|kern\.os|kern\.iossupport|invalidated (after|because)|Connection returned listener|Re-initialization successful'
+          for prog in VTDecoderXPCService VTEncoderXPCService HMLProvaVideo; do
+            echo "== sonda in $prog (senza le righe di connessione XPC)"
+            grep -a "HMLSONDA\[[0-9]* $prog" serial.log | sed 's/^.*HMLSONDA/HMLSONDA/' | grep -avE "$NOIA" | cut -c1-400 | head -700
+          done
+          echo "== sonda: righe con errori, video, IOKit (tutti i programmi, senza doppioni)"
+          grep -a "HMLSONDA\[" serial.log | sed 's/^.*HMLSONDA\[[0-9]* \([A-Za-z.]*\)\] /\1: /' | grep -aiE "errore|guasto|fail|error|unsupport|not support|GVA|VA[A-Z_]|decoder|encoder|IOServiceOpen|IOConnect|Intel|board|model" | awk '!s[$0]++' | cut -c1-400 | head -250
           echo "== messaggi dei framework nel programma (os_log sullo stderr)"
           grep -a -v "HMLVIDEO\[" serial.log | grep -aE "HMLProvaVideo|VideoToolbox|VTDecoder|VTEncoder|AppleGVA|AppleVA|GVA|VADriver|VAME|IOVA|IOGVA|CoreMedia" | awk '!s[$0]++' | cut -c1-300 | head -150
           echo "== kernel: video Intel (VA, GVA, ME, motori video)"
           grep -aiE "IOVA|VARenderer|IGAccelVideo|VideoContext|AppleIntel.*(VA|ME|Video|MFX|VDBox|VEBox)|GVA|VAME|VDBox|VEBox|MEClient|AppleIntelMEVA|HEVC|H264|AVC" serial.log | grep -av "HMLVIDEO\[" | awk '!s[$0]++' | cut -c1-300 | head -120
           echo "== kernel: acceleratore Intel"; grep -aiE "IntelAccelerator|IGAccel|AppleIntelKBLGraphics|PlatformID" serial.log | grep -av "HMLVIDEO\[" | awk '!s[$0]++' | cut -c1-250 | head -40
           echo "== crash dei programmi"
-          grep -a "m27aot-crash\[" serial.log | awk '!s[$0]++' | cut -c1-300 | head -40
-          grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)" serial.log | awk '!s[$0]++' | cut -c1-400 | head -40
+          echo "   (mds: $(grep -ac 'm27aot-crash\[mds:' serial.log) righe, problema noto della copia, non mostrate)"
+          grep -a "m27aot-crash\[" serial.log | grep -v "m27aot-crash\[mds:" | awk '!s[$0]++' | cut -c1-300 | head -40
+          MDS=$(grep -ao "m27aot-crash\[mds:[0-9]*" serial.log | cut -d: -f2 | sort -u | tr '\n' '|' | sed 's/|$//')
+          grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)" serial.log | grep -avE "^\s*\[(${MDS:-x})\] " | awk '!s[$0]++' | cut -c1-500 | head -60
           grep -aiE "Crashed|EXC_BAD|SIGSEGV|SIGABRT|SIGBUS|SIGILL|exited abnormally|exited due to|ReportCrash|Corpse|termination reason|Code Signature Invalid|CODESIGNING|Library not loaded|incompatible architecture" serial.log | grep -av "HMLVIDEO\[" | awk '!s[$0]++' | cut -c1-300 | head -60
           echo "== launchd e il servizio di prova"; grep -aiE "org\.hackmate\.provavideo|hml-video" serial.log | grep -av "HMLVIDEO\[" | awk '!s[$0]++' | cut -c1-250 | head -20
           echo "== dyld"; grep -a "dyld\[[0-9]*\]" serial.log | awk '!s[$0]++' | cut -c1-300 | head -30

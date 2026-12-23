@@ -2,7 +2,7 @@
  * HMLVideoSonda.dylib — si carica in HMLProvaVideo con DYLD_INSERT_LIBRARIES (servizio di launchd) e, quando
  * HML_SONDA=1 (2: anche i messaggi di debug e info), scrive sulla console cosa fanno i framework video nel processo: messaggi di sistema (os_log, anche
  * con i valori), dlopen, apertura dei servizi di IOKit e chiamate ai loro metodi, proprietà del
- * registro lette, sysctl. Ogni riga comincia con «HMLSONDA[pid]». Al massimo HML_SONDA_RIGHE righe per processo
+ * registro lette, sysctl. Ogni riga comincia con «HMLSONDA[pid programma]». Al massimo HML_SONDA_RIGHE righe per processo
  * (predefinite 500). Solo testo ASCII.
  * Nessun file Apple: solo l'interfaccia pubblica di libSystem e IOKit.
  */
@@ -15,6 +15,7 @@ extern int open(const char *, int, ...);
 extern int vsnprintf(char *, size_t, const char *, va_list);
 extern int snprintf(char *, size_t, const char *, ...);
 extern int getpid(void);
+extern const char *getprogname(void);
 extern char *getenv(const char *);
 extern int atoi(const char *);
 extern void *dlopen(const char *, int);
@@ -55,7 +56,7 @@ static int acceso(void)
 static void riga(const char *fmt, ...)
 {
 	char b[900];
-	int n = snprintf(b, sizeof b, "HMLSONDA[%d] ", getpid());
+	int n = snprintf(b, sizeof b, "HMLSONDA[%d %s] ", getpid(), getprogname());
 	va_list ap;
 	va_start(ap, fmt);
 	int m = vsnprintf(b + n, sizeof b - n - 2, fmt, ap);
