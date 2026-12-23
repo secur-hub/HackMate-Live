@@ -58,8 +58,9 @@ Con Linux: il firmware UEFI disegna sul monitor finto, poi i915 trova «[CRTC:pi
 ## Il portatile Kaby Lake (modello=kbl)
 
 Dell Latitude 5285: HD 620 `8086:5916`, pannello interno eDP 1920x1280 sull'uscita A con il transcoder EDP. I
-registri vengono dalla lettura di i915. Il pannello finto (EDID, VBT, 2 corsie a 2,7 Gbit/s) è scritto da zero in
-`hml-igd-kbl.h`: non è la copia di quello vero.
+registri vengono dalla lettura di i915; dal 23/12 i tempi del pannello (1350 righe in tutto, 168,48 MHz) e quello che lascia
+il firmware sono quelli letti da un Latitude vero: tempi di accensione a 0, scaler acceso, luce al 50%. EDID e VBT sono
+scritte da zero in `hml-igd-kbl.h`: non sono la copia di quelle vere (la VBT vera non si è potuta leggere).
 
 - **Linux** (run `51197827331`): pannello acceso con immagine, con e senza ROM, 0 errori di i915.
 - **macOS 27** (run `51203025392`, piattaforma `0x59160000`, senza Metal, processore AMD): schermo pieno e aggiornato per

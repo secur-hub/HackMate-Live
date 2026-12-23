@@ -24,11 +24,21 @@ Serve la chiavetta di HackMate-Live, scritta con balenaEtcher oppure con Rufus i
 | Prime due cifre | Memoria riservata alla grafica | Che cosa fare |
 | --- | --- | --- |
 | `02` o più, fino a `10` | 64 MB o più | si può andare avanti |
-| `01` | 32 MB | **fermarsi**: il driver ne chiede circa 35 e macOS potrebbe bloccarsi all'avvio |
+| `01` | 32 MB | **fermarsi**: il driver ne chiede 35 e macOS potrebbe bloccarsi all'avvio. Serve il driver corretto (sotto) |
 | altro | da interpretare | fermarsi e mandare il valore |
 
 Se esce `01`, guardare nel BIOS se c'è una voce sulla memoria video (di solito «Video» o «DVMT Pre-Allocated») e portarla a
 64 MB. Su molti Dell quella voce non c'è: allora va prima corretto il driver.
+
+### Il primo Latitude letto (23/12/2026, BIOS 1.16.0)
+
+È `01`: **32 MB**. La correzione c'è ma **non è ancora stata provata con macOS**: con `HML_MEMORIA=19,9` `chiavetta-intel.sh`
+fa chiedere al driver 29 MB invece di 35 (`memoria-kbl.py`, valori di WhateverGreen e Dortania per questi PC). La guida della
+live non la usa ancora: finché non è provata nel simulatore, su questo portatile non si installa macOS 27 con i driver Intel.
+
+Altri dati letti: SATA già in AHCI, Secure Boot spento; pannello Sharp LQ123N1 a 168,48 MHz, 2 corsie a 2,7 Gbit/s, luce al 50%.
+La tabella video del BIOS (VBT) non si è potuta leggere: sta in una zona che il kernel della live non lascia aprire. Il
+simulatore ora usa questi tempi e questi registri.
 
 ### Farlo a distanza, con la modalità assistita
 
@@ -117,4 +127,5 @@ con l'altra chiavetta.
 ## Che cosa ha già detto il simulatore
 
 I risultati stanno in `STATO-DEI-LAVORI.md` e in `tools/simulatore-igpu/LEGGIMI.md`. Il simulatore non può dire se il pannello
-vero si illumina, se la memoria riservata basta e se i tempi di accensione sono giusti: sono le tre cose da scoprire qui.
+vero si illumina e se i tempi di accensione sono giusti: sono le due cose da scoprire qui. Sulla memoria riservata aiuta solo in
+parte: con `stolen=32` si vede se il driver ne chiede troppa, non come la usa il PC vero.
