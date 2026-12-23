@@ -37,9 +37,9 @@ on:
         type: string
         default: "20"
       scheda:
-        description: "Scheda AMD finta in QEMU: nessuna (come prima) o 73bf (Navi 21, RX 6800 XT, tools/simulatore-amd)"
+        description: "Scheda AMD finta in QEMU: nessuna (come prima), 73bf (Navi 21, RX 6800 XT, tools/simulatore-amd, senza ROM) o 73bf-rom (con una ROM minima scritta da noi: solo intestazioni ATOM, tabelle vuote)"
         type: choice
-        options: [nessuna, 73bf]
+        options: [nessuna, 73bf, 73bf-rom]
         default: nessuna
       argomenti:
         description: "Argomenti di avvio di macOS in più"
@@ -124,8 +124,9 @@ jobs:
           sudo chmod 777 /work && df -h /work
 
       - name: QEMU 11.1.4 con la finta AMD Navi 21 (hml-amd)
-        if: env.SCHEDA == '73bf'
+        if: env.SCHEDA != 'nessuna'
         run: |
+          [ "$SCHEDA" != 73bf-rom ] || python3 -I tools/simulatore-amd/crea-rom.py /work/hml-amd.rom 73BF
           sudo docker build -q -t hml-qemu-amd tools/simulatore-amd
           sudo docker run --rm hml-qemu-amd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep hml-amd'
 
@@ -206,8 +207,9 @@ jobs:
           # scheda=73bf: QEMU costruito con hml-amd e la finta Navi 21 dietro una porta PCIe (come una scheda vera in uno
           # slot x16); il registro del dispositivo (righe «hml-amd: ...») va in qemu.log
           IMG=alpine:3.25; AMD=
-          if [ "$SCHEDA" = 73bf ]; then
+          if [ "$SCHEDA" != nessuna ]; then
             IMG=hml-qemu-amd; AMD="-device pcie-root-port,id=rp1,slot=1,chassis=1 -device hml-amd,id=amd,bus=rp1"
+            [ "$SCHEDA" != 73bf-rom ] || AMD="$AMD,romfile=/work/hml-amd.rom"
           fi
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e AMD="$AMD" "$IMG" sh -c '
             command -v qemu-system-x86_64 >/dev/null || apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
@@ -249,7 +251,7 @@ jobs:
           echo "== andamento (righe della seriale e schermo, ogni minuto)"; cat andamento.txt 2>/dev/null
           echo "== kernel: kext AMD (avvio, matching, errori)"
           grep -aiE "AMD[0-9A-Za-z]*(Controller|Radeon|Support|Framebuffer|HWServices|HWLibs)|ATIRadeon|com\.apple\.kext\.AMD|Radeon|X6000|HWServices|HWLibs|LoadPlugIn|Navi|ATY,|\[AMD|AMD[ :]|1002|73bf|VBIOS|atom" serial.log | grep -v "amd_vanilla" | awk '!s[$0]++' | cut -c1-240 | head -150
-          if [ "$SCHEDA" = 73bf ]; then
+          if [ "$SCHEDA" != nessuna ]; then
             echo "== finta Navi 21: dispositivo, spazio PCI, SMU, doorbell"
             grep -a "hml-amd: \(1002\|pci \|SMU\|doorbell\)" qemu.log | head -120
             echo "== finta Navi 21: riepiloghi ogni 30 s (registri più letti e scritti, ultimi accessi)"
