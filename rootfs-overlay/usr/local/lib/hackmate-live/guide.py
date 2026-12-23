@@ -1030,10 +1030,10 @@ class AnathemaScreen(StepScreen):
             return
 
         def licenses(network: bool, opengl: bool) -> None:
-            tahoe = L(" Per l'OpenGL accelerato scarico in più due file dal programma di installazione di macOS 26 "
-                      "(Tahoe 26.7.3), con la sua licenza.",
-                      " For accelerated OpenGL I also download two files from the macOS 26 installer (Tahoe 26.7.3), "
-                      "under its license.") if opengl else ""
+            tahoe = L(" Per l'OpenGL accelerato scarico in più, a pezzi, il programma di installazione di macOS 26 "
+                      "(Tahoe 26.7.3), con la sua licenza, e ne uso il driver OpenGL Intel.",
+                      " For accelerated OpenGL I also download, in pieces, the macOS 26 installer (Tahoe 26.7.3), "
+                      "under its license, and use its Intel OpenGL driver.") if opengl else ""
             self.app.push_screen(TypeModal(
                 L("Licenze Apple", "Apple's licenses"),
                 L("I driver arrivano dai kit di sviluppo del kernel di macOS 26 e 27 e dalle intestazioni dell'SDK, "

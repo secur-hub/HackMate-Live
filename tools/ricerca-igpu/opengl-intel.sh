@@ -14,7 +14,7 @@
 # (.github/workflows/prova-opengl-live.yml). Come in tools/ricerca-igpu/gl-pezzi.sh (A15, STATO-DEI-LAVORI.md § 3.3),
 # senza AppleIntelGraphicsShared (il driver GL compila da sé gli shader GLSL e non carica libigc).
 # Si esegue come root in alpine:3.25 con /work montato; «prepara» vuole ANATHEMA_REV e LICENZE_APPLE=AGREE (licenza
-# di macOS Tahoe, di cui si usano due file). HML_RICERCA: la cartella con anathema-media-x86.patch (nella live
+# di macOS Tahoe, di cui si usa il driver OpenGL). HML_RICERCA: la cartella con anathema-media-x86.patch (nella live
 # /hml/intel). Nulla di Apple esce da /work.
 set -euo pipefail
 FASE=${1:-prepara}
