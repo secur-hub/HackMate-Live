@@ -1,0 +1,273 @@
+# Latitude 5285 (il PC di un amico), Bluetooth Intel 8265, sessione E, agente E2. macOS 27 (la copia personale) con nella
+# collezione dei driver Lilu, BlueToolFixup, IntelBluetoothFirmware, IntelBTPatcher (release ufficiali, sha256 fissati) e
+# IOBluetoothFamily di 27, avviato in QEMU SENZA adattatore Bluetooth (QEMU non ne simula più nessuno). Domande:
+# l'avvio regge? Lilu parte sotto Anathema (senza OpenCore), trova il kernel, carica i plug-in? Con kernel_su_disco il
+# kernel del KDK si mette in /System/Library/Kernels/kernel sul disco (Anathema non lo copia), dove Lilu lo cerca.
+# Stessa struttura di prova-amd-avvio.yml. Solo testo nei registri: niente immagini dello schermo, nessun file di Apple
+# caricato. Vedi tools/ricerca-latitude/e2/RISULTATI.md.
+name: prova-latitude-e2-avvio
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (KDK di macOS 27.3, intestazioni dell'SDK)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "50842167900"
+      gruppo:
+        description: "Kext in più: nessuno = controllo; firmware = solo IntelBluetoothFirmware e IOBluetoothFamily; lilu = anche Lilu, BlueToolFixup, IntelBTPatcher"
+        type: choice
+        options: [nessuno, firmware, lilu]
+        default: lilu
+      kernel_su_disco:
+        description: "Mettere il kernel del KDK in /System/Library/Kernels/kernel sul disco (per Lilu)"
+        type: boolean
+        default: true
+      minuti:
+        description: "Per quanti minuti far girare macOS"
+        type: string
+        default: "15"
+      argomenti:
+        description: "Argomenti di avvio di macOS in più (con gruppo=lilu si aggiunge sempre -lilubetaall)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MINUTI: ${{ github.event.inputs.minuti }}
+      GRUPPO: ${{ github.event.inputs.gruppo || 'lilu' }}
+      KERNEL_SU_DISCO: ${{ github.event.inputs.kernel_su_disco }}
+      ARGOMENTI: ${{ github.event.inputs.argomenti }}
+    steps:
+      - name: Licenza Apple e processore
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+          if grep -q AuthenticAMD /proc/cpuinfo; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
+          else echo "CPU_QEMU=EPYC-Rome,kvm=on,vendor=AuthenticAMD" >> "$GITHUB_ENV"; fi
+          tail -1 "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - name: Gruppo di kext
+        run: |
+          case $GRUPPO in
+            nessuno) R=; X= ;;
+            firmware) R="com.zxystd.IntelBluetoothFirmware com.apple.iokit.IOBluetoothFamily"; X= ;;
+            lilu) R="com.zxystd.IntelBluetoothFirmware com.apple.iokit.IOBluetoothFamily as.vit9696.Lilu as.acidanthera.BlueToolFixup com.zxystd.IntelBTPatcher"; X=-lilubetaall ;;
+          esac
+          echo "HML_BT_RADICI=$R" >> "$GITHUB_ENV"
+          echo "HML_XARGS=$(echo "$X $ARGOMENTI" | xargs)" >> "$GITHUB_ENV"
+          echo "gruppo $GRUPPO: radici ${R:-nessuna}; argomenti in più: $X $ARGOMENTI"
+
+      - name: Controlli
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: Kext di terze parti (release ufficiali su GitHub, sha256 fissati)
+        run: |
+          mkdir -p /work/zip /work/x /work/terzi
+          cd /work/zip
+          cat > elenco.txt <<'EOF'
+          Lilu-1.7.2|https://github.com/acidanthera/Lilu/releases/download/1.7.2/Lilu-1.7.2-RELEASE.zip|53967d7dcfaab01023a33df2e969a89522f13d6654a6a56ac4711b62dabf3ab8
+          BrcmPatchRAM-2.7.2|https://github.com/acidanthera/BrcmPatchRAM/releases/download/2.7.2/BrcmPatchRAM-2.7.2-RELEASE.zip|e1c1c55347526d031a8ae2fdd1f52efa3019161e497fb38e1cfa809752f8af21
+          IntelBluetooth-2.4.0|https://github.com/OpenIntelWireless/IntelBluetoothFirmware/releases/download/v2.4.0/IntelBluetooth-v2.4.0.zip|78418daa11f620012fc53ba68cbd643c2642a45f2f96c594fd01aaf2bc68fe2b
+          EOF
+          while IFS='|' read -r n u h; do
+            n=$(echo "$n" | tr -d ' ')
+            curl -fsSL --retry 3 -o "$n.zip" "$u"
+            echo "$h  $n.zip" | sha256sum -c - || { echo "::error::sha256 diverso per $n"; exit 1; }
+            mkdir -p "/work/x/$n" && unzip -q -o "$n.zip" -d "/work/x/$n"
+          done < elenco.txt
+          for k in Lilu BlueToolFixup IntelBluetoothFirmware IntelBTPatcher; do
+            cp -R "$(find /work/x -maxdepth 3 -type d -name "$k.kext" | head -1)" /work/terzi/
+          done
+          ls /work/terzi
+
+      - name: Copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -qq socat >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq socat; }
+          for t in 1 2 3; do
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
+          ls -lh /work/copia
+
+      - name: Apertura della copia
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          ls -l /work/m27/stick /work/m27/deb
+
+      - name: Chiavetta con i kext del Bluetooth (solo il passo 70)
+        run: |
+          set -o pipefail
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$HML_XARGS" \
+            -e HML_BT_RADICI="$HML_BT_RADICI" -v /work:/work -v /work/terzi:/terzi:ro \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-latitude/e2:/e2:ro" \
+            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /e2/chiavetta-bt.sh' 2>&1 | tail -60
+
+      - name: Disco con macOS 27 (scritto come fa la live)
+        run: |
+          set -o pipefail
+          truncate -s 40G /work/usb.raw
+          loop=$(sudo losetup --find --show /work/usb.raw)
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
+          sudo losetup -d "$loop"
+          sudo rm -rf /work/m27/deb /work/kca/kdk /work/kca/src/target
+          ls -ls /work/usb.raw
+
+      - name: Il disco di macOS 27 visto da fuori (apfs-edit, sola lettura) e kernel per Lilu
+        continue-on-error: true
+        run: |
+          # anathema-media è stato compilato in Alpine (musl): si usa lì
+          AE() { sudo docker run --rm -v /work:/work alpine:3.25 sh -c 'apk add -q --no-cache libgcc openssl >/dev/null 2>&1; exec /work/anathema-media apfs-edit "$@"' x "$@"; }
+          P=
+          for p in 1 2 3 4; do
+            out=$(AE "/work/usb.raw@p$p" 2>&1) || continue
+            echo "== partizione $p"; echo "$out" | head -8
+            echo "$out" | grep -q "volume" && [ -z "$P" ] && P=$p
+          done
+          [ -n "$P" ] || { echo "nessuna partizione APFS leggibile"; exit 0; }
+          V=$(AE "/work/usb.raw@p$P" 2>&1 | sed -n 's/^  volume "\([^"]*\)" role system.*/\1/p' | head -1)
+          [ -n "$V" ] || V=$(AE "/work/usb.raw@p$P" 2>&1 | sed -n 's/^  volume "\([^"]*\)".*editable$/\1/p' | head -1)
+          echo "volume scelto: ${V:-nessuno}"
+          for x in "ls /System/Library/Kernels" "ls /System/Library/Extensions/IOUSBHostFamily.kext/Contents" \
+                   "ls /System/Library/Extensions/IOUSBHostFamily.kext/Contents/MacOS" \
+                   "ls /System/Library/Extensions/IOBluetoothFamily.kext/Contents/MacOS" \
+                   "stat /usr/sbin/bluetoothd" "stat /usr/sbin/BlueTool"; do
+            echo "== $x"; AE "/work/usb.raw@p$P" --volume "$V" $x 2>&1 | head -12
+          done
+          echo "== launchd: bluetoothd"; AE "/work/usb.raw@p$P" --volume "$V" ls /System/Library/LaunchDaemons 2>&1 | grep -i blue
+          if [ "$KERNEL_SU_DISCO" != false ] && [ "$GRUPPO" = lilu ]; then
+            echo "== kernel del KDK in /System/Library/Kernels/kernel"
+            AE "/work/usb.raw@p$P" --volume "$V" mkdir /System/Library/Kernels --mode 755 --owner 0:0 2>&1 | tail -2 || true
+            AE "/work/usb.raw@p$P" --volume "$V" put /System/Library/Kernels/kernel --from /work/kernel-kdk --mode 644 --owner 0:0 2>&1 | tail -3
+            AE "/work/usb.raw@p$P" --volume "$V" stat /System/Library/Kernels/kernel 2>&1 | head -4
+          fi
+
+      - name: macOS 27 con i kext del Bluetooth (QEMU, schermo VGA, nessun adattatore Bluetooth)
+        run: |
+          cd /work
+          secs=$((MINUTI * 60)); t0=$(date +%s)
+          echo "processore per macOS: $CPU_QEMU"
+          ( sleep 60; prima=; cambi=0; while true; do
+              echo "screendump /work/schermo.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
+              sleep 2
+              r=$(sudo python3 -I - /work/schermo.ppm 2>/dev/null <<'PY'
+          import hashlib, sys
+          d = open(sys.argv[1], "rb").read()
+          parti = d.split(b"\n", 3)
+          px = parti[3]
+          acc = sum(1 for i in range(0, len(px) - 2, 3 * 7) if px[i] | px[i + 1] | px[i + 2])
+          tot = len(range(0, len(px) - 2, 3 * 7))
+          print("%s %.0f %s" % (parti[1].decode().replace(" ", "x"), 100.0 * acc / max(tot, 1), hashlib.sha1(px).hexdigest()[:12]))
+          PY
+              ) || r=
+              sudo rm -f /work/schermo.ppm
+              set -- $r
+              [ -n "${3:-}" ] && [ "$3" != "$prima" ] && { cambi=$((cambi + 1)); prima=$3; }
+              echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; schermo ${1:-?} ${2:-?}% di punti accesi, cambiato $cambi volte" | sudo tee -a /work/andamento.txt
+              sleep 58
+            done ) &
+          watcher=$!
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
+            apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
+            qemu-system-x86_64 --version | head -1 >&2
+            cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+            exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
+              -m 8G -smp 1 -vga std -serial file:/work/serial.log -nic none \
+              -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0' \
+            "$secs" "$CPU_QEMU" 2> /work/qemu.log || true
+          kill "$watcher" 2>/dev/null || true
+          run=$(( $(date +%s) - t0 ))
+          echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
+          [ "$run" -ge 60 ] || { sudo cat /work/qemu.log; echo "::error::QEMU si è fermato subito"; exit 1; }
+
+      - name: Registri (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0
+          sudo chmod a+r serial.log qemu.log kcbuild-bt.log mappa-bt.txt andamento.txt 2>/dev/null || true
+          echo "== gruppo $GRUPPO (radici: ${HML_BT_RADICI:-nessuna}; argomenti in più: ${HML_XARGS:-nessuno}; kernel sul disco: $KERNEL_SU_DISCO)"
+          echo "== collezione: kext Bluetooth e di terze parti (mappa di kcbuild)"
+          grep -E "Bluetooth|zxystd|vit9696|acidanthera|USBHostFamily" mappa-bt.txt || true
+          echo "== simboli non risolti"; grep -A40 '^UNRESOLVED' kcbuild-bt.log || echo "   nessuno"
+          echo "== QEMU"; head -5 qemu.log
+          echo "== caricatore"
+          grep -aiE "kext collection|LOG AREA|load area|boot data:|exiting boot services|fail" serial.log | awk '!s[$0]++' | cut -c1-220 | head -20
+          echo "== andamento (righe della seriale e schermo, ogni minuto)"; cat andamento.txt 2>/dev/null
+          echo "== Lilu e plug-in"
+          grep -aiE "Lilu|BlueToolFixup|btlfx|IntelBTPatcher|IBTPatcher|IntelBluetooth|zxystd|vit9696|acidanthera|\[ *(config|patcher|mach|user|api|init|policy)\]" serial.log | awk '!s[$0]++' | cut -c1-240 | head -120
+          echo "== kernel: Bluetooth"
+          grep -aiE "IOBluetooth|bluetooth" serial.log | awk '!s[$0]++' | cut -c1-240 | head -40
+          echo "== kernel: kext che non si caricano o simboli mancanti"
+          grep -aiE "kext.*(fail|error|not load|unable)|OSKext.*(fail|error)|undefined symbol|unresolved|mac_policy" serial.log | awk '!s[$0]++' | cut -c1-220 | head -30
+          echo "== programmi della scrivania (WindowServer, loginwindow, Dock, Finder)"
+          for p in WindowServer loginwindow Dock Finder SystemUIServer mds; do
+            echo "   $p: $(grep -ac "$p" serial.log) righe"
+          done
+          echo "== arresti anomali"; grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)|m27aot-crash|Crashed|SIGSEGV|SIGABRT" serial.log | awk '!s[$0]++' | cut -c1-300 | head -30
+          echo "== kernel: errori"; grep -aiE "panic|backtrace|page fault|assert" serial.log | awk '!s[$0]++' | head -30
+          echo "== panic del kernel (motivo e pila)"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
+          echo "== righe della seriale: $(wc -l < serial.log)"
+          echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
+          mkdir -p /work/rapporto && cp serial.log qemu.log kcbuild-bt.log mappa-bt.txt andamento.txt /work/rapporto/ 2>/dev/null || true
+
+      - name: Carica i registri
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registri-latitude-e2-avvio
+          path: /work/rapporto/
+          if-no-files-found: ignore
+          retention-days: 30
