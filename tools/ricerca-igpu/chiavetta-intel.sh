@@ -30,6 +30,10 @@ for pt in /hml/patches/"${REV:0:7}"/*.patch; do
 	[ -f "$pt" ] || continue
 	git -C "$W/src" apply "$pt" && echo "patch: $(basename "$pt")"
 done
+# solo prove: l'identità di un Mac (proposta per B, anathema-identita.patch) quando gli argomenti di avvio la chiedono
+case " ${HML_XARGS:-} " in
+	*" anacpi_model="*|*" anacpi_board="*) git -C "$W/src" apply /ricerca/anathema-identita.patch && echo "patch: anathema-identita.patch (prova)" ;;
+esac
 cd "$W/src"
 
 log "Rust"
