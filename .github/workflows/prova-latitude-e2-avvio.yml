@@ -27,6 +27,10 @@ on:
         description: "Mettere il kernel del KDK in /System/Library/Kernels/kernel sul disco (per Lilu)"
         type: boolean
         default: true
+      bluetoothd:
+        description: "Riaccendere bluetoothd (Anathema lo spegne: com.apple.bluetoothd.plist.off torna .plist)"
+        type: boolean
+        default: false
       minuti:
         description: "Per quanti minuti far girare macOS"
         type: string
@@ -49,6 +53,7 @@ jobs:
       MINUTI: ${{ github.event.inputs.minuti }}
       GRUPPO: ${{ github.event.inputs.gruppo || 'lilu' }}
       KERNEL_SU_DISCO: ${{ github.event.inputs.kernel_su_disco }}
+      BLUETOOTHD: ${{ github.event.inputs.bluetoothd }}
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
     steps:
       - name: Licenza Apple e processore
@@ -184,6 +189,14 @@ jobs:
             echo "== $x"; AE "/work/usb.raw@p$P" --volume "$V" $x 2>&1 | head -12
           done
           echo "== launchd: bluetoothd"; AE "/work/usb.raw@p$P" --volume "$V" ls /System/Library/LaunchDaemons 2>&1 | grep -i blue
+          if [ "$BLUETOOTHD" = true ]; then
+            echo "== bluetoothd riacceso: com.apple.bluetoothd.plist.off -> com.apple.bluetoothd.plist"
+            D=/System/Library/LaunchDaemons
+            AE "/work/usb.raw@p$P" --volume "$V" get "$D/com.apple.bluetoothd.plist.off" --out /work/bt.plist 2>&1 | tail -1
+            AE "/work/usb.raw@p$P" --volume "$V" put "$D/com.apple.bluetoothd.plist" --from /work/bt.plist --mode 644 --owner 0:0 \
+              rm "$D/com.apple.bluetoothd.plist.off" 2>&1 | tail -2
+            AE "/work/usb.raw@p$P" --volume "$V" ls "$D" 2>&1 | grep -i bluetoothd
+          fi
           if [ "$KERNEL_SU_DISCO" != false ] && [ "$GRUPPO" = lilu ]; then
             echo "== kernel del KDK in /System/Library/Kernels/kernel"
             AE "/work/usb.raw@p$P" --volume "$V" mkdir /System/Library/Kernels --mode 755 --owner 0:0 2>&1 | tail -2 || true
@@ -238,7 +251,7 @@ jobs:
         run: |
           cd /work 2>/dev/null || exit 0
           sudo chmod a+r serial.log qemu.log kcbuild-bt.log mappa-bt.txt andamento.txt 2>/dev/null || true
-          echo "== gruppo $GRUPPO (radici: ${HML_BT_RADICI:-nessuna}; argomenti in più: ${HML_XARGS:-nessuno}; kernel sul disco: $KERNEL_SU_DISCO)"
+          echo "== gruppo $GRUPPO (radici: ${HML_BT_RADICI:-nessuna}; argomenti in più: ${HML_XARGS:-nessuno}; kernel sul disco: $KERNEL_SU_DISCO; bluetoothd: ${BLUETOOTHD:-false})"
           echo "== collezione: kext Bluetooth e di terze parti (mappa di kcbuild)"
           grep -E "Bluetooth|zxystd|vit9696|acidanthera|USBHostFamily" mappa-bt.txt || true
           echo "== simboli non risolti"; grep -A40 '^UNRESOLVED' kcbuild-bt.log || echo "   nessuno"
@@ -248,8 +261,8 @@ jobs:
           echo "== andamento (righe della seriale e schermo, ogni minuto)"; cat andamento.txt 2>/dev/null
           echo "== Lilu e plug-in"
           grep -aiE "Lilu|BlueToolFixup|btlfx|IntelBTPatcher|IBTPatcher|IntelBluetooth|zxystd|vit9696|acidanthera|\[ *(config|patcher|mach|user|api|init|policy)\]" serial.log | awk '!s[$0]++' | cut -c1-240 | head -120
-          echo "== kernel: Bluetooth"
-          grep -aiE "IOBluetooth|bluetooth" serial.log | awk '!s[$0]++' | cut -c1-240 | head -40
+          echo "== kernel e programmi: Bluetooth"
+          grep -aiE "IOBluetooth|bluetooth|BlueTool" serial.log | awk '!s[$0]++' | cut -c1-240 | head -40
           echo "== kernel: kext che non si caricano o simboli mancanti"
           grep -aiE "kext.*(fail|error|not load|unable)|OSKext.*(fail|error)|undefined symbol|unresolved|mac_policy" serial.log | awk '!s[$0]++' | cut -c1-220 | head -30
           echo "== programmi della scrivania (WindowServer, loginwindow, Dock, Finder)"
