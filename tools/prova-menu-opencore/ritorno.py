@@ -7,6 +7,8 @@ Casi:  senza-dmg   si sceglie «HACKINTOSH (external)», cioè OpenCore stesso
        dmg         si sceglie il dmg, che non è valido
        tolta-menu  si toglie la chiavetta mentre il menu è fermo, poi si sceglie il dmg
        tolta-carica  si toglie la chiavetta mentre il dmg si sta leggendo
+       errore-lettura  la chiavetta resta collegata ma un settore del dmg non si legge
+       interno     il recovery sta sul disco interno e non sulla chiavetta: la voce compare? si legge?
 """
 import os, plistlib, shutil, socket, subprocess, sys, time
 from pathlib import Path
@@ -46,14 +48,20 @@ with open(r / "BaseSystem.dmg", "wb") as fh:
 win = D / "win" / "EFI/Microsoft/Boot"
 win.mkdir(parents=True)
 shutil.copy(st / "EFI/BOOT/BOOTx64.efi", win / "bootmgfw.efi")
-stick = disco("stick.img", 1024, "HACKINTOSH", [st / "EFI", r])
-interno = disco("interno.img", 300, "INTERNO", [D / "win" / "EFI"])
+sul_disco = caso == "interno"
+stick = disco("stick.img", 1024, "HACKINTOSH", [st / "EFI"] + ([] if sul_disco else [r]))
+interno = disco("interno.img", 1024, "MACOS", [D / "win" / "EFI"] + ([r] if sul_disco else []))
+unita = f"driver=raw,file={stick}"
+if caso == "errore-lettura":
+    unita = f"driver=raw,file.driver=blkdebug,file.image.driver=file,file.image.filename={stick}"
+    for k, v in dict(event="none", iotype="read", sector=OFF // 512 + (300 << 11), errno=5).items():
+        unita += f",file.inject-error.0.{k}={v}"
 shutil.copy("/usr/share/OVMF/OVMF_VARS_4M.fd", D / "vars.fd")
 mon = D / "mon"
 q = subprocess.Popen(["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "1", "-m", "3072", "-nic", "none", "-display", "none",
     "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd", "-drive", f"if=pflash,format=raw,file={D}/vars.fd",
     "-vga", "none", "-device", "VGA,edid=on,xres=1280,yres=800,vgamem_mb=64", "-device", "qemu-xhci", "-device", "usb-kbd",
-    "-drive", f"if=none,id=u,format=raw,file={stick},throttling.bps-read=41943040", "-device", "usb-storage,id=stick,drive=u,removable=on,bootindex=0",
+    "-drive", f"if=none,id=u,{unita},throttling.bps-read=41943040", "-device", "usb-storage,id=stick,drive=u,removable=on,bootindex=0",
     "-drive", f"if=none,id=i,format=raw,file={interno}", "-device", "ide-hd,drive=i,bus=ide.0",
     "-serial", f"file:{D}/seriale.log", "-monitor", f"unix:{mon},server,nowait"])
 t0 = time.time()

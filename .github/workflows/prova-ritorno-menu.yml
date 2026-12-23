@@ -24,8 +24,8 @@ jobs:
           sudo chown -R "$USER" lavoro
       - run: |
           sudo chmod 666 /dev/kvm
-          for c in senza-dmg dmg tolta-menu tolta-carica; do python3 tools/prova-menu-opencore/ritorno.py "$PWD/lavoro" $c > "lavoro/$c.txt" 2>&1 & done; wait
-          for c in senza-dmg dmg tolta-menu tolta-carica; do echo "=== $c"; tail -15 "lavoro/$c.txt"
+          for c in dmg tolta-carica errore-lettura interno; do python3 tools/prova-menu-opencore/ritorno.py "$PWD/lavoro" $c > "lavoro/$c.txt" 2>&1 & done; wait
+          for c in dmg tolta-carica errore-lettura interno; do echo "=== $c"; tail -15 "lavoro/$c.txt"
             for f in lavoro/ritorno/$c/opencore-*.txt; do [ -e "$f" ] || continue; echo "--- $f"; tr -d "\000" < "$f" | grep -aE "Registering entry|Showing menu|Should boot|OCDI|DMG|ReRun|Nested|StartImage|LoadImage|Version|failed" | cut -c1-190; done; done
       - uses: actions/upload-artifact@v4
         if: always()
