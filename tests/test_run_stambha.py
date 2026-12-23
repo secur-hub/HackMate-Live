@@ -8,7 +8,6 @@ Esecuzione: python3 -m unittest discover -s tests
 
 import hashlib
 import io
-import json
 import os
 import shutil
 import stat
@@ -60,7 +59,7 @@ class Releases:
         self.files = {}          # percorso -> contenuto
         self.online = True
         self.requests = []
-        self.list = None         # l'elenco dei rilasci (API di GitHub); None: non risponde
+        self.list = None         # le etichette nel feed dei rilasci; None: non risponde
 
     def publish(self, version: str, data: bytes, checksum: str | None = "ok", named: str = ""):
         name = f"stambha-{named or version}-linux-x86_64.tar.gz"
@@ -82,11 +81,15 @@ def make_handler(rel: Releases):
             if not rel.online:
                 self.send_error(503)
                 return
-            if self.path.startswith("/api?"):
+            if self.path == "/releases.atom":
                 if rel.list is None:
                     self.send_error(403)
                     return
-                data = json.dumps([{"tag_name": t, "prerelease": p, "draft": d} for t, p, d in rel.list]).encode()
+                # come quello vero: i collegamenti nel testo delle note sono scritti con &quot;
+                data = "".join(
+                    f'<entry><link rel="alternate" type="text/html" href="https://github.com/x/y/releases/tag/{t}"/>'
+                    '<content type="html">&lt;a href=&quot;https://github.com/x/y/releases/tag/v99.0.0-beta.1&quot;&gt;'
+                    "</content></entry>" for t in rel.list).encode()
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -138,7 +141,6 @@ class RunStambha(unittest.TestCase):
         self.conf = self.tmp / "stambha.conf"
         self.conf.write_text(
             f"STAMBHA_REPO=http://127.0.0.1:{self.server.server_address[1]}\n"
-            f"STAMBHA_API=http://127.0.0.1:{self.server.server_address[1]}/api\n"
             "STAMBHA_FALLBACK_VERSION=1.2.3\n")
 
     def launch(self, answers: str = "2\n"):
@@ -214,7 +216,7 @@ class RunStambha(unittest.TestCase):
         self.rel.publish("9.9.9", archive("9.9.9", self.calls))
         # come i rilasci veri: il file della beta porta il numero senza «-beta.3»
         self.rel.publish("9.10.0-beta.3", archive("9.10.0", self.calls), named="9.10.0")
-        self.rel.list = [(t, "-" in t, False) for t in tags or ("v9.10.0-beta.3", "v9.10.0-beta.2", "v9.9.9")]
+        self.rel.list = list(tags or ("v9.10.0-beta.3", "v9.10.0-beta.2", "v9.9.9"))
 
     def _version(self) -> str:
         return (self.dir / ".version").read_text().strip()

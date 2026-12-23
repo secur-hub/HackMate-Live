@@ -24,8 +24,6 @@ SHIM=${HML_STAMBHA_SHIM:-$LIB/libhml-glibc-shim.so}
 . "${HML_I18N:-$LIB/i18n.sh}"
 
 STAMBHA_REPO=https://github.com/garvitsurana271/stambha
-# Elenco dei rilasci: serve solo per sapere se c'è una beta.
-STAMBHA_API=https://api.github.com/repos/garvitsurana271/stambha/releases
 # Usata solo se non si riesce a sapere qual è l'ultima versione.
 STAMBHA_FALLBACK_VERSION=0.6.5
 # shellcheck source=/dev/null
@@ -65,17 +63,18 @@ latest_version() {
 
 newest_beta() {
 	# newest_beta STABILE: la beta più recente, se è di una versione successiva alla
-	# stabile. Niente beta o niente rete: esce con 1.
-	curl -fsSL --max-time 25 "$STAMBHA_API?per_page=20" 2>>"$LOG" | python3 -c '
-import json, re, sys
+	# stabile. Niente beta o niente rete: esce con 1. Si legge il feed dei rilasci e non
+	# api.github.com, che dopo 60 richieste all'ora dalla stessa rete risponde 403.
+	curl -fsSL --max-time 25 "$STAMBHA_REPO/releases.atom" 2>>"$LOG" | python3 -c '
+import re, sys
 def numbers(v):
     return [int(n) for n in v.split(".")] if re.fullmatch(r"[0-9]+([.][0-9]+)*", v) else []
 stable = numbers(sys.argv[1])
-for r in json.load(sys.stdin):
-    m = re.fullmatch(r"v?([0-9]+(?:[.][0-9]+)*)-(?:beta|rc)[.]?[0-9]*", str(r.get("tag_name")))
-    if m and r.get("prerelease") and not r.get("draft"):
+for tag in re.findall(r"<link [^>]*href=\"[^\"]*/releases/tag/([^\"]+)\"", sys.stdin.read()):
+    m = re.fullmatch(r"v?([0-9]+(?:[.][0-9]+)*)-(?:beta|rc)[.]?[0-9]*", tag)
+    if m:
         if numbers(m.group(1)) > stable:
-            print(r["tag_name"].lstrip("v"))
+            print(tag.lstrip("v"))
             sys.exit(0)
         break
 sys.exit(1)' "$1" 2>>"$LOG"
