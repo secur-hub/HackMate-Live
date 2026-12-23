@@ -379,6 +379,10 @@ Su hao, il progetto che porta macOS 27.2.1 su un MacBook Pro 2012 con HD 4000:
 | `51227541821` (A4, stesso ramo) | `metal=diagnosi` con traccia e diagnosi (`=2`) | anche qui **1 solo commit Metal** in 4 min, eppure il motore 3D lavora fino alla fine (rcs 79/8604, bcs 131/4910): **quel lavoro non viene dai command buffer Metal di WindowServer**; schermo 100% |
 | `51237309470` (A4, stesso ramo) | `metal=si`, traccia con pile dei thread | 1 commit (`commitAndWaitUntilSubmitted`), finito; **a 45 s un thread di WindowServer è fermo in `-[MTLCompiler newRenderPipelineState...]` chiamato da `CA::OGL::MetalContext::create_pipeline_state`, in attesa sincrona della risposta XPC di `MTLCompilerService`**; crash di WindowServer tra 120 e 150 s (`prepare_layers_roi`, ricorsione); il secondo WindowServer resta **dentro il kernel** nel selettore 4 di `AppleIntelFramebuffer`; schermo 0% |
 | `51243957092` (A4, stesso ramo) | `metal=si`, ripetizione | come `51237309470`: 1 commit, finito; a 45 s la pipeline di Core Animation aspetta `MTLCompilerService`; **a 150 s quei thread non ci sono più** (la risposta è arrivata o è scaduta) ma i commit restano 1; crash in `prepare_layers_roi` (3 su 3); il secondo WindowServer fermo nel kernel nel selettore 4 del framebuffer; rcs 12/516, bcs 7/122 come A2; registro seriale di sole 2977 righe, le ultime ~950 sono «anx enter» del kernel |
+| `51254464147` (A10, ramo `prova/a10` = lavoro + motore 3D di D, `traccia=gt`) | `metal=si-compilatore-interno` (come `si`, più `MTL_MONOLITHIC_COMPILER=1` e `HML_METAL_INTERNO=1`) | **le pipeline di Core Animation si creano dentro WindowServer: 7 di disegno riuscite, 0 fallite** (più 2 librerie da file); una resta in compilazione da prima di 40 s a dopo 60 s (finita entro 100 s): a 45 s il thread è dentro `libigc` (LLVM, `JumpThreading`/`LazyValueInfo`) chiamato da `MTLCompilerBuildRequestWithSerializedBitcode` del plugin. Nessun processo `MTLCompilerService`. **Commit Metal sempre 1**; **crash di WindowServer (102) a ~125 s in `prepare_layers_roi`, come in `si`**; il secondo WindowServer fermo nel selettore 4 del framebuffer (`IOFBSetDisplayModeAndDepth`); rcs 12/516, bcs 7/122; schermo 0%, 3 cambi |
+| `51254540884` (A10, stesso ramo; rilancio da `51254480269` e `51254511901`, macchine Intel) | `metal=si-servizio` (`si` + lanciatore al posto di `MTLCompilerService`, ambiente nell'Info.plist del servizio, `anx_dyld_flags=255`) | **il servizio parte e risponde**: lanciatore eseguito (processi 135 e 328, padre launchd), pipeline di disegno 5 riuscite a 30 s, 1 in corso fino a ~100 s, poi 6/0/0; **l'ambiente dell'Info.plist NON arriva** (il servizio riceve solo `XPC_SERVICE_NAME`); con `anx_dyld_flags=255` **l'adattatore si carica nell'originale** (`metodi aggiunti` 10 + 2, nome del programma «MTLCompilerService.originale», per questo il modo «compilatore» non si è acceso); commit 1, **stesso crash in `prepare_layers_roi`** (WindowServer 103), rcs 12/516, bcs 7/122; schermo 0% |
+| `51267081388` (A10, stesso ramo) | `metal=si-servizio` con il nome del servizio corretto (pile del servizio a 15/40/90/200/400 s) e righe `m27aot-crash` nel rapporto | in corso |
+| `51267099977` (A10, stesso ramo) | `metal=si-con-fix65` (toglie solo fix39, tiene le variabili `CA_*`) | in corso |
 
 Conclusione per ora: il driver Metal ricostruito si carica e, con il simulatore corretto, **Metal di macOS 27 accetta la
 scheda**. Il rifiuto di prima veniva da un campo a zero nelle capacità della scheda. Ora si ferma al compilatore degli
@@ -553,6 +557,34 @@ Prossimi passi (A4):
 - capire perché `MTLCompilerService` non risponde in `si` (in `diagnosi` il servizio riceve l'adattatore con
   `--xpc-ambiente`, in `si` no): mettere l'adattatore anche nel servizio in `si`, per vederne caricamenti, segnali e pila;
 - il crash in `prepare_layers_roi`: se ricapita con la compilazione nel processo, guardarne la profondità della pila.
+
+**Il compilatore degli shader in `metal=si` (A10, 23/12; run nella tabella sopra):**
+- valori nuovi di `metal` (passo Metal di `prova-igpu-macos.yml`): **`si-compilatore-interno`** (come `si`, più
+  `MTL_MONOLITHIC_COMPILER=1` e `HML_METAL_INTERNO=1` per WindowServer), **`si-servizio`** (come `si`, più l'adattatore con la
+  traccia dentro `MTLCompilerService`: il suo eseguibile è sostituito da `HMLLanciatoreCompilatore`, nostro, che manda lo
+  stderr sulla console, scrive l'ambiente ricevuto, aggiunge `DYLD_INSERT_LIBRARIES` e passa con `execve` all'originale,
+  tenuto accanto come «MTLCompilerService.originale»; il workflow aggiunge da solo `anx_dyld_flags=255` agli argomenti di
+  avvio), **`si-con-fix65`** (toglie solo fix39). In questi tre WindowServer ha anche `HML_METAL_SONDA=1`: ogni 2 s guarda
+  i processi del compilatore (nascita, fine, stato, utente, thread, ambiente). In tutti i valori la traccia conta ora le
+  pipeline create dal dispositivo («traccia pipeline a N s (riuscite/fallite/in corso)»). `diagnosi` e gli altri valori
+  hanno lo stesso disco di prima (il lanciatore non va nella radice dei pezzi). File: `HMLMetalAdattatore/lanciatore.c`,
+  `adattatore.c`, `build.sh`, `stub/libSystem.B.tbd`, `metal-pezzi.sh`, `metal-installa.py` (`--xpc-lanciatore`);
+- **`MTLCompilerService` risponde, ma piano.** Con il compilatore dentro WindowServer o nel servizio il risultato è lo
+  stesso: 6-7 pipeline di disegno di Core Animation riuscite, nessuna fallita; una richiede da 30 a 90 s (una sola CPU
+  virtuale, `cpus=1`; a 45 s il thread è nelle ottimizzazioni LLVM di `libigc`). Il thread di WindowServer «in attesa di
+  `MTLCompilerService`» visto da A4 a 45 s aspettava questa compilazione lunga, non un servizio fermo: a 150 s non c'era più;
+- **perché finora l'adattatore non entrava nel servizio:** (1) l'ambiente messo nell'Info.plist del servizio XPC non
+  arriva al processo (il lanciatore riceve solo `XPC_SERVICE_NAME`): launchd non lo usa per questo servizio; (2)
+  `MTLCompilerService` è un programma di piattaforma di Apple e la politica di dyld di Anathema (`AnathemaAMFI`,
+  `tools/m27/kext/AnathemaAMFI/policy.c` della beta1) ai programmi di piattaforma o con hardened runtime non dà le variabili
+  `DYLD_`; WindowServer invece è tradotto da m27aot e firmato ad hoc, per questo l'adattatore vi entra. Con l'argomento
+  di avvio `anx_dyld_flags=255` (tutti i permessi a tutti i programmi non set-id) e il lanciatore l'adattatore entra anche
+  nel servizio. Solo per le prove: rilassa un controllo di sicurezza;
+- **il crash di WindowServer in `prepare_layers_roi` non dipende dal compilatore:** arriva anche con la compilazione dentro
+  WindowServer, poco dopo che le pipeline sono pronte (100-125 s): è il primo disegno vero di Core Animation con Metal che
+  cade. Anche i commit restano 1 e il lavoro del motore 3D è lo stesso (rcs 12/516, bcs 7/122) in tutte e due le prove;
+- prove in corso: `51267081388` (pile del servizio, righe `m27aot-crash` con segnale e indirizzo del crash),
+  `51267099977` (`si-con-fix65`: se con le variabili `CA_*` il crash sparisce e i lavori continuano).
 
 **HD 530 (skl, 1912) con il simulatore corretto (A3, 23/12):**
 - **Driver Metal:** Tahoe 26.7.3 non ha più i driver Skylake. Elenco dalla run `51204597941` (solo nomi): pacchetti
