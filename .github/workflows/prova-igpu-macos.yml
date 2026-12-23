@@ -64,9 +64,9 @@ on:
         options: ["no", schermo, gt, tutto]
         default: "no"
       metal:
-        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255)"
+        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255); si-con-fix65 = si senza togliere le variabili CA_ (toglie solo fix39)"
         type: choice
-        options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale", "si-compilatore-interno", "si-servizio"]
+        options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale", "si-compilatore-interno", "si-servizio", "si-con-fix65"]
         default: "no"
       processore:
         description: "Macchina di GitHub: amd (macOS con un EPYC, come finora), intel (macchina Intel, macOS con un Haswell simulato, stepping 3: parte, 23/12), intel-host (macchina Intel, processore così com'è: -cpu host, macOS si ferma subito dopo il bootloader), qualsiasi (prende quella che arriva)"
@@ -244,13 +244,14 @@ jobs:
             # si: senza fix39 e fix65; si-con-fix39: senza fix65; diagnosi: con tutte e due (WindowServer disegna come
             # sempre, l'adattatore dice solo se il driver Metal si carica e cosa vede)
             fix39=--togli-fix39; fix65=--togli-fix65
-            case "$METAL" in si-con-fix39) fix39= ;; diagnosi) fix39=; fix65= ;; esac
+            case "$METAL" in si-con-fix39) fix39= ;; diagnosi) fix39=; fix65= ;; si-con-fix65) fix65= ;; esac
             # si-compilatore-interno: shader compilati dentro WindowServer, come in diagnosi; si-servizio: l'adattatore
             # (con la traccia) e lo stderr anche nel compilatore degli shader, con l'Info.plist del servizio e con un
             # lanciatore al posto del suo eseguibile (l'originale accanto, «.originale»)
             XS=/System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents
             altro=
             case "$METAL" in
+              si-con-fix65) altro="--ambiente HML_METAL_SONDA=1" ;;
               si-compilatore-interno) altro="--ambiente HML_METAL_SONDA=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1" ;;
               si-servizio) altro="--ambiente HML_METAL_SONDA=1 --xpc-ambiente $XS/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib --xpc-ambiente $XS/Info.plist:HML_METAL_TRACCIA=1 --xpc-ambiente $XS/Info.plist:HML_XPC_INFOPLIST=1 --xpc-lanciatore $XS/MacOS/MTLCompilerService:/work/metal/HMLLanciatoreCompilatore" ;;
             esac
@@ -343,11 +344,11 @@ jobs:
             head -250 /tmp/traccia.txt; [ "$(wc -l < /tmp/traccia.txt)" -gt 400 ] && echo "..." && tail -150 /tmp/traccia.txt || tail -n +251 /tmp/traccia.txt
             echo "(registro seriale: $(wc -l < serial.log) righe; traccia dalla riga $(grep -an -m1 ']: traccia ' serial.log | cut -d: -f1) alla $(grep -an ']: traccia ' serial.log | tail -1 | cut -d: -f1); ultima riga HMLMetal: $(grep -an 'HMLMetal\[' serial.log | tail -1 | cut -d: -f1); «anx enter» $(grep -ac 'anx enter' serial.log) volte, dalla riga $(grep -an -m1 'anx enter' serial.log | cut -d: -f1))"
             echo "== Metal: dentro il compilatore degli shader (MTLCompilerService)"
-            grep -a "HMLMetal\[MTLCompilerService\]\|^[0-9]\+ \+[A-Za-z_.+-]\+ \+0x" serial.log | awk '!s[$0]++' | cut -c1-300 | head -$(case $METAL in si-servizio) echo 300;; *) echo 120;; esac)
+            grep -a "HMLMetal\[MTLCompilerService\|^[0-9]\+ \+[A-Za-z_.+-]\+ \+0x" serial.log | awk '!s[$0]++' | cut -c1-300 | head -$(case $METAL in si-servizio) echo 300;; *) echo 120;; esac)
             echo "== Metal: il compilatore degli shader visto da WindowServer (processi, thread, ambiente) e pipeline create"
             grep -a "HMLMetal\[WindowServer\]: traccia \(compilatore\|  thread:\|  eseguibile\|  ambiente\|pipeline\)" serial.log | cut -c1-460 | head -150 || true
             echo "== Metal: messaggi di dyld"; grep -a "dyld\[[0-9]*\]" serial.log | awk '!s[$0]++' | cut -c1-300 | head -40 || true
-            echo "== Metal: arresti anomali dei programmi"; grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)" serial.log | awk '!s[$0]++' | cut -c1-600 | head -30
+            echo "== Metal: arresti anomali dei programmi"; grep -a "m27aot-crash\[" serial.log | awk '!s[$0]++' | cut -c1-300 | head -20; grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)" serial.log | awk '!s[$0]++' | cut -c1-600 | head -30
             echo "== Metal: lavoro del motore 3D (dal simulatore)"; grep -a "hml-igd: gt lavori\|hml-igd: gt: " igd.log | awk '!s[$0]++' | tail -40 || true
             echo "== Metal: esito della diagnosi (dispositivo, compilazione, pipeline)"
             grep -a "HMLMetal\[" serial.log | grep -aE "dispositiv|compilazione|pipeline|FALLITO|NON riuscit|-> nil|MetalPluginName" | awk '!s[$0]++' | cut -c1-300 | head -40 || true

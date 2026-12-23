@@ -17,5 +17,5 @@ exports:
                    _mach_task_self_, _task_threads, _thread_suspend, _thread_resume, _thread_get_state,
                    _mach_thread_self, _mach_vm_read_overwrite, _mach_port_deallocate, _vm_deallocate,
                    _pthread_from_mach_thread_np, _pthread_getname_np, _thread_info, _usleep,
-                   _proc_listallpids, _proc_name, _proc_pidinfo, _dup2, _execve, _getppid, ___error, __exit ]
+                   _proc_listallpids, _proc_pidinfo, _getuid, _dup2, _execve, _getppid, ___error, __exit ]
 ...
