@@ -686,7 +686,7 @@ int main(int argc, char **argv)
 		{0, "ambiente", 0}, {0, "dlopen", 0}, {0, "elenco", 0},
 		{0, "dec", "h264", "hw", 0}, {0, "dec", "h264", "auto", 0}, {0, "dec", "h264", "sw", 0},
 		{0, "dec", "hevc", "hw", 0}, {0, "dec", "hevc", "auto", 0},
-		{0, "cod", "h264", "hw", 0}, {0, "cod", "h264", "hw6n", 0}, {0, "cod", "h264", "hwrt", 0},
+		{0, "cod", "h264", "hwrt", 0}, {0, "cod", "h264", "hw", 0}, {0, "cod", "h264", "hw6n", 0},
 		{0, "cod", "h264", "auto", 0}, {0, "cod", "hevc", "hw", 0},
 	};
 	for (int giro = 1; giro <= 2; giro++) {

@@ -52,9 +52,9 @@ on:
         options: [cfl, skl]
         default: cfl
       traccia:
-        description: "Traccia del simulatore: gt = registri del motore 3D e dei motori video (vcs, vecs) e lavoro sugli anelli"
+        description: "Traccia del simulatore: gt = registri del motore 3D e dei motori video (vcs, vecs) e lavoro sugli anelli; gt-comandi = in più i comandi di ogni contesto (gt-debug, riassunto del motore vcs)"
         type: choice
-        options: ["no", gt]
+        options: ["no", gt, gt-comandi]
         default: gt
       argomenti:
         description: "Argomenti di avvio di macOS in più"
@@ -89,7 +89,7 @@ jobs:
       VIDEO: ${{ github.event.inputs.video || 'si' }}
       MODELLO: ${{ github.event.inputs.modello || 'cfl' }}
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
-      TRACCIA: ${{ github.event.inputs.traccia == 'gt' && ',trace-gt=on' || '' }}
+      TRACCIA: ${{ github.event.inputs.traccia == 'gt' && ',trace-gt=on' || github.event.inputs.traccia == 'gt-comandi' && ',trace-gt=on,gt-debug=on' || '' }}
       PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
       SERVIZI: ${{ github.event.inputs.servizi || 'si' }}
     steps:
@@ -321,8 +321,14 @@ jobs:
           echo "== identità della piattaforma (anacpi_model/anacpi_board, proposta di A21)"
           grep -aE "AnathemaACPI: identity" serial.log | awk '!s[$0]++' | head -5
           grep -a "HMLVIDEO\[" serial.log | grep -aE "hw\.model|hw\.product|board-id|IODeviceTree" | sed 's/^.*HMLVIDEO\[/HMLVIDEO[/' | awk '!s[$0]++' | head -12
+          echo "== sonda: chiamate a IOKit di VTEncoderXPCService (conteggi) e chi le fa (solo con l'input pile)"
+          grep -a "HMLSONDA\[[0-9]* VTEncoderXPCService" serial.log | sed 's/^.*HMLSONDA\[[0-9]* [A-Za-z.]*\] //' | grep -aE "^IOConnect|^IOServiceOpen" | grep -av "chiamato da" | sort | uniq -c | sort -rn | head -30
+          grep -a "HMLSONDA\[[0-9]* VTEncoderXPCService" serial.log | grep -a "chiamato da" | sed 's/^.*HMLSONDA\[[0-9]* [A-Za-z.]*\] //' | awk '!s[$0]++' | head -40
           echo "== pile dei thread (HMLPILA, solo con l'input pile)"; grep -a "HMLPILA\[" serial.log | sed 's/^.*HMLPILA/HMLPILA/' | cut -c1-300 | head -900
           echo "== simulatore: schermo (monitor: contenuto, prime e ultime righe)"; grep -a "monitor: contenuto" igd.log | head -5 || true; grep -a "monitor: contenuto" igd.log | tail -3 || true
+          if grep -aq "hml-igd: gt:   anello" igd.log; then
+            echo "== simulatore: comandi del motore vcs (gt-comandi)"; python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/HMLProvaVideo/riassumi-vcs.py" igd.log vcs || true
+          fi
           echo "== simulatore: lavoro sui motori (contesti/comandi per anello, ogni 30 s)"; grep -a "hml-igd: gt lavori" igd.log | awk '!s[$0]++' | head -60 || true
           echo "== simulatore: primi lavori e messaggi dei motori"; grep -a "hml-igd: gt: " igd.log | grep -aE "primo lavoro|vcs|vecs|troppi|non valido|fuori" | awk '!s[$0]++' | head -60 || true
           echo "== simulatore: motori video, contesti (vcs, vcs2, vecs)"; grep -aE "hml-igd: gt: (vcs|vcs2|vecs):" igd.log | head -80 || true

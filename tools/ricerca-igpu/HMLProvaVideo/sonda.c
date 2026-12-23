@@ -289,6 +289,7 @@ extern mporta mach_task_self_;
 extern long time(long *);
 static struct { volatile mporta th; const char *cosa; uint32_t c, sel; long t0; } in_corso[32];
 static int pile_on = -1; /* 1: c'è /usr/local/hml-video/pile.txt */
+static void chiamante(const char *cosa, uint32_t c, uint32_t sel, void *ra);
 
 static int in_corso_inizio(const char *cosa, uint32_t c, uint32_t sel)
 {
@@ -310,6 +311,7 @@ static void in_corso_fine(int i)
 static int my_IOConnectCallMethod(io_t c, uint32_t sel, const uint64_t *in, uint32_t nin, const void *sin, size_t nsin,
 				  uint64_t *out, uint32_t *nout, void *sout, size_t *nsout)
 {
+	if (pile_on > 0 && acceso()) chiamante("IOConnectCallMethod", c, sel, __builtin_return_address(0));
 	int slot = in_corso_inizio("CallMethod", c, sel);
 	int kr = IOConnectCallMethod(c, sel, in, nin, sin, nsin, out, nout, sout, nsout);
 	in_corso_fine(slot);
@@ -394,8 +396,24 @@ static int dettagli(void)
 	return pile_on > 0 && acceso();
 }
 
+/* chi chiama (immagine+scostamento, simbolo esportato): una riga la prima volta per ogni connessione e selettore */
+static void nome_ind(uint64_t a, char *b, size_t n);
+static void chiamante(const char *cosa, uint32_t c, uint32_t sel, void *ra)
+{
+	static uint64_t visti[64];
+	static int nvisti;
+	uint64_t k = (uint64_t)c << 32 | sel;
+	for (int i = 0; i < nvisti; i++)
+		if (visti[i] == k) return;
+	if (nvisti < 64) visti[nvisti++] = k;
+	char b[200];
+	nome_ind((uint64_t)ra, b, sizeof b);
+	riga("%s connessione %u selettore %u: chiamato da %s", cosa, c, sel, b);
+}
+
 static int my_IOConnectCallStructMethod(io_t c, uint32_t sel, const void *in, size_t nin, void *out, size_t *nout)
 {
+	if (dettagli()) chiamante("IOConnectCallStructMethod", c, sel, __builtin_return_address(0));
 	int slot = in_corso_inizio("CallStructMethod", c, sel);
 	int kr = IOConnectCallStructMethod(c, sel, in, nin, out, nout);
 	in_corso_fine(slot);
@@ -406,6 +424,7 @@ static int my_IOConnectCallStructMethod(io_t c, uint32_t sel, const void *in, si
 }
 static int my_IOConnectCallScalarMethod(io_t c, uint32_t sel, const uint64_t *in, uint32_t nin, uint64_t *out, uint32_t *nout)
 {
+	if (dettagli()) chiamante("IOConnectCallScalarMethod", c, sel, __builtin_return_address(0));
 	int slot = in_corso_inizio("CallScalarMethod", c, sel);
 	int kr = IOConnectCallScalarMethod(c, sel, in, nin, out, nout);
 	in_corso_fine(slot);
@@ -417,6 +436,7 @@ static int my_IOConnectCallAsyncMethod(io_t c, uint32_t sel, mporta w, uint64_t 
 				       uint32_t nin, const void *sin, size_t nsin, uint64_t *out, uint32_t *nout, void *sout,
 				       size_t *nsout)
 {
+	if (dettagli()) chiamante("IOConnectCallAsyncMethod", c, sel, __builtin_return_address(0));
 	int slot = in_corso_inizio("CallAsyncMethod", c, sel);
 	int kr = IOConnectCallAsyncMethod(c, sel, w, ref, nref, in, nin, sin, nsin, out, nout, sout, nsout);
 	in_corso_fine(slot);
@@ -426,6 +446,7 @@ static int my_IOConnectCallAsyncMethod(io_t c, uint32_t sel, mporta w, uint64_t 
 static int my_IOConnectCallAsyncStructMethod(io_t c, uint32_t sel, mporta w, uint64_t *ref, uint32_t nref, const void *in,
 					     size_t nin, void *out, size_t *nout)
 {
+	if (dettagli()) chiamante("IOConnectCallAsyncStructMethod", c, sel, __builtin_return_address(0));
 	int slot = in_corso_inizio("CallAsyncStructMethod", c, sel);
 	int kr = IOConnectCallAsyncStructMethod(c, sel, w, ref, nref, in, nin, out, nout);
 	in_corso_fine(slot);
@@ -435,6 +456,7 @@ static int my_IOConnectCallAsyncStructMethod(io_t c, uint32_t sel, mporta w, uin
 static int my_IOConnectCallAsyncScalarMethod(io_t c, uint32_t sel, mporta w, uint64_t *ref, uint32_t nref,
 					     const uint64_t *in, uint32_t nin, uint64_t *out, uint32_t *nout)
 {
+	if (dettagli()) chiamante("IOConnectCallAsyncScalarMethod", c, sel, __builtin_return_address(0));
 	int slot = in_corso_inizio("CallAsyncScalarMethod", c, sel);
 	int kr = IOConnectCallAsyncScalarMethod(c, sel, w, ref, nref, in, nin, out, nout);
 	in_corso_fine(slot);
