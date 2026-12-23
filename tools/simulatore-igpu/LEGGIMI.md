@@ -66,7 +66,11 @@ scritte da zero in `hml-igd-kbl.h`: non sono la copia di quelle vere (la VBT ver
 - **macOS 27** (run `51203025392`, piattaforma `0x59160000`, senza Metal, processore AMD): schermo pieno e aggiornato per
   25 minuti, nessun panic. macOS imposta lui la luce al 100% (0xC8254 = 0x056C056C, periodo 1388 al posto dei 7500
   del firmware), ma tiene il pannello acceso dal firmware: spegnerlo e riaccenderlo resta da provare. Non provati: Metal,
-  luce più bassa, `stolen=32`, sospensione.
+  luce più bassa, `stolen=32` con macOS, sospensione.
+- Linux con `stolen=32` e i dati veri del Latitude (23/12, `51231852355`): pannello acceso e motori a posto, con e senza ROM;
+  con la ROM 10 ripetizioni su 10 sia a 32 sia a 64 MB. Nella prova prima (`51227469756`) `kbl-32-rom` si era bloccato una
+  volta a un secondo dall'avvio, prima di i915, al cambio di orologio di Linux: non si è più ripetuto e la causa non è
+  dimostrata. Per ricontare: `gh workflow run prova-simulatore-linux.yml --ref RAMO -f ripeti=10`.
 - Solo con kbl, se il driver rimappa la GGTT sotto la memoria riservata, l'apertura la segue (a pezzi da 1 MiB). Con cfl e
   skl no: lì, senza ROM, lo schermo di Linux resta nero.
 
