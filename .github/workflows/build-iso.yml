@@ -16,6 +16,8 @@ on:
       - "STATO-DEI-LAVORI.md"
       - "tools/simulatore-igpu/**"
       - "tools/ricerca-kext/**"
+      - "tools/ricerca-amd/**"
+      - "tools/simulatore-amd/**"
       - ".github/workflows/prova-*.yml"
       - ".github/workflows/verifica-kext.yml"
   pull_request:
