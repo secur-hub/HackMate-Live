@@ -82,11 +82,13 @@ class GuideFlow(unittest.TestCase):
         os.environ["HML_GUIDE_LOG"] = str(self.run_dir / "guide.log")
         os.environ.pop("HML_LANG", None)
         os.environ["HML_HACKMATE_HOME"] = str(self.run_dir / "hackmate")     # nessuna cronologia vera
-        for mod in ("guide", "hmlassist", "hmlanathema", "hmlaudio", "hmlsys", "hmli18n"):
+        for mod in ("guide", "hmlassist", "hmlanathema", "hmlaudio", "hmlcorrezioni", "hmlsys", "hmli18n"):
             sys.modules.pop(mod, None)
         import hmlsys as hs
         import guide
         self.hs, self.guide = hs, guide
+        self.fixes = {"fatte": [], "mancate": [], "scheda": "", "annullabile": False, "annullate": False, "errore": ""}
+        guide.hmlcorrezioni.correggi = lambda part, macos="": dict(self.fixes)      # mai un disco vero nei test
         (self.run_dir / "mode").write_text("ram")
         (self.run_dir / "bootdisk").write_text("sda")
         (self.run_dir / "keymap").write_text("it")
@@ -625,7 +627,7 @@ class GuideFlow(unittest.TestCase):
                 self.assertIn("manca LucyRTL8125Ethernet", text)
                 self.assertIn("senza, la presa di rete non funziona", text)
                 self.assertIn("altri che HackMate di solito include: RestrictEvents", text)
-                self.assertIn("Io non modifico la chiavetta.", text)
+                self.assertIn("questo non posso correggerlo io.", text)
                 self.assertNotIn("Wi-Fi Intel", text)                 # quello c'è
                 # versione più recente di quella consigliata: lo dico, con il motivo
                 self.assertIn("macOS scelto: macOS Tahoe (26).", text)
@@ -634,6 +636,58 @@ class GuideFlow(unittest.TestCase):
                 self.assertIn("1. IMPOSTA IL BIOS", text)             # le istruzioni restano
                 self.assertEqual(app.focused.id, "hackmate")         # Riapri HackMate
                 self.assertTrue(app.screen.query_one("#post-verdict").has_class("warn"))
+        self._run(go())
+
+    # -- correzioni automatiche della chiavetta -------------------------------
+    def test_post_screen_shows_the_fixes_and_can_remove_them(self):
+        guide = self.guide
+        (self.run_dir / "guide-stage").write_text("post")
+        self.fixes.update(fatte=["itlwm", "tastiera", "usb"], scheda="Dell Latitude 5285", annullabile=True)
+        calls = []
+
+        def revert(part):
+            calls.append(part)
+            self.fixes.update(fatte=[], annullabile=False, annullate=True)
+            return True, "di nuovo come prima"
+        guide.hmlcorrezioni.ripristina = revert
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                await pilot.pause(1.0)
+                text = self._texts(app.screen)
+                self.assertIn("Ho riconosciuto il computer (Dell Latitude 5285)", text)
+                self.assertIn("Wi-Fi Intel: messo il driver giusto", text)
+                self.assertIn("Dell Latitude 5285: porte USB già mappate", text)
+                app.screen.query_one("#fix-revert").press()
+                await pilot.pause(0.5)
+                self.assertEqual(app.focused.id, "no")
+                app.screen.query_one("#yes").press()
+                await pilot.pause(1.0)
+                text = self._texts(app.screen)
+                self.assertIn("Le correzioni automatiche sono state tolte", text)
+                self.assertIn("di nuovo come prima", text)
+                self.assertFalse(app.screen.query("#fix-revert"))
+        self._run(go())
+        self.assertEqual(calls, ["/dev/sdb1"])
+
+    def test_no_fix_section_when_there_is_nothing_to_say_and_none_on_a_broken_stick(self):
+        guide, hs = self.guide, self.hs
+        (self.run_dir / "guide-stage").write_text("post")
+        calls = []
+        guide.hmlcorrezioni.correggi = lambda part, macos="": (calls.append(part), dict(self.fixes))[1]
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                await pilot.pause(1.0)
+                self.assertTrue(app.screen.query_one("#post-fix").has_class("hidden"))
+                self.assertEqual(calls, ["/dev/sdb1"])
+                hs.verify_stick = lambda: {"found": True, "part": "/dev/sdb1", "opencore": False, "config": True,
+                                           "recovery": True}
+                app.screen.verify()
+                await pilot.pause(1.0)
+                self.assertEqual(calls, ["/dev/sdb1"])          # incompleta: non la tocco
         self._run(go())
 
     # -- audio sperimentale per Tahoe (IOAudioHDA) ---------------------------

@@ -36,6 +36,7 @@ from textual.widgets.option_list import Option
 import hmlanathema as hana
 import hmlassist as hassist
 import hmlaudio
+import hmlcorrezioni
 import hmlsys as hs
 from hmli18n import LANGS, L, get_lang, lang_chosen, lang_name, set_lang
 
@@ -142,8 +143,8 @@ Button:disabled { background: #161b22; color: #484f58; border: tall #21262d; }
 .textmode OptionList:focus { border: solid #55ffff; }
 .textmode .dialog { border: solid #55ffff; background: #000000; }
 .textmode { background: #000000; color: #ffffff; }
-#hw-summary, #hw-checks, #hw-macos, #hw-stambha, #post-audio { height: auto; }
-#post-audio Button { margin: 1 0 0 2; }
+#hw-summary, #hw-checks, #hw-macos, #hw-stambha, #post-audio, #post-fix { height: auto; }
+#post-audio Button, #post-fix Button { margin: 1 0 0 2; }
 .row { height: auto; }
 .row .k { width: 22; color: #8b949e; }
 .row .v { width: 1fr; }
@@ -2455,6 +2456,7 @@ class PostScreen(StepScreen):
         yield Static(f"{self.sym.badge('wait')} " + L("Controllo la chiavetta...", "Checking the stick..."),
                      id="post-verdict", classes="banner")
         yield Static("", id="post-checks")
+        yield Vertical(id="post-fix", classes="hidden")
         yield Vertical(id="post-audio", classes="hidden")
         yield Static("", id="post-steps")
         yield Static("", id="post-msg", classes="note")
@@ -2479,6 +2481,11 @@ class PostScreen(StepScreen):
             return
         res = hs.verify_stick()
         build = hs.last_build()
+        if all(res.get(k) for k in ("found", "opencore", "config", "recovery")):
+            fixes = hmlcorrezioni.correggi(res["part"], (build or {}).get("macos", ""))
+            if fixes["fatte"]:
+                res = hs.verify_stick()          # con i driver appena corretti
+            res["fixes"] = fixes
         res["kext_check"] = hs.check_kexts(res.get("kexts"), build=build)
         res["macos_check"] = hs.compare_macos(build)
         res["audio_offer"] = hmlaudio.offer(res, (build or {}).get("macos", ""),
@@ -2648,11 +2655,67 @@ class PostScreen(StepScreen):
             self._audio_section({})
             self.query_one("#hackmate", Button).focus()
 
+    async def _render_fixes(self, fixes: dict) -> None:
+        """Ciò che la guida ha corretto da sola sulla chiavetta (hmlcorrezioni), con il modo per tornare indietro."""
+        try:
+            box = self.query_one("#post-fix", Vertical)
+        except NoMatches:
+            return
+        await box.remove_children()
+        done, missed = fixes.get("fatte") or [], fixes.get("mancate") or []
+        if not (done or missed or fixes.get("errore") or fixes.get("annullate")):
+            box.add_class("hidden")
+            return
+        s = self.sym
+        b = escape(s.bullet)
+        model = str(fixes.get("scheda") or "")
+        lines = []
+        if done:
+            lines.append(f"{s.badge('ok')} " + (L(
+                f"[b]Ho riconosciuto il computer ({escape(model)})[/b] e ho corretto la chiavetta:",
+                f"[b]I recognised the computer ({escape(model)})[/b] and fixed the stick:") if model else L(
+                "[b]Ho corretto la chiavetta[/b] preparata da HackMate:",
+                "[b]I fixed the stick[/b] prepared by HackMate:")))
+            lines += [f"   {b} {escape(hmlcorrezioni.descrivi(x, model))}" for x in done]
+        if fixes.get("errore"):
+            lines.append(f"{s.badge('warn')} {escape(str(fixes['errore']))}")
+        if missed:
+            lines.append(f"{s.badge('warn')} " + L("Da correggere, ma non ci sono riuscito:",
+                                                   "To be fixed, but I could not do it:"))
+            lines += [f"   {b} {escape(hmlcorrezioni.descrivi(x, model))}" for x in missed]
+        if fixes.get("annullate"):
+            lines.append(f"{s.badge('info')} " + L(
+                "Le correzioni automatiche sono state tolte: la chiavetta è come l'ha preparata HackMate.",
+                "The automatic fixes were removed: the stick is as HackMate prepared it."))
+        widgets: list = [Static(L("CORREZIONI AUTOMATICHE", "AUTOMATIC FIXES"), classes="section"),
+                         Static("\n".join(lines), classes="check")]
+        if fixes.get("annullabile"):
+            widgets.append(Button(L("Togli le correzioni", "Remove the fixes"), id="fix-revert"))
+        await box.mount(*widgets)
+        box.remove_class("hidden")
+
+    def ask_fix_revert(self) -> None:
+        self.app.push_screen(ConfirmModal(
+            L("Togliere le correzioni?", "Remove the fixes?"),
+            L("Rimetto la chiavetta come l'ha preparata HackMate. Fallo solo se macOS non parte e vuoi provare senza.",
+              "I put the stick back as HackMate prepared it. Do it only if macOS does not boot and you want to try "
+              "without them."),
+            L("Togli le correzioni", "Remove the fixes"), danger=True),
+            lambda ok: self.revert_fixes() if ok else None)
+
+    @work(thread=True, exclusive=True, group="audio")
+    def revert_fixes(self) -> None:
+        ok, msg = hmlcorrezioni.ripristina(getattr(self, "_report_part", ""))
+        self.app.call_from_thread(self.set_text, "#post-msg", f"{self.sym.badge('ok' if ok else 'warn')} {escape(msg)}")
+        if ok:
+            self.verify()
+
     def _audio_section(self, res: dict) -> None:
         """Audio integrato in Tahoe: proposta di IOAudioHDA (sperimentale), o
         come tornare alla configurazione di HackMate se è già sulla chiavetta."""
         self._report_part = res.get("part", "") or getattr(self, "_report_part", "")
         # i vecchi pulsanti vanno tolti del tutto prima di montare i nuovi (stessi id)
+        self.call_later(self._render_fixes, dict(res.get("fixes") or {}))
         self.call_later(self._render_audio, dict(res))
 
     async def _render_audio(self, res: dict) -> None:
@@ -2790,8 +2853,8 @@ class PostScreen(StepScreen):
                     "Di solito è un download non riuscito: scegli «Riapri HackMate» e ripeti la preparazione.",
                     'It is usually a failed download: choose "Reopen HackMate" and run the preparation again.'))
                 lines.append("     " + L(
-                    "Se manca ancora, «Salva rapporto» e segnalalo agli autori di HackMate. Io non modifico la chiavetta.",
-                    'If it is still missing, "Save report" and tell HackMate\'s authors. I do not change the stick.'))
+                    "Se manca ancora, «Salva rapporto» e segnalalo agli autori di HackMate: questo non posso correggerlo io.",
+                    'If it is still missing, "Save report" and tell HackMate\'s authors: I cannot fix this one myself.'))
         macos = res.get("macos_check") or {}
         chosen, best = escape(str(macos.get("chosen", ""))), escape(str(macos.get("recommended", "")))
         relation = macos.get("relation")
@@ -2898,6 +2961,8 @@ class PostScreen(StepScreen):
         app = self.app
         if bid == "report":
             self.save_report()
+        elif bid == "fix-revert":
+            self.ask_fix_revert()
         elif bid in ("audio-apply", "audio-revert"):
             self.ask_audio(bid == "audio-apply")
         elif bid == "hackmate":

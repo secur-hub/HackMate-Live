@@ -155,6 +155,10 @@ HackMate-Live avvia HackMate, non lo sostituisce.
   sono nella cartella `kext-extra` della chiavetta, con un `LEGGIMI.txt`.
   HackMate non le usa da solo: se il controllo finale della guida segnala
   che ne manca uno, la guida dice quale zip copiare a mano.
+- **Correzioni automatiche**: provate su una EFI preparata da HackMate, non
+  ancora con macOS installato. Wi-Fi, tastiera, touch e porte USB del Dell
+  Latitude 5285 non sono ancora stati visti funzionare in macOS, e le
+  impostazioni per la sua grafica restano spente finché non lo saranno.
 - **Schermate in inglese e non sempre lineari**: l'elenco delle chiavette
   di HackMate non si aggiorna da solo (per questo la guida fa scegliere la
   chiavetta *prima*), e la conferma finale richiede di scrivere una frase

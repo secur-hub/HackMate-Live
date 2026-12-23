@@ -212,8 +212,30 @@ If you told HackMate to leave the built-in Wi-Fi alone, its kexts are not
 looked for. The check **adds and changes nothing** on the stick: a kext
 also has to be written into OpenCore's configuration, in the right order,
 and that is HackMate's job. On the same screen you find the macOS version
-you chose, compared with the recommended one. The only exception, and only
-if you ask for it, is the experimental Tahoe audio below.
+you chose, compared with the recommended one.
+
+### Automatic fixes
+
+When HackMate is done and the stick is complete, the guide fixes the known
+defects by itself, only if they are really there:
+
+- **Intel Wi-Fi**: it puts the right driver, itlwm, when HackMate copied the
+  one for macOS Big Sur;
+- **keyboard, touchpad and touch screen**: it switches on the VoodooPS2Controller
+  and VoodooI2C components missing from the configuration;
+- **OpenCore menu**: it uses the text one, because the graphical one froze on
+  a real computer with a black screen;
+- **Wi-Fi network without a password**: if you are using one now, it is also
+  set for the macOS installation. Networks with a password are not saved.
+
+If it recognises your computer it adds what that model needs. For now it
+knows one, the **Dell Latitude 5285**: USB ports and a Mac model accepted by
+Sequoia.
+
+The final screen lists what was fixed. The guide first saves a copy,
+`EFI/OC/config.plist.prima-delle-correzioni` (and the replaced drivers in
+`EFI/OC/Kexts-prima-delle-correzioni`): **"Remove the fixes"** puts everything
+back. To never make them, add `hml.nofix` to the boot parameters.
 
 ### Built-in audio in Tahoe: IOAudioHDA (experimental)
 

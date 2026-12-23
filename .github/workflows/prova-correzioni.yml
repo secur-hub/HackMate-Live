@@ -1,0 +1,50 @@
+# Le correzioni automatiche della guida (hmlcorrezioni.py) su una EFI fatta davvero da HackMate, controllata poi con
+# ocvalidate. Niente da Apple.
+name: prova-correzioni
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [prossima-versione]
+    paths:
+      - rootfs-overlay/usr/local/lib/hackmate-live/hmlcorrezioni.py
+      - scripts/scorta-itlwm.py
+      - tests/test_hmlcorrezioni.py
+      - tools/prova-correzioni/**
+      - .github/workflows/prova-correzioni.yml
+
+permissions:
+  contents: read
+
+jobs:
+  efi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Correzioni su una chiavetta finta
+        run: python3 -m unittest -v tests.test_hmlcorrezioni
+      - name: EFI preparata da HackMate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git clone -q --depth 1 https://github.com/riftaway7-code/hackmate hackmate; git -C hackmate log -1 --format=%h
+          sudo -E python3 tools/prova-correzioni/prepara.py "$PWD/hackmate/src" "$PWD/lavoro"
+          sudo chown -R "$USER" lavoro
+      - name: Correzioni sulla EFI vera
+        run: |
+          python3 scripts/scorta-itlwm.py rootfs-overlay/usr/local/lib/hackmate-live "$PWD/scorta"
+          HML_EFI_VERA="$PWD/lavoro/EFI/OC" HML_SCORTA="$PWD/scorta" python3 -m unittest -v tests.test_hmlcorrezioni.EfiVera
+      - name: Controllo con ocvalidate
+        run: |
+          sudo python3 - "$PWD" <<'FINE'
+          import glob, sys
+          from pathlib import Path
+          b = Path(sys.argv[1]); sys.path.insert(0, str(b / "hackmate/src"))
+          import ocvalidate
+          z = [p for h in ("/root", "/home/runner") for p in glob.glob(h + "/.hackmate/cache/opencore/*.zip")]
+          for nome in ("config.plist.prima-delle-correzioni", "config.plist"):
+              ok, righe = ocvalidate.validate(b / "lavoro/EFI/OC" / nome, oc_zip=Path(z[0]))
+              print("==", nome, ok); print("\n".join(righe))
+          sys.exit(0 if ok else 1)
+          FINE

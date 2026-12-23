@@ -174,6 +174,7 @@ rootfs-overlay/               file copiati tali e quali nel sistema live
     hmli18n.py, i18n.sh       lingua (italiano/inglese) per Python e per la shell
     hmlsys.py                 rete, Wi-Fi, chiavette, orologio: senza interfaccia
     hmlaudio.py               audio sperimentale per Tahoe: IOAudioHDA al posto di AppleALC
+    hmlcorrezioni.py          difetti noti corretti sulla chiavetta dopo HackMate, schede dei computer riconosciuti
     hmlanathema.py            Anathema costruito dalla live su un'area di lavoro nel disco fisso
     anathema/                 script di costruzione in Alpine (lo stesso della CI) e correzioni
     hwprobe/                  sonda hardware a basso livello
@@ -196,6 +197,7 @@ tests/
   test_guide.py               la guida pilotata come farebbe un utente (anche in inglese)
   test_hmlsys.py              rete, Wi-Fi, chiavette
   test_hmlaudio.py            IOAudioHDA: download, config.plist, ripristino
+  test_hmlcorrezioni.py       correzioni automatiche: cosa cambia, copia di riserva, ripristino
   test_hmlanathema.py         Anathema: area di lavoro, avvio della costruzione, avanzamento
   test_hwprobe_*.py           la sonda hardware su macchine simulate
 .github/workflows/            build della ISO e Release automatiche su GitHub

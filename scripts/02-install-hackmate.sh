@@ -123,6 +123,18 @@ chroot "$T" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root $ca_en
 	python3 /tmp/hml-kext-extra.py /tmp/hml-kext-extra.json /usr/share/hackmate-live/kext-extra \
 	|| warn "kext extra non preparati"
 rm -f "$T/tmp/hml-kext-extra.py" "$T/tmp/hml-kext-extra.json"
+
+# itlwm giusto per le correzioni automatiche della chiavetta (hmlcorrezioni.py): così non serve Internet per usarlo.
+log "Driver Wi-Fi Intel per le correzioni automatiche"
+rm -rf "$T/tmp/hml-lib" "$T/usr/share/hackmate-live/kext-correzioni"
+cp -r "$SRC/rootfs-overlay/usr/local/lib/hackmate-live" "$T/tmp/hml-lib"
+cp "$SRC/scripts/scorta-itlwm.py" "$T/tmp/hml-scorta-itlwm.py"
+# shellcheck disable=SC2086
+chroot "$T" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root $ca_env \
+	${https_proxy:+https_proxy="$https_proxy"} ${HTTPS_PROXY:+HTTPS_PROXY="$HTTPS_PROXY"} \
+	python3 /tmp/hml-scorta-itlwm.py /tmp/hml-lib /usr/share/hackmate-live/kext-correzioni \
+	|| warn "itlwm non preparato: la guida lo scaricherà all'uso"
+rm -rf "$T/tmp/hml-lib" "$T/tmp/hml-scorta-itlwm.py"
 rm -f "$T/tmp/hml-semina-kext.py" "$T/tmp/hml-build-ca.crt" "$T/etc/resolv.conf"
 [ "$resolv_saved" = no ] || mv "$T/etc/resolv.conf.hml-build" "$T/etc/resolv.conf"
 rm -rf "$T/root/.hackmate/cache/hackmate_kexts_"* 2>/dev/null || true

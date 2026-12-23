@@ -212,8 +212,30 @@ non vengono cercati. Il controllo **non aggiunge e non modifica nulla**
 sulla chiavetta: un kext va anche scritto nella configurazione di OpenCore,
 nell'ordine giusto, e quello è il lavoro di HackMate. Nella stessa schermata
 trovi la versione di macOS che hai scelto, confrontata con quella
-consigliata. L'unica eccezione, solo se la chiedi tu, è l'audio sperimentale
-per Tahoe qui sotto.
+consigliata.
+
+### Correzioni automatiche
+
+Finito HackMate, se la chiavetta è completa la guida corregge da sola i
+difetti già noti, solo se ci sono davvero:
+
+- **Wi-Fi Intel**: mette il driver giusto, itlwm, quando HackMate ha copiato
+  quello per macOS Big Sur;
+- **tastiera, touchpad e touch screen**: attiva i componenti di
+  VoodooPS2Controller e VoodooI2C che mancano nella configurazione;
+- **menu di OpenCore**: usa quello di testo, perché quello grafico su un
+  computer vero si è bloccato con lo schermo nero;
+- **rete Wi-Fi senza password**: se la stai usando adesso, la imposta anche
+  per l'installazione di macOS. Le reti con password non vengono salvate.
+
+Se riconosce il tuo computer aggiunge ciò che serve a quel modello. Per ora
+ne conosce uno, il **Dell Latitude 5285**: porte USB e modello di Mac
+accettato da Sequoia.
+
+La schermata finale elenca ciò che è stato corretto. Prima la guida salva una
+copia, `EFI/OC/config.plist.prima-delle-correzioni` (e i driver sostituiti in
+`EFI/OC/Kexts-prima-delle-correzioni`): **«Togli le correzioni»** rimette
+tutto com'era. Per non farle mai, aggiungi `hml.nofix` ai parametri di avvio.
 
 ### Audio integrato in Tahoe: IOAudioHDA (sperimentale)
 
