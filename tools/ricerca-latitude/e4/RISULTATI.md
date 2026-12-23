@@ -3,11 +3,14 @@
 Ricerca della sessione E (agente E4), 23/12/2026. Anathema beta1 `9a5310c`, macOS 27.3 (26C62), KDK 26C60, copia personale
 `50842167900`. Il PC è «il PC di un amico»: i dati veri del suo codec non li abbiamo ancora (vedi «Cosa serve dal PC vero»).
 
-**Esito in una riga: «funziona con AnathemaHDA» in QEMU (da confermare: vedi sotto), sul Latitude «da provare sul PC».**
-La strada è il driver audio di Anathema (`AnathemaHDA`, `M27_HDA=1`), senza Lilu, senza AppleALC e senza layout-id.
-AppleALC non può funzionare: in macOS 27 (e già in Tahoe 26) non c'è AppleHDA da modificare.
+**Esito in una riga: «funziona con AnathemaHDA (`M27_HDA=1`)» in QEMU, e anche con IOAudioHDA 2.0.0; sul Latitude «da
+provare sul PC».** Run: `51276122977` (AnathemaHDA: suono all'uscita di QEMU), `51279079500` (IOAudioHDA senza IOAudioFamily
+fra le radici: non parte, errore della prova), `51286573879` (IOAudioHDA corretto: suono), più `51275105002` (fallita per un
+errore di scrittura in `terzi.sh`, prima di scaricare qualsiasi cosa da Apple).
 
-<!-- RISULTATI-RUN -->
+La strada è il driver audio di Anathema (`AnathemaHDA`, `M27_HDA=1`), senza Lilu, senza AppleALC e senza layout-id; la riserva
+è IOAudioHDA (che sa fare anche l'HDMI Intel). AppleALC non può funzionare: in macOS 27 (e già in Tahoe 26) non c'è AppleHDA
+da modificare, e Lilu sotto Anathema non parte.
 
 ## 1. Il codec: «ALC3253» è un ALC225, non un ALC255
 
@@ -123,7 +126,33 @@ l'uscita audio di QEMU (file WAV) si riduce a numeri e si cancella.
   Hz) sono nei secondi che contengono un pezzo di silenzio (il conteggio degli attraversamenti dello zero li abbassa).
 - Nessun panic; gli unici crash sono di `mds` («Expected boot data disk to be non-null»), già noti in tutte le prove.
 
-<!-- RISULTATI-RUN2 -->
+**Run `51279079500`, `driver=ioaudiohda` (IOAudioHDA 2.0.0, senza IOAudioFamily fra le radici): non va, per colpa della
+prova.** IOAudioHDA si carica e prende il controller (`IOAudioHDAController` nel registro di IOKit), poi scrive «waiting for macOS
+IOAudioFamily» per tutti i 25 minuti: non chiede IOAudioFamily nelle sue librerie, la aspetta in memoria e prova a farla caricare
+(«load request ... 0xdc008011», rifiutata: sotto Anathema si carica solo ciò che è nella collezione). Core Audio non vede nessun
+dispositivo, `afplay` esce con «AudioQueueStart failed (-66680)», il WAV di QEMU è vuoto. Nessun panic. Corretto
+`chiavetta-e4.sh` (IOAudioFamily anche fra le radici) e rifatta la prova:
+
+**Run `51286573879`, `driver=ioaudiohda` con IOAudioFamily fra le radici: funziona anche questo.**
+- Collezione: `IOAudioFamily` 800.1 e `com.chris1111.IOAudioHDA` 2.0.0, nessun simbolo aperto in più.
+- `IOAudioHDA: grafted onto macOS IOAudioFamily after 3 s` (il suo «innesto» sulle classi di IOAudioFamily riesce anche in una
+  collezione fatta da kcbuild), poi codec 1af40022 letto per intero, `DAC 0x02 -> Pin 0x03` (line out), `Pin 0x05 -> ADC 0x04`,
+  motori di uscita e di ingresso a 48 kHz, 16 bit, buffer di 32768 campioni; `audio engines active (output + input)`.
+- `system_profiler`: **«Line Out», Manufacturer chris1111, 2 canali, 48000 Hz, uscita predefinita**; «Line In» ingresso.
+- `afplay` del tono: esce 0 in 9 s, tre volte su tre. **Uscita di QEMU: il tono c'è**, 17,1 s di WAV, 12 secondi con suono,
+  picco 16000 (= il tono scritto: volume pieno, nessuna perdita), 1000 Hz nei secondi pieni.
+- Nessun panic; solo i crash noti di `mds`.
+
+### Confronto in QEMU
+
+| Driver | Si collega | Parte | Core Audio | Suono all'uscita di QEMU | Note |
+| --- | --- | --- | --- | --- | --- |
+| AnathemaHDA (`M27_HDA=1`) | sì, 0 simboli in più | sì | «Built-in Output» predefinita | sì, 1000 Hz, picco -2,7 dB | già dentro Anathema, nessun file da scaricare; non fa HDMI; poche correzioni per codec |
+| IOAudioHDA 2.0.0 | sì, 0 simboli in più (con IOAudioFamily fra le radici) | sì | «Line Out» predefinita | sì, 1000 Hz, picco pieno | di terze parti (GPL-3.0); fa anche HDMI/DP Intel; più correzioni per codec (lista di prove su ALC269, ALC283, ALC1220...) |
+| VoodooHDA 3.6.8 | sì, 0 simboli in più | non provato | — | — | si aggancia solo a un dispositivo che si chiami `HDAS` in ACPI: in QEMU no; sul Latitude dipende dalla DSDT (i nomi ACPI li pubblica AnathemaACPIPlatform) |
+| AppleALC + Lilu | no (Info.plist troppo grande per kcbuild) | — | — | — | inutile: niente AppleHDA in macOS 27; Lilu non parte sotto Anathema (E6) |
+
+
 
 
 ## 6. Cosa serve dal PC vero
@@ -186,7 +215,10 @@ tavolino più utile prima di avviare macOS sul Latitude.
    cuffie infilate e tolte).
 4. Se gli altoparlanti sono muti: la correzione del coefficiente 0x10 (§ 7), da proporre a B (patch per versione) o agli autori
    di Anathema, con le righe `AnathemaHDA:` come prova.
-5. In alternativa, se AnathemaHDA non va: IOAudioHDA 2.0.0 nella collezione al suo posto (si collega, vedi § 3 e § 5).
+5. In alternativa, se AnathemaHDA non va (o per l'audio HDMI, quando la grafica Intel di D funzionerà): IOAudioHDA 2.0.0 nella
+   collezione al suo posto, **con `com.apple.iokit.IOAudioFamily` anche fra le radici di kcbuild** e la sua copia corretta per
+   l'entitlement (come fa `chiavetta-e4.sh`; senza, IOAudioHDA aspetta per sempre, run `51279079500`). Funziona in QEMU
+   (run `51286573879`).
 6. AppleALC, Lilu e i layout-id: **non servono e non vanno messi**.
 
 ## 9. Fonti (scaricate nelle run, mai nel repository)
