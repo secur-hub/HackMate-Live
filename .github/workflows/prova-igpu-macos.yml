@@ -73,6 +73,10 @@ on:
         type: choice
         options: [amd, intel, intel-host, qualsiasi]
         default: amd
+      cpu_qemu:
+        description: "Processore per macOS al posto di quello scelto da «processore», scritto come per QEMU -cpu (per esempio Haswell-noTSX-IBRS,kvm=on,+invtsc oppure host,kvm=on,+invtsc,model=94); vuoto = quello predefinito"
+        type: string
+        default: ""
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
         type: string
@@ -109,6 +113,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TENTATIVO: ${{ github.event.inputs.tentativo || '1' }}
           LICENZE: ${{ github.event.inputs.licenze_apple }}
+          CPU_A_MANO: ${{ github.event.inputs.cpu_qemu }}
         run: |
           [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
           echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
@@ -120,12 +125,14 @@ jobs:
             if [ "$qui" = amd ]; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
             elif [ "$PROCESSORE" = intel-host ]; then echo "CPU_QEMU=host,kvm=on,+invtsc" >> "$GITHUB_ENV"
             else echo "CPU_QEMU=Skylake-Client-noTSX-IBRS,kvm=on,+invtsc" >> "$GITHUB_ENV"; fi
+            # cpu_qemu: un processore scritto a mano (prove sulle macchine Intel), al posto di quello qui sopra
+            [ -z "$CPU_A_MANO" ] || echo "CPU_QEMU=$CPU_A_MANO" >> "$GITHUB_ENV"
             echo "macchina $qui: processore per macOS $(tail -1 "$GITHUB_ENV" | cut -d= -f2-)"
             exit 0
           fi
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
