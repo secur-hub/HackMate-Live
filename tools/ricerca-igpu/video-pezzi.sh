@@ -6,7 +6,8 @@
 #     e la VAME del modello (HML_MODELLO=cfl: AppleIntelCFLGraphicsVAME; skl, kbl: AppleIntelKBLGraphicsVAME;
 #     HML_VAME=tutte: tutte e due). Sono già x86_64 su disco e firmati da Apple: si copiano così come sono
 #     (HML_VIDEO_FIRMA=adhoc: senza _CodeSignature e con l'eseguibile firmato ad hoc da m27aot);
-#   - sempre: il programma di prova HMLProvaVideo e il servizio di launchd che lo lancia (org.hackmate.provavideo).
+#   - sempre: il programma di prova HMLProvaVideo, la sua sonda HMLVideoSonda.dylib e il servizio di launchd che lo lancia
+#     (org.hackmate.provavideo).
 # Risultato: $W/video/radice (percorsi come nel disco) e $W/video/anathema-media. I file di Apple restano nella macchina
 # della prova, mai pubblicati. Va lanciato dalla cartella del repository, con LICENZE_APPLE=AGREE.
 # Variabili: ANATHEMA_REV, HML_VIDEO (no|si), HML_MODELLO (cfl|skl|kbl), HML_VAME, HML_VIDEO_FIRMA, W (predefinita /work).
@@ -91,7 +92,9 @@ import plistlib, sys
 d = {"Label": "org.hackmate.provavideo", "ProgramArguments": ["/usr/local/hml-video/HMLProvaVideo"],
      "RunAtLoad": True, "KeepAlive": False, "StandardOutPath": "/dev/console", "StandardErrorPath": "/dev/console",
      # i messaggi di sistema (os_log) dei framework video nel nostro processo anche sullo stderr, quindi sulla console
-     "EnvironmentVariables": {"OS_ACTIVITY_DT_MODE": "1"}}
+     # e la sonda (HMLVideoSonda.dylib): os_log con i valori, dlopen, IOKit, sysctl dei framework video nel processo
+     "EnvironmentVariables": {"OS_ACTIVITY_DT_MODE": "1",
+                              "DYLD_INSERT_LIBRARIES": "/usr/local/hml-video/HMLVideoSonda.dylib"}}
 plistlib.dump(d, open(sys.argv[1], "wb"), fmt=plistlib.FMT_XML)
 PY
 (cd "$R/radice" && find . -type f -printf '%s\t%p\n' | sort -k2 | grep -v '/Resources/' | head -40)

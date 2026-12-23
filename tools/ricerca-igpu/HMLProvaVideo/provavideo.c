@@ -2,7 +2,7 @@
  * HMLProvaVideo — prova della decodifica e della codifica video hardware Intel in macOS 27 (driver video di Tahoe:
  * AppleIntelKBLGraphicsVADriver e la VAME del modello). Lanciato da launchd (org.hackmate.provavideo): aspetta che il
  * sistema sia partito, poi lancia se stesso una volta per ogni passo (così un passo fermo o in crash non ferma gli
- * altri) e scrive tutto sulla console, una riga per fatto, che comincia con «HMLVIDEO».
+ * altri) e scrive tutto sulla console, una riga per fatto, che comincia con "HMLVIDEO".
  *
  * Passi (argomento del programma):
  *   ambiente            modello, versione, chiavi video dell'acceleratore Intel nel registro di IOKit, file installati
@@ -221,7 +221,24 @@ static int ambiente(void)
 		}
 		p("registro: %s, %d servizi (kr %#x)", CLASSI[c], n, kr);
 	}
-	for (int i = 0; PEZZI[i]; i++) p("file %s: %s", PEZZI[i], access(PEZZI[i], 0) == 0 ? "c'è" : "manca");
+	/* identita' della macchina come la vede chi sceglie le funzioni video per modello (board-id) */
+	S(lib_io, uint32_t (*)(uint32_t, const char *), IORegistryEntryFromPath);
+	if (IORegistryEntryFromPath) {
+		uint32_t radice = IORegistryEntryFromPath(0, "IODeviceTree:/");
+		static const char *const RAD[] = {"board-id", "model", "compatible", "target-type", 0};
+		for (int k = 0; radice && RAD[k]; k++) {
+			CFTypeRef ks = CFStringCreateWithCString(0, RAD[k], UTF8);
+			CFTypeRef v = IORegistryEntryCreateCFProperty(radice, ks, 0, 0);
+			char b[400];
+			p("IODeviceTree:/ %s = %s", RAD[k], descr(v, b, sizeof b));
+			if (v) CFRelease(v);
+			CFRelease(ks);
+		}
+	}
+	sysctl_testo("hw.target");
+	sysctl_testo("hw.product");
+	sysctl_testo("kern.bootargs");
+	for (int i = 0; PEZZI[i]; i++) p("file %s: %s", PEZZI[i], access(PEZZI[i], 0) == 0 ? "c'e" : "manca");
 	static const char *const ALTRI[] = {
 		"/System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc",
 		"/System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTEncoderXPCService.xpc",
@@ -231,7 +248,7 @@ static int ambiente(void)
 		"/System/Library/Video/Plug-Ins/AppleGVAVPXDecoder.bundle", "/System/Library/Video/Plug-Ins/AppleVADriver.bundle",
 		"/System/Library/Video/Plug-Ins/AppleH264HWEncoder.bundle", "/System/Library/Video/Plug-Ins/AppleProResHWDecoder.bundle",
 		0};
-	for (int i = 0; ALTRI[i]; i++) p("file %s: %s", ALTRI[i], access(ALTRI[i], 0) == 0 ? "c'è" : "manca");
+	for (int i = 0; ALTRI[i]; i++) p("file %s: %s", ALTRI[i], access(ALTRI[i], 0) == 0 ? "c'e" : "manca");
 	return 0;
 }
 
@@ -280,7 +297,7 @@ static void proprieta(CFTypeRef sess, const char *nome)
 	CFTypeRef v = 0;
 	OSStatus st = VTSessionCopyProperty(sess, k, 0, &v);
 	char b[400];
-	p("proprietà %s: stato %d, valore %s", nome, (int)st, descr(v, b, sizeof b));
+	p("proprieta' %s: stato %d, valore %s", nome, (int)st, descr(v, b, sizeof b));
 	if (v) CFRelease(v);
 }
 
@@ -353,7 +370,7 @@ static void dec_cb(void *refcon, void *fot, OSStatus st, uint32_t flag, CFTypeRe
 	}
 	p("uscita fotogramma %ld: stato %d, flag %#x, %zux%zu %s, %zu piani, IOSurface %s, pts %lld/%d; luminanza: somma %lu "
 	  "(attesa nel fotogramma 0: %lu), riga 0 %lu (attesa %lu), punti non nulli %lu",
-	  (long)fot, (int)st, flag, w, h, fcc(pf, f4), piani, ios ? "sì" : "no", (long long)pts.value, pts.timescale, somma,
+	  (long)fot, (int)st, flag, w, h, fcc(pf, f4), piani, ios ? "si" : "no", (long long)pts.value, pts.timescale, somma,
 	  somma_attesa, riga0, riga0_attesa, nonzero);
 	if ((long)fot == 0)
 		p("fotogramma 0 %s", somma == somma_attesa ? "UGUALE a quello di ffmpeg (decodifica vera)" : "DIVERSO da quello di ffmpeg");
@@ -414,7 +431,7 @@ static int dec(const char *codec, const char *modo)
 	CFTypeRef sess = 0;
 	p("VTDecompressionSessionCreate ...");
 	st = VTDecompressionSessionCreate(0, fmt, spec, 0, &cb, &sess);
-	p("VTDecompressionSessionCreate(%s, %s): stato %d, sessione %s", codec, modo, (int)st, sess ? "sì" : "no");
+	p("VTDecompressionSessionCreate(%s, %s): stato %d, sessione %s", codec, modo, (int)st, sess ? "si" : "no");
 	if (st || !sess) return 4;
 	proprieta(sess, "kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder");
 	proprieta(sess, "kVTDecompressionPropertyKey_UsingGPURegistryID");
@@ -488,7 +505,7 @@ static int cod(const char *codec, const char *modo)
 	CFTypeRef sess = 0;
 	p("VTCompressionSessionCreate ...");
 	OSStatus st = VTCompressionSessionCreate(0, LARGHEZZA, ALTEZZA, tipo, spec, 0, 0, cod_cb, 0, &sess);
-	p("VTCompressionSessionCreate(%s, %s): stato %d, sessione %s", codec, modo, (int)st, sess ? "sì" : "no");
+	p("VTCompressionSessionCreate(%s, %s): stato %d, sessione %s", codec, modo, (int)st, sess ? "si" : "no");
 	if (st || !sess) return 4;
 	proprieta(sess, "kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder");
 	proprieta(sess, "kVTCompressionPropertyKey_EncoderID");
@@ -509,7 +526,7 @@ static int cod(const char *codec, const char *modo)
 	if (!pb) return 5;
 	char f4[5];
 	p("immagine: %zux%zu %s, IOSurface %s", CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb),
-	  fcc(CVPixelBufferGetPixelFormatType(pb), f4), CVPixelBufferGetIOSurface && CVPixelBufferGetIOSurface(pb) ? "sì" : "no");
+	  fcc(CVPixelBufferGetPixelFormatType(pb), f4), CVPixelBufferGetIOSurface && CVPixelBufferGetIOSurface(pb) ? "si" : "no");
 	for (long i = 0; i < 3; i++) {
 		if (CVPixelBufferLockBaseAddress(pb, 0) == 0) {
 			size_t piani = CVPixelBufferGetPlaneCount(pb);
@@ -550,7 +567,7 @@ static int elenco(void)
 	CFTypeRef kcod = chiave(lib_vt, "kVTVideoEncoderList_CodecType");
 	for (long i = 0; i < n; i++) {
 		CFTypeRef d = CFArrayGetValueAtIndex(a, i);
-		char b1[200], b2[40], b3[40];
+		char b1[200], b2[200], b3[200];
 		p("  codificatore %ld: %s, codec %s, hardware %s", i, descr(kid ? CFDictionaryGetValue(d, kid) : 0, b1, sizeof b1),
 		  descr(kcod ? CFDictionaryGetValue(d, kcod) : 0, b2, sizeof b2),
 		  descr(khw ? CFDictionaryGetValue(d, khw) : 0, b3, sizeof b3));
@@ -560,29 +577,36 @@ static int elenco(void)
 }
 
 /* ----------------------------------- principale: un processo per passo ----------------------------------- */
-static void lancia(const char *self, char *const argv[], int limite)
+static void lancia(const char *self, char *const argv[], int limite, int giro)
 {
+	/* la sonda (HMLVideoSonda.dylib, se caricata): giro 1 os_log normali, giro 2 anche debug e info */
+	static char *amb[400];
+	char **e = *_NSGetEnviron();
+	int k = 0;
+	for (; e && e[k] && k < 396; k++) amb[k] = e[k];
+	amb[k++] = giro == 1 ? "HML_SONDA=1" : "HML_SONDA=2";
+	amb[k] = 0;
 	char nome[120];
 	snprintf(nome, sizeof nome, "%s %s %s", argv[1], argv[2] ? argv[2] : "", argv[2] && argv[3] ? argv[3] : "");
 	int pid = 0;
-	int r = posix_spawn(&pid, self, 0, 0, argv, *_NSGetEnviron());
+	int r = posix_spawn(&pid, self, 0, 0, argv, amb);
 	if (r) {
-		p("passo «%s»: posix_spawn errore %d", nome, r);
+		p("passo [%s]: posix_spawn errore %d", nome, r);
 		return;
 	}
 	long t0 = time(0);
 	int st = 0, w = 0;
 	while ((w = waitpid(pid, &st, 1 /* WNOHANG */)) == 0 && time(0) - t0 < limite) usleep(200000);
 	if (w == 0) {
-		p("passo «%s» (pid %d): FERMO dopo %d s, lo chiudo", nome, pid, limite);
+		p("passo [%s] (pid %d): FERMO dopo %d s, lo chiudo", nome, pid, limite);
 		kill(pid, 9);
 		waitpid(pid, &st, 0);
 		return;
 	}
 	if ((st & 0x7f) == 0)
-		p("passo «%s» (pid %d): finito in %ld s, uscita %d", nome, pid, time(0) - t0, (st >> 8) & 0xff);
+		p("passo [%s] (pid %d): finito in %ld s, uscita %d", nome, pid, time(0) - t0, (st >> 8) & 0xff);
 	else
-		p("passo «%s» (pid %d): CHIUSO DAL SEGNALE %d dopo %ld s", nome, pid, st & 0x7f, time(0) - t0);
+		p("passo [%s] (pid %d): CHIUSO DAL SEGNALE %d dopo %ld s", nome, pid, st & 0x7f, time(0) - t0);
 }
 
 int main(int argc, char **argv)
@@ -614,7 +638,7 @@ int main(int argc, char **argv)
 			char *a[5];
 			a[0] = (char *)self;
 			for (int k = 1; k < 5; k++) a[k] = PASSI[i][k];
-			lancia(self, a, 90);
+			lancia(self, a, 90, giro);
 		}
 		if (giro == 1) {
 			p("fine del giro 1; il giro 2 fra 120 s");

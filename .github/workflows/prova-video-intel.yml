@@ -263,7 +263,12 @@ jobs:
           echo "== righe della seriale: $(wc -l < serial.log); righe HMLVIDEO: $(grep -ac HMLVIDEO serial.log)"
           echo "== programma di prova (HMLVIDEO)"; grep -a "HMLVIDEO\[" serial.log | sed 's/^.*HMLVIDEO\[/HMLVIDEO[/' | cut -c1-400 | head -400
           echo "== programma di prova: esiti in breve"
-          grep -a "HMLVIDEO\[" serial.log | grep -aE "VTIsHardware|SessionCreate\(|Using|passo «|UGUALE|DIVERSO|ERRORE|MANCA|codificatore [0-9]+:.*hardware 1|stato -" | sed 's/^.*HMLVIDEO\[/HMLVIDEO[/' | awk '!s[$0]++' | cut -c1-300 | head -120
+          grep -a "HMLVIDEO\[" serial.log | grep -aE "VTIsHardware|SessionCreate\(|Using|passo \[|UGUALE|DIVERSO|ERRORE|MANCA|codificatore [0-9]+:.*hardware 1|stato -" | sed 's/^.*HMLVIDEO\[/HMLVIDEO[/' | awk '!s[$0]++' | cut -c1-300 | head -120
+          echo "== sonda nel programma (HMLVideoSonda: os_log, dlopen, IOKit, sysctl; giro 1 senza, giro 2 con i messaggi di debug)"
+          grep -a "HMLSONDA" serial.log | sed 's/^.*HMLSONDA/HMLSONDA/' | cut -c1-400 | head -900
+          echo "  (in tutto $(grep -ac HMLSONDA serial.log) righe della sonda)"
+          echo "== sonda: righe con errori, video, IOKit"
+          grep -a "HMLSONDA" serial.log | sed 's/^.*HMLSONDA\[[0-9]*\] //' | grep -aiE "errore|guasto|fail|error|unsupport|not support|GVA|VA[A-Z_]|decoder|encoder|IOServiceOpen|IOConnect|Intel|board|model" | awk '!s[$0]++' | cut -c1-400 | head -200
           echo "== messaggi dei framework nel programma (os_log sullo stderr)"
           grep -a -v "HMLVIDEO\[" serial.log | grep -aE "HMLProvaVideo|VideoToolbox|VTDecoder|VTEncoder|AppleGVA|AppleVA|GVA|VADriver|VAME|IOVA|IOGVA|CoreMedia" | awk '!s[$0]++' | cut -c1-300 | head -150
           echo "== kernel: video Intel (VA, GVA, ME, motori video)"
