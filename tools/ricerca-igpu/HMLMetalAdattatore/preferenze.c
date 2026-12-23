@@ -3,6 +3,10 @@
  *   - le preferenze che CoreDisplay, SkyLight, QuartzCore, IOPresentment e Metal leggono con CFPreferences (chiave,
  *     dominio, valore e chiamante), per vedere con quali chiavi CoreDisplay sceglie IOPresentment e WSAA (la
  *     composizione accelerata) e se SkyLight sceglie il compositore in software;
+ *   - i messaggi di os_log di CoreDisplay e SkyLight (solo il formato), l'acceleratore che CoreDisplay dà per lo
+ *     schermo (CGXAcceleratorForDisplayDevice, chiamata da SkyLight) e la risposta di CoreDisplay_UseIOPresentment;
+ *     con hml_pref=2, solo per le prove, se CoreDisplay dà acceleratore 0 si risponde con l'IOAccelerator (per vedere
+ *     se SkyLight passa al compositore Metal);
  *   - a 45 e a 240 s lo stato che CoreDisplay dice di sé (CoreDisplay_CopyCurrentState: IsWSAAEnabled,
  *     IsIOPEnabled, IsMetalUsed, ...). La chiamata si fa in un processo figlio (fork): se cade o si blocca, cade il
  *     figlio e WindowServer non se ne accorge; dopo 10 s il figlio si ferma.
@@ -16,13 +20,16 @@ extern void _exit(int);
 extern int waitpid(int, int *, int);
 extern int kill(int, int);
 
-static int pf_attivo;
-static unsigned pf_righe;
+static int pf_attivo; /* 0 spento, 1 traccia, 2 traccia + acceleratore dello schermo forzato */
+static unsigned pf_righe, pf_righe_log, pf_acc_n, pf_acc_forzati, pf_iop_n;
+static uint64_t pf_acc_ultimo = 0xffffffffffffffffull;
+extern unsigned int CGXAcceleratorForDisplayDevice(void *) __attribute__((weak_import));
+extern unsigned char CoreDisplay_UseIOPresentment(void) __attribute__((weak_import));
 
 static void pf_leggi_ambiente(void)
 {
 	const char *e = getenv("HML_METAL_PREF");
-	pf_attivo = traccia && e && e[0] == '1';
+	pf_attivo = traccia && e && (e[0] == '1' || e[0] == '2') ? e[0] - '0' : 0;
 	if (pf_attivo)
 		scrivi("traccia pref: preferenze lette e stato di CoreDisplay (hml_pref=1)", "", "");
 }
@@ -145,6 +152,77 @@ INTERPONI(my_CFPreferencesGetAppBooleanValue, CFPreferencesGetAppBooleanValue)
 INTERPONI(my_CFPreferencesGetAppIntegerValue, CFPreferencesGetAppIntegerValue)
 INTERPONI(my_CFPreferencesCopyValue, CFPreferencesCopyValue)
 
+/* os_log di CoreDisplay e SkyLight: solo il formato */
+static void pf_log(const char *tipo, const char *fmt, void *ra)
+{
+	if (!pf_attivo || !fmt || pf_righe_log >= 250) return;
+	linea chi; chi.n = 0; chi.b[0] = 0;
+	if (!pf_interessa(ra, &chi)) return;
+	pf_righe_log++;
+	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, "pref log ");
+	agn(&l, secondi);
+	ag(&l, "s ");
+	ag(&l, tipo);
+	ag(&l, chi.b);
+	ag(&l, ": ");
+	ag(&l, fmt);
+	manda(&l);
+}
+
+static unsigned int my_CGXAcceleratorForDisplayDevice(void *dev)
+{
+	unsigned int r = CGXAcceleratorForDisplayDevice(dev);
+	unsigned int dato = r;
+	if (pf_attivo == 2 && r == 0) {
+		r = porta_acceleratore();
+		pf_acc_forzati++;
+	}
+	pf_acc_n++;
+	if (pf_attivo && (pf_acc_n <= 12 || dato != pf_acc_ultimo || (pf_acc_n % 2000) == 0)) {
+		pf_acc_ultimo = dato;
+		linea chi; chi.n = 0; chi.b[0] = 0;
+		simbolo(&chi, (uint64_t)(uintptr_t_)__builtin_return_address(0));
+		linea l; l.n = 0; l.b[0] = 0;
+		ag(&l, "pref acceleratore dello schermo ");
+		agn(&l, secondi);
+		ag(&l, "s n.");
+		agn(&l, pf_acc_n);
+		ag(&l, ": CGXAcceleratorForDisplayDevice(");
+		agx(&l, (uint64_t)(uintptr_t_)dev);
+		ag(&l, ") = ");
+		agx(&l, dato);
+		if (r != dato) {
+			ag(&l, " FORZATO a ");
+			agx(&l, r);
+			ag(&l, " (forzati ");
+			agn(&l, pf_acc_forzati);
+			ag(&l, ")");
+		}
+		ag(&l, " da ");
+		ag(&l, chi.b);
+		manda(&l);
+	}
+	return r;
+}
+static unsigned char my_CoreDisplay_UseIOPresentment(void)
+{
+	unsigned char r = CoreDisplay_UseIOPresentment();
+	if (pf_attivo && pf_iop_n++ < 6) {
+		linea chi; chi.n = 0; chi.b[0] = 0;
+		simbolo(&chi, (uint64_t)(uintptr_t_)__builtin_return_address(0));
+		linea l; l.n = 0; l.b[0] = 0;
+		ag(&l, "pref CoreDisplay_UseIOPresentment = ");
+		agn(&l, r);
+		ag(&l, " da ");
+		ag(&l, chi.b);
+		manda(&l);
+	}
+	return r;
+}
+INTERPONI(my_CGXAcceleratorForDisplayDevice, CGXAcceleratorForDisplayDevice)
+INTERPONI(my_CoreDisplay_UseIOPresentment, CoreDisplay_UseIOPresentment)
+
 /* lo stato di CoreDisplay, nel figlio */
 static void pf_stato_figlio(void)
 {
@@ -157,6 +235,29 @@ static void pf_stato_figlio(void)
 	if (!f || !get || !conta || !chiavi) {
 		scrivi("traccia pref: CoreDisplay_CopyCurrentState o CFDictionary non trovati", "", "");
 		return;
+	}
+	static const char *const DOMANDE[] = {"WSMetalCompositorEnabled", "WSSystemCanCompositeWithMetal",
+					       "CoreDisplay_UseIOPresentment", "SLSServerMightHaveAcceleration",
+					       "SLDisplayUsesOpenGLAcceleration"};
+	for (unsigned i = 0; i < sizeof DOMANDE / sizeof DOMANDE[0]; i++) {
+		unsigned long (*q)(unsigned long) = (unsigned long (*)(unsigned long))dlsym(RTLD_DEFAULT, DOMANDE[i]);
+		linea m; m.n = 0; m.b[0] = 0;
+		ag(&m, "pref domanda ");
+		ag(&m, DOMANDE[i]);
+		if (!q) ag(&m, ": non esportata");
+		else if (i == 4) {
+			/* SLDisplayUsesOpenGLAcceleration(display): lo schermo principale */
+			unsigned (*main_)(void) = (unsigned (*)(void))dlsym(RTLD_DEFAULT, "CGMainDisplayID");
+			unsigned id = main_ ? main_() : 0;
+			ag(&m, "(schermo ");
+			agx(&m, id);
+			ag(&m, ") = ");
+			agx(&m, q(id) & 0xff);
+		} else {
+			ag(&m, " = ");
+			agx(&m, q(0) & 0xff);
+		}
+		manda(&m);
 	}
 	void *d = f(0, 0);
 	if (!d) {
