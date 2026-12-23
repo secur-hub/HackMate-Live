@@ -64,7 +64,7 @@ on:
         options: ["no", schermo, gt, tutto]
         default: "no"
       metal:
-        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255); si-con-fix65 = si senza togliere le variabili CA_ (toglie solo fix39); si-ca = si che tiene le sole variabili CA_ scritte in argomenti come hml_ca=NOME,NOME (per esempio hml_ca=DIRTY_REGIONS; tutte, nessuna), con hml_comp=1 la traccia della composizione, con hml_roi=1 l'analisi del crash in QuartzCore (2: anche chi scrive i campi del contesto), con hml_cap=1 le capacità chieste al dispositivo, con hml_finta=sel/arg/valore risposte finte e con hml_identita=MODELLO:BOARD-ID un Mac finto per WindowServer, solo per le prove (questi pezzi non vanno negli argomenti di avvio)"
+        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255); si-con-fix65 = si senza togliere le variabili CA_ (toglie solo fix39); si-ca = si che tiene le sole variabili CA_ scritte in argomenti come hml_ca=NOME,NOME (per esempio hml_ca=DIRTY_REGIONS; tutte, nessuna), con hml_comp=1 la traccia della composizione, con hml_roi=1 l'analisi del crash in QuartzCore (2: anche chi scrive i campi del contesto; 3: chi chiama le funzioni dei backdrop), con hml_cap=1 le capacità chieste al dispositivo, con hml_finta=sel/arg/valore risposte finte e con hml_identita=MODELLO:BOARD-ID un Mac finto per WindowServer, solo per le prove (questi pezzi non vanno negli argomenti di avvio)"
         type: choice
         options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale", "si-compilatore-interno", "si-servizio", "si-con-fix65", "si-ca"]
         default: "no"
@@ -280,8 +280,9 @@ jobs:
               $([ "$METAL" = diagnosi ] && echo "--stderr-console --ambiente OS_ACTIVITY_DT_MODE=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1 --xpc-ambiente /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib") $altro
             # si-ca con hml_roi=1: la funzione di QuartzCore in cui cade WindowServer, dalla cache x86_64 di macOS 27
             # del disco (solo nomi e numeri; la cache resta nella macchina e si cancella); hml_roi=2: anche chi scrive i
-            # campi del contesto vicini al puntatore nullo e i selettori di CA::OGL::MetalContext (metal-roi.py --campi)
-            if [ "$METAL" = si-ca ] && { [ "$HML_ROI" = 1 ] || [ "$HML_ROI" = 2 ]; }; then ( set +e +o pipefail
+            # campi del contesto vicini al puntatore nullo e i selettori di CA::OGL::MetalContext (metal-roi.py --campi);
+            # hml_roi=3: chi chiama le funzioni dei backdrop e prepare_layers_roi, anche da SkyLight (--chiamanti)
+            if [ "$METAL" = si-ca ] && { [ "$HML_ROI" = 1 ] || [ "$HML_ROI" = 2 ] || [ "$HML_ROI" = 3 ]; }; then ( set +e +o pipefail
               echo "== Metal: dove legge il puntatore nullo CA::OGL::prepare_layers_roi (cache x86_64 di macOS 27)"
               python3 -m pip install -q capstone >/dev/null 2>&1 || pip install -q capstone
               AMM=/work/metal/anathema-media; dove=
@@ -295,7 +296,7 @@ jobs:
                 while read -r f; do sudo "$AMM" apfs-edit "$dove" --volume M27 get "/System/Library/dyld/$f" --out "/work/cache27/$f" >/dev/null; done
               sudo chmod -R a+r /work/cache27; ls /work/cache27 | tr '\n' ' '; echo
               python3 -I tools/ricerca-igpu/metal-roi.py --hao /work/metal/hao/release/host-tools/cache-dylib --cache /work/cache27 \
-                --pc-c 0x1122bfaf --nella 0x125 $([ "$HML_ROI" = 2 ] && echo --campi) 2>&1 | cut -c1-300 || true
+                --pc-c 0x1122bfaf --nella 0x125 $([ "$HML_ROI" = 2 ] && echo --campi) $([ "$HML_ROI" = 3 ] && echo --chiamanti) 2>&1 | cut -c1-300 || true
               sudo rm -rf /work/cache27 ) || true
             fi
             sudo rm -rf /work/metal/tahoe /work/metal/anathema/target /work/metal/aot-target
