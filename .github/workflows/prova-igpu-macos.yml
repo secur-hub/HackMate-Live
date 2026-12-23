@@ -83,9 +83,9 @@ on:
         type: string
         default: ""
       monitor:
-        description: "Monitor finto (cfl e skl): 1920x1080 come sempre, oppure 4k = HDMI 2.0 da 3840x2160 a 60 e 30 Hz (monitor-4k=on: il simulatore dice il modo acceso, orologio, CDCLK e collegamento, e controlla i limiti)"
+        description: "Monitor finto (cfl e skl): 1920x1080 come sempre, oppure 4k = HDMI 2.0 da 3840x2160 a 60 e 30 Hz (monitor-4k=on: il simulatore dice il modo acceso, orologio, CDCLK e collegamento, e controlla i limiti); 4k-cdclk675 = lo stesso, con il firmware che lascia il CDCLK a 675 MHz invece di 450"
         type: choice
-        options: ["1920x1080", "4k"]
+        options: ["1920x1080", "4k", "4k-cdclk675"]
         default: "1920x1080"
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
@@ -133,7 +133,7 @@ jobs:
           CPU_A_MANO: ${{ github.event.inputs.cpu_qemu }}
         run: |
           [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
-          [ "$MONITOR" != 4k ] || [ "$MODELLO" != kbl ] || { echo "::error::monitor=4k vale per cfl e skl."; exit 1; }
+          [ "${MONITOR#4k}" = "$MONITOR" ] || [ "$MODELLO" != kbl ] || { echo "::error::monitor=$MONITOR vale per cfl e skl."; exit 1; }
           [ "$MEMORIA" = 64 ] || [ "$MODELLO $PIATTAFORMA" = "kbl 59160000" ] || { echo "::error::memoria=$MEMORIA vale solo con modello=kbl e la piattaforma 59160000."; exit 1; }
           echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
           if grep -q AuthenticAMD /proc/cpuinfo; then qui=amd; else qui=intel; fi
@@ -405,7 +405,7 @@ jobs:
             kbl) IGD="monitor=A,stolen=${MEMORIA%%-*}" ;;
             *) IGD="vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON" ;;
           esac
-          [ "$MONITOR" != 4k ] || IGD="$IGD,monitor-4k=on"
+          case "$MONITOR" in 4k) IGD="$IGD,monitor-4k=on" ;; 4k-cdclk675) IGD="$IGD,monitor-4k=on,cdclk-firmware=675" ;; esac
           echo "monitor finto: $MONITOR"
           ( sleep 60; while true; do
               echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; $(sudo grep -a 'monitor:' /work/igd.log 2>/dev/null | grep -v contenuto | tail -1 | cut -c10-); $(sudo grep -a 'monitor: contenuto' /work/igd.log 2>/dev/null | tail -1 | cut -c19-)"
@@ -483,7 +483,7 @@ jobs:
           fi
           echo "== motore 3D: lavoro fatto e messaggi"; grep -a "hml-igd: gt: \|hml-igd: gt lavori" igd.log | awk '!s[$0]++' | head -60 || true
           echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
-          if [ "$MONITOR" = 4k ]; then
+          if [ "${MONITOR#4k}" != "$MONITOR" ]; then
             echo "== monitor 4K: modo acceso, a ogni cambiamento (misure, orologio, CDCLK, collegamento)"; grep -a "hml-igd: modo" igd.log | head -60 || true
             echo "== monitor 4K: kernel (modi, orologi, collegamento, memoria per lo schermo)"
             grep -aiE "3840|2160|pixel ?clock|pixelclock|link ?rate|HBR|cdclk|dotclock|timing|fbmem|stolen|unifiedmem|VRAM" serial.log | awk '!s[$0]++' | cut -c1-260 | head -80 || true

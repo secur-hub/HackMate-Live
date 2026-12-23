@@ -243,6 +243,7 @@ struct HmlIgd {
     char *model;               /* cfl (predefinito: Iris Plus 655 dei NUC8), skl (HD 530 di un PC Skylake) o kbl (HD 620) */
     bool skl;
     bool kbl;                  /* portatile Kaby Lake: pannello eDP sull'uscita A. Mai insieme a skl */
+    uint32_t fw_cdclk;         /* MHz: il CDCLK che lascia il firmware (450, oppure 540 o 675; non con kbl) */
     uint32_t stolen_mb;        /* «memoria rubata», dove il firmware tiene l'immagine dello schermo: 64 MB (o 32, solo kbl) */
     uint64_t stolen_size;
     int backlight;             /* ultima percentuale detta: -1 = ancora niente, 0 = spenta */
@@ -898,7 +899,8 @@ static void firmware_modeset(HmlIgd *s, uint32_t req)
     }
     W(s, PWR_WELL_CTL1, 0xAAAAAAAA);                                     /* il BIOS ha chiesto tutti i power well */
     W(s, DBUF_CTL, 1u << 31);
-    W(s, 0x46000, s->kbl ? 0x080002A1 : 0x382);                          /* CDCLK 450 MHz; kbl 337,5, quanto basta al pannello */
+    /* CDCLK 450 MHz (o quello di cdclk-firmware=, con la stessa VCO 8100: 540 o 675); kbl 337,5, quanto basta al pannello */
+    W(s, 0x46000, s->kbl ? 0x080002A1 : s->fw_cdclk == 675 ? 0x0C000544 : s->fw_cdclk == 540 ? 0x04000436 : 0x382);
     W(s, LCPLL1_CTL, 1u << 31);
     if (s->kbl) {
         firmware_edp(s, ap);
@@ -2766,6 +2768,10 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
                    HML_KBL_HACTIVE, HML_KBL_VACTIVE);
         return;
     }
+    if ((s->fw_cdclk != 450 && s->fw_cdclk != 540 && s->fw_cdclk != 675) || (s->kbl && s->fw_cdclk != 450)) {
+        error_setg(errp, "hml-igd: cdclk-firmware vale 450, 540 o 675 (MHz), e non con modello=kbl");
+        return;
+    }
     if (s->mon4k && s->kbl) {
         error_setg(errp, "hml-igd: monitor-4k vale per cfl e skl (con kbl il monitor è il pannello interno)");
         return;
@@ -2888,6 +2894,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_UINT32("yres", HmlIgd, yres, RES_AUTO),
     DEFINE_PROP_UINT32("stolen", HmlIgd, stolen_mb, 64),               /* MB di memoria riservata: 32 solo con modello=kbl */
     DEFINE_PROP_BOOL("monitor-4k", HmlIgd, mon4k, false),             /* monitor HDMI 2.0 3840x2160 (60 e 30 Hz) */
+    DEFINE_PROP_UINT32("cdclk-firmware", HmlIgd, fw_cdclk, 450),       /* MHz, il CDCLK acceso dalla ROM: 450, 540, 675 */
     DEFINE_PROP_BOOL("debug", HmlIgd, debug, false),
     DEFINE_PROP_BOOL("lspcon-locked", HmlIgd, lspcon_locked, false),
     DEFINE_PROP_BOOL("trace", HmlIgd, trace, false),

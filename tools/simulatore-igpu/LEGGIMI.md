@@ -49,7 +49,7 @@ scrive «PROVA GPU OK».
 Per cfl e skl. Il monitor finto diventa un HDMI 2.0 da 3840x2160: modo preferito a 60 Hz (594 MHz, VIC 97), poi a 30 Hz
 (297 MHz, VIC 95 e VIC HDMI 1) e 1920x1080; blocco HDMI a 340 MHz e blocco HDMI Forum a 600 MHz con SCDC. L'LSPCON in
 PCON dichiara nel DPCD la porta HDMI con le capacità dettagliate e 600 MHz (senza, i915 la tiene a 300 MHz e sceglie i 30 Hz).
-Il firmware accende sempre 1920x1080. A ogni cambiamento una riga «modo: pipe A 3840x2160 (totale 4400x2250), 593999 kHz,
+Il firmware accende sempre 1920x1080, con il CDCLK a 450 MHz (`cdclk-firmware=540|675` per cambiarlo). A ogni cambiamento una riga «modo: pipe A 3840x2160 (totale 4400x2250), 593999 kHz,
 59.999 Hz, CDCLK 675000 kHz, DisplayPort 540000 kHz x4, ...», con l'orologio ricavato dalle DPLL (HDMI) o da LINK_M/N
 (DisplayPort); vblank e `PIPEDSL` seguono il modo. Il monitor resta nero, con il motivo, se la frequenza dei punti supera
 il CDCLK, se il collegamento DisplayPort non basta, se l'HDMI diretta (skl) o l'LSPCON in LS passano i 300 MHz.
