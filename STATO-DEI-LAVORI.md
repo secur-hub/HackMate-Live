@@ -916,8 +916,8 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
   ancora). I flussi di ricerca con `ANATHEMA_TAG_REV` restano alla beta1. ISO di prova: `build-iso` `51285377872`, riuscita (558 test, 16 saltati), mai avviata su un PC.
   **`main` non è cambiato:** le prove lanciate da lì usano ancora la beta1 (`copia_da=50842167900`); per la nuova si usa il ramo
   `prova/anathema-010` finché `prossima-versione` non arriva in `main`. Con la ISO nuova la copia beta1 non è riconosciuta: il
-  proprietario prende la nuova dalla run `51178794578`, in una cartella del disco («Usa la mia copia» trova lo zip in
-  `Download`) oppure in rete. **Drive:** gli ultimi due caricamenti (`50478753623`, `50480830181`) si sono fermati, il primo per il
+  proprietario prende la nuova dalla run `51178794578`, nella cartella principale di un disco NTFS o exFAT
+  («Usa la mia copia» cerca al massimo due cartelle più sotto: `C:\Users\nome\Downloads` non ci arriva) oppure in rete. **Drive:** gli ultimi due caricamenti (`50478753623`, `50480830181`) si sono fermati, il primo per il
   limite di Google (errore 429). **Oracle:** il segreto `ORACLE_PAR` non c'è.
 - **Dal loro `main` (non ancora pubblicato, `2b8bd0ee`)** idee per i nostri driver:
   - **ripiego automatico:** se Metal non può funzionare, il loro cancello lo spegne, WindowServer esce una volta e riparte
