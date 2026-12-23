@@ -24,6 +24,10 @@ on:
         description: "Minuti al massimo per ogni avvio di Linux"
         type: string
         default: "15"
+      ripeti:
+        description: "Quante volte in più avviare kbl-rom e kbl-32-rom (3 minuti al massimo l'uno), per contare quante volte Linux si blocca"
+        type: string
+        default: "0"
 
 permissions:
   contents: read
@@ -45,6 +49,7 @@ jobs:
       RIF: /tmp/lavoro/riferimento/tools/simulatore-igpu
       ACCEL: ${{ github.event.inputs.acceleratore || 'tcg' }}
       MINUTI: ${{ github.event.inputs.minuti || '15' }}
+      RIPETI: ${{ github.event.inputs.ripeti || '0' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -52,6 +57,7 @@ jobs:
         id: rif
         run: |
           case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          case "$RIPETI" in [0-9]|1[0-9]|20) ;; *) echo "::error::ripeti va da 0 a 20"; exit 1 ;; esac
           python3 "$RAMO/prove/test_confronta.py"
           cc -Wall -Wextra -Werror -o /tmp/prova-kbl-dati "$RAMO/prove/prova-kbl-dati.c"
           mkdir -p /tmp/dati-kbl && /tmp/prova-kbl-dati /tmp/dati-kbl
@@ -199,6 +205,10 @@ jobs:
             avvia "ramo-$v-rom" ramo "$(opzioni "$v-rom" ramo)" &
             wait
           done
+          for ((n = 1; n <= RIPETI; n++)); do
+            for v in kbl-rom kbl-32-rom; do MINUTI=3 avvia "volta-$v-$n" ramo "$(opzioni "$v" ramo)" & done
+            wait
+          done
           sudo chmod -R a+rX "$W/prove"
 
       - name: Confronto e tabella
@@ -237,9 +247,15 @@ jobs:
             echo "| $v | $([ "$rc" = 0 ] && echo "✅" || echo "❌") $(cella <<< "$e") | $f | $(conf fatti "$W/prove/ramo-$v$coda" | cella) | $(secondi "rif-$v$coda") / $(secondi "ramo-$v$coda") |" >> "$T"
           done
           for v in kbl kbl-rom kbl-32 kbl-32-rom; do
-            rc=0; e=$(conf kbl "$W/prove/ramo-$v") || rc=$?
+            coda=; rc=0; e=$(conf kbl "$W/prove/ramo-$v") || rc=$?
+            if [ "$rc" = 1 ] && grep -q '^tempo' "$W/prove/ramo-$v/esito"; then
+              # Linux fermo prima della fine: si rifà una volta sola, e si dice (per contare: «ripeti»)
+              echo "::warning::$v: la prima volta Linux non è arrivato in fondo; ultima riga: $(tail -n 1 "$W/prove/ramo-$v/serial.log" | cut -c1-150)"
+              coda=-bis; avvia "ramo-$v$coda" ramo "$(opzioni "$v" ramo)"; sudo chmod -R a+rX "$W/prove"
+              rc=0; e=$(conf kbl "$W/prove/ramo-$v$coda") || rc=$?
+            fi
             case "$rc" in
-              0) s="✅ pannello acceso" ;;
+              0) s="✅ pannello acceso${coda:+ (alla seconda prova)}" ;;
               3) s="⏳ non c'è ancora"; echo "::notice::$v: il ramo non conosce ancora modello=kbl" ;;
               *) s="❌ $(cella <<< "$e")"; male=1; echo "::error::$v: $(cella <<< "$e")" ;;
             esac
@@ -247,8 +263,18 @@ jobs:
               s="$s (⚠️ il firmware non ha acceso il pannello)"
               echo "::warning::$v: la ROM non ha acceso il pannello (gop/ conosce l'ID 5916?)"
             fi
-            echo "| $v | $s | | $([ "$rc" = 3 ] || conf fatti "$W/prove/ramo-$v" | cella) | $(secondi "ramo-$v") |" >> "$T"
+            echo "| $v | $s | | $([ "$rc" = 3 ] || conf fatti "$W/prove/ramo-$v$coda" | cella) | $(secondi "ramo-$v$coda") |" >> "$T"
             printf '%s\n%s\n\n' "$v" "$e" >> "$DETT"
+          done
+          for v in kbl-rom kbl-32-rom; do
+            [ "$RIPETI" -gt 0 ] || break
+            bene=0; ferme=
+            for ((n = 1; n <= RIPETI; n++)); do
+              if conf kbl "$W/prove/volta-$v-$n" > /dev/null; then bene=$((bene + 1)); else
+                ferme="$ferme; volta $n: $(tail -n 1 "$W/prove/volta-$v-$n/serial.log" | tr '|' '/' | cut -c1-110)"
+              fi
+            done
+            echo "| $v, ripetuta | $bene volte su $RIPETI con il pannello acceso${ferme} | | | |" >> "$T"
           done
           { cat "$T"; echo; echo "<details><summary>Dettagli</summary>"; echo; echo '```'; head -c 200000 "$DETT"; echo '```'; echo "</details>"; } >> "$GITHUB_STEP_SUMMARY"
           cat "$T"; echo; cat "$DETT"
