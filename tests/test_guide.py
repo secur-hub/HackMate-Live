@@ -1398,8 +1398,8 @@ class GuideFlow(unittest.TestCase):
             await pilot.pause(0.3)
             await pilot.press("end", "enter")
             await pilot.pause(0.3)
-        calls = self._intel(steps, intel=self.INTEL, intel_on={"modello": "skl", "rete": "1"})
-        self.assertIn("ci sono i driver grafici Intel e la rete Ethernet", seen["state"])
+        calls = self._intel(steps, intel=self.INTEL, intel_on={"modello": "skl", "rete": "1", "metal": "1"})
+        self.assertIn("Sono pronti i driver grafici Intel, Metal e la rete Ethernet", seen["state"])
         self.assertIn(("intel-via",), calls)
 
     def test_no_intel_button_without_known_graphics(self):

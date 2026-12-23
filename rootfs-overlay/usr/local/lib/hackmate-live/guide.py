@@ -983,13 +983,13 @@ class AnathemaScreen(StepScreen):
                 "[b]Metal was not added to the disk, which must not be used as it is.[/b] Install again; if it happens "
                 "again, redo the drivers without Metal from \"Intel drivers\" and then install."))
         if on:
-            extra_it = [t for t, yes in (("Metal", on.get("metal") == "1"), ("la rete Ethernet", on.get("rete") == "1")) if yes]
-            extra_en = [t for t, yes in (("Metal", on.get("metal") == "1"),
+            extra_it = ["i driver grafici Intel"] + [t for t, yes in (("Metal", on.get("metal") == "1"), ("la rete Ethernet", on.get("rete") == "1")) if yes]
+            extra_en = ["The Intel graphics drivers"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
                                          ("Ethernet networking", on.get("rete") == "1")) if yes]
             lines.append(f"{s.badge('ok')} " + L(
-                "[b]Sono pronti i driver grafici Intel" + "".join(f" e {t}" for t in extra_it) + ".[/b] Valgono "
+                "[b]Sono pronti " + " e ".join(", ".join(extra_it).rsplit(", ", 1)) + ".[/b] Valgono "
                 "per i dischi installati da ora in poi.",
-                "[b]The Intel graphics drivers" + "".join(f" and {t}" for t in extra_en) + " are ready.[/b] They "
+                "[b]" + " and ".join(", ".join(extra_en).rsplit(", ", 1)) + " are ready.[/b] They "
                 "apply to disks installed from now on."))
         elif plan.get("needs_mb"):
             name = escape(plan["name"])
