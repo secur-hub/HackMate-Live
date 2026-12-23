@@ -83,11 +83,13 @@ if [ -n "${HML_TERZI_RADICI:-}" ]; then
 		case " $HML_TERZI_RADICI " in *" $b "*) cp -R "$x" "$TERZI_EXT/" ;; esac
 	done
 	echo "kext di terze parti nella collezione: $(ls "$TERZI_EXT" | tr '\n' ' ')"
-	# la riga di kcbuild del passo 70: una cartella in più, le radici e IOAudioFamily corretta (se M27_HDA non la mette già)
+	# la riga di kcbuild del passo 70: una cartella in più, le radici e IOAudioFamily corretta (se M27_HDA non la mette già).
+	# IOAudioFamily va anche fra le radici: IOAudioHDA non la chiede in OSBundleLibraries e la aspetta in memoria (run
+	# 51279079500: «waiting for macOS IOAudioFamily» per 25 minuti, la richiesta di caricarla fallisce sotto Anathema)
 	OVR='--override com.apple.iokit.IOAudioFamily=$S/ext_ovr/IOAudioFamily.kext'
 	[ "${HML_HDA:-0}" = 1 ] && OVR=
 	sed -i -e 's|--ext "$S/ext_ana" --ext "$KDK273/Extensions"|--ext "$S/ext_ana" --ext "$TERZI_EXT" --ext "$KDK273/Extensions"|' \
-		-e "s|com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel|com.apple.AppleGraphicsDeviceControl $HML_TERZI_RADICI net.summyt.anathema.accel|" \
+		-e "s|com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel|com.apple.AppleGraphicsDeviceControl com.apple.iokit.IOAudioFamily $HML_TERZI_RADICI net.summyt.anathema.accel|" \
 		-e "s|\$NET_OVR \\\\|\$NET_OVR $OVR \\\\|" \
 		"$P/70-stick-portable.sh"
 	grep -q 'TERZI_EXT' "$P/70-stick-portable.sh" && grep -q "$(echo "$HML_TERZI_RADICI" | awk '{print $1}')" "$P/70-stick-portable.sh" \
