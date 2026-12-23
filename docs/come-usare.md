@@ -488,7 +488,14 @@ caricatore. Va fatto **prima** di «Installa su un disco».
 | Iris Plus 655 (`3EA5`) | NUC8, non portatili | solo in un simulatore |
 | HD 530 (`1912`) | PC Skylake da fisso | solo in un simulatore |
 | HD 630 (`5912`) | PC Kaby Lake da fisso | mai provata |
-| HD 515, 520, 530, 620, Iris 540 e 550 | portatili Skylake e Kaby Lake | mai provata |
+| HD 620 (`5916`) | portatili Kaby Lake | solo in un simulatore |
+| HD 515, 520, 530, Iris 540 e 550 | portatili Skylake | mai provata |
+
+Molti portatili, soprattutto Dell, riservano alla grafica solo **32 MB** e non
+lo lasciano cambiare: ai driver originali non bastano e macOS si ferma
+all'avvio. La live se ne accorge e adatta il driver da sola. Negli altri casi
+in cui la memoria non basta lo dice e non aggiunge i driver: si alza a 64 MB la
+voce *DVMT Pre-Allocated* del BIOS.
 
 Servono Internet, circa 12 GB liberi nell'area di lavoro (sulla chiavetta
 completa non ci stanno) e l'accettazione delle licenze Apple (AGREE). Le uscite

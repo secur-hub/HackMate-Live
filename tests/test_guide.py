@@ -1294,6 +1294,29 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("serve AGREE", seen["end"])
         self.assertFalse([c for c in calls if c[0] == "intel"])
 
+    def test_intel_drivers_adapted_to_little_memory(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choice"] = self._texts(app.screen)
+        self._intel(steps, intel=dict(self.INTEL, name="HD 620", laptop=True, memory="19,9", stolen_mb=32))
+        self.assertIn("solo 32 MB", seen["choice"])
+
+    def test_intel_drivers_refused_with_too_little_memory(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = self._texts(app.screen)
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choices"] = len(app.screen.query("#choices"))
+        calls = self._intel(steps, intel=dict(self.INTEL, needs_mb=39, stolen_mb=32))
+        self.assertIn("DVMT", seen["state"])
+        self.assertEqual(seen["choices"], 0)
+        self.assertFalse([c for c in calls if c[0] == "intel"])
+
     def test_intel_drivers_removed(self):
         seen = {}
 

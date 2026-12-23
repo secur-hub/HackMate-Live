@@ -1,0 +1,31 @@
+# La correzione del driver dello schermo Intel per i portatili con 32 MB riservati alla grafica (memoria-kbl.py), su
+# driver finti scritti da noi: niente di Apple. Prova il programma e il pezzo di chiavetta-intel.sh che lo chiama nella
+# live, con lo stesso Alpine e gli stessi pacchetti. Vedi tools/ricerca-igpu/LEGGIMI.md.
+name: prova-memoria-kbl
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "tools/ricerca-igpu/memoria-kbl.py"
+      - "tools/ricerca-igpu/chiavetta-intel.sh"
+      - "tools/ricerca-igpu/prova-memoria-kbl/**"
+      - ".github/workflows/prova-memoria-kbl.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: memoria-kbl.py su driver finti
+        run: |
+          docker run --rm -v "$PWD/tools/ricerca-igpu:/ricerca:ro" alpine:3.25 sh -c \
+            'apk add -q --no-cache python3 py3-capstone clang lld >/dev/null && python3 -B /ricerca/prova-memoria-kbl/prova.py'
+      - name: il pezzo di chiavetta-intel.sh, con la cartella della live
+        run: |
+          docker run --rm -v "$PWD/tools/ricerca-igpu:/ricerca:ro" alpine:3.25 sh -c \
+            'apk add -q --no-cache bash coreutils sed python3 clang lld >/dev/null && bash /ricerca/prova-memoria-kbl/pezzo.sh'

@@ -33,6 +33,11 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
 
 Il flusso `.github/workflows/prova-driver-intel.yml` fa tutto su GitHub. Scarica da Apple solo con
 `licenze_apple=AGREE`.
+- `memoria-kbl.py`: nel driver dello schermo KBL la piattaforma `0x59160000` chiede 20 MB di memoria riservata invece di 35,
+  per i portatili il cui BIOS ne riserva 32 (molti Dell). Cambia 2 byte nel driver di Tahoe 25G342 e poi ricontrolla.
+  Lo chiama `chiavetta-intel.sh` con `HML_MEMORIA=19,9`; la live lo decide da sola. macOS 27 nel simulatore con 32 MB:
+  senza, panic dopo un secondo (`51271992081`); con, acceso per 25 minuti (`51272078313`). `prova-memoria-kbl/` lo prova
+  su driver finti scritti da noi (flusso `prova-memoria-kbl.yml`).
 - `HMLMetalAdattatore/`: piccola libreria x86_64 (C, compilata su Linux con clang e lld, firmata ad hoc) che rimette
   nelle classi `_MTLRenderPipelineState` e `_MTLComputePipelineState` di macOS 27 i 12 metodi
   `set*GlobalConstants{Base,Size}:` che il driver Metal Intel di Tahoe usa. `build.sh` la costruisce; `stub/` sono le

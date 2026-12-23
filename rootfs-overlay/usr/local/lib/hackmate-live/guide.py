@@ -974,6 +974,9 @@ class AnathemaScreen(StepScreen):
                 "per i dischi installati da ora in poi.",
                 "[b]The loader has the Intel graphics drivers" + (" and Ethernet networking" if net else "") + ".[/b] They "
                 "apply to disks installed from now on."))
+        elif plan.get("needs_mb"):
+            name = escape(plan["name"])
+            lines.append(f"{s.badge('warn')} [b]Intel {name}:[/b] " + escape(hana.intel_memory_text(plan)))
         elif plan:
             name = escape(plan["name"])
             lines.append(f"{s.badge('info')} " + L(
@@ -986,7 +989,12 @@ class AnathemaScreen(StepScreen):
     def _ask_intel(self) -> None:
         plan, on = self._plan or {}, self._intel_on
         choices, note = [], ""
-        if plan:
+        if plan.get("needs_mb"):
+            note = hana.intel_memory_text(plan)
+            if not on:
+                self._say("warn", note)
+                return
+        elif plan:
             choices.append(("schermo", L("Aggiungi i driver grafici Intel", "Add the Intel graphics drivers")))
             if plan.get("network"):
                 choices.append(("rete", L("Aggiungi i driver grafici Intel e la rete Ethernet",
@@ -1001,7 +1009,11 @@ class AnathemaScreen(StepScreen):
                       "This is for the laptop's own screen; external HDMI outputs may not work.") if plan["laptop"] else \
                 L("Il monitor va collegato all'uscita video della scheda madre.",
                   "The monitor must be connected to the motherboard's video output.")
-            note = "\n".join([f"Intel {plan['name']}", tested, where, L(
+            memory = [L(f"Il BIOS riserva alla grafica solo {plan['stolen_mb']} MB: il driver viene adattato perché gli "
+                        "bastino.",
+                        f"The BIOS reserves only {plan['stolen_mb']} MB for the graphics: the driver is adapted to fit.")] \
+                if plan.get("memory") else []
+            note = "\n".join([f"Intel {plan['name']}", tested, *memory, where, L(
                 "I programmi restano senza accelerazione grafica (Metal). Se qualcosa non va, da qui si torna al "
                 "caricatore di prima e si reinstalla.",
                 "Programs still have no graphics acceleration (Metal). If something goes wrong, you can go back to the "

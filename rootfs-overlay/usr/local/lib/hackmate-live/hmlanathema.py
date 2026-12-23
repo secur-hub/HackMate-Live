@@ -753,7 +753,8 @@ def intel_plan() -> dict:
     doc = igpu.collect("/", "/dev/mem")
     if not doc:
         return {}
-    plan = igpu.tahoe_driver(doc["gpu"]["device"], igpu.is_laptop(), doc.get("hdmi_outputs") or "BCD")
+    plan = igpu.tahoe_driver(doc["gpu"]["device"], igpu.is_laptop(), doc.get("hdmi_outputs") or "BCD",
+                             doc.get("stolen_mb"))
     return dict(plan, network=igpu.ethernet_em()) if plan else {}
 
 
@@ -762,9 +763,19 @@ def _intel_file() -> Path:
 
 
 def intel_state() -> dict:
-    """Che cosa c'è nel caricatore: {} senza driver Intel, altrimenti {'modello', 'piattaforma', 'hdmi', 'rete'}."""
+    """Che cosa c'è nel caricatore: {} senza driver Intel, altrimenti {'modello', 'piattaforma', 'hdmi', 'rete',
+    'memoria'}."""
     pairs = (line.partition("=") for line in hs.read(str(_intel_file())).splitlines() if "=" in line)
     return {k.strip(): v.strip() for k, _sep, v in pairs}
+
+
+def intel_memory_text(plan: dict) -> str:
+    """Perché con questa memoria riservata i driver Intel non si aggiungono."""
+    has, need = plan.get("stolen_mb"), plan["needs_mb"]
+    return L(f"Il BIOS riserva alla grafica {has} MB e a questi driver ne servono almeno {need}: macOS si fermerebbe "
+             "all'avvio. Alza a 64 MB la voce DVMT Pre-Allocated del BIOS, se c'è, e riprova.",
+             f"The BIOS reserves {has} MB for the graphics and these drivers need at least {need}: macOS would stop at "
+             "startup. Raise the BIOS entry DVMT Pre-Allocated to 64 MB, if there is one, and try again.")
 
 
 def start_intel(plan: dict, network: bool = False, licenses: bool = False) -> tuple[bool, str]:
@@ -772,6 +783,8 @@ def start_intel(plan: dict, network: bool = False, licenses: bool = False) -> tu
     if not plan or not built():
         return False, L("Prima serve macOS 27 pronto e una grafica Intel conosciuta.",
                         "macOS 27 must be ready first, and the Intel graphics must be a known one.")
+    if plan.get("needs_mb"):
+        return False, intel_memory_text(plan)
     free = _free_bytes(area_mnt())
     if free < INTEL_FREE:
         return False, L(f"Per i driver Intel servono circa {hs.human_size(INTEL_FREE)} liberi nell'area di lavoro, ce ne "
@@ -781,7 +794,7 @@ def start_intel(plan: dict, network: bool = False, licenses: bool = False) -> tu
                         f"{hs.human_size(free)}. The complete stick has too little space: use a work area on a disk.")
     return start("intel", licenses=licenses, extra={
         "HML_MODELLO": plan["model"], "HML_IGPU": plan["platform"], "HML_HDMI": plan["hdmi"],
-        "HML_RETE": "1" if network else "0"})
+        "HML_RETE": "1" if network else "0", "HML_MEMORIA": plan.get("memory", "")})
 
 
 def remove_intel() -> tuple[bool, str]:
