@@ -359,8 +359,15 @@ AirDrop non funziona e l'aggiornamento di macOS a 27.3 non è ancora
 supportato (resta su 27.2). Grafica Intel: su Lunar Lake la scrivania può
 restare nera, su Arrow Lake la scheda video non parte ancora.
 
+**Beta di Stambha.** Se gli autori hanno pubblicato una versione di prova più
+nuova di quella stabile, HackMate-Live chiede quale usare: **1** la stabile
+(consigliata, basta Invio), **2** la beta. La beta ha le correzioni più recenti,
+per esempio per i PC da 8 GB con grafica Intel, ma è meno provata. I requisiti
+mostrati dalla guida restano quelli della versione stabile.
+
 Con il parametro di avvio `hml.stambha=0.6.5` si usa una versione precisa
-di Stambha invece dell'ultima.
+di Stambha invece dell'ultima (vale anche per una beta: `0.6.7-beta.3`); con
+`hml.stambha=beta` si prende l'ultima beta senza domande.
 
 ## Rapporto hardware per Anathema (progetto di ricerca)
 
@@ -575,7 +582,7 @@ con F10.
 | `hml.fontpx=24` | altezza dei caratteri, in pixel, nel terminale grafico |
 | `hml.toram=yes` / `no` | forza o impedisce la copia del sistema in memoria |
 | `hml.noupdate` | non aggiornare HackMate all'avvio: usa la versione inclusa |
-| `hml.stambha=0.6.5` | strada per macOS 27: usa questa versione di Stambha invece dell'ultima |
+| `hml.stambha=0.6.5` | strada per macOS 27: usa questa versione di Stambha invece dell'ultima; `beta` prende l'ultima beta |
 | `hml.wait=90` | secondi di attesa massima della chiavetta di avvio (predefinito 45) |
 | `hml.shell` | apre una shell nell'initramfs, prima di avviare il sistema |
 | `hml.serial` | shell di root sulla porta seriale `ttyS0` (collaudo in macchina virtuale) |

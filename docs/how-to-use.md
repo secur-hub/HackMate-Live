@@ -360,8 +360,15 @@ does not work and updating macOS to 27.3 is not supported yet (stay on
 27.2). Intel graphics: on Lunar Lake the desktop can stay black, on Arrow
 Lake the GPU does not start yet.
 
+**Stambha betas.** If its authors have published a test version newer than the
+stable one, HackMate-Live asks which to use: **1** the stable one (recommended,
+just press Enter), **2** the beta. The beta has the latest fixes, for example for
+8 GB PCs with Intel graphics, but is less tested. The requirements shown by the
+guide remain those of the stable version.
+
 The boot parameter `hml.stambha=0.6.5` uses that exact Stambha version
-instead of the latest.
+instead of the latest (a beta works too: `0.6.7-beta.3`); `hml.stambha=beta`
+takes the latest beta without asking.
 
 ## Hardware report for Anathema (research project)
 
@@ -575,7 +582,7 @@ boot with F10.
 | `hml.fontpx=24` | character height, in pixels, in the graphical terminal |
 | `hml.toram=yes` / `no` | force or prevent copying the system to memory |
 | `hml.noupdate` | do not update HackMate at startup: use the bundled version |
-| `hml.stambha=0.6.5` | macOS 27 route: use this Stambha version instead of the latest |
+| `hml.stambha=0.6.5` | macOS 27 route: use this Stambha version instead of the latest; `beta` takes the latest beta |
 | `hml.wait=90` | maximum seconds to wait for the boot stick (default 45) |
 | `hml.shell` | opens a shell in the initramfs, before starting the system |
 | `hml.serial` | root shell on the `ttyS0` serial port (testing in a virtual machine) |

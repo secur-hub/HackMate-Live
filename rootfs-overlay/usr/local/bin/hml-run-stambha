@@ -4,12 +4,14 @@
 # Stambha (https://github.com/garvitsurana271/stambha, GPL-2.0) non è incluso
 # nella ISO: cambia spesso, quindi si prende ogni volta l'ultima versione
 # pubblicata dai suoi autori.
-# 1. Trova l'ultima versione e ne scarica lo strumento per Linux.
+# 1. Trova l'ultima versione e ne scarica lo strumento per Linux. Se gli autori
+#    hanno pubblicato una beta più nuova, chiede quale usare (Invio: la stabile).
 # 2. Ne controlla l'impronta SHA-256 con quella pubblicata accanto al file.
 # 3. Lo avvia sulla chiavetta scelta nella guida ("stambha create").
 # Lo strumento è compilato per glibc: su Alpine gira con gcompat più una
 # piccola libreria di compatibilità (vedi config/glibc-shim.c).
-# Parametro kernel: hml.stambha=0.6.5 (usa quella versione invece dell'ultima).
+# Parametro kernel: hml.stambha=0.6.5 (usa quella versione invece dell'ultima;
+# vale anche per una beta, 0.6.7-beta.3), hml.stambha=beta (l'ultima beta).
 
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export HOME=/root
@@ -22,6 +24,8 @@ SHIM=${HML_STAMBHA_SHIM:-$LIB/libhml-glibc-shim.so}
 . "${HML_I18N:-$LIB/i18n.sh}"
 
 STAMBHA_REPO=https://github.com/garvitsurana271/stambha
+# Elenco dei rilasci: serve solo per sapere se c'è una beta.
+STAMBHA_API=https://api.github.com/repos/garvitsurana271/stambha/releases
 # Usata solo se non si riesce a sapere qual è l'ultima versione.
 STAMBHA_FALLBACK_VERSION=0.6.5
 # shellcheck source=/dev/null
@@ -59,6 +63,38 @@ latest_version() {
 	printf '%s' "$v"
 }
 
+newest_beta() {
+	# newest_beta STABILE: la beta più recente, se è di una versione successiva alla
+	# stabile. Niente beta o niente rete: esce con 1.
+	curl -fsSL --max-time 25 "$STAMBHA_API?per_page=20" 2>>"$LOG" | python3 -c '
+import json, re, sys
+def numbers(v):
+    return [int(n) for n in v.split(".")] if re.fullmatch(r"[0-9]+([.][0-9]+)*", v) else []
+stable = numbers(sys.argv[1])
+for r in json.load(sys.stdin):
+    m = re.fullmatch(r"v?([0-9]+(?:[.][0-9]+)*)-(?:beta|rc)[.]?[0-9]*", str(r.get("tag_name")))
+    if m and r.get("prerelease") and not r.get("draft"):
+        if numbers(m.group(1)) > stable:
+            print(r["tag_name"].lstrip("v"))
+            sys.exit(0)
+        break
+sys.exit(1)' "$1" 2>>"$LOG"
+}
+
+choose_version() {
+	# choose_version STABILE BETA: mette in $want quella scelta. Invio conferma la
+	# stabile, oppure la scelta già fatta se si sta riprovando.
+	printf '\n'
+	note "$(L "C'è una versione di prova più nuova di Stambha:" 'There is a newer test version of Stambha:')"
+	note "  1) $(L "$1, stabile (consigliata)" "$1, stable (recommended)")"
+	note "  2) $(L "$2, beta: ha correzioni più recenti, ma è meno provata" "$2, beta: newer fixes, but less tested")"
+	printf '\n   %s' "$(L "Scegli [1-2] e premi Invio (solo Invio: $CHOICE): " "Choose [1-2] and press Enter (just Enter: $CHOICE): ")"
+	read -r answer
+	case "$answer" in 1 | 2) CHOICE=$answer ;; esac
+	if [ "$CHOICE" = 2 ]; then want=$2; else want=$1; fi
+}
+CHOICE=1
+
 installed_version() {
 	[ -x "$DIR/stambha" ] && cat "$DIR/.version" 2>/dev/null
 }
@@ -91,11 +127,18 @@ stambha_tui() {
 fetch_stambha() {
 	# fetch_stambha VERSIONE: scarica, verifica ed estrae in $DIR. 0 se è pronto.
 	v=$1
-	name="stambha-$v-linux-x86_64.tar.gz"
 	base="$STAMBHA_REPO/releases/download/v$v"
 	tmp="$DIR.download"
 	rm -rf "$tmp"
 	mkdir -p "$tmp" || return 1
+	# Nelle beta il file porta il numero senza «-beta.N»: v0.6.7-beta.3 contiene
+	# stambha-0.6.7-linux-x86_64.tar.gz.
+	folder="stambha-$v-linux-x86_64"
+	case "$v" in
+		*-*) curl -fsSL --max-time 30 -o /dev/null "$base/$folder.tar.gz.sha256" 2>>"$LOG" \
+			|| folder="stambha-${v%%-*}-linux-x86_64" ;;
+	esac
+	name="$folder.tar.gz"
 	say "$(L "Scarico Stambha $v (circa 35 MB)..." "Downloading Stambha $v (about 35 MB)...")"
 	if ! curl -fL --retry 2 --connect-timeout 20 --progress-bar -o "$tmp/$name" "$base/$name" 2>&1; then
 		note "$(L 'Download non riuscito: controlla la connessione a Internet.' \
@@ -123,13 +166,13 @@ fetch_stambha() {
 	else
 		note "$(L 'Impronta SHA-256 verificata.' 'SHA-256 checksum verified.')"
 	fi
-	if ! tar -xzf "$tmp/$name" -C "$tmp" 2>>"$LOG" || [ ! -f "$tmp/stambha-$v-linux-x86_64/stambha" ]; then
+	if ! tar -xzf "$tmp/$name" -C "$tmp" 2>>"$LOG" || [ ! -f "$tmp/$folder/stambha" ]; then
 		note "$(L "L'archivio scaricato non contiene lo strumento atteso." \
 			'The downloaded archive does not contain the expected tool.')"
 		return 1
 	fi
 	rm -rf "$DIR"
-	mv "$tmp/stambha-$v-linux-x86_64" "$DIR" || return 1
+	mv "$tmp/$folder" "$DIR" || return 1
 	rm -rf "$tmp"
 	chmod 755 "$DIR/stambha"
 	if ! run_stambha --version >>"$LOG" 2>&1; then
@@ -151,6 +194,20 @@ prepare_stambha() {
 	if [ -z "$want" ]; then
 		say "$(L "Cerco l'ultima versione di Stambha..." 'Looking for the latest Stambha version...')"
 		want=$(latest_version) || want=""
+		beta=""
+		[ -n "$want" ] && beta=$(newest_beta "$want")
+		if [ -n "$beta" ] && valid_version "$beta"; then
+			choose_version "$want" "$beta"
+		fi
+	elif [ "$want" = beta ]; then
+		say "$(L "Cerco l'ultima beta di Stambha..." 'Looking for the latest Stambha beta...')"
+		stable=$(latest_version) || stable=""
+		want=$(newest_beta "$stable") || want=""
+		if ! valid_version "$want"; then
+			note "$(L 'Non trovo una beta più nuova della versione stabile: uso quella.' \
+				'No beta newer than the stable version was found: using the stable one.')"
+			want=$stable
+		fi
 	fi
 	have=$(installed_version)
 	if [ -z "$want" ]; then

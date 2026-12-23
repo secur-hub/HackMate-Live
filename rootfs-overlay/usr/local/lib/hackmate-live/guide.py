@@ -2247,10 +2247,10 @@ class GoScreen(StepScreen):
         typed_sp = typed.replace("GB", " GB")
         dev_name = escape(str(dev).rsplit("/", 1)[-1])
         yield Static(
-            L("Scarico l'ultima versione di Stambha e la avvio sulla chiavetta scelta "
+            L("Scarico l'ultima versione di Stambha (se c'è una beta più nuova, scegli tu) e la avvio sulla chiavetta "
               f"([b]{model} {size}[/b], {dev}). Stambha è in [b]inglese[/b]: qui sotto c'è cosa ti chiede. "
               "Ci si muove con le frecce, si conferma con Invio.",
-              "I download the latest Stambha and start it on the chosen stick "
+              "I download the latest Stambha (if there is a newer beta, you choose) and start it on the stick "
               f"([b]{model} {size}[/b], {dev}). Below is what it asks. "
               "Move with the arrow keys, confirm with Enter."),
             classes="lead",
