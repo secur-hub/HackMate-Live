@@ -9,7 +9,9 @@
  *   dlopen              dlopen dei framework video e dei pacchetti di Tahoe installati (errori di dyld)
  *   dec CODEC MODO      decodifica di 3 fotogrammi 640x480 (dati.h); CODEC h264|hevc; MODO hw = solo hardware
  *                       (RequireHardwareAcceleratedVideoDecoder), sw = solo software, auto = come sceglie VideoToolbox
- *   cod CODEC MODO      codifica di 3 fotogrammi 640x480; hw = RequireHardwareAcceleratedVideoEncoder
+ *   cod CODEC MODO      codifica di 3 fotogrammi 640x480; hw = RequireHardwareAcceleratedVideoEncoder; hw6n = 6
+ *                       fotogrammi, un'immagine nuova per ognuno; hwrt = 4 fotogrammi, immagini nuove, tempo reale,
+ *                       nessun riordino, nessun ritardo (MaxFrameDelayCount 0) e CompleteFrames dopo ognuno
  *   elenco              VTCopyVideoEncoderList
  *
  * Framework presi con dlopen/dlsym: se manca un simbolo lo dice e va avanti. Nessun file Apple per costruirlo.
@@ -479,14 +481,41 @@ static void cod_cb(void *refcon, void *fot, OSStatus st, uint32_t flag, CFTypeRe
 	  sb && CMSampleBufferGetTotalSampleSize ? CMSampleBufferGetTotalSampleSize(sb) : (size_t)0);
 }
 
+static int ha(const char *s, const char *pezzo)
+{
+	for (; *s; s++) {
+		const char *a = s, *b = pezzo;
+		while (*a && *b && *a == *b) a++, b++;
+		if (!*b) return 1;
+	}
+	return 0;
+}
+
+/* una proprietà della sessione di codifica (CF): stato nella console */
+static void imposta(CFTypeRef sess, const char *nome, CFTypeRef v)
+{
+	S(lib_vt, OSStatus (*)(CFTypeRef, CFTypeRef, CFTypeRef), VTSessionSetProperty);
+	CFTypeRef k = chiave(lib_vt, nome);
+	if (!k || !VTSessionSetProperty || !v) {
+		p("imposta %s: chiave o funzione mancante", nome);
+		return;
+	}
+	p("imposta %s: stato %d", nome, (int)VTSessionSetProperty(sess, k, v));
+}
+
 static int cod(const char *codec, const char *modo)
 {
 	if (!carica_vt()) return 2;
 	carica_cv();
+	/* hw6n: 6 fotogrammi con un'immagine nuova ciascuno; hwrt: anche tempo reale, nessun ritardo e CompleteFrames dopo
+	   ogni fotogramma. Per capire se la codifica si ferma al terzo fotogramma per l'immagine riusata (ancora in uso dai
+	   fotogrammi 0 e 1) o per una coda di due fotogrammi che aspetta il primo finito dal motore video. */
+	int nuovi = ha(modo, "6n") || ha(modo, "rt"), rt = ha(modo, "rt");
+	long quanti = ha(modo, "6n") ? 6 : rt ? 4 : 3;
 	int hevc = strcmp(codec, "hevc") == 0;
 	uint32_t tipo = hevc ? FCC('h', 'v', 'c', '1') : FCC('a', 'v', 'c', '1');
 	CFTypeRef spec = 0;
-	if (!strcmp(modo, "hw"))
+	if (!strcmp(modo, "hw") || nuovi)
 		spec = dizionario1(chiave(lib_vt, "kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder"), cf_true);
 	else if (!strcmp(modo, "sw"))
 		spec = dizionario1(chiave(lib_vt, "kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder"), cf_false);
@@ -510,6 +539,18 @@ static int cod(const char *codec, const char *modo)
 	proprieta(sess, "kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder");
 	proprieta(sess, "kVTCompressionPropertyKey_EncoderID");
 	proprieta(sess, "kVTCompressionPropertyKey_UsingGPURegistryID");
+	if (rt) {
+		S(lib_cf, CFTypeRef (*)(CFTypeRef, long, const void *), CFNumberCreate);
+		int32_t zero = 0;
+		CFTypeRef n0 = CFNumberCreate ? CFNumberCreate(0, 3 /* kCFNumberSInt32Type */, &zero) : 0;
+		imposta(sess, "kVTCompressionPropertyKey_RealTime", cf_true);
+		imposta(sess, "kVTCompressionPropertyKey_AllowFrameReordering", cf_false);
+		imposta(sess, "kVTCompressionPropertyKey_MaxFrameDelayCount", n0);
+		if (n0) CFRelease(n0);
+	}
+	proprieta(sess, "kVTCompressionPropertyKey_MaxFrameDelayCount");
+	proprieta(sess, "kVTCompressionPropertyKey_AllowFrameReordering");
+	proprieta(sess, "kVTCompressionPropertyKey_RealTime");
 	if (VTCompressionSessionPrepareToEncodeFrames)
 		p("VTCompressionSessionPrepareToEncodeFrames: stato %d", (int)VTCompressionSessionPrepareToEncodeFrames(sess));
 	CFTypeRef pool = VTCompressionSessionGetPixelBufferPool ? VTCompressionSessionGetPixelBufferPool(sess) : 0;
@@ -527,7 +568,18 @@ static int cod(const char *codec, const char *modo)
 	char f4[5];
 	p("immagine: %zux%zu %s, IOSurface %s", CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb),
 	  fcc(CVPixelBufferGetPixelFormatType(pb), f4), CVPixelBufferGetIOSurface && CVPixelBufferGetIOSurface(pb) ? "si" : "no");
-	for (long i = 0; i < 3; i++) {
+	long t0 = time(0);
+	for (long i = 0; i < quanti; i++) {
+		if (nuovi && i > 0) {
+			CFTypeRef nb = 0;
+			r = pool && CVPixelBufferPoolCreatePixelBuffer ? CVPixelBufferPoolCreatePixelBuffer(0, pool, &nb) : -1;
+			if (!nb && CVPixelBufferCreate) r = CVPixelBufferCreate(0, LARGHEZZA, ALTEZZA, FCC('4', '2', '0', 'v'), 0, &nb);
+			p("immagine nuova per il fotogramma %ld: stato %d", i, (int)r);
+			if (nb) {
+				CFRelease(pb);
+				pb = nb;
+			}
+		}
 		if (CVPixelBufferLockBaseAddress(pb, 0) == 0) {
 			size_t piani = CVPixelBufferGetPlaneCount(pb);
 			for (size_t k = 0; k < (piani ? piani : 1); k++) {
@@ -539,13 +591,17 @@ static int cod(const char *codec, const char *modo)
 			CVPixelBufferUnlockBaseAddress(pb, 0);
 		}
 		uint32_t info = 0;
-		p("codifica fotogramma %ld ...", i);
+		p("codifica fotogramma %ld ... (a %ld s, uscite finora %d)", i, time(0) - t0, cod_uscite);
 		st = VTCompressionSessionEncodeFrame(sess, pb, (CMTime){i, 30, 1, 0}, (CMTime){1, 30, 1, 0}, 0, (void *)i, &info);
-		p("codifica fotogramma %ld: stato %d, info %#x", i, (int)st, info);
+		p("codifica fotogramma %ld: stato %d, info %#x (a %ld s)", i, (int)st, info, time(0) - t0);
+		if (rt && VTCompressionSessionCompleteFrames) {
+			st = VTCompressionSessionCompleteFrames(sess, (CMTime){i, 30, 1, 0});
+			p("CompleteFrames fino al fotogramma %ld: stato %d, uscite %d (a %ld s)", i, (int)st, cod_uscite, time(0) - t0);
+		}
 	}
 	if (VTCompressionSessionCompleteFrames) {
 		st = VTCompressionSessionCompleteFrames(sess, (CMTime){0, 0, 0, 0});
-		p("fine della codifica: stato %d; uscite ricevute %d su 3", (int)st, cod_uscite);
+		p("fine della codifica: stato %d; uscite ricevute %d su %ld", (int)st, cod_uscite, quanti);
 	}
 	if (VTCompressionSessionInvalidate) VTCompressionSessionInvalidate(sess);
 	CFRelease(pb);
@@ -630,7 +686,8 @@ int main(int argc, char **argv)
 		{0, "ambiente", 0}, {0, "dlopen", 0}, {0, "elenco", 0},
 		{0, "dec", "h264", "hw", 0}, {0, "dec", "h264", "auto", 0}, {0, "dec", "h264", "sw", 0},
 		{0, "dec", "hevc", "hw", 0}, {0, "dec", "hevc", "auto", 0},
-		{0, "cod", "h264", "hw", 0}, {0, "cod", "h264", "auto", 0}, {0, "cod", "hevc", "hw", 0},
+		{0, "cod", "h264", "hw", 0}, {0, "cod", "h264", "hw6n", 0}, {0, "cod", "h264", "hwrt", 0},
+		{0, "cod", "h264", "auto", 0}, {0, "cod", "hevc", "hw", 0},
 	};
 	for (int giro = 1; giro <= 2; giro++) {
 		p("giro %d", giro);

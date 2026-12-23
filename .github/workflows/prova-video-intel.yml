@@ -42,6 +42,10 @@ on:
         description: "Solo prove: identità data dalla sonda ad AppleGVA nel programma e nei servizi, MODELLO:BOARD-ID (per esempio MacBookPro15,2:Mac-827FB448E656EC26, Mac con la Iris Plus 655); vuoto = quella vera (Anathema1,1, nessun board-id)"
         type: string
         default: ""
+      pile:
+        description: "Solo prove: secondi dall'avvio (per esempio «40 75») a cui la sonda scrive le pile dei thread di VTEncoderXPCService e dei passi di codifica; vuoto = niente"
+        type: string
+        default: ""
       modello:
         description: "Scheda simulata: cfl = Iris Plus 655 dei NUC8; skl = HD 530 (driver KBL con HMLGraficaIntel)"
         type: choice
@@ -108,7 +112,7 @@ jobs:
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-video-intel.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
               -f copia_da="$COPIA_DA" -f video="$VIDEO" -f firma="${{ github.event.inputs.firma || 'apple' }}" \
-              -f vame="${{ github.event.inputs.vame || 'modello' }}" -f modello="$MODELLO" -f servizi="$SERVIZI" -f finto="${{ github.event.inputs.finto }}" \
+              -f vame="${{ github.event.inputs.vame || 'modello' }}" -f modello="$MODELLO" -f servizi="$SERVIZI" -f finto="${{ github.event.inputs.finto }}" -f pile="${{ github.event.inputs.pile }}" \
               -f traccia="${{ github.event.inputs.traccia || 'gt' }}" -f argomenti="$ARGOMENTI" -f minuti="$MINUTI" \
               -f processore="$PROCESSORE" -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
@@ -185,7 +189,7 @@ jobs:
         run: |
           command -v ld64.lld >/dev/null || command -v lld >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lld; }
           LICENZE_APPLE=AGREE W=/work HML_VIDEO="$VIDEO" HML_MODELLO="$MODELLO" \
-            HML_VAME="${{ github.event.inputs.vame || 'modello' }}" HML_VIDEO_FIRMA="${{ github.event.inputs.firma || 'apple' }}" HML_VIDEO_FINTO="${{ github.event.inputs.finto }}" \
+            HML_VAME="${{ github.event.inputs.vame || 'modello' }}" HML_VIDEO_FIRMA="${{ github.event.inputs.firma || 'apple' }}" HML_VIDEO_FINTO="${{ github.event.inputs.finto }}" HML_VIDEO_PILE="${{ github.event.inputs.pile }}" \
             bash tools/ricerca-igpu/video-pezzi.sh
           # servizi=si: i servizi XPC sono programmi di piattaforma e la politica di dyld di Anathema toglie loro le
           # variabili DYLD_; con anx_dyld_flags=255 le hanno tutti (come metal=si-servizio di prova-igpu-macos)
@@ -314,6 +318,11 @@ jobs:
           grep -aiE "Crashed|EXC_BAD|SIGSEGV|SIGABRT|SIGBUS|SIGILL|exited abnormally|exited due to|ReportCrash|Corpse|termination reason|Code Signature Invalid|CODESIGNING|Library not loaded|incompatible architecture" serial.log | grep -av "HMLVIDEO\[" | awk '!s[$0]++' | cut -c1-300 | head -60
           echo "== launchd e il servizio di prova"; grep -aiE "org\.hackmate\.provavideo|hml-video" serial.log | grep -av "HMLVIDEO\[" | awk '!s[$0]++' | cut -c1-250 | head -20
           echo "== dyld"; grep -a "dyld\[[0-9]*\]" serial.log | awk '!s[$0]++' | cut -c1-300 | head -30
+          echo "== identità della piattaforma (anacpi_model/anacpi_board, proposta di A21)"
+          grep -aE "AnathemaACPI: identity" serial.log | awk '!s[$0]++' | head -5
+          grep -a "HMLVIDEO\[" serial.log | grep -aE "hw\.model|hw\.product|board-id|IODeviceTree" | sed 's/^.*HMLVIDEO\[/HMLVIDEO[/' | awk '!s[$0]++' | head -12
+          echo "== pile dei thread (HMLPILA, solo con l'input pile)"; grep -a "HMLPILA\[" serial.log | sed 's/^.*HMLPILA/HMLPILA/' | cut -c1-300 | head -900
+          echo "== simulatore: schermo (monitor: contenuto, prime e ultime righe)"; grep -a "monitor: contenuto" igd.log | head -5 || true; grep -a "monitor: contenuto" igd.log | tail -3 || true
           echo "== simulatore: lavoro sui motori (contesti/comandi per anello, ogni 30 s)"; grep -a "hml-igd: gt lavori" igd.log | awk '!s[$0]++' | head -60 || true
           echo "== simulatore: primi lavori e messaggi dei motori"; grep -a "hml-igd: gt: " igd.log | grep -aE "primo lavoro|vcs|vecs|troppi|non valido|fuori" | awk '!s[$0]++' | head -60 || true
           echo "== simulatore: motori video, contesti (vcs, vcs2, vecs)"; grep -aE "hml-igd: gt: (vcs|vcs2|vecs):" igd.log | head -80 || true

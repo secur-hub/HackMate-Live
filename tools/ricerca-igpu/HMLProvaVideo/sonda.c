@@ -6,6 +6,10 @@
  * (predefinite 500). Solo testo ASCII.
  * HML_SONDA_FINTO=MODELLO:BOARD-ID (solo per le prove): ai framework del processo dà quel modello in hw.model e hw.product e
  * quel board-id quando lo cercano nel registro e non c'è (per vedere se AppleGVA sceglie l'hardware per modello).
+ * Pile dei thread (solo prove): se c'è /usr/local/hml-video/pile.txt («SECONDI SECONDI ...»), nei servizi
+ * VTEncoderXPCService e nei passi «cod» di HMLProvaVideo un thread scrive a quei secondi dall'avvio la pila di ogni thread
+ * (immagine+scostamento e simbolo esportato più vicino, con dladdr) e le chiamate a IOKit ancora in corso; in più scrive
+ * anche le varianti IOConnectCallStruct/Scalar/Async e IOConnectMapMemory64. Righe «HMLPILA[pid programma]».
  * Nessun file Apple: solo l'interfaccia pubblica di libSystem e IOKit.
  */
 #include <stdarg.h>
@@ -79,14 +83,33 @@ static int acceso(void)
 	return attiva && righe < limite;
 }
 
+static void vriga(const char *pre, const char *fmt, va_list ap);
 static void riga(const char *fmt, ...)
 {
-	char b[900];
-	int n = snprintf(b, sizeof b, "HMLSONDA[%d %s] ", getpid(), getprogname());
 	va_list ap;
 	va_start(ap, fmt);
-	int m = vsnprintf(b + n, sizeof b - n - 2, fmt, ap);
+	vriga("HMLSONDA", fmt, ap);
 	va_end(ap);
+	if (++righe == limite) {
+		char f[] = "HMLSONDA: limite di righe raggiunto\n";
+		write(fd, f, sizeof f - 1);
+	}
+}
+
+/* righe delle pile: fuori dal limite di righe */
+static void riga_pila(const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vriga("HMLPILA", fmt, ap);
+	va_end(ap);
+}
+
+static void vriga(const char *pre, const char *fmt, va_list ap)
+{
+	char b[900];
+	int n = snprintf(b, sizeof b, "%s[%d %s] ", pre, getpid(), getprogname());
+	int m = vsnprintf(b + n, sizeof b - n - 2, fmt, ap);
 	if (m < 0) m = 0;
 	n += m;
 	if (n > (int)sizeof b - 2) n = sizeof b - 2;
@@ -98,10 +121,6 @@ static void riga(const char *fmt, ...)
 		if (fd < 0) fd = 2;
 	}
 	write(fd, b, n);
-	if (++righe == limite) {
-		char f[] = "HMLSONDA: limite di righe raggiunto\n";
-		write(fd, f, sizeof f - 1);
-	}
 }
 
 /* il messaggio di os_log con i valori: buffer {riassunto, numero, [descrittore, misura, dati]...} */
@@ -262,10 +281,38 @@ static int my_IOServiceOpen(io_t s, uint32_t task, uint32_t tipo, io_t *c)
 	return kr;
 }
 
+/* chiamate a IOKit in corso (per le pile): thread, connessione, selettore, da quando */
+typedef unsigned int mporta;
+extern mporta mach_thread_self(void);
+extern int mach_port_deallocate(mporta, mporta);
+extern mporta mach_task_self_;
+extern long time(long *);
+static struct { volatile mporta th; const char *cosa; uint32_t c, sel; long t0; } in_corso[32];
+static int pile_on = -1; /* 1: c'è /usr/local/hml-video/pile.txt */
+
+static int in_corso_inizio(const char *cosa, uint32_t c, uint32_t sel)
+{
+	if (pile_on <= 0) return -1;
+	mporta th = mach_thread_self();
+	mach_port_deallocate(mach_task_self_, th);
+	for (int i = 0; i < 32; i++)
+		if (!in_corso[i].th && __sync_bool_compare_and_swap(&in_corso[i].th, 0, th)) {
+			in_corso[i].cosa = cosa, in_corso[i].c = c, in_corso[i].sel = sel, in_corso[i].t0 = time(0);
+			return i;
+		}
+	return -1;
+}
+static void in_corso_fine(int i)
+{
+	if (i >= 0) in_corso[i].th = 0;
+}
+
 static int my_IOConnectCallMethod(io_t c, uint32_t sel, const uint64_t *in, uint32_t nin, const void *sin, size_t nsin,
 				  uint64_t *out, uint32_t *nout, void *sout, size_t *nsout)
 {
+	int slot = in_corso_inizio("CallMethod", c, sel);
 	int kr = IOConnectCallMethod(c, sel, in, nin, sin, nsin, out, nout, sout, nsout);
+	in_corso_fine(slot);
 	if (acceso())
 		riga("IOConnectCallMethod connessione %u selettore %u (in %u+%zu byte): kr %#x, out %u+%zu byte", c, sel, nin,
 		     nsin, kr, nout ? *nout : 0, nsout ? *nsout : 0);
@@ -331,6 +378,206 @@ static void *my_IOServiceNameMatching(const char *n)
 	return IOServiceNameMatching(n);
 }
 
+/* ------------------------------ varianti di IOConnectCall e pile dei thread ------------------------------ */
+extern int IOConnectCallStructMethod(io_t, uint32_t, const void *, size_t, void *, size_t *) DEBOLE;
+extern int IOConnectCallScalarMethod(io_t, uint32_t, const uint64_t *, uint32_t, uint64_t *, uint32_t *) DEBOLE;
+extern int IOConnectCallAsyncMethod(io_t, uint32_t, mporta, uint64_t *, uint32_t, const uint64_t *, uint32_t, const void *,
+				    size_t, uint64_t *, uint32_t *, void *, size_t *) DEBOLE;
+extern int IOConnectCallAsyncStructMethod(io_t, uint32_t, mporta, uint64_t *, uint32_t, const void *, size_t, void *,
+					  size_t *) DEBOLE;
+extern int IOConnectCallAsyncScalarMethod(io_t, uint32_t, mporta, uint64_t *, uint32_t, const uint64_t *, uint32_t,
+					  uint64_t *, uint32_t *) DEBOLE;
+extern int IOConnectMapMemory64(io_t, uint32_t, mporta, uint64_t *, uint64_t *, uint32_t) DEBOLE;
+
+static int dettagli(void)
+{
+	return pile_on > 0 && acceso();
+}
+
+static int my_IOConnectCallStructMethod(io_t c, uint32_t sel, const void *in, size_t nin, void *out, size_t *nout)
+{
+	int slot = in_corso_inizio("CallStructMethod", c, sel);
+	int kr = IOConnectCallStructMethod(c, sel, in, nin, out, nout);
+	in_corso_fine(slot);
+	if (dettagli())
+		riga("IOConnectCallStructMethod connessione %u selettore %u (in %zu byte): kr %#x, out %zu byte", c, sel, nin, kr,
+		     nout ? *nout : 0);
+	return kr;
+}
+static int my_IOConnectCallScalarMethod(io_t c, uint32_t sel, const uint64_t *in, uint32_t nin, uint64_t *out, uint32_t *nout)
+{
+	int slot = in_corso_inizio("CallScalarMethod", c, sel);
+	int kr = IOConnectCallScalarMethod(c, sel, in, nin, out, nout);
+	in_corso_fine(slot);
+	if (dettagli())
+		riga("IOConnectCallScalarMethod connessione %u selettore %u (in %u): kr %#x, out %u", c, sel, nin, kr, nout ? *nout : 0);
+	return kr;
+}
+static int my_IOConnectCallAsyncMethod(io_t c, uint32_t sel, mporta w, uint64_t *ref, uint32_t nref, const uint64_t *in,
+				       uint32_t nin, const void *sin, size_t nsin, uint64_t *out, uint32_t *nout, void *sout,
+				       size_t *nsout)
+{
+	int slot = in_corso_inizio("CallAsyncMethod", c, sel);
+	int kr = IOConnectCallAsyncMethod(c, sel, w, ref, nref, in, nin, sin, nsin, out, nout, sout, nsout);
+	in_corso_fine(slot);
+	if (dettagli()) riga("IOConnectCallAsyncMethod connessione %u selettore %u (in %u+%zu byte): kr %#x", c, sel, nin, nsin, kr);
+	return kr;
+}
+static int my_IOConnectCallAsyncStructMethod(io_t c, uint32_t sel, mporta w, uint64_t *ref, uint32_t nref, const void *in,
+					     size_t nin, void *out, size_t *nout)
+{
+	int slot = in_corso_inizio("CallAsyncStructMethod", c, sel);
+	int kr = IOConnectCallAsyncStructMethod(c, sel, w, ref, nref, in, nin, out, nout);
+	in_corso_fine(slot);
+	if (dettagli()) riga("IOConnectCallAsyncStructMethod connessione %u selettore %u (in %zu byte): kr %#x", c, sel, nin, kr);
+	return kr;
+}
+static int my_IOConnectCallAsyncScalarMethod(io_t c, uint32_t sel, mporta w, uint64_t *ref, uint32_t nref,
+					     const uint64_t *in, uint32_t nin, uint64_t *out, uint32_t *nout)
+{
+	int slot = in_corso_inizio("CallAsyncScalarMethod", c, sel);
+	int kr = IOConnectCallAsyncScalarMethod(c, sel, w, ref, nref, in, nin, out, nout);
+	in_corso_fine(slot);
+	if (dettagli()) riga("IOConnectCallAsyncScalarMethod connessione %u selettore %u (in %u): kr %#x", c, sel, nin, kr);
+	return kr;
+}
+static int my_IOConnectMapMemory64(io_t c, uint32_t tipo, mporta t, uint64_t *ind, uint64_t *mis, uint32_t op)
+{
+	int kr = IOConnectMapMemory64(c, tipo, t, ind, mis, op);
+	if (dettagli())
+		riga("IOConnectMapMemory64 connessione %u tipo %u: kr %#x, %llu byte", c, tipo, kr,
+		     mis ? (unsigned long long)*mis : 0ULL);
+	return kr;
+}
+
+typedef struct { const char *dli_fname; void *dli_fbase; const char *dli_sname; void *dli_saddr; } dl_info_t;
+extern int dladdr(const void *, dl_info_t *);
+extern int task_threads(mporta, mporta **, unsigned *);
+extern int thread_get_state(mporta, int, unsigned *, unsigned *);
+extern int vm_read_overwrite(mporta, uint64_t, uint64_t, uint64_t, uint64_t *);
+extern int vm_deallocate(mporta, uint64_t, uint64_t);
+extern int pthread_create(void **, const void *, void *(*)(void *), void *);
+extern int pthread_detach(void *);
+extern void *pthread_from_mach_thread_np(mporta);
+extern int pthread_getname_np(void *, char *, size_t);
+extern unsigned int sleep(unsigned int);
+extern long read(int, void *, size_t);
+extern int close(int);
+
+static void nome_ind(uint64_t a, char *b, size_t n)
+{
+	dl_info_t i;
+	if (a && dladdr((const void *)a, &i) && i.dli_fname) {
+		const char *f = i.dli_fname;
+		for (const char *c = f; *c; c++)
+			if (*c == '/') f = c + 1;
+		uint64_t base = (uint64_t)i.dli_fbase;
+		if (i.dli_sname && i.dli_saddr)
+			snprintf(b, n, "%s+%#llx (%s+%#llx)", f, (unsigned long long)(a - base), i.dli_sname,
+				 (unsigned long long)(a - (uint64_t)i.dli_saddr));
+		else
+			snprintf(b, n, "%s+%#llx", f, (unsigned long long)(a - base));
+	} else {
+		snprintf(b, n, "%#llx", (unsigned long long)a);
+	}
+}
+
+static int leggi8(uint64_t a, uint64_t *v)
+{
+	uint64_t n = 0;
+	return a && !(a & 7) && vm_read_overwrite(mach_task_self_, a, 8, (uint64_t)v, &n) == 0 && n == 8;
+}
+
+static void pile(int giro)
+{
+	mporta *th = 0, io = mach_thread_self();
+	unsigned nth = 0;
+	mach_port_deallocate(mach_task_self_, io);
+	if (task_threads(mach_task_self_, &th, &nth)) return;
+	riga_pila("--- pile, giro %d: %u thread ---", giro, nth);
+	for (int i = 0; i < 32; i++)
+		if (in_corso[i].th)
+			riga_pila("in corso: thread %#x IOConnect%s connessione %u selettore %u da %ld s", in_corso[i].th,
+				  in_corso[i].cosa, in_corso[i].c, in_corso[i].sel, time(0) - in_corso[i].t0);
+	for (unsigned t = 0; t < nth; t++) {
+		if (th[t] == io) {
+			mach_port_deallocate(mach_task_self_, th[t]);
+			continue;
+		}
+		unsigned st[42], n = 42; /* x86_THREAD_STATE64 */
+		char nome[64] = "";
+		void *pt = pthread_from_mach_thread_np(th[t]);
+		if (pt) pthread_getname_np(pt, nome, sizeof nome);
+		if (thread_get_state(th[t], 4, st, &n) == 0) {
+			uint64_t r[21], ret = 0;
+			memcpy(r, st, sizeof r);
+			uint64_t rip = r[16], rbp = r[6], rsp = r[7];
+			char b[200];
+			nome_ind(rip, b, sizeof b);
+			riga_pila("thread %u %#x <%s>: rip %s", t, th[t], nome, b);
+			if (leggi8(rsp, &ret)) {
+				nome_ind(ret, b, sizeof b);
+				riga_pila("   [rsp] %s", b);
+			}
+			for (int k = 0; k < 18 && rbp; k++) {
+				uint64_t su = 0, prec = 0;
+				if (!leggi8(rbp + 8, &su) || !leggi8(rbp, &prec) || !su) break;
+				nome_ind(su, b, sizeof b);
+				riga_pila("   #%d %s", k, b);
+				if (prec <= rbp) break;
+				rbp = prec;
+			}
+		}
+		mach_port_deallocate(mach_task_self_, th[t]);
+	}
+	vm_deallocate(mach_task_self_, (uint64_t)th, nth * sizeof(mporta));
+}
+
+static unsigned pile_secondi[8];
+static void *pile_thread(void *a)
+{
+	(void)a;
+	unsigned fatto = 0;
+	for (int i = 0; i < 8 && pile_secondi[i]; i++) {
+		if (pile_secondi[i] > fatto) sleep(pile_secondi[i] - fatto);
+		fatto = pile_secondi[i];
+		pile(i + 1);
+	}
+	return 0;
+}
+
+static int finisce(const char *s, const char *coda)
+{
+	size_t a = strlen(s), b = strlen(coda);
+	return a >= b && !strcmp(s + a - b, coda);
+}
+
+__attribute__((constructor)) static void pile_avvio(int argc, char **argv)
+{
+	pile_on = 0;
+	int f = open("/usr/local/hml-video/pile.txt", 0);
+	if (f < 0) return;
+	char b[128];
+	long n = read(f, b, sizeof b - 1);
+	close(f);
+	if (n <= 0) return;
+	b[n] = 0;
+	pile_on = 1;
+	const char *pr = getprogname();
+	int enc = finisce(pr, "VTEncoderXPCService") || finisce(pr, "VTEncoderXPCService.originale");
+	int cod = !strcmp(pr, "HMLProvaVideo") && argc >= 2 && !strcmp(argv[1], "cod");
+	if (!enc && !cod) return;
+	int k = 0;
+	for (char *c = b; *c && k < 8;) {
+		while (*c == ' ' || *c == '\n') c++;
+		if (!*c) break;
+		pile_secondi[k++] = (unsigned)atoi(c);
+		while (*c && *c != ' ' && *c != '\n') c++;
+	}
+	void *t = 0;
+	if (k && pthread_create(&t, 0, pile_thread, 0) == 0) pthread_detach(t);
+}
+
 #define INTERPONI(nuova, vecchia) \
 	__attribute__((used)) static const struct { const void *n, *v; } interponi_##vecchia \
 		__attribute__((section("__DATA,__interpose"))) = {(const void *)&nuova, (const void *)&vecchia};
@@ -347,3 +594,9 @@ INTERPONI(my_IORegistryEntryCreateCFProperty, IORegistryEntryCreateCFProperty)
 INTERPONI(my_IORegistryEntrySearchCFProperty, IORegistryEntrySearchCFProperty)
 INTERPONI(my_IOServiceMatching, IOServiceMatching)
 INTERPONI(my_IOServiceNameMatching, IOServiceNameMatching)
+INTERPONI(my_IOConnectCallStructMethod, IOConnectCallStructMethod)
+INTERPONI(my_IOConnectCallScalarMethod, IOConnectCallScalarMethod)
+INTERPONI(my_IOConnectCallAsyncMethod, IOConnectCallAsyncMethod)
+INTERPONI(my_IOConnectCallAsyncStructMethod, IOConnectCallAsyncStructMethod)
+INTERPONI(my_IOConnectCallAsyncScalarMethod, IOConnectCallAsyncScalarMethod)
+INTERPONI(my_IOConnectMapMemory64, IOConnectMapMemory64)
