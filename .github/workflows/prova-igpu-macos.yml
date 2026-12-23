@@ -64,7 +64,7 @@ on:
         options: ["no", schermo, gt, tutto]
         default: "no"
       metal:
-        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255); si-con-fix65 = si senza togliere le variabili CA_ (toglie solo fix39); si-ca = si che tiene le sole variabili CA_ scritte in argomenti come hml_ca=NOME,NOME (per esempio hml_ca=DIRTY_REGIONS; tutte, nessuna), con hml_comp=1 la traccia della composizione, con hml_roi=1 l'analisi del crash in QuartzCore (questi pezzi non vanno negli argomenti di avvio)"
+        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255); si-con-fix65 = si senza togliere le variabili CA_ (toglie solo fix39); si-ca = si che tiene le sole variabili CA_ scritte in argomenti come hml_ca=NOME,NOME (per esempio hml_ca=DIRTY_REGIONS; tutte, nessuna), con hml_comp=1 la traccia della composizione, con hml_roi=1 l'analisi del crash in QuartzCore (2: anche chi scrive i campi del contesto), con hml_cap=1 le capacità chieste al dispositivo, con hml_finta=sel/arg/valore risposte finte solo per le prove (questi pezzi non vanno negli argomenti di avvio)"
         type: choice
         options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale", "si-compilatore-interno", "si-servizio", "si-con-fix65", "si-ca"]
         default: "no"
@@ -218,15 +218,15 @@ jobs:
           # si-servizio: MTLCompilerService è un programma di piattaforma e la politica di dyld di Anathema
           # (AnathemaAMFI) gli toglie le variabili DYLD_; con anx_dyld_flags=255 le hanno tutti i programmi
           if [ "$METAL" = si-servizio ]; then echo "ARGOMENTI=${ARGOMENTI:+$ARGOMENTI }anx_dyld_flags=255" >> "$GITHUB_ENV"; fi
-          # si-ca: hml_ca=..., hml_comp=1, hml_roi=1 si leggono dagli argomenti (così passano anche nel rilancio su
-          # un'altra macchina) e si tolgono da quelli di avvio
+          # si-ca: hml_ca=..., hml_comp=1, hml_roi=1|2, hml_cap=1, hml_finta=sel/arg/valore,... si leggono dagli argomenti
+          # (così passano anche nel rilancio su un'altra macchina) e si tolgono da quelli di avvio
           if [ "$METAL" = si-ca ]; then
-            resto=; ca=nessuna; comp=0; roi=0; cap=0
+            resto=; ca=nessuna; comp=0; roi=0; cap=0; finta=
             for a in $ARGOMENTI; do
-              case "$a" in hml_ca=*) ca=${a#hml_ca=} ;; hml_comp=*) comp=${a#hml_comp=} ;; hml_roi=*) roi=${a#hml_roi=} ;; hml_cap=*) cap=${a#hml_cap=} ;; *) resto="${resto:+$resto }$a" ;; esac
+              case "$a" in hml_ca=*) ca=${a#hml_ca=} ;; hml_comp=*) comp=${a#hml_comp=} ;; hml_roi=*) roi=${a#hml_roi=} ;; hml_cap=*) cap=${a#hml_cap=} ;; hml_finta=*) finta=${a#hml_finta=} ;; *) resto="${resto:+$resto }$a" ;; esac
             done
-            { echo "ARGOMENTI=$resto"; echo "HML_CA=$ca"; echo "HML_COMP=$comp"; echo "HML_ROI=$roi"; echo "HML_CAP=$cap"; } >> "$GITHUB_ENV"
-            echo "si-ca: variabili CA_ tenute: $ca; traccia della composizione: $comp; analisi del crash: $roi; capacità chieste al dispositivo: $cap; argomenti di avvio in più: ${resto:-nessuno}"
+            { echo "ARGOMENTI=$resto"; echo "HML_CA=$ca"; echo "HML_COMP=$comp"; echo "HML_ROI=$roi"; echo "HML_CAP=$cap"; echo "HML_FINTA=$finta"; } >> "$GITHUB_ENV"
+            echo "si-ca: variabili CA_ tenute: $ca; traccia della composizione: $comp; analisi del crash: $roi; capacità chieste al dispositivo: $cap; risposte finte (solo prove): ${finta:-nessuna}; argomenti di avvio in più: ${resto:-nessuno}"
           fi
           df -h /work | tail -1
 
@@ -268,7 +268,8 @@ jobs:
             case "$METAL" in
               si-con-fix65) altro="--ambiente HML_METAL_SONDA=1" ;;
               si-ca) altro=--stderr-console; [ "$HML_COMP" != 1 ] || altro="$altro --ambiente HML_METAL_COMPOSIZIONE=1"
-                [ "$HML_CAP" != 1 ] || altro="$altro --ambiente HML_METAL_CAPACITA=1" ;;
+                [ "$HML_CAP" != 1 ] || altro="$altro --ambiente HML_METAL_CAPACITA=1"
+                [ -z "$HML_FINTA" ] || altro="$altro --ambiente HML_METAL_FINTA=$HML_FINTA" ;;
               si-compilatore-interno) altro="--ambiente HML_METAL_SONDA=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1" ;;
               si-servizio) altro="--ambiente HML_METAL_SONDA=1 --xpc-ambiente $XS/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib --xpc-ambiente $XS/Info.plist:HML_METAL_TRACCIA=1 --xpc-ambiente $XS/Info.plist:HML_XPC_INFOPLIST=1 --xpc-lanciatore $XS/MacOS/MTLCompilerService:/work/metal/HMLLanciatoreCompilatore" ;;
             esac
