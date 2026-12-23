@@ -57,18 +57,28 @@ CHIAMATE = {
                 r"CompositorMetal::new_compositor|CompositorMetal::composite|MetalCompositeLayers?\b|"
                 r"CGXGetDisplayDeviceSurface|CGXReleaseDisplayDeviceSurface|present_update|"
                 r"composite_windows_to_destination|CompositeLayersToDestination|layer_blit|CanCompositeWithMetal|"
-                r"WSSystem[A-Za-z]*Metal|GetCompositor",
+                r"WSSystem[A-Za-z]*Metal|GetCompositor|is_accelerated|set_acceleration_state|WSMetalCompositorEnabled|"
+                r"HaveMetalCompositorForAccelerator|CoreDisplay_UseIOPresentment|CompositorSW|wants_software_rendering|"
+                r"CGXDisplayDeviceHasAccelerator|initialize_accelerated_compositing|CoreDisplay_CopyCurrentState",
     "CoreDisplay": r"CGXGetDisplayDeviceSurface|CGXReleaseDisplayDeviceSurface|MPHWSync|IOPSAllocateBlitEngine|"
-                   r"IOFBBlitSurfaceCopy|IOPresentmentCreateForRegistryID|MTLCreateSystemDefaultDevice|MTLCopyAllDevices",
+                   r"IOFBBlitSurfaceCopy|IOPresentmentCreateForRegistryID|MTLCreateSystemDefaultDevice|MTLCopyAllDevices|"
+                   r"UseIOPresentment|EnableWSAA|get_acceleration_flags|CreateMetalDevice",
     "QuartzCore": r"SWContext::SWContext|new_sw_context|new_metal_context|MetalContext::MetalContext|"
                   r"CA::OGL::new_",
 }
 # funzioni raccontate per intero (se piccole) o attorno ai punti interessanti (se grandi)
 RACCONTA = {
-    "SkyLight": r"layer_blit_entry\(|layer_blit_byte|CGLayerKitFetch|WSGetCompositorMetal|"
-                r"CompositorMetal::new_compositor|CDDisplay::present_update|CGLayerKitCreate|CGLayerKitNew|"
-                r"layer_blit_[a-z]+\(|CanCompositeWithMetal|WSSystem[A-Za-z]*Metal|GetCompositor[A-Za-z]*$",
-    "CoreDisplay": r"CGXReleaseDisplayDeviceSurface|CGXGetDisplayDeviceSurface",
+    "SkyLight": r"layer_blit_entry\(|WSGetCompositorMetal|"
+                r"CDDisplay::present_update|CGLayerKitCreate|CGLayerKitNew|"
+                r"CanCompositeWithMetal|WSSystem[A-Za-z]*Metal|GetCompositor[A-Za-z]*$|CDDisplay::is_accelerated|"
+                r"CDDisplay::set_acceleration_state|initialize_accelerated_compositing|WSMetalCompositorEnabled|"
+                r"HaveMetalCompositorForAccelerator|CGXDisplayDeviceHasAccelerator|DumpWSCDIOPWSAA|"
+                r"SLSServerMightHaveAcceleration_block|CDDisplay::accelerator\(|debug_set_acceleration|"
+                r"CGXWindow::wants_software_rendering|device_composite_windows",
+    "CoreDisplay": r"UseIOPresentment|EnableWSAA|get_acceleration_flags|UpdateAcceleratorForMetal|"
+                   r"FindAcceleratorWithMTLDevice|CoreDisplay_CopyCurrentState|MPAcceleratorForDisplayDevice|"
+                   r"UpdateDisplayAccelerators|IsMetalProtectionEnabled|CGXAcceleratorForDisplayDevice|"
+                   r"CreateMetalDevice|InitializeMPPrivAccelerator|CGXSetOpenGLAcceleration|update_gl_acceleration",
     "QuartzCore": r"^CARender[A-Za-z]*(New|Create|Set|Update|Begin)|new_sw_context|new_metal_context",
 }
 # stringhe senza spazi che parlano di queste cose
@@ -168,7 +178,7 @@ class Immagine(roi.Campi):
         self.chiamate = {}     # funzione -> [(indirizzo, nome)]
         self.chiamanti = {}    # nome -> {funzione: [indirizzi]}
         self.presi = {}        # nome (codice) -> {funzione: [indirizzi]} (lea dell'indirizzo di una funzione)
-        self.usi_stringa = {}  # stringa -> {funzione}
+        self.usi_stringa = {}  # stringa -> {funzione: [indirizzi]}
         self.chiavi = []       # (funzione, indirizzo, chiamata, stringa vicina)
         self.selettori = {}    # funzione -> {selettore: n}
         nomi_dest = {}
@@ -193,7 +203,7 @@ class Immagine(roi.Campi):
                         continue
                     s = self.stringa_a(a)
                     if s is not None:
-                        self.usi_stringa.setdefault(s, set()).add(ini)
+                        self.usi_stringa.setdefault(s, {}).setdefault(ini, []).append(ia)
                         ultima_str = (s, ia)
                     continue
                 if op.startswith("rsi, ") and "rip" in op and mn == "mov":
@@ -328,7 +338,7 @@ class Immagine(roi.Campi):
                     riga += pezzo
                 print(riga)
             fatte += 1
-            if fatte >= 24:
+            if fatte >= 40:
                 print("  ... (altre funzioni non raccontate)")
                 break
 
@@ -405,7 +415,9 @@ def main():
             for f, a, nome in sky.punti(r"CanCompositeWithMetal|WSSystem[A-Za-z]*Metal|"
                                         r"layer_blit_entry|CGLayerKitFetch|WSGetCompositorMetal|"
                                         r"CompositorMetal::composite|MetalCompositeLayers\b|present_update|"
-                                        r"CGXGetDisplayDeviceSurface|CGXReleaseDisplayDeviceSurface|^CARender"):
+                                        r"CGXGetDisplayDeviceSurface|CGXReleaseDisplayDeviceSurface|"
+                                        r"WSGetCompositorForAccelerator|is_accelerated|set_acceleration_state|"
+                                        r"WSMetalCompositorEnabled|CoreDisplay_UseIOPresentment|CompositorSW::Composite"):
                 if (f, a) in visti or n >= 60:
                     continue
                 visti.add((f, a))
@@ -431,6 +443,27 @@ def main():
                 print(f"  {s}: " + "; ".join(sky.nome_funzione(f)[:60] for f in fs[:3]) + (" ..." if len(fs) > 3 else ""))
         except Exception as e:  # noqa: BLE001
             print(f"  SkyLight, punti: non riuscito: {type(e).__name__}: {e}")
+    # attorno alle stringhe delle scelte (preferenze di CoreDisplay e simili)
+    for corto, parole in (("CoreDisplay", r"(?i)^(useIOP|enableWSAA|-disable_ws_acceleration$|IOAccelerator$|AccelCaps$|"
+                                          r"IOAccelTypes$|disableIOP|forceIOP|SupportsIOPresentment$|WSAA$)"),
+                          ("SkyLight", r"(?i)^(BootToMetalCompositor|WSAA|useIOP|enableWSAA|ForceSoftware|"
+                                       r"Metal_|disable_ws)")):
+        a = analisi.get(corto)
+        if not a:
+            continue
+        try:
+            r = re.compile(parole)
+            scelte = sorted(x for x in a.usi_stringa if r.search(x))
+            print(f"== {corto}: stringhe delle scelte: {', '.join(scelte)[:250]}")
+            n = 0
+            for x in scelte:
+                for f, dove in sorted(a.usi_stringa[x].items()):
+                    for ia in dove[:3]:
+                        if n < 40:
+                            a.racconto_attorno(f, ia, f"stringa «{x}»", 0x80, 0x80)
+                            n += 1
+        except Exception as e:  # noqa: BLE001
+            print(f"  {corto}, stringhe: non riuscito: {type(e).__name__}: {e}")
     qc = analisi.get("QuartzCore")
     if qc:
         try:
