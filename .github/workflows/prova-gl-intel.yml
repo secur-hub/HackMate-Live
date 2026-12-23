@@ -286,16 +286,22 @@ jobs:
           grep -a "HMLGL\[" serial.log | grep -aE "renderer [0-9]+:|CGLQueryRendererInfo|CGLChoosePixelFormat|CGLCreateContext|schermo virtuale|GL_RENDERER|GL_VERSION|GL_VENDOR|FBO|UGUALE|DIVERSO|glFinish|fotogrammi|ERRORE|MANCA|passo \[|maschera" | sed 's/^.*HMLGL\[[0-9]* /HMLGL[/' | awk '!s[$0]++' | cut -c1-300 | head -160
           echo "== sonda: in tutto $(grep -ac 'HMLGLSONDA\[' serial.log) righe; per programma:"
           grep -ao "HMLGLSONDA\[[0-9]* [A-Za-z.]*" serial.log | awk '{print $2}' | sort | uniq -c
-          NOIA='activating connection|SCSession|connectToCoreServicesD|cfprefsd|kern\.os|kern\.iossupport|invalidated (after|because)|Connection returned listener|Re-initialization successful'
-          echo "== sonda nel programma (senza le righe di connessione XPC, senza doppioni)"
-          grep -a "HMLGLSONDA\[" serial.log | sed 's/^.*HMLGLSONDA\[[0-9]* \([A-Za-z.]*\)\] /\1: /' | grep -avE "$NOIA" | awk '!s[$0]++' | cut -c1-400 | head -500
+          echo "== sonda: servizi di launchd cercati (xpc, bootstrap_look_up), senza doppioni"
+          grep -a "HMLGLSONDA\[" serial.log | grep -aE "xpc_connection_create_mach_service|bootstrap_look_up|bootstrap look-up" | sed 's/^.*HMLGLSONDA\[[0-9]* [A-Za-z.]*\] +[0-9]* ms /HMLGLSONDA /' | awk '!s[$0]++' | cut -c1-300 | head -60
+          pid=$(grep -ao "HMLGL\[[0-9]* core-acc\]" serial.log | head -1 | grep -o "[0-9][0-9]*" | head -1)
+          echo "== sonda: il primo contesto core-acc nel tempo (processo ${pid:-?}, millisecondi dall'inizio del processo)"
+          [ -n "$pid" ] && grep -a "HMLGLSONDA\[$pid \|HMLGL\[$pid " serial.log | grep -avE "IORegistryEntryCreateCFProperty|sysctlbyname|IOServiceMatching|tccd|TCC" | sed 's/^.*\(HMLGL[A-Z]*\[\)/\1/' | cut -c1-300 | head -260
+          NOIA='activating connection|SCSession|connectToCoreServicesD|cfprefsd|kern\.os|kern\.iossupport|invalidated (after|because)|Connection returned listener|Re-initialization successful|IORegistryEntryCreateCFProperty|sysctlbyname|IOServiceMatching|tccd|TCC|IOConnectCall'
+          echo "== sonda nel programma, tutti i processi (senza IOKit, registro e TCC, senza doppioni)"
+          grep -a "HMLGLSONDA\[" serial.log | sed 's/^.*HMLGLSONDA\[[0-9]* \([A-Za-z.]*\)\] +[0-9]* ms /\1: /' | grep -avE "$NOIA" | awk '!s[$0]++' | cut -c1-400 | head -200
+          echo "== CVMS (compilatore OpenGL di sistema) nel registro"; grep -aiE "cvms|CVMServer" serial.log | grep -av "HMLGL" | awk '!s[$0]++' | cut -c1-250 | head -20
           echo "== sonda: aperture di IOKit (classe, tipo del client) per processo"
           grep -a "HMLGLSONDA\[" serial.log | grep -a "IOServiceOpen" | sed 's/^.*HMLGLSONDA\[\([0-9]*\) [A-Za-z.]*\] /\1 /' | cut -c1-200 | head -80
           echo "== messaggi dei framework nel programma (os_log sullo stderr)"
           grep -a -v "HMLGL\[" serial.log | grep -av "HMLGLSONDA" | grep -aE "HMLProvaGL|OpenGL|CGL|GLEngine|GFXShared|libGL|GLDriver|igdmd|CVMS|CoreVM|AppleMetalOpenGLRenderer" | awk '!s[$0]++' | cut -c1-300 | head -120
           echo "== kernel: OpenGL e contesti dell'acceleratore (IOGL, IOAccelGLContext, IGAccelGLContext)"
           grep -aiE "IOGL|GLContext|IOAccelGL|IGAccelGL|IOAccelContext|IGAccelContext|IOAccelSurface|IGAccelSurface|IOAccelShared|IGAccelShared|IOAccelDevice|IGAccelDevice" serial.log | grep -av "HMLGL" | awk '!s[$0]++' | cut -c1-300 | head -120
-          echo "== kernel: acceleratore Intel"; grep -aiE "IntelAccelerator|IGAccel|AppleIntelKBLGraphics|PlatformID|GPU hang|hang|IGPU|reset" serial.log | grep -av "HMLGL" | awk '!s[$0]++' | cut -c1-250 | head -50
+          echo "== kernel: acceleratore Intel"; grep -aiE "IntelAccelerator|IGAccel|AppleIntelKBLGraphics|PlatformID|GPU hang|GPU restart|IGPU|channel.*(hang|timeout)" serial.log | grep -av "HMLGL" | awk '!s[$0]++' | cut -c1-250 | head -50
           if [ "$METAL" != no ]; then
             echo "== Metal: dispositivo e pipeline (adattatore)"
             grep -a "HMLMetal\[" serial.log | grep -aE "dispositiv|compilazione|pipeline|FALLITO|NON riuscit|-> nil|MetalPluginName" | awk '!s[$0]++' | cut -c1-300 | head -30 || true
