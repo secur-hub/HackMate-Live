@@ -76,8 +76,8 @@ SCHEDE = (
         # MacBookPro14,1 non è ammesso da macOS 14 in poi: con questa opzione il kernel di Sequoia è partito su questo modello
         "revpatch_da": 14,
         "usb": {"controller": "XHC", "porte": _USB_5285, "totale": 16},
-        # Da accendere (provata: True) solo quando macOS sarà partito davvero con queste impostazioni.
-        "grafica": {"pannello": "SHP1479", "proprieta": _IGPU_5285, "argomenti": ("igfxonln=1",), "provata": False},
+        # Provata il 23/12/2026: con queste impostazioni l'installazione di Sequoia si apre su un 5285 vero.
+        "grafica": {"pannello": "SHP1479", "proprieta": _IGPU_5285, "argomenti": ("igfxonln=1",), "provata": True},
     },
 )
 

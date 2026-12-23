@@ -147,7 +147,7 @@ class Correzioni(Base):
         prima = impronte(self.oc)
         res = C.correggi_cartella(self.oc, DELL, SEQUOIA)
         self.assertEqual(res["errore"], "")
-        self.assertEqual(res["fatte"], ["itlwm", "tastiera", "touch", "menu", "modello", "usb"])
+        self.assertEqual(res["fatte"], ["itlwm", "tastiera", "touch", "menu", "modello", "usb", "grafica"])
         self.assertEqual(res["scheda"], "Dell Latitude 5285")
         self.assertTrue(res["annullabile"])
         cfg = self.leggi()
@@ -163,14 +163,13 @@ class Correzioni(Base):
             self.assertTrue((base / e["PlistPath"]).is_file(), e["BundlePath"])
             self.assertTrue(not e["ExecutablePath"] or (base / e["ExecutablePath"]).is_file(), e["BundlePath"])
         self.assertEqual(cfg["Misc"]["Boot"], {"PickerMode": "Builtin", "Timeout": 0})
-        self.assertEqual(cfg["NVRAM"]["Add"][C.BOOT_GUID]["boot-args"], "-v keepsyms=1 revpatch=sbvmm")
+        self.assertEqual(cfg["NVRAM"]["Add"][C.BOOT_GUID]["boot-args"], "-v keepsyms=1 revpatch=sbvmm igfxonln=1")
         self.assertIs(cfg["UEFI"]["Drivers"][0]["HideVerbose"], False)
         self.assertEqual([d["Enabled"] for d in cfg["UEFI"]["Drivers"]], [True, False])
         porte = C._info(self.oc / "Kexts/UTBMap.kext")["IOKitPersonalities"]["XHC"]["IOProviderMergeProperties"]["ports"]
         self.assertEqual(len(porte), 12)
         self.assertEqual(porte["SS03"], {"port": b"\x0f\0\0\0", "UsbConnector": 3})
-        # la grafica resta quella di HackMate finché non è provata su un computer vero
-        self.assertEqual(cfg["DeviceProperties"], self.cfg["DeviceProperties"])
+        self.assertEqual(cfg["DeviceProperties"]["Add"][C.IGPU]["AAPL,ig-platform-id"].hex(), "02002659")
         # una seconda volta non cambia nulla e l'elenco resta
         dopo = impronte(self.oc)
         self.assertEqual(C.correggi_cartella(self.oc, DELL, SEQUOIA)["fatte"], res["fatte"])
@@ -262,6 +261,8 @@ class Correzioni(Base):
     def test_grafica_spenta_finche_non_e_provata(self):
         s = C.SCHEDE[0]["grafica"]
         self.addCleanup(s.__setitem__, "provata", s["provata"])
+        s["provata"] = False
+        self.assertNotIn("grafica", C.prepara(self.oc, self.leggi(), DELL, SEQUOIA, "", self.tmp)[2])
         s["provata"] = True
         res = C.correggi_cartella(self.oc, dict(DELL, pannello="AUO1234"), SEQUOIA)
         self.assertNotIn("grafica", res["fatte"])                # stesso modello, schermo diverso
@@ -293,7 +294,7 @@ class EfiVera(unittest.TestCase):
         res = C.correggi_cartella(oc, DELL, SEQUOIA, "Rete di prova")
         print("CORREZIONI", res)
         self.assertEqual((res["errore"], res["mancate"]), ("", []))
-        self.assertEqual(res["fatte"], ["itlwm", "rete", "tastiera", "touch", "menu", "modello", "usb"])
+        self.assertEqual(res["fatte"], ["itlwm", "rete", "tastiera", "touch", "menu", "modello", "usb", "grafica"])
         self.assertTrue(C.ripristina_cartella(oc)[0])
         torna = impronte(oc)
         torna.pop(C.STATO)

@@ -229,8 +229,8 @@ defects by itself, only if they are really there:
   set for the macOS installation. Networks with a password are not saved.
 
 If it recognises your computer it adds what that model needs. For now it
-knows one, the **Dell Latitude 5285**: USB ports and a Mac model accepted by
-Sequoia.
+knows one, the **Dell Latitude 5285**: graphics and screen, USB ports and a
+Mac model accepted by Sequoia.
 
 The final screen lists what was fixed. The guide first saves a copy,
 `EFI/OC/config.plist.prima-delle-correzioni` (and the replaced drivers in

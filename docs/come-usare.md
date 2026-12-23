@@ -229,8 +229,8 @@ difetti già noti, solo se ci sono davvero:
   per l'installazione di macOS. Le reti con password non vengono salvate.
 
 Se riconosce il tuo computer aggiunge ciò che serve a quel modello. Per ora
-ne conosce uno, il **Dell Latitude 5285**: porte USB e modello di Mac
-accettato da Sequoia.
+ne conosce uno, il **Dell Latitude 5285**: grafica e schermo, porte USB e
+modello di Mac accettato da Sequoia.
 
 La schermata finale elenca ciò che è stato corretto. Prima la guida salva una
 copia, `EFI/OC/config.plist.prima-delle-correzioni` (e i driver sostituiti in

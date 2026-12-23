@@ -151,10 +151,10 @@ HackMate-Live starts HackMate; it does not replace it.
   folder, with a `README.txt`. HackMate does not use them by itself: if the
   guide's final check reports one is missing, it tells you which zip to copy
   by hand.
-- **Automatic fixes**: tried on an EFI prepared by HackMate, not yet with
-  macOS installed. Wi-Fi, keyboard, touch and USB ports of the Dell Latitude
-  5285 have not been seen working in macOS yet, and the settings for its
-  graphics stay off until they are.
+- **Automatic fixes**: tried on an EFI prepared by HackMate. On the Dell
+  Latitude 5285, with the same settings put in by hand, the Sequoia installer
+  opens; an installed macOS, Wi-Fi, keyboard, touch, USB ports and graphics
+  acceleration are still to be verified.
 - **Screens that are not always linear**: HackMate's stick list does not
   refresh by itself (that is why the guide makes you choose the stick
   *beforehand*), and the final confirmation requires typing a phrase

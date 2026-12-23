@@ -461,8 +461,8 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
 - **Correzioni automatiche della chiavetta** (sessione C, 23/12, chieste dal proprietario): `hmlcorrezioni.py`, chiamato dalla
   schermata finale dopo HackMate. Per tutti: `itlwm` vero al posto di AirportItlwm Big Sur (HackMate cerca `itlwm_` e trova
   prima `AirportItlwm_`), componenti interni di VoodooPS2Controller e VoodooI2C, menu di testo, rete aperta in itlwm.
-  - `SCHEDE`: computer riconosciuti. Latitude 5285: mappa USB, `revpatch=sbvmm`, attesa del menu 0. **La grafica del gemello c'è
-    ma è spenta (`provata: False`)**: si accende quando macOS sarà partito così sul Dell vero.
+  - `SCHEDE`: computer riconosciuti. Latitude 5285: mappa USB, `revpatch=sbvmm`, attesa del menu 0. **Grafica del
+    gemello accesa**: il 23/12 sera, con quelle impostazioni, il Dell vero ha aperto l'installazione di Sequoia (foto).
   - Copia di riserva e «Togli le correzioni»; `hml.nofix` le spegne. itlwm 2.3.0 è nella ISO (`scripts/scorta-itlwm.py`).
   - Prove: `prova-correzioni` 51407128834 (EFI vera di HackMate, ocvalidate da 4 errori a nessuno; la 51406880230 ne lasciava
     1), `build-iso` 51407332360 (586 test, 17 saltati, ISO costruita). **Mai provate con macOS su un PC vero.**
