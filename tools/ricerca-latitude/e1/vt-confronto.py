@@ -56,10 +56,8 @@ def carica(path):
                 x = leggi(a)
                 if x is None:
                     break
-                if x == 0:
-                    if not slot or a + 8 >= fine:
-                        break
-                    slot.append("0"); a += 8; continue
+                if x == 0:          # fine della vtable (dopo vengono l'intestazione della successiva o altri dati)
+                    break
                 s = per_ind.get(x)
                 slot.append(s[0] if s else "?%#x" % x)
                 a += 8
