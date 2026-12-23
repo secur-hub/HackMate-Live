@@ -423,6 +423,70 @@ elenco, famiglie (per numero PCI), librerie, simboli e conflitti. Workflow `prov
   con tabelle inventate porterebbe un passo più in là (tabella della memoria, poi `firmwareinfo`, oggetti dello schermo,
   PowerPlay di SMU 11), ma il lavoro vero lo dice solo un VBIOS vero.
 
+**Seguito (A14, 23/12): `TTL::initialize` dell'acceleratore, PSP del simulatore, tabelle della ROM.**
+- **Che cos'è il TTL** (`amd-funzioni.py` con i filtri nuovi `nomi:` e `testo:`, run `51286515956`, `51288132912`,
+  `51289667102`, `51290921589` di `prova-amd-kc`, solo nomi e numeri): l'acceleratore
+  (`AMDRadeonX6000_AMDRTHardware::initializeTtl`) chiama nella `X6000HWLibs` `AmdTtlServices::initialize(...)` (legge gli
+  argomenti di avvio: «normal»/«safe», da qui «Boot mode Normal»), poi `createPciDeviceCache` e `AmdTtlServices::initialize()`:
+  servizi del sistema (COS, memoria GMM, interruzioni ICM, PRM), poi `_ttl_initialize` = `_ttlIsSupportedDevice`,
+  `_ttl_sw_init` (per ogni blocco del chip le sue informazioni di «discovery», poi `IpiSwInit`, `TlsSwInit`) e
+  `_ttl_hw_init` (`TlsHwInit`: avvio blocco per blocco, prima la **PSP**). `ttlStatusToIoReturn` trasforma qualunque errore
+  in 0xe00002bc (`kIOReturnError`): il numero non dice quale passo. **I firmware stanno dentro la HWLibs**
+  (`_psp_sos_bin_navi21`, `_psp_sys_drv_bin_navi21`, `_psp_key_database_bin_navi21`, `_psp_tos_spl_bin_navi21`, messi in un
+  `AMDFirmwareDirectory` da `populateFirmwareDirectory`): non serve nessun file in più.
+- **Cosa aspetta dalla PSP** (MP0 11.0; numeri di registro come li passa la HWLibs a `psp_cgs_read/write_register`, uguali
+  ad amdgpu `psp_v11_0`; C2PMSG_n = registro 0x40 + n, byte 0x58000 + 4 × registro):
+  `psp_bootloader_is_sos_running_11_0` legge **C2PMSG_81 (0x91, byte 0x58244)**: se non è 0 il sistema sicuro (sOS) è già
+  partito e i passi del bootloader si saltano; altrimenti `psp_hardware_initialization` carica in ordine chiave (keydb,
+  comando 0x80000), sysdrv (0x10000), SPL (0x10000000) e sOS (0x20000): per ognuno aspetta (fino a 5000) il bit 31 di
+  **C2PMSG_35 (0x63, byte 0x5818C)**, scrive l'indirizzo in C2PMSG_36 (0x64) e il comando in C2PMSG_35, poi per il sOS
+  aspetta C2PMSG_81; legge anche C2PMSG_58/59 (0x7a/0x7b) e C2PMSG_100 (0xa4). Poi l'**anello** (`psp_ring_create_11_0`):
+  indirizzo e grandezza in C2PMSG_69/70/71 (0x85-0x87), comando in C2PMSG_64 (0x80), attesa del bit 31 di C2PMSG_64; poi
+  i comandi veri (TMR, firmware degli altri blocchi, ASD, DTM, ...) passano dall'anello: puntatore in C2PMSG_67 e risposta
+  scritta dalla PSP **in memoria** (frame da 64 byte, «fence» e stato nel buffer del comando).
+- **Difetto del simulatore trovato e corretto:** `hml-amd.c` rispondeva «pronto» a 0x5810C/0x58180/0x581C4, cioè 0x80
+  byte prima dei registri veri. Nelle prove di A8 il driver leggeva C2PMSG_35 = 0 e C2PMSG_81 = 0 (bootloader non pronto,
+  sOS fermo) e si fermava subito, senza nessuna scrittura (29 accessi in tutto). Ora C2PMSG_35 = 0x80000000, C2PMSG_64 =
+  0x80000000 (stato 0) e C2PMSG_81 = 1 stanno ai byte 0x5818C, 0x58200 e 0x58244, e `hml-amd` scrive nel `qemu.log` ogni
+  comando della PSP («hml-amd: PSP ...»: C2PMSG_35, C2PMSG_64, C2PMSG_67 con indirizzo e grandezza dell'anello).
+- **Basta rispondere qualcosa?** Per il bootloader e la creazione dell'anello sì (registri fissi, fatto). Per i comandi
+  dell'anello no: servirebbe una piccola PSP in `hml-amd` che legga i frame dalla memoria (DMA), scriva la «fence» e lo
+  stato 0 nel buffer del comando. Fattibile, ma ogni comando (TMR, caricamento dei firmware di SMU, RLC, SDMA, MEC...) poi
+  chiede ai blocchi veri di partire: da lì serve un VBIOS e una scheda veri.
+- **ROM con tabelle inventate** (`crea-rom.py`, ora predefinito; `--senza-tabelle` per la ROM di A8): `firmwareinfo` v3.3
+  (voce 4), `umc_info` v3.3 (voce 24, `vram_type` 0x70 = GDDR6) e `vram_info` v2.5 (voce 28, un modulo, GDDR6, 16 GB, 16
+  canali da 16 bit; il tipo è scritto sia al byte 13 del modulo, posto del v11, sia al 29, posto di v9/v10), forme di
+  `atomfirmware.h` di amdgpu (MIT), nessun byte di un VBIOS vero. Nel Framebuffer `getVideoMemoryType` restituisce solo un
+  campo già letto e `translateMemoryType` confronta con 4 (cinque tipi): chi legge la tabella non si vede per nomi.
+- **Prova** (`prova-amd-avvio`, `navi21`, `scheda=73bf-rom` con PSP corretta e tabelle, `ponti=si-nativo`, finta dietro la
+  porta 00:08.0, run `51292466080`, macchina AMD, 14 minuti; login come il controllo, nessun panic):
+  - **dietro la porta PCIe tutto parte come sul bus 0** (§ 3.3c): IOPCIFamily trova 3:0:0 «has root port 0:8:0», Wrangler,
+    `HWServicesNavi`, `X6000HWLibs`, `ControllerNavi21` e acceleratore come nelle prove di A8. Da guardare: il BAR0 da 256 MB
+    (prefetchable, a 32 bit) dietro la porta **non viene assegnato** da IOPCIFamily («!ok allocated»; gli altri BAR sì), e
+    i driver partono lo stesso; sui PC veri con «Above 4G decoding»/«Resizable BAR» accesi il firmware mette il BAR0 sopra
+    4 GB e Anathema avvia con `npci=0x3000` (niente finestre a 64 bit): consiglio prudente per l'amico, **spegnere Above 4G
+    e Resizable BAR (SAM)** nella prima prova (ipotesi, non provata);
+  - **controller:** con le tabelle nuove il parser di Apple dice di più: `AmdAtomFwServices` vuole **le stringhe del BIOS**
+    (`initializeBiosStrings`, num_strings 0), la tabella di comando **`asic_init`** (`m_asicInit` nullo) e, nei dati, prima di
+    tutto **`dce_info`** (voce 27: `AmdAtomDcInfo::createDcInfo` con tableOffset 0); senza `m_dcInfo` non legge nemmeno
+    `firmwareinfo` (`getFirmwareInfo`) e la directory della PSP (`getPspFirmwareInfo`, `m_pspDirectory`). Quindi lo stesso
+    «Invalid Memory Type from VBIOS: 0»: il tipo di memoria non arriva da `vram_info` finché il parser non è completo;
+  - **acceleratore:** stessi 29 accessi di A8, ora con C2PMSG_35 = 0x80000000 e C2PMSG_81 = 1 letti giusti, e ancora nessuna
+    scrittura né comando alla PSP; stesso «TTL::initialize() Failed! Error code: 0xe00002bc», poi «SWIP_Error_msgs is null».
+    Il TTL non arriva alla PSP: si ferma prima (molto probabilmente perché i servizi del controller e il VBIOS non ci sono,
+    il TTL li chiede con `cosGetVbiosRomImage`, che cerca `ATY,bin_image`); i registri letti sono un riepilogo di stato.
+- **Prossimo passo, in ordine:** (1) il **VBIOS vero** della RX 6800 XT dell'amico (vedi sotto) con `vbios=`: risponde a
+  tutto il parser in un colpo; (2) senza, in `crea-rom.py`: stringhe del BIOS, una tabella `asic_init` minima e `dce_info`
+  v4.x (poi `displayobjectinfo`, directory della PSP), un passo per run; (3) per il TTL, solo dopo il controller: una
+  piccola PSP in `hml-amd` che esegua i frame dell'anello (fence e stato 0).
+- **Come prendere il VBIOS dalla live (solo per il proprietario, mai nel repository, solo cifrato con `CHIAVE_PERSONALE`
+  come le copie personali):** da root, con la scheda nel PC e la live avviata, `B=0000:03:00.0` (il numero da `lspci -nn
+  | grep 1002:73bf`), `echo 1 > /sys/bus/pci/devices/$B/rom; cat /sys/bus/pci/devices/$B/rom > /tmp/vbios.rom; echo 0 >
+  /sys/bus/pci/devices/$B/rom`; deve iniziare con 55 AA e contenere « 761295520» e «ATOM». Poi si cifra subito (come gli
+  artifact `PERSONALE-cifrato-*`) e il file in chiaro si cancella. Se la lettura dà errore (succede con la scheda che fa
+  da schermo principale), si avvia la live con lo schermo su un'altra uscita o si usa il VBIOS letto da `amdgpu` in
+  `/sys/kernel/debug/dri/*/amdgpu_vbios`. Non si chiede in chat.
+
 ### 3.3c Dispositivi dietro le porte PCIe (nota generale, vale per tutti i PC; E8 e A14, 23/12)
 
 **Conclusione (certa per la macchina virtuale, molto probabile per i PC veri): non è un limite di Anathema.** Il «solo bus 0»
@@ -441,7 +505,10 @@ visto da A8 in QEMU è una differenza tra QEMU e l'hardware vero.
   linkCaps 0x300604`; i quattro `pci-bridge` e i loro `IOPCI2PCIBridge` nascono, dietro nessun dispositivo.
 - **Con `-global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off`** (hot-plug nativo) il bit è acceso (`linkStatus
   0x2011`) e macOS 27 pubblica e usa i dispositivi dietro le porte: E8 (run `51282694679`) monta la radice da un xHCI a
-  1:0:0; A14 (`ponti=si-nativo`, run `51292466080`) per la finta Navi 21 dietro una porta: vedi § 3.3b «Seguito (A14)».
+  1:0:0; A14 (`ponti=si-nativo`, run `51292466080`): tutte e quattro le porte `linkStatus 0x2011` e la finta Navi 21 dietro
+  la porta 00:08.0 (bus 3) parte come sul bus 0 (Wrangler, HWServices, HWLibs, controller, acceleratore; § 3.3b «Seguito
+  (A14)»). Il ponte a valle dello switch x3130 (`104c:8233`) ha il bit acceso, quello a monte (`104c:8232`) no, ma non
+  dichiara di saperlo riportare e IOPCIFamily scende lo stesso.
   **Per le prove in QEMU con dispositivi dietro porte PCIe va messo sempre quel `-global`.**
 - **PC veri:** le porte PCIe Intel e AMD accendono il bit quando il collegamento è su (i Mac Intel vedono così tutto quello
   che hanno dietro le porte). Prove dagli autori di Anathema (`PROGRESS.md`, `docs/hardware.md`): un Ryzen 5 5500 su
@@ -1120,9 +1187,12 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
       personali) passato a `hml-amd` con `vbios=`: dice se con un VBIOS vero il controller crea i suoi servizi e fin dove
       arriva nei registri (PSP, SMU, memoria); (b) in alternativa, `crea-rom.py` con tabelle minime inventate (`vram_info` con
       GDDR6, `firmwareinfo`, `displayobjectinfo` vuota), un passo alla volta; (c) per l'acceleratore: con `amd-funzioni.py`
-      guardare `TTL::initialize` nella `X6000HWLibs` (quali registri della PSP e del firmware aspetta); (d) per i PC veri: con la
-      scheda in uno slot PCIe dietro un ponte, verificare che `AnathemaPCIRoot` la pubblichi (in QEMU no: da guardare con B o
-      con gli autori di Anathema);
+      guardare `TTL::initialize` nella `X6000HWLibs` (quali registri della PSP e del firmware aspetta); (d) ponti PCIe: **fatto (E8, A14, § 3.3c)**, in QEMU era
+      il bit «link attivo» delle porte di QEMU con l'hot-plug ACPI, non Anathema; con `ponti=si-nativo` la finta dietro una
+      porta parte come sul bus 0. **Fatto da A14 (§ 3.3b «Seguito (A14)»):** (c) il TTL, registri della PSP corretti in
+      `hml-amd` (erano 0x80 byte fuori posto), il TTL si ferma prima della PSP; (b) primo passo, tabelle `firmwareinfo`,
+      `umc_info`, `vram_info`: il parser di Apple vuole prima stringhe del BIOS, `asic_init` e `dce_info`. Resta (a), il
+      VBIOS vero (come prenderlo dalla live: § 3.3b);
    2. **difetto di xmark nel caricatore** (§ 3.3b): proposta per B o per gli autori, non urgente con una sola HWLibs;
    3. **schede non prese da Tahoe:** RX 6650 XT (73EF), RX 580 2048SP (6FDF), RX 550 Lexa (699F) vorrebbero un cambio di
       identità come quello di `HMLGraficaIntel` per la HD 530 (le device-properties EFI in 27 non arrivano); RX 6700/6700 XT
@@ -1159,7 +1229,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 23/12 06:25 | A11 (agente di A) | **Inventario dello spazio utente grafico e video Intel di Tahoe 26.7.3 per macOS 27: fatto** (§ 3.3, «Spazio utente grafico e video Intel»). Solo 4 pezzi stanno nella cache x86_64h (driver GL e Metal, KBL e ICL: taglio con hao, tutti ricostruibili); tutto il resto è su disco già **x86_64** (VADriver, VAME, libigdmd, libigc, libISAProfilerDyn), tranne il plugin del compilatore (x86_64h, già corretto). Tutte le dipendenze sono nella cache x86_64 di macOS 27 con 0 simboli mancanti; nessun'altra libreria x86_64h nella catena. Proposta: prima il video (solo copia dei pacchetti), poi OpenGL (taglio come Metal, o `AppleMetalOpenGLRenderer`), programma di prova con `dlopen`, CGL e VideoToolbox. File: `tools/ricerca-igpu/inventario-intel.py`, `.github/workflows/prova-inventario-intel.yml` | **finito**; run `51257669773`, `51262873841`, `51267731823`, tutte riuscite |
 | 23/12 07:00 | A12 (agente di A) | **Video Intel su macOS 27 (passo 1 della proposta di A11):** decodifica e codifica hardware nel simulatore NUC8 (cfl, AMD). Copia di `AppleIntelKBLGraphicsVADriver` e `AppleIntelCFLGraphicsVAME` di Tahoe 26.7.3, programma di prova x86_64 con VideoToolbox lanciato da launchd. File nuovi solo miei: `tools/ricerca-igpu/video-pezzi.sh`, `tools/ricerca-igpu/HMLProvaVideo/`, `.github/workflows/prova-video-intel.yml` | in corso: `51272758272` (`video=no`, controllo; rilancio di `51272739271`), `51272803035` (`video=si`; rilancio di `51272752117` e `51272783478`), da `main` `87f9c74`, riuscite; con la sonda (`a9541a3`): `51282611030` (`video=si`, AMD, panic del framebuffer), `51282745721` (`video=si`, `processore=intel`; rilancio di `51282656835`); con i servizi XPC (`0f3e9c1`): `51292476058` in corso. Esiti in § 3.3 |
 | 23/12 08:00 | A13 (agente di A) | **Metal `si`, seguito di A10:** (1) quale variabile `CA_*` di fix65 evita il crash di WindowServer in `prepare_layers_roi` (un modo per tenerne una sola) e perché il puntatore è nullo; (2) da dove viene il lavoro dei motori nella composizione (client `IntelAccelerator` tipo 2 e 4 per selettore nel tempo, metodi di invio Objective-C): WindowServer compone con Metal?; (3) facoltativo: più CPU con l'input `argomenti`. Tiene `HMLMetalAdattatore/`, `metal-pezzi.sh`, `metal-installa.py`, il passo Metal di `prova-igpu-macos.yml` | in corso; ramo di prova `prova/a13` (lavoro + motore 3D di D, non va in `main`). Run `metal=si-ca`, `traccia=gt`, AMD: `51284053822` (`hml_ca=DIRTY_REGIONS hml_roi=1`), `51284073957` (`hml_ca=OCCLUSION_CULLING`) (le prime `51278867348` annullata e `51278855242` fermate da un errore del passo Metal senza `hml_comp`, corretto), `51278869926` (`hml_ca=tutte hml_comp=1`), `51278885737` (`hml_ca=nessuna hml_comp=1`), `51289527133` (`hml_ca=tutte hml_comp=1`, con la console riaperta), `51290726704` (`hml_ca=DIRTY_REGIONS hml_comp=1`) |
-| 23/12 09:00 | A14 (agente di A) | **Ponti PCIe in Anathema e AMD (seguito di A8):** (1) perché in QEMU q35 un dispositivo dietro `pcie-root-port` non arriva a macOS 27 (`AnathemaPCIRoot` pubblica solo il bus 0): limite della macchina virtuale o del codice, e cosa succede sui PC veri (schede video, NVMe, Wi-Fi dietro root port); lettura di Anathema beta1 (`9a5310c`, sola lettura) ed eventuale prova; (2) `TTL::initialize` nella `X6000HWLibs` (registri PSP/MP0 attesi), eventuale risposta in `hml-amd.c`; (3) se resta tempo, tabelle minime in `crea-rom.py`. Tiene `tools/ricerca-amd/**`, `tools/simulatore-amd/**`, `prova-amd-*.yml` | in corso |
+| 23/12 09:00 | A14 (agente di A) | **Ponti PCIe in Anathema e AMD (seguito di A8): fatto.** (1) Ponti PCIe (§ 3.3c, con E8): non è un limite di Anathema; in QEMU le `pcie-root-port` con l'hot-plug ACPI lasciano spento «link attivo» e IOPCIFamily non scende (`nolink`, anche con `hotplug=off`); con `-global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off` la finta Navi 21 dietro una porta parte come sul bus 0; sui PC veri atteso funzionante (Ryzen degli autori). Opzione `ponti=no|si|si-nativo` in `prova-amd-avvio`. (2) TTL (§ 3.3b «Seguito (A14)»): catena `initializeTtl` → `AmdTtlServices::initialize` → `_ttl_initialize` → PSP 11.0 (registri e comandi elencati); in `hml-amd.c` i registri della PSP erano 0x80 byte fuori posto, corretti; il TTL si ferma comunque prima della PSP. (3) `crea-rom.py` con `firmwareinfo`, `umc_info`, `vram_info` GDDR6: il parser di Apple vuole prima stringhe del BIOS, `asic_init` e `dce_info`. Come prendere il VBIOS dalla live: § 3.3b. `amd-funzioni.py` con filtri `nomi:` e `testo:` | **finito**; run `prova-amd-avvio` `51286091007` (`ponti=si`), `51292466080` (`ponti=si-nativo`); `prova-amd-kc` `51286515956`, `51288132912`, `51289667102`, `51290921589`; tutte riuscite |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
 | 23/12 | E (sessione nuova, chiesta dal proprietario) | **Latitude 5285, tutto tranne la grafica:** Wi-Fi Intel 8265 e Bluetooth, adattatori Ethernet USB-C, audio ALC3253, touchscreen e touchpad I2C, tastiera staccabile, batteria e sensori ACPI, luminosità/tasti, sospensione, lettore SD, fotocamera, porte USB-C/Thunderbolt. Con più agenti in parallelo. Tiene `tools/ricerca-latitude/**` e i suoi `prova-latitude-*.yml`. **Non tocca** la grafica e `tools/simulatore-igpu/**` (D), i file Metal e AMD (A), patch e `ANATHEMA_REV` (B) | agenti E1-E8 lanciati (righe sotto); riepilogo in § 4 (Dell) quando finiscono |
