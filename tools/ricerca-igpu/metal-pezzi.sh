@@ -38,6 +38,13 @@ fi
 C=$R/tahoe/cryptex-x86/System/Library/dyld
 ARCH=x86_64h; [ -f "$C/dyld_shared_cache_x86_64h" ] || ARCH=x86_64
 
+# solo nomi: quali driver grafici Intel ha Tahoe (pacchetti e driver Metal nella cache). La HD 530 (skl) usa gli stessi
+# pezzi KBL della 655: HMLGraficaIntel la presenta come 5912 e il kernel le dà AppleIntelKBLGraphics, che chiede il
+# driver Metal KBL (MetalPluginName)
+log "Tahoe: driver grafici Intel"
+echo "  pacchetti: $(cd "$R/tahoe/system/System/Library/Extensions" && ls -d AppleIntel*Graphics*.bundle 2>/dev/null | sed 's/\.bundle$//' | tr '\n' ' ')"
+echo "  driver Metal nella cache: $(LC_ALL=C grep -aoh 'Extensions/AppleIntel[A-Za-z]*MTLDriver\.bundle' "$C/dyld_shared_cache_$ARCH" 2>/dev/null | sort -u | sed 's,.*/,,; s/\.bundle$//' | tr '\n' ' ')"
+
 log "cache-dylib di hao ($HAO_REV)"
 if [ ! -f "$R/hao/release/host-tools/cache-dylib/cache_dylib.py" ]; then
 	rm -rf "$R/hao"; git init -q "$R/hao"
