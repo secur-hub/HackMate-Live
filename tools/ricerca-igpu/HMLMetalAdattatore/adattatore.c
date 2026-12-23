@@ -31,10 +31,12 @@ extern int pthread_create(void *, const void *, void *(*)(void *), void *);
 
 /* Sulla console (finisce nel registro seriale della prova), altrimenti sullo stderr. */
 static int fd_console = -1;
+static int traccia;
 static void scrivi(const char *a, const char *b, const char *c)
 {
 	if (fd_console < 0) {
-		fd_console = open("/dev/console", 1 | 0x20000); /* O_WRONLY | O_NOCTTY */
+		/* con la traccia anche O_NONBLOCK: meglio perdere una riga che fermare WindowServer su una console piena */
+		fd_console = open("/dev/console", 1 | 0x20000 | (traccia ? 4 : 0)); /* O_WRONLY | O_NOCTTY */
 		if (fd_console < 0) fd_console = 2;
 	}
 	char riga[512];
@@ -315,7 +317,6 @@ static void byte_esa(const char *cosa, const void *p, size_t n)
 }
 
 /* traccia leggera per tutta la vita del processo (HML_METAL_TRACCIA): definita più sotto */
-static int traccia;
 static void tr_apertura(unsigned int servizio, unsigned int tipo, unsigned int conn, kern_return_t kr);
 static int tr_entra(unsigned int conn, unsigned int sel, int async);
 static void tr_esce(int k, unsigned int sel, kern_return_t kr);
@@ -653,7 +654,9 @@ static int my_os_variant_allows_internal_security_policies(const char *sub)
  *  - le chiamate IOConnectCall*Method contate per client (classe e tipo) e selettore, ogni 30 s le nuove;
  *    ogni 10 s le chiamate ancora in corso (un thread fermo nel kernel);
  *  - IOConnectMapMemory64 e IOConnectSetNotificationPort (le prime righe);
- *  - i command buffer di Metal: commit, programmati, finiti, in attesa, waitUntil*, eventi; ogni 10 s una riga.
+ *  - i command buffer di Metal: commit (e gli altri commit... senza argomenti), programmati, finiti, in attesa,
+ *    waitUntil*, eventi; ogni 10 s una riga; i nomi dei metodi di commit/submit/attesa delle classi di Metal;
+ *  - a 45, 150, 300, 600 e 1200 s le pile di tutti i thread (dove WindowServer aspetta).
  * Nessuna creazione di dispositivi a mano. */
 extern Class class_getSuperclass(Class);
 extern const char *class_getName(Class);
@@ -704,7 +707,7 @@ static void sblocca(volatile int *c) { __atomic_store_n(c, 0, __ATOMIC_RELEASE);
 
 /* tipi di client: classe del servizio + tipo */
 #define TIPI 24
-#define NSEL 64
+#define NSEL 256
 static struct {
 	char classe[48];
 	unsigned tipo, aperti, chiusi;
@@ -934,8 +937,14 @@ static void cb_programmato(id cb)
 static void (^blocco_finito)(id) = ^(id cb) { cb_finito(cb); };
 static void (^blocco_programmato)(id) = ^(id cb) { cb_programmato(cb); };
 
+static unsigned cb_gia;
 static void cb_prima_del_commit(id self)
 {
+	/* i gestori vanno aggiunti prima del commit: se il buffer è già mandato (stato >= 2) non si tocca */
+	if (((msgul)objc_msgSend)(self, sel_registerName("status")) >= 2) {
+		__atomic_fetch_add(&cb_gia, 1, __ATOMIC_RELAXED);
+		return;
+	}
 	unsigned n = __atomic_add_fetch(&cb_mandati, 1, __ATOMIC_RELAXED);
 	((void (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("addScheduledHandler:"), (id)(void *)blocco_programmato);
 	((void (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("addCompletedHandler:"), (id)(void *)blocco_finito);
@@ -1004,11 +1013,15 @@ static int nostra(IMP imp)
 	return 0;
 }
 static volatile int chiave_aggancio;
+static void elenca_classi(void);
 /* solo dal thread della traccia, mai dentro la callback di dyld (che tiene il suo lock) */
 static void aggancia_metal(void)
 {
 	static int fatti;
-	if (!traccia || fatti == M_N * LIV)
+	if (!traccia)
+		return;
+	elenca_classi();
+	if (fatti == M_N * LIV)
 		return;
 	blocca(&chiave_aggancio);
 	for (int i = 0; i < LIV; i++) {
@@ -1045,11 +1058,218 @@ static void aggancia_metal(void)
 	sblocca(&chiave_aggancio);
 }
 
+/* altri metodi «commit...» senza argomenti dei command buffer (per esempio commitAndWaitUntilSubmitted): avvolti con
+   un posto ciascuno, contati, e con gli stessi gestori di «mandato» e «finito» se sono la chiamata più esterna */
+extern void free(void *);
+extern void **class_copyMethodList(Class, unsigned int *);
+extern SEL method_getName(void *);
+extern const char *method_getTypeEncoding(void *);
+#define GS 12
+static IMP gs_orig[GS];
+static const char *gs_nome[GS];
+static const char *gs_classe[GS];
+static unsigned gs_conta[GS];
+static int gs_n;
+#define GEN(k) \
+	static uint64_t gen_##k(id self, SEL s) \
+	{ \
+		__atomic_fetch_add(&gs_conta[k], 1, __ATOMIC_RELAXED); \
+		int e = entra_ogg(self, M_COMMIT); \
+		if (e) cb_prima_del_commit(self); \
+		uint64_t r = ((uint64_t (*)(id, SEL))gs_orig[k])(self, s); \
+		if (e) esci_ogg(self, M_COMMIT); \
+		return r; \
+	}
+GEN(0) GEN(1) GEN(2) GEN(3) GEN(4) GEN(5) GEN(6) GEN(7) GEN(8) GEN(9) GEN(10) GEN(11)
+static const IMP GEN_IMP[GS] = {(IMP)gen_0, (IMP)gen_1, (IMP)gen_2, (IMP)gen_3, (IMP)gen_4, (IMP)gen_5,
+				(IMP)gen_6, (IMP)gen_7, (IMP)gen_8, (IMP)gen_9, (IMP)gen_10, (IMP)gen_11};
+static int interessante(const char *n)
+{
+	return strstr(n, "ommit") || strstr(n, "ubmit") || strstr(n, "nqueue") || strstr(n, "omplet") || strstr(n, "chedul") ||
+	       strstr(n, "tamp") || strstr(n, "ait");
+}
+/* nomi dei metodi propri della classe che parlano di commit, submit, attese, stamp (solo nomi); se avvolgi, avvolge
+   i commit... senza argomenti che non sono già avvolti */
+static void elenca_metodi(Class c, int avvolgi)
+{
+	unsigned n = 0;
+	void **ml = class_copyMethodList(c, &n);
+	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, "metodi di ");
+	ag(&l, class_getName(c));
+	ag(&l, ":");
+	for (unsigned i = 0; ml && i < n; i++) {
+		const char *nome = sel_getName(method_getName(ml[i]));
+		if (!nome || !interessante(nome))
+			continue;
+		if (l.n + strlen(nome) > sizeof l.b - 8) { manda(&l); ag(&l, "  ..."); }
+		ag(&l, " ");
+		ag(&l, nome);
+		if (!avvolgi || nome[0] != 'c' || !strstr(nome, "commit") || strstr(nome, ":") || nome_uguale(nome, "commit"))
+			continue;
+		const char *t = method_getTypeEncoding(ml[i]);
+		IMP imp = method_getImplementation(ml[i]);
+		/* solo ritorno semplice e nessun argomento: «v16@0:8», «B16@0:8», «c16@0:8», «Q16@0:8», «@16@0:8» */
+		if (!t || !strstr(t, "16@0:8") || t[strlen(t) - 1] != '8' || !(t[0] == 'v' || t[0] == 'B' || t[0] == 'c' ||
+		    t[0] == 'Q' || t[0] == 'q' || t[0] == 'i' || t[0] == 'I' || t[0] == '@'))
+			continue;
+		if (gs_n >= GS)
+			continue;
+		int k = gs_n++;
+		gs_orig[k] = imp;
+		gs_nome[k] = nome;
+		gs_classe[k] = class_getName(c);
+		method_setImplementation(ml[i], GEN_IMP[k]);
+		ag(&l, "(avvolto)");
+	}
+	manda(&l);
+	if (ml)
+		free(ml);
+}
+static const char *const CLASSI_CODA[3] = {"MTLIGAccelCommandQueue", "MTLIOAccelCommandQueue", "_MTLCommandQueue"};
+static void elenca_classi(void)
+{
+	static int visto_cb[LIV], visto_coda[3];
+	for (int i = 0; i < LIV; i++) {
+		Class c = visto_cb[i] ? 0 : objc_getClass(CLASSI_CB[i]);
+		if (c) { visto_cb[i] = 1; elenca_metodi(c, 1); }
+	}
+	for (int i = 0; i < 3; i++) {
+		Class c = visto_coda[i] ? 0 : objc_getClass(CLASSI_CODA[i]);
+		if (c) { visto_coda[i] = 1; elenca_metodi(c, 0); }
+	}
+}
+
+/* ---- dove sono fermi i thread del processo: pile prese con il thread fermo, simboli dopo averlo ripreso ---- */
+typedef unsigned int mach_port_t_;
+extern mach_port_t_ mach_task_self_;
+extern int task_threads(mach_port_t_, mach_port_t_ **, unsigned *);
+extern int thread_suspend(mach_port_t_);
+extern int thread_resume(mach_port_t_);
+extern int thread_get_state(mach_port_t_, int, unsigned *, unsigned *);
+extern mach_port_t_ mach_thread_self(void);
+extern int mach_vm_read_overwrite(mach_port_t_, uint64_t, uint64_t, uint64_t, uint64_t *);
+extern int mach_port_deallocate(mach_port_t_, mach_port_t_);
+extern int vm_deallocate(mach_port_t_, uintptr_t_, uintptr_t_);
+extern void *pthread_from_mach_thread_np(mach_port_t_);
+extern int pthread_getname_np(void *, char *, size_t);
+#define FILI 96
+#define QUADRI 14
+static uint64_t pile_pc[FILI][QUADRI];
+static int pile_n[FILI];
+static mach_port_t_ pile_filo[FILI];
+static uint64_t leggi64(uint64_t a, int *ok)
+{
+	uint64_t v = 0, letti = 0;
+	*ok = a > 4096 && !(a & 7) && mach_vm_read_overwrite(mach_task_self_, a, 8, (uint64_t)(uintptr_t_)&v, &letti) == 0 && letti == 8;
+	return v;
+}
+static void simbolo(linea *l, uint64_t pc)
+{
+	struct { const char *fname; void *fbase; const char *sname; void *saddr; } info;
+	if (!dladdr((const void *)(uintptr_t_)pc, &info) || !info.fname) {
+		agx(l, pc);
+		return;
+	}
+	const char *b = info.fname;
+	for (const char *p = info.fname; *p; p++)
+		if (*p == '/') b = p + 1;
+	ag(l, b);
+	if (info.sname && info.saddr) {
+		ag(l, ":");
+		char corto[48];
+		size_t j = 0;
+		for (const char *p = info.sname; *p && j < sizeof corto - 1; p++) corto[j++] = *p;
+		corto[j] = 0;
+		ag(l, corto);
+		ag(l, "+");
+		agx(l, pc - (uint64_t)(uintptr_t_)info.saddr);
+	} else {
+		ag(l, "+");
+		agx(l, pc - (uint64_t)(uintptr_t_)info.fbase);
+	}
+}
+static void pile(void)
+{
+	mach_port_t_ *fili = 0, io = mach_thread_self();
+	unsigned nf = 0;
+	if (task_threads(mach_task_self_, &fili, &nf) != 0)
+		return;
+	int m = 0;
+	for (unsigned i = 0; i < nf && m < FILI; i++) {
+		if (fili[i] == io)
+			continue;
+		uint64_t st[21];
+		unsigned cnt = 42;
+		if (thread_suspend(fili[i]) != 0)
+			continue;
+		int n = 0;
+		if (thread_get_state(fili[i], 4 /* x86_THREAD_STATE64 */, (unsigned *)st, &cnt) == 0) {
+			uint64_t rip = st[16], rbp = st[6], rsp = st[7];
+			int ok;
+			pile_pc[m][n++] = rip;
+			uint64_t r = leggi64(rsp, &ok); /* ritorno di una funzione foglia (chiamate al kernel) */
+			if (ok && r > 4096)
+				pile_pc[m][n++] = r;
+			for (int k = 0; k < 40 && n < QUADRI && rbp; k++) {
+				uint64_t fp = leggi64(rbp, &ok);
+				if (!ok) break;
+				uint64_t ret = leggi64(rbp + 8, &ok);
+				if (!ok || ret < 4096) break;
+				pile_pc[m][n++] = ret;
+				if (fp <= rbp) break;
+				rbp = fp;
+			}
+		}
+		thread_resume(fili[i]);
+		pile_n[m] = n;
+		pile_filo[m] = fili[i];
+		m++;
+	}
+	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, "pile a ");
+	agn(&l, secondi);
+	ag(&l, " s: thread ");
+	agn(&l, nf);
+	manda(&l);
+	for (int a = 0; a < m; a++) {
+		if (pile_n[a] < 0)
+			continue;
+		int uguali = 1;
+		for (int b = a + 1; b < m; b++) {
+			if (pile_n[b] != pile_n[a])
+				continue;
+			int k = 0;
+			while (k < pile_n[a] && pile_pc[a][k] == pile_pc[b][k]) k++;
+			if (k == pile_n[a]) { uguali++; pile_n[b] = -1; }
+		}
+		char nome[64];
+		nome[0] = 0;
+		void *pt = pthread_from_mach_thread_np(pile_filo[a]);
+		if (pt)
+			pthread_getname_np(pt, nome, sizeof nome);
+		ag(&l, "  pila [");
+		ag(&l, nome[0] ? nome : "-");
+		ag(&l, "] x");
+		agn(&l, (uint64_t)uguali);
+		ag(&l, ":");
+		for (int k = 0; k < pile_n[a]; k++) {
+			if (l.n > sizeof l.b - 80) { manda(&l); ag(&l, "    ..."); }
+			ag(&l, k ? " < " : " ");
+			simbolo(&l, pile_pc[a][k]);
+		}
+		manda(&l);
+	}
+	for (unsigned i = 0; i < nf; i++)
+		mach_port_deallocate(mach_task_self_, fili[i]);
+	mach_port_deallocate(mach_task_self_, io);
+	vm_deallocate(mach_task_self_, (uintptr_t_)fili, nf * sizeof *fili);
+}
+
 /* interi delle variabili d'istanza di un oggetto (per il command buffer più vecchio ancora in attesa) */
 extern Ivar *class_copyIvarList(Class, unsigned int *);
 extern const char *ivar_getName(Ivar);
 extern const char *ivar_getTypeEncoding(Ivar);
-extern void free(void *);
 static void interi_di(id o, const char *chi)
 {
 	for (Class c = object_getClass(o); c; c = class_getSuperclass(c)) {
@@ -1123,6 +1343,7 @@ static void riassunto_metal(int sempre)
 	ag(&l, " (errori "); agn(&l, cb_errori);
 	ag(&l, "), in attesa "); agn(&l, in_volo);
 	if (cb_fuori) { ag(&l, " (+"); agn(&l, cb_fuori); ag(&l, " fuori tabella)"); }
+	if (cb_gia) { ag(&l, "; commit su buffer già mandati "); agn(&l, cb_gia); }
 	ag(&l, "; waitUntil* "); agn(&l, cb_attese);
 	ag(&l, " (in corso "); agn(&l, cb_attese_in_corso);
 	ag(&l, "); eventi: segnali "); agn(&l, ev_segnali);
@@ -1130,6 +1351,12 @@ static void riassunto_metal(int sempre)
 	ag(&l, "), attese "); agn(&l, ev_attese);
 	ag(&l, " (ultima "); agn(&l, ev_ultima_attesa);
 	ag(&l, ")");
+	for (int k = 0; k < gs_n; k++) {
+		ag(&l, "; ");
+		ag(&l, gs_nome[k]);
+		ag(&l, " ");
+		agn(&l, gs_conta[k]);
+	}
 	manda(&l);
 	if (vecchio) {
 		unsigned long st = ((msgul)objc_msgSend)(vecchio, sel_registerName("status"));
@@ -1240,6 +1467,8 @@ static void *filo_traccia(void *x)
 		secondi++;
 		if (secondi < 180 || secondi % 10 == 0)
 			aggancia_metal();
+		if (secondi == 45 || secondi == 150 || secondi == 300 || secondi == 600 || secondi == 1200)
+			pile();
 		if (secondi % 10 == 0) {
 			riassunto_metal(secondi % 60 == 0);
 			riassunto_iokit(secondi % 30 == 0);
