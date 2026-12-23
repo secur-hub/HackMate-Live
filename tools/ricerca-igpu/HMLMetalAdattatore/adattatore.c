@@ -78,6 +78,12 @@ extern IMP method_getImplementation(void *);
 extern IMP method_setImplementation(void *, IMP);
 static int ascolto, righe_ascolto;
 static int nome_uguale(const char *, const char *);
+/* il nome del programma comincia con... (MTLCompilerService, anche «MTLCompilerService.originale» del lanciatore) */
+static int inizia_con(const char *a, const char *pre)
+{
+	while (*pre && *a == *pre) a++, pre++;
+	return !*pre;
+}
 static int fd_console;
 
 static const char *const RENDER[] = {
@@ -245,7 +251,7 @@ static void prova(const void *mh, intptr_t slide)
 	if (ascolto && mh && fd_console >= 0) {
 		struct { const char *fname; void *fbase; const char *sname; void *saddr; } info;
 		const char *nome = getprogname();
-		if (nome && nome_uguale(nome, "MTLCompilerService") && dladdr(mh, &info) && info.fname &&
+		if (nome && inizia_con(nome, "MTLCompilerService") && dladdr(mh, &info) && info.fname &&
 		    (strstr(info.fname, "Intel") || strstr(info.fname, "igc") || strstr(info.fname, "MTLCompiler") ||
 		     strstr(info.fname, "GPUCompiler") || strstr(info.fname, "LLVM") || strstr(info.fname, "llvm")))
 			scrivi("  caricata nel compilatore: ", info.fname, "");
@@ -1519,7 +1525,7 @@ static void riassunto_iokit(int ogni30)
  * dell'eseguibile e le variabili DYLD_*, HML_*, MTL_*, XPC_SERVICE_NAME: così si vede se è vivo, se lavora o aspetta,
  * e se l'ambiente messo nel suo Info.plist gli arriva. Le letture valgono solo per i processi dello stesso utente. */
 extern int proc_listallpids(void *, int);
-extern int proc_name(int, void *, unsigned int);
+extern unsigned int getuid(void);
 extern int proc_pidinfo(int, int, uint64_t, void *, int);
 #define SC_MAX 8
 static int sc_pid[SC_MAX], sc_n;
@@ -1530,6 +1536,16 @@ static void sc_dettagli(int pid)
 	static unsigned char t[232];
 	static unsigned char args[16384];
 	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, "compilatore "); agn(&l, (uint64_t)pid);
+	/* PROC_PIDT_SHORTBSDINFO (si legge per tutti): padre, stato, utente; e il percorso */
+	unsigned char sb[64];
+	static char via[4096];
+	if (proc_pidinfo(pid, 13 /* PROC_PIDT_SHORTBSDINFO */, 0, sb, sizeof sb) == (int)sizeof sb) {
+		ag(&l, ": padre "); agn(&l, u32(sb + 4)); ag(&l, ", stato "); agn(&l, u32(sb + 12));
+		ag(&l, ", utente "); agn(&l, u32(sb + 36)); ag(&l, " (WindowServer "); agn(&l, (uint64_t)getuid()); ag(&l, ")");
+	}
+	if (proc_pidinfo(pid, 11 /* PROC_PIDPATHINFO */, 0, via, sizeof via) > 0) { via[sizeof via - 1] = 0; ag(&l, ", "); ag(&l, via); }
+	manda(&l);
 	ag(&l, "compilatore "); agn(&l, (uint64_t)pid);
 	int r = proc_pidinfo(pid, 2 /* PROC_PIDTASKALLINFO */, 0, t, sizeof t);
 	if (r != (int)sizeof t) {
@@ -1617,11 +1633,12 @@ static void sonda_compilatore(void)
 	if (n > 4096) n = 4096;
 	int visti[SC_MAX], nv = 0;
 	for (int i = 0; i < n && nv < SC_MAX; i++) {
-		char nome[64];
-		if (pids[i] <= 0 || proc_name(pids[i], nome, sizeof nome) <= 0)
+		static char via[4096];
+		/* PROC_PIDPATHINFO: si legge anche per i processi di un altro utente (proc_name no) */
+		if (pids[i] <= 0 || proc_pidinfo(pids[i], 11 /* PROC_PIDPATHINFO */, 0, via, sizeof via) <= 0)
 			continue;
-		nome[63] = 0;
-		if (strstr(nome, "MTLCompiler"))
+		via[sizeof via - 1] = 0;
+		if (strstr(via, "/MTLCompiler"))
 			visti[nv++] = pids[i];
 	}
 	linea l; l.n = 0; l.b[0] = 0;
@@ -2017,7 +2034,7 @@ __attribute__((constructor)) static void avvio(void)
 {
 	char t[16];
 	const char *nome = getprogname();
-	if (nome && nome_uguale(nome, "MTLCompilerService")) {
+	if (nome && inizia_con(nome, "MTLCompilerService")) {
 		char b1[12];
 		scrivi("adattatore caricato nel compilatore degli shader, processo ", numero(getpid(), b1), "");
 		scrivi("  eseguibile ", _dyld_get_image_name(0), "");
