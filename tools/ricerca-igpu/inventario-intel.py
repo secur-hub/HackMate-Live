@@ -53,7 +53,13 @@ CONTORNO = re.compile(
 PAROLE = re.compile(rb"AppleIntel[A-Za-z0-9_]+|IOGLBundleName|IOGLESBundleName|IOVARendererID|IOVARendererSubID"
                     rb"|IOGVA[A-Za-z0-9_]+|MetalPluginName|MetalPluginClassName|MetalStatisticsName"
                     rb"|AppleMetalOpenGLRenderer|[A-Za-z0-9_]*VADriver[A-Za-z0-9_]*|[A-Za-z0-9_]*VAME[A-Za-z0-9_]*"
-                    rb"|AppleGVA[A-Za-z0-9_]*|IOVA[A-Z][A-Za-z0-9_]*|IOAVD[A-Za-z0-9_]*|AppleAVD[A-Za-z0-9_]*")
+                    rb"|AppleGVA[A-Za-z0-9_]*|IOVA[A-Z][A-Za-z0-9_]*|IOAVD[A-Za-z0-9_]*|AppleAVD[A-Za-z0-9_]*|IODVDBundleName")
+# le chiavi da cercare in tutte le immagini delle cache: chi porta ai pezzi Intel
+CHIAVI_CACHE = (b"IODVDBundleName", b"IOVARendererID", b"IOGLBundleName", b"MetalPluginName", b"VADriver", b"VAME",
+                b"IOGVACodec", b"AppleIntel")
+# i nomi (di file, pacchetti, chiavi) dentro i pezzi Intel: chi caricano a mano (dlopen, CFBundle)
+NOMI = re.compile(rb"[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*\.(?:bundle|dylib|framework|plugin|kext|xpc)(?![A-Za-z0-9])"
+                  rb"|AppleIntel[A-Za-z0-9_]+|IO[A-Z][A-Za-z]*(?:BundleName|RendererID|RendererSubID)|IOGVA[A-Za-z0-9_]+")
 CHIAVI_KEXT = re.compile(r"GL|Metal|VA|GVA|VAME|CL|Bundle|Plugin|Renderer|Codec|Encode|Decode|HEVC|AVC|Video|Media", re.I)
 
 
@@ -653,6 +659,88 @@ class Inventario:
         self.contorno()
         self.disco27()
         self.riassunto()
+        for f in (self.nomi_pezzi, self.plugin_video, self.chi_cerca):
+            try:
+                f()
+            except Exception as e:  # noqa: BLE001
+                say(f"  sezione non riuscita: {type(e).__name__}: {str(e)[:300]}")
+
+    def testo_cache(self, c, p):
+        img = c.c.image(c.trova(p))
+        return b"".join(c.c.read(g.vmaddr, g.vmsize) for g in img.segments if g.name in ("__TEXT", "__DATA_CONST"))
+
+    def nomi_pezzi(self):
+        say("\n== 10. Nomi dentro i pezzi Intel (file, pacchetti e chiavi che caricano o cercano da sé)")
+        for p in self.coda:
+            f = self.file_tahoe(p)
+            if f:
+                _, d = x86(f.read_bytes())
+            elif self.th.trova(p):
+                d = self.testo_cache(self.th, p)
+            else:
+                continue
+            nomi = sorted({m.decode() for m in NOMI.findall(d or b"")})
+            say(f"  {os.path.basename(p)}: {len(nomi)}" + (": " + ", ".join(nomi[:90]) if nomi else ""))
+
+    def info_exe(self, info):
+        try:
+            return plistlib.loads(info).get("CFBundleExecutable") if info else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def plugin_video(self):
+        say("\n== 11. Plug-in video e pacchetti grafici di Apple: eseguibile e architetture, Tahoe e macOS 27")
+        for cart in ("/System/Library/Video/Plug-Ins", "/System/Library/Extensions"):
+            base = self.tsys / cart.lstrip("/")
+            nomi = sorted(x.name for x in base.iterdir()) if base.is_dir() else []
+            if cart.endswith("Extensions"):
+                nomi = [n for n in nomi if n.endswith(".bundle") and not n.startswith("AppleIntel")]
+            for n in nomi:
+                pl = base / n / "Contents/Info.plist"
+                exe = self.info_exe(pl.read_bytes() if pl.is_file() else None)
+                if not exe:
+                    say(f"  [Tahoe] {cart}/{n}: eseguibile non dichiarato")
+                    continue
+                p = f"{cart}/{n}/Contents/MacOS/{exe}"
+                f = self.file_tahoe(p)
+                dove = ("disco " + ",".join(archs(f.read_bytes()))) if f else ("cache x86_64h" if self.th.trova(p) else "non trovato")
+                say(f"  [Tahoe] {cart}/{n}: {dove}")
+        if not self.disco.ok:
+            return
+        rx = re.compile(r"VA|GVA|Video|Renderer|Paravirt|AVD|AVE|GL", re.I)
+        for cart in ("/System/Library/Video/Plug-Ins", "/System/Library/Extensions"):
+            nomi = sorted(self.disco.ls(cart) or [])
+            if cart.endswith("Extensions"):
+                nomi = [n for n in nomi if n.endswith(".bundle") and rx.search(n)]
+            for n in nomi:
+                exe = self.info_exe(self.disco.prendi(f"{cart}/{n}/Contents/Info.plist"))
+                if not exe:
+                    say(f"  [27] {cart}/{n}: eseguibile non dichiarato o Info.plist illeggibile")
+                    continue
+                say(f"  [27] {cart}/{n}: {self.testo27(f'{cart}/{n}/Contents/MacOS/{exe}')}")
+        for nome, c in (("Tahoe x86_64h", self.th), ("macOS 27 x86_64", self.m27)):
+            l = sorted(p for p in c.percorsi if p.startswith(("/System/Library/Extensions/", "/System/Library/Video/")))
+            say(f"  [{nome}] immagini della cache in Extensions e Video: {len(l)}: " + ", ".join(
+                re.sub(r"^/System/Library/", "", x) for x in l[:120]))
+
+    def chi_cerca(self):
+        say("\n== 12. Immagini delle cache che contengono le chiavi che portano ai pezzi Intel")
+        for nome, c in (("Tahoe x86_64h", self.th), ("macOS 27 x86_64", self.m27)):
+            if not c.ok:
+                continue
+            trovate = {k: [] for k in CHIAVI_CACHE}
+            for p in sorted(c.percorsi):
+                if IMMAGINE_INTEL.search(p):
+                    continue
+                try:
+                    t = self.testo_cache(c, p)
+                except Exception:  # noqa: BLE001
+                    continue
+                for k in CHIAVI_CACHE:
+                    if k in t:
+                        trovate[k].append(p)
+            for k, l in trovate.items():
+                say(f"  [{nome}] {k.decode()}: {len(l)} immagini" + (": " + ", ".join(l[:30]) if l else ""))
 
     def riassunto(self):
         say("\n== 9. Riassunto: pezzo | dove in Tahoe | architetture | nel 27 | dipendenze mancanti nel 27 | "
