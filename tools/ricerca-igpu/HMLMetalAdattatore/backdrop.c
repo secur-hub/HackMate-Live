@@ -12,7 +12,9 @@
  * (copia privata della pagina): se il kernel non lo permette, la riga lo dice e non si fa niente.
  * Con hml_bd=2 anche una correzione solo per le prove: all'ingresso di prepare_layers_roi, se il bit 4 è spento e
  * la tabella non c'è, si chiama finalize_backdrop_invalidations(false) sull'aggiornamento (come avrebbe dovuto fare
- * chi lo prepara); con hml_bd=3 invece il conteggio +0x218 si mette a 0 (nessun backdrop per il calcolo delle regioni).
+ * chi lo prepara); con hml_bd=3 invece il conteggio +0x218 si mette a 0 (nessun backdrop per il calcolo delle regioni);
+ * con hml_bd=4 CARenderUpdateSetWillClipBackdrops(update, vero) di SkyLight diventa falso: add_backdrop_invalidations
+ * fa la finalize da sola in CARenderUpdateAddedAllContexts.
  * Nessun byte di Apple nel rapporto: nomi, distanze e numeri.
  */
 extern int sigaction(int, const void *, void *);
@@ -20,7 +22,8 @@ extern int mach_vm_protect(mach_port_t_, uint64_t, uint64_t, int, int);
 extern const void *_dyld_get_image_header(unsigned int);
 extern intptr_t _dyld_get_image_vmaddr_slide(unsigned int);
 
-static int bd_modo; /* 0 spento, 1 traccia, 2 traccia + finalize forzata, 3 traccia + conteggio a 0 */
+static int bd_modo; /* 0 spento, 1 traccia, 2 traccia + finalize forzata, 3 traccia + conteggio a 0,
+		       4 traccia + CARenderUpdateSetWillClipBackdrops(update, false) */
 enum { BD_ROI, BD_FIN, BD_ADD, BD_ALL, BD_PREP, BD_REM, BD_UPD1, BD_UPD2, BD_INV,
        BD_E_CLIP, BD_E_CLIP2, BD_E_ALL, BD_E_ALL2, BD_E_ALLO, BD_E_REND, BD_E_RENDD, BD_E_BEGIN2, BD_E_FIN, BD_E_WILL,
        BD_ALTRO1, BD_ALTRO2, BD_ALTRO3, BD_N };
@@ -263,6 +266,12 @@ static void bd_trappola(int sig, void *info, void *uc)
 			ag(&l, " rdx ");
 			agx(&l, ss[3]);
 		}
+		if (k == BD_E_WILL && bd_modo == 4 && ss[R_RSI / 8]) {
+			/* hml_bd=4: SkyLight non si prende la potatura dei backdrop: la finalize la fa added_all_contexts */
+			ss[R_RSI / 8] = 0;
+			bd_corretti++;
+			ag(&l, " (messo a 0: correzione 4)");
+		}
 		bd_riga(k, k == BD_E_BEGIN2 ? 0 : rdi, ritorno, l.n ? l.b : 0);
 		break;
 	}
@@ -482,7 +491,7 @@ static void bd_ogni_secondo(void)
 static void bd_leggi_ambiente(void)
 {
 	const char *v = getenv("HML_METAL_BACKDROP");
-	if (!v || v[0] < '1' || v[0] > '3')
+	if (!v || v[0] < '1' || v[0] > '4')
 		return;
 	bd_modo = v[0] - '0';
 	const char *a = getenv("HML_METAL_BACKDROP_ALTRE");
