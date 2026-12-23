@@ -21,7 +21,9 @@ extern const void *_dyld_get_image_header(unsigned int);
 extern intptr_t _dyld_get_image_vmaddr_slide(unsigned int);
 
 static int bd_modo; /* 0 spento, 1 traccia, 2 traccia + finalize forzata, 3 traccia + conteggio a 0 */
-enum { BD_ROI, BD_FIN, BD_ADD, BD_ALL, BD_PREP, BD_REM, BD_UPD1, BD_UPD2, BD_INV, BD_ALTRO1, BD_ALTRO2, BD_ALTRO3, BD_N };
+enum { BD_ROI, BD_FIN, BD_ADD, BD_ALL, BD_PREP, BD_REM, BD_UPD1, BD_UPD2, BD_INV,
+       BD_E_CLIP, BD_E_CLIP2, BD_E_ALL, BD_E_ALL2, BD_E_ALLO, BD_E_REND, BD_E_RENDD, BD_E_BEGIN2, BD_E_FIN, BD_E_WILL,
+       BD_ALTRO1, BD_ALTRO2, BD_ALTRO3, BD_N };
 static const char *const BD_PREFISSO[BD_N] = {
 	"__ZN2CA3OGL18prepare_layers_roiE",
 	"__ZN2CA6Render6Update31finalize_backdrop_invalidationsE",
@@ -32,10 +34,20 @@ static const char *const BD_PREFISSO[BD_N] = {
 	"__ZN2CA6Render6UpdateC1E",
 	"__ZN2CA6Render6UpdateC2E",
 	"__ZN2CA6Render6Update26invalidate_backdrop_shapesE",
+	/* funzioni esportate che chiama SkyLight («$» = nome intero) */
+	"_CARenderUpdateClipBackdropInvalidations$", "_CARenderUpdateClipBackdropInvalidations2$",
+	"_CARenderUpdateAddedAllContexts$", "_CARenderUpdateAddedAllContexts2$", "_CARenderUpdateAddedAllContextsWithOptions$",
+	"_CARenderOGLRender$", "_CARenderOGLRenderDisplayWithOptions$", "_CARenderUpdateBegin2$", "_CARenderUpdateFinish$",
+	"_CARenderUpdateSetWillClipBackdrops$",
 	0, 0, 0, /* dall'ambiente: HML_METAL_BACKDROP_ALTRE=prefisso,prefisso,prefisso */
 };
 static const char *const BD_BREVE[BD_N] = {"roi", "finalize", "add_bd", "added_all", "prepare_layer", "remove_node",
-					   "Update()", "Update()2", "inv_shapes", "altra1", "altra2", "altra3"};
+					   "Update()", "Update()2", "inv_shapes", "CARenderUpdateClipBackdropInvalidations",
+					   "CARenderUpdateClipBackdropInvalidations2", "CARenderUpdateAddedAllContexts",
+					   "CARenderUpdateAddedAllContexts2", "CARenderUpdateAddedAllContextsWithOptions",
+					   "CARenderOGLRender", "CARenderOGLRenderDisplayWithOptions", "CARenderUpdateBegin2",
+					   "CARenderUpdateFinish", "CARenderUpdateSetWillClipBackdrops", "altra1", "altra2", "altra3"};
+static uint64_t bd_slide;          /* della cache: indirizzo nella cache = indirizzo in memoria - bd_slide */
 static uint64_t bd_ind[BD_N];      /* indirizzo della funzione in memoria */
 static int bd_armato[BD_N];
 static unsigned bd_colpi[BD_N], bd_righe[BD_N], bd_righe_tot;
@@ -49,6 +61,7 @@ typedef void (*bd_azione)(int, void *, void *);
 static struct { bd_azione h; unsigned mask; int flags; } bd_vecchia, bd_nostra;
 static void (*bd_finalize)(uint64_t, int);
 
+static int bd_inizia(const char *nome, const char *pre);
 static int bd_leggi(uint64_t a, void *out, uint64_t n)
 {
 	uint64_t got = 0;
@@ -66,12 +79,57 @@ static unsigned bd_stato(uint64_t u, unsigned *n, uint64_t *t, unsigned char *b)
 	return (*n ? 1 : 0) | (*t ? 2 : 0) | ((*b & 4) ? 4 : 0) | 8;
 }
 
+/* gli ultimi eventi, per raccontare che cosa è successo prima di un aggiornamento incoerente */
+#define BD_ANELLO 48
+static struct { unsigned char k, b; unsigned short sec; unsigned n; uint64_t u, rit; } bd_anello[BD_ANELLO];
+static unsigned bd_anello_n, bd_anello_detti;
+static void bd_ricorda(int k, uint64_t u, uint64_t ritorno)
+{
+	unsigned n = 0; uint64_t t; unsigned char b = 0;
+	if (u)
+		bd_stato(u, &n, &t, &b);
+	unsigned i = bd_anello_n++ % BD_ANELLO;
+	bd_anello[i].k = (unsigned char)k; bd_anello[i].b = b; bd_anello[i].sec = (unsigned short)secondi;
+	bd_anello[i].n = n; bd_anello[i].u = u; bd_anello[i].rit = ritorno;
+}
+static void bd_racconta_anello(void)
+{
+	if (bd_anello_detti++ >= 4)
+		return;
+	scrivi("traccia bd anello: gli ultimi eventi prima dell'aggiornamento incoerente (dal più vecchio)", "", "");
+	unsigned da = bd_anello_n > BD_ANELLO ? bd_anello_n - BD_ANELLO : 0;
+	for (unsigned j = da; j < bd_anello_n; j++) {
+		unsigned i = j % BD_ANELLO;
+		linea l; l.n = 0; l.b[0] = 0;
+		ag(&l, "bd anello ");
+		agn(&l, bd_anello[i].sec);
+		ag(&l, "s ");
+		ag(&l, BD_BREVE[bd_anello[i].k]);
+		ag(&l, " upd ");
+		agx(&l, bd_anello[i].u);
+		ag(&l, " +218=");
+		agn(&l, bd_anello[i].n);
+		ag(&l, " +56b=");
+		agx(&l, bd_anello[i].b);
+		uint64_t r = bd_anello[i].rit;
+		if (r >= bd_qc && r < bd_qc + 0x10000000ull) {
+			ag(&l, " da QC+");
+			agx(&l, r - bd_qc);
+		} else {
+			ag(&l, " da cache ");
+			agx(&l, r - bd_slide);
+		}
+		manda(&l);
+	}
+}
+
 static void bd_riga(int k, uint64_t u, uint64_t ritorno, const char *nota)
 {
 	unsigned n; uint64_t t; unsigned char b;
 	unsigned s = u ? bd_stato(u, &n, &t, &b) : 0;
-	/* le prime 25 per funzione, poi solo i cambiamenti di stato; in tutto al massimo 700 righe */
-	if (bd_righe_tot >= 700 || (bd_righe[k] >= 25 && s == bd_stato_ult[k] && !nota))
+	/* le prime 25 per funzione, poi solo i cambiamenti di stato (e le correzioni); in tutto al massimo 1200 righe */
+	int forza = nota && bd_inizia(nota, "CORRETTO");
+	if (bd_righe_tot >= 1200 || (bd_righe[k] >= 25 && s == bd_stato_ult[k] && !forza))
 		return;
 	bd_stato_ult[k] = s;
 	bd_righe[k]++;
@@ -101,8 +159,8 @@ static void bd_riga(int k, uint64_t u, uint64_t ritorno, const char *nota)
 		ag(&l, " da QC+");
 		agx(&l, ritorno - bd_qc);
 	} else {
-		ag(&l, " da ");
-		agx(&l, ritorno);
+		ag(&l, " da cache ");
+		agx(&l, ritorno - bd_slide); /* indirizzo nella cache, da chiamare per nome con metal-roi.py --nomi */
 	}
 	if (nota) {
 		ag(&l, " ");
@@ -145,21 +203,27 @@ static void bd_trappola(int sig, void *info, void *uc)
 	ss[R_RSP / 8] = rsp;
 	ss[R_RIP / 8] = rip + 1;
 	bd_colpi[k]++;
+	if (k != BD_ROI && k != BD_PREP)
+		bd_ricorda(k, k == BD_E_REND || k == BD_E_RENDD ? ss[R_RSI / 8] : (k == BD_E_BEGIN2 || k == BD_UPD1 || k == BD_UPD2 ? 0 : rdi), ritorno);
 	switch (k) {
 	case BD_ROI: {
 		uint64_t u = 0;
 		if (!bd_leggi(rdi + 8, &u, 8))
 			break;
-		if (u == bd_ultimo_roi)
-			break; /* è ricorsiva: una riga per aggiornamento */
-		bd_ultimo_roi = u;
 		unsigned n; uint64_t t; unsigned char b;
 		unsigned s = bd_stato(u, &n, &t, &b);
-		if (s != 0xffffffff) {
+		int nuovo = u != bd_ultimo_roi; /* è ricorsiva: conti e righe una volta per aggiornamento */
+		bd_ultimo_roi = u;
+		if (s != 0xffffffff && nuovo) {
+			bd_ricorda(k, u, ritorno);
 			if (b & 4) bd_roi_con_bit++; else bd_roi_senza_bit++;
-			if (n && !t) bd_roi_null++;
+			if (n && !t) {
+				bd_roi_null++;
+				bd_racconta_anello();
+			}
 		}
 		const char *nota = 0;
+		/* la correzione si guarda a ogni ingresso: lo stesso indirizzo può essere un aggiornamento nuovo */
 		if (s != 0xffffffff && !(b & 4) && n && !t) {
 			if (bd_modo == 2 && bd_finalize) {
 				bd_finalize(u, 0);
@@ -172,13 +236,15 @@ static void bd_trappola(int sig, void *info, void *uc)
 				nota = "CORRETTO: conteggio +0x218 messo a 0";
 			}
 		}
-		bd_riga(k, u, ritorno, nota);
+		if (nuovo || nota)
+			bd_riga(k, u, ritorno, nota);
 		if (nota)
 			bd_riga(k, u, ritorno, "(dopo la correzione)");
 		break;
 	}
 	case BD_UPD1: case BD_UPD2:
 		bd_ultimo_upd = rdi;
+		bd_ultimo_roi = 0;
 		bd_riga(k, 0, ritorno, 0);
 		break;
 	case BD_PREP: {
@@ -187,8 +253,27 @@ static void bd_trappola(int sig, void *info, void *uc)
 		break;
 	}
 	case BD_FIN: case BD_ADD: case BD_ALL: case BD_REM: case BD_INV:
-		bd_riga(k, rdi, ritorno, 0);
+	case BD_E_CLIP: case BD_E_CLIP2: case BD_E_ALL: case BD_E_ALL2: case BD_E_ALLO: case BD_E_BEGIN2: case BD_E_FIN:
+	case BD_E_WILL: {
+		/* il primo argomento è l'aggiornamento (per Begin2 non ancora: si scrivono gli argomenti) */
+		linea l; l.n = 0; l.b[0] = 0;
+		if (k >= BD_E_CLIP) {
+			ag(&l, "rsi ");
+			agx(&l, ss[R_RSI / 8]);
+			ag(&l, " rdx ");
+			agx(&l, ss[3]);
+		}
+		bd_riga(k, k == BD_E_BEGIN2 ? 0 : rdi, ritorno, l.n ? l.b : 0);
 		break;
+	}
+	case BD_E_REND: case BD_E_RENDD: {
+		/* CARenderOGLRender(renderer, update, ...): l'aggiornamento dovrebbe essere il secondo argomento */
+		linea l; l.n = 0; l.b[0] = 0;
+		ag(&l, "rdi ");
+		agx(&l, rdi);
+		bd_riga(k, ss[R_RSI / 8], ritorno, l.b);
+		break;
+	}
 	default: {
 		linea l; l.n = 0; l.b[0] = 0;
 		ag(&l, "rdi ");
@@ -217,7 +302,9 @@ static int bd_gestore(void)
 
 static int bd_inizia(const char *nome, const char *pre)
 {
-	while (*pre && *nome == *pre) nome++, pre++;
+	while (*pre && *pre != '$' && *nome == *pre) nome++, pre++;
+	if (*pre == '$')
+		return !*nome;
 	return !*pre;
 }
 
@@ -235,6 +322,7 @@ static int bd_cerca(void)
 	const unsigned char *h = _dyld_get_image_header(i);
 	intptr_t slide = _dyld_get_image_vmaddr_slide(i);
 	bd_qc = (uint64_t)(uintptr_t_)h;
+	bd_slide = (uint64_t)slide;
 	uint32_t ncmds = *(const uint32_t *)(h + 16);
 	const unsigned char *c = h + 32;
 	uint64_t le_vm = 0, le_off = 0;

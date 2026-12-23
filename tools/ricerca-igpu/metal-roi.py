@@ -652,11 +652,29 @@ class Campi:
         for f, ia, mn, op in self.bit:
             print(f"  {self.nome_funzione(f)} +{ia - f:#x}: {mn} {op}")
         if self.da_nominare:
-            print("== nomi degli indirizzi visti nella traccia (QC+distanza dall'inizio di QuartzCore)")
+            print("== nomi degli indirizzi visti nella traccia (QC+distanza dall'inizio di QuartzCore, o indirizzo nella cache)")
+            altre = {}
             for d in self.da_nominare:
-                a = self.img.address + d
-                f, _ = self.funzione_di(a)
-                print(f"  QC+{d:#x} = {self.nome_funzione(f)}+{a - f:#x}" if f is not None else f"  QC+{d:#x} = ?")
+                a = d if d >= 0x7ff000000000 else self.img.address + d
+                etichetta = f"{d:#x}" if d >= 0x7ff000000000 else f"QC+{d:#x}"
+                im = self.c.image_at(a)
+                if im is None:
+                    print(f"  {etichetta} = fuori dalle immagini")
+                    continue
+                if im is self.img:
+                    k = self
+                else:
+                    if im.path not in altre:
+                        k = Campi(self.c, im, 0, 0, [], self.descrivi, self.mem)
+                        import contextlib
+                        import io
+                        with contextlib.redirect_stdout(io.StringIO()):
+                            k.carica_simboli()
+                        altre[im.path] = k
+                    k = altre[im.path]
+                f, _ = k.funzione_di(a)
+                print(f"  {etichetta} = {Path(im.path).name}: " +
+                      (f"{k.nome_funzione(f)}+{a - f:#x}" if f is not None else "?"))
         for f, ia, mn, op, campo, taglia, base, _ in [x for x in self.scritte if x[4] == 0x218]:
             if "Updater::prepare_layer(" not in self.nome_funzione(f) and "RemoveContextNode" not in self.nome_funzione(f):
                 continue

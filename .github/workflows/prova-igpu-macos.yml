@@ -400,7 +400,7 @@ jobs:
               fi
               if [ "${HML_BD:-0}" != 0 ]; then
                 echo "== Metal: punti di arresto sui backdrop in QuartzCore (hml_bd: conteggio +0x218, tabella +0x248, bit +0x56b)"
-                grep -a "HMLMetal\[WindowServer\]: traccia bd" serial.log | cut -c1-460 | head -900 || true
+                grep -a "HMLMetal\[WindowServer\]: traccia bd" serial.log | cut -c1-460 | head -1400 || true
                 grep -aiE "CODE SIGNING|cs_invalid|invalid page|SIGTRAP" serial.log | awk '!s[$0]++' | cut -c1-300 | head -20 || true
               fi
               echo "== Metal: registri del processore quando un programma cade (m27aot, stderr)"
