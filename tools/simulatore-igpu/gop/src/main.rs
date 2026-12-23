@@ -4,6 +4,7 @@
 //! registro proprio, che imposta pipe, transcoder, uscita B e piano come li lascia il BIOS) e offre lo schermo ai
 //! programmi UEFI con il protocollo GOP, con l'immagine nell'apertura della scheda (BAR2). Così il caricatore di
 //! Anathema e macOS trovano lo schermo di avvio sulla grafica Intel stessa, come sul PC vero («boot pipe»).
+//! Con la HD 620 (modello=kbl) l'uscita è il pannello interno di un portatile, 1920x1280.
 //! Nessuna libreria: le strutture UEFI che servono sono scritte qui (specifica UEFI 2.x).
 #![no_std]
 #![no_main]
@@ -21,6 +22,7 @@ const NOT_FOUND: Status = ERR | 14;
 
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
+const HEIGHT_KBL: u32 = 1280; // il pannello interno della HD 620
 const FW_MODESET: u64 = 0x1F_FF00; // registro della scheda: «accendi l'uscita come il firmware» (vedi hml-igd.c)
 
 #[repr(C)]
@@ -106,6 +108,7 @@ struct Gop {
 }
 
 static mut BS: *mut BootServices = null_mut();
+static mut ROWS: u32 = HEIGHT; // altezza dell'uscita: la decide efi_main dalla scheda trovata
 static mut INFO: ModeInfo = ModeInfo {
     version: 0, hres: WIDTH, vres: HEIGHT, pixel_format: 1, // PixelBlueGreenRedReserved8BitPerColor
     mask: PixelBitmask { r: 0, g: 0, b: 0, x: 0 }, pixels_per_scan_line: WIDTH,
@@ -140,7 +143,7 @@ extern "efiapi" fn set_mode(_g: *mut Gop, n: u32) -> Status {
     }
     unsafe {
         let p = fb();
-        for i in 0..(WIDTH * HEIGHT) as usize {
+        for i in 0..(WIDTH * ROWS) as usize {
             p.add(i).write_volatile(0);
         }
     }
@@ -150,9 +153,10 @@ extern "efiapi" fn set_mode(_g: *mut Gop, n: u32) -> Status {
 #[allow(clippy::too_many_arguments)]
 extern "efiapi" fn blt(_g: *mut Gop, buf: *mut u32, op: u32, sx: usize, sy: usize, dx: usize, dy: usize,
                        w: usize, h: usize, delta: usize) -> Status {
-    let (fw, fh) = (WIDTH as usize, HEIGHT as usize);
+    let fw = WIDTH as usize;
     let stride = if delta == 0 { w } else { delta / 4 };
     unsafe {
+        let fh = ROWS as usize;
         let v = fb();
         match op {
             0 => { // riempi il video con il primo pixel del buffer
@@ -213,8 +217,13 @@ pub extern "efiapi" fn efi_main(_image: Handle, st: *mut SystemTable) -> Status 
             }
             let pci = p as *mut PciIo;
             let id = cfg32(pci, 0);
-            if id != 0x3EA5_8086 && id != 0x1912_8086 {         // Iris Plus 655 (NUC8) o HD 530 (modello=skl)
+            // Iris Plus 655 (NUC8), HD 530 (modello=skl) o HD 620 (modello=kbl)
+            if id != 0x3EA5_8086 && id != 0x1912_8086 && id != 0x5916_8086 {
                 continue;
+            }
+            if id == 0x5916_8086 {
+                ROWS = HEIGHT_KBL;
+                (*addr_of_mut!(INFO)).vres = HEIGHT_KBL;
             }
             ((*pci).attributes)(pci, PCI_ATTR_ENABLE, PCI_DEVICE_ENABLE, null_mut());
             // BAR2: l'apertura (64 bit), dove sta l'immagine
@@ -224,14 +233,14 @@ pub extern "efiapi" fn efi_main(_image: Handle, st: *mut SystemTable) -> Status 
             if base == 0 {
                 return NOT_FOUND;
             }
-            // la scheda accende l'uscita come il firmware (pipe A, uscita B, piano lineare XRGB su GGTT 0)
-            let mut req: u32 = (WIDTH << 16) | HEIGHT;
+            // la scheda accende l'uscita come il firmware (pipe A, uscita del monitor, piano lineare XRGB su GGTT 0)
+            let mut req: u32 = (WIDTH << 16) | ROWS;
             ((*pci).mem.write)(pci, PCI_WIDTH_U32, 0, FW_MODESET, 1, &mut req as *mut u32 as *mut c_void);
             let mode = addr_of_mut!(MODE);
             (*mode).info = addr_of_mut!(INFO);
             (*mode).size_of_info = core::mem::size_of::<ModeInfo>();
             (*mode).fb_base = base;
-            (*mode).fb_size = (WIDTH * HEIGHT * 4) as usize;
+            (*mode).fb_size = (WIDTH * ROWS * 4) as usize;
             let gop = addr_of_mut!(GOP);
             (*gop).mode = mode;
             set_mode(gop, 0);
