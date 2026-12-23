@@ -4,7 +4,7 @@
 Uso: prepara.py <cartella src di HackMate> <cartella di lavoro> <kernel Linux per la voce HackMate-Live>
 Non scarica niente da Apple: nel menu ci sono solo le voci di servizio.
 """
-import json, os, plistlib, re, shutil, sys
+import json, os, plistlib, re, shutil, subprocess, sys
 from pathlib import Path
 
 os.environ["HACKMATE_HWDB_RELAY_URL"] = ""     # nessun invio di dati
@@ -17,7 +17,6 @@ PROFILO = dict(
     cpu_family="laptop", core_count=2, thread_count=4, gpu_name="HD Graphics 620", gpu_vendor="intel", gpu_device_id="5916",
     gpu_pci_device=2, gpu_pci_function=0, wifi_name="Intel Wireless 8265", wifi_chipset="intel", platform="laptop",
     has_touchpad=True, touchpad_type="i2c", smbios_model="MacBookPro14,1", oc_platform="Kaby Lake", board_vendor="Dell Inc.")
-MACOS = dict(name="macOS Sequoia", version="15", major=15)
 
 
 def emit(tipo, d):
@@ -70,7 +69,11 @@ def menu_di_testo(c, d):
 
 variante("chiavetta", come_la_chiavetta)
 variante("testo", menu_di_testo)
-for n in ("standard", "chiavetta", "testo"):
+# «sicuro»: la variante della chiavetta corretta da menu-sicuro.ps1, lo stesso programma da usare su Windows
+variante("sicuro", come_la_chiavetta)
+subprocess.run(["pwsh", "-NoProfile", "-File", str(Path(__file__).with_name("menu-sicuro.ps1")), "-Cartella",
+                str(lavoro / "sicuro"), "-Uscita", str(lavoro / "copie")], check=True)
+for n in ("standard", "chiavetta", "testo", "sicuro"):
     c = plistlib.loads((lavoro / n / "EFI/OC/config.plist").read_bytes())
     print("VARIANTE", n, json.dumps({"boot": {k: c["Misc"]["Boot"][k] for k in ("PickerMode", "PickerVariant", "PickerAttributes",
           "Timeout", "ShowPicker")}, "debug": c["Misc"]["Debug"], "output": c["UEFI"]["Output"],
