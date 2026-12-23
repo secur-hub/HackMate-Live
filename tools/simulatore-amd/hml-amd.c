@@ -82,6 +82,7 @@ struct HmlAmd {
     PCIDevice parent_obj;
     MemoryRegion vram, doorbell, mmio, io;
     uint32_t vram_mb, mmio_kb, memsize_mb, log_max, subsys_vendor, subsys_id, revision;
+    bool bar64;
 
     uint32_t *regs;             /* valori del BAR5 */
     GHashTable *ind;            /* registri oltre il BAR5 (indiretti) e SMN: chiave spazio<<48|offset -> valore */
@@ -561,10 +562,10 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
     memory_region_init_io(&s->doorbell, obj, &db_ops, s, "hml-amd-doorbell", DOORBELL_SIZE);
     memory_region_init_io(&s->io, obj, &io_ops, s, "hml-amd-io", IO_SIZE);
     memory_region_init_io(&s->mmio, obj, &mmio_ops, s, "hml-amd-mmio", s->mmio_kb * KiB);
-    pci_register_bar(dev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY | PCI_BASE_ADDRESS_MEM_TYPE_64 |
-                     PCI_BASE_ADDRESS_MEM_PREFETCH, &s->vram);
-    pci_register_bar(dev, 2, PCI_BASE_ADDRESS_SPACE_MEMORY | PCI_BASE_ADDRESS_MEM_TYPE_64 |
-                     PCI_BASE_ADDRESS_MEM_PREFETCH, &s->doorbell);
+    /* come la scheda vera BAR0 e BAR2 sono a 64 bit; con bar64=off a 32 bit, così il firmware li mette sotto 4 GB */
+    uint8_t t64 = s->bar64 ? PCI_BASE_ADDRESS_MEM_TYPE_64 : 0;
+    pci_register_bar(dev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY | t64 | PCI_BASE_ADDRESS_MEM_PREFETCH, &s->vram);
+    pci_register_bar(dev, 2, PCI_BASE_ADDRESS_SPACE_MEMORY | t64 | PCI_BASE_ADDRESS_MEM_PREFETCH, &s->doorbell);
     pci_register_bar(dev, 4, PCI_BASE_ADDRESS_SPACE_IO, &s->io);
     pci_register_bar(dev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->mmio);
 
@@ -611,6 +612,7 @@ static const Property hml_amd_properties[] = {
     DEFINE_PROP_UINT32("sub-vendor", HmlAmd, subsys_vendor, 0x1DA2), /* Sapphire */
     DEFINE_PROP_UINT32("sub-id", HmlAmd, subsys_id, 0xE438),         /* Nitro+ RX 6800 XT */
     DEFINE_PROP_UINT32("revisione", HmlAmd, revision, 0xC1),         /* RX 6800 XT (la 6900 XT è C0, la 6800 C3) */
+    DEFINE_PROP_BOOL("bar64", HmlAmd, bar64, true),
 };
 
 static const VMStateDescription vmstate_hml_amd = {
