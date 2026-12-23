@@ -13,7 +13,7 @@ on:
         type: string
         default: ""
       fonte:
-        description: "Da dove prendere i kext AMD di Tahoe: kdk (KDK 25G342) oppure installer (parte system dell'installer, confrontata con il KDK)"
+        description: "Da dove prendere i kext AMD di Tahoe: kdk (KDK 25G342) oppure installer (parte system: lì i kext non hanno eseguibile, solo confronto)"
         type: choice
         options: [kdk, installer]
         default: kdk
@@ -112,7 +112,8 @@ jobs:
           for n in sorted(set(a) | set(b)):
               x, y = a.get(n), b.get(n)
               s = "solo installer" if not y else "solo KDK" if not x else \
-                  ("uguale" if x == y else "versione %s/%s, eseguibile %s" % (x[0], y[0], "uguale" if x[1] == y[1] else "DIVERSO"))
+                  ("uguale" if x == y else "versione %s/%s, eseguibile %s" % (x[0], y[0], "uguale" if x[1] == y[1] else
+                   "assente nell'installer" if not x[1] else "assente nel KDK" if not y[1] else "DIVERSO"))
               print("  %-45s %s" % (n, s))
           PY
           df -h /work | tail -1
