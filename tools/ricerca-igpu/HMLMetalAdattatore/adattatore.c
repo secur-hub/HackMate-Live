@@ -2947,6 +2947,8 @@ static int nome_uguale(const char *a, const char *b)
 	return *a == *b;
 }
 
+extern void schermo_avvia(void); /* schermo.c: HML_SCHERMO=1, lo schermo ha l'acceleratore? chi compone? */
+
 __attribute__((constructor)) static void avvio(void)
 {
 	char t[16];
@@ -2974,6 +2976,7 @@ __attribute__((constructor)) static void avvio(void)
 		_dyld_register_func_for_add_image(prova);
 		return;
 	}
+	schermo_avvia();
 	/* HML_METAL_TRACCIA=1: solo la traccia leggera (metal=si); =2: traccia e diagnosi; assente: solo la diagnosi */
 	const char *tr = getenv("HML_METAL_TRACCIA");
 	traccia = tr && (tr[0] == '1' || tr[0] == '2');

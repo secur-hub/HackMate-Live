@@ -1,0 +1,27 @@
+name: prova-adattatore-metal
+# Compila l'adattatore Metal (nessun file di Apple) e prova metal-iop.py con una cache finta: un minuto, prima di una
+# prova lunga con macOS.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "tools/ricerca-igpu/HMLMetalAdattatore/**"
+      - "tools/ricerca-igpu/metal-iop.py"
+      - "tools/ricerca-igpu/prova-metal-iop/**"
+      - ".github/workflows/prova-adattatore-metal.yml"
+permissions:
+  contents: read
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Adattatore
+        run: |
+          command -v lld >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lld clang; }
+          bash tools/ricerca-igpu/HMLMetalAdattatore/build.sh /tmp/adattatore
+          file /tmp/adattatore/HMLMetalAdattatore.dylib
+          strings /tmp/adattatore/HMLMetalAdattatore.dylib | grep -q "HML_SCHERMO" && echo "schermo.c c'è"
+      - name: metal-iop.py con una cache finta
+        run: python3 tools/ricerca-igpu/prova-metal-iop/prova.py

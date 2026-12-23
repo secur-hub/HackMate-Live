@@ -304,6 +304,8 @@ jobs:
                 [ -z "$HML_IDENTITA" ] || altro="$altro --ambiente HML_METAL_IDENTITA=$HML_IDENTITA"
                 # si-sw: preferenze e stato di CoreDisplay, chiavi di CoreDisplay scritte a mano (solo prove)
                 [ "${HML_PREF:-0}" != 1 ] || altro="$altro --ambiente HML_METAL_PREF=1"
+                # si-iop: lo schermo ha l'acceleratore? chi compone? (schermo.c)
+                [ "${HML_IOP:-0}" != 1 ] || altro="$altro --ambiente HML_SCHERMO=1"
                 for kv in ${HML_CD//,/ }; do altro="$altro --coredisplay $kv"; done ;;
               si-compilatore-interno) altro="--ambiente HML_METAL_SONDA=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1" ;;
               si-servizio) altro="--ambiente HML_METAL_SONDA=1 --xpc-ambiente $XS/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib --xpc-ambiente $XS/Info.plist:HML_METAL_TRACCIA=1 --xpc-ambiente $XS/Info.plist:HML_XPC_INFOPLIST=1 --xpc-lanciatore $XS/MacOS/MTLCompilerService:/work/metal/HMLLanciatoreCompilatore" ;;
@@ -421,6 +423,11 @@ jobs:
           echo "== traccia del motore 3D (prime righe)"; grep -a "hml-igd: gt [RW] " igd.log | head -500 || true
           echo "== traccia del motore 3D (ultime righe)"; grep -a "hml-igd: gt [RW] " igd.log | tail -300 || true
           echo "== motore 3D: registri letti più spesso, ogni 30 s"; grep -a "hml-igd: gt letture" igd.log | head -60 || true
+          if grep -aq "HMLMetal\[WindowServer\]: schermo" serial.log; then
+            echo "== Metal: lo schermo ha l'acceleratore? chi compone? (HML_SCHERMO)"; grep -a "HMLMetal\[WindowServer\]: schermo" serial.log | cut -c1-460 | head -260 || true
+            echo "== schermo: cambi di immagine (dal simulatore)"; grep -a "gt lavori schermo" igd.log | tail -20 || true
+            echo "== client dello schermo (IOAccelDisplayPipe, tipo 4): selettori usati"; grep -a "traccia IOKit IntelAccelerator tipo 4" serial.log | cut -c1-460 | tail -6 || true
+          fi
           echo "== motore 3D: lavoro fatto e messaggi"; grep -a "hml-igd: gt: \|hml-igd: gt lavori" igd.log | awk '!s[$0]++' | head -60 || true
           echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
           if [ -f rete.pcap ]; then

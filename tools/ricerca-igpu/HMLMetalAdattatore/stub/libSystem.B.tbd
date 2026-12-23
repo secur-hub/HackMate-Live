@@ -7,7 +7,7 @@ exports:
   - targets:     [ x86_64-macos ]
     symbols:     [ _strlen, _fork, _waitpid, _kill, _memcpy, _write, __dyld_register_func_for_add_image, dyld_stub_binder, _open, _sleep,
                    _getprogname, _dlopen, _dlsym, _dlerror, _pthread_create, _strstr,
-                   __dyld_image_count, __dyld_get_image_name, __os_log_impl,
+                   __dyld_image_count, __dyld_get_image_name, __dyld_get_image_header, __os_log_impl,
                    __os_log_error_impl, __os_log_fault_impl, _getpid, _read, _close, _unlink,
                    _sysctlbyname, _sysctl, _getenv, _gpu_bundle_find_trusted,
                    _gpu_bundle_is_path_trusted, _abort_with_reason, _abort_with_payload,
@@ -15,7 +15,7 @@ exports:
                    _os_variant_has_internal_content, _os_variant_has_internal_diagnostics,
                    _os_variant_allows_internal_security_policies, _free, __NSConcreteGlobalBlock,
                    _mach_task_self_, _task_threads, _thread_suspend, _thread_resume, _thread_get_state,
-                   _mach_thread_self, _mach_vm_read_overwrite, _mach_port_deallocate, _vm_deallocate,
+                   _mach_thread_self, _mach_vm_read_overwrite, _mach_vm_protect, _pipe, _memset, ___bzero, _mach_port_deallocate, _vm_deallocate,
                    _pthread_from_mach_thread_np, _pthread_getname_np, _thread_info, _usleep,
                    _proc_listallpids, _proc_pidinfo, _getuid, _dup2, _execve, _getppid, ___error, __exit ]
 ...
