@@ -57,9 +57,18 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlAmd, HML_AMD)
 #define HDP_FLUSH_REQ   0x3888      /* mmBIF_BX_PF_GPU_HDP_FLUSH_REQ (0xD20 + 0x106) */
 #define HDP_FLUSH_DONE  0x388C      /* ... _DONE: risponde con i bit chiesti */
 #define GRBM_STATUS     0x8010      /* GC 10.3 mmGRBM_STATUS (0x1260 + 0xDA4): 0 = fermo */
-#define MP0_C2PMSG_35   0x5810C     /* PSP: bit 31 = bootloader pronto */
-#define MP0_C2PMSG_64   0x58180     /* PSP: comandi dell'anello, bit 31 = risposta pronta */
-#define MP0_C2PMSG_81   0x581C4     /* PSP: != 0 = sistema operativo sicuro (sOS) già in funzione */
+/* PSP (MP0 11.0, base 0x16000): C2PMSG_n è il registro 0x40 + n, cioè il byte 0x58000 + 4 * (0x40 + n). Sono i numeri
+ * che usa la X6000HWLibs (amd-funzioni.py, A14: psp_bootloader_*_11_0 leggono 0x91, 0x7a, 0xa4 e scrivono 0x63, 0x64;
+ * psp_ring_create_11_0 scrive 0x80, 0x85-0x87) e amdgpu (mmMP0_SMN_C2PMSG_32 = 0x60). Fino ad A8 qui c'erano
+ * 0x5810C/0x58180/0x581C4, sbagliati di 0x80 byte: il driver non vedeva mai la PSP pronta. */
+#define MP0_C2PMSG_35   0x5818C     /* PSP: bit 31 = bootloader pronto (0x63) */
+#define MP0_C2PMSG_36   0x58190     /* PSP: indirizzo del firmware da caricare (0x64) */
+#define MP0_C2PMSG_64   0x58200     /* PSP: comandi dell'anello, bit 31 = risposta pronta (0x80) */
+#define MP0_C2PMSG_67   0x5820C     /* PSP: puntatore di scrittura dell'anello (0x83) */
+#define MP0_C2PMSG_69   0x58214     /* PSP: indirizzo dell'anello, bassa (0x85) */
+#define MP0_C2PMSG_70   0x58218     /* PSP: indirizzo dell'anello, alta (0x86) */
+#define MP0_C2PMSG_71   0x5821C     /* PSP: grandezza dell'anello (0x87) */
+#define MP0_C2PMSG_81   0x58244     /* PSP: != 0 = sistema operativo sicuro (sOS) già in funzione (0x91) */
 #define MP1_C2PMSG_66   0x58A08     /* SMU 11: messaggio */
 #define MP1_C2PMSG_82   0x58A48     /* SMU 11: argomento e valore di ritorno */
 #define MP1_C2PMSG_90   0x58A68     /* SMU 11: risposta (1 = OK) */
@@ -142,6 +151,11 @@ static const char *reg_name(int sp, uint64_t off)
     case MP0_C2PMSG_35: return "MP0_C2PMSG_35";
     case MP0_C2PMSG_64: return "MP0_C2PMSG_64";
     case MP0_C2PMSG_81: return "MP0_C2PMSG_81";
+    case MP0_C2PMSG_36: return "MP0_C2PMSG_36";
+    case MP0_C2PMSG_67: return "PSP_RING_WPTR";
+    case MP0_C2PMSG_69: return "PSP_RING_LO";
+    case MP0_C2PMSG_70: return "PSP_RING_HI";
+    case MP0_C2PMSG_71: return "PSP_RING_SIZE";
     case MP1_C2PMSG_66: return "SMU_MSG";
     case MP1_C2PMSG_82: return "SMU_ARG";
     case MP1_C2PMSG_90: return "SMU_RESP";
@@ -392,6 +406,12 @@ static void reg_write(HmlAmd *s, int sp, uint64_t off, uint32_t v)
     store_set(s, sp, off, v);
     if (off == MP1_C2PMSG_66) {
         smu_message(s, v);
+    }
+    if (off == MP0_C2PMSG_64 || off == MP0_C2PMSG_35 || off == MP0_C2PMSG_67) {
+        /* PSP: comandi del bootloader e dell'anello e puntatore di scrittura; la risposta (bit 31, stato 0) è fissa in
+         * reg_fixed. Niente esecuzione dei comandi dell'anello: si scrive solo cosa chiede il driver */
+        SAY("PSP %s <- %#x (anello %#x:%08x, grandezza %#x)", reg_name(sp, off), v,
+            store_get(s, SP_MMIO, MP0_C2PMSG_70), store_get(s, SP_MMIO, MP0_C2PMSG_69), store_get(s, SP_MMIO, MP0_C2PMSG_71));
     }
 }
 

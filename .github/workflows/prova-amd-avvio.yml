@@ -37,7 +37,7 @@ on:
         type: string
         default: "20"
       scheda:
-        description: "Scheda AMD finta in QEMU: nessuna (come prima), 73bf (Navi 21, RX 6800 XT, tools/simulatore-amd, senza ROM) o 73bf-rom (con una ROM minima scritta da noi: solo intestazioni ATOM, tabelle vuote)"
+        description: "Scheda AMD finta in QEMU: nessuna (come prima), 73bf (Navi 21, RX 6800 XT, tools/simulatore-amd, senza ROM) o 73bf-rom (con una ROM minima scritta da noi: intestazioni ATOM e tabelle inventate firmwareinfo, umc_info, vram_info GDDR6; crea-rom.py)"
         type: choice
         options: [nessuna, 73bf, 73bf-rom]
         default: nessuna
