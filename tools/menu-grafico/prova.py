@@ -89,7 +89,7 @@ class Prova:
     def chiudi(self):
         self.q.kill()
         (self.d / "seriale.txt").write_text(self.testo)
-        for f in list(self.d.glob("*.img")) + list(self.d.glob("*.ppm")) + list(self.d.glob("*.fd")):
+        for f in list(self.d.glob("*.img")) + list(self.d.glob("*.tmp")) + list(self.d.glob("mon")) + list(self.d.glob("*.ppm")) + list(self.d.glob("*.fd")):
             f.unlink()
 
 

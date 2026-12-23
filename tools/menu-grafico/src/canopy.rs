@@ -3,7 +3,8 @@
 // Preso da UnixWrap NextGen, crates/stela-boot/src/canopy.rs, commit 64368573dc3a82b8981f0d38cf4d2d27508f94df
 // (https://github.com/ShadowDevs0x1/UnixWrap-NextGen, GPL-2.0-or-later). Segue OpenCanopy di OpenCorePkg, BSD-3-Clause,
 // Copyright (c) 2018-2019 Download-Fritz e Acidanthera: testo della licenza in LICENZE.md.
-// Modificato per HackMate-Live il 23/12/2026: cambiano solo la cartella e il nome del file di configurazione.
+// Modificato per HackMate-Live il 23/12/2026: cartella e nome del file di configurazione, e icona del
+// disco quando il tema non ha quella chiesta.
 //! The startup menu in OpenCanopy's look: a row of 144-unit entries with
 //! icons and labels over a background, the chosen one in a "Selected"
 //! frame with the "Selector" button under it, and scroll arrows when the
@@ -545,6 +546,10 @@ impl Theme {
                 }
                 if image.is_none() {
                     image = icon(volume, &root, &theme, flavour.file(), scale);
+                }
+                // HackMate-Live: il tema può non avere «Apple»; anche OpenCanopy ripiega sul disco.
+                if image.is_none() {
+                    image = icon(volume, &root, &theme, Flavour::Other.file(), scale);
                 }
                 let art_icon = match image {
                     Some(image) => centred(image, ENTRY * scale),
