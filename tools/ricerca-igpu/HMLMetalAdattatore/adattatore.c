@@ -434,6 +434,13 @@ static kern_return_t my_IOConnectCallStructMethod(unsigned int c, unsigned int s
 	return kr;
 }
 static const char *testo_cf(void *cf, char *buf, int n);
+/* identità della macchina chiesta dai framework (con HML_METAL_CAPACITA=1): chi chiede che cosa; con
+   HML_METAL_IDENTITA=MODELLO:BOARD-ID, solo per le prove, quel modello in hw.model/hw.product e nel «model» della
+   piattaforma, e quel board-id quando manca (come la sonda del video di A12) */
+static void id_nota(const char *cosa, const char *nome, const char *esito, void *ra);
+static void *id_finta_proprieta(unsigned int e, void *k, void *v);
+static int id_finto_sysctl(const char *nome, void *old, size_t *oldn, int r);
+static int capacita;
 static void *my_IORegistryEntryCreateCFProperty(unsigned int e, void *k, void *a, unsigned int o)
 {
 	void *v = IORegistryEntryCreateCFProperty(e, k, a, o);
@@ -441,6 +448,12 @@ static void *my_IORegistryEntryCreateCFProperty(unsigned int e, void *k, void *a
 		char buf[128];
 		righe_ascolto++;
 		scrivi("  IOKit proprietà ", testo_cf(k, buf, sizeof buf), v ? " trovata" : " NON trovata");
+	}
+	if (capacita) {
+		char buf[128];
+		void *f = id_finta_proprieta(e, k, v);
+		id_nota("proprietà", testo_cf(k, buf, sizeof buf), f != v ? "FINTA" : v ? "trovata" : "manca", __builtin_return_address(0));
+		v = f;
 	}
 	return v;
 }
@@ -451,6 +464,12 @@ static void *my_IORegistryEntrySearchCFProperty(unsigned int e, const char *pian
 		char buf[128];
 		righe_ascolto++;
 		scrivi("  IOKit cerca proprietà ", testo_cf(k, buf, sizeof buf), v ? " trovata" : " NON trovata");
+	}
+	if (capacita) {
+		char buf[128];
+		void *f = id_finta_proprieta(e, k, v);
+		id_nota("proprietà cercata", testo_cf(k, buf, sizeof buf), f != v ? "FINTA" : v ? "trovata" : "manca", __builtin_return_address(0));
+		v = f;
 	}
 	return v;
 }
@@ -542,11 +561,20 @@ static int my_sysctlbyname(const char *nome, void *old, size_t *oldn, void *nuov
 		if (r == 0 && old && oldn)
 			byte_esa("    valore ", old, *oldn);
 	}
+	if (capacita && nome) {
+		int f = id_finto_sysctl(nome, old, oldn, r);
+		id_nota("sysctlbyname", nome, f ? "FINTO" : r == 0 ? (old && oldn && *oldn && *oldn < 64 && ((char *)old)[0] >= ' ' ? (char *)old : "ok") : "NO",
+			__builtin_return_address(0));
+	}
 	return r;
 }
 static int my_sysctl(int *mib, unsigned int n, void *old, size_t *oldn, void *nuovo, size_t nn)
 {
 	int r = sysctl(mib, n, old, oldn, nuovo, nn);
+	if (capacita && n >= 2 && mib[0] == 6 && mib[1] == 2) { /* CTL_HW, HW_MODEL */
+		int f = id_finto_sysctl("hw.model", old, oldn, r);
+		id_nota("sysctl", "hw.model (CTL_HW, HW_MODEL)", f ? "FINTO" : r == 0 ? "ok" : "NO", __builtin_return_address(0));
+	}
 	if (ascolto && righe_ascolto <= 200) {
 		char b1[12], b2[12];
 		righe_ascolto++;
@@ -1752,7 +1780,6 @@ static void riassunto_metodi(void)
  *  - respondsToSelector: sul dispositivo (selettore, risposta, chiamante), la prima volta per selettore.
  * Le classi di Metal si avvolgono appena esistono (thread della traccia); quella del driver appena un init... di una
  * classe già avvolta restituisce il dispositivo, cioè prima che chiunque altro lo riceva. Solo nomi e numeri. */
-static int capacita;
 #define CP 1600
 #define CPV 6
 static IMP cp_orig[CP];
@@ -1892,6 +1919,77 @@ static void cp_svuota(void)
 		cp_metti(&l);
 		cp_perse = 0;
 	}
+}
+static char id_modello[64], id_board[64];
+static int id_finto;
+#define IDN 160
+static char id_visti[IDN][72];
+static int id_n;
+static void id_nota(const char *cosa, const char *nome, const char *esito, void *ra)
+{
+	char chiave[72];
+	size_t j = 0;
+	for (const char *t = cosa; *t && j < 20; t++) chiave[j++] = *t;
+	chiave[j++] = '|';
+	for (const char *t = nome ? nome : "?"; *t && j < sizeof chiave - 1; t++) chiave[j++] = *t;
+	chiave[j] = 0;
+	int nuovo = 0;
+	blocca(&chiave_cp);
+	int c = 0;
+	for (int i = 0; i < id_n && !c; i++) c = nome_uguale(id_visti[i], chiave);
+	if (!c && id_n < IDN) { memcpy(id_visti[id_n++], chiave, j + 1); nuovo = 1; }
+	sblocca(&chiave_cp);
+	if (!nuovo)
+		return;
+	linea l; l.n = 0; l.b[0] = 0;
+	ag(&l, "capacità identità: "); ag(&l, cosa); ag(&l, " "); ag(&l, nome ? nome : "?"); ag(&l, ": "); ag(&l, esito);
+	ag(&l, " (a "); agn(&l, secondi); ag(&l, " s; chiamante ");
+	simbolo(&l, (uint64_t)(uintptr_t_)ra);
+	ag(&l, ")");
+	cp_metti(&l);
+}
+static void id_leggi(const char *e)
+{
+	if (!e || !*e) return;
+	size_t i = 0, j = 0;
+	while (e[i] && e[i] != ':' && i < sizeof id_modello - 1) { id_modello[i] = e[i]; i++; }
+	id_modello[i] = 0;
+	if (e[i] == ':') i++;
+	while (e[i] && j < sizeof id_board - 1) id_board[j++] = e[i++];
+	id_board[j] = 0;
+	id_finto = id_modello[0] != 0;
+}
+static int id_finto_sysctl(const char *nome, void *old, size_t *oldn, int r)
+{
+	if (!id_finto || r != 0 || !oldn || !(nome_uguale(nome, "hw.model") || nome_uguale(nome, "hw.product")))
+		return 0;
+	size_t l = strlen(id_modello) + 1;
+	if (old && *oldn >= l) memcpy(old, id_modello, l);
+	*oldn = l;
+	return 1;
+}
+typedef void *(*fdati)(void *, const unsigned char *, long);
+static void *id_finta_proprieta(unsigned int e, void *k, void *v)
+{
+	if (!id_finto || !k)
+		return v;
+	char kb[64];
+	const char *t = testo_cf(k, kb, sizeof kb);
+	int board = nome_uguale(t, "board-id") && !v && id_board[0];
+	int modello = 0;
+	if (nome_uguale(t, "model") && v) {
+		char cl[128];
+		cl[0] = 0;
+		IOObjectGetClass(e, cl);
+		modello = strstr(cl, "PlatformExpert") != 0;
+	}
+	if (!board && !modello)
+		return v;
+	static fdati CFDataCreate;
+	if (!CFDataCreate) CFDataCreate = (fdati)dlsym(RTLD_DEFAULT, "CFDataCreate");
+	if (!CFDataCreate) return v;
+	const char *val = board ? id_board : id_modello;
+	return CFDataCreate(0, (const unsigned char *)val, (long)strlen(val) + 1);
 }
 static void cp_nota(int k, uint64_t a1, uint64_t a2, u128 r, void *ra)
 {
@@ -2879,8 +2977,10 @@ __attribute__((constructor)) static void avvio(void)
 	composizione = traccia && co && co[0] == '1';
 	const char *ca = getenv("HML_METAL_CAPACITA");
 	capacita = traccia && ca && ca[0] == '1';
-	if (capacita)
+	if (capacita) {
 		leggi_finte(getenv("HML_METAL_FINTA"));
+		id_leggi(getenv("HML_METAL_IDENTITA"));
+	}
 	if (traccia) {
 		char t2[16];
 		pthread_create(t2, 0, filo_traccia, 0);

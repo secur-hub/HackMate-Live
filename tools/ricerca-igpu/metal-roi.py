@@ -61,6 +61,10 @@ MEMORIA = re.compile(r"(?:(\w+) ptr )?\[([a-z0-9]+)(?: \+ ([a-z0-9]+)\*(\d))?(?:
 NON_SCRIVONO = ("test", "cmp", "bt", "ucomis", "comis", "prefetch", "push", "call", "jmp", "nop")
 CAMPI = {0x248: "vettore letto al crash", 0x240: "campo prima", 0x250: "campo dopo", 0x258: "campo dopo ancora"}
 BIT = 0x56b
+# funzioni esterne con cui un framework può scegliere per modello, scheda o preferenza
+IDENTITA = re.compile(r"sysctl|IORegistryEntry|IOServiceMatching|IOServiceGetMatching|IOServiceNameMatching|MGCopyAnswer|"
+                      r"MGGet|CFPreferencesCopy|CFPreferencesGet|os_variant|getenv|IOPlatform|board|MTLCreateSystemDefault|"
+                      r"MTLCopyAllDevices")
 OBIETTIVO = 0x248
 
 
@@ -286,6 +290,7 @@ class Campi:
         self.bit = []       # scritture che coprono 0x56b
         self.bit_letto = {} # funzione -> n (test [x+0x56b], 4)
         self.selettori = {} # funzione -> {selettore: n}
+        self.esterne = {}   # funzione esterna di identità o preferenze -> funzioni di QuartzCore che la chiamano
         n_ins = 0
         for k, ini in enumerate(self.ordinati):
             fine = self.ordinati[k + 1] if k + 1 < len(self.ordinati) else t.end
@@ -299,6 +304,11 @@ class Campi:
                         ultimo_sel = self.selettore_a(ia + isz + d, mn == "lea")
                 elif mn == "call" or (mn == "jmp" and "rip" in op):
                     dest = self.dest_chiamata(ia, isz, op)
+                    if dest is not None and not (t.addr <= dest < t.end) and not (
+                            self.stub_objc and self.stub_objc.addr <= dest < self.stub_objc.end):
+                        nd = self.nome_di(dest)
+                        if IDENTITA.search(nd):
+                            self.esterne.setdefault(nd, set()).add(ini)
                     sel = None
                     if dest is not None and self.stub_objc and self.stub_objc.addr <= dest < self.stub_objc.end:
                         sel = self.selettore_stub(dest)
@@ -438,6 +448,20 @@ class Campi:
             print(f"  {self.nome_funzione(f)}: +{ia - f:#x} {mn} {op}")
         print(f"  letture con test di +{BIT:#x}: " + "; ".join(
             f"{self.nome_funzione(f)} ({n})" for f, n in sorted(self.bit_letto.items(), key=lambda kv: -kv[1])[:20]))
+        print("== funzioni esterne per modello, scheda, preferenze o ambiente chiamate da QuartzCore (chi le chiama)")
+        for nd in sorted(self.esterne):
+            fs = sorted(self.esterne[nd])
+            print(f"  {nd}: {len(fs)} funzioni: " + "; ".join(self.nome_funzione(f) for f in fs[:8]) + (" ..." if len(fs) > 8 else ""))
+        try:
+            cs = self.img.section("__cstring", "__TEXT")
+            testi = self.c.read(cs.addr, cs.size) if cs else b""
+            for parola in (b"board-id", b"hw.model", b"hw.product", b"IOPlatformExpertDevice", b"model", b"MacBookPro",
+                           b"Macmini", b"iMac", b"GPUFamily", b"OcclusionCulling", b"occlusion", b"DISABLE_OCCLUSION"):
+                trovati = [x.decode("ascii", "replace") for x in testi.split(b"\0") if parola in x]
+                print(f"  stringhe di QuartzCore con «{parola.decode()}»: {len(trovati)}" +
+                      (": " + " | ".join(t[:60] for t in trovati[:8]) if trovati else ""))
+        except Exception as e:  # noqa: BLE001
+            print(f"  stringhe: {e}")
         # il racconto delle scritture importanti
         importanti = [x for x in self.scritte if x[4] == OBIETTIVO]
         importanti.sort(key=lambda x: ("Context" not in self.nome_funzione(x[0]), x[0]))
