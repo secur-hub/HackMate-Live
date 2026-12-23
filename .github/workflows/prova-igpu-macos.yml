@@ -69,9 +69,9 @@ on:
         options: ["no", schermo, gt, tutto]
         default: "no"
       metal:
-        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255); si-con-fix65 = si senza togliere le variabili CA_ (toglie solo fix39); si-ca = si che tiene le sole variabili CA_ scritte in argomenti come hml_ca=NOME,NOME (per esempio hml_ca=DIRTY_REGIONS; tutte, nessuna), con hml_comp=1 la traccia della composizione, con hml_roi=1 l'analisi del crash in QuartzCore (2: anche chi scrive i campi del contesto), con hml_cap=1 le capacità chieste al dispositivo, con hml_finta=sel/arg/valore risposte finte e con hml_identita=MODELLO:BOARD-ID un Mac finto per WindowServer, solo per le prove (questi pezzi non vanno negli argomenti di avvio); si-sw = si-ca con in più l'analisi di chi sceglie il disegno dello schermo in software (SkyLight, CoreDisplay, QuartzCore: metal-sw.py); si-iop = si-sw con hml_pref=1 che toglie dalla cache di macOS 27 anche fix40, così IOPresentment può accendersi (metal-iop.py)"
+        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255); si-con-fix65 = si senza togliere le variabili CA_ (toglie solo fix39); si-ca = si che tiene le sole variabili CA_ scritte in argomenti come hml_ca=NOME,NOME (per esempio hml_ca=DIRTY_REGIONS; tutte, nessuna), con hml_comp=1 la traccia della composizione, con hml_roi=1 l'analisi del crash in QuartzCore (2: anche chi scrive i campi del contesto), con hml_cap=1 le capacità chieste al dispositivo, con hml_finta=sel/arg/valore risposte finte e con hml_identita=MODELLO:BOARD-ID un Mac finto per WindowServer, solo per le prove (questi pezzi non vanno negli argomenti di avvio); si-sw = si-ca con in più l'analisi di chi sceglie il disegno dello schermo in software (SkyLight, CoreDisplay, QuartzCore: metal-sw.py); si-iop = si-sw con hml_pref=1 che toglie dalla cache di macOS 27 anche fix40, così IOPresentment può accendersi (metal-iop.py); live = come lo fa la live, con gli script del ramo guida/metal-intel (costruisci-in-alpine.sh intel e scrivi, HML_METAL=1): il registro dell'adattatore si rilegge dal disco alla fine"
         type: choice
-        options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale", "si-compilatore-interno", "si-servizio", "si-con-fix65", "si-ca", "si-sw", "si-iop"]
+        options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale", "si-compilatore-interno", "si-servizio", "si-con-fix65", "si-ca", "si-sw", "si-iop", live]
         default: "no"
       processore:
         description: "Macchina di GitHub: amd (macOS con un EPYC, come finora), intel (macchina Intel, macOS con un Haswell simulato, stepping 3: parte, 23/12), intel-host (macchina Intel, processore così com'è: -cpu host, macOS si ferma subito dopo il bootloader), qualsiasi (prende quella che arriva)"
@@ -222,6 +222,17 @@ jobs:
       - name: "Metal: i pezzi Intel (driver ricostruito dalla cache di Tahoe, librerie, adattatore)"
         if: env.METAL != 'no'
         run: |
+          # live: gli script del ramo guida/metal-intel, nella cartella come la prepara la ISO (scripts/03-configure-autostart.sh)
+          if [ "$METAL" = live ]; then
+            mkdir -p /work/live /work/hml /work/T
+            git fetch -q --depth 1 origin guida/metal-intel && git archive FETCH_HEAD | tar -x -C /work/live
+            echo "live: $(git log -1 --format='%h %s' FETCH_HEAD)"
+            cp -R /work/live/rootfs-overlay/usr/local/lib/hackmate-live/anathema/. /work/hml/
+            sed -n '/^I="\$T/,/^log "Compilo la libreria/p' /work/live/scripts/03-configure-autostart.sh | sed '$d' > /work/copia.sh
+            T=/work/T SRC=/work/live sh -eu /work/copia.sh
+            cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel /work/hml/intel
+            exit 0
+          fi
           command -v ld64.lld >/dev/null || command -v lld >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lld; }
           # diagnosi-plugin-originale: come diagnosi, ma il plugin del compilatore resta x86_64h come in Tahoe (per i
           # processori Intel); dopo questo passo vale come diagnosi
@@ -263,6 +274,12 @@ jobs:
       - name: Chiavetta con i driver Intel di Tahoe (solo il passo 70)
         run: |
           set -o pipefail
+          if [ "$METAL" = live ]; then
+            sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_METAL=1 -v /work:/work -v /work/hml:/hml:ro \
+              alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh intel' 2>&1 | tail -60
+            grep -xq metal=1 /work/m27/intel.txt
+            exit 0
+          fi
           sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
             alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tail -60
@@ -277,10 +294,11 @@ jobs:
           truncate -s 40G /work/usb.raw
           loop=$(sudo losetup --find --show /work/usb.raw)
           sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
-            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            -v "$([ "$METAL" = live ] && echo /work/hml || echo "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema"):/hml:ro" alpine:3.25 \
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
+          [ "$METAL" != live ] || cut -c1-300 /work/logs/usb-metal.log
           sudo losetup -d "$loop"
-          if [ "$METAL" != no ]; then
+          if [ "$METAL" != no ] && [ "$METAL" != live ]; then
             echo "== Metal: pezzi nel disco (apfs-edit)"
             # si: senza fix39 e fix65; si-con-fix39: senza fix65; diagnosi: con tutte e due (WindowServer disegna come
             # sempre, l'adattatore dice solo se il driver Metal si carica e cosa vede)
@@ -401,7 +419,7 @@ jobs:
           PANIC='^panic(cpu'
           for giro in 1 2 3; do
           guardia=
-          if [ "$METAL" = si-iop ]; then
+          if [ "$METAL" = si-iop ] || [ "$METAL" = live ]; then
             ( while sleep "${PASSO:-10}"; do
                 sudo grep -aq "$PANIC" /work/serial.log 2>/dev/null || continue
                 sleep "$((3 * ${PASSO:-10}))"; echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true; break
@@ -419,7 +437,7 @@ jobs:
               -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
               2> /work/igd.log || true
           [ -z "$guardia" ] || kill "$guardia" 2>/dev/null || true
-          [ "$METAL" = si-iop ] && [ "$giro" -lt 3 ] && sudo grep -aq "$PANIC" /work/serial.log || break
+          { [ "$METAL" = si-iop ] || [ "$METAL" = live ]; } && [ "$giro" -lt 3 ] && sudo grep -aq "$PANIC" /work/serial.log || break
           sudo grep -aq "ESITO schermo" /work/serial.log && break
           echo "giro $giro: panic all'avvio, macOS si riaccende: $(sudo grep -a -m1 "$PANIC" /work/serial.log | cut -c1-160)"
           sudo mv /work/serial.log "/work/serial-giro$giro.log"; sudo mv /work/igd.log "/work/igd-giro$giro.log"
@@ -434,6 +452,14 @@ jobs:
         run: |
           cd /work 2>/dev/null || exit 0
           sudo chmod a+r serial.log igd.log kcbuild-intel.log 2>/dev/null || true
+          # live: l'adattatore scrive in un file di macOS, non sulla seriale; si rilegge dal disco e si aggiunge qui in fondo
+          if [ "$METAL" = live ] && [ -f usb.raw ]; then
+            sudo docker run --rm -v /work:/work alpine:3.25 /work/metal/anathema-media apfs-edit /work/usb.raw@p2 --volume M27 \
+              get /private/var/tmp/HMLMetal.log --out /work/HMLMetal.log 2>&1 | tail -3 || true
+            sudo chmod a+rw serial.log HMLMetal.log 2>/dev/null || true
+            echo "== live: registro di Metal nel disco: $(wc -l < HMLMetal.log 2>/dev/null || echo MANCA) righe"
+            [ ! -f HMLMetal.log ] || cat HMLMetal.log >> serial.log
+          fi
           echo "== monitor finto"; grep -a "hml-igd" igd.log | grep -v "TCG\|AUX\|hml-igd: [RW] " | uniq | head -40
           echo "== canale AUX (transazioni)"; grep -a "hml-igd: AUX" igd.log | sort | uniq -c | sort -rn | head -40
           echo "== registri scritti (traccia)"; grep -ac "hml-igd: W " igd.log || true
@@ -472,7 +498,7 @@ jobs:
             echo "== Metal: il compilatore degli shader visto da WindowServer (processi, thread, ambiente) e pipeline create"
             grep -a "HMLMetal\[WindowServer\]: traccia \(compilatore\|  thread:\|  eseguibile\|  ambiente\|pipeline\)" serial.log | cut -c1-460 | head -150 || true
             echo "== Metal: messaggi di dyld"; grep -a "dyld\[[0-9]*\]" serial.log | awk '!s[$0]++' | cut -c1-300 | head -40 || true
-            if [ "$METAL" = si-ca ]; then
+            if [ "$METAL" = si-ca ] || [ "$METAL" = live ]; then
               echo "== Metal: composizione (chi chiama i client dell'acceleratore, metodi di Metal e del driver contati)"
               grep -a "HMLMetal\[WindowServer\]: traccia \(chiamante\|    \.\.\.\|  \.\.\.\|ObjC\|  -\[\|composizione\|client figli\|IOConnectTrap\|IOServiceOpen Intel\|IOKit IntelAccelerator\|Metal a \)" serial.log | grep -av "traccia capacit" | cut -c1-460 | head -1500 || true
               if [ "${HML_CAP:-0}" = 1 ]; then
@@ -507,7 +533,7 @@ jobs:
             fi
           fi
           mkdir -p /work/rapporto && sudo chmod a+r serial-giro*.log igd-giro*.log 2>/dev/null || true
-          cp serial*.log igd*.log kcbuild-intel.log /work/rapporto/ 2>/dev/null || true
+          cp serial*.log igd*.log kcbuild-intel.log HMLMetal.log /work/rapporto/ 2>/dev/null || true
 
       - name: Carica i registri
         if: always()
