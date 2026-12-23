@@ -91,6 +91,12 @@ enum { PORT_A, PORT_B, PORT_C, PORT_D, PORT_E };
 #define PLANE_OFFSET(p)    (0x701A4 + 0x1000 * (p))
 #define PLANE_SURF(p)      (0x7019C + 0x1000 * (p))
 #define PLANE_SURFLIVE(p)  (0x701AC + 0x1000 * (p))
+#define PLANE(n)           (0x100 * (n))             /* da sommare ai PLANE_*: piano n + 1 della stessa pipe */
+#define NPLANES 4
+#define PIPE_FLIPCNT(p)    (0x70044 + 0x1000 * (p))
+#define PIPE_FRMTMSTMP(p)  (0x70048 + 0x1000 * (p))
+#define PIPE_FLIPTMSTMP(p) (0x7004C + 0x1000 * (p))
+#define DE_TIMESTAMP       0x44070                   /* orologio dello schermo, in microsecondi */
 #define SFUSE_STRAP        0xC2014
 #define SDEISR             0xC4000
 #define SDEIMR             0xC4004
@@ -147,6 +153,7 @@ enum { PORT_A, PORT_B, PORT_C, PORT_D, PORT_E };
 #define MASTER_DE_PORT     (1u << 20)
 #define MASTER_DE_PCH      (1u << 23)
 #define PIPE_VBLANK        (1u << 0)
+#define PIPE_FLIP_DONE(n)  (1u << (3 + (n)))         /* piano n + 1: immagine nuova in uso */
 #define SDE_GMBUS          (1u << 17)
 static const uint32_t aux_irq_bit[NPORTS] = { 1u << 0, 1u << 25, 1u << 26, 1u << 27, 0 };
 static const uint32_t sde_hpd_bit[NPORTS] = { 0, 1u << 21, 1u << 22, 1u << 23, 0 };
@@ -206,6 +213,9 @@ struct HmlIgd {
     /* pcode, schermo */
     int64_t t0;
     uint32_t frames[4];
+    /* cambi di immagine (flip): in attesa del vblank (un bit per piano) e conteggi per il registro */
+    uint32_t flip_pending[3];
+    uint32_t flip_from[3], flip_moved, flip_done, flip_irq, flip_waits, flip_said;
     char last_status[160];
     uint32_t last_hash, img_changes;
     char last_state[256];
@@ -786,6 +796,7 @@ static void firmware_plane(HmlIgd *s, int w, int h)
     W(s, 0x7018C, 0);                                                    /* PLANE_POS */
     W(s, 0x70190, ((h - 1) << 16) | (w - 1));                            /* PLANE_SIZE */
     W(s, PLANE_SURF(0), 0);
+    W(s, PLANE_SURFLIVE(0), 0);
     W(s, PLANE_CTL(0), (1u << 31) | (4u << 24));                         /* acceso, XRGB 8888, lineare */
 }
 
@@ -913,6 +924,91 @@ static void firmware_modeset(HmlIgd *s, uint32_t req)
         (uint64_t)ap);
 }
 
+/* --- cambio di immagine (flip) ------------------------------------------------------------------------
+ * Come Gen9: scrivere PLANE_SURF (o MI_DISPLAY_FLIP nell'anello) chiede l'immagine nuova; la pipe la prende al vblank, o
+ * subito se il cambio è asincrono o la pipe è spenta. Solo allora PLANE_SURFLIVE cambia e arriva l'interruzione «flip
+ * done» del piano. PIPE_FLIPCNT e PIPE_FLIPTMSTMP contano le richieste del piano 1. Riferimenti: PRM Skylake volume 2a
+ * (MI_DISPLAY_FLIP, MI_WAIT_FOR_EVENT), i915 e GVT-g (gvt/handlers.c, pri_surf_mmio_write; gvt/cmd_parser.c).
+ * Le righe cominciano con «gt lavori», così i rapporti le mostrano e il confronto con Linux le salta. */
+enum { FLIP_MMIO, FLIP_CS, FLIP_50080 };
+
+static uint32_t display_time(void)
+{
+    return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1000;
+}
+
+static bool pipe_on(HmlIgd *s, int p)
+{
+    return (R(s, PIPECONF(p)) & (1u << 31)) || (s->kbl && edp_pipe(s) == p);
+}
+
+static void flip_finish(HmlIgd *s, int p, int n)
+{
+    uint32_t isr = DE_PIPE_ISR(p), bit = PIPE_FLIP_DONE(n);
+    s->flip_pending[p] &= ~(1u << n);
+    W(s, PLANE_SURFLIVE(p) + PLANE(n), R(s, PLANE_SURF(p) + PLANE(n)));
+    s->flip_done++;
+    /* solo se il driver la vuole (i915 la tiene mascherata: per lui non cambia niente) */
+    if (pipe_on(s, p) && !(R(s, isr + 4) & bit) && (R(s, isr + 0xC) & bit)) {
+        s->flip_irq++;
+        raise_event(s, isr, bit);
+        W(s, isr, R(s, isr) & ~bit);                      /* nell'ISR è un impulso */
+    }
+}
+
+static void plane_flip(HmlIgd *s, int p, int n, uint32_t surf, bool async, int from)
+{
+    static const char *const how[] = { "PLANE_SURF", "MI_DISPLAY_FLIP", "0x50080" };
+    uint32_t live = R(s, PLANE_SURFLIVE(p) + PLANE(n)), ctl = R(s, PLANE_CTL(p) + PLANE(n));
+    W(s, PLANE_SURF(p) + PLANE(n), surf);
+    s->flip_from[from]++;
+    if (n == 0) {
+        W(s, PIPE_FLIPCNT(p), R(s, PIPE_FLIPCNT(p)) + 1);
+        W(s, PIPE_FLIPTMSTMP(p), display_time());
+    }
+    if ((surf ^ live) & ~0xFFFu) {                        /* indirizzo nuovo: una riga al primo, al 10°, al 100°, ... */
+        uint32_t k = ++s->flip_moved;
+        while (k >= 10 && k % 10 == 0) {
+            k /= 10;
+        }
+        if (k == 1) {
+            SAY("gt lavori schermo: immagine nuova n. %u: pipe %c piano %d, da %#x a %#x, tiling %u formato %u%s%s (%s)",
+                s->flip_moved, 'A' + p, n + 1, live & ~0xFFFu, surf & ~0xFFFu, (ctl >> 10) & 7, (ctl >> 24) & 0xF,
+                (ctl & (1u << 15)) ? " compressa" : "", async ? " asincrono" : "", how[from]);
+        }
+    }
+    s->flip_pending[p] |= 1u << n;
+    if (async || !pipe_on(s, p)) {
+        flip_finish(s, p, n);
+    }
+}
+
+/* i registri dei cambi di immagine: true se gestito qui */
+static bool flip_reg_write(HmlIgd *s, uint32_t off, uint32_t val)
+{
+    /* la porta dei cambi per il motore (GVT-g, gvt/reg.h): piano 1 e piano 2 delle pipe A, B e C */
+    static const uint32_t de_flip[6] = { 0x50080, 0x50088, 0x5008C, 0x50090, 0x50098, 0x5009C };
+    for (int p = 0; p < 3; p++) {
+        for (int n = 0; n < NPLANES; n++) {
+            if (off == PLANE_SURF(p) + PLANE(n)) {
+                plane_flip(s, p, n, val, R(s, PLANE_CTL(p) + PLANE(n)) & (1u << 9), FLIP_MMIO);
+                return true;
+            }
+            if (off == PLANE_SURFLIVE(p) + PLANE(n)) {    /* sola lettura */
+                return true;
+            }
+        }
+    }
+    for (int i = 0; i < 6; i++) {
+        if (off == de_flip[i]) {
+            W(s, off, val);
+            plane_flip(s, i % 3, i / 3, val & ~0xFFFu, (val & 3) == 1, FLIP_50080);
+            return true;
+        }
+    }
+    return false;
+}
+
 /* --- registri ------------------------------------------------------------------------------------------ */
 static uint32_t pwr_well_state(HmlIgd *s)
 {
@@ -1011,6 +1107,7 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
         return v;
     }
     case MASTER_IRQ:            return (R(s, off) & MASTER_ENABLE) | pending_master(s);
+    case DE_TIMESTAMP:          return display_time();
     /* RING_MI_MODE dei motori (render, video, video 2, enhance, copia): niente gira, quindi sempre «fermo» (MODE_IDLE) */
     case 0x0209C: case 0x1209C: case 0x1C09C: case 0x1A09C: case 0x2209C:
         return R(s, off) | (1u << 9);
@@ -1031,9 +1128,6 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
         if (p < 3 && off == PIPE_FRMCOUNT(p)) {
             return s->frames[p];
         }
-        if (p < 3 && off == PLANE_SURFLIVE(p)) {
-            return R(s, PLANE_SURF(p));
-        }
     }
     for (int port = 0; port < NPORTS; port++) {
         if (off == DDI_BUF_CTL(port)) {
@@ -1050,7 +1144,7 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
 static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
 {
     trace_reg(s, 'W', off, val);
-    if (gt_reg_write(s, off, val) || (s->kbl && kbl_reg_write(s, off, val))) {
+    if (gt_reg_write(s, off, val) || (s->kbl && kbl_reg_write(s, off, val)) || flip_reg_write(s, off, val)) {
         return;
     }
     switch (off) {
@@ -1435,6 +1529,41 @@ static void gt_report(HmlIgd *s, GtCtx *c, const char *why, bool ggtt, uint64_t 
     }
 }
 
+/* MI_DISPLAY_FLIP: piano in 12:8 (0-2 = piano 1 di A, B, C; 4-12 = piani 2, 3 e 4), passo e tiling nella seconda parola
+ * (non per i cambi asincroni), indirizzo GGTT e tipo nella terza */
+static void gt_display_flip(HmlIgd *s, const uint32_t *d)
+{
+    int code = (d[0] >> 8) & 0x1F, p = code < 3 ? code : (code - 4) % 3, n = code < 3 ? 0 : (code - 4) / 3 + 1;
+    bool async = (d[2] & 3) == 1;
+    if (code == 3 || code > 12) {
+        gt_unknown(s, "MI_DISPLAY_FLIP di un piano che non esiste", d[0]);
+        return;
+    }
+    if (!async) {
+        uint32_t stride = PLANE_STRIDE(p) + PLANE(n), ctl = PLANE_CTL(p) + PLANE(n);
+        if ((d[1] >> 6) & 0x3FF) {
+            W(s, stride, (R(s, stride) & ~0x3FFu) | ((d[1] >> 6) & 0x3FF));
+        }
+        W(s, ctl, (R(s, ctl) & ~(7u << 10)) | ((d[1] & 7) << 10));
+    }
+    plane_flip(s, p, n, d[2] & ~0xFFFu, async, FLIP_CS);
+}
+
+/* MI_WAIT_FOR_EVENT su un cambio in attesa: qui il motore non si può fermare, quindi il cambio si fa subito. Così ciò che
+ * segue nell'anello («l'immagine vecchia è libera») resta vero. Le attese del vblank e delle righe passano e basta. */
+static void gt_wait_flip(HmlIgd *s, uint32_t h)
+{
+    static const uint8_t bit[3][NPLANES] = { { 1, 2, 6, 17 }, { 9, 10, 7, 18 }, { 15, 20, 16, 19 } };
+    for (int p = 0; p < 3; p++) {
+        for (int n = 0; n < NPLANES; n++) {
+            if ((h & (1u << bit[p][n])) && (s->flip_pending[p] & (1u << n))) {
+                s->flip_waits++;
+                flip_finish(s, p, n);
+            }
+        }
+    }
+}
+
 /* Esegue una sequenza di comandi; buf = i comandi già letti (anello) oppure NULL e si legge dalla memoria (batch). */
 static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool ggtt, uint64_t va, int depth)
 {
@@ -1485,7 +1614,10 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                           ? 0xFF : 0x3F;
             len = op < 0x10 ? 1 : (h & lm) + 2;
             switch (op) {
-            case 0x00: case 0x03: case 0x04: case 0x05: case 0x08: case 0x0B:   /* NOOP, WAIT_FOR_EVENT, ARB, ... */
+            case 0x00: case 0x04: case 0x05: case 0x08: case 0x0B:              /* NOOP, ARB, ... */
+                break;
+            case 0x03:                                            /* MI_WAIT_FOR_EVENT */
+                gt_wait_flip(s, h);
                 break;
             case 0x02:                                            /* MI_USER_INTERRUPT */
                 gt_irq(s, c->e, GT_USER_IRQ);
@@ -1592,15 +1724,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 }
                 break;
             }
-            case 0x14: {                                          /* MI_DISPLAY_FLIP (SKL: piano in 12:8) */
-                int pipe = (h >> 8) & 0x1F;
-                if (pipe < 3) {
-                    reg_write(s, PLANE_SURF(pipe), d[2] & ~0xFFFu);
-                    raise_event(s, DE_PIPE_ISR(pipe), 1u << 3);   /* PLANE1_FLIP_DONE */
-                }
-                gt_unknown(s, "MI_DISPLAY_FLIP", h);
+            case 0x14:                                            /* MI_DISPLAY_FLIP */
+                gt_display_flip(s, d);
                 break;
-            }
             case 0x1A: case 0x1C: case 0x29: case 0x2A: case 0x2F: case 0x12: case 0x13: case 0x28:
                 break;                                            /* MATH, SEMAPHORE_WAIT, LRM, LRR, ATOMIC, ... */
             default:
@@ -1850,8 +1976,17 @@ static void vblank_tick(void *opaque)
 {
     HmlIgd *s = opaque;
     for (int p = 0; p < 3; p++) {
-        if ((R(s, PIPECONF(p)) & (1u << 31)) || (s->kbl && edp_pipe(s) == p)) {
+        bool on = pipe_on(s, p);
+        if (on) {
             s->frames[p]++;
+            W(s, PIPE_FRMTMSTMP(p), display_time());
+        }
+        for (int n = 0; n < NPLANES; n++) {                /* le immagini chieste nel fotogramma che finisce */
+            if (s->flip_pending[p] & (1u << n)) {
+                flip_finish(s, p, n);
+            }
+        }
+        if (on) {
             raise_event(s, DE_PIPE_ISR(p), PIPE_VBLANK);
         }
     }
@@ -1883,6 +2018,14 @@ static void vblank_tick(void *opaque)
             pstrcpy(s->last_state, sizeof(s->last_state), st);
             SAY("stato %us: %s", s->ticks / 60, st);
         }
+    }
+    /* ogni 30 s, solo se ce ne sono stati: i cambi di immagine dall'inizio */
+    uint32_t flips = s->flip_from[FLIP_MMIO] + s->flip_from[FLIP_CS] + s->flip_from[FLIP_50080];
+    if ((s->ticks + 1) % (60 * 30) == 0 && flips != s->flip_said) {
+        s->flip_said = flips;
+        SAY("gt lavori schermo %us: cambi chiesti con PLANE_SURF=%u MI_DISPLAY_FLIP=%u 0x50080=%u, a un indirizzo nuovo=%u, "
+            "finiti=%u, interruzioni=%u, attesi dal motore=%u", (s->ticks + 1) / 60, s->flip_from[FLIP_MMIO],
+            s->flip_from[FLIP_CS], s->flip_from[FLIP_50080], s->flip_moved, s->flip_done, s->flip_irq, s->flip_waits);
     }
     /* ogni 30 s: i registri GT letti più spesso (un driver che aspetta il motore 3D li interroga in giro) */
     if (++s->ticks % (60 * 30) == 0 && s->trace_gt) {
@@ -2031,6 +2174,20 @@ static int monitor_index(HmlIgd *s)
     return s->monitor_port && s->monitor_port[0] ? toupper(s->monitor_port[0]) - 'A' : s->kbl ? PORT_A : PORT_B;
 }
 
+/* una riga di punti del piano -> XRGB 8888: 10 bit per colore (formato 2) e rosso e blu scambiati (bit 20). Il formato a
+ * 64 bit per punto (6) non è gestito. */
+static void line_to_xrgb(uint32_t *px, int n, uint32_t ctl)
+{
+    bool ten = ((ctl >> 24) & 0xF) == 2, rgbx = ctl & (1u << 20);
+    for (int i = 0; (ten || rgbx) && i < n; i++) {
+        uint32_t v = px[i];
+        if (ten) {
+            v = ((v >> 6) & 0xFF0000) | ((v >> 4) & 0xFF00) | ((v >> 2) & 0xFF);
+        }
+        px[i] = rgbx ? (v & 0xFF00) | ((v >> 16) & 0xFF) | ((v & 0xFF) << 16) : v;
+    }
+}
+
 static bool gfx_update(void *opaque)
 {
     HmlIgd *s = opaque;
@@ -2052,7 +2209,7 @@ static bool gfx_update(void *opaque)
     int w = ((src >> 16) & 0x1fff) + 1, h = (src & 0x1fff) + 1;
     uint32_t ctl = R(s, PLANE_CTL(t));
     int tiling = (ctl >> 10) & 7;
-    uint32_t surf = R(s, PLANE_SURF(t)) & ~0xfffu;
+    uint32_t surf = R(s, PLANE_SURFLIVE(t)) & ~0xfffu;         /* quella in uso, non quella appena chiesta */
     uint32_t stride = (R(s, PLANE_STRIDE(t)) & 0x3ff) * (tiling == 1 ? 512 : tiling >= 4 ? 128 : 64);
     uint32_t offs = R(s, PLANE_OFFSET(t));
     int ox = offs & 0x1fff, oy = (offs >> 16) & 0x1fff;
@@ -2079,6 +2236,7 @@ static bool gfx_update(void *opaque)
             }
         }
         memcpy(out + y * ostride, line + ox * 4, MIN((uint32_t)w * 4, stride > (uint32_t)ox * 4 ? stride - ox * 4 : 0));
+        line_to_xrgb((uint32_t *)(out + y * ostride), w, ctl);
     }
     /* solo numeri nel registro (nessuna immagine): quanto è acceso lo schermo e se il contenuto cambia */
     uint32_t hash = 2166136261u;
