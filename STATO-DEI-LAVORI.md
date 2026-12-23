@@ -438,6 +438,18 @@ Xeon con `-cpu host` invece non riceve le correzioni MSR (modello sconosciuto). 
 per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` su Intel: tutto l'insieme AMD).
 `51212161035` (`host,model=94`, senza la nuova diagnosi) annullata: con un modello Skylake avrebbe la stessa divisione.
 
+**Esiti (23/12, A1):**
+- `51213682324` (Xeon 6975P-C, **`EPYC-Rome,kvm=on,vendor=AuthenticAMD`**): **macOS 27 parte sulla macchina Intel**
+  (seriale 681 righe al primo minuto, 3703 a fine prova), con tutto l'insieme AMD del caricatore come sulle macchine AMD.
+  Metal come su AMD: dispositivo «Intel(R) Iris(TM) Plus Graphics 655», driver caricato (36 classi), compilazione del
+  sorgente, pipeline di calcolo e di disegno **riuscite**, `libMTLIGCCompilerPlugin` caricato (con la correzione del
+  plugin `x86_64h` → `x86_64` di `metal-pezzi.sh`, sempre applicata); schermo 100% di punti accesi; arresti solo per
+  «Expected boot data disk to be non-null» (processi 58, 267, 360, 366, come su AMD). **Quindi le macchine Intel di
+  GitHub si possono usare** con `cpu_qemu=EPYC-Rome,kvm=on,vendor=AuthenticAMD`: dal punto di vista di macOS è uguale a una
+  macchina AMD (cpufamily forzata Penryn), non prova un processore Intel vero.
+- `51213634599` (Skylake con la nuova diagnosi): fermata prima di macOS, errore 504 di GitHub scaricando il KDK di Tahoe
+  (`dortania/KdkSupportPkg`). Non ripetuta.
+
 ### 3.5 Passaggio ad Anathema v0.1.0-beta1 e macOS 27.3 definitivo
 
 - Versione vecchia fissata ovunque: `b2e6c1d280551fd15cf06b167862e342ffa04d5a`, con la copia personale 27.3 beta
