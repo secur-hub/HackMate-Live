@@ -423,6 +423,36 @@ elenco, famiglie (per numero PCI), librerie, simboli e conflitti. Workflow `prov
   con tabelle inventate porterebbe un passo più in là (tabella della memoria, poi `firmwareinfo`, oggetti dello schermo,
   PowerPlay di SMU 11), ma il lavoro vero lo dice solo un VBIOS vero.
 
+### 3.3c Dispositivi dietro le porte PCIe (nota generale, vale per tutti i PC; E8 e A14, 23/12)
+
+**Conclusione (certa per la macchina virtuale, molto probabile per i PC veri): non è un limite di Anathema.** Il «solo bus 0»
+visto da A8 in QEMU è una differenza tra QEMU e l'hardware vero.
+- **Codice (Anathema beta1 `9a5310c`, sola lettura, `tools/m27/kext/AnathemaACPIPlatform/pci.cpp`):** `AnathemaPCIRoot` è
+  un `IOPCIHostBridge` su `PNP0A03`; prende `_BBN` e l'intervallo dei bus da `_CRS` (QEMU: 0-255), l'ECAM di tutti i bus
+  da MCFG (altrimenti 0xCF8/0xCFC per i bus < 256) e dà a IOPCIFamily le finestre. Guarda solo il bus 0 per le **sue** liste
+  (BAR e finestre dei ponti da non dare via), ma la scansione dietro i ponti la fa **IOPCIFamily di Apple**
+  (`IOPCIConfigurator::bridgeScanBus`, poi `IOPCI2PCIBridge`), come su un Mac.
+- **Causa in QEMU:** IOPCIFamily non scende dietro una porta che dichiara di saper riportare il collegamento (Link
+  Capabilities bit 20) ma ha spento «Data Link Layer Link Active» (Link Status bit 13): la segna `nolink`. Le
+  `pcie-root-port` di QEMU q35 accendono quel bit solo con l'hot-plug PCIe nativo; con l'hot-plug ACPI (predefinito di q35)
+  resta spento, **anche con `hotplug=off` sulla porta**. Visto da E8 (run `51274897351`, xHCI e NVMe dietro porte) e
+  rifatto da A14 (`prova-amd-avvio`, `ponti=si`, run `51286091007`: quattro porte, con e senza hot-plug e con uno switch
+  x3130 dietro, con e1000e, NVMe e la finta Navi 21): per tutte `bridge 0:N:0(0x1b36:0xc) nolink linkStatus 0x0011,
+  linkCaps 0x300604`; i quattro `pci-bridge` e i loro `IOPCI2PCIBridge` nascono, dietro nessun dispositivo.
+- **Con `-global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off`** (hot-plug nativo) il bit è acceso (`linkStatus
+  0x2011`) e macOS 27 pubblica e usa i dispositivi dietro le porte: E8 (run `51282694679`) monta la radice da un xHCI a
+  1:0:0; A14 (`ponti=si-nativo`, run `51292466080`) per la finta Navi 21 dietro una porta: vedi § 3.3b «Seguito (A14)».
+  **Per le prove in QEMU con dispositivi dietro porte PCIe va messo sempre quel `-global`.**
+- **PC veri:** le porte PCIe Intel e AMD accendono il bit quando il collegamento è su (i Mac Intel vedono così tutto quello
+  che hanno dietro le porte). Prove dagli autori di Anathema (`PROGRESS.md`, `docs/hardware.md`): un Ryzen 5 5500 su
+  A520 (dove USB e SATA stanno tutti dietro ponti interni) arriva alla scrivania con tastiera USB e disco SATA, e una GTX
+  1650 nello slot x16 (dietro la porta del processore) accesa da NVClean. Quindi schede video, NVMe, Wi-Fi, lettori SD
+  dietro le porte **dovrebbero essere visti**. Da controllare sul primo PC con `pci_log=0x80000200 pci_log_mode=2` negli
+  argomenti: per ogni porta la riga `bridge 0:N:F ... linkStatus 0x....` deve avere il bit 0x2000 e non la parola `nolink`.
+- **Proposta per B o per gli autori (non urgente):** nessuna correzione nel codice; nelle loro ricette QEMU con
+  `pcie-root-port` mettere il `-global` sopra (in alternativa, solo per la macchina virtuale, la proprietà
+  `IOPCIIgnoreLinkStatus` sui ponti, che IOPCIFamily già legge in `bridgeScanBus`).
+
 ### 3.4 Metal (accelerazione grafica dei programmi)
 
 Su Anathema WindowServer disegna via software: lo forza Anathema stesso, con fix39 `useIOP NO` e fix65 con le
