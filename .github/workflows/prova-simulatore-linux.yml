@@ -10,6 +10,8 @@ on:
     branches: ['simulatore/**']
     paths:
       - 'tools/simulatore-igpu/**'
+      - 'tools/ricerca-igpu/memoria-kbl.py'
+      - 'tools/ricerca-igpu/prova-memoria-kbl/**'
       - '.github/workflows/prova-simulatore-linux.yml'
   workflow_dispatch:
     inputs:
@@ -51,6 +53,8 @@ jobs:
         run: |
           case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
           python3 "$RAMO/prove/test_confronta.py"
+          cc -Wall -Wextra -Werror -o /tmp/prova-kbl-dati "$RAMO/prove/prova-kbl-dati.c"
+          mkdir -p /tmp/dati-kbl && /tmp/prova-kbl-dati /tmp/dati-kbl
           mkdir -p "$W/riferimento" "$W/cache" "$W/rom" "$W/prove"
           git fetch -q --depth 1 origin main
           echo "riferimento: $(git log -1 --format='%h %s' FETCH_HEAD)"
@@ -63,7 +67,13 @@ jobs:
       - name: Pacchetti
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq busybox-static cpio kmod gcc libc6-dev linux-libc-dev python3-venv zstd >/dev/null
+          sudo apt-get install -y -qq busybox-static cpio kmod gcc libc6-dev linux-libc-dev python3-venv zstd clang lld >/dev/null
+
+      # la correzione del driver dello schermo KBL per 32 MB, su driver finti scritti da noi (niente di Apple)
+      - name: Memoria del driver KBL (memoria-kbl.py)
+        run: |
+          python3 -m venv "$W/venv" && "$W/venv/bin/pip" install -q capstone==5.0.7
+          "$W/venv/bin/python" tools/ricerca-igpu/prova-memoria-kbl/prova.py
 
       - name: QEMU di riferimento, dalla cache
         id: cache
@@ -169,6 +179,8 @@ jobs:
               skl-rom) echo "modello=skl,romfile=/lavoro/rom/$2-1912.rom" ;;
               kbl) echo "modello=kbl" ;;
               kbl-rom) echo "modello=kbl,romfile=/lavoro/rom/$2-5916.rom" ;;
+              kbl-32) echo "modello=kbl,stolen=32" ;;
+              kbl-32-rom) echo "modello=kbl,stolen=32,romfile=/lavoro/rom/$2-5916.rom" ;;
             esac
           }
           # coppia VARIANTE [CODA]: la stessa prova con i due QEMU, insieme (due processori simulati ciascuno)
@@ -181,9 +193,11 @@ jobs:
           . "$W/funzioni.sh"
           for v in cfl cfl-rom skl skl-rom; do coppia "$v"; done
           [ ! -s "$W/vbt/vbt-nuc8.bin" ] || coppia cfl-nuc8
-          avvia ramo-kbl ramo "$(opzioni kbl ramo)" &
-          avvia ramo-kbl-rom ramo "$(opzioni kbl-rom ramo)" &
-          wait
+          for v in kbl kbl-32; do                    # 64 MB riservati alla grafica, e 32 come il Latitude vero
+            avvia "ramo-$v" ramo "$(opzioni "$v" ramo)" &
+            avvia "ramo-$v-rom" ramo "$(opzioni "$v-rom" ramo)" &
+            wait
+          done
           sudo chmod -R a+rX "$W/prove"
 
       - name: Confronto e tabella
@@ -221,14 +235,14 @@ jobs:
             case "$f" in *"IMMAGINE:"*"PROVA GPU OK"*) ;; *) echo "::warning::$v: già il riferimento non è a posto: $f" ;; esac
             echo "| $v | $([ "$rc" = 0 ] && echo "✅" || echo "❌") $(cella <<< "$e") | $f | $(conf fatti "$W/prove/ramo-$v$coda" | cella) | $(secondi "rif-$v$coda") / $(secondi "ramo-$v$coda") |" >> "$T"
           done
-          for v in kbl kbl-rom; do
+          for v in kbl kbl-rom kbl-32 kbl-32-rom; do
             rc=0; e=$(conf kbl "$W/prove/ramo-$v") || rc=$?
             case "$rc" in
               0) s="✅ pannello acceso" ;;
               3) s="⏳ non c'è ancora"; echo "::notice::$v: il ramo non conosce ancora modello=kbl" ;;
               *) s="❌ $(cella <<< "$e")"; male=1; echo "::error::$v: $(cella <<< "$e")" ;;
             esac
-            if [ "$v" = kbl-rom ] && [ "$rc" != 3 ] && grep -q '^firmware: non ha acceso niente' <<< "$e"; then
+            if [[ "$v" = *-rom ]] && [ "$rc" != 3 ] && grep -q '^firmware: non ha acceso niente' <<< "$e"; then
               s="$s (⚠️ il firmware non ha acceso il pannello)"
               echo "::warning::$v: la ROM non ha acceso il pannello (gop/ conosce l'ID 5916?)"
             fi
