@@ -396,6 +396,18 @@ jobs:
           # a 00:03.0 (senza indirizzo QEMU la metterebbe proprio a 00:02.0), con la cattura del traffico
           NET="-nic none"
           [ "$RETE" = 1 ] && NET="-netdev user,id=n0 -device e1000e,netdev=n0,addr=03.0 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap"
+          # con metal=si-iop: dopo un panic non si aspetta la fine del tempo; se è arrivato prima della diagnosi dello schermo
+          # (una prova su 22, 51406216828: il driver Intel all'avvio) macOS si riaccende, al massimo due volte
+          PANIC='^panic(cpu'
+          for giro in 1 2 3; do
+          guardia=
+          if [ "$METAL" = si-iop ]; then
+            ( while sleep "${PASSO:-10}"; do
+                sudo grep -aq "$PANIC" /work/serial.log 2>/dev/null || continue
+                sleep "$((3 * ${PASSO:-10}))"; echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true; break
+              done ) &
+            guardia=$!
+          fi
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-igd \
             timeout "$secs" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$CPU" -display none -no-reboot \
               -global driver=cfi.pflash01,property=secure,value=on \
@@ -406,6 +418,12 @@ jobs:
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
               -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
               2> /work/igd.log || true
+          [ -z "$guardia" ] || kill "$guardia" 2>/dev/null || true
+          [ "$METAL" = si-iop ] && [ "$giro" -lt 3 ] && sudo grep -aq "$PANIC" /work/serial.log || break
+          sudo grep -aq "ESITO schermo" /work/serial.log && break
+          echo "giro $giro: panic all'avvio, macOS si riaccende: $(sudo grep -a -m1 "$PANIC" /work/serial.log | cut -c1-160)"
+          sudo mv /work/serial.log "/work/serial-giro$giro.log"; sudo mv /work/igd.log "/work/igd-giro$giro.log"
+          done
           kill "$watcher" 2>/dev/null || true
           run=$(( $(date +%s) - t0 ))
           echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
@@ -488,7 +506,8 @@ jobs:
               done
             fi
           fi
-          mkdir -p /work/rapporto && cp serial.log igd.log kcbuild-intel.log /work/rapporto/ 2>/dev/null || true
+          mkdir -p /work/rapporto && sudo chmod a+r serial-giro*.log igd-giro*.log 2>/dev/null || true
+          cp serial*.log igd*.log kcbuild-intel.log /work/rapporto/ 2>/dev/null || true
 
       - name: Carica i registri
         if: always()
