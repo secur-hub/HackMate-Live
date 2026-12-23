@@ -69,7 +69,7 @@ on:
         options: ["no", si, "si-con-fix39", diagnosi]
         default: "no"
       processore:
-        description: "Macchina di GitHub: amd (macOS con un EPYC, come finora), intel (macchina Intel, macOS con un Skylake simulato), intel-host (macchina Intel, processore così com'è: -cpu host, il 23/12 macOS si ferma subito dopo il bootloader), qualsiasi (prende quella che arriva)"
+        description: "Macchina di GitHub: amd (macOS con un EPYC, come finora), intel (macchina Intel, macOS con un Haswell simulato, stepping 3: parte, 23/12), intel-host (macchina Intel, processore così com'è: -cpu host, macOS si ferma subito dopo il bootloader), qualsiasi (prende quella che arriva)"
         type: choice
         options: [amd, intel, intel-host, qualsiasi]
         default: amd
@@ -108,7 +108,7 @@ jobs:
       HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
       HAO_SHA_DSC: 724e63e109ab6aa1f3d4ad47f010c5795540ca27b49806e88ae63e7fa0e3ad77
     steps:
-      - name: Macchina giusta (AMD con un EPYC simulato, oppure Intel con il suo processore)
+      - name: Macchina giusta (AMD con un EPYC simulato, oppure Intel con un Haswell simulato)
         env:
           GH_TOKEN: ${{ github.token }}
           TENTATIVO: ${{ github.event.inputs.tentativo || '1' }}
@@ -119,12 +119,14 @@ jobs:
           echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
           if grep -q AuthenticAMD /proc/cpuinfo; then qui=amd; else qui=intel; fi
           # amd: un EPYC simulato (le correzioni di Anathema per la macchina virtuale sono provate così);
-          # intel: un Skylake simulato sulla macchina Intel (vicino a KBL/CFL, senza AVX-512, AMX e paginazione a
-          # 5 livelli dei Xeon nuovi di GitHub); intel-host: il processore della macchina così com'è (-cpu host)
+          # intel: un Haswell simulato sulla macchina Intel, stepping 3 come fanno gli autori di Anathema su host Intel
+          # (da Skylake in su il kernel 27.3 divide per la foglia CPUID 0x15, che KVM lascia a zero; lo stepping 1 di
+          # QEMU è rifiutato come «pre-C0»); intel-host: il processore della macchina così com'è (-cpu host, si ferma:
+          # il Xeon 6975P-C è un modello che il kernel non conosce e il caricatore non toglie gli MSR Intel)
           if [ "$PROCESSORE" = qualsiasi ] || [ "${PROCESSORE%-host}" = "$qui" ]; then
             if [ "$qui" = amd ]; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
             elif [ "$PROCESSORE" = intel-host ]; then echo "CPU_QEMU=host,kvm=on,+invtsc" >> "$GITHUB_ENV"
-            else echo "CPU_QEMU=Skylake-Client-noTSX-IBRS,kvm=on,+invtsc" >> "$GITHUB_ENV"; fi
+            else echo "CPU_QEMU=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc" >> "$GITHUB_ENV"; fi
             # cpu_qemu: un processore scritto a mano (prove sulle macchine Intel), al posto di quello qui sopra
             [ -z "$CPU_A_MANO" ] || echo "CPU_QEMU=$CPU_A_MANO" >> "$GITHUB_ENV"
             echo "macchina $qui: processore per macOS $(tail -1 "$GITHUB_ENV" | cut -d= -f2-)"
