@@ -122,6 +122,21 @@
 			<key>hml-device-id</key>
 			<integer>22823</integer>
 		</dict>
+		<key>HD620</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>org.hackmate-live.grafica-intel</string>
+			<key>IOClass</key>
+			<string>HMLGraficaIntel</string>
+			<key>IOMatchCategory</key>
+			<string>HMLGraficaIntel</string>
+			<key>IOPCIMatch</key>
+			<string>0x59168086</string>
+			<key>IOProbeScore</key>
+			<integer>200000</integer>
+			<key>IOProviderClass</key>
+			<string>IOPCIDevice</string>
+		</dict>
 		<key>NUC8</key>
 		<dict>
 			<key>CFBundleIdentifier</key>
