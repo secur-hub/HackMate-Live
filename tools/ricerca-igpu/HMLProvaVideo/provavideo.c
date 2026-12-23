@@ -43,6 +43,8 @@ extern char ***_NSGetEnviron(void);
 extern int sysctlbyname(const char *, void *, size_t *, void *, size_t);
 extern int access(const char *, int);
 extern long time(long *);
+extern long read(int, void *, size_t);
+extern int close(int);
 
 #define RTLD_NOW 2
 #define RTLD_DEFAULT ((void *)-2)
@@ -689,9 +691,22 @@ int main(int argc, char **argv)
 		{0, "cod", "h264", "hwrt", 0}, {0, "cod", "h264", "hw", 0}, {0, "cod", "h264", "hw6n", 0},
 		{0, "cod", "h264", "auto", 0}, {0, "cod", "hevc", "hw", 0},
 	};
+	/* «senzacod» in pile.txt (solo prove): niente codifica, che nel simulatore finisce in un panic del motore video */
+	int senza_cod = 0;
+	{
+		char b[128] = {0};
+		int f = open("/usr/local/hml-video/pile.txt", 0);
+		if (f >= 0) {
+			long n = read(f, b, sizeof b - 1);
+			close(f);
+			if (n > 0) senza_cod = ha(b, "senzacod");
+		}
+		if (senza_cod) p("pile.txt: passi di codifica saltati (senzacod)");
+	}
 	for (int giro = 1; giro <= 2; giro++) {
 		p("giro %d", giro);
 		for (unsigned i = 0; i < sizeof PASSI / sizeof PASSI[0]; i++) {
+			if (senza_cod && !strcmp(PASSI[i][1], "cod")) continue;
 			char *a[5];
 			a[0] = (char *)self;
 			for (int k = 1; k < 5; k++) a[k] = PASSI[i][k];

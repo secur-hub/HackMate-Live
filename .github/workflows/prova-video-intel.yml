@@ -267,10 +267,15 @@ jobs:
           echo "processore per macOS: $CPU_QEMU"
           secs=$((MINUTI * 60)); t0=$(date +%s)
           ( sleep 60; while true; do
+              # lo schermo solo come numeri (punti accesi, quante volte cambia: righe «monitor: contenuto» del simulatore);
+              # l'immagine si cancella subito, non esce dalla macchina
+              echo "screendump /work/igd.ppm igd" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
+              sudo rm -f /work/igd.ppm
               echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe, HMLVIDEO $(sudo grep -ac HMLVIDEO /work/serial.log 2>/dev/null || echo 0); $(sudo grep -a 'gt lavori' /work/igd.log 2>/dev/null | tail -1 | cut -c10-)"
               sleep 60
             done ) &
           watcher=$!
+          trap 'sudo rm -f /work/igd.ppm' EXIT
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-igd \
             timeout "$secs" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$CPU_QEMU" -display none -no-reboot \
               -global driver=cfi.pflash01,property=secure,value=on \
@@ -325,7 +330,7 @@ jobs:
           grep -a "HMLSONDA\[[0-9]* VTEncoderXPCService" serial.log | sed 's/^.*HMLSONDA\[[0-9]* [A-Za-z.]*\] //' | grep -aE "^IOConnect|^IOServiceOpen" | grep -av "chiamato da" | sort | uniq -c | sort -rn | head -30
           grep -a "HMLSONDA\[[0-9]* VTEncoderXPCService" serial.log | grep -a "chiamato da" | sed 's/^.*HMLSONDA\[[0-9]* [A-Za-z.]*\] //' | awk '!s[$0]++' | head -40
           echo "== pile dei thread (HMLPILA, solo con l'input pile)"; grep -a "HMLPILA\[" serial.log | sed 's/^.*HMLPILA/HMLPILA/' | cut -c1-300 | head -900
-          echo "== simulatore: schermo (monitor: contenuto, prime e ultime righe)"; grep -a "monitor: contenuto" igd.log | head -5 || true; grep -a "monitor: contenuto" igd.log | tail -3 || true
+          echo "== simulatore: schermo (monitor: contenuto, ogni minuto quando cambia; prime e ultime righe)"; grep -a "monitor: contenuto" igd.log | head -8 || true; grep -a "monitor: contenuto" igd.log | tail -4 || true
           if grep -aq "hml-igd: gt:   anello" igd.log; then
             echo "== simulatore: comandi del motore vcs (gt-comandi)"; python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/HMLProvaVideo/riassumi-vcs.py" igd.log vcs || true
           fi
