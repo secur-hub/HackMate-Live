@@ -78,13 +78,17 @@ def classe(sym):
 
 
 def coda(sym):
-    """la parte del nome dopo la classe (metodo e argomenti); i distruttori diventano «~»"""
+    """la parte del nome dopo la classe (metodo e argomenti); i distruttori diventano «~». «S_» (nella codifica del
+    nome è la prima sostituzione: la classe stessa) si riscrive per intero, così Figlio::probe(IOService*) e
+    IOService::probe(IOService*) hanno la stessa coda"""
     c, r = classe(sym)
     if r is None:
         return sym
     if r.startswith("9MetaClass"):      # Classe::MetaClass::metodo come OSMetaClass::metodo
         r = r[len("9MetaClass"):]
-    return "~" if r.startswith(("D0", "D1", "D2")) else r
+    if r.startswith(("D0", "D1", "D2")):
+        return "~"
+    return r.replace("S_", "%d%s" % (len(c), c))
 
 
 nostro = carica(sys.argv[2])
@@ -96,7 +100,7 @@ for p in sys.argv[3:]:
     except Exception as e:  # un eseguibile illeggibile non ferma il resto
         print("   (non letto %s: %s)" % (p, e))
 print("vtable nel kext: %d; vtable di Apple lette: %d" % (len(nostro), len(apple)))
-gravi = 0
+gravi = vecchie_tot = 0
 for nome in sorted(nostro):
     mio = nostro[nome]
     mm = re.match(r"__ZTVN?(\d+)", nome)
@@ -118,10 +122,12 @@ for nome in sorted(nostro):
     if not best:
         continue
     a = apple["__ZTV%d%s" % (len(best), best)]
-    diff, riempite, proprie = [], 0, 0
+    diff, vecchie, riempite, proprie, ignote = [], [], 0, 0, 0
     for i in range(len(a)):
         m = mio[i] if i < len(mio) else None
         s = a[i]
+        if s.startswith("?"):  # casella di 27 che non si sa leggere: non si giudica
+            ignote += 1; continue
         if m is None:
             diff.append("casella %d: manca nel kext (in 27: %s)" % (i, s)); continue
         mc, _ = classe(m)
@@ -134,21 +140,24 @@ for nome in sorted(nostro):
             diff.append("casella %d: il kext mette %s, in 27 c'è %s" % (i, m, s)); continue
         if "_RESERVED" in m and "_RESERVED" not in s:
             riempite += 1; continue
-        if mc and mc != cl and m.startswith("__Z") and s.startswith("__Z") and coda(m) == coda(s):
-            continue          # stesso metodo, definito da un'altra classe della catena
+        if mc and m.startswith("__Z") and s.startswith("__Z") and coda(m) == coda(s):
+            # stesso metodo, ma in 27 lo definisce un'altra classe della catena: kcbuild collega per nome, quindi
+            # il kext chiama la versione vecchia (quella della classe che lo definiva quando fu compilato)
+            vecchie.append("casella %d: il kext chiama %s, in 27 la classe base usa %s" % (i, m, s)); continue
         diff.append("casella %d: il kext mette %s, in 27 c'è %s" % (i, m, s))
     extra = max(0, len(mio) - len(a))
-    ignote = sum(1 for s in a if s.startswith("?"))
-    if ignote:
-        print("%-55s base %-28s: %d caselle di 27 non decodificate, confronto non affidabile" % (nome, best, ignote))
-        continue
     st = "uguale" if not diff else "DIVERSA (%d caselle)" % len(diff)
+    if vecchie:
+        st += ", %d ereditate vecchie" % len(vecchie)
+    if ignote:
+        st += ", %d caselle di 27 non lette (per esempio %s)" % (ignote, " ".join(x for x in a if x.startswith("?"))[:40])
     print("%-55s base %-28s caselle %3d/%3d, proprie %3d, riserve riempite %2d, nuove del kext %3d: %s" % (
         nome, best, len(mio), len(a), proprie, riempite, extra, st))
-    for d in diff[:12]:
+    for d in (diff + vecchie)[:16]:
         print("      " + d)
-    if len(diff) > 12:
-        print("      ... e altre %d" % (len(diff) - 12))
+    if len(diff) + len(vecchie) > 16:
+        print("      ... e altre %d" % (len(diff) + len(vecchie) - 16))
     gravi += bool(diff)
-print("vtable con caselle diverse da macOS 27: %d" % gravi)
+    vecchie_tot += len(vecchie)
+print("vtable con caselle diverse da macOS 27: %d; caselle ereditate vecchie: %d" % (gravi, vecchie_tot))
 sys.exit(1 if gravi else 0)
