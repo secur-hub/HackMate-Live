@@ -1,0 +1,44 @@
+# La chiavetta che HackMate prepara arriva al menu di OpenCore? La EFI di un portatile Kaby Lake (HD 620) si avvia in una
+# macchina virtuale UEFI e si guarda lo schermo. Niente da Apple: nel menu ci sono solo le voci di servizio.
+name: prova-menu-opencore
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [simulatore/kbl-edp]
+    paths: [tools/prova-menu-opencore/**, .github/workflows/prova-menu-opencore.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  menu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HACKMATE_REV: ce3349e6d2aeff91f44da9ece3e9a6e42ac81c18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Programmi
+        run: sudo apt-get update -q && sudo apt-get install -yq qemu-system-x86 ovmf mtools gdisk dosfstools socat imagemagick acpica-tools >/dev/null
+      - name: EFI preparata da HackMate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git clone -q https://github.com/riftaway7-code/hackmate hackmate && git -C hackmate checkout -q "$HACKMATE_REV"
+          mkdir -p lavoro; sudo cp "/boot/vmlinuz-$(uname -r)" lavoro/kernel; sudo chmod 644 lavoro/kernel
+          sudo -E python3 tools/prova-menu-opencore/prepara.py "$PWD/hackmate/src" "$PWD/lavoro" "$PWD/lavoro/kernel"
+          sudo chown -R "$USER" lavoro
+      - name: Avvio
+        run: |
+          sudo chmod 666 /dev/kvm
+          prova() { bash tools/prova-menu-opencore/avvia.sh "$1" "$2" "$3" "$PWD/lavoro" > "lavoro/$1-$2.txt" 2>&1 || echo "errore $?" >> "lavoro/$1-$2.txt"; }
+          prova chiavetta 1920 1280 & prova testo 1920 1280 & wait
+          prova standard 1920 1280 & prova chiavetta 1280 800 & wait
+          for f in lavoro/*.txt; do echo "=== $f"; cat "$f"; done
+          for f in lavoro/esito/*/opencore-*.txt; do echo "=== $f"; tail -n 60 "$f" | cut -c1-200; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: menu-opencore
+          path: lavoro/esito
