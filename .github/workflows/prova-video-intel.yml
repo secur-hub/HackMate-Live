@@ -3,7 +3,9 @@
 # Come prova-igpu-macos (chiavetta con i driver Intel, disco scritto come fa la live), più: con video=si i pacchetti video
 # copiati nel disco con apfs-edit (tools/ricerca-igpu/video-pezzi.sh); sempre il programma di prova HMLProvaVideo
 # (tools/ricerca-igpu/HMLProvaVideo), lanciato da launchd, che scrive sulla console VTIsHardwareDecodeSupported, sessioni
-# di decodifica e codifica con l'hardware obbligatorio, gli OSStatus e i dlopen dei pacchetti. Solo testo nei registri:
+# di decodifica e codifica con l'hardware obbligatorio, gli OSStatus e i dlopen dei pacchetti. Con windowserver=sonda|finto
+# la sonda anche in WindowServer (identità chiesta, chiamate al framebuffer) e, con finto, lo stesso Mac finto anche lì,
+# per vedere schermo e video insieme (il rapporto dice anche cosa mostra il monitor finto). Solo testo nei registri:
 # nessuna immagine dello schermo, nessun file di Apple caricato.
 name: prova-video-intel
 
@@ -42,15 +44,20 @@ on:
         description: "Solo prove: identità data dalla sonda ad AppleGVA nel programma e nei servizi, MODELLO:BOARD-ID (per esempio MacBookPro15,2:Mac-827FB448E656EC26, Mac con la Iris Plus 655); vuoto = quella vera (Anathema1,1, nessun board-id)"
         type: string
         default: ""
+      windowserver:
+        description: "Solo prove: no = WindowServer così com'è; sonda = la sonda anche in WindowServer (identità chiesta con il chiamante, chiamate al framebuffer: modi, durata, il cambio di modo); finto = in più la stessa identità di «finto» (Mac finto per tutta la sessione: WindowServer, programma, servizi)"
+        type: choice
+        options: ["no", sonda, finto]
+        default: "no"
       modello:
         description: "Scheda simulata: cfl = Iris Plus 655 dei NUC8; skl = HD 530 (driver KBL con HMLGraficaIntel)"
         type: choice
         options: [cfl, skl]
         default: cfl
       traccia:
-        description: "Traccia del simulatore: gt = registri del motore 3D e dei motori video (vcs, vecs) e lavoro sugli anelli"
+        description: "Traccia del simulatore: gt = registri del motore 3D e dei motori video (vcs, vecs) e lavoro sugli anelli; tutto = anche i registri dello schermo"
         type: choice
-        options: ["no", gt]
+        options: ["no", gt, tutto]
         default: gt
       argomenti:
         description: "Argomenti di avvio di macOS in più"
@@ -85,7 +92,8 @@ jobs:
       VIDEO: ${{ github.event.inputs.video || 'si' }}
       MODELLO: ${{ github.event.inputs.modello || 'cfl' }}
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
-      TRACCIA: ${{ github.event.inputs.traccia == 'gt' && ',trace-gt=on' || '' }}
+      TRACCIA: ${{ github.event.inputs.traccia == 'gt' && ',trace-gt=on' || github.event.inputs.traccia == 'tutto' && ',trace=on,trace-gt=on' || '' }}
+      WINDOWSERVER: ${{ github.event.inputs.windowserver || 'no' }}
       PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
       SERVIZI: ${{ github.event.inputs.servizi || 'si' }}
     steps:
@@ -108,7 +116,7 @@ jobs:
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-video-intel.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
               -f copia_da="$COPIA_DA" -f video="$VIDEO" -f firma="${{ github.event.inputs.firma || 'apple' }}" \
-              -f vame="${{ github.event.inputs.vame || 'modello' }}" -f modello="$MODELLO" -f servizi="$SERVIZI" -f finto="${{ github.event.inputs.finto }}" \
+              -f vame="${{ github.event.inputs.vame || 'modello' }}" -f modello="$MODELLO" -f servizi="$SERVIZI" -f finto="${{ github.event.inputs.finto }}" -f windowserver="$WINDOWSERVER" \
               -f traccia="${{ github.event.inputs.traccia || 'gt' }}" -f argomenti="$ARGOMENTI" -f minuti="$MINUTI" \
               -f processore="$PROCESSORE" -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
@@ -247,6 +255,29 @@ jobs:
               fi
             done
           fi
+          # windowserver=sonda|finto: la sonda anche in WindowServer (HML_SONDA=3: solo identità e framebuffer), con finto
+          # anche l'identità finta; variabili nel suo servizio di launchd, transazione a parte
+          if [ "$WINDOWSERVER" != no ]; then
+            WS=/System/Library/LaunchDaemons/com.apple.WindowServer.plist
+            sudo "$AM" apfs-edit "$dove" --volume M27 get "$WS" --out /work/video/ws.plist >/dev/null
+            sudo chmod a+rw /work/video/ws.plist
+            python3 -I - /work/video/ws.plist "$WINDOWSERVER" "${{ github.event.inputs.finto }}" <<'PY'
+          import plistlib, sys
+          p, modo, finto = sys.argv[1:4]
+          d = plistlib.load(open(p, "rb"))
+          env = d.setdefault("EnvironmentVariables", {})
+          print("   WindowServer, ambiente prima: " + (", ".join(sorted(env)) or "(vuoto)"))
+          prima = env.get("DYLD_INSERT_LIBRARIES", "")
+          env["DYLD_INSERT_LIBRARIES"] = (prima + ":" if prima else "") + "/usr/local/hml-video/HMLVideoSonda.dylib"
+          env["HML_SONDA"] = "3"
+          env["HML_SONDA_RIGHE"] = "2500"
+          if modo == "finto" and finto:
+              env["HML_SONDA_FINTO"] = finto
+          print("   WindowServer, ambiente dopo: " + ", ".join(f"{k}={v}" if k.startswith("HML_") else k for k, v in sorted(env.items())))
+          plistlib.dump(d, open(p, "wb"), fmt=plistlib.FMT_XML)
+          PY
+            sudo "$AM" apfs-edit "$dove" --volume M27 put "$WS" --from /work/video/ws.plist --mode 644 --owner 0:0 | tail -2
+          fi
           for f in /usr/local/hml-video/HMLProvaVideo /usr/local/hml-video/HMLVideoSonda.dylib /Library/LaunchDaemons/org.hackmate.provavideo.plist \
                    /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService.originale \
                    /System/Library/Extensions/AppleIntelKBLGraphicsVADriver.bundle/Contents/MacOS/AppleIntelKBLGraphicsVADriver \
@@ -263,7 +294,7 @@ jobs:
           echo "processore per macOS: $CPU_QEMU"
           secs=$((MINUTI * 60)); t0=$(date +%s)
           ( sleep 60; while true; do
-              echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe, HMLVIDEO $(sudo grep -ac HMLVIDEO /work/serial.log 2>/dev/null || echo 0); $(sudo grep -a 'gt lavori' /work/igd.log 2>/dev/null | tail -1 | cut -c10-)"
+              echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe, HMLVIDEO $(sudo grep -ac HMLVIDEO /work/serial.log 2>/dev/null || echo 0); $(sudo grep -a 'gt lavori' /work/igd.log 2>/dev/null | tail -1 | cut -c10-); $(sudo grep -a 'monitor: contenuto' /work/igd.log 2>/dev/null | tail -1 | cut -c19-)"
               sleep 60
             done ) &
           watcher=$!
@@ -300,7 +331,7 @@ jobs:
             grep -a "HMLSONDA\[[0-9]* $prog" serial.log | sed 's/^.*HMLSONDA/HMLSONDA/' | grep -avE "$NOIA" | cut -c1-400 | head -700
           done
           echo "== sonda: righe con errori, video, IOKit (tutti i programmi, senza doppioni)"
-          grep -a "HMLSONDA\[" serial.log | sed 's/^.*HMLSONDA\[[0-9]* \([A-Za-z.]*\)\] /\1: /' | grep -aiE "errore|guasto|fail|error|unsupport|not support|GVA|VA[A-Z_]|decoder|encoder|IOServiceOpen|IOConnect|Intel|board|model|FINTO|dlsym returns" | awk '!s[$0]++' | cut -c1-400 | head -250
+          grep -a "HMLSONDA\[" serial.log | grep -av " WindowServer\] " | sed 's/^.*HMLSONDA\[[0-9]* \([A-Za-z.]*\)\] /\1: /' | grep -aiE "errore|guasto|fail|error|unsupport|not support|GVA|VA[A-Z_]|decoder|encoder|IOServiceOpen|IOConnect|Intel|board|model|FINTO|dlsym returns" | awk '!s[$0]++' | cut -c1-400 | head -250
           echo "== messaggi dei framework nel programma (os_log sullo stderr)"
           grep -a -v "HMLVIDEO\[" serial.log | grep -aE "HMLProvaVideo|VideoToolbox|VTDecoder|VTEncoder|AppleGVA|AppleVA|GVA|VADriver|VAME|IOVA|IOGVA|CoreMedia" | awk '!s[$0]++' | cut -c1-300 | head -150
           echo "== kernel: video Intel (VA, GVA, ME, motori video)"
@@ -321,6 +352,23 @@ jobs:
           grep -aE "hml-igd: gt [RW] 01[2ac][0-9a-f]{3} " igd.log | head -150 || true
           echo "  (in tutto $(grep -acE "hml-igd: gt [RW] 01[2ac][0-9a-f]{3} " igd.log || true) righe)"
           echo "== simulatore: messaggi non della traccia"; grep -a "hml-igd" igd.log | grep -av "hml-igd: gt\|hml-igd: [RW] \|AUX\|monitor: contenuto" | awk '!s[$0]++' | head -40
+          echo "== schermo: monitor finto (contenuto, solo numeri)"; grep -a "monitor: contenuto" igd.log | awk '!s[$0]++' | head -40 || true
+          echo "== schermo: uscite a ogni cambiamento"; grep -a "hml-igd: stato" igd.log | head -40 || true
+          echo "== schermo: messaggi del driver del framebuffer (IGFB) e politica della grafica (AGDP, AppleGraphicsControl)"
+          grep -aE "\[IGFB\]|AGDP|AppleGraphicsDevicePolicy|AppleGraphicsControl|AppleGraphicsPolicy|board-id|GraphicsDevicePolicy" serial.log | grep -av "HMLSONDA\|HMLVIDEO" | awk '!s[$0]++' | cut -c1-250 | head -80
+          echo "   (AGDP nella collezione dei driver: $(grep -ac 'AppleGraphicsDevicePolicy\|AppleGraphicsControl' /work/kcbuild-intel.log 2>/dev/null || echo ?) righe in kcbuild-intel.log)"
+          echo "== WindowServer: processi con la sonda (pid) e crash"
+          grep -ao "HMLSONDA\[[0-9]* WindowServer\]" serial.log | sort | uniq -c
+          grep -a "m27aot-crash\[\(WindowServer\|CursorAsset\)" serial.log | awk '!s[$0]++' | cut -c1-200 | head -10
+          echo "== WindowServer: identità chiesta (con il chiamante)"
+          grep -a "HMLSONDA\[[0-9]* WindowServer\].*identita" serial.log | sed 's/^.*HMLSONDA/HMLSONDA/' | cut -c1-330 | awk '{k=$0; sub(/ [0-9]+ ms:/, "", k); if (!s[k]++) print}' | head -80
+          echo "== WindowServer: chiamate al framebuffer (selettore, ingresso, risposta, durata; INIZIO = prima del cambio di modo)"
+          grep -a "HMLSONDA\[[0-9]* WindowServer\].*\(fb [0-9]*:\|IOServiceOpen\)" serial.log | sed 's/^.*HMLSONDA/HMLSONDA/' | cut -c1-420 | head -700
+          echo "== WindowServer: ultime righe della sonda"; grep -a "HMLSONDA\[[0-9]* WindowServer\]" serial.log | sed 's/^.*HMLSONDA/HMLSONDA/' | tail -25 | cut -c1-300
+          if grep -aq "hml-igd: [RW] " igd.log; then
+            echo "== schermo: registri dello schermo (traccia, una riga per registro e valore): $(grep -ac 'hml-igd: [RW] ' igd.log) righe; le ultime 300"
+            grep -a "hml-igd: [RW] " igd.log | tail -300
+          fi
           echo "== kernel: panic"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
           echo "== programmi della scrivania"; for p in WindowServer loginwindow Dock Finder VTDecoderXPCService VTEncoderXPCService; do echo "   $p: $(grep -ac "$p" serial.log) righe"; done
           echo "== ultime righe"; tail -n 30 serial.log | cut -c1-220
