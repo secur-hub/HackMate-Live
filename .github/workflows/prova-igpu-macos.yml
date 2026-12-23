@@ -83,9 +83,9 @@ on:
         type: string
         default: ""
       audio:
-        description: "Audio HDMI/DisplayPort (A22): ioaudiohda = la finta grafica con audio=on, il codec HDMI finto (hml-hda-hdmi) sul controller HDA del chipset, IOAudioHDA 2.0.0 e IOAudioFamily nella collezione, un servizio che suona un tono e lo si conta all'uscita audio di QEMU; prima l'analisi a tavolino dei driver dello schermo di Tahoe sull'audio (solo nomi e numeri)"
+        description: "Audio HDMI/DisplayPort (A22): ioaudiohda = la finta grafica con audio=on, il codec HDMI finto (hml-hda-hdmi) sul controller HDA del chipset, IOAudioHDA 2.0.0 e IOAudioFamily nella collezione, un servizio che suona un tono e lo si conta all'uscita audio di QEMU; prima l'analisi a tavolino dei driver dello schermo di Tahoe sull'audio (solo nomi e numeri); ioaudiohda-esca = in più un dispositivo PCI Intel di classe schermo vuoto (hml-pci-esca, solo prova: IOAudioHDA all'avvio cerca la grafica Intel e la manca finché il driver dello schermo non ha finito di partire)"
         type: choice
-        options: ["no", ioaudiohda]
+        options: ["no", ioaudiohda, ioaudiohda-esca]
         default: "no"
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
@@ -282,7 +282,7 @@ jobs:
           set -o pipefail
           # audio=ioaudiohda: IOAudioHDA 2.0.0 (chris1111, GPL-3.0) dalla release ufficiale, sha256 controllato come in
           # tools/ricerca-latitude/e4/terzi.sh; non va nel repository
-          if [ "$AUDIO" = ioaudiohda ]; then
+          if [ "$AUDIO" != no ]; then
             [ "$METAL" != live ] || { echo "::error::audio=ioaudiohda non va con metal=live"; exit 1; }
             mkdir -p /work/terzi /work/terzi-zip
             curl -sfL --retry 3 -o /work/terzi-zip/i.zip https://github.com/chris1111/IOAudioHDA/releases/download/v2.0.0/IOAudioHDA-2.0.0.zip
@@ -296,7 +296,7 @@ jobs:
             grep -xq metal=1 /work/m27/intel.txt
             exit 0
           fi
-          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -e HML_AUDIO="$([ "$AUDIO" = no ] || echo "$AUDIO")" -v /work:/work \
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -e HML_AUDIO="$([ "$AUDIO" = no ] || echo ioaudiohda)" -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
             alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tail -60
           grep -A6 '^UNRESOLVED' /work/kcbuild-intel.log || true
@@ -444,6 +444,7 @@ jobs:
           if [ "$AUDIO" != no ]; then
             IGD="$IGD,audio=on"
             HDA="-audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-$(case "$MODELLO" in skl) echo a170;; kbl) echo 9d71;; *) echo 9dc8;; esac),id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0"
+            [ "$AUDIO" != ioaudiohda-esca ] || HDA="$HDA -device hml-pci-esca,addr=0a.0"
             echo "audio: $IGD; $HDA"
           fi
           ( sleep 60; while true; do

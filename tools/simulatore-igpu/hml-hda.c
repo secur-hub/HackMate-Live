@@ -9,6 +9,9 @@
  *     0xF81/0x781: bit 0 tutti i piedini, bit 1 DisplayPort 1.2 con una voce per pipe). Presenza del monitor e ELD
  *     vengono dalla grafica (AUD_PIN_ELD_CP_VLD, AUD_EDID_DATA): se il driver grafico non accende l'audio del
  *     transcoder, il codec non vede nessun monitor, come sul PC vero.
+ *   - hml-pci-esca (solo per le prove): un dispositivo PCI Intel di classe «schermo» senza registri e senza driver, che
+ *     macOS registra subito. Serve a capire se un driver audio che cerca la grafica Intel all'avvio (IOAudioHDA) la manca
+ *     perché la grafica vera è ancora occupata con il suo driver; su un PC vero non c'è.
  *   - hml-hda-a170, hml-hda-9d71, hml-hda-9dc8: il controller HDA di QEMU (intel-hda) con l'ID del chipset dei PC veri
  *     (Sunrise Point-H dei PC Skylake, Sunrise Point-LP dei portatili Kaby Lake, Cannon Point-LP dei NUC8), perché
  *     Linux leghi l'audio a i915 come sui PC veri (con l'ID di QEMU, 8086:2668, non lo fa).
@@ -622,9 +625,50 @@ static const TypeInfo pch_info[] = {
     { .name = "hml-hda-9dc8", .parent = "intel-hda", .class_init = pch_class_init, .class_data = id_9dc8 },
 };
 
+/* l'esca (vedi in alto): solo lo spazio PCI, nessuna BAR */
+typedef struct HmlEsca {
+    PCIDevice parent_obj;
+    uint32_t device_id;
+} HmlEsca;
+
+static void esca_realize(PCIDevice *dev, Error **errp)
+{
+    HmlEsca *e = (HmlEsca *)dev;
+    pci_config_set_device_id(dev->config, e->device_id);
+    SAY("esca: 8086:%04x di classe 0x0380 (schermo), senza registri", e->device_id);
+}
+
+static const Property esca_properties[] = {
+    DEFINE_PROP_UINT32("id", HmlEsca, device_id, 0x0bad),   /* un ID che nessun driver conosce */
+};
+
+static void esca_class_init(ObjectClass *klass, const void *data)
+{
+    PCIDeviceClass *k = PCI_DEVICE_CLASS(klass);
+    DeviceClass *dc = DEVICE_CLASS(klass);
+    k->vendor_id = 0x8086;
+    k->device_id = 0x0bad;
+    k->class_id = 0x0380;                         /* PCI_CLASS_DISPLAY_OTHER */
+    k->realize = esca_realize;
+    dc->desc = "dispositivo PCI Intel di classe schermo, vuoto (solo prove dell'audio HDMI), per HackMate-Live";
+    device_class_set_props(dc, esca_properties);
+}
+
+static const TypeInfo esca_info = {
+    .name = "hml-pci-esca",
+    .parent = TYPE_PCI_DEVICE,
+    .instance_size = sizeof(HmlEsca),
+    .class_init = esca_class_init,
+    .interfaces = (const InterfaceInfo[]) {
+        { INTERFACE_CONVENTIONAL_PCI_DEVICE },
+        { },
+    },
+};
+
 static void hml_hda_register_types(void)
 {
     type_register_static(&hdmi_info);
+    type_register_static(&esca_info);
     for (size_t i = 0; i < ARRAY_SIZE(pch_info); i++) {
         type_register_static(&pch_info[i]);
     }
