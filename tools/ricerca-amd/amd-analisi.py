@@ -28,9 +28,9 @@ ENT = "__ZN12IOUserClient21copyClientEntitlementEP4taskPKc"
 
 
 def deboli(path):
-    """simboli importati come riferimento debole (llvm-nm: «w»): se mancano valgono 0, non bloccano il collegamento."""
-    r = subprocess.run(["llvm-nm", "--arch=x86_64", "-u", path], capture_output=True, text=True)
-    return {l.split()[-1] for l in r.stdout.splitlines() if l.split()[:1] == ["w"]}
+    """simboli importati come riferimento debole (llvm-nm -m: «weak external»): se mancano valgono 0, non bloccano il collegamento."""
+    r = subprocess.run(["llvm-nm", "--arch=x86_64", "-m", "-u", path], capture_output=True, text=True)
+    return {l.split()[-1] for l in r.stdout.splitlines() if " weak " in l}
 
 
 def leggi_plist(d):
