@@ -38,6 +38,13 @@ rm -rf "$W/xkc_raw.bin" "$W/amd" "$W/ext_ovr"
 echo "kcbuild: uscita $rc, collezione di $n byte"
 [ "$rc" = 0 ] || exit 2
 echo "kext AMD nella mappa: $(grep -c -E '^[^ ]*\.(AMD|ATI)' "$W/xkc_raw.bin.map" 2>/dev/null)"
+python3 -I -c 'import re, sys
+t = 0
+for r in open(sys.argv[1]):
+    b, _, n = r.split()[:3]
+    if re.search(r"\.(AMD|ATI)", b):
+        t += int(n, 16); print("   %-48s %6.1f MB" % (b, int(n, 16) / 2**20))
+print("   kext AMD in tutto: %.1f MB" % (t / 2**20))' "$W/xkc_raw.bin.map"
 for b in "$@"; do
 	grep -q "^$b " "$W/xkc_raw.bin.map" 2>/dev/null || echo "NON nella mappa: $b"
 done

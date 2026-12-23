@@ -130,6 +130,8 @@ jobs:
       - name: Collegamento con kcbuild, per gruppo
         run: |
           sh -c 'cd /work/anathema && git log -1 --format="kcbuild di Anathema %h %s"'
+          # prima la collezione di Anathema senza kext AMD (base: grandezza e simboli aperti di sempre), poi i gruppi
+          { echo base; cat /work/amd/gruppi.txt; } > /work/amd/gruppi-kc.txt
           while read -r g roots; do
             echo; echo "=================== gruppo $g"
             W=/work/kc/$g
@@ -143,7 +145,7 @@ jobs:
             python3 -I tools/ricerca-amd/amd-analisi.py kc "$W/kcbuild.log" /work/amd || true
             case $rc in 0) e=COLLEGATO ;; 1) e="collegato con simboli aperti" ;; *) e="kcbuild FERMO" ;; esac
             echo "esito gruppo $g: $e"
-          done < /work/amd/gruppi.txt 2>&1 | tee /work/amd/rapporto-kc.txt
+          done < /work/amd/gruppi-kc.txt 2>&1 | tee /work/amd/rapporto-kc.txt
 
       - name: Rapporto (solo testo)
         if: always()
