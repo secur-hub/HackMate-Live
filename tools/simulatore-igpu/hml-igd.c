@@ -35,6 +35,7 @@
 #include "migration/vmstate.h"
 #include "qemu/cutils.h"
 #include "hml-igd-kbl.h"
+#include "hml-igd-audio.h"
 
 #define TYPE_HML_IGD "hml-igd"
 OBJECT_DECLARE_SIMPLE_TYPE(HmlIgd, HML_IGD)
@@ -253,6 +254,13 @@ struct HmlIgd {
     Engine eng[NENGINES];
     QEMUTimer *gt_timer;
     uint32_t gt_resets;
+    /* audio dello schermo (audio=on): il buffer ELD di ogni transcoder e la sua posizione, chi ascolta i cambi */
+    bool audio;
+    uint32_t eld[3][HML_ELD_BYTES / 4];
+    int eld_addr[3];
+    uint32_t audio_writes;     /* scritture nei registri audio già scritte nel registro */
+    void (*audio_changed)(void *opaque);
+    void *audio_opaque;
 };
 
 #define LOG(s, ...) do { if ((s)->debug) { fprintf(stderr, "hml-igd: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
@@ -1019,6 +1027,10 @@ static bool flip_reg_write(HmlIgd *s, uint32_t off, uint32_t val)
 }
 
 /* --- registri ------------------------------------------------------------------------------------------ */
+static bool audio_reg_read(HmlIgd *s, uint32_t off, uint32_t *v);
+static bool audio_reg_write(HmlIgd *s, uint32_t off, uint32_t val);
+static void audio_tick(HmlIgd *s);
+
 static uint32_t pwr_well_state(HmlIgd *s)
 {
     uint32_t req = 0;
@@ -1068,7 +1080,7 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
 {
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     uint32_t gv;
-    if (gt_reg_read(s, off, &gv) || (s->kbl && kbl_reg_read(s, off, &gv))) {
+    if (gt_reg_read(s, off, &gv) || (s->kbl && kbl_reg_read(s, off, &gv)) || (s->audio && audio_reg_read(s, off, &gv))) {
         return gv;
     }
     switch (off) {
@@ -1153,7 +1165,8 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
 static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
 {
     trace_reg(s, 'W', off, val);
-    if (gt_reg_write(s, off, val) || (s->kbl && kbl_reg_write(s, off, val)) || flip_reg_write(s, off, val)) {
+    if (gt_reg_write(s, off, val) || (s->kbl && kbl_reg_write(s, off, val)) || flip_reg_write(s, off, val) ||
+        (s->audio && audio_reg_write(s, off, val))) {
         return;
     }
     switch (off) {
@@ -2121,6 +2134,9 @@ static void vblank_tick(void *opaque)
             raise_event(s, DE_PIPE_ISR(p), PIPE_VBLANK);
         }
     }
+    if (s->audio && s->ticks % 15 == 0) {
+        audio_tick(s);
+    }
     /* stato delle uscite, scritto a ogni cambiamento (controllato ogni 1/4 di secondo) */
     if (s->ticks % 15 == 0) {
         char st[256];
@@ -2278,6 +2294,173 @@ static int monitor_source(HmlIgd *s, int port, char *why, size_t n)
     }
     snprintf(why, n, "uscita %c: nessun transcoder la usa", 'A' + port);
     return -1;
+}
+
+/* --- audio dello schermo (audio=on) ----------------------------------------------------------------------
+ * I registri con cui il driver grafico dà al codec HDMI del chipset la presenza del monitor e la sua ELD (i915:
+ * hsw_audio_codec_enable). Per ogni transcoder A-C: AUDIO_OUTPUT_ENABLE (presenza, bit 2 + 4t) e AUDIO_ELD_VALID
+ * (bit 0 + 4t) in AUD_PIN_ELD_CP_VLD; la ELD si scrive e si rilegge a parole in AUD_EDID_DATA, dalla posizione dei bit
+ * 9:5 di AUD_DIP_ELD_CTRL, che avanza da sola; i bit 14:10 dicono la grandezza del buffer (21 parole). Gli altri registri
+ * del blocco 0x65000 si tengono come sono scritti; i primi valori diversi finiscono nel registro, così si vede cosa fa
+ * il driver. Senza audio=on tutto resta come prima (registri semplici). */
+#define AUD_CFG(t)           (0x65000 + 0x100 * (t))
+#define AUD_M_CTS(t)         (0x65028 + 0x100 * (t))
+#define AUD_EDID_DATA(t)     (0x65050 + 0x100 * (t))
+#define AUD_DIP_ELD_CTRL(t)  (0x650B4 + 0x100 * (t))
+#define AUD_PIN_ELD_CP_VLD   0x650C0
+#define AUD_ELD_WORDS        (HML_ELD_BYTES / 4)
+#define AUD_OUTPUT_ENABLE(t) (1u << (2 + 4 * (t)))
+#define AUD_ELD_VALID(t)     (1u << (4 * (t)))
+
+static HmlIgd *audio_igd;          /* la scheda con audio=on (una sola per processo) */
+
+static bool audio_reg_read(HmlIgd *s, uint32_t off, uint32_t *v)
+{
+    for (int t = 0; t < 3; t++) {
+        if (off == AUD_EDID_DATA(t)) {
+            *v = s->eld[t][s->eld_addr[t]];
+            s->eld_addr[t] = (s->eld_addr[t] + 1) % AUD_ELD_WORDS;
+            return true;
+        }
+        if (off == AUD_DIP_ELD_CTRL(t)) {
+            *v = (R(s, off) & ~(0x3FFu << 5)) | (AUD_ELD_WORDS << 10) | ((uint32_t)s->eld_addr[t] << 5);
+            return true;
+        }
+    }
+    return false;
+}
+
+static void audio_say_eld(HmlIgd *s, int t)
+{
+    uint8_t e[HML_ELD_BYTES];
+    for (int i = 0; i < HML_ELD_BYTES; i++) {
+        e[i] = s->eld[t][i / 4] >> (8 * (i % 4));
+    }
+    int mnl = e[4] & 0x1F, sad = e[5] >> 4;
+    char name[17] = "";
+    for (int i = 0; i < mnl && i < 16 && 20 + i < HML_ELD_BYTES; i++) {
+        name[i] = e[20 + i] >= 0x20 && e[20 + i] < 0x7F ? e[20 + i] : '?';
+    }
+    SAY("audio: ELD del transcoder %c valida: versione %d, monitor «%s», %s, %d formati audio (SAD)", 'A' + t, e[0] >> 3,
+        name, ((e[5] >> 2) & 3) == 1 ? "DisplayPort" : "HDMI", sad);
+}
+
+static bool audio_reg_write(HmlIgd *s, uint32_t off, uint32_t val)
+{
+    if (off < 0x65000 || off >= 0x66000) {
+        return false;
+    }
+    if (R(s, off) != val && s->audio_writes < 120) {
+        s->audio_writes++;
+        SAY("audio: W %05x %08x", off, val);
+    }
+    for (int t = 0; t < 3; t++) {
+        if (off == AUD_EDID_DATA(t)) {
+            s->eld[t][s->eld_addr[t]] = val;
+            s->eld_addr[t] = (s->eld_addr[t] + 1) % AUD_ELD_WORDS;
+            return true;
+        }
+        if (off == AUD_DIP_ELD_CTRL(t)) {
+            s->eld_addr[t] = ((val >> 5) & 0x1F) % AUD_ELD_WORDS;
+            W(s, off, val & ~(0x3FFu << 5));
+            return true;
+        }
+    }
+    if (off == AUD_PIN_ELD_CP_VLD) {
+        uint32_t old = R(s, off);
+        W(s, off, val);
+        for (int t = 0; t < 3; t++) {
+            if ((val ^ old) & (AUD_OUTPUT_ENABLE(t) | AUD_ELD_VALID(t))) {
+                SAY("audio: transcoder %c: uscita audio %s, ELD %s", 'A' + t, (val & AUD_OUTPUT_ENABLE(t)) ? "accesa" : "spenta",
+                    (val & AUD_ELD_VALID(t)) ? "valida" : "non valida");
+            }
+            if ((val & ~old) & AUD_ELD_VALID(t)) {
+                audio_say_eld(s, t);
+            }
+        }
+        return true;
+    }
+    return false;                                   /* gli altri: registri semplici */
+}
+
+bool hml_igd_audio_power(void)
+{
+    return audio_igd && ((pwr_well_state(audio_igd) >> 30) & 1);
+}
+
+void hml_igd_audio_listen(void (*changed)(void *opaque), void *opaque)
+{
+    if (audio_igd) {
+        audio_igd->audio_changed = changed;
+        audio_igd->audio_opaque = opaque;
+    }
+}
+
+bool hml_igd_audio_sink(int port, int dev, HmlAudioSink *o)
+{
+    HmlIgd *s = audio_igd;
+    memset(o, 0, sizeof(*o));
+    o->trans = -1;
+    if (!s || port < PORT_B || port > PORT_D) {
+        snprintf(o->why, sizeof(o->why), "nessuna grafica con audio=on");
+        return false;
+    }
+    for (int t = 0; t < 3 && o->trans < 0; t++) {
+        uint32_t f = R(s, TRANS_DDI_FUNC_CTL(t));
+        if ((dev < 0 || dev == t) && (f & (1u << 31)) && ((f >> 28) & 7) == (uint32_t)port) {
+            o->trans = t;
+        }
+    }
+    if (o->trans < 0) {
+        snprintf(o->why, sizeof(o->why), "uscita %c: nessun transcoder%s la usa", 'A' + port,
+                 dev >= 0 ? (const char *[]){ " A", " B", " C" }[dev % 3] : "");
+        return true;
+    }
+    int t = o->trans;
+    uint32_t vld = R(s, AUD_PIN_ELD_CP_VLD), f = R(s, TRANS_DDI_FUNC_CTL(t)), cfg = R(s, AUD_CFG(t));
+    int mode = (f >> 24) & 7;
+    o->present = vld & AUD_OUTPUT_ENABLE(t);
+    o->eld_valid = vld & AUD_ELD_VALID(t);
+    for (int i = 0; i < HML_ELD_BYTES; i++) {
+        o->eld[i] = s->eld[t][i / 4] >> (8 * (i % 4));            /* le parole si scrivono con il primo byte in basso */
+    }
+    char img[160];
+    int pipe = monitor_source(s, port, img, sizeof(img));
+    /* AUD_CONFIG: N_VALUE_INDEX (bit 29) acceso per DisplayPort, spento per HDMI (i915); orologio dei punti HDMI 19:16 */
+    char cfgs[64];
+    snprintf(cfgs, sizeof(cfgs), "AUD_CONFIG %08x: %s, orologio HDMI %u", cfg, (cfg & (1u << 29)) ? "N per DP" : "N per HDMI",
+             (cfg >> 16) & 0xF);
+    if (pipe != t) {
+        snprintf(o->why, sizeof(o->why), "AUDIO MUTO: niente immagine dal transcoder %c (%s)", 'A' + t, img);
+    } else if (mode == 1) {
+        snprintf(o->why, sizeof(o->why), "AUDIO MUTO: il transcoder %c manda DVI, che non porta audio", 'A' + t);
+    } else if (!o->present) {
+        snprintf(o->why, sizeof(o->why), "AUDIO MUTO: il driver grafico non ha acceso l'audio del transcoder %c "
+                 "(AUDIO_OUTPUT_ENABLE in AUD_PIN_ELD_CP_VLD %08x)", 'A' + t, vld);
+    } else if (!hml_igd_audio_power()) {
+        snprintf(o->why, sizeof(o->why), "AUDIO MUTO: power well 2 spento");
+    } else {
+        o->audible = true;
+        snprintf(o->why, sizeof(o->why), "SUONO: uscita %c, transcoder %c, %s, ELD %s; %s", 'A' + port, 'A' + t, modes[mode],
+                 o->eld_valid ? "valida" : "NON valida", cfgs);
+    }
+    return true;
+}
+
+/* ogni 1/4 di secondo: se presenza, ELD o transcoder di un'uscita cambiano, lo si dice al codec */
+static void audio_tick(HmlIgd *s)
+{
+    static uint32_t last;
+    uint32_t sig = R(s, AUD_PIN_ELD_CP_VLD);
+    for (int t = 0; t < 3; t++) {
+        sig = sig * 31 + (R(s, TRANS_DDI_FUNC_CTL(t)) & 0xF7000000) + (R(s, PIPECONF(t)) >> 31);
+    }
+    if (sig != last) {
+        last = sig;
+        if (s->audio_changed) {
+            s->audio_changed(s->audio_opaque);
+        }
+    }
 }
 
 static void put_surface(HmlIgd *s, int w, int h)
@@ -2512,7 +2695,17 @@ static void build_edid(HmlIgd *s)
     memset(c, 0, 128);
     c[0] = 0x02; c[1] = 0x03; c[2] = 4 + 8; c[3] = 0x70;
     static const uint8_t vsdb[8] = { 0x67, 0x03, 0x0C, 0x00, 0x10, 0x00, 0x00, 0x78 };   /* OUI 000C03, 1.0.0.0, 600 MHz */
-    memcpy(c + 4, vsdb, sizeof(vsdb));
+    int at = 4;
+    if (s->audio) {
+        /* audio=on: il monitor ha gli altoparlanti, come un televisore. Blocco audio (PCM a 2 canali, 32/44,1/48 kHz,
+         * 16/20/24 bit) e disposizione degli altoparlanti (davanti sinistra e destra): senza blocco audio Linux considera
+         * la ELD non valida e non manda suono */
+        static const uint8_t adb[8] = { 0x23, 0x09, 0x07, 0x07, 0x83, 0x01, 0x00, 0x00 };
+        memcpy(c + at, adb, sizeof(adb));
+        at += sizeof(adb);
+        c[2] += sizeof(adb);
+    }
+    memcpy(c + at, vsdb, sizeof(vsdb));
     uint8_t sum = 0;
     for (int i = 0; i < 127; i++) {
         sum += c[i];
@@ -2593,6 +2786,9 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
         W(s, PCH_RAWCLK_FREQ, 0x18);                    /* 24 MHz: da qui i915 ricava i tempi del pannello e il PWM */
     }
     s->gm_port = -1;
+    if (s->audio) {
+        audio_igd = s;
+    }
 
     pci_config_set_vendor_id(dev->config, 0x8086);
     pci_config_set_device_id(dev->config, s->kbl ? HML_KBL_DEVICE_ID : s->skl ? 0x1912 : 0x3EA5);
@@ -2678,7 +2874,8 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("trace", HmlIgd, trace, false),
     DEFINE_PROP_BOOL("trace-gt", HmlIgd, trace_gt, false),
     DEFINE_PROP_BOOL("gt", HmlIgd, gt, true),
-    DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),             /* motore 3D vuoto (off = motori fermi, come prima) */
+    DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),
+    DEFINE_PROP_BOOL("audio", HmlIgd, audio, false),                   /* registri audio e codec HDMI (hml-hda.c) */             /* motore 3D vuoto (off = motori fermi, come prima) */
 };
 
 static const VMStateDescription vmstate_hml_igd = {

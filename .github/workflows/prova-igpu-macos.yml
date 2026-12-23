@@ -82,6 +82,11 @@ on:
         description: "Processore per macOS al posto di quello scelto da «processore», scritto come per QEMU -cpu (per esempio Haswell-noTSX-IBRS,kvm=on,+invtsc oppure host,kvm=on,+invtsc,model=94); vuoto = quello predefinito"
         type: string
         default: ""
+      audio:
+        description: "Audio HDMI/DisplayPort (A22): ioaudiohda = la finta grafica con audio=on, il codec HDMI finto (hml-hda-hdmi) sul controller HDA del chipset, IOAudioHDA 2.0.0 e IOAudioFamily nella collezione, un servizio che suona un tono e lo si conta all'uscita audio di QEMU; prima l'analisi a tavolino dei driver dello schermo di Tahoe sull'audio (solo nomi e numeri)"
+        type: choice
+        options: ["no", ioaudiohda]
+        default: "no"
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
         type: string
@@ -114,6 +119,7 @@ jobs:
       RETE: ${{ github.event.inputs.rete == 'true' && '1' || '0' }}
       METAL: ${{ github.event.inputs.metal || 'no' }}
       PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
+      AUDIO: ${{ github.event.inputs.audio || 'no' }}
       # cache-dylib di hao (github.com/lythka/hao, MIT): commit e impronte fissati, come in prova-metal-intel
       HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
       HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
@@ -146,7 +152,7 @@ jobs:
           fi
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f audio="$AUDIO" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
@@ -274,16 +280,27 @@ jobs:
       - name: Chiavetta con i driver Intel di Tahoe (solo il passo 70)
         run: |
           set -o pipefail
+          # audio=ioaudiohda: IOAudioHDA 2.0.0 (chris1111, GPL-3.0) dalla release ufficiale, sha256 controllato come in
+          # tools/ricerca-latitude/e4/terzi.sh; non va nel repository
+          if [ "$AUDIO" = ioaudiohda ]; then
+            [ "$METAL" != live ] || { echo "::error::audio=ioaudiohda non va con metal=live"; exit 1; }
+            mkdir -p /work/terzi /work/terzi-zip
+            curl -sfL --retry 3 -o /work/terzi-zip/i.zip https://github.com/chris1111/IOAudioHDA/releases/download/v2.0.0/IOAudioHDA-2.0.0.zip
+            echo "8b131a9c53f44f063df39ca77e2dd34bb199a40d3241b40b8627eea9a309647c  /work/terzi-zip/i.zip" | sha256sum -c
+            (cd /work/terzi-zip && unzip -qo i.zip) && cp -R "$(find /work/terzi-zip -name IOAudioHDA.kext -type d | head -1)" /work/terzi/
+            ls /work/terzi
+          fi
           if [ "$METAL" = live ]; then
             sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_METAL=1 -v /work:/work -v /work/hml:/hml:ro \
               alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh intel' 2>&1 | tail -60
             grep -xq metal=1 /work/m27/intel.txt
             exit 0
           fi
-          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -v /work:/work \
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -e HML_AUDIO="$([ "$AUDIO" = no ] || echo "$AUDIO")" -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
             alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tail -60
           grep -A6 '^UNRESOLVED' /work/kcbuild-intel.log || true
+          if [ -f /work/audio-statico.txt ]; then echo "== audio: analisi a tavolino (KDK di Tahoe e di macOS 27)"; cut -c1-240 /work/audio-statico.txt; fi
           if [ "$MEMORIA" = 32-corretta ]; then echo "== memoria chiesta dal driver"; cat /work/memoria-kbl.txt; fi
 
       - name: Disco con macOS 27 (scritto come fa la live)
@@ -375,6 +392,29 @@ jobs:
             fi
             sudo rm -rf /work/metal/tahoe /work/metal/anathema/target /work/metal/aot-target
           fi
+          # audio: il servizio che suona il tono (launchd), nel volume M27, con l'anathema-media della chiavetta (Alpine)
+          if [ "$AUDIO" != no ]; then
+            python3 -I tools/ricerca-igpu/audio-hdmi.py radice /work/radice-hdmi
+            sudo docker run --rm -v /work:/work alpine:3.25 sh -c '
+              AM=/work/kci/src/target/release/anathema-media; dove=
+              for n in 1 2 3 4 5; do
+                r=$("$AM" apfs-edit "/work/usb.raw@p$n" 2>&1 || true)
+                if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove="/work/usb.raw@p$n"; break; fi
+              done
+              [ -n "$dove" ] || { echo "nessun volume M27 modificabile"; exit 1; }
+              set --
+              for d in /usr/local /usr/local/hml-hdmi /Library/LaunchDaemons; do
+                "$AM" apfs-edit "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || set -- "$@" mkdir "$d" --mode 755 --owner 0:0
+              done
+              for f in $(cd /work/radice-hdmi && find . -type f | sort); do
+                rel=${f#.}; modo=644; [ -x "/work/radice-hdmi/$f" ] && modo=755
+                set -- "$@" put "$rel" --from "/work/radice-hdmi/$f" --mode "$modo" --owner 0:0
+              done
+              "$AM" apfs-edit "$dove" --volume M27 "$@" | tail -5
+              for f in /usr/local/hml-hdmi/prova.sh /Library/LaunchDaemons/org.hackmate.hdmi.plist /usr/bin/afplay; do
+                echo "   $f: $("$AM" apfs-edit "$dove" --volume M27 stat "$f" 2>&1 | head -1 | cut -c1-120)"
+              done'
+          fi
           sudo rm -rf /work/m27/deb /work/kci/kdk /work/kci/src/target
           ls -ls /work/usb.raw
 
@@ -398,6 +438,14 @@ jobs:
             kbl) IGD="monitor=A,stolen=${MEMORIA%%-*}" ;;
             *) IGD="vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON" ;;
           esac
+          # audio: la grafica con i registri audio, il controller HDA del chipset (con l'ID del PC vero) a 00:1b.0 e il
+          # codec HDMI all'indirizzo 2; quello che arriva al monitor finisce in /work/hdmi.wav
+          HDA=
+          if [ "$AUDIO" != no ]; then
+            IGD="$IGD,audio=on"
+            HDA="-audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-$(case "$MODELLO" in skl) echo a170;; kbl) echo 9d71;; *) echo 9dc8;; esac),id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0"
+            echo "audio: $IGD; $HDA"
+          fi
           ( sleep 60; while true; do
               echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; $(sudo grep -a 'monitor:' /work/igd.log 2>/dev/null | grep -v contenuto | tail -1 | cut -c10-); $(sudo grep -a 'monitor: contenuto' /work/igd.log 2>/dev/null | tail -1 | cut -c19-)"
               echo "screendump /work/igd.ppm igd" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
@@ -432,7 +480,7 @@ jobs:
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
               -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO,$IGD$TRACCIA$IGD_EXTRA" \
               -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
-              -m 8G -smp 1 $VGA -serial file:/work/serial.log $NET \
+              -m 8G -smp 1 $VGA -serial file:/work/serial.log $NET $HDA \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
               -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
               2> /work/igd.log || true
@@ -516,6 +564,12 @@ jobs:
             echo "== Metal: ultime righe dell'adattatore"
             grep -a "HMLMetal\[" serial.log | grep -avE "getenv|  classe |os_variant|  msg- " | tail -30 | cut -c1-300 || true
             echo "== Metal: panic del kernel (motivo e pila)"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
+          fi
+          if [ "$AUDIO" != no ]; then
+            echo "== audio: la finta grafica (registri audio) e il codec HDMI finto"; grep -a "hml-igd: audio\|hml-hda" igd.log | awk '!s[$0]++' | cut -c1-400 | head -120
+            echo "== audio: macOS (servizio HMLHDMI e driver)"; python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/audio-hdmi.py" rapporto serial.log
+            echo "== audio: all'uscita audio di QEMU (il monitor)"; sudo chmod a+r hdmi.wav 2>/dev/null || true
+            python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/audio-hdmi.py" wav hdmi.wav; sudo rm -f hdmi.wav
           fi
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220

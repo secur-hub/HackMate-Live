@@ -7,6 +7,7 @@
 #   HML_TEMPO=900  con HML_SOLO: secondi al massimo
 #   HML_ACCEL=kvm  acceleratore (vuoto = quello predefinito di QEMU, TCG)      HML_CPU  processore simulato
 #   HML_APPEND     argomenti del kernel
+#   HML_EXTRA      altri argomenti di QEMU (per esempio il controller HDA e il codec HDMI di hml-hda.c)
 set -eu
 Q=$1; K=$2; I=$3; D=$4; shift 4
 O=/usr/share/OVMF; S=_4M                                   # Ubuntu e Debian; su Alpine i nomi sono senza _4M
@@ -19,7 +20,7 @@ set -- "$Q" -machine "q35${HML_ACCEL:+,accel=$HML_ACCEL}" -cpu "${HML_CPU:-Skyla
 	-display none -vga none \
 	-monitor "unix:$D/mon.sock,server,nowait" -serial "file:$D/serial.log" -nic none \
 	-drive "if=pflash,format=raw,readonly=on,file=$O/OVMF_CODE$S.fd" -drive "if=pflash,format=raw,file=$D/vars.fd" \
-	-device "hml-igd,id=igd,addr=02.0${1:+,$1}" -kernel "$K" -initrd "$I" -append "$A"
+	-device "hml-igd,id=igd,addr=02.0${1:+,$1}" -kernel "$K" -initrd "$I" -append "$A" ${HML_EXTRA:-}
 [ "$SOLO" = 1 ] || exec "$@"
 
 # comandi al monitor di QEMU, uno per argomento: si aspetta la risposta di ognuno

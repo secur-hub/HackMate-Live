@@ -3,8 +3,11 @@
 #   crea-sistema-prova.sh CARTELLA        (servono curl, kmod (depmod, modprobe), cpio, gzip e un busybox statico; con gcc e le
 #                                         intestazioni del kernel ci mette anche prove/gpu-prova.c)
 # Scrive CARTELLA/vmlinuz e CARTELLA/initramfs-prova.gz.
+# HML_AUDIO=1: anche l'audio (snd_hda_intel e il codec HDMI Intel) e prove/audio-prova.c, per hml-igd con audio=on e
+#              hml-hda-hdmi; il sistema scrive allora anche «=== prova: audio» (schede, codec, ELD, il tono suonato).
 set -eu
 GPU=$(cd "$(dirname "$0")" && pwd)/prove/gpu-prova.c
+AUDIO=$(cd "$(dirname "$0")" && pwd)/prove/audio-prova.c
 D=${1:?serve una cartella}; mkdir -p "$D"; cd "$D"
 R=https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64
 curl -fsSL "$R/APKINDEX.tar.gz" | tar xzO APKINDEX > idx
@@ -14,10 +17,19 @@ rm -rf root && mkdir root && tar xzf lts.apk -C root 2>/dev/null || true
 K=$(ls root/lib/modules); find "root/lib/modules/$K" -name '*.ko.gz' -exec gunzip -q {} +
 depmod -a -b "$PWD/root" "$K"
 modprobe -d "$PWD/root" -S "$K" --show-depends i915 | awk '/^insmod/{print $2}' > deps.txt
+if [ "${HML_AUDIO:-0}" = 1 ]; then                 # dopo i915: il codec HDMI Intel prima del controller
+	for m in snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel; do
+		modprobe -d "$PWD/root" -S "$K" --show-depends "$m" 2>/dev/null | awk '/^insmod/{print $2}'
+	done | awk '!s[$0]++' | grep -vxF -f deps.txt >> deps.txt || true
+	grep -q snd-hda-intel deps.txt || grep -q snd_hda_intel deps.txt || { echo "moduli audio non trovati"; exit 1; }
+fi
 rm -rf ir && mkdir -p ir/bin ir/mods ir/proc ir/sys ir/dev ir/tmp && cp "$(command -v busybox)" ir/bin/
 n=0; for m in $(cat deps.txt); do n=$((n+1)); cp "$m" "ir/mods/$(printf %02d $n)-$(basename "$m")"; done
 if command -v gcc >/dev/null && gcc -O2 -static -o ir/bin/gpu-prova "$GPU"; then echo "gpu-prova: inclusa"
 else rm -f ir/bin/gpu-prova; echo "gpu-prova: non inclusa (serve gcc con la libc statica)"; fi
+if [ "${HML_AUDIO:-0}" = 1 ]; then
+	gcc -O2 -static -o ir/bin/audio-prova "$AUDIO" -lm && echo "audio-prova: inclusa" || { echo "audio-prova non compilata"; exit 1; }
+fi
 cat > ir/init <<'INITEND'
 #!/bin/busybox sh
 /bin/busybox --install -s /bin
@@ -29,6 +41,7 @@ done
 sleep 40
 # prima si raccoglie tutto con il kernel che parla ancora (gli errori provocati da gpu-prova restano nel registro)...
 [ -x /bin/gpu-prova ] && timeout 120 gpu-prova > /tmp/gpu 2>&1
+[ -x /bin/audio-prova ] && timeout 60 audio-prova > /tmp/audio 2>&1
 cat /sys/kernel/debug/dri/*/i915_display_info > /tmp/info 2>&1
 # ...poi lo si zittisce mentre si scrive, altrimenti le sue righe si infilano a metà delle nostre
 IL=/sys/module/printk/parameters/ignore_loglevel
@@ -44,6 +57,12 @@ echo N > $IL; echo 1 > /proc/sys/kernel/printk; sleep 2
 	cat /tmp/info
 	echo "=== prova: gpu"
 	if [ -f /tmp/gpu ]; then cat /tmp/gpu; else echo "gpu-prova non inclusa"; fi
+	if [ -x /bin/audio-prova ]; then
+		echo "=== prova: audio"
+		cat /proc/asound/cards /proc/asound/pcm 2>&1
+		for f in /proc/asound/card*/codec#* /proc/asound/card*/eld#*; do [ -e "$f" ] && { echo "--- $f"; cat "$f"; }; done
+		cat /tmp/audio 2>&1
+	fi
 	echo "=== prova: fine"
 } > /dev/ttyS0
 cat /tmp/il > $IL; cat /tmp/printk > /proc/sys/kernel/printk

@@ -92,3 +92,28 @@ scritte da zero in `hml-igd-kbl.h`: non sono la copia di quelle vere (la VBT ver
   addestrato di nuovo. Le attese vere dell'alimentazione non sono imitate: tutto è immediato.
 - «IMMAGINE» vuol dire segnale giusto, non pannello illuminato. La retroilluminazione ha una riga sua: «pannello:
   retroilluminazione accesa (P%)» oppure «SPENTA: sul PC vero lo schermo sarebbe nero».
+
+## Audio HDMI/DisplayPort (audio=on, proposta di A22, 23/12)
+
+Spento se non lo si chiede: senza `audio=on` la scheda è quella di prima. Con `audio=on` la grafica tiene i registri
+audio dello schermo come la scheda vera (per ogni transcoder A-C: `AUD_PIN_ELD_CP_VLD` con «uscita audio accesa» e «ELD
+valida», il buffer ELD di 21 parole in `AUD_EDID_DATA` con la posizione in `AUD_DIP_ELD_CTRL` che avanza da sola) e il
+monitor finto dichiara gli altoparlanti (blocco audio PCM a 2 canali nell'EDID). `hml-hda.c` aggiunge:
+
+- `hml-hda-hdmi`: il codec HDMI/DP della grafica Intel (`8086:280b`, `id=` per un altro), da mettere all'indirizzo 2 del
+  collegamento HDA: piedini 0x05-0x07 = uscite B-D, convertitori 0x02-0x04, nodo 0x08 dei verbi Intel (tutti i piedini,
+  DisplayPort 1.2 con una voce per pipe). Presenza e ELD li prende dalla grafica. Il suono arriva all'`audiodev` solo se
+  un piedino acceso lo porta a un'uscita con immagine e audio accesi dal driver grafico; altrimenti silenzio e una riga
+  «AUDIO MUTO: motivo». Ogni 5 s di suono una riga con quanto ne è arrivato e il picco.
+- `hml-hda-a170`, `hml-hda-9d71`, `hml-hda-9dc8`: il controller HDA di QEMU con l'ID del chipset (PC Skylake, portatili Kaby
+  Lake, NUC8). Con l'ID di QEMU Linux non lega l'audio a i915.
+
+Uso: `-device hml-igd,...,audio=on -audiodev wav,id=a0,path=hdmi.wav -device hml-hda-a170,id=hda,addr=1b.0
+-device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0`. Per Linux: `HML_AUDIO=1 crea-sistema-prova.sh` (moduli audio e
+`prove/audio-prova.c`, che suona 3 s di un tono di 1000 Hz) e `HML_EXTRA="..." prova-linux.sh`.
+
+Con Linux 7.3 (i915 + snd_hda_intel), 23/12, skl e cfl: «HDA Intel PCH» legata a i915, codec «Intel Kabylake HDMI», ELD
+del monitor finto valida (HDMI su skl, DisplayPort su cfl, dove passa dall'LSPCON), il tono suonato su `pcmC0D3p` arriva
+all'uscita di QEMU (1000 Hz, picco come scritto). Linux 7.3 non scrive più la ELD nei registri della grafica (la passa al
+driver audio direttamente): accende solo l'uscita audio. Non imitati: codec che non risponde con il power well 2 spento,
+piedini nascosti col bit 0 del nodo 0x08 spento, formati diversi da 16 bit, InfoFrame audio (si tengono e basta).

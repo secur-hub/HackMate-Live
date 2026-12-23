@@ -280,6 +280,45 @@ jobs:
           cat "$T"; echo; cat "$DETT"
           exit "$male"
 
+      # audio HDMI (proposta di A22): solo il ramo, se conosce audio=on. La finta grafica con i registri audio, il
+      # controller HDA con l'ID del chipset vero e il codec HDMI finto (hml-hda.c); Linux con snd_hda_intel e il codec
+      # HDMI Intel deve vedere la ELD del monitor finto e far arrivare un tono di 1000 Hz all'uscita audio di QEMU
+      - name: Audio HDMI (snd_hda_intel + i915)
+        if: always() && hashFiles('tools/simulatore-igpu/hml-hda.c') != ''
+        timeout-minutes: 40
+        run: |
+          HML_AUDIO=1 sh "$RAMO/crea-sistema-prova.sh" "$W/linux-audio" | tail -3
+          for v in skl cfl; do
+            D=/lavoro/prove/audio-$v
+            sudo docker run --rm -e HML_SOLO=1 -e HML_TEMPO=$((MINUTI * 60)) \
+              -e HML_EXTRA="-audiodev wav,id=a0,path=$D/hdmi.wav -device hml-hda-$([ $v = skl ] && echo a170 || echo 9dc8),id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0" \
+              -v "$W:/lavoro" -v "$PWD/$RAMO:/igd-prove:ro" hml-qemu-igd:ramo \
+              sh /igd-prove/prova-linux.sh qemu-system-x86_64 /lavoro/linux-audio/vmlinuz /lavoro/linux-audio/initramfs-prova.gz \
+                "$D" "modello=$v,audio=on" 2>&1 | tail -1 &
+          done
+          wait
+          sudo chmod -R a+rX "$W/prove"
+          male=0
+          { echo; echo "## Audio HDMI (snd_hda_intel + i915, hml-hda)"; echo; echo "| Prova | ELD | Tono suonato | All'uscita di QEMU |"; echo "| --- | --- | --- | --- |"; } >> "$GITHUB_STEP_SUMMARY"
+          for v in skl cfl; do
+            d=$W/prove/audio-$v
+            echo "::group::audio-$v"
+            grep -a "hml-hda\|hml-igd: audio" "$d/igd.log" | awk '!s[$0]++' | cut -c1-300 | head -40 || true
+            sed -n '/=== prova: audio/,/=== prova: fine/p' "$d/serial.log" | grep -a -v "^\s*$" | grep -a -A9 "^--- .*eld#2.0\|^ *[0-9] \[\|^[0-9][0-9]-[0-9][0-9]:\|audio-prova" | head -40 || true
+            w=$(python3 -I tools/ricerca-igpu/audio-hdmi.py wav "$d/hdmi.wav" || true); echo "$w"
+            echo "::endgroup::"
+            eld=$(grep -a -A6 "eld#2.0" "$d/serial.log" | grep -a "monitor_name" | awk '{$1=""; print}' | xargs || true)
+            [ -n "$eld" ] && grep -a -A3 "eld#2.0" "$d/serial.log" | grep -aq "eld_valid.*1" || eld=
+            tono=$(grep -a "audio-prova:" "$d/serial.log" | tail -1 | cut -d: -f2- | tr '|' '/' || true)
+            uscita=$(echo "$w" | grep "secondi con suono" | sed 's/^ *//' || true)
+            echo "| $v | ${eld:-❌ nessuna} | ${tono:-❌} | ${uscita:-❌ niente} |" >> "$GITHUB_STEP_SUMMARY"
+            if [ -z "$eld" ] || ! echo "$tono" | grep -q OK || ! echo "$w" | grep -q "frequenza circa 1000 Hz"; then
+              echo "::error::audio-$v: ELD, tono o uscita mancanti"; male=1
+            fi
+            sudo rm -f "$d/hdmi.wav"
+          done
+          exit "$male"
+
       # i file allegati si scaricano male da fuori GitHub: le cose importanti si leggono anche da qui
       - name: Registri (solo testo)
         if: always()
