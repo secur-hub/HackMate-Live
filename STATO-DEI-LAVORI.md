@@ -890,7 +890,7 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
 
 - È **più nuova** della nostra anche se il nome somiglia: noi v0.1.0-beta1 `9a5310c`, lei `installer-v0.1.0` =
   `808393528dd1d0b67622ff80588ea7dceb16d011` (75 commit in più). Stesso macOS 27.3 26C62.
-- Cosa porta: correzioni a m27aot (Finder, Dock, widget, accesso remoto), tutti i processori accesi (via `cpus=1`), mai
+- Cosa porta: correzioni a m27aot (Finder, Dock, widget, accesso remoto), tutti i processori accesi (via `cpus=1`, **ma solo nel loro installer**: `70-stick-portable.sh`, che usiamo noi, lascia `cpus=1`; si toglie con `M27_CPUS=0`, da provare a parte), mai
   scritture su altri dischi, avvio fermato se c'è la copia esatta di un disco, avviso per i processori Intel non riconosciuti
   dal kernel, macOS sulla chiavetta. **Quasi niente sui driver.** Avviso degli autori: i permessi della privacy di
   macOS non proteggono ancora; da riportare nella nostra guida.
