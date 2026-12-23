@@ -32,6 +32,9 @@ extern int pthread_create(void *, const void *, void *(*)(void *), void *);
 /* Sulla console (finisce nel registro seriale della prova), altrimenti sullo stderr. */
 static int fd_console = -1;
 static int traccia;
+static unsigned riaperture;
+extern int *__error(void);
+extern int close(int);
 static void scrivi(const char *a, const char *b, const char *c)
 {
 	if (fd_console < 0) {
@@ -48,7 +51,18 @@ static void scrivi(const char *a, const char *b, const char *c)
 		for (; *t && n < sizeof riga - 2; t++) riga[n++] = *t;
 	}
 	if (riga[n - 1] != '\n') riga[n++] = '\n';
-	write(fd_console, riga, n);
+	/* la console si può revocare (al cambio di sessione, dopo 2-3 minuti): da lì in poi le scritture falliscono e
+	   le righe non arrivano più al registro seriale. Si riapre (come fa m27aot); EAGAIN (console piena) no */
+	if (write(fd_console, riga, n) < 0 && fd_console > 2 && *__error() != 35) {
+		int nuovo = open("/dev/console", 1 | 0x20000 | (traccia ? 4 : 0));
+		if (nuovo > 2) {
+			int vecchio = fd_console;
+			fd_console = nuovo;
+			close(vecchio);
+			if (write(fd_console, riga, n) >= 0 && riaperture++ < 3)
+				write(fd_console, "HMLMetal: console riaperta\n", 28);
+		}
+	}
 }
 
 static const char *numero(int v, char *buf)
