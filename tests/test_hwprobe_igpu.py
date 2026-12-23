@@ -279,11 +279,39 @@ class TahoeDriver(unittest.TestCase):
                          ("skl", "59120000", "D", True))
         self.assertEqual(igpu.tahoe_driver("1912", False, "")["hdmi"], "BCD", "unreadable table: every output")
 
-    def test_laptops_were_never_tried(self):
+    def test_laptops(self):
         for dev in igpu.KBL_LAPTOP:
             plan = igpu.tahoe_driver(dev, True, "B")
             self.assertEqual((plan["model"], plan["platform"], plan["hdmi"]), ("skl", "59160000", "no"), dev)
-            self.assertFalse(plan["simulated"], dev)
+            self.assertEqual(plan["simulated"], dev == "5916", dev)
+
+    def test_reserved_memory(self):
+        def mem(dev, laptop, mb):
+            plan = igpu.tahoe_driver(dev, laptop, "B", mb)
+            return plan["memory"], plan["needs_mb"], plan["stolen_mb"]
+        self.assertEqual(mem("5916", True, 32), ("19,9", 0, 32), "Dell Latitude 5285: 32 MB, no BIOS option")
+        self.assertEqual(mem("1916", True, 32), ("19,9", 0, 32))
+        self.assertEqual(mem("5916", True, 64), ("", 0, 64))
+        self.assertEqual(mem("5916", True, 35), ("", 0, 35))
+        self.assertEqual(mem("5916", True, 28), ("", 35, 28), "not even with the smaller request")
+        self.assertEqual(mem("5916", True, 0), ("", 35, 0))
+        self.assertEqual(mem("5916", True, None), ("", 0, None), "unknown: the driver stays as it is")
+        self.assertEqual(mem("1912", False, 32), ("", 39, 32), "the fix knows one platform only")
+        self.assertEqual(mem("1912", False, 64), ("", 0, 64))
+        self.assertEqual(mem("3ea5", False, 32), ("", 58, 32))
+        self.assertEqual(mem("3ea5", False, 64), ("", 0, 64))
+
+    def test_the_iso_has_every_file_the_script_uses(self):
+        import re
+        top = Path(__file__).resolve().parent.parent
+        script = (top / "tools/ricerca-igpu/chiavetta-intel.sh").read_text(encoding="utf-8")
+        copied = (top / "scripts/03-configure-autostart.sh").read_text(encoding="utf-8")
+        used = set(re.findall(r"\$RICERCA/([\w.-]+)", script))
+        self.assertEqual(used, {"HMLGraficaIntel", "memoria-kbl.py"})
+        self.assertNotIn("/ricerca/", script.replace("tools/ricerca-igpu", ""), "in the live the folder is another one")
+        for name in used:
+            self.assertIn(f"tools/ricerca-igpu/{name}\"", copied)
+            self.assertTrue((top / "tools/ricerca-igpu" / name).exists(), name)
 
     def test_nothing_for_the_others(self):
         # Coffee Lake da fisso, Iris Xe, Haswell; e chi non è nella forma prevista (mini PC con HD 620, 3EA5 portatile)

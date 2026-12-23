@@ -244,6 +244,13 @@ LAPTOP_CHASSIS = {8, 9, 10, 11, 14, 30, 31, 32}
 KBL_LAPTOP = {"5916": "HD 620", "1916": "HD 520", "191b": "HD 530", "191e": "HD 515", "1926": "Iris 540",
               "1927": "Iris 550"}
 KBL_DESKTOP = {"1912": "HD 530", "5912": "HD 630"}
+# Memoria riservata dal BIOS che vuole ogni piattaforma dei driver di Tahoe, in MB («TOTAL STOLEN» di WhateverGreen,
+# FAQ.IntelHD): se è meno, il driver dello schermo si ferma con un panic appena parte (visto nel simulatore, 0x59160000).
+PLATFORM_MB = {"": 58, "59120000": 39, "59160000": 35}
+# Correzione del driver per la sola 0x59160000 (tools/ricerca-igpu/memoria-kbl.py): «stolen» e «fbmem» in MB, quelli di
+# WhateverGreen e Dortania per i portatili con 32 MB fissi. Con il cursore fanno al massimo 29.
+LESS_MEMORY = "19,9"
+LESS_MEMORY_MB = 29
 # Schede Ethernet Intel guidate da AnathemaEM (M27_NET=1): IOPCIMatch di tools/m27/kext/AnathemaEM/Info.plist alla
 # versione di Anathema fissata nella live (hmlanathema.ANATHEMA_REV).
 ETHERNET_EM = frozenset("""
@@ -292,23 +299,35 @@ def ethernet_em(root: str = "/") -> str:
     return ""
 
 
-def tahoe_driver(device: str, laptop: bool, hdmi: str = "BCD") -> dict:
+def driver_memory(platform: str, stolen_mb: int | None) -> dict:
+    """La memoria riservata dal BIOS basta a questa piattaforma? {'memory': correzione da fare al driver ('' = nessuna),
+    'needs_mb': MB che servirebbero se non basta nemmeno con la correzione, altrimenti 0, 'stolen_mb'}."""
+    need = PLATFORM_MB[platform]
+    if stolen_mb is None or stolen_mb >= need:
+        return {"memory": "", "needs_mb": 0, "stolen_mb": stolen_mb}
+    if platform == "59160000" and stolen_mb >= LESS_MEMORY_MB:
+        return {"memory": LESS_MEMORY, "needs_mb": 0, "stolen_mb": stolen_mb}
+    return {"memory": "", "needs_mb": need, "stolen_mb": stolen_mb}
+
+
+def tahoe_driver(device: str, laptop: bool, hdmi: str = "BCD", stolen_mb: int | None = None) -> dict:
     """La variante dei driver di Tahoe per una grafica Intel, {} se non ce n'è una.
 
     {'model': 'cfl'|'skl', 'platform': ig-platform-id ('' = quella del driver), 'hdmi': uscite da dichiarare HDMI,
-     'name', 'laptop', 'simulated': provata nel simulatore (STATO-DEI-LAVORI.md, 3.3)}. Nessuna su un PC vero."""
+     'name', 'laptop', 'simulated': provata nel simulatore (STATO-DEI-LAVORI.md, 3.3)}, più driver_memory(). Nessuna su
+    un PC vero."""
     dev = (device or "").lower().removeprefix("0x")
     if dev == "3ea5" and not laptop:             # NUC8: l'HDMI passa dal convertitore LSPCON, niente da dichiarare
         return {"model": "cfl", "platform": "", "hdmi": "no", "name": "Iris Plus 655", "laptop": False,
-                "simulated": True}
+                "simulated": True, **driver_memory("", stolen_mb)}
     if dev in KBL_DESKTOP and not laptop:
         return {"model": "skl", "platform": "59120000", "hdmi": hdmi or "BCD", "name": KBL_DESKTOP[dev],
-                "laptop": False, "simulated": dev == "1912"}
+                "laptop": False, "simulated": dev == "1912", **driver_memory("59120000", stolen_mb)}
     if dev in KBL_LAPTOP and laptop:
         # 0x59160000: schermo interno (eDP) e uscite DisplayPort; le istruzioni che dichiarano HDMI un'uscita si
         # conoscono solo per 0x59120000, quindi qui non si toccano
         return {"model": "skl", "platform": "59160000", "hdmi": "no", "name": KBL_LAPTOP[dev], "laptop": True,
-                "simulated": False}
+                "simulated": dev == "5916", **driver_memory("59160000", stolen_mb)}
     return {}
 
 
@@ -420,5 +439,5 @@ def write_files(doc: dict, out_dir: str) -> list[str]:
     return files
 
 
-__all__ = ["collect", "edid_without_serial", "ethernet_em", "find_gpu", "is_laptop", "parse_vbt", "render_data", "render_text", "tahoe_driver",
+__all__ = ["collect", "driver_memory", "edid_without_serial", "ethernet_em", "find_gpu", "is_laptop", "parse_vbt", "render_data", "render_text", "tahoe_driver",
            "vbt_from_opregion", "write_files"]

@@ -4,7 +4,7 @@
 # AppleIntelKBLGraphicsFramebuffer con HMLGraficaIntel; e AppleIntelKBLGraphics).
 # Il sistema (il disco con macOS 27) non cambia. Si esegue come root in alpine:3.25, con:
 #   /hml       rootfs-overlay/usr/local/lib/hackmate-live/anathema (le nostre patch al codice ufficiale)
-#   /ricerca   tools/ricerca-igpu (HML_RICERCA: un'altra cartella con HMLGraficaIntel; nella live è /hml/intel)
+#   /ricerca   tools/ricerca-igpu (HML_RICERCA: un'altra cartella con HMLGraficaIntel e memoria-kbl.py; nella live è /hml/intel)
 #   /work/m27  la copia aperta (costruisci-in-alpine.sh importa): stick/stick.img e target_uuid
 # LICENZE_APPLE=AGREE: si scaricano i KDK e le intestazioni del kernel dall'SDK di Apple.
 # La usano la prova nel simulatore (prova-igpu-macos.yml) e la live (costruisci-in-alpine.sh intel). Si può fermare e
@@ -117,6 +117,16 @@ for port in sorted(set(ports)):
     patch(*conn[port], f"0x59120000: uscita {port} ora HDMI (0x800)")
 open(p, "wb").write(d)
 PYEND
+fi
+# HML_MEMORIA=19,9: per i portatili con solo 32 MB riservati alla grafica (molti Dell), la piattaforma 0x59160000 chiede
+# 19 MB di «stolen» e, se si può scrivere, 9 di «fbmem» invece di 34 e 0 (memoria-kbl.py). Vuota: il driver resta com'è.
+# La live la sceglie da sola (hwprobe/igpu.py driver_memory). Se la correzione non riesce ci si ferma qui.
+if [ -n "${HML_MEMORIA:-}" ]; then
+	[ "$MODELLO" = skl ] && [ "${HML_IGPU:-}" = 59160000 ] || { echo "HML_MEMORIA vale solo con HML_MODELLO=skl e HML_IGPU=59160000"; exit 3; }
+	log "meno memoria riservata per la grafica"
+	apk add -q --no-cache py3-capstone >/dev/null
+	python3 -I "$RICERCA/memoria-kbl.py" "$W/intel/AppleIntelKBLGraphicsFramebuffer.kext/Contents/MacOS/AppleIntelKBLGraphicsFramebuffer" \
+		--stolen "${HML_MEMORIA%,*}" --fbmem "${HML_MEMORIA#*,}" 2>&1 | tee /work/memoria-kbl.txt
 fi
 # HMLGraficaIntel: per Skylake l'identità Kaby Lake, per i NUC8 il convertitore LSPCON in PCON (HDMI 2.0)
 if [ "${HML_GRAFICA_INTEL:-1}" = 1 ]; then

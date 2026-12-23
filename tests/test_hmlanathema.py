@@ -451,7 +451,7 @@ class PersonalCopy(Build):
 
 class IntelDrivers(Build):
     PLAN = {"model": "skl", "platform": "59120000", "hdmi": "D", "name": "HD 530", "laptop": False, "simulated": True,
-            "network": "15b8"}
+            "network": "15b8", "memory": "", "needs_mb": 0, "stolen_mb": 64}
 
     def setUp(self):
         super().setUp()
@@ -465,7 +465,8 @@ class IntelDrivers(Build):
         from hwprobe import igpu
         saved = igpu.collect, igpu.is_laptop, igpu.ethernet_em
         self.addCleanup(lambda: [setattr(igpu, k, v) for k, v in zip(("collect", "is_laptop", "ethernet_em"), saved)])
-        igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x1912"}, "errors": [], "hdmi_outputs": "D"}
+        igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x1912"}, "errors": [], "hdmi_outputs": "D",
+                                                         "stolen_mb": 64}
         igpu.is_laptop = lambda root="/": False
         igpu.ethernet_em = lambda root="/": "15b8"
         self.assertEqual(hana.intel_plan(), {}, "no sources in this folder: they are added when the ISO is made")
@@ -477,6 +478,9 @@ class IntelDrivers(Build):
         self.assertEqual(hana.intel_plan(), self.PLAN)
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x5912"}, "errors": ["VBT"]}
         self.assertEqual(hana.intel_plan()["hdmi"], "BCD", "BIOS table not read")
+        igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x5916"}, "errors": [], "stolen_mb": 32}
+        igpu.is_laptop = lambda root="/": True
+        self.assertEqual(hana.intel_plan()["memory"], "19,9")
         igpu.collect = lambda root="/", mem="/dev/mem": {}
         self.assertEqual(hana.intel_plan(), {})
 
@@ -499,10 +503,20 @@ class IntelDrivers(Build):
         self.assertEqual(cmd[-1], "intel")
         self.assertEqual({k: v for k, v in kw["env"].items() if k.startswith(("HML_", "LIC"))},
                          {"HML_MODELLO": "skl", "HML_IGPU": "59120000", "HML_HDMI": "D", "HML_RETE": "1",
-                          "LICENZE_APPLE": "AGREE"})
+                          "HML_MEMORIA": "", "LICENZE_APPLE": "AGREE"})
         self.assertEqual(hana.load_state()["phase"], "intel")
         hana.start_intel(self.PLAN, licenses=True)
         self.assertEqual(self.popen[1][1]["env"]["HML_RETE"], "0")
+
+    def test_little_reserved_memory(self):
+        laptop = dict(self.PLAN, platform="59160000", laptop=True, memory="19,9", stolen_mb=32)
+        self.assertTrue(hana.start_intel(laptop, licenses=True)[0])
+        self.assertEqual(self.popen[0][1]["env"]["HML_MEMORIA"], "19,9")
+        ok, msg = hana.start_intel(dict(self.PLAN, needs_mb=39, stolen_mb=32), licenses=True)
+        self.assertFalse(ok)
+        self.assertIn("32 MB", msg)
+        self.assertIn("DVMT", msg)
+        self.assertEqual(len(self.popen), 1)
 
     def test_state_and_removal(self):
         self.assertEqual(hana.intel_state(), {})
@@ -532,7 +546,8 @@ class IntelScript(unittest.TestCase):
     def run_phase(self, body: str, licenses: str = "AGREE") -> subprocess.CompletedProcess:
         (self.tmp / "hml/intel/chiavetta-intel.sh").write_bytes(("set -e\n" + body).encode())
         env = dict(os.environ, ANATHEMA_W="w", ANATHEMA_REV=hana.ANATHEMA_REV, LICENZE_APPLE=licenses,
-                   HML_MODELLO="skl", HML_IGPU="59120000", HML_HDMI="D", HML_RETE="1")
+                   HML_MODELLO="skl", HML_IGPU="59120000", HML_HDMI="D", HML_RETE="1",
+                   HML_MEMORIA="19,9")
         return subprocess.run(["bash", "hml/costruisci-in-alpine.sh", "intel"], env=env, cwd=self.tmp,
                               capture_output=True, text=True, encoding="utf-8")
 
@@ -545,7 +560,7 @@ class IntelScript(unittest.TestCase):
         self.assertRegex((self.tmp / "w/logs/riepilogo.txt").read_text(), r"intel-driver +OK")
         self.assertIn("dettaglio skl", (self.tmp / "w/logs/intel-driver.log").read_text())
         self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
-                         ["modello=skl", "piattaforma=59120000", "hdmi=D", "rete=1"])
+                         ["modello=skl", "piattaforma=59120000", "hdmi=D", "rete=1", "memoria=19,9"])
 
     def test_failure_leaves_the_loader(self):
         out = self.run_phase("echo provo; false; echo mai\n")

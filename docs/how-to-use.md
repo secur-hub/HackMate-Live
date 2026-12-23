@@ -482,7 +482,14 @@ the loader. Do it **before** "Install on a disk".
 | Iris Plus 655 (`3EA5`) | NUC8, not laptops | only in a simulator |
 | HD 530 (`1912`) | Skylake desktop PCs | only in a simulator |
 | HD 630 (`5912`) | Kaby Lake desktop PCs | never |
-| HD 515, 520, 530, 620, Iris 540 and 550 | Skylake and Kaby Lake laptops | never |
+| HD 620 (`5916`) | Kaby Lake laptops | only in a simulator |
+| HD 515, 520, 530, Iris 540 and 550 | Skylake laptops | never |
+
+Many laptops, Dell ones above all, reserve only **32 MB** for the graphics and
+do not let you change it: that is too little for the original drivers and macOS
+stops at startup. The live system notices it and adapts the driver by itself. In
+the other cases where the memory is too little it says so and does not add the
+drivers: raise the BIOS entry *DVMT Pre-Allocated* to 64 MB.
 
 It needs the Internet, about 12 GB free in the work area (the full stick has too
 little room) and accepting Apple's licenses (AGREE). On desktop PCs the live

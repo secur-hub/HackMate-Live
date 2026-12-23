@@ -18,7 +18,8 @@
 #
 #   costruisci-in-alpine.sh intel       rifà solo il caricatore di una copia già pronta, con in più i driver grafici Intel
 #                                       di Tahoe (intel/chiavetta-intel.sh, copiato nella ISO da tools/ricerca-igpu):
-#                                       HML_MODELLO, HML_IGPU, HML_HDMI, HML_RETE; vuole LICENZE_APPLE=AGREE. Il disco
+#                                       HML_MODELLO, HML_IGPU, HML_HDMI, HML_RETE, HML_MEMORIA (meno memoria
+#                                       riservata, per i portatili con 32 MB); vuole LICENZE_APPLE=AGREE. Il disco
 #                                       con macOS non cambia; il caricatore di prima resta in stick.img.originale.
 #
 # Gira come root in un contenitore Alpine 3.25 con /work montato (almeno 100 GB per "completa").
@@ -243,8 +244,8 @@ if [ "$FASE" = intel ]; then
 	}
 	passo intel-driver con_driver || { echo "driver Intel non aggiunti: il caricatore resta quello di prima"; exit 5; }
 	# la guida legge da qui che cosa c'è nel caricatore
-	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\n' "${HML_MODELLO:-cfl}" "${HML_IGPU:-}" "${HML_HDMI:-}" \
-		"${HML_RETE:-0}" >"$M/intel.txt"
+	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\n' "${HML_MODELLO:-cfl}" "${HML_IGPU:-}" "${HML_HDMI:-}" \
+		"${HML_RETE:-0}" "${HML_MEMORIA:-}" >"$M/intel.txt"
 	log "fatto: driver Intel nel caricatore"
 	exit 0
 fi
