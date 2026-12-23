@@ -37,7 +37,8 @@ roi = carica_modulo(Path(__file__).with_name("metal-roi.py"), "metal_roi")
 
 IMMAGINI = [("SkyLight", "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight"),
             ("CoreDisplay", "/System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay"),
-            ("QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore")]
+            ("QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore"),
+            ("IOPresentment", "/System/Library/PrivateFrameworks/IOPresentment.framework/Versions/A/IOPresentment")]
 # nomi di funzione da elencare, per immagine
 PAROLE = {
     "SkyLight": r"(?i)layer_blit|layerkit|software|_sw_|\bsw_|SWCompos|CompositorSW|CompositorGL|CompositorCPU|"
@@ -50,6 +51,7 @@ PAROLE = {
                    r"IOPresentment|present|BlitEngine|MPHWSync|IOAccelerator2D|framebuffer_?surface|swap",
     "QuartzCore": r"SWContext::SWContext|new_sw_context|new_metal_context|MetalContext::MetalContext|^CARender|"
                   r"CA::OGL::new_|create_context|Renderer::Renderer|occlusion|Occlusion",
+    "IOPresentment": r"Capabilit|IOPresentmentCreateForRegistryID|CreateAssociationMap|IsSupported|Supported",
 }
 # chi chiama queste funzioni e chi ne prende l'indirizzo (regex sul nome leggibile)
 CHIAMATE = {
@@ -65,6 +67,8 @@ CHIAMATE = {
                    r"UseIOPresentment|EnableWSAA|get_acceleration_flags|CreateMetalDevice",
     "QuartzCore": r"SWContext::SWContext|new_sw_context|new_metal_context|MetalContext::MetalContext|"
                   r"CA::OGL::new_",
+    "IOPresentment": r"IOAccelDisplayPipeCopyCapabilities|IOConnectCall|IORegistryEntryCreateCFProperty|"
+                     r"IOPresentmentCapabilities.*Create|__gatherCapabil",
 }
 # funzioni raccontate per intero (se piccole) o attorno ai punti interessanti (se grandi)
 RACCONTA = {
@@ -81,6 +85,8 @@ RACCONTA = {
                    r"UpdateDisplayAccelerators|IsMetalProtectionEnabled|CGXAcceleratorForDisplayDevice|"
                    r"CreateMetalDevice|InitializeMPPrivAccelerator|CGXSetOpenGLAcceleration|update_gl_acceleration",
     "QuartzCore": r"^CARender[A-Za-z]*(New|Create|Set|Update|Begin)|new_sw_context|new_metal_context",
+    "IOPresentment": r"IOPresentmentCapabilities.*(Create|__gatherCapabil)|IOPresentmentCopyCapabilities|"
+                     r"IOPresentmentDisplayPipeCopyCapabilities|IOPresentmentCreateForRegistryID$",
 }
 # stringhe senza spazi che parlano di queste cose
 STRINGHE = re.compile(r"(?i)metal|software|accel|layerkit|blit|occlusion|composit|opengl|^gl|cpu|iopresent|swap|"
@@ -487,7 +493,9 @@ def main():
     for corto, parole in (("CoreDisplay", r"(?i)^(useIOP|enableWSAA|-disable_ws_acceleration$|IOAccelerator$|AccelCaps$|"
                                           r"IOAccelTypes$|disableIOP|forceIOP|SupportsIOPresentment$|WSAA$)"),
                           ("SkyLight", r"(?i)^(BootToMetalCompositor|WSAA|useIOP|enableWSAA|ForceSoftware|"
-                                       r"Metal_|disable_ws)")):
+                                       r"Metal_|disable_ws)"),
+                          ("IOPresentment", r"(?i)Unable to acquire capabilities|Valid ADGC|presentment object type|"
+                                            r"unsupported|not supported")):
         a = analisi.get(corto)
         if not a:
             continue
