@@ -329,6 +329,11 @@ jobs:
             grep -a "HMLMetal\[MTLCompilerService\]\|^[0-9]\+ \+[A-Za-z_.+-]\+ \+0x" serial.log | awk '!s[$0]++' | cut -c1-300 | head -120
             echo "== Metal: arresti anomali dei programmi"; grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)" serial.log | awk '!s[$0]++' | cut -c1-600 | head -30
             echo "== Metal: lavoro del motore 3D (dal simulatore)"; grep -a "hml-igd: gt lavori\|hml-igd: gt: " igd.log | awk '!s[$0]++' | tail -40 || true
+            echo "== Metal: esito della diagnosi (dispositivo, compilazione, pipeline)"
+            grep -a "HMLMetal\[" serial.log | grep -aE "dispositiv|compilazione|pipeline|FALLITO|NON riuscit|-> nil|MetalPluginName" | awk '!s[$0]++' | cut -c1-300 | head -40 || true
+            echo "== Metal: ultime righe dell'adattatore"
+            grep -a "HMLMetal\[" serial.log | grep -avE "getenv|  classe |os_variant|  msg- " | tail -30 | cut -c1-300 || true
+            echo "== Metal: panic del kernel (motivo e pila)"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
           fi
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
