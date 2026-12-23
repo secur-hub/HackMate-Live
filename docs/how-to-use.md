@@ -553,7 +553,10 @@ password: open it with 7-Zip, not other programs. Write the image to the stick
 (Etcher warns if it is too small) and boot the PC from it. Linux starts, you
 pick the language and the guide opens the Anathema screen by itself with
 "Install on a disk". Choose the SSD or disk, and the live system writes macOS 27
-and Anathema's loader to it and adds the boot entry, as above. The stick stays
+and Anathema's loader to it and adds the boot entry, as above. If it was
+prepared with `driver_intel`, it already has the Intel drivers and Metal for all
+the cards in the table: the guide offers the PC's own one by itself and
+downloads nothing. The stick stays
 as it is: the same stick can install again. It holds Apple software: it is for
 personal use only.
 

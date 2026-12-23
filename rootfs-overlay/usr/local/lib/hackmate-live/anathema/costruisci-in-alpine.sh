@@ -24,6 +24,10 @@
 #                                       HML_METAL=1: prepara anche i pezzi Metal Intel di Tahoe (intel/metal-pezzi.sh);
 #                                       «scrivi» li mette nel disco scelto, dopo averci scritto macOS 27.
 #
+#   costruisci-in-alpine.sh corredo     per la «chiavetta completa» (chiavetta-completa.yml): prepara in m27/corredo il
+#                                       caricatore con i driver Intel per ogni scheda conosciuta, e i pezzi Metal. Poi
+#                                       «intel» prende da lì quello giusto, senza Internet e senza scaricare da Apple.
+#
 # Gira come root in un contenitore Alpine 3.25 con /work montato (almeno 100 GB per "completa").
 # Variabili:
 #   ANATHEMA_REV      commit del codice ufficiale (obbligatoria: la versione è sempre fissata)
@@ -77,6 +81,35 @@ metal_disco() {  # metal_disco DISCO CARTELLA: i pezzi Metal nel disco con macOS
 		--ambiente HML_METAL_REGISTRO=/private/var/tmp/HMLMetal.log || return 1
 	python3 -I "$intel/metal-iop.py" --am "$am" --img "$dev" || return 1
 	sync
+}
+con_metal() {
+	if [ -f "$W/metal/.pronto" ] && [ "$(cat "$W/metal/.pronto")" = "$ANATHEMA_REV" ]; then
+		echo "pezzi Metal già pronti"; return 0
+	fi
+	[ ! -f "$HOME/.cargo/env" ] || . "$HOME/.cargo/env"
+	HML_RICERCA=$INTEL W=$W bash "$INTEL/metal-pezzi.sh" 2>&1 | while IFS= read -r riga; do
+		printf '%s\n' "$riga"
+		case $riga in "== "*) printf '  %s\n' "${riga#== }" >&3 ;; esac
+	done || return 1
+	# servono solo i pezzi e l'attrezzo che li scrive: via Tahoe e le cartelle di compilazione (circa 8 GB)
+	rm -rf "$W/metal/tahoe" "$W/metal/.fatto-tahoe" "$W/metal/anathema" "$W/metal/aot-target"
+	printf '%s' "$ANATHEMA_REV" >"$W/metal/.pronto"
+}
+# Il corredo della chiavetta completa: un caricatore già pronto per ogni variante di hwprobe/igpu.py tahoe_driver().
+corredo_varianti() {  # modello|piattaforma|uscite HDMI|memoria (tests/test_hmlanathema.py controlla che ci siano tutte)
+	printf '%s\n' 'cfl||no|' 'skl|59160000|no|' 'skl|59160000|no|19,9'
+	local u; for u in no B C D BC BD CD BCD; do printf 'skl|59120000|%s|\n' "$u"; done
+}
+corredo_nome() { printf '%s' "${HML_MODELLO:-cfl}_${HML_IGPU:-base}_${HML_HDMI:-no}_${HML_MEMORIA:-intera}_rete${HML_RETE:-0}.img.zst"; }
+corredo_vale() {  # c'è il caricatore per questa scheda, fatto per questa copia e questa versione?
+	local d=$W/m27/corredo
+	[ -f "$d/$(corredo_nome)" ] && [ "$(cat "$d/anathema" 2>/dev/null)" = "$ANATHEMA_REV" ] && cmp -s "$d/target_uuid" "$W/m27/target_uuid"
+}
+corredo_usa() {  # copia e poi cambio di nome, come chiavetta-intel.sh: mai un caricatore a metà
+	local s=$W/m27/stick
+	zstd -dqcf "$W/m27/corredo/$(corredo_nome)" >"$s/nuova.tmp" || { rm -f "$s/nuova.tmp"; return 1; }
+	if [ ! -f "$s/stick.img.originale" ]; then cp "$s/stick.img" "$s/originale.tmp" && mv "$s/originale.tmp" "$s/stick.img.originale" || return 1; fi
+	mv "$s/nuova.tmp" "$s/stick.img" && sync && echo "caricatore già pronto: $(corredo_nome)"
 }
 spazio() {  # spazio libero, e quanto occupa ogni cartella del lavoro (per tarare la dimensione dell'area)
 	{ df -h "$W" | tail -1; du -sh "$W"/m27/* "$W"/m27/deb/* 2>/dev/null | sort -h | tail -12; } \
@@ -251,12 +284,36 @@ if [ "$FASE" = scrivi ]; then
 fi
 
 # --------------------------------------------------------------------------- driver grafici Intel
-if [ "$FASE" = intel ]; then
+if [ "$FASE" = corredo ]; then
 	[ "${LICENZE_APPLE:-}" = AGREE ] || { echo "per i driver Intel vanno accettate le licenze Apple (LICENZE_APPLE=AGREE)"; exit 3; }
+	M=$W/m27; INTEL=$(cd "$(dirname "$0")" && pwd)/intel; D=$M/corredo
+	[ -f "$M/stick/stick.img" ] && [ -f "$M/target_uuid" ] || { echo "manca una copia pronta (stick.img e target_uuid)"; exit 2; }
+	command -v zstd >/dev/null || passo corredo-pacchetti apk add --no-cache zstd
+	rm -rf "$D"; mkdir -p "$D"
+	mapfile -t varianti < <(corredo_varianti)
+	for v in "${varianti[@]}"; do
+		for HML_RETE in 0 1; do
+			IFS='|' read -r HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA <<<"$v"
+			export HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA HML_RETE
+			passo "corredo-$(corredo_nome)" tenta env HML_RICERCA="$INTEL" bash "$INTEL/chiavetta-intel.sh" || exit 5
+			zstd -q -10 -T0 "$M/stick/stick.img" -o "$D/$(corredo_nome)"
+		done
+	done
+	mv -f "$M/stick/stick.img.originale" "$M/stick/stick.img"   # la copia resta com'era: il driver si sceglie sul PC
+	passo metal-pezzi con_metal || exit 6
+	cp "$M/target_uuid" "$D/target_uuid"; printf '%s' "$ANATHEMA_REV" >"$D/anathema"   # per ultimi: senza, il corredo non vale
+	du -sh "$D"
+	log "fatto: corredo con $(ls "$D" | grep -c zst) caricatori e i pezzi Metal"
+	exit 0
+fi
+
+if [ "$FASE" = intel ]; then
+	[ "${LICENZE_APPLE:-}" = AGREE ] || corredo_vale || { echo "per i driver Intel vanno accettate le licenze Apple (LICENZE_APPLE=AGREE)"; exit 3; }
 	M=$W/m27; INTEL=$(cd "$(dirname "$0")" && pwd)/intel
 	[ -f "$INTEL/chiavetta-intel.sh" ] || { echo "in questa live mancano i driver Intel ($INTEL)"; exit 2; }
 	[ -f "$M/stick/stick.img" ] && [ -f "$M/target_uuid" ] || { echo "manca una copia pronta (stick.img e target_uuid)"; exit 2; }
 	con_driver() {  # il registro completo va in logs/intel-driver.log; i titoli dei pezzi anche in quello principale
+		if corredo_vale; then corredo_usa; return; fi
 		HML_RICERCA=$INTEL bash "$INTEL/chiavetta-intel.sh" 2>&1 | while IFS= read -r riga; do
 			printf '%s\n' "$riga"
 			case $riga in "=== ["*) printf '  %s\n' "${riga#*] }" >&3 ;; esac
@@ -267,19 +324,6 @@ if [ "$FASE" = intel ]; then
 	# schermo appena aggiunti valgono lo stesso (come senza Metal).
 	metal=0; esito=0
 	if [ "${HML_METAL:-0}" = 1 ]; then
-		con_metal() {
-			if [ -f "$W/metal/.pronto" ] && [ "$(cat "$W/metal/.pronto")" = "$ANATHEMA_REV" ]; then
-				echo "pezzi Metal già pronti"; return 0
-			fi
-			[ ! -f "$HOME/.cargo/env" ] || . "$HOME/.cargo/env"
-			HML_RICERCA=$INTEL W=$W bash "$INTEL/metal-pezzi.sh" 2>&1 | while IFS= read -r riga; do
-				printf '%s\n' "$riga"
-				case $riga in "== "*) printf '  %s\n' "${riga#== }" >&3 ;; esac
-			done || return 1
-			# servono solo i pezzi e l'attrezzo che li scrive: via Tahoe e le cartelle di compilazione (circa 8 GB)
-			rm -rf "$W/metal/tahoe" "$W/metal/.fatto-tahoe" "$W/metal/anathema" "$W/metal/aot-target"
-			printf '%s' "$ANATHEMA_REV" >"$W/metal/.pronto"
-		}
 		if passo metal-pezzi con_metal; then metal=1; else esito=6; fi
 	fi
 	# la guida legge da qui che cosa c'è nel caricatore

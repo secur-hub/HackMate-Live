@@ -553,7 +553,10 @@ l'immagine sulla chiavetta (Etcher avvisa se è troppo piccola) e si avvia il PC
 da lì. Parte Linux, si sceglie la lingua e la guida apre da sola la schermata di
 Anathema con «Installa su un disco». Si sceglie l'SSD o il disco, e la live ci
 scrive macOS 27 e il caricatore di Anathema e aggiunge la voce di avvio, come
-sopra. La chiavetta resta com'è: con la stessa si può installare di nuovo.
+sopra. Se è stata
+preparata con `driver_intel`, ha già i driver Intel e Metal per tutte le schede
+della tabella: la guida propone da sola quello del PC, senza scaricare niente.
+La chiavetta resta com'è: con la stessa si può installare di nuovo.
 Contiene software Apple: è solo per uso personale.
 
 ## Modalità assistita: farsi seguire a distanza

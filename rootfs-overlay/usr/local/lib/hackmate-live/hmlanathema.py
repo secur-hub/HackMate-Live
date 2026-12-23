@@ -53,6 +53,7 @@ MIN_FREE = 115 * 10**9            # libero richiesto sulla partizione per creare
 MIN_RAM_MB = 15 * 1024            # «16 GB»: il sistema ne vede un po' meno
 TARGET_BYTES = 36_507_222_016     # il disco costruito (passo 82): il disco USB deve contenerlo
 METAL_FREE = 10 * 10**9           # in più per Metal: cache di Tahoe aperta (6 GB, misurati) e strumenti da compilare
+READY_FREE = 450 * 10**6         # con il corredo della chiavetta completa: due caricatori da 200 MB
 INTEL_FREE = 12 * 10**9           # libero nell'area per i driver Intel (stima: due KDK aperti, SDK, clang e Rust)
 STICK_LABEL = "HML-MACOS27"       # partizione della «chiavetta completa»: la live con macOS 27 già pronto
 FS_OK = {"ext4": "ext4", "ext3": "ext3", "ext2": "ext2", "xfs": "xfs", "btrfs": "btrfs",
@@ -624,12 +625,13 @@ def running() -> bool:
 
 
 def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
-          extra: dict | None = None) -> tuple[bool, str]:
+          extra: dict | None = None, ready: bool = False) -> tuple[bool, str]:
     """Avvia lo script nell'area: 'completa' (strumenti + costruzione), 'intel' (driver Intel nel caricatore),
-    'scrivi DEV' o 'importa TIPO FILE'. extra: altre variabili per lo script."""
+    'scrivi DEV' o 'importa TIPO FILE'. extra: altre variabili per lo script.
+    ready: è già tutto sulla chiavetta completa, da Apple non si scarica niente."""
     if running():
         return False, L("Una costruzione è già in corso.", "A build is already running.")
-    if phase in ("completa", "intel") and not licenses:
+    if phase in ("completa", "intel") and not licenses and not ready:
         return False, L("Senza l'accettazione delle licenze Apple la costruzione non parte.",
                         "Without accepting Apple's licenses the build does not start.")
     (work_dir() / "logs").mkdir(parents=True, exist_ok=True)
@@ -791,6 +793,20 @@ def intel_memory_text(plan: dict) -> str:
              "startup. Raise the BIOS entry DVMT Pre-Allocated to 64 MB, if there is one, and try again.")
 
 
+def intel_ready(plan: dict, network: bool = False, metal: bool = False) -> bool:
+    """La «chiavetta completa» ha già il caricatore per questa scheda (e, se richiesti, i pezzi Metal)? Allora non serve
+    Internet. Gli stessi controlli di corredo_vale() in costruisci-in-alpine.sh."""
+    if not plan or plan.get("needs_mb"):
+        return False
+    m27 = work_dir() / "m27"
+    name = (f"{plan['model']}_{plan['platform'] or 'base'}_{plan['hdmi']}_{plan.get('memory') or 'intera'}"
+            f"_rete{int(network)}.img.zst")
+    uuid = hs.read(str(m27 / "corredo/target_uuid")).strip()
+    return bool((m27 / "corredo" / name).is_file() and uuid and uuid == hs.read(str(m27 / "target_uuid")).strip()
+                and hs.read(str(m27 / "corredo/anathema")).strip() == ANATHEMA_REV
+                and (not metal or hs.read(str(work_dir() / "metal/.pronto")).strip() == ANATHEMA_REV))
+
+
 def start_intel(plan: dict, network: bool = False, licenses: bool = False, metal: bool = False) -> tuple[bool, str]:
     """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesti, la rete Ethernet e Metal."""
     if not plan or not built():
@@ -799,14 +815,15 @@ def start_intel(plan: dict, network: bool = False, licenses: bool = False, metal
     if plan.get("needs_mb"):
         return False, intel_memory_text(plan)
     metal = metal and plan.get("metal") != "no"
-    free, need = _free_bytes(area_mnt()), INTEL_FREE + (METAL_FREE if metal else 0)
+    ready = intel_ready(plan, network, metal)
+    free, need = _free_bytes(area_mnt()), READY_FREE if ready else INTEL_FREE + (METAL_FREE if metal else 0)
     if free < need:
         return False, L(f"Per i driver Intel servono circa {hs.human_size(need)} liberi nell'area di lavoro, ce ne "
                         f"sono {hs.human_size(free)}. Sulla chiavetta completa lo spazio non basta: usa un'area di lavoro "
                         "su un disco.",
                         f"The Intel drivers need about {hs.human_size(need)} free in the work area, there are "
                         f"{hs.human_size(free)}. The complete stick has too little space: use a work area on a disk.")
-    return start("intel", licenses=licenses, extra={
+    return start("intel", licenses=licenses, ready=ready, extra={
         "HML_MODELLO": plan["model"], "HML_IGPU": plan["platform"], "HML_HDMI": plan["hdmi"],
         "HML_RETE": "1" if network else "0", "HML_MEMORIA": plan.get("memory", ""),
         "HML_METAL": "1" if metal else "0"})

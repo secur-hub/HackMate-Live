@@ -7,6 +7,7 @@ sono temporanee. La prova vera, con un Alpine e la compilazione, la fa la CI
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -488,6 +489,59 @@ class IntelDrivers(Build):
         self.assertEqual(hana.intel_plan()["memory"], "19,9")
         igpu.collect = lambda root="/", mem="/dev/mem": {}
         self.assertEqual(hana.intel_plan(), {})
+
+    def kit(self, *names: str) -> None:
+        """What chiavetta-completa.yml leaves on the complete stick."""
+        (self.m27 / "corredo").mkdir(exist_ok=True)
+        (hana.work_dir() / "metal").mkdir(exist_ok=True)
+        for path in (self.m27 / "target_uuid", self.m27 / "corredo/target_uuid"):
+            path.write_text("UUID\n")
+        for path in (self.m27 / "corredo/anathema", hana.work_dir() / "metal/.pronto"):
+            path.write_text(hana.ANATHEMA_REV)
+        for name in names:
+            (self.m27 / "corredo" / name).write_text("x")
+
+    def test_ready_loader_on_the_complete_stick(self):
+        self.assertFalse(hana.intel_ready(self.PLAN))
+        self.kit("skl_59120000_D_intera_rete0.img.zst")
+        self.assertTrue(hana.intel_ready(self.PLAN, metal=True))
+        self.assertFalse(hana.intel_ready(self.PLAN, network=True))
+        self.assertFalse(hana.intel_ready(dict(self.PLAN, hdmi="B")), "another card")
+        self.assertFalse(hana.intel_ready(dict(self.PLAN, needs_mb=34)))
+        (hana.work_dir() / "metal/.pronto").write_text("altra versione")
+        self.assertFalse(hana.intel_ready(self.PLAN, metal=True))
+        self.assertTrue(hana.intel_ready(self.PLAN))
+        (self.m27 / "target_uuid").write_text("ALTRO\n")
+        self.assertFalse(hana.intel_ready(self.PLAN), "another copy of macOS")
+
+    def test_ready_loader_needs_neither_licenses_nor_space(self):
+        self.kit("skl_59120000_D_intera_rete0.img.zst")
+        hana._free_bytes = lambda p: GB
+        seen = {}
+        real, hana.start = hana.start, lambda phase, **kw: (seen.update(kw, phase=phase), (True, ""))[1]
+        self.addCleanup(setattr, hana, "start", real)
+        self.assertEqual(hana.start_intel(self.PLAN, metal=True), (True, ""))
+        self.assertEqual((seen["phase"], seen["licenses"], seen["ready"]), ("intel", False, True))
+        self.assertEqual(seen["extra"]["HML_METAL"], "1")
+        self.assertFalse(hana.start_intel(self.PLAN, network=True, licenses=True)[0], "not on the stick: space needed")
+
+    def test_the_kit_covers_every_card(self):
+        """corredo_varianti() in the script against every answer of tahoe_driver()."""
+        from hwprobe import igpu
+        text = (LIB / "anathema/costruisci-in-alpine.sh").read_text(encoding="utf-8")
+        body = re.search(r"^corredo_varianti\(\) \{(.*?)^\}", text, re.S | re.M).group(1)
+        kit = set(re.search(r"printf '%s\\n' (.*)", body).group(1).replace("'", "").split())
+        outputs = re.search(r"for u in ([^;]+);", body).group(1).split()
+        kit |= {f"skl|59120000|{u}|" for u in outputs}
+        needed = set()
+        for dev in {"3ea5", *igpu.KBL_DESKTOP, *igpu.KBL_LAPTOP}:
+            for laptop in (True, False):
+                for hdmi in ("no", "B", "C", "D", "BC", "BD", "CD", "BCD"):
+                    for mb in (None, 32, 64):
+                        p = igpu.tahoe_driver(dev, laptop, hdmi, mb)
+                        if p and not p["needs_mb"]:
+                            needed.add("|".join((p["model"], p["platform"], p["hdmi"], p["memory"])))
+        self.assertEqual(kit, needed)
 
     def test_start_needs_licenses_a_copy_and_space(self):
         ok, msg = hana.start_intel(self.PLAN)

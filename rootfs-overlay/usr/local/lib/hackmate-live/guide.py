@@ -601,6 +601,8 @@ class AnathemaScreen(StepScreen):
         self._stick_tried = False
         self._plan: dict | None = None       # driver grafici Intel adatti a questo computer (hana.intel_plan)
         self._intel_on: dict = {}            # quelli che ci sono già nel caricatore
+        self._intel_ready = False            # chiavetta completa: i driver di questa scheda sono già lì
+        self._intel_offered = False
         self.refresh_state()
         self.set_interval(5, self._tick)
 
@@ -626,6 +628,7 @@ class AnathemaScreen(StepScreen):
             if self._plan is None:
                 self._plan = hana.intel_plan()
             self._intel_on = hana.intel_state()
+            self._intel_ready = hana.intel_ready(self._plan)
         if not light:
             if self._reqs is None:
                 self._reqs = hana.requirements()
@@ -654,6 +657,10 @@ class AnathemaScreen(StepScreen):
     def _show_state(self, st: dict) -> None:
         primary, second, third = _Btn(), _Btn(), _Btn()
         self._draw(st, primary, second, third)
+        if (st.get("stick") and self._intel_ready and not self._intel_on and not st.get("running")
+                and not self._intel_offered and self.app.screen is self):
+            self._intel_offered = True       # la prima volta la scelta del driver si apre da sola
+            self.call_later(self._ask_intel)
         spec = (str(primary.label), primary.disabled, None if second.hidden else str(second.label),
                 None if third.hidden else str(third.label))
         if spec != self._buttons:
@@ -1000,7 +1007,8 @@ class AnathemaScreen(StepScreen):
                 f"[b]Grafica Intel {name}:[/b] prima di installare puoi aggiungere i suoi driver con «Driver Intel» "
                 "(sperimentale, facoltativo).",
                 f"[b]Intel {name} graphics:[/b] before installing you can add its drivers with \"Intel drivers\" "
-                "(experimental, optional)."))
+                "(experimental, optional).") + (L(" Sono già sulla chiavetta.", " They are already on the stick.")
+                                                if self._intel_ready else ""))
         return ["", *lines] if lines else []
 
     def _ask_intel(self) -> None:
@@ -1056,6 +1064,11 @@ class AnathemaScreen(StepScreen):
             note = "\n".join([f"Intel {plan['name']}", tested, accel, *memory, where, L(
                 "Se qualcosa non va, da qui si rifanno i driver senza Metal, o si tolgono, e si reinstalla.",
                 "If something goes wrong, redo the drivers without Metal here, or remove them, and install again.")])
+        if self._intel_ready:
+            note += "\n" + L("I driver sono già sulla chiavetta: non serve Internet.",
+                             "The drivers are already on the stick: no Internet needed.")
+            if not on:
+                choices.append(("nessuno", L("Nessun driver: installa macOS 27 senza", "No drivers: install macOS 27 without")))
         if on:
             choices.append(("via", L("Togli i driver Intel dal caricatore", "Remove the Intel drivers from the loader")))
         if not choices:
@@ -1064,6 +1077,10 @@ class AnathemaScreen(StepScreen):
         def chosen(key: str) -> None:
             if key == "via":
                 self._intel_remove()
+            elif key == "nessuno":
+                return
+            elif key and hana.intel_ready(plan, "rete" in key, "metal" in key):
+                self._intel_add("rete" in key, "metal" in key, licenses=False)
             elif key:
                 self.app.push_screen(TypeModal(
                     L("Licenze Apple", "Apple's licenses"),
@@ -1079,8 +1096,8 @@ class AnathemaScreen(StepScreen):
         self.app.push_screen(ChoiceModal(L("Driver grafici Intel (sperimentali)", "Intel graphics drivers (experimental)"),
                                          choices, note), chosen)
 
-    def _intel_add(self, network: bool, metal: bool = False) -> None:
-        ok, why = hana.start_intel(self._plan or {}, network, licenses=True, metal=metal)
+    def _intel_add(self, network: bool, metal: bool = False, licenses: bool = True) -> None:
+        ok, why = hana.start_intel(self._plan or {}, network, licenses=licenses, metal=metal)
         self._say("ok" if ok else "warn", "" if ok else why)
         self.refresh_state(light=True)
 

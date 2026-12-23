@@ -1240,7 +1240,8 @@ class GuideFlow(unittest.TestCase):
     # ------------------------------------------------------------------
     # Anathema: costruzione sul disco fisso (menu F9)
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
-              programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None):
+              programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None,
+              ready=False):
         hana = self.guide.hana
         calls = []
         hana.stick_copy_part = lambda: stick_part
@@ -1283,6 +1284,7 @@ class GuideFlow(unittest.TestCase):
         hana.macos_login = lambda: login
         hana.intel_plan = lambda: dict(intel or {})
         hana.intel_state = lambda: dict(intel_on or {})
+        hana.intel_ready = lambda plan, network=False, metal=False: bool(plan) and ready
         hana.start_intel = lambda plan, network=False, licenses=False, metal=False: (
             calls.append(("intel", plan["model"], network, licenses, metal)), (True, ""))[1]
         hana.remove_intel = lambda: (calls.append(("intel-via",)), (True, "Driver Intel tolti"))[1]
@@ -1329,6 +1331,20 @@ class GuideFlow(unittest.TestCase):
         self.assertEqual(seen["count"], 4, "with and without Metal, with and without the network")
         self.assertIn("scrivi AGREE", seen["license"])
         self.assertIn(("intel", "skl", True, True, True), calls)
+
+    def test_complete_stick_offers_the_drivers_by_itself(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("home", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=self.INTEL, stick=True, ready=True)
+        self.assertIn("non serve Internet", seen["choice"])
+        self.assertEqual(seen["count"], 5, "with and without Metal and network, or no drivers at all")
+        self.assertIn(("intel", "skl", False, False, True), calls, "straight away: nothing is downloaded from Apple")
 
     def test_intel_drivers_without_metal(self):
         seen = {}
