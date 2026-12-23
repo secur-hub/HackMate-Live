@@ -71,7 +71,16 @@ def main(ext, kext, filtri):
         fine = min(fine, addr + size, a + 0x4000)
         ins = list(md.disasm(d[foff + a - addr:foff + fine - addr], a))
         chiamate, virtuali, props, numeri = [], [], [], []
+        imm = {}                                        # ultimo valore immediato messo in esi/edx (argomenti 2 e 3)
         for i in ins:
+            if i.id == X.X86_INS_MOV and len(i.operands) == 2 and i.operands[1].type == X.X86_OP_IMM and \
+                    i.operands[0].type == X.X86_OP_REG and i.operands[0].reg in (X.X86_REG_ESI, X.X86_REG_RSI,
+                                                                                 X.X86_REG_EDX, X.X86_REG_RDX):
+                imm[i.operands[0].reg in (X.X86_REG_EDX, X.X86_REG_RDX)] = i.operands[1].imm & 0xffffffff
+            if i.id == X.X86_INS_XOR and len(i.operands) == 2 and i.operands[0].type == X.X86_OP_REG and \
+                    i.operands[1].type == X.X86_OP_REG and i.operands[0].reg == i.operands[1].reg and \
+                    i.operands[0].reg in (X.X86_REG_ESI, X.X86_REG_EDX):
+                imm[i.operands[0].reg == X.X86_REG_EDX] = 0
             if i.id == X.X86_INS_CALL:
                 c = esterni.get(i.address + 1)
                 if c is None and i.operands and i.operands[0].type == X.X86_OP_IMM:
@@ -79,7 +88,11 @@ def main(ext, kext, filtri):
                 if c is None and i.operands and i.operands[0].type == X.X86_OP_MEM and i.operands[0].mem.base != X.X86_REG_RIP:
                     virtuali.append("%#x" % (i.operands[0].mem.disp & 0xffffffff))
                 elif c:
-                    chiamate.append(nomi.get(c, c))
+                    nome = nomi.get(c, c)
+                    if "ConfigRead" in nome or "ConfigWrite" in nome or "Register" in nome:
+                        nome += "[%s]" % ",".join("%#x" % imm[k] if k in imm else "?" for k in (False, True))
+                    chiamate.append(nome)
+                imm = {}
             for op in i.operands:
                 if op.type == X.X86_OP_MEM and op.mem.base == X.X86_REG_RIP:
                     t = i.address + i.size + op.mem.disp
