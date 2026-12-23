@@ -46,9 +46,9 @@ on:
         type: string
         default: ""
       ponti:
-        description: "Prova dei ponti PCIe: no (scheda sul bus 0) o si (dietro porte PCIe di QEMU: e1000e su una porta con hotplug, NVMe e la scheda AMD su porte senza hotplug, un altro e1000e dietro uno switch x3130 come le Navi vere)"
+        description: "Prova dei ponti PCIe: no (scheda sul bus 0) o si (dietro porte PCIe di QEMU: e1000e su una porta con hotplug, NVMe e la scheda AMD su porte senza hotplug, un altro e1000e dietro uno switch x3130 come le Navi vere); si-nativo = come si, con l'hot-plug PCIe nativo di QEMU al posto di quello ACPI (le porte accendono «link attivo», come sui PC veri; E8)"
         type: choice
-        options: ["no", "si"]
+        options: ["no", "si", "si-nativo"]
         default: "no"
 
 permissions:
@@ -222,7 +222,7 @@ jobs:
           # ponti=si: dispositivi noti dietro porte PCIe (pcie-root-port) come sui PC veri. rp1 con l'hotplug nativo
           # (come A8), rp2-rp4 senza; dietro rp4 uno switch (x3130 a monte, xio3130 a valle) come quello dentro le
           # Navi 21 vere (1002:1478/1479). La scheda AMD, se c'è, va dietro rp3
-          if [ "$PONTI" = si ]; then
+          if [ "$PONTI" != no ]; then
             truncate -s 1G /work/nvme.raw
             P="-device pcie-root-port,id=rp1,chassis=1,slot=1,addr=06.0 -device e1000e,bus=rp1"
             P="$P -device pcie-root-port,id=rp2,chassis=2,slot=2,addr=07.0,hotplug=off"
@@ -232,6 +232,9 @@ jobs:
             P="$P -device xio3130-downstream,id=dn1,bus=up1,chassis=5,slot=5,hotplug=off -device e1000e,bus=dn1"
             [ -z "$AMD" ] || AMD="$(echo "$AMD" | sed 's/,addr=05\.0/,bus=rp3/')"
             AMD="$P $AMD"
+            # si-nativo: hot-plug nativo, così QEMU accende il bit 13 di Link Status (Data Link Layer Link Active) delle
+            # porte; con l'hot-plug ACPI (predefinito di q35) resta spento e IOPCIFamily non guarda dietro (E8, run 51274897351)
+            [ "$PONTI" != si-nativo ] || AMD="-global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off $AMD"
           fi
           echo "dispositivi in più: ${AMD:-nessuno}"
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e AMD="$AMD" "$IMG" sh -c '
@@ -294,7 +297,7 @@ jobs:
             echo "== finta Navi 21: ultimi accessi uno per uno"
             grep -a "hml-amd: [RW] " qemu.log | tail -60
           fi
-          if [ "$PONTI" = si ]; then
+          if [ "$PONTI" != no ]; then
             echo "== ponti PCIe: nodi sotto i ponti (con io=0x7: attach/probe/start) e IOPCIFamily (con pci_log=...)"
             grep -aE "pci-bridge|IOPCI2PCIBridge|AnathemaPCIRoot|pci1b36,c|pci104c,|pci8086,10d3|ethernet\[|IONVMe|NVMe|pci1b36,10|\[PCIe:" serial.log \
               | grep -avE "::detach\(" | awk '!s[$0]++' | cut -c1-240 | head -250
