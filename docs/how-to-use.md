@@ -527,6 +527,23 @@ card (I217, I218, I219, I210 and the like) Anathema's **wired networking**,
 experimental too, can be added as well. "Remove the Intel drivers" puts the
 previous loader back; a disk already written has to be installed again.
 
+**Metal, graphics acceleration (trial).** Behind the "Intel drivers" button the
+live system offers "with Metal" first: it takes the Metal driver for the
+graphics it found from macOS 26, adapts it and puts it on the disk when you
+press "Install on a disk". It needs 10 GB more free space, about 1.6 GB more to
+download, and a processor with AVX2. **It was never tested on a real computer.**
+
+| Graphics | Metal in the simulator |
+|---|---|
+| Iris Plus 655 (`3EA5`) | draws the desktop |
+| HD 530 (`1912`) | the driver starts; desktop never tested |
+| all the others in the table | never tested |
+
+If the screen stays black or freezes, use "Intel drivers" again, choose
+"without Metal" and reinstall. Metal's log stays in macOS in the file
+`/private/var/tmp/HMLMetal.log`: attach it to your report. AMD and NVIDIA cards
+are not covered.
+
 **The full stick.** There is also a way with no work area and no Internet: the
 `chiavetta-completa` workflow on GitHub takes the personal copy and the ISO and
 prepares an image to write with balenaEtcher. It holds the live system and, in
