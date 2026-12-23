@@ -36,10 +36,15 @@ on:
         type: string
         default: ""
       modello:
-        description: "Scheda simulata: cfl = Iris Plus 655 dei NUC8 (LSPCON); skl = HD 530 di un PC Skylake (HDMI diretta, driver KBL con HMLGraficaIntel)"
+        description: "Scheda simulata: cfl = Iris Plus 655 dei NUC8 (LSPCON); skl = HD 530 di un PC Skylake (HDMI diretta, driver KBL con HMLGraficaIntel); kbl = HD 620 di un portatile Kaby Lake (8086:5916, solo pannello interno eDP 1920x1280)"
         type: choice
-        options: [cfl, skl]
+        options: [cfl, skl, kbl]
         default: cfl
+      memoria:
+        description: "Solo per kbl: memoria riservata alla grafica dal BIOS finto, in MB. 32 = come il Latitude 5285 vero, con il driver così com'è (ne chiede 35); 32-corretta = 32 MB e driver che ne chiede 29 (memoria-kbl.py)"
+        type: choice
+        options: ["64", "32", "32-corretta"]
+        default: "64"
       rete:
         description: "Rete Ethernet di Anathema (M27_NET=1, AnathemaGbE) con una scheda Intel 82574L finta (e1000e di QEMU, stesso driver delle I219)"
         type: boolean
@@ -98,8 +103,14 @@ jobs:
       TRACCIA: ${{ (github.event.inputs.traccia == 'schermo' || github.event.inputs.traccia == 'true') && ',trace=on,debug=on' || github.event.inputs.traccia == 'gt' && ',trace-gt=on' || github.event.inputs.traccia == 'tutto' && ',trace=on,debug=on,trace-gt=on' || '' }}
       SCHERMO: ${{ github.event.inputs.schermo || 'intel' }}
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
-      PIATTAFORMA: ${{ github.event.inputs.piattaforma }}
+      # kbl: senza una scelta la piattaforma è 59160000 (portatile); quella di chiavetta-intel.sh per i driver KBL è 59120000,
+      # da fisso, senza pannello interno
+      PIATTAFORMA: ${{ github.event.inputs.piattaforma || github.event.inputs.modello == 'kbl' && '59160000' || '' }}
       MODELLO: ${{ github.event.inputs.modello || 'cfl' }}
+      # chiavetta-intel.sh conosce cfl e skl: kbl usa gli stessi driver di skl, senza uscite da dichiarare HDMI
+      MODELLO_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'skl' || github.event.inputs.modello || 'cfl' }}
+      HDMI_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'no' || github.event.inputs.uscita_hdmi || 'B' }}
+      MEMORIA: ${{ github.event.inputs.memoria || '64' }}
       RETE: ${{ github.event.inputs.rete == 'true' && '1' || '0' }}
       METAL: ${{ github.event.inputs.metal || 'no' }}
       PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
@@ -116,6 +127,7 @@ jobs:
           CPU_A_MANO: ${{ github.event.inputs.cpu_qemu }}
         run: |
           [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          [ "$MEMORIA" = 64 ] || [ "$MODELLO $PIATTAFORMA" = "kbl 59160000" ] || { echo "::error::memoria=$MEMORIA vale solo con modello=kbl e la piattaforma 59160000."; exit 1; }
           echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
           if grep -q AuthenticAMD /proc/cpuinfo; then qui=amd; else qui=intel; fi
           # amd: un EPYC simulato (le correzioni di Anathema per la macchina virtuale sono provate così);
@@ -134,7 +146,7 @@ jobs:
           fi
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
@@ -187,7 +199,7 @@ jobs:
           rustup target add x86_64-unknown-uefi >/dev/null
           (cd tools/simulatore-igpu/gop && cargo build -q --release)
           python3 -I tools/simulatore-igpu/crea-rom.py tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi /work/hml-gop.rom \
-            8086 "$([ "$MODELLO" = skl ] && echo 1912 || echo 3EA5)"
+            8086 "$(case "$MODELLO" in skl) echo 1912;; kbl) echo 5916;; *) echo 3EA5;; esac)"
           sudo docker build -q -t hml-qemu-igd tools/simulatore-igpu
           sudo docker run --rm hml-qemu-igd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep hml-igd'
 
@@ -220,10 +232,11 @@ jobs:
       - name: Chiavetta con i driver Intel di Tahoe (solo il passo 70)
         run: |
           set -o pipefail
-          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="${{ github.event.inputs.uscita_hdmi || 'B' }}" -e HML_MODELLO="$MODELLO" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -v /work:/work \
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
             alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tail -60
           grep -A6 '^UNRESOLVED' /work/kcbuild-intel.log || true
+          if [ "$MEMORIA" = 32-corretta ]; then echo "== memoria chiesta dal driver"; cat /work/memoria-kbl.txt; fi
 
       - name: Disco con macOS 27 (scritto come fa la live)
         env:
@@ -266,6 +279,11 @@ jobs:
             *) VGA="-vga std" ;;
           esac
           echo "schermo del firmware: $SCHERMO ($VGA)"
+          case "$MODELLO" in
+            skl) IGD="monitor=${{ github.event.inputs.presa_hdmi || 'B' }}" ;;
+            kbl) IGD="monitor=A,stolen=${MEMORIA%%-*}" ;;
+            *) IGD="vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON" ;;
+          esac
           ( sleep 60; while true; do
               echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; $(sudo grep -a 'monitor:' /work/igd.log 2>/dev/null | grep -v contenuto | tail -1 | cut -c10-); $(sudo grep -a 'monitor: contenuto' /work/igd.log 2>/dev/null | tail -1 | cut -c19-)"
               echo "screendump /work/igd.ppm igd" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
@@ -286,7 +304,7 @@ jobs:
             timeout "$secs" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$CPU" -display none -no-reboot \
               -global driver=cfi.pflash01,property=secure,value=on \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
-              -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO$([ "$MODELLO" = skl ] && echo ",monitor=${{ github.event.inputs.presa_hdmi || 'B' }}" || echo ",vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON")$TRACCIA$IGD_EXTRA" \
+              -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO,$IGD$TRACCIA$IGD_EXTRA" \
               -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
               -m 8G -smp 1 $VGA -serial file:/work/serial.log $NET \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
@@ -317,7 +335,7 @@ jobs:
           fi
           echo "== uscite: stato a ogni cambiamento"; grep -a "hml-igd: stato" igd.log | head -80 || true
           echo "== GMBUS (DDC delle uscite HDMI)"; grep -ai "hml-igd: gmbus" igd.log | sort | uniq -c | sort -rn | head -30 || true
-          echo "== kernel: grafica Intel"; grep -aiE "AppleIntel|IGFB|IGPU|AGDC|IOAccel|framebuffer|AppleGraphics|ig-platform|3ea5|HMLGraficaIntel|PlatformID" serial.log | head -120
+          echo "== kernel: grafica Intel"; grep -aiE "AppleIntel|IGFB|IGPU|AGDC|IOAccel|framebuffer|AppleGraphics|ig-platform|3ea5|5916|HMLGraficaIntel|PlatformID|IONDRV|eDP|backlight|underrun|ReadAUX|WriteAUX|stolen" serial.log | head -120
           echo "== kernel: driver della grafica (avvio, attese)"; grep -aiE "AppleIntel|AGDP|AGDC|DevicePolicy|GPUWrangler|GraphicsDevice|IOFB|busy|quiet|IntelAccelerator" serial.log | awk '!s[$0]++' | head -250
           echo "== kernel: albero dei driver sotto la grafica (attach/start, in ordine)"
           awk '/AppleIntelFramebufferController/{f=1} f' serial.log | grep -aE '::(attach|start|probe|detach|terminate)\(|took|busy|IOFB|IMEI|HECI|MEI' | head -500 || true

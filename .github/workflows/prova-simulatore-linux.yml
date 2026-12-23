@@ -1,0 +1,308 @@
+# Taratura del simulatore (tools/simulatore-igpu) con il driver i915 di Linux, senza alcun file di Apple.
+# Si costruiscono due QEMU, quello di origin/main (riferimento) e quello del ramo, e si avvia lo stesso piccolo Linux su
+# tutti e due: cfl (NUC8) e skl (HD 530) devono dare gli stessi fatti di prima, kbl (HD 620 dei portatili) deve accendere
+# il pannello eDP 1920x1280. I fatti li ricava tools/simulatore-igpu/prove/confronta.py. Solo testo nei registri: nessuna
+# immagine dello schermo viene salvata.
+name: prova-simulatore-linux
+
+on:
+  push:
+    branches: ['simulatore/**']
+    paths:
+      - 'tools/simulatore-igpu/**'
+      - 'tools/ricerca-igpu/memoria-kbl.py'
+      - 'tools/ricerca-igpu/prova-memoria-kbl/**'
+      - '.github/workflows/prova-simulatore-linux.yml'
+  workflow_dispatch:
+    inputs:
+      acceleratore:
+        description: "tcg = processore tutto simulato, uguale su ogni macchina di GitHub; kvm = processore vero (più svelto nei conti, più lento a disegnare sulla finta scheda)"
+        type: choice
+        options: [tcg, kvm]
+        default: tcg
+      minuti:
+        description: "Minuti al massimo per ogni avvio di Linux"
+        type: string
+        default: "15"
+      ripeti:
+        description: "Quante volte in più avviare kbl-rom e kbl-32-rom (3 minuti al massimo l'uno), per contare quante volte Linux si blocca"
+        type: string
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prova-simulatore-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      W: /tmp/lavoro
+      RAMO: tools/simulatore-igpu
+      RIF: /tmp/lavoro/riferimento/tools/simulatore-igpu
+      ACCEL: ${{ github.event.inputs.acceleratore || 'tcg' }}
+      MINUTI: ${{ github.event.inputs.minuti || '15' }}
+      RIPETI: ${{ github.event.inputs.ripeti || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Controlli e file di riferimento (origin/main)
+        id: rif
+        run: |
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          case "$RIPETI" in [0-9]|1[0-9]|20) ;; *) echo "::error::ripeti va da 0 a 20"; exit 1 ;; esac
+          python3 "$RAMO/prove/test_confronta.py"
+          cc -Wall -Wextra -Werror -o /tmp/prova-kbl-dati "$RAMO/prove/prova-kbl-dati.c"
+          mkdir -p /tmp/dati-kbl && /tmp/prova-kbl-dati /tmp/dati-kbl
+          mkdir -p "$W/riferimento" "$W/cache" "$W/rom" "$W/prove"
+          git fetch -q --depth 1 origin main
+          echo "riferimento: $(git log -1 --format='%h %s' FETCH_HEAD)"
+          git archive FETCH_HEAD tools/simulatore-igpu | tar x -C "$W/riferimento"
+          git diff --stat FETCH_HEAD -- tools/simulatore-igpu || true
+          echo "chiave=qemu-riferimento-$(cd "$RIF" && cat Dockerfile applica.sh hml-igd* | sha256sum | cut -c1-24)" >> "$GITHUB_OUTPUT"
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-), $(nproc) unità; acceleratore: $ACCEL"
+          df -h / | tail -1
+
+      - name: Pacchetti
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq busybox-static cpio kmod gcc libc6-dev linux-libc-dev python3-venv zstd >/dev/null
+
+      # la correzione del driver dello schermo KBL per 32 MB, su driver finti scritti da noi (niente di Apple) e con lo
+      # stesso Alpine e gli stessi pacchetti di chiavetta-intel.sh
+      - name: Memoria del driver KBL (memoria-kbl.py)
+        run: |
+          sudo docker run --rm -v "$PWD/tools/ricerca-igpu:/ricerca:ro" alpine:3.25 sh -c \
+            'apk add -q --no-cache python3 py3-capstone clang lld >/dev/null && python3 -B /ricerca/prova-memoria-kbl/prova.py'
+
+      - name: QEMU di riferimento, dalla cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/lavoro/cache/qemu.tar.zst
+          key: ${{ steps.rif.outputs.chiave }}
+
+      # Il Dockerfile è quello di sempre, ma qui la cartella di compilazione resta nell'immagine: per il ramo basta
+      # ricompilare il dispositivo, e la volta dopo l'immagine si riprende dalla cache.
+      - name: QEMU di riferimento
+        run: |
+          if [ -f "$W/cache/qemu.tar.zst" ]; then
+            zstd -dc "$W/cache/qemu.tar.zst" | sudo docker load
+            rm -f "$W/cache/qemu.tar.zst"
+          else
+            sed 's/&& rm -rf \/qemu *$/\&\& true/' "$RIF/Dockerfile" > "$W/Dockerfile.rif"
+            if grep -q 'rm -rf /qemu' "$W/Dockerfile.rif"; then echo "::error::il Dockerfile è cambiato: la cartella di QEMU verrebbe cancellata"; exit 1; fi
+            sudo docker build -q -t hml-qemu-igd:rif -f "$W/Dockerfile.rif" "$RIF"
+            echo "DA_SALVARE=1" >> "$GITHUB_ENV"
+          fi
+          sudo docker run --rm hml-qemu-igd:rif sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help 2>&1 | grep hml-igd'
+
+      - name: QEMU di riferimento, copia per la cache
+        if: env.DA_SALVARE == '1'
+        run: |
+          sudo docker save hml-qemu-igd:rif | zstd -q -T0 -3 -o "$W/cache/qemu.tar.zst"
+          ls -lh "$W/cache/qemu.tar.zst"
+
+      - name: QEMU di riferimento, nella cache
+        if: env.DA_SALVARE == '1'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/lavoro/cache/qemu.tar.zst
+          key: ${{ steps.rif.outputs.chiave }}
+
+      - name: QEMU del ramo
+        run: |
+          rm -f "$W/cache/qemu.tar.zst"
+          resto() { grep -v '^COPY\|^#\|^ *$' "$1/Dockerfile"; }
+          if [ "$(resto "$RIF")" = "$(resto "$RAMO")" ]; then
+            # stessa ricetta: si riparte dall'albero già compilato. Le righe COPY e applica.sh sono quelle del ramo, così
+            # se lì manca un file ce ne si accorge qui.
+            { echo "FROM hml-qemu-igd:rif"
+              grep '^COPY' "$RAMO/Dockerfile"
+              echo "RUN git -C /qemu checkout -q -- hw/display && sh /igd/applica.sh /qemu && cd /qemu/b && ninja -j\"\$(nproc)\" install >/tmp/ninja.txt 2>&1 || { tail -60 /tmp/ninja.txt; exit 1; }"
+              echo "RUN qemu-system-x86_64 -device help 2>&1 | grep hml-igd && cmp /igd/hml-igd.c /qemu/hw/display/hml-igd.c"
+            } > "$W/Dockerfile.ramo"
+            sudo docker build --progress plain -t hml-qemu-igd:ramo -f "$W/Dockerfile.ramo" "$RAMO"
+          else
+            echo "il Dockerfile del ramo ha una ricetta diversa: si compila tutto"
+            sudo docker build -q -t hml-qemu-igd:ramo "$RAMO"
+          fi
+
+      - name: ROM del firmware (riferimento e ramo)
+        run: |
+          rustup target add x86_64-unknown-uefi >/dev/null
+          for a in rif ramo; do
+            s=$RAMO; [ "$a" = ramo ] || s=$RIF
+            (cd "$s/gop" && CARGO_TARGET_DIR="$W/cargo-$a" cargo build -q --release)
+            for id in 3EA5 1912 5916; do
+              python3 -I "$s/crea-rom.py" "$W/cargo-$a/x86_64-unknown-uefi/release/hml-gop.efi" "$W/rom/$a-$id.rom" 8086 "$id"
+            done
+          done
+
+      - name: Il piccolo Linux di prova (una volta sola)
+        run: |
+          sh "$RAMO/crea-sistema-prova.sh" "$W/linux"
+          [ -x "$W/linux/ir/bin/gpu-prova" ] || { echo "::error::gpu-prova non compilata"; exit 1; }
+          [ -s "$W/linux/deps.txt" ] || { echo "::error::moduli di i915 non trovati"; exit 1; }
+          for c in insmod hexdump timeout mount head tr; do
+            "$W/linux/ir/bin/busybox" --list | grep -qx "$c" || { echo "::error::al busybox manca $c"; exit 1; }
+          done
+          ls -lh "$W/linux/vmlinuz" "$W/linux/initramfs-prova.gz"
+
+      # viene da un archivio esterno: se non si riesce a prenderla, le altre prove vanno avanti lo stesso
+      - name: Tabella video vera dei NUC8 (facoltativa)
+        continue-on-error: true
+        timeout-minutes: 10
+        run: sh "$RAMO/vbt-nuc8.sh" "$W/vbt"
+
+      - name: Prove
+        timeout-minutes: 100
+        run: |
+          cat > "$W/funzioni.sh" <<'FUNZIONI'
+          # avvia CARTELLA ALBERO OPZIONI: un Linux sulla finta scheda; ALBERO è rif o ramo. Non fallisce mai: decide confronta.py
+          avvia() {
+            local kvm=()
+            [ "$ACCEL" != kvm ] || kvm=(--device /dev/kvm -e HML_ACCEL=kvm)
+            sudo docker run --rm "${kvm[@]}" -e HML_SOLO=1 -e HML_TEMPO=$((MINUTI * 60)) \
+              -v "$W:/lavoro" -v "$PWD/$RAMO:/igd-prove:ro" "hml-qemu-igd:$2" \
+              sh /igd-prove/prova-linux.sh qemu-system-x86_64 /lavoro/linux/vmlinuz /lavoro/linux/initramfs-prova.gz \
+                "/lavoro/prove/$1" "$3" 2>&1 || true
+          }
+          # opzioni VARIANTE ALBERO
+          opzioni() {
+            case "$1" in
+              cfl) echo "modello=cfl" ;;
+              cfl-rom) echo "modello=cfl,romfile=/lavoro/rom/$2-3EA5.rom" ;;
+              cfl-nuc8) echo "modello=cfl,vbt=/lavoro/vbt/vbt-nuc8.bin" ;;
+              skl) echo "modello=skl" ;;
+              skl-rom) echo "modello=skl,romfile=/lavoro/rom/$2-1912.rom" ;;
+              kbl) echo "modello=kbl" ;;
+              kbl-rom) echo "modello=kbl,romfile=/lavoro/rom/$2-5916.rom" ;;
+              kbl-32) echo "modello=kbl,stolen=32" ;;
+              kbl-32-rom) echo "modello=kbl,stolen=32,romfile=/lavoro/rom/$2-5916.rom" ;;
+            esac
+          }
+          # coppia VARIANTE [CODA]: la stessa prova con i due QEMU, insieme (due processori simulati ciascuno)
+          coppia() {
+            avvia "rif-$1${2:-}" rif "$(opzioni "$1" rif)" &
+            avvia "ramo-$1${2:-}" ramo "$(opzioni "$1" ramo)" &
+            wait
+          }
+          FUNZIONI
+          . "$W/funzioni.sh"
+          for v in cfl cfl-rom skl skl-rom; do coppia "$v"; done
+          [ ! -s "$W/vbt/vbt-nuc8.bin" ] || coppia cfl-nuc8
+          for v in kbl kbl-32; do                    # 64 MB riservati alla grafica, e 32 come il Latitude vero
+            avvia "ramo-$v" ramo "$(opzioni "$v" ramo)" &
+            avvia "ramo-$v-rom" ramo "$(opzioni "$v-rom" ramo)" &
+            wait
+          done
+          for ((n = 1; n <= RIPETI; n++)); do
+            for v in kbl-rom kbl-32-rom; do MINUTI=3 avvia "volta-$v-$n" ramo "$(opzioni "$v" ramo)" & done
+            wait
+          done
+          sudo chmod -R a+rX "$W/prove"
+
+      - name: Confronto e tabella
+        run: |
+          . "$W/funzioni.sh"
+          conf() { python3 -I "$RAMO/prove/confronta.py" "$@"; }
+          cella() { sed -n 1p | tr '|' '/'; }
+          secondi() { cut -d' ' -f2 "$W/prove/$1/esito" 2>/dev/null || echo "?"; }
+          T=$W/tabella.md; DETT=$W/dettagli.md; male=0
+          { echo "## Simulatore con Linux (i915), acceleratore $ACCEL"; echo
+            echo "| Prova | Esito | Riferimento (main) | Ramo | Secondi |"; echo "| --- | --- | --- | --- | --- |"; } > "$T"
+          : > "$DETT"
+          for v in cfl cfl-rom cfl-nuc8 skl skl-rom; do
+            if [ ! -d "$W/prove/ramo-$v" ]; then
+              echo "| $v | saltata: tabella video del NUC8 non disponibile | | | |" >> "$T"
+              continue
+            fi
+            coda=; rc=0; e=$(conf uguali "$W/prove/rif-$v" "$W/prove/ramo-$v") || rc=$?
+            if [ "$rc" != 0 ]; then
+              # una differenza vera si ripete; una macchina lenta no: si rifà la coppia una volta sola
+              printf '%s: prima prova\n%s\n\n' "$v" "$e" >> "$DETT"
+              echo "$v: $(cella <<< "$e"); la rifaccio"
+              coda=-bis; coppia "$v" "$coda"; sudo chmod -R a+rX "$W/prove"
+              rc=0; e=$(conf uguali "$W/prove/rif-$v$coda" "$W/prove/ramo-$v$coda") || rc=$?
+              printf '%s: seconda prova\n%s\n\n' "$v" "$e" >> "$DETT"
+              if [ "$rc" = 0 ]; then
+                echo "::warning::$v: diverse la prima volta, uguali la seconda (vedi i dettagli)"
+                e="$(cella <<< "$e") (alla seconda prova)"
+              else
+                male=1; echo "::error::$v: $(cella <<< "$e")"
+              fi
+            fi
+            # uguali ma tutte e due senza immagine o senza motori: la prova non dimostra niente, va detto
+            f=$(conf fatti "$W/prove/rif-$v$coda" | cella)
+            case "$f" in *"IMMAGINE:"*"PROVA GPU OK"*) ;; *) echo "::warning::$v: già il riferimento non è a posto: $f" ;; esac
+            echo "| $v | $([ "$rc" = 0 ] && echo "✅" || echo "❌") $(cella <<< "$e") | $f | $(conf fatti "$W/prove/ramo-$v$coda" | cella) | $(secondi "rif-$v$coda") / $(secondi "ramo-$v$coda") |" >> "$T"
+          done
+          for v in kbl kbl-rom kbl-32 kbl-32-rom; do
+            coda=; rc=0; e=$(conf kbl "$W/prove/ramo-$v") || rc=$?
+            if [ "$rc" = 1 ] && grep -q '^tempo' "$W/prove/ramo-$v/esito"; then
+              # Linux fermo prima della fine: si rifà una volta sola, e si dice (per contare: «ripeti»)
+              echo "::warning::$v: la prima volta Linux non è arrivato in fondo; ultima riga: $(tail -n 1 "$W/prove/ramo-$v/serial.log" | cut -c1-150)"
+              coda=-bis; avvia "ramo-$v$coda" ramo "$(opzioni "$v" ramo)"; sudo chmod -R a+rX "$W/prove"
+              rc=0; e=$(conf kbl "$W/prove/ramo-$v$coda") || rc=$?
+            fi
+            case "$rc" in
+              0) s="✅ pannello acceso${coda:+ (alla seconda prova)}" ;;
+              3) s="⏳ non c'è ancora"; echo "::notice::$v: il ramo non conosce ancora modello=kbl" ;;
+              *) s="❌ $(cella <<< "$e")"; male=1; echo "::error::$v: $(cella <<< "$e")" ;;
+            esac
+            if [[ "$v" = *-rom ]] && [ "$rc" != 3 ] && grep -q '^firmware: non ha acceso niente' <<< "$e"; then
+              s="$s (⚠️ il firmware non ha acceso il pannello)"
+              echo "::warning::$v: la ROM non ha acceso il pannello (gop/ conosce l'ID 5916?)"
+            fi
+            echo "| $v | $s | | $([ "$rc" = 3 ] || conf fatti "$W/prove/ramo-$v$coda" | cella) | $(secondi "ramo-$v$coda") |" >> "$T"
+            printf '%s\n%s\n\n' "$v" "$e" >> "$DETT"
+          done
+          for v in kbl-rom kbl-32-rom; do
+            [ "$RIPETI" -gt 0 ] || break
+            bene=0; ferme=
+            for ((n = 1; n <= RIPETI; n++)); do
+              if conf kbl "$W/prove/volta-$v-$n" > /dev/null; then bene=$((bene + 1)); else
+                ferme="$ferme; volta $n: $(tail -n 1 "$W/prove/volta-$v-$n/serial.log" | tr '|' '/' | cut -c1-110)"
+              fi
+            done
+            echo "| $v, ripetuta | $bene volte su $RIPETI con il pannello acceso${ferme} | | | |" >> "$T"
+          done
+          { cat "$T"; echo; echo "<details><summary>Dettagli</summary>"; echo; echo '```'; head -c 200000 "$DETT"; echo '```'; echo "</details>"; } >> "$GITHUB_STEP_SUMMARY"
+          cat "$T"; echo; cat "$DETT"
+          exit "$male"
+
+      # i file allegati si scaricano male da fuori GitHub: le cose importanti si leggono anche da qui
+      - name: Registri (solo testo)
+        if: always()
+        run: |
+          [ -d "$W/prove" ] || exit 0
+          sudo chmod -R a+rX "$W/prove"
+          for d in "$W"/prove/*/; do
+            n=$(basename "$d")
+            echo "::group::$n: fatti"; python3 -I "$RAMO/prove/confronta.py" fatti "$d" || true; echo "::endgroup::"
+            echo "::group::$n: la finta scheda"; grep -av "TCG doesn't support" "$d/igd.log" | cut -c1-240 | tail -60 || true; echo "::endgroup::"
+            if ! grep -q '^fine' "$d/esito" 2>/dev/null; then
+              echo "::group::$n: ultime righe di Linux"; tail -n 60 "$d/serial.log" 2>/dev/null | cut -c1-240 || true; echo "::endgroup::"
+            fi
+          done
+
+      - name: Carica i registri
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registri-simulatore-linux
+          path: |
+            /tmp/lavoro/prove/*/serial.log
+            /tmp/lavoro/prove/*/igd.log
+            /tmp/lavoro/prove/*/esito
+          if-no-files-found: ignore
+          retention-days: 14
