@@ -1158,6 +1158,9 @@ extern int pthread_getname_np(void *, char *, size_t);
 static uint64_t pile_pc[FILI][QUADRI];
 static int pile_n[FILI];
 static mach_port_t_ pile_filo[FILI];
+static int pile_kernel[FILI];
+extern int thread_info(mach_port_t_, int, int *, unsigned *);
+extern int usleep(unsigned);
 static uint64_t leggi64(uint64_t a, int *ok)
 {
 	uint64_t v = 0, letti = 0;
@@ -1203,8 +1206,22 @@ static void pile(void)
 		unsigned cnt = 42;
 		if (thread_suspend(fili[i]) != 0)
 			continue;
+		/* thread_get_state aspetta che il thread si fermi: uno che gira dentro il kernel (un ciclo di attesa di un
+		   driver) non si ferma mai. Si legge la pila solo se, sospeso, risulta fermo entro 100 ms. */
+		int fermo = 0;
+		for (int k = 0; k < 20 && !fermo; k++) {
+			int inf[10];
+			unsigned ci = 10;
+			if (thread_info(fili[i], 3 /* THREAD_BASIC_INFO */, inf, &ci) != 0)
+				break;
+			if (inf[6] != 1 /* TH_STATE_RUNNING */)
+				fermo = 1;
+			else
+				usleep(5000);
+		}
 		int n = 0;
-		if (thread_get_state(fili[i], 4 /* x86_THREAD_STATE64 */, (unsigned *)st, &cnt) == 0) {
+		pile_kernel[m] = !fermo;
+		if (fermo && thread_get_state(fili[i], 4 /* x86_THREAD_STATE64 */, (unsigned *)st, &cnt) == 0) {
 			uint64_t rip = st[16], rbp = st[6], rsp = st[7];
 			int ok;
 			pile_pc[m][n++] = rip;
@@ -1237,7 +1254,7 @@ static void pile(void)
 			continue;
 		int uguali = 1;
 		for (int b = a + 1; b < m; b++) {
-			if (pile_n[b] != pile_n[a])
+			if (pile_n[b] != pile_n[a] || pile_kernel[b] != pile_kernel[a])
 				continue;
 			int k = 0;
 			while (k < pile_n[a] && pile_pc[a][k] == pile_pc[b][k]) k++;
@@ -1252,7 +1269,7 @@ static void pile(void)
 		ag(&l, nome[0] ? nome : "-");
 		ag(&l, "] x");
 		agn(&l, (uint64_t)uguali);
-		ag(&l, ":");
+		ag(&l, pile_kernel[a] ? ": in esecuzione nel kernel, pila non letta" : ":");
 		for (int k = 0; k < pile_n[a]; k++) {
 			if (l.n > sizeof l.b - 80) { manda(&l); ag(&l, "    ..."); }
 			ag(&l, k ? " < " : " ");
