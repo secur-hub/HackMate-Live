@@ -202,7 +202,7 @@ it neither replaces nor modifies it.
   Without a network this route does not start.
 - **Tool built for glibc**: it runs on Alpine thanks to `gcompat`,
   `libgcc` and a one-function library (`config/glibc-shim.c`). Tested with
-  versions 0.6.5 and 0.6.6; if a future version needed other glibc functions it would
+  versions 0.6.5, 0.6.6 and 0.6.7-beta.3; if a future version needed other glibc functions it would
   not start, and HackMate-Live says so instead of going on ("This Stambha
   version does not start"). In that case `hml.stambha=0.6.5` goes back to
   a version that works.

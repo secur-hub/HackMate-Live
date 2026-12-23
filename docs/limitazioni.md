@@ -206,7 +206,7 @@ non lo sostituisce e non lo modifica.
   rete questa strada non parte.
 - **Strumento compilato per glibc**: gira su Alpine grazie a `gcompat`,
   `libgcc` e a una libreria di una funzione (`config/glibc-shim.c`).
-  Provato con le versioni 0.6.5 e 0.6.6; se una versione futura richiedesse altre
+  Provato con le versioni 0.6.5, 0.6.6 e 0.6.7-beta.3; se una versione futura richiedesse altre
   funzioni di glibc non partirebbe, e HackMate-Live lo dice invece di
   proseguire («Questa versione di Stambha non parte»). In quel caso
   `hml.stambha=0.6.5` permette di tornare a una versione che funziona.
