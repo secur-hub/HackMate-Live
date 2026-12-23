@@ -337,6 +337,58 @@ Rapporto solo nomi e numeri.
   `genera-dati.py`, `dati.h`, `build.sh`, `stub/`), `.github/workflows/prova-video-intel.yml`. Commit `87f9c74`, `a9541a3`,
   `0f3e9c1`, `8feeb83`.
 
+**OpenGL accelerato Intel di Tahoe sotto macOS 27 nel simulatore (A15, 23/12; passo 2 della proposta di A11).** Nuovi
+`tools/ricerca-igpu/gl-pezzi.sh`, `tools/ricerca-igpu/HMLProvaGL/` e `.github/workflows/prova-gl-intel.yml` (NUC8 `cfl` o
+`skl`, copia `50842167900`, AMD `EPYC-Rome`; input `gl` no/si, `metal` no/si-con-fix65/diagnosi, `traccia`, `processore`).
+- `gl-pezzi.sh` taglia `AppleIntelKBLGraphicsGLDriver` dalla cache x86_64h di Tahoe 26.7.3 con `cache_dylib.py extract` di hao
+  (stessa rev e stesse impronte di `metal-pezzi.sh`), lo rimette nel suo pacchetto (Info.plist, `libigdmd.dylib` x86_64 già su
+  disco), toglie `_CodeSignature` e lo firma ad hoc con m27aot (`com.apple.driver.AppleIntelKBLGraphicsGLDriver`). Il taglio
+  esce **già con sottotipo 3 (x86_64)**: la correzione 8 → 3 non serve (resta nello script come controllo). Eseguibile 15,7 MB,
+  lega per nome IOAccelerator (17), IOSurface, IOKit, CoreFoundation, Foundation, ApplicationServices, `libGPUSupportMercury`
+  (41), `libGLImage`, `libGLProgrammability`, `libCoreVMClient`, libc++ e libSystem. Con sé mette `AppleIntelGraphicsShared`
+  (plugin degli shader portato a x86_64 da `metal-plugin-generico.sh`): nelle prove `libigc` **non viene caricato** dal driver GL
+  (gli shader GLSL li compila il driver stesso), quindi per OpenGL probabilmente non serve (`HML_GL_CONDIVISI=no`, non provato). Il workflow scrive tutto con `apfs-edit` (una
+  transazione, root:wheel); con `metal` diverso da `no` mette anche i pezzi Metal con `metal-pezzi.sh` e `metal-installa.py`.
+- `HMLProvaGL` (C, clang + lld su Linux, solo stub di libSystem: OpenGL, CoreGraphics, CoreFoundation e IOKit con
+  `dlopen`/`dlsym`), lanciato da `org.hackmate.provagl` (LaunchDaemon) dopo 90 s; un processo per passo (limite 75 s), due giri.
+  Passi: chiavi dell'acceleratore, `dlopen` dei pezzi, `CGLQueryRendererInfo`, schermo principale (CoreGraphics), sette
+  contesti (`sw` = renderer software 0x20400; `core-acc`/`legacy-acc` = `kCGLPFAAccelerated` + `kCGLPFANoRecovery`, profilo 4.1
+  o legacy; le stesse con `kCGLPFAAllowOfflineRenderers`; `core-offline` senza obbligo; `acc-id` per ID del renderer) con
+  `glGetString`, FBO 64x64 RGBA8, `glClear`, un triangolo (shader GLSL 4.10 o glBegin), `glFinish`, `glReadPixels` di due punti,
+  20 fotogrammi. `HMLGLSonda.dylib` (copia della sonda di A12 con `IOConnectCallStruct/ScalarMethod`, servizi XPC cercati e
+  millisecondi). Righe `HMLGL[...]` e `HMLGLSONDA[...]`.
+
+| Run | Prova | Esito |
+| --- | --- | --- |
+| `51303004497` | `gl=no` (controllo) | un solo renderer, **0x1020400 «Apple Software Renderer»**; `kCGLPFAAccelerated` → 10002 (invalid pixel format); il software disegna giusto (punti uguali a quelli attesi) |
+| `51303074293` | `gl=si`, cfl | **due renderer: 0x1024506 accelerato** (VRAM 1536 MB, texture 3070 MB, OpenGL 4, calcolo 1) e il software. Tutti e sei i formati accelerati scelti, **contesti creati**: `GL_VENDOR` «Intel Inc.», `GL_RENDERER` **«Intel(R) Iris(TM) Plus Graphics 655»**, `GL_VERSION` **4.1 INTEL-24.5.9** (core, GLSL 4.10, 45 estensioni) e 2.1 INTEL-24.5.9 (legacy); FBO completo, shader compilati e collegati, nessun errore GL, `glFinish` torna (12-156 ms; 20 fotogrammi 160-1370 ms); motore 3D del simulatore **rcs 376 contesti / 15996 comandi** (con `gl=no`: 3/60) |
+| `51314528402` | `gl=si`, cfl, sonda con i tempi | uguale; i 10 s di `CGLCreateContext` sono **nel kernel**: la prima chiamata del client GL (`IntelAccelerator` tipo 1, selettore 2, 136 byte) dura ~10,1 s, le altre pochi ms |
+| `51314544441` | `gl=si`, `skl` (HD 530 come 5912) | uguale: renderer **0x1024501**, `GL_RENDERER` «KBL Graphics», 4.1 INTEL-24.5.9, contesti creati, rcs 377/15984 |
+| `51314584702` | `gl=si`, `metal=si-con-fix65` | **ogni passo CGL si ferma** (75 s, anche `renderer` e `sw`), subito dopo la risposta di tccd, prima di `launchservicesd` e `CARenderServer`: il processo resta ad aspettare WindowServer (SkyLight), che qui compone con Metal. Non è il driver GL |
+| `51326392226` | `gl=si`, `metal=diagnosi` | in corso |
+
+- Che cosa fa il driver nel kernel (sonda, tutte le chiamate kr 0): client `IntelAccelerator` tipo 5 (dispositivo: selettori 9
+  rifiutato come in Metal, 2, 0, 7, 10, 11, 23, poi 12 a decine), tipo 6 (memoria condivisa: 9, poi 0 con 3784 byte, 258, 2,
+  1), **tipo 1 (contesto GL: 2 a ogni invio, 512, 259, 0, 256, 513)**. Il processo cerca `com.apple.CARenderServer` e
+  `com.apple.cvmsServ` (si collega); `com.apple.analyticsd` non c'è (xpc_error=3, innocuo). Nessun crash, nessun messaggio del
+  kernel su IOGL o sui contesti, nessun panic, nessun errore di dyld.
+- **I punti letti sono 0 0 0 0** con il renderer Intel (il software dà i valori giusti): atteso, il simulatore finge i comandi
+  del motore 3D e non disegna. Se il disegno è giusto si vedrà solo su un PC vero.
+- **Risposta alla domanda: sì.** macOS 27 vede il renderer OpenGL accelerato Intel e crea contesti core 4.1 e legacy con il
+  driver GL di Tahoe ricostruito dalla cache, senza adattatori (nessuna classe Objective-C, nessun simbolo mancante) e senza
+  `anx_dyld_flags`: basta il pacchetto nel disco. L'alternativa `AppleMetalOpenGLRenderer` per ora non serve (resta come
+  riserva; il suo `dlopen` riesce).
+
+Prossimi passi (A15):
+- **per la live/guida:** aggiungere a «Driver Intel» la copia di `AppleIntelKBLGraphicsGLDriver` ricostruito (come `gl-pezzi.sh`);
+  costa un taglio con hao e una firma ad hoc. Da decidere con chi tiene `hmlanathema.py`;
+- **per D (simulatore):** la prima chiamata di invio di ogni contesto GL resta ~10 s nel kernel (probabile attesa del driver
+  su qualcosa che il motore finto non scrive: da vedere con `traccia=gt` quali registri o indirizzi il kernel legge in quei 10 s);
+- **con WindowServer su Metal** (`si-con-fix65`) i programmi che usano CGL restano fermi alla connessione con WindowServer: da
+  ripetere quando la composizione Metal sarà sistemata (§ 3.4c); intanto `diagnosi` (riga sopra) dice se basta il dispositivo
+  Metal acceso;
+- ICL: stessi passi con `AppleIntelICLGraphicsGLDriver` (c'è nella cache) quando ci sarà un modello ICL nel simulatore.
+
 ### 3.3b Driver grafici AMD di Tahoe su macOS 27: collegamento statico (`tools/ricerca-amd/`, A6, 23/12)
 
 Stesso metodo di `kc-con-intel.sh`: `kc-con-amd.sh` costruisce la collezione dei driver di macOS 27.3 (KDK 26C60) con il
