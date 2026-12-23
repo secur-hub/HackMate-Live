@@ -93,7 +93,8 @@ struct HmlHdaHdmi {
     QEMUTimer *unsol_timer;
 };
 
-#define SAY(...) do { fprintf(stderr, "hml-hda: " __VA_ARGS__); fputc('\n', stderr); } while (0)
+#define SAY(...) do { fprintf(stderr, "hml-hda %llds: ", (long long)(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / NANOSECONDS_PER_SECOND)); \
+                         fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
 
 static void parse_fmt(uint32_t format, struct audsettings *as)
 {

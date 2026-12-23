@@ -5,6 +5,8 @@
                                      funzioni che usano i registri audio della grafica (0x65000-0x65FFF) e con quali
                                      numeri, testi sull'audio. Solo nomi e numeri.
   audio-hdmi.py kext CARTELLA...     i kext delle cartelle Extensions con un nome da audio (solo nomi e versioni)
+  audio-hdmi.py plist KEXT...        di un kext: identità, librerie che chiede e personalità (chi prende), solo nomi e
+                                     numeri; con --c'è CARTELLA... dice se le librerie ci sono (nei KDK)
   audio-hdmi.py radice CARTELLA      i file da mettere nel disco di macOS 27: servizio di launchd che scrive sulla
                                      console driver, registro di IOKit (IOAudioHDA e AppleIntelFramebuffer), dispositivi
                                      di Core Audio e afplay di un tono di 1000 Hz fatto qui
@@ -27,7 +29,7 @@ NOMI_REG = {0x65000: "AUD_CONFIG A", 0x65100: "AUD_CONFIG B", 0x65200: "AUD_CONF
             0x65250: "AUD_EDID_DATA C", 0x6507C: "AUD_PIPE_CONV_CFG", 0x65080: "AUD_DIG_CNVT A",
             0x650B4: "AUD_DIP_ELD_CTRL A", 0x651B4: "AUD_DIP_ELD_CTRL B", 0x652B4: "AUD_DIP_ELD_CTRL C",
             0x650C0: "AUD_PIN_ELD_CP_VLD", 0x65F10: "AUD_CHICKENBIT", 0x65900: "AUD_FREQ_CNTRL"}
-PAROLA = re.compile(r"audio|ELD|\bEld|Hda|HDA|hda-gfx|AudioCodec|codec", re.I)
+PAROLA = re.compile(r"[Aa]udio|AUDIO|\bELD|ELD[A-Z_]|Eld[A-Z]|[Hh]da|HDA|[Cc]odec")
 
 
 # --- fb: il driver dello schermo -------------------------------------------------------------------------------------
@@ -78,6 +80,10 @@ def demangle(nomi):
 def fb(argv):
     import capstone
     from capstone import x86 as X
+    global PAROLA
+    if argv[:1] == ["--cerca"]:                         # un'altra espressione per i nomi da elencare
+        PAROLA = re.compile(argv[1])
+        argv = argv[2:]
     for f in argv:
         print(f"== {os.path.basename(f)}")
         try:
@@ -103,7 +109,11 @@ def fb(argv):
             if not fl & 0x80000400 or not n:
                 continue
             for i in md.disasm(d[off:off + n], a):
-                for o in i.operands:
+                try:
+                    ops = i.operands
+                except capstone.CsError:                     # dati in mezzo al codice
+                    continue
+                for o in ops:
                     v = o.imm if o.type == X.X86_OP_IMM else o.mem.disp if o.type == X.X86_OP_MEM else None
                     if v is not None and AUDIO_REG[0] <= v < AUDIO_REG[1]:
                         k = bisect.bisect_right(inizi, i.address) - 1
@@ -148,6 +158,42 @@ def kext(argv):
     return 0
 
 
+def plist(argv):
+    kexts, dove = [], []
+    lista = kexts
+    for a in argv:
+        if a == "--c'è":
+            lista = dove
+        else:
+            lista.append(a)
+    noti = {}
+    for c in dove:
+        for root, dirs, _ in os.walk(c):
+            for x in dirs:
+                if x.endswith(".kext"):
+                    try:
+                        i = plistlib.load(open(os.path.join(root, x, "Contents", "Info.plist"), "rb"))
+                        noti.setdefault(i.get("CFBundleIdentifier"), []).append(f"{os.path.basename(c.rstrip('/'))}")
+                    except Exception:
+                        pass
+    for k in kexts:
+        print(f"== {os.path.basename(k)}")
+        try:
+            i = plistlib.load(open(os.path.join(k, "Contents", "Info.plist"), "rb"))
+        except Exception as e:
+            print(f"   Info.plist non letto: {e}")
+            continue
+        print(f"   {i.get('CFBundleIdentifier')} {i.get('CFBundleVersion')}, OSBundleRequired {i.get('OSBundleRequired')}")
+        for lib, ver in sorted((i.get("OSBundleLibraries") or {}).items()):
+            c = "" if not dove else (" (c'è)" if lib in noti or lib.startswith("com.apple.kpi.") else " (MANCA)")
+            print(f"   libreria {lib} {ver}{c}")
+        for nome, p in sorted((i.get("IOKitPersonalities") or {}).items()):
+            chiavi = {x: p[x] for x in ("IOClass", "IOProviderClass", "IOPCIMatch", "IOPCIPrimaryMatch", "IOPCIClassMatch",
+                                        "IONameMatch", "IOPropertyMatch", "IOProbeScore", "IOMatchCategory") if x in p}
+            print(f"   personalità {nome}: {chiavi}"[:400])
+    return 0
+
+
 # --- radice: il servizio di prova dentro macOS -------------------------------------------------------------------------
 CARTELLA = "usr/local/hml-hdmi"
 FREQ = 1000
@@ -173,6 +219,7 @@ for giro in 1 2 3; do
   /usr/sbin/kextstat -l 2>&1 | grep -i -E 'audio|hda' | p kext
   /usr/sbin/ioreg -w0 -r -l -c IOAudioHDAController 2>&1 | grep -E '"IOAudioHDA(HDMI|HDMIMirrors|IntelHDMI|DisplayAudio|GraphicsWait|DisplayPowerWait|State|ExtraOutputs|LineOutPath|MonitorName)"|"IOAudioHDACodecs"' | cut -c1-600 | p hda
   /usr/sbin/ioreg -w0 -r -l -c AppleIntelFramebuffer 2>&1 | grep -E '\+-o AppleIntelFramebuffer|"audio-codec-info"|"connector-type"|"av-signal-type"|"IOFBCurrentPixelCount"|"hda-gfx"|"AAPL,ig-platform-id"|"IOFBAVSignalType"|"display-' | cut -c1-300 | p fb
+  [ $giro = 1 ] && /usr/sbin/ioreg -w0 -r -l -c IOPCIDevice 2>&1 | grep -E '\+-o |"(vendor-id|device-id|class-code)" = <' | cut -c1-200 | p pci
   /usr/sbin/ioreg -w0 -r -l -c IOAudioEngine 2>&1 | grep -E 'IOAudioEngine(State|Description|NumActiveUserClients)"|IOAudioSampleRate"|"IOClass"' | p motore
   guardia 120 /usr/sbin/system_profiler -detailLevel full SPAudioDataType 2>&1 | p profiler
   guardia 240 /usr/bin/afplay -d "$D/tono.wav" 2>&1 | p afplay
@@ -221,7 +268,16 @@ def rapporto(argv):
         if x.startswith("HMLHDMI giro") or k not in vista:
             vista.add(k)
             print("   " + x[:400])
-    drv = [x for x in righe if re.search(r"IOAudioHDA|IOAudioFamily|AppleHDA|HDMI|hda-gfx|audio-codec", x)
+    # in che ordine partono driver audio e driver dello schermo (numero di riga della seriale)
+    segni = [("IOAudioHDA: primo messaggio", r"IOAudioHDA:"), ("IOAudioHDA: attesa della grafica", r"IOAudioHDA.*graphics wait|GraphicsWait"),
+             ("IOAudioHDA: codec letti", r"IOAudioHDA: codec #"), ("IOAudioHDA: uscite decise", r"IOAudioHDA: (no output path|audio engines active|IOAudioHDAHDMI)"),
+             ("schermo Intel: primo messaggio", r"AppleIntelFramebuffer|\[IGFB\]|IGFB|AppleIntelKBL|AppleIntelCFL"),
+             ("schermo Intel: «[IGPU]»", r"\[IGPU\]"), ("servizio HMLHDMI", r"HMLHDMI inizio")]
+    print("== ordine (riga della seriale del primo messaggio)")
+    for nome, rx in segni:
+        n = next((k + 1 for k, x in enumerate(righe) if re.search(rx, x)), None)
+        print(f"   {nome}: {n if n else 'mai'}")
+    drv = [x for x in righe if re.search(r"IOAudioHDA|IOAudioFamily|AppleHDA|AppleGFXHDA|HDMI|hda-gfx|audio-codec", x)
            and "HMLHDMI" not in x]
     print(f"== righe del kernel sui driver audio: {len(drv)} (prime 150, uguali tolte)")
     for x in list(dict.fromkeys(drv))[:150]:
@@ -262,7 +318,7 @@ def wav(argv):
 
 
 if __name__ == "__main__":
-    cmd = {"fb": fb, "kext": kext, "radice": radice, "rapporto": rapporto, "wav": wav}
+    cmd = {"fb": fb, "kext": kext, "plist": plist, "radice": radice, "rapporto": rapporto, "wav": wav}
     if len(sys.argv) < 2 or sys.argv[1] not in cmd:
         sys.exit(__doc__)
     sys.exit(cmd[sys.argv[1]](sys.argv[2:]))

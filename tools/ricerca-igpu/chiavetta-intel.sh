@@ -64,6 +64,14 @@ if [ -n "${HML_AUDIO:-}" ]; then
 		"$W/kdk/k_$K27/kdk_files/System/Library/Extensions"
 	  for fbk in AppleIntelCFLGraphicsFramebuffer AppleIntelKBLGraphicsFramebuffer; do
 		python3 -I /ricerca/audio-hdmi.py fb "$W/kdk/k_25G342/kdk_files/System/Library/Extensions/$fbk.kext/Contents/MacOS/$fbk"
+	  done
+	  # AppleGFXHDA c'è nel KDK di Tahoe e non in quello di macOS 27: che cosa prende e che cosa chiede
+	  G=$W/kdk/k_25G342/kdk_files/System/Library/Extensions/AppleGFXHDA.kext
+	  python3 -I /ricerca/audio-hdmi.py plist "$G" "--c'è" "$W/kdk/k_$K27/kdk_files/System/Library/Extensions" \
+		"$W/kdk/k_25G342/kdk_files/System/Library/Extensions"
+	  python3 -I /ricerca/audio-hdmi.py fb --cerca 'Intel|AGDC|ELD|Eld|Framebuffer|8086|HDMI|Hdmi|DisplayPort|Codec' "$G/Contents/MacOS/AppleGFXHDA"
+	  for fbk in AppleIntelCFLGraphicsFramebuffer AppleIntelKBLGraphicsFramebuffer; do
+		python3 -I /ricerca/audio-hdmi.py plist "$W/kdk/k_25G342/kdk_files/System/Library/Extensions/$fbk.kext" | grep -v personalità
 	  done; } > /work/audio-statico.txt 2>&1 || true
 	echo "analisi a tavolino: $(wc -l < /work/audio-statico.txt) righe in /work/audio-statico.txt"
 fi

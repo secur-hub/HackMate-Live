@@ -2341,7 +2341,8 @@ static void audio_say_eld(HmlIgd *s, int t)
     for (int i = 0; i < mnl && i < 16 && 20 + i < HML_ELD_BYTES; i++) {
         name[i] = e[20 + i] >= 0x20 && e[20 + i] < 0x7F ? e[20 + i] : '?';
     }
-    SAY("audio: ELD del transcoder %c valida: versione %d, monitor «%s», %s, %d formati audio (SAD)", 'A' + t, e[0] >> 3,
+    SAY("audio %us: ELD del transcoder %c valida: versione %d, monitor «%s», %s, %d formati audio (SAD)", s->ticks / 60,
+        'A' + t, e[0] >> 3,
         name, ((e[5] >> 2) & 3) == 1 ? "DisplayPort" : "HDMI", sad);
 }
 
@@ -2352,7 +2353,7 @@ static bool audio_reg_write(HmlIgd *s, uint32_t off, uint32_t val)
     }
     if (R(s, off) != val && s->audio_writes < 120) {
         s->audio_writes++;
-        SAY("audio: W %05x %08x", off, val);
+        SAY("audio %us: W %05x %08x", s->ticks / 60, off, val);
     }
     for (int t = 0; t < 3; t++) {
         if (off == AUD_EDID_DATA(t)) {
@@ -2371,7 +2372,7 @@ static bool audio_reg_write(HmlIgd *s, uint32_t off, uint32_t val)
         W(s, off, val);
         for (int t = 0; t < 3; t++) {
             if ((val ^ old) & (AUD_OUTPUT_ENABLE(t) | AUD_ELD_VALID(t))) {
-                SAY("audio: transcoder %c: uscita audio %s, ELD %s", 'A' + t, (val & AUD_OUTPUT_ENABLE(t)) ? "accesa" : "spenta",
+                SAY("audio %us: transcoder %c: uscita audio %s, ELD %s", s->ticks / 60, 'A' + t, (val & AUD_OUTPUT_ENABLE(t)) ? "accesa" : "spenta",
                     (val & AUD_ELD_VALID(t)) ? "valida" : "non valida");
             }
             if ((val & ~old) & AUD_ELD_VALID(t)) {
