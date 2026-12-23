@@ -90,6 +90,8 @@ C=$R/radice/usr/local/hml-video; mkdir -p "$C" "$R/radice/Library/LaunchDaemons"
 "$REPO/tools/ricerca-igpu/HMLProvaVideo/build.sh" "$C"
 # il lanciatore dei servizi XPC dei video non va nella radice: lo mette il workflow al posto degli eseguibili (servizi=si)
 mv "$C/HMLLanciatoreVideo" "$R/HMLLanciatoreVideo"
+# HML_VIDEO_PILE="SECONDI ..." (solo prove): pile dei thread del servizio di codifica e dei passi «cod» (sonda.c)
+[ -z "${HML_VIDEO_PILE:-}" ] || { printf '%s\n' "$HML_VIDEO_PILE" > "$C/pile.txt"; echo "  pile dei thread a: $HML_VIDEO_PILE s"; }
 # HML_VIDEO_FINTO=MODELLO:BOARD-ID (solo prove): la sonda dà quell'identità ad AppleGVA nel programma e nei servizi XPC
 [ -z "${HML_VIDEO_FINTO:-}" ] || { printf '%s' "$HML_VIDEO_FINTO" > "$C/finto.txt"; echo "  identità finta per la sonda: $HML_VIDEO_FINTO"; }
 python3 -I - "$R/radice/Library/LaunchDaemons/org.hackmate.provavideo.plist" "${HML_VIDEO_FINTO:-}" <<'PY'

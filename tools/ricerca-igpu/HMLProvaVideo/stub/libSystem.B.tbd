@@ -9,5 +9,8 @@ exports:
                    _posix_spawn, _sleep, _snprintf, _strcmp, _strlen, _memset, _memcpy, _sysctlbyname, _time,
                    _usleep, _vsnprintf, _waitpid, _write, _exit, _getenv, _atoi,
                    __os_log_impl, __os_log_error_impl, __os_log_fault_impl, __os_log_debug_impl, _os_log_type_enabled,
-                   _dup2, _getppid, _execve, ___error, __exit, __NSGetExecutablePath, _getprogname, _read, _close ]
+                   _dup2, _getppid, _execve, ___error, __exit, __NSGetExecutablePath, _getprogname, _read, _close,
+                   _mach_thread_self, _mach_port_deallocate, _mach_task_self_, _task_threads, _thread_get_state,
+                   _vm_read_overwrite, _vm_deallocate, _pthread_create, _pthread_detach, _pthread_from_mach_thread_np,
+                   _pthread_getname_np, _dladdr ]
 ...

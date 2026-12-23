@@ -337,6 +337,90 @@ Rapporto solo nomi e numeri.
   `genera-dati.py`, `dati.h`, `build.sh`, `stub/`), `.github/workflows/prova-video-intel.yml`. Commit `87f9c74`, `a9541a3`,
   `0f3e9c1`, `8feeb83`.
 
+**A21: identità di un Mac per tutto il sistema e codifica H.264 ferma al terzo fotogramma (23/12; seguito di A12).**
+Studio del codice di Anathema a `9a5310c` (beta1; uguale in `8083935` installer-v0.1.0 e nel `main` ufficiale `90cae81`),
+non copiato nel repo, e prove `prova-video-intel` sul ramo `prova/a21`.
+- **Da dove viene l'identità sotto Anathema:**
+  - `hw.model` e `hw.product`: li dà il driver della piattaforma, `AnathemaPlatform::getModelName`
+    (`tools/m27/kext/AnathemaACPIPlatform/platform.cpp`), con la scritta fissa «Anathema1,1»; `hw.machine` è `getMachineName`
+    («x86_64»). Il kernel li chiede ogni volta che si legge il sysctl;
+  - la radice del device tree, che è lo stesso oggetto di `IOPlatformExpertDevice` nel piano IOService, la costruisce il
+    caricatore (`crates/anathema-xboot/src/dt.rs`, `build_device_tree_with_display_props`): `compatible` = «ACPI» (il driver
+    della piattaforma si aggancia lì, `IONameMatch` ACPI), `model` = «Anathema1,1»; in `/efi/platform` ci sono solo
+    `FSBFrequency` e `system-id`, e `system-id` (con `/options/platform-uuid`) sono 16 byte casuali presi a ogni avvio
+    (`main.rs`, `device_tree`): l'UUID della macchina cambia a ogni avvio, problema già scritto in `PROGRESS.md` di Anathema;
+  - `board-id`, numero di serie, dati SMBIOS: **nessuno li pubblica**. Su un Mac Intel lo faceva AppleSMBIOS, che macOS 27 non
+    ha più per x86, e Anathema ha tolto tutti i 9 kext di piattaforma di Tahoe (`tools/m27/r273/NO_TAHOE.md`, § 2b). La tabella
+    SMBIOS del firmware la legge solo il caricatore (`hwdump`, identificatori della macchina), non la passa a macOS;
+  - la NVRAM (`nvram.cpp`, `AnathemaNVRAM`) vive solo in memoria: non resta fra un avvio e l'altro, quindi non va bene per una
+    scelta come questa. Gli argomenti di avvio invece sì: sono in `\anathema\xargs.txt` sulla chiavetta.
+- **Proposta per B: `tools/ricerca-igpu/anathema-identita.patch`** (circa 30 righe, solo `platform.cpp`). Con gli argomenti di
+  avvio `anacpi_model=MODELLO` e `anacpi_board=BOARD-ID` (stesso stile di `anacpi_events`) il driver della piattaforma, all'avvio,
+  mette `model` e `board-id` su `IOPlatformExpertDevice` (dati con lo zero finale, come su un Mac) e `getModelName` risponde con
+  il modello scelto; senza i due argomenti non cambia niente. Si applica uguale a `9a5310c`, `8083935` e al `main` ufficiale.
+  Nelle prove la applica `chiavetta-intel.sh` quando gli argomenti di avvio in più (`HML_XARGS`, l'input `argomenti`) la chiedono,
+  quindi vale anche in `prova-igpu-macos` (A20). Una strada più lunga sarebbe un file `\anathema\xidentita` letto dal
+  caricatore (come `xigpu`) che scrive `model` e `board-id` nella radice del device tree: servirebbe comunque cambiare
+  `getModelName`, quindi non conviene. Numero di serie e UUID non servono ad AppleGVA.
+- **Esiti dell'identità** (tabella sotto):
+  - `51358060355` (`anacpi_model=MacBookPro15,2 anacpi_board=Mac-827FB448E656EC26`): sulla console «AnathemaACPI: identity
+    model MacBookPro15,2, board-id Mac-827FB448E656EC26»; il programma di prova (sonda senza identità finta) legge `hw.model` e
+    `hw.product` = MacBookPro15,2, in `IODeviceTree:/` `board-id` e `model` nuovi, `compatible` ancora ACPI. **Decodifica
+    H.264 e HEVC con l'hardware obbligatorio: stato 0, `UsingHardwareAcceleratedVideoDecoder` = true, con l'identità che viene
+    dal sistema** (fotogrammi a zero come in A12: il simulatore non esegue i comandi MFX; il software resta uguale a ffmpeg);
+  - `51360036910` (solo `anacpi_board`, `hw.model` resta Anathema1,1): uguale. **Per AppleGVA basta il `board-id`**
+    (risposta alla domanda 1 di A12). Per la live si può quindi lasciare `hw.model` = Anathema1,1 e dare solo il `board-id`
+    di un Mac con la stessa grafica: meno effetti su altri programmi (CoreDisplay legge `hw.model` in `machine_is_hidpi`);
+  - WindowServer con l'identità per tutto il sistema (`51380773811`, `metal=no` come sempre in questa prova, schermo letto come
+    numeri ogni minuto): **lo schermo si accende (100% di punti) e cambia 9 volte in 12 minuti, nessun crash di WindowServer**
+    (solo `mds`, problema noto). Concorda con A20: senza Metal l'identità non ferma WindowServer. Con Metal è da provare (A20).
+- **Codifica H.264: perché si ferma.** Nuove parti per le prove (attive solo con l'input `pile`): la sonda scrive le pile dei
+  thread di `VTEncoderXPCService` e dei passi «cod» a tempi dati, le chiamate a IOKit ancora in corso, le varianti
+  `IOConnectCallStruct/Scalar/Async` (prima non si vedevano) e chi le chiama; i passi `hwrt` (tempo reale, nessun riordino,
+  `MaxFrameDelayCount` 0, `CompleteFrames` dopo ogni fotogramma) e `hw6n` (6 fotogrammi, un'immagine nuova per ognuno); la
+  traccia `gt-comandi` (gt-debug del simulatore) con il riassunto dei comandi per contesto (`HMLProvaVideo/riassumi-vcs.py`).
+  - Il programma è fermo in `VTCompressionSessionEncodeFrame` → `RemoteVideoEncoder_EncodeFrameCommon` →
+    `xpc_connection_send_message_with_reply_sync`: aspetta il servizio. Nel servizio il thread di codifica è in
+    `GVAVideoEncoder_EncodeFrame` → AppleGVA → `AppleIntelKBLGraphicsVADriver` → `IOAccelContextSubmitDataBuffers` →
+    `IOConnectCallStructMethod` selettore 2 del contesto di tipo 257 (il motore `vcs`), fermo nel kernel da 10-14 s;
+  - prima di fermarsi il servizio fa **314 volte** la stessa coppia: invio sul contesto 257 e `IOAccelContextFinishFenceEvent`
+    (selettore scalare 5): ogni lavoro sul `vcs` finisce (un contesto, 314 esecuzioni: sono i «312 contesti vcs» di A12, non la
+    decodifica, che ne fa circa 12), ma il driver lo ripete;
+  - **perché al terzo fotogramma:** con il riordino dei fotogrammi (predefinito) il codificatore comincia a lavorare solo quando ne
+    ha tre; con `hwrt` (`51369789639`) si ferma già sul primo, dentro `CompleteFrames`. Con un'immagine nuova per ogni
+    fotogramma (`hw6n`, `51360036910`) si ferma uguale al terzo: non è l'immagine riusata;
+  - **cosa c'è nei comandi** (`51369789639`): sul `vcs` lo stato MFX completo per H.264 (`MFX_PIPE_MODE_SELECT`, stati di
+    superficie e indirizzi, `MFX_AVC_IMG_STATE`, `QM`/`FQM`, `DIRECTMODE`, `SLICE_STATE`, `MFX_INSERT_OBJECT` per le intestazioni),
+    poi un batch di secondo livello (GGTT 0x4012f000) **tutto a zero**: lì ci dovrebbero essere i comandi PAK di ogni macroblocco.
+    Sul `rcs` il contesto del codificatore (`51380773811`) ha `PIPELINE_SELECT` media, `MEDIA_VFE_STATE`, `MEDIA_CURBE_LOAD`,
+    `MEDIA_INTERFACE_DESCRIPTOR_LOAD`, `MEDIA_OBJECT_WALKER` e un `MI_SEMAPHORE_WAIT`: è il kernel di stima del moto (VME) che sui
+    Gen9 produce i dati del PAK. **Il simulatore non esegue i kernel della GPU, quindi il PAK lavora su un batch vuoto**, nessun
+    registro di stato MFC viene scritto e il driver riprova;
+  - poi in tutte le prove con la codifica: **panic «EL[0] was invalidated!!» @IGHardwareCommandStreamer.cpp:64** (driver Intel,
+    nell'interruzione del motore, compito `VTEncoderXPCService`), dopo circa 300 invii di fila sul `vcs`; in `51360036910` la
+    macchina si spegne senza messaggio durante il secondo passo di codifica. In A12 (`51306869330`, simulatore di allora) non
+    c'era il panic;
+  - **conclusione: limite del simulatore, non un'attesa di AppleGVA o VideoToolbox.** Nota per D (non ho toccato `hml-igd.c`):
+    (a) il panic EL[0] con molti invii di fila sullo stesso contesto del `vcs` (stato delle execlist/CSB), da guardare perché
+    ferma tutto il sistema (A13 l'aveva visto una volta con Metal); (b) un fotogramma codificato vero vorrebbe i kernel VME sul
+    `rcs`: fuori portata del simulatore, si vedrà solo su un PC vero. `riassumi-vcs.py igd.log rcs|vcs` fa il riassunto.
+
+| Run (ramo `prova/a21`, AMD) | Prova | Esito |
+|---|---|---|
+| `51358060355` | `anacpi_model` + `anacpi_board`, `pile=40 75` | identità dal sistema; decodifica hardware H.264 e HEVC nata; codifica `hw` ferma al terzo fotogramma, pile; panic EL[0] a 11 min |
+| `51358099363` (rilancio di `51358075305`, macchina Intel) | identità finta della sonda (`finto`), `pile=40 75` | stessa codifica (156 invii nel pezzo di rapporto), panic EL[0] a 7 min |
+| `51360036910` | solo `anacpi_board` | decodifica hardware nata (basta il `board-id`); `hw` e `hw6n` fermi al terzo fotogramma; macchina spenta a 10 min |
+| `51369789639` (rilanci di `51369705866`, `51369745513`) | identità, `pile=20 35`, `traccia=gt-comandi`, `hwrt` per primo | `hwrt` fermo al primo fotogramma; 314 invii + attese; batch PAK a zero; panic EL[0] a 8 min |
+| `51373797040` (rilancio di `51373771656`) | `pile=senzacod` | non partita: la copia personale non si è scaricata (tre tentativi) |
+| `51380773811` | identità, `pile=codtardi`, `traccia=gt-comandi` | schermo 100%, cambiato 9 volte, nessun crash di WindowServer; codifica nel giro 2: comandi media sul `rcs`; panic EL[0] a 12 min |
+
+- **Prossimi passi:** B decide se prendere la patch (e se la live mette solo `anacpi_board` in `xargs.txt` per i modelli Intel con
+  il driver video: MacBookPro15,2/`Mac-827FB448E656EC26` per la Iris Plus 655; per HD 620/HD 530 un Mac Kaby Lake da scegliere);
+  A20 prova la stessa identità con Metal; D guarda il panic EL[0]; la decodifica vera dei fotogrammi solo su un PC vero.
+- File: `tools/ricerca-igpu/anathema-identita.patch`, `tools/ricerca-igpu/chiavetta-intel.sh`, `tools/ricerca-igpu/video-pezzi.sh`,
+  `tools/ricerca-igpu/HMLProvaVideo/` (`sonda.c`, `provavideo.c`, `riassumi-vcs.py`, `stub/`), `.github/workflows/prova-video-intel.yml`
+  (input `pile`, traccia `gt-comandi`, schermo come numeri). Senza l'input `pile` la prova fa i passi di sempre.
+
 **OpenGL accelerato Intel di Tahoe sotto macOS 27 nel simulatore (A15, 23/12; passo 2 della proposta di A11).** Nuovi
 `tools/ricerca-igpu/gl-pezzi.sh`, `tools/ricerca-igpu/HMLProvaGL/` e `.github/workflows/prova-gl-intel.yml` (NUC8 `cfl` o
 `skl`, copia `50842167900`, AMD `EPYC-Rome`; input `gl` no/si, `metal` no/si-con-fix65/diagnosi, `traccia`, `processore`).
@@ -1682,7 +1766,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 23/12 14:00 | A18 (agente di A) | **Metal, perché Core Animation disegna in software** con `CA_DISABLE_OCCLUSION_CULLING` (`SWContext` invece di `MetalContext`): chi sceglie il contesto, e le risposte `supports*` del dispositivo (anomalia di `_MTLDeviceFeatureQueries`, A16) confrontate con quelle di una Iris Plus 655/UHD 630 vera, con `hml_finta`. Nuovo valore `metal=si-sw` se serve; non tocca `si-ca`. **Primo esito** (§ 3.4c, «A18»): a scegliere il software è SkyLight (`CompositorSW`, lo schermo senza acceleratore), non Core Animation; anche il crash di `prepare_layers_roi` è su quella strada (per A17) | in corso, ramo `prova/a18`; run `51358546492` (riuscita; prima `51357966318`→`51358003147`, annullata da me per correggere lo script) |
 | 23/12 14:00 | A19 (agente di A) | **OpenGL accelerato Intel nella guida per la v1.12**: `gl-pezzi.sh` dentro il passo «Driver Intel» della live (`chiavetta-intel.sh` o il sistema di macOS 27, `hmlanathema.py`, `costruisci-in-alpine.sh intel`), test e prova nel simulatore. Ramo nuovo `guida/opengl-intel` da `prossima-versione`, **non unito**: si unisce dopo la v1.11 | **finito** (§ 3.3, «A19: OpenGL nella guida»): ramo `guida/opengl-intel` (commit `467f643`, `402c5a5`, `bab4a2a`, `43df89c`), **non unito**. Parte facoltativa «OpenGL accelerato» di «Driver Intel»: `tools/ricerca-igpu/opengl-intel.sh` (prepara durante `intel` con `HML_GL=1`, installa nel volume M27 durante `scrivi`), guida e documenti in italiano e inglese, test. Strada della live provata intera nel simulatore con `prova-opengl-live.yml`: cfl `51361978146` (renderer 0x1024506, contesti 4.1 creati) e skl `51374803706` (0x1024501); build-iso sul ramo `51361984958`, `51378202197` riuscite. `AppleIntelGraphicsShared` non serve |
 | 23/12 14:00 | A20 (agente di A) | **Video, l'identità di un Mac che ferma WindowServer** (A12, A16 `51322092755`): perché con MacBookPro15,2 WindowServer resta fermo nel selettore 4 del framebuffer (CoreDisplay, `VorpalBlade`, `machine_is_hidpi`, AppleGraphicsDevicePolicy/AppleGraphicsControl per board-id), prova di altre identità (per esempio Macmini8,1) per tutto il sistema, con video e schermo insieme | in corso, ramo `prova/a20` (e `prova/a20-metal` = lavoro + motore 3D di D, non va in `main`). **Primo risultato (per A21 e chi prova Metal):** con `metal=no` il Mac finto **non** ferma WindowServer: con MacBookPro15,2 (modello, `board-id` e `model` della piattaforma finti in WindowServer, nel programma e nei servizi video) i quattro cambi di modo del framebuffer (selettore 4: 1920x1080 a 30 e a 24 bit) finiscono in 3,3-4,1 s come senza identità, e la decodifica hardware è accettata (vcs 312/8432); uguale con Macmini8,1 e con il solo `board-id` (run `51358139499`, `51358177916`, `51358130056`; controllo senza identità in WindowServer `51358145233`). Il blocco di A16 era nel **secondo** WindowServer, nato dopo che il primo se n'era andato (lo stesso blocco del framebuffer che si vede dopo ogni crash). Ora la prova con l'identità di A21 (`anacpi_model`/`anacpi_board`) e con Metal |
-| 23/12 14:00 | A21 (agente di A) | **Video, come dare l'identità di un Mac sotto Anathema in modo pulito** (`hw.model`, `board-id`, piattaforma: da dove li prende Anathema, NVRAM o albero dei dispositivi) e la codifica H.264 che si ferma al terzo fotogramma (A12). Solo a tavolino e prove `prova-video-intel`; si accorda con A20 sull'identità | in corso, ramo `prova/a21`. **Per A20 (e per chi prova con `prova-igpu-macos`):** l'identità di un Mac per tutto il sistema ora si chiede con gli argomenti di avvio `anacpi_model=MacBookPro15,2 anacpi_board=Mac-827FB448E656EC26` nell'input `argomenti`: `chiavetta-intel.sh` applica allora da sola la proposta `tools/ricerca-igpu/anathema-identita.patch` (driver della piattaforma di Anathema: `hw.model`, `hw.product`, `model` e `board-id` della radice del registro). Provata in `51358060355`: AppleGVA sceglie il decodificatore hardware senza la sonda. Si può dare anche solo `anacpi_board` |
+| 23/12 14:00 | A21 (agente di A) | **Video, come dare l'identità di un Mac sotto Anathema in modo pulito** (`hw.model`, `board-id`, piattaforma: da dove li prende Anathema, NVRAM o albero dei dispositivi) e la codifica H.264 che si ferma al terzo fotogramma (A12). Solo a tavolino e prove `prova-video-intel`; si accorda con A20 sull'identità | **finito** (§ 3.3, «A21: identità di un Mac per tutto il sistema e codifica H.264 ferma al terzo fotogramma»). (1) In Anathema `hw.model` è fisso nel driver della piattaforma (`getModelName`), `model`/`compatible` della radice li scrive il caricatore, il `board-id` non lo pubblica nessuno (AppleSMBIOS non c'è più), la NVRAM è solo in memoria. **Proposta per B: `tools/ricerca-igpu/anathema-identita.patch`** (argomenti di avvio `anacpi_model`/`anacpi_board`); provata: **decodifica hardware H.264 e HEVC con l'identità dal sistema, e basta il solo `board-id`**; WindowServer con l'identità per tutto il sistema disegna (schermo 100%, cambiato 9 volte, `metal=no`). (2) **Codifica H.264: limite del simulatore** — il codificatore comincia al terzo fotogramma per il riordino (al primo con `hwrt`), poi ripete 314 volte invio + attesa sul `vcs` perché il batch PAK è a zero (lo riempirebbe il kernel VME sul `rcs`, che il simulatore non esegue); poi panic «EL[0] was invalidated!!» (per D). Run `51358060355`, `51358099363` (rilancio di `51358075305`), `51360036910`, `51369789639` (rilanci di `51369705866`, `51369745513`), `51380773811`; `51373797040` (rilancio di `51373771656`) non partita (copia non scaricata). Ramo `prova/a21` |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
 | 23/12 | E (sessione nuova, chiesta dal proprietario) | **Latitude 5285, tutto tranne la grafica:** Wi-Fi Intel 8265 e Bluetooth, adattatori Ethernet USB-C, audio ALC3253, touchscreen e touchpad I2C, tastiera staccabile, batteria e sensori ACPI, luminosità/tasti, sospensione, lettore SD, fotocamera, porte USB-C/Thunderbolt. Con più agenti in parallelo. Tiene `tools/ricerca-latitude/**` e i suoi `prova-latitude-*.yml`. **Non tocca** la grafica e `tools/simulatore-igpu/**` (D), i file Metal e AMD (A), patch e `ANATHEMA_REV` (B) | agenti E1-E8 **finiti**; risultati in § 3.8, tabella in § 4 (Dell), passi in § 5 punto 3. Prova E3 `51300216222` riuscita. Resta: i dati della live dal PC vero |
