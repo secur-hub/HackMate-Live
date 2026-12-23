@@ -625,6 +625,17 @@ int main(int argc, char **argv)
 	}
 	const char *self = argv[0];
 	p("inizio (pid %d); attendo 75 s che il sistema parta", getpid());
+	/* lo schermo non deve spegnersi per inattività durante la prova: nel simulatore il passaggio del framebuffer da
+	   acceso a spento (setPowerState 2 -> 1) non finisce e il kernel va in panic dopo 45 s */
+	if (carica_cf() && CFStringCreateWithCString) {
+		void *io = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+		int (*crea)(CFTypeRef, uint32_t, CFTypeRef, uint32_t *) =
+			(int (*)(CFTypeRef, uint32_t, CFTypeRef, uint32_t *))(io ? dlsym(io, "IOPMAssertionCreateWithName") : 0);
+		uint32_t id = 0;
+		int r = crea ? crea(CFStringCreateWithCString(0, "PreventUserIdleDisplaySleep", UTF8), 255,
+				    CFStringCreateWithCString(0, "HMLProvaVideo", UTF8), &id) : -1;
+		p("schermo sempre acceso durante la prova (IOPMAssertionCreateWithName): %d, asserzione %u", r, id);
+	}
 	sleep(75);
 	static char *const PASSI[][5] = {
 		{0, "ambiente", 0}, {0, "dlopen", 0}, {0, "elenco", 0},
@@ -645,6 +656,7 @@ int main(int argc, char **argv)
 			sleep(120);
 		}
 	}
-	p("fine");
+	p("fine (resto acceso, con lo schermo acceso, fino alla fine della prova)");
+	sleep(3600);
 	return 0;
 }
