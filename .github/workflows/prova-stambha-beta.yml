@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 10
     container: alpine:3.25
     steps:
-      - run: apk add --no-cache git gcc musl-dev gcompat libgcc curl python3 ncurses tar
+      - run: apk add --no-cache git gcc musl-dev gcompat libgcc curl python3 ncurses tar lsblk
       - uses: actions/checkout@v4
       - name: Beta vera scelta alla domanda, dentro Alpine
         run: |
