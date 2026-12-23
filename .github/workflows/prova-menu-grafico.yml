@@ -15,7 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          (sudo apt-get update -q && sudo apt-get install -yq qemu-system-x86 ovmf mtools imagemagick) >/dev/null
+          # lo specchio di Azure a volte resta appeso: dopo due minuti si riprova da quello di Ubuntu
+          programmi() { sudo timeout 120 sh -c 'apt-get update -q && apt-get install -yq qemu-system-x86 ovmf mtools imagemagick' >/dev/null; }
+          programmi || { sudo sed -i 's#http://azure.archive.ubuntu.com#http://archive.ubuntu.com#g' /etc/apt/apt-mirrors.txt /etc/apt/sources.list.d/*.sources || true
+            sudo dpkg --configure -a; programmi; }
           rustup target add x86_64-unknown-uefi; rustc --version
       - name: Compila
         working-directory: tools/menu-grafico
