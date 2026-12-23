@@ -17,6 +17,15 @@ on:
         type: choice
         options: [kdk, installer]
         default: kdk
+      gruppi:
+        description: "Gruppi da collegare: famiglie = un gruppo per famiglia con tutte le HWLibs (come A6); ridotti = un gruppo per chip con una sola HWLibs (amd-hwlibs.py); entrambi"
+        type: choice
+        options: [famiglie, ridotti, entrambi]
+        default: ridotti
+      entitlement:
+        description: "Correzione dell'entitlement negli acceleratori AMD (copyClientEntitlement -> OSBoolean::withBoolean, amd-entitlement.py)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -28,6 +37,8 @@ jobs:
     env:
       ANATHEMA_TAG_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
       FONTE: ${{ github.event.inputs.fonte }}
+      GRUPPI: ${{ github.event.inputs.gruppi || 'ridotti' }}
+      HML_AMD_ENTITLEMENT: ${{ github.event.inputs.entitlement == 'false' && '0' || '1' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -128,14 +139,26 @@ jobs:
             | tee /work/amd/rapporto-elenco.txt
           cat /work/amd/gruppi.txt
 
+      - name: HWLibs - quale per quale chip (personalità, nomi dei chip nei simboli e nelle stringhe)
+        run: |
+          python3 -I tools/ricerca-amd/amd-hwlibs.py "$EXT_AMD" /work/amd | tee /work/amd/rapporto-hwlibs.txt
+          echo "== gruppi ridotti"; cat /work/amd/gruppi-ridotti.txt
+
       - name: Collegamento con kcbuild, per gruppo
         run: |
           sh -c 'cd /work/anathema && git log -1 --format="kcbuild di Anathema %h %s"'
-          # prima la collezione di Anathema senza kext AMD (base: grandezza e simboli aperti di sempre), poi i gruppi
-          { echo base; cat /work/amd/gruppi.txt; } > /work/amd/gruppi-kc.txt
+          echo "correzione dell'entitlement negli acceleratori: $HML_AMD_ENTITLEMENT"
+          # prima la collezione di Anathema senza kext AMD (base: grandezza e simboli aperti di sempre), poi i gruppi:
+          # famiglie (tutte le HWLibs, come A6) e/o ridotti (una sola HWLibs per chip, gruppi-ridotti.txt)
+          { echo base
+            [ "$GRUPPI" = ridotti ] || cat /work/amd/gruppi.txt
+            [ "$GRUPPI" = famiglie ] || sed 's/^/ridotto-/' /work/amd/gruppi-ridotti.txt; } > /work/amd/gruppi-kc.txt
           while read -r g roots; do
             echo; echo "=================== gruppo $g"
             W=/work/kc/$g
+            # gruppo ridotto: tiene solo la sua HWLibs (l'ultima radice), le altre si tolgono dalla copia
+            HML_HWLIBS=; case $g in ridotto-*) HML_HWLIBS=$(echo "$roots" | awk '{print $NF}' | sed 's/^com\.apple\.kext\.//') ;; esac
+            export HML_HWLIBS
             rc=0; sh tools/ricerca-amd/kc-con-amd.sh /work/anathema "/work/kdk/k_$K27" "$EXT_AMD" "$W" $roots || rc=$?
             if [ $rc = 2 ] && grep -q "plist larger than the reserved" "$W/kcbuild.log"; then
               tail -3 "$W/kcbuild.log"
@@ -152,7 +175,7 @@ jobs:
         if: always()
         run: |
           mkdir -p /work/rapporto
-          cp /work/amd/rapporto-*.txt /work/amd/elenco.json /work/amd/gruppi.txt /work/rapporto/ 2>/dev/null || true
+          cp /work/amd/rapporto-*.txt /work/amd/elenco.json /work/amd/hwlibs.json /work/amd/gruppi.txt /work/amd/gruppi-ridotti.txt /work/rapporto/ 2>/dev/null || true
           for d in /work/kc/*/; do
             [ -d "$d" ] || continue
             g=$(basename "$d"); cp "$d/kcbuild.log" "/work/rapporto/kcbuild-$g.log" 2>/dev/null || true

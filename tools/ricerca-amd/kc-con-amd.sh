@@ -7,6 +7,8 @@
 #     KDK_27     KDK di macOS 27 estratto (System/Library/Kernels, System/Library/Extensions)
 #     EXT_AMD    cartella Extensions di Tahoe da cui copiare i kext AMD (KDK o installer)
 #     BUNDLE_ID  i kext AMD da mettere nella collezione (le loro librerie vengono da sole)
+# HML_HWLIBS="AMDRadeonX...HWLibs ...": tiene solo queste HWLibs (le altre si tolgono dalla copia);
+# HML_AMD_ENTITLEMENT=1: correzione dell'entitlement negli acceleratori (amd-entitlement.py).
 # Esce con 0 se il collegamento riesce e nessun simbolo dei kext AMD resta aperto, 1 se ne restano, 2 se kcbuild si
 # ferma. Usa kcbuild-tutti.py (kcbuild di Anathema con l'elenco UNRESOLVED intero; HML_PLIST_RISERVA, vedi lì).
 # Nella cartella resta solo il registro (kcbuild.log, la mappa .map); la collezione si cancella.
@@ -17,6 +19,17 @@ rm -rf "$W" && mkdir -p "$W/amd" "$W/ana"
 for d in "$T"/*.kext; do
 	case $(basename "$d") in AMD*|ATI*) cp -R "$d" "$W/amd/" ;; esac
 done
+# HML_HWLIBS: le sole HWLibs da tenere (nomi, per esempio AMDRadeonX6810HWLibs); le altre si tolgono dalla copia, così
+# nessuna può entrare nella collezione nemmeno per errore. Vuota: tutte.
+if [ -n "${HML_HWLIBS:-}" ]; then
+	for d in "$W"/amd/*/Contents/PlugIns/*HWLibs.kext; do
+		[ -d "$d" ] || continue
+		case " $HML_HWLIBS " in *" $(basename "$d" .kext) "*) ;; *) rm -rf "$d" ;; esac
+	done
+	echo "HWLibs tenute: $(cd "$W/amd" && ls -d */Contents/PlugIns/*HWLibs.kext 2>/dev/null | sed 's|.*/||; s|\.kext||' | tr '\n' ' ')"
+fi
+# HML_AMD_ENTITLEMENT=1: negli acceleratori copyClientEntitlement diventa OSBoolean::withBoolean (amd-entitlement.py)
+[ "${HML_AMD_ENTITLEMENT:-0}" = 1 ] && python3 -I "$(dirname "$0")/amd-entitlement.py" "$W/amd"
 G=$A/tools/m27/r273/pipeline/gen_kext_overrides.py
 python3 -I "$G" "$W/ext_ovr" "$K/Extensions" "$K/Extensions" \
 	IOGraphicsFamily AppleGPUWrangler AppleGraphicsDeviceControl IOAcceleratorFamily2 CoreAnalyticsFamily >/dev/null || exit 2
@@ -36,6 +49,24 @@ rc=$?
 n=0; [ -f "$W/xkc_raw.bin" ] && n=$(stat -c %s "$W/xkc_raw.bin")
 rm -rf "$W/xkc_raw.bin" "$W/amd" "$W/ext_ovr"
 echo "kcbuild: uscita $rc, collezione di $n byte"
+# il caricatore di Anathema beta1 mette la collezione a 0x2000000 (32 MB) di memoria fisica e l'area dei registri
+# (ANXLOG01) a 0x6000000; se la collezione arriva oltre, la spegne ("LOG AREA OFF"). Le caselle di xmark scrivono
+# comunque nella pagina 0x5fff000 (LOG_PA): si dice quale kext ci sta sopra.
+[ "$n" -gt 0 ] && python3 -I -c 'import sys
+n = int(sys.argv[1]); fine = 0x2000000 + n
+print("in memoria: collezione 0x2000000-%#x (%.1f MB), %s l area dei registri 0x6000000 (%s di %.1f MB)" % (
+    fine, n / 2**20, "SOTTO" if fine <= 0x6000000 else "OLTRE", "margine" if fine <= 0x6000000 else "sfora",
+    abs(0x6000000 - fine) / 2**20))
+if fine > 0x5fff000:
+    va = 0xffffff8000000000 + 0x5fff000
+    for r in open(sys.argv[2]):
+        f = r.split()
+        try:
+            a, l = int(f[1], 16), int(f[2], 16)
+        except (IndexError, ValueError):
+            continue
+        if a <= va < a + l:
+            print("   la pagina 0x5fff000 (contatori di xmark) cade dentro %s, a +%#x" % (f[0], va - a))' "$n" "$W/xkc_raw.bin.map"
 [ "$rc" = 0 ] || exit 2
 echo "kext AMD nella mappa: $(grep -c -E '^[^ ]*\.(AMD|ATI)' "$W/xkc_raw.bin.map" 2>/dev/null)"
 python3 -I -c 'import re, sys
