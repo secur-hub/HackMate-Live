@@ -9,7 +9,8 @@ Anathema sul KDK 26C60.
 **Esito in una riga: «da provare sul PC» (strada: itlwm 2.3.0 nella collezione con la rete di Anathema, `M27_NET=1`).**
 itlwm si collega senza simboli mancanti e con le vtable uguali a quelle di macOS 27; AirportItlwm invece no (non
 supportabile in macOS 27). Run: `51275144282` (collegamento + avvio), `51276226436` e `51277423931` (collegamento,
-confronto delle vtable corretto). L'avvio in QEMU è in § 4.
+confronto delle vtable corretto); l'avvio in QEMU con itlwm (job avvio della `51275144282`) è riuscito: nessun panic,
+rete e schermo come senza itlwm (§ 4).
 
 ## 1. Cosa esiste
 
@@ -74,7 +75,10 @@ prima di AnathemaEM e AnathemaWiFi (punteggio 1000): per la I219 rinuncia e la l
 **la prenderebbe lui** (itlwm conosce anche la 9000), quindi itlwm e `M27_WIFI` non vanno messi insieme sullo stesso PC.
 Sul Latitude non c'è Ethernet né una 9000, quindi nessun conflitto.
 
-**Lilu:** non serve (itlwm non lo usa). **ACPI:** non serve; nessuna tabella del PC da cambiare.
+**Lilu:** non serve (itlwm non lo usa): bene, perché E6 ha visto che Lilu sotto Anathema blocca l'avvio. **ACPI:** non
+serve; nessuna tabella del PC da cambiare. **`M27_NET=1` è obbligatorio:** senza, nella collezione non c'è
+`IONetworkingFamily` (lo conferma E3) e itlwm non si collega. Non c'è nemmeno la scappatoia DriverKit: i dext non
+partono sotto Anathema (E3).
 
 ## 3. Requisiti a tempo di esecuzione (letti dal codice di itlwm)
 
@@ -96,7 +100,18 @@ prova dice solo che itlwm **non rompe l'avvio né la rete**: macOS 27 (copia `50
 deve lasciarla ad AnathemaEM), schermo misurato in numeri, traffico contato. Script `chiavetta-itlwm.sh` (copia
 adattata di `chiavetta-amd.sh`), workflow `prova-latitude-e1.yml`, `prova=avvio`.
 
-ESITO_AVVIO
+**Risultato (run `51275144282`, job avvio, 20 minuti, macchina GitHub con EPYC simulato): riuscita.**
+
+| Cosa | Esito |
+| --- | --- |
+| Collezione (chiavetta vera del passo 70 con `M27_NET=1`) | 27,2 MB, fine 0x3B32040 (area dei registri accesa); `IONetworkingFamily`, `com.zxystd.itlwm` (15,1 MB), `net.summyt.anathema.em`; simboli aperti: solo i 3 soliti di AppleMobileFileIntegrity |
+| itlwm caricato | sì: nella seriale `itlwm: iwm_match devId=0x29C0`, `0x2918`, `0x10D3`, `0x2922`, `0x2930` (ponte, LPC, e1000e, SATA, SMBus di QEMU) e `itlwm: free`: `probe()` gira su ogni periferica Intel, le scarta tutte e si libera, come deve |
+| Rete | la e1000e la prende AnathemaEM («82574L … MSI», «link up, 1000 Mbit/s»), `en0`; traffico: 2650 pacchetti, DHCP 2/2, 78 DNS, 50 connessioni TCP (47 sulla 443) |
+| Schermo | 100% dal 4° minuto, cambiato 19 volte (come le prove di controllo di A7) |
+| Errori | nessun panic, nessun kext rifiutato; si chiude solo `mds` (problema noto della copia) |
+
+Cioè: **itlwm nella collezione non rompe né l'avvio né la rete di Anathema.** Non dice nulla sulla scheda vera (in QEMU
+non c'è), ma toglie il rischio maggiore per la prova sul PC.
 
 ## 5. Interfaccia utente: HeliPort e chiavette USB
 
