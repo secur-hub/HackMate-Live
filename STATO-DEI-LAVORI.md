@@ -458,6 +458,14 @@ livello di `initWithAcceleratorPort:`; `instrumentObjcMessageSends`. Il rapporto
   scarica e si avvia in Alpine), `51383792915` (`build-iso`, 564 test, ISO costruita). Non provata: una chiavetta fatta con la beta.
 - **Unita `guida/memoria-32mb`** (sessione D): portatili con 32 MB riservati alla grafica, macOS 27. `build-iso` sull'unione, con la beta di
   Stambha: `51387381636`, 569 test (16 saltati), ISO costruita, non ancora avviata su un PC. Con il driver vero di Apple dalla live: mai.
+- **Correzioni automatiche della chiavetta** (sessione C, 23/12, chieste dal proprietario): `hmlcorrezioni.py`, chiamato dalla
+  schermata finale dopo HackMate. Per tutti: `itlwm` vero al posto di AirportItlwm Big Sur (HackMate cerca `itlwm_` e trova
+  prima `AirportItlwm_`), componenti interni di VoodooPS2Controller e VoodooI2C, menu di testo, rete aperta in itlwm.
+  - `SCHEDE`: computer riconosciuti. Latitude 5285: mappa USB, `revpatch=sbvmm`, attesa del menu 0. **La grafica del gemello c'è
+    ma è spenta (`provata: False`)**: si accende quando macOS sarà partito così sul Dell vero.
+  - Copia di riserva e «Togli le correzioni»; `hml.nofix` le spegne. itlwm 2.3.0 è nella ISO (`scripts/scorta-itlwm.py`).
+  - Prove: `prova-correzioni` 51407128834 (EFI vera di HackMate, ocvalidate da 4 errori a nessuno; la 51406880230 ne lasciava
+    1), `build-iso` 51407332360 (586 test, 17 saltati, ISO costruita). **Mai provate con macOS su un PC vero.**
 - **Menu di avvio grafico** (sessione C, 23/12, chiesto dal proprietario): `tools/menu-grafico/`, programma UEFI a sé con l'aspetto di
   OpenCanopy, preso dal codice pubblico di UnixWrap NextGen (GPL-2.0-or-later, vedi `LICENZE.md` lì). NON è nella ISO e non sostituisce il
   menu di OpenCore. Provato solo in QEMU, `51387290793` (`prova-menu-grafico`): con e senza tema, avvio da un secondo disco, 10 controlli
@@ -535,7 +543,6 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
 | 22/12 21:50 | C | Release: modalità assistita (§ 3.7). Tocca `guide.py`, `hmlassist*.py`, `hmlschermo.py`, `hml-session`, `hml-run-*`, `build.sh`, `build-iso.yml`, `tools/assistenza/` | `prossima-versione`; `build-iso` 51171466528 (test e ISO riusciti, senza indirizzo del portalino); 51175963857 con l'indirizzo (538 test, 16 saltati, ISO riuscita; si chiama ancora 1.10); 51196174295 con il controllo completo: 4 test falliti perché la CI non è root, niente ISO; 51197841470 corretta (558 test, 16 saltati, ISO riuscita, si chiama ancora 1.10): è quella da provare, mai avviata |
 | 23/12 10:30 | C | Menu di OpenCore sul Latitude 5285: dopo il menu grafico (bloccato, passato a quello di testo) la scelta del recovery torna a un menu senza la chiavetta. Prove in `tools/prova-menu-opencore/ritorno.py` | ramo `prova/ritorno-al-menu`, run `51294755378` e `51295515113` (`prova-ritorno-menu`, dmg finto): **causa trovata**, la chiavetta non c'è più prima della scelta (una sola presa USB-A usata a turno con la tastiera). Con un hub lento la chiavetta va a 1 MB/s. Nella guida va detto: chiavetta e tastiera collegate insieme, niente hub lenti |
-| 23/12 18:30 | C | Correzioni automatiche della chiavetta dopo HackMate (chieste dal proprietario): la live riconosce il PC e corregge ciò che è già noto (`itlwm`, tastiera, touch, menu di testo) più una scheda per il Latitude 5285 (porte USB; grafica solo dopo la prova vera). Nuovo `hmlcorrezioni.py`; tocca `guide.py` (schermata finale), `02-install-hackmate.sh` | `prossima-versione`; `prova-correzioni` 51406880230 (difetti veri di HackMate riprodotti e corretti, 1 errore di ocvalidate), 51407128834 riuscita («No issues found»); `build-iso` 51407332360 |
 
 **Proposta di lavoro su Metal per B (22/12), separata da quella di A:**
 - A tiene `HMLMetalAdattatore/` e le prove nel simulatore (`prova-igpu-macos.yml`, opzione `metal`).
