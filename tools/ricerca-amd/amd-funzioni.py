@@ -3,12 +3,17 @@
   amd-funzioni.py EXT_AMD KEXT FILTRO [FILTRO...]
 
 Per ogni funzione definita nel kext KEXT il cui simbolo contiene uno dei FILTRI (per esempio AmdGpuWrangler), oppure,
-con FILTRO «usa:NOME», che usa la stringa NOME, o con «chiama:NOME», che chiama una funzione il cui nome contiene NOME:
+con FILTRO «usa:NOME», che usa la stringa NOME, con «chiama:NOME», che chiama una funzione il cui nome contiene NOME, o
+con «testo:PAROLA», che usa un messaggio (stringa anche con spazi) che contiene PAROLA:
   - il nome (leggibile con llvm-cxxfilt, se c'è) e il numero di istruzioni;
   - le funzioni chiamate, per nome, nell'ordine;
   - le chiamate virtuali (call [registro+N]): solo gli spostamenti N nella vtable;
   - le stringhe usate che sembrano nomi di proprietà (lettere, cifre, «_,.-», niente spazi, al massimo 48 caratteri);
-  - i numeri confrontati (cmp/test con un valore).
+  - i numeri confrontati (cmp/test con un valore);
+  - i messaggi usati (stringhe con spazi, tagliate a 100 caratteri: sono quelli che il driver scrive nel registro);
+  - per le chiamate a funzioni di lettura/scrittura/attesa (nome con Read, Write, Reg, Poll, Wait, Smn, Psp, Msg, Send):
+    i valori immediati passati come argomenti 2, 3 e 4, cioè di solito i numeri dei registri.
+Con FILTRO «nomi:PAROLA» stampa solo i nomi delle funzioni che contengono PAROLA (al massimo 400), senza descriverle.
 Nessun codice disassemblato nel rapporto: solo nomi di simboli, nomi di proprietà e numeri.
 Serve capstone (pip install capstone).
 """
@@ -55,9 +60,43 @@ def main(ext, kext, filtri):
             continue
         for m in re.finditer(rb"(?<![\x20-\x7e])([A-Za-z@][A-Za-z0-9_,.@-]{2,47})\0", d[foff:foff + size]):
             stringhe[addr + m.start(1)] = m.group(1).decode()
-    dopo = [f for f in filtri if f.startswith(("usa:", "chiama:"))]
+    testi = {}                                          # messaggi: stringhe stampabili anche con spazi
+    for seg, sect, addr, size, foff, flags in sez:
+        if flags & 0xff == 1 or flags & 0x80000400 or seg.endswith("BSS"):
+            continue
+        for m in re.finditer(rb"(?<![\x20-\x7e])([\x20-\x7e]{4,})\0", d[foff:foff + size]):
+            if b" " in m.group(1):
+                testi[addr + m.start(1)] = m.group(1).decode()[:100]
+    solo_nomi = [f[5:] for f in filtri if f.startswith("nomi:")]
+    if solo_nomi:
+        tutti = leggibili([n for _, n in simboli])
+        for parola in solo_nomi:
+            v = [tutti.get(n, n) for _, n in simboli if parola in n or parola in tutti.get(n, n)]
+            print("== %s: %d funzioni con «%s» nel nome" % (kext, len(v), parola))
+            for n in v[:400]:
+                print("   " + n)
+        filtri = [f for f in filtri if not f.startswith("nomi:")]
+        if not filtri:
+            return
+    dopo = [f for f in filtri if f.startswith(("usa:", "chiama:", "testo:"))]
     filtri = [f for f in filtri if f not in dopo]
     scelte = [(a, n) for a, n in simboli if dopo or any(f in n for f in filtri)]
+    if dopo and all(f.startswith(("usa:", "testo:")) for f in dopo):
+        # scelta veloce: solo le funzioni con un «lea reg, [rip+N]» che punta a una delle stringhe cercate
+        cercate = {a for a, t in stringhe.items() if any(f.startswith("usa:") and f[4:] == t for f in dopo)}
+        cercate |= {a for a, t in testi.items() if any(f.startswith("testo:") and f[6:] in t for f in dopo)}
+        trovate = set()
+        for seg, sect, addr, size, foff, flags in sez:
+            if not flags & 0x80000400:
+                continue
+            blocco = d[foff:foff + size]
+            for m in re.finditer(rb"[\x48\x4c]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]", blocco):
+                if m.start() + 7 > len(blocco):
+                    continue
+                t = addr + m.start() + 7 + int.from_bytes(blocco[m.start() + 3:m.start() + 7], "little", signed=True)
+                if t in cercate:
+                    trovate.add(lp.funzione(simboli, addr + m.start())[0])
+        scelte = [(a, n) for a, n in scelte if a in trovate or any(f in n for f in filtri)]
     nomi = leggibili(sorted(set(esterni.values())) + [n for _, n in simboli])
     print("== %s: %d funzioni con %s" % (kext, len(scelte), " o ".join(filtri)))
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
@@ -72,17 +111,17 @@ def main(ext, kext, filtri):
         fine = simboli[idx + 1][0] if idx + 1 < len(simboli) else addr + size
         fine = min(fine, addr + size, a + 0x4000)
         ins = list(md.disasm(d[foff + a - addr:foff + fine - addr], a))
-        chiamate, virtuali, props, numeri = [], [], [], []
-        imm = {}                                        # ultimo valore immediato messo in esi/edx (argomenti 2 e 3)
+        chiamate, virtuali, props, numeri, msg = [], [], [], [], []
+        imm = {}                                        # ultimo valore immediato in esi/edx/ecx (argomenti 2, 3 e 4)
+        ARG = {X.X86_REG_ESI: 1, X.X86_REG_RSI: 1, X.X86_REG_EDX: 2, X.X86_REG_RDX: 2, X.X86_REG_ECX: 3, X.X86_REG_RCX: 3}
         for i in ins:
             if i.id == X.X86_INS_MOV and len(i.operands) == 2 and i.operands[1].type == X.X86_OP_IMM and \
-                    i.operands[0].type == X.X86_OP_REG and i.operands[0].reg in (X.X86_REG_ESI, X.X86_REG_RSI,
-                                                                                 X.X86_REG_EDX, X.X86_REG_RDX):
-                imm[i.operands[0].reg in (X.X86_REG_EDX, X.X86_REG_RDX)] = i.operands[1].imm & 0xffffffff
+                    i.operands[0].type == X.X86_OP_REG and i.operands[0].reg in ARG:
+                imm[ARG[i.operands[0].reg]] = i.operands[1].imm & 0xffffffff
             if i.id == X.X86_INS_XOR and len(i.operands) == 2 and i.operands[0].type == X.X86_OP_REG and \
                     i.operands[1].type == X.X86_OP_REG and i.operands[0].reg == i.operands[1].reg and \
-                    i.operands[0].reg in (X.X86_REG_ESI, X.X86_REG_EDX):
-                imm[i.operands[0].reg == X.X86_REG_EDX] = 0
+                    i.operands[0].reg in ARG:
+                imm[ARG[i.operands[0].reg]] = 0
             if i.id == X.X86_INS_CALL:
                 c = esterni.get(i.address + 1)
                 if c is None and i.operands and i.operands[0].type == X.X86_OP_IMM:
@@ -91,8 +130,8 @@ def main(ext, kext, filtri):
                     virtuali.append("%#x" % (i.operands[0].mem.disp & 0xffffffff))
                 elif c:
                     nome = nomi.get(c, c)
-                    if "ConfigRead" in nome or "ConfigWrite" in nome or "Register" in nome:
-                        nome += "[%s]" % ",".join("%#x" % imm[k] if k in imm else "?" for k in (False, True))
+                    if re.search(r"(?i)read|write|reg|poll|wait|smn|psp|msg|send", nome) and imm:
+                        nome += "[%s]" % ",".join("%#x" % imm[k] if k in imm else "?" for k in (1, 2, 3))
                     chiamate.append(nome)
                 imm = {}
             for op in i.operands:
@@ -100,11 +139,14 @@ def main(ext, kext, filtri):
                     t = i.address + i.size + op.mem.disp
                     if t in stringhe:
                         props.append(stringhe[t])
+                    elif t in testi:
+                        msg.append(testi[t])
             if i.id in (X.X86_INS_CMP, X.X86_INS_TEST) and any(o.type == X.X86_OP_IMM for o in i.operands):
                 v = [o.imm for o in i.operands if o.type == X.X86_OP_IMM][0] & 0xffffffff
                 numeri.append("%#x" % v)
         if dopo and not any(f in n for f in filtri) and not any(
                 (f.startswith("usa:") and f[4:] in props) or (f.startswith("chiama:") and any(f[7:] in c for c in chiamate))
+                or (f.startswith("testo:") and any(f[6:] in t for t in msg))
                 for f in dopo):
             continue
         print("-- %s (%d istruzioni)" % (nomi.get(n, n), len(ins)))
@@ -113,6 +155,8 @@ def main(ext, kext, filtri):
             print("   chiamate virtuali (spostamento nella vtable): %s" % " ".join(dict.fromkeys(virtuali)))
         if props:
             print("   nomi di proprietà usati: %s" % ", ".join(dict.fromkeys(props)))
+        if msg:
+            print("   messaggi: %s" % " | ".join(dict.fromkeys(msg)))
         if numeri:
             print("   numeri confrontati: %s" % " ".join(list(dict.fromkeys(numeri))[:40]))
 
