@@ -1407,6 +1407,11 @@ Intel non vanno installati finché non è pronta la correzione dei 32 MB di D); 
      di AnathemaI2CHID ai controller I2C in modo ACPI.
 4. **Passaggio a beta1: fatto il 22/12** (§ 3.5). Resta: mettere la copia nuova in Drive/Oracle prima di pubblicare
    la prossima versione della live.
+   **Decisione del proprietario (23/12):** la prossima release (v1.11 da `prossima-versione`, con modalità assistita,
+   `kext-extra`, driver Intel nella guida, beta1) si decide **quando hanno finito tutti gli agenti di tutte le sessioni**,
+   per avere il quadro completo. Fino ad allora nessuna unione di `main` in `prossima-versione` per la release. Da
+   sistemare prima: `build-iso.yml` parte anche per i commit di `tools/ricerca-igpu/**` e simili (6 ISO su `main` la mattina
+   del 23/12): aggiungere quelle cartelle a `paths-ignore`.
 5. **Versione 1.10:** unita in `main` il 21/12. La release `v1.10` è pubblicata. Le prossime
    modifiche alla live che lui chiede «per la prossima» vanno di nuovo su `prossima-versione`, ripartendo da `main`.
 6. **AMD:** collegamento statico **fatto** (§ 3.3b, A6, 23/12): tutti i kext grafici AMD di Tahoe si collegano nella
