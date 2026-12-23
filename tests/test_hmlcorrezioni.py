@@ -103,7 +103,7 @@ class Base(unittest.TestCase):
                                voce("VoodooI2CHID"), voce("USBToolBox"), utb]},
             "Misc": {"Boot": {"PickerMode": "External", "Timeout": 5}},
             "NVRAM": {"Add": {C.BOOT_GUID: {"boot-args": "-v keepsyms=1"}}},
-            "UEFI": {"Drivers": [{"Path": "OpenRuntime.efi", "Enabled": True}]},
+            "UEFI": {"Drivers": [{"Path": "OpenRuntime.efi", "Enabled": True}, {"Path": "OpenCanopy.efi", "Enabled": True}]},
         }
         self.scrivi()
 
@@ -165,6 +165,7 @@ class Correzioni(Base):
         self.assertEqual(cfg["Misc"]["Boot"], {"PickerMode": "Builtin", "Timeout": 0})
         self.assertEqual(cfg["NVRAM"]["Add"][C.BOOT_GUID]["boot-args"], "-v keepsyms=1 revpatch=sbvmm")
         self.assertIs(cfg["UEFI"]["Drivers"][0]["HideVerbose"], False)
+        self.assertEqual([d["Enabled"] for d in cfg["UEFI"]["Drivers"]], [True, False])
         porte = C._info(self.oc / "Kexts/UTBMap.kext")["IOKitPersonalities"]["XHC"]["IOProviderMergeProperties"]["ports"]
         self.assertEqual(len(porte), 12)
         self.assertEqual(porte["SS03"], {"port": b"\x0f\0\0\0", "UsbConnector": 3})

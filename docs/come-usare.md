@@ -610,6 +610,7 @@ con F10.
 | `hml.lang=en` / `it` | lingua della guida: salta la domanda iniziale |
 | `hml.fontpx=24` | altezza dei caratteri, in pixel, nel terminale grafico |
 | `hml.toram=yes` / `no` | forza o impedisce la copia del sistema in memoria |
+| `hml.nofix` | non fare le correzioni automatiche della chiavetta dopo HackMate |
 | `hml.noupdate` | non aggiornare HackMate all'avvio: usa la versione inclusa |
 | `hml.stambha=0.6.5` | strada per macOS 27: usa questa versione di Stambha invece dell'ultima; `beta` prende l'ultima beta |
 | `hml.wait=90` | secondi di attesa massima della chiavetta di avvio (predefinito 45) |

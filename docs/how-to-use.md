@@ -610,6 +610,7 @@ boot with F10.
 | `hml.lang=en` / `it` | language of the guide: skips the initial question |
 | `hml.fontpx=24` | character height, in pixels, in the graphical terminal |
 | `hml.toram=yes` / `no` | force or prevent copying the system to memory |
+| `hml.nofix` | do not make the automatic fixes on the stick after HackMate |
 | `hml.noupdate` | do not update HackMate at startup: use the bundled version |
 | `hml.stambha=0.6.5` | macOS 27 route: use this Stambha version instead of the latest; `beta` takes the latest beta |
 | `hml.wait=90` | maximum seconds to wait for the boot stick (default 45) |

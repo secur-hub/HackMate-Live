@@ -279,11 +279,14 @@ def prepara(oc: Path, cfg: dict, pc: dict, macos: tuple, rete: str, work: Path) 
     boot = (cfg.get("Misc") or {}).get("Boot")
     if isinstance(boot, dict) and boot.get("PickerMode") == "External":
         boot["PickerMode"] = "Builtin"
+        for d in (cfg.get("UEFI") or {}).get("Drivers") or []:
+            if isinstance(d, dict) and d.get("Path") == "OpenCanopy.efi":
+                d["Enabled"] = False                         # il programma del menu grafico: qui non serve più
         fatte.append("menu")
 
     scheda = scheda_di(pc)
     if scheda:
-        if fatte and "menu" in fatte and "attesa_menu" in scheda:
+        if "menu" in fatte and "attesa_menu" in scheda:
             boot["Timeout"] = scheda["attesa_menu"]
         if macos and macos[0] >= scheda.get("revpatch_da", 999) and _argomenti(cfg, ("revpatch=sbvmm",)):
             fatte.append("modello")
