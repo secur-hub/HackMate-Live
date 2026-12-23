@@ -64,9 +64,9 @@ on:
         options: ["no", schermo, gt, tutto]
         default: "no"
       metal:
-        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65"
+        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto"
         type: choice
-        options: ["no", si, "si-con-fix39", diagnosi]
+        options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale"]
         default: "no"
       processore:
         description: "Macchina di GitHub: amd (macOS con un EPYC, come finora), intel (macchina Intel, macOS con un Haswell simulato, stepping 3: parte, 23/12), intel-host (macchina Intel, processore così com'è: -cpu host, macOS si ferma subito dopo il bootloader), qualsiasi (prende quella che arriva)"
@@ -211,6 +211,9 @@ jobs:
         if: env.METAL != 'no'
         run: |
           command -v ld64.lld >/dev/null || command -v lld >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lld; }
+          # diagnosi-plugin-originale: come diagnosi, ma il plugin del compilatore resta x86_64h come in Tahoe (per i
+          # processori Intel); dopo questo passo vale come diagnosi
+          if [ "$METAL" = diagnosi-plugin-originale ]; then export HML_PLUGIN_ORIGINALE=1; echo "METAL=diagnosi" >> "$GITHUB_ENV"; fi
           LICENZE_APPLE=AGREE W=/work bash tools/ricerca-igpu/metal-pezzi.sh
           df -h /work | tail -1
 
