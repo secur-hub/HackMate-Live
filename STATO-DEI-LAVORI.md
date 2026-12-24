@@ -1813,6 +1813,106 @@ collezione, AnathemaAMFI) sul sistema 0.1.0, senza lista.
 **Prove lanciate:** `prova-igpu-macos` sul ramo `prova/a28`, nuovo input `anathema_chiavetta` (solo per la chiavetta), cfl, AMD,
 30 min, copia `51178794578`, chiavetta con `d7a1104`: `51555422002` (`metal=si-iop`) e `51555434589` (`metal=no`). In corso.
 
+#### F: adeguamenti per l'Anathema nuovo (24/12, sessione F, agenti F1-F5; nessuna copia completa ancora)
+
+**In breve.** Passare alla **0.1.2** (`a8b20fb`) è facile: per la nostra strada non cambia niente, le patch 03 e 04 si
+applicano, e basta una copia completa nuova. Passare al **`main` `d7a1104`** cambia molto. C'è la lista di fiducia
+(trust cache), caricatore e collezione vanno in coppia, e WindowServer diventa un programma «di piattaforma». Gli
+adeguamenti sono pronti sui rami e si accendono solo con la versione nuova: con la 0.1.0 non cambia niente. **Manca la
+copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove vere si possono fare solo su quella.
+
+- **F1, patch e strumenti** (ramo `anathema/main-d7a1104` `35c0c13`, da `prossima-versione`; `prova/f1` `51741b7`):
+  - macOS, KDK e Rust non cambiano (26C62, KDK 26C60, 1.99.1).
+  - **`a8b20fb`:** `patches/a8b20fb/` con la 03 e la 04 senza modifiche, e `m27src-a8b20fb.Cargo.lock` (uguale a quello della
+    8083935).
+  - **`d7a1104`:**
+    - la 04 non serve più, perché il passo 05 ora estrae la cryptex App (`763a7b71`);
+    - la 03 è rifatta con `DELETE_SRC_ROOT=1`, perché il passo 81 ora fa la lista leggendo `root27` (`db9d87fa`): `root27`
+      va tenuto fino all'81 e poi cancellato, altrimenti lo spazio della macchina di GitHub non basta;
+    - il `Cargo.lock` ufficiale è stato corretto dagli autori (`84d1791c`): il nostro è uguale.
+  - **`costruisci-in-alpine.sh`:**
+    - costruisce il caricatore con `tools/build-loader.sh`, quando c'è;
+    - tiene `root27` fino all'81 solo se serve;
+    - con `importa` rimette `trustcache.bin`, e `anathema-prova.yml` lo mette nella copia «risultato».
+  - **`anathema-identita.patch`** (su `prova/f1`, perché `prossima-versione` non ha quel file) ora si applica a tutte le
+    versioni, da `9a5310c` a `d7a1104`.
+  - **Strumenti compilati** con le patch applicate: `51555874752` (`d7a1104`) e `51555891881` (`a8b20fb`), **tutte e due
+    riuscite**.
+- **F2, chiavetta e caricatore** (ramo `prova/f2` `dfe6d7a`):
+  - fino alla 0.1.2 il passo 70 è identico;
+  - nel `main` il passo 70 si ferma senza `trustcache.bin` del volume giusto, oppure se nella collezione AnathemaAMFI non
+    prende il controllo (`40633931`); `M27_AMFI_POLICY=0` è rifiutato (noi non lo usiamo);
+  - il caricatore controlla la lista prima del kernel (`f6249666`);
+  - **caricatore e collezione vanno in coppia:** il caricatore nuovo non avvia le collezioni della 0.1.0 e della 0.1.2;
+  - `chiavetta-intel.sh` riprende la lista dalla copia (`trustcache.bin`, oppure la collezione della sua chiavetta, letta con
+    il nuovo `lista-fiducia.py`, provato byte per byte contro `anathema-media` vero); con una copia senza lista mette
+    `anx_no_trust_list=1`;
+  - di base entrano anche AnathemaPS2, I2CHID e AMDGPIO (`M27_INPUT`), AppleKeyStore e, con la rete, AnathemaRGE;
+  - test: `tests/test_lista_fiducia.py`; suite intera 590 OK.
+- **F3, collezioni con i driver Intel** (ramo `prova/f3` `f424197`, da `guida/metal-intel`):
+  - **non toccano il nostro passo 70**, che rispetta comunque la loro regola: aggiunge i kext Intel e HMLGraficaIntel e non
+    toglie nessuno dei 73 kext della copia:
+    - `61b2b397` (kext mancanti);
+    - `--installed-xkc` (`6f737459`, `9c4f920b`);
+  - **attenzione:** una collezione ufficiale rifatta su un sistema installato con la nostra chiavetta verrebbe rifiutata,
+    perché le mancano i kext Intel;
+  - la lista (`084301ec`) contiene solo programmi Mach-O: niente kext, e i nostri pezzi restano fuori, come Anathema fa con i
+    suoi;
+  - `chiavetta-intel.sh` prende la lista, la controlla sul `target_uuid` e, dopo il passo 70, controlla la regola dei kext e
+    che la lista sia arrivata intera;
+  - nuovo `collezione-anathema.py`, e nuovo job `collezione` in `prova-igpu-macos` (input `solo_collezione`, `versione_kc`);
+  - **prove di sola collezione, tutte riuscite:**
+    - `51556300635` (0.1.0);
+    - `51556277109` (`d7a1104` senza lista);
+    - `51556289036` (`d7a1104` con lista finta, ritrovata intera).
+- **F4, diritti AMFI** (ramo `prova/f4` `0d68b57`):
+  - `b473d35b` rifiuta solo programmi fuori lista che dichiarano un diritto riservato ad Apple (`com.apple.private.*` tranne
+    `signing-identifier`, `rootless`, `system-task-ports`, `task_for_pid-allow`, `keystore`): conta solo il CDHash;
+  - **nessuno dei nostri pezzi verrebbe ucciso:**
+    - quelli compilati con lld non hanno diritti;
+    - `m27aot --sign` senza `--entitlements` li cancella (verificato);
+    - i pacchetti Intel di Tahoe con la firma di Apple non ne hanno;
+  - controllato con il codice vero di AnathemaAMFI (`diritti-amfi.py --giudice`): run `51556956618`, `51557610405`,
+    `51558228802`, tutte riuscite;
+  - mettere CDHash nostri nella lista si può (`--scrivi-lista`, poi `trust-cache-embed`), ma li renderebbe di piattaforma:
+    oggi non serve;
+  - **guasto vero:** con la lista WindowServer è di piattaforma e AnathemaAMFI gli toglie le variabili `DYLD_`, quindi
+    `--inserisci` non porta più `HMLMetalAdattatore` (l'aveva previsto anche A28);
+  - **rimedio pulito pronto, spento:** con `HML_ADATTATORE_NEL_DRIVER=1` in `metal-pezzi.sh` il driver Metal rifirmato chiede
+    lui l'adattatore, con un `LC_LOAD_WEAK_DYLIB` messo da `aggiungi-dylib.py --libera-sezioni`;
+  - è provato sul driver vero e rifirmato con m27aot, **non ancora su macOS**;
+  - `anx_ent_refuse=0`, `anx_dyld_flags=255` e `anx_tc_platform=0` vanno usati solo per la diagnosi.
+- **F5, `metal-iop.py` e `--gpu`** (ramo `prova/f5` `a069066`, da `prova/schermo-metal`):
+  - `--gpu` (`c87e5d82`) toglie fix40 dalla cache e fix39 dalle preferenze, e mette il byte del fornitore di CoreDisplay
+    (128084084, da 1 a 2), che serve al loro AnathemaFB;
+  - la cache rifirmata ad hoc va bene con l'AMFI nuovo, perché non è nella lista;
+  - **per Intel fix39 va tolta** (`UseIOPresentment` guarda `useIOP*`): lo facciamo già con `--togli-fix39` in tutte le prove
+    `si*`/`live`; il byte del fornitore non serve;
+  - `metal-iop.py` ha `--fornitore`, `--fix39` e `--come-gpu`, spente di base, e riconosce una copia fatta con `--gpu`; senza
+    opzioni fa quello che faceva prima;
+  - run **`51556115672` riuscita** (cfl, copia 0.1.0, `si-iop` più `hml_gpu=1`, 15 min): `CompositorMetal`, circa 4.800 command
+    buffer senza errori, nessun panic;
+  - la pipeline a script che usiamo **non ha `--gpu` nemmeno in `d7a1104`**: si tiene `metal-iop.py` dopo la scrittura, oppure
+    una patch nostra con `HML_GPU=1`;
+  - `anathema-core build --gpu` vuole gli assets del loro Metal sopra Vulkan e va provato prima.
+
+**Doppioni da sistemare quando si unisce** (tre rami hanno corretto la stessa cosa):
+- la lista in `chiavetta-intel.sh` è corretta in F2, in F3 e in A28 (`5b7d0c8`, `571f8ee`): conviene partire da `prova/f3`
+  (ha anche la regola dei kext e i test) e prendere da F2 `lista-fiducia.py` e il controllo della coppia caricatore/versione;
+- `root27` fino al passo 81 in `costruisci-in-alpine.sh` è fatto sia in F1 sia in F2: tenere quello di F1, che è con
+  `DELETE_SRC_ROOT`.
+
+**Per spostare `ANATHEMA_REV`:**
+1. **Solo 0.1.2:** una copia completa dal ramo `anathema/main-d7a1104` con `versione=a8b20fb...`, poi le solite prove nel
+   simulatore.
+2. **`main` `d7a1104`:**
+   1. unire F1, F3 e F2 come detto sopra;
+   2. una copia completa con `d7a1104` (5 ore, da decidere con il proprietario), guardando lo spazio al passo 81;
+   3. sulla copia, `prova-igpu-macos` con `prova/f3`: deve uscire la lista intera e non «does not take over»;
+   4. Metal con `HML_ADATTATORE_NEL_DRIVER=1` senza `--inserisci`;
+   5. i risultati di A28 (`51555422002`, `51555434589`).
+3. Poi il sì del proprietario e il parere di B, e il cambio tutto insieme come in § 3.5.
+
 ### 3.6 Versione 1.10 (ex ramo `prossima-versione`, unito in `main` il 21/12)
 
 1. **Chiavetta senza etichetta** (commit `74eb082`), in `config/initramfs-init`:
@@ -2212,12 +2312,12 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 09:30 | A26 (agente di A) | **4K a 60 Hz, seguito di A23** (chiesto dal proprietario): `HMLGraficaIntel` che alza il CDCLK prima del driver di Apple (60 Hz anche con il firmware a 450 MHz), 4K con 32 MB di memoria riservata sul KBL portatile, lettura del CDCLK sul PC vero. Ramo `prova/a26` (da `prova/a23`) | in lavorazione |
 | 24/12 09:30 | A27 (agente di A) | **Monitor esterno senza Metal, seguito di A24** (chiesto dal proprietario): perché con `metal=no` la seconda uscita resta senza piano e il collegamento a caldo spegne il pannello; collegamento a caldo con Metal; lettura della VBT e delle uscite sul PC vero (solo in locale, non pubblicata). Ramo `prova/a27` (da `prova/a24`) | in lavorazione |
 | 24/12 10:20 | A28 (agente di A) | **Prova dell'Anathema nuovo** (chiesta dal proprietario, § 3.5c): la nostra strada Intel (`chiavetta-intel.sh`, `kc-con-intel.sh`, Metal `si-iop`) con il `main` di Anathema `d7a1104` sul NUC8 simulato; che cosa si rompe (collezione, lista di fiducia, AMFI). Ramo `prova/a28`; `ANATHEMA_REV` su `main` e `prossima-versione` non si tocca | in lavorazione |
-| 24/12 10:20 | F (sessione nuova, chiesta dal proprietario) | **Anathema nuovo, adeguamenti del motore** con più agenti: `patches/` sul `main` `d7a1104` e sulla 0.1.2, `70-stick-portable.sh`, lista di fiducia e `--installed-xkc` nelle nostre collezioni, diritti AMFI dei nostri pezzi ad hoc, `metal-iop.py` allineato a `--gpu`. Rami `anathema/main-*` e `prova/f*`. Legge i risultati di A28 | in lavorazione |
-| 24/12 10:50 | F1 (agente di F) | **Patch e strumenti sull'Anathema nuovo:** `patches/` (03, 04, `anathema-media-x86.patch`) sulla `installer-v0.1.2` `a8b20fb` e sul `main` `d7a1104`, `m27src-*.Cargo.lock`, compilazione degli strumenti | ramo `anathema/main-d7a1104`, `prova/f1` | in lavorazione |
-| 24/12 10:50 | F2 (agente di F) | **Chiavetta e caricatore nuovo:** `70-stick-portable.sh` e i passi della chiavetta, caricatore che controlla la lista di fiducia prima del kernel (`f6249666`) e rifiuta le collezioni senza AnathemaAMFI (`40633931`) | ramo `prova/f2` | in lavorazione |
-| 24/12 10:50 | F3 (agente di F) | **Collezioni con i kext Intel di Tahoe:** `kc-con-intel.sh` e `chiavetta-intel.sh` contro la regola dei kext mancanti (`61b2b397`), `--installed-xkc` (`6f737459`, `9c4f920b`) e la lista di fiducia (`084301ec`) | ramo `prova/f3` | in lavorazione |
-| 24/12 10:50 | F4 (agente di F) | **AnathemaAMFI e diritti riservati** (`b473d35b`): diritti `com.apple.private.*` dei nostri pezzi ad hoc (`HMLLanciatoreCompilatore`, servizi Metal, GL e video, `metal-installa.py`) e come farli accettare in modo pulito | ramo `prova/f4` | in lavorazione |
-| 24/12 10:50 | F5 (agente di F) | **`metal-iop.py` contro `--gpu` ufficiale** (`c87e5d82`: fix39 e fix40, byte del fornitore di CoreDisplay); serve togliere fix39 per Intel? | ramo `prova/f5` | in lavorazione |
+| 24/12 10:20 | F (sessione nuova, chiesta dal proprietario) | **Anathema nuovo, adeguamenti del motore** con più agenti: `patches/` sul `main` `d7a1104` e sulla 0.1.2, `70-stick-portable.sh`, lista di fiducia e `--installed-xkc` nelle nostre collezioni, diritti AMFI dei nostri pezzi ad hoc, `metal-iop.py` allineato a `--gpu`. Rami `anathema/main-*` e `prova/f*`. Legge i risultati di A28 | **finito** (24/12): adeguamenti pronti sui rami `anathema/main-d7a1104` e `prova/f1`-`f5`; manca la copia completa con `d7a1104`; § 3.5c «F» |
+| 24/12 10:50 | F1 (agente di F) | **Patch e strumenti sull'Anathema nuovo:** `patches/` (03, 04, `anathema-media-x86.patch`) sulla `installer-v0.1.2` `a8b20fb` e sul `main` `d7a1104`, `m27src-*.Cargo.lock`, compilazione degli strumenti | ramo `anathema/main-d7a1104`, `prova/f1` | **finito** (24/12): ramo `anathema/main-d7a1104` `35c0c13`, strumenti `51555874752` (d7a1104) e `51555891881` (a8b20fb) riusciti; § 3.5c «F» |
+| 24/12 10:50 | F2 (agente di F) | **Chiavetta e caricatore nuovo:** `70-stick-portable.sh` e i passi della chiavetta, caricatore che controlla la lista di fiducia prima del kernel (`f6249666`) e rifiuta le collezioni senza AnathemaAMFI (`40633931`) | ramo `prova/f2` | **finito** (24/12): `prova/f2` `dfe6d7a`, lista di fiducia nella chiavetta Intel, 590 test OK; § 3.5c «F» |
+| 24/12 10:50 | F3 (agente di F) | **Collezioni con i kext Intel di Tahoe:** `kc-con-intel.sh` e `chiavetta-intel.sh` contro la regola dei kext mancanti (`61b2b397`), `--installed-xkc` (`6f737459`, `9c4f920b`) e la lista di fiducia (`084301ec`) | ramo `prova/f3` | **finito** (24/12): `prova/f3` `f424197`, collezioni `51556300635`, `51556277109`, `51556289036` riuscite; § 3.5c «F» |
+| 24/12 10:50 | F4 (agente di F) | **AnathemaAMFI e diritti riservati** (`b473d35b`): diritti `com.apple.private.*` dei nostri pezzi ad hoc (`HMLLanciatoreCompilatore`, servizi Metal, GL e video, `metal-installa.py`) e come farli accettare in modo pulito | ramo `prova/f4` | **finito** (24/12): `prova/f4` `0d68b57`, nessun pezzo ucciso; `DYLD_INSERT_LIBRARIES` non va più con la lista, rimedio `HML_ADATTATORE_NEL_DRIVER=1`; § 3.5c «F» |
+| 24/12 10:50 | F5 (agente di F) | **`metal-iop.py` contro `--gpu` ufficiale** (`c87e5d82`: fix39 e fix40, byte del fornitore di CoreDisplay); serve togliere fix39 per Intel? | ramo `prova/f5` | **finito** (24/12): `prova/f5` `a069066`, `51556115672` riuscita; fix39 va tolta per Intel (già fatto); § 3.5c «F» |
 | 24/12 10:20 | G (sessione nuova, chiesta dal proprietario) | **Anathema nuovo, hardware e installatore** con più agenti: TSC dei portatili, tastiera e touchpad (PS/2, I2C HID) contro E5, AnathemaHDA e ALC225 contro E4, Wi-Fi ed Ethernet, menu di avvio della 0.1.1-0.1.2 contro la nostra guida e la live, `tools/hwprobe` di Anathema contro il nostro. Cartella `tools/ricerca-anathema-nuovo/**`, rami `prova/g*`. Non tocca la grafica (A, D) e i file di E | in lavorazione |
 | 24/12 10:40 | G1 (agente di G) | **TSC corretto all'avvio e misurato col timer ACPI PM** (`7d2d31f9`, `ab61f5b9` di Anathema): che cosa risolve sui portatili Kaby Lake (Latitude 5285), NUC8 e HD 530, e se riguarda la nostra strada. Solo lettura e appunti in `tools/ricerca-anathema-nuovo/g1/` | in lavorazione |
 | 24/12 10:40 | G2 (agente di G) | **Tastiera e touchpad dei portatili** collegati di base (`AnathemaPS2`, `AnathemaI2CHID` con INT3442-3447, `M27_INPUT`, `c71f7212`, `ccc57681`) contro E5; prova in QEMU se si riesce. `tools/ricerca-anathema-nuovo/g2/`, workflow `prova-anathema-nuovo-g2.yml`, ramo `prova/g2` | in lavorazione |
