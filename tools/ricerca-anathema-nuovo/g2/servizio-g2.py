@@ -47,6 +47,8 @@ while [ $n -lt 400 ]; do
   echo "HMLINPUT inattivo $(/bin/date +%s) $t"
   /bin/sleep 3
   n=$((n + 1))
+  # ogni 3 minuti circa i contatori dei driver (rapporti e interrupt), che crescono con gli eventi
+  [ $((n % 60)) -eq 0 ] && $I -l -w0 2>&1 | /usr/bin/grep -E '"Anathema(I2CHID|PS2|AMDGPIO) state" =' | /usr/bin/sort -u | p "stato-$n"
 done
 stato ultimo
 $I -l -w0 2>&1 | /usr/bin/grep -E '"Anathema(I2CHID|PS2|AMDGPIO) state" =' | /usr/bin/sort -u | p stato-fine
