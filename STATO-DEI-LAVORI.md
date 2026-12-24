@@ -14,6 +14,10 @@ repository. Chi lavora qui lo aggiorna quando chiude un pezzo di lavoro.
 - **Commit:** sempre con l'identità del proprietario e nient'altro:
   `git -c user.name=secur-hub -c user.email=secur-hub@users.noreply.github.com commit ...`.
   Niente righe aggiuntive di attribuzione, niente firme di strumenti o assistenti nei messaggi di commit o nei file.
+  **Anche il committer conta:** `git pull --rebase` e `rebase` rifanno i commit con l'identità della config di git, non con
+  quella del `-c`. Prima di lavorare, in ogni contenitore: `git config --global user.name secur-hub && git config --global
+  user.email secur-hub@users.noreply.github.com`, e lo stesso con `git config` nel repo. Dopo ogni push si controlla
+  `git log origin/main --format='%h %an %cn' -5`: deve comparire solo `secur-hub`.
 - **Dati personali:** l'indirizzo email del proprietario è privato e non va scritto da nessuna parte.
 - **Segreti** (`CHIAVE_PERSONALE`, `CHIAVE_ETCHER`, `RCLONE_DRIVE_TOKEN`, `ORACLE_PAR`): stanno nei segreti di GitHub.
   Non si chiedono mai in chat. Se il proprietario ne incolla uno, non si usa e non si ripete, e gli si consiglia di
