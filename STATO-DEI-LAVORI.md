@@ -581,6 +581,53 @@ contesto GL resta ~10 s nel kernel, come per A15 (cosa del simulatore). Sulla ch
 i driver. Il ramo va unito in `prossima-versione` dopo la v1.11: tocca `guide.py`, `hmlanathema.py` e
 `costruisci-in-alpine.sh` (di B e C) in punti piccoli e separati; `chiavetta-intel.sh` non cambia.
 
+**A23: risoluzioni alte (24/12, ramo `prova/a23` da `prova/schermo-metal`, proposta per D, non unita).** Il simulatore
+ha un'opzione nuova, spenta se non la si chiede: `monitor-4k=on` (cfl e skl). Il monitor finto diventa un HDMI 2.0 da
+3840x2160: preferito a 60 Hz (594 MHz), poi a 30 Hz (297 MHz) e 1920x1080, con il blocco HDMI Forum a 600 MHz. L'LSPCON in
+PCON dichiara nel DPCD la porta HDMI a 600 MHz: senza, i915 la tiene a 300 MHz e sceglie i 30 Hz anche sul NUC8. A ogni
+cambiamento il simulatore scrive una riga «modo» (misure, frequenza dei punti presa dalle DPLL o da LINK_M/N, CDCLK,
+collegamento DisplayPort) e il vblank segue il modo. Il monitor resta nero, con il motivo, se la frequenza dei punti supera
+il CDCLK, se il collegamento DisplayPort non basta, o se l'HDMI diretta della HD 530 o l'LSPCON in LS passano i 300 MHz.
+Un'altra opzione, `cdclk-firmware=450|540|675`, sceglie il CDCLK che lascia la ROM (prima era sempre 450). In
+`prova-igpu-macos.yml` c'è l'input `monitor` (`1920x1080`, `4k`, `4k-cdclk675`); in `prova-simulatore-linux.yml` quattro
+prove 4K in più, solo sul ramo.
+
+Con Linux (i915) il NUC8 accende 3840x2160 a 60 Hz via LSPCON (DisplayPort 5,4 Gbit/s su 4 corsie, CDCLK portato a 675
+MHz). La HD 530 accende i 30 Hz in HDMI: i 60 Hz li scarta perché passano i 300 MHz. Va così con e senza ROM. Le prove
+di prima, senza l'opzione, danno gli stessi fatti di main.
+
+Con macOS 27 il driver di Apple sceglie da solo il modo giusto rispetto all'hardware, ma **non alza il CDCLK**: tiene
+quello che trova. Con il CDCLK a 450 MHz lasciato dal firmware, il driver CFL scrive «Pixel clock (594000000) is greater
+than max supported CD clock (450000000)» e accende i 30 Hz, sempre in DisplayPort a 5,4 Gbit/s su 4 corsie. Con il
+firmware che lascia 675 MHz accende i 60 Hz (594 MHz). La HD 530 (driver KBL) va a 30 Hz in HDMI a 297 MHz, come
+l'hardware permette. In tutte le prove lo schermo è pieno e cambia, e non c'è nessun panic. Con Metal (`si-iop`) la
+scrivania la compone `CompositorMetal` anche a 4K: circa 13.600-13.700 command buffer in 22 minuti, nessun errore,
+circa 21.000 cambi di immagine. Lo schermo resta allo 0% come a 1080p, perché la scheda finta non disegna il 3D.
+`metal=live` non l'ho provato.
+
+| Run | Prova | Esito |
+| --- | --- | --- |
+| `51454753512`, `51476861244` | Linux, tutte le prove | uguali a main; cfl 4K a 60 Hz, skl 4K a 30 Hz |
+| `51454757803` | cfl, `4k`, senza Metal | 3840x2160 a 30 Hz (CDCLK 450), schermo pieno, 25 min, nessun panic |
+| `51454789642` | skl, `4k`, senza Metal | 3840x2160 a 30 Hz HDMI 297 MHz, nessun panic |
+| `51465165575` | cfl, `4k-cdclk675`, senza Metal | **3840x2160 a 60 Hz**, 594 MHz, CDCLK 675, nessun panic |
+| `51465176779` | cfl, `4k-cdclk675`, `si-iop` | 4K a 60 Hz, `CompositorMetal`, 13.720 command buffer senza errori, nessun panic |
+| `51465191439` | skl, `4k`, `si-iop` | 4K a 30 Hz, `CompositorMetal`, 13.593 command buffer senza errori, nessun panic |
+
+Limiti per la live e per i PC veri:
+- Il CDCLK lo decide il BIOS. Un NUC8 con un monitor 4K a 60 Hz avrà i 60 Hz sotto macOS 27 solo se il BIOS lascia il
+  CDCLK ad almeno 594 MHz. Non sappiamo che cosa fa il BIOS vero del NUC8: serve leggere il registro 0x46000 (CDCLK_CTL)
+  sul PC vero. Altrimenti il driver scende ai 30 Hz, se il monitor li offre.
+- La HD 530 e le altre uscite HDMI dirette di Skylake e Kaby Lake arrivano a 4K solo a 30 Hz (300 MHz).
+- Memoria: a 4K l'immagine dello schermo è di 31,6 MiB (3840 x 2160 x 4 byte) e il driver la mette all'indirizzo 0 della
+  GGTT, dove il firmware ha la memoria riservata. Con 64 MB ci sta. Con i 32 MB di certi Dell non ci starebbe se
+  restasse lì; non ho verificato se il driver rimappa quelle pagine. Lo schermo esterno del Latitude è di A24.
+- Prima della prova a 4K, il driver CFL scrive «TRANS_LINKN1 is zero when attempting to gather TimingInfo»: il
+  firmware ha acceso l'uscita in HDMI (LSPCON in LS) e il driver la legge come DisplayPort. Succede anche a 1080p e non
+  ferma niente.
+
+Non provati: l'USB-C, i 4K a 60 Hz in YCbCr 4:2:0, i 10 bit, due monitor, `cdclk-firmware=540` con macOS, `metal=live`.
+
 ### 3.3b Driver grafici AMD di Tahoe su macOS 27: collegamento statico (`tools/ricerca-amd/`, A6, 23/12)
 
 Stesso metodo di `kc-con-intel.sh`: `kc-con-amd.sh` costruisce la collezione dei driver di macOS 27.3 (KDK 26C60) con il
@@ -2007,7 +2054,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 23/12 14:00 | A20 (agente di A) | **Video, l'identità di un Mac che ferma WindowServer** (A12, A16 `51322092755`): perché con MacBookPro15,2 WindowServer resta fermo nel selettore 4 del framebuffer (CoreDisplay, `VorpalBlade`, `machine_is_hidpi`, AppleGraphicsDevicePolicy/AppleGraphicsControl per board-id), prova di altre identità (per esempio Macmini8,1) per tutto il sistema, con video e schermo insieme | **finito** (§ 3.3, «A20: l'identità di un Mac non ferma WindowServer»). Con `metal=no` e con Metal (`si-ca` + `CA_DISABLE_OCCLUSION_CULLING`) WindowServer disegna (schermo 100%) e la decodifica hardware è accettata insieme, con MacBookPro15,2, Macmini8,1 e con l'identità di sistema di A21; il blocco nel selettore 4 visto da A16 era in un secondo WindowServer, dopo la fine del primo (lo stesso blocco del framebuffer di dopo ogni crash), non dell'identità; AGDP non è nella collezione. Ramo `prova/a20` (e `prova/a20-metal`, non vanno in `main`). Run `51358139499`, `51358177916`, `51358130056`, `51358145233`, `51371772877`, `51378529329`, `51373942943` riuscite (rilanci per macchina Intel `51358098939`, `51358113073`, `51358140357`, `51371729039`); `51371750636` copia non scaricata, `51378315189` annullata |
 | 23/12 14:00 | A21 (agente di A) | **Video, come dare l'identità di un Mac sotto Anathema in modo pulito** (`hw.model`, `board-id`, piattaforma: da dove li prende Anathema, NVRAM o albero dei dispositivi) e la codifica H.264 che si ferma al terzo fotogramma (A12). Solo a tavolino e prove `prova-video-intel`; si accorda con A20 sull'identità | **finito** (§ 3.3, «A21: identità di un Mac per tutto il sistema e codifica H.264 ferma al terzo fotogramma»). (1) In Anathema `hw.model` è fisso nel driver della piattaforma (`getModelName`), `model`/`compatible` della radice li scrive il caricatore, il `board-id` non lo pubblica nessuno (AppleSMBIOS non c'è più), la NVRAM è solo in memoria. **Proposta per B: `tools/ricerca-igpu/anathema-identita.patch`** (argomenti di avvio `anacpi_model`/`anacpi_board`); provata: **decodifica hardware H.264 e HEVC con l'identità dal sistema, e basta il solo `board-id`**; WindowServer con l'identità per tutto il sistema disegna (schermo 100%, cambiato 9 volte, `metal=no`). (2) **Codifica H.264: limite del simulatore** — il codificatore comincia al terzo fotogramma per il riordino (al primo con `hwrt`), poi ripete 314 volte invio + attesa sul `vcs` perché il batch PAK è a zero (lo riempirebbe il kernel VME sul `rcs`, che il simulatore non esegue); poi panic «EL[0] was invalidated!!» (per D). Run `51358060355`, `51358099363` (rilancio di `51358075305`), `51360036910`, `51369789639` (rilanci di `51369705866`, `51369745513`), `51380773811`; `51373797040` (rilancio di `51373771656`) non partita (copia non scaricata). Ramo `prova/a21` |
 | 23/12 23:30 | A22 (agente di A) | **Audio via HDMI/DisplayPort con la grafica Intel sotto macOS 27** (chiesto dal proprietario): in 27 non ci sono AppleHDA né IOHDAFamily (E4); che cosa serve per il codec HDMI Intel (8086:280b/280f e simili), ELD dal framebuffer di Tahoe, AnathemaHDA o IOAudioHDA 2.0.0 (che sa fare l'HDMI Intel), e prova nel simulatore con un codec HDMI finto. Il simulatore è di D: le modifiche a `hml-igd.c` o a QEMU solo sul ramo `prova/a22` (da `prova/schermo-metal`), come proposta per D | in corso, ramo `prova/a22` |
-| 23/12 23:30 | A23 (agente di A) | **Risoluzioni alte, 4K a 60 Hz** (chiesto dal proprietario): monitor finto con EDID 4K (3840x2160 a 60 e a 30), limiti di HDMI 2.0 dell'LSPCON del NUC8 e di HDMI 1.4 della HD 530, memoria riservata e apertura per lo schermo, modo scelto da macOS 27, anche con Metal (`metal=si-iop`/`live`). Modifiche al simulatore solo sul ramo `prova/a23` (da `prova/schermo-metal`), come proposta per D | in corso, ramo `prova/a23` |
+| 23/12 23:30 | A23 (agente di A) | **Risoluzioni alte, 4K a 60 Hz** (chiesto dal proprietario): monitor finto con EDID 4K (3840x2160 a 60 e a 30), limiti di HDMI 2.0 dell'LSPCON del NUC8 e di HDMI 1.4 della HD 530, memoria riservata e apertura per lo schermo, modo scelto da macOS 27, anche con Metal (`metal=si-iop`/`live`). Modifiche al simulatore solo sul ramo `prova/a23` (da `prova/schermo-metal`), come proposta per D | **finito** (24/12): `monitor-4k=on` e `cdclk-firmware=` sul ramo `prova/a23` (`d545cf6`), da guardare per D; risultati in § 3.3, «A23: risoluzioni alte» |
 | 23/12 23:30 | A24 (agente di A) | **Latitude 5285, monitor esterno dalla USB-C** (chiesto dal proprietario; E8: DisplayPort della grafica, senza Thunderbolt): quali uscite della HD 620 vanno alle USB-C, connettori del framebuffer KBL per la piattaforma 59160000, simulatore `modello=kbl` con eDP più una DisplayPort esterna, collegamento a caldo | **finito** (§ 3.8, «A24: monitor esterno dalla USB-C del Latitude»). Tahoe 0x59160000: DDI B DisplayPort, DDI C HDMI (`connettori-kbl.py`, `--dp C` se servisse; nelle prove la C va in DisplayPort lo stesso). Simulatore `esterno=B|C`, `esterno-dopo`, `qom-set igd esterno-collegato` (spento se vuoto). Linux accende tutto, anche a caldo; macOS con `metal=no` vede il monitor e accende la pipe ma non il piano (e a caldo spegne anche il pannello); con Metal `si-iop` monitor acceso, scrivania estesa, 1920x1080. Ramo `prova/a24` (non va in `main`, proposta per D). Run `51455648761`, `51461547330` (Linux, rosse solo per un controllo mio, corretto), `51455652024`, `51455655034`, `51465176047`, `51465204771` (rilancio di `51465181303`), riuscite |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
