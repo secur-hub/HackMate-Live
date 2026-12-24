@@ -267,12 +267,13 @@ jobs:
             echo "si-iop: come si-sw, in più toglie fix40 (CoreDisplay::UseIOPresentment)"
           fi
           if [ "$METAL" = si-sw ]; then
-            METAL=si-ca; resto=; cd=; pref=0
+            METAL=si-ca; resto=; cd=; pref=0; schermo=0
+            # hml_schermo=1 (A27): la diagnosi dello schermo di si-iop (schermo.c, HML_SCHERMO) anche con si-sw
             for a in $ARGOMENTI; do
-              case "$a" in hml_cd=*) cd=${a#hml_cd=} ;; hml_pref=*) pref=${a#hml_pref=} ;; *) resto="${resto:+$resto }$a" ;; esac
+              case "$a" in hml_cd=*) cd=${a#hml_cd=} ;; hml_pref=*) pref=${a#hml_pref=} ;; hml_schermo=*) schermo=${a#hml_schermo=} ;; *) resto="${resto:+$resto }$a" ;; esac
             done
             ARGOMENTI=$resto
-            { echo "METAL=si-ca"; echo "HML_SW=1"; echo "HML_CD=$cd"; echo "HML_PREF=$pref"; } >> "$GITHUB_ENV"
+            { echo "METAL=si-ca"; echo "HML_SW=1"; echo "HML_CD=$cd"; echo "HML_PREF=$pref"; echo "HML_SCHERMO_SW=$schermo"; } >> "$GITHUB_ENV"
             echo "si-sw: chiavi di CoreDisplay (solo prove): ${cd:-nessuna}; preferenze e stato di CoreDisplay: $pref"
           fi
           if [ "$METAL" = si-ca ]; then
@@ -339,6 +340,7 @@ jobs:
                 [ "${HML_PREF:-0}" != 1 ] || altro="$altro --ambiente HML_METAL_PREF=1"
                 # si-iop: lo schermo ha l'acceleratore? chi compone? (schermo.c)
                 [ "${HML_IOP:-0}" != 1 ] || altro="$altro --ambiente HML_SCHERMO=1"
+                [ "${HML_IOP:-0}" = 1 ] || [ "${HML_SCHERMO_SW:-0}" = 0 ] || altro="$altro --ambiente HML_SCHERMO=$HML_SCHERMO_SW"
                 for kv in ${HML_CD//,/ }; do altro="$altro --coredisplay $kv"; done ;;
               si-compilatore-interno) altro="--ambiente HML_METAL_SONDA=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1" ;;
               si-servizio) altro="--ambiente HML_METAL_SONDA=1 --xpc-ambiente $XS/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib --xpc-ambiente $XS/Info.plist:HML_METAL_TRACCIA=1 --xpc-ambiente $XS/Info.plist:HML_XPC_INFOPLIST=1 --xpc-lanciatore $XS/MacOS/MTLCompilerService:/work/metal/HMLLanciatoreCompilatore" ;;
