@@ -27,7 +27,8 @@ Nessun byte di un VBIOS vero. Con --senza-tabelle le tabelle principali restano 
   - Object_Header v1.3 (voce 22): GPU, un codificatore UNIPHY e un connettore DisplayPort con HPD1, la linea DDC1 e
     l'etichetta DFP1, un percorso di schermo (DFP1);
   - GPIO_Pin_LUT (voce 12): il pin dell'HPD1; ASIC_InternalSS_Info v3.1 (voce 26) senza voci.
-  Niente PowerPlayInfo (voce 15, per Polaris la tabella «Tonga» v7) e niente VRAM_Info: vedi STATO § 3.3b (A31).
+  - PowerPlayInfo (voce 15): tabella «Tonga» v7.1 minima (stati, sclk, mclk, tensioni, PCIe, limiti), funzione
+    powerplay(). Niente VRAM_Info, ventola, PowerTune: vedi STATO § 3.3b (A31).
 """
 import struct
 import sys
@@ -85,6 +86,7 @@ P_GPIO = 0x1480      # GPIO_I2C_Info
 P_OBJ = 0x1500       # Object_Header v1.3
 P_LUT = 0x1600       # GPIO_Pin_LUT
 P_SS = 0x1640        # ASIC_InternalSS_Info v3.1 (vuota)
+P_PP = 0x1800        # PowerPlayInfo «Tonga» v7.1 (pptable_v1_0.h)
 HPD_GPIO_ID = 1      # id del pin dell'HPD1 nella GPIO_Pin_LUT, usato dal record HPD del connettore
 
 
@@ -151,6 +153,48 @@ def tabelle_polaris(rom):
     # ASIC_InternalSS_Info v3.1 (voce 26): solo l'intestazione, nessuna voce (niente spread spectrum)
     struct.pack_into("<HBB", rom, P_SS, 4, 3, 1)
     voce_d(26, P_SS)
+    # PowerPlayInfo (voce 15): ATOM_Tonga_POWERPLAYTABLE v7.1 (A31, terzo giro: senza, «ASSERT(0 != powerPlayInfoOffset)»)
+    pp = powerplay()
+    rom[P_PP:P_PP + len(pp)] = pp
+    voce_d(15, P_PP)
+
+
+def powerplay():
+    """Tabella PowerPlay minima nella forma di Polaris (ATOM_Tonga_POWERPLAYTABLE, pptable_v1_0.h di amdgpu, tutto
+    impacchettato): due stati (avvio e prestazioni), due livelli di sclk (300/1340 MHz) e mclk (300/2000 MHz), due
+    tensioni (800/1150 mV), PCIe gen1/gen3 x16, limiti, controllo termico interno. Valori da RX 580, inventati."""
+    HDR_LEN = 77                                                    # grandezza dell'intestazione impacchettata
+    sub = bytearray()
+    off = {}
+    def add(nome, b):
+        off[nome] = HDR_LEN + len(sub)
+        sub.extend(b)
+    # ATOM_Tonga_State_Array: stati da 20 byte (indici sclk/mclk alto e basso, PCIe, classificazione, caps, ...)
+    st = struct.pack("<BB", 1, 2)
+    st += struct.pack("<8BHIH4x", 0, 0, 0, 0, 0, 0, 16, 16, 0x0008 | 3, 0, 0)    # avvio, UI «balanced»
+    st += struct.pack("<8BHIH4x", 1, 0, 1, 0, 1, 2, 16, 16, 5, 0, 0)            # UI «performance»
+    add("state", st)
+    add("mclk", struct.pack("<BB", 0, 2) + struct.pack("<BHHHIH", 0, 900, 0, 1500, 30000, 0)
+        + struct.pack("<BHHHIH", 1, 1000, 0, 1500, 200000, 0))
+    add("sclk", struct.pack("<BB", 1, 2) + struct.pack("<BHIHBBI", 0, 0, 30000, 0, 0, 0, 0)
+        + struct.pack("<BHIHBBI", 1, 0, 134000, 0, 0, 0, 0))
+    add("vddc", struct.pack("<BB", 0, 2) + struct.pack("<4H", 800, 0, 0, 0) + struct.pack("<4H", 1150, 0, 0, 0))
+    add("pcie", struct.pack("<BB", 1, 2) + struct.pack("<BB2xI", 0, 16, 30000) + struct.pack("<BB2xI", 2, 16, 134000))
+    add("limit", struct.pack("<BB", 0, 1) + struct.pack("<IIHHH", 145000, 225000, 1200, 1000, 1200))
+    add("thermal", struct.pack("<9B", 0, 23, 0, 0, 0, 0, 0, 0, 0))   # ATOM_PP_THERMALCONTROLLER_POLARIS10
+    total = HDR_LEN + len(sub)
+    h = struct.pack("<HBB", total, 7, 1)
+    h += struct.pack("<BH", 0, HDR_LEN)                             # ucTableRevision, usTableSize
+    h += struct.pack("<IIH", 0x1000, 0x1, 0x0)                      # golden PPID e revisione, formato
+    h += struct.pack("<HI", 150, 0)                                 # usVoltageTime, ulPlatformCaps
+    h += struct.pack("<II", 145000, 225000)                         # overdrive sclk e mclk
+    h += struct.pack("<HH", 0, 0)                                   # power control limit, ULV
+    h += struct.pack("<4H", off["state"], 0, off["thermal"], 0)    # stati, ventola, controllo termico, riservato
+    h += struct.pack("<4H", off["mclk"], off["sclk"], off["vddc"], 0)
+    h += struct.pack("<7H", 0, 0, 0, 0, off["limit"], off["pcie"], 0)   # MM, VCE, PPM, PowerTune, limiti, PCIe, GPIO
+    h += bytes(12)
+    assert len(h) == HDR_LEN, len(h)
+    return h + sub
 
 
 def polaris(out, dev):
@@ -193,7 +237,8 @@ def polaris(out, dev):
     open(out, "wb").write(rom)
     print("ROM minima Polaris %s: %d byte, 1002:%04X, ATOM v1.1 a %#x, %s, %d stringhe del BIOS" %
           (out, SIZE, dev, HDR, "tabelle vuote" if vuote else
-           "81 tabelle di comando vuote (EOT), FirmwareInfo 2.2, GPIO_I2C_Info, Object_Header 1.3 (un DisplayPort)",
+           "81 tabelle di comando vuote (EOT), FirmwareInfo 2.2, GPIO_I2C_Info, Object_Header 1.3 (un DisplayPort), "
+           "PowerPlay 7.1",
            len(stringhe)))
 
 
