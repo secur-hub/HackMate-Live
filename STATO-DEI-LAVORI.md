@@ -757,6 +757,59 @@ il problema potrebbe anche non presentarsi: va visto. File: `tools/simulatore-ig
 (`audio=on`), `prove/audio-prova.c`, `tools/ricerca-igpu/audio-hdmi.py`, `chiavetta-intel.sh` (`HML_AUDIO`), `prova-igpu-macos.yml`
 (`audio=ioaudiohda|ioaudiohda-esca|gfxhda`), `prova-simulatore-linux.yml` (passo «Audio HDMI»).
 
+**A25: audio HDMI, seguito (24/12, ramo `prova/a25` da `prova/a22`, non unito).** Obiettivo: IOAudioHDA che trova la
+grafica Intel anche mentre il suo driver sta ancora partendo, senza il dispositivo esca, e il tono pulito sotto macOS con il
+codec finto corretto.
+
+- **La correzione di IOAudioHDA** (`tools/ricerca-igpu/ioaudiohda-grafica.patch`, su IOAudioHDA 2.0.0, commit `69160c3`,
+  GPL-3.0, provenienza scritta in testa al file). Due cambiamenti piccoli in `IOAudioHDAHDMI.cpp`: la grafica Intel si cerca
+  prima fra i fratelli del controller HDA sul bus PCI nel piano IOService (`getProvider()->getChildIterator`, guardando
+  `vendor-id` e `class-code`, che ci sono da quando il dispositivo nasce), poi come prima con `getMatchingServices`; e finché
+  la grafica è «occupata» (`getBusyState`) l'attesa del framebuffer arriva a 120 s invece di 30. Strada scelta perché è la
+  più semplice: nessuna notifica da registrare e togliere, e la grafica (00:02.0) e il controller (00:1f.3, 00:1b.0) sono
+  sempre sullo stesso bus.
+- **Compilata dal sorgente su Linux** (`ioaudiohda-compila.sh`): clang di LLVM con le intestazioni Kernel.framework dell'SDK
+  e anathema-kextld, come i kext di Anathema, con `kmod_glue.c` di Anathema al posto di libkmod. Due differenze dal clang e dal
+  linker di Apple, risolte nello script: il controllo di tipo di `IODeleteData` usa un builtin che c'è solo nel clang di
+  Apple (si toglie), e `os_log` in un kext vuole `__dso_handle`, che anathema-kextld non crea (i messaggi di debug di
+  IOAudioFamily via os_log si tolgono; gli errori vanno comunque con IOLog). Nel workflow `audio=ioaudiohda` ora è questo;
+  `audio=ioaudiohda-orig` è la release di prima. Il sorgente si scarica durante la prova, il kext non si pubblica.
+- **macOS 27, senza esca, skl (HDMI)** (`51550058771`): IOAudioHDA scrive «Intel framebuffer after 8 s (graphics driver was
+  still starting), reset 10 s later», crea l'uscita **«HDMI»** (Intel Corporation, uscita predefinita in Core Audio), la porta
+  al piedino 0x05 leggendo `audio-codec-info` e `afplay` suona. Nel simulatore: «SUONO: uscita B, transcoder A, HDMI», nessun
+  «AUDIO MUTO». Il tono arriva a **1000 Hz** (prima, con il codec finto vecchio, 9-69 Hz: spezzato); dei tre giri il primo è
+  intero (3,0 s), negli altri due manca un pezzetto di circa 30 ms.
+- **cfl (DisplayPort attraverso l'LSPCON)** (`51557550571`): uguale, uscita portata come DisplayPort («N per DP»), suono al
+  monitor, nessun «AUDIO MUTO». Primo giro intero (3,0 s a 1000 Hz), terzo con un buco di 30 ms, il secondo perde circa 0,8 s
+  in più punti.
+- **cfl con Metal `si-iop` e audio insieme** (`51561408420`): stanno insieme. WindowServer usa `CompositorMetal` su tutti e due
+  gli schermi, IOAudioHDA trova la grafica come sopra, nessun panic. Con il conteggio nuovo dei pezzi (`audio-hdmi.py wav`):
+  l'ultimo giro è 3,0 s a 1000 Hz con un buco di 32 ms; il primo, mentre macOS sta ancora finendo di partire, ha 27 buchi
+  (324 ms).
+- **I buchi.** Dentro ogni pezzo la frequenza è giusta, quindi l'errore del codec finto di A22 è corretto. I buchi crescono
+  con il carico della macchina virtuale (più con Metal, più nei primi giri) e il codec finto li riceve già così (conta i
+  secondi ricevuti dal DMA): la spiegazione probabile è che coreaudiod, nella macchina virtuale carica, scriva in ritardo nel
+  buffer e IOAudioFamily abbia già cancellato quella parte. Non dimostrato; sul PC vero non dovrebbe esserci.
+- **Testo per l'autore** (in inglese, `tools/ricerca-igpu/ioaudiohda-proposta-en.md`), da aprire a mano come issue o pull
+  request: **non inviato**.
+- **PC vero**: `tools/ricerca-igpu/pc-vero-audio.md` dice cosa leggere dalla live Linux (codec in `/proc/asound/card*/codec#*`,
+  ELD in `eld#*`, `aplay -l`, prova con `speaker-test` sull'uscita HDMI) e poi sotto macOS (`IOAudioHDAGraphicsWait`,
+  `audio-codec-info`, `afplay`).
+- **Non fatto:** l'analisi dell'assertion di AppleGFXHDA alla riga 9349 (facoltativa: servirebbe il binario di Apple in
+  locale); un PC vero; il nome dell'uscita su DisplayPort resta «HDMI» (IOAudioHDA la nomina prima che il monitor ci sia).
+
+| Run | Prova | Esito |
+| --- | --- | --- |
+| `51547648044` (dopo `51547594813` e `51547616719`, Intel) | skl, IOAudioHDA dal sorgente | non compilato: `IODeleteData` (builtin solo di Apple) |
+| `51548959103` | skl, come sopra | compilato, non collegato: `__dso_handle` di os_log |
+| `51550058771` | macOS skl, IOAudioHDA corretto, senza esca | grafica trovata mentre il driver parte, uscita «HDMI», afplay suona, tono a 1000 Hz (due buchi di 30 ms) |
+| `51557550571` (dopo `51557519460`, Intel) | macOS cfl (DisplayPort), come sopra | uguale su DisplayPort; un giro con 0,8 s persi |
+| `51561408420` (dopo `51561383360`, Intel) | macOS cfl, Metal `si-iop` e audio | insieme senza panic, `CompositorMetal`; ultimo giro 3,0 s con un buco di 32 ms |
+
+File (ramo `prova/a25`): `tools/ricerca-igpu/ioaudiohda-grafica.patch`, `ioaudiohda-compila.sh`, `ioaudiohda-proposta-en.md`,
+`pc-vero-audio.md`, `audio-hdmi.py` (conteggio dei pezzi), `LEGGIMI.md`, `.github/workflows/prova-igpu-macos.yml` (passo
+«Audio: IOAudioHDA dal sorgente», `audio=ioaudiohda-orig`).
+
 ### 3.3b Driver grafici AMD di Tahoe su macOS 27: collegamento statico (`tools/ricerca-amd/`, A6, 23/12)
 
 Stesso metodo di `kc-con-intel.sh`: `kc-con-amd.sh` costruisce la collezione dei driver di macOS 27.3 (KDK 26C60) con il
@@ -2562,7 +2615,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 23/12 23:30 | A22 (agente di A) | **Audio via HDMI/DisplayPort con la grafica Intel sotto macOS 27** (chiesto dal proprietario): fatto, risultati in § 3.3 («A22: audio via HDMI»). I driver dello schermo di Tahoe accendono l'audio da soli (presenza, AUD_CONFIG, `audio-codec-info`; la ELD no). IOAudioHDA 2.0.0 fa l'uscita «HDMI» e suona, ma sotto Anathema all'avvio non trova la grafica ancora occupata dal suo driver e non crea uscite: serve una correzione di IOAudioHDA (da proporre all'autore) o la prova su un PC vero. AppleGFXHDA di Tahoe si collega ma va in assertion e porta a un panic dello schermo. Simulatore: `audio=on` e `hml-hda.c` (codec HDMI finto, controller con l'ID del chipset), proposta per D spenta in partenza; Linux: ELD e tono, regressione uguale (`51456602926`, `51486258725`). Non provato: PC vero, tono pulito sotto macOS dopo l'ultima correzione del codec finto | **finito**, ramo `prova/a22` (non unito) |
 | 23/12 23:30 | A23 (agente di A) | **Risoluzioni alte, 4K a 60 Hz** (chiesto dal proprietario): monitor finto con EDID 4K (3840x2160 a 60 e a 30), limiti di HDMI 2.0 dell'LSPCON del NUC8 e di HDMI 1.4 della HD 530, memoria riservata e apertura per lo schermo, modo scelto da macOS 27, anche con Metal (`metal=si-iop`/`live`). Modifiche al simulatore solo sul ramo `prova/a23` (da `prova/schermo-metal`), come proposta per D | **finito** (24/12): `monitor-4k=on` e `cdclk-firmware=` sul ramo `prova/a23` (`d545cf6`), da guardare per D; risultati in § 3.3, «A23: risoluzioni alte» |
 | 23/12 23:30 | A24 (agente di A) | **Latitude 5285, monitor esterno dalla USB-C** (chiesto dal proprietario; E8: DisplayPort della grafica, senza Thunderbolt): quali uscite della HD 620 vanno alle USB-C, connettori del framebuffer KBL per la piattaforma 59160000, simulatore `modello=kbl` con eDP più una DisplayPort esterna, collegamento a caldo | **finito** (§ 3.8, «A24: monitor esterno dalla USB-C del Latitude»). Tahoe 0x59160000: DDI B DisplayPort, DDI C HDMI (`connettori-kbl.py`, `--dp C` se servisse; nelle prove la C va in DisplayPort lo stesso). Simulatore `esterno=B|C`, `esterno-dopo`, `qom-set igd esterno-collegato` (spento se vuoto). Linux accende tutto, anche a caldo; macOS con `metal=no` vede il monitor e accende la pipe ma non il piano (e a caldo spegne anche il pannello); con Metal `si-iop` monitor acceso, scrivania estesa, 1920x1080. Ramo `prova/a24` (non va in `main`, proposta per D). Run `51455648761`, `51461547330` (Linux, rosse solo per un controllo mio, corretto), `51455652024`, `51455655034`, `51465176047`, `51465204771` (rilancio di `51465181303`), riuscite |
-| 24/12 09:30 | A25 (agente di A) | **Audio HDMI, seguito di A22** (chiesto dal proprietario): IOAudioHDA che trova la grafica anche mentre il suo driver sta ancora partendo (senza `hml-pci-esca`), prova macOS con il codec finto corretto (tono pulito), testo in inglese per l'autore (non inviato). Ramo `prova/a25` (da `prova/a22`), file solo nuovi o di A22 | in lavorazione |
+| 24/12 09:30 | A25 (agente di A) | **Audio HDMI, seguito di A22** (chiesto dal proprietario): fatto, risultati in § 3.3 («A25: audio HDMI, seguito»). IOAudioHDA 2.0.0 corretto (`ioaudiohda-grafica.patch`: cerca la grafica fra i fratelli del controller sul bus PCI e la aspetta finché è occupata) e compilato dal sorgente su Linux (LLVM e anathema-kextld): sotto macOS 27 trova la grafica mentre il suo driver parte, **senza esca**, crea l'uscita «HDMI», afplay suona e il tono arriva a 1000 Hz su skl (HDMI) e cfl (DisplayPort); restano buchi di 30 ms (fino a 0,8 s) quando la macchina virtuale è carica. Con Metal `si-iop` stanno insieme. Testo in inglese per l'autore pronto (non inviato), guida per il PC vero (`pc-vero-audio.md`). Run `51550058771` (skl), `51557550571` (cfl), `51561408420` (cfl con Metal); `51547648044`, `51548959103` compilazione. Non fatto: AppleGFXHDA riga 9349, PC vero | **finito**, ramo `prova/a25` (non unito) |
 | 24/12 09:30 | A26 (agente di A) | **4K a 60 Hz, seguito di A23** (chiesto dal proprietario): `HMLGraficaIntel` che alza il CDCLK prima del driver di Apple (60 Hz anche con il firmware a 450 MHz), 4K con 32 MB di memoria riservata sul KBL portatile, lettura del CDCLK sul PC vero. Ramo `prova/a26` (da `prova/a23`) | **finito** (24/12): `HMLGraficaIntel` con `hml-cdclk=1` (spento se manca) alza il CDCLK prima del driver di Apple: NUC8 simulato con il firmware a 450 MHz **a 4K e 60 Hz** (`51547460046`, `51558231170`); senza argomento niente cambia, a 540 MHz resta 30 Hz (`51547471192`). Latitude simulato con un monitor 4K sulla USB-C e Metal: con 64 MB 4K a 60 Hz (`51559888433`), con 32 MB corretti solo 1920x1080 (`51548205726`, per D). Con `metal=live` 30 Hz perché la live ha il driver vecchio (`51558183239`, per C). Linux `51547482239`. Proposta per C: `pc-vero-cdclk.sh`. Ramo `prova/a26` (`df73512`), non va in `main`; risultati in § 3.3, «A26: 4K a 60 Hz, seguito» |
 | 24/12 09:30 | A27 (agente di A) | **Monitor esterno senza Metal, seguito di A24** (chiesto dal proprietario): perché con `metal=no` la seconda uscita resta senza piano e il collegamento a caldo spegne il pannello; collegamento a caldo con Metal; lettura della VBT e delle uscite sul PC vero (solo in locale, non pubblicata). Ramo `prova/a27` (da `prova/a24`) | **finito** (§ 3.8, «A27: monitor esterno senza Metal»). **Causa:** il driver di Apple, dopo un cambio di modo, prepara il piano ma lo lascia spento; lo accendono solo le transazioni di cambio immagine, che senza Metal non arrivano (il pannello all'avvio si salva perché il piano lo ha acceso il firmware). In più, senza Metal WindowServer non disegna sul secondo schermo: con il piano acceso a forza (`hml_piano=3`) l'esterno resta nero (0%). Il pannello che si spegne a caldo è la stessa cosa: correzione di prova `hml_piano=2` in `HMLGraficaIntel` (`piani.cpp`, spento di base), pannello di nuovo acceso e vivo. Con Metal (`si-iop` e `live`) il collegamento a caldo funziona: piani riaccesi in 12-13 s, scrivania estesa, nessun panic. `si-sw` non aiuta. Proposta `pc-vero-uscite.sh` (VBT e uscite, solo in locale). Run, tutte riuscite: `51547245459` (dopo `51547195558`, `51547227705`, macchine Intel), `51547206812`, `51547261374` (dopo `51547218257`, `51547241398`), `51549860547`, `51555692779`, `51557826330` (dopo `51557772601`, `51557799281`) |
 | 24/12 10:20 | A28 (agente di A) | **Prova dell'Anathema nuovo** (chiesta dal proprietario, § 3.5c): la nostra strada Intel (`chiavetta-intel.sh`, `kc-con-intel.sh`, Metal `si-iop`) con il `main` di Anathema `d7a1104` sul NUC8 simulato; che cosa si rompe (collezione, lista di fiducia, AMFI). Ramo `prova/a28`; `ANATHEMA_REV` su `main` e `prossima-versione` non si tocca | **finito** (§ 3.5c, «A28: prova dell'Anathema nuovo»): **riuscita**. Chiavetta del `main` `d7a1104` (caricatore, collezione con i driver Intel, AnathemaAMFI nuovo) sul sistema 0.1.0 (`51178794578`), NUC8 simulato, 30 min: `51555422002` `si-iop` (`CompositorMetal`, 13.808 command buffer, 0 errori) e `51555434589` `metal=no` (100% di punti accesi), nessun panic né crash. Si rompeva `chiavetta-intel.sh` (passo 70 del `main` senza lista e caricatore della copia): corretto sul ramo `prova/a28`, non unito. Per F: `root27` prima del passo 81, solo patch 03 per `d7a1104`, `DYLD_` di WindowServer con la lista accesa (non provato, serve una copia del `main`). Copia nuova non lanciata |
