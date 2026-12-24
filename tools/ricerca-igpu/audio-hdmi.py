@@ -191,6 +191,9 @@ def plist(argv):
             chiavi = {x: p[x] for x in ("IOClass", "IOProviderClass", "IOPCIMatch", "IOPCIPrimaryMatch", "IOPCIClassMatch",
                                         "IONameMatch", "IOPropertyMatch", "IOProbeScore", "IOMatchCategory") if x in p}
             print(f"   personalità {nome}: {chiavi}"[:400])
+            altre = {x: v for x, v in p.items() if x not in chiavi and x != "CFBundleIdentifier"}
+            for x, v in sorted(altre.items()):
+                print(f"     {x} = {v!r}"[:300])
     return 0
 
 
@@ -218,6 +221,7 @@ for giro in 1 2 3; do
   echo "HMLHDMI giro $giro, $(date -u +%H:%M:%S)"
   /usr/sbin/kextstat -l 2>&1 | grep -i -E 'audio|hda' | p kext
   /usr/sbin/ioreg -w0 -r -l -c IOAudioHDAController 2>&1 | grep -E '"IOAudioHDA(HDMI|HDMIMirrors|IntelHDMI|DisplayAudio|GraphicsWait|DisplayPowerWait|State|ExtraOutputs|LineOutPath|MonitorName)"|"IOAudioHDACodecs"' | cut -c1-600 | p hda
+  /usr/sbin/ioreg -w0 -r -l -c AppleGFXHDAController 2>&1 | grep -E '\+-o |"[A-Za-z0-9_ -]*" = ' | grep -v -E '"IOPowerManagement"|"IOGeneralInterest"' | head -60 | cut -c1-300 | p gfxhda
   /usr/sbin/ioreg -w0 -r -l -c AppleIntelFramebuffer 2>&1 | grep -E '\+-o AppleIntelFramebuffer|"audio-codec-info"|"connector-type"|"av-signal-type"|"IOFBCurrentPixelCount"|"hda-gfx"|"AAPL,ig-platform-id"|"IOFBAVSignalType"|"display-' | cut -c1-300 | p fb
   [ $giro = 1 ] && /usr/sbin/ioreg -w0 -r -l -c IOPCIDevice 2>&1 | grep -E '\+-o |"(vendor-id|device-id|class-code)" = <' | cut -c1-200 | p pci
   /usr/sbin/ioreg -w0 -r -l -c IOAudioEngine 2>&1 | grep -E 'IOAudioEngine(State|Description|NumActiveUserClients)"|IOAudioSampleRate"|"IOClass"' | p motore
