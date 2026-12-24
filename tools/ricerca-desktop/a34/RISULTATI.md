@@ -12,16 +12,16 @@ Versioni guardate: la nostra copia è `v0.1.0-beta1` `9a5310c` (ricerca, run `50
 
 | Pezzo | Esito previsto sul PC | Cosa serve | Prova |
 | --- | --- | --- | --- |
-| USB del chipset (xHCI 8086:A12F, 26 porte) | **funziona**, con la mappa delle porte di Anathema (tutte le USB 3 tenute, qualche USB 2 persa) | niente (`AnathemaUSBMap` c'è già: la live costruisce con `M27_KEXT_LINUX=1`) | QEMU con 16+10 porte come il Sunrise Point-H: § 7 |
+| USB del chipset (xHCI 8086:A12F, 26 porte) | **funziona**, con la mappa delle porte di Anathema (tutte le USB 3 tenute, qualche USB 2 persa) | niente (`AnathemaUSBMap` c'è già: la live costruisce con `M27_KEXT_LINUX=1`) | **riuscita in QEMU** con 16+10 porte come il Sunrise Point-H, e controllo senza mappa fermo: § 7 |
 | Patch xHCI INTx (`599955e5`) | **non serve** a un Z170: l'xHCI del chipset ha 8 vettori MSI | niente | a tavolino |
-| Ethernet Intel I219-V 8086:15B8 / I219-LM 15B7 | **dovrebbe funzionare**: AnathemaEM ha il ramo `em_pch_spt` di OpenBSD | `M27_NET=1` (oggi `HML_RETE=1` solo nei driver Intel) | QEMU con il modello I219 di Anthem: § 7 |
-| Killer E2400 1969:E0A1 | **dovrebbe funzionare** con AnathemaALC | `M27_NET=1 M27_NET_ALC=1` (oggi nessuna nostra chiavetta lo mette) | QEMU (ar8171 vestito da E2400): § 7 |
-| Realtek RTL8111 10ec:8168 | **dovrebbe funzionare** con AnathemaRE | `M27_NET=1 M27_NET_RE=1` (idem) | QEMU (rtl8168 come RTL8111H): § 7 |
-| Audio ALC1150 / ALC1220 | **dovrebbe funzionare** (uscite analogiche, cuffie, S/PDIF) | `M27_HDA=1` | QEMU (codec ALC1220 di Anthem vestito da ALC1150): § 7 |
+| Ethernet Intel I219-V 8086:15B8 / I219-LM 15B7 | **dovrebbe funzionare**: AnathemaEM ha il ramo `em_pch_spt` di OpenBSD | `M27_NET=1` (oggi `HML_RETE=1` solo nei driver Intel) | **riuscita in QEMU** (modello I219 di Anthem): § 7 |
+| Killer E2400 1969:E0A1 | **dovrebbe funzionare** con AnathemaALC | `M27_NET=1 M27_NET_ALC=1` (oggi nessuna nostra chiavetta lo mette) | **riuscita in QEMU** (ar8171 vestito da E2400): § 7 |
+| Realtek RTL8111 10ec:8168 | **dovrebbe funzionare** con AnathemaRE | `M27_NET=1 M27_NET_RE=1` (idem) | **riuscita in QEMU** (rtl8168 come RTL8111H): § 7 |
+| Audio ALC1150 / ALC1220 | **dovrebbe funzionare** (uscite analogiche, cuffie, S/PDIF) | `M27_HDA=1` | **riuscita in QEMU** (codec ALC1220 di Anthem vestito da ALC1150, cuffie infilate a metà): § 7 |
 | Audio ALC892 | come sopra, con un rischio: Linux azzera il bit 5 del coefficiente 7, AnathemaHDA no | `M27_HDA=1`; correzione di una riga se resta muto | a tavolino |
-| HDMI/DP della RX 580 | **no** con AnathemaHDA (prende solo codec analogici) | strada di A22/A25 (IOAudioHDA), da adattare ad AMD | a tavolino |
-| SATA AHCI 8086:A102 | **funziona** (driver di Apple `AppleIntelPchSeriesAHCI`, lo stesso degli iMac 2015) | BIOS in AHCI, non RAID/RST | QEMU (AHCI di q35, driver generico): § 7 |
-| NVMe | **dovrebbe funzionare** (IONVMeFamily di Apple; dietro una porta PCIe del chipset, § 3.3c) | BIOS senza «RST remapping» | QEMU dietro porta PCIe: § 7 |
+| HDMI/DP della RX 580 | **no** con AnathemaHDA (salta le funzioni audio delle schede video, prende solo codec analogici) | strada di A22/A25 (IOAudioHDA), da adattare ad AMD | a tavolino |
+| SATA AHCI 8086:A102 | **funziona** (driver di Apple `AppleIntelPchSeriesAHCI`, lo stesso degli iMac 2015) | BIOS in AHCI, non RAID/RST | **riuscita in QEMU** (AHCI di q35, driver generico): § 7 |
+| NVMe | **dovrebbe funzionare** (IONVMeFamily di Apple; dietro una porta PCIe del chipset, § 3.3c) | BIOS senza «RST remapping» | **riuscita in QEMU** dietro porta PCIe: § 7 |
 | Processore | **va, ma un solo thread su 8** (`cpus=1`) e senza XCPM (frequenza fissa lasciata dal BIOS) | provare `cpus=1` tolto con `xargs-try.txt` (§ 5) | a tavolino |
 | Orologio (TSC) | probabilmente giusto | `sysctl machdep.tsc.frequency` ≈ 4 000 000 000 | a tavolino (G1) |
 | Sospensione | **solo schermo spento** finché la grafica è quella del firmware; S3 vero solo con un driver grafico, risveglio solo dal tasto | `pmset -a sleep 0 ...` (§ 6) | E7 |
@@ -83,10 +83,10 @@ Versioni guardate: la nostra copia è `v0.1.0-beta1` `9a5310c` (ricerca, run `50
 
 ## 3. Audio
 
-- **AnathemaHDA** (`M27_HDA=1`) prende ogni controller HDA per classe (0403), anche quello della RX 580 (1002:AAF0), ma usa
-  solo **il primo codec con uscite analogiche**: sul controller della RX 580 scrive «codec ... is not used: no analog output»
-  e non parte; sul chipset (8086:A170) prende il Realtek e salta il codec HDMI della HD 530 (8086:2809), se la grafica
-  integrata è accesa. Fa uscite di linea, cuffie che prendono il posto delle casse quando si infilano, microfoni, ingresso di
+- **AnathemaHDA** (`M27_HDA=1`) è scelto per classe (0403), quindi anche per il controller audio della RX 580 (1002:AAF0), ma
+  all'avvio salta subito le funzioni audio delle schede AMD e NVIDIA senza toccarle («skipping GPU audio function 1002:aaf0»,
+  già nella beta1) e sul chipset (8086:A170) usa **il primo codec con uscite analogiche**: prende il Realtek e lascia il codec
+  HDMI della HD 530 (8086:2809), se la grafica integrata è accesa. Fa uscite di linea, cuffie che prendono il posto delle casse quando si infilano, microfoni, ingresso di
   linea, 5.1, S/PDIF (ottico/coassiale), da 44,1 a 192 kHz. Niente HDMI, niente sospensione. I programmi registrano
   silenzio (è `tccd`, non il driver). Prove loro: un modello QEMU dell'ALC1220; un tester ha segnalato «Sound ✅» su una Z390 (codec non detto, su quella scheda è un ALC1220).
 - **ALC1150 (0x10ec0900) e ALC1220 (0x10ec1220/0x10ec1168):** sono nella tabella di `eapdToVerb()` (coefficiente 7, bit 1:
@@ -97,8 +97,8 @@ Versioni guardate: la nostra copia è `v0.1.0-beta1` `9a5310c` (ricerca, run `50
   0x10ec0897), come la proposta di G3 per l'ALC225. Da fare solo dopo averlo visto sul PC.
 - **Uscita audio della RX 580 in HDMI/DP:** non con AnathemaHDA. È la strada di A22/A25 (IOAudioHDA 2.0.0 corretto, che
   aspetta la grafica occupata dal suo driver): per AMD serve prima che un driver AMD accenda l'uscita (A31-A33), poi la
-  stessa correzione di IOAudioHDA verso il controller 1002:AAF0. Da non mettere insieme ad AnathemaHDA sullo stesso
-  controller: AnathemaHDA lo lascia libero (non parte), quindi non si danno fastidio.
+  stessa correzione di IOAudioHDA verso il controller 1002:AAF0. AnathemaHDA quel controller lo lascia libero, quindi i due non si
+  danno fastidio.
 
 ## 4. Dischi
 
@@ -154,7 +154,87 @@ PCIe; un disco SATA sull'AHCI di q35. Chiavetta con `M27_NET=1 M27_NET_ALC=1 M27
 (`desktop.py`) scrive cosa vede macOS; a metà la macchina di GitHub «infila» le cuffie (`qom-set codec jack-headphone true`).
 Processore EPYC simulato come nelle altre prove (uno Skylake simulato si ferma, A1).
 
-RISULTATI_QEMU
+### 7.1 Run `51584180288`: riuscita (mappa 22 minuti + controllo senza mappa 7 minuti)
+
+Copia `50842167900` (beta1), chiavetta con `M27_NET=1 M27_NET_ALC=1 M27_NET_RE=1 M27_HDA=1` (collezione 12 MB, 73 kext, aperti
+solo i 3 simboli AMFI di sempre), processore EPYC simulato, 8 GB.
+
+**USB, con la mappa (come il PC vero):**
+
+- caricatore: `xhci 00:07.0: 16 msi vector(s)` (quindi niente patch INTx), `usb map 00:07.0: MaxPorts 26, protocols [usb2 1+16,
+  usb3 17+10]`, `ports in use: 3-4,17,26`, nessun nodo ACPI (QEMU non ne ha), tolte le USB 2 dalla 16 alla 6 («USB2 only»),
+  `keeping 15 of 26 ports: 1-5,17-26`;
+- macOS: `AnathemaUSBMap: 00:07.0: 15 root ports from the loader's map`; porte 1-5 e 17-26 create, quelle sopra la 15 con
+  `usb-port-location` 6-15; **il disco di macOS sulla porta USB 3 numero 17** (`Got boot device = .../port@17@07600000/QEMU USB
+  HARDDRIVE`, velocità SuperSpeed), la chiavetta di dati sulla 26, tastiera e mouse sulle 3 e 4. Avvio fino alla scrivania.
+
+**USB, controllo con `\anathema\no-usb-map`:** `usb map: skipped, \anathema\no-usb-map exists`; macOS: `AppleUSBXHCI::createPorts:
+ports limit reached. Not creating the remaining 11 ports`, solo 15 porte `AppleUSB20XHCIPort` (tutte USB 2), la tastiera c'è, il
+disco sulla 17 no: **«Still waiting for root device» per 7 minuti**, nessuna rete, nessun suono. È quello che succederebbe sul
+PC vero senza la mappa con macOS su una chiavetta USB 3 in una porta blu.
+
+**Rete, tutte e tre insieme:**
+
+| Scheda finta | Driver e righe del kernel | macOS | Traffico |
+| --- | --- | --- | --- |
+| I219-V 8086:15B8 (bus 0) | `AnathemaEM: I219-V (8086:15b8 rev 16), mac 31 phy 11 (id 0x015400a0), platform flash, ... MSI`; `link up, 1000 Mbit/s full duplex` | en0 «I219-V», DHCP 10.0.11.15, ping 0 % persi, 16 MiB dal server della macchina in 1,1 s con sha256 giusto, github.com e example.com 200 | 38 168 pacchetti, 0 errori |
+| Killer E2400 1969:E0A1 (dietro porta PCIe) | `AnathemaALC: Killer E2400 Gigabit Ethernet (1969:e0a1 rev 0x10), ... MSI`; `link up, 1000 Mbit/s full duplex, flow control` | en1 «Killer E2400 Gigabit Ethernet», DHCP, ping, 16 MiB in 1,25 s giusti, web 200 | 37 361 pacchetti, 0 errori |
+| RTL8111H 10ec:8168 (dietro porta PCIe) | `AnathemaRE: RTL8168H/8111H (10ec:8168), PCIe, MSI`, `PHY RTL8251`; `link up, 1000 Mbit/s full duplex, master` | en2 «RTL8168H/8111H», DHCP, ping, 16 MiB in 1,4 s giusti, web 200 | 37 367 pacchetti, 0 errori |
+
+Secondo giro dopo l'audio e la prova dei dischi: tutto uguale. Nessun «interrupt perso» di AnathemaRE in 22 minuti (la correzione
+`f9d0875e` non c'è nella beta1: il problema non si è visto qui).
+
+**Audio (ALC1150 finto, tutto muto finché il driver non accende il percorso):**
+
+- `AnathemaHDA: controller 8086:a170 gcap 4401 codecs 0001`, `codec 0: Realtek ALC1150 (10ec0900, ...)`, **`coefficient 7 was
+  0002: EAPD given back to the pins`**, tre uscite di linea (verde, arancio, nera), cuffie 0x1b, microfono dietro, ingresso di
+  linea, microfono davanti, S/PDIF: `ready: 3 line outs, 1 headphones, 3 inputs, S/PDIF`;
+- Core Audio: «Built-in Output» (Line Out, predefinita), «Microphone (rear)», «Line In», «Microphone (front)», «S/PDIF Output»;
+- `afplay` del tono di 1000 Hz: **arrivato all'uscita di linea** (3 s a 1000 Hz, livello -19,5 dB: è il volume di partenza di
+  macOS, il codec dice «dac 0x02 ... -19.50 dB»); poi la macchina infila le cuffie: `AnathemaHDA: headphones in: the headphones
+  play`, il codec dice «line-out: silent, its output amp is muted; headphone: dac 0x05 ... -19.50 dB», e il tono di 440 Hz arriva
+  **solo alle cuffie**. `0 FIFO or descriptor errors`. Il cambio casse/cuffie del pannello frontale funziona.
+
+**Dischi:**
+
+- NVMe dietro porta PCIe: `IONVMeController ... MSI-X configured`, `Successfully initialized NVMe drive` (due «AppleNVMe Assert
+  failed» senza conseguenze, come in E8); `diskutil eraseDisk APFS` riuscito, 256 MiB scritti (69 MB/s nella macchina virtuale),
+  smontati, rimontati e riletti **uguali**. macOS lo segna «External» perché la porta PCIe finta dichiara l'hot-plug; sul PC vero
+  lo slot M.2 di solito non lo dichiara.
+- SATA sull'AHCI di q35 (8086:2922, driver generico `AppleAHCI`; sul PC vero l'8086:A102 va a `AppleIntelPchSeriesAHCI`):
+  «Internal», APFS creato, 256 MiB scritti e riletti **uguali**.
+- USB: la chiavetta di dati sulla porta 26 vista (1,1 GB), il disco di sistema sulla 17.
+
+**Processore e energia:** `hw.activecpu: 1` (`cpus=1`), `machdep.xcpm.mode: 0`, `kern.hibernatemode: 0`; `pmset`: «System sleep
+preventers: .Display_boot» (lo schermo del firmware blocca l'S3, come in E7); il caricatore vede «firmware has _S3». Il TSC e le
+correzioni MSR qui sono quelli di un processore AMD (EPYC simulato), non dicono niente sullo Skylake vero.
+
+Cade solo `mds` (noto). Nessun panic.
+
+### 7.2 Run `51594129420`: riuscita (I219 con il PHY in ULP, codec vestito da ALC892, solo mappa, 18 minuti)
+
+Stessa chiavetta, `i219,device-id=0x15b8,ulp=on` (il PHY parte in Ultra Low Power, come dopo uno spegnimento con ULP armato; il
+modello ha la ME che risponde alla richiesta di uscita) e `hda-alc1220,vendor-id=0x10ec0892,strict-reset=on`.
+
+- **I219 in ULP:** `AnathemaEM: I219-V (8086:15b8 rev 16), mac 31 phy 11 ...`, `link up, 1000 Mbit/s full duplex`; en0 con DHCP,
+  ping, 16 MiB con sha256 giusto e web, due giri. Quindi `em_disable_ulp_lpt_lp` (con la ME) fa il suo lavoro.
+- Killer E2400 e RTL8111H come nella prima run; mappa USB e avvio dalla porta 17 uguali; NVMe e SATA scritti e riletti uguali.
+- **ALC892:** `AnathemaHDA: codec 0: Realtek ALC892 (10ec0892, ...)` (niente riga del coefficiente 7: l'ALC892 non è nella tabella),
+  stesse uscite e ingressi, il tono di 1000 Hz all'uscita di linea al livello giusto. Il modello non simula il bit 5 del
+  coefficiente 7 di Linux: il rischio del § 3 resta da vedere sul PC.
+- Le cuffie questa volta sono state infilate **dopo** il secondo tono (la macchina di GitHub legge la seriale ogni 20 s e il
+  servizio è stato più veloce), quindi anche il 440 Hz è uscito dalla linea; il cambio casse/cuffie è provato nella prima run.
+- Cade solo `mds` (noto). Nessun panic.
+
+### 7.3 Cosa queste prove non dicono
+
+- Il processore è un EPYC simulato con `cpus=1`: niente su Skylake, XCPM, TSC e più processori.
+- I modelli di Anthem sono scritti seguendo i driver di Linux e OpenBSD (le stesse fonti dei driver di Anathema): una scheda vera
+  può comportarsi diversamente (firmware della Killer, revisione del chip Realtek, NVM della I219). Il codec non simula il
+  coefficiente dell'ALC892.
+- L'xHCI è quello di QEMU (1b36:000d, 16 vettori), non l'8086:A12F, e non ci sono porte ACPI (`_UPC`/`_PLD`): sul PC vero la scelta
+  delle 15 porte usa le tabelle della scheda madre.
+- Lo SATA è l'AHCI di q35 con il driver generico, non `AppleIntelPchSeriesAHCI`.
 
 ## 8. Da leggere sul PC vero
 
@@ -206,7 +286,7 @@ Poi sotto macOS 27 (chiavetta con `M27_NET=1`, `M27_HDA=1` e, se serve, `M27_NET
 
 ## 10. File
 
-- `prova-desktop-a34.yml` (in `.github/workflows/`): la prova del § 7.
+- `prova-desktop-a34.yml` (in `.github/workflows/`, anche su `main` solo per poterlo lanciare): la prova del § 7.
 - `chiavetta-a34.sh`: passo 70 con gli interruttori di un PC fisso (copia di `chiavetta-e3.sh`).
 - `desktop.py`: servizio di launchd nel disco, lettura della seriale e dei WAV.
 - `raccogli-desktop.sh`: raccolta dalla live sul PC vero (sola lettura).
