@@ -1,0 +1,265 @@
+# Ricerca G2 (Anathema nuovo, tastiera e touchpad dei portatili): macOS 27 (la copia personale beta1) con i driver
+# d'input del main di Anathema (d7a1104: AnathemaI2CHID con INT3442-INT3447, AnathemaPS2, AnathemaAMDGPIO), compilati
+# dai sorgenti e collegati come fa il passo 70 del main (c71f7212: di base, senza M27_LAPTOP), avviato nel QEMU di
+# anthem-qemu (come E5) con tre ritocchi di prova (tools/ricerca-anathema-nuovo/g2/qemu/ritocchi.py). Modi:
+#   pci        come E5: controller I2C 8086:9d60 in PCI, touchpad con l'interrupt dell'I/O APIC (controllo);
+#   acpi       controller I2C Intel in modo ACPI (INT3442, come l'I2C4 INT3446 del Latitude 5285), interrupt dell'I/O APIC;
+#   acpi-gpio  come acpi, ma l'interrupt del touchpad è un GpioInt su un controller GPIO «INT344B» senza driver, come si
+#              pensa sia sul Latitude: AnathemaI2CHID deve leggerlo a tempo (polled).
+# Si guarda se i driver si collegano, cosa scrivono nel registro («AnathemaI2CHID state») e se gli eventi di tastiera USB,
+# touchpad I2C e tavoletta USB arrivano a macOS (HIDIdleTime). Copiato da prova-latitude-e5.yml (E5), che non cambia.
+# Solo testo nei registri: niente immagini dello schermo, nessun file di Apple caricato.
+# Vedi tools/ricerca-anathema-nuovo/g2/RISULTATI.md.
+name: prova-anathema-nuovo-g2
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (KDK di macOS 27.3, intestazioni dell'SDK)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "50842167900"
+      modo:
+        description: "pci = controller I2C in PCI (come E5); acpi = controller in modo ACPI INT3442; acpi-gpio = INT3442 e GpioInt senza driver; tutti = i tre insieme"
+        type: choice
+        options: ["tutti", "pci", "acpi", "acpi-gpio"]
+        default: "tutti"
+      nuovo_rev:
+        description: "Da quale versione di Anathema prendere i driver d'input (SHA intero; main d7a1104)"
+        type: string
+        default: "d7a1104c9a0aab6875da7c0f14e9742f0544db77"
+      minuti:
+        description: "Per quanti minuti far girare macOS"
+        type: string
+        default: "25"
+      argomenti:
+        description: "Argomenti di avvio di macOS in più"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    strategy:
+      fail-fast: false
+      matrix:
+        modo: ${{ fromJSON(github.event.inputs.modo == 'tutti' && '["pci","acpi","acpi-gpio"]' || format('["{0}"]', github.event.inputs.modo)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MINUTI: ${{ github.event.inputs.minuti }}
+      MODO: ${{ matrix.modo }}
+      NUOVO_REV: ${{ github.event.inputs.nuovo_rev }}
+      ARGOMENTI: ${{ github.event.inputs.argomenti }}
+    steps:
+      - name: Licenza Apple e processore
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+          # come prova-amd-avvio: su AMD un EPYC simulato; su Intel lo stesso EPYC con vendor AMD (run 51213682324)
+          if grep -q AuthenticAMD /proc/cpuinfo; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
+          else echo "CPU_QEMU=EPYC-Rome,kvm=on,vendor=AuthenticAMD" >> "$GITHUB_ENV"; fi
+          tail -1 "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - name: Controlli
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: QEMU 11.1.4 di anthem-qemu con i ritocchi di G2
+        run: |
+          sudo docker build -q -t hml-qemu-g2 tools/ricerca-anathema-nuovo/g2/qemu
+          # i dispositivi del modo e se la macchina q35 accetta i8042=off: prove brevi, QEMU fermo (-S)
+          prova() { sudo docker run --rm hml-qemu-g2 sh -c "echo quit | timeout 20 qemu-system-x86_64 -machine $1 -S -display none -nodefaults -monitor stdio $2" >/tmp/p.txt 2>&1; }
+          M=q35,i8042=off; prova "$M" "" || { echo "i8042=off non accettato:"; cat /tmp/p.txt; M=q35; }
+          case "$MODO" in
+            pci)
+              BUS=
+              for b in lpss0.0 i2c-bus; do
+                if prova "$M" "-device intel-lpss-i2c,id=lpss0,addr=15.0 -device i2c-hid-touchpad,id=tp,bus=$b"; then BUS=$b; break; fi
+                echo "bus $b: $(tail -1 /tmp/p.txt)"
+              done
+              [ -n "$BUS" ] || { cat /tmp/p.txt; echo "::error::bus I2C del controller non trovato"; exit 1; }
+              DISP="-device intel-lpss-i2c,id=lpss0,addr=15.0 -device i2c-hid-touchpad,id=tp,bus=$BUS,address=0x2c" ;;
+            acpi)
+              DISP="-device acpi-i2c,id=i2c0,hid=INT3442,uid=0 -device i2c-hid-touchpad,id=tp,bus=i2c0.0,address=0x2c" ;;
+            acpi-gpio)
+              DISP="-device amd-gpio,hid=INT344B -device acpi-i2c,id=i2c0,hid=INT3442,uid=0 -device i2c-hid-touchpad,id=tp,bus=i2c0.0,address=0x2c,gpio=9" ;;
+            *) echo "::error::modo sconosciuto: $MODO"; exit 1 ;;
+          esac
+          prova "$M" "$DISP" || { cat /tmp/p.txt; echo "::error::QEMU non accetta i dispositivi del modo $MODO"; exit 1; }
+          echo "macchina: $M; dispositivi: $DISP"
+          echo "QEMU_MACCHINA=$M" >> "$GITHUB_ENV"; echo "QEMU_DISP=$DISP" >> "$GITHUB_ENV"
+
+      - name: Copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -qq socat >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq socat; }
+          for t in 1 2 3; do                        # la connessione a volte cade a metà: si riprova in una cartella nuova
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
+          ls -lh /work/copia
+
+      - name: Apertura della copia
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          ls -l /work/m27/stick /work/m27/deb
+
+      - name: Chiavetta con i driver d'input del main (solo il passo 70)
+        run: |
+          set -o pipefail
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e NUOVO_REV="$NUOVO_REV" -e LICENZE_APPLE=AGREE \
+            -e HML_XARGS="$ARGOMENTI" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-anathema-nuovo/g2:/g2:ro" \
+            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /g2/chiavetta-g2.sh' 2>&1 | tail -60
+
+      - name: Disco con macOS 27 (scritto come fa la live)
+        run: |
+          set -o pipefail
+          truncate -s 40G /work/usb.raw
+          loop=$(sudo losetup --find --show /work/usb.raw)
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
+          sudo losetup -d "$loop"
+          sudo rm -rf /work/m27/deb /work/kcg2/kdk
+          ls -ls /work/usb.raw
+
+      - name: Servizio di prova nel disco (ioreg e HIDIdleTime sulla console)
+        run: |
+          R=/work/radice; sudo rm -rf "$R"
+          python3 -I tools/ricerca-anathema-nuovo/g2/servizio-g2.py radice "$R"
+          # anathema-media è stato compilato in Alpine dal passo della chiavetta: apfs-edit gira lì
+          sudo docker run --rm -v /work:/work alpine:3.25 sh -c '
+            apk add -q --no-cache bash libgcc >/dev/null
+            AM=/work/kcg2/src/target/release/anathema-media; R=/work/radice
+            dove=
+            for n in 1 2 3 4 5; do
+              r=$("$AM" apfs-edit "/work/usb.raw@p$n" 2>&1 || true)
+              echo "   partizione $n: $(echo "$r" | tr "\n" " " | cut -c1-160)"
+              if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove="/work/usb.raw@p$n"; break; fi
+            done
+            [ -n "$dove" ] || { echo "nessun volume M27 modificabile"; exit 1; }
+            set --
+            for d in /usr/local /usr/local/hml-input /Library/LaunchDaemons; do
+              "$AM" apfs-edit "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || set -- "$@" mkdir "$d" --mode 755 --owner 0:0
+            done
+            for f in $(cd "$R" && find . -type f | sort); do
+              rel=${f#.}; modo=644; [ -x "$R/$rel" ] && modo=755
+              set -- "$@" put "$rel" --from "$R/$rel" --mode "$modo" --owner 0:0
+            done
+            "$AM" apfs-edit "$dove" --volume M27 "$@" | tail -6
+            for f in /usr/local/hml-input/prova.sh /Library/LaunchDaemons/org.hackmate.input.plist /System/Library/LaunchDaemons/org.hackmate.input-ioreg.plist; do
+              echo "   $f: $("$AM" apfs-edit "$dove" --volume M27 stat "$f" 2>&1 | head -1 | cut -c1-150)"
+            done'
+
+      - name: macOS 27 con touchpad I2C, tastiera e tavoletta USB (QEMU di anthem-qemu, ritocchi G2)
+        run: |
+          cd /work
+          secs=$((MINUTI * 60)); t0=$(date +%s)
+          echo "processore per macOS: $CPU_QEMU; macchina $QEMU_MACCHINA; modo $MODO: $QEMU_DISP"
+          # gli eventi: aspetta «HMLINPUT pronto» sulla seriale, poi tastiera, touchpad, tavoletta (invia.py di E5)
+          ( sleep 20; sudo python3 -I "$GITHUB_WORKSPACE/tools/ricerca-latitude/e5/invia.py" /work/qmp.sock /work/serial.log \
+              /work/fasi.txt $((secs - 300)) > /work/invia.log 2>&1 ) &
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e DISP="$QEMU_DISP" hml-qemu-g2 sh -c '
+            qemu-system-x86_64 --version | head -1 >&2
+            cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+            exec timeout "$0" qemu-system-x86_64 -machine "$2",accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -monitor unix:/work/mon.sock,server,nowait -qmp unix:/work/qmp.sock,server,nowait -device qemu-xhci,id=xhci \
+              -m 8G -smp 1 -vga std -serial file:/work/serial.log -nic none \
+              -device usb-kbd,id=kbd,bus=xhci.0,port=3 -device usb-tablet,id=tab,bus=xhci.0,port=4 \
+              $DISP \
+              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0' \
+            "$secs" "$CPU_QEMU" "$QEMU_MACCHINA" 2> /work/qemu.log || true
+          wait || true
+          run=$(( $(date +%s) - t0 ))
+          echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
+          [ "$run" -ge 60 ] || { sudo cat /work/qemu.log; echo "::error::QEMU si è fermato subito"; exit 1; }
+
+      - name: Registri (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0
+          sudo chmod a+r serial.log qemu.log kcbuild-g2.log mappa-g2.txt test-g2.txt fasi.txt invia.log 2>/dev/null || true
+          echo "== modo: $MODO; driver d'input da $NUOVO_REV"
+          echo "== prove unitarie dei driver d'input"; cat test-g2.txt 2>/dev/null | grep -E 'riuscita|FALLITA|ok$|non c' || true
+          echo "== collegamento della chiavetta: simboli non risolti"
+          grep -A40 '^UNRESOLVED' kcbuild-g2.log | head -40 || echo "(nessuno)"
+          grep -E '^kexts selected' kcbuild-g2.log || true
+          for b in net.summyt.anathema.i2chid net.summyt.anathema.ps2 net.summyt.anathema.amdgpio net.summyt.anathema.platform; do
+            grep -q "^$b " mappa-g2.txt 2>/dev/null && echo "   nella collezione: $b" || echo "   NON nella collezione: $b"
+          done
+          echo "== QEMU"; head -20 qemu.log
+          echo "== eventi mandati (invia.py)"; cat invia.log fasi.txt 2>/dev/null
+          echo "== eventi arrivati a macOS (HIDIdleTime)"
+          python3 -I "$GITHUB_WORKSPACE/tools/ricerca-anathema-nuovo/g2/servizio-g2.py" rapporto serial.log fasi.txt 2>&1 || true
+          echo "== stato dei driver d'input nel registro"
+          grep -a 'HMLINPUT stato' serial.log | cut -c1-400 | head -20
+          echo "== servizio di prova: registro di IOKit (righe HMLINPUT, senza le letture di HIDIdleTime)"
+          grep -a 'HMLINPUT' serial.log | grep -v 'HMLINPUT inattivo' | cut -c1-260 | head -400
+          echo "== servizio di prova: prime e ultime letture di HIDIdleTime"
+          grep -a 'HMLINPUT inattivo' serial.log | head -5; echo "..."; grep -a 'HMLINPUT inattivo' serial.log | tail -5
+          echo "== kernel: piattaforma ACPI, PS/2, I2C, GPIO, HID"
+          grep -aiE "AnathemaACPI|AnathemaI2CHID|AnathemaPS2|AnathemaAMDGPIO|I2C|GPIO|IOHIDEventDriver|IOHIDInterface|IOUSBHostHID|anacpi" serial.log | grep -v HMLINPUT | awk '!s[$0]++' | cut -c1-240 | head -150
+          echo "== kernel: kext che non si caricano o simboli mancanti"
+          grep -aiE "kext.*(fail|error|not load|unable)|OSKext.*(fail|error)|undefined symbol|unresolved" serial.log | awk '!s[$0]++' | cut -c1-220 | head -30
+          echo "== programmi della scrivania"
+          for p in launchd hidd WindowServer loginwindow Dock Finder; do echo "   $p: $(grep -ac "$p" serial.log) righe"; done
+          echo "== arresti anomali"; grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)|m27aot-crash|Crashed|SIGSEGV|SIGABRT" serial.log | awk '!s[$0]++' | cut -c1-300 | head -30
+          echo "== kernel: errori"; grep -aiE "panic|backtrace|page fault|assert" serial.log | awk '!s[$0]++' | head -30
+          echo "== panic del kernel (motivo e pila)"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
+          echo "== righe della seriale: $(wc -l < serial.log)"
+          echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
+          mkdir -p /work/rapporto && cp serial.log qemu.log kcbuild-g2.log mappa-g2.txt test-g2.txt fasi.txt invia.log /work/rapporto/ 2>/dev/null || true
+
+      - name: Carica i registri
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registri-anathema-nuovo-g2-${{ matrix.modo }}
+          path: /work/rapporto/
+          if-no-files-found: ignore
+          retention-days: 30
