@@ -185,11 +185,35 @@ else
 fi
 # Lista dei programmi di sistema (trust cache) nella collezione: dal loro main il passo 70 non costruisce una chiavetta
 # senza (il caricatore la rifiuterebbe), a meno di M27_TRUST_CACHE=0, che scrive anx_no_trust_list=1 negli argomenti.
-# La lista la fa il passo 81 dal volume installato: se la copia l'ha (trustcache.bin) la si usa, altrimenti (copie fino
+# La lista la fa il passo 81 dal volume installato: se la copia l'ha (trustcache.bin, o nella collezione della sua
+# chiavetta) la si usa, altrimenti (copie fino
 # all'installer 0.1.0) si costruisce senza, come prima: nessun programma conta come «di sistema».
 if grep -q stick_list_args "$P/config.sh" 2>/dev/null; then
+	rm -f "$M/trustcache.bin"
 	if [ -s /work/m27/trustcache.bin ]; then
 		cp /work/m27/trustcache.bin "$M/trustcache.bin"
+	else
+		# la copia non porta trustcache.bin (anathema-prova.yml non lo mette nel file cifrato): la lista è anche
+		# dentro la collezione della chiavetta della copia, nel posto di AnathemaAMFI («AnathemaTCSlot1», capienza
+		# u32, lunghezza u32, poi la lista: anathema-media trustcache.rs embedded)
+		mcopy -n -i /work/m27/stick/stick.img ::/anathema/xkc.bin "$W/xkc-copia.bin"
+		python3 -I - "$W/xkc-copia.bin" "$M/trustcache.bin" <<'PYEND' || true
+import struct, sys
+d = open(sys.argv[1], "rb").read()
+mark = b"AnathemaTCSlot1\0"
+i = d.find(mark)
+if i < 0 or d.find(mark, i + 1) >= 0:
+    sys.exit("collezione della copia senza posto per la lista (copia fatta prima della lista di fiducia)")
+cap, n = struct.unpack_from("<II", d, i + len(mark))
+if not 0 < n <= cap:
+    sys.exit("la collezione della copia ha il posto per la lista, ma vuoto")
+open(sys.argv[2], "wb").write(d[i + len(mark) + 8:i + len(mark) + 8 + n])
+print(f"lista dei programmi di sistema presa dalla collezione della copia: {n} byte")
+PYEND
+		rm -f "$W/xkc-copia.bin"
+	fi
+	if [ -s "$M/trustcache.bin" ]; then
+		"$AM" trust-cache-info "$M/trustcache.bin" --uuid "$(cat "$M/target_uuid")" || { echo "la lista della copia non è per il suo volume"; exit 4; }
 		log "lista dei programmi di sistema della copia: trustcache.bin ($(stat -c %s "$M/trustcache.bin") byte)"
 	else
 		rm -f "$M/trustcache.bin"; export M27_TRUST_CACHE=0
