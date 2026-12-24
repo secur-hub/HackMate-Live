@@ -390,6 +390,27 @@ static int metal(void)
 		p("MTLCreateSystemDefaultDevice: %s", d ? "un dispositivo" : "nullo");
 		if (d) descrivi_dispositivo(d, "predefinito");
 	}
+	/* i 12 metodi che macOS 27 ha tolto e che il driver Bronze chiama (polaris-inventario.py, sezione 15): li rimette
+	   HMLMetalAdattatore, se caricato con DYLD_INSERT_LIBRARIES */
+	void *(*cls)(const char *) = sim(lib_objc, "objc_getClass");
+	void *(*metodo)(void *, void *) = sim(lib_objc, "class_getInstanceMethod");
+	if (cls && metodo) {
+		static const char *const SEL[] = {"setVertexGlobalConstantsBase:", "setVertexGlobalConstantsSize:",
+			"setFragmentGlobalConstantsBase:", "setFragmentGlobalConstantsSize:", "setTileGlobalConstantsBase:",
+			"setTileGlobalConstantsSize:", "setObjectGlobalConstantsBase:", "setObjectGlobalConstantsSize:",
+			"setMeshGlobalConstantsBase:", "setMeshGlobalConstantsSize:", 0};
+		for (int giro = 0; giro < 2; giro++) {
+			int n = 0;
+			void *r = cls("_MTLRenderPipelineState"), *c = cls("_MTLComputePipelineState");
+			for (int i = 0; SEL[i] && r; i++) n += metodo(r, sel_registerName(SEL[i])) != 0;
+			if (c) n += (metodo(c, sel_registerName("setGlobalConstantsBase:")) != 0) +
+				    (metodo(c, sel_registerName("setGlobalConstantsSize:")) != 0);
+			p("metodi set*GlobalConstants* presenti in _MTLRenderPipelineState/_MTLComputePipelineState: %d su 12%s", n,
+			  giro ? " (dopo 3 s)" : "");
+			if (n == 12) break;
+			sleep(3);
+		}
+	}
 	/* le classi del driver Bronze ci sono nel processo dopo il dlopen? (senza dispositivo il Metal non lo carica) */
 	void *(*objc_getClass)(const char *) = sim(lib_objc, "objc_getClass");
 	void *bronze = apri(EXT "AMDMTLBronzeDriver.bundle/Contents/MacOS/AMDMTLBronzeDriver");

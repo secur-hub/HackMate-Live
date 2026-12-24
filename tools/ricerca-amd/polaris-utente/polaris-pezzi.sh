@@ -10,7 +10,8 @@
 # Risultato: $W/polaris/radice (percorsi come nel disco) e $W/polaris/anathema-media. Sono file di Apple: restano nella
 # macchina della prova, mai pubblicati. Va lanciato dalla cartella del repository, con LICENZE_APPLE=AGREE.
 # Variabili: ANATHEMA_REV, HAO_REV, HAO_SHA_CACHE_DYLIB, HAO_SHA_DSC, HML_POLARIS (si|no), HML_POLARIS_PACCHETTI
-# (nomi dei pacchetti, predefiniti i cinque sopra), W (predefinita /work).
+# (nomi dei pacchetti, predefiniti i cinque sopra), HML_POLARIS_ADATTATORE (si|no: HMLMetalAdattatore per i 12 metodi
+# tolti in macOS 27, caricato nel programma di prova), W (predefinita /work).
 set -euo pipefail
 [ "${LICENZE_APPLE:-}" = AGREE ] || { echo "serve LICENZE_APPLE=AGREE"; exit 1; }
 REPO=$PWD
@@ -95,18 +96,27 @@ for d, _, fs in sorted(os.walk(sys.argv[1])):
               f" firma {firma}; librerie: {', '.join(libs)}"[:1000])
 PY
 	echo "  grandezza dei pacchetti: $(du -sh "$E" | cut -f1)"
+	# i 12 metodi set*GlobalConstants* tolti in macOS 27 li chiama anche il driver Bronze (polaris-inventario.py, sezione
+	# 15): lo stesso HMLMetalAdattatore del Metal Intel, caricato nel programma di prova con DYLD_INSERT_LIBRARIES
+	if [ "${HML_POLARIS_ADATTATORE:-si}" = si ]; then
+		mkdir -p "$R/radice/usr/lib"
+		"$REPO/tools/ricerca-igpu/HMLMetalAdattatore/build.sh" "$R/radice/usr/lib" | tail -2
+		rm -f "$R/radice/usr/lib/HMLLanciatoreCompilatore"
+	fi
 	rm -rf "$R/tahoe"
 fi
 
 log "programma di prova HMLProvaPolaris e servizio di launchd"
 D=$R/radice/usr/local/hml-polaris; mkdir -p "$D" "$R/radice/Library/LaunchDaemons"
 "$QUI/HMLProvaPolaris/build.sh" "$D"
-python3 -I - "$R/radice/Library/LaunchDaemons/org.hackmate.provapolaris.plist" <<'PY'
-import plistlib, sys
+python3 -I - "$R/radice/Library/LaunchDaemons/org.hackmate.provapolaris.plist" "$R/radice/usr/lib/HMLMetalAdattatore.dylib" <<'PY'
+import os, plistlib, sys
 d = {"Label": "org.hackmate.provapolaris", "ProgramArguments": ["/usr/local/hml-polaris/HMLProvaPolaris"],
      "RunAtLoad": True, "KeepAlive": False, "StandardOutPath": "/dev/console", "StandardErrorPath": "/dev/console",
      # os_log dei framework (Metal, OpenGL, VideoToolbox, AppleGVA) anche sullo stderr, quindi sulla console
      "EnvironmentVariables": {"OS_ACTIVITY_DT_MODE": "1"}}
+if os.path.exists(sys.argv[2]):
+    d["EnvironmentVariables"]["DYLD_INSERT_LIBRARIES"] = "/usr/lib/HMLMetalAdattatore.dylib"
 plistlib.dump(d, open(sys.argv[1], "wb"), fmt=plistlib.FMT_XML)
 PY
 echo "  file in tutto: $(find "$R/radice" -type f | wc -l)"
