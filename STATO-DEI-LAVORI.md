@@ -2646,6 +2646,153 @@ senza Metal non collegare il monitor esterno con macOS acceso (il pannello si sp
 aspettarsi immagine sul monitor; con Metal collegarlo prima di accendere è la strada più sicura (A24), e a caldo nel
 simulatore funziona anche.
 
+### 3.9 PC fisso i7-6700K con RX 580/570 (sessione A, agenti A30-A34, 24/12)
+
+PC di un amico: i7-6700K (Skylake), scheda madre Z170 o H170 da confermare, HD 530 (8086:1912), RX 580 (1002:67DF).
+Deve andare anche con una RX 570. Le parti sotto macOS 27 sono in § 3.3b (A31, A32, A33) e nella parte di A34.
+
+#### A30: strada OpenCore (HackMate, fino a Tahoe 26) (24/12, finito; ramo `prova/a30`, cartella `tools/ricerca-desktop/a30/`)
+
+Fonti: le guide Dortania (OpenCore Install Guide, commit `6680f2d` del 15/3/2026: pagine Tahoe, Ventura, Skylake,
+SMBIOS; GPU Buyers Guide `63cad31`), lette da GitHub perché il sito non si raggiunge da qui. Driver di Tahoe 26.7.3
+(KDK 25G342) guardati solo in locale, nella copia già estratta nello scratchpad. HackMate letto al commit `0fb724e`.
+Nessuna run di GitHub.
+
+**1. Fino a che macOS arriva questo PC.**
+- **Hardware: fino a Tahoe 26.** Questo l'ho controllato sulle IOPCIMatch di Tahoe 26.7.3:
+  - **RX 570/580/590 (67DF): driver nativi.** Li prendono `AMD9500Controller` (Wrangler e Controller),
+    `AMDRadeonX4000` (classe Ellesmere) e `X4000HWServices`. La classe Baffin prende 67E0-67EF e 67FF.
+    Non serve nessuna proprietà, e WhateverGreen non serve per farle riconoscere. Il Mac Pro 2019 (MacPro7,1),
+    supportato da Tahoe, ha la Radeon Pro 580X, che è una Polaris.
+  - **6FDF e 699F non sono in nessuna lista.**
+  - **HD 530:** Tahoe non ha più `AppleIntelSKL*`, ma ha `AppleIntelKBLGraphicsFramebuffer` e
+    `AppleIntelKBLGraphics` con 5912. Quindi si può ancora presentare come Kaby Lake. Secondo Dortania (pagina
+    Ventura) questo cambio richiede WhateverGreen 1.6.1 o successivo.
+  - **Processore:** Skylake ha AVX2 e XCPM. Per tutti gli SMBIOS che servono ci sono i profili energetici
+    (`Mac-*.plist` di X86PlatformPlugin): iMac17,1, 19,1, 20,1, iMacPro1,1 e MacPro7,1.
+  - **Audio integrato:** `AppleHDA` manca. C'è `AppleGFXHDA`, quindi l'audio HDMI/DP della RX funziona. Le
+    prese della scheda madre in Tahoe restano mute: è il limite «audio» che la live già mette a 15.
+- **Rischio per Tahoe (Dortania, pagina Tahoe):** WhateverGreen ha problemi con le uscite delle schede AMD in
+  macOS 26 e, se va in panic, va tolto. Senza WhateverGreen la HD 530 non si può presentare come Kaby Lake.
+  Per Tahoe conviene quindi **spegnere la HD 530 nel BIOS e usare MacPro7,1**. Ho guardato la politica degli
+  schermi (`AppleGraphicsDevicePolicy` di Tahoe): MacPro7,1 non è nella sua tabella, quindi non ha limiti
+  sulle uscite. iMac17,1 ha `Config2`, iMac19,1/20,1 `Config3` e iMacPro1,1 `Config4`, tutte con regole su
+  `GFX0`. Sono le regole che WhateverGreen di solito toglie.
+- **Con la live di oggi: fino a Ventura 13.** `recovery.compatible_versions()` di HackMate nasconde Sonoma,
+  Sequoia e Tahoe a ogni processore Intel sotto la 7ª generazione (`min_gen=7`), anche se lo schermo lo
+  gestisce la RX. La live copia questa regola (`hwprobe/macos.py`, `VERSIONS`): **consiglia macOS Ventura
+  (13)**, con il motivo «Limite di HackMate per questo hardware».
+- **SMBIOS:**
+  - HackMate usa sempre **iMac17,1** per Skylake fisso (`SMBIOS_MAP[(6, "desktop")]`), anche per Ventura.
+    Apple ha tolto iMac17,1 proprio in Ventura: si avvia solo grazie a `-no_compat_check`, che HackMate mette
+    sempre. Gli aggiornamenti, e forse anche l'installatore, vogliono `revpatch=sbvmm`, che HackMate mette solo
+    se nessuna scheda video è supportata. È la stessa classe del difetto (6) trovato da D per Sequoia sul
+    MacBookPro14,1: **da verificare sul PC vero**.
+  - Cosa conviene, secondo Dortania e la tabella sopra:
+    - Monterey 12: iMac17,1;
+    - Ventura 13: **iMac18,3** (Kaby Lake con Radeon Pro 570/575/580, la copia più vicina di questo PC) oppure
+      MacPro7,1;
+    - Sonoma 14 e Sequoia 15: iMac19,1 (con la HD 530 senza schermo) oppure iMacPro1,1 o MacPro7,1 (HD 530
+      spenta);
+    - Tahoe 26: **MacPro7,1** (iMac20,1 vorrebbe una grafica Comet Lake per i video).
+  - Una sola scelta per tutto, da 13 a 26: MacPro7,1 con la HD 530 spenta. I video li fa la RX con il driver
+    video AMD. RestrictEvents (HackMate lo mette sempre) toglie gli avvisi di memoria e PCI.
+- **In breve:**
+  - oggi, con la live: Ventura;
+  - con l'hardware e una EFI corretta a mano: Sequoia 15 (tutto funziona) e Tahoe 26 (senza le prese audio
+    della scheda madre, e con il rischio WhateverGreen);
+  - con la RX 580 2048SP: nessuna versione con accelerazione grafica (punto 2).
+
+**2. Varianti delle schede.**
+- **RX 570/580 da 4 e 8 GB, RX 590 (67DF E1), RX 480/470 (C7/CF):** per macOS sono la stessa cosa. Stesso id,
+  stessi kext, la memoria la legge dalla scheda (A33). Per la live sono tutte «Ellesmere [Radeon RX
+  470/480/570/570X/580/580X/590]».
+- **RX 580 2048SP e RX 590 GME (6FDF):** Dortania le dà come **non supportate**. Lo spoof a 67DF nelle
+  `DeviceProperties` (`device-id` = `DF670000` su `PciRoot(0x0)/Pci(0x1,0x0)/Pci(0x0,0x0)`) fa agganciare i
+  kext. Però A33 ha visto che `AMD9500Controller` rilegge il numero del chip dalla scheda (registro 0x150FFF3) e
+  6FDF finisce in una famiglia sconosciuta. Per questo i successi di cui parla la comunità arrivano soprattutto
+  dopo aver cambiato o riscritto la VBIOS. Va detto come esperimento, non come soluzione. HackMate non fa
+  niente per queste schede, e oggi la live non avvisa.
+- **Lexa (699F, RX 550/540):** spoof a 67FF (`FF670000`), verificato dalla comunità. HackMate non lo fa.
+- **Uscite:** con le Polaris il driver legge le uscite dalla VBIOS. Di solito DP, HDMI (anche 4K a 60 Hz,
+  HDMI 2.0) e DVI-D funzionano tutte, e l'audio HDMI/DP va con `AppleGFXHDA`. La parte analogica del DVI-I
+  (adattatori VGA) no. Se un'uscita resta nera conviene la DisplayPort. Con gli SMBIOS iMac c'è la politica
+  `GFX0` di sopra, e WhateverGreen la toglie. Dortania sconsiglia le Polaris XFX (460/560), PowerColor, HIS e
+  VisionTek, per VBIOS che non vanno d'accordo con macOS.
+
+**3. Cosa riconosce già la live** (finto PC `pc_6700k.py`: Z170, HD 530, RX 580/570/590/2048SP, I219-V,
+ALC1150; prova `prova_pc.py`; 12 test in `test_pc_6700k.py`).
+- **Bene:**
+  - processore 06_5E «Skylake-S/H», generazione 6, `oc_platform` Skylake;
+  - chipset Z170 (e H170) dal controller LPC;
+  - HD 530 come grafica integrata e RX come dedicata AMD;
+  - codec ALC1150 corretto (HackMate leggeva l'HDMI della RX);
+  - SMBIOS iMac17,1;
+  - kext attesi: Lilu, VirtualSMC, WhateverGreen, IntelMausi, AppleALC, USB.
+- **Config.plist di HackMate (Ventura, HD 530 accesa):**
+  - HD 530 senza schermo come Kaby Lake: `AAPL,ig-platform-id` **0x59120003** (`03001259`), `device-id`
+    `12590000`, `AAPL,GfxYTile`. Per Monterey e precedenti resta **0x19120001** (`01001219`) senza `device-id`,
+    come in Dortania;
+  - nessuna proprietà per la RX, che va bene così;
+  - argomenti di avvio `-v debug=0x100 keepsyms=1 -no_compat_check alcid=1`;
+  - kext Lilu, VirtualSMC, WhateverGreen, AppleALC, RestrictEvents, FeatureUnlock, CPUFriend, SMCProcessor,
+    SMCSuperIO, SMCRadeonGPU, IntelMausiEthernet, RadeonSensor e USBToolBox;
+  - quirk `AppleXcpmCfgLock` e `AppleCpuPmCfgLock`.
+  - Con la HD 530 spenta: niente proprietà per la grafica, sempre iMac17,1. Senza grafica integrata è una
+    scelta debole per i video: meglio iMacPro1,1 o MacPro7,1.
+  - `ocvalidate` di OpenCore 1.0.7: nessun problema in tutti e 9 i casi (3 schede, versioni 13, 15 e 26).
+- **Mancanze (proposta per C: `tools/ricerca-desktop/a30/proposta-hwprobe.patch`, non applicata; con la patch
+  passano i 479 test di `tests/`, con e senza HackMate vero):**
+  1. nessun avviso per la 2048SP (6FDF) né per le Lexa: controlli nuovi `gpu-amd-6fdf` e `gpu-amd-lexa`
+     (avviso, con la voce `device-id` da aggiungere e quanto ci si può fidare);
+  2. nessuna spiegazione della HD 530 senza schermo: `igpu-senza-schermo` (informazione) per i fissi Intel dalla
+     6ª alla 10ª generazione con una scheda AMD che funziona. Dice di collegare i monitor alla RX e cosa mettere
+     nel BIOS (grafica principale PEG, iGPU Multi-Monitor attivo oppure grafica integrata spenta). Compare anche
+     sul fisso Z390 dei test, ed è giusto;
+  3. nessuna spiegazione del limite a Ventura: nota `macos-hackmate-amd` per i fissi Intel dalla 4ª alla 6ª
+     generazione con una scheda AMD che funziona.
+- **Per HackMate:** è un loro limite, non nostro. Il testo da passare agli autori, in inglese, è in
+  `tools/ricerca-desktop/a30/LEGGIMI.md`: versioni 14-26 per i fissi dalla 4ª alla 6ª generazione con scheda
+  AMD, SMBIOS per versione, il caso iMac17,1/Ventura, e `efi_check` che segnala come sbagliato il cambio
+  corretto `03001259`. Non l'ho inviato.
+
+**4. Prova della EFI.**
+- `costruisci_efi.py` costruisce in locale, con `build_runner.run(device="local")` di HackMate, la EFI per la
+  RX 580 e Ventura. **Arriva al menu di OpenCore in QEMU** (`avvia_qemu.sh`: OVMF, chiavetta USB, TCG senza
+  KVM). Nel registro di OpenCore: «Loaded configuration», «Showing menu», risoluzione messa a 4096x2160 (con
+  `Resolution=Max` prende il modo più grande, come sospettava D).
+- **Limiti della prova:**
+  - da qui l'API di GitHub per i repository degli altri dà 403, quindi HackMate non ha scaricato i 13 kext e
+    li ha tolti dal config.plist (`ocvalidate` l'ho fatto anche sui config.plist interi, con i kext);
+  - le SSDT vengono dal DSDT di questo contenitore, non dal PC (SSDT-PLUG non generata);
+  - non c'è la Recovery e in QEMU non c'è una Polaris: dice solo che la configurazione si legge e il menu
+    parte.
+- La EFI contiene HfsPlus.efi: resta nello scratchpad, mai pubblicata.
+
+**Da chiedere al proprietario del PC:**
+1. marca e modello esatti della scheda madre (Z170 o H170? Lo dice anche il rapporto della live) e versione del
+   BIOS;
+2. nel BIOS:
+   - CSM spento (solo UEFI);
+   - Above 4G Decoding (c'è?);
+   - grafica principale (PEG/IGFX) e «iGPU Multi-Monitor»;
+   - CFG Lock (sui Z170 spesso non si vede: HackMate mette già `AppleXcpmCfgLock`);
+   - Secure Boot, SATA in AHCI;
+3. marca e modello della scheda video, e se è una «2048SP». L'id lo legge la live: 67DF va bene, 6FDF no;
+4. quanta RAM, e quali dischi (SATA o NVMe, marca; il disco per macOS e se c'è Windows da tenere);
+5. monitor e cavi: quali uscite della RX usa (DP, HDMI, DVI) e a che risoluzione;
+6. che versione vuole:
+   - Ventura si può già con la live;
+   - Sequoia o Tahoe chiedono di sistemare la EFI a mano: MacPro7,1, HD 530 spenta, `revpatch=sbvmm` se serve;
+7. scheda Wi-Fi o Bluetooth, se ce n'è una.
+
+**Da provare sul PC vero:**
+1. la live 1.10 in modalità assistita, per il rapporto. Si confronta con il finto PC, soprattutto la grafica e
+   l'id della RX;
+2. HackMate con Ventura: se l'installatore rifiuta il modello, aggiungere `revpatch=sbvmm` oppure mettere
+   iMac18,3 nell'editor di HackMate («SMBIOS model»);
+3. se si vuole andare oltre, una EFI a mano con MacPro7,1 e la HD 530 spenta nel BIOS, prima Sequoia, poi Tahoe.
+
 ---
 
 ## 4. Domande degli amici a cui si è già risposto
@@ -2811,7 +2958,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 10:20 | A28 (agente di A) | **Prova dell'Anathema nuovo** (chiesta dal proprietario, § 3.5c): la nostra strada Intel (`chiavetta-intel.sh`, `kc-con-intel.sh`, Metal `si-iop`) con il `main` di Anathema `d7a1104` sul NUC8 simulato; che cosa si rompe (collezione, lista di fiducia, AMFI). Ramo `prova/a28`; `ANATHEMA_REV` su `main` e `prossima-versione` non si tocca | **finito** (§ 3.5c, «A28: prova dell'Anathema nuovo»): **riuscita**. Chiavetta del `main` `d7a1104` (caricatore, collezione con i driver Intel, AnathemaAMFI nuovo) sul sistema 0.1.0 (`51178794578`), NUC8 simulato, 30 min: `51555422002` `si-iop` (`CompositorMetal`, 13.808 command buffer, 0 errori) e `51555434589` `metal=no` (100% di punti accesi), nessun panic né crash. Si rompeva `chiavetta-intel.sh` (passo 70 del `main` senza lista e caricatore della copia): corretto sul ramo `prova/a28`, non unito. Per F: `root27` prima del passo 81, solo patch 03 per `d7a1104`, `DYLD_` di WindowServer con la lista accesa (non provato, serve una copia del `main`). Copia nuova non lanciata |
 | 24/12 12:00 | A29 (agente di A) | **4K scartato in modo pulito con poca memoria grafica** (chiesto dal proprietario, seguito di A26): con 32 MB riservati (Latitude, piattaforma 59160000, correzione dei 32 MB di D) macOS deve scartare da solo i modi che non ci stanno e scegliere il più alto che ci sta (per esempio 2560x1440), senza schermo nero né panic, anche a caldo; dove sta il controllo nel driver di Apple; nota per la guida. Ramo `prova/a29` (da `prova/a26`) | **finito** (24/12): lo scarto è già pulito. Il controllo è `ValidateSourceSize` nel driver di Apple: un'immagine a 32 bit (righe allineate a 512 byte) deve stare nella stolen di un framebuffer; con i 19 MB della correzione il 4K no (a qualunque frequenza), 2560x1440, 2560x1600 e 3440x1440 sì; con 32 MB dal BIOS il 4K non ci sta in nessun caso (stolen al massimo 30 MB). Monitor finto 4K + 1440p + 1080p (`monitor-1440=on`, sul ramo): macOS accende direttamente 2560x1440 a 60 Hz, con Metal, senza Metal, a caldo e con il CDCLK basso, nessun panic; con 64 MB il 4K. Run `51573331552`, `51573313426`, `51573326430`, `51573416287`, `51573339352`, tutte riuscite (più `51573300443`, `51573352633`, `51573383696` fermate dalla macchina Intel). Nuovo `modi-kbl.py`; testo per la guida e proposta per D in § 3.3, «A29: 4K scartato con poca memoria grafica». Ramo `prova/a29` (`25230b3`), non va in `main` |
 | 24/12 12:40 | A | **Rapporto hardware senza dati riservati** (chiesto dal proprietario, trovato da G5): «Salva il rapporto» non copia più sulla chiavetta le tabelle ACPI MSDM e SLIC (chiave di Windows) né la tabella SMBIOS grezza `dmi/DMI.bin` (numero di serie, UUID); testi, README e limitazioni aggiornati, test nuovo. Solo `report.py`, non la proposta grande di G5 (`g5/proposta-hwprobe.patch`, resta per C) | **finito**: `prossima-versione` `0250346`, 569 test OK; per C: tenerne conto nel rapporto della modalità assistita |
-| 24/12 12:55 | A30 (agente di A) | **PC fisso i7-6700K con RX 580/570, strada HackMate/OpenCore** (chiesto dal proprietario, «PC di un amico»): fino a che macOS arriva (Tahoe ha ancora Polaris), SMBIOS, HD 530 senza schermo o spenta, RX 580 2048SP (6FDF) e varianti della 570, Z170; cosa riconoscono già `hwprobe`, profilo e guida. Cartella `tools/ricerca-desktop/a30/`, ramo `prova/a30`; proposte per C | in lavorazione |
+| 24/12 12:55 | A30 (agente di A) | **PC fisso i7-6700K con RX 580/570, strada HackMate/OpenCore** (chiesto dal proprietario, «PC di un amico»): fino a che macOS arriva (Tahoe ha ancora Polaris), SMBIOS, HD 530 senza schermo o spenta, RX 580 2048SP (6FDF) e varianti della 570, Z170; cosa riconoscono già `hwprobe`, profilo e guida. Cartella `tools/ricerca-desktop/a30/`, ramo `prova/a30`; proposte per C | **finito** (§ 3.9, «A30: strada OpenCore»): la RX 570/580/590 (67DF) ha driver nativi fino a Tahoe 26 (IOPCIMatch di 26.7.3), 6FDF e 699F no; la live oggi consiglia Ventura perché HackMate nasconde 14-26 sotto la 7ª generazione, e per Ventura usa iMac17,1 (tolto da Apple in Ventura); HD 530 senza schermo come 0x59120003. EFI di HackMate fino al menu di OpenCore in QEMU (locale), `ocvalidate` pulito. Proposta per C `proposta-hwprobe.patch` (avvisi 6FDF/Lexa, HD 530 senza schermo, nota sul limite di HackMate), testo per gli autori di HackMate. Nessuna run; commit `978fc32`, `ed2c0ab` su `prova/a30` |
 | 24/12 12:55 | A31 (agente di A) | **Polaris sotto macOS 27 (Anathema): dispositivo PCI finto 1002:67DF in QEMU** (come A8 per Navi 21) con la collezione `polaris10` di A6/A7: fin dove arrivano `AMD9500Controller`, `X4000HWServices`, framebuffer, acceleratore. Cartella `tools/ricerca-amd/polaris-qemu/`, ramo `prova/a31` | in lavorazione |
 | 24/12 12:55 | A32 (agente di A) | **Polaris sotto macOS 27: Metal, OpenGL e video** (`AMDMTLBronzeDriver`, `AMDRadeonX4000GLDriver`, `AMDRadeonVADriver2` dalla cache x86_64h di Tahoe, come A11/A15 per Intel). Cartella `tools/ricerca-amd/polaris-utente/`, ramo `prova/a32` | in lavorazione |
 | 24/12 12:55 | A33 (agente di A) | **Polaris: VBIOS, firmware e memoria** (ROM della scheda, `ATY,bin_image`, ATRM; firmware SMU nella HWLibs; rebar e pci64 del `main` di Anathema; RX 570/580 da 4 e 8 GB e 2048SP); script per la live che salva la VBIOS **solo cifrata**. Cartella `tools/ricerca-amd/polaris-vbios/`, ramo `prova/a33` | **finito** (nessuna run, tutto a tavolino in locale): VBIOS solo da `ATY,bin_image` o dal BAR della ROM (niente shadow, ATRM, VFCT, NVRAM), con Anathema attesa leggibile; firmware tutto nella `X4000HWLibs` (nomi e scelta come amdgpu, 6FDF già nota lì); 6FDF manca dalle IOPCIMatch e dalla lista del controller, sotto Anathema `amd-pciid.py`; consiglio CSM, Above 4G e ReBAR spenti; `salva-vbios.sh` per C provato con /sys finto (15/15). § 3.3b «A33». Ramo `prova/a33` (`798a50d`) |
