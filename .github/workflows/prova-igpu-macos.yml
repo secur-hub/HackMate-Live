@@ -16,7 +16,7 @@ on:
       copia_da:
         description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
         type: string
-        default: "51178794578"
+        default: "50842167900"
       minuti:
         description: "Per quanti minuti far girare macOS"
         type: string
@@ -36,10 +36,15 @@ on:
         type: string
         default: ""
       modello:
-        description: "Scheda simulata: cfl = Iris Plus 655 dei NUC8 (LSPCON); skl = HD 530 di un PC Skylake (HDMI diretta, driver KBL con HMLGraficaIntel)"
+        description: "Scheda simulata: cfl = Iris Plus 655 dei NUC8 (LSPCON); skl = HD 530 di un PC Skylake (HDMI diretta, driver KBL con HMLGraficaIntel); kbl = HD 620 di un portatile Kaby Lake (8086:5916, solo pannello interno eDP 1920x1280)"
         type: choice
-        options: [cfl, skl]
+        options: [cfl, skl, kbl]
         default: cfl
+      memoria:
+        description: "Solo per kbl: memoria riservata alla grafica dal BIOS finto, in MB. 32 = come il Latitude 5285 vero, con il driver così com'è (ne chiede 35); 32-corretta = 32 MB e driver che ne chiede 29 (memoria-kbl.py)"
+        type: choice
+        options: ["64", "32", "32-corretta"]
+        default: "64"
       rete:
         description: "Rete Ethernet di Anathema (M27_NET=1, AnathemaGbE) con una scheda Intel 82574L finta (e1000e di QEMU, stesso driver delle I219)"
         type: boolean
@@ -64,10 +69,24 @@ on:
         options: ["no", schermo, gt, tutto]
         default: "no"
       metal:
-        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65"
+        description: "Metal (fase 2b): driver Metal Intel di Tahoe ricostruito, adattatore, WindowServer senza fix39/fix65; diagnosi-plugin-originale = diagnosi con il plugin degli shader x86_64h non corretto; si-compilatore-interno = si con gli shader compilati dentro WindowServer; si-servizio = si con l'adattatore e lo stderr anche in MTLCompilerService (lanciatore, anx_dyld_flags=255); si-con-fix65 = si senza togliere le variabili CA_ (toglie solo fix39); si-ca = si che tiene le sole variabili CA_ scritte in argomenti come hml_ca=NOME,NOME (per esempio hml_ca=DIRTY_REGIONS; tutte, nessuna), con hml_comp=1 la traccia della composizione, con hml_roi=1 l'analisi del crash in QuartzCore (2: anche chi scrive i campi del contesto), con hml_cap=1 le capacità chieste al dispositivo, con hml_finta=sel/arg/valore risposte finte e con hml_identita=MODELLO:BOARD-ID un Mac finto per WindowServer, solo per le prove (questi pezzi non vanno negli argomenti di avvio); si-sw = si-ca con in più l'analisi di chi sceglie il disegno dello schermo in software (SkyLight, CoreDisplay, QuartzCore: metal-sw.py); si-iop = si-sw con hml_pref=1 che toglie dalla cache di macOS 27 anche fix40, così IOPresentment può accendersi (metal-iop.py); live = come lo fa la live, con gli script del ramo guida/metal-intel (costruisci-in-alpine.sh intel e scrivi, HML_METAL=1): il registro dell'adattatore si rilegge dal disco alla fine"
         type: choice
-        options: ["no", si, "si-con-fix39", diagnosi]
+        options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale", "si-compilatore-interno", "si-servizio", "si-con-fix65", "si-ca", "si-sw", "si-iop", live]
         default: "no"
+      adattatore:
+        description: "Come arriva HMLMetalAdattatore in WindowServer: inserisci = DYLD_INSERT_LIBRARIES nel plist di WindowServer (metal-installa.py --inserisci, come finora); driver = il driver Metal rifirmato lo chiede lui (LC_LOAD_WEAK_DYLIB, HML_ADATTATORE_NEL_DRIVER=1 in metal-pezzi.sh), senza --inserisci: la strada per gli Anathema con la lista di fiducia, dove WindowServer perde le variabili DYLD_"
+        type: choice
+        options: [inserisci, driver]
+        default: inserisci
+      processore:
+        description: "Macchina di GitHub: amd (macOS con un EPYC, come finora), intel (macchina Intel, macOS con un Haswell simulato, stepping 3: parte, 23/12), intel-host (macchina Intel, processore così com'è: -cpu host, macOS si ferma subito dopo il bootloader), qualsiasi (prende quella che arriva)"
+        type: choice
+        options: [amd, intel, intel-host, qualsiasi]
+        default: amd
+      cpu_qemu:
+        description: "Processore per macOS al posto di quello scelto da «processore», scritto come per QEMU -cpu (per esempio Haswell-noTSX-IBRS,kvm=on,+invtsc oppure host,kvm=on,+invtsc,model=94); vuoto = quello predefinito"
+        type: string
+        default: ""
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
         type: string
@@ -82,38 +101,64 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
-      ANATHEMA_REV: 808393528dd1d0b67622ff80588ea7dceb16d011   # installer-v0.1.0
+      # la versione di Anathema segue la copia: 51178794578 è fatta con installer-v0.1.0 (quella della live e della
+      # chiavetta completa), le altre con v0.1.0-beta1
+      ANATHEMA_REV: ${{ github.event.inputs.copia_da == '51178794578' && '808393528dd1d0b67622ff80588ea7dceb16d011' || '9a5310c95e9ec7d8efaacf913426f472496748a1' }}
       COPIA_DA: ${{ github.event.inputs.copia_da }}
       MINUTI: ${{ github.event.inputs.minuti }}
       LSPCON: ${{ github.event.inputs.lspcon || 'ls' }}
       TRACCIA: ${{ (github.event.inputs.traccia == 'schermo' || github.event.inputs.traccia == 'true') && ',trace=on,debug=on' || github.event.inputs.traccia == 'gt' && ',trace-gt=on' || github.event.inputs.traccia == 'tutto' && ',trace=on,debug=on,trace-gt=on' || '' }}
       SCHERMO: ${{ github.event.inputs.schermo || 'intel' }}
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
-      PIATTAFORMA: ${{ github.event.inputs.piattaforma }}
+      # kbl: senza una scelta la piattaforma è 59160000 (portatile); quella di chiavetta-intel.sh per i driver KBL è 59120000,
+      # da fisso, senza pannello interno
+      PIATTAFORMA: ${{ github.event.inputs.piattaforma || github.event.inputs.modello == 'kbl' && '59160000' || '' }}
       MODELLO: ${{ github.event.inputs.modello || 'cfl' }}
+      # chiavetta-intel.sh conosce cfl e skl: kbl usa gli stessi driver di skl, senza uscite da dichiarare HDMI
+      MODELLO_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'skl' || github.event.inputs.modello || 'cfl' }}
+      HDMI_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'no' || github.event.inputs.uscita_hdmi || 'B' }}
+      MEMORIA: ${{ github.event.inputs.memoria || '64' }}
       RETE: ${{ github.event.inputs.rete == 'true' && '1' || '0' }}
       METAL: ${{ github.event.inputs.metal || 'no' }}
+      ADATTATORE: ${{ github.event.inputs.adattatore || 'inserisci' }}
+      PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
       # cache-dylib di hao (github.com/lythka/hao, MIT): commit e impronte fissati, come in prova-metal-intel
       HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
       HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
       HAO_SHA_DSC: 724e63e109ab6aa1f3d4ad47f010c5795540ca27b49806e88ae63e7fa0e3ad77
     steps:
-      - name: Macchina AMD (su Intel il kernel di macOS 27 non parte in macchina virtuale)
+      - name: Macchina giusta (AMD con un EPYC simulato, oppure Intel con un Haswell simulato)
         env:
           GH_TOKEN: ${{ github.token }}
           TENTATIVO: ${{ github.event.inputs.tentativo || '1' }}
           LICENZE: ${{ github.event.inputs.licenze_apple }}
+          CPU_A_MANO: ${{ github.event.inputs.cpu_qemu }}
         run: |
           [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          [ "$MEMORIA" = 64 ] || [ "$MODELLO $PIATTAFORMA" = "kbl 59160000" ] || { echo "::error::memoria=$MEMORIA vale solo con modello=kbl e la piattaforma 59160000."; exit 1; }
           echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
-          grep -q AuthenticAMD /proc/cpuinfo && exit 0
+          if grep -q AuthenticAMD /proc/cpuinfo; then qui=amd; else qui=intel; fi
+          # amd: un EPYC simulato (le correzioni di Anathema per la macchina virtuale sono provate così);
+          # intel: un Haswell simulato sulla macchina Intel, stepping 3 come fanno gli autori di Anathema su host Intel
+          # (da Skylake in su il kernel 27.3 divide per la foglia CPUID 0x15, che KVM lascia a zero; lo stepping 1 di
+          # QEMU è rifiutato come «pre-C0»); intel-host: il processore della macchina così com'è (-cpu host, si ferma:
+          # il Xeon 6975P-C è un modello che il kernel non conosce e il caricatore non toglie gli MSR Intel)
+          if [ "$PROCESSORE" = qualsiasi ] || [ "${PROCESSORE%-host}" = "$qui" ]; then
+            if [ "$qui" = amd ]; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
+            elif [ "$PROCESSORE" = intel-host ]; then echo "CPU_QEMU=host,kvm=on,+invtsc" >> "$GITHUB_ENV"
+            else echo "CPU_QEMU=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc" >> "$GITHUB_ENV"; fi
+            # cpu_qemu: un processore scritto a mano (prove sulle macchine Intel), al posto di quello qui sopra
+            [ -z "$CPU_A_MANO" ] || echo "CPU_QEMU=$CPU_A_MANO" >> "$GITHUB_ENV"
+            echo "macchina $qui: processore per macOS $(tail -1 "$GITHUB_ENV" | cut -d= -f2-)"
+            exit 0
+          fi
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f adattatore="$ADATTATORE" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" \
               -f tentativo=$((TENTATIVO + 1))
-            echo "::warning::Macchina Intel: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
+            echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
-            echo "::error::Sei macchine Intel di fila: riprova più tardi."
+            echo "::error::Sei macchine sbagliate di fila: riprova più tardi."
           fi
           exit 1
 
@@ -148,7 +193,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get install -y -qq python3-venv socat >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq python3-venv socat; }
-          gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D /work/copia
+          for t in 1 2 3; do                        # la connessione a volte cade a metà: si riprova in una cartella nuova
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
           tools/simulatore-igpu/vbt-nuc8.sh /work/vbt
           ls -lh /work/copia /work/vbt/vbt-nuc8.bin
 
@@ -157,7 +207,7 @@ jobs:
           rustup target add x86_64-unknown-uefi >/dev/null
           (cd tools/simulatore-igpu/gop && cargo build -q --release)
           python3 -I tools/simulatore-igpu/crea-rom.py tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi /work/hml-gop.rom \
-            8086 "$([ "$MODELLO" = skl ] && echo 1912 || echo 3EA5)"
+            8086 "$(case "$MODELLO" in skl) echo 1912;; kbl) echo 5916;; *) echo 3EA5;; esac)"
           sudo docker build -q -t hml-qemu-igd tools/simulatore-igpu
           sudo docker run --rm hml-qemu-igd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep hml-igd'
 
@@ -180,17 +230,96 @@ jobs:
       - name: "Metal: i pezzi Intel (driver ricostruito dalla cache di Tahoe, librerie, adattatore)"
         if: env.METAL != 'no'
         run: |
+          # live: gli script del ramo guida/metal-intel, nella cartella come la prepara la ISO (scripts/03-configure-autostart.sh)
+          if [ "$METAL" = live ]; then
+            mkdir -p /work/live /work/hml /work/T
+            git fetch -q --depth 1 origin guida/metal-intel && git archive FETCH_HEAD | tar -x -C /work/live
+            echo "live: $(git log -1 --format='%h %s' FETCH_HEAD)"
+            cp -R /work/live/rootfs-overlay/usr/local/lib/hackmate-live/anathema/. /work/hml/
+            sed -n '/^I="\$T/,/^log "Compilo la libreria/p' /work/live/scripts/03-configure-autostart.sh | sed '$d' > /work/copia.sh
+            T=/work/T SRC=/work/live sh -eu /work/copia.sh
+            cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel /work/hml/intel
+            exit 0
+          fi
           command -v ld64.lld >/dev/null || command -v lld >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lld; }
+          # diagnosi-plugin-originale: come diagnosi, ma il plugin del compilatore resta x86_64h come in Tahoe (per i
+          # processori Intel); dopo questo passo vale come diagnosi
+          if [ "$METAL" = diagnosi-plugin-originale ]; then export HML_PLUGIN_ORIGINALE=1; echo "METAL=diagnosi" >> "$GITHUB_ENV"; fi
+          # adattatore=driver: il driver Metal chiede lui l'adattatore (LC_LOAD_WEAK_DYLIB), niente DYLD_INSERT_LIBRARIES
+          if [ "$ADATTATORE" = driver ]; then export HML_ADATTATORE_NEL_DRIVER=1; echo "adattatore: dal driver Metal (HML_ADATTATORE_NEL_DRIVER=1)"; fi
           LICENZE_APPLE=AGREE W=/work bash tools/ricerca-igpu/metal-pezzi.sh
+          if [ "$ADATTATORE" = driver ]; then
+            echo "== adattatore fra le librerie del driver Metal"
+            python3 -I - /work/metal/radice <<'PY'
+          import os, struct, sys
+          for d, _, fs in os.walk(sys.argv[1]):
+              for f in fs:
+                  if not f.endswith("MTLDriver"):
+                      continue
+                  b = open(os.path.join(d, f), "rb").read()
+                  n, p = struct.unpack_from("<I", b, 16)[0], 32
+                  for _ in range(n):
+                      cmd, size = struct.unpack_from("<II", b, p)
+                      if cmd in (0xC, 0x80000018):
+                          o = struct.unpack_from("<I", b, p + 8)[0]
+                          nome = b[p + o:p + size].split(b"\0")[0].decode()
+                          if "HML" in nome or cmd == 0x80000018:
+                              print(f"  {f}: {'LC_LOAD_WEAK_DYLIB' if cmd != 0xC else 'LC_LOAD_DYLIB'} {nome}")
+                      p += size
+          PY
+          fi
+          # si-servizio: MTLCompilerService è un programma di piattaforma e la politica di dyld di Anathema
+          # (AnathemaAMFI) gli toglie le variabili DYLD_; con anx_dyld_flags=255 le hanno tutti i programmi
+          if [ "$METAL" = si-servizio ]; then echo "ARGOMENTI=${ARGOMENTI:+$ARGOMENTI }anx_dyld_flags=255" >> "$GITHUB_ENV"; fi
+          # si-ca: hml_ca=..., hml_comp=1, hml_roi=1|2, hml_cap=1, hml_finta=sel/arg/valore,..., hml_identita=MODELLO:BOARD-ID si leggono dagli argomenti
+          # (così passano anche nel rilancio su un'altra macchina) e si tolgono da quelli di avvio
+          # si-sw: come si-ca (stessi pezzi hml_*), più l'analisi di chi sceglie il disegno in software (metal-sw.py)
+          # hml_cd=K=V,K=V scrive chiavi in com.apple.CoreDisplay.plist, hml_pref=1 traccia le preferenze lette e lo stato di
+          # CoreDisplay (solo prove); il resto come si-ca
+          # si-iop: come si-sw con hml_pref=1, ma senza fix40 (fix39 la toglie già si-sw): metal-iop.py, più sotto
+          # con hml_gpu=1 (solo prove) la cache diventa come quella di `anathema-core build --gpu` (Anathema c87e5d82): in più
+          # il byte del fornitore di CoreDisplay (metal-iop.py --come-gpu; fix39 la toglie comunque metal-installa.py)
+          if [ "$METAL" = si-iop ]; then
+            METAL=si-sw; echo "HML_IOP=1" >> "$GITHUB_ENV"
+            resto=; gpu=0
+            for a in $ARGOMENTI; do case "$a" in hml_gpu=*) gpu=${a#hml_gpu=} ;; *) resto="${resto:+$resto }$a" ;; esac; done
+            ARGOMENTI=$resto; echo "HML_GPU=$gpu" >> "$GITHUB_ENV"
+            case " $ARGOMENTI " in *" hml_pref="*) ;; *) ARGOMENTI="${ARGOMENTI:+$ARGOMENTI }hml_pref=1" ;; esac
+            echo "si-iop: come si-sw, in più toglie fix40 (CoreDisplay::UseIOPresentment)$([ "$gpu" != 1 ] || echo "; come --gpu: anche il byte del fornitore")"
+          fi
+          if [ "$METAL" = si-sw ]; then
+            METAL=si-ca; resto=; cd=; pref=0
+            for a in $ARGOMENTI; do
+              case "$a" in hml_cd=*) cd=${a#hml_cd=} ;; hml_pref=*) pref=${a#hml_pref=} ;; *) resto="${resto:+$resto }$a" ;; esac
+            done
+            ARGOMENTI=$resto
+            { echo "METAL=si-ca"; echo "HML_SW=1"; echo "HML_CD=$cd"; echo "HML_PREF=$pref"; } >> "$GITHUB_ENV"
+            echo "si-sw: chiavi di CoreDisplay (solo prove): ${cd:-nessuna}; preferenze e stato di CoreDisplay: $pref"
+          fi
+          if [ "$METAL" = si-ca ]; then
+            resto=; ca=nessuna; comp=0; roi=0; cap=0; finta=; identita=
+            for a in $ARGOMENTI; do
+              case "$a" in hml_ca=*) ca=${a#hml_ca=} ;; hml_comp=*) comp=${a#hml_comp=} ;; hml_roi=*) roi=${a#hml_roi=} ;; hml_cap=*) cap=${a#hml_cap=} ;; hml_finta=*) finta=${a#hml_finta=} ;; hml_identita=*) identita=${a#hml_identita=} ;; *) resto="${resto:+$resto }$a" ;; esac
+            done
+            { echo "ARGOMENTI=$resto"; echo "HML_CA=$ca"; echo "HML_COMP=$comp"; echo "HML_ROI=$roi"; echo "HML_CAP=$cap"; echo "HML_FINTA=$finta"; echo "HML_IDENTITA=$identita"; } >> "$GITHUB_ENV"
+            echo "si-ca: variabili CA_ tenute: $ca; traccia della composizione: $comp; analisi del crash: $roi; capacità chieste al dispositivo: $cap; risposte finte (solo prove): ${finta:-nessuna}; identità finta (solo prove): ${identita:-nessuna}; argomenti di avvio in più: ${resto:-nessuno}"
+          fi
           df -h /work | tail -1
 
       - name: Chiavetta con i driver Intel di Tahoe (solo il passo 70)
         run: |
           set -o pipefail
-          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="${{ github.event.inputs.uscita_hdmi || 'B' }}" -e HML_MODELLO="$MODELLO" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -v /work:/work \
+          if [ "$METAL" = live ]; then
+            sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_METAL=1 -v /work:/work -v /work/hml:/hml:ro \
+              alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh intel' 2>&1 | tail -60
+            grep -xq metal=1 /work/m27/intel.txt
+            exit 0
+          fi
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
             alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tail -60
           grep -A6 '^UNRESOLVED' /work/kcbuild-intel.log || true
+          if [ "$MEMORIA" = 32-corretta ]; then echo "== memoria chiesta dal driver"; cat /work/memoria-kbl.txt; fi
 
       - name: Disco con macOS 27 (scritto come fa la live)
         env:
@@ -200,18 +329,87 @@ jobs:
           truncate -s 40G /work/usb.raw
           loop=$(sudo losetup --find --show /work/usb.raw)
           sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
-            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            -v "$([ "$METAL" = live ] && echo /work/hml || echo "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema"):/hml:ro" alpine:3.25 \
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
+          [ "$METAL" != live ] || cut -c1-300 /work/logs/usb-metal.log
           sudo losetup -d "$loop"
-          if [ "$METAL" != no ]; then
+          if [ "$METAL" != no ] && [ "$METAL" != live ]; then
             echo "== Metal: pezzi nel disco (apfs-edit)"
             # si: senza fix39 e fix65; si-con-fix39: senza fix65; diagnosi: con tutte e due (WindowServer disegna come
             # sempre, l'adattatore dice solo se il driver Metal si carica e cosa vede)
             fix39=--togli-fix39; fix65=--togli-fix65
-            case "$METAL" in si-con-fix39) fix39= ;; diagnosi) fix39=; fix65= ;; esac
+            case "$METAL" in si-con-fix39) fix39= ;; diagnosi) fix39=; fix65= ;; si-con-fix65) fix65= ;; esac
+            # si-ca: come si, ma le variabili CA_ scritte in hml_ca restano (stderr di WindowServer sulla console: i
+            # registri del processore che m27aot scrive quando un programma cade)
+            if [ "$METAL" = si-ca ]; then
+              for v in ${HML_CA//,/ }; do [ "$v" = nessuna ] || fix65="$fix65 --tieni-ca $v"; done
+            fi
+            # si-compilatore-interno: shader compilati dentro WindowServer, come in diagnosi; si-servizio: l'adattatore
+            # (con la traccia) e lo stderr anche nel compilatore degli shader, con l'Info.plist del servizio e con un
+            # lanciatore al posto del suo eseguibile (l'originale accanto, «.originale»)
+            XS=/System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents
+            altro=
+            case "$METAL" in
+              si-con-fix65) altro="--ambiente HML_METAL_SONDA=1" ;;
+              si-ca) altro=--stderr-console; [ "$HML_COMP" != 1 ] || altro="$altro --ambiente HML_METAL_COMPOSIZIONE=1"
+                [ "$HML_CAP" != 1 ] || altro="$altro --ambiente HML_METAL_CAPACITA=1"
+                [ -z "$HML_FINTA" ] || altro="$altro --ambiente HML_METAL_FINTA=$HML_FINTA"
+                [ -z "$HML_IDENTITA" ] || altro="$altro --ambiente HML_METAL_IDENTITA=$HML_IDENTITA"
+                # si-sw: preferenze e stato di CoreDisplay, chiavi di CoreDisplay scritte a mano (solo prove)
+                [ "${HML_PREF:-0}" != 1 ] || altro="$altro --ambiente HML_METAL_PREF=1"
+                # si-iop: lo schermo ha l'acceleratore? chi compone? (schermo.c)
+                [ "${HML_IOP:-0}" != 1 ] || altro="$altro --ambiente HML_SCHERMO=1"
+                for kv in ${HML_CD//,/ }; do altro="$altro --coredisplay $kv"; done ;;
+              si-compilatore-interno) altro="--ambiente HML_METAL_SONDA=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1" ;;
+              si-servizio) altro="--ambiente HML_METAL_SONDA=1 --xpc-ambiente $XS/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib --xpc-ambiente $XS/Info.plist:HML_METAL_TRACCIA=1 --xpc-ambiente $XS/Info.plist:HML_XPC_INFOPLIST=1 --xpc-lanciatore $XS/MacOS/MTLCompilerService:/work/metal/HMLLanciatoreCompilatore" ;;
+            esac
             sudo python3 -I tools/ricerca-igpu/metal-installa.py --am /work/metal/anathema-media --img /work/usb.raw \
-              --radice /work/metal/radice $fix39 $fix65 --inserisci /usr/lib/HMLMetalAdattatore.dylib \
-              $([ "$METAL" = diagnosi ] && echo "--stderr-console --ambiente OS_ACTIVITY_DT_MODE=1")
+              --radice /work/metal/radice $fix39 $fix65 $([ "$ADATTATORE" = driver ] || echo --inserisci /usr/lib/HMLMetalAdattatore.dylib) \
+              --ambiente HML_METAL_TRACCIA=$([ "$METAL" = diagnosi ] && echo 2 || echo 1) \
+              $([ "$METAL" = diagnosi ] && echo "--stderr-console --ambiente OS_ACTIVITY_DT_MODE=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1 --xpc-ambiente /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib") $altro
+            # si-iop: via fix40 dalla cache x86_64 nel disco, prima delle analisi qui sotto (se non riesce la prova si ferma)
+            if [ "${HML_IOP:-0}" = 1 ]; then
+              # prima solo uno sguardo, con i criteri di `--gpu` (uscita 3: c'è da fare), poi la scrittura
+              sudo python3 -I tools/ricerca-igpu/metal-iop.py --am /work/metal/anathema-media --img /work/usb.raw --verifica --come-gpu || true
+              sudo python3 -I tools/ricerca-igpu/metal-iop.py --am /work/metal/anathema-media --img /work/usb.raw $([ "${HML_GPU:-0}" != 1 ] || echo --come-gpu)
+            fi
+            # si-ca con hml_roi=1: la funzione di QuartzCore in cui cade WindowServer, dalla cache x86_64 di macOS 27
+            # del disco (solo nomi e numeri; la cache resta nella macchina e si cancella); hml_roi=2: anche chi scrive i
+            # campi del contesto vicini al puntatore nullo e i selettori di CA::OGL::MetalContext (metal-roi.py --campi)
+            if [ "$METAL" = si-ca ] && { [ "$HML_ROI" = 1 ] || [ "$HML_ROI" = 2 ]; }; then ( set +e +o pipefail
+              echo "== Metal: dove legge il puntatore nullo CA::OGL::prepare_layers_roi (cache x86_64 di macOS 27)"
+              python3 -m pip install -q capstone >/dev/null 2>&1 || pip install -q capstone
+              AMM=/work/metal/anathema-media; dove=
+              for n in 1 2 3 4 5; do
+                v=$(sudo "$AMM" apfs-edit "/work/usb.raw@p$n" 2>/dev/null)
+                case "$v" in *M27*) dove="/work/usb.raw@p$n"; break ;; esac
+              done
+              echo "volume M27: ${dove:-non trovato}"
+              mkdir -p /work/cache27
+              sudo "$AMM" apfs-edit "$dove" --volume M27 ls /System/Library/dyld | grep -oE 'dyld_shared_cache_x86_64[.0-9a-z]*' | grep -v '\.map$' | sort -u |
+                while read -r f; do sudo "$AMM" apfs-edit "$dove" --volume M27 get "/System/Library/dyld/$f" --out "/work/cache27/$f" >/dev/null; done
+              sudo chmod -R a+r /work/cache27; ls /work/cache27 | tr '\n' ' '; echo
+              python3 -I tools/ricerca-igpu/metal-roi.py --hao /work/metal/hao/release/host-tools/cache-dylib --cache /work/cache27 \
+                --pc-c 0x1122bfaf --nella 0x125 $([ "$HML_ROI" = 2 ] && echo --campi) 2>&1 | cut -c1-300 || true
+              sudo rm -rf /work/cache27 ) || true
+            fi
+            # si-sw: chi sceglie il disegno dello schermo in software (SkyLight, CoreDisplay, QuartzCore), dalla stessa cache
+            if [ "${HML_SW:-0}" = 1 ]; then ( set +e +o pipefail
+              echo "== Metal: chi sceglie il disegno dello schermo in software (cache x86_64 di macOS 27)"
+              python3 -m pip install -q capstone >/dev/null 2>&1 || pip install -q capstone
+              AMM=/work/metal/anathema-media; dove=
+              for n in 1 2 3 4 5; do
+                v=$(sudo "$AMM" apfs-edit "/work/usb.raw@p$n" 2>/dev/null)
+                case "$v" in *M27*) dove="/work/usb.raw@p$n"; break ;; esac
+              done
+              mkdir -p /work/cache27sw
+              sudo "$AMM" apfs-edit "$dove" --volume M27 ls /System/Library/dyld | grep -oE 'dyld_shared_cache_x86_64[.0-9a-z]*' | grep -v '\.map$' | sort -u |
+                while read -r f; do sudo "$AMM" apfs-edit "$dove" --volume M27 get "/System/Library/dyld/$f" --out "/work/cache27sw/$f" >/dev/null; done
+              sudo chmod -R a+r /work/cache27sw
+              timeout 40m python3 -I tools/ricerca-igpu/metal-sw.py --hao /work/metal/hao/release/host-tools/cache-dylib \
+                --cache /work/cache27sw 2>&1 | cut -c1-300 || true
+              sudo rm -rf /work/cache27sw ) || true
+            fi
             sudo rm -rf /work/metal/tahoe /work/metal/anathema/target /work/metal/aot-target
           fi
           sudo rm -rf /work/m27/deb /work/kci/kdk /work/kci/src/target
@@ -221,7 +419,8 @@ jobs:
         run: |
           cd /work
           sudo docker run --rm -v /work:/work hml-qemu-igd sh -c 'cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd'
-          CPU="EPYC-Rome,kvm=on"
+          CPU="${CPU_QEMU:-EPYC-Rome,kvm=on}"
+          echo "processore per macOS: $CPU"
           secs=$((MINUTI * 60)); t0=$(date +%s)
           IGD_EXTRA=
           case "$SCHERMO" in
@@ -231,9 +430,19 @@ jobs:
             *) VGA="-vga std" ;;
           esac
           echo "schermo del firmware: $SCHERMO ($VGA)"
+          case "$MODELLO" in
+            skl) IGD="monitor=${{ github.event.inputs.presa_hdmi || 'B' }}" ;;
+            kbl) IGD="monitor=A,stolen=${MEMORIA%%-*}" ;;
+            *) IGD="vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON" ;;
+          esac
           ( sleep 60; while true; do
               echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; $(sudo grep -a 'monitor:' /work/igd.log 2>/dev/null | grep -v contenuto | tail -1 | cut -c10-); $(sudo grep -a 'monitor: contenuto' /work/igd.log 2>/dev/null | tail -1 | cut -c19-)"
               echo "screendump /work/igd.ppm igd" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
+              # per quando macOS si ferma prima di scrivere sulla seriale: registri del processore virtuale e l'area
+              # dei registri del kernel che il caricatore di Anathema tiene in memoria (0x6000000, ANXLOG01)
+              echo "info registers" | sudo socat - UNIX-CONNECT:/work/mon.sock > /work/cpu-stato.txt 2>&1 || true
+              echo "[$(date -u +%H:%M)] $(grep -ao 'RIP=[0-9a-f]*' /work/cpu-stato.txt | head -1)" | sudo tee -a /work/cpu-rip.txt >/dev/null
+              echo "pmemsave 0x6000000 0xcc000 /work/logarea.bin" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
               sleep 60
             done ) &
           watcher=$!
@@ -242,16 +451,34 @@ jobs:
           # a 00:03.0 (senza indirizzo QEMU la metterebbe proprio a 00:02.0), con la cattura del traffico
           NET="-nic none"
           [ "$RETE" = 1 ] && NET="-netdev user,id=n0 -device e1000e,netdev=n0,addr=03.0 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap"
+          # con metal=si-iop: dopo un panic non si aspetta la fine del tempo; se è arrivato prima della diagnosi dello schermo
+          # (una prova su 22, 51406216828: il driver Intel all'avvio) macOS si riaccende, al massimo due volte
+          PANIC='^panic(cpu'
+          for giro in 1 2 3; do
+          guardia=
+          if [ "$METAL" = si-iop ] || [ "$METAL" = live ]; then
+            ( while sleep "${PASSO:-10}"; do
+                sudo grep -aq "$PANIC" /work/serial.log 2>/dev/null || continue
+                sleep "$((3 * ${PASSO:-10}))"; echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true; break
+              done ) &
+            guardia=$!
+          fi
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-igd \
             timeout "$secs" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$CPU" -display none -no-reboot \
               -global driver=cfi.pflash01,property=secure,value=on \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
-              -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO$([ "$MODELLO" = skl ] && echo ",monitor=${{ github.event.inputs.presa_hdmi || 'B' }}" || echo ",vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON")$TRACCIA$IGD_EXTRA" \
+              -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO,$IGD$TRACCIA$IGD_EXTRA" \
               -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
               -m 8G -smp 1 $VGA -serial file:/work/serial.log $NET \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
               -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
               2> /work/igd.log || true
+          [ -z "$guardia" ] || kill "$guardia" 2>/dev/null || true
+          { [ "$METAL" = si-iop ] || [ "$METAL" = live ]; } && [ "$giro" -lt 3 ] && sudo grep -aq "$PANIC" /work/serial.log || break
+          sudo grep -aq "ESITO schermo" /work/serial.log && break
+          echo "giro $giro: panic all'avvio, macOS si riaccende: $(sudo grep -a -m1 "$PANIC" /work/serial.log | cut -c1-160)"
+          sudo mv /work/serial.log "/work/serial-giro$giro.log"; sudo mv /work/igd.log "/work/igd-giro$giro.log"
+          done
           kill "$watcher" 2>/dev/null || true
           run=$(( $(date +%s) - t0 ))
           echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
@@ -262,6 +489,14 @@ jobs:
         run: |
           cd /work 2>/dev/null || exit 0
           sudo chmod a+r serial.log igd.log kcbuild-intel.log 2>/dev/null || true
+          # live: l'adattatore scrive in un file di macOS, non sulla seriale; si rilegge dal disco e si aggiunge qui in fondo
+          if [ "$METAL" = live ] && [ -f usb.raw ]; then
+            sudo docker run --rm -v /work:/work alpine:3.25 /work/metal/anathema-media apfs-edit /work/usb.raw@p2 --volume M27 \
+              get /private/var/tmp/HMLMetal.log --out /work/HMLMetal.log 2>&1 | tail -3 || true
+            sudo chmod a+rw serial.log HMLMetal.log 2>/dev/null || true
+            echo "== live: registro di Metal nel disco: $(wc -l < HMLMetal.log 2>/dev/null || echo MANCA) righe"
+            [ ! -f HMLMetal.log ] || cat HMLMetal.log >> serial.log
+          fi
           echo "== monitor finto"; grep -a "hml-igd" igd.log | grep -v "TCG\|AUX\|hml-igd: [RW] " | uniq | head -40
           echo "== canale AUX (transazioni)"; grep -a "hml-igd: AUX" igd.log | sort | uniq -c | sort -rn | head -40
           echo "== registri scritti (traccia)"; grep -ac "hml-igd: W " igd.log || true
@@ -269,6 +504,11 @@ jobs:
           echo "== traccia del motore 3D (prime righe)"; grep -a "hml-igd: gt [RW] " igd.log | head -500 || true
           echo "== traccia del motore 3D (ultime righe)"; grep -a "hml-igd: gt [RW] " igd.log | tail -300 || true
           echo "== motore 3D: registri letti più spesso, ogni 30 s"; grep -a "hml-igd: gt letture" igd.log | head -60 || true
+          if grep -aq "HMLMetal\[WindowServer\]: schermo" serial.log; then
+            echo "== Metal: lo schermo ha l'acceleratore? chi compone? (HML_SCHERMO)"; grep -a "HMLMetal\[WindowServer\]: schermo" serial.log | cut -c1-460 | head -260 || true
+            echo "== schermo: cambi di immagine (dal simulatore)"; grep -a "gt lavori schermo" igd.log | tail -20 || true
+            echo "== client dello schermo (IOAccelDisplayPipe, tipo 4): selettori usati"; grep -a "traccia IOKit IntelAccelerator tipo 4" serial.log | cut -c1-460 | tail -6 || true
+          fi
           echo "== motore 3D: lavoro fatto e messaggi"; grep -a "hml-igd: gt: \|hml-igd: gt lavori" igd.log | awk '!s[$0]++' | head -60 || true
           echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
           if [ -f rete.pcap ]; then
@@ -277,21 +517,60 @@ jobs:
           fi
           echo "== uscite: stato a ogni cambiamento"; grep -a "hml-igd: stato" igd.log | head -80 || true
           echo "== GMBUS (DDC delle uscite HDMI)"; grep -ai "hml-igd: gmbus" igd.log | sort | uniq -c | sort -rn | head -30 || true
-          echo "== kernel: grafica Intel"; grep -aiE "AppleIntel|IGFB|IGPU|AGDC|IOAccel|framebuffer|AppleGraphics|ig-platform|3ea5|HMLGraficaIntel|PlatformID" serial.log | head -120
+          echo "== kernel: grafica Intel"; grep -aiE "AppleIntel|IGFB|IGPU|AGDC|IOAccel|framebuffer|AppleGraphics|ig-platform|3ea5|5916|HMLGraficaIntel|PlatformID|IONDRV|eDP|backlight|underrun|ReadAUX|WriteAUX|stolen" serial.log | head -120
           echo "== kernel: driver della grafica (avvio, attese)"; grep -aiE "AppleIntel|AGDP|AGDC|DevicePolicy|GPUWrangler|GraphicsDevice|IOFB|busy|quiet|IntelAccelerator" serial.log | awk '!s[$0]++' | head -250
           echo "== kernel: albero dei driver sotto la grafica (attach/start, in ordine)"
           awk '/AppleIntelFramebufferController/{f=1} f' serial.log | grep -aE '::(attach|start|probe|detach|terminate)\(|took|busy|IOFB|IMEI|HECI|MEI' | head -500 || true
           if [ "$METAL" != no ]; then
             echo "== Metal: kernel e programmi (acceleratore, client, driver Metal, adattatore)"
-            grep -aiE "IGAccel|IOAccel.*(Device|Queue|Context|Shared|Memory)|MTL|Metal|HMLMetal|libigdmd|libigc|GPUCompiler|MTLCompiler|WindowServer.*(GPU|accel)" serial.log | awk '!s[$0]++' | head -120
+            grep -aiE "IGAccel|IOAccel.*(Device|Queue|Context|Shared|Memory)|MTL|Metal|HMLMetal|libigdmd|libigc|GPUCompiler|MTLCompiler|WindowServer.*(GPU|accel)" serial.log | grep -av "]: traccia " | awk '!s[$0]++' | head -120
             echo "== Metal: messaggi di WindowServer su Metal e sul driver Intel"
             grep -aiE "MTLIG|IGAccel|MTLIOAccel|IOAccel|Metal|igdmd|AppleIntelKBL|accelerator" serial.log | grep -v "^HMLMetal" | awk '!s[$0]++' | cut -c1-300 | head -80
-            echo "== Metal: arresti anomali dei programmi"; grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)" serial.log | awk '!s[$0]++' | cut -c1-600 | head -30
+            echo "== Metal: traccia dell'adattatore in WindowServer (client IOKit, command buffer mandati e finiti)"
+            grep -a "HMLMetal\[WindowServer\]: traccia" serial.log | cut -c1-460 > /tmp/traccia.txt || true
+            head -250 /tmp/traccia.txt; [ "$(wc -l < /tmp/traccia.txt)" -gt 400 ] && echo "..." && tail -150 /tmp/traccia.txt || tail -n +251 /tmp/traccia.txt
+            echo "(registro seriale: $(wc -l < serial.log) righe; traccia dalla riga $(grep -an -m1 ']: traccia ' serial.log | cut -d: -f1) alla $(grep -an ']: traccia ' serial.log | tail -1 | cut -d: -f1); ultima riga HMLMetal: $(grep -an 'HMLMetal\[' serial.log | tail -1 | cut -d: -f1); «anx enter» $(grep -ac 'anx enter' serial.log) volte, dalla riga $(grep -an -m1 'anx enter' serial.log | cut -d: -f1))"
+            echo "== Metal: dentro il compilatore degli shader (MTLCompilerService)"
+            grep -a "HMLMetal\[MTLCompilerService\|^[0-9]\+ \+[A-Za-z_.+-]\+ \+0x" serial.log | awk '!s[$0]++' | cut -c1-300 | head -$(case $METAL in si-servizio) echo 300;; *) echo 120;; esac)
+            echo "== Metal: il compilatore degli shader visto da WindowServer (processi, thread, ambiente) e pipeline create"
+            grep -a "HMLMetal\[WindowServer\]: traccia \(compilatore\|  thread:\|  eseguibile\|  ambiente\|pipeline\)" serial.log | cut -c1-460 | head -150 || true
+            echo "== Metal: messaggi di dyld"; grep -a "dyld\[[0-9]*\]" serial.log | awk '!s[$0]++' | cut -c1-300 | head -40 || true
+            if [ "$METAL" = si-ca ] || [ "$METAL" = live ]; then
+              echo "== Metal: composizione (chi chiama i client dell'acceleratore, metodi di Metal e del driver contati)"
+              grep -a "HMLMetal\[WindowServer\]: traccia \(chiamante\|    \.\.\.\|  \.\.\.\|ObjC\|  -\[\|composizione\|client figli\|IOConnectTrap\|IOServiceOpen Intel\|IOKit IntelAccelerator\|Metal a \)" serial.log | grep -av "traccia capacit" | cut -c1-460 | head -1500 || true
+              if [ "${HML_CAP:-0}" = 1 ]; then
+                echo "== Metal: capacità chieste al dispositivo (metodo, argomenti, risposta, chiamante; respondsToSelector:)"
+                # (la console del simulatore cambia le lettere accentate: «capacità» arriva come «capacitC »)
+                grep -a "HMLMetal\[WindowServer\]: traccia capacit" serial.log | cut -c1-460 | head -1800 || true
+              fi
+              echo "== Metal: registri del processore quando un programma cade (m27aot, stderr)"
+              grep -aE "m27aot\[[A-Za-z]+\]: signal|^  (in |rax |r8 |mach_thread|thread stack|fault frame|rsp\+|\[r[a-z0-9]+ |arm lr|crash_info)" serial.log | awk '!s[$0]++' | cut -c1-300 | head -80 || true
+            fi
+            echo "== Metal: arresti anomali dei programmi"; grep -a "m27aot-crash\[" serial.log | awk '!s[$0]++' | cut -c1-300 | head -20; grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)" serial.log | awk '!s[$0]++' | cut -c1-600 | head -30
             echo "== Metal: lavoro del motore 3D (dal simulatore)"; grep -a "hml-igd: gt lavori\|hml-igd: gt: " igd.log | awk '!s[$0]++' | tail -40 || true
+            echo "== Metal: esito della diagnosi (dispositivo, compilazione, pipeline)"
+            grep -a "HMLMetal\[" serial.log | grep -aE "dispositiv|compilazione|pipeline|FALLITO|NON riuscit|-> nil|MetalPluginName" | awk '!s[$0]++' | cut -c1-300 | head -40 || true
+            echo "== Metal: ultime righe dell'adattatore"
+            grep -a "HMLMetal\[" serial.log | grep -avE "getenv|  classe |os_variant|  msg- " | tail -30 | cut -c1-300 || true
+            echo "== Metal: panic del kernel (motivo e pila)"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
           fi
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
-          mkdir -p /work/rapporto && cp serial.log igd.log kcbuild-intel.log /work/rapporto/ 2>/dev/null || true
+          if [ "$(wc -l < serial.log 2>/dev/null || echo 0)" -lt 300 ]; then
+            # macOS fermo presto: dove gira il processore virtuale e cosa ha scritto il kernel nella sua area in memoria
+            echo "== processore virtuale: RIP ogni minuto"; sudo cat cpu-rip.txt 2>/dev/null | tail -30
+            echo "== processore virtuale: registri all'ultimo minuto"; sudo cat cpu-stato.txt 2>/dev/null | grep -v "^QEMU\|^(qemu)" | head -40
+            if [ -f logarea.bin ]; then
+              echo "== area dei registri in memoria: intestazione $(sudo head -c 8 logarea.bin | tr -cd 'A-Z0-9')"
+              for parte in "registro del kernel:32768:524288" "panic:557056:16384" "kprintf:573440:262144"; do
+                IFS=: read -r nome da quanti <<< "$parte"
+                echo "== area dei registri in memoria: $nome"
+                sudo dd if=logarea.bin bs=4096 skip=$((da / 4096)) count=$((quanti / 4096)) 2>/dev/null | strings -n 4 | cut -c1-220 | tail -80
+              done
+            fi
+          fi
+          mkdir -p /work/rapporto && sudo chmod a+r serial-giro*.log igd-giro*.log 2>/dev/null || true
+          cp serial*.log igd*.log kcbuild-intel.log HMLMetal.log /work/rapporto/ 2>/dev/null || true
 
       - name: Carica i registri
         if: always()

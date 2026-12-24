@@ -8,5 +8,7 @@ exports:
     symbols:     [ _objc_getClass, _object_getClass, _sel_registerName, _sel_getName, _class_getInstanceMethod,
                    _class_addMethod, _class_getInstanceVariable, _ivar_getOffset, _objc_msgSend,
                    _objc_copyClassNamesForImage, _class_getSuperclass,
-                   _class_getName, _method_getImplementation, _method_setImplementation ]
+                   _class_getName, _method_getImplementation, _method_setImplementation,
+                   _class_copyIvarList, _ivar_getName, _ivar_getTypeEncoding,
+                   _class_copyMethodList, _method_getName, _method_getTypeEncoding ]
 ...

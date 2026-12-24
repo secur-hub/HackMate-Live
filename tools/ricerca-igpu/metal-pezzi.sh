@@ -38,6 +38,13 @@ fi
 C=$R/tahoe/cryptex-x86/System/Library/dyld
 ARCH=x86_64h; [ -f "$C/dyld_shared_cache_x86_64h" ] || ARCH=x86_64
 
+# solo nomi: quali driver grafici Intel ha Tahoe (pacchetti e driver Metal nella cache). La HD 530 (skl) usa gli stessi
+# pezzi KBL della 655: HMLGraficaIntel la presenta come 5912 e il kernel le dà AppleIntelKBLGraphics, che chiede il
+# driver Metal KBL (MetalPluginName)
+log "Tahoe: driver grafici Intel"
+echo "  pacchetti: $(cd "$R/tahoe/system/System/Library/Extensions" && ls -d AppleIntel*Graphics*.bundle 2>/dev/null | sed 's/\.bundle$//' | tr '\n' ' ')"
+echo "  driver Metal nella cache: $(LC_ALL=C grep -aoh 'Extensions/AppleIntel[A-Za-z]*MTLDriver\.bundle' "$C/dyld_shared_cache_$ARCH" 2>/dev/null | sort -u | sed 's,.*/,,; s/\.bundle$//' | tr '\n' ' ')"
+
 log "cache-dylib di hao ($HAO_REV)"
 if [ ! -f "$R/hao/release/host-tools/cache-dylib/cache_dylib.py" ]; then
 	rm -rf "$R/hao"; git init -q "$R/hao"
@@ -68,6 +75,13 @@ rm -rf "$R/radice"; mkdir -p "$E" "$R/radice/usr/lib"
 for b in "$DRV.bundle" AppleIntelGraphicsShared.bundle; do
 	cp -a "$R/tahoe/system/System/Library/Extensions/$b" "$E/"
 done
+# il plugin del compilatore degli shader è solo x86_64h: in macOS 27 sulla macchina virtuale AMD non risulta caricato.
+# HML_PLUGIN_ORIGINALE=1 lo lascia com'è in Tahoe (per provarlo su un processore Intel)
+if [ "${HML_PLUGIN_ORIGINALE:-0}" = 1 ]; then
+	echo "  plugin del compilatore: originale (x86_64h), nessuna correzione"
+else
+	"$REPO/tools/ricerca-igpu/metal-plugin-generico.sh" "$E/AppleIntelGraphicsShared.bundle" "$M27AOT"
+fi
 install -m 755 "$R/$DRV.dylib" "$E/$DRV.bundle/Contents/MacOS/$DRV"
 # la firma del pacchetto copre l'eseguibile di Tahoe, che qui non c'è più: si toglie, l'eseguibile nuovo è firmato
 # ad hoc da solo (come fanno gli strumenti di Anathema per i programmi ricompilati)
@@ -80,6 +94,8 @@ if [ "${HML_ADATTATORE_NEL_DRIVER:-0}" = 1 ]; then
 fi
 "$M27AOT" --sign "$E/$DRV.bundle/Contents/MacOS/$DRV" --ident "com.apple.driver.$DRV"
 "$REPO/tools/ricerca-igpu/HMLMetalAdattatore/build.sh" "$R/radice/usr/lib"
+# il lanciatore di MTLCompilerService non va nella radice: lo mette metal-installa.py --xpc-lanciatore (si-servizio)
+mv "$R/radice/usr/lib/HMLLanciatoreCompilatore" "$R/HMLLanciatoreCompilatore"
 log "diritti dei pezzi e AnathemaAMFI ($ANATHEMA_REV)"
 bash "$REPO/tools/ricerca-igpu/diritti-amfi/controlla.sh" "$R/anathema" "$R/radice"
 (cd "$R/radice" && find . -type f -printf '%s\t%p\n' | sort -k2)
