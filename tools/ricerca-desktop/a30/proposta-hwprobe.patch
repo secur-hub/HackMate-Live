@@ -1,5 +1,5 @@
 diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/checks.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/checks.py
-index e91bbc7..a2a0ad8 100644
+index e91bbc7..7e5ba34 100644
 --- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/checks.py
 +++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/checks.py
 @@ -110,8 +110,8 @@ def run_checks(facts: dict, profile: dict | None = None) -> list[dict]:
@@ -13,7 +13,7 @@ index e91bbc7..a2a0ad8 100644
          try:
              step(facts, profile, out)
          except Exception as exc:  # noqa: BLE001 - a broken check must not hide the others
-@@ -291,6 +291,54 @@ def _graphics_extra(facts, profile, out):
+@@ -291,6 +291,55 @@ def _graphics_extra(facts, profile, out):
              _("Nessuna azione necessaria.")))
  
  
@@ -41,8 +41,9 @@ index e91bbc7..a2a0ad8 100644
 +                  "partirebbe senza accelerazione grafica, lento e a scatti.").format(name=name, ids=gpu.get("ids")),
 +                _("La strada sicura è una RX 570, 580 o 590 normale (id 67DF). Per provare comunque, dopo "
 +                  "HackMate aggiungi nel config.plist, in DeviceProperties > Add > {where}, la voce device-id "
-+                  "(Data) DF670000: è un esperimento, con alcune schede funziona e con altre lo schermo resta "
-+                  "nero.").format(where=where)))
++                  "(Data) DF670000: è solo un esperimento, perché il driver rilegge il numero del chip dalla "
++                  "scheda e la comunità riferisce successi soprattutto dopo aver cambiato la VBIOS.").format(
++                      where=where)))
 +        elif did in _AMD_LEXA:
 +            out.append(_check(
 +                "gpu-amd-lexa", "warn", _("Radeon RX 550/540 «Lexa»: serve un cambio di identità"),
@@ -69,10 +70,10 @@ index e91bbc7..a2a0ad8 100644
      ctrls = (facts.get("storage") or {}).get("controllers") or []
      vmd = [c for c in ctrls if c.get("kind") == "vmd"]
 diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py
-index 26c381b..1bd7100 100644
+index 26c381b..b7722b6 100644
 --- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py
 +++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py
-@@ -212,6 +212,41 @@ EN: dict[str, str] = {
+@@ -212,6 +212,42 @@ EN: dict[str, str] = {
          "{name}: macOS will only use the Intel integrated graphics. Video outputs wired to the NVIDIA card "
          "(often HDMI or DisplayPort) may not work.",
  
@@ -87,11 +88,12 @@ index 26c381b..1bd7100 100644
 +        "graphics acceleration, slow and choppy.",
 +    "La strada sicura è una RX 570, 580 o 590 normale (id 67DF). Per provare comunque, dopo "
 +    "HackMate aggiungi nel config.plist, in DeviceProperties > Add > {where}, la voce device-id "
-+    "(Data) DF670000: è un esperimento, con alcune schede funziona e con altre lo schermo resta "
-+    "nero.":
++    "(Data) DF670000: è solo un esperimento, perché il driver rilegge il numero del chip dalla "
++    "scheda e la comunità riferisce successi soprattutto dopo aver cambiato la VBIOS.":
 +        "The safe way is a regular RX 570, 580 or 590 (id 67DF). To try anyway, after HackMate add to "
-+        "config.plist, under DeviceProperties > Add > {where}, the key device-id (Data) DF670000: it is an "
-+        "experiment, it works with some cards and leaves the screen black with others.",
++        "config.plist, under DeviceProperties > Add > {where}, the key device-id (Data) DF670000: it is only an "
++        "experiment, because the driver reads the chip number back from the card, and the community reports "
++        "success mostly after changing the VBIOS.",
 +    "Radeon RX 550/540 «Lexa»: serve un cambio di identità": "Radeon RX 550/540 \"Lexa\": needs an identity change",
 +    "{name} (id {ids}): macOS ha il driver solo per la versione «Baffin» di questa scheda (id 67FF). "
 +    "HackMate non fa il cambio di identità: senza, macOS parte senza accelerazione grafica.":
@@ -114,7 +116,7 @@ index 26c381b..1bd7100 100644
      # ------------------------------------------------------------------ checks.py: disks
      "Attenzione: se sul computer c'è Windows, cambiare questa impostazione senza preparazione gli "
      "impedisce di avviarsi (prima va avviato una volta in modalità provvisoria, oppure rimetti "
-@@ -852,6 +887,15 @@ EN: dict[str, str] = {
+@@ -852,6 +888,15 @@ EN: dict[str, str] = {
          "with --anathema, also writes the files to send (text, page with the link, device list)",
      "File scritti in {path}": "Files written to {path}",
      # ------------------------------------------------------------------ macos.py

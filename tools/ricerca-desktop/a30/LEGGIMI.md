@@ -27,7 +27,8 @@ Con la patch tutti i 479 test di `tests/` passano, con e senza HackMate vero, e 
 
 1. **`gpu-amd-6fdf` (avviso):** RX 580 2048SP e RX 590 GME (1002:6FDF). Oggi passano senza avvisi e macOS
    partirebbe senza accelerazione. Il testo indica la strada sicura (una RX 570/580/590 con id 67DF) e
-   l'esperimento `device-id` = `DF670000` sul percorso OpenCore della scheda.
+   l'esperimento `device-id` = `DF670000` sul percorso OpenCore della scheda, detto come esperimento: secondo A33
+   (§ 3.3b) `AMD9500Controller` rilegge il numero del chip dalla scheda, quindi lo spoof da solo probabilmente non basta.
 2. **`gpu-amd-lexa` (avviso):** RX 540/550/550X/640 e WX 2100/3100/3200 «Lexa» (699F, 6987, 6981, 6985,
    6995): serve `device-id` = `FF670000`, che HackMate non mette.
 3. **`igpu-senza-schermo` (informazione):** fisso Intel dalla 6ª alla 10ª generazione con una scheda AMD che
