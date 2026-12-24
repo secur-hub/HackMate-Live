@@ -486,6 +486,16 @@ jobs:
             echo "== monitor esterno: registri di pipe, piani, transcoder e DDI B/C nella traccia"
             grep -a "hml-igd: W 0[67][12][0-9a-f]\{3\} \|hml-igd: W 06[4][12][0-9a-f]\{2\} \|hml-igd: W 06c0[0-9a-f]\{2\} \|hml-igd: W 04614[0-9a-f] " igd.log | head -200 || true
             echo "== monitor esterno: il kernel sulle immagini FB1 e FB2"; grep -a "FB[12]" serial.log | sort | uniq -c | sort -rn | head -30 || true
+            # A27: i piani di tutte e tre le pipe (anche il pannello), in ordine, con lo stato delle uscite e del monitor
+            # (la traccia scrive ogni coppia registro/valore una volta sola)
+            echo "== piani e pipe A/B/C nella traccia, in ordine, con lo stato delle uscite"
+            grep -a "hml-igd: W 07[012]1[89a][0-9a-f] \|hml-igd: W 07[012]2[47][0-9a-f] \|hml-igd: W 0[67][012]008 \|hml-igd: W 06[012]01c \|hml-igd: W 06[012f]400 \|hml-igd: stato\|hml-igd: monitor\|COLLEGATO\|STACCATO" igd.log | grep -v contenuto | uniq -c | head -400 || true
+            echo "== kernel: messaggi del driver dello schermo in ordine (IGFB), con i piani visti da HMLGraficaIntel"
+            grep -a "\[IGFB\]\|HMLGraficaIntel: piani" serial.log | grep -v "AGDC not registered\|Key loading failed" | uniq -c | cut -c1-700 | head -250 || true
+          fi
+          if grep -aq "HMLGraficaIntel: piani" serial.log; then
+            echo "== piani delle pipe A, B, C ogni mezzo secondo, quando cambiano (HMLGraficaIntel, hml_piano)"
+            grep -a "HMLGraficaIntel: piani" serial.log | cut -c1-700 | head -300 || true
           fi
           echo "== canale AUX (transazioni)"; grep -a "hml-igd: AUX" igd.log | sort | uniq -c | sort -rn | head -40
           echo "== registri scritti (traccia)"; grep -ac "hml-igd: W " igd.log || true

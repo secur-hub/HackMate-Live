@@ -31,6 +31,8 @@ public:
 
 OSDefineMetaClassAndStructors(HMLGraficaIntel, IOService)
 
+void hml_piani_avvia(IOService *owner, IOPCIDevice *pci);      // piani.cpp: argomento di avvio hml_piano (A27)
+
 namespace {
 
 typedef UInt32 (*Read32S)(IOPCIDevice *, IOPCIAddressSpace, UInt8);
@@ -252,6 +254,7 @@ bool HMLGraficaIntel::start(IOService *provider)
     if (lspcon) {
         lspcon_pcon(pci, (int)lspcon->unsigned32BitValue());
     }
+    hml_piani_avvia(this, pci);                  // non fa niente senza hml_piano
     if (gDev == pci) {
         IOLog("HMLGraficaIntel: nuova ricerca dei driver con l'identità nuova\n");
         pci->registerService();                  // i driver Intel ora corrispondono (savedConfig) e partono
