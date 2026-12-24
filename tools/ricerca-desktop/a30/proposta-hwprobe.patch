@@ -1,0 +1,202 @@
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/checks.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/checks.py
+index e91bbc7..a2a0ad8 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/checks.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/checks.py
+@@ -110,8 +110,8 @@ def run_checks(facts: dict, profile: dict | None = None) -> list[dict]:
+         except Exception:  # noqa: BLE001
+             profile = {}
+     out: list[dict] = []
+-    for step in (_virtual, _cpu, _hackmate_verdicts, _graphics_extra, _storage_mode, _disks, _firmware, _memory,
+-                 _network, _audio, _platform, _probe_errors):
++    for step in (_virtual, _cpu, _hackmate_verdicts, _graphics_extra, _polaris_extra, _storage_mode, _disks,
++                 _firmware, _memory, _network, _audio, _platform, _probe_errors):
+         try:
+             step(facts, profile, out)
+         except Exception as exc:  # noqa: BLE001 - a broken check must not hide the others
+@@ -291,6 +291,54 @@ def _graphics_extra(facts, profile, out):
+             _("Nessuna azione necessaria.")))
+ 
+ 
++# AMD cards that no macOS driver takes, checked on the IOPCIMatch lists of Tahoe 26.7.3 (25G342):
++# AMD9500Controller, AMDRadeonX4000 and X4000HWServices take 67C0-67CF, 67D0, 67DF, 67E0-67EF and 67FF.
++_AMD_6FDF = {"6fdf"}                                     # RX 580 2048SP, RX 590 GME (Polaris 20 XL)
++_AMD_LEXA = {"699f", "6987", "6981", "6985", "6995"}     # RX 540/550/550X/640, WX 2100/3100/3200 (Polaris 12/23)
++
++
++def _amd_device_id(gpu: dict) -> str:
++    return str(gpu.get("ids", "")).lower().partition(":")[2]
++
++
++def _polaris_extra(facts, profile, out):
++    gpus = [g for g in facts.get("gpus") or [] if g.get("role") == "dgpu" and g.get("vendor") == "amd"]
++    for gpu in gpus:
++        did = _amd_device_id(gpu)
++        name = gpu.get("device_name") or gpu.get("name") or "AMD"
++        where = gpu.get("oc_path") or _("la scheda video")
++        if did in _AMD_6FDF:
++            out.append(_check(
++                "gpu-amd-6fdf", "warn", _("Radeon RX 580 2048SP: macOS non ha il driver"),
++                _("{name} (id {ids}): è una versione ridotta della RX 580 (o una RX 590 GME). I driver AMD di "
++                  "macOS, fino a Tahoe (26), prendono le RX 570/580/590 con id 67DF ma non questa: macOS "
++                  "partirebbe senza accelerazione grafica, lento e a scatti.").format(name=name, ids=gpu.get("ids")),
++                _("La strada sicura è una RX 570, 580 o 590 normale (id 67DF). Per provare comunque, dopo "
++                  "HackMate aggiungi nel config.plist, in DeviceProperties > Add > {where}, la voce device-id "
++                  "(Data) DF670000: è un esperimento, con alcune schede funziona e con altre lo schermo resta "
++                  "nero.").format(where=where)))
++        elif did in _AMD_LEXA:
++            out.append(_check(
++                "gpu-amd-lexa", "warn", _("Radeon RX 550/540 «Lexa»: serve un cambio di identità"),
++                _("{name} (id {ids}): macOS ha il driver solo per la versione «Baffin» di questa scheda (id 67FF). "
++                  "HackMate non fa il cambio di identità: senza, macOS parte senza accelerazione grafica.").format(
++                      name=name, ids=gpu.get("ids")),
++                _("Dopo HackMate aggiungi nel config.plist, in DeviceProperties > Add > {where}, la voce "
++                  "device-id (Data) FF670000 (cambio provato dalla comunità sulla RX 550).").format(where=where)))
++    igpu = next((g for g in facts.get("gpus") or [] if g.get("role") == "igpu" and g.get("vendor") == "intel"), None)
++    usable = [g for g in gpus if _amd_device_id(g) not in _AMD_6FDF | _AMD_LEXA]
++    gen = int(profile.get("cpu_generation") or 0)
++    if igpu and usable and profile.get("platform") == "desktop" and 6 <= gen <= 10:
++        out.append(_check(
++            "igpu-senza-schermo", "info", _("La grafica integrata resterà senza schermo"),
++            _("{igpu}: con la scheda {card} per i monitor, HackMate configura la grafica integrata «senza "
++              "schermo»: in macOS aiuta solo con i video, e le uscite video della scheda madre restano "
++              "spente.").format(igpu=igpu.get("device_name") or igpu.get("name") or "Intel",
++                                card=usable[0].get("device_name") or usable[0].get("name") or "AMD"),
++            _("Collega i monitor alla scheda AMD. Nel BIOS metti come grafica principale la scheda PCIe (PEG); "
++              "la grafica integrata può restare attiva (voce «iGPU Multi-Monitor») o essere spenta.")))
++
++
+ def _storage_mode(facts, profile, out):
+     ctrls = (facts.get("storage") or {}).get("controllers") or []
+     vmd = [c for c in ctrls if c.get("kind") == "vmd"]
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py
+index 26c381b..1bd7100 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py
+@@ -212,6 +212,41 @@ EN: dict[str, str] = {
+         "{name}: macOS will only use the Intel integrated graphics. Video outputs wired to the NVIDIA card "
+         "(often HDMI or DisplayPort) may not work.",
+ 
++    # ------------------------------------------------------------------ checks.py: Polaris and headless iGPU
++    "la scheda video": "the graphics card",
++    "Radeon RX 580 2048SP: macOS non ha il driver": "Radeon RX 580 2048SP: macOS has no driver for it",
++    "{name} (id {ids}): è una versione ridotta della RX 580 (o una RX 590 GME). I driver AMD di "
++    "macOS, fino a Tahoe (26), prendono le RX 570/580/590 con id 67DF ma non questa: macOS "
++    "partirebbe senza accelerazione grafica, lento e a scatti.":
++        "{name} (id {ids}): it is a cut-down RX 580 (or an RX 590 GME). The AMD drivers of macOS, up to "
++        "Tahoe (26), take the RX 570/580/590 with id 67DF but not this one: macOS would start without "
++        "graphics acceleration, slow and choppy.",
++    "La strada sicura è una RX 570, 580 o 590 normale (id 67DF). Per provare comunque, dopo "
++    "HackMate aggiungi nel config.plist, in DeviceProperties > Add > {where}, la voce device-id "
++    "(Data) DF670000: è un esperimento, con alcune schede funziona e con altre lo schermo resta "
++    "nero.":
++        "The safe way is a regular RX 570, 580 or 590 (id 67DF). To try anyway, after HackMate add to "
++        "config.plist, under DeviceProperties > Add > {where}, the key device-id (Data) DF670000: it is an "
++        "experiment, it works with some cards and leaves the screen black with others.",
++    "Radeon RX 550/540 «Lexa»: serve un cambio di identità": "Radeon RX 550/540 \"Lexa\": needs an identity change",
++    "{name} (id {ids}): macOS ha il driver solo per la versione «Baffin» di questa scheda (id 67FF). "
++    "HackMate non fa il cambio di identità: senza, macOS parte senza accelerazione grafica.":
++        "{name} (id {ids}): macOS only has a driver for the \"Baffin\" version of this card (id 67FF). "
++        "HackMate does not change the identity: without it, macOS starts without graphics acceleration.",
++    "Dopo HackMate aggiungi nel config.plist, in DeviceProperties > Add > {where}, la voce "
++    "device-id (Data) FF670000 (cambio provato dalla comunità sulla RX 550).":
++        "After HackMate add to config.plist, under DeviceProperties > Add > {where}, the key device-id "
++        "(Data) FF670000 (change tested by the community on the RX 550).",
++    "La grafica integrata resterà senza schermo": "The integrated graphics will have no screen",
++    "{igpu}: con la scheda {card} per i monitor, HackMate configura la grafica integrata «senza "
++    "schermo»: in macOS aiuta solo con i video, e le uscite video della scheda madre restano "
++    "spente.":
++        "{igpu}: with the {card} driving the monitors, HackMate sets the integrated graphics up \"headless\": "
++        "in macOS it only helps with video, and the motherboard's video outputs stay off.",
++    "Collega i monitor alla scheda AMD. Nel BIOS metti come grafica principale la scheda PCIe (PEG); "
++    "la grafica integrata può restare attiva (voce «iGPU Multi-Monitor») o essere spenta.":
++        "Connect the monitors to the AMD card. In the BIOS set the PCIe card (PEG) as primary display; the "
++        "integrated graphics can stay on (\"iGPU Multi-Monitor\" option) or be turned off.",
+     # ------------------------------------------------------------------ checks.py: disks
+     "Attenzione: se sul computer c'è Windows, cambiare questa impostazione senza preparazione gli "
+     "impedisce di avviarsi (prima va avviato una volta in modalità provvisoria, oppure rimetti "
+@@ -852,6 +887,15 @@ EN: dict[str, str] = {
+         "with --anathema, also writes the files to send (text, page with the link, device list)",
+     "File scritti in {path}": "Files written to {path}",
+     # ------------------------------------------------------------------ macos.py
++    "Con la scheda AMD l'hardware andrebbe oltre {name}": "With the AMD card the hardware could go beyond {name}",
++    "HackMate decide le versioni guardando solo il processore ({ordinal} generazione), ma il limite di "
++    "Apple riguarda la grafica integrata, che qui non disegna lo schermo: i driver della {card} ci sono "
++    "anche in macOS Sequoia (15) e Tahoe (26). HackMate però non prepara quelle versioni per questo "
++    "computer, quindi per ora la scelta è {name}.":
++        "HackMate picks the versions by looking at the processor only ({ordinal} generation), but Apple's limit "
++        "is about the integrated graphics, which does not drive the screen here: the drivers for the {card} are "
++        "also in macOS Sequoia (15) and Tahoe (26). HackMate does not prepare those versions for this computer, "
++        "though, so for now the choice is {name}.",
+     "nessuna: prima vanno risolti gli ostacoli segnalati": "none: the obstacles reported have to be solved first",
+     "{name} (con dei limiti)": "{name} (with some limits)",
+     "HackMate non propone alcuna versione per questo hardware": "HackMate offers no version for this hardware",
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/macos.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/macos.py
+index e2a6d2f..0980f39 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/macos.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/macos.py
+@@ -203,8 +203,38 @@ def limits(facts: dict, profile: dict) -> list[dict]:
+     return out
+ 
+ 
+-def _notes(facts: dict, recommended: dict | None, available: list[dict], check_ids: set[str]) -> list[dict]:
++# Polaris ids no macOS driver takes (see checks.py): they do not lift any limit.
++_AMD_NO_DRIVER = {"6fdf", "699f", "6987", "6981", "6985", "6995"}
++
++
++def _usable_amd(facts: dict) -> str:
++    """Name of a dedicated AMD card with a driver up to macOS 26, or ''."""
++    for g in facts.get("gpus") or []:
++        if g.get("vendor") != "amd" or g.get("role") != "dgpu":
++            continue
++        label = f"{g.get('device_name', '')} {g.get('name', '')}"
++        if _AMD_LEGACY.search(label) or str(g.get("ids", "")).lower().partition(":")[2] in _AMD_NO_DRIVER:
++            continue
++        return g.get("device_name") or g.get("name") or "AMD"
++    return ""
++
++
++def _notes(facts: dict, recommended: dict | None, available: list[dict], check_ids: set[str],
++           profile: dict | None = None) -> list[dict]:
+     out: list[dict] = []
++    profile = profile or {}
++    offered = {v["version"] for v in available}
++    generation = int(profile.get("cpu_generation") or 0)
++    card = _usable_amd(facts)
++    if (card and profile.get("cpu_vendor") == "intel" and profile.get("platform") == "desktop"
++            and 4 <= generation <= 6 and "13" in offered and "14" not in offered):
++        out.append(_note(
++            "hackmate-amd", _("Con la scheda AMD l'hardware andrebbe oltre {name}").format(name=name_of("13")),
++            _("HackMate decide le versioni guardando solo il processore ({ordinal} generazione), ma il limite di "
++              "Apple riguarda la grafica integrata, che qui non disegna lo schermo: i driver della {card} ci sono "
++              "anche in macOS Sequoia (15) e Tahoe (26). HackMate però non prepara quelle versioni per questo "
++              "computer, quindi per ora la scelta è {name}.").format(
++                  ordinal=ordinal(generation), card=card, name=name_of("13"))))
+     if _NO_GPU_CHECKS & check_ids:
+         out.append(_note("no-gpu", _("Nessuna versione avrà l'accelerazione grafica"),
+                          _("Su questo computer manca una scheda video con driver macOS (vedi gli avvisi): "
+@@ -213,7 +243,6 @@ def _notes(facts: dict, recommended: dict | None, available: list[dict], check_i
+         return out
+     key = version_key(recommended["version"])
+     wifi = ((facts.get("network") or {}).get("wifi") or [{}])[0]
+-    offered = {v["version"] for v in available}
+     if wifi.get("chipset") == "broadcom" and wifi.get("broadcom_native") and key > (13,) and "13" in offered:
+         out.append(_note(
+             "wifi-broadcom", _("Wi-Fi Broadcom {model}").format(model=wifi["broadcom_native"]),
+@@ -259,7 +288,7 @@ def _advise(facts: dict, profile: dict, checks: list, result: dict) -> None:
+         result["status"] = "blocked"
+         return
+     if not available:
+-        result["notes"] = _notes(facts, None, available, check_ids)
++        result["notes"] = _notes(facts, None, available, check_ids, profile)
+         return
+ 
+     found = sorted(limits(facts, profile), key=lambda item: version_key(item["max"]))
+@@ -285,7 +314,7 @@ def _advise(facts: dict, profile: dict, checks: list, result: dict) -> None:
+             _("Per questo processore e questa scheda video HackMate propone al massimo {name}.").format(
+                 name=available[0]["name"])))
+     result["reasons"] = reasons
+-    result["notes"] = _notes(facts, recommended, available, check_ids)
++    result["notes"] = _notes(facts, recommended, available, check_ids, profile)
+ 
+ 
+ def headline(result: dict) -> str:
