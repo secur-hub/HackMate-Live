@@ -32,6 +32,13 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
   chiamarle. Parte dai compilatori già estratti (`pezzi27_da`), senza riaprire la copia personale.
 - `metal-tipi.py`: tipo di processore e firma dei pezzi Intel. `metal-plugin-generico.sh`: plugin del compilatore da
   `x86_64h` a `x86_64`, rifirmato (opzione `correzione` dello stesso flusso per verificarlo).
+- `HMLGraficaIntel/`: il nostro driver per la grafica Intel (identità per Skylake, LSPCON in PCON per i NUC8). Con
+  l'argomento di avvio `hml-cdclk=1` (o `675`; `540` per 540 MHz; spento se manca) alza il CDCLK prima che parta il driver
+  dello schermo di Apple, che non lo cambia: con il CDCLK a 450 MHz lasciato dal firmware un monitor 4K resta a 30 Hz.
+  Sequenza di i915 (`skl_set_cdclk`): pcode «pronto», `CDCLK_CTL` con l'override del divisore, pcode con la tensione;
+  la VCO di DPLL0 non cambia (675 MHz con 8100, 617 con 8640). Lo cambia con lo schermo del firmware acceso: Intel chiede
+  le pipe spente, i915 le spegne. **Sul PC vero non è ancora stato provato.** `pc-vero-cdclk.sh`: per la live Linux,
+  legge il CDCLK lasciato dal BIOS e la memoria riservata (solo numeri, sola lettura).
 - `memoria-kbl.py`: nel driver dello schermo KBL la piattaforma `0x59160000` chiede 20 MB (19 + 1; 29 se si può scrivere anche fbmem, che nel driver di Tahoe resta 0) invece di 35, per i
   portatili che ne riservano 32 alla grafica. Trova la voce seguendo il codice che riempie la tabella, si ferma se non è
   quella attesa e alla fine ricontrolla. Lo chiama `chiavetta-intel.sh` con `HML_MEMORIA=19,9`; in `prova-igpu-macos` è
