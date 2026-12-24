@@ -2143,7 +2143,7 @@ static EuRT *eu_rt(EuDraw *dw, int bti)
                 eu_why(dw->e, "formato del render target %#x", r->f.fmt);
             }
         }
-        if (dw->st->blend_set && dw->st->blend_ptr) {
+        if (dw->st->blend_set) {
             r->e0 = d3_rd32(dw->s, dw->c, dw->st->sba_dynamic + dw->st->blend_ptr + 4 + 8u * bti);
         }
     }
@@ -3136,7 +3136,7 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
         ps->x1 = MIN(ps->x1, (int)(st->drect[1] & 0xFFFF) + 1);
         ps->y1 = MIN(ps->y1, (int)(st->drect[1] >> 16) + 1);
     }
-    if ((st->raster[1] & 2) && st->scissor_ptr) {
+    if (st->raster[1] & 2) {                                    /* il puntatore 0 è valido (inizio dello stato dinamico) */
         uint32_t sc[2];
         if (d3_rd(s, c, st->sba_dynamic + st->scissor_ptr, sc, 8)) {
             ps->x0 = MAX(ps->x0, (int)(le32_to_cpu(sc[0]) & 0xFFFF));
@@ -3145,7 +3145,7 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
             ps->y1 = MIN(ps->y1, (int)(le32_to_cpu(sc[1]) >> 16) + 1);
         }
     }
-    if (st->cc_ptr) {
+    {
         uint32_t cc[6];
         if (d3_rd(s, c, st->sba_dynamic + st->cc_ptr, cc, sizeof(cc))) {
             for (int k = 0; k < 4; k++) {
@@ -3154,16 +3154,24 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
             }
         }
     }
-    /* viewport */
+    /* viewport (SF_CLIP_VIEWPORT 0; il puntatore 0 è valido); se è vuota, quella del render target */
     float vpm[6] = { 0 };
-    bool vpon = !st->sfclip_ptr ? false : true;
-    if (vpon) {
+    bool vpon = true;
+    {
         uint32_t m[6];
         if (d3_rd(s, c, st->sba_dynamic + st->sfclip_ptr, m, sizeof(m))) {
             for (int k = 0; k < 6; k++) {
                 uint32_t x = le32_to_cpu(m[k]);
                 memcpy(&vpm[k], &x, 4);
             }
+        }
+        if (vpm[0] == 0 || vpm[1] == 0 || !isfinite(vpm[0]) || !isfinite(vpm[1])) {
+            vpm[0] = rt->w / 2.0f;
+            vpm[1] = -(rt->h / 2.0f);
+            vpm[2] = 1;
+            vpm[3] = rt->w / 2.0f;
+            vpm[4] = rt->h / 2.0f;
+            vpm[5] = 0;
         }
     }
     if (dw->es->sf[0] && !(dw->es->sf[1] & 2)) {
