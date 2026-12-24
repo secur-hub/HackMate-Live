@@ -1,0 +1,368 @@
+# Ricerca A32: lo spazio utente grafico e video di Polaris (RX 470/480/570/580) di Tahoe 26.7.3 sotto macOS 27, come
+# A11/A15 per Intel. Due modi:
+#   inventario  a tavolino: dove stanno AMDMTLBronzeDriver, AMDRadeonX4000GLDriver, AMDRadeonVADriver(2), AMDShared e
+#               quello che caricano (disco o solo cache x86_64h), quanto pesano, dipendenze e simboli che mancano in
+#               macOS 27, metodi Objective-C tolti (tools/ricerca-amd/polaris-utente/polaris-inventario.py);
+#   avvio       i pezzi preparati con polaris-pezzi.sh (tagliati dalla cache con hao, firmati ad hoc) scritti nel disco
+#               della copia con apfs-edit, la collezione polaris10 (A6/A7) nella chiavetta, macOS 27 in QEMU senza
+#               scheda AMD; il programma di prova HMLProvaPolaris scrive sulla console dlopen dei pezzi, servizi di IOKit,
+#               dispositivi Metal, renderer CGL e decodificatori video.
+# Solo testo nei registri: nessun file di Apple pubblicato, nessuna immagine dello schermo.
+name: prova-polaris-utente
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se accetti le licenze Apple (Tahoe 26.7.3, KDK di macOS 27.3 e di Tahoe, copia di macOS 27.3)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        type: string
+        default: "50842167900"
+      modo:
+        description: "inventario (a tavolino) o avvio (pezzi nel disco e macOS 27 in QEMU)"
+        type: choice
+        options: [inventario, avvio]
+        default: inventario
+      tutti:
+        description: "inventario: tutti i pezzi AMD (anche Vega e Navi), non solo Polaris"
+        type: boolean
+        default: false
+      pezzi:
+        description: "avvio: si = pezzi di Polaris nel disco; no = solo il programma di prova (controllo)"
+        type: choice
+        options: [si, "no"]
+        default: si
+      gruppo:
+        description: "avvio: kext AMD nella collezione (polaris10 = AMD9500Controller, AMDRadeonX4000, X4000HWServices, X4000HWLibs; nessuno = controllo)"
+        type: choice
+        options: [polaris10, nessuno]
+        default: polaris10
+      minuti:
+        description: "avvio: per quanti minuti far girare macOS"
+        type: string
+        default: "18"
+      argomenti:
+        description: "avvio: argomenti di avvio di macOS in più"
+        type: string
+        default: ""
+  push:
+    branches: [prova/a32]
+    paths: [.github/workflows/prova-polaris-utente.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  inventario:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.modo == 'inventario'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      # cache-dylib di hao (github.com/lythka/hao, MIT): commit e impronte fissati, come in prova-inventario-intel
+      HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
+      HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
+      HAO_SHA_DSC: 724e63e109ab6aa1f3d4ad47f010c5795540ca27b49806e88ae63e7fa0e3ad77
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      TUTTI: ${{ github.event.inputs.tutti == 'true' && '--tutti' || '' }}
+    steps:
+      - name: Licenza Apple e chiave
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica e non si usa nessun file di Apple."; exit 1; }
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          [[ "$COPIA_DA" =~ ^[0-9]+$ ]] || { echo "::error::Numero della copia non valido."; exit 1; }
+
+      - uses: actions/checkout@v4
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+          sudo apt-get install -y -qq qemu-utils zstd >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq qemu-utils zstd; }
+
+      - name: anathema-media (Anathema v0.1.0-beta1, più la parte cryptex-x86)
+        run: |
+          A=/work/anathema; git init -q "$A"; git -C "$A" remote add origin https://github.com/summythq/anathema
+          git -C "$A" fetch -q --depth 1 origin "$ANATHEMA_REV"; git -C "$A" checkout -q FETCH_HEAD
+          git -C "$A" apply "$GITHUB_WORKSPACE/tools/ricerca-igpu/anathema-media-x86.patch"
+          (cd "$A" && cargo build -q --release -p anathema-media)
+          echo "AM=$A/target/release/anathema-media" >> "$GITHUB_ENV"
+
+      - name: cache-dylib di hao (commit fissato, impronte controllate)
+        run: |
+          git init -q /work/hao && cd /work/hao
+          git remote add origin https://github.com/lythka/hao && git config core.sparseCheckout true
+          echo release/host-tools/cache-dylib/ > .git/info/sparse-checkout
+          git fetch -q --depth 1 origin "$HAO_REV" && git checkout -q FETCH_HEAD
+          T=/work/hao/release/host-tools/cache-dylib
+          echo "$HAO_SHA_CACHE_DYLIB  $T/cache_dylib.py" | sha256sum -c -
+          echo "$HAO_SHA_DSC  $T/dsc.py" | sha256sum -c -
+          echo "HAO=$T" >> "$GITHUB_ENV"
+
+      - name: Tahoe 26.7.3 - pacchetti grafici e video, cache x86_64 e x86_64h (solo le parti che servono)
+        run: |
+          P=/work/anathema/tools/m27/r273/pipeline
+          mkdir -p /work/licenze
+          python3 -I "$P/fetch_apple.py" 25G342 --dest /work/licenze --license-only >/dev/null
+          echo "accettata con licenze_apple=AGREE il $(date -u +%F) dal proprietario del repository" > /work/licenze/25G342-accettata.txt
+          URL=$(python3 -c "import sys; sys.path.insert(0, '$P'); import fetch_apple as f; print(f.find_product('25G342')[1])")
+          F=System/Library/Extensions,System/Library/Video,System/Library/Frameworks/OpenGL.framework
+          F=$F,System/Library/Frameworks/OpenCL.framework,System/Library/Frameworks/VideoToolbox.framework
+          F=$F,System/Library/PrivateFrameworks/AppleGVA.framework,System/Library/PrivateFrameworks/AppleGVACore.framework
+          F=$F,System/Library/PrivateFrameworks/GPUSupport.framework
+          "$AM" m27-extract "$URL" --out /work/tahoe --work /work/tahoe-lavoro --parts system,cryptex-x86 \
+            --filter "$F" 2>&1 | grep -vE '^\s*[0-9.]+%' | tail -8
+          rm -rf /work/tahoe-lavoro
+          ls /work/tahoe/cryptex-x86/System/Library/dyld | grep -v '\.map$' | tr '\n' ' '; echo; df -h /work | tail -1
+
+      - name: Copia personale di macOS 27 (cifrata)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          set -o pipefail
+          for t in 1 2 3; do                        # la connessione a volte cade a metà: si riprova in una cartella nuova
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; rm -rf "/work/copia-$t"; sleep 20
+          done
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE -in "$(ls /work/copia-$t/*.aes)" | zstd -dq |
+            tar -xf - -C /work deb/pipe273.target.qcow2
+          rm -rf /work/copia-*
+          qemu-img convert -O raw /work/deb/pipe273.target.qcow2 /work/m27.raw && rm -f /work/deb/pipe273.target.qcow2
+          for p in "" @p1 @p2 @p3 @p4 @p5; do
+            v=$("$AM" apfs-edit "/work/m27.raw$p" 2>&1 || true); echo "  ${p:-disco}: $(head -c 300 <<<"$v" | tr '\n' ' ')"
+            case "$v" in *M27*) dove="/work/m27.raw$p"; break ;; esac
+          done
+          [ -n "${dove:-}" ] || { echo "::error::volume M27 non trovato"; exit 1; }
+          mkdir -p /work/cache27
+          D=/System/Library/dyld
+          "$AM" apfs-edit "$dove" --volume M27 ls "$D" | grep -oE 'dyld_shared_cache_x86_64[.0-9a-z]*' | grep -v '\.map$' | sort -u |
+            while read -r f; do "$AM" apfs-edit "$dove" --volume M27 get "$D/$f" --out "/work/cache27/$f" >/dev/null; done
+          ls /work/cache27 | tr '\n' ' '; echo; df -h /work | tail -1
+          echo "DISCO27=$dove" >> "$GITHUB_ENV"
+
+      - name: Inventario di Polaris (solo nomi e numeri)
+        run: |
+          set -o pipefail
+          python3 --version
+          python3 -I tools/ricerca-amd/polaris-utente/polaris-inventario.py --hao "$HAO" --tahoe-sys /work/tahoe/system \
+            --tahoe-dyld /work/tahoe/cryptex-x86/System/Library/dyld --m27-dyld /work/cache27 \
+            --am "$AM" --disco "$DISCO27" --tmp /work/tmp-inventario $TUTTI | tee /work/rapporto-polaris-utente.txt
+          rm -rf /work/tmp-inventario
+
+      - name: Rapporto (solo testo)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapporto-polaris-inventario
+          path: /work/rapporto-polaris-utente.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+  avvio:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.modo == 'avvio'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
+      HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
+      HAO_SHA_DSC: 724e63e109ab6aa1f3d4ad47f010c5795540ca27b49806e88ae63e7fa0e3ad77
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MINUTI: ${{ github.event.inputs.minuti }}
+      PEZZI: ${{ github.event.inputs.pezzi || 'si' }}
+      GRUPPO: ${{ github.event.inputs.gruppo || 'polaris10' }}
+      ARGOMENTI: ${{ github.event.inputs.argomenti }}
+    steps:
+      - name: Licenza Apple e processore
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
+          # come prova-amd-avvio: un EPYC simulato (su Intel con vendor AMD); i pezzi AMD tagliati dalla cache x86_64h
+          # usano AVX2, che l'EPYC-Rome ha
+          if grep -q AuthenticAMD /proc/cpuinfo; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
+          else echo "CPU_QEMU=EPYC-Rome,kvm=on,vendor=AuthenticAMD" >> "$GITHUB_ENV"; fi
+          ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
+
+      - uses: actions/checkout@v4
+
+      - name: Gruppo di kext AMD
+        run: |
+          K=com.apple.kext
+          case $GRUPPO in
+            nessuno) R=; H= ;;
+            polaris10) H=AMDRadeonX4000HWLibs; R="$K.AMD9500Controller $K.AMDRadeonX4000 $K.AMDRadeonX4000HWServices $K.$H" ;;
+          esac
+          echo "HML_AMD_RADICI=$R" >> "$GITHUB_ENV"; echo "HML_HWLIBS=$H" >> "$GITHUB_ENV"
+          echo "gruppo $GRUPPO: radici ${R:-nessuna}; HWLibs ${H:-nessuna}"
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: Copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -qq socat >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq socat; }
+          for t in 1 2 3; do
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            echo "scaricamento interrotto, riprovo ($t)"; sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
+          ls -lh /work/copia
+
+      - name: Apertura della copia
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          ls -l /work/m27/stick /work/m27/deb
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: "Pezzi di Polaris (polaris-pezzi.sh) e programma di prova"
+        run: |
+          set -o pipefail
+          command -v ld64.lld >/dev/null || command -v lld >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lld; }
+          LICENZE_APPLE=AGREE W=/work HML_POLARIS="$PEZZI" bash tools/ricerca-amd/polaris-utente/polaris-pezzi.sh
+          sudo rm -rf /work/polaris/tahoe /work/polaris/anathema/target /work/polaris/aot-target
+          df -h /work | tail -1
+
+      - name: Chiavetta con i kext AMD di Tahoe (solo il passo 70)
+        run: |
+          set -o pipefail
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" \
+            -e HML_AMD_RADICI="$HML_AMD_RADICI" -e HML_HWLIBS="$HML_HWLIBS" -e HML_AMD_ENTITLEMENT=1 -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-amd:/ricerca-amd:ro" \
+            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca-amd/chiavetta-amd.sh' 2>&1 | tail -30
+          grep -A8 '^UNRESOLVED' /work/kcbuild-amd.log || true
+
+      - name: Disco con macOS 27 (scritto come fa la live) e pezzi di Polaris
+        run: |
+          set -o pipefail
+          truncate -s 40G /work/usb.raw
+          loop=$(sudo losetup --find --show /work/usb.raw)
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
+          sudo losetup -d "$loop"
+          sudo rm -rf /work/m27/deb /work/kca/kdk /work/kca/src/target
+          # come prova-gl-intel: una sola transazione di apfs-edit, cartelle che mancano create, root:wheel
+          AM=/work/polaris/anathema-media; R=/work/polaris/radice
+          dove=
+          for n in 1 2 3 4 5; do
+            r=$(sudo "$AM" apfs-edit "/work/usb.raw@p$n" 2>&1 || true)
+            if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove="/work/usb.raw@p$n"; break; fi
+          done
+          [ -n "$dove" ] || { echo "::error::nessun volume M27 modificabile"; exit 1; }
+          echo "volume: $dove"
+          ops=()
+          while IFS= read -r d; do
+            rel=${d#$R}
+            [ -n "$rel" ] || continue
+            sudo "$AM" apfs-edit "$dove" --volume M27 stat "$rel" >/dev/null 2>&1 || ops+=(mkdir "$rel" --mode 755 --owner 0:0)
+          done < <(find "$R" -type d | sort)
+          while IFS= read -r f; do
+            rel=${f#$R}; modo=644; [ -x "$f" ] && modo=755
+            ops+=(put "$rel" --from "$f" --mode "$modo" --owner 0:0)
+          done < <(find "$R" -type f | sort)
+          echo "== apfs-edit: ${#ops[@]} parole"
+          sudo "$AM" apfs-edit "$dove" --volume M27 "${ops[@]}" | tail -6
+          while IFS= read -r f; do
+            rel=${f#$R}
+            case "$rel" in */Resources/*) continue ;; esac
+            echo "   $rel: $(sudo "$AM" apfs-edit "$dove" --volume M27 stat "$rel" 2>&1 | head -1 | cut -c1-120)"
+          done < <(find "$R" -type f | sort) | head -60
+          ls -ls /work/usb.raw
+
+      - name: macOS 27 con i pezzi di Polaris (QEMU, schermo VGA, nessuna scheda AMD)
+        run: |
+          cd /work
+          secs=$((MINUTI * 60)); t0=$(date +%s)
+          echo "processore per macOS: $CPU_QEMU"
+          ( sleep 60; while true; do
+              echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe, HMLPOL $(sudo grep -ac "HMLPOL\[" /work/serial.log 2>/dev/null || echo 0)"
+              sleep 60
+            done ) &
+          watcher=$!
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
+            apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
+            cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+            exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
+              -m 8G -smp 1 -vga std -serial file:/work/serial.log -nic none \
+              -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0' \
+            "$secs" "$CPU_QEMU" 2> /work/qemu.log || true
+          kill "$watcher" 2>/dev/null || true
+          run=$(( $(date +%s) - t0 ))
+          echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
+          [ "$run" -ge 60 ] || { sudo cat /work/qemu.log; echo "::error::QEMU si è fermato subito"; exit 1; }
+
+      - name: Rapporto (solo testo)
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0
+          sudo chmod a+r serial.log qemu.log 2>/dev/null || true
+          echo "== righe della seriale: $(wc -l < serial.log); righe HMLPOL: $(grep -ac 'HMLPOL\[' serial.log)"
+          echo "== programma di prova (HMLPOL)"; grep -a "HMLPOL\[" serial.log | sed 's/^.*HMLPOL\[/HMLPOL[/' | cut -c1-600 | awk '!s[$0]++' | head -600
+          echo "== messaggi dei framework nel programma (os_log sullo stderr)"
+          grep -a -v "HMLPOL\[" serial.log | grep -aE "HMLProvaPolaris|Bronze|AMDMTL|AMDRadeon|ATIRadeon|AMDShared|GLDriver|VADriver|AppleGVA|MTLDevice|MTLCompiler|IOGPU" | awk '!s[$0]++' | cut -c1-300 | head -120
+          echo "== kernel: kext AMD"; grep -aiE "AMD9500|AMDRadeonX4000|X4000HW|AMDSupport|Polaris|Baffin|Ellesmere" serial.log | awk '!s[$0]++' | cut -c1-240 | head -40
+          echo "== crash dei programmi (mds a parte)"
+          echo "   (mds: $(grep -ac 'm27aot-crash\[mds:' serial.log) righe, problema noto della copia)"
+          grep -a "m27aot-crash\[" serial.log | grep -v "m27aot-crash\[mds:" | awk '!s[$0]++' | cut -c1-300 | head -40
+          MDS=$(grep -ao "m27aot-crash\[mds:[0-9]*" serial.log | cut -d: -f2 | sort -u | tr '\n' '|' | sed 's/|$//')
+          grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)" serial.log | grep -avE "^\s*\[(${MDS:-x})\] " | awk '!s[$0]++' | cut -c1-500 | head -60
+          grep -aiE "Crashed|EXC_BAD|SIGSEGV|SIGABRT|SIGBUS|SIGILL|Code Signature Invalid|CODESIGNING|Library not loaded|incompatible architecture|not valid for use|AMFI" serial.log | grep -av "HMLPOL\[" | awk '!s[$0]++' | cut -c1-300 | head -60
+          echo "== dyld"; grep -a "dyld\[[0-9]*\]" serial.log | awk '!s[$0]++' | cut -c1-300 | head -40
+          echo "== launchd e il servizio di prova"; grep -aiE "org\.hackmate\.provapolaris|hml-polaris" serial.log | grep -av "HMLPOL" | awk '!s[$0]++' | cut -c1-250 | head -20
+          echo "== kernel: panic"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
+          echo "== programmi della scrivania"; for p in WindowServer loginwindow Dock Finder HMLProvaPolaris; do echo "   $p: $(grep -ac "$p" serial.log) righe"; done
+          echo "== ultime righe"; tail -n 30 serial.log | cut -c1-220
