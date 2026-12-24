@@ -116,6 +116,14 @@ jobs:
             f=$E/$b.bundle/Contents/MacOS/$b
             [ -f "$f" ] && "$M27AOT" --sign "$f" --ident "com.apple.$b" || echo "  $b: eseguibile assente"
           done
+          # l'adattatore senza DYLD_INSERT_LIBRARIES (che il segno di piattaforma toglie a WindowServer): c'è posto per
+          # un LC_LOAD_WEAK_DYLIB nel driver Metal e nel plugin del compilatore? (solo la misura, i file restano come sono)
+          { echo; echo "== posto per l'adattatore fra le librerie del driver e del plugin (aggiungi-dylib.py --prova)"
+            for f in "$E/AppleIntelKBLGraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelKBLGraphicsMTLDriver" \
+                     "$E/AppleIntelGraphicsShared.bundle/Contents/MacOS/libMTLIGCCompilerPlugin.dylib"; do
+              python3 -I tools/ricerca-igpu/aggiungi-dylib.py "$f" /usr/lib/HMLMetalAdattatore.dylib --prova || true
+            done
+          } | tee -a "$RUNNER_TEMP/rapporto-diritti.txt"
           { echo; echo "== Tahoe dopo la rifirma ad hoc dei nostri script"
             python3 -I tools/ricerca-igpu/diritti-amfi.py $G --severo "$E"
           } | tee -a "$RUNNER_TEMP/rapporto-diritti.txt"

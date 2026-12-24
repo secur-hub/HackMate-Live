@@ -189,6 +189,32 @@ class Diritti(unittest.TestCase):
         self.assertIn("firma ad hoc, identità prog", t)
         self.assertIn("esito: nessun diritto", t)
 
+    @unittest.skipUnless(shutil.which("clang") and (shutil.which("ld64.lld") or shutil.which("lld")), "servono clang e lld")
+    def test_aggiungi_dylib(self):
+        """aggiungi-dylib.py: il comando entra nello spazio dopo gli altri, una volta sola; senza spazio si ferma."""
+        spec = importlib.util.spec_from_file_location("aggiungi_dylib", QUI.parent / "aggiungi-dylib.py")
+        ad = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ad)
+        c = self.scrivi("l.c", b"int f(void) { return 1; }\n")
+        subprocess.run(["clang", "-target", "x86_64-apple-macos13", "-O2", "-ffreestanding", "-c", str(c), "-o",
+                        str(self.dir / "l.o")], check=True)
+        lld = shutil.which("ld64.lld") or shutil.which("lld")
+        fl = [] if lld.endswith("ld64.lld") else ["-flavor", "darwin"]
+        for nome, pad in (("largo.dylib", ["-headerpad", "0x200"]), ("stretto.dylib", [])):
+            subprocess.run([lld, *fl, "-arch", "x86_64", "-dylib", "-platform_version", "macos", "13.0", "13.0", *pad,
+                            "-adhoc_codesign", "-o", str(self.dir / nome), str(self.dir / "l.o")], check=True)
+        lib = "/usr/lib/HMLMetalAdattatore.dylib"
+        largo = str(self.dir / "largo.dylib")
+        for _ in range(2):
+            r = subprocess.run([sys.executable, str(QUI.parent / "aggiungi-dylib.py"), largo, lib], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, _, n, nomi = ad.spazio(Path(largo).read_bytes())
+        self.assertEqual(nomi.count(lib), 1)
+        r = subprocess.run([sys.executable, str(QUI.parent / "aggiungi-dylib.py"), str(self.dir / "stretto.dylib"), lib],
+                           capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("non c'è posto", r.stdout + r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

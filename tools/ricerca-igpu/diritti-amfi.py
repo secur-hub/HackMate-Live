@@ -42,7 +42,7 @@ SB_MAGIC, CD_MAGIC, ENT_MAGIC, DER_MAGIC, CMS_MAGIC = 0xFADE0CC0, 0xFADE0C02, 0x
 SLOT_CD, SLOT_ENT, SLOT_DER, SLOT_CMS = 0, 5, 7, 0x10000
 HASH = {1: "sha1", 2: "sha256", 3: "sha256", 4: "sha384", 5: "sha512"}
 # OID 1.2.840.113635.100.6.22: certificato «Mac platform» di Apple (la firma dei programmi di sistema)
-OID_PIATTAFORMA = bytes.fromhex("060a2a864886f763640616")
+OID_PIATTAFORMA = bytes.fromhex("06092a864886f763640616")
 SLOT_MARK = b"AnathemaTCSlot1\0"
 FLAG_PIATTAFORMA = 1 | 2 | 8          # m27aot, Apple invariato, Apple cambiato: i segni che fanno «piattaforma»
 FLAG_NO_PLATFORM = 4
