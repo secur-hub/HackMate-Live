@@ -38,8 +38,17 @@ on:
       gruppo:
         description: "avvio: kext AMD nella collezione (polaris10 = AMD9500Controller, AMDRadeonX4000, X4000HWServices, X4000HWLibs; nessuno = controllo)"
         type: choice
-        options: [polaris10, nessuno]
+        options: [polaris10, polaris10-fb, nessuno]
         default: polaris10
+      scheda:
+        description: "avvio: nessuna, oppure la finta Polaris di A31 (hml-amd dal ramo prova/a31: 67df-rom = RX 580, 570-rom = RX 570, con la ROM ATOM scritta da A31)"
+        type: choice
+        options: [nessuna, 67df-rom, 570-rom]
+        default: nessuna
+      rif_a31:
+        description: "avvio con scheda: ramo o commit di A31 da cui prendere tools/simulatore-amd"
+        type: string
+        default: prova/a31
       minuti:
         description: "avvio: per quanti minuti far girare macOS"
         type: string
@@ -192,6 +201,8 @@ jobs:
       PEZZI: ${{ github.event.inputs.pezzi || 'si' }}
       GRUPPO: ${{ github.event.inputs.gruppo || 'polaris10' }}
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
+      SCHEDA: ${{ github.event.inputs.scheda || 'nessuna' }}
+      RIF_A31: ${{ github.event.inputs.rif_a31 || 'prova/a31' }}
     steps:
       - name: Licenza Apple e processore
         env:
@@ -216,6 +227,7 @@ jobs:
           case $GRUPPO in
             nessuno) R=; H= ;;
             polaris10) H=AMDRadeonX4000HWLibs; R="$K.AMD9500Controller $K.AMDRadeonX4000 $K.AMDRadeonX4000HWServices $K.$H" ;;
+            polaris10-fb) H=AMDRadeonX4000HWLibs; R="$K.AMD9500Controller $K.AMDRadeonX4000 $K.AMDRadeonX4000HWServices $K.AMDFramebuffer $K.$H" ;;
           esac
           echo "HML_AMD_RADICI=$R" >> "$GITHUB_ENV"; echo "HML_HWLIBS=$H" >> "$GITHUB_ENV"
           echo "gruppo $GRUPPO: radici ${R:-nessuna}; HWLibs ${H:-nessuna}"
@@ -235,6 +247,16 @@ jobs:
           sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
           sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
           sudo chmod 777 /work && df -h /work
+
+      - name: QEMU con la finta Polaris di A31 (tools/simulatore-amd dal suo ramo, solo lettura)
+        if: env.SCHEDA != 'nessuna'
+        run: |
+          git fetch -q --depth 1 origin "$RIF_A31"
+          echo "simulatore di A31 al commit $(git rev-parse FETCH_HEAD)"
+          mkdir -p /work/a31 && git archive FETCH_HEAD tools/simulatore-amd | tar -x -C /work/a31
+          python3 -I /work/a31/tools/simulatore-amd/crea-rom.py /work/hml-amd.rom 67DF --polaris
+          sudo docker build -q -t hml-qemu-amd /work/a31/tools/simulatore-amd
+          sudo docker run --rm hml-qemu-amd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep hml-amd'
 
       - name: Copia personale cifrata
         env:
@@ -319,7 +341,7 @@ jobs:
           done < <(find "$R" -type f | sort) | head -60
           ls -ls /work/usb.raw
 
-      - name: macOS 27 con i pezzi di Polaris (QEMU, schermo VGA, nessuna scheda AMD)
+      - name: macOS 27 con i pezzi di Polaris (QEMU, schermo VGA; con scheda anche la finta Polaris di A31)
         run: |
           cd /work
           secs=$((MINUTI * 60)); t0=$(date +%s)
@@ -329,8 +351,14 @@ jobs:
               sleep 60
             done ) &
           watcher=$!
-          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
-            apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
+          IMG=alpine:3.25; AMD=
+          if [ "$SCHEDA" != nessuna ]; then
+            IMG=hml-qemu-amd; AMD="-device hml-amd,id=amd,addr=05.0,bar64=off,vbios=/work/hml-amd.rom"
+            case $SCHEDA in 67df*) AMD="$AMD,modello=rx580" ;; 570*) AMD="$AMD,modello=rx570" ;; esac
+          fi
+          echo "dispositivi in più: ${AMD:-nessuno}"
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e AMD="$AMD" "$IMG" sh -c '
+            command -v qemu-system-x86_64 >/dev/null || apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null
             cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
             exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
               -global driver=cfi.pflash01,property=secure,value=on \
@@ -338,7 +366,7 @@ jobs:
               -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
               -m 8G -smp 1 -vga std -serial file:/work/serial.log -nic none \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
-              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0' \
+              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 $AMD' \
             "$secs" "$CPU_QEMU" 2> /work/qemu.log || true
           kill "$watcher" 2>/dev/null || true
           run=$(( $(date +%s) - t0 ))
@@ -354,7 +382,10 @@ jobs:
           echo "== programma di prova (HMLPOL)"; grep -a "HMLPOL\[" serial.log | sed 's/^.*HMLPOL\[/HMLPOL[/' | cut -c1-600 | awk '!s[$0]++' | head -600
           echo "== messaggi dei framework nel programma (os_log sullo stderr)"
           grep -a -v "HMLPOL\[" serial.log | grep -aE "HMLProvaPolaris|Bronze|AMDMTL|AMDRadeon|ATIRadeon|AMDShared|GLDriver|VADriver|AppleGVA|MTLDevice|MTLCompiler|IOGPU" | awk '!s[$0]++' | cut -c1-300 | head -120
-          echo "== kernel: kext AMD"; grep -aiE "AMD9500|AMDRadeonX4000|X4000HW|AMDSupport|Polaris|Baffin|Ellesmere" serial.log | awk '!s[$0]++' | cut -c1-240 | head -40
+          echo "== kernel: kext AMD"; grep -aiE "AMD9500|AMDRadeonX4000|X4000HW|AMDSupport|AMDFramebuffer|Polaris|Baffin|Ellesmere|Accel|LoadPlugIn|67df" serial.log | grep -av "HMLPOL\[" | awk '!s[$0]++' | cut -c1-240 | head -120
+          if [ "$SCHEDA" != nessuna ]; then
+            echo "== finta Polaris: riepilogo finale e messaggi"; grep -a -A3 "hml-amd: riepilogo finale" qemu.log; grep -a "hml-amd" qemu.log | grep -av "hml-amd: [RW] \|nuovo" | awk '!s[$0]++' | head -60
+          fi
           echo "== crash dei programmi (mds a parte)"
           echo "   (mds: $(grep -ac 'm27aot-crash\[mds:' serial.log) righe, problema noto della copia)"
           grep -a "m27aot-crash\[" serial.log | grep -v "m27aot-crash\[mds:" | awk '!s[$0]++' | cut -c1-300 | head -40
