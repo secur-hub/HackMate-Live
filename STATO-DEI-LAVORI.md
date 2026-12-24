@@ -695,6 +695,58 @@ lascia il BIOS; (2) sul NUC8 con un monitor 4K a 60 Hz, macOS 27 con e senza `hm
 con lo schermo acceso dà problemi; (3) sulla HD 530 non serve (HDMI 1.4: 30 Hz comunque); (4) sul Latitude, con 32 MB,
 un monitor 4K sulla USB-C: quale modo sceglie macOS. Non provati: `hml-cdclk=540`, due monitor, un PC con la VCO a 8640.
 
+**A29: 4K scartato con poca memoria grafica (24/12, ramo `prova/a29` da `prova/a26`; proposta, non unita).** Seguito
+di A26: con 32 MB riservati e la correzione di D il monitor 4K sulla USB-C del Latitude si accendeva a 1920x1080. Domanda
+del proprietario: il 4K va scartato in modo pulito, e macOS deve scegliere il modo più alto che ci sta.
+
+- **Dove sta il controllo (analisi a tavolino in locale, driver KBL di Tahoe 25G342, con i simboli).** In
+  `AppleIntelFramebuffer::ValidateSourceSize`, chiamata da `validateDetailedTiming` per ogni modo che IOFramebuffer propone
+  (quelli dell'EDID). Il conto è: `((larghezza x 4 + 511) & ~511) x altezza <= stolen`, cioè un'immagine a 32 bit con le
+  righe allineate a 512 byte deve stare nella memoria «stolen» di **un** framebuffer, il numero a +0x14 della voce della
+  piattaforma (lo stesso che cambia `memoria-kbl.py`). Non è la memoria divisa per i framebuffer: è un tetto per ciascuno.
+  La frequenza non conta (3840x2160 a 30 Hz pesa come a 60). Se non ci sta il modo è rifiutato con «Mode is unsupported
+  by driver: Source size is out of bounds» (va in os_log, non sulla seriale) e **macOS non lo prova mai**. Nella stessa
+  funzione ci sono anche i limiti di larghezza (4096 o 5120) e altezza (2880); dopo viene il controllo del CDCLK
+  (`ValidatePixelClock`, A23).
+- **Il controllo all'avvio** (`FBMemMgr_Init`, quello del panic «minStolenSize <= fStolenMemorySize»): stolen + fbmem + 1 MB
+  di cursore deve stare nella memoria riservata dal BIOS meno 4 KiB (letta da GGC). Per la 0x59160000 (flag 0xB0B) la stolen
+  conta una volta sola (bit 0x2: le altre immagini vanno nella RAM) e **fbmem conta solo se la compressione FBC è accesa**
+  (bit 0x4, spento): per questo, con la correzione, la richiesta è 20 MB e fbmem non serve. Con 32 MB dal BIOS la stolen può
+  arrivare al massimo a **30 MB**; il 4K ne vorrebbe 31,64 più 1 di cursore, 32,64: **con 32 MB il 4K non ci sta in nessun
+  caso**, nemmeno cambiando i numeri.
+- **Soglie:** 34 MB (driver così com'è, va solo con 64 MB): 4K sì. **19 MB (correzione di D): 3840x2160 no, a qualunque
+  frequenza; 2560x1440 (14,06 MiB), 2560x1600 (15,62), 3440x1440 (18,98, appena) sì**; 2880x1800, 3200x1800 e 3840x1600 no.
+  Nuovo `tools/ricerca-igpu/modi-kbl.py` (sul ramo): legge il driver, controlla che faccia proprio questo conto, scrive la
+  voce e la tabella dei modi per i valori chiesti (solo numeri; senza driver fa solo il conto).
+- **Simulatore** (sul ramo, spento se non lo si chiede): `monitor-1440=on`, con `monitor-4k=on` il monitor 4K offre anche
+  2560x1440 a 60 Hz (241,5 MHz). In `prova-igpu-macos` il valore `monitor=4k-1440`.
+- **Prove (32 MB con la correzione, monitor 4K + 1440p + 1080p sulla USB-C B): lo scarto è già pulito.** In tutte macOS
+  fa **un solo cambio di modo, direttamente a 2560x1440 a 60 Hz** (mai un tentativo a 4K, mai 1080p), nessun panic,
+  pannello acceso; con 64 MB, stesso monitor, va a 3840x2160 a 60 Hz. Quindi in A26 il 1080p era solo l'unico modo
+  rimasto in quell'EDID. **Nessuna correzione serve.**
+
+| Run | Prova | Esito |
+| --- | --- | --- |
+| `51573331552` (rilancio di `51573300443`, macchina Intel) | 32 MB corretti, `si-iop`, `hml-cdclk=1` | esterno **2560x1440 a 60 Hz**, scrivania estesa, un solo cambio di modo, nessun panic |
+| `51573313426` | 32 MB corretti, `metal=no`, `hml-cdclk=1` | pipe B a **2560x1440**, piano spento come sempre senza Metal (A27); pannello 100% e vivo, nessun panic |
+| `51573326430` | 32 MB corretti, `si-iop`, collegato a caldo dopo 120 s | a 216 s **2560x1440** diretto, piani riaccesi in 9 s, scrivania estesa, nessun panic |
+| `51573416287` (rilancio di `51573352633`→`51573383696`) | 32 MB corretti, `si-iop`, senza `hml-cdclk` (CDCLK 337,5 MHz) | **2560x1440 a 60 Hz** lo stesso (241,5 MHz bastano), immagine 14.400 KiB nella RAM |
+| `51573339352` | 64 MB, driver così com'è, `si-iop`, `hml-cdclk=1` | 3840x2160 a 60 Hz (controprova: con la memoria il 4K resta il preferito) |
+
+**Proposta per D (non provata, facoltativa):** con 32 MB riservati si potrebbe portare la stolen fino a 24 MB (`HML_MEMORIA=24,0`,
+25 MB chiesti) per avere anche 2880x1800, 3200x1800 e 3840x1600; oltre (fino a 30) non si guadagna niente di comune, e
+vicino ai 32 MB c'è il dubbio della memoria che il BIOS tiene per sé in cima alla riservata (sotto Linux «usable» in
+`dmesg`). Per il 4K serve comunque il BIOS a 64 MB. Il 19 di oggi va bene per i monitor fino a 2560x1600 e 3440x1440.
+
+**Testo per la guida (proposta per C):** «Con 32 MB di memoria grafica, come sul Latitude 5285, un monitor esterno arriva al
+massimo a 2560x1440 o 2560x1600 (anche 3440x1440): macOS scarta da solo i modi più grandi e accende il più alto che il
+monitor offre fra quelli che ci stanno. Il 4K (3840x2160), a 30 o a 60 Hz, si ha solo con 64 MB riservati, se il BIOS lo
+permette.»
+
+**Da provare sul PC vero:** (1) un monitor 4K sulla USB-C con macOS e la correzione: modo acceso (atteso 2560x1440 se il
+monitor lo offre, altrimenti 1920x1080); (2) un monitor che offra solo 4K e 1080p (atteso 1080p); (3) sotto Linux, `dmesg |
+grep -i stolen` per la memoria che il BIOS tiene per sé, prima di alzare la stolen oltre 19.
+
 **A22: audio via HDMI (23-24/12, ramo `prova/a22` da `prova/schermo-metal`, non unito).** Domanda del proprietario: con la
 grafica Intel sotto macOS 27 il suono esce dalla presa HDMI (o DisplayPort) del monitor? Sui PC Intel il suono HDMI passa dal
 controller audio del chipset (HDA) e da un secondo codec, quello della grafica (Intel `8086:280b` su Kaby Lake e Coffee Lake),
@@ -2757,7 +2809,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 09:30 | A26 (agente di A) | **4K a 60 Hz, seguito di A23** (chiesto dal proprietario): `HMLGraficaIntel` che alza il CDCLK prima del driver di Apple (60 Hz anche con il firmware a 450 MHz), 4K con 32 MB di memoria riservata sul KBL portatile, lettura del CDCLK sul PC vero. Ramo `prova/a26` (da `prova/a23`) | **finito** (24/12): `HMLGraficaIntel` con `hml-cdclk=1` (spento se manca) alza il CDCLK prima del driver di Apple: NUC8 simulato con il firmware a 450 MHz **a 4K e 60 Hz** (`51547460046`, `51558231170`); senza argomento niente cambia, a 540 MHz resta 30 Hz (`51547471192`). Latitude simulato con un monitor 4K sulla USB-C e Metal: con 64 MB 4K a 60 Hz (`51559888433`), con 32 MB corretti solo 1920x1080 (`51548205726`, per D). Con `metal=live` 30 Hz perché la live ha il driver vecchio (`51558183239`, per C). Linux `51547482239`. Proposta per C: `pc-vero-cdclk.sh`. Ramo `prova/a26` (`289df65`), non va in `main`; risultati in § 3.3, «A26: 4K a 60 Hz, seguito» |
 | 24/12 09:30 | A27 (agente di A) | **Monitor esterno senza Metal, seguito di A24** (chiesto dal proprietario): perché con `metal=no` la seconda uscita resta senza piano e il collegamento a caldo spegne il pannello; collegamento a caldo con Metal; lettura della VBT e delle uscite sul PC vero (solo in locale, non pubblicata). Ramo `prova/a27` (da `prova/a24`) | **finito** (§ 3.8, «A27: monitor esterno senza Metal»). **Causa:** il driver di Apple, dopo un cambio di modo, prepara il piano ma lo lascia spento; lo accendono solo le transazioni di cambio immagine, che senza Metal non arrivano (il pannello all'avvio si salva perché il piano lo ha acceso il firmware). In più, senza Metal WindowServer non disegna sul secondo schermo: con il piano acceso a forza (`hml_piano=3`) l'esterno resta nero (0%). Il pannello che si spegne a caldo è la stessa cosa: correzione di prova `hml_piano=2` in `HMLGraficaIntel` (`piani.cpp`, spento di base), pannello di nuovo acceso e vivo. Con Metal (`si-iop` e `live`) il collegamento a caldo funziona: piani riaccesi in 12-13 s, scrivania estesa, nessun panic. `si-sw` non aiuta. Proposta `pc-vero-uscite.sh` (VBT e uscite, solo in locale). Run, tutte riuscite: `51547245459` (dopo `51547195558`, `51547227705`, macchine Intel), `51547206812`, `51547261374` (dopo `51547218257`, `51547241398`), `51549860547`, `51555692779`, `51557826330` (dopo `51557772601`, `51557799281`) |
 | 24/12 10:20 | A28 (agente di A) | **Prova dell'Anathema nuovo** (chiesta dal proprietario, § 3.5c): la nostra strada Intel (`chiavetta-intel.sh`, `kc-con-intel.sh`, Metal `si-iop`) con il `main` di Anathema `d7a1104` sul NUC8 simulato; che cosa si rompe (collezione, lista di fiducia, AMFI). Ramo `prova/a28`; `ANATHEMA_REV` su `main` e `prossima-versione` non si tocca | **finito** (§ 3.5c, «A28: prova dell'Anathema nuovo»): **riuscita**. Chiavetta del `main` `d7a1104` (caricatore, collezione con i driver Intel, AnathemaAMFI nuovo) sul sistema 0.1.0 (`51178794578`), NUC8 simulato, 30 min: `51555422002` `si-iop` (`CompositorMetal`, 13.808 command buffer, 0 errori) e `51555434589` `metal=no` (100% di punti accesi), nessun panic né crash. Si rompeva `chiavetta-intel.sh` (passo 70 del `main` senza lista e caricatore della copia): corretto sul ramo `prova/a28`, non unito. Per F: `root27` prima del passo 81, solo patch 03 per `d7a1104`, `DYLD_` di WindowServer con la lista accesa (non provato, serve una copia del `main`). Copia nuova non lanciata |
-| 24/12 12:00 | A29 (agente di A) | **4K scartato in modo pulito con poca memoria grafica** (chiesto dal proprietario, seguito di A26): con 32 MB riservati (Latitude, piattaforma 59160000, correzione dei 32 MB di D) macOS deve scartare da solo i modi che non ci stanno e scegliere il più alto che ci sta (per esempio 2560x1440), senza schermo nero né panic, anche a caldo; dove sta il controllo nel driver di Apple; nota per la guida. Ramo `prova/a29` (da `prova/a26`) | in lavorazione |
+| 24/12 12:00 | A29 (agente di A) | **4K scartato in modo pulito con poca memoria grafica** (chiesto dal proprietario, seguito di A26): con 32 MB riservati (Latitude, piattaforma 59160000, correzione dei 32 MB di D) macOS deve scartare da solo i modi che non ci stanno e scegliere il più alto che ci sta (per esempio 2560x1440), senza schermo nero né panic, anche a caldo; dove sta il controllo nel driver di Apple; nota per la guida. Ramo `prova/a29` (da `prova/a26`) | **finito** (24/12): lo scarto è già pulito. Il controllo è `ValidateSourceSize` nel driver di Apple: un'immagine a 32 bit (righe allineate a 512 byte) deve stare nella stolen di un framebuffer; con i 19 MB della correzione il 4K no (a qualunque frequenza), 2560x1440, 2560x1600 e 3440x1440 sì; con 32 MB dal BIOS il 4K non ci sta in nessun caso (stolen al massimo 30 MB). Monitor finto 4K + 1440p + 1080p (`monitor-1440=on`, sul ramo): macOS accende direttamente 2560x1440 a 60 Hz, con Metal, senza Metal, a caldo e con il CDCLK basso, nessun panic; con 64 MB il 4K. Run `51573331552`, `51573313426`, `51573326430`, `51573416287`, `51573339352`, tutte riuscite (più `51573300443`, `51573352633`, `51573383696` fermate dalla macchina Intel). Nuovo `modi-kbl.py`; testo per la guida e proposta per D in § 3.3, «A29: 4K scartato con poca memoria grafica». Ramo `prova/a29` (`25230b3`), non va in `main` |
 | 24/12 12:40 | A | **Rapporto hardware senza dati riservati** (chiesto dal proprietario, trovato da G5): «Salva il rapporto» non copia più sulla chiavetta le tabelle ACPI MSDM e SLIC (chiave di Windows) né la tabella SMBIOS grezza `dmi/DMI.bin` (numero di serie, UUID); testi, README e limitazioni aggiornati, test nuovo. Solo `report.py`, non la proposta grande di G5 (`g5/proposta-hwprobe.patch`, resta per C) | **finito**: `prossima-versione` `0250346`, 569 test OK; per C: tenerne conto nel rapporto della modalità assistita |
 | 24/12 12:55 | A30 (agente di A) | **PC fisso i7-6700K con RX 580/570, strada HackMate/OpenCore** (chiesto dal proprietario, «PC di un amico»): fino a che macOS arriva (Tahoe ha ancora Polaris), SMBIOS, HD 530 senza schermo o spenta, RX 580 2048SP (6FDF) e varianti della 570, Z170; cosa riconoscono già `hwprobe`, profilo e guida. Cartella `tools/ricerca-desktop/a30/`, ramo `prova/a30`; proposte per C | in lavorazione |
 | 24/12 12:55 | A31 (agente di A) | **Polaris sotto macOS 27 (Anathema): dispositivo PCI finto 1002:67DF in QEMU** (come A8 per Navi 21) con la collezione `polaris10` di A6/A7: fin dove arrivano `AMD9500Controller`, `X4000HWServices`, framebuffer, acceleratore. Cartella `tools/ricerca-amd/polaris-qemu/`, ramo `prova/a31` | in lavorazione |
