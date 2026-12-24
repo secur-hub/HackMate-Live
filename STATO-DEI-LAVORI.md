@@ -2330,7 +2330,7 @@ ma non è una versione pubblicata: gli autori stessi scrivono «no release from 
 prossima versione con la lista di fiducia (0.2.0?) e intanto preparare con F le correzioni qui sopra. Poi una copia nuova e una
 prova `si-iop` con la lista accesa prima di spostare.
 
-#### F: adeguamenti per l'Anathema nuovo (24/12, sessione F, agenti F1-F5; nessuna copia completa ancora)
+#### F: adeguamenti per l'Anathema nuovo (24/12, sessione F, agenti F1-F6; copia completa di `d7a1104` riuscita)
 
 **In breve.** Passare alla **0.1.2** (`a8b20fb`) è facile: per la nostra strada non cambia niente, le patch 03 e 04 si
 applicano, e basta una copia completa nuova. Passare al **`main` `d7a1104`** cambia molto. C'è la lista di fiducia
@@ -2429,6 +2429,18 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
   - **non provato con la lista accesa**: va rifatta la stessa prova sulla copia di `d7a1104` (`51586887077`);
   - quando si sposta `ANATHEMA_REV`: `metal-installa.py` e lo script Metal della live senza `--inserisci`, con l'adattatore nel
     driver.
+
+**Copia completa con il `main` `d7a1104` (run `51586887077`, riuscita, 24/12 12:58-18:27, circa 5 ore e mezza).**
+- passi 05-50 OK (40-aot 259 min); niente `riusa_programmi_da`, m27aot ricompilato da zero;
+- passo 81 OK in 11 min: lista di fiducia `trustcache.bin` con **5.115 programmi** (1.014 m27aot, 4.236 di Apple non
+  toccati, 21 di Apple corretti dalla pipeline, 5 lasciati fuori), 112 KB; `root27` tenuto fino al passo 81 come previsto;
+- spazio: massimo 82 GB usati su 105 (24 GB liberi dopo il passo 50), 30 GB usati dopo il passo 81 (`root27` cancellato);
+- 82-disk, 70-stick (caricatore nuovo con la lista) e **90-boot OK** (15 min, 41 immagini rimaste sulla macchina, non
+  pubblicate); al caricatore la lista risulta «5115 programs, checksum ok», nessun errore nel registro seriale;
+- copia cifrata salvata: `PERSONALE-cifrato-anathema-risultato-finale` (12 GB, con `trustcache.bin`) e
+  `PERSONALE-cifrato-anathema-programmi-ricompilati` (3 GB, riusabile con `riusa_programmi_da=51586887077`);
+- prossime prove su questa copia: `prova/f6` (`adattatore=driver`, `metal=si-iop`) con la lista accesa e la collezione
+  Intel di `prova/f3`.
 
 **Doppioni da sistemare quando si unisce** (tre rami hanno corretto la stessa cosa):
 - la lista in `chiavetta-intel.sh` è corretta in F2, in F3 e in A28 (`3df7d66`, `78086fe`): conviene partire da `prova/f3`
@@ -3202,7 +3214,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 18:00 | F8 (agente di F) | **Panic «EL[0] was invalidated» a 24,5 min** (`51204597941`, `51272149153`): causa nel simulatore (execlist, RC6, spegnimento), correzione dietro opzione spenta, prove `skl` da 35 min | ramo `prova/f8` | in lavorazione |
 | 24/12 18:00 | F9 (agente di F) | **Che cosa arriva ai motori quando WindowServer compone con Metal**, e blitter vero nel simulatore (`XY_*_BLT`) dietro opzione spenta, per far comparire parte dell'immagine | ramo `prova/f9` | in lavorazione |
 | 24/12 18:00 | F10 (agente di F) | **Eseguire nel simulatore il 3D della composizione** (studio e prototipo: `3DPRIMITIVE`, stati, shader della composizione riconosciuti e rifatti in C), dietro opzione spenta | ramo `prova/f10` | in lavorazione |
-| 24/12 13:40 | F | **Copia completa di macOS con il `main` di Anathema `d7a1104`** (sì del proprietario): `anathema-prova` `fase=completa`, copia personale cifrata, **senza** `riusa_programmi_da` (m27aot cambiato nel `main`), dal ramo `anathema/main-d7a1104` (patch 03 con `DELETE_SRC_ROOT`, `root27` fino al passo 81, `trustcache.bin` nella copia). In coda dopo `51581216075` di A (0.1.2) | run `51586887077` | in lavorazione |
+| 24/12 13:40 | F | **Copia completa di macOS con il `main` di Anathema `d7a1104`** (sì del proprietario): `anathema-prova` `fase=completa`, copia personale cifrata, **senza** `riusa_programmi_da` (m27aot cambiato nel `main`), dal ramo `anathema/main-d7a1104` (patch 03 con `DELETE_SRC_ROOT`, `root27` fino al passo 81, `trustcache.bin` nella copia). In coda dopo `51581216075` di A (0.1.2) | run `51586887077` | **finito**: riuscita (5 h 30). Lista di fiducia 5.115 programmi, 90-boot OK, copia cifrata salvata (12 GB). Dettagli in § 3.5c «F» |
 | 24/12 10:50 | F1 (agente di F) | **Patch e strumenti sull'Anathema nuovo:** `patches/` (03, 04, `anathema-media-x86.patch`) sulla `installer-v0.1.2` `a8b20fb` e sul `main` `d7a1104`, `m27src-*.Cargo.lock`, compilazione degli strumenti | ramo `anathema/main-d7a1104`, `prova/f1` | **finito** (24/12): ramo `anathema/main-d7a1104` `35c0c13`, strumenti `51555874752` (d7a1104) e `51555891881` (a8b20fb) riusciti; § 3.5c «F» |
 | 24/12 10:50 | F2 (agente di F) | **Chiavetta e caricatore nuovo:** `70-stick-portable.sh` e i passi della chiavetta, caricatore che controlla la lista di fiducia prima del kernel (`f6249666`) e rifiuta le collezioni senza AnathemaAMFI (`40633931`) | ramo `prova/f2` | **finito** (24/12): `prova/f2` `dfe6d7a`, lista di fiducia nella chiavetta Intel, 590 test OK; § 3.5c «F» |
 | 24/12 10:50 | F3 (agente di F) | **Collezioni con i kext Intel di Tahoe:** `kc-con-intel.sh` e `chiavetta-intel.sh` contro la regola dei kext mancanti (`61b2b397`), `--installed-xkc` (`6f737459`, `9c4f920b`) e la lista di fiducia (`084301ec`) | ramo `prova/f3` | **finito** (24/12): `prova/f3` `f424197`, collezioni `51556300635`, `51556277109`, `51556289036` riuscite; § 3.5c «F» |
