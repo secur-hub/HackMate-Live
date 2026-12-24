@@ -195,7 +195,8 @@ class Diritti(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("aggiungi_dylib", QUI.parent / "aggiungi-dylib.py")
         ad = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(ad)
-        c = self.scrivi("l.c", b"int f(void) { return 1; }\n")
+        c = self.scrivi("l.c", b"static const int t[64] = {1, 2, 3, 4, 5};\n"
+                        b"int f(int i) { return t[i & 63]; }\nconst char *g(void) { return \"una stringa\"; }\n")
         subprocess.run(["clang", "-target", "x86_64-apple-macos13", "-O2", "-ffreestanding", "-c", str(c), "-o",
                         str(self.dir / "l.o")], check=True)
         lld = shutil.which("ld64.lld") or shutil.which("lld")
@@ -214,6 +215,18 @@ class Diritti(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("non c'è posto", r.stdout + r.stderr)
+        # liberando le intestazioni di __TEXT,__const e __TEXT,__cstring (i byte restano) il posto c'è
+        stretto = str(self.dir / "stretto.dylib")
+        prima = Path(stretto).read_bytes()
+        r = subprocess.run([sys.executable, str(QUI.parent / "aggiungi-dylib.py"), stretto, lib, "--libera-sezioni"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("tolte le intestazioni di __TEXT,__const", r.stdout)
+        dopo = Path(stretto).read_bytes()
+        fine, _, _, nomi = ad.spazio(dopo)
+        self.assertIn(lib, nomi)
+        self.assertEqual(len(prima), len(dopo))
+        self.assertEqual(prima[0x1000:], dopo[0x1000:], "dopo l'intestazione non cambia niente")
 
 
 if __name__ == "__main__":

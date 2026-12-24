@@ -123,6 +123,16 @@ jobs:
                      "$E/AppleIntelGraphicsShared.bundle/Contents/MacOS/libMTLIGCCompilerPlugin.dylib"; do
               python3 -I tools/ricerca-igpu/aggiungi-dylib.py "$f" /usr/lib/HMLMetalAdattatore.dylib --prova || true
             done
+            echo "-- con --libera-sezioni, su una copia, poi m27aot --sign e di nuovo i diritti"
+            for f in "$E/AppleIntelKBLGraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelKBLGraphicsMTLDriver" \
+                     "$E/AppleIntelGraphicsShared.bundle/Contents/MacOS/libMTLIGCCompilerPlugin.dylib"; do
+              c=$RUNNER_TEMP/copia-$(basename "$f"); cp "$f" "$c"
+              python3 -I tools/ricerca-igpu/aggiungi-dylib.py "$c" /usr/lib/HMLMetalAdattatore.dylib --libera-sezioni &&
+                "$M27AOT" --sign "$c" --ident "prova.$(basename "$f")" &&
+                python3 -I tools/ricerca-igpu/aggiungi-dylib.py "$c" /usr/lib/HMLMetalAdattatore.dylib --prova &&
+                python3 -I tools/ricerca-igpu/diritti-amfi.py $G "$c" | sed -n '3,4p' || echo "  $(basename "$f"): non riuscito"
+              rm -f "$c"
+            done
           } | tee -a "$RUNNER_TEMP/rapporto-diritti.txt"
           { echo; echo "== Tahoe dopo la rifirma ad hoc dei nostri script"
             python3 -I tools/ricerca-igpu/diritti-amfi.py $G --severo "$E"

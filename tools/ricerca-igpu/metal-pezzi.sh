@@ -72,6 +72,12 @@ install -m 755 "$R/$DRV.dylib" "$E/$DRV.bundle/Contents/MacOS/$DRV"
 # la firma del pacchetto copre l'eseguibile di Tahoe, che qui non c'è più: si toglie, l'eseguibile nuovo è firmato
 # ad hoc da solo (come fanno gli strumenti di Anathema per i programmi ricompilati)
 rm -rf "$E/$DRV.bundle/Contents/_CodeSignature"
+# HML_ADATTATORE_NEL_DRIVER=1: il driver chiede lui l'adattatore (LC_LOAD_WEAK_DYLIB), per gli Anathema in cui
+# WindowServer è un programma di piattaforma e DYLD_INSERT_LIBRARIES non vale più (lista di fiducia, main d7a1104)
+if [ "${HML_ADATTATORE_NEL_DRIVER:-0}" = 1 ]; then
+	python3 -I "$REPO/tools/ricerca-igpu/aggiungi-dylib.py" "$E/$DRV.bundle/Contents/MacOS/$DRV" \
+		/usr/lib/HMLMetalAdattatore.dylib --libera-sezioni
+fi
 "$M27AOT" --sign "$E/$DRV.bundle/Contents/MacOS/$DRV" --ident "com.apple.driver.$DRV"
 "$REPO/tools/ricerca-igpu/HMLMetalAdattatore/build.sh" "$R/radice/usr/lib"
 log "diritti dei pezzi e AnathemaAMFI ($ANATHEMA_REV)"
