@@ -2442,6 +2442,31 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
 - prossime prove su questa copia: `prova/f6` (`adattatore=driver`, `metal=si-iop`) con la lista accesa e la collezione
   Intel di `prova/f3`.
 
+**F11 (24/12): prove sulla copia completa di `d7a1104` con la lista di fiducia accesa.** Ramo `prova/f11` `db5aaf1`, da `prova/f6`.
+- Presi da `prova/f3`: `chiavetta-intel.sh` e `collezione-anathema.py`, con il loro test.
+- `prova-igpu-macos` usa Anathema `d7a1104` per la copia `51586887077`; per le altre copie non cambia niente.
+- Nuovo input `lista_pezzi` (sì di base): i CDHash dei pezzi Metal cambiati entrano nella lista della chiavetta con il segno 8 (`diritti-amfi.py --voci`, `collezione-anathema.py aggiungi`, `HML_LISTA_VOCI`). Poi `diritti-amfi.py --giudice` controlla che nessuno venga rifiutato.
+  - È un rilassamento della sicurezza, solo per le prove.
+- **`51663455194`, cfl, `metal=no`, 25 min: riuscita.**
+  - La lista di 5.115 programmi è intera nella collezione nuova; al caricatore «checksum ok».
+  - La collezione nuova contiene tutti gli 82 kext della copia.
+  - AnathemaAMFI attivo; nessun rifiuto, nessun panic.
+  - Schermo Intel al 100% dopo circa 11 min.
+- **`51663470721`, skl/HD 530, `si-iop`, `adattatore=driver`, 30 min: riuscita.**
+  - 6 pezzi Metal aggiunti alla lista (5.121 voci), tutti «in lista» per il giudice.
+  - CompositorMetal; 16.960 command buffer a 1.350 s con 0 errori; 56 pipeline riuscite.
+  - Nessun panic, nessun crash, nessun programma rifiutato.
+  - L'adattatore caricato dal driver funziona anche con WindowServer di piattaforma, quindi `--inserisci` non serve più.
+- Aperti:
+  - gli artifact dei registri non si scaricano da qui;
+  - nessuna prova senza le 6 voci (`lista_pezzi=no`);
+  - nessuna prova oltre i 30 min.
+- Per spostare `ANATHEMA_REV` restano:
+  - unire F1, F3 e F11;
+  - portare nella live `HML_ADATTATORE_NEL_DRIVER=1` senza `--inserisci`;
+  - decidere sulla lista dei pezzi;
+  - il sì del proprietario e il parere di B.
+
 **F7 (24/12): la HD 530 con Metal compone la scrivania come il NUC8.**
 - Ramo `prova/f7`, uguale a `prova/f6`: nessun file cambiato.
 - Due prove `prova-igpu-macos`: skl, Anathema 0.1.0 (`copia_da=51178794578`), 40 min, macchina AMD.
@@ -3277,7 +3302,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 13:50 | F6 (agente di F) | **Metal con l'adattatore caricato dal driver** (chiesto dal proprietario): `HML_ADATTATORE_NEL_DRIVER=1` di F4 senza `--inserisci`, NUC8 simulato, `metal=si-iop`, sulla copia 0.1.0 (la copia con la lista di fiducia non c'è ancora) | ramo `prova/f6` | **finito** (24/12): `prova/f6` `1f6f76e`, run `51605491826` **riuscita** (CompositorMetal, 8.921 command buffer, nessun panic, senza `DYLD_INSERT_LIBRARIES`); da rifare con la lista sulla copia `d7a1104`; § 3.5c «F» |
 | 24/12 18:00 | F7 (agente di F) | **HD 530 con Metal fino alla scrivania** (chiesto dal proprietario, per il PC di un amico con HD 530): `skl`, `metal=live`, copia 0.1.0, 40 min, confronto con il NUC8 (`51541049159`); se va, proposta `METAL_TESTED["1912"]="desktop"` | ramo `prova/f7` | **finito**: la HD 530 compone la scrivania con CompositorMetal per 40 min, 0 errori, nessun panic (`51638919697`, `51651022935`). Proposta `METAL_TESTED["1912"]="desktop"`, non unita. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F8 (agente di F) | **Panic «EL[0] was invalidated» a 24,5 min** (`51204597941`, `51272149153`): causa nel simulatore (execlist, RC6, spegnimento), correzione dietro opzione spenta, prove `skl` da 35 min | ramo `prova/f8` | **finito**: il panic era del simulatore (`MI_REPORT_HEAD` saltato, poi `GDRST` ignorato). Già corretto da D (`ae7d2db`, `acf8029`), ma non su `main`. Run `51639352526`, `51639417865`, `51650846114`. Dettagli in § 3.5c «F» |
-| 24/12 20:15 | F11 (agente di F) | **Prove sulla copia `d7a1104` (`51586887077`)**, sì del proprietario: (1) driver Intel con la collezione di `prova/f3`, `metal=no`; (2) Metal con l'adattatore nel driver (`prova/f6`, `adattatore=driver`, `metal=si-iop`) con la lista di fiducia accesa. Ramo che unisce f6 e f3, `ANATHEMA_REV` della copia solo nel workflow di prova | ramo `prova/f11` | in lavorazione |
+| 24/12 20:15 | F11 (agente di F) | **Prove sulla copia `d7a1104` (`51586887077`)**, sì del proprietario: (1) driver Intel con la collezione di `prova/f3`, `metal=no`; (2) Metal con l'adattatore nel driver (`prova/f6`, `adattatore=driver`, `metal=si-iop`) con la lista di fiducia accesa. Ramo che unisce f6 e f3, `ANATHEMA_REV` della copia solo nel workflow di prova | ramo `prova/f11` | **finito**: tutte e due riuscite, con la lista accesa. (A) `51663455194`: driver Intel, schermo al 100%. (B) `51663470721`: HD 530 con CompositorMetal, 16.960 command buffer, 0 errori, nessun panic, 6 pezzi in lista. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F9 (agente di F) | **Che cosa arriva ai motori quando WindowServer compone con Metal**, e blitter vero nel simulatore (`XY_*_BLT`) dietro opzione spenta, per far comparire parte dell'immagine | ramo `prova/f9` | **finito**: la composizione passa tutta dal 3D; il blitter carica solo le texture. `blitter=on` e `inventario=on` sul ramo `prova/f9`. Run `51640447938`, `51640465010`, `51651893938`, `51661817706`. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F10 (agente di F) | **Eseguire nel simulatore il 3D della composizione** (studio e prototipo: `3DPRIMITIVE`, stati, shader della composizione riconosciuti e rifatti in C), dietro opzione spenta | ramo `prova/f10` | **finito**: con `disegno-3d=on,blitter=on` lo schermo simulato si accende al 98-99%, ma con soli 13 colori, e la scrivania non si vede ancora. Quinta run (correzione `9811563`) lanciata da F. Dettagli in § 3.5c «F» |
 | 24/12 13:40 | F | **Copia completa di macOS con il `main` di Anathema `d7a1104`** (sì del proprietario): `anathema-prova` `fase=completa`, copia personale cifrata, **senza** `riusa_programmi_da` (m27aot cambiato nel `main`), dal ramo `anathema/main-d7a1104` (patch 03 con `DELETE_SRC_ROOT`, `root27` fino al passo 81, `trustcache.bin` nella copia). In coda dopo `51581216075` di A (0.1.2) | run `51586887077` | **finito**: riuscita (5 h 30). Lista di fiducia 5.115 programmi, 90-boot OK, copia cifrata salvata (12 GB). Dettagli in § 3.5c «F» |
