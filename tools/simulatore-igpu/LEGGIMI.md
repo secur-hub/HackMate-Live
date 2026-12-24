@@ -60,6 +60,11 @@ Avvisa con «ERRORE» se il cambio arriva senza la richiesta al pcode (`SKL_PCOD
 la tensione detta dopo è troppo bassa, e dice se una pipe era accesa (i915 le spegne prima). Il registro e il pcode si
 comportano come prima: è solo un racconto, per confrontare la sequenza di `HMLGraficaIntel` (`hml-cdclk=`) con quella di i915.
 
+Con `modello=kbl` (A26) `monitor-4k=on` vale solo insieme a `esterno=B|C`: è il monitor esterno dietro la USB-C a essere
+4K (la stessa EDID, dichiarata DisplayPort), il pannello interno resta com'è. `superficie=on` (spenta se non la si chiede)
+scrive, per ognuna delle prime 16 immagini diverse di ogni schermo, quante pagine stanno nella memoria riservata (e dove),
+quante nella RAM e quante senza GGTT: dice se il driver lascia l'immagine dello schermo nella memoria riservata.
+
 Con Linux 7.3 (i915), 23/12: cfl accende 3840x2160 a 60 Hz via LSPCON (DisplayPort 5,4 Gbit/s x4, CDCLK 675 MHz), skl
 3840x2160 a 30 Hz in HDMI (i 60 Hz scartati, «CLOCK_HIGH»: 300 MHz al massimo), con e senza ROM.
 

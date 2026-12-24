@@ -110,6 +110,15 @@ if [ -n "${HML_MEMORIA:-}" ]; then
 	python3 -I /ricerca/memoria-kbl.py "$W/intel/AppleIntelKBLGraphicsFramebuffer.kext/Contents/MacOS/AppleIntelKBLGraphicsFramebuffer" \
 		--stolen "${HML_MEMORIA%,*}" --fbmem "${HML_MEMORIA#*,}" 2>&1 | tee /work/memoria-kbl.txt
 fi
+# Piattaforma 0x59160000 (portatili KBL): la tabella delle uscite nel registro (connettori-kbl.py) e, con HML_KBL_DP=B, C o
+# BC, quelle uscite dichiarate DisplayPort invece di HDMI. Nel driver di Tahoe l'uscita B è già DisplayPort, la C è HDMI:
+# una USB-C collegata alla C (non si sa ancora quale delle due usa il Latitude 5285) vuole la correzione. Vuota: si
+# scrive solo la tabella.
+if [ "$MODELLO" = skl ] && [ "${HML_IGPU:-}" = 59160000 ]; then
+	apk add -q --no-cache py3-capstone >/dev/null
+	python3 -I /ricerca/connettori-kbl.py "$W/intel/AppleIntelKBLGraphicsFramebuffer.kext/Contents/MacOS/AppleIntelKBLGraphicsFramebuffer" \
+		${HML_KBL_DP:+--dp "$HML_KBL_DP"} 2>&1 | tee /work/connettori-kbl.txt
+fi
 # HMLGraficaIntel: per Skylake l'identità Kaby Lake, per i NUC8 il convertitore LSPCON in PCON (HDMI 2.0)
 if [ "${HML_GRAFICA_INTEL:-1}" = 1 ]; then
 	log "HMLGraficaIntel"

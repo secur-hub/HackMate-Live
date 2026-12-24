@@ -45,6 +45,15 @@ on:
         type: choice
         options: ["64", "32", "32-corretta"]
         default: "64"
+      esterno:
+        description: "Solo per kbl: un monitor DisplayPort esterno dietro una USB-C del portatile, sull'uscita B o C della grafica (non si sa ancora quale usi il Latitude 5285); C-dp = sulla C, con il driver che la dichiara DisplayPort (connettori-kbl.py --dp C; per Tahoe la C è HDMI)"
+        type: choice
+        options: ["no", B, C, C-dp]
+        default: "no"
+      esterno_dopo:
+        description: "Con esterno: secondi fra l'accensione del rilevamento (HPD) da parte del driver e il collegamento del monitor (collegamento a caldo); 0 = collegato dall'avvio"
+        type: string
+        default: "0"
       rete:
         description: "Rete Ethernet di Anathema (M27_NET=1, AnathemaGbE) con una scheda Intel 82574L finta (e1000e di QEMU, stesso driver delle I219)"
         type: boolean
@@ -83,7 +92,7 @@ on:
         type: string
         default: ""
       monitor:
-        description: "Monitor finto (cfl e skl): 1920x1080 come sempre, oppure 4k = HDMI 2.0 da 3840x2160 a 60 e 30 Hz (monitor-4k=on: il simulatore dice il modo acceso, orologio, CDCLK e collegamento, e controlla i limiti); 4k-cdclk675 = lo stesso, con il firmware che lascia il CDCLK a 675 MHz invece di 450; 4k-cdclk540 = a 540 MHz. Con argomenti hml-cdclk=1 (o 540) il CDCLK lo alza HMLGraficaIntel prima del driver di Apple"
+        description: "Monitor finto (cfl e skl): 1920x1080 come sempre, oppure 4k = HDMI 2.0 da 3840x2160 a 60 e 30 Hz (monitor-4k=on: il simulatore dice il modo acceso, orologio, CDCLK e collegamento, e controlla i limiti); 4k-cdclk675 = lo stesso, con il firmware che lascia il CDCLK a 675 MHz invece di 450; 4k-cdclk540 = a 540 MHz. Con kbl solo 4k, ed è il monitor esterno (esterno=B|C) a essere 4K. Con argomenti hml-cdclk=1 (o 540) il CDCLK lo alza HMLGraficaIntel prima del driver di Apple"
         type: choice
         options: ["1920x1080", "4k", "4k-cdclk675", "4k-cdclk540"]
         default: "1920x1080"
@@ -116,6 +125,8 @@ jobs:
       MODELLO_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'skl' || github.event.inputs.modello || 'cfl' }}
       HDMI_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'no' || github.event.inputs.uscita_hdmi || 'B' }}
       MEMORIA: ${{ github.event.inputs.memoria || '64' }}
+      ESTERNO: ${{ github.event.inputs.esterno || 'no' }}
+      ESTERNO_DOPO: ${{ github.event.inputs.esterno_dopo || '0' }}
       RETE: ${{ github.event.inputs.rete == 'true' && '1' || '0' }}
       METAL: ${{ github.event.inputs.metal || 'no' }}
       PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
@@ -133,8 +144,11 @@ jobs:
           CPU_A_MANO: ${{ github.event.inputs.cpu_qemu }}
         run: |
           [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
-          [ "${MONITOR#4k}" = "$MONITOR" ] || [ "$MODELLO" != kbl ] || { echo "::error::monitor=$MONITOR vale per cfl e skl."; exit 1; }
+          [ "${MONITOR#4k}" = "$MONITOR" ] || [ "$MODELLO" != kbl ] || { [ "$MONITOR" = 4k ] && [ "$ESTERNO" != no ]; } || { echo "::error::monitor=$MONITOR vale per cfl e skl; con kbl solo 4k, sul monitor esterno (esterno=B|C)."; exit 1; }
           [ "$MEMORIA" = 64 ] || [ "$MODELLO $PIATTAFORMA" = "kbl 59160000" ] || { echo "::error::memoria=$MEMORIA vale solo con modello=kbl e la piattaforma 59160000."; exit 1; }
+          [ "$ESTERNO" = no ] || [ "$MODELLO $PIATTAFORMA" = "kbl 59160000" ] || { echo "::error::esterno=$ESTERNO vale solo con modello=kbl e la piattaforma 59160000."; exit 1; }
+          [ "$ESTERNO" != C-dp ] || [ "$METAL" != live ] || { echo "::error::esterno=C-dp non vale con metal=live (la chiavetta la fa la live)."; exit 1; }
+          case "$ESTERNO_DOPO" in ''|*[!0-9]*) echo "::error::esterno_dopo deve essere un numero"; exit 1 ;; esac
           echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
           if grep -q AuthenticAMD /proc/cpuinfo; then qui=amd; else qui=intel; fi
           # amd: un EPYC simulato (le correzioni di Anathema per la macchina virtuale sono provate così);
@@ -153,7 +167,7 @@ jobs:
           fi
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f monitor="$MONITOR" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f monitor="$MONITOR" -f esterno="$ESTERNO" -f esterno_dopo="$ESTERNO_DOPO" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
@@ -287,11 +301,12 @@ jobs:
             grep -xq metal=1 /work/m27/intel.txt
             exit 0
           fi
-          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -v /work:/work \
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -e HML_KBL_DP="$([ "$ESTERNO" != C-dp ] || echo C)" -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
             alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tail -60
           grep -A6 '^UNRESOLVED' /work/kcbuild-intel.log || true
           if [ "$MEMORIA" = 32-corretta ]; then echo "== memoria chiesta dal driver"; cat /work/memoria-kbl.txt; fi
+          if [ -f /work/connettori-kbl.txt ]; then echo "== uscite della piattaforma 59160000 nel driver"; cat /work/connettori-kbl.txt; fi
 
       - name: Disco con macOS 27 (scritto come fa la live)
         env:
@@ -407,6 +422,9 @@ jobs:
           esac
           case "$MONITOR" in 4k) IGD="$IGD,monitor-4k=on" ;; 4k-cdclk675) IGD="$IGD,monitor-4k=on,cdclk-firmware=675" ;; 4k-cdclk540) IGD="$IGD,monitor-4k=on,cdclk-firmware=540" ;; esac
           echo "monitor finto: $MONITOR"
+          [ "$ESTERNO" = no ] || IGD="$IGD,esterno=${ESTERNO%-dp},esterno-dopo=$ESTERNO_DOPO"
+          # dove sta l'immagine dello schermo (memoria riservata o RAM): con il 4K e con 32 MB riservati
+          { [ "${MONITOR#4k}" != "$MONITOR" ] || [ "$MEMORIA" != 64 ]; } && IGD="$IGD,superficie=on"
           ( sleep 60; while true; do
               echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; $(sudo grep -a 'monitor:' /work/igd.log 2>/dev/null | grep -v contenuto | tail -1 | cut -c10-); $(sudo grep -a 'monitor: contenuto' /work/igd.log 2>/dev/null | tail -1 | cut -c19-)"
               echo "screendump /work/igd.ppm igd" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
@@ -470,6 +488,16 @@ jobs:
             [ ! -f HMLMetal.log ] || cat HMLMetal.log >> serial.log
           fi
           echo "== monitor finto"; grep -a "hml-igd" igd.log | grep -v "TCG\|AUX\|hml-igd: [RW] " | uniq | head -40
+          if [ "$ESTERNO" != no ]; then
+            echo "== monitor esterno (USB-C)"; grep -a "hml-igd: monitor esterno" igd.log | grep -v contenuto | uniq | head -40 || true
+            echo "== monitor esterno: contenuto (solo numeri)"; grep -a "hml-igd: monitor esterno: contenuto" igd.log | head -20 || true
+            echo "== monitor esterno: canale AUX dell'uscita ${ESTERNO%-dp}"; grep -a "hml-igd: AUX ${ESTERNO%-dp}" igd.log | sort | uniq -c | sort -rn | head -20 || true
+            echo "== monitor esterno: rilevamento (SHOTPLUG_CTL, SDEISR) nella traccia"; grep -a "hml-igd: [RW] 0c403[0c] \|hml-igd: [RW] 0c4000 " igd.log | head -20 || true
+            # la traccia dell'uscita esterna: transcoder (0x6x000), pipe e piani (0x7x000) di B e C, DDI e AUX di B e C, PLL
+            echo "== monitor esterno: registri di pipe, piani, transcoder e DDI B/C nella traccia"
+            grep -a "hml-igd: W 0[67][12][0-9a-f]\{3\} \|hml-igd: W 06[4][12][0-9a-f]\{2\} \|hml-igd: W 06c0[0-9a-f]\{2\} \|hml-igd: W 04614[0-9a-f] " igd.log | head -200 || true
+            echo "== monitor esterno: il kernel sulle immagini FB1 e FB2"; grep -a "FB[12]" serial.log | sort | uniq -c | sort -rn | head -30 || true
+          fi
           echo "== canale AUX (transazioni)"; grep -a "hml-igd: AUX" igd.log | sort | uniq -c | sort -rn | head -40
           echo "== registri scritti (traccia)"; grep -ac "hml-igd: W " igd.log || true
           echo "== traccia dei registri dello schermo (prime righe)"; grep -a "hml-igd: [RW] " igd.log | head -600 || true
@@ -483,6 +511,7 @@ jobs:
           fi
           echo "== motore 3D: lavoro fatto e messaggi"; grep -a "hml-igd: gt: \|hml-igd: gt lavori" igd.log | awk '!s[$0]++' | head -60 || true
           echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
+          echo "== immagini dello schermo: memoria riservata o RAM (superficie=on)"; grep -a "superficie" igd.log | head -40 || true
           if [ "${MONITOR#4k}" != "$MONITOR" ]; then
             echo "== monitor 4K: modo acceso, a ogni cambiamento (misure, orologio, CDCLK, collegamento)"; grep -a "hml-igd: modo" igd.log | head -60 || true
             echo "== monitor 4K: cambi del CDCLK e richieste al pcode (simulatore) e HMLGraficaIntel (hml-cdclk=)"
