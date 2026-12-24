@@ -39,7 +39,7 @@ on:
         type: boolean
         default: false
       versione:
-        description: "Commit del codice ufficiale da usare al posto di quello fissato (per provare una versione nuova prima di passarci; vuoto = quello fissato). Per esempio 9a5310c95e9ec7d8efaacf913426f472496748a1 = v0.1.0-beta1, con macOS 27.3 26C62"
+        description: "Commit del codice ufficiale da usare al posto di quello fissato (per provare una versione nuova prima di passarci; vuoto = quello fissato). Per esempio 9a5310c95e9ec7d8efaacf913426f472496748a1 = v0.1.0-beta1; pronte anche a8b20fb2cb1f9572a496cf862b880d8f15d509fd = installer-v0.1.2 e d7a1104c9a0aab6875da7c0f14e9742f0544db77 = il loro main del 24/12; tutte con macOS 27.3 26C62"
         type: string
         default: ""
       riusa_programmi_da:
@@ -208,9 +208,11 @@ jobs:
           sudo mkdir -p /work/consegna && sudo chmod 777 /work/consegna
           f=/work/consegna/anathema-risultato-${ANATHEMA_REV:0:7}.tar.zst.aes
           # disco con macOS 27 installato, immagine della chiavetta di Anathema, UUID del volume e la password
-          # dell'utente «anathema» creato nel sistema
+          # dell'utente «anathema» creato nel sistema; dal main di Anathema (d7a1104) anche la lista di fiducia del volume
+          # (trustcache.bin), che serve per rifare il caricatore con i driver Intel
+          TC=; [ -f /work/m27/trustcache.bin ] && TC=trustcache.bin
           sudo tar -C /work/m27 -cf - deb/pipe273.target.qcow2 stick/stick.img target_uuid credentials/user \
-              credentials/password \
+              credentials/password $TC \
             | zstd -q -T0 -3 \
             | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:CHIAVE -out "$f"
           sha256sum "$f" | tee "$f.sha256"; ls -lh /work/consegna

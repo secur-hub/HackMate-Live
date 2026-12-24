@@ -175,6 +175,10 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 		rm -f "$M/stick/stick.img.originale" "$M/intel.txt"
 		mv -f "$N/deb/pipe273.target.qcow2" "$M/deb/"; mv -f "$N/stick/stick.img" "$M/stick/"
 		[ -f "$N/target_uuid" ] && mv -f "$N/target_uuid" "$M/"
+		# la lista di fiducia (trust cache) del volume, dal main di Anathema d7a1104 in poi: senza, il passo 70 di quelle
+		# versioni non rifà il caricatore (fase intel). Una lista rimasta da un'altra copia non vale per questa.
+		rm -f "$M/trustcache.bin" "$M/trustcache.tsv"
+		[ -f "$N/trustcache.bin" ] && mv -f "$N/trustcache.bin" "$M/"
 		for f in user password; do [ -f "$N/credentials/$f" ] && mv -f "$N/credentials/$f" "$M/credentials/"; done
 		chmod 600 "$M/credentials/password" 2>/dev/null || true ;;
 	programmi)
@@ -272,8 +276,13 @@ for pt in "$(cd "$(dirname "$0")" && pwd)"/patches/"${ANATHEMA_REV:0:7}"/*.patch
 	else echo "la patch $(basename "$pt") non si applica a $ANATHEMA_REV"; exit 4; fi
 done
 passo media-kextld cargo build --release --locked -p anathema-media -p anathema-kc
-# /Brepro: niente data di creazione nell'intestazione PE, così il caricatore è identico a ogni costruzione
-passo loader-uefi env RUSTFLAGS="-Clink-arg=/Brepro" cargo build --release --locked -p anathema-xboot --target x86_64-unknown-uefi
+# /Brepro: niente data di creazione nell'intestazione PE, così il caricatore è identico a ogni costruzione.
+# Dal main di Anathema (d7a1104, fdb99913) lo fa tools/build-loader.sh, con in più niente percorsi di questo computer.
+if [ -f tools/build-loader.sh ]; then
+	passo loader-uefi sh tools/build-loader.sh --locked
+else
+	passo loader-uefi env RUSTFLAGS="-Clink-arg=/Brepro" cargo build --release --locked -p anathema-xboot --target x86_64-unknown-uefi
+fi
 passo m27aot cargo build --release --locked --manifest-path tools/m27/aot/Cargo.toml
 # Il Cargo.lock di m27src nel codice ufficiale è rimasto indietro rispetto alle dipendenze di anathema-media
 # (aggiornamento automatico #80): con --locked la compilazione si ferma. Usiamo il nostro, che aggiunge solo
@@ -380,14 +389,19 @@ fi
 # Dopo il passo 50 servono solo payload/ e i tre archivi in deb/: via l'albero 27.3 e i programmi ricompilati
 # (copiati in payload/aot). payload.tar serviva solo all'installazione con la macchina virtuale di aiuto;
 # FERMA_DOPO=50 si ferma qui e lo lascia, per chi vuole conservarne una copia sua prima di proseguire.
-rm -rf "$M/root27" "$M/aot" "$M/exports.tmp" "$W/copia"
+# Dal main di Anathema (d7a1104) il passo 81 fa anche la lista di fiducia (trust cache) e per questo legge l'albero
+# 27.3 (SRC_ROOT): allora resta fino a quel punto e lo cancella il passo 81 stesso (DELETE_SRC_ROOT=1, nostra patch 03).
+TIENI_ROOT=0
+if grep -q m27-trust-cache "$P/81-install-host.sh" && [ "${M27_TRUST_CACHE:-1}" = 1 ] && ! fatto 81; then TIENI_ROOT=1; fi
+[ "$TIENI_ROOT" = 1 ] || rm -rf "$M/root27"
+rm -rf "$M/aot" "$M/exports.tmp" "$W/copia"
 if [ "${FERMA_DOPO:-}" = 50 ]; then
 	spazio; log "fermo dopo il passo 50 (FERMA_DOPO=50): $M/payload.tar resta"; exit 0
 fi
 rm -f "$M/payload.tar"; spazio
 if ! fatto 81; then
-	passo 81-install env FORCE=1 DELETE_TARS=1 ./81-install-host.sh
-	rm -f "$M"/deb/*.inst.img "$M"/deb/*.overlay.tar "$M"/deb/*.signed.tar; rm -rf "$M/payload"; segna 81; spazio
+	passo 81-install env FORCE=1 DELETE_TARS=1 DELETE_SRC_ROOT=1 ./81-install-host.sh
+	rm -f "$M"/deb/*.inst.img "$M"/deb/*.overlay.tar "$M"/deb/*.signed.tar; rm -rf "$M/payload" "$M/root27"; segna 81; spazio
 fi
 if ! fatto 82; then
 	passo 82-disk env FORCE=1 DELETE_CONTAINER=1 ./82-disk-host.sh; segna 82; spazio
