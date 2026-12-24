@@ -104,7 +104,7 @@ typedef struct D3 {
     uint64_t scan_pa[8];            /* pagine fisiche delle ultime immagini date al piano 1 della pipe A */
     uint32_t scan_n;
     int64_t win_start, win_ns;      /* tempo speso nell'ultimo secondo: oltre il 95% i disegni si saltano */
-    uint64_t skip_budget, pulled_fill;
+    uint64_t skip_budget, pulled_fill, skip_complex;
     GtCtx *cur;                     /* il contesto del disegno in corso (per le descrizioni) */
 } D3;
 
@@ -1361,6 +1361,15 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
         w.nonorm = false;
     }
     w.has_col = cole >= 0;
+    /* senza texture, solo gli shader semplici (colore interpolato o costante) sono «colore pieno»: quelli con math,
+     * lrp, cmp o sel (ombre, sfumature, effetti: nella prova 51661519404 dipingevano di bianco lo schermo intero) si
+     * saltano */
+    if (!w.textured && (pk->size > 160 || pk->opc[0x38] || pk->opc[0x5C] || pk->opc[0x10] || pk->opc[0x02])) {
+        d->skip_complex++;
+        g_free(vf);
+        g_free(sv);
+        goto out;
+    }
     if (w.textured) {
         d->tc_vert += tce >= 0;
         d->tc_bbox += tce < 0;
@@ -1639,6 +1648,7 @@ static void d3_report(HmlIgd *s, uint32_t secs)
                                top[i]->hash, top[i]->size, top[i]->rt_bti, top[i]->nsample, top[i]->dp_bti, top[i]->draws);
     }
     SAY("d3d %us: kernel diversi per hash: VS %u, PS %u; analisi %u; riempimenti %" PRIu64 ", saltati per tempo %"
-        PRIu64 "; più usati:%s", secs, nvs, nps, d->nkernels, d->pulled_fill, d->skip_budget, g->str);
+        PRIu64 ", colori da shader complessi saltati %" PRIu64 "; più usati:%s", secs, nvs, nps, d->nkernels, d->pulled_fill,
+        d->skip_budget, d->skip_complex, g->str);
     g_string_free(g, true);
 }
