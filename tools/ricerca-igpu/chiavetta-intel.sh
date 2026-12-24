@@ -171,8 +171,31 @@ log "passo 70 con i driver Intel"
 M=$W/m27
 mkdir -p "$M/deb"
 cp /work/m27/target_uuid "$M/target_uuid"
-mcopy -n -i /work/m27/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI "$W/BOOTX64.EFI"
 P=tools/m27/r273/pipeline
+# Caricatore: di solito quello della copia (HML_CARICATORE=copia). Con una versione di Anathema diversa da quella della
+# copia (prove, A28) si costruisce quello della versione (HML_CARICATORE=nuovo): dal loro main di dicembre il caricatore
+# e AnathemaAMFI vanno in coppia (le regole AMFI stanno nel kext, il caricatore rifiuta una collezione dove AnathemaAMFI
+# non prende il controllo), quindi un caricatore 0.1.0 con una collezione del main non è una combinazione provata.
+CARICATORE=
+if [ "${HML_CARICATORE:-copia}" = copia ]; then
+	mcopy -n -i /work/m27/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI "$W/BOOTX64.EFI"
+	CARICATORE=$W/BOOTX64.EFI
+else
+	log "caricatore costruito da Anathema $REV (non quello della copia)"
+fi
+# Lista dei programmi di sistema (trust cache) nella collezione: dal loro main il passo 70 non costruisce una chiavetta
+# senza (il caricatore la rifiuterebbe), a meno di M27_TRUST_CACHE=0, che scrive anx_no_trust_list=1 negli argomenti.
+# La lista la fa il passo 81 dal volume installato: se la copia l'ha (trustcache.bin) la si usa, altrimenti (copie fino
+# all'installer 0.1.0) si costruisce senza, come prima: nessun programma conta come «di sistema».
+if grep -q stick_list_args "$P/config.sh" 2>/dev/null; then
+	if [ -s /work/m27/trustcache.bin ]; then
+		cp /work/m27/trustcache.bin "$M/trustcache.bin"
+		log "lista dei programmi di sistema della copia: trustcache.bin ($(stat -c %s "$M/trustcache.bin") byte)"
+	else
+		rm -f "$M/trustcache.bin"; export M27_TRUST_CACHE=0
+		log "la copia non ha la lista dei programmi di sistema: M27_TRUST_CACHE=0 (anx_no_trust_list=1)"
+	fi
+fi
 sed -i -e 's|--ext "$S/ext_ana" --ext "$KDK273/Extensions"|--ext "$S/ext_ana" --ext "$INTEL_EXT" --ext "$KDK273/Extensions"|' \
 	-e "s|com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel|com.apple.AppleGraphicsDeviceControl $ROOTS net.summyt.anathema.accel|" \
 	"$P/70-stick-portable.sh"
@@ -182,7 +205,8 @@ grep -q 'INTEL_EXT' "$P/70-stick-portable.sh" && grep -q 'AppleIntelKBLGraphics'
 # I218, I219 e la 82574L), sperimentale e spenta in partenza
 [ "${HML_RETE:-0}" = 1 ] && { export M27_NET=1; log "rete Ethernet accesa (M27_NET=1)"; }
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sdk/MacOSX.sdk \
-	LOADER_EFI=$W/BOOTX64.EFI INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
+	INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
+if [ -n "$CARICATORE" ]; then export LOADER_EFI=$CARICATORE; else unset LOADER_EFI; fi
 (cd "$P" && ./70-stick-portable.sh)
 cp "$M/stick/kcbuild.log" /work/kcbuild-intel.log
 grep -c AppleIntel "$M/stick/xkc_raw.bin.map" | sed 's/^/driver Intel nella collezione: /'
