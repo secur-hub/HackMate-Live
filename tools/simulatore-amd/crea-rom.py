@@ -18,7 +18,16 @@ Con --polaris (A31, per la finta RX 580/570, hml-amd modello=polaris; dispositiv
 ATOM «vecchio» di atombios.h (quello di Polaris, non atomfirmware.h): ATOM_ROM_HEADER v1.1 con sottosistema 1DA2:E366,
 tabella principale dei comandi con 81 voci e dei dati con 35 voci (ATOM_MASTER_LIST_OF_*), tutte a 0, e le stringhe del
 BIOS (numero a 0x2F, puntatore a 0x6E, come le legge atom.c di amdgpu: numero di parte, chip, bus, memoria, poi il nome).
-Nessuna tabella di dati: serve a vedere che cosa chiede per primo il parser di AMDSupport. Nessun byte di un VBIOS vero.
+Nessun byte di un VBIOS vero. Con --senza-tabelle le tabelle principali restano vuote (prima prova di A31); senza:
+  - tabelle di comando: tutte le 81 voci puntano a tabelle che contengono solo l'istruzione di fine (EOT, 0x5B):
+    l'interprete ATOM del driver (AtomBiosProxy) le esegue e torna subito; revisioni come quelle che amdgpu usa su DCE 11
+    (SetPixelClock 1.7, DIGxEncoderControl 1.5, UNIPHYTransmitterControl 1.6, SetDCEClock 2.1, ...);
+  - FirmwareInfo v2.2 (voce 4): frequenze d'avvio di una RX 580 (1340/2000 MHz), riferimento 27 MHz, PLL;
+  - GPIO_I2C_Info (voce 10): una linea DDC1 (registri DC_GPIO_DDC1_* di dce_11_2_d.h);
+  - Object_Header v1.3 (voce 22): GPU, un codificatore UNIPHY e un connettore DisplayPort con HPD1, la linea DDC1 e
+    l'etichetta DFP1, un percorso di schermo (DFP1);
+  - GPIO_Pin_LUT (voce 12): il pin dell'HPD1; ASIC_InternalSS_Info v3.1 (voce 26) senza voci.
+  Niente PowerPlayInfo (voce 15, per Polaris la tabella «Tonga» v7) e niente VRAM_Info: vedi STATO § 3.3b (A31).
 """
 import struct
 import sys
@@ -64,6 +73,86 @@ def tabelle(rom):
     voce(28, VRAMINFO)
 
 
+EOT = 0x5B                                                 # ATOM: fine della tabella di comando
+# revisioni delle tabelle di comando (indice -> (frev, crev)), come le usa amdgpu su DCE 11; le altre 1.1
+# (amd-funzioni.py, run 51589748361: AtiAsicInitInterface_V1 confronta 2, SetDceClock 2 e 1, EncoderControl 5 e 4,
+# SelectCrtcSource 2 e 3, SetPixelClock 7, 6 e 5, TransmitterControl 6 e 5)
+REV_CMD = {0: (2, 2), 4: (1, 5), 12: (1, 7), 17: (1, 3), 46: (2, 1), 49: (1, 3), 65: (1, 3), 74: (1, 5), 75: (1, 5),
+           76: (1, 6), 77: (1, 6), 78: (1, 2), 42: (1, 3), 60: (1, 4), 67: (1, 3), 80: (1, 1)}
+CMDS = 0x1000        # tabelle di comando (7 byte l'una)
+P_FW = 0x1400        # FirmwareInfo v2.2
+P_GPIO = 0x1480      # GPIO_I2C_Info
+P_OBJ = 0x1500       # Object_Header v1.3
+P_LUT = 0x1600       # GPIO_Pin_LUT
+P_SS = 0x1640        # ASIC_InternalSS_Info v3.1 (vuota)
+HPD_GPIO_ID = 1      # id del pin dell'HPD1 nella GPIO_Pin_LUT, usato dal record HPD del connettore
+
+
+def tabelle_polaris(rom):
+    voce_c = lambda i, off: struct.pack_into("<H", rom, MCMD + 4 + 2 * i, off)
+    voce_d = lambda i, off: struct.pack_into("<H", rom, MDATA + 4 + 2 * i, off)
+    # tabelle di comando: intestazione (grandezza, frev, crev), spazio di lavoro 0, parametri 0, poi EOT
+    for i in range(81):
+        f, c = REV_CMD.get(i, (1, 1))
+        o = CMDS + 8 * i
+        struct.pack_into("<HBBBBB", rom, o, 7, f, c, 0, 0, EOT)
+        voce_c(i, o)
+    # ATOM_FIRMWARE_INFO_V2_2 (108 byte); clock in unità di 10 kHz
+    fw = bytearray(108)
+    struct.pack_into("<HBB", fw, 0, len(fw), 2, 2)
+    struct.pack_into("<IIIII", fw, 4, 0x00010000, 134000, 200000, 0, 0)    # revisione, sclk 1340 MHz, mclk 2000 MHz
+    struct.pack_into("<I", fw, 32, 1200000)                                 # ulMaxPixelClockPLL_Output (12 GHz)
+    struct.pack_into("<I", fw, 40, 60000)                                   # ulDefaultDispEngineClkFreq (600 MHz)
+    struct.pack_into("<H", fw, 46, 1150)                                    # usBootUpVDDCVoltage (mV)
+    struct.pack_into("<I", fw, 56, 600000)                                  # ulMinPixelClockPLL_Output
+    struct.pack_into("<HHH", fw, 74, 2700, 2700, 900)                       # PLL in min/max (27 MHz), VDDCI (mV)
+    struct.pack_into("<HHHH", fw, 80, 0, 2700, 2700, 0)                     # capability, core e memory ref clock
+    struct.pack_into("<HH", fw, 92, 1500, 1150)                             # MVDDC, VDDGFX (mV)
+    rom[P_FW:P_FW + len(fw)] = fw
+    voce_d(4, P_FW)
+    # ATOM_GPIO_I2C_INFO con una ATOM_GPIO_I2C_ASSIGMENT (27 byte): DDC1, i2c id 0x90 (hw, linea 0... come VBIOS veri)
+    g = bytearray(4 + 27)
+    struct.pack_into("<HBB", g, 0, len(g), 1, 1)
+    struct.pack_into("<8HB8BBB", g, 4, 0x4868, 0x486A, 0x486B, 0x4869, 0x4868, 0x486A, 0x486B, 0x4869,
+                     0x90, 0, 0, 0, 0, 8, 8, 8, 8, 0, 0)
+    rom[P_GPIO:P_GPIO + len(g)] = g
+    voce_d(10, P_GPIO)
+    # Object_Header v1.3: intestazione (18 byte), tabelle degli oggetti, percorso, record
+    GPU, ENC, CONN = 0x1101, 0x211E, 0x3113            # GPU_ENUM_ID1, UNIPHY enum 1, DISPLAYPORT enum 1
+    DFP1 = 1 << 3                                      # ATOM_DEVICE_DFP1_SUPPORT
+    o = bytearray(0x100)
+    CONN_T, ENC_T, PATH_T, SD_C, SD_E, REC_C, REC_E = 0x20, 0x40, 0x60, 0x80, 0x88, 0x90, 0xB0
+    struct.pack_into("<HBB7H", o, 0, 18, 1, 3, DFP1, CONN_T, 0, ENC_T, 0, PATH_T, 0)
+    # tabella dei connettori: 1 oggetto (id, tabella sorgenti/destinazioni, record)
+    # (gli spostamenti sono dall'inizio di Object_Header, come li legge amdgpu)
+    struct.pack_into("<B3xHHHH", o, CONN_T, 1, CONN, SD_C, REC_C, 0)
+    struct.pack_into("<B3xHHHH", o, ENC_T, 1, ENC, SD_E, REC_E, 0)
+    # ATOM_SRC_DST_TABLE_FOR_ONE_OBJECT: 1 sorgente, 0 destinazioni (connettore <- codificatore; codificatore <- GPU)
+    struct.pack_into("<BHB", o, SD_C, 1, ENC, 0)
+    struct.pack_into("<BHB", o, SD_E, 1, GPU, 0)
+    # record del connettore: ATOM_I2C_RECORD (tipo 1, 4 byte: id i2c 0x90 = hw, motore 1, linea 0; indirizzo 0xA0),
+    # ATOM_HPD_INT_RECORD (tipo 2, 4 byte: gpio 0, stato del pin con il monitor 1); fine 0xFF
+    struct.pack_into("<BBBB", o, REC_C, 1, 4, 0x90, 0xA0)
+    struct.pack_into("<BBBB", o, REC_C + 4, 2, 4, HPD_GPIO_ID, 1)
+    # ATOM_CONNECTOR_DEVICE_TAG_RECORD (tipo 4): un dispositivo, DFP1
+    struct.pack_into("<BBBBIHH", o, REC_C + 8, 4, 12, 1, 0, 0, DFP1, 0)
+    o[REC_C + 20] = 0xFF
+    o[REC_E] = 0xFF
+    # percorso: 1 percorso, versione 1; DFP1, grandezza 10, connettore, GPU, un oggetto grafico (il codificatore)
+    struct.pack_into("<BBxxHHHHH", o, PATH_T, 1, 1, DFP1, 10, CONN, GPU, ENC)
+    rom[P_OBJ:P_OBJ + len(o)] = o
+    voce_d(22, P_OBJ)
+    # GPIO_Pin_LUT (voce 12): ATOM_GPIO_PIN_ASSIGNMENT (registro A, bit, id): HPD1 = DC_GPIO_HPD_A (0x488D) bit 0
+    lut = bytearray(4 + 4)
+    struct.pack_into("<HBB", lut, 0, len(lut), 1, 1)
+    struct.pack_into("<HBB", lut, 4, 0x488D, 0, HPD_GPIO_ID)
+    rom[P_LUT:P_LUT + len(lut)] = lut
+    voce_d(12, P_LUT)
+    # ASIC_InternalSS_Info v3.1 (voce 26): solo l'intestazione, nessuna voce (niente spread spectrum)
+    struct.pack_into("<HBB", rom, P_SS, 4, 3, 1)
+    voce_d(26, P_SS)
+
+
 def polaris(out, dev):
     """ROM ATOM per Polaris (atombios.h): intestazione v1.1, tabelle principali vuote, stringhe del BIOS."""
     rom = bytearray(SIZE)
@@ -97,10 +186,15 @@ def polaris(out, dev):
     rom[HDR:HDR + len(hdr)] = hdr
     struct.pack_into("<HBB", rom, MCMD, 4 + 2 * 81, 1, 1)
     struct.pack_into("<HBB", rom, MDATA, 4 + 2 * 35, 1, 1)
+    vuote = "--senza-tabelle" in sys.argv
+    if not vuote:
+        tabelle_polaris(rom)
     rom[SIZE - 1] = (-sum(rom[:SIZE - 1])) & 0xFF
     open(out, "wb").write(rom)
-    print("ROM minima Polaris %s: %d byte, 1002:%04X, ATOM v1.1 a %#x, tabelle vuote, %d stringhe del BIOS" %
-          (out, SIZE, dev, HDR, len(stringhe)))
+    print("ROM minima Polaris %s: %d byte, 1002:%04X, ATOM v1.1 a %#x, %s, %d stringhe del BIOS" %
+          (out, SIZE, dev, HDR, "tabelle vuote" if vuote else
+           "81 tabelle di comando vuote (EOT), FirmwareInfo 2.2, GPIO_I2C_Info, Object_Header 1.3 (un DisplayPort)",
+           len(stringhe)))
 
 
 def main():

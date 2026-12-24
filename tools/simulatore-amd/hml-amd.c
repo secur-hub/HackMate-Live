@@ -38,7 +38,7 @@
  *     fermo, VM_INVALIDATE_RESPONSE che risponde subito, HPD dei connettori (monitor=MASCHERA: sense acceso);
  *   - SMC (SMU 7): spazio indiretto con SMC_IND_INDEX_n/SMC_IND_DATA_n (n = 0-7 e 11, incremento automatico da
  *     SMC_IND_ACCESS_CNTL), SMC già partito come dopo il VBIOS (smu7_is_smc_ram_running: ck_disable 0 e SMC_PC_C >=
- *     0x20100; RCU_UC_EVENTS, SMU_STATUS, SMU_FIRMWARE, FIRMWARE_FLAGS), intestazione del firmware finta a 0x20000
+ *     0x20100, qui 0x20600, dentro la finestra 0x20500-0x206FF di AMD9500Controller::statusSMURunning; RCU_UC_EVENTS, SMU_STATUS, SMU_FIRMWARE, FIRMWARE_FLAGS), intestazione del firmware finta a 0x20000
  *     (SMU74_Firmware_Header: solo indirizzi delle tabelle, nessun codice), messaggi con SMC_MESSAGE_0/SMC_RESP_0/
  *     SMC_MSG_ARG_0 che rispondono «OK» (1); LoadUcodes scrive in UcodeLoadStatus i firmware chiesti come «caricati»;
  *     la ROM anche con ixROM_INDEX/ixROM_DATA dello spazio SMC (vi_read_bios_from_rom);
@@ -365,7 +365,9 @@ static bool p_reg_fixed(HmlAmd *s, int sp, uint64_t off, uint32_t *v)
     if (sp == SP_SMC) {
         switch (off) {
         case SMC_PC_C:
-            *v = 0x20154;       /* la SMC esegue dalla sua RAM (>= 0x20100): firmware già partito */
+            /* la SMC esegue dalla sua RAM: >= 0x20100 per amdgpu (smu7_is_smc_ram_running); AMD9500Controller::
+             * statusSMURunning confronta con 0x20500 e 0x206FF (amd-funzioni.py, run 51585640174): nel mezzo */
+            *v = 0x20600;
             return true;
         case SMC_FIRMWARE_FLAGS:
             *v = 1;             /* INTERRUPTS_ENABLED */
