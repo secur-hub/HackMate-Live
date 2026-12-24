@@ -67,14 +67,22 @@ AUDIO=(-DIOAUDIOFAMILY_SELF_BUILD -I"$B/IOAudioFamily" -I"$B/IOAudioFamily/PCMBl
 CXX=(-mllvm -disable-atexit-based-global-dtor-lowering -fapple-kext -std=gnu++17 -fno-exceptions -fno-rtti
 	-include "$B/IOAudioHDA/IOAudioFamilyCompat.h")
 O=$B/obj; mkdir -p "$O"
-# IODeleteData dell'SDK controlla il tipo del puntatore con __builtin_xnu_types_compatible, che c'è solo nel clang di
-# Apple: con LLVM il controllo (solo un _Static_assert) si toglie, il resto della macro resta quello dell'SDK
+# Due differenze dal clang e dal linker di Apple:
+# - IODeleteData dell'SDK controlla il tipo del puntatore con __builtin_xnu_types_compatible, che c'è solo nel clang di
+#   Apple: con LLVM il controllo (solo un _Static_assert) si toglie, il resto della macro resta quello dell'SDK;
+# - os_log in un kext vuole __dso_handle (l'intestazione Mach-O del kext stesso), che ld64 crea e anathema-kextld no:
+#   i messaggi di debug di IOAudioFamily via os_log si tolgono (gli errori vanno comunque con IOLog), il resto uguale
 cat > "$O/llvm-compat.h" <<'EOT'
 #include <IOKit/IOLib.h>
+#include <os/log.h>
 #if defined(__has_builtin) && !__has_builtin(__builtin_xnu_types_compatible)
 #undef IOKIT_TYPE_ASSERT_COMPATIBLE_POINTER
 #define IOKIT_TYPE_ASSERT_COMPATIBLE_POINTER(ptr, type) ((void)0)
 #endif
+#undef os_log
+#define os_log(log, ...) do { } while (0)
+#undef os_log_error
+#define os_log_error(log, ...) do { } while (0)
 EOT
 CXX+=(-include "$O/llvm-compat.h")
 L=/work/ioaudiohda-compila.log; : > "$L"
