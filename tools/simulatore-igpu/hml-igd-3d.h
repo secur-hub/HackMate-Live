@@ -103,7 +103,7 @@ typedef struct D3 {
     GHashTable *khash;              /* hash del kernel -> D3KStat (kernel diversi davvero, ovunque siano) */
     uint64_t scan_pa[8];            /* pagine fisiche delle ultime immagini date al piano 1 della pipe A */
     uint32_t scan_n;
-    int64_t win_start, win_ns;      /* tempo speso nell'ultimo secondo: oltre il 60% i disegni si saltano */
+    int64_t win_start, win_ns;      /* tempo speso nell'ultimo secondo: oltre il 95% i disegni si saltano */
     uint64_t skip_budget, pulled_fill;
     GtCtx *cur;                     /* il contesto del disegno in corso (per le descrizioni) */
 } D3;
@@ -995,7 +995,7 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
         d->win_start = t0;
         d->win_ns = 0;
     }
-    if (d->win_ns > 600000000) {
+    if (d->win_ns > 950000000) {                          /* oltre il 95% di un secondo: si salta (protezione) */
         d->skip_budget++;
         return;
     }
@@ -1604,7 +1604,8 @@ static void d3_report(HmlIgd *s, uint32_t secs)
             g_string_append_printf(g, " %02x=%u", i, d->op2[i]);
         }
     }
-    SAY("d3d %us: comandi 2D (blitter, codice 28:22):%s", secs, g->len ? g->str : " nessuno");
+    SAY("d3d %us: comandi 2D (blitter, codice 28:22):%s; blitter=on: eseguiti %" PRIu64 ", punti %" PRIu64 ", saltati %"
+        PRIu64, secs, g->len ? g->str : " nessuno", s->blt_done, s->blt_px, s->blt_skipped);
     SAY("d3d %us: 3DPRIMITIVE %" PRIu64 ", disegnati %" PRIu64 " (texture %" PRIu64 ", colore %" PRIu64 ", pulizie %" PRIu64
         "), punti scritti %" PRIu64 " (da texture %" PRIu64 "); saltati: render target %" PRIu64 ", posizioni %" PRIu64
         ", formato %" PRIu64 ", topologia %" PRIu64 ", colore %" PRIu64 ", risoluzioni %" PRIu64 ", media/GPGPU %" PRIu64 "; posizioni NDC %"

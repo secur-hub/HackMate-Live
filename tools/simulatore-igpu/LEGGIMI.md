@@ -92,3 +92,23 @@ scritte da zero in `hml-igd-kbl.h`: non sono la copia di quelle vere (la VBT ver
   addestrato di nuovo. Le attese vere dell'alimentazione non sono imitate: tutto è immediato.
 - «IMMAGINE» vuol dire segnale giusto, non pannello illuminato. La retroilluminazione ha una riga sua: «pannello:
   retroilluminazione accesa (P%)» oppure «SPENTA: sul PC vero lo schermo sarebbe nero».
+
+## Disegno 3D di prova (disegno-3d=on, spento di base)
+
+Il motore 3D è «vuoto»: con Metal la scrivania la compone `CompositorMetal`, ma senza esecuzione degli shader lo
+schermo restava nero. Con `disegno-3d=on` (file `hml-igd-3d.h`) il simulatore segue lo stato 3D di Gen9 e a ogni
+`3DPRIMITIVE` disegna sul render target vero senza eseguire le istruzioni EU («emulazione ad alto livello»):
+
+- dello shader dei pixel legge solo i messaggi SEND/SENDS: quale binding table è il render target, quali texture e
+  sampler legge, se legge un buffer; da lì il disegno è «texture», «colore» (dai vertici o dalle costanti) o
+  «riempimento» (vertici tirati dal VS, colore da un buffer: il clear di Metal);
+- le posizioni vengono dal primo elemento dei vertici: Core Animation le dà in punti dello schermo e il VS le moltiplica
+  per una matrice 2/L, -2/A, -1, 1 nelle costanti (3DSTATE_CONSTANT_VS), che il simulatore cerca da solo;
+- riempie triangoli e rettangoli con il campionamento al punto più vicino, il blend del BLEND_STATE, tiling lineare,
+  X e Y, i formati a 8 e 10 bit e quelli a mezza precisione; i fast clear di Gen9 riempiono con il colore a un bit.
+
+Le texture (sfondo, finestre) arrivano con `XY_FAST_COPY_BLT` sul bcs: insieme serve `blitter=on` (di F9, file
+`hml-igd-inv.h`, preso da `prova/f9`). Nel registro solo numeri: comandi più usati, forma dei kernel (hash, byte, nomi
+delle istruzioni), i primi disegni, un riepilogo ogni 60 s, e con il monitor i colori diversi e i più frequenti.
+`prove/prova-3d.c` prova il file fuori da QEMU. In `prova-igpu-macos` si passa con l'input `simulatore`
+(per esempio `disegno-3d=on,blitter=on`).

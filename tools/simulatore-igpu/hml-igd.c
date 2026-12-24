@@ -2429,27 +2429,41 @@ static bool gfx_update(void *opaque)
     /* solo numeri nel registro (nessuna immagine): quanto è acceso lo schermo e se il contenuto cambia */
     uint32_t hash = 2166136261u;
     uint64_t lit = 0;
-    g_autofree uint8_t *hist = s->d3d ? g_malloc0(4096) : NULL;     /* disegno-3d=on: colori diversi (4 bit per canale) */
+    g_autofree uint32_t *hist = s->d3d ? g_new0(uint32_t, 4096) : NULL; /* disegno-3d=on: colori (4 bit per canale) */
     for (int y = 0; y < h; y += 4) {
         const uint32_t *px = (const uint32_t *)(out + y * ostride);
         for (int x = 0; x < w; x += 4) {
             hash = (hash ^ (px[x] & 0xFFFFFF)) * 16777619u;
             lit += (px[x] & 0xF0F0F0) != 0;
             if (hist) {
-                hist[(px[x] >> 12 & 0xF00) | (px[x] >> 8 & 0xF0) | (px[x] >> 4 & 0xF)] = 1;
+                hist[(px[x] >> 12 & 0xF00) | (px[x] >> 8 & 0xF0) | (px[x] >> 4 & 0xF)]++;
             }
         }
     }
     if (hash != s->last_hash) {
         s->last_hash = hash;
         s->img_changes++;
-        char colors[48] = "";
+        char colors[200] = "";
         if (hist) {
             unsigned n = 0;
+            uint64_t tot = 0;
             for (int i = 0; i < 4096; i++) {
-                n += hist[i];
+                n += hist[i] != 0;
+                tot += hist[i];
             }
-            snprintf(colors, sizeof(colors), ", %u colori diversi", n);
+            int len = snprintf(colors, sizeof(colors), ", %u colori diversi; i più frequenti (RGB a 4 bit):", n);
+            for (int k = 0; k < 5 && tot; k++) {                  /* solo numeri: colore e percentuale */
+                int best = 0;
+                for (int i = 1; i < 4096; i++) {
+                    best = hist[i] > hist[best] ? i : best;
+                }
+                if (!hist[best]) {
+                    break;
+                }
+                len += snprintf(colors + len, sizeof(colors) - len, " %03x=%u%%", best,
+                                (unsigned)(hist[best] * 100 / tot));
+                hist[best] = 0;
+            }
         }
         SAY("monitor: contenuto %dx%d da %#x (tiling %d): %u%% di punti accesi, cambiato %u volte%s", w, h, surf, tiling,
             (unsigned)(lit * 100 / ((uint64_t)((w + 3) / 4) * ((h + 3) / 4))), s->img_changes, colors);
