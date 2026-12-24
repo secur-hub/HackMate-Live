@@ -83,9 +83,9 @@ on:
         type: string
         default: ""
       audio:
-        description: "Audio HDMI/DisplayPort (A22): ioaudiohda = la finta grafica con audio=on, il codec HDMI finto (hml-hda-hdmi) sul controller HDA del chipset, IOAudioHDA 2.0.0 e IOAudioFamily nella collezione, un servizio che suona un tono e lo si conta all'uscita audio di QEMU; prima l'analisi a tavolino dei driver dello schermo di Tahoe sull'audio (solo nomi e numeri); ioaudiohda-esca = in più un dispositivo PCI Intel di classe schermo vuoto (hml-pci-esca, solo prova: IOAudioHDA all'avvio cerca la grafica Intel e la manca finché il driver dello schermo non ha finito di partire); gfxhda = al posto di IOAudioHDA il driver di Apple di Tahoe AppleGFXHDA (audio HDMI/DP delle grafiche Intel dei Mac), con il controller 9DC8 (cfl) o 9D71 (kbl)"
+        description: "Audio HDMI/DisplayPort (A22): ioaudiohda = la finta grafica con audio=on, il codec HDMI finto (hml-hda-hdmi) sul controller HDA del chipset, IOAudioHDA 2.0.0 compilato dal sorgente con la correzione di A25 (tools/ricerca-igpu/ioaudiohda-grafica.patch: trova la grafica Intel anche mentre il suo driver sta partendo) e IOAudioFamily nella collezione, un servizio che suona un tono e lo si conta all'uscita audio di QEMU; prima l'analisi a tavolino dei driver dello schermo di Tahoe sull'audio (solo nomi e numeri); ioaudiohda-orig = lo stesso con IOAudioHDA 2.0.0 della release, senza correzione (come A22); ioaudiohda-esca = IOAudioHDA della release e in più un dispositivo PCI Intel di classe schermo vuoto (hml-pci-esca, solo prova: IOAudioHDA all'avvio cerca la grafica Intel e la manca finché il driver dello schermo non ha finito di partire); gfxhda = al posto di IOAudioHDA il driver di Apple di Tahoe AppleGFXHDA (audio HDMI/DP delle grafiche Intel dei Mac), con il controller 9DC8 (cfl) o 9D71 (kbl)"
         type: choice
-        options: ["no", ioaudiohda, ioaudiohda-esca, gfxhda]
+        options: ["no", ioaudiohda, ioaudiohda-orig, ioaudiohda-esca, gfxhda]
         default: "no"
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
@@ -186,6 +186,18 @@ jobs:
           sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
           sudo chmod 777 /work && df -h /work
 
+      - name: "Audio: IOAudioHDA dal sorgente con la correzione della grafica (audio=ioaudiohda)"
+        if: env.AUDIO == 'ioaudiohda'
+        run: |
+          # IOAudioHDA 2.0.0 (chris1111, GPL-3.0) a commit fissato, più tools/ricerca-igpu/ioaudiohda-grafica.patch (A25),
+          # compilato con LLVM e anathema-kextld; va in /work/terzi come quello della release. Presto nella prova: se non
+          # si compila, la prova si ferma subito.
+          [ "$METAL" != live ] || { echo "::error::audio=ioaudiohda non va con metal=live"; exit 1; }
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
+            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/ioaudiohda-compila.sh' 2>&1 | tail -40
+          test -f /work/terzi/IOAudioHDA.kext/Contents/MacOS/IOAudioHDA
+
       - name: Copia personale cifrata e tabella video del NUC8
         env:
           GH_TOKEN: ${{ github.token }}
@@ -280,9 +292,10 @@ jobs:
       - name: Chiavetta con i driver Intel di Tahoe (solo il passo 70)
         run: |
           set -o pipefail
-          # audio=ioaudiohda: IOAudioHDA 2.0.0 (chris1111, GPL-3.0) dalla release ufficiale, sha256 controllato come in
-          # tools/ricerca-latitude/e4/terzi.sh; non va nel repository
-          if [ "${AUDIO#ioaudiohda}" != "$AUDIO" ]; then
+          # audio=ioaudiohda-orig e ioaudiohda-esca: IOAudioHDA 2.0.0 (chris1111, GPL-3.0) dalla release ufficiale, sha256
+          # controllato come in tools/ricerca-latitude/e4/terzi.sh; non va nel repository (audio=ioaudiohda: compilato
+          # dal sorgente con la correzione, passo «Audio: IOAudioHDA dal sorgente»)
+          if [ "$AUDIO" = ioaudiohda-orig ] || [ "$AUDIO" = ioaudiohda-esca ]; then
             [ "$METAL" != live ] || { echo "::error::audio=ioaudiohda non va con metal=live"; exit 1; }
             mkdir -p /work/terzi /work/terzi-zip
             curl -sfL --retry 3 -o /work/terzi-zip/i.zip https://github.com/chris1111/IOAudioHDA/releases/download/v2.0.0/IOAudioHDA-2.0.0.zip
