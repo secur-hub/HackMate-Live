@@ -15,7 +15,7 @@ vuote.
 - Opzioni: `modello=cfl|skl|kbl` (predefinito `cfl`, il NUC8; `skl` = HD 530 di un PC Skylake; `kbl` = portatile, vedi
   in fondo), `vbt=FILE` (per esempio il `vbt.bin` del rapporto della live di un NUC vero), `edid=FILE`,
   `lspcon=ls|pcon` (modo all'avvio, predefinito `ls`), `lspcon-vendor=0|1` (MegaChips o Parade),
-  `monitor=B|C`, `xres`, `yres`, `debug=on` (scrive ogni transazione AUX), `lspcon-locked=on` (prova: il
+  `monitor=B|C`, `monitor-4k=on` (vedi sotto), `xres`, `yres`, `debug=on` (scrive ogni transazione AUX), `lspcon-locked=on` (prova: il
   convertitore ignora il cambio di modo), `trace=on` (registri dello schermo), `trace-gt=on` (registri dei motori e,
   ogni 30 s, i registri letti più spesso e il lavoro fatto), `gt=off` (motori fermi), `gt-debug=on` (ogni
   comando e ogni scrittura del motore).
@@ -43,6 +43,43 @@ change to PCON failed», «Failed to probe lspcon») e l'uscita resta spenta, co
 Motore vuoto con Linux 7.3, 20 dicembre 2026: i915 non dichiara più la GPU bloccata (prima la bloccava all'avvio
 perché il lavoro di prova non finiva mai), registra i cinque motori (rcs0, bcs0, vcs0, vcs1, vecs0) e `gpu-prova`
 scrive «PROVA GPU OK».
+
+## Il monitor 4K (`monitor-4k=on`, proposta di A23, spento se non lo si chiede)
+
+Per cfl e skl. Il monitor finto diventa un HDMI 2.0 da 3840x2160: modo preferito a 60 Hz (594 MHz, VIC 97), poi a 30 Hz
+(297 MHz, VIC 95 e VIC HDMI 1) e 1920x1080; blocco HDMI a 340 MHz e blocco HDMI Forum a 600 MHz con SCDC. L'LSPCON in
+PCON dichiara nel DPCD la porta HDMI con le capacità dettagliate e 600 MHz (senza, i915 la tiene a 300 MHz e sceglie i 30 Hz).
+Il firmware accende sempre 1920x1080, con il CDCLK a 450 MHz (`cdclk-firmware=540|675` per cambiarlo). A ogni cambiamento una riga «modo: pipe A 3840x2160 (totale 4400x2250), 593999 kHz,
+59.999 Hz, CDCLK 675000 kHz, DisplayPort 540000 kHz x4, ...», con l'orologio ricavato dalle DPLL (HDMI) o da LINK_M/N
+(DisplayPort); vblank e `PIPEDSL` seguono il modo. Il monitor resta nero, con il motivo, se la frequenza dei punti supera
+il CDCLK, se il collegamento DisplayPort non basta, se l'HDMI diretta (skl) o l'LSPCON in LS passano i 300 MHz.
+
+Sempre con `monitor-4k=on` (A26), quando un driver cambia il CDCLK il simulatore lo racconta: «pcode: pronto al cambio
+del CDCLK», «CDCLK: da 450000 a 675000 kHz (...), il pcode era pronto», «pcode: CDCLK a 675000 kHz, livello di tensione 3».
+Avvisa con «ERRORE» se il cambio arriva senza la richiesta al pcode (`SKL_PCODE_CDCLK_CONTROL`, `PREPARE_FOR_CHANGE`) o se
+la tensione detta dopo è troppo bassa, e dice se una pipe era accesa (i915 le spegne prima). Il registro e il pcode si
+comportano come prima: è solo un racconto, per confrontare la sequenza di `HMLGraficaIntel` (`hml-cdclk=`) con quella di i915.
+
+Con `modello=kbl` (A26) `monitor-4k=on` vale solo insieme a `esterno=B|C`: è il monitor esterno dietro la USB-C a essere
+4K (la stessa EDID, dichiarata DisplayPort), il pannello interno resta com'è. `superficie=on` (spenta se non la si chiede)
+scrive, per ognuna delle prime 16 immagini diverse di ogni schermo, quante pagine stanno nella memoria riservata (e dove),
+quante nella RAM e quante senza GGTT: dice se il driver lascia l'immagine dello schermo nella memoria riservata.
+
+`monitor-1440=on` (A29, spenta se non la si chiede, vale solo con `monitor-4k=on`): il monitor 4K offre anche 2560x1440 a
+60 Hz (CVT a intervalli ridotti, 241,5 MHz), come descrittore in più nell'estensione CTA-861. Serve a vedere quale modo
+resta quando il 4K non ci sta: con `modello=kbl,stolen=32` e la correzione dei 32 MB macOS accende 2560x1440, non 1080p.
+
+`inventario=on` e `blitter=on` (F9, spente se non le si chiede, codice in `hml-igd-inv.h`). Con `inventario=on` il
+simulatore conta, per ogni motore, i tipi di comando ricevuti e scrive righe «inv»: ogni 60 s i conteggi (MI_*, XY_*_BLT,
+3DSTATE_*, 3DPRIMITIVE, GPGPU_WALKER, PIPE_CONTROL...), poi una riga per ogni blit, disegno o lavoro di calcolo diverso,
+con le superfici (indirizzo, pagina fisica, formato, dimensioni, passo, tiling) e i kernel (indirizzo, lunghezza e
+impronta FNV-1a, mai i byte). Ogni superficie si confronta con le immagini date al piano dello schermo: se è la stessa
+memoria la riga dice «SCHERMO». Con `blitter=on` il simulatore esegue davvero `XY_SRC_COPY_BLT`, `XY_FAST_COPY_BLT` e
+`XY_COLOR_BLT` nella memoria della macchina (GGTT o PPGTT del contesto), con tiling lineare, X e Y; Yf e Ys si contano e
+basta. In `prova-igpu-macos` si accendono con l'input `simulatore` (per esempio `inventario=on,blitter=on`).
+
+Con Linux 7.3 (i915), 23/12: cfl accende 3840x2160 a 60 Hz via LSPCON (DisplayPort 5,4 Gbit/s x4, CDCLK 675 MHz), skl
+3840x2160 a 30 Hz in HDMI (i 60 Hz scartati, «CLOCK_HIGH»: 300 MHz al massimo), con e senza ROM.
 
 ## La tabella video vera dei NUC8
 

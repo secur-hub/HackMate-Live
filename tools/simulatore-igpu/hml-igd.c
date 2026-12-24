@@ -169,6 +169,7 @@ typedef struct Sink {
     bool lspcon;             /* convertitore LSPCON sull'uscita (DisplayPort -> HDMI 2.0) */
     bool hdmi_only;          /* monitor HDMI collegato direttamente (senza convertitore): niente canale AUX */
     bool unpowered;          /* pannello interno senza alimentazione: non risponde (solo modello=kbl) */
+    bool aux_only;           /* monitor dietro una USB-C (esterno=): solo il canale AUX, nessun filo DDC sul GMBUS */
     uint8_t lspcon_regs[256];
     int lspcon_mode;         /* 0 = LS (HDMI 1.4), 1 = PCON (HDMI 2.0) */
     int lspcon_pending;      /* letture prima che il nuovo modo sia attivo (come il chip vero) */
@@ -227,6 +228,20 @@ struct HmlIgd {
     char last_state[256];
     DisplaySurface *ds;
     int dw, dh;
+    /* monitor-4k=on: il modo che il driver ha acceso, misurato dai registri (vedi mode_check) */
+    bool mon4k;
+    bool mon1440;              /* monitor-1440=on (A29): con monitor-4k=on, anche 2560x1440 a 60 Hz nell'EDID */
+    int64_t frame_ns;          /* durata di un fotogramma: 1/60 s, o quella del modo misurato con monitor-4k=on */
+    uint32_t mode_vtotal;      /* righe del modo misurato (PIPEDSL), 0 = quelle del 1080p di sempre */
+    char last_mode[200];
+    /* monitor-4k=on: cambio del CDCLK da parte di un driver (sequenza di i915 skl_set_cdclk, vedi cdclk_write) */
+    bool cdclk_prep;           /* il pcode ha detto «pronto» (SKL_PCODE_CDCLK_CONTROL, PREPARE_FOR_CHANGE) */
+    uint32_t cdclk_changes;    /* cambi di frequenza scritti */
+    bool cdclk_notify;         /* dopo un cambio la prossima richiesta al pcode è la tensione */
+    uint32_t cdclk_from;       /* kHz prima del cambio, mentre CDCLK_CTL ha la frequenza a zero (passo intermedio) */
+    /* superficie=on (A26): dove sta l'immagine di ogni schermo, pagina per pagina attraverso la GGTT */
+    bool surf_log;
+    uint32_t surf_said[2][16], surf_lines[2];
     /* proprietà */
     char *vbt_file, *edid_file, *lspcon_mode_prop, *monitor_port;
     uint32_t xres, yres;
@@ -238,6 +253,7 @@ struct HmlIgd {
     char *model;               /* cfl (predefinito: Iris Plus 655 dei NUC8), skl (HD 530 di un PC Skylake) o kbl (HD 620) */
     bool skl;
     bool kbl;                  /* portatile Kaby Lake: pannello eDP sull'uscita A. Mai insieme a skl */
+    uint32_t fw_cdclk;         /* MHz: il CDCLK che lascia il firmware (450, oppure 540 o 675; non con kbl) */
     uint32_t stolen_mb;        /* «memoria rubata», dove il firmware tiene l'immagine dello schermo: 64 MB (o 32, solo kbl) */
     uint64_t stolen_size;
     int backlight;             /* ultima percentuale detta: -1 = ancora niente, 0 = spenta */
@@ -253,6 +269,31 @@ struct HmlIgd {
     Engine eng[NENGINES];
     QEMUTimer *gt_timer;
     uint32_t gt_resets;
+    /* esterno=B|C (solo modello=kbl, spento se vuoto): un monitor DisplayPort dietro una delle USB-C del portatile, con il
+     * suo DPCD e la sua EDID sul canale AUX, il rilevamento (HPD) e il collegamento a caldo. Vedi ext_*. */
+    char *ext_prop;
+    uint32_t ext_after;        /* esterno-dopo: secondi dopo che il driver accende il rilevamento (0 = collegato all'avvio) */
+    uint32_t ext_xres, ext_yres;
+    int ext_port;              /* -1 = nessun monitor esterno */
+    bool ext_armed;            /* il conto alla rovescia del collegamento a caldo è partito */
+    uint8_t ext_edid[256];
+    QemuConsole *ext_con;
+    DisplaySurface *ext_ds;
+    int ext_dw, ext_dh;
+    char ext_status[288];
+    uint32_t ext_hash, ext_changes;
+    QEMUTimer *ext_timer;
+    /* inventario=on e blitter=on (F9, spenti di base): vedi hml-igd-inv.h */
+    bool inv, blit;
+    GHashTable *inv_cmds[NENGINES], *inv_seen, *inv_kernels, *inv_rt;
+    uint32_t inv_lines, inv_sba_lines, inv_draw_lines, inv_walker_lines, blt_lines;
+    struct InvState *inv_st;
+    struct InvPlane *inv_planes;
+    int inv_nplanes;
+    uint32_t inv_plane_next;
+    uint32_t bcs_swctrl;           /* BCS_SWCTRL 0x22200: tiling Y per XY_SRC_COPY_BLT e XY_COLOR_BLT */
+    uint64_t blt_done, blt_skipped, blt_other, blt_px, blt_screen;
+    uint64_t inv_draws, inv_draws_screen, inv_walkers, inv_last_screen_draw;
 };
 
 #define LOG(s, ...) do { if ((s)->debug) { fprintf(stderr, "hml-igd: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
@@ -320,6 +361,8 @@ static void raise_sde(HmlIgd *s, uint32_t bit)
 }
 
 /* --- il convertitore LSPCON e il monitor ------------------------------------------------------------- */
+static bool mon4k_model;           /* monitor-4k=on: un dispositivo per processo, come skl_model */
+
 static void lspcon_init(Sink *k, int mode, uint32_t vendor)
 {
     static const char id[16] = "DP-HDMI ADAPTOR\x04";
@@ -352,6 +395,10 @@ static void dpcd_init(Sink *k, bool branch, uint32_t vendor)
         k->dpcd[0x500] = 0x00;
         k->dpcd[0x501] = vendor == 1 ? 0x1C : 0x60;
         k->dpcd[0x502] = vendor == 1 ? 0xF8 : 0xAD;
+        if (mon4k_model) {      /* monitor-4k=on: capacità dettagliate della porta HDMI, 600 MHz come l'HDMI 2.0 */
+            k->dpcd[0x005] |= 0x10;
+            k->dpcd[0x081] = 600000 / 2500;
+        }
     }
     k->dpcd[0x200] = 0x01;      /* un monitor a valle */
     k->trained = false;
@@ -427,7 +474,8 @@ static uint8_t i2c_read(HmlIgd *s, Sink *k)
     }
     if (k->i2c_addr == I2C_EDID) {
         unsigned off = (unsigned)k->edid_seg * 256 + k->edid_ptr++;
-        return off < sizeof(s->edid) ? s->edid[off] : 0;
+        const uint8_t *e = s->ext_port >= 0 && k == &s->sink[s->ext_port] ? s->ext_edid : s->edid;
+        return off < sizeof(s->edid) ? e[off] : 0;
     }
     return 0xff;
 }
@@ -629,6 +677,63 @@ static void pp_control_write(HmlIgd *s, uint32_t val)
     backlight_say(s, false);
 }
 
+/* --- il monitor esterno dietro una USB-C (esterno=B|C, solo modello=kbl) -------------------------------------
+ * Sul Latitude 5285 la DisplayPort delle USB-C esce dalla grafica (DDI B o C, la cosa non è ancora verificata sul PC
+ * vero) attraverso il controller USB-C, che passa il segnale e il rilevamento (HPD) e non ha fili DDC: il monitor si
+ * legge solo dal canale AUX. Collegare o staccare il monitor accende l'impulso lungo nello stato di SHOTPLUG_CTL (se il
+ * driver ha acceso il rilevamento di quell'uscita) e l'interruzione del PCH, come sul chipset vero (Sunrise Point). */
+static void ext_set(HmlIgd *s, bool on, const char *why)
+{
+    int p = s->ext_port, sh = (p - PORT_B) * 8;
+    if (p < 0 || s->sink[p].connected == on) {
+        return;
+    }
+    s->sink[p].connected = on;
+    dpcd_init(&s->sink[p], false, 0);                    /* collegamento da rifare */
+    if (R(s, SHOTPLUG_CTL) & (0x10u << sh)) {
+        W(s, SHOTPLUG_CTL, R(s, SHOTPLUG_CTL) | (2u << sh));
+    }
+    raise_sde(s, sde_hpd_bit[p]);
+    SAY("monitor esterno: %s sull'uscita %c (USB-C, %s)", on ? "COLLEGATO" : "STACCATO", 'A' + p, why);
+}
+
+static void ext_tick(void *opaque)
+{
+    HmlIgd *s = opaque;
+    ext_set(s, true, s->ext_armed ? "collegamento a caldo" : "collegamento a caldo, ma il driver non ha mai acceso il "
+            "rilevamento di questa uscita");
+}
+
+/* il driver ha scritto SHOTPLUG_CTL: con esterno-dopo, la prima volta che il rilevamento dell'uscita è acceso parte il conto */
+static void ext_hpd_enabled(HmlIgd *s)
+{
+    int p = s->ext_port;
+    if (p < 0 || !s->ext_after || s->ext_armed || !(R(s, SHOTPLUG_CTL) & (0x10u << ((p - PORT_B) * 8)))) {
+        return;
+    }
+    s->ext_armed = true;
+    timer_mod(s->ext_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + (int64_t)s->ext_after * NANOSECONDS_PER_SECOND);
+    SAY("monitor esterno: il driver ha acceso il rilevamento dell'uscita %c, lo collego tra %u s", 'A' + p, s->ext_after);
+}
+
+static bool ext_get_connected(Object *obj, Error **errp)
+{
+    HmlIgd *s = HML_IGD(obj);
+    return s->ext_port >= 0 && s->sink[s->ext_port].connected;
+}
+
+/* dal monitor di QEMU: qom-set igd esterno-collegato on|off */
+static void ext_set_connected(Object *obj, bool on, Error **errp)
+{
+    HmlIgd *s = HML_IGD(obj);
+    if (s->ext_port < 0) {
+        error_setg(errp, "hml-igd: nessun monitor esterno (serve esterno=B o C)");
+        return;
+    }
+    timer_del(s->ext_timer);
+    ext_set(s, on, "a mano dal monitor di QEMU");
+}
+
 /* i registri che kbl legge a modo suo: true se gestito qui */
 static bool kbl_reg_read(HmlIgd *s, uint32_t off, uint32_t *v)
 {
@@ -640,7 +745,8 @@ static bool kbl_reg_read(HmlIgd *s, uint32_t off, uint32_t *v)
         *v = (R(s, off) & ~(1u << 30)) | ((R(s, off) >> 1) & (1u << 30));
         return true;
     case SDEISR:
-        *v = s->sink[PORT_A].connected ? SDE_HPD_A_SPT : 0;
+        *v = (s->sink[PORT_A].connected ? SDE_HPD_A_SPT : 0) |
+             (s->ext_port >= 0 && s->sink[s->ext_port].connected ? sde_hpd_bit[s->ext_port] : 0);
         return true;
     case PIPEDSL(0): case PIPEDSL(1): case PIPEDSL(2): {
         int64_t frame = NANOSECONDS_PER_SECOND / 60;
@@ -665,6 +771,7 @@ static bool kbl_reg_write(HmlIgd *s, uint32_t off, uint32_t val)
         return true;
     case SHOTPLUG_CTL:                                   /* abilitazioni; i bit di stato si cancellano scrivendo 1 */
         W(s, off, (val & 0x10101010) | (R(s, off) & ~val & 0x03030303));
+        ext_hpd_enabled(s);
         return true;
     case DDI_BUF_CTL(PORT_A):                            /* il bit 0 (uscita presente) è di sola lettura */
         W(s, off, val | 1);
@@ -730,9 +837,9 @@ static void gmbus1_write(HmlIgd *s, uint32_t val)
     if (s->trace) {
         fprintf(stderr, "hml-igd: GMBUS pin %u (uscita %c) indirizzo %02x %s %d byte -> %s\n", R(s, GMBUS0) & 7,
                 port >= 0 ? 'A' + port : '?', addr, (val & 1) ? "lettura" : "scrittura", s->gm_len,
-                (port < 0 || !i2c_present(&s->sink[port], addr)) ? "nessuna risposta" : "ok");
+                (port < 0 || s->sink[port].aux_only || !i2c_present(&s->sink[port], addr)) ? "nessuna risposta" : "ok");
     }
-    if (port < 0 || !i2c_present(&s->sink[port], addr)) {
+    if (port < 0 || s->sink[port].aux_only || !i2c_present(&s->sink[port], addr)) {
         s->gm_status = GMBUS_SATOER | GMBUS_ACTIVE;
         gmbus_irq(s);
         return;
@@ -887,7 +994,8 @@ static void firmware_modeset(HmlIgd *s, uint32_t req)
     }
     W(s, PWR_WELL_CTL1, 0xAAAAAAAA);                                     /* il BIOS ha chiesto tutti i power well */
     W(s, DBUF_CTL, 1u << 31);
-    W(s, 0x46000, s->kbl ? 0x080002A1 : 0x382);                          /* CDCLK 450 MHz; kbl 337,5, quanto basta al pannello */
+    /* CDCLK 450 MHz (o quello di cdclk-firmware=, con la stessa VCO 8100: 540 o 675); kbl 337,5, quanto basta al pannello */
+    W(s, 0x46000, s->kbl ? 0x080002A1 : s->fw_cdclk == 675 ? 0x0C000544 : s->fw_cdclk == 540 ? 0x04000436 : 0x382);
     W(s, LCPLL1_CTL, 1u << 31);
     if (s->kbl) {
         firmware_edp(s, ap);
@@ -965,12 +1073,17 @@ static void flip_finish(HmlIgd *s, int p, int n)
     }
 }
 
+static void inv_plane_add(HmlIgd *s, int p, uint32_t gaddr);  /* hml-igd-inv.h */
+
 static void plane_flip(HmlIgd *s, int p, int n, uint32_t surf, bool async, int from)
 {
     static const char *const how[] = { "PLANE_SURF", "MI_DISPLAY_FLIP", "0x50080" };
     uint32_t live = R(s, PLANE_SURFLIVE(p) + PLANE(n)), ctl = R(s, PLANE_CTL(p) + PLANE(n));
     W(s, PLANE_SURF(p) + PLANE(n), surf);
     s->flip_from[from]++;
+    if (s->inv && n == 0) {
+        inv_plane_add(s, p, surf);
+    }
     if (n == 0) {
         W(s, PIPE_FLIPCNT(p), R(s, PIPE_FLIPCNT(p)) + 1);
         W(s, PIPE_FLIPTMSTMP(p), display_time());
@@ -1132,6 +1245,9 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
             return (v & ~(1u << 30)) | ((v >> 1) & (1u << 30));
         }
         if (p < 3 && off == PIPEDSL(p)) {
+            if (s->mode_vtotal) {                   /* monitor-4k=on: righe e durata del modo acceso */
+                return (now % s->frame_ns) * s->mode_vtotal / s->frame_ns;
+            }
             return (now / 14815) % 1125;
         }
         if (p < 3 && off == PIPE_FRMCOUNT(p)) {
@@ -1148,6 +1264,75 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
         }
     }
     return R(s, off);
+}
+
+/* --- monitor-4k=on: un driver che cambia il CDCLK -----------------------------------------------------------
+ * Sequenza di i915 (skl_set_cdclk, Skylake, Kaby Lake, Coffee Lake), che vale anche per HMLGraficaIntel hml-cdclk=:
+ *   1. pcode: comando SKL_PCODE_CDCLK_CONTROL (7) con PREPARE_FOR_CHANGE (3) finché risponde READY_FOR_CHANGE (bit 0);
+ *   2. CDCLK_CTL (0x46000) con DIVMUX_CD_OVERRIDE (bit 19), poi frequenza (bit 27:26) e decimale (bit 10:0) nuovi,
+ *      poi senza override; DPLL0 si spegne e si riaccende solo se cambia la VCO (8100 o 8640 MHz);
+ *   3. pcode: SKL_PCODE_CDCLK_CONTROL con il livello di tensione (0-3; 3 sopra 540 MHz, 2 sopra 450, 1 sopra 337,5).
+ * Qui il simulatore lo accetta come sempre (il registro si scrive, il pcode risponde subito «pronto») e in più lo
+ * racconta: una riga per ogni frequenza nuova, con l'avviso se manca la richiesta al pcode o se la tensione detta
+ * dopo non basta. Sul PC vero un cambio senza la richiesta può bloccare lo schermo. */
+static uint32_t cdclk_khz(uint32_t ctl)
+{
+    return (ctl & 0x7ff) * 500 + 1000;
+}
+
+static int cdclk_level(uint32_t khz)
+{
+    return khz > 540000 ? 3 : khz > 450000 ? 2 : khz > 337500 ? 1 : 0;
+}
+
+static void cdclk_write(HmlIgd *s, uint32_t val)
+{
+    uint32_t old = R(s, 0x46000), from;
+    int on = -1;
+    if (!(val & 0x7FF)) {                       /* passo intermedio di i915: frequenza a zero, divisore in override */
+        if (!s->cdclk_from) {
+            s->cdclk_from = cdclk_khz(old);
+        }
+        return;
+    }
+    from = s->cdclk_from ? s->cdclk_from : cdclk_khz(old);
+    s->cdclk_from = 0;
+    if (from == cdclk_khz(val)) {
+        return;                                 /* solo l'override del divisore */
+    }
+    for (int p = 0; p < 3 && on < 0; p++) {
+        on = (R(s, PIPECONF(p)) & (1u << 31)) ? p : -1;
+    }
+    s->cdclk_changes++;
+    SAY("CDCLK: da %u a %u kHz (CDCLK_CTL 0x%08x -> 0x%08x, VCO di DPLL0 %s)%s", from, cdclk_khz(val), old, val,
+        ((R(s, 0x6C058) >> 1) & 7) >= 3 ? "8640" : "8100",
+        s->cdclk_prep ? ", il pcode era pronto" : ", ERRORE: senza la richiesta al pcode (PREPARE_FOR_CHANGE)");
+    if (on >= 0) {
+        SAY("CDCLK: cambiato con la pipe %c accesa (i915 spegne prima tutte le pipe; qui l'immagine continua)", 'A' + on);
+    }
+    s->cdclk_prep = false;
+    s->cdclk_notify = true;
+}
+
+static void cdclk_pcode(HmlIgd *s, uint32_t mbox)
+{
+    uint32_t data = R(s, PCODE_DATA), khz = cdclk_khz(R(s, 0x46000));
+    if ((mbox & 0xff) != 7) {
+        return;
+    }
+    if (s->cdclk_notify && data <= 3) {         /* dopo un cambio: la tensione (3 vale anche «prepara», come in i915) */
+        s->cdclk_notify = false;
+        SAY("pcode: CDCLK a %u kHz, livello di tensione %u%s", khz, data,
+            (int)data < cdclk_level(khz) ? " ERRORE: troppo basso per questa frequenza" : "");
+    } else if (data == 3) {
+        if (!s->cdclk_prep) {
+            SAY("pcode: pronto al cambio del CDCLK (adesso %u kHz)", khz);
+        }
+        s->cdclk_prep = true;
+    } else if (data <= 3) {
+        SAY("pcode: CDCLK a %u kHz, livello di tensione %u%s", khz, data,
+            (int)data < cdclk_level(khz) ? " ERRORE: troppo basso per questa frequenza" : "");
+    }
 }
 
 static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
@@ -1168,6 +1353,9 @@ static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
     }
     case PCODE_MAILBOX:
         /* risposta immediata e senza errori (byte basso = 0); i dati dicono «pronto» (SKL_CDCLK_READY_FOR_CHANGE) */
+        if ((val & (1u << 31)) && s->mon4k) {
+            cdclk_pcode(s, val);
+        }
         if (val & (1u << 31)) {
             W(s, PCODE_DATA, 0x1);
             W(s, PCODE_DATA1, 0);
@@ -1195,6 +1383,12 @@ static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
         return;
     case GMBUS3:
         gmbus3_write(s, val);
+        return;
+    case 0x46000:                               /* CDCLK_CTL: con monitor-4k=on il cambio si racconta */
+        if (s->mon4k) {
+            cdclk_write(s, val);
+        }
+        W(s, off, val);
         return;
     }
     for (int p = 0; p < 3; p++) {
@@ -1591,17 +1785,19 @@ static uint32_t gt_ring_head(const GtCtx *c, uint32_t n)
     return turns << 21 | o;
 }
 
+#include "hml-igd-inv.h"
+
 /* Esegue una sequenza di comandi; buf = i comandi già letti (anello) oppure NULL e si legge dalla memoria (batch). */
 static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool ggtt, uint64_t va, int depth)
 {
     uint32_t i = 0;
     while (!c->bad) {
-        uint32_t d[8] = { 0 };
+        uint32_t d[16] = { 0 };          /* 16: i blit hanno 10 parole, STATE_BASE_ADDRESS 19 (ne servono 12) */
         if (buf) {
             if (i >= nbuf) {
                 return;
             }
-            for (int k = 0; k < 8 && i + k < nbuf; k++) {
+            for (int k = 0; k < 16 && i + k < nbuf; k++) {
                 d[k] = buf[i + k];
             }
         } else {
@@ -1614,7 +1810,7 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 return;
             }
             gt_mem(s, c, ggtt, va + 4ull * i, d, sizeof(d), false);
-            for (int k = 0; k < 8; k++) {
+            for (int k = 0; k < 16; k++) {
                 d[k] = le32_to_cpu(d[k]);
             }
         }
@@ -1630,6 +1826,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
         c->dwords++;
         c->total += !buf;
         c->noops += h == 0;
+        if (s->inv) {
+            inv_count(s, c->e, h);
+        }
         if (s->gt_debug && c->dwords < 400) {
             SAY("gt:   %s[%u] %08x %08x %08x %08x %08x %08x", depth ? "batch" : "anello", i, d[0], d[1], d[2], d[3],
                 d[4], d[5]);
@@ -1687,6 +1886,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                         v = le32_to_cpu(p[1]);
                     }
                     r &= 0x7FFFFC;
+                    if (r == 0x22200) {                            /* BCS_SWCTRL, con maschera nei bit alti */
+                        s->bcs_swctrl = (s->bcs_swctrl & ~(v >> 16)) | (v & (v >> 16) & 0xFFFF);
+                    }
                     if (display_reg(r)) {
                         reg_write(s, r, v);                        /* per esempio un cambio di immagine */
                     }
@@ -1789,8 +1991,14 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                     gt_irq(s, c->e, GT_USER_IRQ);
                 }
             }
+            if (s->inv) {
+                inv_3d(s, c, buf ? !c->pdp[0] : ggtt, d, len);
+            }
         } else if (type == 2) {                                   /* 2D (copia) */
             len = (h & 0xFF) + 2;
+            if (s->inv || s->blit) {
+                gt_blt(s, c, buf ? !c->pdp[0] : ggtt, d, len);
+            }
         } else {
             gt_unknown(s, "comando", h);
         }
@@ -2103,6 +2311,136 @@ static void edp_state(HmlIgd *s, char *st, size_t n)
              backlight_percent(s) ? "+" : "-");
 }
 
+/* --- monitor-4k=on: il modo acceso dal driver, misurato -------------------------------------------------
+ * Dai registri come li ha scritti il driver: misure e totali dal transcoder, frequenza dei punti dalla DPLL dell'uscita
+ * (HDMI: DCO e divisori di DPLL_CFGCR1/2) o dal rapporto LINK_M/N (DisplayPort), CDCLK da CDCLK_CTL. Le formule sono
+ * quelle di i915 (skl_ddi_wrpll_get_freq, skl_ddi_lcpll_get_freq, intel_dp_get_m_n, skl_get_cdclk). Solo con
+ * monitor-4k=on il monitor rifiuta un segnale fuori dai limiti (mode_limit) e il vblank segue il modo. */
+typedef struct ModeInfo {
+    int w, h, htotal, vtotal, lanes, bpp;
+    uint32_t clock, tmds, link, cdclk, refresh;    /* kHz; refresh in mHz */
+} ModeInfo;
+
+static void mode_read(HmlIgd *s, int t, int port, ModeInfo *m)
+{
+    static const uint32_t dp_rate[8] = { 540000, 270000, 162000, 324000, 216000, 432000, 0, 0 };
+    static const int bpp[8] = { 24, 30, 18, 36, 0, 0, 0, 0 };
+    static const int pdiv[8] = { 1, 2, 3, 0, 7, 0, 0, 0 }, kdiv[4] = { 5, 2, 3, 1 };
+    uint32_t f = R(s, TRANS_DDI_FUNC_CTL(t)), c1 = R(s, 0x6C058), c2 = R(s, 0x6C05C);
+    uint32_t ht = R(s, 0x60000 + 0x1000 * t), vt = R(s, VTOTAL(t));
+    int sel = (c2 >> (port * 3 + 1)) & 3;
+    memset(m, 0, sizeof(*m));
+    m->w = (ht & 0x1fff) + 1;
+    m->htotal = ((ht >> 16) & 0x1fff) + 1;
+    m->h = (vt & 0x1fff) + 1;
+    m->vtotal = ((vt >> 16) & 0x1fff) + 1;
+    m->bpp = bpp[(f >> 20) & 7];
+    m->cdclk = (R(s, 0x46000) & 0x7ff) * 500 + 1000;
+    if (((f >> 24) & 7) == 2) {                          /* DisplayPort: velocità del collegamento dalla DPLL, punti da M/N */
+        uint32_t lm = R(s, 0x60040 + 0x1000 * t) & 0xffffff, ln = R(s, 0x60044 + 0x1000 * t) & 0xffffff;
+        m->link = dp_rate[(c1 >> (sel * 6 + 1)) & 7];
+        m->lanes = ((f >> 1) & 7) + 1;
+        m->clock = ln ? (uint64_t)lm * m->link / ln : 0;
+        m->tmds = m->clock;                              /* l'LSPCON in PCON manda l'HDMI a 8 bit: TMDS = punti */
+    } else if (sel > 0 && ((c1 >> (sel * 6 + 5)) & 1)) {   /* HDMI: DPLL1-3 in modo HDMI */
+        uint32_t r1 = R(s, 0x6C040 + (sel - 1) * 8), r2 = R(s, 0x6C044 + (sel - 1) * 8);
+        int p0 = pdiv[(r2 >> 2) & 7], p1 = (r2 & (1u << 7)) ? (r2 >> 8) & 0xff : 1, p2 = kdiv[(r2 >> 5) & 3];
+        uint64_t dco = (uint64_t)(r1 & 0x1ff) * 24000 + (uint64_t)((r1 >> 9) & 0x7fff) * 24000 / 0x8000;
+        m->tmds = p0 && p1 ? dco / ((uint64_t)p0 * p1 * p2 * 5) : 0;
+        m->clock = m->bpp ? (uint64_t)m->tmds * 24 / m->bpp : m->tmds;
+    } else if (sel > 0) {                                /* HDMI su una DPLL in modo DisplayPort: un orologio fisso */
+        m->tmds = dp_rate[(c1 >> (sel * 6 + 1)) & 7] / 2;
+        m->clock = m->bpp ? (uint64_t)m->tmds * 24 / m->bpp : m->tmds;
+    }
+    if (m->clock && m->htotal > 1 && m->vtotal > 1) {
+        m->refresh = (uint64_t)m->clock * 1000000 / ((uint64_t)m->htotal * m->vtotal);
+    }
+}
+
+/* la pipe (= transcoder) accesa verso l'uscita, o -1 */
+static int mode_pipe(HmlIgd *s, int port)
+{
+    for (int t = 0; t < 3; t++) {
+        uint32_t f = R(s, TRANS_DDI_FUNC_CTL(t));
+        if ((f & (1u << 31)) && ((f >> 28) & 7) == (uint32_t)port && (R(s, PIPECONF(t)) & (1u << 31))) {
+            return t;
+        }
+    }
+    return -1;
+}
+
+/* i limiti veri che il monitor finto controlla: false (e il motivo) se sul PC vero lo schermo resterebbe nero o rotto.
+ * CDCLK: su Gen9 la frequenza dei punti di una pipe non può superarlo (i915, intel_pixel_rate_to_cdclk). HDMI diretta
+ * di Skylake/Kaby Lake/Coffee Lake: 300 MHz (HDMI 1.4, i915 intel_hdmi_source_max_tmds_clock); LSPCON in LS: come un
+ * adattatore DP++ di tipo 2, 300 MHz; il monitor finto: 600 MHz (il suo blocco HDMI Forum). DisplayPort 8b/10b: la
+ * banda del collegamento è velocità x corsie x 8 bit. */
+static bool mode_limit(HmlIgd *s, int t, int port, int mode, char *why, size_t n)
+{
+    Sink *k = &s->sink[port];
+    ModeInfo m;
+    mode_read(s, t, port, &m);
+    if (!m.clock) {
+        return true;                                     /* orologio non letto: il monitor non giudica */
+    }
+    if (m.clock > m.cdclk) {
+        snprintf(why, n, "NESSUN SEGNALE: %ux%d a %u kHz con il CDCLK a %u kHz: sul PC vero l'immagine si rompe", m.w, m.h,
+                 m.clock, m.cdclk);
+    } else if (mode == 2 && m.link && m.bpp && (uint64_t)m.clock * m.bpp > (uint64_t)m.link * 8 * m.lanes) {
+        snprintf(why, n, "NESSUN SEGNALE: il collegamento DisplayPort (%u kHz x%d) non basta per %ux%d a %u kHz", m.link,
+                 m.lanes, m.w, m.h, m.clock);
+    } else if (mode < 2 && k->hdmi_only && m.tmds > 300000) {
+        snprintf(why, n, "NESSUN SEGNALE: HDMI a %u kHz, oltre i 300 MHz dell'uscita HDMI 1.4 della scheda", m.tmds);
+    } else if (mode < 2 && k->lspcon && k->lspcon_mode == 0 && m.tmds > 300000) {
+        snprintf(why, n, "NESSUN SEGNALE: HDMI a %u kHz con l'LSPCON in LS (HDMI 1.4, 300 MHz)", m.tmds);
+    } else if (m.tmds > 600000) {
+        snprintf(why, n, "NESSUN SEGNALE: HDMI a %u kHz, oltre i 600 MHz del monitor", m.tmds);
+    } else {
+        return true;
+    }
+    return false;
+}
+
+/* i secondi delle righe e i vblank in un secondo: con monitor-4k=on il vblank segue il modo (anche 30 Hz), quindi i
+ * secondi vengono dall'orologio; senza, come sempre, 60 vblank al secondo */
+static uint32_t say_secs(HmlIgd *s)
+{
+    return s->mon4k ? qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / NANOSECONDS_PER_SECOND : s->ticks / 60;
+}
+
+static uint32_t ticks_per_s(HmlIgd *s)
+{
+    return s->mon4k ? MAX(1, (uint32_t)(NANOSECONDS_PER_SECOND / s->frame_ns)) : 60;
+}
+
+/* una riga «modo: ...» a ogni cambiamento; il vblank e PIPEDSL seguono il modo acceso */
+static void mode_say(HmlIgd *s, int port)
+{
+    char st[200];
+    int t = port >= 0 && port < NPORTS ? mode_pipe(s, port) : -1;
+    ModeInfo m;
+    if (t < 0) {
+        snprintf(st, sizeof(st), "nessuna pipe accesa verso l'uscita %c", 'A' + port);
+    } else {
+        int o;
+        mode_read(s, t, port, &m);
+        o = snprintf(st, sizeof(st), "pipe %c %dx%d (totale %dx%d), %u kHz, %u.%03u Hz, CDCLK %u kHz", 'A' + t, m.w, m.h,
+                     m.htotal, m.vtotal, m.clock, m.refresh / 1000, m.refresh % 1000, m.cdclk);
+        if (m.link) {
+            snprintf(st + o, sizeof(st) - o, ", DisplayPort %u kHz x%d, %d bit per punto", m.link, m.lanes, m.bpp);
+        } else {
+            snprintf(st + o, sizeof(st) - o, ", HDMI TMDS %u kHz, %d bit per punto", m.tmds, m.bpp);
+        }
+        if (m.refresh >= 20000 && m.refresh <= 125000) {
+            s->frame_ns = (int64_t)NANOSECONDS_PER_SECOND * 1000 / m.refresh;
+            s->mode_vtotal = m.vtotal;
+        }
+    }
+    if (strcmp(st, s->last_mode)) {
+        pstrcpy(s->last_mode, sizeof(s->last_mode), st);
+        SAY("modo %us: %s", say_secs(s), st);
+    }
+}
+
 static void vblank_tick(void *opaque)
 {
     HmlIgd *s = opaque;
@@ -2147,19 +2485,26 @@ static void vblank_tick(void *opaque)
         }
         if (strcmp(st, s->last_state)) {
             pstrcpy(s->last_state, sizeof(s->last_state), st);
-            SAY("stato %us: %s", s->ticks / 60, st);
+            SAY("stato %us: %s", say_secs(s), st);
+        }
+        if (s->mon4k) {
+            mode_say(s, s->skl ? skl_hdmi_port : s->ext_port >= 0 ? s->ext_port : PORT_B);
         }
     }
     /* ogni 30 s, solo se ce ne sono stati: i cambi di immagine dall'inizio */
     uint32_t flips = s->flip_from[FLIP_MMIO] + s->flip_from[FLIP_CS] + s->flip_from[FLIP_50080];
-    if ((s->ticks + 1) % (60 * 30) == 0 && flips != s->flip_said) {
+    if ((s->ticks + 1) % (ticks_per_s(s) * 30) == 0 && flips != s->flip_said) {
         s->flip_said = flips;
         SAY("gt lavori schermo %us: cambi chiesti con PLANE_SURF=%u MI_DISPLAY_FLIP=%u 0x50080=%u, a un indirizzo nuovo=%u, "
-            "finiti=%u, interruzioni=%u, attesi dal motore=%u", (s->ticks + 1) / 60, s->flip_from[FLIP_MMIO],
+            "finiti=%u, interruzioni=%u, attesi dal motore=%u", s->mon4k ? say_secs(s) : (s->ticks + 1) / 60,
+            s->flip_from[FLIP_MMIO],
             s->flip_from[FLIP_CS], s->flip_from[FLIP_50080], s->flip_moved, s->flip_done, s->flip_irq, s->flip_waits);
     }
+    if (s->inv && (s->ticks + 1) % (ticks_per_s(s) * 60) == 0) {
+        inv_summary(s, say_secs(s));
+    }
     /* ogni 30 s: i registri GT letti più spesso (un driver che aspetta il motore 3D li interroga in giro) */
-    if (++s->ticks % (60 * 30) == 0 && s->trace_gt) {
+    if (++s->ticks % (ticks_per_s(s) * 30) == 0 && s->trace_gt) {
         GString *g = g_string_new(NULL);
         for (int k = 0; k < 8; k++) {
             uint32_t best = 0, bo = 0;
@@ -2176,7 +2521,7 @@ static void vblank_tick(void *opaque)
             s->gt_reads[bo] = 0;
         }
         memset(s->gt_reads, 0, sizeof(s->gt_reads));
-        fprintf(stderr, "hml-igd: gt letture %us:%s\n", s->ticks / 60, g->len ? g->str : " nessuna");
+        fprintf(stderr, "hml-igd: gt letture %us:%s\n", say_secs(s), g->len ? g->str : " nessuna");
         g_string_truncate(g, 0);
         for (int e = 0; e < NENGINES; e++) {
             g_string_append_printf(g, " %s=%" PRIu64 "/%" PRIu64, eng_name[e], s->eng[e].runs, s->eng[e].cmds);
@@ -2191,7 +2536,7 @@ static void vblank_tick(void *opaque)
                 "riavvii=%u\n", g->str, s->gt_resets);
         g_string_free(g, true);
     }
-    timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 60);
+    timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + s->frame_ns);
 }
 
 static const char *const modes[] = { "HDMI", "DVI", "DisplayPort", "DisplayPort MST", "FDI", "?", "?", "?" };
@@ -2229,7 +2574,7 @@ static int panel_source(HmlIgd *s, char *why, size_t n)
 static int monitor_source(HmlIgd *s, int port, char *why, size_t n)
 {
     Sink *k = &s->sink[port];
-    if (s->kbl) {
+    if (s->kbl && port == PORT_A) {
         return panel_source(s, why, n);
     }
     if (!k->connected) {
@@ -2272,6 +2617,9 @@ static int monitor_source(HmlIgd *s, int port, char *why, size_t n)
                      k->lspcon ? (k->lspcon_mode ? " via LSPCON PCON" : " via LSPCON LS") : "", 'A' + t);
             return -1;
         }
+        if (s->mon4k && !mode_limit(s, t, port, mode, why, n)) {
+            return -1;
+        }
         snprintf(why, n, "IMMAGINE: uscita %c, %s%s, pipe %c", 'A' + port, modes[mode],
                  k->lspcon ? (k->lspcon_mode ? " via LSPCON in PCON" : " via LSPCON in LS") : "", 'A' + t);
         return t;
@@ -2280,14 +2628,19 @@ static int monitor_source(HmlIgd *s, int port, char *why, size_t n)
     return -1;
 }
 
+static void put_surface_on(QemuConsole *con, DisplaySurface **ds, int *dw, int *dh, int w, int h)
+{
+    if (!*ds || *dw != w || *dh != h) {
+        *ds = qemu_create_displaysurface(w, h);
+        qemu_console_set_surface(con, *ds);
+        *dw = w;
+        *dh = h;
+    }
+}
+
 static void put_surface(HmlIgd *s, int w, int h)
 {
-    if (!s->ds || s->dw != w || s->dh != h) {
-        s->ds = qemu_create_displaysurface(w, h);
-        qemu_console_set_surface(s->con, s->ds);
-        s->dw = w;
-        s->dh = h;
-    }
+    put_surface_on(s->con, &s->ds, &s->dw, &s->dh, w, h);
 }
 
 static void read_gfx(HmlIgd *s, uint64_t gaddr, uint8_t *dst, int len)
@@ -2326,23 +2679,47 @@ static void line_to_xrgb(uint32_t *px, int n, uint32_t ctl)
     }
 }
 
-static bool gfx_update(void *opaque)
+/* superficie=on: a ogni immagine nuova di uno schermo (le prime 16 diverse), quante delle sue pagine stanno nella memoria
+ * riservata alla grafica (stolen, da BDSM) e dove, quante nella RAM e quante senza GGTT. Serve a sapere se il driver
+ * lascia l'immagine nella memoria riservata (con 32 MB un'immagine 4K di 31,6 MiB non ci sta insieme al resto) */
+static void surf_say(HmlIgd *s, int i, const char *who, uint32_t surf, uint64_t bytes)
 {
-    HmlIgd *s = opaque;
-    char why[160] = "uscita del monitor non valida";
-    int port = monitor_index(s);
-    int t = (port >= 0 && port < NPORTS) ? monitor_source(s, port, why, sizeof(why)) : -1;
+    uint64_t base = pci_get_long(PCI_DEVICE(s)->config + 0x5C) & 0xFFF00000u, lo = UINT64_MAX, hi = 0;
+    uint32_t pages = (bytes + 4095) / 4096, in = 0, ram = 0, none = 0;
+    char where[96] = "";
+    if (!s->surf_log || s->surf_lines[i] >= 16) {
+        return;
+    }
+    for (uint32_t n = 0; n < s->surf_lines[i]; n++) {
+        if (s->surf_said[i][n] == surf) {
+            return;                                     /* già detta: con Metal le immagini si alternano */
+        }
+    }
+    s->surf_said[i][s->surf_lines[i]++] = surf;
+    for (uint32_t n = 0; n < pages; n++) {
+        uint64_t phys;
+        if (!ggtt_phys(s, surf + (uint64_t)n * 4096, &phys)) {
+            none++;
+        } else if (base && phys >= base && phys < base + s->stolen_size) {
+            in++;
+            lo = MIN(lo, phys - base);
+            hi = MAX(hi, phys - base + 4096);
+        } else {
+            ram++;
+        }
+    }
+    if (in) {
+        snprintf(where, sizeof(where), " (da +%" PRIu64 " a +%" PRIu64 " KiB dei %" PRIu64 " MiB)", lo >> 10, hi >> 10,
+                 s->stolen_size >> 20);
+    }
+    SAY("%s: superficie %#x di %" PRIu64 " KiB (%u pagine): %u nella memoria riservata%s, %u nella RAM, %u senza GGTT",
+        who, surf, bytes >> 10, pages, in, where, ram, none);
+}
 
-    if (strcmp(why, s->last_status)) {
-        SAY("monitor: %s", why);
-        pstrcpy(s->last_status, sizeof(s->last_status), why);
-    }
-    if (t < 0) {
-        put_surface(s, 640, 480);
-        memset(surface_data(s->ds), 0, surface_stride(s->ds) * s->dh);
-        qemu_console_update_full(s->con);
-        return true;
-    }
+/* l'immagine della pipe t su una console, e nel registro solo numeri: quanto è accesa e quante volte cambia */
+static void draw_pipe(HmlIgd *s, int t, QemuConsole *con, DisplaySurface **ds, int *dw, int *dh, uint32_t *last_hash,
+                      uint32_t *changes, const char *who)
+{
     uint32_t src = R(s, PIPESRC(t));
     int w = ((src >> 16) & 0x1fff) + 1, h = (src & 0x1fff) + 1;
     uint32_t ctl = R(s, PLANE_CTL(t));
@@ -2351,9 +2728,10 @@ static bool gfx_update(void *opaque)
     uint32_t stride = (R(s, PLANE_STRIDE(t)) & 0x3ff) * (tiling == 1 ? 512 : tiling >= 4 ? 128 : 64);
     uint32_t offs = R(s, PLANE_OFFSET(t));
     int ox = offs & 0x1fff, oy = (offs >> 16) & 0x1fff;
-    put_surface(s, w, h);
-    uint8_t *out = surface_data(s->ds);
-    int ostride = surface_stride(s->ds);
+    surf_say(s, con == s->con ? 0 : 1, who, surf, (uint64_t)stride * (h + oy));
+    put_surface_on(con, ds, dw, dh, w, h);
+    uint8_t *out = surface_data(*ds);
+    int ostride = surface_stride(*ds);
     g_autofree uint8_t *line = g_malloc(stride ? stride : 4);
 
     for (int y = 0; y < h; y++) {
@@ -2386,13 +2764,76 @@ static bool gfx_update(void *opaque)
             lit += (px[x] & 0xF0F0F0) != 0;
         }
     }
-    if (hash != s->last_hash) {
-        s->last_hash = hash;
-        s->img_changes++;
-        SAY("monitor: contenuto %dx%d da %#x (tiling %d): %u%% di punti accesi, cambiato %u volte", w, h, surf, tiling,
-            (unsigned)(lit * 100 / ((uint64_t)((w + 3) / 4) * ((h + 3) / 4))), s->img_changes);
+    if (hash != *last_hash) {
+        uint64_t cells = (uint64_t)((w + 3) / 4) * ((h + 3) / 4);
+        char pm[32] = "";
+        *last_hash = hash;
+        (*changes)++;
+        if (s->mon4k) {                                     /* a 3840x2160 una console di testo sta sotto l'1% */
+            snprintf(pm, sizeof(pm), " (%u per mille)", (unsigned)(lit * 1000 / cells));
+        }
+        SAY("%s: contenuto %dx%d da %#x (tiling %d): %u%% di punti accesi%s, cambiato %u volte", who, w, h, surf, tiling,
+            (unsigned)(lit * 100 / cells), pm, *changes);
     }
-    qemu_console_update_full(s->con);
+    qemu_console_update_full(con);
+}
+
+/* il monitor esterno (esterno=): se ha immagine, da quale pipe, in che modo, e se è la stessa immagine del pannello */
+static bool ext_update(void *opaque)
+{
+    HmlIgd *s = opaque;
+    char why[160], st[sizeof(s->ext_status)];
+    int t = monitor_source(s, s->ext_port, why, sizeof(why)), p = edp_pipe(s);
+    if (t >= 0) {
+        const Sink *k = &s->sink[s->ext_port];
+        uint32_t src = R(s, PIPESRC(t)), surf = R(s, PLANE_SURFLIVE(t)) & ~0xfffu;
+        snprintf(st, sizeof(st), "%s, %ux%u (righe e colonne totali %ux%u), %u corsie a %u Mbit/s, %s", why,
+                 ((src >> 16) & 0x1fff) + 1, (src & 0x1fff) + 1, (R(s, 0x60000 + 0x1000 * t) >> 16) + 1,
+                 (R(s, VTOTAL(t)) >> 16) + 1, k->dpcd[0x101] & 0x1f, k->dpcd[0x100] * 270,
+                 p < 0 ? "pannello spento" : surf == (R(s, PLANE_SURFLIVE(p)) & ~0xfffu) ?
+                 "stessa immagine del pannello (copia)" : "immagine sua, non quella del pannello");
+    } else {
+        pstrcpy(st, sizeof(st), why);
+    }
+    if (strcmp(st, s->ext_status)) {
+        SAY("monitor esterno: %s", st);
+        pstrcpy(s->ext_status, sizeof(s->ext_status), st);
+    }
+    if (t < 0) {
+        put_surface_on(s->ext_con, &s->ext_ds, &s->ext_dw, &s->ext_dh, 640, 480);
+        memset(surface_data(s->ext_ds), 0, surface_stride(s->ext_ds) * s->ext_dh);
+        qemu_console_update_full(s->ext_con);
+        return true;
+    }
+    draw_pipe(s, t, s->ext_con, &s->ext_ds, &s->ext_dw, &s->ext_dh, &s->ext_hash, &s->ext_changes, "monitor esterno");
+    return true;
+}
+
+static const GraphicHwOps ext_gfx_ops = {
+    .gfx_update = ext_update,
+};
+
+static bool gfx_update(void *opaque)
+{
+    HmlIgd *s = opaque;
+    char why[160] = "uscita del monitor non valida";
+    int port = monitor_index(s);
+    int t = (port >= 0 && port < NPORTS) ? monitor_source(s, port, why, sizeof(why)) : -1;
+
+    if (strcmp(why, s->last_status)) {
+        SAY("monitor: %s", why);
+        pstrcpy(s->last_status, sizeof(s->last_status), why);
+    }
+    if (s->ext_port >= 0) {                              /* chi guarda il pannello (screendump) vede anche l'esterno */
+        ext_update(s);
+    }
+    if (t < 0) {
+        put_surface(s, 640, 480);
+        memset(surface_data(s->ds), 0, surface_stride(s->ds) * s->dh);
+        qemu_console_update_full(s->con);
+        return true;
+    }
+    draw_pipe(s, t, s->con, &s->ds, &s->dw, &s->dh, &s->last_hash, &s->img_changes, "monitor");
     return true;
 }
 
@@ -2474,6 +2915,9 @@ static bool build_opregion(HmlIgd *s, Error **errp)
         len = n;
     } else if (s->kbl) {
         len = hml_kbl_vbt(vbt, sizeof(vbt));
+        if (len && s->ext_port == PORT_B) {              /* la DisplayPort della VBT (una USB-C) sull'uscita B invece della C */
+            hml_kbl_vbt_usbc(vbt, len, PORT_B);
+        }
     } else {
         len = default_vbt(vbt, sizeof(vbt));
     }
@@ -2485,6 +2929,73 @@ static bool build_opregion(HmlIgd *s, Error **errp)
     stl_le_p(s->opregion + 0x58, 1u << 2);              /* solo la casella ASLE (niente SWSCI) */
     memcpy(s->opregion + 0x400, vbt, len);
     return true;
+}
+
+/* monitor-4k=on: un monitor HDMI 2.0 da 3840x2160. Modo preferito 3840x2160 a 60 Hz (594 MHz, CTA-861 VIC 97), poi a
+ * 30 Hz (297 MHz, VIC 95, anche come VIC HDMI 1) e 1920x1080 a 60 Hz. Estensione CTA-861 con il blocco HDMI (LLC, 340
+ * MHz) e il blocco HDMI Forum (600 MHz, SCDC): come un monitor 4K vero, senza audio in più (lo stesso 0x70 di sempre). */
+static void edid_dtd(uint8_t *d, uint32_t khz, int ha, int hb, int hf, int hsw, int va, int vb, int vf, int vsw)
+{
+    d[0] = (khz / 10) & 0xff; d[1] = (khz / 10) >> 8;
+    d[2] = ha & 0xff; d[3] = hb & 0xff; d[4] = ((ha >> 8) << 4) | (hb >> 8);
+    d[5] = va & 0xff; d[6] = vb & 0xff; d[7] = ((va >> 8) << 4) | (vb >> 8);
+    d[8] = hf & 0xff; d[9] = hsw & 0xff; d[10] = ((vf & 0xf) << 4) | (vsw & 0xf);
+    d[11] = ((hf >> 8) << 6) | ((hsw >> 8) << 4) | ((vf >> 4) << 2) | (vsw >> 4);
+    d[12] = 600 & 0xff; d[13] = 340 & 0xff; d[14] = ((600 >> 8) << 4) | (340 >> 8);   /* 600 x 340 mm */
+    d[15] = 0; d[16] = 0;
+    d[17] = 0x1E;                                        /* digitale separato, sincronismi positivi */
+}
+
+static void edid_sum(uint8_t *b)
+{
+    uint8_t sum = 0;
+    for (int i = 0; i < 127; i++) {
+        sum += b[i];
+    }
+    b[127] = -sum;
+}
+
+/* monitor-1440=on (A29, spento se non lo si chiede): il monitor 4K offre anche 2560x1440 a 60 Hz (CVT a intervalli
+ * ridotti, 241,5 MHz), come un descrittore in più nell'estensione CTA-861, dopo i 30 Hz. Serve a vedere quale modo
+ * sceglie macOS quando il 4K non ci sta (32 MB riservati sul KBL portatile) e ne restano due, 1440p e 1080p. */
+static void build_edid_4k(uint8_t *e, bool con1440)
+{
+    static const uint8_t head[35] = {
+        0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00,
+        0x21, 0xAC, 0x34, 0x4B, 0x01, 0x00, 0x00, 0x00,  /* «HML», prodotto 0x4B34, numero 1 */
+        0x01, 36, 0x01, 0x04,                            /* settimana 1 del 2026, EDID 1.4 */
+        0xA2, 60, 34, 120, 0x0A,                         /* digitale 8 bit HDMI-a, 60x34 cm, gamma 2,2, RGB e YCbCr */
+        0xEE, 0x91, 0xA3, 0x54, 0x4C, 0x99, 0x26, 0x0F, 0x50, 0x54,     /* colori sRGB */
+    };
+    static const uint8_t std[19] = {
+        0x21, 0x08, 0x00,                                /* 640x480, 800x600, 1024x768 a 60 Hz */
+        0xD1, 0xC0, 0x81, 0xC0, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    };
+    static const uint8_t range[18] = { 0, 0, 0, 0xFD, 0, 24, 75, 15, 160, 60, 0x01, 0x0A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20 };
+    static const uint8_t name[18] = { 0, 0, 0, 0xFC, 0, 'H', 'M', 'L', ' ', '4', 'K', '\n', 0x20, 0x20, 0x20, 0x20, 0x20, 0x20 };
+    static const uint8_t blocks[] = {
+        0x44, 97, 95, 16, 4,                             /* modi CTA: 2160p60, 2160p30, 1080p60, 720p60 */
+        0x6B, 0x03, 0x0C, 0x00, 0x10, 0x00, 0x00, 68,    /* HDMI (LLC): indirizzo 1.0.0.0, 340 MHz */
+        0x20, 0x00, 0x20, 0x01,                          /*   con un modo HDMI: VIC HDMI 1 = 2160p30 */
+        0x67, 0xD8, 0x5D, 0xC4, 0x01, 120, 0x80, 0x00,   /* HDMI Forum: versione 1, 600 MHz, SCDC */
+    };
+    uint8_t *c = e + 128;
+    memset(e, 0, 256);
+    memcpy(e, head, sizeof(head));
+    memcpy(e + 35, std, sizeof(std));
+    edid_dtd(e + 54, 594000, 3840, 560, 176, 88, 2160, 90, 8, 10);
+    edid_dtd(e + 72, 148500, 1920, 280, 88, 44, 1080, 45, 4, 5);
+    memcpy(e + 90, range, sizeof(range));                /* 24-75 Hz, 15-160 kHz, fino a 600 MHz */
+    memcpy(e + 108, name, sizeof(name));
+    e[126] = 1;
+    edid_sum(e);
+    c[0] = 0x02; c[1] = 0x03; c[2] = 4 + sizeof(blocks); c[3] = 0x70;
+    memcpy(c + 4, blocks, sizeof(blocks));
+    edid_dtd(c + c[2], 297000, 3840, 560, 176, 88, 2160, 90, 8, 10);
+    if (con1440) {
+        edid_dtd(c + c[2] + 18, 241500, 2560, 160, 48, 32, 1440, 41, 3, 5);
+    }
+    edid_sum(c);
 }
 
 static void build_edid(HmlIgd *s)
@@ -2504,6 +3015,10 @@ static void build_edid(HmlIgd *s)
     }
     if (s->kbl) {                                        /* il pannello interno: un blocco solo, senza la parte HDMI */
         hml_kbl_edid(s->edid);
+        return;
+    }
+    if (s->mon4k) {
+        build_edid_4k(s->edid, s->mon1440);
         return;
     }
     qemu_edid_generate(s->edid, 128, &info);
@@ -2526,6 +3041,23 @@ static void build_edid(HmlIgd *s)
     s->edid[127] = -sum;
 }
 
+/* il monitor esterno: un DisplayPort qualsiasi, 1920x1080 il modo preferito (esterno-xres, esterno-yres), altri fino a
+ * 2560x1600 per vedere quale sceglie il sistema. Un blocco solo: niente HDMI, è un monitor DisplayPort */
+static void ext_build_edid(HmlIgd *s)
+{
+    if (s->mon4k) {         /* monitor-4k=on con kbl (A26): il monitor esterno è il 4K, dichiarato DisplayPort */
+        build_edid_4k(s->ext_edid, s->mon1440);
+        s->ext_edid[20] = 0xA5;                          /* digitale 8 bit, DisplayPort */
+        edid_sum(s->ext_edid);
+        return;
+    }
+    qemu_edid_info info = {
+        .vendor = "HML", .name = "monitor USB-C", .serial = "0002",
+        .prefx = s->ext_xres, .prefy = s->ext_yres, .maxx = MAX(s->ext_xres, 2560), .maxy = MAX(s->ext_yres, 1600),
+    };
+    qemu_edid_generate(s->ext_edid, 128, &info);
+}
+
 /* --- ciclo di vita ------------------------------------------------------------------------------------- */
 static void hml_igd_realize(PCIDevice *dev, Error **errp)
 {
@@ -2540,6 +3072,7 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     }
     skl_model = s->skl;
     kbl_model = s->kbl;
+    mon4k_model = s->mon4k;
     s->xres = s->xres != RES_AUTO ? s->xres : s->kbl ? HML_KBL_HACTIVE : 1920;
     s->yres = s->yres != RES_AUTO ? s->yres : s->kbl ? HML_KBL_VACTIVE : 1080;
     if (s->stolen_mb != 64 && !(s->kbl && s->stolen_mb == 32)) {
@@ -2557,6 +3090,28 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
                    HML_KBL_HACTIVE, HML_KBL_VACTIVE);
         return;
     }
+    s->ext_port = -1;
+    if (s->ext_prop && *s->ext_prop) {
+        int ep = toupper(s->ext_prop[0]) - 'A';
+        if (!s->kbl || s->ext_prop[1] || (ep != PORT_B && ep != PORT_C)) {
+            error_setg(errp, "hml-igd: esterno vale B o C, solo con modello=kbl (le due uscite DDI dei Kaby Lake U)");
+            return;
+        }
+        s->ext_port = ep;
+    }
+    if ((s->fw_cdclk != 450 && s->fw_cdclk != 540 && s->fw_cdclk != 675) || (s->kbl && s->fw_cdclk != 450)) {
+        error_setg(errp, "hml-igd: cdclk-firmware vale 450, 540 o 675 (MHz), e non con modello=kbl");
+        return;
+    }
+    /* kbl: il monitor 4K può essere solo quello esterno (A26), il pannello interno resta com'è */
+    if (s->mon1440 && !s->mon4k) {
+        error_setg(errp, "hml-igd: monitor-1440 vale solo insieme a monitor-4k=on (un modo in più del monitor 4K)");
+        return;
+    }
+    if (s->mon4k && s->kbl && s->ext_port < 0) {
+        error_setg(errp, "hml-igd: monitor-4k vale per cfl e skl, e per kbl solo con esterno=B|C (il monitor esterno)");
+        return;
+    }
     if (s->skl && s->monitor_port && s->monitor_port[0]) {
         int mp = toupper(s->monitor_port[0]) - 'A';
         if (mp < PORT_B || mp > PORT_D) {
@@ -2571,6 +3126,11 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     build_edid(s);
     s->regs = g_new0(uint32_t, REGS_SIZE / 4);
     s->seen = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
+    if (s->inv || s->blit) {
+        s->inv_st = g_new0(InvState, NENGINES);
+        s->inv_planes = g_new0(InvPlane, INV_MAX_PLANES);
+        inv_init(s);
+    }
     s->gtt = g_new0(uint64_t, GTT_ENTRIES);
 
     int port = monitor_index(s);
@@ -2591,6 +3151,11 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
         s->sink[PORT_A].unpowered = true;
         W(s, DDI_BUF_CTL(PORT_A), 1);                   /* uscita presente, 2 corsie (bit 4 spento) */
         W(s, PCH_RAWCLK_FREQ, 0x18);                    /* 24 MHz: da qui i915 ricava i tempi del pannello e il PWM */
+    }
+    if (s->ext_port >= 0) {                             /* monitor DisplayPort dietro la USB-C: collegato ora o più tardi */
+        s->sink[s->ext_port].aux_only = true;
+        s->sink[s->ext_port].connected = !s->ext_after;
+        ext_build_edid(s);
     }
     s->gm_port = -1;
 
@@ -2628,15 +3193,30 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
         return;
     }
     s->con = qemu_graphic_console_create(DEVICE(dev), 0, &gfx_ops, s);
+    if (s->ext_port >= 0) {
+        s->ext_con = qemu_graphic_console_create(DEVICE(dev), 1, &ext_gfx_ops, s);
+        s->ext_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, ext_tick, s);
+        object_property_add_bool(obj, "esterno-collegato", ext_get_connected, ext_set_connected);
+        if (s->ext_after) {                             /* se il driver non accende mai il rilevamento: dopo 10 minuti */
+            timer_mod(s->ext_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                      (int64_t)(s->ext_after + 600) * NANOSECONDS_PER_SECOND);
+        }
+    }
     s->vblank = timer_new_ns(QEMU_CLOCK_VIRTUAL, vblank_tick, s);
     s->gt_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, gt_tick, s);
     for (int e = 0; e < NENGINES; e++) {
         s->eng[e].csb_wp = CSB_ENTRIES - 1;
     }
-    timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 60);
+    s->frame_ns = NANOSECONDS_PER_SECOND / 60;
+    timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + s->frame_ns);
     if (s->kbl) {
         SAY("8086:%04X pronta (HD 620, Kaby Lake): monitor sull'uscita A, pannello interno eDP, %u MB di memoria riservata",
             HML_KBL_DEVICE_ID, s->stolen_mb);
+        if (s->ext_port >= 0) {
+            SAY("monitor esterno DisplayPort (USB-C) sull'uscita %c, AUX %c, senza DDC, %ux%u preferito: %s",
+                'A' + s->ext_port, 'A' + s->ext_port, s->ext_xres, s->ext_yres,
+                s->ext_after ? "si collega dopo, a caldo" : "collegato dall'avvio");
+        }
         return;
     }
     SAY("8086:%04X pronta (%s): monitor sull'uscita %c, LSPCON %s all'avvio (%s)", s->skl ? 0x1912 : 0x3EA5,
@@ -2657,6 +3237,10 @@ static void hml_igd_exit(PCIDevice *dev)
     HmlIgd *s = HML_IGD(dev);
     timer_free(s->vblank);
     timer_free(s->gt_timer);
+    if (s->ext_timer) {
+        timer_free(s->ext_timer);
+        qemu_graphic_console_close(s->ext_con);
+    }
     msi_uninit(dev);
     g_free(s->regs);
     g_free(s->gtt);
@@ -2673,12 +3257,22 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_UINT32("xres", HmlIgd, xres, RES_AUTO),                 /* 1920x1080; con modello=kbl 1920x1280 */
     DEFINE_PROP_UINT32("yres", HmlIgd, yres, RES_AUTO),
     DEFINE_PROP_UINT32("stolen", HmlIgd, stolen_mb, 64),               /* MB di memoria riservata: 32 solo con modello=kbl */
+    DEFINE_PROP_BOOL("monitor-4k", HmlIgd, mon4k, false),             /* monitor HDMI 2.0 3840x2160 (60 e 30 Hz) */
+    DEFINE_PROP_BOOL("monitor-1440", HmlIgd, mon1440, false),         /* con monitor-4k: anche 2560x1440 a 60 Hz */
+    DEFINE_PROP_BOOL("superficie", HmlIgd, surf_log, false),           /* dove sta l'immagine: memoria riservata o RAM */
+    DEFINE_PROP_UINT32("cdclk-firmware", HmlIgd, fw_cdclk, 450),       /* MHz, il CDCLK acceso dalla ROM: 450, 540, 675 */
     DEFINE_PROP_BOOL("debug", HmlIgd, debug, false),
     DEFINE_PROP_BOOL("lspcon-locked", HmlIgd, lspcon_locked, false),
     DEFINE_PROP_BOOL("trace", HmlIgd, trace, false),
     DEFINE_PROP_BOOL("trace-gt", HmlIgd, trace_gt, false),
     DEFINE_PROP_BOOL("gt", HmlIgd, gt, true),
-    DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),             /* motore 3D vuoto (off = motori fermi, come prima) */
+    DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),
+    DEFINE_PROP_BOOL("inventario", HmlIgd, inv, false),               /* F9: che cosa arriva ai motori (righe «inv») */
+    DEFINE_PROP_BOOL("blitter", HmlIgd, blit, false),                  /* F9: XY_SRC_COPY/FAST_COPY/COLOR_BLT eseguiti */             /* motore 3D vuoto (off = motori fermi, come prima) */
+    DEFINE_PROP_STRING("esterno", HmlIgd, ext_prop),                    /* solo kbl: B o C, monitor DisplayPort sulla USB-C */
+    DEFINE_PROP_UINT32("esterno-dopo", HmlIgd, ext_after, 0),           /* secondi dopo l'HPD acceso dal driver; 0 = subito */
+    DEFINE_PROP_UINT32("esterno-xres", HmlIgd, ext_xres, 1920),
+    DEFINE_PROP_UINT32("esterno-yres", HmlIgd, ext_yres, 1080),
 };
 
 static const VMStateDescription vmstate_hml_igd = {

@@ -303,4 +303,19 @@ static inline size_t hml_kbl_vbt(uint8_t *out, size_t max)
     return pos == HML_KBL_BDB_SIZE ? HML_KBL_VBT_SIZE : 0;
 }
 
+/* La DisplayPort della VBT (il secondo figlio del blocco 2, una delle USB-C) su un'altra uscita: 1 = B, 2 = C.
+ * Per hml-igd esterno=B; la VBT vera del Latitude non è ancora stata letta, quindi B o C è un'ipotesi. */
+static inline void hml_kbl_vbt_usbc(uint8_t *vbt, size_t len, int port)
+{
+    size_t c = HML_KBL_VBT_HEADER + HML_KBL_BDB_HEADER + 3 + HML_KBL_B1_SIZE + 3 + 5 + HML_KBL_CHILD_SIZE;
+    if (len != HML_KBL_VBT_SIZE || (port != 1 && port != 2)) {
+        return;
+    }
+    vbt[c + 16] = port == 1 ? 7 : 8;                     /* DVO_PORT_DPB, DVO_PORT_DPC */
+    vbt[c + 19] = port == 1 ? 0x05 : 0x04;               /* DDC di Sunrise Point: 5 = B, 4 = C */
+    vbt[c + 25] = port == 1 ? 0x10 : 0x20;               /* AUX B, AUX C */
+    vbt[26] = 0;
+    vbt[26] = hml_kbl_checksum(vbt, len);
+}
+
 #endif
