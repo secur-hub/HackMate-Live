@@ -43,3 +43,11 @@ Il flusso `.github/workflows/prova-amd-kc.yml` fa tutto su GitHub (input `gruppi
 `fonte=installer` prende i kext dalla parte `system` dell'installer di Tahoe (come `metal-pezzi.sh`) e li confronta
 con quelli del KDK. Nell'installer i kext
 AMD non hanno eseguibile: la fonte giusta è il KDK. Risultati e proposta in `STATO-DEI-LAVORI.md` (§ 3.3b, § 5 punto 6).
+
+`polaris-vbios/` (A33): VBIOS, firmware e memoria delle RX 570/580 (Polaris), risultati in `STATO-DEI-LAVORI.md` § 3.3b.
+- `salva-vbios.sh` (proposta per la live, di C): legge la VBIOS dal file `rom` della scheda (oppure dalla copia di amdgpu
+  in debugfs o dalla tabella ACPI VFCT) e la salva **solo cifrata** con la chiave personale (`HML_CHIAVE`, openssl
+  AES-256-CBC, PBKDF2 200000 come le copie personali); stampa solo identità, grandezze, sha256 e se macOS la accetterebbe
+  (`vbios-info.py`). `prova-finta.sh` la prova con un /sys finto e ROM scritte da zero.
+- `amd-pciid.py COPIA 0x67DF1002 0x6FDF1002`: aggiunge numeri PCI alle personalità dei kext AMD in una copia (per la
+  RX 580 2048SP sotto Anathema, dove le device-properties non arrivano).
