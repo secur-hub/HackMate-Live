@@ -24,6 +24,25 @@
  *
  * Offset dei registri: quelli di amdgpu di Linux per Sienna Cichlid (Navi 21), header *_offset.h e *_ip_offset.h
  * (NBIO 2.3, MP0/MP1 11.0, SMUIO 11.0, GC 10.3). Licenza: GPL-2.0-or-later, come QEMU.
+ *
+ * Modello Polaris (modello=polaris, rx580 o rx570; A31, 24/12). Il modello predefinito resta la Navi 21 (modello=navi21),
+ * con lo stesso comportamento di prima. Polaris 10/20 (GFX8, «VI» in amdgpu):
+ *   - 1002:67DF, revisione E7 (RX 580) o EF (RX 570), sottosistema d'esempio Sapphire (1DA2:E366 per la 580, 1DA2:E343
+ *     per la 570: valori plausibili, da sostituire con quelli della scheda vera, lspci -nn -v);
+ *   - BAR0 VRAM (predefinito 256 MB, come senza Above 4G / Resizable BAR; vram-mb=8192 con bar64=on per la scheda
+ *     intera), BAR2 doorbell 2 MB, BAR4 porte I/O, BAR5 registri 256 KB, ROM con vbios=FILE; PCI Express a 0x58;
+ *   - registri (offset di bif_5_0_d.h, smu_7_1_3_d.h, gmc_8_1_d.h, gfx_8_0_d.h, oss_3_0_d.h, dce_11_2_d.h di amdgpu):
+ *     CONFIG_MEMSIZE (VRAM in MB, scheda «già avviata»), PCIE_EFUSE4 (revisione interna), BIOS_SCRATCH_7 con
+ *     ASIC_INIT_COMPLETE, controller di memoria con GDDR5 e addestramento finito (MC_SEQ_MISC0, MC_SEQ_SUP_CNTL,
+ *     MC_SEQ_TRAIN_WAKEUP_CNTL, MC_ARB_RAMCFG, MC_SHARED_CHMAP, MC_VM_FB_LOCATION), stati di GRBM/SRBM/CP fermi, SDMA
+ *     fermo, VM_INVALIDATE_RESPONSE che risponde subito, HPD dei connettori (monitor=MASCHERA: sense acceso);
+ *   - SMC (SMU 7): spazio indiretto con SMC_IND_INDEX_n/SMC_IND_DATA_n (n = 0-7 e 11, incremento automatico da
+ *     SMC_IND_ACCESS_CNTL), SMC già partito come dopo il VBIOS (smu7_is_smc_ram_running: ck_disable 0 e SMC_PC_C >=
+ *     0x20100; RCU_UC_EVENTS, SMU_STATUS, SMU_FIRMWARE, FIRMWARE_FLAGS), intestazione del firmware finta a 0x20000
+ *     (SMU74_Firmware_Header: solo indirizzi delle tabelle, nessun codice), messaggi con SMC_MESSAGE_0/SMC_RESP_0/
+ *     SMC_MSG_ARG_0 che rispondono «OK» (1); LoadUcodes scrive in UcodeLoadStatus i firmware chiesti come «caricati»;
+ *     la ROM anche con ixROM_INDEX/ixROM_DATA dello spazio SMC (vi_read_bios_from_rom);
+ *   - nessun firmware AMD, nessun byte di un VBIOS vero. Nel registro lo spazio SMC è «C».
  */
 #include "qemu/osdep.h"
 #include "qemu/units.h"
@@ -76,8 +95,67 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlAmd, HML_AMD)
 #define ROM_DATA        0x5A2CC
 #define SMN_MP1_FW_FLAGS 0x3010024  /* SMN: bit 0 = interruzioni della SMU attive (firmware partito) */
 
-enum { SP_MMIO, SP_IND, SP_SMN, SP_DB, SP_IO, SP_N };
-static const char sp_name[SP_N] = { 'M', 'I', 'S', 'D', 'P' };
+/* --- Polaris (VI): offset in byte nel BAR5 = numero del registro di amdgpu × 4 ------------------------------- */
+#define P_(r)               ((r) * 4)
+#define P_SMC_IND_INDEX_0   P_(0x80)    /* smu_7_1_3_d.h: coppie INDEX/DATA 0-7 a 0x80-0x8F */
+#define P_SMC_IND_INDEX_11  P_(0x1AC)
+#define P_SMC_IND_DATA_11   P_(0x1AD)
+#define P_SMC_ACCESS_CNTL   P_(0x92)    /* bit n = incremento automatico della coppia n */
+#define P_SMC_MESSAGE_0     P_(0x94)
+#define P_SMC_RESP_0        P_(0x95)
+#define P_SMC_MSG_ARG_0     P_(0xA4)
+#define P_VGA_RENDER_CONTROL P_(0xC0)
+#define P_D1VGA_CONTROL     P_(0xCC)
+#define P_SRBM_STATUS2      P_(0x393)   /* oss_3_0_d.h */
+#define P_SRBM_STATUS       P_(0x394)
+#define P_VM_INV_REQUEST    P_(0x51E)   /* gmc_8_1_d.h */
+#define P_VM_INV_RESPONSE   P_(0x51F)
+#define P_BIOS_SCRATCH_0    P_(0x5C9)   /* bif_5_0_d.h */
+#define P_BIOS_SCRATCH_7    P_(0x5D0)
+#define P_MC_SHARED_CHMAP   P_(0x801)
+#define P_MC_VM_FB_LOCATION P_(0x809)
+#define P_MC_ARB_RAMCFG     P_(0x9D8)
+#define P_MC_SEQ_SUP_CNTL   P_(0xA32)
+#define P_MC_SEQ_TRAIN_WAKE P_(0xA3A)
+#define P_MC_SEQ_MISC0      P_(0xA80)
+#define P_PCIE_EFUSE4       P_(0xFC3)   /* bit 28-31: revisione interna (vi_get_rev_id) */
+#define P_BUS_CNTL          P_(0x1508)
+#define P_CONFIG_MEMSIZE    P_(0x150A)  /* VRAM in MB; != 0 = già avviata (amdgpu_device_need_post) */
+#define P_HDP_MEM_FLUSH     P_(0x1520)
+#define P_DC_HPD_INT_STATUS P_(0x1898)  /* dce_11_2_d.h: HPD n a 0x1898 + 8n; bit 1 = SENSE, bit 4 = SENSE_DELAYED */
+#define P_CRTC_CONTROL      P_(0x1B9C)
+#define P_CRTC_STATUS       P_(0x1BA3)
+#define P_GRBM_STATUS2      P_(0x2002)  /* gfx_8_0_d.h */
+#define P_GRBM_STATUS       P_(0x2004)
+#define P_GRBM_STATUS_SE0   P_(0x2005)
+#define P_GRBM_STATUS_SE1   P_(0x2006)
+#define P_GRBM_STATUS_SE2   P_(0x200E)
+#define P_GRBM_STATUS_SE3   P_(0x200F)
+#define P_CP_STAT           P_(0x21A0)
+#define P_GB_ADDR_CONFIG    P_(0x263E)
+#define P_SDMA0_STATUS      P_(0x340D)
+#define P_SDMA1_STATUS      P_(0x360D)
+#define P_RLC_CNTL          P_(0xEC00)
+#define P_RLC_STAT          P_(0xEC04)
+#define P_RLC_GPM_STAT      P_(0xEC40)
+/* spazio SMC (indirizzi di smu_7_1_3_d.h; sotto 0x40000 è la RAM della SMC) */
+#define SMC_FW_HEADER       0x20000     /* SMU7_FIRMWARE_HEADER_LOCATION */
+#define SMC_SOFT_REGS       0x3F800     /* scelto qui: SoftRegisters dell'intestazione finta */
+#define SMC_UCODE_STATUS    (SMC_SOFT_REGS + 0x6C)  /* SMU74_SoftRegisters.UcodeLoadStatus */
+#define SMC_FIRMWARE_FLAGS  0x3F000     /* ixFIRMWARE_FLAGS: bit 0 = interruzioni attive */
+#define SMC_SYSCON_RESET    0x80000000
+#define SMC_SYSCON_CLOCK0   0x80000004  /* bit 0 = ck_disable */
+#define SMC_PC_C            0x80000370
+#define SMC_RCU_UC_EVENTS   0xC0000004
+#define SMC_CG_MULT_THERMAL 0xC0300014  /* CTF_TEMP nei bit 9-17, in gradi */
+#define SMC_ROM_CNTL        0xC0600000
+#define SMC_ROM_INDEX       0xC0600010
+#define SMC_ROM_DATA        0xC0600014
+#define SMC_SMU_STATUS      0xE0003088
+#define SMC_SMU_FIRMWARE    0xE00030A4
+
+enum { SP_MMIO, SP_IND, SP_SMN, SP_DB, SP_IO, SP_SMC, SP_N };
+static const char sp_name[SP_N] = { 'M', 'I', 'S', 'D', 'P', 'C' };
 
 typedef struct Cnt {
     uint32_t r, w, rp, wp;      /* letture e scritture: totale e al riepilogo precedente */
@@ -96,6 +174,12 @@ struct HmlAmd {
     MemoryRegion vram, doorbell, mmio, io;
     uint32_t vram_mb, mmio_kb, memsize_mb, log_max, subsys_vendor, subsys_id, revision, rom_kb;
     bool bar64;
+    char *modello;              /* navi21 (predefinito), polaris/rx580, rx570 */
+    bool polaris;
+    uint16_t device_id;
+    uint32_t hpd_mask, strap_rev;
+    uint32_t smc_idx[12];       /* indirizzi delle coppie SMC_IND_INDEX_n (0-7 e 11) */
+    uint32_t smc_logged;
 
     uint32_t *regs;             /* valori del BAR5 */
     GHashTable *ind;            /* registri oltre il BAR5 (indiretti) e SMN: chiave spazio<<48|offset -> valore */
@@ -127,8 +211,89 @@ static uint64_t key(int sp, uint64_t off)
     return ((uint64_t)sp << 48) | (off & 0xFFFFFFFFFFFFull);
 }
 
-static const char *reg_name(int sp, uint64_t off)
+static const char *p_reg_name(int sp, uint64_t off)
 {
+    if (sp == SP_SMC) {
+        switch (off) {
+        case SMC_FW_HEADER + 0x14: return "FW_VERSION";
+        case SMC_FW_HEADER + 0x30: return "FW_SOFT_REGS";
+        case SMC_FW_HEADER + 0x34: return "FW_DPM_TABLE";
+        case SMC_UCODE_STATUS: return "UCODE_LOAD_STATUS";
+        case SMC_FIRMWARE_FLAGS: return "FIRMWARE_FLAGS";
+        case SMC_SYSCON_RESET: return "SMC_SYSCON_RESET_CNTL";
+        case SMC_SYSCON_CLOCK0: return "SMC_SYSCON_CLOCK_CNTL_0";
+        case SMC_PC_C: return "SMC_PC_C";
+        case SMC_RCU_UC_EVENTS: return "RCU_UC_EVENTS";
+        case SMC_CG_MULT_THERMAL: return "CG_MULT_THERMAL_STATUS";
+        case SMC_ROM_CNTL: return "ROM_CNTL";
+        case SMC_ROM_INDEX: return "ROM_INDEX";
+        case SMC_ROM_DATA: return "ROM_DATA";
+        case SMC_SMU_STATUS: return "SMU_STATUS";
+        case SMC_SMU_FIRMWARE: return "SMU_FIRMWARE";
+        }
+        return "";
+    }
+    if (sp != SP_MMIO && sp != SP_IND) {
+        return "";
+    }
+    if (off >= P_SMC_IND_INDEX_0 && off < P_SMC_IND_INDEX_0 + 64) {
+        return (off / 4) & 1 ? "SMC_IND_DATA_n" : "SMC_IND_INDEX_n";
+    }
+    if (off >= P_DC_HPD_INT_STATUS && off < P_DC_HPD_INT_STATUS + 6 * 32 && !(off & 31)) {
+        return "DC_HPD_INT_STATUS";
+    }
+    switch (off) {
+    case MM_INDEX: return "MM_INDEX";
+    case MM_DATA: return "MM_DATA";
+    case MM_INDEX_HI: return "MM_INDEX_HI";
+    case PCIE_INDEX: return "PCIE_INDEX_2";
+    case PCIE_DATA: return "PCIE_DATA_2";
+    case PCIE_INDEX2: return "PCIE_INDEX";
+    case PCIE_DATA2: return "PCIE_DATA";
+    case P_SMC_IND_INDEX_11: return "SMC_IND_INDEX_11";
+    case P_SMC_IND_DATA_11: return "SMC_IND_DATA_11";
+    case P_SMC_ACCESS_CNTL: return "SMC_IND_ACCESS_CNTL";
+    case P_SMC_MESSAGE_0: return "SMC_MESSAGE_0";
+    case P_SMC_RESP_0: return "SMC_RESP_0";
+    case P_SMC_MSG_ARG_0: return "SMC_MSG_ARG_0";
+    case P_VGA_RENDER_CONTROL: return "VGA_RENDER_CONTROL";
+    case P_D1VGA_CONTROL: return "D1VGA_CONTROL";
+    case P_SRBM_STATUS: return "SRBM_STATUS";
+    case P_SRBM_STATUS2: return "SRBM_STATUS2";
+    case P_VM_INV_REQUEST: return "VM_INVALIDATE_REQUEST";
+    case P_VM_INV_RESPONSE: return "VM_INVALIDATE_RESPONSE";
+    case P_BIOS_SCRATCH_0: return "BIOS_SCRATCH_0";
+    case P_BIOS_SCRATCH_7: return "BIOS_SCRATCH_7";
+    case P_MC_SHARED_CHMAP: return "MC_SHARED_CHMAP";
+    case P_MC_VM_FB_LOCATION: return "MC_VM_FB_LOCATION";
+    case P_MC_ARB_RAMCFG: return "MC_ARB_RAMCFG";
+    case P_MC_SEQ_SUP_CNTL: return "MC_SEQ_SUP_CNTL";
+    case P_MC_SEQ_TRAIN_WAKE: return "MC_SEQ_TRAIN_WAKEUP_CNTL";
+    case P_MC_SEQ_MISC0: return "MC_SEQ_MISC0";
+    case P_PCIE_EFUSE4: return "PCIE_EFUSE4";
+    case P_BUS_CNTL: return "BUS_CNTL";
+    case P_CONFIG_MEMSIZE: return "CONFIG_MEMSIZE";
+    case P_HDP_MEM_FLUSH: return "HDP_MEM_COHERENCY_FLUSH_CNTL";
+    case P_CRTC_CONTROL: return "CRTC0_CONTROL";
+    case P_CRTC_STATUS: return "CRTC0_STATUS";
+    case P_GRBM_STATUS: return "GRBM_STATUS";
+    case P_GRBM_STATUS2: return "GRBM_STATUS2";
+    case P_CP_STAT: return "CP_STAT";
+    case P_GB_ADDR_CONFIG: return "GB_ADDR_CONFIG";
+    case P_SDMA0_STATUS: return "SDMA0_STATUS_REG";
+    case P_SDMA1_STATUS: return "SDMA1_STATUS_REG";
+    case P_RLC_CNTL: return "RLC_CNTL";
+    case P_RLC_STAT: return "RLC_STAT";
+    case P_RLC_GPM_STAT: return "RLC_GPM_STAT";
+    }
+    return "";
+}
+
+static const char *reg_name(HmlAmd *s, int sp, uint64_t off)
+{
+    if (s->polaris) {
+        return p_reg_name(sp, off);
+    }
     if (sp == SP_SMN) {
         return off == SMN_MP1_FW_FLAGS ? "MP1_FIRMWARE_FLAGS" : "";
     }
@@ -187,16 +352,68 @@ static void note(HmlAmd *s, int sp, char rw, uint64_t off, uint32_t val)
     s->last[s->last_pos++ % NLAST] = (Last){ sp, rw, off, val };
     if (s->logged < s->log_max) {
         s->logged++;
-        SAY("%c %c %06" PRIx64 " %08x %s", rw, sp_name[sp], off, val, reg_name(sp, off));
+        SAY("%c %c %06" PRIx64 " %08x %s", rw, sp_name[sp], off, val, reg_name(s, sp, off));
     } else if (first && s->first_logged < s->log_max) {
         s->first_logged++;
-        SAY("nuovo %c %c %06" PRIx64 " %08x %s", rw, sp_name[sp], off, val, reg_name(sp, off));
+        SAY("nuovo %c %c %06" PRIx64 " %08x %s", rw, sp_name[sp], off, val, reg_name(s, sp, off));
     }
+}
+
+/* Polaris: valori fissi (registri di stato, che sulla scheda vera non si scrivono) */
+static bool p_reg_fixed(HmlAmd *s, int sp, uint64_t off, uint32_t *v)
+{
+    if (sp == SP_SMC) {
+        switch (off) {
+        case SMC_PC_C:
+            *v = 0x20154;       /* la SMC esegue dalla sua RAM (>= 0x20100): firmware già partito */
+            return true;
+        case SMC_FIRMWARE_FLAGS:
+            *v = 1;             /* INTERRUPTS_ENABLED */
+            return true;
+        case SMC_RCU_UC_EVENTS:
+            *v = 0x10080;       /* boot_seq_done e INTERRUPTS_ENABLED (polaris10_start_smu_in_protection_mode) */
+            return true;
+        case SMC_SMU_STATUS:
+            *v = 3;             /* SMU_DONE e SMU_PASS */
+            return true;
+        case SMC_SMU_FIRMWARE:
+            *v = 0x10000;       /* SMU_MODE = 1: modo protetto, come le Polaris da PC */
+            return true;
+        }
+        return false;
+    }
+    if (sp != SP_MMIO && sp != SP_IND) {
+        return false;
+    }
+    if (off >= P_DC_HPD_INT_STATUS && off < P_DC_HPD_INT_STATUS + 6 * 32 && !(off & 31)) {
+        /* connettore n: SENSE e SENSE_DELAYED accesi se il bit n di monitor è acceso (nessun EDID dietro) */
+        *v = (s->hpd_mask >> ((off - P_DC_HPD_INT_STATUS) / 32)) & 1 ? 0x12 : 0;
+        return true;
+    }
+    switch (off) {
+    case P_CONFIG_MEMSIZE:
+        *v = s->memsize_mb;     /* VRAM in MB; != 0 = il VBIOS ha già avviato la scheda («posted») */
+        return true;
+    case P_PCIE_EFUSE4:
+        *v = s->strap_rev << 28;    /* STRAP_BIF_ATI_REV_ID */
+        return true;
+    case P_GRBM_STATUS: case P_GRBM_STATUS2: case P_GRBM_STATUS_SE0: case P_GRBM_STATUS_SE1:
+    case P_GRBM_STATUS_SE2: case P_GRBM_STATUS_SE3: case P_SRBM_STATUS: case P_SRBM_STATUS2: case P_CP_STAT:
+        *v = 0;                 /* motore grafico, SRBM e CP fermi */
+        return true;
+    case P_SDMA0_STATUS: case P_SDMA1_STATUS:
+        *v = 0x5;               /* SDMA: IDLE e RB_EMPTY */
+        return true;
+    }
+    return false;
 }
 
 /* Valori fissi: chi li legge trova sempre questo, qualunque cosa abbia scritto. */
 static bool reg_fixed(HmlAmd *s, int sp, uint64_t off, uint32_t *v)
 {
+    if (s->polaris) {
+        return p_reg_fixed(s, sp, off, v);
+    }
     if (sp == SP_SMN) {
         if (off == SMN_MP1_FW_FLAGS) {
             *v = 1;             /* firmware della SMU partito (amdgpu: smu_v11_0_check_fw_status) */
@@ -330,6 +547,59 @@ static void smu_message(HmlAmd *s, uint32_t msg)
     }
 }
 
+/* Polaris: messaggio alla SMC (SMU 7). Numeri di smu7_ppsmc.h di amdgpu; ogni messaggio risponde «OK» (1). */
+static void smc_message(HmlAmd *s, uint32_t msg)
+{
+    uint32_t arg = store_get(s, SP_MMIO, P_SMC_MSG_ARG_0), ret = arg;
+    switch (msg & 0xFFFF) {
+    case 0x200: ret = 134000; break;        /* API_GetSclkFrequency: 1340 MHz (in 10 kHz), come una RX 580 */
+    case 0x201: ret = 200000; break;        /* API_GetMclkFrequency: 2000 MHz */
+    case 0x254:                             /* LoadUcodes: i firmware chiesti (argomento) risultano caricati */
+        store_set(s, SP_SMC, SMC_UCODE_STATUS, arg ? arg : 0xFFFFFFFF);
+        break;
+    case 0x282: ret = 40 << 8; break;       /* GetCurrPkgPwr: 40 W (8.8) */
+    }
+    store_set(s, SP_MMIO, P_SMC_MSG_ARG_0, ret);
+    store_set(s, SP_MMIO, P_SMC_RESP_0, 1);
+    if (s->smu_logged < 400) {
+        s->smu_logged++;
+        SAY("SMC messaggio %#x argomento %#x -> risposta 1, valore %#x [%.1f s]", msg, arg, ret,
+            qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) / 1000.0);
+    }
+}
+
+/* Polaris: coppia SMC_IND_INDEX_n / SMC_IND_DATA_n che contiene l'offset (n = 0-7 o 11), -1 se nessuna */
+static int p_smc_pair(uint64_t off, bool *data)
+{
+    if (off >= P_SMC_IND_INDEX_0 && off < P_SMC_IND_INDEX_0 + 64) {
+        *data = (off / 4) & 1;
+        return (off - P_SMC_IND_INDEX_0) / 8;
+    }
+    if (off == P_SMC_IND_INDEX_11 || off == P_SMC_IND_DATA_11) {
+        *data = off == P_SMC_IND_DATA_11;
+        return 11;
+    }
+    return -1;
+}
+
+/* Polaris: accesso allo spazio SMC con la coppia n (incremento automatico se il bit n di SMC_IND_ACCESS_CNTL è acceso) */
+static uint32_t reg_read(HmlAmd *s, int sp, uint64_t off);
+static void reg_write(HmlAmd *s, int sp, uint64_t off, uint32_t v);
+
+static uint32_t smc_rw(HmlAmd *s, int n, bool write, uint32_t v)
+{
+    uint32_t a = s->smc_idx[n];
+    if (write) {
+        reg_write(s, SP_SMC, a, v);
+    } else {
+        v = reg_read(s, SP_SMC, a);
+    }
+    if (store_get(s, SP_MMIO, P_SMC_ACCESS_CNTL) & (1u << n)) {
+        s->smc_idx[n] += 4;
+    }
+    return v;
+}
+
 /* Lettura e scrittura di un registro (diretto, indiretto o SMN) con le regole speciali. */
 static uint32_t reg_read(HmlAmd *s, int sp, uint64_t off)
 {
@@ -347,6 +617,35 @@ static uint32_t reg_read(HmlAmd *s, int sp, uint64_t off)
     }
     if (sp == SP_MMIO && (off == PCIE_DATA2 || off == PCIE_DATA)) {
         return reg_read(s, SP_SMN, off == PCIE_DATA ? s->smn_index1 : s->smn_index);
+    }
+    if (s->polaris) {
+        bool data;
+        int n = sp == SP_MMIO ? p_smc_pair(off, &data) : -1;
+        if (n >= 0 && data) {
+            return smc_rw(s, n, false, 0);
+        }
+        if (sp == SP_SMC && off == SMC_ROM_DATA) {     /* ROM letta attraverso la SMC (vi_read_bios_from_rom) */
+            v = rom_word(s, s->rom_index);
+            s->rom_index += 4;
+            note(s, sp, 'R', off, v);
+            return v;
+        }
+        if (!reg_fixed(s, sp, off, &v)) {
+            v = store_get(s, sp, off);
+            if (sp == SP_MMIO && n >= 0) {
+                v = s->smc_idx[n];
+            } else if (sp == SP_MMIO && off == P_VM_INV_RESPONSE) {
+                v = store_get(s, SP_MMIO, P_VM_INV_REQUEST) & 0xFFFF;   /* invalidazione subito finita */
+            } else if (sp == SP_MMIO && off == P_MC_SEQ_MISC0) {
+                v = (v & 0x0FFFFF7F) | 0x50000080;      /* GDDR5 (MT = 5), addestramento finito (bit 7) */
+            } else if (sp == SP_MMIO && off == P_MC_SEQ_SUP_CNTL) {
+                v |= 1;                                 /* RUN: il firmware del controller di memoria gira */
+            } else if (sp == SP_MMIO && off == P_MC_SEQ_TRAIN_WAKE) {
+                v |= 0xC0000000;                        /* TRAIN_DONE_D0 e TRAIN_DONE_D1 */
+            }
+        }
+        note(s, sp, 'R', off, v);
+        return v;
     }
     if (sp == SP_MMIO && off == ROM_DATA) {
         v = rom_word(s, s->rom_index);
@@ -381,6 +680,46 @@ static void reg_write(HmlAmd *s, int sp, uint64_t off, uint32_t v)
         reg_write(s, SP_SMN, off == PCIE_DATA ? s->smn_index1 : s->smn_index, v);
         return;
     }
+    if (s->polaris) {
+        bool data;
+        int n = sp == SP_MMIO ? p_smc_pair(off, &data) : -1;
+        if (n >= 0 && data) {
+            smc_rw(s, n, true, v);
+            return;
+        }
+        note(s, sp, 'W', off, v);
+        if (sp == SP_SMC && off == SMC_ROM_INDEX) {
+            s->rom_index = v;
+        }
+        if (sp == SP_SMC && s->smc_logged < 300 && (off >= 0x80000000 || off == SMC_UCODE_STATUS)) {
+            s->smc_logged++;
+            SAY("SMC scrittura %s %#" PRIx64 " <- %#x", p_reg_name(sp, off), off, v);
+        }
+        if (sp == SP_MMIO) {
+            switch (off) {
+            case MM_INDEX:
+                s->mm_index = (s->mm_index & ~0xFFFFFFFFull) | v;
+                break;
+            case MM_INDEX_HI:
+                s->mm_index = (s->mm_index & 0xFFFFFFFFull) | ((uint64_t)v << 32);
+                break;
+            case PCIE_INDEX2:
+                s->smn_index = v;
+                break;
+            case PCIE_INDEX:
+                s->smn_index1 = v;
+                break;
+            }
+            if (n >= 0) {
+                s->smc_idx[n] = v;
+            }
+        }
+        store_set(s, sp, off, v);
+        if (sp == SP_MMIO && off == P_SMC_MESSAGE_0) {
+            smc_message(s, v);
+        }
+        return;
+    }
     note(s, sp, 'W', off, v);
     if (sp != SP_MMIO) {
         store_set(s, sp, off, v);
@@ -410,7 +749,7 @@ static void reg_write(HmlAmd *s, int sp, uint64_t off, uint32_t v)
     if (off == MP0_C2PMSG_64 || off == MP0_C2PMSG_35 || off == MP0_C2PMSG_67) {
         /* PSP: comandi del bootloader e dell'anello e puntatore di scrittura; la risposta (bit 31, stato 0) è fissa in
          * reg_fixed. Niente esecuzione dei comandi dell'anello: si scrive solo cosa chiede il driver */
-        SAY("PSP %s <- %#x (anello %#x:%08x, grandezza %#x)", reg_name(sp, off), v,
+        SAY("PSP %s <- %#x (anello %#x:%08x, grandezza %#x)", reg_name(s, sp, off), v,
             store_get(s, SP_MMIO, MP0_C2PMSG_70), store_get(s, SP_MMIO, MP0_C2PMSG_69), store_get(s, SP_MMIO, MP0_C2PMSG_71));
     }
 }
@@ -553,16 +892,16 @@ static void summary(HmlAmd *s, bool all, const char *when)
     for (int i = 0; i < NR && tr[i].n; i++) {
         int sp = tr[i].k >> 48;
         uint64_t off = tr[i].k & 0xFFFFFFFFFFFFull;
-        g_string_append_printf(g, " %c%" PRIx64 "%s%s=%u(%08x)", sp_name[sp], off, *reg_name(sp, off) ? ":" : "",
-                               reg_name(sp, off), tr[i].n, tr[i].last);
+        g_string_append_printf(g, " %c%" PRIx64 "%s%s=%u(%08x)", sp_name[sp], off, *reg_name(s, sp, off) ? ":" : "",
+                               reg_name(s, sp, off), tr[i].n, tr[i].last);
     }
     SAY("  più letti:%s", g->len ? g->str : " nessuno");
     g_string_truncate(g, 0);
     for (int i = 0; i < NW && tw[i].n; i++) {
         int sp = tw[i].k >> 48;
         uint64_t off = tw[i].k & 0xFFFFFFFFFFFFull;
-        g_string_append_printf(g, " %c%" PRIx64 "%s%s=%u(%08x)", sp_name[sp], off, *reg_name(sp, off) ? ":" : "",
-                               reg_name(sp, off), tw[i].n, tw[i].last);
+        g_string_append_printf(g, " %c%" PRIx64 "%s%s=%u(%08x)", sp_name[sp], off, *reg_name(s, sp, off) ? ":" : "",
+                               reg_name(s, sp, off), tw[i].n, tw[i].last);
     }
     SAY("  più scritti:%s", g->len ? g->str : " nessuno");
     g_string_truncate(g, 0);
@@ -626,12 +965,35 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
     HmlAmd *s = HML_AMD(dev);
     Object *obj = OBJECT(dev);
 
-    if (s->mmio_kb < 512 || (s->mmio_kb & (s->mmio_kb - 1))) {
-        error_setg(errp, "hml-amd: mmio-kb deve essere una potenza di 2 da 512 in su");
+    /* modello: i valori lasciati a 0 nelle proprietà prendono quelli del modello */
+    const char *m = s->modello && *s->modello ? s->modello : "navi21";
+    bool rx570 = !strcmp(m, "rx570");
+    if (!strcmp(m, "navi21") || !strcmp(m, "navi")) {
+        s->polaris = false;
+        s->device_id = 0x73BF;
+        s->revision = s->revision ? s->revision : 0xC1;          /* RX 6800 XT (la 6900 XT è C0, la 6800 C3) */
+        s->subsys_vendor = s->subsys_vendor ? s->subsys_vendor : 0x1DA2;    /* Sapphire */
+        s->subsys_id = s->subsys_id ? s->subsys_id : 0xE438;    /* Nitro+ RX 6800 XT */
+        s->memsize_mb = s->memsize_mb ? s->memsize_mb : 16384;  /* 16 GB */
+        s->mmio_kb = s->mmio_kb ? s->mmio_kb : 1024;
+    } else if (!strcmp(m, "polaris") || !strcmp(m, "rx580") || rx570) {
+        s->polaris = true;
+        s->device_id = 0x67DF;
+        s->revision = s->revision ? s->revision : rx570 ? 0xEF : 0xE7;
+        s->subsys_vendor = s->subsys_vendor ? s->subsys_vendor : 0x1DA2;
+        s->subsys_id = s->subsys_id ? s->subsys_id : rx570 ? 0xE343 : 0xE366;
+        s->memsize_mb = s->memsize_mb ? s->memsize_mb : rx570 ? 4096 : 8192;
+        s->mmio_kb = s->mmio_kb ? s->mmio_kb : 256;             /* BAR5 di Polaris: 256 KB */
+    } else {
+        error_setg(errp, "hml-amd: modello %s sconosciuto (navi21, polaris, rx580, rx570)", m);
+        return;
+    }
+    if (s->mmio_kb < (s->polaris ? 256 : 512) || (s->mmio_kb & (s->mmio_kb - 1))) {
+        error_setg(errp, "hml-amd: mmio-kb deve essere una potenza di 2 da %u in su", s->polaris ? 256 : 512);
         return;
     }
     pci_config_set_vendor_id(dev->config, 0x1002);
-    pci_config_set_device_id(dev->config, 0x73BF);
+    pci_config_set_device_id(dev->config, s->device_id);
     pci_config_set_class(dev->config, PCI_CLASS_DISPLAY_VGA);
     pci_set_byte(dev->config + PCI_REVISION_ID, s->revision);
     pci_set_word(dev->config + PCI_SUBSYSTEM_VENDOR_ID, s->subsys_vendor);
@@ -641,7 +1003,38 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
     s->regs = g_new0(uint32_t, s->mmio_kb * KiB / 4);
     s->ind = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
     s->cnt = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, g_free);
-    s->regs[MP1_C2PMSG_90 / 4] = 1;     /* la SMU ha risposto «OK» all'ultimo messaggio (stato dopo il VBIOS) */
+    if (!s->polaris) {
+        s->regs[MP1_C2PMSG_90 / 4] = 1; /* la SMU ha risposto «OK» all'ultimo messaggio (stato dopo il VBIOS) */
+    } else {
+        /* Polaris: stato «dopo il VBIOS» (valori iniziali, il driver li può riscrivere) */
+        s->regs[P_SMC_RESP_0 / 4] = 1;                  /* la SMC ha risposto «OK» all'ultimo messaggio */
+        s->regs[P_BIOS_SCRATCH_7 / 4] = 0x200;          /* ATOM_S7_ASIC_INIT_COMPLETE */
+        s->regs[P_MC_SEQ_MISC0 / 4] = 0x50000080;       /* GDDR5, addestramento finito */
+        s->regs[P_MC_SEQ_SUP_CNTL / 4] = 1;             /* firmware del controller di memoria in funzione */
+        s->regs[P_MC_ARB_RAMCFG / 4] = 0x100;           /* CHANSIZE: canali da 64 bit */
+        s->regs[P_MC_SHARED_CHMAP / 4] = 2 << 12;       /* NOOFCHAN 2 = 4 canali: 256 bit */
+        /* VRAM a 0xF400000000 come la mette il VBIOS (amdgpu: FB_BASE e FB_TOP in unità di 16 MB) */
+        s->regs[P_MC_VM_FB_LOCATION / 4] = ((0xF400 + s->memsize_mb / 16 - 1) << 16) | 0xF400;
+        s->regs[P_GB_ADDR_CONFIG / 4] = 0x22011003;     /* valore «golden» di Polaris 10 in gfx_v8_0.c */
+        /* SMC: intestazione finta del firmware a 0x20000 (SMU74_Firmware_Header), solo versione e indirizzi */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x14, 0x00182600);         /* Version */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x18, 0x100);              /* HeaderSize */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x2C, SMC_FW_HEADER + 0x400);  /* Rtos */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x30, SMC_SOFT_REGS);      /* SoftRegisters */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x34, 0x30000);            /* DpmTable */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x38, 0x33000);            /* FanTable */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x3C, 0x33400);            /* CacConfigTable */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x40, 0x33800);            /* CacStatusTable */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x44, 0x34000);            /* mcRegisterTable */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x48, 0x36000);            /* mcArbDramTimingTable */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x4C, 0x36800);            /* PmFuseTable */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x50, 0x37000);            /* Globals */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x54, 0x37800);            /* ClockStretcherTable */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x58, 0x37C00);            /* VftTable */
+        store_set(s, SP_SMC, SMC_FW_HEADER + 0x60, 0x38000);            /* AvfsTable */
+        store_set(s, SP_SMC, SMC_SOFT_REGS, 2700);                      /* RefClockFrequency: 27 MHz (10 kHz) */
+        store_set(s, SP_SMC, SMC_CG_MULT_THERMAL, 45 << 9);             /* 45 gradi */
+    }
 
     memory_region_init_ram(&s->vram, obj, "hml-amd-vram", (uint64_t)s->vram_mb * MiB, &error_fatal);
     memory_region_init_io(&s->doorbell, obj, &db_ops, s, "hml-amd-doorbell", DOORBELL_SIZE);
@@ -676,7 +1069,7 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
         return;
     }
     if (pci_bus_is_express(pci_get_bus(dev))) {
-        if (pcie_endpoint_cap_init(dev, 0x64) < 0) {
+        if (pcie_endpoint_cap_init(dev, s->polaris ? 0x58 : 0x64) < 0) {
             error_setg(errp, "hml-amd: capacità PCI Express non creata");
             return;
         }
@@ -690,8 +1083,10 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
     timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 30000);
     s->exit_notifier.notify = at_exit;
     qemu_add_exit_notifier(&s->exit_notifier);
-    SAY("1002:73BF pronta (Navi 21, RX 6800 XT; sottosistema %04X:%04X, revisione %02X): VRAM %u MB nel BAR0 (%u MB "
-        "dichiarati), registri %u KB nel BAR5, PCI Express %s, ROM %s", s->subsys_vendor, s->subsys_id, s->revision,
+    SAY("1002:%04X pronta (%s; sottosistema %04X:%04X, revisione %02X): VRAM %u MB nel BAR0 (%u MB "
+        "dichiarati), registri %u KB nel BAR5, PCI Express %s, ROM %s", s->device_id,
+        !s->polaris ? "Navi 21, RX 6800 XT" : rx570 ? "Polaris 20, RX 570" : "Polaris 20, RX 580",
+        s->subsys_vendor, s->subsys_id, s->revision,
         s->vram_mb, s->memsize_mb, s->mmio_kb, pci_bus_is_express(pci_get_bus(dev)) ? "sì" : "no",
         s->rom ? s->vbios_file : dev->romfile && *dev->romfile ? dev->romfile : "nessuna");
 }
@@ -710,12 +1105,17 @@ static void hml_amd_exit(PCIDevice *dev)
 
 static const Property hml_amd_properties[] = {
     DEFINE_PROP_UINT32("vram-mb", HmlAmd, vram_mb, 256),        /* grandezza del BAR0 */
-    DEFINE_PROP_UINT32("memsize-mb", HmlAmd, memsize_mb, 16384), /* VRAM dichiarata in RCC_CONFIG_MEMSIZE (16 GB) */
-    DEFINE_PROP_UINT32("mmio-kb", HmlAmd, mmio_kb, 1024),
+    /* le proprietà a 0 prendono il valore del modello (realize): Navi 21 16 GB, 1 MB di registri, Sapphire 1DA2:E438,
+     * revisione C1; Polaris 8 GB (RX 570: 4 GB), 256 KB di registri, 1DA2:E366 (RX 570: 1DA2:E343), revisione E7 (EF) */
+    DEFINE_PROP_UINT32("memsize-mb", HmlAmd, memsize_mb, 0),   /* VRAM dichiarata (RCC_CONFIG_MEMSIZE o CONFIG_MEMSIZE) */
+    DEFINE_PROP_UINT32("mmio-kb", HmlAmd, mmio_kb, 0),
     DEFINE_PROP_UINT32("righe", HmlAmd, log_max, 3000),
-    DEFINE_PROP_UINT32("sub-vendor", HmlAmd, subsys_vendor, 0x1DA2), /* Sapphire */
-    DEFINE_PROP_UINT32("sub-id", HmlAmd, subsys_id, 0xE438),         /* Nitro+ RX 6800 XT */
-    DEFINE_PROP_UINT32("revisione", HmlAmd, revision, 0xC1),         /* RX 6800 XT (la 6900 XT è C0, la 6800 C3) */
+    DEFINE_PROP_UINT32("sub-vendor", HmlAmd, subsys_vendor, 0),
+    DEFINE_PROP_UINT32("sub-id", HmlAmd, subsys_id, 0),
+    DEFINE_PROP_UINT32("revisione", HmlAmd, revision, 0),
+    DEFINE_PROP_STRING("modello", HmlAmd, modello),                  /* navi21 (predefinito), polaris = rx580, rx570 */
+    DEFINE_PROP_UINT32("monitor", HmlAmd, hpd_mask, 0),              /* Polaris: connettori con HPD acceso (bit n) */
+    DEFINE_PROP_UINT32("rev-interna", HmlAmd, strap_rev, 1),         /* Polaris: PCIE_EFUSE4 (rev_id di amdgpu) */
     DEFINE_PROP_BOOL("bar64", HmlAmd, bar64, true),
     DEFINE_PROP_STRING("vbios", HmlAmd, vbios_file),
     DEFINE_PROP_UINT32("rom-kb", HmlAmd, rom_kb, 256),                /* grandezza minima del BAR della ROM */                 /* ROM d'espansione con le letture registrate */
@@ -739,7 +1139,7 @@ static void hml_amd_class_init(ObjectClass *klass, const void *data)
     k->config_write = cfg_write;
     k->config_read = cfg_read;
     dc->vmsd = &vmstate_hml_amd;
-    dc->desc = "finta AMD Navi 21 (1002:73BF), solo identità e registri, per HackMate-Live";
+    dc->desc = "finta AMD Navi 21 (1002:73BF) o Polaris (1002:67DF, modello=polaris), solo identità e registri, per HackMate-Live";
     device_class_set_props(dc, hml_amd_properties);
     set_bit(DEVICE_CATEGORY_DISPLAY, dc->categories);
 }

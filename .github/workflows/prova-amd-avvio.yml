@@ -20,9 +20,9 @@ on:
         type: string
         default: "50842167900"
       gruppo:
-        description: "Kext AMD nella collezione: nessuno = controllo; navi21 (RX 6800/6900), navi10, polaris10, vega10 = con la sola HWLibs scelta per le schede da PC (X6000/X4000/X5000); navi-tutte = famiglia Navi con tutte le HWLibs (142 MB, oltre l'area dei registri)"
+        description: "Kext AMD nella collezione: nessuno = controllo; navi21 (RX 6800/6900), navi10, polaris10, vega10 = con la sola HWLibs (polaris10-fb = polaris10 più AMDFramebuffer, che prende gli AtiFbStub del controller) scelta per le schede da PC (X6000/X4000/X5000); navi-tutte = famiglia Navi con tutte le HWLibs (142 MB, oltre l'area dei registri)"
         type: choice
-        options: [nessuno, navi21, navi10, polaris10, vega10, navi-tutte, polaris-tutte]
+        options: [nessuno, navi21, navi10, polaris10, polaris10-fb, vega10, navi-tutte, polaris-tutte]
         default: navi21
       hwlibs:
         description: "HWLibs da usare al posto di quella del gruppo (nome, per esempio AMDRadeonX6810HWLibs); vuoto = quella del gruppo"
@@ -37,12 +37,16 @@ on:
         type: string
         default: "20"
       scheda:
-        description: "Scheda AMD finta in QEMU: nessuna (come prima), 73bf (Navi 21, RX 6800 XT, tools/simulatore-amd, senza ROM) o 73bf-rom (con una ROM minima scritta da noi: intestazioni ATOM e tabelle inventate firmwareinfo, umc_info, vram_info GDDR6; crea-rom.py)"
+        description: "Scheda AMD finta in QEMU: nessuna (come prima), 73bf (Navi 21, RX 6800 XT, tools/simulatore-amd, senza ROM) o 73bf-rom (con una ROM minima scritta da noi: intestazioni ATOM e tabelle inventate firmwareinfo, umc_info, vram_info GDDR6; crea-rom.py); 67df / 67df-rom = Polaris RX 580 (hml-amd modello=rx580; ROM ATOM v1.1 di crea-rom.py --polaris), 570-rom = RX 570"
         type: choice
-        options: [nessuna, 73bf, 73bf-rom]
+        options: [nessuna, 73bf, 73bf-rom, 67df, 67df-rom, 570-rom]
         default: nessuna
       argomenti:
         description: "Argomenti di avvio di macOS in più"
+        type: string
+        default: ""
+      opzioni_scheda:
+        description: "Proprietà in più per -device hml-amd (per esempio monitor=1,righe=6000); vuoto = nessuna"
         type: string
         default: ""
       ponti:
@@ -67,6 +71,7 @@ jobs:
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
       SCHEDA: ${{ github.event.inputs.scheda || 'nessuna' }}
       PONTI: ${{ github.event.inputs.ponti || 'no' }}
+      OPZIONI_SCHEDA: ${{ github.event.inputs.opzioni_scheda }}
       HML_AMD_ENTITLEMENT: ${{ github.event.inputs.entitlement == 'false' && '0' || '1' }}
     steps:
       - name: Licenza Apple e processore
@@ -96,6 +101,7 @@ jobs:
             navi21) R=$NAVI; H=AMDRadeonX6000HWLibs ;;
             navi10) R=$NAVI; H=AMDRadeonX6000HWLibs ;;
             polaris10) R=$POLARIS; H=AMDRadeonX4000HWLibs ;;
+            polaris10-fb) R="$POLARIS $K.AMDFramebuffer"; H=AMDRadeonX4000HWLibs ;;
             vega10) R=$VEGA; H=AMDRadeonX5000HWLibs ;;
             navi-tutte) R=$NAVI; H="AMDRadeonX6000HWLibs AMDRadeonX6100HWLibs AMDRadeonX6200HWLibs AMDRadeonX6300HWLibs AMDRadeonX6700HWLibs AMDRadeonX6800HWLibs AMDRadeonX6810HWLibs" ;;
             polaris-tutte) R=$POLARIS; H="AMDRadeonX4000HWLibs AMDRadeonX4100HWLibs AMDRadeonX4400HWLibs AMDRadeonX4700HWLibs" ;;
@@ -133,6 +139,7 @@ jobs:
         if: env.SCHEDA != 'nessuna'
         run: |
           [ "$SCHEDA" != 73bf-rom ] || python3 -I tools/simulatore-amd/crea-rom.py /work/hml-amd.rom 73BF
+          case $SCHEDA in 67df-rom|570-rom) python3 -I tools/simulatore-amd/crea-rom.py /work/hml-amd.rom 67DF --polaris ;; esac
           sudo docker build -q -t hml-qemu-amd tools/simulatore-amd
           sudo docker run --rm hml-qemu-amd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep hml-amd'
 
@@ -217,7 +224,9 @@ jobs:
           IMG=alpine:3.25; AMD=
           if [ "$SCHEDA" != nessuna ]; then
             IMG=hml-qemu-amd; AMD="-device hml-amd,id=amd,addr=05.0,bar64=off"
-            [ "$SCHEDA" != 73bf-rom ] || AMD="$AMD,vbios=/work/hml-amd.rom"
+            case $SCHEDA in 67df*) AMD="$AMD,modello=rx580" ;; 570*) AMD="$AMD,modello=rx570" ;; esac
+            case $SCHEDA in *-rom) AMD="$AMD,vbios=/work/hml-amd.rom" ;; esac
+            [ -z "$OPZIONI_SCHEDA" ] || AMD="$AMD,$OPZIONI_SCHEDA"
           fi
           # ponti=si: dispositivi noti dietro porte PCIe (pcie-root-port) come sui PC veri. rp1 con l'hotplug nativo
           # (come A8), rp2-rp4 senza; dietro rp4 uno switch (x3130 a monte, xio3130 a valle) come quello dentro le
@@ -276,14 +285,14 @@ jobs:
           grep -aiE "kext collection|LOG AREA|log area|kernel log moved|kprintf (copied|hook)|xmark|load area|overlaps|boot data:|jumping|exiting boot services|fail" serial.log | awk '!s[$0]++' | cut -c1-220 | head -40
           echo "== andamento (righe della seriale e schermo, ogni minuto)"; cat andamento.txt 2>/dev/null
           echo "== kernel: kext AMD (avvio, matching, errori)"
-          grep -aiE "AMD[0-9A-Za-z]*(Controller|Radeon|Support|Framebuffer|HWServices|HWLibs)|ATIRadeon|com\.apple\.kext\.AMD|Radeon|X6000|HWServices|HWLibs|LoadPlugIn|Navi|ATY,|\[AMD|AMD[ :]|1002|73bf|VBIOS|atom" serial.log | grep -v "amd_vanilla" | awk '!s[$0]++' | cut -c1-240 | head -150
+          grep -aiE "AMD[0-9A-Za-z]*(Controller|Radeon|Support|Framebuffer|HWServices|HWLibs)|ATIRadeon|com\.apple\.kext\.AMD|Radeon|X6000|X4000|HWServices|HWLibs|LoadPlugIn|Navi|Polaris|Ellesmere|Baffin|ATY,|Ati[A-Z]|ATI[A-Z ]|AtiFbStub|\[AMD|AMD[ :]|1002|73bf|67df|VBIOS|atom|CAIL|SMU|SMC|PowerPlay" serial.log | grep -v "amd_vanilla" | awk '!s[$0]++' | cut -c1-240 | head -300
           if [ "$SCHEDA" != nessuna ]; then
             echo "== kernel: la scheda nel registro di IOKit (display, pci1002; con argomenti io=... anche attach/probe/start)"
-            grep -aiE "display|pci1002|73bf|::probe\(|::start\(" serial.log | grep -aiE "display|pci1002|73bf|AMD|ATI|Radeon" | awk '!s[$0]++' | cut -c1-240 | head -80
+            grep -aiE "display|pci1002|73bf|67df|::probe\(|::start\(" serial.log | grep -aiE "display|pci1002|73bf|67df|AMD|ATI|Radeon" | awk '!s[$0]++' | cut -c1-240 | head -80
             echo "== kernel: radice PCI di Anathema e ponti"
             grep -aiE "AnathemaPCIRoot|pci-bridge|IOPCI2PCIBridge|00:05\.0" serial.log | awk '!s[$0]++' | cut -c1-240 | head -40
             echo "== finta Navi 21: dispositivo, spazio PCI, SMU, doorbell"
-            grep -a "hml-amd: \(1002\|pci\|SMU\|doorbell\)" qemu.log | head -200
+            grep -a "hml-amd: \(1002\|pci\|SMU\|SMC\|doorbell\)" qemu.log | head -300
             echo "== finta Navi 21: ROM d'espansione (conteggi; letture una per una solo dopo quelle del firmware)"
             grep -a "hml-amd: rom" qemu.log | awk '/nuova serie/{f=1} f || /rom: [0-9]/' | head -700
             echo "== finta Navi 21: riepiloghi ogni 30 s (registri più letti e scritti, ultimi accessi)"
