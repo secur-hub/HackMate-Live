@@ -515,6 +515,10 @@ jobs:
             echo "== client dello schermo (IOAccelDisplayPipe, tipo 4): selettori usati"; grep -a "traccia IOKit IntelAccelerator tipo 4" serial.log | cut -c1-460 | tail -6 || true
           fi
           echo "== motore 3D: lavoro fatto e messaggi"; grep -a "hml-igd: gt: \|hml-igd: gt lavori" igd.log | awk '!s[$0]++' | head -60 || true
+          if grep -aq "hml-igd: inv " igd.log; then
+            echo "== blitter e inventario (F9): riepiloghi, ultimi"; grep -a "hml-igd: inv \(comandi\|riepilogo\|superfici\)" igd.log | tail -8 | cut -c1-1500 || true
+            echo "== blitter (F9): primi"; grep -a "hml-igd: inv blit" igd.log | head -20 | cut -c1-500 || true
+          fi
           if grep -aq "hml-igd: d3d" igd.log; then
             echo "== disegno 3D di prova (hml-igd-3d.h): kernel, primi disegni, riepiloghi"; grep -a "hml-igd: d3d" igd.log | cut -c1-900 | head -400 || true
             echo "== disegno 3D di prova: ultime righe"; grep -a "hml-igd: d3d" igd.log | cut -c1-900 | tail -60 || true

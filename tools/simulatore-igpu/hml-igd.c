@@ -256,6 +256,17 @@ struct HmlIgd {
     /* disegno 3D di prova (hml-igd-3d.h), spento di base */
     bool d3d;
     struct D3 *d3;
+    /* inventario=on e blitter=on (F9, prova/f9 ba112e0, spenti di base): vedi hml-igd-inv.h */
+    bool inv, blit;
+    GHashTable *inv_cmds[NENGINES], *inv_seen, *inv_kernels, *inv_rt;
+    uint32_t inv_lines, inv_sba_lines, inv_draw_lines, inv_walker_lines, blt_lines;
+    struct InvState *inv_st;
+    struct InvPlane *inv_planes;
+    int inv_nplanes;
+    uint32_t inv_plane_next;
+    uint32_t bcs_swctrl;           /* BCS_SWCTRL 0x22200: tiling Y per XY_SRC_COPY_BLT e XY_COLOR_BLT */
+    uint64_t blt_done, blt_skipped, blt_other, blt_px, blt_screen;
+    uint64_t inv_draws, inv_draws_screen, inv_walkers, inv_last_screen_draw;
 };
 
 #define LOG(s, ...) do { if ((s)->debug) { fprintf(stderr, "hml-igd: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
@@ -969,11 +980,15 @@ static void flip_finish(HmlIgd *s, int p, int n)
 }
 
 static void d3_note_scanout(HmlIgd *s, uint32_t surf);    /* hml-igd-3d.h */
+static void inv_plane_add(HmlIgd *s, int p, uint32_t gaddr);  /* hml-igd-inv.h */
 
 static void plane_flip(HmlIgd *s, int p, int n, uint32_t surf, bool async, int from)
 {
     if (p == 0 && n == 0) {
         d3_note_scanout(s, surf);
+    }
+    if (s->inv && n == 0) {
+        inv_plane_add(s, p, surf);
     }
     static const char *const how[] = { "PLANE_SURF", "MI_DISPLAY_FLIP", "0x50080" };
     uint32_t live = R(s, PLANE_SURFLIVE(p) + PLANE(n)), ctl = R(s, PLANE_CTL(p) + PLANE(n));
@@ -1600,18 +1615,19 @@ static uint32_t gt_ring_head(const GtCtx *c, uint32_t n)
 }
 
 #include "hml-igd-3d.h"
+#include "hml-igd-inv.h"
 
 /* Esegue una sequenza di comandi; buf = i comandi già letti (anello) oppure NULL e si legge dalla memoria (batch). */
 static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool ggtt, uint64_t va, int depth)
 {
     uint32_t i = 0;
     while (!c->bad) {
-        uint32_t d[8] = { 0 };
+        uint32_t d[16] = { 0 };          /* 16: i blit hanno 10 parole (F9) */
         if (buf) {
             if (i >= nbuf) {
                 return;
             }
-            for (int k = 0; k < 8 && i + k < nbuf; k++) {
+            for (int k = 0; k < 16 && i + k < nbuf; k++) {
                 d[k] = buf[i + k];
             }
         } else {
@@ -1624,7 +1640,7 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 return;
             }
             gt_mem(s, c, ggtt, va + 4ull * i, d, sizeof(d), false);
-            for (int k = 0; k < 8; k++) {
+            for (int k = 0; k < 16; k++) {
                 d[k] = le32_to_cpu(d[k]);
             }
         }
@@ -1640,6 +1656,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
         c->dwords++;
         c->total += !buf;
         c->noops += h == 0;
+        if (s->inv) {
+            inv_count(s, c->e, h);
+        }
         if (s->gt_debug && c->dwords < 400) {
             SAY("gt:   %s[%u] %08x %08x %08x %08x %08x %08x", depth ? "batch" : "anello", i, d[0], d[1], d[2], d[3],
                 d[4], d[5]);
@@ -1697,6 +1716,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                         v = le32_to_cpu(p[1]);
                     }
                     r &= 0x7FFFFC;
+                    if (r == 0x22200) {                            /* BCS_SWCTRL, con maschera nei bit alti */
+                        s->bcs_swctrl = (s->bcs_swctrl & ~(v >> 16)) | (v & (v >> 16) & 0xFFFF);
+                    }
                     if (display_reg(r)) {
                         reg_write(s, r, v);                        /* per esempio un cambio di immagine */
                     }
@@ -1787,6 +1809,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
             if (s->d3d) {                                         /* disegno-3d=on: stato 3D e 3DPRIMITIVE */
                 d3_cmd(s, c, buf ? buf + i : NULL, buf ? nbuf - i : 0, len, ggtt, va + 4ull * i);
             }
+            if (s->inv) {
+                inv_3d(s, c, buf ? !c->pdp[0] : ggtt, d, len);
+            }
             if ((h & 0xFFFF0000) == 0x7A000000) {                 /* PIPE_CONTROL */
                 uint32_t f = d[1], op2 = (f >> 14) & 3;
                 bool idx = f & (1u << 21), g = idx || (f & (1u << 24));
@@ -1806,6 +1831,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
             len = (h & 0xFF) + 2;
             if (s->d3d) {
                 d3_get(s)->op2[(h >> 22) & 0x7F]++;
+            }
+            if (s->inv || s->blit) {
+                gt_blt(s, c, buf ? !c->pdp[0] : ggtt, d, len);
             }
         } else {
             gt_unknown(s, "comando", h);
@@ -2176,6 +2204,9 @@ static void vblank_tick(void *opaque)
     }
     if (s->d3d && (s->ticks + 1) % (60 * 60) == 0) {
         d3_report(s, (s->ticks + 1) / 60);
+    }
+    if (s->inv && (s->ticks + 1) % (60 * 60) == 0) {
+        inv_summary(s, (s->ticks + 1) / 60);
     }
     /* ogni 30 s: i registri GT letti più spesso (un driver che aspetta il motore 3D li interroga in giro) */
     if (++s->ticks % (60 * 30) == 0 && s->trace_gt) {
@@ -2602,6 +2633,11 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     build_edid(s);
     s->regs = g_new0(uint32_t, REGS_SIZE / 4);
     s->seen = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
+    if (s->inv || s->blit) {
+        s->inv_st = g_new0(InvState, NENGINES);
+        s->inv_planes = g_new0(InvPlane, INV_MAX_PLANES);
+        inv_init(s);
+    }
     s->gtt = g_new0(uint64_t, GTT_ENTRIES);
 
     int port = monitor_index(s);
@@ -2710,7 +2746,9 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("trace-gt", HmlIgd, trace_gt, false),
     DEFINE_PROP_BOOL("gt", HmlIgd, gt, true),
     DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),             /* motore 3D vuoto (off = motori fermi, come prima) */
-    DEFINE_PROP_BOOL("disegno-3d", HmlIgd, d3d, false),                /* prova: disegna i 3DPRIMITIVE (hml-igd-3d.h) */
+    DEFINE_PROP_BOOL("disegno-3d", HmlIgd, d3d, false),
+    DEFINE_PROP_BOOL("inventario", HmlIgd, inv, false),               /* F9: che cosa arriva ai motori (righe «inv») */
+    DEFINE_PROP_BOOL("blitter", HmlIgd, blit, false),                  /* F9: XY_SRC_COPY/FAST_COPY/COLOR_BLT eseguiti */                /* prova: disegna i 3DPRIMITIVE (hml-igd-3d.h) */
 };
 
 static const VMStateDescription vmstate_hml_igd = {
