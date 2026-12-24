@@ -160,12 +160,51 @@ static void cvt_say(HmlHdaCvt *c, const char *what)
         (double)c->heard / bps, c->peak_heard, c->why);
 }
 
+/* Più convertitori sullo stesso flusso (IOAudioHDA ne mette uno per piedino) ricevono sul PC vero gli stessi campioni.
+ * In QEMU ogni lettura del flusso li consuma: li legge solo il primo convertitore acceso di quel flusso, e il suono va
+ * al monitor se uno qualsiasi di quei convertitori ci arriva. */
+static HmlHdaCvt *stream_leader(HmlHdaHdmi *s, uint32_t stream)
+{
+    for (int i = 0; i < NCVT; i++) {
+        if (s->cvt[i].running && s->cvt[i].stream == stream) {
+            return &s->cvt[i];
+        }
+    }
+    return NULL;
+}
+
+static bool stream_audible(HmlHdaHdmi *s, HmlHdaCvt *c, char *why, size_t n)
+{
+    bool first = true;
+    for (int i = 0; i < NCVT; i++) {
+        HmlHdaCvt *k = &s->cvt[i];
+        if (k != c && !(k->running && k->stream == c->stream)) {
+            continue;
+        }
+        char w[256];
+        if (cvt_audible(s, k, w, sizeof(w))) {
+            snprintf(why, n, "%s%s", w, k != c ? " (dal convertitore che segue lo stesso flusso)" : "");
+            return true;
+        }
+        if (first || k == c) {
+            pstrcpy(why, n, w);
+            first = false;
+        }
+    }
+    return false;
+}
+
 static void cvt_timer(void *opaque)
 {
     HmlHdaCvt *c = opaque;
     HmlHdaHdmi *s = c->s;
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     int64_t up = now - c->start;
+    if (stream_leader(s, c->stream) != c) {
+        up = 0;                                     /* legge il primo convertitore del flusso */
+        c->start = now;
+        c->wpos = c->rpos;
+    }
     if (up > 0) {
         int64_t want = muldiv64(up, bytes_per_second(c), NANOSECONDS_PER_SECOND) & -4;
         int64_t n = MIN(B_SIZE - (c->wpos - c->rpos), want - c->wpos);
@@ -175,7 +214,7 @@ static void cvt_timer(void *opaque)
                 break;
             }
             char why[256];
-            bool audible = cvt_audible(s, c, why, sizeof(why));
+            bool audible = stream_audible(s, c, why, sizeof(why));
             int16_t *v = (int16_t *)(c->buf + at);
             int peak = 0;
             for (uint32_t i = 0; i < chunk / 2; i++) {
@@ -256,13 +295,15 @@ static void cvt_set_running(HmlHdaCvt *c, bool running)
         c->start = now;
         c->got = c->heard = c->said_got = 0;
         c->peak = c->peak_heard = 0;
-        c->was_audible = cvt_audible(c->s, c, c->why, sizeof(c->why));
+        c->was_audible = stream_audible(c->s, c, c->why, sizeof(c->why));
         SAY("flusso %u avviato sul convertitore 0x%02x (formato 0x%04x: %u Hz, %u canali; canali del convertitore %u): %s",
             c->stream, NID_CVT + c->idx, c->format, c->as.freq, c->as.nchannels, c->chans + 1, c->why);
         timer_mod_anticipate_ns(c->timer, now + TICK);
     } else {
         timer_del(c->timer);
-        cvt_say(c, "fermato:");
+        if (c->got) {
+            cvt_say(c, "fermato:");
+        }
     }
     audio_be_set_active_out(c->s->audio_be, c->voice, running);
 }
