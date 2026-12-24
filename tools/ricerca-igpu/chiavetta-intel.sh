@@ -199,6 +199,35 @@ grep -q 'INTEL_EXT' "$P/70-stick-portable.sh" && grep -q 'AppleIntelKBLGraphics'
 # HML_RETE=1: la rete Ethernet di Anathema (M27_NET=1: IONetworkingFamily e AnathemaGbE, che guida le Intel I217,
 # I218, I219 e la 82574L), sperimentale e spenta in partenza
 [ "${HML_RETE:-0}" = 1 ] && { export M27_NET=1; log "rete Ethernet accesa (M27_NET=1)"; }
+# Anathema dal main d7a1104 in poi (084301ec, 6f737459, 9c4f920b): la collezione porta dentro AnathemaAMFI la lista dei
+# programmi di sistema (trust cache) del disco installato, e il caricatore nuovo non avvia una collezione con il posto
+# per la lista vuoto. Il passo 70 la prende da $WORK/trustcache.bin. Come `anathema-core collection --installed-xkc`,
+# la si prende dalla collezione della copia (stick.img); se lì non c'è, da /work/m27/trustcache.bin (passo 81 o 83).
+# Una copia fatta con una versione di prima non ha lista: allora M27_TRUST_CACHE=0 (anx_no_trust_list=1 in xargs.txt),
+# come per una costruzione senza lista voluta. Le versioni di prima non hanno stick_list_args e restano come prima.
+NUOVA=0; CON_LISTA=0; STESSA=0
+grep -q 'stick_list_args' "$P/70-stick-portable.sh" && NUOVA=1
+if [ $NUOVA = 1 ]; then
+	log "lista dei programmi di sistema (Anathema nuovo)"
+	ORIG=/work/m27/stick/stick.img
+	[ -f /work/m27/stick/stick.img.originale ] && ORIG=/work/m27/stick/stick.img.originale
+	mcopy -n -i "$ORIG" ::/anathema/xkc.bin "$W/installata.bin"
+	rm -f "$M/trustcache.bin"
+	rc=0; python3 -I "$RICERCA/collezione-anathema.py" lista "$W/installata.bin" "$M/trustcache.bin" || rc=$?
+	[ $rc = 0 ] && STESSA=1     # la collezione della copia è di questa generazione (ha la lista)
+	if [ $rc = 2 ] && [ -s /work/m27/trustcache.bin ]; then
+		cp /work/m27/trustcache.bin "$M/trustcache.bin"; rc=0
+		echo "lista presa da /work/m27/trustcache.bin"
+	fi
+	case $rc in
+		0) "$AM" trust-cache-info "$M/trustcache.bin" --uuid "$(head -n1 "$M/target_uuid" | tr -d '[:space:]')" \
+				|| { echo "la lista non è di questo disco (target_uuid): ci si ferma"; exit 6; }
+			CON_LISTA=1 ;;
+		2) echo "la copia è di una versione di prima, senza lista: chiavetta senza lista (M27_TRUST_CACHE=0)"
+			export M27_TRUST_CACHE=0 ;;
+		*) echo "la lista della copia è vuota o rovinata: macOS si fermerebbe alla schermata di accesso, ci si ferma"; exit 6 ;;
+	esac
+fi
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sdk/MacOSX.sdk \
 	LOADER_EFI=$W/BOOTX64.EFI INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
 (cd "$P" && ./70-stick-portable.sh)
@@ -206,6 +235,23 @@ cp "$M/stick/kcbuild.log" /work/kcbuild-intel.log
 grep -c AppleIntel "$M/stick/xkc_raw.bin.map" | sed 's/^/driver Intel nella collezione: /'
 if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -q AppleIntel; then
 	echo "simboli non risolti nei driver Intel"; exit 5
+fi
+# Anathema nuovo: la regola di 61b2b397 (anathema-core collection rifiuta un insieme di driver a cui manca un kext che il
+# sistema installato usa; senza il kext della sandbox launchd riavvia il PC). Il passo 70 non la applica, la si controlla
+# qui: ogni kext della collezione della copia deve esserci anche nella nostra, quelli di Apple nella stessa versione.
+# Con una collezione della copia della stessa generazione (con la lista) è un errore; con una di prima solo un avviso.
+if [ $NUOVA = 1 ]; then
+	rc=0; python3 -I "$RICERCA/collezione-anathema.py" confronta "$W/installata.bin" "$M/stick/xkc.bin" || rc=$?
+	if [ $rc != 0 ]; then
+		[ $STESSA = 1 ] && { echo "alla collezione con i driver Intel mancano kext della copia: ci si ferma"; exit 7; }
+		echo "attenzione: la copia è di un'altra versione di Anathema, i kext che mancano sono attesi"
+	fi
+	if [ $CON_LISTA = 1 ]; then
+		python3 -I "$RICERCA/collezione-anathema.py" lista "$M/stick/xkc.bin" "$W/lista-nuova.bin" >/dev/null &&
+			cmp -s "$W/lista-nuova.bin" "$M/trustcache.bin" ||
+			{ echo "la lista dei programmi di sistema non è arrivata intera nella collezione nuova"; exit 7; }
+		echo "la lista dei programmi di sistema della copia è nella collezione nuova"
+	fi
 fi
 # argomenti di avvio in più per macOS (prove: per esempio io=0x7 per il registro dell'avvio dei driver)
 if [ -n "${HML_XARGS:-}" ]; then

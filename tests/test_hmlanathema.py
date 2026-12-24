@@ -709,7 +709,7 @@ class IntelScript(unittest.TestCase):
         self.assertIn('cp -R "$RICERCA/HMLGraficaIntel"', text)
         self.assertLess(text.index("stick/nuova.tmp"), text.index("mv /work/m27/stick/nuova.tmp"))
         phase3 = (repo / "scripts/03-configure-autostart.sh").read_text(encoding="utf-8")
-        for name in ("chiavetta-intel.sh", "HMLGraficaIntel", "HMLMetalAdattatore"):
+        for name in ("chiavetta-intel.sh", "collezione-anathema.py", "HMLGraficaIntel", "HMLMetalAdattatore"):
             self.assertTrue((repo / "tools/ricerca-igpu" / name).exists())
             self.assertIn(f"$SRC/tools/ricerca-igpu/{name}", phase3)
         for name in ("metal-pezzi.sh", "metal-installa.py", "metal-iop.py", "metal-plugin-generico.sh",
