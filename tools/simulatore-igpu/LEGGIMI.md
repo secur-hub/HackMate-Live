@@ -54,6 +54,12 @@ Il firmware accende sempre 1920x1080, con il CDCLK a 450 MHz (`cdclk-firmware=54
 (DisplayPort); vblank e `PIPEDSL` seguono il modo. Il monitor resta nero, con il motivo, se la frequenza dei punti supera
 il CDCLK, se il collegamento DisplayPort non basta, se l'HDMI diretta (skl) o l'LSPCON in LS passano i 300 MHz.
 
+Sempre con `monitor-4k=on` (A26), quando un driver cambia il CDCLK il simulatore lo racconta: «pcode: pronto al cambio
+del CDCLK», «CDCLK: da 450000 a 675000 kHz (...), il pcode era pronto», «pcode: CDCLK a 675000 kHz, livello di tensione 3».
+Avvisa con «ERRORE» se il cambio arriva senza la richiesta al pcode (`SKL_PCODE_CDCLK_CONTROL`, `PREPARE_FOR_CHANGE`) o se
+la tensione detta dopo è troppo bassa, e dice se una pipe era accesa (i915 le spegne prima). Il registro e il pcode si
+comportano come prima: è solo un racconto, per confrontare la sequenza di `HMLGraficaIntel` (`hml-cdclk=`) con quella di i915.
+
 Con Linux 7.3 (i915), 23/12: cfl accende 3840x2160 a 60 Hz via LSPCON (DisplayPort 5,4 Gbit/s x4, CDCLK 675 MHz), skl
 3840x2160 a 30 Hz in HDMI (i 60 Hz scartati, «CLOCK_HIGH»: 300 MHz al massimo), con e senza ROM.
 

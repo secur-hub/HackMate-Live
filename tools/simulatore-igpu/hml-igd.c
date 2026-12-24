@@ -232,6 +232,10 @@ struct HmlIgd {
     int64_t frame_ns;          /* durata di un fotogramma: 1/60 s, o quella del modo misurato con monitor-4k=on */
     uint32_t mode_vtotal;      /* righe del modo misurato (PIPEDSL), 0 = quelle del 1080p di sempre */
     char last_mode[200];
+    /* monitor-4k=on: cambio del CDCLK da parte di un driver (sequenza di i915 skl_set_cdclk, vedi cdclk_write) */
+    bool cdclk_prep;           /* il pcode ha detto «pronto» (SKL_PCODE_CDCLK_CONTROL, PREPARE_FOR_CHANGE) */
+    uint32_t cdclk_changes;    /* cambi di frequenza scritti */
+    uint32_t cdclk_from;       /* kHz prima del cambio, mentre CDCLK_CTL ha la frequenza a zero (passo intermedio) */
     /* proprietà */
     char *vbt_file, *edid_file, *lspcon_mode_prop, *monitor_port;
     uint32_t xres, yres;
@@ -1166,6 +1170,70 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
     return R(s, off);
 }
 
+/* --- monitor-4k=on: un driver che cambia il CDCLK -----------------------------------------------------------
+ * Sequenza di i915 (skl_set_cdclk, Skylake, Kaby Lake, Coffee Lake), che vale anche per HMLGraficaIntel hml-cdclk=:
+ *   1. pcode: comando SKL_PCODE_CDCLK_CONTROL (7) con PREPARE_FOR_CHANGE (3) finché risponde READY_FOR_CHANGE (bit 0);
+ *   2. CDCLK_CTL (0x46000) con DIVMUX_CD_OVERRIDE (bit 19), poi frequenza (bit 27:26) e decimale (bit 10:0) nuovi,
+ *      poi senza override; DPLL0 si spegne e si riaccende solo se cambia la VCO (8100 o 8640 MHz);
+ *   3. pcode: SKL_PCODE_CDCLK_CONTROL con il livello di tensione (0-3; 3 sopra 540 MHz, 2 sopra 450, 1 sopra 337,5).
+ * Qui il simulatore lo accetta come sempre (il registro si scrive, il pcode risponde subito «pronto») e in più lo
+ * racconta: una riga per ogni frequenza nuova, con l'avviso se manca la richiesta al pcode o se la tensione detta
+ * dopo non basta. Sul PC vero un cambio senza la richiesta può bloccare lo schermo. */
+static uint32_t cdclk_khz(uint32_t ctl)
+{
+    return (ctl & 0x7ff) * 500 + 1000;
+}
+
+static int cdclk_level(uint32_t khz)
+{
+    return khz > 540000 ? 3 : khz > 450000 ? 2 : khz > 337500 ? 1 : 0;
+}
+
+static void cdclk_write(HmlIgd *s, uint32_t val)
+{
+    uint32_t old = R(s, 0x46000), from;
+    int on = -1;
+    if (!(val & 0x7FF)) {                       /* passo intermedio di i915: frequenza a zero, divisore in override */
+        if (!s->cdclk_from) {
+            s->cdclk_from = cdclk_khz(old);
+        }
+        return;
+    }
+    from = s->cdclk_from ? s->cdclk_from : cdclk_khz(old);
+    s->cdclk_from = 0;
+    if (from == cdclk_khz(val)) {
+        return;                                 /* solo l'override del divisore */
+    }
+    for (int p = 0; p < 3 && on < 0; p++) {
+        on = (R(s, PIPECONF(p)) & (1u << 31)) ? p : -1;
+    }
+    s->cdclk_changes++;
+    SAY("CDCLK: da %u a %u kHz (CDCLK_CTL 0x%08x -> 0x%08x, VCO di DPLL0 %s)%s", from, cdclk_khz(val), old, val,
+        ((R(s, 0x6C058) >> 1) & 7) >= 3 ? "8640" : "8100",
+        s->cdclk_prep ? ", il pcode era pronto" : ", ERRORE: senza la richiesta al pcode (PREPARE_FOR_CHANGE)");
+    if (on >= 0) {
+        SAY("CDCLK: cambiato con la pipe %c accesa (i915 spegne prima tutte le pipe; qui l'immagine continua)", 'A' + on);
+    }
+    s->cdclk_prep = false;
+}
+
+static void cdclk_pcode(HmlIgd *s, uint32_t mbox)
+{
+    uint32_t data = R(s, PCODE_DATA), khz = cdclk_khz(R(s, 0x46000));
+    if ((mbox & 0xff) != 7) {
+        return;
+    }
+    if (data == 3) {
+        if (!s->cdclk_prep) {
+            SAY("pcode: pronto al cambio del CDCLK (adesso %u kHz)", khz);
+        }
+        s->cdclk_prep = true;
+    } else if (data <= 3) {
+        SAY("pcode: CDCLK a %u kHz, livello di tensione %u%s", khz, data,
+            (int)data < cdclk_level(khz) ? " ERRORE: troppo basso per questa frequenza" : "");
+    }
+}
+
 static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
 {
     trace_reg(s, 'W', off, val);
@@ -1184,6 +1252,9 @@ static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
     }
     case PCODE_MAILBOX:
         /* risposta immediata e senza errori (byte basso = 0); i dati dicono «pronto» (SKL_CDCLK_READY_FOR_CHANGE) */
+        if ((val & (1u << 31)) && s->mon4k) {
+            cdclk_pcode(s, val);
+        }
         if (val & (1u << 31)) {
             W(s, PCODE_DATA, 0x1);
             W(s, PCODE_DATA1, 0);
@@ -1211,6 +1282,12 @@ static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
         return;
     case GMBUS3:
         gmbus3_write(s, val);
+        return;
+    case 0x46000:                               /* CDCLK_CTL: con monitor-4k=on il cambio si racconta */
+        if (s->mon4k) {
+            cdclk_write(s, val);
+        }
+        W(s, off, val);
         return;
     }
     for (int p = 0; p < 3; p++) {

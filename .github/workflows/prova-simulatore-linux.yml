@@ -285,6 +285,8 @@ jobs:
             mon=$(grep -a "hml-igd: monitor: " "$d/igd.log" | grep -v contenuto | tail -1 | cut -d: -f3- | tr '|' '/')
             if grep -q "$atteso" <<< "$modo" && grep -q "IMMAGINE" <<< "$mon" && grep -aq "PROVA GPU OK" "$d/serial.log"; then s="✅"; else s="❌"; male=1; echo "::error::$v: $modo /$mon"; fi
             echo "| $v | $s$modo | | $mon | $(secondi "ramo-$v") |" >> "$T"
+            # come i915 cambia il CDCLK (pcode, CDCLK_CTL, tensione): la stessa sequenza di HMLGraficaIntel hml-cdclk=
+            printf '%s, CDCLK e pcode\n%s\n\n' "$v" "$(grep -a "hml-igd: CDCLK\|hml-igd: pcode" "$d/igd.log" | head -12)" >> "$DETT"
           done
           for v in kbl-rom kbl-32-rom; do
             [ "$RIPETI" -gt 0 ] || break
