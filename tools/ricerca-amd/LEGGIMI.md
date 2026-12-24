@@ -43,3 +43,14 @@ Il flusso `.github/workflows/prova-amd-kc.yml` fa tutto su GitHub (input `gruppi
 `fonte=installer` prende i kext dalla parte `system` dell'installer di Tahoe (come `metal-pezzi.sh`) e li confronta
 con quelli del KDK. Nell'installer i kext
 AMD non hanno eseguibile: la fonte giusta è il KDK. Risultati e proposta in `STATO-DEI-LAVORI.md` (§ 3.3b, § 5 punto 6).
+
+## Spazio utente di Polaris (A32, `polaris-utente/`)
+- `polaris-utente/polaris-inventario.py`: come `tools/ricerca-igpu/inventario-intel.py` (che riusa), per i pezzi AMD di
+  Tahoe: dove stanno (disco o solo cache x86_64h), quanto pesano, dipendenze e simboli in macOS 27, chiavi dei kext che li
+  scelgono e i metodi Objective-C che il driver Metal chiama e che macOS 27 ha tolto (controllo: il driver Metal Intel).
+- `polaris-utente/polaris-pezzi.sh` (con `polaris-taglia.py`): come `gl-pezzi.sh`/`metal-pezzi.sh`, prepara
+  `AMDShared`, `AMDMTLBronzeDriver`, `AMDRadeonX4000GLDriver`, `AMDRadeonVADriver` e `AMDRadeonVADriver2` per il disco di
+  macOS 27 (taglio con hao, sottotipo 8 -> 3, firma ad hoc con m27aot), più `HMLMetalAdattatore` e il programma di prova
+  `HMLProvaPolaris` (dlopen dei pezzi, IOKit, Metal, CGL, VideoToolbox). Solo nei passi del workflow, mai pubblicati.
+- Workflow `.github/workflows/prova-polaris-utente.yml`: `modo=inventario` (a tavolino) o `modo=avvio` (pezzi nel disco,
+  collezione `polaris10`, QEMU; `scheda=67df-rom` usa la finta Polaris di A31 dal ramo `prova/a31`).
