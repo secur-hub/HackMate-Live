@@ -2442,6 +2442,22 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
 - prossime prove su questa copia: `prova/f6` (`adattatore=driver`, `metal=si-iop`) con la lista accesa e la collezione
   Intel di `prova/f3`.
 
+**F7 (24/12): la HD 530 con Metal compone la scrivania come il NUC8.**
+- Ramo `prova/f7`, uguale a `prova/f6`: nessun file cambiato.
+- Due prove `prova-igpu-macos`: skl, Anathema 0.1.0 (`copia_da=51178794578`), 40 min, macchina AMD.
+- `51638919697`, `metal=live` (la strada della chiavetta):
+  - 27.335 command buffer mandati e finiti in 2190 s, 0 errori;
+  - 55 pipeline di disegno riuscite, 0 fallite;
+  - WindowServer resta lo stesso processo per tutta la prova; nessun programma in crash;
+  - fix40 tolta;
+  - monitor HDMI 1920x1080 sull'uscita B.
+- `51651022935`, `metal=si-iop`: «compositore scelto: CompositorMetal» su tutti e due gli schermi; 22.121 command buffer, 0 errori.
+- I numeri sono uguali a quelli del NUC8 (`51541049159`: 14.043 in 1220 s), allo stesso ritmo.
+- Il panic «EL[0]» dei 24,5 min non c'è in nessuna delle due prove, che arrivano a 40 min (vedi F8).
+- Lo schermo resta allo 0%, come sempre con Metal: la scheda finta non disegna il 3D.
+- Proposta, non unita: `METAL_TESTED["1912"] = "desktop"` in `hwprobe/igpu.py` del ramo `guida/metal-intel`, aggiornando anche l'attesa in `tests/test_hwprobe_igpu.py:284`. La frase della guida per «desktop» va già bene.
+- Manca la prova sul PC vero (PC di un amico: i5-6600 con HD 530 e monitor HDMI).
+
 **F8 (24/12): il panic «EL[0] was invalidated» a 24,5 min era del simulatore, ora provato anche sulla HD 530.**
 - Nelle run `51204597941` e `51272149153` il simulatore saltava `MI_REPORT_HEAD` («MI 03800000 (saltato)»).
 - Dopo un giro dell'anello (32 KB, circa 8800 comandi su rcs) il driver credeva fermo il motore e lo riavviava con `GDRST`.
@@ -3225,7 +3241,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 10:20 | F (sessione nuova, chiesta dal proprietario) | **Anathema nuovo, adeguamenti del motore** con più agenti: `patches/` sul `main` `d7a1104` e sulla 0.1.2, `70-stick-portable.sh`, lista di fiducia e `--installed-xkc` nelle nostre collezioni, diritti AMFI dei nostri pezzi ad hoc, `metal-iop.py` allineato a `--gpu`. Rami `anathema/main-*` e `prova/f*`. Legge i risultati di A28 | **finito** (24/12): adeguamenti pronti sui rami `anathema/main-d7a1104` e `prova/f1`-`f5`; manca la copia completa con `d7a1104`; § 3.5c «F» |
 | 24/12 13:30 | A | **Copia completa di macOS con l'installer 0.1.2 di Anathema** (`a8b20fb`, sì del proprietario): `anathema-prova` `fase=completa`, dal ramo `anathema/main-d7a1104`, `riusa_programmi_da=51178794578`, copia personale cifrata | **finito**: run `51581216075` **riuscita**; `PERSONALE-cifrato-anathema-risultato-finale` (11,5 GB, cifrato con `CHIAVE_PERSONALE`), `anathema-strumenti-a8b20fb…`, registri. Non ancora provata nel simulatore né su un PC vero |
 | 24/12 13:50 | F6 (agente di F) | **Metal con l'adattatore caricato dal driver** (chiesto dal proprietario): `HML_ADATTATORE_NEL_DRIVER=1` di F4 senza `--inserisci`, NUC8 simulato, `metal=si-iop`, sulla copia 0.1.0 (la copia con la lista di fiducia non c'è ancora) | ramo `prova/f6` | **finito** (24/12): `prova/f6` `1f6f76e`, run `51605491826` **riuscita** (CompositorMetal, 8.921 command buffer, nessun panic, senza `DYLD_INSERT_LIBRARIES`); da rifare con la lista sulla copia `d7a1104`; § 3.5c «F» |
-| 24/12 18:00 | F7 (agente di F) | **HD 530 con Metal fino alla scrivania** (chiesto dal proprietario, per il PC di un amico con HD 530): `skl`, `metal=live`, copia 0.1.0, 40 min, confronto con il NUC8 (`51541049159`); se va, proposta `METAL_TESTED["1912"]="desktop"` | ramo `prova/f7` | in lavorazione |
+| 24/12 18:00 | F7 (agente di F) | **HD 530 con Metal fino alla scrivania** (chiesto dal proprietario, per il PC di un amico con HD 530): `skl`, `metal=live`, copia 0.1.0, 40 min, confronto con il NUC8 (`51541049159`); se va, proposta `METAL_TESTED["1912"]="desktop"` | ramo `prova/f7` | **finito**: la HD 530 compone la scrivania con CompositorMetal per 40 min, 0 errori, nessun panic (`51638919697`, `51651022935`). Proposta `METAL_TESTED["1912"]="desktop"`, non unita. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F8 (agente di F) | **Panic «EL[0] was invalidated» a 24,5 min** (`51204597941`, `51272149153`): causa nel simulatore (execlist, RC6, spegnimento), correzione dietro opzione spenta, prove `skl` da 35 min | ramo `prova/f8` | **finito**: il panic era del simulatore (`MI_REPORT_HEAD` saltato, poi `GDRST` ignorato). Già corretto da D (`ae7d2db`, `acf8029`), ma non su `main`. Run `51639352526`, `51639417865`, `51650846114`. Dettagli in § 3.5c «F» |
 | 24/12 20:15 | F11 (agente di F) | **Prove sulla copia `d7a1104` (`51586887077`)**, sì del proprietario: (1) driver Intel con la collezione di `prova/f3`, `metal=no`; (2) Metal con l'adattatore nel driver (`prova/f6`, `adattatore=driver`, `metal=si-iop`) con la lista di fiducia accesa. Ramo che unisce f6 e f3, `ANATHEMA_REV` della copia solo nel workflow di prova | ramo `prova/f11` | in lavorazione |
 | 24/12 18:00 | F9 (agente di F) | **Che cosa arriva ai motori quando WindowServer compone con Metal**, e blitter vero nel simulatore (`XY_*_BLT`) dietro opzione spenta, per far comparire parte dell'immagine | ramo `prova/f9` | in lavorazione |
