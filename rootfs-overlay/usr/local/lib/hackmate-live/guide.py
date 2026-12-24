@@ -255,9 +255,9 @@ class WifiPasswordModal(ModalScreen[str]):
 
     BINDINGS = [Binding("escape", "cancel", show=False)]
 
-    def __init__(self, ssid: str, keymap_label: str) -> None:
+    def __init__(self, ssid: str, keymap_label: str, yes: str = "") -> None:
         super().__init__()
-        self._ssid, self._keymap = ssid, keymap_label
+        self._ssid, self._keymap, self._yes = ssid, keymap_label, yes
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
@@ -277,7 +277,7 @@ class WifiPasswordModal(ModalScreen[str]):
             )
             with Horizontal(classes="dialog-actions"):
                 yield Button(L("Annulla", "Cancel"), id="cancel")
-                yield Button(L("Collega", "Connect"), id="ok", variant="primary")
+                yield Button(self._yes or L("Collega", "Connect"), id="ok", variant="primary")
 
     def on_mount(self) -> None:
         self.query_one("#pw", Input).focus()
@@ -565,6 +565,7 @@ class AnathemaScreen(StepScreen):
         "usb-disco": ("scrittura di macOS 27 sul disco", "writing macOS 27 to the disk"),
         "usb-gpt": ("tabella delle partizioni", "partition table"),
         "usb-caricatore": ("caricatore di Anathema sul disco", "Anathema's loader on the disk"),
+        "usb-wifi": ("rete Wi-Fi sul disco", "Wi-Fi network on the disk"),
         "usb-pacchetti": ("strumenti per la scrittura", "writing tools"),
         "importa-pacchetti": ("strumenti per aprire la copia", "tools to open the copy"),
         "importa-copia": ("apertura della tua copia", "opening your copy"),
@@ -726,7 +727,8 @@ class AnathemaScreen(StepScreen):
                 "", self._steps_text(prog)]))
             primary.label = L("Ferma", "Stop")
             return
-        if st["built"] and st.get("phase") == "scrivi" and prog.get("finished") and prog.get("failed") != "usb-metal":
+        if st["built"] and st.get("phase") == "scrivi" and prog.get("finished") \
+                and prog.get("failed") not in ("usb-metal", "usb-wifi"):
             self._mode = "written"
             self.set_text("#hana-state", "\n".join([
                 f"{s.badge('ok')} " + L("[b]macOS 27 è sul disco.[/b]", "[b]macOS 27 is on the disk.[/b]"),
@@ -983,6 +985,12 @@ class AnathemaScreen(StepScreen):
                 "riprova da «Driver Intel».",
                 "[b]Metal is not ready:[/b] the display drivers are there, graphics acceleration is not. Check the Internet "
                 "and try again from \"Intel drivers\"."))
+        if st.get("phase") == "scrivi" and prog.get("failed") == "usb-wifi":
+            lines.append(f"{s.badge('block')} " + L(
+                "[b]Il Wi-Fi non è stato aggiunto al disco, che non è completo.[/b] Installa di nuovo; se succede ancora, "
+                "scegli «Nessuna: installa senza Wi-Fi».",
+                "[b]The Wi-Fi was not added to the disk, which is not complete.[/b] Install again; if it happens again, "
+                "choose \"None: install without Wi-Fi\"."))
         if st.get("phase") == "scrivi" and prog.get("failed") == "usb-metal":
             lines.append(f"{s.badge('block')} " + L(
                 "[b]Metal non è stato aggiunto al disco, che non va usato così.[/b] Installa di nuovo; se succede ancora, "
@@ -990,9 +998,12 @@ class AnathemaScreen(StepScreen):
                 "[b]Metal was not added to the disk, which must not be used as it is.[/b] Install again; if it happens "
                 "again, redo the drivers without Metal from \"Intel drivers\" and then install."))
         if on:
-            extra_it = ["i driver grafici Intel"] + [t for t, yes in (("Metal", on.get("metal") == "1"), ("la rete Ethernet", on.get("rete") == "1")) if yes]
+            extra_it = ["i driver grafici Intel"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
+                                         ("la rete Ethernet", on.get("rete") == "1"),
+                                         ("il Wi-Fi Intel con gli adattatori Ethernet USB", on.get("rete") == "wifi")) if yes]
             extra_en = ["The Intel graphics drivers"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
-                                         ("Ethernet networking", on.get("rete") == "1")) if yes]
+                                         ("Ethernet networking", on.get("rete") == "1"),
+                                         ("Intel Wi-Fi with USB Ethernet adapters", on.get("rete") == "wifi")) if yes]
             lines.append(f"{s.badge('ok')} " + L(
                 "[b]Sono pronti " + " e ".join(", ".join(extra_it).rsplit(", ", 1)) + ".[/b] Valgono "
                 "per i dischi installati da ora in poi.",
@@ -1028,11 +1039,17 @@ class AnathemaScreen(StepScreen):
                     choices.append(("metal+rete", L("Aggiungi i driver grafici Intel con Metal e la rete Ethernet (prova)",
                                                     "Add the Intel graphics drivers with Metal and Ethernet networking "
                                                     "(trial)")))
+                if plan.get("wifi"):
+                    choices.append(("metal+wifi", L("Aggiungi i driver grafici Intel con Metal e il Wi-Fi Intel (prova)",
+                                                    "Add the Intel graphics drivers with Metal and Intel Wi-Fi (trial)")))
             choices.append(("schermo", L("Aggiungi i driver grafici Intel, senza Metal",
                                          "Add the Intel graphics drivers, without Metal")))
             if plan.get("network"):
                 choices.append(("rete", L("Aggiungi i driver grafici Intel e la rete Ethernet, senza Metal",
                                           "Add the Intel graphics drivers and Ethernet networking, without Metal")))
+            if plan.get("wifi"):
+                choices.append(("wifi", L("Aggiungi i driver grafici Intel e il Wi-Fi Intel, senza Metal",
+                                          "Add the Intel graphics drivers and Intel Wi-Fi, without Metal")))
             tested = L("Su questo modello sono stati provati solo in un simulatore, mai su un computer vero.",
                        "On this model they were tested only in a simulator, never on a real computer.") \
                 if plan["simulated"] else \
@@ -1063,7 +1080,11 @@ class AnathemaScreen(StepScreen):
                            "Metal (graphics acceleration): on this model it was never tested. The screen may stay black."),
             }.get(metal, L("Metal (accelerazione grafica) non c'è: vuole un processore con AVX2.",
                            "Metal (graphics acceleration) is not available: it needs a processor with AVX2."))
-            note = "\n".join([f"Intel {plan['name']}", tested, accel, *memory, where, L(
+            wifi = [L("Wi-Fi Intel: usa itlwm, mai provato su macOS 27 con una scheda vera. Con questa scelta vanno anche gli "
+                      "adattatori da USB a Ethernet con chip Realtek o ASIX.",
+                      "Intel Wi-Fi: it uses itlwm, never tested on macOS 27 with a real card. This choice also covers USB to "
+                      "Ethernet adapters with Realtek or ASIX chips.")] if plan.get("wifi") else []
+            note = "\n".join([f"Intel {plan['name']}", tested, accel, *memory, *wifi, where, L(
                 "Se qualcosa non va, da qui si rifanno i driver senza Metal, o si tolgono, e si reinstalla.",
                 "If something goes wrong, redo the drivers without Metal here, or remove them, and install again.")])
         if self._intel_ready:
@@ -1076,13 +1097,16 @@ class AnathemaScreen(StepScreen):
         if not choices:
             return
 
+        def network(key: str) -> bool | str:
+            return "wifi" if "wifi" in key else "rete" in key
+
         def chosen(key: str) -> None:
             if key == "via":
                 self._intel_remove()
             elif key == "nessuno":
                 return
-            elif key and hana.intel_ready(plan, "rete" in key, "metal" in key):
-                self._intel_add("rete" in key, "metal" in key, licenses=False)
+            elif key and hana.intel_ready(plan, network(key), "metal" in key):
+                self._intel_add(network(key), "metal" in key, licenses=False)
             elif key:
                 self.app.push_screen(TypeModal(
                     L("Licenze Apple", "Apple's licenses"),
@@ -1093,12 +1117,12 @@ class AnathemaScreen(StepScreen):
                       "from macOS 26: I download them from Apple. The SDK may normally be used on Apple computers only. If you have read the "
                       "licenses and accept them, type AGREE."),
                     "AGREE", L("Aggiungi", "Add")),
-                    lambda ok: self._intel_add("rete" in key, "metal" in key) if ok else self._say("warn", L(
+                    lambda ok: self._intel_add(network(key), "metal" in key) if ok else self._say("warn", L(
                         "Driver Intel non aggiunti: serve AGREE.", "Intel drivers not added: AGREE is needed.")))
         self.app.push_screen(ChoiceModal(L("Driver grafici Intel (sperimentali)", "Intel graphics drivers (experimental)"),
                                          choices, note), chosen)
 
-    def _intel_add(self, network: bool, metal: bool = False, licenses: bool = True) -> None:
+    def _intel_add(self, network: bool | str, metal: bool = False, licenses: bool = True) -> None:
         ok, why = hana.start_intel(self._plan or {}, network, licenses=licenses, metal=metal)
         self._say("ok" if ok else "warn", "" if ok else why)
         self.refresh_state(light=True)
@@ -1200,6 +1224,46 @@ class AnathemaScreen(StepScreen):
                              lambda ok: (hana.stop(), self.refresh_state(light=True)) if ok else None)
 
     def _ask_write(self) -> None:
+        """Se nel caricatore c'è il Wi-Fi, prima la rete a cui si collegherà macOS 27; poi il disco."""
+        if self._intel_on.get("rete") != "wifi":
+            self._ask_disk()
+            return
+
+        def go(ssid: str, key: str) -> None:
+            why = hana.wifi_error(ssid, key)
+            if why:
+                self._say("warn", why)
+            else:
+                self._ask_disk({"HML_WIFI_SSID": ssid, "HML_WIFI_CHIAVE": key})
+
+        def named(ssid: str, is_open: bool) -> None:
+            if ssid and is_open:
+                go(ssid, "")
+            elif ssid:
+                self.app.push_screen(
+                    WifiPasswordModal(ssid, self.app.keymap_label(), L("Continua", "Continue")),  # type: ignore[attr-defined]
+                    lambda key: go(ssid, key) if key else None)
+
+        def chosen(kind: str) -> None:
+            if kind == "senza":
+                self._ask_disk()
+            elif kind:
+                self.app.push_screen(PasswordModal(
+                    L("Nome della rete Wi-Fi", "Wi-Fi network name"),
+                    L("Scrivilo come lo vedi sul telefono, con le stesse maiuscole e minuscole.",
+                      "Type it as you see it on your phone, with the same upper and lower case."),
+                    L("Continua", "Continue"), hidden=False, placeholder=L("nome della rete", "network name")),
+                    lambda ssid: named(ssid, kind == "aperta"))
+        self.app.push_screen(ChoiceModal(L("A quale Wi-Fi si collega macOS 27?", "Which Wi-Fi should macOS 27 join?"), [
+            ("password", L("Una rete con password (WPA o WPA2)", "A network with a password (WPA or WPA2)")),
+            ("aperta", L("Una rete aperta, senza password", "An open network, no password")),
+            ("senza", L("Nessuna: installa senza Wi-Fi", "None: install without Wi-Fi"))],
+            L("In macOS 27 questo Wi-Fi si vede come una scheda Ethernet e la rete si sceglie qui. Nome e password restano "
+              "scritti in chiaro sul disco di macOS 27, non su questa chiavetta. Per cambiarli si installa di nuovo.",
+              "macOS 27 sees this Wi-Fi as an Ethernet card, so the network is chosen here. Name and password stay in "
+              "plain text on the macOS 27 disk, not on this stick. To change them, install again.")), chosen)
+
+    def _ask_disk(self, extra: dict | None = None) -> None:
         disks = hana.install_targets()
         usable = [d for d in disks if d["ok"]]
         if not usable:
@@ -1233,7 +1297,7 @@ class AnathemaScreen(StepScreen):
                 L(f"Tutto il contenuto di {d['dev']} verrà cancellato. Per confermare scrivi il suo nome: {d['name']}",
                   f"Everything on {d['dev']} will be erased. To confirm, type its name: {d['name']}"),
                 d["name"], L("Cancella e installa", "Erase and install")),
-                lambda ok: self._write(d["dev"]) if ok else None)
+                lambda ok: self._write(d["dev"], extra) if ok else None)
 
         def chosen(dev: str) -> None:
             d = next((x for x in usable if x["dev"] == dev), None)
@@ -1263,8 +1327,8 @@ class AnathemaScreen(StepScreen):
         self.app.push_screen(ChoiceModal(L("Su quale disco installare macOS 27?", "Which disk should macOS 27 go on?"),
                                          choices, note), chosen)
 
-    def _write(self, dev: str) -> None:
-        ok, why = hana.start("scrivi", dev)
+    def _write(self, dev: str, extra: dict | None = None) -> None:
+        ok, why = hana.start("scrivi", dev, **({"extra": extra} if extra else {}))
         self._say("ok" if ok else "warn", "" if ok else why)
         self.refresh_state(light=True)
 

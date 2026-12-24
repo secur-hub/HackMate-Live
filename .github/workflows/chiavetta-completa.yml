@@ -143,12 +143,13 @@ jobs:
             mount --rbind /dev "$A/dev"; mount -t proc proc "$A/proc"
             prima=$(sha256sum < "$M/stick/stick.img")
             fase() { chroot "$A" /usr/bin/env "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -4 /work/fase.txt; }
-            fase HML_MODELLO=skl HML_IGPU=59160000 HML_HDMI=no HML_MEMORIA=19,9 HML_RETE=1 HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
             fase HML_MODELLO=cfl HML_IGPU= HML_HDMI=no HML_MEMORIA= HML_RETE=0 HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
+            fase HML_MODELLO=skl HML_IGPU=59160000 HML_HDMI=no HML_MEMORIA=19,9 HML_RETE=wifi HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
             cat "$M/intel.txt"
             truncate -s 36507222016 /work/disco.raw; L=$(losetup -f); losetup "$L" /work/disco.raw
             trap "losetup -d $L" EXIT
-            fase bash /hml/costruisci-in-alpine.sh scrivi "$L"
+            fase HML_WIFI_SSID=Rete-finta HML_WIFI_CHIAVE=parolafinta bash /hml/costruisci-in-alpine.sh scrivi "$L"
+            chroot "$A" mcopy -n -i "$L@@20480" ::/anathema/xkc.bin - | grep -aq "<string>Rete-finta</string>"
             chroot "$A" python3 -I /hml/intel/metal-iop.py --am /work/metal/anathema-media --img "$L" --verifica
             # la chiavetta torna come nuova: il driver lo sceglie la guida sul PC
             mv "$M/stick/stick.img.originale" "$M/stick/stick.img"; rm -rf "$M/intel.txt" "$A/work/logs" "$A/work/esp" "$A/work/strumenti"

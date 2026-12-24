@@ -20,6 +20,9 @@ strada sperimentale che lavora sul disco fisso.
     Con `HML_METAL=1` prepara anche Metal (`intel/metal-pezzi.sh`: il driver di Tahoe ricostruito e
     `HMLMetalAdattatore`), che la fase `scrivi` mette nel disco scelto. La prova senza file Apple è
     `tools/ricerca-igpu/prova-metal-live/`.
+    Con `HML_RETE=wifi` aggiunge `itlwm` 2.3.0 (scaricato dalla release ufficiale, sha256 fisso) e gli adattatori
+    Ethernet USB. `wifi-rete.py` toglie le reti d'esempio degli autori e, nella fase `scrivi`, mette nel disco la rete di
+    `HML_WIFI_SSID` e `HML_WIFI_CHIAVE`.
 - `m27src-b2e6c1d.Cargo.lock` — alla versione fissata il `Cargo.lock` di m27src nel codice ufficiale
   è rimasto indietro rispetto alle dipendenze di `anathema-media` (aggiornamento automatico #80) e
   la compilazione con `--locked` si ferma, anche nella loro pipeline. Questo file aggiunge solo le

@@ -185,6 +185,19 @@ print("0x3EA50004: uscita 1 (busid 5) ora HDMI (0x800)")
 PYEND
 fi
 
+# HML_RETE=wifi: anche il Wi-Fi Intel dalla 7260 alla 8265, che Anathema non guida, con itlwm (OpenIntelWireless, GPL-2.0;
+# per macOS è una scheda Ethernet). La rete a cui collegarsi si mette dopo, sul disco scritto (wifi-rete.py disco).
+if [ "${HML_RETE:-0}" = wifi ]; then
+	log "Wi-Fi Intel (itlwm 2.3.0)"
+	IT=$W/itlwm-2.3.0.zip; IT_SHA=31ed2e5b4bca92645bfab0a397a1f50212c72a04ea15591c061fe74233e4f82b
+	echo "$IT_SHA  $IT" | sha256sum -c - >/dev/null 2>&1 || curl -fsSL --retry 3 --max-time 300 -o "$IT" \
+		https://github.com/OpenIntelWireless/itlwm/releases/download/v2.3.0/itlwm_v2.3.0_stable.kext.zip
+	echo "$IT_SHA  $IT" | sha256sum -c - >/dev/null || { echo "itlwm scaricato non è quello atteso"; rm -f "$IT"; exit 5; }
+	python3 -I -m zipfile -e "$IT" "$W/intel/"
+	python3 -I /hml/wifi-rete.py prepara "$W/intel/itlwm.kext"
+	ROOTS="$ROOTS com.zxystd.itlwm"
+fi
+
 log "passo 70 con i driver Intel"
 M=$W/m27
 mkdir -p "$M/deb"
@@ -198,7 +211,13 @@ grep -q 'INTEL_EXT' "$P/70-stick-portable.sh" && grep -q 'AppleIntelKBLGraphics'
 	|| { echo "il passo 70 di questa versione non ha la riga di kcbuild attesa"; exit 4; }
 # HML_RETE=1: la rete Ethernet di Anathema (M27_NET=1: IONetworkingFamily e AnathemaGbE, che guida le Intel I217,
 # I218, I219 e la 82574L), sperimentale e spenta in partenza
-[ "${HML_RETE:-0}" = 1 ] && { export M27_NET=1; log "rete Ethernet accesa (M27_NET=1)"; }
+# HML_RETE=wifi: in più itlwm (sopra) e gli adattatori Ethernet USB Realtek RTL8153/8156 e ASIX AX88179
+case ${HML_RETE:-0} in
+	0) ;;
+	1) export M27_NET=1; log "rete Ethernet accesa (M27_NET=1)" ;;
+	wifi) export M27_NET=1 M27_NET_URE=1 M27_NET_AXEN=1; log "rete accesa: Ethernet, adattatori USB e Wi-Fi Intel" ;;
+	*) echo "HML_RETE sconosciuto: $HML_RETE"; exit 3 ;;
+esac
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sdk/MacOSX.sdk \
 	LOADER_EFI=$W/BOOTX64.EFI INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
 (cd "$P" && ./70-stick-portable.sh)
@@ -206,6 +225,10 @@ cp "$M/stick/kcbuild.log" /work/kcbuild-intel.log
 grep -c AppleIntel "$M/stick/xkc_raw.bin.map" | sed 's/^/driver Intel nella collezione: /'
 if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -q AppleIntel; then
 	echo "simboli non risolti nei driver Intel"; exit 5
+fi
+if [ "${HML_RETE:-0}" = wifi ]; then
+	if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -q itlwm; then echo "simboli non risolti in itlwm"; exit 5; fi
+	python3 -I /hml/wifi-rete.py controlla "$M/stick/xkc.bin"
 fi
 # argomenti di avvio in più per macOS (prove: per esempio io=0x7 per il registro dell'avvio dei driver)
 if [ -n "${HML_XARGS:-}" ]; then

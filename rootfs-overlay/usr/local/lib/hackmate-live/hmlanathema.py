@@ -675,11 +675,10 @@ def progress() -> dict:
     for line in hs.read(str(summary)).splitlines():
         m = re.match(r"^(\S+)\s+(OK|ERRORE \d+)\s+(\d+) min", line)
         if m:
-            # disco riscritto da capo o driver Intel rifatti: l'esito di Metal di prima non vale più
-            stale = {"usb-disco": "usb-metal", "intel-driver": "metal-pezzi"}.get(m.group(1))
-            if stale:
-                res["done"] = [d for d in res["done"] if d[0] != stale]
-                res["failed"] = "" if res["failed"] == stale else res["failed"]
+            # disco riscritto da capo o driver Intel rifatti: l'esito di Metal e del Wi-Fi di prima non vale più
+            stale = {"usb-disco": ("usb-metal", "usb-wifi"), "intel-driver": ("metal-pezzi",)}.get(m.group(1), ())
+            res["done"] = [d for d in res["done"] if d[0] not in stale]
+            res["failed"] = "" if res["failed"] in stale else res["failed"]
             res["done"].append((m.group(1), m.group(2), int(m.group(3))))
             if m.group(2) != "OK" and m.group(1) != "00-preflight":
                 res["failed"] = m.group(1)
@@ -754,7 +753,8 @@ def install_targets() -> list[dict]:
 # Driver grafici Intel di Tahoe nel caricatore (sperimentale: provati solo nel simulatore)
 def intel_plan() -> dict:
     """I driver Intel adatti a questo computer, {} se non ce ne sono (o se la live non li ha).
-    Quello di hwprobe.igpu.tahoe_driver() più 'network': la scheda Ethernet Intel che Anathema sa guidare, o "".
+    Quello di hwprobe.igpu.tahoe_driver() più 'network': la scheda Ethernet Intel che Anathema sa guidare, o "", e
+    'wifi': la scheda Wi-Fi Intel per cui serve itlwm, o "".
     'metal' diventa "no" se il processore non ha AVX2 (lo vuole il compilatore degli shader di Tahoe)."""
     if not (script_dir() / "intel" / "chiavetta-intel.sh").is_file():
         return {}
@@ -766,7 +766,7 @@ def intel_plan() -> dict:
                              doc.get("stolen_mb"))
     if plan and not _avx2():
         plan["metal"] = "no"
-    return dict(plan, network=igpu.ethernet_em()) if plan else {}
+    return dict(plan, network=igpu.ethernet_em(), wifi=igpu.wifi_itlwm()) if plan else {}
 
 
 def _avx2() -> bool:
@@ -793,22 +793,38 @@ def intel_memory_text(plan: dict) -> str:
              "startup. Raise the BIOS entry DVMT Pre-Allocated to 64 MB, if there is one, and try again.")
 
 
-def intel_ready(plan: dict, network: bool = False, metal: bool = False) -> bool:
+def _rete(network: bool | str) -> str:
+    """HML_RETE per gli script: "wifi" (Wi-Fi Intel, Ethernet e adattatori USB), "1" (solo Ethernet Intel) o "0"."""
+    return "wifi" if network == "wifi" else str(int(bool(network)))
+
+
+def wifi_error(ssid: str, key: str) -> str:
+    """Perché questa rete non si può dare a macOS 27, "" se va bene (come controlla() in anathema/wifi-rete.py)."""
+    if not 1 <= len(ssid.encode("utf-8")) <= 32 or any(ord(c) < 32 or ord(c) == 127 for c in ssid + key):
+        return L("Il nome della rete deve avere da 1 a 32 caratteri, senza caratteri speciali di controllo.",
+                 "The network name must be 1 to 32 characters long, without control characters.")
+    if key and not 8 <= len(key.encode("utf-8")) <= 63:
+        return L("La password del Wi-Fi deve avere da 8 a 63 caratteri.",
+                 "The Wi-Fi password must be 8 to 63 characters long.")
+    return ""
+
+
+def intel_ready(plan: dict, network: bool | str = False, metal: bool = False) -> bool:
     """La «chiavetta completa» ha già il caricatore per questa scheda (e, se richiesti, i pezzi Metal)? Allora non serve
     Internet. Gli stessi controlli di corredo_vale() in costruisci-in-alpine.sh."""
     if not plan or plan.get("needs_mb"):
         return False
     m27 = work_dir() / "m27"
     name = (f"{plan['model']}_{plan['platform'] or 'base'}_{plan['hdmi']}_{plan.get('memory') or 'intera'}"
-            f"_rete{int(network)}.img.zst")
+            f"_rete{_rete(network)}.img.zst")
     uuid = hs.read(str(m27 / "corredo/target_uuid")).strip()
     return bool((m27 / "corredo" / name).is_file() and uuid and uuid == hs.read(str(m27 / "target_uuid")).strip()
                 and hs.read(str(m27 / "corredo/anathema")).strip() == ANATHEMA_REV
                 and (not metal or hs.read(str(work_dir() / "metal/.pronto")).strip() == ANATHEMA_REV))
 
 
-def start_intel(plan: dict, network: bool = False, licenses: bool = False, metal: bool = False) -> tuple[bool, str]:
-    """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesti, la rete Ethernet e Metal."""
+def start_intel(plan: dict, network: bool | str = False, licenses: bool = False, metal: bool = False) -> tuple[bool, str]:
+    """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesti, la rete (_rete) e Metal."""
     if not plan or not built():
         return False, L("Prima serve macOS 27 pronto e una grafica Intel conosciuta.",
                         "macOS 27 must be ready first, and the Intel graphics must be a known one.")
@@ -825,7 +841,7 @@ def start_intel(plan: dict, network: bool = False, licenses: bool = False, metal
                         f"{hs.human_size(free)}. The complete stick has too little space: use a work area on a disk.")
     return start("intel", licenses=licenses, ready=ready, extra={
         "HML_MODELLO": plan["model"], "HML_IGPU": plan["platform"], "HML_HDMI": plan["hdmi"],
-        "HML_RETE": "1" if network else "0", "HML_MEMORIA": plan.get("memory", ""),
+        "HML_RETE": _rete(network), "HML_MEMORIA": plan.get("memory", ""),
         "HML_METAL": "1" if metal else "0"})
 
 

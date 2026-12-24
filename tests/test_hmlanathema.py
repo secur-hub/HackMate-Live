@@ -452,7 +452,7 @@ class PersonalCopy(Build):
 
 class IntelDrivers(Build):
     PLAN = {"model": "skl", "platform": "59120000", "hdmi": "D", "name": "HD 530", "laptop": False, "simulated": True,
-            "network": "15b8", "memory": "", "needs_mb": 0, "stolen_mb": 64, "metal": "shaders"}
+            "network": "15b8", "wifi": "24fd", "memory": "", "needs_mb": 0, "stolen_mb": 64, "metal": "shaders"}
 
     def setUp(self):
         super().setUp()
@@ -466,8 +466,10 @@ class IntelDrivers(Build):
         from hwprobe import igpu
         real_avx2, hana._avx2 = hana._avx2, lambda: True
         self.addCleanup(setattr, hana, "_avx2", real_avx2)
-        saved = igpu.collect, igpu.is_laptop, igpu.ethernet_em
-        self.addCleanup(lambda: [setattr(igpu, k, v) for k, v in zip(("collect", "is_laptop", "ethernet_em"), saved)])
+        names = "collect", "is_laptop", "ethernet_em", "wifi_itlwm"
+        saved = [getattr(igpu, k) for k in names]
+        self.addCleanup(lambda: [setattr(igpu, k, v) for k, v in zip(names, saved)])
+        igpu.wifi_itlwm = lambda root="/": "24fd"
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x1912"}, "errors": [], "hdmi_outputs": "D",
                                                          "stolen_mb": 64}
         igpu.is_laptop = lambda root="/": False
@@ -508,6 +510,8 @@ class IntelDrivers(Build):
         self.assertFalse(hana.intel_ready(self.PLAN, network=True))
         self.assertFalse(hana.intel_ready(dict(self.PLAN, hdmi="B")), "another card")
         self.assertFalse(hana.intel_ready(dict(self.PLAN, needs_mb=34)))
+        self.kit("skl_59120000_D_intera_retewifi.img.zst")
+        self.assertTrue(hana.intel_ready(self.PLAN, network="wifi"))
         (hana.work_dir() / "metal/.pronto").write_text("altra versione")
         self.assertFalse(hana.intel_ready(self.PLAN, metal=True))
         self.assertTrue(hana.intel_ready(self.PLAN))
@@ -565,7 +569,8 @@ class IntelDrivers(Build):
                           "HML_MEMORIA": "", "HML_METAL": "0", "LICENZE_APPLE": "AGREE"})
         self.assertEqual(hana.load_state()["phase"], "intel")
         hana.start_intel(self.PLAN, licenses=True)
-        self.assertEqual(self.popen[1][1]["env"]["HML_RETE"], "0")
+        hana.start_intel(self.PLAN, network="wifi", licenses=True)
+        self.assertEqual([p[1]["env"]["HML_RETE"] for p in self.popen], ["1", "0", "wifi"])
 
     def test_metal_needs_more_space_and_the_right_processor(self):
         self.assertTrue(hana.start_intel(self.PLAN, licenses=True, metal=True)[0])
@@ -585,6 +590,10 @@ class IntelDrivers(Build):
         (logs / "riepilogo.txt").write_text(disk + "usb-metal ERRORE 1 1 min\n" + disk)
         p = hana.progress()
         self.assertEqual((p["failed"], [d for d in p["done"] if d[0] == "usb-metal"]), ("", []))
+        (logs / "riepilogo.txt").write_text(disk + "usb-wifi ERRORE 1 0 min\n")
+        self.assertEqual(hana.progress()["failed"], "usb-wifi")
+        (logs / "riepilogo.txt").write_text(disk + "usb-wifi ERRORE 1 0 min\n" + disk)
+        self.assertEqual(hana.progress()["failed"], "", "installed again without Wi-Fi")
         (logs / "riepilogo.txt").write_text("intel-driver OK 9 min\nmetal-pezzi ERRORE 1 1 min\nintel-driver OK 1 min\n")
         self.assertEqual(hana.progress()["failed"], "")
 

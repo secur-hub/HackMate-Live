@@ -524,7 +524,13 @@ It needs the Internet, about 12 GB free in the work area (the full stick has too
 little room) and accepting Apple's licenses (AGREE). On desktop PCs the live
 system reads the HDMI outputs from the BIOS. If there is a suitable Intel Ethernet
 card (I217, I218, I219, I210 and the like) Anathema's **wired networking**,
-experimental too, can be added as well. "Remove the Intel drivers" puts the
+experimental too, can be added as well. With an Intel Wi-Fi card between the 7260
+and the 8265, **Wi-Fi** can be added with
+[itlwm](https://github.com/OpenIntelWireless/itlwm): the guide asks for the network
+name and password (WPA or WPA2) before installing and writes them, in plain text,
+only to the macOS 27 disk. The same choice covers USB to Ethernet adapters with
+Realtek (RTL8153, RTL8156) or ASIX (AX88179) chips. On macOS 27 it was never tested
+with a real card. "Remove the Intel drivers" puts the
 previous loader back; a disk already written has to be installed again.
 
 **Metal, graphics acceleration (trial).** Behind the "Intel drivers" button the

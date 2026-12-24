@@ -18,7 +18,7 @@
 #
 #   costruisci-in-alpine.sh intel       rifà solo il caricatore di una copia già pronta, con in più i driver grafici Intel
 #                                       di Tahoe (intel/chiavetta-intel.sh, copiato nella ISO da tools/ricerca-igpu):
-#                                       HML_MODELLO, HML_IGPU, HML_HDMI, HML_RETE, HML_MEMORIA (meno memoria
+#                                       HML_MODELLO, HML_IGPU, HML_HDMI, HML_RETE (0, 1 o wifi), HML_MEMORIA (meno memoria
 #                                       riservata, per i portatili con 32 MB); vuole LICENZE_APPLE=AGREE. Il disco
 #                                       con macOS non cambia; il caricatore di prima resta in stick.img.originale.
 #                                       HML_METAL=1: prepara anche i pezzi Metal Intel di Tahoe (intel/metal-pezzi.sh);
@@ -261,6 +261,12 @@ if [ "$FASE" = scrivi ]; then
 	passo usb-caricatore bash -c "export MTOOLS_SKIP_CHECK=1; cd '$W/esp' && mcopy -s -n -i '$STICK' ::/EFI ::/anathema . && \
 		mcopy -s -o -i '$DEV@@20480' EFI anathema ::/ && mdir -i '$DEV@@20480' ::/EFI/BOOT"
 	sync
+	# il nome e la password del Wi-Fi vanno solo qui, nel disco appena scritto: l'area di lavoro può essere la chiavetta
+	if [ -n "${HML_WIFI_SSID:-}" ]; then
+		passo usb-wifi python3 -I "$(cd "$(dirname "$0")" && pwd)/wifi-rete.py" disco "$DEV@@20480" \
+			|| { echo "rete Wi-Fi non aggiunta: riscrivi il disco, anche senza rete"; exit 7; }
+		sync
+	fi
 	# Metal (fase intel con HML_METAL=1): i pezzi vanno nel disco appena scritto, non nella copia, così senza Metal basta
 	# riscriverlo. Prima si controlla che la cache di macOS sia quella attesa: se non lo è non si tocca niente.
 	if grep -qx 'metal=1' "$M/intel.txt" 2>/dev/null; then
@@ -292,8 +298,9 @@ if [ "$FASE" = corredo ]; then
 	rm -rf "$D"; mkdir -p "$D"
 	mapfile -t varianti < <(corredo_varianti)
 	for v in "${varianti[@]}"; do
-		for HML_RETE in 0 1; do
-			IFS='|' read -r HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA <<<"$v"
+		IFS='|' read -r HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA <<<"$v"
+		reti="0 1"; [ "$HML_IGPU" != 59160000 ] || reti="0 1 wifi"      # il Wi-Fi Intel solo per i portatili
+		for HML_RETE in $reti; do
 			export HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA HML_RETE
 			passo "corredo-$(corredo_nome)" tenta env HML_RICERCA="$INTEL" bash "$INTEL/chiavetta-intel.sh" || exit 5
 			zstd -q -10 -T0 "$M/stick/stick.img" -o "$D/$(corredo_nome)"

@@ -523,7 +523,13 @@ Servono Internet, circa 12 GB liberi nell'area di lavoro (sulla chiavetta
 completa non ci stanno) e l'accettazione delle licenze Apple (AGREE). Le uscite
 HDMI dei PC da fisso la live le ricava dal BIOS. Se c'è una scheda Ethernet Intel
 adatta (I217, I218, I219, I210 e simili) si può aggiungere anche la **rete via
-cavo** di Anathema, anch'essa sperimentale. Con «Togli i driver Intel» torna il
+cavo** di Anathema, anch'essa sperimentale. Con una scheda Wi-Fi Intel fra la
+7260 e la 8265 si può aggiungere il **Wi-Fi** con
+[itlwm](https://github.com/OpenIntelWireless/itlwm): la guida chiede nome e
+password della rete (WPA o WPA2) prima di installare e li scrive, in chiaro, solo
+sul disco di macOS 27. La stessa scelta fa funzionare gli adattatori da USB a
+Ethernet con chip Realtek (RTL8153, RTL8156) o ASIX (AX88179). Su macOS 27 non è
+mai stato provato con una scheda vera. Con «Togli i driver Intel» torna il
 caricatore di prima; per cambiare un disco già scritto bisogna reinstallarlo.
 
 **Metal, l'accelerazione grafica (prova).** Nel pulsante «Driver Intel» la live

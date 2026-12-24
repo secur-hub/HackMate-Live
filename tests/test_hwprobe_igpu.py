@@ -353,6 +353,9 @@ class TahoeDriver(unittest.TestCase):
         self.assertEqual(igpu.ethernet_em(str(self.root)), "")
         card("d", "0x8086", "0x15b8", "0x020000")                       # I219-V
         self.assertEqual(igpu.ethernet_em(str(self.root)), "15b8")
+        self.assertEqual(igpu.wifi_itlwm(str(self.root)), "", "AX200: Anathema's own driver, not itlwm")
+        card("e", "0x8086", "0x24fd", "0x028000")                       # 8265, quella del Latitude 5285
+        self.assertEqual(igpu.wifi_itlwm(str(self.root)), "24fd")
 
 
 if __name__ == "__main__":

@@ -265,6 +265,11 @@ ETHERNET_EM = frozenset("""
 """.split())
 
 
+# Le Wi-Fi Intel che Anathema non guida e itlwm 2.3.0 sì (itlwm/hal_iwm/mac80211.cpp): 7260, 3160, 7265, 3165, 8260, 4165,
+# 3168, 8265. Su macOS 27 nessuna è mai stata provata con la scheda vera.
+WIFI_ITLWM = frozenset("08b1 08b2 08b3 08b4 095a 095b 3165 3166 24f3 24f4 24f5 24f6 24fb 24fd".split())
+
+
 def _sysfs(root: str, *parts: str) -> str:
     try:
         with open(os.path.join(root, "sys", *parts), encoding="ascii", errors="replace") as fh:
@@ -288,8 +293,8 @@ def is_laptop(root: str = "/") -> bool:
     return any(s.startswith("BAT") for s in supplies)
 
 
-def ethernet_em(root: str = "/") -> str:
-    """L'identificativo PCI della scheda Ethernet Intel che la rete di Anathema sa guidare, "" se non c'è."""
+def _intel_pci(root: str, known: frozenset, kind: str) -> str:
+    """L'identificativo PCI della prima scheda Intel di known con la classe che comincia per kind, "" se non c'è."""
     try:
         names = sorted(os.listdir(os.path.join(root, "sys/bus/pci/devices")))
     except OSError:
@@ -297,10 +302,20 @@ def ethernet_em(root: str = "/") -> str:
     for dev in names:
         base = ("bus/pci/devices", dev)
         device = _sysfs(root, *base, "device").lower().removeprefix("0x")
-        if (_sysfs(root, *base, "vendor").lower() == "0x8086" and device in ETHERNET_EM
-                and _sysfs(root, *base, "class").lower().startswith("0x0200")):
+        if (_sysfs(root, *base, "vendor").lower() == "0x8086" and device in known
+                and _sysfs(root, *base, "class").lower().startswith(kind)):
             return device
     return ""
+
+
+def ethernet_em(root: str = "/") -> str:
+    """L'identificativo PCI della scheda Ethernet Intel che la rete di Anathema sa guidare, "" se non c'è."""
+    return _intel_pci(root, ETHERNET_EM, "0x0200")
+
+
+def wifi_itlwm(root: str = "/") -> str:
+    """L'identificativo PCI della scheda Wi-Fi Intel che su macOS 27 può guidare solo itlwm, "" se non c'è."""
+    return _intel_pci(root, WIFI_ITLWM, "0x0280")
 
 
 def driver_memory(platform: str, stolen_mb: int | None) -> dict:

@@ -1265,7 +1265,8 @@ class GuideFlow(unittest.TestCase):
         hana.open_area = lambda dev, fs: (calls.append(("open", dev, fs)), (True, ""))[1]
         hana.bootstrap = lambda: (calls.append(("bootstrap",)), (True, ""))[1]
         hana.source = lambda: (calls.append(("source",)), (True, ""))[1]
-        hana.start = lambda phase, *a, licenses=False: (calls.append(("start", phase, *a, licenses)), (True, ""))[1]
+        hana.start = lambda phase, *a, licenses=False, extra=None: (
+            calls.append(("start", phase, *a, licenses, *([extra] if extra else []))), (True, ""))[1]
         hana.stop = lambda: calls.append(("stop",))
         hana.close_area = lambda: calls.append(("close",))
         hana.remove_area = lambda dev, fs: (calls.append(("remove", dev, fs)), (True, "Area eliminata"))[1]
@@ -1345,6 +1346,77 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("non serve Internet", seen["choice"])
         self.assertEqual(seen["count"], 5, "with and without Metal and network, or no drivers at all")
         self.assertIn(("intel", "skl", False, False, True), calls, "straight away: nothing is downloaded from Apple")
+
+    def test_intel_wifi_choice(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("down", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=dict(self.INTEL, network="", wifi="24fd"), ready=True)
+        self.assertEqual(seen["count"], 5, "with and without Metal, with and without Wi-Fi, or nothing")
+        self.assertIn("mai provato su macOS 27 con una scheda vera", seen["choice"])
+        self.assertIn(("intel", "skl", "wifi", False, True), calls)
+
+    def _wifi_write(self, steps):
+        """«Installa su un disco» with the Wi-Fi in the loader; steps(app, pilot) answers the Wi-Fi questions."""
+        guide = self.guide
+        calls = self._hana(opened=True, built=True, intel=dict(self.INTEL, wifi="24fd"),
+                           intel_on={"modello": "skl", "rete": "wifi", "metal": "0"})
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(120, 50)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                self.assertIn("il Wi-Fi Intel con gli adattatori", " ".join(self._texts(app.screen).split()))
+                app.screen.query_one("#primary").press()
+                await pilot.pause(0.4)
+                self.assertIn("A quale Wi-Fi", self._texts(app.screen))
+                await steps(app, pilot)
+                if not isinstance(app.screen, guide.ChoiceModal):
+                    return
+                await pilot.press("enter")
+                await pilot.pause(0.4)
+                app.screen.query_one("#typed").value = "sdc"
+                app.screen.query_one("#yes").press()
+                await pilot.pause(0.4)
+        self._run(go())
+        return [c for c in calls if c[0] == "start"]
+
+    def _wifi_answer(self, key):
+        async def steps(app, pilot):
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            app.screen.query_one("#secret").value = "Casa & figli"
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            app.screen.query_one("#pw").value = key
+            await pilot.press("enter")
+            await pilot.pause(0.4)
+        return steps
+
+    def test_wifi_network_goes_to_the_disk(self):
+        self.assertEqual(self._wifi_write(self._wifi_answer("parola segreta")), [
+            ("start", "scrivi", "/dev/sdc", False, {"HML_WIFI_SSID": "Casa & figli", "HML_WIFI_CHIAVE": "parola segreta"})])
+
+    def test_wifi_wrong_password_writes_nothing(self):
+        self.assertEqual(self._wifi_write(self._wifi_answer("corta")), [])
+
+    def test_wifi_can_be_skipped_or_cancelled(self):
+        async def skip(app, pilot):
+            await pilot.press("end", "enter")
+            await pilot.pause(0.4)
+
+        async def cancel(app, pilot):
+            await pilot.press("escape")
+            await pilot.pause(0.4)
+        self.assertEqual(self._wifi_write(skip), [("start", "scrivi", "/dev/sdc", False)])
+        self.assertEqual(self._wifi_write(cancel), [])
 
     def test_intel_drivers_without_metal(self):
         seen = {}
