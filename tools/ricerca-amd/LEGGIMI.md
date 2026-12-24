@@ -37,6 +37,9 @@ PCI, nomi di simboli).
   (`KEXT:FILTRO,FILTRO ...`).
 - Con `scheda=73bf` / `73bf-rom`, `prova-amd-avvio` mette in QEMU la finta Navi 21 di `tools/simulatore-amd/` (`hml-amd.c`,
   1002:73BF, solo identità, BAR e registri contati; `crea-rom.py`: ROM minima scritta da zero, solo intestazioni ATOM).
+  Con `scheda=67df` / `67df-rom` / `570-rom` la finta Polaris RX 580/570 (`hml-amd` `modello=rx580|rx570`, ROM ATOM v1.1
+  di `crea-rom.py --polaris` con tabelle inventate), `gruppo=polaris10-fb` aggiunge `AMDFramebuffer`, `opzioni_scheda`
+  passa proprietà in più (per esempio `monitor=1`). Risultati in STATO § 3.3b (A31).
 
 Il flusso `.github/workflows/prova-amd-kc.yml` fa tutto su GitHub (input `gruppi`: famiglie, ridotti, entrambi;
 `entitlement`); scarica da Apple solo con `licenze_apple=AGREE`.

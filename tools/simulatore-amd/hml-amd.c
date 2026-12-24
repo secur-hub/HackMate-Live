@@ -35,10 +35,12 @@
  *     CONFIG_MEMSIZE (VRAM in MB, scheda «già avviata»), PCIE_EFUSE4 (revisione interna), BIOS_SCRATCH_7 con
  *     ASIC_INIT_COMPLETE, controller di memoria con GDDR5 e addestramento finito (MC_SEQ_MISC0, MC_SEQ_SUP_CNTL,
  *     MC_SEQ_TRAIN_WAKEUP_CNTL, MC_ARB_RAMCFG, MC_SHARED_CHMAP, MC_VM_FB_LOCATION), stati di GRBM/SRBM/CP fermi, SDMA
- *     fermo, VM_INVALIDATE_RESPONSE che risponde subito, HPD dei connettori (monitor=MASCHERA: sense acceso);
+ *     fermo, VM_INVALIDATE_RESPONSE che risponde subito, HPD dei connettori (monitor=MASCHERA: DC_HPD_INT_STATUS e
+ *     DC_GPIO_HPD_Y), DENTIST_DISPCLK_CNTL con i cambi di frequenza sempre finiti;
  *   - SMC (SMU 7): spazio indiretto con SMC_IND_INDEX_n/SMC_IND_DATA_n (n = 0-7 e 11, incremento automatico da
  *     SMC_IND_ACCESS_CNTL), SMC già partito come dopo il VBIOS (smu7_is_smc_ram_running: ck_disable 0 e SMC_PC_C >=
- *     0x20100, qui 0x20600, dentro la finestra 0x20500-0x206FF di AMD9500Controller::statusSMURunning; RCU_UC_EVENTS, SMU_STATUS, SMU_FIRMWARE, FIRMWARE_FLAGS), intestazione del firmware finta a 0x20000
+ *     0x20100, qui 0x20600, dentro la finestra 0x20500-0x206FF di AMD9500Controller::statusSMURunning;
+ *     RCU_UC_EVENTS, SMU_STATUS, SMU_FIRMWARE, FIRMWARE_FLAGS), intestazione del firmware finta a 0x20000
  *     (SMU74_Firmware_Header: solo indirizzi delle tabelle, nessun codice), messaggi con SMC_MESSAGE_0/SMC_RESP_0/
  *     SMC_MSG_ARG_0 che rispondono «OK» (1); LoadUcodes scrive in UcodeLoadStatus i firmware chiesti come «caricati»;
  *     la ROM anche con ixROM_INDEX/ixROM_DATA dello spazio SMC (vi_read_bios_from_rom);
@@ -104,6 +106,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlAmd, HML_AMD)
 #define P_SMC_MESSAGE_0     P_(0x94)
 #define P_SMC_RESP_0        P_(0x95)
 #define P_SMC_MSG_ARG_0     P_(0xA4)
+#define P_DPREFCLK_CNTL     P_(0x118)   /* dce_11_2_d.h */
+#define P_DENTIST_DISPCLK   P_(0x124)   /* bit 19 DISPCLK_CHG_DONE, bit 20 DPREFCLK_CHG_DONE */
+#define P_DC_GPIO_HPD_Y     P_(0x488F)  /* stato dei pin HPD: HPD1 bit 0, HPD2 bit 8, HPD3 16, HPD4 24, HPD5 26, HPD6 28 */
 #define P_VGA_RENDER_CONTROL P_(0xC0)
 #define P_D1VGA_CONTROL     P_(0xCC)
 #define P_SRBM_STATUS2      P_(0x393)   /* oss_3_0_d.h */
@@ -275,6 +280,12 @@ static const char *p_reg_name(int sp, uint64_t off)
     case P_CONFIG_MEMSIZE: return "CONFIG_MEMSIZE";
     case P_HDP_MEM_FLUSH: return "HDP_MEM_COHERENCY_FLUSH_CNTL";
     case P_CRTC_CONTROL: return "CRTC0_CONTROL";
+    case P_DPREFCLK_CNTL: return "DPREFCLK_CNTL";
+    case P_DENTIST_DISPCLK: return "DENTIST_DISPCLK_CNTL";
+    case P_DC_GPIO_HPD_Y: return "DC_GPIO_HPD_Y";
+    case P_(0xE30): return "IH_RB_CNTL";
+    case P_(0x1AA2): return "REGAMMA_LUT_DATA";
+    case P_(0x4A47): return "DIG0_DIG_BE_CNTL";
     case P_CRTC_STATUS: return "CRTC0_STATUS";
     case P_GRBM_STATUS: return "GRBM_STATUS";
     case P_GRBM_STATUS2: return "GRBM_STATUS2";
@@ -393,6 +404,15 @@ static bool p_reg_fixed(HmlAmd *s, int sp, uint64_t off, uint32_t *v)
         return true;
     }
     switch (off) {
+    case P_DC_GPIO_HPD_Y: {
+        /* pin HPD come li legge AMD9500Controller (terzo giro di A31: legge DC_GPIO_HPD_Y, non DC_HPD_INT_STATUS) */
+        static const uint8_t sh[6] = { 0, 8, 16, 24, 26, 28 };
+        *v = 0;
+        for (int i = 0; i < 6; i++) {
+            *v |= ((s->hpd_mask >> i) & 1) << sh[i];
+        }
+        return true;
+    }
     case P_CONFIG_MEMSIZE:
         *v = s->memsize_mb;     /* VRAM in MB; != 0 = il VBIOS ha già avviato la scheda («posted») */
         return true;
@@ -644,6 +664,8 @@ static uint32_t reg_read(HmlAmd *s, int sp, uint64_t off)
                 v |= 1;                                 /* RUN: il firmware del controller di memoria gira */
             } else if (sp == SP_MMIO && off == P_MC_SEQ_TRAIN_WAKE) {
                 v |= 0xC0000000;                        /* TRAIN_DONE_D0 e TRAIN_DONE_D1 */
+            } else if (sp == SP_MMIO && off == P_DENTIST_DISPCLK) {
+                v |= 0x180000;  /* cambio di DISPCLK e DPREFCLK finito (il controller lo leggeva 110 volte, sempre 0) */
             }
         }
         note(s, sp, 'R', off, v);
@@ -1018,6 +1040,8 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
         /* VRAM a 0xF400000000 come la mette il VBIOS (amdgpu: FB_BASE e FB_TOP in unità di 16 MB) */
         s->regs[P_MC_VM_FB_LOCATION / 4] = ((0xF400 + s->memsize_mb / 16 - 1) << 16) | 0xF400;
         s->regs[P_GB_ADDR_CONFIG / 4] = 0x22011003;     /* valore «golden» di Polaris 10 in gfx_v8_0.c */
+        /* divisori del DFS di DISPCLK e DPREFCLK diversi da 0 (valori d'esempio, non letti da una scheda vera) */
+        s->regs[P_DENTIST_DISPCLK / 4] = (0x3C << 24) | (0x3C << 8) | 0x3C;
         /* SMC: intestazione finta del firmware a 0x20000 (SMU74_Firmware_Header), solo versione e indirizzi */
         store_set(s, SP_SMC, SMC_FW_HEADER + 0x14, 0x00182600);         /* Version */
         store_set(s, SP_SMC, SMC_FW_HEADER + 0x18, 0x100);              /* HeaderSize */
