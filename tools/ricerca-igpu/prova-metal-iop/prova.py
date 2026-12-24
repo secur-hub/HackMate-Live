@@ -10,6 +10,7 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import plistlib
 import re
 import struct
 import subprocess
@@ -29,6 +30,8 @@ F_TESTO, F_DATI, LIMITE = 0x4000, 0xC000, 0x10000     # distanze nel primo file;
 FUNZ = 0x3F60                                         # la funzione, dentro __TEXT (come nella vera: vicino a fine pagina)
 SITO = F_TESTO + FUNZ
 PRIMA, DOPO = bytes.fromhex("31c0c3"), bytes.fromhex("803d16")
+FORN = F_TESTO + 0x2100                               # il byte del fornitore (un'altra pagina)
+FORN_VICINO = F_TESTO + 0x3E00                        # nella stessa pagina della funzione
 
 
 def firma(d, limite, impronte_di=None):
@@ -48,8 +51,9 @@ def firma(d, limite, impronte_di=None):
     return bytes(d[:limite]) + sb.ljust((totale + 16383) // 16384 * 16384, b"\0")
 
 
-def cache(tre=PRIMA, con_simbolo=True, uid=None):
-    """{nome: byte} dei due file; `tre` = i primi tre byte della funzione."""
+def cache(tre=PRIMA, con_simbolo=True, uid=None, forn=1, dove_forn=FORN, doppio=False):
+    """{nome: byte} dei due file; `tre` = i primi tre byte della funzione, `forn` = il byte del fornitore (None: i byte
+    intorno non ci sono), `doppio`: i byte intorno due volte."""
     d = bytearray((i * 7 + (i >> 8)) & 0xFF for i in range(LIMITE))
     d[:0x1000] = bytes(0x1000)
     d[:16] = b"dyld_v1  x86_64\0"
@@ -85,6 +89,8 @@ def cache(tre=PRIMA, con_simbolo=True, uid=None):
     corpo = b"\x80\x3d" + struct.pack("<i", dato - (VA + FUNZ + 7)) + b"\x01\x75\x51\x48\x83\x3d" + bytes(4) + b"\xff"
     assert corpo[:3] == DOPO
     d[SITO:SITO + len(corpo)] = tre + corpo[3:]
+    for a in ([dove_forn, F_TESTO + 0x1800] if doppio else [dove_forn]) if forn is not None else []:
+        d[a - 8:a + 14] = mi.FORN_PRIMA + bytes([forn]) + mi.FORN_DOPO
     return {mi.BASE: firma(d, LIMITE), mi.BASE + ".01": bytes(e)}
 
 
@@ -99,13 +105,21 @@ def esegui(funz):
     return r, out.getvalue()
 
 
-def cartella(file_, verifica=False):
+PL = "com.apple.CoreDisplay.plist"
+
+
+def pref(**k):
+    return plistlib.dumps(k, fmt=plistlib.FMT_BINARY)
+
+
+def cartella(file_, verifica=False, *opz):
     """Lancia metal-iop su una cartella: (uscita, testo, file dopo)."""
     with tempfile.TemporaryDirectory() as t:
         for n, b in file_.items():
             (Path(t) / n).write_bytes(b)
         r = subprocess.run([mi.sys.executable, "-I", "-X", "utf8", str(QUI.parent / "metal-iop.py"), "--cartella", t,
-                            *(["--verifica"] if verifica else [])], capture_output=True, text=True, encoding="utf-8")
+                            *(["--verifica"] if verifica else []), *opz], capture_output=True, text=True,
+                           encoding="utf-8")
         return r.returncode, r.stdout + r.stderr, {n: (Path(t) / n).read_bytes() for n in file_}
 
 
@@ -174,6 +188,85 @@ class ProvaIop(unittest.TestCase):
         self.assertEqual(uscita, 0, testo)
         self.assertEqual(dopo, cache(DOPO))
 
+    # --- come `build --gpu` (Anathema c87e5d82): byte del fornitore e fix39 ---
+
+    def test_fornitore_spento_di_base(self):
+        uscita, testo, dopo = cartella(cache())
+        self.assertEqual((uscita, dopo), (0, cache(DOPO)), testo)
+        self.assertIn("byte del fornitore: dyld_shared_cache_x86_64+%d = 1 (sconosciuto" % FORN, testo)
+
+    def test_fornitore(self):
+        for dove in (FORN, FORN_VICINO):            # in un'altra pagina e nella stessa della funzione
+            uscita, testo, dopo = cartella(cache(dove_forn=dove), False, "--fornitore")
+            self.assertEqual(uscita, 0, testo)
+            self.assertEqual(dopo, cache(DOPO, forn=2, dove_forn=dove))
+            self.assertIn("SCRITTO: fornitore 01 -> 02", testo)
+            uscita, testo, ancora = cartella(dopo, False, "--fornitore")
+            self.assertEqual((uscita, ancora), (0, dopo), testo)
+            self.assertNotIn("SCRITTO", testo)
+
+    def test_fornitore_verifica(self):
+        f = cache(DOPO)
+        uscita, testo, dopo = cartella(f, True, "--fornitore")
+        self.assertEqual((uscita, dopo), (3, f), testo)
+        self.assertIn("ancora da fare: fornitore", testo)
+        self.assertEqual(cartella(f, True)[0], 0)       # senza --fornitore: fix40 già tolta basta
+
+    def test_copia_gpu(self):
+        """Una copia di `build --gpu`: fix40 fuori, byte 2, nessuna preferenza di fix39. Niente da fare."""
+        f = cache(DOPO, forn=2)
+        uscita, testo, dopo = cartella(f, False, "--come-gpu")
+        self.assertEqual((uscita, dopo), (0, f), testo)
+        self.assertIn("copia costruita con `--gpu`", testo)
+        self.assertNotIn("SCRITTO", testo)
+
+    def test_fornitore_mancante_o_doppio(self):
+        self.assertIn("i byte intorno non ci sono", cartella(cache(forn=None))[1])     # senza --fornitore va
+        for f, msg in ((cache(forn=None), "non si trova"), (cache(doppio=True), "2 punti con i byte intorno")):
+            uscita, testo, dopo = cartella(f, False, "--fornitore")
+            self.assertEqual((uscita, dopo), (1, f), testo)
+            self.assertIn(msg, testo)
+        uscita, testo, dopo = cartella(cache(forn=7), False, "--fornitore")       # byte né 1 né 2: non riconosciuto
+        self.assertEqual(uscita, 1, testo)
+
+    def test_interrotta_due_punti_stessa_pagina(self):
+        f = cache(dove_forn=FORN_VICINO)
+        d = bytearray(f[mi.BASE])
+        d[SITO:SITO + 3] = DOPO                         # fix40 già scritta, byte del fornitore no, impronta vecchia
+        uscita, testo, dopo = cartella({**f, mi.BASE: bytes(d)}, False, "--fornitore")
+        self.assertEqual(uscita, 0, testo)
+        self.assertEqual(dopo, cache(DOPO, forn=2, dove_forn=FORN_VICINO))
+
+    def test_fix39(self):
+        f = {**cache(), PL: pref(useIOP=False, useIOP_onIG=False, altra=3)}
+        uscita, testo, dopo = cartella(f)                         # spento di base
+        self.assertEqual((uscita, dopo[PL]), (0, f[PL]), testo)
+        self.assertIn("fix39: presente (useIOP=NO, useIOP_onIG=NO)", testo)
+        uscita, testo, dopo = cartella(f, True, "--fix39")
+        self.assertEqual((uscita, dopo), (3, f), testo)
+        uscita, testo, dopo = cartella(f, False, "--fix39")
+        self.assertEqual(uscita, 0, testo)
+        self.assertEqual(plistlib.loads(dopo[PL]), {"altra": 3})
+        self.assertEqual(dopo[mi.BASE], cache(DOPO)[mi.BASE])
+        self.assertEqual(cartella(dopo, True, "--fix39")[0], 0)
+
+    def test_fix39_si_resta(self):
+        f = {**cache(DOPO), PL: pref(useIOP=True, useIOP_onIG=False)}
+        uscita, testo, dopo = cartella(f, False, "--fix39")
+        self.assertEqual(uscita, 0, testo)
+        self.assertEqual(plistlib.loads(dopo[PL]), {"useIOP": True})
+
+    def test_come_gpu(self):
+        f = {**cache(), PL: pref(useIOP=False, useIOP_onIG=False)}
+        uscita, testo, dopo = cartella(f, False, "--come-gpu")
+        self.assertEqual(uscita, 0, testo)
+        self.assertEqual({k: v for k, v in dopo.items() if k != PL}, cache(DOPO, forn=2))
+        self.assertEqual(plistlib.loads(dopo[PL]), {})
+        uscita, testo, _ = cartella(dopo, True, "--come-gpu")
+        self.assertEqual(uscita, 0, testo)
+        self.assertIn("copia costruita con `--gpu`", testo)
+        self.assertIn("e senza fix39", testo)
+
     def test_disco(self):
         """Un disco GPT con la cache a pezzi sparsi; apfs-edit finto con le stesse righe di Anathema v0.1.0-beta1."""
         f, base, bs = cache(), 0x100000, 4096
@@ -183,7 +276,7 @@ class ProvaIop(unittest.TestCase):
         struct.pack_into("<QQ", disco, 1024 + 128 + 32, base // 512, 0x1FFFFF // 512)       # partizione 2
         disco[base + 32:base + 36] = b"NXSB"
         struct.pack_into("<I", disco, base + 36, bs)
-        libero, stat = 200, {}
+        libero, stat, prefs, scritte = 200, {}, {"dati": pref(useIOP=False, useIOP_onIG=False)}, []
         for nome, b in f.items():
             righe, da = [f"{nome}: inode 42 parent 2 private 42 mode 100755", f"  dstream size {len(b)} alloced {len(b)} crypto 0"], 0
             for n in (3, 5, 1000):                      # pezzi in ordine inverso nel disco; la funzione sta nel secondo
@@ -204,8 +297,17 @@ class ProvaIop(unittest.TestCase):
                      '  volume "M27" role none editable\n  volume "Preboot" role preboot editable')
             elif a[2] == "ls":
                 t = "".join(f"- {i:>10} {n}\n" for i, n in enumerate([*f, mi.BASE + ".map", "dyld_shared_cache_arm64e"]))
+            elif a[2] == "get":
+                self.assertEqual(a[3:], (mi.PREF, "--out", a[5]))
+                Path(a[5]).write_bytes(prefs["dati"])
+                t = ""
+            elif a[2] == "put":                         # solo le preferenze, solo con --fix39
+                self.assertEqual((a[3], a[6:]), (mi.PREF, ("--mode", "644", "--owner", "0:0")))
+                prefs["dati"] = Path(a[5]).read_bytes()
+                scritte.append(a[3])
+                t = ""
             else:
-                self.assertEqual(a[2], "stat")          # mai comandi che scrivono
+                self.assertEqual(a[2], "stat")
                 t = stat[a[3]]
             return subprocess.CompletedProcess(a, 0, t, "")
 
@@ -230,6 +332,13 @@ class ProvaIop(unittest.TestCase):
                 self.assertEqual(rileggi(dopo), cache(DOPO))
                 self.assertLessEqual(sum(a != b for a, b in zip(disco, dopo)), 35)
                 self.assertEqual(lancia("--verifica")[0], 0)
+                self.assertEqual(scritte, [])           # senza --fix39 le preferenze non si toccano
+                self.assertEqual(lancia("--verifica", "--come-gpu")[0], 3)
+                uscita, testo = lancia("--come-gpu")
+                self.assertEqual(uscita, 0, testo)
+                self.assertEqual((rileggi(img.read_bytes()), plistlib.loads(prefs["dati"]), scritte),
+                                 (cache(DOPO, forn=2), {}, [mi.PREF]))
+                self.assertEqual(lancia("--verifica", "--come-gpu")[0], 0)
         finally:
             mi.ae = vero
 

@@ -3,32 +3,52 @@
 copia. fix40 (gen_cache.py) fa tornare sempre falso CoreDisplay::UseIOPresentment(): i primi tre byte della funzione,
 803d16, diventano 31c0c3. Qui tornano quelli di prima. Solo per le prove.
 
-    metal-iop.py --am ANATHEMA_MEDIA --img DISCO.raw [--verifica]
-    metal-iop.py --cartella CARTELLA [--verifica]
+È la stessa cosa che fa `anathema-core build --gpu` (Anathema c87e5d82, nel loro main da d7a1104), ma dopo, sulla copia
+già scritta. `--gpu` fa tre cose: lascia fuori fix40 dalla cache, mette il «byte del fornitore» di CoreDisplay (1 -> 2)
+e lascia fuori fix39 (le preferenze useIOP/useIOP_onIG = NO). Qui fix40 si toglie sempre; le altre due solo a richiesta,
+con gli stessi controlli della loro patch. Una copia già costruita con `--gpu` si riconosce e non si tocca.
+
+    metal-iop.py --am ANATHEMA_MEDIA --img DISCO.raw [--verifica] [--fornitore] [--fix39] [--come-gpu]
+    metal-iop.py --cartella CARTELLA [--verifica] [--fornitore] [--fix39] [--come-gpu]
 
 --am, --img  il disco: anathema-media apfs-edit dice (stat, sola lettura) in quali blocchi sta ogni file della cache, e
              i byte si cambiano lì. Il file system non cambia: stessi blocchi, stessa grandezza (APFS non ha somme di
              controllo sui dati dei file). Il disco non deve essere montato né in uso
---cartella   invece del disco, una cartella con i file dyld_shared_cache_x86_64* (per le prove)
---verifica   non scrive niente: dice se fix40 c'è e controlla la firma di tutte le pagine
-             (uscita 0: fix40 tolta; 3: fix40 presente; 1: qualcosa non torna)
+--cartella   invece del disco, una cartella con i file dyld_shared_cache_x86_64* (per le prove) e, se c'è,
+             com.apple.CoreDisplay.plist (le preferenze, per --fix39)
+--verifica   non scrive niente: dice cosa c'è e controlla la firma di tutte le pagine
+             (uscita 0: niente da fare; 3: c'è ancora qualcosa da togliere tra quello chiesto; 1: qualcosa non torna)
+--fornitore  anche il byte del fornitore di CoreDisplay, 1 -> 2, come `--gpu` (spento di base). CoreDisplay dà a ogni
+             framebuffer un fornitore dal nome della sua classe; se nessuno è Intel, AMD, NVIDIA o quello virtuale di
+             Apple, IOPresentment resta spento. Il byte è la risposta per «nessuno di questi» (1, sconosciuto); 2 la fa
+             diventare «grafica integrata». Serve ai framebuffer di Anathema (AnathemaFB); con i driver Intel di Tahoe
+             no: CoreDisplay riconosce già la classe Intel (prova 51391099293: IsIOPEnabled = sì senza questo byte)
+--fix39      anche fix39: toglie useIOP e useIOP_onIG quando valgono NO da /Library/Preferences/com.apple.CoreDisplay
+             (spento di base: nelle prove e nella live lo fa già metal-installa.py --togli-fix39)
+--come-gpu   tutte e tre, come `build --gpu`
 
 La firma. Ogni file della cache finisce con una firma ad hoc: una «code directory» con lo SHA-256 di ogni pagina da
-4 KiB. Il kernel confronta la pagina con quell'impronta quando la carica, quindi insieme ai tre byte si riscrive
+4 KiB. Il kernel confronta la pagina con quell'impronta quando la carica, quindi insieme ai byte si riscrive
 l'impronta della loro pagina (32 byte). Cambia così anche il cdhash (l'impronta della code directory), che però non è
-scritto da nessuna parte: su Anathema AMFI e la trust cache non ci sono e gen_cache.py stesso lo cambia a ogni
-correzione. Grandezza della firma e intestazione restano uguali, quindi nient'altro va rifatto.
+scritto da nessuna parte: gen_cache.py e anathema-core lo cambiano a ogni correzione (la cache è sempre firmata di nuovo
+ad hoc: è il «controllo di sicurezza rilassato» di `--gpu`), e la lista di fiducia del loro main (AnathemaAMFI) non
+contiene la cache, solo i programmi Mach-O. Grandezza della firma e intestazione restano uguali, quindi nient'altro va
+rifatto.
 
-Prima di scrivere si controlla tutto: i tre byte, la forma del resto della funzione, l'impronta che la pagina ha adesso.
-Se qualcosa non è come atteso si ferma senza toccare niente. Solo testo: nomi, distanze, numeri.
+Prima di scrivere si controlla tutto: i byte di ogni punto, la forma di quello che c'è intorno, l'impronta che ogni
+pagina ha adesso, le preferenze. Se qualcosa non è come atteso si ferma senza toccare niente. Solo testo: nomi,
+distanze, numeri.
 """
 import argparse
 import hashlib
+import itertools
 import os
+import plistlib
 import re
 import struct
 import subprocess
 import sys
+import tempfile
 import uuid
 
 BASE = "dyld_shared_cache_x86_64"
@@ -39,6 +59,13 @@ CON_FIX40, SENZA_FIX40 = bytes.fromhex("31c0c3"), bytes.fromhex("803d16")
 LUNGA = 12                              # byte della funzione guardati
 # la cache che Anathema conosce (26C62): lì la distanza nel file è pubblica (payload.rs, PORT-26C62.md)
 UUID_NOTA, DISTANZA_NOTA = "2faf0e8b-2109-3e8d-a587-e0885e369d8f", 127225696
+# il byte del fornitore (Anathema c87e5d82, payload.rs VENDOR): 8 byte prima, il byte, 13 byte dopo
+FORN_PRIMA = bytes.fromhex("4883f8ff0f94c0b9")
+FORN_DOPO = bytes.fromhex("00000041bf08000000440f44f9")
+SCONOSCIUTO, INTEGRATA = 1, 2
+FORN_NOTA = 128084084                  # nella 26C62, nel file principale (VENDOR_AT di c87e5d82)
+PREF = "/Library/Preferences/com.apple.CoreDisplay.plist"
+CHIAVI_FIX39 = ("useIOP", "useIOP_onIG")
 IMPRONTE = {1: ("sha1", 20), 2: ("sha256", 32), 3: ("sha256", 20), 4: ("sha384", 48)}
 
 
@@ -146,7 +173,71 @@ def dal_disco(am, img, scrive):
         if any(b == 0 for _a, _l, b in pezzi):
             ferma(f"{nome}: il file ha dei buchi")
         zone[nome] = Zona(nome, f, [(a, lungo, base + b * blocco) for a, lungo, b in pezzi], int(grande.group(1)))
-    return zone
+    return zone, dove
+
+
+# --- le preferenze di CoreDisplay (fix39) ----------------------------------------------------------------------------
+
+class PrefCartella:
+    """com.apple.CoreDisplay.plist in una cartella (prove)."""
+
+    def __init__(self, cartella):
+        self.p = os.path.join(cartella, "com.apple.CoreDisplay.plist")
+
+    def leggi(self):
+        if not os.path.isfile(self.p):
+            return None
+        with open(self.p, "rb") as f:
+            return f.read()
+
+    def scrivi(self, dati):
+        with open(self.p, "wb") as f:
+            f.write(dati)
+
+
+class PrefDisco:
+    """Le preferenze nel volume M27, con apfs-edit get e put (una transazione sua, fuori dai blocchi della cache)."""
+
+    def __init__(self, am, dove):
+        self.am, self.dove = am, dove
+
+    def leggi(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = os.path.join(t, "cd.plist")
+            r = ae(self.am, self.dove, "--volume", "M27", "get", PREF, "--out", out)
+            if r.returncode or not os.path.isfile(out):
+                return None
+            with open(out, "rb") as f:
+                return f.read()
+
+    def scrivi(self, dati):
+        with tempfile.TemporaryDirectory() as t:
+            src = os.path.join(t, "cd.plist")
+            with open(src, "wb") as f:
+                f.write(dati)
+            r = ae(self.am, self.dove, "--volume", "M27", "put", PREF, "--from", src, "--mode", "644", "--owner", "0:0")
+            if r.returncode:
+                ferma(f"apfs-edit put {PREF}: {(r.stderr or r.stdout).strip()[:300]}")
+
+
+def fix39(dati):
+    """(chiavi di fix39 presenti, preferenze senza di esse in XML o None se non cambia niente). Come root-apply di
+    Anathema: fix39 scrive useIOP e useIOP_onIG = NO; `--gpu` non le scrive. Qui si tolgono solo se valgono NO (un sì
+    messo per le prove resta)."""
+    if dati is None:
+        return [], None
+    try:
+        d = plistlib.loads(dati)
+    except Exception as e:                                  # plistlib dà errori di tipi diversi
+        ferma(f"{PREF} non si legge come plist: {e}")
+    if not isinstance(d, dict):
+        ferma(f"{PREF} non è un dizionario")
+    via = [k for k in CHIAVI_FIX39 if k in d and d[k] is False]
+    if not via:
+        return [], None
+    for k in via:
+        del d[k]
+    return via, plistlib.dumps(d, fmt=plistlib.FMT_XML)
 
 
 # --- la cache --------------------------------------------------------------------------------------------------------
@@ -185,6 +276,16 @@ class Cache:
     def leggi(self, va, n):
         z, da = self.dove(va)
         return z.leggi(da, n)
+
+    def fornitore(self, immagine):
+        """L'indirizzo del byte del fornitore: l'unico punto del __TEXT con i byte intorno di c87e5d82 e in mezzo 1 o 2.
+        None se non c'è; si ferma se ce n'è più d'uno (la loro patch li vuole unici nel file)."""
+        testo = next(s for s in self.segmenti(immagine) if s[0] == "__TEXT")
+        forma = re.compile(re.escape(FORN_PRIMA) + rb"[\x01\x02]" + re.escape(FORN_DOPO))
+        punti = [testo[1] + m.start() + len(FORN_PRIMA) for m in forma.finditer(self.leggi(testo[1], testo[2]))]
+        if len(punti) > 1:
+            ferma(f"il byte del fornitore di CoreDisplay: {len(punti)} punti con i byte intorno invece di uno")
+        return punti[0] if punti else None
 
     def comandi(self, immagine):
         if immagine not in self.immagini:
@@ -302,7 +403,14 @@ class Firma:
         return male
 
 
-def lavora(zone, verifica):
+class Sito:
+    """Un punto della cache da cambiare: dove sta, che byte ha, quali vuole, quali aveva prima della correzione."""
+
+    def __init__(self, nome, z, da, ora, voluto, partenza):
+        self.nome, self.z, self.da, self.ora, self.voluto, self.partenza = nome, z, da, ora, voluto, partenza
+
+
+def lavora(zone, verifica, fornitore=False, pref=None, togli39=False):
     c = Cache(zone)
     nota = c.uuid == UUID_NOTA
     print(f"  cache {c.uuid}" + (" (26C62, quella di Anathema)" if nota else ": NON è quella che Anathema conosce"))
@@ -321,43 +429,104 @@ def lavora(zone, verifica):
     dato = c.interruttore(CD, va)
     if not dato or ora[9:12] != bytes.fromhex("48833d"):
         ferma("il seguito della funzione non è quello atteso: niente è stato scritto")
-    presente = ora[:3] == CON_FIX40
-    print(f"  fix40: {'presente' if presente else 'già tolta'} ({ora[:3].hex()}); l'interruttore della funzione sta in "
-          f"{dato}, confrontato con {ora[6]}")
+    print(f"  fix40: {'presente' if ora[:3] == CON_FIX40 else 'già tolta'} ({ora[:3].hex()}); l'interruttore della "
+          f"funzione sta in {dato}, confrontato con {ora[6]}")
+    siti = [Sito("fix40", z, da, ora[:3], SENZA_FIX40, CON_FIX40)]
 
-    firma = Firma(z)
-    scritture = []                      # impronte da rifare: (posizione, nuova)
-    for cd in firma.cd:
-        dove, scritta, inizio, pagina = firma.pagina(cd, da)
-        if da + 3 > inizio + len(pagina):
-            ferma("i tre byte stanno a cavallo di due pagine: caso non previsto")
-        q = da - inizio
-        con, senza = (firma.impronta(cd[5], pagina[:q] + b + pagina[q + 3:]) for b in (CON_FIX40, SENZA_FIX40))
-        # «con» quando i byte sono già a posto: una scrittura interrotta a metà, si finisce
-        if scritta not in ((con,) if presente else (con, senza)):
-            ferma(f"la pagina {inizio // cd[6]} non corrisponde alla sua impronta già prima: niente è stato scritto")
-        if scritta != senza:
-            scritture.append((dove, senza))
-        print(f"  firma: pagina {inizio // cd[6]} da {cd[6]} byte, impronta a {z.nome}+{dove}, cdhash {firma.cdhash(cd)}")
+    # il byte del fornitore: si guarda sempre (dice se la copia è di `--gpu`), si cambia solo con --fornitore
+    vf = c.fornitore(CD)
+    byte = None
+    if vf is None:
+        print("  byte del fornitore: i byte intorno non ci sono" + (", non si può mettere" if fornitore else ""))
+        if fornitore:
+            ferma("il byte del fornitore di CoreDisplay non si trova: niente è stato scritto")
+    else:
+        zf, df = c.dove(vf)
+        if nota and (zf.nome, df) != (BASE, FORN_NOTA):
+            ferma(f"in questa cache il byte del fornitore deve essere a {BASE}+{FORN_NOTA}")
+        byte = zf.leggi(df, 1)[0]
+        print(f"  byte del fornitore: {zf.nome}+{df} = {byte} "
+              f"({'sconosciuto, come Apple' if byte == SCONOSCIUTO else 'grafica integrata, come --gpu'})")
+        if fornitore:
+            siti.append(Sito("fornitore", zf, df, bytes([byte]), bytes([INTEGRATA]), bytes([SCONOSCIUTO])))
 
-    if not verifica and (presente or scritture):
-        if presente:
-            z.scrivi(da, SENZA_FIX40)
-        for dove, nuova in scritture:
-            z.scrivi(dove, nuova)
-        if z.leggi(da, 3) != SENZA_FIX40:
-            ferma("i byte riletti non sono quelli scritti")
-        presente = False
-        print(f"  SCRITTO: {CON_FIX40.hex()} -> {SENZA_FIX40.hex()} e {len(scritture)} impronta/e; "
-              f"cdhash {', '.join(firma.cdhash(cd) for cd in firma.cd)}")
+    # fix39: le preferenze
+    dati = pref.leggi() if pref else None
+    via39, nuove = fix39(dati)
+    if pref:
+        print("  fix39: " + ("niente preferenze di CoreDisplay" if dati is None else
+                             f"presente ({', '.join(k + '=NO' for k in via39)})" if via39 else "non c'è"))
+    if ora[:3] == SENZA_FIX40 and byte == INTEGRATA:
+        print("  copia costruita con `--gpu` (Anathema c87e5d82 o dopo) o già passata da qui con --fornitore" +
+              (" e senza fix39" if pref and dati is not None and not via39 else ""))
 
-    male = firma.tutte()
-    if male:
-        ferma(f"{len(male)} pagine non corrispondono alla firma (la prima: {male[0]})")
-    print(f"  firma: tutte le pagine corrispondono ({sum(cd[3] for cd in firma.cd)})")
+    # la firma: per ogni pagina toccata, l'impronta scritta deve essere quella della pagina com'è oppure (una scrittura
+    # interrotta a metà: byte già scritti, impronta no) quella con alcuni punti già cambiati rimessi come prima
+    firme, scritture = {}, []
+    for s in siti:
+        firme.setdefault(s.z.nome, Firma(s.z))
+    for nome, firma in firme.items():
+        qui = [s for s in siti if s.z.nome == nome]
+        for cd in firma.cd:
+            pagine = {}
+            for s in qui:
+                dove, scritta, inizio, pagina = firma.pagina(cd, s.da)
+                if s.da + len(s.voluto) > inizio + len(pagina):
+                    ferma(f"{s.nome}: i byte stanno a cavallo di due pagine: caso non previsto")
+                pagine.setdefault(inizio, (dove, scritta, pagina, []))[3].append(s)
+            for inizio, (dove, scritta, pagina, ss) in sorted(pagine.items()):
+                def con(scelte):
+                    p = bytearray(pagina)
+                    for x, b in scelte:
+                        p[x.da - inizio:x.da - inizio + len(b)] = b
+                    return firma.impronta(cd[5], bytes(p))
+                gia = [x for x in ss if x.ora == x.voluto]
+                buone = {con([(x, x.partenza) for x in sub]) for k in range(len(gia) + 1)
+                         for sub in itertools.combinations(gia, k)}
+                if scritta not in buone:
+                    ferma(f"la pagina {inizio // cd[6]} di {nome} non corrisponde alla sua impronta già prima: "
+                          "niente è stato scritto")
+                finale = con([(x, x.voluto) for x in ss])
+                if scritta != finale:
+                    scritture.append((firma.z, dove, finale))
+                print(f"  firma: pagina {inizio // cd[6]} da {cd[6]} byte ({', '.join(x.nome for x in ss)}), impronta "
+                      f"a {nome}+{dove}, cdhash {firma.cdhash(cd)}")
+
+    cambia = [s for s in siti if s.ora != s.voluto]
+    if not verifica and (cambia or scritture or (togli39 and nuove)):
+        # tutti i punti controllati prima di scrivere il primo; prima le preferenze (transazione di apfs-edit), poi i
+        # byte della cache al loro posto nel disco
+        if togli39 and nuove:
+            pref.scrivi(nuove)
+            if fix39(pref.leggi())[0]:
+                ferma("fix39: le preferenze rilette hanno ancora useIOP = NO")
+            print(f"  SCRITTO: tolte dalle preferenze {', '.join(via39)}")
+            via39 = []
+        for s in cambia:
+            s.z.scrivi(s.da, s.voluto)
+        for zz, dove, nuova in scritture:
+            zz.scrivi(dove, nuova)
+        for s in cambia:
+            if s.z.leggi(s.da, len(s.voluto)) != s.voluto:
+                ferma(f"{s.nome}: i byte riletti non sono quelli scritti")
+            print(f"  SCRITTO: {s.nome} {s.ora.hex()} -> {s.voluto.hex()}")
+            s.ora = s.voluto
+        if cambia or scritture:
+            print(f"  SCRITTO: {len(scritture)} impronta/e; cdhash " +
+                  ", ".join(f.cdhash(cd) for f in firme.values() for cd in f.cd))
+
+    for nome, firma in firme.items():
+        male = firma.tutte()
+        if male:
+            ferma(f"{nome}: {len(male)} pagine non corrispondono alla firma (la prima: {male[0]})")
+        print(f"  firma: tutte le pagine di {nome} corrispondono ({sum(cd[3] for cd in firma.cd)})" if len(firme) > 1
+              else f"  firma: tutte le pagine corrispondono ({sum(cd[3] for cd in firma.cd)})")
+    presente = siti[0].ora == CON_FIX40
+    resta = [s.nome for s in siti if s.ora != s.voluto] + (["fix39"] if togli39 and via39 else [])
     print("  esito: " + ("fix40 PRESENTE, UseIOPresentment() risponde sempre no" if presente else
-                         "fix40 TOLTA, UseIOPresentment() decide da sola"))
-    return 3 if presente else 0
+                         "fix40 TOLTA, UseIOPresentment() decide da sola") +
+          (f"; ancora da fare: {', '.join(x for x in resta if x != 'fix40')}" if set(resta) - {"fix40"} else ""))
+    return 3 if resta else 0
 
 
 def main():
@@ -366,13 +535,23 @@ def main():
     ap.add_argument("--img")
     ap.add_argument("--cartella")
     ap.add_argument("--verifica", action="store_true")
+    ap.add_argument("--fornitore", action="store_true", help="anche il byte del fornitore di CoreDisplay (1 -> 2)")
+    ap.add_argument("--fix39", action="store_true", help="anche fix39 (useIOP/useIOP_onIG = NO) dalle preferenze")
+    ap.add_argument("--come-gpu", action="store_true", help="fix40, byte del fornitore e fix39, come build --gpu")
     A = ap.parse_args()
     if bool(A.cartella) == bool(A.am and A.img):
         ap.error("servono --am e --img, oppure --cartella")
-    print("== Metal: fix40 (IOPresentment) nella cache dyld x86_64" + (", sola verifica" if A.verifica else ""))
-    zone = dalla_cartella(A.cartella, not A.verifica) if A.cartella else dal_disco(A.am, A.img, not A.verifica)
+    fornitore, togli39 = A.fornitore or A.come_gpu, A.fix39 or A.come_gpu
+    altro = [x for x, si in (("byte del fornitore", fornitore), ("fix39", togli39)) if si]
+    print("== Metal: fix40 (IOPresentment) nella cache dyld x86_64" + "".join(f", {x}" for x in altro) +
+          (", sola verifica" if A.verifica else ""))
+    if A.cartella:
+        zone, pref = dalla_cartella(A.cartella, not A.verifica), PrefCartella(A.cartella)
+    else:
+        zone, dove = dal_disco(A.am, A.img, not A.verifica)
+        pref = PrefDisco(A.am, dove)
     try:
-        return lavora(zone, A.verifica)
+        return lavora(zone, A.verifica, fornitore, pref, togli39)
     finally:
         for z in zone.values():
             z.f.close()

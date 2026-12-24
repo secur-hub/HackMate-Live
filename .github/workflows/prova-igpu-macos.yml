@@ -249,10 +249,15 @@ jobs:
           # hml_cd=K=V,K=V scrive chiavi in com.apple.CoreDisplay.plist, hml_pref=1 traccia le preferenze lette e lo stato di
           # CoreDisplay (solo prove); il resto come si-ca
           # si-iop: come si-sw con hml_pref=1, ma senza fix40 (fix39 la toglie già si-sw): metal-iop.py, più sotto
+          # con hml_gpu=1 (solo prove) la cache diventa come quella di `anathema-core build --gpu` (Anathema c87e5d82): in più
+          # il byte del fornitore di CoreDisplay (metal-iop.py --come-gpu; fix39 la toglie comunque metal-installa.py)
           if [ "$METAL" = si-iop ]; then
             METAL=si-sw; echo "HML_IOP=1" >> "$GITHUB_ENV"
+            resto=; gpu=0
+            for a in $ARGOMENTI; do case "$a" in hml_gpu=*) gpu=${a#hml_gpu=} ;; *) resto="${resto:+$resto }$a" ;; esac; done
+            ARGOMENTI=$resto; echo "HML_GPU=$gpu" >> "$GITHUB_ENV"
             case " $ARGOMENTI " in *" hml_pref="*) ;; *) ARGOMENTI="${ARGOMENTI:+$ARGOMENTI }hml_pref=1" ;; esac
-            echo "si-iop: come si-sw, in più toglie fix40 (CoreDisplay::UseIOPresentment)"
+            echo "si-iop: come si-sw, in più toglie fix40 (CoreDisplay::UseIOPresentment)$([ "$gpu" != 1 ] || echo "; come --gpu: anche il byte del fornitore")"
           fi
           if [ "$METAL" = si-sw ]; then
             METAL=si-ca; resto=; cd=; pref=0
@@ -336,7 +341,9 @@ jobs:
               $([ "$METAL" = diagnosi ] && echo "--stderr-console --ambiente OS_ACTIVITY_DT_MODE=1 --ambiente MTL_MONOLITHIC_COMPILER=1 --ambiente HML_METAL_INTERNO=1 --xpc-ambiente /System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/Info.plist:DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib") $altro
             # si-iop: via fix40 dalla cache x86_64 nel disco, prima delle analisi qui sotto (se non riesce la prova si ferma)
             if [ "${HML_IOP:-0}" = 1 ]; then
-              sudo python3 -I tools/ricerca-igpu/metal-iop.py --am /work/metal/anathema-media --img /work/usb.raw
+              # prima solo uno sguardo, con i criteri di `--gpu` (uscita 3: c'è da fare), poi la scrittura
+              sudo python3 -I tools/ricerca-igpu/metal-iop.py --am /work/metal/anathema-media --img /work/usb.raw --verifica --come-gpu || true
+              sudo python3 -I tools/ricerca-igpu/metal-iop.py --am /work/metal/anathema-media --img /work/usb.raw $([ "${HML_GPU:-0}" != 1 ] || echo --come-gpu)
             fi
             # si-ca con hml_roi=1: la funzione di QuartzCore in cui cade WindowServer, dalla cache x86_64 di macOS 27
             # del disco (solo nomi e numeri; la cache resta nella macchina e si cancella); hml_roi=2: anche chi scrive i
