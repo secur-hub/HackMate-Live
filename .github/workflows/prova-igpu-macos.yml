@@ -74,7 +74,7 @@ on:
         options: ["no", si, "si-con-fix39", diagnosi, "diagnosi-plugin-originale", "si-compilatore-interno", "si-servizio", "si-con-fix65", "si-ca", "si-sw", "si-iop", live]
         default: "no"
       adattatore:
-        description: "Come arriva HMLMetalAdattatore in WindowServer: inserisci = DYLD_INSERT_LIBRARIES nel plist di WindowServer (metal-installa.py --inserisci, come finora); driver = il driver Metal rifirmato lo chiede lui (LC_LOAD_WEAK_DYLIB, HML_ADATTATORE_NEL_DRIVER=1 in metal-pezzi.sh), senza --inserisci: la strada per gli Anathema con la lista di fiducia, dove WindowServer perde le variabili DYLD_"
+        description: "Come arriva HMLMetalAdattatore in WindowServer: inserisci = DYLD_INSERT_LIBRARIES nel plist di WindowServer (metal-installa.py --inserisci, come finora); driver = il driver Metal rifirmato lo chiede lui (LC_LOAD_WEAK_DYLIB, HML_ADATTATORE_NEL_DRIVER=1 in metal-pezzi.sh), senza --inserisci: la strada per gli Anathema con la lista di fiducia, dove WindowServer perde le variabili DYLD_. Con driver l'adattatore arriva con dlopen e dyld non applica le sue interposizioni (__interpose): restano i metodi, la traccia di Metal e HML_SCHERMO, mancano le righe IOKit, IOServiceOpen e pref della traccia e le risposte finte di hml_finta e hml_identita (run 51605491826)"
         type: choice
         options: [inserisci, driver]
         default: inserisci
