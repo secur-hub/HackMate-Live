@@ -237,7 +237,7 @@ jobs:
           echo "== eventi arrivati a macOS (HIDIdleTime)"
           python3 -I "$GITHUB_WORKSPACE/tools/ricerca-anathema-nuovo/g2/servizio-g2.py" rapporto serial.log fasi.txt 2>&1 || true
           echo "== stato dei driver d'input nel registro"
-          grep -a 'HMLINPUT stato' serial.log | cut -c1-400 | head -20
+          grep -a 'HMLINPUT stato' serial.log | cut -c1-400 | awk '!s[$0]++' | head -40
           echo "== servizio di prova: registro di IOKit (righe HMLINPUT, senza le letture di HIDIdleTime)"
           grep -a 'HMLINPUT' serial.log | grep -v 'HMLINPUT inattivo' | cut -c1-260 | head -400
           echo "== servizio di prova: prime e ultime letture di HIDIdleTime"
