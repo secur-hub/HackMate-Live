@@ -318,6 +318,34 @@ def wav(argv):
     print(f"   picco {picco} (tono scritto: 16000), secondi con suono: {sonori}")
     for t, m, hz in pezzi[:20]:
         print(f"   al secondo {t}: picco {m}, frequenza circa {hz:.0f} Hz (tono: {FREQ} Hz)")
+    # A25: il tono è intero? Pezzi di suono separati da più di 0,2 s di silenzio; dentro ogni pezzo i buchi (più di 2 ms
+    # quasi a zero: un seno di 1000 Hz a 16000 resta sotto 200 per meno di 0,01 ms) e la frequenza contata solo sul suono
+    soglia, buco_min, stacco = 200, max(1, rate // 500), rate // 5
+    pezzi_t, i, n = [], 0, len(v_all)
+    while i < n:
+        while i < n and abs(v_all[i]) < soglia:
+            i += 1
+        if i >= n:
+            break
+        inizio, ultimo, buchi, zitto, corsa = i, i, [], 0, 0
+        while i < n:
+            if abs(v_all[i]) >= soglia:
+                if corsa >= buco_min:
+                    buchi.append(corsa)
+                corsa, ultimo = 0, i
+            else:
+                corsa += 1
+                if corsa > stacco:
+                    break
+            i += 1
+        seg = v_all[inizio:ultimo + 1]
+        z = sum(1 for k in range(1, len(seg)) if (seg[k - 1] < 0) != (seg[k] < 0))
+        dur = len(seg) / rate
+        suono = max(dur - sum(buchi) / rate, 1e-9)
+        pezzi_t.append((inizio / rate, dur, len(buchi), sum(buchi) * 1000 / rate, z / (2 * suono)))
+    for t, dur, nb, ms, hz in pezzi_t[:12]:
+        esito = "intero" if nb == 0 and abs(hz - FREQ) < 20 else ("con buchi" if nb else "frequenza diversa")
+        print(f"   tono dal secondo {t:.2f}: {dur:.3f} s, {nb} buchi ({ms:.0f} ms in tutto), {hz:.0f} Hz: {esito}")
     return 0
 
 
