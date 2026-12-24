@@ -1,6 +1,6 @@
 /* Prova del disegno 3D di prova di hml-igd (hml-igd-3d.h) fuori da QEMU: una memoria finta, i comandi Gen9 di due
  * disegni (un rettangolo con texture e blend su un render target in tiling X, una striscia di triangoli a colore pieno
- * in punti dello schermo) e il controllo dei punti scritti. Atteso: «PROVA 3D OK»; esce con 1 se qualcosa non va.
+ * in punti dello schermo) e il controllo dei punti scritti; poi le opzioni di F12 (pulizia-gen9, maschere, attribuzione). Atteso: «PROVA 3D OK»; esce con 1 se qualcosa non va.
  *   mkdir -p /tmp/q/qemu && touch /tmp/q/qemu/rcu.h
  *   cc -Wall -Wextra -I/tmp/q -o prova-3d prova-3d.c $(pkg-config --cflags --libs glib-2.0) -lm && ./prova-3d */
 #include <stdio.h>
@@ -31,7 +31,7 @@ typedef struct { int x; } AddressSpace, MemoryRegion;
 #define MEM (64u << 20)
 static uint8_t *mem;
 
-typedef struct HmlIgd { bool d3d; struct D3 *d3; uint64_t blt_done, blt_px, blt_skipped; } HmlIgd;
+typedef struct HmlIgd { bool d3d, d3attr, d3clr9, d3mask; struct D3 *d3; uint64_t blt_done, blt_px, blt_skipped; } HmlIgd;
 typedef struct GtCtx { int e; uint64_t lrca; } GtCtx;
 
 static AddressSpace as0;
@@ -242,6 +242,52 @@ static void prova(HmlIgd *s, GtCtx *c)
     d3_report(s, 60);
 }
 
+/* F12: pulizia veloce con il colore delle DW12-15 (pulizia-gen9=on), maschera R8 sul colore dei vertici (maschere=on),
+ * chi ha scritto i punti dello schermo (attribuzione=on). Si fa dopo prova(), con lo stesso stato. */
+static void prova_f12(HmlIgd *s, GtCtx *c)
+{
+    D3 *d = s->d3;
+    /* pulizia veloce: colore 0,25 0,5 0,75 1 nelle DW12-15 della superficie del render target */
+    putf(SBA_SURF + 0x40 + 48, 0.25f); putf(SBA_SURF + 0x40 + 52, 0.5f);
+    putf(SBA_SURF + 0x40 + 56, 0.75f); putf(SBA_SURF + 0x40 + 60, 1.0f);
+    uint32_t psc[12] = { 0x7820000A, 0x3000 };
+    psc[6] = 1 | 1u << 8;
+    cmd(s, c, psc, 12);
+    uint32_t prim[7] = { 0x7B000005, 0, 3, 0, 1, 0, 0 };
+    cmd(s, c, prim, 7);
+    printf("    pulizia: punto (2,2) = %08x\n", rt_px(2, 2));
+    controlla(rt_px(2, 2) == 0xFF4080BFu && rt_px(63, 31) == 0xFF4080BFu, "pulizia veloce con il colore delle DW12-15");
+    /* maschera R8 8x8 tutta a 128 sul colore rosso dei vertici, blend premoltiplicato sopra la pulizia */
+    put32(SBA_SURF + 4, 0xC0);
+    surface(SBA_SURF + 0xC0, 0x140, 0, 8, 8, 8, 0x510000);
+    memset(mem + 0x510000, 128, 64);
+    struct { float x, y, z, w, u, v; uint8_t c[4]; } v4[3] = {
+        { 0.5f, -0.5f, 0, 1, 1, 1, { 255, 0, 0, 255 } }, { -0.5f, -0.5f, 0, 1, 0, 1, { 255, 0, 0, 255 } },
+        { -0.5f, 0.5f, 0, 1, 0, 0, { 255, 0, 0, 255 } } };
+    memcpy(mem + 0x640000, v4, sizeof(v4));
+    uint32_t vbs[5] = { 0x78080003, 0u << 26 | 28, 0x640000, 0, sizeof(v4) };
+    uint32_t ves[7] = { 0x78090005, 0u << 26 | 1u << 25 | 0x000u << 16 | 0, 0x11110000,
+                        0u << 26 | 1u << 25 | 0x085u << 16 | 16, 0x11320000, 0u << 26 | 1u << 25 | 0x0C7u << 16 | 24, 0x11110000 };
+    uint32_t topo[2] = { 0x784B0000, 0x0F };
+    uint32_t ps[12] = { 0x7820000A, 0x1000 };
+    ps[6] = 1;
+    uint32_t cvs[11] = { 0x78150009 };
+    cmd(s, c, cvs, 11); cmd(s, c, vbs, 5); cmd(s, c, ves, 7); cmd(s, c, topo, 2); cmd(s, c, ps, 12);
+    cmd(s, c, prim, 7);
+    uint32_t p = rt_px(31, 15);
+    printf("    maschera: punto (31,15) = %08x\n", p);
+    controlla(((p >> 16) & 0xFF) >= 158 && ((p >> 16) & 0xFF) <= 162 && ((p >> 8) & 0xFF) >= 62 && ((p >> 8) & 0xFF) <= 65,
+              "maschera R8: rosso a metà sopra la pulizia");
+    controlla(rt_px(2, 2) == 0xFF4080BFu, "fuori dalla maschera resta la pulizia");
+    d3_report(s, 120);
+    D3Own *o = &d->own[0];
+    controlla(o->px && o->w == 64 && o->h == 32, "attribuzione: immagine dello schermo seguita");
+    uint32_t id_mask = o->px ? o->px[15 * 64 + 31] >> 12 : 0, id_clear = o->px ? o->px[2 * 64 + 2] >> 12 : 0;
+    controlla(id_mask && id_clear && id_mask != id_clear && d->wlist[id_clear]->kind == 3 && d->wlist[id_mask]->kind == 0,
+              "attribuzione: la pulizia e la maschera sono due scrittori");
+    controlla(o->px && (o->px[2 * 64 + 2] & 0xFFF) == 0x48B, "attribuzione: colore a 4 bit della pulizia");
+}
+
 int main(void)
 {
     mem = g_malloc0(MEM);
@@ -253,6 +299,12 @@ int main(void)
     slow_pages = 1;
     HmlIgd s2 = { .d3d = true };
     prova(&s2, &c);
+    /* F12: con attribuzione=on, pulizia-gen9=on e maschere=on */
+    memset(mem, 0, MEM);
+    slow_pages = 0;
+    HmlIgd s3 = { .d3d = true, .d3attr = true, .d3clr9 = true, .d3mask = true };
+    prova(&s3, &c);
+    prova_f12(&s3, &c);
     if (errori) {
         printf("PROVA 3D: %d errori\n", errori);
         return 1;

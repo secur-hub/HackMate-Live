@@ -85,6 +85,34 @@ typedef struct D3Tlb {
     uint64_t pa;
 } D3Tlb;
 
+/* attribuzione=on (F12): uno «scrittore» è un tipo di disegno (impronta del PS, come lo disegna il simulatore, formato
+ * della texture). Per ogni immagine dello schermo si ricorda chi ha scritto ogni punto e di che colore. */
+#define D3_MAXW   4000
+#define D3_MAXOWN 6
+typedef struct D3Writer {
+    uint64_t key, hash;
+    uint32_t id;
+    int kind;                       /* 0 texture, 1 colore dai vertici, 2 colore costante, 3 pulizia veloce, 4 riempimento */
+    uint32_t tex_fmt, tex_w, tex_h, tex_tile, tex_chsel, samp_type, nsample, blend_e0, wmask, rt_fmt, rt_w, rt_h;
+    uint32_t psize, tce;
+    uint64_t tex_pa;
+    float konst[4], vcol[4];
+    uint64_t draws, draws_screen, px_screen, px_all;
+    uint16_t mg_c[4], mt_c[4];      /* colori RGBA a 4 bit più frequenti (Misra-Gries): in uscita e texel letti */
+    uint64_t mg_n[4], mt_n[4];
+    bool said;
+} D3Writer;
+
+typedef struct D3Own {
+    uint64_t pa;                    /* pagina fisica dell'inizio dell'immagine */
+    uint32_t w, h;
+    uint32_t *px;                   /* scrittore << 12 | RGB a 4 bit; 0 = mai scritto dal 3D */
+} D3Own;
+
+typedef struct D3Src {              /* chi ha scritto per ultimo una superficie (pagina fisica dell'inizio) */
+    uint32_t last_id, n3d, nblit, nclear;
+} D3Src;
+
 typedef struct D3 {
     GHashTable *states;             /* lrca -> D3State */
     GHashTable *kernels;            /* indirizzo -> D3Kernel */
@@ -106,6 +134,12 @@ typedef struct D3 {
     int64_t win_start, win_ns;      /* tempo speso nell'ultimo secondo: oltre il 95% i disegni si saltano */
     uint64_t skip_budget, pulled_fill, skip_complex;
     GtCtx *cur;                     /* il contesto del disegno in corso (per le descrizioni) */
+    /* attribuzione=on */
+    GHashTable *writers;            /* chiave -> D3Writer */
+    D3Writer *wlist[D3_MAXW + 1];
+    uint32_t nwriters, attr_said, clears_said;
+    D3Own own[D3_MAXOWN];
+    GHashTable *srcs;               /* pagina fisica -> D3Src */
 } D3;
 
 static const char *const d3_opname[128] = {
@@ -815,7 +849,221 @@ typedef struct D3Draw {
     bool nonorm;
     int x0, y0, x1, y1;             /* rettangolo di taglio (incluso x0,y0, escluso x1,y1) */
     uint64_t pixels;
+    bool mask1;                     /* maschere=on e texture a un canale: copertura del colore */
+    D3Writer *wr;                   /* attribuzione=on */
+    D3Own *own;                     /* attribuzione=on e render target sullo schermo */
 } D3Draw;
+
+/* --- attribuzione=on ------------------------------------------------------------------------------------------ */
+static inline uint16_t d3_rgba4(const float c[4])
+{
+    return (uint16_t)((d3_u8(c[0]) >> 4) << 12 | (d3_u8(c[1]) >> 4) << 8 | (d3_u8(c[2]) >> 4) << 4 | d3_u8(c[3]) >> 4);
+}
+
+static void d3_mg(uint16_t *cv, uint64_t *nv, uint16_t c)
+{
+    int fr = -1;
+    for (int i = 0; i < 4; i++) {
+        if (nv[i] && cv[i] == c) {
+            nv[i]++;
+            return;
+        }
+        if (!nv[i] && fr < 0) {
+            fr = i;
+        }
+    }
+    if (fr >= 0) {
+        cv[fr] = c;
+        nv[fr] = 1;
+        return;
+    }
+    for (int i = 0; i < 4; i++) {
+        nv[i]--;
+    }
+}
+
+static D3Src *d3_src(D3 *d, uint64_t pa, bool make)
+{
+    if (!d->srcs) {
+        d->srcs = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, g_free);
+    }
+    D3Src *r = g_hash_table_lookup(d->srcs, &pa);
+    if (!r && make) {
+        if (g_hash_table_size(d->srcs) > 65536) {
+            g_hash_table_remove_all(d->srcs);
+        }
+        uint64_t *k = g_new(uint64_t, 1);
+        *k = pa;
+        r = g_new0(D3Src, 1);
+        g_hash_table_insert(d->srcs, k, r);
+    }
+    return r;
+}
+
+/* il blitter (hml-igd-inv.h) ha scritto una superficie che comincia a va */
+static G_GNUC_UNUSED void d3_note_blit(HmlIgd *s, GtCtx *c, bool g, uint64_t va)
+{
+    uint64_t pa;
+    if (!s->d3attr || !s->d3 || !gt_xlate(s, c, g, va & ~0xFFFull, &pa)) {
+        return;
+    }
+    D3Src *r = d3_src(s->d3, pa & ~0xFFFull, true);
+    r->nblit++;
+    r->last_id = 0xFFFF;
+}
+
+static D3Writer *d3_writer(D3 *d, uint64_t hash, int kind, const D3Surf *tex, uint32_t extra)
+{
+    if (!d->writers) {
+        d->writers = g_hash_table_new_full(g_int64_hash, g_int64_equal, NULL, g_free);
+    }
+    uint64_t key = (hash * 31 + (uint64_t)kind) * 1099511628211ull ^ ((uint64_t)(tex ? tex->fmt : 0x3FF) << 20 | extra);
+    D3Writer *w = g_hash_table_lookup(d->writers, &key);
+    if (!w) {
+        if (d->nwriters >= D3_MAXW) {
+            return NULL;
+        }
+        w = g_new0(D3Writer, 1);
+        w->key = key;
+        w->hash = hash;
+        w->kind = kind;
+        w->id = ++d->nwriters;
+        d->wlist[w->id] = w;
+        g_hash_table_insert(d->writers, &w->key, w);
+    }
+    return w;
+}
+
+static D3Own *d3_own(D3 *d, uint64_t pa, const D3Surf *rt)
+{
+    D3Own *fr = NULL;
+    for (int i = 0; i < D3_MAXOWN; i++) {
+        if (d->own[i].px && d->own[i].pa == pa && d->own[i].w == rt->w && d->own[i].h == rt->h) {
+            return &d->own[i];
+        }
+        if (!d->own[i].px && !fr) {
+            fr = &d->own[i];
+        }
+    }
+    if (!fr || rt->w > 8192 || rt->h > 8192) {
+        return NULL;
+    }
+    fr->pa = pa;
+    fr->w = rt->w;
+    fr->h = rt->h;
+    fr->px = g_new0(uint32_t, (size_t)rt->w * rt->h);
+    return fr;
+}
+
+static void d3_writer_say(HmlIgd *s, D3 *d, D3Writer *w, int depth)
+{
+    static const char *const kn[] = { "texture", "colore dai vertici", "colore costante", "pulizia veloce", "riempimento" };
+    if (!w || w->said) {
+        return;
+    }
+    w->said = true;
+    char src[160] = "";
+    D3Writer *sw = NULL;
+    if (w->kind == 0) {
+        D3Src *r = d3_src(d, w->tex_pa, false);
+        if (!r) {
+            snprintf(src, sizeof(src), "nessuno (né 3D né blitter)");
+        } else {
+            if (r->last_id && r->last_id <= D3_MAXW) {
+                sw = d->wlist[r->last_id];
+            }
+            snprintf(src, sizeof(src), "ultimo %s%u, disegni 3D %u, pulizie %u, blit %u",
+                     r->last_id == 0xFFFF ? "blitter" : "scrittore n.", r->last_id == 0xFFFF ? 0 : r->last_id, r->n3d,
+                     r->nclear, r->nblit);
+        }
+    }
+    SAY("a3d: scrittore n.%u: PS %016" PRIx64 " (%u byte, campionature %u, tipo %u), %s; render target formato %#x %ux%u; "
+        "texture formato %#x %ux%u tiling %u canali %03x coordinate %s, scritta da: %s; blend %08x maschera %x; "
+        "costante %.3g %.3g %.3g %.3g; colore dei vertici %.3g %.3g %.3g %.3g; disegni %" PRIu64 " (sullo schermo %" PRIu64
+        "), punti %" PRIu64 " (sullo schermo %" PRIu64 "); in uscita (RGBA a 4 bit) %04x~%" PRIu64 " %04x~%" PRIu64
+        " %04x~%" PRIu64 " %04x~%" PRIu64 "; texel %04x~%" PRIu64 " %04x~%" PRIu64 " %04x~%" PRIu64 " %04x~%" PRIu64,
+        w->id, w->hash, w->psize, w->nsample, w->samp_type, kn[w->kind], w->rt_fmt, w->rt_w, w->rt_h, w->tex_fmt, w->tex_w,
+        w->tex_h, w->tex_tile, w->tex_chsel, w->tce ? "dai vertici" : "stese", src[0] ? src : "-", w->blend_e0, w->wmask,
+        w->konst[0], w->konst[1], w->konst[2], w->konst[3], w->vcol[0], w->vcol[1], w->vcol[2], w->vcol[3], w->draws,
+        w->draws_screen, w->px_all, w->px_screen, w->mg_c[0], w->mg_n[0], w->mg_c[1], w->mg_n[1], w->mg_c[2], w->mg_n[2],
+        w->mg_c[3], w->mg_n[3], w->mt_c[0], w->mt_n[0], w->mt_c[1], w->mt_n[1], w->mt_c[2], w->mt_n[2], w->mt_c[3],
+        w->mt_n[3]);
+    if (sw && depth < 4) {
+        d3_writer_say(s, d, sw, depth + 1);
+    }
+}
+
+/* chi ha scritto i punti delle immagini dello schermo (ogni 60 s, con il riepilogo) */
+static void d3_attr_report(HmlIgd *s, D3 *d, uint32_t secs)
+{
+    g_autofree uint32_t *cnt = g_new0(uint32_t, D3_MAXW + 1);
+    g_autofree uint32_t *hist = g_new0(uint32_t, 8 * 4096);
+    g_autofree int16_t *slot = g_new0(int16_t, D3_MAXW + 1);
+    for (int i = 0; i < D3_MAXOWN; i++) {
+        D3Own *o = &d->own[i];
+        if (!o->px) {
+            continue;
+        }
+        size_t n = (size_t)o->w * o->h;
+        memset(cnt, 0, sizeof(uint32_t) * (D3_MAXW + 1));
+        for (size_t k = 0; k < n; k++) {
+            cnt[MIN(o->px[k] >> 12, D3_MAXW)]++;
+        }
+        uint32_t top[8] = { 0 };
+        int nt = 0;
+        for (int t = 0; t < 8; t++) {
+            uint32_t best = 0;
+            for (uint32_t id = 1; id <= d->nwriters; id++) {
+                bool used = false;
+                for (int u = 0; u < nt; u++) {
+                    used |= top[u] == id;
+                }
+                if (!used && cnt[id] > cnt[best]) {
+                    best = id;
+                }
+            }
+            if (!best || !cnt[best]) {
+                break;
+            }
+            top[nt++] = best;
+        }
+        memset(slot, 0, sizeof(int16_t) * (D3_MAXW + 1));
+        memset(hist, 0, sizeof(uint32_t) * 8 * 4096);
+        for (int t = 0; t < nt; t++) {
+            slot[top[t]] = t + 1;
+        }
+        g_autofree uint32_t *all = g_new0(uint32_t, 4096);
+        for (size_t k = 0; k < n; k++) {
+            uint32_t id = MIN(o->px[k] >> 12, D3_MAXW);
+            if (id) {
+                all[o->px[k] & 0xFFF]++;
+            }
+            if (slot[id]) {
+                hist[(slot[id] - 1) * 4096 + (o->px[k] & 0xFFF)]++;
+            }
+        }
+        GString *g = g_string_new(NULL);
+        for (int t = 0; t < nt; t++) {
+            uint32_t *h = hist + t * 4096, b = 0;
+            for (uint32_t c = 1; c < 4096; c++) {
+                b = h[c] > h[b] ? c : b;
+            }
+            g_string_append_printf(g, " n.%u=%u%% (%03x %u%%)", top[t], (unsigned)((uint64_t)cnt[top[t]] * 100 / n), b,
+                                   cnt[top[t]] ? (unsigned)((uint64_t)h[b] * 100 / cnt[top[t]]) : 0);
+        }
+        uint32_t b1 = 0;
+        for (uint32_t c = 1; c < 4096; c++) {
+            b1 = all[c] > all[b1] ? c : b1;
+        }
+        SAY("a3d %us: immagine %d (fisico %#" PRIx64 ", %ux%u): mai scritti dal 3D %u%%, colore più frequente fra gli "
+            "scritti %03x %u%%; scrittori:%s", secs, i, o->pa, o->w, o->h, (unsigned)((uint64_t)cnt[0] * 100 / n), b1,
+            n - cnt[0] ? (unsigned)((uint64_t)all[b1] * 100 / (n - cnt[0])) : 0, g->len ? g->str : " nessuno");
+        g_string_free(g, true);
+        for (int t = 0; t < nt; t++) {
+            d3_writer_say(s, d, d->wlist[top[t]], 0);
+        }
+    }
+}
 
 static void d3_shade(HmlIgd *s, GtCtx *c, D3Draw *w, int x, int y, const float tc[2], const float col[4])
 {
@@ -834,7 +1082,16 @@ static void d3_shade(HmlIgd *s, GtCtx *c, D3Draw *w, int x, int y, const float t
         }
         d3_unpack(w->tex.fmt, p, src);
         d3_swizzle(w->tex.chsel, src);
-        if (w->has_col) {
+        if (w->wr) {
+            d3_mg(w->wr->mt_c, w->wr->mt_n, d3_rgba4(src));
+        }
+        if (w->mask1) {                                   /* maschere=on: il canale è la copertura del colore */
+            float m = w->tex.fmt == 0x144 ? src[3] : src[0];
+            const float *base = w->has_col ? col : w->konst;
+            for (int k = 0; k < 4; k++) {
+                src[k] = base[k] * m;
+            }
+        } else if (w->has_col) {
             for (int k = 0; k < 4; k++) {
                 src[k] *= col[k];
             }
@@ -866,6 +1123,15 @@ static void d3_shade(HmlIgd *s, GtCtx *c, D3Draw *w, int x, int y, const float t
     if (d3_pack(w->rt.fmt, dst, p)) {
         d3_wr(s, c, a, p, w->rt_bpp);
         w->pixels++;
+        if (w->wr) {
+            uint16_t c4 = d3_rgba4(dst);
+            d3_mg(w->wr->mg_c, w->wr->mg_n, c4);
+            w->wr->px_all++;
+            if (w->own && (uint32_t)x < w->own->w && (uint32_t)y < w->own->h) {
+                w->own->px[(size_t)y * w->own->w + x] = w->wr->id << 12 | c4 >> 4;
+                w->wr->px_screen++;
+            }
+        }
     }
 }
 
@@ -991,6 +1257,22 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
                     D3Surf *rt);
 static void eu_cmd(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint32_t n);
 #endif
+/* il render target è l'immagine dello schermo? (stessa pagina fisica del piano 1 della pipe A) */
+static bool d3_on_screen(HmlIgd *s, D3 *d, GtCtx *c, uint64_t base, uint64_t *ppa)
+{
+    uint64_t pa_rt = 0, pa_scr = 0, pa_live = 0;
+    bool ok = gt_xlate(s, c, false, base, &pa_rt);
+    *ppa = ok ? pa_rt : 0;
+    if (!ok) {
+        return false;
+    }
+    bool on = ggtt_phys(s, R(s, PLANE_SURF(0)) & ~0xFFFu, &pa_scr) && pa_rt == pa_scr;
+    on |= ggtt_phys(s, R(s, PLANE_SURFLIVE(0)) & ~0xFFFu, &pa_live) && pa_rt == pa_live;
+    for (int i = 0; i < 8 && pa_rt; i++) {
+        on |= d->scan_pa[i] == pa_rt;
+    }
+    return on;
+}
 
 static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint32_t len)
 {
@@ -1054,6 +1336,9 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
     }
     /* render target */
     D3Surf rt = { 0 }, tex = { 0 };
+    uint64_t pa_rt = 0;
+    bool on = false, on_done = false;
+    D3Draw w = { 0 };
     int rt_bti = pk && pk->rt_bti >= 0 ? pk->rt_bti : 0;
 #ifdef HML_EU
     if (s->eu && pk && !((st->ps[6] >> 6) & 3) && !((st->ps[6] >> 8) & 1)) {
@@ -1068,12 +1353,18 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
         d->skip_nort++;
         goto out;
     }
+    on = d3_on_screen(s, d, c, rt.base, &pa_rt);
+    on_done = true;
     bool fast_clear = (st->ps[6] >> 8) & 1;              /* 3DSTATE_PS: render target fast clear */
     if ((st->ps[6] >> 6) & 3) {                           /* risoluzione della compressione: qui non c'è niente da fare */
         d->skip_resolve++;
         goto out;
     }
-    D3Draw w = { .rt = rt, .rt_bpp = d3_bpp(rt.fmt) };
+    w.rt = rt;
+    w.rt_bpp = d3_bpp(rt.fmt);
+    if (s->d3attr && on) {
+        w.own = d3_own(d, pa_rt, &rt);
+    }
     w.textured = pk->nsample > 0 && !fast_clear;
     if (w.textured) {
         if (!d3_surface(s, c, st, st->bt_ps, pk->tex_bti[0], &tex) || !tex.ok) {
@@ -1132,9 +1423,27 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
     }
     if (fast_clear) {                                     /* Gen9: colore di pulizia a un bit per canale (DW7) */
         float cl[4] = { (rt.raw[7] >> 31) & 1, (rt.raw[7] >> 30) & 1, (rt.raw[7] >> 29) & 1, (rt.raw[7] >> 28) & 1 };
+        if (s->d3clr9) {                                  /* pulizia-gen9=on: Skylake ha il colore intero nelle DW12-15 */
+            for (int k = 0; k < 4; k++) {
+                memcpy(&cl[k], &rt.raw[12 + k], 4);
+                cl[k] = isfinite(cl[k]) ? cl[k] : 0;
+            }
+        }
+        if (s->d3attr && d->clears_said < 12) {
+            d->clears_said++;
+            SAY("a3d: pulizia veloce n.%u: render target %#" PRIx64 " formato %#x %ux%u tiling %u%s, aux %08x, dw7 %08x, "
+                "dw10-15 %08x %08x %08x %08x %08x %08x, colore usato %.4g %.4g %.4g %.4g, taglio %d,%d-%d,%d",
+                d->clears_said, rt.base, rt.fmt, rt.w, rt.h, rt.tile, on ? " (schermo)" : "", rt.raw[6], rt.raw[7],
+                rt.raw[10], rt.raw[11], rt.raw[12], rt.raw[13], rt.raw[14], rt.raw[15], cl[0], cl[1], cl[2], cl[3], w.x0,
+                w.y0, w.x1, w.y1);
+        }
         memcpy(w.konst, cl, sizeof(cl));
         w.blend_e0 = 0;
         w.wmask = 0;
+        if (s->d3attr && (w.wr = d3_writer(d, pk->hash, 3, NULL, rt.fmt))) {
+            w.wr->rt_fmt = rt.fmt; w.wr->rt_w = rt.w; w.wr->rt_h = rt.h; w.wr->psize = pk->size;
+            memcpy(w.wr->konst, cl, sizeof(cl));
+        }
         for (int y = w.y0; y < w.y1; y++) {
             for (int x = w.x0; x < w.x1; x++) {
                 d3_shade(s, c, &w, x, y, cl, cl);
@@ -1169,6 +1478,11 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
         if (okc) {
             d->pulled_fill++;
             memcpy(w.konst, col, sizeof(col));
+            if (s->d3attr && (w.wr = d3_writer(d, pk->hash, 4, NULL, rt.fmt))) {
+                w.wr->rt_fmt = rt.fmt; w.wr->rt_w = rt.w; w.wr->rt_h = rt.h; w.wr->psize = pk->size;
+                w.wr->blend_e0 = w.blend_e0;
+                memcpy(w.wr->konst, col, sizeof(col));
+            }
             for (int y = w.y0; y < w.y1; y++) {
                 for (int x = w.x0; x < w.x1; x++) {
                     d3_shade(s, c, &w, x, y, col, col);
@@ -1411,13 +1725,66 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
             goto out;
         }
     }
-    if (d->said_draws < D3_SAY_DRAWS || d->prims % 5000 == 0) {
-        d->said_draws++;
-        char esito[160];
+    if (s->d3mask && w.textured && (tex.fmt == 0x140 || tex.fmt == 0x144 || tex.fmt == 0x10A || tex.fmt == 0x10E)) {
+        w.mask1 = true;                                    /* maschere=on: colore dai vertici o dalle costanti del PS */
+        if (!w.has_col) {
+            float cp[64];
+            int n = d3_consts(s, c, st, st->const_ps, cp, 64);
+            float k0[4] = { 0, 0, 0, 1 };
+            memcpy(w.konst, k0, sizeof(k0));
+            for (int o = 0; o + 4 <= n; o += 4) {
+                if (cp[o] >= 0 && cp[o] <= 1 && cp[o + 1] >= 0 && cp[o + 1] <= 1 && cp[o + 2] >= 0 && cp[o + 2] <= 1 &&
+                    cp[o + 3] > 0 && cp[o + 3] <= 1) {
+                    memcpy(w.konst, &cp[o], sizeof(w.konst));
+                    break;
+                }
+            }
+        }
+    }
+    bool first_on_screen = false;
+    if (s->d3attr) {
+        int kind = w.textured ? 0 : w.has_col ? 1 : 2;
+        w.wr = d3_writer(d, pk->hash, kind, w.textured ? &tex : NULL, (tce >= 0) << 10 | w.mask1 << 11);
+        if (w.wr) {
+            D3Writer *wr = w.wr;
+            wr->psize = pk->size;
+            wr->nsample = pk->nsample;
+            wr->samp_type = pk->samp_type[0];
+            wr->blend_e0 = w.blend_e0;
+            wr->wmask = w.wmask;
+            wr->rt_fmt = rt.fmt; wr->rt_w = rt.w; wr->rt_h = rt.h;
+            wr->tce = tce >= 0;
+            memcpy(wr->konst, w.konst, sizeof(wr->konst));
+            memcpy(wr->vcol, sv[0].col, sizeof(wr->vcol));
+            if (w.textured) {
+                wr->tex_fmt = tex.fmt; wr->tex_w = tex.w; wr->tex_h = tex.h; wr->tex_tile = tex.tile;
+                wr->tex_chsel = tex.chsel;
+                uint64_t tpa = 0;
+                if (gt_xlate(s, c, false, tex.base, &tpa)) {
+                    wr->tex_pa = tpa & ~0xFFFull;
+                }
+            }
+            first_on_screen = w.own && wr->draws_screen == 0;
+        }
+    }
+    if (d->said_draws < D3_SAY_DRAWS || d->prims % 5000 == 0 || (first_on_screen && d->attr_said < 40)) {
+        if (first_on_screen && d->attr_said < 40) {
+            d->attr_said++;
+        } else {
+            d->said_draws++;
+        }
+        char esito[200];
         snprintf(esito, sizeof(esito), "%s, posizioni %s, texture %s, colore %s, riquadro %.0f,%.0f-%.0f,%.0f, taglio "
-                 "%d,%d-%d,%d", w.textured ? "texture" : "colore", mode == 1 ? "NDC" : mode == 2 ? "matrice" : "punti",
+                 "%d,%d-%d,%d%s%u", w.textured ? "texture" : "colore", mode == 1 ? "NDC" : mode == 2 ? "matrice" : "punti",
                  tce >= 0 ? "dai vertici" : "stesa", w.has_col ? "dai vertici" : w.has_const ? "costante" : "-",
-                 bx0, by0, bx1, by1, w.x0, w.y0, w.x1, w.y1);
+                 bx0, by0, bx1, by1, w.x0, w.y0, w.x1, w.y1, first_on_screen ? ", primo sullo schermo dello scrittore n." :
+                 w.wr ? ", scrittore n." : "", w.wr ? w.wr->id : 0);
+        if (!w.wr) {
+            char *z = strrchr(esito, '0');
+            if (z && z[1] == 0) {
+                *z = 0;
+            }
+        }
         d3_say_draw(s, d, st, vk, pk, &rt, &tex, topo, count, inst, vf, nverts, esito);
     }
     /* rasterizzazione */
@@ -1457,15 +1824,22 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
     d->pixels += w.pixels;
     d->pixels_tex += w.textured ? w.pixels : 0;
 out:
+    if (w.wr) {                                           /* attribuzione=on: conti e chi ha scritto il render target */
+        w.wr->draws++;
+        w.wr->draws_screen += w.own != NULL;
+        if (w.pixels && pa_rt) {
+            D3Src *r = d3_src(d, pa_rt & ~0xFFFull, true);
+            r->last_id = w.wr->id;
+            if (w.wr->kind == 3) {
+                r->nclear++;
+            } else {
+                r->n3d++;
+            }
+        }
+    }
     if (rt.base) {
-        /* il render target è l'immagine dello schermo? (stessa pagina fisica del piano 1 della pipe A) */
-        uint64_t pa_rt = 0, pa_scr = 0;
-        bool on = gt_xlate(s, c, false, rt.base, &pa_rt) && ggtt_phys(s, R(s, PLANE_SURF(0)) & ~0xFFFu, &pa_scr) &&
-                  pa_rt == pa_scr;
-        uint64_t pa_live = 0;
-        on |= ggtt_phys(s, R(s, PLANE_SURFLIVE(0)) & ~0xFFFu, &pa_live) && pa_rt == pa_live;
-        for (int i = 0; i < 8 && pa_rt; i++) {
-            on |= d->scan_pa[i] == pa_rt;
+        if (!on_done) {
+            on = d3_on_screen(s, d, c, rt.base, &pa_rt);
         }
         d->rt_on_screen += on;
         bool seen = false;
@@ -1670,4 +2044,7 @@ static void d3_report(HmlIgd *s, uint32_t secs)
         PRIu64 ", colori da shader complessi saltati %" PRIu64 "; più usati:%s", secs, nvs, nps, d->nkernels, d->pulled_fill,
         d->skip_budget, d->skip_complex, g->str);
     g_string_free(g, true);
+    if (s->d3attr) {
+        d3_attr_report(s, d, secs);
+    }
 }

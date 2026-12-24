@@ -259,6 +259,9 @@ struct HmlIgd {
     /* eu=on (hml-igd-eu.h, spento di base): esegue davvero VS e PS di Gen9; accende anche disegno-3d */
     bool eu;
     struct Eu *eu_st;
+    /* F12 (spenti di base): attribuzione=on (chi ha scritto ogni punto dello schermo, righe «a3d»), pulizia-gen9=on
+     * (colore delle pulizie veloci dalle DW12-15 della superficie), maschere=on (texture a un canale come copertura) */
+    bool d3attr, d3clr9, d3mask;
     /* inventario=on e blitter=on (F9, prova/f9 ba112e0, spenti di base): vedi hml-igd-inv.h */
     bool inv, blit;
     GHashTable *inv_cmds[NENGINES], *inv_seen, *inv_kernels, *inv_rt;
@@ -2773,6 +2776,9 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("eu", HmlIgd, eu, false),                         /* F13: VS e PS eseguiti (hml-igd-eu.h) */
     DEFINE_PROP_BOOL("inventario", HmlIgd, inv, false),               /* F9: che cosa arriva ai motori (righe «inv») */
     DEFINE_PROP_BOOL("blitter", HmlIgd, blit, false),                  /* F9: XY_SRC_COPY/FAST_COPY/COLOR_BLT eseguiti */                /* prova: disegna i 3DPRIMITIVE (hml-igd-3d.h) */
+    DEFINE_PROP_BOOL("attribuzione", HmlIgd, d3attr, false),           /* F12: chi scrive i punti dello schermo (righe «a3d») */
+    DEFINE_PROP_BOOL("pulizia-gen9", HmlIgd, d3clr9, false),           /* F12: colore delle pulizie veloci dalle DW12-15 */
+    DEFINE_PROP_BOOL("maschere", HmlIgd, d3mask, false),               /* F12: texture a un canale = copertura del colore */
 };
 
 static const VMStateDescription vmstate_hml_igd = {

@@ -462,6 +462,7 @@ static void gt_blt(HmlIgd *s, GtCtx *c, bool g, const uint32_t *d, uint32_t len)
             }
         }
         blt_flush(&bc);
+        d3_note_blit(s, c, g, dst.base);                          /* attribuzione=on (F12): chi scrive le texture */
         s->blt_done++;
         s->blt_px += (uint64_t)w * hgt;
         s->blt_screen += screen;

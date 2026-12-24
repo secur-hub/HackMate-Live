@@ -528,6 +528,11 @@ jobs:
               echo "== interprete EU: riepiloghi"; grep -a "hml-igd: d3d eu [0-9]" igd.log | cut -c1-1800 | tail -24 || true
               echo "== interprete EU: monitor (tutte le righe)"; grep -a "monitor: contenuto" igd.log | tail -40 || true
             fi
+            if grep -aq "hml-igd: a3d" igd.log; then
+              echo "== attribuzione (F12): chi scrive i punti dello schermo, prime righe"; grep -a "hml-igd: a3d" igd.log | cut -c1-1200 | head -150 || true
+              echo "== attribuzione (F12): ultime righe"; grep -a "hml-igd: a3d" igd.log | cut -c1-1200 | tail -150 || true
+              echo "== attribuzione (F12): primo disegno sullo schermo di ogni scrittore"; grep -a -A4 "primo sullo schermo" igd.log | grep -a "hml-igd: d3d" | cut -c1-900 | head -200 || true
+            fi
           fi
           echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
           if [ -f rete.pcap ]; then
