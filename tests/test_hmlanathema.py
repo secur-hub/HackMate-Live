@@ -452,7 +452,7 @@ class PersonalCopy(Build):
 
 class IntelDrivers(Build):
     PLAN = {"model": "skl", "platform": "59120000", "hdmi": "D", "name": "HD 530", "laptop": False, "simulated": True,
-            "network": "15b8", "memory": "", "needs_mb": 0, "stolen_mb": 64, "metal": "shaders"}
+            "network": "15b8", "memory": "", "needs_mb": 0, "stolen_mb": 64, "metal": "desktop"}
 
     def setUp(self):
         super().setUp()

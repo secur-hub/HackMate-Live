@@ -254,9 +254,9 @@ LESS_MEMORY_MB = 29
 # Schede Ethernet Intel guidate da AnathemaEM (M27_NET=1): IOPCIMatch di tools/m27/kext/AnathemaEM/Info.plist alla
 # versione di Anathema fissata nella live (hmlanathema.ANATHEMA_REV).
 # Metal (tools/ricerca-igpu/metal-pezzi.sh): tutte queste schede usano lo stesso driver Metal di Tahoe, quello Kaby Lake.
-# Fin dove è arrivato nel simulatore: «desktop» compone la scrivania (run 51424006639), «shaders» il dispositivo nasce e
-# compila (run 51217972424); per le altre «never».
-METAL_TESTED = {"3ea5": "desktop", "1912": "shaders"}
+# Fin dove è arrivato nel simulatore: «desktop» compone la scrivania (run 51424006639 per la 3ea5, 51638919697 e
+# 51651022935 per la 1912), «shaders» il dispositivo nasce e compila (run 51217972424); per le altre «never».
+METAL_TESTED = {"3ea5": "desktop", "1912": "desktop"}
 ETHERNET_EM = frozenset("""
     1533 1534 1535 157b 1539 1521 10c9 10e8 1526 150a 100e 10d3 10f6 10ea 10eb 10ef 10f0 1502 1503 153a 153b
     155a 1559 15a0 15a1 15a2 15a3 156f 1570 15b7 15b8 15b9 15d7 15d8 15e3 15d6 0d53 0d55 15bd 15be 15bb 15bc
