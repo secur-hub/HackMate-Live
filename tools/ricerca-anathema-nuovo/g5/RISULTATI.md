@@ -153,7 +153,7 @@ HD 530 su H170 ne ha 26): con Anathema decide AnathemaUSBMap, con OpenCore serve
 ## La bozza di patch
 
 `proposta-hwprobe.patch` (651 righe aggiunte, 19 tolte; fatta su `prossima-versione` `7fb49b6`, si applica senza modifiche
-anche a `main` `e76f925`). Contiene A1-A4 e B1-B10. File: `util.py`, `usb.py`, `inputdev.py`, `dmi.py`, `pci.py`, `acpi.py`,
+anche a `main` `00277d7`). Contiene A1-A4 e B1-B10. File: `util.py`, `usb.py`, `inputdev.py`, `dmi.py`, `pci.py`, `acpi.py`,
 `extra.py` (nuovo), `collect.py`, `report.py`, `anathema.py`, `i18n_en.py`, e il test nuovo
 `tests/test_hwprobe_riservatezza.py` (9 prove: codice 8S, fotocamera Lenovo finta, MSDM non copiata, DMI.bin ripulito
 e ancora leggibile, nome del trackpad Bluetooth, porte PCIe con e senza collegamento, intestazione ACPI, rfkill/HID/codec,
