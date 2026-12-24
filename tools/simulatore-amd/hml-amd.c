@@ -395,6 +395,12 @@ static bool p_reg_fixed(HmlAmd *s, int sp, uint64_t off, uint32_t *v)
         }
         return false;
     }
+    if (sp == SP_SMN && off == 0x150FFF3) {
+        /* spazio PCIE_INDEX/PCIE_DATA: numero del chip nei bit 4-19, che ASIC_INFO__BAFFIN::populateDeviceInfo di
+         * AMD9500Controller rilegge dall'hardware (A33); con 0 la famiglia resta 0xff (sconosciuta). Bit 28-31 a 0 */
+        *v = (uint32_t)s->device_id << 4;
+        return true;
+    }
     if (sp != SP_MMIO && sp != SP_IND) {
         return false;
     }
