@@ -1,0 +1,1521 @@
+/*
+ * hml-igd-3d.h: disegno 3D di prova per il motore «vuoto» di hml-igd (opzione disegno-3d=on, spenta di base).
+ *
+ * Il motore 3D del simulatore non esegue gli shader. Per far comparire qualcosa della scrivania composta da
+ * WindowServer con Metal (CompositorMetal) qui si segue lo stato 3D dei comandi (Gen9: STATE_BASE_ADDRESS, vertex
+ * buffer ed element, binding table, sampler, blend, viewport, scissor, 3DSTATE_VS/PS, costanti) e a ogni 3DPRIMITIVE
+ * si disegna «ad alto livello» sul render target vero, senza eseguire le istruzioni EU:
+ *   - dello shader dei pixel si leggono solo i messaggi SEND (quale binding table è il render target, quali texture e
+ *     sampler legge): da lì si capisce se il disegno è «texture» o «colore pieno»;
+ *   - le posizioni si prendono dal primo vertex element (coordinate già normalizzate, oppure punti dello schermo, oppure
+ *     con una matrice 4x4 cercata nelle costanti del vertex shader), le coordinate della texture dal primo elemento a
+ *     due componenti fra 0 e 1 (altrimenti la texture si stende sul rettangolo del disegno);
+ *   - triangoli e rettangoli si riempiono in C, con il campionamento (punto più vicino) e il blend del BLEND_STATE.
+ * È una prova: niente interprete delle istruzioni, niente profondità, niente compressione. Nel registro vanno solo
+ * numeri: contatori, formati, misure, hash e nomi delle istruzioni dei kernel (mai i kernel stessi).
+ *
+ * Riferimenti: i manuali pubblici di Intel (PRM Skylake, volumi 2 e 7) e Mesa (genxml gen9.xml, brw_disasm.c,
+ * isl_format.c). Licenza: GPL-2.0-or-later, come QEMU. Questo file si include da hml-igd.c dopo il motore vuoto.
+ */
+
+#include <math.h>
+#include "qemu/rcu.h"
+
+#define D3_MAX_VE      34
+#define D3_MAX_VB      33
+#define D3_MAX_VERTS   16384
+#define D3_TLB         256
+#define D3_KMAX        16384          /* byte di kernel letti al massimo */
+#define D3_SAY_DRAWS   12             /* disegni descritti per intero all'inizio */
+#define D3_SAY_KERNELS 40             /* kernel descritti al massimo */
+
+typedef struct D3State {
+    uint64_t lrca;
+    uint64_t sba_general, sba_surface, sba_dynamic, sba_instruction, sba_bindless;
+    uint64_t bt_pool;               /* 3DSTATE_BINDING_TABLE_POOL_ALLOC, 0 = spento */
+    struct { uint64_t addr; uint32_t pitch, size; bool null; bool set; } vb[D3_MAX_VB];
+    uint32_t ve[D3_MAX_VE][2];
+    int nve;
+    uint32_t topo;
+    uint64_t ib_addr;
+    uint32_t ib_size, ib_fmt;
+    uint32_t bt_vs, bt_ps, samp_vs, samp_ps;
+    uint32_t blend_ptr, cc_ptr, sfclip_ptr, scissor_ptr;
+    bool blend_set;
+    uint32_t drect[3];
+    uint32_t vs[9], ps[12], ps_extra[2], wm[2], raster[5], sbe[6];
+    uint32_t const_vs[11], const_ps[11];
+    uint32_t pipeline;              /* PIPELINE_SELECT: 0 = 3D, 1 = media, 2 = GPGPU */
+} D3State;
+
+typedef struct D3Kernel {
+    uint64_t addr, hash;
+    uint32_t prefix;                /* hash dei primi 64 byte: se cambia, il kernel all'indirizzo è un altro */
+    uint32_t size, ninstr, ncompact;
+    int stage;                      /* 0 = VS, 1 = PS */
+    int rt_bti;                     /* binding table del render target (scrittura con EOT), -1 = nessuna */
+    int nsample;                    /* messaggi al campionatore */
+    uint8_t tex_bti[4], samp_idx[4], samp_type[4];
+    uint32_t n_dp_read, n_urb, n_sends_reg, n_sends_split, n_other;
+    uint64_t draws;
+    uint16_t opc[128];
+    bool said;
+    int id;
+} D3Kernel;
+
+typedef struct D3Surf {
+    uint32_t type, fmt, tile, w, h, pitch, chsel;
+    uint64_t base;
+    uint32_t raw[16];
+    bool ok;
+} D3Surf;
+
+typedef struct D3Tlb {
+    uint64_t va;                    /* pagina (senza i 12 bit bassi) + 1; 0 = vuota */
+    uint8_t *host;
+    hwaddr len;
+    bool mapped, written, slow;
+    uint64_t pa;
+} D3Tlb;
+
+typedef struct D3 {
+    GHashTable *states;             /* lrca -> D3State */
+    GHashTable *kernels;            /* indirizzo -> D3Kernel */
+    uint32_t *op3;                  /* comandi 3D per intestazione (bit 31:16) */
+    uint32_t op2[128];              /* comandi 2D (blitter) per codice */
+    uint32_t nkernels;
+    uint64_t prims, drawn, drawn_tex, drawn_color, drawn_clear, pixels, pixels_tex;
+    uint64_t skip_nort, skip_pos, skip_fmt, skip_topo, skip_resolve, skip_color, skip_mem, skip_media;
+    uint64_t pos_ndc, pos_pix, pos_mat, tc_vert, tc_bbox, flip_y;
+    uint64_t rt_on_screen;
+    uint64_t ns;                    /* tempo del processore speso a disegnare */
+    uint32_t said_draws, said_rts;
+    uint64_t rt_seen[16];
+    uint32_t last_said;
+    D3Tlb tlb[D3_TLB];
+    GtCtx *cur;                     /* il contesto del disegno in corso (per le descrizioni) */
+} D3;
+
+static const char *const d3_opname[128] = {
+    [0x01] = "mov", [0x02] = "sel", [0x03] = "movi", [0x04] = "not", [0x05] = "and", [0x06] = "or", [0x07] = "xor",
+    [0x08] = "shr", [0x09] = "shl", [0x0A] = "smov", [0x0C] = "asr", [0x10] = "cmp", [0x11] = "cmpn", [0x12] = "csel",
+    [0x17] = "bfrev", [0x18] = "bfe", [0x19] = "bfi1", [0x1A] = "bfi2", [0x20] = "jmpi", [0x21] = "brd", [0x22] = "if",
+    [0x23] = "brc", [0x24] = "else", [0x25] = "endif", [0x27] = "while", [0x28] = "break", [0x29] = "cont",
+    [0x2A] = "halt", [0x2B] = "calla", [0x2C] = "call", [0x2D] = "ret", [0x2E] = "goto", [0x2F] = "join",
+    [0x30] = "wait", [0x31] = "send", [0x32] = "sendc", [0x33] = "sends", [0x34] = "sendsc", [0x38] = "math",
+    [0x40] = "add", [0x41] = "mul", [0x42] = "avg", [0x43] = "frc", [0x44] = "rndu", [0x45] = "rndd", [0x46] = "rnde",
+    [0x47] = "rndz", [0x48] = "mac", [0x49] = "mach", [0x4A] = "lzd", [0x4B] = "fbh", [0x4C] = "fbl", [0x4D] = "cbit",
+    [0x4E] = "addc", [0x4F] = "subb", [0x50] = "sad2", [0x51] = "sada2", [0x54] = "dp4", [0x55] = "dph", [0x56] = "dp3",
+    [0x57] = "dp2", [0x59] = "line", [0x5A] = "pln", [0x5B] = "mad", [0x5C] = "lrp", [0x5D] = "madm", [0x7E] = "nop",
+};
+
+static D3 *d3_get(HmlIgd *s)
+{
+    if (!s->d3) {
+        D3 *d = g_new0(D3, 1);
+        d->states = g_hash_table_new_full(g_int64_hash, g_int64_equal, NULL, g_free);
+        d->kernels = g_hash_table_new_full(g_int64_hash, g_int64_equal, NULL, g_free);
+        d->op3 = g_new0(uint32_t, 65536);
+        s->d3 = d;
+    }
+    return s->d3;
+}
+
+static D3State *d3_state(HmlIgd *s, uint64_t lrca)
+{
+    D3 *d = d3_get(s);
+    D3State *st = g_hash_table_lookup(d->states, &lrca);
+    if (!st) {
+        if (g_hash_table_size(d->states) > 4096) {
+            g_hash_table_remove_all(d->states);
+        }
+        st = g_new0(D3State, 1);
+        st->lrca = lrca;
+        g_hash_table_insert(d->states, &st->lrca, st);
+    }
+    return st;
+}
+
+/* --- memoria della GPU con una piccola TLB: pagina virtuale -> puntatore del processore ------------------------ */
+static void d3_tlb_flush(HmlIgd *s)
+{
+    D3 *d = d3_get(s);
+    for (int i = 0; i < D3_TLB; i++) {
+        D3Tlb *t = &d->tlb[i];
+        if (t->mapped) {
+            address_space_unmap(pci_get_address_space(PCI_DEVICE(s)), t->host, t->len, true, t->written ? t->len : 0);
+        }
+        memset(t, 0, sizeof(*t));
+    }
+}
+
+static D3Tlb *d3_page(HmlIgd *s, GtCtx *c, uint64_t va)
+{
+    D3 *d = d3_get(s);
+    uint64_t pg = (va >> 12) + 1;
+    D3Tlb *t = &d->tlb[(va >> 12) % D3_TLB];
+    if (t->va == pg) {
+        return t->host || t->slow ? t : NULL;
+    }
+    if (t->mapped) {
+        address_space_unmap(pci_get_address_space(PCI_DEVICE(s)), t->host, t->len, true, t->written ? t->len : 0);
+    }
+    memset(t, 0, sizeof(*t));
+    uint64_t pa;
+    if (!gt_xlate(s, c, false, va & ~0xFFFull, &pa)) {
+        t->va = pg;                 /* non mappata: si ricorda il «no» */
+        return NULL;
+    }
+    t->va = pg;
+    t->pa = pa & ~0xFFFull;
+    uint8_t *m = stolen_ptr(s, t->pa, 4096);
+    if (m) {
+        t->host = m;
+        return t;
+    }
+    AddressSpace *as = pci_get_address_space(PCI_DEVICE(s));
+    hwaddr xlat, l = 4096;
+    bool ram;
+    {
+        RCU_READ_LOCK_GUARD();
+        MemoryRegion *mr = address_space_translate(as, t->pa, &xlat, &l, true, MEMTXATTRS_UNSPECIFIED);
+        ram = memory_region_is_ram(mr) && !memory_region_is_rom(mr) && l >= 4096;
+    }
+    if (ram) {
+        hwaddr len = 4096;
+        void *p = address_space_map(as, t->pa, &len, true, MEMTXATTRS_UNSPECIFIED);
+        if (p && len == 4096) {
+            t->host = p;
+            t->len = len;
+            t->mapped = true;
+            return t;
+        }
+        if (p) {
+            address_space_unmap(as, p, len, true, 0);
+        }
+    }
+    t->slow = true;
+    return t;
+}
+
+static bool d3_rd(HmlIgd *s, GtCtx *c, uint64_t va, void *buf, int len)
+{
+    uint8_t *b = buf;
+    while (len > 0) {
+        int chunk = MIN(len, 4096 - (int)(va & 0xFFF));
+        D3Tlb *t = d3_page(s, c, va);
+        if (!t) {
+            memset(b, 0, len);
+            return false;
+        }
+        if (t->host) {
+            memcpy(b, t->host + (va & 0xFFF), chunk);
+        } else {
+            gpu_read(s, t->pa + (va & 0xFFF), b, chunk);
+        }
+        va += chunk;
+        b += chunk;
+        len -= chunk;
+    }
+    return true;
+}
+
+static bool d3_wr(HmlIgd *s, GtCtx *c, uint64_t va, const void *buf, int len)
+{
+    const uint8_t *b = buf;
+    while (len > 0) {
+        int chunk = MIN(len, 4096 - (int)(va & 0xFFF));
+        D3Tlb *t = d3_page(s, c, va);
+        if (!t) {
+            return false;
+        }
+        if (t->host) {
+            memcpy(t->host + (va & 0xFFF), b, chunk);
+            t->written = true;
+        } else {
+            gpu_write(s, t->pa + (va & 0xFFF), b, chunk);
+        }
+        va += chunk;
+        b += chunk;
+        len -= chunk;
+    }
+    return true;
+}
+
+static uint32_t d3_rd32(HmlIgd *s, GtCtx *c, uint64_t va)
+{
+    uint32_t v = 0;
+    d3_rd(s, c, va, &v, 4);
+    return le32_to_cpu(v);
+}
+
+/* --- formati ------------------------------------------------------------------------------------------------ */
+static float d3_half(uint16_t h)
+{
+    uint32_t sgn = (h >> 15) & 1, e = (h >> 10) & 31, m = h & 1023;
+    float v;
+    if (e == 0) {
+        v = ldexpf((float)m, -24);
+    } else if (e == 31) {
+        v = m ? NAN : INFINITY;
+    } else {
+        v = ldexpf((float)(m | 1024), (int)e - 25);
+    }
+    return sgn ? -v : v;
+}
+
+static uint16_t d3_tohalf(float f)
+{
+    if (!(f > 0)) {
+        return 0;                   /* colori: i negativi e NaN a zero */
+    }
+    if (f >= 65504.0f) {
+        return 0x7BFF;
+    }
+    int e;
+    float m = frexpf(f, &e);        /* f = m * 2^e, m in [0.5, 1) */
+    int he = e + 14;
+    if (he <= 0) {
+        return (uint16_t)lrintf(ldexpf(f, 24));
+    }
+    uint32_t mm = (uint32_t)lrintf((m * 2.0f - 1.0f) * 1024.0f);
+    if (mm == 1024) {
+        mm = 0;
+        he++;
+    }
+    return (uint16_t)((he << 10) | mm);
+}
+
+/* byte per punto dei formati delle superfici che si sanno leggere (0 = sconosciuto) */
+static int d3_bpp(uint32_t fmt)
+{
+    switch (fmt) {
+    case 0x0C0: case 0x0C1: case 0x0C2: case 0x0C3: case 0x0C7: case 0x0C8: case 0x0D1: case 0x0D2:
+    case 0x0E9: case 0x0EA: case 0x0EB: case 0x0EC: case 0x0D8: case 0x0D7: case 0x0CC:
+        return 4;
+    case 0x084: case 0x080: case 0x085:
+        return 8;
+    case 0x000:
+        return 16;
+    case 0x100: case 0x106: case 0x10A:
+        return 2;
+    case 0x140: case 0x144:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static float d3_unorm(uint32_t v, int bits)
+{
+    return (float)v / (float)((1u << bits) - 1);
+}
+
+static void d3_unpack(uint32_t fmt, const uint8_t *p, float o[4])
+{
+    uint32_t v = (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+    o[0] = o[1] = o[2] = 0;
+    o[3] = 1;
+    switch (fmt) {
+    case 0x0C0: case 0x0C1: case 0x0E9: case 0x0EA:          /* B8G8R8A8 / B8G8R8X8 */
+        o[0] = p[2] / 255.0f; o[1] = p[1] / 255.0f; o[2] = p[0] / 255.0f;
+        o[3] = (fmt == 0x0C0 || fmt == 0x0C1) ? p[3] / 255.0f : 1;
+        break;
+    case 0x0C7: case 0x0C8: case 0x0EB: case 0x0EC:          /* R8G8B8A8 / R8G8B8X8 */
+        o[0] = p[0] / 255.0f; o[1] = p[1] / 255.0f; o[2] = p[2] / 255.0f;
+        o[3] = (fmt == 0x0C7 || fmt == 0x0C8) ? p[3] / 255.0f : 1;
+        break;
+    case 0x0D1: case 0x0D2:                                  /* B10G10R10A2 */
+        o[2] = d3_unorm(v & 1023, 10); o[1] = d3_unorm((v >> 10) & 1023, 10); o[0] = d3_unorm((v >> 20) & 1023, 10);
+        o[3] = d3_unorm(v >> 30, 2);
+        break;
+    case 0x0C2: case 0x0C3:                                  /* R10G10B10A2 */
+        o[0] = d3_unorm(v & 1023, 10); o[1] = d3_unorm((v >> 10) & 1023, 10); o[2] = d3_unorm((v >> 20) & 1023, 10);
+        o[3] = d3_unorm(v >> 30, 2);
+        break;
+    case 0x0CC:                                              /* R16G16_UNORM */
+        o[0] = d3_unorm(v & 0xFFFF, 16); o[1] = d3_unorm(v >> 16, 16);
+        break;
+    case 0x0D8: {                                            /* R32_FLOAT */
+        float f;
+        memcpy(&f, p, 4);
+        o[0] = f;
+        break;
+    }
+    case 0x084:                                              /* R16G16B16A16_FLOAT */
+        for (int k = 0; k < 4; k++) {
+            o[k] = d3_half((uint16_t)(p[2 * k] | p[2 * k + 1] << 8));
+        }
+        break;
+    case 0x080:                                              /* R16G16B16A16_UNORM */
+        for (int k = 0; k < 4; k++) {
+            o[k] = d3_unorm((uint32_t)(p[2 * k] | p[2 * k + 1] << 8), 16);
+        }
+        break;
+    case 0x000:
+        memcpy(o, p, 16);
+        break;
+    case 0x100:                                              /* B5G6R5 */
+        o[2] = d3_unorm(v & 31, 5); o[1] = d3_unorm((v >> 5) & 63, 6); o[0] = d3_unorm((v >> 11) & 31, 5);
+        break;
+    case 0x106:                                              /* R8G8 */
+        o[0] = p[0] / 255.0f; o[1] = p[1] / 255.0f;
+        break;
+    case 0x10A:                                              /* R16_UNORM */
+        o[0] = d3_unorm(v & 0xFFFF, 16);
+        break;
+    case 0x140:                                              /* R8 */
+        o[0] = p[0] / 255.0f;
+        break;
+    case 0x144:                                              /* A8 */
+        o[3] = p[0] / 255.0f;
+        break;
+    default:
+        o[0] = o[1] = o[2] = 0.5f;
+    }
+}
+
+static uint8_t d3_u8(float f)
+{
+    return f <= 0 ? 0 : f >= 1 ? 255 : (uint8_t)lrintf(f * 255.0f);
+}
+
+static uint32_t d3_u10(float f)
+{
+    return f <= 0 ? 0 : f >= 1 ? 1023 : (uint32_t)lrintf(f * 1023.0f);
+}
+
+static bool d3_pack(uint32_t fmt, const float c[4], uint8_t *p)
+{
+    uint32_t v;
+    switch (fmt) {
+    case 0x0C0: case 0x0C1: case 0x0E9: case 0x0EA:
+        p[0] = d3_u8(c[2]); p[1] = d3_u8(c[1]); p[2] = d3_u8(c[0]); p[3] = (fmt == 0x0C0 || fmt == 0x0C1) ? d3_u8(c[3]) : 255;
+        return true;
+    case 0x0C7: case 0x0C8: case 0x0EB: case 0x0EC:
+        p[0] = d3_u8(c[0]); p[1] = d3_u8(c[1]); p[2] = d3_u8(c[2]); p[3] = (fmt == 0x0C7 || fmt == 0x0C8) ? d3_u8(c[3]) : 255;
+        return true;
+    case 0x0D1: case 0x0D2:
+        v = d3_u10(c[2]) | d3_u10(c[1]) << 10 | d3_u10(c[0]) << 20 | (uint32_t)(c[3] >= 1 ? 3 : c[3] <= 0 ? 0 : lrintf(c[3] * 3)) << 30;
+        p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24;
+        return true;
+    case 0x0C2: case 0x0C3:
+        v = d3_u10(c[0]) | d3_u10(c[1]) << 10 | d3_u10(c[2]) << 20 | (uint32_t)(c[3] >= 1 ? 3 : c[3] <= 0 ? 0 : lrintf(c[3] * 3)) << 30;
+        p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24;
+        return true;
+    case 0x084:
+        for (int k = 0; k < 4; k++) {
+            uint16_t h = d3_tohalf(c[k]);
+            p[2 * k] = h;
+            p[2 * k + 1] = h >> 8;
+        }
+        return true;
+    case 0x140:
+        p[0] = d3_u8(c[0]);
+        return true;
+    case 0x144:
+        p[0] = d3_u8(c[3]);
+        return true;
+    case 0x106:
+        p[0] = d3_u8(c[0]); p[1] = d3_u8(c[1]);
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* elemento dei vertici -> 4 float (solo i formati che servono a posizioni, coordinate e colori) */
+static bool d3_vfetch(uint32_t fmt, const uint8_t *p, float o[4], int *ncomp)
+{
+    float f[4] = { 0, 0, 0, 1 };
+    int n = 4;
+    switch (fmt) {
+    case 0x000: memcpy(f, p, 16); n = 4; break;
+    case 0x040: memcpy(f, p, 12); n = 3; break;
+    case 0x085: memcpy(f, p, 8); n = 2; break;
+    case 0x0D8: memcpy(f, p, 4); n = 1; break;
+    case 0x084:
+        for (int k = 0; k < 4; k++) {
+            f[k] = d3_half((uint16_t)(p[2 * k] | p[2 * k + 1] << 8));
+        }
+        break;
+    case 0x0D0:
+        f[0] = d3_half((uint16_t)(p[0] | p[1] << 8));
+        f[1] = d3_half((uint16_t)(p[2] | p[3] << 8));
+        n = 2;
+        break;
+    case 0x0C7: case 0x0C0: case 0x0CC: case 0x080: {
+        float t[4];
+        d3_unpack(fmt, p, t);
+        memcpy(f, t, sizeof(f));
+        n = fmt == 0x0CC ? 2 : 4;
+        break;
+    }
+    case 0x002: case 0x001: {                                 /* R32G32B32A32_UINT/SINT */
+        for (int k = 0; k < 4; k++) {
+            int32_t v;
+            memcpy(&v, p + 4 * k, 4);
+            f[k] = fmt == 0x001 ? (float)v : (float)(uint32_t)v;
+        }
+        break;
+    }
+    case 0x086: case 0x087: {                                 /* R32G32_SINT/UINT */
+        for (int k = 0; k < 2; k++) {
+            int32_t v;
+            memcpy(&v, p + 4 * k, 4);
+            f[k] = fmt == 0x086 ? (float)v : (float)(uint32_t)v;
+        }
+        n = 2;
+        break;
+    }
+    case 0x0D6: case 0x0D7: {
+        int32_t v;
+        memcpy(&v, p, 4);
+        f[0] = fmt == 0x0D6 ? (float)v : (float)(uint32_t)v;
+        n = 1;
+        break;
+    }
+    default:
+        return false;
+    }
+    memcpy(o, f, sizeof(f));
+    *ncomp = n;
+    return true;
+}
+
+/* --- kernel: solo la forma (lunghezza, nomi delle istruzioni, messaggi SEND) ------------------------------------ */
+static uint64_t d3_fnv(const uint8_t *b, size_t n)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < n; i++) {
+        h = (h ^ b[i]) * 1099511628211ull;
+    }
+    return h;
+}
+
+static void d3_kernel_analyze(D3Kernel *k, const uint8_t *code, uint32_t max)
+{
+    uint32_t off = 0;
+    k->rt_bti = -1;
+    k->nsample = 0;
+    memset(k->opc, 0, sizeof(k->opc));
+    k->ninstr = k->ncompact = k->n_dp_read = k->n_urb = k->n_sends_reg = k->n_sends_split = k->n_other = 0;
+    while (off + 8 <= max) {
+        uint32_t dw[4];
+        memcpy(dw, code + off, 8);
+        dw[0] = le32_to_cpu(dw[0]);
+        uint32_t op = dw[0] & 0x7F;
+        k->ninstr++;
+        k->opc[op]++;
+        if (dw[0] & (1u << 29)) {                 /* istruzione compatta, 64 bit */
+            k->ncompact++;
+            off += 8;
+            continue;
+        }
+        if (off + 16 > max) {
+            break;
+        }
+        memcpy(dw, code + off, 16);
+        for (int i = 0; i < 4; i++) {
+            dw[i] = le32_to_cpu(dw[i]);
+        }
+        off += 16;
+        if (op == 0x31 || op == 0x32) {
+            uint32_t sfid = (dw[0] >> 24) & 0xF;
+            bool imm = ((dw[2] >> 25) & 3) == 3;          /* src1: file dei registri, 3 = immediato */
+            if (!imm) {
+                k->n_sends_reg++;
+                continue;
+            }
+            uint32_t desc = dw[3];
+            if (sfid == 5 && ((desc >> 14) & 0xF) == 0xC) {   /* render cache: scrittura del render target */
+                if (k->rt_bti < 0 || (desc >> 31)) {
+                    k->rt_bti = desc & 0xFF;
+                }
+            } else if (sfid == 2) {                           /* campionatore */
+                if (k->nsample < 4) {
+                    k->tex_bti[k->nsample] = desc & 0xFF;
+                    k->samp_idx[k->nsample] = (desc >> 8) & 0xF;
+                    k->samp_type[k->nsample] = (desc >> 12) & 0x1F;
+                }
+                k->nsample++;
+            } else if (sfid == 6) {
+                k->n_urb++;
+            } else if (sfid == 9 || sfid == 10 || sfid == 12 || sfid == 4) {
+                k->n_dp_read++;
+            } else {
+                k->n_other++;
+            }
+            if (desc >> 31) {                                 /* fine del thread */
+                break;
+            }
+        } else if (op == 0x33 || op == 0x34) {           /* sends (Gen9): descrittore immediato se il bit 77 è 0 */
+            k->n_sends_split++;
+            uint32_t sfid = (dw[0] >> 24) & 0xF, desc = dw[3];
+            if (!((dw[2] >> 13) & 1)) {
+                if (sfid == 5 && ((desc >> 14) & 0xF) == 0xC) {
+                    if (k->rt_bti < 0 || (desc >> 31)) {
+                        k->rt_bti = desc & 0xFF;
+                    }
+                } else if (sfid == 2) {
+                    if (k->nsample < 4) {
+                        k->tex_bti[k->nsample] = desc & 0xFF;
+                        k->samp_idx[k->nsample] = (desc >> 8) & 0xF;
+                        k->samp_type[k->nsample] = (desc >> 12) & 0x1F;
+                    }
+                    k->nsample++;
+                } else if (sfid == 6) {
+                    k->n_urb++;
+                } else if (sfid == 9 || sfid == 10 || sfid == 12 || sfid == 4) {
+                    k->n_dp_read++;
+                }
+            } else {
+                k->n_sends_reg++;
+            }
+            if (desc >> 31) {
+                break;
+            }
+        }
+    }
+    k->size = off;
+}
+
+static void d3_kernel_say(D3Kernel *k)
+{
+    GString *g = g_string_new(NULL);
+    uint16_t done[128] = { 0 };
+    for (int n = 0; n < 10; n++) {
+        int best = -1;
+        for (int i = 0; i < 128; i++) {
+            if (k->opc[i] && !done[i] && (best < 0 || k->opc[i] > k->opc[best])) {
+                best = i;
+            }
+        }
+        if (best < 0) {
+            break;
+        }
+        done[best] = 1;
+        if (d3_opname[best]) {
+            g_string_append_printf(g, " %s=%u", d3_opname[best], k->opc[best]);
+        } else {
+            g_string_append_printf(g, " op%02x=%u", best, k->opc[best]);
+        }
+    }
+    SAY("d3d: kernel %s n.%d all'indirizzo %#" PRIx64 ": hash %016" PRIx64 ", %u byte, %u istruzioni (%u compatte);%s; "
+        "render target bt=%d, campionature %d (bt/sampler/tipo %u/%u/%u %u/%u/%u), letture dati %u, URB %u, send da "
+        "registro %u, sends %u, altri %u", k->stage ? "PS" : "VS", k->id, k->addr, k->hash, k->size, k->ninstr,
+        k->ncompact, g->str, k->rt_bti, k->nsample, k->tex_bti[0], k->samp_idx[0], k->samp_type[0], k->tex_bti[1],
+        k->samp_idx[1], k->samp_type[1], k->n_dp_read, k->n_urb, k->n_sends_reg, k->n_sends_split, k->n_other);
+    g_string_free(g, true);
+}
+
+static D3Kernel *d3_kernel(HmlIgd *s, GtCtx *c, uint64_t addr, int stage)
+{
+    D3 *d = d3_get(s);
+    uint8_t pre[64];
+    if (!d3_rd(s, c, addr, pre, sizeof(pre))) {
+        return NULL;
+    }
+    uint32_t ph = (uint32_t)d3_fnv(pre, sizeof(pre));
+    D3Kernel *k = g_hash_table_lookup(d->kernels, &addr);
+    if (k && k->prefix == ph && k->stage == stage) {
+        return k;
+    }
+    if (!k) {
+        if (g_hash_table_size(d->kernels) > 8192) {
+            g_hash_table_remove_all(d->kernels);
+        }
+        k = g_new0(D3Kernel, 1);
+        k->addr = addr;
+        g_hash_table_insert(d->kernels, &k->addr, k);
+    }
+    g_autofree uint8_t *code = g_malloc0(D3_KMAX);
+    d3_rd(s, c, addr, code, D3_KMAX);
+    k->prefix = ph;
+    k->stage = stage;
+    d3_kernel_analyze(k, code, D3_KMAX);
+    k->hash = d3_fnv(code, k->size);
+    k->said = false;
+    k->id = ++d->nkernels;
+    if (k->id <= D3_SAY_KERNELS) {
+        d3_kernel_say(k);
+        k->said = true;
+    }
+    return k;
+}
+
+/* --- superfici ---------------------------------------------------------------------------------------------- */
+static bool d3_surface(HmlIgd *s, GtCtx *c, D3State *st, uint32_t bt, int idx, D3Surf *o)
+{
+    memset(o, 0, sizeof(*o));
+    uint64_t btbase = st->bt_pool ? st->bt_pool : st->sba_surface;
+    uint32_t off = d3_rd32(s, c, btbase + bt + 4u * idx) & ~0x3Fu;
+    uint32_t raw[16];
+    if (!d3_rd(s, c, st->sba_surface + off, raw, sizeof(raw))) {
+        return false;
+    }
+    for (int i = 0; i < 16; i++) {
+        o->raw[i] = le32_to_cpu(raw[i]);
+    }
+    o->type = o->raw[0] >> 29;
+    o->fmt = (o->raw[0] >> 18) & 0x1FF;
+    o->tile = (o->raw[0] >> 12) & 3;
+    o->w = (o->raw[2] & 0x3FFF) + 1;
+    o->h = ((o->raw[2] >> 16) & 0x3FFF) + 1;
+    o->pitch = (o->raw[3] & 0x3FFFF) + 1;
+    o->chsel = (o->raw[7] >> 16) & 0xFFF;
+    o->base = ((uint64_t)o->raw[9] << 32 | o->raw[8]) & 0xFFFFFFFFFFFFull;
+    o->ok = o->type == 1 && d3_bpp(o->fmt) && o->base;
+    return true;
+}
+
+/* indirizzo del punto (x, y) secondo il tiling: 0 lineare, 2 X (512 byte x 8 righe), 3 Y (128 byte x 32 righe) */
+static inline uint64_t d3_texel(const D3Surf *f, uint32_t x, uint32_t y, int bpp)
+{
+    uint64_t xb = (uint64_t)x * bpp;
+    switch (f->tile) {
+    case 2:
+        return f->base + ((uint64_t)(y >> 3) * (f->pitch >> 9) + (xb >> 9)) * 4096 + (y & 7) * 512 + (xb & 511);
+    case 3:
+        return f->base + ((uint64_t)(y >> 5) * (f->pitch >> 7) + (xb >> 7)) * 4096 + ((xb & 127) >> 4) * 512 +
+               (y & 31) * 16 + (xb & 15);
+    default:
+        return f->base + (uint64_t)y * f->pitch + xb;
+    }
+}
+
+static void d3_swizzle(uint32_t chsel, float c[4])
+{
+    if (!chsel) {
+        return;
+    }
+    float in[4] = { c[0], c[1], c[2], c[3] }, out[4];
+    for (int k = 0; k < 4; k++) {
+        uint32_t sel = (chsel >> (9 - 3 * k)) & 7;
+        out[k] = sel == 0 ? 0 : sel == 1 ? 1 : sel >= 4 ? in[sel - 4] : in[k];
+    }
+    memcpy(c, out, sizeof(out));
+}
+
+static int d3_wrap(int v, int n, uint32_t mode)
+{
+    switch (mode) {
+    case 0:                                                    /* WRAP */
+        v %= n;
+        return v < 0 ? v + n : v;
+    case 1: {                                                  /* MIRROR */
+        int p = v % (2 * n);
+        p = p < 0 ? p + 2 * n : p;
+        return p < n ? p : 2 * n - 1 - p;
+    }
+    default:                                                   /* CLAMP e il resto */
+        return v < 0 ? 0 : v >= n ? n - 1 : v;
+    }
+}
+
+/* --- blend -------------------------------------------------------------------------------------------------- */
+static float d3_factor(uint32_t f, const float s[4], const float d[4], const float k[4], int ch)
+{
+    switch (f) {
+    case 0x01: return 1;
+    case 0x02: return s[ch];
+    case 0x03: return s[3];
+    case 0x04: return d[3];
+    case 0x05: return d[ch];
+    case 0x06: return ch == 3 ? 1 : MIN(s[3], 1 - d[3]);
+    case 0x07: return k[ch];
+    case 0x08: return k[3];
+    case 0x11: return 0;
+    case 0x12: return 1 - s[ch];
+    case 0x13: return 1 - s[3];
+    case 0x14: return 1 - d[3];
+    case 0x15: return 1 - d[ch];
+    case 0x17: return 1 - k[ch];
+    case 0x18: return 1 - k[3];
+    default: return ch == 3 ? 1 - s[3] : 1 - s[3];
+    }
+}
+
+static void d3_blend(uint32_t e0, const float src[4], float dst[4], const float k[4])
+{
+    if (!(e0 >> 31)) {
+        memcpy(dst, src, 4 * sizeof(float));
+        return;
+    }
+    uint32_t sf = (e0 >> 26) & 31, df = (e0 >> 21) & 31, fn = (e0 >> 18) & 7;
+    uint32_t saf = (e0 >> 13) & 31, daf = (e0 >> 8) & 31, afn = (e0 >> 5) & 7;
+    float o[4];
+    for (int ch = 0; ch < 4; ch++) {
+        uint32_t a = ch == 3 ? saf : sf, b = ch == 3 ? daf : df, f = ch == 3 ? afn : fn;
+        float x = src[ch] * d3_factor(a, src, dst, k, ch), y = dst[ch] * d3_factor(b, src, dst, k, ch);
+        switch (f) {
+        case 1: o[ch] = x - y; break;
+        case 2: o[ch] = y - x; break;
+        case 3: o[ch] = MIN(src[ch], dst[ch]); break;
+        case 4: o[ch] = MAX(src[ch], dst[ch]); break;
+        default: o[ch] = x + y;
+        }
+    }
+    memcpy(dst, o, sizeof(o));
+}
+
+/* --- il disegno --------------------------------------------------------------------------------------------- */
+typedef struct D3Vert {
+    float x, y;
+    float tc[2];
+    float col[4];
+} D3Vert;
+
+typedef struct D3Draw {
+    D3Surf rt, tex;
+    int rt_bpp, tex_bpp;
+    bool textured, has_tc, has_col, has_const;
+    float konst[4];                 /* colore dalle costanti del PS (colore pieno senza colore nei vertici) */
+    float blendk[4];
+    uint32_t blend_e0;
+    uint32_t wmask;                 /* bit 3..0 = scrittura spenta di A, R, G, B */
+    uint32_t samp_mode[2];          /* TCX, TCY */
+    bool nonorm;
+    int x0, y0, x1, y1;             /* rettangolo di taglio (incluso x0,y0, escluso x1,y1) */
+    uint64_t pixels;
+} D3Draw;
+
+static void d3_shade(HmlIgd *s, GtCtx *c, D3Draw *w, int x, int y, const float tc[2], const float col[4])
+{
+    float src[4];
+    if (w->textured) {
+        float u = tc[0], v = tc[1];
+        if (!w->nonorm) {
+            u *= (float)w->tex.w;
+            v *= (float)w->tex.h;
+        }
+        int tx = d3_wrap((int)floorf(u), (int)w->tex.w, w->samp_mode[0]);
+        int ty = d3_wrap((int)floorf(v), (int)w->tex.h, w->samp_mode[1]);
+        uint8_t p[16];
+        if (!d3_rd(s, c, d3_texel(&w->tex, tx, ty, w->tex_bpp), p, w->tex_bpp)) {
+            return;
+        }
+        d3_unpack(w->tex.fmt, p, src);
+        d3_swizzle(w->tex.chsel, src);
+        if (w->has_col) {
+            for (int k = 0; k < 4; k++) {
+                src[k] *= col[k];
+            }
+        }
+    } else if (w->has_col) {
+        memcpy(src, col, sizeof(src));
+    } else {
+        memcpy(src, w->konst, sizeof(src));
+    }
+    uint64_t a = d3_texel(&w->rt, x, y, w->rt_bpp);
+    uint8_t p[16];
+    float dst[4];
+    if ((w->blend_e0 >> 31) || w->wmask) {
+        if (!d3_rd(s, c, a, p, w->rt_bpp)) {
+            return;
+        }
+        d3_unpack(w->rt.fmt, p, dst);
+    } else {
+        dst[0] = dst[1] = dst[2] = dst[3] = 0;
+    }
+    float old[4] = { dst[0], dst[1], dst[2], dst[3] };
+    d3_blend(w->blend_e0, src, dst, w->blendk);
+    if (w->wmask) {
+        if (w->wmask & 8) { dst[3] = old[3]; }
+        if (w->wmask & 4) { dst[0] = old[0]; }
+        if (w->wmask & 2) { dst[1] = old[1]; }
+        if (w->wmask & 1) { dst[2] = old[2]; }
+    }
+    if (d3_pack(w->rt.fmt, dst, p)) {
+        d3_wr(s, c, a, p, w->rt_bpp);
+        w->pixels++;
+    }
+}
+
+static inline float d3_edge(const D3Vert *a, const D3Vert *b, float px, float py)
+{
+    return (b->x - a->x) * (py - a->y) - (b->y - a->y) * (px - a->x);
+}
+
+/* triangolo (rect = rettangolo di Gen: il riquadro dei tre vertici, attributi estesi dal triangolo) */
+static void d3_tri(HmlIgd *s, GtCtx *c, D3Draw *w, const D3Vert *v0, const D3Vert *v1, const D3Vert *v2, bool rect)
+{
+    float area = d3_edge(v0, v1, v2->x, v2->y);
+    if (fabsf(area) < 1e-6f || !isfinite(area)) {
+        return;
+    }
+    float minx = MIN(v0->x, MIN(v1->x, v2->x)), maxx = MAX(v0->x, MAX(v1->x, v2->x));
+    float miny = MIN(v0->y, MIN(v1->y, v2->y)), maxy = MAX(v0->y, MAX(v1->y, v2->y));
+    int x0 = MAX(w->x0, (int)floorf(minx)), x1 = MIN(w->x1, (int)ceilf(maxx));
+    int y0 = MAX(w->y0, (int)floorf(miny)), y1 = MIN(w->y1, (int)ceilf(maxy));
+    for (int y = y0; y < y1; y++) {
+        float py = y + 0.5f;
+        for (int x = x0; x < x1; x++) {
+            float px = x + 0.5f;
+            if (rect && (px < minx || px >= maxx || py < miny || py >= maxy)) {
+                continue;
+            }
+            float b0 = d3_edge(v1, v2, px, py) / area, b1 = d3_edge(v2, v0, px, py) / area;
+            float b2 = 1.0f - b0 - b1;
+            if (!rect && (b0 < 0 || b1 < 0 || b2 < 0)) {
+                continue;
+            }
+            float tc[2], col[4];
+            for (int k = 0; k < 2; k++) {
+                tc[k] = b0 * v0->tc[k] + b1 * v1->tc[k] + b2 * v2->tc[k];
+            }
+            for (int k = 0; k < 4; k++) {
+                col[k] = b0 * v0->col[k] + b1 * v1->col[k] + b2 * v2->col[k];
+            }
+            d3_shade(s, c, w, x, y, tc, col);
+        }
+    }
+}
+
+static const char *d3_topo_name(uint32_t t)
+{
+    static const char *const n[] = { "?", "POINTLIST", "LINELIST", "LINESTRIP", "TRILIST", "TRISTRIP", "TRIFAN",
+                                     "QUADLIST", "QUADSTRIP", "LINELIST_ADJ", "LINESTRIP_ADJ", "TRILIST_ADJ",
+                                     "TRISTRIP_ADJ", "TRISTRIP_REV", "POLYGON", "RECTLIST" };
+    return t < ARRAY_SIZE(n) ? n[t] : "altro";
+}
+
+/* costanti (push constant) del buffer 0 di 3DSTATE_CONSTANT_*: prima come indirizzo assoluto, poi relativo allo stato
+ * dinamico */
+static int d3_consts(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cst, float *out, int max)
+{
+    for (int b = 0; b < 4; b++) {
+        uint32_t rl = b == 0 ? cst[1] & 0xFFFF : b == 1 ? cst[1] >> 16 : b == 2 ? cst[2] & 0xFFFF : cst[2] >> 16;
+        uint64_t p = ((uint64_t)cst[4 + 2 * b] << 32 | cst[3 + 2 * b]) & ~0x1Full;
+        if (!rl) {
+            continue;
+        }
+        int n = MIN(max, (int)rl * 8);
+        if (p && d3_rd(s, c, p, out, n * 4)) {
+            return n;
+        }
+        if (d3_rd(s, c, st->sba_dynamic + p, out, n * 4)) {
+            return n;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+static void d3_say_draw(HmlIgd *s, D3 *d, D3State *st, D3Kernel *vk, D3Kernel *pk, const D3Surf *rt,
+                        const D3Surf *tex, uint32_t topo, uint32_t count, uint32_t inst, float (*vf)[D3_MAX_VE][4],
+                        int nv, const char *esito)
+{
+    GString *g = g_string_new(NULL);
+    for (int i = 0; i < st->nve && i < 6; i++) {
+        uint32_t e0 = st->ve[i][0], e1 = st->ve[i][1];
+        g_string_append_printf(g, " [%d: vb%u fmt %#x off %u ctl %x%s]", i, e0 >> 26, (e0 >> 16) & 0x1FF, e0 & 0xFFF,
+                               (e1 >> 16) & 0x7777, (e0 >> 25) & 1 ? "" : " non valido");
+    }
+    SAY("d3d: disegno n.%" PRIu64 " (%s): %s %u vertici x %u, VS %d PS %d; elementi %d:%s", d->prims, esito,
+        d3_topo_name(topo), count, inst, vk ? vk->id : -1, pk ? pk->id : -1, st->nve, g->str);
+    g_string_truncate(g, 0);
+    for (int v = 0; v < nv && v < 4; v++) {
+        g_string_append_printf(g, " v%d:", v);
+        for (int e = 0; e < st->nve && e < 3; e++) {
+            g_string_append_printf(g, " (%.4g %.4g %.4g %.4g)", vf[v][e][0], vf[v][e][1], vf[v][e][2], vf[v][e][3]);
+        }
+    }
+    SAY("d3d:   vertici:%s", g->str);
+    SAY("d3d:   render target: tipo %u formato %#x %ux%u passo %u tiling %u base %#" PRIx64 "; texture: tipo %u "
+        "formato %#x %ux%u passo %u tiling %u base %#" PRIx64, rt->type, rt->fmt, rt->w, rt->h, rt->pitch, rt->tile,
+        rt->base, tex->type, tex->fmt, tex->w, tex->h, tex->pitch, tex->tile, tex->base);
+    float cv[8] = { 0 }, cp[8] = { 0 };
+    GtCtx *c = s->d3->cur;
+    int nvc = d3_consts(s, c, st, st->const_vs, cv, 8), npc = d3_consts(s, c, st, st->const_ps, cp, 8);
+    g_string_truncate(g, 0);
+    for (int i = 0; i < 4 && st->bt_vs; i++) {
+        D3Surf b;
+        d3_surface(s, c, st, st->bt_vs, i, &b);
+        g_string_append_printf(g, " [%d: tipo %u fmt %#x %ux%ux%u base %#" PRIx64 "]", i, b.type, b.fmt, b.w, b.h,
+                               (b.raw[3] >> 21) + 1, b.base);
+    }
+    SAY("d3d:   VS: binding table %#x:%s; costanti VS (%d): %.4g %.4g %.4g %.4g %.4g %.4g %.4g %.4g; costanti PS (%d): "
+        "%.4g %.4g %.4g %.4g %.4g %.4g %.4g %.4g; aux del render target %08x", st->bt_vs, g->len ? g->str : " nessuna",
+        nvc, cv[0], cv[1], cv[2], cv[3], cv[4], cv[5], cv[6], cv[7], npc, cp[0], cp[1], cp[2], cp[3], cp[4], cp[5],
+        cp[6], cp[7], rt->raw[6]);
+    SAY("d3d:   stato: drawrect %08x %08x %08x, raster %08x, sbe %08x %08x, ps %08x %08x %08x, ps_extra %08x, blend %s "
+        "%#x, costanti VS %u/%u PS %u/%u, bt_ps %#x samp_ps %#x, base superfici %#" PRIx64 " dinamica %#" PRIx64
+        " istruzioni %#" PRIx64 "%s", st->drect[0], st->drect[1], st->drect[2], st->raster[1], st->sbe[1], st->sbe[2],
+        st->ps[3], st->ps[6], st->ps[7], st->ps_extra[1], st->blend_set ? "si" : "no", st->blend_ptr,
+        st->const_vs[1] & 0xFFFF, st->const_vs[1] >> 16, st->const_ps[1] & 0xFFFF, st->const_ps[1] >> 16, st->bt_ps,
+        st->samp_ps, st->sba_surface, st->sba_dynamic, st->sba_instruction, st->bt_pool ? " (pool delle binding table)" : "");
+    g_string_free(g, true);
+}
+
+static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint32_t len)
+{
+    D3 *d = d3_get(s);
+    int64_t t0 = get_clock();
+    d->prims++;
+    d->cur = c;
+    if (st->pipeline != 0) {
+        d->skip_media++;
+        return;
+    }
+    if (len < 7) {
+        return;
+    }
+    uint32_t topo = st->topo ? st->topo : cmd[1] & 0x3F;
+    bool random = cmd[1] & (1u << 8);
+    uint32_t count = cmd[2], start = cmd[3], inst = cmd[4];
+    int32_t basev = (int32_t)cmd[6];
+    if (cmd[0] & (1u << 10)) {                            /* parametri indiretti: non ancora */
+        d->skip_topo++;
+        return;
+    }
+    /* kernel */
+    D3Kernel *vk = NULL, *pk = NULL;
+    if (st->vs[7] & 1) {
+        uint64_t ksp = ((uint64_t)st->vs[2] << 32 | st->vs[1]) & ~0x3Full;
+        vk = d3_kernel(s, c, st->sba_instruction + ksp, 0);
+    }
+    uint64_t ksp0 = ((uint64_t)st->ps[2] << 32 | st->ps[1]) & ~0x3Full;
+    if (st->ps[6] & 7) {
+        pk = d3_kernel(s, c, st->sba_instruction + ksp0, 1);
+    }
+    if (vk) {
+        vk->draws++;
+    }
+    if (pk) {
+        pk->draws++;
+    }
+    /* render target */
+    D3Surf rt = { 0 }, tex = { 0 };
+    int rt_bti = pk && pk->rt_bti >= 0 ? pk->rt_bti : 0;
+    if (!pk || !d3_surface(s, c, st, st->bt_ps, rt_bti, &rt) || !rt.ok) {
+        d->skip_nort++;
+        goto out;
+    }
+    bool fast_clear = (st->ps[6] >> 8) & 1;              /* 3DSTATE_PS: render target fast clear */
+    if ((st->ps[6] >> 6) & 3) {                           /* risoluzione della compressione: qui non c'è niente da fare */
+        d->skip_resolve++;
+        goto out;
+    }
+    D3Draw w = { .rt = rt, .rt_bpp = d3_bpp(rt.fmt) };
+    w.textured = pk->nsample > 0 && !fast_clear;
+    if (w.textured) {
+        if (!d3_surface(s, c, st, st->bt_ps, pk->tex_bti[0], &tex) || !tex.ok) {
+            d->skip_fmt++;
+            w.textured = false;
+            goto out;
+        }
+        w.tex = tex;
+        w.tex_bpp = d3_bpp(tex.fmt);
+        uint32_t ss[4];
+        if (d3_rd(s, c, st->sba_dynamic + (st->samp_ps & ~0x1Fu) + 16u * pk->samp_idx[0], ss, 16)) {
+            uint32_t dw3 = le32_to_cpu(ss[3]);
+            w.samp_mode[0] = (dw3 >> 6) & 7;
+            w.samp_mode[1] = (dw3 >> 3) & 7;
+            w.nonorm = (dw3 >> 10) & 1;
+        }
+        if (pk->samp_type[0] == 7) {                      /* ld: coordinate intere */
+            w.nonorm = true;
+        }
+    }
+    /* blend */
+    w.blend_e0 = 0;
+    if (st->blend_set && st->blend_ptr) {
+        uint32_t e0 = d3_rd32(s, c, st->sba_dynamic + st->blend_ptr + 4 + 8u * MIN(rt_bti, 7));
+        w.blend_e0 = e0;
+        w.wmask = e0 & 0xF;
+    }
+    if (st->cc_ptr) {
+        uint32_t cc[6];
+        if (d3_rd(s, c, st->sba_dynamic + st->cc_ptr, cc, sizeof(cc))) {
+            for (int k = 0; k < 4; k++) {
+                uint32_t v = le32_to_cpu(cc[2 + k]);
+                memcpy(&w.blendk[k], &v, 4);
+            }
+        }
+    }
+    /* rettangolo di taglio: render target, drawing rectangle, scissor se acceso */
+    w.x0 = 0; w.y0 = 0; w.x1 = rt.w; w.y1 = rt.h;
+    if (st->drect[1] || st->drect[2]) {
+        w.x0 = MAX(w.x0, (int)(st->drect[1] & 0xFFFF));
+        w.y0 = MAX(w.y0, (int)(st->drect[1] >> 16));
+        w.x1 = MIN(w.x1, (int)(st->drect[2] & 0xFFFF) + 1);
+        w.y1 = MIN(w.y1, (int)(st->drect[2] >> 16) + 1);
+    }
+    bool scissor = st->raster[1] & 2;
+    int sx0 = 0, sy0 = 0, sx1 = rt.w, sy1 = rt.h;
+    if (st->scissor_ptr) {
+        uint32_t sc[2];
+        if (d3_rd(s, c, st->sba_dynamic + st->scissor_ptr, sc, 8)) {
+            sx0 = le32_to_cpu(sc[0]) & 0xFFFF; sy0 = le32_to_cpu(sc[0]) >> 16;
+            sx1 = (le32_to_cpu(sc[1]) & 0xFFFF) + 1; sy1 = (le32_to_cpu(sc[1]) >> 16) + 1;
+        }
+    }
+    if (scissor) {
+        w.x0 = MAX(w.x0, sx0); w.y0 = MAX(w.y0, sy0); w.x1 = MIN(w.x1, sx1); w.y1 = MIN(w.y1, sy1);
+    }
+    if (fast_clear) {                                     /* Gen9: colore di pulizia a un bit per canale (DW7) */
+        float cl[4] = { (rt.raw[7] >> 31) & 1, (rt.raw[7] >> 30) & 1, (rt.raw[7] >> 29) & 1, (rt.raw[7] >> 28) & 1 };
+        memcpy(w.konst, cl, sizeof(cl));
+        w.blend_e0 = 0;
+        w.wmask = 0;
+        for (int y = w.y0; y < w.y1; y++) {
+            for (int x = w.x0; x < w.x1; x++) {
+                d3_shade(s, c, &w, x, y, cl, cl);
+            }
+        }
+        d->drawn_clear++;
+        d->pixels += w.pixels;
+        goto out;
+    }
+    /* vertici */
+    uint32_t nverts = MIN(count, D3_MAX_VERTS);
+    if (topo != 4 && topo != 5 && topo != 6 && topo != 0x0F && topo != 7) {
+        d->skip_topo++;
+        goto out;
+    }
+    if (!nverts || !st->nve) {
+        d->skip_pos++;
+        goto out;
+    }
+    float (*vf)[D3_MAX_VE][4] = g_malloc0(sizeof(*vf) * nverts);
+    int ncomp[D3_MAX_VE] = { 0 };
+    uint32_t vefmt[D3_MAX_VE] = { 0 };
+    for (uint32_t v = 0; v < nverts; v++) {
+        uint32_t idx = start + v;
+        if (random) {
+            uint32_t isz = st->ib_fmt == 0 ? 1 : st->ib_fmt == 1 ? 2 : 4;
+            uint32_t iv = 0;
+            d3_rd(s, c, st->ib_addr + (uint64_t)(start + v) * isz, &iv, isz);
+            idx = le32_to_cpu(iv);
+            if (isz == 1) {
+                idx &= 0xFF;
+            } else if (isz == 2) {
+                idx &= 0xFFFF;
+            }
+            idx += basev;
+        }
+        for (int e = 0; e < st->nve; e++) {
+            uint32_t e0 = st->ve[e][0], e1 = st->ve[e][1];
+            uint32_t vbi = e0 >> 26, fmt = (e0 >> 16) & 0x1FF, off = e0 & 0xFFF;
+            float f[4] = { 0, 0, 0, 1 };
+            int n = 0;
+            if ((e0 >> 25) & 1 && vbi < D3_MAX_VB && st->vb[vbi].set && !st->vb[vbi].null) {
+                uint8_t raw[16] = { 0 };
+                d3_rd(s, c, st->vb[vbi].addr + (uint64_t)idx * st->vb[vbi].pitch + off, raw, 16);
+                if (!d3_vfetch(fmt, raw, f, &n)) {
+                    n = 0;
+                }
+            }
+            for (int k = 0; k < 4; k++) {               /* controlli dei componenti: 2 = 0, 3 = 1.0 */
+                uint32_t ctl = (e1 >> (28 - 4 * k)) & 7;
+                if (ctl == 2) {
+                    f[k] = 0;
+                } else if (ctl == 3) {
+                    f[k] = 1;
+                } else if (ctl == 4) {
+                    f[k] = 1;
+                }
+            }
+            memcpy(vf[v][e], f, sizeof(f));
+            ncomp[e] = n;
+            vefmt[e] = fmt;
+        }
+    }
+    /* posizioni: elemento 0 */
+    D3Vert *sv = g_new0(D3Vert, nverts);
+    float vpm[6] = { 0 };
+    bool vp = false;
+    if (st->sfclip_ptr) {
+        uint32_t m[6];
+        if (d3_rd(s, c, st->sba_dynamic + st->sfclip_ptr, m, sizeof(m))) {
+            for (int k = 0; k < 6; k++) {
+                uint32_t x = le32_to_cpu(m[k]);
+                memcpy(&vpm[k], &x, 4);
+            }
+            vp = vpm[0] != 0 && vpm[1] != 0;
+        }
+    }
+    if (!vp) {
+        vpm[0] = rt.w / 2.0f; vpm[1] = -(rt.h / 2.0f); vpm[3] = rt.w / 2.0f; vpm[4] = rt.h / 2.0f;
+    }
+    bool ndc = true, pix = true;
+    for (uint32_t v = 0; v < nverts; v++) {
+        float *p = vf[v][0], wv = p[3] != 0 ? p[3] : 1;
+        if (!(fabsf(p[0] / wv) <= 1.001f && fabsf(p[1] / wv) <= 1.001f)) {
+            ndc = false;
+        }
+        if (!(p[0] >= -4 && p[1] >= -4 && p[0] <= rt.w + 4 && p[1] <= rt.h + 4)) {
+            pix = false;
+        }
+    }
+    int mode = 0;                                          /* 1 NDC, 2 matrice delle costanti, 3 punti */
+    float mat[16];
+    if (ndc && ncomp[0] >= 2) {
+        mode = 1;
+    } else if (vk && ncomp[0] >= 2) {
+        float cv[256];
+        int n = d3_consts(s, c, st, st->const_vs, cv, 256);
+        for (int o = 0; o + 16 <= n && !mode; o += 4) {
+            for (int tr = 0; tr < 2 && !mode; tr++) {
+                bool okm = true;
+                float bx0 = 9, bx1 = -9, by0 = 9, by1 = -9;
+                for (uint32_t v = 0; v < nverts && okm; v++) {
+                    float *p = vf[v][0], q[4];
+                    for (int r = 0; r < 4; r++) {
+                        q[r] = 0;
+                        for (int k = 0; k < 4; k++) {
+                            q[r] += (tr ? cv[o + 4 * r + k] : cv[o + 4 * k + r]) * p[k];
+                        }
+                    }
+                    if (!(q[3] > 1e-6f) || !isfinite(q[0]) || !isfinite(q[1])) {
+                        okm = false;
+                        break;
+                    }
+                    float x = q[0] / q[3], y = q[1] / q[3];
+                    okm = fabsf(x) <= 1.5f && fabsf(y) <= 1.5f;
+                    bx0 = MIN(bx0, x); bx1 = MAX(bx1, x); by0 = MIN(by0, y); by1 = MAX(by1, y);
+                }
+                if (okm && bx1 - bx0 > 1e-4f && by1 - by0 > 1e-4f) {
+                    for (int r = 0; r < 4; r++) {
+                        for (int k = 0; k < 4; k++) {
+                            mat[4 * r + k] = tr ? cv[o + 4 * r + k] : cv[o + 4 * k + r];
+                        }
+                    }
+                    mode = 2;
+                }
+            }
+        }
+    }
+    if (!mode && pix && ncomp[0] >= 2) {
+        mode = 3;
+    }
+    if (!mode) {
+        d->skip_pos++;
+        if (d->said_draws < D3_SAY_DRAWS) {
+            d->said_draws++;
+            d3_say_draw(s, d, st, vk, pk, &rt, &tex, topo, count, inst, vf, nverts, "posizioni sconosciute");
+        }
+        g_free(vf);
+        g_free(sv);
+        goto out;
+    }
+    for (uint32_t v = 0; v < nverts; v++) {
+        float *p = vf[v][0], x = p[0], y = p[1], wv = p[3] != 0 ? p[3] : 1;
+        if (mode == 2) {
+            float q[4];
+            for (int r = 0; r < 4; r++) {
+                q[r] = mat[4 * r] * p[0] + mat[4 * r + 1] * p[1] + mat[4 * r + 2] * p[2] + mat[4 * r + 3] * p[3];
+            }
+            x = q[0];
+            y = q[1];
+            wv = q[3];
+        }
+        if (mode == 3) {
+            sv[v].x = x;
+            sv[v].y = y;
+        } else {
+            sv[v].x = vpm[0] * (x / wv) + vpm[3];
+            sv[v].y = vpm[1] * (y / wv) + vpm[4];
+        }
+    }
+    d->pos_ndc += mode == 1;
+    d->pos_mat += mode == 2;
+    d->pos_pix += mode == 3;
+    /* coordinate della texture: il primo elemento dopo la posizione con due componenti fra 0 e 1 (o in punti della
+     * texture); colore: un elemento a 4 componenti fra 0 e 1 */
+    int tce = -1, cole = -1;
+    for (int e = 1; e < st->nve; e++) {
+        bool in01 = true, inpx = true, c01 = true;
+        for (uint32_t v = 0; v < nverts; v++) {
+            float *p = vf[v][e];
+            in01 &= p[0] >= -0.01f && p[0] <= 1.01f && p[1] >= -0.01f && p[1] <= 1.01f;
+            inpx &= w.textured && p[0] >= -1 && p[1] >= -1 && p[0] <= tex.w + 1 && p[1] <= tex.h + 1;
+            c01 &= p[0] >= 0 && p[0] <= 1 && p[1] >= 0 && p[1] <= 1 && p[2] >= 0 && p[2] <= 1 && p[3] >= 0 &&
+                   p[3] <= 1;
+        }
+        if (tce < 0 && ncomp[e] >= 2 && (in01 || inpx) && w.textured) {
+            tce = e;
+            if (!in01) {
+                w.nonorm = true;
+            }
+            continue;
+        }
+        if (cole < 0 && (ncomp[e] == 4 || vefmt[e] == 0x0C7 || vefmt[e] == 0x0C0) && c01) {
+            cole = e;
+        }
+    }
+    float bx0 = 1e30f, bx1 = -1e30f, by0 = 1e30f, by1 = -1e30f;
+    for (uint32_t v = 0; v < nverts; v++) {
+        bx0 = MIN(bx0, sv[v].x); bx1 = MAX(bx1, sv[v].x); by0 = MIN(by0, sv[v].y); by1 = MAX(by1, sv[v].y);
+    }
+    for (uint32_t v = 0; v < nverts; v++) {
+        if (tce >= 0) {
+            sv[v].tc[0] = vf[v][tce][0];
+            sv[v].tc[1] = vf[v][tce][1];
+        } else {                                           /* la texture stesa sul riquadro del disegno */
+            sv[v].tc[0] = bx1 > bx0 ? (sv[v].x - bx0) / (bx1 - bx0) : 0;
+            sv[v].tc[1] = by1 > by0 ? (sv[v].y - by0) / (by1 - by0) : 0;
+        }
+        for (int k = 0; k < 4; k++) {
+            sv[v].col[k] = cole >= 0 ? vf[v][cole][k] : 1;
+        }
+    }
+    if (w.textured && tce < 0) {
+        w.nonorm = false;
+    }
+    w.has_col = cole >= 0;
+    if (w.textured) {
+        d->tc_vert += tce >= 0;
+        d->tc_bbox += tce < 0;
+    } else if (!w.has_col) {
+        float cp[64];
+        int n = d3_consts(s, c, st, st->const_ps, cp, 64);
+        for (int o = 0; o + 4 <= n; o += 4) {
+            if (cp[o] >= 0 && cp[o] <= 1 && cp[o + 1] >= 0 && cp[o + 1] <= 1 && cp[o + 2] >= 0 && cp[o + 2] <= 1 &&
+                cp[o + 3] > 0 && cp[o + 3] <= 1) {
+                memcpy(w.konst, &cp[o], sizeof(w.konst));
+                w.has_const = true;
+                break;
+            }
+        }
+        if (!w.has_const) {
+            d->skip_color++;
+            if (d->said_draws < D3_SAY_DRAWS) {
+                d->said_draws++;
+                d3_say_draw(s, d, st, vk, pk, &rt, &tex, topo, count, inst, vf, nverts, "colore sconosciuto");
+            }
+            g_free(vf);
+            g_free(sv);
+            goto out;
+        }
+    }
+    if (d->said_draws < D3_SAY_DRAWS || d->prims % 5000 == 0) {
+        d->said_draws++;
+        char esito[160];
+        snprintf(esito, sizeof(esito), "%s, posizioni %s, texture %s, colore %s, riquadro %.0f,%.0f-%.0f,%.0f, taglio "
+                 "%d,%d-%d,%d", w.textured ? "texture" : "colore", mode == 1 ? "NDC" : mode == 2 ? "matrice" : "punti",
+                 tce >= 0 ? "dai vertici" : "stesa", w.has_col ? "dai vertici" : w.has_const ? "costante" : "-",
+                 bx0, by0, bx1, by1, w.x0, w.y0, w.x1, w.y1);
+        d3_say_draw(s, d, st, vk, pk, &rt, &tex, topo, count, inst, vf, nverts, esito);
+    }
+    /* rasterizzazione */
+    switch (topo) {
+    case 4:
+        for (uint32_t v = 0; v + 2 < nverts; v += 3) {
+            d3_tri(s, c, &w, &sv[v], &sv[v + 1], &sv[v + 2], false);
+        }
+        break;
+    case 5:
+        for (uint32_t v = 0; v + 2 < nverts; v++) {
+            d3_tri(s, c, &w, &sv[v], &sv[v + 1], &sv[v + 2], false);
+        }
+        break;
+    case 6:
+        for (uint32_t v = 1; v + 1 < nverts; v++) {
+            d3_tri(s, c, &w, &sv[0], &sv[v], &sv[v + 1], false);
+        }
+        break;
+    case 7:
+        for (uint32_t v = 0; v + 3 < nverts; v += 4) {
+            d3_tri(s, c, &w, &sv[v], &sv[v + 1], &sv[v + 2], false);
+            d3_tri(s, c, &w, &sv[v], &sv[v + 2], &sv[v + 3], false);
+        }
+        break;
+    case 0x0F:
+        for (uint32_t v = 0; v + 2 < nverts; v += 3) {
+            d3_tri(s, c, &w, &sv[v], &sv[v + 1], &sv[v + 2], true);
+        }
+        break;
+    }
+    g_free(vf);
+    g_free(sv);
+    d->drawn++;
+    d->drawn_tex += w.textured;
+    d->drawn_color += !w.textured;
+    d->pixels += w.pixels;
+    d->pixels_tex += w.textured ? w.pixels : 0;
+out:
+    if (rt.base) {
+        /* il render target è l'immagine dello schermo? (stessa pagina fisica del piano 1 della pipe A) */
+        uint64_t pa_rt = 0, pa_scr = 0;
+        bool on = gt_xlate(s, c, false, rt.base, &pa_rt) && ggtt_phys(s, R(s, PLANE_SURF(0)) & ~0xFFFu, &pa_scr) &&
+                  pa_rt == pa_scr;
+        uint64_t pa_live = 0;
+        on |= ggtt_phys(s, R(s, PLANE_SURFLIVE(0)) & ~0xFFFu, &pa_live) && pa_rt == pa_live;
+        d->rt_on_screen += on;
+        bool seen = false;
+        for (uint32_t k = 0; k < d->said_rts && k < 16; k++) {
+            seen |= d->rt_seen[k] == rt.base;
+        }
+        if (!seen && d->said_rts < 16) {
+            d->rt_seen[d->said_rts++] = rt.base;
+            SAY("d3d: render target nuovo n.%u: base %#" PRIx64 " (fisico %#" PRIx64 "), formato %#x %ux%u passo %u "
+                "tiling %u%s", d->said_rts, rt.base, pa_rt, rt.fmt, rt.w, rt.h, rt.pitch, rt.tile,
+                on ? ", è l'immagine dello schermo" : "");
+        }
+    }
+    d3_tlb_flush(s);
+    d->ns += get_clock() - t0;
+}
+
+/* un comando 3D (tipo 3) del motore: si ricorda lo stato e si disegna a 3DPRIMITIVE */
+static void d3_cmd(HmlIgd *s, GtCtx *c, const uint32_t *ring, uint32_t nring, uint32_t len, bool ggtt, uint64_t va)
+{
+    D3 *d = d3_get(s);
+    uint32_t cmd[264] = { 0 };
+    uint32_t n = MIN(len, 264);
+    if (ring) {
+        for (uint32_t k = 0; k < n && k < nring; k++) {
+            cmd[k] = ring[k];
+        }
+    } else {
+        gt_mem(s, c, ggtt, va, cmd, 4 * n, false);
+        for (uint32_t k = 0; k < n; k++) {
+            cmd[k] = le32_to_cpu(cmd[k]);
+        }
+    }
+    uint32_t op = cmd[0] >> 16;
+    d->op3[op]++;
+    D3State *st = d3_state(s, c->lrca);
+    switch (op) {
+    case 0x6101:                                          /* STATE_BASE_ADDRESS */
+        if (n >= 16) {
+#define D3_SBA(i, f) do { if (cmd[i] & 1) { st->f = ((uint64_t)cmd[(i) + 1] << 32 | cmd[i]) & ~0xFFFull & 0xFFFFFFFFFFFFull; } } while (0)
+            D3_SBA(1, sba_general);
+            D3_SBA(4, sba_surface);
+            D3_SBA(6, sba_dynamic);
+            D3_SBA(10, sba_instruction);
+            if (n >= 19) {
+                D3_SBA(16, sba_bindless);
+            }
+#undef D3_SBA
+        }
+        break;
+    case 0x7919:                                          /* 3DSTATE_BINDING_TABLE_POOL_ALLOC */
+        st->bt_pool = (cmd[1] & (1u << 11)) ? (((uint64_t)cmd[2] << 32 | cmd[1]) & ~0xFFFull & 0xFFFFFFFFFFFFull) : 0;
+        break;
+    case 0x6904: case 0x6905:                             /* PIPELINE_SELECT */
+        st->pipeline = cmd[0] & 3;
+        break;
+    case 0x7808:                                          /* 3DSTATE_VERTEX_BUFFERS */
+        for (uint32_t k = 1; k + 3 < n; k += 4) {
+            uint32_t i = cmd[k] >> 26;
+            if (i < D3_MAX_VB) {
+                st->vb[i].pitch = cmd[k] & 0xFFF;
+                st->vb[i].null = (cmd[k] >> 13) & 1;
+                st->vb[i].addr = ((uint64_t)cmd[k + 2] << 32 | cmd[k + 1]) & 0xFFFFFFFFFFFFull;
+                st->vb[i].size = cmd[k + 3];
+                st->vb[i].set = true;
+            }
+        }
+        break;
+    case 0x7809:                                          /* 3DSTATE_VERTEX_ELEMENTS */
+        st->nve = 0;
+        for (uint32_t k = 1; k + 1 < n && st->nve < D3_MAX_VE; k += 2) {
+            st->ve[st->nve][0] = cmd[k];
+            st->ve[st->nve][1] = cmd[k + 1];
+            st->nve++;
+        }
+        break;
+    case 0x784B:                                          /* 3DSTATE_VF_TOPOLOGY */
+        st->topo = cmd[1] & 0x3F;
+        break;
+    case 0x780A:                                          /* 3DSTATE_INDEX_BUFFER */
+        st->ib_fmt = (cmd[1] >> 8) & 3;
+        st->ib_addr = ((uint64_t)cmd[3] << 32 | cmd[2]) & 0xFFFFFFFFFFFFull;
+        st->ib_size = cmd[4];
+        break;
+    case 0x7826: st->bt_vs = cmd[1] & ~0x1Fu; break;      /* BINDING_TABLE_POINTERS_VS */
+    case 0x782A: st->bt_ps = cmd[1] & ~0x1Fu; break;      /* BINDING_TABLE_POINTERS_PS */
+    case 0x782B: st->samp_vs = cmd[1] & ~0x1Fu; break;    /* SAMPLER_STATE_POINTERS_VS */
+    case 0x782F: st->samp_ps = cmd[1] & ~0x1Fu; break;    /* SAMPLER_STATE_POINTERS_PS */
+    case 0x7824:                                          /* 3DSTATE_BLEND_STATE_POINTERS */
+        st->blend_ptr = cmd[1] & ~0x3Fu;
+        st->blend_set = cmd[1] & 1;
+        break;
+    case 0x780E: st->cc_ptr = cmd[1] & ~0x3Fu; break;     /* 3DSTATE_CC_STATE_POINTERS */
+    case 0x7821: st->sfclip_ptr = cmd[1] & ~0x3Fu; break; /* VIEWPORT_STATE_POINTERS_SF_CLIP */
+    case 0x780F: st->scissor_ptr = cmd[1] & ~0x1Fu; break;/* 3DSTATE_SCISSOR_STATE_POINTERS */
+    case 0x7900:                                          /* 3DSTATE_DRAWING_RECTANGLE */
+        memcpy(st->drect, &cmd[1], sizeof(st->drect));
+        break;
+    case 0x7810: memcpy(st->vs, cmd, sizeof(st->vs)); break;
+    case 0x7820: memcpy(st->ps, cmd, sizeof(st->ps)); break;
+    case 0x784F: memcpy(st->ps_extra, cmd, sizeof(st->ps_extra)); break;
+    case 0x7814: memcpy(st->wm, cmd, sizeof(st->wm)); break;
+    case 0x7850: memcpy(st->raster, cmd, sizeof(st->raster)); break;
+    case 0x781F: memcpy(st->sbe, cmd, sizeof(st->sbe)); break;
+    case 0x7815: memcpy(st->const_vs, cmd, sizeof(st->const_vs)); break;
+    case 0x7817: memcpy(st->const_ps, cmd, sizeof(st->const_ps)); break;
+    case 0x7B00:                                          /* 3DPRIMITIVE */
+        d3_primitive(s, c, st, cmd, n);
+        break;
+    default:
+        break;
+    }
+}
+
+/* riepilogo ogni 60 s (dal vblank) */
+static void d3_report(HmlIgd *s, uint32_t secs)
+{
+    D3 *d = s->d3;
+    if (!d || d->prims == d->last_said) {
+        return;
+    }
+    d->last_said = d->prims;
+    GString *g = g_string_new(NULL);
+    uint8_t *done = g_new0(uint8_t, 65536);
+    for (int n = 0; n < 24; n++) {
+        int best = -1;
+        for (int i = 0; i < 65536; i++) {
+            if (d->op3[i] && !done[i] && (best < 0 || d->op3[i] > d->op3[best])) {
+                best = i;
+            }
+        }
+        if (best < 0) {
+            break;
+        }
+        done[best] = 1;
+        g_string_append_printf(g, " %04x=%u", best, d->op3[best]);
+    }
+    g_free(done);
+    SAY("d3d %us: comandi 3D più usati:%s", secs, g->str);
+    g_string_truncate(g, 0);
+    for (int i = 0; i < 128; i++) {
+        if (d->op2[i]) {
+            g_string_append_printf(g, " %02x=%u", i, d->op2[i]);
+        }
+    }
+    SAY("d3d %us: comandi 2D (blitter, codice 28:22):%s", secs, g->len ? g->str : " nessuno");
+    SAY("d3d %us: 3DPRIMITIVE %" PRIu64 ", disegnati %" PRIu64 " (texture %" PRIu64 ", colore %" PRIu64 ", pulizie %" PRIu64
+        "), punti scritti %" PRIu64 " (da texture %" PRIu64 "); saltati: render target %" PRIu64 ", posizioni %" PRIu64
+        ", formato %" PRIu64 ", topologia %" PRIu64 ", colore %" PRIu64 ", risoluzioni %" PRIu64 ", media/GPGPU %" PRIu64 "; posizioni NDC %"
+        PRIu64 " matrice %" PRIu64 " punti %" PRIu64 "; coordinate dai vertici %" PRIu64 " stese %" PRIu64
+        "; render target sullo schermo %" PRIu64 "; kernel diversi %u; tempo %" PRIu64 " ms", secs, d->prims, d->drawn,
+        d->drawn_tex, d->drawn_color, d->drawn_clear, d->pixels, d->pixels_tex, d->skip_nort, d->skip_pos, d->skip_fmt,
+        d->skip_topo, d->skip_color, d->skip_resolve, d->skip_media, d->pos_ndc, d->pos_mat, d->pos_pix, d->tc_vert, d->tc_bbox,
+        d->rt_on_screen, d->nkernels, d->ns / 1000000);
+    /* kernel più usati */
+    GHashTableIter it;
+    gpointer key, val;
+    D3Kernel *top[8] = { 0 };
+    g_hash_table_iter_init(&it, d->kernels);
+    while (g_hash_table_iter_next(&it, &key, &val)) {
+        D3Kernel *k = val;
+        for (int i = 0; i < 8; i++) {
+            if (!top[i] || k->draws > top[i]->draws) {
+                memmove(&top[i + 1], &top[i], (7 - i) * sizeof(top[0]));
+                top[i] = k;
+                break;
+            }
+        }
+    }
+    g_string_truncate(g, 0);
+    for (int i = 0; i < 8 && top[i]; i++) {
+        g_string_append_printf(g, " %s%d(%016" PRIx64 ", %u byte)=%" PRIu64, top[i]->stage ? "PS" : "VS", top[i]->id,
+                               top[i]->hash, top[i]->size, top[i]->draws);
+    }
+    SAY("d3d %us: kernel più usati:%s", secs, g->str);
+    g_string_free(g, true);
+}

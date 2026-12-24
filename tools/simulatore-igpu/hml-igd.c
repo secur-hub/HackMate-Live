@@ -253,6 +253,9 @@ struct HmlIgd {
     Engine eng[NENGINES];
     QEMUTimer *gt_timer;
     uint32_t gt_resets;
+    /* disegno 3D di prova (hml-igd-3d.h), spento di base */
+    bool d3d;
+    struct D3 *d3;
 };
 
 #define LOG(s, ...) do { if ((s)->debug) { fprintf(stderr, "hml-igd: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
@@ -1591,6 +1594,8 @@ static uint32_t gt_ring_head(const GtCtx *c, uint32_t n)
     return turns << 21 | o;
 }
 
+#include "hml-igd-3d.h"
+
 /* Esegue una sequenza di comandi; buf = i comandi già letti (anello) oppure NULL e si legge dalla memoria (batch). */
 static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool ggtt, uint64_t va, int depth)
 {
@@ -1774,6 +1779,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
         } else if (type == 3) {                                   /* 3D / media */
             uint32_t op = h >> 16;
             len = (op == 0x6904 || op == 0x780B || (h >> 27) == 0x0D) ? 1 : (h & 0xFF) + 2;
+            if (s->d3d) {                                         /* disegno-3d=on: stato 3D e 3DPRIMITIVE */
+                d3_cmd(s, c, buf ? buf + i : NULL, buf ? nbuf - i : 0, len, ggtt, va + 4ull * i);
+            }
             if ((h & 0xFFFF0000) == 0x7A000000) {                 /* PIPE_CONTROL */
                 uint32_t f = d[1], op2 = (f >> 14) & 3;
                 bool idx = f & (1u << 21), g = idx || (f & (1u << 24));
@@ -1791,6 +1799,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
             }
         } else if (type == 2) {                                   /* 2D (copia) */
             len = (h & 0xFF) + 2;
+            if (s->d3d) {
+                d3_get(s)->op2[(h >> 22) & 0x7F]++;
+            }
         } else {
             gt_unknown(s, "comando", h);
         }
@@ -2158,6 +2169,9 @@ static void vblank_tick(void *opaque)
             "finiti=%u, interruzioni=%u, attesi dal motore=%u", (s->ticks + 1) / 60, s->flip_from[FLIP_MMIO],
             s->flip_from[FLIP_CS], s->flip_from[FLIP_50080], s->flip_moved, s->flip_done, s->flip_irq, s->flip_waits);
     }
+    if (s->d3d && (s->ticks + 1) % (60 * 60) == 0) {
+        d3_report(s, (s->ticks + 1) / 60);
+    }
     /* ogni 30 s: i registri GT letti più spesso (un driver che aspetta il motore 3D li interroga in giro) */
     if (++s->ticks % (60 * 30) == 0 && s->trace_gt) {
         GString *g = g_string_new(NULL);
@@ -2379,18 +2393,30 @@ static bool gfx_update(void *opaque)
     /* solo numeri nel registro (nessuna immagine): quanto è acceso lo schermo e se il contenuto cambia */
     uint32_t hash = 2166136261u;
     uint64_t lit = 0;
+    g_autofree uint8_t *hist = s->d3d ? g_malloc0(4096) : NULL;     /* disegno-3d=on: colori diversi (4 bit per canale) */
     for (int y = 0; y < h; y += 4) {
         const uint32_t *px = (const uint32_t *)(out + y * ostride);
         for (int x = 0; x < w; x += 4) {
             hash = (hash ^ (px[x] & 0xFFFFFF)) * 16777619u;
             lit += (px[x] & 0xF0F0F0) != 0;
+            if (hist) {
+                hist[(px[x] >> 12 & 0xF00) | (px[x] >> 8 & 0xF0) | (px[x] >> 4 & 0xF)] = 1;
+            }
         }
     }
     if (hash != s->last_hash) {
         s->last_hash = hash;
         s->img_changes++;
-        SAY("monitor: contenuto %dx%d da %#x (tiling %d): %u%% di punti accesi, cambiato %u volte", w, h, surf, tiling,
-            (unsigned)(lit * 100 / ((uint64_t)((w + 3) / 4) * ((h + 3) / 4))), s->img_changes);
+        char colors[48] = "";
+        if (hist) {
+            unsigned n = 0;
+            for (int i = 0; i < 4096; i++) {
+                n += hist[i];
+            }
+            snprintf(colors, sizeof(colors), ", %u colori diversi", n);
+        }
+        SAY("monitor: contenuto %dx%d da %#x (tiling %d): %u%% di punti accesi, cambiato %u volte%s", w, h, surf, tiling,
+            (unsigned)(lit * 100 / ((uint64_t)((w + 3) / 4) * ((h + 3) / 4))), s->img_changes, colors);
     }
     qemu_console_update_full(s->con);
     return true;
@@ -2679,6 +2705,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("trace-gt", HmlIgd, trace_gt, false),
     DEFINE_PROP_BOOL("gt", HmlIgd, gt, true),
     DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),             /* motore 3D vuoto (off = motori fermi, come prima) */
+    DEFINE_PROP_BOOL("disegno-3d", HmlIgd, d3d, false),                /* prova: disegna i 3DPRIMITIVE (hml-igd-3d.h) */
 };
 
 static const VMStateDescription vmstate_hml_igd = {

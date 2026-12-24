@@ -1,0 +1,239 @@
+/* Prova del disegno 3D di prova di hml-igd (hml-igd-3d.h) fuori da QEMU: una memoria finta, i comandi Gen9 di due
+ * disegni (un rettangolo con texture e blend su un render target in tiling X, una striscia di triangoli a colore pieno
+ * in punti dello schermo) e il controllo dei punti scritti. Atteso: «PROVA 3D OK»; esce con 1 se qualcosa non va.
+ *   mkdir -p /tmp/q/qemu && touch /tmp/q/qemu/rcu.h
+ *   cc -Wall -Wextra -I/tmp/q -o prova-3d prova-3d.c $(pkg-config --cflags --libs glib-2.0) -lm && ./prova-3d */
+#include <stdio.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+#include <inttypes.h>
+#include <time.h>
+#include <glib.h>
+
+/* --- quel poco di QEMU e di hml-igd.c che serve al file ------------------------------------------------------ */
+typedef uint64_t hwaddr;
+typedef struct { int x; } AddressSpace, MemoryRegion;
+#define MEMTXATTRS_UNSPECIFIED 0
+#define RCU_READ_LOCK_GUARD()
+#define PCI_DEVICE(s) (s)
+#define le32_to_cpu(x) (x)
+#define cpu_to_le32(x) (x)
+#ifndef MIN
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#endif
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define SAY(...) do { printf("hml-igd: " __VA_ARGS__); putchar('\n'); } while (0)
+#define PLANE_SURF(p) (0x7019C + 0x1000 * (p))
+#define PLANE_SURFLIVE(p) (0x701AC + 0x1000 * (p))
+
+#define MEM (64u << 20)
+static uint8_t *mem;
+
+typedef struct HmlIgd { bool d3d; struct D3 *d3; } HmlIgd;
+typedef struct GtCtx { int e; uint64_t lrca; } GtCtx;
+
+static AddressSpace as0;
+static AddressSpace *pci_get_address_space(HmlIgd *s) { (void)s; return &as0; }
+static MemoryRegion *address_space_translate(AddressSpace *a, hwaddr x, hwaddr *xl, hwaddr *l, bool w, int at)
+{
+    (void)a; (void)x; (void)xl; (void)l; (void)w; (void)at;
+    return NULL;
+}
+static bool memory_region_is_ram(MemoryRegion *m) { return m != NULL; }
+static bool memory_region_is_rom(MemoryRegion *m) { (void)m; return false; }
+static void *address_space_map(AddressSpace *a, hwaddr x, hwaddr *l, bool w, int at)
+{
+    (void)a; (void)x; (void)l; (void)w; (void)at;
+    return NULL;
+}
+static void address_space_unmap(AddressSpace *a, void *p, hwaddr l, bool w, hwaddr al)
+{
+    (void)a; (void)p; (void)l; (void)w; (void)al;
+}
+static int64_t get_clock(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+static int slow_pages;           /* 1 = la memoria si legge come se non fosse RAM (gpu_read/gpu_write) */
+static uint8_t *stolen_ptr(HmlIgd *s, uint64_t pa, int len)
+{
+    (void)s;
+    return slow_pages || pa + len > MEM ? NULL : mem + pa;
+}
+static void gpu_read(HmlIgd *s, uint64_t pa, void *b, int len) { (void)s; memcpy(b, mem + pa, len); }
+static void gpu_write(HmlIgd *s, uint64_t pa, const void *b, int len) { (void)s; memcpy(mem + pa, b, len); }
+static bool gt_xlate(HmlIgd *s, GtCtx *c, bool g, uint64_t va, uint64_t *pa)
+{
+    (void)s; (void)c; (void)g;
+    *pa = va;
+    return va < MEM;
+}
+static bool gt_mem(HmlIgd *s, GtCtx *c, bool g, uint64_t va, void *buf, int len, bool write)
+{
+    (void)s; (void)c; (void)g;
+    if (va + len > MEM) {
+        return false;
+    }
+    if (write) {
+        memcpy(mem + va, buf, len);
+    } else {
+        memcpy(buf, mem + va, len);
+    }
+    return true;
+}
+static bool ggtt_phys(HmlIgd *s, uint64_t g, uint64_t *pa) { (void)s; *pa = g; return true; }
+static uint32_t R(HmlIgd *s, uint32_t off) { (void)s; return off == PLANE_SURF(0) ? 0x400000 : 0; }
+
+#include "../hml-igd-3d.h"
+
+/* --- la prova ------------------------------------------------------------------------------------------------- */
+static int errori;
+
+static void controlla(int ok, const char *cosa)
+{
+    printf("%s %s\n", ok ? "ok " : "NO ", cosa);
+    errori += !ok;
+}
+
+static void put32(uint64_t a, uint32_t v) { memcpy(mem + a, &v, 4); }
+static void putf(uint64_t a, float v) { memcpy(mem + a, &v, 4); }
+
+static void cmd(HmlIgd *s, GtCtx *c, const uint32_t *d, uint32_t n)
+{
+    d3_cmd(s, c, d, n, n, true, 0);
+}
+
+/* un punto del render target in tiling X (passo 512) */
+static uint32_t rt_px(int x, int y)
+{
+    D3Surf f = { .tile = 2, .pitch = 512, .base = 0x400000 };
+    uint32_t v;
+    memcpy(&v, mem + d3_texel(&f, x, y, 4), 4);
+    return v;
+}
+
+enum { SBA_SURF = 0x100000, SBA_DYN = 0x200000, SBA_INST = 0x300000 };
+
+static void surface(uint64_t at, uint32_t fmt, uint32_t tile, uint32_t w, uint32_t h, uint32_t pitch, uint64_t base)
+{
+    put32(at + 0, 1u << 29 | fmt << 18 | tile << 12);
+    put32(at + 8, (h - 1) << 16 | (w - 1));
+    put32(at + 12, pitch - 1);
+    put32(at + 32, (uint32_t)base);
+    put32(at + 36, (uint32_t)(base >> 32));
+}
+
+/* istruzione SEND non compatta con descrittore immediato */
+static void send(uint64_t at, uint32_t sfid, uint32_t desc)
+{
+    put32(at, 0x31 | sfid << 24);
+    put32(at + 4, 0);
+    put32(at + 8, 3u << 25);
+    put32(at + 12, desc);
+}
+
+static void prova(HmlIgd *s, GtCtx *c)
+{
+    /* stato: basi, binding table [0] = render target, [1] = texture; un'altra per il PS senza texture */
+    uint32_t sba[19] = { 0x61010011 };
+    sba[4] = SBA_SURF | 1; sba[6] = SBA_DYN | 1; sba[10] = SBA_INST | 1;
+    cmd(s, c, sba, 19);
+    put32(SBA_SURF + 0, 0x40);
+    put32(SBA_SURF + 4, 0x80);
+    surface(SBA_SURF + 0x40, 0x0C0, 2, 64, 32, 512, 0x400000);      /* B8G8R8A8, tiling X */
+    surface(SBA_SURF + 0x80, 0x0C0, 0, 8, 8, 32, 0x500000);         /* texture 8x8 lineare */
+    for (int y = 0; y < 8; y++) {
+        for (int x = 0; x < 8; x++) {
+            put32(0x500000 + y * 32 + x * 4, 0xFF000000u | (uint32_t)(x * 32) << 16 | (uint32_t)(y * 32) << 8 | 200);
+        }
+    }
+    put32(SBA_DYN + 0x40 + 12, 2u << 6 | 2u << 3);                  /* sampler: CLAMP */
+    put32(SBA_DYN + 0x80 + 4, 1u << 31 | 0x01u << 26 | 0x13u << 21 | 0x01u << 13 | 0x13u << 8);   /* sopra, premoltiplicato */
+    putf(SBA_DYN + 0xC0 + 0, 32); putf(SBA_DYN + 0xC0 + 4, -16); putf(SBA_DYN + 0xC0 + 12, 32); putf(SBA_DYN + 0xC0 + 16, 16);
+    /* kernel: PS con una campionatura e la scrittura del render target, VS con una scrittura URB */
+    put32(SBA_INST + 0x1000, 0x01 | 1u << 29);
+    put32(SBA_INST + 0x1004, 0);
+    send(SBA_INST + 0x1008, 2, 1 | 0 << 8 | 0 << 12);
+    send(SBA_INST + 0x1018, 5, 1u << 31 | 0xCu << 14 | 0);
+    send(SBA_INST + 0x2000, 6, 1u << 31);
+    send(SBA_INST + 0x3000, 5, 1u << 31 | 0xCu << 14 | 0);          /* PS senza texture */
+    /* vertici: posizione float4 in NDC + coordinate float2, passo 24 */
+    float vb[3][6] = { { 0.5f, -0.5f, 0, 1, 1, 1 }, { -0.5f, -0.5f, 0, 1, 0, 1 }, { -0.5f, 0.5f, 0, 1, 0, 0 } };
+    memcpy(mem + 0x600000, vb, sizeof(vb));
+    uint32_t vbs[5] = { 0x78080003, 0u << 26 | 24, 0x600000, 0, sizeof(vb) };
+    cmd(s, c, vbs, 5);
+    uint32_t ves[5] = { 0x78090003, 0u << 26 | 1u << 25 | 0x000u << 16 | 0, 0x11110000, 0u << 26 | 1u << 25 | 0x085u << 16 | 16,
+                        0x11320000 };
+    cmd(s, c, ves, 5);
+    uint32_t topo[2] = { 0x784B0000, 0x0F };
+    cmd(s, c, topo, 2);
+    uint32_t bt[2] = { 0x782A0000, 0 }, sp[2] = { 0x782F0000, 0x40 }, bl[2] = { 0x78240000, 0x80 | 1 };
+    uint32_t vp[2] = { 0x78210000, 0xC0 };
+    cmd(s, c, bt, 2); cmd(s, c, sp, 2); cmd(s, c, bl, 2); cmd(s, c, vp, 2);
+    uint32_t vs[9] = { 0x78100007, 0x2000 };
+    vs[7] = 1;
+    uint32_t ps[12] = { 0x7820000A, 0x1000 };
+    ps[6] = 1;
+    cmd(s, c, vs, 9); cmd(s, c, ps, 12);
+    uint32_t prim[7] = { 0x7B000005, 0, 3, 0, 1, 0, 0 };
+    cmd(s, c, prim, 7);
+
+    D3 *d = s->d3;
+    controlla(d->drawn == 1 && d->drawn_tex == 1, "rettangolo con texture disegnato");
+    controlla(rt_px(16, 8) == 0xFF0000C8u, "angolo in alto a sinistra = texel (0,0)");
+    controlla(rt_px(47, 23) == (0xFF0000C8u | 7u * 32 << 16 | 7u * 32 << 8), "angolo in basso a destra = texel (7,7)");
+    controlla(rt_px(31, 15) == (0xFF0000C8u | 3u * 32 << 16 | 3u * 32 << 8), "centro = texel (3,3)");
+    controlla(rt_px(15, 8) == 0 && rt_px(48, 8) == 0 && rt_px(16, 7) == 0 && rt_px(16, 24) == 0, "fuori dal rettangolo niente");
+    controlla(d->pixels == 32 * 16, "512 punti scritti");
+
+    /* secondo disegno: striscia di triangoli a colore pieno, posizioni in punti, colore R8G8B8A8 nei vertici, blend
+     * sopra con alfa 0,5 (premoltiplicato) */
+    struct { float x, y; uint8_t c[4]; } v2[4] = {
+        { 2, 2, { 64, 0, 0, 128 } }, { 10, 2, { 64, 0, 0, 128 } }, { 2, 6, { 64, 0, 0, 128 } }, { 10, 6, { 64, 0, 0, 128 } } };
+    memcpy(mem + 0x610000, v2, sizeof(v2));
+    for (int y = 0; y < 8; y++) {                                  /* sotto: blu pieno */
+        for (int x = 0; x < 12; x++) {
+            D3Surf f = { .tile = 2, .pitch = 512, .base = 0x400000 };
+            put32(d3_texel(&f, x, y, 4), 0xFF0000FFu);
+        }
+    }
+    uint32_t vbs2[5] = { 0x78080003, 0u << 26 | 12, 0x610000, 0, sizeof(v2) };
+    uint32_t ves2[5] = { 0x78090003, 0u << 26 | 1u << 25 | 0x085u << 16 | 0, 0x11330000, 0u << 26 | 1u << 25 | 0x0C7u << 16 | 8,
+                         0x11110000 };
+    uint32_t topo2[2] = { 0x784B0000, 0x05 };
+    uint32_t ps2[12] = { 0x7820000A, 0x3000 };
+    ps2[6] = 1;
+    cmd(s, c, vbs2, 5); cmd(s, c, ves2, 5); cmd(s, c, topo2, 2); cmd(s, c, ps2, 12);
+    uint32_t prim2[7] = { 0x7B000005, 0, 4, 0, 1, 0, 0 };
+    cmd(s, c, prim2, 7);
+    uint32_t p = rt_px(5, 4);
+    printf("    punto (5,4) = %08x\n", p);
+    controlla(d->drawn == 2 && d->drawn_color == 1 && d->pos_pix == 1, "striscia a colore pieno disegnata in punti");
+    controlla((p & 0xFF) >= 126 && (p & 0xFF) <= 129 && ((p >> 16) & 0xFF) == 64 && (p >> 24) == 0xFF,
+              "blend sopra: blu a metà più rosso 64");
+    controlla(rt_px(1, 4) == 0xFF0000FFu && rt_px(10, 4) == 0xFF0000FFu && rt_px(5, 6) == 0xFF0000FFu, "fuori dalla striscia blu");
+    d3_report(s, 60);
+}
+
+int main(void)
+{
+    mem = g_malloc0(MEM);
+    HmlIgd s = { .d3d = true };
+    GtCtx c = { .e = 0, .lrca = 0x1000 };
+    prova(&s, &c);
+    /* di nuovo, con la memoria letta e scritta un punto per volta (pagine che non sono RAM) */
+    memset(mem, 0, MEM);
+    slow_pages = 1;
+    HmlIgd s2 = { .d3d = true };
+    prova(&s2, &c);
+    if (errori) {
+        printf("PROVA 3D: %d errori\n", errori);
+        return 1;
+    }
+    printf("PROVA 3D OK\n");
+    return 0;
+}
