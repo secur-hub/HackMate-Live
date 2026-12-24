@@ -108,6 +108,14 @@ monitor finto dichiara gli altoparlanti (blocco audio PCM a 2 canali nell'EDID).
 - `hml-hda-a170`, `hml-hda-9d71`, `hml-hda-9dc8`: il controller HDA di QEMU con l'ID del chipset (PC Skylake, portatili Kaby
   Lake, NUC8). Con l'ID di QEMU Linux non lega l'audio a i915.
 
+- Più convertitori sullo stesso flusso (IOAudioHDA ne mette uno per piedino) ricevono gli stessi campioni, come sul codec
+  vero: legge il flusso solo il primo, gli altri danno silenzio alla loro voce di QEMU (una voce ferma blocca il mixer di
+  QEMU e con lui il flusso: lo si vedeva sotto macOS e con `audio-prova` e `hml_specchio=1`, che copia il flusso sugli altri
+  due convertitori).
+- `hml-pci-esca` (solo prove): un dispositivo PCI Intel di classe schermo vuoto, `8086:0bad`. macOS lo registra subito, mentre
+  la grafica vera resta «occupata» finché il suo driver non ha finito di partire (circa 96 s qui): serve a mostrare che
+  IOAudioHDA, che all'avvio cerca la grafica Intel, la manca per questo. Su un PC vero non c'è (macOS ci attacca IONDRVFramebuffer).
+
 Uso: `-device hml-igd,...,audio=on -audiodev wav,id=a0,path=hdmi.wav -device hml-hda-a170,id=hda,addr=1b.0
 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0`. Per Linux: `HML_AUDIO=1 crea-sistema-prova.sh` (moduli audio e
 `prove/audio-prova.c`, che suona 3 s di un tono di 1000 Hz) e `HML_EXTRA="..." prova-linux.sh`.

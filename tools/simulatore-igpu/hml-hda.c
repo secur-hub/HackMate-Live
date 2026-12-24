@@ -162,7 +162,8 @@ static void cvt_say(HmlHdaCvt *c, const char *what)
 
 /* Più convertitori sullo stesso flusso (IOAudioHDA ne mette uno per piedino) ricevono sul PC vero gli stessi campioni.
  * In QEMU ogni lettura del flusso li consuma: li legge solo il primo convertitore acceso di quel flusso, e il suono va
- * al monitor se uno qualsiasi di quei convertitori ci arriva. */
+ * al monitor se uno qualsiasi di quei convertitori ci arriva. Gli altri mandano silenzio alla loro voce di QEMU: una
+ * voce attiva senza campioni ferma il mixer di QEMU (suona quanto ha la voce più indietro), e con lui il flusso. */
 static HmlHdaCvt *stream_leader(HmlHdaHdmi *s, uint32_t stream)
 {
     for (int i = 0; i < NCVT; i++) {
@@ -200,16 +201,18 @@ static void cvt_timer(void *opaque)
     HmlHdaHdmi *s = c->s;
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     int64_t up = now - c->start;
-    if (stream_leader(s, c->stream) != c) {
-        up = 0;                                     /* legge il primo convertitore del flusso */
-        c->start = now;
-        c->wpos = c->rpos;
-    }
+    bool lead = stream_leader(s, c->stream) == c;   /* legge il flusso solo il primo convertitore che lo segue */
     if (up > 0) {
         int64_t want = muldiv64(up, bytes_per_second(c), NANOSECONDS_PER_SECOND) & -4;
         int64_t n = MIN(B_SIZE - (c->wpos - c->rpos), want - c->wpos);
         while (n > 0) {
             uint32_t at = c->wpos & B_MASK, chunk = MIN(B_SIZE - at, n);
+            if (!lead) {
+                memset(c->buf + at, 0, chunk);
+                c->wpos += chunk;
+                n -= chunk;
+                continue;
+            }
             if (!hda_codec_xfer(&s->hda, c->stream, true, c->buf + at, chunk)) {
                 break;
             }

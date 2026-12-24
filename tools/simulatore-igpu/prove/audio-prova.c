@@ -3,6 +3,8 @@
  * (48 kHz, 16 bit, 2 canali, picco 16000) sull'uscita HDMI di ALSA, con le chiamate del kernel e senza librerie.
  *   audio-prova [DISPOSITIVO...]     predefiniti: /dev/snd/pcmC0D3p (HDMI 0) e, se quello non va, D7, D8, D9
  * Scrive una riga per dispositivo: «audio-prova: DISPOSITIVO: OK, N campioni in T s» oppure l'errore.
+ * Con hml_specchio=1 fra gli argomenti del kernel, dopo PREPARE mette lo stesso flusso anche sugli altri due convertitori del
+ * codec HDMI (0x02-0x04, con /dev/snd/hwC0D2), come fa IOAudioHDA sotto macOS: prova per il codec finto (hml-hda.c).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -14,7 +16,54 @@
 #include <unistd.h>
 #include <sound/asound.h>
 
+struct hda_verb_ioctl {
+    unsigned int verb, res;
+};
+#define HDA_IOCTL_VERB_WRITE _IOWR('H', 0x11, struct hda_verb_ioctl)
+
 #define RATE 48000
+
+static unsigned verb(int fd, unsigned nid, unsigned v, unsigned p)
+{
+    struct hda_verb_ioctl x = { .verb = (nid << 24) | (v << 8) | p };
+    return ioctl(fd, HDA_IOCTL_VERB_WRITE, &x) < 0 ? ~0u : x.res;
+}
+
+/* lo stesso flusso su tutti e tre i convertitori del codec HDMI */
+static void specchio(void)
+{
+    char c[512] = "";
+    FILE *f = fopen("/proc/cmdline", "r");
+    if (!f || !fgets(c, sizeof(c), f) || !strstr(c, "hml_specchio=1")) {
+        if (f) {
+            fclose(f);
+        }
+        return;
+    }
+    fclose(f);
+    int fd = open("/dev/snd/hwC0D2", O_RDWR);
+    if (fd < 0) {
+        printf("audio-prova: specchio: /dev/snd/hwC0D2 non si apre (%s)\n", strerror(errno));
+        return;
+    }
+    unsigned st = 0, fmt = 0, from = 0;
+    for (unsigned n = 2; n <= 4 && !from; n++) {
+        unsigned v = verb(fd, n, 0xF06, 0);
+        if (v != ~0u && (v >> 4) & 0xF) {
+            st = v & 0xFF;
+            fmt = verb(fd, n, 0xA00, 0) & 0xFFFF;
+            from = n;
+        }
+    }
+    for (unsigned n = 2; n <= 4 && from; n++) {
+        if (n != from) {
+            verb(fd, n, 0x200 | (fmt >> 8), fmt & 0xFF);      /* formato (16 bit: il byte alto va nel verbo) */
+            verb(fd, n, 0x706, st);                         /* flusso e canale */
+        }
+    }
+    printf("audio-prova: specchio: flusso %u del convertitore 0x%02x anche sugli altri due\n", st >> 4, from);
+    close(fd);
+}
 #define SECONDS 3
 
 static void mask_only(struct snd_pcm_hw_params *p, int var, unsigned v)
@@ -71,6 +120,7 @@ static int play(const char *dev)
         close(fd);
         return 1;
     }
+    specchio();
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     long done = 0;

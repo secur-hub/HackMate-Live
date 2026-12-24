@@ -288,19 +288,22 @@ jobs:
         timeout-minutes: 40
         run: |
           HML_AUDIO=1 sh "$RAMO/crea-sistema-prova.sh" "$W/linux-audio" | tail -3
-          for v in skl cfl; do
+          # skl-specchio: lo stesso flusso su tutti e tre i convertitori del codec, come fa IOAudioHDA sotto macOS
+          for v in skl cfl skl-specchio; do
             D=/lavoro/prove/audio-$v
+            m=${v%-specchio}
             sudo docker run --rm -e HML_SOLO=1 -e HML_TEMPO=$((MINUTI * 60)) \
-              -e HML_EXTRA="-audiodev wav,id=a0,path=$D/hdmi.wav -device hml-hda-$([ $v = skl ] && echo a170 || echo 9dc8),id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0" \
+              -e HML_APPEND="console=tty0 console=ttyS0,115200 fbcon=nodefer ignore_loglevel drm.debug=0x0e log_buf_len=16M$([ $v = $m ] || echo ' hml_specchio=1')" \
+              -e HML_EXTRA="-audiodev wav,id=a0,path=$D/hdmi.wav -device hml-hda-$([ $m = skl ] && echo a170 || echo 9dc8),id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0" \
               -v "$W:/lavoro" -v "$PWD/$RAMO:/igd-prove:ro" hml-qemu-igd:ramo \
               sh /igd-prove/prova-linux.sh qemu-system-x86_64 /lavoro/linux-audio/vmlinuz /lavoro/linux-audio/initramfs-prova.gz \
-                "$D" "modello=$v,audio=on" 2>&1 | tail -1 &
+                "$D" "modello=$m,audio=on" 2>&1 | tail -1 &
           done
           wait
           sudo chmod -R a+rX "$W/prove"
           male=0
           { echo; echo "## Audio HDMI (snd_hda_intel + i915, hml-hda)"; echo; echo "| Prova | ELD | Tono suonato | All'uscita di QEMU |"; echo "| --- | --- | --- | --- |"; } >> "$GITHUB_STEP_SUMMARY"
-          for v in skl cfl; do
+          for v in skl cfl skl-specchio; do
             d=$W/prove/audio-$v
             echo "::group::audio-$v"
             grep -a "hml-hda\|hml-igd: audio" "$d/igd.log" | awk '!s[$0]++' | cut -c1-300 | head -40 || true
