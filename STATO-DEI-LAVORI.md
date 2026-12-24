@@ -2475,7 +2475,21 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
   - le campionature multiple e il filtro lineare;
   - un interprete EU (circa 3.000-4.000 righe), se servono gli effetti.
 
-**F9 (24/12, ramo `prova/f9`):** la composizione passa tutta dal 3D. Il blitter fa solo `XY_FAST_COPY_BLT`: dalle IOSurface lineari alle texture Y-tiled, mai verso lo schermo. `blitter=on` (`ba112e0`) li esegue senza crash (run `51640447938`, `51640465010`). Rapporto finale di F9 ancora da ricevere.
+**F9 (24/12): cosa arriva ai motori con Metal, e blitter vero nel simulatore.** Ramo `prova/f9` `a72a6b7`, da `prova/f6` con `hml-igd.c` di `prova/a29`; nota in `tools/simulatore-igpu/note/f9-inventario.md`.
+- Con `CompositorMetal` la scrivania passa tutta dal 3D:
+  - le 4 immagini del piano dello schermo (X-tiled, 1920x1080) sono il render target `BT[0]` dei `3DPRIMITIVE` di rcs (circa 770.000 in 30 min);
+  - nessun blit scrive sullo schermo;
+  - la composizione non usa lavori di calcolo.
+- Il blitter fa solo `XY_FAST_COPY_BLT` (circa 2.700 in 30 min): carica le IOSurface lineari in texture Y-tiled, che i disegni leggono come `BT[1]`. Solo il 5% dei punti copiati non è nero.
+- Opzioni nuove, spente di base, passate con l'input `simulatore`:
+  - `inventario=on`: righe «inv», solo numeri e impronte;
+  - `blitter=on`: SRC, FAST e COLOR blit eseguiti davvero, con tiling lineare, X e Y.
+- Run (cfl, tranne dove indicato):
+  - `51640447938` (solo inventario) e `51640465010` (con il blitter): schermo allo 0%;
+  - `51651893938`, insieme al `disegno-3d=on` di F10: 97-98%;
+  - `51661817706`, skl/HD 530, come sopra: 98-99%, con 3-27 colori.
+- Tutte riuscite: `CompositorMetal`, nessun panic, 0 errori Metal.
+- Da fare: unire blitter e disegno 3D in un ramo solo (`prova/f10` li ha già tutti e due).
 
 **F8 (24/12): il panic «EL[0] was invalidated» a 24,5 min era del simulatore, ora provato anche sulla HD 530.**
 - Nelle run `51204597941` e `51272149153` il simulatore saltava `MI_REPORT_HEAD` («MI 03800000 (saltato)»).
@@ -3264,7 +3278,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 18:00 | F7 (agente di F) | **HD 530 con Metal fino alla scrivania** (chiesto dal proprietario, per il PC di un amico con HD 530): `skl`, `metal=live`, copia 0.1.0, 40 min, confronto con il NUC8 (`51541049159`); se va, proposta `METAL_TESTED["1912"]="desktop"` | ramo `prova/f7` | **finito**: la HD 530 compone la scrivania con CompositorMetal per 40 min, 0 errori, nessun panic (`51638919697`, `51651022935`). Proposta `METAL_TESTED["1912"]="desktop"`, non unita. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F8 (agente di F) | **Panic «EL[0] was invalidated» a 24,5 min** (`51204597941`, `51272149153`): causa nel simulatore (execlist, RC6, spegnimento), correzione dietro opzione spenta, prove `skl` da 35 min | ramo `prova/f8` | **finito**: il panic era del simulatore (`MI_REPORT_HEAD` saltato, poi `GDRST` ignorato). Già corretto da D (`ae7d2db`, `acf8029`), ma non su `main`. Run `51639352526`, `51639417865`, `51650846114`. Dettagli in § 3.5c «F» |
 | 24/12 20:15 | F11 (agente di F) | **Prove sulla copia `d7a1104` (`51586887077`)**, sì del proprietario: (1) driver Intel con la collezione di `prova/f3`, `metal=no`; (2) Metal con l'adattatore nel driver (`prova/f6`, `adattatore=driver`, `metal=si-iop`) con la lista di fiducia accesa. Ramo che unisce f6 e f3, `ANATHEMA_REV` della copia solo nel workflow di prova | ramo `prova/f11` | in lavorazione |
-| 24/12 18:00 | F9 (agente di F) | **Che cosa arriva ai motori quando WindowServer compone con Metal**, e blitter vero nel simulatore (`XY_*_BLT`) dietro opzione spenta, per far comparire parte dell'immagine | ramo `prova/f9` | in lavorazione |
+| 24/12 18:00 | F9 (agente di F) | **Che cosa arriva ai motori quando WindowServer compone con Metal**, e blitter vero nel simulatore (`XY_*_BLT`) dietro opzione spenta, per far comparire parte dell'immagine | ramo `prova/f9` | **finito**: la composizione passa tutta dal 3D; il blitter carica solo le texture. `blitter=on` e `inventario=on` sul ramo `prova/f9`. Run `51640447938`, `51640465010`, `51651893938`, `51661817706`. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F10 (agente di F) | **Eseguire nel simulatore il 3D della composizione** (studio e prototipo: `3DPRIMITIVE`, stati, shader della composizione riconosciuti e rifatti in C), dietro opzione spenta | ramo `prova/f10` | **finito**: con `disegno-3d=on,blitter=on` lo schermo simulato si accende al 98-99%, ma con soli 13 colori, e la scrivania non si vede ancora. Quinta run (correzione `9811563`) lanciata da F. Dettagli in § 3.5c «F» |
 | 24/12 13:40 | F | **Copia completa di macOS con il `main` di Anathema `d7a1104`** (sì del proprietario): `anathema-prova` `fase=completa`, copia personale cifrata, **senza** `riusa_programmi_da` (m27aot cambiato nel `main`), dal ramo `anathema/main-d7a1104` (patch 03 con `DELETE_SRC_ROOT`, `root27` fino al passo 81, `trustcache.bin` nella copia). In coda dopo `51581216075` di A (0.1.2) | run `51586887077` | **finito**: riuscita (5 h 30). Lista di fiducia 5.115 programmi, 90-boot OK, copia cifrata salvata (12 GB). Dettagli in § 3.5c «F» |
 | 24/12 10:50 | F1 (agente di F) | **Patch e strumenti sull'Anathema nuovo:** `patches/` (03, 04, `anathema-media-x86.patch`) sulla `installer-v0.1.2` `a8b20fb` e sul `main` `d7a1104`, `m27src-*.Cargo.lock`, compilazione degli strumenti | ramo `anathema/main-d7a1104`, `prova/f1` | **finito** (24/12): ramo `anathema/main-d7a1104` `35c0c13`, strumenti `51555874752` (d7a1104) e `51555891881` (a8b20fb) riusciti; § 3.5c «F» |
