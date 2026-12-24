@@ -997,6 +997,144 @@ elenco, famiglie (per numero PCI), librerie, simboli e conflitti. Workflow `prov
   da schermo principale), si avvia la live con lo schermo su un'altra uscita o si usa il VBIOS letto da `amdgpu` in
   `/sys/kernel/debug/dri/*/amdgpu_vbios`. Non si chiede in chat.
 
+#### A33: VBIOS, firmware e memoria di Polaris (24/12, finito; ramo `prova/a33`, cartella `tools/ricerca-amd/polaris-vbios/`)
+
+Tutto a tavolino, solo in locale, sui kext di Tahoe 26.7.3 (KDK 25G342) con `llvm-objdump` e `amd-funzioni.py`, e sul
+codice di Anathema (`main` `d7a1104`, sola lettura). Nessun avvio, nessuna run di GitHub. Qui solo nomi e numeri.
+
+**1. Da dove prendono la VBIOS i driver di Polaris.** Il controller usa `AtomBiosProxy` di `AMDSupport`:
+- `AMD9500Controller::initializeResources` crea il proxy senza immagine (`AtomBiosInitData` con puntatore e grandezza
+  0), quindi `initializeAtomBiosImage(NULL, 0)` chiama `readAtomBios`, che prova due fonti, nell'ordine:
+  1. `readEfiAtomBiosImage`: la proprietà **`ATY,bin_image`** (OSData) del dispositivo PCI, al massimo 64 KB; la somma
+     dei byte qui non si controlla;
+  2. `readPciAtomBiosImage`: il **BAR della ROM** (registro 0x30). Se 0x30 vale 0 (BAR non assegnato) si ferma subito;
+     altrimenti `mapDeviceMemoryWithRegister(0x30)`, accende il bit 0 di 0x30, copia al massimo 64 KB byte per byte,
+     rimette 0x30 com'era e vuole 55 AA. Poi `validateAtomBiosImage`: il byte 2 deve stare tra 1 e 0x80 (prima immagine
+     al massimo 64 KB) e la somma dei byte della prima immagine deve fare 0, altrimenti la scarta.
+- Se il dispositivo non ha già `ATY,bin_image`, il controller **la pubblica lui** con quello che ha letto.
+- Acceleratore (`AMDRadeonX4000_AMDHardware::setupCAIL`) e HWLibs (`AmdCailServices::earlyInitialize`) **non leggono la
+  ROM**: prendono solo `ATY,bin_image` dal dispositivo PCI (fino a 128 KB; la HWLibs vuole anche 55 AA). Senza la
+  proprietà `setupCAIL` fallisce: dipendono dal controller.
+- **Nessuno legge la shadow a 0xC0000, l'ACPI `ATRM`/`VFCT` o la NVRAM** per la VBIOS. Le sole proprietà «EFI» lette
+  (`AtiNvramParserV1/V2`) sono `ATY,EFILinebytes`, `ATY,EFIFBOffset`, `ATY,EFIFBSize` (lo schermo del firmware); l'HWServices
+  legge solo un nome di progetto.
+- **«Nessuna lettura della ROM da macOS» di A8 (Navi)** era la ROM da 64 KB messa a 0xA0000 in QEMU; con la ROM da 256
+  KB macOS l'ha letta (run `51278144175`). La strada è la stessa per Polaris.
+- **Con Anathema:** il BAR della ROM è un registro della scheda e lo assegna IOPCIFamily di macOS 27 (la stessa di
+  OpenCore, qui sotto `AnathemaPCIRoot`). Il caricatore, sia beta1 sia il loro `main`, non tocca 0x30 (`rebar.rs` e
+  `pci64.rs` misurano e riducono solo BAR di memoria). **Ci aspettiamo che sia leggibile**, come in QEMU con la ROM da
+  256 KB. Con CSM spento la shadow a 0xC0000 non c'è (il firmware usa il GOP, non esegue la VBIOS x86), ma macOS non la
+  usa: va bene. CSM va tenuto spento.
+- **`ATY,bin_image` dal caricatore non si può dare sotto Anathema.** Il loro caricatore scrive `/efi/device-properties`
+  solo per lo schermo d'avvio (`AAPL,boot-display`, `AAPL,ig-platform-id` da `\anathema\xigpu`), e comunque in macOS 27
+  le device-properties non arrivano ai dispositivi PCI (§ 3.3). Se servisse (BAR della ROM non assegnato o prima immagine
+  rifiutata), si farebbe con un kext nostro come `HMLGraficaIntel`: legge la ROM dalla scheda con ROM_INDEX e ROM_DATA
+  dello spazio SMC (come `vi_read_bios_from_rom` di amdgpu, che A31 simula in `hml-amd`) e mette `ATY,bin_image` prima del
+  controller. È una proposta, non l'ho fatta.
+- **Con OpenCore** la strada è la stessa (prima `ATY,bin_image`, poi il BAR della ROM), ma lì le `DeviceProperties`
+  arrivano: `ATY,bin_image` si potrebbe dare dal `config.plist`. Con le RX 570/580 di solito non serve.
+
+**2. Firmware di Polaris: tutto dentro `AMDRadeonX4000HWLibs`, niente file esterni.** HWLibs, acceleratore, HWServices,
+controller e `AMDSupport` non importano niente per caricare file (`OSKextRequestResource`, vnode). I nomi:
+
+| Blocco | Dentro `AMDRadeonX4000HWLibs` | Linux (`amdgpu/`) |
+| --- | --- | --- |
+| SMU 7 | `polaris10_smcFirmware`, `polaris10_kicker_smcFirmware`, `polaris30_smcFirmware`, `polaris10_falcon_smcFirmware` | `polaris10_smc.bin`, `polaris10_k_smc.bin`, `polaris10_k2_smc.bin` (falcon: nessuno uguale) |
+| MC | `polarisV2_20_4_0_3/5_mcmeFirmware`, `polarisV2_23_8_0_1_mcmeFirmware`, `aMC_ME_UCODE_POLARIS2*` | `polaris10_mc.bin`, `polaris10_k_mc.bin` |
+| CP (CE, ME, PFP, MEC1, MEC2), RLC, SDMA0/1 | `Ellesmere_*_UCODE` (Ellesmere = Polaris 10/20/30; Baffin = Polaris 11) | `polaris10_ce/me/pfp/mec/mec2/rlc/sdma/sdma1(_2).bin` |
+| UVD, VCE | `UVDFWLib_*`, `VCEFWLib_*` (immagine nella HWLibs, UVD cifrata: `Cail_MCILDecryptUVDFW`) | `polaris10_uvd.bin`, `polaris10_vce.bin` |
+
+- **Scelta del firmware SMU** (`Polaris10_UploadSMUFirmwareImage`), uguale a quella di amdgpu:
+  - falcon se il registro `PP_EnableLoadFalconSmcFirmware` vale 1;
+  - 67DF revisione E3, E4, E5, E7 o EF → kicker;
+  - 67DF E1 o F7 → polaris30 (il «k2» di Linux, RX 590);
+  - 67DF altre revisioni (C7, C1, CF...) → polaris10;
+  - **6FDF revisione E7, EF o FF → kicker**.
+- Il firmware MC si sceglie per numero e revisione (`Polaris10_GetMCFirmware`).
+- La HWLibs conosce 6FDF anche nel PowerPlay (12 funzioni `PhwPolaris10_*` confrontano con 0x6FDF).
+
+**3. Memoria e BAR.**
+- **Collezione `polaris10`** (A7, run `51239399694`): 29,3 MB, fine a 0x3D4E040, margine di 34,7 MB sotto 0x6000000. La
+  VBIOS non entra nella collezione; tra 4 e 8 GB i kext non cambiano.
+- **BAR di una RX 570/580:** BAR0 VRAM 256 MB (64 bit, prefetchable) anche con 8 GB, BAR2 doorbell 2 MB, BAR4 I/O, BAR5
+  registri 256 KB, ROM 128 KB. BAR0 diventa grande (fino a 8 GB) solo con Resizable BAR acceso.
+- **`main` di Anathema** (`cd8b7bb0`):
+  - `rebar.rs` riduce a 256 MB (o 512 MB / 1 GB se il framebuffer del GOP va oltre) ogni BAR ridimensionabile di una
+    scheda video più grande di 256 MB, perché macOS non prende BAR oltre 1 GB;
+  - il test `63b39355` è proprio una Polaris (Radeon 550 Lexa, BAR0 da 256 MB a 4 GB, una voce): da 2 e 4 GB passa a
+    256 MB, e a 256 MB non la tocca;
+  - `pci64.rs`: se il firmware ha messo la scheda sopra 4 GB (Above 4G acceso) e sotto non c'è posto, toglie 0x2000 da
+    `npci` e macOS la lascia sopra.
+
+  Il nostro `ANATHEMA_REV` (beta1) non ha né l'uno né l'altro.
+- **Z170:** «Above 4G decoding» c'è nel BIOS di quasi tutte, spento per default; Resizable BAR di solito no (è arrivato
+  con schede più nuove: da guardare nel BIOS dell'amico). Con la HD 530 accesa sta sotto 4 GB anche il suo BAR da 256 MB.
+- **Consiglio per l'amico (Anathema beta1):** CSM spento, Above 4G decoding spento, Resizable BAR spento se c'è. Così il
+  firmware mette tutti i BAR sotto 4 GB e macOS non deve spostare niente. Con il `main` di Anathema dovrebbe andare
+  anche acceso, ma non è provato.
+- **4 GB e 8 GB:** stessi kext e stessi BAR. La quantità di memoria il driver la legge dalla scheda (`CONFIG_MEMSIZE`,
+  vedi A31); le tabelle della memoria GDDR5 (Samsung, Hynix, Micron, Elpida) le legge dalla VBIOS. A tavolino nessuna
+  differenza.
+
+**4. Varianti.**
+- **67DF EF (RX 570), E7 e C7 (RX 580 di varie marche, C7 anche RX 480):** tutte nelle IOPCIMatch di `AMD9500Controller`
+  (Wrangler e Controller), di `AMDRadeonX4000` (classe Ellesmere) e di `X4000HWServices`. Cambia solo il firmware SMU
+  (sopra). Le marche hanno sottosistemi diversi, ma l'HWServices guarda il sottosistema solo per le schede Apple (106b);
+  per le altre usa `Load4000` (A7).
+- **Revisioni «finte»:** il controller (`AMD9500Controller::isFakeDeviceId`) tratta come finte le 67DF con revisione
+  3C-3E, 70-71 o F2-F5. Le schede in vendita non le usano.
+- **6FDF (2048SP) non è in nessuna IOPCIMatch.**
+  - Dentro, la HWLibs la conosce già.
+  - `AMD9500Controller` invece (`ASIC_INFO__BAFFIN::populateDeviceInfo`) **rilegge il numero del chip dall'hardware**:
+    registro 0x150FFF3 dello spazio PCIE_INDEX/PCIE_DATA (`BaffinRegisterService::readPCIe32`: registri 0x38/0x3C),
+    con il numero nei bit 4-19 e altri 4 bit nei 28-31. La sua lista ha 67C0-67CF, 67DF, 67E0-67FF e 6940-699F (Lexa
+    compresa), ma non 6FDF, che quindi finisce in famiglia 0xff, sconosciuta.
+  - Con OpenCore si fa lo spoof `device-id` = 67DF con le `DeviceProperties` (lo usano in molti con WhateverGreen).
+  - **Sotto Anathema le DeviceProperties non arrivano** (§ 3.3), quindi si allarga IOPCIMatch nella copia dei kext:
+    `polaris-vbios/amd-pciid.py COPIA 0x67DF1002 0x6FDF1002` cambia 4 personalità, solo Info.plist (provato su una copia
+    locale dei plist). Va agganciato a `kc-con-amd.sh` e `chiavetta-amd.sh` dopo `amd-entitlement.py`; non l'ho fatto
+    perché quei file li usa anche A31.
+  - Se il controller con famiglia 0xff si ferma, serve un kext come `HMLGraficaIntel` o una correzione del confronto in
+    `populateDeviceInfo`. Lo dice solo una scheda vera.
+- **Per A31:** `populateDeviceInfo` legge PCIE 0x150FFF3 con PCIE_INDEX/DATA del BAR dei registri. Per stare in
+  famiglia Polaris 10 la finta deve rispondere con 0x67DF nei bit 4-19, altrimenti ha famiglia 0xff.
+
+**5. Script per la live (proposta per C): `tools/ricerca-amd/polaris-vbios/salva-vbios.sh`.**
+- **Che cosa fa:**
+  - prende tutte le schede 1002 di classe 03, oppure quella indicata;
+  - legge la VBIOS dal file `rom` (`echo 1`, `cat`, `echo 0`; lo spegne anche se viene interrotto). Se non va, prende la
+    copia di amdgpu (`/sys/kernel/debug/dri/N/amdgpu_vbios`) o l'immagine nella tabella ACPI `VFCT` (struttura di
+    `atombios.h`). Si può scegliere con `-f rom|debugfs|vfct`.
+- **Chiave e cifratura:**
+  - la chiave arriva da `HML_CHIAVE`, come in `costruisci-in-alpine.sh`, oppure si scrive nel terminale due volte, senza
+    eco; almeno 12 caratteri, mai sulla riga di comando;
+  - cifra subito con `openssl enc -aes-256-cbc -pbkdf2 -iter 200000`, come le copie personali (`openssl` non è nella
+    live: lo installa con `apk` o si ferma);
+  - riapre il file cifrato in memoria e controlla lo sha256;
+  - salva `PERSONALE-cifrato-vbios-VEN-DEV-REV-SSV-SSD-FONTE.rom.aes`. Il file in chiaro sta solo in `/dev/shm`, si
+    sovrascrive con zeri e si cancella.
+- **Cosa stampa** (`vbios-info.py`):
+  - identità: numeri PCI della scheda e della VBIOS (avvisa se sono diversi), immagini x86/EFI, intestazione ATOM,
+    numero di parte «113-...»;
+  - grandezze e sha256 (di tutta la VBIOS e della prima immagine);
+  - **se macOS la prenderebbe dal BAR della ROM** (prima immagine entro 64 KB e somma giusta). È la risposta alla domanda
+    del punto 1 sulla scheda vera.
+- **Prova** `prova-finta.sh`: /sys finto con tre schede (67DF E7 con `rom`, 67DF EF solo in VFCT, 6FDF EF con somma
+  sbagliata e copia in debugfs), più una Intel da saltare; ROM scritte da zero. **15 controlli su 15 passati con bash,
+  dash e busybox sh**: chiave corta rifiutata, file cifrati, si riapre uguale solo con la chiave giusta, nessun file in
+  chiaro rimasto. `shellcheck` pulito.
+- Per C: si può mettere nella live (in `hwprobe`, o accanto a «Driver AMD» della guida) con la chiave chiesta nella
+  pagina come per l'importazione della copia personale. La VBIOS vera non va mai nel repository né negli artifact in
+  chiaro.
+
+**Da provare sul PC vero, in ordine:**
+1. dalla live, `salva-vbios.sh -o /media/CHIAVETTA`: dice da dove l'ha presa e se macOS la accetterebbe;
+2. `lspci -vv -s 01:00.0`: «Expansion ROM at ...» assegnata e grandezza 128K, presenza di «Physical Resizable BAR», BAR0
+   256M;
+3. nel BIOS: CSM spento, Above 4G spento, Resizable BAR spento se c'è;
+4. primo avvio di macOS 27 con la collezione `polaris10` e `pci_log=0x80000200 pci_log_mode=2`: nel registro di
+   `AMD9500Controller` nessun «BIOS parser is NULL», e la proprietà `ATY,bin_image` sul dispositivo PCI (`ioreg -l`).
+
 ### 3.3c Dispositivi dietro le porte PCIe (nota generale, vale per tutti i PC; E8 e A14, 23/12)
 
 **Conclusione (certa per la macchina virtuale, molto probabile per i PC veri): non è un limite di Anathema.** Il «solo bus 0»
@@ -2624,7 +2762,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 12:55 | A30 (agente di A) | **PC fisso i7-6700K con RX 580/570, strada HackMate/OpenCore** (chiesto dal proprietario, «PC di un amico»): fino a che macOS arriva (Tahoe ha ancora Polaris), SMBIOS, HD 530 senza schermo o spenta, RX 580 2048SP (6FDF) e varianti della 570, Z170; cosa riconoscono già `hwprobe`, profilo e guida. Cartella `tools/ricerca-desktop/a30/`, ramo `prova/a30`; proposte per C | in lavorazione |
 | 24/12 12:55 | A31 (agente di A) | **Polaris sotto macOS 27 (Anathema): dispositivo PCI finto 1002:67DF in QEMU** (come A8 per Navi 21) con la collezione `polaris10` di A6/A7: fin dove arrivano `AMD9500Controller`, `X4000HWServices`, framebuffer, acceleratore. Cartella `tools/ricerca-amd/polaris-qemu/`, ramo `prova/a31` | in lavorazione |
 | 24/12 12:55 | A32 (agente di A) | **Polaris sotto macOS 27: Metal, OpenGL e video** (`AMDMTLBronzeDriver`, `AMDRadeonX4000GLDriver`, `AMDRadeonVADriver2` dalla cache x86_64h di Tahoe, come A11/A15 per Intel). Cartella `tools/ricerca-amd/polaris-utente/`, ramo `prova/a32` | in lavorazione |
-| 24/12 12:55 | A33 (agente di A) | **Polaris: VBIOS, firmware e memoria** (ROM della scheda, `ATY,bin_image`, ATRM; firmware SMU nella HWLibs; rebar e pci64 del `main` di Anathema; RX 570/580 da 4 e 8 GB e 2048SP); script per la live che salva la VBIOS **solo cifrata**. Cartella `tools/ricerca-amd/polaris-vbios/`, ramo `prova/a33` | in lavorazione |
+| 24/12 12:55 | A33 (agente di A) | **Polaris: VBIOS, firmware e memoria** (ROM della scheda, `ATY,bin_image`, ATRM; firmware SMU nella HWLibs; rebar e pci64 del `main` di Anathema; RX 570/580 da 4 e 8 GB e 2048SP); script per la live che salva la VBIOS **solo cifrata**. Cartella `tools/ricerca-amd/polaris-vbios/`, ramo `prova/a33` | **finito** (nessuna run, tutto a tavolino in locale): VBIOS solo da `ATY,bin_image` o dal BAR della ROM (niente shadow, ATRM, VFCT, NVRAM), con Anathema attesa leggibile; firmware tutto nella `X4000HWLibs` (nomi e scelta come amdgpu, 6FDF già nota lì); 6FDF manca dalle IOPCIMatch e dalla lista del controller, sotto Anathema `amd-pciid.py`; consiglio CSM, Above 4G e ReBAR spenti; `salva-vbios.sh` per C provato con /sys finto (15/15). § 3.3b «A33». Ramo `prova/a33` (`798a50d`) |
 | 24/12 12:55 | A34 (agente di A) | **PC fisso Skylake (Z170) sotto macOS 27, tutto tranne la grafica:** USB del Sunrise Point-H, Ethernet (I219-V o altre), audio (ALC892/1150), NVMe, sospensione, frequenza del processore con `cpus=1`. Riusa i risultati di E e G. Cartella `tools/ricerca-desktop/a34/`, ramo `prova/a34` | in lavorazione |
 | 24/12 13:30 | A | **Storia di `main` e di 22 rami `prova/*` riscritta** (sì del proprietario): corretto solo il nome del committer di 25 commit del 22-24/12, contenuti identici, sigle citate in STATO aggiornate. **Per tutte le sessioni (C, D comprese):** prima di lavorare `git fetch origin && git rebase origin/main` (o `git reset --hard origin/main` senza commit locali); non spingere copie vecchie dei rami. Restano da riscrivere, quando finiscono i loro agenti: `prova/a29`-`prova/a34` | **finito** |
 | 24/12 10:20 | F (sessione nuova, chiesta dal proprietario) | **Anathema nuovo, adeguamenti del motore** con più agenti: `patches/` sul `main` `d7a1104` e sulla 0.1.2, `70-stick-portable.sh`, lista di fiducia e `--installed-xkc` nelle nostre collezioni, diritti AMFI dei nostri pezzi ad hoc, `metal-iop.py` allineato a `--gpu`. Rami `anathema/main-*` e `prova/f*`. Legge i risultati di A28 | **finito** (24/12): adeguamenti pronti sui rami `anathema/main-d7a1104` e `prova/f1`-`f5`; manca la copia completa con `d7a1104`; § 3.5c «F» |
