@@ -186,8 +186,8 @@ fi
 # Lista dei programmi di sistema (trust cache) nella collezione: dal loro main il passo 70 non costruisce una chiavetta
 # senza (il caricatore la rifiuterebbe), a meno di M27_TRUST_CACHE=0, che scrive anx_no_trust_list=1 negli argomenti.
 # La lista la fa il passo 81 dal volume installato: se la copia l'ha (trustcache.bin, o nella collezione della sua
-# chiavetta) la si usa, altrimenti (copie fino
-# all'installer 0.1.0) si costruisce senza, come prima: nessun programma conta come «di sistema».
+# chiavetta) la si usa, altrimenti (copie fino all'installer 0.1.0) si costruisce senza, come prima: nessun programma
+# conta come «di sistema».
 if grep -q stick_list_args "$P/config.sh" 2>/dev/null; then
 	rm -f "$M/trustcache.bin"
 	if [ -s /work/m27/trustcache.bin ]; then
