@@ -2458,6 +2458,25 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
 - Proposta, non unita: `METAL_TESTED["1912"] = "desktop"` in `hwprobe/igpu.py` del ramo `guida/metal-intel`, aggiornando anche l'attesa in `tests/test_hwprobe_igpu.py:284`. La frase della guida per «desktop» va già bene.
 - Manca la prova sul PC vero (PC di un amico: i5-6600 con HD 530 e monitor HDMI).
 
+**F10 (24/12): disegno 3D di prova nel simulatore, ramo `prova/f10` (da `prova/f6`, non unito).**
+- Opzione `disegno-3d=on` (`hml-igd-3d.h`), spenta di base. Va usata con `blitter=on` di F9 (`hml-igd-inv.h`, copiato da `ba112e0`): senza il blitter le texture restano vuote.
+- Non esegue gli shader:
+  - segue lo stato 3D di Gen9 e, a ogni 3DPRIMITIVE, disegna sul render target vero;
+  - dello shader dei pixel legge solo i SEND (render target, texture, sampler, buffer);
+  - prende le posizioni da Core Animation, in punti, con la matrice cercata nelle costanti del VS;
+  - riempie con il punto più vicino e il blend del BLEND_STATE.
+- La composizione usa 17 VS e 55 PS diversi, e circa 13.000 primitive al minuto.
+- Run cfl, `si-iop`, copia `51178794578`, 25 min: `51641165498`, `51650919791`, `51652912046`, `51661519404`.
+  - Lo schermo passa dallo 0% al 98-99% di punti accesi, senza panic, con circa il 2% di processore in più.
+  - Però ci sono solo 13 colori: un'immagine è bianca all'88%, l'altra rosso-arancio al 98%. La scrivania vera non si vede ancora.
+- La correzione `9811563` salta gli shader di effetti senza texture: è in prova nella quinta run, lanciata da F.
+- Restano:
+  - capire da dove viene il rosso-arancio (formato BGRA o RGBA, campionamento in tile Y, shader dello sfondo con 7 campionature);
+  - le campionature multiple e il filtro lineare;
+  - un interprete EU (circa 3.000-4.000 righe), se servono gli effetti.
+
+**F9 (24/12, ramo `prova/f9`):** la composizione passa tutta dal 3D. Il blitter fa solo `XY_FAST_COPY_BLT`: dalle IOSurface lineari alle texture Y-tiled, mai verso lo schermo. `blitter=on` (`ba112e0`) li esegue senza crash (run `51640447938`, `51640465010`). Rapporto finale di F9 ancora da ricevere.
+
 **F8 (24/12): il panic «EL[0] was invalidated» a 24,5 min era del simulatore, ora provato anche sulla HD 530.**
 - Nelle run `51204597941` e `51272149153` il simulatore saltava `MI_REPORT_HEAD` («MI 03800000 (saltato)»).
 - Dopo un giro dell'anello (32 KB, circa 8800 comandi su rcs) il driver credeva fermo il motore e lo riavviava con `GDRST`.
@@ -3246,7 +3265,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 18:00 | F8 (agente di F) | **Panic «EL[0] was invalidated» a 24,5 min** (`51204597941`, `51272149153`): causa nel simulatore (execlist, RC6, spegnimento), correzione dietro opzione spenta, prove `skl` da 35 min | ramo `prova/f8` | **finito**: il panic era del simulatore (`MI_REPORT_HEAD` saltato, poi `GDRST` ignorato). Già corretto da D (`ae7d2db`, `acf8029`), ma non su `main`. Run `51639352526`, `51639417865`, `51650846114`. Dettagli in § 3.5c «F» |
 | 24/12 20:15 | F11 (agente di F) | **Prove sulla copia `d7a1104` (`51586887077`)**, sì del proprietario: (1) driver Intel con la collezione di `prova/f3`, `metal=no`; (2) Metal con l'adattatore nel driver (`prova/f6`, `adattatore=driver`, `metal=si-iop`) con la lista di fiducia accesa. Ramo che unisce f6 e f3, `ANATHEMA_REV` della copia solo nel workflow di prova | ramo `prova/f11` | in lavorazione |
 | 24/12 18:00 | F9 (agente di F) | **Che cosa arriva ai motori quando WindowServer compone con Metal**, e blitter vero nel simulatore (`XY_*_BLT`) dietro opzione spenta, per far comparire parte dell'immagine | ramo `prova/f9` | in lavorazione |
-| 24/12 18:00 | F10 (agente di F) | **Eseguire nel simulatore il 3D della composizione** (studio e prototipo: `3DPRIMITIVE`, stati, shader della composizione riconosciuti e rifatti in C), dietro opzione spenta | ramo `prova/f10` | in lavorazione |
+| 24/12 18:00 | F10 (agente di F) | **Eseguire nel simulatore il 3D della composizione** (studio e prototipo: `3DPRIMITIVE`, stati, shader della composizione riconosciuti e rifatti in C), dietro opzione spenta | ramo `prova/f10` | **finito**: con `disegno-3d=on,blitter=on` lo schermo simulato si accende al 98-99%, ma con soli 13 colori, e la scrivania non si vede ancora. Quinta run (correzione `9811563`) lanciata da F. Dettagli in § 3.5c «F» |
 | 24/12 13:40 | F | **Copia completa di macOS con il `main` di Anathema `d7a1104`** (sì del proprietario): `anathema-prova` `fase=completa`, copia personale cifrata, **senza** `riusa_programmi_da` (m27aot cambiato nel `main`), dal ramo `anathema/main-d7a1104` (patch 03 con `DELETE_SRC_ROOT`, `root27` fino al passo 81, `trustcache.bin` nella copia). In coda dopo `51581216075` di A (0.1.2) | run `51586887077` | **finito**: riuscita (5 h 30). Lista di fiducia 5.115 programmi, 90-boot OK, copia cifrata salvata (12 GB). Dettagli in § 3.5c «F» |
 | 24/12 10:50 | F1 (agente di F) | **Patch e strumenti sull'Anathema nuovo:** `patches/` (03, 04, `anathema-media-x86.patch`) sulla `installer-v0.1.2` `a8b20fb` e sul `main` `d7a1104`, `m27src-*.Cargo.lock`, compilazione degli strumenti | ramo `anathema/main-d7a1104`, `prova/f1` | **finito** (24/12): ramo `anathema/main-d7a1104` `35c0c13`, strumenti `51555874752` (d7a1104) e `51555891881` (a8b20fb) riusciti; § 3.5c «F» |
 | 24/12 10:50 | F2 (agente di F) | **Chiavetta e caricatore nuovo:** `70-stick-portable.sh` e i passi della chiavetta, caricatore che controlla la lista di fiducia prima del kernel (`f6249666`) e rifiuta le collezioni senza AnathemaAMFI (`40633931`) | ramo `prova/f2` | **finito** (24/12): `prova/f2` `dfe6d7a`, lista di fiducia nella chiavetta Intel, 590 test OK; § 3.5c «F» |
