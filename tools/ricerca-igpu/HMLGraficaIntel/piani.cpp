@@ -5,11 +5,14 @@
  *   hml_piano=1  ogni mezzo secondo legge pipe, transcoder e piano 1 delle pipe A, B e C e scrive nel registro del
  *                kernel una riga «HMLGraficaIntel: piani ...» quando cambia qualcosa. Solo letture: si può usare anche
  *                sul PC vero (le pipe B e C stanno nel «power well 2»: da spento i registri si leggono a zero).
- *   hml_piano=2  come 1, e in più accende il piano 1 di una pipe accesa che il driver di Apple ha preparato (formato,
- *                dimensioni, passo, posto nel buffer dei dati) ma lasciato spento da almeno 1,5 s: bit 31 di PLANE_CTL,
- *                il livello 0 dei watermark se è spento, e PLANE_SURF riscritto uguale (arma i registri doppi). È una
- *                prova della causa, non una correzione: il piano lo spegne il driver di Apple, e lo si riaccende alle
- *                sue spalle. Al massimo 20 volte per pipe.
+ *   hml_piano=2  come 1, e in più riaccende il piano 1 di una pipe accesa che era già stato acceso (dal firmware o dal
+ *                driver) e che il driver di Apple, dopo un cambio di modo (per esempio un monitor collegato a caldo), ha
+ *                lasciato preparato (formato, dimensioni, passo, posto nel buffer dei dati) ma spento da almeno 1,5 s:
+ *                bit 31 di PLANE_CTL e PLANE_SURF riscritto uguale (arma i registri doppi). Serve al pannello senza Metal.
+ *   hml_piano=3  come 2, ma accende anche un piano mai acceso prima (il monitor esterno senza Metal); se il livello 0
+ *                dei watermark è spento lo accende con un quarto del posto nel buffer.
+ * 2 e 3 sono prove, non correzioni: il piano lo spegne il driver di Apple e lo si riaccende alle sue spalle. Al massimo
+ * 20 volte per pipe.
  *
  * Registri (PRM Skylake/Kaby Lake, volume 2c; gli stessi nomi di i915): PIPECONF e TRANS_DDI_FUNC_CTL dei transcoder
  * A, B, C ed EDP, PIPESRC, PLANE_CTL/STRIDE/SIZE/SURF/SURFLIVE del piano 1, PLANE_WM_1 livello 0, PLANE_BUF_CFG.
@@ -50,6 +53,7 @@ struct Stato {
     Pipe ultimo[3];
     bool primo;
     uint32_t pronto[3], accesi[3];
+    bool visto[3];                   // piano visto acceso almeno una volta (dal firmware o dal driver)
 } g;
 
 uint32_t rd(uint32_t off) { return g.mmio[off / 4]; }
@@ -112,17 +116,18 @@ void scrivi(const Pipe *pp, const char *perche)
 }
 
 // hml_piano=2: il piano è pronto (preparato dal driver ma spento, sulla pipe accesa)?
-bool pronto(const Pipe &x)
+bool pronto(int p, const Pipe &x)
 {
     uint32_t inizio = x.buf & 0x3ff, fine = (x.buf >> 16) & 0x3ff;
-    return x.on && !(x.ctl & ON) && x.ctl && x.size && (x.stride & 0x3ff) && fine > inizio;
+    return x.on && !(x.ctl & ON) && x.ctl && x.size && (x.stride & 0x3ff) && fine > inizio &&
+           (g.modo >= 3 || g.visto[p]);
 }
 
 void accendi(int p, const Pipe &x)
 {
     uint32_t inizio = x.buf & 0x3ff, fine = (x.buf >> 16) & 0x3ff, blocchi = fine - inizio;
     uint32_t wm0 = x.wm0;
-    if (!(wm0 & ON)) {
+    if (!(wm0 & ON) && g.modo >= 3) {
         // livello 0 spento: un quarto del posto nel buffer (almeno 8 blocchi), 0 righe
         uint32_t b = blocchi / 4 < 8 ? 8 : blocchi / 4;
         wm0 = ON | (b > blocchi ? blocchi : b);
@@ -147,12 +152,16 @@ void giro(OSObject *, IOTimerEventSource *t)
     if (cambio) {
         scrivi(ora, g.primo ? " (all'inizio)" : "");
     }
+    for (int p = 0; p < 3; p++) {
+        g.visto[p] = g.visto[p] || (ora[p].on && (ora[p].ctl & ON));
+    }
     if (g.modo >= 2) {
         bool fatto = false;
         for (int p = 0; p < 3; p++) {
             bool uguale = !g.primo && ora[p].ctl == g.ultimo[p].ctl && ora[p].surf == g.ultimo[p].surf &&
                           ora[p].size == g.ultimo[p].size;
-            g.pronto[p] = pronto(ora[p]) && uguale ? g.pronto[p] + 1 : pronto(ora[p]) ? 1 : 0;
+            bool ok = pronto(p, ora[p]);
+            g.pronto[p] = ok && uguale ? g.pronto[p] + 1 : ok ? 1 : 0;
             if (g.pronto[p] >= STABILE && g.accesi[p] < MAX_ACCESI) {
                 accendi(p, ora[p]);
                 g.pronto[p] = 0;
@@ -196,6 +205,7 @@ void hml_piani_avvia(IOService *owner, IOPCIDevice *pci)
         return;
     }
     IOLog("HMLGraficaIntel: piani: hml_piano=%u, %s, ogni %d ms\n", modo,
-          modo >= 2 ? "guardo e accendo il piano preparato ma spento (solo prove)" : "guardo soltanto", PASSO_MS);
+          modo >= 3 ? "guardo e accendo ogni piano preparato ma spento (solo prove)" :
+          modo == 2 ? "guardo e riaccendo i piani spenti dopo un cambio di modo (solo prove)" : "guardo soltanto", PASSO_MS);
     g.timer->setTimeoutMS(PASSO_MS);
 }
