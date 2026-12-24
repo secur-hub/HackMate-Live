@@ -513,6 +513,55 @@ static void prova(HmlIgd *s, GtCtx *c)
     }
     controlla(full, "tutto il render target coperto (nessun buco fra i triangoli)");
 
+    /* quarto disegno: VS che legge le posizioni da un buffer (VertexID dello SGVS, untyped surface read) e PS di
+     * una sola istruzione (scrittura replicata dalle costanti), con il blend «sopra» (alfa della sorgente) */
+    kp = mem + SBA_INST + 0x5000;
+    kn = 0;
+    A(0x09, 8, G(10, 0, T_UD), G(2, 0, T_UD), IM(4, I_UD));        /* indirizzo = VertexID * 16 */
+    SENDI(8, 12, 12, 10, desc(1, 4, false, 1u << 14 | 0x20u << 8 | 2), false, 0x31);
+    AC(0x01, 8, G(20, 0, T_UD), G(1, 0, T_UD), NONE());
+    for (int k = 0; k < 4; k++) {
+        AC(0x01, 8, G(21 + k, 0, T_F), IM(0, I_F), NONE());
+        AC(0x01, 8, G(25 + k, 0, T_F), G(12 + k, 0, T_F), NONE());
+    }
+    SENDI(8, 6, 0, 20, desc(9, 0, true, 7), true, 0x31);
+    kp = mem + SBA_INST + 0x6000;
+    kn = 0;
+    SENDI(16, 5, 0, 4, desc(1, 0, false, 12u << 14 | 1u << 8 | 0), true, 0x32);
+    float pos[4][4] = { { -1, -1, 0, 1 }, { 0, -1, 0, 1 }, { -1, 1, 0, 1 }, { 0, 1, 0, 1 } };
+    memcpy(mem + 0x640000, pos, sizeof(pos));
+    put32(SBA_SURF + 0x200 + 8, 0xC0);                              /* binding table del VS: [2] = buffer */
+    surface(SBA_SURF + 0xC0, 0x0D8, 0, 64, 1, 1, 0x640000);
+    put32(SBA_SURF + 0xC0, 4u << 29 | 0x0D8u << 18);
+    putf(0x622000, 1.0f); putf(0x622004, 0.0f); putf(0x622008, 0.0f); putf(0x62200C, 0.5f);
+    put32(SBA_DYN + 0x80 + 4, 1u << 31 | 0x03u << 26 | 0x13u << 21 | 0x03u << 13 | 0x13u << 8);
+    uint32_t btvs[2] = { 0x78260000, 0x200 };
+    uint32_t ves4[3] = { 0x78090001, 0u << 26 | 1u << 25 | 0x0D7u << 16 | 0, 0x22220000 };
+    uint32_t sgvs[2] = { 0x784A0000, 1u << 15 | 0u << 13 | 0 };
+    uint32_t topo4[2] = { 0x784B0000, 0x05 };
+    uint32_t vs4[9] = { 0x78100007, 0x5000 };
+    vs4[6] = 2u << 20 | 1u << 11;
+    vs4[7] = 1 | 4;
+    uint32_t cvs0[11] = { 0x78150009, 0, 0, 0, 0 };
+    uint32_t cps4[11] = { 0x78170009, 1, 0, 0x622000, 0 };
+    uint32_t ps4[12] = { 0x7820000A, 0x6000 };
+    ps4[6] = 2 | 1u << 11;
+    ps4[7] = 4u << 16;                                              /* costanti da g4 (R0, R1, bary g2-g3) */
+    cmd(s, c, btvs, 2); cmd(s, c, ves4, 3); cmd(s, c, sgvs, 2); cmd(s, c, topo4, 2); cmd(s, c, vs4, 9);
+    cmd(s, c, cvs0, 11); cmd(s, c, cps4, 11); cmd(s, c, ps4, 12);
+    uint32_t prim4[7] = { 0x7B000005, 0, 4, 0, 1, 0, 0 };
+    cmd(s, c, prim4, 7);
+    uint32_t pb = rt_px(10, 5), pg = rt_px(50, 20), pe = rt_px(31, 5), pf = rt_px(32, 5);
+    printf("    con il blend: sinistra %08x destra %08x bordo %08x %08x\n", pb, pg, pe, pf);
+    controlla(e && e->done == 3, "VS con lettura dal buffer eseguito");
+    controlla(((pb >> 16) & 0xFF) == 0xFF && ((pb >> 8) & 0xFF) == 0 && (pb & 0xFF) >= 0x3F && (pb & 0xFF) <= 0x41 &&
+              (pb >> 24) >= 0xBE && (pb >> 24) <= 0xC0, "blend sopra: rosso, blu 1/4, alfa 3/4");
+    controlla(pg == pr && pe != pl && pf == rt_px(33, 5), "a destra della metà niente blend");
+    put32(SBA_DYN + 0x80 + 4, 0);
+    cmd(s, c, vbs, 5); cmd(s, c, ves, 5);
+    uint32_t sgvs0[2] = { 0x784A0000, 0 };
+    cmd(s, c, sgvs0, 2);
+
     /* terzo disegno: un PS con un'istruzione che qui non c'è (call): torna alla strada di disegno-3d */
     kp = mem + SBA_INST + 0x4000;
     kn = 0;
@@ -527,6 +576,7 @@ static void prova(HmlIgd *s, GtCtx *c)
     cmd(s, c, ps3, 12);
     cmd(s, c, prim2, 7);
     controlla(e && e->fallback == 1, "kernel con call: contato fra i ritorni");
+    (void)pe;
     controlla(s->d3->drawn == drawn + 1 || s->d3->skip_color + s->d3->skip_complex > 0, "disegnato (o saltato) da disegno-3d");
     d3_report(s, 60);
     eu_report(s, 60);
