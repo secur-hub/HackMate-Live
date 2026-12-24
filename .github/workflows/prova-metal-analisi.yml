@@ -19,13 +19,25 @@ on:
         description: "Nome del driver ricostruito"
         type: string
         default: "AppleIntelKBLGraphicsMTLDriver"
+      diritti_amfi:
+        description: "Invece dell'analisi: i diritti dei nostri pezzi e AnathemaAMFI nuovo (prova-diritti-amfi.yml, ramo prova/f4)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   actions: read
 
 jobs:
+  diritti:
+    if: ${{ inputs.diritti_amfi }}
+    uses: ./.github/workflows/prova-diritti-amfi.yml
+    with:
+      pezzi_apple: ${{ inputs.run }}
+    secrets: inherit
+
   analisi:
+    if: ${{ !inputs.diritti_amfi }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

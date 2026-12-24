@@ -6,6 +6,7 @@
 # prova-metal-intel: aperti con CHIAVE_PERSONALE solo qui, mai pubblicati. Rapporto solo testo: nomi dei diritti, CDHash.
 name: prova-diritti-amfi
 
+# Finché il file non è su main non si può lanciare da solo: prova-metal-analisi.yml del ramo lo chiama (diritti_amfi).
 on:
   workflow_dispatch:
     inputs:
@@ -15,6 +16,14 @@ on:
         default: "d7a1104c9a0aab6875da7c0f14e9742f0544db77"
       pezzi_apple:
         description: "Corsa di prova-metal-intel con i pacchetti di Tahoe cifrati (vuoto: solo i pezzi nostri)"
+        type: string
+        default: "51092888990"
+  workflow_call:
+    inputs:
+      anathema:
+        type: string
+        default: "d7a1104c9a0aab6875da7c0f14e9742f0544db77"
+      pezzi_apple:
         type: string
         default: "51092888990"
 
