@@ -628,6 +628,68 @@ Limiti per la live e per i PC veri:
 
 Non provati: l'USB-C, i 4K a 60 Hz in YCbCr 4:2:0, i 10 bit, due monitor, `cdclk-firmware=540` con macOS, `metal=live`.
 
+**A22: audio via HDMI (23-24/12, ramo `prova/a22` da `prova/schermo-metal`, non unito).** Domanda del proprietario: con la
+grafica Intel sotto macOS 27 il suono esce dalla presa HDMI (o DisplayPort) del monitor? Sui PC Intel il suono HDMI passa dal
+controller audio del chipset (HDA) e da un secondo codec, quello della grafica (Intel `8086:280b` su Kaby Lake e Coffee Lake),
+ma presenza del monitor e descrizione (ELD) gliele dà il driver dello schermo con i registri audio della grafica
+(`AUD_PIN_ELD_CP_VLD`, `AUD_CONFIG`, buffer ELD).
+
+- **A tavolino (KDK, solo nomi e numeri).** In macOS 27 (KDK 26C60) non ci sono AppleHDA, IOHDAFamily né AppleGFXHDA; c'è
+  IOAudioFamily 800.1. Nel KDK di Tahoe 25G342 AppleHDA non c'è, ma c'è **AppleGFXHDA 550.1**, il driver di Apple per l'audio
+  HDMI/DP delle grafiche dei Mac: ha personalità per i controller Intel `9DC8`/`A348` (Cannon Point, NUC8), `9D71`/`34C8`
+  (Sunrise Point-LP, portatili Kaby Lake come il Latitude), `38C8` e per le AMD, e classi per i codec Intel 2805/2807/280C/280F.
+  I driver dello schermo di Tahoe (CFL e KBL 24.0.5) hanno `hwEnableAudio`, `hwDisableAudio`, `hwUpdateAudioPresence`,
+  `ConfigureAudio(AGDCAudioAssociate_t*)` e usano `AUD_CONFIG` (0x65000), `AUD_MISC_CTRL` (0x65010) e `AUD_PIN_ELD_CP_VLD`
+  (0x650C0); il buffer ELD (0x65050, 0x650B4) non compare fra i numeri usati (la ricerca guarda solo i numeri scritti nel
+  codice). Pubblicano `audio-codec-info` (codec, pipe, piedino) nell'AppleIntelFramebuffer.
+- **Simulatore (proposta per D, spenta se non la si chiede).** `hml-igd,audio=on`: registri audio come la scheda vera e
+  monitor finto con altoparlanti (blocco audio nell'EDID). `hml-hda.c` (nuovo): il codec HDMI finto `hml-hda-hdmi`
+  (`8086:280b`, indirizzo 2, piedini 0x05-0x07 = uscite B-D) che prende presenza e ELD dalla grafica, e il controller HDA di
+  QEMU con l'ID del chipset vero (`hml-hda-a170`, `-9d71`, `-9dc8`). Il suono arriva all'uscita audio di QEMU solo se la grafica
+  manda immagine e audio a quel monitor, altrimenti «AUDIO MUTO: motivo». Linux 7.3 (i915 + snd_hda_intel): «Intel Kabylake
+  HDMI», ELD del monitor finto valida, tono di 1000 Hz all'uscita, su skl (HDMI) e cfl (DisplayPort attraverso l'LSPCON).
+  Nota: Linux 7.3 non scrive più la ELD nei registri, la passa al driver audio direttamente. Regressione: cfl, skl, kbl
+  uguali al riferimento (`51456602926`; `51486258725` dopo l'ultima correzione).
+- **macOS 27, che cosa succede.** I driver dello schermo di Tahoe **accendono l'audio da soli** (anche senza nessun driver audio
+  di Apple): quando accendono il monitor (circa 100 s dopo l'avvio nel simulatore) scrivono «uscita audio accesa» per il
+  transcoder A e `AUD_CONFIG` (N per HDMI su skl, N per DisplayPort su cfl), e pubblicano `audio-codec-info = 02 01 05`. Non
+  scrivono la ELD: il codec vede il monitor ma senza nome.
+- **IOAudioHDA 2.0.0 (chris1111): l'uscita HDMI c'è, ma solo se trova la grafica.** Così com'è, sotto Anathema parte prima che
+  il driver dello schermo abbia finito: la grafica (`display@2`) resta «occupata» circa 96 s, e finché lo è
+  `getMatchingServices` non la restituisce (XNU: solo servizi in stato «matched»). IOAudioHDA scrive «no Intel graphics
+  found, no wait», legge i piedini quando la presenza non c'è ancora e non crea nessuna uscita (run `51456658442` skl,
+  `51466768938` cfl). Con un dispositivo esca nel simulatore (`hml-pci-esca`, una finta grafica Intel vuota che macOS registra
+  subito; solo prova) IOAudioHDA aspetta il driver dello schermo e crea **l'uscita «HDMI»** (Intel Corporation, uscita
+  predefinita in Core Audio), la porta al piedino 0x05 leggendo `audio-codec-info`, e `afplay` suona: il suono arriva al
+  monitor finto (run `51467055402`, skl). Lì il tono arrivava spezzato per un errore del codec finto (tre convertitori sullo
+  stesso flusso se lo dividevano); la prima correzione fermava il mixer di QEMU e con lui macOS (`51477859830`, cfl).
+  Corretto e controllato in locale con Linux e il flusso copiato su tre convertitori (`audio-prova`, `hml_specchio=1`): tono di
+  1000 Hz pulito. **Il tono pulito sotto macOS dopo l'ultima correzione non è stato rifatto** (limite di prove).
+- **AppleGFXHDA di Tahoe** si collega nella collezione di macOS 27 senza simboli in più (run `51474728042`, cfl, controller
+  `9DC8`), ma all'avvio scrive «Sound assertion in AppleGFXHDAController at line 9349», il servizio di prova non parte e dopo
+  12 minuti c'è un panic: `AppleIntelFramebuffer::setPowerState (2 -> 1) timed out after 46032 ms`. Le prove con IOAudioHDA,
+  25 minuti ciascuna, non hanno avuto panic: la causa probabile è AppleGFXHDA, non dimostrata. Così com'è non serve.
+- **Non provato:** un PC vero; 4K a 60 Hz e audio a più canali; il monitor attaccato dopo l'avvio; la sospensione; il
+  DisplayPort dalla USB-C del Latitude (stessa strada del codec, uscite B/C).
+
+| Run | Prova | Esito |
+| --- | --- | --- |
+| `51456602926` | Linux, regressione e audio (skl, cfl) | regressione uguale; ELD valida, tono all'uscita |
+| `51456658442` | macOS skl, IOAudioHDA (dopo due macchine Intel, `51456606696` e `51456627450`) | audio acceso dallo schermo; IOAudioHDA senza uscite |
+| `51466768938` | macOS cfl, IOAudioHDA, più analisi di AppleGFXHDA | come sopra; la grafica resta occupata 96 s |
+| `51467055402` | macOS skl, IOAudioHDA con l'esca | uscita «HDMI» in Core Audio, afplay suona, suono al monitor (spezzato dal codec finto) |
+| `51474728042` | macOS cfl, AppleGFXHDA di Tahoe | si collega; assertion e panic del driver dello schermo a 12 min |
+| `51477859830` (dopo `51477835330`, Intel) | macOS cfl, IOAudioHDA con l'esca, prima correzione | uscita «HDMI» (DisplayPort), poi macOS fermo: errore del codec finto, corretto |
+| `51486258725` | Linux dopo l'ultima correzione, anche `skl-specchio` (flusso su tre convertitori) | regressione uguale; tono pulito anche con tre convertitori |
+
+Che cosa servirebbe alla live: IOAudioHDA e IOAudioFamily nella collezione (come E4, `M27_HDA` no: un solo driver per il
+controller; IOAudioHDA farebbe anche l'analogico) e soprattutto **IOAudioHDA che trovi la grafica anche quando è ancora
+occupata** (per esempio cercandola fra i figli del bus PCI del registro di IOKit invece che con `getMatchingServices`): è una
+correzione da proporre all'autore (GPL-3.0). Sul PC vero il driver dello schermo parte più in fretta che nel simulatore, quindi
+il problema potrebbe anche non presentarsi: va visto. File: `tools/simulatore-igpu/hml-hda.c`, `hml-igd-audio.h`, `hml-igd.c`
+(`audio=on`), `prove/audio-prova.c`, `tools/ricerca-igpu/audio-hdmi.py`, `chiavetta-intel.sh` (`HML_AUDIO`), `prova-igpu-macos.yml`
+(`audio=ioaudiohda|ioaudiohda-esca|gfxhda`), `prova-simulatore-linux.yml` (passo «Audio HDMI»).
+
 ### 3.3b Driver grafici AMD di Tahoe su macOS 27: collegamento statico (`tools/ricerca-amd/`, A6, 23/12)
 
 Stesso metodo di `kc-con-intel.sh`: `kc-con-amd.sh` costruisce la collezione dei driver di macOS 27.3 (KDK 26C60) con il
@@ -2053,7 +2115,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 23/12 14:00 | A19 (agente di A) | **OpenGL accelerato Intel nella guida per la v1.12**: `gl-pezzi.sh` dentro il passo «Driver Intel» della live (`chiavetta-intel.sh` o il sistema di macOS 27, `hmlanathema.py`, `costruisci-in-alpine.sh intel`), test e prova nel simulatore. Ramo nuovo `guida/opengl-intel` da `prossima-versione`, **non unito**: si unisce dopo la v1.11 | **finito** (§ 3.3, «A19: OpenGL nella guida»): ramo `guida/opengl-intel` (commit `467f643`, `402c5a5`, `bab4a2a`, `43df89c`), **non unito**. Parte facoltativa «OpenGL accelerato» di «Driver Intel»: `tools/ricerca-igpu/opengl-intel.sh` (prepara durante `intel` con `HML_GL=1`, installa nel volume M27 durante `scrivi`), guida e documenti in italiano e inglese, test. Strada della live provata intera nel simulatore con `prova-opengl-live.yml`: cfl `51361978146` (renderer 0x1024506, contesti 4.1 creati) e skl `51374803706` (0x1024501); build-iso sul ramo `51361984958`, `51378202197` riuscite. `AppleIntelGraphicsShared` non serve |
 | 23/12 14:00 | A20 (agente di A) | **Video, l'identità di un Mac che ferma WindowServer** (A12, A16 `51322092755`): perché con MacBookPro15,2 WindowServer resta fermo nel selettore 4 del framebuffer (CoreDisplay, `VorpalBlade`, `machine_is_hidpi`, AppleGraphicsDevicePolicy/AppleGraphicsControl per board-id), prova di altre identità (per esempio Macmini8,1) per tutto il sistema, con video e schermo insieme | **finito** (§ 3.3, «A20: l'identità di un Mac non ferma WindowServer»). Con `metal=no` e con Metal (`si-ca` + `CA_DISABLE_OCCLUSION_CULLING`) WindowServer disegna (schermo 100%) e la decodifica hardware è accettata insieme, con MacBookPro15,2, Macmini8,1 e con l'identità di sistema di A21; il blocco nel selettore 4 visto da A16 era in un secondo WindowServer, dopo la fine del primo (lo stesso blocco del framebuffer di dopo ogni crash), non dell'identità; AGDP non è nella collezione. Ramo `prova/a20` (e `prova/a20-metal`, non vanno in `main`). Run `51358139499`, `51358177916`, `51358130056`, `51358145233`, `51371772877`, `51378529329`, `51373942943` riuscite (rilanci per macchina Intel `51358098939`, `51358113073`, `51358140357`, `51371729039`); `51371750636` copia non scaricata, `51378315189` annullata |
 | 23/12 14:00 | A21 (agente di A) | **Video, come dare l'identità di un Mac sotto Anathema in modo pulito** (`hw.model`, `board-id`, piattaforma: da dove li prende Anathema, NVRAM o albero dei dispositivi) e la codifica H.264 che si ferma al terzo fotogramma (A12). Solo a tavolino e prove `prova-video-intel`; si accorda con A20 sull'identità | **finito** (§ 3.3, «A21: identità di un Mac per tutto il sistema e codifica H.264 ferma al terzo fotogramma»). (1) In Anathema `hw.model` è fisso nel driver della piattaforma (`getModelName`), `model`/`compatible` della radice li scrive il caricatore, il `board-id` non lo pubblica nessuno (AppleSMBIOS non c'è più), la NVRAM è solo in memoria. **Proposta per B: `tools/ricerca-igpu/anathema-identita.patch`** (argomenti di avvio `anacpi_model`/`anacpi_board`); provata: **decodifica hardware H.264 e HEVC con l'identità dal sistema, e basta il solo `board-id`**; WindowServer con l'identità per tutto il sistema disegna (schermo 100%, cambiato 9 volte, `metal=no`). (2) **Codifica H.264: limite del simulatore** — il codificatore comincia al terzo fotogramma per il riordino (al primo con `hwrt`), poi ripete 314 volte invio + attesa sul `vcs` perché il batch PAK è a zero (lo riempirebbe il kernel VME sul `rcs`, che il simulatore non esegue); poi panic «EL[0] was invalidated!!» (per D). Run `51358060355`, `51358099363` (rilancio di `51358075305`), `51360036910`, `51369789639` (rilanci di `51369705866`, `51369745513`), `51380773811`; `51373797040` (rilancio di `51373771656`) non partita (copia non scaricata). Ramo `prova/a21` |
-| 23/12 23:30 | A22 (agente di A) | **Audio via HDMI/DisplayPort con la grafica Intel sotto macOS 27** (chiesto dal proprietario): in 27 non ci sono AppleHDA né IOHDAFamily (E4); che cosa serve per il codec HDMI Intel (8086:280b/280f e simili), ELD dal framebuffer di Tahoe, AnathemaHDA o IOAudioHDA 2.0.0 (che sa fare l'HDMI Intel), e prova nel simulatore con un codec HDMI finto. Il simulatore è di D: le modifiche a `hml-igd.c` o a QEMU solo sul ramo `prova/a22` (da `prova/schermo-metal`), come proposta per D | in corso, ramo `prova/a22` |
+| 23/12 23:30 | A22 (agente di A) | **Audio via HDMI/DisplayPort con la grafica Intel sotto macOS 27** (chiesto dal proprietario): fatto, risultati in § 3.3 («A22: audio via HDMI»). I driver dello schermo di Tahoe accendono l'audio da soli (presenza, AUD_CONFIG, `audio-codec-info`; la ELD no). IOAudioHDA 2.0.0 fa l'uscita «HDMI» e suona, ma sotto Anathema all'avvio non trova la grafica ancora occupata dal suo driver e non crea uscite: serve una correzione di IOAudioHDA (da proporre all'autore) o la prova su un PC vero. AppleGFXHDA di Tahoe si collega ma va in assertion e porta a un panic dello schermo. Simulatore: `audio=on` e `hml-hda.c` (codec HDMI finto, controller con l'ID del chipset), proposta per D spenta in partenza; Linux: ELD e tono, regressione uguale (`51456602926`, `51486258725`). Non provato: PC vero, tono pulito sotto macOS dopo l'ultima correzione del codec finto | **finito**, ramo `prova/a22` (non unito) |
 | 23/12 23:30 | A23 (agente di A) | **Risoluzioni alte, 4K a 60 Hz** (chiesto dal proprietario): monitor finto con EDID 4K (3840x2160 a 60 e a 30), limiti di HDMI 2.0 dell'LSPCON del NUC8 e di HDMI 1.4 della HD 530, memoria riservata e apertura per lo schermo, modo scelto da macOS 27, anche con Metal (`metal=si-iop`/`live`). Modifiche al simulatore solo sul ramo `prova/a23` (da `prova/schermo-metal`), come proposta per D | **finito** (24/12): `monitor-4k=on` e `cdclk-firmware=` sul ramo `prova/a23` (`d545cf6`), da guardare per D; risultati in § 3.3, «A23: risoluzioni alte» |
 | 23/12 23:30 | A24 (agente di A) | **Latitude 5285, monitor esterno dalla USB-C** (chiesto dal proprietario; E8: DisplayPort della grafica, senza Thunderbolt): quali uscite della HD 620 vanno alle USB-C, connettori del framebuffer KBL per la piattaforma 59160000, simulatore `modello=kbl` con eDP più una DisplayPort esterna, collegamento a caldo | **finito** (§ 3.8, «A24: monitor esterno dalla USB-C del Latitude»). Tahoe 0x59160000: DDI B DisplayPort, DDI C HDMI (`connettori-kbl.py`, `--dp C` se servisse; nelle prove la C va in DisplayPort lo stesso). Simulatore `esterno=B|C`, `esterno-dopo`, `qom-set igd esterno-collegato` (spento se vuoto). Linux accende tutto, anche a caldo; macOS con `metal=no` vede il monitor e accende la pipe ma non il piano (e a caldo spegne anche il pannello); con Metal `si-iop` monitor acceso, scrivania estesa, 1920x1080. Ramo `prova/a24` (non va in `main`, proposta per D). Run `51455648761`, `51461547330` (Linux, rosse solo per un controllo mio, corretto), `51455652024`, `51455655034`, `51465176047`, `51465204771` (rilancio di `51465181303`), riuscite |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
