@@ -1723,6 +1723,40 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
   - hanno un Metal loro sopra Vulkan (`tools/m27/metal`), per schede virtuali e NVIDIA. Per le Intel vere manca il
     driver Vulkan per macOS: non sostituisce il nostro lavoro.
 
+### 3.5c Novità di Anathema dopo l'installer 0.1.0 (letto da A il 24/12, nessuna prova ancora)
+
+- **Versioni uscite:** `installer-v0.1.1` (`791efbf`) e `installer-v0.1.2` (`a8b20fb`, 23/12), 145 commit dopo la
+  0.1.0. Il loro `main` è più avanti: `d7a1104`, 883 commit dopo la 0.1.2. Il motore resta `v0.1.0-beta1`, non c'è un tag nuovo.
+  Sempre macOS 27.3 26C62.
+- **Installer 0.1.1 e 0.1.2:** quasi tutto riguarda il menu di avvio loro (prende il posto del caricatore, ricrea la voce dell'altro
+  sistema, si ferma dopo 8 avvii veloci di fila), i dischi con settori da 4096 byte (rifiutati con il motivo), più sistemi
+  installati, la rete che va e torna. Su un portatile avvisa che può servire una tastiera USB (come la nostra nota sul Latitude).
+  Lo salvaschermo resta acceso nella sessione (è l'unico blocco per inattività).
+- **Dal loro `main`, utile per noi:**
+  - **`--gpu` ufficiale** (`c87e5d82`): toglie fix39 e fix40 (IOPresentment acceso) e mette il «byte del fornitore» di
+    CoreDisplay. **È la stessa strada di `metal=si-iop` di D**. Da loro vale solo per virtio-gpu, con il loro Metal sopra Vulkan e
+    AnathemaFB. Per i driver Intel di Tahoe il byte non serve: CoreDisplay riconosce già la classe Intel. Utile a B per
+    allineare la nostra patch alla loro.
+  - **TSC corretto all'avvio e misurato col timer ACPI** (`7d2d31f9`, `ab61f5b9`): niente più panic per il tempo non monotono su
+    alcuni portatili. Utile per il Latitude e i PC veri.
+  - **Tastiera e touchpad dei portatili** (PS/2, I2C HID con INT3442-3447, `M27_INPUT=0` per toglierli) collegati di base:
+    da confrontare con E5.
+  - **AnathemaHDA:** gli altoparlanti di un portatile sono interni, il jack laterale non è un microfono posteriore (E4, ALC225). Per l'audio
+    HDMI dicono ancora «non fatto, serve un driver grafico che accenda il codec»: A25 resta utile.
+  - Nuovo `anssealign`: gli accessi SSE disallineati dei programmi vengono eseguiti invece di ucciderli. Altri cambi:
+    rebar per tutte le schede video, CPPC per AMD, Ethernet Realtek 2,5 Gbit (`AnathemaRGE`), Wi-Fi Intel AX201 provato su una scheda vera.
+    La 8265 del Latitude **non** è nella loro lista: E1 resta con itlwm.
+  - Le patch xHCI INTx e 10-bit tag ritrovano i loro punti nei kext 27.3.
+- **Possono rompere le nostre collezioni con i driver Intel (da provare prima di spostare `ANATHEMA_REV`, è di B):**
+  - la collezione rifiuta un insieme di driver a cui manca un kext che il sistema installato usa (`61b2b397`);
+  - lista di fiducia (trust cache) nella collezione: il caricatore del loro `main` non avvia una collezione senza la lista
+    dei programmi del sistema installato (`--installed-xkc`);
+  - AnathemaAMFI uccide all'avvio i programmi fuori dalla lista che dichiarano diritti riservati ad Apple (`com.apple.private.*`,
+    rootless, task port). C'è `anx_ent_refuse=0`, che si limita a scriverlo. Da controllare sui nostri pezzi firmati ad hoc
+    (`HMLLanciatoreCompilatore`, i servizi Metal, GL e video di Tahoe).
+- **Proposta per B:** una prova di `chiavetta-intel.sh` più `kc-con-intel.sh` con il loro `main` `d7a1104` sul NUC8 simulato
+  (`metal=si-iop`). Si sposta `ANATHEMA_REV` solo se va, e con il sì del proprietario.
+
 ### 3.6 Versione 1.10 (ex ramo `prossima-versione`, unito in `main` il 21/12)
 
 1. **Chiavetta senza etichetta** (commit `74eb082`), in `config/initramfs-init`:
