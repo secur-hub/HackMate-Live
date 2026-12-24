@@ -236,6 +236,7 @@ struct HmlIgd {
     /* monitor-4k=on: cambio del CDCLK da parte di un driver (sequenza di i915 skl_set_cdclk, vedi cdclk_write) */
     bool cdclk_prep;           /* il pcode ha detto «pronto» (SKL_PCODE_CDCLK_CONTROL, PREPARE_FOR_CHANGE) */
     uint32_t cdclk_changes;    /* cambi di frequenza scritti */
+    bool cdclk_notify;         /* dopo un cambio la prossima richiesta al pcode è la tensione */
     uint32_t cdclk_from;       /* kHz prima del cambio, mentre CDCLK_CTL ha la frequenza a zero (passo intermedio) */
     /* superficie=on (A26): dove sta l'immagine di ogni schermo, pagina per pagina attraverso la GGTT */
     bool surf_log;
@@ -1293,6 +1294,7 @@ static void cdclk_write(HmlIgd *s, uint32_t val)
         SAY("CDCLK: cambiato con la pipe %c accesa (i915 spegne prima tutte le pipe; qui l'immagine continua)", 'A' + on);
     }
     s->cdclk_prep = false;
+    s->cdclk_notify = true;
 }
 
 static void cdclk_pcode(HmlIgd *s, uint32_t mbox)
@@ -1301,7 +1303,11 @@ static void cdclk_pcode(HmlIgd *s, uint32_t mbox)
     if ((mbox & 0xff) != 7) {
         return;
     }
-    if (data == 3) {
+    if (s->cdclk_notify && data <= 3) {         /* dopo un cambio: la tensione (3 vale anche «prepara», come in i915) */
+        s->cdclk_notify = false;
+        SAY("pcode: CDCLK a %u kHz, livello di tensione %u%s", khz, data,
+            (int)data < cdclk_level(khz) ? " ERRORE: troppo basso per questa frequenza" : "");
+    } else if (data == 3) {
         if (!s->cdclk_prep) {
             SAY("pcode: pronto al cambio del CDCLK (adesso %u kHz)", khz);
         }
