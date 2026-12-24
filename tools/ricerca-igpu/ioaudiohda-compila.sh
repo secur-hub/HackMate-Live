@@ -67,18 +67,35 @@ AUDIO=(-DIOAUDIOFAMILY_SELF_BUILD -I"$B/IOAudioFamily" -I"$B/IOAudioFamily/PCMBl
 CXX=(-mllvm -disable-atexit-based-global-dtor-lowering -fapple-kext -std=gnu++17 -fno-exceptions -fno-rtti
 	-include "$B/IOAudioHDA/IOAudioFamilyCompat.h")
 O=$B/obj; mkdir -p "$O"
+# IODeleteData dell'SDK controlla il tipo del puntatore con __builtin_xnu_types_compatible, che c'è solo nel clang di
+# Apple: con LLVM il controllo (solo un _Static_assert) si toglie, il resto della macro resta quello dell'SDK
+cat > "$O/llvm-compat.h" <<'EOT'
+#include <IOKit/IOLib.h>
+#if defined(__has_builtin) && !__has_builtin(__builtin_xnu_types_compatible)
+#undef IOKIT_TYPE_ASSERT_COMPATIBLE_POINTER
+#define IOKIT_TYPE_ASSERT_COMPATIBLE_POINTER(ptr, type) ((void)0)
+#endif
+EOT
+CXX+=(-include "$O/llvm-compat.h")
 L=/work/ioaudiohda-compila.log; : > "$L"
-fail() { echo "IOAudioHDA NON compilato ($1):"; { grep -E "error|anathema-kextld" "$L" || tail -20 "$L"; } | cut -c1-300 | head -40; exit 5; }
+male=
+fail() {   # al più 6 errori per file
+	echo "IOAudioHDA NON compilato ($1):"
+	{ grep -E "error|anathema-kextld" "$L" || tail -20 "$L"; } | cut -c1-300 | awk -F: '{ n[$1]++ } n[$1] <= 6' | awk 'NR <= 100'
+	exit 5
+}
+# tutti i file anche dopo un errore, così il registro li mostra tutti in una volta
 for f in "$B"/IOAudioFamily/*.cpp "$B"/IOAudioFamily/PCMBlitterLib/*.cpp; do
 	clang++ "${COMMON[@]}" "${AUDIO[@]}" "${CXX[@]}" -w -c "$f" -o "$O/family_$(basename "${f%.cpp}").o" >> "$L" 2>&1 \
-		|| fail "$(basename "$f")"
+		|| male="$male $(basename "$f")"
 done
 for f in "$B"/IOAudioHDA/*.cpp; do
 	clang++ "${COMMON[@]}" "${AUDIO[@]}" "${CXX[@]}" -Wall -Wno-unused-parameter -Wno-inconsistent-missing-override \
-		-Wno-#warnings -c "$f" -o "$O/hda_$(basename "${f%.cpp}").o" >> "$L" 2>&1 || fail "$(basename "$f")"
+		-Wno-#warnings -c "$f" -o "$O/hda_$(basename "${f%.cpp}").o" >> "$L" 2>&1 || male="$male $(basename "$f")"
 done
-clang "${COMMON[@]}" -std=gnu11 -c "$B/IOAudioHDA/kmod_info.c" -o "$O/kmod_info.o" >> "$L" 2>&1 || fail kmod_info.c
-clang "${COMMON[@]}" -std=gnu11 -c "$GLUE" -o "$O/kmod_glue.o" >> "$L" 2>&1 || fail kmod_glue.c
+clang "${COMMON[@]}" -std=gnu11 -c "$B/IOAudioHDA/kmod_info.c" -o "$O/kmod_info.o" >> "$L" 2>&1 || male="$male kmod_info.c"
+clang "${COMMON[@]}" -std=gnu11 -c "$GLUE" -o "$O/kmod_glue.o" >> "$L" 2>&1 || male="$male kmod_glue.c"
+[ -z "$male" ] || fail "${male# }"
 K=$OUT/IOAudioHDA.kext
 rm -rf "$K" && mkdir -p "$K/Contents/MacOS"
 "$KEXTLD" -o "$K/Contents/MacOS/IOAudioHDA" "$O"/family_*.o "$O"/hda_*.o "$O/kmod_info.o" "$O/kmod_glue.o" >> "$L" 2>&1 \
