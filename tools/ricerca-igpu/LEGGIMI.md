@@ -38,6 +38,10 @@ Il flusso `.github/workflows/prova-driver-intel.yml` fa tutto su GitHub. Scarica
   Lo chiama `chiavetta-intel.sh` con `HML_MEMORIA=19,9`; la live lo decide da sola. macOS 27 nel simulatore con 32 MB:
   senza, panic dopo un secondo (`51271992081`); con, acceso per 25 minuti (`51272078313`). `prova-memoria-kbl/` lo prova
   su driver finti scritti da noi (flusso `prova-memoria-kbl.yml`).
+- `lista-fiducia.py`: dal `main` di Anathema `d7a1104` il caricatore avvia macOS solo se la collezione dei driver porta la
+  lista dei programmi di sistema del volume (dentro AnathemaAMFI). `chiavetta-intel.sh` la riprende con questo programma
+  dalla collezione della copia, e il passo 70 la rimette nella collezione con i driver Intel. Con le versioni di prima
+  non si usa. Prove in `tests/test_lista_fiducia.py` (con il pezzo di `chiavetta-intel.sh` che lo chiama).
 - `HMLMetalAdattatore/`: piccola libreria x86_64 (C, compilata su Linux con clang e lld, firmata ad hoc) che rimette
   nelle classi `_MTLRenderPipelineState` e `_MTLComputePipelineState` di macOS 27 i 12 metodi
   `set*GlobalConstants{Base,Size}:` che il driver Metal Intel di Tahoe usa. `build.sh` la costruisce; `stub/` sono le

@@ -173,6 +173,9 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 		mkdir -p "$M/deb" "$M/stick" "$M/credentials"
 		# un caricatore con i driver Intel fatto per la copia di prima non vale per questa
 		rm -f "$M/stick/stick.img.originale" "$M/intel.txt"
+		# la lista dei programmi di sistema di una costruzione di prima è di un altro volume (quella della copia è
+		# nella collezione della sua chiavetta)
+		rm -f "$M/trustcache.bin" "$M/trustcache.tsv"
 		mv -f "$N/deb/pipe273.target.qcow2" "$M/deb/"; mv -f "$N/stick/stick.img" "$M/stick/"
 		[ -f "$N/target_uuid" ] && mv -f "$N/target_uuid" "$M/"
 		for f in user password; do [ -f "$N/credentials/$f" ] && mv -f "$N/credentials/$f" "$M/credentials/"; done
@@ -380,7 +383,17 @@ fi
 # Dopo il passo 50 servono solo payload/ e i tre archivi in deb/: via l'albero 27.3 e i programmi ricompilati
 # (copiati in payload/aot). payload.tar serviva solo all'installazione con la macchina virtuale di aiuto;
 # FERMA_DOPO=50 si ferma qui e lo lascia, per chi vuole conservarne una copia sua prima di proseguire.
-rm -rf "$M/root27" "$M/aot" "$M/exports.tmp" "$W/copia"
+# Dal main di Anathema d7a1104 il passo 81 fa anche la lista dei programmi di sistema (trustcache.bin, che il passo 70
+# mette nella collezione e senza la quale il caricatore nuovo non avvia macOS): per i programmi di Apple corretti
+# confronta il volume con l'albero 27.3 (SRC_ROOT, root27), che allora si cancella solo dopo il passo 81.
+TIENI_ROOT27=0
+grep -q 'm27-trust-cache' "$P/81-install-host.sh" && [ "${M27_TRUST_CACHE:-1}" = 1 ] && ! fatto 81 && TIENI_ROOT27=1
+if [ "$TIENI_ROOT27" = 1 ]; then
+	log "albero 27.3 tenuto fino al passo 81 (lista dei programmi di sistema)"
+	rm -rf "$M/aot" "$M/exports.tmp" "$W/copia"
+else
+	rm -rf "$M/root27" "$M/aot" "$M/exports.tmp" "$W/copia"
+fi
 if [ "${FERMA_DOPO:-}" = 50 ]; then
 	spazio; log "fermo dopo il passo 50 (FERMA_DOPO=50): $M/payload.tar resta"; exit 0
 fi
@@ -389,6 +402,7 @@ if ! fatto 81; then
 	passo 81-install env FORCE=1 DELETE_TARS=1 ./81-install-host.sh
 	rm -f "$M"/deb/*.inst.img "$M"/deb/*.overlay.tar "$M"/deb/*.signed.tar; rm -rf "$M/payload"; segna 81; spazio
 fi
+rm -rf "$M/root27"
 if ! fatto 82; then
 	passo 82-disk env FORCE=1 DELETE_CONTAINER=1 ./82-disk-host.sh; segna 82; spazio
 fi

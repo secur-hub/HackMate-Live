@@ -15,7 +15,7 @@ strada sperimentale che lavora sul disco fisso.
     il risultato in QEMU (passo 90). Richiede `LICENZE_APPLE=AGREE`, cioè che chi la avvia abbia
     letto e accettato le licenze Apple, e circa 100 GB su `/work`.
   - `intel`: rifà solo il caricatore di una copia già pronta, con i driver grafici Intel di Tahoe. Usa
-    `intel/chiavetta-intel.sh`, `intel/memoria-kbl.py` e `intel/HMLGraficaIntel/`, che qui non ci sono: li copia
+    `intel/chiavetta-intel.sh`, `intel/memoria-kbl.py`, `intel/lista-fiducia.py` e `intel/HMLGraficaIntel/`, che qui non ci sono: li copia
     `scripts/03-configure-autostart.sh` da `tools/ricerca-igpu/` quando si crea la ISO.
 - `m27src-b2e6c1d.Cargo.lock` — alla versione fissata il `Cargo.lock` di m27src nel codice ufficiale
   è rimasto indietro rispetto alle dipendenze di `anathema-media` (aggiornamento automatico #80) e

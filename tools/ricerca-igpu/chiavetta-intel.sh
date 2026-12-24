@@ -199,6 +199,40 @@ grep -q 'INTEL_EXT' "$P/70-stick-portable.sh" && grep -q 'AppleIntelKBLGraphics'
 # HML_RETE=1: la rete Ethernet di Anathema (M27_NET=1: IONetworkingFamily e AnathemaGbE, che guida le Intel I217,
 # I218, I219 e la 82574L), sperimentale e spenta in partenza
 [ "${HML_RETE:-0}" = 1 ] && { export M27_NET=1; log "rete Ethernet accesa (M27_NET=1)"; }
+# Anathema dal main d7a1104 in poi (il passo 70 conosce M27_TRUST_CACHE). Il caricatore nuovo:
+# - non avvia una collezione la cui AnathemaAMFI non prende il controllo dell'interfaccia AMFI (40633931): la nostra
+#   collezione si fa con l'AnathemaAMFI della stessa versione, e il passo 70 stesso controlla che ci sia;
+# - controlla prima del kernel la lista dei programmi di sistema dentro la collezione (f6249666, merge #468): se manca,
+#   è vuota o è rovinata si ferma. Qui la lista si riprende dalla copia (trustcache.bin, se c'è, oppure dalla collezione
+#   della sua chiavetta) e il passo 70 la rimette in AnathemaAMFI. Una copia fatta senza lista (M27_TRUST_CACHE=0)
+#   resta senza: il passo 70 aggiunge allora anx_no_trust_list=1 agli argomenti.
+# Il caricatore resta quello della copia: deve essere della stessa versione del passo 70, altrimenti ci si ferma.
+# Con le versioni di prima (fino all'installer 0.1.2 a8b20fb) non cambia nulla.
+caricatore_nuovo=0; grep -aq 'anx_no_trust_list' "$W/BOOTX64.EFI" && caricatore_nuovo=1
+rm -f "$M/trustcache.bin"
+if grep -q 'M27_TRUST_CACHE' "$P/70-stick-portable.sh"; then
+	[ "$caricatore_nuovo" = 1 ] || { echo "il caricatore della copia è di una versione di Anathema più vecchia di $REV:" \
+		"con la collezione nuova non va. Serve una copia fatta con la stessa versione"; exit 6; }
+	if [ -s /work/m27/trustcache.bin ]; then
+		cp /work/m27/trustcache.bin "$M/trustcache.bin"
+		log "lista dei programmi di sistema dalla copia (trustcache.bin)"
+	else
+		mcopy -n -i /work/m27/stick/stick.img ::/anathema/xkc.bin "$W/xkc-copia.bin"
+		esito=0
+		python3 -I "$RICERCA/lista-fiducia.py" "$W/xkc-copia.bin" "$M/trustcache.bin" --uuid "$(cat "$M/target_uuid")" \
+			|| esito=$?
+		rm -f "$W/xkc-copia.bin"
+		case $esito in
+		0) log "lista dei programmi di sistema ripresa dalla collezione della copia" ;;
+		2) export M27_TRUST_CACHE=0; rm -f "$M/trustcache.bin"
+		   log "la copia non ha la lista dei programmi di sistema: chiavetta senza (M27_TRUST_CACHE=0, anx_no_trust_list=1)" ;;
+		*) echo "la lista dei programmi di sistema della copia non si può usare: il caricatore rifiuterebbe la chiavetta"; exit 6 ;;
+		esac
+	fi
+elif [ "$caricatore_nuovo" = 1 ]; then
+	echo "il caricatore della copia è di una versione di Anathema più nuova di $REV: rifiuterebbe questa collezione." \
+		"Serve una copia fatta con la stessa versione"; exit 6
+fi
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sdk/MacOSX.sdk \
 	LOADER_EFI=$W/BOOTX64.EFI INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
 (cd "$P" && ./70-stick-portable.sh)
