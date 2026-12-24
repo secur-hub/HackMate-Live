@@ -1049,6 +1049,93 @@ elenco, famiglie (per numero PCI), librerie, simboli e conflitti. Workflow `prov
   da schermo principale), si avvia la live con lo schermo su un'altra uscita o si usa il VBIOS letto da `amdgpu` in
   `/sys/kernel/debug/dri/*/amdgpu_vbios`. Non si chiede in chat.
 
+#### A31: Polaris (RX 580) in QEMU sotto macOS 27 (24/12, finito; ramo `prova/a31`, non unito)
+
+Come A8/A14 per la Navi 21, ma con una finta RX 580/570 e la collezione `polaris10` (una sola HWLibs, `X4000HWLibs`). Copia
+`50842167900`, QEMU 11.1.4 con VGA standard, EPYC simulato, 18-20 minuti, finta sul bus 0. Il lavoro è in
+`tools/simulatore-amd/` (non in `tools/ricerca-amd/polaris-qemu/`, che non è servita). Solo testo, nessun VBIOS vero.
+
+**1. Il modello Polaris in `hml-amd.c`** (`modello=polaris` o `rx580`, `rx570`; senza opzione resta la Navi 21, provata
+uguale con qtest: stessi registri e valori). Proprietà a 0 = valore del modello.
+- Identità: 1002:67DF, revisione E7 (RX 580) o EF (RX 570). Sottosistemi d'esempio Sapphire 1DA2:E366 (580) e 1DA2:E343
+  (570): sono valori plausibili, da sostituire con quelli della scheda dell'amico.
+- BAR: BAR0 VRAM 256 MB (con `vram-mb=8192,bar64=on` la scheda intera), BAR2 doorbell 2 MB, BAR4 I/O, BAR5 registri 256 KB,
+  ROM con `vbios=` (almeno 256 KB, come per la Navi). PCI Express a 0x58.
+- Registri (offset di amdgpu per VI: `bif_5_0`, `smu_7_1_3`, `gmc_8_1`, `gfx_8_0`, `oss_3_0`, `dce_11_2`):
+  - `CONFIG_MEMSIZE` = 8192 (4096 per la 570), cioè «già avviata»; `PCIE_EFUSE4` (revisione interna); `BIOS_SCRATCH_7`
+    con ASIC_INIT_COMPLETE;
+  - controller di memoria: GDDR5 e addestramento finito (`MC_SEQ_MISC0`), `MC_SEQ_SUP_CNTL` RUN,
+    `MC_SEQ_TRAIN_WAKEUP_CNTL`, 256 bit (`MC_ARB_RAMCFG`, `MC_SHARED_CHMAP`), `MC_VM_FB_LOCATION` = 0xF5FFF400;
+  - GRBM, SRBM, CP fermi; SDMA fermo; `VM_INVALIDATE_RESPONSE` risponde subito; `DC_HPD_INT_STATUS` e `DC_GPIO_HPD_Y`
+    accesi per i connettori in `monitor=MASCHERA`; `DENTIST_DISPCLK_CNTL` con i cambi sempre finiti;
+  - numero del chip in PCIE 0x150FFF3 (bit 4-19, quello che `populateDeviceInfo` rilegge, nota di A33).
+- SMC (SMU 7): spazio indiretto con `SMC_IND_INDEX_n`/`SMC_IND_DATA_n` (n = 0-7 e 11, incremento automatico). SMC «già
+  partita»: `SMC_PC_C` = 0x20600, dentro la finestra 0x20500-0x206FF che controlla `AMD9500Controller::statusSMURunning`
+  (e sopra 0x20100 di amdgpu); `RCU_UC_EVENTS`, `SMU_STATUS`, `SMU_FIRMWARE` (modo protetto), `FIRMWARE_FLAGS`.
+  Intestazione finta del firmware a 0x20000 (solo indirizzi delle tabelle, nessun codice). Messaggi con
+  `SMC_MESSAGE_0`/`SMC_RESP_0`/`SMC_MSG_ARG_0`: risposta 1; `LoadUcodes` segna i firmware come caricati in
+  `UcodeLoadStatus`. La ROM si legge anche con `ixROM_INDEX`/`ixROM_DATA` dello spazio SMC.
+- Registro come per la Navi; lo spazio SMC è «C». `crea-rom.py --polaris` fa una ROM ATOM «vecchia» (`atombios.h`, v1.1),
+  scritta da zero (vedi sotto); `--senza-tabelle` la lascia vuota.
+- Workflow `prova-amd-avvio.yml` (sul ramo): `scheda=67df|67df-rom|570-rom`, `gruppo=polaris10-fb` (polaris10 più
+  `AMDFramebuffer`, che prende gli `AtiFbStub` del controller e in `polaris10` mancava), `opzioni_scheda` (per esempio
+  `monitor=1`).
+
+**2. Le run** (tutte: login come il controllo, schermo VGA al 100%, nessun panic, crash solo di `mds`):
+
+| Run | Prova | Esito |
+| --- | --- | --- |
+| `51584476643` | RX 580, `polaris10-fb`, ROM con tabelle vuote | ROM letta (64 KB, poi da macOS); **il parser di `AMDSupport` parte** e si ferma: «AtiObjectInfoTableInterface_V1::createObjectInfoTable: ASSERT(0 != objectInfoTableOffset)», poi `initializeAtomDataTable` e `AtiBiosParser1::init` falliti. Acceleratore: «setupCail: 1, initCail: 0, cailPowerUp: 0». 18 accessi ai registri |
+| `51584487655` | RX 570, `polaris10`, `monitor=1`, stessa ROM | **uguale alla 580** (stessi messaggi, stessi 18 accessi) |
+| `51592463984` | RX 580, ROM con tabelle di comando, FirmwareInfo, GPIO, Object_Header | gli oggetti passano; nuovo fermo: «createPowerPlayInfo: ASSERT(0 != powerPlayInfoOffset)» |
+| `51600320165` | come sopra più GPIO_Pin_LUT, SS e **PowerPlay v7.1** | **nessun ASSERT del parser**; il controller **inizializza la parte schermo**: 838 letture e 7639 scritture su 484 registri (CRTC, tabelle gamma `REGAMMA_LUT_DATA` di 6 pipe, watermark, DIG, anello delle interruzioni `IH_RB_*`), legge `DENTIST_DISPCLK_CNTL` 110 volte (sempre 0), poi `DC_GPIO_HPD_Y` = 0 (nessun monitor) e si ferma dopo 90 s. Acceleratore come prima («initCail: 0») |
+
+Altre 4 run di `prova-amd-kc` (analisi a tavolino con `amd-funzioni.py`, solo nomi e numeri): `51584582801`,
+`51585640174`, `51588597088`, `51589748361`.
+
+**3. Cosa abbiamo imparato.**
+- **Il primo accesso** (tutte le run): `MM_INDEX`/`MM_DATA` su `CONFIG_REG_APER_SIZE`, `CC_DRM_ID_STRAPS`,
+  `CONFIG_MEMSIZE`, `CONFIG_APER_SIZE`; diretti `BIF_IOV_FUNC_IDENTIFIER` (0x540C, SR-IOV) e tre registri che non stanno
+  negli header di VI di amdgpu: 0x5134 (scritto 0 e riletto), 0x4004 e 0x4010. Poi la ROM (tutta, 64 KB).
+- **Chi è chi:** per tutte le Polaris il controller è `AMD9500Controller` con `BaffinSharedController` (anche per
+  67DF/Ellesmere). `BaffinSharedController::statusSMURunning` è il simbolo aperto di A6, ma `AMD9500Controller` ha il suo
+  (`smuR32`, confronto con 0x20500 e 0x206FF): il buco non si usa. Il parser per DCE 11 è `AtiBiosParser1`.
+- **Che cosa vuole il parser dalla VBIOS (per A33):**
+  - stringhe del BIOS (numero a 0x2F, puntatore a 0x6E): `findProjectByPartNumber` usa il numero di parte «113-...»,
+    altrimenti `createProjectFromBIOS` costruisce «AMD Radeon Polaris» dai connettori;
+  - tabelle di dati: `Object_Header` **v1.3** (connettori, codificatori, percorsi, record I2C, HPD ed etichetta),
+    `FirmwareInfo` (v2.2 accettata), `ASIC_InternalSS_Info` (v1-3), `GPIO_Pin_LUT` (rev 1), **`PowerPlayInfo` v5, 6 o 7**
+    (per Polaris la tabella «Tonga» v7). Senza una di queste `AtiBiosParser1::init` fallisce e il controller non parte;
+  - tabelle di comando: ASIC_Init (revisione 2), DIGxEncoderControl (5 o 4), UNIPHYTransmitterControl (6 o 5),
+    SetPixelClock (7, 6 o 5), SelectCRTC_Source (2 o 3), SetDCEClock (2.1), BlankCRTC, EnableCRTC. Nella ROM finta sono
+    vuote (solo «fine»): il driver le esegue e va avanti, ma non programmano niente (per questo `DENTIST_DISPCLK_CNTL`
+    resta 0);
+  - **firmware:** il controller non chiede firmware; SMU, MC, CP, RLC, SDMA, UVD e VCE stanno nella HWLibs (A33).
+- **Acceleratore:** in tutte le run «setupCail: 1, initCail: 0» **prima** che il controller abbia finito; nessun accesso
+  ai registri dalla HWLibs. Con A33: `setupCAIL` vuole `ATY,bin_image` sul dispositivo, che pubblica il controller dopo
+  aver letto la ROM; molto probabilmente l'acceleratore parte prima del controller e non la trova (da verificare).
+- **Framebuffer:** con `polaris10-fb` `AMDFramebuffer` è nella collezione (0,2 MB), ma nessun `AtiFbStub` né
+  `AMDFramebuffer` compare: il controller ha visto «nessun monitor» (HPD a 0).
+- **RX 570 e RX 580** si comportano allo stesso modo fin qui.
+
+**4. Passi successivi (in ordine; i primi tre sono già nel codice del ramo, non ancora provati in macOS):**
+1. `DC_GPIO_HPD_Y` con il monitor acceso (`monitor=1`: il controller legge il pin, non `DC_HPD_INT_STATUS`) e
+   `DENTIST_DISPCLK_CNTL` con i bit «cambio finito»: dovrebbe portare al rilevamento del connettore e agli `AtiFbStub`.
+2. PCIE 0x150FFF3 con 0x67DF nei bit 4-19 (famiglia Polaris 10 invece di 0xff).
+3. Con il monitor acceso servirà l'EDID: il controller lo chiede con la tabella `ProcessI2cChannelTransaction` o
+   `ProcessAuxChannelTransaction` (DisplayPort) o con il motore I2C/AUX della DCE. Da simulare: un AUX DP minimo in
+   `hml-amd` (registri `DP_AUX*` di `dce_11_2`) che risponda con un EDID inventato.
+4. Acceleratore: guardare `AMDRadeonX4000_AMDHardware::setupCAIL`/`initCAIL` e `AmdCailServices::earlyInitialize` con
+   `amd-funzioni.py` (che cosa fa fallire `initCail`); provare a mettere `ATY,bin_image` prima (proprietà sul dispositivo in
+   QEMU non si può: serve un kext come `HMLGraficaIntel` o far ripartire l'acceleratore dopo il controller). Poi la HWLibs
+   chiederà la SMC (messaggi, `UcodeLoadStatus`) e i blocchi GFX/SDMA: il simulatore ha già le risposte di base.
+5. Con il VBIOS vero dell'amico (salvato cifrato con lo script di A33) al posto della ROM finta: tutte le tabelle giuste in
+   un colpo, compresa la PowerPlay vera, che quella finta (2 livelli) non sostituisce.
+
+**Da provare sul PC vero:** come A33 (CSM, Above 4G e Resizable BAR spenti; `ATY,bin_image` in `ioreg -l`). In più nel
+registro di macOS cercare le righe «ATOM: ... ASSERT» (dicono quale tabella della VBIOS manca: con una VBIOS vera non
+dovrebbero esserci), «setupCail / initCail / cailPowerUp» (devono valere 1) e gli `AtiFbStub` sotto il controller.
+
 #### A33: VBIOS, firmware e memoria di Polaris (24/12, finito; ramo `prova/a33`, cartella `tools/ricerca-amd/polaris-vbios/`)
 
 Tutto a tavolino, solo in locale, sui kext di Tahoe 26.7.3 (KDK 25G342) con `llvm-objdump` e `amd-funzioni.py`, e sul
@@ -3086,7 +3173,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 12:00 | A29 (agente di A) | **4K scartato in modo pulito con poca memoria grafica** (chiesto dal proprietario, seguito di A26): con 32 MB riservati (Latitude, piattaforma 59160000, correzione dei 32 MB di D) macOS deve scartare da solo i modi che non ci stanno e scegliere il più alto che ci sta (per esempio 2560x1440), senza schermo nero né panic, anche a caldo; dove sta il controllo nel driver di Apple; nota per la guida. Ramo `prova/a29` (da `prova/a26`) | **finito** (24/12): lo scarto è già pulito. Il controllo è `ValidateSourceSize` nel driver di Apple: un'immagine a 32 bit (righe allineate a 512 byte) deve stare nella stolen di un framebuffer; con i 19 MB della correzione il 4K no (a qualunque frequenza), 2560x1440, 2560x1600 e 3440x1440 sì; con 32 MB dal BIOS il 4K non ci sta in nessun caso (stolen al massimo 30 MB). Monitor finto 4K + 1440p + 1080p (`monitor-1440=on`, sul ramo): macOS accende direttamente 2560x1440 a 60 Hz, con Metal, senza Metal, a caldo e con il CDCLK basso, nessun panic; con 64 MB il 4K. Run `51573331552`, `51573313426`, `51573326430`, `51573416287`, `51573339352`, tutte riuscite (più `51573300443`, `51573352633`, `51573383696` fermate dalla macchina Intel). Nuovo `modi-kbl.py`; testo per la guida e proposta per D in § 3.3, «A29: 4K scartato con poca memoria grafica». Ramo `prova/a29` (`25230b3`), non va in `main` |
 | 24/12 12:40 | A | **Rapporto hardware senza dati riservati** (chiesto dal proprietario, trovato da G5): «Salva il rapporto» non copia più sulla chiavetta le tabelle ACPI MSDM e SLIC (chiave di Windows) né la tabella SMBIOS grezza `dmi/DMI.bin` (numero di serie, UUID); testi, README e limitazioni aggiornati, test nuovo. Solo `report.py`, non la proposta grande di G5 (`g5/proposta-hwprobe.patch`, resta per C) | **finito**: `prossima-versione` `0250346`, 569 test OK; per C: tenerne conto nel rapporto della modalità assistita |
 | 24/12 12:55 | A30 (agente di A) | **PC fisso i7-6700K con RX 580/570, strada HackMate/OpenCore** (chiesto dal proprietario, «PC di un amico»): fino a che macOS arriva (Tahoe ha ancora Polaris), SMBIOS, HD 530 senza schermo o spenta, RX 580 2048SP (6FDF) e varianti della 570, Z170; cosa riconoscono già `hwprobe`, profilo e guida. Cartella `tools/ricerca-desktop/a30/`, ramo `prova/a30`; proposte per C | **finito** (§ 3.9, «A30: strada OpenCore»): la RX 570/580/590 (67DF) ha driver nativi fino a Tahoe 26 (IOPCIMatch di 26.7.3), 6FDF e 699F no; la live oggi consiglia Ventura perché HackMate nasconde 14-26 sotto la 7ª generazione, e per Ventura usa iMac17,1 (tolto da Apple in Ventura); HD 530 senza schermo come 0x59120003. EFI di HackMate fino al menu di OpenCore in QEMU (locale), `ocvalidate` pulito. Proposta per C `proposta-hwprobe.patch` (avvisi 6FDF/Lexa, HD 530 senza schermo, nota sul limite di HackMate), testo per gli autori di HackMate. Nessuna run; commit `978fc32`, `ed2c0ab` su `prova/a30` |
-| 24/12 12:55 | A31 (agente di A) | **Polaris sotto macOS 27 (Anathema): dispositivo PCI finto 1002:67DF in QEMU** (come A8 per Navi 21) con la collezione `polaris10` di A6/A7: fin dove arrivano `AMD9500Controller`, `X4000HWServices`, framebuffer, acceleratore. Cartella `tools/ricerca-amd/polaris-qemu/`, ramo `prova/a31` | in lavorazione |
+| 24/12 12:55 | A31 (agente di A) | **Polaris sotto macOS 27 (Anathema): dispositivo PCI finto 1002:67DF in QEMU** (come A8 per Navi 21): modello Polaris in `hml-amd.c` (`modello=rx580|rx570`, SMC, MC, DCE minimi), ROM ATOM v1.1 finta con tabelle (`crea-rom.py --polaris`). Esito: il parser della VBIOS di `AMDSupport` passa (servono Object_Header 1.3 e PowerPlay v7) e `AMD9500Controller` inizializza la parte schermo (484 registri), poi «nessun monitor»; acceleratore fermo a «initCail: 0». RX 570 = RX 580. § 3.3b «A31» | **finito**: run `51584476643`, `51584487655`, `51592463984`, `51600320165` (avvio) e `51584582801`, `51585640174`, `51588597088`, `51589748361` (kc); ramo `prova/a31`, non unito |
 | 24/12 12:55 | A32 (agente di A) | **Polaris sotto macOS 27: Metal, OpenGL e video** (`AMDMTLBronzeDriver`, `AMDRadeonX4000GLDriver`, `AMDRadeonVADriver2` dalla cache x86_64h di Tahoe, come A11/A15 per Intel). Cartella `tools/ricerca-amd/polaris-utente/`, ramo `prova/a32` | **finito** (§ 3.3b «A32»): pezzi di Polaris (Bronze, GL X4000, VADriver2, AMDShared: 94 MB, 0 simboli mancanti, gli stessi 12 metodi di Intel, quindi `HMLMetalAdattatore` va bene) preparati da `polaris-pezzi.sh`, installati e caricati in macOS 27 (`dlopen` riusciti, adattatore 12/12); Metal, CGL e video si fermano perché nessun acceleratore AMD si pubblica (senza scheda e con la finta di A31). Run `51582857491` (inventario), `51583485438` (controllo), `51583468687`, `51592970758` (finta RX 580); ramo `prova/a32` |
 | 24/12 12:55 | A33 (agente di A) | **Polaris: VBIOS, firmware e memoria** (ROM della scheda, `ATY,bin_image`, ATRM; firmware SMU nella HWLibs; rebar e pci64 del `main` di Anathema; RX 570/580 da 4 e 8 GB e 2048SP); script per la live che salva la VBIOS **solo cifrata**. Cartella `tools/ricerca-amd/polaris-vbios/`, ramo `prova/a33` | **finito** (nessuna run, tutto a tavolino in locale): VBIOS solo da `ATY,bin_image` o dal BAR della ROM (niente shadow, ATRM, VFCT, NVRAM), con Anathema attesa leggibile; firmware tutto nella `X4000HWLibs` (nomi e scelta come amdgpu, 6FDF già nota lì); 6FDF manca dalle IOPCIMatch e dalla lista del controller, sotto Anathema `amd-pciid.py`; consiglio CSM, Above 4G e ReBAR spenti; `salva-vbios.sh` per C provato con /sys finto (15/15). § 3.3b «A33». Ramo `prova/a33` (`798a50d`) |
 | 24/12 12:55 | A34 (agente di A) | **PC fisso Skylake (Z170) sotto macOS 27, tutto tranne la grafica:** USB del Sunrise Point-H, Ethernet (I219-V o altre), audio (ALC892/1150), NVMe, sospensione, frequenza del processore con `cpus=1`. Riusa i risultati di E e G. Cartella `tools/ricerca-desktop/a34/`, ramo `prova/a34` | **finito** (§ 3.9 «A34»): USB del Sunrise Point-H a 26 porte con la mappa di Anathema (tutte le USB 3 tenute; senza mappa «Still waiting for root device»), I219-V con AnathemaEM (`M27_NET=1`, anche dal PHY in ULP), Killer E2400 con AnathemaALC (`M27_NET_ALC=1`), RTL8111H con AnathemaRE (`M27_NET_RE=1`), ALC1150/ALC892 con AnathemaHDA (`M27_HDA=1`, coefficiente 7, cuffie del frontale), NVMe e SATA: tutto **riuscito in QEMU** (modelli di Anthem). Processore: 1 thread su 8 (`cpus=1`), prova sicura con `xargs-try.txt`; sospensione: solo schermo spento. Patch xHCI INTx non serve. Raccolta dalla live `raccogli-desktop.sh`; proposte per C (rete e audio senza driver Intel). Run `prova-desktop-a34` `51584180288` e `51594129420`, riuscite; workflow anche su `main` |
