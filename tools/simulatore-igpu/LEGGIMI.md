@@ -65,6 +65,10 @@ Con `modello=kbl` (A26) `monitor-4k=on` vale solo insieme a `esterno=B|C`: è il
 scrive, per ognuna delle prime 16 immagini diverse di ogni schermo, quante pagine stanno nella memoria riservata (e dove),
 quante nella RAM e quante senza GGTT: dice se il driver lascia l'immagine dello schermo nella memoria riservata.
 
+`monitor-1440=on` (A29, spenta se non la si chiede, vale solo con `monitor-4k=on`): il monitor 4K offre anche 2560x1440 a
+60 Hz (CVT a intervalli ridotti, 241,5 MHz), come descrittore in più nell'estensione CTA-861. Serve a vedere quale modo
+resta quando il 4K non ci sta: con `modello=kbl,stolen=32` e la correzione dei 32 MB macOS accende 2560x1440, non 1080p.
+
 Con Linux 7.3 (i915), 23/12: cfl accende 3840x2160 a 60 Hz via LSPCON (DisplayPort 5,4 Gbit/s x4, CDCLK 675 MHz), skl
 3840x2160 a 30 Hz in HDMI (i 60 Hz scartati, «CLOCK_HIGH»: 300 MHz al massimo), con e senza ROM.
 
