@@ -384,8 +384,9 @@ Completion criteria of the specification:
   the file's SHA-256 checksum is compared with the one published by its
   authors. After that it is Stambha that downloads macOS from Apple's
   servers.
-- The hardware report saved on the stick contains, in `dmi/DMI.bin`, the
-  machine's serial number and UUID.
+- The hardware report saved on the stick does not contain the PC's Windows
+  key (ACPI tables MSDM and SLIC) nor the raw SMBIOS table with the serial
+  number and UUID: those tables are not copied.
 
 ## License
 

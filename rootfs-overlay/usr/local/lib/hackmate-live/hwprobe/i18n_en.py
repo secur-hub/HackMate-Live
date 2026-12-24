@@ -603,9 +603,9 @@ EN: dict[str, str] = {
     "NOTA SULLA RISERVATEZZA": "PRIVACY NOTE",
     "facts.json e questo rapporto non contengono numeri di serie né indirizzi MAC.":
         "facts.json and this report contain no serial numbers and no MAC addresses.",
-    "Il file dmi/DMI.bin (tabella SMBIOS grezza) contiene invece numero di serie e UUID del computer:":
-        "The file dmi/DMI.bin (raw SMBIOS table), however, contains the computer's serial number and UUID:",
-    "non pubblicarlo su forum o siti pubblici.": "do not post it on forums or public websites.",
+    "Le tabelle con la chiave di Windows (MSDM, SLIC) e la tabella SMBIOS grezza (numero di serie, UUID)":
+        "The tables with the Windows key (MSDM, SLIC) and the raw SMBIOS table (serial number, UUID)",
+    "non vengono copiate nel rapporto.": "are not copied into the report.",
     "Rapporto non generato per un errore interno: {error}":
         "Report not generated because of an internal error: {error}",
     # ------------------------------------------------------------------ stambha.py (macOS 27)

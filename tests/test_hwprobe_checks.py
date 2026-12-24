@@ -438,6 +438,7 @@ class Report(ChecksCase):
     def test_bundle(self):
         m = fx.build_thinkpad_t480s(self.root())
         m.dmi_table(b"\x7f\x04\x00\x7f\x00\x00")
+        m.acpi_tables("MSDM", "SLIC", dynamic=("MSDM1",))
         facts = hwprobe.collect(self.root())
         profile, corrections = hwprobe.reconcile(fx.hackmate_profile_t480s(), facts)
         out = os.path.join(self.tmp, "report-acpi-named-dir")
@@ -445,8 +446,11 @@ class Report(ChecksCase):
         rel = sorted(os.path.relpath(p, out) for p in written)
         self.assertTrue(all(os.path.isfile(p) for p in written))
         for expected in ("facts.json", "rapporto-hardware.txt", "profilo-hackmate.json", "acpi/DSDT.aml",
-                         "acpi/DMAR.aml", "acpi/dynamic/SSDT10.aml", "dmi/DMI.bin"):
+                         "acpi/DMAR.aml", "acpi/dynamic/SSDT10.aml"):
             self.assertIn(expected, rel)
+        # the Windows key (MSDM), the activation data (SLIC) and the raw SMBIOS table stay off the stick
+        self.assertFalse([p for p in rel if "MSDM" in p.upper() or "SLIC" in p.upper() or p.startswith("dmi")], rel)
+        self.assertFalse(os.path.exists(os.path.join(out, "dmi")))
         with open(os.path.join(out, "facts.json"), encoding="utf-8") as fh:
             self.assertEqual(json.load(fh)["cpu"]["model"], 0x8E)
         with open(os.path.join(out, "acpi", "DSDT.aml"), "rb") as fh:
@@ -455,7 +459,7 @@ class Report(ChecksCase):
             text = fh.read()
         for needle in ("RIEPILOGO", "ThinkPad T480s", "CONTROLLI PRIMA DI INIZIARE", "CORREZIONI AL PROFILO",
                        "cpu_vendor: 'genuineintel' -> 'intel'", "PciRoot(0x0)/Pci(0x1C,0x0)/Pci(0x0,0x0)",
-                       "MSR 0xE2 bit 15", "numeri di serie"):
+                       "MSR 0xE2 bit 15", "numeri di serie", "chiave di Windows (MSDM, SLIC)"):
             self.assertIn(needle, text)
         with open(os.path.join(out, "profilo-hackmate.json"), encoding="utf-8") as fh:
             saved = json.load(fh)

@@ -358,9 +358,10 @@ precise than reading the output of `lspci`/`dmesg`, but:
   probe does **not** correct: it notes it in the report. The corrections
   applied are listed in the guide and in the report saved on the stick
   (`HackMate-Live-Report/`), so they can always be checked;
-- the report contains, in the file `dmi/DMI.bin`, the machine's serial
-  number and UUID: keep that in mind before sharing it. `facts.json` and
-  the text report contain no serial numbers or MAC addresses.
+- the report does not contain the PC's Windows key (ACPI tables MSDM and
+  SLIC) nor the raw SMBIOS table with the serial number and UUID: those
+  tables are not copied. `facts.json` and the text report contain no
+  serial numbers or MAC addresses.
 
 ## Warnings
 

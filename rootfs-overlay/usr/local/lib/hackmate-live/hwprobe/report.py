@@ -13,9 +13,12 @@ from .i18n import N_, _, localize, ordinal
 from .util import Tree
 
 ACPI_TABLES = "/sys/firmware/acpi/tables"
-DMI_TABLES = "/sys/firmware/dmi/tables"
 _MAX_TABLE_BYTES = 16 * 1024 * 1024
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+# ACPI tables that are never copied into the report: MSDM holds the PC's Windows product key in plain text,
+# SLIC the manufacturer's Windows activation data.  The raw SMBIOS table (DMI) is not copied either: it holds
+# the serial number, the UUID and the asset tag, and facts.json already has the fields the guide uses.
+_PRIVATE_TABLES = ("MSDM", "SLIC")
 
 # Translated when the report is rendered.  The file names of the report
 # bundle are the same in every language.
@@ -372,8 +375,8 @@ def render_text(facts: dict, profile: dict | None = None, corrections: list | No
     lines += section(_("NOTA SULLA RISERVATEZZA"))
     lines += [
         _("facts.json e questo rapporto non contengono numeri di serie né indirizzi MAC."),
-        _("Il file dmi/DMI.bin (tabella SMBIOS grezza) contiene invece numero di serie e UUID del computer:"),
-        _("non pubblicarlo su forum o siti pubblici."),
+        _("Le tabelle con la chiave di Windows (MSDM, SLIC) e la tabella SMBIOS grezza (numero di serie, UUID)"),
+        _("non vengono copiate nel rapporto."),
         "",
     ]
     return "\n".join(lines)
@@ -392,6 +395,8 @@ def _copy_dir(tree: Tree, rel: str, dest: str, written: list[str], suffix: str) 
     for name in tree.listdir(rel):
         if not _SAFE_NAME_RE.match(name):
             continue
+        if name.upper().startswith(_PRIVATE_TABLES):
+            continue
         src_rel = f"{rel}/{name}"
         if tree.isdir(src_rel):
             continue
@@ -408,7 +413,8 @@ def write_report(facts: dict, outdir: str, profile: dict | None = None, correcti
     """Write the report bundle to ``outdir`` and return the written paths.
 
     facts.json, rapporto-hardware.txt, profilo-hackmate.json (if a profile is
-    given), acpi/*.aml (+ acpi/dynamic/), dmi/DMI.bin.  Raw tables are read
+    given), acpi/*.aml (+ acpi/dynamic/), without MSDM and SLIC (Windows key and activation data) and
+    without the raw SMBIOS table (serial number, UUID).  Raw tables are read
     from the same root the facts were collected from.  Files that cannot be
     read (not root, table absent) are skipped silently.
 
@@ -442,7 +448,6 @@ def write_report(facts: dict, outdir: str, profile: dict | None = None, correcti
         acpi_dir = os.path.join(outdir, "acpi")
         _copy_dir(tree, ACPI_TABLES, acpi_dir, written, ".aml")
         _copy_dir(tree, f"{ACPI_TABLES}/dynamic", os.path.join(acpi_dir, "dynamic"), written, ".aml")
-        _copy_dir(tree, DMI_TABLES, os.path.join(outdir, "dmi"), written, ".bin")
     except Exception:  # noqa: BLE001 - raw dumps are best effort
         pass
     return written

@@ -388,8 +388,9 @@ Criteri di completamento della specifica:
 - Stambha viene scaricato da GitHub solo se scegli la strada per macOS 27;
   l'impronta SHA-256 del file viene confrontata con quella pubblicata dagli
   autori. Poi è Stambha a scaricare macOS dai server Apple.
-- Il rapporto hardware salvato sulla chiavetta contiene, in `dmi/DMI.bin`,
-  numero di serie e UUID della macchina.
+- Il rapporto hardware salvato sulla chiavetta non contiene la chiave di
+  Windows del PC (tabelle ACPI MSDM e SLIC) né la tabella SMBIOS grezza con
+  numero di serie e UUID: quelle tabelle non vengono copiate.
 
 ## Licenza
 

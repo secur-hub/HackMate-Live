@@ -371,9 +371,10 @@ più precisa della lettura dell'output di `lspci`/`dmesg`, ma:
   la sonda **non** corregge: lo annota nel rapporto. Le correzioni
   applicate sono elencate nella guida e nel rapporto salvato sulla
   chiavetta (`HackMate-Live-Rapporto/`), così sono sempre controllabili;
-- il rapporto contiene, nel file `dmi/DMI.bin`, numero di serie e UUID
-  della macchina: tienine conto prima di condividerlo. `facts.json` e il
-  rapporto testuale non contengono seriali né indirizzi MAC.
+- il rapporto non contiene la chiave di Windows del PC (tabelle ACPI MSDM
+  e SLIC) né la tabella SMBIOS grezza con numero di serie e UUID: quelle
+  tabelle non vengono copiate. `facts.json` e il rapporto testuale non
+  contengono seriali né indirizzi MAC.
 
 ## Avvertenze
 
