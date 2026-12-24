@@ -1,0 +1,916 @@
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/acpi.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/acpi.py
+index 9501d94..7ede8b6 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/acpi.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/acpi.py
+@@ -36,6 +36,20 @@ def _status_present(status: str) -> bool | None:
+         return None
+ 
+ 
++def table_header(data: bytes | None) -> dict | None:
++    """The 36-byte header every ACPI table starts with (ACPI 6.5, 5.2.6): it names the firmware without the table."""
++    if not data or len(data) < 36 or not data[:4].isalnum():
++        return None
++
++    def text(a: int, b: int) -> str:
++        return "".join(chr(c) for c in data[a:b] if 32 <= c < 127).rstrip()
++
++    return {"signature": text(0, 4), "length": int.from_bytes(data[4:8], "little"), "revision": data[8],
++            "oem_id": text(10, 16), "oem_table_id": text(16, 24),
++            "oem_revision": f"{int.from_bytes(data[24:28], 'little'):08x}", "creator_id": text(28, 32),
++            "creator_revision": f"{int.from_bytes(data[32:36], 'little'):08x}"}
++
++
+ def collect_acpi(tree: Tree) -> dict:
+     tables = []
+     for name in tree.listdir(TABLES_DIR):
+@@ -82,8 +96,14 @@ def collect_acpi(tree: Tree) -> dict:
+     batteries = with_id(HID_BATTERY)
+     i2c_hid = with_id(*CID_I2C_HID)
+     ps2_mice = with_id(*PS2_MOUSE_IDS)
++    headers = {}
++    for name in tables:
++        head = table_header(tree.read_bytes(f"{TABLES_DIR}/{name}", limit=36))
++        if head:
++            headers[name] = head
+     return {
+         "available": bool(tables) or bool(devices),
++        "table_headers": headers,
+         "tables": sorted(tables),
+         "dynamic_tables": sorted(dynamic),
+         "has_dmar": has_table("DMAR"),
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/anathema.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/anathema.py
+index 1094c86..7c48072 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/anathema.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/anathema.py
+@@ -271,6 +271,110 @@ def device_list(facts: dict) -> str:
+     return "\n".join(lines) + ("\n" if lines else "")
+ 
+ 
++# --------------------------------------------------------------------------
++# Anathema's own inventory format ("# anathema hwprobe 1", docs/driver-coverage.md in their repository): the text
++# their tools/hwprobe/hwprobe.sh and the loader's \\anathema\\hwdump.txt are written in, and what their
++# `anathema-drvcov` reads to list, per device, the driver a boot image would start, or MISSING.  Written here from
++# the facts, so no second probe is needed: same sections and keys, values cleaned like theirs (one line, at most
++# 80 characters; the facts hold no serial numbers, UUIDs or MAC addresses).
++INVENTORY_NAME = "anathema-hwprobe.txt"
++_USB_KINDS = {0x00: "uhci", 0x10: "ohci", 0x20: "ehci", 0x30: "xhci", 0x40: "usb4"}
++
++
++def _line(value) -> str:
++    text = " ".join(str(value if value is not None else "").split())
++    return text[:80]
++
++
++def inventory_text(facts: dict) -> str:
++    facts = facts if isinstance(facts, dict) else {}
++    out = ["# anathema hwprobe 1", "# source: linux",
++           "# no serial numbers, UUIDs or network addresses are collected",
++           "# note: written by HackMate-Live hwprobe from its facts.json"]
++
++    def section(head: str, pairs) -> None:
++        out.append("")
++        out.append(f"[{head}]")
++        for key, value in pairs:
++            value = _line(value)
++            if value != "":
++                out.append(f"{key}={value}")
++
++    cpu, dmi = facts.get("cpu") or {}, facts.get("dmi") or {}
++    mem = (facts.get("memory") or {}).get("usable_mb")
++    boot = ((facts.get("firmware") or {}).get("boot_mode") or {}).get("value")
++    section("system", [("source", "linux"), ("cpu", cpu.get("name")), ("cpus", cpu.get("threads") or ""),
++                       ("memory_kib", mem * 1024 if isinstance(mem, int) else ""),
++                       ("sys_vendor", dmi.get("system_vendor")), ("product_name", dmi.get("product_name")),
++                       ("product_version", dmi.get("product_version")), ("product_family", dmi.get("product_family")),
++                       ("board_vendor", dmi.get("board_vendor")), ("board_name", dmi.get("board_name")),
++                       ("bios_vendor", dmi.get("bios_vendor")), ("bios_version", dmi.get("bios_version")),
++                       ("bios_date", dmi.get("bios_date")), ("chassis_type", dmi.get("chassis_type")),
++                       ("firmware", {"uefi": "uefi", "legacy": "bios"}.get(boot, ""))])
++    pci_by_addr = {}
++    for dev in facts.get("pci") or []:
++        if not isinstance(dev, dict) or not dev.get("address"):
++            continue
++        pci_by_addr[dev["address"]] = dev
++        caps = dev.get("caps") or {}
++        section(f"pci {dev['address']}", [
++            ("vendor", dev.get("vendor_id")), ("device", dev.get("device_id")),
++            ("subsystem_vendor", dev.get("subsystem_vendor_id")), ("subsystem_device", dev.get("subsystem_device_id")),
++            ("class", dev.get("class")), ("revision", dev.get("revision")),
++            ("header_type", f"{caps['header_type']:02x}" if isinstance(caps.get("header_type"), int) else ""),
++            ("acpi_path", dev.get("acpi_path")), ("driver", dev.get("driver"))])
++    usb = facts.get("usb") or {}
++    hubs: dict[str, list] = {}
++    for hub in usb.get("root_hubs") or []:
++        if isinstance(hub, dict) and hub.get("controller"):
++            hubs.setdefault(hub["controller"], []).append(hub)
++    for ctrl in sorted(hubs):
++        prog_if = (pci_by_addr.get(ctrl) or {}).get("prog_if")
++        total = sum(int(h.get("ports") or 0) for h in hubs[ctrl])
++        layout = " ".join(f"{h.get('bus_port')}:usb{str(h.get('usb_version') or '').split('.')[0]}:"
++                          f"{int(h.get('ports') or 0)}" for h in hubs[ctrl])
++        section(f"usbhc {ctrl}", [("kind", _USB_KINDS.get(prog_if, "other")), ("ports", total),
++                                   ("roothubs", layout)])
++    for dev in usb.get("devices") or []:
++        if not isinstance(dev, dict) or ":" not in str(dev.get("ids", "")):
++            continue
++        det = dev.get("detail") or {}
++        vid, _sep, pid = dev["ids"].partition(":")
++        klass = (str(det.get("class") or "").split("/") + ["", "", ""])[:3]
++        ver = str(det.get("usb_version") or "")
++        major, _dot, minor = ver.partition(".")
++        bcd_usb = f"{int(major):02d}{int(minor or 0):02d}" if major.isdigit() and (minor or "0").isdigit() else ""
++        ifaces = [i for i in det.get("interfaces") or [] if isinstance(i, dict)]
++        section(f"usb {dev.get('bus_port')}", [
++            ("controller", dev.get("controller")), ("port", str(dev.get("bus_port", "")).partition("-")[2]),
++            ("vendor", vid), ("product", pid), ("bcd_device", det.get("bcd_device")), ("bcd_usb", bcd_usb),
++            ("class", klass[0]), ("subclass", klass[1]), ("protocol", klass[2]), ("speed", dev.get("speed_mbps")),
++            ("product_name", dev.get("name")),
++            ("interfaces", " ".join(f"{i.get('number')}:{i.get('class')}" for i in ifaces)),
++            ("drivers", " ".join(f"{i.get('number')}:{i.get('driver')}" for i in ifaces if i.get("driver")))])
++    for codec in (facts.get("audio") or {}).get("codecs") or []:
++        if not isinstance(codec, dict):
++            continue
++        hexid = lambda v: str(v or "").lower().removeprefix("0x")  # noqa: E731
++        section(f"hda hwC{codec.get('card')}D{codec.get('codec_address')}", [
++            ("controller", codec.get("controller")), ("vendor_id", hexid(codec.get("vendor_id"))),
++            ("subsystem_id", hexid(codec.get("subsystem_id"))), ("revision_id", hexid(codec.get("revision_id"))),
++            ("name", codec.get("linux_name") or codec.get("model"))])
++    acpi = facts.get("acpi") or {}
++    for name, head in sorted((acpi.get("table_headers") or {}).items()):
++        if isinstance(head, dict):
++            section(f"acpi {name}", [(k, head.get(k)) for k in ("signature", "length", "revision", "oem_id",
++                                                                "oem_table_id", "oem_revision", "creator_id",
++                                                                "creator_revision")])
++    for dev in acpi.get("devices") or []:
++        if not isinstance(dev, dict) or not dev.get("hid") or dev.get("status") == "0":
++            continue
++        section(f"acpidev {dev.get('name')}", [("hid", dev.get("hid")),
++                                               ("cids", " ".join(i for i in dev.get("ids") or [] if i != dev["hid"])),
++                                               ("path", dev.get("path")), ("status", dev.get("status"))])
++    return "\n".join(out) + "\n"
++
++
+ # --------------------------------------------------------------------------
+ # The GitHub issue (port of issue_url / body)
+ def url_encode(text: str) -> str:
+@@ -456,6 +560,6 @@ def write_files(rep: dict, out_dir: str) -> list[str]:
+ 
+ 
+ __all__ = ["COMPAT_URL", "MAX_URL", "PROJECT_URL", "REPO_URL", "SNAPSHOT", "SNAPSHOT_PATH", "VERDICTS",
+-           "detected", "device_list", "file_names", "instructions", "issue", "load_compat", "machine", "render_text", "report",
++           "INVENTORY_NAME", "detected", "device_list", "file_names", "inventory_text", "instructions", "issue", "load_compat", "machine", "render_text", "report",
+            "source_line", "url_encode", "valid_compat", "verdict_cpu", "verdict_label", "verdict_pci",
+            "verdict_usb", "write_files"]
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/collect.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/collect.py
+index 42368a2..e4e11d0 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/collect.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/collect.py
+@@ -6,7 +6,7 @@ import os
+ import time
+ 
+ from . import upstream
+-from . import acpi, audio, cpu, devices, dmi, firmware, inputdev, pci, storage, usb
++from . import acpi, audio, cpu, devices, dmi, extra, firmware, inputdev, pci, storage, usb
+ from .i18n import F_
+ from .pciids import PCI_IDS_PATHS, USB_IDS_PATHS, IdDatabase
+ from .util import Tree, guarded
+@@ -89,6 +89,7 @@ def collect(root: str = "/", extra_pci_ids: tuple[str, ...] = ()) -> dict:
+     facts["input"] = guarded(errors, "input", lambda: inputdev.collect_input(tree, pci_devices, facts["acpi"]),
+                              {"touchpad": None, "touchpads": [], "touchscreen": False, "ps2_keyboard": False,
+                               "device_count": 0, "source": ""})
++    facts["extra"] = guarded(errors, "extra", lambda: extra.collect_extra(tree), {})
+     facts["oc_paths"] = guarded(errors, "oc_paths", lambda: _oc_paths(facts), {})
+     facts["platform"] = guarded(errors, "platform", lambda: _platform(facts), {
+         "form_factor": "", "confidence": "", "reason": "", "conflict": False})
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/dmi.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/dmi.py
+index f5d5b8c..9d0d62e 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/dmi.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/dmi.py
+@@ -13,7 +13,7 @@ import struct
+ 
+ from . import tables
+ from .i18n import F_
+-from .util import Tree
++from .util import Tree, clean_label
+ 
+ _ID_FILES = (
+     "sys_vendor", "product_name", "product_version", "product_family", "product_sku",
+@@ -30,7 +30,7 @@ _FILLERS = {
+ 
+ 
+ def clean(value: str) -> str:
+-    value = (value or "").strip()
++    value = clean_label(value, limit=120)
+     return "" if value.lower() in _FILLERS else value
+ 
+ 
+@@ -94,6 +94,60 @@ def _memory_device(st: dict) -> dict | None:
+     }
+ 
+ 
++# SMBIOS fields that identify the very computer (DSP0134): {type: string-number offsets}; the UUID of type 1 and the
++# SBDS serial number of type 22 are numbers, cleared apart.
++_PRIVATE_STRINGS = {1: (0x07,), 2: (0x07, 0x08), 3: (0x07, 0x08), 4: (0x20, 0x21), 17: (0x18, 0x19), 22: (0x07,),
++                    39: (0x08, 0x09)}
++
++
++def scrub_table(data: bytes | None) -> bytes:
++    """The raw SMBIOS table with serial numbers, asset tags and the system UUID overwritten.
++
++    Every string stays where it is and keeps its length (filled with "0"), so the table is still valid for any tool
++    that reads it.  A string elsewhere in the table that repeats one of those values (OEM strings, type 11) is
++    overwritten too.  Returns b"" for something that is not a table.
++    """
++    if not data:
++        return b""
++    out = bytearray(data)
++    spans: list[tuple[int, int]] = []          # (start, end) of every string, for the second pass
++    private: set[bytes] = set()
++    pos, size = 0, len(out)
++    while pos + 4 <= size:
++        stype, length = out[pos], out[pos + 1]
++        if length < 4 or pos + length > size:
++            break
++        spos = pos + length
++        end = out.find(b"\x00\x00", spos)
++        if end < 0:
++            end = size - 2 if size >= 2 else size
++        starts, cur = [], spos
++        while cur < end:
++            nul = out.find(b"\x00", cur, end)
++            nul = end if nul < 0 else nul
++            starts.append((cur, nul))
++            cur = nul + 1
++        spans += starts
++        for off in _PRIVATE_STRINGS.get(stype, ()):
++            if off < length and 0 < out[pos + off] <= len(starts):
++                a, b = starts[out[pos + off] - 1]
++                if b > a:
++                    private.add(bytes(out[a:b]).strip().lower())
++                    out[a:b] = b"0" * (b - a)
++        if stype == 1 and length >= 0x19:
++            out[pos + 0x08:pos + 0x18] = bytes(16)
++        if stype == 22 and length >= 0x12:
++            out[pos + 0x10:pos + 0x12] = bytes(2)
++        pos = end + 2
++        if stype == 127:
++            break
++    private = {p for p in private if len(p) >= 4 and len(set(p)) > 1}
++    for a, b in spans:
++        if bytes(out[a:b]).strip().lower() in private:
++            out[a:b] = b"0" * (b - a)
++    return bytes(out)
++
++
+ def collect_dmi(tree: Tree) -> dict:
+     ids = {name: clean(tree.read_text(f"/sys/class/dmi/id/{name}")) for name in _ID_FILES}
+     chassis_type = None
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/extra.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/extra.py
+new file mode 100644
+index 0000000..2ecdeb3
+--- /dev/null
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/extra.py
+@@ -0,0 +1,108 @@
++"""Hardware facts that no decision of the probe needs yet, but that driver work on a real PC asks for.
++
++Radios and their switches (rfkill), sleep states, the clock source and the processor's TSC flags, I2C and HID
++devices, backlight, power supplies.  The list comes from what the Latitude 5285 research asked of the owner
++(STATO-DEI-LAVORI.md 3.8): having it in the report saves a second trip with a shell.
++
++Nothing here identifies the computer: no serial numbers (power_supply/serial_number is never read), no HID_UNIQ
++(a Bluetooth device's address), no HID_PHYS, and every name read from a device goes through clean_label().
++"""
++
++from __future__ import annotations
++
++from .util import Tree, clean_label
++
++# The /proc/cpuinfo flags that say how far the TSC can be trusted, and whether the processor has HWP
++TSC_FLAGS = ("tsc", "constant_tsc", "nonstop_tsc", "tsc_known_freq", "tsc_adjust", "tsc_reliable", "rdtscp",
++             "hwp", "hwp_notify", "hwp_epp", "hwp_act_window")
++_SUPPLY_FIELDS = ("type", "scope", "technology", "manufacturer", "model_name", "online", "present")
++
++
++def _rfkill(tree: Tree) -> list[dict]:
++    out = []
++    for name in tree.listdir("/sys/class/rfkill"):
++        base = f"/sys/class/rfkill/{name}"
++        out.append({"name": clean_label(tree.read_text(f"{base}/name")), "type": tree.read_text(f"{base}/type"),
++                    "soft_blocked": tree.read_text(f"{base}/soft") == "1",
++                    "hard_blocked": tree.read_text(f"{base}/hard") == "1"})
++    return out
++
++
++def _cpu_flags(tree: Tree) -> list[str]:
++    for line in tree.read_text("/proc/cpuinfo").splitlines():
++        if line.startswith("flags"):
++            have = set(line.partition(":")[2].split())
++            return [f for f in TSC_FLAGS if f in have]
++    return []
++
++
++def _i2c(tree: Tree) -> list[dict]:
++    out = []
++    for name in tree.listdir("/sys/bus/i2c/devices"):
++        base = f"/sys/bus/i2c/devices/{name}"
++        if name.startswith("i2c-"):
++            continue                                   # the adapters themselves
++        out.append({"name": name, "device": clean_label(tree.read_text(f"{base}/name")),
++                    "driver": tree.readlink_name(f"{base}/driver"),
++                    "acpi_path": tree.read_text(f"{base}/firmware_node/path")})
++    return out
++
++
++def _hid(tree: Tree) -> list[dict]:
++    out = []
++    for name in tree.listdir("/sys/bus/hid/devices"):
++        base = f"/sys/bus/hid/devices/{name}"
++        fields = {}
++        for line in tree.read_text(f"{base}/uevent").splitlines():
++            key, sep, value = line.partition("=")
++            if sep:
++                fields[key] = value
++        descriptor = tree.read_bytes(f"{base}/report_descriptor", limit=65536)
++        # HID_UNIQ (a Bluetooth address or a serial number) and HID_PHYS are left out on purpose
++        out.append({"name": name, "id": fields.get("HID_ID", ""), "device": clean_label(fields.get("HID_NAME", "")),
++                    "driver": fields.get("DRIVER", "") or tree.readlink_name(f"{base}/driver"),
++                    "descriptor_bytes": len(descriptor) if descriptor else 0})
++    return out
++
++
++def _backlight(tree: Tree) -> list[dict]:
++    out = []
++    for name in tree.listdir("/sys/class/backlight"):
++        base = f"/sys/class/backlight/{name}"
++        out.append({"name": name, "type": tree.read_text(f"{base}/type"),
++                    "max_brightness": tree.read_int(f"{base}/max_brightness"),
++                    "brightness": tree.read_int(f"{base}/brightness")})
++    return out
++
++
++def _supplies(tree: Tree) -> list[dict]:
++    out = []
++    for name in tree.listdir("/sys/class/power_supply"):
++        base = f"/sys/class/power_supply/{name}"
++        entry = {"name": name}
++        for field in _SUPPLY_FIELDS:
++            value = tree.read_text(f"{base}/{field}")
++            if value:
++                entry[field] = clean_label(value) if field in ("manufacturer", "model_name") else value
++        out.append(entry)
++    return out
++
++
++def collect_extra(tree: Tree) -> dict:
++    return {
++        "rfkill": _rfkill(tree),
++        "sleep": {"mem_sleep": tree.read_text("/sys/power/mem_sleep"), "state": tree.read_text("/sys/power/state"),
++                  "acpi_pm_profile": tree.read_text("/sys/firmware/acpi/pm_profile")},
++        "clocksource": {
++            "current": tree.read_text("/sys/devices/system/clocksource/clocksource0/current_clocksource"),
++            "available": tree.read_text("/sys/devices/system/clocksource/clocksource0/available_clocksource"),
++        },
++        "cpu_flags": _cpu_flags(tree),
++        "i2c": _i2c(tree),
++        "hid": _hid(tree),
++        "backlight": _backlight(tree),
++        "power_supplies": _supplies(tree),
++    }
++
++
++__all__ = ["TSC_FLAGS", "collect_extra"]
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py
+index bbfd789..8f19c8c 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py
+@@ -603,9 +603,11 @@ EN: dict[str, str] = {
+     "NOTA SULLA RISERVATEZZA": "PRIVACY NOTE",
+     "facts.json e questo rapporto non contengono numeri di serie né indirizzi MAC.":
+         "facts.json and this report contain no serial numbers and no MAC addresses.",
+-    "Il file dmi/DMI.bin (tabella SMBIOS grezza) contiene invece numero di serie e UUID del computer:":
+-        "The file dmi/DMI.bin (raw SMBIOS table), however, contains the computer's serial number and UUID:",
+-    "non pubblicarlo su forum o siti pubblici.": "do not post it on forums or public websites.",
++    "La tabella MSDM (chiave di Windows) non viene copiata; in dmi/DMI.bin numeri di serie, UUID e "
++    "asset tag sono cancellati.":
++        "The MSDM table (Windows key) is not copied; in dmi/DMI.bin serial numbers, UUID and asset tags are erased.",
++    "Le tabelle ACPI restano quelle del produttore: non pubblicarle su forum o siti pubblici.":
++        "The ACPI tables are still the maker's: do not post them on forums or public websites.",
+     "Rapporto non generato per un errore interno: {error}":
+         "Report not generated because of an internal error: {error}",
+     # ------------------------------------------------------------------ stambha.py (macOS 27)
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/inputdev.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/inputdev.py
+index cdd188c..fdaaa9d 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/inputdev.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/inputdev.py
+@@ -18,7 +18,7 @@ import re
+ 
+ from . import pci
+ from .i18n import F_
+-from .util import Tree, parse_int
++from .util import Tree, clean_label, parse_int
+ 
+ BUS_USB = 0x03
+ BUS_BLUETOOTH = 0x05
+@@ -106,7 +106,9 @@ def collect_input(tree: Tree, pci_devices: list[dict], acpi: dict) -> dict:
+             continue
+         bus = dev.get("bus")
+         sysfs = dev.get("sysfs", "")
+-        entry = {"name": dev.get("name", ""), "bus": f"0x{bus:04x}" if bus is not None else "", "sysfs": sysfs,
++        # A Bluetooth device's name is often given by its owner ("Anna's Magic Trackpad"): not saved
++        name = "(bluetooth)" if bus == BUS_BLUETOOTH else clean_label(dev.get("name", ""))
++        entry = {"name": name, "bus": f"0x{bus:04x}" if bus is not None else "", "sysfs": sysfs,
+                  "acpi_hid": "", "type": "", "detail": "", "confidence": ""}
+         last_pci = ""
+         for comp in sysfs.split("/"):
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/pci.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/pci.py
+index 005e5b1..8c54764 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/pci.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/pci.py
+@@ -82,6 +82,20 @@ def parse_config(config: bytes | None) -> dict:
+                     "link_speed": link_status & 0xF,
+                     "link_width": (link_status >> 4) & 0x3F,
+                 }
++                # On ports: is the link really up?  IOPCIFamily marks a port "nolink" when Data Link Layer Link
++                # Active stays off (STATO 3.8, E8); hot-plug and presence say whether a card is expected behind it.
++                if (flags >> 4) & 0xF in (0x4, 0x6) and ptr + 0x1C <= len(config):
++                    link_cap = struct.unpack_from("<I", config, ptr + 0x0C)[0]
++                    pcie = caps["pcie"]
++                    pcie["link_speed_max"] = link_cap & 0xF
++                    pcie["link_width_max"] = (link_cap >> 4) & 0x3F
++                    pcie["dll_active_reporting"] = bool(link_cap & (1 << 20))
++                    pcie["dll_link_active"] = bool(link_status & (1 << 13))
++                    if flags & (1 << 8):                    # slot implemented
++                        slot_cap = struct.unpack_from("<I", config, ptr + 0x14)[0]
++                        slot_status = struct.unpack_from("<H", config, ptr + 0x1A)[0]
++                        pcie["hotplug_capable"] = bool(slot_cap & (1 << 6))
++                        pcie["presence_detect"] = bool(slot_status & (1 << 6))
+             ptr = config[ptr + 1] & 0xFC
+     caps["capabilities"] = ids
+     ext: list[int] = []
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/report.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/report.py
+index b458e3a..5543245 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/report.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/report.py
+@@ -11,11 +11,14 @@ from .macos import advise as advise_macos, headline as macos_headline
+ from .stambha import assess as assess_stambha, headline as stambha_headline, speed_lines as stambha_speed
+ from .i18n import N_, _, localize, ordinal
+ from .util import Tree
++from . import anathema, dmi
+ 
+ ACPI_TABLES = "/sys/firmware/acpi/tables"
+ DMI_TABLES = "/sys/firmware/dmi/tables"
+ _MAX_TABLE_BYTES = 16 * 1024 * 1024
+ _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
++# ACPI tables never copied: MSDM holds the Windows product key of the computer, in clear text
++_PRIVATE_TABLES = ("MSDM",)
+ 
+ # Translated when the report is rendered.  The file names of the report
+ # bundle are the same in every language.
+@@ -372,8 +375,9 @@ def render_text(facts: dict, profile: dict | None = None, corrections: list | No
+     lines += section(_("NOTA SULLA RISERVATEZZA"))
+     lines += [
+         _("facts.json e questo rapporto non contengono numeri di serie né indirizzi MAC."),
+-        _("Il file dmi/DMI.bin (tabella SMBIOS grezza) contiene invece numero di serie e UUID del computer:"),
+-        _("non pubblicarlo su forum o siti pubblici."),
++        _("La tabella MSDM (chiave di Windows) non viene copiata; in dmi/DMI.bin numeri di serie, UUID e "
++          "asset tag sono cancellati."),
++        _("Le tabelle ACPI restano quelle del produttore: non pubblicarle su forum o siti pubblici."),
+         "",
+     ]
+     return "\n".join(lines)
+@@ -388,14 +392,16 @@ def _write(path: str, data: bytes) -> bool:
+         return False
+ 
+ 
+-def _copy_dir(tree: Tree, rel: str, dest: str, written: list[str], suffix: str) -> None:
++def _copy_dir(tree: Tree, rel: str, dest: str, written: list[str], suffix: str, change=None) -> None:
+     for name in tree.listdir(rel):
+-        if not _SAFE_NAME_RE.match(name):
++        if not _SAFE_NAME_RE.match(name) or name.upper().startswith(_PRIVATE_TABLES):
+             continue
+         src_rel = f"{rel}/{name}"
+         if tree.isdir(src_rel):
+             continue
+         data = tree.read_bytes(src_rel, limit=_MAX_TABLE_BYTES)
++        if data and change is not None:
++            data = change(data)
+         if not data:
+             continue
+         os.makedirs(dest, exist_ok=True)
+@@ -442,7 +448,40 @@ def write_report(facts: dict, outdir: str, profile: dict | None = None, correcti
+         acpi_dir = os.path.join(outdir, "acpi")
+         _copy_dir(tree, ACPI_TABLES, acpi_dir, written, ".aml")
+         _copy_dir(tree, f"{ACPI_TABLES}/dynamic", os.path.join(acpi_dir, "dynamic"), written, ".aml")
+-        _copy_dir(tree, DMI_TABLES, os.path.join(outdir, "dmi"), written, ".bin")
++        # the SMBIOS table without serial numbers, asset tags and UUID (dmi.scrub_table)
++        _copy_dir(tree, DMI_TABLES, os.path.join(outdir, "dmi"), written, ".bin", change=dmi.scrub_table)
+     except Exception:  # noqa: BLE001 - raw dumps are best effort
+         pass
++    try:
++        _copy_extra(tree, facts or {}, outdir, written)
++    except Exception:  # noqa: BLE001 - best effort too
++        pass
+     return written
++
++
++def _copy_extra(tree: Tree, facts: dict, outdir: str, written: list[str]) -> None:
++    """What driver work asks for and facts.json cannot hold: the whole text of each HD Audio codec (pins, verbs:
++    what AnathemaHDA or a layout is built from), the HID report descriptors (touchpad, touchscreen, keyboard cover)
++    and the inventory in Anathema's own format.  None of them holds a serial number."""
++    for card in tree.listdir("/proc/asound"):
++        if not re.match(r"^card\d+$", card):
++            continue
++        for name in tree.listdir(f"/proc/asound/{card}"):
++            m = re.match(r"^codec#(\d+)$", name)
++            data = tree.read_bytes(f"/proc/asound/{card}/{name}", limit=4 * 1024 * 1024) if m else None
++            if data:
++                os.makedirs(os.path.join(outdir, "audio"), exist_ok=True)
++                path = os.path.join(outdir, "audio", f"{card}-codec{m.group(1)}.txt")
++                if _write(path, data):
++                    written.append(path)
++    for name in tree.listdir("/sys/bus/hid/devices"):
++        data = tree.read_bytes(f"/sys/bus/hid/devices/{name}/report_descriptor", limit=65536)
++        if data and _SAFE_NAME_RE.match(name.replace(":", "_")):
++            os.makedirs(os.path.join(outdir, "hid"), exist_ok=True)
++            path = os.path.join(outdir, "hid", name.replace(":", "_") + ".bin")
++            if _write(path, data):
++                written.append(path)
++    if facts.get("pci"):
++        path = os.path.join(outdir, anathema.INVENTORY_NAME)
++        if _write(path, anathema.inventory_text(facts).encode("utf-8")):
++            written.append(path)
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/usb.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/usb.py
+index de78ac1..1ef739f 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/usb.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/usb.py
+@@ -8,8 +8,9 @@ from __future__ import annotations
+ 
+ import re
+ 
++from . import pci
+ from .pciids import IdDatabase
+-from .util import Tree
++from .util import Tree, clean_label
+ 
+ _DEV_RE = re.compile(r"^(usb\d+|\d+-[\d.]+)$")
+ _IFACE_RE = re.compile(r"^\d+-[\d.]+:\d+\.\d+$|^usb\d+:\d+\.\d+$")
+@@ -30,10 +31,24 @@ BT_VENDORS = {
+ }
+ 
+ 
++def _controller(tree: Tree, rel: str) -> str:
++    """PCI address of the USB controller a device or root hub sits under ("" if not on PCI)."""
++    last = ""
++    for comp in (tree.realpath(rel) or "").split("/"):
++        if pci.parse_address(comp):
++            last = comp.lower()
++    return last
++
++
++def _hex(tree: Tree, rel: str, width: int = 2) -> str:
++    value = tree.read_hex(rel)
++    return "" if value is None else f"{value:0{width}x}"
++
++
+ def collect_usb(tree: Tree, usb_ids: IdDatabase) -> dict:
+     base = "/sys/bus/usb/devices"
+     names = tree.listdir(base)
+-    root_hubs, bluetooth, network, devices = [], [], [], []
++    root_hubs, bluetooth, network, devices, all_devices = [], [], [], [], []
+     for name in names:
+         if not _DEV_RE.match(name):
+             continue
+@@ -43,7 +58,7 @@ def collect_usb(tree: Tree, usb_ids: IdDatabase) -> dict:
+         if vid is None or pid is None:
+             continue
+         dev_class = tree.read_hex(f"{d}/bDeviceClass") or 0
+-        ifaces = []
++        ifaces, iface_text = [], []
+         for iname in names:
+             if _IFACE_RE.match(iname) and iname.startswith(name + ":"):
+                 i = f"{base}/{iname}"
+@@ -53,19 +68,34 @@ def collect_usb(tree: Tree, usb_ids: IdDatabase) -> dict:
+                     tree.read_hex(f"{i}/bInterfaceProtocol") or 0,
+                     tree.readlink_name(f"{i}/driver"),
+                 ))
+-        product = tree.read_text(f"{d}/product") or usb_ids.device(vid, pid)
+-        manufacturer = tree.read_text(f"{d}/manufacturer") or usb_ids.vendor(vid)
++                c, sc, pr, drv = ifaces[-1]
++                num = tree.read_hex(f"{i}/bInterfaceNumber")
++                iface_text.append({"number": num if num is not None else int(iname.rsplit(".", 1)[-1]),
++                                   "class": f"{c:02x}/{sc:02x}/{pr:02x}", "driver": drv})
++        # The strings come from the device itself: clean_label() drops serial numbers hidden in them (Lenovo "8S")
++        product = clean_label(tree.read_text(f"{d}/product")) or usb_ids.device(vid, pid)
++        manufacturer = clean_label(tree.read_text(f"{d}/manufacturer")) or usb_ids.vendor(vid)
+         entry = {
+             "bus_port": name,
+             "ids": f"{vid:04x}:{pid:04x}",
+             "name": " ".join(f"{manufacturer} {product}".split()),
+             "speed_mbps": tree.read_text(f"{d}/speed"),
++            "controller": _controller(tree, d),
+         }
+         if name.startswith("usb"):
+             entry["ports"] = tree.read_int(f"{d}/maxchild") or 0
+             entry["usb_version"] = tree.read_text(f"{d}/version").strip()
+             root_hubs.append(entry)
+             continue
++        # Everything a driver's personality can match on (Apple's USB matching uses bcdDevice too)
++        entry["detail"] = {
++            "bcd_device": _hex(tree, f"{d}/bcdDevice", 4),
++            "usb_version": tree.read_text(f"{d}/version").strip(),
++            "class": f"{dev_class:02x}/{_hex(tree, f'{d}/bDeviceSubClass') or '00'}/"
++                     f"{_hex(tree, f'{d}/bDeviceProtocol') or '00'}",
++            "interfaces": iface_text,
++        }
++        all_devices.append(entry)
+         is_bt = (dev_class == 0xE0 and (tree.read_hex(f"{d}/bDeviceSubClass") or 0) == 0x01) or any(
+             c == 0xE0 and s == 0x01 and p == 0x01 for c, s, p, _ in ifaces
+         )
+@@ -87,5 +117,6 @@ def collect_usb(tree: Tree, usb_ids: IdDatabase) -> dict:
+         "bluetooth": bluetooth,
+         "network": network,
+         "other_device_count": len(devices),
++        "devices": all_devices,
+         "available": bool(names),
+     }
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/util.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/util.py
+index 3a9d4ba..5936a60 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/util.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/util.py
+@@ -10,6 +10,7 @@ returns a default instead of raising.
+ from __future__ import annotations
+ 
+ import os
++import re
+ 
+ 
+ class Tree:
+@@ -116,6 +117,28 @@ class Tree:
+         return data if len(data) == length else None
+ 
+ 
++# Lenovo's cameras (and some of its other USB parts) carry their "8S" label code as the USB manufacturer string:
++# 8S, the part number and the serial number in one word (same rule as Anathema's tools/hwprobe, commit 4ba3b971).
++_PART_CODE_RE = re.compile(r"8S[0-9A-Z]{18,}")
++_MAC_RE = re.compile(r"\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b")
++_UUID_RE = re.compile(r"\b[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}\b")
++_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
++
++
++def clean_label(text: str | None, limit: int = 80) -> str:
++    """A name read from a device (USB strings, input and HID names), ready to be saved in a shareable report.
++
++    One line, no control characters, at most ``limit`` characters, and without what a device maker may put in a
++    name by mistake: Lenovo's "8S" label codes (they hold the serial number), MAC addresses and UUIDs.
++    """
++    lines = str(text or "").strip().splitlines()
++    text = _CTRL_RE.sub(" ", lines[0] if lines else "")
++    text = _PART_CODE_RE.sub("(part code)", text)
++    text = _MAC_RE.sub("xx:xx:xx:xx:xx:xx", text)
++    text = _UUID_RE.sub("(uuid)", text)
++    return " ".join(text.split())[:limit].strip()
++
++
+ def parse_int(text: str | None, base: int = 10) -> int | None:
+     if text is None:
+         return None
+diff --git a/tests/test_hwprobe_riservatezza.py b/tests/test_hwprobe_riservatezza.py
+new file mode 100644
+index 0000000..0367b0f
+--- /dev/null
++++ b/tests/test_hwprobe_riservatezza.py
+@@ -0,0 +1,234 @@
++"""hwprobe: niente dati personali nel rapporto (codici 8S di Lenovo, MSDM, DMI.bin) e i dati in più per i driver
++(elenco USB con bcdDevice, stato delle porte PCIe, intestazioni ACPI, rfkill, HID, inventario nel formato di Anathema)."""
++
++from __future__ import annotations
++
++import json
++import os
++import struct
++import unittest
++
++import hwprobe_fixtures as fx
++
++import hwprobe
++from hwprobe import acpi, anathema, dmi, pci
++from hwprobe.util import clean_label
++
++SERIAL = "8SSC20X12345L1HF00000AB"          # 8S, codice del pezzo, numero di serie (forma dei codici Lenovo)
++PRODUCT_SERIAL = "5285ABC1"
++UUID = bytes(range(1, 17))
++
++
++def read(path: str) -> bytes:
++    with open(path, "rb") as fh:
++        return fh.read()
++
++
++def smbios(stype: int, formatted: bytes, *strings: str) -> bytes:
++    body = bytes([stype, 4 + len(formatted)]) + b"\x00\x00" + formatted
++    tail = b"".join(s.encode() + b"\x00" for s in strings) + b"\x00" if strings else b"\x00\x00"
++    return body + tail
++
++
++def dmi_table() -> bytes:
++    # tipo 1: produttore 1, prodotto 2, versione 3, seriale 4, UUID, wake-up, SKU 5, famiglia 6
++    t1 = smbios(1, bytes([1, 2, 3, 4]) + UUID + bytes([6, 5, 6]), "Dell Inc.", "Latitude 5285", "x", PRODUCT_SERIAL,
++                "07DC", "Latitude")
++    t2 = smbios(2, bytes([1, 2, 3, 4, 5]), "Dell Inc.", "0RFD4K", "A00", "/ABC123/CNFOO0012345/", "Asset-77")
++    t11 = smbios(11, bytes([2]), "Dell System", PRODUCT_SERIAL)
++    end = smbios(127, b"")
++    return t1 + t2 + t11 + end
++
++
++def lenovo_camera(m: fx.Machine, xhci: str = "00:14.0") -> None:
++    base = f"{m.pci_dir(xhci)}/usb1"
++    d = f"{base}/1-8"
++    m.file(f"{d}/idVendor", "04f2")
++    m.file(f"{d}/idProduct", "b67c")
++    m.file(f"{d}/bcdDevice", "0018")
++    m.file(f"{d}/version", " 2.01")
++    m.file(f"{d}/bDeviceClass", "ef")
++    m.file(f"{d}/bDeviceSubClass", "02")
++    m.file(f"{d}/bDeviceProtocol", "01")
++    m.file(f"{d}/speed", "480")
++    m.file(f"{d}/manufacturer", SERIAL)
++    m.file(f"{d}/product", "Integrated Camera")
++    m.link("/sys/bus/usb/devices/1-8", d)
++    i = f"{d}/1-8:1.0"
++    m.file(f"{i}/bInterfaceNumber", "00")
++    m.file(f"{i}/bInterfaceClass", "0e")
++    m.file(f"{i}/bInterfaceSubClass", "01")
++    m.file(f"{i}/bInterfaceProtocol", "00")
++    m.driver_link(i, "uvcvideo", bus="usb")
++    m.link("/sys/bus/usb/devices/1-8:1.0", i)
++
++
++def root_port_config(link_up: bool) -> bytes:
++    cfg = bytearray(fx.Machine.config_space(0x8086, 0x9d10, 0x060400))
++    cfg[0x06] |= 0x10                                   # c'è l'elenco delle capacità
++    cfg[0x34] = 0x40
++    cfg[0x40], cfg[0x41] = 0x10, 0x00                   # PCI Express, ultima
++    struct.pack_into("<H", cfg, 0x42, (0x4 << 4) | (1 << 8))      # porta radice, con slot
++    struct.pack_into("<I", cfg, 0x4C, 0x3 | (1 << 4) | (1 << 20))  # 8 GT/s x1, DLL Active Reporting
++    struct.pack_into("<H", cfg, 0x52, (0x1 | (1 << 4) | (1 << 13)) if link_up else 0)
++    struct.pack_into("<I", cfg, 0x54, 1 << 6)           # hot-plug
++    struct.pack_into("<H", cfg, 0x5A, (1 << 6) if link_up else 0)
++    return bytes(cfg)
++
++
++class Riservatezza(unittest.TestCase):
++    def setUp(self):
++        import tempfile
++        self.tmp = tempfile.mkdtemp(prefix="hwprobe-riserv-")
++        self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
++
++    def machine(self):
++        root = os.path.join(self.tmp, "pc")
++        m = fx.build_thinkpad_t480s(root)
++        return root, m
++
++    def test_clean_label(self):
++        self.assertEqual(clean_label(SERIAL), "(part code)")
++        self.assertEqual(clean_label(SERIAL + " Integrated RGB Camera"), "(part code) Integrated RGB Camera")
++        for same in ("USB Receiver", "8S", "Model 8S2000", "Kamera 8Sx", ""):
++            self.assertEqual(clean_label(same), same)
++        self.assertEqual(clean_label("Mouse 8c:16:45:aa:bb:cc"), "Mouse xx:xx:xx:xx:xx:xx")
++        self.assertEqual(clean_label("a\x01b\nseconda riga"), "a b")
++        self.assertEqual(len(clean_label("x" * 300)), 80)
++        self.assertEqual(clean_label(None), "")
++
++    def test_lenovo_camera_serial_never_saved(self):
++        root, m = self.machine()
++        lenovo_camera(m)
++        m.acpi_tables("MSDM")
++        m.dmi_table(dmi_table())
++        facts = hwprobe.collect(root)
++        cam = next(d for d in facts["usb"]["devices"] if d["ids"] == "04f2:b67c")
++        self.assertEqual(cam["name"], "(part code) Integrated Camera")
++        self.assertEqual(cam["detail"]["bcd_device"], "0018")
++        self.assertEqual(cam["detail"]["interfaces"], [{"number": 0, "class": "0e/01/00", "driver": "uvcvideo"}])
++        self.assertEqual(cam["controller"], "0000:00:14.0")
++        out = os.path.join(self.tmp, "rapporto")
++        written = hwprobe.write_report(facts, out)
++        everything = b"".join(read(p) for p in written)
++        self.assertNotIn(SERIAL.encode(), everything)
++        self.assertNotIn("L1HF00000AB", anathema.inventory_text(facts))
++
++    def test_msdm_is_not_copied_and_dmi_is_scrubbed(self):
++        root, m = self.machine()
++        m.acpi_tables("MSDM", "SLIC")
++        m.dmi_table(dmi_table())
++        facts = hwprobe.collect(root)
++        out = os.path.join(self.tmp, "rapporto")
++        rel = sorted(os.path.relpath(p, out) for p in hwprobe.write_report(facts, out))
++        self.assertNotIn("acpi/MSDM.aml", rel)
++        self.assertIn("acpi/DSDT.aml", rel)
++        self.assertIn("dmi/DMI.bin", rel)
++        data = read(os.path.join(out, "dmi", "DMI.bin"))
++        self.assertEqual(len(data), len(dmi_table()))
++        for secret in (PRODUCT_SERIAL.encode(), b"CNFOO0012345", b"Asset-77", UUID):
++            self.assertNotIn(secret, data)
++        names = [s for st in dmi.parse_table(data) for s in st["strings"]]
++        self.assertIn("Latitude 5285", names)                  # il modello resta
++        self.assertIn("Dell System", names)
++        with open(os.path.join(out, "rapporto-hardware.txt"), encoding="utf-8") as fh:
++            self.assertIn("MSDM", fh.read())
++
++    def test_scrub_table_odd_input(self):
++        for data in (None, b"", b"\x01", b"\x01\x02\x00\x00", b"\xff" * 40, dmi_table()[:30]):
++            self.assertIsInstance(dmi.scrub_table(data), bytes)
++
++    def test_bluetooth_touchpad_name_is_not_saved(self):
++        root, m = self.machine()
++        m.input_device(0x05, 0x004C, 0x0265, "Anna's Magic Trackpad",
++                       "/devices/virtual/misc/uhid/0005:004C:0265.0001/input/input30", prop=0x05, abs_bits="2608000 3")
++        facts = hwprobe.collect(root)
++        self.assertIn("(bluetooth)", [t["name"] for t in facts["input"]["touchpads"]])
++        self.assertNotIn("Anna", json.dumps(facts))
++
++
++class DatiInPiu(unittest.TestCase):
++    def setUp(self):
++        import tempfile
++        self.tmp = tempfile.mkdtemp(prefix="hwprobe-extra-")
++        self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
++
++    def test_pcie_port_link_state(self):
++        up = pci.parse_config(root_port_config(True))["pcie"]
++        self.assertTrue(up["dll_link_active"] and up["dll_active_reporting"] and up["hotplug_capable"])
++        self.assertTrue(up["presence_detect"])
++        self.assertEqual((up["link_speed_max"], up["link_width_max"]), (3, 1))
++        down = pci.parse_config(root_port_config(False))["pcie"]
++        self.assertFalse(down["dll_link_active"] or down["presence_detect"])
++
++    def test_acpi_header(self):
++        head = acpi.table_header(b"DSDT" + struct.pack("<I", 1234) + b"\x02\x00" + b"DELL  " + b"CBX3    "
++                                 + struct.pack("<I", 0x1072009) + b"INTL" + struct.pack("<I", 0x20160527))
++        self.assertEqual((head["signature"], head["oem_id"], head["oem_table_id"], head["oem_revision"],
++                          head["creator_id"], head["length"]), ("DSDT", "DELL", "CBX3", "01072009", "INTL", 1234))
++        self.assertIsNone(acpi.table_header(b"short"))
++
++    def test_extra_sections(self):
++        root = os.path.join(self.tmp, "pc")
++        m = fx.build_thinkpad_t480s(root)
++        m.file("/sys/class/rfkill/rfkill0/type", "wlan")
++        m.file("/sys/class/rfkill/rfkill0/name", "phy0")
++        m.file("/sys/class/rfkill/rfkill0/soft", "0")
++        m.file("/sys/class/rfkill/rfkill0/hard", "1")
++        m.file("/sys/power/mem_sleep", "[s2idle]")
++        m.file("/sys/devices/system/clocksource/clocksource0/current_clocksource", "tsc")
++        h = "/sys/bus/hid/devices/0018:06CB:76AF.0001"
++        m.file(f"{h}/uevent", "DRIVER=hid-multitouch\nHID_ID=0018:000006CB:000076AF\nHID_NAME=DLL07BE:01 06CB:76AF\n"
++                              "HID_PHYS=i2c-DLL07BE:01\nHID_UNIQ=8c:16:45:aa:bb:cc\nMODALIAS=hid:b0018g0004v000006CBp000076AF")
++        m.file(f"{h}/report_descriptor", b"\x05\x01\x09\x02")
++        m.file("/proc/asound/card0/codec#0", "Codec: Realtek ALC225\nNode 0x12 [Pin Complex] wcaps 0x40040b")
++        facts = hwprobe.collect(root)
++        ex = facts["extra"]
++        self.assertEqual(ex["rfkill"], [{"name": "phy0", "type": "wlan", "soft_blocked": False, "hard_blocked": True}])
++        self.assertEqual(ex["sleep"]["mem_sleep"], "[s2idle]")
++        self.assertEqual(ex["clocksource"]["current"], "tsc")
++        self.assertIn("constant_tsc", ex["cpu_flags"])
++        self.assertEqual(ex["hid"][0]["driver"], "hid-multitouch")
++        self.assertEqual(ex["hid"][0]["descriptor_bytes"], 4)
++        self.assertNotIn("8c:16:45", json.dumps(facts))
++        out = os.path.join(self.tmp, "rapporto")
++        rel = sorted(os.path.relpath(p, out) for p in hwprobe.write_report(facts, out))
++        for expected in ("audio/card0-codec0.txt", "hid/0018_06CB_76AF.0001.bin", anathema.INVENTORY_NAME):
++            self.assertIn(expected, rel)
++
++    def test_inventory_in_anathemas_format(self):
++        root = os.path.join(self.tmp, "pc")
++        m = fx.build_thinkpad_t480s(root)
++        lenovo_camera(m)
++        facts = hwprobe.collect(root)
++        facts["acpi"]["table_headers"]["DSDT"] = {"signature": "DSDT", "length": 9, "revision": 2, "oem_id": "LENOVO",
++                                                 "oem_table_id": "SKL", "oem_revision": "00000000",
++                                                 "creator_id": "INTL", "creator_revision": "20160527"}
++        text = anathema.inventory_text(facts)
++        self.assertTrue(text.startswith("# anathema hwprobe 1\n"))
++        sections = {}
++        cur = None
++        for line in text.splitlines():
++            if line.startswith("[") and line.endswith("]"):
++                cur = line[1:-1]
++                sections[cur] = {}
++            elif cur and "=" in line:
++                key, _, value = line.partition("=")
++                sections[cur][key] = value
++                self.assertLessEqual(len(value), 80)
++        self.assertEqual(sections["system"]["firmware"], "uefi")
++        self.assertEqual(sections["pci 0000:00:14.0"]["class"], "0c0330")
++        self.assertEqual(sections["usbhc 0000:00:14.0"]["kind"], "xhci")
++        cam = sections["usb 1-8"]
++        self.assertEqual((cam["vendor"], cam["product"], cam["bcd_device"], cam["bcd_usb"], cam["class"], cam["port"]),
++                         ("04f2", "b67c", "0018", "0201", "ef", "8"))
++        self.assertEqual(cam["interfaces"], "0:0e/01/00")
++        self.assertEqual(cam["drivers"], "0:uvcvideo")
++        self.assertEqual(sections["hda hwC0D0"]["vendor_id"], "10ec0257")
++        self.assertEqual(sections["acpi DSDT"]["oem_table_id"], "SKL")
++        for odd in (None, {}, {"pci": "x", "usb": {"devices": [1, {"ids": "zz"}]}, "audio": {"codecs": [None]}}):
++            self.assertTrue(anathema.inventory_text(odd).startswith("# anathema hwprobe 1"))
++
++
++if __name__ == "__main__":
++    unittest.main()
