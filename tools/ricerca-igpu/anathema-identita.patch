@@ -9,16 +9,16 @@ Intel lo pubblicava AppleSMBIOS (dalla tabella SMBIOS di tipo 2), che macOS 27 n
 AppleGVA (video hardware) legge hw.model e cerca board-id dalla radice del piano IOService: qui il driver della
 piattaforma, all'avvio, mette «model» e «board-id» (dati con lo zero finale, come su un Mac) su IOPlatformExpertDevice e
 getModelName risponde con il modello scelto. «compatible» resta «ACPI»: il driver si aggancia lì.
-Si applica uguale a 9a5310c (v0.1.0-beta1) e a 8083935 (installer-v0.1.0). Nelle prove: tools/ricerca-igpu/chiavetta-intel.sh
+Si applica uguale a 9a5310c (v0.1.0-beta1), 8083935 (installer-v0.1.0), a8b20fb (installer-v0.1.2) e al loro main d7a1104:
+lì prima di start() c'è una dichiarazione nuova, quindi il pezzo nuovo si aggancia all'inizio di start() e non alla fine
+della funzione prima; il codice aggiunto è lo stesso (nel main gli autori non hanno fatto niente di simile). Nelle prove: tools/ricerca-igpu/chiavetta-intel.sh
 la applica da sola quando gli argomenti di avvio in più (HML_XARGS) contengono anacpi_model= o anacpi_board=.
 
 diff --git a/tools/m27/kext/AnathemaACPIPlatform/platform.cpp b/tools/m27/kext/AnathemaACPIPlatform/platform.cpp
-index b8902505..b20811cc 100644
+index bbfc5a93..ad9f1a12 100644
 --- a/tools/m27/kext/AnathemaACPIPlatform/platform.cpp
 +++ b/tools/m27/kext/AnathemaACPIPlatform/platform.cpp
-@@ -163,7 +163,34 @@ void AnathemaPlatform::startCPUs() {
-     IOLog("AnathemaACPI: %u CPUs, %u I/O APIC inputs\n", (unsigned)ncpus, ioapic ? (unsigned)ioapic->count : 0);
- }
+@@ -173,3 +173,30 @@ extern "C" void anathema_sse_start(void);        // ssealign/trap.c
  
 +// Optional Mac identity, from two boot arguments: anacpi_model=MacBookPro15,2 anacpi_board=Mac-827FB448E656EC26.
 +// Without them nothing changes (Anathema1,1, no board-id). Some of Apple's code only turns a feature on for a Mac it
@@ -49,14 +49,8 @@ index b8902505..b20811cc 100644
  bool AnathemaPlatform::start(IOService *provider) {
 +    publishIdentity(provider);
      ioapicName = OSSymbol::withCString("io-apic");
-     nextMessagedVector = 0x70;
-     if (!initACPI()) return false;
-@@ -194,7 +221,7 @@ const char *AnathemaPlatform::excludeList(void) { return "()"; }
- // have to be here: IODTPlatformExpert takes the machine name from the device tree's "model" and the model name from its
- // "compatible", and ours is "ACPI" (this driver matches on it).
+@@ -205,3 +232,3 @@ const char *AnathemaPlatform::excludeList(void) { return "()"; }
  bool AnathemaPlatform::getMachineName(char *name, int max) { strlcpy(name, "x86_64", max); return true; }
 -bool AnathemaPlatform::getModelName(char *name, int max) { strlcpy(name, "Anathema1,1", max); return true; }
 +bool AnathemaPlatform::getModelName(char *name, int max) { readIdentity(); strlcpy(name, gModel, max); return true; }
- 
- // ---- device nubs ----
  
