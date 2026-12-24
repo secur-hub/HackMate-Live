@@ -68,6 +68,15 @@ on:
         type: choice
         options: ["no", si, "si-con-fix39", diagnosi]
         default: "no"
+      solo_collezione:
+        description: "Solo la collezione dei driver, senza avviare macOS (prova F3): si = con la versione «versione_kc»; si-lista-finta = in più una lista finta dei programmi di sistema per il disco della copia"
+        type: choice
+        options: ["no", si, si-lista-finta]
+        default: "no"
+      versione_kc:
+        description: "Solo con solo_collezione: versione di Anathema per la collezione (vuoto = quella della copia, installer 0.1.0)"
+        type: string
+        default: ""
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
         type: string
@@ -79,6 +88,7 @@ permissions:
 
 jobs:
   prova:
+    if: github.event.inputs.solo_collezione == '' || github.event.inputs.solo_collezione == 'no'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -301,3 +311,104 @@ jobs:
           path: /work/rapporto/
           if-no-files-found: ignore
           retention-days: 30
+
+  # Prova F3: solo la collezione (passo 70 con i driver Intel, chiavetta-intel.sh) con una versione di Anathema scelta,
+  # senza avviare macOS. Con il loro main (d7a1104 in poi: lista dei programmi di sistema nella collezione, 084301ec;
+  # regola dei kext che mancano, 61b2b397) la collezione si deve fare ancora; con la versione di prima non cambia niente.
+  # Rapporto solo testo: nomi e versioni dei kext, xargs.txt, la fine del registro di kcbuild.
+  collezione:
+    if: github.event.inputs.solo_collezione == 'si' || github.event.inputs.solo_collezione == 'si-lista-finta'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      ANATHEMA_REV: ${{ github.event.inputs.versione_kc || '808393528dd1d0b67622ff80588ea7dceb16d011' }}
+      VERSIONE_COPIA: 808393528dd1d0b67622ff80588ea7dceb16d011   # installer-v0.1.0, come la copia 51178794578
+      COPIA_DA: ${{ github.event.inputs.copia_da }}
+      MODELLO: ${{ github.event.inputs.modello || 'cfl' }}
+      RETE: ${{ github.event.inputs.rete == 'true' && '1' || '0' }}
+      FINTA: ${{ github.event.inputs.solo_collezione == 'si-lista-finta' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Controlli
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          python3 -m unittest tests/test_collezione_anathema.py
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: Copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D /work/copia
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$VERSIONE_COPIA" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+          sudo rm -f /work/m27/deb/pipe273.target.qcow2   # il disco non serve: solo la chiavetta
+          ls -l /work/m27/stick
+          if [ "$FINTA" = 1 ]; then
+            python3 -I tools/ricerca-igpu/collezione-anathema.py finta "$(head -n1 /work/m27/target_uuid | tr -d '[:space:]')" /tmp/tc.bin
+            sudo cp /tmp/tc.bin /work/m27/trustcache.bin
+          fi
+
+      - name: Collezione con i driver Intel (solo il passo 70)
+        run: |
+          set -o pipefail
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_MODELLO="$MODELLO" -e HML_RETE="$RETE" \
+            -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
+            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tee /tmp/chiavetta.txt | tail -80
+
+      - name: Rapporto (solo testo)
+        if: always()
+        run: |
+          sudo apt-get install -y -qq mtools >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq mtools; }
+          mkdir -p /tmp/rapporto && cd /tmp/rapporto
+          cp /tmp/chiavetta.txt chiavetta.txt 2>/dev/null || true
+          S=/work/m27/stick
+          C=tools/ricerca-igpu/collezione-anathema.py
+          for n in originale nuova; do
+            img=$S/stick.img; [ $n = originale ] && img=$S/stick.img.originale
+            [ -f "$img" ] || continue
+            sudo mcopy -n -i "$img" ::/anathema/xkc.bin /tmp/xkc-$n.bin
+            sudo mcopy -n -i "$img" ::/anathema/xargs.txt "xargs-$n.txt" || true
+            python3 -I "$GITHUB_WORKSPACE/$C" kext /tmp/xkc-$n.bin > kext-$n.txt || true
+            python3 -I "$GITHUB_WORKSPACE/$C" lista /tmp/xkc-$n.bin /tmp/tc-$n.bin > lista-$n.txt 2>&1 || echo "uscita $?" >> lista-$n.txt
+          done
+          if [ -f /tmp/xkc-originale.bin ] && [ -f /tmp/xkc-nuova.bin ]; then
+            diff kext-originale.txt kext-nuova.txt > kext-differenze.txt || true
+            python3 -I "$GITHUB_WORKSPACE/$C" confronta /tmp/xkc-originale.bin /tmp/xkc-nuova.bin > regola-61b2b397.txt 2>&1 || echo "uscita $?" >> regola-61b2b397.txt
+          fi
+          tail -60 /work/kcbuild-intel.log > kcbuild-fine.txt 2>/dev/null || true
+          grep -A12 '^UNRESOLVED' /work/kcbuild-intel.log > kcbuild-unresolved.txt 2>/dev/null || true
+          sudo rm -f /tmp/xkc-*.bin /tmp/tc-*.bin
+          for f in *.txt; do echo "===== $f"; head -80 "$f"; done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapporto-collezione
+          path: /tmp/rapporto/*.txt
+          if-no-files-found: ignore
+          retention-days: 14
