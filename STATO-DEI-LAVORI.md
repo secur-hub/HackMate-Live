@@ -1734,7 +1734,7 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
   Sempre macOS 27.3 26C62.
 - **Installer 0.1.1 e 0.1.2:** quasi tutto riguarda il menu di avvio loro (prende il posto del caricatore, ricrea la voce dell'altro
   sistema, si ferma dopo 8 avvii veloci di fila), i dischi con settori da 4096 byte (rifiutati con il motivo), più sistemi
-  installati, la rete che va e torna. Su un portatile avvisa che può servire una tastiera USB (come la nostra nota sul Latitude).
+  installati, la rete che va e torna. (Correzione di G2 e G4: l'avviso «su un portatile può servire una tastiera USB» **non** è nella 0.1.1 né nella 0.1.2, è solo nel loro `main`, `1e2efc64`, e nei loro appunti.)
   Lo salvaschermo resta acceso nella sessione (è l'unico blocco per inattività).
 - **Dal loro `main`, utile per noi:**
   - **`--gpu` ufficiale** (`c87e5d82`): toglie fix39 e fix40 (IOPresentment acceso) e mette il «byte del fornitore» di
@@ -1960,6 +1960,83 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
    4. Metal con `HML_ADATTATORE_NEL_DRIVER=1` senza `--inserisci`;
    5. i risultati di A28 (`51555422002`, `51555434589`).
 3. Poi il sì del proprietario e il parere di B, e il cambio tutto insieme come in § 3.5.
+
+#### G: hardware e installatore con l'Anathema nuovo (sessione G, agenti G1-G5, 24/12)
+
+Tutto a tavolino sul repository di Anathema (licenza MIT, come la nostra), più una prova in QEMU (G2). File in
+`tools/ricerca-anathema-nuovo/gN/RISULTATI.md` (G1-G5), workflow `prova-anathema-nuovo-g2.yml`, rami `prova/g1`-`prova/g5`.
+Nessun file di Apple pubblicato, `ANATHEMA_REV` e `patches/` non toccati, la live non toccata (solo proposte per C).
+
+**Il punto principale:** fra l'installer 0.1.0 (`8083935`) e la 0.1.2 (`a8b20fb`) **non cambia nulla dell'hardware** (input, audio,
+Wi-Fi, Ethernet, TSC) né dei passi che usiamo (`70-stick-portable.sh`, 81, 82, nomi dei risultati, `cpus=1`). Tutte le novità per i
+PC veri stanno **solo nel `main` `d7a1104`**.
+
+**Cosa porta di utile:**
+- **G1, TSC** (`7d2d31f9`, `ab61f5b9`, solo nel caricatore `anathema-xboot`, solo nel `main`): (1) ogni processore allinea il suo
+  contatore a quello di avvio (`anxtsc=0` la spegne): con il nostro `cpus=1` il panic per tempo non monotono **non può succedere**;
+  l'unico caso visto è un portatile AMD. (2) La velocità del TSC misurata col timer ACPI PM invece che con l'attesa del firmware:
+  **ci riguarda già oggi** anche con `cpus=1` (su un Lenovo l'orologio andava lento dello 0,2 %, 7 s all'ora); sui nostri PC mai misurato.
+  Anathema tiene `cpus=1` anche per il blocco «IPI timeout» in QEMU, che questa correzione non risolve.
+- **G2, tastiera e touchpad** (solo nel `main`): PS/2, I2C HID e AMD GPIO entrano di base con `M27_KEXT_LINUX=1` (`c71f7212`,
+  `M27_INPUT=0` li toglie); AnathemaI2CHID prende anche i controller I2C in modo ACPI `INT3442`-`INT3447` (`0712a000`, il buco di
+  E5), sveglia LPSS da D3, lascia stare i controller senza `PNP0C50` (così l'I2C4 delle fotocamere del 5285), legge a tempo se
+  l'interrupt non va (`ccc57681`). PS/2 parte solo se ACPI ha un nodo PS/2. `M27_LAPTOP=1` serve ormai solo per batteria e coperchio (E6).
+  **Run `51556351593` riuscita** (driver del `main` dentro la copia beta1 `50842167900`, senza `M27_LAPTOP`, QEMU con due ritocchi):
+  touchpad I2C funzionante in PCI, in modo ACPI `INT3442` e con un `GpioInt` su un `INT344B` senza driver («polled», letto ogni 8 ms,
+  il caso probabile del Latitude); nessun panic, solo il noto `mds`. La lettura finale dei contatori non è arrivata (servizio troppo
+  lungo, corretto, non rilanciato). **VoodooI2C e `HMLAcpiPath` di E5 non servono più** (VoodooI2C non conosce nemmeno gli `INT344x`
+  in modo ACPI). Mancano ancora un driver GPIO Intel `INT344B` e i tasti del tablet `INT33D5`/`INT33D6`.
+- **G3, audio, Wi-Fi, Ethernet:** AnathemaHDA `bf5fa5f6` cambia **solo i nomi** (Internal Speakers, Microphone). La correzione del
+  coefficiente 0x10 bit 9 dell'ALC225 manca anche nel `main`: il rischio degli altoparlanti muti di E4 resta, come HDMI e sospensione.
+  Il loro `test/run.sh` non legge il file di `raccogli.sh` (due codec di fila): `g3/prova-codec.sh` lo divide e salta l'HDMI.
+  AnathemaWiFi: ID invariati fino al `main`, **la 8265 (8086:24FD) non c'è**: E1 resta con itlwm, mai insieme a `M27_WIFI` o
+  `M27_NET_3P`. Ethernet: AnathemaEM invariato, copre la I219-V del NUC8 (15BE/15BC). Nel `main` AnathemaRGE parte da solo con
+  `M27_NET=1`, prende anche la Killer E3000 e scarica il microcode Realtek durante la costruzione.
+- **G4, installatore 0.1.1/0.1.2:** quasi tutto è nell'installatore grafico, nel loro menu di avvio e nello scrittore di chiavette, che
+  non usiamo. Con la 0.1.2 ci arriverebbero solo: panic del caricatore scritto in `\anathema\boot.log` con ritorno al firmware, voci a
+  zero della XSDT saltate, salvaschermo e sfondo per i nuovi account. Le patch 03, 04 e `anathema-media-x86.patch` si applicano senza
+  modifiche a `791efbf` e `a8b20fb` (`git apply --check`), il `Cargo.lock` di m27src è identico: spostarsi è facile, ma la copia
+  personale va rifatta. Sul `main` la 04 non serve più (risolta da loro).
+- **G5, hwprobe:** `anathema-compat.json` è identica byte per byte in tutte le versioni e in rete: niente da aggiornare. Anathema ha
+  una seconda tabella (`crates/anathema-core/data/compat.json`) che dice «supported» per i modelli 6/142 e 6/94 (i nostri tre PC) e
+  «unsupported» per gli Intel che il kernel di 27 non conosce; la loro sonda raccoglie l'USB completo con `bcdDevice`, le intestazioni
+  ACPI e scrive un formato (`# anathema hwprobe 1`) che il loro `anathema-drvcov` legge. Il codice 8S di Lenovo (`4ba3b971`) da noi
+  tocca solo i nomi USB di Bluetooth e rete.
+
+**Cosa va cambiato da noi (proposte, non fatte):**
+1. **Riservatezza, per primo (C):** «Salva il rapporto» (`hmlsys.copy_report_to_stick` con `hwprobe/report.py::write_report`) copia
+   sulla chiavetta **`acpi/MSDM.aml` (la chiave di Windows in chiaro)** e `dmi/DMI.bin` grezzo (seriale, UUID); la nota avvisa solo
+   del secondo. Vale su `main` e su `prossima-versione` (controllato). Bozza di correzione con test in
+   `tools/ricerca-anathema-nuovo/g5/proposta-hwprobe.patch` (595 test OK, 22 saltati): niente MSDM, DMI ripulito, `util.clean_label`,
+   e in più USB con `bcdDevice`, stato dei collegamenti PCIe (`dll_link_active`), intestazioni ACPI, rfkill, `mem_sleep`, clocksource e
+   bit del TSC, I2C, HID, codec interi, alimentatori, `anathema-hwprobe.txt` (non ancora provato con drvcov).
+2. **Voce di avvio (C, `hmlanathema.py`/passo di scrittura):** il nostro `efibootmgr -c` mette «macOS 27 (Anathema)» in testa
+   all'ordine: con Windows su un altro disco il PC parte sempre con macOS, e ogni reinstallazione aggiunge una voce. Proposta (codice in
+   `g4/RISULTATI.md` § 3.1): in fondo all'ordine con BootNext se c'è un altro sistema, togliere le nostre voci vecchie, numero libero.
+3. **Dischi con settori da 4096 byte (C):** oggi non controllati, il disco verrebbe cancellato per niente. Rifiuto in `install_targets`
+   (`logical_block_size`) e `blockdev --getss` prima di scrivere.
+4. **Due dischi con la stessa copia (C):** «Installa su un altro disco» crea copie esatte e il caricatore (`check_copies`, già nella 0.1.0)
+   si ferma: testo di avviso in `g4/RISULTATI.md`. Altri testi proposti in `guide.py` (italiano e inglese): batteria, tastiera e mouse
+   USB sui portatili (sul Latitude la cover è USB, touchpad e touchscreen I2C no: serve un hub), tasto del menu di avvio (F12 su Dell),
+   salvaschermo; `docs/limitazioni.md` dice ancora che non si installa sul disco interno.
+5. **Interruttori (C/B, `costruisci-in-alpine.sh`, `chiavetta-intel.sh`):** restando su beta1/0.1.x, `HML_PORTATILE=1` → `M27_LAPTOP=1`
+   (input I2C, batteria) e `HML_AUDIO=1` → `M27_HDA=1`; con il `main`, `HML_INPUT=0` → `M27_INPUT=0` per sicurezza e `M27_NET_RGE=0`
+   se non c'è una Realtek 2,5 Gbit. Il commento di `chiavetta-intel.sh` dice AnathemaGbE, il driver è AnathemaEM.
+6. **Per B/F:** strada di mezzo senza spostare tutto al `main`: prendere solo i quattro percorsi dei kext d'input (come nella run di G2;
+   il passo 70 della `8083935` ha le stesse righe) e, se l'orologio risulta lento, una patch `05-xboot-tsc-pm.patch` (36 righe, da
+   adattare a mano). `M27_CPUS=0` solo dopo la correzione dei contatori e una prova con più processori sul PC vero.
+7. **hwprobe:** usare la tabella `compat.json` di Anathema per dire «supportato» ai nostri PC e «si ferma all'avvio» agli Intel di
+   12ª-14ª generazione (oggi «non nel database» / «non ancora provato»); con l'avviso MIT accanto.
+
+**Cosa resta da provare sul PC vero:**
+- orologio (G1): dalla live `dmesg | grep -i -E 'tsc|clocksource'` («Refined TSC»), flag `constant_tsc nonstop_tsc tsc_adjust`; sotto
+  macOS `sysctl machdep.tsc.frequency` e `sntp` a un'ora di distanza; `boot.log` della chiavetta (`g1/RISULTATI.md` § 5);
+- input (G2): dal DSDT se i controller I2C sono in PCI o in modo ACPI, `Memory32Fixed` nel `_CRS`, `GpioInt`, nodo `PNP0303`; sotto
+  macOS `ioreg -l -w0 | grep -E 'Anathema(PS2|I2CHID|AMDGPIO) state'`;
+- audio (G3): `g3/prova-codec.sh latitude-dati-*/sys/audio-codec.txt CLONE_ANATHEMA d7a1104` con il codec vero, poi altoparlanti e
+  cuffie sotto macOS (se le cuffie suonano e gli altoparlanti no, serve la correzione del coefficiente 0x10);
+- NUC8: `lspci -nn` per l'ID della I219 (15BE o 15BC);
+- installazione (G4): `efibootmgr -v` prima, dopo la scrittura e dopo il primo avvio di macOS; `cat /sys/block/*/queue/logical_block_size`.
 
 ### 3.6 Versione 1.10 (ex ramo `prossima-versione`, unito in `main` il 21/12)
 
@@ -2432,12 +2509,12 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 10:50 | F3 (agente di F) | **Collezioni con i kext Intel di Tahoe:** `kc-con-intel.sh` e `chiavetta-intel.sh` contro la regola dei kext mancanti (`61b2b397`), `--installed-xkc` (`6f737459`, `9c4f920b`) e la lista di fiducia (`084301ec`) | ramo `prova/f3` | **finito** (24/12): `prova/f3` `f424197`, collezioni `51556300635`, `51556277109`, `51556289036` riuscite; § 3.5c «F» |
 | 24/12 10:50 | F4 (agente di F) | **AnathemaAMFI e diritti riservati** (`b473d35b`): diritti `com.apple.private.*` dei nostri pezzi ad hoc (`HMLLanciatoreCompilatore`, servizi Metal, GL e video, `metal-installa.py`) e come farli accettare in modo pulito | ramo `prova/f4` | **finito** (24/12): `prova/f4` `0d68b57`, nessun pezzo ucciso; `DYLD_INSERT_LIBRARIES` non va più con la lista, rimedio `HML_ADATTATORE_NEL_DRIVER=1`; § 3.5c «F» |
 | 24/12 10:50 | F5 (agente di F) | **`metal-iop.py` contro `--gpu` ufficiale** (`c87e5d82`: fix39 e fix40, byte del fornitore di CoreDisplay); serve togliere fix39 per Intel? | ramo `prova/f5` | **finito** (24/12): `prova/f5` `a069066`, `51556115672` riuscita; fix39 va tolta per Intel (già fatto); § 3.5c «F» |
-| 24/12 10:20 | G (sessione nuova, chiesta dal proprietario) | **Anathema nuovo, hardware e installatore** con più agenti: TSC dei portatili, tastiera e touchpad (PS/2, I2C HID) contro E5, AnathemaHDA e ALC225 contro E4, Wi-Fi ed Ethernet, menu di avvio della 0.1.1-0.1.2 contro la nostra guida e la live, `tools/hwprobe` di Anathema contro il nostro. Cartella `tools/ricerca-anathema-nuovo/**`, rami `prova/g*`. Non tocca la grafica (A, D) e i file di E | in lavorazione |
-| 24/12 10:40 | G1 (agente di G) | **TSC corretto all'avvio e misurato col timer ACPI PM** (`7d2d31f9`, `ab61f5b9` di Anathema): che cosa risolve sui portatili Kaby Lake (Latitude 5285), NUC8 e HD 530, e se riguarda la nostra strada. Solo lettura e appunti in `tools/ricerca-anathema-nuovo/g1/` | in lavorazione |
-| 24/12 10:40 | G2 (agente di G) | **Tastiera e touchpad dei portatili** collegati di base (`AnathemaPS2`, `AnathemaI2CHID` con INT3442-3447, `M27_INPUT`, `c71f7212`, `ccc57681`) contro E5; prova in QEMU se si riesce. `tools/ricerca-anathema-nuovo/g2/`, workflow `prova-anathema-nuovo-g2.yml`, ramo `prova/g2` | in lavorazione |
-| 24/12 10:40 | G3 (agente di G) | **AnathemaHDA** (`bf5fa5f6`) con l'ALC225 contro E4, **AnathemaWiFi** (8265) ed **Ethernet** (`AnathemaGbE` per la I219, `AnathemaRGE`). `tools/ricerca-anathema-nuovo/g3/` | in lavorazione |
-| 24/12 10:40 | G4 (agente di G) | **Installatore 0.1.1-0.1.2** (menu di avvio, settori da 4096 byte, più sistemi, avviso tastiera USB) contro la guida e la live (`guide.py`, `hmlanathema.py`, `anathema/`): cosa va adeguato. Solo proposte, `tools/ricerca-anathema-nuovo/g4/` | in lavorazione |
-| 24/12 10:40 | G5 (agente di G) | **`tools/hwprobe` di Anathema** (es. `4ba3b971`) contro il nostro `hwprobe`: cosa possiamo prendere rispettando la licenza. Solo proposte, `tools/ricerca-anathema-nuovo/g5/` | in lavorazione |
+| 24/12 10:20 | G (sessione nuova, chiesta dal proprietario) | **Anathema nuovo, hardware e installatore** con più agenti: TSC dei portatili, tastiera e touchpad (PS/2, I2C HID) contro E5, AnathemaHDA e ALC225 contro E4, Wi-Fi ed Ethernet, menu di avvio della 0.1.1-0.1.2 contro la nostra guida e la live, `tools/hwprobe` di Anathema contro il nostro. Cartella `tools/ricerca-anathema-nuovo/**`, rami `prova/g*`. Non tocca la grafica (A, D) e i file di E | **finito** (§ 3.5c «G: hardware e installatore con l'Anathema nuovo»), agenti G1-G5 |
+| 24/12 10:40 | G1 (agente di G) | **TSC corretto all'avvio e misurato col timer ACPI PM** (`7d2d31f9`, `ab61f5b9` di Anathema): che cosa risolve sui portatili Kaby Lake (Latitude 5285), NUC8 e HD 530, e se riguarda la nostra strada. Solo lettura e appunti in `tools/ricerca-anathema-nuovo/g1/` | **finito** (§ 3.5c «G»): correzioni solo nel caricatore e solo nel `main`; con `cpus=1` niente panic, l'orologio lento va misurato sul PC. Nessuna run |
+| 24/12 10:40 | G2 (agente di G) | **Tastiera e touchpad dei portatili** collegati di base (`AnathemaPS2`, `AnathemaI2CHID` con INT3442-3447, `M27_INPUT`, `c71f7212`, `ccc57681`) contro E5; prova in QEMU se si riesce. `tools/ricerca-anathema-nuovo/g2/`, workflow `prova-anathema-nuovo-g2.yml`, ramo `prova/g2` | **finito** (§ 3.5c «G»): input solo nel `main`; run `51556351593` riuscita (I2C in PCI, in modo ACPI e con `GpioInt` senza driver), VoodooI2C e `HMLAcpiPath` non servono più |
+| 24/12 10:40 | G3 (agente di G) | **AnathemaHDA** (`bf5fa5f6`) con l'ALC225 contro E4, **AnathemaWiFi** (8265) ed **Ethernet** (`AnathemaGbE` per la I219, `AnathemaRGE`). `tools/ricerca-anathema-nuovo/g3/` | **finito** (§ 3.5c «G»): niente di nuovo fino alla 0.1.2; HDA solo nomi, ALC225 ancora a rischio; 8265 assente (itlwm); I219 coperta. Nessuna run |
+| 24/12 10:40 | G4 (agente di G) | **Installatore 0.1.1-0.1.2** (menu di avvio, settori da 4096 byte, più sistemi, avviso tastiera USB) contro la guida e la live (`guide.py`, `hmlanathema.py`, `anathema/`): cosa va adeguato. Solo proposte, `tools/ricerca-anathema-nuovo/g4/` | **finito** (§ 3.5c «G»): passi nostri invariati, patch applicabili alla 0.1.2; proposte per C (voce di avvio, 4096 byte, copie esatte, testi). Nessuna run |
+| 24/12 10:40 | G5 (agente di G) | **`tools/hwprobe` di Anathema** (es. `4ba3b971`) contro il nostro `hwprobe`: cosa possiamo prendere rispettando la licenza. Solo proposte, `tools/ricerca-anathema-nuovo/g5/` | **finito** (§ 3.5c «G»): buco di riservatezza (MSDM e DMI.bin sulla chiavetta), patch proposta in `g5/`. Nessuna run |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
 | 23/12 | E (sessione nuova, chiesta dal proprietario) | **Latitude 5285, tutto tranne la grafica:** Wi-Fi Intel 8265 e Bluetooth, adattatori Ethernet USB-C, audio ALC3253, touchscreen e touchpad I2C, tastiera staccabile, batteria e sensori ACPI, luminosità/tasti, sospensione, lettore SD, fotocamera, porte USB-C/Thunderbolt. Con più agenti in parallelo. Tiene `tools/ricerca-latitude/**` e i suoi `prova-latitude-*.yml`. **Non tocca** la grafica e `tools/simulatore-igpu/**` (D), i file Metal e AMD (A), patch e `ANATHEMA_REV` (B) | agenti E1-E8 **finiti**; risultati in § 3.8, tabella in § 4 (Dell), passi in § 5 punto 3. Prova E3 `51300216222` riuscita. Resta: i dati della live dal PC vero |
