@@ -1761,6 +1761,58 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
 - **Proposta per B:** una prova di `chiavetta-intel.sh` più `kc-con-intel.sh` con il loro `main` `d7a1104` sul NUC8 simulato
   (`metal=si-iop`). Si sposta `ANATHEMA_REV` solo se va, e con il sì del proprietario.
 
+#### A28: prova dell'Anathema nuovo (24/12, in corso; ramo `prova/a28` da `prova/schermo-metal`)
+
+**A tavolino (per F).** Nessuno dei cambi a rischio è nella 0.1.2 (`a8b20fb`): sono tutti solo nel loro `main` `d7a1104`.
+Che cosa tocca la nostra strada Intel (`chiavetta-intel.sh` rifà il passo 70 con `70-stick-portable.sh`, kcbuild):
+- `61b2b397`, `6f737459`, `9c4f920b` (`--installed-xkc`, «manca un kext del sistema»): **non ci toccano oggi**. Sono nel comando
+  Rust `anathema collection` (provare un driver su un sistema già installato), non nel passo 70 che usiamo noi. Servirebbero solo se
+  un giorno aggiungessimo i driver Intel a un sistema installato invece di rifare la chiavetta.
+- `084301ec` + `f6249666` (lista di fiducia nella collezione, il caricatore la controlla): **ci toccano**.
+  1. Il passo 70 del `main` si ferma subito se in `$WORK` non c'è `trustcache.bin` (`stick_list_args` in `config.sh`,
+     con `INSTALL=host` predefinito). `chiavetta-intel.sh` lavora in una cartella nuova (`/work/kci/m27`), quindi oggi si
+     ferma. Corretto sul ramo (`5b7d0c8`, `571f8ee`): prende `trustcache.bin` della copia; se manca, lo legge dalla collezione
+     della chiavetta della copia (posto «AnathemaTCSlot1» di AnathemaAMFI); se neanche lì c'è (copie fino alla 0.1.0) mette
+     `M27_TRUST_CACHE=0`, che scrive `anx_no_trust_list=1` negli argomenti e il caricatore parte lo stesso.
+  2. Una copia fatta col `main` ha la lista (passo 81). Ma `anathema-prova.yml` non mette `trustcache.bin` nel file cifrato
+     (solo disco, `stick.img`, `target_uuid`, credenziali) e `costruisci-in-alpine.sh importa` non lo riporta: con la
+     correzione 1 non serve più, perché la lista viene letta dalla chiavetta.
+  3. `costruisci-in-alpine.sh` (costruzione completa) cancella `root27` **prima** del passo 81. Il passo 81 del `main` ne ha
+     bisogno per fare la lista (`SRC_ROOT=$WORK/root27`) e altrimenti si ferma. Va tenuto fino a dopo l'81, o si costruisce con
+     `M27_TRUST_CACHE=0`.
+- `ee861e6d` + `40633931` (regole AMFI nel kext, il caricatore rifiuta una collezione dove AnathemaAMFI non prende il
+  controllo): caricatore e collezione vanno **in coppia**. `chiavetta-intel.sh` usava sempre il caricatore della copia
+  (`LOADER_EFI` preso da `stick.img`): va bene solo se copia e chiavetta sono della stessa versione. Sul ramo: con una versione
+  diversa da quella della copia (`HML_CARICATORE=nuovo`) il caricatore si costruisce dalla versione della chiavetta.
+  La live (`costruisci-in-alpine.sh`) usa sempre copia e caricatore della stessa versione: lì va bene.
+- `b473d35b` (AnathemaAMFI uccide i programmi fuori lista che dichiarano diritti `com.apple.private.*`, rootless, task port,
+  key bag): agisce **solo con la lista caricata** (`anx_rules_platform_mark`). Senza lista non fa niente. I nostri pezzi Metal,
+  GL e video sono librerie e pacchetti senza diritti: non vengono uccisi. Il solo nostro eseguibile ad hoc è
+  `HMLLanciatoreCompilatore` (solo `metal=si-servizio`, ricerca).
+- **Il rischio vero con la lista (copia del `main`):** con la lista, i programmi di sistema ricompilati (WindowServer compreso)
+  diventano «programmi di piattaforma» per il kernel. La politica di dyld di AnathemaAMFI **toglie le variabili `DYLD_`** ai
+  programmi di piattaforma (lo dice il loro `kext/README.md`). Quindi `DYLD_INSERT_LIBRARIES=/usr/lib/HMLMetalAdattatore.dylib`
+  nel plist di WindowServer (metal-installa.py e live) **non verrebbe più letto**: niente adattatore, niente Metal. Rimedi
+  possibili, da scegliere (F): `anx_tc_platform=0` negli argomenti (niente segno di piattaforma: tutto come la 0.1.0, ma secondo
+  loro i servizi XPC per processo e i .dmg non vanno); `anx_dyld_flags=255` (variabili `DYLD_` per tutti: allenta molto); una
+  nostra patch ad AnathemaAMFI che le lasci solo a WindowServer. Da provare su una copia del `main`.
+- `c87e5d82` (`--gpu`): è nel comando Rust `anathema build`, non nella pipeline r273 che usiamo. La loro distanza di fix40
+  (127225696 nella cache 26C62) è la stessa di `metal-iop.py`. La cache dyld non è nella lista di fiducia (la lista contiene solo
+  Mach-O), quindi cambiare fix40 dopo non toglie niente dalla lista. Il byte del fornitore di CoreDisplay per Intel non serve.
+- `kc-con-intel.sh` (solo collegamento) va ancora: kcbuild ha in più `--kpi warn`, che elenca e basta.
+- Altro del passo 70 del `main` che cambia la collezione: AppleKeyStore sempre dentro, tastiera e touchpad dei portatili
+  (AnathemaPS2, AnathemaI2CHID, AnathemaAMDGPIO) di base con `M27_KEXT_LINUX=1` (`M27_INPUT=0` li toglie), AnathemaRGE con
+  `M27_NET=1`. La riga di kcbuild che `chiavetta-intel.sh` cambia con `sed` c'è ancora.
+
+**Copia nuova di macOS col `main`:** per provare la strada intera (con la lista) serve, ma oggi non si può fare: la patch
+`04-aot-senza-cryptex-app.patch` non si applica più al `main` (cambiato `40-aot-portable.sh`, va solo rifatta; la 03 e
+`anathema-media-x86.patch` si applicano), manca `m27src-d7a1104.Cargo.lock` (da verificare) e c'è il punto 3 qui sopra. È lavoro
+di F (`patches/`). Non lanciata. Per la prova di oggi basta la copia 0.1.0 (`51178794578`): chiavetta del `main` (caricatore,
+collezione, AnathemaAMFI) sul sistema 0.1.0, senza lista.
+
+**Prove lanciate:** `prova-igpu-macos` sul ramo `prova/a28`, nuovo input `anathema_chiavetta` (solo per la chiavetta), cfl, AMD,
+30 min, copia `51178794578`, chiavetta con `d7a1104`: `51555422002` (`metal=si-iop`) e `51555434589` (`metal=no`). In corso.
+
 ### 3.6 Versione 1.10 (ex ramo `prossima-versione`, unito in `main` il 21/12)
 
 1. **Chiavetta senza etichetta** (commit `74eb082`), in `config/initramfs-init`:
