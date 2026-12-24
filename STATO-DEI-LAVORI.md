@@ -2793,6 +2793,57 @@ ALC1150; prova `prova_pc.py`; 12 test in `test_pc_6700k.py`).
    iMac18,3 nell'editor di HackMate («SMBIOS model»);
 3. se si vuole andare oltre, una EFI a mano con MacPro7,1 e la HD 530 spenta nel BIOS, prima Sequoia, poi Tahoe.
 
+#### A34: tutto tranne la grafica sotto macOS 27 (24/12, finito; ramo `prova/a34`, cartella `tools/ricerca-desktop/a34/`)
+
+Lettura del codice di Anathema (beta1 `9a5310c`, 0.1.0, 0.1.2, `main` `d7a1104`) e due prove nel QEMU di Anthem (lo stesso di
+E3) vestito da scheda Z170, con il nuovo `prova-desktop-a34`. Dettagli e fonti in `tools/ricerca-desktop/a34/RISULTATI.md`.
+
+| Pezzo | Esito | Cosa serve |
+| --- | --- | --- |
+| USB del chipset (xHCI 8086:A12F, 26 porte: USB 2 1-16, USB 3 17-26) | **funziona in QEMU con la mappa di Anathema**: tiene le porte in uso e tutte le USB 3, toglie le USB 2 in più; senza mappa niente USB 3 e «Still waiting for root device» | niente: `AnathemaUSBMap` è già nella beta1 e la live costruisce con `M27_KEXT_LINUX=1`. Se una USB 2 importante resta fuori: `\anathema\usbmap.txt` |
+| Patch xHCI INTx (`599955e5`) | non serve a un Z170 (scatta solo se tutti gli xHCI hanno un vettore MSI; il Sunrise Point ne ha 8, da confermare con `lspci -vv`) | niente |
+| Intel I219-V 8086:15B8 / I219-LM 15B7 | **funziona in QEMU** (modello I219 di Anthem, anche con il PHY in ULP: run 2) con AnathemaEM (`em_pch_spt`) | `M27_NET=1` |
+| Killer E2400 1969:E0A1 | **funziona in QEMU** con AnathemaALC | `M27_NET=1 M27_NET_ALC=1` |
+| Realtek RTL8111 10ec:8168 | **funziona in QEMU** (RTL8111H) con AnathemaRE | `M27_NET=1 M27_NET_RE=1` |
+| Audio ALC1150 / ALC1220 | **funziona in QEMU** con AnathemaHDA: coefficiente 7 corretto, tono sull'uscita di linea, cuffie del frontale che prendono il posto delle casse, S/PDIF elencato | `M27_HDA=1` |
+| Audio ALC892/ALC897 | rischio: Linux azzera il bit 5 del coefficiente 7, AnathemaHDA no (il modello QEMU non lo simula) | `M27_HDA=1`; una riga in `eapdToVerb()` se resta muto |
+| HDMI/DP della RX 580 | no con AnathemaHDA (salta le funzioni audio delle schede video, «skipping GPU audio function», e prende solo codec analogici); strada A22/A25 dopo un driver AMD | — |
+| SATA 8086:A102 | driver di Apple `AppleIntelPchSeriesAHCI`; in QEMU (AHCI generico) APFS scritto e riletto | BIOS in AHCI, non RAID/RST |
+| NVMe | **funziona in QEMU** dietro una porta PCIe (APFS scritto e riletto) | niente RST remapping |
+| Processore | un solo thread su 8 (`cpus=1`), XCPM spento: frequenza fissa lasciata dal BIOS | prova con `\anathema\xargs-try.txt` senza `cpus=1` (una sola partenza, poi torna da solo) |
+| Sospensione | solo schermo spento con lo schermo del firmware (`.Display_boot`, come E7); S3 vero solo con un driver grafico, risveglio dal tasto | `pmset -a sleep 0 hibernatemode 0 standby 0 autopoweroff 0` |
+
+**Prove** (`prova-desktop-a34`, copia `50842167900`, AGREE): xHCI `p2=16,p3=10,usb2-first=on` (nel QEMU di Anthem il massimo delle
+USB 2 è 16 come nel Sunrise Point) con il disco di macOS sulla porta USB 3 17; I219-V sul bus 0, Killer E2400 e RTL8111H dietro
+porte PCIe, ognuna sulla sua rete; HDA 8086:A170 con il codec ALC1220 di Anthem vestito da ALC1150 (coefficiente 7 preso, tutto
+muto finché il driver non accende il percorso); NVMe dietro porta PCIe; SATA; servizio di launchd `desktop.py`; a metà la
+macchina infila le cuffie (`qom-set codec jack-headphone true`).
+
+| Run | Prova | Esito |
+| --- | --- | --- |
+| `51584180288` | mappa 22 min + controllo `no-usb-map` 7 min, ALC1150 | **riuscita.** Mappa: `keeping 15 of 26 ports: 1-5,17-26`, avvio dalla porta 17, tre schede di rete con DHCP, ping, 16 MiB con sha256 giusto e web (en0 I219-V, en1 Killer E2400, en2 RTL8168H/8111H), «coefficient 7 was 0002: EAPD given back», 1000 Hz all'uscita di linea e 440 Hz solo alle cuffie dopo averle infilate, NVMe e SATA scritti e riletti; nessun panic. Senza mappa: «createPorts: ports limit reached», solo USB 2, «Still waiting for root device» |
+| `51594129420` | mappa 18 min, I219 con `ulp=on` (PHY in Ultra Low Power), codec vestito da ALC892 | **riuscita**: AnathemaEM esce dall'ULP e porta su il collegamento (DHCP, 16 MiB giusti, web); ALC892 riconosciuto, tono all'uscita di linea (il bit 5 del coefficiente 7 il modello non lo simula); Killer, Realtek, USB, NVMe, SATA come sopra; le cuffie stavolta infilate dopo il secondo tono (tempo della prova, non del driver); nessun panic |
+
+**Da leggere sul PC vero** (dalla live, sola lettura): `tools/ricerca-desktop/a34/raccogli-desktop.sh` (ramo `prova/a34`) fa tutto e
+stampa un riassunto senza numeri di serie; l'archivio ha le tabelle ACPI (per le porte USB) e **non va pubblicato**. A mano:
+`dmidecode -s baseboard-manufacturer` e `-s baseboard-product-name` (modello della scheda madre), `lspci -nn` (xHCI, rete, audio,
+SATA A102 o RAID 2822, NVMe), `lspci -nnvv -d ::0c03 | grep MSI` (vettori dell'xHCI), `lsusb`, `lsusb -t`,
+`cat /sys/bus/usb/devices/usb*/maxchild` (16 e 10 attesi), `cat /proc/asound/card*/codec#*` (codec: «Realtek ALC...»),
+`lsblk -d -o NAME,MODEL,TRAN`, i flag `constant_tsc nonstop_tsc tsc_adjust` di `/proc/cpuinfo`, `cat /sys/power/mem_sleep`. Nel
+BIOS: SATA in AHCI, niente RST remapping. Sotto macOS: `usb map` in `\anathema\boot.log`, `ifconfig`, `afplay`,
+`sysctl hw.activecpu machdep.tsc.frequency` (circa 4 000 000 000), poi la prova di `xargs-try.txt`.
+
+**Proposte (non fatte):** per C, dare la rete e l'audio anche senza i driver Intel scegliendo gli interruttori da `hwprobe`
+(`ETHERNET_EM` → `M27_NET=1`; Killer 1969:e091/e0a1/e0b1 → anche `M27_NET_ALC=1`; Realtek 10ec:8168/8161/8136 → anche
+`M27_NET_RE=1`; codec analogico → `M27_HDA=1`): oggi un PC fisso con la sola chiavetta di base non ha né rete né audio; in
+`hwprobe` il numero di porte degli xHCI e «più di 15 porte»; nella guida per i fissi «macOS su una porta USB 3 del retro o su
+SATA/NVMe», «SATA in AHCI», «la sospensione spegne solo lo schermo», `xargs-try.txt`. Per B/F o gli autori: ALC892/897 in
+`eapdToVerb()` (bit 5), solo dopo averlo visto muto. Con il `main` di Anathema arrivano per questo PC `f9d0875e` (AnathemaRE), il DMA
+sotto i 4 GB (`afc559eb`) e il TSC per più processori (`7d2d31f9`, `ab61f5b9`).
+
+Il workflow `prova-desktop-a34.yml` è stato messo anche su `main` (solo il file, per poterlo lanciare); gli strumenti restano su
+`prova/a34`.
+
 ---
 
 ## 4. Domande degli amici a cui si è già risposto
@@ -2962,7 +3013,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 12:55 | A31 (agente di A) | **Polaris sotto macOS 27 (Anathema): dispositivo PCI finto 1002:67DF in QEMU** (come A8 per Navi 21) con la collezione `polaris10` di A6/A7: fin dove arrivano `AMD9500Controller`, `X4000HWServices`, framebuffer, acceleratore. Cartella `tools/ricerca-amd/polaris-qemu/`, ramo `prova/a31` | in lavorazione |
 | 24/12 12:55 | A32 (agente di A) | **Polaris sotto macOS 27: Metal, OpenGL e video** (`AMDMTLBronzeDriver`, `AMDRadeonX4000GLDriver`, `AMDRadeonVADriver2` dalla cache x86_64h di Tahoe, come A11/A15 per Intel). Cartella `tools/ricerca-amd/polaris-utente/`, ramo `prova/a32` | in lavorazione |
 | 24/12 12:55 | A33 (agente di A) | **Polaris: VBIOS, firmware e memoria** (ROM della scheda, `ATY,bin_image`, ATRM; firmware SMU nella HWLibs; rebar e pci64 del `main` di Anathema; RX 570/580 da 4 e 8 GB e 2048SP); script per la live che salva la VBIOS **solo cifrata**. Cartella `tools/ricerca-amd/polaris-vbios/`, ramo `prova/a33` | **finito** (nessuna run, tutto a tavolino in locale): VBIOS solo da `ATY,bin_image` o dal BAR della ROM (niente shadow, ATRM, VFCT, NVRAM), con Anathema attesa leggibile; firmware tutto nella `X4000HWLibs` (nomi e scelta come amdgpu, 6FDF già nota lì); 6FDF manca dalle IOPCIMatch e dalla lista del controller, sotto Anathema `amd-pciid.py`; consiglio CSM, Above 4G e ReBAR spenti; `salva-vbios.sh` per C provato con /sys finto (15/15). § 3.3b «A33». Ramo `prova/a33` (`798a50d`) |
-| 24/12 12:55 | A34 (agente di A) | **PC fisso Skylake (Z170) sotto macOS 27, tutto tranne la grafica:** USB del Sunrise Point-H, Ethernet (I219-V o altre), audio (ALC892/1150), NVMe, sospensione, frequenza del processore con `cpus=1`. Riusa i risultati di E e G. Cartella `tools/ricerca-desktop/a34/`, ramo `prova/a34` | in lavorazione |
+| 24/12 12:55 | A34 (agente di A) | **PC fisso Skylake (Z170) sotto macOS 27, tutto tranne la grafica:** USB del Sunrise Point-H, Ethernet (I219-V o altre), audio (ALC892/1150), NVMe, sospensione, frequenza del processore con `cpus=1`. Riusa i risultati di E e G. Cartella `tools/ricerca-desktop/a34/`, ramo `prova/a34` | **finito** (§ 3.9 «A34»): USB del Sunrise Point-H a 26 porte con la mappa di Anathema (tutte le USB 3 tenute; senza mappa «Still waiting for root device»), I219-V con AnathemaEM (`M27_NET=1`, anche dal PHY in ULP), Killer E2400 con AnathemaALC (`M27_NET_ALC=1`), RTL8111H con AnathemaRE (`M27_NET_RE=1`), ALC1150/ALC892 con AnathemaHDA (`M27_HDA=1`, coefficiente 7, cuffie del frontale), NVMe e SATA: tutto **riuscito in QEMU** (modelli di Anthem). Processore: 1 thread su 8 (`cpus=1`), prova sicura con `xargs-try.txt`; sospensione: solo schermo spento. Patch xHCI INTx non serve. Raccolta dalla live `raccogli-desktop.sh`; proposte per C (rete e audio senza driver Intel). Run `prova-desktop-a34` `51584180288` e `51594129420`, riuscite; workflow anche su `main` |
 | 24/12 13:30 | A | **Storia di `main` e di 22 rami `prova/*` riscritta** (sì del proprietario): corretto solo il nome del committer di 25 commit del 22-24/12, contenuti identici, sigle citate in STATO aggiornate. **Per tutte le sessioni (C, D comprese):** prima di lavorare `git fetch origin && git rebase origin/main` (o `git reset --hard origin/main` senza commit locali); non spingere copie vecchie dei rami. Restano da riscrivere, quando finiscono i loro agenti: `prova/a29`-`prova/a34` | **finito** |
 | 24/12 10:20 | F (sessione nuova, chiesta dal proprietario) | **Anathema nuovo, adeguamenti del motore** con più agenti: `patches/` sul `main` `d7a1104` e sulla 0.1.2, `70-stick-portable.sh`, lista di fiducia e `--installed-xkc` nelle nostre collezioni, diritti AMFI dei nostri pezzi ad hoc, `metal-iop.py` allineato a `--gpu`. Rami `anathema/main-*` e `prova/f*`. Legge i risultati di A28 | **finito** (24/12): adeguamenti pronti sui rami `anathema/main-d7a1104` e `prova/f1`-`f5`; manca la copia completa con `d7a1104`; § 3.5c «F» |
 | 24/12 13:40 | F | **Copia completa di macOS con il `main` di Anathema `d7a1104`** (sì del proprietario): `anathema-prova` `fase=completa`, copia personale cifrata, **senza** `riusa_programmi_da` (m27aot cambiato nel `main`), dal ramo `anathema/main-d7a1104` (patch 03 con `DELETE_SRC_ROOT`, `root27` fino al passo 81, `trustcache.bin` nella copia). In coda dopo `51581216075` di A (0.1.2) | run `51586887077` | in lavorazione |
