@@ -292,8 +292,11 @@ struct HmlIgd {
     int inv_nplanes;
     uint32_t inv_plane_next;
     uint32_t bcs_swctrl;           /* BCS_SWCTRL 0x22200: tiling Y per XY_SRC_COPY_BLT e XY_COLOR_BLT */
-    uint64_t blt_done, blt_skipped, blt_other, blt_px, blt_screen;
+    uint64_t blt_done, blt_skipped, blt_other, blt_px, blt_screen, blt_lit;
     uint64_t inv_draws, inv_draws_screen, inv_walkers, inv_last_screen_draw;
+    /* disegno 3D di prova di F10 (hml-igd-3d.h, copiato da prova/f10 d5f6645), spento di base */
+    bool d3d;
+    struct D3 *d3;
 };
 
 #define LOG(s, ...) do { if ((s)->debug) { fprintf(stderr, "hml-igd: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
@@ -1074,9 +1077,13 @@ static void flip_finish(HmlIgd *s, int p, int n)
 }
 
 static void inv_plane_add(HmlIgd *s, int p, uint32_t gaddr);  /* hml-igd-inv.h */
+static void d3_note_scanout(HmlIgd *s, uint32_t surf);    /* hml-igd-3d.h */
 
 static void plane_flip(HmlIgd *s, int p, int n, uint32_t surf, bool async, int from)
 {
+    if (s->d3d && p == 0 && n == 0) {
+        d3_note_scanout(s, surf);
+    }
     static const char *const how[] = { "PLANE_SURF", "MI_DISPLAY_FLIP", "0x50080" };
     uint32_t live = R(s, PLANE_SURFLIVE(p) + PLANE(n)), ctl = R(s, PLANE_CTL(p) + PLANE(n));
     W(s, PLANE_SURF(p) + PLANE(n), surf);
@@ -1786,6 +1793,7 @@ static uint32_t gt_ring_head(const GtCtx *c, uint32_t n)
 }
 
 #include "hml-igd-inv.h"
+#include "hml-igd-3d.h"
 
 /* Esegue una sequenza di comandi; buf = i comandi già letti (anello) oppure NULL e si legge dalla memoria (batch). */
 static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool ggtt, uint64_t va, int depth)
@@ -1976,6 +1984,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
         } else if (type == 3) {                                   /* 3D / media */
             uint32_t op = h >> 16;
             len = (op == 0x6904 || op == 0x780B || (h >> 27) == 0x0D) ? 1 : (h & 0xFF) + 2;
+            if (s->d3d) {                                         /* disegno-3d=on (F10): stato 3D e 3DPRIMITIVE */
+                d3_cmd(s, c, buf ? buf + i : NULL, buf ? nbuf - i : 0, len, ggtt, va + 4ull * i);
+            }
             if ((h & 0xFFFF0000) == 0x7A000000) {                 /* PIPE_CONTROL */
                 uint32_t f = d[1], op2 = (f >> 14) & 3;
                 bool idx = f & (1u << 21), g = idx || (f & (1u << 24));
@@ -1998,6 +2009,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
             len = (h & 0xFF) + 2;
             if (s->inv || s->blit) {
                 gt_blt(s, c, buf ? !c->pdp[0] : ggtt, d, len);
+            }
+            if (s->d3d) {
+                d3_get(s)->op2[(h >> 22) & 0x7F]++;
             }
         } else {
             gt_unknown(s, "comando", h);
@@ -2500,6 +2514,9 @@ static void vblank_tick(void *opaque)
             s->flip_from[FLIP_MMIO],
             s->flip_from[FLIP_CS], s->flip_from[FLIP_50080], s->flip_moved, s->flip_done, s->flip_irq, s->flip_waits);
     }
+    if (s->d3d && (s->ticks + 1) % (ticks_per_s(s) * 60) == 0) {
+        d3_report(s, say_secs(s));
+    }
     if (s->inv && (s->ticks + 1) % (ticks_per_s(s) * 60) == 0) {
         inv_summary(s, say_secs(s));
     }
@@ -2757,20 +2774,32 @@ static void draw_pipe(HmlIgd *s, int t, QemuConsole *con, DisplaySurface **ds, i
     /* solo numeri nel registro (nessuna immagine): quanto è acceso lo schermo e se il contenuto cambia */
     uint32_t hash = 2166136261u;
     uint64_t lit = 0;
+    /* inventario=on o disegno-3d=on: quanti colori diversi (4 bit per canale) */
+    g_autofree uint8_t *hist = (s->inv || s->d3d) ? g_malloc0(4096) : NULL;
     for (int y = 0; y < h; y += 4) {
         const uint32_t *px = (const uint32_t *)(out + y * ostride);
         for (int x = 0; x < w; x += 4) {
             hash = (hash ^ (px[x] & 0xFFFFFF)) * 16777619u;
             lit += (px[x] & 0xF0F0F0) != 0;
+            if (hist) {
+                hist[(px[x] >> 12 & 0xF00) | (px[x] >> 8 & 0xF0) | (px[x] >> 4 & 0xF)] = 1;
+            }
         }
     }
     if (hash != *last_hash) {
         uint64_t cells = (uint64_t)((w + 3) / 4) * ((h + 3) / 4);
-        char pm[32] = "";
+        char pm[64] = "";
         *last_hash = hash;
         (*changes)++;
-        if (s->mon4k) {                                     /* a 3840x2160 una console di testo sta sotto l'1% */
+        if (s->mon4k || hist) {                             /* a 3840x2160 una console di testo sta sotto l'1% */
             snprintf(pm, sizeof(pm), " (%u per mille)", (unsigned)(lit * 1000 / cells));
+        }
+        if (hist) {
+            unsigned nc = 0;
+            for (int k = 0; k < 4096; k++) {
+                nc += hist[k];
+            }
+            snprintf(pm + strlen(pm), sizeof(pm) - strlen(pm), ", %u colori diversi", nc);
         }
         SAY("%s: contenuto %dx%d da %#x (tiling %d): %u%% di punti accesi%s, cambiato %u volte", who, w, h, surf, tiling,
             (unsigned)(lit * 100 / cells), pm, *changes);
@@ -3268,7 +3297,8 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("gt", HmlIgd, gt, true),
     DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),
     DEFINE_PROP_BOOL("inventario", HmlIgd, inv, false),               /* F9: che cosa arriva ai motori (righe «inv») */
-    DEFINE_PROP_BOOL("blitter", HmlIgd, blit, false),                  /* F9: XY_SRC_COPY/FAST_COPY/COLOR_BLT eseguiti */             /* motore 3D vuoto (off = motori fermi, come prima) */
+    DEFINE_PROP_BOOL("blitter", HmlIgd, blit, false),
+    DEFINE_PROP_BOOL("disegno-3d", HmlIgd, d3d, false),                /* F10: disegna i 3DPRIMITIVE (hml-igd-3d.h) */                  /* F9: XY_SRC_COPY/FAST_COPY/COLOR_BLT eseguiti */             /* motore 3D vuoto (off = motori fermi, come prima) */
     DEFINE_PROP_STRING("esterno", HmlIgd, ext_prop),                    /* solo kbl: B o C, monitor DisplayPort sulla USB-C */
     DEFINE_PROP_UINT32("esterno-dopo", HmlIgd, ext_after, 0),           /* secondi dopo l'HPD acceso dal driver; 0 = subito */
     DEFINE_PROP_UINT32("esterno-xres", HmlIgd, ext_xres, 1920),

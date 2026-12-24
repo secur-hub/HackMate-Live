@@ -103,8 +103,8 @@ static const char *inv_name(uint32_t key)
         { 0x7000, "MEDIA_VFE_STATE" }, { 0x7001, "MEDIA_CURBE_LOAD" }, { 0x7002, "MEDIA_INTERFACE_DESCRIPTOR_LOAD" },
         { 0x7004, "MEDIA_STATE_FLUSH" }, { 0x7100, "MEDIA_OBJECT" }, { 0x7102, "MEDIA_OBJECT_PRT" },
         { 0x7103, "MEDIA_OBJECT_WALKER" }, { 0x7105, "GPGPU_WALKER" }, { 0x7A00, "PIPE_CONTROL" },
-        { 0x7B00, "3DPRIMITIVE" }, { 0x7800, "3DSTATE_PIPELINED_POINTERS?" }, { 0x7801, "3DSTATE_BINDING_TABLE_POINTERS?" },
-        { 0x7804, "3DSTATE_CLIP_LEGACY?" }, { 0x7805, "3DSTATE_DEPTH_BUFFER?" },
+        { 0x7B00, "3DPRIMITIVE" }, { 0x7804, "3DSTATE_CLEAR_PARAMS" }, { 0x7805, "3DSTATE_DEPTH_BUFFER" },
+        { 0x7806, "3DSTATE_STENCIL_BUFFER" }, { 0x7807, "3DSTATE_HIER_DEPTH_BUFFER" },
         { 0x7808, "3DSTATE_VERTEX_BUFFERS" }, { 0x7809, "3DSTATE_VERTEX_ELEMENTS" }, { 0x780A, "3DSTATE_INDEX_BUFFER" },
         { 0x780B, "3DSTATE_VF_STATISTICS" }, { 0x780C, "3DSTATE_VF" }, { 0x780D, "3DSTATE_VIEWPORT_STATE_POINTERS" },
         { 0x780E, "3DSTATE_CC_STATE_POINTERS" }, { 0x7810, "3DSTATE_VS" }, { 0x7811, "3DSTATE_GS" },
@@ -119,14 +119,14 @@ static const char *inv_name(uint32_t key)
         { 0x7828, "3DSTATE_BINDING_TABLE_POINTERS_DS" }, { 0x7829, "3DSTATE_BINDING_TABLE_POINTERS_GS" },
         { 0x782A, "3DSTATE_BINDING_TABLE_POINTERS_PS" }, { 0x782B, "3DSTATE_SAMPLER_STATE_POINTERS_VS" },
         { 0x782F, "3DSTATE_SAMPLER_STATE_POINTERS_PS" }, { 0x7830, "3DSTATE_URB_VS" }, { 0x7831, "3DSTATE_URB_HS" },
-        { 0x7832, "3DSTATE_URB_DS" }, { 0x7833, "3DSTATE_URB_GS" }, { 0x7848, "3DSTATE_VF_INSTANCING" },
-        { 0x7849, "3DSTATE_VF_SGVS" }, { 0x784A, "3DSTATE_VF_TOPOLOGY" }, { 0x784B, "3DSTATE_WM_CHROMAKEY" },
-        { 0x784C, "3DSTATE_PS_BLEND" }, { 0x784D, "3DSTATE_WM_DEPTH_STENCIL" }, { 0x784E, "3DSTATE_PS_EXTRA" },
-        { 0x784F, "3DSTATE_RASTER" }, { 0x7850, "3DSTATE_SBE_SWIZ" }, { 0x7851, "3DSTATE_WM_HZ_OP" },
-        { 0x7852, "3DSTATE_?7852" }, { 0x7900, "3DSTATE_DRAWING_RECTANGLE" }, { 0x7904, "3DSTATE_CLEAR_PARAMS?" },
-        { 0x7905, "3DSTATE_DEPTH_BUFFER" }, { 0x7906, "3DSTATE_STENCIL_BUFFER" }, { 0x7907, "3DSTATE_HIER_DEPTH_BUFFER" },
-        { 0x790A, "3DSTATE_POLY_STIPPLE_OFFSET" }, { 0x790D, "3DSTATE_MULTISAMPLE" }, { 0x790E, "3DSTATE_SAMPLE_PATTERN?" },
-        { 0x7910, "3DSTATE_CLEAR_PARAMS" }, { 0x7912, "3DSTATE_PUSH_CONSTANT_ALLOC_VS" },
+        { 0x7832, "3DSTATE_URB_DS" }, { 0x7833, "3DSTATE_URB_GS" }, { 0x7849, "3DSTATE_VF_INSTANCING" },
+        { 0x784A, "3DSTATE_VF_SGVS" }, { 0x784B, "3DSTATE_VF_TOPOLOGY" }, { 0x784C, "3DSTATE_WM_CHROMAKEY" },
+        { 0x784D, "3DSTATE_PS_BLEND" }, { 0x784E, "3DSTATE_WM_DEPTH_STENCIL" }, { 0x784F, "3DSTATE_PS_EXTRA" },
+        { 0x7850, "3DSTATE_RASTER" }, { 0x7851, "3DSTATE_SBE_SWIZ" }, { 0x7852, "3DSTATE_WM_HZ_OP" },
+        { 0x780F, "3DSTATE_SCISSOR_STATE_POINTERS" }, { 0x7900, "3DSTATE_DRAWING_RECTANGLE" },
+        { 0x7913, "3DSTATE_PUSH_CONSTANT_ALLOC_HS" }, { 0x7914, "3DSTATE_PUSH_CONSTANT_ALLOC_DS" },
+        { 0x7915, "3DSTATE_PUSH_CONSTANT_ALLOC_GS" }, { 0x790A, "3DSTATE_POLY_STIPPLE_OFFSET" },
+        { 0x790D, "3DSTATE_MULTISAMPLE" }, { 0x7910, "3DSTATE_CLEAR_PARAMS" }, { 0x7912, "3DSTATE_PUSH_CONSTANT_ALLOC_VS" },
         { 0x7916, "3DSTATE_PUSH_CONSTANT_ALLOC_PS" }, { 0x7919, "3DSTATE_BINDING_TABLE_POOL_ALLOC" },
         { 0x791C, "3DSTATE_SAMPLE_PATTERN" },
     };
@@ -441,6 +441,9 @@ static void gt_blt(HmlIgd *s, GtCtx *c, bool g, const uint32_t *d, uint32_t len)
             for (int y = 0; y < hgt; y++) {
                 for (int x = 0; x < w; x++) {
                     blt_px(&bc, &src, sx + x, sy + y, tmp + ((size_t)y * w + x) * src.cpp, false, 0);
+                    if (src.cpp == 4) {               /* la sorgente ha qualcosa? (RGB non nero, come il monitor) */
+                        s->blt_lit += (ldl_le_p(tmp + ((size_t)y * w + x) * 4) & 0xF0F0F0) != 0;
+                    }
                 }
             }
             for (int y = 0; y < hgt; y++) {
@@ -514,7 +517,7 @@ static void inv_kernel(HmlIgd *s, GtCtx *c, bool g, uint64_t va, uint32_t *plen,
         }
         uint32_t n = (ins[0] & (1u << 29)) ? 8 : 16;
         uint32_t opc = ins[0] & 0x7F;
-        if (n == 16 && (opc == 0x31 || opc == 0x32) && (ins[3] >> 31)) {
+        if (n == 16 && opc >= 0x31 && opc <= 0x34 && (ins[3] >> 31)) {        /* SEND, SENDC, SENDS, SENDSC */
             end = true;
         }
         h = inv_fnv(h, ins, n);
@@ -587,7 +590,7 @@ static uint64_t inv_bt(HmlIgd *s, GtCtx *c, bool g, InvState *st, uint32_t bt, G
         uint64_t base = inv_surface(s, c, g, st, e, t, sizeof(t), screen, &phys);
         sig = inv_fnv(sig, &base, 8);
         if (out) {
-            g_string_append_printf(out, "\n    BT[%d] = %s", i, t);
+            g_string_append_printf(out, " | BT[%d] = %s", i, t);
         }
         if (phys) {
             uint64_t key = (phys & ~0xFFFull) | (uint64_t)i;
@@ -722,7 +725,7 @@ static void inv_3d(HmlIgd *s, GtCtx *c, bool g, const uint32_t *d, uint32_t len)
     case 0x7809:
         memcpy(st->ve, d + 1, 4 * MIN(len - 1, 4u));
         break;
-    case 0x784A:                                                  /* 3DSTATE_VF_TOPOLOGY */
+    case 0x784B:                                                  /* 3DSTATE_VF_TOPOLOGY */
         st->topology = d[1] & 0x3F;
         break;
     case 0x7900:
@@ -783,10 +786,10 @@ static void inv_summary(HmlIgd *s, unsigned secs)
         g_string_free(g, true);
         g_free(a);
     }
-    fprintf(stderr, "hml-igd: inv riepilogo %us: blit eseguiti=%" PRIu64 " (punti %" PRIu64 ", sullo schermo %" PRIu64 ") "
+    fprintf(stderr, "hml-igd: inv riepilogo %us: blit eseguiti=%" PRIu64 " (punti %" PRIu64 ", accesi nella sorgente %" PRIu64 ", sullo schermo %" PRIu64 ") "
             "non eseguiti=%" PRIu64 " altri comandi 2D=%" PRIu64 "; disegni=%" PRIu64 " (sullo schermo %" PRIu64 ") calcolo=%"
             PRIu64 "; kernel diversi=%u; immagini del piano=%d; BCS_SWCTRL=%08x; righe inv=%u\n", secs, s->blt_done,
-            s->blt_px, s->blt_screen, s->blt_skipped, s->blt_other, s->inv_draws, s->inv_draws_screen, s->inv_walkers,
+            s->blt_px, s->blt_lit, s->blt_screen, s->blt_skipped, s->blt_other, s->inv_draws, s->inv_draws_screen, s->inv_walkers,
             g_hash_table_size(s->inv_kernels), s->inv_nplanes, s->bcs_swctrl, s->inv_lines);
     guint n = g_hash_table_size(s->inv_rt), i = 0;
     if (n) {
