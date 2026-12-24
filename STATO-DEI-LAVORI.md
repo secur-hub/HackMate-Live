@@ -2442,6 +2442,21 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
 - prossime prove su questa copia: `prova/f6` (`adattatore=driver`, `metal=si-iop`) con la lista accesa e la collezione
   Intel di `prova/f3`.
 
+**F8 (24/12): il panic «EL[0] was invalidated» a 24,5 min era del simulatore, ora provato anche sulla HD 530.**
+- Nelle run `51204597941` e `51272149153` il simulatore saltava `MI_REPORT_HEAD` («MI 03800000 (saltato)»).
+- Dopo un giro dell'anello (32 KB, circa 8800 comandi su rcs) il driver credeva fermo il motore e lo riavviava con `GDRST`.
+- Il simulatore vecchio non svuotava la coda e non faceva ripartire il CSB, così il driver andava in panic.
+- Il tempo è sempre lo stesso perché con `metal=diagnosi` il lavoro arriva a un ritmo fisso.
+- Dove il simulatore scriveva «troppi comandi», rcs si fermava e l'anello non faceva mai un giro: per questo lì il panic non c'era.
+- Le correzioni sono di D: `ae7d2db` e `acf8029`. Sono sui rami `prova/schermo-metal`, `prova/f6` e successivi, **non ancora su `main`**.
+- Ramo `prova/f8`: opzioni spente di base `gt-senza-report-head`, `gt-vecchio-riavvio` e `gt-conti`, più l'input `simulatore` in `prova-igpu-macos`.
+- Run `skl`, `diagnosi`, copia 0.1.0, 36 min:
+  - `51639352526`, simulatore attuale: nessun panic e 0 riavvii;
+  - `51639417865`, senza `MI_REPORT_HEAD`: rcs riavviato a 1430 s, appena l'anello fa un giro, e il driver va avanti;
+  - `51650846114`, simulatore vecchio per intero: panic «EL[0]» subito dopo il `GDRST`, nello stesso punto del driver delle run vecchie.
+- **Sul PC vero con la HD 530 questo panic non deve venire**, perché la scheda vera esegue `MI_REPORT_HEAD`.
+- Da fare, se D è d'accordo: portare in `main` l'`hml-igd.c` con `ae7d2db` e `acf8029`. Fino ad allora le prove lanciate da `main` lunghe più di circa 20 min possono dare questo panic falso.
+
 **Doppioni da sistemare quando si unisce** (tre rami hanno corretto la stessa cosa):
 - la lista in `chiavetta-intel.sh` è corretta in F2, in F3 e in A28 (`3df7d66`, `78086fe`): conviene partire da `prova/f3`
   (ha anche la regola dei kext e i test) e prendere da F2 `lista-fiducia.py` e il controllo della coppia caricatore/versione;
@@ -3211,7 +3226,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 13:30 | A | **Copia completa di macOS con l'installer 0.1.2 di Anathema** (`a8b20fb`, sì del proprietario): `anathema-prova` `fase=completa`, dal ramo `anathema/main-d7a1104`, `riusa_programmi_da=51178794578`, copia personale cifrata | **finito**: run `51581216075` **riuscita**; `PERSONALE-cifrato-anathema-risultato-finale` (11,5 GB, cifrato con `CHIAVE_PERSONALE`), `anathema-strumenti-a8b20fb…`, registri. Non ancora provata nel simulatore né su un PC vero |
 | 24/12 13:50 | F6 (agente di F) | **Metal con l'adattatore caricato dal driver** (chiesto dal proprietario): `HML_ADATTATORE_NEL_DRIVER=1` di F4 senza `--inserisci`, NUC8 simulato, `metal=si-iop`, sulla copia 0.1.0 (la copia con la lista di fiducia non c'è ancora) | ramo `prova/f6` | **finito** (24/12): `prova/f6` `1f6f76e`, run `51605491826` **riuscita** (CompositorMetal, 8.921 command buffer, nessun panic, senza `DYLD_INSERT_LIBRARIES`); da rifare con la lista sulla copia `d7a1104`; § 3.5c «F» |
 | 24/12 18:00 | F7 (agente di F) | **HD 530 con Metal fino alla scrivania** (chiesto dal proprietario, per il PC di un amico con HD 530): `skl`, `metal=live`, copia 0.1.0, 40 min, confronto con il NUC8 (`51541049159`); se va, proposta `METAL_TESTED["1912"]="desktop"` | ramo `prova/f7` | in lavorazione |
-| 24/12 18:00 | F8 (agente di F) | **Panic «EL[0] was invalidated» a 24,5 min** (`51204597941`, `51272149153`): causa nel simulatore (execlist, RC6, spegnimento), correzione dietro opzione spenta, prove `skl` da 35 min | ramo `prova/f8` | in lavorazione |
+| 24/12 18:00 | F8 (agente di F) | **Panic «EL[0] was invalidated» a 24,5 min** (`51204597941`, `51272149153`): causa nel simulatore (execlist, RC6, spegnimento), correzione dietro opzione spenta, prove `skl` da 35 min | ramo `prova/f8` | **finito**: il panic era del simulatore (`MI_REPORT_HEAD` saltato, poi `GDRST` ignorato). Già corretto da D (`ae7d2db`, `acf8029`), ma non su `main`. Run `51639352526`, `51639417865`, `51650846114`. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F9 (agente di F) | **Che cosa arriva ai motori quando WindowServer compone con Metal**, e blitter vero nel simulatore (`XY_*_BLT`) dietro opzione spenta, per far comparire parte dell'immagine | ramo `prova/f9` | in lavorazione |
 | 24/12 18:00 | F10 (agente di F) | **Eseguire nel simulatore il 3D della composizione** (studio e prototipo: `3DPRIMITIVE`, stati, shader della composizione riconosciuti e rifatti in C), dietro opzione spenta | ramo `prova/f10` | in lavorazione |
 | 24/12 13:40 | F | **Copia completa di macOS con il `main` di Anathema `d7a1104`** (sì del proprietario): `anathema-prova` `fase=completa`, copia personale cifrata, **senza** `riusa_programmi_da` (m27aot cambiato nel `main`), dal ramo `anathema/main-d7a1104` (patch 03 con `DELETE_SRC_ROOT`, `root27` fino al passo 81, `trustcache.bin` nella copia). In coda dopo `51581216075` di A (0.1.2) | run `51586887077` | **finito**: riuscita (5 h 30). Lista di fiducia 5.115 programmi, 90-boot OK, copia cifrata salvata (12 GB). Dettagli in § 3.5c «F» |
