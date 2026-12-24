@@ -1761,7 +1761,7 @@ per zero nell'area in memoria) e `51213682324` (`EPYC-Rome,vendor=AuthenticAMD` 
 - **Proposta per B:** una prova di `chiavetta-intel.sh` più `kc-con-intel.sh` con il loro `main` `d7a1104` sul NUC8 simulato
   (`metal=si-iop`). Si sposta `ANATHEMA_REV` solo se va, e con il sì del proprietario.
 
-#### A28: prova dell'Anathema nuovo (24/12, in corso; ramo `prova/a28` da `prova/schermo-metal`)
+#### A28: prova dell'Anathema nuovo (24/12, finito; ramo `prova/a28` da `prova/schermo-metal`, non unito)
 
 **A tavolino (per F).** Nessuno dei cambi a rischio è nella 0.1.2 (`a8b20fb`): sono tutti solo nel loro `main` `d7a1104`.
 Che cosa tocca la nostra strada Intel (`chiavetta-intel.sh` rifà il passo 70 con `70-stick-portable.sh`, kcbuild):
@@ -1804,14 +1804,62 @@ Che cosa tocca la nostra strada Intel (`chiavetta-intel.sh` rifà il passo 70 co
   (AnathemaPS2, AnathemaI2CHID, AnathemaAMDGPIO) di base con `M27_KEXT_LINUX=1` (`M27_INPUT=0` li toglie), AnathemaRGE con
   `M27_NET=1`. La riga di kcbuild che `chiavetta-intel.sh` cambia con `sed` c'è ancora.
 
-**Copia nuova di macOS col `main`:** per provare la strada intera (con la lista) serve, ma oggi non si può fare: la patch
-`04-aot-senza-cryptex-app.patch` non si applica più al `main` (cambiato `40-aot-portable.sh`, va solo rifatta; la 03 e
-`anathema-media-x86.patch` si applicano), manca `m27src-d7a1104.Cargo.lock` (da verificare) e c'è il punto 3 qui sopra. È lavoro
-di F (`patches/`). Non lanciata. Per la prova di oggi basta la copia 0.1.0 (`51178794578`): chiavetta del `main` (caricatore,
-collezione, AnathemaAMFI) sul sistema 0.1.0, senza lista.
+**Esito: riuscita.** La chiavetta del loro `main` `d7a1104` (caricatore, collezione con i driver Intel di Tahoe, AnathemaAMFI
+nuovo) avvia il sistema della copia 0.1.0 (`51178794578`) sul NUC8 simulato, con e senza Metal, 30 minuti, nessun panic,
+nessun programma in crash. `prova-igpu-macos` sul ramo `prova/a28` con il nuovo input `anathema_chiavetta` (solo la
+chiavetta; sistema, `metal-pezzi.sh` e `apfs-edit` restano alla versione della copia), cfl, AMD, 30 min:
 
-**Prove lanciate:** `prova-igpu-macos` sul ramo `prova/a28`, nuovo input `anathema_chiavetta` (solo per la chiavetta), cfl, AMD,
-30 min, copia `51178794578`, chiavetta con `d7a1104`: `51555422002` (`metal=si-iop`) e `51555434589` (`metal=no`). In corso.
+| Run | Metal | Esito |
+| --- | --- | --- |
+| `51555422002` | `si-iop` | **riuscita**: caricatore del `main` («trust list: empty, started anyway (anx_no_trust_list=1)»), AnathemaAMFI prende il controllo; fix40 tolta, `UseIOPresentment` sì, **`CompositorMetal`**, 55 pipeline di disegno riuscite e 0 fallite, 13.808 command buffer Metal a 1250 s con **0 errori**, circa 27.000 cambi di immagine chiesti allo schermo; nessun panic, nessun crash. Schermo allo 0% come sempre con Metal (la scheda finta non disegna il 3D) |
+| `51555434589` | `no` (controllo) | **riuscita**: immagine sull'uscita B (LSPCON in PCON), schermo al **100%** di punti accesi dopo circa 14 minuti e cambiato 21 volte; nessun panic in 30 minuti |
+
+Confronto: `51424006639` (beta1, `si-iop`: `CompositorMetal`, 5386 command buffer, nessun panic), `51541049159` (0.1.0, `metal=live`:
+14.043 command buffer, 0 errori), `51272149153` (0.1.0, `diagnosi`: 100% dopo 10 minuti, panic del driver Intel a 24 min 36 s,
+già noto e non della versione). Con il `main` nessuna cosa va peggio; il panic a 24-25 minuti non si è visto in nessuna delle due.
+Unica novità nei registri: AppleKeyStore ora è sempre nella collezione e senza lista nessun programma ha i diritti del key bag
+(«AMFIEntitlementGetBool com.apple.keystore.lockassertion ... not held», qualche «AppleKeyStore operation failed»). Nei 30
+minuti non ha dato problemi.
+
+**Non provato (serve una copia del `main`):** la strada con la lista di fiducia accesa, e quindi lo spegnimento delle `DYLD_` per
+WindowServer descritto sopra. Questa prova usa il sistema 0.1.0 senza lista, come farebbe una chiavetta nuova su un sistema vecchio.
+
+**Copia nuova di macOS col `main`:** serve prima di spostare `ANATHEMA_REV` sul `main`, non per questa prova. Non lanciata.
+Che cosa manca, controllato sul `d7a1104`:
+- `patches/d7a1104/03-install-libera-spazio.patch`: la 03 della 0.1.0 si applica così com'è;
+- la 04 (`aot-senza-cryptex-app`) **non serve più**: il loro passo 05 ora estrae anche la cryptex App (Safari). Non si applica e
+  va lasciata fuori;
+- `m27src-d7a1104.Cargo.lock` non serve: il loro lock di m27src è uguale al nostro `m27src-8083935.Cargo.lock`;
+- `anathema-media-x86.patch` (metal-pezzi.sh) si applica;
+- `costruisci-in-alpine.sh`: `root27` va tenuto fino a dopo il passo 81, se si vuole la lista, oppure `M27_TRUST_CACHE=0`.
+  Da decidere per lo spazio: `root27` occupa circa 39 GB.
+È lavoro di F (`patches/`, motore). Dopo, la prova da rifare è la stessa: `prova-igpu-macos` con la copia nuova e `metal=si-iop`,
+guardando se WindowServer carica ancora l'adattatore.
+
+**Correzioni per F, una per file:**
+- `tools/ricerca-igpu/chiavetta-intel.sh`: fatte sul ramo (`5b7d0c8`, `571f8ee`, `7898515`):
+  1. caricatore costruito dalla versione della chiavetta quando è diversa da quella della copia (`HML_CARICATORE=nuovo`);
+  2. lista presa da `trustcache.bin` o dalla collezione della chiavetta della copia;
+  3. altrimenti `M27_TRUST_CACHE=0`.
+
+  Da portare nella copia della live (`guida/metal-intel`, `rootfs-overlay/.../anathema/intel/`) quando si sposta `ANATHEMA_REV`.
+- `rootfs-overlay/.../anathema/costruisci-in-alpine.sh`: `root27` fino a dopo il passo 81, o `M27_TRUST_CACHE=0`. Le fasi
+  `intel` e `corredo` vanno bene così, perché copia e caricatore sono della stessa versione.
+- `rootfs-overlay/.../anathema/patches/d7a1104/`: solo la 03.
+- `.github/workflows/anathema-prova.yml`: `trustcache.bin` e `trustcache.tsv` nel file cifrato (facoltativo: la correzione
+  2 di `chiavetta-intel.sh` li legge dalla chiavetta).
+- `tools/ricerca-igpu/metal-installa.py` e lo script Metal della live: con la lista accesa WindowServer perde
+  `DYLD_INSERT_LIBRARIES`. Scegliere fra `anx_tc_platform=0`, `anx_dyld_flags=255` o una nostra patch ad AnathemaAMFI
+  (`policy.c`, `anx_dyld_policy`) che lasci le `DYLD_` solo a WindowServer. Da provare sulla copia nuova.
+- `tools/ricerca-igpu/metal-iop.py`: niente da cambiare (stessa distanza di fix40, la cache non è nella lista).
+- `.github/workflows/prova-igpu-macos.yml` (ramo `prova/a28`): input `anathema_chiavetta` e sezione «Anathema: caricatore, lista
+  di fiducia e AnathemaAMFI» nel rapporto. Utile anche in futuro per provare una versione nuova senza rifare la copia.
+
+**Consiglio su `ANATHEMA_REV` (è di B, serve il sì del proprietario):** la 0.1.2 (`a8b20fb`) non ha nessuno di questi cambi: si
+può spostare prima, provandola come la 0.1.0. Il `main` `d7a1104` per i driver Intel va (chiavetta del `main` su sistema 0.1.0),
+ma non è una versione pubblicata: gli autori stessi scrivono «no release from main until #441 is in». Meglio aspettare la loro
+prossima versione con la lista di fiducia (0.2.0?) e intanto preparare con F le correzioni qui sopra. Poi una copia nuova e una
+prova `si-iop` con la lista accesa prima di spostare.
 
 #### F: adeguamenti per l'Anathema nuovo (24/12, sessione F, agenti F1-F5; nessuna copia completa ancora)
 
@@ -2377,7 +2425,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 09:30 | A25 (agente di A) | **Audio HDMI, seguito di A22** (chiesto dal proprietario): IOAudioHDA che trova la grafica anche mentre il suo driver sta ancora partendo (senza `hml-pci-esca`), prova macOS con il codec finto corretto (tono pulito), testo in inglese per l'autore (non inviato). Ramo `prova/a25` (da `prova/a22`), file solo nuovi o di A22 | in lavorazione |
 | 24/12 09:30 | A26 (agente di A) | **4K a 60 Hz, seguito di A23** (chiesto dal proprietario): `HMLGraficaIntel` che alza il CDCLK prima del driver di Apple (60 Hz anche con il firmware a 450 MHz), 4K con 32 MB di memoria riservata sul KBL portatile, lettura del CDCLK sul PC vero. Ramo `prova/a26` (da `prova/a23`) | in lavorazione |
 | 24/12 09:30 | A27 (agente di A) | **Monitor esterno senza Metal, seguito di A24** (chiesto dal proprietario): perché con `metal=no` la seconda uscita resta senza piano e il collegamento a caldo spegne il pannello; collegamento a caldo con Metal; lettura della VBT e delle uscite sul PC vero (solo in locale, non pubblicata). Ramo `prova/a27` (da `prova/a24`) | **finito** (§ 3.8, «A27: monitor esterno senza Metal»). **Causa:** il driver di Apple, dopo un cambio di modo, prepara il piano ma lo lascia spento; lo accendono solo le transazioni di cambio immagine, che senza Metal non arrivano (il pannello all'avvio si salva perché il piano lo ha acceso il firmware). In più, senza Metal WindowServer non disegna sul secondo schermo: con il piano acceso a forza (`hml_piano=3`) l'esterno resta nero (0%). Il pannello che si spegne a caldo è la stessa cosa: correzione di prova `hml_piano=2` in `HMLGraficaIntel` (`piani.cpp`, spento di base), pannello di nuovo acceso e vivo. Con Metal (`si-iop` e `live`) il collegamento a caldo funziona: piani riaccesi in 12-13 s, scrivania estesa, nessun panic. `si-sw` non aiuta. Proposta `pc-vero-uscite.sh` (VBT e uscite, solo in locale). Run, tutte riuscite: `51547245459` (dopo `51547195558`, `51547227705`, macchine Intel), `51547206812`, `51547261374` (dopo `51547218257`, `51547241398`), `51549860547`, `51555692779`, `51557826330` (dopo `51557772601`, `51557799281`) |
-| 24/12 10:20 | A28 (agente di A) | **Prova dell'Anathema nuovo** (chiesta dal proprietario, § 3.5c): la nostra strada Intel (`chiavetta-intel.sh`, `kc-con-intel.sh`, Metal `si-iop`) con il `main` di Anathema `d7a1104` sul NUC8 simulato; che cosa si rompe (collezione, lista di fiducia, AMFI). Ramo `prova/a28`; `ANATHEMA_REV` su `main` e `prossima-versione` non si tocca | in lavorazione |
+| 24/12 10:20 | A28 (agente di A) | **Prova dell'Anathema nuovo** (chiesta dal proprietario, § 3.5c): la nostra strada Intel (`chiavetta-intel.sh`, `kc-con-intel.sh`, Metal `si-iop`) con il `main` di Anathema `d7a1104` sul NUC8 simulato; che cosa si rompe (collezione, lista di fiducia, AMFI). Ramo `prova/a28`; `ANATHEMA_REV` su `main` e `prossima-versione` non si tocca | **finito** (§ 3.5c, «A28: prova dell'Anathema nuovo»): **riuscita**. Chiavetta del `main` `d7a1104` (caricatore, collezione con i driver Intel, AnathemaAMFI nuovo) sul sistema 0.1.0 (`51178794578`), NUC8 simulato, 30 min: `51555422002` `si-iop` (`CompositorMetal`, 13.808 command buffer, 0 errori) e `51555434589` `metal=no` (100% di punti accesi), nessun panic né crash. Si rompeva `chiavetta-intel.sh` (passo 70 del `main` senza lista e caricatore della copia): corretto sul ramo `prova/a28`, non unito. Per F: `root27` prima del passo 81, solo patch 03 per `d7a1104`, `DYLD_` di WindowServer con la lista accesa (non provato, serve una copia del `main`). Copia nuova non lanciata |
 | 24/12 10:20 | F (sessione nuova, chiesta dal proprietario) | **Anathema nuovo, adeguamenti del motore** con più agenti: `patches/` sul `main` `d7a1104` e sulla 0.1.2, `70-stick-portable.sh`, lista di fiducia e `--installed-xkc` nelle nostre collezioni, diritti AMFI dei nostri pezzi ad hoc, `metal-iop.py` allineato a `--gpu`. Rami `anathema/main-*` e `prova/f*`. Legge i risultati di A28 | **finito** (24/12): adeguamenti pronti sui rami `anathema/main-d7a1104` e `prova/f1`-`f5`; manca la copia completa con `d7a1104`; § 3.5c «F» |
 | 24/12 10:50 | F1 (agente di F) | **Patch e strumenti sull'Anathema nuovo:** `patches/` (03, 04, `anathema-media-x86.patch`) sulla `installer-v0.1.2` `a8b20fb` e sul `main` `d7a1104`, `m27src-*.Cargo.lock`, compilazione degli strumenti | ramo `anathema/main-d7a1104`, `prova/f1` | **finito** (24/12): ramo `anathema/main-d7a1104` `35c0c13`, strumenti `51555874752` (d7a1104) e `51555891881` (a8b20fb) riusciti; § 3.5c «F» |
 | 24/12 10:50 | F2 (agente di F) | **Chiavetta e caricatore nuovo:** `70-stick-portable.sh` e i passi della chiavetta, caricatore che controlla la lista di fiducia prima del kernel (`f6249666`) e rifiuta le collezioni senza AnathemaAMFI (`40633931`) | ramo `prova/f2` | **finito** (24/12): `prova/f2` `dfe6d7a`, lista di fiducia nella chiavetta Intel, 590 test OK; § 3.5c «F» |
