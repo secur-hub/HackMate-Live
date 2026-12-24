@@ -2413,6 +2413,23 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
     una patch nostra con `HML_GPU=1`;
   - `anathema-core build --gpu` vuole gli assets del loro Metal sopra Vulkan e va provato prima.
 
+- **F6, adattatore Metal caricato dal driver** (ramo `prova/f6` `1f6f76e`, da `prova/f4` con workflow e pezzi Metal di `prova/f5`):
+  - nuovo input `adattatore=driver` in `prova-igpu-macos`: pezzi costruiti con `HML_ADATTATORE_NEL_DRIVER=1` (il driver Metal
+    rifirmato ha un `LC_LOAD_WEAK_DYLIB` verso `/usr/lib/HMLMetalAdattatore.dylib`) e `metal-installa.py` senza `--inserisci`;
+  - run **`51605491826` riuscita** (cfl, copia 0.1.0, `si-iop` con `hml_gpu=1`, 20 min):
+    - nel plist di WindowServer niente `DYLD_INSERT_LIBRARIES`;
+    - l'adattatore arriva con il driver e aggiunge i 12 metodi;
+    - **`CompositorMetal`**, 56 pipeline riuscite e 0 fallite;
+    - **8.921 command buffer** a 800 s con 0 errori (F5: 4.797 a 540 s);
+    - nessun panic, nessun crash;
+  - differenze rispetto a `--inserisci`:
+    - l'adattatore entra anche in SecurityAgent e VTDecoderXPCService (solo i metodi, nessun problema);
+    - arrivando con `dlopen`, dyld non applica le sue interposizioni: mancano le righe IOKit, IOServiceOpen e pref della
+      traccia, e le risposte finte `hml_finta`/`hml_identita` (servono solo per la diagnosi);
+  - **non provato con la lista accesa**: va rifatta la stessa prova sulla copia di `d7a1104` (`51586887077`);
+  - quando si sposta `ANATHEMA_REV`: `metal-installa.py` e lo script Metal della live senza `--inserisci`, con l'adattatore nel
+    driver.
+
 **Doppioni da sistemare quando si unisce** (tre rami hanno corretto la stessa cosa):
 - la lista in `chiavetta-intel.sh` è corretta in F2, in F3 e in A28 (`3df7d66`, `78086fe`): conviene partire da `prova/f3`
   (ha anche la regola dei kext e i test) e prendere da F2 `lista-fiducia.py` e il controllo della coppia caricatore/versione;
@@ -3180,7 +3197,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 13:30 | A | **Storia di `main` e di 22 rami `prova/*` riscritta** (sì del proprietario): corretto solo il nome del committer di 25 commit del 22-24/12, contenuti identici, sigle citate in STATO aggiornate. **Per tutte le sessioni (C, D comprese):** prima di lavorare `git fetch origin && git rebase origin/main` (o `git reset --hard origin/main` senza commit locali); non spingere copie vecchie dei rami. Restano da riscrivere, quando finiscono i loro agenti: `prova/a29`-`prova/a34` | **finito** |
 | 24/12 10:20 | F (sessione nuova, chiesta dal proprietario) | **Anathema nuovo, adeguamenti del motore** con più agenti: `patches/` sul `main` `d7a1104` e sulla 0.1.2, `70-stick-portable.sh`, lista di fiducia e `--installed-xkc` nelle nostre collezioni, diritti AMFI dei nostri pezzi ad hoc, `metal-iop.py` allineato a `--gpu`. Rami `anathema/main-*` e `prova/f*`. Legge i risultati di A28 | **finito** (24/12): adeguamenti pronti sui rami `anathema/main-d7a1104` e `prova/f1`-`f5`; manca la copia completa con `d7a1104`; § 3.5c «F» |
 | 24/12 13:30 | A | **Copia completa di macOS con l'installer 0.1.2 di Anathema** (`a8b20fb`, sì del proprietario): `anathema-prova` `fase=completa`, dal ramo `anathema/main-d7a1104`, `riusa_programmi_da=51178794578`, copia personale cifrata | **finito**: run `51581216075` **riuscita**; `PERSONALE-cifrato-anathema-risultato-finale` (11,5 GB, cifrato con `CHIAVE_PERSONALE`), `anathema-strumenti-a8b20fb…`, registri. Non ancora provata nel simulatore né su un PC vero |
-| 24/12 13:50 | F6 (agente di F) | **Metal con l'adattatore caricato dal driver** (chiesto dal proprietario): `HML_ADATTATORE_NEL_DRIVER=1` di F4 senza `--inserisci`, NUC8 simulato, `metal=si-iop`, sulla copia 0.1.0 (la copia con la lista di fiducia non c'è ancora) | ramo `prova/f6` | in lavorazione |
+| 24/12 13:50 | F6 (agente di F) | **Metal con l'adattatore caricato dal driver** (chiesto dal proprietario): `HML_ADATTATORE_NEL_DRIVER=1` di F4 senza `--inserisci`, NUC8 simulato, `metal=si-iop`, sulla copia 0.1.0 (la copia con la lista di fiducia non c'è ancora) | ramo `prova/f6` | **finito** (24/12): `prova/f6` `1f6f76e`, run `51605491826` **riuscita** (CompositorMetal, 8.921 command buffer, nessun panic, senza `DYLD_INSERT_LIBRARIES`); da rifare con la lista sulla copia `d7a1104`; § 3.5c «F» |
 | 24/12 13:40 | F | **Copia completa di macOS con il `main` di Anathema `d7a1104`** (sì del proprietario): `anathema-prova` `fase=completa`, copia personale cifrata, **senza** `riusa_programmi_da` (m27aot cambiato nel `main`), dal ramo `anathema/main-d7a1104` (patch 03 con `DELETE_SRC_ROOT`, `root27` fino al passo 81, `trustcache.bin` nella copia). In coda dopo `51581216075` di A (0.1.2) | run `51586887077` | in lavorazione |
 | 24/12 10:50 | F1 (agente di F) | **Patch e strumenti sull'Anathema nuovo:** `patches/` (03, 04, `anathema-media-x86.patch`) sulla `installer-v0.1.2` `a8b20fb` e sul `main` `d7a1104`, `m27src-*.Cargo.lock`, compilazione degli strumenti | ramo `anathema/main-d7a1104`, `prova/f1` | **finito** (24/12): ramo `anathema/main-d7a1104` `35c0c13`, strumenti `51555874752` (d7a1104) e `51555891881` (a8b20fb) riusciti; § 3.5c «F» |
 | 24/12 10:50 | F2 (agente di F) | **Chiavetta e caricatore nuovo:** `70-stick-portable.sh` e i passi della chiavetta, caricatore che controlla la lista di fiducia prima del kernel (`f6249666`) e rifiuta le collezioni senza AnathemaAMFI (`40633931`) | ramo `prova/f2` | **finito** (24/12): `prova/f2` `dfe6d7a`, lista di fiducia nella chiavetta Intel, 590 test OK; § 3.5c «F» |
