@@ -551,7 +551,9 @@ static uint64_t inv_surface(HmlIgd *s, GtCtx *c, bool g, InvState *st, uint32_t 
     bool scr = false;
     uint64_t pa = 0;
     if (gt_xlate(s, c, g, base, &pa)) {
-        scr = inv_screen(s, pa) != NULL;
+        /* le superfici NULL e quelle a indirizzo 0 non contano: la pagina 0 della PPGTT cade spesso sulla memoria
+         * riservata, dove c'era l'immagine del firmware (prima prova: falsi «SCHERMO») */
+        scr = (ss[0] >> 29) != 7 && base && inv_screen(s, pa) != NULL;
         snprintf(wh, sizeof(wh), "fis %#" PRIx64 "%s", pa, scr ? " SCHERMO" : "");
     } else {
         snprintf(wh, sizeof(wh), "non mappato");
