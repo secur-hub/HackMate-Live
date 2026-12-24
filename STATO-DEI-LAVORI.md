@@ -632,6 +632,69 @@ Limiti per la live e per i PC veri:
 
 Non provati: l'USB-C, i 4K a 60 Hz in YCbCr 4:2:0, i 10 bit, due monitor, `cdclk-firmware=540` con macOS, `metal=live`.
 
+**A26: 4K a 60 Hz, seguito (24/12, ramo `prova/a26` da `prova/a23`, con dentro `prova/a24`; proposta, non unita).** A23
+aveva visto che il driver dello schermo di Apple non alza il CDCLK e tiene quello lasciato dal firmware: con 450 MHz un
+monitor 4K va a 30 Hz. Ora lo alza il nostro `HMLGraficaIntel`, prima che parta il driver di Apple, solo se lo si chiede.
+
+- **`HMLGraficaIntel`, argomento di avvio `hml-cdclk=1` (o `675`; `540` per 540 MHz), spento se manca.** Stessa
+  sequenza di Linux (i915, `skl_set_cdclk`, valida per Skylake, Kaby Lake e Coffee Lake): richiesta al pcode
+  (`SKL_PCODE_CDCLK_CONTROL` = 7, «prepara» = 3, mailbox 0x138124/0x138128) finché risponde «pronto», `CDCLK_CTL`
+  (0x46000) con l'override del divisore (Display WA #1183), frequenza e decimale nuovi, override tolto, poi al pcode il
+  livello di tensione (3 sopra 540 MHz). La VCO di DPLL0 (`DPLL_CTRL1` 0x6C058) non cambia: con 8100 MHz si arriva a
+  675, con 8640 a 617,14 (bastano tutte e due per i 594 MHz del 4K a 60 Hz). Se DPLL0 è spenta (`LCPLL1_CTL` 0x46010) o
+  il CDCLK è già alto non fa niente. **Attenzione:** lo cambia con lo schermo del firmware acceso. Intel chiede le pipe
+  spente durante il cambio (i915 le spegne); nel simulatore l'immagine continua, sul PC vero potrebbe esserci un attimo di
+  nero o di peggio: va provato sapendo che basta togliere l'argomento.
+- **Simulatore** (`monitor-4k=on`): racconta ogni cambio del CDCLK («pcode: pronto», «CDCLK: da ... a ... kHz»,
+  «pcode: livello di tensione N») e avvisa con «ERRORE» se manca la richiesta al pcode o la tensione è bassa. Il registro
+  e il pcode si comportano come prima. Con Linux la sequenza di i915 si legge uguale a quella del nostro driver (run
+  `51547482239`, cfl, skl, kbl uguali a main). Curiosità: con la ROM anche i915 cambia il CDCLK quando, per il simulatore,
+  la pipe A è ancora accesa.
+- **macOS 27, NUC8 (cfl), firmware a 450 MHz con `hml-cdclk=1`: 3840x2160 a 60 Hz** (594 MHz, DisplayPort 5,4 Gbit/s x4
+  verso l'LSPCON), schermo pieno, nessun panic, sparito il messaggio «Pixel clock ... is greater than max supported CD
+  clock». Due prove: `51547460046` e `51558231170`.
+- **Argomento spento: niente cambia.** Con il firmware a 540 MHz e senza argomento il driver fa solo l'LSPCON, il CDCLK
+  resta 540 e Apple scrive «Pixel clock (594000000) is greater than max supported CD clock (540000000)»: **4K a 30 Hz,
+  confermato** che 540 non basta (`51547471192`).
+- **Dove sta l'immagine 4K** (opzione nuova del simulatore `superficie=on`, spenta se non la si chiede). Senza Metal
+  l'immagine 3840x2160 (tessere X, 32.400 KiB) sta tutta nella memoria riservata, da +0 a +31,6 MiB (`51558231170`).
+  Con Metal (`si-iop` o `live`) all'inizio è lì, poi WindowServer usa immagini nella RAM.
+- **4K con 32 MB sul KBL portatile (Latitude, 8086:5916).** Per provarlo ho unito `prova/a24` (monitor esterno sulla USB-C,
+  `esterno=B|C`) e con `kbl` `monitor-4k=on` ora vale per il monitor esterno (EDID 4K dichiarata DisplayPort). Prove con
+  Metal `si-iop` (senza Metal il piano dell'esterno resta spento, è il lavoro di A27) e `hml-cdclk=1` (il firmware del
+  simulatore lascia 337,5 MHz: alzato a 675):
+  - **64 MB, driver così com'è: monitor esterno a 3840x2160 a 60 Hz**, immagine nella RAM (`51559888433`);
+  - **32 MB con la correzione di D (`32-corretta`): il monitor esterno si accende, ma a 1920x1080** (`51548205726`), con
+    l'immagine nella RAM. Nessun panic, pannello acceso. Il resto è uguale: con 32 MB macOS scarta i modi 4K. Ipotesi, non
+    dimostrata: il driver o IOFramebuffer limitano i modi alla memoria per lo schermo calcolata dalla memoria riservata
+    (con la correzione chiede 19 MB e fbmem resta 0). Senza Metal un'immagine 4K da 31,6 MiB non starebbe comunque nei 32 MB.
+    **Per D:** capire quale numero limita i modi (fbmem? la memoria riservata meno quella chiesta?).
+  - In tutte e due «FB1: The color mode = 0x100 is not RGB for DP», senza effetti visibili.
+- **4K con la live Metal (`metal=live`): 4K a 30 Hz** (CDCLK 450), nessun panic (`51558183239`). La live prende
+  `HMLGraficaIntel` dal ramo `guida/metal-intel`, che non ha ancora `hml-cdclk`: l'argomento c'era ma non è servito.
+  **Per C:** per i 60 Hz nella live serve il driver nuovo (passa da `scripts/03-configure-autostart.sh`) e `hml-cdclk=1`
+  negli argomenti, almeno quando c'è un monitor 4K e il CDCLK del BIOS è sotto 594 MHz.
+- **Lettura sul PC vero, `tools/ricerca-igpu/pc-vero-cdclk.sh`** (proposta per C, non è nella live e non tocca `hwprobe`):
+  da root nella live, in sola lettura, scrive solo numeri: `CDCLK_CTL` dalla BAR0 (`resource0`), VCO e stato di DPLL0,
+  pipe accese con le misure, memoria riservata da GGC e BDSM (e da `/proc/iomem`), e `i915_cdclk_info` se c'è. Se i915 è
+  caricato il registro dice la frequenza che usa i915 adesso, non per forza quella del BIOS (i915 la cambia quando un modo
+  ne chiede di più): per quella del BIOS, avviare con `modprobe.blacklist=i915`.
+
+| Run | Prova | Esito |
+| --- | --- | --- |
+| `51547482239` | Linux, tutte le prove (prima dell'unione con A24) | uguali a main; si legge la sequenza del CDCLK di i915 |
+| `51547460046` | cfl, `4k`, firmware 450, `hml-cdclk=1` | **4K a 60 Hz**, CDCLK alzato a 675 prima del driver, nessun panic |
+| `51547471192` | cfl, `4k-cdclk540`, senza argomento | 4K a 30 Hz (540 non basta), il driver non tocca il CDCLK |
+| `51548205726` | kbl, 32 MB corretti, esterno B 4K, `si-iop`, `hml-cdclk=1` | esterno a **1920x1080**, immagini nella RAM, nessun panic |
+| `51558183239` (dopo `51558163458`, macchina Intel) | cfl, `4k`, `metal=live`, `hml-cdclk=1` | 4K a 30 Hz: la live ha il driver vecchio |
+| `51558231170` (dopo `51558175164` e `51558202750`, Intel) | cfl, `4k`, `hml-cdclk=1`, senza Metal | 4K a 60 Hz; immagine nella memoria riservata da +0 a +31,6 MiB |
+| `51559888433` | kbl, 64 MB, esterno B 4K, `si-iop`, `hml-cdclk=1` | esterno a **3840x2160 a 60 Hz**, immagini nella RAM |
+
+**Da provare sul PC vero:** (1) `pc-vero-cdclk.sh` sul NUC8 e sul PC con la HD 530, con un monitor 4K collegato: quanto
+lascia il BIOS; (2) sul NUC8 con un monitor 4K a 60 Hz, macOS 27 con e senza `hml-cdclk=1`: modo acceso, e se il cambio
+con lo schermo acceso dà problemi; (3) sulla HD 530 non serve (HDMI 1.4: 30 Hz comunque); (4) sul Latitude, con 32 MB,
+un monitor 4K sulla USB-C: quale modo sceglie macOS. Non provati: `hml-cdclk=540`, due monitor, un PC con la VCO a 8640.
+
 **A22: audio via HDMI (23-24/12, ramo `prova/a22` da `prova/schermo-metal`, non unito).** Domanda del proprietario: con la
 grafica Intel sotto macOS 27 il suono esce dalla presa HDMI (o DisplayPort) del monitor? Sui PC Intel il suono HDMI passa dal
 controller audio del chipset (HDA) e da un secondo codec, quello della grafica (Intel `8086:280b` su Kaby Lake e Coffee Lake),
@@ -2500,7 +2563,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 23/12 23:30 | A23 (agente di A) | **Risoluzioni alte, 4K a 60 Hz** (chiesto dal proprietario): monitor finto con EDID 4K (3840x2160 a 60 e a 30), limiti di HDMI 2.0 dell'LSPCON del NUC8 e di HDMI 1.4 della HD 530, memoria riservata e apertura per lo schermo, modo scelto da macOS 27, anche con Metal (`metal=si-iop`/`live`). Modifiche al simulatore solo sul ramo `prova/a23` (da `prova/schermo-metal`), come proposta per D | **finito** (24/12): `monitor-4k=on` e `cdclk-firmware=` sul ramo `prova/a23` (`d545cf6`), da guardare per D; risultati in § 3.3, «A23: risoluzioni alte» |
 | 23/12 23:30 | A24 (agente di A) | **Latitude 5285, monitor esterno dalla USB-C** (chiesto dal proprietario; E8: DisplayPort della grafica, senza Thunderbolt): quali uscite della HD 620 vanno alle USB-C, connettori del framebuffer KBL per la piattaforma 59160000, simulatore `modello=kbl` con eDP più una DisplayPort esterna, collegamento a caldo | **finito** (§ 3.8, «A24: monitor esterno dalla USB-C del Latitude»). Tahoe 0x59160000: DDI B DisplayPort, DDI C HDMI (`connettori-kbl.py`, `--dp C` se servisse; nelle prove la C va in DisplayPort lo stesso). Simulatore `esterno=B|C`, `esterno-dopo`, `qom-set igd esterno-collegato` (spento se vuoto). Linux accende tutto, anche a caldo; macOS con `metal=no` vede il monitor e accende la pipe ma non il piano (e a caldo spegne anche il pannello); con Metal `si-iop` monitor acceso, scrivania estesa, 1920x1080. Ramo `prova/a24` (non va in `main`, proposta per D). Run `51455648761`, `51461547330` (Linux, rosse solo per un controllo mio, corretto), `51455652024`, `51455655034`, `51465176047`, `51465204771` (rilancio di `51465181303`), riuscite |
 | 24/12 09:30 | A25 (agente di A) | **Audio HDMI, seguito di A22** (chiesto dal proprietario): IOAudioHDA che trova la grafica anche mentre il suo driver sta ancora partendo (senza `hml-pci-esca`), prova macOS con il codec finto corretto (tono pulito), testo in inglese per l'autore (non inviato). Ramo `prova/a25` (da `prova/a22`), file solo nuovi o di A22 | in lavorazione |
-| 24/12 09:30 | A26 (agente di A) | **4K a 60 Hz, seguito di A23** (chiesto dal proprietario): `HMLGraficaIntel` che alza il CDCLK prima del driver di Apple (60 Hz anche con il firmware a 450 MHz), 4K con 32 MB di memoria riservata sul KBL portatile, lettura del CDCLK sul PC vero. Ramo `prova/a26` (da `prova/a23`) | in lavorazione |
+| 24/12 09:30 | A26 (agente di A) | **4K a 60 Hz, seguito di A23** (chiesto dal proprietario): `HMLGraficaIntel` che alza il CDCLK prima del driver di Apple (60 Hz anche con il firmware a 450 MHz), 4K con 32 MB di memoria riservata sul KBL portatile, lettura del CDCLK sul PC vero. Ramo `prova/a26` (da `prova/a23`) | **finito** (24/12): `HMLGraficaIntel` con `hml-cdclk=1` (spento se manca) alza il CDCLK prima del driver di Apple: NUC8 simulato con il firmware a 450 MHz **a 4K e 60 Hz** (`51547460046`, `51558231170`); senza argomento niente cambia, a 540 MHz resta 30 Hz (`51547471192`). Latitude simulato con un monitor 4K sulla USB-C e Metal: con 64 MB 4K a 60 Hz (`51559888433`), con 32 MB corretti solo 1920x1080 (`51548205726`, per D). Con `metal=live` 30 Hz perché la live ha il driver vecchio (`51558183239`, per C). Linux `51547482239`. Proposta per C: `pc-vero-cdclk.sh`. Ramo `prova/a26` (`df73512`), non va in `main`; risultati in § 3.3, «A26: 4K a 60 Hz, seguito» |
 | 24/12 09:30 | A27 (agente di A) | **Monitor esterno senza Metal, seguito di A24** (chiesto dal proprietario): perché con `metal=no` la seconda uscita resta senza piano e il collegamento a caldo spegne il pannello; collegamento a caldo con Metal; lettura della VBT e delle uscite sul PC vero (solo in locale, non pubblicata). Ramo `prova/a27` (da `prova/a24`) | **finito** (§ 3.8, «A27: monitor esterno senza Metal»). **Causa:** il driver di Apple, dopo un cambio di modo, prepara il piano ma lo lascia spento; lo accendono solo le transazioni di cambio immagine, che senza Metal non arrivano (il pannello all'avvio si salva perché il piano lo ha acceso il firmware). In più, senza Metal WindowServer non disegna sul secondo schermo: con il piano acceso a forza (`hml_piano=3`) l'esterno resta nero (0%). Il pannello che si spegne a caldo è la stessa cosa: correzione di prova `hml_piano=2` in `HMLGraficaIntel` (`piani.cpp`, spento di base), pannello di nuovo acceso e vivo. Con Metal (`si-iop` e `live`) il collegamento a caldo funziona: piani riaccesi in 12-13 s, scrivania estesa, nessun panic. `si-sw` non aiuta. Proposta `pc-vero-uscite.sh` (VBT e uscite, solo in locale). Run, tutte riuscite: `51547245459` (dopo `51547195558`, `51547227705`, macchine Intel), `51547206812`, `51547261374` (dopo `51547218257`, `51547241398`), `51549860547`, `51555692779`, `51557826330` (dopo `51557772601`, `51557799281`) |
 | 24/12 10:20 | A28 (agente di A) | **Prova dell'Anathema nuovo** (chiesta dal proprietario, § 3.5c): la nostra strada Intel (`chiavetta-intel.sh`, `kc-con-intel.sh`, Metal `si-iop`) con il `main` di Anathema `d7a1104` sul NUC8 simulato; che cosa si rompe (collezione, lista di fiducia, AMFI). Ramo `prova/a28`; `ANATHEMA_REV` su `main` e `prossima-versione` non si tocca | **finito** (§ 3.5c, «A28: prova dell'Anathema nuovo»): **riuscita**. Chiavetta del `main` `d7a1104` (caricatore, collezione con i driver Intel, AnathemaAMFI nuovo) sul sistema 0.1.0 (`51178794578`), NUC8 simulato, 30 min: `51555422002` `si-iop` (`CompositorMetal`, 13.808 command buffer, 0 errori) e `51555434589` `metal=no` (100% di punti accesi), nessun panic né crash. Si rompeva `chiavetta-intel.sh` (passo 70 del `main` senza lista e caricatore della copia): corretto sul ramo `prova/a28`, non unito. Per F: `root27` prima del passo 81, solo patch 03 per `d7a1104`, `DYLD_` di WindowServer con la lista accesa (non provato, serve una copia del `main`). Copia nuova non lanciata |
 | 24/12 10:20 | F (sessione nuova, chiesta dal proprietario) | **Anathema nuovo, adeguamenti del motore** con più agenti: `patches/` sul `main` `d7a1104` e sulla 0.1.2, `70-stick-portable.sh`, lista di fiducia e `--installed-xkc` nelle nostre collezioni, diritti AMFI dei nostri pezzi ad hoc, `metal-iop.py` allineato a `--gpu`. Rami `anathema/main-*` e `prova/f*`. Legge i risultati di A28 | **finito** (24/12): adeguamenti pronti sui rami `anathema/main-d7a1104` e `prova/f1`-`f5`; manca la copia completa con `d7a1104`; § 3.5c «F» |
