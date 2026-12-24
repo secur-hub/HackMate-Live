@@ -57,11 +57,18 @@ typedef struct D3Kernel {
     int nsample;                    /* messaggi al campionatore */
     uint8_t tex_bti[4], samp_idx[4], samp_type[4];
     uint32_t n_dp_read, n_urb, n_sends_reg, n_sends_split, n_other;
+    int dp_bti;                     /* binding table della prima lettura di dati con descrittore immediato, -1 = nessuna */
     uint64_t draws;
     uint16_t opc[128];
     bool said;
     int id;
 } D3Kernel;
+
+typedef struct D3KStat {
+    uint64_t hash, draws;
+    uint32_t size;
+    int stage, rt_bti, nsample, dp_bti;
+} D3KStat;
 
 typedef struct D3Surf {
     uint32_t type, fmt, tile, w, h, pitch, chsel;
@@ -93,6 +100,11 @@ typedef struct D3 {
     uint64_t rt_seen[16];
     uint32_t last_said;
     D3Tlb tlb[D3_TLB];
+    GHashTable *khash;              /* hash del kernel -> D3KStat (kernel diversi davvero, ovunque siano) */
+    uint64_t scan_pa[8];            /* pagine fisiche delle ultime immagini date al piano 1 della pipe A */
+    uint32_t scan_n;
+    int64_t win_start, win_ns;      /* tempo speso nell'ultimo secondo: oltre il 60% i disegni si saltano */
+    uint64_t skip_budget, pulled_fill;
     GtCtx *cur;                     /* il contesto del disegno in corso (per le descrizioni) */
 } D3;
 
@@ -116,6 +128,7 @@ static D3 *d3_get(HmlIgd *s)
         d->states = g_hash_table_new_full(g_int64_hash, g_int64_equal, NULL, g_free);
         d->kernels = g_hash_table_new_full(g_int64_hash, g_int64_equal, NULL, g_free);
         d->op3 = g_new0(uint32_t, 65536);
+        d->khash = g_hash_table_new_full(g_int64_hash, g_int64_equal, NULL, g_free);
         s->d3 = d;
     }
     return s->d3;
@@ -291,13 +304,13 @@ static int d3_bpp(uint32_t fmt)
 {
     switch (fmt) {
     case 0x0C0: case 0x0C1: case 0x0C2: case 0x0C3: case 0x0C7: case 0x0C8: case 0x0D1: case 0x0D2:
-    case 0x0E9: case 0x0EA: case 0x0EB: case 0x0EC: case 0x0D8: case 0x0D7: case 0x0CC:
+    case 0x0E9: case 0x0EA: case 0x0EB: case 0x0EC: case 0x0D8: case 0x0D7: case 0x0CC: case 0x0D0:
         return 4;
     case 0x084: case 0x080: case 0x085:
         return 8;
     case 0x000:
         return 16;
-    case 0x100: case 0x106: case 0x10A:
+    case 0x100: case 0x106: case 0x10A: case 0x10E:
         return 2;
     case 0x140: case 0x144:
         return 1;
@@ -335,6 +348,13 @@ static void d3_unpack(uint32_t fmt, const uint8_t *p, float o[4])
         break;
     case 0x0CC:                                              /* R16G16_UNORM */
         o[0] = d3_unorm(v & 0xFFFF, 16); o[1] = d3_unorm(v >> 16, 16);
+        break;
+    case 0x0D0:                                              /* R16G16_FLOAT */
+        o[0] = d3_half((uint16_t)(v & 0xFFFF));
+        o[1] = d3_half((uint16_t)(v >> 16));
+        break;
+    case 0x10E:                                              /* R16_FLOAT */
+        o[0] = d3_half((uint16_t)(v & 0xFFFF));
         break;
     case 0x0D8: {                                            /* R32_FLOAT */
         float f;
@@ -410,6 +430,16 @@ static bool d3_pack(uint32_t fmt, const float c[4], uint8_t *p)
             p[2 * k + 1] = h >> 8;
         }
         return true;
+    case 0x0D0: {
+        uint16_t r = d3_tohalf(c[0]), g = d3_tohalf(c[1]);
+        p[0] = r; p[1] = r >> 8; p[2] = g; p[3] = g >> 8;
+        return true;
+    }
+    case 0x10E: {
+        uint16_t r = d3_tohalf(c[0]);
+        p[0] = r; p[1] = r >> 8;
+        return true;
+    }
     case 0x140:
         p[0] = d3_u8(c[0]);
         return true;
@@ -497,6 +527,7 @@ static void d3_kernel_analyze(D3Kernel *k, const uint8_t *code, uint32_t max)
 {
     uint32_t off = 0;
     k->rt_bti = -1;
+    k->dp_bti = -1;
     k->nsample = 0;
     memset(k->opc, 0, sizeof(k->opc));
     k->ninstr = k->ncompact = k->n_dp_read = k->n_urb = k->n_sends_reg = k->n_sends_split = k->n_other = 0;
@@ -543,6 +574,9 @@ static void d3_kernel_analyze(D3Kernel *k, const uint8_t *code, uint32_t max)
                 k->n_urb++;
             } else if (sfid == 9 || sfid == 10 || sfid == 12 || sfid == 4) {
                 k->n_dp_read++;
+                if (k->dp_bti < 0) {
+                    k->dp_bti = desc & 0xFF;
+                }
             } else {
                 k->n_other++;
             }
@@ -568,6 +602,9 @@ static void d3_kernel_analyze(D3Kernel *k, const uint8_t *code, uint32_t max)
                     k->n_urb++;
                 } else if (sfid == 9 || sfid == 10 || sfid == 12 || sfid == 4) {
                     k->n_dp_read++;
+                    if (k->dp_bti < 0) {
+                        k->dp_bti = desc & 0xFF;
+                    }
                 }
             } else {
                 k->n_sends_reg++;
@@ -954,6 +991,14 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
     int64_t t0 = get_clock();
     d->prims++;
     d->cur = c;
+    if (t0 - d->win_start > 1000000000) {
+        d->win_start = t0;
+        d->win_ns = 0;
+    }
+    if (d->win_ns > 600000000) {
+        d->skip_budget++;
+        return;
+    }
     if (st->pipeline != 0) {
         d->skip_media++;
         return;
@@ -979,11 +1024,26 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
     if (st->ps[6] & 7) {
         pk = d3_kernel(s, c, st->sba_instruction + ksp0, 1);
     }
-    if (vk) {
-        vk->draws++;
-    }
-    if (pk) {
-        pk->draws++;
+    for (int i = 0; i < 2; i++) {
+        D3Kernel *k = i ? pk : vk;
+        if (!k) {
+            continue;
+        }
+        k->draws++;
+        D3KStat *ks = g_hash_table_lookup(d->khash, &k->hash);
+        if (!ks && g_hash_table_size(d->khash) < 4096) {
+            ks = g_new0(D3KStat, 1);
+            ks->hash = k->hash;
+            ks->size = k->size;
+            ks->stage = k->stage;
+            ks->rt_bti = k->rt_bti;
+            ks->nsample = k->nsample;
+            ks->dp_bti = k->dp_bti;
+            g_hash_table_insert(d->khash, &ks->hash, ks);
+        }
+        if (ks) {
+            ks->draws++;
+        }
     }
     /* render target */
     D3Surf rt = { 0 }, tex = { 0 };
@@ -1036,11 +1096,11 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
     }
     /* rettangolo di taglio: render target, drawing rectangle, scissor se acceso */
     w.x0 = 0; w.y0 = 0; w.x1 = rt.w; w.y1 = rt.h;
-    if (st->drect[1] || st->drect[2]) {
-        w.x0 = MAX(w.x0, (int)(st->drect[1] & 0xFFFF));
-        w.y0 = MAX(w.y0, (int)(st->drect[1] >> 16));
-        w.x1 = MIN(w.x1, (int)(st->drect[2] & 0xFFFF) + 1);
-        w.y1 = MIN(w.y1, (int)(st->drect[2] >> 16) + 1);
+    if (st->drect[0] || st->drect[1]) {                   /* DW1 = minimo, DW2 = massimo (inclusi), DW3 = origine */
+        w.x0 = MAX(w.x0, (int)(st->drect[0] & 0xFFFF));
+        w.y0 = MAX(w.y0, (int)(st->drect[0] >> 16));
+        w.x1 = MIN(w.x1, (int)(st->drect[1] & 0xFFFF) + 1);
+        w.y1 = MIN(w.y1, (int)(st->drect[1] >> 16) + 1);
     }
     bool scissor = st->raster[1] & 2;
     int sx0 = 0, sy0 = 0, sx1 = rt.w, sy1 = rt.h;
@@ -1067,6 +1127,42 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
         d->drawn_clear++;
         d->pixels += w.pixels;
         goto out;
+    }
+    /* vertici tirati dal VS (tutti gli elementi a costante) e PS senza texture che legge un buffer: è il riempimento
+     * del driver (per esempio il clear di Metal fatto con un disegno). Colore = i primi 4 float del buffer del PS. */
+    bool pulled = st->nve > 0 && vk && vk->n_dp_read > 0;
+    for (int e = 0; e < st->nve && pulled; e++) {
+        for (int k = 0; k < 4; k++) {
+            uint32_t ctl = (st->ve[e][1] >> (28 - 4 * k)) & 7;
+            pulled &= ctl != 1;
+        }
+    }
+    if (pulled && !w.textured && pk->dp_bti >= 0) {
+        D3Surf b;
+        float col[4];
+        bool okc = d3_surface(s, c, st, st->bt_ps, pk->dp_bti, &b) && b.base && d3_rd(s, c, b.base, col, 16);
+        for (int k = 0; k < 4 && okc; k++) {
+            okc = col[k] >= 0 && col[k] <= 1;
+        }
+        if (d->pulled_fill < 6) {
+            SAY("d3d: riempimento n.%" PRIu64 " (vertici dal VS): render target %#" PRIx64 " %ux%u, buffer del PS bt=%d "
+                "tipo %u base %#" PRIx64 ", colore %.4g %.4g %.4g %.4g%s, taglio %d,%d-%d,%d", d->pulled_fill + 1, rt.base,
+                rt.w, rt.h, pk->dp_bti, b.type, b.base, col[0], col[1], col[2], col[3], okc ? "" : " (non usato)", w.x0,
+                w.y0, w.x1, w.y1);
+        }
+        if (okc) {
+            d->pulled_fill++;
+            memcpy(w.konst, col, sizeof(col));
+            for (int y = w.y0; y < w.y1; y++) {
+                for (int x = w.x0; x < w.x1; x++) {
+                    d3_shade(s, c, &w, x, y, col, col);
+                }
+            }
+            d->drawn++;
+            d->drawn_color++;
+            d->pixels += w.pixels;
+            goto out;
+        }
     }
     /* vertici */
     uint32_t nverts = MIN(count, D3_MAX_VERTS);
@@ -1159,7 +1255,7 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
         for (int o = 0; o + 16 <= n && !mode; o += 4) {
             for (int tr = 0; tr < 2 && !mode; tr++) {
                 bool okm = true;
-                float bx0 = 9, bx1 = -9, by0 = 9, by1 = -9;
+                float bx0 = 1e30f, bx1 = -1e30f, by0 = 1e30f, by1 = -1e30f;
                 for (uint32_t v = 0; v < nverts && okm; v++) {
                     float *p = vf[v][0], q[4];
                     for (int r = 0; r < 4; r++) {
@@ -1173,10 +1269,10 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
                         break;
                     }
                     float x = q[0] / q[3], y = q[1] / q[3];
-                    okm = fabsf(x) <= 1.5f && fabsf(y) <= 1.5f;
+                    okm = fabsf(x) <= 64 && fabsf(y) <= 64;    /* il taglio fa il resto */
                     bx0 = MIN(bx0, x); bx1 = MAX(bx1, x); by0 = MIN(by0, y); by1 = MAX(by1, y);
                 }
-                if (okm && bx1 - bx0 > 1e-4f && by1 - by0 > 1e-4f) {
+                if (okm && bx1 - bx0 > 1e-4f && by1 - by0 > 1e-4f && bx0 < 1 && bx1 > -1 && by0 < 1 && by1 > -1) {
                     for (int r = 0; r < 4; r++) {
                         for (int k = 0; k < 4; k++) {
                             mat[4 * r + k] = tr ? cv[o + 4 * r + k] : cv[o + 4 * k + r];
@@ -1343,6 +1439,9 @@ out:
                   pa_rt == pa_scr;
         uint64_t pa_live = 0;
         on |= ggtt_phys(s, R(s, PLANE_SURFLIVE(0)) & ~0xFFFu, &pa_live) && pa_rt == pa_live;
+        for (int i = 0; i < 8 && pa_rt; i++) {
+            on |= d->scan_pa[i] == pa_rt;
+        }
         d->rt_on_screen += on;
         bool seen = false;
         for (uint32_t k = 0; k < d->said_rts && k < 16; k++) {
@@ -1356,7 +1455,25 @@ out:
         }
     }
     d3_tlb_flush(s);
-    d->ns += get_clock() - t0;
+    int64_t dt = get_clock() - t0;
+    d->ns += dt;
+    d->win_ns += dt;
+}
+
+/* il piano 1 della pipe A riceve un'immagine nuova (indirizzo GGTT): se ne ricorda la pagina fisica */
+static G_GNUC_UNUSED void d3_note_scanout(HmlIgd *s, uint32_t surf)
+{
+    uint64_t pa;
+    if (!s->d3d || !ggtt_phys(s, surf & ~0xFFFu, &pa)) {
+        return;
+    }
+    D3 *d = d3_get(s);
+    for (int i = 0; i < 8; i++) {
+        if (d->scan_pa[i] == pa) {
+            return;
+        }
+    }
+    d->scan_pa[d->scan_n++ % 8] = pa;
 }
 
 /* un comando 3D (tipo 3) del motore: si ricorda lo stato e si disegna a 3DPRIMITIVE */
@@ -1496,26 +1613,31 @@ static void d3_report(HmlIgd *s, uint32_t secs)
         d->drawn_tex, d->drawn_color, d->drawn_clear, d->pixels, d->pixels_tex, d->skip_nort, d->skip_pos, d->skip_fmt,
         d->skip_topo, d->skip_color, d->skip_resolve, d->skip_media, d->pos_ndc, d->pos_mat, d->pos_pix, d->tc_vert, d->tc_bbox,
         d->rt_on_screen, d->nkernels, d->ns / 1000000);
-    /* kernel più usati */
+    /* kernel diversi (per hash) e i più usati */
     GHashTableIter it;
     gpointer key, val;
-    D3Kernel *top[8] = { 0 };
-    g_hash_table_iter_init(&it, d->kernels);
+    enum { NTOP = 24 };
+    D3KStat *top[NTOP + 1] = { 0 };
+    uint32_t nvs = 0, nps = 0;
+    g_hash_table_iter_init(&it, d->khash);
     while (g_hash_table_iter_next(&it, &key, &val)) {
-        D3Kernel *k = val;
-        for (int i = 0; i < 8; i++) {
+        D3KStat *k = val;
+        nvs += !k->stage;
+        nps += k->stage;
+        for (int i = 0; i < NTOP; i++) {
             if (!top[i] || k->draws > top[i]->draws) {
-                memmove(&top[i + 1], &top[i], (7 - i) * sizeof(top[0]));
+                memmove(&top[i + 1], &top[i], (NTOP - 1 - i) * sizeof(top[0]));
                 top[i] = k;
                 break;
             }
         }
     }
     g_string_truncate(g, 0);
-    for (int i = 0; i < 8 && top[i]; i++) {
-        g_string_append_printf(g, " %s%d(%016" PRIx64 ", %u byte)=%" PRIu64, top[i]->stage ? "PS" : "VS", top[i]->id,
-                               top[i]->hash, top[i]->size, top[i]->draws);
+    for (int i = 0; i < NTOP && top[i]; i++) {
+        g_string_append_printf(g, " %s %016" PRIx64 " %ub rt%d tex%d dati%d =%" PRIu64 ";", top[i]->stage ? "PS" : "VS",
+                               top[i]->hash, top[i]->size, top[i]->rt_bti, top[i]->nsample, top[i]->dp_bti, top[i]->draws);
     }
-    SAY("d3d %us: kernel più usati:%s", secs, g->str);
+    SAY("d3d %us: kernel diversi per hash: VS %u, PS %u; analisi %u; riempimenti %" PRIu64 ", saltati per tempo %"
+        PRIu64 "; più usati:%s", secs, nvs, nps, d->nkernels, d->pulled_fill, d->skip_budget, g->str);
     g_string_free(g, true);
 }

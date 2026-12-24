@@ -179,6 +179,8 @@ static void prova(HmlIgd *s, GtCtx *c)
     uint32_t ps[12] = { 0x7820000A, 0x1000 };
     ps[6] = 1;
     cmd(s, c, vs, 9); cmd(s, c, ps, 12);
+    uint32_t dr[4] = { 0x79000002, 0, 31u << 16 | 63, 0 };        /* drawing rectangle: tutto il render target */
+    cmd(s, c, dr, 4);
     uint32_t prim[7] = { 0x7B000005, 0, 3, 0, 1, 0, 0 };
     cmd(s, c, prim, 7);
 
@@ -216,6 +218,27 @@ static void prova(HmlIgd *s, GtCtx *c)
     controlla((p & 0xFF) >= 126 && (p & 0xFF) <= 129 && ((p >> 16) & 0xFF) == 64 && (p >> 24) == 0xFF,
               "blend sopra: blu a metà più rosso 64");
     controlla(rt_px(1, 4) == 0xFF0000FFu && rt_px(10, 4) == 0xFF0000FFu && rt_px(5, 6) == 0xFF0000FFu, "fuori dalla striscia blu");
+
+    /* terzo disegno: posizioni in punti con la matrice di Core Animation nelle costanti del VS (2/L, -2/A, -1, 1),
+     * rettangolo che esce in basso dal render target (righe 28-40 su 32), colore pieno opaco */
+    float m[16] = { 2.0f / 64, 0, 0, 0, 0, -2.0f / 32, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1 };
+    memcpy(mem + 0x620000, m, sizeof(m));
+    struct { float x, y, z, w; uint8_t c[4]; } v3[6] = {
+        { 20, 28, 0, 1, { 0, 255, 0, 255 } }, { 30, 28, 0, 1, { 0, 255, 0, 255 } }, { 30, 40, 0, 1, { 0, 255, 0, 255 } },
+        { 20, 28, 0, 1, { 0, 255, 0, 255 } }, { 30, 40, 0, 1, { 0, 255, 0, 255 } }, { 20, 40, 0, 1, { 0, 255, 0, 255 } } };
+    memcpy(mem + 0x630000, v3, sizeof(v3));
+    uint32_t cvs[11] = { 0x78150009, 2, 0, 0x620000, 0 };
+    uint32_t vbs3[5] = { 0x78080003, 0u << 26 | 20, 0x630000, 0, sizeof(v3) };
+    uint32_t ves3[5] = { 0x78090003, 0u << 26 | 1u << 25 | 0x000u << 16 | 0, 0x11110000, 0u << 26 | 1u << 25 | 0x0C7u << 16 | 16,
+                         0x11110000 };
+    uint32_t topo3[2] = { 0x784B0000, 0x04 };
+    cmd(s, c, cvs, 11); cmd(s, c, vbs3, 5); cmd(s, c, ves3, 5); cmd(s, c, topo3, 2);
+    uint32_t prim3[7] = { 0x7B000005, 0, 6, 0, 1, 0, 0 };
+    cmd(s, c, prim3, 7);
+    controlla(d->pos_mat == 1, "posizioni con la matrice delle costanti");
+    controlla(rt_px(25, 30) == 0xFF00FF00u && rt_px(20, 28) == 0xFF00FF00u && rt_px(29, 31) == 0xFF00FF00u,
+              "rettangolo verde fino al bordo");
+    controlla(rt_px(19, 30) != 0xFF00FF00u && rt_px(30, 30) != 0xFF00FF00u && rt_px(25, 27) != 0xFF00FF00u, "fuori niente verde");
     d3_report(s, 60);
 }
 

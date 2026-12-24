@@ -968,8 +968,13 @@ static void flip_finish(HmlIgd *s, int p, int n)
     }
 }
 
+static void d3_note_scanout(HmlIgd *s, uint32_t surf);    /* hml-igd-3d.h */
+
 static void plane_flip(HmlIgd *s, int p, int n, uint32_t surf, bool async, int from)
 {
+    if (p == 0 && n == 0) {
+        d3_note_scanout(s, surf);
+    }
     static const char *const how[] = { "PLANE_SURF", "MI_DISPLAY_FLIP", "0x50080" };
     uint32_t live = R(s, PLANE_SURFLIVE(p) + PLANE(n)), ctl = R(s, PLANE_CTL(p) + PLANE(n));
     W(s, PLANE_SURF(p) + PLANE(n), surf);
