@@ -230,6 +230,7 @@ struct HmlIgd {
     int dw, dh;
     /* monitor-4k=on: il modo che il driver ha acceso, misurato dai registri (vedi mode_check) */
     bool mon4k;
+    bool mon1440;              /* monitor-1440=on (A29): con monitor-4k=on, anche 2560x1440 a 60 Hz nell'EDID */
     int64_t frame_ns;          /* durata di un fotogramma: 1/60 s, o quella del modo misurato con monitor-4k=on */
     uint32_t mode_vtotal;      /* righe del modo misurato (PIPEDSL), 0 = quelle del 1080p di sempre */
     char last_mode[200];
@@ -2921,7 +2922,10 @@ static void edid_sum(uint8_t *b)
     b[127] = -sum;
 }
 
-static void build_edid_4k(uint8_t *e)
+/* monitor-1440=on (A29, spento se non lo si chiede): il monitor 4K offre anche 2560x1440 a 60 Hz (CVT a intervalli
+ * ridotti, 241,5 MHz), come un descrittore in più nell'estensione CTA-861, dopo i 30 Hz. Serve a vedere quale modo
+ * sceglie macOS quando il 4K non ci sta (32 MB riservati sul KBL portatile) e ne restano due, 1440p e 1080p. */
+static void build_edid_4k(uint8_t *e, bool con1440)
 {
     static const uint8_t head[35] = {
         0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00,
@@ -2955,6 +2959,9 @@ static void build_edid_4k(uint8_t *e)
     c[0] = 0x02; c[1] = 0x03; c[2] = 4 + sizeof(blocks); c[3] = 0x70;
     memcpy(c + 4, blocks, sizeof(blocks));
     edid_dtd(c + c[2], 297000, 3840, 560, 176, 88, 2160, 90, 8, 10);
+    if (con1440) {
+        edid_dtd(c + c[2] + 18, 241500, 2560, 160, 48, 32, 1440, 41, 3, 5);
+    }
     edid_sum(c);
 }
 
@@ -2978,7 +2985,7 @@ static void build_edid(HmlIgd *s)
         return;
     }
     if (s->mon4k) {
-        build_edid_4k(s->edid);
+        build_edid_4k(s->edid, s->mon1440);
         return;
     }
     qemu_edid_generate(s->edid, 128, &info);
@@ -3006,7 +3013,7 @@ static void build_edid(HmlIgd *s)
 static void ext_build_edid(HmlIgd *s)
 {
     if (s->mon4k) {         /* monitor-4k=on con kbl (A26): il monitor esterno è il 4K, dichiarato DisplayPort */
-        build_edid_4k(s->ext_edid);
+        build_edid_4k(s->ext_edid, s->mon1440);
         s->ext_edid[20] = 0xA5;                          /* digitale 8 bit, DisplayPort */
         edid_sum(s->ext_edid);
         return;
@@ -3064,6 +3071,10 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
         return;
     }
     /* kbl: il monitor 4K può essere solo quello esterno (A26), il pannello interno resta com'è */
+    if (s->mon1440 && !s->mon4k) {
+        error_setg(errp, "hml-igd: monitor-1440 vale solo insieme a monitor-4k=on (un modo in più del monitor 4K)");
+        return;
+    }
     if (s->mon4k && s->kbl && s->ext_port < 0) {
         error_setg(errp, "hml-igd: monitor-4k vale per cfl e skl, e per kbl solo con esterno=B|C (il monitor esterno)");
         return;
@@ -3209,6 +3220,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_UINT32("yres", HmlIgd, yres, RES_AUTO),
     DEFINE_PROP_UINT32("stolen", HmlIgd, stolen_mb, 64),               /* MB di memoria riservata: 32 solo con modello=kbl */
     DEFINE_PROP_BOOL("monitor-4k", HmlIgd, mon4k, false),             /* monitor HDMI 2.0 3840x2160 (60 e 30 Hz) */
+    DEFINE_PROP_BOOL("monitor-1440", HmlIgd, mon1440, false),         /* con monitor-4k: anche 2560x1440 a 60 Hz */
     DEFINE_PROP_BOOL("superficie", HmlIgd, surf_log, false),           /* dove sta l'immagine: memoria riservata o RAM */
     DEFINE_PROP_UINT32("cdclk-firmware", HmlIgd, fw_cdclk, 450),       /* MHz, il CDCLK acceso dalla ROM: 450, 540, 675 */
     DEFINE_PROP_BOOL("debug", HmlIgd, debug, false),
