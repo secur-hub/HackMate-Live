@@ -2494,7 +2494,11 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
 - Run cfl, `si-iop`, copia `51178794578`, 25 min: `51641165498`, `51650919791`, `51652912046`, `51661519404`.
   - Lo schermo passa dallo 0% al 98-99% di punti accesi, senza panic, con circa il 2% di processore in più.
   - Però ci sono solo 13 colori: un'immagine è bianca all'88%, l'altra rosso-arancio al 98%. La scrivania vera non si vede ancora.
-- La correzione `9811563` salta gli shader di effetti senza texture: è in prova nella quinta run, lanciata da F.
+- Quinta run `51670071224`, lanciata da F (la `51670052907` era una macchina Intel), con `disegno-3d=on,blitter=on` e la correzione `9811563`: riuscita, nessun panic.
+  - Il rosso-arancio è sparito.
+  - Un'immagine è bianca al 97% (24 colori), l'altra è nera al 98-99% (15 colori).
+  - A 1.440 s: 487.306 3DPRIMITIVE, 250.591 disegnati (175.211 con texture), 63.681 colori da shader complessi saltati, nessun disegno saltato per tempo; 1.037 blit eseguiti.
+  - Quindi il bianco non viene dagli shader di effetti: viene da disegni con texture o con il colore dei vertici. La scrivania vera non si vede ancora.
 - Restano:
   - capire da dove viene il rosso-arancio (formato BGRA o RGBA, campionamento in tile Y, shader dello sfondo con 7 campionature);
   - le campionature multiple e il filtro lineare;
