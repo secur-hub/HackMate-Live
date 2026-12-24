@@ -9,7 +9,8 @@ non è nella lista di fiducia della collezione (trust cache, `084301ec`) e che d
 Tahoe copiato con la sua firma). Un blocco di diritti che non si legge è rifiutato anche lui. Conta solo il CDHash: niente
 eccezioni per percorso, identità o tipo di firma. `anx_ent_refuse=0` lo scrive soltanto (solo per la diagnosi).
 
-    diritti-amfi.py [--giudice BIN] [--lista XKC|LISTA] [--scrivi-lista NUOVA [--tutti]] [--severo] FILE_O_CARTELLA...
+    diritti-amfi.py [--giudice BIN] [--lista XKC|LISTA] [--scrivi-lista NUOVA [--tutti]] [--voci VOCI] [--severo]
+                    FILE_O_CARTELLA...
 
 Per ogni Mach-O (le parti x86_64) dice: tipo di firma, identità, CDHash, i nomi dei diritti con la loro classe e
 l'esito: «nessun diritto», «diritti ammessi», «in lista» oppure «RIFIUTATO ALL'AVVIO». Scrive solo nomi e numeri, mai
@@ -25,6 +26,11 @@ il contenuto dei file (che possono essere di Apple).
                     anathema-media trust-cache-embed xkc.bin NUOVA
                 ATTENZIONE: un pezzo in lista diventa un programma di piattaforma per il kernel e passa `anchor apple`.
                 È un rilassamento: da usare solo per un pezzo che ha davvero bisogno di quel diritto.
+--voci VOCI     scrive in VOCI una riga per ogni CDHash di ogni pezzo firmato: «CDHash in esadecimale, tipo di hash,
+                nome del pezzo», separati da tabulazioni. Non serve la lista: la usa chiavetta-intel.sh
+                (HML_LISTA_VOCI, collezione-anathema.py aggiungi) per mettere nella lista della chiavetta i pezzi
+                che cambiamo nel disco (prove con la lista accesa, metal in prova-igpu-macos). Stesso rilassamento di
+                --scrivi-lista.
 --severo        esce con 3 se qualche pezzo sarebbe rifiutato.
 """
 import argparse
@@ -295,6 +301,7 @@ def main():
     ap.add_argument("--lista")
     ap.add_argument("--scrivi-lista")
     ap.add_argument("--tutti", action="store_true")
+    ap.add_argument("--voci")
     ap.add_argument("--severo", action="store_true")
     A = ap.parse_args()
     if A.giudice:
@@ -314,7 +321,7 @@ def main():
         print(f"lista di fiducia: {len(voci)} voci, UUID {uuid.hex().upper()}")
     print(f"regola: AnathemaAMFI b473d35b (diritti solo per la piattaforma fuori lista = avvio rifiutato); "
           f"giudice: {'codice vero di AnathemaAMFI' if A.giudice else 'riassunto in Python'}")
-    rifiutati, nuovi, discordi, conta = [], {}, [], 0
+    rifiutati, nuovi, discordi, conta, righe_voci = [], {}, [], 0, []
     for p, nome in file_macho(A.percorsi):
         try:
             with open(p, "rb") as fh:
@@ -347,6 +354,8 @@ def main():
             print(f"    esito: {esito}{(' (' + chiave + ')') if chiave else ''}")
             if esito.startswith("RIFIUTATO"):
                 rifiutati.append(etichetta)
+            for h, t in f["cdhash"]:
+                righe_voci.append(f"{h.hex()}\t{t}\t{etichetta}\n")
             if A.scrivi_lista and f["cdhash"] and (A.tutti or esito.startswith("RIFIUTATO")):
                 for h, t in f["cdhash"]:
                     nuovi[h] = t
@@ -365,6 +374,10 @@ def main():
             o.write(scrivi_lista(uuid, voci))
         print(f"lista nuova {A.scrivi_lista}: {len(voci)} voci ({len(nuovi)} CDHash nostri, segno {FLAG_NOSTRO}); "
               f"poi: anathema-media trust-cache-embed xkc.bin {A.scrivi_lista}")
+    if A.voci:
+        with open(A.voci, "w", encoding="utf-8") as o:
+            o.writelines(righe_voci)
+        print(f"voci per la lista {A.voci}: {len(righe_voci)} CDHash")
     if A.severo and rifiutati:
         sys.exit(3)
 

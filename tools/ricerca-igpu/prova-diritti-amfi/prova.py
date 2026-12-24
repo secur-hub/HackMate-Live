@@ -172,6 +172,28 @@ class Diritti(unittest.TestCase):
         r[40] ^= 1
         self.assertNotEqual(lancia("--lista", str(self.scrivi("rotta.antc", bytes(r))), str(p))[0], 0)
 
+    def test_voci_e_aggiungi(self):
+        """--voci e poi collezione-anathema.py aggiungi (chiavetta-intel.sh, HML_LISTA_VOCI): i pezzi finiscono in lista."""
+        d, h1 = macho("com.apple.finto", xml=["com.apple.private.finto"])
+        self.scrivi("radice/System/privato", d)
+        d, h2 = macho("org.hackmate.nulla")
+        self.scrivi("radice/usr/lib/nulla", d)
+        self.scrivi("radice/testo", b"non sono un Mach-O\n")
+        voci = self.dir / "voci.tsv"
+        c, t = lancia("--voci", str(voci), str(self.dir / "radice"))
+        self.assertEqual(c, 0, t)
+        self.assertEqual(sorted(voci.read_text().splitlines()),
+                         sorted([f"{h1.hex()}\t2\tSystem/privato", f"{h2.hex()}\t2\tusr/lib/nulla"]))
+        altro = {bytes([9] * 20): (2, 2)}
+        vecchia, nuova = self.lista(altro), self.dir / "nuova.antc"
+        r = subprocess.run([sys.executable, "-I", str(QUI.parent / "collezione-anathema.py"), "aggiungi", str(vecchia),
+                            str(voci), str(nuova)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(da.leggi_lista(nuova.read_bytes())[1], {**altro, h1: (2, 8), h2: (2, 8)})
+        c, t = self.giudica("--lista", str(nuova), "--severo", str(self.dir / "radice"))
+        self.assertEqual(c, 0, t)
+        self.assertEqual(t.count("esito: in lista"), 2, t)
+
     @unittest.skipUnless(shutil.which("clang") and (shutil.which("ld64.lld") or shutil.which("lld")), "servono clang e lld")
     def test_lld_come_i_nostri_pezzi(self):
         c = self.scrivi("p.c", b"int main(void) { return 0; }\n")

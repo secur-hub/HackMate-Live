@@ -87,6 +87,11 @@ on:
         description: "Processore per macOS al posto di quello scelto da «processore», scritto come per QEMU -cpu (per esempio Haswell-noTSX-IBRS,kvm=on,+invtsc oppure host,kvm=on,+invtsc,model=94); vuoto = quello predefinito"
         type: string
         default: ""
+      lista_pezzi:
+        description: "Solo con una copia che ha la lista di fiducia (51586887077, Anathema d7a1104) e metal acceso: si = i CDHash dei pezzi Metal che la prova cambia nel disco (driver Metal rifirmato, HMLMetalAdattatore, pacchetti di Tahoe) entrano nella lista della chiavetta con il segno 8 (diritti-amfi.py --voci, collezione-anathema.py aggiungi), e diritti-amfi.py --giudice controlla che nessuno sia rifiutato; no = lista della copia così com'è"
+        type: choice
+        options: [si, "no"]
+        default: si
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
         type: string
@@ -102,8 +107,10 @@ jobs:
     timeout-minutes: 240
     env:
       # la versione di Anathema segue la copia: 51178794578 è fatta con installer-v0.1.0 (quella della live e della
-      # chiavetta completa), le altre con v0.1.0-beta1
-      ANATHEMA_REV: ${{ github.event.inputs.copia_da == '51178794578' && '808393528dd1d0b67622ff80588ea7dceb16d011' || '9a5310c95e9ec7d8efaacf913426f472496748a1' }}
+      # chiavetta completa), 51586887077 con il loro main d7a1104 (lista di fiducia nella collezione, caricatore e
+      # collezione in coppia: strumenti e caricatore devono essere di d7a1104), le altre con v0.1.0-beta1
+      ANATHEMA_REV: ${{ github.event.inputs.copia_da == '51178794578' && '808393528dd1d0b67622ff80588ea7dceb16d011' || github.event.inputs.copia_da == '51586887077' && 'd7a1104c9a0aab6875da7c0f14e9742f0544db77' || '9a5310c95e9ec7d8efaacf913426f472496748a1' }}
+      LISTA_PEZZI: ${{ github.event.inputs.lista_pezzi || 'si' }}
       COPIA_DA: ${{ github.event.inputs.copia_da }}
       MINUTI: ${{ github.event.inputs.minuti }}
       LSPCON: ${{ github.event.inputs.lspcon || 'ls' }}
@@ -154,7 +161,7 @@ jobs:
           fi
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f adattatore="$ADATTATORE" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f adattatore="$ADATTATORE" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f lista_pezzi="$LISTA_PEZZI" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
@@ -247,7 +254,13 @@ jobs:
           if [ "$METAL" = diagnosi-plugin-originale ]; then export HML_PLUGIN_ORIGINALE=1; echo "METAL=diagnosi" >> "$GITHUB_ENV"; fi
           # adattatore=driver: il driver Metal chiede lui l'adattatore (LC_LOAD_WEAK_DYLIB), niente DYLD_INSERT_LIBRARIES
           if [ "$ADATTATORE" = driver ]; then export HML_ADATTATORE_NEL_DRIVER=1; echo "adattatore: dal driver Metal (HML_ADATTATORE_NEL_DRIVER=1)"; fi
+          # lista_pezzi=si: i CDHash dei pezzi (solo con un Anathema che controlla i diritti, d7a1104 in poi); la chiavetta
+          # li mette nella lista solo se la copia ne ha una
+          [ "$LISTA_PEZZI" != si ] || export HML_DIRITTI_VOCI=/work/metal/voci-lista.tsv
           LICENZE_APPLE=AGREE W=/work bash tools/ricerca-igpu/metal-pezzi.sh
+          if [ -s /work/metal/voci-lista.tsv ]; then
+            echo "== lista: CDHash dei pezzi Metal da mettere nella lista della chiavetta: $(wc -l < /work/metal/voci-lista.tsv)"
+          fi
           if [ "$ADATTATORE" = driver ]; then
             echo "== adattatore fra le librerie del driver Metal"
             python3 -I - /work/metal/radice <<'PY'
@@ -315,9 +328,21 @@ jobs:
             grep -xq metal=1 /work/m27/intel.txt
             exit 0
           fi
-          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -v /work:/work \
+          # metal con lista_pezzi=si: i pezzi Metal nella lista della chiavetta (chiavetta-intel.sh, HML_LISTA_VOCI)
+          VOCI=; [ "$METAL" = no ] || [ ! -s /work/metal/voci-lista.tsv ] || VOCI=/work/metal/voci-lista.tsv
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -e HML_LISTA_VOCI="$VOCI" -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
-            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tail -60
+            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tee /work/chiavetta-intel.log | tail -60
+          echo "== Anathema $ANATHEMA_REV: caricatore e lista dei programmi di sistema nella chiavetta"
+          grep -aE "caricatore|lista|M27_TRUST_CACHE|trust cache|ANTC|AnathemaAMFI|anathema-xboot|kext della copia|collezione nuova" /work/chiavetta-intel.log | grep -v "lista: aggiunto" | head -30 || true
+          echo "voci aggiunte alla lista: $(grep -ac 'lista: aggiunto' /work/chiavetta-intel.log)"
+          # i pezzi Metal con la lista finale della chiavetta: con il codice vero di AnathemaAMFI nessuno deve essere rifiutato
+          if [ -n "$VOCI" ] && [ -f /work/kci/m27/trustcache.bin ]; then
+            echo "== lista: i pezzi Metal giudicati con la lista della chiavetta (diritti-amfi.py --giudice)"
+            HML_DIRITTI_SEVERO=1 bash tools/ricerca-igpu/diritti-amfi/controlla.sh /work/metal/anathema \
+              --lista /work/kci/m27/trustcache.bin /work/metal/radice > /work/giudice-lista.txt || { cat /work/giudice-lista.txt; echo "::error::un pezzo Metal sarebbe rifiutato"; exit 1; }
+            grep -E "lista di fiducia|regola|esito:|parti x86_64" /work/giudice-lista.txt | sed 's/^ *//' | sort | uniq -c | sort -rn
+          fi
           grep -A6 '^UNRESOLVED' /work/kcbuild-intel.log || true
           if [ "$MEMORIA" = 32-corretta ]; then echo "== memoria chiesta dal driver"; cat /work/memoria-kbl.txt; fi
 
@@ -554,6 +579,10 @@ jobs:
             grep -a "HMLMetal\[" serial.log | grep -avE "getenv|  classe |os_variant|  msg- " | tail -30 | cut -c1-300 || true
             echo "== Metal: panic del kernel (motivo e pila)"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
           fi
+          # Anathema nuovo (come in prova/a28): caricatore, lista dei programmi di sistema, AnathemaAMFI (regole, rifiuti)
+          echo "== Anathema: caricatore, lista di fiducia e AnathemaAMFI"
+          grep -aiE "anathema-xboot|trust list|trust cache|AnathemaAMFI|anx_no_trust_list|anx_ent_refuse|anx_tc_platform|EXEC REFUSED|would be refused|takes over the AMFI" serial.log | grep -av "AMFIEntitlementGetBool" | awk '!s[$0]++' | cut -c1-300 | head -80 || true
+          echo "programmi segnati di piattaforma (righe nel registro, le prime 16): $(grep -ac 'platform binary by trust cache' serial.log); fuori lista con diritti riservati: $(grep -ac 'not platform code' serial.log); AMFIEntitlementGetBool negati: $(grep -a 'AMFIEntitlementGetBool' serial.log | grep -ac 'not held')"
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
           if [ "$(wc -l < serial.log 2>/dev/null || echo 0)" -lt 300 ]; then
@@ -570,7 +599,7 @@ jobs:
             fi
           fi
           mkdir -p /work/rapporto && sudo chmod a+r serial-giro*.log igd-giro*.log 2>/dev/null || true
-          cp serial*.log igd*.log kcbuild-intel.log HMLMetal.log /work/rapporto/ 2>/dev/null || true
+          cp serial*.log igd*.log kcbuild-intel.log chiavetta-intel.log giudice-lista.txt HMLMetal.log /work/rapporto/ 2>/dev/null || true
 
       - name: Carica i registri
         if: always()

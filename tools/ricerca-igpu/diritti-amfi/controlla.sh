@@ -5,6 +5,9 @@
 # niente. Solo nomi e numeri.
 #   controlla.sh CARTELLA_DI_ANATHEMA FILE_O_CARTELLA...
 # HML_DIRITTI_SEVERO=1: si ferma (codice 3) se un pezzo sarebbe rifiutato.
+# HML_DIRITTI_VOCI=FILE: scrive anche i CDHash dei pezzi (diritti-amfi.py --voci), per metterli nella lista della
+# chiavetta (chiavetta-intel.sh, HML_LISTA_VOCI). Si possono passare altre opzioni di diritti-amfi.py prima dei file
+# (per esempio --lista trustcache.bin).
 set -euo pipefail
 QUI=$(cd "$(dirname "$0")" && pwd)
 A=$1; shift
@@ -18,4 +21,5 @@ G=$(mktemp)
 trap 'rm -f "$G"' EXIT
 "$CC" -O1 -I"$K" -o "$G" "$QUI/giudice.c" "$K/devid.c" "$K/trustcache.c"
 S=(); [ "${HML_DIRITTI_SEVERO:-0}" = 1 ] && S=(--severo)
+[ -n "${HML_DIRITTI_VOCI:-}" ] && S+=(--voci "$HML_DIRITTI_VOCI")
 python3 -I "$QUI/../diritti-amfi.py" --giudice "$G" "${S[@]}" "$@" | sed 's/^/  /'
