@@ -29,6 +29,10 @@ vuote.
 - `MI_REPORT_HEAD`: scrive fin dove è stato letto l'anello, parola 4 della pagina di stato (del contesto e del motore: quale
   delle due usi la scheda vera con le execlist non è verificato). Saltandolo, il driver di Apple credeva pieno l'anello dopo
   32 KB di comandi e riavviava il motore. `HEAD` conta i giri nei bit 31:21.
+- Opzioni per le prove del panic «EL[0] was invalidated» (F8, spente se mancano): `gt-senza-report-head=on` salta di
+  nuovo `MI_REPORT_HEAD` come prima di `ae7d2db`, per vedere quando il driver riavvierebbe il motore; `gt-conti=on` scrive
+  ogni 30 s, senza la traccia completa, contesti e parole dell'anello di ogni motore, la coda, i riavvii (`GDRST`) e i
+  `MI_REPORT_HEAD` saltati. In `prova-igpu-macos` si passano con l'input `simulatore`.
 - `prove/gpu-prova.c`: nel sistema Linux di prova fa scrivere alla GPU tre numeri in memoria; atteso «PROVA GPU OK».
 - `crea-sistema-prova.sh` e `prova-linux.sh`: la taratura con il driver i915 di Linux.
 

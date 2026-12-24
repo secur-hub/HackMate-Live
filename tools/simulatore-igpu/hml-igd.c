@@ -253,6 +253,11 @@ struct HmlIgd {
     Engine eng[NENGINES];
     QEMUTimer *gt_timer;
     uint32_t gt_resets;
+    /* gt-senza-report-head=on (F8): MI_REPORT_HEAD saltato come prima di ae7d2db, per rifare il panic «EL[0]» */
+    bool gt_no_report_head;
+    uint32_t gt_report_skipped;
+    /* gt-conti=on (F8): ogni 30 s contesti, parole dell'anello, coda e riavvii, senza la traccia completa */
+    bool gt_conti;
 };
 
 #define LOG(s, ...) do { if ((s)->debug) { fprintf(stderr, "hml-igd: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
@@ -1647,6 +1652,12 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 gt_wait_flip(s, h);
                 break;
             case 0x07: {                                          /* MI_REPORT_HEAD: fin dove è stato letto l'anello */
+                if (s->gt_no_report_head) {                       /* come prima di ae7d2db: saltato */
+                    if (!s->gt_report_skipped++) {
+                        SAY("gt: MI_REPORT_HEAD saltato (gt-senza-report-head=on)");
+                    }
+                    break;
+                }
                 /* il driver di Apple conta così i posti liberi: senza risposta, dopo un giro (32 KB) crede fermo il
                  * motore e lo riavvia. Parola 4 della pagina di stato (i915, intel_read_status_page). Non verificato se
                  * con le execlist sia quella del contesto o quella del motore: si scrive in tutte e due. */
@@ -1908,8 +1919,8 @@ static void gt_reset(HmlIgd *s, uint32_t val)
             continue;
         }
         if (s->gt_resets <= 4 && g->ndiary) {
-            SAY("gt lavori riavvio n. %u del motore %s (GDRST %#x): in coda %d, ELSP a meta' %d, IIR %08x IMR %08x IER %08x, "
-                "CSB scritto fino a %u", s->gt_resets, eng_name[e], val, g->qn, g->elsp_n, R(s, GT_ISR(eng_bank[e]) + 8),
+            SAY("gt lavori riavvio n. %u a %" PRId64 " s del motore %s (GDRST %#x): in coda %d, ELSP a meta' %d, IIR %08x IMR %08x IER %08x, "
+                "CSB scritto fino a %u", s->gt_resets, now / NANOSECONDS_PER_SECOND, eng_name[e], val, g->qn, g->elsp_n, R(s, GT_ISR(eng_bank[e]) + 8),
                 R(s, GT_ISR(eng_bank[e]) + 4), R(s, GT_ISR(eng_bank[e]) + 0xC), g->csb_wp);
             for (uint32_t k = g->ndiary > GT_DIARIO ? g->ndiary - GT_DIARIO : 0; k < g->ndiary; k++) {
                 SAY("gt lavori riavvio:   %s -%" PRId64 " us %c %08x %08x", eng_name[e], (now - g->diary[k % GT_DIARIO].t) / 1000,
@@ -2159,7 +2170,7 @@ static void vblank_tick(void *opaque)
             s->flip_from[FLIP_CS], s->flip_from[FLIP_50080], s->flip_moved, s->flip_done, s->flip_irq, s->flip_waits);
     }
     /* ogni 30 s: i registri GT letti più spesso (un driver che aspetta il motore 3D li interroga in giro) */
-    if (++s->ticks % (60 * 30) == 0 && s->trace_gt) {
+    if (++s->ticks % (60 * 30) == 0 && (s->trace_gt || s->gt_conti)) {
         GString *g = g_string_new(NULL);
         for (int k = 0; k < 8; k++) {
             uint32_t best = 0, bo = 0;
@@ -2176,12 +2187,19 @@ static void vblank_tick(void *opaque)
             s->gt_reads[bo] = 0;
         }
         memset(s->gt_reads, 0, sizeof(s->gt_reads));
-        fprintf(stderr, "hml-igd: gt letture %us:%s\n", s->ticks / 60, g->len ? g->str : " nessuna");
+        if (s->trace_gt) {
+            fprintf(stderr, "hml-igd: gt letture %us:%s\n", s->ticks / 60, g->len ? g->str : " nessuna");
+        }
         g_string_truncate(g, 0);
         for (int e = 0; e < NENGINES; e++) {
             g_string_append_printf(g, " %s=%" PRIu64 "/%" PRIu64, eng_name[e], s->eng[e].runs, s->eng[e].cmds);
         }
-        fprintf(stderr, "hml-igd: gt lavori (contesti/comandi dell'anello):%s\n", g->str);
+        if (s->gt_conti) {
+            fprintf(stderr, "hml-igd: gt lavori %us (contesti/comandi dell'anello):%s; riavvii=%u, MI_REPORT_HEAD saltati=%u\n",
+                    s->ticks / 60, g->str, s->gt_resets, s->gt_report_skipped);
+        } else {
+            fprintf(stderr, "hml-igd: gt lavori (contesti/comandi dell'anello):%s\n", g->str);
+        }
         g_string_truncate(g, 0);
         for (int e = 0; e < NENGINES; e++) {
             g_string_append_printf(g, " %s=%d/%" PRIu64 "/%" PRIu64, eng_name[e], s->eng[e].qmax, s->eng[e].held,
@@ -2678,7 +2696,9 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("trace", HmlIgd, trace, false),
     DEFINE_PROP_BOOL("trace-gt", HmlIgd, trace_gt, false),
     DEFINE_PROP_BOOL("gt", HmlIgd, gt, true),
-    DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),             /* motore 3D vuoto (off = motori fermi, come prima) */
+    DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),
+    DEFINE_PROP_BOOL("gt-senza-report-head", HmlIgd, gt_no_report_head, false),  /* F8: come prima di ae7d2db */
+    DEFINE_PROP_BOOL("gt-conti", HmlIgd, gt_conti, false),             /* F8: conteggi del motore 3D ogni 30 s */             /* motore 3D vuoto (off = motori fermi, come prima) */
 };
 
 static const VMStateDescription vmstate_hml_igd = {
