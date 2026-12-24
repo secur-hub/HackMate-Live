@@ -32,7 +32,8 @@ vuote.
 - Opzioni per le prove del panic «EL[0] was invalidated» (F8, spente se mancano): `gt-senza-report-head=on` salta di
   nuovo `MI_REPORT_HEAD` come prima di `ae7d2db`, per vedere quando il driver riavvierebbe il motore; `gt-conti=on` scrive
   ogni 30 s, senza la traccia completa, contesti e parole dell'anello di ogni motore, la coda, i riavvii (`GDRST`) e i
-  `MI_REPORT_HEAD` saltati. In `prova-igpu-macos` si passano con l'input `simulatore`.
+  `MI_REPORT_HEAD` saltati; `gt-vecchio-riavvio=on` lascia coda e CSB come sono quando il driver scrive `GDRST`, come
+  prima di `acf8029`. In `prova-igpu-macos` si passano con l'input `simulatore`.
 - `prove/gpu-prova.c`: nel sistema Linux di prova fa scrivere alla GPU tre numeri in memoria; atteso «PROVA GPU OK».
 - `crea-sistema-prova.sh` e `prova-linux.sh`: la taratura con il driver i915 di Linux.
 

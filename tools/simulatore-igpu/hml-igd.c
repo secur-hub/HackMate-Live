@@ -258,6 +258,8 @@ struct HmlIgd {
     uint32_t gt_report_skipped;
     /* gt-conti=on (F8): ogni 30 s contesti, parole dell'anello, coda e riavvii, senza la traccia completa */
     bool gt_conti;
+    /* gt-vecchio-riavvio=on (F8): GDRST non tocca coda e CSB, come prima di acf8029 (si conta e si scrive soltanto) */
+    bool gt_old_reset;
 };
 
 #define LOG(s, ...) do { if ((s)->debug) { fprintf(stderr, "hml-igd: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
@@ -1912,6 +1914,13 @@ static void gt_reset(HmlIgd *s, uint32_t val)
     static const uint32_t bit[NENGINES] = { 1u << 1, 1u << 3, 1u << 2, 1u << 7, 1u << 4 };
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->gt_resets++;
+    if (s->gt_old_reset) {
+        if (s->gt_resets <= 4) {
+            SAY("gt lavori riavvio n. %u a %" PRId64 " s (GDRST %#x): ignorato come prima di acf8029 (gt-vecchio-riavvio=on)",
+                s->gt_resets, now / NANOSECONDS_PER_SECOND, val);
+        }
+        return;
+    }
     for (int e = 0; e < NENGINES; e++) {
         Engine *g = &s->eng[e];
         uint32_t base = eng_base[e];
@@ -2698,7 +2707,8 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("gt", HmlIgd, gt, true),
     DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),
     DEFINE_PROP_BOOL("gt-senza-report-head", HmlIgd, gt_no_report_head, false),  /* F8: come prima di ae7d2db */
-    DEFINE_PROP_BOOL("gt-conti", HmlIgd, gt_conti, false),             /* F8: conteggi del motore 3D ogni 30 s */             /* motore 3D vuoto (off = motori fermi, come prima) */
+    DEFINE_PROP_BOOL("gt-conti", HmlIgd, gt_conti, false),             /* F8: conteggi del motore 3D ogni 30 s */
+    DEFINE_PROP_BOOL("gt-vecchio-riavvio", HmlIgd, gt_old_reset, false), /* F8: GDRST come prima di acf8029 */             /* motore 3D vuoto (off = motori fermi, come prima) */
 };
 
 static const VMStateDescription vmstate_hml_igd = {
