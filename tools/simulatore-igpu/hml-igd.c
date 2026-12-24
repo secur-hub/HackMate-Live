@@ -2208,6 +2208,18 @@ static bool mode_limit(HmlIgd *s, int t, int port, int mode, char *why, size_t n
     return false;
 }
 
+/* i secondi delle righe e i vblank in un secondo: con monitor-4k=on il vblank segue il modo (anche 30 Hz), quindi i
+ * secondi vengono dall'orologio; senza, come sempre, 60 vblank al secondo */
+static uint32_t say_secs(HmlIgd *s)
+{
+    return s->mon4k ? qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / NANOSECONDS_PER_SECOND : s->ticks / 60;
+}
+
+static uint32_t ticks_per_s(HmlIgd *s)
+{
+    return s->mon4k ? MAX(1, (uint32_t)(NANOSECONDS_PER_SECOND / s->frame_ns)) : 60;
+}
+
 /* una riga «modo: ...» a ogni cambiamento; il vblank e PIPEDSL seguono il modo acceso */
 static void mode_say(HmlIgd *s, int port)
 {
@@ -2233,7 +2245,7 @@ static void mode_say(HmlIgd *s, int port)
     }
     if (strcmp(st, s->last_mode)) {
         pstrcpy(s->last_mode, sizeof(s->last_mode), st);
-        SAY("modo %us: %s", s->ticks / 60, st);
+        SAY("modo %us: %s", say_secs(s), st);
     }
 }
 
@@ -2281,7 +2293,7 @@ static void vblank_tick(void *opaque)
         }
         if (strcmp(st, s->last_state)) {
             pstrcpy(s->last_state, sizeof(s->last_state), st);
-            SAY("stato %us: %s", s->ticks / 60, st);
+            SAY("stato %us: %s", say_secs(s), st);
         }
         if (s->mon4k) {
             mode_say(s, s->skl ? skl_hdmi_port : PORT_B);
@@ -2289,14 +2301,15 @@ static void vblank_tick(void *opaque)
     }
     /* ogni 30 s, solo se ce ne sono stati: i cambi di immagine dall'inizio */
     uint32_t flips = s->flip_from[FLIP_MMIO] + s->flip_from[FLIP_CS] + s->flip_from[FLIP_50080];
-    if ((s->ticks + 1) % (60 * 30) == 0 && flips != s->flip_said) {
+    if ((s->ticks + 1) % (ticks_per_s(s) * 30) == 0 && flips != s->flip_said) {
         s->flip_said = flips;
         SAY("gt lavori schermo %us: cambi chiesti con PLANE_SURF=%u MI_DISPLAY_FLIP=%u 0x50080=%u, a un indirizzo nuovo=%u, "
-            "finiti=%u, interruzioni=%u, attesi dal motore=%u", (s->ticks + 1) / 60, s->flip_from[FLIP_MMIO],
+            "finiti=%u, interruzioni=%u, attesi dal motore=%u", s->mon4k ? say_secs(s) : (s->ticks + 1) / 60,
+            s->flip_from[FLIP_MMIO],
             s->flip_from[FLIP_CS], s->flip_from[FLIP_50080], s->flip_moved, s->flip_done, s->flip_irq, s->flip_waits);
     }
     /* ogni 30 s: i registri GT letti più spesso (un driver che aspetta il motore 3D li interroga in giro) */
-    if (++s->ticks % (60 * 30) == 0 && s->trace_gt) {
+    if (++s->ticks % (ticks_per_s(s) * 30) == 0 && s->trace_gt) {
         GString *g = g_string_new(NULL);
         for (int k = 0; k < 8; k++) {
             uint32_t best = 0, bo = 0;
@@ -2313,7 +2326,7 @@ static void vblank_tick(void *opaque)
             s->gt_reads[bo] = 0;
         }
         memset(s->gt_reads, 0, sizeof(s->gt_reads));
-        fprintf(stderr, "hml-igd: gt letture %us:%s\n", s->ticks / 60, g->len ? g->str : " nessuna");
+        fprintf(stderr, "hml-igd: gt letture %us:%s\n", say_secs(s), g->len ? g->str : " nessuna");
         g_string_truncate(g, 0);
         for (int e = 0; e < NENGINES; e++) {
             g_string_append_printf(g, " %s=%" PRIu64 "/%" PRIu64, eng_name[e], s->eng[e].runs, s->eng[e].cmds);
