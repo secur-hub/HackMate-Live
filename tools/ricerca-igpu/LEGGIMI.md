@@ -46,3 +46,9 @@ Il flusso `.github/workflows/prova-driver-intel.yml` fa tutto su GitHub. Scarica
   nelle classi `_MTLRenderPipelineState` e `_MTLComputePipelineState` di macOS 27 i 12 metodi
   `set*GlobalConstants{Base,Size}:` che il driver Metal Intel di Tahoe usa. `build.sh` la costruisce; `stub/` sono le
   descrizioni testuali delle sole funzioni di libSystem e libobjc che usa (nessun file Apple).
+- Audio HDMI/DisplayPort (A22, A25): `audio-hdmi.py` (analisi a tavolino, servizio di prova dentro macOS, rapporto e
+  conteggio del tono all'uscita audio di QEMU, con pezzi e buchi); `ioaudiohda-grafica.patch` (correzione di IOAudioHDA
+  2.0.0, GPL-3.0: trova la grafica Intel anche mentre il suo driver sta partendo) e `ioaudiohda-compila.sh` (lo compila
+  dal sorgente su Linux con LLVM e anathema-kextld; in `prova-igpu-macos` è `audio=ioaudiohda`, `audio=ioaudiohda-orig` è
+  la release senza correzione); `ioaudiohda-proposta-en.md` (testo in inglese per l'autore, da aprire a mano);
+  `pc-vero-audio.md` (cosa leggere sul PC vero dalla live Linux).

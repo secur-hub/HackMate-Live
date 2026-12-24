@@ -52,10 +52,25 @@ graphics lookup is too early.
 The patch is against v2.0.0 (`69160c3`), two files, about 70 lines: `IOAudioHDAController.hpp` and
 `IOAudioHDAHDMI.cpp`. I can open it as a pull request if you prefer.
 
-**Tested so far:** in a QEMU virtual machine with an emulated Intel graphics device and an emulated Intel HDMI codec
-(`8086:280b`), macOS 27 with the Intel framebuffer drivers from macOS 26: with the patch, IOAudioHDA finds the graphics
-while their driver is still starting, waits for the framebuffer, and creates the HDMI output without any dummy device.
-Not yet tested on real hardware; on a normal macOS boot (graphics driver already up) the new code path finds the same
-device as before and the timing does not change.
+**Tested so far** (virtual machine only, not yet on real hardware): QEMU with an emulated Intel graphics device and an
+emulated Intel HDMI codec (`8086:280b`) on an emulated `8086:a170` controller, macOS 27 with the Intel framebuffer
+drivers from macOS 26. Without the patch: `no Intel graphics found, no wait` and no output. With the patch, and no dummy
+device:
+
+```
+IOAudioHDA: graphics wait: Intel framebuffer after 8 s (graphics driver was still starting), reset 10 s later
+IOAudioHDA: IOAudioHDAExtraOutputs HDMI: codec 2: DAC 0x02 -> Pin 0x05
+IOAudioHDA: audio engines active (output)
+IOAudioHDA: IOAudioHDADisplayAudio port 5 pipe 1 (HDMI): codec 2 pin 0x05 DAC 0x02, 1 device, device 0x00, sense 0x80000000
+```
+
+The "HDMI" output shows up in Core Audio, `afplay` plays a 1 kHz test tone and the tone reaches the emulated display
+at 1000 Hz. On a normal macOS boot (graphics driver already up) the new lookup finds the same device as before and the
+timing does not change.
+
+Note on the build: I built it with upstream LLVM clang against the macOS SDK `Kernel.framework` headers (not with
+Xcode and `build.tool`), so please give it a build check with `build.tool`. The patch itself only uses `IOService` /
+`IORegistryEntry` calls that are in every kernel since macOS 11 (`getProvider`, `getChildIterator`, `getProperty`,
+`getBusyState`).
 
 Thanks!
