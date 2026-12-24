@@ -2149,6 +2149,72 @@ il 4K va al massimo a 30 Hz; (6) sotto macOS, con Metal e il monitor collegato p
 copia o estesa. **Prossimi passi:** per D, se vuole, unire `esterno=` nel simulatore; per A/D il piano spento con `metal=no`
 (capire chi deve chiamare la transazione di cambio immagine sulla seconda uscita) e il collegamento a caldo con Metal.
 
+**A27: monitor esterno senza Metal** (agente di A, 24/12, ramo `prova/a27` da `prova/a24`, proposta, non unito). Seguito di
+A24: perché con `metal=no` l'uscita esterna ha la pipe accesa ma il piano spento, e perché il collegamento a caldo spegne
+anche il pannello. Strumento nuovo: `HMLGraficaIntel` con l'argomento di avvio `hml_piano` (file `piani.cpp`, spento se
+manca): `hml_piano=1` scrive nel registro del kernel, ogni mezzo secondo quando cambiano, pipe, transcoder e piano 1 delle pipe
+A, B e C (solo letture, va bene anche sul PC vero); `=2` riaccende un piano già stato acceso che il driver lascia preparato
+ma spento dopo un cambio di modo; `=3` accende anche un piano mai acceso. In `prova-igpu-macos` i piani di tutte le pipe in
+ordine con i messaggi `[IGFB]`, e con `si-sw` l'opzione `hml_schermo=1` (la diagnosi dello schermo di `si-iop`).
+
+- **Chi accende il piano (causa trovata):** il driver dello schermo di Apple non accende mai da solo il piano di un'uscita
+  dopo un cambio di modo. Scrive `PLANE_CTL` con formato, tiling, dimensioni, passo e watermark, ma con il bit 31 spento
+  (B: `42000400`, poi `44000400`); il bit lo mettono solo le transazioni di cambio immagine. Il pannello all'avvio fa eccezione
+  perché il suo piano lo ha già acceso il firmware e il driver lo eredita (scrive `c4000000`, `c2000400`, `c4000400`, sempre
+  con il bit acceso). Con Metal (`si-iop`) le transazioni arrivano da IOPresentment e accendono i piani pochi secondi dopo
+  (`84082400`, `c4080400` con immagini sempre nuove); con `metal=no` non arriva nessuna transazione che accenda B.
+  All'avvio di WindowServer il cambio di immagine su FB0 («FB0: Flip called without enabling VBL») riscrive anche il piano B
+  spento (`44000400`). I cambi su FB1 («FB1: Flip called ...») usano sempre la stessa immagine (`0x4030c000`) e non accendono.
+- **Anche con il piano acceso a forza l'esterno resta nero:** con `hml_piano=3` il simulatore dice «IMMAGINE» sull'uscita B
+  (1920x1080, scrivania estesa), ma il contenuto resta 0% e non cambia mai in 15 minuti, mentre il pannello cambia di
+  continuo (100%). Quindi senza Metal **WindowServer non disegna sul secondo schermo**: nel framebuffer di FB1 non scrive
+  niente. Un driver «corretto» darebbe un monitor acceso ma nero. Senza Metal il monitor esterno non si può usare; la strada
+  è Metal (A24, `si-iop`: esteso e acceso).
+- **Il pannello che si spegne con il collegamento a caldo:** stessa causa. Al nuovo monitor il driver rifà la configurazione
+  di tutte le pipe (nuovo spazio nel buffer dei dati, `PLANE_BUF_CFG`) e scrive anche il piano A spento (`00000000`, poi
+  `44000400`); nessuno lo riaccende, perché la transazione che lo farebbe con `metal=no` non arriva. Non è un mirroring né un
+  cambio di schermo principale: WindowServer continua a disegnare nel framebuffer del pannello. **Correzione di prova:**
+  `hml_piano=2` riaccende il piano A (due volte, il driver lo rispegne una volta) e il pannello torna acceso con il contenuto
+  che cambia (100%) fino alla fine; l'esterno resta spento. È fatta alle spalle del driver di Apple (scrive `PLANE_CTL` e
+  `PLANE_SURF`): sul PC vero va provata con cautela, prima con `hml_piano=1`.
+- **Collegamento a caldo con Metal (`si-iop`, monitor dopo 120 s):** funziona. Alla spina il driver spegne tutti e due i piani
+  (come senza Metal), poi in circa 12 s le transazioni di IOPresentment li riaccendono: esterno 1920x1080 «immagine sua»
+  (scrivania estesa), pannello di nuovo acceso. A circa 12 minuti dall'avvio si spengono pipe e pannello: è il riposo dello
+  schermo di macOS (`mp_display_will_sleep_common` nel registro), non un errore. Nessun panic.
+- **`metal=si-sw` (con `hml_schermo=1`):** non aiuta. Il piano B il driver lo rispegne a ogni cambio di immagine del pannello
+  (riacceso 20 volte da `hml_piano`, sempre rispento) e l'esterno resta nero; il pannello nel simulatore è nero (0%) perché
+  la diagnosi dice che compone `CompositorMetal`, e il motore 3D finto non disegna. Le preferenze (`hml_pref`, `hml_cd`) non
+  sono state riprovate: A18 aveva già visto che non cambiano il compositore.
+- **`metal=live` (ramo `guida/metal-intel`), monitor dopo 120 s:** come `si-iop`. Alla spina i due piani si spengono, dopo circa 13 s le
+  transazioni li riaccendono: esterno 1920x1080 «immagine sua» (scrivania estesa), pannello acceso; 25 minuti senza panic,
+  più di 22000 cambi di immagine a indirizzi nuovi. Il contenuto è nero perché il motore 3D finto non disegna.
+
+| Run | Prova | Esito |
+| --- | --- | --- |
+| `51547245459` (rilancio di `51547195558`→`51547227705`, macchine Intel) | `metal=no`, `esterno=B`, `hml_piano=2` (prima versione, = `3` di ora) | B preparato e spento dal driver, acceso da `hml_piano`: «IMMAGINE» ma contenuto 0% fisso; pannello 100% |
+| `51547206812` | `metal=no`, `esterno=B` a caldo dopo 120 s, `hml_piano=2` (prima versione) | driver: A e B spenti dopo il nuovo modo; riaccesi: pannello 100% che cambia, esterno 0% |
+| `51547261374` (rilancio di `51547218257`→`51547241398`) | `si-iop`, `esterno=B` a caldo dopo 120 s, `hml_piano=1` | esterno e pannello riaccesi dalle transazioni in circa 12 s, scrivania estesa, nessun panic |
+| `51549860547` | `si-sw`, `esterno=B`, `hml_schermo=1`, `hml_piano=2` (prima versione) | B rispento a ogni cambio di immagine, esterno nero; pannello 0% (`CompositorMetal`, 3D finto) |
+| `51555692779` | `metal=live`, `esterno=B` a caldo dopo 120 s | come `si-iop`: piani riaccesi in circa 13 s, scrivania estesa, nessun panic in 25 minuti |
+| `51557826330` (rilancio di `51557772601`→`51557799281`) | `metal=no`, `esterno=B` a caldo dopo 120 s, `hml_piano=2` | pannello riacceso e vivo (100%) fino alla fine, esterno spento come previsto |
+
+**Lettura sul PC vero (proposta):** `tools/ricerca-igpu/pc-vero-uscite.sh` (ramo `prova/a27`), da lanciare come root dalla
+live: copia la VBT in una cartella locale (`/tmp/hml-uscite`, non va caricata né pubblicata), la decodifica con
+`intel_vbt_decode` se c'è e la legge anche da sé (porta, AUX, tipo, pin DDC, bit USB-C/Thunderbolt/LSPCON di ogni uscita),
+poi mostra lo stato delle uscite (`/sys/class/drm/card*-*/status`), l'encoder di i915 («DDI B», «DDI C») e le porte
+`/sys/class/typec`. Con `--stato` rifà solo l'ultima parte: un monitor su una USB-C alla volta dice quale USB-C va su quale
+DDI. Non è nella live e non tocca `raccogli.sh` né `hwprobe`: se va bene, la parte della VBT la può prendere E nella
+raccolta (senza mai caricare il file) e lo stato delle uscite C in `hwprobe`. Provata solo sulla VBT finta del simulatore e
+su quella del NUC8.
+
+**Da provare sul PC vero:** (1) `pc-vero-uscite.sh`, poi `--stato` con il monitor su una USB-C e poi sull'altra; (2) sotto
+macOS 27 senza Metal, con `hml_piano=1` negli argomenti di avvio: se il registro del kernel mostra lo stesso piano preparato
+ma spento (bit 31 a zero) sull'uscita esterna; (3) solo se serve, il collegamento a caldo con `hml_piano=2` (il pannello
+dovrebbe restare acceso; l'esterno resta nero); (4) con Metal, il monitor collegato prima e dopo l'avvio. **Consiglio pratico:**
+senza Metal non collegare il monitor esterno con macOS acceso (il pannello si spegne e nel simulatore resta nero fino alla fine) e non
+aspettarsi immagine sul monitor; con Metal collegarlo prima di accendere è la strada più sicura (A24), e a caldo nel
+simulatore funziona anche.
+
 ---
 
 ## 4. Domande degli amici a cui si è già risposto
@@ -2310,7 +2376,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 23/12 23:30 | A24 (agente di A) | **Latitude 5285, monitor esterno dalla USB-C** (chiesto dal proprietario; E8: DisplayPort della grafica, senza Thunderbolt): quali uscite della HD 620 vanno alle USB-C, connettori del framebuffer KBL per la piattaforma 59160000, simulatore `modello=kbl` con eDP più una DisplayPort esterna, collegamento a caldo | **finito** (§ 3.8, «A24: monitor esterno dalla USB-C del Latitude»). Tahoe 0x59160000: DDI B DisplayPort, DDI C HDMI (`connettori-kbl.py`, `--dp C` se servisse; nelle prove la C va in DisplayPort lo stesso). Simulatore `esterno=B|C`, `esterno-dopo`, `qom-set igd esterno-collegato` (spento se vuoto). Linux accende tutto, anche a caldo; macOS con `metal=no` vede il monitor e accende la pipe ma non il piano (e a caldo spegne anche il pannello); con Metal `si-iop` monitor acceso, scrivania estesa, 1920x1080. Ramo `prova/a24` (non va in `main`, proposta per D). Run `51455648761`, `51461547330` (Linux, rosse solo per un controllo mio, corretto), `51455652024`, `51455655034`, `51465176047`, `51465204771` (rilancio di `51465181303`), riuscite |
 | 24/12 09:30 | A25 (agente di A) | **Audio HDMI, seguito di A22** (chiesto dal proprietario): IOAudioHDA che trova la grafica anche mentre il suo driver sta ancora partendo (senza `hml-pci-esca`), prova macOS con il codec finto corretto (tono pulito), testo in inglese per l'autore (non inviato). Ramo `prova/a25` (da `prova/a22`), file solo nuovi o di A22 | in lavorazione |
 | 24/12 09:30 | A26 (agente di A) | **4K a 60 Hz, seguito di A23** (chiesto dal proprietario): `HMLGraficaIntel` che alza il CDCLK prima del driver di Apple (60 Hz anche con il firmware a 450 MHz), 4K con 32 MB di memoria riservata sul KBL portatile, lettura del CDCLK sul PC vero. Ramo `prova/a26` (da `prova/a23`) | in lavorazione |
-| 24/12 09:30 | A27 (agente di A) | **Monitor esterno senza Metal, seguito di A24** (chiesto dal proprietario): perché con `metal=no` la seconda uscita resta senza piano e il collegamento a caldo spegne il pannello; collegamento a caldo con Metal; lettura della VBT e delle uscite sul PC vero (solo in locale, non pubblicata). Ramo `prova/a27` (da `prova/a24`) | in lavorazione |
+| 24/12 09:30 | A27 (agente di A) | **Monitor esterno senza Metal, seguito di A24** (chiesto dal proprietario): perché con `metal=no` la seconda uscita resta senza piano e il collegamento a caldo spegne il pannello; collegamento a caldo con Metal; lettura della VBT e delle uscite sul PC vero (solo in locale, non pubblicata). Ramo `prova/a27` (da `prova/a24`) | **finito** (§ 3.8, «A27: monitor esterno senza Metal»). **Causa:** il driver di Apple, dopo un cambio di modo, prepara il piano ma lo lascia spento; lo accendono solo le transazioni di cambio immagine, che senza Metal non arrivano (il pannello all'avvio si salva perché il piano lo ha acceso il firmware). In più, senza Metal WindowServer non disegna sul secondo schermo: con il piano acceso a forza (`hml_piano=3`) l'esterno resta nero (0%). Il pannello che si spegne a caldo è la stessa cosa: correzione di prova `hml_piano=2` in `HMLGraficaIntel` (`piani.cpp`, spento di base), pannello di nuovo acceso e vivo. Con Metal (`si-iop` e `live`) il collegamento a caldo funziona: piani riaccesi in 12-13 s, scrivania estesa, nessun panic. `si-sw` non aiuta. Proposta `pc-vero-uscite.sh` (VBT e uscite, solo in locale). Run, tutte riuscite: `51547245459` (dopo `51547195558`, `51547227705`, macchine Intel), `51547206812`, `51547261374` (dopo `51547218257`, `51547241398`), `51549860547`, `51555692779`, `51557826330` (dopo `51557772601`, `51557799281`) |
 | 24/12 10:20 | A28 (agente di A) | **Prova dell'Anathema nuovo** (chiesta dal proprietario, § 3.5c): la nostra strada Intel (`chiavetta-intel.sh`, `kc-con-intel.sh`, Metal `si-iop`) con il `main` di Anathema `d7a1104` sul NUC8 simulato; che cosa si rompe (collezione, lista di fiducia, AMFI). Ramo `prova/a28`; `ANATHEMA_REV` su `main` e `prossima-versione` non si tocca | in lavorazione |
 | 24/12 10:20 | F (sessione nuova, chiesta dal proprietario) | **Anathema nuovo, adeguamenti del motore** con più agenti: `patches/` sul `main` `d7a1104` e sulla 0.1.2, `70-stick-portable.sh`, lista di fiducia e `--installed-xkc` nelle nostre collezioni, diritti AMFI dei nostri pezzi ad hoc, `metal-iop.py` allineato a `--gpu`. Rami `anathema/main-*` e `prova/f*`. Legge i risultati di A28 | **finito** (24/12): adeguamenti pronti sui rami `anathema/main-d7a1104` e `prova/f1`-`f5`; manca la copia completa con `d7a1104`; § 3.5c «F» |
 | 24/12 10:50 | F1 (agente di F) | **Patch e strumenti sull'Anathema nuovo:** `patches/` (03, 04, `anathema-media-x86.patch`) sulla `installer-v0.1.2` `a8b20fb` e sul `main` `d7a1104`, `m27src-*.Cargo.lock`, compilazione degli strumenti | ramo `anathema/main-d7a1104`, `prova/f1` | **finito** (24/12): ramo `anathema/main-d7a1104` `35c0c13`, strumenti `51555874752` (d7a1104) e `51555891881` (a8b20fb) riusciti; § 3.5c «F» |
