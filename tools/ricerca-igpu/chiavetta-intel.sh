@@ -189,7 +189,17 @@ log "passo 70 con i driver Intel"
 M=$W/m27
 mkdir -p "$M/deb"
 cp /work/m27/target_uuid "$M/target_uuid"
-mcopy -n -i /work/m27/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI "$W/BOOTX64.EFI"
+# Caricatore: di solito quello della copia (HML_CARICATORE=copia). Con una versione di Anathema diversa da quella della
+# copia (solo prove, come in prova/a28) si costruisce quello della versione (HML_CARICATORE=nuovo): dal loro main di
+# dicembre caricatore e AnathemaAMFI vanno in coppia (il caricatore rifiuta una collezione in cui AnathemaAMFI non prende
+# il controllo dell'interfaccia AMFI), quindi un caricatore 0.1.0 con una collezione del main non è una coppia provata.
+CARICATORE=
+if [ "${HML_CARICATORE:-copia}" = copia ]; then
+	mcopy -n -i /work/m27/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI "$W/BOOTX64.EFI"
+	CARICATORE=$W/BOOTX64.EFI
+else
+	log "caricatore costruito da Anathema $REV (non quello della copia)"
+fi
 P=tools/m27/r273/pipeline
 sed -i -e 's|--ext "$S/ext_ana" --ext "$KDK273/Extensions"|--ext "$S/ext_ana" --ext "$INTEL_EXT" --ext "$KDK273/Extensions"|' \
 	-e "s|com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel|com.apple.AppleGraphicsDeviceControl $ROOTS net.summyt.anathema.accel|" \
@@ -229,7 +239,8 @@ if [ $NUOVA = 1 ]; then
 	esac
 fi
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sdk/MacOSX.sdk \
-	LOADER_EFI=$W/BOOTX64.EFI INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
+	INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
+if [ -n "$CARICATORE" ]; then export LOADER_EFI=$CARICATORE; else unset LOADER_EFI; fi
 (cd "$P" && ./70-stick-portable.sh)
 cp "$M/stick/kcbuild.log" /work/kcbuild-intel.log
 grep -c AppleIntel "$M/stick/xkc_raw.bin.map" | sed 's/^/driver Intel nella collezione: /'

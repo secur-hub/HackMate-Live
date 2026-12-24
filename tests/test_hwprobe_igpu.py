@@ -313,7 +313,7 @@ class TahoeDriver(unittest.TestCase):
         script = (top / "tools/ricerca-igpu/chiavetta-intel.sh").read_text(encoding="utf-8")
         copied = (top / "scripts/03-configure-autostart.sh").read_text(encoding="utf-8")
         used = set(re.findall(r"\$RICERCA/([\w.-]+)", script))
-        self.assertEqual(used, {"HMLGraficaIntel", "memoria-kbl.py"})
+        self.assertEqual(used, {"HMLGraficaIntel", "memoria-kbl.py", "collezione-anathema.py"})
         self.assertNotIn("/ricerca/", script.replace("tools/ricerca-igpu", ""), "in the live the folder is another one")
         for name in used:
             self.assertIn(f"tools/ricerca-igpu/{name}\"", copied)
