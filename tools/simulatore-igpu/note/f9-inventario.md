@@ -9,7 +9,7 @@ immagini, niente byte dei kernel di Apple (dei kernel ci sono solo indirizzi, lu
 | `51640447938` | cfl | `inventario=on` | 0%, cambiato 2 volte |
 | `51640465010` | cfl | `inventario=on,blitter=on` | 0%, cambiato 2 volte |
 | `51651893938` | cfl | `inventario=on,blitter=on,disegno-3d=on` (disegno 3D di F10) | **97-98% su un'immagine (3-13 colori), 14-15% sull'altra (23-27 colori)**, cambiato 26 volte |
-| `51661817706` | skl | come sopra | vedi sotto |
+| `51661817706` | skl (HD 530) | come sopra | **98-99% su un'immagine (3-4 colori), 2-3% sull'altra (24 colori)**, cambiato 21 volte |
 
 In tutte: `CompositorMetal`, nessun panic, nessun crash di WindowServer, 12.000-18.000 command buffer senza errori.
 
@@ -25,8 +25,12 @@ In tutte: `CompositorMetal`, nessun panic, nessun crash di WindowServer, 12.000-
 - **Il blitter da solo non accende niente:** con `blitter=on` i blit sono eseguiti (circa 25 milioni di punti) ma lo
   schermo resta allo 0%, perché lo scrive solo il 3D. Solo il 5% dei punti copiati ha un colore non nero (1,3 milioni su
   24,8 milioni, run `51651893938`): molte IOSurface sono ancora vuote o nere quando vengono caricate.
-- **Con il blitter e il disegno 3D di F10 insieme lo schermo si accende** (97-98% dei punti su un'immagine). I colori
-  sono pochi (3-27): è un riempimento grosso più qualche dettaglio, non ancora la scrivania vera.
+- **Con il blitter e il disegno 3D di F10 insieme lo schermo si accende**: 97-98% dei punti su un'immagine con cfl,
+  98-99% con skl (HD 530). I colori sono pochi (3-27): è un riempimento grosso più qualche dettaglio, non ancora la
+  scrivania vera. Le due immagini che si alternano restano molto diverse (98% e 2-15%), perché WindowServer ridisegna
+  solo le zone cambiate e alcuni disegni il simulatore li salta.
+- Con skl (`51661817706`): 509.925 `3DPRIMITIVE` in 30 minuti, 323.993 disegnati da `disegno-3d`, 136.735 sullo
+  schermo; 934 blit eseguiti; nessun panic.
 
 ## Comandi ricevuti (run `51640465010`, cfl, dall'inizio fino a 1.739 s)
 
