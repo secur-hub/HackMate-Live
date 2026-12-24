@@ -1,0 +1,21 @@
+#!/bin/bash
+# Controllo dei diritti dei pezzi preparati (metal-pezzi.sh, gl-pezzi.sh, video-pezzi.sh), solo con un Anathema che li
+# controlla all'avvio (AnathemaAMFI con b473d35b, #415, nel main d7a1104; non nella 0.1.x): compila il giudice con il
+# devid.c di quella versione e dice, per ogni Mach-O, se AnathemaAMFI lo rifiuterebbe. Con le versioni vecchie non fa
+# niente. Solo nomi e numeri.
+#   controlla.sh CARTELLA_DI_ANATHEMA FILE_O_CARTELLA...
+# HML_DIRITTI_SEVERO=1: si ferma (codice 3) se un pezzo sarebbe rifiutato.
+set -euo pipefail
+QUI=$(cd "$(dirname "$0")" && pwd)
+A=$1; shift
+K=$A/tools/m27/kext/AnathemaAMFI
+if ! grep -q anx_ents_platform_check "$K/devid.c" 2>/dev/null; then
+	echo "  diritti: questa versione di AnathemaAMFI non rifiuta i diritti riservati, nessun controllo"
+	exit 0
+fi
+CC=${CC:-$(command -v cc || command -v clang)}
+G=$(mktemp)
+trap 'rm -f "$G"' EXIT
+"$CC" -O1 -I"$K" -o "$G" "$QUI/giudice.c" "$K/devid.c" "$K/trustcache.c"
+S=(); [ "${HML_DIRITTI_SEVERO:-0}" = 1 ] && S=(--severo)
+python3 -I "$QUI/../diritti-amfi.py" --giudice "$G" "${S[@]}" "$@" | sed 's/^/  /'

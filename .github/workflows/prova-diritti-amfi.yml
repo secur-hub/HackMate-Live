@@ -1,0 +1,122 @@
+# Diritti (entitlements) dei nostri pezzi firmati e AnathemaAMFI del main nuovo di Anathema (b473d35b, #415): un
+# programma fuori dalla lista di fiducia che dichiara un diritto riservato ad Apple viene rifiutato all'avvio. Controllo
+# statico, pochi minuti, niente macOS: si compilano i nostri pezzi come fanno i nostri script (clang e lld, m27aot
+# --sign) e li si giudica con il codice vero di AnathemaAMFI (devid.c e trustcache.c compilati sul computer,
+# tools/ricerca-igpu/diritti-amfi/giudice.c). Con `pezzi_apple` anche i pacchetti Intel di Tahoe dall'artifact cifrato di
+# prova-metal-intel: aperti con CHIAVE_PERSONALE solo qui, mai pubblicati. Rapporto solo testo: nomi dei diritti, CDHash.
+name: prova-diritti-amfi
+
+on:
+  workflow_dispatch:
+    inputs:
+      anathema:
+        description: "Commit di Anathema da cui prendere AnathemaAMFI e m27aot (predefinito: il main d7a1104)"
+        type: string
+        default: "d7a1104c9a0aab6875da7c0f14e9742f0544db77"
+      pezzi_apple:
+        description: "Corsa di prova-metal-intel con i pacchetti di Tahoe cifrati (vuoto: solo i pezzi nostri)"
+        type: string
+        default: "51092888990"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  diritti:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Attrezzi, giudice e m27aot (Anathema ${{ inputs.anathema }})
+        env:
+          REV: ${{ inputs.anathema }}
+        run: |
+          [[ "$REV" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Commit non valido."; exit 1; }
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang lld zstd >/dev/null
+          A=$RUNNER_TEMP/anathema; git init -q "$A"; git -C "$A" remote add origin https://github.com/summythq/anathema
+          git -C "$A" fetch -q --depth 1 origin "$REV" && git -C "$A" checkout -q FETCH_HEAD
+          K=$A/tools/m27/kext/AnathemaAMFI
+          if grep -q anx_ents_platform_check "$K/devid.c" 2>/dev/null; then
+            cc -O1 -Wall -I"$K" -o "$RUNNER_TEMP/giudice" tools/ricerca-igpu/diritti-amfi/giudice.c "$K/devid.c" "$K/trustcache.c"
+            echo "GIUDICE=$RUNNER_TEMP/giudice" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Questa versione di AnathemaAMFI non ha il controllo dei diritti (b473d35b): solo il riassunto in Python."
+          fi
+          (cd "$A/tools/m27/aot" && CARGO_TARGET_DIR=$RUNNER_TEMP/aot cargo build -q --release --locked 2>&1 | grep -E '^error' || true)
+          test -x "$RUNNER_TEMP/aot/release/m27aot"
+          echo "M27AOT=$RUNNER_TEMP/aot/release/m27aot" >> "$GITHUB_ENV"
+
+      - name: Prova dello strumento (Mach-O finti)
+        run: python3 tools/ricerca-igpu/prova-diritti-amfi/prova.py
+
+      - name: Pezzi nostri, compilati come negli script (clang, lld, m27aot --sign)
+        run: |
+          set -o pipefail
+          S=$RUNNER_TEMP/sorgenti; P=$RUNNER_TEMP/nostri; mkdir -p "$S" "$P"
+          # l'adattatore più recente è sul ramo di D; i programmi di prova GL e video sono su main
+          git archive origin/guida/metal-intel tools/ricerca-igpu/HMLMetalAdattatore | tar -x -C "$S"
+          git archive origin/main tools/ricerca-igpu/HMLProvaGL tools/ricerca-igpu/HMLProvaVideo | tar -x -C "$S"
+          sh "$S/tools/ricerca-igpu/HMLMetalAdattatore/build.sh" "$P/metal"
+          sh "$S/tools/ricerca-igpu/HMLProvaGL/build.sh" "$P/gl"
+          sh "$S/tools/ricerca-igpu/HMLProvaVideo/build.sh" "$P/video"
+          # come metal-pezzi.sh, gl-pezzi.sh, video-pezzi.sh e metal-plugin-generico.sh: m27aot --sign senza --entitlements
+          # su un file che prima aveva diritti riservati (qui l'adattatore firmato apposta con un diritto inventato)
+          cp "$P/metal/HMLMetalAdattatore.dylib" "$P/metal/rifirmato.dylib"
+          printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
+            '<key>com.apple.private.finto</key><true/></dict></plist>' > "$RUNNER_TEMP/finti.plist"
+          "$M27AOT" --sign "$P/metal/rifirmato.dylib" --ident com.apple.finto --entitlements "$RUNNER_TEMP/finti.plist"
+          echo "== prima (con il diritto inventato):"
+          python3 -I tools/ricerca-igpu/diritti-amfi.py ${GIUDICE:+--giudice "$GIUDICE"} "$P/metal/rifirmato.dylib" | sed -n '3,5p'
+          "$M27AOT" --sign "$P/metal/rifirmato.dylib" --ident com.apple.finto
+          echo "== tutti i pezzi nostri (rifirmato.dylib: dopo m27aot --sign come nei nostri script)"
+          python3 -I tools/ricerca-igpu/diritti-amfi.py ${GIUDICE:+--giudice "$GIUDICE"} --severo "$P" | tee "$RUNNER_TEMP/rapporto-diritti.txt"
+
+      - name: Pacchetti di Tahoe, dall'artifact cifrato
+        if: ${{ inputs.pezzi_apple != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: PERSONALE-cifrato-metal-intel-tahoe
+          path: ${{ runner.temp }}/cifrato
+          run-id: ${{ inputs.pezzi_apple }}
+          github-token: ${{ github.token }}
+
+      - name: Pacchetti di Tahoe, così come sono e dopo la nostra rifirma (solo nomi)
+        if: ${{ inputs.pezzi_apple != '' }}
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          set -o pipefail
+          T=$RUNNER_TEMP/tahoe; mkdir -p "$T"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE \
+            -in "$RUNNER_TEMP/cifrato/metal-intel-tahoe-25G342.tar.zst.enc" | zstd -dq | tar -xf - -C "$T" ./Extensions ./ricostruiti
+          G=${GIUDICE:+--giudice $GIUDICE}
+          { echo; echo "== Tahoe, firme di Apple così come sono (video-pezzi.sh con HML_VIDEO_FIRMA=apple, il resto prima della rifirma)"
+            python3 -I tools/ricerca-igpu/diritti-amfi.py $G "$T/Extensions"
+          } | tee -a "$RUNNER_TEMP/rapporto-diritti.txt"
+          # la rifirma dei nostri script: driver Metal ricostruito, plugin del compilatore, driver GL, driver video
+          E=$T/Extensions
+          install -m 755 "$T/ricostruiti/AppleIntelKBLGraphicsMTLDriver.dylib" "$E/AppleIntelKBLGraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelKBLGraphicsMTLDriver"
+          "$M27AOT" --sign "$E/AppleIntelKBLGraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelKBLGraphicsMTLDriver" --ident com.apple.driver.AppleIntelKBLGraphicsMTLDriver
+          git show origin/guida/metal-intel:tools/ricerca-igpu/metal-plugin-generico.sh > "$RUNNER_TEMP/plugin-generico.sh"
+          bash "$RUNNER_TEMP/plugin-generico.sh" "$E/AppleIntelGraphicsShared.bundle" "$M27AOT"
+          for b in AppleIntelKBLGraphicsGLDriver AppleIntelKBLGraphicsVADriver; do
+            f=$E/$b.bundle/Contents/MacOS/$b
+            [ -f "$f" ] && "$M27AOT" --sign "$f" --ident "com.apple.$b" || echo "  $b: eseguibile assente"
+          done
+          { echo; echo "== Tahoe dopo la rifirma ad hoc dei nostri script"
+            python3 -I tools/ricerca-igpu/diritti-amfi.py $G --severo "$E"
+          } | tee -a "$RUNNER_TEMP/rapporto-diritti.txt"
+          rm -rf "$T"
+
+      - name: Rapporto (solo testo)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapporto-diritti-amfi
+          path: ${{ runner.temp }}/rapporto-diritti.txt
+          retention-days: 30
+          if-no-files-found: ignore

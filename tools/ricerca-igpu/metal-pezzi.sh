@@ -74,4 +74,6 @@ install -m 755 "$R/$DRV.dylib" "$E/$DRV.bundle/Contents/MacOS/$DRV"
 rm -rf "$E/$DRV.bundle/Contents/_CodeSignature"
 "$M27AOT" --sign "$E/$DRV.bundle/Contents/MacOS/$DRV" --ident "com.apple.driver.$DRV"
 "$REPO/tools/ricerca-igpu/HMLMetalAdattatore/build.sh" "$R/radice/usr/lib"
+log "diritti dei pezzi e AnathemaAMFI ($ANATHEMA_REV)"
+bash "$REPO/tools/ricerca-igpu/diritti-amfi/controlla.sh" "$R/anathema" "$R/radice"
 (cd "$R/radice" && find . -type f -printf '%s\t%p\n' | sort -k2)
