@@ -1794,6 +1794,62 @@ solo su Linux generico (flusso e mascheratura), non ancora nella live.
 Intel non vanno installati finché non è pronta la correzione dei 32 MB di D); la voce 0bda:8153 di `anathema-compat.json`
 (Anathema) indica solo `AppleUSBHostMergeProperties`, fuorviante.
 
+**A24: monitor esterno dalla USB-C del Latitude** (agente di A, 23-24/12, ramo `prova/a24` da `prova/schermo-metal`, proposta
+per D, non unito). Il 5285 non ha HDMI: un monitor esterno passa solo dalle due USB-C (DisplayPort in modalità alternativa,
+senza Thunderbolt, E8). Un adattatore USB-C → HDMI è un convertitore DisplayPort → HDMI: per la grafica è sempre DisplayPort.
+
+- **Quali uscite della grafica (ipotesi, da verificare):** i Kaby Lake U hanno, oltre all'eDP (DDI A), solo due uscite
+  digitali, DDI B e DDI C (scheda tecnica Intel della 7ª generazione U; il simulatore lo dice già in `SFUSE_STRAP`). Con due
+  USB-C video la cosa più probabile è una USB-C per uscita (B con AUX B, C con AUX C), con il controller USB-C che fa da
+  ponte e passa l'HPD; non ho trovato fonti pubbliche con la tabella video (VBT) di un 5285, e quella vera non è ancora stata letta.
+- **Il driver dello schermo di Tahoe (25G342), piattaforma 0x59160000** (letto con `tools/ricerca-igpu/connettori-kbl.py`, stessi
+  numeri della tabella di WhateverGreen): `[0]` DDI A, busId 0, pipe 8, LVDS (pannello); `[1]` **DDI B, busId 5, DisplayPort**;
+  `[2]` **DDI C, busId 4, HDMI**; flag 0x0B0B. Niente WhateverGreen (Lilu non va sotto Anathema): se servisse, `connettori-kbl.py
+  --dp C` dichiara DisplayPort l'uscita C cambiando 1 byte del driver, come le altre correzioni a file (`HML_KBL_DP=C` in
+  `chiavetta-intel.sh`, dopo la correzione dei 32 MB; provato sul driver vero con e senza `memoria-kbl.py`). Nelle prove però
+  **non serve**: il driver sente il monitor dal canale AUX e accende la C in DisplayPort anche se la tabella dice HDMI.
+- **Simulatore:** `modello=kbl,esterno=B|C` (spento se vuoto) mette un monitor DisplayPort 1920x1080 (EDID sua, altri modi fino
+  a 2560x1600) dietro la USB-C: solo canale AUX (DPCD, EDID), nessun DDC sul GMBUS, HPD con `SHOTPLUG_CTL`/`SDEISR` di Sunrise
+  Point, seconda console; `esterno-dopo=N` lo collega N secondi dopo che il driver accende il rilevamento, `qom-set igd
+  esterno-collegato on|off` lo collega o stacca a mano. Con `esterno=B` la DisplayPort della VBT passa sull'uscita B. Il
+  registro dice «monitor esterno: IMMAGINE ... copia» o «immagine sua» (scrivania estesa). In `prova-igpu-macos` le opzioni
+  `esterno` (no, B, C, C-dp) ed `esterno_dopo`; in `prova-simulatore-linux` tre prove nuove.
+- **Linux (i915):** accende pannello e monitor esterno insieme (copia della console), su B e su C, anche collegato a caldo
+  («hotplug event received ... long») e con la ROM. Run `51461547330`: cfl, skl e kbl uguali a `main`, le tre prove nuove con
+  pannello e monitor accesi; risulta rossa solo per un controllo mio (con la ROM i915 è `card1`), corretto dopo in `9ba5ebc`
+  e non rilanciato. `51455648761` rossa per lo stesso tipo di controllo (`pipefail`).
+- **macOS 27, `metal=no`:** il driver vede il monitor (FB1 per la B, FB2 per la C), legge DPCD ed EDID dal canale AUX, addestra
+  il collegamento e accende transcoder e pipe, ma **il piano dell'uscita esterna resta spento**: WindowServer in software non
+  ci disegna (nel driver il bit di accensione del piano lo mettono le transazioni di cambio immagine, `PerformFlipTransaction`).
+  Il collegamento a caldo è visto («FB1 Conection status change: Disconnected --> Connected», impulso lungo letto e cancellato
+  in `SHOTPLUG_CTL`), ma dopo il nuovo modo **si spegne anche il piano del pannello** e resta nero fino alla fine. Quindi
+  senza Metal il monitor esterno non dà immagine e collegarlo ad avvio fatto può spegnere il pannello: sul PC vero è
+  probabile lo stesso comportamento (è il driver di Apple), da verificare.
+- **macOS 27, Metal `si-iop`:** **il monitor esterno si accende** (piano acceso a circa 200 s), 1920x1080 (il modo preferito
+  dell'EDID), 4 corsie a 5,4 Gbit/s, **scrivania estesa** (immagine sua, non quella del pannello); il pannello resta acceso. Il
+  contenuto è nero su tutti e due perché il motore 3D del simulatore non disegna (come nelle altre prove Metal). Collegamento a
+  caldo con Metal non provato.
+
+| Run | Prova | Esito |
+| --- | --- | --- |
+| `51455648761` | Linux, tre prove nuove | i915 accende tutto; rossa per il controllo della tabella (`pipefail`) |
+| `51461547330` | Linux, ripetuta | cfl/skl/kbl uguali a `main`, B, B a caldo e C accesi; rossa per `card1` (controllo corretto in `9ba5ebc`) |
+| `51455652024` | macOS, kbl, `esterno=B`, `metal=no` | monitor visto, collegamento addestrato, pipe B accesa, piano spento; pannello 100% |
+| `51455655034` | macOS, kbl, `esterno=C`, `metal=no` | come B: DisplayPort sulla C nonostante il tipo HDMI della tabella |
+| `51465176047` | macOS, kbl, `esterno=B`, a caldo dopo 120 s | collegamento visto, nuovo modo, piani del pannello e dell'esterno spenti fino alla fine |
+| `51465204771` (rilancio di `51465181303`, macchina Intel) | macOS, kbl, `esterno=B`, `metal=si-iop` | monitor esterno acceso, scrivania estesa, pannello acceso |
+
+**Da verificare sul PC vero (servono la live e un monitor):** (1) la VBT: `cat /sys/kernel/debug/dri/*/i915_vbt > vbt.bin`
+dalla live (`raccogli.sh` oggi non la prende e `hwprobe/igpu.py` non ha trovato la firma della OpRegion; proposta per E: aggiungerla
+alla raccolta, la VBT di Dell non va pubblicata) e `intel_vbt_decode`: porta (DPB/DPC), AUX, tipo di ogni figlio; (2) con un
+cavo USB-C → DisplayPort, una USB-C alla volta: `cat /sys/class/drm/card*-DP-*/status` e, con `drm.debug=0x6`, le righe
+«[ENCODER:...:DDI B]» o «DDI C»: dice quale USB-C va a quale uscita; (3) il collegamento a caldo sotto Linux (spina dopo
+l'avvio); (4) che la modalità alternativa la gestisca da sola il firmware (sotto Linux senza `ucsi`); (5) un adattatore USB-C →
+HDMI: è un convertitore DisplayPort → HDMI, il DPCD lo dice (porta a valle HDMI); se la USB-C dà solo 2 corsie (USB 3 insieme)
+il 4K va al massimo a 30 Hz; (6) sotto macOS, con Metal e il monitor collegato prima di accendere: quale FB si accende, modo,
+copia o estesa. **Prossimi passi:** per D, se vuole, unire `esterno=` nel simulatore; per A/D il piano spento con `metal=no`
+(capire chi deve chiamare la transazione di cambio immagine sulla seconda uscita) e il collegamento a caldo con Metal.
+
 ---
 
 ## 4. Domande degli amici a cui si è già risposto
@@ -1952,7 +2008,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 23/12 14:00 | A21 (agente di A) | **Video, come dare l'identità di un Mac sotto Anathema in modo pulito** (`hw.model`, `board-id`, piattaforma: da dove li prende Anathema, NVRAM o albero dei dispositivi) e la codifica H.264 che si ferma al terzo fotogramma (A12). Solo a tavolino e prove `prova-video-intel`; si accorda con A20 sull'identità | **finito** (§ 3.3, «A21: identità di un Mac per tutto il sistema e codifica H.264 ferma al terzo fotogramma»). (1) In Anathema `hw.model` è fisso nel driver della piattaforma (`getModelName`), `model`/`compatible` della radice li scrive il caricatore, il `board-id` non lo pubblica nessuno (AppleSMBIOS non c'è più), la NVRAM è solo in memoria. **Proposta per B: `tools/ricerca-igpu/anathema-identita.patch`** (argomenti di avvio `anacpi_model`/`anacpi_board`); provata: **decodifica hardware H.264 e HEVC con l'identità dal sistema, e basta il solo `board-id`**; WindowServer con l'identità per tutto il sistema disegna (schermo 100%, cambiato 9 volte, `metal=no`). (2) **Codifica H.264: limite del simulatore** — il codificatore comincia al terzo fotogramma per il riordino (al primo con `hwrt`), poi ripete 314 volte invio + attesa sul `vcs` perché il batch PAK è a zero (lo riempirebbe il kernel VME sul `rcs`, che il simulatore non esegue); poi panic «EL[0] was invalidated!!» (per D). Run `51358060355`, `51358099363` (rilancio di `51358075305`), `51360036910`, `51369789639` (rilanci di `51369705866`, `51369745513`), `51380773811`; `51373797040` (rilancio di `51373771656`) non partita (copia non scaricata). Ramo `prova/a21` |
 | 23/12 23:30 | A22 (agente di A) | **Audio via HDMI/DisplayPort con la grafica Intel sotto macOS 27** (chiesto dal proprietario): in 27 non ci sono AppleHDA né IOHDAFamily (E4); che cosa serve per il codec HDMI Intel (8086:280b/280f e simili), ELD dal framebuffer di Tahoe, AnathemaHDA o IOAudioHDA 2.0.0 (che sa fare l'HDMI Intel), e prova nel simulatore con un codec HDMI finto. Il simulatore è di D: le modifiche a `hml-igd.c` o a QEMU solo sul ramo `prova/a22` (da `prova/schermo-metal`), come proposta per D | in corso, ramo `prova/a22` |
 | 23/12 23:30 | A23 (agente di A) | **Risoluzioni alte, 4K a 60 Hz** (chiesto dal proprietario): monitor finto con EDID 4K (3840x2160 a 60 e a 30), limiti di HDMI 2.0 dell'LSPCON del NUC8 e di HDMI 1.4 della HD 530, memoria riservata e apertura per lo schermo, modo scelto da macOS 27, anche con Metal (`metal=si-iop`/`live`). Modifiche al simulatore solo sul ramo `prova/a23` (da `prova/schermo-metal`), come proposta per D | in corso, ramo `prova/a23` |
-| 23/12 23:30 | A24 (agente di A) | **Latitude 5285, monitor esterno dalla USB-C** (chiesto dal proprietario; E8: DisplayPort della grafica, senza Thunderbolt): quali uscite della HD 620 vanno alle USB-C (DDI, VBT tipica dei Dell KBL), connettori del framebuffer KBL per la piattaforma 59160000, simulatore `modello=kbl` con eDP più una DisplayPort esterna, collegamento a caldo. Modifiche al simulatore solo sul ramo `prova/a24` (da `prova/schermo-metal`), come proposta per D | in corso, ramo `prova/a24` |
+| 23/12 23:30 | A24 (agente di A) | **Latitude 5285, monitor esterno dalla USB-C** (chiesto dal proprietario; E8: DisplayPort della grafica, senza Thunderbolt): quali uscite della HD 620 vanno alle USB-C, connettori del framebuffer KBL per la piattaforma 59160000, simulatore `modello=kbl` con eDP più una DisplayPort esterna, collegamento a caldo | **finito** (§ 3.8, «A24: monitor esterno dalla USB-C del Latitude»). Tahoe 0x59160000: DDI B DisplayPort, DDI C HDMI (`connettori-kbl.py`, `--dp C` se servisse; nelle prove la C va in DisplayPort lo stesso). Simulatore `esterno=B|C`, `esterno-dopo`, `qom-set igd esterno-collegato` (spento se vuoto). Linux accende tutto, anche a caldo; macOS con `metal=no` vede il monitor e accende la pipe ma non il piano (e a caldo spegne anche il pannello); con Metal `si-iop` monitor acceso, scrivania estesa, 1920x1080. Ramo `prova/a24` (non va in `main`, proposta per D). Run `51455648761`, `51461547330` (Linux, rosse solo per un controllo mio, corretto), `51455652024`, `51455655034`, `51465176047`, `51465204771` (rilancio di `51465181303`), riuscite |
 | 22/12 15:05 | B | Metal, analisi a tavolino di `initializeDevice:sharedRef:` (proposta di A qui sotto): `metal-analisi.py`, `prova-metal-analisi/`, `prova-metal-intel.yml` | **causa trovata** (§ 3.4c): `hwCaps`+0x14 = 0 nella risposta al selettore 0xb. Run `51092888990` (`prova-metal-intel`), `51097446727`, `51097942256`, `51098294301` (`prova-metal-analisi`), tutti riusciti. **Trovato anche** chi calcola quel campo nel kext `AppleIntelKBLGraphics`: sono le unità di calcolo, registri 0xA260/64/68, che il simulatore dava a 0 (nuovi `kernel-campo.py` e `prova-kernel-campo.yml`), run `51102156003` e `51102387995` fermi alla prova sul driver finto, prima di scaricare; `51103024731` (licenza accettata dal proprietario), poi senza scaricare `51104239354`, `51104655545`, `51105001091`, `51105654471`, `51106177340`, `51106698444`, `51107101448`, `51107540830`, tutti riusciti. `hml-igd.c` corretto; tocca ad A riprovare |
 | 22/12 17:26 | B | Metal: prova `prova-igpu-macos` sul NUC8 (cfl, `metal=diagnosi`, stesse opzioni di `51085250581`) con `hml-igd.c` corretto, chiesta dal proprietario | run `51109293717`, **finita**: il dispositivo Metal nasce, poi crash di `MTLCompilerService` (§ 3.4c). Il seguito lo tiene A |
 | 23/12 | E (sessione nuova, chiesta dal proprietario) | **Latitude 5285, tutto tranne la grafica:** Wi-Fi Intel 8265 e Bluetooth, adattatori Ethernet USB-C, audio ALC3253, touchscreen e touchpad I2C, tastiera staccabile, batteria e sensori ACPI, luminosità/tasti, sospensione, lettore SD, fotocamera, porte USB-C/Thunderbolt. Con più agenti in parallelo. Tiene `tools/ricerca-latitude/**` e i suoi `prova-latitude-*.yml`. **Non tocca** la grafica e `tools/simulatore-igpu/**` (D), i file Metal e AMD (A), patch e `ANATHEMA_REV` (B) | agenti E1-E8 **finiti**; risultati in § 3.8, tabella in § 4 (Dell), passi in § 5 punto 3. Prova E3 `51300216222` riuscita. Resta: i dati della live dal PC vero |
