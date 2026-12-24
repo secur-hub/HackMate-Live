@@ -18,7 +18,7 @@ import re
 
 from . import pci
 from .i18n import F_
-from .util import Tree, parse_int
+from .util import Tree, clean_label, parse_int
 
 BUS_USB = 0x03
 BUS_BLUETOOTH = 0x05
@@ -106,7 +106,9 @@ def collect_input(tree: Tree, pci_devices: list[dict], acpi: dict) -> dict:
             continue
         bus = dev.get("bus")
         sysfs = dev.get("sysfs", "")
-        entry = {"name": dev.get("name", ""), "bus": f"0x{bus:04x}" if bus is not None else "", "sysfs": sysfs,
+        # A Bluetooth device's name is often given by its owner ("Anna's Magic Trackpad"): not saved
+        name = "(bluetooth)" if bus == BUS_BLUETOOTH else clean_label(dev.get("name", ""))
+        entry = {"name": name, "bus": f"0x{bus:04x}" if bus is not None else "", "sysfs": sysfs,
                  "acpi_hid": "", "type": "", "detail": "", "confidence": ""}
         last_pci = ""
         for comp in sysfs.split("/"):

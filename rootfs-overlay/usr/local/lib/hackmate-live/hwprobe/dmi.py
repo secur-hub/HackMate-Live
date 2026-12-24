@@ -13,7 +13,7 @@ import struct
 
 from . import tables
 from .i18n import F_
-from .util import Tree
+from .util import Tree, clean_label
 
 _ID_FILES = (
     "sys_vendor", "product_name", "product_version", "product_family", "product_sku",
@@ -30,7 +30,7 @@ _FILLERS = {
 
 
 def clean(value: str) -> str:
-    value = (value or "").strip()
+    value = clean_label(value, limit=120)
     return "" if value.lower() in _FILLERS else value
 
 
@@ -92,6 +92,60 @@ def _memory_device(st: dict) -> dict | None:
         "manufacturer": clean(_s(st, 0x17)) if len(d) > 0x17 else "",
         "part_number": clean(_s(st, 0x1A)) if len(d) > 0x1A else "",
     }
+
+
+# SMBIOS fields that identify the very computer (DSP0134): {type: string-number offsets}; the UUID of type 1 and the
+# SBDS serial number of type 22 are numbers, cleared apart.
+_PRIVATE_STRINGS = {1: (0x07,), 2: (0x07, 0x08), 3: (0x07, 0x08), 4: (0x20, 0x21), 17: (0x18, 0x19), 22: (0x07,),
+                    39: (0x08, 0x09)}
+
+
+def scrub_table(data: bytes | None) -> bytes:
+    """The raw SMBIOS table with serial numbers, asset tags and the system UUID overwritten.
+
+    Every string stays where it is and keeps its length (filled with "0"), so the table is still valid for any tool
+    that reads it.  A string elsewhere in the table that repeats one of those values (OEM strings, type 11) is
+    overwritten too.  Returns b"" for something that is not a table.
+    """
+    if not data:
+        return b""
+    out = bytearray(data)
+    spans: list[tuple[int, int]] = []          # (start, end) of every string, for the second pass
+    private: set[bytes] = set()
+    pos, size = 0, len(out)
+    while pos + 4 <= size:
+        stype, length = out[pos], out[pos + 1]
+        if length < 4 or pos + length > size:
+            break
+        spos = pos + length
+        end = out.find(b"\x00\x00", spos)
+        if end < 0:
+            end = size - 2 if size >= 2 else size
+        starts, cur = [], spos
+        while cur < end:
+            nul = out.find(b"\x00", cur, end)
+            nul = end if nul < 0 else nul
+            starts.append((cur, nul))
+            cur = nul + 1
+        spans += starts
+        for off in _PRIVATE_STRINGS.get(stype, ()):
+            if off < length and 0 < out[pos + off] <= len(starts):
+                a, b = starts[out[pos + off] - 1]
+                if b > a:
+                    private.add(bytes(out[a:b]).strip().lower())
+                    out[a:b] = b"0" * (b - a)
+        if stype == 1 and length >= 0x19:
+            out[pos + 0x08:pos + 0x18] = bytes(16)
+        if stype == 22 and length >= 0x12:
+            out[pos + 0x10:pos + 0x12] = bytes(2)
+        pos = end + 2
+        if stype == 127:
+            break
+    private = {p for p in private if len(p) >= 4 and len(set(p)) > 1}
+    for a, b in spans:
+        if bytes(out[a:b]).strip().lower() in private:
+            out[a:b] = b"0" * (b - a)
+    return bytes(out)
 
 
 def collect_dmi(tree: Tree) -> dict:

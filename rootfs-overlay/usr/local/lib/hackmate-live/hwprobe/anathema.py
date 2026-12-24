@@ -272,6 +272,110 @@ def device_list(facts: dict) -> str:
 
 
 # --------------------------------------------------------------------------
+# Anathema's own inventory format ("# anathema hwprobe 1", docs/driver-coverage.md in their repository): the text
+# their tools/hwprobe/hwprobe.sh and the loader's \\anathema\\hwdump.txt are written in, and what their
+# `anathema-drvcov` reads to list, per device, the driver a boot image would start, or MISSING.  Written here from
+# the facts, so no second probe is needed: same sections and keys, values cleaned like theirs (one line, at most
+# 80 characters; the facts hold no serial numbers, UUIDs or MAC addresses).
+INVENTORY_NAME = "anathema-hwprobe.txt"
+_USB_KINDS = {0x00: "uhci", 0x10: "ohci", 0x20: "ehci", 0x30: "xhci", 0x40: "usb4"}
+
+
+def _line(value) -> str:
+    text = " ".join(str(value if value is not None else "").split())
+    return text[:80]
+
+
+def inventory_text(facts: dict) -> str:
+    facts = facts if isinstance(facts, dict) else {}
+    out = ["# anathema hwprobe 1", "# source: linux",
+           "# no serial numbers, UUIDs or network addresses are collected",
+           "# note: written by HackMate-Live hwprobe from its facts.json"]
+
+    def section(head: str, pairs) -> None:
+        out.append("")
+        out.append(f"[{head}]")
+        for key, value in pairs:
+            value = _line(value)
+            if value != "":
+                out.append(f"{key}={value}")
+
+    cpu, dmi = facts.get("cpu") or {}, facts.get("dmi") or {}
+    mem = (facts.get("memory") or {}).get("usable_mb")
+    boot = ((facts.get("firmware") or {}).get("boot_mode") or {}).get("value")
+    section("system", [("source", "linux"), ("cpu", cpu.get("name")), ("cpus", cpu.get("threads") or ""),
+                       ("memory_kib", mem * 1024 if isinstance(mem, int) else ""),
+                       ("sys_vendor", dmi.get("system_vendor")), ("product_name", dmi.get("product_name")),
+                       ("product_version", dmi.get("product_version")), ("product_family", dmi.get("product_family")),
+                       ("board_vendor", dmi.get("board_vendor")), ("board_name", dmi.get("board_name")),
+                       ("bios_vendor", dmi.get("bios_vendor")), ("bios_version", dmi.get("bios_version")),
+                       ("bios_date", dmi.get("bios_date")), ("chassis_type", dmi.get("chassis_type")),
+                       ("firmware", {"uefi": "uefi", "legacy": "bios"}.get(boot, ""))])
+    pci_by_addr = {}
+    for dev in facts.get("pci") or []:
+        if not isinstance(dev, dict) or not dev.get("address"):
+            continue
+        pci_by_addr[dev["address"]] = dev
+        caps = dev.get("caps") or {}
+        section(f"pci {dev['address']}", [
+            ("vendor", dev.get("vendor_id")), ("device", dev.get("device_id")),
+            ("subsystem_vendor", dev.get("subsystem_vendor_id")), ("subsystem_device", dev.get("subsystem_device_id")),
+            ("class", dev.get("class")), ("revision", dev.get("revision")),
+            ("header_type", f"{caps['header_type']:02x}" if isinstance(caps.get("header_type"), int) else ""),
+            ("acpi_path", dev.get("acpi_path")), ("driver", dev.get("driver"))])
+    usb = facts.get("usb") or {}
+    hubs: dict[str, list] = {}
+    for hub in usb.get("root_hubs") or []:
+        if isinstance(hub, dict) and hub.get("controller"):
+            hubs.setdefault(hub["controller"], []).append(hub)
+    for ctrl in sorted(hubs):
+        prog_if = (pci_by_addr.get(ctrl) or {}).get("prog_if")
+        total = sum(int(h.get("ports") or 0) for h in hubs[ctrl])
+        layout = " ".join(f"{h.get('bus_port')}:usb{str(h.get('usb_version') or '').split('.')[0]}:"
+                          f"{int(h.get('ports') or 0)}" for h in hubs[ctrl])
+        section(f"usbhc {ctrl}", [("kind", _USB_KINDS.get(prog_if, "other")), ("ports", total),
+                                   ("roothubs", layout)])
+    for dev in usb.get("devices") or []:
+        if not isinstance(dev, dict) or ":" not in str(dev.get("ids", "")):
+            continue
+        det = dev.get("detail") or {}
+        vid, _sep, pid = dev["ids"].partition(":")
+        klass = (str(det.get("class") or "").split("/") + ["", "", ""])[:3]
+        ver = str(det.get("usb_version") or "")
+        major, _dot, minor = ver.partition(".")
+        bcd_usb = f"{int(major):02d}{int(minor or 0):02d}" if major.isdigit() and (minor or "0").isdigit() else ""
+        ifaces = [i for i in det.get("interfaces") or [] if isinstance(i, dict)]
+        section(f"usb {dev.get('bus_port')}", [
+            ("controller", dev.get("controller")), ("port", str(dev.get("bus_port", "")).partition("-")[2]),
+            ("vendor", vid), ("product", pid), ("bcd_device", det.get("bcd_device")), ("bcd_usb", bcd_usb),
+            ("class", klass[0]), ("subclass", klass[1]), ("protocol", klass[2]), ("speed", dev.get("speed_mbps")),
+            ("product_name", dev.get("name")),
+            ("interfaces", " ".join(f"{i.get('number')}:{i.get('class')}" for i in ifaces)),
+            ("drivers", " ".join(f"{i.get('number')}:{i.get('driver')}" for i in ifaces if i.get("driver")))])
+    for codec in (facts.get("audio") or {}).get("codecs") or []:
+        if not isinstance(codec, dict):
+            continue
+        hexid = lambda v: str(v or "").lower().removeprefix("0x")  # noqa: E731
+        section(f"hda hwC{codec.get('card')}D{codec.get('codec_address')}", [
+            ("controller", codec.get("controller")), ("vendor_id", hexid(codec.get("vendor_id"))),
+            ("subsystem_id", hexid(codec.get("subsystem_id"))), ("revision_id", hexid(codec.get("revision_id"))),
+            ("name", codec.get("linux_name") or codec.get("model"))])
+    acpi = facts.get("acpi") or {}
+    for name, head in sorted((acpi.get("table_headers") or {}).items()):
+        if isinstance(head, dict):
+            section(f"acpi {name}", [(k, head.get(k)) for k in ("signature", "length", "revision", "oem_id",
+                                                                "oem_table_id", "oem_revision", "creator_id",
+                                                                "creator_revision")])
+    for dev in acpi.get("devices") or []:
+        if not isinstance(dev, dict) or not dev.get("hid") or dev.get("status") == "0":
+            continue
+        section(f"acpidev {dev.get('name')}", [("hid", dev.get("hid")),
+                                               ("cids", " ".join(i for i in dev.get("ids") or [] if i != dev["hid"])),
+                                               ("path", dev.get("path")), ("status", dev.get("status"))])
+    return "\n".join(out) + "\n"
+
+
+# --------------------------------------------------------------------------
 # The GitHub issue (port of issue_url / body)
 def url_encode(text: str) -> str:
     out = []
@@ -456,6 +560,6 @@ def write_files(rep: dict, out_dir: str) -> list[str]:
 
 
 __all__ = ["COMPAT_URL", "MAX_URL", "PROJECT_URL", "REPO_URL", "SNAPSHOT", "SNAPSHOT_PATH", "VERDICTS",
-           "detected", "device_list", "file_names", "instructions", "issue", "load_compat", "machine", "render_text", "report",
+           "INVENTORY_NAME", "detected", "device_list", "file_names", "inventory_text", "instructions", "issue", "load_compat", "machine", "render_text", "report",
            "source_line", "url_encode", "valid_compat", "verdict_cpu", "verdict_label", "verdict_pci",
            "verdict_usb", "write_files"]

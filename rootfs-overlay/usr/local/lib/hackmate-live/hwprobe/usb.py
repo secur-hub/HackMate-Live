@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import re
 
+from . import pci
 from .pciids import IdDatabase
-from .util import Tree
+from .util import Tree, clean_label
 
 _DEV_RE = re.compile(r"^(usb\d+|\d+-[\d.]+)$")
 _IFACE_RE = re.compile(r"^\d+-[\d.]+:\d+\.\d+$|^usb\d+:\d+\.\d+$")
@@ -30,10 +31,24 @@ BT_VENDORS = {
 }
 
 
+def _controller(tree: Tree, rel: str) -> str:
+    """PCI address of the USB controller a device or root hub sits under ("" if not on PCI)."""
+    last = ""
+    for comp in (tree.realpath(rel) or "").split("/"):
+        if pci.parse_address(comp):
+            last = comp.lower()
+    return last
+
+
+def _hex(tree: Tree, rel: str, width: int = 2) -> str:
+    value = tree.read_hex(rel)
+    return "" if value is None else f"{value:0{width}x}"
+
+
 def collect_usb(tree: Tree, usb_ids: IdDatabase) -> dict:
     base = "/sys/bus/usb/devices"
     names = tree.listdir(base)
-    root_hubs, bluetooth, network, devices = [], [], [], []
+    root_hubs, bluetooth, network, devices, all_devices = [], [], [], [], []
     for name in names:
         if not _DEV_RE.match(name):
             continue
@@ -43,7 +58,7 @@ def collect_usb(tree: Tree, usb_ids: IdDatabase) -> dict:
         if vid is None or pid is None:
             continue
         dev_class = tree.read_hex(f"{d}/bDeviceClass") or 0
-        ifaces = []
+        ifaces, iface_text = [], []
         for iname in names:
             if _IFACE_RE.match(iname) and iname.startswith(name + ":"):
                 i = f"{base}/{iname}"
@@ -53,19 +68,34 @@ def collect_usb(tree: Tree, usb_ids: IdDatabase) -> dict:
                     tree.read_hex(f"{i}/bInterfaceProtocol") or 0,
                     tree.readlink_name(f"{i}/driver"),
                 ))
-        product = tree.read_text(f"{d}/product") or usb_ids.device(vid, pid)
-        manufacturer = tree.read_text(f"{d}/manufacturer") or usb_ids.vendor(vid)
+                c, sc, pr, drv = ifaces[-1]
+                num = tree.read_hex(f"{i}/bInterfaceNumber")
+                iface_text.append({"number": num if num is not None else int(iname.rsplit(".", 1)[-1]),
+                                   "class": f"{c:02x}/{sc:02x}/{pr:02x}", "driver": drv})
+        # The strings come from the device itself: clean_label() drops serial numbers hidden in them (Lenovo "8S")
+        product = clean_label(tree.read_text(f"{d}/product")) or usb_ids.device(vid, pid)
+        manufacturer = clean_label(tree.read_text(f"{d}/manufacturer")) or usb_ids.vendor(vid)
         entry = {
             "bus_port": name,
             "ids": f"{vid:04x}:{pid:04x}",
             "name": " ".join(f"{manufacturer} {product}".split()),
             "speed_mbps": tree.read_text(f"{d}/speed"),
+            "controller": _controller(tree, d),
         }
         if name.startswith("usb"):
             entry["ports"] = tree.read_int(f"{d}/maxchild") or 0
             entry["usb_version"] = tree.read_text(f"{d}/version").strip()
             root_hubs.append(entry)
             continue
+        # Everything a driver's personality can match on (Apple's USB matching uses bcdDevice too)
+        entry["detail"] = {
+            "bcd_device": _hex(tree, f"{d}/bcdDevice", 4),
+            "usb_version": tree.read_text(f"{d}/version").strip(),
+            "class": f"{dev_class:02x}/{_hex(tree, f'{d}/bDeviceSubClass') or '00'}/"
+                     f"{_hex(tree, f'{d}/bDeviceProtocol') or '00'}",
+            "interfaces": iface_text,
+        }
+        all_devices.append(entry)
         is_bt = (dev_class == 0xE0 and (tree.read_hex(f"{d}/bDeviceSubClass") or 0) == 0x01) or any(
             c == 0xE0 and s == 0x01 and p == 0x01 for c, s, p, _ in ifaces
         )
@@ -87,5 +117,6 @@ def collect_usb(tree: Tree, usb_ids: IdDatabase) -> dict:
         "bluetooth": bluetooth,
         "network": network,
         "other_device_count": len(devices),
+        "devices": all_devices,
         "available": bool(names),
     }

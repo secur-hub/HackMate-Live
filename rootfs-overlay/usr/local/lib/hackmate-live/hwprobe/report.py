@@ -11,6 +11,7 @@ from .macos import advise as advise_macos, headline as macos_headline
 from .stambha import assess as assess_stambha, headline as stambha_headline, speed_lines as stambha_speed
 from .i18n import N_, _, localize, ordinal
 from .util import Tree
+from . import anathema
 
 ACPI_TABLES = "/sys/firmware/acpi/tables"
 _MAX_TABLE_BYTES = 16 * 1024 * 1024
@@ -391,16 +392,16 @@ def _write(path: str, data: bytes) -> bool:
         return False
 
 
-def _copy_dir(tree: Tree, rel: str, dest: str, written: list[str], suffix: str) -> None:
+def _copy_dir(tree: Tree, rel: str, dest: str, written: list[str], suffix: str, change=None) -> None:
     for name in tree.listdir(rel):
-        if not _SAFE_NAME_RE.match(name):
-            continue
-        if name.upper().startswith(_PRIVATE_TABLES):
+        if not _SAFE_NAME_RE.match(name) or name.upper().startswith(_PRIVATE_TABLES):
             continue
         src_rel = f"{rel}/{name}"
         if tree.isdir(src_rel):
             continue
         data = tree.read_bytes(src_rel, limit=_MAX_TABLE_BYTES)
+        if data and change is not None:
+            data = change(data)
         if not data:
             continue
         os.makedirs(dest, exist_ok=True)
@@ -450,4 +451,36 @@ def write_report(facts: dict, outdir: str, profile: dict | None = None, correcti
         _copy_dir(tree, f"{ACPI_TABLES}/dynamic", os.path.join(acpi_dir, "dynamic"), written, ".aml")
     except Exception:  # noqa: BLE001 - raw dumps are best effort
         pass
+    try:
+        _copy_extra(tree, facts or {}, outdir, written)
+    except Exception:  # noqa: BLE001 - best effort too
+        pass
     return written
+
+
+def _copy_extra(tree: Tree, facts: dict, outdir: str, written: list[str]) -> None:
+    """What driver work asks for and facts.json cannot hold: the whole text of each HD Audio codec (pins, verbs:
+    what AnathemaHDA or a layout is built from), the HID report descriptors (touchpad, touchscreen, keyboard cover)
+    and the inventory in Anathema's own format.  None of them holds a serial number."""
+    for card in tree.listdir("/proc/asound"):
+        if not re.match(r"^card\d+$", card):
+            continue
+        for name in tree.listdir(f"/proc/asound/{card}"):
+            m = re.match(r"^codec#(\d+)$", name)
+            data = tree.read_bytes(f"/proc/asound/{card}/{name}", limit=4 * 1024 * 1024) if m else None
+            if data:
+                os.makedirs(os.path.join(outdir, "audio"), exist_ok=True)
+                path = os.path.join(outdir, "audio", f"{card}-codec{m.group(1)}.txt")
+                if _write(path, data):
+                    written.append(path)
+    for name in tree.listdir("/sys/bus/hid/devices"):
+        data = tree.read_bytes(f"/sys/bus/hid/devices/{name}/report_descriptor", limit=65536)
+        if data and _SAFE_NAME_RE.match(name.replace(":", "_")):
+            os.makedirs(os.path.join(outdir, "hid"), exist_ok=True)
+            path = os.path.join(outdir, "hid", name.replace(":", "_") + ".bin")
+            if _write(path, data):
+                written.append(path)
+    if facts.get("pci"):
+        path = os.path.join(outdir, anathema.INVENTORY_NAME)
+        if _write(path, anathema.inventory_text(facts).encode("utf-8")):
+            written.append(path)
