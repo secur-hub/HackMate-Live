@@ -523,6 +523,11 @@ jobs:
             echo "== disegno 3D di prova (hml-igd-3d.h): kernel, primi disegni, riepiloghi"; grep -a "hml-igd: d3d" igd.log | cut -c1-900 | head -400 || true
             echo "== disegno 3D di prova: ultime righe"; grep -a "hml-igd: d3d" igd.log | cut -c1-900 | tail -60 || true
             echo "== disegno 3D di prova: contenuto del monitor, ultime righe"; grep -a "monitor: contenuto" igd.log | tail -8 || true
+            if grep -aq "hml-igd: d3d eu" igd.log; then
+              echo "== interprete EU (eu=on, hml-igd-eu.h): kernel e primi disegni"; grep -a "hml-igd: d3d eu: " igd.log | cut -c1-900 | head -120 || true
+              echo "== interprete EU: riepiloghi"; grep -a "hml-igd: d3d eu [0-9]" igd.log | cut -c1-1800 | tail -24 || true
+              echo "== interprete EU: monitor (tutte le righe)"; grep -a "monitor: contenuto" igd.log | tail -40 || true
+            fi
           fi
           echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
           if [ -f rete.pcap ]; then

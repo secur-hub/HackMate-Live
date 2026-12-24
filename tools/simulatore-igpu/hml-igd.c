@@ -256,6 +256,9 @@ struct HmlIgd {
     /* disegno 3D di prova (hml-igd-3d.h), spento di base */
     bool d3d;
     struct D3 *d3;
+    /* eu=on (hml-igd-eu.h, spento di base): esegue davvero VS e PS di Gen9; accende anche disegno-3d */
+    bool eu;
+    struct Eu *eu_st;
     /* inventario=on e blitter=on (F9, prova/f9 ba112e0, spenti di base): vedi hml-igd-inv.h */
     bool inv, blit;
     GHashTable *inv_cmds[NENGINES], *inv_seen, *inv_kernels, *inv_rt;
@@ -1614,8 +1617,10 @@ static uint32_t gt_ring_head(const GtCtx *c, uint32_t n)
     return turns << 21 | o;
 }
 
+#define HML_EU
 #include "hml-igd-3d.h"
 #include "hml-igd-inv.h"
+#include "hml-igd-eu.h"
 
 /* Esegue una sequenza di comandi; buf = i comandi già letti (anello) oppure NULL e si legge dalla memoria (batch). */
 static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool ggtt, uint64_t va, int depth)
@@ -2204,6 +2209,7 @@ static void vblank_tick(void *opaque)
     }
     if (s->d3d && (s->ticks + 1) % (60 * 60) == 0) {
         d3_report(s, (s->ticks + 1) / 60);
+        eu_report(s, (s->ticks + 1) / 60);
     }
     if (s->inv && (s->ticks + 1) % (60 * 60) == 0) {
         inv_summary(s, (s->ticks + 1) / 60);
@@ -2616,6 +2622,9 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     }
     skl_model = s->skl;
     kbl_model = s->kbl;
+    if (s->eu) {
+        s->d3d = true;                                     /* eu=on usa lo stato 3D seguito da disegno-3d */
+    }
     s->xres = s->xres != RES_AUTO ? s->xres : s->kbl ? HML_KBL_HACTIVE : 1920;
     s->yres = s->yres != RES_AUTO ? s->yres : s->kbl ? HML_KBL_VACTIVE : 1080;
     if (s->stolen_mb != 64 && !(s->kbl && s->stolen_mb == 32)) {
@@ -2761,6 +2770,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("gt", HmlIgd, gt, true),
     DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),             /* motore 3D vuoto (off = motori fermi, come prima) */
     DEFINE_PROP_BOOL("disegno-3d", HmlIgd, d3d, false),
+    DEFINE_PROP_BOOL("eu", HmlIgd, eu, false),                         /* F13: VS e PS eseguiti (hml-igd-eu.h) */
     DEFINE_PROP_BOOL("inventario", HmlIgd, inv, false),               /* F9: che cosa arriva ai motori (righe «inv») */
     DEFINE_PROP_BOOL("blitter", HmlIgd, blit, false),                  /* F9: XY_SRC_COPY/FAST_COPY/COLOR_BLT eseguiti */                /* prova: disegna i 3DPRIMITIVE (hml-igd-3d.h) */
 };

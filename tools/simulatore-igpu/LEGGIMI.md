@@ -112,3 +112,16 @@ Le texture (sfondo, finestre) arrivano con `XY_FAST_COPY_BLT` sul bcs: insieme s
 delle istruzioni), i primi disegni, un riepilogo ogni 60 s, e con il monitor i colori diversi e i più frequenti.
 `prove/prova-3d.c` prova il file fuori da QEMU. In `prova-igpu-macos` si passa con l'input `simulatore`
 (per esempio `disegno-3d=on,blitter=on`).
+
+## Shader veri (eu=on, spento di base)
+
+Con `eu=on` (file `hml-igd-eu.h`, accende anche `disegno-3d`) ogni `3DPRIMITIVE` prova prima la strada vera: i vertici
+come il VF, il vertex shader eseguito davvero (SIMD8, scrittura della VUE con i messaggi URB), la posizione con la
+viewport, triangoli e RECTLIST a gruppi di 2x2 punti, il pixel shader eseguito davvero (SIMD8/16/32, carico di Gen9 con
+baricentriche, costanti e piani per `pln`) con i messaggi del campionatore, le letture di dati e la scrittura del render
+target con il blend. Le istruzioni compatte si espandono con le tabelle di Gen8/Gen9; i kernel si decodificano una volta
+sola, per impronta. Se manca un'istruzione o un messaggio il disegno torna alla strada di `disegno-3d` e il motivo si
+conta: righe «d3d eu» con i kernel eseguibili o no, i motivi dei ritorni, l'inventario di che cosa manca (numero di
+kernel), le istruzioni e i messaggi eseguiti, il tempo. `prove/prova-eu.c` prova l'interprete fuori da QEMU con kernel
+scritti a mano (nessun kernel di macOS); con `PROVA_EU_TEMPO=1` misura un disegno 1920x1080. Esempio per
+`prova-igpu-macos`: `simulatore=eu=on,blitter=on,inventario=on`.

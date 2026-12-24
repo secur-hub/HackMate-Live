@@ -985,6 +985,13 @@ static void d3_say_draw(HmlIgd *s, D3 *d, D3State *st, D3Kernel *vk, D3Kernel *p
     g_string_free(g, true);
 }
 
+#ifdef HML_EU
+/* eu=on (hml-igd-eu.h): esegue VS e PS veri; se non sa farlo il disegno continua qui sotto */
+static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint32_t len, D3Kernel *vk, D3Kernel *pk,
+                    D3Surf *rt);
+static void eu_cmd(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint32_t n);
+#endif
+
 static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint32_t len)
 {
     D3 *d = d3_get(s);
@@ -1048,6 +1055,15 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
     /* render target */
     D3Surf rt = { 0 }, tex = { 0 };
     int rt_bti = pk && pk->rt_bti >= 0 ? pk->rt_bti : 0;
+#ifdef HML_EU
+    if (s->eu && pk && !((st->ps[6] >> 6) & 3) && !((st->ps[6] >> 8) & 1)) {
+        D3Surf ert;
+        if (d3_surface(s, c, st, st->bt_ps, rt_bti, &ert) && ert.base && eu_draw(s, c, st, cmd, len, vk, pk, &ert)) {
+            rt = ert;
+            goto out;
+        }
+    }
+#endif
     if (!pk || !d3_surface(s, c, st, st->bt_ps, rt_bti, &rt) || !rt.ok) {
         d->skip_nort++;
         goto out;
@@ -1504,6 +1520,9 @@ static void d3_cmd(HmlIgd *s, GtCtx *c, const uint32_t *ring, uint32_t nring, ui
     uint32_t op = cmd[0] >> 16;
     d->op3[op]++;
     D3State *st = d3_state(s, c->lrca);
+#ifdef HML_EU
+    eu_cmd(s, c, st, cmd, n);
+#endif
     switch (op) {
     case 0x6101:                                          /* STATE_BASE_ADDRESS */
         if (n >= 16) {
