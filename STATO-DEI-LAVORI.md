@@ -1187,6 +1187,82 @@ controller e `AMDSupport` non importano niente per caricare file (`OSKextRequest
 4. primo avvio di macOS 27 con la collezione `polaris10` e `pci_log=0x80000200 pci_log_mode=2`: nel registro di
    `AMD9500Controller` nessun «BIOS parser is NULL», e la proprietà `ATY,bin_image` sul dispositivo PCI (`ioreg -l`).
 
+#### A32: spazio utente di Polaris (Metal, OpenGL, video) (24/12, finito; ramo `prova/a32`, cartella `tools/ricerca-amd/polaris-utente/`)
+
+Come A11/A15 per Intel, per la RX 580/570 (acceleratore `AMDRadeonX4000`). Nuovi `polaris-inventario.py` (riusa
+`inventario-intel.py` con i nomi AMD, più chiavi dei kext e metodi Objective-C), `polaris-pezzi.sh` + `polaris-taglia.py`,
+il programma di prova `HMLProvaPolaris` e il workflow `prova-polaris-utente.yml` (`modo=inventario|avvio`, `scheda=nessuna|67df-rom|570-rom`).
+Rapporti solo testo, nessun file di Apple pubblicato (i pezzi si fanno e si usano solo nei passi del workflow).
+
+**Inventario in Tahoe 26.7.3** (run `51582857491`):
+
+| Pezzo | Dove sta in Tahoe | Grandezza | Per macOS 27 |
+| --- | --- | --- | --- |
+| `AMDMTLBronzeDriver` (Metal di Polaris) | solo cache x86_64h | 2,5 MB di segmenti, taglio 4,0 MB (36 classi, 1787 selettori) | taglio con hao, firma ad hoc |
+| `AMDRadeonX4000GLDriver` (OpenGL) | **sul disco**, solo x86_64h | 1,35 MB | sottotipo 8 → 3, firma ad hoc |
+| `ATIRadeonX4000SCLib.dylib` (nel pacchetto GL) | solo cache x86_64h | taglio 1,0 MB | taglio con hao |
+| `AMDRadeonVADriver2` (video, è quello scelto: `IODVDBundleName`) | solo cache x86_64h | taglio 1,8 MB | taglio con hao |
+| `AMDRadeonVADriver` (vecchio, non scelto da X4000) | solo cache x86_64h | taglio 1,8 MB | taglio con hao (non serve) |
+| `AMDShared` (compilatore degli shader) | solo cache x86_64h | taglio 0,8 MB | taglio con hao |
+| `AMDShared/PlugIns/libAMDIL902`, `libGCNASM`, `libSC` | solo cache x86_64h | 15,6 + 14,2 + 26,0 MB | taglio con hao |
+| `AMDShared/PlugIns/libAMDNTPlugin.dylib` | sul disco, x86_64h | 0,18 MB | serve solo a Vega/Navi (nomina `AMDRadeonX5000/6000Shared`) |
+| `AMDShared/Resources` (`runtime.amdil*.builtin`, `*.bc`) | sul disco | 29,6 MB | copiare |
+
+In tutto **94 MB** nel disco (quasi tutto il compilatore di `AMDShared`). Nessuno dei pezzi c'è in macOS 27.
+- **Dipendenze e simboli:** tutte le librerie che chiedono (Metal, IOAccelerator, IOAccelMemoryInfo, IOSurface, IOKit,
+  Foundation, CoreFoundation, OpenGL `libCoreVMClient`/`libGLImage`/`libGLProgrammability`, `libGPUSupportMercury`,
+  Security, ApplicationServices, libz, libncurses, libedit, libxml2, libc++, libobjc, libSystem) sono nella cache x86_64 di
+  macOS 27, con **0 simboli mancanti** su tutti i pezzi. Le sole dipendenze «mancanti» sono interne ad `AMDShared`.
+- **Metodi Objective-C** (nuova sezione 15, con il driver Metal Intel come controllo, che dà i suoi 12 noti): il driver
+  Bronze chiama **gli stessi 12 metodi** tolti in macOS 27 (`set{Vertex,Fragment,Tile,Object,Mesh}GlobalConstants{Base,Size}:`
+  di `_MTLRenderPipelineState`, `setGlobalConstants{Base,Size}:` di `_MTLComputePipelineState`); nessun altro metodo delle
+  classi madri (`MTLIOAccel*`, `_MTL*`) manca. Quindi **`HMLMetalAdattatore` va bene così com'è** anche per Polaris (lo
+  stesso vale per i driver Metal X5000 di Vega e X6000 di Navi).
+- **Chi sceglie i pezzi:** nell'Info.plist di `AMDRadeonX4000` (personalità `AMDEllesmereGraphicsAccelerator`, che prende
+  67DF, e `AMDBaffinGraphicsAccelerator`) ci sono solo `IODVDBundleName = AMDRadeonVADriver2`, `IOGVACodec = AMDU6V3`
+  (UVD 6 / VCE 3; manca `IOGVAHEVCDecode`, che Vega e Navi hanno: per macOS niente HEVC in hardware su Polaris), `IOVARendererID = 16908288` e le capacità H.264. `MetalPluginName`
+  e `IOGLBundleName` non sono nell'Info.plist: li mette il kext all'avvio (le stringhe `AMDMTLBronzeDriver` e
+  `AMDRadeonX4000GLDriver` le nominano i pezzi stessi). In macOS 27 chi legge queste chiavi c'è ancora (Metal, IOGPU,
+  `libGFXShared`, AppleGVA, AppleGVACore, VideoToolbox), e il Metal di macOS 27 contiene ancora codice per AMD (`AMDMTL`).
+- **Compilatore degli shader:** per AMD non è un plugin a parte come `libMTLIGCCompilerPlugin` di Intel (il problema
+  x86_64h di A9/A10): sta in `AMDShared` (con le sue tre librerie) che il driver Bronze e lo SCLib di OpenGL caricano. Tutti
+  i tagli escono x86_64 (sottotipo 3); `libGCNASM` e `libSC` sono già x86_64 nella cache. Il GL driver sul disco va portato
+  a 3 come il plugin Intel (`polaris-taglia.py` lo fa).
+
+**Si possono portare come i pezzi Intel?** Sì, con gli stessi passi: taglio con hao, sottotipo 3, `_CodeSignature` tolta,
+firma ad hoc con m27aot (senza diritti), più `HMLMetalAdattatore`. `polaris-pezzi.sh` fa tutto (10 file firmati).
+- **Lista di fiducia del `main` di Anathema** (§ 3.5c, A28, F4): i pezzi AMD sono librerie e pacchetti caricati da Metal,
+  OpenGL e AppleGVA dentro i processi, senza diritti: AnathemaAMFI non li uccide. Il problema resta quello di Intel:
+  con la lista WindowServer è di piattaforma e perde `DYLD_INSERT_LIBRARIES`, quindi l'adattatore non arriva. Il rimedio di
+  F4 (`HML_ADATTATORE_NEL_DRIVER=1`, `LC_LOAD_WEAK_DYLIB` messo nel driver Metal da `aggiungi-dylib.py`) si applica uguale al
+  driver Bronze: da aggiungere a `polaris-pezzi.sh` quando si passa al `main`. Non provato (la copia `50842167900` è senza lista).
+
+**Prove in macOS 27** (copia `50842167900`, collezione `polaris10` con entitlement corretto, QEMU con VGA standard, EPYC
+simulato, 18-20 minuti; nessun panic, crash solo di `mds` come sempre):
+
+| Run | Prova | Esito |
+| --- | --- | --- |
+| `51583485438` | `pezzi=no` (controllo) | acceleratore solo `AnathemaGA` (senza `MetalPluginName`), 0 dispositivi PCI AMD; Metal 0 dispositivi; CGL solo 0x1020400 (software); VideoToolbox: decodifica hardware H.264/HEVC/VP9/AV1 tutte 0 |
+| `51583468687` | `pezzi=si`, nessuna scheda | **pezzi installati e caricati**: `dlopen` riuscito di `AMDShared`, `libAMDIL902`, `libGCNASM`, `libSC`, `AMDMTLBronzeDriver` (36 classi Objective-C registrate, tra cui `BronzeMtlDevice`), `AMDRadeonX4000GLDriver` (ingressi `gldGetVersion`, `gldChoosePixelFormat`, `gldCreateContext`), `ATIRadeonX4000SCLib`, `AMDRadeonVADriver`, `AMDRadeonVADriver2`: nessun errore di architettura, firma o simboli. Unico errore: `libAMDNTPlugin.dylib` («symbol not found in flat namespace `llvm::DisableABIBreakingChecks`»): cerca LLVM nel processo che lo ospita, e serve solo a Vega/Navi. Metal 0 dispositivi, CGL solo software, nessuna decodifica hardware: **si ferma qui perché nessun acceleratore AMD pubblica `MetalPluginName`/`IOGLBundleName`/`IODVDBundleName`** (non c'è una scheda) |
+| `51592970758` | `pezzi=si` con `HMLMetalAdattatore`, **finta RX 580 di A31** (`scheda=67df-rom`, `hml-amd` di `prova/a31` al commit `9bbfd99`), gruppo `polaris10-fb` | macOS vede la scheda (IOPCIDevice 1002:67DF, revisione E7, sottosistema 1DA2:E366, «display»), pezzi caricati come sopra; **l'adattatore funziona nel programma di prova** («metodi aggiunti: _MTLRenderPipelineState 10, _MTLComputePipelineState 2», 12 su 12 presenti); ma nessun acceleratore AMD nel registro (solo `AnathemaGA`), nessuna riga dei kext AMD nella seriale e solo 11 letture e 7 scritture nei registri della finta: quindi di nuovo Metal 0 dispositivi, CGL solo software, nessuna decodifica hardware |
+
+**Dove si ferma e perché:** lo spazio utente è pronto e si carica (architettura, firma, dipendenze, simboli e i 12
+metodi con l'adattatore: tutto a posto in macOS 27). Si ferma **prima di lui, nel kernel**: Metal, CGL e AppleGVA cercano
+un `IOAccelerator` con `MetalPluginName`, `IOGLBundleName` e `IODVDBundleName`, e li mette solo
+`AMDRadeonX4000_AMDEllesmereGraphicsAccelerator` dopo aver acceso la scheda. Senza scheda non c'è; con la finta di A31
+(oggi) controller e acceleratore non arrivano ancora a pubblicarsi. Il prossimo passo è di A31 (o del PC vero): quando
+l'acceleratore parte, la stessa prova (`scheda=67df-rom`) dice subito fin dove va Metal (creazione del dispositivo
+`BronzeMtlDevice`, coda, compilazione degli shader con `AMDShared`), OpenGL e il video.
+
+**Cosa provare sul PC vero (dopo che il kernel prende la scheda, lavoro di A31/A33):**
+1. Mettere nel disco i pezzi di `polaris-pezzi.sh` (o una sua copia nella live, come `opengl-intel.sh` di A19) e l'adattatore.
+2. Guardare nel registro (`ioreg -l | grep -E "MetalPluginName|IOGLBundleName|IODVDBundleName"`) che l'acceleratore
+   `AMDRadeonX4000_AMDEllesmereGraphicsAccelerator` metta i tre nomi.
+3. Lanciare `HMLProvaPolaris` (passi `metal`, `renderer`, `video`): ci si aspetta un dispositivo Metal «AMD Radeon RX 580»,
+   un renderer CGL 0x21Bxx accelerato e `VTIsHardwareDecodeSupported(H.264) = 1` (HEVC probabilmente no, vedi sopra).
+4. Per lo schermo con Metal servono poi WindowServer senza fix39/fix40 (strada `si-iop`) e l'adattatore in WindowServer,
+   come per Intel.
+
 ### 3.3c Dispositivi dietro le porte PCIe (nota generale, vale per tutti i PC; E8 e A14, 23/12)
 
 **Conclusione (certa per la macchina virtuale, molto probabile per i PC veri): non è un limite di Anathema.** Il «solo bus 0»
@@ -3011,7 +3087,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 12:40 | A | **Rapporto hardware senza dati riservati** (chiesto dal proprietario, trovato da G5): «Salva il rapporto» non copia più sulla chiavetta le tabelle ACPI MSDM e SLIC (chiave di Windows) né la tabella SMBIOS grezza `dmi/DMI.bin` (numero di serie, UUID); testi, README e limitazioni aggiornati, test nuovo. Solo `report.py`, non la proposta grande di G5 (`g5/proposta-hwprobe.patch`, resta per C) | **finito**: `prossima-versione` `0250346`, 569 test OK; per C: tenerne conto nel rapporto della modalità assistita |
 | 24/12 12:55 | A30 (agente di A) | **PC fisso i7-6700K con RX 580/570, strada HackMate/OpenCore** (chiesto dal proprietario, «PC di un amico»): fino a che macOS arriva (Tahoe ha ancora Polaris), SMBIOS, HD 530 senza schermo o spenta, RX 580 2048SP (6FDF) e varianti della 570, Z170; cosa riconoscono già `hwprobe`, profilo e guida. Cartella `tools/ricerca-desktop/a30/`, ramo `prova/a30`; proposte per C | **finito** (§ 3.9, «A30: strada OpenCore»): la RX 570/580/590 (67DF) ha driver nativi fino a Tahoe 26 (IOPCIMatch di 26.7.3), 6FDF e 699F no; la live oggi consiglia Ventura perché HackMate nasconde 14-26 sotto la 7ª generazione, e per Ventura usa iMac17,1 (tolto da Apple in Ventura); HD 530 senza schermo come 0x59120003. EFI di HackMate fino al menu di OpenCore in QEMU (locale), `ocvalidate` pulito. Proposta per C `proposta-hwprobe.patch` (avvisi 6FDF/Lexa, HD 530 senza schermo, nota sul limite di HackMate), testo per gli autori di HackMate. Nessuna run; commit `978fc32`, `ed2c0ab` su `prova/a30` |
 | 24/12 12:55 | A31 (agente di A) | **Polaris sotto macOS 27 (Anathema): dispositivo PCI finto 1002:67DF in QEMU** (come A8 per Navi 21) con la collezione `polaris10` di A6/A7: fin dove arrivano `AMD9500Controller`, `X4000HWServices`, framebuffer, acceleratore. Cartella `tools/ricerca-amd/polaris-qemu/`, ramo `prova/a31` | in lavorazione |
-| 24/12 12:55 | A32 (agente di A) | **Polaris sotto macOS 27: Metal, OpenGL e video** (`AMDMTLBronzeDriver`, `AMDRadeonX4000GLDriver`, `AMDRadeonVADriver2` dalla cache x86_64h di Tahoe, come A11/A15 per Intel). Cartella `tools/ricerca-amd/polaris-utente/`, ramo `prova/a32` | in lavorazione |
+| 24/12 12:55 | A32 (agente di A) | **Polaris sotto macOS 27: Metal, OpenGL e video** (`AMDMTLBronzeDriver`, `AMDRadeonX4000GLDriver`, `AMDRadeonVADriver2` dalla cache x86_64h di Tahoe, come A11/A15 per Intel). Cartella `tools/ricerca-amd/polaris-utente/`, ramo `prova/a32` | **finito** (§ 3.3b «A32»): pezzi di Polaris (Bronze, GL X4000, VADriver2, AMDShared: 94 MB, 0 simboli mancanti, gli stessi 12 metodi di Intel, quindi `HMLMetalAdattatore` va bene) preparati da `polaris-pezzi.sh`, installati e caricati in macOS 27 (`dlopen` riusciti, adattatore 12/12); Metal, CGL e video si fermano perché nessun acceleratore AMD si pubblica (senza scheda e con la finta di A31). Run `51582857491` (inventario), `51583485438` (controllo), `51583468687`, `51592970758` (finta RX 580); ramo `prova/a32` |
 | 24/12 12:55 | A33 (agente di A) | **Polaris: VBIOS, firmware e memoria** (ROM della scheda, `ATY,bin_image`, ATRM; firmware SMU nella HWLibs; rebar e pci64 del `main` di Anathema; RX 570/580 da 4 e 8 GB e 2048SP); script per la live che salva la VBIOS **solo cifrata**. Cartella `tools/ricerca-amd/polaris-vbios/`, ramo `prova/a33` | **finito** (nessuna run, tutto a tavolino in locale): VBIOS solo da `ATY,bin_image` o dal BAR della ROM (niente shadow, ATRM, VFCT, NVRAM), con Anathema attesa leggibile; firmware tutto nella `X4000HWLibs` (nomi e scelta come amdgpu, 6FDF già nota lì); 6FDF manca dalle IOPCIMatch e dalla lista del controller, sotto Anathema `amd-pciid.py`; consiglio CSM, Above 4G e ReBAR spenti; `salva-vbios.sh` per C provato con /sys finto (15/15). § 3.3b «A33». Ramo `prova/a33` (`798a50d`) |
 | 24/12 12:55 | A34 (agente di A) | **PC fisso Skylake (Z170) sotto macOS 27, tutto tranne la grafica:** USB del Sunrise Point-H, Ethernet (I219-V o altre), audio (ALC892/1150), NVMe, sospensione, frequenza del processore con `cpus=1`. Riusa i risultati di E e G. Cartella `tools/ricerca-desktop/a34/`, ramo `prova/a34` | **finito** (§ 3.9 «A34»): USB del Sunrise Point-H a 26 porte con la mappa di Anathema (tutte le USB 3 tenute; senza mappa «Still waiting for root device»), I219-V con AnathemaEM (`M27_NET=1`, anche dal PHY in ULP), Killer E2400 con AnathemaALC (`M27_NET_ALC=1`), RTL8111H con AnathemaRE (`M27_NET_RE=1`), ALC1150/ALC892 con AnathemaHDA (`M27_HDA=1`, coefficiente 7, cuffie del frontale), NVMe e SATA: tutto **riuscito in QEMU** (modelli di Anthem). Processore: 1 thread su 8 (`cpus=1`), prova sicura con `xargs-try.txt`; sospensione: solo schermo spento. Patch xHCI INTx non serve. Raccolta dalla live `raccogli-desktop.sh`; proposte per C (rete e audio senza driver Intel). Run `prova-desktop-a34` `51584180288` e `51594129420`, riuscite; workflow anche su `main` |
 | 24/12 13:30 | A | **Storia di `main` e di 22 rami `prova/*` riscritta** (sì del proprietario): corretto solo il nome del committer di 25 commit del 22-24/12, contenuti identici, sigle citate in STATO aggiornate. **Per tutte le sessioni (C, D comprese):** prima di lavorare `git fetch origin && git rebase origin/main` (o `git reset --hard origin/main` senza commit locali); non spingere copie vecchie dei rami. Restano da riscrivere, quando finiscono i loro agenti: `prova/a29`-`prova/a34` | **finito** |
