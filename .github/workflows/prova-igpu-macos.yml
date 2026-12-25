@@ -88,7 +88,7 @@ on:
         options: ["no", ioaudiohda, ioaudiohda-orig, ioaudiohda-esca, gfxhda, anathemahda, anathemahda-patch]
         default: "no"
       codec_analogico:
-        description: "Solo con audio=anathemahda*: modello del codec Realtek finto e sue opzioni, come per -device hml-hda-realtek (per esempio alc892, alc892,muto-coef7=on, alc1150, alc897,prese=14,1b)"
+        description: "Solo con audio=anathemahda*: modello del codec Realtek finto e sue opzioni, come per -device hml-hda-realtek (per esempio alc892, alc892,muto-coef7=on, alc1150, alc897,prese=14:1b,uscita=0x1b; le prese si separano con i due punti, non con la virgola, che QEMU prende per l'opzione dopo)"
         type: string
         default: "alc892"
       tentativo:
