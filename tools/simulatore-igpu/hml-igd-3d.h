@@ -139,7 +139,7 @@ typedef struct D3 {
     uint64_t skip_budget, pulled_fill, skip_complex;
     /* F12 */
     uint64_t n_ztest, n_stest, n_norw, n_zbuf, n_sbuf, n_hz, n_hz_clear, n_copy, n_copy_px, n_radial, z_fail, s_fail;
-    uint64_t n_texc;
+    uint64_t n_texc, n_yuv;
     uint32_t ds_said, copy_said;
     GtCtx *cur;                     /* il contesto del disegno in corso (per le descrizioni) */
     /* attribuzione=on */
@@ -860,6 +860,9 @@ typedef struct D3Draw {
     bool mask1;                     /* maschere=on e texture a un canale: copertura del colore */
     /* profondita=on (F12): test di profondità e di stencil sui buffer veri, colore solo se il PS ha un RT scrivibile */
     bool ztest, zwrite, stest, swrite, norw, radial;
+    bool yuv;                       /* yuv=on: [0] luminanza R8/R16, [1] crominanza R8G8/R16G16 (video a due piani) */
+    D3Surf tex2;
+    int tex2_bpp;
     D3Surf zb, sb;
     int zbpp, zfmt, zfunc, sfunc, sfail, szfail, spass;
     uint8_t sref, smask, swmask;
@@ -1215,6 +1218,22 @@ static void d3_shade(HmlIgd *s, GtCtx *c, D3Draw *w, int x, int y, const float t
         }
         d3_unpack(w->tex.fmt, p, src);
         d3_swizzle(w->tex.chsel, src);
+        if (w->yuv) {                                     /* yuv=on: BT.709, gamma video (16-235) */
+            float u2 = w->nonorm ? u / w->tex.w * w->tex2.w : tc[0] * w->tex2.w;
+            float v2 = w->nonorm ? v / w->tex.h * w->tex2.h : tc[1] * w->tex2.h;
+            int cx = d3_wrap((int)floorf(u2), (int)w->tex2.w, 2), cy = d3_wrap((int)floorf(v2), (int)w->tex2.h, 2);
+            float ch[4] = { 0.5f, 0.5f, 0, 1 };
+            uint8_t q[16];
+            if (d3_rd(s, c, d3_texel(&w->tex2, cx, cy, w->tex2_bpp), q, w->tex2_bpp)) {
+                d3_unpack(w->tex2.fmt, q, ch);
+            }
+            float yy = (src[0] * 255.0f - 16.0f) / 219.0f, cb = (ch[0] * 255.0f - 128.0f) / 224.0f;
+            float cr = (ch[1] * 255.0f - 128.0f) / 224.0f;
+            src[0] = yy + 1.5748f * cr;
+            src[1] = yy - 0.1873f * cb - 0.4681f * cr;
+            src[2] = yy + 1.8556f * cb;
+            src[3] = 1;
+        }
         if (w->wr) {
             d3_mg(w->wr->mt_c, w->wr->mt_n, d3_rgba4(src));
         }
@@ -1557,8 +1576,17 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
             w.textured = false;
             goto out;
         }
+        if (s->d3yuv && pk->nsample >= 2 && (tex.fmt == 0x140 || tex.fmt == 0x10A)) {
+            D3Surf t2;
+            if (d3_surface(s, c, st, st->bt_ps, pk->tex_bti[1], &t2) && t2.ok && (t2.fmt == 0x106 || t2.fmt == 0x0CC)) {
+                w.yuv = true;
+                w.tex2 = t2;
+                w.tex2_bpp = d3_bpp(t2.fmt);
+                d->n_yuv++;
+            }
+        }
         int tk = 0;
-        if (s->d3texc && pk->nsample >= 2) {              /* texture-colore=on: la prima texture a 4 canali, non Nx1 */
+        if (s->d3texc && pk->nsample >= 2 && !w.yuv) {              /* texture-colore=on: la prima texture a 4 canali, non Nx1 */
             for (int k = 0; k < MIN(pk->nsample, 4); k++) {
                 D3Surf t2;
                 if (!d3_surface(s, c, st, st->bt_ps, pk->tex_bti[k], &t2) || !t2.ok) {
@@ -2042,7 +2070,7 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
             goto out;
         }
     }
-    if (s->d3mask && w.textured && (tex.fmt == 0x140 || tex.fmt == 0x144 || tex.fmt == 0x10A || tex.fmt == 0x10E)) {
+    if (s->d3mask && w.textured && !w.yuv && (tex.fmt == 0x140 || tex.fmt == 0x144 || tex.fmt == 0x10A || tex.fmt == 0x10E)) {
         w.mask1 = true;                                    /* maschere=on: colore dai vertici o dalle costanti del PS */
         if (!w.has_col) {
             float cp[64];
@@ -2061,7 +2089,7 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
     bool first_on_screen = false;
     if (s->d3attr) {
         int kind = w.textured ? 0 : w.has_col ? 1 : 2;
-        w.wr = d3_writer(d, pk->hash, kind, w.textured ? &tex : NULL, (tce >= 0) << 10 | w.mask1 << 11);
+        w.wr = d3_writer(d, pk->hash, kind, w.textured ? &tex : NULL, (tce >= 0) << 10 | w.mask1 << 11 | w.yuv << 12);
         if (w.wr) {
             D3Writer *wr = w.wr;
             wr->psize = pk->size;
@@ -2420,9 +2448,9 @@ static void d3_report(HmlIgd *s, uint32_t secs)
     g_string_free(g, true);
     SAY("d3d %us: F12: profondità accesa %" PRIu64 " (buffer %" PRIu64 ", punti scartati %" PRIu64 "), stencil acceso %" PRIu64
         " (buffer %" PRIu64 ", punti scartati %" PRIu64 "), PS senza RT scrivibile %" PRIu64 ", WM_HZ_OP %" PRIu64 " (pulizie %"
-        PRIu64 "), copie fra immagini %" PRIu64 " (punti %" PRIu64 "), sfumature radiali %" PRIu64 ", texture-colore %" PRIu64 "; comandi 784d=%u 784e=%u "
+        PRIu64 "), copie fra immagini %" PRIu64 " (punti %" PRIu64 "), sfumature radiali %" PRIu64 ", texture-colore %" PRIu64 ", video YUV %" PRIu64 "; comandi 784d=%u 784e=%u "
         "7804=%u 7805=%u 7806=%u 7807=%u 7852=%u", secs, d->n_ztest, d->n_zbuf, d->z_fail, d->n_stest, d->n_sbuf, d->s_fail,
-        d->n_norw, d->n_hz, d->n_hz_clear, d->n_copy, d->n_copy_px, d->n_radial, d->n_texc, d->op3[0x784D], d->op3[0x784E],
+        d->n_norw, d->n_hz, d->n_hz_clear, d->n_copy, d->n_copy_px, d->n_radial, d->n_texc, d->n_yuv, d->op3[0x784D], d->op3[0x784E],
         d->op3[0x7804], d->op3[0x7805], d->op3[0x7806], d->op3[0x7807], d->op3[0x7852]);
     if (s->d3attr) {
         d3_attr_report(s, d, secs);

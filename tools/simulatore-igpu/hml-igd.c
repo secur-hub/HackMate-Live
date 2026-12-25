@@ -266,6 +266,7 @@ struct HmlIgd {
      * (copie di WindowServer fra le immagini dello schermo), sfumature=on (tabelle Nx1 come gradienti radiali) */
     bool d3ds, d3copy, d3grad;
     bool d3texc;                   /* texture-colore=on: con più texture, quella a 4 canali (non Nx1) dà il colore */
+    bool d3yuv;                    /* yuv=on: luminanza R8 + crominanza R8G8 = video a due piani, convertito in RGB */
     /* inventario=on e blitter=on (F9, prova/f9 ba112e0, spenti di base): vedi hml-igd-inv.h */
     bool inv, blit;
     GHashTable *inv_cmds[NENGINES], *inv_seen, *inv_kernels, *inv_rt;
@@ -2787,6 +2788,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("copia-immagini", HmlIgd, d3copy, false),         /* F12: copie fra le immagini dello schermo */
     DEFINE_PROP_BOOL("sfumature", HmlIgd, d3grad, false),              /* F12: gradienti radiali dalle tabelle Nx1 */
     DEFINE_PROP_BOOL("texture-colore", HmlIgd, d3texc, false),         /* F12: la texture a 4 canali dà il colore */
+    DEFINE_PROP_BOOL("yuv", HmlIgd, d3yuv, false),                     /* F12: video a due piani (sfondo) in RGB */
 };
 
 static const VMStateDescription vmstate_hml_igd = {

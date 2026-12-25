@@ -31,7 +31,7 @@ typedef struct { int x; } AddressSpace, MemoryRegion;
 #define MEM (64u << 20)
 static uint8_t *mem;
 
-typedef struct HmlIgd { bool d3d, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc; struct D3 *d3; uint64_t blt_done, blt_px, blt_skipped; } HmlIgd;
+typedef struct HmlIgd { bool d3d, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv; struct D3 *d3; uint64_t blt_done, blt_px, blt_skipped; } HmlIgd;
 typedef struct GtCtx { int e; uint64_t lrca; } GtCtx;
 
 static AddressSpace as0;
@@ -388,6 +388,19 @@ static void prova_f12b(HmlIgd *s, GtCtx *c)
     cmd(s, c, prim, 7);
     printf("    texture-colore: (31,15) = %08x\n", rt_px(31, 15));
     controlla(d->n_texc == 1 && rt_px(31, 15) == 0xFF00FF00u, "texture-colore: il colore dalla texture a 4 canali");
+    /* yuv=on: [1] luminanza R8 = 63, [2] crominanza R8G8 = 102, 240 (rosso in BT.709 video) */
+    surface(SBA_SURF + 0x100, 0x106, 0, 8, 8, 16, 0x530000);
+    for (int k = 0; k < 64; k++) {
+        mem[0x510000 + k] = 63;
+        mem[0x530000 + 2 * k] = 102;
+        mem[0x530000 + 2 * k + 1] = 240;
+    }
+    s->d3yuv = true;
+    cmd(s, c, prim, 7);
+    uint32_t py = rt_px(31, 15);
+    printf("    yuv: (31,15) = %08x\n", py);
+    controlla(d->n_yuv == 1 && ((py >> 16) & 0xFF) >= 250 && ((py >> 8) & 0xFF) <= 6 && (py & 0xFF) <= 6, "yuv: rosso dal video a due piani");
+    s->d3yuv = false;
     d3_report(s, 180);
 }
 
