@@ -231,7 +231,7 @@ static int eu_arf(int nr, int sub, bool write, int *base)
         if ((nr & 0xF) > 1) {
             return 0;
         }
-        *base = EU_R_ACC + (nr & 0xF) * 64 + sub;
+        *base = EU_R_ACC + (nr & 0xF) * 32 + sub;
         return 1;
     case 0x30:                                                  /* f0, f1 */
         if ((nr & 0xF) > 1) {
@@ -565,13 +565,10 @@ static const char *eu_decode(const uint32_t *w, EuIns *in)
         [0x01] = 1, [0x02] = 2, [0x04] = 1, [0x05] = 2, [0x06] = 2, [0x07] = 2, [0x08] = 2, [0x09] = 2, [0x0C] = 2,
         [0x10] = 2, [0x11] = 2, [0x17] = 1, [0x19] = 2, [0x38] = 2, [0x40] = 2, [0x41] = 2, [0x42] = 2, [0x43] = 1,
         [0x44] = 1, [0x45] = 1, [0x46] = 1, [0x47] = 1, [0x4A] = 1, [0x4B] = 1, [0x4C] = 1, [0x4D] = 1, [0x48] = 2,
-        [0x49] = 2, [0x54] = 2, [0x55] = 2, [0x56] = 2, [0x57] = 2, [0x59] = 2, [0x5A] = 2,
+        [0x49] = 2, [0x54] = 2, [0x55] = 2, [0x56] = 2, [0x57] = 2, [0x59] = 2, [0x5A] = 2, [0x4E] = 2, [0x4F] = 2,
     };
     if (op >= 128 || !nsrc[op]) {
         return "opcode";
-    }
-    if (op == 0x48 || op == 0x49) {
-        return op == 0x48 ? "mac" : "mach";
     }
     if (in->a16 && (op == 0x59 || op == 0x5A)) {
         return "pln/line align16";
@@ -1167,6 +1164,34 @@ static void eu_alu(EuThr *t, const EuIns *in, uint32_t em, uint32_t pm)
                 ri = eu_geti(t, s0, ch) * eu_geti(t, s1, ch);
             }
             break;
+        case 0x48: {                                            /* mac: acc + src0 * src1 */
+            const uint8_t *ap = t->r + EU_R_ACC + ((in->co + ch) * eu_tsize[d->type]) % 128;
+            if (fl) {
+                rf = eu_rawf(ap, d->type) + eu_getf(t, s0, ch) * eu_getf(t, s1, ch);
+            } else {
+                ri = eu_rawi(ap, d->type) + eu_geti(t, s0, ch) * eu_geti(t, s1, ch);
+            }
+            break;
+        }
+        case 0x49: {                                            /* mach: i 32 bit alti del prodotto */
+            int64_t a = eu_geti(t, s0, ch), b = eu_geti(t, s1, ch);
+            if (s0->type == EU_UD || s1->type == EU_UD) {
+                ri = (int64_t)(((uint64_t)(uint32_t)a * (uint64_t)(uint32_t)b) >> 32);
+            } else {
+                ri = (int64_t)(((__int128)(int32_t)a * (int32_t)b) >> 32);
+            }
+            isf = false;
+            break;
+        }
+        case 0x4E: case 0x4F: {                                 /* addc, subb: riporto nell'accumulatore */
+            uint64_t a = (uint32_t)eu_geti(t, s0, ch), b = (uint32_t)eu_geti(t, s1, ch);
+            uint64_t r = op == 0x4E ? a + b : a - b;
+            uint32_t cy = op == 0x4E ? (uint32_t)(r >> 32) & 1 : (a < b);
+            memcpy(t->r + EU_R_ACC + ((in->co + ch) * 4) % 128, &cy, 4);
+            ri = (uint32_t)r;
+            isf = false;
+            break;
+        }
         case 0x42:                                              /* avg */
             ri = (eu_geti(t, s0, ch) + eu_geti(t, s1, ch) + 1) >> 1;
             isf = false;
@@ -3081,6 +3106,8 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
     uint64_t vksp = ((uint64_t)st->vs[2] << 32 | st->vs[1]) & ~0x3Full;
     EuProg *vp = eu_prog(s, c, e, st->sba_instruction + vksp, vk, 0);
     EuProg *fp = eu_prog(s, c, e, st->sba_instruction + ksp, fk, 1);
+    vp->draws++;
+    fp->draws++;
     if (vp->bad) {
         EU_FALL("VS: %s", vp->why);
     }
@@ -3090,8 +3117,6 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
     if ((ps6 >> 3) & 3) {
         EU_FALL("PS con posizione spostata");
     }
-    vp->draws++;
-    fp->draws++;
     uint32_t count = cmd[2], start = cmd[3], ninst = MAX(cmd[4], 1u), sinst = cmd[5];
     int32_t basev = (int32_t)cmd[6];
     bool random = cmd[1] & (1u << 8);
@@ -3412,5 +3437,27 @@ static void eu_report(HmlIgd *s, uint32_t secs)
     g_string_append_printf(g, "; attributi SBE spenti/xy/xyz/xyzw %u/%u/%u/%u", e->acf_seen[0], e->acf_seen[1],
                            e->acf_seen[2], e->acf_seen[3]);
     SAY("d3d eu %us: istruzioni eseguite:%s", secs, g->str);
+    /* i kernel più usati, con l'esito */
+    enum { NK = 16 };
+    EuProg *top[NK + 1] = { 0 };
+    GHashTableIter it;
+    gpointer kk, vv;
+    g_hash_table_iter_init(&it, e->progs);
+    while (g_hash_table_iter_next(&it, &kk, &vv)) {
+        EuProg *q = vv;
+        for (int i = 0; i < NK; i++) {
+            if (!top[i] || q->draws > top[i]->draws) {
+                memmove(&top[i + 1], &top[i], (NK - 1 - i) * sizeof(top[0]));
+                top[i] = q;
+                break;
+            }
+        }
+    }
+    g_string_truncate(g, 0);
+    for (int i = 0; i < NK && top[i]; i++) {
+        g_string_append_printf(g, " %s %016" PRIx64 " %ub =%" PRIu64 " %s;", top[i]->stage ? "PS" : "VS", top[i]->hash,
+                               top[i]->size, top[i]->draws, top[i]->bad ? top[i]->why : "ok");
+    }
+    SAY("d3d eu %us: kernel più usati:%s", secs, g->str);
     g_string_free(g, true);
 }
