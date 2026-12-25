@@ -22,6 +22,10 @@ simulatore, prove con Linux in locale e con macOS 27 sulle macchine di GitHub.
 - **Correzione pronta**: `anathemahda-realtek-fisso.patch` (questa cartella) mette in `eapdToVerb()` una tabella con anche
   ALC892/897/888/891/662 e i bit del PLL che Linux spegne sempre (ALC883/887/888/889/898: coefficiente 0x0a bit 10;
   ALC662/891/892/897: coefficiente 4 bit 15). Si applica uguale a 9a5310c e d7a1104. Nelle prove: `audio=anathemahda-patch`.
+- **macOS 27 nel simulatore** (3 run riuscite, § 4): AnathemaHDA prende l'ALC892/ALC897 finto accanto al codec HDMI,
+  Core Audio mostra «Built-in Output» (Line Out o Headphones), microfoni dietro e davanti, Line In, S/PDIF. Con il bit 5
+  lasciato acceso l'ALC892 resta **muto** con AnathemaHDA così com'è e **suona** con la patch; con le cuffie davanti infilate
+  il suono va alle cuffie.
 - **Simulatore**: `tools/simulatore-igpu/hml-hda-realtek.c`, un codec Realtek da fisso finto (sei modelli, ID veri), spento
   se non lo si mette, accanto al codec HDMI finto sullo stesso `hml-hda-a170`. Con Linux 7.3 va tutto come previsto (§ 3).
 
@@ -65,10 +69,11 @@ indice di nuovo perché avanza da solo, scrittura del valore senza il bit). Righ
 EAPD given back to the pins`, `coefficient 4 was 8400: PLL fix` o `... already clear (...)`. Provata con un finto codec in un
 programmino (le sequenze per ALC892, ALC1150, ALC662 variante 0x30, ALC887) e con `git apply --check` su 9a5310c e d7a1104.
 Nelle prove la mette `chiavetta-intel.sh` con `HML_HDA_PATCH=FILE` (workflow: `audio=anathemahda-patch`); spenta di base.
+Con macOS 27 la patch spegne il bit dell'ALC892 finto e il suono arriva (run `51777040654`, § 4).
 
 ## 3. Simulatore: `hml-hda-realtek`
 
-`-device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=alc892[,muto-coef7=on][,prese=14,1b][,uscita=0x14][,vendor-id=...]`
+`-device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=alc892[,muto-coef7=on][,prese=14:1b][,uscita=0x14][,vendor-id=...]`
 (dettagli in `tools/simulatore-igpu/LEGGIMI.md` e in testa al file). Nodi come i codec veri (DAC 0x02-0x05, S/PDIF 0x06, ADC
 0x08/0x09, mixer 0x0b-0x0f e 0x22/0x23, piedini 0x14-0x1f, nodo 0x20 dei coefficienti), configurazioni dei piedini tipiche di
 una H110/Z170, EAPD su 0x14/0x15/0x1b, spine (`prese=`, anche a macchina accesa), suono della presa scelta all'`audiodev` solo
@@ -96,7 +101,20 @@ presa verde in `linea.wav`) e `hml-hda-hdmi` a 2. Il servizio di A22 (`audio-hdm
 con `afplay` sull'uscita predefinita e scrive dispositivi, ioreg di `AnathemaHDADevice` e `system_profiler`. Copia
 `51178794578`.
 
-RUNS
+Run (tutte su macchina AMD con EPYC simulato, `minuti=25`, chiavetta da 9a5310c, ~50 minuti l'una):
+
+| Run | Prova | AnathemaHDA (registro del kernel) | Core Audio | Alla presa ascoltata |
+| --- | --- | --- | --- | --- |
+| `51773673116` | `audio=anathemahda`, `alc892,muto-coef7=on` (bit 5 lasciato acceso «dal BIOS») | `controller 8086:a170 gcap 4401 codecs 0005`, `codec 0: Realtek ALC892`, uscite 0x14/0x16/0x15/0x17 su DAC 02-05, cuffie 0x1b, `ready: 4 line outs, 1 headphones, 3 inputs, S/PDIF`, `Line Out starts: 48000 Hz, 24 bits`, 0 errori; **nessuna riga del coefficiente** | «Built-in Output» (Line Out, predefinita), «Microphone (rear)», «Line In», «Microphone (front)», «S/PDIF Output»; `afplay` finisce senza errori | **muto**: il codec finto riceve il tono (picco 16000) ma «AUDIO MUTO: coefficiente 0x07 = 0x0020, bit 0x0020 ancora acceso» per tutti e tre i toni. È il rischio, visto con AnathemaHDA così com'è |
+| `51777002867` (rilanciata da sola: `51777040654`) | `audio=anathemahda-patch`, `alc892,muto-coef7=on` | come sopra più **`coefficient 7 was 0020: EAPD given back to the pins`** e `coefficient 4 is 0000: bit 8000 already clear (PLL fix)` | come sopra | **suono**: «SUONO: pin 0x14 (linea verde dietro) <- mixer 0x0c <- DAC 0x02 ..., volume -15.00 dB», tre toni a 1000 Hz, picco 2845 (= 16000 a -15 dB, il volume di partenza di AnathemaHDA) |
+| `51780070842` (rilancio `51780082545`, annullata) | `alc897,prese=14,1b,...`: sbagliata, la virgola spezza le opzioni di QEMU | | | annullata prima di macOS; da allora `prese=14:1b` |
+| `51780212794` | `audio=anathemahda`, `alc897,prese=14:1b,uscita=0x1b` (tre prese dietro, cuffie infilate davanti, si ascoltano le cuffie) | `codec 0: Realtek ALC897`, `output pin 1b (hp, 0221401f) <- dac 05`, **`headphones in: the headphones play`**, `ready: 1 line outs, 1 headphones, 3 inputs`, `Headphones starts: 48000 Hz, 24 bits` | «Built-in Output» con **Output Source: Headphones** | **suono** alle cuffie: «SUONO: pin 0x1b (cuffie verde davanti) <- mixer 0x0f <- DAC 0x05», tre toni a 1000 Hz, picco 2845 |
+
+In tutte e tre: il codec HDMI finto all'indirizzo 2 resta com'è (nessun verbo di AnathemaHDA; solo il driver dello schermo
+accende l'audio del transcoder A), nessun panic, nessun blocco: AnathemaHDA **salta** il codec HDMI. Nei toni dopo il primo
+l'uscita di QEMU ha qualche buco (fino a 0,27 s su 2,7 s) mentre il codec finto conta tutti i campioni ricevuti e
+AnathemaHDA dice 0 errori: è il modo in cui il simulatore passa il suono all'uscita `wav` alla ripartenza di un flusso, non il
+driver (il primo tono è intero).
 
 ## 5. Da leggere sul PC vero
 
@@ -105,9 +123,9 @@ Dalla live (Linux) bastano due comandi:
 1. `cat /proc/asound/card*/codec#0 | head -40` e poi tutto il file: «Codec: Realtek ALC...», «Vendor Id», le configurazioni
    dei piedini («Pin Default 0x...») e quali prese hanno «Detect». Con questo si sceglie `modello=` nel simulatore e si prova
    la scelta di AnathemaHDA con `tools/ricerca-anathema-nuovo/g3/prova-codec.sh` (G3).
-2. Il coefficiente che conta, **prima** che Linux lo cambi non si può leggere (lo spegne all'avvio); si legge com'è dopo:
-   `printf '\x20\x05\x00\x07' ...` non serve: con `hda-verb` (pacchetto alsa-tools) `hda-verb /dev/snd/hwC0D0 0x20 SET_COEF_INDEX 7`
-   e `hda-verb /dev/snd/hwC0D0 0x20 GET_PROC_COEF 0`. Utile solo come conferma che il codec ha quel coefficiente.
+2. Il coefficiente non si può leggere com'era prima di Linux (lo cambia all'avvio). Se interessa sapere se il codec lo usa:
+   `hda-verb /dev/snd/hwC0D0 0x20 SET_COEF_INDEX 7` e `hda-verb /dev/snd/hwC0D0 0x20 GET_PROC_COEF 0` (pacchetto alsa-tools),
+   solo come conferma.
 
 Sotto macOS (chiavetta con `M27_HDA=1`):
 
