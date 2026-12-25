@@ -112,3 +112,23 @@ Le texture (sfondo, finestre) arrivano con `XY_FAST_COPY_BLT` sul bcs: insieme s
 delle istruzioni), i primi disegni, un riepilogo ogni 60 s, e con il monitor i colori diversi e i più frequenti.
 `prove/prova-3d.c` prova il file fuori da QEMU. In `prova-igpu-macos` si passa con l'input `simulatore`
 (per esempio `disegno-3d=on,blitter=on`).
+
+Opzioni in più (F12, ramo `prova/f12`, tutte spente di base; servono con `disegno-3d=on`):
+
+- `attribuzione=on`: per ogni immagine grande (lo schermo e quelle di composizione) ricorda chi ha scritto ogni punto
+  («scrittore» = impronta del PS + modo di disegno + formato della texture) e ogni 60 s scrive righe `a3d` con le
+  percentuali, il colore a 4 bit di ogni scrittore, chi aveva scritto la sua texture (un altro scrittore o il blitter)
+  e le pulizie veloci. Solo numeri.
+- `profondita=on`: test di profondità e di stencil sui buffer veri (3DSTATE_DEPTH_BUFFER, STENCIL_BUFFER in tiling W,
+  WM_DEPTH_STENCIL, WM_HZ_OP con CLEAR_PARAMS) e niente colore se 3DSTATE_PS_BLEND dice che il PS non ha un RT
+  scrivibile.
+- `copia-immagini=on`: i disegni con le posizioni tirate dal VS che leggono una texture uguale al render target (stesso
+  formato, tiling e passo) sono le copie di WindowServer fra le immagini dello schermo: si copia il rettangolo di
+  taglio (fuori dalle zone cambiate le due immagini sono già uguali).
+- `sfumature=on`: una texture Nx1 con coordinate da -1 a 1 è un gradiente radiale (distanza dal centro).
+- `texture-colore=on`: se il PS campiona più texture, il colore viene dalla prima a 4 canali che non è Nx1 (non dalla
+  maschera di rumore R8 o dalla tabella del gradiente).
+- `maschere=on`: le texture a un canale (R8, A8, R16) sono la copertura del colore dei vertici (o delle costanti).
+- `pulizia-gen9=on`: il colore delle pulizie veloci dalle DW12-15 della superficie (Skylake), non dai bit della DW7.
+- `yuv=on`: un PS che campiona [0] R8 (o R16) e [1] R8G8 (o R16G16) legge un video a due piani (luminanza e
+  crominanza, come lo sfondo animato 3840x2160 della scrivania): si converte in RGB con BT.709 (16-235).
