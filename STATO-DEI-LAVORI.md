@@ -2442,6 +2442,27 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
 - prossime prove su questa copia: `prova/f6` (`adattatore=driver`, `metal=si-iop`) con la lista accesa e la collezione
   Intel di `prova/f3`.
 
+**F15 (25/12): NUC8 (cfl) con Metal sulla copia `d7a1104`, lista di fiducia accesa.** Ramo `prova/f15` (`6d866c0`, `2696740`), da `prova/f11` più simulatore e `salva-schermo` di F14 (`3cb4ffd`), non unito.
+- Prove con `si-iop`, `adattatore=driver`, 40 min, `salva_schermo=si`. In tutte e tre: CompositorMetal su tutti e due gli schermi, pipeline 56/0, 0 errori, nessun panic (anche oltre i 25 min), nessun rifiuto (anx_ent_refuse, not platform code, EXEC REFUSED: 0).
+- `51770785740`, `lista_pezzi=si`:
+  - 25.185 command buffer;
+  - lista di 5.121 voci (6 aggiunte, tutte «in lista» per il giudice);
+  - schermo allo 0% (senza shader).
+- `51770778763`, `lista_pezzi=no`:
+  - 22.543 command buffer, lista di 5.115 voci;
+  - **i pezzi Metal non vengono rifiutati nemmeno fuori lista**: non chiedono diritti, e AnathemaAMFI di d7a1104 rifiuta solo chi chiede diritti riservati;
+  - le 6 voci per ora non servono; restano utili come protezione, se un pezzo un giorno chiedesse diritti.
+- `51774034387`, `lista_pezzi=si` con gli shader veri di F14:
+  - 14.298 command buffer;
+  - monitor al 99% da circa 12 min, 381-388 colori, fff=83%;
+  - tutto scritto dal 3D (scrittore n.1 83%, n.70 13%).
+- Immagini solo cifrate:
+  - `PERSONALE-cifrato-schermo-simulato-51774034387` (sha256 `c90b6d7c…0a337a`, 8 PPM, 7 giorni);
+  - `PERSONALE-cifrato-schermo-cfl-51770785740` e `-51770778763` (`.tar.enc` senza zstd, 3 giorni, schermo nero).
+- Restano:
+  - il proprietario deve guardare l'immagine;
+  - salvare l'ultima immagine prima che QEMU si spenga (oggi l'«ultima» di F14 esce con il piano a 0).
+
 **F16 (25/12): NUC8 (cfl) con la strada della chiavetta (`metal=live`), shader veri e immagine cifrata.** Ramo `prova/f16` `00302ba` (da `prova/f14` `3cb4ffd`), non unito.
 - Novità in `prova-igpu-macos`: con `metal=live`, scrivere `hml_schermo=1` negli argomenti accende la diagnosi dello schermo di `si-iop`, solo nella copia degli script. Senza, `live` resta identica alla live.
 - `51771154140`: `live`, copia 0.1.0, 40 min, `eu=on` più le opzioni di F12, `salva_schermo=si`. **Riuscita**:
@@ -3488,7 +3509,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 23:00 | F12 (agente di F) | **Disegno 3D del simulatore, strada semplificata** (sì del proprietario): perché lo schermo esce bianco al 97% con `disegno-3d=on,blitter=on` (formati, campionamento in tile Y, texture, blend), partendo da `prova/f10` `9811563` | ramo `prova/f12` | **finito**: trovato da dove viene il bianco (un quadrato vero, più le copie saltate); sfondo video a colori con `yuv=on`, 98% acceso, 55 colori (`51710733540`). Resta il PS `1e598fc4`; quinta run con `lettura-rt` lanciata da F. Dettagli in § 3.5c «F» |
 | 24/12 23:00 | F13 (agente di F) | **Interprete EU Gen9 nel simulatore** (sì del proprietario): esegue davvero VS e PS della composizione (circa 17 VS e 55 PS), dietro un'opzione spenta, partendo da `prova/f10` | ramo `prova/f13` | **finito**: `eu=on`, fino al 92-96% dei disegni con gli shader veri, nessun panic. Un'immagine ha 545 colori, l'altra è ancora bianca (`51712237864`). Quinta run `51719441069` lanciata da F. Dettagli in § 3.5c «F» |
 | 25/12 05:00 | F14 (agente di F) | **Simulatore: F12 e F13 uniti, più l'immagine dello schermo cifrata** (sì del proprietario): `eu=on` con `copia-immagini` e `yuv`; le immagini del piano dello schermo salvate solo in un artifact `PERSONALE-cifrato-` (chiave `CHIAVE_PERSONALE`), mai in chiaro | ramo `prova/f14` | in lavorazione |
-| 25/12 05:20 | F15 (agente di F) | **NUC8 (cfl) con Metal sulla copia `d7a1104`** (sì del proprietario): lista di fiducia accesa, `adattatore=driver`, `metal=si-iop`, 40 min, con l'immagine dello schermo cifrata di F14; partendo da `prova/f11` | ramo `prova/f15` | in lavorazione |
+| 25/12 05:20 | F15 (agente di F) | **NUC8 (cfl) con Metal sulla copia `d7a1104`** (sì del proprietario): lista di fiducia accesa, `adattatore=driver`, `metal=si-iop`, 40 min, con l'immagine dello schermo cifrata di F14; partendo da `prova/f11` | ramo `prova/f15` | **finito**: NUC8 con CompositorMetal sulla copia d7a1104, 0 errori, nessun panic in 40 min; senza le 6 voci nessun rifiuto (`51770778763`); con gli shader veri schermo al 99% (`51774034387`), immagine cifrata. Dettagli in § 3.5c «F» |
 | 25/12 05:20 | F16 (agente di F) | **NUC8 (cfl), strada della chiavetta (`metal=live`)** con il simulatore di F14 (shader veri) e l'immagine cifrata, 40 min, copia 0.1.0; confronto con `si-iop` | ramo `prova/f16` | **finito**: anche la strada della chiavetta compone con CompositorMetal; 15.640 command buffer, 0 errori, nessun panic in 40 min (`51771154140`). Confronto `metal=no` in `51772824671`. Immagini cifrate in 2 artifact `PERSONALE-cifrato-schermo-simulato-…`. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F9 (agente di F) | **Che cosa arriva ai motori quando WindowServer compone con Metal**, e blitter vero nel simulatore (`XY_*_BLT`) dietro opzione spenta, per far comparire parte dell'immagine | ramo `prova/f9` | **finito**: la composizione passa tutta dal 3D; il blitter carica solo le texture. `blitter=on` e `inventario=on` sul ramo `prova/f9`. Run `51640447938`, `51640465010`, `51651893938`, `51661817706`. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F10 (agente di F) | **Eseguire nel simulatore il 3D della composizione** (studio e prototipo: `3DPRIMITIVE`, stati, shader della composizione riconosciuti e rifatti in C), dietro opzione spenta | ramo `prova/f10` | **finito**: con `disegno-3d=on,blitter=on` lo schermo simulato si accende al 98-99%, ma con soli 13 colori, e la scrivania non si vede ancora. Quinta run (correzione `9811563`) lanciata da F. Dettagli in § 3.5c «F» |
