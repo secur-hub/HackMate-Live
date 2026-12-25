@@ -206,13 +206,64 @@ class GuideFlow(unittest.TestCase):
                 self.assertEqual(app.sym.ok, "[OK]")
                 await pilot.press("f9")
                 await pilot.pause(0.3)
-                for _ in range(7):
+                for _ in range(8):
                     await pilot.press("down")
-                await pilot.press("enter")              # Apri una shell (dopo le due voci di Anathema)
+                await pilot.press("enter")              # Apri una shell (dopo Anathema e i dati audio)
                 await pilot.pause(0.3)
             return app.return_value
 
         self.assertEqual(self._run(go()), guide.EXIT_SHELL)
+
+    def _menu_audio_info(self, pilot):
+        async def go():
+            await pilot.press("f9")
+            await pilot.pause(0.3)
+            for _ in range(7):
+                await pilot.press("down")
+            await pilot.press("enter")                  # Dati audio di questo PC sulla chiavetta
+            await pilot.pause(1.0)
+        return go()
+
+    def test_menu_saves_audio_info(self):
+        guide, hs = self.guide, self.hs
+        guide.hmlaudioinfo.testo = lambda src=None: "DATI AUDIO\n"
+        saved, notes = [], []
+        hs.find_partition_by_label = lambda label: "/dev/sdb2" if label == "HACKINTOSH" else ""
+        hs.copy_report_to_stick = lambda d, part="": (saved.append(sorted(os.listdir(d))), (True, "Salvato"))[1]
+
+        async def go():
+            app = guide.Guide()
+            app.notify = lambda msg, **kw: notes.append(msg)
+            async with app.run_test(size=(100, 37)) as pilot:
+                await pilot.pause(0.5)
+                await self._menu_audio_info(pilot)
+        self._run(go())
+        self.assertEqual(saved, [["hackmate-audio.txt"]])
+        self.assertEqual((self.run_dir / "audio-info/hackmate-audio.txt").read_text(), "DATI AUDIO\n")
+        self.assertTrue(any("Salvato" in n and "hackmate-audio.txt" in n for n in notes), notes)
+
+    def test_menu_audio_info_with_two_sticks_asks_which(self):
+        guide, hs = self.guide, self.hs
+        guide.hmlaudioinfo.testo = lambda src=None: "DATI AUDIO\n"
+        hs.find_partition_by_label = lambda label: ""
+        hs.save_targets = lambda: [
+            {"part": "/dev/sdb1", "label": "DATI", "fstype": "exfat", "model": "SanDisk", "size": 64 * 10**9},
+            {"part": "/dev/sdc1", "label": "", "fstype": "vfat", "model": "Kingston", "size": 16 * 10**9}]
+        saved = []
+        hs.copy_files_to_partition = lambda part, files, folder, fstype="vfat": (
+            saved.append((part, folder, fstype)), (True, "ok"))[1]
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 37)) as pilot:
+                await pilot.pause(0.5)
+                await self._menu_audio_info(pilot)
+                self.assertIsInstance(app.screen, guide.ChoiceModal)
+                await pilot.press("down")
+                await pilot.press("enter")
+                await pilot.pause(1.0)
+        self._run(go())
+        self.assertEqual(saved, [("/dev/sdc1", "HackMate-Live-Rapporto", "vfat")])
 
     def test_wifi_network_with_a_password(self):
         """Dalla 1.8 alla 1.10 la finestra della password del Wi-Fi non si apriva: due classi con lo stesso nome."""
@@ -263,7 +314,7 @@ class GuideFlow(unittest.TestCase):
                 app = guide.Guide()
                 async with app.run_test(size=size) as pilot:
                     await pilot.pause(0.5)
-                    await pilot.press("f9", *["down"] * 8, "enter")
+                    await pilot.press("f9", *["down"] * 9, "enter")          # Modalità assistita
                     await pilot.pause(0.6)
                     self.assertIsInstance(app.screen, guide.AssistScreen)
                     self.assertIn("https://esempio.it/a/", self._texts(app.screen))
