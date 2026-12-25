@@ -1827,6 +1827,7 @@ typedef struct Eu {
     uint64_t steps, culled, budget;
     uint32_t nprog_vs, nprog_ps, bad_vs, bad_ps, said_bad, said_draws;
     uint32_t opstat[128], slowop[128];
+    uint32_t fmt_rt[512], fmt_tex[512];      /* formati visti (per disegno): render target e texture */
     uint32_t msg[16][32];           /* SFID x tipo di messaggio */
     uint32_t acf_seen[4];
     uint64_t last_said;
@@ -1957,6 +1958,7 @@ static EuTex *eu_tex(EuDraw *dw, int bti, EuTex *tmp)
         t->tried = true;
         if (d3_surface(dw->s, dw->c, dw->st, dw->bt, bti, &t->f) && t->f.base) {
             t->fmt = eu_fmt(t->f.fmt);
+            dw->e->fmt_tex[t->f.fmt & 511]++;
             t->ok = t->fmt != NULL;
             if (!t->ok) {
                 eu_why(dw->e, "formato texture %#x", t->f.fmt);
@@ -2276,6 +2278,7 @@ static EuRT *eu_rt(EuDraw *dw, int bti)
         r->tried = true;
         if (d3_surface(dw->s, dw->c, dw->st, dw->bt, bti, &r->f) && r->f.base && r->f.type == 1) {
             r->fmt = eu_fmt(r->f.fmt);
+            dw->e->fmt_rt[r->f.fmt & 511]++;
             r->ok = r->fmt && r->fmt->kind != EU_K_R11G11B10;
             if (!r->ok) {
                 eu_why(dw->e, "formato del render target %#x", r->f.fmt);
@@ -3750,6 +3753,24 @@ static void eu_report(HmlIgd *s, uint32_t secs)
     }
     g_string_append_printf(g, "; attributi SBE spenti/xy/xyz/xyzw %u/%u/%u/%u", e->acf_seen[0], e->acf_seen[1],
                            e->acf_seen[2], e->acf_seen[3]);
+    for (int w = 0; w < 2; w++) {
+        uint32_t *h = w ? e->fmt_tex : e->fmt_rt;
+        g_string_append(g, w ? "; formati delle texture:" : "; formati dei render target:");
+        uint8_t used[512] = { 0 };
+        for (int n = 0; n < 6; n++) {
+            int best = -1;
+            for (int i = 0; i < 512; i++) {
+                if (h[i] && !used[i] && (best < 0 || h[i] > h[best])) {
+                    best = i;
+                }
+            }
+            if (best < 0) {
+                break;
+            }
+            used[best] = 1;
+            g_string_append_printf(g, " %#x=%u", best, h[best]);
+        }
+    }
     SAY("d3d eu %us: istruzioni eseguite:%s", secs, g->str);
     /* i kernel più usati, con l'esito */
     enum { NK = 16 };
