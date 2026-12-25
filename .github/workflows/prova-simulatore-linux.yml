@@ -322,6 +322,50 @@ jobs:
           done
           exit "$male"
 
+      # audio analogico (H2): il codec Realtek finto (hml-hda-realtek.c) all'indirizzo 0 e il codec HDMI finto all'indirizzo 2
+      # dello stesso controller hml-hda-a170, come su un PC fisso Skylake. Linux deve vedere «Realtek ALC892» e il tono
+      # suonato su pcmC0D0p deve arrivare alla presa verde; con muto-coef7=on Linux spegne il bit 5 del coefficiente 7 e
+      # suona lo stesso; con vendor-id=0x10ec0887 (un ALC892 che si fa passare per ALC887, che Linux non corregge) muto.
+      - name: Audio analogico (snd_hda_intel + Realtek finto)
+        if: always() && hashFiles('tools/simulatore-igpu/hml-hda-realtek.c') != ''
+        timeout-minutes: 40
+        run: |
+          [ -f "$W/linux-audio/vmlinuz" ] || HML_AUDIO=1 sh "$RAMO/crea-sistema-prova.sh" "$W/linux-audio" | tail -3
+          for v in alc892 alc892-coef7 alc892-muto alc1150; do
+            D=/lavoro/prove/analogico-$v
+            case $v in
+              alc892) o=modello=alc892 ;; alc892-coef7) o=modello=alc892,muto-coef7=on ;;
+              alc892-muto) o=modello=alc892,muto-coef7=on,vendor-id=0x10ec0887 ;; alc1150) o=modello=alc1150,muto-coef7=on ;;
+            esac
+            sudo docker run --rm -e HML_SOLO=1 -e HML_TEMPO=$((MINUTI * 60)) \
+              -e HML_EXTRA="-audiodev wav,id=a0,path=$D/hdmi.wav -audiodev wav,id=a1,path=$D/linea.wav -device hml-hda-a170,id=hda,addr=1b.0 -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,$o -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0" \
+              -v "$W:/lavoro" -v "$PWD/$RAMO:/igd-prove:ro" hml-qemu-igd:ramo \
+              sh /igd-prove/prova-linux.sh qemu-system-x86_64 /lavoro/linux-audio/vmlinuz /lavoro/linux-audio/initramfs-prova.gz \
+                "$D" "modello=skl,audio=on" 2>&1 | tail -1 &
+          done
+          wait
+          sudo chmod -R a+rX "$W/prove"
+          male=0
+          { echo; echo "## Audio analogico (Realtek finto)"; echo; echo "| Prova | Codec | Tono suonato | Alla presa verde | Atteso |"; echo "| --- | --- | --- | --- | --- |"; } >> "$GITHUB_STEP_SUMMARY"
+          for v in alc892 alc892-coef7 alc892-muto alc1150; do
+            d=$W/prove/analogico-$v
+            echo "::group::analogico-$v"
+            grep -a "hml-hda-realtek" "$d/igd.log" | awk '!s[$0]++' | cut -c1-300 | head -30 || true
+            grep -a "audio-prova\|Codec:" "$d/serial.log" | head -40 || true
+            w=$(python3 -I tools/ricerca-igpu/audio-hdmi.py wav "$d/linea.wav" || true); echo "$w"
+            echo "::endgroup::"
+            codec=$(grep -a -m1 "^Codec: Realtek" "$d/serial.log" | cut -d' ' -f2- || true)
+            tono=$(grep -a "audio-prova: /dev/snd/pcmC0D0p" "$d/serial.log" | tail -1 | cut -d: -f3- | tr '|' '/' || true)
+            uscita=$(echo "$w" | grep "secondi con suono" | sed 's/^ *//' || true)
+            atteso=suono; [ $v != alc892-muto ] || atteso=muto
+            echo "| $v | ${codec:-❌} | ${tono:-❌} | ${uscita:-❌ niente} | $atteso |" >> "$GITHUB_STEP_SUMMARY"
+            if [ -z "$codec" ] || ! echo "$tono" | grep -q OK; then echo "::error::analogico-$v: codec o tono mancanti"; male=1; fi
+            if [ $atteso = suono ] && ! echo "$w" | grep -q "frequenza circa 1000 Hz"; then echo "::error::analogico-$v: niente tono alla presa"; male=1; fi
+            if [ $atteso = muto ] && echo "$w" | grep -q "frequenza circa 1000 Hz"; then echo "::error::analogico-$v: doveva essere muto"; male=1; fi
+            sudo rm -f "$d/linea.wav" "$d/hdmi.wav"
+          done
+          exit "$male"
+
       # i file allegati si scaricano male da fuori GitHub: le cose importanti si leggono anche da qui
       - name: Registri (solo testo)
         if: always()
