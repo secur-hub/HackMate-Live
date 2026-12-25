@@ -83,9 +83,13 @@ on:
         type: string
         default: ""
       audio:
-        description: "Audio HDMI/DisplayPort (A22): ioaudiohda = la finta grafica con audio=on, il codec HDMI finto (hml-hda-hdmi) sul controller HDA del chipset, IOAudioHDA 2.0.0 compilato dal sorgente con la correzione di A25 (tools/ricerca-igpu/ioaudiohda-grafica.patch: trova la grafica Intel anche mentre il suo driver sta partendo) e IOAudioFamily nella collezione, un servizio che suona un tono e lo si conta all'uscita audio di QEMU; prima l'analisi a tavolino dei driver dello schermo di Tahoe sull'audio (solo nomi e numeri); ioaudiohda-orig = lo stesso con IOAudioHDA 2.0.0 della release, senza correzione (come A22); ioaudiohda-esca = IOAudioHDA della release e in più un dispositivo PCI Intel di classe schermo vuoto (hml-pci-esca, solo prova: IOAudioHDA all'avvio cerca la grafica Intel e la manca finché il driver dello schermo non ha finito di partire); gfxhda = al posto di IOAudioHDA il driver di Apple di Tahoe AppleGFXHDA (audio HDMI/DP delle grafiche Intel dei Mac), con il controller 9DC8 (cfl) o 9D71 (kbl)"
+        description: "Audio HDMI/DisplayPort (A22): ioaudiohda = la finta grafica con audio=on, il codec HDMI finto (hml-hda-hdmi) sul controller HDA del chipset, IOAudioHDA 2.0.0 compilato dal sorgente con la correzione di A25 (tools/ricerca-igpu/ioaudiohda-grafica.patch: trova la grafica Intel anche mentre il suo driver sta partendo) e IOAudioFamily nella collezione, un servizio che suona un tono e lo si conta all'uscita audio di QEMU; prima l'analisi a tavolino dei driver dello schermo di Tahoe sull'audio (solo nomi e numeri); ioaudiohda-orig = lo stesso con IOAudioHDA 2.0.0 della release, senza correzione (come A22); ioaudiohda-esca = IOAudioHDA della release e in più un dispositivo PCI Intel di classe schermo vuoto (hml-pci-esca, solo prova: IOAudioHDA all'avvio cerca la grafica Intel e la manca finché il driver dello schermo non ha finito di partire); gfxhda = al posto di IOAudioHDA il driver di Apple di Tahoe AppleGFXHDA (audio HDMI/DP delle grafiche Intel dei Mac), con il controller 9DC8 (cfl) o 9D71 (kbl); anathemahda = audio analogico (H2): AnathemaHDA di Anathema nella chiavetta (M27_HDA=1), il codec Realtek finto (hml-hda-realtek, vedi codec_analogico) all'indirizzo 0 e il codec HDMI finto all'indirizzo 2 dello stesso controller, si ascolta la presa verde; anathemahda-patch = lo stesso con tools/ricerca-audio/h2/anathemahda-realtek-fisso.patch (coefficienti dei Realtek da fisso)"
         type: choice
-        options: ["no", ioaudiohda, ioaudiohda-orig, ioaudiohda-esca, gfxhda]
+        options: ["no", ioaudiohda, ioaudiohda-orig, ioaudiohda-esca, gfxhda, anathemahda, anathemahda-patch]
+      codec_analogico:
+        description: "Solo con audio=anathemahda*: modello del codec Realtek finto e sue opzioni, come per -device hml-hda-realtek (per esempio alc892, alc892,muto-coef7=on, alc1150, alc897,prese=14,1b)"
+        type: string
+        default: "alc892"
         default: "no"
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
@@ -120,6 +124,7 @@ jobs:
       METAL: ${{ github.event.inputs.metal || 'no' }}
       PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
       AUDIO: ${{ github.event.inputs.audio || 'no' }}
+      CODEC_ANALOGICO: ${{ github.event.inputs.codec_analogico || 'alc892' }}
       # cache-dylib di hao (github.com/lythka/hao, MIT): commit e impronte fissati, come in prova-metal-intel
       HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
       HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
@@ -152,7 +157,7 @@ jobs:
           fi
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f audio="$AUDIO" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f audio="$AUDIO" -f codec_analogico="$CODEC_ANALOGICO" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
@@ -309,8 +314,8 @@ jobs:
             grep -xq metal=1 /work/m27/intel.txt
             exit 0
           fi
-          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -e HML_AUDIO="$(case $AUDIO in no) ;; gfxhda) echo gfxhda;; *) echo ioaudiohda;; esac)" -v /work:/work \
-            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -e HML_AUDIO="$(case $AUDIO in no) ;; gfxhda) echo gfxhda;; anathemahda*) echo anathemahda;; *) echo ioaudiohda;; esac)" -e HML_HDA_PATCH="$([ "$AUDIO" != anathemahda-patch ] || echo /audio/anathemahda-realtek-fisso.patch)" -v /work:/work \
+            -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" -v "$PWD/tools/ricerca-audio/h2:/audio:ro" \
             alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tail -60
           grep -A6 '^UNRESOLVED' /work/kcbuild-intel.log || true
           if [ -f /work/audio-statico.txt ]; then echo "== audio: analisi a tavolino (KDK di Tahoe e di macOS 27)"; cut -c1-240 /work/audio-statico.txt; fi
@@ -458,6 +463,10 @@ jobs:
             IGD="$IGD,audio=on"
             HDA="-audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-$(case "$MODELLO" in skl) echo a170;; kbl) echo 9d71;; *) echo 9dc8;; esac),id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0"
             [ "$AUDIO" != ioaudiohda-esca ] || HDA="$HDA -device hml-pci-esca,addr=0a.0"
+            # anathemahda*: il codec Realtek finto all'indirizzo 0 dello stesso controller; la presa ascoltata va in linea.wav
+            case "$AUDIO" in anathemahda*)
+              HDA="$HDA -audiodev wav,id=a1,path=/work/linea.wav -device hml-hda-realtek,id=realtek,bus=hda.0,cad=0,audiodev=a1,modello=$CODEC_ANALOGICO" ;;
+            esac
             echo "audio: $IGD; $HDA"
           fi
           ( sleep 60; while true; do
@@ -584,6 +593,12 @@ jobs:
             echo "== audio: macOS (servizio HMLHDMI e driver)"; python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/audio-hdmi.py" rapporto serial.log
             echo "== audio: all'uscita audio di QEMU (il monitor)"; sudo chmod a+r hdmi.wav 2>/dev/null || true
             python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/audio-hdmi.py" wav hdmi.wav; sudo rm -f hdmi.wav
+            if [ -f linea.wav ]; then
+              echo "== audio analogico: il codec Realtek finto"; grep -a "hml-hda-realtek" igd.log | awk '!s[$0]++' | cut -c1-400 | head -80
+              echo "== audio analogico: AnathemaHDA"; grep -a "AnathemaHDA" serial.log | awk '!s[$0]++' | cut -c1-300 | head -80
+              echo "== audio analogico: alla presa ascoltata (uscita audio di QEMU)"; sudo chmod a+r linea.wav 2>/dev/null || true
+              python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/audio-hdmi.py" wav linea.wav; sudo rm -f linea.wav
+            fi
           fi
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220

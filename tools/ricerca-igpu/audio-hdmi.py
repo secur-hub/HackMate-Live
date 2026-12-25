@@ -221,6 +221,7 @@ for giro in 1 2 3; do
   echo "HMLHDMI giro $giro, $(date -u +%H:%M:%S)"
   /usr/sbin/kextstat -l 2>&1 | grep -i -E 'audio|hda' | p kext
   /usr/sbin/ioreg -w0 -r -l -c IOAudioHDAController 2>&1 | grep -E '"IOAudioHDA(HDMI|HDMIMirrors|IntelHDMI|DisplayAudio|GraphicsWait|DisplayPowerWait|State|ExtraOutputs|LineOutPath|MonitorName)"|"IOAudioHDACodecs"' | cut -c1-600 | p hda
+  /usr/sbin/ioreg -w0 -r -l -c AnathemaHDADevice 2>&1 | grep -E '\+-o |"IOAudioDevice(Name|ModelName|ShortName)"|"IOAudioEngine(Description|State)"|"IOAudioSelectorControlSelectionValue' | cut -c1-300 | p anathemahda
   /usr/sbin/ioreg -w0 -r -l -c AppleGFXHDAController 2>&1 | grep -E '\+-o |"[A-Za-z0-9_ -]*" = ' | grep -v -E '"IOPowerManagement"|"IOGeneralInterest"' | head -60 | cut -c1-300 | p gfxhda
   /usr/sbin/ioreg -w0 -r -l -c AppleIntelFramebuffer 2>&1 | grep -E '\+-o AppleIntelFramebuffer|"audio-codec-info"|"connector-type"|"av-signal-type"|"IOFBCurrentPixelCount"|"hda-gfx"|"AAPL,ig-platform-id"|"IOFBAVSignalType"|"display-' | cut -c1-300 | p fb
   [ $giro = 1 ] && /usr/sbin/ioreg -w0 -r -l -c IOPCIDevice 2>&1 | grep -E '\+-o |"(vendor-id|device-id|class-code)" = <' | cut -c1-200 | p pci
@@ -281,7 +282,7 @@ def rapporto(argv):
     for nome, rx in segni:
         n = next((k + 1 for k, x in enumerate(righe) if re.search(rx, x)), None)
         print(f"   {nome}: {n if n else 'mai'}")
-    drv = [x for x in righe if re.search(r"IOAudioHDA|IOAudioFamily|AppleHDA|AppleGFXHDA|HDMI|hda-gfx|audio-codec", x)
+    drv = [x for x in righe if re.search(r"IOAudioHDA|IOAudioFamily|AppleHDA|AppleGFXHDA|AnathemaHDA|HDMI|hda-gfx|audio-codec", x)
            and "HMLHDMI" not in x]
     print(f"== righe del kernel sui driver audio: {len(drv)} (prime 150, uguali tolte)")
     for x in list(dict.fromkeys(drv))[:150]:

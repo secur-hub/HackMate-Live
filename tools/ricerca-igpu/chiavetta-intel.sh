@@ -13,6 +13,8 @@
 # IOAudioFamily nella collezione, come in tools/ricerca-latitude/e4/chiavetta-e4.sh. HML_AUDIO=gfxhda: al posto di
 # IOAudioHDA, AppleGFXHDA di Tahoe 25G342 (il driver di Apple per l'audio HDMI/DP delle grafiche Intel dei Mac: prende i
 # controller 9DC8/A348, 9D71/34C8, 38C8), con IOAudioFamily di macOS 27.
+# HML_AUDIO=anathemahda (H2, audio analogico): il driver audio di Anathema (M27_HDA=1: AnathemaHDA e IOAudioFamily);
+# HML_HDA_PATCH=FILE in più applica quella correzione ad AnathemaHDA (tools/ricerca-audio/h2, montata in /audio).
 set -euo pipefail
 REV=${ANATHEMA_REV:?serve ANATHEMA_REV}
 [ "${LICENZE_APPLE:-}" = AGREE ] || { echo "serve LICENZE_APPLE=AGREE"; exit 3; }
@@ -35,6 +37,9 @@ for pt in /hml/patches/"${REV:0:7}"/*.patch; do
 	[ -f "$pt" ] || continue
 	git -C "$W/src" apply "$pt" && echo "patch: $(basename "$pt")"
 done
+if [ -n "${HML_HDA_PATCH:-}" ]; then
+	git -C "$W/src" apply "$HML_HDA_PATCH" && echo "patch di AnathemaHDA: $(basename "$HML_HDA_PATCH")"
+fi
 cd "$W/src"
 
 log "Rust"
@@ -59,7 +64,7 @@ for b in $K27 25G342; do
 		rm -f "$dmg"
 	fi
 done
-if [ -n "${HML_AUDIO:-}" ]; then
+if [ -n "${HML_AUDIO:-}" ] && [ "$HML_AUDIO" != anathemahda ]; then
 	log "audio HDMI: cosa c'è nei KDK e cosa fanno i driver dello schermo di Tahoe (solo nomi e numeri)"
 	apk add -q --no-cache py3-capstone llvm >/dev/null || true
 	{ python3 -I /ricerca/audio-hdmi.py kext "$W/kdk/k_25G342/kdk_files/System/Library/Extensions" \
@@ -222,6 +227,8 @@ fi
 # HML_RETE=1: la rete Ethernet di Anathema (M27_NET=1: IONetworkingFamily e AnathemaGbE, che guida le Intel I217,
 # I218, I219 e la 82574L), sperimentale e spenta in partenza
 [ "${HML_RETE:-0}" = 1 ] && { export M27_NET=1; log "rete Ethernet accesa (M27_NET=1)"; }
+# HML_AUDIO=anathemahda: l'audio di Anathema (AnathemaHDA, costruito dal sorgente; IOAudioFamily la mette il passo 70)
+[ "${HML_AUDIO:-}" = anathemahda ] && { export M27_HDA=1; log "audio di Anathema acceso (M27_HDA=1)"; }
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sdk/MacOSX.sdk \
 	LOADER_EFI=$W/BOOTX64.EFI INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
 (cd "$P" && ./70-stick-portable.sh)
