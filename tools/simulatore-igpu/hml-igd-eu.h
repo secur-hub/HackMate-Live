@@ -30,6 +30,7 @@
 #define EU_MAXATTR    33             /* attributi d'ingresso del VS (vertex element + SGVS) */
 #define EU_STEPS      200000         /* istruzioni al massimo per thread (protezione dai cicli) */
 #define EU_SAY_BAD    40             /* righe «kernel non eseguibile» al massimo */
+#define EU_SCRATCH    (128 * 1024)   /* memoria scratch del thread (offset di 12 bit in registri) */
 
 /* spazio dei registri di un thread: GRF, poi accumulatori, flag, indirizzi, zeri e un pozzo per le scritture nulle */
 #define EU_R_GRF      0
@@ -38,6 +39,7 @@
 #define EU_R_ADDR     4232
 #define EU_R_ZERO     4288
 #define EU_R_SINK     4544
+#define EU_R_CR       5088
 #define EU_R_SIZE     5120
 
 enum { EU_UD, EU_D, EU_UW, EU_W, EU_UB, EU_B, EU_DF, EU_F, EU_UQ, EU_Q, EU_HF, EU_V, EU_UV, EU_VF, EU_TBAD };
@@ -65,6 +67,7 @@ typedef struct EuOp {
     uint8_t file, type, mod;        /* mod: bit 0 abs, bit 1 negazione */
     uint8_t wmask;                  /* destinazione align16: componenti scritti */
     uint8_t ind_sub;                /* indiretto: sottoregistro di a0 (in parole) */
+    uint8_t vxh, vxw;               /* indiretto VxH: un registro d'indirizzo ogni vxw canali */
     int16_t ind_imm;                /* indiretto: spostamento in byte */
     uint16_t off[32];               /* byte del canale nello spazio dei registri (anche per l'indiretto, da sommare) */
     uint64_t imm;
@@ -239,12 +242,23 @@ static int eu_arf(int nr, int sub, bool write, int *base)
         }
         *base = EU_R_FLAG + (nr & 0xF) * 4 + sub;
         return 1;
-    case 0x40: case 0x70: case 0xC0: case 0x90:                 /* ce0, sr0, tm0, n0: si leggono come zero */
+    case 0x40: case 0x70: case 0xC0: case 0x90: case 0xB0:      /* ce0, sr0, tm0, n0, tdr: si leggono come zero */
         *base = write ? EU_R_SINK : EU_R_ZERO;
+        return 1;
+    case 0x80:                                                  /* cr0: modi del float (arrotondamento, denormali) */
+        *base = EU_R_CR + (sub & 15);
         return 1;
     default:
         return 0;
     }
+}
+
+static char eu_arfwhy[48];
+
+static const char *eu_arf_bad(int nr, bool write)
+{
+    snprintf(eu_arfwhy, sizeof(eu_arfwhy), "registro ARF %#x%s", nr, write ? " (destinazione)" : "");
+    return eu_arfwhy;
 }
 
 /* offsets dei canali di un operando diretto (align1) */
@@ -293,7 +307,7 @@ static const char *eu_dec_src(const uint32_t *w, int k, EuOp *o, bool a16, int n
         }
         o->imm = eu_bits(w, 127, 96);
         if (eu_tsize[o->type] == 8) {
-            o->imm |= (uint64_t)eu_bits(w, 95, 64) << 32;
+            o->imm = (uint64_t)eu_bits(w, 127, 96) << 32 | eu_bits(w, 95, 64);
             if (k) {
                 return "immediato a 64 bit in src1";
             }
@@ -309,7 +323,7 @@ static const char *eu_dec_src(const uint32_t *w, int k, EuOp *o, bool a16, int n
     int amode = eu_bits(w, lo + 15, lo + 15);
     int vsenc = k ? eu_bits(w, 120, 117) : eu_bits(w, 88, 85);
     int vs = eu_vs_enc(vsenc);
-    if (vs < 0) {
+    if (vs < 0 && !(vsenc == 0xF && amode && !a16)) {
         return "regione VxH";
     }
     if (amode) {                                                /* indiretto: a0.sub + imm */
@@ -326,6 +340,14 @@ static const char *eu_dec_src(const uint32_t *w, int k, EuOp *o, bool a16, int n
         int wd = 1 << (k ? eu_bits(w, 116, 114) : eu_bits(w, 84, 82));
         int hs = k ? eu_bits(w, 113, 112) : eu_bits(w, 81, 80);
         hs = hs ? 1 << (hs - 1) : 0;
+        if (vsenc == 0xF) {                                     /* VxH: riga r = a0.(sub + r) */
+            o->vxh = 1;
+            o->vxw = (uint8_t)wd;
+            for (int ch = 0; ch < 32; ch++) {
+                o->off[ch] = (uint16_t)((ch % wd) * hs * eu_tsize[o->type]);
+            }
+            return NULL;
+        }
         eu_region(o, 0, vs, wd, hs, n);
         return NULL;
     }
@@ -339,7 +361,7 @@ static const char *eu_dec_src(const uint32_t *w, int k, EuOp *o, bool a16, int n
         if (file == 1) {
             base = nr * 32 + sub;
         } else if (!eu_arf(nr, sub, false, &base)) {
-            return "registro ARF";
+            return eu_arf_bad(nr, false);
         }
         o->file = EU_O_REG;
         eu_region16(o, base, vs, swz, n, false);
@@ -353,9 +375,15 @@ static const char *eu_dec_src(const uint32_t *w, int k, EuOp *o, bool a16, int n
     if (file == 1) {
         base = nr * 32 + sub;
     } else if (!eu_arf(nr, sub, false, &base)) {
-        return "registro ARF";
+        return eu_arf_bad(nr, false);
     }
     o->file = EU_O_REG;
+    if (file == 0 && (nr & 0xF0) == 0) {                        /* null: zero per tutti i canali */
+        for (int ch = 0; ch < 32; ch++) {
+            o->off[ch] = EU_R_ZERO;
+        }
+        return NULL;
+    }
     eu_region(o, base, vs, wd, hs, n);
     eu_clamp(o, file == 1);
     return NULL;
@@ -393,7 +421,7 @@ static const char *eu_dec_dst(const uint32_t *w, EuOp *o, bool a16, int n)
         if (file == 1) {
             base = nr * 32 + sub;
         } else if (!eu_arf(nr, sub, true, &base)) {
-            return "registro ARF (destinazione)";
+            return eu_arf_bad(nr, true);
         }
         static const uint8_t id[4] = { 0, 1, 2, 3 };
         o->file = EU_O_REG;
@@ -407,9 +435,15 @@ static const char *eu_dec_dst(const uint32_t *w, EuOp *o, bool a16, int n)
     if (file == 1) {
         base = nr * 32 + sub;
     } else if (!eu_arf(nr, sub, true, &base)) {
-        return "registro ARF (destinazione)";
+        return eu_arf_bad(nr, true);
     }
     o->file = EU_O_REG;
+    if (file == 0 && ((nr & 0xF0) == 0 || base == EU_R_SINK)) { /* null e registri che non contano: un pozzo */
+        for (int ch = 0; ch < 32; ch++) {
+            o->off[ch] = EU_R_SINK;
+        }
+        return NULL;
+    }
     for (int ch = 0; ch < 32; ch++) {
         o->off[ch] = (uint16_t)(base + (ch < n ? ch : 0) * hs * eu_tsize[o->type]);
     }
@@ -509,11 +543,21 @@ static const char *eu_decode(const uint32_t *w, EuIns *in)
         return "canali oltre 32";
     }
     if (eu_is3src(op)) {
-        if (op == 0x5D) {
-            return "madm";
-        }
         in->flag = (uint8_t)(eu_bits(w, 33, 33) * 32 + eu_bits(w, 32, 32) * 16);
-        return eu_dec_3src(w, in);
+        const char *why = eu_dec_3src(w, in);
+        if (!why && op == 0x5D) {                               /* madm: gli accumulatori speciali stanno al posto */
+            static const uint8_t id[4] = { 0, 1, 2, 3 };       /* degli swizzle e della maschera: qui si ignorano */
+            in->d.wmask = 0xF;
+            for (int k = 0; k < 3; k++) {
+                int b = 64 + 21 * k;
+                int nr = eu_bits(w, b + 19, b + 12), sub = eu_bits(w, b + 11, b + 9) * 4;
+                eu_region16(&in->s[k], nr * 32 + sub, 4, id, in->n, eu_bits(w, b, b));
+                eu_clamp(&in->s[k], true);
+            }
+            in->op = 0x5B;
+            in->fastf = 0;
+        }
+        return why;
     }
     switch (op) {
     case 0x31: case 0x32: case 0x33: case 0x34: {                /* send, sendc, sends, sendsc */
@@ -585,8 +629,26 @@ static const char *eu_decode(const uint32_t *w, EuIns *in)
         }
     }
     if (op == 0x38) {
-        if (in->fn == 0 || in->fn == 8 || in->fn >= 14) {
+        if (in->fn == 0 || in->fn == 8) {
             return "funzione math";
+        }
+        if (in->fn >= 14) {                                     /* invm, rsqrtm: come inv e rsq */
+            in->fn = in->fn == 14 ? 1 : 5;
+            in->d.wmask = 0xF;
+            if (in->a16) {                                      /* negli swizzle ci sono gli accumulatori speciali */
+                static const uint8_t id[4] = { 0, 1, 2, 3 };
+                for (int k = 0; k < 2; k++) {
+                    if (in->s[k].file != EU_O_REG) {
+                        continue;
+                    }
+                    int nr = k ? eu_bits(w, 108, 101) : eu_bits(w, 76, 69);
+                    int sub = (k ? eu_bits(w, 100, 100) : eu_bits(w, 68, 68)) * 16;
+                    if ((k ? eu_bits(w, 90, 89) : eu_bits(w, 42, 41)) == 1) {
+                        eu_region16(&in->s[k], nr * 32 + sub, 4, id, in->n, false);
+                        eu_clamp(&in->s[k], true);
+                    }
+                }
+            }
         }
         if (in->fn != 9 && in->fn != 10 && in->fn < 11) {
             in->nsrc = 1;                                       /* una sorgente sola (src1 è nullo) */
@@ -599,8 +661,8 @@ static const char *eu_decode(const uint32_t *w, EuIns *in)
     if (in->d.type == EU_DF || in->s[0].type == EU_DF || (in->nsrc > 1 && in->s[1].type == EU_DF)) {
         return "doppia precisione";
     }
-    if (eu_tsize[in->d.type] == 8 || eu_tsize[in->s[0].type] == 8 || (in->nsrc > 1 && eu_tsize[in->s[1].type] == 8)) {
-        return "tipi a 64 bit";
+    if (in->op == 0x38 && (eu_tsize[in->d.type] == 8 || eu_tsize[in->s[0].type] == 8)) {
+        return "math a 64 bit";
     }
     eu_fastcheck(in);
     return NULL;
@@ -677,6 +739,8 @@ static inline double eu_rawf(const uint8_t *p, int t)
     case EU_UW: { uint16_t v; memcpy(&v, p, 2); return v; }
     case EU_B: return (int8_t)p[0];
     case EU_UB: return p[0];
+    case EU_Q: { int64_t v; memcpy(&v, p, 8); return (double)v; }
+    case EU_UQ: { uint64_t v; memcpy(&v, p, 8); return (double)v; }
     default: return 0;
     }
 }
@@ -696,6 +760,7 @@ static inline int64_t eu_rawi(const uint8_t *p, int t)
         return isnan(f) ? 0 : f >= 9.2e18f ? INT64_MAX : f <= -9.2e18f ? INT64_MIN : (int64_t)f;
     }
     case EU_HF: return (int64_t)d3_half((uint16_t)(p[0] | p[1] << 8));
+    case EU_Q: case EU_UQ: { int64_t v; memcpy(&v, p, 8); return v; }
     default: return 0;
     }
 }
@@ -704,7 +769,8 @@ static inline const uint8_t *eu_ptr(const EuThr *t, const EuOp *o, int ch)
 {
     if (o->file == EU_O_IND) {
         uint16_t a;
-        memcpy(&a, t->r + EU_R_ADDR + 2 * o->ind_sub, 2);
+        int sub = o->vxh ? (o->ind_sub + ch / o->vxw) & 15 : o->ind_sub;
+        memcpy(&a, t->r + EU_R_ADDR + 2 * sub, 2);
         return t->r + ((a + o->ind_imm + o->off[ch]) & 4095);
     }
     return t->r + o->off[ch];
@@ -774,6 +840,7 @@ static inline void eu_wri(uint8_t *p, int t, int64_t v)
     switch (eu_tsize[t]) {
     case 1: p[0] = (uint8_t)u; break;
     case 2: p[0] = (uint8_t)u; p[1] = (uint8_t)(u >> 8); break;
+    case 8: memcpy(p, &v, 8); break;
     default: memcpy(p, &u, 4); break;
     }
 }
@@ -1714,12 +1781,14 @@ typedef struct Eu {
     GHashTable *miss;               /* inventario: mancanza -> numero di kernel che ce l'hanno */
     EuThr *thr;
     uint64_t draws, done, fallback, vs_thr, ps_thr, pixels, prims, ns, ns_vs, ns_ps, aborted, rt_writes, samples;
+    uint64_t rt_reads, vs_off;
     uint64_t steps, culled, budget;
     uint32_t nprog_vs, nprog_ps, bad_vs, bad_ps, said_bad, said_draws;
     uint32_t opstat[128];
     uint32_t msg[16][32];           /* SFID x tipo di messaggio */
     uint32_t acf_seen[4];
     uint64_t last_said;
+    uint8_t *scratch;
 } Eu;
 
 typedef struct EuDraw {
@@ -1752,6 +1821,7 @@ static Eu *eu_get(HmlIgd *s)
         e->why = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
         e->miss = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
         e->thr = g_malloc0(sizeof(EuThr));
+        e->scratch = g_malloc0(EU_SCRATCH);
         s->eu_st = e;
     }
     return s->eu_st;
@@ -2175,7 +2245,72 @@ static EuRT *eu_rt(EuDraw *dw, int bti)
     return r->ok ? r : NULL;
 }
 
-static void eu_rt_px(EuDraw *dw, EuRT *r, int x, int y, const uint32_t col[4])
+/* blend con anche i fattori della seconda sorgente (dual source) */
+static float eu_bfac(uint32_t f, const float s[4], const float s1[4], const float d[4], const float k[4], int ch)
+{
+    switch (f) {
+    case 0x01: return 1;
+    case 0x02: return s[ch];
+    case 0x03: return s[3];
+    case 0x04: return d[3];
+    case 0x05: return d[ch];
+    case 0x06: return ch == 3 ? 1 : MIN(s[3], 1 - d[3]);
+    case 0x07: return k[ch];
+    case 0x08: return k[3];
+    case 0x09: return s1[ch];
+    case 0x0A: return s1[3];
+    case 0x11: return 0;
+    case 0x12: return 1 - s[ch];
+    case 0x13: return 1 - s[3];
+    case 0x14: return 1 - d[3];
+    case 0x15: return 1 - d[ch];
+    case 0x17: return 1 - k[ch];
+    case 0x18: return 1 - k[3];
+    case 0x19: return 1 - s1[ch];
+    case 0x1A: return 1 - s1[3];
+    default: return 1 - s[3];
+    }
+}
+
+static void eu_blend2(uint32_t e0, const float src[4], const float s1[4], float dst[4], const float k[4])
+{
+    uint32_t sf = (e0 >> 26) & 31, df = (e0 >> 21) & 31, fn = (e0 >> 18) & 7;
+    uint32_t saf = (e0 >> 13) & 31, daf = (e0 >> 8) & 31, afn = (e0 >> 5) & 7;
+    float o[4];
+    for (int ch = 0; ch < 4; ch++) {
+        uint32_t a = ch == 3 ? saf : sf, b = ch == 3 ? daf : df, f = ch == 3 ? afn : fn;
+        float x = src[ch] * eu_bfac(a, src, s1, dst, k, ch), y = dst[ch] * eu_bfac(b, src, s1, dst, k, ch);
+        switch (f) {
+        case 1: o[ch] = x - y; break;
+        case 2: o[ch] = y - x; break;
+        case 3: o[ch] = MIN(src[ch], dst[ch]); break;
+        case 4: o[ch] = MAX(src[ch], dst[ch]); break;
+        default: o[ch] = x + y;
+        }
+    }
+    memcpy(dst, o, sizeof(o));
+}
+
+
+/* lettura del render target (framebuffer fetch) */
+static void eu_rt_get(EuDraw *dw, EuRT *r, int x, int y, uint32_t o[4])
+{
+    int bpp = r->fmt->bpp;
+    uint8_t p[16];
+    memset(o, 0, 16);
+    if (x < 0 || y < 0 || (uint32_t)x >= r->f.w || (uint32_t)y >= r->f.h) {
+        return;
+    }
+    uint64_t a = d3_texel(&r->f, (uint32_t)x, (uint32_t)y, bpp);
+    const uint8_t *hp = eu_hp(dw->s, dw->c, a, bpp, false);
+    if (hp) {
+        eu_unpack_fast(r->fmt, hp, o);
+    } else if (d3_rd(dw->s, dw->c, a, p, bpp)) {
+        eu_unpack_fast(r->fmt, p, o);
+    }
+}
+
+static void eu_rt_px2(EuDraw *dw, EuRT *r, int x, int y, const uint32_t col[4], const uint32_t *col1)
 {
     int bpp = r->fmt->bpp;
     if (x < 0 || y < 0 || (uint32_t)x >= r->f.w || (uint32_t)y >= r->f.h) {
@@ -2204,7 +2339,13 @@ static void eu_rt_px(EuDraw *dw, EuRT *r, int x, int y, const uint32_t col[4])
                 src[k] = !(src[k] > 0) ? 0 : src[k] > 1 ? 1 : src[k];
             }
         }
-        d3_blend(r->e0, src, dst, dw->blendk);
+        if (r->e0 >> 31) {
+            float s1[4] = { 0, 0, 0, 0 };
+            if (col1) {
+                memcpy(s1, col1, 16);
+            }
+            eu_blend2(r->e0, src, s1, dst, dw->blendk);
+        }
         if (wm & 8) { dst[3] = o0[3]; }
         if (wm & 4) { dst[0] = o0[0]; }
         if (wm & 2) { dst[1] = o0[1]; }
@@ -2232,12 +2373,8 @@ static int eu_rtwrite(EuThr *t, const EuIns *in, uint32_t desc, const uint8_t *p
         t->err = "render target fuori dal PS";
         return -1;
     }
-    if (sub == 2 || sub == 3) {
-        t->err = "render target a due sorgenti";
-        eu_why(dw->e, "render target a due sorgenti");
-        return -1;
-    }
-    int nch = sub == 4 ? 8 : 16, base = in->co ? in->co : sg * nch;
+    bool dual = sub == 2 || sub == 3;
+    int nch = sub == 4 || dual ? 8 : 16, base = in->co ? in->co : dual ? (sub == 3 ? 8 : 0) : sg * nch;
     int o = hdr ? 2 : 0;
     EuRT *r = eu_rt(dw, bti);
     dw->e->rt_writes++;
@@ -2249,13 +2386,13 @@ static int eu_rtwrite(EuThr *t, const EuIns *in, uint32_t desc, const uint8_t *p
         if (!((em >> ch) & 1) || tc >= 32 || !((dw->cov >> tc) & 1)) {
             continue;
         }
-        uint32_t col[4];
+        uint32_t col[4], col1[4];
         for (int k = 0; k < 4; k++) {
             int reg, idx;
             if (sub == 1) {                                     /* replicato: RGBA nel primo registro */
                 reg = o;
                 idx = k;
-            } else if (sub == 4) {
+            } else if (sub == 4 || dual) {
                 reg = o + k;
                 idx = ch;
             } else {
@@ -2263,8 +2400,37 @@ static int eu_rtwrite(EuThr *t, const EuIns *in, uint32_t desc, const uint8_t *p
                 idx = ch & 7;
             }
             col[k] = reg < mlen ? eu_ld32(pay + reg * 32 + idx * 4) : 0;
+            col1[k] = dual && reg + 4 < mlen ? eu_ld32(pay + (reg + 4) * 32 + idx * 4) : 0;
         }
-        eu_rt_px(dw, r, dw->px[tc], dw->py[tc], col);
+        eu_rt_px2(dw, r, dw->px[tc], dw->py[tc], col, dual ? col1 : NULL);
+    }
+    return 0;
+}
+
+/* lettura del render target (SFID 5, tipo 13): il colore che c'è sotto i punti del thread */
+static int eu_rtread(EuThr *t, const EuIns *in, uint32_t desc, uint8_t *resp, int rlen, uint32_t em)
+{
+    EuDraw *dw = t->dw;
+    int bti = desc & 0xFF, sg = (desc >> 11) & 1;
+    int nch = (desc >> 8) & 1 ? 8 : 16, pw = nch / 8, base = in->co ? in->co : sg * nch;
+    if (dw->stage != 1) {
+        t->err = "lettura del render target fuori dal PS";
+        return -1;
+    }
+    EuRT *r = eu_rt(dw, bti);
+    dw->e->rt_reads++;
+    for (int ch = 0; ch < nch; ch++) {
+        uint32_t o[4] = { 0, 0, 0, 0 };
+        int tc = base + ch;
+        if (r && ((em >> ch) & 1) && tc < 32) {
+            eu_rt_get(dw, r, dw->px[tc], dw->py[tc], o);
+        }
+        for (int k = 0; k < 4; k++) {
+            int reg = k * pw + (ch >> 3);
+            if (reg < rlen) {
+                memcpy(resp + reg * 32 + (ch & 7) * 4, &o[k], 4);
+            }
+        }
     }
     return 0;
 }
@@ -2332,7 +2498,6 @@ static int eu_dataread(EuThr *t, int sfid, uint32_t desc, const uint8_t *pay, in
     EuDraw *dw = t->dw;
     int bti = desc & 0xFF, ctl = (desc >> 8) & 0x3F, type = (desc >> 14) & 0x1F;
     bool hdr = (desc >> 19) & 1;
-    (void)mlen;
     if ((sfid == 9 || sfid == 10) && (type == 0 || type == 1)) {          /* OWord block read (allineato o no) */
         uint32_t off = eu_ld32(pay + 8);
         uint64_t a = eu_buf_base(dw, bti) + (type == 0 ? (uint64_t)off * 16 : off);
@@ -2359,12 +2524,30 @@ static int eu_dataread(EuThr *t, int sfid, uint32_t desc, const uint8_t *pay, in
         } else if (type == 4) {                                 /* byte scattered */
             nch = (ctl & 1) ? 16 : 8;
             esz = 1 << ((ctl >> 2) & 3);
-        } else {                                                /* A64 scattered: byte */
+        } else {                                                /* A64 scattered */
             nch = ((ctl >> 4) & 1) ? 16 : 8;
             esz = 1 << ((ctl >> 2) & 3);
-            if ((ctl & 3) != 0) {
-                t->err = "A64 scattered non a byte";
-                return -1;
+            if ((ctl & 3) != 0) {                               /* dword o qword: esz elementi per canale */
+                int nel = esz, ew = (ctl & 3) == 1 ? 4 : 8, pwq = nch / 8;
+                int rr = 0;
+                for (int k = 0; k < nel; k++) {
+                    for (int half = 0; half < (ew == 8 ? 2 : 1); half++) {
+                        for (int ch = 0; ch < nch; ch++) {
+                            uint32_t v = 0;
+                            if ((em >> ch) & 1) {
+                                uint64_t a;
+                                memcpy(&a, pay + (hdr ? 32 : 0) + ch * 8, 8);
+                                d3_rd(dw->s, dw->c, a + (uint64_t)k * ew + half * 4, &v, 4);
+                            }
+                            int reg = rr + (ew == 8 ? (ch >> 2) : (ch >> 3)), idx = ew == 8 ? (ch & 3) * 2 + half : ch & 7;
+                            if (reg < rlen) {
+                                memcpy(resp + reg * 32 + idx * 4, &v, 4);
+                            }
+                        }
+                    }
+                    rr += ew == 8 ? 2 * pwq : pwq;
+                }
+                return 0;
             }
         }
         pw = nch / 8;
@@ -2395,6 +2578,22 @@ static int eu_dataread(EuThr *t, int sfid, uint32_t desc, const uint8_t *pay, in
                 }
             }
             r += pw;
+        }
+        return 0;
+    }
+    if (sfid == 10 && (type & 0x10)) {                          /* scratch: memoria privata del thread */
+        bool wr = (type >> 3) & 1;
+        int bs = (desc >> 12) & 3, nreg = bs == 3 ? 4 : bs + 1;
+        uint32_t off = (desc & 0xFFF) * 32;
+        uint8_t *sc = dw->e->scratch;
+        if (off + nreg * 32 > EU_SCRATCH) {
+            t->err = "scratch fuori";
+            return -1;
+        }
+        if (wr) {
+            memcpy(sc + off, pay + 32, (size_t)MIN(nreg, mlen - 1) * 32);
+        } else {
+            memcpy(resp, sc + off, (size_t)MIN(nreg, rlen) * 32);
         }
         return 0;
     }
@@ -2432,6 +2631,8 @@ static int eu_send(EuThr *t, const EuIns *in, uint32_t em)
     case 5:
         if (((desc >> 14) & 0x1F) == 12) {
             rc = eu_rtwrite(t, in, desc, pay, ml, em);
+        } else if (((desc >> 14) & 0x1F) == 13) {
+            rc = eu_rtread(t, in, desc, resp, rlen, em);
         } else {
             t->err = "render cache";
             eu_why(t->dw->e, "render cache tipo %#x", (desc >> 14) & 0x1F);
@@ -2507,7 +2708,7 @@ static const char *eu_msg_ok(int sfid, uint32_t desc, char *buf, size_t n)
         return buf;
     }
     case 5:
-        if (t14 == 12 && ((desc >> 8) & 7) != 2 && ((desc >> 8) & 7) != 3) {
+        if (t14 == 12 || t14 == 13) {
             return NULL;
         }
         snprintf(buf, n, "render cache tipo %d/%d", t14, (desc >> 8) & 7);
@@ -2519,12 +2720,12 @@ static const char *eu_msg_ok(int sfid, uint32_t desc, char *buf, size_t n)
         snprintf(buf, n, "URB tipo %d", desc & 0xF);
         return buf;
     case 9: case 10:
-        if (t14 == 0 || t14 == 1 || (sfid == 10 && t14 == 4)) {
-            return NULL;
+        if (t14 == 0 || t14 == 1 || (sfid == 10 && t14 == 4) || (sfid == 10 && (t14 & 0x10))) {
+            return NULL;                                        /* con il bit 18: scratch */
         }
         break;
     case 12:
-        if (t14 == 1 || t14 == 0x11 || t14 == 0x14 || (t14 == 0x10 && !((desc >> 8) & 3))) {
+        if (t14 == 1 || t14 == 0x11 || t14 == 0x14 || (t14 == 0x10 && ((desc >> 8) & 3) != 3)) {
             return NULL;
         }
         break;
@@ -3070,10 +3271,8 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
     if (cmd[0] & (1u << 10)) {
         EU_FALL("parametri indiretti");
     }
-    if (!vk || !(st->vs[7] & 1)) {
-        EU_FALL("senza VS");
-    }
-    if (!(st->vs[7] & 4)) {
+    bool vs_on = vk && (st->vs[7] & 1);                         /* senza VS: la VUE sono i vertex element */
+    if (vs_on && !(st->vs[7] & 4)) {
         EU_FALL("VS SIMD4x2");
     }
     if (!pk) {
@@ -3104,11 +3303,15 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
         EU_FALL("PS illeggibile");
     }
     uint64_t vksp = ((uint64_t)st->vs[2] << 32 | st->vs[1]) & ~0x3Full;
-    EuProg *vp = eu_prog(s, c, e, st->sba_instruction + vksp, vk, 0);
+    EuProg *vp = vs_on ? eu_prog(s, c, e, st->sba_instruction + vksp, vk, 0) : NULL;
     EuProg *fp = eu_prog(s, c, e, st->sba_instruction + ksp, fk, 1);
-    vp->draws++;
+    if (vp) {
+        vp->draws++;
+    } else {
+        e->vs_off++;
+    }
     fp->draws++;
-    if (vp->bad) {
+    if (vp && vp->bad) {
         EU_FALL("VS: %s", vp->why);
     }
     if (fp->bad) {
@@ -3238,7 +3441,12 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
         memset(vue, 0, sizeof(*vue) * count);
         dw->vue = vue;
         dw->nvue = (int)count;
-        for (uint32_t b = 0; b < count; b += 8) {
+        for (uint32_t b = 0; b < count && !vp; b++) {
+            for (int a = 0; a < EU_MAXATTR && a < EU_VUE; a++) {
+                memcpy(vue[b][a], attr[b][a], 16);
+            }
+        }
+        for (uint32_t b = 0; b < count && vp; b += 8) {
             if (eu_vs(dw, vp, (int)b, (int)MIN(8u, count - b), attr) < 0) {
                 vp->fails++;
                 if (!any) {
@@ -3403,10 +3611,11 @@ static void eu_report(HmlIgd *s, uint32_t secs)
     e->last_said = e->draws;
     SAY("d3d eu %us: 3DPRIMITIVE %" PRIu64 ": eseguiti con gli shader %" PRIu64 ", alla strada di disegno-3d %" PRIu64
         "; thread VS %" PRIu64 " PS %" PRIu64 " (PS interrotti %" PRIu64 "), triangoli %" PRIu64 " (scartati %" PRIu64
-        "), disegni fermati per tempo %" PRIu64 "; punti scritti %" PRIu64 ", scritture RT %" PRIu64 ", campionature %"
-        PRIu64 ", istruzioni %" PRIu64 "; tempo %" PRIu64 " ms (VS %" PRIu64 ", PS %" PRIu64 ")", secs, e->draws, e->done,
-        e->fallback, e->vs_thr, e->ps_thr, e->aborted, e->prims, e->culled, e->budget, e->pixels, e->rt_writes,
-        e->samples, e->thr->steps, e->ns / 1000000, e->ns_vs / 1000000, e->ns_ps / 1000000);
+        "), disegni fermati per tempo %" PRIu64 "; punti scritti %" PRIu64 ", scritture RT %" PRIu64 ", letture RT %"
+        PRIu64 ", campionature %" PRIu64 ", istruzioni %" PRIu64 ", disegni senza VS %" PRIu64 "; tempo %" PRIu64
+        " ms (VS %" PRIu64 ", PS %" PRIu64 ")", secs, e->draws, e->done, e->fallback, e->vs_thr, e->ps_thr, e->aborted,
+        e->prims, e->culled, e->budget, e->pixels, e->rt_writes, e->rt_reads, e->samples, e->thr->steps, e->vs_off,
+        e->ns / 1000000, e->ns_vs / 1000000, e->ns_ps / 1000000);
     GString *g = g_string_new(NULL);
     eu_top(e->why, g, 16);
     SAY("d3d eu %us: kernel VS %u (non eseguibili %u), PS %u (non eseguibili %u); motivi dei ritorni (disegni):%s", secs,

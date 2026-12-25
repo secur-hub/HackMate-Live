@@ -562,6 +562,43 @@ static void prova(HmlIgd *s, GtCtx *c)
     uint32_t sgvs0[2] = { 0x784A0000, 0 };
     cmd(s, c, sgvs0, 2);
 
+    /* quinto disegno: cr0, lettura del render target, scratch, scrittura a due sorgenti con il blend della seconda */
+    kp = mem + SBA_INST + 0x7000;
+    kn = 0;
+    {
+        Opd cr = { 0, 0x80, 0, T_UD, 0, 0, 1, 0, 0, 0 };
+        A1(0x01, 1, cr, IM(0x10, I_UD));
+    }
+    SENDI(8, 5, 10, 0, desc(1, 4, false, 13u << 14 | 1u << 8 | 0), false, 0x32);
+    for (int k = 0; k < 4; k++) {
+        A1(0x01, 8, G(21 + k, 0, T_F), G(10 + k, 0, T_F));
+    }
+    SENDI(8, 10, 0, 20, desc(5, 0, true, 0x18u << 14 | 3u << 12 | 2), false, 0x31);
+    SENDI(8, 10, 30, 20, desc(1, 4, true, 0x10u << 14 | 3u << 12 | 2), false, 0x31);
+    for (int k = 0; k < 4; k++) {
+        Opd n0 = G(30 + k, 0, T_F);
+        n0.neg = 1;
+        A(0x40, 8, G(40 + k, 0, T_F), n0, IMF(1.0f));
+        A1(0x01, 8, G(44 + k, 0, T_F), IMF(0.5f));
+    }
+    SENDI(8, 5, 0, 40, desc(8, 0, false, 12u << 14 | 2u << 8 | 0), true, 0x32);
+    put32(SBA_DYN + 0x80 + 4, 1u << 31 | 0x0Au << 26 | 0x1Au << 21 | 0x0Au << 13 | 0x1Au << 8);
+    float vb5[4][6] = { { 0.5f, -1, 0, 1, 0, 0 }, { 1, -1, 0, 1, 0, 0 }, { 0.5f, 1, 0, 1, 0, 0 }, { 1, 1, 0, 1, 0, 0 } };
+    memcpy(mem + 0x650000, vb5, sizeof(vb5));
+    uint32_t vbs5[5] = { 0x78080003, 0u << 26 | 24, 0x650000, 0, sizeof(vb5) };
+    uint32_t ps5[12] = { 0x7820000A, 0x7000 };
+    ps5[6] = 1;
+    ps5[7] = 5u << 16;
+    cmd(s, c, vs, 9); cmd(s, c, vbs5, 5); cmd(s, c, topo4, 2); cmd(s, c, cvs, 11); cmd(s, c, ps5, 12);
+    uint32_t before = rt_px(40, 20);
+    cmd(s, c, prim4, 7);
+    uint32_t p5 = rt_px(50, 20), p5b = rt_px(40, 20);
+    printf("    lettura del render target e due sorgenti: %08x (prima %08x), fuori %08x\n", p5, pr, p5b);
+    controlla(e && e->done == 4, "quinto disegno eseguito");
+    controlla(p5 == 0x80808080u, "colore invertito a metà con il blend della seconda sorgente");
+    controlla(p5b == before, "fuori dalla striscia niente");
+    put32(SBA_DYN + 0x80 + 4, 0);
+
     /* terzo disegno: un PS con un'istruzione che qui non c'è (call): torna alla strada di disegno-3d */
     kp = mem + SBA_INST + 0x4000;
     kn = 0;
@@ -635,6 +672,13 @@ static void prova_istruzioni(void)
         eu_setbits(w, 97, 96, 0); eu_setbits(w, 99, 98, 1); eu_setbits(w, 113, 112, 2); eu_setbits(w, 115, 114, 3);
         put(w);
     }
+    /* interi a 64 bit (Q) e madm (qui come mad) */
+    {
+        enum { T_Q = 9 };
+        A1(0x01, 8, G(24, 0, T_Q), G(10, 0, T_D));
+        A(0x40, 8, G(24, 0, T_Q), G(24, 0, T_Q), G(24, 0, T_Q));
+        A3(0x5D, 8, 26, 20, 0, false, 20, 0, false, 20, 0, false);
+    }
     /* ciclo: g21.0 = 0; ripeti g21 += 1 finché g21 < 5 (per canale: canale i si ferma a max(5, ...)) */
     A1(0x01, 8, G(21, 0, T_D), IM(0, I_D));
     uint32_t top = kn;
@@ -672,6 +716,11 @@ static void prova_istruzioni(void)
     memcpy(&f19b, &g[19 * 8 + 6], 4);
     controlla(f19a == 14.0f && f19b == 126.0f, "dp4 align16 (0+1+4+9, 16+25+36+49)");
     controlla(g[21 * 8 + 0] == 1 && g[21 * 8 + 3] == 3 && g[21 * 8 + 7] == 7, "while con canali che escono in momenti diversi");
+    int64_t q5;
+    memcpy(&q5, t->r + 24 * 32 + 5 * 8, 8);
+    float m3;
+    memcpy(&m3, &g[26 * 8 + 3], 4);
+    controlla(q5 == 10 && m3 == 12.0f, "interi a 64 bit, madm");
     g_free(p->ins);
     g_free(p);
     g_free(t);
