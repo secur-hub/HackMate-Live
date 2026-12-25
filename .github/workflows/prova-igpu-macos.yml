@@ -83,7 +83,7 @@ on:
         type: string
         default: ""
       audio:
-        description: "Audio HDMI/DisplayPort (A22): ioaudiohda = la finta grafica con audio=on, il codec HDMI finto (hml-hda-hdmi) sul controller HDA del chipset, IOAudioHDA 2.0.0 compilato dal sorgente con la correzione di A25 (tools/ricerca-igpu/ioaudiohda-grafica.patch: trova la grafica Intel anche mentre il suo driver sta partendo) e IOAudioFamily nella collezione, un servizio che suona un tono e lo si conta all'uscita audio di QEMU; prima l'analisi a tavolino dei driver dello schermo di Tahoe sull'audio (solo nomi e numeri); ioaudiohda-orig = lo stesso con IOAudioHDA 2.0.0 della release, senza correzione (come A22); ioaudiohda-esca = IOAudioHDA della release e in più un dispositivo PCI Intel di classe schermo vuoto (hml-pci-esca, solo prova: IOAudioHDA all'avvio cerca la grafica Intel e la manca finché il driver dello schermo non ha finito di partire); gfxhda = al posto di IOAudioHDA il driver di Apple di Tahoe AppleGFXHDA (audio HDMI/DP delle grafiche Intel dei Mac), con il controller 9DC8 (cfl) o 9D71 (kbl)"
+        description: "Audio HDMI/DisplayPort (A22): ioaudiohda = la finta grafica con audio=on, il codec HDMI finto (hml-hda-hdmi) sul controller HDA del chipset, IOAudioHDA 2.0.0 compilato dal sorgente con la correzione di A25 (tools/ricerca-igpu/ioaudiohda-grafica.patch: trova la grafica Intel anche mentre il suo driver sta partendo; con HML_AUDIO=ioaudiohda lo compila chiavetta-intel.sh) e IOAudioFamily nella collezione, un servizio che suona un tono su ogni uscita di Core Audio (hml-uscita) e lo si conta all'uscita audio di QEMU; ioaudiohda-realtek = lo stesso con in più il codec analogico Realtek finto (hml-hda-realtek) all'indirizzo 0 dello stesso controller; anathemahda-realtek = i due codec con AnathemaHDA (M27_HDA=1) al posto di IOAudioHDA; prima l'analisi a tavolino dei driver dello schermo di Tahoe sull'audio (solo nomi e numeri); ioaudiohda-orig = lo stesso con IOAudioHDA 2.0.0 della release, senza correzione (come A22); ioaudiohda-esca = IOAudioHDA della release e in più un dispositivo PCI Intel di classe schermo vuoto (hml-pci-esca, solo prova: IOAudioHDA all'avvio cerca la grafica Intel e la manca finché il driver dello schermo non ha finito di partire); gfxhda = al posto di IOAudioHDA il driver di Apple di Tahoe AppleGFXHDA (audio HDMI/DP delle grafiche Intel dei Mac), con il controller 9DC8 (cfl) o 9D71 (kbl)"
         type: choice
         options: ["no", ioaudiohda, ioaudiohda-realtek, anathemahda-realtek, ioaudiohda-orig, ioaudiohda-esca, gfxhda]
         default: "no"
@@ -415,7 +415,10 @@ jobs:
           fi
           # audio: il servizio che suona il tono (launchd), nel volume M27, con l'anathema-media della chiavetta (Alpine)
           if [ "$AUDIO" != no ]; then
-            python3 -I tools/ricerca-igpu/audio-hdmi.py radice /work/radice-hdmi
+            # hml-uscita (nostro, compilato qui): il servizio fa suonare il tono su ogni uscita di Core Audio, una per volta
+            command -v lld >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lld; }
+            sh tools/ricerca-igpu/hml-uscita/build.sh /work/uscita-bin
+            python3 -I tools/ricerca-igpu/audio-hdmi.py radice /work/radice-hdmi /work/uscita-bin/hml-uscita
             sudo docker run --rm -v /work:/work alpine:3.25 sh -c '
               AM=/work/kci/src/target/release/anathema-media; dove=
               for n in 1 2 3 4 5; do
@@ -432,7 +435,7 @@ jobs:
                 set -- "$@" put "$rel" --from "/work/radice-hdmi/$f" --mode "$modo" --owner 0:0
               done
               "$AM" apfs-edit "$dove" --volume M27 "$@" | tail -5
-              for f in /usr/local/hml-hdmi/prova.sh /Library/LaunchDaemons/org.hackmate.hdmi.plist /usr/bin/afplay; do
+              for f in /usr/local/hml-hdmi/prova.sh /usr/local/hml-hdmi/hml-uscita /Library/LaunchDaemons/org.hackmate.hdmi.plist /usr/bin/afplay; do
                 echo "   $f: $("$AM" apfs-edit "$dove" --volume M27 stat "$f" 2>&1 | head -1 | cut -c1-120)"
               done'
           fi
@@ -466,6 +469,9 @@ jobs:
             IGD="$IGD,audio=on"
             HDA="-audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-$(case "$MODELLO" in skl) echo a170;; kbl) echo 9d71;; *) echo 9dc8;; esac),id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0"
             [ "$AUDIO" != ioaudiohda-esca ] || HDA="$HDA -device hml-pci-esca,addr=0a.0"
+            # *-realtek: in più il codec analogico Realtek finto all'indirizzo 0 dello stesso controller, come sul PC vero
+            # (le prese analogiche finiscono in /work/realtek.wav)
+            case "$AUDIO" in *-realtek) HDA="$HDA -audiodev wav,id=a1,path=/work/realtek.wav -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1" ;; esac
             echo "audio: $IGD; $HDA"
           fi
           ( sleep 60; while true; do
@@ -588,10 +594,14 @@ jobs:
             echo "== Metal: panic del kernel (motivo e pila)"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
           fi
           if [ "$AUDIO" != no ]; then
-            echo "== audio: la finta grafica (registri audio) e il codec HDMI finto"; grep -a "hml-igd: audio\|hml-hda" igd.log | awk '!s[$0]++' | cut -c1-400 | head -120
+            echo "== audio: la finta grafica (registri audio) e i codec finti"; grep -a "hml-igd: audio\|hml-hda" igd.log | awk '!s[$0]++' | cut -c1-400 | head -120
             echo "== audio: macOS (servizio HMLHDMI e driver)"; python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/audio-hdmi.py" rapporto serial.log
             echo "== audio: all'uscita audio di QEMU (il monitor)"; sudo chmod a+r hdmi.wav 2>/dev/null || true
             python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/audio-hdmi.py" wav hdmi.wav; sudo rm -f hdmi.wav
+            if [ -f realtek.wav ]; then
+              echo "== audio: all'uscita del codec Realtek finto (prese analogiche)"; sudo chmod a+r realtek.wav
+              python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/audio-hdmi.py" wav realtek.wav; sudo rm -f realtek.wav
+            fi
           fi
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
