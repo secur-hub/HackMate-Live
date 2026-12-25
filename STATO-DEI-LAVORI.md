@@ -3177,6 +3177,43 @@ sotto i 4 GB (`afc559eb`) e il TSC per più processori (`7d2d31f9`, `ab61f5b9`).
 Il workflow `prova-desktop-a34.yml` è stato messo anche su `main` (solo il file, per poterlo lanciare); gli strumenti restano su
 `prova/a34`.
 
+
+### 3.10 Più processori sotto macOS 27 (A35-A38)
+
+#### A35: perché un solo processore e come provarne di più (25/12, finito; ramo `prova/a35`, `tools/ricerca-cpu/a35/RISULTATI.md`)
+
+Solo lettura del nostro codice e di Anathema (`8083935` = 0.1.0, `d7a1104`, `main` a monte), nessuna run.
+
+- **Da dove viene `cpus=1`:** dal passo 70 di Anathema (`70-stick-portable.sh` e `70-stick.sh`, alla `8083935` e alla `d7a1104`:
+  `CPU_ARGS=" cpus=1"`, tolto solo con `M27_CPUS=0`). I nostri `chiavetta-intel.sh`, `costruisci-in-alpine.sh` (in `main`,
+  `prossima-versione` e `guida/metal-intel`) e `chiavetta-completa.yml` non impostano mai `M27_CPUS`, quindi tutte le nostre
+  chiavette lo hanno. `HML_XARGS`/`argomenti` non bastano, perché il kernel prende il primo `cpus=`. Sulla chiavetta dell'amico la
+  riga è `-v keepsyms=1 debug=0x14e npci=0x3000 dart=0 cpus=1 kt_fixed_zones=200 kt_var_heaps=6 rd=uuid boot-uuid=<UUID>
+  ipc_control_port_options=0 serial=3 anxlog=1 dk=0x8001 anxcsrint=1 m27aot_crash_detail=1`. L'**installatore** di Anathema
+  invece non mette più `cpus=1` dalla `22ba390a`, che **è già nella 0.1.0**.
+- **Correzioni per più processori già nella 0.1.0** (valgono anche sui PC veri): commpage (`c766c05c`, le CPU registrate prima
+  di `ml_set_max_cpus`), HTT tenuto in `xmark` (`ffe84abe`), niente patch MSR 0x35 su Intel (`1baa6de9`), corsa di m27aot
+  (`ccb18a4c`), `xnosmt` (`9cd0bdab`), `xargs-try.txt` (`e4a15144`). Contro l'«IPI timeout», `60717e8e` e `90943735` sono
+  **solo per le macchine virtuali**: si attivano col bit hypervisor. **Solo nel `main`:** il TSC corretto fra i processori
+  (`7d2d31f9`, sfasamento visto solo su un AMD) e misurato col timer PM (`ab61f5b9`, conta anche con una CPU). Al desktop con
+  tutti i core, secondo Anathema: OptiPlex 9020, XPS 8700 (4C/8T), HP ProDesk Coffee Lake, Ryzen 5 5500 (12 thread); un NUC8
+  con l'installatore 0.1.0.
+- **PC di un amico (i5-6600): si può provare subito**, senza ricostruire niente. Il caricatore 0.1.0 (`take_try`) copia
+  `\anathema\xargs-try.txt` in `xargs-tried.txt` e lo cancella **prima** del kernel. Se la prova va male, la partenza dopo
+  torna da sola a `cpus=1`; il registro resta in `boot-try.log`. Rischi: panic o blocco (si spegne e si riaccende),
+  qualche crash in più dei programmi tradotti, «Non-monotonic time» se i TSC fossero sfasati (non atteso su uno Skylake
+  fisso). Istruzioni passo per passo, dalla live e da macOS, in `RISULTATI.md` § 3. In breve, dalla live, sulla prima
+  partizione del disco di macOS:
+  `sed 's/ cpus=1//' /mnt/esp/anathema/xargs.txt | sudo tee /mnt/esp/anathema/xargs-try.txt`, poi si riavvia. Sotto
+  macOS: `sysctl hw.ncpu hw.activecpu` (attesi 4 e 4), `sysctl machdep.tsc.frequency` (circa 3 300 000 000) e l'ora dopo mezz'ora.
+- **Altri PC:** i7-6700K e NUC8 (4C/8T) passano da 1 a 8 thread; se 8 danno problemi, il file vuoto `\anathema\xnosmt` lascia
+  4 core con un thread ciascuno. Il Latitude 5285 passa da 1 a 4 (niente sospensione). Sugli AMD si può provare, ma con un
+  «Non-monotonic time» si resta a `cpus=1` finché non si passa al `main`.
+- **Proposta per B/C/F (non fatta):** `HML_CPUS=tutti` → `M27_CPUS=0` nei nostri script, spento all'inizio. Diventa predefinito
+  per i PC Intel solo con: una prova riuscita sul PC di un amico (30 minuti, ora giusta), 5 avvii a 4 CPU senza «IPI timeout»
+  nel simulatore (A36), niente di contrario da A37 e la strada di ritorno nella guida (`xargs-try.txt` con `cpus=1`). Per AMD
+  e portatili si aspetta `ANATHEMA_REV` con `7d2d31f9`.
+
 ---
 
 ## 4. Domande degli amici a cui si è già risposto
@@ -3310,7 +3347,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 
 | Da quando | Sessione | Lavoro | Run / ramo |
 | --- | --- | --- | --- |
-| 25/12 11:15 | A35 (agente di A) | **Più processori sotto macOS 27: analisi** (chiesta dal proprietario): perché le nostre chiavette tengono `cpus=1`, quali correzioni SMP di Anathema ci sono nella 0.1.0 (`8083935`) e quali solo nel `main`, se sul PC di un amico (i5-6600, chiavetta completa di D) si può provare subito `xargs-try.txt` senza `cpus=1`, e quali altri PC hanno lo stesso limite. Solo lettura, `tools/ricerca-cpu/a35/` | ramo `prova/a35` | in lavorazione |
+| 25/12 11:15 | A35 (agente di A) | **Più processori sotto macOS 27: analisi** (chiesta dal proprietario): perché le nostre chiavette tengono `cpus=1`, quali correzioni SMP di Anathema ci sono nella 0.1.0 (`8083935`) e quali solo nel `main`, se sul PC di un amico (i5-6600, chiavetta completa di D) si può provare subito `xargs-try.txt` senza `cpus=1`, e quali altri PC hanno lo stesso limite. Solo lettura, `tools/ricerca-cpu/a35/` | ramo `prova/a35` | **finito** (§ 3.10 «A35»): `cpus=1` viene dal passo 70 di Anathema (`M27_CPUS` mai impostato da noi), l'installatore 0.1.0 non lo mette più (`22ba390a`); correzioni per più CPU sui PC veri già nella 0.1.0 (commpage `c766c05c`, HTT, MSR 0x35, m27aot), quelle per l'«IPI timeout» solo per le VM, il TSC (`7d2d31f9`, `ab61f5b9`) solo nel `main`. PC di un amico: prova subito con `xargs-try.txt` (una sola partenza, poi torna da solo a `cpus=1`), istruzioni in `RISULTATI.md` § 3. Nessuna run |
 | 25/12 11:15 | A36 (agente di A) | **Più processori nel simulatore**: `HML_CPUS` in `chiavetta-intel.sh` e `-smp N` nel passo QEMU (solo sul ramo), prove ripetute skl/HD 530 con 4 CPU sulla copia 0.1.0 (`51178794578`, strada della chiavetta dell'amico) e sulla copia `d7a1104` (`51586887077`), cfl con 8; si cerca il blocco «IPI timeout». `tools/ricerca-cpu/a36/`, `prova-cpu-a36.yml` | ramo `prova/a36` | in lavorazione |
 | 25/12 11:15 | A37 (agente di A) | **Skylake vero con più processori**: TSC e sincronizzazione fra core, tabelle MADT/APIC (con e senza Hyper-Threading), idle e C-state, XCPM e frequenza fissa del processore sotto Anathema (Skylake, Kaby Lake, Coffee Lake). Lettura del codice di Anathema e di XNU, script di raccolta per la live. `tools/ricerca-cpu/a37/` | ramo `prova/a37` | in lavorazione |
 | 25/12 11:15 | A38 (agente di A) | **Più processori nella live, proposta per C**: interruttore per `M27_CPUS=0` in `costruisci-in-alpine.sh`/chiavetta completa, scelta dagli ID di `hwprobe`, e un pulsante «prova con tutti i processori» che scrive `xargs-try.txt` sul disco di macOS dalla live. Solo patch e test sul ramo, la live non si tocca. `tools/ricerca-cpu/a38/` | ramo `prova/a38` | in lavorazione |
