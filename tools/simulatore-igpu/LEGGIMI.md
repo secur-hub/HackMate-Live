@@ -133,12 +133,13 @@ analogico di un PC fisso Skylake (ALC887, ALC892, ALC897, ALC662, ALC1150, ALC12
 dello stesso controller del codec HDMI (`hml-hda-hdmi` all'indirizzo 2), come sul PC di un amico:
 
     -audiodev wav,id=a1,path=linea.wav -device hml-hda-a170,id=hda,addr=1b.0
-    -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=alc892[,muto-coef7=on][,prese=14,1b][,uscita=0x14]
+    -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=alc892[,muto-coef7=on][,prese=14:1b][,uscita=0x14]
     -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0      (facoltativo, con hml-igd,audio=on)
 
 - Nodi come i codec veri: DAC 0x02-0x05, S/PDIF 0x06, ADC 0x08/0x09, mixer 0x0b-0x0f e 0x22/0x23, piedini 0x14-0x1f
   con le configurazioni tipiche di una scheda H110/Z170 (sei prese dietro con ALC892/1150/1220, tre con ALC887/897/662),
-  EAPD su 0x14, 0x15, 0x1b, presenza delle spine (`prese=`, anche a macchina accesa con `qom-set`), nodo 0x20 dei
+  EAPD su 0x14, 0x15, 0x1b, presenza delle spine (`prese=14:1b`: i due punti, perché la virgola separa le opzioni di
+  `-device`; anche a macchina accesa con `qom-set`), nodo 0x20 dei
   coefficienti (indice che avanza da solo).
 - All'`audiodev` arriva quello che sentirebbero le casse sulla presa `uscita=` (predefinita la verde 0x14): solo se piedino,
   mixer, DAC e flusso sono accesi davvero; il volume del DAC è applicato. Righe «SUONO: pin 0x14 ...» o «AUDIO MUTO: motivo».
