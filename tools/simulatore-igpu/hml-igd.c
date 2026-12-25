@@ -259,6 +259,9 @@ struct HmlIgd {
     /* F12 (spenti di base): attribuzione=on (chi ha scritto ogni punto dello schermo, righe «a3d»), pulizia-gen9=on
      * (colore delle pulizie veloci dalle DW12-15 della superficie), maschere=on (texture a un canale come copertura) */
     bool d3attr, d3clr9, d3mask;
+    /* F12 (spenti di base): profondita=on (test di profondità e stencil, WM_HZ_OP, RT non scrivibile), copia-immagini=on
+     * (copie di WindowServer fra le immagini dello schermo), sfumature=on (tabelle Nx1 come gradienti radiali) */
+    bool d3ds, d3copy, d3grad;
     /* inventario=on e blitter=on (F9, prova/f9 ba112e0, spenti di base): vedi hml-igd-inv.h */
     bool inv, blit;
     GHashTable *inv_cmds[NENGINES], *inv_seen, *inv_kernels, *inv_rt;
@@ -2769,6 +2772,9 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("attribuzione", HmlIgd, d3attr, false),           /* F12: chi scrive i punti dello schermo (righe «a3d») */
     DEFINE_PROP_BOOL("pulizia-gen9", HmlIgd, d3clr9, false),           /* F12: colore delle pulizie veloci dalle DW12-15 */
     DEFINE_PROP_BOOL("maschere", HmlIgd, d3mask, false),               /* F12: texture a un canale = copertura del colore */
+    DEFINE_PROP_BOOL("profondita", HmlIgd, d3ds, false),               /* F12: profondità e stencil veri */
+    DEFINE_PROP_BOOL("copia-immagini", HmlIgd, d3copy, false),         /* F12: copie fra le immagini dello schermo */
+    DEFINE_PROP_BOOL("sfumature", HmlIgd, d3grad, false),              /* F12: gradienti radiali dalle tabelle Nx1 */
 };
 
 static const VMStateDescription vmstate_hml_igd = {

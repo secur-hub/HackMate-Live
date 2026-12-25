@@ -31,7 +31,7 @@ typedef struct { int x; } AddressSpace, MemoryRegion;
 #define MEM (64u << 20)
 static uint8_t *mem;
 
-typedef struct HmlIgd { bool d3d, d3attr, d3clr9, d3mask; struct D3 *d3; uint64_t blt_done, blt_px, blt_skipped; } HmlIgd;
+typedef struct HmlIgd { bool d3d, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad; struct D3 *d3; uint64_t blt_done, blt_px, blt_skipped; } HmlIgd;
 typedef struct GtCtx { int e; uint64_t lrca; } GtCtx;
 
 static AddressSpace as0;
@@ -288,6 +288,85 @@ static void prova_f12(HmlIgd *s, GtCtx *c)
     controlla(o->px && (o->px[2 * 64 + 2] & 0xFFF) == 0x48B, "attribuzione: colore a 4 bit della pulizia");
 }
 
+/* F12: profondità (WM_HZ_OP + LESS) e copia fra immagini con le posizioni tirate dal VS */
+static void prova_f12b(HmlIgd *s, GtCtx *c)
+{
+    D3 *d = s->d3;
+    /* render target pulito a nero; profondità D32_FLOAT 64x32 in tiling Y a 0x700000, pulita a 1.0 */
+    for (int y = 0; y < 32; y++) {
+        for (int x = 0; x < 64; x++) {
+            D3Surf f = { .tile = 2, .pitch = 512, .base = 0x400000 };
+            put32(d3_texel(&f, x, y, 4), 0xFF000000u);
+        }
+    }
+    uint32_t db[8] = { 0x78050006, 0u << 29 | 1u << 28 | 1u << 18 | (256 - 1), 0x700000, 0, 31u << 18 | 63u << 4 };
+    uint32_t cp[3] = { 0x78040001, 0, 1 };
+    float one = 1.0f;
+    memcpy(&cp[1], &one, 4);
+    uint32_t hz[5] = { 0x78520003, 1u << 30, 0, 32u << 16 | 64, 0 };
+    uint32_t ds[4] = { 0x784E0002, 1u | 2u | 2u << 5, 0, 0 };              /* scrittura + test LESS */
+    cmd(s, c, db, 8); cmd(s, c, cp, 3); cmd(s, c, hz, 5); cmd(s, c, ds, 4);
+    float z0;
+    memcpy(&z0, mem + 0x700000, 4);
+    controlla(z0 == 1.0f && d->n_hz_clear == 1, "WM_HZ_OP: profondità pulita a 1.0");
+    /* due rettangoli in punti con il colore dei vertici: il primo a z 0.5 (verde), il secondo a z 0.7 (rosso) */
+    struct { float x, y, z, w; uint8_t c[4]; } q[6];
+    float vp6[6] = { 32, -16, 1, 32, 16, 0 };                       /* viewport con m22 = 1, m32 = 0 */
+    memcpy(mem + SBA_DYN + 0xC0, vp6, sizeof(vp6));
+    uint32_t vbs[5] = { 0x78080003, 0u << 26 | 20, 0x650000, 0, sizeof(q) };
+    uint32_t ves[5] = { 0x78090003, 0u << 26 | 1u << 25 | 0x000u << 16 | 0, 0x11110000, 0u << 26 | 1u << 25 | 0x0C7u << 16 | 16,
+                        0x11110000 };
+    uint32_t topo[2] = { 0x784B0000, 0x04 };
+    uint32_t ps[12] = { 0x7820000A, 0x3000 };
+    ps[6] = 1;
+    uint32_t bl[2] = { 0x78240000, 0x100 | 1 };                     /* blend spento */
+    uint32_t cvs[11] = { 0x78150009 };
+    cmd(s, c, cvs, 11); cmd(s, c, vbs, 5); cmd(s, c, ves, 5); cmd(s, c, topo, 2); cmd(s, c, ps, 12); cmd(s, c, bl, 2);
+    for (int pass = 0; pass < 2; pass++) {
+        float z = pass ? 0.7f : 0.5f;
+        uint8_t col[4] = { pass ? 255 : 0, pass ? 0 : 255, 0, 255 };
+        float xy[6][2] = { { 4, 4 }, { 20, 4 }, { 20, 12 }, { 4, 4 }, { 20, 12 }, { 4, 12 } };
+        for (int k = 0; k < 6; k++) {
+            q[k].x = xy[k][0] + pass * 8;
+            q[k].y = xy[k][1];
+            q[k].z = z;
+            q[k].w = 1;
+            memcpy(q[k].c, col, 4);
+        }
+        memcpy(mem + 0x650000, q, sizeof(q));
+        uint32_t prim[7] = { 0x7B000005, 0, 6, 0, 1, 0, 0 };
+        cmd(s, c, prim, 7);
+    }
+    printf("    profondità: (6,6) = %08x (14,6) = %08x (26,6) = %08x\n", rt_px(6, 6), rt_px(14, 6), rt_px(26, 6));
+    controlla(rt_px(6, 6) == 0xFF00FF00u && rt_px(14, 6) == 0xFF00FF00u, "profondità: il verde davanti resta");
+    controlla(rt_px(26, 6) == 0xFFFF0000u, "profondità: il rosso dove non c'era niente");
+    controlla(d->z_fail > 0, "profondità: punti scartati contati");
+    uint32_t ds0[4] = { 0x784E0002, 0, 0, 0 };
+    cmd(s, c, ds0, 4);
+    /* copia: texture uguale al render target (64x32 X, passo 512) a 0x480000 con un disegno, VS che legge un buffer */
+    for (int y = 0; y < 32; y++) {
+        for (int x = 0; x < 64; x++) {
+            D3Surf f = { .tile = 2, .pitch = 512, .base = 0x480000 };
+            put32(d3_texel(&f, x, y, 4), 0xFF000000u | (uint32_t)(x * 4) << 8 | (uint32_t)y * 8);
+        }
+    }
+    surface(SBA_SURF + 0xC0, 0x0C0, 2, 64, 32, 512, 0x480000);
+    send(SBA_INST + 0x4000, 10, 3);
+    send(SBA_INST + 0x4010, 6, 1u << 31);
+    uint32_t vs[9] = { 0x78100007, 0x4000 };
+    vs[7] = 1;
+    uint32_t ves2[3] = { 0x78090001, 0u << 26 | 1u << 25 | 0x000u << 16 | 0, 0x22220000 };
+    uint32_t ps2[12] = { 0x7820000A, 0x1000 };
+    ps2[6] = 1;
+    cmd(s, c, vs, 9); cmd(s, c, ves2, 3); cmd(s, c, ps2, 12);
+    uint32_t prim[7] = { 0x7B000005, 0, 6, 0, 1, 0, 0 };
+    cmd(s, c, prim, 7);
+    printf("    copia: (10,20) = %08x\n", rt_px(10, 20));
+    controlla(d->n_copy == 1 && rt_px(10, 20) == (0xFF000000u | 40u << 8 | 160u) && rt_px(63, 31) == (0xFF000000u | 252u << 8 | 248u),
+              "copia fra immagini con le posizioni tirate dal VS");
+    d3_report(s, 180);
+}
+
 int main(void)
 {
     mem = g_malloc0(MEM);
@@ -305,6 +384,8 @@ int main(void)
     HmlIgd s3 = { .d3d = true, .d3attr = true, .d3clr9 = true, .d3mask = true };
     prova(&s3, &c);
     prova_f12(&s3, &c);
+    s3.d3ds = s3.d3copy = s3.d3grad = true;
+    prova_f12b(&s3, &c);
     if (errori) {
         printf("PROVA 3D: %d errori\n", errori);
         return 1;
