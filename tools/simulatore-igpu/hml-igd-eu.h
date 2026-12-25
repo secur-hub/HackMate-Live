@@ -2798,101 +2798,118 @@ static void eu_miss(GHashTable *miss, const char *why)
     (*n)++;
 }
 
+static int eu_cmp_boff(const void *a, const void *b)
+{
+    uint32_t x = ((const EuIns *)a)->boff, y = ((const EuIns *)b)->boff;
+    return x < y ? -1 : x > y;
+}
+
+/* decodifica seguendo il flusso: dall'inizio e da ogni punto d'arrivo dei salti, fino a un EOT o a un jmpi senza
+ * condizione (dopo ci possono essere dati o altri blocchi raggiunti solo con i salti) */
 static EuProg *eu_build(const uint8_t *code, uint32_t max, int stage, GHashTable *miss)
 {
     GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     char mbuf[64];
     EuProg *p = g_new0(EuProg, 1);
     EuIns *ins = g_new0(EuIns, EU_MAXINS);
+    uint8_t *done = g_new0(uint8_t, max / 8 + 2);
+    uint32_t work[256];
+    int nw = 0, n = 0;
+    uint32_t maxend = 0;
     int64_t far = 0;
-    uint32_t off = 0;
-    int n = 0;
+    bool any_eot = false;
     p->stage = stage;
-    while (off + 8 <= max && n < EU_MAXINS) {
-        uint32_t w[4], c2[2];
-        int len;
-        memcpy(c2, code + off, 8);
-        c2[0] = le32_to_cpu(c2[0]);
-        c2[1] = le32_to_cpu(c2[1]);
-        if (c2[0] & (1u << 29)) {
-            eu_uncompact(c2, w);
-            len = 8;
-        } else {
-            if (off + 16 > max) {
+    work[nw++] = 0;
+    while (nw && n < EU_MAXINS) {
+        uint32_t off = work[--nw];
+        while (off + 8 <= max && n < EU_MAXINS && !done[off / 8]) {
+            uint32_t w[4], c2[2];
+            int len;
+            memcpy(c2, code + off, 8);
+            c2[0] = le32_to_cpu(c2[0]);
+            c2[1] = le32_to_cpu(c2[1]);
+            if (c2[0] & (1u << 29)) {
+                eu_uncompact(c2, w);
+                len = 8;
+            } else {
+                if (off + 16 > max) {
+                    break;
+                }
+                memcpy(w, code + off, 16);
+                for (int i = 0; i < 4; i++) {
+                    w[i] = le32_to_cpu(w[i]);
+                }
+                len = 16;
+            }
+            EuIns *in = &ins[n];
+            const char *why = eu_decode(w, in);
+            in->boff = off;
+            done[off / 8] = 1;
+            if (eu_hasj(in->op)) {
+                int64_t tj = (in->op == 0x20 ? (int64_t)off + len : (int64_t)off) + in->jip;
+                int64_t tu = (int64_t)off + in->uip;
+                in->jip = (int32_t)tj;                          /* per ora in byte assoluti */
+                in->uip = (int32_t)tu;
+                bool fj = in->op == 0x22 || in->op == 0x24 || in->op == 0x20 || in->op == 0x27 || in->op == 0x28 ||
+                          in->op == 0x29 || in->op == 0x2A || in->op == 0x2E;
+                bool fu = in->op == 0x28 || in->op == 0x29 || in->op == 0x2A || in->op == 0x2E;
+                int64_t tg[2] = { fj ? tj : -1, fu ? tu : -1 };
+                for (int k = 0; k < 2; k++) {
+                    if (tg[k] >= 0 && tg[k] + 8 <= max && !(tg[k] & 7) && !done[tg[k] / 8] && nw < 256) {
+                        work[nw++] = (uint32_t)tg[k];
+                    }
+                    if (tg[k] > far && tg[k] < max) {
+                        far = tg[k];
+                        p->far_op = in->op;
+                        p->far_from = off;
+                        p->far_to = (uint32_t)tg[k];
+                    }
+                }
+            }
+            if (in->op == 0x7E && in->sfid == 0xFF) {
+                snprintf(mbuf, sizeof(mbuf), "%s opcode 0 trattato come nop", stage ? "PS" : "VS");
+                if (!g_hash_table_contains(seen, mbuf)) {
+                    g_hash_table_add(seen, g_strdup(mbuf));
+                    eu_miss(miss, mbuf);
+                }
+            }
+            if (!why && in->op >= 0x31 && in->op <= 0x34 && !in->descreg) {
+                why = eu_msg_ok(in->sfid, in->desc, mbuf, sizeof(mbuf));
+            }
+            if (why) {
+                char wb[96];
+                snprintf(wb, sizeof(wb), "%s %s (%s)", stage ? "PS" : "VS", why, eu_opname(in->op));
+                if (!g_hash_table_contains(seen, wb)) {           /* inventario: ogni mancanza una volta per kernel */
+                    g_hash_table_add(seen, g_strdup(wb));
+                    eu_miss(miss, wb);
+                }
+            }
+            if (why && !p->bad) {
+                p->bad = why == mbuf ? "messaggio" : why;
+                snprintf(p->why, sizeof(p->why), "%s (%s, %#x)", why, eu_opname(in->op), in->op);
+            }
+            n++;
+            off += len;
+            maxend = MAX(maxend, off);
+            if (in->eot) {
+                any_eot = true;
+                if (!p->first_eot || off < p->first_eot) {
+                    p->first_eot = off;
+                }
+                if (!in->pred) {
+                    break;
+                }
+            }
+            if (in->op == 0x20 && !in->pred) {                  /* salto senza condizione: il resto lo dicono i salti */
                 break;
             }
-            memcpy(w, code + off, 16);
-            for (int i = 0; i < 4; i++) {
-                w[i] = le32_to_cpu(w[i]);
-            }
-            len = 16;
-        }
-        EuIns *in = &ins[n];
-        const char *why = eu_decode(w, in);
-        in->boff = off;
-        if (eu_hasj(in->op)) {
-            int64_t tj = (in->op == 0x20 ? (int64_t)off + len : (int64_t)off) + in->jip;
-            int64_t tu = (int64_t)off + in->uip;
-            in->jip = (int32_t)tj;                              /* per ora in byte assoluti */
-            in->uip = (int32_t)tu;
-            bool fj = in->op == 0x22 || in->op == 0x24 || in->op == 0x20 || in->op == 0x28 || in->op == 0x29 ||
-                      in->op == 0x2A || in->op == 0x2E;
-            bool fu = in->op == 0x28 || in->op == 0x29 || in->op == 0x2A || in->op == 0x2E;
-            if (fj && tj > far && tj < max) {
-                far = tj;
-                p->far_op = in->op;
-                p->far_from = off;
-                p->far_to = (uint32_t)tj;
-            }
-            if (fu && tu > far && tu < max) {
-                far = tu;
-                p->far_op = in->op;
-                p->far_from = off;
-                p->far_to = (uint32_t)tu;
-            }
-        }
-        if (in->op == 0x7E && in->sfid == 0xFF) {
-            snprintf(mbuf, sizeof(mbuf), "%s opcode 0 trattato come nop", stage ? "PS" : "VS");
-            if (!g_hash_table_contains(seen, mbuf)) {
-                g_hash_table_add(seen, g_strdup(mbuf));
-                eu_miss(miss, mbuf);
-            }
-        }
-        if (!why && in->op >= 0x31 && in->op <= 0x34 && !in->descreg) {
-            why = eu_msg_ok(in->sfid, in->desc, mbuf, sizeof(mbuf));
-        }
-        if (why) {
-            char wb[96];
-            snprintf(wb, sizeof(wb), "%s %s (%s)", stage ? "PS" : "VS", why, eu_opname(in->op));
-            if (!g_hash_table_contains(seen, wb)) {               /* inventario: ogni mancanza una volta per kernel */
-                g_hash_table_add(seen, g_strdup(wb));
-                eu_miss(miss, wb);
-            }
-        }
-        if (why && !p->bad) {
-            p->bad = why == mbuf ? "messaggio" : why;
-            snprintf(p->why, sizeof(p->why), "%s (%s, %#x)", why, eu_opname(in->op), in->op);
-        }
-        n++;
-        off += len;
-        if (in->op == 0x20 && !in->pred && in->jip > (int32_t)off && in->jip < (int32_t)max) {
-            off = (uint32_t)in->jip;                            /* salto senza condizione in avanti: in mezzo ci possono */
-        }                                                       /* essere dati, si riprende dall'arrivo */
-        if (off > 8192 && !p->first_eot && !p->bad) {
-            p->bad = "troppo lungo";
-            snprintf(p->why, sizeof(p->why), "kernel oltre 8 KiB senza EOT");
-            break;
-        }
-        if (in->eot && !p->first_eot) {
-            p->first_eot = off;
-        }
-        if (in->eot && (int64_t)off > far) {
-            break;
         }
     }
+    g_free(done);
+    qsort(ins, n, sizeof(EuIns), eu_cmp_boff);
     p->n = n;
-    p->size = off;
-    if (!p->bad && (!n || !ins[n - 1].eot)) {
+    p->size = maxend;
+    if (!p->bad && !any_eot) {
         p->bad = "senza fine";
         snprintf(p->why, sizeof(p->why), "kernel senza EOT");
     }

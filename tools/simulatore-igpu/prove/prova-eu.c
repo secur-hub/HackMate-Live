@@ -683,6 +683,27 @@ static void prova_istruzioni(void)
         put(junk);
         put(junk);
     }
+    /* if/else fatto con due jmpi (il blocco else si raggiunge solo con il salto) */
+    {
+        uint32_t w[4];
+        alu(w, 0x10, 8, FLG(), G(10, 0, T_D), IM(4, I_D), 5);  /* cmp.l f0.0: canale 0 vero */
+        eu_setbits(w, 36, 35, 0);
+        eu_setbits(w, 60, 53, 0);
+        put(w);
+        uint32_t j1 = kn;
+        uint32_t jw[4] = { 0x20 | 1u << 16, 0, 0, 0 };          /* (f0.0) jmpi ELSE */
+        put(jw);
+        A1(0x01, 8, G(30, 0, T_D), IM(1, I_D));
+        uint32_t j2 = kn;
+        uint32_t jw2[4] = { 0x20, 0, 0, 0 };                    /* jmpi END */
+        put(jw2);
+        uint32_t lelse = kn;
+        A1(0x01, 8, G(30, 0, T_D), IM(2, I_D));
+        uint32_t lend = kn;
+        uint32_t t1 = lelse - (j1 + 16), t2 = lend - (j2 + 16);
+        memcpy(kp + j1 + 12, &t1, 4);
+        memcpy(kp + j2 + 12, &t2, 4);
+    }
     /* interi a 64 bit (Q) e madm (qui come mad) */
     {
         enum { T_Q = 9 };
@@ -732,6 +753,7 @@ static void prova_istruzioni(void)
     float m3;
     memcpy(&m3, &g[26 * 8 + 3], 4);
     controlla(q5 == 10 && m3 == 12.0f, "interi a 64 bit, madm");
+    controlla(g[30 * 8 + 0] == 2 && g[30 * 8 + 7] == 2, "if/else con jmpi: il blocco raggiunto solo dal salto è decodificato");
     float h29;
     memcpy(&h29, &g[29 * 8 + 2], 4);
     controlla(fabsf(h29 - 0.6667f) < 0.001f && p->ins[0].fastf == 0, "mezza precisione sulla strada veloce, jmpi sopra i dati");
