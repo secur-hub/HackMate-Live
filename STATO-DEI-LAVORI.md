@@ -2442,6 +2442,22 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
 - prossime prove su questa copia: `prova/f6` (`adattatore=driver`, `metal=si-iop`) con la lista accesa e la collezione
   Intel di `prova/f3`.
 
+**F12 (24-25/12): il disegno 3D semplificato, perché lo schermo esce bianco.** Ramo `prova/f12`, ultimo commit `8d32345`, da `prova/f10`.
+- Opzioni nuove, tutte spente di base: `attribuzione`, `copia-immagini`, `yuv`, `maschere`, `profondita`, `sfumature`, `texture-colore`, `pulizia-gen9`, `lettura-rt`.
+- Il bianco al 97% è un quadrato bianco opaco vero di WindowServer (PS `99e404dd`, blend spento).
+- Lo sfondo che lo copre arriva alle immagini dello schermo con copie le cui posizioni le calcola il VS, e il simulatore le saltava. Con `copia-immagini=on` le 3-4 immagini dello schermo diventano uguali (400-600 copie in 25 min).
+- Lo sfondo è un video 3840x2160 a due piani (R8 più R8G8): da qui veniva il rosso-arancio. Con `yuv=on` esce a colori.
+- Profondità mai accesa; stencil solo sui render target intermedi; i colori delle pulizie veloci sono 0.
+- Run cfl, `si-iop`, copia `51178794578`, 25 min, tutte riuscite e senza panic:
+  - `51685202832`: misura con `attribuzione`;
+  - `51693972381`: lo sfondo esce rosso (la luminanza letta come rosso);
+  - `51702153906`: lo sfondo esce grigio;
+  - `51710733540`: 98% acceso, 55 colori.
+- Restano:
+  - il PS `1e598fc4` (gradiente o vignetta a tutto schermo, che probabilmente fa il blend da sé leggendo il render target); `lettura-rt=on` è in prova nella quinta run, lanciata da F;
+  - i disegni con le posizioni calcolate dal VS (testo e icone), per cui serve l'interprete EU di F13;
+  - `texture-colore` è da non usare.
+
 **F11 (24/12): prove sulla copia completa di `d7a1104` con la lista di fiducia accesa.** Ramo `prova/f11` `db5aaf1`, da `prova/f6`.
 - Presi da `prova/f3`: `chiavetta-intel.sh` e `collezione-anathema.py`, con il loro test.
 - `prova-igpu-macos` usa Anathema `d7a1104` per la copia `51586887077`; per le altre copie non cambia niente.
@@ -3307,7 +3323,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 18:00 | F7 (agente di F) | **HD 530 con Metal fino alla scrivania** (chiesto dal proprietario, per il PC di un amico con HD 530): `skl`, `metal=live`, copia 0.1.0, 40 min, confronto con il NUC8 (`51541049159`); se va, proposta `METAL_TESTED["1912"]="desktop"` | ramo `prova/f7` | **finito**: la HD 530 compone la scrivania con CompositorMetal per 40 min, 0 errori, nessun panic (`51638919697`, `51651022935`). Proposta `METAL_TESTED["1912"]="desktop"`, non unita. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F8 (agente di F) | **Panic «EL[0] was invalidated» a 24,5 min** (`51204597941`, `51272149153`): causa nel simulatore (execlist, RC6, spegnimento), correzione dietro opzione spenta, prove `skl` da 35 min | ramo `prova/f8` | **finito**: il panic era del simulatore (`MI_REPORT_HEAD` saltato, poi `GDRST` ignorato). Già corretto da D (`ae7d2db`, `acf8029`), ma non su `main`. Run `51639352526`, `51639417865`, `51650846114`. Dettagli in § 3.5c «F» |
 | 24/12 20:15 | F11 (agente di F) | **Prove sulla copia `d7a1104` (`51586887077`)**, sì del proprietario: (1) driver Intel con la collezione di `prova/f3`, `metal=no`; (2) Metal con l'adattatore nel driver (`prova/f6`, `adattatore=driver`, `metal=si-iop`) con la lista di fiducia accesa. Ramo che unisce f6 e f3, `ANATHEMA_REV` della copia solo nel workflow di prova | ramo `prova/f11` | **finito**: tutte e due riuscite, con la lista accesa. (A) `51663455194`: driver Intel, schermo al 100%. (B) `51663470721`: HD 530 con CompositorMetal, 16.960 command buffer, 0 errori, nessun panic, 6 pezzi in lista. Dettagli in § 3.5c «F» |
-| 24/12 23:00 | F12 (agente di F) | **Disegno 3D del simulatore, strada semplificata** (sì del proprietario): perché lo schermo esce bianco al 97% con `disegno-3d=on,blitter=on` (formati, campionamento in tile Y, texture, blend), partendo da `prova/f10` `9811563` | ramo `prova/f12` | in lavorazione |
+| 24/12 23:00 | F12 (agente di F) | **Disegno 3D del simulatore, strada semplificata** (sì del proprietario): perché lo schermo esce bianco al 97% con `disegno-3d=on,blitter=on` (formati, campionamento in tile Y, texture, blend), partendo da `prova/f10` `9811563` | ramo `prova/f12` | **finito**: trovato da dove viene il bianco (un quadrato vero, più le copie saltate); sfondo video a colori con `yuv=on`, 98% acceso, 55 colori (`51710733540`). Resta il PS `1e598fc4`; quinta run con `lettura-rt` lanciata da F. Dettagli in § 3.5c «F» |
 | 24/12 23:00 | F13 (agente di F) | **Interprete EU Gen9 nel simulatore** (sì del proprietario): esegue davvero VS e PS della composizione (circa 17 VS e 55 PS), dietro un'opzione spenta, partendo da `prova/f10` | ramo `prova/f13` | in lavorazione |
 | 24/12 18:00 | F9 (agente di F) | **Che cosa arriva ai motori quando WindowServer compone con Metal**, e blitter vero nel simulatore (`XY_*_BLT`) dietro opzione spenta, per far comparire parte dell'immagine | ramo `prova/f9` | **finito**: la composizione passa tutta dal 3D; il blitter carica solo le texture. `blitter=on` e `inventario=on` sul ramo `prova/f9`. Run `51640447938`, `51640465010`, `51651893938`, `51661817706`. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F10 (agente di F) | **Eseguire nel simulatore il 3D della composizione** (studio e prototipo: `3DPRIMITIVE`, stati, shader della composizione riconosciuti e rifatti in C), dietro opzione spenta | ramo `prova/f10` | **finito**: con `disegno-3d=on,blitter=on` lo schermo simulato si accende al 98-99%, ma con soli 13 colori, e la scrivania non si vede ancora. Quinta run (correzione `9811563`) lanciata da F. Dettagli in § 3.5c «F» |
