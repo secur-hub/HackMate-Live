@@ -250,6 +250,17 @@ jobs:
             sed -n '/^I="\$T/,/^log "Compilo la libreria/p' /work/live/scripts/03-configure-autostart.sh | sed '$d' > /work/copia.sh
             T=/work/T SRC=/work/live sh -eu /work/copia.sh
             cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel /work/hml/intel
+            # hml_schermo=1 negli argomenti (solo prove, si toglie da quelli di avvio): la diagnosi dello schermo di si-iop
+            # (HML_SCHERMO=1, schermo.c: «compositore scelto», «ESITO») anche con live, aggiunta solo alla copia degli
+            # script in /work/hml; senza, live resta identica alla live
+            resto=; sch=0
+            for a in $ARGOMENTI; do case "$a" in hml_schermo=*) sch=${a#hml_schermo=} ;; *) resto="${resto:+$resto }$a" ;; esac; done
+            if [ "$sch" = 1 ]; then
+              sed -i 's|--ambiente HML_METAL_TRACCIA=1 |--ambiente HML_METAL_TRACCIA=1 --ambiente HML_SCHERMO=1 |' /work/hml/costruisci-in-alpine.sh
+              grep -q 'HML_SCHERMO=1' /work/hml/costruisci-in-alpine.sh || { echo "::error::hml_schermo: riga di metal-installa.py non trovata"; exit 1; }
+              echo "ARGOMENTI=$resto" >> "$GITHUB_ENV"
+              echo "live: con la diagnosi dello schermo (HML_SCHERMO=1, solo prove)"
+            fi
             exit 0
           fi
           command -v ld64.lld >/dev/null || command -v lld >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lld; }
