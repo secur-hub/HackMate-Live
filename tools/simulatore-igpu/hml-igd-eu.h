@@ -245,7 +245,8 @@ static int eu_arf(int nr, int sub, bool write, int *base)
         }
         *base = EU_R_FLAG + (nr & 0xF) * 4 + sub;
         return 1;
-    case 0x40: case 0x70: case 0xC0: case 0x90: case 0xB0:      /* ce0, sr0, tm0, n0, tdr: si leggono come zero */
+    case 0x40: case 0x50: case 0x60: case 0x70: case 0x90: case 0xA0: case 0xB0: case 0xC0: case 0xD0: case 0xE0:
+    case 0xF0:                                                  /* ce0, sr0, n0, ip, tdr, tm0, dbg0...: zero */
         *base = write ? EU_R_SINK : EU_R_ZERO;
         return 1;
     case 0x80:                                                  /* cr0: modi del float (arrotondamento, denormali) */
