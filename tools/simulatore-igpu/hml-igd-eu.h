@@ -95,6 +95,8 @@ typedef struct EuProg {
     char why[160];
     uint64_t runs, draws, fails;
     uint64_t hash;
+    uint32_t first_eot, far_from, far_to;   /* forma: primo EOT, il salto che porta più lontano */
+    uint8_t far_op;
 } EuProg;
 
 static void eu_fastcheck(EuIns *in);
@@ -2794,9 +2796,15 @@ static EuProg *eu_build(const uint8_t *code, uint32_t max, int stage, GHashTable
             bool fu = in->op == 0x28 || in->op == 0x29 || in->op == 0x2A || in->op == 0x2E;
             if (fj && tj > far && tj < max) {
                 far = tj;
+                p->far_op = in->op;
+                p->far_from = off;
+                p->far_to = (uint32_t)tj;
             }
             if (fu && tu > far && tu < max) {
                 far = tu;
+                p->far_op = in->op;
+                p->far_from = off;
+                p->far_to = (uint32_t)tu;
             }
         }
         if (in->op == 0x7E && in->sfid == 0xFF) {
@@ -2823,6 +2831,9 @@ static EuProg *eu_build(const uint8_t *code, uint32_t max, int stage, GHashTable
         }
         n++;
         off += len;
+        if (in->eot && !p->first_eot) {
+            p->first_eot = off;
+        }
         if (in->eot && (int64_t)off > far) {
             break;
         }
@@ -2886,8 +2897,13 @@ static EuProg *eu_prog(HmlIgd *s, GtCtx *c, Eu *e, uint64_t addr, D3Kernel *k, i
     }
     if (e->said_bad < EU_SAY_BAD) {
         e->said_bad++;
-        SAY("d3d eu: kernel %s %016" PRIx64 ": %d istruzioni, %u byte, %s%s", stage ? "PS" : "VS", p->hash, p->n,
-            p->size, p->bad ? "non eseguibile: " : "eseguibile", p->bad ? p->why : "");
+        char forma[96] = "";
+        if (p->far_op) {
+            snprintf(forma, sizeof(forma), " (primo EOT a %u, salto più lontano: %s da %u a %u)", p->first_eot,
+                     eu_opname(p->far_op), p->far_from, p->far_to);
+        }
+        SAY("d3d eu: kernel %s %016" PRIx64 ": %d istruzioni, %u byte%s, %s%s", stage ? "PS" : "VS", p->hash, p->n,
+            p->size, forma, p->bad ? "non eseguibile: " : "eseguibile", p->bad ? p->why : "");
     }
     return p;
 }
