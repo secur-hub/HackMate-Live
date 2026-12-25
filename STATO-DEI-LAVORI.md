@@ -2442,6 +2442,25 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
 - prossime prove su questa copia: `prova/f6` (`adattatore=driver`, `metal=si-iop`) con la lista accesa e la collezione
   Intel di `prova/f3`.
 
+**F13 (25/12): interprete EU di Gen9 nel simulatore.** Ramo `prova/f13`, da `prova/f10` `9811563`, ultimo commit `473feb9`, non unito.
+- Opzione `eu=on` in `hml-igd-eu.h` (circa 3.700 righe), spenta di base; accende anche `disegno-3d`. Esegue davvero i VS e i PS di macOS:
+  - istruzioni intere e compatte, align1/align16, a 3 sorgenti, flag e salti, HF e interi a 64 bit;
+  - messaggi URB, campionatore (punto più vicino e bilineare), scrittura e lettura del render target (anche a due sorgenti), letture di dati, scratch;
+  - vertici come il VF, rasterizzazione 2x2, carico del PS SIMD8/16/32.
+- Se manca qualcosa il disegno torna a `disegno-3d` e il motivo si conta nel registro (righe «d3d eu», inventario).
+- `prove/prova-eu.c` prova tutto con kernel scritti a mano: 52 controlli su 52.
+- Non esegue ancora: mip/LOD, profondità e stencil, MSAA, CCS, call/ret, la doppia precisione.
+- Run cfl, `si-iop`, copia `51178794578`, 25 min, tutte riuscite e senza panic:
+  - `51688714098` e `51696802344`: hanno trovato cosa mancava (dbg0/cr0, lettura del render target, due sorgenti, scratch);
+  - `51704358116`: 166.818 disegni su 173.691 con gli shader veri, 97-99% acceso, 29-42 colori, ancora fff=97%;
+  - `51712237864`: 206.192 disegni su 225.492; un'immagine ha **545 colori** (bbb=68%), l'altra è ancora bianca al 97%.
+- Tempo di processore: circa 4%, contro il 2,7% di `disegno-3d` da solo. Oltre il 60% del secondo i disegni tornano a `disegno-3d`.
+- Quinta run `51719441069`, lanciata da F, per provare la correzione dei salti jmpi (`473feb9`).
+- Restano:
+  - capire se il bianco è lo schermo vero (ci vorrebbe un'immagine in un artifact `PERSONALE-cifrato-`);
+  - velocità, mip/LOD, attributi SBE «xy»;
+  - unire F12 (`copia-immagini`, `yuv`) e F13 in un ramo solo.
+
 **F12 (24-25/12): il disegno 3D semplificato, perché lo schermo esce bianco.** Ramo `prova/f12`, ultimo commit `8d32345`, da `prova/f10`.
 - Opzioni nuove, tutte spente di base: `attribuzione`, `copia-immagini`, `yuv`, `maschere`, `profondita`, `sfumature`, `texture-colore`, `pulizia-gen9`, `lettura-rt`.
 - Il bianco al 97% è un quadrato bianco opaco vero di WindowServer (PS `99e404dd`, blend spento).
@@ -3324,7 +3343,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 24/12 18:00 | F8 (agente di F) | **Panic «EL[0] was invalidated» a 24,5 min** (`51204597941`, `51272149153`): causa nel simulatore (execlist, RC6, spegnimento), correzione dietro opzione spenta, prove `skl` da 35 min | ramo `prova/f8` | **finito**: il panic era del simulatore (`MI_REPORT_HEAD` saltato, poi `GDRST` ignorato). Già corretto da D (`ae7d2db`, `acf8029`), ma non su `main`. Run `51639352526`, `51639417865`, `51650846114`. Dettagli in § 3.5c «F» |
 | 24/12 20:15 | F11 (agente di F) | **Prove sulla copia `d7a1104` (`51586887077`)**, sì del proprietario: (1) driver Intel con la collezione di `prova/f3`, `metal=no`; (2) Metal con l'adattatore nel driver (`prova/f6`, `adattatore=driver`, `metal=si-iop`) con la lista di fiducia accesa. Ramo che unisce f6 e f3, `ANATHEMA_REV` della copia solo nel workflow di prova | ramo `prova/f11` | **finito**: tutte e due riuscite, con la lista accesa. (A) `51663455194`: driver Intel, schermo al 100%. (B) `51663470721`: HD 530 con CompositorMetal, 16.960 command buffer, 0 errori, nessun panic, 6 pezzi in lista. Dettagli in § 3.5c «F» |
 | 24/12 23:00 | F12 (agente di F) | **Disegno 3D del simulatore, strada semplificata** (sì del proprietario): perché lo schermo esce bianco al 97% con `disegno-3d=on,blitter=on` (formati, campionamento in tile Y, texture, blend), partendo da `prova/f10` `9811563` | ramo `prova/f12` | **finito**: trovato da dove viene il bianco (un quadrato vero, più le copie saltate); sfondo video a colori con `yuv=on`, 98% acceso, 55 colori (`51710733540`). Resta il PS `1e598fc4`; quinta run con `lettura-rt` lanciata da F. Dettagli in § 3.5c «F» |
-| 24/12 23:00 | F13 (agente di F) | **Interprete EU Gen9 nel simulatore** (sì del proprietario): esegue davvero VS e PS della composizione (circa 17 VS e 55 PS), dietro un'opzione spenta, partendo da `prova/f10` | ramo `prova/f13` | in lavorazione |
+| 24/12 23:00 | F13 (agente di F) | **Interprete EU Gen9 nel simulatore** (sì del proprietario): esegue davvero VS e PS della composizione (circa 17 VS e 55 PS), dietro un'opzione spenta, partendo da `prova/f10` | ramo `prova/f13` | **finito**: `eu=on`, fino al 92-96% dei disegni con gli shader veri, nessun panic. Un'immagine ha 545 colori, l'altra è ancora bianca (`51712237864`). Quinta run `51719441069` lanciata da F. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F9 (agente di F) | **Che cosa arriva ai motori quando WindowServer compone con Metal**, e blitter vero nel simulatore (`XY_*_BLT`) dietro opzione spenta, per far comparire parte dell'immagine | ramo `prova/f9` | **finito**: la composizione passa tutta dal 3D; il blitter carica solo le texture. `blitter=on` e `inventario=on` sul ramo `prova/f9`. Run `51640447938`, `51640465010`, `51651893938`, `51661817706`. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F10 (agente di F) | **Eseguire nel simulatore il 3D della composizione** (studio e prototipo: `3DPRIMITIVE`, stati, shader della composizione riconosciuti e rifatti in C), dietro opzione spenta | ramo `prova/f10` | **finito**: con `disegno-3d=on,blitter=on` lo schermo simulato si accende al 98-99%, ma con soli 13 colori, e la scrivania non si vede ancora. Quinta run (correzione `9811563`) lanciata da F. Dettagli in § 3.5c «F» |
 | 24/12 13:40 | F | **Copia completa di macOS con il `main` di Anathema `d7a1104`** (sì del proprietario): `anathema-prova` `fase=completa`, copia personale cifrata, **senza** `riusa_programmi_da` (m27aot cambiato nel `main`), dal ramo `anathema/main-d7a1104` (patch 03 con `DELETE_SRC_ROOT`, `root27` fino al passo 81, `trustcache.bin` nella copia). In coda dopo `51581216075` di A (0.1.2) | run `51586887077` | **finito**: riuscita (5 h 30). Lista di fiducia 5.115 programmi, 90-boot OK, copia cifrata salvata (12 GB). Dettagli in § 3.5c «F» |
