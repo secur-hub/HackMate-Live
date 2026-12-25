@@ -31,7 +31,7 @@ typedef struct { int x; } AddressSpace, MemoryRegion;
 #define MEM (64u << 20)
 static uint8_t *mem;
 
-typedef struct HmlIgd { bool d3d, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad; struct D3 *d3; uint64_t blt_done, blt_px, blt_skipped; } HmlIgd;
+typedef struct HmlIgd { bool d3d, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc; struct D3 *d3; uint64_t blt_done, blt_px, blt_skipped; } HmlIgd;
 typedef struct GtCtx { int e; uint64_t lrca; } GtCtx;
 
 static AddressSpace as0;
@@ -364,6 +364,30 @@ static void prova_f12b(HmlIgd *s, GtCtx *c)
     printf("    copia: (10,20) = %08x\n", rt_px(10, 20));
     controlla(d->n_copy == 1 && rt_px(10, 20) == (0xFF000000u | 40u << 8 | 160u) && rt_px(63, 31) == (0xFF000000u | 252u << 8 | 248u),
               "copia fra immagini con le posizioni tirate dal VS");
+    /* texture-colore=on: PS con due campionature, [0] una maschera R8, [1] una texture B8G8R8A8 verde: il colore viene
+     * dalla seconda */
+    put32(SBA_SURF + 4, 0xC0);
+    put32(SBA_SURF + 8, 0x100);
+    surface(SBA_SURF + 0xC0, 0x140, 0, 8, 8, 8, 0x510000);
+    surface(SBA_SURF + 0x100, 0x0C0, 0, 8, 8, 32, 0x520000);
+    for (int k = 0; k < 64; k++) {
+        put32(0x520000 + 4 * k, 0xFF00FF00u);
+    }
+    send(SBA_INST + 0x5000, 2, 1 | 0 << 8);
+    send(SBA_INST + 0x5010, 2, 2 | 0 << 8);
+    send(SBA_INST + 0x5020, 5, 1u << 31 | 0xCu << 14 | 0);
+    uint32_t vbs3[5] = { 0x78080003, 0u << 26 | 24, 0x600000, 0, 72 };
+    uint32_t ves3[5] = { 0x78090003, 0u << 26 | 1u << 25 | 0x000u << 16 | 0, 0x11110000, 0u << 26 | 1u << 25 | 0x085u << 16 | 16,
+                         0x11320000 };
+    uint32_t vs3[9] = { 0x78100007, 0x2000 };
+    vs3[7] = 1;
+    uint32_t ps3[12] = { 0x7820000A, 0x5000 };
+    ps3[6] = 1;
+    uint32_t topo3[2] = { 0x784B0000, 0x0F };
+    cmd(s, c, vs3, 9); cmd(s, c, vbs3, 5); cmd(s, c, ves3, 5); cmd(s, c, ps3, 12); cmd(s, c, topo3, 2);
+    cmd(s, c, prim, 7);
+    printf("    texture-colore: (31,15) = %08x\n", rt_px(31, 15));
+    controlla(d->n_texc == 1 && rt_px(31, 15) == 0xFF00FF00u, "texture-colore: il colore dalla texture a 4 canali");
     d3_report(s, 180);
 }
 
@@ -384,7 +408,7 @@ int main(void)
     HmlIgd s3 = { .d3d = true, .d3attr = true, .d3clr9 = true, .d3mask = true };
     prova(&s3, &c);
     prova_f12(&s3, &c);
-    s3.d3ds = s3.d3copy = s3.d3grad = true;
+    s3.d3ds = s3.d3copy = s3.d3grad = s3.d3texc = true;
     prova_f12b(&s3, &c);
     if (errori) {
         printf("PROVA 3D: %d errori\n", errori);
