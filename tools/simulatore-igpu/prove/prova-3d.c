@@ -31,7 +31,7 @@ typedef struct { int x; } AddressSpace, MemoryRegion;
 #define MEM (64u << 20)
 static uint8_t *mem;
 
-typedef struct HmlIgd { bool d3d, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv; struct D3 *d3; uint64_t blt_done, blt_px, blt_skipped; } HmlIgd;
+typedef struct HmlIgd { bool d3d, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr; struct D3 *d3; uint64_t blt_done, blt_px, blt_skipped; } HmlIgd;
 typedef struct GtCtx { int e; uint64_t lrca; } GtCtx;
 
 static AddressSpace as0;
@@ -401,6 +401,24 @@ static void prova_f12b(HmlIgd *s, GtCtx *c)
     printf("    yuv: (31,15) = %08x\n", py);
     controlla(d->n_yuv == 1 && ((py >> 16) & 0xFF) >= 250 && ((py >> 8) & 0xFF) <= 6 && (py & 0xFF) <= 6, "yuv: rosso dal video a due piani");
     s->d3yuv = false;
+    /* lettura-rt=on: PS che campiona, legge il render target e lo scrive, blend spento: diventa «sopra» premoltiplicato.
+     * Texel rosso 0,5 con alfa 0,5 sopra il rosso pieno: rosso pieno e alfa 1 (senza: rosso 128) */
+    surface(SBA_SURF + 0x100, 0x0C0, 0, 8, 8, 32, 0x540000);
+    put32(SBA_SURF + 4, 0x100);
+    for (int k = 0; k < 64; k++) {
+        put32(0x540000 + 4 * k, 0x80800000u);
+    }
+    send(SBA_INST + 0x6000, 2, 1 | 0 << 8);
+    send(SBA_INST + 0x6010, 5, 0xDu << 14 | 0);
+    send(SBA_INST + 0x6020, 5, 1u << 31 | 0xCu << 14 | 0);
+    uint32_t ps4[12] = { 0x7820000A, 0x6000 };
+    ps4[6] = 1;
+    s->d3rtr = true;
+    cmd(s, c, ps4, 12);
+    cmd(s, c, prim, 7);
+    uint32_t pr = rt_px(31, 15);
+    printf("    lettura-rt: (31,15) = %08x\n", pr);
+    controlla(d->n_rtr == 1 && ((pr >> 16) & 0xFF) >= 250 && (pr >> 24) >= 250, "lettura-rt: blend dello shader come «sopra»");
     d3_report(s, 180);
 }
 

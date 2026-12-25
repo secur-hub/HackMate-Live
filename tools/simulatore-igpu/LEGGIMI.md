@@ -132,6 +132,13 @@ Opzioni in più (F12, ramo `prova/f12`, tutte spente di base; servono con `diseg
 - `pulizia-gen9=on`: il colore delle pulizie veloci dalle DW12-15 della superficie (Skylake), non dai bit della DW7.
 - `yuv=on`: un PS che campiona [0] R8 (o R16) e [1] R8G8 (o R16G16) legge un video a due piani (luminanza e
   crominanza, come lo sfondo animato 3840x2160 della scrivania): si converte in RGB con BT.709 (16-235).
+- `lettura-rt=on` (non ancora provata con macOS): un PS che legge il render target (messaggio della render cache di
+  tipo 1101b) fa il blend da sé; con il blend spento si disegna come «sopra» premoltiplicato. Nel registro i kernel
+  dicono quante «letture RT» hanno.
+
+Con macOS (F12, run `51710733540`): le opzioni che servono sono `copia-immagini=on` (senza, le immagini dello schermo
+restano a un vecchio contenuto: il bianco o il nero) e `yuv=on` (lo sfondo è un video 3840x2160 a due piani);
+`texture-colore=on` in quella run ha peggiorato le cose (ha preso una texture di rumore 32x32 per il PS del gradiente).
 
 ## Shader veri (eu=on, spento di base)
 
