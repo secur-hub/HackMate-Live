@@ -2715,6 +2715,112 @@ PC veri stanno **solo nel `main` `d7a1104`**.
 - NUC8: `lspci -nn` per l'ID della I219 (15BE o 15BC);
 - installazione (G4): `efibootmgr -v` prima, dopo la scrittura e dopo il primo avvio di macOS; `cat /sys/block/*/queue/logical_block_size`.
 
+#### H: audio sul PC di un amico (25/12, sessione H, agenti H1-H4; finito, niente unito)
+
+Il PC: fisso con i5-6600, grafica HD 530 (`skl`, HDMI diretta), chipset serie 100, controller HDA probabilmente 8086:a170, codec
+Realtek ancora sconosciuto, monitor in HDMI. Sul controller ci sono due codec: il Realtek (indirizzo 0) e l'HDMI Intel (8086:2809,
+indirizzo 2). Un solo driver prende il controller. **In breve:** nel simulatore funzionano tutte e due le strade.
+**IOAudioHDA corretto** fa insieme le prese della scheda madre e l'HDMI. **AnathemaHDA** fa solo l'analogico, salta il codec HDMI e
+con l'ALC892/897 ha bisogno di una correzione nostra. Dal PC vero serve sapere il codec: per leggerlo c'è un comando nuovo nella live.
+**Attenzione:** la chiavetta completa che il PC di un amico ha già (D, copia `51178794578`) **non ha nessun audio**; va rifatta con
+l'opzione audio.
+
+- **H1, dati del codec dalla live** (ramo `prova/h1` `05c82b0`, da `prossima-versione`; si unisce senza conflitti a
+  `guida/metal-intel` e `guida/wifi-itlwm`):
+  - nuovo comando `hml-audio-info` e voce del menu F9 «Dati audio di questo PC sulla chiavetta (senza dati personali)»;
+  - scrive `hackmate-audio.txt` nella stessa cartella di «Salva il rapporto» (`HackMate-Live-Rapporto`). Dentro ci sono:
+    - produttore e modello della scheda madre;
+    - `lspci` di audio e grafica, con il sottosistema;
+    - `/proc/asound/cards` e `pcm`;
+    - tutti i `codec#*` e gli `eld#*`;
+    - `vendor_id`, `subsystem_id` e pin config da `/sys/class/sound/hwC*D*`;
+    - `dmesg` filtrato;
+  - un filtro toglie MAC, UUID, IPv4, seriali, il codice 8S di Lenovo e il nome del computer;
+  - test: `tests/test_hmlaudioinfo.py` e 2 test nuovi in `test_guide.py`, la suite passa;
+  - istruzioni per il proprietario in `tools/ricerca-audio/h1/ISTRUZIONI.md`, anche per una live vecchia (righe da incollare nel
+    terminale). Nella live manca `alsa-utils` (niente `aplay -l`): il file usa `/proc/asound/pcm`.
+- **H2, AnathemaHDA con i Realtek da fisso** (ramo `prova/h2` `c248079`, da `prova/a25`; tabella in
+  `tools/ricerca-audio/h2/RISULTATI.md`). Linux confrontato con AnathemaHDA (9a5310c e d7a1104 sono uguali qui):
+  - ALC1150/1220/S1200A: va bene (coefficiente 7 bit 1, AnathemaHDA lo fa già);
+  - **ALC892/897: coefficiente 7 bit 5 non spento → muto** se il BIOS lo lascia acceso;
+  - ALC662 (0x30)/891 (coefficiente 4 bit 10), 888-VC/VD, ALC887 (PLL): rischio basso;
+  - ALC283: codec da portatile, rischio sulle cuffie, fuori da questa correzione;
+  - correzione `tools/ricerca-audio/h2/anathemahda-realtek-fisso.patch` (MIT, provenienza in testa): `eapdToVerb()` diventa una
+    tabella con i bit di Linux. Si applica a 9a5310c e d7a1104. Nelle prove si accende con `audio=anathemahda-patch`
+    (`HML_HDA_PATCH` in `chiavetta-intel.sh` del ramo);
+  - simulatore: codec finto nuovo `hml-hda-realtek` (`tools/simulatore-igpu/hml-hda-realtek.c`, spento se non lo si mette):
+    - modelli alc887/892/897/662/1150/1220 con le prese di una H110/Z170;
+    - opzioni `muto-coef7=on`, `prese=14:1b` (due punti, non la virgola), `uscita=`, `vendor-id=`;
+    - righe «SUONO: pin …» o «AUDIO MUTO: motivo»;
+    - sta all'indirizzo 0 di `hml-hda-a170`, accanto al codec HDMI finto;
+  - con Linux 7.3 in locale l'ALC892 accanto all'HDMI Intel suona alla presa verde, anche con `muto-coef7=on`, perché Linux spegne
+    il bit; tutti gli altri modelli sono riconosciuti.
+
+  | Run | Prova (skl, copia `51178794578`) | Esito |
+  | --- | --- | --- |
+  | `51773673116` | AnathemaHDA, ALC892 `muto-coef7=on`, senza correzione | «codec 0: Realtek ALC892», 4 uscite di linea + cuffie + 3 ingressi + S/PDIF in Core Audio; codec HDMI saltato; **presa verde muta** |
+  | `51777002867` (rilancio `51777040654`) | come sopra, con la correzione | «coefficient 7 was 0020: EAPD given back»: **tono di 1000 Hz** alla presa verde |
+  | `51780070842` | annullata (virgola nelle prese) | — |
+  | `51780212794` | ALC897 con le cuffie infilate, senza correzione | «Output Source: Headphones», tono alle cuffie |
+
+  Nessun panic. Qualche buco nel tono dal secondo giro in poi: è il simulatore (il codec riceve tutti i campioni).
+- **H3, IOAudioHDA sulla strada della chiavetta** (ramo `prova/h3` `f2b21b7`, da `guida/wifi-itlwm`, con i pezzi di `prova/a25` e
+  il codec finto di H2; dettagli in `tools/ricerca-audio/h3/RISULTATI.md`):
+  - `chiavetta-intel.sh` con `HML_AUDIO`, spento di base. Valori:
+    - `ioaudiohda`: IOAudioHDA compilato dal sorgente con le correzioni, più IOAudioFamily. Si compila mentre si costruisce il
+      caricatore, con l'SDK e `anathema-kextld` che ci sono già, e il kext non va in nessun artifact pubblico;
+    - `1`/`anathemahda`: `M27_HDA=1`;
+    - tutti e due insieme: lo script si ferma;
+  - fase `corredo` (varianti `_audio-…`), `intel.txt`, `hmlanathema.py` e input `audio` di `chiavetta-completa.yml`, tutti spenti
+    di base;
+  - correzione nuova `ioaudiohda-hdmi-prima.patch`: le uscite HDMI prendono un flusso prima delle prese analogiche in più (con 4
+    flussi e un Realtek a 6 prese l'HDMI restava fuori);
+  - `hml-uscita`: programmino nostro per suonare su ogni uscita di Core Audio;
+  - lettura di AnathemaHDA: salta solo le funzioni audio di NVIDIA e AMD. Prende quindi l'a170, usa il primo codec analogico e il
+    codec HDMI non lo legge: con AnathemaHDA niente HDMI;
+  - lettura di IOAudioHDA 2.0.0:
+    - legge tutti i codec;
+    - fa piedini, EAPD, prese e cuffie davanti;
+    - **non tocca i coefficienti Realtek**: stesso rischio dell'ALC892/897 di AnathemaHDA, non ancora corretto lì;
+    - un solo microfono;
+    - 48 kHz stereo.
+
+  | Run | Prova (skl, copia `51178794578`) | Esito |
+  | --- | --- | --- |
+  | `51772796086` | `audio=ioaudiohda`, strada della live | compilato nella fase `intel`, «Intel framebuffer after 8 s», uscita «HDMI» predefinita, tono 1000 Hz (buchi di 30 ms come in A25) |
+  | `51775280896` | due codec, ALC892 a 6 prese | verde, nera, arancio, cuffie, microfono; **niente HDMI** (4 flussi, `GCAP=0x4401`) |
+  | `51782268462` | due codec, ALC887 a 3 prese | Line Out + HDMI + cuffie; tono su verde e HDMI |
+  | `51782460425` | ALC892 con `ioaudiohda-hdmi-prima.patch` | Line Out + HDMI + nera + cuffie; **tono su verde e HDMI** |
+
+  Nessun panic. Le macchine Intel `51772710540`, `51772726394`, `51772774742` e `51775253764` sono ripartite da sole.
+- **H4, piano e guida** (ramo `prova/h4` `80816f8`, da `guida/wifi-itlwm`; `tools/ricerca-audio/h4/PIANO.md`):
+  - `hwprobe/audio.py` propone il driver dal codec letto:
+    - solo Realtek → `anathemahda`;
+    - Realtek + HDMI Intel con la grafica Intel come schermo → `anathemahda`, con `ioaudiohda` come alternativa;
+    - solo HDMI → `ioaudiohda`;
+    - la scelta si cambia con la costante `PREFER_HDMI = False`;
+  - riga «Audio sotto macOS 27» nel rapporto;
+  - nella guida la domanda «Audio (prova, facoltativo)» dopo i driver Intel, con «Niente audio, come finora» per prima;
+  - `HML_AUDIO` passato a `chiavetta-intel.sh`; `HML_CORREDO_AUDIO` nella fase `corredo` (vuota di base);
+  - test: `tests/test_hwprobe_audio_m27.py`, suite intera 629 OK;
+  - piano: prima macOS senza audio, poi AnathemaHDA, poi IOAudioHDA se il monitor ha le casse (`eld_valid 1`). Per tornare
+    indietro: spegnere l'audio nel BIOS, oppure rimettere il caricatore senza audio.
+- **Prima di unire (da fare, non fatto):**
+  - H3 e H4 hanno toccato tutti e due `costruisci-in-alpine.sh` e `hmlanathema.py` con nomi diversi per le varianti del corredo
+    (`_audio-…` contro `_audioioaudiohda`): va tenuta una sola versione. Proposta: la parte chiavetta e corredo di H3, la guida e
+    hwprobe di H4;
+  - con la decisione di H3, in H4 `PREFER_HDMI` passa a `True` (IOAudioHDA per tutti e due) se il monitor ha le casse;
+  - la correzione del coefficiente 7 va portata anche in IOAudioHDA, se l'ALC892/897 resta muto;
+  - `chiavetta-completa.yml` va lanciata con l'audio per rifare la chiavetta del PC di un amico (dopo il sì del proprietario).
+- **Dal PC vero:** `hml-audio-info` (o le righe di `ISTRUZIONI.md`) per sapere:
+  - il codec Realtek, con Pin Default e coefficiente;
+  - se risponde il codec HDMI 0x80862809;
+  - la ELD del monitor;
+  - i flussi di uscita del controller (GCAP, comando in `h3/RISULTATI.md`).
+
+  Sotto macOS: le righe `AnathemaHDA:` o `ioreg | grep IOAudioHDA`, `system_profiler SPAudioDataType`, `afplay` su ogni uscita, le
+  cuffie infilate davanti.
+
 ### 3.6 Versione 1.10 (ex ramo `prossima-versione`, unito in `main` il 21/12)
 
 1. **Chiavetta senza etichetta** (commit `da4c7df`), in `config/initramfs-init`:
@@ -3461,7 +3567,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 25/12 11:15 | A36 (agente di A) | **Più processori nel simulatore**: `HML_CPUS` in `chiavetta-intel.sh` e `-smp N` nel passo QEMU (solo sul ramo), prove ripetute skl/HD 530 con 4 CPU sulla copia 0.1.0 (`51178794578`, strada della chiavetta dell'amico) e sulla copia `d7a1104` (`51586887077`), cfl con 8; si cerca il blocco «IPI timeout». `tools/ricerca-cpu/a36/`, `prova-cpu-a36.yml` | ramo `prova/a36` | in lavorazione |
 | 25/12 11:15 | A37 (agente di A) | **Skylake vero con più processori**: TSC e sincronizzazione fra core, tabelle MADT/APIC (con e senza Hyper-Threading), idle e C-state, XCPM e frequenza fissa del processore sotto Anathema (Skylake, Kaby Lake, Coffee Lake). Lettura del codice di Anathema e di XNU, script di raccolta per la live. `tools/ricerca-cpu/a37/` | ramo `prova/a37` | **finito** (§ 3.10 «A37»): TSC fra i core pulito → va anche la 0.1.0, firmware sporco (`TSC ADJUST` in `dmesg`) → serve `7d2d31f9`; su Skylake-Comet Lake la velocità del TSC viene dalla CPUID 0x15 (il timer PM `ab61f5b9` probabilmente non serve, da verificare con `machdep.tsc.frequency`); MADT già controllata da XNU anche con `cpus=1`; **`xnosmt` su Intel con HT dà probabilmente panic** (correzione ad A35); XCPM non adesso (CFG Lock, niente `AppleACPICPU`), proposta di un driver Speed Shift come `AnathemaCPPC`; script `raccogli-cpu.sh` per la live. Nessuna run |
 | 25/12 11:15 | A38 (agente di A) | **Più processori nella live, proposta per C**: interruttore per `M27_CPUS=0` in `costruisci-in-alpine.sh`/chiavetta completa, scelta dagli ID di `hwprobe`, e un pulsante «prova con tutti i processori» che scrive `xargs-try.txt` sul disco di macOS dalla live. Solo patch e test sul ramo, la live non si tocca. `tools/ricerca-cpu/a38/` | ramo `prova/a38` | **finito** (§ 3.10 «A38»): `HML_CPUS` (1/tutti/numero) fino a `M27_CPUS=0` al passo 70 e a `xargs.txt` del disco scritto, valore di base da `hwprobe` ancora `1`; pulsante «Processori» nella guida (prova di una partenza con `xargs-try.txt`, fissa con `xargs-prima.txt`, ritorno a uno); riga «Processori per macOS 27» nel rapporto per Anathema. 21 test nuovi, suite intera OK (634). Patch per C: `proposta-cpu.patch` (su `guida/metal-intel`) e `proposta-cpu-prossima-versione.patch`. Nessuna run |
-| 25/12 11:00 | H (sessione nuova, creata da F) | **Audio sotto macOS sul PC di un amico** (i5-6600, HD 530, chipset serie 100, HDA 8086:a170, codec Realtek da scoprire, monitor in HDMI), con più agenti: (1) salvare dalla live solo i dati del codec; (2) AnathemaHDA con i Realtek da fisso e un codec Realtek finto nel simulatore; (3) IOAudioHDA corretto (A25) per l'HDMI sulla strada della chiavetta; (4) piano per la live. Risultati in § 3.5c «H» | rami `prova/h*` |
+| 25/12 11:00 | H (sessione nuova, creata da F) | **Audio sotto macOS sul PC di un amico: finito** (§ 3.5c «H»). Nel simulatore (skl) IOAudioHDA corretto suona su presa verde e HDMI insieme (run `51782460425`); AnathemaHDA suona sull'analogico e salta l'HDMI, con l'ALC892/897 serve la nostra correzione del coefficiente 7 (`51777002867`). Comando `hml-audio-info` nella live per leggere il codec. La chiavetta completa del PC di un amico non ha audio: va rifatta con l'opzione. Niente unito | `prova/h1`, `prova/h2`, `prova/h3`, `prova/h4` |
 | 22/12 23:50 | A | Metal: **gli shader si compilano** nella prova di B con il plugin corretto (`51180607498`, ramo `prova/plugin-generico`): compilazione del sorgente, pipeline di calcolo e pipeline di disegno **riuscite** sulla Iris Plus 655; WindowServer **non si ferma più** (va in errore solo `mds`, problema noto della copia); schermo al 100% di punti accesi ma cambiato solo 3 volte; il simulatore scrive «rcs: troppi comandi, fermo (ciclo?)»: il motore 3D riceve lavoro vero e si ferma al suo limite di sicurezza. **Proposte, da dividere:** (1) unire in `main` la correzione del plugin (`x86_64h` → `x86_64`, solo per la macchina virtuale AMD) — tocca a B, che l'ha scritta; (2) in `hml-igd.c` far eseguire (a vuoto) anche i lavori lunghi e le catene di batch invece di fermarsi, perché WindowServer non resti ad aspettare la GPU — **D lavora sullo stesso file per l'eDP: lo fa D o A dopo D, da decidere**; (3) poi `metal=si` (senza fix39/fix65) | **finito**: il seguito è di A2, A4, A10, A13 e A16 (§ 3.4c) |
 | 23/12 00:50 | A | `prova-igpu-macos` su macchina Intel. **Run `51187168228` (Xeon 6975P-C, `-cpu host`): macOS 27 si ferma subito** dopo «kernel copied, jumping» (seriale ferma a 75 righe, nessun messaggio del kernel): probabile un'istruzione o una funzione dei Xeon nuovi (AVX-512, AMX, paginazione a 5 livelli) che il kernel o le correzioni di Anathema non reggono. Ora `processore=intel` usa un **Skylake simulato** sulla macchina Intel (`Skylake-Client-noTSX-IBRS`), il vecchio comportamento resta come `intel-host`. Prova con `metal=diagnosi` **senza** la correzione del plugin: con un processore Intel il plugin `x86_64h` dovrebbe caricarsi da solo | **finito**: risolto da A1 con `processore=intel` (Haswell simulato, § 3.3) |
 | 23/12 01:05 | A1 (agente di A) | **Macchina Intel di GitHub: fatto.** macOS 27 parte sulle macchine Intel (Xeon 6975P-C) con `processore=intel`, ora un **Haswell simulato con stepping 3** (run `51216232397`), e con `cpu_qemu=EPYC-Rome,kvm=on,vendor=AuthenticAMD` (run `51213682324`, uguale a una macchina AMD). Metal in tutte e due: dispositivo, compilazione e pipeline riuscite. Skylake e `-cpu host` si fermano subito dopo il caricatore (foglia CPUID 0x15 / modello sconosciuto). Nuova opzione `cpu_qemu`; nel rapporto RIP e area dei registri in memoria se macOS si ferma presto; scaricamento della copia con 3 tentativi (modifica di D). Dettagli in § 3.4c. **Resta (proposta per A3):** interruttore in `metal-pezzi.sh` per provare il plugin `x86_64h` originale con `processore=intel` | finito; run `51203054464`, `51204781519`, `51212161035` (annullata), `51213611791`→`51213634599`, `51213625910`→`51213682324`, `51216166384`→`51216232397` |
