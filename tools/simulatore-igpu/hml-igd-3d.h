@@ -90,13 +90,14 @@ typedef struct D3Tlb {
 /* attribuzione=on (F12): uno «scrittore» è un tipo di disegno (impronta del PS, come lo disegna il simulatore, formato
  * della texture). Per ogni immagine dello schermo si ricorda chi ha scritto ogni punto e di che colore. */
 #define D3_MAXW   4000
-#define D3_MAXOWN 6
+#define D3_MAXOWN 10
 typedef struct D3Writer {
     uint64_t key, hash;
     uint32_t id;
     int kind;                       /* 0 texture, 1 colore dai vertici, 2 colore costante, 3 pulizia veloce, 4 riempimento */
     uint32_t tex_fmt, tex_w, tex_h, tex_tile, tex_chsel, samp_type, nsample, blend_e0, wmask, rt_fmt, rt_w, rt_h;
-    uint32_t psize, tce;
+    uint32_t psize, tce, texc;
+    uint32_t tx_fmt[4], tx_w[4], tx_h[4];   /* tutte le texture campionate dal PS (fino a 4) */
     uint64_t tex_pa;
     float konst[4], vcol[4];
     uint64_t draws, draws_screen, px_screen, px_all;
@@ -108,6 +109,7 @@ typedef struct D3Writer {
 typedef struct D3Own {
     uint64_t pa;                    /* pagina fisica dell'inizio dell'immagine */
     uint32_t w, h;
+    bool screen;                    /* è stata (almeno una volta) un'immagine dello schermo */
     uint32_t *px;                   /* scrittore << 12 | RGB a 4 bit; 0 = mai scritto dal 3D */
 } D3Own;
 
@@ -137,6 +139,7 @@ typedef struct D3 {
     uint64_t skip_budget, pulled_fill, skip_complex;
     /* F12 */
     uint64_t n_ztest, n_stest, n_norw, n_zbuf, n_sbuf, n_hz, n_hz_clear, n_copy, n_copy_px, n_radial, z_fail, s_fail;
+    uint64_t n_texc;
     uint32_t ds_said, copy_said;
     GtCtx *cur;                     /* il contesto del disegno in corso (per le descrizioni) */
     /* attribuzione=on */
@@ -999,6 +1002,11 @@ static void d3_writer_say(HmlIgd *s, D3 *d, D3Writer *w, int depth)
         w->draws_screen, w->px_all, w->px_screen, w->mg_c[0], w->mg_n[0], w->mg_c[1], w->mg_n[1], w->mg_c[2], w->mg_n[2],
         w->mg_c[3], w->mg_n[3], w->mt_c[0], w->mt_n[0], w->mt_c[1], w->mt_n[1], w->mt_c[2], w->mt_n[2], w->mt_c[3],
         w->mt_n[3]);
+    if (w->nsample > 1) {
+        SAY("a3d: scrittore n.%u: texture campionate [0: %#x %ux%u] [1: %#x %ux%u] [2: %#x %ux%u] [3: %#x %ux%u]", w->id,
+            w->tx_fmt[0], w->tx_w[0], w->tx_h[0], w->tx_fmt[1], w->tx_w[1], w->tx_h[1], w->tx_fmt[2], w->tx_w[2], w->tx_h[2],
+            w->tx_fmt[3], w->tx_w[3], w->tx_h[3]);
+    }
     if (sw && depth < 4) {
         d3_writer_say(s, d, sw, depth + 1);
     }
@@ -1066,8 +1074,9 @@ static void d3_attr_report(HmlIgd *s, D3 *d, uint32_t secs)
         for (uint32_t c = 1; c < 4096; c++) {
             b1 = all[c] > all[b1] ? c : b1;
         }
-        SAY("a3d %us: immagine %d (fisico %#" PRIx64 ", %ux%u): mai scritti dal 3D %u%%, colore più frequente fra gli "
-            "scritti %03x %u%%; scrittori:%s", secs, i, o->pa, o->w, o->h, (unsigned)((uint64_t)cnt[0] * 100 / n), b1,
+        SAY("a3d %us: immagine %d (fisico %#" PRIx64 ", %ux%u%s): mai scritti dal 3D %u%%, colore più frequente fra gli "
+            "scritti %03x %u%%; scrittori:%s", secs, i, o->pa, o->w, o->h, o->screen ? ", schermo" : ", non sullo schermo",
+            (unsigned)((uint64_t)cnt[0] * 100 / n), b1,
             n - cnt[0] ? (unsigned)((uint64_t)all[b1] * 100 / (n - cnt[0])) : 0, g->len ? g->str : " nessuno");
         g_string_free(g, true);
         for (int t = 0; t < nt; t++) {
@@ -1535,8 +1544,11 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
     }
     w.rt = rt;
     w.rt_bpp = d3_bpp(rt.fmt);
-    if (s->d3attr && on) {
+    if (s->d3attr && (on || (rt.w >= 1280 && rt.h >= 720))) {   /* lo schermo e le immagini grandi (composizione) */
         w.own = d3_own(d, pa_rt, &rt);
+        if (w.own && on) {
+            w.own->screen = true;
+        }
     }
     w.textured = pk->nsample > 0 && !fast_clear;
     if (w.textured) {
@@ -1545,16 +1557,37 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
             w.textured = false;
             goto out;
         }
+        int tk = 0;
+        if (s->d3texc && pk->nsample >= 2) {              /* texture-colore=on: la prima texture a 4 canali, non Nx1 */
+            for (int k = 0; k < MIN(pk->nsample, 4); k++) {
+                D3Surf t2;
+                if (!d3_surface(s, c, st, st->bt_ps, pk->tex_bti[k], &t2) || !t2.ok) {
+                    continue;
+                }
+                uint32_t f = t2.fmt;
+                bool four = f == 0x0C0 || f == 0x0C1 || f == 0x0C7 || f == 0x0C8 || f == 0x0E9 || f == 0x0EA || f == 0x0EB ||
+                            f == 0x0EC || f == 0x084 || f == 0x080 || f == 0x000 || f == 0x0D1 || f == 0x0D2 || f == 0x0C2 ||
+                            f == 0x0C3;
+                if (four && t2.h > 1) {
+                    if (k) {
+                        tex = t2;
+                        d->n_texc++;
+                    }
+                    tk = k;
+                    break;
+                }
+            }
+        }
         w.tex = tex;
         w.tex_bpp = d3_bpp(tex.fmt);
         uint32_t ss[4];
-        if (d3_rd(s, c, st->sba_dynamic + (st->samp_ps & ~0x1Fu) + 16u * pk->samp_idx[0], ss, 16)) {
+        if (d3_rd(s, c, st->sba_dynamic + (st->samp_ps & ~0x1Fu) + 16u * pk->samp_idx[tk], ss, 16)) {
             uint32_t dw3 = le32_to_cpu(ss[3]);
             w.samp_mode[0] = (dw3 >> 6) & 7;
             w.samp_mode[1] = (dw3 >> 3) & 7;
             w.nonorm = (dw3 >> 10) & 1;
         }
-        if (pk->samp_type[0] == 7) {                      /* ld: coordinate intere */
+        if (pk->samp_type[tk & 3] == 7) {                 /* ld: coordinate intere */
             w.nonorm = true;
         }
     }
@@ -2040,6 +2073,14 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
             wr->tce = tce >= 0;
             memcpy(wr->konst, w.konst, sizeof(wr->konst));
             memcpy(wr->vcol, sv[0].col, sizeof(wr->vcol));
+            if (w.textured && !wr->draws) {
+                for (int k = 0; k < MIN(pk->nsample, 4); k++) {
+                    D3Surf t2;
+                    if (d3_surface(s, c, st, st->bt_ps, pk->tex_bti[k], &t2)) {
+                        wr->tx_fmt[k] = t2.fmt; wr->tx_w[k] = t2.w; wr->tx_h[k] = t2.h;
+                    }
+                }
+            }
             if (w.textured) {
                 wr->tex_fmt = tex.fmt; wr->tex_w = tex.w; wr->tex_h = tex.h; wr->tex_tile = tex.tile;
                 wr->tex_chsel = tex.chsel;
@@ -2379,9 +2420,9 @@ static void d3_report(HmlIgd *s, uint32_t secs)
     g_string_free(g, true);
     SAY("d3d %us: F12: profondità accesa %" PRIu64 " (buffer %" PRIu64 ", punti scartati %" PRIu64 "), stencil acceso %" PRIu64
         " (buffer %" PRIu64 ", punti scartati %" PRIu64 "), PS senza RT scrivibile %" PRIu64 ", WM_HZ_OP %" PRIu64 " (pulizie %"
-        PRIu64 "), copie fra immagini %" PRIu64 " (punti %" PRIu64 "), sfumature radiali %" PRIu64 "; comandi 784d=%u 784e=%u "
+        PRIu64 "), copie fra immagini %" PRIu64 " (punti %" PRIu64 "), sfumature radiali %" PRIu64 ", texture-colore %" PRIu64 "; comandi 784d=%u 784e=%u "
         "7804=%u 7805=%u 7806=%u 7807=%u 7852=%u", secs, d->n_ztest, d->n_zbuf, d->z_fail, d->n_stest, d->n_sbuf, d->s_fail,
-        d->n_norw, d->n_hz, d->n_hz_clear, d->n_copy, d->n_copy_px, d->n_radial, d->op3[0x784D], d->op3[0x784E],
+        d->n_norw, d->n_hz, d->n_hz_clear, d->n_copy, d->n_copy_px, d->n_radial, d->n_texc, d->op3[0x784D], d->op3[0x784E],
         d->op3[0x7804], d->op3[0x7805], d->op3[0x7806], d->op3[0x7807], d->op3[0x7852]);
     if (s->d3attr) {
         d3_attr_report(s, d, secs);
