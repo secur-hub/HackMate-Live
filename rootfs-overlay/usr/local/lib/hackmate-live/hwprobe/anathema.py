@@ -34,6 +34,7 @@ import html
 import json
 import os
 
+from .cpu import macos27_cpus, macos27_cpus_line
 from .i18n import _
 
 REPO_URL = "https://github.com/summythq/anathema-hwdb"
@@ -363,8 +364,13 @@ def report(facts: dict, compat_path: str | None = None, version: str | None = No
     title, body, url = issue(info, parts, footer(source, version))
     counts = {v: sum(1 for p in parts if p["kind"] != "cpu" and p["verdict"] == v) for v in VERDICTS}
     fw = facts.get("firmware") or {}
-    return {"source": source, "virtual": bool((fw.get("virtual_machine") or {}).get("value")),
-            "machine": info, "parts": parts, "counts": counts,
+    virtual = bool((fw.get("virtual_machine") or {}).get("value"))
+    try:
+        cpus = macos27_cpus(facts.get("cpu") or {}, virtual)
+    except Exception:  # noqa: BLE001 - the advice is a nicety, the report must come out
+        cpus = {}
+    return {"source": source, "virtual": virtual,
+            "machine": info, "parts": parts, "counts": counts, "cpus": cpus,
             "title": title, "body": body, "url": url, "devices": device_list(facts)}
 
 
@@ -407,6 +413,8 @@ def render_text(rep: dict) -> str:
         out.append(f"- {p['kind']} {p['id']} {p['name']}".rstrip() + f": {verdict_label(p['verdict'], p['kind'])}")
         if p.get("note"):
             out.append(f"    {p['note']}")
+    if rep.get("cpus"):
+        out.append(macos27_cpus_line(rep["cpus"]))
     counts = rep.get("counts") or {}
     out.append("")
     out.append(_("Dispositivi: {s} funzionano, {p} in parte, {u} da provare, {n} senza driver.").format(
