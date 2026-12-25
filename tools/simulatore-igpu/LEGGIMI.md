@@ -150,3 +150,8 @@ dello stesso controller del codec HDMI (`hml-hda-hdmi` all'indirizzo 2), come su
   PCH», `audio-prova -a` suona su `pcmC0D0p` e il tono di 1000 Hz arriva intero all'uscita (e quello HDMI all'altra); con
   `muto-coef7=on` Linux spegne il bit 5 («0x0020 -> 0x0000») e suona; con `vendor-id=0x10ec0887` il bit resta e l'uscita è
   muta, come previsto.
+- Sempre in locale: ALC1150 e ALC1220 (coefficiente 7 bit 1), ALC662 (coefficiente 4 bit 10), ALC897 con `muto-coef7=on`
+  e ALC887: Linux li riconosce col nome giusto, spegne il bit e il tono arriva. Spina nelle cuffie a macchina accesa
+  (`qom-set /machine/peripheral/ID prese 14,1b`): Linux riceve la risposta non richiesta e spegne la presa verde
+  («AUDIO MUTO: pin 0x14 ... con l'uscita spenta»), come sul PC vero. Nel workflow `prova-simulatore-linux.yml` c'è il passo
+  «Audio analogico» (alc892, alc892 con muto-coef7, il caso negativo, alc1150).
