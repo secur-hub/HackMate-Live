@@ -87,6 +87,11 @@ on:
         type: choice
         options: ["no", ioaudiohda, ioaudiohda-realtek, anathemahda-realtek, ioaudiohda-orig, ioaudiohda-esca, gfxhda]
         default: "no"
+      codec_analogico:
+        description: "Con audio=*-realtek: il modello del codec Realtek finto (hml-hda-realtek). alc892 = sei prese dietro più il pannello frontale; alc887 e alc662 = tre prese dietro più il pannello frontale"
+        type: choice
+        options: [alc892, alc887, alc897, alc662, alc1150, alc1220]
+        default: alc892
       strada:
         description: "Come si rifà la chiavetta: ricerca = tools/ricerca-igpu/chiavetta-intel.sh da solo; live = come la live, con gli script di questo ramo messi come nella ISO (costruisci-in-alpine.sh intel e scrivi, con HML_AUDIO); metal=live vuol dire sempre live"
         type: choice
@@ -161,7 +166,7 @@ jobs:
           fi
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f audio="$AUDIO" -f strada="${{ github.event.inputs.strada || 'ricerca' }}" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f audio="$AUDIO" -f strada="${{ github.event.inputs.strada || 'ricerca' }}" -f codec_analogico="${{ github.event.inputs.codec_analogico || 'alc892' }}" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
@@ -471,7 +476,7 @@ jobs:
             [ "$AUDIO" != ioaudiohda-esca ] || HDA="$HDA -device hml-pci-esca,addr=0a.0"
             # *-realtek: in più il codec analogico Realtek finto all'indirizzo 0 dello stesso controller, come sul PC vero
             # (le prese analogiche finiscono in /work/realtek.wav)
-            case "$AUDIO" in *-realtek) HDA="$HDA -audiodev wav,id=a1,path=/work/realtek.wav -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1" ;; esac
+            case "$AUDIO" in *-realtek) HDA="$HDA -audiodev wav,id=a1,path=/work/realtek.wav -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=${{ github.event.inputs.codec_analogico || 'alc892' }}" ;; esac
             echo "audio: $IGD; $HDA"
           fi
           ( sleep 60; while true; do
