@@ -36,6 +36,7 @@ from textual.widgets.option_list import Option
 import hmlanathema as hana
 import hmlassist as hassist
 import hmlaudio
+import hmlaudioinfo
 import hmlcorrezioni
 import hmlsys as hs
 from hmli18n import LANGS, L, get_lang, lang_chosen, lang_name, set_lang
@@ -3364,6 +3365,8 @@ class Guide(App):
                            "Hardware report for Anathema (macOS 27, research)")),
             ("anathema-build", L("Anathema: costruisci macOS 27 sul disco fisso (ricerca)",
                                  "Anathema: build macOS 27 on the hard disk (research)")),
+            ("audio-info", L("Dati audio di questo PC sulla chiavetta (senza dati personali)",
+                             "This PC's audio data on the stick (no personal data)")),
             ("shell", L("Apri una shell di root (per esperti)", "Open a root shell (for experts)")),
             ("assist", L("Modalità assistita: fatti seguire a distanza", "Assisted mode: get remote help")),
             ("reboot", L("Riavvia il computer", "Reboot the computer")),
@@ -3387,6 +3390,8 @@ class Guide(App):
                 self.set_timer(0.1, lambda: self.push_screen(AnathemaModal()))
             elif key == "anathema-build":
                 self.set_timer(0.1, lambda: self.push_screen(AnathemaScreen()))
+            elif key == "audio-info":
+                self.save_audio_info()
             elif key == "shell":
                 self.finish(EXIT_SHELL)
             elif key == "reboot":
@@ -3395,6 +3400,29 @@ class Guide(App):
                 self.ask_power(EXIT_POWEROFF)
 
         self.push_screen(ChoiceModal("Menu", choices), chosen)
+
+    @work(thread=True, exclusive=True, group="audio-info")
+    def save_audio_info(self, part: str = "", fstype: str = "") -> None:
+        """Dati audio di questo PC (hackmate-audio.txt) sulla chiavetta, come
+        il comando hml-audio-info: utile per capire da lontano l'audio di un PC."""
+        self.call_from_thread(self.notify, L("Raccolgo i dati audio...", "Collecting the audio data..."), timeout=3)
+        try:
+            path = hmlaudioinfo.prepara(hs.RUN / "audio-info")
+            ok, msg, choices = hmlaudioinfo.salva_su_chiavetta(path, part, fstype)
+        except OSError as exc:
+            hs.log(f"audio-info: {exc}")
+            ok, msg, choices = False, L("Non sono riuscito a preparare il file.", "I could not prepare the file."), []
+        if choices:
+            kinds = {t["part"]: t.get("fstype") or "vfat" for t in choices}
+            items = [(t["part"], f"{t['part']}  {t['label'] or t['model']}  ({hs.human_size(t['size'])})")
+                     for t in choices]
+            self.call_from_thread(self.push_screen,
+                                  ChoiceModal(L("Su quale chiavetta salvo?", "Which stick should I save to?"), items),
+                                  lambda p: self.save_audio_info(p, kinds[p]) if p else None)
+            return
+        if ok:
+            msg += " " + L(f"File: {hmlaudioinfo.FILE_NAME}.", f"File: {hmlaudioinfo.FILE_NAME}.")
+        self.call_from_thread(self.notify, msg, severity="information" if ok else "error", timeout=12, markup=False)
 
     # -- modalità assistita ----------------------------------------------------
 
