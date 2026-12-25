@@ -26,7 +26,8 @@ for f in metal-pezzi.sh metal-installa.py metal-iop.py metal-plugin-generico.sh 
 done
 # audio (HML_AUDIO=ioaudiohda): la correzione di IOAudioHDA e lo script che lo compila sul PC (solo sorgenti nostri;
 # IOAudioHDA si scarica da GitHub quando serve)
-cp "$SRC/tools/ricerca-igpu/ioaudiohda-compila.sh" "$SRC/tools/ricerca-igpu/ioaudiohda-grafica.patch" "$I/"
+cp "$SRC/tools/ricerca-igpu/ioaudiohda-compila.sh" "$SRC/tools/ricerca-igpu/ioaudiohda-grafica.patch" \
+	"$SRC/tools/ricerca-igpu/ioaudiohda-hdmi-prima.patch" "$I/"
 cp -R "$SRC/tools/ricerca-igpu/HMLMetalAdattatore" "$I/"
 
 log "Compilo la libreria di compatibilità per Stambha"

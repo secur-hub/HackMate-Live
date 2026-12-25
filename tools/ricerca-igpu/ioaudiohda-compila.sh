@@ -64,6 +64,11 @@ git -C "$B" fetch -q --depth 1 "$IOAUDIOHDA_URL" "$IOAUDIOHDA_REV"
 git -C "$B" -c advice.detachedHead=false checkout -q FETCH_HEAD
 [ "$(git -C "$B" rev-parse HEAD)" = "$IOAUDIOHDA_REV" ] || { echo "commit di IOAudioHDA diverso"; exit 4; }
 git -C "$B" apply "$RICERCA/ioaudiohda-grafica.patch" && echo "patch: ioaudiohda-grafica.patch"
+# H3: le uscite HDMI/DP prima delle altre prese analogiche (con quattro flussi di uscita e un Realtek a sei prese l'HDMI
+# restava senza flusso); se manca la si salta (prove con la sola correzione di A25)
+if [ -f "$RICERCA/ioaudiohda-hdmi-prima.patch" ]; then
+	git -C "$B" apply "$RICERCA/ioaudiohda-hdmi-prima.patch" && echo "patch: ioaudiohda-hdmi-prima.patch"
+fi
 grep -q isIntelDisplayController "$B/IOAudioHDA/IOAudioHDAHDMI.cpp" || { echo "correzione non applicata"; exit 4; }
 
 # le opzioni di build.tool (Xcode), con -target al posto di xcrun; xnu_trap.h e i distruttori statici in __mod_term_func
