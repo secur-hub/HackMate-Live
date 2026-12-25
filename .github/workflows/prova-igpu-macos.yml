@@ -87,6 +87,10 @@ on:
         description: "Processore per macOS al posto di quello scelto da «processore», scritto come per QEMU -cpu (per esempio Haswell-noTSX-IBRS,kvm=on,+invtsc oppure host,kvm=on,+invtsc,model=94); vuoto = quello predefinito"
         type: string
         default: ""
+      cpu:
+        description: "Processori di macOS (A36, tools/ricerca-cpu/a36): vuoto o 1 = come sempre (-smp 1 e cpus=1 negli argomenti di avvio); N = -smp N con 1 socket, N core e 1 thread, e niente cpus= (HML_CPUS=0 in chiavetta-intel.sh, M27_CPUS=0 per la live); CxT = C core da T thread ciascuno (4x2 = 8 processori, come un i7 con Hyper-Threading). Con un numero mette nel disco anche il servizio che scrive cosa vede macOS (righe HMLCPU)"
+        type: string
+        default: ""
       lista_pezzi:
         description: "Solo con una copia che ha la lista di fiducia (51586887077, Anathema d7a1104) e metal acceso: si = i CDHash dei pezzi Metal che la prova cambia nel disco (driver Metal rifirmato, HMLMetalAdattatore, pacchetti di Tahoe) entrano nella lista della chiavetta con il segno 8 (diritti-amfi.py --voci, collezione-anathema.py aggiungi), e diritti-amfi.py --giudice controlla che nessuno sia rifiutato; no = lista della copia così com'è"
         type: choice
@@ -129,6 +133,7 @@ jobs:
       METAL: ${{ github.event.inputs.metal || 'no' }}
       ADATTATORE: ${{ github.event.inputs.adattatore || 'inserisci' }}
       PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
+      CPU_PROVA: ${{ github.event.inputs.cpu || '' }}
       # cache-dylib di hao (github.com/lythka/hao, MIT): commit e impronte fissati, come in prova-metal-intel
       HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
       HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
@@ -161,7 +166,7 @@ jobs:
           fi
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f adattatore="$ADATTATORE" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f lista_pezzi="$LISTA_PEZZI" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f adattatore="$ADATTATORE" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f lista_pezzi="$LISTA_PEZZI" -f cpu="$CPU_PROVA" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
@@ -178,6 +183,16 @@ jobs:
           [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
           case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
           ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
+          # cpu (A36): -smp per QEMU e HML_CPUS per la chiavetta; vuoto o 1 = come sempre
+          case "$CPU_PROVA" in
+            ''|1) echo "processori di macOS: 1 (come sempre: -smp 1 e cpus=1)"; exit 0 ;;
+            *x*) c=${CPU_PROVA%%x*}; t=${CPU_PROVA#*x} ;;
+            *) c=$CPU_PROVA; t=1 ;;
+          esac
+          case "$c$t" in ''|*[!0-9]*) echo "::error::cpu deve essere vuoto, un numero o CxT (per esempio 4 o 4x2)"; exit 1 ;; esac
+          [ "$c" -ge 1 ] && [ "$t" -ge 1 ] && [ $((c * t)) -le 16 ] || { echo "::error::cpu: da 1 a 16 processori"; exit 1; }
+          { echo "SMP_QEMU=$((c * t)),sockets=1,cores=$c,threads=$t"; echo "HML_CPUS=0"; } >> "$GITHUB_ENV"
+          echo "processori di macOS: $((c * t)) ($c core x $t thread), niente cpus= negli argomenti di avvio; la macchina di GitHub ne ha $(nproc)"
 
       - name: Spazio di lavoro
         run: |
@@ -323,14 +338,14 @@ jobs:
         run: |
           set -o pipefail
           if [ "$METAL" = live ]; then
-            sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_METAL=1 -v /work:/work -v /work/hml:/hml:ro \
+            sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_METAL=1 -e M27_CPUS="$([ -n "${HML_CPUS:-}" ] && echo 0 || echo 1)" -v /work:/work -v /work/hml:/hml:ro \
               alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh intel' 2>&1 | tail -60
             grep -xq metal=1 /work/m27/intel.txt
             exit 0
           fi
           # metal con lista_pezzi=si: i pezzi Metal nella lista della chiavetta (chiavetta-intel.sh, HML_LISTA_VOCI)
           VOCI=; [ "$METAL" = no ] || [ ! -s /work/metal/voci-lista.tsv ] || VOCI=/work/metal/voci-lista.tsv
-          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -e HML_LISTA_VOCI="$VOCI" -v /work:/work \
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="$HDMI_CHIAVETTA" -e HML_MODELLO="$MODELLO_CHIAVETTA" -e HML_MEMORIA="$([ "$MEMORIA" != 32-corretta ] || echo 19,9)" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -e HML_LISTA_VOCI="$VOCI" -e HML_CPUS="${HML_CPUS:-}" -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
             alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tee /work/chiavetta-intel.log | tail -60
           echo "== Anathema $ANATHEMA_REV: caricatore e lista dei programmi di sistema nella chiavetta"
@@ -345,6 +360,17 @@ jobs:
           fi
           grep -A6 '^UNRESOLVED' /work/kcbuild-intel.log || true
           if [ "$MEMORIA" = 32-corretta ]; then echo "== memoria chiesta dal driver"; cat /work/memoria-kbl.txt; fi
+
+      - name: "Più processori (A36): argomenti di avvio nella chiavetta"
+        run: |
+          sudo docker run --rm -v /work:/work alpine:3.25 sh -c 'apk add -q --no-cache mtools >/dev/null &&
+            MTOOLS_SKIP_CHECK=1 mcopy -n -i /work/m27/stick/stick.img ::/anathema/xargs.txt -' > /work/xargs-a36.txt
+          echo "xargs.txt: $(cat /work/xargs-a36.txt)"
+          n=$(tr ' ' '\n' < /work/xargs-a36.txt | grep -c '^cpus=' || true)
+          echo "cpus= negli argomenti: $n ($(tr ' ' '\n' < /work/xargs-a36.txt | grep '^cpus=' | tr '\n' ' '))"
+          if [ -n "${HML_CPUS:-}" ] && tr ' ' '\n' < /work/xargs-a36.txt | grep -qx 'cpus=1'; then
+            echo "::error::cpu=$CPU_PROVA ma nella chiavetta c'è ancora cpus=1"; exit 1
+          fi
 
       - name: Disco con macOS 27 (scritto come fa la live)
         env:
@@ -440,6 +466,26 @@ jobs:
           sudo rm -rf /work/m27/deb /work/kci/kdk /work/kci/src/target
           ls -ls /work/usb.raw
 
+      - name: "Più processori (A36): servizio che scrive sulla seriale cosa vede macOS"
+        if: env.CPU_PROVA != ''
+        run: |
+          AMM=/work/metal/anathema-media; dove=
+          [ -x "$AMM" ] || { echo "::warning::manca anathema-media (metal=no): niente servizio HMLCPU"; exit 0; }
+          for n in 1 2 3 4 5; do
+            v=$(sudo "$AMM" apfs-edit "/work/usb.raw@p$n" 2>/dev/null || true)
+            case "$v" in *M27*) dove="/work/usb.raw@p$n"; break ;; esac
+          done
+          [ -n "$dove" ] || { echo "::warning::volume M27 non trovato: niente servizio HMLCPU"; exit 0; }
+          ops=
+          for d in /usr/local /usr/local/hml-cpu /Library/LaunchDaemons; do
+            sudo "$AMM" apfs-edit "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || ops="$ops mkdir $d --mode 755 --owner 0:0"
+          done
+          P=/Library/LaunchDaemons/org.hackmate.cpu-a36.plist
+          sudo "$AMM" apfs-edit "$dove" --volume M27 $ops \
+            put /usr/local/hml-cpu/cpu.sh --from "$PWD/tools/ricerca-cpu/a36/cpu.sh" --mode 755 --owner 0:0 \
+            put $P --from "$PWD/tools/ricerca-cpu/a36/org.hackmate.cpu-a36.plist" --mode 644 --owner 0:0 | tail -3
+          for f in /usr/local/hml-cpu/cpu.sh $P; do echo "   $f: $(sudo "$AMM" apfs-edit "$dove" --volume M27 stat "$f" 2>&1 | head -1 | cut -c1-150)"; done
+
       - name: macOS 27 con la finta Iris Plus 655 (registro del kernel e del monitor)
         run: |
           cd /work
@@ -466,6 +512,7 @@ jobs:
               # per quando macOS si ferma prima di scrivere sulla seriale: registri del processore virtuale e l'area
               # dei registri del kernel che il caricatore di Anathema tiene in memoria (0x6000000, ANXLOG01)
               echo "info registers" | sudo socat - UNIX-CONNECT:/work/mon.sock > /work/cpu-stato.txt 2>&1 || true
+              [ -z "${SMP_QEMU:-}" ] || { echo "info cpus" | sudo socat - UNIX-CONNECT:/work/mon.sock > /work/cpu-tutte.txt 2>&1 || true; }
               echo "[$(date -u +%H:%M)] $(grep -ao 'RIP=[0-9a-f]*' /work/cpu-stato.txt | head -1)" | sudo tee -a /work/cpu-rip.txt >/dev/null
               echo "pmemsave 0x6000000 0xcc000 /work/logarea.bin" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
               sleep 60
@@ -494,7 +541,7 @@ jobs:
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
               -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO,$IGD$TRACCIA$IGD_EXTRA" \
               -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
-              -m 8G -smp 1 $VGA -serial file:/work/serial.log $NET \
+              -m 8G -smp "${SMP_QEMU:-1}" $VGA -serial file:/work/serial.log $NET \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
               -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
               2> /work/igd.log || true
@@ -583,6 +630,22 @@ jobs:
           echo "== Anathema: caricatore, lista di fiducia e AnathemaAMFI"
           grep -aiE "anathema-xboot|trust list|trust cache|AnathemaAMFI|anx_no_trust_list|anx_ent_refuse|anx_tc_platform|EXEC REFUSED|would be refused|takes over the AMFI" serial.log | grep -av "AMFIEntitlementGetBool" | awk '!s[$0]++' | cut -c1-300 | head -80 || true
           echo "programmi segnati di piattaforma (righe nel registro, le prime 16): $(grep -ac 'platform binary by trust cache' serial.log); fuori lista con diritti riservati: $(grep -ac 'not platform code' serial.log); AMFIEntitlementGetBool negati: $(grep -a 'AMFIEntitlementGetBool' serial.log | grep -ac 'not held')"
+          if [ -n "$CPU_PROVA" ]; then
+            echo "== più processori (A36): cpu=$CPU_PROVA, QEMU -smp ${SMP_QEMU:-1}, argomenti: $(cat xargs-a36.txt 2>/dev/null)"
+            for f in serial-giro*.log serial.log; do
+              [ -f "$f" ] || continue
+              echo "-- $f: $(wc -l < "$f") righe, panic $(grep -ac '^panic(cpu' "$f"), «IPI timeout» $(grep -ac 'IPI timeout' "$f"), non monotono $(grep -aic 'non-monotonic' "$f"), crash di programmi $(grep -ac 'm27aot-crash\[' "$f")"
+            done
+            echo "== più processori: righe HMLCPU (servizio nel disco)"
+            sudo cat serial-giro*.log serial.log 2>/dev/null | grep -a 'HMLCPU' | cut -c1-300 | awk '!s[$0]++' | head -600 || true
+            echo "== più processori: caricatore e kernel (processori, orologio, timeout)"
+            sudo cat serial-giro*.log serial.log 2>/dev/null | grep -av 'HMLCPU' | grep -aiE "hypervisor|cpus=|slto_us|tlbto|IPI|unresponsive|shootdown|TLB|monoton|tsc|spinlock|lock timeout|Unsynchron|Started cpu|cpu [0-9]+ |CPU [0-9]+ |processor|lapic|machine_idle|SMP|ml_processor|commpage|activecpu|ncpu|x2apic|MADT" | awk '!s[$0]++' | cut -c1-250 | head -200 || true
+            echo "== più processori: panic (motivo e pila, ogni avvio)"
+            for f in serial-giro*.log serial.log; do [ -f "$f" ] && sudo grep -a -m1 -A45 'panic(cpu' "$f" | cut -c1-230; done || true
+            echo "== più processori: programmi in crash"
+            sudo cat serial-giro*.log serial.log 2>/dev/null | grep -aE "m27aot-crash\[|Segmentation|EXC_BAD|abort\(\)|_dispatch_alloc" | awk '!s[$0]++' | cut -c1-300 | head -40 || true
+            echo "== più processori: QEMU, processori virtuali all'ultimo minuto"; sudo cat cpu-tutte.txt 2>/dev/null | grep -v "^QEMU\|^(qemu)" | head -20 || true
+          fi
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
           if [ "$(wc -l < serial.log 2>/dev/null || echo 0)" -lt 300 ]; then

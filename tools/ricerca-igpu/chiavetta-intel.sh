@@ -209,6 +209,14 @@ grep -q 'INTEL_EXT' "$P/70-stick-portable.sh" && grep -q 'AppleIntelKBLGraphics'
 # HML_RETE=1: la rete Ethernet di Anathema (M27_NET=1: IONetworkingFamily e AnathemaGbE, che guida le Intel I217,
 # I218, I219 e la 82574L), sperimentale e spenta in partenza
 [ "${HML_RETE:-0}" = 1 ] && { export M27_NET=1; log "rete Ethernet accesa (M27_NET=1)"; }
+# HML_CPUS: quanti processori usa macOS. Vuoto = come sempre (il passo 70 mette cpus=1: un solo thread); 0 = niente
+# cpus= (M27_CPUS=0 del passo 70: partono tutti i processori); un numero N = cpus=N (al massimo N processori). Il kernel
+# prende la prima occorrenza di cpus=, quindi non basta aggiungerlo in HML_XARGS: si toglie quello del passo 70.
+case "${HML_CPUS:-}" in
+	'') ;;
+	*[!0-9]*) echo "HML_CPUS deve essere vuoto, 0 o un numero (non «$HML_CPUS»)"; exit 3 ;;
+	*) export M27_CPUS=0; log "processori: $([ "$HML_CPUS" = 0 ] && echo "tutti (niente cpus=)" || echo "cpus=$HML_CPUS") (M27_CPUS=0)" ;;
+esac
 # Anathema dal main d7a1104 in poi (084301ec, 6f737459, 9c4f920b): la collezione porta dentro AnathemaAMFI la lista dei
 # programmi di sistema (trust cache) del disco installato, e il caricatore nuovo non avvia una collezione con il posto
 # per la lista vuoto. Il passo 70 la prende da $WORK/trustcache.bin. Come `anathema-core collection --installed-xkc`,
@@ -280,9 +288,14 @@ if [ $NUOVA = 1 ]; then
 	fi
 fi
 # argomenti di avvio in più per macOS (prove: per esempio io=0x7 per il registro dell'avvio dei driver)
-if [ -n "${HML_XARGS:-}" ]; then
+if [ -n "${HML_XARGS:-}" ] || [ -n "${HML_CPUS:-}" ]; then
 	cur=$(mcopy -n -i "$M/stick/stick.img" ::/anathema/xargs.txt -)
-	printf '%s %s' "$cur" "$HML_XARGS" > "$W/xargs.txt"
+	# HML_CPUS: ogni cpus= rimasto si toglie (anche con un passo 70 che non conosce M27_CPUS), poi cpus=N se N > 0
+	if [ -n "${HML_CPUS:-}" ]; then
+		cur=$(printf '%s' "$cur" | tr ' ' '\n' | { grep -v '^cpus=' || true; } | tr '\n' ' ' | sed 's/ *$//')
+		[ "$HML_CPUS" = 0 ] || cur="$cur cpus=$HML_CPUS"
+	fi
+	printf '%s%s' "$cur" "${HML_XARGS:+ $HML_XARGS}" > "$W/xargs.txt"
 	mcopy -o -i "$M/stick/stick.img" "$W/xargs.txt" ::/anathema/xargs.txt
 	echo "xargs.txt: $(mcopy -n -i "$M/stick/stick.img" ::/anathema/xargs.txt -)"
 fi
