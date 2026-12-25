@@ -5,6 +5,8 @@
 # Scrive CARTELLA/vmlinuz e CARTELLA/initramfs-prova.gz.
 # HML_AUDIO=1: anche l'audio (snd_hda_intel e il codec HDMI Intel) e prove/audio-prova.c, per hml-igd con audio=on e
 #              hml-hda-hdmi; il sistema scrive allora anche «=== prova: audio» (schede, codec, ELD, il tono suonato).
+#              Ci sono anche i moduli dei codec Realtek (alc662, alc882): se all'indirizzo 0 c'è un codec Realtek
+#              (hml-hda-realtek.c) il tono si suona anche sull'uscita analogica (audio-prova -a).
 set -eu
 GPU=$(cd "$(dirname "$0")" && pwd)/prove/gpu-prova.c
 AUDIO=$(cd "$(dirname "$0")" && pwd)/prove/audio-prova.c
@@ -18,7 +20,8 @@ K=$(ls root/lib/modules); find "root/lib/modules/$K" -name '*.ko.gz' -exec gunzi
 depmod -a -b "$PWD/root" "$K"
 modprobe -d "$PWD/root" -S "$K" --show-depends i915 | awk '/^insmod/{print $2}' > deps.txt
 if [ "${HML_AUDIO:-0}" = 1 ]; then                 # dopo i915: il codec HDMI Intel prima del controller
-	for m in snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel; do
+	for m in snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_codec_alc662 snd_hda_codec_alc882 snd_hda_codec_realtek \
+		snd_hda_intel; do
 		modprobe -d "$PWD/root" -S "$K" --show-depends "$m" 2>/dev/null | awk '/^insmod/{print $2}'
 	done | awk '!s[$0]++' | grep -vxF -f deps.txt >> deps.txt || true
 	grep -q snd-hda-intel deps.txt || grep -q snd_hda_intel deps.txt || { echo "moduli audio non trovati"; exit 1; }
@@ -42,6 +45,7 @@ sleep 40
 # prima si raccoglie tutto con il kernel che parla ancora (gli errori provocati da gpu-prova restano nel registro)...
 [ -x /bin/gpu-prova ] && timeout 120 gpu-prova > /tmp/gpu 2>&1
 [ -x /bin/audio-prova ] && timeout 60 audio-prova > /tmp/audio 2>&1
+grep -qs Realtek "/proc/asound/card0/codec#0" && timeout 60 audio-prova -a >> /tmp/audio 2>&1
 cat /sys/kernel/debug/dri/*/i915_display_info > /tmp/info 2>&1
 # ...poi lo si zittisce mentre si scrive, altrimenti le sue righe si infilano a metà delle nostre
 IL=/sys/module/printk/parameters/ignore_loglevel

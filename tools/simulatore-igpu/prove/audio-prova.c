@@ -5,6 +5,10 @@
  * Scrive una riga per dispositivo: «audio-prova: DISPOSITIVO: OK, N campioni in T s» oppure l'errore.
  * Con hml_specchio=1 fra gli argomenti del kernel, dopo PREPARE mette lo stesso flusso anche sugli altri due convertitori del
  * codec HDMI (0x02-0x04, con /dev/snd/hwC0D2), come fa IOAudioHDA sotto macOS: prova per il codec finto (hml-hda.c).
+ *   audio-prova -a [DISPOSITIVO]     uscita analogica (codec Realtek all'indirizzo 0, hml-hda-realtek.c; predefinito
+ *                                    /dev/snd/pcmC0D0p): prima scrive il coefficiente 7 del nodo 0x20 (/dev/snd/hwC0D0) e
+ *                                    i comandi del mixer di ALSA, poi accende tutti i «Playback Switch» e porta i «Playback
+ *                                    Volume» al massimo (0 dB sui DAC Realtek) (come farebbe alsactl), poi suona.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -65,6 +69,60 @@ static void specchio(void)
     close(fd);
 }
 #define SECONDS 3
+
+/* coefficiente idx del nodo 0x20 del codec all'indirizzo 0 (verbi Realtek 0x5 indice, 0xC lettura) */
+static void coef_say(unsigned idx)
+{
+    int fd = open("/dev/snd/hwC0D0", O_RDWR);
+    if (fd < 0) {
+        printf("audio-prova: /dev/snd/hwC0D0 non si apre (%s)\n", strerror(errno));
+        return;
+    }
+    verb(fd, 0x20, 0x500 | (idx >> 8), idx & 0xFF);
+    unsigned v = verb(fd, 0x20, 0xC00, 0);
+    printf("audio-prova: coefficiente 0x%02x del codec 0: 0x%04x\n", idx, v & 0xFFFF);
+    close(fd);
+}
+
+/* i comandi del mixer della scheda 0: li scrive e accende le uscite (switch accesi, volumi al massimo) */
+static void mixer_up(void)
+{
+    int fd = open("/dev/snd/controlC0", O_RDWR);
+    if (fd < 0) {
+        printf("audio-prova: /dev/snd/controlC0 non si apre (%s)\n", strerror(errno));
+        return;
+    }
+    static struct snd_ctl_elem_id ids[256];
+    struct snd_ctl_elem_list l = { .space = 256, .pids = ids };
+    if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_LIST, &l) < 0) {
+        printf("audio-prova: elenco del mixer rifiutato (%s)\n", strerror(errno));
+        close(fd);
+        return;
+    }
+    for (unsigned i = 0; i < l.used; i++) {
+        struct snd_ctl_elem_info in = { .id = ids[i] };
+        struct snd_ctl_elem_value v = { .id = ids[i] };
+        const char *name = (const char *)ids[i].name;
+        if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_INFO, &in) < 0 || ioctl(fd, SNDRV_CTL_IOCTL_ELEM_READ, &v) < 0) {
+            continue;
+        }
+        if (!strstr(name, "Playback") || (in.type != SNDRV_CTL_ELEM_TYPE_BOOLEAN && in.type != SNDRV_CTL_ELEM_TYPE_INTEGER)) {
+            continue;
+        }
+        long before = v.value.integer.value[0], want;
+        if (in.type == SNDRV_CTL_ELEM_TYPE_BOOLEAN) {
+            want = 1;
+        } else {
+            want = in.value.integer.max;            /* sui DAC Realtek il massimo è 0 dB */
+        }
+        for (unsigned c = 0; c < in.count && c < 128; c++) {
+            v.value.integer.value[c] = want;
+        }
+        int ok = ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &v) >= 0;
+        printf("audio-prova: mixer «%s»: %ld -> %ld%s\n", name, before, want, ok ? "" : " (rifiutato)");
+    }
+    close(fd);
+}
 
 static void mask_only(struct snd_pcm_hw_params *p, int var, unsigned v)
 {
@@ -149,6 +207,14 @@ int main(int argc, char **argv)
 {
     static const char *def[] = { "/dev/snd/pcmC0D3p", "/dev/snd/pcmC0D7p", "/dev/snd/pcmC0D8p", "/dev/snd/pcmC0D9p" };
     setvbuf(stdout, NULL, _IONBF, 0);
+    if (argc > 1 && !strcmp(argv[1], "-a")) {
+        const char *dev = argc > 2 ? argv[2] : "/dev/snd/pcmC0D0p";
+        coef_say(7);
+        mixer_up();
+        int bad = play(dev);
+        coef_say(7);
+        return bad;
+    }
     if (argc > 1) {
         int bad = 0;
         for (int i = 1; i < argc; i++) {

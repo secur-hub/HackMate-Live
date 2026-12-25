@@ -125,3 +125,27 @@ del monitor finto valida (HDMI su skl, DisplayPort su cfl, dove passa dall'LSPCO
 all'uscita di QEMU (1000 Hz, picco come scritto). Linux 7.3 non scrive più la ELD nei registri della grafica (la passa al
 driver audio direttamente): accende solo l'uscita audio. Non imitati: codec che non risponde con il power well 2 spento,
 piedini nascosti col bit 0 del nodo 0x08 spento, formati diversi da 16 bit, InfoFrame audio (si tengono e basta).
+
+## Codec analogico Realtek da PC fisso (hml-hda-realtek, H2, 25/12)
+
+Spento se non lo si mette: `hml-hda-realtek.c` è un dispositivo a parte (lo aggiunge `applica.sh`). Imita il codec
+analogico di un PC fisso Skylake (ALC887, ALC892, ALC897, ALC662, ALC1150, ALC1220, con l'ID vero), all'indirizzo 0
+dello stesso controller del codec HDMI (`hml-hda-hdmi` all'indirizzo 2), come sul PC di un amico:
+
+    -audiodev wav,id=a1,path=linea.wav -device hml-hda-a170,id=hda,addr=1b.0
+    -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=alc892[,muto-coef7=on][,prese=14,1b][,uscita=0x14]
+    -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0      (facoltativo, con hml-igd,audio=on)
+
+- Nodi come i codec veri: DAC 0x02-0x05, S/PDIF 0x06, ADC 0x08/0x09, mixer 0x0b-0x0f e 0x22/0x23, piedini 0x14-0x1f
+  con le configurazioni tipiche di una scheda H110/Z170 (sei prese dietro con ALC892/1150/1220, tre con ALC887/897/662),
+  EAPD su 0x14, 0x15, 0x1b, presenza delle spine (`prese=`, anche a macchina accesa con `qom-set`), nodo 0x20 dei
+  coefficienti (indice che avanza da solo).
+- All'`audiodev` arriva quello che sentirebbero le casse sulla presa `uscita=` (predefinita la verde 0x14): solo se piedino,
+  mixer, DAC e flusso sono accesi davvero; il volume del DAC è applicato. Righe «SUONO: pin 0x14 ...» o «AUDIO MUTO: motivo».
+- `muto-coef7=on`: il coefficiente che Linux tocca all'avvio (`alc_fill_eapd_coef`: 7 bit 5 su ALC892/897, 7 bit 1 su
+  ALC1150/1220, 4 bit 10 sull'ALC662) parte acceso e tiene muta l'uscita finché il driver non lo spegne e accende l'EAPD.
+  `vendor-id=` cambia solo l'ID (per esempio un ALC892 che si presenta come ALC887, che Linux non corregge: caso negativo).
+- Con Linux 7.3 (25/12, in locale, TCG): «Codec: Realtek ALC892» accanto a «Intel Kabylake HDMI» sulla stessa «HDA Intel
+  PCH», `audio-prova -a` suona su `pcmC0D0p` e il tono di 1000 Hz arriva intero all'uscita (e quello HDMI all'altra); con
+  `muto-coef7=on` Linux spegne il bit 5 («0x0020 -> 0x0000») e suona; con `vendor-id=0x10ec0887` il bit resta e l'uscita è
+  muta, come previsto.
