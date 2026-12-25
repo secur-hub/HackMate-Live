@@ -13,6 +13,8 @@
  *     modo PCON) e un monitor HDMI (EDID);
  *   - il monitor mostra l'immagine solo se il segnale è coerente: LSPCON in LS e sorgente HDMI/DVI, oppure LSPCON in
  *     PCON e sorgente DisplayPort con il collegamento addestrato; altrimenti resta nero e lo dice nel registro.
+ * Altri modelli: skl (HD 530 di un PC Skylake, monitor HDMI senza convertitore) e kbl (HD 620 di un Dell Latitude 5285:
+ *     pannello interno eDP sull'uscita A con il transcoder EDP, alimentazione del pannello e retroilluminazione).
  * La parte 3D è un motore «vuoto»: esegue i comandi con cui il driver si sincronizza (scritture in memoria,
  *     interruzioni, fine del contesto come la GPU vera, execlist di Gen9) e salta il disegno; niente GuC.
  *
@@ -32,6 +34,8 @@
 #include "ui/console.h"
 #include "migration/vmstate.h"
 #include "qemu/cutils.h"
+#include "hml-igd-kbl.h"
+#include "hml-igd-audio.h"
 
 #define TYPE_HML_IGD "hml-igd"
 OBJECT_DECLARE_SIMPLE_TYPE(HmlIgd, HML_IGD)
@@ -43,8 +47,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlIgd, HML_IGD)
 #define APERTURE_SIZE  (256 * MiB)
 #define OPREGION_SIZE  (8 * KiB)
 #define OPREGION_OFF   0x7F0000          /* la OpRegion sta in BAR0, fra i registri e la GGTT: ASLS punta qui */
-#define STOLEN_SIZE    (64 * MiB)        /* «memoria rubata»: qui il firmware tiene l'immagine dello schermo */
 #define FW_MODESET     0x1FFF00          /* registro nostro: il driver UEFI della scheda (gop/) chiede l'uscita accesa */
+#define RES_AUTO       UINT32_MAX        /* xres, yres non dati: decide il modello */
 #define NPORTS 5                       /* A..E */
 
 enum { PORT_A, PORT_B, PORT_C, PORT_D, PORT_E };
@@ -88,6 +92,12 @@ enum { PORT_A, PORT_B, PORT_C, PORT_D, PORT_E };
 #define PLANE_OFFSET(p)    (0x701A4 + 0x1000 * (p))
 #define PLANE_SURF(p)      (0x7019C + 0x1000 * (p))
 #define PLANE_SURFLIVE(p)  (0x701AC + 0x1000 * (p))
+#define PLANE(n)           (0x100 * (n))             /* da sommare ai PLANE_*: piano n + 1 della stessa pipe */
+#define NPLANES 4
+#define PIPE_FLIPCNT(p)    (0x70044 + 0x1000 * (p))
+#define PIPE_FRMTMSTMP(p)  (0x70048 + 0x1000 * (p))
+#define PIPE_FLIPTMSTMP(p) (0x7004C + 0x1000 * (p))
+#define DE_TIMESTAMP       0x44070                   /* orologio dello schermo, in microsecondi */
 #define SFUSE_STRAP        0xC2014
 #define SDEISR             0xC4000
 #define SDEIMR             0xC4004
@@ -100,6 +110,24 @@ enum { PORT_A, PORT_B, PORT_C, PORT_D, PORT_E };
 #define GMBUS3             0xC510C
 #define GMBUS4             0xC5110
 #define GMBUS5             0xC5120
+/* solo modello=kbl: il transcoder del pannello interno, la sua alimentazione (PPS) e la retroilluminazione (PWM) */
+#define VTOTAL(p)          (0x6000C + 0x1000 * (p))
+#define VTOTAL_EDP         0x6F00C
+#define TRANS_DDI_FUNC_CTL_EDP 0x6F400
+#define PIPECONF_EDP       0x7F008
+#define SWF18              0x4F060       /* il firmware ci scrive che lo schermo è già acceso */
+#define PCH_RAWCLK_FREQ    0xC6204
+#define PP_STATUS          0xC7200
+#define PP_CONTROL         0xC7204
+#define PP_ON_DELAYS       0xC7208
+#define PP_OFF_DELAYS      0xC720C
+#define PP_DIVISOR         0xC7210
+#define BLC_PWM_PCH_CTL1   0xC8250
+#define BLC_PWM_PCH_CTL2   0xC8254
+#define PP_POWER_ON        (1u << 0)
+#define PP_RESET           (1u << 1)
+#define PP_BACKLIGHT       (1u << 2)
+#define PP_FORCE_VDD       (1u << 3)
 
 #define AUX_SEND_BUSY  (1u << 31)
 #define AUX_DONE       (1u << 30)
@@ -126,9 +154,11 @@ enum { PORT_A, PORT_B, PORT_C, PORT_D, PORT_E };
 #define MASTER_DE_PORT     (1u << 20)
 #define MASTER_DE_PCH      (1u << 23)
 #define PIPE_VBLANK        (1u << 0)
+#define PIPE_FLIP_DONE(n)  (1u << (3 + (n)))         /* piano n + 1: immagine nuova in uso */
 #define SDE_GMBUS          (1u << 17)
 static const uint32_t aux_irq_bit[NPORTS] = { 1u << 0, 1u << 25, 1u << 26, 1u << 27, 0 };
 static const uint32_t sde_hpd_bit[NPORTS] = { 0, 1u << 21, 1u << 22, 1u << 23, 0 };
+#define SDE_HPD_A_SPT      (1u << 24)    /* solo modello=kbl */
 
 /* --- I2C: i dispositivi dietro un'uscita ------------------------------------------------------------- */
 #define I2C_LSPCON  0x40
@@ -139,6 +169,7 @@ typedef struct Sink {
     bool connected;          /* un monitor attaccato */
     bool lspcon;             /* convertitore LSPCON sull'uscita (DisplayPort -> HDMI 2.0) */
     bool hdmi_only;          /* monitor HDMI collegato direttamente (senza convertitore): niente canale AUX */
+    bool unpowered;          /* pannello interno senza alimentazione: non risponde (solo modello=kbl) */
     uint8_t lspcon_regs[256];
     int lspcon_mode;         /* 0 = LS (HDMI 1.4), 1 = PCON (HDMI 2.0) */
     int lspcon_pending;      /* letture prima che il nuovo modo sia attivo (come il chip vero) */
@@ -154,7 +185,8 @@ typedef struct Sink {
 } Sink;
 
 #define NENGINES 5                     /* rcs, bcs, vcs, vcs2, vecs */
-#define EQ 16
+#define EQ 64
+#define GT_DIARIO 48                   /* ultimi eventi di un motore, scritti quando il driver lo riavvia */
 typedef struct Engine {
     uint32_t elsp[4];
     int elsp_n;
@@ -162,11 +194,17 @@ typedef struct Engine {
     int qh, qn;
     uint32_t csb_wp;
     uint64_t runs, cmds;
+    int64_t next, limit;     /* la prossima richiesta: non prima di, e senza aspettare il driver oltre */
+    int qmax;                /* richieste in attesa, al massimo */
+    uint64_t held, late;     /* richieste trattenute perché il driver non aveva letto; mandate lo stesso */
+    struct { int64_t t; char what; uint32_t a, b; } diary[GT_DIARIO];
+    uint32_t ndiary;
 } Engine;
 
 struct HmlIgd {
     PCIDevice parent_obj;
     MemoryRegion bar0, aperture, opregion_mr, stolen_mr;
+    MemoryRegion stolen_win[64];   /* solo kbl: la memoria riservata nell'apertura, a pezzi da 1 MiB */
     QemuConsole *con;
     uint32_t *regs;
     uint64_t *gtt;
@@ -182,6 +220,9 @@ struct HmlIgd {
     /* pcode, schermo */
     int64_t t0;
     uint32_t frames[4];
+    /* cambi di immagine (flip): in attesa del vblank (un bit per piano) e conteggi per il registro */
+    uint32_t flip_pending[3];
+    uint32_t flip_from[3], flip_moved, flip_done, flip_irq, flip_waits, flip_said;
     char last_status[160];
     uint32_t last_hash, img_changes;
     char last_state[256];
@@ -195,17 +236,31 @@ struct HmlIgd {
     bool lspcon_locked;        /* prova: il convertitore ignora il cambio di modo (resta come all'avvio) */
     bool trace;                /* scrive le letture e scritture dei registri dello schermo (una volta per valore) */
     bool trace_gt;             /* come trace, ma per la parte 3D/GT (tutto ciò che non è schermo) */
-    char *model;               /* cfl (predefinito: Iris Plus 655 dei NUC8) o skl (HD 530 di un PC Skylake) */
+    char *model;               /* cfl (predefinito: Iris Plus 655 dei NUC8), skl (HD 530 di un PC Skylake) o kbl (HD 620) */
     bool skl;
+    bool kbl;                  /* portatile Kaby Lake: pannello eDP sull'uscita A. Mai insieme a skl */
+    uint32_t stolen_mb;        /* «memoria rubata», dove il firmware tiene l'immagine dello schermo: 64 MB (o 32, solo kbl) */
+    uint64_t stolen_size;
+    int backlight;             /* ultima percentuale detta: -1 = ancora niente, 0 = spenta */
+    int backlight_lines;      /* cambi di luce già scritti */
     uint32_t gt_reads[0x40000 / 4]; /* letture GT dall'ultimo riepilogo: chi viene interrogato in attesa */
     uint32_t ticks;
     GHashTable *seen;
     /* motore 3D vuoto */
     bool gt;
     bool gt_started;
+    int gt_reports;            /* diagnosi del motore già scritte */
     bool gt_debug;
     Engine eng[NENGINES];
     QEMUTimer *gt_timer;
+    uint32_t gt_resets;
+    /* audio dello schermo (audio=on): il buffer ELD di ogni transcoder e la sua posizione, chi ascolta i cambi */
+    bool audio;
+    uint32_t eld[3][HML_ELD_BYTES / 4];
+    int eld_addr[3];
+    uint32_t audio_writes;     /* scritture nei registri audio già scritte nel registro */
+    void (*audio_changed)(void *opaque);
+    void *audio_opaque;
 };
 
 #define LOG(s, ...) do { if ((s)->debug) { fprintf(stderr, "hml-igd: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
@@ -215,6 +270,8 @@ static inline uint32_t R(HmlIgd *s, uint32_t off) { return s->regs[off / 4]; }
 static inline void W(HmlIgd *s, uint32_t off, uint32_t v) { s->regs[off / 4] = v; }
 
 static bool gt_reg_write(HmlIgd *s, uint32_t off, uint32_t val);
+static void gt_ack(HmlIgd *s, uint32_t off, uint32_t val);
+static void gt_reset(HmlIgd *s, uint32_t val);
 static bool gt_reg_read(HmlIgd *s, uint32_t off, uint32_t *v);
 
 /* --- interruzioni ------------------------------------------------------------------------------------- */
@@ -311,7 +368,7 @@ static void dpcd_init(Sink *k, bool branch, uint32_t vendor)
 static bool native_aux_ok(Sink *k)
 {
     /* senza monitor nessuno risponde; con l'LSPCON in LS il canale AUX non è DisplayPort; un monitor HDMI non ce l'ha */
-    return k->connected && (k->lspcon ? k->lspcon_mode == 1 : !k->hdmi_only);
+    return k->connected && !k->unpowered && (k->lspcon ? k->lspcon_mode == 1 : !k->hdmi_only);
 }
 
 static bool i2c_present(Sink *k, uint8_t addr)
@@ -447,7 +504,7 @@ static void aux_ctl_write(HmlIgd *s, int port, uint32_t val)
     } else {                                            /* I2C sopra AUX */
         bool mot = cmd & 0x4, read = (cmd & 0x3) == 0x1;
         uint8_t a = addr & 0x7f;
-        if ((!k->lspcon && !k->connected) || (!k->lspcon && k->hdmi_only)) {
+        if ((!k->lspcon && !k->connected) || (!k->lspcon && k->hdmi_only) || k->unpowered) {
             timeout = true;
         } else if (!i2c_present(k, a)) {
             rx[0] = 0x40;                               /* I2C NAK */
@@ -501,13 +558,137 @@ static void aux_ctl_write(HmlIgd *s, int port, uint32_t val)
     }
 }
 
+/* --- il pannello interno (solo modello=kbl) ------------------------------------------------------------
+ * Sull'uscita A, sempre dal transcoder EDP: la pipe la sceglie TRANS_DDI_FUNC_CTL_EDP. L'alimentazione segue PP_CONTROL
+ * senza i tempi veri: acceso e spento sono immediati. */
+static void dpcd_init_edp(Sink *k)
+{
+    dpcd_init(k, false, 0);
+    k->dpcd[0x001] = HML_KBL_EDP_RATE_KHZ / 27000;       /* 2,7 Gbit/s */
+    k->dpcd[0x002] = 0x80 | HML_KBL_EDP_LANES;           /* enhanced framing */
+    k->dpcd[0x700] = 0x02;                               /* eDP 1.3: niente tabella delle velocità, luminosità dal PWM */
+}
+
+/* la pipe del transcoder EDP acceso, o -1 (come GVT-g, gvt/display.c) */
+static int edp_pipe(HmlIgd *s)
+{
+    uint32_t f = R(s, TRANS_DDI_FUNC_CTL_EDP);
+    if (!(f & (1u << 31)) || !(R(s, PIPECONF_EDP) & (1u << 31))) {
+        return -1;
+    }
+    switch ((f >> 12) & 7) {
+    case 0: case 4: return 0;
+    case 5: return 1;
+    case 6: return 2;
+    default: return -1;
+    }
+}
+
+/* righe della pipe, sincronismo compreso: dal transcoder che la usa */
+static uint32_t pipe_lines(HmlIgd *s, int p)
+{
+    uint32_t n = ((R(s, edp_pipe(s) == p ? VTOTAL_EDP : VTOTAL(p)) >> 16) & 0x1fff) + 1;
+    return n > 1 ? n : HML_KBL_VTOTAL;
+}
+
+/* 0 = spenta, altrimenti 1-100: servono il bit in PP_CONTROL, il PWM del PCH acceso e un livello maggiore di zero */
+static int backlight_percent(HmlIgd *s)
+{
+    uint32_t max = R(s, BLC_PWM_PCH_CTL2) >> 16, duty = R(s, BLC_PWM_PCH_CTL2) & 0xffff;
+    if (!(R(s, PP_CONTROL) & PP_BACKLIGHT) || !(R(s, BLC_PWM_PCH_CTL1) & (1u << 31)) || !max || !duty) {
+        return 0;
+    }
+    return MIN(MAX(duty * 100 / max, 1u), 100u);
+}
+
+/* accesa o spenta si dice subito; se cambia solo la percentuale, al controllo periodico (una dissolvenza ne fa cento) */
+static void backlight_say(HmlIgd *s, bool percent_too)
+{
+    int p = backlight_percent(s);
+    if (p == s->backlight || (!percent_too && s->backlight >= 0 && !p == !s->backlight)) {
+        return;
+    }
+    s->backlight = p;
+    if (s->backlight_lines >= 500) {                     /* un sistema impazzito non deve riempire il registro */
+        return;
+    }
+    if (++s->backlight_lines == 500) {
+        SAY("pannello: troppi cambi di luce, non li scrivo più");
+        return;
+    }
+    if (p) {
+        SAY("pannello: retroilluminazione accesa (%d%%)", p);
+    } else {
+        SAY("pannello: retroilluminazione SPENTA: sul PC vero lo schermo sarebbe nero");
+    }
+}
+
+static void pp_control_write(HmlIgd *s, uint32_t val)
+{
+    Sink *k = &s->sink[PORT_A];
+    bool turned_off = R(s, PP_CONTROL) & ~val & PP_POWER_ON;
+    W(s, PP_CONTROL, val);
+    k->unpowered = !(val & (PP_POWER_ON | PP_FORCE_VDD));
+    if (k->unpowered || turned_off) {                    /* il collegamento va rifatto */
+        memset(&k->dpcd[0x100], 0, 4);
+        memset(&k->dpcd[0x202], 0, 4);
+        k->trained = false;
+    }
+    backlight_say(s, false);
+}
+
+/* i registri che kbl legge a modo suo: true se gestito qui */
+static bool kbl_reg_read(HmlIgd *s, uint32_t off, uint32_t *v)
+{
+    switch (off) {
+    case PP_STATUS:                                      /* acceso e fermo, oppure tutto spento; la sola VDD non si vede */
+        *v = (R(s, PP_CONTROL) & PP_POWER_ON) ? 0x80000008 : 0;
+        return true;
+    case PIPECONF_EDP:
+        *v = (R(s, off) & ~(1u << 30)) | ((R(s, off) >> 1) & (1u << 30));
+        return true;
+    case SDEISR:
+        *v = s->sink[PORT_A].connected ? SDE_HPD_A_SPT : 0;
+        return true;
+    case PIPEDSL(0): case PIPEDSL(1): case PIPEDSL(2): {
+        int64_t frame = NANOSECONDS_PER_SECOND / 60;
+        *v = (qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) % frame) * pipe_lines(s, (off - PIPEDSL(0)) / 0x1000) / frame;
+        return true;
+    }
+    }
+    return false;
+}
+
+static bool kbl_reg_write(HmlIgd *s, uint32_t off, uint32_t val)
+{
+    switch (off) {
+    case PP_STATUS:                                      /* sola lettura */
+        return true;
+    case PP_CONTROL:
+        pp_control_write(s, val);
+        return true;
+    case BLC_PWM_PCH_CTL1: case BLC_PWM_PCH_CTL2:
+        W(s, off, val);
+        backlight_say(s, false);
+        return true;
+    case SHOTPLUG_CTL:                                   /* abilitazioni; i bit di stato si cancellano scrivendo 1 */
+        W(s, off, (val & 0x10101010) | (R(s, off) & ~val & 0x03030303));
+        return true;
+    case DDI_BUF_CTL(PORT_A):                            /* il bit 0 (uscita presente) è di sola lettura */
+        W(s, off, val | 1);
+        return true;
+    }
+    return false;
+}
+
 /* --- GMBUS (I2C delle uscite HDMI) -------------------------------------------------------------------- */
 static bool skl_model;             /* modello=skl: un dispositivo per processo, basta una variabile */
+static bool kbl_model;             /* modello=kbl: stessi piedini di skl */
 static int skl_hdmi_port = 1;      /* modello=skl: l'uscita con la presa HDMI della scheda madre (monitor=B|C|D) */
 
 static int gmbus_pin_port(int pin)
 {
-    if (skl_model) {               /* piedini del PCH Sunrise Point (Skylake): 5 = B, 4 = C, 6 = D */
+    if (skl_model || kbl_model) {  /* piedini del PCH Sunrise Point (Skylake): 5 = B, 4 = C, 6 = D */
         return pin == 5 ? PORT_B : pin == 4 ? PORT_C : pin == 6 ? PORT_D : -1;
     }
     switch (pin) {                 /* piedini del PCH Cannon Point (quello dei NUC8): 1 = B, 2 = C, 4 = D */
@@ -625,6 +806,69 @@ static void gmbus3_write(HmlIgd *s, uint32_t v)
  * Come la lascia il BIOS di un NUC8: pipe A sull'uscita B, 1920x1080 a 60 Hz, piano 1 lineare XRGB all'inizio della
  * memoria rubata (GGTT 0, cioè l'inizio dell'apertura). Con l'LSPCON in PCON il segnale è DisplayPort (collegamento
  * già addestrato), in LS è HDMI. Il driver UEFI della scheda (gop/) lo chiede scrivendo (larghezza<<16)|altezza. */
+static void firmware_plane(HmlIgd *s, int w, int h)
+{
+    W(s, PLANE_STRIDE(0), (w * 4) / 64);
+    W(s, PLANE_OFFSET(0), 0);
+    W(s, 0x7018C, 0);                                                    /* PLANE_POS */
+    W(s, 0x70190, ((h - 1) << 16) | (w - 1));                            /* PLANE_SIZE */
+    W(s, PLANE_SURF(0), 0);
+    W(s, PLANE_SURFLIVE(0), 0);
+    W(s, PLANE_CTL(0), (1u << 31) | (4u << 24));                         /* acceso, XRGB 8888, lineare */
+}
+
+/* modello=kbl: il pannello interno come lo lascia il BIOS di un portatile. Pipe A sul transcoder EDP e uscita A, orologio
+ * da DPLL0 (la stessa del CDCLK), pannello alimentato e illuminato. Il transcoder A resta spento: per i915 una pipe con
+ * due transcoder accesi è un errore. I valori sono quelli letti da un Latitude 5285 (BIOS 1.16.0); la finestra dello
+ * scaler (0x68174) non è stata letta: qui è la misura del pannello. */
+static void firmware_edp(HmlIgd *s, pcibus_t ap)
+{
+    const uint32_t htotal = ((HML_KBL_HTOTAL - 1) << 16) | (HML_KBL_HACTIVE - 1);
+    const uint32_t vtotal = ((HML_KBL_VTOTAL - 1) << 16) | (HML_KBL_VACTIVE - 1);
+    const uint32_t hs = HML_KBL_HACTIVE + HML_KBL_HFRONT, vs = HML_KBL_VACTIVE + HML_KBL_VFRONT;
+    const uint32_t pwm = 24000000 / (HML_KBL_PWM_HZ * 16);
+    Sink *k = &s->sink[PORT_A];
+    W(s, SWF18, 8);                                                      /* con 0 i915 rifà il CDCLK e DPLL0 cambia velocità */
+    W(s, 0x6C058, (1u << 1) | 1);                                        /* DPLL_CTRL1: DPLL0 a 2,7 Gbit/s (VCO 8100) */
+    W(s, 0x6C05C, 1);                                                    /* DPLL_CTRL2: l'uscita A da DPLL0 */
+    W(s, PP_ON_DELAYS, 0);                                               /* il BIOS li fa lui: chi li legge non trova niente */
+    W(s, PP_OFF_DELAYS, HML_KBL_PPS_T10 << 16);
+    W(s, PP_DIVISOR, (1199u << 8) | (HML_KBL_PPS_T11_T12 / 1000 + 1));   /* 100 us con l'orologio a 24 MHz; pausa + 1 */
+    pp_control_write(s, PP_POWER_ON | PP_RESET | PP_BACKLIGHT);
+    W(s, 0x6F000, htotal);
+    W(s, 0x6F004, htotal);
+    W(s, 0x6F008, ((hs + HML_KBL_HSYNC - 1) << 16) | (hs - 1));
+    W(s, VTOTAL_EDP, vtotal);
+    W(s, 0x6F010, vtotal);
+    W(s, 0x6F014, ((vs + HML_KBL_VSYNC - 1) << 16) | (vs - 1));
+    W(s, PIPESRC(0), ((HML_KBL_HACTIVE - 1) << 16) | (HML_KBL_VACTIVE - 1));
+    /* DATA_M/N e LINK_M/N */
+    W(s, 0x6F030, (63u << 25) | (uint32_t)((uint64_t)HML_KBL_EDP_BPP * HML_KBL_CLOCK_KHZ * 0x800000 /
+                                           ((uint64_t)HML_KBL_EDP_RATE_KHZ * 8 * HML_KBL_EDP_LANES)));
+    W(s, 0x6F034, 0x800000);
+    W(s, 0x6F040, (uint32_t)((uint64_t)HML_KBL_CLOCK_KHZ * 0x80000 / HML_KBL_EDP_RATE_KHZ));
+    W(s, 0x6F044, 0x80000);
+    W(s, 0x6F410, 0x21);                                                 /* MSA_MISC: 8 bit, orologio sincrono */
+    W(s, DP_TP_CTL(PORT_A), (1u << 31) | (1u << 18) | (3u << 8));
+    W(s, DDI_BUF_CTL(PORT_A), (1u << 31) | ((HML_KBL_EDP_LANES - 1) << 1) | 1);
+    W(s, TRANS_DDI_FUNC_CTL_EDP, (1u << 31) | (2u << 24) | ((HML_KBL_EDP_LANES - 1) << 1));
+    W(s, PIPECONF_EDP, 1u << 31);
+    k->dpcd[0x100] = k->dpcd[0x001]; k->dpcd[0x101] = k->dpcd[0x002]; k->dpcd[0x600] = 1;
+    k->dpcd[0x202] = 0x77; k->dpcd[0x203] = 0; k->dpcd[0x204] = 0x01; k->dpcd[0x205] = 0x01;
+    k->trained = true;
+    firmware_plane(s, HML_KBL_HACTIVE, HML_KBL_VACTIVE);
+    W(s, 0x68170, 0);                                                    /* scaler 1 della pipe A acceso, 1 a 1 */
+    W(s, 0x68174, (HML_KBL_HACTIVE << 16) | HML_KBL_VACTIVE);
+    W(s, 0x68180, 0x90800000);
+    W(s, 0x48254, (pwm << 16) | pwm);                                    /* il PWM del processore: acceso, ma non è il suo */
+    W(s, 0x48250, 1u << 31);
+    W(s, BLC_PWM_PCH_CTL2, (pwm << 16) | (pwm / 2 + 14));                /* luce al 50% (0x1D4C0EB4) */
+    W(s, BLC_PWM_PCH_CTL1, 1u << 31);
+    SAY("firmware: uscita A accesa %dx%d (DisplayPort), immagine all'inizio dell'apertura %#" PRIx64,
+        HML_KBL_HACTIVE, HML_KBL_VACTIVE, (uint64_t)ap);
+    backlight_say(s, false);
+}
+
 static void firmware_modeset(HmlIgd *s, uint32_t req)
 {
     PCIDevice *pd = PCI_DEVICE(s);
@@ -634,22 +878,29 @@ static void firmware_modeset(HmlIgd *s, uint32_t req)
     int fp = s->skl ? skl_hdmi_port : PORT_B;
     Sink *k = &s->sink[fp];
     bool dp = k->lspcon ? k->lspcon_mode == 1 : !k->hdmi_only;
-    if (w < 64 || h < 64 || ap == PCI_BAR_UNMAPPED) {
+    if (w < 64 || h < 64 || ap == PCI_BAR_UNMAPPED || (s->kbl && (w != HML_KBL_HACTIVE || h != HML_KBL_VACTIVE))) {
         SAY("firmware: richiesta non valida %dx%d", w, h);
         return;
     }
     /* GGTT: le prime pagine puntano all'inizio dell'apertura, che è la memoria rubata */
-    for (uint64_t i = 0; i < STOLEN_SIZE / 4096; i++) {
+    for (uint64_t i = 0; i < s->stolen_size / 4096; i++) {
         s->gtt[i] = (ap + i * 4096) | 1;
     }
     pci_set_long(pd->config + 0x5C, (uint32_t)ap);                     /* BDSM: dove sta la memoria rubata */
+    for (uint64_t i = 0; s->kbl && i < s->stolen_size / MiB; i++) {
+        memory_region_set_enabled(&s->stolen_win[i], true);
+    }
     for (uint32_t o = PWR_WELL_CTL1; o <= PWR_WELL_CTL4; o += 4) {
         W(s, o, 0);
     }
     W(s, PWR_WELL_CTL1, 0xAAAAAAAA);                                     /* il BIOS ha chiesto tutti i power well */
     W(s, DBUF_CTL, 1u << 31);
-    W(s, 0x46000, 0x382);                                                /* CDCLK 450 MHz */
+    W(s, 0x46000, s->kbl ? 0x080002A1 : 0x382);                          /* CDCLK 450 MHz; kbl 337,5, quanto basta al pannello */
     W(s, LCPLL1_CTL, 1u << 31);
+    if (s->kbl) {
+        firmware_edp(s, ap);
+        return;
+    }
     /* temporizzazioni CEA 1080p60: 1920 2008 2052 2200 / 1080 1084 1089 1125 */
     W(s, 0x60000, ((2200 - 1) << 16) | (w - 1));
     W(s, 0x60004, ((2200 - 1) << 16) | (w - 1));
@@ -684,18 +935,102 @@ static void firmware_modeset(HmlIgd *s, uint32_t req)
         W(s, TRANS_DDI_FUNC_CTL(0), (1u << 31) | ((uint32_t)fp << 28) | (0u << 24) | (3u << 16));
     }
     W(s, PIPECONF(0), 1u << 31);
-    W(s, PLANE_STRIDE(0), (w * 4) / 64);
-    W(s, PLANE_OFFSET(0), 0);
-    W(s, 0x7018C, 0);                                                    /* PLANE_POS */
-    W(s, 0x70190, ((h - 1) << 16) | (w - 1));                            /* PLANE_SIZE */
-    W(s, PLANE_SURF(0), 0);
-    W(s, PLANE_CTL(0), (1u << 31) | (4u << 24));                         /* acceso, XRGB 8888, lineare */
+    firmware_plane(s, w, h);
     SAY("firmware: uscita %c accesa %dx%d (%s), immagine all'inizio dell'apertura %#" PRIx64,
         'A' + fp, w, h, !k->lspcon ? (dp ? "DisplayPort" : "HDMI") : dp ? "DisplayPort via LSPCON in PCON" : "HDMI via LSPCON in LS",
         (uint64_t)ap);
 }
 
+/* --- cambio di immagine (flip) ------------------------------------------------------------------------
+ * Come Gen9: scrivere PLANE_SURF (o MI_DISPLAY_FLIP nell'anello) chiede l'immagine nuova; la pipe la prende al vblank, o
+ * subito se il cambio è asincrono o la pipe è spenta. Solo allora PLANE_SURFLIVE cambia e arriva l'interruzione «flip
+ * done» del piano. PIPE_FLIPCNT e PIPE_FLIPTMSTMP contano le richieste del piano 1. Riferimenti: PRM Skylake volume 2a
+ * (MI_DISPLAY_FLIP, MI_WAIT_FOR_EVENT), i915 e GVT-g (gvt/handlers.c, pri_surf_mmio_write; gvt/cmd_parser.c).
+ * Le righe cominciano con «gt lavori», così i rapporti le mostrano e il confronto con Linux le salta. */
+enum { FLIP_MMIO, FLIP_CS, FLIP_50080 };
+
+static uint32_t display_time(void)
+{
+    return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1000;
+}
+
+static bool pipe_on(HmlIgd *s, int p)
+{
+    return (R(s, PIPECONF(p)) & (1u << 31)) || (s->kbl && edp_pipe(s) == p);
+}
+
+static void flip_finish(HmlIgd *s, int p, int n)
+{
+    uint32_t isr = DE_PIPE_ISR(p), bit = PIPE_FLIP_DONE(n);
+    s->flip_pending[p] &= ~(1u << n);
+    W(s, PLANE_SURFLIVE(p) + PLANE(n), R(s, PLANE_SURF(p) + PLANE(n)));
+    s->flip_done++;
+    /* solo se il driver la vuole (i915 la tiene mascherata: per lui non cambia niente) */
+    if (pipe_on(s, p) && !(R(s, isr + 4) & bit) && (R(s, isr + 0xC) & bit)) {
+        s->flip_irq++;
+        raise_event(s, isr, bit);
+        W(s, isr, R(s, isr) & ~bit);                      /* nell'ISR è un impulso */
+    }
+}
+
+static void plane_flip(HmlIgd *s, int p, int n, uint32_t surf, bool async, int from)
+{
+    static const char *const how[] = { "PLANE_SURF", "MI_DISPLAY_FLIP", "0x50080" };
+    uint32_t live = R(s, PLANE_SURFLIVE(p) + PLANE(n)), ctl = R(s, PLANE_CTL(p) + PLANE(n));
+    W(s, PLANE_SURF(p) + PLANE(n), surf);
+    s->flip_from[from]++;
+    if (n == 0) {
+        W(s, PIPE_FLIPCNT(p), R(s, PIPE_FLIPCNT(p)) + 1);
+        W(s, PIPE_FLIPTMSTMP(p), display_time());
+    }
+    if ((surf ^ live) & ~0xFFFu) {                        /* indirizzo nuovo: una riga al primo, al 10°, al 100°, ... */
+        uint32_t k = ++s->flip_moved;
+        while (k >= 10 && k % 10 == 0) {
+            k /= 10;
+        }
+        if (k == 1) {
+            SAY("gt lavori schermo: immagine nuova n. %u: pipe %c piano %d, da %#x a %#x, tiling %u formato %u%s%s (%s)",
+                s->flip_moved, 'A' + p, n + 1, live & ~0xFFFu, surf & ~0xFFFu, (ctl >> 10) & 7, (ctl >> 24) & 0xF,
+                (ctl & (1u << 15)) ? " compressa" : "", async ? " asincrono" : "", how[from]);
+        }
+    }
+    s->flip_pending[p] |= 1u << n;
+    if (async || !pipe_on(s, p)) {
+        flip_finish(s, p, n);
+    }
+}
+
+/* i registri dei cambi di immagine: true se gestito qui */
+static bool flip_reg_write(HmlIgd *s, uint32_t off, uint32_t val)
+{
+    /* la porta dei cambi per il motore (GVT-g, gvt/reg.h): piano 1 e piano 2 delle pipe A, B e C */
+    static const uint32_t de_flip[6] = { 0x50080, 0x50088, 0x5008C, 0x50090, 0x50098, 0x5009C };
+    for (int p = 0; p < 3; p++) {
+        for (int n = 0; n < NPLANES; n++) {
+            if (off == PLANE_SURF(p) + PLANE(n)) {
+                plane_flip(s, p, n, val, R(s, PLANE_CTL(p) + PLANE(n)) & (1u << 9), FLIP_MMIO);
+                return true;
+            }
+            if (off == PLANE_SURFLIVE(p) + PLANE(n)) {    /* sola lettura */
+                return true;
+            }
+        }
+    }
+    for (int i = 0; i < 6; i++) {
+        if (off == de_flip[i]) {
+            W(s, off, val);
+            plane_flip(s, i % 3, i / 3, val & ~0xFFFu, (val & 3) == 1, FLIP_50080);
+            return true;
+        }
+    }
+    return false;
+}
+
 /* --- registri ------------------------------------------------------------------------------------------ */
+static bool audio_reg_read(HmlIgd *s, uint32_t off, uint32_t *v);
+static bool audio_reg_write(HmlIgd *s, uint32_t off, uint32_t val);
+static void audio_tick(HmlIgd *s);
+
 static uint32_t pwr_well_state(HmlIgd *s)
 {
     uint32_t req = 0;
@@ -745,7 +1080,7 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
 {
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     uint32_t gv;
-    if (gt_reg_read(s, off, &gv)) {
+    if (gt_reg_read(s, off, &gv) || (s->kbl && kbl_reg_read(s, off, &gv)) || (s->audio && audio_reg_read(s, off, &gv))) {
         return gv;
     }
     switch (off) {
@@ -755,15 +1090,15 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
     case GT_THREAD_STATUS:      return 0;
     case 0x941C:                return 0;          /* GDRST: il reset è già finito */
     /* fusibili della Iris Plus 655 (GT3e): 2 slice, 3 subslice ciascuna (la quarta spenta), 8 EU ognuna = 48 EU;
-     * della HD 530 (GT2): 1 slice, 24 EU */
+     * della HD 530 e della HD 620 (GT2): 1 slice, 24 EU */
     case 0x9120:                                                             /* GEN8_FUSE2 */
-        return ((s->skl ? 0x1u : 0x3u) << 25) | (0x8u << 20);
+        return ((s->skl || s->kbl ? 0x1u : 0x3u) << 25) | (0x8u << 20);
     case 0x9134: case 0x9138: case 0x913C:                                   /* GEN9_EU_DISABLE(slice) */
-        return (off == 0x913C || (s->skl && off == 0x9138)) ? 0xFFFFFFFF : 0;
+        return (off == 0x913C || ((s->skl || s->kbl) && off == 0x9138)) ? 0xFFFFFFFF : 0;
     /* le unità accese di ogni slice, un bit per EU (3 subslice x 8): il driver di macOS le conta e le passa a Metal, che
      * con 0 unità rifiuta la scheda. Stessi numeri dei fusibili qui sopra: 48 EU la 655, 24 la HD 530 */
     case 0xA260:                return 0xFFFFFF;                             /* slice 0 */
-    case 0xA264:                return s->skl ? 0 : 0xFFFFFF;                /* slice 1 */
+    case 0xA264:                return s->skl || s->kbl ? 0 : 0xFFFFFF;      /* slice 1 */
     case 0xA268:                return 0;                                    /* slice 2 */
     case 0xC000:                return 1;                                    /* GUC_STATUS: microcontrollore in reset */
     case 0x4260: case 0x4264: case 0x4268: case 0x426C: case 0x4270:
@@ -793,6 +1128,7 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
         return v;
     }
     case MASTER_IRQ:            return (R(s, off) & MASTER_ENABLE) | pending_master(s);
+    case DE_TIMESTAMP:          return display_time();
     /* RING_MI_MODE dei motori (render, video, video 2, enhance, copia): niente gira, quindi sempre «fermo» (MODE_IDLE) */
     case 0x0209C: case 0x1209C: case 0x1C09C: case 0x1A09C: case 0x2209C:
         return R(s, off) | (1u << 9);
@@ -813,9 +1149,6 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
         if (p < 3 && off == PIPE_FRMCOUNT(p)) {
             return s->frames[p];
         }
-        if (p < 3 && off == PLANE_SURFLIVE(p)) {
-            return R(s, PLANE_SURF(p));
-        }
     }
     for (int port = 0; port < NPORTS; port++) {
         if (off == DDI_BUF_CTL(port)) {
@@ -832,7 +1165,8 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
 static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
 {
     trace_reg(s, 'W', off, val);
-    if (gt_reg_write(s, off, val)) {
+    if (gt_reg_write(s, off, val) || (s->kbl && kbl_reg_write(s, off, val)) || flip_reg_write(s, off, val) ||
+        (s->audio && audio_reg_write(s, off, val))) {
         return;
     }
     switch (off) {
@@ -886,8 +1220,13 @@ static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
     if (off == DE_PORT_ISR + 8 || off == DE_MISC_ISR + 8 || off == PCU_ISR + 8 ||
         off == 0x44308 || off == 0x44318 || off == 0x44328 || off == 0x44338 ||          /* IIR del GT */
         off == 0x64838) {                                                               /* IIR di un blocco DDI */
+        gt_ack(s, off, val);
         W(s, off, R(s, off) & ~val);
         update_irq(s);
+        return;
+    }
+    if (off == 0x941C && s->gt) {                   /* GDRST */
+        gt_reset(s, val);
         return;
     }
     for (int e = 0; e < 5; e++) {
@@ -905,6 +1244,48 @@ static void reg_write(HmlIgd *s, uint32_t off, uint32_t val)
         }
     }
     W(s, off, val);
+}
+
+/* --- la memoria riservata alla grafica (kbl) --------------------------------------------------------------
+ * L'inizio dell'apertura è memoria vera, veloce, finché la GGTT lì punta alla memoria riservata, come la lascia il
+ * firmware. Se il driver ci mappa altro, quel pezzo (1 MiB) torna a passare dalla GGTT: altrimenti il processore
+ * scriverebbe l'immagine nella memoria riservata e lo schermo la leggerebbe altrove, nera.
+ * cfl e skl restano come sono sempre stati: lì i primi 64 MB sono sempre memoria riservata. */
+static uint8_t *stolen_ptr(HmlIgd *s, uint64_t phys, int len)
+{
+    uint64_t base = pci_get_long(PCI_DEVICE(s)->config + 0x5C) & 0xFFF00000u;      /* BDSM */
+    if (!s->kbl || !base || phys < base || phys + len > base + s->stolen_size) {
+        return NULL;
+    }
+    return (uint8_t *)memory_region_get_ram_ptr(&s->stolen_mr) + (phys - base);
+}
+
+static void gpu_read(HmlIgd *s, uint64_t phys, void *buf, int len)
+{
+    uint8_t *m = stolen_ptr(s, phys, len);
+    if (m) {
+        memcpy(buf, m, len);
+    } else {
+        pci_dma_read(PCI_DEVICE(s), phys, buf, len);
+    }
+}
+
+static void gpu_write(HmlIgd *s, uint64_t phys, const void *buf, int len)
+{
+    uint8_t *m = stolen_ptr(s, phys, len);
+    if (m) {
+        memcpy(m, buf, len);
+    } else {
+        pci_dma_write(PCI_DEVICE(s), phys, buf, len);
+    }
+}
+
+static void stolen_check(HmlIgd *s, uint64_t page)
+{
+    uint64_t base = pci_get_long(PCI_DEVICE(s)->config + 0x5C) & 0xFFF00000u, e = s->gtt[page];
+    if (s->kbl && page < s->stolen_size / 4096 && !((e & 1) && (e & 0x7FFFFFF000ull) == base + page * 4096)) {
+        memory_region_set_enabled(&s->stolen_win[page / 256], false);
+    }
 }
 
 /* --- BAR0: registri e GGTT -------------------------------------------------------------------------- */
@@ -935,6 +1316,7 @@ static void bar0_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
         } else {
             *e = deposit64(*e, 8 * (addr & 4), 32, val);
         }
+        stolen_check(s, (addr - GTT_OFFSET) / 8);
         return;
     }
     if (addr >= REGS_SIZE) {
@@ -975,7 +1357,7 @@ static uint64_t aperture_read(void *opaque, hwaddr addr, unsigned size)
     HmlIgd *s = opaque;
     uint64_t phys, v = 0;
     if (ggtt_phys(s, addr, &phys)) {
-        pci_dma_read(PCI_DEVICE(s), phys, &v, size);
+        gpu_read(s, phys, &v, size);
     }
     return le64_to_cpu(v);
 }
@@ -985,7 +1367,7 @@ static void aperture_write(void *opaque, hwaddr addr, uint64_t val, unsigned siz
     HmlIgd *s = opaque;
     uint64_t phys, v = cpu_to_le64(val);
     if (ggtt_phys(s, addr, &phys)) {
-        pci_dma_write(PCI_DEVICE(s), phys, &v, size);
+        gpu_write(s, phys, &v, size);
     }
 }
 
@@ -1018,13 +1400,25 @@ static const int eng_shift[NENGINES] = { 0, 16, 0, 16, 0 };
 #define CTX_COMPLETE       (1u << 4)
 #define PT_ADDR            0x0000FFFFFFFFF000ull
 
+#define GT_LAST            8          /* quanti comandi e salti si ricordano per la diagnosi */
+#define GT_MAX_CMDS        4000000    /* oltre, il batch è considerato un ciclo */
+#define GT_MAX_TOTAL       (4 * GT_MAX_CMDS)  /* per contesto: oltre, i batch che restano si saltano */
+#define GT_MAX_REPORTS     20         /* diagnosi scritte al massimo, per non riempire il registro */
+
 typedef struct GtCtx {
     int e;
     uint64_t lrca;           /* indirizzo GGTT del contesto (pagina 0 = PPHWSP, pagina 1 = registri) */
     int mode;                /* 1 = PPGTT a 3 livelli (4 PDP), 3 = a 4 livelli (PML4) */
     uint64_t pdp[4];
-    uint32_t dwords;         /* comandi letti (limite contro i cicli) */
-    bool bad;
+    uint32_t dwords;         /* comandi letti nel batch in corso (limite contro i cicli) */
+    uint32_t total;          /* comandi letti nei batch di tutto il contesto */
+    bool bad;                /* il batch in corso si abbandona (l'anello invece continua) */
+    /* per la diagnosi: conteggi, ultimi comandi e ultimi salti del batch in corso */
+    uint32_t noops, jumps, too_deep;
+    uint32_t head, size;     /* anello: HEAD all'inizio (con i giri, bit 31:21) e grandezza in byte */
+    uint32_t pos;            /* parole dell'anello già lette */
+    struct { uint64_t va; uint32_t h; int depth; } last[GT_LAST];
+    struct { uint64_t from, to; uint32_t h; } jump[GT_LAST];
 } GtCtx;
 
 static int gt_engine_of(uint32_t off)
@@ -1040,7 +1434,7 @@ static int gt_engine_of(uint32_t off)
 static uint64_t gt_rd64(HmlIgd *s, uint64_t pa)
 {
     uint64_t v = 0;
-    pci_dma_read(PCI_DEVICE(s), pa, &v, 8);
+    gpu_read(s, pa, &v, 8);
     return le64_to_cpu(v);
 }
 
@@ -1098,9 +1492,9 @@ static bool gt_mem(HmlIgd *s, GtCtx *c, bool ggtt, uint64_t va, void *buf, int l
             return false;
         }
         if (write) {
-            pci_dma_write(PCI_DEVICE(s), pa, b, chunk);
+            gpu_write(s, pa, b, chunk);
         } else {
-            pci_dma_read(PCI_DEVICE(s), pa, b, chunk);
+            gpu_read(s, pa, b, chunk);
         }
         va += chunk;
         b += chunk;
@@ -1145,6 +1539,71 @@ static void gt_unknown(HmlIgd *s, const char *what, uint32_t dw)
     }
 }
 
+/* Perché un batch è stato abbandonato: solo numeri (indirizzi della GPU e intestazioni dei comandi). */
+static void gt_report(HmlIgd *s, GtCtx *c, const char *why, bool ggtt, uint64_t va, int depth)
+{
+    if (s->gt_reports >= GT_MAX_REPORTS) {
+        return;
+    }
+    s->gt_reports++;
+    SAY("gt: %s: %s a %#" PRIx64 " (%s, livello %d): %u comandi, %u NOOP, %u salti, %u batch troppo annidati",
+        eng_name[c->e], why, va, ggtt ? "GGTT" : "PPGTT", depth, c->dwords, c->noops, c->jumps, c->too_deep);
+    for (uint32_t k = c->jumps > GT_LAST ? c->jumps - GT_LAST : 0; k < c->jumps; k++) {
+        SAY("gt:   salto %u: %08x da %#" PRIx64 " a %#" PRIx64, k + 1, c->jump[k % GT_LAST].h,
+            c->jump[k % GT_LAST].from, c->jump[k % GT_LAST].to);
+    }
+    for (uint32_t k = c->dwords > GT_LAST ? c->dwords - GT_LAST : 0; k < c->dwords; k++) {
+        SAY("gt:   comando %u: %08x a %#" PRIx64 " (livello %d)", k + 1, c->last[k % GT_LAST].h,
+            c->last[k % GT_LAST].va, c->last[k % GT_LAST].depth);
+    }
+}
+
+/* MI_DISPLAY_FLIP: piano in 12:8 (0-2 = piano 1 di A, B, C; 4-12 = piani 2, 3 e 4), passo e tiling nella seconda parola
+ * (non per i cambi asincroni), indirizzo GGTT e tipo nella terza */
+static void gt_display_flip(HmlIgd *s, const uint32_t *d)
+{
+    int code = (d[0] >> 8) & 0x1F, p = code < 3 ? code : (code - 4) % 3, n = code < 3 ? 0 : (code - 4) / 3 + 1;
+    bool async = (d[2] & 3) == 1;
+    if (code == 3 || code > 12) {
+        gt_unknown(s, "MI_DISPLAY_FLIP di un piano che non esiste", d[0]);
+        return;
+    }
+    if (!async) {
+        uint32_t stride = PLANE_STRIDE(p) + PLANE(n), ctl = PLANE_CTL(p) + PLANE(n);
+        if ((d[1] >> 6) & 0x3FF) {
+            W(s, stride, (R(s, stride) & ~0x3FFu) | ((d[1] >> 6) & 0x3FF));
+        }
+        W(s, ctl, (R(s, ctl) & ~(7u << 10)) | ((d[1] & 7) << 10));
+    }
+    plane_flip(s, p, n, d[2] & ~0xFFFu, async, FLIP_CS);
+}
+
+/* MI_WAIT_FOR_EVENT su un cambio in attesa: qui il motore non si può fermare, quindi il cambio si fa subito. Così ciò che
+ * segue nell'anello («l'immagine vecchia è libera») resta vero. Le attese del vblank e delle righe passano e basta. */
+static void gt_wait_flip(HmlIgd *s, uint32_t h)
+{
+    static const uint8_t bit[3][NPLANES] = { { 1, 2, 6, 17 }, { 9, 10, 7, 18 }, { 15, 20, 16, 19 } };
+    for (int p = 0; p < 3; p++) {
+        for (int n = 0; n < NPLANES; n++) {
+            if ((h & (1u << bit[p][n])) && (s->flip_pending[p] & (1u << n))) {
+                s->flip_waits++;
+                flip_finish(s, p, n);
+            }
+        }
+    }
+}
+
+/* HEAD dopo n parole dell'anello, con il conteggio dei giri nei bit 31:21 come il registro vero */
+static uint32_t gt_ring_head(const GtCtx *c, uint32_t n)
+{
+    uint32_t o = (c->head & 0x1FFFFC) + 4 * n, turns = c->head >> 21;
+    if (o >= c->size) {
+        o -= c->size;
+        turns++;
+    }
+    return turns << 21 | o;
+}
+
 /* Esegue una sequenza di comandi; buf = i comandi già letti (anello) oppure NULL e si legge dalla memoria (batch). */
 static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool ggtt, uint64_t va, int depth)
 {
@@ -1159,17 +1618,31 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 d[k] = buf[i + k];
             }
         } else {
+            uint64_t pa;
+            /* memoria non mappata: una GPU vera darebbe un errore di pagina. Letta come zeri sarebbe una fila di NOOP
+             * senza fine: il batch si chiude qui e l'anello continua. */
+            if (!gt_xlate(s, c, ggtt, va + 4ull * i, &pa)) {
+                gt_report(s, c, "batch in memoria non mappata, chiuso", ggtt, va + 4ull * i, depth);
+                c->bad = true;
+                return;
+            }
             gt_mem(s, c, ggtt, va + 4ull * i, d, sizeof(d), false);
             for (int k = 0; k < 8; k++) {
                 d[k] = le32_to_cpu(d[k]);
             }
         }
-        if (++c->dwords > 4000000) {
-            SAY("gt: %s: troppi comandi, fermo (ciclo?)", eng_name[c->e]);
+        if (c->dwords >= GT_MAX_CMDS) {
+            gt_report(s, c, "troppi comandi, batch chiuso (ciclo?)", ggtt, va + 4ull * i, depth);
             c->bad = true;
             return;
         }
         uint32_t h = d[0], type = h >> 29, len = 1;
+        c->last[c->dwords % GT_LAST].va = va + 4ull * i;
+        c->last[c->dwords % GT_LAST].h = h;
+        c->last[c->dwords % GT_LAST].depth = depth;
+        c->dwords++;
+        c->total += !buf;
+        c->noops += h == 0;
         if (s->gt_debug && c->dwords < 400) {
             SAY("gt:   %s[%u] %08x %08x %08x %08x %08x %08x", depth ? "batch" : "anello", i, d[0], d[1], d[2], d[3],
                 d[4], d[5]);
@@ -1181,8 +1654,22 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                           ? 0xFF : 0x3F;
             len = op < 0x10 ? 1 : (h & lm) + 2;
             switch (op) {
-            case 0x00: case 0x03: case 0x04: case 0x05: case 0x08: case 0x0B:   /* NOOP, WAIT_FOR_EVENT, ARB, ... */
+            case 0x00: case 0x04: case 0x05: case 0x08: case 0x0B:              /* NOOP, ARB, ... */
                 break;
+            case 0x03:                                            /* MI_WAIT_FOR_EVENT */
+                gt_wait_flip(s, h);
+                break;
+            case 0x07: {                                          /* MI_REPORT_HEAD: fin dove è stato letto l'anello */
+                /* il driver di Apple conta così i posti liberi: senza risposta, dopo un giro (32 KB) crede fermo il
+                 * motore e lo riavvia. Parola 4 della pagina di stato (i915, intel_read_status_page). Non verificato se
+                 * con le execlist sia quella del contesto o quella del motore: si scrive in tutte e due. */
+                uint32_t v = gt_ring_head(c, buf ? i + 1 : c->pos), hws = R(s, eng_base[c->e] + 0x80) & ~0xFFFu;
+                gt_store(s, c, true, c->lrca + 0x10, &v, 1);
+                if (hws) {
+                    gt_store(s, c, true, hws + 0x10, &v, 1);
+                }
+                break;
+            }
             case 0x02:                                            /* MI_USER_INTERRUPT */
                 gt_irq(s, c->e, GT_USER_IRQ);
                 break;
@@ -1245,9 +1732,26 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
             case 0x31: {                                          /* MI_BATCH_BUFFER_START */
                 uint64_t a = ((uint64_t)(d[2] & 0xFFFF) << 32) | (d[1] & ~3u);
                 bool g = !(h & (1u << 8));
+                if (buf) {                                        /* un batch nuovo: limite e conteggi ripartono */
+                    c->pos = i + len;
+                    c->dwords = c->noops = c->jumps = c->too_deep = 0;
+                }
+                c->jump[c->jumps % GT_LAST].from = va + 4ull * i;
+                c->jump[c->jumps % GT_LAST].to = a;
+                c->jump[c->jumps % GT_LAST].h = h;
+                c->jumps++;
                 if (buf || (h & (1u << 22))) {                    /* dall'anello, o batch di secondo livello */
-                    if (depth < 3) {
+                    if (c->total >= GT_MAX_TOTAL) {
+                        gt_report(s, c, "contesto troppo lungo, batch saltato", g, a, depth);
+                    } else if (depth < 3) {
                         gt_run(s, c, NULL, 0, g, a, depth + 1);
+                    } else {
+                        c->too_deep++;
+                    }
+                    if (buf) {
+                        /* batch abbandonato: l'anello va avanti lo stesso, così il driver riceve il suo «finito» */
+                        c->bad = false;
+                        c->dwords = 0;
                     }
                     break;
                 }
@@ -1256,16 +1760,26 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 i = 0;
                 continue;
             }
-            case 0x14: {                                          /* MI_DISPLAY_FLIP (SKL: piano in 12:8) */
-                int pipe = (h >> 8) & 0x1F;
-                if (pipe < 3) {
-                    reg_write(s, PLANE_SURF(pipe), d[2] & ~0xFFFu);
-                    raise_event(s, DE_PIPE_ISR(pipe), 1u << 3);   /* PLANE1_FLIP_DONE */
+            case 0x36: {                                          /* MI_CONDITIONAL_BATCH_BUFFER_END */
+                uint64_t a = ((uint64_t)(d[3] & 0xFFFF) << 32) | (d[2] & ~7u);
+                uint32_t v[2] = { 0, 0 };
+                /* il batch continua solo se il valore in memoria è maggiore di quello nel comando */
+                if (!buf && (h & (1u << 21)) && gt_mem(s, c, h & (1u << 22), a, v, sizeof(v), false)) {
+                    uint32_t m = le32_to_cpu(v[0]);
+                    if (h & (1u << 19)) {                         /* con maschera: la seconda parola */
+                        m &= le32_to_cpu(v[1]);
+                    }
+                    if (m <= d[1]) {
+                        c->bad = depth > 1;                       /* da un secondo livello chiude anche il primo */
+                        return;
+                    }
                 }
-                gt_unknown(s, "MI_DISPLAY_FLIP", h);
                 break;
             }
-            case 0x1A: case 0x1C: case 0x29: case 0x2A: case 0x2F: case 0x36: case 0x12: case 0x13: case 0x28:
+            case 0x14:                                            /* MI_DISPLAY_FLIP */
+                gt_display_flip(s, d);
+                break;
+            case 0x1A: case 0x1C: case 0x29: case 0x2A: case 0x2F: case 0x12: case 0x13: case 0x28:
                 break;                                            /* MATH, SEMAPHORE_WAIT, LRM, LRR, ATOMIC, ... */
             default:
                 gt_unknown(s, "MI", h);
@@ -1355,10 +1869,13 @@ static void gt_run_context(HmlIgd *s, int e, uint64_t desc)
             gt_mem(s, NULL, true, start + o, &v, 4, false);
             ring[k] = le32_to_cpu(v);
         }
+        c.head = head;
+        c.size = size;
         gt_run(s, &c, ring, n, true, 0, 0);
         g_free(ring);
     }
-    uint32_t nh = cpu_to_le32((head & ~0x1FFFFCu) | tail);
+    uint32_t turns = (head >> 21) + (tail < h);                   /* un giro in più se si è tornati all'inizio */
+    uint32_t nh = cpu_to_le32(turns << 21 | tail);
     gt_mem(s, NULL, true, c.lrca + 4096 + 4ull * head_i, &nh, 4, true);
     W(s, base + 0x34, le32_to_cpu(nh));
     W(s, base + 0x30, tail);
@@ -1368,9 +1885,66 @@ static void gt_run_context(HmlIgd *s, int e, uint64_t desc)
     s->eng[e].cmds += n;
 }
 
+/* Il diario: L = lavoro mandato dal driver (i due contesti), C = voce nel CSB (stato, contesto), I = interruzione
+ * (IIR, scritture del CSB), A = il driver ha tolto l'interruzione. Solo numeri. */
+static void gt_note(HmlIgd *s, int e, char what, uint32_t a, uint32_t b)
+{
+    Engine *g = &s->eng[e];
+    uint32_t i = g->ndiary++ % GT_DIARIO;
+    g->diary[i].t = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    g->diary[i].what = what;
+    g->diary[i].a = a;
+    g->diary[i].b = b;
+}
+
+/* Il driver toglie un'interruzione del GT (scrive nell'IIR) */
+static void gt_ack(HmlIgd *s, uint32_t off, uint32_t val)
+{
+    for (int e = 0; e < NENGINES; e++) {
+        if (off == GT_ISR(eng_bank[e]) + 8 && (R(s, off) & val & (GT_CTX_SWITCH_IRQ << eng_shift[e]))) {
+            gt_note(s, e, 'A', R(s, off), val);
+        }
+    }
+}
+
+/* GDRST: il driver riavvia uno o più motori. Come la GPU vera: la coda si svuota e il CSB riparte dalla voce 0
+ * (i915, reset_csb_pointers). La pagina di stato non si tocca: la rimette a posto il driver. */
+static void gt_reset(HmlIgd *s, uint32_t val)
+{
+    static const uint32_t bit[NENGINES] = { 1u << 1, 1u << 3, 1u << 2, 1u << 7, 1u << 4 };
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    s->gt_resets++;
+    for (int e = 0; e < NENGINES; e++) {
+        Engine *g = &s->eng[e];
+        uint32_t base = eng_base[e];
+        if (!(val & (bit[e] | 1u))) {
+            continue;
+        }
+        if (s->gt_resets <= 4 && g->ndiary) {
+            SAY("gt lavori riavvio n. %u del motore %s (GDRST %#x): in coda %d, ELSP a meta' %d, IIR %08x IMR %08x IER %08x, "
+                "CSB scritto fino a %u", s->gt_resets, eng_name[e], val, g->qn, g->elsp_n, R(s, GT_ISR(eng_bank[e]) + 8),
+                R(s, GT_ISR(eng_bank[e]) + 4), R(s, GT_ISR(eng_bank[e]) + 0xC), g->csb_wp);
+            for (uint32_t k = g->ndiary > GT_DIARIO ? g->ndiary - GT_DIARIO : 0; k < g->ndiary; k++) {
+                SAY("gt lavori riavvio:   %s -%" PRId64 " us %c %08x %08x", eng_name[e], (now - g->diary[k % GT_DIARIO].t) / 1000,
+                    g->diary[k % GT_DIARIO].what, g->diary[k % GT_DIARIO].a, g->diary[k % GT_DIARIO].b);
+            }
+        }
+        g->qh = g->qn = g->elsp_n = 0;
+        g->next = g->limit = 0;
+        g->ndiary = 0;
+        g->csb_wp = CSB_ENTRIES - 1;
+        W(s, base + 0x3A0, 0x7);                                  /* il valore dopo un riavvio: nessuna voce */
+        W(s, base + 0x234, 0);
+        W(s, base + 0x238, 0);
+        W(s, base + 0x30, 0);
+        W(s, base + 0x34, 0);
+    }
+}
+
 static void gt_csb(HmlIgd *s, int e, uint32_t status, uint32_t id)
 {
     Engine *g = &s->eng[e];
+    gt_note(s, e, 'C', status, id);
     uint32_t base = eng_base[e];
     g->csb_wp = (g->csb_wp + 1) % CSB_ENTRIES;
     if (s->gt_debug) {
@@ -1388,34 +1962,64 @@ static void gt_csb(HmlIgd *s, int e, uint32_t status, uint32_t id)
     }
 }
 
+/* Una richiesta: le voci nel CSB e l'interruzione */
+static void gt_submit(HmlIgd *s, int e, const uint64_t *el)
+{
+    bool v0 = el[0] & 1, v1 = el[1] & 1;
+    if (!v0 && !v1) {
+        return;
+    }
+    gt_csb(s, e, CTX_IDLE_ACTIVE, (uint32_t)((v0 ? el[0] : el[1]) >> 32));
+    if (v0) {
+        gt_run_context(s, e, el[0]);
+    }
+    if (v0 && v1) {
+        gt_csb(s, e, CTX_ELEMENT_SWITCH | CTX_COMPLETE, (uint32_t)(el[0] >> 32));
+    }
+    if (v1) {
+        gt_run_context(s, e, el[1]);
+    }
+    gt_csb(s, e, CTX_ACTIVE_IDLE | CTX_COMPLETE, (uint32_t)((v1 ? el[1] : el[0]) >> 32));
+    W(s, eng_base[e] + 0x234, 0);                                  /* EXECLIST_STATUS: fermo */
+    W(s, eng_base[e] + 0x238, (uint32_t)((v1 ? el[1] : el[0]) >> 32));
+    gt_irq(s, e, GT_CTX_SWITCH_IRQ);
+    gt_note(s, e, 'I', R(s, GT_ISR(eng_bank[e]) + 8), s->eng[e].csb_wp);
+}
+
+/* Una richiesta per volta e per motore. Il CSB ha sei voci e una richiesta ne scrive due o tre: con tre richieste
+ * insieme il puntatore torna dov'era e il driver, che guarda se è cambiato, non vede niente di finito. Perciò la
+ * richiesta dopo parte quando il driver ha tolto l'interruzione di quella prima, più un momento per leggere le voci;
+ * se non la toglie entro 100 ms si va avanti lo stesso. */
 static void gt_tick(void *opaque)
 {
     HmlIgd *s = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    bool again = false;
     for (int e = 0; e < NENGINES; e++) {
         Engine *g = &s->eng[e];
-        while (g->qn) {
-            uint64_t *el = g->q[g->qh];
-            g->qh = (g->qh + 1) % EQ;
-            g->qn--;
-            bool v0 = el[0] & 1, v1 = el[1] & 1;
-            if (!v0 && !v1) {
-                continue;
-            }
-            gt_csb(s, e, CTX_IDLE_ACTIVE, (uint32_t)((v0 ? el[0] : el[1]) >> 32));
-            if (v0) {
-                gt_run_context(s, e, el[0]);
-            }
-            if (v0 && v1) {
-                gt_csb(s, e, CTX_ELEMENT_SWITCH | CTX_COMPLETE, (uint32_t)(el[0] >> 32));
-            }
-            if (v1) {
-                gt_run_context(s, e, el[1]);
-            }
-            gt_csb(s, e, CTX_ACTIVE_IDLE | CTX_COMPLETE, (uint32_t)((v1 ? el[1] : el[0]) >> 32));
-            W(s, eng_base[e] + 0x234, 0);                          /* EXECLIST_STATUS: fermo */
-            W(s, eng_base[e] + 0x238, (uint32_t)((v1 ? el[1] : el[0]) >> 32));
-            gt_irq(s, e, GT_CTX_SWITCH_IRQ);
+        if (!g->qn) {
+            continue;
         }
+        if ((R(s, GT_ISR(eng_bank[e]) + 8) & (GT_CTX_SWITCH_IRQ << eng_shift[e])) && now < g->limit) {
+            g->held++;
+            g->next = now + 100000;
+        }
+        if (now < g->next) {
+            again = true;
+            continue;
+        }
+        g->late += g->limit && now >= g->limit
+                   && (R(s, GT_ISR(eng_bank[e]) + 8) & (GT_CTX_SWITCH_IRQ << eng_shift[e]));
+        uint64_t el[2] = { g->q[g->qh][0], g->q[g->qh][1] };
+        g->qh = (g->qh + 1) % EQ;
+        g->qn--;
+        gt_submit(s, e, el);
+        g->next = now + 100000;
+        g->limit = now + 100000000;
+        again |= g->qn > 0;
+    }
+    if (again) {
+        timer_mod(s->gt_timer, now + 50000);
     }
 }
 
@@ -1435,6 +2039,8 @@ static void gt_elsp(HmlIgd *s, int e, uint32_t val)
     uint64_t *el = g->q[(g->qh + g->qn++) % EQ];
     el[1] = ((uint64_t)g->elsp[0] << 32) | g->elsp[1];
     el[0] = ((uint64_t)g->elsp[2] << 32) | g->elsp[3];
+    g->qmax = MAX(g->qmax, g->qn);
+    gt_note(s, e, 'L', (el[0] & 1) ? g->elsp[2] : ~0u, (el[1] & 1) ? g->elsp[0] : ~0u);
     if (!s->gt_started) {
         s->gt_started = true;
         SAY("gt: primo lavoro sul motore %s (contesto %#x)", eng_name[e], g->elsp[3] & ~0xFFFu);
@@ -1488,14 +2094,48 @@ static bool gt_reg_read(HmlIgd *s, uint32_t off, uint32_t *v)
 }
 
 /* --- vblank e immagine ------------------------------------------------------------------------------- */
+/* modello=kbl: la fine della riga «stato», con il transcoder EDP (sulla sua pipe), l'uscita A e il pannello */
+static void edp_state(HmlIgd *s, char *st, size_t n)
+{
+    uint32_t f = R(s, TRANS_DDI_FUNC_CTL_EDP), pp = R(s, PP_CONTROL);
+    int p = edp_pipe(s), o;
+    if (f & (1u << 31)) {
+        o = snprintf(st, n, "TEDP:%s ->A pipe%s piano%s ",
+                     (const char *[]){ "HDMI", "DVI", "DP", "MST", "FDI", "?", "?", "?" }[(f >> 24) & 7],
+                     p >= 0 ? "+" : "-", p >= 0 && (R(s, PLANE_CTL(p)) & (1u << 31)) ? "+" : "-");
+        if (p >= 0) {
+            o += snprintf(st + o, n - o, "(pipe %c) ", 'A' + p);
+        }
+    } else {
+        o = snprintf(st, n, "TEDP:- pipe%s piano- ", (R(s, PIPECONF_EDP) & (1u << 31)) ? "+" : "-");
+    }
+    snprintf(st + o, n - o, "| DDI A%s B%s C%s D%s | DPLL_CTRL2 %08x | pannello %s, luce%s",
+             (R(s, DDI_BUF_CTL(PORT_A)) & (1u << 31)) ? "+" : "-", (R(s, DDI_BUF_CTL(PORT_B)) & (1u << 31)) ? "+" : "-",
+             (R(s, DDI_BUF_CTL(PORT_C)) & (1u << 31)) ? "+" : "-", (R(s, DDI_BUF_CTL(PORT_D)) & (1u << 31)) ? "+" : "-",
+             R(s, 0x6C05C), (pp & PP_POWER_ON) ? "acceso" : (pp & PP_FORCE_VDD) ? "solo VDD" : "spento",
+             backlight_percent(s) ? "+" : "-");
+}
+
 static void vblank_tick(void *opaque)
 {
     HmlIgd *s = opaque;
     for (int p = 0; p < 3; p++) {
-        if (R(s, PIPECONF(p)) & (1u << 31)) {
+        bool on = pipe_on(s, p);
+        if (on) {
             s->frames[p]++;
+            W(s, PIPE_FRMTMSTMP(p), display_time());
+        }
+        for (int n = 0; n < NPLANES; n++) {                /* le immagini chieste nel fotogramma che finisce */
+            if (s->flip_pending[p] & (1u << n)) {
+                flip_finish(s, p, n);
+            }
+        }
+        if (on) {
             raise_event(s, DE_PIPE_ISR(p), PIPE_VBLANK);
         }
+    }
+    if (s->audio && s->ticks % 15 == 0) {
+        audio_tick(s);
     }
     /* stato delle uscite, scritto a ogni cambiamento (controllato ogni 1/4 di secondo) */
     if (s->ticks % 15 == 0) {
@@ -1511,15 +2151,28 @@ static void vblank_tick(void *opaque)
             o += snprintf(st + o, sizeof(st) - o, "pipe%s piano%s ", (R(s, PIPECONF(t)) & (1u << 31)) ? "+" : "-",
                           (R(s, PLANE_CTL(t)) & (1u << 31)) ? "+" : "-");
         }
-        o += snprintf(st + o, sizeof(st) - o, "| DDI B%s C%s D%s | DPLL_CTRL2 %08x | LSPCON %s",
-                      (R(s, DDI_BUF_CTL(PORT_B)) & (1u << 31)) ? "+" : "-",
-                      (R(s, DDI_BUF_CTL(PORT_C)) & (1u << 31)) ? "+" : "-",
-                      (R(s, DDI_BUF_CTL(PORT_D)) & (1u << 31)) ? "+" : "-", R(s, 0x6C05C),
-                      s->sink[PORT_B].lspcon ? (s->sink[PORT_B].lspcon_mode ? "PCON" : "LS") : "assente");
+        if (s->kbl) {
+            edp_state(s, st + o, sizeof(st) - o);
+            backlight_say(s, true);
+        } else {
+            o += snprintf(st + o, sizeof(st) - o, "| DDI B%s C%s D%s | DPLL_CTRL2 %08x | LSPCON %s",
+                          (R(s, DDI_BUF_CTL(PORT_B)) & (1u << 31)) ? "+" : "-",
+                          (R(s, DDI_BUF_CTL(PORT_C)) & (1u << 31)) ? "+" : "-",
+                          (R(s, DDI_BUF_CTL(PORT_D)) & (1u << 31)) ? "+" : "-", R(s, 0x6C05C),
+                          s->sink[PORT_B].lspcon ? (s->sink[PORT_B].lspcon_mode ? "PCON" : "LS") : "assente");
+        }
         if (strcmp(st, s->last_state)) {
             pstrcpy(s->last_state, sizeof(s->last_state), st);
             SAY("stato %us: %s", s->ticks / 60, st);
         }
+    }
+    /* ogni 30 s, solo se ce ne sono stati: i cambi di immagine dall'inizio */
+    uint32_t flips = s->flip_from[FLIP_MMIO] + s->flip_from[FLIP_CS] + s->flip_from[FLIP_50080];
+    if ((s->ticks + 1) % (60 * 30) == 0 && flips != s->flip_said) {
+        s->flip_said = flips;
+        SAY("gt lavori schermo %us: cambi chiesti con PLANE_SURF=%u MI_DISPLAY_FLIP=%u 0x50080=%u, a un indirizzo nuovo=%u, "
+            "finiti=%u, interruzioni=%u, attesi dal motore=%u", (s->ticks + 1) / 60, s->flip_from[FLIP_MMIO],
+            s->flip_from[FLIP_CS], s->flip_from[FLIP_50080], s->flip_moved, s->flip_done, s->flip_irq, s->flip_waits);
     }
     /* ogni 30 s: i registri GT letti più spesso (un driver che aspetta il motore 3D li interroga in giro) */
     if (++s->ticks % (60 * 30) == 0 && s->trace_gt) {
@@ -1545,16 +2198,56 @@ static void vblank_tick(void *opaque)
             g_string_append_printf(g, " %s=%" PRIu64 "/%" PRIu64, eng_name[e], s->eng[e].runs, s->eng[e].cmds);
         }
         fprintf(stderr, "hml-igd: gt lavori (contesti/comandi dell'anello):%s\n", g->str);
+        g_string_truncate(g, 0);
+        for (int e = 0; e < NENGINES; e++) {
+            g_string_append_printf(g, " %s=%d/%" PRIu64 "/%" PRIu64, eng_name[e], s->eng[e].qmax, s->eng[e].held,
+                                   s->eng[e].late);
+        }
+        fprintf(stderr, "hml-igd: gt lavori in coda (massimo in attesa/controlli in attesa del driver/mandati senza risposta):%s; "
+                "riavvii=%u\n", g->str, s->gt_resets);
         g_string_free(g, true);
     }
     timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 60);
 }
 
-/* L'uscita che arriva al monitor: transcoder attivo su quella porta e segnale coerente con il convertitore. */
+static const char *const modes[] = { "HDMI", "DVI", "DisplayPort", "DisplayPort MST", "FDI", "?", "?", "?" };
+
+/* modello=kbl: la pipe che arriva al pannello interno, o -1. La retroilluminazione non conta: la dice backlight_say. */
+static int panel_source(HmlIgd *s, char *why, size_t n)
+{
+    uint32_t f = R(s, TRANS_DDI_FUNC_CTL_EDP);
+    int mode = (f >> 24) & 7, p = edp_pipe(s);
+    if (!(R(s, PP_CONTROL) & PP_POWER_ON)) {
+        snprintf(why, n, "NESSUN SEGNALE: il pannello non è alimentato");
+    } else if (!(f & (1u << 31))) {
+        snprintf(why, n, "NESSUN SEGNALE: transcoder EDP spento");
+    } else if (mode != 2) {
+        snprintf(why, n, "NESSUN SEGNALE: il pannello eDP vuole DisplayPort ma la scheda manda %s", modes[mode]);
+    } else if (!(R(s, DDI_BUF_CTL(PORT_A)) & (1u << 31))) {
+        snprintf(why, n, "NESSUN SEGNALE: uscita A: buffer DDI spento");
+    } else if (!(R(s, PIPECONF_EDP) & (1u << 31))) {
+        snprintf(why, n, "NESSUN SEGNALE: transcoder EDP senza pipe accesa");
+    } else if (p < 0) {
+        snprintf(why, n, "NESSUN SEGNALE: il transcoder EDP chiede una pipe che non esiste (%u)", (f >> 12) & 7);
+    } else if (!s->sink[PORT_A].trained) {
+        snprintf(why, n, "NESSUN SEGNALE: collegamento DisplayPort non addestrato");
+    } else if (!(R(s, PLANE_CTL(p)) & (1u << 31))) {
+        snprintf(why, n, "NESSUN SEGNALE: il piano della pipe %c è spento", 'A' + p);
+    } else {
+        snprintf(why, n, "IMMAGINE: uscita A, %s, pipe %c", modes[mode], 'A' + p);
+        return p;
+    }
+    return -1;
+}
+
+/* L'uscita che arriva al monitor: transcoder attivo su quella porta e segnale coerente con il convertitore.
+ * Restituisce la pipe, che fuori dal pannello interno ha lo stesso numero del transcoder. */
 static int monitor_source(HmlIgd *s, int port, char *why, size_t n)
 {
     Sink *k = &s->sink[port];
-    static const char *modes[] = { "HDMI", "DVI", "DisplayPort", "DisplayPort MST", "FDI", "?", "?", "?" };
+    if (s->kbl) {
+        return panel_source(s, why, n);
+    }
     if (!k->connected) {
         snprintf(why, n, "nessun monitor sull'uscita %c", 'A' + port);
         return -1;
@@ -1603,6 +2296,174 @@ static int monitor_source(HmlIgd *s, int port, char *why, size_t n)
     return -1;
 }
 
+/* --- audio dello schermo (audio=on) ----------------------------------------------------------------------
+ * I registri con cui il driver grafico dà al codec HDMI del chipset la presenza del monitor e la sua ELD (i915:
+ * hsw_audio_codec_enable). Per ogni transcoder A-C: AUDIO_OUTPUT_ENABLE (presenza, bit 2 + 4t) e AUDIO_ELD_VALID
+ * (bit 0 + 4t) in AUD_PIN_ELD_CP_VLD; la ELD si scrive e si rilegge a parole in AUD_EDID_DATA, dalla posizione dei bit
+ * 9:5 di AUD_DIP_ELD_CTRL, che avanza da sola; i bit 14:10 dicono la grandezza del buffer (21 parole). Gli altri registri
+ * del blocco 0x65000 si tengono come sono scritti; i primi valori diversi finiscono nel registro, così si vede cosa fa
+ * il driver. Senza audio=on tutto resta come prima (registri semplici). */
+#define AUD_CFG(t)           (0x65000 + 0x100 * (t))
+#define AUD_M_CTS(t)         (0x65028 + 0x100 * (t))
+#define AUD_EDID_DATA(t)     (0x65050 + 0x100 * (t))
+#define AUD_DIP_ELD_CTRL(t)  (0x650B4 + 0x100 * (t))
+#define AUD_PIN_ELD_CP_VLD   0x650C0
+#define AUD_ELD_WORDS        (HML_ELD_BYTES / 4)
+#define AUD_OUTPUT_ENABLE(t) (1u << (2 + 4 * (t)))
+#define AUD_ELD_VALID(t)     (1u << (4 * (t)))
+
+static HmlIgd *audio_igd;          /* la scheda con audio=on (una sola per processo) */
+
+static bool audio_reg_read(HmlIgd *s, uint32_t off, uint32_t *v)
+{
+    for (int t = 0; t < 3; t++) {
+        if (off == AUD_EDID_DATA(t)) {
+            *v = s->eld[t][s->eld_addr[t]];
+            s->eld_addr[t] = (s->eld_addr[t] + 1) % AUD_ELD_WORDS;
+            return true;
+        }
+        if (off == AUD_DIP_ELD_CTRL(t)) {
+            *v = (R(s, off) & ~(0x3FFu << 5)) | (AUD_ELD_WORDS << 10) | ((uint32_t)s->eld_addr[t] << 5);
+            return true;
+        }
+    }
+    return false;
+}
+
+static void audio_say_eld(HmlIgd *s, int t)
+{
+    uint8_t e[HML_ELD_BYTES];
+    for (int i = 0; i < HML_ELD_BYTES; i++) {
+        e[i] = s->eld[t][i / 4] >> (8 * (i % 4));
+    }
+    int mnl = e[4] & 0x1F, sad = e[5] >> 4;
+    char name[17] = "";
+    for (int i = 0; i < mnl && i < 16 && 20 + i < HML_ELD_BYTES; i++) {
+        name[i] = e[20 + i] >= 0x20 && e[20 + i] < 0x7F ? e[20 + i] : '?';
+    }
+    SAY("audio %us: ELD del transcoder %c valida: versione %d, monitor «%s», %s, %d formati audio (SAD)", s->ticks / 60,
+        'A' + t, e[0] >> 3,
+        name, ((e[5] >> 2) & 3) == 1 ? "DisplayPort" : "HDMI", sad);
+}
+
+static bool audio_reg_write(HmlIgd *s, uint32_t off, uint32_t val)
+{
+    if (off < 0x65000 || off >= 0x66000) {
+        return false;
+    }
+    if (R(s, off) != val && s->audio_writes < 120) {
+        s->audio_writes++;
+        SAY("audio %us: W %05x %08x", s->ticks / 60, off, val);
+    }
+    for (int t = 0; t < 3; t++) {
+        if (off == AUD_EDID_DATA(t)) {
+            s->eld[t][s->eld_addr[t]] = val;
+            s->eld_addr[t] = (s->eld_addr[t] + 1) % AUD_ELD_WORDS;
+            return true;
+        }
+        if (off == AUD_DIP_ELD_CTRL(t)) {
+            s->eld_addr[t] = ((val >> 5) & 0x1F) % AUD_ELD_WORDS;
+            W(s, off, val & ~(0x3FFu << 5));
+            return true;
+        }
+    }
+    if (off == AUD_PIN_ELD_CP_VLD) {
+        uint32_t old = R(s, off);
+        W(s, off, val);
+        for (int t = 0; t < 3; t++) {
+            if ((val ^ old) & (AUD_OUTPUT_ENABLE(t) | AUD_ELD_VALID(t))) {
+                SAY("audio %us: transcoder %c: uscita audio %s, ELD %s", s->ticks / 60, 'A' + t, (val & AUD_OUTPUT_ENABLE(t)) ? "accesa" : "spenta",
+                    (val & AUD_ELD_VALID(t)) ? "valida" : "non valida");
+            }
+            if ((val & ~old) & AUD_ELD_VALID(t)) {
+                audio_say_eld(s, t);
+            }
+        }
+        return true;
+    }
+    return false;                                   /* gli altri: registri semplici */
+}
+
+bool hml_igd_audio_power(void)
+{
+    return audio_igd && ((pwr_well_state(audio_igd) >> 30) & 1);
+}
+
+void hml_igd_audio_listen(void (*changed)(void *opaque), void *opaque)
+{
+    if (audio_igd) {
+        audio_igd->audio_changed = changed;
+        audio_igd->audio_opaque = opaque;
+    }
+}
+
+bool hml_igd_audio_sink(int port, int dev, HmlAudioSink *o)
+{
+    HmlIgd *s = audio_igd;
+    memset(o, 0, sizeof(*o));
+    o->trans = -1;
+    if (!s || port < PORT_B || port > PORT_D) {
+        snprintf(o->why, sizeof(o->why), "nessuna grafica con audio=on");
+        return false;
+    }
+    for (int t = 0; t < 3 && o->trans < 0; t++) {
+        uint32_t f = R(s, TRANS_DDI_FUNC_CTL(t));
+        if ((dev < 0 || dev == t) && (f & (1u << 31)) && ((f >> 28) & 7) == (uint32_t)port) {
+            o->trans = t;
+        }
+    }
+    if (o->trans < 0) {
+        snprintf(o->why, sizeof(o->why), "uscita %c: nessun transcoder%s la usa", 'A' + port,
+                 dev >= 0 ? (const char *[]){ " A", " B", " C" }[dev % 3] : "");
+        return true;
+    }
+    int t = o->trans;
+    uint32_t vld = R(s, AUD_PIN_ELD_CP_VLD), f = R(s, TRANS_DDI_FUNC_CTL(t)), cfg = R(s, AUD_CFG(t));
+    int mode = (f >> 24) & 7;
+    o->present = vld & AUD_OUTPUT_ENABLE(t);
+    o->eld_valid = vld & AUD_ELD_VALID(t);
+    for (int i = 0; i < HML_ELD_BYTES; i++) {
+        o->eld[i] = s->eld[t][i / 4] >> (8 * (i % 4));            /* le parole si scrivono con il primo byte in basso */
+    }
+    char img[160];
+    int pipe = monitor_source(s, port, img, sizeof(img));
+    /* AUD_CONFIG: N_VALUE_INDEX (bit 29) acceso per DisplayPort, spento per HDMI (i915); orologio dei punti HDMI 19:16 */
+    char cfgs[64];
+    snprintf(cfgs, sizeof(cfgs), "AUD_CONFIG %08x: %s, orologio HDMI %u", cfg, (cfg & (1u << 29)) ? "N per DP" : "N per HDMI",
+             (cfg >> 16) & 0xF);
+    if (pipe != t) {
+        snprintf(o->why, sizeof(o->why), "AUDIO MUTO: niente immagine dal transcoder %c (%s)", 'A' + t, img);
+    } else if (mode == 1) {
+        snprintf(o->why, sizeof(o->why), "AUDIO MUTO: il transcoder %c manda DVI, che non porta audio", 'A' + t);
+    } else if (!o->present) {
+        snprintf(o->why, sizeof(o->why), "AUDIO MUTO: il driver grafico non ha acceso l'audio del transcoder %c "
+                 "(AUDIO_OUTPUT_ENABLE in AUD_PIN_ELD_CP_VLD %08x)", 'A' + t, vld);
+    } else if (!hml_igd_audio_power()) {
+        snprintf(o->why, sizeof(o->why), "AUDIO MUTO: power well 2 spento");
+    } else {
+        o->audible = true;
+        snprintf(o->why, sizeof(o->why), "SUONO: uscita %c, transcoder %c, %s, ELD %s; %s", 'A' + port, 'A' + t, modes[mode],
+                 o->eld_valid ? "valida" : "NON valida", cfgs);
+    }
+    return true;
+}
+
+/* ogni 1/4 di secondo: se presenza, ELD o transcoder di un'uscita cambiano, lo si dice al codec */
+static void audio_tick(HmlIgd *s)
+{
+    static uint32_t last;
+    uint32_t sig = R(s, AUD_PIN_ELD_CP_VLD);
+    for (int t = 0; t < 3; t++) {
+        sig = sig * 31 + (R(s, TRANS_DDI_FUNC_CTL(t)) & 0xF7000000) + (R(s, PIPECONF(t)) >> 31);
+    }
+    if (sig != last) {
+        last = sig;
+        if (s->audio_changed) {
+            s->audio_changed(s->audio_opaque);
+        }
+    }
+}
+
 static void put_surface(HmlIgd *s, int w, int h)
 {
     if (!s->ds || s->dw != w || s->dh != h) {
@@ -1619,7 +2480,7 @@ static void read_gfx(HmlIgd *s, uint64_t gaddr, uint8_t *dst, int len)
         int chunk = MIN(len, 4096 - (int)(gaddr & 0xfff));
         uint64_t phys;
         if (ggtt_phys(s, gaddr, &phys)) {
-            pci_dma_read(PCI_DEVICE(s), phys, dst, chunk);
+            gpu_read(s, phys, dst, chunk);
         } else {
             memset(dst, 0, chunk);
         }
@@ -1629,11 +2490,31 @@ static void read_gfx(HmlIgd *s, uint64_t gaddr, uint8_t *dst, int len)
     }
 }
 
+/* l'uscita con il monitor: quella chiesta con monitor=, altrimenti B, o A (il pannello interno) con modello=kbl */
+static int monitor_index(HmlIgd *s)
+{
+    return s->monitor_port && s->monitor_port[0] ? toupper(s->monitor_port[0]) - 'A' : s->kbl ? PORT_A : PORT_B;
+}
+
+/* una riga di punti del piano -> XRGB 8888: 10 bit per colore (formato 2) e rosso e blu scambiati (bit 20). Il formato a
+ * 64 bit per punto (6) non è gestito. */
+static void line_to_xrgb(uint32_t *px, int n, uint32_t ctl)
+{
+    bool ten = ((ctl >> 24) & 0xF) == 2, rgbx = ctl & (1u << 20);
+    for (int i = 0; (ten || rgbx) && i < n; i++) {
+        uint32_t v = px[i];
+        if (ten) {
+            v = ((v >> 6) & 0xFF0000) | ((v >> 4) & 0xFF00) | ((v >> 2) & 0xFF);
+        }
+        px[i] = rgbx ? (v & 0xFF00) | ((v >> 16) & 0xFF) | ((v & 0xFF) << 16) : v;
+    }
+}
+
 static bool gfx_update(void *opaque)
 {
     HmlIgd *s = opaque;
     char why[160] = "uscita del monitor non valida";
-    int port = s->monitor_port && s->monitor_port[0] ? toupper(s->monitor_port[0]) - 'A' : PORT_B;
+    int port = monitor_index(s);
     int t = (port >= 0 && port < NPORTS) ? monitor_source(s, port, why, sizeof(why)) : -1;
 
     if (strcmp(why, s->last_status)) {
@@ -1650,7 +2531,7 @@ static bool gfx_update(void *opaque)
     int w = ((src >> 16) & 0x1fff) + 1, h = (src & 0x1fff) + 1;
     uint32_t ctl = R(s, PLANE_CTL(t));
     int tiling = (ctl >> 10) & 7;
-    uint32_t surf = R(s, PLANE_SURF(t)) & ~0xfffu;
+    uint32_t surf = R(s, PLANE_SURFLIVE(t)) & ~0xfffu;         /* quella in uso, non quella appena chiesta */
     uint32_t stride = (R(s, PLANE_STRIDE(t)) & 0x3ff) * (tiling == 1 ? 512 : tiling >= 4 ? 128 : 64);
     uint32_t offs = R(s, PLANE_OFFSET(t));
     int ox = offs & 0x1fff, oy = (offs >> 16) & 0x1fff;
@@ -1677,6 +2558,7 @@ static bool gfx_update(void *opaque)
             }
         }
         memcpy(out + y * ostride, line + ox * 4, MIN((uint32_t)w * 4, stride > (uint32_t)ox * 4 ? stride - ox * 4 : 0));
+        line_to_xrgb((uint32_t *)(out + y * ostride), w, ctl);
     }
     /* solo numeri nel registro (nessuna immagine): quanto è acceso lo schermo e se il contenuto cambia */
     uint32_t hash = 2166136261u;
@@ -1774,6 +2656,8 @@ static bool build_opregion(HmlIgd *s, Error **errp)
         }
         memcpy(vbt, data, n);
         len = n;
+    } else if (s->kbl) {
+        len = hml_kbl_vbt(vbt, sizeof(vbt));
     } else {
         len = default_vbt(vbt, sizeof(vbt));
     }
@@ -1802,13 +2686,27 @@ static void build_edid(HmlIgd *s)
         }
         SAY("EDID non letta (%s): uso quella generata", s->edid_file);
     }
+    if (s->kbl) {                                        /* il pannello interno: un blocco solo, senza la parte HDMI */
+        hml_kbl_edid(s->edid);
+        return;
+    }
     qemu_edid_generate(s->edid, 128, &info);
     /* un'estensione CEA-861 con il blocco HDMI: senza, il monitor sarebbe DVI */
     uint8_t *c = s->edid + 128;
     memset(c, 0, 128);
     c[0] = 0x02; c[1] = 0x03; c[2] = 4 + 8; c[3] = 0x70;
     static const uint8_t vsdb[8] = { 0x67, 0x03, 0x0C, 0x00, 0x10, 0x00, 0x00, 0x78 };   /* OUI 000C03, 1.0.0.0, 600 MHz */
-    memcpy(c + 4, vsdb, sizeof(vsdb));
+    int at = 4;
+    if (s->audio) {
+        /* audio=on: il monitor ha gli altoparlanti, come un televisore. Blocco audio (PCM a 2 canali, 32/44,1/48 kHz,
+         * 16/20/24 bit) e disposizione degli altoparlanti (davanti sinistra e destra): senza blocco audio Linux considera
+         * la ELD non valida e non manda suono */
+        static const uint8_t adb[8] = { 0x23, 0x09, 0x07, 0x07, 0x83, 0x01, 0x00, 0x00 };
+        memcpy(c + at, adb, sizeof(adb));
+        at += sizeof(adb);
+        c[2] += sizeof(adb);
+    }
+    memcpy(c + at, vsdb, sizeof(vsdb));
     uint8_t sum = 0;
     for (int i = 0; i < 127; i++) {
         sum += c[i];
@@ -1829,11 +2727,30 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     Object *obj = OBJECT(dev);
 
     s->skl = s->model && !strcmp(s->model, "skl");
-    if (s->model && *s->model && !s->skl && strcmp(s->model, "cfl")) {
-        error_setg(errp, "hml-igd: modello sconosciuto: %s (cfl o skl)", s->model);
+    s->kbl = s->model && !strcmp(s->model, "kbl");
+    if (s->model && *s->model && !s->skl && !s->kbl && strcmp(s->model, "cfl")) {
+        error_setg(errp, "hml-igd: modello sconosciuto: %s (cfl, skl o kbl)", s->model);
         return;
     }
     skl_model = s->skl;
+    kbl_model = s->kbl;
+    s->xres = s->xres != RES_AUTO ? s->xres : s->kbl ? HML_KBL_HACTIVE : 1920;
+    s->yres = s->yres != RES_AUTO ? s->yres : s->kbl ? HML_KBL_VACTIVE : 1080;
+    if (s->stolen_mb != 64 && !(s->kbl && s->stolen_mb == 32)) {
+        error_setg(errp, "hml-igd: stolen vale 64, oppure 32 con modello=kbl");
+        return;
+    }
+    s->stolen_size = s->stolen_mb * MiB;
+    s->backlight = -1;
+    if (s->kbl && s->monitor_port && s->monitor_port[0] && toupper(s->monitor_port[0]) != 'A') {
+        error_setg(errp, "hml-igd: con modello=kbl il monitor è il pannello interno, sull'uscita A");
+        return;
+    }
+    if (s->kbl && !(s->edid_file && *s->edid_file) && (s->xres != HML_KBL_HACTIVE || s->yres != HML_KBL_VACTIVE)) {
+        error_setg(errp, "hml-igd: con modello=kbl il pannello è %dx%d: per un altro servono edid= e vbt=",
+                   HML_KBL_HACTIVE, HML_KBL_VACTIVE);
+        return;
+    }
     if (s->skl && s->monitor_port && s->monitor_port[0]) {
         int mp = toupper(s->monitor_port[0]) - 'A';
         if (mp < PORT_B || mp > PORT_D) {
@@ -1850,8 +2767,8 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     s->seen = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
     s->gtt = g_new0(uint64_t, GTT_ENTRIES);
 
-    int port = s->monitor_port && s->monitor_port[0] ? toupper(s->monitor_port[0]) - 'A' : PORT_B;
-    if (!s->skl) {                                      /* NUC8: LSPCON sull'uscita B */
+    int port = monitor_index(s);
+    if (!s->skl && !s->kbl) {                           /* NUC8: LSPCON sull'uscita B */
         s->sink[PORT_B].lspcon = true;
         lspcon_init(&s->sink[PORT_B], s->lspcon_mode_prop && !strcmp(s->lspcon_mode_prop, "pcon") ? 1 : 0,
                     s->lspcon_vendor);
@@ -1863,17 +2780,26 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     for (int p = 0; p < NPORTS; p++) {
         dpcd_init(&s->sink[p], s->sink[p].lspcon, s->lspcon_vendor);
     }
+    if (s->kbl) {                                       /* pannello spento: lo accende il firmware (con la ROM) o il driver */
+        dpcd_init_edp(&s->sink[PORT_A]);
+        s->sink[PORT_A].unpowered = true;
+        W(s, DDI_BUF_CTL(PORT_A), 1);                   /* uscita presente, 2 corsie (bit 4 spento) */
+        W(s, PCH_RAWCLK_FREQ, 0x18);                    /* 24 MHz: da qui i915 ricava i tempi del pannello e il PWM */
+    }
     s->gm_port = -1;
+    if (s->audio) {
+        audio_igd = s;
+    }
 
     pci_config_set_vendor_id(dev->config, 0x8086);
-    pci_config_set_device_id(dev->config, s->skl ? 0x1912 : 0x3EA5);
+    pci_config_set_device_id(dev->config, s->kbl ? HML_KBL_DEVICE_ID : s->skl ? 0x1912 : 0x3EA5);
     pci_config_set_class(dev->config, PCI_CLASS_DISPLAY_VGA);
-    pci_set_word(dev->config + PCI_SUBSYSTEM_VENDOR_ID, 0x8086);
-    pci_set_word(dev->config + PCI_SUBSYSTEM_ID, s->skl ? 0x2212 : 0x2074);
-    pci_set_byte(dev->config + PCI_REVISION_ID, s->skl ? 0x06 : 0x01);   /* HD 530: stepping di serie */
+    pci_set_word(dev->config + PCI_SUBSYSTEM_VENDOR_ID, s->kbl ? HML_KBL_SUBVENDOR_ID : 0x8086);
+    pci_set_word(dev->config + PCI_SUBSYSTEM_ID, s->kbl ? HML_KBL_SUBDEVICE_ID : s->skl ? 0x2212 : 0x2074);
+    pci_set_byte(dev->config + PCI_REVISION_ID, s->kbl ? HML_KBL_REVISION : s->skl ? 0x06 : 0x01);   /* stepping di serie */
     pci_set_byte(dev->config + PCI_INTERRUPT_PIN, 1);
-    /* GGC: GTT da 8 MiB (GGMS=3), 64 MiB di memoria riservata (GMS=2), VGA spenta */
-    pci_set_word(dev->config + 0x50, (2 << 8) | (3 << 6) | (1 << 1));
+    /* GGC: GTT da 8 MiB (GGMS=3), 64 MiB di memoria riservata (GMS=2; 1 = 32 MiB, stolen=32), VGA spenta */
+    pci_set_word(dev->config + 0x50, ((s->stolen_mb / 32) << 8) | (3 << 6) | (1 << 1));
     pci_set_long(dev->wmask + 0x5C, 0xFFF00000);        /* BDSM: lo scrive il firmware */
 
     memory_region_init_io(&s->bar0, obj, &bar0_ops, s, "hml-igd-mmio", BAR0_SIZE);
@@ -1883,8 +2809,16 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     memory_region_init_io(&s->aperture, obj, &aperture_ops, s, "hml-igd-aperture", APERTURE_SIZE);
     pci_register_bar(dev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->bar0);         /* 32 bit: ASLS è a 32 bit */
     /* memoria rubata: l'inizio dell'apertura è memoria vera (veloce), il resto passa dalla GGTT */
-    memory_region_init_ram(&s->stolen_mr, obj, "hml-igd-stolen", STOLEN_SIZE, &error_fatal);
-    memory_region_add_subregion_overlap(&s->aperture, 0, &s->stolen_mr, 1);
+    memory_region_init_ram(&s->stolen_mr, obj, "hml-igd-stolen", s->stolen_size, &error_fatal);
+    if (s->kbl) {                                       /* a pezzi, accesi dal firmware (vedi stolen_check) */
+        for (uint64_t i = 0; i < s->stolen_size / MiB; i++) {
+            memory_region_init_alias(&s->stolen_win[i], obj, "hml-igd-stolen-win[*]", &s->stolen_mr, i * MiB, MiB);
+            memory_region_set_enabled(&s->stolen_win[i], false);
+            memory_region_add_subregion_overlap(&s->aperture, i * MiB, &s->stolen_win[i], 1);
+        }
+    } else {
+        memory_region_add_subregion_overlap(&s->aperture, 0, &s->stolen_mr, 1);
+    }
     /* a 32 bit: BDSM (0x5C) è a 32 bit e indica l'inizio dell'apertura */
     pci_register_bar(dev, 2, PCI_BASE_ADDRESS_SPACE_MEMORY | PCI_BASE_ADDRESS_MEM_PREFETCH, &s->aperture);
     if (msi_init(dev, 0xAC, 1, true, false, errp) < 0) {
@@ -1897,6 +2831,11 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
         s->eng[e].csb_wp = CSB_ENTRIES - 1;
     }
     timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 60);
+    if (s->kbl) {
+        SAY("8086:%04X pronta (HD 620, Kaby Lake): monitor sull'uscita A, pannello interno eDP, %u MB di memoria riservata",
+            HML_KBL_DEVICE_ID, s->stolen_mb);
+        return;
+    }
     SAY("8086:%04X pronta (%s): monitor sull'uscita %c, LSPCON %s all'avvio (%s)", s->skl ? 0x1912 : 0x3EA5,
         s->skl ? "HD 530, Skylake" : "Iris Plus 655, Coffee Lake", 'A' + port,
         s->sink[PORT_B].lspcon_mode ? "in PCON" : "in LS", s->lspcon_vendor ? "Parade" : "MegaChips");
@@ -1928,14 +2867,16 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_STRING("lspcon", HmlIgd, lspcon_mode_prop),
     DEFINE_PROP_STRING("monitor", HmlIgd, monitor_port),
     DEFINE_PROP_UINT32("lspcon-vendor", HmlIgd, lspcon_vendor, 0),
-    DEFINE_PROP_UINT32("xres", HmlIgd, xres, 1920),
-    DEFINE_PROP_UINT32("yres", HmlIgd, yres, 1080),
+    DEFINE_PROP_UINT32("xres", HmlIgd, xres, RES_AUTO),                 /* 1920x1080; con modello=kbl 1920x1280 */
+    DEFINE_PROP_UINT32("yres", HmlIgd, yres, RES_AUTO),
+    DEFINE_PROP_UINT32("stolen", HmlIgd, stolen_mb, 64),               /* MB di memoria riservata: 32 solo con modello=kbl */
     DEFINE_PROP_BOOL("debug", HmlIgd, debug, false),
     DEFINE_PROP_BOOL("lspcon-locked", HmlIgd, lspcon_locked, false),
     DEFINE_PROP_BOOL("trace", HmlIgd, trace, false),
     DEFINE_PROP_BOOL("trace-gt", HmlIgd, trace_gt, false),
     DEFINE_PROP_BOOL("gt", HmlIgd, gt, true),
-    DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),             /* motore 3D vuoto (off = motori fermi, come prima) */
+    DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),
+    DEFINE_PROP_BOOL("audio", HmlIgd, audio, false),                   /* registri audio e codec HDMI (hml-hda.c) */             /* motore 3D vuoto (off = motori fermi, come prima) */
 };
 
 static const VMStateDescription vmstate_hml_igd = {
