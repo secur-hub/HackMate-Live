@@ -177,3 +177,15 @@ file cifrato. Per aprirlo sul proprio computer:
 
 (la chiave la chiede openssl). Esempio: `simulatore=eu=on,blitter=on,copia-immagini=on,yuv=on,maschere=on,lettura-rt=on,attribuzione=on`
 con `salva_schermo=si`.
+
+Esito delle run di F14 (cfl tranne dove detto, `si-iop`, copia `51178794578`, 25 min, tutte riuscite e senza panic):
+
+- `51771022554`, `eu` con le opzioni di F12: solo 1.460 3DPRIMITIVE in 24 min (91% con gli shader veri), schermo
+  grigio uniforme (999=100%), cambiato 3 volte;
+- `51771031381`, skl, come sopra: 1.416 3DPRIMITIVE, 20 colori, bbb=66% aaa=29% f00=1%;
+- `51778785277`, solo `eu=on,blitter=on,inventario=on` (come F13): 268.050 3DPRIMITIVE, fff=97% come in F13;
+- `51787595552`, `eu=on,blitter=on,attribuzione=on`: 246.104 3DPRIMITIVE, bbb=96%, 141 colori, f00=1%.
+
+Con le opzioni di disegno di F12 insieme a `eu=on` WindowServer disegna circa 200 volte di meno (da capire quale
+opzione); con `attribuzione=on` da sola no. Il colore di fondo cambia da una run all'altra (fff, bbb, 999) ma è sempre
+un fondo chiaro quasi uniforme scritto da un solo disegno a tutto schermo; le immagini sono negli artifact cifrati.
