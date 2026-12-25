@@ -224,6 +224,11 @@ struct HmlIgd {
     uint32_t flip_from[3], flip_moved, flip_done, flip_irq, flip_waits, flip_said;
     char last_status[160];
     uint32_t last_hash, img_changes;
+    /* salva-schermo=PERCORSO (F14, spento di base): immagini grezze (PPM) del piano mostrato dal monitor, solo per un
+     * artifact cifrato; nel registro solo nome, misure e dimensione del file */
+    char *save_path;
+    int64_t save_t0, save_last_ms;
+    uint32_t save_next_min, save_hash;
     char last_state[256];
     DisplaySurface *ds;
     int dw, dh;
@@ -253,6 +258,32 @@ struct HmlIgd {
     Engine eng[NENGINES];
     QEMUTimer *gt_timer;
     uint32_t gt_resets;
+    /* disegno 3D di prova (hml-igd-3d.h), spento di base */
+    bool d3d;
+    struct D3 *d3;
+    /* eu=on (hml-igd-eu.h, spento di base): esegue davvero VS e PS di Gen9; accende anche disegno-3d */
+    bool eu;
+    struct Eu *eu_st;
+    /* F12 (spenti di base): attribuzione=on (chi ha scritto ogni punto dello schermo, righe «a3d»), pulizia-gen9=on
+     * (colore delle pulizie veloci dalle DW12-15 della superficie), maschere=on (texture a un canale come copertura) */
+    bool d3attr, d3clr9, d3mask;
+    /* F12 (spenti di base): profondita=on (test di profondità e stencil, WM_HZ_OP, RT non scrivibile), copia-immagini=on
+     * (copie di WindowServer fra le immagini dello schermo), sfumature=on (tabelle Nx1 come gradienti radiali) */
+    bool d3ds, d3copy, d3grad;
+    bool d3texc;                   /* texture-colore=on: con più texture, quella a 4 canali (non Nx1) dà il colore */
+    bool d3yuv;                    /* yuv=on: luminanza R8 + crominanza R8G8 = video a due piani, convertito in RGB */
+    bool d3rtr;                    /* lettura-rt=on: PS che leggono il render target = blend «sopra» premoltiplicato */
+    /* inventario=on e blitter=on (F9, prova/f9 ba112e0, spenti di base): vedi hml-igd-inv.h */
+    bool inv, blit;
+    GHashTable *inv_cmds[NENGINES], *inv_seen, *inv_kernels, *inv_rt;
+    uint32_t inv_lines, inv_sba_lines, inv_draw_lines, inv_walker_lines, blt_lines;
+    struct InvState *inv_st;
+    struct InvPlane *inv_planes;
+    int inv_nplanes;
+    uint32_t inv_plane_next;
+    uint32_t bcs_swctrl;           /* BCS_SWCTRL 0x22200: tiling Y per XY_SRC_COPY_BLT e XY_COLOR_BLT */
+    uint64_t blt_done, blt_skipped, blt_other, blt_px, blt_screen;
+    uint64_t inv_draws, inv_draws_screen, inv_walkers, inv_last_screen_draw;
 };
 
 #define LOG(s, ...) do { if ((s)->debug) { fprintf(stderr, "hml-igd: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
@@ -965,8 +996,17 @@ static void flip_finish(HmlIgd *s, int p, int n)
     }
 }
 
+static void d3_note_scanout(HmlIgd *s, uint32_t surf);    /* hml-igd-3d.h */
+static void inv_plane_add(HmlIgd *s, int p, uint32_t gaddr);  /* hml-igd-inv.h */
+
 static void plane_flip(HmlIgd *s, int p, int n, uint32_t surf, bool async, int from)
 {
+    if (p == 0 && n == 0) {
+        d3_note_scanout(s, surf);
+    }
+    if (s->inv && n == 0) {
+        inv_plane_add(s, p, surf);
+    }
     static const char *const how[] = { "PLANE_SURF", "MI_DISPLAY_FLIP", "0x50080" };
     uint32_t live = R(s, PLANE_SURFLIVE(p) + PLANE(n)), ctl = R(s, PLANE_CTL(p) + PLANE(n));
     W(s, PLANE_SURF(p) + PLANE(n), surf);
@@ -1591,17 +1631,22 @@ static uint32_t gt_ring_head(const GtCtx *c, uint32_t n)
     return turns << 21 | o;
 }
 
+#define HML_EU
+#include "hml-igd-3d.h"
+#include "hml-igd-inv.h"
+#include "hml-igd-eu.h"
+
 /* Esegue una sequenza di comandi; buf = i comandi già letti (anello) oppure NULL e si legge dalla memoria (batch). */
 static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool ggtt, uint64_t va, int depth)
 {
     uint32_t i = 0;
     while (!c->bad) {
-        uint32_t d[8] = { 0 };
+        uint32_t d[16] = { 0 };          /* 16: i blit hanno 10 parole (F9) */
         if (buf) {
             if (i >= nbuf) {
                 return;
             }
-            for (int k = 0; k < 8 && i + k < nbuf; k++) {
+            for (int k = 0; k < 16 && i + k < nbuf; k++) {
                 d[k] = buf[i + k];
             }
         } else {
@@ -1614,7 +1659,7 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 return;
             }
             gt_mem(s, c, ggtt, va + 4ull * i, d, sizeof(d), false);
-            for (int k = 0; k < 8; k++) {
+            for (int k = 0; k < 16; k++) {
                 d[k] = le32_to_cpu(d[k]);
             }
         }
@@ -1630,6 +1675,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
         c->dwords++;
         c->total += !buf;
         c->noops += h == 0;
+        if (s->inv) {
+            inv_count(s, c->e, h);
+        }
         if (s->gt_debug && c->dwords < 400) {
             SAY("gt:   %s[%u] %08x %08x %08x %08x %08x %08x", depth ? "batch" : "anello", i, d[0], d[1], d[2], d[3],
                 d[4], d[5]);
@@ -1687,6 +1735,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                         v = le32_to_cpu(p[1]);
                     }
                     r &= 0x7FFFFC;
+                    if (r == 0x22200) {                            /* BCS_SWCTRL, con maschera nei bit alti */
+                        s->bcs_swctrl = (s->bcs_swctrl & ~(v >> 16)) | (v & (v >> 16) & 0xFFFF);
+                    }
                     if (display_reg(r)) {
                         reg_write(s, r, v);                        /* per esempio un cambio di immagine */
                     }
@@ -1774,6 +1825,12 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
         } else if (type == 3) {                                   /* 3D / media */
             uint32_t op = h >> 16;
             len = (op == 0x6904 || op == 0x780B || (h >> 27) == 0x0D) ? 1 : (h & 0xFF) + 2;
+            if (s->d3d) {                                         /* disegno-3d=on: stato 3D e 3DPRIMITIVE */
+                d3_cmd(s, c, buf ? buf + i : NULL, buf ? nbuf - i : 0, len, ggtt, va + 4ull * i);
+            }
+            if (s->inv) {
+                inv_3d(s, c, buf ? !c->pdp[0] : ggtt, d, len);
+            }
             if ((h & 0xFFFF0000) == 0x7A000000) {                 /* PIPE_CONTROL */
                 uint32_t f = d[1], op2 = (f >> 14) & 3;
                 bool idx = f & (1u << 21), g = idx || (f & (1u << 24));
@@ -1791,6 +1848,12 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
             }
         } else if (type == 2) {                                   /* 2D (copia) */
             len = (h & 0xFF) + 2;
+            if (s->d3d) {
+                d3_get(s)->op2[(h >> 22) & 0x7F]++;
+            }
+            if (s->inv || s->blit) {
+                gt_blt(s, c, buf ? !c->pdp[0] : ggtt, d, len);
+            }
         } else {
             gt_unknown(s, "comando", h);
         }
@@ -2158,6 +2221,13 @@ static void vblank_tick(void *opaque)
             "finiti=%u, interruzioni=%u, attesi dal motore=%u", (s->ticks + 1) / 60, s->flip_from[FLIP_MMIO],
             s->flip_from[FLIP_CS], s->flip_from[FLIP_50080], s->flip_moved, s->flip_done, s->flip_irq, s->flip_waits);
     }
+    if (s->d3d && (s->ticks + 1) % (60 * 60) == 0) {
+        d3_report(s, (s->ticks + 1) / 60);
+        eu_report(s, (s->ticks + 1) / 60);
+    }
+    if (s->inv && (s->ticks + 1) % (60 * 60) == 0) {
+        inv_summary(s, (s->ticks + 1) / 60);
+    }
     /* ogni 30 s: i registri GT letti più spesso (un driver che aspetta il motore 3D li interroga in giro) */
     if (++s->ticks % (60 * 30) == 0 && s->trace_gt) {
         GString *g = g_string_new(NULL);
@@ -2326,6 +2396,30 @@ static void line_to_xrgb(uint32_t *px, int n, uint32_t ctl)
     }
 }
 
+/* salva-schermo: scrive l'immagine XRGB come PPM (P6) in un file nuovo, con un nome temporaneo e poi rinominato */
+static void save_screen(HmlIgd *s, const char *tag, const uint8_t *img, int stride, int w, int h, uint32_t surf)
+{
+    g_autofree char *name = g_strdup_printf("%s-%s.ppm", s->save_path, tag);
+    g_autofree char *hdr = g_strdup_printf("P6\n%d %d\n255\n", w, h);
+    size_t hl = strlen(hdr), n = hl + (size_t)w * h * 3;
+    g_autofree uint8_t *buf = g_malloc(n);
+    memcpy(buf, hdr, hl);
+    uint8_t *o = buf + hl;
+    for (int y = 0; y < h; y++) {
+        const uint32_t *px = (const uint32_t *)(img + (size_t)y * stride);
+        for (int x = 0; x < w; x++) {
+            *o++ = px[x] >> 16;
+            *o++ = px[x] >> 8;
+            *o++ = px[x];
+        }
+    }
+    if (g_file_set_contents(name, (const char *)buf, n, NULL)) {
+        SAY("salva-schermo: scritto %s (%dx%d, %zu byte, piano da %#x)", name, w, h, n, surf);
+    } else {
+        SAY("salva-schermo: non riesco a scrivere %s", name);
+    }
+}
+
 static bool gfx_update(void *opaque)
 {
     HmlIgd *s = opaque;
@@ -2379,18 +2473,64 @@ static bool gfx_update(void *opaque)
     /* solo numeri nel registro (nessuna immagine): quanto è acceso lo schermo e se il contenuto cambia */
     uint32_t hash = 2166136261u;
     uint64_t lit = 0;
+    g_autofree uint32_t *hist = s->d3d ? g_new0(uint32_t, 4096) : NULL; /* disegno-3d=on: colori (4 bit per canale) */
     for (int y = 0; y < h; y += 4) {
         const uint32_t *px = (const uint32_t *)(out + y * ostride);
         for (int x = 0; x < w; x += 4) {
             hash = (hash ^ (px[x] & 0xFFFFFF)) * 16777619u;
             lit += (px[x] & 0xF0F0F0) != 0;
+            if (hist) {
+                hist[(px[x] >> 12 & 0xF00) | (px[x] >> 8 & 0xF0) | (px[x] >> 4 & 0xF)]++;
+            }
         }
     }
     if (hash != s->last_hash) {
         s->last_hash = hash;
         s->img_changes++;
-        SAY("monitor: contenuto %dx%d da %#x (tiling %d): %u%% di punti accesi, cambiato %u volte", w, h, surf, tiling,
-            (unsigned)(lit * 100 / ((uint64_t)((w + 3) / 4) * ((h + 3) / 4))), s->img_changes);
+        char colors[200] = "";
+        if (hist) {
+            unsigned n = 0;
+            uint64_t tot = 0;
+            for (int i = 0; i < 4096; i++) {
+                n += hist[i] != 0;
+                tot += hist[i];
+            }
+            int len = snprintf(colors, sizeof(colors), ", %u colori diversi; i più frequenti (RGB a 4 bit):", n);
+            for (int k = 0; k < 5 && tot; k++) {                  /* solo numeri: colore e percentuale */
+                int best = 0;
+                for (int i = 1; i < 4096; i++) {
+                    best = hist[i] > hist[best] ? i : best;
+                }
+                if (!hist[best]) {
+                    break;
+                }
+                len += snprintf(colors + len, sizeof(colors) - len, " %03x=%u%%", best,
+                                (unsigned)(hist[best] * 100 / tot));
+                hist[best] = 0;
+            }
+        }
+        SAY("monitor: contenuto %dx%d da %#x (tiling %d): %u%% di punti accesi, cambiato %u volte%s", w, h, surf, tiling,
+            (unsigned)(lit * 100 / ((uint64_t)((w + 3) / 4) * ((h + 3) / 4))), s->img_changes, colors);
+    }
+    if (s->save_path && *s->save_path) {
+        /* ogni 5 minuti un file con il minuto nel nome; ogni 30 secondi, se il contenuto è cambiato, «ultima» (così
+         * resta l'ultima immagine prima dello spegnimento) */
+        int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+        if (!s->save_t0) {
+            s->save_t0 = now;
+            s->save_next_min = 5;
+        }
+        if (now - s->save_t0 >= (int64_t)s->save_next_min * 60000) {
+            char tag[24];
+            snprintf(tag, sizeof(tag), "%02umin", s->save_next_min);
+            save_screen(s, tag, out, ostride, w, h, surf);
+            s->save_next_min += 5;
+        }
+        if (now - s->save_last_ms >= 30000 && hash != s->save_hash) {
+            s->save_last_ms = now;
+            s->save_hash = hash;
+            save_screen(s, "ultima", out, ostride, w, h, surf);
+        }
     }
     qemu_console_update_full(s->con);
     return true;
@@ -2540,6 +2680,9 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     }
     skl_model = s->skl;
     kbl_model = s->kbl;
+    if (s->eu) {
+        s->d3d = true;                                     /* eu=on usa lo stato 3D seguito da disegno-3d */
+    }
     s->xres = s->xres != RES_AUTO ? s->xres : s->kbl ? HML_KBL_HACTIVE : 1920;
     s->yres = s->yres != RES_AUTO ? s->yres : s->kbl ? HML_KBL_VACTIVE : 1080;
     if (s->stolen_mb != 64 && !(s->kbl && s->stolen_mb == 32)) {
@@ -2571,6 +2714,11 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     build_edid(s);
     s->regs = g_new0(uint32_t, REGS_SIZE / 4);
     s->seen = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
+    if (s->inv || s->blit) {
+        s->inv_st = g_new0(InvState, NENGINES);
+        s->inv_planes = g_new0(InvPlane, INV_MAX_PLANES);
+        inv_init(s);
+    }
     s->gtt = g_new0(uint64_t, GTT_ENTRIES);
 
     int port = monitor_index(s);
@@ -2669,6 +2817,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_STRING("edid", HmlIgd, edid_file),
     DEFINE_PROP_STRING("lspcon", HmlIgd, lspcon_mode_prop),
     DEFINE_PROP_STRING("monitor", HmlIgd, monitor_port),
+    DEFINE_PROP_STRING("salva-schermo", HmlIgd, save_path),             /* F14: PPM del piano mostrato, solo per artifact cifrati */
     DEFINE_PROP_UINT32("lspcon-vendor", HmlIgd, lspcon_vendor, 0),
     DEFINE_PROP_UINT32("xres", HmlIgd, xres, RES_AUTO),                 /* 1920x1080; con modello=kbl 1920x1280 */
     DEFINE_PROP_UINT32("yres", HmlIgd, yres, RES_AUTO),
@@ -2679,6 +2828,19 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("trace-gt", HmlIgd, trace_gt, false),
     DEFINE_PROP_BOOL("gt", HmlIgd, gt, true),
     DEFINE_PROP_BOOL("gt-debug", HmlIgd, gt_debug, false),             /* motore 3D vuoto (off = motori fermi, come prima) */
+    DEFINE_PROP_BOOL("disegno-3d", HmlIgd, d3d, false),
+    DEFINE_PROP_BOOL("eu", HmlIgd, eu, false),                         /* F13: VS e PS eseguiti (hml-igd-eu.h) */
+    DEFINE_PROP_BOOL("inventario", HmlIgd, inv, false),               /* F9: che cosa arriva ai motori (righe «inv») */
+    DEFINE_PROP_BOOL("blitter", HmlIgd, blit, false),                  /* F9: XY_SRC_COPY/FAST_COPY/COLOR_BLT eseguiti */                /* prova: disegna i 3DPRIMITIVE (hml-igd-3d.h) */
+    DEFINE_PROP_BOOL("attribuzione", HmlIgd, d3attr, false),           /* F12: chi scrive i punti dello schermo (righe «a3d») */
+    DEFINE_PROP_BOOL("pulizia-gen9", HmlIgd, d3clr9, false),           /* F12: colore delle pulizie veloci dalle DW12-15 */
+    DEFINE_PROP_BOOL("maschere", HmlIgd, d3mask, false),               /* F12: texture a un canale = copertura del colore */
+    DEFINE_PROP_BOOL("profondita", HmlIgd, d3ds, false),               /* F12: profondità e stencil veri */
+    DEFINE_PROP_BOOL("copia-immagini", HmlIgd, d3copy, false),         /* F12: copie fra le immagini dello schermo */
+    DEFINE_PROP_BOOL("sfumature", HmlIgd, d3grad, false),              /* F12: gradienti radiali dalle tabelle Nx1 */
+    DEFINE_PROP_BOOL("texture-colore", HmlIgd, d3texc, false),         /* F12: la texture a 4 canali dà il colore */
+    DEFINE_PROP_BOOL("yuv", HmlIgd, d3yuv, false),                     /* F12: video a due piani (sfondo) in RGB */
+    DEFINE_PROP_BOOL("lettura-rt", HmlIgd, d3rtr, false),              /* F12: blend dello shader come «sopra» (non provata) */
 };
 
 static const VMStateDescription vmstate_hml_igd = {

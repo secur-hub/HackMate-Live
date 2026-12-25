@@ -97,9 +97,9 @@ on:
         type: string
         default: ""
       salva_schermo:
-        description: "si = l'immagine del monitor finto (screendump di QEMU) ogni 2 minuti e alla fine, solo in un artifact PERSONALE-cifrato-schermo-... cifrato con CHIAVE_PERSONALE (mai in chiaro fuori dalla macchina, tenuto 3 giorni); no = nessuna immagine"
+        description: "si = il simulatore salva le immagini dello schermo (salva-schermo, ogni 5 min e l'ultima): solo cifrate con CHIAVE_PERSONALE nell'artifact PERSONALE-cifrato-schermo-simulato-<run>, mai in chiaro"
         type: choice
-        options: ["no", si]
+        options: ["no", "si"]
         default: "no"
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
@@ -474,10 +474,6 @@ jobs:
           ( sleep 60; while true; do
               echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; $(sudo grep -a 'monitor:' /work/igd.log 2>/dev/null | grep -v contenuto | tail -1 | cut -c10-); $(sudo grep -a 'monitor: contenuto' /work/igd.log 2>/dev/null | tail -1 | cut -c19-)"
               echo "screendump /work/igd.ppm igd" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
-              # salva_schermo=si: una copia ogni 2 minuti, compressa, solo nella cartella della macchina (si cifra dopo)
-              if [ "$SALVA_SCHERMO" = si ] && [ $(( 10#$(date +%M) % 2 )) = 0 ] && [ -s /work/igd.ppm ]; then
-                sudo mkdir -p /work/schermo && sudo sh -c "gzip -c /work/igd.ppm > /work/schermo/igd-$(date -u +%H%M).ppm.gz" || true
-              fi
               # per quando macOS si ferma prima di scrivere sulla seriale: registri del processore virtuale e l'area
               # dei registri del kernel che il caricatore di Anathema tiene in memoria (0x6000000, ANXLOG01)
               echo "info registers" | sudo socat - UNIX-CONNECT:/work/mon.sock > /work/cpu-stato.txt 2>&1 || true
@@ -503,11 +499,14 @@ jobs:
               done ) &
             guardia=$!
           fi
+          # salva_schermo=si (F14): le immagini restano solo in /work/schermo, poi si cifrano e si cancellano
+          SALVA=
+          if [ "$SALVA_SCHERMO" = si ]; then sudo mkdir -p /work/schermo; SALVA=",salva-schermo=/work/schermo/giro$giro"; fi
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-igd \
             timeout "$secs" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$CPU" -display none -no-reboot \
               -global driver=cfi.pflash01,property=secure,value=on \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
-              -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO,$IGD$TRACCIA$IGD_EXTRA${SIMULATORE:+,$SIMULATORE}" \
+              -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO,$IGD$TRACCIA$IGD_EXTRA${SIMULATORE:+,$SIMULATORE}$SALVA" \
               -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
               -m 8G -smp 1 $VGA -serial file:/work/serial.log $NET \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
@@ -521,10 +520,6 @@ jobs:
           done
           kill "$watcher" 2>/dev/null || true
           run=$(( $(date +%s) - t0 ))
-          # salva_schermo=si: l'ultima immagine (QEMU è già spento: si tiene l'ultimo screendump del giro)
-          if [ "$SALVA_SCHERMO" = si ] && [ -s /work/igd.ppm ]; then
-            sudo mkdir -p /work/schermo && sudo sh -c 'gzip -c /work/igd.ppm > /work/schermo/igd-ultima.ppm.gz' || true
-          fi
           echo "QEMU è rimasto acceso $((run / 60)) minuti e $((run % 60)) secondi"
           [ "$run" -ge 60 ] || { sudo cat /work/igd.log; echo "::error::QEMU si è fermato subito"; exit 1; }
 
@@ -554,7 +549,27 @@ jobs:
             echo "== client dello schermo (IOAccelDisplayPipe, tipo 4): selettori usati"; grep -a "traccia IOKit IntelAccelerator tipo 4" serial.log | cut -c1-460 | tail -6 || true
           fi
           echo "== motore 3D: lavoro fatto e messaggi"; grep -a "hml-igd: gt: \|hml-igd: gt lavori" igd.log | awk '!s[$0]++' | head -60 || true
+          if grep -aq "hml-igd: inv " igd.log; then
+            echo "== blitter e inventario (F9): riepiloghi, ultimi"; grep -a "hml-igd: inv \(comandi\|riepilogo\|superfici\)" igd.log | tail -8 | cut -c1-1500 || true
+            echo "== blitter (F9): primi"; grep -a "hml-igd: inv blit" igd.log | head -20 | cut -c1-500 || true
+          fi
+          if grep -aq "hml-igd: d3d" igd.log; then
+            echo "== disegno 3D di prova (hml-igd-3d.h): kernel, primi disegni, riepiloghi"; grep -a "hml-igd: d3d" igd.log | cut -c1-900 | head -400 || true
+            echo "== disegno 3D di prova: ultime righe"; grep -a "hml-igd: d3d" igd.log | cut -c1-900 | tail -60 || true
+            echo "== disegno 3D di prova: contenuto del monitor, ultime righe"; grep -a "monitor: contenuto" igd.log | tail -8 || true
+            if grep -aq "hml-igd: d3d eu" igd.log; then
+              echo "== interprete EU (eu=on, hml-igd-eu.h): kernel e primi disegni"; grep -a "hml-igd: d3d eu: " igd.log | cut -c1-900 | head -120 || true
+              echo "== interprete EU: riepiloghi"; grep -a "hml-igd: d3d eu [0-9]" igd.log | cut -c1-1800 | tail -24 || true
+              echo "== interprete EU: monitor (tutte le righe)"; grep -a "monitor: contenuto" igd.log | tail -40 || true
+            fi
+            if grep -aq "hml-igd: a3d" igd.log; then
+              echo "== attribuzione (F12): chi scrive i punti dello schermo, prime righe"; grep -a "hml-igd: a3d" igd.log | cut -c1-1200 | head -150 || true
+              echo "== attribuzione (F12): ultime righe"; grep -a "hml-igd: a3d" igd.log | cut -c1-1200 | tail -150 || true
+              echo "== attribuzione (F12): primo disegno sullo schermo di ogni scrittore"; grep -a -A4 "primo sullo schermo" igd.log | grep -a "hml-igd: d3d" | cut -c1-900 | head -200 || true
+            fi
+          fi
           echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
+          echo "== salva-schermo: file scritti (solo nomi e misure)"; grep -a "salva-schermo" igd*.log | grep -v ultima | head -20 || true; echo "ultima: $(grep -ac 'salva-schermo: scritto .*ultima' igd.log) volte"
           if [ -f rete.pcap ]; then
             echo "== rete: traffico (solo numeri)"; sudo python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/conta-rete.py" rete.pcap || true
             echo "== rete: kernel"; grep -aiE "AnathemaGbE|IONetworking|Ethernet|en0|link (up|down)|sandbox_check_network" serial.log | awk '!s[$0]++' | head -40
@@ -620,33 +635,38 @@ jobs:
           mkdir -p /work/rapporto && sudo chmod a+r serial-giro*.log igd-giro*.log 2>/dev/null || true
           cp serial*.log igd*.log kcbuild-intel.log chiavetta-intel.log giudice-lista.txt HMLMetal.log /work/rapporto/ 2>/dev/null || true
 
-      - name: Immagini dello schermo cifrate (salva_schermo=si)
+      - name: "Schermo simulato: cifra e cancella le immagini in chiaro"
         if: always() && env.SALVA_SCHERMO == 'si'
         env:
           CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
         run: |
-          # regola: un'immagine di macOS non esce mai in chiaro da questa macchina; si cifra, si cancella il chiaro,
-          # si carica solo il file cifrato. Nel registro solo numeri (quante immagini, dimensione, sha256 del cifrato)
-          sudo mkdir -p /work/cifrato
-          n=$(ls /work/schermo/*.ppm.gz 2>/dev/null | wc -l)
-          echo "immagini dello schermo: $n"
-          if [ "$n" -gt 0 ]; then
-            f="/work/cifrato/PERSONALE-cifrato-schermo-$MODELLO-$GITHUB_RUN_ID.tar.enc"
-            sudo tar -C /work/schermo -cf - . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:CHIAVE | sudo tee "$f" >/dev/null
-            sudo chmod a+r "$f"
-            echo "cifrato: $(basename "$f") $(stat -c %s "$f") byte, sha256 $(sha256sum "$f" | cut -d' ' -f1)"
+          set -o pipefail
+          sudo mkdir -p /work/consegna-schermo && sudo chmod 777 /work/consegna-schermo
+          f=/work/consegna-schermo/schermo-simulato-${{ github.run_id }}.tar.zst.aes
+          if [ -d /work/schermo ] && [ -n "$(sudo ls -A /work/schermo)" ]; then
+            echo "== immagini salvate (solo nomi e dimensioni)"; sudo ls -l /work/schermo | awk 'NR>1 {print $5, $9}'
+            sudo tar -C /work -cf - schermo | zstd -q -T0 -3 \
+              | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:CHIAVE -out "$f"
+          else
+            echo "::warning::Nessuna immagine dello schermo salvata."
           fi
-          sudo rm -rf /work/schermo /work/igd.ppm
-          echo "NOME_CIFRATO=PERSONALE-cifrato-schermo-$MODELLO-$GITHUB_RUN_ID" >> "$GITHUB_ENV"
+          # i file in chiaro non devono restare sulla macchina: le immagini del simulatore e lo screendump del monitor
+          sudo rm -rf /work/schermo
+          sudo rm -f /work/igd.ppm
+          if [ -f "$f" ]; then
+            echo "== file cifrato (nome, byte, sha256)"
+            echo "$(basename "$f") $(stat -c %s "$f")"
+            sha256sum "$f" | tee "$f.sha256"
+          fi
 
-      - name: Carica le immagini cifrate
-        if: always() && env.SALVA_SCHERMO == 'si' && env.NOME_CIFRATO != ''
+      - name: "Schermo simulato: carica il file cifrato"
+        if: always() && env.SALVA_SCHERMO == 'si'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.NOME_CIFRATO }}
-          path: /work/cifrato/
+          name: PERSONALE-cifrato-schermo-simulato-${{ github.run_id }}
+          path: /work/consegna-schermo/
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 7
 
       - name: Carica i registri
         if: always()

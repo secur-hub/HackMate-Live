@@ -92,3 +92,88 @@ scritte da zero in `hml-igd-kbl.h`: non sono la copia di quelle vere (la VBT ver
   addestrato di nuovo. Le attese vere dell'alimentazione non sono imitate: tutto è immediato.
 - «IMMAGINE» vuol dire segnale giusto, non pannello illuminato. La retroilluminazione ha una riga sua: «pannello:
   retroilluminazione accesa (P%)» oppure «SPENTA: sul PC vero lo schermo sarebbe nero».
+
+## Disegno 3D di prova (disegno-3d=on, spento di base)
+
+Il motore 3D è «vuoto»: con Metal la scrivania la compone `CompositorMetal`, ma senza esecuzione degli shader lo
+schermo restava nero. Con `disegno-3d=on` (file `hml-igd-3d.h`) il simulatore segue lo stato 3D di Gen9 e a ogni
+`3DPRIMITIVE` disegna sul render target vero senza eseguire le istruzioni EU («emulazione ad alto livello»):
+
+- dello shader dei pixel legge solo i messaggi SEND/SENDS: quale binding table è il render target, quali texture e
+  sampler legge, se legge un buffer; da lì il disegno è «texture», «colore» (dai vertici o dalle costanti) o
+  «riempimento» (vertici tirati dal VS, colore da un buffer: il clear di Metal);
+- le posizioni vengono dal primo elemento dei vertici: Core Animation le dà in punti dello schermo e il VS le moltiplica
+  per una matrice 2/L, -2/A, -1, 1 nelle costanti (3DSTATE_CONSTANT_VS), che il simulatore cerca da solo;
+- riempie triangoli e rettangoli con il campionamento al punto più vicino, il blend del BLEND_STATE, tiling lineare,
+  X e Y, i formati a 8 e 10 bit e quelli a mezza precisione; i fast clear di Gen9 riempiono con il colore a un bit.
+
+Le texture (sfondo, finestre) arrivano con `XY_FAST_COPY_BLT` sul bcs: insieme serve `blitter=on` (di F9, file
+`hml-igd-inv.h`, preso da `prova/f9`). Nel registro solo numeri: comandi più usati, forma dei kernel (hash, byte, nomi
+delle istruzioni), i primi disegni, un riepilogo ogni 60 s, e con il monitor i colori diversi e i più frequenti.
+`prove/prova-3d.c` prova il file fuori da QEMU. In `prova-igpu-macos` si passa con l'input `simulatore`
+(per esempio `disegno-3d=on,blitter=on`).
+
+Opzioni in più (F12, ramo `prova/f12`, tutte spente di base; servono con `disegno-3d=on`):
+
+- `attribuzione=on`: per ogni immagine grande (lo schermo e quelle di composizione) ricorda chi ha scritto ogni punto
+  («scrittore» = impronta del PS + modo di disegno + formato della texture) e ogni 60 s scrive righe `a3d` con le
+  percentuali, il colore a 4 bit di ogni scrittore, chi aveva scritto la sua texture (un altro scrittore o il blitter)
+  e le pulizie veloci. Solo numeri.
+- `profondita=on`: test di profondità e di stencil sui buffer veri (3DSTATE_DEPTH_BUFFER, STENCIL_BUFFER in tiling W,
+  WM_DEPTH_STENCIL, WM_HZ_OP con CLEAR_PARAMS) e niente colore se 3DSTATE_PS_BLEND dice che il PS non ha un RT
+  scrivibile.
+- `copia-immagini=on`: i disegni con le posizioni tirate dal VS che leggono una texture uguale al render target (stesso
+  formato, tiling e passo) sono le copie di WindowServer fra le immagini dello schermo: si copia il rettangolo di
+  taglio (fuori dalle zone cambiate le due immagini sono già uguali).
+- `sfumature=on`: una texture Nx1 con coordinate da -1 a 1 è un gradiente radiale (distanza dal centro).
+- `texture-colore=on`: se il PS campiona più texture, il colore viene dalla prima a 4 canali che non è Nx1 (non dalla
+  maschera di rumore R8 o dalla tabella del gradiente).
+- `maschere=on`: le texture a un canale (R8, A8, R16) sono la copertura del colore dei vertici (o delle costanti).
+- `pulizia-gen9=on`: il colore delle pulizie veloci dalle DW12-15 della superficie (Skylake), non dai bit della DW7.
+- `yuv=on`: un PS che campiona [0] R8 (o R16) e [1] R8G8 (o R16G16) legge un video a due piani (luminanza e
+  crominanza, come lo sfondo animato 3840x2160 della scrivania): si converte in RGB con BT.709 (16-235).
+- `lettura-rt=on` (non ancora provata con macOS): un PS che legge il render target (messaggio della render cache di
+  tipo 1101b) fa il blend da sé; con il blend spento si disegna come «sopra» premoltiplicato. Nel registro i kernel
+  dicono quante «letture RT» hanno.
+
+Con macOS (F12, run `51710733540`): le opzioni che servono sono `copia-immagini=on` (senza, le immagini dello schermo
+restano a un vecchio contenuto: il bianco o il nero) e `yuv=on` (lo sfondo è un video 3840x2160 a due piani);
+`texture-colore=on` in quella run ha peggiorato le cose (ha preso una texture di rumore 32x32 per il PS del gradiente).
+
+## Shader veri (eu=on, spento di base)
+
+Con `eu=on` (file `hml-igd-eu.h`, accende anche `disegno-3d`) ogni `3DPRIMITIVE` prova prima la strada vera: i vertici
+come il VF, il vertex shader eseguito davvero (SIMD8, scrittura della VUE con i messaggi URB), la posizione con la
+viewport, triangoli e RECTLIST a gruppi di 2x2 punti, il pixel shader eseguito davvero (SIMD8/16/32, carico di Gen9 con
+baricentriche, costanti e piani per `pln`) con i messaggi del campionatore, le letture di dati e la scrittura del render
+target con il blend. Le istruzioni compatte si espandono con le tabelle di Gen8/Gen9; i kernel si decodificano una volta
+sola, per impronta. Se manca un'istruzione o un messaggio il disegno torna alla strada di `disegno-3d` e il motivo si
+conta: righe «d3d eu» con i kernel eseguibili o no, i motivi dei ritorni, l'inventario di che cosa manca (numero di
+kernel), le istruzioni e i messaggi eseguiti, il tempo. `prove/prova-eu.c` prova l'interprete fuori da QEMU con kernel
+scritti a mano (nessun kernel di macOS); con `PROVA_EU_TEMPO=1` misura un disegno 1920x1080. Esempio per
+`prova-igpu-macos`: `simulatore=eu=on,blitter=on,inventario=on`.
+
+## Shader veri insieme alle opzioni di F12, e immagini dello schermo cifrate (F14, ramo `prova/f14`)
+
+Il ramo unisce `eu=on` (F13) con le opzioni di F12. Con `eu=on` le opzioni di disegno di F12 (`copia-immagini`, `yuv`,
+`maschere`, `lettura-rt`, `profondita`, `sfumature`, `texture-colore`, `pulizia-gen9`) valgono solo per i disegni che
+tornano alla strada di `disegno-3d` (per tempo, kernel senza EOT, istruzioni che mancano): quando il VS e il PS sono
+eseguiti davvero, le copie con le posizioni del VS, il video a due piani e le letture del render target li fanno gli
+shader stessi. Restano spente di base e separate; `texture-colore` è da non usare.
+
+`attribuzione=on` conta anche i disegni degli shader veri: hanno uno scrittore di tipo 6, «shader veri (eu)», con i
+punti scritti sul render target e i colori più frequenti, come gli altri scrittori (righe `a3d`).
+
+`salva-schermo=PERCORSO` (spento di base): il simulatore scrive in file PPM (P6, grezzi) l'immagine del piano che il
+monitor mostra: `PERCORSO-05min.ppm`, `-10min`, `-15min`, ... ogni 5 minuti, e `PERCORSO-ultima.ppm` riscritta al
+massimo ogni 30 secondi quando il contenuto cambia (resta l'ultima prima dello spegnimento). Nel registro vanno solo il
+nome, le misure e la dimensione del file. **Le immagini sono di macOS: non si pubblicano mai in chiaro.** In
+`prova-igpu-macos` si accende con l'input `salva_schermo=si`: alla fine i file si mettono in un tar, si comprimono e si
+cifrano con `CHIAVE_PERSONALE` sulla macchina della prova, i file in chiaro si cancellano e si carica soltanto
+l'artifact `PERSONALE-cifrato-schermo-simulato-<run>` (7 giorni). Nel registro restano il nome, i byte e lo sha256 del
+file cifrato. Per aprirlo sul proprio computer:
+
+    openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in schermo-simulato-RUN.tar.zst.aes | zstd -d | tar -xf -
+
+(la chiave la chiede openssl). Esempio: `simulatore=eu=on,blitter=on,copia-immagini=on,yuv=on,maschere=on,lettura-rt=on,attribuzione=on`
+con `salva_schermo=si`.
