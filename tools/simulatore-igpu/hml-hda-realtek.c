@@ -5,7 +5,7 @@
  * Spento se non lo si chiede: è un dispositivo a parte, da mettere sul collegamento HDA, di solito all'indirizzo 0, anche
  * insieme al codec HDMI finto (hml-hda-hdmi all'indirizzo 2) sullo stesso controller hml-hda-a170, come su un PC vero.
  *
- *   -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a0[,modello=alc892][,muto-coef7=on][,prese=14,1b][,uscita=0x14]
+ *   -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a0[,modello=alc892][,muto-coef7=on][,prese=14:1b][,uscita=0x14]
  *
  * modello: alc887, alc892 (predefinito), alc897, alc662, alc1150, alc1220. Cambiano l'ID (quello vero), la revisione, il
  * numero di DAC (3 sull'ALC662), le configurazioni dei piedini (valori tipici di schede H110/Z170) e quale coefficiente
@@ -28,9 +28,10 @@
  * Il volume del DAC è applicato. Altrimenti silenzio e una riga «AUDIO MUTO: motivo»; quando passa, «SUONO: pin 0x14
  * ...». Ogni 5 s di suono una riga con quanto ne è arrivato e il picco. I flussi di registrazione ricevono silenzio.
  *
- * prese: i piedini con qualcosa attaccato (esadecimale senza 0x, separati da virgole; predefinito 14 = casse sulla
- * verde). Si cambia anche a macchina accesa (qom-set /machine/peripheral/ID prese 14,1b: «infila le cuffie»): il codec
- * manda la risposta non richiesta ai piedini che la vogliono, come quello vero.
+ * prese: i piedini con qualcosa attaccato (esadecimale senza 0x, separati da due punti o, con qom-set, da virgole;
+ * predefinito 14 = casse sulla verde). Sulla riga di -device la virgola separa le opzioni: prese=14:1b (o 14,,1b).
+ * Si cambia anche a macchina accesa (qom-set /machine/peripheral/ID prese 14,1b: «infila le cuffie»): il codec manda
+ * la risposta non richiesta ai piedini che la vogliono, come quello vero.
  *
  * Non imitati: il PLL (coefficienti 0x0a o 0x04 che Linux azzera anche), i modi «headset» dei portatili, la separazione
  * delle uscite posteriori quando il driver ne cambia il compito (retasking: si guarda solo il controllo del piedino), il

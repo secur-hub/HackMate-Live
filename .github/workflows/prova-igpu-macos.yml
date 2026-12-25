@@ -88,10 +88,9 @@ on:
         options: ["no", ioaudiohda, ioaudiohda-realtek, anathemahda-realtek, ioaudiohda-orig, ioaudiohda-esca, gfxhda]
         default: "no"
       codec_analogico:
-        description: "Con audio=*-realtek: il modello del codec Realtek finto (hml-hda-realtek). alc892 = sei prese dietro più il pannello frontale; alc887 e alc662 = tre prese dietro più il pannello frontale"
-        type: choice
-        options: [alc892, alc887, alc897, alc662, alc1150, alc1220]
-        default: alc892
+        description: "Con audio=*-realtek: il modello del codec Realtek finto (hml-hda-realtek) e le sue opzioni, come per -device (alc892, alc887, alc897, alc662, alc1150, alc1220; per esempio alc892,muto-coef7=on oppure alc897,prese=14:1b,uscita=0x1b: le prese si separano con i due punti, non con la virgola). alc892 = sei prese dietro più il pannello frontale; alc887 e alc662 = tre prese dietro più il pannello frontale"
+        type: string
+        default: "alc892"
       strada:
         description: "Come si rifà la chiavetta: ricerca = tools/ricerca-igpu/chiavetta-intel.sh da solo; live = come la live, con gli script di questo ramo messi come nella ISO (costruisci-in-alpine.sh intel e scrivi, con HML_AUDIO); metal=live vuol dire sempre live"
         type: choice
