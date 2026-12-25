@@ -152,3 +152,28 @@ conta: righe «d3d eu» con i kernel eseguibili o no, i motivi dei ritorni, l'in
 kernel), le istruzioni e i messaggi eseguiti, il tempo. `prove/prova-eu.c` prova l'interprete fuori da QEMU con kernel
 scritti a mano (nessun kernel di macOS); con `PROVA_EU_TEMPO=1` misura un disegno 1920x1080. Esempio per
 `prova-igpu-macos`: `simulatore=eu=on,blitter=on,inventario=on`.
+
+## Shader veri insieme alle opzioni di F12, e immagini dello schermo cifrate (F14, ramo `prova/f14`)
+
+Il ramo unisce `eu=on` (F13) con le opzioni di F12. Con `eu=on` le opzioni di disegno di F12 (`copia-immagini`, `yuv`,
+`maschere`, `lettura-rt`, `profondita`, `sfumature`, `texture-colore`, `pulizia-gen9`) valgono solo per i disegni che
+tornano alla strada di `disegno-3d` (per tempo, kernel senza EOT, istruzioni che mancano): quando il VS e il PS sono
+eseguiti davvero, le copie con le posizioni del VS, il video a due piani e le letture del render target li fanno gli
+shader stessi. Restano spente di base e separate; `texture-colore` è da non usare.
+
+`attribuzione=on` conta anche i disegni degli shader veri: hanno uno scrittore di tipo 6, «shader veri (eu)», con i
+punti scritti sul render target e i colori più frequenti, come gli altri scrittori (righe `a3d`).
+
+`salva-schermo=PERCORSO` (spento di base): il simulatore scrive in file PPM (P6, grezzi) l'immagine del piano che il
+monitor mostra: `PERCORSO-05min.ppm`, `-10min`, `-15min`, ... ogni 5 minuti, e `PERCORSO-ultima.ppm` riscritta al
+massimo ogni 30 secondi quando il contenuto cambia (resta l'ultima prima dello spegnimento). Nel registro vanno solo il
+nome, le misure e la dimensione del file. **Le immagini sono di macOS: non si pubblicano mai in chiaro.** In
+`prova-igpu-macos` si accende con l'input `salva_schermo=si`: alla fine i file si mettono in un tar, si comprimono e si
+cifrano con `CHIAVE_PERSONALE` sulla macchina della prova, i file in chiaro si cancellano e si carica soltanto
+l'artifact `PERSONALE-cifrato-schermo-simulato-<run>` (7 giorni). Nel registro restano il nome, i byte e lo sha256 del
+file cifrato. Per aprirlo sul proprio computer:
+
+    openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in schermo-simulato-RUN.tar.zst.aes | zstd -d | tar -xf -
+
+(la chiave la chiede openssl). Esempio: `simulatore=eu=on,blitter=on,copia-immagini=on,yuv=on,maschere=on,lettura-rt=on,attribuzione=on`
+con `salva_schermo=si`.

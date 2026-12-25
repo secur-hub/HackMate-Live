@@ -91,6 +91,11 @@ on:
         description: "Opzioni in più per la finta grafica hml-igd, scritte come per QEMU (per esempio disegno-3d=on: il disegno 3D di prova di hml-igd-3d.h, che disegna i 3DPRIMITIVE sul render target senza eseguire gli shader); vuoto = nessuna"
         type: string
         default: ""
+      salva_schermo:
+        description: "si = il simulatore salva le immagini dello schermo (salva-schermo, ogni 5 min e l'ultima): solo cifrate con CHIAVE_PERSONALE nell'artifact PERSONALE-cifrato-schermo-simulato-<run>, mai in chiaro"
+        type: choice
+        options: ["no", "si"]
+        default: "no"
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
         type: string
@@ -127,6 +132,7 @@ jobs:
       ADATTATORE: ${{ github.event.inputs.adattatore || 'inserisci' }}
       PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
       SIMULATORE: ${{ github.event.inputs.simulatore }}
+      SALVA_SCHERMO: ${{ github.event.inputs.salva_schermo || 'no' }}
       # cache-dylib di hao (github.com/lythka/hao, MIT): commit e impronte fissati, come in prova-metal-intel
       HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
       HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
@@ -160,7 +166,7 @@ jobs:
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
               -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f adattatore="$ADATTATORE" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" \
-              -f simulatore="$SIMULATORE" -f tentativo=$((TENTATIVO + 1))
+              -f simulatore="$SIMULATORE" -f salva_schermo="$SALVA_SCHERMO" -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
             echo "::error::Sei macchine sbagliate di fila: riprova più tardi."
@@ -468,11 +474,14 @@ jobs:
               done ) &
             guardia=$!
           fi
+          # salva_schermo=si (F14): le immagini restano solo in /work/schermo, poi si cifrano e si cancellano
+          SALVA=
+          if [ "$SALVA_SCHERMO" = si ]; then sudo mkdir -p /work/schermo; SALVA=",salva-schermo=/work/schermo/giro$giro"; fi
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-igd \
             timeout "$secs" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$CPU" -display none -no-reboot \
               -global driver=cfi.pflash01,property=secure,value=on \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
-              -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO,$IGD$TRACCIA$IGD_EXTRA${SIMULATORE:+,$SIMULATORE}" \
+              -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO,$IGD$TRACCIA$IGD_EXTRA${SIMULATORE:+,$SIMULATORE}$SALVA" \
               -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
               -m 8G -smp 1 $VGA -serial file:/work/serial.log $NET \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
@@ -535,6 +544,7 @@ jobs:
             fi
           fi
           echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
+          echo "== salva-schermo: file scritti (solo nomi e misure)"; grep -a "salva-schermo" igd*.log | grep -v ultima | head -20 || true; echo "ultima: $(grep -ac 'salva-schermo: scritto .*ultima' igd.log) volte"
           if [ -f rete.pcap ]; then
             echo "== rete: traffico (solo numeri)"; sudo python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/conta-rete.py" rete.pcap || true
             echo "== rete: kernel"; grep -aiE "AnathemaGbE|IONetworking|Ethernet|en0|link (up|down)|sandbox_check_network" serial.log | awk '!s[$0]++' | head -40
@@ -595,6 +605,39 @@ jobs:
           fi
           mkdir -p /work/rapporto && sudo chmod a+r serial-giro*.log igd-giro*.log 2>/dev/null || true
           cp serial*.log igd*.log kcbuild-intel.log HMLMetal.log /work/rapporto/ 2>/dev/null || true
+
+      - name: "Schermo simulato: cifra e cancella le immagini in chiaro"
+        if: always() && env.SALVA_SCHERMO == 'si'
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          set -o pipefail
+          sudo mkdir -p /work/consegna-schermo && sudo chmod 777 /work/consegna-schermo
+          f=/work/consegna-schermo/schermo-simulato-${{ github.run_id }}.tar.zst.aes
+          if [ -d /work/schermo ] && [ -n "$(sudo ls -A /work/schermo)" ]; then
+            echo "== immagini salvate (solo nomi e dimensioni)"; sudo ls -l /work/schermo | awk 'NR>1 {print $5, $9}'
+            sudo tar -C /work -cf - schermo | zstd -q -T0 -3 \
+              | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:CHIAVE -out "$f"
+          else
+            echo "::warning::Nessuna immagine dello schermo salvata."
+          fi
+          # i file in chiaro non devono restare sulla macchina: le immagini del simulatore e lo screendump del monitor
+          sudo rm -rf /work/schermo
+          sudo rm -f /work/igd.ppm
+          if [ -f "$f" ]; then
+            echo "== file cifrato (nome, byte, sha256)"
+            echo "$(basename "$f") $(stat -c %s "$f")"
+            sha256sum "$f" | tee "$f.sha256"
+          fi
+
+      - name: "Schermo simulato: carica il file cifrato"
+        if: always() && env.SALVA_SCHERMO == 'si'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PERSONALE-cifrato-schermo-simulato-${{ github.run_id }}
+          path: /work/consegna-schermo/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Carica i registri
         if: always()

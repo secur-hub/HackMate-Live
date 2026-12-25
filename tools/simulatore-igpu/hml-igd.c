@@ -224,6 +224,11 @@ struct HmlIgd {
     uint32_t flip_from[3], flip_moved, flip_done, flip_irq, flip_waits, flip_said;
     char last_status[160];
     uint32_t last_hash, img_changes;
+    /* salva-schermo=PERCORSO (F14, spento di base): immagini grezze (PPM) del piano mostrato dal monitor, solo per un
+     * artifact cifrato; nel registro solo nome, misure e dimensione del file */
+    char *save_path;
+    int64_t save_t0, save_last_ms;
+    uint32_t save_next_min, save_hash;
     char last_state[256];
     DisplaySurface *ds;
     int dw, dh;
@@ -2391,6 +2396,30 @@ static void line_to_xrgb(uint32_t *px, int n, uint32_t ctl)
     }
 }
 
+/* salva-schermo: scrive l'immagine XRGB come PPM (P6) in un file nuovo, con un nome temporaneo e poi rinominato */
+static void save_screen(HmlIgd *s, const char *tag, const uint8_t *img, int stride, int w, int h, uint32_t surf)
+{
+    g_autofree char *name = g_strdup_printf("%s-%s.ppm", s->save_path, tag);
+    g_autofree char *hdr = g_strdup_printf("P6\n%d %d\n255\n", w, h);
+    size_t hl = strlen(hdr), n = hl + (size_t)w * h * 3;
+    g_autofree uint8_t *buf = g_malloc(n);
+    memcpy(buf, hdr, hl);
+    uint8_t *o = buf + hl;
+    for (int y = 0; y < h; y++) {
+        const uint32_t *px = (const uint32_t *)(img + (size_t)y * stride);
+        for (int x = 0; x < w; x++) {
+            *o++ = px[x] >> 16;
+            *o++ = px[x] >> 8;
+            *o++ = px[x];
+        }
+    }
+    if (g_file_set_contents(name, (const char *)buf, n, NULL)) {
+        SAY("salva-schermo: scritto %s (%dx%d, %zu byte, piano da %#x)", name, w, h, n, surf);
+    } else {
+        SAY("salva-schermo: non riesco a scrivere %s", name);
+    }
+}
+
 static bool gfx_update(void *opaque)
 {
     HmlIgd *s = opaque;
@@ -2482,6 +2511,26 @@ static bool gfx_update(void *opaque)
         }
         SAY("monitor: contenuto %dx%d da %#x (tiling %d): %u%% di punti accesi, cambiato %u volte%s", w, h, surf, tiling,
             (unsigned)(lit * 100 / ((uint64_t)((w + 3) / 4) * ((h + 3) / 4))), s->img_changes, colors);
+    }
+    if (s->save_path && *s->save_path) {
+        /* ogni 5 minuti un file con il minuto nel nome; ogni 30 secondi, se il contenuto è cambiato, «ultima» (così
+         * resta l'ultima immagine prima dello spegnimento) */
+        int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+        if (!s->save_t0) {
+            s->save_t0 = now;
+            s->save_next_min = 5;
+        }
+        if (now - s->save_t0 >= (int64_t)s->save_next_min * 60000) {
+            char tag[24];
+            snprintf(tag, sizeof(tag), "%02umin", s->save_next_min);
+            save_screen(s, tag, out, ostride, w, h, surf);
+            s->save_next_min += 5;
+        }
+        if (now - s->save_last_ms >= 30000 && hash != s->save_hash) {
+            s->save_last_ms = now;
+            s->save_hash = hash;
+            save_screen(s, "ultima", out, ostride, w, h, surf);
+        }
     }
     qemu_console_update_full(s->con);
     return true;
@@ -2768,6 +2817,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_STRING("edid", HmlIgd, edid_file),
     DEFINE_PROP_STRING("lspcon", HmlIgd, lspcon_mode_prop),
     DEFINE_PROP_STRING("monitor", HmlIgd, monitor_port),
+    DEFINE_PROP_STRING("salva-schermo", HmlIgd, save_path),             /* F14: PPM del piano mostrato, solo per artifact cifrati */
     DEFINE_PROP_UINT32("lspcon-vendor", HmlIgd, lspcon_vendor, 0),
     DEFINE_PROP_UINT32("xres", HmlIgd, xres, RES_AUTO),                 /* 1920x1080; con modello=kbl 1920x1280 */
     DEFINE_PROP_UINT32("yres", HmlIgd, yres, RES_AUTO),
