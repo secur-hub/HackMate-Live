@@ -31,6 +31,7 @@
 #define EU_STEPS      200000         /* istruzioni al massimo per thread (protezione dai cicli) */
 #define EU_SAY_BAD    40             /* righe «kernel non eseguibile» al massimo */
 #define EU_SCRATCH    (128 * 1024)   /* memoria scratch del thread (offset di 12 bit in registri) */
+#define EU_BUDGET_NS  600000000      /* tempo per secondo oltre il quale i disegni tornano a disegno-3d */
 
 /* spazio dei registri di un thread: GRF, poi accumulatori, flag, indirizzi, zeri e un pozzo per le scritture nulle */
 #define EU_R_GRF      0
@@ -3280,6 +3281,9 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
     const char *why = NULL;
     char whybuf[200];
 #define EU_FALL(...) do { snprintf(whybuf, sizeof(whybuf), __VA_ARGS__); why = whybuf; goto end; } while (0)
+    if (d->win_ns > EU_BUDGET_NS) {                             /* oltre il 60% dell'ultimo secondo: la strada più leggera */
+        EU_FALL("tempo (oltre il 60%% del secondo)");
+    }
     uint32_t topo = st->topo ? st->topo : cmd[1] & 0x3F;
     if (topo != 4 && topo != 5 && topo != 6 && topo != 7 && topo != 0x0E && topo != 0x0F) {
         EU_FALL("topologia %s", d3_topo_name(topo));
