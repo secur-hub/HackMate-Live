@@ -243,6 +243,64 @@ class Report(ProbeCase):
         self.assertEqual(an.file_names(), ("anathema-report.txt", "anathema-report.html", "anathema-devices.txt"))
 
 
+class Processors(Report):
+    """One line on processors, cores and threads for macOS 27, and whether the all-processor test is advised."""
+
+    def cpu(self, *args, extra=" constant_tsc nonstop_tsc", **kwargs):
+        def tweak(m):
+            flags = kwargs.pop("flags", None)
+            flags = (fx.INTEL_FLAGS if "Intel" in args[0] else fx.AMD_FLAGS) if flags is None else flags
+            m.cpu(*args, flags=flags + extra, **kwargs)
+        return self.make(fx.build_desktop_z390, tweak)[0]
+
+    def test_skylake_desktop_of_a_friend(self):
+        rep = self.cpu("GenuineIntel", 6, 0x5E, 3, "Intel(R) Core(TM) i5-6600 CPU @ 3.30GHz", cores=4, threads=4)
+        self.assertEqual(rep["cpus"], {"sockets": 1, "cores": 4, "threads": 4, "default": "1", "try": True,
+                                       "why": "intel"})
+        line = [l for l in an.render_text(rep).splitlines() if l.startswith("Processori per macOS 27")]
+        self.assertEqual(line, ["Processori per macOS 27: 1 processore, 4 core, 4 thread; di base ne parte uno "
+                                "(cpus=1). Prova con tutti: consigliata (Intel Haswell o più recente con TSC "
+                                "invariante: come i PC su cui gli autori di Anathema arrivano alla scrivania con "
+                                "tutti i core)."])
+        self.assertNotIn("cpus=1", rep["body"], "the issue for Anathema's authors is unchanged")
+
+    def test_hyper_threading_and_ryzen(self):
+        rep = self.cpu("GenuineIntel", 6, 0x5E, 3, "Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz", cores=4, threads=8)
+        self.assertEqual((rep["cpus"]["cores"], rep["cpus"]["threads"], rep["cpus"]["try"]), (4, 8, True))
+        rep = self.cpu("AuthenticAMD", 0x19, 0x50, 0, "AMD Ryzen 5 5500", cores=6, threads=12)
+        self.assertEqual((rep["cpus"]["try"], rep["cpus"]["why"]), (True, "amd"))
+
+    def test_when_one_processor_stays(self):
+        cases = {
+            "one": self.cpu("GenuineIntel", 6, 0x5E, 3, "Intel(R) Celeron(R) G3900", cores=1, threads=1),
+            "virtual": self.cpu("GenuineIntel", 6, 0x5E, 3, "QEMU Virtual CPU", cores=4, threads=4, hypervisor=True),
+            "tsc": self.cpu("GenuineIntel", 6, 0x5E, 3, "Intel(R) Core(TM) i5-6600", cores=4, threads=4,
+                            extra=" constant_tsc"),
+            "hybrid": self.cpu("GenuineIntel", 6, 0x97, 2, "12th Gen Intel(R) Core(TM) i5-12600K", cores=10,
+                               threads=16, extra=" constant_tsc nonstop_tsc hybrid"),
+            "old": self.cpu("GenuineIntel", 6, 0x3A, 9, "Intel(R) Core(TM) i5-3570", cores=4, threads=4),
+        }
+        for why, rep in cases.items():
+            with self.subTest(why=why):
+                self.assertEqual((rep["cpus"]["try"], rep["cpus"]["why"], rep["cpus"]["default"]), (False, why, "1"))
+                self.assertIn("Prova con tutti: non consigliata", an.render_text(rep))
+
+    def test_unknown_flags_do_not_block_and_english(self):
+        from hwprobe import cpu as hcpu
+        facts = {"vendor": "intel", "class": "client", "candidates": [{"generation": 6}], "cores": 4, "threads": 4,
+                 "sockets": 1, "flags": {}}
+        self.assertTrue(hcpu.macos27_cpus(facts)["try"], "no flags line: unknown, not «absent»")
+        self.assertFalse(hcpu.macos27_cpus(facts, virtual=True)["try"])
+        self.assertEqual(hcpu.macos27_cpus(None)["why"], "one")
+        previous = hwprobe.get_language()
+        self.addCleanup(hwprobe.set_language, previous)
+        hwprobe.set_language("en")
+        self.assertEqual(hcpu.macos27_cpus_line(hcpu.macos27_cpus(facts)),
+                         "Processors for macOS 27: 1 processor, 4 cores, 4 threads; by default one starts (cpus=1). "
+                         "Trying all of them: advised (Intel Haswell or newer with an invariant TSC: like the PCs "
+                         "where Anathema's authors reach the desktop with all the cores).")
+
+
 class Cli(ProbeCase):
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
