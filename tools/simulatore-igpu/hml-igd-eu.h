@@ -3142,6 +3142,9 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
     uint32_t sbe1 = st->sbe[1];
     ps->nattr = MIN((int)((sbe1 >> 22) & 0x3F), 32);
     int sbe_ro = (sbe1 >> 5) & 0x3F;
+    if (!((sbe1 >> 28) & 1)) {                                  /* senza «Force»: l'offset viene da 3DSTATE_VS */
+        sbe_ro = (st->vs[8] >> 21) & 0x3F;
+    }
     bool swz_en = (sbe1 >> 21) & 1;
     for (int k = 0; k < ps->nattr; k++) {
         uint32_t acf = (dw->es->sbe_acf[k / 16] >> (2 * (k % 16))) & 3;

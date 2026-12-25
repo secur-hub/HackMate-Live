@@ -469,7 +469,7 @@ static void prova(HmlIgd *s, GtCtx *c)
     ps[7] = 6u << 16;                                               /* GRF 6 per costanti e attributi */
     uint32_t wm[2] = { 0x78140000, 1u << 11 };                     /* baricentriche prospettiche al punto */
     uint32_t pse[2] = { 0x784F0000, 1u << 31 | 1u << 8 };
-    uint32_t sbe[6] = { 0x781F0004, 1u << 22 | 1u << 11 | 1u << 5, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF };   /* 1 attributo dal posto 2 */
+    uint32_t sbe[6] = { 0x781F0004, 1u << 22 | 1u << 11 | 1u << 5 | 3u << 28, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF };   /* 1 attributo dal posto 2 */
     cmd(s, c, vs, 9); cmd(s, c, ps, 12); cmd(s, c, wm, 2); cmd(s, c, pse, 2); cmd(s, c, sbe, 6);
     uint32_t dr[4] = { 0x79000002, 0, 31u << 16 | 63, 0 };
     cmd(s, c, dr, 4);
@@ -716,7 +716,7 @@ static void misura(void)
     ps[7] = 6u << 16;
     uint32_t wm[2] = { 0x78140000, 1u << 11 };
     uint32_t pse[2] = { 0x784F0000, 1u << 31 | 1u << 8 };
-    uint32_t sbe[6] = { 0x781F0004, 1u << 22 | 1u << 11 | 1u << 5, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF };
+    uint32_t sbe[6] = { 0x781F0004, 1u << 22 | 1u << 11 | 1u << 5 | 3u << 28, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF };
     uint32_t dr[4] = { 0x79000002, 0, 1079u << 16 | 1919, 0 };
     uint32_t prim[7] = { 0x7B000005, 0, 3, 0, 1, 0, 0 };
     cmd(&s, &c, vbs, 5); cmd(&s, &c, ves, 5); cmd(&s, &c, topo, 2); cmd(&s, &c, bt, 2); cmd(&s, &c, sp, 2);
