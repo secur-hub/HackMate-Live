@@ -16,6 +16,13 @@ AHCI, VT-d, CFG Lock), product names untouched.
 from __future__ import annotations
 
 EN: dict[str, str] = {
+    # ------------------------------------------------------------------ report.py, audio in macOS 27
+    "AnathemaHDA (prese della scheda madre)": "AnathemaHDA (motherboard jacks)",
+    "IOAudioHDA (HDMI della grafica Intel)": "IOAudioHDA (Intel graphics HDMI)",
+    "proposto {driver}": "suggested {driver}",
+    "in alternativa {driver}": "alternatively {driver}",
+    "da provare {driver} (codec mai visto con questo driver)": "worth trying {driver} (codec never seen with this driver)",
+    "Audio sotto macOS 27": "Audio in macOS 27",
     # ------------------------------------------------------------------ igpu.py
     "GRAFICA INTEL (per la ricerca sui driver di Tahoe in macOS 27)":
         "INTEL GRAPHICS (for the research on Tahoe's drivers in macOS 27)",

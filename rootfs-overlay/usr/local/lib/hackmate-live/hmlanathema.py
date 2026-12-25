@@ -754,7 +754,8 @@ def install_targets() -> list[dict]:
 def intel_plan() -> dict:
     """I driver Intel adatti a questo computer, {} se non ce ne sono (o se la live non li ha).
     Quello di hwprobe.igpu.tahoe_driver() più 'network': la scheda Ethernet Intel che Anathema sa guidare, o "", e
-    'wifi': la scheda Wi-Fi Intel per cui serve itlwm, o "".
+    'wifi': la scheda Wi-Fi Intel per cui serve itlwm, o "", e, se c'è un codec audio da proporre, 'audio':
+    hwprobe.audio.anathema_audio() (la grafica Intel qui è quella dello schermo).
     'metal' diventa "no" se il processore non ha AVX2 (lo vuole il compilatore degli shader di Tahoe)."""
     if not (script_dir() / "intel" / "chiavetta-intel.sh").is_file():
         return {}
@@ -766,7 +767,23 @@ def intel_plan() -> dict:
                              doc.get("stolen_mb"))
     if plan and not _avx2():
         plan["metal"] = "no"
-    return dict(plan, network=igpu.ethernet_em(), wifi=igpu.wifi_itlwm()) if plan else {}
+    if not plan:
+        return {}
+    plan = dict(plan, network=igpu.ethernet_em(), wifi=igpu.wifi_itlwm())
+    sound = _audio_plan()
+    if sound.get("choice") or sound.get("alternative"):
+        plan["audio"] = sound
+    return plan
+
+
+# HML_AUDIO per chiavetta-intel.sh: "" (niente audio, come prima), AnathemaHDA (M27_HDA=1, solo le prese analogiche)
+# oppure IOAudioHDA corretto (HDMI della grafica Intel ed eventualmente l'analogico). Mai i due insieme.
+AUDIO_CHOICES = ("", "anathemahda", "ioaudiohda")
+
+
+def _audio_plan() -> dict:
+    from hwprobe import audio
+    return audio.audio_plan("/", screen_intel=True)
 
 
 def _avx2() -> bool:
@@ -779,7 +796,8 @@ def _intel_file() -> Path:
 
 def intel_state() -> dict:
     """Che cosa c'è nel caricatore: {} senza driver Intel, altrimenti {'modello', 'piattaforma', 'hdmi', 'rete',
-    'memoria', 'metal'}. metal=1: i pezzi Metal sono pronti e vanno sui dischi installati da ora in poi."""
+    'memoria', 'metal', 'audio'} ('audio' manca nei caricatori fatti prima). metal=1: i pezzi Metal sono pronti e
+    vanno sui dischi installati da ora in poi."""
     pairs = (line.partition("=") for line in hs.read(str(_intel_file())).splitlines() if "=" in line)
     return {k.strip(): v.strip() for k, _sep, v in pairs}
 
@@ -809,29 +827,33 @@ def wifi_error(ssid: str, key: str) -> str:
     return ""
 
 
-def intel_ready(plan: dict, network: bool | str = False, metal: bool = False) -> bool:
+def intel_ready(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "") -> bool:
     """La «chiavetta completa» ha già il caricatore per questa scheda (e, se richiesti, i pezzi Metal)? Allora non serve
     Internet. Gli stessi controlli di corredo_vale() in costruisci-in-alpine.sh."""
     if not plan or plan.get("needs_mb"):
         return False
     m27 = work_dir() / "m27"
     name = (f"{plan['model']}_{plan['platform'] or 'base'}_{plan['hdmi']}_{plan.get('memory') or 'intera'}"
-            f"_rete{_rete(network)}.img.zst")
+            f"_rete{_rete(network)}{'_audio' + audio if audio else ''}.img.zst")
     uuid = hs.read(str(m27 / "corredo/target_uuid")).strip()
     return bool((m27 / "corredo" / name).is_file() and uuid and uuid == hs.read(str(m27 / "target_uuid")).strip()
                 and hs.read(str(m27 / "corredo/anathema")).strip() == ANATHEMA_REV
                 and (not metal or hs.read(str(work_dir() / "metal/.pronto")).strip() == ANATHEMA_REV))
 
 
-def start_intel(plan: dict, network: bool | str = False, licenses: bool = False, metal: bool = False) -> tuple[bool, str]:
-    """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesti, la rete (_rete) e Metal."""
+def start_intel(plan: dict, network: bool | str = False, licenses: bool = False, metal: bool = False,
+                audio: str = "") -> tuple[bool, str]:
+    """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesti, la rete (_rete), Metal e
+    l'audio (uno di AUDIO_CHOICES)."""
+    if audio not in AUDIO_CHOICES:
+        return False, L("Scelta dell'audio sconosciuta.", "Unknown audio choice.")
     if not plan or not built():
         return False, L("Prima serve macOS 27 pronto e una grafica Intel conosciuta.",
                         "macOS 27 must be ready first, and the Intel graphics must be a known one.")
     if plan.get("needs_mb"):
         return False, intel_memory_text(plan)
     metal = metal and plan.get("metal") != "no"
-    ready = intel_ready(plan, network, metal)
+    ready = intel_ready(plan, network, metal, audio)
     free, need = _free_bytes(area_mnt()), READY_FREE if ready else INTEL_FREE + (METAL_FREE if metal else 0)
     if free < need:
         return False, L(f"Per i driver Intel servono circa {hs.human_size(need)} liberi nell'area di lavoro, ce ne "
@@ -839,10 +861,11 @@ def start_intel(plan: dict, network: bool | str = False, licenses: bool = False,
                         "su un disco.",
                         f"The Intel drivers need about {hs.human_size(need)} free in the work area, there are "
                         f"{hs.human_size(free)}. The complete stick has too little space: use a work area on a disk.")
-    return start("intel", licenses=licenses, ready=ready, extra={
-        "HML_MODELLO": plan["model"], "HML_IGPU": plan["platform"], "HML_HDMI": plan["hdmi"],
-        "HML_RETE": _rete(network), "HML_MEMORIA": plan.get("memory", ""),
-        "HML_METAL": "1" if metal else "0"})
+    extra = {"HML_MODELLO": plan["model"], "HML_IGPU": plan["platform"], "HML_HDMI": plan["hdmi"],
+             "HML_RETE": _rete(network), "HML_MEMORIA": plan.get("memory", ""), "HML_METAL": "1" if metal else "0"}
+    if audio:
+        extra["HML_AUDIO"] = audio
+    return start("intel", licenses=licenses, ready=ready, extra=extra)
 
 
 def remove_intel() -> tuple[bool, str]:
