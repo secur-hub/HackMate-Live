@@ -3214,6 +3214,48 @@ Solo lettura del nostro codice e di Anathema (`8083935` = 0.1.0, `d7a1104`, `mai
   nel simulatore (A36), niente di contrario da A37 e la strada di ritorno nella guida (`xargs-try.txt` con `cpus=1`). Per AMD
   e portatili si aspetta `ANATHEMA_REV` con `7d2d31f9`.
 
+#### A37: Intel veri di 6ª-9ª generazione con tutti i core: TSC, MADT, riposo, XCPM (25/12, finito; ramo `prova/a37`, `tools/ricerca-cpu/a37/`)
+
+Lettura di Anathema (`8083935`, `d7a1104`), del sorgente pubblico di XNU (`tsc.c`, `mp.c`, `pmCPU.c`, `cpuid.c`,
+`cpu_threads.c`, `cpu_topology.c`) e di `tsc_sync.c` di Linux. Nessuna run: sono cose del PC vero che QEMU non mostra.
+Dettagli in `RISULTATI.md`, script `raccogli-cpu.sh`.
+
+- **TSC fra i core:** su Skylake, Kaby Lake e Coffee Lake i contatori partono insieme. Se il firmware ne scrive uno, resta
+  visibile in `IA32_TSC_ADJUST`; Linux lo dice con `[Firmware Bug] TSC ADJUST ...` e lo corregge, macOS no. XNU scrive solo
+  «Unsynchronized TSC» e poi va in panic «Non-monotonic time» (`sched_prim.c`) già con 1-2 µs di sfasamento. La 0.1.0 non
+  corregge; il `main` (`7d2d31f9`) allinea ogni core all'avvio e dopo S3, ma non le scritture del firmware durante il
+  funzionamento. **Prima della prova di A35 si lancia lo script dalla live:** se `TSC_ADJUST` è uguale su tutti i core e
+  `dmesg` non ha righe «TSC ADJUST»/«TSC warp», va bene la 0.1.0; con «force to 0» serve il caricatore con `7d2d31f9`.
+- **Velocità dell'orologio (correzione a G1 e A35):** su Skylake, Kaby/Coffee Lake e Comet Lake `tsc_init` usa
+  24 MHz × N/M della CPUID 0x15 e non la misura del caricatore (`busFreq = tscFreq`, niente `FSBFrequency`). Anathema lo
+  conferma per il 27.3 in `docs/m27-linux.md`. Quindi `ab61f5b9` (timer PM) probabilmente non cambia niente sui nostri Intel.
+  Verifica: `sysctl machdep.tsc.frequency` deve valere esattamente il «TSC atteso» stampato dallo script (i5-6600:
+  3 300 000 000). Con un BCLK diverso da 100 MHz (overclock sulle Z170) l'orologio sbaglia.
+- **MADT:** AnathemaACPIPlatform prende solo le voci accese (tipo 0, e tipo 9 con ID < 255), quindi le voci spente in più dei
+  BIOS desktop non danno fastidio. Non scarta i doppioni tipo 0 + tipo 9. XNU va in panic («x86_validate_topology() N threads
+  but M registered from MADT») se le voci accese non sono tante quanti i thread dell'MSR 0x35, **e lo controlla anche con
+  `cpus=1`**: un PC su cui la chiavetta parte oggi ha già la MADT a posto. `cpus=N` prende gli APIC ID più bassi (XNU li
+  riordina), cioè su un 4C/8T 2 core con i loro thread.
+- **Correzione ad A35: non usare `\anathema\xnosmt` su Intel con Hyper-Threading acceso.** Spegne i secondi thread nella
+  MADT, ma l'MSR 0x35 dice ancora 8 thread e quindi `x86_validate_topology` va in panic (su AMD il controllo è tolto). È
+  una lettura del codice, non provata. Per un thread per core: Hyper-Threading spento nel BIOS.
+- **Riposo e frequenza:** su Intel il caricatore applica della serie `xpatch-amd` le voci «msr/xcpm» (fra cui `xcpm_bootstrap`
+  e `xcpm_init`). Senza XCPM `machine_idle` fa solo `hlt` (C1/C1E): niente stati C profondi. La frequenza resta quella del
+  BIOS, di solito la massima senza turbo; c'è il turbo solo con «Boot performance mode = Turbo Performance». Con più core non
+  si aggiunge nessun rischio. **XCPM: non adesso.** Si potrebbe provare con `\anathema\xskip ffffff800041e020
+  ffffff800041eb00`, ma servono CFG Lock spento (MSR 0xE2), e `X86PlatformPlugin` comunque non parte (vuole `AppleACPICPU`).
+  `_PSS`/`_CST`/`plugin-type` non servono. Strada migliore, proposta agli autori o a B: un driver Speed Shift (HWP,
+  MSR 0x770/0x774) gemello di `AnathemaCPPC` (solo AMD, solo `main`): turbo e frequenza bassa a riposo, senza CFG Lock.
+- **Script per la live** `tools/ricerca-cpu/a37/raccogli-cpu.sh` (sola lettura, ramo `prova/a37`): modello e flag del TSC,
+  CPUID 0x15 (frequenza attesa sotto macOS), `TSC_ADJUST` per core, MSR 0x35/0xE2/0xCE/0x1A0/0x1FC/0x610, MADT contata senza
+  salvarla (voci accese/spente, doppioni, controllo di XNU), clocksource, stati C, righe di `dmesg`. Il riassunto si
+  pubblica, l'archivio no. Controlli sotto macOS in `RISULTATI.md` § 5 (`sysctl hw.activecpu machdep.tsc.frequency
+  machdep.xcpm`, `pmset -g log`, registro del kernel, prova di carico con 4 `yes`, `sntp` dopo un'ora, righe del `boot.log`).
+- **Proposte (non fatte):** F/B: portare `edd4903d` prima di togliere `cpus=1` per tutti, non `ab61f5b9` per gli Intel finché
+  il `sysctl` non mostra che serve. C/A38: in `hwprobe`, `TSC_ADJUST` e righe «TSC ADJUST», MSR 0x35 contro la MADT, bit 15
+  dell'MSR 0xE2, flag `hwp`, e nella guida «Hyper-Threading spento nel BIOS, non `xnosmt`». Per i7 Skylake e Kaby Lake con
+  Hyper-Threading: BIOS aggiornato (microcode del 2017, errore SKL150/KBL095), perché macOS non carica microcode.
+
 ---
 
 ## 4. Domande degli amici a cui si è già risposto
@@ -3349,7 +3391,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | --- | --- | --- | --- |
 | 25/12 11:15 | A35 (agente di A) | **Più processori sotto macOS 27: analisi** (chiesta dal proprietario): perché le nostre chiavette tengono `cpus=1`, quali correzioni SMP di Anathema ci sono nella 0.1.0 (`8083935`) e quali solo nel `main`, se sul PC di un amico (i5-6600, chiavetta completa di D) si può provare subito `xargs-try.txt` senza `cpus=1`, e quali altri PC hanno lo stesso limite. Solo lettura, `tools/ricerca-cpu/a35/` | ramo `prova/a35` | **finito** (§ 3.10 «A35»): `cpus=1` viene dal passo 70 di Anathema (`M27_CPUS` mai impostato da noi), l'installatore 0.1.0 non lo mette più (`22ba390a`); correzioni per più CPU sui PC veri già nella 0.1.0 (commpage `c766c05c`, HTT, MSR 0x35, m27aot), quelle per l'«IPI timeout» solo per le VM, il TSC (`7d2d31f9`, `ab61f5b9`) solo nel `main`. PC di un amico: prova subito con `xargs-try.txt` (una sola partenza, poi torna da solo a `cpus=1`), istruzioni in `RISULTATI.md` § 3. Nessuna run |
 | 25/12 11:15 | A36 (agente di A) | **Più processori nel simulatore**: `HML_CPUS` in `chiavetta-intel.sh` e `-smp N` nel passo QEMU (solo sul ramo), prove ripetute skl/HD 530 con 4 CPU sulla copia 0.1.0 (`51178794578`, strada della chiavetta dell'amico) e sulla copia `d7a1104` (`51586887077`), cfl con 8; si cerca il blocco «IPI timeout». `tools/ricerca-cpu/a36/`, `prova-cpu-a36.yml` | ramo `prova/a36` | in lavorazione |
-| 25/12 11:15 | A37 (agente di A) | **Skylake vero con più processori**: TSC e sincronizzazione fra core, tabelle MADT/APIC (con e senza Hyper-Threading), idle e C-state, XCPM e frequenza fissa del processore sotto Anathema (Skylake, Kaby Lake, Coffee Lake). Lettura del codice di Anathema e di XNU, script di raccolta per la live. `tools/ricerca-cpu/a37/` | ramo `prova/a37` | in lavorazione |
+| 25/12 11:15 | A37 (agente di A) | **Skylake vero con più processori**: TSC e sincronizzazione fra core, tabelle MADT/APIC (con e senza Hyper-Threading), idle e C-state, XCPM e frequenza fissa del processore sotto Anathema (Skylake, Kaby Lake, Coffee Lake). Lettura del codice di Anathema e di XNU, script di raccolta per la live. `tools/ricerca-cpu/a37/` | ramo `prova/a37` | **finito** (§ 3.10 «A37»): TSC fra i core pulito → va anche la 0.1.0, firmware sporco (`TSC ADJUST` in `dmesg`) → serve `7d2d31f9`; su Skylake-Comet Lake la velocità del TSC viene dalla CPUID 0x15 (il timer PM `ab61f5b9` probabilmente non serve, da verificare con `machdep.tsc.frequency`); MADT già controllata da XNU anche con `cpus=1`; **`xnosmt` su Intel con HT dà probabilmente panic** (correzione ad A35); XCPM non adesso (CFG Lock, niente `AppleACPICPU`), proposta di un driver Speed Shift come `AnathemaCPPC`; script `raccogli-cpu.sh` per la live. Nessuna run |
 | 25/12 11:15 | A38 (agente di A) | **Più processori nella live, proposta per C**: interruttore per `M27_CPUS=0` in `costruisci-in-alpine.sh`/chiavetta completa, scelta dagli ID di `hwprobe`, e un pulsante «prova con tutti i processori» che scrive `xargs-try.txt` sul disco di macOS dalla live. Solo patch e test sul ramo, la live non si tocca. `tools/ricerca-cpu/a38/` | ramo `prova/a38` | in lavorazione |
 | 25/12 11:00 | H (sessione nuova, creata da F) | **Audio sotto macOS sul PC di un amico** (i5-6600, HD 530, chipset serie 100, HDA 8086:a170, codec Realtek da scoprire, monitor in HDMI), con più agenti: (1) salvare dalla live solo i dati del codec; (2) AnathemaHDA con i Realtek da fisso e un codec Realtek finto nel simulatore; (3) IOAudioHDA corretto (A25) per l'HDMI sulla strada della chiavetta; (4) piano per la live. Risultati in § 3.5c «H» | rami `prova/h*` |
 | 22/12 23:50 | A | Metal: **gli shader si compilano** nella prova di B con il plugin corretto (`51180607498`, ramo `prova/plugin-generico`): compilazione del sorgente, pipeline di calcolo e pipeline di disegno **riuscite** sulla Iris Plus 655; WindowServer **non si ferma più** (va in errore solo `mds`, problema noto della copia); schermo al 100% di punti accesi ma cambiato solo 3 volte; il simulatore scrive «rcs: troppi comandi, fermo (ciclo?)»: il motore 3D riceve lavoro vero e si ferma al suo limite di sicurezza. **Proposte, da dividere:** (1) unire in `main` la correzione del plugin (`x86_64h` → `x86_64`, solo per la macchina virtuale AMD) — tocca a B, che l'ha scritta; (2) in `hml-igd.c` far eseguire (a vuoto) anche i lavori lunghi e le catene di batch invece di fermarsi, perché WindowServer non resti ad aspettare la GPU — **D lavora sullo stesso file per l'eDP: lo fa D o A dopo D, da decidere**; (3) poi `metal=si` (senza fix39/fix65) | **finito**: il seguito è di A2, A4, A10, A13 e A16 (§ 3.4c) |
