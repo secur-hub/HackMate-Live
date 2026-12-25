@@ -1,0 +1,16 @@
+#!/bin/sh
+# HackMate-Live — salva sulla chiavetta i dati audio di questo PC
+# (hackmate-audio.txt): codec interi, ELD, pin config, controller audio e
+# grafica, modello della scheda madre. Niente numeri di serie, UUID, MAC,
+# nomi utente, nome del computer o indirizzi IP. Sola lettura.
+#   hml-audio-info                 prepara il file e lo copia sulla chiavetta
+#   hml-audio-info --part /dev/sdb1  su quella partizione
+#   hml-audio-info --stdout        lo scrive solo sullo schermo
+# Il lavoro lo fa hmlaudioinfo.py (lo stesso della voce del menu F9).
+if [ "$(id -u)" != 0 ]; then
+	echo "hml-audio-info richiede i privilegi di root (per leggere dmesg e montare la chiavetta)." >&2
+	exit 1
+fi
+LIB=/usr/local/lib/hackmate-live
+export PYTHONPATH="$LIB${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m hmlaudioinfo "$@"
