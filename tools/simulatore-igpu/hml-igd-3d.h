@@ -59,6 +59,7 @@ typedef struct D3Kernel {
     int nsample;                    /* messaggi al campionatore */
     uint8_t tex_bti[4], samp_idx[4], samp_type[4];
     uint32_t n_dp_read, n_urb, n_sends_reg, n_sends_split, n_other;
+    uint32_t n_rtread;              /* letture del render target (render cache, tipo 1101b): blend fatto dallo shader */
     int dp_bti;                     /* binding table della prima lettura di dati con descrittore immediato, -1 = nessuna */
     uint64_t draws;
     uint16_t opc[128];
@@ -96,7 +97,7 @@ typedef struct D3Writer {
     uint32_t id;
     int kind;                       /* 0 texture, 1 colore dai vertici, 2 colore costante, 3 pulizia veloce, 4 riempimento */
     uint32_t tex_fmt, tex_w, tex_h, tex_tile, tex_chsel, samp_type, nsample, blend_e0, wmask, rt_fmt, rt_w, rt_h;
-    uint32_t psize, tce, texc;
+    uint32_t psize, tce, texc, rtread;
     uint32_t tx_fmt[4], tx_w[4], tx_h[4];   /* tutte le texture campionate dal PS (fino a 4) */
     uint64_t tex_pa;
     float konst[4], vcol[4];
@@ -139,7 +140,7 @@ typedef struct D3 {
     uint64_t skip_budget, pulled_fill, skip_complex;
     /* F12 */
     uint64_t n_ztest, n_stest, n_norw, n_zbuf, n_sbuf, n_hz, n_hz_clear, n_copy, n_copy_px, n_radial, z_fail, s_fail;
-    uint64_t n_texc, n_yuv;
+    uint64_t n_texc, n_yuv, n_rtr;
     uint32_t ds_said, copy_said;
     GtCtx *cur;                     /* il contesto del disegno in corso (per le descrizioni) */
     /* attribuzione=on */
@@ -573,6 +574,7 @@ static void d3_kernel_analyze(D3Kernel *k, const uint8_t *code, uint32_t max)
     k->nsample = 0;
     memset(k->opc, 0, sizeof(k->opc));
     k->ninstr = k->ncompact = k->n_dp_read = k->n_urb = k->n_sends_reg = k->n_sends_split = k->n_other = 0;
+    k->n_rtread = 0;
     while (off + 8 <= max) {
         uint32_t dw[4];
         memcpy(dw, code + off, 8);
@@ -605,6 +607,8 @@ static void d3_kernel_analyze(D3Kernel *k, const uint8_t *code, uint32_t max)
                 if (k->rt_bti < 0 || (desc >> 31)) {
                     k->rt_bti = desc & 0xFF;
                 }
+            } else if (sfid == 5 && ((desc >> 14) & 0xF) == 0xD) {   /* lettura del render target */
+                k->n_rtread++;
             } else if (sfid == 2) {                           /* campionatore */
                 if (k->nsample < 4) {
                     k->tex_bti[k->nsample] = desc & 0xFF;
@@ -633,6 +637,8 @@ static void d3_kernel_analyze(D3Kernel *k, const uint8_t *code, uint32_t max)
                     if (k->rt_bti < 0 || (desc >> 31)) {
                         k->rt_bti = desc & 0xFF;
                     }
+                } else if (sfid == 5 && ((desc >> 14) & 0xF) == 0xD) {
+                    k->n_rtread++;
                 } else if (sfid == 2) {
                     if (k->nsample < 4) {
                         k->tex_bti[k->nsample] = desc & 0xFF;
@@ -682,9 +688,10 @@ static void d3_kernel_say(D3Kernel *k)
     }
     SAY("d3d: kernel %s n.%d all'indirizzo %#" PRIx64 ": hash %016" PRIx64 ", %u byte, %u istruzioni (%u compatte);%s; "
         "render target bt=%d, campionature %d (bt/sampler/tipo %u/%u/%u %u/%u/%u), letture dati %u, URB %u, send da "
-        "registro %u, sends %u, altri %u", k->stage ? "PS" : "VS", k->id, k->addr, k->hash, k->size, k->ninstr,
+        "registro %u, sends %u, altri %u, letture RT %u", k->stage ? "PS" : "VS", k->id, k->addr, k->hash, k->size, k->ninstr,
         k->ncompact, g->str, k->rt_bti, k->nsample, k->tex_bti[0], k->samp_idx[0], k->samp_type[0], k->tex_bti[1],
-        k->samp_idx[1], k->samp_type[1], k->n_dp_read, k->n_urb, k->n_sends_reg, k->n_sends_split, k->n_other);
+        k->samp_idx[1], k->samp_type[1], k->n_dp_read, k->n_urb, k->n_sends_reg, k->n_sends_split, k->n_other,
+        k->n_rtread);
     g_string_free(g, true);
 }
 
@@ -1005,6 +1012,9 @@ static void d3_writer_say(HmlIgd *s, D3 *d, D3Writer *w, int depth)
         w->draws_screen, w->px_all, w->px_screen, w->mg_c[0], w->mg_n[0], w->mg_c[1], w->mg_n[1], w->mg_c[2], w->mg_n[2],
         w->mg_c[3], w->mg_n[3], w->mt_c[0], w->mt_n[0], w->mt_c[1], w->mt_n[1], w->mt_c[2], w->mt_n[2], w->mt_c[3],
         w->mt_n[3]);
+    if (w->rtread) {
+        SAY("a3d: scrittore n.%u: il PS legge il render target (%u letture): il blend lo fa lo shader", w->id, w->rtread);
+    }
     if (w->nsample > 1) {
         SAY("a3d: scrittore n.%u: texture campionate [0: %#x %ux%u] [1: %#x %ux%u] [2: %#x %ux%u] [3: %#x %ux%u]", w->id,
             w->tx_fmt[0], w->tx_w[0], w->tx_h[0], w->tx_fmt[1], w->tx_w[1], w->tx_h[1], w->tx_fmt[2], w->tx_w[2], w->tx_h[2],
@@ -1611,6 +1621,10 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
         w.blend_e0 = e0;
         w.wmask = e0 & 0xF;
     }
+    if (s->d3rtr && pk->n_rtread && !(w.blend_e0 >> 31)) {   /* lettura-rt=on: il PS mescola da sé: «sopra» premoltiplicato */
+        w.blend_e0 = 1u << 31 | 0x01u << 26 | 0x13u << 21 | 0x01u << 13 | 0x13u << 8 | (w.blend_e0 & 0xF);
+        d->n_rtr++;
+    }
     if (st->cc_ptr) {
         uint32_t cc[6];
         if (d3_rd(s, c, st->sba_dynamic + st->cc_ptr, cc, sizeof(cc))) {
@@ -2078,6 +2092,7 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
         if (w.wr) {
             D3Writer *wr = w.wr;
             wr->psize = pk->size;
+            wr->rtread = pk->n_rtread;
             wr->nsample = pk->nsample;
             wr->samp_type = pk->samp_type[0];
             wr->blend_e0 = w.blend_e0;
@@ -2430,9 +2445,9 @@ static void d3_report(HmlIgd *s, uint32_t secs)
     g_string_free(g, true);
     SAY("d3d %us: F12: profondità accesa %" PRIu64 " (buffer %" PRIu64 ", punti scartati %" PRIu64 "), stencil acceso %" PRIu64
         " (buffer %" PRIu64 ", punti scartati %" PRIu64 "), PS senza RT scrivibile %" PRIu64 ", WM_HZ_OP %" PRIu64 " (pulizie %"
-        PRIu64 "), copie fra immagini %" PRIu64 " (punti %" PRIu64 "), sfumature radiali %" PRIu64 ", texture-colore %" PRIu64 ", video YUV %" PRIu64 "; comandi 784d=%u 784e=%u "
+        PRIu64 "), copie fra immagini %" PRIu64 " (punti %" PRIu64 "), sfumature radiali %" PRIu64 ", texture-colore %" PRIu64 ", video YUV %" PRIu64 ", blend dello shader %" PRIu64 "; comandi 784d=%u 784e=%u "
         "7804=%u 7805=%u 7806=%u 7807=%u 7852=%u", secs, d->n_ztest, d->n_zbuf, d->z_fail, d->n_stest, d->n_sbuf, d->s_fail,
-        d->n_norw, d->n_hz, d->n_hz_clear, d->n_copy, d->n_copy_px, d->n_radial, d->n_texc, d->n_yuv, d->op3[0x784D], d->op3[0x784E],
+        d->n_norw, d->n_hz, d->n_hz_clear, d->n_copy, d->n_copy_px, d->n_radial, d->n_texc, d->n_yuv, d->n_rtr, d->op3[0x784D], d->op3[0x784E],
         d->op3[0x7804], d->op3[0x7805], d->op3[0x7806], d->op3[0x7807], d->op3[0x7852]);
     if (s->d3attr) {
         d3_attr_report(s, d, secs);
