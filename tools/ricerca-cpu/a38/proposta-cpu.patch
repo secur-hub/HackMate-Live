@@ -1,0 +1,1084 @@
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/anathema/costruisci-in-alpine.sh b/rootfs-overlay/usr/local/lib/hackmate-live/anathema/costruisci-in-alpine.sh
+index 4e771c8..b0f4c8d 100755
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/anathema/costruisci-in-alpine.sh
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/anathema/costruisci-in-alpine.sh
+@@ -35,6 +35,9 @@
+ #                     e accettato la licenza di macOS 27.3 beta e quella dell'SDK di macOS
+ #   BOOT_SECS         quanto lasciare acceso QEMU nella prova di avvio (predefinito 900)
+ #   SKIP_BOOT=1       niente prova di avvio in QEMU (HackMate-Live: si prova sul PC vero)
++#   HML_CPUS          quanti processori fa partire macOS 27 (sperimentale): 1 (cpus=1, come finora), tutti, oppure un
++#                     numero. In «completa» tutti/numero vuol dire M27_CPUS=0 al passo 70; in «scrivi» si cambia
++#                     \anathema\xargs.txt sul disco appena scritto. Non impostata: il caricatore resta com'è.
+ #
+ # Nulla di Apple esce da /work: i registri in /work/logs sono solo testo prodotto dagli script.
+ set -euo pipefail
+@@ -115,6 +118,40 @@ spazio() {  # spazio libero, e quanto occupa ogni cartella del lavoro (per tarar
+ 	{ df -h "$W" | tail -1; du -sh "$W"/m27/* "$W"/m27/deb/* 2>/dev/null | sort -h | tail -12; } \
+ 		| tee -a "$LOGS/spazio.txt" || true
+ }
++# Processori di macOS 27: il passo 70 di Anathema mette cpus=1 negli argomenti di avvio (M27_CPUS=0 lo toglie).
++cpu_valore() {  # HML_CPUS ripulito: "" (non impostato), 1, tutti oppure un numero da 2 in su; altro = errore
++	case ${HML_CPUS:-} in
++	"") ;;
++	tutti|all|0) echo tutti ;;
++	*[!0-9]*) echo "HML_CPUS sconosciuto: $HML_CPUS (1, tutti o un numero)" >&2; return 1 ;;
++	*) local n=$((10#$HML_CPUS)); if [ "$n" = 0 ]; then echo tutti; else echo "$n"; fi ;;
++	esac
++}
++xargs_cpu() {  # xargs_cpu RIGA VALORE: la stessa riga, con cpus= secondo VALORE (1/numero: cpus=N dopo dart=0; tutti: niente)
++	printf '%s' "$1" | awk -v v="$2" '{
++		put = (v ~ /^[0-9]+$/) ? "cpus=" v : ""; out = ""
++		for (i = 1; i <= NF; i++) {
++			if ($i ~ /^cpus=[0-9]+$/) continue
++			out = out (out == "" ? "" : " ") $i
++			if (put != "" && $i == "dart=0") { out = out " " put; put = "" }
++		}
++		if (put != "") out = out (out == "" ? "" : " ") put
++		printf "%s", out
++	}'
++}
++cpu_caricatore() {  # cpu_caricatore IMMAGINE[@@OFFSET]: \anathema\xargs.txt secondo HML_CPUS (niente se non è impostato)
++	local v cur new
++	v=$(cpu_valore) || return 2
++	[ -n "$v" ] || return 0
++	cur=$(MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/anathema/xargs.txt -) || { echo "xargs.txt non letto"; return 1; }
++	new=$(xargs_cpu "$cur" "$v")
++	if [ "$new" = "$cur" ]; then echo "processori: già $v"; return 0; fi
++	printf '%s' "$new" >"$W/xargs-cpu.tmp"
++	MTOOLS_SKIP_CHECK=1 mcopy -o -i "$1" "$W/xargs-cpu.tmp" ::/anathema/xargs.txt || return 1
++	[ "$(MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/anathema/xargs.txt -)" = "$new" ] || { echo "xargs.txt riletto diverso"; return 1; }
++	rm -f "$W/xargs-cpu.tmp"
++	echo "processori: $v"; echo "xargs.txt: $new"
++}
+ tenta() {  # tenta comando...: per i passi che scaricano da Apple; un errore di rete passeggero non ferma tutto
+ 	local n
+ 	for n in 1 2 3; do
+@@ -260,6 +297,10 @@ if [ "$FASE" = scrivi ]; then
+ 	rm -rf "$W/esp" && mkdir -p "$W/esp"
+ 	passo usb-caricatore bash -c "export MTOOLS_SKIP_CHECK=1; cd '$W/esp' && mcopy -s -n -i '$STICK' ::/EFI ::/anathema . && \
+ 		mcopy -s -o -i '$DEV@@20480' EFI anathema ::/ && mdir -i '$DEV@@20480' ::/EFI/BOOT"
++	# processori (HML_CPUS, sperimentale): solo sul disco appena scritto, la copia resta com'è
++	if [ -n "${HML_CPUS:-}" ]; then
++		passo usb-processori cpu_caricatore "$DEV@@20480" || { echo "processori non cambiati: il disco parte con quelli di prima"; }
++	fi
+ 	sync
+ 	# Metal (fase intel con HML_METAL=1): i pezzi vanno nel disco appena scritto, non nella copia, così senza Metal basta
+ 	# riscriverlo. Prima si controlla che la cache di macOS sia quella attesa: se non lo è non si tocca niente.
+@@ -477,7 +518,11 @@ if ! fatto 82; then
+ 	passo 82-disk env FORCE=1 DELETE_CONTAINER=1 ./82-disk-host.sh; segna 82; spazio
+ fi
+ rm -f "$M/stick/stick.img.originale" "$M/intel.txt"   # il caricatore si rifà senza driver Intel
++# HML_CPUS=tutti o un numero: il passo 70 lascia fuori cpus=1 (M27_CPUS=0); un numero si aggiunge subito dopo
++CPUS=$(cpu_valore) || exit 2
++case $CPUS in ""|1) ;; *) export M27_CPUS=0; log "processori: $CPUS (M27_CPUS=0 al passo 70)" ;; esac
+ passo 70-stick ./70-stick-portable.sh
++case $CPUS in ""|1|tutti) ;; *) passo 70-processori cpu_caricatore "$M/stick/stick.img" || exit 7 ;; esac
+ [ "${SKIP_BOOT:-0}" = 1 ] || passo 90-boot env SECS="${BOOT_SECS:-900}" ./90-boot.sh || true
+ # Risultato dell'avvio: quante schermate e il testo che il caricatore lascia sulla chiavetta (niente immagini).
+ {
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/guide.py b/rootfs-overlay/usr/local/lib/hackmate-live/guide.py
+index ddcd7ee..f84db45 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/guide.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/guide.py
+@@ -572,6 +572,8 @@ class AnathemaScreen(StepScreen):
+         "intel-driver": ("caricatore con i driver grafici Intel", "loader with the Intel graphics drivers"),
+         "metal-pezzi": ("driver Metal per la grafica Intel", "Metal driver for the Intel graphics"),
+         "usb-metal": ("driver Metal sul disco", "Metal driver on the disk"),
++        "usb-processori": ("processori di macOS 27 sul disco", "macOS 27 processors on the disk"),
++        "70-processori": ("processori di macOS 27 nel caricatore", "macOS 27 processors in the loader"),
+     }
+ 
+     def heading(self) -> str:
+@@ -586,6 +588,7 @@ class AnathemaScreen(StepScreen):
+                                                       "Checking the computer and the disks..."), id="hana-state")
+         yield OptionList(id="hana-list", classes="hidden")
+         yield Input(placeholder="AGREE", id="hana-agree", classes="hidden")
++        yield Static("", id="hana-cpu")
+         yield Static("", id="hana-msg")
+         yield Static("", id="hana-log")
+ 
+@@ -603,6 +606,8 @@ class AnathemaScreen(StepScreen):
+         self._intel_on: dict = {}            # quelli che ci sono già nel caricatore
+         self._intel_ready = False            # chiavetta completa: i driver di questa scheda sono già lì
+         self._intel_offered = False
++        self._cpu_disks: list[dict] = []     # dischi con il caricatore di Anathema (hana.cpu_disks)
++        self._cpu_advice: dict | None = None  # il consiglio di hwprobe sui processori
+         self.refresh_state()
+         self.set_interval(5, self._tick)
+ 
+@@ -630,6 +635,10 @@ class AnathemaScreen(StepScreen):
+             self._intel_on = hana.intel_state()
+             self._intel_ready = hana.intel_ready(self._plan)
+         if not light:
++            if not st["running"]:    # mai mentre si scrive un disco: la sua partizione EFI non si tocca
++                self._cpu_disks = hana.cpu_disks()
++                if self._cpu_advice is None:
++                    self._cpu_advice = hana.cpu_advice()
+             if self._reqs is None:
+                 self._reqs = hana.requirements()
+             if not st["open"]:
+@@ -655,14 +664,17 @@ class AnathemaScreen(StepScreen):
+         return "\n".join(lines)
+ 
+     def _show_state(self, st: dict) -> None:
+-        primary, second, third = _Btn(), _Btn(), _Btn()
++        primary, second, third, cpu = _Btn(), _Btn(), _Btn(), _Btn()
+         self._draw(st, primary, second, third)
++        if self._cpu_disks and not st.get("running"):
++            cpu.label, cpu.hidden = L("Processori", "Processors"), False
++        self.set_text("#hana-cpu", "" if st.get("running") else self._cpu_lines())
+         if (st.get("stick") and self._intel_ready and not self._intel_on and not st.get("running")
+                 and not self._intel_offered and self.app.screen is self):
+             self._intel_offered = True       # la prima volta la scelta del driver si apre da sola
+             self.call_later(self._ask_intel)
+         spec = (str(primary.label), primary.disabled, None if second.hidden else str(second.label),
+-                None if third.hidden else str(third.label))
++                None if third.hidden else str(third.label), None if cpu.hidden else str(cpu.label))
+         if spec != self._buttons:
+             self._buttons = spec
+             # pulsanti nuovi invece di cambiare scritta: così la larghezza segue sempre il testo
+@@ -673,13 +685,15 @@ class AnathemaScreen(StepScreen):
+             bar = self.query_one("#actions", Horizontal)
+         except NoMatches:
+             return
+-        for bid in ("#primary", "#second", "#third"):
++        for bid in ("#primary", "#second", "#third", "#cpu"):
+             for old in bar.query(bid):
+                 await old.remove()
+-        label, disabled, second, third = spec
++        label, disabled, second, third, cpu = spec
+         new = [Button(label, id="primary", variant="primary", disabled=disabled)]
+         if third is not None:
+             new.append(Button(third, id="third"))
++        if cpu is not None:
++            new.append(Button(cpu, id="cpu"))
+         if second is not None:
+             new.append(Button(second, id="second"))
+         await bar.mount(*new)
+@@ -900,6 +914,8 @@ class AnathemaScreen(StepScreen):
+                 self._close()
+             else:
+                 self._ask_remove()
++        elif bid == "cpu":
++            self._ask_cpu()
+ 
+     def _ask_open(self) -> None:
+         c = self._selected()
+@@ -1108,6 +1124,85 @@ class AnathemaScreen(StepScreen):
+         self._say("ok" if ok else "warn", msg)
+         self.refresh_state(light=True)
+ 
++    # -- processori di macOS 27 (sperimentale) ----------------------------------------------------
++    @staticmethod
++    def _cpu_now(d: dict) -> str:
++        value = d.get("cpus")
++        if value == "1":
++            return L("parte con un solo processore", "starts with one processor")
++        if value == "tutti":
++            return L("parte con tutti i processori", "starts with all the processors")
++        return L(f"parte con {value} processori", f"starts with {value} processors")
++
++    def _cpu_lines(self) -> str:
++        """Una riga per disco quando c'è qualcosa da dire: una prova pronta o appena fatta."""
++        s, lines = self.sym, []
++        for d in self._cpu_disks:
++            where = escape(d["dev"])
++            if d.get("try"):
++                lines.append(f"{s.badge('info')} " + L(
++                    f"[b]Processori ({where}):[/b] alla prossima accensione macOS 27 parte una volta con tutti.",
++                    f"[b]Processors ({where}):[/b] at the next start macOS 27 boots once with all of them."))
++            elif d.get("tried") and d.get("tried") != d.get("cpus"):
++                lines.append(f"{s.badge('info')} " + L(
++                    f"[b]Processori ({where}):[/b] la prova è stata fatta. Se macOS 27 è arrivato alla scrivania e "
++                    "andava bene, rendila fissa da «Processori».",
++                    f"[b]Processors ({where}):[/b] the test was done. If macOS 27 reached the desktop and worked "
++                    "well, make it permanent from \"Processors\"."))
++        return "\n".join(lines)
++
++    def _ask_cpu(self) -> None:
++        disks = self._cpu_disks
++        if len(disks) == 1:
++            self._cpu_menu(disks[0])
++            return
++        if not disks:
++            return
++        choices = [(str(i), f"{d['dev']}  {d.get('model') or ''}  {hs.human_size(int(d.get('size') or 0))}: "
++                            f"{self._cpu_now(d)}") for i, d in enumerate(disks)]
++        self.app.push_screen(ChoiceModal(L("Processori: quale disco?", "Processors: which disk?"), choices,
++                                         L("Su questi dischi c'è macOS 27 con il caricatore di Anathema.",
++                                           "These disks have macOS 27 with Anathema's loader.")),
++                             lambda key: self._cpu_menu(disks[int(key)]) if key else None)
++
++    def _cpu_menu(self, d: dict) -> None:
++        adv = self._cpu_advice or {}
++        choices = []
++        if d.get("try"):
++            choices.append(("annulla", L("Togli la prova non ancora fatta", "Remove the test not yet done")))
++        elif d.get("cpus") != "tutti":
++            choices.append(("prova", L("Prova con tutti i processori (una sola partenza)",
++                                       "Try with all the processors (one start only)")))
++        if d.get("cpus") != "tutti" and d.get("tried") == "tutti":
++            choices.append(("fisso", L("Usa sempre tutti i processori", "Always use all the processors")))
++        if d.get("cpus") != "1":
++            choices.append(("uno", L("Torna a un solo processore", "Go back to one processor")))
++        name = " ".join(x for x in (d["dev"], d.get("model") or "") if x)
++        note = [L(f"{name}: oggi macOS 27 {self._cpu_now(d)}.", f"{name}: today macOS 27 {self._cpu_now(d)}.")]
++        if d.get("tried") and not d.get("try"):
++            note.append(L("La prova è stata fatta. Se macOS è arrivato alla scrivania e andava bene, puoi renderla fissa.",
++                          "The test was done. If macOS reached the desktop and worked well, you can make it permanent."))
++        if adv.get("threads"):
++            note.append(L(f"Questo computer ha {adv.get('cores') or '?'} core e {adv['threads']} thread.",
++                          f"This computer has {adv.get('cores') or '?'} cores and {adv['threads']} threads.")
++                        + " " + (L("La prova è consigliata.", "The test is advised.") if adv.get("try") else
++                                 L("La prova non è consigliata qui, ma si può fare.",
++                                   "The test is not advised here, but it can be done.")))
++        note.append(L("Come funziona: il caricatore usa la prova una volta sola, poi torna da solo a come prima. Se macOS "
++                      "si blocca, spegni e riaccendi. È sperimentale.",
++                      "How it works: the loader uses the test once only, then goes back by itself to how it was. If "
++                      "macOS hangs, power off and on again. It is experimental."))
++        actions = {"prova": hana.cpu_try, "annulla": hana.cpu_cancel, "fisso": hana.cpu_keep, "uno": hana.cpu_back}
++        self.app.push_screen(ChoiceModal(L("Processori di macOS 27 (sperimentale)", "macOS 27 processors (experimental)"),
++                                         choices, "\n".join(note)),
++                             lambda key: self._cpu_do(actions[key], d["dev"]) if key in actions else None)
++
++    @work(thread=True, exclusive=True, group="hana-do")
++    def _cpu_do(self, fn, dev: str) -> None:
++        ok, msg = fn(dev)
++        self.app.call_from_thread(self._say, "ok" if ok else "warn", msg)
++        self.refresh_state()
++
+     def _ask_copy_source(self) -> None:
+         choices = [("internet", L("Da Internet: il tuo spazio personale (indirizzo https://...)",
+                                   "From the Internet: your personal space (https://... address)")),
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py b/rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py
+index b23c83c..b79697f 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py
+@@ -28,6 +28,13 @@ programmi ricompilati fanno saltare il passo più lungo della costruzione.
+ Driver Intel: con una copia pronta, sui computer con una grafica Intel conosciuta
+ (``intel_plan()``), ``start_intel()`` rifà solo il caricatore aggiungendo i driver
+ grafici di Tahoe; ``remove_intel()`` rimette quello di prima.
++
++Processori (sperimentale): il passo 70 di Anathema mette ``cpus=1`` negli argomenti
++di avvio, quindi macOS 27 usa un solo thread. ``cpu_default()`` (da hwprobe, per ora
++sempre "1") arriva allo script come ``HML_CPUS``; su un disco già installato
++``cpu_disks()`` trova il caricatore e ``cpu_try()`` scrive ``\\anathema\\xargs-try.txt``
++senza ``cpus=1``: il caricatore lo usa per una sola partenza e lo rinomina
++``xargs-tried.txt``. ``cpu_keep()`` lo rende fisso, ``cpu_back()`` torna a un thread.
+ """
+ 
+ from __future__ import annotations
+@@ -642,6 +649,8 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
+         return False, L("Non riesco a preparare lo script di costruzione.", "The build script could not be prepared.")
+     env = dict(_clean_env(), ANATHEMA_REV=ANATHEMA_REV, SKIP_BOOT="1",
+                LICENZE_APPLE="AGREE" if licenses else "", **(extra or {}))
++    if phase in ("completa", "scrivi") and "HML_CPUS" not in env:
++        env["HML_CPUS"] = cpu_default()   # quanti processori fa partire macOS 27 (passo 70, disco scritto)
+     if secret:
+         env["HML_CHIAVE"] = secret
+     log = open(log_file(phase), "ab")
+@@ -848,3 +857,202 @@ def remove_intel() -> tuple[bool, str]:
+ def usb_targets() -> list[dict]:
+     """Dischi USB abbastanza grandi per il disco costruito (mai quello della live)."""
+     return [d for d in hs.usb_disks() if not d.get("boot") and int(d.get("size") or 0) >= TARGET_BYTES]
++
++
++
++# --------------------------------------------------------------------------
++# Processori di macOS 27 (sperimentale). Gli argomenti di avvio stanno in \anathema\xargs.txt, nella partizione EFI
++# del disco con macOS 27; il passo 70 di Anathema ci mette cpus=1. Il caricatore (0.1.0, 8083935, take_try) usa
++# \anathema\xargs-try.txt per una sola partenza: prima di avviare il kernel ne scrive una copia, xargs-tried.txt,
++# e lo cancella, così se macOS si blocca la partenza dopo torna a xargs.txt. Dopo una prova lascia boot-try.log.
++CPU_TRY, CPU_TRIED, CPU_BEFORE = "xargs-try.txt", "xargs-tried.txt", "xargs-prima.txt"
++_CPUS_TOKEN = re.compile(r"^cpus=(\d+)$")
++
++
++def cpu_advice() -> dict:
++    """Il consiglio di hwprobe per questo computer: {'sockets', 'cores', 'threads', 'default', 'try', 'why'}."""
++    try:
++        from hwprobe import cpu as hcpu
++        from hwprobe.util import Tree
++        return hcpu.macos27_cpus(hcpu.collect_cpu(Tree("/")))
++    except Exception as exc:  # noqa: BLE001 - senza consiglio si resta a un processore
++        hs.log(f"anathema processori: {exc}")
++        return {"sockets": 0, "cores": 0, "threads": 0, "default": "1", "try": False, "why": "old"}
++
++
++def cpu_default() -> str:
++    """HML_CPUS per lo script: per ora "1" (cpus=1) su ogni computer, deciso da hwprobe."""
++    value = str(cpu_advice().get("default") or "1")
++    return value if value == "tutti" or value.isdigit() else "1"
++
++
++def args_cpus(args: str) -> str:
++    """Quanti processori chiede la riga degli argomenti: il numero di cpus= (il kernel prende il primo) o 'tutti'."""
++    for token in args.split():
++        m = _CPUS_TOKEN.match(token)
++        if m:
++            return str(int(m.group(1))) if int(m.group(1)) else "tutti"
++    return "tutti"
++
++
++def args_with_cpus(args: str, value: str) -> str:
++    """La stessa riga con cpus= secondo value ('1', un numero o 'tutti'), come xargs_cpu() nello script."""
++    put = f"cpus={int(value)}" if value.isdigit() and int(value) else ""
++    out = []
++    for token in args.split():
++        if _CPUS_TOKEN.match(token):
++            continue
++        out.append(token)
++        if put and token == "dart=0":
++            out.append(put)
++            put = ""
++    if put:
++        out.append(put)
++    return " ".join(out)
++
++
++def _esp_mnt(dev: str) -> Path:
++    return hs.RUN / "anathema-esp" / Path(dev).name
++
++
++def _esp_read(folder: Path, name: str) -> str | None:
++    try:
++        return (folder / name).read_text(encoding="utf-8", errors="replace").strip()
++    except OSError:
++        return None
++
++
++def _esp_state(dev: str, folder: Path) -> dict:
++    args = _esp_read(folder, "xargs.txt") or ""
++    trial = _esp_read(folder, CPU_TRY)
++    tried = _esp_read(folder, CPU_TRIED)
++    return {"dev": dev, "args": args, "cpus": args_cpus(args),
++            "try": None if trial is None else args_cpus(trial),
++            "tried": None if tried is None else args_cpus(tried),
++            "boot_try": (folder / "boot-try.log").is_file(), "before": (folder / CPU_BEFORE).is_file()}
++
++
++def cpu_disks() -> list[dict]:
++    """I dischi con il caricatore di Anathema (partizione EFI con \\anathema\\xargs.txt e xkernel): chiavette e dischi
++    con macOS 27 già installato, mai quello della live. Si montano un momento in sola lettura.
++    [{'dev', 'model', 'size', 'usb', 'args', 'cpus', 'try', 'tried', 'boot_try', 'before'}]
++    cpus/try/tried: '1', un numero o 'tutti' (try e tried sono None se il file non c'è)."""
++    boot = hs.boot_disk()
++    out = []
++    for p in _lsblk():
++        if p.get("type") != "part" or (p.get("fstype") or "") != "vfat" or p["_disk"].get("name") == boot:
++            continue
++        dev = p.get("path") or f"/dev/{p.get('name')}"
++        mnt = _esp_mnt(dev)
++        mnt.mkdir(parents=True, exist_ok=True)
++        was_mounted = _mounted(mnt)
++        if not was_mounted:
++            rc, _o = hs.run(["mount", "-t", "vfat", "-o", "ro", dev, str(mnt)], timeout=30)
++            if rc != 0:
++                continue
++        try:
++            folder = mnt / "anathema"
++            if (folder / "xargs.txt").is_file() and (folder / "xkernel").is_file():
++                disk = p["_disk"]
++                out.append(dict(_esp_state(dev, folder), model=" ".join(str(disk.get("model") or "").split()),
++                                size=int(disk.get("size") or 0), usb=(disk.get("tran") or "").lower() == "usb"))
++        finally:
++            if not was_mounted:
++                hs.run(["umount", str(mnt)], timeout=30)
++    return out
++
++
++def _write_file(path: Path, text: str) -> None:
++    """Scrive e rilegge: prima un file temporaneo, poi il cambio di nome (mai un xargs.txt a metà)."""
++    tmp = path.with_name("xargs-hml.tmp")
++    with open(tmp, "w", encoding="utf-8") as fh:
++        fh.write(text)
++        fh.flush()
++        os.fsync(fh.fileno())
++    os.replace(tmp, path)
++    if path.read_text(encoding="utf-8").strip() != text.strip():
++        raise OSError(f"{path.name} riletto diverso")
++
++
++class _Refused(Exception):
++    """change() non fa nulla, e dice perché (il disco resta com'era)."""
++
++
++def _esp_change(dev: str, change) -> tuple[bool, str]:
++    """Monta la partizione EFI di dev in scrittura, chiama change(cartella anathema, stato) -> messaggio, smonta."""
++    if running():
++        return False, L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
++                        "A build or an installation is running: wait until it is done.")
++    mnt = _esp_mnt(dev)
++    mnt.mkdir(parents=True, exist_ok=True)
++    if _mounted(mnt):
++        hs.run(["umount", str(mnt)], timeout=30)
++    rc, out = hs.run(["mount", "-t", "vfat", "-o", "rw", dev, str(mnt)], timeout=30)
++    if rc != 0:
++        hs.log(f"anathema processori {dev}: {out.strip()}")
++        return False, L("Non riesco ad aprire la partizione EFI di quel disco.", "That disk's EFI partition cannot be opened.")
++    try:
++        folder = mnt / "anathema"
++        if not (folder / "xargs.txt").is_file():
++            return False, L("Su quel disco non c'è il caricatore di Anathema.", "Anathema's loader is not on that disk.")
++        return True, change(folder, _esp_state(dev, folder))
++    except _Refused as exc:
++        return False, str(exc)
++    except (OSError, ValueError) as exc:
++        hs.log(f"anathema processori {dev}: {exc}")
++        return False, L("Non riesco a scrivere sulla partizione EFI: il disco resta com'era.",
++                        "Writing to the EFI partition failed: the disk stays as it was.")
++    finally:
++        os.sync()
++        hs.run(["umount", str(mnt)], timeout=60)
++
++
++def cpu_try(dev: str, value: str = "tutti") -> tuple[bool, str]:
++    """Una sola partenza con value processori ('tutti' o un numero): \\anathema\\xargs-try.txt, la riga di xargs.txt con
++    cpus= cambiato. Toglie xargs-tried.txt e boot-try.log della prova di prima, così dopo si capisce se è partita."""
++    def change(folder: Path, st: dict) -> str:
++        if st["cpus"] == value:
++            raise _Refused(L("macOS 27 su quel disco parte già così: non serve una prova.",
++                             "macOS 27 on that disk already starts like that: no test needed."))
++        _write_file(folder / CPU_TRY, args_with_cpus(st["args"], value))
++        for old in (CPU_TRIED, "boot-try.log"):
++            (folder / old).unlink(missing_ok=True)
++        return L("Prova pronta: alla prossima accensione macOS 27 parte una volta con tutti i processori, poi torna da "
++                 "solo a come prima. Se si blocca, spegni e riaccendi.",
++                 "Test ready: at the next start macOS 27 boots once with all the processors, then goes back by itself "
++                 "to how it was. If it hangs, power off and on again.") if value == "tutti" else \
++            L(f"Prova pronta: alla prossima accensione macOS 27 parte una volta con {value} processori.",
++              f"Test ready: at the next start macOS 27 boots once with {value} processors.")
++    return _esp_change(dev, change)
++
++
++def cpu_cancel(dev: str) -> tuple[bool, str]:
++    """Toglie la prova non ancora fatta (xargs-try.txt)."""
++    def change(folder: Path, st: dict) -> str:
++        (folder / CPU_TRY).unlink(missing_ok=True)
++        return L("Prova tolta: macOS 27 parte come prima.", "Test removed: macOS 27 starts as before.")
++    return _esp_change(dev, change)
++
++
++def cpu_keep(dev: str, value: str = "tutti") -> tuple[bool, str]:
++    """Rende fissa la scelta: xargs.txt con value processori; quello di prima resta in xargs-prima.txt."""
++    def change(folder: Path, st: dict) -> str:
++        if not (folder / CPU_BEFORE).is_file():
++            _write_file(folder / CPU_BEFORE, st["args"])
++        _write_file(folder / "xargs.txt", args_with_cpus(st["args"], value))
++        (folder / CPU_TRY).unlink(missing_ok=True)
++        return L("Fatto: macOS 27 parte sempre con tutti i processori. Se dà problemi, da qui torni a uno solo.",
++                 "Done: macOS 27 always starts with all the processors. If it gives trouble, go back to one here.")
++    return _esp_change(dev, change)
++
++
++def cpu_back(dev: str) -> tuple[bool, str]:
++    """Torna a un solo processore: rimette xargs-prima.txt se c'è, altrimenti aggiunge cpus=1."""
++    def change(folder: Path, st: dict) -> str:
++        before = _esp_read(folder, CPU_BEFORE)
++        _write_file(folder / "xargs.txt", before if before and args_cpus(before) == "1" else
++                    args_with_cpus(st["args"], "1"))
++        (folder / CPU_BEFORE).unlink(missing_ok=True)
++        (folder / CPU_TRY).unlink(missing_ok=True)
++        return L("Fatto: macOS 27 parte di nuovo con un solo processore.", "Done: macOS 27 starts with one processor again.")
++    return _esp_change(dev, change)
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/anathema.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/anathema.py
+index 1094c86..63bec3a 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/anathema.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/anathema.py
+@@ -34,6 +34,7 @@ import html
+ import json
+ import os
+ 
++from .cpu import macos27_cpus, macos27_cpus_line
+ from .i18n import _
+ 
+ REPO_URL = "https://github.com/summythq/anathema-hwdb"
+@@ -363,8 +364,13 @@ def report(facts: dict, compat_path: str | None = None, version: str | None = No
+     title, body, url = issue(info, parts, footer(source, version))
+     counts = {v: sum(1 for p in parts if p["kind"] != "cpu" and p["verdict"] == v) for v in VERDICTS}
+     fw = facts.get("firmware") or {}
+-    return {"source": source, "virtual": bool((fw.get("virtual_machine") or {}).get("value")),
+-            "machine": info, "parts": parts, "counts": counts,
++    virtual = bool((fw.get("virtual_machine") or {}).get("value"))
++    try:
++        cpus = macos27_cpus(facts.get("cpu") or {}, virtual)
++    except Exception:  # noqa: BLE001 - the advice is a nicety, the report must come out
++        cpus = {}
++    return {"source": source, "virtual": virtual,
++            "machine": info, "parts": parts, "counts": counts, "cpus": cpus,
+             "title": title, "body": body, "url": url, "devices": device_list(facts)}
+ 
+ 
+@@ -407,6 +413,8 @@ def render_text(rep: dict) -> str:
+         out.append(f"- {p['kind']} {p['id']} {p['name']}".rstrip() + f": {verdict_label(p['verdict'], p['kind'])}")
+         if p.get("note"):
+             out.append(f"    {p['note']}")
++    if rep.get("cpus"):
++        out.append(macos27_cpus_line(rep["cpus"]))
+     counts = rep.get("counts") or {}
+     out.append("")
+     out.append(_("Dispositivi: {s} funzionano, {p} in parte, {u} da provare, {n} senza driver.").format(
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/cpu.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/cpu.py
+index 058a983..519500c 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/cpu.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/cpu.py
+@@ -17,7 +17,7 @@ from __future__ import annotations
+ import re
+ import struct
+ 
+-from .i18n import F_
++from .i18n import F_, N_, _
+ from .util import Tree, parse_int
+ 
+ # --------------------------------------------------------------------------
+@@ -248,7 +248,7 @@ def _read_cpuid_device(tree: Tree) -> dict:
+     leaf1 = tree.pread("/dev/cpu/0/cpuid", 16, 1)
+     if not leaf0 or not leaf1:
+         return out
+-    _, ebx, ecx, edx = struct.unpack("<IIII", leaf0)
++    _eax, ebx, ecx, edx = struct.unpack("<IIII", leaf0)
+     out["vendor_id"] = struct.pack("<III", ebx, edx, ecx).decode("ascii", errors="replace")
+     eax = struct.unpack("<IIII", leaf1)[0]
+     out["eax"] = eax
+@@ -358,6 +358,9 @@ def collect_cpu(tree: Tree) -> dict:
+             "ht": flag("ht"),
+             "hypervisor": flag("hypervisor"),
+             "hybrid": flag("hybrid"),
++            # a time stamp counter that ticks at one rate in every state: what macOS 27 wants from every core
++            "constant_tsc": flag("constant_tsc"),
++            "nonstop_tsc": flag("nonstop_tsc"),
+         },
+         "source": source,
+     }
+@@ -444,3 +447,60 @@ def decide_candidate(cpu: dict, name: str = "") -> dict | None:
+     if _CML_LOWEND_RE.search(name):
+         return next((c for c in cands if c["codename"] == "Comet Lake"), None)
+     return None
++
++
++# --------------------------------------------------------------------------
++# macOS 27 with Anathema: how many processors to start
++# --------------------------------------------------------------------------
++# Every Anathema stick so far starts macOS with cpus=1 (one thread): step 70 of Anathema's pipeline puts it in
++# \anathema\xargs.txt.  Anathema's authors reached the desktop with all the cores on Haswell (Dell OptiPlex 9020,
++# XPS 8700) and on a Ryzen 5 5500, and their installer no longer sets cpus=1 (22ba390a, in 0.1.0).  The time stamp
++# counter fix for several processors (7d2d31f9, ab61f5b9) is only in their main branch, so a TSC that is not
++# invariant, a virtual machine or a hybrid processor stay on one thread.  The default stays "1" for now; ``try``
++# says whether the one-boot test with all of them (\anathema\xargs-try.txt) is worth it on this PC.
++MACOS27_CPUS_DEFAULT = "1"
++MACOS27_CPUS_WHY = {
++    "one": N_("c'è un solo thread"),
++    "virtual": N_("computer virtuale: sotto un hypervisor si è visto il blocco IPI timeout"),
++    "sockets": N_("più processori fisici: mai provato"),
++    "hybrid": N_("processore ibrido (core P ed E): mai provato"),
++    "tsc": N_("il contatore del tempo (TSC) non è invariante: serve la correzione che c'è solo nel main di Anathema"),
++    "old": N_("processore troppo vecchio o mai provato"),
++    "intel": N_("Intel Haswell o più recente con TSC invariante: come i PC su cui gli autori di Anathema arrivano "
++                "alla scrivania con tutti i core"),
++    "amd": N_("AMD Ryzen con TSC invariante: gli autori di Anathema arrivano alla scrivania con tutti i core"),
++}
++
++
++def macos27_cpus(cpu: dict, virtual: bool = False) -> dict:
++    """{"sockets", "cores", "threads", "default": "1", "try": bool, "why": key of MACOS27_CPUS_WHY}."""
++    cpu = cpu if isinstance(cpu, dict) else {}
++    flags = cpu.get("flags") or {}
++    out = {"sockets": cpu.get("sockets") or 0, "cores": cpu.get("cores") or 0, "threads": cpu.get("threads") or 0,
++           "default": MACOS27_CPUS_DEFAULT, "try": False, "why": "old"}
++    if out["threads"] < 2:
++        out["why"] = "one"
++    elif virtual or flags.get("hypervisor"):
++        out["why"] = "virtual"
++    elif out["sockets"] > 1:
++        out["why"] = "sockets"
++    elif flags.get("hybrid"):
++        out["why"] = "hybrid"
++    elif flags.get("constant_tsc") is False or flags.get("nonstop_tsc") is False:
++        out["why"] = "tsc"
++    elif cpu.get("vendor") == "intel" and cpu.get("class") == "client" and \
++            max((c["generation"] for c in cpu.get("candidates") or []), default=0) >= 4:
++        out["try"], out["why"] = True, "intel"
++    elif cpu.get("vendor") == "amd" and cpu.get("amd_zen") not in ("", "pre-zen", None):
++        out["try"], out["why"] = True, "amd"
++    return out
++
++
++def macos27_cpus_line(advice: dict) -> str:
++    """One line for the reports: processors, cores, threads, the default and whether the test is advised."""
++    why = MACOS27_CPUS_WHY.get(advice.get("why"), MACOS27_CPUS_WHY["old"])
++    return _("Processori per macOS 27: {sockets} processore, {cores} core, {threads} thread; di base ne parte "
++             "uno (cpus=1). Prova con tutti: {verdict} ({why}).").format(
++        sockets=advice.get("sockets") or "?", cores=advice.get("cores") or "?", threads=advice.get("threads") or "?",
++        verdict=_("consigliata") if advice.get("try") else _("non consigliata"),
++        why=_(why))
+diff --git a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py
+index bbfd789..c5592f0 100644
+--- a/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py
++++ b/rootfs-overlay/usr/local/lib/hackmate-live/hwprobe/i18n_en.py
+@@ -803,6 +803,27 @@ EN: dict[str, str] = {
+     'È una stima dai componenti, non una misura: in ogni caso macOS con Stambha è più lento che su un vero Mac.':
+         'It is an estimate from the parts, not a measurement: in any case macOS with Stambha is slower than on a real Mac.',
+     'A favore: {list}.': 'In its favour: {list}.',
++    # ------------------------------------------------------------------ cpu.py: processors for macOS 27
++    "c'è un solo thread": "there is only one thread",
++    "computer virtuale: sotto un hypervisor si è visto il blocco IPI timeout":
++        "virtual machine: under a hypervisor the IPI timeout hang was seen",
++    "più processori fisici: mai provato": "several physical processors: never tried",
++    "processore ibrido (core P ed E): mai provato": "hybrid processor (P and E cores): never tried",
++    "il contatore del tempo (TSC) non è invariante: serve la correzione che c'è solo nel main di Anathema":
++        "the time stamp counter (TSC) is not invariant: it needs the fix that is only in Anathema's main branch",
++    "processore troppo vecchio o mai provato": "processor too old or never tried",
++    "Intel Haswell o più recente con TSC invariante: come i PC su cui gli autori di Anathema arrivano alla "
++    "scrivania con tutti i core":
++        "Intel Haswell or newer with an invariant TSC: like the PCs where Anathema's authors reach the desktop "
++        "with all the cores",
++    "AMD Ryzen con TSC invariante: gli autori di Anathema arrivano alla scrivania con tutti i core":
++        "AMD Ryzen with an invariant TSC: Anathema's authors reach the desktop with all the cores",
++    "Processori per macOS 27: {sockets} processore, {cores} core, {threads} thread; di base ne parte uno "
++    "(cpus=1). Prova con tutti: {verdict} ({why}).":
++        "Processors for macOS 27: {sockets} processor, {cores} cores, {threads} threads; by default one starts "
++        "(cpus=1). Trying all of them: {verdict} ({why}).",
++    "consigliata": "advised",
++    "non consigliata": "not advised",
+     # ------------------------------------------------------------------ anathema.py
+     "anathema-segnalazione.txt": "anathema-report.txt",
+     "anathema-segnalazione.html": "anathema-report.html",
+diff --git a/tests/test_guide.py b/tests/test_guide.py
+index c9857ad..55fbfd8 100644
+--- a/tests/test_guide.py
++++ b/tests/test_guide.py
+@@ -105,6 +105,8 @@ class GuideFlow(unittest.TestCase):
+         hs.probe_hardware = lambda: (hs.write(hs.HW_CACHE, json.dumps(HW)), HW)[1]
+         hs.verify_stick = lambda: {"found": True, "part": "/dev/sdb1", "opencore": True, "config": True,
+                                    "recovery": True}
++        guide.hana.cpu_disks = lambda: []                  # mai una partizione EFI vera nei test
++        guide.hana.cpu_advice = lambda: {"cores": 4, "threads": 4, "default": "1", "try": True, "why": "intel"}
+ 
+     def _run(self, coro):
+         return asyncio.run(coro)
+@@ -1241,7 +1243,7 @@ class GuideFlow(unittest.TestCase):
+     # Anathema: costruzione sul disco fisso (menu F9)
+     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
+               programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None,
+-              ready=False):
++              ready=False, cpu_disks=None):
+         hana = self.guide.hana
+         calls = []
+         hana.stick_copy_part = lambda: stick_part
+@@ -1288,6 +1290,9 @@ class GuideFlow(unittest.TestCase):
+         hana.start_intel = lambda plan, network=False, licenses=False, metal=False: (
+             calls.append(("intel", plan["model"], network, licenses, metal)), (True, ""))[1]
+         hana.remove_intel = lambda: (calls.append(("intel-via",)), (True, "Driver Intel tolti"))[1]
++        hana.cpu_disks = lambda: [dict(d) for d in cpu_disks or []]
++        for name in ("try", "cancel", "keep", "back"):
++            setattr(hana, f"cpu_{name}", lambda dev, *a, n=name: (calls.append(("cpu", n, dev)), (True, f"fatto {n}"))[1])
+         return calls
+ 
+     async def _open_hana(self, app, pilot):
+@@ -1436,6 +1441,121 @@ class GuideFlow(unittest.TestCase):
+         self._intel(steps, intel=self.INTEL, phase="intel", progress={"failed": "intel-driver"})
+         self.assertIn("non sono stati aggiunti", seen["state"])
+ 
++    # -- processori di macOS 27 -----------------------------------------------------------------
++    CPU_DISK = {"dev": "/dev/sdc1", "model": "SanDisk Extreme", "size": 64 * 10**9, "usb": True, "args": "-v cpus=1",
++                "cpus": "1", "try": None, "tried": None, "boot_try": False, "before": False}
++
++    def _cpu(self, steps, disks, **state):
++        calls = self._hana(opened=True, built=True, stick=True, cpu_disks=disks, **state)
++
++        async def go():
++            app = self.guide.Guide()
++            async with app.run_test(size=(130, 50)) as pilot:
++                await pilot.pause(0.5)
++                await self._open_hana(app, pilot)
++                await steps(app, pilot)
++        self._run(go())
++        return calls
++
++    def test_processors_one_test_boot(self):
++        seen = {}
++
++        async def steps(app, pilot):
++            seen["button"] = str(app.screen.query_one("#cpu").label)
++            await pilot.click("#cpu")
++            await pilot.pause(0.3)
++            seen["choice"] = " ".join(self._texts(app.screen).split())
++            seen["count"] = app.screen.query_one("#choices").option_count
++            await pilot.press("enter")
++            await pilot.pause(0.5)
++            seen["end"] = self._texts(app.screen)
++        calls = self._cpu(steps, [self.CPU_DISK])
++        self.assertEqual(seen["button"], "Processori")
++        self.assertIn("oggi macOS 27 parte con un solo processore", seen["choice"])
++        self.assertIn("4 core e 4 thread. La prova è consigliata", seen["choice"])
++        self.assertIn("una volta sola", seen["choice"])
++        self.assertEqual(seen["count"], 1, "nothing to keep yet, nothing to go back to")
++        self.assertIn(("cpu", "try", "/dev/sdc1"), calls)
++        self.assertIn("fatto try", seen["end"])
++
++    def test_processors_after_the_test_can_be_kept(self):
++        seen = {}
++
++        async def steps(app, pilot):
++            seen["state"] = " ".join(self._texts(app.screen).split())
++            await pilot.click("#cpu")
++            await pilot.pause(0.3)
++            seen["count"] = app.screen.query_one("#choices").option_count
++            await pilot.press("down", "enter")
++            await pilot.pause(0.5)
++        calls = self._cpu(steps, [dict(self.CPU_DISK, tried="tutti", boot_try=True)])
++        self.assertIn("Processori (/dev/sdc1): la prova è stata fatta", seen["state"])
++        self.assertEqual(seen["count"], 2, "try again, or keep it")
++        self.assertIn(("cpu", "keep", "/dev/sdc1"), calls)
++
++    def test_processors_pending_test_and_going_back(self):
++        seen = {}
++
++        async def steps(app, pilot):
++            seen["state"] = " ".join(self._texts(app.screen).split())
++            await pilot.click("#cpu")
++            await pilot.pause(0.3)
++            seen["count"] = app.screen.query_one("#choices").option_count
++            await pilot.press("enter")
++            await pilot.pause(0.5)
++        calls = self._cpu(steps, [dict(self.CPU_DISK, **{"try": "tutti"})])
++        self.assertIn("alla prossima accensione macOS 27 parte una volta con tutti", seen["state"])
++        self.assertEqual(seen["count"], 1)
++        self.assertIn(("cpu", "cancel", "/dev/sdc1"), calls)
++        calls = self._cpu(steps, [dict(self.CPU_DISK, cpus="tutti", args="-v")])
++        self.assertIn(("cpu", "back", "/dev/sdc1"), calls)
++
++    def test_processors_two_disks_ask_which(self):
++        seen = {}
++
++        async def steps(app, pilot):
++            await pilot.click("#cpu")
++            await pilot.pause(0.3)
++            seen["which"] = self._texts(app.screen)
++            await pilot.press("down", "enter")
++            await pilot.pause(0.3)
++            seen["menu"] = self._texts(app.screen)
++            await pilot.press("enter")
++            await pilot.pause(0.5)
++        other = dict(self.CPU_DISK, dev="/dev/nvme1n1p1", model="Samsung 970", usb=False)
++        calls = self._cpu(steps, [self.CPU_DISK, other])
++        self.assertIn("quale disco", seen["which"])
++        self.assertIn("Samsung 970", seen["menu"])
++        self.assertIn(("cpu", "try", "/dev/nvme1n1p1"), calls)
++
++    def test_no_processors_button_without_a_disk_or_while_writing(self):
++        seen = {}
++
++        async def steps(app, pilot):
++            seen["cpu"] = len(app.screen.query("#cpu"))
++        self._cpu(steps, [])
++        self.assertEqual(seen["cpu"], 0)
++        self._cpu(steps, [self.CPU_DISK], running=True, phase="scrivi")
++        self.assertEqual(seen["cpu"], 0, "the disk being written is not touched")
++
++    def test_processors_in_english(self):
++        (self.run_dir / "lang").write_text("en\n")
++        seen = {}
++
++        async def steps(app, pilot):
++            seen["button"] = str(app.screen.query_one("#cpu").label)
++            await pilot.click("#cpu")
++            await pilot.pause(0.3)
++            seen["choice"] = " ".join(self._texts(app.screen).split())
++            lst = app.screen.query_one("#choices")
++            seen["options"] = [str(lst.get_option_at_index(i).prompt) for i in range(lst.option_count)]
++        self._cpu(steps, [dict(self.CPU_DISK, tried="tutti")])
++        self.assertEqual(seen["button"], "Processors")
++        self.assertIn("today macOS 27 starts with one processor", seen["choice"])
++        self.assertEqual(seen["options"], ["Try with all the processors (one start only)",
++                                           "Always use all the processors"])
++        self.assertNotIn("processore", seen["choice"] + " ".join(seen["options"]))
++
+     def test_anathema_build_starts_from_a_partition(self):
+         guide = self.guide
+         calls = self._hana()
+diff --git a/tests/test_hmlanathema.py b/tests/test_hmlanathema.py
+index 953ca00..23b6125 100644
+--- a/tests/test_hmlanathema.py
++++ b/tests/test_hmlanathema.py
+@@ -890,6 +890,212 @@ class ImportScript(unittest.TestCase):
+         self.assertFalse((self.tmp / "w/copia/cache").exists(), "only the recompiled programs are kept")
+ 
+ 
++# The line step 70 of Anathema 0.1.0 (8083935) writes, with a made-up volume
++ARGS70 = ("-v keepsyms=1 debug=0x14e npci=0x3000 dart=0 cpus=1 kt_fixed_zones=200 kt_var_heaps=6 rd=uuid "
++          "boot-uuid=11111111-2222-3333-4444-555555555555 ipc_control_port_options=0 serial=3 anxlog=1 dk=0x8001 "
++          "anxcsrint=1")
++SCRIPT = LIB / "anathema/costruisci-in-alpine.sh"
++
++
++def shell_fn(names: str, body: str, env: dict | None = None) -> subprocess.CompletedProcess:
++    """Runs body after loading the named functions of costruisci-in-alpine.sh."""
++    load = "".join(f'eval "$(sed -n \'/^{n}() {{/,/^}}/p\' {SCRIPT})"\n' for n in names.split())
++    return subprocess.run(["bash", "-c", "set -euo pipefail\n" + load + body], capture_output=True, text=True,
++                          env=dict(os.environ, **(env or {})))
++
++
++class Processors(unittest.TestCase):
++    """HML_CPUS: from hwprobe to M27_CPUS at step 70, and to xargs.txt on a disk just written."""
++
++    def test_the_line_with_and_without_cpus(self):
++        all_cpus = ARGS70.replace(" cpus=1", "")
++        self.assertEqual(hana.args_cpus(ARGS70), "1")
++        self.assertEqual(hana.args_with_cpus(ARGS70, "tutti"), all_cpus)
++        self.assertEqual(hana.args_cpus(all_cpus), "tutti")
++        self.assertEqual(hana.args_with_cpus(all_cpus, "1"), ARGS70, "back in the same place, after dart=0")
++        self.assertEqual(hana.args_with_cpus(ARGS70, "4"), ARGS70.replace("cpus=1", "cpus=4"))
++        self.assertEqual(hana.args_with_cpus("-v boot-uuid=X", "1"), "-v boot-uuid=X cpus=1")
++        self.assertEqual(hana.args_with_cpus("-v cpus=2 cpus=1\n", "tutti"), "-v")
++        self.assertEqual(hana.args_cpus("-v cpus=2 cpus=1"), "2", "the kernel takes the first one")
++        self.assertEqual(hana.args_cpus("cpus=0"), "tutti")
++
++    def test_script_and_live_change_the_line_alike(self):
++        for line in (ARGS70, ARGS70.replace(" cpus=1", ""), "-v boot-uuid=X", "cpus=3 -v dart=0 cpus=1"):
++            for value in ("1", "tutti", "4"):
++                out = shell_fn("xargs_cpu", f'xargs_cpu "$RIGA" {value}', {"RIGA": line})
++                with self.subTest(line=line, value=value):
++                    self.assertEqual(out.stdout, hana.args_with_cpus(line, value), out.stderr)
++
++    def test_values_of_the_switch(self):
++        for given, expected in (("", ""), ("1", "1"), ("tutti", "tutti"), ("all", "tutti"), ("0", "tutti"),
++                                ("00", "tutti"), ("4", "4"), ("08", "8")):
++            out = shell_fn("cpu_valore", "cpu_valore", {"HML_CPUS": given})
++            self.assertEqual((out.returncode, out.stdout.strip()), (0, expected), given)
++        out = shell_fn("cpu_valore", "cpu_valore", {"HML_CPUS": "molti"})
++        self.assertEqual(out.returncode, 1)
++        self.assertIn("HML_CPUS sconosciuto", out.stderr)
++
++    @unittest.skipUnless(shutil.which("mcopy") and shutil.which("mkfs.vfat"), "mtools and dosfstools needed")
++    def test_loader_on_a_real_fat_partition(self):
++        with tempfile.TemporaryDirectory() as w:
++            fs = Path(w, "esp.img")
++            subprocess.run(["mkfs.vfat", "-C", str(fs), "2048"], check=True, capture_output=True)
++            Path(w, "xargs.txt").write_text(ARGS70)
++            subprocess.run(["mmd", "-i", str(fs), "::/anathema"], check=True)
++            subprocess.run(["mcopy", "-i", str(fs), str(Path(w, "xargs.txt")), "::/anathema/xargs.txt"], check=True)
++            disk = Path(w, "disk.img")      # GPT-like: the EFI partition at LBA 40, as in step 82
++            disk.write_bytes(b"\0" * 20480 + fs.read_bytes())
++            fns = "cpu_valore xargs_cpu cpu_caricatore"
++            read = 'MTOOLS_SKIP_CHECK=1 mcopy -n -i "$IMG" ::/anathema/xargs.txt -'
++            for value, expected in (("tutti", ARGS70.replace(" cpus=1", "")), ("tutti", None), ("2", None),
++                                    ("1", ARGS70)):
++                out = shell_fn(fns, f'cpu_caricatore "$IMG"; echo; {read}',
++                               {"HML_CPUS": value, "W": w, "IMG": f"{disk}@@20480"})
++                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
++                last = out.stdout.strip().splitlines()[-1]
++                if expected is None:
++                    expected = hana.args_with_cpus(ARGS70, value)
++                self.assertEqual(last, expected, (value, out.stdout))
++            self.assertIn("processori: già 1", shell_fn(fns, 'cpu_caricatore "$IMG"',
++                                                         {"HML_CPUS": "1", "W": w, "IMG": f"{disk}@@20480"}).stdout)
++            self.assertEqual(shell_fn(fns, 'cpu_caricatore "$IMG"; echo niente',
++                                      {"HML_CPUS": "", "W": w, "IMG": "/non/esiste"}).stdout.strip(), "niente",
++                             "not set: the loader is not even read")
++            self.assertEqual(shell_fn(fns, 'cpu_caricatore "$IMG"', {"HML_CPUS": "x", "W": w,
++                                                                     "IMG": f"{disk}@@20480"}).returncode, 2)
++
++    def test_wired_into_step_70_and_the_writing(self):
++        text = SCRIPT.read_text()
++        build = text[text.index('[ "$FASE" = completa ] ||'):]
++        self.assertLess(build.index("export M27_CPUS=0"), build.index("passo 70-stick ./70-stick-portable.sh"))
++        self.assertLess(build.index("passo 70-stick ./70-stick-portable.sh"), build.index("passo 70-processori"))
++        write = text[text.index('if [ "$FASE" = scrivi ]'):text.index('log "fatto: disco scritto su $DEV"')]
++        self.assertLess(write.index("passo usb-caricatore"), write.index('passo usb-processori cpu_caricatore "$DEV@@20480"'))
++        self.assertIn('if [ -n "${HML_CPUS:-}" ]', write, "nothing changes unless the live asks")
++
++    def test_hwprobe_decides_and_one_stays_the_default(self):
++        advice = hana.cpu_advice()
++        self.assertEqual(advice["default"], "1")
++        self.assertEqual(hana.cpu_default(), "1")
++        saved = hana.cpu_advice
++        self.addCleanup(setattr, hana, "cpu_advice", saved)
++        for given, expected in (("tutti", "tutti"), ("4", "4"), ("molti", "1"), ("", "1")):
++            hana.cpu_advice = lambda g=given: {"default": g}
++            self.assertEqual(hana.cpu_default(), expected)
++
++
++class ProcessorsOnTheDisk(Build):
++    """«Prova con tutti i processori» on a disk where macOS 27 is already installed (mounts are simulated)."""
++
++    def setUp(self):
++        super().setUp()
++        disks = json.loads(json.dumps(LSBLK))
++        disks["blockdevices"].append(
++            {"name": "sdc", "path": "/dev/sdc", "size": 64 * GB, "type": "disk", "tran": "usb", "model": "SanDisk Extreme",
++             "children": [{"name": "sdc1", "path": "/dev/sdc1", "size": GB // 5, "type": "part", "fstype": "vfat"},
++                          {"name": "sdc2", "path": "/dev/sdc2", "size": 63 * GB, "type": "part", "fstype": "apfs"}]})
++        disks["blockdevices"][0]["children"].append(      # the live's own EFI partition is never looked at
++            {"name": "sda3", "path": "/dev/sda3", "size": GB // 10, "type": "part", "fstype": "vfat"})
++        self.lsblk = json.dumps(disks)
++        for dev in ("sdc1", "sda3", "nvme0n1p1"):
++            (hs.RUN / "anathema-esp" / dev).mkdir(parents=True)
++        self.esp = hs.RUN / "anathema-esp/sdc1/anathema"
++        self.esp.mkdir()
++        (self.esp / "xargs.txt").write_text(ARGS70)
++        (self.esp / "xkernel").write_bytes(b"\0")
++        (hs.RUN / "anathema-esp/sda3/anathema").mkdir()
++        (hs.RUN / "anathema-esp/sda3/anathema/xargs.txt").write_text(ARGS70)
++        (hs.RUN / "anathema-esp/sda3/anathema/xkernel").write_bytes(b"\0")
++        (hs.RUN / "anathema-esp/nvme0n1p1/EFI").mkdir()     # Windows' EFI partition: no Anathema
++
++    def _run(self, cmd, timeout=15, input_text=None):
++        if cmd[0] == "lsblk":
++            self.calls.append(cmd)
++            return 0, self.lsblk
++        return super()._run(cmd, timeout, input_text)
++
++    def disk(self) -> dict:
++        found = hana.cpu_disks()
++        self.assertEqual([d["dev"] for d in found], ["/dev/sdc1"])
++        return found[0]
++
++    def test_found_read_only_and_closed_again(self):
++        d = self.disk()
++        self.assertEqual((d["cpus"], d["try"], d["tried"], d["boot_try"], d["before"]), ("1", None, None, False, False))
++        self.assertEqual((d["model"], d["usb"], d["size"]), ("SanDisk Extreme", True, 64 * GB))
++        mounts = [c for c in self.calls if c[0] == "mount"]
++        self.assertTrue(mounts and all(c[3:5] == ["-o", "ro"] for c in mounts))
++        self.assertFalse([c for c in mounts if c[5] == "/dev/sda3"], "never the live's own disk")
++        self.assertEqual(self.mounted, set(), "everything unmounted")
++
++    def test_one_test_boot_then_keep_or_go_back(self):
++        ok, msg = hana.cpu_try("/dev/sdc1")
++        self.assertTrue(ok, msg)
++        self.assertIn("una volta con tutti i processori", msg)
++        self.assertEqual((self.esp / "xargs-try.txt").read_text(), ARGS70.replace(" cpus=1", ""))
++        self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70, "the stable line is untouched")
++        self.assertIn(["mount", "-t", "vfat", "-o", "rw", "/dev/sdc1", str(hs.RUN / "anathema-esp/sdc1")], self.calls)
++        self.assertEqual(self.mounted, set())
++        self.assertEqual(self.disk()["try"], "tutti")
++        # the loader: copy to xargs-tried.txt, delete the try file, boot once, leave boot-try.log
++        os.replace(self.esp / "xargs-try.txt", self.esp / "xargs-tried.txt")
++        (self.esp / "boot-try.log").write_text("anathema-xboot boot log\n")
++        d = self.disk()
++        self.assertEqual((d["try"], d["tried"], d["boot_try"]), (None, "tutti", True))
++        ok, msg = hana.cpu_keep("/dev/sdc1")
++        self.assertTrue(ok, msg)
++        self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70.replace(" cpus=1", ""))
++        self.assertEqual((self.esp / "xargs-prima.txt").read_text(), ARGS70)
++        self.assertEqual(self.disk()["cpus"], "tutti")
++        self.assertFalse(list(self.esp.glob("*.tmp")))
++        ok, msg = hana.cpu_back("/dev/sdc1")
++        self.assertTrue(ok, msg)
++        self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70)
++        self.assertFalse((self.esp / "xargs-prima.txt").exists())
++        ok, msg = hana.cpu_back("/dev/sdc1")
++        self.assertEqual(((self.esp / "xargs.txt").read_text(), ok), (ARGS70, True), "twice is harmless")
++
++    def test_a_new_test_forgets_the_old_one_and_can_be_cancelled(self):
++        (self.esp / "xargs-tried.txt").write_text(ARGS70.replace(" cpus=1", ""))
++        (self.esp / "boot-try.log").write_text("old\n")
++        self.assertTrue(hana.cpu_try("/dev/sdc1", "2")[0])
++        self.assertEqual((self.esp / "xargs-try.txt").read_text(), ARGS70.replace("cpus=1", "cpus=2"))
++        self.assertFalse((self.esp / "xargs-tried.txt").exists())
++        self.assertFalse((self.esp / "boot-try.log").exists())
++        ok, msg = hana.cpu_cancel("/dev/sdc1")
++        self.assertTrue(ok, msg)
++        self.assertFalse((self.esp / "xargs-try.txt").exists())
++
++    def test_refusals_leave_the_disk_alone(self):
++        (self.esp / "xargs.txt").write_text(ARGS70.replace(" cpus=1", ""))
++        ok, msg = hana.cpu_try("/dev/sdc1")
++        self.assertFalse(ok)
++        self.assertIn("parte già così", msg)
++        self.assertFalse((self.esp / "xargs-try.txt").exists())
++        self.assertEqual(self.mounted, set())
++        ok, msg = hana.cpu_try("/dev/nvme0n1p1")
++        self.assertFalse(ok)
++        self.assertIn("non c'è il caricatore", msg)
++        self.failing.add("mount")
++        self.assertFalse(hana.cpu_try("/dev/sdc1")[0])
++        self.failing.clear()
++        hana.pid_file().write_text(str(os.getpid()))
++        self.addCleanup(hana.pid_file().unlink, True)
++        ok, msg = hana.cpu_try("/dev/sdc1")
++        self.assertFalse(ok)
++        self.assertIn("in corso", msg)
++
++    def test_start_passes_hml_cpus_to_the_build_and_the_writing(self):
++        for phase, args in (("completa", ()), ("scrivi", ("/dev/sdc",))):
++            ok, msg = hana.start(phase, *args, licenses=True)
++            self.assertTrue(ok, msg)
++            self.assertEqual(self.popen[-1][1]["env"]["HML_CPUS"], "1")
++        hana.start("scrivi", "/dev/sdc", extra={"HML_CPUS": "tutti"})
++        self.assertEqual(self.popen[-1][1]["env"]["HML_CPUS"], "tutti")
++        hana.start("importa", "risultato", "/copia", secret="x")
++        self.assertNotIn("HML_CPUS", self.popen[-1][1]["env"])
++
++
+ class Script(unittest.TestCase):
+     def test_recompiler_jobs_follow_the_memory(self):
+         script = LIB / "anathema/costruisci-in-alpine.sh"
+diff --git a/tests/test_hwprobe_anathema.py b/tests/test_hwprobe_anathema.py
+index fe07b26..0e835d5 100644
+--- a/tests/test_hwprobe_anathema.py
++++ b/tests/test_hwprobe_anathema.py
+@@ -243,6 +243,64 @@ class Report(ProbeCase):
+         self.assertEqual(an.file_names(), ("anathema-report.txt", "anathema-report.html", "anathema-devices.txt"))
+ 
+ 
++class Processors(Report):
++    """One line on processors, cores and threads for macOS 27, and whether the all-processor test is advised."""
++
++    def cpu(self, *args, extra=" constant_tsc nonstop_tsc", **kwargs):
++        def tweak(m):
++            flags = kwargs.pop("flags", None)
++            flags = (fx.INTEL_FLAGS if "Intel" in args[0] else fx.AMD_FLAGS) if flags is None else flags
++            m.cpu(*args, flags=flags + extra, **kwargs)
++        return self.make(fx.build_desktop_z390, tweak)[0]
++
++    def test_skylake_desktop_of_a_friend(self):
++        rep = self.cpu("GenuineIntel", 6, 0x5E, 3, "Intel(R) Core(TM) i5-6600 CPU @ 3.30GHz", cores=4, threads=4)
++        self.assertEqual(rep["cpus"], {"sockets": 1, "cores": 4, "threads": 4, "default": "1", "try": True,
++                                       "why": "intel"})
++        line = [l for l in an.render_text(rep).splitlines() if l.startswith("Processori per macOS 27")]
++        self.assertEqual(line, ["Processori per macOS 27: 1 processore, 4 core, 4 thread; di base ne parte uno "
++                                "(cpus=1). Prova con tutti: consigliata (Intel Haswell o più recente con TSC "
++                                "invariante: come i PC su cui gli autori di Anathema arrivano alla scrivania con "
++                                "tutti i core)."])
++        self.assertNotIn("cpus=1", rep["body"], "the issue for Anathema's authors is unchanged")
++
++    def test_hyper_threading_and_ryzen(self):
++        rep = self.cpu("GenuineIntel", 6, 0x5E, 3, "Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz", cores=4, threads=8)
++        self.assertEqual((rep["cpus"]["cores"], rep["cpus"]["threads"], rep["cpus"]["try"]), (4, 8, True))
++        rep = self.cpu("AuthenticAMD", 0x19, 0x50, 0, "AMD Ryzen 5 5500", cores=6, threads=12)
++        self.assertEqual((rep["cpus"]["try"], rep["cpus"]["why"]), (True, "amd"))
++
++    def test_when_one_processor_stays(self):
++        cases = {
++            "one": self.cpu("GenuineIntel", 6, 0x5E, 3, "Intel(R) Celeron(R) G3900", cores=1, threads=1),
++            "virtual": self.cpu("GenuineIntel", 6, 0x5E, 3, "QEMU Virtual CPU", cores=4, threads=4, hypervisor=True),
++            "tsc": self.cpu("GenuineIntel", 6, 0x5E, 3, "Intel(R) Core(TM) i5-6600", cores=4, threads=4,
++                            extra=" constant_tsc"),
++            "hybrid": self.cpu("GenuineIntel", 6, 0x97, 2, "12th Gen Intel(R) Core(TM) i5-12600K", cores=10,
++                               threads=16, extra=" constant_tsc nonstop_tsc hybrid"),
++            "old": self.cpu("GenuineIntel", 6, 0x3A, 9, "Intel(R) Core(TM) i5-3570", cores=4, threads=4),
++        }
++        for why, rep in cases.items():
++            with self.subTest(why=why):
++                self.assertEqual((rep["cpus"]["try"], rep["cpus"]["why"], rep["cpus"]["default"]), (False, why, "1"))
++                self.assertIn("Prova con tutti: non consigliata", an.render_text(rep))
++
++    def test_unknown_flags_do_not_block_and_english(self):
++        from hwprobe import cpu as hcpu
++        facts = {"vendor": "intel", "class": "client", "candidates": [{"generation": 6}], "cores": 4, "threads": 4,
++                 "sockets": 1, "flags": {}}
++        self.assertTrue(hcpu.macos27_cpus(facts)["try"], "no flags line: unknown, not «absent»")
++        self.assertFalse(hcpu.macos27_cpus(facts, virtual=True)["try"])
++        self.assertEqual(hcpu.macos27_cpus(None)["why"], "one")
++        previous = hwprobe.get_language()
++        self.addCleanup(hwprobe.set_language, previous)
++        hwprobe.set_language("en")
++        self.assertEqual(hcpu.macos27_cpus_line(hcpu.macos27_cpus(facts)),
++                         "Processors for macOS 27: 1 processor, 4 cores, 4 threads; by default one starts (cpus=1). "
++                         "Trying all of them: advised (Intel Haswell or newer with an invariant TSC: like the PCs "
++                         "where Anathema's authors reach the desktop with all the cores).")
++
++
+ class Cli(ProbeCase):
+     def run_cli(self, *args):
+         out, err = io.StringIO(), io.StringIO()
