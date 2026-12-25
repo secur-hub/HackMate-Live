@@ -86,11 +86,11 @@ on:
         description: "Audio HDMI/DisplayPort (A22): ioaudiohda = la finta grafica con audio=on, il codec HDMI finto (hml-hda-hdmi) sul controller HDA del chipset, IOAudioHDA 2.0.0 compilato dal sorgente con la correzione di A25 (tools/ricerca-igpu/ioaudiohda-grafica.patch: trova la grafica Intel anche mentre il suo driver sta partendo) e IOAudioFamily nella collezione, un servizio che suona un tono e lo si conta all'uscita audio di QEMU; prima l'analisi a tavolino dei driver dello schermo di Tahoe sull'audio (solo nomi e numeri); ioaudiohda-orig = lo stesso con IOAudioHDA 2.0.0 della release, senza correzione (come A22); ioaudiohda-esca = IOAudioHDA della release e in più un dispositivo PCI Intel di classe schermo vuoto (hml-pci-esca, solo prova: IOAudioHDA all'avvio cerca la grafica Intel e la manca finché il driver dello schermo non ha finito di partire); gfxhda = al posto di IOAudioHDA il driver di Apple di Tahoe AppleGFXHDA (audio HDMI/DP delle grafiche Intel dei Mac), con il controller 9DC8 (cfl) o 9D71 (kbl); anathemahda = audio analogico (H2): AnathemaHDA di Anathema nella chiavetta (M27_HDA=1), il codec Realtek finto (hml-hda-realtek, vedi codec_analogico) all'indirizzo 0 e il codec HDMI finto all'indirizzo 2 dello stesso controller, si ascolta la presa verde; anathemahda-patch = lo stesso con tools/ricerca-audio/h2/anathemahda-realtek-fisso.patch (coefficienti dei Realtek da fisso)"
         type: choice
         options: ["no", ioaudiohda, ioaudiohda-orig, ioaudiohda-esca, gfxhda, anathemahda, anathemahda-patch]
+        default: "no"
       codec_analogico:
         description: "Solo con audio=anathemahda*: modello del codec Realtek finto e sue opzioni, come per -device hml-hda-realtek (per esempio alc892, alc892,muto-coef7=on, alc1150, alc897,prese=14,1b)"
         type: string
         default: "alc892"
-        default: "no"
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
         type: string
