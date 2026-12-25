@@ -23,10 +23,14 @@
 #                                       con macOS non cambia; il caricatore di prima resta in stick.img.originale.
 #                                       HML_METAL=1: prepara anche i pezzi Metal Intel di Tahoe (intel/metal-pezzi.sh);
 #                                       «scrivi» li mette nel disco scelto, dopo averci scritto macOS 27.
+#                                       HML_AUDIO (spento di base): ioaudiohda = IOAudioHDA corretto, compilato qui dal
+#                                       sorgente (analogico e HDMI); 1 o anathemahda = AnathemaHDA (solo analogico).
+#                                       Uno solo: tutti e due insieme è un errore (vedi intel/chiavetta-intel.sh).
 #
 #   costruisci-in-alpine.sh corredo     per la «chiavetta completa» (chiavetta-completa.yml): prepara in m27/corredo il
 #                                       caricatore con i driver Intel per ogni scheda conosciuta, e i pezzi Metal. Poi
 #                                       «intel» prende da lì quello giusto, senza Internet e senza scaricare da Apple.
+#                                       Con HML_AUDIO (spento di base) anche ogni caricatore con quel driver audio, in più.
 #
 # Gira come root in un contenitore Alpine 3.25 con /work montato (almeno 100 GB per "completa").
 # Variabili:
@@ -100,7 +104,13 @@ corredo_varianti() {  # modello|piattaforma|uscite HDMI|memoria (tests/test_hmla
 	printf '%s\n' 'cfl||no|' 'skl|59160000|no|' 'skl|59160000|no|19,9'
 	local u; for u in no B C D BC BD CD BCD; do printf 'skl|59120000|%s|\n' "$u"; done
 }
-corredo_nome() { printf '%s' "${HML_MODELLO:-cfl}_${HML_IGPU:-base}_${HML_HDMI:-no}_${HML_MEMORIA:-intera}_rete${HML_RETE:-0}.img.zst"; }
+audio_nome() {  # HML_AUDIO come lo intende chiavetta-intel.sh: "", ioaudiohda, anathemahda (gfxhda solo prove)
+	case ${HML_AUDIO:-} in ""|0|no) ;; 1|anathemahda) printf anathemahda ;; *) printf '%s' "$HML_AUDIO" ;; esac
+}
+corredo_nome() {  # senza audio il nome è quello di sempre
+	local a; a=$(audio_nome)
+	printf '%s' "${HML_MODELLO:-cfl}_${HML_IGPU:-base}_${HML_HDMI:-no}_${HML_MEMORIA:-intera}_rete${HML_RETE:-0}${a:+_audio-$a}.img.zst"
+}
 corredo_vale() {  # c'è il caricatore per questa scheda, fatto per questa copia e questa versione?
 	local d=$W/m27/corredo
 	[ -f "$d/$(corredo_nome)" ] && [ "$(cat "$d/anathema" 2>/dev/null)" = "$ANATHEMA_REV" ] && cmp -s "$d/target_uuid" "$W/m27/target_uuid"
@@ -294,16 +304,23 @@ if [ "$FASE" = corredo ]; then
 	[ "${LICENZE_APPLE:-}" = AGREE ] || { echo "per i driver Intel vanno accettate le licenze Apple (LICENZE_APPLE=AGREE)"; exit 3; }
 	M=$W/m27; INTEL=$(cd "$(dirname "$0")" && pwd)/intel; D=$M/corredo
 	[ -f "$M/stick/stick.img" ] && [ -f "$M/target_uuid" ] || { echo "manca una copia pronta (stick.img e target_uuid)"; exit 2; }
+	# HML_AUDIO: un driver audio solo (lo controlla chiavetta-intel.sh: qui ci si ferma prima di cominciare)
+	case $(audio_nome) in ""|ioaudiohda|anathemahda) ;; *) echo "HML_AUDIO per il corredo: ioaudiohda, anathemahda o 1 (uno solo), oppure vuoto"; exit 3 ;; esac
 	command -v zstd >/dev/null || passo corredo-pacchetti apk add --no-cache zstd
 	rm -rf "$D"; mkdir -p "$D"
 	mapfile -t varianti < <(corredo_varianti)
+	AUDIO_CORREDO=$(audio_nome); unset HML_IOAUDIOHDA_KEXT
 	for v in "${varianti[@]}"; do
 		IFS='|' read -r HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA <<<"$v"
 		reti="0 1"; [ "$HML_IGPU" != 59160000 ] || reti="0 1 wifi"      # il Wi-Fi Intel solo per i portatili
 		for HML_RETE in $reti; do
-			export HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA HML_RETE
-			passo "corredo-$(corredo_nome)" tenta env HML_RICERCA="$INTEL" bash "$INTEL/chiavetta-intel.sh" || exit 5
-			zstd -q -10 -T0 "$M/stick/stick.img" -o "$D/$(corredo_nome)"
+			for HML_AUDIO in "" ${AUDIO_CORREDO}; do                     # senza audio sempre; con, se chiesto
+				export HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA HML_RETE HML_AUDIO
+				passo "corredo-$(corredo_nome)" tenta env HML_RICERCA="$INTEL" bash "$INTEL/chiavetta-intel.sh" || exit 5
+				zstd -q -10 -T0 "$M/stick/stick.img" -o "$D/$(corredo_nome)"
+				# IOAudioHDA si compila al primo giro; dopo si riusa (chiavetta-intel.sh lo lascia in /work/terzi)
+				[ "$HML_AUDIO" != ioaudiohda ] || export HML_IOAUDIOHDA_KEXT=/work/terzi/IOAudioHDA.kext
+			done
 		done
 	done
 	mv -f "$M/stick/stick.img.originale" "$M/stick/stick.img"   # la copia resta com'era: il driver si sceglie sul PC
@@ -318,6 +335,9 @@ if [ "$FASE" = intel ]; then
 	[ "${LICENZE_APPLE:-}" = AGREE ] || corredo_vale || { echo "per i driver Intel vanno accettate le licenze Apple (LICENZE_APPLE=AGREE)"; exit 3; }
 	M=$W/m27; INTEL=$(cd "$(dirname "$0")" && pwd)/intel
 	[ -f "$INTEL/chiavetta-intel.sh" ] || { echo "in questa live mancano i driver Intel ($INTEL)"; exit 2; }
+	case $(audio_nome) in ""|ioaudiohda|anathemahda|gfxhda) ;; *)
+		echo "HML_AUDIO: ioaudiohda (IOAudioHDA, analogico e HDMI) oppure anathemahda o 1 (AnathemaHDA, solo analogico):"
+		echo "uno solo, perché tutti e due vogliono lo stesso controller audio"; exit 3 ;; esac
 	[ -f "$M/stick/stick.img" ] && [ -f "$M/target_uuid" ] || { echo "manca una copia pronta (stick.img e target_uuid)"; exit 2; }
 	con_driver() {  # il registro completo va in logs/intel-driver.log; i titoli dei pezzi anche in quello principale
 		if corredo_vale; then corredo_usa; return; fi
@@ -334,8 +354,8 @@ if [ "$FASE" = intel ]; then
 		if passo metal-pezzi con_metal; then metal=1; else esito=6; fi
 	fi
 	# la guida legge da qui che cosa c'è nel caricatore
-	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\n' "${HML_MODELLO:-cfl}" "${HML_IGPU:-}" \
-		"${HML_HDMI:-}" "${HML_RETE:-0}" "${HML_MEMORIA:-}" "$metal" >"$M/intel.txt"
+	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\naudio=%s\n' "${HML_MODELLO:-cfl}" "${HML_IGPU:-}" \
+		"${HML_HDMI:-}" "${HML_RETE:-0}" "${HML_MEMORIA:-}" "$metal" "$(audio_nome)" >"$M/intel.txt"
 	[ $esito = 0 ] || { echo "driver Intel nel caricatore, ma Metal non è pronto"; exit $esito; }
 	log "fatto: driver Intel nel caricatore"
 	exit 0

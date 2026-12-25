@@ -566,11 +566,20 @@ class IntelDrivers(Build):
         self.assertEqual(cmd[-1], "intel")
         self.assertEqual({k: v for k, v in kw["env"].items() if k.startswith(("HML_", "LIC"))},
                          {"HML_MODELLO": "skl", "HML_IGPU": "59120000", "HML_HDMI": "D", "HML_RETE": "1",
-                          "HML_MEMORIA": "", "HML_METAL": "0", "LICENZE_APPLE": "AGREE"})
+                          "HML_MEMORIA": "", "HML_METAL": "0", "HML_AUDIO": "", "LICENZE_APPLE": "AGREE"})
         self.assertEqual(hana.load_state()["phase"], "intel")
         hana.start_intel(self.PLAN, licenses=True)
         hana.start_intel(self.PLAN, network="wifi", licenses=True)
         self.assertEqual([p[1]["env"]["HML_RETE"] for p in self.popen], ["1", "0", "wifi"])
+
+    def test_audio_one_driver_only(self):
+        self.assertTrue(hana.start_intel(self.PLAN, licenses=True, audio="ioaudiohda")[0])
+        self.assertTrue(hana.start_intel(self.PLAN, licenses=True, audio="1")[0])
+        self.assertEqual([p[1]["env"]["HML_AUDIO"] for p in self.popen], ["ioaudiohda", "anathemahda"])
+        ok, msg = hana.start_intel(self.PLAN, licenses=True, audio="ioaudiohda,anathemahda")
+        self.assertFalse(ok)
+        self.assertIn("IOAudioHDA", msg)
+        self.assertEqual(len(self.popen), 2)
 
     def test_metal_needs_more_space_and_the_right_processor(self):
         self.assertTrue(hana.start_intel(self.PLAN, licenses=True, metal=True)[0])
@@ -632,13 +641,13 @@ class IntelScript(unittest.TestCase):
         (self.tmp / "w/m27/stick/stick.img").write_text("prima")
         (self.tmp / "w/m27/target_uuid").write_text("UUID\n")
 
-    def run_phase(self, body: str, licenses: str = "AGREE", metal: str = "") -> subprocess.CompletedProcess:
+    def run_phase(self, body: str, licenses: str = "AGREE", metal: str = "", audio: str = "") -> subprocess.CompletedProcess:
         (self.tmp / "hml/intel/chiavetta-intel.sh").write_bytes(("set -e\n" + body).encode())
         (self.tmp / "hml/intel/metal-pezzi.sh").write_bytes(("set -e\n" + metal).encode())
         env = dict(os.environ, ANATHEMA_W="w", ANATHEMA_REV=hana.ANATHEMA_REV, LICENZE_APPLE=licenses,
                    HML_METAL="1" if metal else "0",
                    HML_MODELLO="skl", HML_IGPU="59120000", HML_HDMI="D", HML_RETE="1",
-                   HML_MEMORIA="19,9")
+                   HML_MEMORIA="19,9", HML_AUDIO=audio)
         return subprocess.run(["bash", "hml/costruisci-in-alpine.sh", "intel"], env=env, cwd=self.tmp,
                               capture_output=True, text=True, encoding="utf-8")
 
@@ -651,7 +660,16 @@ class IntelScript(unittest.TestCase):
         self.assertRegex((self.tmp / "w/logs/riepilogo.txt").read_text(), r"intel-driver +OK")
         self.assertIn("dettaglio skl", (self.tmp / "w/logs/intel-driver.log").read_text())
         self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
-                         ["modello=skl", "piattaforma=59120000", "hdmi=D", "rete=1", "memoria=19,9", "metal=0"])
+                         ["modello=skl", "piattaforma=59120000", "hdmi=D", "rete=1", "memoria=19,9", "metal=0",
+                          "audio="])
+
+    def test_audio_one_driver_only(self):
+        both = self.run_phase("echo driver\n", audio="ioaudiohda,anathemahda")
+        self.assertEqual(both.returncode, 3, both.stdout + both.stderr)
+        self.assertIn("uno solo", both.stdout)
+        one = self.run_phase('echo "audio $HML_AUDIO"\n', audio="1")
+        self.assertEqual(one.returncode, 0, one.stdout + one.stderr)
+        self.assertIn("audio=anathemahda", (self.tmp / "w/m27/intel.txt").read_text())
 
     PIECES = ('echo "== cache-dylib"; echo volta >>w/volte; mkdir -p "$W/metal/tahoe" "$W/metal/anathema" "$W/metal/radice"; '
               'echo x >"$W/metal/anathema-media"; test -f "$HML_RICERCA/chiavetta-intel.sh"\n')

@@ -10,12 +10,40 @@
 # La usano la prova nel simulatore (prova-igpu-macos.yml) e la live (costruisci-in-alpine.sh intel). Si può fermare e
 # rilanciare: quello che è già scaricato per intero non si riscarica, e la chiavetta si sostituisce solo alla fine.
 # Risultato: /work/m27/stick/stick.img sostituita (la vecchia resta in stick.img.originale) e /work/kcbuild-intel.log.
+#
+# HML_AUDIO (spento se vuoto, 0 o no): chi guida il controller audio HDA del chipset. Un solo driver per volta, perché
+# sullo stesso controller stanno sia il codec analogico (Realtek, all'indirizzo 0) sia quello HDMI della grafica Intel.
+#   ioaudiohda          IOAudioHDA 2.0.0 (chris1111, GPL-3.0) compilato qui dal sorgente con la correzione
+#                       ioaudiohda-grafica.patch (ioaudiohda-compila.sh, stessa cartella /work/kci e stesso SDK), più
+#                       IOAudioFamily nella collezione: analogico e HDMI insieme. Il kext resta nella chiavetta, non si
+#                       pubblica. HML_IOAUDIOHDA_KEXT=CARTELLA usa invece un IOAudioHDA.kext già pronto (solo prove).
+#   1 o anathemahda     AnathemaHDA di Anathema (M27_HDA=1): solo l'analogico, l'HDMI resta muto.
+#   gfxhda              solo prove: AppleGFXHDA di Tahoe (audio HDMI/DP dei Mac), con IOAudioFamily di macOS 27.
+# HML_AUDIO_ANALISI=1 (solo prove): prima l'analisi a tavolino dei driver di Tahoe sull'audio (audio-hdmi.py, nomi e numeri).
 set -euo pipefail
 REV=${ANATHEMA_REV:?serve ANATHEMA_REV}
 [ "${LICENZE_APPLE:-}" = AGREE ] || { echo "serve LICENZE_APPLE=AGREE"; exit 3; }
 W=/work/kci
 RICERCA=${HML_RICERCA:-/ricerca}
 log() { echo "=== [$(date +%H:%M:%S)] $*"; }
+# il driver audio, controllato subito: due driver per lo stesso controller non vanno
+AUDIO=
+for a in ${HML_AUDIO//,/ }; do
+	case $a in
+		0|no) ;;
+		ioaudiohda|gfxhda) AUDIO="$AUDIO $a" ;;
+		1|anathemahda) AUDIO="$AUDIO anathemahda" ;;
+		*) echo "HML_AUDIO sconosciuto: $a (ioaudiohda, anathemahda o 1, oppure vuoto)"; exit 3 ;;
+	esac
+done
+[ "${M27_HDA:-0}" != 1 ] || AUDIO="$AUDIO anathemahda"
+AUDIO=$(printf '%s\n' $AUDIO | sort -u | tr '\n' ' ' | sed 's/ $//')
+case $AUDIO in
+	*" "*) echo "HML_AUDIO: un solo driver audio per volta, non «$AUDIO». IOAudioHDA e AnathemaHDA vogliono tutti e due"
+	       echo "il controller HDA del chipset (codec analogico e codec HDMI sono sullo stesso controller): scegline uno."
+	       exit 3 ;;
+esac
+unset M27_HDA
 mkdir -p "$W"
 
 log "pacchetti"
@@ -70,6 +98,34 @@ for b in $K27 25G342; do
 		: >"$W/.fatto-kdk-$b"
 	fi
 done
+if [ -n "$AUDIO" ] && [ "${HML_AUDIO_ANALISI:-0}" = 1 ]; then
+	log "audio HDMI: cosa c'è nei KDK e cosa fanno i driver dello schermo di Tahoe (solo nomi e numeri)"
+	apk add -q --no-cache py3-capstone llvm >/dev/null || true
+	{ python3 -I "$RICERCA/audio-hdmi.py" kext "$W/kdk/k_25G342/kdk_files/System/Library/Extensions" \
+		"$W/kdk/k_$K27/kdk_files/System/Library/Extensions"
+	  for fbk in AppleIntelCFLGraphicsFramebuffer AppleIntelKBLGraphicsFramebuffer; do
+		python3 -I "$RICERCA/audio-hdmi.py" fb "$W/kdk/k_25G342/kdk_files/System/Library/Extensions/$fbk.kext/Contents/MacOS/$fbk"
+	  done
+	  # AppleGFXHDA c'è nel KDK di Tahoe e non in quello di macOS 27: che cosa prende e che cosa chiede
+	  G=$W/kdk/k_25G342/kdk_files/System/Library/Extensions/AppleGFXHDA.kext
+	  python3 -I "$RICERCA/audio-hdmi.py" plist "$G" "--c'è" "$W/kdk/k_$K27/kdk_files/System/Library/Extensions" \
+		"$W/kdk/k_25G342/kdk_files/System/Library/Extensions"
+	  python3 -I "$RICERCA/audio-hdmi.py" fb --cerca 'Intel|AGDC|ELD|Eld|Framebuffer|8086|HDMI|Hdmi|DisplayPort|Codec' "$G/Contents/MacOS/AppleGFXHDA"
+	  for fbk in AppleIntelCFLGraphicsFramebuffer AppleIntelKBLGraphicsFramebuffer; do
+		python3 -I "$RICERCA/audio-hdmi.py" plist "$W/kdk/k_25G342/kdk_files/System/Library/Extensions/$fbk.kext" | grep -v personalità
+	  done; } > /work/audio-statico.txt 2>&1 || true
+	echo "analisi a tavolino: $(wc -l < /work/audio-statico.txt) righe in /work/audio-statico.txt"
+fi
+# IOAudioHDA dal sorgente con la correzione della grafica: qui ci sono già Anathema (anathema-kextld) e l'SDK con
+# Kernel.framework, che servono a compilarlo. Il sorgente si scarica da GitHub a un commit fissato.
+if [ "$AUDIO" = ioaudiohda ]; then
+	if [ -n "${HML_IOAUDIOHDA_KEXT:-}" ]; then
+		[ -f "$HML_IOAUDIOHDA_KEXT/Contents/MacOS/IOAudioHDA" ] || { echo "manca $HML_IOAUDIOHDA_KEXT"; exit 3; }
+		log "IOAudioHDA già pronto: $HML_IOAUDIOHDA_KEXT"
+	else
+		HML_RICERCA=$RICERCA bash "$RICERCA/ioaudiohda-compila.sh"
+	fi
+fi
 # HML_MODELLO: cfl (Coffee Lake, i NUC8: driver dello schermo CFL) oppure skl (Skylake, per esempio HD 530: driver
 # dello schermo KBL). HML_GRAFICA_INTEL=0 lascia fuori HMLGraficaIntel (prove senza).
 MODELLO=${HML_MODELLO:-cfl}
@@ -209,6 +265,26 @@ sed -i -e 's|--ext "$S/ext_ana" --ext "$KDK273/Extensions"|--ext "$S/ext_ana" --
 	"$P/70-stick-portable.sh"
 grep -q 'INTEL_EXT' "$P/70-stick-portable.sh" && grep -q 'AppleIntelKBLGraphics' "$P/70-stick-portable.sh" \
 	|| { echo "il passo 70 di questa versione non ha la riga di kcbuild attesa"; exit 4; }
+# HML_AUDIO=ioaudiohda (o gfxhda): IOAudioHDA e IOAudioFamily (anche fra le radici: IOAudioHDA la aspetta in memoria)
+# con IOAudioFamily corretta per l'entitlement, come chiavetta-e4.sh. HML_AUDIO=anathemahda: M27_HDA=1, lo fa il passo 70.
+case $AUDIO in
+	ioaudiohda|gfxhda)
+		TERZI_EXT=$W/terzi; rm -rf "$TERZI_EXT"; mkdir -p "$TERZI_EXT"
+		if [ "$AUDIO" = gfxhda ]; then
+			cp -R "$W/kdk/k_25G342/kdk_files/System/Library/Extensions/AppleGFXHDA.kext" "$TERZI_EXT/"; AUD=com.apple.driver.AppleGFXHDA
+		else
+			cp -R "${HML_IOAUDIOHDA_KEXT:-/work/terzi/IOAudioHDA.kext}" "$TERZI_EXT/IOAudioHDA.kext"; AUD=com.chris1111.IOAudioHDA
+		fi
+		sed -i -e 's|--ext "$INTEL_EXT"|--ext "$INTEL_EXT" --ext "$TERZI_EXT"|' \
+			-e "s|$ROOTS net.summyt.anathema.accel|$ROOTS com.apple.iokit.IOAudioFamily $AUD net.summyt.anathema.accel|" \
+			-e 's|$NET_OVR \\|$NET_OVR --override com.apple.iokit.IOAudioFamily=$S/ext_ovr/IOAudioFamily.kext \\|' \
+			"$P/70-stick-portable.sh"
+		grep -q 'TERZI_EXT' "$P/70-stick-portable.sh" && grep -q "$AUD" "$P/70-stick-portable.sh" &&
+			grep -q 'IOAudioFamily=$S/ext_ovr' "$P/70-stick-portable.sh" || { echo "driver audio non messo nel passo 70"; exit 4; }
+		export TERZI_EXT
+		log "audio: $AUD e IOAudioFamily nella collezione" ;;
+	anathemahda) export M27_HDA=1; log "audio: AnathemaHDA (M27_HDA=1), solo l'analogico" ;;
+esac
 # HML_RETE=1: la rete Ethernet di Anathema (M27_NET=1: IONetworkingFamily e AnathemaGbE, che guida le Intel I217,
 # I218, I219 e la 82574L), sperimentale e spenta in partenza
 # HML_RETE=wifi: in più itlwm (sopra) e gli adattatori Ethernet USB Realtek RTL8153/8156 e ASIX AX88179
@@ -223,6 +299,12 @@ export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sd
 (cd "$P" && ./70-stick-portable.sh)
 cp "$M/stick/kcbuild.log" /work/kcbuild-intel.log
 grep -c AppleIntel "$M/stick/xkc_raw.bin.map" | sed 's/^/driver Intel nella collezione: /'
+if [ -n "$AUDIO" ]; then
+	grep -i -E 'audio|hda' "$M/stick/xkc_raw.bin.map" | awk '{print "audio nella collezione: " $1, $2, $3}' | sort -u | head -20 || true
+	if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -qiE 'IOAudioHDA|AnathemaHDA|AppleGFXHDA'; then
+		echo "simboli non risolti nel driver audio"; exit 5
+	fi
+fi
 if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -q AppleIntel; then
 	echo "simboli non risolti nei driver Intel"; exit 5
 fi
