@@ -2455,7 +2455,10 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
   - `51704358116`: 166.818 disegni su 173.691 con gli shader veri, 97-99% acceso, 29-42 colori, ancora fff=97%;
   - `51712237864`: 206.192 disegni su 225.492; un'immagine ha **545 colori** (bbb=68%), l'altra è ancora bianca al 97%.
 - Tempo di processore: circa 4%, contro il 2,7% di `disegno-3d` da solo. Oltre il 60% del secondo i disegni tornano a `disegno-3d`.
-- Quinta run `51719441069`, lanciata da F, per provare la correzione dei salti jmpi (`473feb9`).
+- Quinta run `51719441069`, lanciata da F con la correzione dei jmpi (`473feb9`): riuscita, nessun panic.
+  - 253.517 disegni su 269.608 (94%) con gli shader veri; i ritorni per i jmpi sono spariti.
+  - Restano i ritorni per tempo (12.846) e per kernel senza EOT (3.064); 0 PS interrotti.
+  - Monitor: 97-99% acceso, 17-30 colori, fff=97%.
 - Restano:
   - capire se il bianco è lo schermo vero (ci vorrebbe un'immagine in un artifact `PERSONALE-cifrato-`);
   - velocità, mip/LOD, attributi SBE «xy»;
@@ -2473,7 +2476,9 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
   - `51702153906`: lo sfondo esce grigio;
   - `51710733540`: 98% acceso, 55 colori.
 - Restano:
-  - il PS `1e598fc4` (gradiente o vignetta a tutto schermo, che probabilmente fa il blend da sé leggendo il render target); `lettura-rt=on` è in prova nella quinta run, lanciata da F;
+  - quinta run `51718939158`, lanciata da F con tutte le opzioni buone più `lettura-rt=on`: riuscita, nessun panic.
+    - Il PS `1e598fc4` ora legge il render target e fa il blend da sé, quindi non copre più lo sfondo.
+    - Torna in cima il quadrato bianco (scrittore n.1, 96%): 99% acceso, 100 colori, fff=97%.
   - i disegni con le posizioni calcolate dal VS (testo e icone), per cui serve l'interprete EU di F13;
   - `texture-colore` è da non usare.
 
@@ -2569,6 +2574,13 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
   - `51650846114`, simulatore vecchio per intero: panic «EL[0]» subito dopo il `GDRST`, nello stesso punto del driver delle run vecchie.
 - **Sul PC vero con la HD 530 questo panic non deve venire**, perché la scheda vera esegue `MI_REPORT_HEAD`.
 - Da fare, se D è d'accordo: portare in `main` l'`hml-igd.c` con `ae7d2db` e `acf8029`. Fino ad allora le prove lanciate da `main` lunghe più di circa 20 min possono dare questo panic falso.
+
+**F12 e F13 insieme (25/12, lettura di F).** Con il disegno semplificato completo (F12) e con gli shader veri (F13) lo schermo esce bianco al 97%, scritto dal quadrato bianco di WindowServer.
+- Due strade diverse danno lo stesso risultato. È probabile che lo schermo di macOS sia davvero quasi tutto bianco (per esempio una finestra chiara a tutto schermo come l'Assistente Configurazione), e non un errore del simulatore.
+- Per esserne sicuri bisogna guardare l'immagine, ma solo dentro un artifact `PERSONALE-cifrato-`.
+- Prossimi passi possibili:
+  - unire `copia-immagini` e `yuv` di F12 con `eu=on` di F13;
+  - salvare l'immagine dello schermo, cifrata.
 
 **Doppioni da sistemare quando si unisce** (tre rami hanno corretto la stessa cosa):
 - la lista in `chiavetta-intel.sh` è corretta in F2, in F3 e in A28 (`3df7d66`, `78086fe`): conviene partire da `prova/f3`
