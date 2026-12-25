@@ -639,7 +639,7 @@ jobs:
             echo "== più processori: righe HMLCPU (servizio nel disco)"
             sudo cat serial-giro*.log serial.log 2>/dev/null | grep -a 'HMLCPU' | cut -c1-300 | awk '!s[$0]++' | head -600 || true
             echo "== più processori: caricatore e kernel (processori, orologio, timeout)"
-            sudo cat serial-giro*.log serial.log 2>/dev/null | grep -av 'HMLCPU' | grep -aiE "hypervisor|cpus=|slto_us|tlbto|IPI|unresponsive|shootdown|TLB|monoton|tsc|spinlock|lock timeout|Unsynchron|Started cpu|cpu [0-9]+ |CPU [0-9]+ |processor|lapic|machine_idle|SMP|ml_processor|commpage|activecpu|ncpu|x2apic|MADT" | awk '!s[$0]++' | cut -c1-250 | head -200 || true
+            sudo cat serial-giro*.log serial.log 2>/dev/null | grep -av 'HMLCPU' | grep -aiE "hypervisor|cpus=|slto_us|tlbto|IPI|unresponsive|shootdown|TLB|monoton|tsc|spinlock|lock timeout|Unsynchron|Started cpu|cpu [0-9]+ |CPU [0-9]+ |processor|lapic|machine_idle|SMP|ml_processor|commpage|activecpu|ncpu|x2apic|MADT|AnathemaACPI|AnathemaCPU|CPUs" | awk '!s[$0]++' | cut -c1-250 | head -200 || true
             echo "== più processori: panic (motivo e pila, ogni avvio)"
             for f in serial-giro*.log serial.log; do [ -f "$f" ] && sudo grep -a -m1 -A45 'panic(cpu' "$f" | cut -c1-230; done || true
             echo "== più processori: programmi in crash"
