@@ -25,6 +25,11 @@ on:
         description: "Aggiunge i driver Intel con Metal già pronti per ogni scheda (scarica da Apple, vuole licenze_apple)"
         type: boolean
         default: false
+      audio:
+        description: "Con driver_intel: in più i caricatori con un driver audio (sperimentale, spento di base). ioaudiohda = IOAudioHDA 2.0.0 corretto, compilato dal sorgente (analogico Realtek e HDMI della grafica Intel); anathemahda = AnathemaHDA di Anathema (solo analogico). Uno solo: tutti e due vogliono lo stesso controller audio"
+        type: choice
+        options: ["no", ioaudiohda, anathemahda]
+        default: "no"
       licenze_apple:
         description: "Con driver_intel: scrivi AGREE se hai letto e accetti le licenze Apple di KDK, SDK e macOS 26"
         type: string
@@ -101,6 +106,8 @@ jobs:
 
       - name: "Corredo: driver Intel e Metal per ogni scheda"
         if: inputs.driver_intel
+        env:
+          AUDIO: ${{ inputs.audio != 'no' && inputs.audio || '' }}
         run: |
           set -o pipefail
           mkdir -p /work/hml /work/T && cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema/. /work/hml/
@@ -109,8 +116,9 @@ jobs:
           T=/work/T SRC=$PWD sh -eu /work/copia.sh
           cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel /work/hml/intel
           grep -q "$ANATHEMA_REV" rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py
-          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -v /work:/work -v /work/hml:/hml:ro alpine:3.25 \
-            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh corredo' 2>&1 | grep -E '^(===|corredo-|metal-|ERR|err|manca)|MB|GB' | cut -c1-200 \
+          # audio: anche ogni caricatore con quel driver (IOAudioHDA si compila una volta, dal sorgente; resta nella chiavetta)
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_AUDIO="$AUDIO" -v /work:/work -v /work/hml:/hml:ro alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh corredo' 2>&1 | grep -E '^(===|corredo-|metal-|ERR|err|manca|HML_AUDIO|IOAudioHDA)|MB|GB' | cut -c1-200 \
             || { for l in $(sudo ls -t /work/logs/*.log | head -1); do sudo tail -40 "$l"; done; exit 1; }
           sudo rm -rf /work/kci; ls -l /work/m27/corredo; df -h /work
 
@@ -136,14 +144,21 @@ jobs:
 
       - name: "Collaudo senza rete: la chiavetta sceglie il driver e scrive macOS 27 con Metal su un disco finto"
         if: inputs.driver_intel
+        env:
+          AUDIO: ${{ inputs.audio != 'no' && inputs.audio || '' }}
         run: |
-          sudo docker run --rm --privileged --network none -v /dev:/dev -v /work:/work -e ANATHEMA_REV="$ANATHEMA_REV" alpine:3.25 sh -c '
+          sudo docker run --rm --privileged --network none -v /dev:/dev -v /work:/work -e ANATHEMA_REV="$ANATHEMA_REV" -e AUDIO alpine:3.25 sh -c '
             set -e
             A=/work/dati/alpine; M=$A/work/m27; cp -R /work/hml "$A/hml"
             mount --rbind /dev "$A/dev"; mount -t proc proc "$A/proc"
             prima=$(sha256sum < "$M/stick/stick.img")
             fase() { chroot "$A" /usr/bin/env "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -4 /work/fase.txt; }
             fase HML_MODELLO=cfl HML_IGPU= HML_HDMI=no HML_MEMORIA= HML_RETE=0 HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
+            # con audio: il caricatore di un PC fisso Skylake con l uscita HDMI su B e il driver audio, anche lui senza rete
+            if [ -n "$AUDIO" ]; then
+              fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=B HML_MEMORIA= HML_RETE=0 HML_METAL=0 HML_AUDIO=$AUDIO bash /hml/costruisci-in-alpine.sh intel
+              grep -x "audio=$AUDIO" "$M/intel.txt"
+            fi
             fase HML_MODELLO=skl HML_IGPU=59160000 HML_HDMI=no HML_MEMORIA=19,9 HML_RETE=wifi HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
             cat "$M/intel.txt"
             truncate -s 36507222016 /work/disco.raw; L=$(losetup -f); losetup "$L" /work/disco.raw
