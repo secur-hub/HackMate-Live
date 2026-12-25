@@ -509,16 +509,22 @@ static void eu_fastcheck(EuIns *in)
     if (op != 0x01 && op != 0x02 && op != 0x40 && op != 0x41 && op != 0x5B && op != 0x5C && op != 0x5A) {
         return;
     }
-    if (in->d.type != EU_F || in->d.file != EU_O_REG || (in->cmod && op != 0x02) || in->d.wmask != 0xF) {
+    if ((in->d.type != EU_F && in->d.type != EU_HF) || in->d.file != EU_O_REG || (in->cmod && op != 0x02) ||
+        in->d.wmask != 0xF) {
         return;
     }
+    bool hf = in->d.type == EU_HF;
     for (int k = 0; k < in->nsrc; k++) {
         const EuOp *o = &in->s[k];
-        if (o->type != EU_F || o->file == EU_O_IND || o->file == EU_O_NULL) {
+        if ((o->type != EU_F && o->type != EU_HF) || o->file == EU_O_IND || o->file == EU_O_NULL) {
             return;
         }
+        hf |= o->type == EU_HF;
     }
-    in->fastf = 1;
+    if (op == 0x5A && in->s[0].type != EU_F) {
+        return;
+    }
+    in->fastf = hf ? 2 : 1;                                     /* 2: con mezza precisione */
 }
 
 /* decodifica di un'istruzione intera; ritorna il motivo se non si sa eseguire */
@@ -728,6 +734,19 @@ static inline double eu_vf(uint32_t b)
     return (b & 0x80) ? -v : v;
 }
 
+static float *eu_h2f_tab;
+
+static inline float eu_h2f(uint16_t h)
+{
+    if (!eu_h2f_tab) {
+        eu_h2f_tab = g_new(float, 65536);
+        for (uint32_t i = 0; i < 65536; i++) {
+            eu_h2f_tab[i] = d3_half((uint16_t)i);
+        }
+    }
+    return eu_h2f_tab[h];
+}
+
 static inline double eu_rawf(const uint8_t *p, int t)
 {
     switch (t) {
@@ -736,7 +755,7 @@ static inline double eu_rawf(const uint8_t *p, int t)
         memcpy(&f, p, 4);
         return f;
     }
-    case EU_HF: return d3_half((uint16_t)(p[0] | p[1] << 8));
+    case EU_HF: return eu_h2f((uint16_t)(p[0] | p[1] << 8));
     case EU_D: { int32_t v; memcpy(&v, p, 4); return v; }
     case EU_UD: { uint32_t v; memcpy(&v, p, 4); return v; }
     case EU_W: { int16_t v; memcpy(&v, p, 2); return v; }
@@ -1014,7 +1033,15 @@ static double eu_math(int fn, double a, double b)
 static inline float eu_ff(const EuThr *t, const EuOp *o, int ch)
 {
     float v;
-    if (o->file == EU_O_IMM) {
+    if (o->type == EU_HF) {
+        uint16_t h;
+        if (o->file == EU_O_IMM) {
+            h = (uint16_t)o->imm;
+        } else {
+            memcpy(&h, t->r + o->off[ch], 2);
+        }
+        v = eu_h2f(h);
+    } else if (o->file == EU_O_IMM) {
         uint32_t u = (uint32_t)o->imm;
         memcpy(&v, &u, 4);
     } else {
@@ -1082,23 +1109,34 @@ static void eu_alu_fast(EuThr *t, const EuIns *in, uint32_t em, uint32_t pm)
         break;
     }
     }
+    bool hd = d->type == EU_HF;
     for (int ch = 0; ch < n; ch++) {
         if ((em >> ch) & 1) {
             float v = res[ch];
             if (in->sat) {
                 v = !(v > 0) ? 0 : v > 1 ? 1 : v;
             }
-            memcpy(t->r + d->off[ch], &v, 4);
+            if (hd) {
+                uint16_t h = eu_f2h(v);
+                memcpy(t->r + d->off[ch], &h, 2);
+            } else {
+                memcpy(t->r + d->off[ch], &v, 4);
+            }
         }
     }
 }
 
 /* una istruzione ALU sui canali em (bit = canale dell'istruzione) */
+static uint32_t *eu_slowstat;
+
 static void eu_alu(EuThr *t, const EuIns *in, uint32_t em, uint32_t pm)
 {
     if (in->fastf) {
         eu_alu_fast(t, in, em, pm);
         return;
+    }
+    if (eu_slowstat) {
+        eu_slowstat[in->op]++;
     }
     const EuOp *d = &in->d, *s0 = &in->s[0], *s1 = &in->s[1], *s2 = &in->s[2];
     int op = in->op, n = in->n, cm = in->cmod;
@@ -1788,7 +1826,7 @@ typedef struct Eu {
     uint64_t rt_reads, vs_off;
     uint64_t steps, culled, budget;
     uint32_t nprog_vs, nprog_ps, bad_vs, bad_ps, said_bad, said_draws;
-    uint32_t opstat[128];
+    uint32_t opstat[128], slowop[128];
     uint32_t msg[16][32];           /* SFID x tipo di messaggio */
     uint32_t acf_seen[4];
     uint64_t last_said;
@@ -1826,6 +1864,7 @@ static Eu *eu_get(HmlIgd *s)
         e->miss = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
         e->thr = g_malloc0(sizeof(EuThr));
         e->scratch = g_malloc0(EU_SCRATCH);
+        eu_slowstat = e->slowop;
         s->eu_st = e;
     }
     return s->eu_st;
@@ -2833,6 +2872,14 @@ static EuProg *eu_build(const uint8_t *code, uint32_t max, int stage, GHashTable
         }
         n++;
         off += len;
+        if (in->op == 0x20 && !in->pred && in->jip > (int32_t)off && in->jip < (int32_t)max) {
+            off = (uint32_t)in->jip;                            /* salto senza condizione in avanti: in mezzo ci possono */
+        }                                                       /* essere dati, si riprende dall'arrivo */
+        if (off > 8192 && !p->first_eot && !p->bad) {
+            p->bad = "troppo lungo";
+            snprintf(p->why, sizeof(p->why), "kernel oltre 8 KiB senza EOT");
+            break;
+        }
         if (in->eot && !p->first_eot) {
             p->first_eot = off;
         }
@@ -3299,33 +3346,52 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
     if (!pk) {
         EU_FALL("senza PS");
     }
-    /* quale kernel del PS: SIMD16 se c'è, poi SIMD8, poi SIMD32 */
+    /* quale kernel del PS: SIMD16 se c'è, poi SIMD8, poi SIMD32; se quello scelto non si decodifica (per esempio
+     * niente EOT: puntatore non usato) si prova il successivo */
     uint32_t ps6 = st->ps[6], ps7 = st->ps[7];
     bool en8 = ps6 & 1, en16 = ps6 & 2, en32 = ps6 & 4;
-    int width, kidx;
+    int cw[3], ck[3], nc = 0;
     if (en16) {
-        width = 16;
-        kidx = en8 ? 2 : 0;
-    } else if (en8) {
-        width = 8;
-        kidx = 0;
-    } else if (en32) {
-        width = 32;
-        kidx = 1;
-    } else {
-        EU_FALL("PS senza larghezza");
+        cw[nc] = 16;
+        ck[nc++] = en8 ? 2 : 0;
     }
-    uint64_t ksp = kidx == 0 ? ((uint64_t)st->ps[2] << 32 | st->ps[1]) : kidx == 1 ? ((uint64_t)st->ps[9] << 32 | st->ps[8])
-                                                                                     : ((uint64_t)st->ps[11] << 32 | st->ps[10]);
-    ksp &= ~0x3Full;
-    ps->grf = kidx == 0 ? (ps7 >> 16) & 0x7F : kidx == 1 ? (ps7 >> 8) & 0x7F : ps7 & 0x7F;
-    D3Kernel *fk = kidx == 0 ? pk : d3_kernel(s, c, st->sba_instruction + ksp, 1);
-    if (!fk) {
-        EU_FALL("PS illeggibile");
+    if (en8) {
+        cw[nc] = 8;
+        ck[nc++] = 0;
+    }
+    if (en32) {
+        cw[nc] = 32;
+        ck[nc++] = 1;
+    }
+    if (!nc) {
+        EU_FALL("PS senza larghezza");
     }
     uint64_t vksp = ((uint64_t)st->vs[2] << 32 | st->vs[1]) & ~0x3Full;
     EuProg *vp = vs_on ? eu_prog(s, c, e, st->sba_instruction + vksp, vk, 0) : NULL;
-    EuProg *fp = eu_prog(s, c, e, st->sba_instruction + ksp, fk, 1);
+    EuProg *fp = NULL;
+    int width = 16;
+    for (int i = 0; i < nc; i++) {
+        int kidx = ck[i];
+        uint64_t ksp = kidx == 0 ? ((uint64_t)st->ps[2] << 32 | st->ps[1])
+                     : kidx == 1 ? ((uint64_t)st->ps[9] << 32 | st->ps[8]) : ((uint64_t)st->ps[11] << 32 | st->ps[10]);
+        ksp &= ~0x3Full;
+        D3Kernel *fk = kidx == 0 ? pk : d3_kernel(s, c, st->sba_instruction + ksp, 1);
+        if (!fk) {
+            continue;
+        }
+        EuProg *q = eu_prog(s, c, e, st->sba_instruction + ksp, fk, 1);
+        if (!fp || (fp->bad && !q->bad)) {
+            fp = q;
+            width = cw[i];
+            ps->grf = kidx == 0 ? (ps7 >> 16) & 0x7F : kidx == 1 ? (ps7 >> 8) & 0x7F : ps7 & 0x7F;
+        }
+        if (!fp->bad) {
+            break;
+        }
+    }
+    if (!fp) {
+        EU_FALL("PS illeggibile");
+    }
     if (vp) {
         vp->draws++;
     } else {
@@ -3658,6 +3724,21 @@ static void eu_report(HmlIgd *s, uint32_t secs)
         }
         done[best] = 1;
         g_string_append_printf(g, " %s=%u", eu_opname(best), e->opstat[best]);
+    }
+    g_string_append(g, "; di cui per la strada lenta:");
+    memset(done, 0, sizeof(done));
+    for (int n = 0; n < 10; n++) {
+        int best = -1;
+        for (int i = 0; i < 128; i++) {
+            if (e->slowop[i] && !done[i] && (best < 0 || e->slowop[i] > e->slowop[best])) {
+                best = i;
+            }
+        }
+        if (best < 0) {
+            break;
+        }
+        done[best] = 1;
+        g_string_append_printf(g, " %s=%u", eu_opname(best), e->slowop[best]);
     }
     g_string_append(g, "; messaggi (SFID.tipo):");
     for (int sf = 0; sf < 16; sf++) {

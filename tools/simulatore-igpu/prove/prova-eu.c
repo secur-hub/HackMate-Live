@@ -672,6 +672,17 @@ static void prova_istruzioni(void)
         eu_setbits(w, 97, 96, 0); eu_setbits(w, 99, 98, 1); eu_setbits(w, 113, 112, 2); eu_setbits(w, 115, 114, 3);
         put(w);
     }
+    /* mezza precisione sulla strada veloce: g28 = g17 + g17 (HF), g29 = g28 come F */
+    A(0x40, 8, G(28, 0, T_HF), (Opd){ 1, 17, 0, T_HF, 4, 3, 1, 0, 0, 0 }, (Opd){ 1, 17, 0, T_HF, 4, 3, 1, 0, 0, 0 });
+    A1(0x01, 8, G(29, 0, T_F), (Opd){ 1, 28, 0, T_HF, 4, 3, 1, 0, 0, 0 });
+    /* jmpi in avanti sopra 32 byte che non sono istruzioni */
+    {
+        uint32_t w[4] = { 0x20, 0, 0, 32 };
+        put(w);
+        uint32_t junk[4] = { 0x2C | 3u << 21, 0, 0, 0 };
+        put(junk);
+        put(junk);
+    }
     /* interi a 64 bit (Q) e madm (qui come mad) */
     {
         enum { T_Q = 9 };
@@ -721,6 +732,9 @@ static void prova_istruzioni(void)
     float m3;
     memcpy(&m3, &g[26 * 8 + 3], 4);
     controlla(q5 == 10 && m3 == 12.0f, "interi a 64 bit, madm");
+    float h29;
+    memcpy(&h29, &g[29 * 8 + 2], 4);
+    controlla(fabsf(h29 - 0.6667f) < 0.001f && p->ins[0].fastf == 0, "mezza precisione sulla strada veloce, jmpi sopra i dati");
     g_free(p->ins);
     g_free(p);
     g_free(t);
