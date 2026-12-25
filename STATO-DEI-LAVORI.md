@@ -3358,6 +3358,39 @@ Solo lettura del nostro codice e di Anathema (`8083935` = 0.1.0, `d7a1104`, `mai
   nel simulatore (A36), niente di contrario da A37 e la strada di ritorno nella guida (`xargs-try.txt` con `cpus=1`). Per AMD
   e portatili si aspetta `ANATHEMA_REV` con `7d2d31f9`.
 
+#### A36: più processori nel simulatore (25/12, finito; ramo `prova/a36` da `prova/f11`, `tools/ricerca-cpu/a36/RISULTATI.md`)
+
+Prove nel simulatore Intel (macchine AMD di GitHub con 4 processori veri, macOS con `EPYC-Rome`, come F7).
+
+- **Sul ramo, non uniti:** `HML_CPUS` in `chiavetta-intel.sh` (vuoto = `cpus=1` come oggi; `0` = `M27_CPUS=0` al passo 70 e
+  ogni `cpus=` tolto; `N` = `cpus=N`); in `prova-igpu-macos.yml` l'input `cpu` (`4` = `-smp 4,sockets=1,cores=4,threads=1`,
+  `4x2` = 8 con Hyper-Threading; con `metal=live` passa `M27_CPUS=0` allo script della live), un passo che rilegge
+  `xargs.txt` dalla chiavetta e si ferma se c'è ancora `cpus=1`, un servizio di launchd nel disco (`cpu.sh`, righe `HMLCPU`
+  sulla seriale: `hw.ncpu`, `hw.activecpu`, carico, programmi, finestra di accesso) e una sezione «più processori» nei
+  registri. Il workflow è già su `main`: non è servito metterci niente (`prova-cpu-a36.yml` non c'è).
+
+| Run | Prova | CPU | Esito |
+| --- | --- | --- | --- |
+| `51776834568`, `51781419267`, `51781421913` | skl, `metal=live`, copia 0.1.0 `51178794578` (strada della chiavetta dell'amico), 35 min | 4 | **3 su 3 riuscite**: `hw.activecpu` 4, nessun panic né «IPI timeout», nessun crash; CompositorMetal per tutta la prova (18.490-19.308 command buffer a 1500 s, 0 errori, come con una CPU) |
+| `51776837046` | come sopra, confronto | 1 | come F7: 17.219 command buffer a 1500 s; carico 80 a 5 minuti dall'avvio |
+| `51776983428`, `51786190735` | skl, `si-iop`, `adattatore=driver`, copia `d7a1104` `51586887077` con la lista di fiducia (come F11), 30 min | 4 | **2 su 2 senza panic**, 4 processori. In `51786190735` composizione per tutti i 30 min; in `51776983428` WindowServer smette di disegnare a 300 s, ma non è bloccato (pile tutte in attesa di messaggi, sistema fermo): non si ripete, probabilmente uno schermo senza niente che si muove |
+| `51786132510` | come sopra, confronto | 1 | non arriva alla composizione: carico 186, finestra di accesso a 656 s (con 4 CPU: 141 s), WindowServer fermo a 10 pipeline su 56, schermo spento; nessun panic (F11 con una CPU era riuscita) |
+| `51781442411` | cfl, `metal=live`, copia 0.1.0, 35 min | 8 (4x2) | riuscita ma lenta: 8 processori virtuali su 4 veri, carico 20, metà dei command buffer, tre «VBlank Timeout»; nessun panic |
+
+- **Nessun «IPI timeout» e nessun panic in 6 avvii con più processori** (5 con 4, 1 con 8). Il caricatore vede la
+  macchina virtuale (`hypervisor: ... (slto_us)`) e alza `lock_panic_timeout`: le correzioni `60717e8e` e `90943735` sono
+  già nella 0.1.0. `AnathemaACPI: registered N CPUs before ml_set_max_cpus` (commpage giusta), `hw.ncpu` = `hw.activecpu` = N.
+  Il kernel scrive `Unsynchronized TSC for cpu N` quando un processore virtuale parte in ritardo: solo un avviso. La
+  condizione di A35 «5 avvii a 4 CPU senza IPI timeout nel simulatore» è soddisfatta.
+- **Tempi:** dall'accensione alla composizione continua sulla finestra di accesso 390 s con una CPU (R4 e F7), 240-300 s con 4
+  (circa il 30% prima); sulla copia `d7a1104` 540 s (F11) contro 240-300 s. La compilazione degli shader di WindowServer
+  **non accelera** (150-200 s in tutte le prove, un solo `MTLCompilerService` che usa un processore); il guadagno è che
+  Spotlight e gli altri servizi non tolgono più il processore a WindowServer.
+- **Non coperto:** TSC, riposo e XCPM di uno Skylake vero (A37); 8 processori su una macchina che ne ha 8 veri; la
+  scrivania vera (la copia si ferma alla finestra di accesso anche con una CPU).
+- **PC di un amico:** nel simulatore la sua strada (0.1.0, HD 530, Metal) regge 4 processori. Prova sul PC vero con
+  `xargs-try.txt` senza `cpus=1` (istruzioni di A35), poi `sysctl hw.activecpu` (atteso 4).
+
 #### A37: Intel veri di 6ª-9ª generazione con tutti i core: TSC, MADT, riposo, XCPM (25/12, finito; ramo `prova/a37`, `tools/ricerca-cpu/a37/`)
 
 Lettura di Anathema (`8083935`, `d7a1104`), del sorgente pubblico di XNU (`tsc.c`, `mp.c`, `pmCPU.c`, `cpuid.c`,
@@ -3564,7 +3597,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | Da quando | Sessione | Lavoro | Run / ramo |
 | --- | --- | --- | --- |
 | 25/12 11:15 | A35 (agente di A) | **Più processori sotto macOS 27: analisi** (chiesta dal proprietario): perché le nostre chiavette tengono `cpus=1`, quali correzioni SMP di Anathema ci sono nella 0.1.0 (`8083935`) e quali solo nel `main`, se sul PC di un amico (i5-6600, chiavetta completa di D) si può provare subito `xargs-try.txt` senza `cpus=1`, e quali altri PC hanno lo stesso limite. Solo lettura, `tools/ricerca-cpu/a35/` | ramo `prova/a35` | **finito** (§ 3.10 «A35»): `cpus=1` viene dal passo 70 di Anathema (`M27_CPUS` mai impostato da noi), l'installatore 0.1.0 non lo mette più (`22ba390a`); correzioni per più CPU sui PC veri già nella 0.1.0 (commpage `c766c05c`, HTT, MSR 0x35, m27aot), quelle per l'«IPI timeout» solo per le VM, il TSC (`7d2d31f9`, `ab61f5b9`) solo nel `main`. PC di un amico: prova subito con `xargs-try.txt` (una sola partenza, poi torna da solo a `cpus=1`), istruzioni in `RISULTATI.md` § 3. Nessuna run |
-| 25/12 11:15 | A36 (agente di A) | **Più processori nel simulatore**: `HML_CPUS` in `chiavetta-intel.sh` e `-smp N` nel passo QEMU (solo sul ramo), prove ripetute skl/HD 530 con 4 CPU sulla copia 0.1.0 (`51178794578`, strada della chiavetta dell'amico) e sulla copia `d7a1104` (`51586887077`), cfl con 8; si cerca il blocco «IPI timeout». `tools/ricerca-cpu/a36/`, `prova-cpu-a36.yml` | ramo `prova/a36` | in lavorazione |
+| 25/12 11:15 | A36 (agente di A) | **Più processori nel simulatore**: `HML_CPUS` in `chiavetta-intel.sh` e `-smp N` nel passo QEMU (solo sul ramo), prove ripetute skl/HD 530 con 4 CPU sulla copia 0.1.0 (`51178794578`, strada della chiavetta dell'amico) e sulla copia `d7a1104` (`51586887077`), cfl con 8; si cerca il blocco «IPI timeout». `tools/ricerca-cpu/a36/`, `prova-cpu-a36.yml` | ramo `prova/a36` | **finito** (§ 3.10 «A36»): con 4 processori nel simulatore **nessun «IPI timeout» né panic in 6 avvii** (0.1.0 skl `live` 3 su 3: `51776834568`, `51781419267`, `51781421913`; `d7a1104` 2 su 2: `51776983428`, `51786190735`; cfl 8 su 4 veri `51781442411`, lento), `hw.activecpu` 4, Metal come con una CPU, finestra di accesso circa il 30% prima; shader non più veloci. Confronti con una CPU `51776837046`, `51786132510`. `HML_CPUS`, input `cpu` e servizio `HMLCPU` solo sul ramo, `prova-cpu-a36.yml` non servito |
 | 25/12 11:15 | A37 (agente di A) | **Skylake vero con più processori**: TSC e sincronizzazione fra core, tabelle MADT/APIC (con e senza Hyper-Threading), idle e C-state, XCPM e frequenza fissa del processore sotto Anathema (Skylake, Kaby Lake, Coffee Lake). Lettura del codice di Anathema e di XNU, script di raccolta per la live. `tools/ricerca-cpu/a37/` | ramo `prova/a37` | **finito** (§ 3.10 «A37»): TSC fra i core pulito → va anche la 0.1.0, firmware sporco (`TSC ADJUST` in `dmesg`) → serve `7d2d31f9`; su Skylake-Comet Lake la velocità del TSC viene dalla CPUID 0x15 (il timer PM `ab61f5b9` probabilmente non serve, da verificare con `machdep.tsc.frequency`); MADT già controllata da XNU anche con `cpus=1`; **`xnosmt` su Intel con HT dà probabilmente panic** (correzione ad A35); XCPM non adesso (CFG Lock, niente `AppleACPICPU`), proposta di un driver Speed Shift come `AnathemaCPPC`; script `raccogli-cpu.sh` per la live. Nessuna run |
 | 25/12 11:15 | A38 (agente di A) | **Più processori nella live, proposta per C**: interruttore per `M27_CPUS=0` in `costruisci-in-alpine.sh`/chiavetta completa, scelta dagli ID di `hwprobe`, e un pulsante «prova con tutti i processori» che scrive `xargs-try.txt` sul disco di macOS dalla live. Solo patch e test sul ramo, la live non si tocca. `tools/ricerca-cpu/a38/` | ramo `prova/a38` | **finito** (§ 3.10 «A38»): `HML_CPUS` (1/tutti/numero) fino a `M27_CPUS=0` al passo 70 e a `xargs.txt` del disco scritto, valore di base da `hwprobe` ancora `1`; pulsante «Processori» nella guida (prova di una partenza con `xargs-try.txt`, fissa con `xargs-prima.txt`, ritorno a uno); riga «Processori per macOS 27» nel rapporto per Anathema. 21 test nuovi, suite intera OK (634). Patch per C: `proposta-cpu.patch` (su `guida/metal-intel`) e `proposta-cpu-prossima-versione.patch`. Nessuna run |
 | 25/12 11:00 | H (sessione nuova, creata da F) | **Audio sotto macOS sul PC di un amico: finito** (§ 3.5c «H»). Nel simulatore (skl) IOAudioHDA corretto suona su presa verde e HDMI insieme (run `51782460425`); AnathemaHDA suona sull'analogico e salta l'HDMI, con l'ALC892/897 serve la nostra correzione del coefficiente 7 (`51777002867`). Comando `hml-audio-info` nella live per leggere il codec. La chiavetta completa del PC di un amico non ha audio: va rifatta con l'opzione. Niente unito | `prova/h1`, `prova/h2`, `prova/h3`, `prova/h4` |
