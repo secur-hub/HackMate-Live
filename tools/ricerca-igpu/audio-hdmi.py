@@ -226,7 +226,17 @@ for giro in 1 2 3; do
   [ $giro = 1 ] && /usr/sbin/ioreg -w0 -r -l -c IOPCIDevice 2>&1 | grep -E '\+-o |"(vendor-id|device-id|class-code)" = <' | cut -c1-200 | p pci
   /usr/sbin/ioreg -w0 -r -l -c IOAudioEngine 2>&1 | grep -E 'IOAudioEngine(State|Description|NumActiveUserClients)"|IOAudioSampleRate"|"IOClass"' | p motore
   guardia 120 /usr/sbin/system_profiler -detailLevel full SPAudioDataType 2>&1 | p profiler
-  guardia 240 /usr/bin/afplay -d "$D/tono.wav" 2>&1 | p afplay
+  if [ -x "$D/hml-uscita" ]; then
+    # H3: il tono su ogni uscita, una per volta (afplay suona sempre sull'uscita in uso)
+    "$D/hml-uscita" 2>&1 | p uscite
+    for u in $("$D/hml-uscita" 2>/dev/null | awk '/^uscita /{print $2}'); do
+      "$D/hml-uscita" "$u" 2>&1 | p uscite
+      guardia 240 /usr/bin/afplay -d "$D/tono.wav" 2>&1 | p "afplay-$u"
+      sleep 5
+    done
+  else
+    guardia 240 /usr/bin/afplay -d "$D/tono.wav" 2>&1 | p afplay
+  fi
   sleep 30
 done
 echo "HMLHDMI fine"
@@ -243,13 +253,17 @@ def tono(path, secondi=3, rate=48000):
 
 
 def radice(argv):
-    r, = argv
+    """radice CARTELLA [HML-USCITA]: il servizio di prova; con HML-USCITA (hml-uscita/build.sh) il tono su ogni uscita."""
+    r, uscita = argv[0], (argv[1] if len(argv) > 1 else "")
     c = os.path.join(r, CARTELLA)
     os.makedirs(c, exist_ok=True)
     with open(os.path.join(c, "prova.sh"), "w") as f:
         f.write(SCRIPT)
     os.chmod(os.path.join(c, "prova.sh"), 0o755)
     tono(os.path.join(c, "tono.wav"))
+    if uscita:
+        shutil.copy(uscita, os.path.join(c, "hml-uscita"))
+        os.chmod(os.path.join(c, "hml-uscita"), 0o755)
     os.makedirs(os.path.join(r, "Library/LaunchDaemons"), exist_ok=True)
     with open(os.path.join(r, "Library/LaunchDaemons/org.hackmate.hdmi.plist"), "wb") as f:
         plistlib.dump({"Label": "org.hackmate.hdmi", "ProgramArguments": ["/bin/sh", "/" + CARTELLA + "/prova.sh"],
@@ -281,7 +295,7 @@ def rapporto(argv):
     for nome, rx in segni:
         n = next((k + 1 for k, x in enumerate(righe) if re.search(rx, x)), None)
         print(f"   {nome}: {n if n else 'mai'}")
-    drv = [x for x in righe if re.search(r"IOAudioHDA|IOAudioFamily|AppleHDA|AppleGFXHDA|HDMI|hda-gfx|audio-codec", x)
+    drv = [x for x in righe if re.search(r"IOAudioHDA|AnathemaHDA|IOAudioFamily|AppleHDA|AppleGFXHDA|HDMI|hda-gfx|audio-codec", x)
            and "HMLHDMI" not in x]
     print(f"== righe del kernel sui driver audio: {len(drv)} (prime 150, uguali tolte)")
     for x in list(dict.fromkeys(drv))[:150]:
