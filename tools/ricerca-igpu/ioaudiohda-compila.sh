@@ -8,8 +8,9 @@
 # scarica durante la prova e non va nel repository; il kext costruito non si pubblica.
 #
 # Si esegue come root in alpine:3.25, con /hml (rootfs-overlay/usr/local/lib/hackmate-live/anathema), /ricerca
-# (tools/ricerca-igpu) e /work. Usa la stessa cartella di chiavetta-intel.sh (/work/kci: Anathema, SDK), così il passo
-# della chiavetta non rifà nulla. LICENZE_APPLE=AGREE: si scaricano le intestazioni del kernel dall'SDK di Apple.
+# (tools/ricerca-igpu; HML_RICERCA: un'altra cartella con ioaudiohda-grafica.patch, nella live è /hml/intel) e /work.
+# Usa la stessa cartella di chiavetta-intel.sh (/work/kci: Anathema, SDK), che lo chiama con HML_AUDIO=ioaudiohda: se
+# Anathema è già pronto a quel commit non lo rifà. LICENZE_APPLE=AGREE: si scaricano le intestazioni del kernel dall'SDK.
 # Risultato: /work/terzi/IOAudioHDA.kext (dove chiavetta-intel.sh lo prende) e /work/ioaudiohda-compila.log.
 set -euo pipefail
 REV=${ANATHEMA_REV:?serve ANATHEMA_REV}
@@ -18,13 +19,20 @@ IOAUDIOHDA_URL=https://github.com/chris1111/IOAudioHDA
 IOAUDIOHDA_REV=69160c3aa4c743876c5d6f269b6e6291faa6c43b   # v2.0.0
 W=/work/kci
 OUT=/work/terzi
+RICERCA=${HML_RICERCA:-/ricerca}
 log() { echo "=== [$(date +%H:%M:%S)] $*"; }
 mkdir -p "$W" "$OUT"
 
 log "pacchetti"
+[ -f "$RICERCA/ioaudiohda-grafica.patch" ] || { echo "manca $RICERCA/ioaudiohda-grafica.patch"; exit 4; }
 apk add -q --no-cache bash coreutils util-linux findutils grep sed gawk python3 gcc clang lld llvm git make \
 	zstd xz tar mtools dosfstools curl musl-dev openssl-dev pkgconf rustup file >/dev/null
 
+KEXTLD=$W/src/target/release/anathema-kextld
+if [ -x "$KEXTLD" ] && [ "$(git -C "$W/src" rev-parse HEAD 2>/dev/null)" = "$REV" ]; then
+	log "Anathema $REV già pronto (anathema-kextld)"
+	cd "$W/src"
+else
 log "Anathema $REV (anathema-kextld, intestazioni)"
 if [ ! -d "$W/src/.git" ]; then
 	git init -q "$W/src"
@@ -41,7 +49,7 @@ command -v cargo >/dev/null || { rustup-init -y --profile minimal --default-tool
 . "$HOME/.cargo/env"
 rustup toolchain install >/dev/null
 cargo build -q --release --locked -p anathema-media -p anathema-kc
-KEXTLD=$W/src/target/release/anathema-kextld
+fi
 [ -x "$KEXTLD" ] || { echo "manca anathema-kextld"; exit 4; }
 [ -d "$W/sdk/MacOSX.sdk" ] || python3 -I tools/m27/kext/fetch_kernel_headers.py --accept-license --dest "$W/sdk"
 KH=$W/sdk/MacOSX.sdk/System/Library/Frameworks/Kernel.framework/Headers
@@ -55,7 +63,7 @@ rm -rf "$B" && git init -q "$B"
 git -C "$B" fetch -q --depth 1 "$IOAUDIOHDA_URL" "$IOAUDIOHDA_REV"
 git -C "$B" -c advice.detachedHead=false checkout -q FETCH_HEAD
 [ "$(git -C "$B" rev-parse HEAD)" = "$IOAUDIOHDA_REV" ] || { echo "commit di IOAudioHDA diverso"; exit 4; }
-git -C "$B" apply /ricerca/ioaudiohda-grafica.patch && echo "patch: ioaudiohda-grafica.patch"
+git -C "$B" apply "$RICERCA/ioaudiohda-grafica.patch" && echo "patch: ioaudiohda-grafica.patch"
 grep -q isIntelDisplayController "$B/IOAudioHDA/IOAudioHDAHDMI.cpp" || { echo "correzione non applicata"; exit 4; }
 
 # le opzioni di build.tool (Xcode), con -target al posto di xcrun; xnu_trap.h e i distruttori statici in __mod_term_func
