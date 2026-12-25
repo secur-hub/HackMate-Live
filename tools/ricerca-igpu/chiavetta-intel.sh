@@ -306,6 +306,16 @@ case ${HML_RETE:-0} in
 	wifi) export M27_NET=1 M27_NET_URE=1 M27_NET_AXEN=1; log "rete accesa: Ethernet, adattatori USB e Wi-Fi Intel" ;;
 	*) echo "HML_RETE sconosciuto: $HML_RETE"; exit 3 ;;
 esac
+# HML_CPUS: quanti processori usa macOS. Vuoto o 1 = come sempre (il passo 70 mette cpus=1: un solo thread); 0 o tutti
+# = niente cpus= (M27_CPUS=0 del passo 70: partono tutti i processori); un numero N = cpus=N (al massimo N processori).
+# Gli stessi valori di costruisci-in-alpine.sh (cpu_valore). Il kernel prende la prima occorrenza di cpus=, quindi non
+# basta aggiungerlo in HML_XARGS: si toglie quello del passo 70.
+case "${HML_CPUS:-}" in tutti|all) HML_CPUS=0 ;; 1) HML_CPUS= ;; esac
+case "${HML_CPUS:-}" in
+	'') ;;
+	*[!0-9]*) echo "HML_CPUS deve essere vuoto, 1, 0, tutti o un numero (non «$HML_CPUS»)"; exit 3 ;;
+	*) export M27_CPUS=0; log "processori: $([ "$HML_CPUS" = 0 ] && echo "tutti (niente cpus=)" || echo "cpus=$HML_CPUS") (M27_CPUS=0)" ;;
+esac
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sdk/MacOSX.sdk \
 	LOADER_EFI=$W/BOOTX64.EFI INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
 (cd "$P" && ./70-stick-portable.sh)
@@ -325,9 +335,14 @@ if [ "${HML_RETE:-0}" = wifi ]; then
 	python3 -I /hml/wifi-rete.py controlla "$M/stick/xkc.bin"
 fi
 # argomenti di avvio in più per macOS (prove: per esempio io=0x7 per il registro dell'avvio dei driver)
-if [ -n "${HML_XARGS:-}" ]; then
+if [ -n "${HML_XARGS:-}" ] || [ -n "${HML_CPUS:-}" ]; then
 	cur=$(mcopy -n -i "$M/stick/stick.img" ::/anathema/xargs.txt -)
-	printf '%s %s' "$cur" "$HML_XARGS" > "$W/xargs.txt"
+	# HML_CPUS: ogni cpus= rimasto si toglie (anche con un passo 70 che non conosce M27_CPUS), poi cpus=N se N > 0
+	if [ -n "${HML_CPUS:-}" ]; then
+		cur=$(printf '%s' "$cur" | tr ' ' '\n' | { grep -v '^cpus=' || true; } | tr '\n' ' ' | sed 's/ *$//')
+		[ "$HML_CPUS" = 0 ] || cur="$cur cpus=$HML_CPUS"
+	fi
+	printf '%s%s' "$cur" "${HML_XARGS:+ $HML_XARGS}" > "$W/xargs.txt"
 	mcopy -o -i "$M/stick/stick.img" "$W/xargs.txt" ::/anathema/xargs.txt
 	echo "xargs.txt: $(mcopy -n -i "$M/stick/stick.img" ::/anathema/xargs.txt -)"
 fi
