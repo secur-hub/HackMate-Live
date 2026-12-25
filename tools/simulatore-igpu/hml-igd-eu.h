@@ -2407,6 +2407,22 @@ static void eu_rt_px2(EuDraw *dw, EuRT *r, int x, int y, const uint32_t col[4], 
             d3_wr(dw->s, dw->c, a, p, bpp);
         }
         dw->pixels++;
+        D3 *d = dw->s->d3;
+        if (d->eu_wr && r->f.base == d->eu_base) {             /* attribuzione=on (F14) */
+            D3Writer *wr = d->eu_wr;
+            float fo[4] = { 0, 0, 0, 0 };
+            if (!isint) {
+                memcpy(fo, out, 16);
+            }
+            uint16_t c4 = d3_rgba4(fo);
+            d3_mg(wr->mg_c, wr->mg_n, c4);
+            wr->px_all++;
+            d->eu_px++;
+            if (d->eu_own && (uint32_t)x < d->eu_own->w && (uint32_t)y < d->eu_own->h) {
+                d->eu_own->px[(size_t)y * d->eu_own->w + x] = wr->id << 12 | c4 >> 4;
+                wr->px_screen++;
+            }
+        }
     }
 }
 

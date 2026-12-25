@@ -149,6 +149,10 @@ typedef struct D3 {
     uint32_t nwriters, attr_said, clears_said;
     D3Own own[D3_MAXOWN];
     GHashTable *srcs;               /* pagina fisica -> D3Src */
+    /* F14: attribuzione anche dei disegni fatti dall'interprete EU (eu=on): scrittore di tipo 6 */
+    D3Writer *eu_wr;
+    D3Own *eu_own;
+    uint64_t eu_base, eu_px;
 } D3;
 
 static const char *const d3_opname[128] = {
@@ -981,7 +985,7 @@ static D3Own *d3_own(D3 *d, uint64_t pa, const D3Surf *rt)
 static void d3_writer_say(HmlIgd *s, D3 *d, D3Writer *w, int depth)
 {
     static const char *const kn[] = { "texture", "colore dai vertici", "colore costante", "pulizia veloce", "riempimento",
-                                      "copia fra immagini" };
+                                      "copia fra immagini", "shader veri (eu)" };
     if (!w || w->said) {
         return;
     }
@@ -1554,9 +1558,55 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
 #ifdef HML_EU
     if (s->eu && pk && !((st->ps[6] >> 6) & 3) && !((st->ps[6] >> 8) & 1)) {
         D3Surf ert;
-        if (d3_surface(s, c, st, st->bt_ps, rt_bti, &ert) && ert.base && eu_draw(s, c, st, cmd, len, vk, pk, &ert)) {
-            rt = ert;
-            goto out;
+        if (d3_surface(s, c, st, st->bt_ps, rt_bti, &ert) && ert.base) {
+            /* attribuzione=on (F14): anche i punti scritti dagli shader veri hanno uno scrittore (tipo 6) */
+            uint64_t epa = 0;
+            bool eon = false;
+            d->eu_wr = NULL;
+            d->eu_own = NULL;
+            d->eu_px = 0;
+            if (s->d3attr) {
+                eon = d3_on_screen(s, d, c, ert.base, &epa);
+                d->eu_wr = d3_writer(d, pk->hash, 6, NULL, ert.fmt);
+                if (d->eu_wr) {
+                    D3Writer *wr = d->eu_wr;
+                    wr->psize = pk->size;
+                    wr->rtread = pk->n_rtread;
+                    wr->nsample = pk->nsample;
+                    wr->samp_type = pk->samp_type[0];
+                    wr->rt_fmt = ert.fmt; wr->rt_w = ert.w; wr->rt_h = ert.h;
+                    if (!wr->draws) {
+                        for (int k = 0; k < MIN(pk->nsample, 4); k++) {
+                            D3Surf t2;
+                            if (d3_surface(s, c, st, st->bt_ps, pk->tex_bti[k], &t2)) {
+                                wr->tx_fmt[k] = t2.fmt; wr->tx_w[k] = t2.w; wr->tx_h[k] = t2.h;
+                            }
+                        }
+                    }
+                    if (epa && (eon || (ert.w >= 1280 && ert.h >= 720))) {
+                        d->eu_own = d3_own(d, epa, &ert);
+                        if (d->eu_own && eon) {
+                            d->eu_own->screen = true;
+                        }
+                    }
+                    d->eu_base = ert.base;
+                }
+            }
+            bool done = eu_draw(s, c, st, cmd, len, vk, pk, &ert);
+            if (done) {
+                rt = ert;
+                w.wr = d->eu_wr;
+                w.own = d->eu_own;
+                w.pixels = d->eu_px;
+                pa_rt = epa;
+                on = eon;
+                on_done = s->d3attr;
+            }
+            d->eu_wr = NULL;
+            d->eu_own = NULL;
+            if (done) {
+                goto out;
+            }
         }
     }
 #endif

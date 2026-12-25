@@ -35,7 +35,7 @@ typedef struct { int x; } AddressSpace, MemoryRegion;
 static uint8_t *mem;
 
 typedef struct HmlIgd {
-    bool d3d, eu;
+    bool d3d, eu, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr;
     struct D3 *d3;
     struct Eu *eu_st;
     uint64_t blt_done, blt_px, blt_skipped;
@@ -836,6 +836,27 @@ int main(void)
     ncompatte = 0;
     HmlIgd s2 = { .d3d = true, .eu = true };
     prova(&s2, &c);
+    /* F14: con attribuzione=on anche i disegni degli shader veri hanno uno scrittore (tipo 6) con dei punti */
+    memset(mem, 0, MEM);
+    slow_pages = 0;
+    ncompatte = 0;
+    HmlIgd s3 = { .d3d = true, .eu = true, .d3attr = true };
+    prova(&s3, &c);
+    {
+        uint64_t px6 = 0;
+        uint32_t n6 = 0;
+        for (uint32_t i = 1; s3.d3 && i <= s3.d3->nwriters; i++) {
+            if (s3.d3->wlist[i]->kind == 6) {
+                n6++;
+                px6 += s3.d3->wlist[i]->px_all;
+            }
+        }
+        printf("attribuzione degli shader veri: %u scrittori, %" PRIu64 " punti\n", n6, px6);
+        if (!n6 || !px6) {
+            printf("ERRORE: attribuzione degli shader veri vuota\n");
+            errori++;
+        }
+    }
     if (errori) {
         printf("PROVA EU: %d errori\n", errori);
         return 1;
