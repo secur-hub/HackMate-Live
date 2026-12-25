@@ -35,6 +35,9 @@
 #                     e accettato la licenza di macOS 27.3 beta e quella dell'SDK di macOS
 #   BOOT_SECS         quanto lasciare acceso QEMU nella prova di avvio (predefinito 900)
 #   SKIP_BOOT=1       niente prova di avvio in QEMU (HackMate-Live: si prova sul PC vero)
+#   HML_CPUS          quanti processori fa partire macOS 27 (sperimentale): 1 (cpus=1, come finora), tutti, oppure un
+#                     numero. In «completa» tutti/numero vuol dire M27_CPUS=0 al passo 70; in «scrivi» si cambia
+#                     \anathema\xargs.txt sul disco appena scritto. Non impostata: il caricatore resta com'è.
 #
 # Nulla di Apple esce da /work: i registri in /work/logs sono solo testo prodotto dagli script.
 set -euo pipefail
@@ -114,6 +117,40 @@ corredo_usa() {  # copia e poi cambio di nome, come chiavetta-intel.sh: mai un c
 spazio() {  # spazio libero, e quanto occupa ogni cartella del lavoro (per tarare la dimensione dell'area)
 	{ df -h "$W" | tail -1; du -sh "$W"/m27/* "$W"/m27/deb/* 2>/dev/null | sort -h | tail -12; } \
 		| tee -a "$LOGS/spazio.txt" || true
+}
+# Processori di macOS 27: il passo 70 di Anathema mette cpus=1 negli argomenti di avvio (M27_CPUS=0 lo toglie).
+cpu_valore() {  # HML_CPUS ripulito: "" (non impostato), 1, tutti oppure un numero da 2 in su; altro = errore
+	case ${HML_CPUS:-} in
+	"") ;;
+	tutti|all|0) echo tutti ;;
+	*[!0-9]*) echo "HML_CPUS sconosciuto: $HML_CPUS (1, tutti o un numero)" >&2; return 1 ;;
+	*) local n=$((10#$HML_CPUS)); if [ "$n" = 0 ]; then echo tutti; else echo "$n"; fi ;;
+	esac
+}
+xargs_cpu() {  # xargs_cpu RIGA VALORE: la stessa riga, con cpus= secondo VALORE (1/numero: cpus=N dopo dart=0; tutti: niente)
+	printf '%s' "$1" | awk -v v="$2" '{
+		put = (v ~ /^[0-9]+$/) ? "cpus=" v : ""; out = ""
+		for (i = 1; i <= NF; i++) {
+			if ($i ~ /^cpus=[0-9]+$/) continue
+			out = out (out == "" ? "" : " ") $i
+			if (put != "" && $i == "dart=0") { out = out " " put; put = "" }
+		}
+		if (put != "") out = out (out == "" ? "" : " ") put
+		printf "%s", out
+	}'
+}
+cpu_caricatore() {  # cpu_caricatore IMMAGINE[@@OFFSET]: \anathema\xargs.txt secondo HML_CPUS (niente se non è impostato)
+	local v cur new
+	v=$(cpu_valore) || return 2
+	[ -n "$v" ] || return 0
+	cur=$(MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/anathema/xargs.txt -) || { echo "xargs.txt non letto"; return 1; }
+	new=$(xargs_cpu "$cur" "$v")
+	if [ "$new" = "$cur" ]; then echo "processori: già $v"; return 0; fi
+	printf '%s' "$new" >"$W/xargs-cpu.tmp"
+	MTOOLS_SKIP_CHECK=1 mcopy -o -i "$1" "$W/xargs-cpu.tmp" ::/anathema/xargs.txt || return 1
+	[ "$(MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/anathema/xargs.txt -)" = "$new" ] || { echo "xargs.txt riletto diverso"; return 1; }
+	rm -f "$W/xargs-cpu.tmp"
+	echo "processori: $v"; echo "xargs.txt: $new"
 }
 tenta() {  # tenta comando...: per i passi che scaricano da Apple; un errore di rete passeggero non ferma tutto
 	local n
@@ -260,6 +297,10 @@ if [ "$FASE" = scrivi ]; then
 	rm -rf "$W/esp" && mkdir -p "$W/esp"
 	passo usb-caricatore bash -c "export MTOOLS_SKIP_CHECK=1; cd '$W/esp' && mcopy -s -n -i '$STICK' ::/EFI ::/anathema . && \
 		mcopy -s -o -i '$DEV@@20480' EFI anathema ::/ && mdir -i '$DEV@@20480' ::/EFI/BOOT"
+	# processori (HML_CPUS, sperimentale): solo sul disco appena scritto, la copia resta com'è
+	if [ -n "${HML_CPUS:-}" ]; then
+		passo usb-processori cpu_caricatore "$DEV@@20480" || { echo "processori non cambiati: il disco parte con quelli di prima"; }
+	fi
 	sync
 	# Metal (fase intel con HML_METAL=1): i pezzi vanno nel disco appena scritto, non nella copia, così senza Metal basta
 	# riscriverlo. Prima si controlla che la cache di macOS sia quella attesa: se non lo è non si tocca niente.
@@ -477,7 +518,11 @@ if ! fatto 82; then
 	passo 82-disk env FORCE=1 DELETE_CONTAINER=1 ./82-disk-host.sh; segna 82; spazio
 fi
 rm -f "$M/stick/stick.img.originale" "$M/intel.txt"   # il caricatore si rifà senza driver Intel
+# HML_CPUS=tutti o un numero: il passo 70 lascia fuori cpus=1 (M27_CPUS=0); un numero si aggiunge subito dopo
+CPUS=$(cpu_valore) || exit 2
+case $CPUS in ""|1) ;; *) export M27_CPUS=0; log "processori: $CPUS (M27_CPUS=0 al passo 70)" ;; esac
 passo 70-stick ./70-stick-portable.sh
+case $CPUS in ""|1|tutti) ;; *) passo 70-processori cpu_caricatore "$M/stick/stick.img" || exit 7 ;; esac
 [ "${SKIP_BOOT:-0}" = 1 ] || passo 90-boot env SECS="${BOOT_SECS:-900}" ./90-boot.sh || true
 # Risultato dell'avvio: quante schermate e il testo che il caricatore lascia sulla chiavetta (niente immagini).
 {

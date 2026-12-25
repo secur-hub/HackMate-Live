@@ -105,6 +105,8 @@ class GuideFlow(unittest.TestCase):
         hs.probe_hardware = lambda: (hs.write(hs.HW_CACHE, json.dumps(HW)), HW)[1]
         hs.verify_stick = lambda: {"found": True, "part": "/dev/sdb1", "opencore": True, "config": True,
                                    "recovery": True}
+        guide.hana.cpu_disks = lambda: []                  # mai una partizione EFI vera nei test
+        guide.hana.cpu_advice = lambda: {"cores": 4, "threads": 4, "default": "1", "try": True, "why": "intel"}
 
     def _run(self, coro):
         return asyncio.run(coro)
@@ -1241,7 +1243,7 @@ class GuideFlow(unittest.TestCase):
     # Anathema: costruzione sul disco fisso (menu F9)
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
               programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None,
-              ready=False):
+              ready=False, cpu_disks=None):
         hana = self.guide.hana
         calls = []
         hana.stick_copy_part = lambda: stick_part
@@ -1288,6 +1290,9 @@ class GuideFlow(unittest.TestCase):
         hana.start_intel = lambda plan, network=False, licenses=False, metal=False: (
             calls.append(("intel", plan["model"], network, licenses, metal)), (True, ""))[1]
         hana.remove_intel = lambda: (calls.append(("intel-via",)), (True, "Driver Intel tolti"))[1]
+        hana.cpu_disks = lambda: [dict(d) for d in cpu_disks or []]
+        for name in ("try", "cancel", "keep", "back"):
+            setattr(hana, f"cpu_{name}", lambda dev, *a, n=name: (calls.append(("cpu", n, dev)), (True, f"fatto {n}"))[1])
         return calls
 
     async def _open_hana(self, app, pilot):
@@ -1435,6 +1440,121 @@ class GuideFlow(unittest.TestCase):
             seen["state"] = self._texts(app.screen)
         self._intel(steps, intel=self.INTEL, phase="intel", progress={"failed": "intel-driver"})
         self.assertIn("non sono stati aggiunti", seen["state"])
+
+    # -- processori di macOS 27 -----------------------------------------------------------------
+    CPU_DISK = {"dev": "/dev/sdc1", "model": "SanDisk Extreme", "size": 64 * 10**9, "usb": True, "args": "-v cpus=1",
+                "cpus": "1", "try": None, "tried": None, "boot_try": False, "before": False}
+
+    def _cpu(self, steps, disks, **state):
+        calls = self._hana(opened=True, built=True, stick=True, cpu_disks=disks, **state)
+
+        async def go():
+            app = self.guide.Guide()
+            async with app.run_test(size=(130, 50)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                await steps(app, pilot)
+        self._run(go())
+        return calls
+
+    def test_processors_one_test_boot(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["button"] = str(app.screen.query_one("#cpu").label)
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("enter")
+            await pilot.pause(0.5)
+            seen["end"] = self._texts(app.screen)
+        calls = self._cpu(steps, [self.CPU_DISK])
+        self.assertEqual(seen["button"], "Processori")
+        self.assertIn("oggi macOS 27 parte con un solo processore", seen["choice"])
+        self.assertIn("4 core e 4 thread. La prova è consigliata", seen["choice"])
+        self.assertIn("una volta sola", seen["choice"])
+        self.assertEqual(seen["count"], 1, "nothing to keep yet, nothing to go back to")
+        self.assertIn(("cpu", "try", "/dev/sdc1"), calls)
+        self.assertIn("fatto try", seen["end"])
+
+    def test_processors_after_the_test_can_be_kept(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = " ".join(self._texts(app.screen).split())
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("down", "enter")
+            await pilot.pause(0.5)
+        calls = self._cpu(steps, [dict(self.CPU_DISK, tried="tutti", boot_try=True)])
+        self.assertIn("Processori (/dev/sdc1): la prova è stata fatta", seen["state"])
+        self.assertEqual(seen["count"], 2, "try again, or keep it")
+        self.assertIn(("cpu", "keep", "/dev/sdc1"), calls)
+
+    def test_processors_pending_test_and_going_back(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = " ".join(self._texts(app.screen).split())
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("enter")
+            await pilot.pause(0.5)
+        calls = self._cpu(steps, [dict(self.CPU_DISK, **{"try": "tutti"})])
+        self.assertIn("alla prossima accensione macOS 27 parte una volta con tutti", seen["state"])
+        self.assertEqual(seen["count"], 1)
+        self.assertIn(("cpu", "cancel", "/dev/sdc1"), calls)
+        calls = self._cpu(steps, [dict(self.CPU_DISK, cpus="tutti", args="-v")])
+        self.assertIn(("cpu", "back", "/dev/sdc1"), calls)
+
+    def test_processors_two_disks_ask_which(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["which"] = self._texts(app.screen)
+            await pilot.press("down", "enter")
+            await pilot.pause(0.3)
+            seen["menu"] = self._texts(app.screen)
+            await pilot.press("enter")
+            await pilot.pause(0.5)
+        other = dict(self.CPU_DISK, dev="/dev/nvme1n1p1", model="Samsung 970", usb=False)
+        calls = self._cpu(steps, [self.CPU_DISK, other])
+        self.assertIn("quale disco", seen["which"])
+        self.assertIn("Samsung 970", seen["menu"])
+        self.assertIn(("cpu", "try", "/dev/nvme1n1p1"), calls)
+
+    def test_no_processors_button_without_a_disk_or_while_writing(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["cpu"] = len(app.screen.query("#cpu"))
+        self._cpu(steps, [])
+        self.assertEqual(seen["cpu"], 0)
+        self._cpu(steps, [self.CPU_DISK], running=True, phase="scrivi")
+        self.assertEqual(seen["cpu"], 0, "the disk being written is not touched")
+
+    def test_processors_in_english(self):
+        (self.run_dir / "lang").write_text("en\n")
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["button"] = str(app.screen.query_one("#cpu").label)
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            lst = app.screen.query_one("#choices")
+            seen["options"] = [str(lst.get_option_at_index(i).prompt) for i in range(lst.option_count)]
+        self._cpu(steps, [dict(self.CPU_DISK, tried="tutti")])
+        self.assertEqual(seen["button"], "Processors")
+        self.assertIn("today macOS 27 starts with one processor", seen["choice"])
+        self.assertEqual(seen["options"], ["Try with all the processors (one start only)",
+                                           "Always use all the processors"])
+        self.assertNotIn("processore", seen["choice"] + " ".join(seen["options"]))
 
     def test_anathema_build_starts_from_a_partition(self):
         guide = self.guide

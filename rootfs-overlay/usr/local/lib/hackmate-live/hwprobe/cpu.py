@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 import struct
 
-from .i18n import F_
+from .i18n import F_, N_, _
 from .util import Tree, parse_int
 
 # --------------------------------------------------------------------------
@@ -248,7 +248,7 @@ def _read_cpuid_device(tree: Tree) -> dict:
     leaf1 = tree.pread("/dev/cpu/0/cpuid", 16, 1)
     if not leaf0 or not leaf1:
         return out
-    _, ebx, ecx, edx = struct.unpack("<IIII", leaf0)
+    _eax, ebx, ecx, edx = struct.unpack("<IIII", leaf0)
     out["vendor_id"] = struct.pack("<III", ebx, edx, ecx).decode("ascii", errors="replace")
     eax = struct.unpack("<IIII", leaf1)[0]
     out["eax"] = eax
@@ -358,6 +358,9 @@ def collect_cpu(tree: Tree) -> dict:
             "ht": flag("ht"),
             "hypervisor": flag("hypervisor"),
             "hybrid": flag("hybrid"),
+            # a time stamp counter that ticks at one rate in every state: what macOS 27 wants from every core
+            "constant_tsc": flag("constant_tsc"),
+            "nonstop_tsc": flag("nonstop_tsc"),
         },
         "source": source,
     }
@@ -444,3 +447,60 @@ def decide_candidate(cpu: dict, name: str = "") -> dict | None:
     if _CML_LOWEND_RE.search(name):
         return next((c for c in cands if c["codename"] == "Comet Lake"), None)
     return None
+
+
+# --------------------------------------------------------------------------
+# macOS 27 with Anathema: how many processors to start
+# --------------------------------------------------------------------------
+# Every Anathema stick so far starts macOS with cpus=1 (one thread): step 70 of Anathema's pipeline puts it in
+# \anathema\xargs.txt.  Anathema's authors reached the desktop with all the cores on Haswell (Dell OptiPlex 9020,
+# XPS 8700) and on a Ryzen 5 5500, and their installer no longer sets cpus=1 (22ba390a, in 0.1.0).  The time stamp
+# counter fix for several processors (7d2d31f9, ab61f5b9) is only in their main branch, so a TSC that is not
+# invariant, a virtual machine or a hybrid processor stay on one thread.  The default stays "1" for now; ``try``
+# says whether the one-boot test with all of them (\anathema\xargs-try.txt) is worth it on this PC.
+MACOS27_CPUS_DEFAULT = "1"
+MACOS27_CPUS_WHY = {
+    "one": N_("c'è un solo thread"),
+    "virtual": N_("computer virtuale: sotto un hypervisor si è visto il blocco IPI timeout"),
+    "sockets": N_("più processori fisici: mai provato"),
+    "hybrid": N_("processore ibrido (core P ed E): mai provato"),
+    "tsc": N_("il contatore del tempo (TSC) non è invariante: serve la correzione che c'è solo nel main di Anathema"),
+    "old": N_("processore troppo vecchio o mai provato"),
+    "intel": N_("Intel Haswell o più recente con TSC invariante: come i PC su cui gli autori di Anathema arrivano "
+                "alla scrivania con tutti i core"),
+    "amd": N_("AMD Ryzen con TSC invariante: gli autori di Anathema arrivano alla scrivania con tutti i core"),
+}
+
+
+def macos27_cpus(cpu: dict, virtual: bool = False) -> dict:
+    """{"sockets", "cores", "threads", "default": "1", "try": bool, "why": key of MACOS27_CPUS_WHY}."""
+    cpu = cpu if isinstance(cpu, dict) else {}
+    flags = cpu.get("flags") or {}
+    out = {"sockets": cpu.get("sockets") or 0, "cores": cpu.get("cores") or 0, "threads": cpu.get("threads") or 0,
+           "default": MACOS27_CPUS_DEFAULT, "try": False, "why": "old"}
+    if out["threads"] < 2:
+        out["why"] = "one"
+    elif virtual or flags.get("hypervisor"):
+        out["why"] = "virtual"
+    elif out["sockets"] > 1:
+        out["why"] = "sockets"
+    elif flags.get("hybrid"):
+        out["why"] = "hybrid"
+    elif flags.get("constant_tsc") is False or flags.get("nonstop_tsc") is False:
+        out["why"] = "tsc"
+    elif cpu.get("vendor") == "intel" and cpu.get("class") == "client" and \
+            max((c["generation"] for c in cpu.get("candidates") or []), default=0) >= 4:
+        out["try"], out["why"] = True, "intel"
+    elif cpu.get("vendor") == "amd" and cpu.get("amd_zen") not in ("", "pre-zen", None):
+        out["try"], out["why"] = True, "amd"
+    return out
+
+
+def macos27_cpus_line(advice: dict) -> str:
+    """One line for the reports: processors, cores, threads, the default and whether the test is advised."""
+    why = MACOS27_CPUS_WHY.get(advice.get("why"), MACOS27_CPUS_WHY["old"])
+    return _("Processori per macOS 27: {sockets} processore, {cores} core, {threads} thread; di base ne parte "
+             "uno (cpus=1). Prova con tutti: {verdict} ({why}).").format(
+        sockets=advice.get("sockets") or "?", cores=advice.get("cores") or "?", threads=advice.get("threads") or "?",
+        verdict=_("consigliata") if advice.get("try") else _("non consigliata"),
+        why=_(why))

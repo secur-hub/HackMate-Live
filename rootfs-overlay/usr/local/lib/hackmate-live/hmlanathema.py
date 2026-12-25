@@ -28,6 +28,13 @@ programmi ricompilati fanno saltare il passo più lungo della costruzione.
 Driver Intel: con una copia pronta, sui computer con una grafica Intel conosciuta
 (``intel_plan()``), ``start_intel()`` rifà solo il caricatore aggiungendo i driver
 grafici di Tahoe; ``remove_intel()`` rimette quello di prima.
+
+Processori (sperimentale): il passo 70 di Anathema mette ``cpus=1`` negli argomenti
+di avvio, quindi macOS 27 usa un solo thread. ``cpu_default()`` (da hwprobe, per ora
+sempre "1") arriva allo script come ``HML_CPUS``; su un disco già installato
+``cpu_disks()`` trova il caricatore e ``cpu_try()`` scrive ``\\anathema\\xargs-try.txt``
+senza ``cpus=1``: il caricatore lo usa per una sola partenza e lo rinomina
+``xargs-tried.txt``. ``cpu_keep()`` lo rende fisso, ``cpu_back()`` torna a un thread.
 """
 
 from __future__ import annotations
@@ -642,6 +649,8 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
         return False, L("Non riesco a preparare lo script di costruzione.", "The build script could not be prepared.")
     env = dict(_clean_env(), ANATHEMA_REV=ANATHEMA_REV, SKIP_BOOT="1",
                LICENZE_APPLE="AGREE" if licenses else "", **(extra or {}))
+    if phase in ("completa", "scrivi") and "HML_CPUS" not in env:
+        env["HML_CPUS"] = cpu_default()   # quanti processori fa partire macOS 27 (passo 70, disco scritto)
     if secret:
         env["HML_CHIAVE"] = secret
     log = open(log_file(phase), "ab")
@@ -848,3 +857,202 @@ def remove_intel() -> tuple[bool, str]:
 def usb_targets() -> list[dict]:
     """Dischi USB abbastanza grandi per il disco costruito (mai quello della live)."""
     return [d for d in hs.usb_disks() if not d.get("boot") and int(d.get("size") or 0) >= TARGET_BYTES]
+
+
+
+# --------------------------------------------------------------------------
+# Processori di macOS 27 (sperimentale). Gli argomenti di avvio stanno in \anathema\xargs.txt, nella partizione EFI
+# del disco con macOS 27; il passo 70 di Anathema ci mette cpus=1. Il caricatore (0.1.0, 8083935, take_try) usa
+# \anathema\xargs-try.txt per una sola partenza: prima di avviare il kernel ne scrive una copia, xargs-tried.txt,
+# e lo cancella, così se macOS si blocca la partenza dopo torna a xargs.txt. Dopo una prova lascia boot-try.log.
+CPU_TRY, CPU_TRIED, CPU_BEFORE = "xargs-try.txt", "xargs-tried.txt", "xargs-prima.txt"
+_CPUS_TOKEN = re.compile(r"^cpus=(\d+)$")
+
+
+def cpu_advice() -> dict:
+    """Il consiglio di hwprobe per questo computer: {'sockets', 'cores', 'threads', 'default', 'try', 'why'}."""
+    try:
+        from hwprobe import cpu as hcpu
+        from hwprobe.util import Tree
+        return hcpu.macos27_cpus(hcpu.collect_cpu(Tree("/")))
+    except Exception as exc:  # noqa: BLE001 - senza consiglio si resta a un processore
+        hs.log(f"anathema processori: {exc}")
+        return {"sockets": 0, "cores": 0, "threads": 0, "default": "1", "try": False, "why": "old"}
+
+
+def cpu_default() -> str:
+    """HML_CPUS per lo script: per ora "1" (cpus=1) su ogni computer, deciso da hwprobe."""
+    value = str(cpu_advice().get("default") or "1")
+    return value if value == "tutti" or value.isdigit() else "1"
+
+
+def args_cpus(args: str) -> str:
+    """Quanti processori chiede la riga degli argomenti: il numero di cpus= (il kernel prende il primo) o 'tutti'."""
+    for token in args.split():
+        m = _CPUS_TOKEN.match(token)
+        if m:
+            return str(int(m.group(1))) if int(m.group(1)) else "tutti"
+    return "tutti"
+
+
+def args_with_cpus(args: str, value: str) -> str:
+    """La stessa riga con cpus= secondo value ('1', un numero o 'tutti'), come xargs_cpu() nello script."""
+    put = f"cpus={int(value)}" if value.isdigit() and int(value) else ""
+    out = []
+    for token in args.split():
+        if _CPUS_TOKEN.match(token):
+            continue
+        out.append(token)
+        if put and token == "dart=0":
+            out.append(put)
+            put = ""
+    if put:
+        out.append(put)
+    return " ".join(out)
+
+
+def _esp_mnt(dev: str) -> Path:
+    return hs.RUN / "anathema-esp" / Path(dev).name
+
+
+def _esp_read(folder: Path, name: str) -> str | None:
+    try:
+        return (folder / name).read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+
+
+def _esp_state(dev: str, folder: Path) -> dict:
+    args = _esp_read(folder, "xargs.txt") or ""
+    trial = _esp_read(folder, CPU_TRY)
+    tried = _esp_read(folder, CPU_TRIED)
+    return {"dev": dev, "args": args, "cpus": args_cpus(args),
+            "try": None if trial is None else args_cpus(trial),
+            "tried": None if tried is None else args_cpus(tried),
+            "boot_try": (folder / "boot-try.log").is_file(), "before": (folder / CPU_BEFORE).is_file()}
+
+
+def cpu_disks() -> list[dict]:
+    """I dischi con il caricatore di Anathema (partizione EFI con \\anathema\\xargs.txt e xkernel): chiavette e dischi
+    con macOS 27 già installato, mai quello della live. Si montano un momento in sola lettura.
+    [{'dev', 'model', 'size', 'usb', 'args', 'cpus', 'try', 'tried', 'boot_try', 'before'}]
+    cpus/try/tried: '1', un numero o 'tutti' (try e tried sono None se il file non c'è)."""
+    boot = hs.boot_disk()
+    out = []
+    for p in _lsblk():
+        if p.get("type") != "part" or (p.get("fstype") or "") != "vfat" or p["_disk"].get("name") == boot:
+            continue
+        dev = p.get("path") or f"/dev/{p.get('name')}"
+        mnt = _esp_mnt(dev)
+        mnt.mkdir(parents=True, exist_ok=True)
+        was_mounted = _mounted(mnt)
+        if not was_mounted:
+            rc, _o = hs.run(["mount", "-t", "vfat", "-o", "ro", dev, str(mnt)], timeout=30)
+            if rc != 0:
+                continue
+        try:
+            folder = mnt / "anathema"
+            if (folder / "xargs.txt").is_file() and (folder / "xkernel").is_file():
+                disk = p["_disk"]
+                out.append(dict(_esp_state(dev, folder), model=" ".join(str(disk.get("model") or "").split()),
+                                size=int(disk.get("size") or 0), usb=(disk.get("tran") or "").lower() == "usb"))
+        finally:
+            if not was_mounted:
+                hs.run(["umount", str(mnt)], timeout=30)
+    return out
+
+
+def _write_file(path: Path, text: str) -> None:
+    """Scrive e rilegge: prima un file temporaneo, poi il cambio di nome (mai un xargs.txt a metà)."""
+    tmp = path.with_name("xargs-hml.tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+    if path.read_text(encoding="utf-8").strip() != text.strip():
+        raise OSError(f"{path.name} riletto diverso")
+
+
+class _Refused(Exception):
+    """change() non fa nulla, e dice perché (il disco resta com'era)."""
+
+
+def _esp_change(dev: str, change) -> tuple[bool, str]:
+    """Monta la partizione EFI di dev in scrittura, chiama change(cartella anathema, stato) -> messaggio, smonta."""
+    if running():
+        return False, L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
+                        "A build or an installation is running: wait until it is done.")
+    mnt = _esp_mnt(dev)
+    mnt.mkdir(parents=True, exist_ok=True)
+    if _mounted(mnt):
+        hs.run(["umount", str(mnt)], timeout=30)
+    rc, out = hs.run(["mount", "-t", "vfat", "-o", "rw", dev, str(mnt)], timeout=30)
+    if rc != 0:
+        hs.log(f"anathema processori {dev}: {out.strip()}")
+        return False, L("Non riesco ad aprire la partizione EFI di quel disco.", "That disk's EFI partition cannot be opened.")
+    try:
+        folder = mnt / "anathema"
+        if not (folder / "xargs.txt").is_file():
+            return False, L("Su quel disco non c'è il caricatore di Anathema.", "Anathema's loader is not on that disk.")
+        return True, change(folder, _esp_state(dev, folder))
+    except _Refused as exc:
+        return False, str(exc)
+    except (OSError, ValueError) as exc:
+        hs.log(f"anathema processori {dev}: {exc}")
+        return False, L("Non riesco a scrivere sulla partizione EFI: il disco resta com'era.",
+                        "Writing to the EFI partition failed: the disk stays as it was.")
+    finally:
+        os.sync()
+        hs.run(["umount", str(mnt)], timeout=60)
+
+
+def cpu_try(dev: str, value: str = "tutti") -> tuple[bool, str]:
+    """Una sola partenza con value processori ('tutti' o un numero): \\anathema\\xargs-try.txt, la riga di xargs.txt con
+    cpus= cambiato. Toglie xargs-tried.txt e boot-try.log della prova di prima, così dopo si capisce se è partita."""
+    def change(folder: Path, st: dict) -> str:
+        if st["cpus"] == value:
+            raise _Refused(L("macOS 27 su quel disco parte già così: non serve una prova.",
+                             "macOS 27 on that disk already starts like that: no test needed."))
+        _write_file(folder / CPU_TRY, args_with_cpus(st["args"], value))
+        for old in (CPU_TRIED, "boot-try.log"):
+            (folder / old).unlink(missing_ok=True)
+        return L("Prova pronta: alla prossima accensione macOS 27 parte una volta con tutti i processori, poi torna da "
+                 "solo a come prima. Se si blocca, spegni e riaccendi.",
+                 "Test ready: at the next start macOS 27 boots once with all the processors, then goes back by itself "
+                 "to how it was. If it hangs, power off and on again.") if value == "tutti" else \
+            L(f"Prova pronta: alla prossima accensione macOS 27 parte una volta con {value} processori.",
+              f"Test ready: at the next start macOS 27 boots once with {value} processors.")
+    return _esp_change(dev, change)
+
+
+def cpu_cancel(dev: str) -> tuple[bool, str]:
+    """Toglie la prova non ancora fatta (xargs-try.txt)."""
+    def change(folder: Path, st: dict) -> str:
+        (folder / CPU_TRY).unlink(missing_ok=True)
+        return L("Prova tolta: macOS 27 parte come prima.", "Test removed: macOS 27 starts as before.")
+    return _esp_change(dev, change)
+
+
+def cpu_keep(dev: str, value: str = "tutti") -> tuple[bool, str]:
+    """Rende fissa la scelta: xargs.txt con value processori; quello di prima resta in xargs-prima.txt."""
+    def change(folder: Path, st: dict) -> str:
+        if not (folder / CPU_BEFORE).is_file():
+            _write_file(folder / CPU_BEFORE, st["args"])
+        _write_file(folder / "xargs.txt", args_with_cpus(st["args"], value))
+        (folder / CPU_TRY).unlink(missing_ok=True)
+        return L("Fatto: macOS 27 parte sempre con tutti i processori. Se dà problemi, da qui torni a uno solo.",
+                 "Done: macOS 27 always starts with all the processors. If it gives trouble, go back to one here.")
+    return _esp_change(dev, change)
+
+
+def cpu_back(dev: str) -> tuple[bool, str]:
+    """Torna a un solo processore: rimette xargs-prima.txt se c'è, altrimenti aggiunge cpus=1."""
+    def change(folder: Path, st: dict) -> str:
+        before = _esp_read(folder, CPU_BEFORE)
+        _write_file(folder / "xargs.txt", before if before and args_cpus(before) == "1" else
+                    args_with_cpus(st["args"], "1"))
+        (folder / CPU_BEFORE).unlink(missing_ok=True)
+        (folder / CPU_TRY).unlink(missing_ok=True)
+        return L("Fatto: macOS 27 parte di nuovo con un solo processore.", "Done: macOS 27 starts with one processor again.")
+    return _esp_change(dev, change)

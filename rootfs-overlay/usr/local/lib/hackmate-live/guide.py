@@ -572,6 +572,8 @@ class AnathemaScreen(StepScreen):
         "intel-driver": ("caricatore con i driver grafici Intel", "loader with the Intel graphics drivers"),
         "metal-pezzi": ("driver Metal per la grafica Intel", "Metal driver for the Intel graphics"),
         "usb-metal": ("driver Metal sul disco", "Metal driver on the disk"),
+        "usb-processori": ("processori di macOS 27 sul disco", "macOS 27 processors on the disk"),
+        "70-processori": ("processori di macOS 27 nel caricatore", "macOS 27 processors in the loader"),
     }
 
     def heading(self) -> str:
@@ -586,6 +588,7 @@ class AnathemaScreen(StepScreen):
                                                       "Checking the computer and the disks..."), id="hana-state")
         yield OptionList(id="hana-list", classes="hidden")
         yield Input(placeholder="AGREE", id="hana-agree", classes="hidden")
+        yield Static("", id="hana-cpu")
         yield Static("", id="hana-msg")
         yield Static("", id="hana-log")
 
@@ -603,6 +606,8 @@ class AnathemaScreen(StepScreen):
         self._intel_on: dict = {}            # quelli che ci sono già nel caricatore
         self._intel_ready = False            # chiavetta completa: i driver di questa scheda sono già lì
         self._intel_offered = False
+        self._cpu_disks: list[dict] = []     # dischi con il caricatore di Anathema (hana.cpu_disks)
+        self._cpu_advice: dict | None = None  # il consiglio di hwprobe sui processori
         self.refresh_state()
         self.set_interval(5, self._tick)
 
@@ -630,6 +635,10 @@ class AnathemaScreen(StepScreen):
             self._intel_on = hana.intel_state()
             self._intel_ready = hana.intel_ready(self._plan)
         if not light:
+            if not st["running"]:    # mai mentre si scrive un disco: la sua partizione EFI non si tocca
+                self._cpu_disks = hana.cpu_disks()
+                if self._cpu_advice is None:
+                    self._cpu_advice = hana.cpu_advice()
             if self._reqs is None:
                 self._reqs = hana.requirements()
             if not st["open"]:
@@ -655,14 +664,17 @@ class AnathemaScreen(StepScreen):
         return "\n".join(lines)
 
     def _show_state(self, st: dict) -> None:
-        primary, second, third = _Btn(), _Btn(), _Btn()
+        primary, second, third, cpu = _Btn(), _Btn(), _Btn(), _Btn()
         self._draw(st, primary, second, third)
+        if self._cpu_disks and not st.get("running"):
+            cpu.label, cpu.hidden = L("Processori", "Processors"), False
+        self.set_text("#hana-cpu", "" if st.get("running") else self._cpu_lines())
         if (st.get("stick") and self._intel_ready and not self._intel_on and not st.get("running")
                 and not self._intel_offered and self.app.screen is self):
             self._intel_offered = True       # la prima volta la scelta del driver si apre da sola
             self.call_later(self._ask_intel)
         spec = (str(primary.label), primary.disabled, None if second.hidden else str(second.label),
-                None if third.hidden else str(third.label))
+                None if third.hidden else str(third.label), None if cpu.hidden else str(cpu.label))
         if spec != self._buttons:
             self._buttons = spec
             # pulsanti nuovi invece di cambiare scritta: così la larghezza segue sempre il testo
@@ -673,13 +685,15 @@ class AnathemaScreen(StepScreen):
             bar = self.query_one("#actions", Horizontal)
         except NoMatches:
             return
-        for bid in ("#primary", "#second", "#third"):
+        for bid in ("#primary", "#second", "#third", "#cpu"):
             for old in bar.query(bid):
                 await old.remove()
-        label, disabled, second, third = spec
+        label, disabled, second, third, cpu = spec
         new = [Button(label, id="primary", variant="primary", disabled=disabled)]
         if third is not None:
             new.append(Button(third, id="third"))
+        if cpu is not None:
+            new.append(Button(cpu, id="cpu"))
         if second is not None:
             new.append(Button(second, id="second"))
         await bar.mount(*new)
@@ -900,6 +914,8 @@ class AnathemaScreen(StepScreen):
                 self._close()
             else:
                 self._ask_remove()
+        elif bid == "cpu":
+            self._ask_cpu()
 
     def _ask_open(self) -> None:
         c = self._selected()
@@ -1107,6 +1123,85 @@ class AnathemaScreen(StepScreen):
         ok, msg = hana.remove_intel()
         self._say("ok" if ok else "warn", msg)
         self.refresh_state(light=True)
+
+    # -- processori di macOS 27 (sperimentale) ----------------------------------------------------
+    @staticmethod
+    def _cpu_now(d: dict) -> str:
+        value = d.get("cpus")
+        if value == "1":
+            return L("parte con un solo processore", "starts with one processor")
+        if value == "tutti":
+            return L("parte con tutti i processori", "starts with all the processors")
+        return L(f"parte con {value} processori", f"starts with {value} processors")
+
+    def _cpu_lines(self) -> str:
+        """Una riga per disco quando c'è qualcosa da dire: una prova pronta o appena fatta."""
+        s, lines = self.sym, []
+        for d in self._cpu_disks:
+            where = escape(d["dev"])
+            if d.get("try"):
+                lines.append(f"{s.badge('info')} " + L(
+                    f"[b]Processori ({where}):[/b] alla prossima accensione macOS 27 parte una volta con tutti.",
+                    f"[b]Processors ({where}):[/b] at the next start macOS 27 boots once with all of them."))
+            elif d.get("tried") and d.get("tried") != d.get("cpus"):
+                lines.append(f"{s.badge('info')} " + L(
+                    f"[b]Processori ({where}):[/b] la prova è stata fatta. Se macOS 27 è arrivato alla scrivania e "
+                    "andava bene, rendila fissa da «Processori».",
+                    f"[b]Processors ({where}):[/b] the test was done. If macOS 27 reached the desktop and worked "
+                    "well, make it permanent from \"Processors\"."))
+        return "\n".join(lines)
+
+    def _ask_cpu(self) -> None:
+        disks = self._cpu_disks
+        if len(disks) == 1:
+            self._cpu_menu(disks[0])
+            return
+        if not disks:
+            return
+        choices = [(str(i), f"{d['dev']}  {d.get('model') or ''}  {hs.human_size(int(d.get('size') or 0))}: "
+                            f"{self._cpu_now(d)}") for i, d in enumerate(disks)]
+        self.app.push_screen(ChoiceModal(L("Processori: quale disco?", "Processors: which disk?"), choices,
+                                         L("Su questi dischi c'è macOS 27 con il caricatore di Anathema.",
+                                           "These disks have macOS 27 with Anathema's loader.")),
+                             lambda key: self._cpu_menu(disks[int(key)]) if key else None)
+
+    def _cpu_menu(self, d: dict) -> None:
+        adv = self._cpu_advice or {}
+        choices = []
+        if d.get("try"):
+            choices.append(("annulla", L("Togli la prova non ancora fatta", "Remove the test not yet done")))
+        elif d.get("cpus") != "tutti":
+            choices.append(("prova", L("Prova con tutti i processori (una sola partenza)",
+                                       "Try with all the processors (one start only)")))
+        if d.get("cpus") != "tutti" and d.get("tried") == "tutti":
+            choices.append(("fisso", L("Usa sempre tutti i processori", "Always use all the processors")))
+        if d.get("cpus") != "1":
+            choices.append(("uno", L("Torna a un solo processore", "Go back to one processor")))
+        name = " ".join(x for x in (d["dev"], d.get("model") or "") if x)
+        note = [L(f"{name}: oggi macOS 27 {self._cpu_now(d)}.", f"{name}: today macOS 27 {self._cpu_now(d)}.")]
+        if d.get("tried") and not d.get("try"):
+            note.append(L("La prova è stata fatta. Se macOS è arrivato alla scrivania e andava bene, puoi renderla fissa.",
+                          "The test was done. If macOS reached the desktop and worked well, you can make it permanent."))
+        if adv.get("threads"):
+            note.append(L(f"Questo computer ha {adv.get('cores') or '?'} core e {adv['threads']} thread.",
+                          f"This computer has {adv.get('cores') or '?'} cores and {adv['threads']} threads.")
+                        + " " + (L("La prova è consigliata.", "The test is advised.") if adv.get("try") else
+                                 L("La prova non è consigliata qui, ma si può fare.",
+                                   "The test is not advised here, but it can be done.")))
+        note.append(L("Come funziona: il caricatore usa la prova una volta sola, poi torna da solo a come prima. Se macOS "
+                      "si blocca, spegni e riaccendi. È sperimentale.",
+                      "How it works: the loader uses the test once only, then goes back by itself to how it was. If "
+                      "macOS hangs, power off and on again. It is experimental."))
+        actions = {"prova": hana.cpu_try, "annulla": hana.cpu_cancel, "fisso": hana.cpu_keep, "uno": hana.cpu_back}
+        self.app.push_screen(ChoiceModal(L("Processori di macOS 27 (sperimentale)", "macOS 27 processors (experimental)"),
+                                         choices, "\n".join(note)),
+                             lambda key: self._cpu_do(actions[key], d["dev"]) if key in actions else None)
+
+    @work(thread=True, exclusive=True, group="hana-do")
+    def _cpu_do(self, fn, dev: str) -> None:
+        ok, msg = fn(dev)
+        self.app.call_from_thread(self._say, "ok" if ok else "warn", msg)
+        self.refresh_state()
 
     def _ask_copy_source(self) -> None:
         choices = [("internet", L("Da Internet: il tuo spazio personale (indirizzo https://...)",

@@ -890,6 +890,212 @@ class ImportScript(unittest.TestCase):
         self.assertFalse((self.tmp / "w/copia/cache").exists(), "only the recompiled programs are kept")
 
 
+# The line step 70 of Anathema 0.1.0 (8083935) writes, with a made-up volume
+ARGS70 = ("-v keepsyms=1 debug=0x14e npci=0x3000 dart=0 cpus=1 kt_fixed_zones=200 kt_var_heaps=6 rd=uuid "
+          "boot-uuid=11111111-2222-3333-4444-555555555555 ipc_control_port_options=0 serial=3 anxlog=1 dk=0x8001 "
+          "anxcsrint=1")
+SCRIPT = LIB / "anathema/costruisci-in-alpine.sh"
+
+
+def shell_fn(names: str, body: str, env: dict | None = None) -> subprocess.CompletedProcess:
+    """Runs body after loading the named functions of costruisci-in-alpine.sh."""
+    load = "".join(f'eval "$(sed -n \'/^{n}() {{/,/^}}/p\' {SCRIPT})"\n' for n in names.split())
+    return subprocess.run(["bash", "-c", "set -euo pipefail\n" + load + body], capture_output=True, text=True,
+                          env=dict(os.environ, **(env or {})))
+
+
+class Processors(unittest.TestCase):
+    """HML_CPUS: from hwprobe to M27_CPUS at step 70, and to xargs.txt on a disk just written."""
+
+    def test_the_line_with_and_without_cpus(self):
+        all_cpus = ARGS70.replace(" cpus=1", "")
+        self.assertEqual(hana.args_cpus(ARGS70), "1")
+        self.assertEqual(hana.args_with_cpus(ARGS70, "tutti"), all_cpus)
+        self.assertEqual(hana.args_cpus(all_cpus), "tutti")
+        self.assertEqual(hana.args_with_cpus(all_cpus, "1"), ARGS70, "back in the same place, after dart=0")
+        self.assertEqual(hana.args_with_cpus(ARGS70, "4"), ARGS70.replace("cpus=1", "cpus=4"))
+        self.assertEqual(hana.args_with_cpus("-v boot-uuid=X", "1"), "-v boot-uuid=X cpus=1")
+        self.assertEqual(hana.args_with_cpus("-v cpus=2 cpus=1\n", "tutti"), "-v")
+        self.assertEqual(hana.args_cpus("-v cpus=2 cpus=1"), "2", "the kernel takes the first one")
+        self.assertEqual(hana.args_cpus("cpus=0"), "tutti")
+
+    def test_script_and_live_change_the_line_alike(self):
+        for line in (ARGS70, ARGS70.replace(" cpus=1", ""), "-v boot-uuid=X", "cpus=3 -v dart=0 cpus=1"):
+            for value in ("1", "tutti", "4"):
+                out = shell_fn("xargs_cpu", f'xargs_cpu "$RIGA" {value}', {"RIGA": line})
+                with self.subTest(line=line, value=value):
+                    self.assertEqual(out.stdout, hana.args_with_cpus(line, value), out.stderr)
+
+    def test_values_of_the_switch(self):
+        for given, expected in (("", ""), ("1", "1"), ("tutti", "tutti"), ("all", "tutti"), ("0", "tutti"),
+                                ("00", "tutti"), ("4", "4"), ("08", "8")):
+            out = shell_fn("cpu_valore", "cpu_valore", {"HML_CPUS": given})
+            self.assertEqual((out.returncode, out.stdout.strip()), (0, expected), given)
+        out = shell_fn("cpu_valore", "cpu_valore", {"HML_CPUS": "molti"})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("HML_CPUS sconosciuto", out.stderr)
+
+    @unittest.skipUnless(shutil.which("mcopy") and shutil.which("mkfs.vfat"), "mtools and dosfstools needed")
+    def test_loader_on_a_real_fat_partition(self):
+        with tempfile.TemporaryDirectory() as w:
+            fs = Path(w, "esp.img")
+            subprocess.run(["mkfs.vfat", "-C", str(fs), "2048"], check=True, capture_output=True)
+            Path(w, "xargs.txt").write_text(ARGS70)
+            subprocess.run(["mmd", "-i", str(fs), "::/anathema"], check=True)
+            subprocess.run(["mcopy", "-i", str(fs), str(Path(w, "xargs.txt")), "::/anathema/xargs.txt"], check=True)
+            disk = Path(w, "disk.img")      # GPT-like: the EFI partition at LBA 40, as in step 82
+            disk.write_bytes(b"\0" * 20480 + fs.read_bytes())
+            fns = "cpu_valore xargs_cpu cpu_caricatore"
+            read = 'MTOOLS_SKIP_CHECK=1 mcopy -n -i "$IMG" ::/anathema/xargs.txt -'
+            for value, expected in (("tutti", ARGS70.replace(" cpus=1", "")), ("tutti", None), ("2", None),
+                                    ("1", ARGS70)):
+                out = shell_fn(fns, f'cpu_caricatore "$IMG"; echo; {read}',
+                               {"HML_CPUS": value, "W": w, "IMG": f"{disk}@@20480"})
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                last = out.stdout.strip().splitlines()[-1]
+                if expected is None:
+                    expected = hana.args_with_cpus(ARGS70, value)
+                self.assertEqual(last, expected, (value, out.stdout))
+            self.assertIn("processori: già 1", shell_fn(fns, 'cpu_caricatore "$IMG"',
+                                                         {"HML_CPUS": "1", "W": w, "IMG": f"{disk}@@20480"}).stdout)
+            self.assertEqual(shell_fn(fns, 'cpu_caricatore "$IMG"; echo niente',
+                                      {"HML_CPUS": "", "W": w, "IMG": "/non/esiste"}).stdout.strip(), "niente",
+                             "not set: the loader is not even read")
+            self.assertEqual(shell_fn(fns, 'cpu_caricatore "$IMG"', {"HML_CPUS": "x", "W": w,
+                                                                     "IMG": f"{disk}@@20480"}).returncode, 2)
+
+    def test_wired_into_step_70_and_the_writing(self):
+        text = SCRIPT.read_text()
+        build = text[text.index('[ "$FASE" = completa ] ||'):]
+        self.assertLess(build.index("export M27_CPUS=0"), build.index("passo 70-stick ./70-stick-portable.sh"))
+        self.assertLess(build.index("passo 70-stick ./70-stick-portable.sh"), build.index("passo 70-processori"))
+        write = text[text.index('if [ "$FASE" = scrivi ]'):text.index('log "fatto: disco scritto su $DEV"')]
+        self.assertLess(write.index("passo usb-caricatore"), write.index('passo usb-processori cpu_caricatore "$DEV@@20480"'))
+        self.assertIn('if [ -n "${HML_CPUS:-}" ]', write, "nothing changes unless the live asks")
+
+    def test_hwprobe_decides_and_one_stays_the_default(self):
+        advice = hana.cpu_advice()
+        self.assertEqual(advice["default"], "1")
+        self.assertEqual(hana.cpu_default(), "1")
+        saved = hana.cpu_advice
+        self.addCleanup(setattr, hana, "cpu_advice", saved)
+        for given, expected in (("tutti", "tutti"), ("4", "4"), ("molti", "1"), ("", "1")):
+            hana.cpu_advice = lambda g=given: {"default": g}
+            self.assertEqual(hana.cpu_default(), expected)
+
+
+class ProcessorsOnTheDisk(Build):
+    """«Prova con tutti i processori» on a disk where macOS 27 is already installed (mounts are simulated)."""
+
+    def setUp(self):
+        super().setUp()
+        disks = json.loads(json.dumps(LSBLK))
+        disks["blockdevices"].append(
+            {"name": "sdc", "path": "/dev/sdc", "size": 64 * GB, "type": "disk", "tran": "usb", "model": "SanDisk Extreme",
+             "children": [{"name": "sdc1", "path": "/dev/sdc1", "size": GB // 5, "type": "part", "fstype": "vfat"},
+                          {"name": "sdc2", "path": "/dev/sdc2", "size": 63 * GB, "type": "part", "fstype": "apfs"}]})
+        disks["blockdevices"][0]["children"].append(      # the live's own EFI partition is never looked at
+            {"name": "sda3", "path": "/dev/sda3", "size": GB // 10, "type": "part", "fstype": "vfat"})
+        self.lsblk = json.dumps(disks)
+        for dev in ("sdc1", "sda3", "nvme0n1p1"):
+            (hs.RUN / "anathema-esp" / dev).mkdir(parents=True)
+        self.esp = hs.RUN / "anathema-esp/sdc1/anathema"
+        self.esp.mkdir()
+        (self.esp / "xargs.txt").write_text(ARGS70)
+        (self.esp / "xkernel").write_bytes(b"\0")
+        (hs.RUN / "anathema-esp/sda3/anathema").mkdir()
+        (hs.RUN / "anathema-esp/sda3/anathema/xargs.txt").write_text(ARGS70)
+        (hs.RUN / "anathema-esp/sda3/anathema/xkernel").write_bytes(b"\0")
+        (hs.RUN / "anathema-esp/nvme0n1p1/EFI").mkdir()     # Windows' EFI partition: no Anathema
+
+    def _run(self, cmd, timeout=15, input_text=None):
+        if cmd[0] == "lsblk":
+            self.calls.append(cmd)
+            return 0, self.lsblk
+        return super()._run(cmd, timeout, input_text)
+
+    def disk(self) -> dict:
+        found = hana.cpu_disks()
+        self.assertEqual([d["dev"] for d in found], ["/dev/sdc1"])
+        return found[0]
+
+    def test_found_read_only_and_closed_again(self):
+        d = self.disk()
+        self.assertEqual((d["cpus"], d["try"], d["tried"], d["boot_try"], d["before"]), ("1", None, None, False, False))
+        self.assertEqual((d["model"], d["usb"], d["size"]), ("SanDisk Extreme", True, 64 * GB))
+        mounts = [c for c in self.calls if c[0] == "mount"]
+        self.assertTrue(mounts and all(c[3:5] == ["-o", "ro"] for c in mounts))
+        self.assertFalse([c for c in mounts if c[5] == "/dev/sda3"], "never the live's own disk")
+        self.assertEqual(self.mounted, set(), "everything unmounted")
+
+    def test_one_test_boot_then_keep_or_go_back(self):
+        ok, msg = hana.cpu_try("/dev/sdc1")
+        self.assertTrue(ok, msg)
+        self.assertIn("una volta con tutti i processori", msg)
+        self.assertEqual((self.esp / "xargs-try.txt").read_text(), ARGS70.replace(" cpus=1", ""))
+        self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70, "the stable line is untouched")
+        self.assertIn(["mount", "-t", "vfat", "-o", "rw", "/dev/sdc1", str(hs.RUN / "anathema-esp/sdc1")], self.calls)
+        self.assertEqual(self.mounted, set())
+        self.assertEqual(self.disk()["try"], "tutti")
+        # the loader: copy to xargs-tried.txt, delete the try file, boot once, leave boot-try.log
+        os.replace(self.esp / "xargs-try.txt", self.esp / "xargs-tried.txt")
+        (self.esp / "boot-try.log").write_text("anathema-xboot boot log\n")
+        d = self.disk()
+        self.assertEqual((d["try"], d["tried"], d["boot_try"]), (None, "tutti", True))
+        ok, msg = hana.cpu_keep("/dev/sdc1")
+        self.assertTrue(ok, msg)
+        self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70.replace(" cpus=1", ""))
+        self.assertEqual((self.esp / "xargs-prima.txt").read_text(), ARGS70)
+        self.assertEqual(self.disk()["cpus"], "tutti")
+        self.assertFalse(list(self.esp.glob("*.tmp")))
+        ok, msg = hana.cpu_back("/dev/sdc1")
+        self.assertTrue(ok, msg)
+        self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70)
+        self.assertFalse((self.esp / "xargs-prima.txt").exists())
+        ok, msg = hana.cpu_back("/dev/sdc1")
+        self.assertEqual(((self.esp / "xargs.txt").read_text(), ok), (ARGS70, True), "twice is harmless")
+
+    def test_a_new_test_forgets_the_old_one_and_can_be_cancelled(self):
+        (self.esp / "xargs-tried.txt").write_text(ARGS70.replace(" cpus=1", ""))
+        (self.esp / "boot-try.log").write_text("old\n")
+        self.assertTrue(hana.cpu_try("/dev/sdc1", "2")[0])
+        self.assertEqual((self.esp / "xargs-try.txt").read_text(), ARGS70.replace("cpus=1", "cpus=2"))
+        self.assertFalse((self.esp / "xargs-tried.txt").exists())
+        self.assertFalse((self.esp / "boot-try.log").exists())
+        ok, msg = hana.cpu_cancel("/dev/sdc1")
+        self.assertTrue(ok, msg)
+        self.assertFalse((self.esp / "xargs-try.txt").exists())
+
+    def test_refusals_leave_the_disk_alone(self):
+        (self.esp / "xargs.txt").write_text(ARGS70.replace(" cpus=1", ""))
+        ok, msg = hana.cpu_try("/dev/sdc1")
+        self.assertFalse(ok)
+        self.assertIn("parte già così", msg)
+        self.assertFalse((self.esp / "xargs-try.txt").exists())
+        self.assertEqual(self.mounted, set())
+        ok, msg = hana.cpu_try("/dev/nvme0n1p1")
+        self.assertFalse(ok)
+        self.assertIn("non c'è il caricatore", msg)
+        self.failing.add("mount")
+        self.assertFalse(hana.cpu_try("/dev/sdc1")[0])
+        self.failing.clear()
+        hana.pid_file().write_text(str(os.getpid()))
+        self.addCleanup(hana.pid_file().unlink, True)
+        ok, msg = hana.cpu_try("/dev/sdc1")
+        self.assertFalse(ok)
+        self.assertIn("in corso", msg)
+
+    def test_start_passes_hml_cpus_to_the_build_and_the_writing(self):
+        for phase, args in (("completa", ()), ("scrivi", ("/dev/sdc",))):
+            ok, msg = hana.start(phase, *args, licenses=True)
+            self.assertTrue(ok, msg)
+            self.assertEqual(self.popen[-1][1]["env"]["HML_CPUS"], "1")
+        hana.start("scrivi", "/dev/sdc", extra={"HML_CPUS": "tutti"})
+        self.assertEqual(self.popen[-1][1]["env"]["HML_CPUS"], "tutti")
+        hana.start("importa", "risultato", "/copia", secret="x")
+        self.assertNotIn("HML_CPUS", self.popen[-1][1]["env"])
+
+
 class Script(unittest.TestCase):
     def test_recompiler_jobs_follow_the_memory(self):
         script = LIB / "anathema/costruisci-in-alpine.sh"
