@@ -266,7 +266,10 @@ Opzioni nuove, spente di base (solo con `eu=on`):
   veri o strada di disegno-3d, punti scritti, punti non zero, primo e ultimo valore), la prima lettura di ogni
   disegno (canali, non zero, primo valore), le copie del blitter verso una base già vista; nel riepilogo la riga
   `d3d eu NNs: F20:` con le letture dei registri ARF nei kernel decodificati (`sr0`, `ce0`, ...) e i totali per
-  superficie. Solo numeri.
+  superficie. Solo numeri. In più una storia di tutte le superfici scritte (render target di ogni 3DPRIMITIVE, anche
+  pulizie veloci, risoluzioni e disegni senza PS; destinazioni del blitter, anche le copie non eseguite col motivo),
+  per indirizzo e pagina fisica: quando una superficie seguita si vede per la prima volta, una riga dice chi l'aveva
+  già scritta prima (stesso indirizzo o stessa pagina fisica) o «nessuna scrittura prima».
 
 La traccia `eu-traccia` scrive ora anche da dove leggono le sorgenti (`s0 r1.28`, `s0 arf 0x70.8`, immediati) e i
 flag f0/f1 dopo ogni istruzione. Prova fuori da QEMU: `prove/prova-eu.c` (un PS che parte da `sr0.2` e scrive con il

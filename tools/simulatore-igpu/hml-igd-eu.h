@@ -2003,7 +2003,8 @@ typedef struct Eu {
         uint64_t d_eu, d_d3, px, px_nz, rd, rd_nz, blt, clr;
         uint64_t last_ps;
     } supe[24];
-    uint32_t sup_said, sup_said_rd;
+    uint32_t sup_said, sup_said_rd, sup_said_hist;
+    GHashTable *sup_hist;           /* eu-superficie: indirizzo -> EuSupHist, tutti i render target e le copie */
     uint32_t acf_seen[4];
     uint64_t last_said;
     uint8_t *scratch;
@@ -2035,6 +2036,93 @@ typedef struct EuDraw {
     uint8_t sup_first[16], sup_lastnz[16];
 } EuDraw;
 
+/* eu-superficie (F20): storia di ogni superficie scritta (render target di ogni disegno, destinazione di ogni copia
+ * del blitter), anche prima che si sappia che va seguita: quando una superficie seguita si vede per la prima volta si
+ * scrive chi l'aveva già scritta (stesso indirizzo o stessa pagina fisica) */
+static Eu *eu_get(HmlIgd *s);
+
+typedef struct EuSupHist {
+    uint64_t va, pa;
+    uint32_t fmt, w, h;
+    uint64_t draws, fc, res, nopk, blt, blt_bad, first_prim, last_prim, last_ps;
+    const char *blt_why;
+} EuSupHist;
+
+static EuSupHist *eu_sup_hist(Eu *e, uint64_t va, uint64_t pa)
+{
+    if (!e->sup_hist) {
+        e->sup_hist = g_hash_table_new_full(g_int64_hash, g_int64_equal, NULL, g_free);
+    }
+    EuSupHist *h = g_hash_table_lookup(e->sup_hist, &va);
+    if (!h && g_hash_table_size(e->sup_hist) < 8192) {
+        h = g_new0(EuSupHist, 1);
+        h->va = va;
+        h->pa = pa;
+        g_hash_table_insert(e->sup_hist, &h->va, h);
+    }
+    return h;
+}
+
+static void eu_sup_hist_say(Eu *e, const char *why, uint64_t va, uint64_t pa)
+{
+    if (!e->sup_hist || e->sup_said_hist >= 60) {
+        return;
+    }
+    GHashTableIter it;
+    gpointer kk, vv;
+    int n = 0;
+    g_hash_table_iter_init(&it, e->sup_hist);
+    while (g_hash_table_iter_next(&it, &kk, &vv) && e->sup_said_hist < 60) {
+        EuSupHist *h = vv;
+        if (h->va != va && !(pa && h->pa == pa)) {
+            continue;
+        }
+        n++;
+        e->sup_said_hist++;
+        SAY("eu traccia superficie %#" PRIx64 " (fisico %#" PRIx64 "): %s; già scritta come %#" PRIx64 " (fisico %#" PRIx64
+            ", formato %#x %ux%u): disegni %" PRIu64 " (pulizie veloci %" PRIu64 ", risoluzioni %" PRIu64 ", senza PS %"
+            PRIu64 "), 3DPRIMITIVE n.%" PRIu64 "-%" PRIu64 ", ultimo PS %016" PRIx64 ", blitter %" PRIu64 " (non eseguite %"
+            PRIu64 "%s%s)", va, pa, why, h->va, h->pa, h->fmt, h->w, h->h, h->draws, h->fc, h->res, h->nopk, h->first_prim,
+            h->last_prim, h->last_ps, h->blt, h->blt_bad, h->blt_why ? ": " : "", h->blt_why ? h->blt_why : "");
+    }
+    if (!n && e->sup_said_hist < 60) {
+        e->sup_said_hist++;
+        SAY("eu traccia superficie %#" PRIx64 " (fisico %#" PRIx64 "): %s; nessuna scrittura prima (né 3D né blitter, "
+            "superfici viste %u)", va, pa, why, g_hash_table_size(e->sup_hist));
+    }
+}
+
+/* eu-superficie (F20): ogni 3DPRIMITIVE, prima di disegnare (chiamata da hml-igd-3d.h): il render target nella storia */
+static void eu_sup_draw_note(HmlIgd *s, GtCtx *c, D3State *st, D3Kernel *pk, int rt_bti, uint64_t prim)
+{
+    if (!s->eu || !s->eu_sup || !*s->eu_sup) {
+        return;
+    }
+    Eu *e = eu_get(s);
+    D3Surf f;
+    if (!d3_surface(s, c, st, st->bt_ps, rt_bti, &f) || !f.base) {
+        return;
+    }
+    uint64_t pa = 0;
+    gt_xlate(s, c, false, f.base, &pa);
+    EuSupHist *h = eu_sup_hist(e, f.base, pa);
+    if (!h) {
+        return;
+    }
+    h->fmt = f.fmt;
+    h->w = f.w;
+    h->h = f.h;
+    if (!h->draws) {
+        h->first_prim = prim;
+    }
+    h->draws++;
+    h->last_prim = prim;
+    h->fc += (st->ps[6] >> 8) & 1;
+    h->res += ((st->ps[6] >> 6) & 3) != 0;
+    h->nopk += !pk;
+    h->last_ps = pk ? pk->hash : 0;
+}
+
 /* eu-superficie (F20): il formato è fra quelli seguiti? */
 static bool eu_sup_fmt(HmlIgd *s, Eu *e, uint32_t fmt)
 {
@@ -2063,7 +2151,7 @@ static bool eu_sup_fmt(HmlIgd *s, Eu *e, uint32_t fmt)
 }
 
 /* eu-superficie (F20): voce di una superficie (base); nuova se add e il formato è seguito; -1 = niente */
-static int eu_sup_find(HmlIgd *s, Eu *e, uint64_t base, uint32_t fmt, uint32_t w, uint32_t h, bool add)
+static int eu_sup_find(HmlIgd *s, GtCtx *c, Eu *e, uint64_t base, uint32_t fmt, uint32_t w, uint32_t h, bool add)
 {
     if (!s->eu_sup || !*s->eu_sup || !base) {
         return -1;
@@ -2082,6 +2170,18 @@ static int eu_sup_find(HmlIgd *s, Eu *e, uint64_t base, uint32_t fmt, uint32_t w
     e->supe[i].fmt = fmt;
     e->supe[i].w = w;
     e->supe[i].h = h;
+    {
+        uint64_t pa = 0;
+        EuSupHist *hh = e->sup_hist ? g_hash_table_lookup(e->sup_hist, &base) : NULL;
+        if (hh) {
+            pa = hh->pa;
+        } else if (c) {
+            gt_xlate(s, c, false, base, &pa);
+        }
+        char wb[64];
+        snprintf(wb, sizeof(wb), "nuova superficie seguita, formato %#x %ux%u", fmt, w, h);
+        eu_sup_hist_say(e, wb, base, pa);
+    }
     return i;
 }
 
@@ -2710,7 +2810,7 @@ static int eu_sampler(EuThr *t, const EuIns *in, uint32_t desc, const uint8_t *p
     }
     (void)r4;
     if (tx->ok && dw->s->eu_sup) {                             /* eu-superficie (F20): chi legge e che cosa */
-        int si = eu_sup_find(dw->s, dw->e, tx->f.base, tx->f.fmt, tx->f.w, tx->f.h, true);
+        int si = eu_sup_find(dw->s, dw->c, dw->e, tx->f.base, tx->f.fmt, tx->f.w, tx->f.h, true);
         if (si >= 0) {
             Eu *e = dw->e;
             int nz = 0, n = 0, first = -1;
@@ -3964,7 +4064,7 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
     dw->st = st;
     dw->e = e;
     dw->es = eu_state(e, c->lrca);
-    dw->sup_i = rt ? eu_sup_find(s, e, rt->base, rt->fmt, rt->w, rt->h, true) : -1;   /* eu-superficie (F20) */
+    dw->sup_i = rt ? eu_sup_find(s, c, e, rt->base, rt->fmt, rt->w, rt->h, true) : -1;   /* eu-superficie (F20) */
     uint32_t (*attr)[EU_MAXATTR][4] = NULL;
     uint32_t (*vue)[EU_VUE][4] = NULL;
     uint32_t (*psin)[32][4] = NULL;
@@ -4490,10 +4590,13 @@ static void eu_report(HmlIgd *s, uint32_t secs)
         GString *g2 = g_string_new("");
         for (int i = 0; i < e->nsupe; i++) {
             typeof(e->supe[0]) *se = &e->supe[i];
+            EuSupHist *hh = e->sup_hist ? g_hash_table_lookup(e->sup_hist, &se->base) : NULL;
             g_string_append_printf(g2, " [%#" PRIx64 " %#x %ux%u: disegni eu %" PRIu64 " d3 %" PRIu64 ", punti %" PRIu64
                                    " (non zero %" PRIu64 "), letture %" PRIu64 " (non zero %" PRIu64 "), blitter %" PRIu64
-                                   ", ultimo PS %016" PRIx64 "]", se->base, se->fmt, se->w, se->h, se->d_eu, se->d_d3,
-                                   se->px, se->px_nz, se->rd, se->rd_nz, se->blt, se->last_ps);
+                                   ", ultimo PS %016" PRIx64 "; storia: fisico %#" PRIx64 ", 3DPRIMITIVE %" PRIu64
+                                   ", blitter %" PRIu64 "]", se->base, se->fmt, se->w, se->h, se->d_eu, se->d_d3, se->px,
+                                   se->px_nz, se->rd, se->rd_nz, se->blt, se->last_ps, hh ? hh->pa : 0,
+                                   hh ? hh->draws : 0, hh ? hh->blt : 0);
         }
         SAY("d3d eu %us: F20: eu-maschere %s; letture di registri ARF nei kernel:%s; superfici seguite (%s):%s", secs,
             s->eu_masc ? "on" : "off", g->len ? g->str : " nessuna", s->eu_sup ? s->eu_sup : "-",
@@ -4526,13 +4629,24 @@ static void eu_report(HmlIgd *s, uint32_t secs)
 }
 
 /* eu-superficie (F20): una copia del blitter verso una superficie seguita (chiamata da hml-igd-inv.h) */
-G_GNUC_UNUSED static void eu_sup_blit(HmlIgd *s, uint64_t base, int w, int h, uint32_t fill, bool color, const char *why)
+G_GNUC_UNUSED static void eu_sup_blit(HmlIgd *s, GtCtx *c, bool g, uint64_t base, int w, int h, uint32_t fill,
+                                      bool color, const char *why)
 {
-    if (!s->eu || !s->eu_sup) {
+    if (!s->eu || !s->eu_sup || !*s->eu_sup) {
         return;
     }
     Eu *e = eu_get(s);
-    int si = eu_sup_find(s, e, base, 0, 0, 0, false);
+    uint64_t pa = 0;
+    gt_xlate(s, c, g, base, &pa);
+    EuSupHist *hh = eu_sup_hist(e, base, pa);
+    if (hh) {
+        hh->blt++;
+        if (why) {
+            hh->blt_bad++;
+            hh->blt_why = why;
+        }
+    }
+    int si = eu_sup_find(s, c, e, base, 0, 0, 0, false);
     if (si < 0) {
         return;
     }

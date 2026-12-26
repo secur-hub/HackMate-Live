@@ -226,7 +226,8 @@ enum { BT_LIN, BT_X, BT_Y, BT_YF, BT_YS };
 static const char *const blt_tname[] = { "lineare", "X", "Y", "Yf", "Ys" };
 
 #ifdef HML_EU
-static void eu_sup_blit(HmlIgd *s, uint64_t base, int w, int h, uint32_t fill, bool color, const char *why);
+static void eu_sup_blit(HmlIgd *s, GtCtx *c, bool g, uint64_t base, int w, int h, uint32_t fill, bool color,
+                        const char *why);
 #endif
 
 typedef struct BltSurf {
@@ -475,7 +476,7 @@ static void gt_blt(HmlIgd *s, GtCtx *c, bool g, const uint32_t *d, uint32_t len)
     }
 
 #ifdef HML_EU
-    eu_sup_blit(s, dst.base, x2 - x1, y2 - y1, fill, color, why);  /* eu-superficie (F20) */
+    eu_sup_blit(s, c, g, dst.base, x2 - x1, y2 - y1, fill, color, why);  /* eu-superficie (F20) */
 #endif
 
     if (s->inv) {

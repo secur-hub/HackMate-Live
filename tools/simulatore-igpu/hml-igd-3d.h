@@ -1419,6 +1419,7 @@ static void d3_say_draw(HmlIgd *s, D3 *d, D3State *st, D3Kernel *vk, D3Kernel *p
 
 #ifdef HML_EU
 /* eu=on (hml-igd-eu.h): esegue VS e PS veri; se non sa farlo il disegno continua qui sotto */
+static void eu_sup_draw_note(HmlIgd *s, GtCtx *c, D3State *st, D3Kernel *pk, int rt_bti, uint64_t prim);
 static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint32_t len, D3Kernel *vk, D3Kernel *pk,
                     D3Surf *rt);
 static void eu_cmd(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint32_t n);
@@ -1561,6 +1562,7 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
     D3Draw w = { 0 };
     int rt_bti = pk && pk->rt_bti >= 0 ? pk->rt_bti : 0;
 #ifdef HML_EU
+    eu_sup_draw_note(s, c, st, pk, rt_bti, d->prims);            /* eu-superficie (F20): storia dei render target */
     if (s->eu && pk && !((st->ps[6] >> 6) & 3) && !((st->ps[6] >> 8) & 1)) {
         D3Surf ert;
         if (d3_surface(s, c, st, st->bt_ps, rt_bti, &ert) && ert.base) {
