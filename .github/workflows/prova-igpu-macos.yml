@@ -529,7 +529,7 @@ jobs:
             echo "== live: registro di Metal nel disco: $(wc -l < HMLMetal.log 2>/dev/null || echo MANCA) righe"
             [ ! -f HMLMetal.log ] || cat HMLMetal.log >> serial.log
           fi
-          echo "== monitor finto"; grep -a "hml-igd" igd.log | grep -v "TCG\|AUX\|hml-igd: [RW] " | uniq | head -40
+          echo "== monitor finto"; grep -a "hml-igd" igd.log | grep -v "TCG\|AUX\|hml-igd: [RW] \|monitor riepilogo" | uniq | head -40
           echo "== canale AUX (transazioni)"; grep -a "hml-igd: AUX" igd.log | sort | uniq -c | sort -rn | head -40
           echo "== registri scritti (traccia)"; grep -ac "hml-igd: W " igd.log || true
           echo "== traccia dei registri dello schermo (prime righe)"; grep -a "hml-igd: [RW] " igd.log | head -600 || true
@@ -565,6 +565,10 @@ jobs:
             fi
           fi
           echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
+          # F19c: simulatore=...,riepilogo-schermo=N (spento di base): punti accesi e colori ogni N secondi, solo numeri
+          if grep -aq "monitor riepilogo" igd.log; then
+            echo "== monitor: riepilogo ogni N secondi (F19c, solo numeri)"; grep -a "monitor riepilogo" igd.log | cut -c10- | head -600 || true
+          fi
           echo "== salva-schermo: file scritti (solo nomi e misure)"; grep -a "salva-schermo" igd*.log | grep -v ultima | head -20 || true; echo "ultima: $(grep -ac 'salva-schermo: scritto .*ultima' igd.log) volte; l'ultima: $(grep -a 'salva-schermo: scritto .*ultima' igd.log | tail -1 | cut -c1-200)"
           if [ -f rete.pcap ]; then
             echo "== rete: traffico (solo numeri)"; sudo python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/conta-rete.py" rete.pcap || true

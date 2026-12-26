@@ -229,6 +229,10 @@ struct HmlIgd {
     char *save_path;
     int64_t save_t0, save_last_ms;
     uint32_t save_next_min, save_hash;
+    /* riepilogo-schermo=N (F19c, spento di base): ogni N secondi simulati una riga «monitor riepilogo» con i punti
+     * accesi e i colori più frequenti del piano mostrato, anche se non è cambiato (solo numeri, nessuna immagine) */
+    uint32_t riep_s;
+    bool riep_now;
     char last_state[256];
     DisplaySurface *ds;
     int dw, dh;
@@ -2173,6 +2177,8 @@ static void edp_state(HmlIgd *s, char *st, size_t n)
              backlight_percent(s) ? "+" : "-");
 }
 
+static void vblank_summary(HmlIgd *s);
+
 static void vblank_tick(void *opaque)
 {
     HmlIgd *s = opaque;
@@ -2234,6 +2240,9 @@ static void vblank_tick(void *opaque)
     }
     if (s->inv && (s->ticks + 1) % (60 * 60) == 0) {
         inv_summary(s, (s->ticks + 1) / 60);
+    }
+    if (s->riep_s && (s->ticks + 1) % (60 * s->riep_s) == 0) {
+        vblank_summary(s);
     }
     /* ogni 30 s: i registri GT letti più spesso (un driver che aspetta il motore 3D li interroga in giro) */
     if (++s->ticks % (60 * 30) == 0 && s->trace_gt) {
@@ -2427,6 +2436,15 @@ static void save_screen(HmlIgd *s, const char *tag, const uint8_t *img, int stri
     }
 }
 
+static bool gfx_update(void *opaque);
+
+static void vblank_summary(HmlIgd *s)
+{
+    s->riep_now = true;
+    gfx_update(s);
+    s->riep_now = false;
+}
+
 static bool gfx_update(void *opaque)
 {
     HmlIgd *s = opaque;
@@ -2439,6 +2457,9 @@ static bool gfx_update(void *opaque)
         pstrcpy(s->last_status, sizeof(s->last_status), why);
     }
     if (t < 0) {
+        if (s->riep_now) {
+            SAY("monitor riepilogo %us: nessuna immagine (%s)", (s->ticks + 1) / 60, why);
+        }
         put_surface(s, 640, 480);
         memset(surface_data(s->ds), 0, surface_stride(s->ds) * s->dh);
         qemu_console_update_full(s->con);
@@ -2480,7 +2501,7 @@ static bool gfx_update(void *opaque)
     /* solo numeri nel registro (nessuna immagine): quanto è acceso lo schermo e se il contenuto cambia */
     uint32_t hash = 2166136261u;
     uint64_t lit = 0;
-    g_autofree uint32_t *hist = s->d3d ? g_new0(uint32_t, 4096) : NULL; /* disegno-3d=on: colori (4 bit per canale) */
+    g_autofree uint32_t *hist = (s->d3d || s->riep_now) ? g_new0(uint32_t, 4096) : NULL; /* colori (4 bit per canale) */
     for (int y = 0; y < h; y += 4) {
         const uint32_t *px = (const uint32_t *)(out + y * ostride);
         for (int x = 0; x < w; x += 4) {
@@ -2490,6 +2511,33 @@ static bool gfx_update(void *opaque)
                 hist[(px[x] >> 12 & 0xF00) | (px[x] >> 8 & 0xF0) | (px[x] >> 4 & 0xF)]++;
             }
         }
+    }
+    if (s->riep_now) {
+        /* F19c: solo la riga del riepilogo; il conteggio dei cambi, le righe «contenuto» e le immagini restano come
+         * prima (le fa il monitor di QEMU con screendump) */
+        char colors[200] = "";
+        unsigned n = 0;
+        uint64_t tot = 0;
+        for (int i = 0; i < 4096; i++) {
+            n += hist[i] != 0;
+            tot += hist[i];
+        }
+        int len = 0;
+        for (int k = 0; k < 6 && tot; k++) {
+            int best = 0;
+            for (int i = 1; i < 4096; i++) {
+                best = hist[i] > hist[best] ? i : best;
+            }
+            if (!hist[best]) {
+                break;
+            }
+            len += snprintf(colors + len, sizeof(colors) - len, " %03x=%u%%", best, (unsigned)(hist[best] * 100 / tot));
+            hist[best] = 0;
+        }
+        SAY("monitor riepilogo %us: piano %#x, %u%% di punti accesi, %u colori, hash %08x;%s", (s->ticks + 1) / 60, surf,
+            (unsigned)(lit * 100 / ((uint64_t)((w + 3) / 4) * ((h + 3) / 4))), n, hash, colors);
+        qemu_console_update_full(s->con);
+        return true;
     }
     if (hash != s->last_hash) {
         s->last_hash = hash;
@@ -2826,6 +2874,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_STRING("lspcon", HmlIgd, lspcon_mode_prop),
     DEFINE_PROP_STRING("monitor", HmlIgd, monitor_port),
     DEFINE_PROP_STRING("salva-schermo", HmlIgd, save_path),             /* F14: PPM del piano mostrato, solo per artifact cifrati */
+    DEFINE_PROP_UINT32("riepilogo-schermo", HmlIgd, riep_s, 0),         /* F19c: colori dello schermo ogni N s (0 = spento) */
     DEFINE_PROP_UINT32("lspcon-vendor", HmlIgd, lspcon_vendor, 0),
     DEFINE_PROP_UINT32("xres", HmlIgd, xres, RES_AUTO),                 /* 1920x1080; con modello=kbl 1920x1280 */
     DEFINE_PROP_UINT32("yres", HmlIgd, yres, RES_AUTO),
