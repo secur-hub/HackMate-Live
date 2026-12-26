@@ -273,3 +273,23 @@ massima in tempo virtuale, il tempo vero massimo fra due cambi, i vblank in rita
 mostrati con il conteggio; poi, per ogni scrittore che usa un render target grande (1280x720 o più) o un'immagine
 dell'attribuzione: dove scrive (fino a 4 pagine fisiche, con il numero dell'immagine a3d), quanti disegni senza punti,
 e da quale texture 0 legge con chi l'aveva scritta per ultimo. `prove/prova-eu.c` la prova fuori da QEMU.
+
+Esito delle run di F19a (skl, `si-iop`, copia `51178794578`, 25 min, opzioni della `51977808336` più
+`traccia-display=on`; nessun panic; immagini solo negli artifact cifrati):
+
+- `51998969744`: fondo bianco (fff=84%, 356 colori; 253.300 3DPRIMITIVE). Le righe `disp` dicono: il piano alterna le
+  immagini 0 e 2 (4.180 e 4.149 cambi finiti), sempre al vblank; il PS dello sfondo `d40baf971bf0ae45` disegna 8.691
+  volte, **tutte con dei punti**, direttamente nelle immagini 0 e 2 (4.280 e 4.244) e 167 volte nella 3, leggendo il
+  video scritto dal blitter; il PS di copia `552ee23e5c57ceec` (99 disegni) copia fra le immagini 0, 2 e 3. Lo sfondo
+  quindi arriva ai buffer mostrati, ma ogni fotogramma ridisegna solo una parte (con F19c: la striscia in basso);
+  il resto è il bianco del riempimento `99e404dd2f884877` messo al primo fotogramma. Vblank in ritardo (oltre 50 ms
+  veri) 268, il più lungo 399 ms; attesa media di un cambio 10,6 ms virtuali, massima 331 ms;
+- `51998981563`: un terzo esito, WindowServer quasi fermo: 25 command buffer Metal in tutto, 2.395 3DPRIMITIVE,
+  il piano resta dal minuto 4 sull'immagine 2 (grigio bbb=99%) mentre l'immagine 0, composta dopo, non viene mai
+  mostrata (WindowServer non chiede più il cambio: 25 cambi finiti del piano 1, nessuna chiamata al selettore 0x12 del
+  framebuffer, che nelle altre run va a circa 9 al secondo).
+
+Conclusione per il lato schermo: il monitor mostra sempre il buffer giusto e i cambi di immagine funzionano; i
+«VBlank Timeout» del driver, i selettori del framebuffer (0xc, 0xd, 0x12 con 3 errori 0xe00002ce) e i vblank in
+ritardo ci sono nelle run buone e in quelle bianche. La scelta fra foto e bianco si fa in WindowServer al primo
+fotogramma (quale contenuto ha lo strato dello sfondo in quel momento), non nella parte schermo del simulatore.
