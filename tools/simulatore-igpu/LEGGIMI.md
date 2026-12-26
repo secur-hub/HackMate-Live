@@ -268,3 +268,28 @@ spegne tutti i canali: il riquadro ora non si vede, né rosso né giusto. Lo sfo
   texture tutta a zero).
 
 Prova fuori da QEMU in `prove/prova-eu.c` (texture uguale, poi svuotata). Il workflow stampa le righe in una sezione sua.
+
+Esito delle run di F19b (skl, `si-iop`, copia `51178794578`, 25 min, base della `51977808336` più
+`eu-sorgente=d40baf971bf0ae45:99e404dd2f884877:fa0a31eb536b0413:552ee23e5c57ceec`; tutte riuscite, immagini solo negli
+artifact cifrati):
+
+- `51998917270` (prima versione, senza riquadro e taglio): senza foto, schermo grigio aaa=55% 999=17% bbb=10%;
+- `52006786085`: foto, 98% acceso, b97=4% 111=4% b98=4%;
+- `52013555329`: foto, 95% acceso, 000=4% 111=3% a86=3%.
+
+Il video sorgente è lo stesso in tutte e tre: due superfici separate, R8 (0x140) e R8G8 (0x106), entrambe 3840x2160, tiling
+Y, passo 4096 e 8192, DW1 4a00021c, nessun livello in più; contenuto mai a zero (luminanza media 99 su 255, da 2 a 190;
+crominanza media 120 e 139) con le stesse impronte (8f542898, 8db1d815); scritte una sola volta dal blitter
+(`XY_FAST_COPY_BLT`), qualche secondo prima del primo disegno, e poi mai più cambiate: è un fotogramma fermo. Nessun lavoro
+sui motori video (vcs, vecs): solo rcs. L'interprete le legge giuste (eu-traccia: Y 0,58, UV 0,50 e 0,54). Il bianco non
+viene da piani vuoti: con Y e UV a zero lo shader darebbe circa (0; 0,53; 0), un verde scuro; per il bianco servirebbe Y=255.
+
+Il PS `d40baf971bf0ae45` disegna sempre un rettangolo a tutto schermo (riquadro 0,0-1920,1080): quanto ne esce lo decide lo
+scissor di WindowServer. Nelle run con la foto c'è un disegno con il taglio a tutto schermo pochi secondi dopo la copia del
+video (573 s copia, 576 s foto intera in `52013555329`; 603 s e 624 s in `52006786085`), poi il PS `fa0a31eb536b0413` ci
+mette sopra la sua velatura e `552ee23e5c57ceec` copia l'immagine sullo schermo. Nella run senza foto quel disegno a
+tutto schermo non arriva mai: `fa0a31` vela direttamente il bianco del riempimento `99e404dd2f884877` (grigio 163) e
+`d40baf` disegna solo pezzi piccoli (32 punti, la zona della password). Quindi la sorgente video non è la causa: è
+WindowServer che, in quelle run, non chiede mai il disegno intero dello sfondo. Resta da vedere, in una run senza foto con
+questa versione, a che secondo arriva la copia del video rispetto al primo fotogramma (riga `scritta da: ultimo blitter a
+Ns`).
