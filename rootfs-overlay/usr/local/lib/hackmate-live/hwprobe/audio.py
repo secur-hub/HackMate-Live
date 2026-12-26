@@ -177,8 +177,85 @@ def collect_audio(tree: Tree, devices: list[dict]) -> dict:
             note = F_("nessun driver audio caricato: codec non leggibile")
         else:
             note = F_("nessun codec HDA enumerato")
-    return {"controllers": controllers, "codecs": result, "onboard": onboard, "note": note}
+    doc = {"controllers": controllers, "codecs": result, "onboard": onboard, "note": note}
+    doc["anathema"] = anathema_audio(doc, intel_screen(devices))
+    return doc
 
 
 def _fmt8(value: int | None) -> str:
     return "" if value is None else f"0x{value:08x}"
+
+
+# --------------------------------------------------------------------------
+# Audio per macOS 27 con Anathema (strada della chiavetta, HML_AUDIO di chiavetta-intel.sh).
+# Il controller HDA del chipset porta sia il codec analogico (le prese della scheda madre, di solito all'indirizzo 0) sia
+# quello HDMI della grafica Intel (all'indirizzo 2), e un solo driver può prenderlo: o AnathemaHDA (M27_HDA=1, solo i codec
+# analogici: salta apposta l'audio delle schede video) o IOAudioHDA 2.0.0 con la correzione di A25 (HDMI della grafica
+# Intel ed eventualmente anche l'analogico). Mai i due insieme.
+AUDIO_ANALOG = "anathemahda"
+AUDIO_HDMI = "ioaudiohda"
+# Con il codec analogico e l'HDMI della grafica Intel insieme, quale proporre per primo. False: AnathemaHDA (le prese
+# posteriori e il frontale, provato in QEMU con ALC1150/ALC1220); True: IOAudioHDA (l'audio del monitor HDMI). Da
+# decidere con le prove sul PC vero: cambiare solo questa riga.
+PREFER_HDMI = False
+
+
+def intel_screen(devices: list[dict]) -> bool:
+    """La grafica Intel è quella che accende lo schermo? Sì se c'è e nessun'altra scheda video è quella d'avvio."""
+    video = [d for d in devices if d.get("class_code") in (pci.CLASS_VGA, pci.CLASS_3D, pci.CLASS_DISPLAY_OTHER)]
+    intel = [d for d in video if d.get("vendor_id") == "8086"]
+    return bool(intel) and not any(d.get("boot_vga") for d in video if d.get("vendor_id") != "8086")
+
+
+def anathema_audio(audio: dict, screen_intel: bool) -> dict:
+    """Che cosa mettere nella chiavetta per l'audio. {'choice': '' | AUDIO_ANALOG | AUDIO_HDMI (la proposta),
+    'alternative': l'altro driver che ha senso provare o '', 'kind': 'none' | 'analog' | 'analog+hdmi' | 'hdmi' |
+    'other-analog' | 'other', 'controller': '8086:a170', 'analog': 'Realtek ALC892', 'analog_id': '0x10ec0892',
+    'hdmi_id': '0x80862809'}. Contano solo i codec dei controller Intel (quelli del chipset)."""
+    out = {"choice": "", "alternative": "", "kind": "none", "controller": "", "analog": "", "analog_id": "",
+           "hdmi_id": ""}
+    intel_ctrl = [c for c in audio.get("controllers") or [] if c.get("ids", "").startswith("8086:")]
+    if intel_ctrl:
+        out["controller"] = intel_ctrl[0]["ids"]
+    codecs = [c for c in audio.get("codecs") or []
+              if not c.get("controller_ids") or c["controller_ids"].startswith("8086:")]
+    analog = [c for c in codecs if not c.get("display_audio")]
+    hdmi = [c for c in codecs if c.get("display_audio") and (int(c["vendor_id"], 16) >> 16) == 0x8086]
+    if analog:
+        analog.sort(key=lambda c: (not c.get("controller_on_root_bus", False), c["card"], c["codec_address"]))
+        a = analog[0]
+        out["analog"] = " ".join(f"{a.get('vendor', '')} {a.get('model', '')}".split()) or a["vendor_id"]
+        out["analog_id"] = a["vendor_id"]
+        if a.get("controller_ids"):
+            out["controller"] = a["controller_ids"]
+    if hdmi:
+        out["hdmi_id"] = hdmi[0]["vendor_id"]
+    use_hdmi = bool(hdmi) and screen_intel
+    realtek = bool(analog) and (int(out["analog_id"], 16) >> 16) == 0x10EC
+    if analog and realtek and use_hdmi:
+        first, second = (AUDIO_HDMI, AUDIO_ANALOG) if PREFER_HDMI else (AUDIO_ANALOG, AUDIO_HDMI)
+        out.update(kind="analog+hdmi", choice=first, alternative=second)
+    elif analog and realtek:
+        out.update(kind="analog", choice=AUDIO_ANALOG)
+    elif analog:
+        # Conexant, IDT, VIA...: AnathemaHDA non li ha mai visti; si può provare, ma non lo si propone
+        out.update(kind="other-analog", choice=AUDIO_HDMI if use_hdmi else "", alternative=AUDIO_ANALOG)
+    elif use_hdmi:
+        out.update(kind="hdmi", choice=AUDIO_HDMI)
+    elif hdmi:
+        out["kind"] = "other"
+    return out
+
+
+def audio_plan(root: str = "/", screen_intel: bool | None = None) -> dict:
+    """anathema_audio() letto dal computer (per la guida della live). Mai eccezioni: {} se non si legge."""
+    try:
+        from .pciids import IdDatabase
+        tree = Tree(root)
+        devices = pci.collect_pci(tree, IdDatabase(tree, ()))
+        doc = collect_audio(tree, devices)
+        if screen_intel is not None:
+            doc["anathema"] = anathema_audio(doc, screen_intel)
+        return doc["anathema"]
+    except Exception:  # noqa: BLE001 - la guida va avanti senza audio
+        return {}

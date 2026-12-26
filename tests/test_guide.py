@@ -1347,6 +1347,81 @@ class GuideFlow(unittest.TestCase):
         self.assertEqual(seen["count"], 5, "with and without Metal and network, or no drivers at all")
         self.assertIn(("intel", "skl", False, False, True), calls, "straight away: nothing is downloaded from Apple")
 
+    AUDIO = {"choice": "anathemahda", "alternative": "ioaudiohda", "kind": "analog+hdmi", "controller": "8086:a170",
+             "analog": "Realtek ALC892", "analog_id": "0x10ec0892", "hdmi_id": "0x80862809"}
+
+    def _audio_calls(self, steps, **state):
+        """Like _intel, with start_intel and intel_ready that also take the audio."""
+        hana = self.guide.hana
+        calls = self._hana(opened=True, built=True, **state)
+        ready = state.get("ready", False)
+        hana.intel_ready = lambda plan, network=False, metal=False, audio="": bool(plan) and ready and not audio
+        hana.start_intel = lambda plan, network=False, licenses=False, metal=False, audio="": (
+            calls.append(("intel", plan["model"], network, licenses, metal, audio)), (True, ""))[1]
+
+        async def go():
+            app = self.guide.Guide()
+            async with app.run_test(size=(120, 50)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                await steps(app, pilot)
+        self._run(go())
+        return calls
+
+    def test_intel_drivers_with_audio(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            await pilot.press("enter")                    # Metal, without network
+            await pilot.pause(0.3)
+            seen["audio"] = " ".join(self._texts(app.screen).split())
+            seen["count"] = app.screen.query_one("#choices").option_count
+            seen["first"] = app.screen.query_one("#choices").highlighted
+            lst = app.screen.query_one("#choices")
+            seen["options"] = [str(lst.get_option_at_index(i).prompt) for i in range(lst.option_count)]
+            await pilot.press("down", "enter")            # AnathemaHDA
+            await pilot.pause(0.3)
+            seen["license"] = self._texts(app.screen)
+            await pilot.press(*"AGREE", "enter")
+            await pilot.pause(0.3)
+        calls = self._audio_calls(steps, intel=dict(self.INTEL, audio=self.AUDIO))
+        self.assertEqual(seen["count"], 3, "no audio, the suggested driver, the other one")
+        self.assertEqual(seen["first"], 0, "off unless chosen")
+        self.assertIn("Realtek ALC892, HDMI Intel", seen["audio"])
+        self.assertEqual(seen["options"], ["Niente audio, come finora",
+                                           "Casse e cuffie dalle prese della scheda madre (AnathemaHDA) (consigliato)",
+                                           "Audio dal monitor collegato in HDMI (IOAudioHDA)"])
+        self.assertIn("Il microfono è incerto", seen["audio"])
+        self.assertIn("scrivi AGREE", seen["license"])
+        self.assertIn(("intel", "skl", False, True, True, "anathemahda"), calls)
+
+    def test_intel_drivers_audio_left_off(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            await pilot.press("home", "enter")            # Metal, from the complete stick
+            await pilot.pause(0.3)
+            seen["audio"] = " ".join(self._texts(app.screen).split())
+            await pilot.press("enter")                    # «Niente audio»
+            await pilot.pause(0.3)
+        calls = self._audio_calls(steps, intel=dict(self.INTEL, audio=self.AUDIO), stick=True, ready=True)
+        self.assertIn("servono Internet e circa 12 GB", seen["audio"], "the audio loaders are not on this stick")
+        self.assertIn(("intel", "skl", False, False, True, ""), calls, "as before: from the stick, no Internet")
+
+    def test_intel_drivers_audio_cancelled(self):
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+        calls = self._audio_calls(steps, intel=dict(self.INTEL, audio=self.AUDIO))
+        self.assertFalse([c for c in calls if c[0] == "intel"])
+
     def test_intel_wifi_choice(self):
         seen = {}
 

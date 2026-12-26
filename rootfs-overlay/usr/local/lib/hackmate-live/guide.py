@@ -1000,10 +1000,14 @@ class AnathemaScreen(StepScreen):
         if on:
             extra_it = ["i driver grafici Intel"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
                                          ("la rete Ethernet", on.get("rete") == "1"),
-                                         ("il Wi-Fi Intel con gli adattatori Ethernet USB", on.get("rete") == "wifi")) if yes]
+                                         ("il Wi-Fi Intel con gli adattatori Ethernet USB", on.get("rete") == "wifi"),
+                                         ("l'audio delle prese della scheda madre", on.get("audio") == "anathemahda"),
+                                         ("l'audio HDMI del monitor", on.get("audio") == "ioaudiohda")) if yes]
             extra_en = ["The Intel graphics drivers"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
                                          ("Ethernet networking", on.get("rete") == "1"),
-                                         ("Intel Wi-Fi with USB Ethernet adapters", on.get("rete") == "wifi")) if yes]
+                                         ("Intel Wi-Fi with USB Ethernet adapters", on.get("rete") == "wifi"),
+                                         ("audio from the motherboard jacks", on.get("audio") == "anathemahda"),
+                                         ("HDMI audio to the monitor", on.get("audio") == "ioaudiohda")) if yes]
             lines.append(f"{s.badge('ok')} " + L(
                 "[b]Sono pronti " + " e ".join(", ".join(extra_it).rsplit(", ", 1)) + ".[/b] Valgono "
                 "per i dischi installati da ora in poi.",
@@ -1105,9 +1109,16 @@ class AnathemaScreen(StepScreen):
                 self._intel_remove()
             elif key == "nessuno":
                 return
-            elif key and hana.intel_ready(plan, network(key), "metal" in key):
-                self._intel_add(network(key), "metal" in key, licenses=False)
             elif key:
+                self._ask_audio(plan, lambda audio: add(key, audio),
+                                lambda audio: hana.intel_ready(plan, network(key), "metal" in key, audio=audio))
+
+        def add(key: str, audio: str) -> None:
+            # l'audio si passa solo se scelto: senza, tutto resta come prima
+            more = {"audio": audio} if audio else {}
+            if hana.intel_ready(plan, network(key), "metal" in key, **more):
+                self._intel_add(network(key), "metal" in key, licenses=False, audio=audio)
+            else:
                 self.app.push_screen(TypeModal(
                     L("Licenze Apple", "Apple's licenses"),
                     L("I driver arrivano dai kit di sviluppo del kernel di macOS 26 e 27, dalle intestazioni dell'SDK e, per "
@@ -1117,13 +1128,61 @@ class AnathemaScreen(StepScreen):
                       "from macOS 26: I download them from Apple. The SDK may normally be used on Apple computers only. If you have read the "
                       "licenses and accept them, type AGREE."),
                     "AGREE", L("Aggiungi", "Add")),
-                    lambda ok: self._intel_add(network(key), "metal" in key) if ok else self._say("warn", L(
-                        "Driver Intel non aggiunti: serve AGREE.", "Intel drivers not added: AGREE is needed.")))
+                    lambda ok: self._intel_add(network(key), "metal" in key, audio=audio) if ok else self._say(
+                        "warn", L("Driver Intel non aggiunti: serve AGREE.", "Intel drivers not added: AGREE is needed.")))
         self.app.push_screen(ChoiceModal(L("Driver grafici Intel (sperimentali)", "Intel graphics drivers (experimental)"),
                                          choices, note), chosen)
 
-    def _intel_add(self, network: bool | str, metal: bool = False, licenses: bool = True) -> None:
-        ok, why = hana.start_intel(self._plan or {}, network, licenses=licenses, metal=metal)
+    def _ask_audio(self, plan: dict, then, ready) -> None:
+        """L'audio insieme ai driver Intel: spento di base, chiesto solo se hwprobe ha riconosciuto un codec
+        (plan['audio'], da hwprobe.audio.anathema_audio). then(audio) con audio "", "anathemahda" o "ioaudiohda";
+        ready(audio): quel caricatore è già sulla chiavetta completa."""
+        sound = plan.get("audio") or {}
+        offered = [k for k in (sound.get("choice"), sound.get("alternative")) if k]
+        if not offered:
+            then("")
+            return
+        labels = {
+            "anathemahda": L("Casse e cuffie dalle prese della scheda madre (AnathemaHDA)",
+                             "Speakers and headphones on the motherboard jacks (AnathemaHDA)"),
+            "ioaudiohda": L("Audio dal monitor collegato in HDMI (IOAudioHDA)",
+                            "Audio through the monitor connected over HDMI (IOAudioHDA)"),
+        }
+        tip = L(" (consigliato)", " (suggested)")
+        choices = [("niente", L("Niente audio, come finora", "No audio, as until now"))] + [
+            (k, labels[k] + (tip if k == sound.get("choice") else "")) for k in offered]
+        found = ", ".join(x for x in (sound.get("analog", ""), "HDMI Intel" if sound.get("hdmi_id") else "") if x)
+        text = [L(f"Chip audio trovato: {found}.", f"Audio chip found: {found}.") if found else "",
+                L("Un solo driver alla volta può guidare l'audio della scheda madre: scegline uno, o niente.",
+                  "Only one driver at a time can run the motherboard audio: pick one, or none."),
+                L("AnathemaHDA: l'uscita verde sul retro e le cuffie davanti (le cuffie prendono il posto delle casse). "
+                  "L'audio del monitor HDMI no.",
+                  "AnathemaHDA: the green output at the back and the headphones at the front (the headphones take over from "
+                  "the speakers). No audio through the HDMI monitor.")
+                if "anathemahda" in offered else "",
+                L("IOAudioHDA: l'audio esce dalle casse del monitor collegato in HDMI alla scheda madre; le prese della "
+                  "scheda madre forse sì, forse no.",
+                  "IOAudioHDA: the sound comes out of the speakers of the monitor connected over HDMI to the motherboard; "
+                  "the motherboard jacks may or may not work.")
+                if "ioaudiohda" in offered else "",
+                L("Provati solo in un simulatore, mai su questo computer. Il microfono è incerto e dopo la sospensione "
+                  "l'audio può tacere. Se macOS non parte più, da qui si rifanno i driver con «Niente audio».",
+                  "Tested only in a simulator, never on this computer. The microphone is uncertain and after sleep the "
+                  "sound may stop. If macOS no longer starts, redo the drivers here with \"No audio\"."),
+                L("Con l'audio i driver si rifanno da capo: servono Internet e circa 12 GB liberi in un'area di lavoro "
+                  "su un disco.",
+                  "With audio the drivers are built again: this needs the Internet and about 12 GB free in a work area "
+                  "on a disk.") if self._intel_ready and not all(ready(k) for k in offered) else ""]
+
+        def picked(key: str) -> None:
+            if key:
+                then("" if key == "niente" else key)
+        self.app.push_screen(ChoiceModal(L("Audio (prova, facoltativo)", "Audio (trial, optional)"), choices,
+                                         "\n".join(t for t in text if t), current="niente"), picked)
+
+    def _intel_add(self, network: bool | str, metal: bool = False, licenses: bool = True, audio: str = "") -> None:
+        more = {"audio": audio} if audio else {}
+        ok, why = hana.start_intel(self._plan or {}, network, licenses=licenses, metal=metal, **more)
         self._say("ok" if ok else "warn", "" if ok else why)
         self.refresh_state(light=True)
 

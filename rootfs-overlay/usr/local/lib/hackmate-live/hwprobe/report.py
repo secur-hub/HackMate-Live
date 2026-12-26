@@ -113,6 +113,21 @@ def _audio(facts: dict) -> str:
     return _("non rilevato")
 
 
+def _audio_m27(facts: dict) -> str:
+    """Il driver audio proposto per la chiavetta di macOS 27 (Anathema), "" se non c'è niente da proporre."""
+    a = (facts.get("audio") or {}).get("anathema") or {}
+    names = {"anathemahda": _("AnathemaHDA (prese della scheda madre)"),
+             "ioaudiohda": _("IOAudioHDA (HDMI della grafica Intel)")}
+    if a.get("choice"):
+        text = _("proposto {driver}").format(driver=names[a["choice"]])
+        if a.get("alternative"):
+            text += "; " + _("in alternativa {driver}").format(driver=names[a["alternative"]])
+        return text
+    if a.get("alternative"):
+        return _("da provare {driver} (codec mai visto con questo driver)").format(driver=names[a["alternative"]])
+    return ""
+
+
 def _ethernet(facts: dict) -> str:
     eth = (facts.get("network") or {}).get("ethernet") or []
     if not eth:
@@ -228,6 +243,7 @@ def summary(facts: dict, profile: dict | None = None) -> list[tuple[str, str]]:
     add(_("Memoria"), lambda: _memory(facts))
     add(_("Tipo"), lambda: _type(facts, profile))
     add("Firmware", lambda: _firmware(facts))
+    add(_("Audio sotto macOS 27"), lambda: _audio_m27(facts))
 
     def chipset() -> str:
         chip = facts.get("chipset") or {}

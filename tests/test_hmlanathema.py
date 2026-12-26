@@ -466,6 +466,8 @@ class IntelDrivers(Build):
         from hwprobe import igpu
         real_avx2, hana._avx2 = hana._avx2, lambda: True
         self.addCleanup(setattr, hana, "_avx2", real_avx2)
+        real_audio, hana._audio_plan = hana._audio_plan, lambda: {}     # the audio of this machine does not count
+        self.addCleanup(setattr, hana, "_audio_plan", real_audio)
         names = "collect", "is_laptop", "ethernet_em", "wifi_itlwm"
         saved = [getattr(igpu, k) for k in names]
         self.addCleanup(lambda: [setattr(igpu, k, v) for k, v in zip(names, saved)])
@@ -559,14 +561,54 @@ class IntelDrivers(Build):
         self.assertFalse(hana.start_intel(self.PLAN, licenses=True)[0])
         self.assertEqual(self.popen, [])
 
+    def test_audio_choice(self):
+        ok, msg = hana.start_intel(self.PLAN, network=True, licenses=True, audio="anathemahda")
+        self.assertTrue(ok, msg)
+        self.assertEqual(self.popen[0][1]["env"]["HML_AUDIO"], "anathemahda")
+        hana.start_intel(self.PLAN, licenses=True)
+        self.assertNotIn("HML_AUDIO", self.popen[1][1]["env"], "no audio: the script sees what it saw before")
+        self.assertFalse(hana.start_intel(self.PLAN, licenses=True, audio="tutti")[0])
+        self.assertEqual(len(self.popen), 2)
+
+    def test_audio_loader_on_the_complete_stick(self):
+        self.kit("skl_59120000_D_intera_rete0.img.zst")
+        self.assertFalse(hana.intel_ready(self.PLAN, audio="ioaudiohda"), "only the loaders without audio are there")
+        self.kit("skl_59120000_D_intera_rete0_audio-ioaudiohda.img.zst")
+        self.assertTrue(hana.intel_ready(self.PLAN, audio="ioaudiohda"))
+        self.assertFalse(hana.intel_ready(self.PLAN, audio="anathemahda"))
+
+    def test_plan_carries_the_audio_proposal(self):
+        from hwprobe import igpu
+        names = "collect", "is_laptop", "ethernet_em", "wifi_itlwm"
+        saved = [getattr(igpu, k) for k in names] + [hana.script_dir, hana._avx2, hana._audio_plan]
+        self.addCleanup(lambda: ([setattr(igpu, k, v) for k, v in zip(names, saved)],
+                                 setattr(hana, "script_dir", saved[4]), setattr(hana, "_avx2", saved[5]),
+                                 setattr(hana, "_audio_plan", saved[6])))
+        igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x1912"}, "errors": [], "hdmi_outputs": "D",
+                                                         "stolen_mb": 64}
+        igpu.is_laptop = lambda root="/": False
+        igpu.ethernet_em = lambda root="/": ""
+        igpu.wifi_itlwm = lambda root="/": ""
+        hana._avx2 = lambda: True
+        src = self.tmp / "script"
+        (src / "intel").mkdir(parents=True)
+        (src / "intel/chiavetta-intel.sh").write_text("")
+        hana.script_dir = lambda: src
+        sound = {"choice": "anathemahda", "alternative": "ioaudiohda", "kind": "analog+hdmi"}
+        hana._audio_plan = lambda: dict(sound)
+        self.assertEqual(hana.intel_plan()["audio"], sound)
+        hana._audio_plan = lambda: {"choice": "", "alternative": "", "kind": "none"}
+        self.assertNotIn("audio", hana.intel_plan(), "nothing to offer: the guide asks nothing")
+
     def test_start_passes_the_variant(self):
         ok, msg = hana.start_intel(self.PLAN, network=True, licenses=True)
         self.assertTrue(ok, msg)
         cmd, kw = self.popen[0]
+        # senza audio HML_AUDIO non si passa: l'ambiente resta quello di prima
         self.assertEqual(cmd[-1], "intel")
         self.assertEqual({k: v for k, v in kw["env"].items() if k.startswith(("HML_", "LIC"))},
                          {"HML_MODELLO": "skl", "HML_IGPU": "59120000", "HML_HDMI": "D", "HML_RETE": "1",
-                          "HML_MEMORIA": "", "HML_METAL": "0", "HML_AUDIO": "", "LICENZE_APPLE": "AGREE"})
+                          "HML_MEMORIA": "", "HML_METAL": "0", "LICENZE_APPLE": "AGREE"})
         self.assertEqual(hana.load_state()["phase"], "intel")
         hana.start_intel(self.PLAN, licenses=True)
         hana.start_intel(self.PLAN, network="wifi", licenses=True)
@@ -670,6 +712,24 @@ class IntelScript(unittest.TestCase):
         one = self.run_phase('echo "audio $HML_AUDIO"\n', audio="1")
         self.assertEqual(one.returncode, 0, one.stdout + one.stderr)
         self.assertIn("audio=anathemahda", (self.tmp / "w/m27/intel.txt").read_text())
+
+    def test_audio_reaches_the_script(self):
+        out = self.run_phase('echo "audio scelto: ${HML_AUDIO:-nessuno}"\n', audio="anathemahda")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("audio scelto: anathemahda", (self.tmp / "w/logs/intel-driver.log").read_text())
+        self.assertIn("audio=anathemahda", (self.tmp / "w/m27/intel.txt").read_text().split())
+
+    def test_audio_loaders_of_the_complete_stick(self):
+        """corredo_nome(): the old names stay as they were, the audio ones get a suffix."""
+        script = (LIB / "anathema/costruisci-in-alpine.sh").read_text()
+        line = re.search(r"^audio_nome\(\) \{.*?^\}\ncorredo_nome\(\) \{.*?^\}", script, re.M | re.S).group(0)
+        for audio, name in (("", "skl_59120000_D_intera_rete1.img.zst"),
+                            ("ioaudiohda", "skl_59120000_D_intera_rete1_audio-ioaudiohda.img.zst"),
+                            ("1", "skl_59120000_D_intera_rete1_audio-anathemahda.img.zst")):
+            out = subprocess.run(["bash", "-c", line + "\ncorredo_nome"], capture_output=True, text=True,
+                                 env=dict(os.environ, HML_MODELLO="skl", HML_IGPU="59120000", HML_HDMI="D",
+                                          HML_RETE="1", HML_MEMORIA="", HML_AUDIO=audio))
+            self.assertEqual(out.stdout, name)
 
     PIECES = ('echo "== cache-dylib"; echo volta >>w/volte; mkdir -p "$W/metal/tahoe" "$W/metal/anathema" "$W/metal/radice"; '
               'echo x >"$W/metal/anathema-media"; test -f "$HML_RICERCA/chiavetta-intel.sh"\n')
