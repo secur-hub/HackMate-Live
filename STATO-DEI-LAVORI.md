@@ -2890,6 +2890,17 @@ l'opzione audio.
   Nota: i command buffer a 1980 s sono meno che in A36 senza audio (18-19 mila a 1500 s). La composizione però va avanti
   senza errori: probabilmente pesano il servizio che suona e i 4 processori virtuali su 4 veri. Non misurato a parte.
 
+- **Con i dati veri (Z270, ALC887-VD), letto da H il 26/12, a tavolino:**
+  - **controller 8086:a2f0:** AnathemaHDA e IOAudioHDA 2.0.0 si agganciano per classe (`IOPCIClassMatch 0x04030000&0xffff0000`),
+    non per ID: prendono qualunque controller HDA, quindi anche l'a2f0. Le impostazioni Intel (TCSEL, niente no-snoop)
+    dipendono solo dal fornitore 8086. AnathemaHDA salta solo le schede video NVIDIA e AMD;
+  - **codec HDMI della HD 530 (8086:2809):** IOAudioHDA lo conosce (2807-280B, «Haswell to Kaby Lake»);
+  - **ALC887-VD:** Linux non gli cambia il coefficiente 7: l'ALC887 non c'è in `alc_fill_eapd_coef`, «-VD» è solo il nome
+    per la revisione 0x30. Gli spegne solo il bit 10 del coefficiente 0x0a (PLL, `alc_fix_pll_init`), come la nostra
+    correzione per AnathemaHDA. IOAudioHDA non lo fa: rischio basso;
+  - **nel simulatore l'ALC887 a tre prese** con IOAudioHDA e il codec HDMI suona sulla presa verde e sull'HDMI (`51782268462`);
+  - **da controllare sul PC:** `lspci -nn` per l'ID vero del controller, poi sotto macOS le uscite e il tono.
+
 - **Prima di unire (da fare, non fatto):**
   - H3 e H4 hanno toccato tutti e due `costruisci-in-alpine.sh` e `hmlanathema.py` con nomi diversi per le varianti del corredo
     (`_audio-…` contro `_audioioaudiohda`): va tenuta una sola versione. Proposta: la parte chiavetta e corredo di H3, la guida e
