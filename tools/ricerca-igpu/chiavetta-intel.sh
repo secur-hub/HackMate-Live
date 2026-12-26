@@ -17,7 +17,8 @@
 #                       ioaudiohda-grafica.patch (ioaudiohda-compila.sh, stessa cartella /work/kci e stesso SDK), più
 #                       IOAudioFamily nella collezione: analogico e HDMI insieme. Il kext resta nella chiavetta, non si
 #                       pubblica. HML_IOAUDIOHDA_KEXT=CARTELLA usa invece un IOAudioHDA.kext già pronto (solo prove).
-#   1 o anathemahda     AnathemaHDA di Anathema (M27_HDA=1): solo l'analogico, l'HDMI resta muto.
+#   1 o anathemahda     AnathemaHDA di Anathema (M27_HDA=1): solo l'analogico, l'HDMI resta muto. Con la correzione
+#                       anathemahda-realtek-fisso.patch per i Realtek da fisso (HML_HDA_PATCH=no per non metterla).
 #   gfxhda              solo prove: AppleGFXHDA di Tahoe (audio HDMI/DP dei Mac), con IOAudioFamily di macOS 27.
 # HML_AUDIO_ANALISI=1 (solo prove): prima l'analisi a tavolino dei driver di Tahoe sull'audio (audio-hdmi.py, nomi e numeri).
 set -euo pipefail
@@ -61,6 +62,17 @@ for pt in /hml/patches/"${REV:0:7}"/*.patch; do
 	[ -f "$pt" ] || continue
 	git -C "$W/src" apply "$pt" && echo "patch: $(basename "$pt")"
 done
+# AnathemaHDA: la nostra correzione per i Realtek da fisso (H2: ALC892/897 e altri muti finché non si spegne un bit dei
+# coefficienti, come fa Linux), messa di base con HML_AUDIO=anathemahda. HML_HDA_PATCH=no la toglie, =FILE ne usa un'altra.
+# Se non si applica a questa versione di Anathema si va avanti senza, con un avviso.
+if [ "$AUDIO" = anathemahda ] && [ "${HML_HDA_PATCH:-}" != no ]; then
+	pt=${HML_HDA_PATCH:-$RICERCA/anathemahda-realtek-fisso.patch}
+	if git -C "$W/src" apply --check "$pt" 2>/dev/null; then
+		git -C "$W/src" apply "$pt" && echo "patch di AnathemaHDA: $(basename "$pt")"
+	else
+		echo "AVVISO: la correzione di AnathemaHDA ($(basename "$pt")) non si applica ad Anathema $REV: AnathemaHDA così com'è"
+	fi
+fi
 cd "$W/src"
 
 log "Rust"
