@@ -229,3 +229,20 @@ Riga nuova nei riepiloghi: `d3d eu NNs: F18: ...` con le opzioni, le texture con
 primo livello (per livello), i formati letti e quelli con i canali scambiati (SCS diversi da R, G, B, A). Prova fuori
 da QEMU: `prove/prova-eu.c` (livelli, LOD, trilineare, Surface Min LOD, MIP Count, RT a LOD 1, SCS su R8, eu-tempo,
 eu-kernel, eu-traccia, eu-salti). Esempio: `simulatore=eu=on,blitter=on,attribuzione=on,eu-tempo=100,eu-kernel=65536,eu-lod=on,eu-salti=on`.
+
+Esito delle run di F18 (skl, `si-iop`, copia `51178794578`, 25 min, `eu=on,blitter=on,attribuzione=on,eu-tempo=100,
+eu-lod=on` più quanto detto; tutte riuscite, CompositorMetal, nessun panic; immagini solo negli artifact cifrati):
+
+- `51955542356`, `eu-kernel=65536`: ritorni a disegno-3d da 13.534 (F17) a 705; schermo acceso al 97%, 738 colori
+  (111=4% c97=3% b98=3%): lo sfondo sfocato c'è (PS `d40baf971bf0ae45`, video 3840x2160 R8 + R8G8); resta il
+  riquadro rosso (f00 1%);
+- `51962658388`, `eu-kernel=262144`, `eu-traccia`: 674 ritorni; questa volta lo sfondo non arriva sullo schermo
+  (fondo bianco fff=97%, f00=1%), la traccia non parte (variante SIMD16 con un altro hash, corretto dopo);
+- `51970356183`, `+eu-salti=on`: 342 ritorni (solo «kernel senza EOT»), il rosso sparisce; fondo ancora bianco;
+- `51977808336`, come la precedente: 84 ritorni, schermo acceso al 95%, 575 colori (000=4% 111=3% a86=3%), sfondo
+  sfocato e niente rosso.
+
+Il rosso veniva da disegni tornati a disegno-3d (prima per il tempo, poi per un'istruzione decodificata fuori dal
+codice). Con gli shader veri il PS `83899768ce90a016` (riquadro dell'utente, texture B10G10R10A2 305x115 vuota,
+costanti dei buffer 1 e 2 di 3DSTATE_CONSTANT_PS) scrive (2, -1, -1, 1) e il PS che lo compone (`e675f18529d79c65`)
+spegne tutti i canali: il riquadro ora non si vede, né rosso né giusto. Lo sfondo a volte non arriva (2 run su 4).
