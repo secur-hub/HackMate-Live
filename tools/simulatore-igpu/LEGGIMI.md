@@ -246,3 +246,41 @@ Il rosso veniva da disegni tornati a disegno-3d (prima per il tempo, poi per un'
 codice). Con gli shader veri il PS `83899768ce90a016` (riquadro dell'utente, texture B10G10R10A2 305x115 vuota,
 costanti dei buffer 1 e 2 di 3DSTATE_CONSTANT_PS) scrive (2, -1, -1, 1) e il PS che lo compone (`e675f18529d79c65`)
 spegne tutti i canali: il riquadro ora non si vede, né rosso né giusto. Lo sfondo a volte non arriva (2 run su 4).
+
+## Sfondo del login che a volte manca: confronto delle run e frequenza (F19c, ramo `prova/f19c`)
+
+`riepilogo-schermo=N` (spento di base): ogni N secondi simulati (contati dai vblank, come le righe `a3d` e `d3d eu`)
+una riga `monitor riepilogo Ns` con il piano mostrato, i punti accesi, il numero di colori, l'hash e i 6 colori più
+frequenti, anche quando non cambia niente (solo numeri). Le righe «contenuto», il conteggio dei cambi e le immagini
+restano come prima. Il workflow le stampa nel rapporto («monitor: riepilogo ogni N secondi»). Esempio:
+`simulatore=...,riepilogo-schermo=20`.
+
+Confronto delle quattro run di F18 (solo i registri dei job):
+
+- nessuna differenza nei messaggi di macOS che arrivano al registro: nessun panic, nessun riavvio della GPU, sempre
+  CompositorMetal, 55-56 pipeline create senza errori, circa 8 command buffer al secondo e 17 cambi di immagine al
+  secondo fino alla fine in tutte le run;
+- la prima differenza netta è nell'attribuzione dell'immagine dello schermo n.3 (quella che le copie del PS
+  `552ee23e5c57ceec` portano nelle immagini 0 e 2): nelle run buone il fondo a tutto schermo è la foto (il PS dello
+  sfondo `d40baf971bf0ae45` al 98% in `51955542356`, il PS che legge il render target `fa0a31eb536b0413` al 95% in
+  `51977808336`); nelle run bianche è un riempimento a tinta unita del PS `99e404dd2f884877` (colore dai vertici,
+  nessuna texture), bianco al 100%, che copre il 96% dello schermo;
+- il PS dello sfondo gira in tutte le run (circa 7.000-8.000 disegni) e legge il video giusto (Y tra 0,35 e 0,6):
+  nelle run bianche disegna solo la striscia sfocata in basso, non il fondo;
+- non dipende dal tempo: la scelta è già fatta nel primo fotogramma acceso e non cambia per 13-17 minuti;
+  nemmeno dall'ora del login (le run bianche di F18 arrivano al login a 660 s, le buone a 480-540 s, ma le tre run
+  sotto, tutte bianche o grigie, ci arrivano prima, a 360 s), né dalla macchina (stesso EPYC 9V45 per una buona e
+  una bianca).
+
+Frequenza, tre run identiche alla `51977808336` più `riepilogo-schermo=20` (skl, `si-iop`, copia `51178794578`, 25
+min, tutte riuscite e senza panic):
+
+- `51998749969`: primo fotogramma acceso a 360 s tutto bianco (fff=100%), da 420 s fff=84% con la striscia e i
+  riquadri; fondo del PS `99e404dd` all'83%;
+- `51998758383`: primo fotogramma a 340 s grigio (bbb=99%), da 380 s bbb=84%; il fondo qui è del PS
+  `49cd4e0e03a30f71` (bbb al 100%);
+- `51998766353`: primo fotogramma a 380 s fff=96%, da 400 s fff=83%; fondo del PS `99e404dd` all'82%.
+
+Con la configurazione della run 4 lo sfondo arriva 1 volta su 4; con tutte le configurazioni di F18 2 volte su 7.
+Il fondo sostitutivo cambia colore (fff o bbb, come già in F14), quindi sembra il colore di riserva che macOS mette al
+posto della foto finché lo strato dello sfondo non ha contenuto, non un errore di un disegno del simulatore.
