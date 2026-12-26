@@ -2484,6 +2484,15 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
   - il PS `a4e76b53055a78be` senza fine (EOT), solo nei disegni dell'inizio;
   - la causa della decodifica fuori posto, che `eu-salti` per ora solo tollera.
 
+**F19c (26/12): sfondo del login che a volte manca, confronto delle run e frequenza.** Ramo `prova/f19c` `06b6052` (da `prova/f18`), non unito.
+- Opzione nuova `riepilogo-schermo=N`, spenta di base: ogni N secondi simulati i punti accesi e i colori dello schermo, solo numeri.
+- Nelle 4 run di F18 i messaggi di macOS sono uguali: niente panic né riavvii della GPU, sempre CompositorMetal, stesse pipeline.
+- La differenza è chi scrive il fondo dello schermo: nelle buone la foto, nelle bianche un riempimento a tinta unita (PS `99e404dd`, colore dai vertici). Il PS dello sfondo gira sempre e legge il video giusto, ma nelle bianche disegna solo la striscia in basso.
+- Non dipende dal tempo: la scelta è fatta al primo fotogramma acceso e non cambia per 13-17 minuti. Non dipende nemmeno dall'ora del login né dalla macchina.
+- Tre run identiche alla `51977808336` (`51998749969`, `51998758383`, `51998766353`), tutte riuscite e senza panic, sono uscite senza foto: fondo `fff` o `bbb` all'83-84% con la striscia e i riquadri. La foto arriva 1 volta su 4 con quella configurazione, 2 su 7 in tutto.
+- Il colore di riserva cambia da run a run, quindi sembra una scelta di WindowServer, non un disegno sbagliato del simulatore. Da capire perché lo strato della foto non viene composto (con F19a e F19b).
+- Immagini in `PERSONALE-cifrato-schermo-simulato-<run>`, sha256 dello zip interno: `51998749969` `42bfb1e2…4343eb`, `51998758383` `e82c10d5…8fdf38`, `51998766353` `f4f5390a…9f745546`.
+
 **F14 (25/12): F12 e F13 uniti, e immagini dello schermo cifrate.** Ramo `prova/f14`, da `prova/f13` più i cinque commit di F12, ultimo commit `98bbf49`, non unito.
 - `attribuzione=on` conta anche i disegni degli shader veri. `prova-3d` e `prova-eu` passano.
 - Opzione nuova `salva-schermo=PERCORSO`, spenta di base: un PPM del piano mostrato ogni 5 min, più l'ultima immagine.
