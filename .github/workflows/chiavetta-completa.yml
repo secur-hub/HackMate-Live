@@ -174,7 +174,7 @@ jobs:
               print("guida, caricatore pronto senza Internet:", v, ok)
               assert ok, v' $PIU
           fi
-          sudo docker run --rm --privileged --network none -v /dev:/dev -v /work:/work -e ANATHEMA_REV="$ANATHEMA_REV" -e AUDIO -e PIU alpine:3.25 sh -c '
+          sudo docker run --rm --privileged --network none -v /dev:/dev -v /work:/work -e ANATHEMA_REV="$ANATHEMA_REV" -e AUDIO="$AUDIO" -e PIU="$PIU" alpine:3.25 sh -c '
             set -e
             A=/work/dati/alpine; M=$A/work/m27; cp -R /work/hml "$A/hml"
             mount --rbind /dev "$A/dev"; mount -t proc proc "$A/proc"
