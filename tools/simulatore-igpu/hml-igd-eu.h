@@ -2003,7 +2003,8 @@ typedef struct Eu {
         uint64_t d_eu, d_d3, px, px_nz, rd, rd_nz, blt, clr;
         uint64_t last_ps;
     } supe[24];
-    uint32_t sup_said, sup_said_rd, sup_said_hist;
+    uint32_t sup_said, sup_said_rd, sup_said_hist, sup_said_blt, sup_said_over;
+    GHashTable *sup_bltpa;          /* eu-superficie: pagina fisica scritta dal blitter -> 3DPRIMITIVE + 1 */
     GHashTable *sup_hist;           /* eu-superficie: indirizzo -> EuSupHist, tutti i render target e le copie */
     uint32_t acf_seen[4];
     uint64_t last_said;
@@ -2044,7 +2045,7 @@ static Eu *eu_get(HmlIgd *s);
 typedef struct EuSupHist {
     uint64_t va, pa;
     uint32_t fmt, w, h;
-    uint64_t draws, fc, res, nopk, blt, blt_bad, first_prim, last_prim, last_ps;
+    uint64_t draws, fc, res, nopk, blt, blt_bad, first_prim, last_prim, last_ps, blt_prim;
     const char *blt_why;
 } EuSupHist;
 
@@ -2105,6 +2106,17 @@ static void eu_sup_draw_note(HmlIgd *s, GtCtx *c, D3State *st, D3Kernel *pk, int
     }
     uint64_t pa = 0;
     gt_xlate(s, c, false, f.base, &pa);
+    if (pa && e->sup_bltpa && e->sup_said_over < 40) {          /* un render target sopra una copia del blitter */
+        uint64_t k = pa & ~0xFFFull;
+        uint64_t *v = g_hash_table_lookup(e->sup_bltpa, &k);
+        if (v) {
+            e->sup_said_over++;
+            SAY("eu traccia superficie %#" PRIx64 " (fisico %#" PRIx64 ", formato %#x %ux%u): render target del "
+                "3DPRIMITIVE n.%" PRIu64 " (PS %016" PRIx64 "%s%s) sopra una copia del blitter fatta al 3DPRIMITIVE n.%"
+                PRIu64, f.base, pa, f.fmt, f.w, f.h, prim, pk ? pk->hash : 0, (st->ps[6] >> 8) & 1 ? ", pulizia veloce" : "",
+                (st->ps[6] >> 6) & 3 ? ", risoluzione" : "", *v - 1);
+        }
+    }
     EuSupHist *h = eu_sup_hist(e, f.base, pa);
     if (!h) {
         return;
@@ -4629,8 +4641,29 @@ static void eu_report(HmlIgd *s, uint32_t secs)
 }
 
 /* eu-superficie (F20): una copia del blitter verso una superficie seguita (chiamata da hml-igd-inv.h) */
+/* eu-superficie: byte non zero in un intervallo di memoria (al massimo 1 MiB) */
+static uint64_t eu_sup_nz(HmlIgd *s, GtCtx *c, bool g, uint64_t va, uint64_t len, uint64_t *tot)
+{
+    uint8_t buf[4096];
+    uint64_t nz = 0;
+    len = MIN(len, 1u << 20);
+    *tot = 0;
+    for (uint64_t o = 0; o < len; o += sizeof(buf)) {
+        int n = (int)MIN((uint64_t)sizeof(buf), len - o);
+        if (!gt_mem(s, c, g, va + o, buf, n, false)) {
+            continue;
+        }
+        *tot += n;
+        for (int i = 0; i < n; i++) {
+            nz += buf[i] != 0;
+        }
+    }
+    return nz;
+}
+
 G_GNUC_UNUSED static void eu_sup_blit(HmlIgd *s, GtCtx *c, bool g, uint64_t base, int w, int h, uint32_t fill,
-                                      bool color, const char *why)
+                                      bool color, const char *why, uint64_t dpitch, int dtile, uint64_t src,
+                                      uint64_t spitch, int sy, int sh)
 {
     if (!s->eu || !s->eu_sup || !*s->eu_sup) {
         return;
@@ -4639,12 +4672,36 @@ G_GNUC_UNUSED static void eu_sup_blit(HmlIgd *s, GtCtx *c, bool g, uint64_t base
     uint64_t pa = 0;
     gt_xlate(s, c, g, base, &pa);
     EuSupHist *hh = eu_sup_hist(e, base, pa);
+    uint64_t prim = s->d3 ? s->d3->prims : 0;
     if (hh) {
         hh->blt++;
+        hh->blt_prim = prim;
         if (why) {
             hh->blt_bad++;
             hh->blt_why = why;
         }
+    }
+    if (!e->sup_bltpa) {
+        e->sup_bltpa = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, g_free);
+    }
+    if (pa && !why) {                                           /* pagina fisica -> 3DPRIMITIVE della copia */
+        uint64_t *k = g_new(uint64_t, 1), *v = g_new(uint64_t, 1);
+        *k = pa & ~0xFFFull;
+        *v = prim + 1;
+        g_hash_table_replace(e->sup_bltpa, k, v);
+    }
+    if (e->sup_said_blt < 40) {                                 /* ogni copia: quando, e se porta dati */
+        e->sup_said_blt++;
+        uint64_t dt = 0, st = 0, dnz, snz = 0;
+        uint64_t rows = dtile ? (uint64_t)((h + 31) & ~31) : (uint64_t)h;
+        dnz = eu_sup_nz(s, c, g, base, dpitch * rows, &dt);
+        if (src && !color) {
+            snz = eu_sup_nz(s, c, g, src + (uint64_t)sy * spitch, spitch * (uint64_t)sh, &st);
+        }
+        SAY("eu traccia superficie copia del blitter al 3DPRIMITIVE n.%" PRIu64 ": dst %#" PRIx64 " (fisico %#" PRIx64
+            ") %dx%d passo %" PRIu64 " tiling %d, byte non zero dopo %" PRIu64 "/%" PRIu64 "; %s %#" PRIx64 " passo %"
+            PRIu64 ", byte non zero %" PRIu64 "/%" PRIu64 "; %s", prim, base, pa, w, h, dpitch, dtile, dnz, dt,
+            color ? "colore" : "sorgente", color ? (uint64_t)fill : src, spitch, snz, st, why ? why : "eseguita");
     }
     int si = eu_sup_find(s, c, e, base, 0, 0, 0, false);
     if (si < 0) {
