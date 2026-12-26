@@ -2462,6 +2462,28 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
   - Ipotesi: nero perché l'interprete EU legge sempre il livello 0 (niente mip/LOD per la sfocatura); rosso per un formato a un solo canale letto come rosso.
   - Quindi sulla HD 530 simulata macOS con Metal arriva al login.
 
+**F18 (26/12): sfondo del login e rettangolo rosso nella HD 530 simulata.** Ramo `prova/f18` `3ee9e7e` (da `prova/f17` `f6df355`), non unito.
+- Lo sfondo nero di F17 non dipendeva da mip e LOD. Erano disegni che l'interprete EU rimandava a disegno-3d, quasi sempre per il tempo (13.135 disegni). Lo stesso PS eseguito davvero dà la foto sfocata.
+- Opzioni nuove, tutte spente di base e valide solo con `eu=on`:
+  - `eu-tempo=N`: con 100 i disegni non tornano mai a disegno-3d (QEMU può fermarsi qualche secondo per fotogramma);
+  - `eu-kernel=N`: codice letto fino a 256 KB (prima 16 KB, tre PS grandi non giravano);
+  - `eu-lod=on`: livelli mip di Gen9, LOD, filtro trilineare, render target a LOD > 0;
+  - `eu-salti=on`: jmpi con il salto in un registro; un'istruzione sconosciuta ferma solo il suo thread;
+  - `eu-traccia=HASH:HASH`: valori istruzione per istruzione dei primi due thread di un PS, solo numeri.
+- `prova-eu` e `prova-3d` passano.
+- Run skl/HD 530, copia `51178794578`, `si-iop`, 25 min, `eu=on,blitter=on,attribuzione=on,eu-tempo=100,eu-lod=on`, `salva_schermo=si`. Tutte e 4 riuscite, CompositorMetal, nessun panic:
+  - `51955542356` (`eu-kernel=65536`): **sfondo sfocato a tutto schermo**, 97% acceso, 738 colori; resta un po' di rosso (`f00=1%`);
+  - `51962658388` (`eu-kernel=262144`): fondo bianco, lo sfondo non arriva sullo schermo;
+  - `51970356183` (`+eu-salti=on`): fondo bianco, niente rosso;
+  - `51977808336` (come la precedente): **sfondo sfocato a tutto schermo**, 95% acceso, 575 colori, **niente rosso**, solo 84 ritorni a disegno-3d.
+- Il rosso veniva dai ritorni a disegno-3d e da codice decodificato fuori posto; con `eu-salti=on` sparisce. Non è un problema di canali scambiati (tutte le superfici hanno la selezione dei canali normale).
+- Immagini in `PERSONALE-cifrato-schermo-simulato-<run>` (zip AES-256), tenute fino al 02/01/2027. sha256 degli zip: `51955542356` `cc4e46b0…60cc88`, `51962658388` `329bd8ed…a445c390`, `51970356183` `c57ee7f1…325b99`, `51977808336` `986fa7b5…eff2bd`.
+- Da fare:
+  - il riquadro dell'utente ora non si disegna: la texture 305x115 da cui parte è vuota; va visto chi la riempie (attributi flat, disegni mancanti);
+  - perché lo sfondo a volte non arriva sullo schermo (2 run su 4);
+  - il PS `a4e76b53055a78be` senza fine (EOT), solo nei disegni dell'inizio;
+  - la causa della decodifica fuori posto, che `eu-salti` per ora solo tollera.
+
 **F14 (25/12): F12 e F13 uniti, e immagini dello schermo cifrate.** Ramo `prova/f14`, da `prova/f13` più i cinque commit di F12, ultimo commit `98bbf49`, non unito.
 - `attribuzione=on` conta anche i disegni degli shader veri. `prova-3d` e `prova-eu` passano.
 - Opzione nuova `salva-schermo=PERCORSO`, spenta di base: un PPM del piano mostrato ogni 5 min, più l'ultima immagine.
@@ -3766,7 +3788,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 | 25/12 05:20 | F15 (agente di F) | **NUC8 (cfl) con Metal sulla copia `d7a1104`** (sì del proprietario): lista di fiducia accesa, `adattatore=driver`, `metal=si-iop`, 40 min, con l'immagine dello schermo cifrata di F14; partendo da `prova/f11` | ramo `prova/f15` | **finito**: NUC8 con CompositorMetal sulla copia d7a1104, 0 errori, nessun panic in 40 min; senza le 6 voci nessun rifiuto (`51770778763`); con gli shader veri schermo al 99% (`51774034387`), immagine cifrata. Dettagli in § 3.5c «F» |
 | 25/12 05:20 | F16 (agente di F) | **NUC8 (cfl), strada della chiavetta (`metal=live`)** con il simulatore di F14 (shader veri) e l'immagine cifrata, 40 min, copia 0.1.0; confronto con `si-iop` | ramo `prova/f16` | **finito**: anche la strada della chiavetta compone con CompositorMetal; 15.640 command buffer, 0 errori, nessun panic in 40 min (`51771154140`). Confronto `metal=no` in `51772824671`. Immagini cifrate in 2 artifact `PERSONALE-cifrato-schermo-simulato-…`. Dettagli in § 3.5c «F» |
 | 26/12 | F17 (agente di F) | **Immagini dello schermo in PNG dentro uno zip AES-256 con password** (sì del proprietario), da aprire con un doppio clic; password = `CHIAVE_PERSONALE`, mai in chiaro. Poi una prova sulla HD 530 (skl) con `eu=on,blitter=on,attribuzione=on` | ramo `prova/f17` | **finito**: zip AES-256 con PNG; run HD 530 `51938901070` riuscita (CompositorMetal, 0 errori, nessun panic), schermo quasi nero. Dettagli in § 3.5c «F» |
-| 26/12 | F18 (agente di F) | **Login di macOS intero nel simulatore** (sì del proprietario): mip/LOD e sfocatura nell'interprete EU (lo sfondo nero) e il riquadro dell'utente rosso, da `prova/f17`; immagini in zip AES-256 | ramo `prova/f18` | in lavorazione |
+| 26/12 | F18 (agente di F) | **Login di macOS intero nel simulatore** (sì del proprietario): mip/LOD e sfocatura nell'interprete EU (lo sfondo nero) e il riquadro dell'utente rosso, da `prova/f17`; immagini in zip AES-256 | ramo `prova/f18` | **finito**: lo sfondo sfocato esce a tutto schermo (run `51955542356` e `51977808336`) e il rosso sparisce con `eu-salti=on`; il riquadro dell'utente non si disegna ancora e lo sfondo manca in 2 run su 4. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F9 (agente di F) | **Che cosa arriva ai motori quando WindowServer compone con Metal**, e blitter vero nel simulatore (`XY_*_BLT`) dietro opzione spenta, per far comparire parte dell'immagine | ramo `prova/f9` | **finito**: la composizione passa tutta dal 3D; il blitter carica solo le texture. `blitter=on` e `inventario=on` sul ramo `prova/f9`. Run `51640447938`, `51640465010`, `51651893938`, `51661817706`. Dettagli in § 3.5c «F» |
 | 24/12 18:00 | F10 (agente di F) | **Eseguire nel simulatore il 3D della composizione** (studio e prototipo: `3DPRIMITIVE`, stati, shader della composizione riconosciuti e rifatti in C), dietro opzione spenta | ramo `prova/f10` | **finito**: con `disegno-3d=on,blitter=on` lo schermo simulato si accende al 98-99%, ma con soli 13 colori, e la scrivania non si vede ancora. Quinta run (correzione `9811563`) lanciata da F. Dettagli in § 3.5c «F» |
 | 24/12 13:40 | F | **Copia completa di macOS con il `main` di Anathema `d7a1104`** (sì del proprietario): `anathema-prova` `fase=completa`, copia personale cifrata, **senza** `riusa_programmi_da` (m27aot cambiato nel `main`), dal ramo `anathema/main-d7a1104` (patch 03 con `DELETE_SRC_ROOT`, `root27` fino al passo 81, `trustcache.bin` nella copia). In coda dopo `51581216075` di A (0.1.2) | run `51586887077` | **finito**: riuscita (5 h 30). Lista di fiducia 5.115 programmi, 90-boot OK, copia cifrata salvata (12 GB). Dettagli in § 3.5c «F» |
