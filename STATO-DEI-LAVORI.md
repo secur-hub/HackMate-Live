@@ -2493,6 +2493,13 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
 - Il colore di riserva cambia da run a run, quindi sembra una scelta di WindowServer, non un disegno sbagliato del simulatore. Da capire perché lo strato della foto non viene composto (con F19a e F19b).
 - Immagini in `PERSONALE-cifrato-schermo-simulato-<run>`, sha256 dello zip interno: `51998749969` `42bfb1e2…4343eb`, `51998758383` `e82c10d5…8fdf38`, `51998766353` `f4f5390a…9f745546`.
 
+**F19a (26/12): sfondo del login che a volte manca, lato schermo.** Ramo `prova/f19a` `b69bf3d` (da `prova/f18`), non unito. **Il lato schermo è escluso.**
+- Opzione nuova `traccia-display=on`, spenta di base: righe `disp` ogni 60 s, solo numeri (piani, cambi di immagine, vblank in ritardo, chi scrive e chi legge le immagini grandi). `prova-eu` e `prova-3d` passano.
+- In tutte le run il piano alterna gli stessi due buffer e mostra quello giusto. I due buffer hanno tutti e due il bianco o tutti e due la foto: li riempie il PS di copia `552ee23e` da un'immagine intermedia, che nelle run bianche scrive al primo fotogramma il riempimento `99e404dd`. Dopo, il PS dello sfondo disegna migliaia di volte, ma solo nella parte cambiata.
+- VBlank Timeout, selettori del framebuffer e vblank in ritardo ci sono anche nelle run buone: non spiegano la differenza.
+- Run (tutte e due riuscite, nessun panic): `51998969744` bianca; `51998981563` con WindowServer quasi fermo (25 command buffer, nessun cambio di immagine dopo il minuto 4, schermo grigio). sha256 degli zip: `066ae63d…52d72f`, `22559a33…acf24`.
+- Resta da capire, lato WindowServer o video, perché al primo fotogramma lo sfondo non ha la foto.
+
 **F14 (25/12): F12 e F13 uniti, e immagini dello schermo cifrate.** Ramo `prova/f14`, da `prova/f13` più i cinque commit di F12, ultimo commit `98bbf49`, non unito.
 - `attribuzione=on` conta anche i disegni degli shader veri. `prova-3d` e `prova-eu` passano.
 - Opzione nuova `salva-schermo=PERCORSO`, spenta di base: un PPM del piano mostrato ogni 5 min, più l'ultima immagine.
