@@ -37,6 +37,7 @@ static uint8_t *mem;
 typedef struct HmlIgd {
     bool d3d, eu, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr, eu_lod;
     uint32_t eu_tempo, eu_kmax;
+    char *eu_trace;
     struct D3 *d3;
     struct Eu *eu_st;
     uint64_t blt_done, blt_px, blt_skipped;
@@ -1090,6 +1091,11 @@ static void prova_lod(void)
     printf("    eu-tempo: 60 -> ritorni %" PRIu64 ", 100 -> eseguiti %" PRIu64 " ritorni %" PRIu64 "\n", st.eu_st->fallback,
            su.eu_st->done, su.eu_st->fallback);
     controlla(st.eu_st->fallback == 1 && su.eu_st->done == 2 && su.eu_st->fallback == 0, "eu-tempo=100: nessun ritorno per il tempo");
+
+    /* eu-traccia: i primi due thread del PS del primo disegno, istruzione per istruzione */
+    HmlIgd sx = { .d3d = true, .eu = true, .eu_lod = true, .eu_trace = (char *)"1234:712897db2220d1f0" };
+    l_draw(&sx, &c, &base);
+    controlla(sx.eu_st->trace_thr == 2 && sx.eu_st->done == 1, "eu-traccia: due thread seguiti");
 
     /* eu-kernel: un PS di 17 KB (1100 mov e poi il campione) non si esegue con 16384 byte, sì con eu-kernel=65536 */
     scrivi_ps_lod(0x10000, 0, 0, 1100);

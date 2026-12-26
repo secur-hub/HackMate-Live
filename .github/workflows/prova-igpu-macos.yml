@@ -553,6 +553,9 @@ jobs:
             if grep -aq "hml-igd: d3d eu" igd.log; then
               echo "== interprete EU (eu=on, hml-igd-eu.h): kernel e primi disegni"; grep -a "hml-igd: d3d eu: " igd.log | cut -c1-900 | head -120 || true
               echo "== interprete EU: riepiloghi"; grep -a "hml-igd: d3d eu [0-9]" igd.log | cut -c1-1800 | tail -24 || true
+              if grep -aq "hml-igd: eu traccia" igd.log; then
+                echo "== interprete EU: eu-traccia (F18), valori istruzione per istruzione"; grep -a "hml-igd: eu traccia" igd.log | cut -c1-400 | head -700 || true
+              fi
               echo "== interprete EU: monitor (tutte le righe)"; grep -a "monitor: contenuto" igd.log | tail -40 || true
             fi
             if grep -aq "hml-igd: a3d" igd.log; then

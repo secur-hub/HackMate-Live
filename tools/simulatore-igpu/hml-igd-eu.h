@@ -24,7 +24,7 @@
  * Si include da hml-igd.c dopo hml-igd-3d.h, con HML_EU definito.
  */
 
-#define EU_MAXINS     8192           /* istruzioni per kernel (con eu-kernel=65536 i kernel arrivano a 64 KB) */
+#define EU_MAXINS     32768          /* istruzioni per kernel (con eu-kernel i kernel arrivano a 256 KB) */
 #define EU_MAXVERT    4096           /* vertici per disegno eseguiti dal VS */
 #define EU_VUE        64             /* posti da 128 bit nella VUE */
 #define EU_MAXATTR    33             /* attributi d'ingresso del VS (vertex element + SGVS) */
@@ -32,7 +32,8 @@
 #define EU_SAY_BAD    40             /* righe «kernel non eseguibile» al massimo */
 #define EU_SCRATCH    (128 * 1024)   /* memoria scratch del thread (offset di 12 bit in registri) */
 #define EU_BUDGET_NS  600000000      /* tempo per secondo oltre il quale i disegni tornano a disegno-3d (eu-tempo=60) */
-#define EU_KMAX_MAX   65536          /* eu-kernel: byte di kernel letti al massimo */
+#define EU_KMAX_MAX   262144         /* eu-kernel: byte di kernel letti al massimo */
+#define EU_TRACE_THR  2              /* eu-traccia: thread seguiti per kernel */
 
 /* spazio dei registri di un thread: GRF, poi accumulatori, flag, indirizzi, zeri e un pozzo per le scritture nulle */
 #define EU_R_GRF      0
@@ -418,7 +419,11 @@ static const char *eu_dec_dst(const uint32_t *w, EuOp *o, bool a16, int n)
     o->wmask = 0xF;
     if (eu_bits(w, 63, 63)) {
         if (a16 || file != 1) {
-            return "destinazione indiretta";
+            static char why[64];
+            snprintf(why, sizeof(why), "destinazione indiretta %s file %d tipo %d a0.%u%+d", a16 ? "align16" : "align1",
+                     file, eu_bits(w, 40, 37), eu_bits(w, 60, 57),
+                     (int)((uint32_t)(eu_bits(w, 56, 48) | eu_bits(w, 47, 47) << 9) << 22) >> 22);
+            return why;
         }
         o->file = EU_O_IND;
         o->ind_sub = (uint8_t)eu_bits(w, 60, 57);
@@ -706,6 +711,8 @@ typedef struct EuThr {
     const char *err;                /* errore durante l'esecuzione (messaggio non supportato, ciclo...) */
     struct EuDraw *dw;
     uint64_t steps;
+    uint64_t trace;                 /* eu-traccia (F18): hash del kernel seguito, 0 = niente */
+    int trace_n;
 } EuThr;
 
 static uint16_t eu_f2h(float f)
@@ -1450,6 +1457,40 @@ static inline void eu_waitset(EuThr *t, uint32_t chans, int target)
 }
 
 /* esegue un thread fino alla scrittura con EOT; 0 = finito bene */
+static bool eu_hasj(int op);
+
+/* eu-traccia: 8 valori a 32 bit di un registro (byte off) */
+static void eu_trace_reg(const EuThr *t, const char *what, int reg)
+{
+    const uint32_t *v = (const uint32_t *)(t->r + 32 * (reg & 127));
+    float f[8];
+    memcpy(f, v, 32);
+    SAY("eu traccia %016" PRIx64 " t%d %s r%d: %08x %08x %08x %08x %08x %08x %08x %08x (%g %g %g %g)", t->trace,
+        t->trace_n, what, reg, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], f[0], f[1], f[2], f[3]);
+}
+
+/* eu-traccia: dopo un'istruzione, i primi due canali della destinazione */
+static void eu_trace_ins(const EuThr *t, const EuIns *in, uint32_t em)
+{
+    char dv[96] = "";
+    if (in->d.file == EU_O_REG && in->d.off[0] < EU_R_SIZE - 8) {
+        const uint8_t *p0 = t->r + in->d.off[0], *p1 = t->r + in->d.off[in->n > 1 ? 1 : 0];
+        int ty = in->d.type;
+        if (eu_tfloat(ty)) {
+            snprintf(dv, sizeof(dv), "r%d.%d = %g, %g", in->d.off[0] / 32, in->d.off[0] % 32, eu_rawf(p0, ty),
+                     eu_rawf(p1, ty));
+        } else {
+            snprintf(dv, sizeof(dv), "r%d.%d = %#" PRIx64 ", %#" PRIx64, in->d.off[0] / 32, in->d.off[0] % 32,
+                     (uint64_t)eu_rawi(p0, ty), (uint64_t)eu_rawi(p1, ty));
+        }
+    } else if (in->d.file == EU_O_IND) {
+        snprintf(dv, sizeof(dv), "indiretta a0.%d%+d", in->d.ind_sub, in->d.ind_imm);
+    }
+    SAY("eu traccia %016" PRIx64 " t%d @%04x %s(%d) em %08x pred %d cmod %d sat %d tipi %d/%d/%d: %s", t->trace,
+        t->trace_n, in->boff, eu_opname(in->op), in->n, em, in->pred, in->cmod, in->sat, in->d.type, in->s[0].type,
+        in->s[1].type, dv);
+}
+
 static int eu_run(EuThr *t, const EuProg *p, uint32_t *opstat)
 {
     int ip = 0;
@@ -1554,9 +1595,15 @@ static int eu_run(EuThr *t, const EuProg *p, uint32_t *opstat)
             } else {
                 eu_alu(t, in, em & pm, pm);
             }
+            if (t->trace) {
+                eu_trace_ins(t, in, em & (in->op == 0x02 ? 0xFFFFFFFFu : pm));
+            }
             ip++;
             break;
         }
+        }
+        if (t->trace && (eu_hasj(in->op) || in->op == 0x25)) {
+            eu_trace_ins(t, in, em);
         }
     }
     t->steps += steps;
@@ -1852,6 +1899,11 @@ typedef struct Eu {
      * livelli, render target a un LOD > 0 o in una fetta; texture con i canali scambiati (SCS non R, G, B, A) per formato */
     uint64_t lod_samples, lod_draws, lod_hist[16], mip_tex, rt_lod;
     uint32_t fmt_scs[512];
+    /* eu-traccia (F18): kernel da seguire e thread ancora da scrivere */
+    bool trace_parsed;
+    int ntrace, trace_thr;
+    uint64_t trace_hash[8];
+    int trace_left[8];
     uint32_t msg[16][32];           /* SFID x tipo di messaggio */
     uint32_t acf_seen[4];
     uint64_t last_said;
@@ -2313,6 +2365,12 @@ static int eu_sampler(EuThr *t, const EuIns *in, uint32_t desc, const uint8_t *p
     EuTex tmp, *tx = eu_tex(dw, bti, &tmp);
     uint32_t ss[4] = { 0 };
     d3_rd(dw->s, dw->c, dw->st->sba_dynamic + sptr + 16u * sidx, ss, 16);
+    if (t->trace) {
+        SAY("eu traccia %016" PRIx64 " t%d campionatore: tipo %d SIMD%d bti %d sampler %d (%08x %08x %08x %08x), "
+            "header %d; texture %s formato %#x %ux%u tiling %u, dw0 %08x dw1 %08x dw5 %08x dw7 %08x", t->trace, t->trace_n,
+            type, simd == 2 ? 16 : 8, bti, sidx, ss[0], ss[1], ss[2], ss[3], hdr, tx->ok ? "ok" : "NO", tx->f.fmt, tx->f.w,
+            tx->f.h, tx->f.tile, tx->f.raw[0], tx->f.raw[1], tx->f.raw[5], tx->f.raw[7]);
+    }
     uint32_t tcx = (ss[3] >> 6) & 7, tcy = (ss[3] >> 3) & 7;
     bool nonorm = (ss[3] >> 10) & 1, linear = ((ss[0] >> 17) & 7) != 0;
     float border[4] = { 0, 0, 0, 0 };
@@ -2695,6 +2753,11 @@ static int eu_rtwrite(EuThr *t, const EuIns *in, uint32_t desc, const uint8_t *p
     int o = hdr ? 2 : 0;
     EuRT *r = eu_rt(dw, bti);
     dw->e->rt_writes++;
+    if (t->trace) {
+        SAY("eu traccia %016" PRIx64 " t%d scrittura RT: bti %d tipo %d header %d; %s formato %#x %ux%u, blend %08x, "
+            "LOD %u, primo punto %d,%d", t->trace, t->trace_n, bti, sub, hdr, r ? "ok" : "NO", r ? r->f.fmt : 0,
+            r ? r->f.w : 0, r ? r->f.h : 0, r ? r->e0 : 0, r ? r->f.raw[5] & 0xF : 0, dw->px[base], dw->py[base]);
+    }
     if (!r) {
         return 0;
     }
@@ -2940,6 +3003,17 @@ static int eu_send(EuThr *t, const EuIns *in, uint32_t em)
     int ml = mlen + exmlen;
     memset(resp, 0, (size_t)rlen * 32);
     int sfid = in->sfid & 0xF, rc = 0;
+    if (t->trace) {
+        SAY("eu traccia %016" PRIx64 " t%d @%04x %s(%d) em %08x: SFID %d desc %08x exdesc %08x mlen %d+%d rlen %d da r%d"
+            " e r%d a r%d%s", t->trace, t->trace_n, in->boff, eu_opname(in->op), in->n, em, sfid, desc, exdesc, mlen,
+            exmlen, rlen, in->src0reg, in->src1reg, in->dstreg, in->eot ? " EOT" : "");
+        for (int i = 0; i < MIN(mlen, 10); i++) {
+            eu_trace_reg(t, "messaggio", in->src0reg + i);
+        }
+        for (int i = 0; i < MIN(exmlen, 8); i++) {
+            eu_trace_reg(t, "messaggio+", in->src1reg + i);
+        }
+    }
     t->dw->e->msg[sfid][sfid == 2 ? (desc >> 12) & 0x1F : sfid == 6 ? desc & 0xF : (desc >> 14) & 0x1F]++;
     switch (sfid) {
     case 2:
@@ -2975,6 +3049,9 @@ static int eu_send(EuThr *t, const EuIns *in, uint32_t em)
     if (rlen && in->dstgrf) {
         for (int i = 0; i < rlen; i++) {
             memcpy(t->r + ((in->dstreg + i) & 127) * 32, resp + 32 * i, 32);
+        }
+        for (int i = 0; t->trace && i < MIN(rlen, 8); i++) {
+            eu_trace_reg(t, "risposta", in->dstreg + i);
         }
     }
     return 0;
@@ -3348,6 +3425,7 @@ static int eu_vs(EuDraw *dw, const EuProg *p, int base, int cnt, uint32_t (*attr
     dw->bt = st->bt_vs;
     dw->samp = st->samp_vs;
     e->vs_thr++;
+    t->trace = 0;
     return eu_run(t, p, e->opstat);
 }
 
@@ -3366,6 +3444,36 @@ typedef struct EuVtx {
     float x, y, z, w;               /* punto sullo schermo, z, w della clip */
     const uint32_t *vue;
 } EuVtx;
+
+/* eu-traccia (F18): il kernel con questo hash va seguito? (i primi EU_TRACE_THR thread) */
+static uint64_t eu_trace_want(HmlIgd *s, Eu *e, uint64_t hash)
+{
+    if (!s->eu_trace || !*s->eu_trace) {
+        return 0;
+    }
+    if (!e->trace_parsed) {
+        e->trace_parsed = true;
+        const char *q = s->eu_trace;
+        while (*q && e->ntrace < 8) {
+            char *end;
+            uint64_t h = g_ascii_strtoull(q, &end, 16);
+            if (end == q) {
+                break;
+            }
+            e->trace_hash[e->ntrace] = h;
+            e->trace_left[e->ntrace++] = EU_TRACE_THR;
+            q = *end ? end + 1 : end;
+        }
+    }
+    for (int i = 0; i < e->ntrace; i++) {
+        if (e->trace_hash[i] == hash && e->trace_left[i] > 0) {
+            e->trace_left[i]--;
+            e->trace_thr++;
+            return hash;
+        }
+    }
+    return 0;
+}
 
 /* un thread del PS con nsub subspan raccolti in bx/by e la copertura cov (bit = canale) */
 static void eu_ps_thread(EuDraw *dw, EuPs *ps, const EuVtx *v[3], const float bc[32][3], const float bp[32][3],
@@ -3454,7 +3562,18 @@ static void eu_ps_thread(EuDraw *dw, EuPs *ps, const EuVtx *v[3], const float bc
     t->err = NULL;
     t->dw = dw;
     e->ps_thr++;
-    if (eu_run(t, ps->p, e->opstat) < 0) {
+    t->trace = eu_trace_want(dw->s, e, ps->p->hash);
+    if (t->trace) {
+        t->trace_n = e->trace_thr;
+        SAY("eu traccia %016" PRIx64 " t%d: PS SIMD%d, %d subspan, disp %08x, GRF dati %d, costanti %d, attributi %d, "
+            "primo punto %d,%d", t->trace, t->trace_n, W, nsub, disp, ps->grf, ps->nconst, ps->nattr, dw->px[0], dw->py[0]);
+        for (int i = 0; i < MIN(ps->grf + ps->nconst + 2 * ps->nattr, 40); i++) {
+            eu_trace_reg(t, "ingresso", i);
+        }
+    }
+    int rc = eu_run(t, ps->p, e->opstat);
+    t->trace = 0;
+    if (rc < 0) {
         e->aborted++;
         eu_why(e, "PS: %s", t->err ? t->err : "?");
     }
