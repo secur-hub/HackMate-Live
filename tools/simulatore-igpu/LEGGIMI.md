@@ -259,7 +259,11 @@ spegne tutti i canali: il riquadro ora non si vede, né rosso né giusto. Lo sfo
   dire il processore o un motore che il simulatore non esegue, come il motore video);
 - per il render target dopo il disegno: indirizzo, fisico, se è sullo schermo, quale immagine dell'attribuzione è, i
   punti scritti e il contenuto sugli stessi 32x18 punti;
-- i primi 3 disegni e poi solo quando cambia un indirizzo o un contenuto (al massimo 60 righe per PS), più un riepilogo
+- per il disegno: il riquadro dei vertici dopo la viewport, il taglio (render target, drawing rectangle, scissor) e i
+  triangoli scartati, per distinguere «macOS ha chiesto poco» da «il simulatore ha scritto poco»; per chi ha scritto una
+  texture anche quando (secondi del riepilogo d3d);
+- i primi 3 disegni, i disegni grandi (un quarto dell'immagine o più, fino a 20) e poi solo quando cambia un indirizzo o
+  un contenuto (al massimo 60 righe per PS), più un riepilogo
   per PS a ogni riepilogo d3d (disegni, quanti sullo schermo, render target diversi, cambi delle texture, disegni con una
   texture tutta a zero).
 

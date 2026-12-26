@@ -116,6 +116,7 @@ typedef struct D3Own {
 
 typedef struct D3Src {              /* chi ha scritto per ultimo una superficie (pagina fisica dell'inizio) */
     uint32_t last_id, n3d, nblit, nclear;
+    uint32_t secs;                  /* F19b: quando (secondi del riepilogo d3d), per eu-sorgente */
 } D3Src;
 
 typedef struct D3 {
@@ -159,7 +160,15 @@ typedef struct D3 {
     struct D3Sorg *sorg;
     uint32_t rep_secs;
     int64_t rep_ns;
+    float sorg_bb[4];               /* riquadro dei vertici dell'ultimo disegno EU (x0, y0, x1, y1), per eu-sorgente */
+    int sorg_tag[4];                /* taglio dell'ultimo disegno EU */
+    uint32_t sorg_nv, sorg_cull;
 } D3;
+
+static inline uint32_t d3_now_secs(struct D3 *d)
+{
+    return d->rep_secs + (uint32_t)(d->rep_ns ? (get_clock() - d->rep_ns) / 1000000000 : 0);
+}
 
 #define D3_SORG_MAX   8
 #define D3_SORG_LINES 60            /* righe «eu sorgente» per PS, oltre al riepilogo */
@@ -171,6 +180,7 @@ typedef struct D3Sorg {
     uint64_t tex_pa[4], rt_pa, rt_pas[8];
     uint32_t chg_secs[4], last_secs;
     uint32_t zero_draws[4];         /* disegni con la texture tutta a zero (nei punti provati) */
+    uint32_t big;                   /* disegni grandi già scritti */
 } D3Sorg;
 
 static const char *const d3_opname[128] = {
@@ -955,6 +965,7 @@ static G_GNUC_UNUSED void d3_note_blit(HmlIgd *s, GtCtx *c, bool g, uint64_t va)
     D3Src *r = d3_src(s->d3, pa & ~0xFFFull, true);
     r->nblit++;
     r->last_id = 0xFFFF;
+    r->secs = d3_now_secs(s->d3);
 }
 
 static D3Writer *d3_writer(D3 *d, uint64_t hash, int kind, const D3Surf *tex, uint32_t extra)
@@ -1544,7 +1555,7 @@ static D3Sorg *d3_sorg_find(HmlIgd *s, D3 *d, uint64_t hash)
 
 static uint32_t d3_sorg_secs(D3 *d)
 {
-    return d->rep_secs + (uint32_t)(d->rep_ns ? (get_clock() - d->rep_ns) / 1000000000 : 0);
+    return d3_now_secs(d);
 }
 
 typedef struct D3SorgStat {
@@ -1614,8 +1625,8 @@ static void d3_sorg_src(HmlIgd *s, D3 *d, uint64_t pa, char *buf, size_t n)
     } else if (!r) {
         snprintf(buf, n, "nessuno (né 3D né blitter: il processore o un motore non simulato)");
     } else {
-        snprintf(buf, n, "ultimo %s%u, disegni 3D %u, pulizie %u, blit %u", r->last_id == 0xFFFF ? "blitter" : "scrittore n.",
-                 r->last_id == 0xFFFF ? 0 : r->last_id, r->n3d, r->nclear, r->nblit);
+        snprintf(buf, n, "ultimo %s%u a %us, disegni 3D %u, pulizie %u, blit %u", r->last_id == 0xFFFF ? "blitter" : "scrittore n.",
+                 r->last_id == 0xFFFF ? 0 : r->last_id, r->secs, r->n3d, r->nclear, r->nblit);
     }
 }
 
@@ -1633,6 +1644,11 @@ static void d3_sorg_draw(HmlIgd *s, GtCtx *c, D3State *st, D3 *d, D3Sorg *g, D3K
     g->draws_screen += on;
     g->px_screen += on ? px : 0;
     bool say = g->draws <= 3;
+    float bw = d->sorg_bb[2] - d->sorg_bb[0], bh = d->sorg_bb[3] - d->sorg_bb[1];
+    if (d->sorg_nv && bw * bh >= 0.25f * (float)rt->w * (float)rt->h && rt->w >= 1280 && g->big < 20) {
+        g->big++;                                         /* disegno grande (un quarto dell'immagine o più): sempre */
+        say = true;
+    }
     if (pa_rt != g->rt_pa) {
         if (g->rt_pa) {
             g->rt_changes++;
@@ -1692,9 +1708,11 @@ static void d3_sorg_draw(HmlIgd *s, GtCtx *c, D3State *st, D3 *d, D3Sorg *g, D3K
     d3_sorg_scan(s, c, rt, &rs);
     d3_sorg_fmtstat(&rs, b1, sizeof(b1));
     SAY("eu sorgente %016" PRIx64 " n.%" PRIu64 " %us: %s; RT base %#" PRIx64 " (fisico %#" PRIx64 ") formato %#x %ux%u passo %u "
-        "tiling %u, %s, immagine %d, punti scritti %" PRIu64 "; RT dopo il disegno: %s", g->hash, g->draws, secs,
+        "tiling %u, %s, immagine %d, punti scritti %" PRIu64 "; vertici %u, riquadro %.0f,%.0f-%.0f,%.0f, taglio %d,%d-%d,%d, "
+        "triangoli scartati (w<0) %u; RT dopo il disegno: %s", g->hash, g->draws, secs,
         done ? "shader veri" : "tornato a disegno-3d", rt->base, pa_rt, rt->fmt, rt->w, rt->h, rt->pitch, rt->tile,
-        on ? "schermo" : "non sullo schermo", own, px, b1);
+        on ? "schermo" : "non sullo schermo", own, px, d->sorg_nv, d->sorg_bb[0], d->sorg_bb[1], d->sorg_bb[2],
+        d->sorg_bb[3], d->sorg_tag[0], d->sorg_tag[1], d->sorg_tag[2], d->sorg_tag[3], d->sorg_cull, b1);
     for (int k = 0; k < nt; k++) {
         d3_sorg_fmtstat(&ts[k], b1, sizeof(b1));
         d3_sorg_src(s, d, tpa[k], b2, sizeof(b2));
@@ -1829,6 +1847,9 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
                     d->eu_base = ert.base;
                 }
             }
+            d->sorg_nv = 0;
+            d->sorg_cull = 0;
+            memset(d->sorg_tag, 0, sizeof(d->sorg_tag));
             bool done = eu_draw(s, c, st, cmd, len, vk, pk, &ert);
             D3Sorg *sg = d3_sorg_find(s, d, pk->hash);
             if (sg) {                                     /* eu-sorgente (F19b) */
@@ -2489,6 +2510,7 @@ out:
         if (w.pixels && pa_rt) {
             D3Src *r = d3_src(d, pa_rt & ~0xFFFull, true);
             r->last_id = w.wr->id;
+            r->secs = d3_now_secs(d);
             if (w.wr->kind == 3) {
                 r->nclear++;
             } else {

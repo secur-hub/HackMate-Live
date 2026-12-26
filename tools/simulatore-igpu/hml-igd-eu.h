@@ -3932,6 +3932,10 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
             ps->y1 = MIN(ps->y1, (int)(le32_to_cpu(sc[1]) >> 16) + 1);
         }
     }
+    s->d3->sorg_tag[0] = ps->x0;                                /* eu-sorgente (F19b) */
+    s->d3->sorg_tag[1] = ps->y0;
+    s->d3->sorg_tag[2] = ps->x1;
+    s->d3->sorg_tag[3] = ps->y1;
     {
         uint32_t cc[6];
         if (d3_rd(s, c, st->sba_dynamic + st->cc_ptr, cc, sizeof(cc))) {
@@ -4045,6 +4049,17 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
             vx[v].x += ox;
             vx[v].y += oy;
             vx[v].w = w;
+            {                                                   /* eu-sorgente (F19b): riquadro dei vertici */
+                D3 *d3 = s->d3;
+                if (!d3->sorg_nv++) {
+                    d3->sorg_bb[0] = d3->sorg_bb[2] = vx[v].x;
+                    d3->sorg_bb[1] = d3->sorg_bb[3] = vx[v].y;
+                }
+                d3->sorg_bb[0] = MIN(d3->sorg_bb[0], vx[v].x);
+                d3->sorg_bb[1] = MIN(d3->sorg_bb[1], vx[v].y);
+                d3->sorg_bb[2] = MAX(d3->sorg_bb[2], vx[v].x);
+                d3->sorg_bb[3] = MAX(d3->sorg_bb[3], vx[v].y);
+            }
             for (int k = 0; k < ps->nattr; k++) {
                 uint32_t sw = swz_en && k < 16 ? dw->es->sbe_swiz[k] : 0;
                 int src = 2 * sbe_ro + (swz_en && k < 16 ? (int)(sw & 0x1F) : k);
@@ -4098,6 +4113,7 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
             }
             if (vx[a].w < 0 || vx[b].w < 0 || vx[cidx].w < 0) {
                 e->culled++;
+                s->d3->sorg_cull++;
                 continue;
             }
             e->prims++;
