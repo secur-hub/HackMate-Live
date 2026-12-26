@@ -3616,6 +3616,14 @@ static void eu_ps_thread(EuDraw *dw, EuPs *ps, const EuVtx *v[3], const float bc
         t->trace_n = e->trace_thr;
         SAY("eu traccia %016" PRIx64 " t%d: PS SIMD%d, %d subspan, disp %08x, GRF dati %d, costanti %d, attributi %d, "
             "primo punto %d,%d", t->trace, t->trace_n, W, nsub, disp, ps->grf, ps->nconst, ps->nattr, dw->px[0], dw->py[0]);
+        const uint32_t *cs = dw->st->const_ps;                  /* 3DSTATE_CONSTANT_PS e le due letture del buffer 0 */
+        uint64_t b0 = ((uint64_t)cs[4] << 32 | cs[3]) & 0xFFFFFFFFFFE0ull;
+        uint32_t va[4] = { 0 }, vr[4] = { 0 };
+        bool oka = b0 && d3_rd(dw->s, dw->c, b0, va, 16), okr = d3_rd(dw->s, dw->c, dw->st->sba_dynamic + b0, vr, 16);
+        SAY("eu traccia %016" PRIx64 " t%d costanti: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x, stato dinamico "
+            "%#" PRIx64 "; buffer 0 assoluto %s %08x %08x %08x %08x, relativo %s %08x %08x %08x %08x", t->trace, t->trace_n,
+            cs[1], cs[2], cs[3], cs[4], cs[5], cs[6], cs[7], cs[8], cs[9], cs[10], dw->st->sba_dynamic, oka ? "ok" : "no",
+            va[0], va[1], va[2], va[3], okr ? "ok" : "no", vr[0], vr[1], vr[2], vr[3]);
         for (int i = 0; i < MIN(ps->grf + ps->nconst + 2 * ps->nattr, 40); i++) {
             eu_trace_reg(t, "ingresso", i);
         }
