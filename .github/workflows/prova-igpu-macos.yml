@@ -46,9 +46,15 @@ on:
         options: ["64", "32", "32-corretta"]
         default: "64"
       rete:
-        description: "Rete Ethernet di Anathema (M27_NET=1, AnathemaGbE) con una scheda Intel 82574L finta (e1000e di QEMU, stesso driver delle I219)"
-        type: boolean
-        default: false
+        description: "Rete Ethernet di Anathema: true = M27_NET=1 con una Intel 82574L finta (e1000e di QEMU, stesso driver delle I219); realtek = in più M27_NET_RE=1 con una RTL8111H finta (rtl8168 del QEMU di Anthem, dietro una porta PCIe); killer = in più M27_NET_ALC=1 con una Killer E2400 finta (ar8171 di Anthem). realtek e killer usano il QEMU di Anthem con la finta grafica (tools/ricerca-desktop/a39/Dockerfile)"
+        type: choice
+        options: ["false", "true", realtek, killer]
+        default: "false"
+      chipset:
+        description: "Solo per skl: ID del controller audio HDA del chipset finto. a170 = serie 100 (Z170/H110); a2f0 = serie 200 (Z270, il PC di un amico; con il QEMU di Anthem, intel-hda,device-id=0xa2f0)"
+        type: choice
+        options: [a170, a2f0]
+        default: a170
       presa_hdmi:
         description: "Solo per skl, nel simulatore: su quale uscita la scheda madre finta ha la presa HDMI (il monitor)"
         type: choice
@@ -57,7 +63,7 @@ on:
       uscita_hdmi:
         description: "Solo per skl: l'uscita della grafica collegata alla presa HDMI della scheda madre (B, C, D; BCD = tutte, quando la tabella del BIOS non si legge; no = nessuna)"
         type: choice
-        options: [B, C, D, BCD, "no"]
+        options: [B, C, D, CD, BCD, "no"]
         default: B
       piattaforma:
         description: "AAPL,ig-platform-id per il driver dello schermo, in esadecimale (per esempio 3ea50004 come i NUC8 con OpenCore; 3ea50004-hdmi = con l'uscita 1 come HDMI); vuoto = quello predefinito del driver"
@@ -125,7 +131,8 @@ jobs:
       MODELLO_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'skl' || github.event.inputs.modello || 'cfl' }}
       HDMI_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'no' || github.event.inputs.uscita_hdmi || 'B' }}
       MEMORIA: ${{ github.event.inputs.memoria || '64' }}
-      RETE: ${{ github.event.inputs.rete == 'true' && '1' || '0' }}
+      RETE: ${{ github.event.inputs.rete == 'true' && '1' || github.event.inputs.rete == 'realtek' && 're' || github.event.inputs.rete == 'killer' && 'alc' || '0' }}
+      CHIPSET: ${{ github.event.inputs.chipset || 'a170' }}
       METAL: ${{ github.event.inputs.metal || 'no' }}
       PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
       AUDIO: ${{ github.event.inputs.audio || 'no' }}
@@ -165,7 +172,7 @@ jobs:
           fi
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f audio="$AUDIO" -f strada="${{ github.event.inputs.strada || 'ricerca' }}" -f codec_analogico="${{ github.event.inputs.codec_analogico || 'alc892' }}" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f chipset="$CHIPSET" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f audio="$AUDIO" -f strada="${{ github.event.inputs.strada || 'ricerca' }}" -f codec_analogico="${{ github.event.inputs.codec_analogico || 'alc892' }}" \
               -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
@@ -219,8 +226,14 @@ jobs:
           (cd tools/simulatore-igpu/gop && cargo build -q --release)
           python3 -I tools/simulatore-igpu/crea-rom.py tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi /work/hml-gop.rom \
             8086 "$(case "$MODELLO" in skl) echo 1912;; kbl) echo 5916;; *) echo 3EA5;; esac)"
-          sudo docker build -q -t hml-qemu-igd tools/simulatore-igpu
-          sudo docker run --rm hml-qemu-igd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep hml-igd'
+          # rete realtek/killer o il chipset serie 200: il QEMU di Anthem (rtl8168, ar8171, intel-hda con device-id) con la
+          # stessa finta grafica e gli stessi codec finti; altrimenti quello di sempre
+          if [ "$RETE" = re ] || [ "$RETE" = alc ] || [ "$CHIPSET" = a2f0 ]; then
+            sudo docker build -q -t hml-qemu-igd -f tools/ricerca-desktop/a39/Dockerfile tools
+          else
+            sudo docker build -q -t hml-qemu-igd tools/simulatore-igpu
+          fi
+          sudo docker run --rm hml-qemu-igd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep -E "hml-igd|rtl8168|ar8171"'
 
       - name: Apertura della copia
         env:
@@ -472,6 +485,8 @@ jobs:
           if [ "$AUDIO" != no ]; then
             IGD="$IGD,audio=on"
             HDA="-audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-$(case "$MODELLO" in skl) echo a170;; kbl) echo 9d71;; *) echo 9dc8;; esac),id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0"
+            # chipset serie 200 (Z270): il controller di QEMU con l'ID 8086:a2f0 (QEMU di Anthem) e il sottosistema della scheda
+            [ "$MODELLO $CHIPSET" != "skl a2f0" ] || HDA="${HDA/hml-hda-a170,id=hda/intel-hda,device-id=0xa2f0,subsystem-vendor-id=0x1043,subsystem-device-id=0x8723,id=hda}"
             [ "$AUDIO" != ioaudiohda-esca ] || HDA="$HDA -device hml-pci-esca,addr=0a.0"
             # *-realtek: in più il codec analogico Realtek finto all'indirizzo 0 dello stesso controller, come sul PC vero
             # (le prese analogiche finiscono in /work/realtek.wav)
@@ -494,6 +509,10 @@ jobs:
           # a 00:03.0 (senza indirizzo QEMU la metterebbe proprio a 00:02.0), con la cattura del traffico
           NET="-nic none"
           [ "$RETE" = 1 ] && NET="-netdev user,id=n0 -device e1000e,netdev=n0,addr=03.0 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap"
+          # realtek/killer: la scheda dietro una porta PCIe del chipset, come sui PC fissi (e come A34)
+          [ "$RETE" = re ] && NET="-netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x541,netdev=n0,bus=rp1 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap"
+          [ "$RETE" = alc ] && NET="-netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device ar8171,device-id=0xe0a1,netdev=n0,bus=rp1 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap"
+          echo "rete: ${NET}"
           # con metal=si-iop: dopo un panic non si aspetta la fine del tempo; se è arrivato prima della diagnosi dello schermo
           # (una prova su 22, 51406216828: il driver Intel all'avvio) macOS si riaccende, al massimo due volte
           PANIC='^panic(cpu'
@@ -556,7 +575,7 @@ jobs:
           echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
           if [ -f rete.pcap ]; then
             echo "== rete: traffico (solo numeri)"; sudo python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/conta-rete.py" rete.pcap || true
-            echo "== rete: kernel"; grep -aiE "AnathemaGbE|IONetworking|Ethernet|en0|link (up|down)|sandbox_check_network" serial.log | awk '!s[$0]++' | head -40
+            echo "== rete: kernel"; grep -aiE "AnathemaGbE|AnathemaEM|AnathemaRE|AnathemaALC|IONetworking|Ethernet|en0|link (up|down)|sandbox_check_network|DHCP" serial.log | awk '!s[$0]++' | head -40
           fi
           echo "== uscite: stato a ogni cambiamento"; grep -a "hml-igd: stato" igd.log | head -80 || true
           echo "== GMBUS (DDC delle uscite HDMI)"; grep -ai "hml-igd: gmbus" igd.log | sort | uniq -c | sort -rn | head -30 || true

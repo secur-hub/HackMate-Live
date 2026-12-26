@@ -30,6 +30,10 @@ on:
         type: choice
         options: ["no", ioaudiohda, anathemahda]
         default: "no"
+      corredo_piu:
+        description: "Con driver_intel: caricatori in più per un PC preciso, «modello|piattaforma|hdmi|memoria|rete|audio» separati da spazi (rete 0, 1, re = Realtek, alc = Killer; audio vuoto o ioaudiohda). Di base il PC di un amico (Z270: HD 530 con HDMI su C e D, RTL8111, ALC887); vuoto = nessuno"
+        type: string
+        default: "skl|59120000|BCD||re|ioaudiohda skl|59120000|CD||re| skl|59120000|CD||re|ioaudiohda"
       licenze_apple:
         description: "Con driver_intel: scrivi AGREE se hai letto e accetti le licenze Apple di KDK, SDK e macOS 26"
         type: string
@@ -52,7 +56,13 @@ jobs:
         if: inputs.driver_intel
         env:
           LICENZE: ${{ inputs.licenze_apple }}
-        run: '[ "$LICENZE" = AGREE ] || { echo "::error::Per i driver Intel serve licenze_apple=AGREE."; exit 1; }'
+          PIU: ${{ inputs.corredo_piu }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Per i driver Intel serve licenze_apple=AGREE."; exit 1; }
+          for v in $PIU; do
+            printf '%s\n' "$v" | grep -qxE '(cfl|skl)\|[0-9]*\|(no|[BCD]+)\|[0-9,]*\|(0|1|re|alc)\|(ioaudiohda|anathemahda)?' \
+              || { echo "::error::corredo_piu: voce non valida: $v"; exit 1; }
+          done
 
       - name: Controllo della password
         env:
@@ -108,6 +118,7 @@ jobs:
         if: inputs.driver_intel
         env:
           AUDIO: ${{ inputs.audio != 'no' && inputs.audio || '' }}
+          PIU: ${{ inputs.corredo_piu }}
         run: |
           set -o pipefail
           mkdir -p /work/hml /work/T && cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema/. /work/hml/
@@ -117,7 +128,9 @@ jobs:
           cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel /work/hml/intel
           grep -q "$ANATHEMA_REV" rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py
           # audio: anche ogni caricatore con quel driver (IOAudioHDA si compila una volta, dal sorgente; resta nella chiavetta)
-          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_AUDIO="$AUDIO" -v /work:/work -v /work/hml:/hml:ro alpine:3.25 \
+          # corredo_piu: i caricatori in più per un PC preciso (rete Realtek o Killer, audio), con il loro nome
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_AUDIO="$AUDIO" -e HML_CORREDO_PIU="$PIU" \
+            -v /work:/work -v /work/hml:/hml:ro alpine:3.25 \
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh corredo' 2>&1 | grep -E '^(===|corredo-|metal-|ERR|err|manca|HML_AUDIO|IOAudioHDA)|MB|GB' | cut -c1-200 \
             || { for l in $(sudo ls -t /work/logs/*.log | head -1); do sudo tail -40 "$l"; done; exit 1; }
           sudo rm -rf /work/kci; ls -l /work/m27/corredo; df -h /work
@@ -146,8 +159,22 @@ jobs:
         if: inputs.driver_intel
         env:
           AUDIO: ${{ inputs.audio != 'no' && inputs.audio || '' }}
+          PIU: ${{ inputs.corredo_piu }}
         run: |
-          sudo docker run --rm --privileged --network none -v /dev:/dev -v /work:/work -e ANATHEMA_REV="$ANATHEMA_REV" -e AUDIO alpine:3.25 sh -c '
+          # la guida della live, per il PC di un amico (HD 530, HDMI su C e D, Realtek, ALC887), trova il caricatore pronto
+          if [ -n "$PIU" ]; then
+            sudo python3 -I -c 'import sys; from pathlib import Path
+          sys.path.insert(0, "rootfs-overlay/usr/local/lib/hackmate-live")
+          import hmlanathema as h
+          h.chroot_dir = lambda: Path("/work/dati/alpine")
+          for v in sys.argv[1:]:
+              mo, pi, hd, me, re, au = (v.split("|") + [""] * 6)[:6]
+              plan = {"model": mo, "platform": pi, "hdmi": hd, "memory": me, "needs_mb": 0}
+              ok = h.intel_ready(plan, re, True, au)
+              print("guida, caricatore pronto senza Internet:", v, ok)
+              assert ok, v' $PIU
+          fi
+          sudo docker run --rm --privileged --network none -v /dev:/dev -v /work:/work -e ANATHEMA_REV="$ANATHEMA_REV" -e AUDIO -e PIU alpine:3.25 sh -c '
             set -e
             A=/work/dati/alpine; M=$A/work/m27; cp -R /work/hml "$A/hml"
             mount --rbind /dev "$A/dev"; mount -t proc proc "$A/proc"
@@ -160,6 +187,14 @@ jobs:
               fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=B HML_MEMORIA= HML_RETE=0 HML_METAL=0 HML_AUDIO=$AUDIO bash /hml/costruisci-in-alpine.sh intel
               grep -x "audio=$AUDIO" "$M/intel.txt"
             fi
+            # corredo_piu: ogni caricatore in più si prende senza rete; l ultimo (di base il PC di un amico: HDMI su C e D,
+            # rete Realtek, audio, con Metal) è quello che poi si scrive sul disco finto
+            for v in $PIU; do
+              ( IFS="|"; set -f; set -- $v
+                fase HML_MODELLO=$1 HML_IGPU=$2 HML_HDMI=$3 HML_MEMORIA=$4 HML_RETE=$5 HML_AUDIO=${6:-} HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
+                grep "caricatore già pronto" "$A/work/logs/intel-driver.log"
+                grep -x "rete=$5" "$M/intel.txt"; grep -x "audio=${6:-}" "$M/intel.txt" )
+            done
             cat "$M/intel.txt"
             truncate -s 36507222016 /work/disco.raw; L=$(losetup -f); losetup "$L" /work/disco.raw
             trap "losetup -d $L" EXIT
@@ -191,7 +226,9 @@ jobs:
               echo "3. Parte HackMate-Live: scegli la lingua, la guida trova macOS 27 sulla chiavetta."
               if [ "$DRIVER" = true ]; then
                 echo "   Se il PC ha una grafica Intel conosciuta, si apre da sola la scelta dei driver: con Metal o senza."
-                echo "   Se poi lo schermo resta nero, rifai la scelta senza Metal e installa di nuovo."
+                echo "   La rete via cavo e l audio del PC, se la guida li riconosce, si aggiungono da soli."
+                echo "   Se poi lo schermo resta nero, rifai la scelta senza Metal e installa di nuovo; se la rete o"
+                echo "   l audio danno problemi, scegli «Solo i driver grafici Intel» e installa di nuovo."
               fi
               echo "   Premi «Installa su un disco» e scegli l SSD o il disco: viene cancellato tutto."
               echo "   Non servono Internet ne spazio sul disco fisso."
