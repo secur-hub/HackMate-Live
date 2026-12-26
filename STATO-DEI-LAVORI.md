@@ -2833,6 +2833,31 @@ l'opzione audio.
   - test: `tests/test_hwprobe_audio_m27.py`, suite intera 629 OK;
   - piano: prima macOS senza audio, poi AnathemaHDA, poi IOAudioHDA se il monitor ha le casse (`eld_valid 1`). Per tornare
     indietro: spegnere l'audio nel BIOS, oppure rimettere il caricatore senza audio.
+- **H5, i rami riuniti** (26/12, chiesto da F per il proprietario; ramo `prova/h5` `fa3da88`, base `prova/h3`, cioè
+  `guida/wifi-itlwm`; **non unito**: per `main` e `prossima-versione` servono il sì del proprietario e il parere di B):
+  - dentro c'è tutto:
+    - `prova/h4`, unito (hwprobe, domanda «Audio» della guida, piano);
+    - i tre commit di `prova/h1` (`hml-audio-info`, voce F9, istruzioni);
+    - da `prova/h2` il codec Realtek finto con le correzioni (prese separate con i due punti), il passo «Audio analogico» di
+      `prova-simulatore-linux.yml`, lo stato di AnathemaHDA nel servizio di prova e `h2/RISULTATI.md`;
+    - IOAudioHDA con le due patch (`ioaudiohda-grafica.patch`, `ioaudiohda-hdmi-prima.patch`);
+  - **un solo nome per le varianti del corredo**, quello di H3: `..._rete0_audio-ioaudiohda.img.zst` e `_audio-anathemahda`
+    (`audio_nome`, che accetta anche `1`), uguale in `costruisci-in-alpine.sh` e `hmlanathema.py`;
+  - il corredo con l'audio si fa con l'input `audio` di `chiavetta-completa.yml` (un driver solo, per tutte le varianti);
+    `HML_CORREDO_AUDIO` di H4 è tolto, e `PIANO.md` è aggiornato;
+  - dalla live `HML_AUDIO` passa solo se scelto: senza audio l'ambiente resta quello di prima;
+  - **la correzione dell'ALC892/897** ora è `tools/ricerca-igpu/anathemahda-realtek-fisso.patch`, copiata nella ISO.
+    `chiavetta-intel.sh` la mette **di base** con `HML_AUDIO=anathemahda` (`HML_HDA_PATCH=no` per toglierla); se non si
+    applica alla versione di Anathema si va avanti senza, con un avviso;
+  - nel workflow `codec_analogico` accetta le opzioni del codec finto (per esempio `alc892,muto-coef7=on`);
+  - test: **642 OK, 23 saltati** (`python3 -m unittest discover -s tests`); corretti `test_hwprobe_igpu` (file della ISO) e
+    `test_hmlanathema` (nomi del corredo, `HML_AUDIO` solo se scelto).
+
+  | Run | Prova (skl, copia `51178794578`, `strada=live`) | Esito |
+  | --- | --- | --- |
+  | `51942896577` | `audio=ioaudiohda` | IOAudioHDA compilato nella fase `intel` e messo nella collezione; «Intel framebuffer after 9 s»; uscita «HDMI» predefinita in Core Audio; il codec finto riceve tutto il tono (5-6 s, picco 16000) a 1000 Hz; all'uscita di QEMU buchi come in A25 (simulatore); nessun panic |
+  | `51942965432` (dopo `51942933920` e `51942949467`, Intel) | `audio=anathemahda-realtek`, `alc892,muto-coef7=on` | correzione messa di base: «coefficient 7 was 0020: EAPD given back»; «Built-in Output» (Line Out) e «S/PDIF Output»; codec HDMI saltato; **primo tono alla presa verde intero (3,0 s, 1000 Hz)**, poi qualche buco del simulatore; nessun panic |
+
 - **Prima di unire (da fare, non fatto):**
   - H3 e H4 hanno toccato tutti e due `costruisci-in-alpine.sh` e `hmlanathema.py` con nomi diversi per le varianti del corredo
     (`_audio-…` contro `_audioioaudiohda`): va tenuta una sola versione. Proposta: la parte chiavetta e corredo di H3, la guida e
@@ -3624,7 +3649,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 
 | Da quando | Sessione | Lavoro | Run / ramo |
 | --- | --- | --- | --- |
-| 26/12 11:20 | H | **Riunire i rami audio** `prova/h1`-`h4` in `prova/h5` (chiesto da F per il proprietario): un solo nome per le varianti del corredo, `hml-audio-info` con la voce F9, codec Realtek finto, IOAudioHDA con le due patch, correzione dell'ALC892; tutti i test, al massimo 2 run di conferma. Niente unito in main o prossima-versione | `prova/h5` |
+| 26/12 11:20 | H | **Rami audio riuniti in `prova/h5`: finito** (§ 3.5c «H», punto «H5»). Commit `fa3da88`, test 642 OK; run di conferma `51942896577` (IOAudioHDA, HDMI) e `51942965432` (AnathemaHDA con la correzione dell'ALC892 messa di base) riuscite. Non unito: servono il sì del proprietario e il parere di B | `prova/h5` |
 | 26/12 09:30 | A | **Stambha 0.6.7** (chiesto dal proprietario): cosa cambia rispetto alla 0.6.6, se lo strumento per Linux parte sulla live (gcompat e libreria di compatibilità), quali testi del rapporto e della guida vanno aggiornati per la prossima chiavetta | **finito** (26/12). La live scarica da sola l'ultima versione pubblicata, quindi ogni chiavetta Stambha fatta da oggi usa già la 0.6.7. Il file della 0.6.7 ha l'impronta giusta e parte nell'immagine della live (Alpine 3.25.1, gcompat e la nostra libreria; senza la libreria manca `__res_init`, come prima). `create --installer online` è invariato. Novità che toccano noi: Radeon RX 6000/7000/9000 supportate, grafica integrata dei Ryzen sperimentale, Wi-Fi MT7921 funzionante, BE200 sperimentale, AC 3165 solo con `--intel-wifi-7000`, domanda una tantum sui «rapporti di velocità» (`stambha report --off`). Ramo `prova/a-stambha067` (`74dba90`, da `prossima-versione`): `hwprobe/stambha.py` e testi inglesi, versione di riserva 0.6.5 → 0.6.7, istruzioni e limitazioni; tutta la serie passa (580). **Per C**, da unire in `prossima-versione`. Le HD 530 e le RX 570/580 restano fuori da Stambha | `prova/a-stambha067` |
 | 25/12 11:15 | A35 (agente di A) | **Più processori sotto macOS 27: analisi** (chiesta dal proprietario): perché le nostre chiavette tengono `cpus=1`, quali correzioni SMP di Anathema ci sono nella 0.1.0 (`8083935`) e quali solo nel `main`, se sul PC di un amico (i5-6600, chiavetta completa di D) si può provare subito `xargs-try.txt` senza `cpus=1`, e quali altri PC hanno lo stesso limite. Solo lettura, `tools/ricerca-cpu/a35/` | ramo `prova/a35` | **finito** (§ 3.10 «A35»): `cpus=1` viene dal passo 70 di Anathema (`M27_CPUS` mai impostato da noi), l'installatore 0.1.0 non lo mette più (`22ba390a`); correzioni per più CPU sui PC veri già nella 0.1.0 (commpage `c766c05c`, HTT, MSR 0x35, m27aot), quelle per l'«IPI timeout» solo per le VM, il TSC (`7d2d31f9`, `ab61f5b9`) solo nel `main`. PC di un amico: prova subito con `xargs-try.txt` (una sola partenza, poi torna da solo a `cpus=1`), istruzioni in `RISULTATI.md` § 3. Nessuna run |
 | 25/12 11:15 | A36 (agente di A) | **Più processori nel simulatore**: `HML_CPUS` in `chiavetta-intel.sh` e `-smp N` nel passo QEMU (solo sul ramo), prove ripetute skl/HD 530 con 4 CPU sulla copia 0.1.0 (`51178794578`, strada della chiavetta dell'amico) e sulla copia `d7a1104` (`51586887077`), cfl con 8; si cerca il blocco «IPI timeout». `tools/ricerca-cpu/a36/`, `prova-cpu-a36.yml` | ramo `prova/a36` | **finito** (§ 3.10 «A36»): con 4 processori nel simulatore **nessun «IPI timeout» né panic in 6 avvii** (0.1.0 skl `live` 3 su 3: `51776834568`, `51781419267`, `51781421913`; `d7a1104` 2 su 2: `51776983428`, `51786190735`; cfl 8 su 4 veri `51781442411`, lento), `hw.activecpu` 4, Metal come con una CPU, finestra di accesso circa il 30% prima; shader non più veloci. Confronti con una CPU `51776837046`, `51786132510`. `HML_CPUS`, input `cpu` e servizio `HMLCPU` solo sul ramo, `prova-cpu-a36.yml` non servito |
