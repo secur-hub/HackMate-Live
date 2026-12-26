@@ -2751,6 +2751,8 @@ PC veri stanno **solo nel `main` `d7a1104`**.
 
 #### H: audio sul PC di un amico (25/12, sessione H, agenti H1-H4; finito, niente unito)
 
+**Dati veri del PC di un amico (26/12, rapporto della live, letto da A):** chipset **Z270 (serie 200)**, non serie 100: il controller HDA è quindi probabilmente 8086:a2f0 e l'xHCI 8086:a2af (le prove nel simulatore usavano a170 e a12f); codec **Realtek ALC887 (ALC887-VD)**; rete **Realtek RTL8111/8168 10ec:8168**, non Intel: serve `M27_NET=1 M27_NET_RE=1`, la chiavetta completa di D ha solo la rete Intel, quindi sotto macOS 27 oggi niente rete; nessun Wi-Fi; un solo disco interno, SSD SATA da 120 GB; 40 GB di RAM; UEFI, Secure Boot e CFG Lock spenti. Da confermare con `lspci -nn` gli ID del controller audio e USB.
+
 Il PC: fisso con i5-6600, grafica HD 530 (`skl`, HDMI diretta), chipset serie 100, controller HDA probabilmente 8086:a170, codec
 Realtek ancora sconosciuto, monitor in HDMI. Sul controller ci sono due codec: il Realtek (indirizzo 0) e l'HDMI Intel (8086:2809,
 indirizzo 2). Un solo driver prende il controller. **In breve:** nel simulatore funzionano tutte e due le strade.
