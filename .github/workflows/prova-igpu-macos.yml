@@ -556,6 +556,10 @@ jobs:
               if grep -aq "hml-igd: eu traccia" igd.log; then
                 echo "== interprete EU: eu-traccia (F18), valori istruzione per istruzione"; grep -a "hml-igd: eu traccia" igd.log | cut -c1-400 | head -700 || true
               fi
+              if grep -aq "hml-igd: eu sorgente" igd.log; then
+                echo "== interprete EU: eu-sorgente (F19b), texture lette e render target dei PS scelti"; grep -a "hml-igd: eu sorgente" igd.log | cut -c1-900 | head -400 || true
+                echo "== interprete EU: eu-sorgente, ultimi riepiloghi"; grep -a "hml-igd: eu sorgente [0-9a-f]* [0-9]*s:" igd.log | cut -c1-900 | tail -8 || true
+              fi
               echo "== interprete EU: monitor (tutte le righe)"; grep -a "monitor: contenuto" igd.log | tail -40 || true
             fi
             if grep -aq "hml-igd: a3d" igd.log; then

@@ -246,3 +246,21 @@ Il rosso veniva da disegni tornati a disegno-3d (prima per il tempo, poi per un'
 codice). Con gli shader veri il PS `83899768ce90a016` (riquadro dell'utente, texture B10G10R10A2 305x115 vuota,
 costanti dei buffer 1 e 2 di 3DSTATE_CONSTANT_PS) scrive (2, -1, -1, 1) e il PS che lo compone (`e675f18529d79c65`)
 spegne tutti i canali: il riquadro ora non si vede, né rosso né giusto. Lo sfondo a volte non arriva (2 run su 4).
+
+## Da dove viene lo sfondo: eu-sorgente (F19b, ramo `prova/f19b`, spenta di base)
+
+`eu-sorgente=HASH:HASH` (fino a 8 hash di PS, quelli delle righe a3d, separati da `:`; serve `eu=on`, meglio con
+`attribuzione=on`): per ogni disegno di quei PS il simulatore guarda le texture campionate e il render target. Righe
+`eu sorgente`, solo numeri:
+
+- per ogni texture: indirizzo, fisico, formato, misure, passo, tiling, DW1/5/6/10/11 della superficie; il contenuto del
+  livello 0 su 32x18 punti (byte grezzi: quanti tutti a zero, medie, minimo, massimo, impronta); quante volte il contenuto
+  è cambiato e quando; chi ha scritto per ultimo la prima pagina (un disegno 3D, una pulizia, il blitter; «nessuno» vuol
+  dire il processore o un motore che il simulatore non esegue, come il motore video);
+- per il render target dopo il disegno: indirizzo, fisico, se è sullo schermo, quale immagine dell'attribuzione è, i
+  punti scritti e il contenuto sugli stessi 32x18 punti;
+- i primi 3 disegni e poi solo quando cambia un indirizzo o un contenuto (al massimo 60 righe per PS), più un riepilogo
+  per PS a ogni riepilogo d3d (disegni, quanti sullo schermo, render target diversi, cambi delle texture, disegni con una
+  texture tutta a zero).
+
+Prova fuori da QEMU in `prove/prova-eu.c` (texture uguale, poi svuotata). Il workflow stampa le righe in una sezione sua.

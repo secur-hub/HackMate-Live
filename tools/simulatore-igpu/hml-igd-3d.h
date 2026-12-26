@@ -153,7 +153,25 @@ typedef struct D3 {
     D3Writer *eu_wr;
     D3Own *eu_own;
     uint64_t eu_base, eu_px;
+    /* F19b: eu-sorgente=HASH:HASH, superfici lette e render target dei PS scelti */
+    bool sorg_parsed;
+    int nsorg;
+    struct D3Sorg *sorg;
+    uint32_t rep_secs;
+    int64_t rep_ns;
 } D3;
+
+#define D3_SORG_MAX   8
+#define D3_SORG_LINES 60            /* righe «eu sorgente» per PS, oltre al riepilogo */
+typedef struct D3Sorg {
+    uint64_t hash;
+    uint64_t draws, draws_eu, draws_screen, px, px_screen;
+    uint32_t lines, changes[4], rt_changes, nrt;
+    uint32_t imp[4];                /* impronta dell'ultimo contenuto visto di ogni texture */
+    uint64_t tex_pa[4], rt_pa, rt_pas[8];
+    uint32_t chg_secs[4], last_secs;
+    uint32_t zero_draws[4];         /* disegni con la texture tutta a zero (nei punti provati) */
+} D3Sorg;
 
 static const char *const d3_opname[128] = {
     [0x01] = "mov", [0x02] = "sel", [0x03] = "movi", [0x04] = "not", [0x05] = "and", [0x06] = "or", [0x07] = "xor",
@@ -1489,6 +1507,220 @@ static bool d3_on_screen(HmlIgd *s, D3 *d, GtCtx *c, uint64_t base, uint64_t *pp
     return on;
 }
 
+#ifdef HML_EU
+/* --- eu-sorgente (F19b, spento di base): per i PS scelti, che cosa leggono e dove scrivono ---------------------
+ * Per ogni disegno di quei PS: le texture campionate (indirizzo, fisico, formato, passo, tiling, alcune DW della
+ * superficie) e il loro contenuto su 32x18 punti del livello 0 (byte grezzi: quanti a zero, medie, minimo, massimo,
+ * impronta), chi le ha scritte per ultimo (3D o blitter, con attribuzione=on; «nessuno» = il processore o un motore che
+ * il simulatore non esegue), e il render target dopo il disegno (fisico, schermo sì/no, immagine dell'attribuzione,
+ * contenuto sugli stessi punti). Righe «eu sorgente»: i primi 3 disegni, poi solo quando cambia un indirizzo o un
+ * contenuto (al massimo D3_SORG_LINES), e un riepilogo per PS a ogni riepilogo d3d. Solo numeri. */
+static D3Sorg *d3_sorg_find(HmlIgd *s, D3 *d, uint64_t hash)
+{
+    if (!s->eu_sorg || !*s->eu_sorg) {
+        return NULL;
+    }
+    if (!d->sorg_parsed) {
+        d->sorg_parsed = true;
+        d->sorg = g_new0(D3Sorg, D3_SORG_MAX);
+        const char *q = s->eu_sorg;
+        while (*q && d->nsorg < D3_SORG_MAX) {
+            char *end;
+            uint64_t h = g_ascii_strtoull(q, &end, 16);
+            if (end == q) {
+                break;
+            }
+            d->sorg[d->nsorg++].hash = h;
+            q = *end ? end + 1 : end;
+        }
+    }
+    for (int i = 0; i < d->nsorg; i++) {
+        if (d->sorg[i].hash == hash) {
+            return &d->sorg[i];
+        }
+    }
+    return NULL;
+}
+
+static uint32_t d3_sorg_secs(D3 *d)
+{
+    return d->rep_secs + (uint32_t)(d->rep_ns ? (get_clock() - d->rep_ns) / 1000000000 : 0);
+}
+
+typedef struct D3SorgStat {
+    uint32_t n, zero, imp, nch, mn[4], mx[4];
+    uint64_t sum[4];
+} D3SorgStat;
+
+/* contenuto di una superficie su 32x18 punti (livello 0, fetta 0): byte grezzi, senza interpretare il formato */
+static void d3_sorg_scan(HmlIgd *s, GtCtx *c, const D3Surf *f, D3SorgStat *o)
+{
+    memset(o, 0, sizeof(*o));
+    int bpp = d3_bpp(f->fmt);
+    if (bpp <= 0 || bpp > 16 || !f->base || !f->w || !f->h) {
+        return;
+    }
+    o->nch = MIN(bpp, 4);
+    for (int k = 0; k < 4; k++) {
+        o->mn[k] = 255;
+    }
+    uint32_t h = 2166136261u;
+    for (int j = 0; j < 18; j++) {
+        for (int i = 0; i < 32; i++) {
+            uint32_t x = (uint32_t)((uint64_t)f->w * (2 * i + 1) / 64), y = (uint32_t)((uint64_t)f->h * (2 * j + 1) / 36);
+            uint8_t b[16];
+            if (!d3_rd(s, c, d3_texel(f, x, y, bpp), b, bpp)) {
+                continue;
+            }
+            o->n++;
+            bool z = true;
+            for (int k = 0; k < bpp; k++) {
+                z &= b[k] == 0;
+                h = (h ^ b[k]) * 16777619u;
+            }
+            o->zero += z;
+            for (uint32_t k = 0; k < o->nch; k++) {
+                o->sum[k] += b[k];
+                o->mn[k] = MIN(o->mn[k], b[k]);
+                o->mx[k] = MAX(o->mx[k], b[k]);
+            }
+        }
+    }
+    o->imp = h;
+}
+
+static void d3_sorg_fmtstat(const D3SorgStat *o, char *buf, size_t n)
+{
+    if (!o->n) {
+        snprintf(buf, n, "punti letti 0");
+        return;
+    }
+    char m[64] = "", lo[64] = "", hi[64] = "";
+    for (uint32_t k = 0; k < o->nch; k++) {
+        size_t a = strlen(m), b = strlen(lo), c = strlen(hi);
+        snprintf(m + a, sizeof(m) - a, "%s%u", k ? " " : "", (unsigned)(o->sum[k] / o->n));
+        snprintf(lo + b, sizeof(lo) - b, "%s%u", k ? " " : "", o->mn[k]);
+        snprintf(hi + c, sizeof(hi) - c, "%s%u", k ? " " : "", o->mx[k]);
+    }
+    snprintf(buf, n, "punti letti %u, tutti i byte a zero %u%%, media dei byte %s, minimo %s, massimo %s, impronta %08x",
+             o->n, o->zero * 100 / o->n, m, lo, hi, o->imp);
+}
+
+static void d3_sorg_src(HmlIgd *s, D3 *d, uint64_t pa, char *buf, size_t n)
+{
+    D3Src *r = pa ? d3_src(d, pa & ~0xFFFull, false) : NULL;
+    if (!s->d3attr) {
+        snprintf(buf, n, "? (serve attribuzione=on)");
+    } else if (!r) {
+        snprintf(buf, n, "nessuno (né 3D né blitter: il processore o un motore non simulato)");
+    } else {
+        snprintf(buf, n, "ultimo %s%u, disegni 3D %u, pulizie %u, blit %u", r->last_id == 0xFFFF ? "blitter" : "scrittore n.",
+                 r->last_id == 0xFFFF ? 0 : r->last_id, r->n3d, r->nclear, r->nblit);
+    }
+}
+
+/* dopo un disegno di un PS scelto (done = eseguito dagli shader veri) */
+static void d3_sorg_draw(HmlIgd *s, GtCtx *c, D3State *st, D3 *d, D3Sorg *g, D3Kernel *pk, const D3Surf *rt, bool done,
+                         uint64_t px)
+{
+    uint32_t secs = d3_sorg_secs(d);
+    g->draws++;
+    g->draws_eu += done;
+    g->px += px;
+    g->last_secs = secs;
+    uint64_t pa_rt = 0;
+    bool on = rt->base && d3_on_screen(s, d, c, rt->base, &pa_rt);
+    g->draws_screen += on;
+    g->px_screen += on ? px : 0;
+    bool say = g->draws <= 3;
+    if (pa_rt != g->rt_pa) {
+        if (g->rt_pa) {
+            g->rt_changes++;
+        }
+        g->rt_pa = pa_rt;
+        bool seen = false;
+        for (uint32_t i = 0; i < MIN(g->nrt, 8u); i++) {
+            seen |= g->rt_pas[i] == pa_rt;
+        }
+        if (!seen) {
+            if (g->nrt < 8) {
+                g->rt_pas[g->nrt] = pa_rt;
+            }
+            g->nrt++;
+            say = true;
+        }
+    }
+    D3Surf tx[4];
+    D3SorgStat ts[4];
+    uint64_t tpa[4] = { 0 };
+    int nt = MIN(pk->nsample, 4);
+    for (int k = 0; k < nt; k++) {
+        if (!d3_surface(s, c, st, st->bt_ps, pk->tex_bti[k], &tx[k]) || !tx[k].base) {
+            memset(&ts[k], 0, sizeof(ts[k]));
+            continue;
+        }
+        gt_xlate(s, c, false, tx[k].base, &tpa[k]);
+        d3_sorg_scan(s, c, &tx[k], &ts[k]);
+        if (ts[k].n && ts[k].zero == ts[k].n) {
+            g->zero_draws[k]++;
+        }
+        if (tpa[k] != g->tex_pa[k]) {
+            g->tex_pa[k] = tpa[k];
+            say = true;
+        }
+        if (ts[k].imp != g->imp[k]) {
+            if (g->imp[k]) {
+                g->changes[k]++;
+                g->chg_secs[k] = secs;
+            }
+            g->imp[k] = ts[k].imp;
+            say = true;
+        }
+    }
+    if (!say || g->lines >= D3_SORG_LINES) {
+        return;
+    }
+    g->lines++;
+    int own = -1;
+    for (int i = 0; i < D3_MAXOWN && pa_rt; i++) {
+        if (d->own[i].px && d->own[i].pa == pa_rt && d->own[i].w == rt->w && d->own[i].h == rt->h) {
+            own = i;
+        }
+    }
+    D3SorgStat rs;
+    char b1[256], b2[160];
+    d3_sorg_scan(s, c, rt, &rs);
+    d3_sorg_fmtstat(&rs, b1, sizeof(b1));
+    SAY("eu sorgente %016" PRIx64 " n.%" PRIu64 " %us: %s; RT base %#" PRIx64 " (fisico %#" PRIx64 ") formato %#x %ux%u passo %u "
+        "tiling %u, %s, immagine %d, punti scritti %" PRIu64 "; RT dopo il disegno: %s", g->hash, g->draws, secs,
+        done ? "shader veri" : "tornato a disegno-3d", rt->base, pa_rt, rt->fmt, rt->w, rt->h, rt->pitch, rt->tile,
+        on ? "schermo" : "non sullo schermo", own, px, b1);
+    for (int k = 0; k < nt; k++) {
+        d3_sorg_fmtstat(&ts[k], b1, sizeof(b1));
+        d3_sorg_src(s, d, tpa[k], b2, sizeof(b2));
+        SAY("eu sorgente %016" PRIx64 " n.%" PRIu64 " tex[%d] bti %u: base %#" PRIx64 " (fisico %#" PRIx64 ") formato %#x %ux%u "
+            "passo %u tiling %u, dw1 %08x dw5 %08x dw6 %08x dw10 %08x dw11 %08x; %s; cambiata %u volte (l'ultima a %us); "
+            "scritta da: %s", g->hash, g->draws, k, pk->tex_bti[k], tx[k].base, tpa[k], tx[k].fmt, tx[k].w, tx[k].h,
+            tx[k].pitch, tx[k].tile, tx[k].raw[1], tx[k].raw[5], tx[k].raw[6], tx[k].raw[10], tx[k].raw[11], b1,
+            g->changes[k], g->chg_secs[k], b2);
+    }
+}
+
+static void d3_sorg_report(D3 *d, uint32_t secs)
+{
+    for (int i = 0; i < d->nsorg; i++) {
+        D3Sorg *g = &d->sorg[i];
+        SAY("eu sorgente %016" PRIx64 " %us: disegni %" PRIu64 " (shader veri %" PRIu64 ", sullo schermo %" PRIu64 "), punti %"
+            PRIu64 " (sullo schermo %" PRIu64 "), render target diversi %u (cambi %u, ultimo fisico %#" PRIx64 "); texture "
+            "cambiate %u %u %u %u volte (ultime a %us %us %us %us), disegni con la texture tutta a zero %u %u %u %u; "
+            "ultimo disegno a %us", g->hash, secs, g->draws, g->draws_eu, g->draws_screen, g->px, g->px_screen, g->nrt,
+            g->rt_changes, g->rt_pa, g->changes[0], g->changes[1], g->changes[2], g->changes[3], g->chg_secs[0],
+            g->chg_secs[1], g->chg_secs[2], g->chg_secs[3], g->zero_draws[0], g->zero_draws[1], g->zero_draws[2],
+            g->zero_draws[3], g->last_secs);
+    }
+}
+#endif
+
 static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint32_t len)
 {
     D3 *d = d3_get(s);
@@ -1598,6 +1830,10 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
                 }
             }
             bool done = eu_draw(s, c, st, cmd, len, vk, pk, &ert);
+            D3Sorg *sg = d3_sorg_find(s, d, pk->hash);
+            if (sg) {                                     /* eu-sorgente (F19b) */
+                d3_sorg_draw(s, c, st, d, sg, pk, &ert, done, d->eu_px);
+            }
             if (done) {
                 rt = ert;
                 w.wr = d->eu_wr;
@@ -2525,4 +2761,9 @@ static void d3_report(HmlIgd *s, uint32_t secs)
     if (s->d3attr) {
         d3_attr_report(s, d, secs);
     }
+#ifdef HML_EU
+    d3_sorg_report(d, secs);
+#endif
+    d->rep_secs = secs;
+    d->rep_ns = get_clock();
 }

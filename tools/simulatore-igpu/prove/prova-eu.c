@@ -37,7 +37,7 @@ static uint8_t *mem;
 typedef struct HmlIgd {
     bool d3d, eu, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr, eu_lod, eu_salti;
     uint32_t eu_tempo, eu_kmax;
-    char *eu_trace;
+    char *eu_trace, *eu_sorg;
     struct D3 *d3;
     struct Eu *eu_st;
     uint64_t blt_done, blt_px, blt_skipped;
@@ -1164,6 +1164,21 @@ static void prova_lod(void)
     HmlIgd sx = { .d3d = true, .eu = true, .eu_lod = true, .eu_trace = (char *)"1234:712897db2220d1f0" };
     l_draw(&sx, &c, &base);
     controlla(sx.eu_st->trace_thr == 2 && sx.eu_st->done == 1, "eu-traccia: due thread seguiti");
+
+    /* eu-sorgente (F19b): texture lette e render target del PS scelto; il contenuto cambiato si conta, quello a zero pure */
+    HmlIgd so = { .d3d = true, .eu = true, .eu_lod = true, .d3attr = true, .eu_sorg = (char *)"1234:712897db2220d1f0" };
+    l_draw(&so, &c, &base);
+    l_draw(&so, &c, &base);
+    D3Sorg *g = so.d3 && so.d3->nsorg == 2 ? &so.d3->sorg[1] : NULL;
+    controlla(g && g->draws == 2 && g->draws_eu == 2 && g->changes[0] == 0 && g->nrt == 1 && g->zero_draws[0] == 0,
+              "eu-sorgente: due disegni, texture uguale, un solo RT");
+    uint8_t salva[0x4000];
+    memcpy(salva, mem + L_TEX, sizeof(salva));
+    memset(mem + L_TEX, 0, sizeof(salva));                       /* livello 0 (64x64x4 = 16 KB) tutto a zero */
+    l_draw(&so, &c, &base);
+    controlla(g && g->draws == 3 && g->changes[0] == 1 && g->zero_draws[0] == 1, "eu-sorgente: texture vuota vista");
+    memcpy(mem + L_TEX, salva, sizeof(salva));
+    d3_sorg_report(so.d3, 0);
 
     /* eu-kernel: un PS di 17 KB (1100 mov e poi il campione) non si esegue con 16384 byte, sì con eu-kernel=65536 */
     scrivi_ps_lod(0x10000, 0, 0, 1100);
