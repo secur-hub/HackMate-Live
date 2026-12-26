@@ -2901,6 +2901,19 @@ l'opzione audio.
   - **nel simulatore l'ALC887 a tre prese** con IOAudioHDA e il codec HDMI suona sulla presa verde e sull'HDMI (`51782268462`);
   - **da controllare sul PC:** `lspci -nn` per l'ID vero del controller, poi sotto macOS le uscite e il tono.
 
+- **H7, core nella chiavetta di A39** (26/12, chiesto dal proprietario; ramo `prova/h7` `9db35e0`, da `chiavetta/amico-z270`
+  `1171359`; **da unire in quel ramo a cura di A/A39**, H non lo tocca):
+  - dentro: i processori come in `prova/h6` (A38 per la live e la guida, A36 per `chiavetta-intel.sh` e le prove), più gli
+    appunti di A35-A37;
+  - **scelta del proprietario: un core di base più il pulsante.** `cpu_default()` resta `1`. Dalla guida, «Processori» →
+    «Prova con tutti i processori» fa una sola partenza con 4 core, che torna da sola a un core se va male; poi «Usa sempre
+    tutti i processori»;
+  - test: 654 OK. Due test di A39 vogliono `zstd` installato.
+
+  | Run | Prova (skl, copia `51178794578`, `metal=live`, `cpu=4`, 35 min) | Esito |
+  | --- | --- | --- |
+  | `51963718487` | come il PC di un amico: `chipset=a2f0`, `rete=realtek`, `audio=ioaudiohda-realtek` con l'ALC887 | 4 processori, nessun `cpus=`; AnathemaRE prende la RTL8111H, DHCP con indirizzo (en0); IOAudioHDA sul controller `8086:a2f0` trova la grafica dopo 8 s, uscite «Line Out» e «HDMI», il tono arriva alla presa verde e al monitor; CompositorMetal fino a 2030 s (26.116 command buffer, 0 errori); nessun panic, nessun «IPI timeout», nessun crash |
+
 - **Prima di unire (da fare, non fatto):**
   - H3 e H4 hanno toccato tutti e due `costruisci-in-alpine.sh` e `hmlanathema.py` con nomi diversi per le varianti del corredo
     (`_audio-…` contro `_audioioaudiohda`): va tenuta una sola versione. Proposta: la parte chiavetta e corredo di H3, la guida e
@@ -3692,7 +3705,7 @@ prendere un lavoro si controlla che nessuno lo abbia già segnato.
 
 | Da quando | Sessione | Lavoro | Run / ramo |
 | --- | --- | --- | --- |
-| 26/12 14:55 | H | **Core nella chiavetta di A39** (chiesto dal proprietario): ramo `prova/h7` da `chiavetta/amico-z270` (`1171359`) con i processori di A38/A36 (come in `prova/h6`). Il proprietario ha scelto **un core di base più il pulsante «Prova con tutti i processori»** nella guida (niente cambia da solo). Test 654 OK; una run di conferma (skl, a2f0, ALC887, RTL8111, Metal, 4 core). Da unire in `chiavetta/amico-z270` da A39/A, non da H | `prova/h7` |
+| 26/12 14:55 | H | **Core nella chiavetta di A39: finito** (§ 3.5c «H», punto «H7»). Ramo `prova/h7` `9db35e0` da `chiavetta/amico-z270`; un core di base più il pulsante (scelta del proprietario); test 654 OK; run `51963718487` riuscita (a2f0, ALC887, RTL8111, Metal, 4 core). Da unire a cura di A/A39 | `prova/h7` |
 | 26/12 14:30 | A39 (agente di A) | **Chiavetta completa nuova per il PC di un amico (Z270, RTL8111, ALC887)** (sì del proprietario): la guida della chiavetta riconosce da sola rete e audio e li mette con i driver Intel, senza scelte in più. Rete Realtek (`M27_NET_RE=1`) e Killer come proposto da A34, audio IOAudioHDA di H (`prova/h3`, `HML_AUDIO`), tutto già nel corredo della chiavetta (senza Internet). Prova nel simulatore `skl` con RTL8111 e ALC887, poi la chiavetta con la copia 0.1.0 `51178794578`. Ramo nuovo `chiavetta/amico-z270` da `guida/metal-intel`; `guida/metal-intel`, `prossima-versione` e `ANATHEMA_REV` non si toccano | in corso |
 | 26/12 11:40 | A | **Uscite video della scheda madre del PC di un amico (Z270)** (chiesto dal proprietario): dalla tabella video (VBT) del BIOS pubblico del produttore, su quale porta DDI è collegata l'HDMI e come confrontarla con le uscite del driver Intel per la HD 530. La VBT resta fuori dal repository; si scrive solo il riassunto | **finito** (26/12). BIOS pubblico 2001 (10/08/2021, quello del PC), due VBT «SKYLAKE» (versioni 209 e 207) uguali nelle uscite, lette con `hwprobe/igpu.py parse_vbt`: DP A interna (eDP, non usata sul fisso), **HDMI C** (DDC 0x04) e **HDMI D** (DDC 0x06), entrambe TMDS senza LSPCON; nessuna uscita B. `hdmi_outputs` = `CD`. Le due prese digitali della scheda madre stanno quindi su C e D (quale sia quale la VBT non lo dice). Va bene così: la guida della chiavetta completa di D, al passo «Driver Intel», legge la VBT dal PC e passa `HML_HDMI` a `costruisci-in-alpine.sh` (`tahoe_driver`: piattaforma 59120000, `hdmi` dalla VBT, `BCD` se non la legge). B (`HML_HDMI` predefinita di `chiavetta-intel.sh`) vale solo fuori dalla guida. Monitor su una delle due prese della scheda madre. VBT solo nella cartella temporanea, mai pubblicata | — |
 | 26/12 14:30 | H | **Core e audio insieme: finito** (§ 3.5c «H», punto «H6»). Ramo `prova/h6` `24ba300`, test 679 OK. Run `51953665151` (4 core, Metal, IOAudioHDA: verde e HDMI) e `51953687184` (4 core, Metal, AnathemaHDA con la correzione) riuscite, senza panic. Non unito | `prova/h6` |
