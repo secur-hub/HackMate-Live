@@ -557,7 +557,7 @@ jobs:
                 echo "== interprete EU: eu-traccia (F18), valori istruzione per istruzione"; grep -a "hml-igd: eu traccia" igd.log | grep -av "eu traccia superficie" | cut -c1-520 | head -900 || true
               fi
               if grep -aq "hml-igd: eu traccia superficie" igd.log; then
-                echo "== interprete EU: eu-superficie (F20), chi scrive e chi legge le superfici seguite"; grep -a "hml-igd: eu traccia superficie" igd.log | cut -c1-600 | head -160 || true
+                echo "== interprete EU: eu-superficie (F20), chi scrive e chi legge le superfici seguite"; grep -a "hml-igd: eu traccia superficie" igd.log | cut -c1-600 | head -400 || true
               fi
               echo "== interprete EU: monitor (tutte le righe)"; grep -a "monitor: contenuto" igd.log | tail -40 || true
             fi

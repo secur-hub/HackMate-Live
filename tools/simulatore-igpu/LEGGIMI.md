@@ -271,7 +271,9 @@ Opzioni nuove, spente di base (solo con `eu=on`):
   per indirizzo e pagina fisica: quando una superficie seguita si vede per la prima volta, una riga dice chi l'aveva
   già scritta prima (stesso indirizzo o stessa pagina fisica) o «nessuna scrittura prima». Per ogni copia del blitter
   (le prime 40) il numero del 3DPRIMITIVE di quel momento e i byte non zero della sorgente e della destinazione dopo la
-  copia; una riga quando un render target scrive su una pagina fisica copiata prima dal blitter.
+  copia; una riga quando un render target scrive su una pagina fisica copiata prima dal blitter; i 3DPRIMITIVE che
+  seguono (6) ogni disegno su un render target di un formato seguito (render target, PS, texture campionate), per
+  vedere dove va il contenuto.
 
 La traccia `eu-traccia` scrive ora anche da dove leggono le sorgenti (`s0 r1.28`, `s0 arf 0x70.8`, immediati) e i
 flag f0/f1 dopo ogni istruzione. Prova fuori da QEMU: `prove/prova-eu.c` (un PS che parte da `sr0.2` e scrive con il

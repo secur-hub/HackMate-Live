@@ -2003,7 +2003,8 @@ typedef struct Eu {
         uint64_t d_eu, d_d3, px, px_nz, rd, rd_nz, blt, clr;
         uint64_t last_ps;
     } supe[24];
-    uint32_t sup_said, sup_said_rd, sup_said_hist, sup_said_blt, sup_said_over;
+    uint32_t sup_said, sup_said_rd, sup_said_hist, sup_said_blt, sup_said_over, sup_said_next;
+    int sup_follow;                 /* eu-superficie: 3DPRIMITIVE ancora da scrivere dopo un disegno su un formato seguito */
     GHashTable *sup_bltpa;          /* eu-superficie: pagina fisica scritta dal blitter -> 3DPRIMITIVE + 1 */
     GHashTable *sup_hist;           /* eu-superficie: indirizzo -> EuSupHist, tutti i render target e le copie */
     uint32_t acf_seen[4];
@@ -2041,6 +2042,7 @@ typedef struct EuDraw {
  * del blitter), anche prima che si sappia che va seguita: quando una superficie seguita si vede per la prima volta si
  * scrive chi l'aveva già scritta (stesso indirizzo o stessa pagina fisica) */
 static Eu *eu_get(HmlIgd *s);
+static bool eu_sup_fmt(HmlIgd *s, Eu *e, uint32_t fmt);
 
 typedef struct EuSupHist {
     uint64_t va, pa;
@@ -2117,6 +2119,25 @@ static void eu_sup_draw_note(HmlIgd *s, GtCtx *c, D3State *st, D3Kernel *pk, int
                 (st->ps[6] >> 6) & 3 ? ", risoluzione" : "", *v - 1);
         }
     }
+    /* i 3DPRIMITIVE che seguono un disegno su un render target di un formato seguito: dove va il contenuto */
+    bool want = eu_sup_fmt(s, e, f.fmt);
+    if ((want || e->sup_follow > 0) && e->sup_said_next < 160) {
+        e->sup_said_next++;
+        char tb[96] = "";
+        int tl = 0;
+        for (int k = 0; pk && k < MIN(pk->nsample, 3) && tl < (int)sizeof(tb) - 32; k++) {
+            D3Surf t2;
+            if (d3_surface(s, c, st, st->bt_ps, pk->tex_bti[k], &t2)) {
+                tl += snprintf(tb + tl, sizeof(tb) - tl, " %#x %ux%u@%#" PRIx64, t2.fmt, t2.w, t2.h, t2.base);
+            }
+        }
+        SAY("eu traccia superficie seguito: 3DPRIMITIVE n.%" PRIu64 " render target %#" PRIx64 " (fisico %#" PRIx64
+            ", formato %#x %ux%u)%s%s, PS %016" PRIx64 " (campionature %d, bti RT %d); texture:%s",
+            prim, f.base, pa, f.fmt, f.w, f.h, (st->ps[6] >> 8) & 1 ? ", pulizia veloce" : "",
+            (st->ps[6] >> 6) & 3 ? ", risoluzione" : "", pk ? pk->hash : 0, pk ? pk->nsample : 0, rt_bti,
+            tl ? tb : " -");
+    }
+    e->sup_follow = want ? 6 : e->sup_follow - 1;
     EuSupHist *h = eu_sup_hist(e, f.base, pa);
     if (!h) {
         return;
