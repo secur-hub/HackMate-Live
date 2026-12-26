@@ -564,6 +564,10 @@ jobs:
               echo "== attribuzione (F12): primo disegno sullo schermo di ogni scrittore"; grep -a -A4 "primo sullo schermo" igd.log | grep -a "hml-igd: d3d" | cut -c1-900 | head -200 || true
             fi
           fi
+          if grep -aq "hml-igd: disp [0-9]" igd.log; then
+            echo "== traccia-display (F19a): piano mostrato, cambi, chi scrive le immagini grandi, prime righe"; grep -a "hml-igd: disp [0-9]" igd.log | cut -c1-1400 | head -120 || true
+            echo "== traccia-display (F19a): ultime righe"; grep -a "hml-igd: disp [0-9]" igd.log | cut -c1-1400 | tail -120 || true
+          fi
           echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
           echo "== salva-schermo: file scritti (solo nomi e misure)"; grep -a "salva-schermo" igd*.log | grep -v ultima | head -20 || true; echo "ultima: $(grep -ac 'salva-schermo: scritto .*ultima' igd.log) volte; l'ultima: $(grep -a 'salva-schermo: scritto .*ultima' igd.log | tail -1 | cut -c1-200)"
           if [ -f rete.pcap ]; then

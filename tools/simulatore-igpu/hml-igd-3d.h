@@ -105,6 +105,10 @@ typedef struct D3Writer {
     uint16_t mg_c[4], mt_c[4];      /* colori RGBA a 4 bit più frequenti (Misra-Gries): in uscita e texel letti */
     uint64_t mg_n[4], mt_n[4];
     bool said;
+    /* traccia-display=on (F19a): dove scrive (pagina fisica dell'inizio del RT) e da dove legge la texture 0, con
+     * chi aveva scritto per ultimo quella texture al momento del disegno */
+    uint64_t dsp_rt[4], dsp_rtn[4], dsp_tx[4], dsp_txn[4], dsp_draws, dsp_zero, dsp_said, dsp_lost;
+    uint32_t dsp_txlast[4];
 } D3Writer;
 
 typedef struct D3Own {
@@ -1099,6 +1103,108 @@ static void d3_attr_report(HmlIgd *s, D3 *d, uint32_t secs)
         for (int t = 0; t < nt; t++) {
             d3_writer_say(s, d, d->wlist[top[t]], 0);
         }
+    }
+}
+
+/* --- traccia-display=on (F19a) ---------------------------------------------------------------------------------- */
+static int d3_own_index(D3 *d, uint64_t pa)
+{
+    for (int i = 0; i < D3_MAXOWN; i++) {
+        if (d->own[i].px && d->own[i].pa == pa) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int d3_dsp_slot(uint64_t *a, uint64_t *n, uint64_t pa)
+{
+    for (int i = 0; i < 4; i++) {
+        if (n[i] && a[i] == pa) {
+            n[i]++;
+            return i;
+        }
+        if (!n[i]) {
+            a[i] = pa;
+            n[i] = 1;
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* un disegno finito (shader veri o disegno-3d): dove ha scritto lo scrittore e da quale texture ha letto */
+static void d3_dsp_note(HmlIgd *s, D3 *d, GtCtx *c, D3State *st, const D3Kernel *pk, D3Writer *w, uint64_t pa_rt,
+                        uint64_t pixels)
+{
+    w->dsp_draws++;
+    w->dsp_zero += !pixels;
+    if (d3_dsp_slot(w->dsp_rt, w->dsp_rtn, pa_rt & ~0xFFFull) < 0) {
+        w->dsp_lost++;
+    }
+    D3Surf t;
+    uint64_t tpa = 0;
+    if (pk && pk->nsample > 0 && d3_surface(s, c, st, st->bt_ps, pk->tex_bti[0], &t) && t.base &&
+        gt_xlate(s, c, false, t.base & ~0xFFFull, &tpa)) {
+        int k = d3_dsp_slot(w->dsp_tx, w->dsp_txn, tpa & ~0xFFFull);
+        D3Src *r = d3_src(d, tpa & ~0xFFFull, false);
+        if (k >= 0) {
+            w->dsp_txlast[k] = r ? r->last_id : 0;
+        } else {
+            w->dsp_lost++;
+        }
+    }
+}
+
+/* chi ha scritto per ultimo l'immagine che comincia alla pagina fisica pa (per la riga «disp» del piano) */
+static G_GNUC_UNUSED void d3_disp_who(HmlIgd *s, uint64_t pa, char *out, size_t n)
+{
+    D3 *d = s->d3;
+    D3Src *r = d && s->d3attr ? d3_src(d, pa & ~0xFFFull, false) : NULL;
+    if (!r) {
+        snprintf(out, n, "sconosciuto (serve attribuzione=on)");
+        return;
+    }
+    D3Writer *w = r->last_id && r->last_id <= D3_MAXW ? d->wlist[r->last_id] : NULL;
+    snprintf(out, n, "%s%u (PS %016" PRIx64 " tipo %d), immagine a3d %d, disegni 3D %u, pulizie %u, blit %u",
+             r->last_id == 0xFFFF ? "blitter " : "n.", r->last_id == 0xFFFF ? 0 : r->last_id, w ? w->hash : 0,
+             w ? w->kind : -1, d3_own_index(d, pa & ~0xFFFull), r->n3d, r->nclear, r->nblit);
+}
+
+/* ogni 60 s: per gli scrittori con un RT grande (1280x720 o più) o che hanno scritto o letto un'immagine dell'attribuzione */
+static G_GNUC_UNUSED void d3_dsp_report(HmlIgd *s, uint32_t secs)
+{
+    D3 *d = s->d3;
+    int lines = 0;
+    if (!d) {
+        return;
+    }
+    for (uint32_t id = 1; id <= d->nwriters && lines < 32; id++) {
+        D3Writer *w = d->wlist[id];
+        bool big = (uint64_t)w->rt_w * w->rt_h >= 1280 * 720;
+        for (int k = 0; k < 4 && !big; k++) {
+            big = (w->dsp_txn[k] && d3_own_index(d, w->dsp_tx[k]) >= 0) || (w->dsp_rtn[k] && d3_own_index(d, w->dsp_rt[k]) >= 0);
+        }
+        if (!big || w->dsp_draws == w->dsp_said) {
+            continue;
+        }
+        char rt[256] = "", tx[320] = "";
+        int o = 0, q = 0;
+        for (int k = 0; k < 4 && w->dsp_rtn[k]; k++) {
+            o += snprintf(rt + o, sizeof(rt) - o, " %#" PRIx64 "(img %d)=%" PRIu64, w->dsp_rt[k],
+                          d3_own_index(d, w->dsp_rt[k]), w->dsp_rtn[k]);
+        }
+        for (int k = 0; k < 4 && w->dsp_txn[k]; k++) {
+            q += snprintf(tx + q, sizeof(tx) - q, " %#" PRIx64 "(img %d, ultimo scrittore %s%u)=%" PRIu64, w->dsp_tx[k],
+                          d3_own_index(d, w->dsp_tx[k]), w->dsp_txlast[k] == 0xFFFF ? "blitter " : "n.",
+                          w->dsp_txlast[k] == 0xFFFF ? 0 : w->dsp_txlast[k], w->dsp_txn[k]);
+        }
+        SAY("disp %us: scrittore n.%u PS %016" PRIx64 " tipo %d, RT %#x %ux%u, disegni %" PRIu64 " (nuovi %" PRIu64
+            ", senza punti %" PRIu64 ", indirizzi oltre i 4 %" PRIu64 "); scrive in:%s; texture 0 da:%s", secs, id, w->hash,
+            w->kind, w->rt_fmt, w->rt_w, w->rt_h, w->dsp_draws, w->dsp_draws - w->dsp_said, w->dsp_zero, w->dsp_lost,
+            rt[0] ? rt : " -", tx[0] ? tx : " -");
+        w->dsp_said = w->dsp_draws;
+        lines++;
     }
 }
 
@@ -2247,6 +2353,9 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
     d->pixels += w.pixels;
     d->pixels_tex += w.textured ? w.pixels : 0;
 out:
+    if (w.wr && s->trace_disp && pa_rt) {                 /* traccia-display=on (F19a), prima che last_id cambi */
+        d3_dsp_note(s, d, c, st, pk, w.wr, pa_rt, w.pixels);
+    }
     if (w.wr) {                                           /* attribuzione=on: conti e chi ha scritto il render target */
         w.wr->draws++;
         w.wr->draws_screen += w.own != NULL;

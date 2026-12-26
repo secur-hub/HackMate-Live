@@ -31,7 +31,7 @@ typedef struct { int x; } AddressSpace, MemoryRegion;
 #define MEM (64u << 20)
 static uint8_t *mem;
 
-typedef struct HmlIgd { bool d3d, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr; struct D3 *d3; uint64_t blt_done, blt_px, blt_skipped; } HmlIgd;
+typedef struct HmlIgd { bool d3d, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr, trace_disp; struct D3 *d3; uint64_t blt_done, blt_px, blt_skipped; } HmlIgd;
 typedef struct GtCtx { int e; uint64_t lrca; } GtCtx;
 
 static AddressSpace as0;

@@ -35,7 +35,7 @@ typedef struct { int x; } AddressSpace, MemoryRegion;
 static uint8_t *mem;
 
 typedef struct HmlIgd {
-    bool d3d, eu, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr, eu_lod, eu_salti;
+    bool d3d, eu, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr, eu_lod, eu_salti, trace_disp;
     uint32_t eu_tempo, eu_kmax;
     char *eu_trace;
     struct D3 *d3;
@@ -1219,6 +1219,36 @@ int main(void)
             printf("ERRORE: attribuzione degli shader veri vuota\n");
             errori++;
         }
+    }
+    /* F19a: traccia-display=on ricorda per ogni scrittore dove scrive e da quale texture legge */
+    memset(mem, 0, MEM);
+    ncompatte = 0;
+    HmlIgd s4 = { .d3d = true, .eu = true, .d3attr = true, .trace_disp = true };
+    prova(&s4, &c);
+    {
+        uint64_t dr = 0, rtn = 0, txn = 0;
+        for (uint32_t i = 1; s4.d3 && i <= s4.d3->nwriters; i++) {
+            D3Writer *w = s4.d3->wlist[i];
+            dr += w->dsp_draws;
+            for (int k = 0; k < 4; k++) {
+                rtn += w->dsp_rtn[k];
+                txn += w->dsp_txn[k];
+            }
+        }
+        printf("traccia-display: disegni %" PRIu64 ", indirizzi RT contati %" PRIu64 ", texture 0 contate %" PRIu64 "\n", dr,
+               rtn, txn);
+        if (!dr || rtn != dr || !txn) {
+            printf("ERRORE: traccia-display non conta i disegni\n");
+            errori++;
+        }
+        char who[200];
+        d3_disp_who(&s4, s4.d3->wlist[1]->dsp_rt[0], who, sizeof(who));
+        printf("traccia-display: chi ha scritto il primo RT: %s\n", who);
+        if (!strncmp(who, "sconosciuto", 11)) {
+            printf("ERRORE: traccia-display non sa chi ha scritto il RT\n");
+            errori++;
+        }
+        d3_dsp_report(&s4, 60);
     }
     prova_lod();
     if (errori) {

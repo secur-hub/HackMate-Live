@@ -246,3 +246,30 @@ Il rosso veniva da disegni tornati a disegno-3d (prima per il tempo, poi per un'
 codice). Con gli shader veri il PS `83899768ce90a016` (riquadro dell'utente, texture B10G10R10A2 305x115 vuota,
 costanti dei buffer 1 e 2 di 3DSTATE_CONSTANT_PS) scrive (2, -1, -1, 1) e il PS che lo compone (`e675f18529d79c65`)
 spegne tutti i canali: il riquadro ora non si vede, né rosso né giusto. Lo sfondo a volte non arriva (2 run su 4).
+
+## Lo sfondo che a volte non arriva: il lato schermo (F19a, ramo `prova/f19a`)
+
+Dai registri di testo delle quattro run di F18 (solo numeri):
+
+- il piano 1 della pipe A alterna sempre due indirizzi GGTT, `0x4137a000` e `0x41b63000`, in tutte e quattro le run
+  (cambi con `PLANE_SURF`, mai `MI_DISPLAY_FLIP`); nelle run bianche **tutti e due** i buffer mostrati hanno lo stesso
+  contenuto bianco (fff=97%), in quelle buone tutti e due lo sfondo. Il monitor quindi non mostra un buffer sbagliato;
+- l'attribuzione dice la stessa cosa dalla parte della memoria: le immagini 0 e 2 (i due buffer mostrati) sono scritte
+  al 97-99% dallo stesso PS di copia `552ee23e5c57ceec` (64 byte, una texture), in tutte le run (n.42/n.43/n.47);
+- la differenza è nell'immagine 3, una terza immagine 1920x1080 «di schermo» che non cambia più dopo il minuto 10:
+  run buone: scritta dal PS dello sfondo `d40baf971bf0ae45` (n.46, 86%, run `51955542356`) o dal PS `fa0a31eb536b0413`
+  che legge il render target (n.53, 95%, run `51977808336`); run bianche (`51962658388`, `51970356183`): scritta al
+  96% dal PS di riempimento `99e404dd2f884877` (n.1, bianco) e lo sfondo non c'è;
+- le run `51970356183` (bianca) e `51977808336` (buona) hanno le stesse opzioni (cambiano solo gli hash di
+  `eu-traccia`): l'esito dipende dai tempi, non da un'opzione;
+- i «VBlank Timeout» del driver (8-15 per run) e i cambi finiti (4.300-5.100) ci sono sia nelle run buone sia in quelle
+  bianche: non spiegano la differenza.
+
+Opzione nuova, spenta di base: `traccia-display=on` (serve `attribuzione=on` per sapere chi ha scritto). Ogni 60 s righe
+`disp` con soli numeri: `PLANE_CTL`, passo, offset e indirizzo del piano mostrato (con la pagina fisica e chi l'ha
+scritto per ultimo), gli altri piani e il cursore (il monitor mostra solo il piano 1), i cambi finiti al vblank, subito o
+per un'attesa del motore, le richieste all'indirizzo già in uso o sostituite prima del vblank, l'attesa media e
+massima in tempo virtuale, il tempo vero massimo fra due cambi, i vblank in ritardo (oltre 50 ms veri) e gli indirizzi
+mostrati con il conteggio; poi, per ogni scrittore che usa un render target grande (1280x720 o più) o un'immagine
+dell'attribuzione: dove scrive (fino a 4 pagine fisiche, con il numero dell'immagine a3d), quanti disegni senza punti,
+e da quale texture 0 legge con chi l'aveva scritta per ultimo. `prove/prova-eu.c` la prova fuori da QEMU.

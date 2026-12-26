@@ -224,6 +224,18 @@ struct HmlIgd {
     uint32_t flip_from[3], flip_moved, flip_done, flip_irq, flip_waits, flip_said;
     char last_status[160];
     uint32_t last_hash, img_changes;
+    /* traccia-display=on (F19a, spenta di base): solo numeri sul piano 1 della pipe A (quello che il monitor mostra):
+     * indirizzi mostrati, come finiscono i cambi, quanto si aspettano, vblank in ritardo, chi ha scritto il buffer */
+    bool trace_disp;
+    struct {
+        uint32_t ggtt[8];
+        uint64_t shown[8], other;       /* cambi finiti per indirizzo (i primi 8 indirizzi), gli altri insieme */
+        uint64_t by_vbl, by_now, by_cs; /* finiti al vblank, subito (asincroni o pipe spenta), per un'attesa del motore */
+        uint64_t same, replaced;        /* richieste all'indirizzo già in uso; richieste sostituite prima del vblank */
+        int64_t req_ns, last_done_ms, last_tick_ms;
+        uint64_t waits, wait_sum_us, wait_max_us, gap_max_ms, tick_late, tick_max_ms;
+        uint32_t last_shown;            /* indirizzo dell'ultimo cambio finito */
+    } dsp;
     /* salva-schermo=PERCORSO (F14, spento di base): immagini grezze (PPM) del piano mostrato dal monitor, solo per un
      * artifact cifrato; nel registro solo nome, misure e dimensione del file */
     char *save_path;
@@ -989,9 +1001,38 @@ static bool pipe_on(HmlIgd *s, int p)
     return (R(s, PIPECONF(p)) & (1u << 31)) || (s->kbl && edp_pipe(s) == p);
 }
 
-static void flip_finish(HmlIgd *s, int p, int n)
+/* traccia-display=on: un cambio del piano 1 della pipe A finisce (how: 0 al vblank, 1 subito, 2 attesa del motore) */
+static void disp_note_finish(HmlIgd *s, uint32_t surf, int how)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), rt = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+    uint64_t w = s->dsp.req_ns && now > s->dsp.req_ns ? (uint64_t)(now - s->dsp.req_ns) / 1000 : 0;
+    int i;
+    *(how == 0 ? &s->dsp.by_vbl : how == 1 ? &s->dsp.by_now : &s->dsp.by_cs) += 1;
+    s->dsp.waits++;
+    s->dsp.wait_sum_us += w;
+    s->dsp.wait_max_us = MAX(s->dsp.wait_max_us, w);
+    if (s->dsp.last_done_ms) {
+        s->dsp.gap_max_ms = MAX(s->dsp.gap_max_ms, (uint64_t)(rt - s->dsp.last_done_ms));
+    }
+    s->dsp.last_done_ms = rt;
+    s->dsp.req_ns = 0;
+    s->dsp.last_shown = surf & ~0xFFFu;
+    for (i = 0; i < 8 && s->dsp.ggtt[i] && s->dsp.ggtt[i] != (surf & ~0xFFFu); i++) {
+    }
+    if (i < 8) {
+        s->dsp.ggtt[i] = surf & ~0xFFFu;
+        s->dsp.shown[i]++;
+    } else {
+        s->dsp.other++;
+    }
+}
+
+static void flip_finish(HmlIgd *s, int p, int n, int how)
 {
     uint32_t isr = DE_PIPE_ISR(p), bit = PIPE_FLIP_DONE(n);
+    if (s->trace_disp && p == 0 && n == 0) {
+        disp_note_finish(s, R(s, PLANE_SURF(p) + PLANE(n)), how);
+    }
     s->flip_pending[p] &= ~(1u << n);
     W(s, PLANE_SURFLIVE(p) + PLANE(n), R(s, PLANE_SURF(p) + PLANE(n)));
     s->flip_done++;
@@ -1016,6 +1057,11 @@ static void plane_flip(HmlIgd *s, int p, int n, uint32_t surf, bool async, int f
     }
     static const char *const how[] = { "PLANE_SURF", "MI_DISPLAY_FLIP", "0x50080" };
     uint32_t live = R(s, PLANE_SURFLIVE(p) + PLANE(n)), ctl = R(s, PLANE_CTL(p) + PLANE(n));
+    if (s->trace_disp && p == 0 && n == 0) {
+        s->dsp.same += !((surf ^ live) & ~0xFFFu);
+        s->dsp.replaced += (s->flip_pending[p] & 1u) != 0;
+        s->dsp.req_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    }
     W(s, PLANE_SURF(p) + PLANE(n), surf);
     s->flip_from[from]++;
     if (n == 0) {
@@ -1035,7 +1081,7 @@ static void plane_flip(HmlIgd *s, int p, int n, uint32_t surf, bool async, int f
     }
     s->flip_pending[p] |= 1u << n;
     if (async || !pipe_on(s, p)) {
-        flip_finish(s, p, n);
+        flip_finish(s, p, n, 1);
     }
 }
 
@@ -1621,7 +1667,7 @@ static void gt_wait_flip(HmlIgd *s, uint32_t h)
         for (int n = 0; n < NPLANES; n++) {
             if ((h & (1u << bit[p][n])) && (s->flip_pending[p] & (1u << n))) {
                 s->flip_waits++;
-                flip_finish(s, p, n);
+                flip_finish(s, p, n, 2);
             }
         }
     }
@@ -2173,9 +2219,57 @@ static void edp_state(HmlIgd *s, char *st, size_t n)
              backlight_percent(s) ? "+" : "-");
 }
 
+/* traccia-display=on: ogni 60 s, solo numeri (d3_disp_who e d3_dsp_report sono in hml-igd-3d.h). Il monitor mostra soltanto il piano 1 della pipe A: se il driver accende
+ * gli altri piani (o il cursore) qui si vede. */
+static void disp_report(HmlIgd *s, uint32_t secs)
+{
+    uint32_t live = R(s, PLANE_SURFLIVE(0)) & ~0xFFFu;
+    uint64_t pa = 0;
+    char who[200] = "-", seen[400] = "", other[200] = "";
+    int o = 0, oo = 0;
+    if (ggtt_phys(s, live, &pa)) {
+        d3_disp_who(s, pa, who, sizeof(who));
+    }
+    for (int i = 0; i < 8 && s->dsp.ggtt[i]; i++) {
+        uint64_t q = 0;
+        ggtt_phys(s, s->dsp.ggtt[i], &q);
+        o += snprintf(seen + o, sizeof(seen) - o, " %#x(fisico %#" PRIx64 ")=%" PRIu64, s->dsp.ggtt[i], q, s->dsp.shown[i]);
+        if (o >= (int)sizeof(seen)) {
+            break;
+        }
+    }
+    for (int n = 1; n < NPLANES; n++) {
+        uint32_t ctl = R(s, PLANE_CTL(0) + PLANE(n));
+        oo += snprintf(other + oo, sizeof(other) - oo, " piano %d %s", n + 1, (ctl & (1u << 31)) ? "ACCESO" : "spento");
+        if (ctl & (1u << 31)) {
+            oo += snprintf(other + oo, sizeof(other) - oo, " (%#x)", R(s, PLANE_SURFLIVE(0) + PLANE(n)) & ~0xFFFu);
+        }
+    }
+    snprintf(other + oo, sizeof(other) - oo, ", cursore %s", (R(s, 0x70080) & 0x27) ? "acceso" : "spento");
+    SAY("disp %us: piano A1 ctl %08x passo %u offset %08x mostra %#x (fisico %#" PRIx64 "), ultimo scrittore %s; altri:%s",
+        secs, R(s, PLANE_CTL(0)), R(s, PLANE_STRIDE(0)) & 0x3FF, R(s, PLANE_OFFSET(0)), live, pa, who, other);
+    SAY("disp %us: cambi finiti al vblank %" PRIu64 ", subito %" PRIu64 ", per attesa del motore %" PRIu64 "; richieste "
+        "all'indirizzo in uso %" PRIu64 ", sostituite prima del vblank %" PRIu64 "; attesa (tempo virtuale) media %" PRIu64
+        " us, massima %" PRIu64 " us; tempo vero fra due cambi finiti massimo %" PRIu64 " ms; vblank in ritardo (oltre 50 "
+        "ms veri) %" PRIu64 ", il più lungo %" PRIu64 " ms; indirizzi mostrati:%s%s", secs, s->dsp.by_vbl, s->dsp.by_now,
+        s->dsp.by_cs, s->dsp.same, s->dsp.replaced, s->dsp.waits ? s->dsp.wait_sum_us / s->dsp.waits : 0,
+        s->dsp.wait_max_us, s->dsp.gap_max_ms, s->dsp.tick_late, s->dsp.tick_max_ms, seen[0] ? seen : " nessuno",
+        s->dsp.other ? " e altri" : "");
+    s->dsp.wait_max_us = s->dsp.gap_max_ms = s->dsp.tick_max_ms = 0;     /* i massimi valgono per gli ultimi 60 s */
+    d3_dsp_report(s, secs);
+}
+
 static void vblank_tick(void *opaque)
 {
     HmlIgd *s = opaque;
+    if (s->trace_disp) {
+        int64_t rt = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+        if (s->dsp.last_tick_ms && rt - s->dsp.last_tick_ms > 50) {
+            s->dsp.tick_late++;
+            s->dsp.tick_max_ms = MAX(s->dsp.tick_max_ms, (uint64_t)(rt - s->dsp.last_tick_ms));
+        }
+        s->dsp.last_tick_ms = rt;
+    }
     for (int p = 0; p < 3; p++) {
         bool on = pipe_on(s, p);
         if (on) {
@@ -2184,7 +2278,7 @@ static void vblank_tick(void *opaque)
         }
         for (int n = 0; n < NPLANES; n++) {                /* le immagini chieste nel fotogramma che finisce */
             if (s->flip_pending[p] & (1u << n)) {
-                flip_finish(s, p, n);
+                flip_finish(s, p, n, 0);
             }
         }
         if (on) {
@@ -2231,6 +2325,9 @@ static void vblank_tick(void *opaque)
     if (s->d3d && (s->ticks + 1) % (60 * 60) == 0) {
         d3_report(s, (s->ticks + 1) / 60);
         eu_report(s, (s->ticks + 1) / 60);
+    }
+    if (s->trace_disp && (s->ticks + 1) % (60 * 60) == 0) {
+        disp_report(s, (s->ticks + 1) / 60);
     }
     if (s->inv && (s->ticks + 1) % (60 * 60) == 0) {
         inv_summary(s, (s->ticks + 1) / 60);
@@ -2846,6 +2943,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("inventario", HmlIgd, inv, false),               /* F9: che cosa arriva ai motori (righe «inv») */
     DEFINE_PROP_BOOL("blitter", HmlIgd, blit, false),                  /* F9: XY_SRC_COPY/FAST_COPY/COLOR_BLT eseguiti */                /* prova: disegna i 3DPRIMITIVE (hml-igd-3d.h) */
     DEFINE_PROP_BOOL("attribuzione", HmlIgd, d3attr, false),           /* F12: chi scrive i punti dello schermo (righe «a3d») */
+    DEFINE_PROP_BOOL("traccia-display", HmlIgd, trace_disp, false),    /* F19a: piano mostrato, cambi e chi ha scritto (righe «disp») */
     DEFINE_PROP_BOOL("pulizia-gen9", HmlIgd, d3clr9, false),           /* F12: colore delle pulizie veloci dalle DW12-15 */
     DEFINE_PROP_BOOL("maschere", HmlIgd, d3mask, false),               /* F12: texture a un canale = copertura del colore */
     DEFINE_PROP_BOOL("profondita", HmlIgd, d3ds, false),               /* F12: profondità e stencil veri */
