@@ -2796,6 +2796,8 @@ PC veri stanno **solo nel `main` `d7a1104`**.
 
 #### H: audio sul PC di un amico (25/12, sessione H, agenti H1-H4; finito, niente unito)
 
+**Prima prova su un PC vero: macOS 27 parte (27/12, PC di un amico, foto del proprietario non pubblicata).** «Informazioni» di macOS: macOS 27.3, grafica «Intel HD Graphics KBL CRB 1536 MB» (il driver KBL ha preso la HD 530), 39,82 GB di memoria, monitor 27" 1920x1080 riconosciuto per nome sull'uscita della scheda madre. Installato con la scelta «con Metal» secondo il proprietario. **Da confermare con dati in testo:** `system_profiler SPDisplaysDataType` (riga Metal), quale chiavetta (completa di D o A39), rete, audio, `sysctl hw.ncpu hw.activecpu`, `boot.log`.
+
 **Dati veri del PC di un amico (26/12, rapporto della live, letto da A):** chipset **Z270 (serie 200)**, non serie 100: il controller HDA è quindi probabilmente 8086:a2f0 e l'xHCI 8086:a2af (le prove nel simulatore usavano a170 e a12f); codec **Realtek ALC887 (ALC887-VD)**; rete **Realtek RTL8111/8168 10ec:8168**, non Intel: serve `M27_NET=1 M27_NET_RE=1`, la chiavetta completa di D ha solo la rete Intel, quindi sotto macOS 27 oggi niente rete; nessun Wi-Fi; un solo disco interno, SSD SATA da 120 GB; 40 GB di RAM; UEFI, Secure Boot e CFG Lock spenti. Da confermare con `lspci -nn` gli ID del controller audio e USB.
 
 Il PC: fisso con i5-6600, grafica HD 530 (`skl`, HDMI diretta), chipset serie 100, controller HDA probabilmente 8086:a170, codec
