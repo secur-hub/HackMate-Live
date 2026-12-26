@@ -211,13 +211,21 @@ solo con `eu=on`):
 - `eu-tempo=N`: percentuale di ogni secondo oltre la quale i disegni tornano a disegno-3d (60, come prima); con 100
   i disegni restano sempre agli shader veri e non c'è nemmeno la protezione del 95% (QEMU può fermarsi qualche
   secondo per un fotogramma);
-- `eu-kernel=N`: byte di kernel letti (16384 come prima, al massimo 65536);
+- `eu-kernel=N`: byte di kernel letti (16384 come prima, al massimo 262144);
 - `eu-lod=on`: livelli mip delle texture 2D di Gen9 (posizioni dei livelli con HALIGN/VALIGN, fette dell'array con
   QPitch), LOD dalle derivate del 2x2 per sample/sample_b/sample_d, LOD dal messaggio per sample_l, livello 0 per
   sample_lz, bias di SAMPLER_STATE, Min/Max LOD, filtro mip NONE/NEAREST/LINEAR (trilineare), Surface Min LOD e MIP
   Count, `ld` e `resinfo` al livello chiesto, render target a un LOD > 0 o in una fetta.
 
+- `eu-traccia=HASH:HASH` (fino a 8 hash, separati da `:`): i primi due thread di quei PS (hash del kernel o quello
+  delle righe a3d) scritti istruzione per istruzione, righe `eu traccia`: ingressi, primi due canali di ogni
+  destinazione, messaggi con il payload e la risposta, stato del campionatore e della texture, scrittura RT (solo
+  numeri e nomi delle istruzioni);
+- `eu-salti=on`: jmpi con il salto in un registro; un'istruzione che non si sa decodificare non ferma più tutto il
+  kernel ma solo il thread che la esegue davvero (prima il disegno tornava a disegno-3d, che per il riquadro
+  dell'utente dava il rosso).
+
 Riga nuova nei riepiloghi: `d3d eu NNs: F18: ...` con le opzioni, le texture con più livelli, le campionature oltre il
 primo livello (per livello), i formati letti e quelli con i canali scambiati (SCS diversi da R, G, B, A). Prova fuori
 da QEMU: `prove/prova-eu.c` (livelli, LOD, trilineare, Surface Min LOD, MIP Count, RT a LOD 1, SCS su R8, eu-tempo,
-eu-kernel). Esempio: `simulatore=eu=on,blitter=on,attribuzione=on,eu-tempo=100,eu-kernel=65536,eu-lod=on`.
+eu-kernel, eu-traccia, eu-salti). Esempio: `simulatore=eu=on,blitter=on,attribuzione=on,eu-tempo=100,eu-kernel=65536,eu-lod=on,eu-salti=on`.

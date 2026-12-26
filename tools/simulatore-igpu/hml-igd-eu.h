@@ -97,6 +97,8 @@ typedef struct EuIns {
     uint32_t desc, exdesc;
     int32_t jip, uip;               /* indici delle istruzioni di arrivo (-1 = nessuna) */
     uint32_t boff;                  /* byte dall'inizio del kernel */
+    uint8_t ilen, jreg;             /* byte dell'istruzione (8 o 16); jmpi con il salto in un registro (eu-salti) */
+    const char *bad;                /* eu-salti=on (F18): istruzione non decodificata, errore solo se si esegue */
     EuOp d, s[3];
 } EuIns;
 
@@ -112,6 +114,7 @@ typedef struct EuProg {
     uint64_t hash;
     uint32_t first_eot, far_from, far_to;   /* forma: primo EOT, il salto che porta più lontano */
     uint8_t far_op;
+    int nbad, njreg;                /* eu-salti=on: istruzioni non decodificate (errore solo se eseguite), jmpi da registro */
 } EuProg;
 
 static void eu_fastcheck(EuIns *in);
@@ -546,6 +549,8 @@ static void eu_fastcheck(EuIns *in)
 }
 
 /* decodifica di un'istruzione intera; ritorna il motivo se non si sa eseguire */
+static bool eu_jreg_ok;            /* eu-salti=on (F18) mentre si costruisce il kernel */
+
 static const char *eu_decode(const uint32_t *w, EuIns *in)
 {
     memset(in, 0, sizeof(*in));
@@ -614,6 +619,11 @@ static const char *eu_decode(const uint32_t *w, EuIns *in)
     }
     case 0x20:                                                  /* jmpi */
         in->jip = (int32_t)eu_bits(w, 127, 96);
+        if (eu_jreg_ok && eu_bits(w, 90, 89) == 1) {            /* eu-salti=on: JIP in un registro (src1 GRF) */
+            in->jreg = 1;
+            in->jip = -1;
+            return eu_dec_src(w, 1, &in->s[1], false, 1);
+        }
         return NULL;
     case 0x22: case 0x24: case 0x28: case 0x29: case 0x2A: case 0x2E:   /* if else break cont halt goto */
         in->jip = (int32_t)eu_bits(w, 127, 96);
@@ -1458,6 +1468,7 @@ static inline void eu_waitset(EuThr *t, uint32_t chans, int target)
 
 /* esegue un thread fino alla scrittura con EOT; 0 = finito bene */
 static bool eu_hasj(int op);
+static int eu_find(const EuIns *ins, int n, int64_t boff);
 
 /* eu-traccia: 8 valori a 32 bit di un registro (byte off) */
 static void eu_trace_reg(const EuThr *t, const char *what, int reg)
@@ -1533,6 +1544,10 @@ static int eu_run(EuThr *t, const EuProg *p, uint32_t *opstat)
             }
         }
         const EuIns *in = &p->ins[ip];
+        if (in->bad) {                                          /* eu-salti=on: istruzione non decodificata */
+            t->err = in->bad;
+            return -1;
+        }
         uint32_t all = in->n >= 32 ? 0xFFFFFFFFu : (1u << in->n) - 1;
         uint32_t em = (in->nomask ? all : (t->act >> in->co)) & all;
         if (opstat) {
@@ -1567,6 +1582,16 @@ static int eu_run(EuThr *t, const EuProg *p, uint32_t *opstat)
         }
         case 0x20: {                                            /* jmpi: salto uniforme */
             bool go = !in->pred || (eu_predmask(t, in) & 1);
+            if (go && in->jreg) {                               /* eu-salti=on: JIP dal registro (canale 0) */
+                int64_t tb = (int64_t)in->boff + in->ilen + eu_geti(t, &in->s[1], 0);
+                int tg = eu_find(p->ins, p->n, tb);
+                if (tg < 0) {
+                    t->err = "jmpi da registro fuori dal kernel";
+                    return -1;
+                }
+                ip = tg;
+                break;
+            }
             ip = go ? in->jip : ip + 1;
             break;
         }
@@ -3154,8 +3179,9 @@ static int eu_cmp_boff(const void *a, const void *b)
 
 /* decodifica seguendo il flusso: dall'inizio e da ogni punto d'arrivo dei salti, fino a un EOT o a un jmpi senza
  * condizione (dopo ci possono essere dati o altri blocchi raggiunti solo con i salti) */
-static EuProg *eu_build(const uint8_t *code, uint32_t max, int stage, GHashTable *miss)
+static EuProg *eu_build(const uint8_t *code, uint32_t max, int stage, GHashTable *miss, bool tol)
 {
+    eu_jreg_ok = tol;
     GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     char mbuf[64];
     EuProg *p = g_new0(EuProg, 1);
@@ -3192,8 +3218,10 @@ static EuProg *eu_build(const uint8_t *code, uint32_t max, int stage, GHashTable
             EuIns *in = &ins[n];
             const char *why = eu_decode(w, in);
             in->boff = off;
+            in->ilen = (uint8_t)len;
+            p->njreg += in->jreg;
             done[off / 8] = 1;
-            if (eu_hasj(in->op)) {
+            if (eu_hasj(in->op) && !in->jreg) {
                 int64_t tj = (in->op == 0x20 ? (int64_t)off + len : (int64_t)off) + in->jip;
                 int64_t tu = (int64_t)off + in->uip;
                 in->jip = (int32_t)tj;                          /* per ora in byte assoluti */
@@ -3232,7 +3260,12 @@ static EuProg *eu_build(const uint8_t *code, uint32_t max, int stage, GHashTable
                     eu_miss(miss, wb);
                 }
             }
-            if (why && !p->bad) {
+            if (why && tol) {                                   /* eu-salti=on: errore solo se si esegue */
+                char ib[120];
+                snprintf(ib, sizeof(ib), "%s (%s, %#x)", why, eu_opname(in->op), in->op);
+                in->bad = g_intern_string(ib);
+                p->nbad++;
+            } else if (why && !p->bad) {
                 p->bad = why == mbuf ? "messaggio" : why;
                 snprintf(p->why, sizeof(p->why), "%s (%s, %#x)", why, eu_opname(in->op), in->op);
             }
@@ -3248,7 +3281,7 @@ static EuProg *eu_build(const uint8_t *code, uint32_t max, int stage, GHashTable
                     break;
                 }
             }
-            if (in->op == 0x20 && !in->pred) {                  /* salto senza condizione: il resto lo dicono i salti */
+            if (in->op == 0x20 && !in->pred && !in->jreg) {     /* salto senza condizione: il resto lo dicono i salti */
                 break;
             }
         }
@@ -3263,13 +3296,20 @@ static EuProg *eu_build(const uint8_t *code, uint32_t max, int stage, GHashTable
     }
     for (int i = 0; i < n && !p->bad; i++) {
         EuIns *in = &ins[i];
-        if (!eu_hasj(in->op)) {
+        if (!eu_hasj(in->op) || in->jreg) {
             continue;
         }
         int j = eu_find(ins, n, in->jip), u = eu_find(ins, n, in->uip);
         bool needj = in->op == 0x22 || in->op == 0x24 || in->op == 0x27 || in->op == 0x20;
         bool needu = in->op == 0x28 || in->op == 0x29 || in->op == 0x2A || in->op == 0x2E;
-        if ((needj && j < 0) || (needu && u < 0)) {
+        if (((needj && j < 0) || (needu && u < 0)) && tol) {    /* eu-salti=on: errore solo se si esegue */
+            if (!in->bad) {
+                char ib[120];
+                snprintf(ib, sizeof(ib), "salto fuori dal kernel (%s)", eu_opname(in->op));
+                in->bad = g_intern_string(ib);
+                p->nbad++;
+            }
+        } else if ((needj && j < 0) || (needu && u < 0)) {
             p->bad = "salto";
             snprintf(p->why, sizeof(p->why), "salto fuori dal kernel (%s)", eu_opname(in->op));
         }
@@ -3302,7 +3342,7 @@ static EuProg *eu_prog(HmlIgd *s, GtCtx *c, Eu *e, uint64_t addr, D3Kernel *k, i
     uint32_t kmax = eu_kmax(s);
     g_autofree uint8_t *code = g_malloc0(kmax);
     d3_rd(s, c, addr, code, kmax);
-    p = eu_build(code, kmax, stage, e->miss);
+    p = eu_build(code, kmax, stage, e->miss, s->eu_salti);
     p->key = key;
     p->hash = k->hash;
     g_hash_table_insert(e->progs, &p->key, p);
@@ -3320,8 +3360,13 @@ static EuProg *eu_prog(HmlIgd *s, GtCtx *c, Eu *e, uint64_t addr, D3Kernel *k, i
             snprintf(forma, sizeof(forma), " (primo EOT a %u, salto più lontano: %s da %u a %u)", p->first_eot,
                      eu_opname(p->far_op), p->far_from, p->far_to);
         }
-        SAY("d3d eu: kernel %s %016" PRIx64 ": %d istruzioni, %u byte%s, %s%s", stage ? "PS" : "VS", p->hash, p->n,
-            p->size, forma, p->bad ? "non eseguibile: " : "eseguibile", p->bad ? p->why : "");
+        char tolb[80] = "";
+        if (p->nbad || p->njreg) {
+            snprintf(tolb, sizeof(tolb), " (eu-salti: %d istruzioni non decodificate, %d jmpi da registro)", p->nbad,
+                     p->njreg);
+        }
+        SAY("d3d eu: kernel %s %016" PRIx64 ": %d istruzioni, %u byte%s, %s%s%s", stage ? "PS" : "VS", p->hash, p->n,
+            p->size, forma, p->bad ? "non eseguibile: " : "eseguibile", p->bad ? p->why : "", tolb);
     }
     return p;
 }
@@ -3432,6 +3477,7 @@ static int eu_vs(EuDraw *dw, const EuProg *p, int base, int cnt, uint32_t (*attr
 /* --- rasterizzazione e PS ------------------------------------------------------------------------------------ */
 typedef struct EuPs {
     const EuProg *p;
+    uint64_t hash0;                 /* hash del primo kernel del PS (quello delle righe a3d), per eu-traccia */
     int width, grf, nattr, nconst, halves;
     uint32_t bary;                  /* 3DSTATE_WM: modi baricentrici */
     bool srcz, srcw, cover, posoff, attr_en;
@@ -3563,6 +3609,9 @@ static void eu_ps_thread(EuDraw *dw, EuPs *ps, const EuVtx *v[3], const float bc
     t->dw = dw;
     e->ps_thr++;
     t->trace = eu_trace_want(dw->s, e, ps->p->hash);
+    if (!t->trace && ps->hash0 != ps->p->hash) {
+        t->trace = eu_trace_want(dw->s, e, ps->hash0);
+    }
     if (t->trace) {
         t->trace_n = e->trace_thr;
         SAY("eu traccia %016" PRIx64 " t%d: PS SIMD%d, %d subspan, disp %08x, GRF dati %d, costanti %d, attributi %d, "
@@ -3831,6 +3880,7 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
     ninst = MIN(ninst, 64u);
     /* il PS: carico fisso */
     ps->p = fp;
+    ps->hash0 = pk->hash;                                       /* l'hash che usa l'attribuzione (primo kernel) */
     ps->width = width;
     ps->halves = width == 32 ? 2 : 1;
     ps->bary = (st->wm[1] >> 11) & 0x3F;

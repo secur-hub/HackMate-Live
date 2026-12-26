@@ -270,6 +270,7 @@ struct HmlIgd {
     uint32_t eu_tempo, eu_kmax;
     bool eu_lod;
     char *eu_trace;                /* eu-traccia=HASH:HASH (F18): valori istruzione per istruzione dei primi thread */
+    bool eu_salti;                 /* eu-salti=on (F18): jmpi da registro; istruzioni non decodificate = errore solo se eseguite */
     /* F12 (spenti di base): attribuzione=on (chi ha scritto ogni punto dello schermo, righe «a3d»), pulizia-gen9=on
      * (colore delle pulizie veloci dalle DW12-15 della superficie), maschere=on (texture a un canale come copertura) */
     bool d3attr, d3clr9, d3mask;
@@ -2841,6 +2842,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_UINT32("eu-kernel", HmlIgd, eu_kmax, 16384),           /* F18: byte di kernel letti (fino a 262144) */
     DEFINE_PROP_BOOL("eu-lod", HmlIgd, eu_lod, false),                 /* F18: mip, LOD e filtro trilineare */
     DEFINE_PROP_STRING("eu-traccia", HmlIgd, eu_trace),                /* F18: kernel da seguire (hash, separati da :) */
+    DEFINE_PROP_BOOL("eu-salti", HmlIgd, eu_salti, false),             /* F18: jmpi da registro, decodifica tollerante */
     DEFINE_PROP_BOOL("inventario", HmlIgd, inv, false),               /* F9: che cosa arriva ai motori (righe «inv») */
     DEFINE_PROP_BOOL("blitter", HmlIgd, blit, false),                  /* F9: XY_SRC_COPY/FAST_COPY/COLOR_BLT eseguiti */                /* prova: disegna i 3DPRIMITIVE (hml-igd-3d.h) */
     DEFINE_PROP_BOOL("attribuzione", HmlIgd, d3attr, false),           /* F12: chi scrive i punti dello schermo (righe «a3d») */

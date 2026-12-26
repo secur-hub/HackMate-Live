@@ -35,7 +35,7 @@ typedef struct { int x; } AddressSpace, MemoryRegion;
 static uint8_t *mem;
 
 typedef struct HmlIgd {
-    bool d3d, eu, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr, eu_lod;
+    bool d3d, eu, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr, eu_lod, eu_salti;
     uint32_t eu_tempo, eu_kmax;
     char *eu_trace;
     struct D3 *d3;
@@ -727,7 +727,7 @@ static void prova_istruzioni(void)
     uint32_t wh = BR(0x27, 8, 1);
     patch(wh, (int32_t)top - (int32_t)wh, 0);
     SENDI(8, 0, 0, 0, desc(1, 0, false, 0), true, 0x31);
-    EuProg *p = eu_build(code, kn, 0, NULL);
+    EuProg *p = eu_build(code, kn, 0, NULL, false);
     controlla(p->bad == NULL, "kernel di prova decodificato");
     if (p->bad) {
         printf("    motivo: %s\n", p->why);
@@ -761,6 +761,74 @@ static void prova_istruzioni(void)
     controlla(fabsf(h29 - 0.6667f) < 0.001f && p->ins[0].fastf == 0, "mezza precisione sulla strada veloce, jmpi sopra i dati");
     g_free(p->ins);
     g_free(p);
+    g_free(t);
+}
+
+
+/* F18, eu-salti=on: jmpi con il salto in un registro e un'istruzione che non si sa fare (call) in un ramo else mai
+ * preso: si esegue; se il ramo si prende, errore del thread (non del kernel intero) */
+static EuProg *salti_kernel(uint8_t *code, int cm, bool tol)
+{
+    kp = code;
+    kn = 0;
+    A1(0x01, 1, G(40, 0, T_D), IM(16, I_D));                   /* g40.0 = 16: si salta un'istruzione */
+    {
+        uint32_t w[4] = { 0 };
+        eu_setbits(w, 6, 0, 0x20);
+        eu_setbits(w, 90, 89, 1);
+        eu_setbits(w, 94, 91, T_D);
+        eu_setbits(w, 108, 101, 40);
+        put(w);
+    }
+    A1(0x01, 8, G(41, 0, T_D), IM(1, I_D));                    /* saltata */
+    A1(0x01, 8, G(42, 0, T_D), IM(2, I_D));
+    {
+        uint32_t w[4];
+        alu(w, 0x10, 8, FLG(), G(42, 0, T_D), IM(100, I_D), cm);
+        eu_setbits(w, 36, 35, 0);
+        eu_setbits(w, 60, 53, 0);
+        put(w);
+    }
+    uint32_t i_if = BR(0x22, 8, 1);
+    A1(0x01, 8, G(43, 0, T_D), IM(3, I_D));
+    uint32_t i_else = BR(0x24, 8, 0);
+    {
+        uint32_t junk[4] = { 0x2C | 3u << 21, 0, 0, 0 };
+        put(junk);
+    }
+    uint32_t i_endif = BR(0x25, 8, 0);
+    patch(i_if, (int32_t)(i_else - i_if), (int32_t)(i_endif - i_if));
+    patch(i_else, (int32_t)(i_endif - i_else), (int32_t)(i_endif - i_else));
+    patch(i_endif, 16, 0);
+    SENDI(8, 0, 0, 0, desc(1, 0, false, 0), true, 0x31);
+    return eu_build(code, kn, 1, NULL, tol);
+}
+
+static void prova_salti(void)
+{
+    static uint8_t code[1024];
+    EuThr *t = g_malloc0(sizeof(EuThr));
+    EuDraw dw = { 0 };
+    Eu e0 = { 0 };
+    dw.e = &e0;
+    t->dw = &dw;
+    EuProg *p0 = salti_kernel(code, 5, false);
+    controlla(p0->bad != NULL, "eu-salti spento: kernel con call non eseguibile (come prima)");
+    EuProg *p = salti_kernel(code, 5, true);
+    printf("    eu-salti: motivo %s, non decodificate %d, jmpi da registro %d\n", p->bad ? p->why : "-", p->nbad, p->njreg);
+    controlla(!p->bad && p->nbad == 1 && p->njreg == 1, "eu-salti: kernel eseguibile, call segnata, jmpi da registro");
+    memset(t->r, 0, EU_R_SIZE);
+    t->disp = 0xFF;
+    int rc = eu_run(t, p, NULL);
+    int32_t *g = (int32_t *)t->r;
+    controlla(rc == 0 && g[41 * 8] == 0 && g[42 * 8 + 7] == 2 && g[43 * 8 + 3] == 3, "jmpi da registro e ramo else mai preso");
+    EuProg *p2 = salti_kernel(code, 3, true);                   /* g42 > 100 falso: si entra nell'else con la call */
+    memset(t->r, 0, EU_R_SIZE);
+    t->err = NULL;
+    rc = eu_run(t, p2, NULL);
+    printf("    eu-salti, ramo preso: rc %d, errore %s\n", rc, t->err ? t->err : "-");
+    controlla(rc < 0 && t->err && strstr(t->err, "call"), "istruzione non decodificata eseguita: errore del thread");
+    g_free(p0->ins); g_free(p0); g_free(p->ins); g_free(p); g_free(p2->ins); g_free(p2);
     g_free(t);
 }
 
@@ -1122,6 +1190,7 @@ int main(void)
     }
     mem = g_malloc0(MEM);
     prova_istruzioni();
+    prova_salti();
     HmlIgd s = { .d3d = true, .eu = true };
     GtCtx c = { .e = 0, .lrca = 0x1000 };
     prova(&s, &c);
