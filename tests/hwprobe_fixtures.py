@@ -77,6 +77,7 @@ PCI_IDS = {
         0xf1a6: "SSD DC P4101/Pro 7600p/760p/E 6100p Series",
     }),
     0x1002: ("Advanced Micro Devices, Inc. [AMD/ATI]", {
+        0x73ff: "Navi 23 [Radeon RX 6600/6600 XT/6600M]",
         0x67df: "Ellesmere [Radeon RX 470/480/570/570X/580/580X/590]",
         0xaaf0: "Ellesmere HDMI Audio [Radeon RX 470/480 / 570/580/590]",
         0x1638: "Cezanne [Radeon Vega Series / Radeon Vega Mobile Series]",

@@ -13,7 +13,7 @@ Wi-Fi identity tables).  Stambha moves fast: when in doubt the wording says
 
 ``assess(facts)`` returns::
 
-    {"version": "0.6.6",
+    {"version": "0.6.7",
      "verdict": "ok" | "experimental" | "no" | "unknown",
      "todo": <number of things to fix first>,
      "items": [{"id", "level", "title", "detail", "fix"}, ...],
@@ -28,6 +28,7 @@ requirements are met.
 
 ``ok``            every published requirement is met (after the fixes listed)
 ``experimental``  it can start, but only on graphics Stambha calls experimental
+                  (built-in Intel and Ryzen graphics, since 0.6.7)
 ``no``            a requirement that cannot be fixed by a setting is not met
 ``unknown``       the hardware could not be read
 
@@ -41,7 +42,7 @@ import re
 from .i18n import _
 from .reconcile import reconcile
 
-REQUIREMENTS_VERSION = "0.6.6"
+REQUIREMENTS_VERSION = "0.6.7"
 VERDICTS = ("ok", "experimental", "no", "unknown")
 LEVELS = ("block", "warn", "info", "ok")
 SPEEDS = ("good", "fair", "slow")
@@ -67,25 +68,34 @@ _NVIDIA_CHIPS = (
     (0x2b80, 0x2bff), (0x2c00, 0x2cff), (0x2d00, 0x2dff), (0x2f00, 0x2f7f),   # Blackwell: RTX 50
 )
 
-_AMD_LISTED = re.compile(r"Navi\s?(2[1-4]|3[1-3])\b|RX\s?[67]\d{3}", re.I)
-_AMD_TESTING = re.compile(r"Navi\s?4[48]\b|RX\s?9\d{3}", re.I)
+# Radeon RX 6000, 7000 and 9000 (RDNA 2, 3 and 4): "work" since 0.6.7, where
+# 0.6.6 called RX 6000/7000 experimental and RX 9000 in testing.
+_AMD_LISTED = re.compile(r"Navi\s?(2[1-4]|3[1-3]|4[48])\b|RX\s?[679]\d{3}", re.I)
 
 # Wi-Fi, "vendor:device" -> chip.  WORKS: macOS's own Wi-Fi menu works
 # according to the README.  EXPERIMENTAL: listed there as experimental.
 _WIFI_WORKS = {
     "10ec:c852": "Realtek RTL8852CE",
     "14c3:7922": "MediaTek MT7922", "14c3:0616": "MediaTek MT7922", "0b48:7922": "MediaTek MT7922",
+    # working since 0.6.7 (experimental in 0.6.6)
+    "14c3:7961": "MediaTek MT7921", "14c3:0608": "MediaTek MT7921",
 }
 _WIFI_EXPERIMENTAL = {
     "8086:2723": "Intel AX200", "8086:2725": "Intel AX210",
     "8086:a840": "Intel BE201", "8086:7740": "Intel BE201", "8086:4d40": "Intel BE201",
-    "14c3:7961": "MediaTek MT7921", "14c3:0608": "MediaTek MT7921",
     "14c3:7925": "MediaTek MT7925", "14c3:0717": "MediaTek MT7925", "14c3:7902": "MediaTek MT7902",
     "10ec:c822": "Realtek RTL8822CE", "10ec:c82f": "Realtek RTL8822CE",
     # new in 0.6.6
     "14c3:7920": "MediaTek MT7920", "10ec:c821": "Realtek RTL8821CE",
     "10ec:b852": "Realtek RTL8852BE", "10ec:b85b": "Realtek RTL8852BE",
     "14e4:43a3": "Broadcom BCM4350 (DW1820A)",
+    # new in 0.6.7
+    "8086:272b": "Intel BE200",
+}
+# Cards Stambha drives only with a boot option of its own (0.6.7):
+# "vendor:device" -> (chip, option).
+_WIFI_OPTION = {
+    "8086:3166": ("Intel Wireless-AC 3165", "--intel-wifi-7000"),
 }
 # Intel built-in graphics with a known problem in the release notes of the
 # version above: the GPU starts but the desktop can stay black (Lunar Lake),
@@ -124,9 +134,10 @@ def gpu_class(gpu: dict, cpu_generation: int = 0) -> str:
             return "ok"
         return "no"
     if vendor == "amd":
-        if gpu.get("role") == "dgpu" and (_AMD_LISTED.search(name) or _AMD_TESTING.search(name)):
-            return "experimental"
-        return "no"
+        if gpu.get("role") == "dgpu":
+            return "ok" if _AMD_LISTED.search(name) else "no"
+        # Ryzen built-in graphics: experimental since 0.6.7
+        return "experimental" if gpu.get("role") == "igpu" else "no"
     if vendor == "intel":
         # "from 6th generation Core processors on" in Stambha's sources; the
         # README names Iris Xe and UHD.
@@ -137,9 +148,11 @@ def gpu_class(gpu: dict, cpu_generation: int = 0) -> str:
 
 
 def wifi_class(card: dict) -> tuple[str, str]:
-    """('works' | 'experimental' | 'depends' | 'no', chip name) for one Wi-Fi card."""
+    """('works' | 'experimental' | 'option' | 'depends' | 'no', chip name) for one Wi-Fi card."""
     ids = (card.get("ids") or "").lower()
     name = card.get("device_name") or card.get("name") or ids
+    if ids in _WIFI_OPTION:
+        return "option", _WIFI_OPTION[ids][0]
     if ids in _WIFI_WORKS:
         return "works", _WIFI_WORKS[ids]
     if ids in _WIFI_EXPERIMENTAL:
@@ -199,6 +212,12 @@ def _graphics(facts, ctx, out):
         k == "experimental" and g.get("role") == "dgpu" for k, g in classes)
     chosen = next((g for k, g in classes if k == best), None)
     label = (chosen or {}).get("device_name") or (chosen or {}).get("name") or ""
+    ctx["gpu_vendor"] = (chosen or {}).get("vendor")
+    if best == "ok" and chosen.get("vendor") == "amd":
+        out.append(_item("gpu", "ok", _("Scheda video supportata"),
+                         _("{name}: secondo Stambha le Radeon RX 6000, 7000 e 9000 funzionano, anche se "
+                           "qualche app può disegnare male.").format(name=label)))
+        return
     if best == "ok":
         out.append(_item("gpu", "ok", _("Scheda video supportata"),
                          _("{name}: è tra le NVIDIA che Stambha accelera (GTX 16, RTX 20/30/40/50).").format(
@@ -213,14 +232,14 @@ def _graphics(facts, ctx, out):
         return
     if best == "experimental":
         if chosen.get("vendor") == "amd":
-            detail = _("{name}: Stambha dichiara le Radeon RX 6000 e RX 7000 capaci di avviare macOS, ma ancora "
-                       "sperimentali (le RX 9000 sono in prova).").format(name=label)
+            detail = _("{name}: Stambha dichiara la grafica integrata dei Ryzen capace di arrivare alla "
+                       "scrivania di macOS su alcuni PC, ma ancora sperimentale.").format(name=label)
         else:
             detail = _("{name}: Stambha dichiara la grafica integrata Intel (Iris Xe, UHD) capace di arrivare "
                        "alla scrivania di macOS, ma ancora sperimentale.").format(name=label)
         out.append(_item("gpu", "warn", _("Scheda video: supporto sperimentale"), detail,
-                         _("Si può provare, mettendo in conto blocchi e lentezza. Il supporto pieno oggi è solo "
-                           "per le NVIDIA GTX 16 e RTX 20/30/40/50.")))
+                         _("Si può provare, mettendo in conto blocchi e lentezza. Il supporto pieno oggi è per "
+                           "le NVIDIA GTX 16 e RTX 20/30/40/50 e le Radeon RX 6000/7000/9000.")))
         if chosen.get("vendor") == "intel":
             _intel_known_issue(chosen, label, out)
         return
@@ -234,8 +253,8 @@ def _graphics(facts, ctx, out):
         detail = _("{names}: non è tra le schede che Stambha sa usare. Le NVIDIA GTX 10 e precedenti, le AMD "
                    "fino alla serie RX 5000 e le grafiche Intel più vecchie non sono previste.").format(names=names)
     out.append(_item("gpu", "block", _("Scheda video non supportata da Stambha"), detail,
-                     _("Serve una NVIDIA GeForce GTX 16 o RTX 20/30/40/50 (in via sperimentale: Radeon RX "
-                       "6000/7000, grafica integrata Intel recente).")))
+                     _("Serve una NVIDIA GeForce GTX 16 o RTX 20/30/40/50 oppure una Radeon RX 6000/7000/9000 "
+                       "(in via sperimentale: grafica integrata Intel recente o dei Ryzen).")))
 
 
 def _intel_known_issue(gpu: dict, label: str, out: list) -> None:
@@ -268,7 +287,7 @@ def _memory(facts, ctx, out):
                          _("Memoria rilevata: circa {gb} GB. La grafica integrata prende in prestito parte della "
                            "RAM: in questo caso Stambha ne consiglia almeno 12. Con 8 GB ora si può provare, in "
                            "via sperimentale.").format(gb=gb),
-                         _("Aggiungi memoria RAM, oppure usa una scheda video NVIDIA dedicata.")))
+                         _("Aggiungi memoria RAM, oppure usa una scheda video dedicata supportata (NVIDIA o Radeon).")))
     elif installed < RAM_GOOD_MB:
         out.append(_item("ram", "ok", _("Memoria sufficiente"),
                          _("Memoria rilevata: circa {gb} GB. Bastano, ma Stambha ne consiglia 16.").format(gb=gb)))
@@ -352,7 +371,7 @@ def _network(facts, ctx, out):
     known_eth = [e for e in eth if (e.get("ids") or "")[:4].lower() in _ETHERNET_VENDORS]
     cards = [(wifi_class(w), w) for w in net.get("wifi") or []]
     good = [chip for (kind, chip), _w in cards if kind == "works"]
-    maybe = [chip for (kind, chip), _w in cards if kind in ("experimental", "depends")]
+    maybe = [chip for (kind, chip), _w in cards if kind in ("experimental", "option", "depends")]
     bad = [chip for (kind, chip), _w in cards if kind == "no"]
     if known_eth:
         e = known_eth[0]
@@ -364,8 +383,13 @@ def _network(facts, ctx, out):
                          _("{name}: secondo Stambha funziona dal menu Wi-Fi di macOS.").format(name=good[0])))
     elif maybe:
         kinds = {kind for (kind, _chip), _w in cards}
+        option = next((_WIFI_OPTION[(w.get("ids") or "").lower()][1] for (kind, _c), w in cards
+                       if kind == "option"), "")
         if "experimental" in kinds:
             detail = _("{name}: Stambha lo indica come sperimentale.").format(name=maybe[0])
+        elif option:
+            detail = _("{name}: Stambha lo usa solo con l'opzione di avvio {option} (per il Bluetooth serve "
+                       "anche --intel-bluetooth-rom).").format(name=maybe[0], option=option)
         else:
             detail = _("{name}: funziona se il modulo radio è un AX201 o un AX211; i più vecchi (9560, 9462) "
                        "non sono supportati.").format(name=maybe[0])
@@ -422,6 +446,8 @@ def speed(facts: dict, ctx: dict) -> dict:
     if ctx.get("igpu_only"):
         brakes.append(_brake("grafica", "mild", _(
             "Grafica integrata: è meno potente di una scheda dedicata e usa la memoria del computer.")))
+    elif ctx.get("gpu") == "ok" and ctx.get("gpu_vendor") == "amd":
+        helps.append(_("scheda video Radeon supportata"))
     elif ctx.get("gpu") == "ok":
         helps.append(_("scheda video NVIDIA supportata"))
 
@@ -467,7 +493,7 @@ def assess(facts: dict, profile: dict | None = None) -> dict:
         "generation": generation if (facts.get("cpu") or {}).get("vendor") == "intel" else 0,
         "laptop": (profile.get("platform") or (facts.get("platform") or {}).get("form_factor")) == "laptop",
         "vm": bool((fw.get("virtual_machine") or {}).get("value")),
-        "gpu": "no", "igpu_only": False,
+        "gpu": "no", "gpu_vendor": None, "igpu_only": False,
     }
     out: list[dict] = []
     for step in (_cpu, _graphics, _memory, _firmware, _disk, _network):

@@ -663,14 +663,16 @@ EN: dict[str, str] = {
         'Stambha draws with the NVIDIA card. If the built-in screen is wired to the integrated graphics, each frame is copied from one card to the other and the picture is slower.',
     'Se il BIOS o il programma del produttore ha un selettore della grafica (MUX), scegli la modalità «solo scheda dedicata» (dGPU only).':
         'If the BIOS or the manufacturer\'s utility has a graphics switch (MUX), choose the "discrete graphics only" (dGPU only) mode.',
-    '{name}: Stambha dichiara le Radeon RX 6000 e RX 7000 capaci di avviare macOS, ma ancora sperimentali (le RX 9000 sono in prova).':
-        '{name}: Stambha says Radeon RX 6000 and RX 7000 cards boot macOS, but calls them experimental (RX 9000 is in testing).',
+    '{name}: Stambha dichiara la grafica integrata dei Ryzen capace di arrivare alla scrivania di macOS su alcuni PC, ma ancora sperimentale.':
+        '{name}: Stambha says Ryzen built-in graphics reach the macOS desktop on some PCs, but calls them experimental.',
+    '{name}: secondo Stambha le Radeon RX 6000, 7000 e 9000 funzionano, anche se qualche app può disegnare male.':
+        '{name}: according to Stambha, Radeon RX 6000, 7000 and 9000 cards work, though some apps may draw wrong.',
     '{name}: Stambha dichiara la grafica integrata Intel (Iris Xe, UHD) capace di arrivare alla scrivania di macOS, ma ancora sperimentale.':
         '{name}: Stambha says Intel built-in graphics (Iris Xe, UHD) reach the macOS desktop, but calls them experimental.',
     'Scheda video: supporto sperimentale':
         'Graphics card: experimental support',
-    'Si può provare, mettendo in conto blocchi e lentezza. Il supporto pieno oggi è solo per le NVIDIA GTX 16 e RTX 20/30/40/50.':
-        'You can try, expecting freezes and slowness. Full support today is only for NVIDIA GTX 16 and RTX 20/30/40/50 cards.',
+    'Si può provare, mettendo in conto blocchi e lentezza. Il supporto pieno oggi è per le NVIDIA GTX 16 e RTX 20/30/40/50 e le Radeon RX 6000/7000/9000.':
+        'You can try, expecting freezes and slowness. Full support today is for NVIDIA GTX 16 and RTX 20/30/40/50 and Radeon RX 6000/7000/9000 cards.',
     'Questa è una macchina virtuale: Stambha ha bisogno della scheda video di un PC reale.':
         'This is a virtual machine: Stambha needs the graphics card of a real PC.',
     'Non ho riconosciuto alcuna scheda video.':
@@ -679,8 +681,8 @@ EN: dict[str, str] = {
         '{names}: not one of the cards Stambha can use. NVIDIA GTX 10 and earlier, AMD up to the RX 5000 series and older Intel graphics are not covered.',
     'Scheda video non supportata da Stambha':
         'Graphics card not supported by Stambha',
-    'Serve una NVIDIA GeForce GTX 16 o RTX 20/30/40/50 (in via sperimentale: Radeon RX 6000/7000, grafica integrata Intel recente).':
-        'An NVIDIA GeForce GTX 16 or RTX 20/30/40/50 is needed (experimentally: Radeon RX 6000/7000, recent Intel built-in graphics).',
+    'Serve una NVIDIA GeForce GTX 16 o RTX 20/30/40/50 oppure una Radeon RX 6000/7000/9000 (in via sperimentale: grafica integrata Intel recente o dei Ryzen).':
+        'An NVIDIA GeForce GTX 16 or RTX 20/30/40/50 or a Radeon RX 6000/7000/9000 is needed (experimentally: recent Intel or Ryzen built-in graphics).',
     'Poca memoria per Stambha':
         'Not enough memory for Stambha',
     'Memoria rilevata: circa {gb} GB. Stambha ne richiede almeno 8 (16 consigliati).':
@@ -703,8 +705,8 @@ EN: dict[str, str] = {
         '{name}: according to Stambha, Lunar Lake graphics now start, but the macOS desktop can stay black with only the pointer.',
     "Si può provare, ma è probabile che non si arrivi alla scrivania.":
         'You can try, but it will probably not reach the desktop.',
-    'Aggiungi memoria RAM, oppure usa una scheda video NVIDIA dedicata.':
-        'Add RAM, or use a discrete NVIDIA graphics card.',
+    'Aggiungi memoria RAM, oppure usa una scheda video dedicata supportata (NVIDIA o Radeon).':
+        'Add RAM, or use a supported discrete graphics card (NVIDIA or Radeon).',
     'Memoria sufficiente':
         'Enough memory',
     'Memoria rilevata: circa {gb} GB. Bastano, ma Stambha ne consiglia 16.':
@@ -761,6 +763,8 @@ EN: dict[str, str] = {
         'Wi-Fi: it might work',
     '{name}: Stambha lo indica come sperimentale.':
         '{name}: Stambha lists it as experimental.',
+    "{name}: Stambha lo usa solo con l'opzione di avvio {option} (per il Bluetooth serve anche --intel-bluetooth-rom).":
+        '{name}: Stambha drives it only with the boot option {option} (its Bluetooth also needs --intel-bluetooth-rom).',
     '{name}: funziona se il modulo radio è un AX201 o un AX211; i più vecchi (9560, 9462) non sono supportati.':
         '{name}: it works if the radio module is an AX201 or an AX211; older ones (9560, 9462) are not supported.',
     "Per l'installazione è più sicuro il cavo di rete.":
@@ -793,6 +797,7 @@ EN: dict[str, str] = {
     'Grafica integrata: è meno potente di una scheda dedicata e usa la memoria del computer.':
         'Built-in graphics: less powerful than a dedicated card, and they use the computer\'s memory.',
     'scheda video NVIDIA supportata': 'supported NVIDIA graphics card',
+    'scheda video Radeon supportata': 'supported Radeon graphics card',
     'disco NVMe': 'NVMe disk',
     'Disco meccanico (HDD): macOS si avvia e apre i programmi molto lentamente. Meglio un SSD.':
         'Mechanical disk (HDD): macOS boots and opens programs very slowly. An SSD is better.',

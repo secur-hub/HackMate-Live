@@ -10,7 +10,7 @@
 # 3. Lo avvia sulla chiavetta scelta nella guida ("stambha create").
 # Lo strumento è compilato per glibc: su Alpine gira con gcompat più una
 # piccola libreria di compatibilità (vedi config/glibc-shim.c).
-# Parametro kernel: hml.stambha=0.6.5 (usa quella versione invece dell'ultima;
+# Parametro kernel: hml.stambha=0.6.7 (usa quella versione invece dell'ultima;
 # vale anche per una beta, 0.6.7-beta.3), hml.stambha=beta (l'ultima beta).
 
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -25,7 +25,7 @@ SHIM=${HML_STAMBHA_SHIM:-$LIB/libhml-glibc-shim.so}
 
 STAMBHA_REPO=https://github.com/garvitsurana271/stambha
 # Usata solo se non si riesce a sapere qual è l'ultima versione.
-STAMBHA_FALLBACK_VERSION=0.6.5
+STAMBHA_FALLBACK_VERSION=0.6.7
 # shellcheck source=/dev/null
 CONF=${HML_STAMBHA_CONF:-/etc/hackmate-live/stambha.conf}
 [ -r "$CONF" ] && . "$CONF"

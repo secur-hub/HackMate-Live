@@ -185,10 +185,10 @@ non lo sostituisce e non lo modifica.
   rende né più veloce né più compatibile.
 - **Non collaudato qui fino in fondo** (vedi sopra): la creazione della
   chiavetta e l'avvio di macOS 27 sono da confermare su hardware reale.
-- **Il controllo dei requisiti è una fotografia di Stambha 0.6.6**
+- **Il controllo dei requisiti è una fotografia di Stambha 0.6.7**
   (dicembre 2026), ricavata dalla sua documentazione e dalle tabelle del
-  suo codice: schede video NVIDIA per ID PCI, schede AMD e Intel
-  «sperimentali», Wi-Fi supportati. Stambha cambia in fretta: una versione
+  suo codice: schede video NVIDIA e AMD per ID PCI, grafica integrata
+  «sperimentale», Wi-Fi supportati. Stambha cambia in fretta: una versione
   successiva può supportare hardware che qui risulta «non adatto», o il
   contrario. L'esito è un'indicazione, non una garanzia: «requisiti
   soddisfatti» non promette che macOS 27 si avvii. La guida lascia
@@ -210,7 +210,7 @@ non lo sostituisce e non lo modifica.
   rete questa strada non parte.
 - **Strumento compilato per glibc**: gira su Alpine grazie a `gcompat`,
   `libgcc` e a una libreria di una funzione (`config/glibc-shim.c`).
-  Provato con le versioni 0.6.5, 0.6.6 e 0.6.7-beta.3; se una versione futura richiedesse altre
+  Provato con le versioni 0.6.5, 0.6.6, 0.6.7-beta.3 e 0.6.7; se una versione futura richiedesse altre
   funzioni di glibc non partirebbe, e HackMate-Live lo dice invece di
   proseguire («Questa versione di Stambha non parte»). In quel caso
   `hml.stambha=0.6.5` permette di tornare a una versione che funziona.
