@@ -24,14 +24,15 @@
  * Si include da hml-igd.c dopo hml-igd-3d.h, con HML_EU definito.
  */
 
-#define EU_MAXINS     2048           /* istruzioni per kernel */
+#define EU_MAXINS     8192           /* istruzioni per kernel (con eu-kernel=65536 i kernel arrivano a 64 KB) */
 #define EU_MAXVERT    4096           /* vertici per disegno eseguiti dal VS */
 #define EU_VUE        64             /* posti da 128 bit nella VUE */
 #define EU_MAXATTR    33             /* attributi d'ingresso del VS (vertex element + SGVS) */
 #define EU_STEPS      200000         /* istruzioni al massimo per thread (protezione dai cicli) */
 #define EU_SAY_BAD    40             /* righe «kernel non eseguibile» al massimo */
 #define EU_SCRATCH    (128 * 1024)   /* memoria scratch del thread (offset di 12 bit in registri) */
-#define EU_BUDGET_NS  600000000      /* tempo per secondo oltre il quale i disegni tornano a disegno-3d */
+#define EU_BUDGET_NS  600000000      /* tempo per secondo oltre il quale i disegni tornano a disegno-3d (eu-tempo=60) */
+#define EU_KMAX_MAX   65536          /* eu-kernel: byte di kernel letti al massimo */
 
 /* spazio dei registri di un thread: GRF, poi accumulatori, flag, indirizzi, zeri e un pozzo per le scritture nulle */
 #define EU_R_GRF      0
@@ -44,6 +45,18 @@
 #define EU_R_SIZE     5120
 
 enum { EU_UD, EU_D, EU_UW, EU_W, EU_UB, EU_B, EU_DF, EU_F, EU_UQ, EU_Q, EU_HF, EU_V, EU_UV, EU_VF, EU_TBAD };
+/* F18: eu-tempo (percentuale del secondo, 100 = senza limite) ed eu-kernel (byte di kernel letti) */
+static inline uint32_t eu_tempo_pct(const HmlIgd *s)
+{
+    return s->eu_tempo ? s->eu_tempo : 60;
+}
+
+static inline uint32_t eu_kmax(const HmlIgd *s)
+{
+    uint32_t k = s->eu_kmax ? s->eu_kmax : D3_KMAX;
+    return k < 1024 ? 1024 : k > EU_KMAX_MAX ? EU_KMAX_MAX : k & ~7u;
+}
+
 static const uint8_t eu_tsize[EU_TBAD + 1] = { 4, 4, 2, 2, 1, 1, 8, 4, 8, 8, 2, 2, 2, 4, 4 };
 static const uint8_t eu_treg[16] = { EU_UD, EU_D, EU_UW, EU_W, EU_UB, EU_B, EU_DF, EU_F, EU_UQ, EU_Q, EU_HF,
                                      EU_TBAD, EU_TBAD, EU_TBAD, EU_TBAD, EU_TBAD };
@@ -1807,6 +1820,12 @@ typedef struct EuTex {
     bool tried, ok;
     D3Surf f;
     const EuFmt *fmt;
+    /* eu-lod=on (F18): livelli mip. smin = Surface Min LOD, nmip = MIP Count (livelli in più dopo smin), base = Base Mip
+     * Level (U4.1, per il filtro mip NONE); lox/loy = posizione di ogni livello nella superficie (punti) */
+    bool mip;
+    uint8_t smin, nmip;
+    float base;
+    uint32_t lox[16], loy[16];
 } EuTex;
 
 typedef struct EuRT {
@@ -1814,6 +1833,7 @@ typedef struct EuRT {
     D3Surf f;
     const EuFmt *fmt;
     uint32_t e0;                    /* BLEND_STATE_ENTRY DW0 */
+    uint32_t ox, oy;                /* eu-lod=on (F18): posizione del LOD (e della fetta) in cui si disegna */
 } EuRT;
 
 typedef struct Eu {
@@ -1828,6 +1848,10 @@ typedef struct Eu {
     uint32_t nprog_vs, nprog_ps, bad_vs, bad_ps, said_bad, said_draws;
     uint32_t opstat[128], slowop[128];
     uint32_t fmt_rt[512], fmt_tex[512];      /* formati visti (per disegno): render target e texture */
+    /* eu-lod=on (F18): campionature a un livello oltre il primo, disegni che ne hanno, livelli usati, texture con più
+     * livelli, render target a un LOD > 0 o in una fetta; texture con i canali scambiati (SCS non R, G, B, A) per formato */
+    uint64_t lod_samples, lod_draws, lod_hist[16], mip_tex, rt_lod;
+    uint32_t fmt_scs[512];
     uint32_t msg[16][32];           /* SFID x tipo di messaggio */
     uint32_t acf_seen[4];
     uint64_t last_said;
@@ -1852,6 +1876,7 @@ typedef struct EuDraw {
     EuTex tex[64];
     float blendk[4];
     bool blend_on;
+    bool lod_any;                   /* eu-lod=on: il disegno ha campionato un livello oltre il primo */
     uint64_t pixels;
 } EuDraw;
 
@@ -1948,6 +1973,44 @@ static void eu_cmd(HmlIgd *s, GtCtx *c, D3State *st3, const uint32_t *cmd, uint3
 }
 
 /* --- superfici per il PS e i messaggi -------------------------------------------------------------------------- */
+/* eu-lod=on (F18): posizione in punti del livello mip lev di una superficie 2D di Gen9 (PRM Skylake, «Surface Layout
+ * and Tiling», 2D Surfaces: LOD0 in alto a sinistra, LOD1 sotto LOD0, LOD2 a destra di LOD1, ogni altro sotto il
+ * precedente; larghezze allineate a HALIGN e altezze a VALIGN, in punti), più la fetta dell'array (Minimum Array
+ * Element x QPitch; il campo QPitch vale le righe / 4) */
+static void eu_mip_pos(const D3Surf *f, int lev, uint32_t *ox, uint32_t *oy)
+{
+    static const uint32_t al[4] = { 4, 4, 8, 16 };
+    uint32_t ha = al[(f->raw[0] >> 14) & 3], va = al[(f->raw[0] >> 16) & 3];
+    uint32_t w0 = f->w, h0 = f->h, x = 0, y = 0;
+    for (int l = 1; l <= lev; l++) {
+        if (l == 1) {
+            y = (h0 + va - 1) / va * va;
+        } else if (l == 2) {
+            uint32_t w1 = MAX(1u, w0 >> 1);
+            x = (w1 + ha - 1) / ha * ha;
+        } else {
+            uint32_t hp = MAX(1u, h0 >> (l - 1));
+            y += (hp + va - 1) / va * va;
+        }
+    }
+    if ((f->raw[0] >> 28) & 1) {                                /* Surface Array: Minimum Array Element */
+        y += ((f->raw[4] >> 7) & 0x7FF) * ((f->raw[1] & 0x7FFF) << 2);
+    }
+    *ox = x;
+    *oy = y;
+}
+
+static void eu_mip_init(const D3Surf *f, EuTex *t)
+{
+    t->mip = true;
+    t->smin = (f->raw[5] >> 4) & 0xF;
+    t->nmip = f->raw[5] & 0xF;
+    t->base = ((f->raw[1] >> 19) & 0x1F) / 2.0f;
+    for (int l = 0; l < 16; l++) {
+        eu_mip_pos(f, l, &t->lox[l], &t->loy[l]);
+    }
+}
+
 static EuTex *eu_tex(EuDraw *dw, int bti, EuTex *tmp)
 {
     EuTex *t = bti < 64 ? &dw->tex[bti] : tmp;
@@ -1959,6 +2022,13 @@ static EuTex *eu_tex(EuDraw *dw, int bti, EuTex *tmp)
         if (d3_surface(dw->s, dw->c, dw->st, dw->bt, bti, &t->f) && t->f.base) {
             t->fmt = eu_fmt(t->f.fmt);
             dw->e->fmt_tex[t->f.fmt & 511]++;
+            if (t->f.chsel && t->f.chsel != 0x977) {
+                dw->e->fmt_scs[t->f.fmt & 511]++;
+            }
+            if (dw->s->eu_lod && t->f.type != 4) {
+                eu_mip_init(&t->f, t);
+                dw->e->mip_tex += t->nmip > 0;
+            }
             t->ok = t->fmt != NULL;
             if (!t->ok) {
                 eu_why(dw->e, "formato texture %#x", t->f.fmt);
@@ -2049,6 +2119,16 @@ static bool eu_texel(EuDraw *dw, EuTex *t, int x, int y, uint32_t o[4])
     return true;
 }
 
+/* eu-lod=on (F18): punto (x, y) del livello lev (assoluto) */
+static bool eu_texel_l(EuDraw *dw, EuTex *t, int lev, int x, int y, uint32_t o[4])
+{
+    if (lev <= 0 || !t->mip) {
+        return eu_texel(dw, t, x, y, o);
+    }
+    lev = MIN(lev, 15);
+    return eu_texel(dw, t, x + (int)t->lox[lev], y + (int)t->loy[lev], o);
+}
+
 static inline int eu_wrapc(int v, int n, uint32_t mode, bool *border)
 {
     switch (mode) {
@@ -2088,6 +2168,119 @@ static inline float eu_ldf32(const uint8_t *p)
     float v;
     memcpy(&v, p, 4);
     return v;
+}
+
+/* eu-lod=on (F18): un campione 2D al livello lev (assoluto), coordinate normalizzate (o in punti con nonorm), filtro
+ * bilineare o punto più vicino; per i formati interi sempre il punto più vicino (valori interi) */
+static void eu_samp2(EuDraw *dw, EuTex *tx, int lev, float u, float v, bool linear, bool isint, bool nonorm,
+                     uint32_t tcx, uint32_t tcy, const float border[4], int offu, int offv, uint32_t o[4])
+{
+    int W = MAX(1, (int)tx->f.w >> lev), H = MAX(1, (int)tx->f.h >> lev);
+    if (!nonorm) {
+        u *= (float)W;
+        v *= (float)H;
+    }
+    if (!linear || isint) {
+        bool bd = false;
+        int x = eu_wrapc((int)floorf(u) + offu, W, tcx, &bd), y = eu_wrapc((int)floorf(v) + offv, H, tcy, &bd);
+        if (bd) {
+            memcpy(o, border, 16);
+        } else {
+            eu_texel_l(dw, tx, lev, x, y, o);
+        }
+        return;
+    }
+    float fx = u - 0.5f + offu, fy = v - 0.5f + offv;
+    float x0f = floorf(fx), y0f = floorf(fy), ax = fx - x0f, ay = fy - y0f;
+    if (ax < 1.0f / 512) {                                      /* come la strada di prima: pesi quasi 0 o quasi 1 */
+        ax = 0;
+    } else if (ax > 1.0f - 1.0f / 512) {
+        ax = 0;
+        x0f += 1;
+    }
+    if (ay < 1.0f / 512) {
+        ay = 0;
+    } else if (ay > 1.0f - 1.0f / 512) {
+        ay = 0;
+        y0f += 1;
+    }
+    int x0 = (int)x0f, y0 = (int)y0f;
+    float acc[4] = { 0, 0, 0, 0 };
+    for (int k = 0; k < 4; k++) {
+        float wgt = (k & 1 ? ax : 1 - ax) * (k & 2 ? ay : 1 - ay);
+        if (wgt <= 0) {
+            continue;
+        }
+        bool bd = false;
+        int xx = eu_wrapc(x0 + (k & 1), W, tcx, &bd), yy = eu_wrapc(y0 + (k >> 1), H, tcy, &bd);
+        uint32_t q[4];
+        if (bd) {
+            memcpy(q, border, 16);
+        } else {
+            eu_texel_l(dw, tx, lev, xx, yy, q);
+        }
+        for (int c2 = 0; c2 < 4; c2++) {
+            float f;
+            memcpy(&f, &q[c2], 4);
+            acc[c2] += wgt * f;
+        }
+    }
+    memcpy(o, acc, 16);
+}
+
+/* eu-lod=on (F18): scelta del LOD e campione con il filtro mip (PRM, «Sampler»: LOD dalle derivate del 2x2, + bias del
+ * messaggio e di SAMPLER_STATE, limitato a Min/Max LOD; magnificazione se LOD <= 0; filtro mip NONE = Base Mip Level,
+ * NEAREST = livello più vicino, LINEAR = fra i due livelli; poi + Surface Min LOD, fino a MIP Count) */
+static void eu_samp_lod(EuDraw *dw, EuTex *tx, const uint32_t ss[4], float lod, bool isint, bool nonorm,
+                        uint32_t tcx, uint32_t tcy, const float border[4], int offu, int offv, float u, float v,
+                        uint32_t o[4])
+{
+    int mipf = (ss[0] >> 20) & 3, magf = (ss[0] >> 17) & 7, minf = (ss[0] >> 14) & 7;
+    float minl = ((ss[1] >> 20) & 0xFFF) / 256.0f, maxl = ((ss[1] >> 8) & 0xFFF) / 256.0f;
+    if (!isfinite(lod)) {
+        lod = lod < 0 ? -32.0f : 0.0f;
+    }
+    lod = lod < minl ? minl : lod > maxl ? maxl : lod;
+    bool linear = (lod <= 0 ? magf : minf) != 0;
+    int nm = nonorm ? 0 : tx->nmip, l0;
+    float frac = 0;
+    if (mipf == 0) {
+        l0 = (int)tx->base;
+    } else if (mipf == 1) {
+        l0 = (int)floorf(MAX(lod, 0.0f) + 0.5f);
+    } else {
+        float lc = MAX(lod, 0.0f);
+        l0 = (int)floorf(lc);
+        frac = lc - (float)l0;
+    }
+    if (l0 >= nm) {
+        l0 = nm;
+        frac = 0;
+    }
+    l0 = MAX(l0, 0);
+    int a0 = MIN(tx->smin + l0, 15);
+    while (a0 > 0 && ((tx->f.w >> a0) == 0 && (tx->f.h >> a0) == 0)) {
+        a0--;
+        frac = 0;
+    }
+    eu_samp2(dw, tx, a0, u, v, linear, isint, nonorm, tcx, tcy, border, offu, offv, o);
+    if (frac > 1.0f / 256 && !isint && a0 < 15) {
+        uint32_t o1[4];
+        eu_samp2(dw, tx, a0 + 1, u, v, linear, isint, nonorm, tcx, tcy, border, offu, offv, o1);
+        for (int k = 0; k < 4; k++) {
+            float f0, f1;
+            memcpy(&f0, &o[k], 4);
+            memcpy(&f1, &o1[k], 4);
+            f0 += frac * (f1 - f0);
+            memcpy(&o[k], &f0, 4);
+        }
+    }
+    int al = a0 - tx->smin + (frac > 0.5f);
+    if (al > 0) {
+        dw->e->lod_samples++;
+        dw->e->lod_hist[MIN(al, 15)]++;
+        dw->lod_any = true;
+    }
 }
 
 /* campionatore (SFID 2) */
@@ -2141,7 +2334,6 @@ static int eu_sampler(EuThr *t, const EuIns *in, uint32_t desc, const uint8_t *p
         eu_why(dw->e, "campionatore tipo %u", type);
         return -1;
     }
-    (void)plod;
     int ri = 0;
     float r4[4][32];
     uint32_t i4[4][32];
@@ -2157,6 +2349,14 @@ static int eu_sampler(EuThr *t, const EuIns *in, uint32_t desc, const uint8_t *p
         }
         const uint8_t *pp = pay + (p0 * 32);
         int W = (int)tx->f.w, H = tx->f.type == 4 ? 1 : (int)tx->f.h;
+        if (type == 10 && dw->s->eu_lod && tx->mip) {        /* eu-lod=on: misure del livello chiesto */
+            int lv = MIN(15, tx->smin + (int)eu_ld32(pp + ch * 4));
+            i4[0][ch] = MAX(1, W >> lv);
+            i4[1][ch] = tx->f.type == 4 ? 1 : MAX(1, H >> lv);
+            i4[2][ch] = (tx->f.raw[3] >> 21) + 1;
+            i4[3][ch] = tx->nmip + 1;
+            continue;
+        }
         if (type == 10) {                                       /* resinfo: larghezza, altezza, profondità, livelli */
             i4[0][ch] = W;
             i4[1][ch] = H;
@@ -2164,12 +2364,59 @@ static int eu_sampler(EuThr *t, const EuIns *in, uint32_t desc, const uint8_t *p
             i4[3][ch] = (tx->f.raw[5] & 0xF) + 1;
             continue;
         }
-        if (ld) {
+        if (ld && dw->s->eu_lod && tx->mip) {                /* eu-lod=on: ld al livello chiesto */
+            int x = (int)eu_ld32(pp + (pu * pw) * 32 + ch * 4) + offu;
+            int y = (int)eu_ld32(pp + (pv * pw) * 32 + ch * 4) + offv;
+            int lq = type == 7 && (plod + 1) * pw <= mlen - p0 ? (int)eu_ld32(pp + (plod * pw) * 32 + ch * 4) : 0;
+            int lv = tx->smin + lq;
+            if (lq >= 0 && lq <= tx->nmip && lv < 16) {
+                int Wl = MAX(1, W >> lv), Hl = tx->f.type == 4 ? 1 : MAX(1, H >> lv);
+                if (x >= 0 && y >= 0 && x < Wl && y < Hl) {
+                    eu_texel_l(dw, tx, lv, x, y, o);
+                }
+                if (lv > tx->smin) {
+                    dw->e->lod_samples++;
+                    dw->e->lod_hist[MIN(lq, 15)]++;
+                    dw->lod_any = true;
+                }
+            }
+        } else if (ld) {
             int x = (int)eu_ld32(pp + (pu * pw) * 32 + ch * 4) + offu;
             int y = (int)eu_ld32(pp + (pv * pw) * 32 + ch * 4) + offv;
             if (x >= 0 && y >= 0 && x < W && y < H) {
                 eu_texel(dw, tx, x, y, o);
             }
+        } else if (dw->s->eu_lod && tx->mip && type != 8) {   /* eu-lod=on: sample, sample_b, sample_l, sample_lz */
+            float u = eu_ldf32(pp + (pu * pw) * 32 + ch * 4), v = eu_ldf32(pp + (pv * pw) * 32 + ch * 4);
+            float lod = 0;
+            if (type == 2) {                                    /* sample_l: LOD dal messaggio */
+                lod = eu_ldf32(pp + ch * 4);
+            } else if (type == 0 || type == 1 || type == 4) {   /* LOD dalle derivate nel 2x2 del canale */
+                int q = ch & ~3;
+                float Ws = (float)MAX(1, W >> tx->smin), Hs = (float)MAX(1, H >> tx->smin);
+                float u0 = eu_ldf32(pp + (pu * pw) * 32 + q * 4), v0 = eu_ldf32(pp + (pv * pw) * 32 + q * 4);
+                float u1 = eu_ldf32(pp + (pu * pw) * 32 + (q + 1) * 4), v1 = eu_ldf32(pp + (pv * pw) * 32 + (q + 1) * 4);
+                float u2 = eu_ldf32(pp + (pu * pw) * 32 + (q + 2) * 4), v2 = eu_ldf32(pp + (pv * pw) * 32 + (q + 2) * 4);
+                if (nonorm) {
+                    Ws = Hs = 1;
+                }
+                float dxu = (u1 - u0) * Ws, dxv = (v1 - v0) * Hs, dyu = (u2 - u0) * Ws, dyv = (v2 - v0) * Hs;
+                if (type == 4) {                                /* sample_d: derivate dal messaggio */
+                    dxu = eu_ldf32(pp + (1 * pw) * 32 + ch * 4) * Ws;
+                    dyu = eu_ldf32(pp + (2 * pw) * 32 + ch * 4) * Ws;
+                    dxv = 5 * pw <= mlen - p0 ? eu_ldf32(pp + (4 * pw) * 32 + ch * 4) * Hs : 0;
+                    dyv = 6 * pw <= mlen - p0 ? eu_ldf32(pp + (5 * pw) * 32 + ch * 4) * Hs : 0;
+                }
+                float rho = MAX(sqrtf(dxu * dxu + dxv * dxv), sqrtf(dyu * dyu + dyv * dyv));
+                lod = rho > 0 ? log2f(rho) : -32.0f;
+                if (type == 1) {                                /* sample_b: + bias del messaggio */
+                    lod += eu_ldf32(pp + ch * 4);
+                }
+            }
+            if (type != 0x18) {                                 /* bias di SAMPLER_STATE (S4.8), non per sample_lz */
+                lod += (float)((int32_t)(ss[0] << 18) >> 19) / 256.0f;
+            }
+            eu_samp_lod(dw, tx, ss, lod, isint, nonorm, tcx, tcy, border, offu, offv, u, v, o);
         } else {
             float u = eu_ldf32(pp + (pu * pw) * 32 + ch * 4), v = eu_ldf32(pp + (pv * pw) * 32 + ch * 4);
             if (!nonorm) {
@@ -2239,7 +2486,7 @@ static int eu_sampler(EuThr *t, const EuIns *in, uint32_t desc, const uint8_t *p
                 memcpy(o, acc, 16);
             }
         }
-        if (!isint && type != 8 && tx->f.chsel && tx->f.chsel != 0xB1F) {   /* 0xB1F = R, G, B, A: niente da fare */
+        if (!isint && type != 8 && tx->f.chsel && tx->f.chsel != 0x977) {   /* 0x977 = R, G, B, A: niente da fare */
             float f4[4];
             memcpy(f4, o, 16);
             d3_swizzle(tx->f.chsel, f4);
@@ -2277,6 +2524,14 @@ static EuRT *eu_rt(EuDraw *dw, int bti)
     if (!r->tried) {
         r->tried = true;
         if (d3_surface(dw->s, dw->c, dw->st, dw->bt, bti, &r->f) && r->f.base && r->f.type == 1) {
+            uint32_t lod = r->f.raw[5] & 0xF;                   /* per il render target: MIP Count / LOD = il LOD */
+            bool arr = ((r->f.raw[0] >> 28) & 1) && ((r->f.raw[4] >> 7) & 0x7FF);
+            if (dw->s->eu_lod && (lod || arr)) {                /* eu-lod=on (F18): si disegna nel livello giusto */
+                eu_mip_pos(&r->f, (int)lod, &r->ox, &r->oy);
+                r->f.w = MAX(1u, r->f.w >> lod);
+                r->f.h = MAX(1u, r->f.h >> lod);
+                dw->e->rt_lod++;
+            }
             r->fmt = eu_fmt(r->f.fmt);
             dw->e->fmt_rt[r->f.fmt & 511]++;
             r->ok = r->fmt && r->fmt->kind != EU_K_R11G11B10;
@@ -2347,7 +2602,7 @@ static void eu_rt_get(EuDraw *dw, EuRT *r, int x, int y, uint32_t o[4])
     if (x < 0 || y < 0 || (uint32_t)x >= r->f.w || (uint32_t)y >= r->f.h) {
         return;
     }
-    uint64_t a = d3_texel(&r->f, (uint32_t)x, (uint32_t)y, bpp);
+    uint64_t a = d3_texel(&r->f, (uint32_t)x + r->ox, (uint32_t)y + r->oy, bpp);
     const uint8_t *hp = eu_hp(dw->s, dw->c, a, bpp, false);
     if (hp) {
         eu_unpack_fast(r->fmt, hp, o);
@@ -2362,7 +2617,7 @@ static void eu_rt_px2(EuDraw *dw, EuRT *r, int x, int y, const uint32_t col[4], 
     if (x < 0 || y < 0 || (uint32_t)x >= r->f.w || (uint32_t)y >= r->f.h) {
         return;
     }
-    uint64_t a = d3_texel(&r->f, (uint32_t)x, (uint32_t)y, bpp);
+    uint64_t a = d3_texel(&r->f, (uint32_t)x + r->ox, (uint32_t)y + r->oy, bpp);
     uint8_t p[16];
     uint8_t *hp = eu_hp(dw->s, dw->c, a, bpp, true);
     bool isint = r->fmt->kind == EU_K_UINT || r->fmt->kind == EU_K_SINT;
@@ -2967,9 +3222,10 @@ static EuProg *eu_prog(HmlIgd *s, GtCtx *c, Eu *e, uint64_t addr, D3Kernel *k, i
         }
         g_hash_table_remove_all(e->progs);
     }
-    g_autofree uint8_t *code = g_malloc0(D3_KMAX);
-    d3_rd(s, c, addr, code, D3_KMAX);
-    p = eu_build(code, D3_KMAX, stage, e->miss);
+    uint32_t kmax = eu_kmax(s);
+    g_autofree uint8_t *code = g_malloc0(kmax);
+    d3_rd(s, c, addr, code, kmax);
+    p = eu_build(code, kmax, stage, e->miss);
     p->key = key;
     p->hash = k->hash;
     g_hash_table_insert(e->progs, &p->key, p);
@@ -3323,7 +3579,7 @@ static void eu_tri(EuDraw *dw, EuPs *ps, const EuVtx *v0, const EuVtx *v1, const
                 eu_ps_thread(dw, ps, v, (const float (*)[3])bc, (const float (*)[3])bp, nsub);
                 nsub = 0;
                 dw->cov = 0;
-                if (dw->s->d3->win_ns + (get_clock() - t0) > 950000000) {
+                if (eu_tempo_pct(dw->s) < 100 && dw->s->d3->win_ns + (get_clock() - t0) > 950000000) {
                     *stop = true;
                     return;
                 }
@@ -3365,8 +3621,8 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
     const char *why = NULL;
     char whybuf[200];
 #define EU_FALL(...) do { snprintf(whybuf, sizeof(whybuf), __VA_ARGS__); why = whybuf; goto end; } while (0)
-    if (d->win_ns > EU_BUDGET_NS) {                             /* oltre il 60% dell'ultimo secondo: la strada più leggera */
-        EU_FALL("tempo (oltre il 60%% del secondo)");
+    if (eu_tempo_pct(s) < 100 && d->win_ns > (int64_t)eu_tempo_pct(s) * 10000000) {   /* oltre il 60% (eu-tempo) */
+        EU_FALL("tempo (oltre il %u%% del secondo)", eu_tempo_pct(s));
     }
     uint32_t topo = st->topo ? st->topo : cmd[1] & 0x3F;
     if (topo != 4 && topo != 5 && topo != 6 && topo != 7 && topo != 0x0E && topo != 0x0F) {
@@ -3684,6 +3940,7 @@ end:
     g_free(vx);
     if (ok) {
         e->done++;
+        e->lod_draws += dw->lod_any;
         e->pixels += dw->pixels;
         d->pixels += dw->pixels;
     } else {
@@ -3805,6 +4062,47 @@ static void eu_report(HmlIgd *s, uint32_t secs)
         }
     }
     SAY("d3d eu %us: istruzioni eseguite:%s", secs, g->str);
+    /* F18: opzioni nuove, livelli mip, formati letti e canali scambiati (riga corta, si legge intera nel registro) */
+    g_string_truncate(g, 0);
+    for (int l = 1; l < 16; l++) {
+        if (e->lod_hist[l]) {
+            g_string_append_printf(g, " %d=%" PRIu64, l, e->lod_hist[l]);
+        }
+    }
+    if (!g->len) {
+        g_string_append(g, " nessuna");
+    }
+    g_string_append(g, ")");
+    g_string_append(g, "; formati letti:");
+    for (int w = 0; w < 2; w++) {
+        uint32_t *h = w ? e->fmt_scs : e->fmt_tex;
+        if (w) {
+            g_string_append(g, "; con i canali scambiati (SCS):");
+        }
+        uint8_t used[512] = { 0 };
+        int nn = 0;
+        for (int n = 0; n < 12; n++) {
+            int best = -1;
+            for (int i = 0; i < 512; i++) {
+                if (h[i] && !used[i] && (best < 0 || h[i] > h[best])) {
+                    best = i;
+                }
+            }
+            if (best < 0) {
+                break;
+            }
+            used[best] = 1;
+            nn++;
+            g_string_append_printf(g, " %#x=%u", best, h[best]);
+        }
+        if (!nn) {
+            g_string_append(g, " nessuno");
+        }
+    }
+    SAY("d3d eu %us: F18: eu-tempo %u, eu-kernel %u, eu-lod %s; texture con più livelli %" PRIu64 ", render target a "
+        "un LOD > 0 o in una fetta %" PRIu64 "; campionature a un livello oltre il primo %" PRIu64 " (disegni %" PRIu64
+        "; per livello:%s", secs, eu_tempo_pct(s), eu_kmax(s), s->eu_lod ? "on" : "off", e->mip_tex, e->rt_lod,
+        e->lod_samples, e->lod_draws, g->str);
     /* i kernel più usati, con l'esito */
     enum { NK = 16 };
     EuProg *top[NK + 1] = { 0 };

@@ -1499,7 +1499,12 @@ static void d3_primitive(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, 
         d->win_start = t0;
         d->win_ns = 0;
     }
-    if (d->win_ns > 950000000) {                          /* oltre il 95% di un secondo: si salta (protezione) */
+#ifdef HML_EU
+    bool limit = !(s->eu && s->eu_tempo >= 100);           /* eu-tempo=100 (F18): nessuna protezione */
+#else
+    bool limit = true;
+#endif
+    if (limit && d->win_ns > 950000000) {                 /* oltre il 95% di un secondo: si salta (protezione) */
         d->skip_budget++;
         return;
     }

@@ -197,3 +197,27 @@ Esito delle run di F14 (cfl tranne dove detto, `si-iop`, copia `51178794578`, 25
 Con le opzioni di disegno di F12 insieme a `eu=on` WindowServer disegna circa 200 volte di meno (da capire quale
 opzione); con `attribuzione=on` da sola no. Il colore di fondo cambia da una run all'altra (fff, bbb, 999) ma è sempre
 un fondo chiaro quasi uniforme scritto da un solo disegno a tutto schermo; le immagini sono negli artifact cifrati.
+
+## Schermata di accesso intera: tempo, kernel lunghi, livelli mip (F18, ramo `prova/f18`)
+
+Nella run `51938901070` (F17, skl, `eu=on,blitter=on,attribuzione=on`) lo schermo era nero al 97% con il riquadro
+dell'utente rosso. L'attribuzione dice perché: gli scrittori che danno il nero con alfa 0,2 (`0003`) e il rosso
+(`f00f`) sono disegni tornati alla strada di disegno-3d (tipo «texture», non «shader veri»), quasi tutti per il tempo
+(«oltre il 60% del secondo», 13.135 disegni). Lo stesso PS eseguito davvero dà invece i grigi della foto sfocata
+(scrittore n.49 contro n.74: stesso PS `1e598fc428e452d9`). In più tre PS grandi (sfocatura, 9 campioni) superano i
+16 KB e non si eseguono («kernel senza EOT», «salto fuori dal kernel»). Opzioni nuove, tutte spente di base (valgono
+solo con `eu=on`):
+
+- `eu-tempo=N`: percentuale di ogni secondo oltre la quale i disegni tornano a disegno-3d (60, come prima); con 100
+  i disegni restano sempre agli shader veri e non c'è nemmeno la protezione del 95% (QEMU può fermarsi qualche
+  secondo per un fotogramma);
+- `eu-kernel=N`: byte di kernel letti (16384 come prima, al massimo 65536);
+- `eu-lod=on`: livelli mip delle texture 2D di Gen9 (posizioni dei livelli con HALIGN/VALIGN, fette dell'array con
+  QPitch), LOD dalle derivate del 2x2 per sample/sample_b/sample_d, LOD dal messaggio per sample_l, livello 0 per
+  sample_lz, bias di SAMPLER_STATE, Min/Max LOD, filtro mip NONE/NEAREST/LINEAR (trilineare), Surface Min LOD e MIP
+  Count, `ld` e `resinfo` al livello chiesto, render target a un LOD > 0 o in una fetta.
+
+Riga nuova nei riepiloghi: `d3d eu NNs: F18: ...` con le opzioni, le texture con più livelli, le campionature oltre il
+primo livello (per livello), i formati letti e quelli con i canali scambiati (SCS diversi da R, G, B, A). Prova fuori
+da QEMU: `prove/prova-eu.c` (livelli, LOD, trilineare, Surface Min LOD, MIP Count, RT a LOD 1, SCS su R8, eu-tempo,
+eu-kernel). Esempio: `simulatore=eu=on,blitter=on,attribuzione=on,eu-tempo=100,eu-kernel=65536,eu-lod=on`.

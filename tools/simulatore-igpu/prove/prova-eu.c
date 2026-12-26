@@ -35,7 +35,8 @@ typedef struct { int x; } AddressSpace, MemoryRegion;
 static uint8_t *mem;
 
 typedef struct HmlIgd {
-    bool d3d, eu, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr;
+    bool d3d, eu, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr, eu_lod;
+    uint32_t eu_tempo, eu_kmax;
     struct D3 *d3;
     struct Eu *eu_st;
     uint64_t blt_done, blt_px, blt_skipped;
@@ -819,6 +820,293 @@ static void misura(void)
            (double)dt / (1920.0 * 1080), (s.eu_st->pixels - px0) / 3);
 }
 
+
+/* --- F18: livelli mip, scelta del LOD, filtro trilineare, render target a un LOD > 0, canali scambiati (SCS),
+ * eu-tempo ed eu-kernel. Texture 64x64 B8G8R8A8 in tiling Y con 7 livelli (HALIGN 4, VALIGN 4), ogni livello di un
+ * colore; le posizioni dei livelli sono scritte qui a mano dal PRM (LOD1 sotto LOD0, LOD2 a destra di LOD1, poi in
+ * giù): (0,0) (0,64) (32,64) (32,80) (32,88) (32,92) (32,96) */
+static const uint32_t lv_x[7] = { 0, 0, 32, 32, 32, 32, 32 }, lv_y[7] = { 0, 64, 64, 80, 88, 92, 96 };
+enum { L_RT = 0x1000000, L_TEX = 0x1100000, L_R8 = 0x1200000, L_RT2 = 0x1300000 };
+
+static uint32_t lv_col(int l) { return 0xFF000000u | (uint32_t)(10 + 40 * l) << 16 | (uint32_t)(200 - 20 * l) << 8 | (uint32_t)(30 * l); }
+
+static uint32_t l_px(uint64_t base, uint32_t tile, uint32_t pitch, int x, int y)
+{
+    D3Surf f = { .tile = tile, .pitch = pitch, .base = base };
+    uint32_t v;
+    memcpy(&v, mem + d3_texel(&f, x, y, 4), 4);
+    return v;
+}
+
+static bool l_near(uint32_t a, uint32_t b, int tol)
+{
+    for (int k = 0; k < 32; k += 8) {
+        int d = (int)((a >> k) & 0xFF) - (int)((b >> k) & 0xFF);
+        if (d < -tol || d > tol) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* PS SIMD16: [mov lod] pln u, v; sample (tipo) dalla texture 1; scrittura del render target 0 */
+static void scrivi_ps_lod(uint32_t at, int type, float lod, int pad)
+{
+    kp = mem + SBA_INST + at;
+    kn = 0;
+    for (int i = 0; i < pad; i++) {                             /* kernel lungo: mov inutili */
+        A1(0x01, 16, G(40, 0, T_F), G(40, 0, T_F));
+    }
+    int r = 10, ml = 4;
+    if (type == 2) {                                            /* sample_l: lod, u, v */
+        A1(0x01, 16, G(10, 0, T_F), IMF(lod));
+        r = 12;
+        ml = 6;
+    }
+    A(0x5A, 16, G(r, 0, T_F), S(7, 0, T_F), G(2, 0, T_F));
+    A(0x5A, 16, G(r + 2, 0, T_F), S(7, 16, T_F), G(2, 0, T_F));
+    SENDI(16, 2, 20, 10, desc(ml, 8, false, 2u << 17 | (uint32_t)type << 12 | 0u << 8 | 1), false, 0x31);
+    SENDI(16, 5, 0, 20, desc(8, 0, false, 12u << 14 | 0u << 8 | 0), true, 0x32);
+}
+
+typedef struct LodSet {
+    uint32_t tex_fmt, tex_base, tex_pitch, tex_tile, tex_w, tex_h, smin, nmip, chsel;
+    uint32_t mipf, minf, magf;
+    uint32_t rt_lod;
+    float x0, y0, x1, y1;           /* rettangolo in NDC */
+    uint32_t ps;                    /* kernel del PS */
+} LodSet;
+
+static void l_draw(HmlIgd *s, GtCtx *c, const LodSet *k)
+{
+    uint32_t sba[19] = { 0x61010011 };
+    sba[4] = SBA_SURF | 1; sba[6] = SBA_DYN | 1; sba[10] = SBA_INST | 1;
+    cmd(s, c, sba, 19);
+    put32(SBA_SURF + 0, 0x40);
+    put32(SBA_SURF + 4, 0x80);
+    surface(SBA_SURF + 0x40, 0x0C0, 3, 64, 64, 256, k->rt_lod ? L_RT2 : L_RT);
+    put32(SBA_SURF + 0x40, 1u << 29 | 0x0C0u << 18 | 3u << 12 | 1u << 16 | 1u << 14);
+    put32(SBA_SURF + 0x40 + 20, k->rt_lod);
+    put32(SBA_SURF + 0x40 + 28, 0x977u << 16);
+    surface(SBA_SURF + 0x80, k->tex_fmt, k->tex_tile, k->tex_w, k->tex_h, k->tex_pitch, k->tex_base);
+    put32(SBA_SURF + 0x80, 1u << 29 | k->tex_fmt << 18 | k->tex_tile << 12 | 1u << 16 | 1u << 14);
+    put32(SBA_SURF + 0x80 + 20, k->smin << 4 | k->nmip);
+    put32(SBA_SURF + 0x80 + 28, k->chsel << 16);
+    put32(SBA_DYN + 0x40, k->mipf << 20 | k->magf << 17 | k->minf << 14);
+    put32(SBA_DYN + 0x40 + 4, 0u << 20 | (14u * 256) << 8);   /* Min LOD 0, Max LOD 14 */
+    put32(SBA_DYN + 0x40 + 12, 2u << 6 | 2u << 3);             /* CLAMP */
+    put32(SBA_DYN + 0x80 + 4, 0);
+    float W = k->rt_lod ? 32 : 64;
+    putf(SBA_DYN + 0xC0 + 0, W / 2); putf(SBA_DYN + 0xC0 + 4, -W / 2); putf(SBA_DYN + 0xC0 + 12, W / 2);
+    putf(SBA_DYN + 0xC0 + 16, W / 2);
+    putf(0x620000, 1.0f);
+    putf(0x621000, 0.0f);
+    putf(0x621004, 1.0f);
+    scrivi_vs(0x2000);
+    float vb[3][6] = { { k->x1, k->y0, 0, 1, 1, 1 }, { k->x0, k->y0, 0, 1, 0, 1 }, { k->x0, k->y1, 0, 1, 0, 0 } };
+    memcpy(mem + 0x600000, vb, sizeof(vb));
+    uint32_t vbs[5] = { 0x78080003, 0u << 26 | 24, 0x600000, 0, sizeof(vb) };
+    uint32_t ves[5] = { 0x78090003, 0u << 26 | 1u << 25 | 0x000u << 16 | 0, 0x11110000, 0u << 26 | 1u << 25 | 0x085u << 16 | 16,
+                        0x11320000 };
+    uint32_t topo[2] = { 0x784B0000, 0x0F };
+    uint32_t bt[2] = { 0x782A0000, 0 }, sp[2] = { 0x782F0000, 0x40 }, bl[2] = { 0x78240000, 0x80 | 1 };
+    uint32_t vp[2] = { 0x78210000, 0xC0 };
+    uint32_t cvs[11] = { 0x78150009, 1, 0, 0x620000, 0 };
+    uint32_t cps[11] = { 0x78170009, 1, 0, 0x621000, 0 };
+    uint32_t vs[9] = { 0x78100007, 0x2000 };
+    vs[6] = 2u << 20 | 1u << 11;
+    vs[7] = 1 | 4;
+    uint32_t ps[12] = { 0x7820000A, k->ps };
+    ps[6] = 2 | 1u << 11;
+    ps[7] = 6u << 16;
+    uint32_t wm[2] = { 0x78140000, 1u << 11 };
+    uint32_t pse[2] = { 0x784F0000, 1u << 31 | 1u << 8 };
+    uint32_t sbe[6] = { 0x781F0004, 1u << 22 | 1u << 11 | 1u << 5 | 3u << 28, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF };
+    uint32_t dr[4] = { 0x79000002, 0, 63u << 16 | 63, 0 };
+    uint32_t prim[7] = { 0x7B000005, 0, 3, 0, 1, 0, 0 };
+    cmd(s, c, vbs, 5); cmd(s, c, ves, 5); cmd(s, c, topo, 2); cmd(s, c, bt, 2); cmd(s, c, sp, 2);
+    cmd(s, c, bl, 2); cmd(s, c, vp, 2); cmd(s, c, cvs, 11); cmd(s, c, cps, 11); cmd(s, c, vs, 9);
+    cmd(s, c, ps, 12); cmd(s, c, wm, 2); cmd(s, c, pse, 2); cmd(s, c, sbe, 6); cmd(s, c, dr, 4);
+    cmd(s, c, prim, 7);
+}
+
+static void prova_lod(void)
+{
+    memset(mem, 0, MEM);
+    slow_pages = 0;
+    GtCtx c = { .e = 0, .lrca = 0x3000 };
+    D3Surf tf = { .tile = 3, .pitch = 256, .base = L_TEX };
+    for (int l = 0; l < 7; l++) {
+        int w = 64 >> l, h = 64 >> l;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                uint32_t v = lv_col(l);
+                memcpy(mem + d3_texel(&tf, lv_x[l] + x, lv_y[l] + y, 4), &v, 4);
+            }
+        }
+    }
+    /* posizioni dei livelli calcolate dall'interprete = quelle del PRM scritte qui */
+    {
+        D3Surf f = { .w = 64, .h = 64 };
+        f.raw[0] = 1u << 16 | 1u << 14;
+        int ok = 1;
+        for (int l = 0; l < 7; l++) {
+            uint32_t ox, oy;
+            eu_mip_pos(&f, l, &ox, &oy);
+            ok &= ox == lv_x[l] && oy == lv_y[l];
+        }
+        f.raw[0] = 3u << 16 | 3u << 14;                         /* HALIGN 16, VALIGN 16: LOD2 a x 32, LOD3 a y 64+16 */
+        uint32_t ox2, oy2, ox3, oy3, ox5, oy5;
+        eu_mip_pos(&f, 2, &ox2, &oy2);
+        eu_mip_pos(&f, 3, &ox3, &oy3);
+        eu_mip_pos(&f, 5, &ox5, &oy5);
+        ok &= ox2 == 32 && oy2 == 64 && ox3 == 32 && oy3 == 80 && oy5 == 112;
+        f.raw[0] |= 1u << 28;                                   /* array: fetta 2 con QPitch 128 righe (campo 32) */
+        f.raw[1] = 32;
+        f.raw[4] = 2u << 7;
+        uint32_t oxa, oya;
+        eu_mip_pos(&f, 0, &oxa, &oya);
+        ok &= oxa == 0 && oya == 256;
+        controlla(ok, "mip: posizioni dei livelli (HALIGN/VALIGN 4 e 16) e fetta dell'array");
+    }
+    LodSet base = { .tex_fmt = 0x0C0, .tex_base = L_TEX, .tex_pitch = 256, .tex_tile = 3, .tex_w = 64, .tex_h = 64,
+                    .smin = 0, .nmip = 6, .chsel = 0x977, .mipf = 1, .minf = 0, .magf = 0, .rt_lod = 0,
+                    .x0 = -1, .y0 = 0.5f, .x1 = -0.5f, .y1 = 1, .ps = 0x8000 };
+    scrivi_ps_lod(0x8000, 0, 0, 0);                             /* sample */
+    scrivi_ps_lod(0x9000, 2, 3.0f, 0);                          /* sample_l 3 */
+    scrivi_ps_lod(0xA000, 2, 1.5f, 0);                          /* sample_l 1,5 */
+    scrivi_ps_lod(0xB000, 0x18, 0, 0);                          /* sample_lz */
+
+    /* senza eu-lod: sempre il livello 0 (come prima) */
+    HmlIgd s0 = { .d3d = true, .eu = true };
+    l_draw(&s0, &c, &base);
+    uint32_t p0 = l_px(L_RT, 3, 256, 5, 5);
+    printf("    senza eu-lod: %08x (livello 0 %08x)\n", p0, lv_col(0));
+    controlla(s0.eu_st->done == 1 && p0 == lv_col(0), "eu-lod spento: livello 0 come prima");
+
+    HmlIgd s = { .d3d = true, .eu = true, .eu_lod = true };
+    /* 1: rettangolo 16x16 con tutta la texture 64x64: 4 texel per punto, LOD 2 */
+    memset(mem + L_RT, 0, 0x10000);
+    l_draw(&s, &c, &base);
+    uint32_t p1 = l_px(L_RT, 3, 256, 5, 5), p1b = l_px(L_RT, 3, 256, 15, 15);
+    printf("    LOD dalle derivate: %08x %08x (livello 2 %08x)\n", p1, p1b, lv_col(2));
+    controlla(p1 == lv_col(2) && p1b == lv_col(2), "sample: LOD 2 dalle derivate (16x16 su 64x64)");
+    controlla(s.eu_st->lod_draws == 1 && s.eu_st->lod_hist[2] > 0, "contatori: disegno con LOD > 0, livello 2");
+    /* 2: 32x32: LOD 1; con il filtro mip NONE: livello 0 (Base Mip Level 0) */
+    LodSet k = base;
+    k.x1 = 0; k.y0 = 0;
+    l_draw(&s, &c, &k);
+    controlla(l_px(L_RT, 3, 256, 20, 20) == lv_col(1), "sample: LOD 1 (32x32)");
+    k.mipf = 0;
+    l_draw(&s, &c, &k);
+    controlla(l_px(L_RT, 3, 256, 20, 20) == lv_col(0), "filtro mip NONE: livello di base");
+    /* 3: sample_l 3 */
+    k = base;
+    k.ps = 0x9000;
+    l_draw(&s, &c, &k);
+    controlla(l_px(L_RT, 3, 256, 7, 7) == lv_col(3), "sample_l: LOD 3 dal messaggio");
+    /* 4: sample_l 1,5 con filtro mip LINEAR: metà livello 1 e metà livello 2 */
+    k.ps = 0xA000;
+    k.mipf = 3;
+    l_draw(&s, &c, &k);
+    uint32_t a = lv_col(1), b = lv_col(2), mid = 0xFF000000u;
+    for (int sh = 0; sh < 24; sh += 8) {
+        mid |= ((((a >> sh) & 0xFF) + ((b >> sh) & 0xFF) + 1) / 2) << sh;
+    }
+    uint32_t p4 = l_px(L_RT, 3, 256, 7, 7);
+    printf("    trilineare: %08x (atteso %08x)\n", p4, mid);
+    controlla(l_near(p4, mid, 1), "filtro trilineare: metà fra i livelli 1 e 2");
+    /* 5: Surface Min LOD 1: la vista parte dal livello 1 (32x32), il 16x16 dà LOD 1 = livello assoluto 2 */
+    k = base;
+    k.smin = 1;
+    k.nmip = 5;
+    l_draw(&s, &c, &k);
+    controlla(l_px(L_RT, 3, 256, 5, 5) == lv_col(2), "Surface Min LOD 1: livello assoluto 2");
+    /* 6: sample_lz e limite MIP Count: con MIP Count 1 il 4x4 (LOD 4) si ferma al livello 1 */
+    k = base;
+    k.ps = 0xB000;
+    l_draw(&s, &c, &k);
+    controlla(l_px(L_RT, 3, 256, 5, 5) == lv_col(0), "sample_lz: livello 0");
+    k = base;
+    k.nmip = 1;
+    k.x1 = -0.875f; k.y0 = 0.875f;                             /* 4x4 */
+    l_draw(&s, &c, &k);
+    controlla(l_px(L_RT, 3, 256, 1, 1) == lv_col(1), "MIP Count 1: LOD 4 limitato al livello 1");
+    /* 7: render target a LOD 1: si scrive nel livello 1 (sotto il livello 0), non nel livello 0 */
+    memset(mem + L_RT2, 0, 0x10000);
+    k = base;
+    k.rt_lod = 1;
+    k.x0 = -1; k.x1 = 1; k.y0 = -1; k.y1 = 1;                   /* tutto il livello 1 (32x32) */
+    k.ps = 0xB000;                                              /* sample_lz: livello 0 della texture */
+    l_draw(&s, &c, &k);
+    int in1 = 1, out0 = 1;
+    for (int y = 0; y < 64; y++) {
+        for (int x = 0; x < 64; x++) {
+            out0 &= l_px(L_RT2, 3, 256, x, y) == 0;
+        }
+    }
+    for (int y = 0; y < 32; y++) {
+        for (int x = 0; x < 32; x++) {
+            in1 &= l_px(L_RT2, 3, 256, x, 64 + y) == lv_col(0);
+        }
+    }
+    printf("    render target a LOD 1: livello 0 vuoto %d, livello 1 pieno %d, a destra %08x\n", out0, in1,
+           l_px(L_RT2, 3, 256, 32, 64));
+    controlla(out0 && in1 && l_px(L_RT2, 3, 256, 32, 64) == 0 && s.eu_st->rt_lod > 0, "render target a LOD 1");
+    /* 8: canali scambiati (SCS): R8_UNORM letto come alfa (0, 0, 0, R) e come grigio (R, R, R, 1) */
+    for (int y = 0; y < 64; y++) {
+        for (int x = 0; x < 64; x++) {
+            mem[L_R8 + y * 64 + x] = 0x80;
+        }
+    }
+    k = base;
+    k.tex_fmt = 0x140; k.tex_base = L_R8; k.tex_pitch = 64; k.tex_tile = 0; k.nmip = 0; k.mipf = 0;
+    k.chsel = 0 << 9 | 0 << 6 | 0 << 3 | 4;
+    l_draw(&s, &c, &k);
+    uint32_t pa = l_px(L_RT, 3, 256, 5, 5);
+    k.chsel = 4 << 9 | 4 << 6 | 4 << 3 | 1;
+    l_draw(&s, &c, &k);
+    uint32_t pg = l_px(L_RT, 3, 256, 5, 5);
+    k.chsel = 0x977;
+    l_draw(&s, &c, &k);
+    uint32_t pr = l_px(L_RT, 3, 256, 5, 5);
+    printf("    R8 con SCS: alfa %08x, grigio %08x, senza scambio %08x\n", pa, pg, pr);
+    controlla(pa == 0x80000000u && pg == 0xFF808080u && pr == 0xFF800000u, "canali scambiati: A8 da R8, grigio, rosso");
+    controlla(s.eu_st->fmt_scs[0x140] == 2, "contatore: R8 con i canali scambiati");
+    controlla(s.eu_st->fallback == 0, "nessun disegno a disegno-3d");
+    eu_report(&s, 1);
+
+    /* eu-tempo: oltre il 60% del secondo il disegno torna a disegno-3d; con eu-tempo=100 no */
+    HmlIgd st = { .d3d = true, .eu = true };
+    l_draw(&st, &c, &base);
+    st.d3->win_start = get_clock();
+    st.d3->win_ns = 700000000;
+    l_draw(&st, &c, &base);
+    HmlIgd su = { .d3d = true, .eu = true, .eu_tempo = 100 };
+    l_draw(&su, &c, &base);
+    su.d3->win_start = get_clock();
+    su.d3->win_ns = 990000000;
+    l_draw(&su, &c, &base);
+    printf("    eu-tempo: 60 -> ritorni %" PRIu64 ", 100 -> eseguiti %" PRIu64 " ritorni %" PRIu64 "\n", st.eu_st->fallback,
+           su.eu_st->done, su.eu_st->fallback);
+    controlla(st.eu_st->fallback == 1 && su.eu_st->done == 2 && su.eu_st->fallback == 0, "eu-tempo=100: nessun ritorno per il tempo");
+
+    /* eu-kernel: un PS di 17 KB (1100 mov e poi il campione) non si esegue con 16384 byte, sì con eu-kernel=65536 */
+    scrivi_ps_lod(0x10000, 0, 0, 1100);
+    controlla(kn > 16384, "PS più lungo di 16 KB");
+    k = base;
+    k.ps = 0x10000;
+    HmlIgd sk = { .d3d = true, .eu = true };
+    l_draw(&sk, &c, &k);
+    memset(mem + L_RT, 0, 0x10000);
+    HmlIgd sl = { .d3d = true, .eu = true, .eu_kmax = 65536 };
+    l_draw(&sl, &c, &k);
+    printf("    eu-kernel: 16384 -> eseguiti %" PRIu64 ", 65536 -> eseguiti %" PRIu64 " (%08x)\n", sk.eu_st->done,
+           sl.eu_st->done, l_px(L_RT, 3, 256, 5, 5));
+    controlla(sk.eu_st->done == 0 && sl.eu_st->done == 1 && l_px(L_RT, 3, 256, 5, 5) == lv_col(0),
+              "eu-kernel=65536: kernel di 17 KB eseguito");
+}
+
 int main(void)
 {
     if (getenv("PROVA_EU_TEMPO")) {
@@ -857,6 +1145,7 @@ int main(void)
             errori++;
         }
     }
+    prova_lod();
     if (errori) {
         printf("PROVA EU: %d errori\n", errori);
         return 1;
