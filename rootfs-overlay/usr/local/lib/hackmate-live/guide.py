@@ -21,6 +21,7 @@ usa soltanto caratteri e colori disponibili ovunque.
 
 from __future__ import annotations
 
+import functools
 import sys
 import traceback
 
@@ -628,7 +629,8 @@ class AnathemaScreen(StepScreen):
             if self._plan is None:
                 self._plan = hana.intel_plan()
             self._intel_on = hana.intel_state()
-            self._intel_ready = hana.intel_ready(self._plan)
+            plan = self._plan or {}       # con la rete e l'audio che la guida mette da sola
+            self._intel_ready = hana.intel_ready(self._plan, plan.get("network") or "0", False, plan.get("audio", ""))
         if not light:
             if self._reqs is None:
                 self._reqs = hana.requirements()
@@ -990,9 +992,11 @@ class AnathemaScreen(StepScreen):
                 "[b]Metal was not added to the disk, which must not be used as it is.[/b] Install again; if it happens "
                 "again, redo the drivers without Metal from \"Intel drivers\" and then install."))
         if on:
-            extra_it = ["i driver grafici Intel"] + [t for t, yes in (("Metal", on.get("metal") == "1"), ("la rete Ethernet", on.get("rete") == "1")) if yes]
+            net_on, audio_on = on.get("rete", "0") not in ("", "0"), bool(on.get("audio"))
+            extra_it = ["i driver grafici Intel"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
+                                         ("la rete Ethernet", net_on), ("l'audio", audio_on)) if yes]
             extra_en = ["The Intel graphics drivers"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
-                                         ("Ethernet networking", on.get("rete") == "1")) if yes]
+                                         ("Ethernet networking", net_on), ("sound", audio_on)) if yes]
             lines.append(f"{s.badge('ok')} " + L(
                 "[b]Sono pronti " + " e ".join(", ".join(extra_it).rsplit(", ", 1)) + ".[/b] Valgono "
                 "per i dischi installati da ora in poi.",
@@ -1021,18 +1025,21 @@ class AnathemaScreen(StepScreen):
                 return
         elif plan:
             metal = plan.get("metal", "no")
+            # rete e audio: li ha trovati la live (intel_plan) e vanno da soli con i driver, senza domande in più
+            with_it = " e ".join(t for t, yes in (("la rete", plan.get("network")), ("l'audio", plan.get("audio"))) if yes)
+            with_en = " and ".join(t for t, yes in (("networking", plan.get("network")), ("sound", plan.get("audio")))
+                                   if yes)
             if metal != "no":
-                choices.append(("metal", L("Aggiungi i driver grafici Intel con Metal (prova)",
-                                           "Add the Intel graphics drivers with Metal (trial)")))
-                if plan.get("network"):
-                    choices.append(("metal+rete", L("Aggiungi i driver grafici Intel con Metal e la rete Ethernet (prova)",
-                                                    "Add the Intel graphics drivers with Metal and Ethernet networking "
-                                                    "(trial)")))
-            choices.append(("schermo", L("Aggiungi i driver grafici Intel, senza Metal",
-                                         "Add the Intel graphics drivers, without Metal")))
-            if plan.get("network"):
-                choices.append(("rete", L("Aggiungi i driver grafici Intel e la rete Ethernet, senza Metal",
-                                          "Add the Intel graphics drivers and Ethernet networking, without Metal")))
+                choices.append(("metal", L(f"Aggiungi i driver grafici Intel con Metal{', ' + with_it if with_it else ''} "
+                                           "(prova)",
+                                           f"Add the Intel graphics drivers with Metal{', ' + with_en if with_en else ''} "
+                                           "(trial)")))
+            choices.append(("schermo", L(f"Aggiungi i driver grafici Intel{', ' + with_it if with_it else ''}, senza Metal",
+                                         f"Add the Intel graphics drivers{', ' + with_en if with_en else ''}, "
+                                         "without Metal")))
+            if with_it:
+                choices.append(("solo", L("Solo i driver grafici Intel, senza altro (se qualcosa non va)",
+                                          "Only the Intel graphics drivers, nothing else (if something goes wrong)")))
             tested = L("Su questo modello sono stati provati solo in un simulatore, mai su un computer vero.",
                        "On this model they were tested only in a simulator, never on a real computer.") \
                 if plan["simulated"] else \
@@ -1063,9 +1070,35 @@ class AnathemaScreen(StepScreen):
                            "Metal (graphics acceleration): on this model it was never tested. The screen may stay black."),
             }.get(metal, L("Metal (accelerazione grafica) non c'è: vuole un processore con AVX2.",
                            "Metal (graphics acceleration) is not available: it needs a processor with AVX2."))
-            note = "\n".join([f"Intel {plan['name']}", tested, accel, *memory, where, L(
-                "Se qualcosa non va, da qui si rifanno i driver senza Metal, o si tolgono, e si reinstalla.",
-                "If something goes wrong, redo the drivers without Metal here, or remove them, and install again.")])
+            found = []
+            if plan.get("network"):
+                card = {"re": "Realtek", "alc": "Killer/Atheros"}.get(plan["network"], "Intel")
+                ids = f" ({plan['network_id']})" if plan.get("network_id") else ""
+                found.append(L(f"Rete: ho trovato la scheda Ethernet {card}{ids} e la aggiungo da sola. Collega il cavo "
+                               "di rete.",
+                               f"Network: I found the {card} Ethernet card{ids} and add it by myself. Plug in the "
+                               "network cable."))
+            if plan.get("audio"):
+                codec = escape(plan.get("audio_codec") or L("audio", "audio"))
+                found.append(L(f"Audio: ho trovato {codec} e lo aggiungo da solo, per le prese della scheda madre e "
+                               "l'HDMI del monitor.",
+                               f"Sound: I found {codec} and add it by myself, for the motherboard's jacks and the "
+                               "monitor's HDMI."))
+            if plan.get("network") and plan.get("audio"):
+                found.append(L("Anche rete e audio sono stati provati solo in un simulatore.",
+                               "Networking and sound too were tested only in a simulator."))
+            elif found:
+                found.append(L("Anche la rete è stata provata solo in un simulatore.",
+                               "Networking too was tested only in a simulator.") if plan.get("network") else
+                             L("Anche l'audio è stato provato solo in un simulatore.",
+                               "Sound too was tested only in a simulator."))
+            again = L("Se qualcosa non va, da qui si rifanno i driver senza Metal, o solo quelli grafici, o si tolgono, e "
+                      "si reinstalla.",
+                      "If something goes wrong, redo the drivers here without Metal, or only the graphics ones, or remove "
+                      "them, and install again.") if found else \
+                L("Se qualcosa non va, da qui si rifanno i driver senza Metal, o si tolgono, e si reinstalla.",
+                  "If something goes wrong, redo the drivers without Metal here, or remove them, and install again.")
+            note = "\n".join([f"Intel {plan['name']}", tested, accel, *memory, where, *found, again])
         if self._intel_ready:
             note += "\n" + L("I driver sono già sulla chiavetta: non serve Internet.",
                              "The drivers are already on the stick: no Internet needed.")
@@ -1077,12 +1110,16 @@ class AnathemaScreen(StepScreen):
             return
 
         def chosen(key: str) -> None:
+            if key in ("metal", "schermo", "solo"):
+                # «solo»: senza rete né audio, per tornare indietro se uno dei due non va sul PC vero
+                net, audio = ("0", "") if key == "solo" else (plan.get("network") or "0", plan.get("audio", ""))
+                add = functools.partial(self._intel_add, net, key == "metal", audio=audio)
             if key == "via":
                 self._intel_remove()
             elif key == "nessuno":
                 return
-            elif key and hana.intel_ready(plan, "rete" in key, "metal" in key):
-                self._intel_add("rete" in key, "metal" in key, licenses=False)
+            elif key and hana.intel_ready(plan, net, key == "metal", audio):
+                add(licenses=False)
             elif key:
                 self.app.push_screen(TypeModal(
                     L("Licenze Apple", "Apple's licenses"),
@@ -1093,13 +1130,13 @@ class AnathemaScreen(StepScreen):
                       "from macOS 26: I download them from Apple. The SDK may normally be used on Apple computers only. If you have read the "
                       "licenses and accept them, type AGREE."),
                     "AGREE", L("Aggiungi", "Add")),
-                    lambda ok: self._intel_add("rete" in key, "metal" in key) if ok else self._say("warn", L(
+                    lambda ok: add() if ok else self._say("warn", L(
                         "Driver Intel non aggiunti: serve AGREE.", "Intel drivers not added: AGREE is needed.")))
         self.app.push_screen(ChoiceModal(L("Driver grafici Intel (sperimentali)", "Intel graphics drivers (experimental)"),
                                          choices, note), chosen)
 
-    def _intel_add(self, network: bool, metal: bool = False, licenses: bool = True) -> None:
-        ok, why = hana.start_intel(self._plan or {}, network, licenses=licenses, metal=metal)
+    def _intel_add(self, network: str, metal: bool = False, licenses: bool = True, audio: str = "") -> None:
+        ok, why = hana.start_intel(self._plan or {}, network, licenses=licenses, metal=metal, audio=audio)
         self._say("ok" if ok else "warn", "" if ok else why)
         self.refresh_state(light=True)
 

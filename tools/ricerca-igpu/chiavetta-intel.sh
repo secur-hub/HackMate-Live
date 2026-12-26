@@ -44,6 +44,7 @@ case $AUDIO in
 	       exit 3 ;;
 esac
 unset M27_HDA
+case ${HML_RETE:-0} in 0|1|re|alc) ;; *) echo "HML_RETE sconosciuto: $HML_RETE (0, 1, re o alc)"; exit 3 ;; esac
 mkdir -p "$W"
 
 log "pacchetti"
@@ -272,9 +273,16 @@ case $AUDIO in
 		log "audio: $AUD e IOAudioFamily nella collezione" ;;
 	anathemahda) export M27_HDA=1; log "audio: AnathemaHDA (M27_HDA=1), solo l'analogico" ;;
 esac
-# HML_RETE=1: la rete Ethernet di Anathema (M27_NET=1: IONetworkingFamily e AnathemaGbE, che guida le Intel I217,
-# I218, I219 e la 82574L), sperimentale e spenta in partenza
-[ "${HML_RETE:-0}" = 1 ] && { export M27_NET=1; log "rete Ethernet accesa (M27_NET=1)"; }
+# HML_RETE: la rete Ethernet di Anathema, sperimentale e spenta in partenza. 1 = M27_NET=1 (IONetworkingFamily e
+# AnathemaEM, che guida le Intel I217, I218, I219, 82574L...); re = in più AnathemaRE (M27_NET_RE=1: Realtek
+# RTL8111/8168, 8136...); alc = in più AnathemaALC (M27_NET_ALC=1: Killer E2200/E2400/E2500, Atheros AR816x/817x).
+# La guida della live lo sceglie dagli ID PCI (hwprobe/igpu.py ethernet_anathema).
+case ${HML_RETE:-0} in
+	0) ;;
+	1) export M27_NET=1; log "rete Ethernet accesa (M27_NET=1)" ;;
+	re) export M27_NET=1 M27_NET_RE=1; log "rete Ethernet Realtek accesa (M27_NET=1 M27_NET_RE=1)" ;;
+	alc) export M27_NET=1 M27_NET_ALC=1; log "rete Ethernet Killer/Atheros accesa (M27_NET=1 M27_NET_ALC=1)" ;;
+esac
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sdk/MacOSX.sdk \
 	LOADER_EFI=$W/BOOTX64.EFI INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
 (cd "$P" && ./70-stick-portable.sh)

@@ -452,7 +452,8 @@ class PersonalCopy(Build):
 
 class IntelDrivers(Build):
     PLAN = {"model": "skl", "platform": "59120000", "hdmi": "D", "name": "HD 530", "laptop": False, "simulated": True,
-            "network": "15b8", "memory": "", "needs_mb": 0, "stolen_mb": 64, "metal": "desktop"}
+            "network": "1", "network_id": "8086:15b8", "audio": "", "audio_codec": "", "memory": "", "needs_mb": 0,
+            "stolen_mb": 64, "metal": "desktop"}
 
     def setUp(self):
         super().setUp()
@@ -466,12 +467,14 @@ class IntelDrivers(Build):
         from hwprobe import igpu
         real_avx2, hana._avx2 = hana._avx2, lambda: True
         self.addCleanup(setattr, hana, "_avx2", real_avx2)
-        saved = igpu.collect, igpu.is_laptop, igpu.ethernet_em
-        self.addCleanup(lambda: [setattr(igpu, k, v) for k, v in zip(("collect", "is_laptop", "ethernet_em"), saved)])
+        saved = igpu.collect, igpu.is_laptop, igpu.ethernet_anathema, hana._audio_plan
+        self.addCleanup(lambda: [setattr(igpu, k, v) for k, v in zip(("collect", "is_laptop", "ethernet_anathema"),
+                                                                    saved)] + [setattr(hana, "_audio_plan", saved[3])])
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x1912"}, "errors": [], "hdmi_outputs": "D",
                                                          "stolen_mb": 64}
         igpu.is_laptop = lambda root="/": False
-        igpu.ethernet_em = lambda root="/": "15b8"
+        igpu.ethernet_anathema = lambda root="/": {"driver": "em", "rete": "1", "id": "8086:15b8"}
+        hana._audio_plan = lambda: {}       # the audio of this machine does not count
         self.assertEqual(hana.intel_plan(), {}, "no sources in this folder: they are added when the ISO is made")
         src = self.tmp / "script"
         (src / "intel").mkdir(parents=True)
@@ -562,10 +565,70 @@ class IntelDrivers(Build):
         self.assertEqual(cmd[-1], "intel")
         self.assertEqual({k: v for k, v in kw["env"].items() if k.startswith(("HML_", "LIC"))},
                          {"HML_MODELLO": "skl", "HML_IGPU": "59120000", "HML_HDMI": "D", "HML_RETE": "1",
-                          "HML_MEMORIA": "", "HML_METAL": "0", "HML_AUDIO": "", "LICENZE_APPLE": "AGREE"})
+                          "HML_MEMORIA": "", "HML_METAL": "0", "LICENZE_APPLE": "AGREE"},
+                         "no audio: HML_AUDIO is not passed, the script sees what it saw before")
         self.assertEqual(hana.load_state()["phase"], "intel")
         hana.start_intel(self.PLAN, licenses=True)
         self.assertEqual(self.popen[1][1]["env"]["HML_RETE"], "0")
+
+    FRIEND = dict(PLAN, hdmi="CD", network="re", network_id="10ec:8168", audio="ioaudiohda",
+                  audio_codec="Realtek ALC887")
+
+    def test_plan_puts_network_and_sound_by_itself(self):
+        """intel_plan(): the network driver from the PCI IDs and the sound driver from the codec, no questions."""
+        from hwprobe import igpu
+        saved = igpu.collect, igpu.is_laptop, igpu.ethernet_anathema, hana._audio_plan, hana._avx2, hana.script_dir
+        self.addCleanup(lambda: ([setattr(igpu, k, v) for k, v in zip(("collect", "is_laptop", "ethernet_anathema"),
+                                                                     saved)],
+                                 setattr(hana, "_audio_plan", saved[3]), setattr(hana, "_avx2", saved[4]),
+                                 setattr(hana, "script_dir", saved[5])))
+        igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x1912"}, "errors": [], "hdmi_outputs": "CD",
+                                                         "stolen_mb": 64}
+        igpu.is_laptop = lambda root="/": False
+        hana._avx2 = lambda: True
+        src = self.tmp / "script"
+        (src / "intel").mkdir(parents=True)
+        (src / "intel/chiavetta-intel.sh").write_text("")
+        hana.script_dir = lambda: src
+        cases = (({"driver": "re", "rete": "re", "id": "10ec:8168"}, "re"),
+                 ({"driver": "alc", "rete": "alc", "id": "1969:e0a1"}, "alc"),
+                 ({"driver": "em", "rete": "1", "id": "8086:15b8"}, "1"),
+                 ({}, ""))
+        sound = {"driver": "ioaudiohda", "codec": "Realtek ALC887", "codec_id": "0x10ec0887", "controller": "8086:a2f0"}
+        for net, rete in cases:
+            for audio in (sound, {}):
+                with self.subTest(net=net.get("id"), audio=bool(audio)):
+                    igpu.ethernet_anathema = lambda root="/", n=net: dict(n)
+                    hana._audio_plan = lambda a=audio: dict(a)
+                    plan = hana.intel_plan()
+                    self.assertEqual((plan["network"], plan["network_id"]), (rete, net.get("id", "")))
+                    self.assertEqual((plan["audio"], plan["audio_codec"]),
+                                     ("ioaudiohda", "Realtek ALC887") if audio else ("", ""))
+                    self.assertEqual(plan["hdmi"], "CD", "the outputs still come from the BIOS table")
+
+    def test_friend_pc_variant_reaches_the_script(self):
+        ok, msg = hana.start_intel(self.FRIEND, self.FRIEND["network"], licenses=True, metal=True,
+                                   audio=self.FRIEND["audio"])
+        self.assertTrue(ok, msg)
+        env = self.popen[0][1]["env"]
+        self.assertEqual({k: env[k] for k in ("HML_HDMI", "HML_RETE", "HML_AUDIO", "HML_METAL")},
+                         {"HML_HDMI": "CD", "HML_RETE": "re", "HML_AUDIO": "ioaudiohda", "HML_METAL": "1"})
+        self.assertTrue(hana.start_intel(self.FRIEND, "alc", licenses=True)[0])
+        self.assertEqual(self.popen[1][1]["env"]["HML_RETE"], "alc")
+        self.assertFalse(hana.start_intel(self.FRIEND, "wifi", licenses=True)[0], "unknown network: nothing starts")
+        self.assertEqual(len(self.popen), 2)
+
+    def test_friend_pc_loader_on_the_complete_stick(self):
+        """The name of the ready loader carries network and sound: the stick never mixes them up."""
+        self.kit("skl_59120000_CD_intera_rete0.img.zst", "skl_59120000_CD_intera_rete1.img.zst")
+        self.assertTrue(hana.intel_ready(self.FRIEND))
+        self.assertFalse(hana.intel_ready(self.FRIEND, "re", True, "ioaudiohda"))
+        self.assertFalse(hana.intel_ready(self.FRIEND, "re", True))
+        self.kit("skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst")
+        self.assertTrue(hana.intel_ready(self.FRIEND, "re", True, "ioaudiohda"))
+        self.assertFalse(hana.intel_ready(self.FRIEND, "re", True), "Realtek without sound is another loader")
+        self.assertFalse(hana.intel_ready(self.FRIEND, "alc", True, "ioaudiohda"))
+        self.assertFalse(hana.intel_ready(self.FRIEND, "nessuna"))
 
     def test_audio_one_driver_only(self):
         self.assertTrue(hana.start_intel(self.PLAN, licenses=True, audio="ioaudiohda")[0])
@@ -632,15 +695,59 @@ class IntelScript(unittest.TestCase):
         (self.tmp / "w/m27/stick/stick.img").write_text("prima")
         (self.tmp / "w/m27/target_uuid").write_text("UUID\n")
 
-    def run_phase(self, body: str, licenses: str = "AGREE", metal: str = "", audio: str = "") -> subprocess.CompletedProcess:
+    def run_phase(self, body: str, licenses: str = "AGREE", metal: str = "", audio: str = "", phase: str = "intel",
+                  **more: str) -> subprocess.CompletedProcess:
         (self.tmp / "hml/intel/chiavetta-intel.sh").write_bytes(("set -e\n" + body).encode())
         (self.tmp / "hml/intel/metal-pezzi.sh").write_bytes(("set -e\n" + metal).encode())
         env = dict(os.environ, ANATHEMA_W="w", ANATHEMA_REV=hana.ANATHEMA_REV, LICENZE_APPLE=licenses,
                    HML_METAL="1" if metal else "0",
                    HML_MODELLO="skl", HML_IGPU="59120000", HML_HDMI="D", HML_RETE="1",
                    HML_MEMORIA="19,9", HML_AUDIO=audio)
-        return subprocess.run(["bash", "hml/costruisci-in-alpine.sh", "intel"], env=env, cwd=self.tmp,
+        env.update(more)
+        return subprocess.run(["bash", "hml/costruisci-in-alpine.sh", phase], env=env, cwd=self.tmp,
                               capture_output=True, text=True, encoding="utf-8")
+
+    def test_network_driver_reaches_the_script(self):
+        out = self.run_phase('echo "rete $HML_RETE"\n', HML_RETE="re")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("rete re", (self.tmp / "w/logs/intel-driver.log").read_text())
+        self.assertIn("rete=re", (self.tmp / "w/m27/intel.txt").read_text().split())
+        bad = self.run_phase("echo driver\n", HML_RETE="wifi")
+        self.assertEqual(bad.returncode, 3, bad.stdout + bad.stderr)
+
+    def test_friend_loader_comes_from_the_stick_without_internet(self):
+        """On the complete stick the friend's loader (Realtek, sound) is taken as it is: no AGREE, no script."""
+        d = self.tmp / "w/m27/corredo"
+        d.mkdir()
+        (d / "target_uuid").write_text("UUID\n")
+        (d / "anathema").write_text(hana.ANATHEMA_REV)
+        name = "skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst"
+        (self.tmp / "pronto").write_text("caricatore del corredo")
+        subprocess.run(["zstd", "-q", str(self.tmp / "pronto"), "-o", str(d / name)], check=True)
+        out = self.run_phase("echo mai; exit 9\n", licenses="", HML_HDMI="CD", HML_MEMORIA="", HML_RETE="re",
+                             audio="ioaudiohda")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn(f"caricatore già pronto: {name}", (self.tmp / "w/logs/intel-driver.log").read_text())
+        self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_text(), "caricatore del corredo")
+        self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
+                         ["modello=skl", "piattaforma=59120000", "hdmi=CD", "rete=re", "memoria=", "metal=0",
+                          "audio=ioaudiohda"])
+        other = self.run_phase("echo mai; exit 9\n", licenses="", HML_HDMI="CD", HML_MEMORIA="", HML_RETE="re")
+        self.assertEqual(other.returncode, 3, "Realtek without sound is not on the stick: it needs the licenses")
+
+    def test_complete_stick_has_the_extra_loaders(self):
+        """corredo with HML_CORREDO_PIU: the usual 22 loaders and the friend's ones, each with its own name."""
+        body = 'echo "$HML_MODELLO $HML_HDMI $HML_RETE ${HML_AUDIO:-}" >>w/fatti; cp w/m27/stick/stick.img w/m27/stick/stick.img.originale 2>/dev/null || true\n'
+        out = self.run_phase(body, phase="corredo", metal="mkdir -p \"$W/metal\"\n",
+                             HML_CORREDO_PIU="skl|59120000|CD||re|ioaudiohda skl|59120000|CD||re| skl|59120000|CD||0|")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        names = sorted(p.name for p in (self.tmp / "w/m27/corredo").glob("*.zst"))
+        self.assertEqual(len(names), 24, names)
+        self.assertIn("skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst", names)
+        self.assertIn("skl_59120000_CD_intera_retere.img.zst", names)
+        done = (self.tmp / "w/fatti").read_text().splitlines()
+        self.assertIn("skl CD re ioaudiohda", done)
+        self.assertEqual(done.count("skl CD 0 "), 1, "a loader already there is not redone")
 
     def test_success(self):
         out = self.run_phase('echo "=== [10:00:00] KDK di prova"; echo "dettaglio $HML_MODELLO"; '

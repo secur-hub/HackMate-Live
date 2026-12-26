@@ -18,7 +18,8 @@
 #
 #   costruisci-in-alpine.sh intel       rifà solo il caricatore di una copia già pronta, con in più i driver grafici Intel
 #                                       di Tahoe (intel/chiavetta-intel.sh, copiato nella ISO da tools/ricerca-igpu):
-#                                       HML_MODELLO, HML_IGPU, HML_HDMI, HML_RETE, HML_MEMORIA (meno memoria
+#                                       HML_MODELLO, HML_IGPU, HML_HDMI, HML_RETE (0, 1 Intel, re Realtek, alc
+#                                       Killer/Atheros), HML_MEMORIA (meno memoria
 #                                       riservata, per i portatili con 32 MB); vuole LICENZE_APPLE=AGREE. Il disco
 #                                       con macOS non cambia; il caricatore di prima resta in stick.img.originale.
 #                                       HML_METAL=1: prepara anche i pezzi Metal Intel di Tahoe (intel/metal-pezzi.sh);
@@ -31,6 +32,8 @@
 #                                       caricatore con i driver Intel per ogni scheda conosciuta, e i pezzi Metal. Poi
 #                                       «intel» prende da lì quello giusto, senza Internet e senza scaricare da Apple.
 #                                       Con HML_AUDIO (spento di base) anche ogni caricatore con quel driver audio, in più.
+#                                       HML_CORREDO_PIU: caricatori in più per combinazioni precise di rete e audio
+#                                       («modello|piattaforma|hdmi|memoria|rete|audio», rete 0, 1, re o alc).
 #
 # Gira come root in un contenitore Alpine 3.25 con /work montato (almeno 100 GB per "completa").
 # Variabili:
@@ -316,6 +319,19 @@ if [ "$FASE" = corredo ]; then
 			done
 		done
 	done
+	# HML_CORREDO_PIU: caricatori in più, uno per voce «modello|piattaforma|hdmi|memoria|rete|audio» separate da spazi
+	# (per esempio «skl|59120000|CD||re|ioaudiohda»: un PC fisso con la rete Realtek e l'audio), per le combinazioni di
+	# rete (re, alc) e audio che la guida sceglie da sola su un PC preciso e che le varianti di sopra non hanno.
+	for v in ${HML_CORREDO_PIU:-}; do
+		IFS='|' read -r HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA HML_RETE HML_AUDIO <<<"$v"
+		HML_RETE=${HML_RETE:-0}
+		export HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA HML_RETE HML_AUDIO
+		[ -f "$D/$(corredo_nome)" ] && continue
+		[ "$(audio_nome)" != ioaudiohda ] || [ ! -f /work/terzi/IOAudioHDA.kext/Contents/MacOS/IOAudioHDA ] \
+			|| export HML_IOAUDIOHDA_KEXT=/work/terzi/IOAudioHDA.kext
+		passo "corredo-$(corredo_nome)" tenta env HML_RICERCA="$INTEL" bash "$INTEL/chiavetta-intel.sh" || exit 5
+		zstd -q -10 -T0 "$M/stick/stick.img" -o "$D/$(corredo_nome)"
+	done
 	mv -f "$M/stick/stick.img.originale" "$M/stick/stick.img"   # la copia resta com'era: il driver si sceglie sul PC
 	passo metal-pezzi con_metal || exit 6
 	cp "$M/target_uuid" "$D/target_uuid"; printf '%s' "$ANATHEMA_REV" >"$D/anathema"   # per ultimi: senza, il corredo non vale
@@ -332,6 +348,7 @@ if [ "$FASE" = intel ]; then
 		echo "HML_AUDIO: ioaudiohda (IOAudioHDA, analogico e HDMI) oppure anathemahda o 1 (AnathemaHDA, solo analogico):"
 		echo "uno solo, perché tutti e due vogliono lo stesso controller audio"; exit 3 ;; esac
 	[ -f "$M/stick/stick.img" ] && [ -f "$M/target_uuid" ] || { echo "manca una copia pronta (stick.img e target_uuid)"; exit 2; }
+	case ${HML_RETE:-0} in 0|1|re|alc) ;; *) echo "HML_RETE: 0, 1 (Intel), re (Realtek) o alc (Killer/Atheros)"; exit 3 ;; esac
 	con_driver() {  # il registro completo va in logs/intel-driver.log; i titoli dei pezzi anche in quello principale
 		if corredo_vale; then corredo_usa; return; fi
 		HML_RICERCA=$INTEL bash "$INTEL/chiavetta-intel.sh" 2>&1 | while IFS= read -r riga; do

@@ -265,6 +265,19 @@ ETHERNET_EM = frozenset("""
 """.split())
 
 
+# Altre schede Ethernet da PC fisso che Anathema sa guidare, con l'interruttore in più per il passo 70 (oltre a M27_NET=1):
+# IOPCIMatch di tools/m27/kext/AnathemaRE/Info.plist (Realtek RTL8111/8168, 8136, 8169..., M27_NET_RE=1) e di
+# AnathemaALC/Info.plist (Qualcomm Atheros AR816x/AR817x e Killer E2200/E2400/E2500, M27_NET_ALC=1), alla versione
+# fissata nella live. Provate nel simulatore da A34 (RTL8111H e Killer E2400, tools/ricerca-desktop/a34 sul ramo prova/a34).
+ETHERNET_RE = frozenset("""
+    10ec:8168 10ec:8161 10ec:8136 10ec:8169 10ec:8167 10ec:2502 10ec:2600 1186:4300 1186:4302 1259:c107 16ec:0116
+    0357:000a
+""".split())
+ETHERNET_ALC = frozenset("1969:1091 1969:1090 1969:10a1 1969:10a0 1969:e091 1969:e0a1 1969:e0b1".split())
+# HML_RETE di chiavetta-intel.sh per ogni driver: "1" = M27_NET=1 (Intel), "re" e "alc" anche l'interruttore in più
+NETWORK_RETE = {"em": "1", "re": "re", "alc": "alc"}
+
+
 def _sysfs(root: str, *parts: str) -> str:
     try:
         with open(os.path.join(root, "sys", *parts), encoding="ascii", errors="replace") as fh:
@@ -301,6 +314,32 @@ def ethernet_em(root: str = "/") -> str:
                 and _sysfs(root, *base, "class").lower().startswith("0x0200")):
             return device
     return ""
+
+
+def ethernet_anathema(root: str = "/") -> dict:
+    """La scheda Ethernet cablata che la rete di Anathema sa guidare, {} se non c'è.
+
+    {'driver': 'em' (Intel, AnathemaEM) | 're' (Realtek, AnathemaRE) | 'alc' (Atheros/Killer, AnathemaALC),
+     'rete': HML_RETE per chiavetta-intel.sh ("1", "re" o "alc"), 'id': 'vvvv:dddd'}. Con più schede vince la prima
+    Intel, poi la prima delle altre (in ordine di indirizzo PCI)."""
+    try:
+        names = sorted(os.listdir(os.path.join(root, "sys/bus/pci/devices")))
+    except OSError:
+        return {}
+    found = []
+    for dev in names:
+        base = ("bus/pci/devices", dev)
+        if not _sysfs(root, *base, "class").lower().startswith("0x0200"):
+            continue
+        vendor = _sysfs(root, *base, "vendor").lower().removeprefix("0x")
+        device = _sysfs(root, *base, "device").lower().removeprefix("0x")
+        ids = f"{vendor}:{device}"
+        driver = ("em" if vendor == "8086" and device in ETHERNET_EM else
+                  "re" if ids in ETHERNET_RE else "alc" if ids in ETHERNET_ALC else "")
+        if driver:
+            found.append({"driver": driver, "rete": NETWORK_RETE[driver], "id": ids})
+    found.sort(key=lambda n: n["driver"] != "em")
+    return found[0] if found else {}
 
 
 def driver_memory(platform: str, stolen_mb: int | None) -> dict:

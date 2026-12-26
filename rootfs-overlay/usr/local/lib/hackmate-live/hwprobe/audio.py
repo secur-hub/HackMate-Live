@@ -182,3 +182,31 @@ def collect_audio(tree: Tree, devices: list[dict]) -> dict:
 
 def _fmt8(value: int | None) -> str:
     return "" if value is None else f"0x{value:08x}"
+
+
+# --------------------------------------------------------------------------
+# Audio per macOS 27 con Anathema (HML_AUDIO di chiavetta-intel.sh, strada della chiavetta con i driver Intel).
+# Sullo stesso controller HDA del chipset stanno il codec analogico (le prese della scheda madre) e quello HDMI della
+# grafica Intel: IOAudioHDA 2.0.0 corretto (H3, tools/ricerca-audio/h3 sul ramo prova/h3) li fa tutti e due e prende
+# ogni controller di classe 0x0403 (IOPCIClassMatch), quindi anche quelli delle serie 100 e 200 (a170, a2f0...).
+M27_AUDIO_DRIVER = "ioaudiohda"
+
+
+def m27_audio(root: str = "/") -> dict:
+    """Il driver audio da mettere con i driver Intel, {} se non serve. Solo se c'è un codec analogico (non HDMI/DP) su
+    un controller HDA Intel del chipset: {'driver': 'ioaudiohda', 'codec': 'Realtek ALC887', 'codec_id': '0x10ec0887',
+    'controller': '8086:a2f0'}. Mai eccezioni."""
+    try:
+        from .pciids import IdDatabase
+        tree = Tree(root)
+        doc = collect_audio(tree, pci.collect_pci(tree, IdDatabase(tree, ())))
+    except Exception:  # noqa: BLE001 - la guida va avanti senza audio
+        return {}
+    analog = [c for c in doc.get("codecs") or []
+              if not c.get("display_audio") and c.get("controller_ids", "").startswith("8086:")]
+    if not analog:
+        return {}
+    analog.sort(key=lambda c: (not c.get("controller_on_root_bus", False), c["card"], c["codec_address"]))
+    a = analog[0]
+    name = " ".join(f"{a.get('vendor', '')} {a.get('model', '')}".split()) or a["vendor_id"]
+    return {"driver": M27_AUDIO_DRIVER, "codec": name, "codec_id": a["vendor_id"], "controller": a["controller_ids"]}
