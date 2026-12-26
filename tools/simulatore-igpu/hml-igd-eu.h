@@ -43,7 +43,9 @@
 #define EU_R_ZERO     4288
 #define EU_R_SINK     4544
 #define EU_R_CR       5088
-#define EU_R_SIZE     5120
+#define EU_R_SR       5120           /* eu-maschere=on (F20): sr0.0-sr0.3 */
+#define EU_R_CE       5136           /* eu-maschere=on (F20): ce0 */
+#define EU_R_SIZE     5152
 
 enum { EU_UD, EU_D, EU_UW, EU_W, EU_UB, EU_B, EU_DF, EU_F, EU_UQ, EU_Q, EU_HF, EU_V, EU_UV, EU_VF, EU_TBAD };
 /* F18: eu-tempo (percentuale del secondo, 100 = senza limite) ed eu-kernel (byte di kernel letti) */
@@ -81,6 +83,7 @@ enum { EU_O_NULL, EU_O_REG, EU_O_IMM, EU_O_IND };
 typedef struct EuOp {
     uint8_t file, type, mod;        /* mod: bit 0 abs, bit 1 negazione */
     uint8_t wmask;                  /* destinazione align16: componenti scritti */
+    uint8_t arf, arfsub;            /* sorgente ARF (numero, sottoregistro) per eu-traccia; 0 = no */
     uint8_t ind_sub;                /* indiretto: sottoregistro di a0 (in parole) */
     uint8_t vxh, vxw;               /* indiretto VxH: un registro d'indirizzo ogni vxw canali */
     int16_t ind_imm;                /* indiretto: spostamento in byte */
@@ -240,9 +243,24 @@ static inline int eu_vs_enc(int v)
     return v == 0 ? 0 : v <= 6 ? 1 << (v - 1) : -1;          /* 0xF = VxH (indiretto per elemento): non qui */
 }
 
+/* eu-maschere=on (F20) mentre si costruisce il kernel; letture dei registri ARF nei kernel decodificati (per tipo) */
+static bool eu_masc_ok;
+static uint32_t eu_arf_rd[16];
+
 /* posizione nello spazio dei registri di un registro ARF: NULL = non supportato */
 static int eu_arf(int nr, int sub, bool write, int *base)
 {
+    /* eu-maschere=on (F20), PRM vol. 7 «Registers and Register Regions»: sr0.2 è la Dispatch Mask (per il PS i punti
+     * accesi), sr0.3 la Vector Mask (i subspan con almeno un punto acceso), ce0 i canali abilitati; prima si leggevano
+     * come zero e un PS che parte da sr0.2 per la maschera dei punti uccisi (discard) li spegneva tutti */
+    if (eu_masc_ok && !write && (nr & 0xF0) == 0x70 && (nr & 0xF) == 0) {
+        *base = EU_R_SR + (sub & 15);
+        return 1;
+    }
+    if (eu_masc_ok && !write && (nr & 0xF0) == 0x40 && (nr & 0xF) == 0) {
+        *base = EU_R_CE + (sub & 3);
+        return 1;
+    }
     switch (nr & 0xF0) {
     case 0x00:                                                  /* null */
         *base = write ? EU_R_SINK : EU_R_ZERO;
@@ -383,6 +401,10 @@ static const char *eu_dec_src(const uint32_t *w, int k, EuOp *o, bool a16, int n
             base = nr * 32 + sub;
         } else if (!eu_arf(nr, sub, false, &base)) {
             return eu_arf_bad(nr, false);
+        } else if (nr & 0xF0) {
+            o->arf = (uint8_t)nr;
+            o->arfsub = (uint8_t)sub;
+            eu_arf_rd[nr >> 4]++;
         }
         o->file = EU_O_REG;
         eu_region16(o, base, vs, swz, n, false);
@@ -397,6 +419,10 @@ static const char *eu_dec_src(const uint32_t *w, int k, EuOp *o, bool a16, int n
         base = nr * 32 + sub;
     } else if (!eu_arf(nr, sub, false, &base)) {
         return eu_arf_bad(nr, false);
+    } else if (nr & 0xF0) {
+        o->arf = (uint8_t)nr;
+        o->arfsub = (uint8_t)sub;
+        eu_arf_rd[nr >> 4]++;
     }
     o->file = EU_O_REG;
     if (file == 0 && (nr & 0xF0) == 0) {                        /* null: zero per tutti i canali */
@@ -723,6 +749,7 @@ typedef struct EuThr {
     uint64_t steps;
     uint64_t trace;                 /* eu-traccia (F18): hash del kernel seguito, 0 = niente */
     int trace_n;
+    bool masc;                      /* eu-maschere=on (F20): ce0 aggiornato a ogni istruzione */
 } EuThr;
 
 static uint16_t eu_f2h(float f)
@@ -1497,9 +1524,40 @@ static void eu_trace_ins(const EuThr *t, const EuIns *in, uint32_t em)
     } else if (in->d.file == EU_O_IND) {
         snprintf(dv, sizeof(dv), "indiretta a0.%d%+d", in->d.ind_sub, in->d.ind_imm);
     }
-    SAY("eu traccia %016" PRIx64 " t%d @%04x %s(%d) em %08x pred %d cmod %d sat %d tipi %d/%d/%d: %s", t->trace,
-        t->trace_n, in->boff, eu_opname(in->op), in->n, em, in->pred, in->cmod, in->sat, in->d.type, in->s[0].type,
-        in->s[1].type, dv);
+    /* F20: da dove leggono le sorgenti (registro, ARF, immediato) e i flag dopo l'istruzione */
+    char sv[120] = "";
+    int sl = 0;
+    for (int k = 0; k < MIN(in->nsrc, 3) && sl < (int)sizeof(sv) - 24; k++) {
+        const EuOp *o = &in->s[k];
+        if (o->file == EU_O_IMM) {
+            sl += snprintf(sv + sl, sizeof(sv) - sl, " s%d imm %#" PRIx64, k, o->imm);
+        } else if (o->file == EU_O_IND) {
+            sl += snprintf(sv + sl, sizeof(sv) - sl, " s%d ind", k);
+        } else if (o->arf) {
+            sl += snprintf(sv + sl, sizeof(sv) - sl, " s%d arf %#x.%d", k, o->arf, o->arfsub);
+        } else if (o->file == EU_O_REG) {
+            sl += snprintf(sv + sl, sizeof(sv) - sl, " s%d r%d.%d", k, o->off[0] / 32, o->off[0] % 32);
+        }
+    }
+    uint16_t fl[4];
+    memcpy(fl, t->r + EU_R_FLAG, 8);
+    SAY("eu traccia %016" PRIx64 " t%d @%04x %s(%d) em %08x pred %d/f%d.%d%s cmod %d sat %d tipi %d/%d/%d: %s;%s; "
+        "f0 %04x %04x f1 %04x %04x", t->trace, t->trace_n, in->boff, eu_opname(in->op), in->n, em, in->pred,
+        in->flag / 32, (in->flag / 16) & 1, in->pinv ? "!" : "", in->cmod, in->sat, in->d.type, in->s[0].type,
+        in->s[1].type, dv, sv, fl[0], fl[1], fl[2], fl[3]);
+}
+
+/* eu-maschere=on (F20): sr0.2 = Dispatch Mask (per il PS i punti accesi, senza i punti d'aiuto dei subspan), sr0.3 =
+ * Vector Mask (i canali mandati: subspan interi), ce0 = canali attivi (aggiornato a ogni istruzione) */
+static void eu_set_masc(EuThr *t, bool on, uint32_t dmask)
+{
+    t->masc = on;
+    memset(t->r + EU_R_SR, 0, 32);
+    if (on) {
+        memcpy(t->r + EU_R_SR + 8, &dmask, 4);
+        memcpy(t->r + EU_R_SR + 12, &t->disp, 4);
+        memcpy(t->r + EU_R_CE, &t->disp, 4);
+    }
 }
 
 static int eu_run(EuThr *t, const EuProg *p, uint32_t *opstat)
@@ -1544,6 +1602,9 @@ static int eu_run(EuThr *t, const EuProg *p, uint32_t *opstat)
             }
         }
         const EuIns *in = &p->ins[ip];
+        if (t->masc) {                                          /* eu-maschere=on (F20): ce0 = canali attivi */
+            memcpy(t->r + EU_R_CE, &t->act, 4);
+        }
         if (in->bad) {                                          /* eu-salti=on: istruzione non decodificata */
             t->err = in->bad;
             return -1;
@@ -1930,6 +1991,19 @@ typedef struct Eu {
     uint64_t trace_hash[8];
     int trace_left[8];
     uint32_t msg[16][32];           /* SFID x tipo di messaggio */
+    /* eu-superficie (F20): formati seguiti; superfici viste (render target o texture di quei formati, o scritte dal
+     * blitter a una base già vista): disegni con gli shader veri / tornati a disegno-3d, punti scritti (non zero),
+     * campionature (non zero), copie del blitter; righe già scritte */
+    bool sup_parsed;
+    int nsup, nsupe;
+    uint32_t sup_fmt[8];
+    struct {
+        uint64_t base;
+        uint32_t fmt, w, h;
+        uint64_t d_eu, d_d3, px, px_nz, rd, rd_nz, blt, clr;
+        uint64_t last_ps;
+    } supe[24];
+    uint32_t sup_said, sup_said_rd;
     uint32_t acf_seen[4];
     uint64_t last_said;
     uint8_t *scratch;
@@ -1955,7 +2029,61 @@ typedef struct EuDraw {
     bool blend_on;
     bool lod_any;                   /* eu-lod=on: il disegno ha campionato un livello oltre il primo */
     uint64_t pixels;
+    int sup_i;                      /* eu-superficie (F20): voce della superficie del render target, -1 = niente */
+    uint32_t sup_rd_said;           /* superfici lette già scritte nel registro per questo disegno (bit = voce) */
+    uint64_t sup_px, sup_nz;
+    uint8_t sup_first[16], sup_lastnz[16];
 } EuDraw;
+
+/* eu-superficie (F20): il formato è fra quelli seguiti? */
+static bool eu_sup_fmt(HmlIgd *s, Eu *e, uint32_t fmt)
+{
+    if (!s->eu_sup || !*s->eu_sup) {
+        return false;
+    }
+    if (!e->sup_parsed) {
+        e->sup_parsed = true;
+        const char *q = s->eu_sup;
+        while (*q && e->nsup < 8) {
+            char *end;
+            uint64_t f = g_ascii_strtoull(q, &end, 16);
+            if (end == q) {
+                break;
+            }
+            e->sup_fmt[e->nsup++] = (uint32_t)f;
+            q = *end ? end + 1 : end;
+        }
+    }
+    for (int i = 0; i < e->nsup; i++) {
+        if (e->sup_fmt[i] == fmt) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* eu-superficie (F20): voce di una superficie (base); nuova se add e il formato è seguito; -1 = niente */
+static int eu_sup_find(HmlIgd *s, Eu *e, uint64_t base, uint32_t fmt, uint32_t w, uint32_t h, bool add)
+{
+    if (!s->eu_sup || !*s->eu_sup || !base) {
+        return -1;
+    }
+    for (int i = 0; i < e->nsupe; i++) {
+        if (e->supe[i].base == base) {
+            return i;
+        }
+    }
+    if (!add || !eu_sup_fmt(s, e, fmt) || e->nsupe >= (int)ARRAY_SIZE(e->supe)) {
+        return -1;
+    }
+    int i = e->nsupe++;
+    memset(&e->supe[i], 0, sizeof(e->supe[i]));
+    e->supe[i].base = base;
+    e->supe[i].fmt = fmt;
+    e->supe[i].w = w;
+    e->supe[i].h = h;
+    return i;
+}
 
 static Eu *eu_get(HmlIgd *s)
 {
@@ -2392,9 +2520,10 @@ static int eu_sampler(EuThr *t, const EuIns *in, uint32_t desc, const uint8_t *p
     d3_rd(dw->s, dw->c, dw->st->sba_dynamic + sptr + 16u * sidx, ss, 16);
     if (t->trace) {
         SAY("eu traccia %016" PRIx64 " t%d campionatore: tipo %d SIMD%d bti %d sampler %d (%08x %08x %08x %08x), "
-            "header %d; texture %s formato %#x %ux%u tiling %u, dw0 %08x dw1 %08x dw5 %08x dw7 %08x", t->trace, t->trace_n,
-            type, simd == 2 ? 16 : 8, bti, sidx, ss[0], ss[1], ss[2], ss[3], hdr, tx->ok ? "ok" : "NO", tx->f.fmt, tx->f.w,
-            tx->f.h, tx->f.tile, tx->f.raw[0], tx->f.raw[1], tx->f.raw[5], tx->f.raw[7]);
+            "header %d; texture %s formato %#x %ux%u tiling %u, dw0 %08x dw1 %08x dw5 %08x dw7 %08x, base %#" PRIx64
+            ", aux dw6 %08x", t->trace, t->trace_n, type, simd == 2 ? 16 : 8, bti, sidx, ss[0], ss[1], ss[2], ss[3], hdr,
+            tx->ok ? "ok" : "NO", tx->f.fmt, tx->f.w, tx->f.h, tx->f.tile, tx->f.raw[0], tx->f.raw[1], tx->f.raw[5],
+            tx->f.raw[7], tx->f.base, tx->f.raw[6]);
     }
     uint32_t tcx = (ss[3] >> 6) & 7, tcy = (ss[3] >> 3) & 7;
     bool nonorm = (ss[3] >> 10) & 1, linear = ((ss[0] >> 17) & 7) != 0;
@@ -2580,6 +2709,35 @@ static int eu_sampler(EuThr *t, const EuIns *in, uint32_t desc, const uint8_t *p
         }
     }
     (void)r4;
+    if (tx->ok && dw->s->eu_sup) {                             /* eu-superficie (F20): chi legge e che cosa */
+        int si = eu_sup_find(dw->s, dw->e, tx->f.base, tx->f.fmt, tx->f.w, tx->f.h, true);
+        if (si >= 0) {
+            Eu *e = dw->e;
+            int nz = 0, n = 0, first = -1;
+            for (int ch = 0; ch < nch; ch++) {
+                if ((em >> ch) & 1) {
+                    n++;
+                    if (i4[0][ch] | i4[1][ch] | i4[2][ch] | i4[3][ch]) {
+                        nz++;
+                        if (first < 0) {
+                            first = ch;
+                        }
+                    }
+                }
+            }
+            e->supe[si].rd += n;
+            e->supe[si].rd_nz += nz;
+            if (e->sup_said_rd < 40 && t->stage == 1 && !((dw->sup_rd_said >> si) & 1)) {
+                e->sup_said_rd++;
+                dw->sup_rd_said |= 1u << si;
+                int c0 = first >= 0 ? first : 0;
+                SAY("eu traccia superficie %#" PRIx64 " (formato %#x %ux%u tiling %u, aux dw6 %08x): letta, campionatore "
+                    "tipo %d bti %d, canali %d, non zero %d, primo non zero %08x %08x %08x %08x, punto %d,%d",
+                    tx->f.base, tx->f.fmt, tx->f.w, tx->f.h, tx->f.tile, tx->f.raw[6], type, bti, n, nz, i4[0][c0],
+                    i4[1][c0], i4[2][c0], i4[3][c0], dw->px[c0 + (in->co & 31)], dw->py[c0 + (in->co & 31)]);
+            }
+        }
+    }
     for (int k = 0; k < 4; k++) {
         if (!((wmask >> k) & 1)) {
             continue;
@@ -2745,6 +2903,20 @@ static void eu_rt_px2(EuDraw *dw, EuRT *r, int x, int y, const uint32_t col[4], 
             d3_wr(dw->s, dw->c, a, p, bpp);
         }
         dw->pixels++;
+        if (dw->sup_i >= 0 && r->f.base == dw->e->supe[dw->sup_i].base) {   /* eu-superficie (F20) */
+            bool nz = false;
+            for (int k = 0; k < bpp; k++) {
+                nz |= p[k] != 0;
+            }
+            if (!dw->sup_px) {
+                memcpy(dw->sup_first, p, MIN(bpp, 16));
+            }
+            if (nz) {
+                memcpy(dw->sup_lastnz, p, MIN(bpp, 16));
+            }
+            dw->sup_px++;
+            dw->sup_nz += nz;
+        }
         D3 *d = dw->s->d3;
         if (d->eu_wr && r->f.base == d->eu_base) {             /* attribuzione=on (F14) */
             D3Writer *wr = d->eu_wr;
@@ -3342,6 +3514,7 @@ static EuProg *eu_prog(HmlIgd *s, GtCtx *c, Eu *e, uint64_t addr, D3Kernel *k, i
     uint32_t kmax = eu_kmax(s);
     g_autofree uint8_t *code = g_malloc0(kmax);
     d3_rd(s, c, addr, code, kmax);
+    eu_masc_ok = s->eu_masc;
     p = eu_build(code, kmax, stage, e->miss, s->eu_salti);
     p->key = key;
     p->hash = k->hash;
@@ -3459,6 +3632,7 @@ static int eu_vs(EuDraw *dw, const EuProg *p, int base, int cnt, uint32_t (*attr
         }
     }
     t->disp = (1u << cnt) - 1;
+    eu_set_masc(t, dw->s->eu_masc, t->disp);
     t->width = 8;
     t->stage = 0;
     t->err = NULL;
@@ -3603,6 +3777,7 @@ static void eu_ps_thread(EuDraw *dw, EuPs *ps, const EuVtx *v[3], const float bc
         disp |= 0xFu << (4 * s2);
     }
     t->disp = disp;
+    eu_set_masc(t, dw->s->eu_masc, dw->cov & disp);
     t->width = W;
     t->stage = 1;
     t->err = NULL;
@@ -3789,6 +3964,7 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
     dw->st = st;
     dw->e = e;
     dw->es = eu_state(e, c->lrca);
+    dw->sup_i = rt ? eu_sup_find(s, e, rt->base, rt->fmt, rt->w, rt->h, true) : -1;   /* eu-superficie (F20) */
     uint32_t (*attr)[EU_MAXATTR][4] = NULL;
     uint32_t (*vue)[EU_VUE][4] = NULL;
     uint32_t (*psin)[32][4] = NULL;
@@ -4115,6 +4291,27 @@ end:
     g_free(vue);
     g_free(psin);
     g_free(vx);
+    if (dw->sup_i >= 0) {                                       /* eu-superficie (F20): chi scrive e che cosa */
+        typeof(e->supe[0]) *se = &e->supe[dw->sup_i];
+        if (ok) {
+            se->d_eu++;
+        } else {
+            se->d_d3++;
+        }
+        se->px += dw->sup_px;
+        se->px_nz += dw->sup_nz;
+        se->last_ps = pk ? pk->hash : 0;
+        if (e->sup_said < 100) {
+            e->sup_said++;
+            const uint32_t *f0 = (const uint32_t *)dw->sup_first, *fz = (const uint32_t *)dw->sup_lastnz;
+            SAY("eu traccia superficie %#" PRIx64 " (formato %#x %ux%u tiling %u): disegno n.%" PRIu64 " %s, PS %016" PRIx64
+                " (%u byte, campionature %d), punti scritti %" PRIu64 ", non zero %" PRIu64 ", primo %08x %08x, ultimo non "
+                "zero %08x %08x, blend %08x%s%s", rt->base, rt->fmt, rt->w, rt->h, rt->tile, d->prims,
+                ok ? "shader veri" : "alla strada di disegno-3d", pk ? pk->hash : 0, pk ? pk->size : 0,
+                pk ? pk->nsample : 0, dw->sup_px, dw->sup_nz, f0[0], f0[1], fz[0], fz[1], dw->rt[0].ok ? dw->rt[0].e0 : 0,
+                ok ? "" : "; motivo: ", ok ? "" : (why ? why : "?"));
+        }
+    }
     if (ok) {
         e->done++;
         e->lod_draws += dw->lod_any;
@@ -4280,6 +4477,29 @@ static void eu_report(HmlIgd *s, uint32_t secs)
         "un LOD > 0 o in una fetta %" PRIu64 "; campionature a un livello oltre il primo %" PRIu64 " (disegni %" PRIu64
         "; per livello:%s", secs, eu_tempo_pct(s), eu_kmax(s), s->eu_lod ? "on" : "off", e->mip_tex, e->rt_lod,
         e->lod_samples, e->lod_draws, g->str);
+    /* F20: eu-maschere, letture dei registri ARF nei kernel decodificati, superfici seguite (eu-superficie) */
+    {
+        static const char *an[16] = { "null", "a0", "acc", "f", "ce0", "ms", "msd", "sr0", "cr0", "n0", "ip", "tdr",
+                                      "tm0", "0xd", "0xe", "0xf" };
+        g_string_truncate(g, 0);
+        for (int k = 1; k < 16; k++) {
+            if (eu_arf_rd[k]) {
+                g_string_append_printf(g, " %s=%u", an[k], eu_arf_rd[k]);
+            }
+        }
+        GString *g2 = g_string_new("");
+        for (int i = 0; i < e->nsupe; i++) {
+            typeof(e->supe[0]) *se = &e->supe[i];
+            g_string_append_printf(g2, " [%#" PRIx64 " %#x %ux%u: disegni eu %" PRIu64 " d3 %" PRIu64 ", punti %" PRIu64
+                                   " (non zero %" PRIu64 "), letture %" PRIu64 " (non zero %" PRIu64 "), blitter %" PRIu64
+                                   ", ultimo PS %016" PRIx64 "]", se->base, se->fmt, se->w, se->h, se->d_eu, se->d_d3,
+                                   se->px, se->px_nz, se->rd, se->rd_nz, se->blt, se->last_ps);
+        }
+        SAY("d3d eu %us: F20: eu-maschere %s; letture di registri ARF nei kernel:%s; superfici seguite (%s):%s", secs,
+            s->eu_masc ? "on" : "off", g->len ? g->str : " nessuna", s->eu_sup ? s->eu_sup : "-",
+            g2->len ? g2->str : " nessuna");
+        g_string_free(g2, true);
+    }
     /* i kernel più usati, con l'esito */
     enum { NK = 16 };
     EuProg *top[NK + 1] = { 0 };
@@ -4303,4 +4523,23 @@ static void eu_report(HmlIgd *s, uint32_t secs)
     }
     SAY("d3d eu %us: kernel più usati:%s", secs, g->str);
     g_string_free(g, true);
+}
+
+/* eu-superficie (F20): una copia del blitter verso una superficie seguita (chiamata da hml-igd-inv.h) */
+G_GNUC_UNUSED static void eu_sup_blit(HmlIgd *s, uint64_t base, int w, int h, uint32_t fill, bool color, const char *why)
+{
+    if (!s->eu || !s->eu_sup) {
+        return;
+    }
+    Eu *e = eu_get(s);
+    int si = eu_sup_find(s, e, base, 0, 0, 0, false);
+    if (si < 0) {
+        return;
+    }
+    e->supe[si].blt++;
+    if (e->sup_said < 100) {
+        e->sup_said++;
+        SAY("eu traccia superficie %#" PRIx64 ": blitter %dx%d%s%s%08x: %s", base, w, h, color ? " colore " : " copia",
+            color ? "" : " ", color ? fill : 0, why ? why : "eseguito");
+    }
 }

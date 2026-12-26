@@ -554,7 +554,10 @@ jobs:
               echo "== interprete EU (eu=on, hml-igd-eu.h): kernel e primi disegni"; grep -a "hml-igd: d3d eu: " igd.log | cut -c1-900 | head -120 || true
               echo "== interprete EU: riepiloghi"; grep -a "hml-igd: d3d eu [0-9]" igd.log | cut -c1-1800 | tail -24 || true
               if grep -aq "hml-igd: eu traccia" igd.log; then
-                echo "== interprete EU: eu-traccia (F18), valori istruzione per istruzione"; grep -a "hml-igd: eu traccia" igd.log | cut -c1-400 | head -700 || true
+                echo "== interprete EU: eu-traccia (F18), valori istruzione per istruzione"; grep -a "hml-igd: eu traccia" igd.log | grep -av "eu traccia superficie" | cut -c1-520 | head -900 || true
+              fi
+              if grep -aq "hml-igd: eu traccia superficie" igd.log; then
+                echo "== interprete EU: eu-superficie (F20), chi scrive e chi legge le superfici seguite"; grep -a "hml-igd: eu traccia superficie" igd.log | cut -c1-600 | head -160 || true
               fi
               echo "== interprete EU: monitor (tutte le righe)"; grep -a "monitor: contenuto" igd.log | tail -40 || true
             fi

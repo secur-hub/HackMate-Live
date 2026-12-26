@@ -271,6 +271,11 @@ struct HmlIgd {
     bool eu_lod;
     char *eu_trace;                /* eu-traccia=HASH:HASH (F18): valori istruzione per istruzione dei primi thread */
     bool eu_salti;                 /* eu-salti=on (F18): jmpi da registro; istruzioni non decodificate = errore solo se eseguite */
+    /* F20 (spenti di base, solo con eu=on): eu-maschere=on (sr0.2 = maschera dei punti accesi, sr0.3 = maschera dei
+     * subspan, ce0 = canali attivi, invece di zero), eu-superficie=FMT:FMT (chi scrive e chi legge le superfici di quei
+     * formati, righe «eu traccia superficie», solo numeri) */
+    bool eu_masc;
+    char *eu_sup;
     /* F12 (spenti di base): attribuzione=on (chi ha scritto ogni punto dello schermo, righe «a3d»), pulizia-gen9=on
      * (colore delle pulizie veloci dalle DW12-15 della superficie), maschere=on (texture a un canale come copertura) */
     bool d3attr, d3clr9, d3mask;
@@ -2843,6 +2848,8 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("eu-lod", HmlIgd, eu_lod, false),                 /* F18: mip, LOD e filtro trilineare */
     DEFINE_PROP_STRING("eu-traccia", HmlIgd, eu_trace),                /* F18: kernel da seguire (hash, separati da :) */
     DEFINE_PROP_BOOL("eu-salti", HmlIgd, eu_salti, false),             /* F18: jmpi da registro, decodifica tollerante */
+    DEFINE_PROP_BOOL("eu-maschere", HmlIgd, eu_masc, false),           /* F20: sr0.2/sr0.3/ce0 veri invece di zero */
+    DEFINE_PROP_STRING("eu-superficie", HmlIgd, eu_sup),               /* F20: formati da seguire (es. 0xd1:0x84) */
     DEFINE_PROP_BOOL("inventario", HmlIgd, inv, false),               /* F9: che cosa arriva ai motori (righe «inv») */
     DEFINE_PROP_BOOL("blitter", HmlIgd, blit, false),                  /* F9: XY_SRC_COPY/FAST_COPY/COLOR_BLT eseguiti */                /* prova: disegna i 3DPRIMITIVE (hml-igd-3d.h) */
     DEFINE_PROP_BOOL("attribuzione", HmlIgd, d3attr, false),           /* F12: chi scrive i punti dello schermo (righe «a3d») */

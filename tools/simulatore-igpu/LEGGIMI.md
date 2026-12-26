@@ -246,3 +246,29 @@ Il rosso veniva da disegni tornati a disegno-3d (prima per il tempo, poi per un'
 codice). Con gli shader veri il PS `83899768ce90a016` (riquadro dell'utente, texture B10G10R10A2 305x115 vuota,
 costanti dei buffer 1 e 2 di 3DSTATE_CONSTANT_PS) scrive (2, -1, -1, 1) e il PS che lo compone (`e675f18529d79c65`)
 spegne tutti i canali: il riquadro ora non si vede, né rosso né giusto. Lo sfondo a volte non arriva (2 run su 4).
+
+## Riquadro dell'utente: maschere sr0/ce0 e chi scrive le superfici (F20, ramo `prova/f20`)
+
+La traccia di F18 (run `51970356183`) del PS `e675f18529d79c65`, che compone il riquadro dell'utente sullo schermo,
+mostra come spegne tutti i punti: all'inizio `mov(1) f0.0 = ...` dà 0, poi `not(1) f0.0` dà `0xffff`, alla fine
+`not(1) f1.0` dà 0 e la scrittura del render target, con il predicato su f1.0, parte con la maschera 0. È la maschera
+dei punti vivi di un PS con discard, che il compilatore prende dalla Dispatch Mask (`sr0.2`): l'interprete leggeva
+`sr0` e `ce0` sempre come zero. Il PS `bb8180d3e7d8b8c3` invece è giusto: è una pulizia a nero (`0xff000000`) di
+un'immagine 1920x1080 BGRA vista come R32G32B32A32_UINT 480x1080, con l'attributo costante preso bit per bit.
+
+Opzioni nuove, spente di base (solo con `eu=on`):
+
+- `eu-maschere=on`: `sr0.2` = Dispatch Mask (per il PS i punti accesi, senza i punti d'aiuto dei subspan; per il VS
+  i vertici mandati), `sr0.3` = Vector Mask (i canali mandati), `ce0` = i canali attivi, aggiornato a ogni
+  istruzione (PRM vol. 7, «ARF Registers»). Le scritture restano senza effetto.
+- `eu-superficie=FMT:FMT` (fino a 8 formati, esadecimali, per esempio `0xd1:0x84`): righe `eu traccia superficie`
+  per i render target e le texture di quei formati (base, misure, tiling, aux): ogni disegno che li scrive (PS, shader
+  veri o strada di disegno-3d, punti scritti, punti non zero, primo e ultimo valore), la prima lettura di ogni
+  disegno (canali, non zero, primo valore), le copie del blitter verso una base già vista; nel riepilogo la riga
+  `d3d eu NNs: F20:` con le letture dei registri ARF nei kernel decodificati (`sr0`, `ce0`, ...) e i totali per
+  superficie. Solo numeri.
+
+La traccia `eu-traccia` scrive ora anche da dove leggono le sorgenti (`s0 r1.28`, `s0 arf 0x70.8`, immediati) e i
+flag f0/f1 dopo ogni istruzione. Prova fuori da QEMU: `prove/prova-eu.c` (un PS che parte da `sr0.2` e scrive con il
+predicato: con l'opzione spenta nessun canale, con `eu-maschere=on` i punti accesi; `eu-superficie` sul render target
+della prova). Esempio: `simulatore=eu=on,blitter=on,attribuzione=on,eu-tempo=100,eu-kernel=262144,eu-lod=on,eu-salti=on,eu-maschere=on,eu-superficie=0xd1:0x84`.

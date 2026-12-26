@@ -35,9 +35,9 @@ typedef struct { int x; } AddressSpace, MemoryRegion;
 static uint8_t *mem;
 
 typedef struct HmlIgd {
-    bool d3d, eu, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr, eu_lod, eu_salti;
+    bool d3d, eu, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr, eu_lod, eu_salti, eu_masc;
     uint32_t eu_tempo, eu_kmax;
-    char *eu_trace;
+    char *eu_trace, *eu_sup;
     struct D3 *d3;
     struct Eu *eu_st;
     uint64_t blt_done, blt_px, blt_skipped;
@@ -832,6 +832,72 @@ static void prova_salti(void)
     g_free(t);
 }
 
+/* F20, eu-maschere=on: un PS che, come il compositore del riquadro dell'utente, parte da sr0.2 (Dispatch Mask) per la
+ * maschera dei punti vivi (f0.0 = sr0.2, f0.0 = ~f0.0, f1.0 = ~f0.0) e scrive solo con il predicato f1.0. Con sr0 letto
+ * come zero (prima) non scrive nessun canale; con eu-maschere=on scrive i canali accesi della maschera. */
+static Opd ARF(int nr, int sub, int type) { Opd o = { 0, nr, sub, type, 0, 0, 0, 0, 0, 0 }; return o; }   /* <0;1,0> */
+static Opd ARFD(int nr, int sub, int type) { Opd o = { 0, nr, sub, type, 0, 0, 1, 0, 0, 0 }; return o; }
+
+static EuProg *masc_kernel(uint8_t *code, bool on)
+{
+    kp = code;
+    kn = 0;
+    A1(0x01, 1, ARFD(0x30, 0, T_UW), ARF(0x70, 8, T_UD));      /* mov(1) f0.0:uw = sr0.2:ud */
+    A1(0x04, 1, ARFD(0x30, 0, T_UW), ARF(0x30, 0, T_UW));      /* not(1) f0.0 = ~f0.0 (punti uccisi) */
+    A1(0x04, 1, ARFD(0x30, 4, T_UW), ARF(0x30, 0, T_UW));      /* not(1) f1.0 = ~f0.0 (punti vivi) */
+    A1(0x01, 1, G(30, 0, T_UD), ARF(0x40, 0, T_UD));           /* g30.0 = ce0 */
+    A1(0x01, 1, G(30, 4, T_UD), ARF(0x70, 12, T_UD));          /* g30.1 = sr0.3 */
+    {
+        uint32_t w[4];
+        alu(w, 0x01, 16, G(20, 0, T_F), IMF(1.0f), NONE(), 0); /* (+f1.0) mov(16) g20 = 1.0 */
+        eu_setbits(w, 19, 16, 1);
+        eu_setbits(w, 33, 33, 1);
+        put(w);
+    }
+    SENDI(16, 0, 0, 0, desc(1, 0, false, 0), true, 0x31);
+    eu_masc_ok = on;
+    EuProg *p = eu_build(code, kn, 1, NULL, false);
+    eu_masc_ok = false;
+    return p;
+}
+
+static void prova_maschere(void)
+{
+    static uint8_t code[1024];
+    EuThr *t = g_malloc0(sizeof(EuThr));
+    EuDraw dw = { 0 };
+    Eu e0 = { 0 };
+    dw.e = &e0;
+    t->dw = &dw;
+    const uint32_t dmask = 0x0F35;                              /* punti accesi; i subspan mandati sono interi */
+    for (int on = 0; on < 2; on++) {
+        EuProg *p = masc_kernel(code, on);
+        memset(t->r, 0, EU_R_SIZE);
+        t->disp = 0xFFFF;
+        t->err = NULL;
+        eu_set_masc(t, on, dmask);
+        int rc = eu_run(t, p, NULL);
+        const float *g20 = (const float *)(t->r + 32 * 20);
+        uint32_t got = 0, ce0, vm;
+        for (int ch = 0; ch < 16; ch++) {
+            got |= (uint32_t)(g20[ch] == 1.0f) << ch;
+        }
+        memcpy(&ce0, t->r + 32 * 30, 4);
+        memcpy(&vm, t->r + 32 * 30 + 4, 4);
+        printf("    eu-maschere=%s: rc %d (%s), canali scritti %04x, ce0 %04x, sr0.3 %04x, letture sr0 nei kernel %u\n",
+               on ? "on" : "off", rc, t->err ? t->err : "-", got, ce0, vm, eu_arf_rd[7]);
+        if (on) {
+            controlla(rc == 0 && got == dmask && ce0 == 0xFFFF && vm == 0xFFFF,
+                      "eu-maschere=on: sr0.2 = punti accesi, sr0.3 = subspan, ce0 = canali attivi; il predicato f1.0 scrive i punti accesi");
+        } else {
+            controlla(rc == 0 && got == 0, "eu-maschere spento: sr0 si legge zero e nessun canale si scrive (come prima)");
+        }
+        g_free(p->ins);
+        g_free(p);
+    }
+    g_free(t);
+}
+
 /* misura (con PROVA_EU_TEMPO=1): un rettangolo 1920x1080 con texture, PS SIMD16, filtro bilineare */
 static void misura(void)
 {
@@ -1191,6 +1257,7 @@ int main(void)
     mem = g_malloc0(MEM);
     prova_istruzioni();
     prova_salti();
+    prova_maschere();
     HmlIgd s = { .d3d = true, .eu = true };
     GtCtx c = { .e = 0, .lrca = 0x1000 };
     prova(&s, &c);
@@ -1219,6 +1286,25 @@ int main(void)
             printf("ERRORE: attribuzione degli shader veri vuota\n");
             errori++;
         }
+    }
+    /* F20: eu-superficie segue il render target (0xc0) e la texture della prova: chi scrive, chi legge, quanti punti */
+    memset(mem, 0, MEM);
+    ncompatte = 0;
+    {
+        static char sup[] = "0xc0:0xc7:0x84";
+        HmlIgd s4 = { .d3d = true, .eu = true, .eu_sup = sup };
+        prova(&s4, &c);
+        Eu *e4 = s4.eu_st;
+        uint64_t px = 0, rd = 0, de = 0;
+        for (int i = 0; e4 && i < e4->nsupe; i++) {
+            px += e4->supe[i].px;
+            rd += e4->supe[i].rd;
+            de += e4->supe[i].d_eu;
+        }
+        printf("    eu-superficie: superfici %d, disegni %" PRIu64 ", punti %" PRIu64 ", letture %" PRIu64 ", righe %u\n",
+               e4 ? e4->nsupe : 0, de, px, rd, e4 ? e4->sup_said : 0);
+        controlla(e4 && e4->nsupe > 0 && de > 0 && px > 0 && e4->sup_said > 0,
+                  "eu-superficie: render target seguito, disegni e punti contati, righe «eu traccia superficie»");
     }
     prova_lod();
     if (errori) {
