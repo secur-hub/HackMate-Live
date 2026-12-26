@@ -2514,7 +2514,8 @@ static bool gfx_update(void *opaque)
     }
     if (s->save_path && *s->save_path) {
         /* ogni 5 minuti un file con il minuto nel nome; ogni 30 secondi, se il contenuto è cambiato, «ultima» (così
-         * resta l'ultima immagine prima dello spegnimento) */
+         * resta l'ultima immagine prima dello spegnimento). F17: «ultima» non si sovrascrive con un piano a 0 o tutto
+         * spento, come succede quando QEMU si sta già fermando (in F14 e F15 l'ultima usciva «piano da 0») */
         int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
         if (!s->save_t0) {
             s->save_t0 = now;
@@ -2526,7 +2527,7 @@ static bool gfx_update(void *opaque)
             save_screen(s, tag, out, ostride, w, h, surf);
             s->save_next_min += 5;
         }
-        if (now - s->save_last_ms >= 30000 && hash != s->save_hash) {
+        if (now - s->save_last_ms >= 30000 && hash != s->save_hash && surf && lit) {
             s->save_last_ms = now;
             s->save_hash = hash;
             save_screen(s, "ultima", out, ostride, w, h, surf);

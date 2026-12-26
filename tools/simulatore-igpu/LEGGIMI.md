@@ -168,15 +168,23 @@ punti scritti sul render target e i colori più frequenti, come gli altri scritt
 monitor mostra: `PERCORSO-05min.ppm`, `-10min`, `-15min`, ... ogni 5 minuti, e `PERCORSO-ultima.ppm` riscritta al
 massimo ogni 30 secondi quando il contenuto cambia (resta l'ultima prima dello spegnimento). Nel registro vanno solo il
 nome, le misure e la dimensione del file. **Le immagini sono di macOS: non si pubblicano mai in chiaro.** In
-`prova-igpu-macos` si accende con l'input `salva_schermo=si`: alla fine i file si mettono in un tar, si comprimono e si
-cifrano con `CHIAVE_PERSONALE` sulla macchina della prova, i file in chiaro si cancellano e si carica soltanto
-l'artifact `PERSONALE-cifrato-schermo-simulato-<run>` (7 giorni). Nel registro restano il nome, i byte e lo sha256 del
-file cifrato. Per aprirlo sul proprio computer:
+`prova-igpu-macos` si accende con l'input `salva_schermo=si` (F17): alla fine i PPM diventano PNG sulla macchina della
+prova e finiscono, con un `LEGGIMI.txt` che spiega come aprirli, in uno zip cifrato **AES-256** (7z `-mem=AES256`, mai
+ZipCrypto) con la password `CHIAVE_PERSONALE`; i file in chiaro (PPM e PNG) si cancellano e si carica soltanto l'artifact
+`PERSONALE-cifrato-schermo-simulato-<run>` (7 giorni) con dentro il solo zip. Nel registro restano il nome, i byte, lo
+sha256 e il metodo di ogni file dello zip (deve essere «AES-256»). Si apre con doppio clic e password: su Windows con
+7-Zip, sul Mac con Keka o The Unarchiver (l'Utility Archivio non apre gli zip AES), sul telefono con un'app che apra gli
+zip AES (per esempio iZip o Documents su iPhone, ZArchiver su Android). Oltre alle immagini ogni 5 minuti c'è
+`giroN-prima-di-spegnere.png`, preso dal monitor di QEMU 45 secondi prima della fine del tempo (o subito prima di spegnere
+dopo un panic); da F17 l'«ultima» non si sovrascrive più con un piano a 0 o tutto spento.
+
+Il vecchio modo di F14 resta con `salva_schermo=openssl`: tar, zstd e openssl, da aprire con
 
     openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in schermo-simulato-RUN.tar.zst.aes | zstd -d | tar -xf -
 
-(la chiave la chiede openssl). Esempio: `simulatore=eu=on,blitter=on,copia-immagini=on,yuv=on,maschere=on,lettura-rt=on,attribuzione=on`
-con `salva_schermo=si`.
+(la chiave la chiede openssl). Esempio: `simulatore=eu=on,blitter=on,attribuzione=on` con `salva_schermo=si`. Con
+`eu=on` meglio non accendere le opzioni di disegno di F12 (`copia-immagini`, `yuv`, `maschere`, `lettura-rt`, ...):
+insieme fanno disegnare WindowServer circa 200 volte di meno; il workflow lo segnala con un avviso.
 
 Esito delle run di F14 (cfl tranne dove detto, `si-iop`, copia `51178794578`, 25 min, tutte riuscite e senza panic):
 
