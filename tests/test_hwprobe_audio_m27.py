@@ -63,5 +63,80 @@ class FriendZ270(ProbeCase):
         self.assertEqual(igpu.ethernet_anathema(self.root()), {"driver": "re", "rete": "re", "id": "10ec:8168"})
 
 
+def build_nuc8(root: str) -> fx.Machine:
+    """A NUC8 (NUC8i5BEH/BEK): Iris Plus 655 8086:3ea5, I219-V 8086:15be, HDA 8086:9dc8 with ALC235 and Intel HDMI."""
+    m = fx.Machine(root)
+    m.pci_ids()
+    m.pci_root()
+    m.pci("00:00.0", 0x8086, 0x3ed0, 0x060000)
+    m.pci("00:02.0", 0x8086, 0x3ea5, 0x030000, driver="i915", boot_vga=True)
+    m.pci("00:14.0", 0x8086, 0x9ded, 0x0c0330, driver="xhci_hcd")
+    m.pci("00:1f.3", 0x8086, 0x9dc8, 0x040300, driver="snd_hda_intel", subsys=(0x8086, 0x2074))
+    m.pci("00:1f.6", 0x8086, 0x15be, 0x020000, driver="e1000e")
+    m.codec(0, 0, 0x10EC0235, "ALC235", "Realtek", "00:1f.3", subsystem_id=0x80862074)
+    m.codec(0, 2, 0x8086280B, "Kabylake HDMI", "Intel", "00:1f.3")
+    return m
+
+
+def corredo_piu_names() -> dict:
+    """The extra loaders of the complete stick (chiavetta-completa.yml, corredo_piu default) with the names that
+    costruisci-in-alpine.sh corredo_nome gives them: {entry: file name}."""
+    import re
+    import subprocess
+    from pathlib import Path
+    repo = Path(__file__).resolve().parent.parent
+    wf = (repo / ".github/workflows/chiavetta-completa.yml").read_text(encoding="utf-8")
+    block = wf[wf.index("      corredo_piu:"):]
+    entries = re.search(r'^\s*default: "([^"]*)"', block, re.M).group(1).split()
+    script = repo / "rootfs-overlay/usr/local/lib/hackmate-live/anathema/costruisci-in-alpine.sh"
+    funcs = re.search(r"^audio_nome\(\) \{.*?^corredo_nome\(\) \{.*?^\}", script.read_text(encoding="utf-8"),
+                      re.M | re.S).group(0)
+    out = {}
+    for v in entries:
+        mo, pi, hd, me, re_, au = (v.split("|") + [""] * 6)[:6]
+        name = subprocess.run(["bash", "-c", funcs + "\ncorredo_nome"], capture_output=True, text=True, check=True,
+                              env={"PATH": "/usr/bin:/bin", "HML_MODELLO": mo, "HML_IGPU": pi, "HML_HDMI": hd,
+                                   "HML_MEMORIA": me, "HML_RETE": re_ or "0", "HML_AUDIO": au}).stdout
+        out[v] = name
+    return out
+
+
+class Nuc8(ProbeCase):
+    """On a NUC8 the guide picks the Intel network and IOAudioHDA, and the complete stick has that loader ready."""
+
+    def test_network_and_sound(self):
+        build_nuc8(self.root())
+        self.assertEqual(igpu.ethernet_anathema(self.root()), {"driver": "em", "rete": "1", "id": "8086:15be"})
+        sound = audio.m27_audio(self.root())
+        self.assertEqual((sound["driver"], sound["codec_id"], sound["controller"]),
+                         ("ioaudiohda", "0x10ec0235", "8086:9dc8"))
+
+    def test_linux_calls_it_alc233(self):
+        """F22: Linux names the NUC8's ALC235 «ALC233»; the ID counts, as for every Realtek."""
+        m = build_nuc8(self.root())
+        m.codec(0, 0, 0x10EC0235, "ALC233", "Realtek", "00:1f.3", subsystem_id=0x80862074)
+        sound = audio.m27_audio(self.root())
+        self.assertEqual((sound["driver"], sound["codec_id"]), ("ioaudiohda", "0x10ec0235"))
+
+    def test_the_complete_stick_has_the_nuc8_loader(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(igpu.__file__).resolve().parent.parent))
+        import hmlanathema as hana
+        build_nuc8(self.root())
+        plan = igpu.tahoe_driver("3ea5", False, "BCD", 64)
+        self.assertEqual((plan["model"], plan["platform"], plan["hdmi"], plan["memory"]), ("cfl", "", "no", ""))
+        rete = igpu.ethernet_anathema(self.root())["rete"]
+        aud = audio.m27_audio(self.root())["driver"]
+        # the same name intel_ready() looks for
+        want = (f"{plan['model']}_{plan['platform'] or 'base'}_{plan['hdmi']}_{plan.get('memory') or 'intera'}"
+                f"_rete{hana._rete(rete)}_audio-{hana._audio(aud)}.img.zst")
+        self.assertEqual(want, "cfl_base_no_intera_rete1_audio-ioaudiohda.img.zst")
+        self.assertIn(want, corredo_piu_names().values(), "the NUC8 loader is precomputed on the complete stick")
+
+    def test_the_friend_pc_loader_is_still_there(self):
+        self.assertIn("skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst", corredo_piu_names().values())
+
+
 if __name__ == "__main__":
     unittest.main()

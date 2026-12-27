@@ -20,6 +20,14 @@ strada sperimentale che lavora sul disco fisso.
     Con `HML_METAL=1` prepara anche Metal (`intel/metal-pezzi.sh`: il driver di Tahoe ricostruito e
     `HMLMetalAdattatore`), che la fase `scrivi` mette nel disco scelto. La prova senza file Apple è
     `tools/ricerca-igpu/prova-metal-live/`.
+- `disco-intero/` — il servizio di launchd che «scrivi» mette nel volume di macOS quando il disco è più grande del
+  sistema (almeno 2 GiB in più): `allarga-disco.sh` e `org.hackmate.allarga-disco.plist`. «scrivi» lascia lo spazio
+  libero dopo la partizione 2 (sgdisk -e) e al primo avvio macOS allarga da solo partizione e contenitore APFS
+  (`diskutil apfs resizeContainer <partizione> 0`), scrive l'esito in
+  `/Library/Logs/HackMate/allarga-disco.log` e si toglie (riprova al massimo per tre avvii). Linux e Anathema non sanno
+  allargare un contenitore APFS: `anathema-media apfs-edit` cambia i file, non la grandezza. `HML_DISCO_INTERO=0` lo
+  spegne. Su questo ramo (`chiavetta/amico-z270-safari`) la versione fissata è il loro `main` d7a1104: con la lista di
+  fiducia l'adattatore Metal arriva dal driver (`metal/.adattatore` = `driver`), senza `DYLD_INSERT_LIBRARIES`.
 - `m27src-b2e6c1d.Cargo.lock` — alla versione fissata il `Cargo.lock` di m27src nel codice ufficiale
   è rimasto indietro rispetto alle dipendenze di `anathema-media` (aggiornamento automatico #80) e
   la compilazione con `--locked` si ferma, anche nella loro pipeline. Questo file aggiunge solo le
@@ -29,6 +37,10 @@ strada sperimentale che lavora sul disco fisso.
   `Cargo.lock` ufficiale ha ancora una riga in più (`windows-sys` fra le dipendenze di un pacchetto) e con `--locked`
   la compilazione si ferma; qui quella riga è tolta, nient'altro cambia.
 - `m27src-8083935.Cargo.lock` — lo stesso per installer-v0.1.0 (8083935, stesso macOS 27.3 26C62): è la versione in uso.
+- `m27src-a8b20fb.Cargo.lock` — lo stesso per installer-v0.1.2 (a8b20fb): identico a quello della 8083935 (stessa
+  riga in più nell'ufficiale). `m27src-d7a1104.Cargo.lock` — per il loro `main` d7a1104: gli autori hanno tolto la riga
+  (84d1791c), quindi è identico all'ufficiale e al nostro della 8083935; c'è solo per uniformità. Tutti e due provati con
+  `--locked`.
 
 Il workflow `.github/workflows/anathema-prova.yml` esegue la fase `strumenti` a ogni modifica di
 questa cartella; la fase `completa` si avvia a mano dalla scheda Actions. Vengono caricati solo i
@@ -40,7 +52,12 @@ registri di testo e gli strumenti compilati: nessun file Apple.
   autori (i blocchi non compressi si leggono sul posto; il passo 20 senza Tahoe); in più la 04
   (`04-aot-senza-cryptex-app.patch`): il passo 40 salta i due programmi della cryptex App (servizi di Safari e delle
   password) che il passo 05 senza Mac non estrae, invece di fermarsi dopo tre ore. In `8083935/` (installer-v0.1.0) ci sono le
-  stesse due, senza modifiche. In `b2e6c1d/`:
+  stesse due, senza modifiche, e così in `a8b20fb/` (installer-v0.1.2). In `d7a1104/` (il loro `main` del 24/12, da
+  provare) resta solo la 03, rifatta: la 04 non serve più perché il passo 05 estrae anche la cryptex App (763a7b71);
+  la 03 aggiunge `DELETE_SRC_ROOT=1`, perché da quella versione il passo 81 fa la lista di fiducia (trust cache)
+  leggendo l'albero 27.3, che lo script prima cancellava dopo il passo 50 (ora la cancella il passo 81 appena ha finito
+  la lista). Il passo 70 di quella versione non fa una chiavetta senza `trustcache.bin` (o con `M27_TRUST_CACHE=0`):
+  la copia personale «risultato» ora la contiene, e `importa` la rimette a posto. In `b2e6c1d/`:
   - `01-udif-blocchi-giganti.patch`: `SharedSupport.dmg` di macOS 27.3 contiene un blocco non compresso
     da 13 GiB che `anathema-media` caricava tutto in memoria, così l'estrazione (passo 05) veniva uccisa
     anche con 15 GB di RAM (provato su GitHub). Da tejaskhanna989/anathema_unofficial_installer (MIT).

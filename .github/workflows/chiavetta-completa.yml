@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       copia_da:
-        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale (su questo ramo una copia fatta con Anathema d7a1104, con la lista di fiducia e Safari: 51586887077)"
         type: string
-        default: "51178794578"
+        default: "51586887077"
       iso_da:
         description: "Numero della prova build-iso da cui prendere la ISO (vuoto: l'ultima riuscita su main)"
         type: string
@@ -31,9 +31,9 @@ on:
         options: ["no", ioaudiohda, anathemahda]
         default: "no"
       corredo_piu:
-        description: "Con driver_intel: caricatori in più per un PC preciso, «modello|piattaforma|hdmi|memoria|rete|audio» separati da spazi (rete 0, 1, re = Realtek, alc = Killer; audio vuoto o ioaudiohda). Di base il PC di un amico (Z270: HD 530 con HDMI su C e D, RTL8111, ALC887); vuoto = nessuno"
+        description: "Con driver_intel: caricatori in più per un PC preciso, «modello|piattaforma|hdmi|memoria|rete|audio» separati da spazi (rete 0, 1, re = Realtek, alc = Killer; audio vuoto o ioaudiohda). Di base il PC di un amico (Z270: HD 530 con HDMI su C e D, RTL8111, ALC887) e il NUC8 (Iris Plus 655, I219-V con la rete Intel, ALC235 con IOAudioHDA); l ultima voce è quella che il collaudo scrive sul disco finto; vuoto = nessuno"
         type: string
-        default: "skl|59120000|BCD||re|ioaudiohda skl|59120000|CD||re| skl|59120000|CD||re|ioaudiohda"
+        default: "skl|59120000|BCD||re|ioaudiohda skl|59120000|CD||re| cfl||no||1|ioaudiohda skl|59120000|CD||re|ioaudiohda"
       licenze_apple:
         description: "Con driver_intel: scrivi AGREE se hai letto e accetti le licenze Apple di KDK, SDK e macOS 26"
         type: string
@@ -48,7 +48,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
-      ANATHEMA_REV: 808393528dd1d0b67622ff80588ea7dceb16d011   # installer-v0.1.0
+      # il loro main del 24/12 (lista di fiducia, Safari): la copia deve essere fatta con la stessa versione
+      ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
     steps:
       - uses: actions/checkout@v4
 
@@ -150,7 +151,7 @@ jobs:
             mv /work/m27 "$A/work/m27"
             if [ -d "$A/work/m27/corredo" ]; then      # di Metal servono solo i pezzi e l attrezzo che li scrive
               mkdir -p "$A/work/metal"
-              mv /work/metal/radice /work/metal/anathema-media /work/metal/.pronto "$A/work/metal/"
+              mv /work/metal/radice /work/metal/anathema-media /work/metal/.pronto /work/metal/.adattatore "$A/work/metal/"
               rm -rf /work/metal
             fi
             du -sh "$A" "$A/work/m27"'
@@ -196,12 +197,19 @@ jobs:
                 grep -x "rete=$5" "$M/intel.txt"; grep -x "audio=${6:-}" "$M/intel.txt" )
             done
             cat "$M/intel.txt"
-            truncate -s 36507222016 /work/disco.raw; L=$(losetup -f); losetup "$L" /work/disco.raw
+            # un disco finto più grande del sistema (sparso): «scrivi» deve mettere nel volume il servizio che
+            # allarga il contenitore al primo avvio (disco intero)
+            truncate -s 48G /work/disco.raw; L=$(losetup -f); losetup "$L" /work/disco.raw
             trap "losetup -d $L" EXIT
             fase bash /hml/costruisci-in-alpine.sh scrivi "$L"
             chroot "$A" python3 -I /hml/intel/metal-iop.py --am /work/metal/anathema-media --img "$L" --verifica
+            # con la lista di fiducia l adattatore Metal arriva dal driver (niente DYLD_INSERT_LIBRARIES)
+            grep -qx driver "$A/work/metal/.adattatore"; echo "adattatore Metal: dal driver"
+            cat "$A/work/logs/usb-disco-intero.log"; grep -q "servizio org.hackmate.allarga-disco nel volume M27" "$A/work/logs/usb-disco-intero.log"
+            chroot "$A" sgdisk -p "$L" | tail -3; chroot "$A" sgdisk -v "$L" | tail -1
+            grep -q "^libero=" "$M/disco-intero.txt"
             # la chiavetta torna come nuova: il driver lo sceglie la guida sul PC
-            mv "$M/stick/stick.img.originale" "$M/stick/stick.img"; rm -rf "$M/intel.txt" "$A/work/logs" "$A/work/esp" "$A/work/strumenti"
+            mv "$M/stick/stick.img.originale" "$M/stick/stick.img"; rm -rf "$M/intel.txt" "$M/disco-intero.txt" "$A/work/logs" "$A/work/esp" "$A/work/strumenti"
             [ "$prima" = "$(sha256sum < "$M/stick/stick.img")" ]
             umount "$A/proc"; umount -l "$A/dev"; rm -rf "$A/hml"; echo "collaudo riuscito"'
           sudo rm -f /work/disco.raw; df -h /work
@@ -231,6 +239,10 @@ jobs:
                 echo "   l audio danno problemi, scegli «Solo i driver grafici Intel» e installa di nuovo."
               fi
               echo "   Premi «Installa su un disco» e scegli l SSD o il disco: viene cancellato tutto."
+              echo "   macOS usa tutto il disco: al primo avvio si allarga da solo (qualche minuto), poi in"
+              echo "   Impostazioni di Sistema > Generali > Archiviazione si vede tutto lo spazio. Com e andata:"
+              echo "   /Library/Logs/HackMate/allarga-disco.log"
+              echo "   Safari c e (in Applicazioni)."
               echo "   Non servono Internet ne spazio sul disco fisso."
               echo "4. Riavvia e scegli «macOS 27 (Anathema)» nel menu di avvio. Per entrare in macOS 27:"
               echo "   utente:   $(cat "$M/credentials/user")"

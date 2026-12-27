@@ -89,23 +89,102 @@ metal_disco() {  # metal_disco DISCO CARTELLA: i pezzi Metal nel disco con macOS
 	[ $rc = 3 ] || [ $rc = 0 ] || return 1
 	python3 -I "$intel/metal-installa.py" --am "$am" --img "$dev" --radice "$W/metal/radice" \
 		--togli-fix39 --togli-fix65 --tieni-ca OCCLUSION_CULLING --coredisplay useIOP=YES --coredisplay useIOP_onIG=YES \
-		--inserisci /usr/lib/HMLMetalAdattatore.dylib --ambiente HML_METAL_TRACCIA=1 \
+		$(adattatore_inserisci) --ambiente HML_METAL_TRACCIA=1 \
 		--ambiente HML_METAL_REGISTRO=/private/var/tmp/HMLMetal.log || return 1
 	python3 -I "$intel/metal-iop.py" --am "$am" --img "$dev" || return 1
 	sync
 }
+# L'adattatore Metal (HMLMetalAdattatore, i 12 metodi tolti in macOS 27) arriva in WindowServer in due modi:
+# - «inserito»: DYLD_INSERT_LIBRARIES nel plist di WindowServer (Anathema fino alla 0.1.2: prove R4, F7, A39);
+# - «driver»: il driver Metal rifirmato lo chiede lui fra le sue librerie (LC_LOAD_WEAK_DYLIB, HML_ADATTATORE_NEL_DRIVER=1).
+#   Serve dal main di Anathema d7a1104: con la lista di fiducia WindowServer è un programma di piattaforma e AnathemaAMFI
+#   gli toglie le variabili DYLD_ (F4). Provato da F6 (51605491826) e, con la lista accesa sulla HD 530, da F11 (51663470721).
+# Si sceglie dalla copia: con la lista dei programmi di sistema (trustcache.bin, che anathema-prova mette nella copia dal
+# main d7a1104) «driver», altrimenti «inserito». HML_ADATTATORE_NEL_DRIVER=0 o 1 forza la scelta. Il modo con cui i pezzi
+# sono stati fatti resta in metal/.adattatore: metal_disco lo legge da lì.
+adattatore_modo() {
+	case ${HML_ADATTATORE_NEL_DRIVER:-} in
+	1) echo driver ;;
+	0) echo inserito ;;
+	*) if [ -s "$W/m27/trustcache.bin" ]; then echo driver; else echo inserito; fi ;;
+	esac
+}
+adattatore_inserisci() {  # le opzioni di metal-installa.py per l'adattatore, secondo come sono fatti i pezzi
+	[ "$(cat "$W/metal/.adattatore" 2>/dev/null || echo inserito)" = driver ] || echo "--inserisci /usr/lib/HMLMetalAdattatore.dylib"
+}
 con_metal() {
-	if [ -f "$W/metal/.pronto" ] && [ "$(cat "$W/metal/.pronto")" = "$ANATHEMA_REV" ]; then
-		echo "pezzi Metal già pronti"; return 0
+	local modo; modo=$(adattatore_modo)
+	if [ -f "$W/metal/.pronto" ] && [ "$(cat "$W/metal/.pronto")" = "$ANATHEMA_REV" ] \
+		&& [ "$(cat "$W/metal/.adattatore" 2>/dev/null || echo inserito)" = "$modo" ]; then
+		echo "pezzi Metal già pronti (adattatore: $modo)"; return 0
 	fi
+	rm -f "$W/metal/.pronto"
 	[ ! -f "$HOME/.cargo/env" ] || . "$HOME/.cargo/env"
+	echo "adattatore Metal: $modo"
+	HML_ADATTATORE_NEL_DRIVER=$([ "$modo" = driver ] && echo 1 || echo 0) \
 	HML_RICERCA=$INTEL W=$W bash "$INTEL/metal-pezzi.sh" 2>&1 | while IFS= read -r riga; do
 		printf '%s\n' "$riga"
 		case $riga in "== "*) printf '  %s\n' "${riga#== }" >&3 ;; esac
 	done || return 1
 	# servono solo i pezzi e l'attrezzo che li scrive: via Tahoe e le cartelle di compilazione (circa 8 GB)
 	rm -rf "$W/metal/tahoe" "$W/metal/.fatto-tahoe" "$W/metal/anathema" "$W/metal/aot-target"
+	printf '%s' "$modo" >"$W/metal/.adattatore"
 	printf '%s' "$ANATHEMA_REV" >"$W/metal/.pronto"
+}
+# Disco intero. Il passo 82 di Anathema fa un disco con il contenitore APFS di circa 36 GB, e «scrivi» lo copia così com'è:
+# su un disco più grande il resto restava vuoto (sul PC di un amico macOS vedeva 35 GB su 120). Linux non sa allargare un
+# contenitore APFS, e nemmeno Anathema (anathema-media apfs-edit cambia i file, non la grandezza). Allora nel volume M27 va
+# un servizio di launchd (disco-intero/): al primo avvio macOS allarga da solo partizione e contenitore fino alla fine del
+# disco con diskutil apfs resizeContainer <partizione> 0, scrive com'è andata in /Library/Logs/HackMate/allarga-disco.log
+# e si toglie (se non riesce riprova ai due avvii dopo, poi si toglie lo stesso). La tabella GPT resta quella di sgdisk -e:
+# lo spazio libero deve stare dopo la partizione, perché diskutil allarga la partizione dentro lo spazio libero che la
+# segue. Allungare noi la voce della partizione non va: con la partizione già lunga diskutil risponde «-69743: The new
+# size must be different than the existing size» (prova 52031791669).
+# Si fa solo se dopo la partizione restano almeno 2 GiB. HML_DISCO_INTERO=0 lascia il disco come prima.
+DISCO_MIN_LIBERO=4194304          # settori da 512 byte: 2 GiB
+gpt_campo() { sed -n "s/^$1: *//p" | head -n 1; }
+gpt_ultimo() { sgdisk -p "$1" | sed -n 's/.*last usable sector is \([0-9][0-9]*\).*/\1/p'; }
+disco_libero() {  # settori liberi fra la fine della partizione 2 e l'ultimo usabile
+	local fine
+	fine=$(sgdisk -i 2 "$1" | gpt_campo 'Last sector' | cut -d' ' -f1)
+	[ -n "$fine" ] || { echo 0; return; }
+	echo $(($(gpt_ultimo "$1") - fine))
+}
+servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenitore, nel volume M27 (con apfs-edit)
+	local dev=$1 qui am= dove= n r d ops=()
+	qui=$(cd "$(dirname "$0")" && pwd)/disco-intero
+	[ -f "$qui/allarga-disco.sh" ] && [ -f "$qui/org.hackmate.allarga-disco.plist" ] || { echo "manca $qui"; return 1; }
+	for r in "$W/metal/anathema-media" "$W/kci/src/target/release/anathema-media" "$SRC/target/release/anathema-media"; do
+		[ -x "$r" ] && { am=$r; break; }
+	done
+	[ -n "$am" ] || { echo "manca anathema-media (serve per scrivere nel volume di macOS)"; return 1; }
+	for n in 1 2 3 4 5; do
+		r=$("$am" apfs-edit "$dev@p$n" 2>&1 || true)
+		if printf '%s' "$r" | grep -q editable && printf '%s' "$r" | grep -q M27; then dove=$dev@p$n; break; fi
+	done
+	[ -n "$dove" ] || { echo "volume M27 non trovato"; return 1; }
+	for d in /usr/local /usr/local/hackmate /Library/LaunchDaemons /Library/Logs /Library/Logs/HackMate; do
+		"$am" apfs-edit "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || ops+=(mkdir "$d" --mode 755 --owner 0:0)
+	done
+	"$am" apfs-edit "$dove" --volume M27 "${ops[@]}" \
+		put /usr/local/hackmate/allarga-disco.sh --from "$qui/allarga-disco.sh" --mode 755 --owner 0:0 \
+		put /Library/LaunchDaemons/org.hackmate.allarga-disco.plist --from "$qui/org.hackmate.allarga-disco.plist" \
+			--mode 644 --owner 0:0 | tail -n 3 || return 1
+	for r in /usr/local/hackmate/allarga-disco.sh /Library/LaunchDaemons/org.hackmate.allarga-disco.plist; do
+		"$am" apfs-edit "$dove" --volume M27 stat "$r" >/dev/null 2>&1 || { echo "$r non è nel volume"; return 1; }
+	done
+	echo "servizio org.hackmate.allarga-disco nel volume M27 ($dove)"
+}
+disco_intero() {  # disco_intero DISCO: il servizio che allarga macOS al primo avvio, se dopo la partizione c'è spazio
+	local libero
+	libero=$(disco_libero "$1")
+	if [ "$libero" -lt "$DISCO_MIN_LIBERO" ]; then
+		echo "il disco è grande quanto il sistema ($((libero / 2048)) MiB in più): niente da allargare"; return 0
+	fi
+	echo "dopo macOS restano $((libero / 2097152)) GiB liberi: macOS li prenderà al primo avvio"
+	servizio_disco "$1" || return 1
+	sync
+	printf 'libero=%s\n' "$libero" >"$W/m27/disco-intero.txt"
 }
 # Il corredo della chiavetta completa: un caricatore già pronto per ogni variante di hwprobe/igpu.py tahoe_driver().
 corredo_varianti() {  # modello|piattaforma|uscite HDMI|memoria (tests/test_hmlanathema.py controlla che ci siano tutte)
@@ -275,6 +354,10 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 		rm -rf "$M/stick/stick.img.originale" "$M/intel.txt" "$M/gl"
 		mv -f "$N/deb/pipe273.target.qcow2" "$M/deb/"; mv -f "$N/stick/stick.img" "$M/stick/"
 		[ -f "$N/target_uuid" ] && mv -f "$N/target_uuid" "$M/"
+		# la lista di fiducia (trust cache) del volume, dal main di Anathema d7a1104 in poi: senza, il passo 70 di quelle
+		# versioni non rifà il caricatore (fase intel). Una lista rimasta da un'altra copia non vale per questa.
+		rm -f "$M/trustcache.bin" "$M/trustcache.tsv"
+		[ -f "$N/trustcache.bin" ] && mv -f "$N/trustcache.bin" "$M/"
 		for f in user password; do [ -f "$N/credentials/$f" ] && mv -f "$N/credentials/$f" "$M/credentials/"; done
 		chmod 600 "$M/credentials/password" 2>/dev/null || true ;;
 	programmi)
@@ -328,6 +411,11 @@ if [ "$FASE" = scrivi ]; then
 		passo usb-opengl bash "$(dirname "$0")/intel/opengl-intel.sh" installa "$DEV" \
 			|| log "OpenGL accelerato Intel non copiato: macOS 27 resta senza"
 		sync
+	fi
+	# disco intero: macOS si allarga da solo a tutto il disco al primo avvio (se non riesce, il disco parte lo stesso)
+	rm -f "$M/disco-intero.txt"
+	if [ "${HML_DISCO_INTERO:-1}" != 0 ]; then
+		passo usb-disco-intero disco_intero "$DEV" || echo "disco intero non preparato: macOS parte con circa 36 GB"
 	fi
 	# su un disco interno (SSD, NVMe, SATA) anche una voce nel menu di avvio del PC; una chiavetta USB si avvia comunque
 	# dalla voce UEFI del disco. Se non si riesce, il disco resta avviabile dal menu di avvio del firmware.
@@ -457,8 +545,13 @@ for pt in "$(cd "$(dirname "$0")" && pwd)"/patches/"${ANATHEMA_REV:0:7}"/*.patch
 	else echo "la patch $(basename "$pt") non si applica a $ANATHEMA_REV"; exit 4; fi
 done
 passo media-kextld cargo build --release --locked -p anathema-media -p anathema-kc
-# /Brepro: niente data di creazione nell'intestazione PE, così il caricatore è identico a ogni costruzione
-passo loader-uefi env RUSTFLAGS="-Clink-arg=/Brepro" cargo build --release --locked -p anathema-xboot --target x86_64-unknown-uefi
+# /Brepro: niente data di creazione nell'intestazione PE, così il caricatore è identico a ogni costruzione.
+# Dal main di Anathema (d7a1104, fdb99913) lo fa tools/build-loader.sh, con in più niente percorsi di questo computer.
+if [ -f tools/build-loader.sh ]; then
+	passo loader-uefi sh tools/build-loader.sh --locked
+else
+	passo loader-uefi env RUSTFLAGS="-Clink-arg=/Brepro" cargo build --release --locked -p anathema-xboot --target x86_64-unknown-uefi
+fi
 passo m27aot cargo build --release --locked --manifest-path tools/m27/aot/Cargo.toml
 # Il Cargo.lock di m27src nel codice ufficiale è rimasto indietro rispetto alle dipendenze di anathema-media
 # (aggiornamento automatico #80): con --locked la compilazione si ferma. Usiamo il nostro, che aggiunge solo
@@ -565,14 +658,19 @@ fi
 # Dopo il passo 50 servono solo payload/ e i tre archivi in deb/: via l'albero 27.3 e i programmi ricompilati
 # (copiati in payload/aot). payload.tar serviva solo all'installazione con la macchina virtuale di aiuto;
 # FERMA_DOPO=50 si ferma qui e lo lascia, per chi vuole conservarne una copia sua prima di proseguire.
-rm -rf "$M/root27" "$M/aot" "$M/exports.tmp" "$W/copia"
+# Dal main di Anathema (d7a1104) il passo 81 fa anche la lista di fiducia (trust cache) e per questo legge l'albero
+# 27.3 (SRC_ROOT): allora resta fino a quel punto e lo cancella il passo 81 stesso (DELETE_SRC_ROOT=1, nostra patch 03).
+TIENI_ROOT=0
+if grep -q m27-trust-cache "$P/81-install-host.sh" && [ "${M27_TRUST_CACHE:-1}" = 1 ] && ! fatto 81; then TIENI_ROOT=1; fi
+[ "$TIENI_ROOT" = 1 ] || rm -rf "$M/root27"
+rm -rf "$M/aot" "$M/exports.tmp" "$W/copia"
 if [ "${FERMA_DOPO:-}" = 50 ]; then
 	spazio; log "fermo dopo il passo 50 (FERMA_DOPO=50): $M/payload.tar resta"; exit 0
 fi
 rm -f "$M/payload.tar"; spazio
 if ! fatto 81; then
-	passo 81-install env FORCE=1 DELETE_TARS=1 ./81-install-host.sh
-	rm -f "$M"/deb/*.inst.img "$M"/deb/*.overlay.tar "$M"/deb/*.signed.tar; rm -rf "$M/payload"; segna 81; spazio
+	passo 81-install env FORCE=1 DELETE_TARS=1 DELETE_SRC_ROOT=1 ./81-install-host.sh
+	rm -f "$M"/deb/*.inst.img "$M"/deb/*.overlay.tar "$M"/deb/*.signed.tar; rm -rf "$M/payload" "$M/root27"; segna 81; spazio
 fi
 if ! fatto 82; then
 	passo 82-disk env FORCE=1 DELETE_CONTAINER=1 ./82-disk-host.sh; segna 82; spazio
