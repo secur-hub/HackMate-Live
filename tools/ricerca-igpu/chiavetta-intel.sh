@@ -288,6 +288,18 @@ sed -i -e 's|--ext "$S/ext_ana" --ext "$KDK273/Extensions"|--ext "$S/ext_ana" --
 	"$P/70-stick-portable.sh"
 grep -q 'INTEL_EXT' "$P/70-stick-portable.sh" && grep -q 'AppleIntelKBLGraphics' "$P/70-stick-portable.sh" \
 	|| { echo "il passo 70 di questa versione non ha la riga di kcbuild attesa"; exit 4; }
+# Portatili e Wi-Fi (HML_PORTATILE=1 o HML_RETE=wifi): con i driver Intel, l'audio, gli adattatori USB, itlwm e i driver
+# da portatile l'elenco dei driver nella collezione (il plist del prelink) supera i 512 KB che kcbuild.py gli riserva
+# («plist larger than the reserved 0x80000 bytes», prova 52045601756 di F24). Si porta la riserva a 1 MB: il caricatore
+# trova elenco e pagine di riserva dall'intestazione della collezione (plist_off, plist_len, blob_len) e kcbuild mette il
+# sostituto di AMFI alla stessa distanza dalla fine, quindi lo spazio in più è solo zeri. Per gli altri non cambia niente.
+if [ "$PORTATILE" = 1 ] || [ "${HML_RETE:-0}" = wifi ]; then
+	grep -qx '    PLIST_RESERVE = 0x80000' tools/kcbuild.py \
+		&& grep -qx '    STUB_VA\[0\] = cur + PLIST_RESERVE + 0x1000 + 0x800' tools/kcbuild.py \
+		|| { echo "kcbuild.py di questa versione non ha la riserva dell'elenco attesa"; exit 4; }
+	sed -i 's/^    PLIST_RESERVE = 0x80000$/    PLIST_RESERVE = 0x100000/' tools/kcbuild.py
+	log "riserva per l'elenco dei driver portata a 1 MB (kcbuild.py)"
+fi
 # HML_AUDIO=ioaudiohda (o gfxhda): IOAudioHDA e IOAudioFamily (anche fra le radici: IOAudioHDA la aspetta in memoria)
 # con IOAudioFamily corretta per l'entitlement, come chiavetta-e4.sh. HML_AUDIO=anathemahda: M27_HDA=1, lo fa il passo 70.
 case $AUDIO in
@@ -386,6 +398,8 @@ if [ -n "$CARICATORE" ]; then export LOADER_EFI=$CARICATORE; else unset LOADER_E
 (cd "$P" && ./70-stick-portable.sh)
 cp "$M/stick/kcbuild.log" /work/kcbuild-intel.log
 grep -c AppleIntel "$M/stick/xkc_raw.bin.map" | sed 's/^/driver Intel nella collezione: /'
+python3 -I -c 'import struct, sys; h = struct.unpack("<8Q", open(sys.argv[1], "rb").read(64))
+print(f"collezione: {h[7] >> 20} MB, elenco dei driver {h[4] >> 10} KB")' "$M/stick/xkc.bin" || true
 if [ -n "$AUDIO" ]; then
 	grep -i -E 'audio|hda' "$M/stick/xkc_raw.bin.map" | awk '{print "audio nella collezione: " $1, $2, $3}' | sort -u | head -20 || true
 	if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -qiE 'IOAudioHDA|AnathemaHDA|AppleGFXHDA'; then
