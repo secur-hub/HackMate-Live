@@ -244,6 +244,10 @@ LAPTOP_CHASSIS = {8, 9, 10, 11, 14, 30, 31, 32}
 KBL_LAPTOP = {"5916": "HD 620", "1916": "HD 520", "191b": "HD 530", "191e": "HD 515", "1926": "Iris 540",
               "1927": "Iris 550"}
 KBL_DESKTOP = {"1912": "HD 530", "5912": "HD 630"}
+# Coffee Lake dei NUC8 della serie BE (stessa scheda madre, HDMI 2.0 con il convertitore LSPCON): la Iris Plus 655 (3EA5,
+# GT3) c'è nell'elenco del driver di Tahoe; alla UHD 620 (3EA9, GT2, 24 EU) HMLGraficaIntel dà l'identità della UHD 630
+# GT2 dei Mac mini 2018 (3E9B, gli stessi 24 EU), come fanno WhateverGreen e Dortania per le UHD 620 dei Coffee Lake-U.
+CFL_NUC = {"3ea5": "Iris Plus 655", "3ea9": "UHD 620"}
 # Memoria riservata dal BIOS che vuole ogni piattaforma dei driver di Tahoe, in MB («TOTAL STOLEN» di WhateverGreen,
 # FAQ.IntelHD): se è meno, il driver dello schermo si ferma con un panic appena parte (visto nel simulatore, 0x59160000).
 PLATFORM_MB = {"": 58, "59120000": 39, "59160000": 35}
@@ -375,8 +379,8 @@ def tahoe_driver(device: str, laptop: bool, hdmi: str = "BCD", stolen_mb: int | 
     driver_memory(). Nessuna su un PC vero."""
     dev = (device or "").lower().removeprefix("0x")
     metal = METAL_TESTED.get(dev, "never")
-    if dev == "3ea5" and not laptop:             # NUC8: l'HDMI passa dal convertitore LSPCON, niente da dichiarare
-        return {"model": "cfl", "platform": "", "hdmi": "no", "name": "Iris Plus 655", "laptop": False,
+    if dev in CFL_NUC and not laptop:            # NUC8: l'HDMI passa dal convertitore LSPCON, niente da dichiarare
+        return {"model": "cfl", "platform": "", "hdmi": "no", "name": CFL_NUC[dev], "laptop": False,
                 "simulated": True, "metal": metal, **driver_memory("", stolen_mb)}
     if dev in KBL_DESKTOP and not laptop:
         return {"model": "skl", "platform": "59120000", "hdmi": hdmi or "BCD", "name": KBL_DESKTOP[dev],
@@ -395,7 +399,7 @@ def collect(root: str = "/", mem: str = "/dev/mem") -> dict:
     if not gpu:
         return {}
     doc: dict = {"gpu": gpu, "errors": []}
-    if gpu["device"].removeprefix("0x") in KBL_LAPTOP | KBL_DESKTOP | {"3ea5": ""}:
+    if gpu["device"].removeprefix("0x") in KBL_LAPTOP | KBL_DESKTOP | CFL_NUC:
         cfg = read_config(root, gpu["bdf"])
         doc.update(stolen_memory(cfg))
         doc["registers"] = panel_registers(root, gpu["bdf"], cfg)

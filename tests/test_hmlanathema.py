@@ -553,7 +553,7 @@ class IntelDrivers(Build):
         outputs = re.search(r"for u in ([^;]+);", body).group(1).split()
         kit |= {f"skl|59120000|{u}|" for u in outputs}
         needed = set()
-        for dev in {"3ea5", *igpu.KBL_DESKTOP, *igpu.KBL_LAPTOP}:
+        for dev in {*igpu.CFL_NUC, *igpu.KBL_DESKTOP, *igpu.KBL_LAPTOP}:
             for laptop in (True, False):
                 for hdmi in ("no", "B", "C", "D", "BC", "BD", "CD", "BCD"):
                     for mb in (None, 32, 64):
