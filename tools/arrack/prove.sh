@@ -8,7 +8,7 @@ esito() { # nome secondi comando...
     local n=$1 s=$2 p k rc; shift 2
     "$@" > "$reg/$n.log" 2>&1 < /dev/null & p=$!
     ( sleep "$s"; kill $p 2>/dev/null ) > /dev/null 2>&1 & k=$!
-    wait $p; rc=$?; kill $k 2>/dev/null
+    disown $k; wait $p; rc=$?; kill $k 2>/dev/null
     printf '%-28s %s\n' "$n" "$([ $rc = 0 ] && echo RIUSCITA || echo "NO (uscita $rc)")" | tee -a "$reg/riepilogo.txt"
     grep -E '^(ok|FAIL|PASS|cpus=|adapter|centre|== |[0-9]+/[0-9]+ checks)|FAIL' "$reg/$n.log" | cut -c1-200 | head -25 | sed 's/^/     /'
 }

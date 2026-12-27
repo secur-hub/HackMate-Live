@@ -48,7 +48,10 @@ u="$uscita/lib/wine/x86_64-unix"; mkdir -p "$u" "$uscita/bin"
 cp dlls/ntdll/ntdll.so dlls/win32u/win32u.so "$u/"; cp server/wineserver "$uscita/bin/"
 # Gli stessi percorsi di ricerca dell'originale
 for f in ntdll win32u; do install_name_tool -add_rpath @loader_path/../../ "$u/$f.so"; done
-install_name_tool -add_rpath @loader_path/../lib "$uscita/bin/wineserver" || true
+install_name_tool -add_rpath @loader_path/../lib "$uscita/bin/wineserver"
+# La libreria di Gcenx si presenta senza percorso: si scrive quello che usa il suo wineserver.
+vecchio=$(otool -L "$uscita/bin/wineserver" | awk '/libinotify/{print $1}')
+install_name_tool -change "$vecchio" @rpath/libinotify.0.dylib "$uscita/bin/wineserver"
 for f in "$u/ntdll.so" "$u/win32u.so" "$uscita/bin/wineserver"; do strip -x "$f"; codesign -s - -f "$f"; done
 
 echo "== confronto con l'originale: librerie e simboli esportati"
@@ -63,6 +66,11 @@ confronta() { # originale nostro
 }
 confronta "$O/lib/wine/x86_64-unix/ntdll.so" "$u/ntdll.so"
 confronta "$O/lib/wine/x86_64-unix/win32u.so" "$u/win32u.so"
-strings - "$u/ntdll.so" > "$W/a.txt"; grep -i msync "$W/a.txt" | head -3
+diff <(otool -L "$O/bin/wineserver" | tail -n +2 | awk '{print $1}' | sort) <(otool -L "$uscita/bin/wineserver" | tail -n +2 | awk '{print $1}' | sort) && echo "  wineserver: stesse librerie"
+strings - "$uscita/bin/wineserver" > "$W/a.txt"; grep -F darwin_msync.shm "$W/a.txt"   # la correzione msync c'è
+# Prova subito: deve partire al posto dell'originale.
+cp -R "$O" "$W/prova"; cp -R "$uscita/" "$W/prova/"
+WINEPREFIX="$W/pfx" WINEDEBUG=err+all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml=' WINEMSYNC=1 "$W/prova/bin/wine" cmd /c ver > "$W/avvio.log" 2>&1 || { tail -30 "$W/avvio.log"; exit 1; }
+grep -a 'Microsoft Windows' "$W/avvio.log"; WINEPREFIX="$W/pfx" "$W/prova/bin/wineserver" -k || true
 strings - "$u/win32u.so" > "$W/a.txt"; grep -E '^lib(freetype|vulkan)' "$W/a.txt"
 echo "== fatto"; find "$uscita" -type f -exec ls -l {} \;
