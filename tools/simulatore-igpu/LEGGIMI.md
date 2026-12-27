@@ -279,3 +279,60 @@ La traccia `eu-traccia` scrive ora anche da dove leggono le sorgenti (`s0 r1.28`
 flag f0/f1 dopo ogni istruzione. Prova fuori da QEMU: `prove/prova-eu.c` (un PS che parte da `sr0.2` e scrive con il
 predicato: con l'opzione spenta nessun canale, con `eu-maschere=on` i punti accesi; `eu-superficie` sul render target
 della prova). Esempio: `simulatore=eu=on,blitter=on,attribuzione=on,eu-tempo=100,eu-kernel=262144,eu-lod=on,eu-salti=on,eu-maschere=on,eu-superficie=0xd1:0x84`.
+
+## Riquadro dell'utente: pagine da 64 KiB, kernel oltre 256 KB e vertici NaN (F21, ramo `prova/f21`)
+
+Opzioni nuove o cambiate, spente di base:
+
+- `ppgtt-64k=on`: con il bit IPS (11) di una PDE la tabella delle pagine resta di 512 voci e l'hardware Gen9 usa la
+  voce `16*k` per la pagina da 64 KiB numero `k = VA[20:16]`. È quello che fa i915 (`gen8_ppgtt_insert_huge` scrive
+  tutte le voci da 4 KiB e mette `GEN8_PDE_IPS_64K`; il selftest `scrub_64K` cancella le voci che non sono multiple
+  di 16 e la GPU vera continua a funzionare). La forma compatta a 32 voci (`VA[20:16]`) è solo di Xe-HP
+  (`GEN12_PDE_64K`). Il simulatore leggeva la voce `k`: due pagine virtuali sulla stessa pagina fisica, o una voce
+  vuota. Righe `gt pagine64k` (traduzioni, quante con la voce vecchia diversa, le prime 12 differenze). Il percorso
+  della PPGTT è ora in `hml_pt_walk` (fra `INIZIO-PT` e `FINE-PT`), provato da `prove/prova-ppgtt.c`:
+  `sed -n '/INIZIO-PT/,/FINE-PT/p' ../hml-igd.c > /tmp/q/pt-walk.h && cc -Wall -Wextra -I/tmp/q -o prova-ppgtt prova-ppgtt.c && ./prova-ppgtt`.
+  Con macOS sulla HD 530 simulata nessuna PDE ha il bit IPS (run `52030212213` e `52037882287`: zero traduzioni da
+  64 KiB): la correzione è giusta ma non spiega il riquadro.
+- `eu-kernel` fino a 4194304 (prima al massimo 262144; con valori fino a 262144 non cambia nulla). Il PS
+  `a4e76b53055a78be` di WindowServer (89 campionature, salti con `jmpi`) è lungo 681344 byte con il primo EOT a
+  416136: con 256 KB non aveva l'EOT e tutti i suoi disegni tornavano a disegno-3d senza scrivere un punto (è lui che
+  mette sullo schermo, a 1920x1080 e 1920x64, le texture 0x84/0xc0 del riquadro). La tabella delle istruzioni cresce
+  man mano oltre le 32768. Attenzione: con `eu-tempo=100` questo PS tiene QEMU occupato così a lungo che `timeout`
+  non lo ferma più (run `52044570897`, annullata dopo un'ora): con `eu-kernel` oltre 262144 usare `eu-tempo` < 100.
+- `eu-traccia`: per un kernel seguito che non si esegue, righe `eu traccia kernel` (pagine lette, tradotte o no, a
+  zero, la prima istruzione con l'opcode 0 e le 16 prima); per ogni disegno di un PS seguito (i primi 8) una riga
+  `eu traccia disegno` (vertici sullo schermo, triangoli, thread PS, punti scritti, taglio, render target per bti);
+  nei primi 2 disegni anche il primo thread del VS (costanti, attributi, istruzioni, scrittura URB).
+
+Che cosa si è visto (solo numeri, run `52030212213`, `52037882287`, `52044570897`):
+
+- `9b97527607986e04` legge il proprio render target (messaggio Render Target Read, tipo 13, bti 0), prende l'alfa e
+  lo scrive nei quattro canali della texture 0x84; `d160a2efbacf0884` (8 campionature, due volte) la sfoca in 0x10e;
+  `7eb8bb7072b7915b` rilegge il render target e campiona la sfocatura solo dove l'alfa non è zero. Il render target
+  0x84 è nuovo (nessuna scrittura prima, né 3D né blitter, nemmeno sulla stessa pagina fisica): gli zeri sono giusti
+  e i due PS fanno bene il loro lavoro (un'ombra di una forma che qui è vuota).
+- `20755038314d00a4` (due render target: bti 0 = 0xd1, bti 1 = 0xd0) non riceve nessun punto: in tutti i suoi
+  disegni i 4 vertici arrivano con x infinita o NaN (w = 1), i 2 triangoli non coprono punti, zero thread PS. Per questo la
+  superficie 0xd1 resta quella pulita da `bb8180d3e7d8b8c3`, `83899768ce90a016` legge zeri e scrive (2, -1, -1, 1).
+  La scrittura su più bti dell'interprete è giusta (bti dal descrittore, BLEND_STATE per bti): il problema è prima,
+  nel VS.
+- Il VS di quei disegni (`d8e2add6fe035368`, run `52054270881`) prende l'indice del vertice (VertexID, `& 3`), sceglie
+  con un indirizzamento indiretto (`a0 = 0x10 + 4 * indice`) uno dei 4 float che copia da `r3.16`-`r3.28` e ne fa il
+  reciproco (`math inv`). Le costanti spinte sono il buffer 1 (4 registri, `r2`-`r5`) e il buffer 3 (1 registro, `r6`)
+  di `3DSTATE_CONSTANT_VS`: `r2`, `r4`, `r5` hanno valori sensati (una trasformazione 2x3, misure), `r3` è tutto zero
+  in tutti e due i disegni seguiti (buffer a `0x40c31900` e `0x40c2f700`): `1/0` dà infinito e poi NaN, e il quadrato
+  non copre nessun punto. Da qui in poi la catena (0xd1, 0x84, composizione) lavora su zeri. Resta da capire chi
+  doveva scrivere i 32 byte da `+0x20` di quel buffer (la CPU prima dell'invio, un comando MI, uno shader).
+- `a4e76b53055a78be`, ora eseguito, in 228 disegni supera le 200000 istruzioni per thread (`PS: troppe istruzioni
+  (ciclo?)`): nel kernel restano un'istruzione non decodificata (`PS indiretto non GRF (add)`) e una destinazione
+  indiretta align16; con `eu-tempo=90` QEMU resta reattivo.
+
+Run di F21 (skl, `copia_da=51178794578`, `metal=si-iop`, 25 min, `salva_schermo=si`, base della `52022234286`):
+
+| run | opzioni in più | esito | schermo alla fine |
+|---|---|---|---|
+| `52030212213` | `ppgtt-64k=on`, `eu-superficie=0xd1:0x84`, `eu-traccia=7eb8…:9b97…:2075…` | finita | 95% acceso, sfondo c'è |
+| `52037882287` | `ppgtt-64k=on`, `eu-traccia=a4e7…:2075…:8389…` | finita | 100% acceso, 97% bianco (sfondo assente) |
+| `52044570897` | `eu-kernel=4194304`, `eu-tempo=100`, `eu-superficie=…:0xd0` | annullata (QEMU fermo nel PS `a4e7`) | 0% |
+| `52054270881` | `eu-kernel=4194304`, `eu-tempo=90`, `eu-traccia=2075…` | finita | 99% acceso (bianco 64%, grigio 32%, sfondo assente) |
