@@ -69,10 +69,6 @@ git -C "$B" apply "$RICERCA/ioaudiohda-grafica.patch" && echo "patch: ioaudiohda
 if [ -f "$RICERCA/ioaudiohda-hdmi-prima.patch" ]; then
 	git -C "$B" apply "$RICERCA/ioaudiohda-hdmi-prima.patch" && echo "patch: ioaudiohda-hdmi-prima.patch"
 fi
-# F22: l'EAPD dell'ALC235 del NUC8 (coefficiente 0x10 bit 9, solo per quel codec); se manca la si salta
-if [ -f "$RICERCA/ioaudiohda-realtek-coef.patch" ]; then
-	git -C "$B" apply "$RICERCA/ioaudiohda-realtek-coef.patch" && echo "patch: ioaudiohda-realtek-coef.patch"
-fi
 grep -q isIntelDisplayController "$B/IOAudioHDA/IOAudioHDAHDMI.cpp" || { echo "correzione non applicata"; exit 4; }
 
 # le opzioni di build.tool (Xcode), con -target al posto di xcrun; xnu_trap.h e i distruttori statici in __mod_term_func

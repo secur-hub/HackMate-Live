@@ -15,8 +15,6 @@
  *   - hml-hda-a170, hml-hda-9d71, hml-hda-9dc8: il controller HDA di QEMU (intel-hda) con l'ID del chipset dei PC veri
  *     (Sunrise Point-H dei PC Skylake, Sunrise Point-LP dei portatili Kaby Lake, Cannon Point-LP dei NUC8), perché
  *     Linux leghi l'audio a i915 come sui PC veri (con l'ID di QEMU, 8086:2668, non lo fa).
- *     hml-hda-9dc8-nuc8 (F22): in più il sottosistema 8086:2074 di un NUC8 vero, per il codec ALC235 di
- *     hml-hda-realtek.
  *
  * Il suono che il driver manda a un convertitore arriva all'uscita audio di QEMU (audiodev=) solo se un piedino
  * acceso lo porta a un'uscita su cui la grafica manda immagine e audio al monitor; altrimenti al suo posto va
@@ -658,25 +656,17 @@ static void pch_class_init(ObjectClass *klass, const void *data)
     const uint32_t *id = data;
     k->device_id = id[0];
     k->revision = id[1];
-    if (id[2]) {                                  /* sottosistema del PC vero (altrimenti quello di QEMU) */
-        k->subsystem_vendor_id = id[2];
-        k->subsystem_id = id[3];
-    }
     dc->desc = "controller HDA di QEMU con l'ID di un chipset Intel vero, per HackMate-Live";
 }
 
-/* ID, revisione, sottosistema (0 = quello di QEMU) */
-static const uint32_t id_a170[4] = { 0xa170, 0x31, 0, 0 };   /* Sunrise Point-H (PC Skylake) */
-static const uint32_t id_9d71[4] = { 0x9d71, 0x21, 0, 0 };   /* Sunrise Point-LP (portatili Kaby Lake) */
-static const uint32_t id_9dc8[4] = { 0x9dc8, 0x30, 0, 0 };   /* Cannon Point-LP (NUC8) */
-/* F22: lo stesso con il sottosistema 8086:2074 di un NUC8 vero (Linux ci attacca la correzione «Intel NUC 8») */
-static const uint32_t id_9dc8_nuc8[4] = { 0x9dc8, 0x30, 0x8086, 0x2074 };
+static const uint32_t id_a170[2] = { 0xa170, 0x31 };   /* Sunrise Point-H (PC Skylake) */
+static const uint32_t id_9d71[2] = { 0x9d71, 0x21 };   /* Sunrise Point-LP (portatili Kaby Lake) */
+static const uint32_t id_9dc8[2] = { 0x9dc8, 0x30 };   /* Cannon Point-LP (NUC8) */
 
 static const TypeInfo pch_info[] = {
     { .name = "hml-hda-a170", .parent = "intel-hda", .class_init = pch_class_init, .class_data = id_a170 },
     { .name = "hml-hda-9d71", .parent = "intel-hda", .class_init = pch_class_init, .class_data = id_9d71 },
     { .name = "hml-hda-9dc8", .parent = "intel-hda", .class_init = pch_class_init, .class_data = id_9dc8 },
-    { .name = "hml-hda-9dc8-nuc8", .parent = "intel-hda", .class_init = pch_class_init, .class_data = id_9dc8_nuc8 },
 };
 
 /* l'esca (vedi in alto): solo lo spazio PCI, nessuna BAR */

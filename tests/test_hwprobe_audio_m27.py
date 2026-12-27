@@ -53,21 +53,6 @@ def laptop_alc225(root: str, hdmi: bool = False) -> fx.Machine:
     return m
 
 
-def nuc8_alc235(root: str) -> fx.Machine:
-    """NUC8 (Iris Plus 655, 8086:3ea5), HDA 8086:9dc8 (sottosistema 8086:2074) con ALC235 e HDMI Intel 8086:280b."""
-    m = fx.Machine(root)
-    m.pci_ids()
-    m.cpu("GenuineIntel", 6, 0x8E, 10, "Intel(R) Core(TM) i5-8259U CPU @ 2.30GHz", cores=4, threads=8)
-    m.meminfo(16000)
-    m.efi(secure_boot=False)
-    m.pci_root()
-    m.pci("00:02.0", 0x8086, 0x3EA5, 0x030000, driver="i915", boot_vga=True)
-    m.pci("00:1f.3", 0x8086, 0x9DC8, 0x040380, driver="snd_hda_intel")
-    m.codec(0, 0, 0x10EC0235, "ALC233", "Realtek", "00:1f.3", subsystem_id=0x80862074)
-    m.codec(0, 2, 0x8086280B, "Kabylake HDMI", "Intel", "00:1f.3")
-    return m
-
-
 class Base(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="hml-audio27-")
@@ -125,16 +110,6 @@ class Recognition(Base):
     def test_laptop_with_hdmi(self):
         laptop_alc225(self.root, hdmi=True)
         self.assertEqual(self.proposal()["kind"], "analog+hdmi")
-
-    def test_nuc8_alc235(self):
-        """F22: Linux chiama «ALC233» l'ALC235 del NUC8; conta l'ID, come per gli altri Realtek (niente elenco a parte)."""
-        nuc8_alc235(self.root)
-        doc = self.facts()["audio"]
-        self.assertEqual([c["ids"] for c in doc["controllers"]], ["8086:9dc8"])
-        a = doc["anathema"]
-        self.assertEqual((a["kind"], a["controller"], a["analog"], a["analog_id"], a["hdmi_id"]),
-                         ("analog+hdmi", "8086:9dc8", "Realtek ALC235", "0x10ec0235", "0x8086280b"))
-        self.assertEqual((a["choice"], a["alternative"]), ("anathemahda", "ioaudiohda"))
 
     def test_no_codec(self):
         desktop_i5_6600(self.root, codecs=False)
