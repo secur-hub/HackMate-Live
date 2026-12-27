@@ -357,8 +357,23 @@ class TahoeDriver(unittest.TestCase):
         card("d", "0x8086", "0x15b8", "0x020000")                       # I219-V
         self.assertEqual(igpu.ethernet_em(str(self.root)), "15b8")
         self.assertEqual(igpu.wifi_itlwm(str(self.root)), "", "AX200: Anathema's own driver, not itlwm")
+        self.assertEqual(igpu.wifi_anathema(str(self.root)), "2723")
         card("e", "0x8086", "0x24fd", "0x028000")                       # 8265, quella del Latitude 5285
         self.assertEqual(igpu.wifi_itlwm(str(self.root)), "24fd")
+        self.assertEqual(igpu.wifi_anathema(str(self.root)), "2723", "the 8265 is itlwm's, not Anathema's")
+
+    def test_wifi_for_anathemas_driver(self):
+        def card(name, vendor, device, klass):
+            for k, v in (("vendor", vendor), ("device", device), ("class", klass)):
+                self.put(f"bus/pci/devices/{name}/{k}", v)
+        self.assertEqual(igpu.wifi_anathema(str(self.root)), "")
+        card("00:14.3", "0x8086", "0x9df0", "0x040300")                 # the right ID with the wrong class
+        self.assertEqual(igpu.wifi_anathema(str(self.root)), "")
+        card("00:14.3", "0x8086", "0x9df0", "0x028000")                 # 9560 CNVi, the NUC8's
+        self.assertEqual(igpu.wifi_anathema(str(self.root)), "9df0")
+        self.assertEqual(igpu.wifi_itlwm(str(self.root)), "")
+        self.assertFalse(igpu.WIFI_ANATHEMA & igpu.WIFI_ITLWM, "one card, one road")
+        self.assertTrue({"9df0", "a370", "2526", "2723", "2725", "06f0", "51f0"} <= igpu.WIFI_ANATHEMA)
 
 
     def test_ethernet_driver_chosen_from_the_pci_ids(self):

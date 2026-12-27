@@ -23,6 +23,14 @@ strada sperimentale che lavora sul disco fisso.
     Con `HML_RETE=wifi` aggiunge `itlwm` 2.3.0 (scaricato dalla release ufficiale, sha256 fisso) e gli adattatori
     Ethernet USB. `wifi-rete.py` toglie le reti d'esempio degli autori e, nella fase `scrivi`, mette nel disco la rete di
     `HML_WIFI_SSID` e `HML_WIFI_CHIAVE`.
+    Con `HML_RETE=anawifi` (strada separata, per le schede che itlwm non conosce, come la Wireless-AC 9560 dei NUC8)
+    aggiunge la rete Ethernet di Anathema e il loro driver Wi-Fi `AnathemaWiFi` (`M27_NET=1 M27_WIFI=intel`): 9260,
+    9560, 9462, 9461, AX200, AX201, AX101, AX203, AX210, AX211. Il firmware Intel lo scarica il passo 70 da
+    linux-firmware (impronte fissate da Anathema) e la licenza di Intel va in `\anathema\LICENCE.iwlwifi_firmware`.
+    Per macOS è una scheda Ethernet; `wifi-anathema.py`, nella fase `scrivi`, mette la rete di `HML_WIFI_SSID` e
+    `HML_WIFI_CHIAVE` negli argomenti di avvio del disco (`anxwifi_ssid=`, `anxwifi_psk=`, con `%XX` per spazi e
+    simili: `patches/d7a1104/05-wifi-nome-con-spazi.patch`). Dopo l'avvio la rete si cambia anche dal Terminale con
+    `sudo sysctl -w net.anxwifi.ssid="NOME" net.anxwifi.psk="PASSWORD"`.
     Con la piattaforma `59160000` (quella dei portatili Kaby Lake, come il Latitude 5285) accende da sola i driver da
     portatile di Anathema (`M27_LAPTOP=1`: batteria, alimentatore, coperchio, EC e, prima del loro `main` d7a1104, anche
     tastiera e touchpad I2C); `HML_PORTATILE=0` o `1` sceglie a mano. L'audio dell'ALC225 del Latitude (Dell lo chiama

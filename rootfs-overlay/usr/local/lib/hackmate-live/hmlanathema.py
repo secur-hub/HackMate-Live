@@ -780,10 +780,13 @@ def intel_plan() -> dict:
     Quello di hwprobe.igpu.tahoe_driver() più quello che va messo da solo insieme ai driver, letto dal computer:
     'network': HML_RETE della scheda Ethernet che Anathema sa guidare ("1" Intel, "re" Realtek, "alc" Killer/Atheros)
     o "", 'network_id': 'vvvv:dddd' della scheda; 'audio': il driver audio ("ioaudiohda" se c'è un codec analogico
-    sul controller del chipset) o "", 'audio_codec': il nome del codec; 'wifi': la scheda Wi-Fi Intel per cui serve
-    itlwm, o "". Con una Wi-Fi così e una Ethernet Intel (o nessuna) 'network' è "wifi", che comprende anche la rete
-    Intel (M27_NET=1) e gli adattatori Ethernet USB; con una Realtek o Killer vince quella. Anche un portatile senza
-    Ethernet guidabile ha "wifi", per gli adattatori USB (itlwm, senza la sua scheda, non fa niente).
+    sul controller del chipset) o "", 'audio_codec': il nome del codec; 'wifi': la scheda Wi-Fi Intel trovata (il suo
+    ID PCI) o "", 'wifi_driver': chi la guida, "anathema" (il driver Wi-Fi di Anathema: 9260, 9560 come nei NUC8, AX200,
+    AX201, AX210, AX211...), "itlwm" (7260-8265) o "". Con una Wi-Fi di Anathema e una Ethernet Intel (o nessuna)
+    'network' è "anawifi" (M27_NET=1 e M27_WIFI=intel: anche la rete Intel); con una Wi-Fi per itlwm è "wifi", che
+    comprende anche la rete Intel (M27_NET=1) e gli adattatori Ethernet USB; con una Realtek o Killer vince quella. Anche
+    un portatile senza Ethernet guidabile e senza Wi-Fi di Anathema ha "wifi", per gli adattatori USB (itlwm, senza la
+    sua scheda, non fa niente).
     'opengl': se questa live sa aggiungere l'OpenGL accelerato (il driver OpenGL dell'acceleratore
     AppleIntelKBLGraphics, lo stesso per tutte le varianti: Skylake e Kaby Lake come KBL, Coffee Lake).
     'metal' diventa "no" se il processore non ha AVX2 (lo vuole il compilatore degli shader di Tahoe)."""
@@ -799,11 +802,14 @@ def intel_plan() -> dict:
         return {}
     if not _avx2():
         plan["metal"] = "no"
-    net, sound, wifi = igpu.ethernet_anathema(), _audio_plan(), igpu.wifi_itlwm()
+    net, sound, wifi, wifi_ana = igpu.ethernet_anathema(), _audio_plan(), igpu.wifi_itlwm(), igpu.wifi_anathema()
     rete = net.get("rete", "")
-    if (wifi and rete in ("", "1")) or (not rete and plan.get("laptop")):
+    if wifi_ana and rete in ("", "1"):
+        rete = "anawifi"       # la Wi-Fi con il driver di Anathema, e la Ethernet Intel se c'è
+    elif (wifi and rete in ("", "1")) or (not rete and plan.get("laptop")):
         rete = "wifi"          # anche su un portatile senza Ethernet: almeno gli adattatori Ethernet USB
-    return dict(plan, network=rete, network_id=net.get("id", ""), wifi=wifi,
+    return dict(plan, network=rete, network_id=net.get("id", ""), wifi=wifi_ana or wifi,
+                wifi_driver="anathema" if wifi_ana else "itlwm" if wifi else "",
                 audio=sound.get("driver", ""), audio_codec=sound.get("codec", ""),
                 opengl=(script_dir() / "intel" / "opengl-intel.sh").is_file())
 
@@ -824,7 +830,7 @@ def _intel_file() -> Path:
 def intel_state() -> dict:
     """Che cosa c'è nel caricatore: {} senza driver Intel, altrimenti {'modello', 'piattaforma', 'hdmi', 'rete',
     'memoria', 'metal', 'audio', 'opengl', 'portatile'} ('audio', 'opengl' e 'portatile' mancano nei caricatori fatti
-    prima; 'rete': 0, 1, re, alc o wifi; portatile=1: i driver da portatile, M27_LAPTOP=1). metal=1 e opengl=1: i pezzi
+    prima; 'rete': 0, 1, re, alc, wifi o anawifi; portatile=1: i driver da portatile, M27_LAPTOP=1). metal=1 e opengl=1: i pezzi
     Metal e l'OpenGL accelerato sono pronti e vanno sui dischi installati da ora in poi."""
     pairs = (line.partition("=") for line in hs.read(str(_intel_file())).splitlines() if "=" in line)
     return {k.strip(): v.strip() for k, _sep, v in pairs}
@@ -839,13 +845,15 @@ def intel_memory_text(plan: dict) -> str:
              "startup. Raise the BIOS entry DVMT Pre-Allocated to 64 MB, if there is one, and try again.")
 
 
-NETWORKS = ("0", "1", "re", "alc", "wifi")
+NETWORKS = ("0", "1", "re", "alc", "wifi", "anawifi")
+WIFI_NETWORKS = ("wifi", "anawifi")      # le reti per cui la guida chiede nome e password del Wi-Fi quando installa
 
 
 def _rete(network: bool | str) -> str:
     """HML_RETE per gli script: "0" (niente rete), "1" (Ethernet Intel, M27_NET=1), "re" (in più Realtek, M27_NET_RE=1),
-    "alc" (in più Killer/Atheros, M27_NET_ALC=1) o "wifi" (Ethernet Intel, adattatori Ethernet USB e Wi-Fi Intel con
-    itlwm). True vale "1", come prima."""
+    "alc" (in più Killer/Atheros, M27_NET_ALC=1), "wifi" (Ethernet Intel, adattatori Ethernet USB e Wi-Fi Intel con
+    itlwm) o "anawifi" (Ethernet Intel e Wi-Fi Intel con il driver di Anathema, M27_WIFI=intel). True vale "1", come
+    prima."""
     if isinstance(network, str) and network.strip().lower() in NETWORKS:
         return network.strip().lower()
     if isinstance(network, str) and network.strip():
@@ -854,7 +862,8 @@ def _rete(network: bool | str) -> str:
 
 
 def wifi_error(ssid: str, key: str) -> str:
-    """Perché questa rete non si può dare a macOS 27, "" se va bene (come controlla() in anathema/wifi-rete.py)."""
+    """Perché questa rete non si può dare a macOS 27, "" se va bene (come controlla() in anathema/wifi-rete.py e
+    anathema/wifi-anathema.py, uguali)."""
     if not 1 <= len(ssid.encode("utf-8")) <= 32 or any(ord(c) < 32 or ord(c) == 127 for c in ssid + key):
         return L("Il nome della rete deve avere da 1 a 32 caratteri, senza caratteri speciali di controllo.",
                  "The network name must be 1 to 32 characters long, without control characters.")
