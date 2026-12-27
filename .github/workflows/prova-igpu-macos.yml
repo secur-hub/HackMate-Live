@@ -94,7 +94,7 @@ on:
         options: ["no", ioaudiohda, ioaudiohda-realtek, anathemahda-realtek, ioaudiohda-orig, ioaudiohda-esca, gfxhda]
         default: "no"
       codec_analogico:
-        description: "Con audio=*-realtek: il modello del codec Realtek finto (hml-hda-realtek) e le sue opzioni, come per -device (alc892, alc887, alc897, alc662, alc1150, alc1220, alc235, alc225; per esempio alc892,muto-coef7=on oppure alc897,prese=14:1b,uscita=0x1b: le prese si separano con i due punti, non con la virgola). alc892 = sei prese dietro più il pannello frontale; alc887 e alc662 = tre prese dietro più il pannello frontale; alc235 = il codec del NUC8 (cuffie 0x21, microfono digitale 0x12, presa combinata 0x19; per esempio alc235,muto-coef10=on), con modello=cfl il controller ha il sottosistema del NUC8; alc225 = il codec del Latitude 5285 (altoparlanti 0x14, cuffie 0x21, microfono digitale 0x12; per esempio alc225,muto-coef10=on oppure alc225,muto-coef10=on,prese=14:21,uscita=0x21 per le cuffie)"
+        description: "Con audio=*-realtek: il modello del codec Realtek finto (hml-hda-realtek) e le sue opzioni, come per -device (alc892, alc887, alc897, alc662, alc1150, alc1220, alc235, alc225, alc233; per esempio alc892,muto-coef7=on oppure alc897,prese=14:1b,uscita=0x1b: le prese si separano con i due punti, non con la virgola). alc892 = sei prese dietro più il pannello frontale; alc887 e alc662 = tre prese dietro più il pannello frontale; alc235 = il codec del NUC8 (cuffie 0x21, microfono digitale 0x12, presa combinata 0x19; per esempio alc235,muto-coef10=on), con modello=cfl il controller ha il sottosistema del NUC8; alc225 = il codec del Latitude 5285 (altoparlanti 0x14, cuffie 0x21, microfono digitale 0x12; per esempio alc225,muto-coef10=on oppure alc225,muto-coef10=on,prese=14:21,uscita=0x21 per le cuffie; alc233 = un NUC8 con l'ALC233 vero, ID 0x10ec0233 e piedini dell'alc235, per esempio alc233,muto-coef10=on, con modello=cfl anche lui con il sottosistema del NUC8)"
         type: string
         default: "alc892"
       strada:
@@ -567,7 +567,7 @@ jobs:
             IGD="$IGD,audio=on"
             # F22: con il codec alc235 (quello del NUC8) il controller 9dc8 ha anche il sottosistema 8086:2074 del NUC8 vero
             PCH=$(case "$MODELLO" in skl) echo a170;; kbl) echo 9d71;; *) echo 9dc8;; esac)
-            case "$AUDIO:$PCH:${{ github.event.inputs.codec_analogico || 'alc892' }}" in *-realtek:9dc8:alc235*) PCH=9dc8-nuc8 ;; esac
+            case "$AUDIO:$PCH:${{ github.event.inputs.codec_analogico || 'alc892' }}" in *-realtek:9dc8:alc235*|*-realtek:9dc8:alc233*) PCH=9dc8-nuc8 ;; esac
             HDA="-audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-$PCH,id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0"
             # chipset serie 200 (Z270): il controller di QEMU con l'ID 8086:a2f0 (QEMU di Anthem) e il sottosistema della scheda
             [ "$MODELLO $CHIPSET" != "skl a2f0" ] || HDA="${HDA/hml-hda-a170,id=hda/intel-hda,device-id=0xa2f0,subsystem-vendor-id=0x1043,subsystem-device-id=0x8723,id=hda}"

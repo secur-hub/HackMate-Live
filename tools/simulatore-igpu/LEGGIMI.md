@@ -150,3 +150,10 @@ dello stesso controller del codec HDMI (`hml-hda-hdmi` all'indirizzo 2), come su
   PCH», `audio-prova -a` suona su `pcmC0D0p` e il tono di 1000 Hz arriva intero all'uscita (e quello HDMI all'altra); con
   `muto-coef7=on` Linux spegne il bit 5 («0x0020 -> 0x0000») e suona; con `vendor-id=0x10ec0887` il bit resta e l'uscita è
   muta, come previsto.
+- Modelli dei NUC e dei portatili (famiglia ALC269, F22/F24/F28b): `modello=alc235` (NUC8), `modello=alc225` (Latitude
+  5285) e `modello=alc233` (F28b: NUC8i7 «BE» con l'ALC233 vero, ID 0x10ec0233, piedini e sottosistema 8086:2074 del NUC8,
+  cuffie 0x21 di base). Su tutti e tre `muto-coef10=on` tiene acceso il bit 9 del coefficiente 0x10 finché il driver non lo
+  spegne (Linux `alc_fill_eapd_coef`, lo stesso caso per 0233, 0235 e la fine di 0225). Prova locale (27/12, TCG, comandi
+  immediati del controller HDA via qtest): `alc233,muto-coef10=on` risponde 0x10ec0233, revisione 0x100002, sottosistema
+  0x80862074, coefficiente 0x10 = 0x0200 e dopo la scrittura del driver 0x0000 («bit dell'EAPD spento»); senza l'opzione
+  il coefficiente parte da 0x0000.

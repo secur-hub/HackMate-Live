@@ -81,9 +81,9 @@ class FakeCodec(unittest.TestCase):
 class Workflows(unittest.TestCase):
     def test_macos_run_uses_the_nuc8_controller(self):
         wf = read(TOP / ".github/workflows/prova-igpu-macos.yml")
-        self.assertIn("*-realtek:9dc8:alc235*) PCH=9dc8-nuc8", wf)
+        self.assertIn("*-realtek:9dc8:alc235*|*-realtek:9dc8:alc233*) PCH=9dc8-nuc8", wf)  # F28b: anche alc233
         self.assertIn("-device hml-hda-$PCH,id=hda,addr=1b.0", wf)
-        self.assertIn("alc1220, alc235, alc225;", wf)
+        self.assertIn("alc1220, alc235, alc225, alc233;", wf)  # F28b: anche alc233
 
     def test_linux_test_system_has_alc269(self):
         # (su questo ramo prova-simulatore-linux non ha la prova dell'audio analogico: c'è solo il modulo nel Linux)

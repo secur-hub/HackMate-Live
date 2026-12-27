@@ -8,6 +8,7 @@
  *   -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a0[,modello=alc892][,muto-coef7=on][,prese=14:1b][,uscita=0x14]
  *   -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a0,modello=alc235[,muto-coef10=on][,prese=21:19][,uscita=0x21]
  *   -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a0,modello=alc225[,muto-coef10=on][,prese=14:21][,uscita=0x14]
+ *   -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a0,modello=alc233[,muto-coef10=on][,prese=21:19][,uscita=0x21]
  *
  * modello: alc887, alc892 (predefinito), alc897, alc662, alc1150, alc1220. Cambiano l'ID (quello vero), la revisione, il
  * numero di DAC (3 sull'ALC662), le configurazioni dei piedini (valori tipici di schede H110/Z170) e quale coefficiente
@@ -60,6 +61,16 @@
  * che la aggiunge a mano. Sottosistema del codec 1028:0000 (Dell, modello non letto). Lo stesso coefficiente 0x10 bit 9
  * dell'ALC235 (in alc_fill_eapd_coef l'ALC225 ci arriva passando anche per i coefficienti 0x67 e 0x36, non imitati):
  * muto-coef10=on. Predefiniti: si ascoltano gli altoparlanti (uscita 0x14), prese=14 (niente cuffie infilate).
+ *
+ * modello=alc233 (F28b, spento se non lo si chiede): un NUC8i7 «BE» con il Realtek ALC233 vero (ID 0x10ec0233; revisione
+ * 0x100002 non letta da un codec vero), della stessa famiglia e con gli stessi nodi dell'ALC235. Linux (alc269.c) lo
+ * tratta come l'ALC283 (alc283_init) e in alc_fill_eapd_coef lo mette nello stesso caso dell'ALC235: coefficiente 0x10
+ * bit 9 a 0, quindi muto-coef10=on come per gli altri. L'unico NUC Intel con 0x10ec0233 che Linux conosce per nome è lo
+ * Skull Canyon (NUC6i7KYK: cuffie 0x21 = 0x02211020, uscita dietro 0x1b, S/PDIF 0x1e); il NUC8 «BE» non ha né l'una né
+ * l'altro, quindi qui i piedini sono quelli dell'ALC235 del NUC8 (cuffie davanti 0x21, presa combinata 0x19, microfono
+ * digitale 0x12), con il sottosistema 8086:2074. Attenzione: Linux chiama «ALC233» anche l'ALC235 (0x10ec0235), quindi
+ * un NUC8 che sotto Linux dice «ALC233» può essere il modello alc235. Non imitati: i valori di fabbrica dei coefficienti
+ * e il modo «capless» delle cuffie (coefficienti 0x43 e 0x46) di alc283_init, che servono contro i «tic».
  *
  * Non imitati: il PLL (coefficienti 0x0a o 0x04 che Linux azzera anche), i modi «headset» dei portatili, la separazione
  * delle uscite posteriori quando il driver ne cambia il compito (retasking: si guarda solo il controllo del piedino), il
@@ -160,6 +171,9 @@ static const RtModel models_269[] = {
     /* Latitude 5285: lo stesso coefficiente e lo stesso bit; si ascoltano gli altoparlanti */
     { "alc225", "Realtek ALC225", 0x10ec0225, 0x00100002, 2, 0x10, 0x0200, 0x0000, { 0 }, FAM_269, 0x10280000, 0x14,
       "14", pins_alc225, ARRAY_SIZE(pins_alc225) },
+    /* NUC8 «BE» con l'ALC233 vero (0x10ec0233): stesso coefficiente e stesso bit, piedini dell'ALC235 del NUC8 */
+    { "alc233", "Realtek ALC233", 0x10ec0233, 0x00100002, 2, 0x10, 0x0200, 0x0000, { 0 }, FAM_269, 0x80862074, 0x21,
+      "21:19", pins_alc235, ARRAY_SIZE(pins_alc235) },
 };
 
 typedef struct RtNode {
@@ -1159,10 +1173,10 @@ static void rt_init(HDACodecDevice *hda, Error **errp)
     }
     if (!s->m) {
         error_setg(errp, "hml-hda-realtek: modello «%s» sconosciuto (alc887, alc892, alc897, alc662, alc1150, alc1220, "
-                   "alc235, alc225)", s->model_name);
+                   "alc235, alc225, alc233)", s->model_name);
         return;
     }
-    s->muted_coef |= s->muted_coef10;           /* muto-coef10 (ALC235/225) e muto-coef7 sono la stessa opzione */
+    s->muted_coef |= s->muted_coef10;           /* muto-coef10 (ALC235/225/233) e muto-coef7 sono la stessa opzione */
     if (!s->jacks) {
         s->jacks = g_strdup(s->m->def_jacks ? s->m->def_jacks : "14");
     }
@@ -1195,7 +1209,9 @@ static void rt_init(HDACodecDevice *hda, Error **errp)
     if (s->m->fam == FAM_269) {
         SAY("sottosistema del codec %08x; piedini: 0x12 %08x, 0x14 %08x, 0x19 %08x, 0x21 %08x (%s)",
             ssid(s), s->n[0x12].config, s->n[0x14].config, s->n[0x19].config, s->n[0x21].config,
-            s->m->vid == 0x10ec0235 ? "come li legge macOS sul NUC8 vero" : "valori tipici dei Dell con ALC225, non letti");
+            s->m->vid == 0x10ec0235 ? "come li legge macOS sul NUC8 vero" :
+            s->m->vid == 0x10ec0233 ? "quelli dell'ALC235 del NUC8, ID dell'ALC233" :
+                                      "valori tipici dei Dell con ALC225, non letti");
     }
     if (s->muted_coef && s->m->coef_idx >= 0) {
         SAY("coefficiente 0x%02x all'avvio: 0x%04x (bit 0x%04x acceso, come lo lascia certo BIOS)", s->m->coef_idx,
