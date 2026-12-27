@@ -20,6 +20,10 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
   ricostruiti sono di Apple: solo cifrati.
 - `chiavetta-intel.sh` e `HMLGraficaIntel/`: il caricatore di Anathema con i driver Intel. Li usano `prova-igpu-macos`
   e la **live** (copiati nella ISO da `scripts/03-configure-autostart.sh`): una modifica qui vale per tutte e due.
+- `opengl-intel.sh` (con `anathema-media-x86.patch`): l'OpenGL accelerato Intel della live, parte facoltativa del
+  passo «Driver Intel» (`prepara`: driver GL di Tahoe ricostruito dalla cache come in `gl-pezzi.sh`; `installa DISCO`:
+  copiato nel volume di macOS 27 dopo «scrivi»). Anche questo va nella ISO; la prova della strada intera è
+  `prova-opengl-live.yml`.
 - `metal-analisi.py` (fase 2b, nello stesso flusso; da solo e senza scaricare da Apple in
   `prova-metal-analisi.yml`): analisi a tavolino di un metodo del driver ricostruito. Dice
   quali funzioni chiama e in quali condizioni restituisce solo 0 («bivi decisivi»). Solo nomi e numeri, mai

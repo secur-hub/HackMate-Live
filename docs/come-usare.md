@@ -546,6 +546,20 @@ Metal» e reinstalla. Il registro di Metal resta in macOS nel file
 `/private/var/tmp/HMLMetal.log`: allegalo alla segnalazione. Le schede AMD e
 NVIDIA non sono comprese.
 
+**OpenGL accelerato Intel (sperimentale, facoltativo).** Dopo la scelta dei driver
+la live chiede se aggiungere anche l'OpenGL accelerato: i programmi che usano
+OpenGL disegnano con la grafica Intel invece che con il processore. Il driver
+OpenGL di macOS 26 (Tahoe 26.7.3) non è un kext ma fa parte del sistema: la live
+scarica a pezzi dal programma di installazione di Tahoe circa 1,7 GB, ricostruisce
+il driver dalla cache delle librerie, lo firma e lo tiene pronto; lo copia nel
+sistema di macOS 27 a ogni «Installa su un disco». Vale per tutte le grafiche della
+tabella (è il driver dell'acceleratore KBL); è stato provato **solo nel simulatore**
+(Iris Plus 655 e HD 530: renderer accelerato e contesti OpenGL 4.1 creati), mai su
+un PC vero. Servono 10 GB liberi in più nell'area di lavoro e la licenza di macOS
+Tahoe, compresa nell'AGREE; serve Internet anche con la chiavetta completa.
+Insieme a Metal non è ancora stato provato. Se non riesce, i driver Intel restano
+e macOS 27 parte lo stesso, senza OpenGL accelerato.
+
 **La chiavetta completa.** C'è anche un modo senza area di lavoro e senza
 Internet: il flusso `chiavetta-completa` su GitHub prende la copia personale e
 la ISO e prepara un'immagine da scrivere con balenaEtcher. Contiene la live e,

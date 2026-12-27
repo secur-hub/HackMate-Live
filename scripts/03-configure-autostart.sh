@@ -29,6 +29,8 @@ done
 cp "$SRC/tools/ricerca-igpu/ioaudiohda-compila.sh" "$SRC/tools/ricerca-igpu/ioaudiohda-grafica.patch" \
 	"$SRC/tools/ricerca-igpu/ioaudiohda-hdmi-prima.patch" "$SRC/tools/ricerca-igpu/audio-hdmi.py" "$I/"
 cp -R "$SRC/tools/ricerca-igpu/HMLMetalAdattatore" "$I/"
+# OpenGL accelerato Intel (facoltativo): lo script (la correzione anathema-media-x86.patch è già copiata con Metal)
+cp "$SRC/tools/ricerca-igpu/opengl-intel.sh" "$I/"
 
 log "Compilo la libreria di compatibilità per Stambha"
 # Una sola funzione, senza libc (vedi config/glibc-shim.c). Con --resume

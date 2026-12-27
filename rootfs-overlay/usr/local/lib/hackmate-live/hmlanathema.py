@@ -27,7 +27,8 @@ programmi ricompilati fanno saltare il passo più lungo della costruzione.
 
 Driver Intel: con una copia pronta, sui computer con una grafica Intel conosciuta
 (``intel_plan()``), ``start_intel()`` rifà solo il caricatore aggiungendo i driver
-grafici di Tahoe; ``remove_intel()`` rimette quello di prima.
+grafici di Tahoe; ``remove_intel()`` rimette quello di prima. Con ``opengl`` prepara in più
+il driver OpenGL accelerato Intel di Tahoe, che «scrivi» copia nel sistema di macOS 27 (sperimentale).
 
 Processori (sperimentale): il passo 70 di Anathema mette ``cpus=1`` negli argomenti
 di avvio, quindi macOS 27 usa un solo thread. ``cpu_default()`` (da hwprobe, per ora
@@ -62,6 +63,7 @@ TARGET_BYTES = 36_507_222_016     # il disco costruito (passo 82): il disco USB 
 METAL_FREE = 10 * 10**9           # in più per Metal: cache di Tahoe aperta (6 GB, misurati) e strumenti da compilare
 READY_FREE = 450 * 10**6         # con il corredo della chiavetta completa: due caricatori da 200 MB
 INTEL_FREE = 12 * 10**9           # libero nell'area per i driver Intel (stima: due KDK aperti, SDK, clang e Rust)
+GL_FREE = 10 * 10**9              # in più per OpenGL: parti di Tahoe aperte per poco (~7 GB), sorgenti e strumenti
 STICK_LABEL = "HML-MACOS27"       # partizione della «chiavetta completa»: la live con macOS 27 già pronto
 FS_OK = {"ext4": "ext4", "ext3": "ext3", "ext2": "ext2", "xfs": "xfs", "btrfs": "btrfs",
          "ntfs": "ntfs3", "exfat": "exfat"}
@@ -767,6 +769,8 @@ def intel_plan() -> dict:
     'network': HML_RETE della scheda Ethernet che Anathema sa guidare ("1" Intel, "re" Realtek, "alc" Killer/Atheros)
     o "", 'network_id': 'vvvv:dddd' della scheda; 'audio': il driver audio ("ioaudiohda" se c'è un codec analogico
     sul controller del chipset) o "", 'audio_codec': il nome del codec.
+    'opengl': se questa live sa aggiungere l'OpenGL accelerato (il driver OpenGL dell'acceleratore
+    AppleIntelKBLGraphics, lo stesso per tutte le varianti: Skylake e Kaby Lake come KBL, Coffee Lake).
     'metal' diventa "no" se il processore non ha AVX2 (lo vuole il compilatore degli shader di Tahoe)."""
     if not (script_dir() / "intel" / "chiavetta-intel.sh").is_file():
         return {}
@@ -782,7 +786,8 @@ def intel_plan() -> dict:
         plan["metal"] = "no"
     net, sound = igpu.ethernet_anathema(), _audio_plan()
     return dict(plan, network=net.get("rete", ""), network_id=net.get("id", ""),
-                audio=sound.get("driver", ""), audio_codec=sound.get("codec", ""))
+                audio=sound.get("driver", ""), audio_codec=sound.get("codec", ""),
+                opengl=(script_dir() / "intel" / "opengl-intel.sh").is_file())
 
 
 def _audio_plan() -> dict:
@@ -800,8 +805,9 @@ def _intel_file() -> Path:
 
 def intel_state() -> dict:
     """Che cosa c'è nel caricatore: {} senza driver Intel, altrimenti {'modello', 'piattaforma', 'hdmi', 'rete',
-    'memoria', 'metal', 'audio'} ('audio' manca nei caricatori fatti prima; 'rete': 0, 1, re o alc). metal=1: i pezzi
-    Metal sono pronti e vanno sui dischi installati da ora in poi."""
+    'memoria', 'metal', 'audio', 'opengl'} ('audio' e 'opengl' mancano nei caricatori fatti prima; 'rete': 0, 1, re o
+    alc). metal=1 e opengl=1: i pezzi Metal e l'OpenGL accelerato sono pronti e vanno sui dischi installati da ora in
+    poi."""
     pairs = (line.partition("=") for line in hs.read(str(_intel_file())).splitlines() if "=" in line)
     return {k.strip(): v.strip() for k, _sep, v in pairs}
 
@@ -860,15 +866,17 @@ def intel_ready(plan: dict, network: bool | str = False, metal: bool = False, au
 
 
 def start_intel(plan: dict, network: bool | str = False, licenses: bool = False, metal: bool = False,
-                audio: str = "") -> tuple[bool, str]:
+                audio: str = "", opengl: bool = False) -> tuple[bool, str]:
     """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesti, la rete (_rete), Metal e il
-    driver audio (_audio: spento di base)."""
+    driver audio (_audio: spento di base); con opengl prepara anche l'OpenGL accelerato Intel per i dischi installati
+    da ora in poi (si scarica sempre da Apple, anche con la chiavetta completa: vuole le licenze)."""
     if not plan or not built():
         return False, L("Prima serve macOS 27 pronto e una grafica Intel conosciuta.",
                         "macOS 27 must be ready first, and the Intel graphics must be a known one.")
     if plan.get("needs_mb"):
         return False, intel_memory_text(plan)
     metal = metal and plan.get("metal") != "no"
+    opengl = bool(opengl and plan.get("opengl"))
     try:
         network = _rete(network)
     except ValueError:
@@ -879,7 +887,8 @@ def start_intel(plan: dict, network: bool | str = False, licenses: bool = False,
         return False, L("Scegli un solo driver audio: IOAudioHDA (analogico e HDMI) oppure AnathemaHDA (solo analogico).",
                         "Choose one audio driver only: IOAudioHDA (analog and HDMI) or AnathemaHDA (analog only).")
     ready = intel_ready(plan, network, metal, audio)
-    free, need = _free_bytes(area_mnt()), READY_FREE if ready else INTEL_FREE + (METAL_FREE if metal else 0)
+    free = _free_bytes(area_mnt())
+    need = (READY_FREE if ready else INTEL_FREE + (METAL_FREE if metal else 0)) + (GL_FREE if opengl else 0)
     if free < need:
         return False, L(f"Per i driver Intel servono circa {hs.human_size(need)} liberi nell'area di lavoro, ce ne "
                         f"sono {hs.human_size(free)}. Sulla chiavetta completa lo spazio non basta: usa un'area di lavoro "
@@ -890,7 +899,9 @@ def start_intel(plan: dict, network: bool | str = False, licenses: bool = False,
              "HML_RETE": network, "HML_MEMORIA": plan.get("memory", ""), "HML_METAL": "1" if metal else "0"}
     if audio:
         extra["HML_AUDIO"] = audio      # senza audio l'ambiente resta quello di prima
-    return start("intel", licenses=licenses, ready=ready, extra=extra)
+    if opengl:
+        extra["HML_GL"] = "1"           # l'OpenGL si prepara scaricando da Apple: qui le licenze servono sempre
+    return start("intel", licenses=licenses, ready=ready and not opengl, extra=extra)
 
 
 def remove_intel() -> tuple[bool, str]:
@@ -901,6 +912,7 @@ def remove_intel() -> tuple[bool, str]:
     try:
         os.replace(stick.with_name("stick.img.originale"), stick)
         _intel_file().unlink(missing_ok=True)
+        shutil.rmtree(work_dir() / "m27" / "gl", ignore_errors=True)   # l'OpenGL preparato non va più nei dischi
     except OSError as exc:
         hs.log(f"anathema driver Intel: {exc}")
         return False, L("Non riesco a rimettere il caricatore di prima.", "The previous loader could not be restored.")

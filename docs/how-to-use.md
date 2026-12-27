@@ -547,6 +547,21 @@ If the screen stays black or freezes, use "Intel drivers" again, choose
 `/private/var/tmp/HMLMetal.log`: attach it to your report. AMD and NVIDIA cards
 are not covered.
 
+**Accelerated Intel OpenGL (experimental, optional).** After choosing the drivers
+the live system asks whether to add accelerated OpenGL too: programs that use
+OpenGL draw with the Intel graphics instead of the processor. The macOS 26
+(Tahoe 26.7.3) OpenGL driver is not a kext but part of the system: the live
+system downloads about 1.7 GB in pieces from the Tahoe installer, rebuilds the
+driver from the library cache, signs it and keeps it ready; it copies it into the
+macOS 27 system at every "Install on a disk". It applies to all the graphics in
+the table (it is the KBL accelerator's driver); it was tried **only in the
+simulator** (Iris Plus 655 and HD 530: accelerated renderer and OpenGL 4.1
+contexts created), never on a real PC. It needs 10 GB more free in the work area
+and the macOS Tahoe license, included in the AGREE; it needs the Internet even
+with the full stick. It has not been tested together with Metal yet. If it fails,
+the Intel drivers stay and macOS 27 starts all the same, without accelerated
+OpenGL.
+
 **The full stick.** There is also a way with no work area and no Internet: the
 `chiavetta-completa` workflow on GitHub takes the personal copy and the ISO and
 prepares an image to write with balenaEtcher. It holds the live system and, in

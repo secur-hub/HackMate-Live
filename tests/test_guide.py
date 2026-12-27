@@ -1287,8 +1287,10 @@ class GuideFlow(unittest.TestCase):
         hana.intel_plan = lambda: dict(intel or {})
         hana.intel_state = lambda: dict(intel_on or {})
         hana.intel_ready = lambda plan, network=False, metal=False, audio="": bool(plan) and ready
-        hana.start_intel = lambda plan, network=False, licenses=False, metal=False, audio="": (
-            calls.append(("intel", plan["model"], network, licenses, metal, audio)), (True, ""))[1]
+        # («gl» in fondo solo con l'OpenGL accelerato)
+        hana.start_intel = lambda plan, network=False, licenses=False, metal=False, audio="", opengl=False: (
+            calls.append(("intel", plan["model"], network, licenses, metal, audio) + (("gl",) if opengl else ())),
+            (True, ""))[1]
         hana.remove_intel = lambda: (calls.append(("intel-via",)), (True, "Driver Intel tolti"))[1]
         hana.cpu_disks = lambda: [dict(d) for d in cpu_disks or []]
         for name in ("try", "cancel", "keep", "back"):
@@ -1477,6 +1479,100 @@ class GuideFlow(unittest.TestCase):
         calls = self._intel(steps, intel=self.INTEL, intel_on={"modello": "skl", "rete": "1", "metal": "1"})
         self.assertIn("Sono pronti i driver grafici Intel, Metal e la rete Ethernet", seen["state"])
         self.assertIn(("intel-via",), calls)
+
+    def test_intel_drivers_with_opengl(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            await pilot.press("enter")                       # con Metal (e la rete)
+            await pilot.pause(0.3)
+            seen["opengl"] = self._texts(app.screen)
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("down", "enter")               # sì, anche OpenGL
+            await pilot.pause(0.3)
+            seen["license"] = self._texts(app.screen)
+            await pilot.press(*"AGREE", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=dict(self.INTEL, opengl=True))
+        self.assertIn("SPERIMENTALE", seen["opengl"])
+        self.assertIn("simulatore", seen["opengl"])
+        self.assertIn("Insieme a Metal non è ancora stato provato", " ".join(seen["opengl"].split()))
+        self.assertEqual(seen["count"], 2)
+        self.assertIn("Tahoe 26.7.3", seen["license"])
+        self.assertIn(("intel", "skl", "1", True, True, "", "gl"), calls)
+
+    def test_intel_drivers_without_opengl(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            await pilot.press("down", "enter")               # driver e rete, senza Metal
+            await pilot.pause(0.3)
+            await pilot.press("enter")                       # no, solo i driver
+            await pilot.pause(0.3)
+            seen["license"] = self._texts(app.screen)
+            await pilot.press(*"AGREE", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=dict(self.INTEL, opengl=True))
+        self.assertNotIn("Tahoe 26.7.3", seen["license"])
+        self.assertIn(("intel", "skl", "1", True, False, ""), calls)
+
+    def test_complete_stick_with_opengl_asks_for_the_licenses(self):
+        """On the complete stick the drivers need no Internet, accelerated OpenGL does: only then AGREE is asked."""
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            await pilot.press("home", "enter")               # con Metal, la rete e l'audio
+            await pilot.pause(0.3)
+            seen["opengl"] = " ".join(self._texts(app.screen).split())
+            await pilot.press("enter")                       # no
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=dict(self.FRIEND, opengl=True), stick=True, ready=True)
+        self.assertIn("anche con la chiavetta completa", seen["opengl"])
+        self.assertIn(("intel", "skl", "re", False, True, "ioaudiohda"), calls, "without OpenGL: straight away")
+
+        async def steps_gl(app, pilot):
+            await pilot.pause(0.3)
+            await pilot.press("home", "enter")
+            await pilot.pause(0.3)
+            await pilot.press("down", "enter")               # sì, anche OpenGL
+            await pilot.pause(0.3)
+            seen["license"] = self._texts(app.screen)
+            await pilot.press(*"AGREE", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps_gl, intel=dict(self.FRIEND, opengl=True), stick=True, ready=True)
+        self.assertIn("Tahoe 26.7.3", seen["license"])
+        self.assertIn(("intel", "skl", "re", True, True, "ioaudiohda", "gl"), calls)
+
+    def test_opengl_question_cancelled(self):
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=dict(self.INTEL, opengl=True))
+        self.assertFalse([c for c in calls if c[0] == "intel"])
+
+    def test_opengl_state_lines(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = self._texts(app.screen)
+        self._intel(steps, intel=dict(self.INTEL, opengl=True), intel_on={"modello": "skl", "rete": "0", "opengl": "1"})
+        self.assertIn("Sono pronti i driver grafici Intel e l'OpenGL accelerato (sperimentale)", seen["state"])
+        self._intel(steps, intel=dict(self.INTEL, opengl=True), intel_on={"modello": "skl", "opengl": "0"},
+                    phase="intel", progress={"failed": "intel-opengl"})
+        self.assertIn("non è stato preparato", seen["state"])
+        self.assertNotIn("l'OpenGL accelerato (sperimentale)", seen["state"])
+        self._intel(steps, intel=dict(self.INTEL, opengl=True), intel_on={"modello": "skl", "opengl": "1"},
+                    phase="scrivi", progress={"failed": "usb-opengl", "finished": True})
+        self.assertIn("non è stato copiato sul disco", seen["state"])
 
     def test_no_intel_button_without_known_graphics(self):
         seen = {}

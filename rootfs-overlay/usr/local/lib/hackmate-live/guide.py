@@ -575,6 +575,8 @@ class AnathemaScreen(StepScreen):
         "usb-metal": ("driver Metal sul disco", "Metal driver on the disk"),
         "usb-processori": ("processori di macOS 27 sul disco", "macOS 27 processors on the disk"),
         "70-processori": ("processori di macOS 27 nel caricatore", "macOS 27 processors in the loader"),
+        "intel-opengl": ("OpenGL accelerato Intel (sperimentale)", "accelerated Intel OpenGL (experimental)"),
+        "usb-opengl": ("OpenGL accelerato Intel nel disco", "accelerated Intel OpenGL on the disk"),
     }
 
     def heading(self) -> str:
@@ -730,10 +732,11 @@ class AnathemaScreen(StepScreen):
                                            "connection (about 15–20 GB); if it stops it resumes where it was.")
                                          if importing else
                                          L("[b]Aggiungo i driver grafici Intel al caricatore.[/b] Scarico i driver da "
-                                           "Apple e li preparo: di solito meno di un'ora, dipende dalla connessione.",
+                                           "Apple e li preparo: di solito meno di un'ora (con OpenGL accelerato "
+                                           "qualche minuto in più), dipende dalla connessione.",
                                            "[b]Adding the Intel graphics drivers to the loader.[/b] I download the "
-                                           "drivers from Apple and prepare them: usually under an hour, it "
-                                           "depends on the connection.")
+                                           "drivers from Apple and prepare them: usually under an hour (a few more "
+                                           "minutes with accelerated OpenGL), it depends on the connection.")
                                          if intel else
                                          L("[b]Costruzione in corso.[/b] Ci vogliono ore: puoi tornare alla guida, "
                                            "continua da sola. Non spegnere il computer.",
@@ -1007,11 +1010,26 @@ class AnathemaScreen(StepScreen):
                 "rifai i driver senza Metal da «Driver Intel» e poi installa.",
                 "[b]Metal was not added to the disk, which must not be used as it is.[/b] Install again; if it happens "
                 "again, redo the drivers without Metal from \"Intel drivers\" and then install."))
+        if prog.get("failed") == "intel-opengl" and on:
+            lines.append(f"{s.badge('warn')} " + L(
+                "[b]L'OpenGL accelerato non è stato preparato:[/b] i driver Intel nel caricatore ci sono lo stesso. "
+                "Puoi riprovare da «Driver Intel».",
+                "[b]Accelerated OpenGL was not prepared:[/b] the Intel drivers are in the loader all the same. You can "
+                "try again from \"Intel drivers\"."))
+        if prog.get("failed") == "usb-opengl" and st.get("phase") == "scrivi":
+            lines.append(f"{s.badge('warn')} " + L(
+                "[b]L'OpenGL accelerato non è stato copiato sul disco:[/b] macOS 27 parte lo stesso, senza. Puoi "
+                "reinstallare per riprovare.",
+                "[b]Accelerated OpenGL was not copied to the disk:[/b] macOS 27 starts all the same, without it. You "
+                "can install again to retry."))
         if on:
             net_on, audio_on = on.get("rete", "0") not in ("", "0"), bool(on.get("audio"))
+            gl_on = on.get("opengl") == "1"
             extra_it = ["i driver grafici Intel"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
+                                         ("l'OpenGL accelerato (sperimentale)", gl_on),
                                          ("la rete Ethernet", net_on), ("l'audio", audio_on)) if yes]
             extra_en = ["The Intel graphics drivers"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
+                                         ("accelerated OpenGL (experimental)", gl_on),
                                          ("Ethernet networking", net_on), ("sound", audio_on)) if yes]
             lines.append(f"{s.badge('ok')} " + L(
                 "[b]Sono pronti " + " e ".join(", ".join(extra_it).rsplit(", ", 1)) + ".[/b] Valgono "
@@ -1134,25 +1152,60 @@ class AnathemaScreen(StepScreen):
                 self._intel_remove()
             elif key == "nessuno":
                 return
-            elif key and hana.intel_ready(plan, net, key == "metal", audio):
-                add(licenses=False)
+            elif key and plan.get("opengl"):
+                self._ask_opengl(lambda gl: go(add, net, key == "metal", audio, gl))
             elif key:
-                self.app.push_screen(TypeModal(
-                    L("Licenze Apple", "Apple's licenses"),
-                    L("I driver arrivano dai kit di sviluppo del kernel di macOS 26 e 27, dalle intestazioni dell'SDK e, per "
-                      "Metal, da macOS 26: li scarico da Apple. L'SDK di norma si può usare solo su computer Apple. Se hai letto le licenze "
-                      "e le accetti, scrivi AGREE.",
-                      "The drivers come from the macOS 26 and 27 Kernel Debug Kits, from the SDK headers and, for Metal, "
-                      "from macOS 26: I download them from Apple. The SDK may normally be used on Apple computers only. If you have read the "
-                      "licenses and accept them, type AGREE."),
-                    "AGREE", L("Aggiungi", "Add")),
-                    lambda ok: add() if ok else self._say("warn", L(
-                        "Driver Intel non aggiunti: serve AGREE.", "Intel drivers not added: AGREE is needed.")))
+                go(add, net, key == "metal", audio, False)
+
+        def go(add, net: str, metal: bool, audio: str, opengl: bool) -> None:
+            if not opengl and hana.intel_ready(plan, net, metal, audio):
+                add(licenses=False)
+                return
+            tahoe = L(" Per l'OpenGL accelerato scarico in più, a pezzi, il programma di installazione di macOS 26 "
+                      "(Tahoe 26.7.3), con la sua licenza, e ne uso il driver OpenGL Intel.",
+                      " For accelerated OpenGL I also download, in pieces, the macOS 26 installer (Tahoe 26.7.3), "
+                      "under its license, and use its Intel OpenGL driver.") if opengl else ""
+            self.app.push_screen(TypeModal(
+                L("Licenze Apple", "Apple's licenses"),
+                L("I driver arrivano dai kit di sviluppo del kernel di macOS 26 e 27, dalle intestazioni dell'SDK e, per "
+                  "Metal, da macOS 26: li scarico da Apple." + tahoe + " L'SDK di norma si può usare solo su computer "
+                  "Apple. Se hai letto le licenze e le accetti, scrivi AGREE.",
+                  "The drivers come from the macOS 26 and 27 Kernel Debug Kits, from the SDK headers and, for Metal, "
+                  "from macOS 26: I download them from Apple." + tahoe + " The SDK may normally be used on Apple "
+                  "computers only. If you have read the licenses and accept them, type AGREE."),
+                "AGREE", L("Aggiungi", "Add")),
+                lambda ok: add(opengl=opengl) if ok else self._say("warn", L(
+                    "Driver Intel non aggiunti: serve AGREE.", "Intel drivers not added: AGREE is needed.")))
         self.app.push_screen(ChoiceModal(L("Driver grafici Intel (sperimentali)", "Intel graphics drivers (experimental)"),
                                          choices, note), chosen)
 
-    def _intel_add(self, network: str, metal: bool = False, licenses: bool = True, audio: str = "") -> None:
-        ok, why = hana.start_intel(self._plan or {}, network, licenses=licenses, metal=metal, audio=audio)
+    def _ask_opengl(self, then) -> None:
+        """La parte facoltativa dei driver Intel: il driver OpenGL accelerato di Tahoe nel sistema di macOS 27."""
+        note = "\n".join([
+            f"[{C_WARN}]" + L("SPERIMENTALE: provato solo in un simulatore, mai su un computer vero.",
+                              "EXPERIMENTAL: tested only in a simulator, never on a real computer.") + "[/]",
+            L("I programmi che usano OpenGL possono disegnare con la grafica Intel invece che con il processore. Il "
+              "driver è quello di macOS 26 (Tahoe), adattato: va nel sistema di macOS 27 quando lo installi su un "
+              "disco. Insieme a Metal non è ancora stato provato.",
+              "Programs that use OpenGL can draw with the Intel graphics instead of the processor. The driver is the "
+              "macOS 26 (Tahoe) one, adapted: it goes into the macOS 27 system when you install it on a disk. It has "
+              "not been tested together with Metal yet."),
+            L("Serve Internet, anche con la chiavetta completa: circa 1,7 GB da Apple e "
+              f"{hs.human_size(hana.GL_FREE)} in più liberi nell'area di lavoro. Se qualcosa va storto, togli i driver "
+              "Intel e reinstalla.",
+              "It needs the Internet, even with the complete stick: about 1.7 GB from Apple and "
+              f"{hs.human_size(hana.GL_FREE)} more free in the work area. If something goes wrong, remove the Intel "
+              "drivers and install again.")])
+        choices = [("no", L("No, solo i driver", "No, only the drivers")),
+                   ("gl", L("Sì, anche l'OpenGL accelerato (sperimentale)",
+                            "Yes, accelerated OpenGL too (experimental)"))]
+        self.app.push_screen(ChoiceModal(L("OpenGL accelerato Intel?", "Accelerated Intel OpenGL?"), choices, note),
+                             lambda key: then(key == "gl") if key else None)
+
+    def _intel_add(self, network: str, metal: bool = False, licenses: bool = True, audio: str = "",
+                   opengl: bool = False) -> None:
+        ok, why = hana.start_intel(self._plan or {}, network, licenses=licenses, metal=metal, audio=audio,
+                                   opengl=opengl)
         self._say("ok" if ok else "warn", "" if ok else why)
         self.refresh_state(light=True)
 

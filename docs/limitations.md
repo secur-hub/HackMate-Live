@@ -289,6 +289,9 @@ it neither replaces nor modifies it.
   too; desktop HD 630 and Skylake laptops not even there, and the screen may stay
   black. On laptops the external HDMI outputs are not adapted.
   Programs have no graphics acceleration (Metal).
+- **Accelerated Intel OpenGL: simulator only.** The rebuilt Tahoe OpenGL driver
+  creates contexts in the simulator, which does not really draw: whether the
+  drawing is right will only show on a real PC.
 - **Fixed version.** The live system always builds the version of the code
   the CI tried; a new version comes with an update of HackMate-Live.
 - **Tried:** on GitHub (Alpine in a container, 4 CPUs, 15 GB) the tools, the

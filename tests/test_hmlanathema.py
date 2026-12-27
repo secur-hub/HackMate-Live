@@ -481,10 +481,12 @@ class IntelDrivers(Build):
         (src / "intel/chiavetta-intel.sh").write_text("")
         real, hana.script_dir = hana.script_dir, lambda: src
         self.addCleanup(setattr, hana, "script_dir", real)
-        self.assertEqual(hana.intel_plan(), self.PLAN)
+        self.assertEqual(hana.intel_plan(), dict(self.PLAN, opengl=False), "no OpenGL script in this live")
         hana._avx2 = lambda: False
-        self.assertEqual(hana.intel_plan(), dict(self.PLAN, metal="no"))
+        self.assertEqual(hana.intel_plan(), dict(self.PLAN, metal="no", opengl=False))
         hana._avx2 = lambda: True
+        (src / "intel/opengl-intel.sh").write_text("")
+        self.assertEqual(hana.intel_plan(), dict(self.PLAN, opengl=True))
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x5912"}, "errors": ["VBT"]}
         self.assertEqual(hana.intel_plan()["hdmi"], "BCD", "BIOS table not read")
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x5916"}, "errors": [], "stolen_mb": 32}
@@ -566,7 +568,7 @@ class IntelDrivers(Build):
         self.assertEqual({k: v for k, v in kw["env"].items() if k.startswith(("HML_", "LIC"))},
                          {"HML_MODELLO": "skl", "HML_IGPU": "59120000", "HML_HDMI": "D", "HML_RETE": "1",
                           "HML_MEMORIA": "", "HML_METAL": "0", "LICENZE_APPLE": "AGREE"},
-                         "no audio: HML_AUDIO is not passed, the script sees what it saw before")
+                         "no audio and no OpenGL: HML_AUDIO and HML_GL are not passed, the script sees what it saw before")
         self.assertEqual(hana.load_state()["phase"], "intel")
         hana.start_intel(self.PLAN, licenses=True)
         self.assertEqual(self.popen[1][1]["env"]["HML_RETE"], "0")
@@ -670,6 +672,33 @@ class IntelDrivers(Build):
         self.assertIn("DVMT", msg)
         self.assertEqual(len(self.popen), 1)
 
+    def test_opengl_needs_the_script_and_more_space(self):
+        hana.start_intel(self.PLAN, licenses=True, opengl=True)
+        self.assertNotIn("HML_GL", self.popen[-1][1]["env"], "this live cannot add OpenGL")
+        plan = dict(self.PLAN, opengl=True)
+        hana._free_bytes = lambda p: hana.INTEL_FREE + GB
+        ok, msg = hana.start_intel(plan, licenses=True, opengl=True)
+        self.assertFalse(ok)
+        self.assertIn("22 GB", msg)
+        self.assertTrue(hana.start_intel(plan, licenses=True)[0], "without OpenGL the old limit holds")
+        self.assertNotIn("HML_GL", self.popen[-1][1]["env"])
+        hana._free_bytes = lambda p: 60 * GB
+        self.assertTrue(hana.start_intel(plan, licenses=True, opengl=True)[0])
+        self.assertEqual(self.popen[-1][1]["env"]["HML_GL"], "1")
+
+    def test_opengl_on_the_complete_stick_downloads_with_the_licenses(self):
+        """The loader comes from the complete stick, but OpenGL is always downloaded: AGREE is needed."""
+        self.kit("skl_59120000_D_intera_rete1.img.zst")
+        plan = dict(self.PLAN, opengl=True)
+        self.assertTrue(hana.intel_ready(plan, "1"))
+        ok, msg = hana.start_intel(plan, "1", licenses=False, opengl=True)
+        self.assertFalse(ok, "no AGREE, no OpenGL")
+        self.assertIn("licenze", msg)
+        self.assertEqual(len(self.popen), 0)
+        self.assertTrue(hana.start_intel(plan, "1", licenses=False)[0], "the drivers alone need nothing")
+        self.assertTrue(hana.start_intel(plan, "1", licenses=True, opengl=True)[0])
+        self.assertEqual((self.popen[-1][1]["env"]["HML_GL"], self.popen[-1][1]["env"]["LICENZE_APPLE"]), ("1", "AGREE"))
+
     def test_state_and_removal(self):
         self.assertEqual(hana.intel_state(), {})
         self.assertFalse(hana.remove_intel()[0], "nothing to put back")
@@ -677,9 +706,11 @@ class IntelDrivers(Build):
         (self.m27 / "stick/stick.img.originale").write_text("originale")
         (self.m27 / "intel.txt").write_text("modello=skl\npiattaforma=59120000\nhdmi=D\nrete=1\n")
         self.assertEqual(hana.intel_state(), {"modello": "skl", "piattaforma": "59120000", "hdmi": "D", "rete": "1"})
+        (self.m27 / "gl/radice").mkdir(parents=True)
         self.assertTrue(hana.remove_intel()[0])
         self.assertEqual((self.m27 / "stick/stick.img").read_text(), "originale")
         self.assertEqual(hana.intel_state(), {})
+        self.assertFalse((self.m27 / "gl").exists(), "the prepared OpenGL no longer goes onto disks")
 
 
 @unittest.skipUnless(shutil.which("bash"), "needs bash")
@@ -696,13 +727,15 @@ class IntelScript(unittest.TestCase):
         (self.tmp / "w/m27/target_uuid").write_text("UUID\n")
 
     def run_phase(self, body: str, licenses: str = "AGREE", metal: str = "", audio: str = "", phase: str = "intel",
-                  **more: str) -> subprocess.CompletedProcess:
+                  gl: str | None = None, **more: str) -> subprocess.CompletedProcess:
         (self.tmp / "hml/intel/chiavetta-intel.sh").write_bytes(("set -e\n" + body).encode())
         (self.tmp / "hml/intel/metal-pezzi.sh").write_bytes(("set -e\n" + metal).encode())
+        if gl is not None:
+            (self.tmp / "hml/intel/opengl-intel.sh").write_bytes(("set -e\n" + gl).encode())
         env = dict(os.environ, ANATHEMA_W="w", ANATHEMA_REV=hana.ANATHEMA_REV, LICENZE_APPLE=licenses,
                    HML_METAL="1" if metal else "0",
                    HML_MODELLO="skl", HML_IGPU="59120000", HML_HDMI="D", HML_RETE="1",
-                   HML_MEMORIA="19,9", HML_AUDIO=audio)
+                   HML_MEMORIA="19,9", HML_AUDIO=audio, HML_GL="1" if gl is not None else "0")
         env.update(more)
         return subprocess.run(["bash", "hml/costruisci-in-alpine.sh", phase], env=env, cwd=self.tmp,
                               capture_output=True, text=True, encoding="utf-8")
@@ -731,7 +764,7 @@ class IntelScript(unittest.TestCase):
         self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_text(), "caricatore del corredo")
         self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
                          ["modello=skl", "piattaforma=59120000", "hdmi=CD", "rete=re", "memoria=", "metal=0",
-                          "audio=ioaudiohda"])
+                          "audio=ioaudiohda", "opengl=0"])
         other = self.run_phase("echo mai; exit 9\n", licenses="", HML_HDMI="CD", HML_MEMORIA="", HML_RETE="re")
         self.assertEqual(other.returncode, 3, "Realtek without sound is not on the stick: it needs the licenses")
 
@@ -759,7 +792,8 @@ class IntelScript(unittest.TestCase):
         self.assertIn("dettaglio skl", (self.tmp / "w/logs/intel-driver.log").read_text())
         self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
                          ["modello=skl", "piattaforma=59120000", "hdmi=D", "rete=1", "memoria=19,9", "metal=0",
-                          "audio="])
+                          "audio=", "opengl=0"])
+        self.assertNotIn("intel-opengl", (self.tmp / "w/logs/riepilogo.txt").read_text())
 
     def test_audio_one_driver_only(self):
         both = self.run_phase("echo driver\n", audio="ioaudiohda,anathemahda")
@@ -815,6 +849,33 @@ class IntelScript(unittest.TestCase):
         rc, calls = self.metal_disk(3, install=1)
         self.assertEqual((rc, len(calls)), (1, 2), "without the driver, Anathema's own fix stays")
 
+    def test_opengl(self):
+        (self.tmp / "w/m27/gl/vecchio").mkdir(parents=True)
+        out = self.run_phase("echo driver\n", gl='echo "=== [10:00:00] Tahoe"; test "$1" = prepara; '
+                             'test -f "$HML_RICERCA/opengl-intel.sh"; '
+                             'echo "fatto $1"\n')
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("\n  Tahoe\n", out.stdout)
+        summary = (self.tmp / "w/logs/riepilogo.txt").read_text()
+        self.assertRegex(summary, r"intel-driver +OK")
+        self.assertRegex(summary, r"intel-opengl +OK")
+        self.assertIn("fatto prepara", (self.tmp / "w/logs/intel-opengl.log").read_text())
+        self.assertIn("opengl=1", (self.tmp / "w/m27/intel.txt").read_text().split())
+        self.assertFalse((self.tmp / "w/m27/gl/vecchio").exists(), "an older OpenGL is never kept")
+
+    def test_opengl_failure_keeps_the_drivers(self):
+        out = self.run_phase("echo driver\n", gl="echo provo; false\n")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("OpenGL accelerato Intel non preparato", out.stdout)
+        self.assertRegex((self.tmp / "w/logs/riepilogo.txt").read_text(), r"intel-opengl +ERRORE 1")
+        self.assertIn("opengl=0", (self.tmp / "w/m27/intel.txt").read_text().split())
+        self.assertIn("fatto: driver Intel", out.stdout)
+
+    def test_opengl_after_failed_drivers(self):
+        out = self.run_phase("false\n", gl="echo mai\n")
+        self.assertEqual(out.returncode, 5)
+        self.assertNotIn("intel-opengl", (self.tmp / "w/logs/riepilogo.txt").read_text())
+
     def test_failure_leaves_the_loader(self):
         out = self.run_phase("echo provo; false; echo mai\n")
         self.assertEqual(out.returncode, 5, out.stdout + out.stderr)
@@ -834,7 +895,7 @@ class IntelScript(unittest.TestCase):
         self.assertIn('cp -R "$RICERCA/HMLGraficaIntel"', text)
         self.assertLess(text.index("stick/nuova.tmp"), text.index("mv /work/m27/stick/nuova.tmp"))
         phase3 = (repo / "scripts/03-configure-autostart.sh").read_text(encoding="utf-8")
-        for name in ("chiavetta-intel.sh", "HMLGraficaIntel", "HMLMetalAdattatore"):
+        for name in ("chiavetta-intel.sh", "HMLGraficaIntel", "HMLMetalAdattatore", "opengl-intel.sh"):
             self.assertTrue((repo / "tools/ricerca-igpu" / name).exists())
             self.assertIn(f"$SRC/tools/ricerca-igpu/{name}", phase3)
         for name in ("metal-pezzi.sh", "metal-installa.py", "metal-iop.py", "metal-plugin-generico.sh",
@@ -842,6 +903,102 @@ class IntelScript(unittest.TestCase):
             self.assertTrue((repo / "tools/ricerca-igpu" / name).is_file())
             self.assertIn(name, phase3)
         subprocess.run(["bash", "-n", (repo / "tools/ricerca-igpu/metal-pezzi.sh").as_posix()], check=True)
+
+    def test_opengl_script(self):
+        repo = Path(__file__).resolve().parent.parent
+        script = repo / "tools/ricerca-igpu/opengl-intel.sh"
+        subprocess.run(["bash", "-n", script.as_posix()], check=True)
+        text = script.read_text(encoding="utf-8")
+        # stessi pezzi fissati della ricerca (gl-pezzi.sh, metal-pezzi.sh): hao a un commit e con le impronte
+        self.assertIn("HAO_REV=63b057bdd84307c0dba9582d0945977cafe4d1f2", text)
+        self.assertIn("sha256sum -c", text)
+        self.assertIn('[ "$sha" = "$SHA_TAGLIO" ]', text)
+        self.assertIn('rm -rf "$E/$DRV.bundle/Contents/_CodeSignature"', text)
+        self.assertNotIn("AppleIntelGraphicsShared", text.split("set -euo pipefail", 1)[1])
+        self.assertLess(text.index('mv "$N" "$OUT"'), text.index("fatto: OpenGL accelerato Intel pronto"),
+                        "the result appears whole")
+        env = dict(os.environ, HML_M27=str(self.tmp / "m27"))
+        out = subprocess.run(["bash", script.as_posix(), "prepara"], env=env, capture_output=True, text=True)
+        self.assertNotEqual(out.returncode, 0, "no AGREE, no ANATHEMA_REV")
+        self.assertFalse((self.tmp / "m27/gl").exists())
+
+
+@unittest.skipUnless(shutil.which("bash"), "needs bash")
+class OpenGLInstall(unittest.TestCase):
+    """«opengl-intel.sh installa DISCO», with a stand-in for anathema-media apfs-edit."""
+
+    FAKE = r"""#!/bin/bash
+# finto anathema-media: un disco con il volume M27 nella partizione 2; registra le parole delle modifiche
+[ "$1" = apfs-edit ] || exit 9
+shift; img=$1; shift
+echo "$img $*" >> "$LOG"
+if [ $# = 0 ]; then
+    case $img in *@p2) printf 'container: transaction 1
+  cleanly unmounted
+  volume "M27" role none %s
+'                            "${STATO:-editable}" ;;
+                 *) echo "error: no APFS container superblock (NXSB) at the start"; exit 1 ;; esac
+    exit 0
+fi
+[ "$1 $2" = "--volume M27" ] || exit 8
+shift 2
+if [ "$1" = stat ]; then
+    case $2 in /System|/System/Library|/System/Library/Extensions) echo "$2: inode 2 uid 0 gid 0"; exit 0 ;; esac
+    grep -qxF "put $2" "$LOG.fatti" 2>/dev/null && { echo "$2: inode 9 mode 100755 uid 0 gid 0"; exit 0; }
+    echo "error: $2: not found"; exit 1
+fi
+while [ $# -gt 0 ]; do
+    case $1 in put|mkdir) echo "$1 $2" >> "$LOG.fatti"; shift 2 ;; *) shift ;; esac
+done
+echo "written: transaction 1 -> 2"
+"""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="hml-gl-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.script = Path(__file__).resolve().parent.parent / "tools/ricerca-igpu/opengl-intel.sh"
+        gl = self.tmp / "m27/gl"
+        b = gl / "radice/System/Library/Extensions/AppleIntelKBLGraphicsGLDriver.bundle/Contents"
+        (b / "MacOS").mkdir(parents=True)
+        (b / "Info.plist").write_text("<plist/>")
+        for name in ("AppleIntelKBLGraphicsGLDriver", "libigdmd.dylib"):
+            (b / "MacOS" / name).write_text("x")
+            (b / "MacOS" / name).chmod(0o755)
+        (gl / "anathema-media").write_text(self.FAKE)
+        (gl / "anathema-media").chmod(0o755)
+        self.log = self.tmp / "apfs.log"
+
+    def install(self, **extra) -> subprocess.CompletedProcess:
+        env = dict(os.environ, HML_M27=str(self.tmp / "m27"), LOG=str(self.log), **extra)
+        return subprocess.run(["bash", self.script.as_posix(), "installa", "/dev/sdz"], env=env, capture_output=True,
+                              text=True)
+
+    def test_one_transaction_as_root(self):
+        out = self.install()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("volume M27 in /dev/sdz@p2", out.stdout)
+        edits = [line for line in self.log.read_text().splitlines() if " put " in line or " mkdir " in line]
+        self.assertEqual(len(edits), 1, "all in one apfs-edit call")
+        words = edits[0].split()
+        self.assertEqual(words[:3], ["/dev/sdz@p2", "--volume", "M27"])
+        self.assertEqual(words.count("mkdir"), 3, "the bundle's folders, not the system's")
+        self.assertEqual(words.count("put"), 3)
+        self.assertEqual(words.count("--owner"), 6)
+        self.assertEqual({words[i + 1] for i, w in enumerate(words) if w == "--owner"}, {"0:0"})
+        drv = ("/System/Library/Extensions/AppleIntelKBLGraphicsGLDriver.bundle/Contents/MacOS/"
+               "AppleIntelKBLGraphicsGLDriver")
+        i = words.index(drv)
+        self.assertEqual(words[i - 1:i + 1] + words[i + 3:i + 7], ["put", drv, "--mode", "755", "--owner", "0:0"])
+        self.assertIn("fatto: OpenGL accelerato Intel nel disco", out.stdout)
+
+    def test_refuses_a_volume_it_cannot_edit(self):
+        out = self.install(STATO="not editable: sealed")
+        self.assertEqual(out.returncode, 4, out.stdout + out.stderr)
+        self.assertFalse(Path(str(self.log) + ".fatti").exists())
+
+    def test_nothing_prepared(self):
+        shutil.rmtree(self.tmp / "m27/gl/radice")
+        self.assertEqual(self.install().returncode, 2)
 
 
 @unittest.skipUnless(all(shutil.which(t) for t in ("openssl", "zstd")) and
