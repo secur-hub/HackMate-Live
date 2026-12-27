@@ -2891,7 +2891,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("disegno-3d", HmlIgd, d3d, false),
     DEFINE_PROP_BOOL("eu", HmlIgd, eu, false),                         /* F13: VS e PS eseguiti (hml-igd-eu.h) */
     DEFINE_PROP_UINT32("eu-tempo", HmlIgd, eu_tempo, 60),              /* F18: 100 = i disegni non tornano mai a disegno-3d */
-    DEFINE_PROP_UINT32("eu-kernel", HmlIgd, eu_kmax, 16384),           /* F18: byte di kernel letti (fino a 262144) */
+    DEFINE_PROP_UINT32("eu-kernel", HmlIgd, eu_kmax, 16384),           /* F18: byte di kernel letti (fino a 262144; F21: 4194304) */
     DEFINE_PROP_BOOL("eu-lod", HmlIgd, eu_lod, false),                 /* F18: mip, LOD e filtro trilineare */
     DEFINE_PROP_STRING("eu-traccia", HmlIgd, eu_trace),                /* F18: kernel da seguire (hash, separati da :) */
     DEFINE_PROP_BOOL("eu-salti", HmlIgd, eu_salti, false),             /* F18: jmpi da registro, decodifica tollerante */

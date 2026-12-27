@@ -24,7 +24,7 @@
  * Si include da hml-igd.c dopo hml-igd-3d.h, con HML_EU definito.
  */
 
-#define EU_MAXINS     32768          /* istruzioni per kernel (con eu-kernel i kernel arrivano a 256 KB) */
+#define EU_MAXINS     32768          /* istruzioni per kernel fino a 256 KB; oltre (eu-kernel > 262144, F21) 1 ogni 8 byte */
 #define EU_MAXVERT    4096           /* vertici per disegno eseguiti dal VS */
 #define EU_VUE        64             /* posti da 128 bit nella VUE */
 #define EU_MAXATTR    33             /* attributi d'ingresso del VS (vertex element + SGVS) */
@@ -32,7 +32,7 @@
 #define EU_SAY_BAD    40             /* righe «kernel non eseguibile» al massimo */
 #define EU_SCRATCH    (128 * 1024)   /* memoria scratch del thread (offset di 12 bit in registri) */
 #define EU_BUDGET_NS  600000000      /* tempo per secondo oltre il quale i disegni tornano a disegno-3d (eu-tempo=60) */
-#define EU_KMAX_MAX   262144         /* eu-kernel: byte di kernel letti al massimo */
+#define EU_KMAX_MAX   4194304        /* eu-kernel: byte di kernel letti al massimo (F21: 4 MB; prima 262144) */
 #define EU_TRACE_THR  2              /* eu-traccia: thread seguiti per kernel */
 
 /* spazio dei registri di un thread: GRF, poi accumulatori, flag, indirizzi, zeri e un pozzo per le scritture nulle */
@@ -1990,6 +1990,7 @@ typedef struct Eu {
     int ntrace, trace_thr;
     uint64_t trace_hash[8];
     int trace_left[8];
+    int trace_draws[8];             /* F21: righe «eu traccia disegno» già scritte per kernel */
     uint32_t msg[16][32];           /* SFID x tipo di messaggio */
     /* eu-superficie (F20): formati seguiti; superfici viste (render target o texture di quei formati, o scritte dal
      * blitter a una base già vista): disegni con gli shader veri / tornati a disegno-3d, punti scritti (non zero),
@@ -3490,7 +3491,10 @@ static EuProg *eu_build(const uint8_t *code, uint32_t max, int stage, GHashTable
     GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     char mbuf[64];
     EuProg *p = g_new0(EuProg, 1);
-    EuIns *ins = g_new0(EuIns, EU_MAXINS);
+    /* F21: con eu-kernel oltre 256 KB (il PS a4e76b53055a78be di WindowServer, 89 campionature, non ha ancora l'EOT a
+     * 256 KB) le istruzioni possono essere più di EU_MAXINS: la tabella cresce man mano, fino a una ogni 8 byte */
+    int maxins = max > 262144 ? (int)(max / 8) + 16 : EU_MAXINS, cap = MIN(maxins, EU_MAXINS);
+    EuIns *ins = g_new0(EuIns, cap);
     uint8_t *done = g_new0(uint8_t, max / 8 + 2);
     uint32_t work[256];
     int nw = 0, n = 0;
@@ -3499,11 +3503,17 @@ static EuProg *eu_build(const uint8_t *code, uint32_t max, int stage, GHashTable
     bool any_eot = false;
     p->stage = stage;
     work[nw++] = 0;
-    while (nw && n < EU_MAXINS) {
+    while (nw && n < maxins) {
         uint32_t off = work[--nw];
-        while (off + 8 <= max && n < EU_MAXINS && !done[off / 8]) {
+        while (off + 8 <= max && n < maxins && !done[off / 8]) {
             uint32_t w[4], c2[2];
             int len;
+            if (n >= cap) {                                     /* F21: solo con eu-kernel > 262144 */
+                int nc = MIN(maxins, cap * 2);
+                ins = g_renew(EuIns, ins, nc);
+                memset(ins + cap, 0, sizeof(EuIns) * (size_t)(nc - cap));
+                cap = nc;
+            }
             memcpy(c2, code + off, 8);
             c2[0] = le32_to_cpu(c2[0]);
             c2[1] = le32_to_cpu(c2[1]);
@@ -4151,6 +4161,7 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
     D3 *d = s->d3;
     int64_t t0 = get_clock();
     e->draws++;
+    uint64_t f21_thr = e->ps_thr, f21_prims = e->prims, f21_culled = e->culled;   /* eu-traccia disegno (F21) */
     static EuDraw dwbuf;
     static EuPs psbuf;
     EuDraw *dw = &dwbuf;
@@ -4484,6 +4495,29 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
     ok = true;
 end:
 #undef EU_FALL
+    if (pk && s->eu_trace) {                                    /* F21: un disegno di un PS seguito, in breve */
+        eu_trace_want(s, e, 0);                                 /* legge la lista se non è ancora letta */
+        for (int i = 0; i < e->ntrace; i++) {
+            if (e->trace_hash[i] != pk->hash || e->trace_draws[i] >= 8) {
+                continue;
+            }
+            e->trace_draws[i]++;
+            char vb[200] = "";
+            for (int v = 0; vx && v < (int)MIN(cmd[2], 4u); v++) {
+                size_t l = strlen(vb);
+                snprintf(vb + l, sizeof(vb) - l, " (%.1f,%.1f w %.2f)", vx[v].x, vx[v].y, vx[v].w);
+            }
+            SAY("eu traccia disegno %016" PRIx64 " n.%" PRIu64 ": %s%s%s; vertici %u topologia %#x istanze %u; triangoli "
+                "%" PRIu64 " scartati %" PRIu64 "; thread PS %" PRIu64 ", punti scritti %" PRIu64 "; taglio %d,%d-%d,%d; render "
+                "target %#" PRIx64 " %#x %ux%u; RT bti 0..3:%s%s%s%s; vertici:%s", pk->hash, d->prims,
+                ok ? "shader veri" : "disegno-3d (", ok ? "" : (why ? why : "?"), ok ? "" : ")", cmd[2],
+                st->topo ? st->topo : cmd[1] & 0x3F, cmd[4], e->prims - f21_prims, e->culled - f21_culled,
+                e->ps_thr - f21_thr, dw->pixels, ps->x0, ps->y0, ps->x1, ps->y1, rt ? rt->base : 0, rt ? rt->fmt : 0,
+                rt ? rt->w : 0, rt ? rt->h : 0, dw->rt[0].ok ? " ok" : dw->rt[0].tried ? " no" : " -",
+                dw->rt[1].ok ? " ok" : dw->rt[1].tried ? " no" : " -", dw->rt[2].ok ? " ok" : dw->rt[2].tried ? " no" : " -",
+                dw->rt[3].ok ? " ok" : dw->rt[3].tried ? " no" : " -", vb);
+        }
+    }
     g_free(attr);
     g_free(vue);
     g_free(psin);

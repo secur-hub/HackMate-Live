@@ -1245,6 +1245,21 @@ static void prova_lod(void)
            sl.eu_st->done, l_px(L_RT, 3, 256, 5, 5));
     controlla(sk.eu_st->done == 0 && sl.eu_st->done == 1 && l_px(L_RT, 3, 256, 5, 5) == lv_col(0),
               "eu-kernel=65536: kernel di 17 KB eseguito");
+
+    /* F21: un PS di più di 256 KB (40000 mov e poi il campione) non si esegue con eu-kernel=262144, sì con 1048576 */
+    scrivi_ps_lod(0x10000, 0, 0, 40000);
+    uint32_t klen = kn;
+    controlla(klen > 262144 && 0x10000 + klen < 0x400000, "PS più lungo di 256 KB");
+    memset(mem + L_RT, 0, 0x10000);
+    HmlIgd sm = { .d3d = true, .eu = true, .eu_kmax = 262144 };
+    l_draw(&sm, &c, &k);
+    memset(mem + L_RT, 0, 0x10000);
+    HmlIgd sn = { .d3d = true, .eu = true, .eu_kmax = 1048576 };
+    l_draw(&sn, &c, &k);
+    printf("    eu-kernel: 262144 -> eseguiti %" PRIu64 ", 1048576 -> eseguiti %" PRIu64 " (%08x, kernel %u byte)\n",
+           sm.eu_st->done, sn.eu_st->done, l_px(L_RT, 3, 256, 5, 5), klen);
+    controlla(sm.eu_st->done == 0 && sn.eu_st->done == 1 && l_px(L_RT, 3, 256, 5, 5) == lv_col(0),
+              "eu-kernel=1048576: kernel di più di 256 KB eseguito");
 }
 
 int main(void)
