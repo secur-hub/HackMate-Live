@@ -48,6 +48,11 @@ Tutte le novità per macOS 27 riguardano la strada sperimentale con Anathema
 («macOS 27 con Anathema» nella guida) e sono **prove**: leggi
 [docs/limitazioni.md](docs/limitazioni.md) prima di usarle.
 
+- **Anathema più nuovo, con Safari.** La live costruisce macOS 27 con una versione
+  più recente di Anathema (`d7a1104`), che controlla i programmi di sistema con la
+  sua lista di fiducia. In macOS 27 c'è Safari.
+- **macOS prende tutto il disco.** Al primo avvio macOS si allarga da solo nello
+  spazio libero del disco scelto, invece di restare a circa 36 GB.
 - **Driver Intel con Metal.** Nel pulsante «Driver Intel» la live aggiunge il
   driver Metal di macOS 26, adattato: i programmi e la scrivania possono usare
   l'accelerazione grafica. Nel simulatore funziona sull'Iris Plus 655 (NUC8) e
@@ -60,8 +65,15 @@ Tutte le novità per macOS 27 riguardano la strada sperimentale con Anathema
   (Intel, Realtek o Killer) e l'audio della scheda madre, e li aggiunge insieme ai
   driver Intel senza domande in più. L'audio usa IOAudioHDA, che fa le prese
   della scheda madre e l'HDMI del monitor.
+- **NUC8: rete e audio.** Sul NUC8 la guida aggiunge da sola la rete Intel
+  (I219-V) e l'audio Realtek ALC235 (cuffie, con IOAudioHDA corretto), provati
+  nel simulatore; il caricatore del NUC8 è anche nella chiavetta completa.
 - **Processori.** Di base macOS 27 parte con un solo processore. Il pulsante
   «Processori» prova una partenza con tutti e, se va bene, la rende fissa.
+- **Problema noto.** Con un solo processore, con questa versione di Anathema,
+  WindowServer (lo schermo di macOS) a volte si ferma poco dopo l'avvio: nel
+  simulatore circa una volta su due. La via d'uscita è «Processori» → «Prova con
+  tutti i processori».
 - **Chiavetta completa con i driver pronti.** La chiavetta con macOS 27 già
   costruito contiene anche i driver Intel per ogni grafica riconosciuta: si
   aggiungono senza Internet.

@@ -48,6 +48,11 @@ Everything new for macOS 27 belongs to the experimental route with Anathema
 ("macOS 27 with Anathema" in the guide) and is a **trial**: read
 [docs/limitations.md](docs/limitations.md) before using it.
 
+- **Newer Anathema, with Safari.** The live system builds macOS 27 with a more
+  recent Anathema (`d7a1104`), which checks the system programs against its
+  trust list. macOS 27 now has Safari.
+- **macOS takes the whole disk.** At the first start macOS grows by itself into
+  the free space of the chosen disk, instead of staying at about 36 GB.
 - **Intel drivers with Metal.** Behind the "Intel drivers" button the live
   system adds the macOS 26 Metal driver, adapted: programs and the desktop can
   use graphics acceleration. In the simulator it works on the Iris Plus 655
@@ -60,9 +65,16 @@ Everything new for macOS 27 belongs to the experimental route with Anathema
   network card (Intel, Realtek or Killer) and the motherboard's sound, and adds
   them together with the Intel drivers, with no extra questions. Sound uses
   IOAudioHDA, which drives the motherboard's jacks and the monitor's HDMI.
+- **NUC8: network and sound.** On the NUC8 the guide adds by itself the Intel
+  network (I219-V) and the Realtek ALC235 sound (headphones, with the fixed
+  IOAudioHDA), tried in the simulator; the NUC8 loader is in the full stick too.
 - **Processors.** By default macOS 27 starts with one processor. The
   "Processors" button tries one start with all of them and, if it goes well,
   makes it permanent.
+- **Known problem.** With one processor, on this Anathema version, WindowServer
+  (the macOS screen) sometimes stops shortly after startup: about one time in two
+  in the simulator. The way out is "Processors" → "Try with all the
+  processors".
 - **Full stick with the drivers ready.** The stick with macOS 27 already built
   also holds the Intel drivers for every recognised graphics: they are added
   with no Internet.

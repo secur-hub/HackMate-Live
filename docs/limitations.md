@@ -294,7 +294,13 @@ it neither replaces nor modifies it.
   tried. On one real PC (desktop, HD 530, Z270) macOS 27 starts with the Intel
   driver, recognises the monitor and reports Metal 3; whether the desktop is
   really composed with Metal is still to be confirmed.
-- **Accelerated Intel OpenGL: simulator only.** The rebuilt Tahoe OpenGL driver
+- **One processor: WindowServer sometimes stops.** With Anathema `d7a1104` and
+  one processor (how macOS 27 starts by default) WindowServer sometimes stops
+  shortly after startup and the screen freezes: about one time in two in the
+  simulator. The way out is the "Processors" button → "Try with all the
+  processors" (one start only; if it goes well, make it permanent).
+- **Accelerated Intel OpenGL: simulator only.** Not yet tried again with
+  Anathema `d7a1104`. The rebuilt Tahoe OpenGL driver
   creates contexts in the simulator, which does not really draw: whether the
   drawing is right will only show on a real PC.
 - **Fixed version.** The live system always builds the version of the code

@@ -302,7 +302,13 @@ non lo sostituisce e non lo modifica.
   può restare nero. Sui portatili le uscite HDMI esterne non sono adattate.
   Metal (accelerazione grafica) è una prova: nel simulatore compone la
   scrivania sull'Iris Plus 655 e sulla HD 530, sulle altre schede mai provato.
-- **OpenGL accelerato Intel: solo nel simulatore.** Il driver OpenGL di Tahoe
+- **Un solo processore: WindowServer a volte si ferma.** Con Anathema `d7a1104`
+  e un solo processore (come parte macOS 27 di base) WindowServer a volte si
+  ferma poco dopo l'avvio e lo schermo resta fermo: nel simulatore circa una
+  volta su due. La via d'uscita è il pulsante «Processori» → «Prova con tutti i
+  processori» (una sola partenza; se va bene la si rende fissa).
+- **OpenGL accelerato Intel: solo nel simulatore.** Non ancora riprovato con
+  Anathema `d7a1104`. Il driver OpenGL di Tahoe
   ricostruito crea i contesti nel simulatore, che però non disegna davvero: se
   il disegno è giusto si vedrà solo su un PC vero.
 - **Versione fissata.** La live costruisce sempre la versione del codice
