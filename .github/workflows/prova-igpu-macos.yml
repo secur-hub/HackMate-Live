@@ -46,9 +46,9 @@ on:
         options: ["64", "32", "32-corretta"]
         default: "64"
       rete:
-        description: "Rete Ethernet di Anathema: true = M27_NET=1 con una Intel 82574L finta (e1000e di QEMU, stesso driver delle I219); realtek = in più M27_NET_RE=1 con una RTL8111H finta (rtl8168 del QEMU di Anthem, dietro una porta PCIe); killer = in più M27_NET_ALC=1 con una Killer E2400 finta (ar8171 di Anthem). realtek e killer usano il QEMU di Anthem con la finta grafica (tools/ricerca-desktop/a39/Dockerfile)"
+        description: "Rete Ethernet di Anathema: true = M27_NET=1 con una Intel 82574L finta (e1000e di QEMU, stesso driver delle I219); realtek = in più M27_NET_RE=1 con una RTL8111H finta (rtl8168 del QEMU di Anthem, dietro una porta PCIe); killer = in più M27_NET_ALC=1 con una Killer E2400 finta (ar8171 di Anthem); usb = HML_RETE=wifi (M27_NET, M27_NET_URE, M27_NET_AXEN e itlwm, come il Latitude 5285) con un adattatore USB RTL8153 finto (usb-rtl8153 di Anthem, come E3) e nessuna scheda Wi-Fi. realtek, killer e usb usano il QEMU di Anthem con la finta grafica (tools/ricerca-desktop/a39/Dockerfile)"
         type: choice
-        options: ["false", "true", realtek, killer]
+        options: ["false", "true", realtek, killer, usb]
         default: "false"
       chipset:
         description: "Solo per skl: ID del controller audio HDA del chipset finto. a170 = serie 100 (Z170/H110); a2f0 = serie 200 (Z270, il PC di un amico; con il QEMU di Anthem, intel-hda,device-id=0xa2f0)"
@@ -94,7 +94,7 @@ on:
         options: ["no", ioaudiohda, ioaudiohda-realtek, anathemahda-realtek, ioaudiohda-orig, ioaudiohda-esca, gfxhda]
         default: "no"
       codec_analogico:
-        description: "Con audio=*-realtek: il modello del codec Realtek finto (hml-hda-realtek) e le sue opzioni, come per -device (alc892, alc887, alc897, alc662, alc1150, alc1220; per esempio alc892,muto-coef7=on oppure alc897,prese=14:1b,uscita=0x1b: le prese si separano con i due punti, non con la virgola). alc892 = sei prese dietro più il pannello frontale; alc887 e alc662 = tre prese dietro più il pannello frontale"
+        description: "Con audio=*-realtek: il modello del codec Realtek finto (hml-hda-realtek) e le sue opzioni, come per -device (alc892, alc887, alc897, alc662, alc1150, alc1220, alc235, alc225; per esempio alc892,muto-coef7=on oppure alc897,prese=14:1b,uscita=0x1b: le prese si separano con i due punti, non con la virgola). alc892 = sei prese dietro più il pannello frontale; alc887 e alc662 = tre prese dietro più il pannello frontale; alc235 = il codec del NUC8 (cuffie 0x21, microfono digitale 0x12, presa combinata 0x19; per esempio alc235,muto-coef10=on), con modello=cfl il controller ha il sottosistema del NUC8; alc225 = il codec del Latitude 5285 (altoparlanti 0x14, cuffie 0x21, microfono digitale 0x12; per esempio alc225,muto-coef10=on oppure alc225,muto-coef10=on,prese=14:21,uscita=0x21 per le cuffie)"
         type: string
         default: "alc892"
       strada:
@@ -142,7 +142,7 @@ jobs:
       MODELLO_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'skl' || github.event.inputs.modello || 'cfl' }}
       HDMI_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'no' || github.event.inputs.uscita_hdmi || 'B' }}
       MEMORIA: ${{ github.event.inputs.memoria || '64' }}
-      RETE: ${{ github.event.inputs.rete == 'true' && '1' || github.event.inputs.rete == 'realtek' && 're' || github.event.inputs.rete == 'killer' && 'alc' || '0' }}
+      RETE: ${{ github.event.inputs.rete == 'true' && '1' || github.event.inputs.rete == 'realtek' && 're' || github.event.inputs.rete == 'killer' && 'alc' || github.event.inputs.rete == 'usb' && 'wifi' || '0' }}
       CHIPSET: ${{ github.event.inputs.chipset || 'a170' }}
       METAL: ${{ github.event.inputs.metal || 'no' }}
       PROCESSORE: ${{ github.event.inputs.processore || 'amd' }}
@@ -252,12 +252,12 @@ jobs:
             8086 "$(case "$MODELLO" in skl) echo 1912;; kbl) echo 5916;; *) echo 3EA5;; esac)"
           # rete realtek/killer o il chipset serie 200: il QEMU di Anthem (rtl8168, ar8171, intel-hda con device-id) con la
           # stessa finta grafica e gli stessi codec finti; altrimenti quello di sempre
-          if [ "$RETE" = re ] || [ "$RETE" = alc ] || [ "$CHIPSET" = a2f0 ]; then
+          if [ "$RETE" = re ] || [ "$RETE" = alc ] || [ "$RETE" = wifi ] || [ "$CHIPSET" = a2f0 ]; then
             sudo docker build -q -t hml-qemu-igd -f tools/ricerca-desktop/a39/Dockerfile tools
           else
             sudo docker build -q -t hml-qemu-igd tools/simulatore-igpu
           fi
-          sudo docker run --rm hml-qemu-igd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep -E "hml-igd|rtl8168|ar8171"'
+          sudo docker run --rm hml-qemu-igd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep -E "hml-igd|rtl8168|ar8171|usb-rtl8153"'
 
       - name: Apertura della copia
         env:
@@ -565,7 +565,10 @@ jobs:
           HDA=
           if [ "$AUDIO" != no ]; then
             IGD="$IGD,audio=on"
-            HDA="-audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-$(case "$MODELLO" in skl) echo a170;; kbl) echo 9d71;; *) echo 9dc8;; esac),id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0"
+            # F22: con il codec alc235 (quello del NUC8) il controller 9dc8 ha anche il sottosistema 8086:2074 del NUC8 vero
+            PCH=$(case "$MODELLO" in skl) echo a170;; kbl) echo 9d71;; *) echo 9dc8;; esac)
+            case "$AUDIO:$PCH:${{ github.event.inputs.codec_analogico || 'alc892' }}" in *-realtek:9dc8:alc235*) PCH=9dc8-nuc8 ;; esac
+            HDA="-audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-$PCH,id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0"
             # chipset serie 200 (Z270): il controller di QEMU con l'ID 8086:a2f0 (QEMU di Anthem) e il sottosistema della scheda
             [ "$MODELLO $CHIPSET" != "skl a2f0" ] || HDA="${HDA/hml-hda-a170,id=hda/intel-hda,device-id=0xa2f0,subsystem-vendor-id=0x1043,subsystem-device-id=0x8723,id=hda}"
             [ "$AUDIO" != ioaudiohda-esca ] || HDA="$HDA -device hml-pci-esca,addr=0a.0"
@@ -594,6 +597,8 @@ jobs:
           # realtek/killer: la scheda dietro una porta PCIe del chipset, come sui PC fissi (e come A34)
           [ "$RETE" = re ] && NET="-netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x541,netdev=n0,bus=rp1 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap"
           [ "$RETE" = alc ] && NET="-netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device ar8171,device-id=0xe0a1,netdev=n0,bus=rp1 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap"
+          # usb (F24, Latitude 5285): HML_RETE=wifi e un adattatore USB RTL8153 finto sull'xHCI, come E3; nessuna scheda Wi-Fi
+          [ "$RETE" = wifi ] && NET="-netdev user,id=n0 -device usb-rtl8153,bus=xhci.0,port=5,netdev=n0 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap"
           echo "rete: ${NET}"
           # con metal=si-iop: dopo un panic non si aspetta la fine del tempo; se è arrivato prima della diagnosi dello schermo
           # (una prova su 22, 51406216828: il driver Intel all'avvio) macOS si riaccende, al massimo due volte
@@ -657,7 +662,7 @@ jobs:
           echo "== monitor: contenuto (solo numeri)"; grep -a "monitor: contenuto" igd.log | head -40 || true
           if [ -f rete.pcap ]; then
             echo "== rete: traffico (solo numeri)"; sudo python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/conta-rete.py" rete.pcap || true
-            echo "== rete: kernel"; grep -aiE "AnathemaGbE|AnathemaEM|AnathemaRE|AnathemaALC|IONetworking|Ethernet|en0|link (up|down)|sandbox_check_network|DHCP" serial.log | awk '!s[$0]++' | head -40
+            echo "== rete: kernel"; grep -aiE "AnathemaGbE|AnathemaEM|AnathemaRE|AnathemaALC|AnathemaAXEN|IONetworking|Ethernet|en[0-9]|link (up|down)|sandbox_check_network|DHCP|Realtek8153|AppleUSBECM|AppleUSBNCM|AppleUSBCDC|itlwm" serial.log | awk '!s[$0]++' | cut -c1-300 | head -60
           fi
           echo "== uscite: stato a ogni cambiamento"; grep -a "hml-igd: stato" igd.log | head -80 || true
           echo "== GMBUS (DDC delle uscite HDMI)"; grep -ai "hml-igd: gmbus" igd.log | sort | uniq -c | sort -rn | head -30 || true
@@ -707,6 +712,17 @@ jobs:
               echo "== audio: all'uscita del codec Realtek finto (prese analogiche)"; sudo chmod a+r realtek.wav
               python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/audio-hdmi.py" wav realtek.wav; sudo rm -f realtek.wav
             fi
+          fi
+          # F24 (Latitude 5285): driver da portatile (M27_LAPTOP=1 con la 59160000), itlwm, coefficiente dell'ALC225
+          if [ "$MODELLO" = kbl ] || [ "$RETE" = wifi ]; then
+            echo "== portatile: driver di Anathema (batteria, coperchio, EC, tastiera e touchpad)"
+            grep -aiE "AnathemaPlatform|AnathemaBattery|AnathemaLid|AnathemaAC|AnathemaEC|AnathemaPanel|AnathemaI2CHID|AnathemaPS2|AnathemaCPPC|anacpi_events" serial.log | awk '!s[$0]++' | cut -c1-300 | head -60 || true
+            echo "== Wi-Fi Intel: itlwm (nel simulatore non c'è una scheda: basta che si carichi senza panic)"
+            grep -ai "itlwm\|zxystd" serial.log | awk '!s[$0]++' | cut -c1-300 | head -40 || true
+            echo "itlwm nella collezione: $(grep -c itlwm /work/m27/stick/xkc_raw.bin.map 2>/dev/null || echo ?) righe della mappa; simboli non risolti in itlwm: $(grep -A200 '^UNRESOLVED' kcbuild-intel.log 2>/dev/null | grep -c itlwm || true)"
+            echo "== audio: coefficiente dell'EAPD (IOAudioHDA corretto)"
+            grep -a "coefficient 0x" serial.log | awk '!s[$0]++' | cut -c1-300 | head -20 || true
+            grep -a "hml-hda-realtek" igd.log | grep -aiE "coefficiente|SUONO|AUDIO MUTO|EAPD" | awk '!s[$0]++' | cut -c1-300 | head -30 || true
           fi
           if [ -n "$CPU_PROVA" ]; then
             echo "== più processori (A36): cpu=$CPU_PROVA, QEMU -smp ${SMP_QEMU:-1}, argomenti: $(cat xargs-a36.txt 2>/dev/null)"
