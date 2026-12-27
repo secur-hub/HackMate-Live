@@ -48,7 +48,7 @@ class MacosRun(unittest.TestCase):
     def test_usb_network(self):
         self.assertIn("options: [\"false\", \"true\", realtek, killer, usb]", self.wf)
         self.assertIn("github.event.inputs.rete == 'usb' && 'wifi'", self.wf)
-        self.assertIn('[ "$RETE" = wifi ] && NET="-netdev user,id=n0 -device usb-rtl8153,bus=xhci.0,port=5,netdev=n0', self.wf)
+        self.assertIn('[ "$RETE" = wifi ] && NET="-netdev user,id=n0 -device usb-rtl8153,bus=xhci.0,port=2,netdev=n0', self.wf)
         self.assertIn('[ "$RETE" = wifi ] || [ "$CHIPSET" = a2f0 ]', self.wf, "the Anthem QEMU, which has usb-rtl8153")
 
     def test_laptop_lines_in_the_report(self):

@@ -598,7 +598,7 @@ jobs:
           [ "$RETE" = re ] && NET="-netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x541,netdev=n0,bus=rp1 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap"
           [ "$RETE" = alc ] && NET="-netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device ar8171,device-id=0xe0a1,netdev=n0,bus=rp1 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap"
           # usb (F24, Latitude 5285): HML_RETE=wifi e un adattatore USB RTL8153 finto sull'xHCI, come E3; nessuna scheda Wi-Fi
-          [ "$RETE" = wifi ] && NET="-netdev user,id=n0 -device usb-rtl8153,bus=xhci.0,port=5,netdev=n0 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap"
+          [ "$RETE" = wifi ] && NET="-netdev user,id=n0 -device usb-rtl8153,bus=xhci.0,port=2,netdev=n0 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap"
           echo "rete: ${NET}"
           # con metal=si-iop: dopo un panic non si aspetta la fine del tempo; se è arrivato prima della diagnosi dello schermo
           # (una prova su 22, 51406216828: il driver Intel all'avvio) macOS si riaccende, al massimo due volte
