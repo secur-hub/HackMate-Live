@@ -27,7 +27,8 @@ done
 # audio: le correzioni di IOAudioHDA e lo script che lo compila sul PC, e la correzione di AnathemaHDA (solo sorgenti nostri;
 # IOAudioHDA si scarica da GitHub quando serve)
 cp "$SRC/tools/ricerca-igpu/ioaudiohda-compila.sh" "$SRC/tools/ricerca-igpu/ioaudiohda-grafica.patch" \
-	"$SRC/tools/ricerca-igpu/ioaudiohda-hdmi-prima.patch" "$SRC/tools/ricerca-igpu/audio-hdmi.py" \
+	"$SRC/tools/ricerca-igpu/ioaudiohda-hdmi-prima.patch" "$SRC/tools/ricerca-igpu/ioaudiohda-realtek-coef.patch" \
+	"$SRC/tools/ricerca-igpu/audio-hdmi.py" \
 	"$SRC/tools/ricerca-igpu/anathemahda-realtek-fisso.patch" "$I/"
 cp -R "$SRC/tools/ricerca-igpu/HMLMetalAdattatore" "$I/"
 
