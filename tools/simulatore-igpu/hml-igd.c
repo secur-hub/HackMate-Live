@@ -276,6 +276,12 @@ struct HmlIgd {
      * formati, righe «eu traccia superficie», solo numeri) */
     bool eu_masc;
     char *eu_sup;
+    /* F21 (spento di base): ppgtt-64k=on. Con il bit IPS (11) di una PDE la tabella delle pagine resta di 512 voci da
+     * 4 KiB e l'hardware Gen9 usa solo le voci 0, 16, 32, ... (voce 16*k per la pagina da 64 KiB numero k = VA[20:16]),
+     * come fa i915 (gen8_ppgtt_insert_huge: scrive tutte le voci da 4 KiB e il selftest scrub_64K cancella le altre).
+     * La forma compatta a 32 voci (VA[20:16]) è solo di Xe-HP (GEN12_PDE_64K). Contatori e prime differenze: «gt pagine64k» */
+    bool pt64;
+    uint64_t pt64_walks, pt64_diff, pt64_said;
     /* F12 (spenti di base): attribuzione=on (chi ha scritto ogni punto dello schermo, righe «a3d»), pulizia-gen9=on
      * (colore delle pulizie veloci dalle DW12-15 della superficie), maschere=on (texture a un canale come copertura) */
     bool d3attr, d3clr9, d3mask;
@@ -1477,45 +1483,81 @@ static uint64_t gt_rd64(HmlIgd *s, uint64_t pa)
     return le64_to_cpu(v);
 }
 
+/* INIZIO-PT (prove/prova-ppgtt.c copia queste righe fino a FINE-PT: niente QEMU qui dentro)
+ * Percorso nella PPGTT di Gen8/Gen9: rd legge 8 byte di memoria fisica, mode 3 = PML4, altrimenti 4 PDP (pdp[4]).
+ * Pagine da 64 KiB (bit IPS 11 della PDE): con pt64 la voce è la 16*k (k = VA[20:16]), come l'hardware Gen9 (i915,
+ * gen8_ppgtt_insert_huge e il selftest scrub_64K); senza, la voce k come prima. *old = la voce k quando pt64 la scarta,
+ * altrimenti ~0. Ritorna false se una voce non è presente. */
+static bool hml_pt_walk(uint64_t (*rd)(void *, uint64_t), void *o, int mode, const uint64_t *pdp, uint64_t va,
+                        bool pt64, uint64_t *pa, uint64_t *old)
+{
+    const uint64_t A = 0x0000FFFFFFFFF000ull;
+    uint64_t e;
+    *old = ~0ull;
+    if (mode == 3) {
+        e = rd(o, (pdp[0] & A) + ((va >> 39) & 511) * 8);
+        if (!(e & 1)) {
+            return false;
+        }
+        e = rd(o, (e & A) + ((va >> 30) & 511) * 8);
+    } else {
+        e = pdp[(va >> 30) & 3];
+    }
+    if (!(e & 1)) {
+        return false;
+    }
+    if (mode == 3 && (e & 0x80)) {
+        *pa = (e & A & ~0x3FFFFFFFull) | (va & 0x3FFFFFFF);
+        return true;
+    }
+    e = rd(o, (e & A) + ((va >> 21) & 511) * 8);                       /* PDE */
+    if (!(e & 1)) {
+        return false;
+    }
+    if (e & 0x80) {
+        *pa = (e & A & ~0x1FFFFFull) | (va & 0x1FFFFF);
+        return true;
+    }
+    if (e & (1u << 11)) {                                                 /* tabella di pagine da 64 KiB */
+        uint64_t pt = e & A, k = (va >> 16) & 31;
+        if (pt64) {
+            *old = rd(o, pt + k * 8);
+            e = rd(o, pt + k * 16 * 8);
+        } else {
+            e = rd(o, pt + k * 8);
+        }
+        *pa = (e & A & ~0xFFFFull) | (va & 0xFFFF);
+        return e & 1;
+    }
+    e = rd(o, (e & A) + ((va >> 12) & 511) * 8);
+    *pa = (e & A) | (va & 0xFFF);
+    return e & 1;
+}
+/* FINE-PT */
+
+static uint64_t gt_rd64_cb(void *o, uint64_t pa)
+{
+    return gt_rd64(o, pa);
+}
+
 /* indirizzo della GPU -> indirizzo fisico (GGTT oppure la PPGTT del contesto) */
 static bool gt_xlate(HmlIgd *s, GtCtx *c, bool ggtt, uint64_t va, uint64_t *pa)
 {
     if (ggtt || !c) {
         return ggtt_phys(s, va & 0xFFFFFFFFull, pa);
     }
-    uint64_t e;
-    if (c->mode == 3) {
-        e = gt_rd64(s, (c->pdp[0] & PT_ADDR) + ((va >> 39) & 511) * 8);
-        if (!(e & 1)) {
-            return false;
+    uint64_t old;
+    bool ok = hml_pt_walk(gt_rd64_cb, s, c->mode, c->pdp, va, s->pt64, pa, &old);
+    if (old != ~0ull) {                                                   /* ppgtt-64k=on (F21) */
+        s->pt64_walks++;
+        if ((old & 0x0000FFFFFFFF0001ull) != (((*pa & ~0xFFFFull) | (ok ? 1 : 0)) & 0x0000FFFFFFFF0001ull)
+            && s->pt64_diff++ < 12) {
+            SAY("gt pagine64k: va %#" PRIx64 ": voce %u (vecchia) %#" PRIx64 " -> voce %u, pagina %#" PRIx64 "%s",
+                va, (unsigned)((va >> 16) & 31), old, (unsigned)(((va >> 16) & 31) * 16), *pa & ~0xFFFFull,
+                ok ? "" : " (non presente)");
         }
-        e = gt_rd64(s, (e & PT_ADDR) + ((va >> 30) & 511) * 8);
-    } else {
-        e = c->pdp[(va >> 30) & 3];
     }
-    if (!(e & 1)) {
-        return false;
-    }
-    if (c->mode == 3 && (e & 0x80)) {
-        *pa = (e & PT_ADDR & ~0x3FFFFFFFull) | (va & 0x3FFFFFFF);
-        return true;
-    }
-    e = gt_rd64(s, (e & PT_ADDR) + ((va >> 21) & 511) * 8);           /* PDE */
-    if (!(e & 1)) {
-        return false;
-    }
-    if (e & 0x80) {
-        *pa = (e & PT_ADDR & ~0x1FFFFFull) | (va & 0x1FFFFF);
-        return true;
-    }
-    if (e & (1u << 11)) {                                                 /* tabella di pagine da 64 KiB */
-        e = gt_rd64(s, (e & PT_ADDR) + ((va >> 16) & 31) * 8);
-        *pa = (e & PT_ADDR & ~0xFFFFull) | (va & 0xFFFF);
-        return e & 1;
-    }
-    e = gt_rd64(s, (e & PT_ADDR) + ((va >> 12) & 511) * 8);
-    *pa = (e & PT_ADDR) | (va & 0xFFF);
-    return e & 1;
+    return ok;
 }
 
 static bool gt_mem(HmlIgd *s, GtCtx *c, bool ggtt, uint64_t va, void *buf, int len, bool write)
@@ -2233,6 +2275,11 @@ static void vblank_tick(void *opaque)
             "finiti=%u, interruzioni=%u, attesi dal motore=%u", (s->ticks + 1) / 60, s->flip_from[FLIP_MMIO],
             s->flip_from[FLIP_CS], s->flip_from[FLIP_50080], s->flip_moved, s->flip_done, s->flip_irq, s->flip_waits);
     }
+    if (s->pt64 && (s->ticks + 1) % (60 * 60) == 0 && s->pt64_walks != s->pt64_said) {
+        s->pt64_said = s->pt64_walks;
+        SAY("gt pagine64k %us: traduzioni con pagine da 64 KiB=%" PRIu64 ", con la voce vecchia diversa=%" PRIu64,
+            (s->ticks + 1) / 60, s->pt64_walks, s->pt64_diff);
+    }
     if (s->d3d && (s->ticks + 1) % (60 * 60) == 0) {
         d3_report(s, (s->ticks + 1) / 60);
         eu_report(s, (s->ticks + 1) / 60);
@@ -2850,6 +2897,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("eu-salti", HmlIgd, eu_salti, false),             /* F18: jmpi da registro, decodifica tollerante */
     DEFINE_PROP_BOOL("eu-maschere", HmlIgd, eu_masc, false),           /* F20: sr0.2/sr0.3/ce0 veri invece di zero */
     DEFINE_PROP_STRING("eu-superficie", HmlIgd, eu_sup),               /* F20: formati da seguire (es. 0xd1:0x84) */
+    DEFINE_PROP_BOOL("ppgtt-64k", HmlIgd, pt64, false),                /* F21: pagine da 64 KiB con la voce 16*k (Gen9) */
     DEFINE_PROP_BOOL("inventario", HmlIgd, inv, false),               /* F9: che cosa arriva ai motori (righe «inv») */
     DEFINE_PROP_BOOL("blitter", HmlIgd, blit, false),                  /* F9: XY_SRC_COPY/FAST_COPY/COLOR_BLT eseguiti */                /* prova: disegna i 3DPRIMITIVE (hml-igd-3d.h) */
     DEFINE_PROP_BOOL("attribuzione", HmlIgd, d3attr, false),           /* F12: chi scrive i punti dello schermo (righe «a3d») */

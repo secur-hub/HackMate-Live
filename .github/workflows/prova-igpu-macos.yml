@@ -542,6 +542,9 @@ jobs:
             echo "== client dello schermo (IOAccelDisplayPipe, tipo 4): selettori usati"; grep -a "traccia IOKit IntelAccelerator tipo 4" serial.log | cut -c1-460 | tail -6 || true
           fi
           echo "== motore 3D: lavoro fatto e messaggi"; grep -a "hml-igd: gt: \|hml-igd: gt lavori" igd.log | awk '!s[$0]++' | head -60 || true
+          if grep -aq "hml-igd: gt pagine64k" igd.log; then
+            echo "== PPGTT con pagine da 64 KiB (ppgtt-64k=on, F21)"; grep -a "hml-igd: gt pagine64k" igd.log | cut -c1-300 | head -40 || true
+          fi
           if grep -aq "hml-igd: inv " igd.log; then
             echo "== blitter e inventario (F9): riepiloghi, ultimi"; grep -a "hml-igd: inv \(comandi\|riepilogo\|superfici\)" igd.log | tail -8 | cut -c1-1500 || true
             echo "== blitter (F9): primi"; grep -a "hml-igd: inv blit" igd.log | head -20 | cut -c1-500 || true
