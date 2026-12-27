@@ -1,4 +1,4 @@
-Correzione di IOAudioHDA per l'ALC235 del NUC8 (HackMate, F22, 27/12/2026).
+Correzione di IOAudioHDA per l'ALC235 del NUC8 e l'ALC225 del Latitude 5285 (HackMate, F22 e F24, 27/12/2026).
 
 Provenienza: IOAudioHDA 2.0.0 di chris1111 (github.com/chris1111/IOAudioHDA, commit 69160c3, GPL-3.0), file
 IOAudioHDA/IOAudioHDAController.cpp, dopo ioaudiohda-grafica.patch e ioaudiohda-hdmi-prima.patch; questa modifica ha
@@ -8,9 +8,14 @@ viene solo il fatto: quale coefficiente e quale bit per quale codec.
 Cosa cambia: IOAudioHDA non toccava mai i coefficienti dei Realtek. Sull'ALC235 (0x10ec0235, il codec dei NUC8) il bit
 9 del coefficiente 0x10 del nodo 0x20, se il BIOS lo lascia acceso, toglie l'EAPD al comando dei piedini e le prese
 restano mute; Linux lo spegne a ogni avvio. Ora setupOutputs(), dopo aver acceso i codec, lo spegne solo per i codec
-della tabella (per ora solo 0x10ec0235: per tutti gli altri non cambia niente) e scrive una riga:
+della tabella (0x10ec0235 e 0x10ec0225: per tutti gli altri non cambia niente) e scrive una riga:
 «codec #0 ALC235: coefficient 0x10 was 0x0220: EAPD given back to the pins» oppure «... already clear».
 Vale anche al risveglio (setupOutputs si rifà).
+
+ALC225 (0x10ec0225, «ALC3253» per Dell; F24): in Linux alc_fill_eapd_coef lo fa passare, con 0x295 e 0x299, per tre casi
+uno dopo l'altro (fallthrough): coefficiente 0x67 bit 12-15 a 3, coefficiente 0x36 bit 13 a 0 e infine lo stesso
+coefficiente 0x10 bit 9 a 0 dell'ALC235. Qui c'è solo l'ultimo, quello dell'EAPD: gli altri due non riguardano
+l'amplificatore e non si sa ancora se sul Latitude servono (da vedere sul PC vero).
 
 Si applica dopo le altre due con: git -C SORGENTE_DI_IOAUDIOHDA apply ioaudiohda-realtek-coef.patch (ioaudiohda-compila.sh
 lo fa da solo se il file c'è; le righe prima di «diff --git» sono ignorate da git apply).
@@ -19,7 +24,7 @@ diff --git a/IOAudioHDA/IOAudioHDAController.cpp b/IOAudioHDA/IOAudioHDAControll
 index 302b8b4..7822827 100644
 --- a/IOAudioHDA/IOAudioHDAController.cpp
 +++ b/IOAudioHDA/IOAudioHDAController.cpp
-@@ -1029,6 +1029,36 @@ void IOAudioHDAController::setupOutputs() {
+@@ -1029,6 +1029,37 @@ void IOAudioHDAController::setupOutputs() {
          powered |= 1u << codec->address;
      }
      if (powered) IOSleep(10);
@@ -30,6 +35,7 @@ index 302b8b4..7822827 100644
 +    // after wake, as setupOutputs runs again).
 +    static const struct { uint32_t vid; uint16_t index, bit; const char *name; } eapdCoef[] = {
 +        { 0x10ec0235, 0x10, 0x0200, "ALC235" },   // Intel NUC 8
++        { 0x10ec0225, 0x10, 0x0200, "ALC225" },   // Dell Latitude 5285 (Dell lo chiama ALC3253)
 +    };
 +    for (uint32_t c = 0; c < numCodecs; c++) {
 +        const hda::Codec *codec = codecs[c];

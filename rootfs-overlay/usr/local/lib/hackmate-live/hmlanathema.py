@@ -688,11 +688,10 @@ def progress() -> dict:
     for line in hs.read(str(summary)).splitlines():
         m = re.match(r"^(\S+)\s+(OK|ERRORE \d+)\s+(\d+) min", line)
         if m:
-            # disco riscritto da capo o driver Intel rifatti: l'esito di Metal di prima non vale più
-            stale = {"usb-disco": "usb-metal", "intel-driver": "metal-pezzi"}.get(m.group(1))
-            if stale:
-                res["done"] = [d for d in res["done"] if d[0] != stale]
-                res["failed"] = "" if res["failed"] == stale else res["failed"]
+            # disco riscritto da capo o driver Intel rifatti: l'esito di Metal e del Wi-Fi di prima non vale più
+            stale = {"usb-disco": ("usb-metal", "usb-wifi"), "intel-driver": ("metal-pezzi",)}.get(m.group(1), ())
+            res["done"] = [d for d in res["done"] if d[0] not in stale]
+            res["failed"] = "" if res["failed"] in stale else res["failed"]
             res["done"].append((m.group(1), m.group(2), int(m.group(3))))
             if m.group(2) != "OK" and m.group(1) != "00-preflight":
                 res["failed"] = m.group(1)
@@ -781,7 +780,10 @@ def intel_plan() -> dict:
     Quello di hwprobe.igpu.tahoe_driver() più quello che va messo da solo insieme ai driver, letto dal computer:
     'network': HML_RETE della scheda Ethernet che Anathema sa guidare ("1" Intel, "re" Realtek, "alc" Killer/Atheros)
     o "", 'network_id': 'vvvv:dddd' della scheda; 'audio': il driver audio ("ioaudiohda" se c'è un codec analogico
-    sul controller del chipset) o "", 'audio_codec': il nome del codec.
+    sul controller del chipset) o "", 'audio_codec': il nome del codec; 'wifi': la scheda Wi-Fi Intel per cui serve
+    itlwm, o "". Con una Wi-Fi così e una Ethernet Intel (o nessuna) 'network' è "wifi", che comprende anche la rete
+    Intel (M27_NET=1) e gli adattatori Ethernet USB; con una Realtek o Killer vince quella. Anche un portatile senza
+    Ethernet guidabile ha "wifi", per gli adattatori USB (itlwm, senza la sua scheda, non fa niente).
     'opengl': se questa live sa aggiungere l'OpenGL accelerato (il driver OpenGL dell'acceleratore
     AppleIntelKBLGraphics, lo stesso per tutte le varianti: Skylake e Kaby Lake come KBL, Coffee Lake).
     'metal' diventa "no" se il processore non ha AVX2 (lo vuole il compilatore degli shader di Tahoe)."""
@@ -797,8 +799,11 @@ def intel_plan() -> dict:
         return {}
     if not _avx2():
         plan["metal"] = "no"
-    net, sound = igpu.ethernet_anathema(), _audio_plan()
-    return dict(plan, network=net.get("rete", ""), network_id=net.get("id", ""),
+    net, sound, wifi = igpu.ethernet_anathema(), _audio_plan(), igpu.wifi_itlwm()
+    rete = net.get("rete", "")
+    if (wifi and rete in ("", "1")) or (not rete and plan.get("laptop")):
+        rete = "wifi"          # anche su un portatile senza Ethernet: almeno gli adattatori Ethernet USB
+    return dict(plan, network=rete, network_id=net.get("id", ""), wifi=wifi,
                 audio=sound.get("driver", ""), audio_codec=sound.get("codec", ""),
                 opengl=(script_dir() / "intel" / "opengl-intel.sh").is_file())
 
@@ -818,9 +823,9 @@ def _intel_file() -> Path:
 
 def intel_state() -> dict:
     """Che cosa c'è nel caricatore: {} senza driver Intel, altrimenti {'modello', 'piattaforma', 'hdmi', 'rete',
-    'memoria', 'metal', 'audio', 'opengl'} ('audio' e 'opengl' mancano nei caricatori fatti prima; 'rete': 0, 1, re o
-    alc). metal=1 e opengl=1: i pezzi Metal e l'OpenGL accelerato sono pronti e vanno sui dischi installati da ora in
-    poi."""
+    'memoria', 'metal', 'audio', 'opengl', 'portatile'} ('audio', 'opengl' e 'portatile' mancano nei caricatori fatti
+    prima; 'rete': 0, 1, re, alc o wifi; portatile=1: i driver da portatile, M27_LAPTOP=1). metal=1 e opengl=1: i pezzi
+    Metal e l'OpenGL accelerato sono pronti e vanno sui dischi installati da ora in poi."""
     pairs = (line.partition("=") for line in hs.read(str(_intel_file())).splitlines() if "=" in line)
     return {k.strip(): v.strip() for k, _sep, v in pairs}
 
@@ -834,17 +839,29 @@ def intel_memory_text(plan: dict) -> str:
              "startup. Raise the BIOS entry DVMT Pre-Allocated to 64 MB, if there is one, and try again.")
 
 
-NETWORKS = ("0", "1", "re", "alc")
+NETWORKS = ("0", "1", "re", "alc", "wifi")
 
 
 def _rete(network: bool | str) -> str:
-    """HML_RETE per gli script: "0" (niente rete), "1" (Ethernet Intel, M27_NET=1), "re" (in più Realtek, M27_NET_RE=1)
-    o "alc" (in più Killer/Atheros, M27_NET_ALC=1). True vale "1", come prima."""
+    """HML_RETE per gli script: "0" (niente rete), "1" (Ethernet Intel, M27_NET=1), "re" (in più Realtek, M27_NET_RE=1),
+    "alc" (in più Killer/Atheros, M27_NET_ALC=1) o "wifi" (Ethernet Intel, adattatori Ethernet USB e Wi-Fi Intel con
+    itlwm). True vale "1", come prima."""
     if isinstance(network, str) and network.strip().lower() in NETWORKS:
         return network.strip().lower()
     if isinstance(network, str) and network.strip():
         raise ValueError(f"rete sconosciuta: {network}")
     return str(int(bool(network)))
+
+
+def wifi_error(ssid: str, key: str) -> str:
+    """Perché questa rete non si può dare a macOS 27, "" se va bene (come controlla() in anathema/wifi-rete.py)."""
+    if not 1 <= len(ssid.encode("utf-8")) <= 32 or any(ord(c) < 32 or ord(c) == 127 for c in ssid + key):
+        return L("Il nome della rete deve avere da 1 a 32 caratteri, senza caratteri speciali di controllo.",
+                 "The network name must be 1 to 32 characters long, without control characters.")
+    if key and not 8 <= len(key.encode("utf-8")) <= 63:
+        return L("La password del Wi-Fi deve avere da 8 a 63 caratteri.",
+                 "The Wi-Fi password must be 8 to 63 characters long.")
+    return ""
 
 
 def _audio(audio: str) -> str:
@@ -860,18 +877,35 @@ def _audio(audio: str) -> str:
     raise ValueError(f"driver audio sconosciuto o più di uno: {audio}")
 
 
-def intel_ready(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "") -> bool:
+def _portatile_auto(plan: dict) -> str:
+    """HML_PORTATILE che chiavetta-intel.sh sceglie da solo: "1" (M27_LAPTOP=1) con la piattaforma 59160000, quella che
+    tahoe_driver dà solo ai portatili."""
+    return "1" if plan.get("platform") == "59160000" else "0"
+
+
+def _portatile(plan: dict, laptop: str | None) -> str:
+    """HML_PORTATILE da passare: "" (da solo, il solito) oppure "0"/"1" se diverso da quello automatico."""
+    if laptop in (None, ""):
+        return ""
+    if laptop not in ("0", "1"):
+        raise ValueError(f"portatile: {laptop}")
+    return "" if laptop == _portatile_auto(plan) else laptop
+
+
+def intel_ready(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "",
+                laptop: str | None = None) -> bool:
     """La «chiavetta completa» ha già il caricatore per questa scheda (e, se richiesti, i pezzi Metal e il driver
-    audio)? Allora non serve Internet. Gli stessi controlli di corredo_vale() in costruisci-in-alpine.sh."""
+    audio)? Allora non serve Internet. Gli stessi controlli di corredo_vale() in costruisci-in-alpine.sh (anche il nome:
+    _portatileN solo se diverso da quello automatico)."""
     if not plan or plan.get("needs_mb"):
         return False
     m27 = work_dir() / "m27"
     try:
-        aud, net = _audio(audio), _rete(network)
+        aud, net, lap = _audio(audio), _rete(network), _portatile(plan, laptop)
     except ValueError:
         return False
     name = (f"{plan['model']}_{plan['platform'] or 'base'}_{plan['hdmi']}_{plan.get('memory') or 'intera'}"
-            f"_rete{net}{'_audio-' + aud if aud else ''}.img.zst")
+            f"_rete{net}{'_audio-' + aud if aud else ''}{'_portatile' + lap if lap else ''}.img.zst")
     uuid = hs.read(str(m27 / "corredo/target_uuid")).strip()
     return bool((m27 / "corredo" / name).is_file() and uuid and uuid == hs.read(str(m27 / "target_uuid")).strip()
                 and hs.read(str(m27 / "corredo/anathema")).strip() == ANATHEMA_REV
@@ -879,10 +913,11 @@ def intel_ready(plan: dict, network: bool | str = False, metal: bool = False, au
 
 
 def start_intel(plan: dict, network: bool | str = False, licenses: bool = False, metal: bool = False,
-                audio: str = "", opengl: bool = False) -> tuple[bool, str]:
+                audio: str = "", opengl: bool = False, laptop: str | None = None) -> tuple[bool, str]:
     """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesti, la rete (_rete), Metal e il
     driver audio (_audio: spento di base); con opengl prepara anche l'OpenGL accelerato Intel per i dischi installati
-    da ora in poi (si scarica sempre da Apple, anche con la chiavetta completa: vuole le licenze)."""
+    da ora in poi (si scarica sempre da Apple, anche con la chiavetta completa: vuole le licenze). laptop: i driver da
+    portatile, None = da solo (_portatile_auto), "0"/"1"."""
     if not plan or not built():
         return False, L("Prima serve macOS 27 pronto e una grafica Intel conosciuta.",
                         "macOS 27 must be ready first, and the Intel graphics must be a known one.")
@@ -899,7 +934,11 @@ def start_intel(plan: dict, network: bool | str = False, licenses: bool = False,
     except ValueError:
         return False, L("Scegli un solo driver audio: IOAudioHDA (analogico e HDMI) oppure AnathemaHDA (solo analogico).",
                         "Choose one audio driver only: IOAudioHDA (analog and HDMI) or AnathemaHDA (analog only).")
-    ready = intel_ready(plan, network, metal, audio)
+    try:
+        lap = _portatile(plan, laptop)
+    except ValueError:
+        return False, L("Driver da portatile: 0 o 1.", "Laptop drivers: 0 or 1.")
+    ready = intel_ready(plan, network, metal, audio, laptop)
     free = _free_bytes(area_mnt())
     need = (READY_FREE if ready else INTEL_FREE + (METAL_FREE if metal else 0)) + (GL_FREE if opengl else 0)
     if free < need:
@@ -914,6 +953,8 @@ def start_intel(plan: dict, network: bool | str = False, licenses: bool = False,
         extra["HML_AUDIO"] = audio      # senza audio l'ambiente resta quello di prima
     if opengl:
         extra["HML_GL"] = "1"           # l'OpenGL si prepara scaricando da Apple: qui le licenze servono sempre
+    if lap:
+        extra["HML_PORTATILE"] = lap    # solo se diverso da quello che chiavetta-intel.sh sceglie da solo
     return start("intel", licenses=licenses, ready=ready and not opengl, extra=extra)
 
 

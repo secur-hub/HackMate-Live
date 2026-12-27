@@ -19,7 +19,7 @@
 #   costruisci-in-alpine.sh intel       rifà solo il caricatore di una copia già pronta, con in più i driver grafici Intel
 #                                       di Tahoe (intel/chiavetta-intel.sh, copiato nella ISO da tools/ricerca-igpu):
 #                                       HML_MODELLO, HML_IGPU, HML_HDMI, HML_RETE (0, 1 Intel, re Realtek, alc
-#                                       Killer/Atheros), HML_MEMORIA (meno memoria
+#                                       Killer/Atheros, wifi adattatori USB e Wi-Fi Intel), HML_MEMORIA (meno memoria
 #                                       riservata, per i portatili con 32 MB); vuole LICENZE_APPLE=AGREE. Il disco
 #                                       con macOS non cambia; il caricatore di prima resta in stick.img.originale.
 #                                       HML_METAL=1: prepara anche i pezzi Metal Intel di Tahoe (intel/metal-pezzi.sh);
@@ -29,6 +29,8 @@
 #                                       Uno solo: tutti e due insieme è un errore (vedi intel/chiavetta-intel.sh).
 #                                       HML_GL=1: in più prepara l'OpenGL accelerato Intel (intel/opengl-intel.sh), che
 #                                       «scrivi» copia nel volume di macOS 27 dopo averlo scritto (sperimentale).
+#                                       HML_PORTATILE: driver da portatile (M27_LAPTOP=1: batteria, coperchio, EC e,
+#                                       prima di d7a1104, tastiera e touchpad I2C); vuoto = da solo con la 59160000.
 #
 #   costruisci-in-alpine.sh corredo     per la «chiavetta completa» (chiavetta-completa.yml): prepara in m27/corredo il
 #                                       caricatore con i driver Intel per ogni scheda conosciuta, e i pezzi Metal. Poi
@@ -194,9 +196,16 @@ corredo_varianti() {  # modello|piattaforma|uscite HDMI|memoria (tests/test_hmla
 audio_nome() {  # HML_AUDIO come lo intende chiavetta-intel.sh: "", ioaudiohda, anathemahda (gfxhda solo prove)
 	case ${HML_AUDIO:-} in ""|0|no) ;; 1|anathemahda) printf anathemahda ;; *) printf '%s' "$HML_AUDIO" ;; esac
 }
-corredo_nome() {  # senza audio il nome è quello di sempre
-	local a; a=$(audio_nome)
-	printf '%s' "${HML_MODELLO:-cfl}_${HML_IGPU:-base}_${HML_HDMI:-no}_${HML_MEMORIA:-intera}_rete${HML_RETE:-0}${a:+_audio-$a}.img.zst"
+portatile_auto() {  # i driver da portatile (M27_LAPTOP) come li accende chiavetta-intel.sh da solo: con la 59160000
+	[ "${HML_IGPU:-}" = 59160000 ] && printf 1 || printf 0
+}
+portatile_valore() {  # HML_PORTATILE: vuoto = da solo, 0 o 1
+	case ${HML_PORTATILE:-} in '') portatile_auto ;; *) printf '%s' "$HML_PORTATILE" ;; esac
+}
+corredo_nome() {  # senza audio il nome è quello di sempre; HML_PORTATILE solo se diverso da quello automatico
+	local a p=; a=$(audio_nome)
+	[ "$(portatile_valore)" = "$(portatile_auto)" ] || p=_portatile$(portatile_valore)
+	printf '%s' "${HML_MODELLO:-cfl}_${HML_IGPU:-base}_${HML_HDMI:-no}_${HML_MEMORIA:-intera}_rete${HML_RETE:-0}${a:+_audio-$a}$p.img.zst"
 }
 corredo_vale() {  # c'è il caricatore per questa scheda, fatto per questa copia e questa versione?
 	local d=$W/m27/corredo
@@ -400,6 +409,12 @@ if [ "$FASE" = scrivi ]; then
 		passo usb-processori cpu_caricatore "$DEV@@20480" || { echo "processori non cambiati: il disco parte con quelli di prima"; }
 	fi
 	sync
+	# il nome e la password del Wi-Fi vanno solo qui, nel disco appena scritto: l'area di lavoro può essere la chiavetta
+	if [ -n "${HML_WIFI_SSID:-}" ]; then
+		passo usb-wifi python3 -I "$(cd "$(dirname "$0")" && pwd)/wifi-rete.py" disco "$DEV@@20480" \
+			|| { echo "rete Wi-Fi non aggiunta: riscrivi il disco, anche senza rete"; exit 7; }
+		sync
+	fi
 	# Metal (fase intel con HML_METAL=1): i pezzi vanno nel disco appena scritto, non nella copia, così senza Metal basta
 	# riscriverlo. Prima si controlla che la cache di macOS sia quella attesa: se non lo è non si tocca niente.
 	if grep -qx 'metal=1' "$M/intel.txt" 2>/dev/null; then
@@ -447,7 +462,8 @@ if [ "$FASE" = corredo ]; then
 	AUDIO_CORREDO=$(audio_nome); unset HML_IOAUDIOHDA_KEXT
 	for v in "${varianti[@]}"; do
 		IFS='|' read -r HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA <<<"$v"
-		for HML_RETE in 0 1; do
+		reti="0 1"; [ "$HML_IGPU" != 59160000 ] || reti="0 1 wifi"      # il Wi-Fi Intel solo per i portatili
+		for HML_RETE in $reti; do
 			for HML_AUDIO in "" ${AUDIO_CORREDO}; do                     # senza audio sempre; con, se chiesto
 				export HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA HML_RETE HML_AUDIO
 				passo "corredo-$(corredo_nome)" tenta env HML_RICERCA="$INTEL" bash "$INTEL/chiavetta-intel.sh" || exit 5
@@ -486,7 +502,8 @@ if [ "$FASE" = intel ]; then
 		echo "HML_AUDIO: ioaudiohda (IOAudioHDA, analogico e HDMI) oppure anathemahda o 1 (AnathemaHDA, solo analogico):"
 		echo "uno solo, perché tutti e due vogliono lo stesso controller audio"; exit 3 ;; esac
 	[ -f "$M/stick/stick.img" ] && [ -f "$M/target_uuid" ] || { echo "manca una copia pronta (stick.img e target_uuid)"; exit 2; }
-	case ${HML_RETE:-0} in 0|1|re|alc) ;; *) echo "HML_RETE: 0, 1 (Intel), re (Realtek) o alc (Killer/Atheros)"; exit 3 ;; esac
+	case ${HML_PORTATILE:-} in ''|0|1) ;; *) echo "HML_PORTATILE: vuoto (da solo), 0 o 1"; exit 3 ;; esac
+	case ${HML_RETE:-0} in 0|1|re|alc|wifi) ;; *) echo "HML_RETE: 0, 1 (Intel), re (Realtek), alc (Killer/Atheros) o wifi (adattatori USB e Wi-Fi Intel)"; exit 3 ;; esac
 	con_titoli() {  # il registro completo va in logs/PASSO.log; i titoli dei pezzi anche in quello principale
 		HML_RICERCA=$INTEL bash "$@" 2>&1 | while IFS= read -r riga; do
 			printf '%s\n' "$riga"
@@ -516,8 +533,9 @@ if [ "$FASE" = intel ]; then
 		fi
 	fi
 	# la guida legge da qui che cosa c'è nel caricatore (e, con metal=1 e opengl=1, che cosa va nel disco)
-	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\naudio=%s\nopengl=%s\n' "${HML_MODELLO:-cfl}" "${HML_IGPU:-}" \
-		"${HML_HDMI:-}" "${HML_RETE:-0}" "${HML_MEMORIA:-}" "$metal" "$(audio_nome)" "$gl" >"$M/intel.txt"
+	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\naudio=%s\nopengl=%s\nportatile=%s\n' \
+		"${HML_MODELLO:-cfl}" "${HML_IGPU:-}" "${HML_HDMI:-}" "${HML_RETE:-0}" "${HML_MEMORIA:-}" "$metal" "$(audio_nome)" "$gl" \
+		"$(portatile_valore)" >"$M/intel.txt"
 	[ $esito = 0 ] || { echo "driver Intel nel caricatore, ma Metal non è pronto"; exit $esito; }
 	log "fatto: driver Intel nel caricatore"
 	exit 0

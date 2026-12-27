@@ -31,9 +31,9 @@ on:
         options: ["no", ioaudiohda, anathemahda]
         default: "no"
       corredo_piu:
-        description: "Con driver_intel: caricatori in più per un PC preciso, «modello|piattaforma|hdmi|memoria|rete|audio» separati da spazi (rete 0, 1, re = Realtek, alc = Killer; audio vuoto o ioaudiohda). Di base il PC di un amico (Z270: HD 530 con HDMI su C e D, RTL8111, ALC887) e il NUC8 (Iris Plus 655, I219-V con la rete Intel, ALC235 con IOAudioHDA); l ultima voce è quella che il collaudo scrive sul disco finto; vuoto = nessuno"
+        description: "Con driver_intel: caricatori in più per un PC preciso, «modello|piattaforma|hdmi|memoria|rete|audio» separati da spazi (rete 0, 1, re = Realtek, alc = Killer, wifi = Wi-Fi Intel con itlwm più adattatori Ethernet USB; audio vuoto o ioaudiohda). Di base il PC di un amico (Z270: HD 530 con HDMI su C e D, RTL8111, ALC887), il NUC8 (Iris Plus 655, I219-V con la rete Intel, ALC235 con IOAudioHDA) e il Latitude 5285 (HD 620 con 32 MB, Wi-Fi 8265 e adattatori USB, ALC225 con IOAudioHDA, driver da portatile); l ultima voce è quella che il collaudo scrive sul disco finto; vuoto = nessuno"
         type: string
-        default: "skl|59120000|BCD||re|ioaudiohda skl|59120000|CD||re| cfl||no||1|ioaudiohda skl|59120000|CD||re|ioaudiohda"
+        default: "skl|59120000|BCD||re|ioaudiohda skl|59120000|CD||re| cfl||no||1|ioaudiohda skl|59120000|CD||re|ioaudiohda skl|59160000|no|19,9|wifi|ioaudiohda"
       licenze_apple:
         description: "Con driver_intel: scrivi AGREE se hai letto e accetti le licenze Apple di KDK, SDK e macOS 26"
         type: string
@@ -61,7 +61,7 @@ jobs:
         run: |
           [ "$LICENZE" = AGREE ] || { echo "::error::Per i driver Intel serve licenze_apple=AGREE."; exit 1; }
           for v in $PIU; do
-            printf '%s\n' "$v" | grep -qxE '(cfl|skl)\|[0-9]*\|(no|[BCD]+)\|[0-9,]*\|(0|1|re|alc)\|(ioaudiohda|anathemahda)?' \
+            printf '%s\n' "$v" | grep -qxE '(cfl|skl)\|[0-9]*\|(no|[BCD]+)\|[0-9,]*\|(0|1|re|alc|wifi)\|(ioaudiohda|anathemahda)?' \
               || { echo "::error::corredo_piu: voce non valida: $v"; exit 1; }
           done
 
@@ -181,27 +181,35 @@ jobs:
             mount --rbind /dev "$A/dev"; mount -t proc proc "$A/proc"
             prima=$(sha256sum < "$M/stick/stick.img")
             fase() { chroot "$A" /usr/bin/env "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -4 /work/fase.txt; }
-            fase HML_MODELLO=skl HML_IGPU=59160000 HML_HDMI=no HML_MEMORIA=19,9 HML_RETE=1 HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
             fase HML_MODELLO=cfl HML_IGPU= HML_HDMI=no HML_MEMORIA= HML_RETE=0 HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
             # con audio: il caricatore di un PC fisso Skylake con l uscita HDMI su B e il driver audio, anche lui senza rete
             if [ -n "$AUDIO" ]; then
               fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=B HML_MEMORIA= HML_RETE=0 HML_METAL=0 HML_AUDIO=$AUDIO bash /hml/costruisci-in-alpine.sh intel
               grep -x "audio=$AUDIO" "$M/intel.txt"
             fi
-            # corredo_piu: ogni caricatore in più si prende senza rete; l ultimo (di base il PC di un amico: HDMI su C e D,
-            # rete Realtek, audio, con Metal) è quello che poi si scrive sul disco finto
+            # corredo_piu: ogni caricatore in più si prende senza rete; l ultimo (di base il Latitude 5285: Wi-Fi Intel e
+            # adattatori USB, audio, driver da portatile, con Metal) è quello che poi si scrive sul disco finto, con una
+            # rete Wi-Fi finta se ha itlwm
             for v in $PIU; do
               ( IFS="|"; set -f; set -- $v
                 fase HML_MODELLO=$1 HML_IGPU=$2 HML_HDMI=$3 HML_MEMORIA=$4 HML_RETE=$5 HML_AUDIO=${6:-} HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
                 grep "caricatore già pronto" "$A/work/logs/intel-driver.log"
                 grep -x "rete=$5" "$M/intel.txt"; grep -x "audio=${6:-}" "$M/intel.txt" )
             done
+            ultima=$(printf "%s\n" $PIU | tail -1)
+            case $ultima in *"|59160000|"*) grep -x "portatile=1" "$M/intel.txt" ;; esac
             cat "$M/intel.txt"
             # un disco finto più grande del sistema (sparso): «scrivi» deve mettere nel volume il servizio che
             # allarga il contenitore al primo avvio (disco intero)
             truncate -s 48G /work/disco.raw; L=$(losetup -f); losetup "$L" /work/disco.raw
             trap "losetup -d $L" EXIT
-            fase bash /hml/costruisci-in-alpine.sh scrivi "$L"
+            if grep -qx "rete=wifi" "$M/intel.txt"; then
+              fase HML_WIFI_SSID=Rete-finta HML_WIFI_CHIAVE=parolafinta bash /hml/costruisci-in-alpine.sh scrivi "$L"
+              chroot "$A" mcopy -n -i "$L@@20480" ::/anathema/xkc.bin - | grep -aq "<string>Rete-finta</string>"
+              echo "rete Wi-Fi finta nel disco"
+            else
+              fase bash /hml/costruisci-in-alpine.sh scrivi "$L"
+            fi
             chroot "$A" python3 -I /hml/intel/metal-iop.py --am /work/metal/anathema-media --img "$L" --verifica
             # con la lista di fiducia l adattatore Metal arriva dal driver (niente DYLD_INSERT_LIBRARIES)
             grep -qx driver "$A/work/metal/.adattatore"; echo "adattatore Metal: dal driver"

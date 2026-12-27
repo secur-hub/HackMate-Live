@@ -20,6 +20,13 @@
 #   1 o anathemahda     AnathemaHDA di Anathema (M27_HDA=1): solo l'analogico, l'HDMI resta muto.
 #   gfxhda              solo prove: AppleGFXHDA di Tahoe (audio HDMI/DP dei Mac), con IOAudioFamily di macOS 27.
 # HML_AUDIO_ANALISI=1 (solo prove): prima l'analisi a tavolino dei driver di Tahoe sull'audio (audio-hdmi.py, nomi e numeri).
+#
+# HML_PORTATILE: i driver da portatile di Anathema, M27_LAPTOP=1 del passo 70 (AnathemaPlatform: batteria, alimentatore,
+# coperchio, retroilluminazione ed EC, con anacpi_events=1 negli argomenti; AnathemaCPPC, che sugli Intel non parte).
+# Tastiera e touchpad PS/2 e I2C (AnathemaPS2, AnathemaI2CHID): dal main d7a1104 il passo 70 li mette già in ogni
+# chiavetta fatta dai sorgenti (M27_INPUT=1 di base); nelle versioni di prima (beta1, installer 0.1.0) solo con
+# M27_LAPTOP=1. Vuoto = da solo: acceso con la piattaforma 59160000, che la guida sceglie solo sui
+# portatili (hwprobe/igpu.py tahoe_driver); 1 acceso, 0 spento.
 set -euo pipefail
 REV=${ANATHEMA_REV:?serve ANATHEMA_REV}
 [ "${LICENZE_APPLE:-}" = AGREE ] || { echo "serve LICENZE_APPLE=AGREE"; exit 3; }
@@ -44,7 +51,12 @@ case $AUDIO in
 	       exit 3 ;;
 esac
 unset M27_HDA
-case ${HML_RETE:-0} in 0|1|re|alc) ;; *) echo "HML_RETE sconosciuto: $HML_RETE (0, 1, re o alc)"; exit 3 ;; esac
+case ${HML_RETE:-0} in 0|1|re|alc|wifi) ;; *) echo "HML_RETE sconosciuto: $HML_RETE (0, 1, re, alc o wifi)"; exit 3 ;; esac
+case ${HML_PORTATILE:-} in
+	'') PORTATILE=0; [ "${HML_IGPU:-}" != 59160000 ] || PORTATILE=1 ;;
+	0|1) PORTATILE=$HML_PORTATILE ;;
+	*) echo "HML_PORTATILE sconosciuto: $HML_PORTATILE (vuoto, 0 o 1)"; exit 3 ;;
+esac
 mkdir -p "$W"
 
 log "pacchetti"
@@ -242,6 +254,19 @@ print("0x3EA50004: uscita 1 (busid 5) ora HDMI (0x800)")
 PYEND
 fi
 
+# HML_RETE=wifi: anche il Wi-Fi Intel dalla 7260 alla 8265, che Anathema non guida, con itlwm (OpenIntelWireless, GPL-2.0;
+# per macOS è una scheda Ethernet). La rete a cui collegarsi si mette dopo, sul disco scritto (wifi-rete.py disco).
+if [ "${HML_RETE:-0}" = wifi ]; then
+	log "Wi-Fi Intel (itlwm 2.3.0)"
+	IT=$W/itlwm-2.3.0.zip; IT_SHA=31ed2e5b4bca92645bfab0a397a1f50212c72a04ea15591c061fe74233e4f82b
+	echo "$IT_SHA  $IT" | sha256sum -c - >/dev/null 2>&1 || curl -fsSL --retry 3 --max-time 300 -o "$IT" \
+		https://github.com/OpenIntelWireless/itlwm/releases/download/v2.3.0/itlwm_v2.3.0_stable.kext.zip
+	echo "$IT_SHA  $IT" | sha256sum -c - >/dev/null || { echo "itlwm scaricato non è quello atteso"; rm -f "$IT"; exit 5; }
+	python3 -I -m zipfile -e "$IT" "$W/intel/"
+	python3 -I /hml/wifi-rete.py prepara "$W/intel/itlwm.kext"
+	ROOTS="$ROOTS com.zxystd.itlwm"
+fi
+
 log "passo 70 con i driver Intel"
 M=$W/m27
 mkdir -p "$M/deb"
@@ -263,6 +288,18 @@ sed -i -e 's|--ext "$S/ext_ana" --ext "$KDK273/Extensions"|--ext "$S/ext_ana" --
 	"$P/70-stick-portable.sh"
 grep -q 'INTEL_EXT' "$P/70-stick-portable.sh" && grep -q 'AppleIntelKBLGraphics' "$P/70-stick-portable.sh" \
 	|| { echo "il passo 70 di questa versione non ha la riga di kcbuild attesa"; exit 4; }
+# Portatili e Wi-Fi (HML_PORTATILE=1 o HML_RETE=wifi): con i driver Intel, l'audio, gli adattatori USB, itlwm e i driver
+# da portatile l'elenco dei driver nella collezione (il plist del prelink) supera i 512 KB che kcbuild.py gli riserva
+# («plist larger than the reserved 0x80000 bytes», prova 52045601756 di F24). Si porta la riserva a 1 MB: il caricatore
+# trova elenco e pagine di riserva dall'intestazione della collezione (plist_off, plist_len, blob_len) e kcbuild mette il
+# sostituto di AMFI alla stessa distanza dalla fine, quindi lo spazio in più è solo zeri. Per gli altri non cambia niente.
+if [ "$PORTATILE" = 1 ] || [ "${HML_RETE:-0}" = wifi ]; then
+	grep -qx '    PLIST_RESERVE = 0x80000' tools/kcbuild.py \
+		&& grep -qx '    STUB_VA\[0\] = cur + PLIST_RESERVE + 0x1000 + 0x800' tools/kcbuild.py \
+		|| { echo "kcbuild.py di questa versione non ha la riserva dell'elenco attesa"; exit 4; }
+	sed -i 's/^    PLIST_RESERVE = 0x80000$/    PLIST_RESERVE = 0x100000/' tools/kcbuild.py
+	log "riserva per l'elenco dei driver portata a 1 MB (kcbuild.py)"
+fi
 # HML_AUDIO=ioaudiohda (o gfxhda): IOAudioHDA e IOAudioFamily (anche fra le radici: IOAudioHDA la aspetta in memoria)
 # con IOAudioFamily corretta per l'entitlement, come chiavetta-e4.sh. HML_AUDIO=anathemahda: M27_HDA=1, lo fa il passo 70.
 case $AUDIO in
@@ -286,13 +323,22 @@ esac
 # HML_RETE: la rete Ethernet di Anathema, sperimentale e spenta in partenza. 1 = M27_NET=1 (IONetworkingFamily e
 # AnathemaEM, che guida le Intel I217, I218, I219, 82574L...); re = in più AnathemaRE (M27_NET_RE=1: Realtek
 # RTL8111/8168, 8136...); alc = in più AnathemaALC (M27_NET_ALC=1: Killer E2200/E2400/E2500, Atheros AR816x/817x).
-# La guida della live lo sceglie dagli ID PCI (hwprobe/igpu.py ethernet_anathema).
+# wifi = M27_NET=1 più gli adattatori Ethernet USB (M27_NET_URE=1: Realtek RTL8153/8156 con i driver di Apple;
+# M27_NET_AXEN=1: ASIX AX88179 con AnathemaAXEN, sperimentale) e il Wi-Fi Intel con itlwm (sopra); per i portatili.
+# La guida della live lo sceglie dagli ID PCI (hwprobe/igpu.py ethernet_anathema, wifi_itlwm).
 case ${HML_RETE:-0} in
 	0) ;;
 	1) export M27_NET=1; log "rete Ethernet accesa (M27_NET=1)" ;;
 	re) export M27_NET=1 M27_NET_RE=1; log "rete Ethernet Realtek accesa (M27_NET=1 M27_NET_RE=1)" ;;
 	alc) export M27_NET=1 M27_NET_ALC=1; log "rete Ethernet Killer/Atheros accesa (M27_NET=1 M27_NET_ALC=1)" ;;
+	wifi) export M27_NET=1 M27_NET_URE=1 M27_NET_AXEN=1; log "rete accesa: Ethernet, adattatori USB e Wi-Fi Intel" ;;
+	*) echo "HML_RETE sconosciuto: $HML_RETE"; exit 3 ;;
 esac
+if [ "$PORTATILE" = 1 ]; then
+	export M27_LAPTOP=1; log "driver da portatile accesi (M27_LAPTOP=1: batteria, alimentatore, coperchio, EC)"
+else
+	unset M27_LAPTOP
+fi
 # HML_CPUS: quanti processori usa macOS. Vuoto o 1 = come sempre (il passo 70 mette cpus=1: un solo thread); 0 o tutti
 # = niente cpus= (M27_CPUS=0 del passo 70: partono tutti i processori); un numero N = cpus=N (al massimo N processori).
 # Gli stessi valori di costruisci-in-alpine.sh (cpu_valore). Il kernel prende la prima occorrenza di cpus=, quindi non
@@ -352,6 +398,8 @@ if [ -n "$CARICATORE" ]; then export LOADER_EFI=$CARICATORE; else unset LOADER_E
 (cd "$P" && ./70-stick-portable.sh)
 cp "$M/stick/kcbuild.log" /work/kcbuild-intel.log
 grep -c AppleIntel "$M/stick/xkc_raw.bin.map" | sed 's/^/driver Intel nella collezione: /'
+python3 -I -c 'import struct, sys; h = struct.unpack("<8Q", open(sys.argv[1], "rb").read(64))
+print(f"collezione: {h[7] >> 20} MB, elenco dei driver {h[4] >> 10} KB")' "$M/stick/xkc.bin" || true
 if [ -n "$AUDIO" ]; then
 	grep -i -E 'audio|hda' "$M/stick/xkc_raw.bin.map" | awk '{print "audio nella collezione: " $1, $2, $3}' | sort -u | head -20 || true
 	if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -qiE 'IOAudioHDA|AnathemaHDA|AppleGFXHDA'; then
@@ -377,6 +425,15 @@ if [ $NUOVA = 1 ]; then
 			{ echo "la lista dei programmi di sistema non è arrivata intera nella collezione nuova"; exit 7; }
 		echo "la lista dei programmi di sistema della copia è nella collezione nuova"
 	fi
+fi
+if [ "${HML_RETE:-0}" = wifi ]; then
+	if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -q itlwm; then echo "simboli non risolti in itlwm"; exit 5; fi
+	python3 -I /hml/wifi-rete.py controlla "$M/stick/xkc.bin"
+fi
+if [ "$PORTATILE" = 1 ]; then
+	mcopy -n -i "$M/stick/stick.img" ::/anathema/xargs.txt - | grep -qw 'anacpi_events=1' \
+		|| { echo "M27_LAPTOP=1 non è arrivato al passo 70 (manca anacpi_events=1 negli argomenti)"; exit 5; }
+	echo "driver da portatile nella collezione (anacpi_events=1)"
 fi
 # argomenti di avvio in più per macOS (prove: per esempio io=0x7 per il registro dell'avvio dei driver)
 if [ -n "${HML_XARGS:-}" ] || [ -n "${HML_CPUS:-}" ]; then
