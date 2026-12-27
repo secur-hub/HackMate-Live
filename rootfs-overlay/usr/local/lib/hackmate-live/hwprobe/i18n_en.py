@@ -216,6 +216,42 @@ EN: dict[str, str] = {
         "{name}: macOS will only use the Intel integrated graphics. Video outputs wired to the NVIDIA card "
         "(often HDMI or DisplayPort) may not work.",
 
+    # ------------------------------------------------------------------ checks.py: Polaris and headless iGPU
+    "la scheda video": "the graphics card",
+    "Radeon RX 580 2048SP: macOS non ha il driver": "Radeon RX 580 2048SP: macOS has no driver for it",
+    "{name} (id {ids}): è una versione ridotta della RX 580 (o una RX 590 GME). I driver AMD di "
+    "macOS, fino a Tahoe (26), prendono le RX 570/580/590 con id 67DF ma non questa: macOS "
+    "partirebbe senza accelerazione grafica, lento e a scatti.":
+        "{name} (id {ids}): it is a cut-down RX 580 (or an RX 590 GME). The AMD drivers of macOS, up to "
+        "Tahoe (26), take the RX 570/580/590 with id 67DF but not this one: macOS would start without "
+        "graphics acceleration, slow and choppy.",
+    "La strada sicura è una RX 570, 580 o 590 normale (id 67DF). Per provare comunque, dopo "
+    "HackMate aggiungi nel config.plist, in DeviceProperties > Add > {where}, la voce device-id "
+    "(Data) DF670000: è solo un esperimento, perché il driver rilegge il numero del chip dalla "
+    "scheda e la comunità riferisce successi soprattutto dopo aver cambiato la VBIOS.":
+        "The safe way is a regular RX 570, 580 or 590 (id 67DF). To try anyway, after HackMate add to "
+        "config.plist, under DeviceProperties > Add > {where}, the key device-id (Data) DF670000: it is only an "
+        "experiment, because the driver reads the chip number back from the card, and the community reports "
+        "success mostly after changing the VBIOS.",
+    "Radeon RX 550/540 «Lexa»: serve un cambio di identità": "Radeon RX 550/540 \"Lexa\": needs an identity change",
+    "{name} (id {ids}): macOS ha il driver solo per la versione «Baffin» di questa scheda (id 67FF). "
+    "HackMate non fa il cambio di identità: senza, macOS parte senza accelerazione grafica.":
+        "{name} (id {ids}): macOS only has a driver for the \"Baffin\" version of this card (id 67FF). "
+        "HackMate does not change the identity: without it, macOS starts without graphics acceleration.",
+    "Dopo HackMate aggiungi nel config.plist, in DeviceProperties > Add > {where}, la voce "
+    "device-id (Data) FF670000 (cambio provato dalla comunità sulla RX 550).":
+        "After HackMate add to config.plist, under DeviceProperties > Add > {where}, the key device-id "
+        "(Data) FF670000 (change tested by the community on the RX 550).",
+    "La grafica integrata resterà senza schermo": "The integrated graphics will have no screen",
+    "{igpu}: con la scheda {card} per i monitor, HackMate configura la grafica integrata «senza "
+    "schermo»: in macOS aiuta solo con i video, e le uscite video della scheda madre restano "
+    "spente.":
+        "{igpu}: with the {card} driving the monitors, HackMate sets the integrated graphics up \"headless\": "
+        "in macOS it only helps with video, and the motherboard's video outputs stay off.",
+    "Collega i monitor alla scheda AMD. Nel BIOS metti come grafica principale la scheda PCIe (PEG); "
+    "la grafica integrata può restare attiva (voce «iGPU Multi-Monitor») o essere spenta.":
+        "Connect the monitors to the AMD card. In the BIOS set the PCIe card (PEG) as primary display; the "
+        "integrated graphics can stay on (\"iGPU Multi-Monitor\" option) or be turned off.",
     # ------------------------------------------------------------------ checks.py: disks
     "Attenzione: se sul computer c'è Windows, cambiare questa impostazione senza preparazione gli "
     "impedisce di avviarsi (prima va avviato una volta in modalità provvisoria, oppure rimetti "
@@ -882,6 +918,15 @@ EN: dict[str, str] = {
         "with --anathema, also writes the files to send (text, page with the link, device list)",
     "File scritti in {path}": "Files written to {path}",
     # ------------------------------------------------------------------ macos.py
+    "Con la scheda AMD l'hardware andrebbe oltre {name}": "With the AMD card the hardware could go beyond {name}",
+    "HackMate decide le versioni guardando solo il processore ({ordinal} generazione), ma il limite di "
+    "Apple riguarda la grafica integrata, che qui non disegna lo schermo: i driver della {card} ci sono "
+    "anche in macOS Sequoia (15) e Tahoe (26). HackMate però non prepara quelle versioni per questo "
+    "computer, quindi per ora la scelta è {name}.":
+        "HackMate picks the versions by looking at the processor only ({ordinal} generation), but Apple's limit "
+        "is about the integrated graphics, which does not drive the screen here: the drivers for the {card} are "
+        "also in macOS Sequoia (15) and Tahoe (26). HackMate does not prepare those versions for this computer, "
+        "though, so for now the choice is {name}.",
     "nessuna: prima vanno risolti gli ostacoli segnalati": "none: the obstacles reported have to be solved first",
     "{name} (con dei limiti)": "{name} (with some limits)",
     "HackMate non propone alcuna versione per questo hardware": "HackMate offers no version for this hardware",
