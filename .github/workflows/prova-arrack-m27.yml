@@ -88,11 +88,11 @@ jobs:
         run: |
           set -o pipefail
           H="$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema"; f=$(ls /work/copia/*.aes)
-          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV -v /work:/work -v "$H:/hml:ro" alpine:3.25 \
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work -v "$H:/hml:ro" alpine:3.25 \
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f" | tail -4
           rm -f "$f"
           truncate -s 40G /work/usb.raw; loop=$(sudo losetup --find --show /work/usb.raw)
-          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV -e HML_CPUS=4 -e HML_DISCO_INTERO=0 -v /work:/work -v "$H:/hml:ro" alpine:3.25 \
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -e HML_CPUS=4 -e HML_DISCO_INTERO=0 -v /work:/work -v "$H:/hml:ro" alpine:3.25 \
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -12
           sudo losetup -d "$loop"; sudo rm -rf /work/m27/deb; ls -ls /work/usb.raw
       - name: Prove nel disco (launchd) e accesso automatico
