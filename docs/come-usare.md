@@ -286,16 +286,16 @@ progetto di altri autori, in pieno sviluppo, che loro stessi dichiarano
 vero Mac». HackMate-Live non lo modifica: controlla se il tuo computer ne
 rispetta i requisiti, lo scarica e lo avvia sulla chiavetta che hai scelto.
 
-### Cosa serve (requisiti di Stambha 0.6.6)
+### Cosa serve (requisiti di Stambha 0.6.7)
 
 | Cosa | Requisito |
 |---|---|
 | Processore | Intel o AMD x86-64-v2 (da Intel Nehalem, AMD Bulldozer) |
 | Memoria | 8 GB con una scheda video dedicata (16 GB consigliati); 12 GB o più con la grafica integrata (dalla 0.6.6 si può provare anche con 8, in via sperimentale) |
 | Firmware | UEFI a 64 bit, Secure Boot disattivato |
-| Scheda video | NVIDIA GeForce GTX 16 o RTX 20/30/40/50. AMD (RX 6000/7000) e Intel (Iris Xe, UHD): sperimentali. Portatili con MUX: modalità «solo scheda dedicata» |
+| Scheda video | NVIDIA GeForce GTX 16 o RTX 20/30/40/50, AMD Radeon RX 6000/7000/9000 (dalla 0.6.7; qualche app può disegnare male). Grafica integrata Intel (Iris Xe, UHD) e dei Ryzen: sperimentale. Portatili con MUX: modalità «solo scheda dedicata» |
 | Disco | NVMe, oppure SATA in modalità AHCI, con **almeno 60 GB di spazio non allocato** (riduci una partizione e lascia lo spazio vuoto: Stambha non tocca le partizioni esistenti) |
-| Rete (per installare) | cavo (Intel, Realtek, Broadcom, Aquantia, Qualcomm Atheros, adattatori USB comuni) oppure un Wi-Fi supportato: Realtek RTL8852CE, Intel AX201/AX211, MediaTek MT7922; altri sono sperimentali (dalla 0.6.6 anche Realtek RTL8852BE e RTL8821CE, MediaTek MT7920, Broadcom BCM4350/DW1820A); gli altri Broadcom non hanno driver |
+| Rete (per installare) | cavo (Intel, Realtek, Broadcom, Aquantia, Qualcomm Atheros, adattatori USB comuni) oppure un Wi-Fi supportato: Realtek RTL8852CE, Intel AX201/AX211, MediaTek MT7921 e MT7922; altri sono sperimentali (anche Realtek RTL8852BE e RTL8821CE, MediaTek MT7920, Broadcom BCM4350/DW1820A, Intel BE200); l'Intel Wireless-AC 3165 funziona solo con l'opzione di avvio `--intel-wifi-7000`; gli altri Broadcom non hanno driver |
 | Chiavetta | da **8 GB** in su, verrà cancellata |
 
 Nel passo «Il tuo computer» il riquadro **macOS 27 con Stambha** confronta
@@ -380,6 +380,11 @@ funzionano, la sospensione vera non c'è, audio e Bluetooth sono recenti,
 AirDrop non funziona e l'aggiornamento di macOS a 27.3 non è ancora
 supportato (resta su 27.2). Grafica Intel: su Lunar Lake la scrivania può
 restare nera, su Arrow Lake la scheda video non parte ancora.
+
+**Rapporti di velocità (dalla 0.6.7).** Stambha chiede, una volta sola, se
+inviare ai suoi autori dei rapporti sulla velocità di macOS sul tuo PC. Si
+può rispondere di no. Con la chiavetta collegata, `stambha report` mostra
+l'ultimo rapporto inviato e `stambha report --off` li spegne.
 
 **Beta di Stambha.** Se gli autori hanno pubblicato una versione di prova più
 nuova di quella stabile, HackMate-Live chiede quale usare: **1** la stabile
