@@ -2024,6 +2024,7 @@ typedef struct EuDraw {
     /* VS */
     uint32_t (*vue)[EU_VUE][4];
     int nvue;
+    uint64_t vs_trace;              /* F21: eu-traccia del primo thread VS di un disegno di un PS seguito (hash del PS) */
     /* PS */
     int16_t px[32], py[32];
     uint32_t cov;
@@ -3852,7 +3853,20 @@ static int eu_vs(EuDraw *dw, const EuProg *p, int base, int cnt, uint32_t (*attr
     dw->samp = st->samp_vs;
     e->vs_thr++;
     t->trace = 0;
-    return eu_run(t, p, e->opstat);
+    if (dw->vs_trace && base == 0) {                            /* F21: il VS di un disegno di un PS seguito */
+        t->trace = dw->vs_trace;
+        t->trace_n = 0;
+        const uint32_t *cs = st->const_vs;
+        SAY("eu traccia %016" PRIx64 " t0: VS %016" PRIx64 " SIMD8, vertici %d, GRF dati %d, costanti fino a r%d (lunghezze "
+            "%08x %08x, buffer %08x%08x %08x%08x), attributi %d da %d; il primo registro degli attributi r%d",
+            dw->vs_trace, p->hash, cnt, grf, r - 1, cs[1], cs[2], cs[4], cs[3], cs[6], cs[5], 2 * rl, 2 * ro, r);
+        for (int i = 0; i < MIN(r + 8 * rl, 40); i++) {
+            eu_trace_reg(t, "ingresso", i);
+        }
+    }
+    int rc = eu_run(t, p, e->opstat);
+    t->trace = 0;
+    return rc;
 }
 
 /* --- rasterizzazione e PS ------------------------------------------------------------------------------------ */
@@ -4384,6 +4398,15 @@ static bool eu_draw(HmlIgd *s, GtCtx *c, D3State *st, const uint32_t *cmd, uint3
         for (uint32_t b = 0; b < count && !vp; b++) {
             for (int a = 0; a < EU_MAXATTR && a < EU_VUE; a++) {
                 memcpy(vue[b][a], attr[b][a], 16);
+            }
+        }
+        dw->vs_trace = 0;
+        if (vp && in == 0 && s->eu_trace) {                     /* F21: i primi 2 disegni di un PS seguito: anche il VS */
+            eu_trace_want(s, e, 0);
+            for (int i = 0; i < e->ntrace; i++) {
+                if (e->trace_hash[i] == pk->hash && e->trace_draws[i] < 2) {
+                    dw->vs_trace = pk->hash;
+                }
             }
         }
         for (uint32_t b = 0; b < count && vp; b += 8) {
