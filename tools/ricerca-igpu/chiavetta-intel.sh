@@ -246,7 +246,17 @@ log "passo 70 con i driver Intel"
 M=$W/m27
 mkdir -p "$M/deb"
 cp /work/m27/target_uuid "$M/target_uuid"
-mcopy -n -i /work/m27/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI "$W/BOOTX64.EFI"
+# Caricatore: di solito quello della copia (HML_CARICATORE=copia). Con una versione di Anathema diversa da quella della
+# copia (solo prove, come in prova/a28) si costruisce quello della versione (HML_CARICATORE=nuovo): dal loro main di
+# dicembre caricatore e AnathemaAMFI vanno in coppia (il caricatore rifiuta una collezione in cui AnathemaAMFI non prende
+# il controllo dell'interfaccia AMFI), quindi un caricatore 0.1.0 con una collezione del main non è una coppia provata.
+CARICATORE=
+if [ "${HML_CARICATORE:-copia}" = copia ]; then
+	mcopy -n -i /work/m27/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI "$W/BOOTX64.EFI"
+	CARICATORE=$W/BOOTX64.EFI
+else
+	log "caricatore costruito da Anathema $REV (non quello della copia)"
+fi
 P=tools/m27/r273/pipeline
 sed -i -e 's|--ext "$S/ext_ana" --ext "$KDK273/Extensions"|--ext "$S/ext_ana" --ext "$INTEL_EXT" --ext "$KDK273/Extensions"|' \
 	-e "s|com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel|com.apple.AppleGraphicsDeviceControl $ROOTS net.summyt.anathema.accel|" \
@@ -293,8 +303,52 @@ case "${HML_CPUS:-}" in
 	*[!0-9]*) echo "HML_CPUS deve essere vuoto, 1, 0, tutti o un numero (non «$HML_CPUS»)"; exit 3 ;;
 	*) export M27_CPUS=0; log "processori: $([ "$HML_CPUS" = 0 ] && echo "tutti (niente cpus=)" || echo "cpus=$HML_CPUS") (M27_CPUS=0)" ;;
 esac
+# Anathema dal main d7a1104 in poi (084301ec, 6f737459, 9c4f920b): la collezione porta dentro AnathemaAMFI la lista dei
+# programmi di sistema (trust cache) del disco installato, e il caricatore nuovo non avvia una collezione con il posto
+# per la lista vuoto. Il passo 70 la prende da $WORK/trustcache.bin. Come `anathema-core collection --installed-xkc`,
+# la si prende dalla collezione della copia (stick.img); se lì non c'è, da /work/m27/trustcache.bin (passo 81 o 83).
+# Una copia fatta con una versione di prima non ha lista: allora M27_TRUST_CACHE=0 (anx_no_trust_list=1 in xargs.txt),
+# come per una costruzione senza lista voluta. Le versioni di prima non hanno stick_list_args e restano come prima.
+NUOVA=0; CON_LISTA=0; STESSA=0
+grep -q 'stick_list_args' "$P/70-stick-portable.sh" && NUOVA=1
+# Caricatore e collezione in coppia (come prova/f2): il caricatore della copia deve essere della stessa generazione del
+# passo 70. Quello nuovo (d7a1104 in poi) conosce anx_no_trust_list e rifiuta una collezione senza lista; quello di
+# prima non sa niente della lista. Una coppia mista non è mai stata provata: ci si ferma prima di scrivere.
+if [ -n "$CARICATORE" ]; then
+	caricatore_nuovo=0; grep -aq 'anx_no_trust_list' "$CARICATORE" && caricatore_nuovo=1
+	if [ $NUOVA = 1 ] && [ $caricatore_nuovo = 0 ]; then
+		echo "il caricatore della copia è di una versione di Anathema più vecchia di $REV: con la collezione nuova non va." \
+			"Serve una copia fatta con la stessa versione"; exit 6
+	fi
+	if [ $NUOVA = 0 ] && [ $caricatore_nuovo = 1 ]; then
+		echo "il caricatore della copia è di una versione di Anathema più nuova di $REV: rifiuterebbe questa collezione." \
+			"Serve una copia fatta con la stessa versione"; exit 6
+	fi
+fi
+if [ $NUOVA = 1 ]; then
+	log "lista dei programmi di sistema (Anathema nuovo)"
+	ORIG=/work/m27/stick/stick.img
+	[ -f /work/m27/stick/stick.img.originale ] && ORIG=/work/m27/stick/stick.img.originale
+	mcopy -n -i "$ORIG" ::/anathema/xkc.bin "$W/installata.bin"
+	rm -f "$M/trustcache.bin"
+	rc=0; python3 -I "$RICERCA/collezione-anathema.py" lista "$W/installata.bin" "$M/trustcache.bin" || rc=$?
+	[ $rc = 0 ] && STESSA=1     # la collezione della copia è di questa generazione (ha la lista)
+	if [ $rc = 2 ] && [ -s /work/m27/trustcache.bin ]; then
+		cp /work/m27/trustcache.bin "$M/trustcache.bin"; rc=0
+		echo "lista presa da /work/m27/trustcache.bin"
+	fi
+	case $rc in
+		0) "$AM" trust-cache-info "$M/trustcache.bin" --uuid "$(head -n1 "$M/target_uuid" | tr -d '[:space:]')" \
+				|| { echo "la lista non è di questo disco (target_uuid): ci si ferma"; exit 6; }
+			CON_LISTA=1 ;;
+		2) echo "la copia è di una versione di prima, senza lista: chiavetta senza lista (M27_TRUST_CACHE=0)"
+			export M27_TRUST_CACHE=0 ;;
+		*) echo "la lista della copia è vuota o rovinata: macOS si fermerebbe alla schermata di accesso, ci si ferma"; exit 6 ;;
+	esac
+fi
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sdk/MacOSX.sdk \
-	LOADER_EFI=$W/BOOTX64.EFI INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
+	INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
+if [ -n "$CARICATORE" ]; then export LOADER_EFI=$CARICATORE; else unset LOADER_EFI; fi
 (cd "$P" && ./70-stick-portable.sh)
 cp "$M/stick/kcbuild.log" /work/kcbuild-intel.log
 grep -c AppleIntel "$M/stick/xkc_raw.bin.map" | sed 's/^/driver Intel nella collezione: /'
@@ -306,6 +360,23 @@ if [ -n "$AUDIO" ]; then
 fi
 if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -q AppleIntel; then
 	echo "simboli non risolti nei driver Intel"; exit 5
+fi
+# Anathema nuovo: la regola di 61b2b397 (anathema-core collection rifiuta un insieme di driver a cui manca un kext che il
+# sistema installato usa; senza il kext della sandbox launchd riavvia il PC). Il passo 70 non la applica, la si controlla
+# qui: ogni kext della collezione della copia deve esserci anche nella nostra, quelli di Apple nella stessa versione.
+# Con una collezione della copia della stessa generazione (con la lista) è un errore; con una di prima solo un avviso.
+if [ $NUOVA = 1 ]; then
+	rc=0; python3 -I "$RICERCA/collezione-anathema.py" confronta "$W/installata.bin" "$M/stick/xkc.bin" || rc=$?
+	if [ $rc != 0 ]; then
+		[ $STESSA = 1 ] && { echo "alla collezione con i driver Intel mancano kext della copia: ci si ferma"; exit 7; }
+		echo "attenzione: la copia è di un'altra versione di Anathema, i kext che mancano sono attesi"
+	fi
+	if [ $CON_LISTA = 1 ]; then
+		python3 -I "$RICERCA/collezione-anathema.py" lista "$M/stick/xkc.bin" "$W/lista-nuova.bin" >/dev/null &&
+			cmp -s "$W/lista-nuova.bin" "$M/trustcache.bin" ||
+			{ echo "la lista dei programmi di sistema non è arrivata intera nella collezione nuova"; exit 7; }
+		echo "la lista dei programmi di sistema della copia è nella collezione nuova"
+	fi
 fi
 # argomenti di avvio in più per macOS (prove: per esempio io=0x7 per il registro dell'avvio dei driver)
 if [ -n "${HML_XARGS:-}" ] || [ -n "${HML_CPUS:-}" ]; then

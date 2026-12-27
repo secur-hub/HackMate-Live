@@ -103,8 +103,21 @@ install -m 755 "$R/$DRV.dylib" "$E/$DRV.bundle/Contents/MacOS/$DRV"
 # la firma del pacchetto copre l'eseguibile di Tahoe, che qui non c'è più: si toglie, l'eseguibile nuovo è firmato
 # ad hoc da solo (come fanno gli strumenti di Anathema per i programmi ricompilati)
 rm -rf "$E/$DRV.bundle/Contents/_CodeSignature"
+# HML_ADATTATORE_NEL_DRIVER=1: il driver chiede lui l'adattatore (LC_LOAD_WEAK_DYLIB), per gli Anathema in cui
+# WindowServer è un programma di piattaforma e DYLD_INSERT_LIBRARIES non vale più (lista di fiducia, main d7a1104).
+# Provato da F6 (51605491826) e, con la lista accesa sulla HD 530, da F11 (51663470721)
+if [ "${HML_ADATTATORE_NEL_DRIVER:-0}" = 1 ]; then
+	log "adattatore fra le librerie del driver Metal (HML_ADATTATORE_NEL_DRIVER=1)"
+	python3 -I "$RIC/aggiungi-dylib.py" "$E/$DRV.bundle/Contents/MacOS/$DRV" /usr/lib/HMLMetalAdattatore.dylib --libera-sezioni
+fi
 "$M27AOT" --sign "$E/$DRV.bundle/Contents/MacOS/$DRV" --ident "com.apple.driver.$DRV"
 bash "$RIC/HMLMetalAdattatore/build.sh" "$R/radice/usr/lib"
 # il lanciatore di MTLCompilerService non va nella radice: lo mette metal-installa.py --xpc-lanciatore (si-servizio)
 mv "$R/radice/usr/lib/HMLLanciatoreCompilatore" "$R/HMLLanciatoreCompilatore"
+# con un Anathema che controlla i diritti all'avvio (AnathemaAMFI del main d7a1104): nessun pezzo deve essere rifiutato
+# (solo un controllo scritto nel registro; con le versioni di prima controlla.sh non fa niente)
+if [ -f "$RIC/diritti-amfi/controlla.sh" ] && { command -v cc >/dev/null || command -v clang >/dev/null; }; then
+	log "diritti dei pezzi e AnathemaAMFI ($ANATHEMA_REV)"
+	bash "$RIC/diritti-amfi/controlla.sh" "$R/anathema" "$R/radice" || echo "  diritti: controllo non riuscito (si va avanti)"
+fi
 (cd "$R/radice" && find . -type f -printf '%s\t%p\n' | sort -k2)
