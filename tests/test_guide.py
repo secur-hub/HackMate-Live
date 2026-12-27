@@ -1426,21 +1426,40 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("mai provato su macOS 27 con una scheda vera", seen["choice"])
         self.assertIn(("intel", "skl", "wifi", False, False, ""), calls)
 
-    def _wifi_write(self, steps):
+    def test_intel_anathema_wifi_choice(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            await pilot.press("down", "enter")
+            await pilot.pause(0.3)
+        # intel_plan() dà network="anawifi" con la 9560 del NUC8 e la sua Ethernet Intel: la guida li aggiunge da sola
+        calls = self._intel(steps, intel=dict(self.INTEL, network="anawifi", network_id="8086:15be", wifi="9df0",
+                                              wifi_driver="anathema"), ready=True)
+        self.assertIn("ho trovato il Wi-Fi Intel (9df0) e la scheda Ethernet Intel", seen["choice"])
+        self.assertIn("driver di Anathema", seen["choice"])
+        self.assertIn(("intel", "skl", "anawifi", False, False, ""), calls)
+
+    def _wifi_write(self, steps, rete="wifi", seen=None):
         """«Installa su un disco» with the Wi-Fi in the loader; steps(app, pilot) answers the Wi-Fi questions."""
         guide = self.guide
-        calls = self._hana(opened=True, built=True, intel=dict(self.INTEL, wifi="24fd"),
-                           intel_on={"modello": "skl", "rete": "wifi", "metal": "0"})
+        calls = self._hana(opened=True, built=True, intel=dict(self.INTEL, wifi="24fd" if rete == "wifi" else "9df0"),
+                           intel_on={"modello": "skl", "rete": rete, "metal": "0"})
+        ready = {"wifi": "il Wi-Fi Intel con gli adattatori", "anawifi": "il Wi-Fi Intel con il driver di Anathema"}[rete]
 
         async def go():
             app = guide.Guide()
             async with app.run_test(size=(120, 50)) as pilot:
                 await pilot.pause(0.5)
                 await self._open_hana(app, pilot)
-                self.assertIn("il Wi-Fi Intel con gli adattatori", " ".join(self._texts(app.screen).split()))
+                self.assertIn(ready, " ".join(self._texts(app.screen).split()))
                 app.screen.query_one("#primary").press()
                 await pilot.pause(0.4)
                 self.assertIn("A quale Wi-Fi", self._texts(app.screen))
+                if seen is not None:
+                    seen["question"] = " ".join(self._texts(app.screen).split())
                 await steps(app, pilot)
                 if not isinstance(app.screen, guide.ChoiceModal):
                     return
@@ -1467,6 +1486,13 @@ class GuideFlow(unittest.TestCase):
     def test_wifi_network_goes_to_the_disk(self):
         self.assertEqual(self._wifi_write(self._wifi_answer("parola segreta")), [
             ("start", "scrivi", "/dev/sdc", False, {"HML_WIFI_SSID": "Casa & figli", "HML_WIFI_CHIAVE": "parola segreta"})])
+
+    def test_anathema_wifi_network_goes_to_the_disk_too(self):
+        """HML_RETE=anawifi (the NUC8's 9560): the same questions, the same variables for «scrivi»."""
+        seen = {}
+        self.assertEqual(self._wifi_write(self._wifi_answer("parola segreta"), rete="anawifi", seen=seen), [
+            ("start", "scrivi", "/dev/sdc", False, {"HML_WIFI_SSID": "Casa & figli", "HML_WIFI_CHIAVE": "parola segreta"})])
+        self.assertIn("sudo sysctl -w net.anxwifi.ssid=", seen["question"], "the network can also change from macOS")
 
     def test_wifi_wrong_password_writes_nothing(self):
         self.assertEqual(self._wifi_write(self._wifi_answer("corta")), [])

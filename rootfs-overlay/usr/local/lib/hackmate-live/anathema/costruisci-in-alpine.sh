@@ -19,7 +19,8 @@
 #   costruisci-in-alpine.sh intel       rifà solo il caricatore di una copia già pronta, con in più i driver grafici Intel
 #                                       di Tahoe (intel/chiavetta-intel.sh, copiato nella ISO da tools/ricerca-igpu):
 #                                       HML_MODELLO, HML_IGPU, HML_HDMI, HML_RETE (0, 1 Intel, re Realtek, alc
-#                                       Killer/Atheros, wifi adattatori USB e Wi-Fi Intel), HML_MEMORIA (meno memoria
+#                                       Killer/Atheros, wifi adattatori USB e Wi-Fi Intel con itlwm, anawifi Ethernet
+#                                       Intel e Wi-Fi Intel 9260/9560/AX2xx con il driver di Anathema), HML_MEMORIA (meno memoria
 #                                       riservata, per i portatili con 32 MB); vuole LICENZE_APPLE=AGREE. Il disco
 #                                       con macOS non cambia; il caricatore di prima resta in stick.img.originale.
 #                                       HML_METAL=1: prepara anche i pezzi Metal Intel di Tahoe (intel/metal-pezzi.sh);
@@ -37,7 +38,7 @@
 #                                       «intel» prende da lì quello giusto, senza Internet e senza scaricare da Apple.
 #                                       Con HML_AUDIO (spento di base) anche ogni caricatore con quel driver audio, in più.
 #                                       HML_CORREDO_PIU: caricatori in più per combinazioni precise di rete e audio
-#                                       («modello|piattaforma|hdmi|memoria|rete|audio», rete 0, 1, re o alc).
+#                                       («modello|piattaforma|hdmi|memoria|rete|audio», rete 0, 1, re, alc, wifi o anawifi).
 #
 # Gira come root in un contenitore Alpine 3.25 con /work montato (almeno 100 GB per "completa").
 # Variabili:
@@ -409,9 +410,13 @@ if [ "$FASE" = scrivi ]; then
 		passo usb-processori cpu_caricatore "$DEV@@20480" || { echo "processori non cambiati: il disco parte con quelli di prima"; }
 	fi
 	sync
-	# il nome e la password del Wi-Fi vanno solo qui, nel disco appena scritto: l'area di lavoro può essere la chiavetta
+	# il nome e la password del Wi-Fi vanno solo qui, nel disco appena scritto: l'area di lavoro può essere la chiavetta.
+	# itlwm (rete=wifi) li legge dal suo Info.plist nella collezione, il driver di Anathema (rete=anawifi) dagli
+	# argomenti di avvio (\anathema\xargs.txt)
 	if [ -n "${HML_WIFI_SSID:-}" ]; then
-		passo usb-wifi python3 -I "$(cd "$(dirname "$0")" && pwd)/wifi-rete.py" disco "$DEV@@20480" \
+		wifi_script=wifi-rete.py
+		grep -qx 'rete=anawifi' "$M/intel.txt" 2>/dev/null && wifi_script=wifi-anathema.py
+		passo usb-wifi python3 -I "$(cd "$(dirname "$0")" && pwd)/$wifi_script" disco "$DEV@@20480" \
 			|| { echo "rete Wi-Fi non aggiunta: riscrivi il disco, anche senza rete"; exit 7; }
 		sync
 	fi
@@ -503,7 +508,7 @@ if [ "$FASE" = intel ]; then
 		echo "uno solo, perché tutti e due vogliono lo stesso controller audio"; exit 3 ;; esac
 	[ -f "$M/stick/stick.img" ] && [ -f "$M/target_uuid" ] || { echo "manca una copia pronta (stick.img e target_uuid)"; exit 2; }
 	case ${HML_PORTATILE:-} in ''|0|1) ;; *) echo "HML_PORTATILE: vuoto (da solo), 0 o 1"; exit 3 ;; esac
-	case ${HML_RETE:-0} in 0|1|re|alc|wifi) ;; *) echo "HML_RETE: 0, 1 (Intel), re (Realtek), alc (Killer/Atheros) o wifi (adattatori USB e Wi-Fi Intel)"; exit 3 ;; esac
+	case ${HML_RETE:-0} in 0|1|re|alc|wifi|anawifi) ;; *) echo "HML_RETE: 0, 1 (Intel), re (Realtek), alc (Killer/Atheros), wifi (adattatori USB e Wi-Fi Intel con itlwm) o anawifi (Wi-Fi Intel con il driver di Anathema)"; exit 3 ;; esac
 	con_titoli() {  # il registro completo va in logs/PASSO.log; i titoli dei pezzi anche in quello principale
 		HML_RICERCA=$INTEL bash "$@" 2>&1 | while IFS= read -r riga; do
 			printf '%s\n' "$riga"

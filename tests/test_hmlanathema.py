@@ -452,7 +452,8 @@ class PersonalCopy(Build):
 
 class IntelDrivers(Build):
     PLAN = {"model": "skl", "platform": "59120000", "hdmi": "D", "name": "HD 530", "laptop": False, "simulated": True,
-            "network": "1", "network_id": "8086:15b8", "wifi": "", "audio": "", "audio_codec": "", "memory": "", "needs_mb": 0,
+            "network": "1", "network_id": "8086:15b8", "wifi": "", "wifi_driver": "", "audio": "", "audio_codec": "",
+            "memory": "", "needs_mb": 0,
             "stolen_mb": 64, "metal": "desktop"}
 
     def setUp(self):
@@ -467,11 +468,13 @@ class IntelDrivers(Build):
         from hwprobe import igpu
         real_avx2, hana._avx2 = hana._avx2, lambda: True
         self.addCleanup(setattr, hana, "_avx2", real_avx2)
-        saved = igpu.collect, igpu.is_laptop, igpu.ethernet_anathema, hana._audio_plan, igpu.wifi_itlwm
+        saved = igpu.collect, igpu.is_laptop, igpu.ethernet_anathema, hana._audio_plan, igpu.wifi_itlwm, igpu.wifi_anathema
         self.addCleanup(lambda: [setattr(igpu, k, v) for k, v in zip(("collect", "is_laptop", "ethernet_anathema"),
                                                                     saved)] + [setattr(hana, "_audio_plan", saved[3]),
-                                                                               setattr(igpu, "wifi_itlwm", saved[4])])
+                                                                               setattr(igpu, "wifi_itlwm", saved[4]),
+                                                                               setattr(igpu, "wifi_anathema", saved[5])])
         igpu.wifi_itlwm = lambda root="/": ""
+        igpu.wifi_anathema = lambda root="/": ""
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x1912"}, "errors": [], "hdmi_outputs": "D",
                                                          "stolen_mb": 64}
         igpu.is_laptop = lambda root="/": False
@@ -491,13 +494,23 @@ class IntelDrivers(Build):
         self.assertEqual(hana.intel_plan(), dict(self.PLAN, opengl=True))
         # a Wi-Fi that only itlwm drives: "wifi" also covers the Intel Ethernet (M27_NET=1) and USB adapters
         igpu.wifi_itlwm = lambda root="/": "24fd"
-        self.assertEqual(hana.intel_plan(), dict(self.PLAN, network="wifi", wifi="24fd", opengl=True))
+        self.assertEqual(hana.intel_plan(), dict(self.PLAN, network="wifi", wifi="24fd", wifi_driver="itlwm", opengl=True))
         igpu.ethernet_anathema = lambda root="/": {"driver": "re", "rete": "re", "id": "10ec:8168"}
         self.assertEqual(hana.intel_plan()["network"], "re", "a Realtek card wins: re and wifi do not go together")
         igpu.ethernet_anathema = lambda root="/": {}
         self.assertEqual(hana.intel_plan()["network"], "wifi")
         igpu.wifi_itlwm = lambda root="/": ""
         self.assertEqual(hana.intel_plan()["network"], "")
+        # a Wi-Fi that Anathema's own driver drives (the NUC8's 9560): "anawifi", with the Intel Ethernet if there is one
+        igpu.wifi_anathema = lambda root="/": "9df0"
+        self.assertEqual(hana.intel_plan()["network"], "anawifi")
+        igpu.ethernet_anathema = lambda root="/": {"driver": "em", "rete": "1", "id": "8086:15be"}
+        self.assertEqual(hana.intel_plan(), dict(self.PLAN, network="anawifi", network_id="8086:15be", wifi="9df0",
+                                                 wifi_driver="anathema", opengl=True))
+        igpu.ethernet_anathema = lambda root="/": {"driver": "re", "rete": "re", "id": "10ec:8168"}
+        self.assertEqual(hana.intel_plan()["network"], "re", "a Realtek card wins here too")
+        igpu.ethernet_anathema = lambda root="/": {}
+        igpu.wifi_anathema = lambda root="/": ""
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x5912"}, "errors": ["VBT"]}
         self.assertEqual(hana.intel_plan()["hdmi"], "BCD", "BIOS table not read")
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x5916"}, "errors": [], "stolen_mb": 32}
@@ -527,6 +540,9 @@ class IntelDrivers(Build):
         self.assertFalse(hana.intel_ready(dict(self.PLAN, needs_mb=34)))
         self.kit("skl_59120000_D_intera_retewifi.img.zst")
         self.assertTrue(hana.intel_ready(self.PLAN, network="wifi"))
+        self.assertFalse(hana.intel_ready(self.PLAN, network="anawifi"))
+        self.kit("skl_59120000_D_intera_reteanawifi.img.zst")
+        self.assertTrue(hana.intel_ready(self.PLAN, network="anawifi"))
         (hana.work_dir() / "metal/.pronto").write_text("altra versione")
         self.assertFalse(hana.intel_ready(self.PLAN, metal=True))
         self.assertTrue(hana.intel_ready(self.PLAN))

@@ -1073,11 +1073,13 @@ class AnathemaScreen(StepScreen):
                                          ("l'OpenGL accelerato (sperimentale)", gl_on),
                                          ("la rete Ethernet", net_on and on.get("rete") != "wifi"),
                                          ("il Wi-Fi Intel con gli adattatori Ethernet USB", on.get("rete") == "wifi"),
+                                         ("il Wi-Fi Intel con il driver di Anathema", on.get("rete") == "anawifi"),
                                          ("i driver da portatile", on.get("portatile") == "1"), ("l'audio", audio_on)) if yes]
             extra_en = ["The Intel graphics drivers"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
                                          ("accelerated OpenGL (experimental)", gl_on),
                                          ("Ethernet networking", net_on and on.get("rete") != "wifi"),
                                          ("Intel Wi-Fi with USB Ethernet adapters", on.get("rete") == "wifi"),
+                                         ("Intel Wi-Fi with Anathema's driver", on.get("rete") == "anawifi"),
                                          ("the laptop drivers", on.get("portatile") == "1"), ("sound", audio_on)) if yes]
             lines.append(f"{s.badge('ok')} " + L(
                 "[b]Sono pronti " + " e ".join(", ".join(extra_it).rsplit(", ", 1)) + ".[/b] Valgono "
@@ -1173,6 +1175,15 @@ class AnathemaScreen(StepScreen):
                                "macOS 27 with a real card; the Wi-Fi network is chosen when you install. USB to Ethernet "
                                "adapters with Realtek (RTL8153, RTL8156) or ASIX (AX88179) chips work too, plugged in before "
                                "power-on."))
+            elif plan.get("network") == "anawifi":
+                ids = f" ({plan['wifi']})" if plan.get("wifi") else ""
+                cable = L(" e la scheda Ethernet Intel", " and the Intel Ethernet card") if plan.get("network_id") else ""
+                found.append(L(f"Rete: ho trovato il Wi-Fi Intel{ids}{cable} e li aggiungo da solo; il Wi-Fi con il driver "
+                               "di Anathema, mai provato su macOS 27 con una scheda vera (solo schede finte in un "
+                               "simulatore). La rete Wi-Fi si sceglie quando installi.",
+                               f"Network: I found the Intel Wi-Fi{ids}{cable} and add them by myself; the Wi-Fi with "
+                               "Anathema's driver, never tested on macOS 27 with a real card (only emulated cards in a "
+                               "simulator). The Wi-Fi network is chosen when you install."))
             elif plan.get("network"):
                 card = {"re": "Realtek", "alc": "Killer/Atheros"}.get(plan["network"], "Intel")
                 ids = f" ({plan['network_id']})" if plan.get("network_id") else ""
@@ -1464,7 +1475,8 @@ class AnathemaScreen(StepScreen):
 
     def _ask_write(self) -> None:
         """Se nel caricatore c'è il Wi-Fi, prima la rete a cui si collegherà macOS 27; poi il disco."""
-        if self._intel_on.get("rete") != "wifi":
+        rete = self._intel_on.get("rete")
+        if rete not in hana.WIFI_NETWORKS:
             self._ask_disk()
             return
 
@@ -1500,7 +1512,15 @@ class AnathemaScreen(StepScreen):
             L("In macOS 27 questo Wi-Fi si vede come una scheda Ethernet e la rete si sceglie qui. Nome e password restano "
               "scritti in chiaro sul disco di macOS 27, non su questa chiavetta. Per cambiarli si installa di nuovo.",
               "macOS 27 sees this Wi-Fi as an Ethernet card, so the network is chosen here. Name and password stay in "
-              "plain text on the macOS 27 disk, not on this stick. To change them, install again.")), chosen)
+              "plain text on the macOS 27 disk, not on this stick. To change them, install again.") if rete == "wifi" else
+            L("In macOS 27 questo Wi-Fi si vede come una scheda Ethernet e la rete si sceglie qui. Nome e password restano "
+              "scritti in chiaro sul disco di macOS 27 (negli argomenti di avvio), non su questa chiavetta. Per cambiarli: "
+              "installa di nuovo, oppure nel Terminale di macOS sudo sysctl -w net.anxwifi.ssid=\"NOME\" "
+              "net.anxwifi.psk=\"PASSWORD\" (vale fino al riavvio).",
+              "macOS 27 sees this Wi-Fi as an Ethernet card, so the network is chosen here. Name and password stay in "
+              "plain text on the macOS 27 disk (in the boot arguments), not on this stick. To change them: install "
+              "again, or in the macOS Terminal sudo sysctl -w net.anxwifi.ssid=\"NAME\" net.anxwifi.psk=\"PASSWORD\" "
+              "(lasts until restart).")), chosen)
 
     def _ask_disk(self, extra: dict | None = None) -> None:
         disks = hana.install_targets()

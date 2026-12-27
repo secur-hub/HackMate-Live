@@ -142,14 +142,14 @@ class Scripts(unittest.TestCase):
     def test_bigger_driver_list_for_laptops_and_wifi(self):
         """F24: with Wi-Fi, USB adapters, sound and laptop drivers the prelink plist outgrows kcbuild.py's 512 KB."""
         text = CHIAVETTA.read_text(encoding="utf-8")
-        self.assertIn('if [ "$PORTATILE" = 1 ] || [ "${HML_RETE:-0}" = wifi ]; then', text)
+        self.assertIn('if [ "$PORTATILE" = 1 ] || [ "${HML_RETE:-0}" = wifi ] || [ "${HML_RETE:-0}" = anawifi ]; then', text)
         self.assertIn("sed -i 's/^    PLIST_RESERVE = 0x80000$/    PLIST_RESERVE = 0x100000/' tools/kcbuild.py", text)
         self.assertLess(text.index("PLIST_RESERVE = 0x100000"), text.index('(cd "$P" && ./70-stick-portable.sh)'))
 
     def test_wifi_network_value(self):
         text = CHIAVETTA.read_text(encoding="utf-8")
         self.assertIn("wifi) export M27_NET=1 M27_NET_URE=1 M27_NET_AXEN=1;", text)
-        self.assertRegex(text, r"case \$\{HML_RETE:-0\} in 0\|1\|re\|alc\|wifi\) ;;")
+        self.assertRegex(text, r"case \$\{HML_RETE:-0\} in 0\|1\|re\|alc\|wifi\|anawifi\) ;;")
 
     def test_corredo_name_with_explicit_laptop_value(self):
         text = COSTRUISCI.read_text(encoding="utf-8")
