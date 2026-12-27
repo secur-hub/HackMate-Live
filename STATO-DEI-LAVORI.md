@@ -2507,6 +2507,14 @@ copia completa di macOS fatta con `d7a1104`** (5 ore, non lanciata). Le prove ve
 - Run, tutte riuscite: `51998917270` senza foto (grigio `aaa=55%`); `52006786085` e `52013555329` con foto (98% e 95% acceso). sha256 degli zip: `b72f5897…475b9c`, `6e4223f7…306882`, `25040e22…817c3d`.
 - Da misurare, in una run senza foto, quando arriva la copia del video rispetto al primo fotogramma: se arriva tardi, è una corsa nei tempi fra la copia del blitter (o il suo avviso di fine) e la prima composizione. Da guardare a parte un comando blitter 0x53 saltato in tutte le run.
 
+**Indicazioni di F per la chiavetta nuova di A41 (27/12, `chiavetta/amico-z270-safari`).**
+- Copia `51586887077`: `PERSONALE-cifrato-anathema-risultato-finale` (con `trustcache.bin`) e `PERSONALE-cifrato-anathema-programmi-ricompilati` validi fino al 24/03/2027.
+- Collezione e lista: partire da `prova/f3`, prendere da F2 `lista-fiducia.py` e il controllo della coppia caricatore/versione.
+- `root27` fino a dopo il passo 81 (versione di F1), solo se si rifà la copia.
+- Metal con la lista accesa: `HML_ADATTATORE_NEL_DRIVER=1` senza `--inserisci` e senza `DYLD_INSERT_LIBRARIES`, anche in `metal-installa.py` e nello script della live (F11, F15, F16).
+- Lista dei pezzi Metal (`lista_pezzi`): non serve con `d7a1104` (F15 `51770778763`); meglio lasciarla fuori.
+- Da lasciare fuori: le opzioni del simulatore (F8-F20, `hml-igd*`) e le correzioni di D per il panic EL[0], che erano del simulatore. Sul PC vero la HD 530 è già vista come 0x5912 con Metal 3: tenere lo stesso device-id.
+
 **F14 (25/12): F12 e F13 uniti, e immagini dello schermo cifrate.** Ramo `prova/f14`, da `prova/f13` più i cinque commit di F12, ultimo commit `98bbf49`, non unito.
 - `attribuzione=on` conta anche i disegni degli shader veri. `prova-3d` e `prova-eu` passano.
 - Opzione nuova `salva-schermo=PERCORSO`, spenta di base: un PPM del piano mostrato ogni 5 min, più l'ultima immagine.
