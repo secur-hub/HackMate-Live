@@ -3626,6 +3626,63 @@ static EuProg *eu_build(const uint8_t *code, uint32_t max, int stage, GHashTable
     return p;
 }
 
+/* eu-traccia (F21): un kernel seguito che non si esegue. Pagine di memoria del kernel (tradotte o no, tutte a zero),
+ * la prima istruzione con l'opcode 0 (memoria a zero) e le 16 istruzioni prima di lei, poi le ultime decodificate. */
+static void eu_bad_kernel_note(HmlIgd *s, GtCtx *c, uint64_t addr, const uint8_t *code, uint32_t kmax, EuProg *p,
+                               int stage)
+{
+    uint32_t pages = 0, unmapped = 0, zero = 0, first_un = UINT32_MAX, first_zero = UINT32_MAX;
+    uint64_t pa0 = 0, pa_prev = 0;
+    uint32_t breaks = 0;
+    for (uint32_t off = 0; off < kmax; off += 4096) {
+        uint64_t va = (addr & ~0xFFFull) + off, pa = 0;
+        pages++;
+        if (!gt_xlate(s, c, false, va, &pa)) {
+            unmapped++;
+            first_un = MIN(first_un, off);
+        } else {
+            if (!off) {
+                pa0 = pa;
+            } else if (pa != pa_prev + 4096) {
+                breaks++;
+            }
+            pa_prev = pa;
+        }
+        bool z = true;
+        uint32_t from = off ? off - (uint32_t)(addr & 0xFFF) : 0, to = MIN(kmax, off + 4096 - (uint32_t)(addr & 0xFFF));
+        for (uint32_t i = from; i < to && z; i++) {
+            z = !code[i];
+        }
+        if (z && from < to) {
+            zero++;
+            first_zero = MIN(first_zero, from);
+        }
+    }
+    int op0 = -1;
+    for (int i = 0; i < p->n; i++) {
+        if (p->ins[i].op == 0x7E && p->ins[i].sfid == 0xFF) {
+            op0 = i;
+            break;
+        }
+    }
+    SAY("eu traccia kernel %s %016" PRIx64 " non eseguibile (%s): indirizzo %#" PRIx64 " (fisico %#" PRIx64 "), %u pagine "
+        "lette, non tradotte %u (la prima a +%#x), tutte a zero %u (la prima a +%#x), salti fisici %u; prima istruzione "
+        "con opcode 0 a +%#x; istruzioni %d", stage ? "PS" : "VS", p->hash, p->why, addr, pa0, pages, unmapped,
+        first_un == UINT32_MAX ? 0 : first_un, zero, first_zero == UINT32_MAX ? 0 : first_zero, breaks,
+        op0 >= 0 ? p->ins[op0].boff : 0, p->n);
+    int from = op0 >= 0 ? MAX(0, op0 - 16) : MAX(0, p->n - 16), to = op0 >= 0 ? MIN(p->n, op0 + 2) : p->n;
+    for (int i = from; i < to; i++) {
+        const EuIns *in = &p->ins[i];
+        uint32_t w[4] = { 0 };
+        memcpy(w, code + in->boff, MIN(16, (int)(kmax - in->boff)));
+        SAY("eu traccia kernel %016" PRIx64 " +%#06x %s(%d)%s%s sfid %d desc %08x salti %d/%d %s; parole %08x %08x %08x %08x",
+            p->hash, in->boff, in->op == 0x7E && in->sfid == 0xFF ? "opcode0" : eu_opname(in->op), in->n,
+            in->eot ? " EOT" : "", in->pred ? " pred" : "", in->op >= 0x31 && in->op <= 0x34 ? in->sfid : -1,
+            in->desc, in->jip, in->uip, in->bad ? in->bad : "", w[0], w[1], in->ilen == 16 ? w[2] : 0,
+            in->ilen == 16 ? w[3] : 0);
+    }
+}
+
 static EuProg *eu_prog(HmlIgd *s, GtCtx *c, Eu *e, uint64_t addr, D3Kernel *k, int stage)
 {
     uint64_t key = k->hash ^ (stage ? 0x9E3779B97F4A7C15ull : 0) ^ ((uint64_t)k->size << 48);
@@ -3651,6 +3708,13 @@ static EuProg *eu_prog(HmlIgd *s, GtCtx *c, Eu *e, uint64_t addr, D3Kernel *k, i
     p = eu_build(code, kmax, stage, e->miss, s->eu_salti);
     p->key = key;
     p->hash = k->hash;
+    if (p->bad && s->eu_trace) {                                /* F21: perché un kernel seguito non si esegue */
+        char hx[20];
+        snprintf(hx, sizeof(hx), "%016" PRIx64, k->hash);
+        if (strstr(s->eu_trace, hx)) {
+            eu_bad_kernel_note(s, c, addr, code, kmax, p, stage);
+        }
+    }
     g_hash_table_insert(e->progs, &p->key, p);
     if (stage) {
         e->nprog_ps++;
