@@ -14,9 +14,9 @@ on:
         type: string
         default: ""
       copia_da:
-        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale. 51586887077 = Anathema d7a1104 con la lista di fiducia e Safari (quella di questo ramo); 51178794578 = installer-v0.1.0"
         type: string
-        default: "51178794578"
+        default: "51586887077"
       minuti:
         description: "Per quanti minuti far girare macOS"
         type: string
@@ -106,6 +106,10 @@ on:
         description: "Processori di macOS (A36, tools/ricerca-cpu/a36): vuoto o 1 = come sempre (-smp 1 e cpus=1 negli argomenti di avvio); N = -smp N con 1 socket, N core e 1 thread, e niente cpus= (HML_CPUS=0 in chiavetta-intel.sh, anche con strada=live); CxT = C core da T thread ciascuno (4x2 = 8 processori, come un i7 con Hyper-Threading). Con un numero mette nel disco anche il servizio cpu.sh (righe HMLCPU sulla seriale), se c'è anathema-media (metal acceso)"
         type: string
         default: ""
+      disco:
+        description: "Grandezza del disco finto in GB (file sparso). Con più di 40 la live allunga la partizione e mette il servizio che allarga il contenitore APFS al primo avvio (disco intero, A41); in più il servizio di controllo di A41 (righe HMLA41: Safari, disco, rete)"
+        type: string
+        default: "40"
       tentativo:
         description: "Numero del tentativo (la prova si rilancia da sola se GitHub le dà una macchina Intel)"
         type: string
@@ -120,7 +124,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
-      ANATHEMA_REV: 808393528dd1d0b67622ff80588ea7dceb16d011   # installer-v0.1.0
+      # la versione di Anathema segue la copia: 51178794578 è fatta con installer-v0.1.0, le altre (51586887077) con il
+      # loro main d7a1104 (lista di fiducia nella collezione, caricatore e collezione in coppia, Safari)
+      ANATHEMA_REV: ${{ github.event.inputs.copia_da == '51178794578' && '808393528dd1d0b67622ff80588ea7dceb16d011' || 'd7a1104c9a0aab6875da7c0f14e9742f0544db77' }}
+      DISCO: ${{ github.event.inputs.disco || '40' }}
       COPIA_DA: ${{ github.event.inputs.copia_da }}
       MINUTI: ${{ github.event.inputs.minuti }}
       LSPCON: ${{ github.event.inputs.lspcon || 'ls' }}
@@ -178,7 +185,7 @@ jobs:
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
               -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f chipset="$CHIPSET" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f audio="$AUDIO" -f strada="${{ github.event.inputs.strada || 'ricerca' }}" -f codec_analogico="${{ github.event.inputs.codec_analogico || 'alc892' }}" \
-              -f cpu="$CPU_PROVA" -f tentativo=$((TENTATIVO + 1))
+              -f cpu="$CPU_PROVA" -f disco="$DISCO" -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
             echo "::error::Sei macchine sbagliate di fila: riprova più tardi."
@@ -193,6 +200,8 @@ jobs:
         run: |
           [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
           case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          case "$DISCO" in ''|*[!0-9]*) echo "::error::disco deve essere un numero di GB"; exit 1 ;; esac
+          [ "$DISCO" -ge 40 ] && [ "$DISCO" -le 2000 ] || { echo "::error::disco: da 40 a 2000 GB"; exit 1; }
           ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
           # cpu (A36): -smp per QEMU e HML_CPUS per la chiavetta; vuoto o 1 = come sempre
           case "$CPU_PROVA" in
@@ -372,12 +381,15 @@ jobs:
           HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
         run: |
           set -o pipefail
-          truncate -s 40G /work/usb.raw
+          truncate -s "${DISCO}G" /work/usb.raw
           loop=$(sudo losetup --find --show /work/usb.raw)
           sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
             -v "$([ "$STRADA" = live ] && echo /work/hml || echo "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema"):/hml:ro" alpine:3.25 \
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
           [ "$METAL" != live ] || cut -c1-300 /work/logs/usb-metal.log
+          # disco intero (A41): partizione 2 allungata e servizio nel volume, solo con la strada della live
+          if [ -f /work/logs/usb-disco-intero.log ]; then echo "== disco intero"; cut -c1-300 /work/logs/usb-disco-intero.log; fi
+          sudo sgdisk -p "$loop" | tail -4
           sudo losetup -d "$loop"
           if [ "$METAL" != no ] && [ "$METAL" != live ]; then
             echo "== Metal: pezzi nel disco (apfs-edit)"
@@ -504,6 +516,29 @@ jobs:
             put /usr/local/hml-cpu/cpu.sh --from "$PWD/tools/ricerca-cpu/a36/cpu.sh" --mode 755 --owner 0:0 \
             put $P --from "$PWD/tools/ricerca-cpu/a36/org.hackmate.cpu-a36.plist" --mode 644 --owner 0:0 | tail -3
           for f in /usr/local/hml-cpu/cpu.sh $P; do echo "   $f: $(sudo "$AMM" apfs-edit "$dove" --volume M27 stat "$f" 2>&1 | head -1 | cut -c1-150)"; done
+
+      - name: "A41: servizio di controllo (Safari, disco, rete) nel disco"
+        if: env.DISCO != '40'
+        run: |
+          AMM=/work/metal/anathema-media; dove=
+          [ -x "$AMM" ] || AMM=/work/kci/src/target/release/anathema-media
+          [ -x "$AMM" ] || { echo "::warning::manca anathema-media: niente servizio HMLA41"; exit 0; }
+          for n in 1 2 3 4 5; do
+            v=$(sudo "$AMM" apfs-edit "/work/usb.raw@p$n" 2>/dev/null || true)
+            case "$v" in *M27*) dove="/work/usb.raw@p$n"; break ;; esac
+          done
+          [ -n "$dove" ] || { echo "::warning::volume M27 non trovato: niente servizio HMLA41"; exit 0; }
+          ops=
+          for d in /usr/local /usr/local/hml-a41 /Library/LaunchDaemons; do
+            sudo "$AMM" apfs-edit "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || ops="$ops mkdir $d --mode 755 --owner 0:0"
+          done
+          P=/Library/LaunchDaemons/org.hackmate.controlli-a41.plist
+          sudo "$AMM" apfs-edit "$dove" --volume M27 $ops \
+            put /usr/local/hml-a41/controlli.sh --from "$PWD/tools/ricerca-desktop/a41/controlli.sh" --mode 755 --owner 0:0 \
+            put $P --from "$PWD/tools/ricerca-desktop/a41/org.hackmate.controlli-a41.plist" --mode 644 --owner 0:0 | tail -3
+          for f in /usr/local/hml-a41/controlli.sh $P /usr/local/hackmate/allarga-disco.sh /Library/LaunchDaemons/org.hackmate.allarga-disco.plist; do
+            echo "   $f: $(sudo "$AMM" apfs-edit "$dove" --volume M27 stat "$f" 2>&1 | head -1 | cut -c1-150)"
+          done
 
       - name: macOS 27 con la finta Iris Plus 655 (registro del kernel e del monitor)
         run: |
@@ -688,6 +723,14 @@ jobs:
             echo "== più processori: programmi in crash"
             sudo cat serial-giro*.log serial.log 2>/dev/null | grep -aE "m27aot-crash\[|Segmentation|EXC_BAD|abort\(\)|_dispatch_alloc" | awk '!s[$0]++' | cut -c1-300 | head -40 || true
             echo "== più processori: QEMU, processori virtuali all'ultimo minuto"; sudo cat cpu-tutte.txt 2>/dev/null | grep -v "^QEMU\|^(qemu)" | head -20 || true
+          fi
+          # Anathema nuovo (come prova/f11): caricatore, lista dei programmi di sistema, AnathemaAMFI (regole, rifiuti)
+          echo "== Anathema: caricatore, lista di fiducia e AnathemaAMFI"
+          grep -aiE "anathema-xboot|trust list|trust cache|AnathemaAMFI|anx_no_trust_list|anx_ent_refuse|anx_tc_platform|EXEC REFUSED|would be refused|takes over the AMFI" serial.log | grep -av "AMFIEntitlementGetBool" | awk '!s[$0]++' | cut -c1-300 | head -80 || true
+          echo "programmi segnati di piattaforma (righe): $(grep -ac 'platform binary by trust cache' serial.log); fuori lista con diritti riservati: $(grep -ac 'not platform code' serial.log); EXEC REFUSED: $(grep -ac 'EXEC REFUSED' serial.log)"
+          if grep -aq 'HMLA41\|HMLDISCO' serial.log; then
+            echo "== A41: disco intero (servizio allarga-disco, righe HMLDISCO)"; grep -a 'HMLDISCO' serial.log | cut -c1-300 | awk '!s[$0]++' | head -80
+            echo "== A41: controlli (Safari, disco, rete, processori; righe HMLA41)"; grep -a 'HMLA41' serial.log | cut -c1-300 | awk '!s[$0]++' | head -400
           fi
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220

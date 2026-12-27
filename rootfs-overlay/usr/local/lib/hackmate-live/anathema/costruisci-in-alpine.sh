@@ -87,23 +87,130 @@ metal_disco() {  # metal_disco DISCO CARTELLA: i pezzi Metal nel disco con macOS
 	[ $rc = 3 ] || [ $rc = 0 ] || return 1
 	python3 -I "$intel/metal-installa.py" --am "$am" --img "$dev" --radice "$W/metal/radice" \
 		--togli-fix39 --togli-fix65 --tieni-ca OCCLUSION_CULLING --coredisplay useIOP=YES --coredisplay useIOP_onIG=YES \
-		--inserisci /usr/lib/HMLMetalAdattatore.dylib --ambiente HML_METAL_TRACCIA=1 \
+		$(adattatore_inserisci) --ambiente HML_METAL_TRACCIA=1 \
 		--ambiente HML_METAL_REGISTRO=/private/var/tmp/HMLMetal.log || return 1
 	python3 -I "$intel/metal-iop.py" --am "$am" --img "$dev" || return 1
 	sync
 }
+# L'adattatore Metal (HMLMetalAdattatore, i 12 metodi tolti in macOS 27) arriva in WindowServer in due modi:
+# - «inserito»: DYLD_INSERT_LIBRARIES nel plist di WindowServer (Anathema fino alla 0.1.2: prove R4, F7, A39);
+# - «driver»: il driver Metal rifirmato lo chiede lui fra le sue librerie (LC_LOAD_WEAK_DYLIB, HML_ADATTATORE_NEL_DRIVER=1).
+#   Serve dal main di Anathema d7a1104: con la lista di fiducia WindowServer è un programma di piattaforma e AnathemaAMFI
+#   gli toglie le variabili DYLD_ (F4). Provato da F6 (51605491826) e, con la lista accesa sulla HD 530, da F11 (51663470721).
+# Si sceglie dalla copia: con la lista dei programmi di sistema (trustcache.bin, che anathema-prova mette nella copia dal
+# main d7a1104) «driver», altrimenti «inserito». HML_ADATTATORE_NEL_DRIVER=0 o 1 forza la scelta. Il modo con cui i pezzi
+# sono stati fatti resta in metal/.adattatore: metal_disco lo legge da lì.
+adattatore_modo() {
+	case ${HML_ADATTATORE_NEL_DRIVER:-} in
+	1) echo driver ;;
+	0) echo inserito ;;
+	*) if [ -s "$W/m27/trustcache.bin" ]; then echo driver; else echo inserito; fi ;;
+	esac
+}
+adattatore_inserisci() {  # le opzioni di metal-installa.py per l'adattatore, secondo come sono fatti i pezzi
+	[ "$(cat "$W/metal/.adattatore" 2>/dev/null || echo inserito)" = driver ] || echo "--inserisci /usr/lib/HMLMetalAdattatore.dylib"
+}
 con_metal() {
-	if [ -f "$W/metal/.pronto" ] && [ "$(cat "$W/metal/.pronto")" = "$ANATHEMA_REV" ]; then
-		echo "pezzi Metal già pronti"; return 0
+	local modo; modo=$(adattatore_modo)
+	if [ -f "$W/metal/.pronto" ] && [ "$(cat "$W/metal/.pronto")" = "$ANATHEMA_REV" ] \
+		&& [ "$(cat "$W/metal/.adattatore" 2>/dev/null || echo inserito)" = "$modo" ]; then
+		echo "pezzi Metal già pronti (adattatore: $modo)"; return 0
 	fi
+	rm -f "$W/metal/.pronto"
 	[ ! -f "$HOME/.cargo/env" ] || . "$HOME/.cargo/env"
+	echo "adattatore Metal: $modo"
+	HML_ADATTATORE_NEL_DRIVER=$([ "$modo" = driver ] && echo 1 || echo 0) \
 	HML_RICERCA=$INTEL W=$W bash "$INTEL/metal-pezzi.sh" 2>&1 | while IFS= read -r riga; do
 		printf '%s\n' "$riga"
 		case $riga in "== "*) printf '  %s\n' "${riga#== }" >&3 ;; esac
 	done || return 1
 	# servono solo i pezzi e l'attrezzo che li scrive: via Tahoe e le cartelle di compilazione (circa 8 GB)
 	rm -rf "$W/metal/tahoe" "$W/metal/.fatto-tahoe" "$W/metal/anathema" "$W/metal/aot-target"
+	printf '%s' "$modo" >"$W/metal/.adattatore"
 	printf '%s' "$ANATHEMA_REV" >"$W/metal/.pronto"
+}
+# Disco intero. Il passo 82 di Anathema fa un disco con il contenitore APFS di circa 36 GB, e «scrivi» lo copia così com'è:
+# su un disco più grande il resto restava vuoto (sul PC di un amico macOS vedeva 35 GB su 120). Linux non sa allargare un
+# contenitore APFS, e nemmeno Anathema (anathema-media apfs-edit cambia i file, non la grandezza). Allora:
+# 1. nel volume M27 va un servizio di launchd (disco-intero/): al primo avvio macOS allarga da solo il contenitore con
+#    diskutil apfs resizeContainer <partizione> 0, scrive com'è andata in /Library/Logs/HackMate/allarga-disco.log e si
+#    toglie (se non riesce riprova ai due avvii dopo, poi si toglie lo stesso);
+# 2. la voce della partizione 2 nella tabella GPT si allunga fino all'ultimo settore usabile: stesso inizio, stesso tipo,
+#    stesso GUID e stesso nome, quindi il volume, il suo UUID e il caricatore non cambiano. A macOS resta solo da
+#    allargare il contenitore dentro la partizione.
+# Si fa solo se dopo la partizione restano almeno 2 GiB. HML_DISCO_INTERO=0 lascia il disco come prima.
+DISCO_MIN_LIBERO=4194304          # settori da 512 byte: 2 GiB
+APFS_TIPO=7C3457EF-0000-11AA-AA11-00306543ECAC
+gpt_campo() { sed -n "s/^$1: *//p" | head -n 1; }
+gpt_ultimo() { sgdisk -p "$1" | sed -n 's/.*last usable sector is \([0-9][0-9]*\).*/\1/p'; }
+disco_libero() {  # settori liberi fra la fine della partizione 2 e l'ultimo usabile
+	local fine
+	fine=$(sgdisk -i 2 "$1" | gpt_campo 'Last sector' | cut -d' ' -f1)
+	[ -n "$fine" ] || { echo 0; return; }
+	echo $(($(gpt_ultimo "$1") - fine))
+}
+allunga_partizione() {  # allunga_partizione DISCO: la partizione 2 (APFS) fino alla fine del disco, uguale per il resto
+	local dev=$1 info tipo guid inizio fine attr nome ultimo nuova dopo
+	info=$(sgdisk -i 2 "$dev") || return 1
+	tipo=$(printf '%s\n' "$info" | gpt_campo 'Partition GUID code' | cut -d' ' -f1)
+	guid=$(printf '%s\n' "$info" | gpt_campo 'Partition unique GUID')
+	inizio=$(printf '%s\n' "$info" | gpt_campo 'First sector' | cut -d' ' -f1)
+	fine=$(printf '%s\n' "$info" | gpt_campo 'Last sector' | cut -d' ' -f1)
+	attr=$(printf '%s\n' "$info" | gpt_campo 'Attribute flags')
+	nome=$(printf '%s\n' "$info" | sed -n "s/^Partition name: '\(.*\)'\$/\1/p")
+	[ "$tipo" = "$APFS_TIPO" ] || { echo "la partizione 2 non è APFS ($tipo): non la tocco"; return 1; }
+	ultimo=$(gpt_ultimo "$dev")
+	nuova=$((inizio + (ultimo - inizio + 1) / 8 * 8 - 1))       # grandezza multipla di 4 KiB, come i blocchi di APFS
+	if [ "$nuova" -le "$fine" ]; then echo "partizione 2 già fino alla fine del disco"; return 0; fi
+	echo "partizione 2: settori $inizio-$fine -> $inizio-$nuova (GUID $guid, nome «$nome»)"
+	local cmd=(sgdisk -d 2 -n "2:$inizio:$nuova" -t "2:$tipo" -u "2:$guid")
+	[ -z "$nome" ] || cmd+=(-c "2:$nome")
+	[ -z "$attr" ] || [ "$attr" = 0000000000000000 ] || cmd+=(-A "2:=:$attr")
+	"${cmd[@]}" "$dev" >/dev/null || return 1
+	dopo=$(sgdisk -i 2 "$dev") || return 1
+	[ "$(printf '%s\n' "$dopo" | gpt_campo 'Partition GUID code' | cut -d' ' -f1)" = "$tipo" ] \
+		&& [ "$(printf '%s\n' "$dopo" | gpt_campo 'Partition unique GUID')" = "$guid" ] \
+		&& [ "$(printf '%s\n' "$dopo" | gpt_campo 'First sector' | cut -d' ' -f1)" = "$inizio" ] \
+		&& [ "$(printf '%s\n' "$dopo" | gpt_campo 'Last sector' | cut -d' ' -f1)" = "$nuova" ] \
+		|| { echo "la partizione 2 riletta non è quella scritta"; return 1; }
+	sgdisk -v "$dev" | tail -n 1
+}
+servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenitore, nel volume M27 (con apfs-edit)
+	local dev=$1 qui am= dove= n r d ops=()
+	qui=$(cd "$(dirname "$0")" && pwd)/disco-intero
+	[ -f "$qui/allarga-disco.sh" ] && [ -f "$qui/org.hackmate.allarga-disco.plist" ] || { echo "manca $qui"; return 1; }
+	for r in "$W/metal/anathema-media" "$W/kci/src/target/release/anathema-media" "$SRC/target/release/anathema-media"; do
+		[ -x "$r" ] && { am=$r; break; }
+	done
+	[ -n "$am" ] || { echo "manca anathema-media (serve per scrivere nel volume di macOS)"; return 1; }
+	for n in 1 2 3 4 5; do
+		r=$("$am" apfs-edit "$dev@p$n" 2>&1 || true)
+		if printf '%s' "$r" | grep -q editable && printf '%s' "$r" | grep -q M27; then dove=$dev@p$n; break; fi
+	done
+	[ -n "$dove" ] || { echo "volume M27 non trovato"; return 1; }
+	for d in /usr/local /usr/local/hackmate /Library/LaunchDaemons /Library/Logs /Library/Logs/HackMate; do
+		"$am" apfs-edit "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || ops+=(mkdir "$d" --mode 755 --owner 0:0)
+	done
+	"$am" apfs-edit "$dove" --volume M27 "${ops[@]}" \
+		put /usr/local/hackmate/allarga-disco.sh --from "$qui/allarga-disco.sh" --mode 755 --owner 0:0 \
+		put /Library/LaunchDaemons/org.hackmate.allarga-disco.plist --from "$qui/org.hackmate.allarga-disco.plist" \
+			--mode 644 --owner 0:0 | tail -n 3 || return 1
+	for r in /usr/local/hackmate/allarga-disco.sh /Library/LaunchDaemons/org.hackmate.allarga-disco.plist; do
+		"$am" apfs-edit "$dove" --volume M27 stat "$r" >/dev/null 2>&1 || { echo "$r non è nel volume"; return 1; }
+	done
+	echo "servizio org.hackmate.allarga-disco nel volume M27 ($dove)"
+}
+disco_intero() {  # disco_intero DISCO: servizio e poi partizione; senza il servizio la partizione non si tocca
+	local libero
+	libero=$(disco_libero "$1")
+	if [ "$libero" -lt "$DISCO_MIN_LIBERO" ]; then
+		echo "il disco è grande quanto il sistema ($((libero / 2048)) MiB in più): niente da allargare"; return 0
+	fi
+	echo "dopo macOS restano $((libero / 2097152)) GiB liberi: macOS li prenderà al primo avvio"
+	servizio_disco "$1" || return 1
+	allunga_partizione "$1" || return 1
+	sync; blockdev --rereadpt "$1" 2>/dev/null || true
+	printf 'libero=%s\n' "$libero" >"$W/m27/disco-intero.txt"
 }
 # Il corredo della chiavetta completa: un caricatore già pronto per ogni variante di hwprobe/igpu.py tahoe_driver().
 corredo_varianti() {  # modello|piattaforma|uscite HDMI|memoria (tests/test_hmlanathema.py controlla che ci siano tutte)
@@ -323,6 +430,11 @@ if [ "$FASE" = scrivi ]; then
 	# riscriverlo. Prima si controlla che la cache di macOS sia quella attesa: se non lo è non si tocca niente.
 	if grep -qx 'metal=1' "$M/intel.txt" 2>/dev/null; then
 		passo usb-metal metal_disco "$DEV" "$(cd "$(dirname "$0")" && pwd)/intel" || { echo "Metal non aggiunto: riscrivi il disco, oppure togli Metal da «Driver Intel» e riscrivilo"; exit 6; }
+	fi
+	# disco intero: macOS si allarga da solo a tutto il disco al primo avvio (se non riesce, il disco parte lo stesso)
+	rm -f "$M/disco-intero.txt"
+	if [ "${HML_DISCO_INTERO:-1}" != 0 ]; then
+		passo usb-disco-intero disco_intero "$DEV" || echo "disco intero non preparato: macOS parte con circa 36 GB"
 	fi
 	# su un disco interno (SSD, NVMe, SATA) anche una voce nel menu di avvio del PC; una chiavetta USB si avvia comunque
 	# dalla voce UEFI del disco. Se non si riesce, il disco resta avviabile dal menu di avvio del firmware.

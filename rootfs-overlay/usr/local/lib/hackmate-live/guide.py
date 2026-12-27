@@ -574,6 +574,8 @@ class AnathemaScreen(StepScreen):
         "metal-pezzi": ("driver Metal per la grafica Intel", "Metal driver for the Intel graphics"),
         "usb-metal": ("driver Metal sul disco", "Metal driver on the disk"),
         "usb-processori": ("processori di macOS 27 sul disco", "macOS 27 processors on the disk"),
+        "usb-disco-intero": ("macOS a tutto il disco (finisce al primo avvio)",
+                             "macOS on the whole disk (finished at first start)"),
         "70-processori": ("processori di macOS 27 nel caricatore", "macOS 27 processors in the loader"),
     }
 
@@ -754,6 +756,7 @@ class AnathemaScreen(StepScreen):
                   "or the USB disk's UEFI entry. It is a research test: note how far it gets and whether keyboard "
                   "and mouse respond, and send the report (F9 menu → Hardware report for Anathema)."),
                 self._privacy_line(),
+                *self._disk_whole_lines(),
                 *self._login_lines(),
                 *self._intel_lines(st),
                 *([] if st.get("stick") else
@@ -778,10 +781,12 @@ class AnathemaScreen(StepScreen):
                 self._steps_text(prog), "",
                 L(f"Ora macOS 27 va installato su un disco da almeno {hs.human_size(hana.TARGET_BYTES)}: un SSD o "
                   "un disco interno libero, oppure una chiavetta da 64 GB o un disco esterno. Il disco scelto viene "
-                  "cancellato tutto e ci vanno macOS 27 e il caricatore di Anathema.",
+                  "cancellato tutto e ci vanno macOS 27 e il caricatore di Anathema. Se il disco è più grande, "
+                  "macOS prende da solo tutto lo spazio al primo avvio.",
                   f"Now macOS 27 goes onto a disk of at least {hs.human_size(hana.TARGET_BYTES)}: a free SSD or "
                   "internal disk, or a 64 GB stick or external disk. The chosen disk is erased completely and gets "
-                  "macOS 27 and Anathema's loader."),
+                  "macOS 27 and Anathema's loader. If the disk is larger, macOS takes all the space by itself at "
+                  "the first start."),
                 *self._login_lines(),
                 *self._intel_lines(st)]))
             primary.label = L("Installa su un disco", "Install on a disk")
@@ -969,6 +974,32 @@ class AnathemaScreen(StepScreen):
             "Warning: in this macOS the security protections and privacy permissions do not really work yet. A "
             "program can read your data without asking. Use it only for testing: no real passwords, personal Apple "
             "account or important documents.") + "[/]"
+
+    def _disk_whole_lines(self) -> list[str]:
+        """Dopo la scrittura: macOS si allarga da solo a tutto il disco al primo avvio (o perché no)."""
+        s = self.sym
+        whole = hana.disk_whole()
+        if whole["state"] == "ok":
+            return ["", f"{s.badge('ok')} " + L(
+                f"[b]Tutto il disco per macOS:[/b] al primo avvio macOS si allarga da solo e prende anche i "
+                f"{hs.human_size(whole['free'])} rimasti liberi (il sistema scritto ne occupa circa 36). Ci vuole "
+                "qualche minuto dopo l'accensione; poi in Impostazioni di Sistema → Generali → Archiviazione si vede "
+                "tutto il disco. Com'è andata è scritto in /Library/Logs/HackMate/allarga-disco.log.",
+                f"[b]The whole disk for macOS:[/b] at the first start macOS grows by itself and also takes the "
+                f"{hs.human_size(whole['free'])} left free (the written system takes about 36). It takes a few "
+                "minutes after power-on; then System Settings → General → Storage shows the whole disk. How it went "
+                "is written in /Library/Logs/HackMate/allarga-disco.log.")]
+        if whole["state"] == "failed":
+            return ["", f"{s.badge('warn')} " + L(
+                "[b]macOS userà solo circa 36 GB del disco:[/b] l'allargamento automatico non si è potuto preparare. "
+                "macOS funziona lo stesso; per prendere il resto, in macOS apri il Terminale e scrivi "
+                "«diskutil list», poi «sudo diskutil apfs resizeContainer diskXsY 0» con la partizione «Apple_APFS» "
+                "del disco (di solito disk0s2).",
+                "[b]macOS will use only about 36 GB of the disk:[/b] the automatic enlargement could not be prepared. "
+                "macOS works anyway; to take the rest, open Terminal in macOS and type «diskutil list», then "
+                "«sudo diskutil apfs resizeContainer diskXsY 0» with the disk's «Apple_APFS» partition (usually "
+                "disk0s2).")]
+        return []
 
     def _login_lines(self) -> list[str]:
         user, password = hana.macos_login()

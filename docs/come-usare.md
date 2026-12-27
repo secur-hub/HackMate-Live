@@ -472,6 +472,19 @@ Come procede:
    disco USB; annota fin dove arriva e manda il rapporto (F9 → «Rapporto
    hardware per Anathema»). Per ora il disco viene usato tutto: l'installazione
    accanto a Windows sullo stesso disco arriverà più avanti.
+   **macOS prende tutto il disco.** Il sistema che Anathema prepara occupa circa
+   36 GB, e Linux non sa allargare un contenitore APFS. Quando il disco scelto è
+   più grande (almeno 2 GB in più), la live allunga la partizione di macOS fino
+   alla fine del disco (stesso inizio, stesso tipo e stesso identificativo: il
+   caricatore non cambia) e mette in macOS un piccolo servizio che parte una
+   volta sola: al primo avvio, qualche minuto dopo l'accensione, fa
+   `diskutil apfs resizeContainer <partizione> 0` e poi si toglie da solo. Se
+   non riesce riprova ai due avvii dopo; poi si toglie lo stesso e macOS resta
+   com'era, con circa 36 GB. Com'è andata si legge in
+   `/Library/Logs/HackMate/allarga-disco.log` (in macOS, con Console o con
+   `cat` nel Terminale). A mano, dal Terminale di macOS: `diskutil list`, poi
+   `sudo diskutil apfs resizeContainer disk0s2 0` con la partizione
+   «Apple_APFS» del disco.
 6. **Pulizia.** «Elimina l'area di lavoro» cancella il file: lo spazio torna
    libero.
 

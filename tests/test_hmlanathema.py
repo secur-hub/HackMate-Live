@@ -799,7 +799,7 @@ class IntelScript(unittest.TestCase):
         (self.tmp / "hml/intel/metal-iop.py").write_text(log + f"sys.exit({check} if '--verifica' in sys.argv else 0)\n")
         (self.tmp / "hml/intel/metal-installa.py").write_text(log + f"sys.exit({install})\n")
         (self.tmp / "w/chiamate").write_text("")
-        prog = ('set -euo pipefail; W=w; eval "$(sed -n \'/^metal_disco() {/,/^}/p\' hml/costruisci-in-alpine.sh)"; rc=0; '
+        prog = ('set -euo pipefail; W=w; eval "$(sed -n \'/^metal_disco() {/,/^}/p;/^adattatore_inserisci() {/,/^}/p\' hml/costruisci-in-alpine.sh)"; rc=0; '
                 'metal_disco /dev/finto hml/intel || rc=$?; exit $rc')
         out = subprocess.run(["bash", "-c", prog], cwd=self.tmp, capture_output=True, text=True, encoding="utf-8")
         return out.returncode, (self.tmp / "w/chiamate").read_text().splitlines()
@@ -814,6 +814,33 @@ class IntelScript(unittest.TestCase):
         self.assertEqual((rc, len(calls)), (1, 1), "an unexpected cache: nothing is written")
         rc, calls = self.metal_disk(3, install=1)
         self.assertEqual((rc, len(calls)), (1, 2), "without the driver, Anathema's own fix stays")
+
+    def test_metal_adapter_follows_the_copy(self):
+        """With the trust list (copy made with Anathema d7a1104) the adapter comes with the Metal driver, not with
+        DYLD_INSERT_LIBRARIES; without it, as before. The way the pieces were made is kept in metal/.adattatore."""
+        metal = 'echo "nel driver: $HML_ADATTATORE_NEL_DRIVER" >>w/modo; mkdir -p "$W/metal"\n'
+        out = self.run_phase("echo driver\n", metal=metal)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual((self.tmp / "w/metal/.adattatore").read_text(), "inserito")
+        (self.tmp / "w/m27/trustcache.bin").write_bytes(b"ANTC")
+        out = self.run_phase("echo driver\n", metal=metal)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual((self.tmp / "w/modo").read_text().split("\n")[:2], ["nel driver: 0", "nel driver: 1"],
+                         "pieces made the other way are made again")
+        self.assertEqual((self.tmp / "w/metal/.adattatore").read_text(), "driver")
+        self.run_phase("echo driver\n", metal=metal)
+        self.assertEqual(len((self.tmp / "w/modo").read_text().split("\n")), 3, "the third time they are ready")
+        out = self.run_phase("echo driver\n", metal=metal, HML_ADATTATORE_NEL_DRIVER="0")
+        self.assertEqual((self.tmp / "w/metal/.adattatore").read_text(), "inserito", "the switch wins")
+
+    def test_metal_on_the_disk_with_the_adapter_in_the_driver(self):
+        rc, calls = self.metal_disk(3)
+        self.assertIn("--inserisci /usr/lib/HMLMetalAdattatore.dylib", calls[1], "pieces of before: inserted")
+        (self.tmp / "w/metal/.adattatore").write_text("driver")
+        rc, calls = self.metal_disk(3)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("--inserisci", calls[1])
+        self.assertIn("--ambiente HML_METAL_REGISTRO=/private/var/tmp/HMLMetal.log", calls[1])
 
     def test_failure_leaves_the_loader(self):
         out = self.run_phase("echo provo; false; echo mai\n")
@@ -842,6 +869,11 @@ class IntelScript(unittest.TestCase):
             self.assertTrue((repo / "tools/ricerca-igpu" / name).is_file())
             self.assertIn(name, phase3)
         subprocess.run(["bash", "-n", (repo / "tools/ricerca-igpu/metal-pezzi.sh").as_posix()], check=True)
+        # what metal-pezzi.sh takes from $RIC (in the live /hml/intel) is copied into the ISO too
+        pezzi = (repo / "tools/ricerca-igpu/metal-pezzi.sh").read_text(encoding="utf-8")
+        for name in set(re.findall(r"\$RIC/([\w.-]+)", pezzi)):
+            self.assertTrue((repo / "tools/ricerca-igpu" / name).exists(), name)
+            self.assertIn(name, phase3)
 
 
 @unittest.skipUnless(all(shutil.which(t) for t in ("openssl", "zstd")) and

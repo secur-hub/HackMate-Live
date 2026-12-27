@@ -61,7 +61,7 @@ jobs:
     timeout-minutes: 355
     env:
       # Versione fissata del codice ufficiale (summythq/anathema): si cambia solo dopo averla provata (con «versione»).
-      ANATHEMA_REV: ${{ github.event.inputs.versione || '808393528dd1d0b67622ff80588ea7dceb16d011' }}
+      ANATHEMA_REV: ${{ github.event.inputs.versione || 'd7a1104c9a0aab6875da7c0f14e9742f0544db77' }}
       FASE: ${{ github.event.inputs.fase || 'strumenti' }}
       COPIA: ${{ github.event.inputs.fase == 'completa' && github.event.inputs.copia_personale == 'true' && 'si' || 'no' }}
       RIUSA: ${{ github.event.inputs.fase == 'completa' && github.event.inputs.copia_personale == 'true' && github.event.inputs.riusa_programmi_da || '' }}

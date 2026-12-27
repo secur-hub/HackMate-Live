@@ -472,6 +472,19 @@ How it goes:
    far it gets and send the report (F9 → "Hardware report for Anathema"). For
    now the whole disk is used: installing next to Windows on the same disk will
    come later.
+   **macOS takes the whole disk.** The system Anathema prepares takes about
+   36 GB, and Linux cannot grow an APFS container. When the chosen disk is
+   larger (at least 2 GB more), the live stretches the macOS partition to the
+   end of the disk (same start, type and identifier: the loader does not
+   change) and puts a small one-shot service into macOS: at the first start, a
+   few minutes after power-on, it runs
+   `diskutil apfs resizeContainer <partition> 0` and then removes itself. If it
+   fails it tries again at the next two starts, then removes itself anyway and
+   macOS stays as it was, with about 36 GB. How it went is in
+   `/Library/Logs/HackMate/allarga-disco.log` (in macOS, with Console or `cat` in
+   Terminal). By hand, from Terminal in macOS: `diskutil list`, then
+   `sudo diskutil apfs resizeContainer disk0s2 0` with the disk's "Apple_APFS"
+   partition.
 6. **Cleanup.** "Delete the work area" deletes the file: the space is free
    again.
 

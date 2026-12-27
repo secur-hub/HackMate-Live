@@ -51,7 +51,9 @@ from pathlib import Path
 import hmlsys as hs
 from hmli18n import L
 
-ANATHEMA_REV = "808393528dd1d0b67622ff80588ea7dceb16d011"   # come in .github/workflows/anathema-prova.yml
+ANATHEMA_REV = "d7a1104c9a0aab6875da7c0f14e9742f0544db77"   # come in .github/workflows/anathema-prova.yml
+# (ramo della chiavetta del PC di un amico: il loro main del 24/12, con la lista di fiducia e Safari; main e
+# prossima-versione restano su installer-v0.1.0 8083935)
 ANATHEMA_REPO = "https://github.com/summythq/anathema"
 AREA_DIR = "HackMate-Live-Anathema"
 AREA_FILE = "officina.img"
@@ -703,6 +705,16 @@ def progress() -> dict:
     res["finished"] = "=== " in text and any(f"] {w}" in text for w in ("fine", "fatto: disco scritto",
                                                                        "fatto: copia importata", "fatto: driver Intel"))
     return res
+
+
+def disk_whole() -> dict:
+    """Disco intero, dopo «scrivi»: {'state': 'ok' | 'failed' | '', 'free': byte che macOS prenderà al primo avvio}.
+    'ok': servizio nel disco e partizione allungata (costruisci-in-alpine.sh disco_intero scrive m27/disco-intero.txt);
+    'failed': il passo usb-disco-intero non è riuscito (macOS parte con circa 36 GB); '': niente da allargare."""
+    if any(step == "usb-disco-intero" and result != "OK" for step, result, _m in progress()["done"]):
+        return {"state": "failed", "free": 0}
+    m = re.search(r"^libero=(\d+)$", hs.read(str(work_dir() / "m27/disco-intero.txt")), re.M)
+    return {"state": "ok", "free": int(m.group(1)) * 512} if m else {"state": "", "free": 0}
 
 
 def built() -> bool:
