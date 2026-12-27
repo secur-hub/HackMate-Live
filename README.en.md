@@ -24,7 +24,8 @@ install, no login and no commands.
   the computer meets the requirements of
   [Stambha](https://github.com/garvitsurana271/stambha) and, if you want,
   prepares its stick instead of HackMate's.
-- **Size**: an ISO of about 425 MB.
+- **Size**: an ISO of about 580 MB (with the kexts and OpenCore ready for
+  HackMate).
 
 ```
  power on ─► boot menu ─► [1 Welcome] ─► [2 Internet] ─► [3 Your computer]
@@ -402,7 +403,7 @@ Completion criteria of the specification:
 | UEFI and Legacy BIOS | yes, both verified in QEMU |
 | boot to RAM, network via DHCP | yes, verified in QEMU |
 | HackMate starts by itself, as root, with no login | yes, verified (preceded by the guide) |
-| ISO under 600-700 MB | yes: about 425 MB |
+| ISO under 600-700 MB | yes: about 580 MB |
 | HackMate within 30-40 seconds | **estimated, not measured**: without KVM, emulation is 10-20 times slower than real hardware (about 2 minutes in the test VM) |
 | errors handled understandably | yes: graphics → text fallback, network guidance, recovery menu if HackMate or the guide close badly |
 | limitations documented | [docs/limitations.md](docs/limitations.md) |

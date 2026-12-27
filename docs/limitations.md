@@ -12,7 +12,7 @@ hardware: all tests were run in **QEMU with software emulation** (no KVM).
 
 Verified in a virtual machine:
 
-- complete, repeatable build of the ISO (about 425 MB);
+- complete, repeatable build of the ISO (about 580 MB);
 - **UEFI** boot (OVMF) from CD: graphical GRUB menu, initramfs, copy to
   RAM, OpenRC, graphical session (cage + foot on `simpledrm`), step-by-step
   guide, hardware probe, HackMate start and return to the guide;
@@ -113,10 +113,11 @@ Verified in a virtual machine:
   the bundled font does not contain the ideographs). The guide provides a
   cheat sheet screen by screen. The English translation was checked with
   the automated tests and in a virtual machine, not by a native speaker.
-- **Size**: about 425 MB. More than the 150-200 MB of a minimal Alpine
+- **Size**: about 580 MB. More than the 150-200 MB of a minimal Alpine
   because the graphical terminal brings in Mesa and LLVM (wlroots
-  dependencies even when rendering is software-only) and because Wi-Fi
-  firmware is included. It stays under the 600-700 MB limit of the
+  dependencies even when rendering is software-only), because Wi-Fi
+  firmware is included and, since 1.10, the kexts and OpenCore ready for
+  HackMate (about 150 MB). It stays under the 600-700 MB limit of the
   specification.
 
 ## Limits that come from HackMate

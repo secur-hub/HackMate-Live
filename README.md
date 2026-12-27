@@ -24,7 +24,8 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
   se il computer rispetta i requisiti di
   [Stambha](https://github.com/garvitsurana271/stambha) e, se lo vuoi,
   prepara la sua chiavetta al posto di quella di HackMate.
-- **Dimensione**: ISO di circa 425 MB.
+- **Dimensione**: ISO di circa 580 MB (con i kext e OpenCore già pronti per
+  HackMate).
 
 ```
  accensione ─► menu di avvio ─► [1 Benvenuto] ─► [2 Internet] ─► [3 Il tuo computer]
@@ -408,7 +409,7 @@ Criteri di completamento della specifica:
 | UEFI e Legacy BIOS | sì, verificati entrambi in QEMU |
 | avvio in RAM, rete via DHCP | sì, verificati in QEMU |
 | HackMate parte da solo, come root, senza login | sì, verificato (preceduto dalla guida) |
-| ISO sotto i 600-700 MB | sì: circa 425 MB |
+| ISO sotto i 600-700 MB | sì: circa 580 MB |
 | HackMate entro 30-40 secondi | **stimato, non misurato**: senza KVM l'emulazione è 10-20 volte più lenta dell'hardware reale (circa 2 minuti nella VM di prova) |
 | errori gestiti in modo comprensibile | sì: ripiego grafico → testo, guida per la rete, menu di recupero se HackMate o la guida si chiudono male |
 | limitazioni documentate | [docs/limitazioni.md](docs/limitazioni.md) |
