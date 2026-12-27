@@ -293,11 +293,14 @@ non lo sostituisce e non lo modifica.
   il `Cargo.lock` di m27src (rimasto indietro dopo il loro aggiornamento #80)
   e la lettura a pezzi dell'immagine Apple (senza, l'estrazione esaurisce la
   memoria anche con 15 GB). Sono nella cartella `anathema/` e spiegate lì.
-- **Driver grafici Intel: mai provati su un PC vero.** NUC8, HD 530 da fisso
-  e HD 620 dei portatili solo in un simulatore scritto da noi, anche con 32 MB di
+- **Driver grafici Intel: un solo PC vero.** Su un PC fisso con HD 530 (Z270)
+  macOS 27 parte con il driver Intel, riconosce il monitor e dichiara Metal 3;
+  che la scrivania sia davvero composta con Metal è ancora da confermare. NUC8 e
+  HD 620 dei portatili solo in un simulatore scritto da noi, anche con 32 MB di
   memoria riservata; HD 630 da fisso e portatili Skylake nemmeno lì, e lo schermo
-  può restare nero. Sui portatili le uscite HDMI esterne non sono
-  adattate. Non c'è accelerazione grafica per i programmi (Metal).
+  può restare nero. Sui portatili le uscite HDMI esterne non sono adattate.
+  Metal (accelerazione grafica) è una prova: nel simulatore compone la
+  scrivania sull'Iris Plus 655 e sulla HD 530, sulle altre schede mai provato.
 - **OpenGL accelerato Intel: solo nel simulatore.** Il driver OpenGL di Tahoe
   ricostruito crea i contesti nel simulatore, che però non disegna davvero: se
   il disegno è giusto si vedrà solo su un PC vero.

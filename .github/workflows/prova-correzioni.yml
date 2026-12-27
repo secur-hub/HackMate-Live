@@ -28,7 +28,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          git clone -q --depth 1 https://github.com/riftaway7-code/hackmate hackmate; git -C hackmate log -1 --format=%h
+          git clone -q --depth 1 https://github.com/hackmatelabs/hackmate hackmate; git -C hackmate log -1 --format=%h
           sudo -E python3 tools/prova-correzioni/prepara.py "$PWD/hackmate/src" "$PWD/lavoro"
           sudo chown -R "$USER" lavoro
       - name: Correzioni sulla EFI vera

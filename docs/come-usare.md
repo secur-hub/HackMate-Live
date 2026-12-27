@@ -4,7 +4,7 @@
 
 HackMate-Live è una chiavetta avviabile: accendi il computer dalla chiavetta
 e ti ritrovi dentro una procedura guidata, in italiano o in inglese, che prepara, con
-[HackMate](https://github.com/riftaway7-code/hackmate), la chiavetta di
+[HackMate](https://github.com/hackmatelabs/hackmate), la chiavetta di
 installazione di macOS adatta a **quel** computer. Non serve installare
 nulla, non ci sono utenti né password.
 
@@ -30,11 +30,11 @@ La ISO va scritta "così com'è" (modalità immagine/DD), non copiata come file.
   la modalità scegli **«Scrivi in modalità Immagine DD»**. In alternativa
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, oppure dal Terminale
-  `sudo dd if=hackmate-live-1.6-x86_64.iso of=/dev/rdiskN bs=4m` (dove
+  `sudo dd if=hackmate-live-1.11-x86_64.iso of=/dev/rdiskN bs=4m` (dove
   `diskN` è la chiavetta, vedi `diskutil list`; smontala prima con
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.6-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.11-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (dove `/dev/sdX` è la chiavetta, vedi `lsblk`).
 
 Controlla sempre due volte il nome del disco: `dd` cancella senza chiedere.
@@ -628,13 +628,15 @@ caricatore di prima; per cambiare un disco già scritto bisogna reinstallarlo.
 propone per prima la scelta «con Metal»: prende da macOS 26 il driver Metal
 della grafica trovata, lo adatta e lo mette nel disco quando si preme «Installa
 su un disco». Servono altri 10 GB liberi e circa 1,6 GB di download in più, e un
-processore con AVX2. **Su un computer vero non è mai stato provato.**
+processore con AVX2. **Su un computer vero è stato provato una volta sola**: un
+PC fisso con HD 530, dove macOS 27 dichiara «Metal 3»; che la scrivania sia
+composta davvero con Metal è ancora da confermare.
 
 | Grafica | Metal nel simulatore |
 |---|---|
 | Iris Plus 655 (`3EA5`) | macOS lo usa per la scrivania, 30 minuti senza errori |
-| HD 530 (`1912`) | il driver parte; scrivania mai provata |
-| tutte le altre della tabella | mai provato |
+| HD 530 (`1912`) | macOS lo usa per la scrivania, 40 minuti senza errori |
+| tutte le altre della tabella (anche la UHD 630) | mai provato |
 
 Il simulatore conta i lavori della scheda ma non mostra l'immagine: che la
 scrivania si veda giusta si può sapere solo su un computer vero.

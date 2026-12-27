@@ -284,11 +284,15 @@ it neither replaces nor modifies it.
   `Cargo.lock` (left behind after their update #80) and chunked reading of
   Apple's image (without it, extraction runs out of memory even with 15 GB).
   They are in the `anathema/` folder and explained there.
-- **Intel graphics drivers: never tried on a real PC.** NUC8, desktop HD 530
-  and laptop HD 620 only in a simulator we wrote, with 32 MB of reserved memory
+- **Intel graphics drivers: one real PC so far** (see Metal below). NUC8 and
+  laptop HD 620 only in a simulator we wrote, with 32 MB of reserved memory
   too; desktop HD 630 and Skylake laptops not even there, and the screen may stay
   black. On laptops the external HDMI outputs are not adapted.
-  Programs have no graphics acceleration (Metal).
+  Metal (graphics acceleration) is a trial: in the simulator it composes the
+  desktop on the Iris Plus 655 and the HD 530, on the other cards it was never
+  tried. On one real PC (desktop, HD 530, Z270) macOS 27 starts with the Intel
+  driver, recognises the monitor and reports Metal 3; whether the desktop is
+  really composed with Metal is still to be confirmed.
 - **Accelerated Intel OpenGL: simulator only.** The rebuilt Tahoe OpenGL driver
   creates contexts in the simulator, which does not really draw: whether the
   drawing is right will only show on a real PC.

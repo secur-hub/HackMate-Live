@@ -3,7 +3,7 @@
 # HackMate-Live
 
 A tiny bootable USB stick that powers the computer on and takes you straight
-into [HackMate](https://github.com/riftaway7-code/hackmate) – the tool that
+into [HackMate](https://github.com/hackmatelabs/hackmate) – the tool that
 prepares a macOS (OpenCore) install stick tailored to a PC – with nothing to
 install, no login and no commands.
 
@@ -41,6 +41,45 @@ install, no login and no commands.
 > were **not**. The details, with no sugar-coating, are in
 > [docs/limitations.md](docs/limitations.md).
 
+## What's new in 1.11
+
+Everything new for macOS 27 belongs to the experimental route with Anathema
+("macOS 27 with Anathema" in the guide) and is a **trial**: read
+[docs/limitations.md](docs/limitations.md) before using it.
+
+- **Intel drivers with Metal.** Behind the "Intel drivers" button the live
+  system adds the macOS 26 Metal driver, adapted: programs and the desktop can
+  use graphics acceleration. In the simulator it works on the Iris Plus 655
+  (NUC8) and the HD 530; the other Intel graphics in the table, such as the
+  UHD 630, use the same driver but have not been tried yet.
+- **The first real PC.** On a desktop PC with an HD 530, macOS 27 starts with
+  the Intel driver, recognises the monitor and reports "Metal 3". Whether the
+  desktop is really composed with Metal is still to be confirmed.
+- **Network and sound picked by themselves.** The guide recognises the wired
+  network card (Intel, Realtek or Killer) and the motherboard's sound, and adds
+  them together with the Intel drivers, with no extra questions. Sound uses
+  IOAudioHDA, which drives the motherboard's jacks and the monitor's HDMI.
+- **Processors.** By default macOS 27 starts with one processor. The
+  "Processors" button tries one start with all of them and, if it goes well,
+  makes it permanent.
+- **Full stick with the drivers ready.** The stick with macOS 27 already built
+  also holds the Intel drivers for every recognised graphics: they are added
+  with no Internet.
+- **32 MB fix.** On laptops that reserve only 32 MB for the graphics (for
+  example Kaby Lake with an HD 620) the live system adapts the driver by
+  itself; where the memory is not enough it says so beforehand.
+- **Accelerated OpenGL (optional).** After choosing the drivers you can add the
+  macOS 26 Intel OpenGL driver: programs that use OpenGL draw with the graphics
+  instead of the processor. Tried only in the simulator.
+- **"EFI only" mode.** For those who already have macOS installed: HackMate
+  prepares only the EFI folder, on a FAT32 stick or in a folder, with no
+  Recovery and nothing formatted. "Check an EFI" verifies it without writing.
+- **Stambha 0.6.7.** Requirements and texts updated to the latest version
+  (among its news: Radeon RX 6000, 7000 and 9000 and MT7921 Wi-Fi).
+- **Safer automatic fixes.** On FAT32 sticks copying the kexts no longer stops
+  because of file permissions. HackMate is downloaded from its new address,
+  [hackmatelabs/hackmate](https://github.com/hackmatelabs/hackmate).
+
 ## Three steps
 
 1. **Get the ISO**: download it from the repository's
@@ -51,7 +90,7 @@ install, no login and no commands.
    ```
 2. **Write it to a USB stick** in image mode (Rufus "DD", balenaEtcher, or):
    ```sh
-   sudo dd if=iso/hackmate-live-1.6-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.11-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Boot the computer from the stick** and follow the guide.
 

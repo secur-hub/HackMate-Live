@@ -1095,11 +1095,11 @@ class AnathemaScreen(StepScreen):
                 if plan.get("memory") else []
             accel = {
                 "desktop": L("Metal (accelerazione grafica): su questo modello macOS lo usa per la scrivania nel simulatore, "
-                             "che però non mostra l'immagine. Mai provato su un computer vero: lo schermo potrebbe restare "
-                             "nero o sbagliato.",
+                             "che però non mostra l'immagine. Su un computer vero, finora, solo su un PC fisso con HD 530: "
+                             "lo schermo potrebbe restare nero o sbagliato.",
                              "Metal (graphics acceleration): on this model macOS uses it for the desktop in the simulator, "
-                             "which does not show the picture. Never tested on a real computer: the screen may stay black or "
-                             "look wrong."),
+                             "which does not show the picture. On real computers, so far, only on a desktop PC with an HD "
+                             "530: the screen may stay black or look wrong."),
                 "shaders": L("Metal (accelerazione grafica): su questo modello il driver parte nel simulatore, ma la scrivania "
                              "non è ancora stata provata. Lo schermo potrebbe restare nero.",
                              "Metal (graphics acceleration): on this model the driver starts in the simulator, but the desktop "
@@ -3803,7 +3803,7 @@ class PostScreen(StepScreen):
             f"[b {C_ACC}]4. A INSTALLAZIONE FINITA[/]",
             "   Per avviare macOS senza chiavetta va copiata la cartella EFI sul disco interno:",
             "   è spiegato, con la mappatura delle porte USB, nel file POST_INSTALL.md di HackMate",
-            "   (github.com/riftaway7-code/hackmate).",
+            "   (github.com/hackmatelabs/hackmate).",
         ], [
             "",
             f"[b {C_ACC}]2. BOOT FROM THE STICK[/]",
@@ -3821,7 +3821,7 @@ class PostScreen(StepScreen):
             f"[b {C_ACC}]4. WHEN THE INSTALLATION IS DONE[/]",
             "   To boot macOS without the stick, the EFI folder must be copied to the internal disk:",
             "   this is explained, together with USB port mapping, in HackMate's POST_INSTALL.md file",
-            "   (github.com/riftaway7-code/hackmate).",
+            "   (github.com/hackmatelabs/hackmate).",
         ])
         self.set_text("#post-steps", "\n".join(lines))
 

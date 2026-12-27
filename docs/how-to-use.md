@@ -4,7 +4,7 @@
 
 HackMate-Live is a bootable stick: start the computer from it and you find
 yourself inside a step-by-step guide, in Italian or English, that prepares,
-with [HackMate](https://github.com/riftaway7-code/hackmate), the macOS
+with [HackMate](https://github.com/hackmatelabs/hackmate), the macOS
 install stick suited to **that** computer. There is nothing to install and
 there are no users or passwords.
 
@@ -30,11 +30,11 @@ The ISO must be written "as is" (image/DD mode), not copied as a file.
   for the mode choose **"Write in DD Image mode"**. Alternatively
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, or from the Terminal
-  `sudo dd if=hackmate-live-1.6-x86_64.iso of=/dev/rdiskN bs=4m` (where
+  `sudo dd if=hackmate-live-1.11-x86_64.iso of=/dev/rdiskN bs=4m` (where
   `diskN` is the stick, see `diskutil list`; unmount it first with
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.6-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.11-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (where `/dev/sdX` is the stick, see `lsblk`).
 
 Always double-check the disk name: `dd` erases without asking.
@@ -628,13 +628,15 @@ previous loader back; a disk already written has to be installed again.
 live system offers "with Metal" first: it takes the Metal driver for the
 graphics it found from macOS 26, adapts it and puts it on the disk when you
 press "Install on a disk". It needs 10 GB more free space, about 1.6 GB more to
-download, and a processor with AVX2. **It was never tested on a real computer.**
+download, and a processor with AVX2. **It was tried on one real computer only**:
+a desktop PC with an HD 530, where macOS 27 reports "Metal 3"; whether the
+desktop is really composed with Metal is still to be confirmed.
 
 | Graphics | Metal in the simulator |
 |---|---|
 | Iris Plus 655 (`3EA5`) | macOS uses it for the desktop, 30 minutes without errors |
-| HD 530 (`1912`) | the driver starts; desktop never tested |
-| all the others in the table | never tested |
+| HD 530 (`1912`) | macOS uses it for the desktop, 40 minutes without errors |
+| all the others in the table (UHD 630 too) | never tested |
 
 The simulator counts the card's jobs but does not show the picture: only a real
 computer can tell whether the desktop looks right.
