@@ -655,6 +655,7 @@ composta davvero con Metal è ancora da confermare.
 |---|---|
 | Iris Plus 655 (`3EA5`) | macOS lo usa per la scrivania, 30 minuti senza errori |
 | HD 530 (`1912`) | macOS lo usa per la scrivania, 40 minuti senza errori |
+| HD 620 (`5916`) | macOS lo usa per la scrivania, anche con 32 MB riservati |
 | tutte le altre della tabella (anche la UHD 630) | mai provato |
 
 Il simulatore conta i lavori della scheda ma non mostra l'immagine: che la

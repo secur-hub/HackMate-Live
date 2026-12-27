@@ -301,7 +301,8 @@ non lo sostituisce e non lo modifica.
   memoria riservata; HD 630 da fisso e portatili Skylake nemmeno lì, e lo schermo
   può restare nero. Sui portatili le uscite HDMI esterne non sono adattate.
   Metal (accelerazione grafica) è una prova: nel simulatore compone la
-  scrivania sull'Iris Plus 655 e sulla HD 530, sulle altre schede mai provato.
+  scrivania sull'Iris Plus 655, sulla HD 530 e sulla HD 620 (anche con 32 MB),
+  sulle altre schede mai provato.
 - **Un solo processore: WindowServer a volte si ferma.** Con Anathema `d7a1104`
   e un solo processore (come parte macOS 27 di base) WindowServer a volte si
   ferma poco dopo l'avvio e lo schermo resta fermo: nel simulatore circa una

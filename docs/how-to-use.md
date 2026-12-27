@@ -655,6 +655,7 @@ desktop is really composed with Metal is still to be confirmed.
 |---|---|
 | Iris Plus 655 (`3EA5`) | macOS uses it for the desktop, 30 minutes without errors |
 | HD 530 (`1912`) | macOS uses it for the desktop, 40 minutes without errors |
+| HD 620 (`5916`) | macOS uses it for the desktop, even with 32 MB reserved |
 | all the others in the table (UHD 630 too) | never tested |
 
 The simulator counts the card's jobs but does not show the picture: only a real

@@ -56,8 +56,9 @@ Everything new for macOS 27 belongs to the experimental route with Anathema
 - **Intel drivers with Metal.** Behind the "Intel drivers" button the live
   system adds the macOS 26 Metal driver, adapted: programs and the desktop can
   use graphics acceleration. In the simulator it works on the Iris Plus 655
-  (NUC8) and the HD 530; the other Intel graphics in the table, such as the
-  UHD 630, use the same driver but have not been tried yet.
+  (NUC8) and the HD 530; Metal tried in the simulator on the HD 620 too (Kaby
+  Lake laptops), even with 32 MB reserved. The other Intel graphics in the table,
+  such as the UHD 630, use the same driver but have not been tried yet.
 - **The first real PC.** On a desktop PC with an HD 530, macOS 27 starts with
   the Intel driver, recognises the monitor and reports "Metal 3". Whether the
   desktop is really composed with Metal is still to be confirmed.

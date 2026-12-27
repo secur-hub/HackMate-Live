@@ -290,8 +290,8 @@ it neither replaces nor modifies it.
   too; desktop HD 630 and Skylake laptops not even there, and the screen may stay
   black. On laptops the external HDMI outputs are not adapted.
   Metal (graphics acceleration) is a trial: in the simulator it composes the
-  desktop on the Iris Plus 655 and the HD 530, on the other cards it was never
-  tried. On one real PC (desktop, HD 530, Z270) macOS 27 starts with the Intel
+  desktop on the Iris Plus 655, the HD 530 and the HD 620 (with 32 MB too), on
+  the other cards it was never tried. On one real PC (desktop, HD 530, Z270) macOS 27 starts with the Intel
   driver, recognises the monitor and reports Metal 3; whether the desktop is
   really composed with Metal is still to be confirmed.
 - **One processor: WindowServer sometimes stops.** With Anathema `d7a1104` and
