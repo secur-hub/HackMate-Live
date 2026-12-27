@@ -342,6 +342,9 @@ Good to know:
 
 - the USB port map (UTBMap) is HackMate's automatic one: for a precise map
   use USBToolBox from Windows (it is in `EFI/HackMate-Extras`);
+- the `EFI/HackMate-Extras` folder holds apps to open in macOS (HeliPort,
+  USBToolBox): no need to copy it to the internal disk, whose EFI
+  partition is often small (100-200 MB);
 - the ACPI tables (SSDTs) are made by SSDTTime from this computer's tables
   and only fit here; those SSDTTime cannot make are listed in
   `EFI/OC/ACPI/README_MANUAL_SSDTS.txt`;

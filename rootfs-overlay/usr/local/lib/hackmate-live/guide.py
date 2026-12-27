@@ -1780,12 +1780,16 @@ class SoloEfiScreen(StepScreen):
         lines += L([
             f"   {b} La mappa delle porte USB (UTBMap) è quella automatica di HackMate: per una mappa precisa",
             "     usa USBToolBox da Windows (è in EFI/HackMate-Extras) e rifai la mappa.",
+            f"   {b} La cartella EFI/HackMate-Extras contiene programmi da aprire in macOS (HeliPort, USBToolBox):",
+            "     non serve copiarla nel disco interno, dove la partizione EFI spesso è piccola (100-200 MB).",
             f"   {b} Le tabelle ACPI (SSDT) sono fatte con SSDTTime sulle tabelle di questo computer: vanno bene",
             "     solo qui. Una EFI fatta su misura a mano può contenere correzioni che HackMate non conosce:",
             "     se la tua vecchia EFI aveva cose particolari, confronta i due config.plist prima di cambiare.",
         ], [
             f"   {b} The USB port map (UTBMap) is HackMate's automatic one: for a precise map use",
             "     USBToolBox from Windows (it is in EFI/HackMate-Extras) and redo the map.",
+            f"   {b} The EFI/HackMate-Extras folder holds apps to open in macOS (HeliPort, USBToolBox): no need",
+            "     to copy it to the internal disk, whose EFI partition is often small (100-200 MB).",
             f"   {b} The ACPI tables (SSDTs) are made by SSDTTime from this computer's tables: they only fit",
             "     here. A hand-tailored EFI may hold fixes HackMate does not know about: if your old EFI",
             "     had special things, compare the two config.plist files before switching.",
