@@ -9,6 +9,9 @@ di HackMate. Dopo HackMate spiega cosa fare con la chiavetta appena creata.
 Dal passo "Il tuo computer" le strade sono due: HackMate (OpenCore, fino a
 macOS Tahoe 26) oppure Stambha (macOS 27, sperimentale). La guida dice quale
 delle due questo computer può percorrere e accompagna in entrambe.
+Chi ha già macOS sul computer può anche preparare solo la cartella EFI di
+OpenCore, o controllare in sola lettura una EFI esistente (SoloEfiScreen,
+hmlsoloefi.py).
 
 Comunica con /usr/local/bin/hml-session tramite il codice di uscita:
     0 avvia HackMate      42 riavvia il terminale (cambio tastiera)
@@ -38,6 +41,7 @@ import hmlanathema as hana
 import hmlassist as hassist
 import hmlaudio
 import hmlcorrezioni
+import hmlsoloefi as hse
 import hmlsys as hs
 from hmli18n import LANGS, L, get_lang, lang_chosen, lang_name, set_lang
 
@@ -145,6 +149,7 @@ Button:disabled { background: #161b22; color: #484f58; border: tall #21262d; }
 .textmode .dialog { border: solid #55ffff; background: #000000; }
 .textmode { background: #000000; color: #ffffff; }
 #hw-summary, #hw-checks, #hw-macos, #hw-stambha, #post-audio, #post-fix { height: auto; }
+#se-progress, #se-result { height: auto; margin: 1 0 0 0; }
 #post-audio Button, #post-fix Button { margin: 1 0 0 2; }
 .row { height: auto; }
 .row .k { width: 22; color: #8b949e; }
@@ -1483,6 +1488,629 @@ class AnathemaScreen(StepScreen):
 
 
 # --------------------------------------------------------------------------
+# Solo la cartella EFI (per chi ha già macOS) e controllo di una EFI esistente
+# --------------------------------------------------------------------------
+
+class SoloEfiScreen(StepScreen):
+    """Prepara solo la cartella EFI di OpenCore con HackMate (hmlsoloefi), senza Recovery e senza cancellare
+    nulla; oppure controlla in sola lettura una EFI che c'è già, anche quella del disco interno."""
+
+    INDEX = -1
+
+    def heading(self) -> str:
+        return L("Solo la cartella EFI di OpenCore", "Only the OpenCore EFI folder")
+
+    def body(self) -> ComposeResult:
+        yield Static(L(
+            "Qui preparo [b]solo la cartella EFI[/b] di OpenCore per questo computer, con HackMate e con il "
+            "riconoscimento di precisione della guida. Non scarico l'installazione di macOS (Recovery) e "
+            "[b]non cancello niente[/b]: la EFI va su una chiavetta che hai già, accanto ai file che ci sono.\n"
+            "Serve a chi ha già macOS su questo computer (per esempio un portatile con Tahoe) e vuole una EFI "
+            "nuova o aggiornata. La provi avviando dalla chiavetta: il disco del computer non viene toccato.\n"
+            "Con «Controlla una EFI» guardo, senza scrivere nulla, una EFI che hai già, anche quella del "
+            "disco interno.",
+            "Here I prepare [b]only the OpenCore EFI folder[/b] for this computer, with HackMate and with the "
+            "guide's precise detection. I do not download the macOS installer (Recovery) and [b]I erase "
+            "nothing[/b]: the EFI goes on a stick you already have, next to the files already there.\n"
+            "It is for people who already have macOS on this computer (for example a laptop with Tahoe) and "
+            "want a new or updated EFI. You try it by booting from the stick: the computer's disk is not touched.\n"
+            "With \"Check an EFI\" I look, without writing anything, at an EFI you already have, the internal "
+            "disk's one included."), classes="lead", id="se-intro")
+        yield Static("", id="se-state", classes="banner hidden")
+        yield Static("", id="se-progress")
+        yield Static("", id="se-result")
+
+    def actions(self) -> ComposeResult:
+        yield Button(L("← Torna alla guida", "← Back to the guide"), id="back")
+        yield Button(L("Prepara la EFI", "Prepare the EFI"), id="primary", variant="primary")
+        yield Button(L("Controlla una EFI", "Check an EFI"), id="check")
+
+    def on_mount(self) -> None:
+        self._bridge = None
+        self._info: dict = {}
+        self._answers: dict = {}
+        self._kind = ""
+        self._target: dict = {}
+        self._log: list[str] = []
+        self._pct = 0
+        self._status = ""
+        super().on_mount()
+
+    def on_unmount(self) -> None:
+        self._close_bridge()
+
+    def _close_bridge(self) -> None:
+        bridge, self._bridge = getattr(self, "_bridge", None), None
+        if bridge is not None:
+            bridge.close()
+
+    # -- utilità -----------------------------------------------------------------------------------
+    def _busy(self, busy: bool) -> None:
+        for bid in ("back", "primary", "check"):
+            try:
+                self.query_one(f"#{bid}", Button).disabled = busy
+            except NoMatches:
+                pass
+        if not busy:
+            self.focus_primary()
+
+    def _say(self, level: str, text: str) -> None:
+        try:
+            box = self.query_one("#se-state", Static)
+        except NoMatches:
+            return
+        box.remove_class("hidden", "ok", "warn", "block")
+        if level in ("ok", "warn", "block"):
+            box.add_class(level)
+        box.update(f"{self.sym.badge(level)} {text}")
+
+    def _stop(self, level: str, text: str) -> None:
+        """Un lavoro si è fermato: lo dico e rimetto a posto i pulsanti."""
+        self._close_bridge()
+        self.set_text("#se-progress", "")
+        self._say(level, escape(text))
+        self._busy(False)
+
+    def _kext_lines(self, kc: dict, where_it: str, where_en: str) -> list[str]:
+        """Il controllo dei kext della guida (hs.check_kexts) in parole."""
+        s = self.sym
+        b, a = escape(s.bullet), escape(s.arrow)
+        if not kc.get("checked"):
+            return [f" {s.badge('info')} " + L(
+                "Driver (kext): non posso confrontarli con questo computer (manca la rilevazione dell'hardware).",
+                "Drivers (kexts): I cannot compare them with this computer (the hardware detection is missing).")]
+        n = kc.get("count", 0)
+        items, others = kc.get("items") or [], kc.get("others") or []
+        if not items and not others:
+            return [f" {s.badge('ok')} " + L(
+                f"Driver (kext): {n} {where_it}; ci sono tutti quelli che servono all'hardware riconosciuto.",
+                f"Drivers (kexts): {n} {where_en}; all those the detected hardware needs are there.")]
+        lines = [f" {s.badge(kc.get('level', 'info'))} " + L(
+            f"[b]Driver (kext): {n} {where_it}, ma ne manca qualcuno[/b] che questo computer richiede:",
+            f"[b]Drivers (kexts): {n} {where_en}, but some are missing[/b] that this computer needs:")]
+        for item in items:
+            names = L(" oppure ", " or ").join(str(x) for x in item.get("any_of") or [])
+            lines.append(f"     {b} [b]{escape(str(item.get('what', '')))}[/b] {a} " + L(
+                f"manca {escape(names)}", f"{escape(names)} is missing"))
+            if item.get("effect"):
+                lines.append(f"       [{C_DIM}]{escape(str(item['effect']))}[/]")
+        if others:
+            lines.append(f"     {b} " + L("altri che HackMate di solito include: ",
+                                          "others that HackMate usually includes: ")
+                         + escape(", ".join(str(x) for x in others)))
+        return lines
+
+    def _doctor_lines(self, doc: dict) -> list[str]:
+        """Il controllo di HackMate (--doctor): conteggi in italiano, voci in inglese come le scrive HackMate."""
+        s = self.sym
+        if not doc.get("ran"):
+            return [f" {s.badge('info')} " + L("Il controllo di HackMate (--doctor) non è riuscito a partire.",
+                                               "HackMate's check (--doctor) could not run.")]
+        c = doc.get("counts") or {}
+        level = "block" if c.get("critical") else "warn" if c.get("warn") else "ok"
+        lines = [f" {s.badge(level)} " + L(
+            f"Controllo di HackMate (in inglese): {c.get('critical', 0)} gravi, {c.get('warn', 0)} avvisi, "
+            f"{c.get('info', 0)} note, {c.get('ok', 0)} controlli superati.",
+            f"HackMate's check: {c.get('critical', 0)} critical, {c.get('warn', 0)} warnings, "
+            f"{c.get('info', 0)} notes, {c.get('ok', 0)} checks passed.")]
+        badge = {"critical": "block", "warn": "warn", "info": "info"}
+        for lvl, title, detail in doc.get("items") or []:
+            if lvl == "ok":
+                continue
+            lines.append(f"     {s.badge(badge.get(lvl, 'info'))} {escape(str(title))}")
+            if detail:
+                lines.append(f"       [{C_DIM}]{escape(str(detail))}[/]")
+        return lines
+
+    # -- prepara: le domande ----------------------------------------------------------------------
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        bid = event.button.id
+        if bid == "back":
+            self.app.pop_screen()
+        elif bid == "primary":
+            self._ask_kind()
+        elif bid == "check":
+            self._busy(True)
+            self._say("wait", L("Cerco le partizioni EFI...", "Looking for EFI partitions..."))
+            self._list_check()
+
+    def _ask_kind(self) -> None:
+        backup = f"{hse.BACKUP_PREFIX}{hse.today()}"
+        choices = [
+            ("efi", L("Nella cartella principale di una chiavetta FAT32: si avvia, per provarla (consigliato)",
+                      "In the main folder of a FAT32 stick: it boots, to try it (recommended)")),
+            ("folder", L("In una cartella nuova su una chiavetta FAT32 o exFAT: solo da copiare, non si avvia",
+                         "In a new folder on a FAT32 or exFAT stick: only to copy, it does not boot")),
+        ]
+        text = L(
+            "In nessuno dei due casi cancello qualcosa. Se sulla chiavetta c'è già una cartella EFI, "
+            f"la rinomino in [b]{backup}[/b], così puoi sempre tornare indietro.\n"
+            "Il disco interno qui non si può scegliere: una EFI nuova si prova prima dalla chiavetta.",
+            "In neither case do I erase anything. If the stick already has an EFI folder, "
+            f"I rename it to [b]{backup}[/b], so you can always go back.\n"
+            "The internal disk cannot be chosen here: a new EFI is tried from the stick first.")
+
+        def chosen(key: str | None) -> None:
+            if key in hse.KINDS:
+                self._kind = key
+                self._busy(True)
+                self._say("wait", L("Cerco le chiavette...", "Looking for sticks..."))
+                self._list_targets(key)
+
+        self.app.push_screen(ChoiceModal(L("Dove metto la EFI?", "Where do I put the EFI?"), choices, text), chosen)
+
+    @work(thread=True, exclusive=True, group="se-list")
+    def _list_targets(self, kind: str) -> None:
+        targets = hse.write_targets(kind)
+        self.app.call_from_thread(self._ask_target, kind, targets)
+
+    def _ask_target(self, kind: str, targets: list[dict]) -> None:
+        if not targets:
+            self._stop("warn", L(
+                "Non trovo chiavette con una partizione FAT32. Inserisci una chiavetta (anche quella che usi di "
+                "solito: non la cancello) e riprova. Se la tua chiavetta è exFAT, scegli «In una cartella nuova»; "
+                "se è NTFS, usane un'altra." if kind == "efi" else
+                "Non trovo chiavette con una partizione FAT32 o exFAT. Inserisci una chiavetta (non la cancello) "
+                "e riprova.",
+                "I cannot find sticks with a FAT32 partition. Plug in a stick (even the one you use every day: "
+                "I do not erase it) and try again. If your stick is exFAT, choose \"In a new folder\"; "
+                "if it is NTFS, use another one." if kind == "efi" else
+                "I cannot find sticks with a FAT32 or exFAT partition. Plug in a stick (I do not erase it) "
+                "and try again."))
+            return
+        self._say("info", L("Scegli la chiavetta.", "Choose the stick."))
+        by_part = {t["part"]: t for t in targets}
+
+        def chosen(key: str | None) -> None:
+            if key not in by_part:
+                self._stop("info", L("Nessuna chiavetta scelta.", "No stick chosen."))
+                return
+            self._target = by_part[key]
+            self._say("wait", L("Aggiorno HackMate e leggo i dati del computer (può volerci un minuto)...",
+                                "Updating HackMate and reading the computer's data (it can take a minute)..."))
+            self._gather()
+
+        self.app.push_screen(ChoiceModal(
+            L("Su quale chiavetta?", "On which stick?"), [(t["part"], hse.describe(t)) for t in targets],
+            L("Controlla il nome e la dimensione: ci scrivo solo la cartella EFI, il resto non lo tocco.",
+              "Check the name and the size: I only write the EFI folder there, the rest is left alone.")), chosen)
+
+    @work(thread=True, exclusive=True, group="se-gather")
+    def _gather(self) -> None:
+        hse.update_hackmate()
+        try:
+            self._close_bridge()
+            self._bridge = hse.Bridge()
+            info = hse.gather(self._bridge)
+        except hse.BridgeError as exc:
+            self.app.call_from_thread(self._stop, "warn", L(f"HackMate non risponde: {exc}",
+                                                            f"HackMate does not answer: {exc}"))
+            return
+        if not info.get("versions"):
+            self.app.call_from_thread(self._stop, "warn", L(
+                "HackMate non trova versioni di macOS adatte a questo computer: la EFI non si può preparare.",
+                "HackMate finds no macOS version suited to this computer: the EFI cannot be prepared."))
+            return
+        self.app.call_from_thread(self._ask_macos, info)
+
+    def _ask_macos(self, info: dict) -> None:
+        self._info = info
+        self._answers = {}
+        vers = info["versions"]
+        advice = (hs.cached_hardware() or {}).get("macos") or {}
+        best = str((advice.get("recommended") or {}).get("version") or "")
+        current = ""
+        choices = []
+        for i, v in enumerate(vers):
+            label = str(v.get("name", "?"))
+            if v.get("notes"):
+                label += f"  ({v['notes']})"
+            if best and str(v.get("version", "")) == best and not current:
+                current = str(i)
+                label += L("  - consigliato qui", "  - recommended here")
+            choices.append((str(i), label))
+        self._say("info", L("Rispondi alle domande: sono le stesse che fa HackMate, in italiano.",
+                            "Answer the questions: they are the same ones HackMate asks."))
+
+        def chosen(key: str | None) -> None:
+            if not key:
+                self._stop("info", L("Preparazione annullata.", "Preparation cancelled."))
+                return
+            self._answers["version"] = int(key)
+            self._ask_wifi()
+
+        self.app.push_screen(ChoiceModal(
+            L("Per quale macOS?", "For which macOS?"), choices,
+            L("Scegli il macOS che c'è su questo computer, oppure quello che installerai. I driver (kext) e la "
+              "configurazione cambiano un po' da una versione all'altra.",
+              "Pick the macOS that is on this computer, or the one you will install. The drivers (kexts) and the "
+              "configuration change a little from one version to another."), current), chosen)
+
+    def _ask_wifi(self) -> None:
+        chip = str(self._info["profile"].get("wifi_chipset") or "")
+        if not chip:
+            self._answers["wifi"] = "itlwm"           # come HackMate: senza Wi-Fi riconosciuto non chiede
+            self._ask_dgpu()
+            return
+        if chip == "intel":
+            choices = [
+                ("itlwm", L("Standard: itlwm con HeliPort (va con tutte le versioni, Tahoe compreso)",
+                            "Standard: itlwm with HeliPort (works with every version, Tahoe included)")),
+                ("AirportItlwm", L("Nativo: AirportItlwm (solo fino a Sonoma)", "Native: AirportItlwm (Sonoma or older only)")),
+                ("none", L("Nessuno: non toccare il Wi-Fi integrato", "None: leave the built-in Wi-Fi alone")),
+            ]
+        else:
+            choices = [
+                ("itlwm", L("Tieni il Wi-Fi e il Bluetooth integrati", "Keep the built-in Wi-Fi and Bluetooth")),
+                ("none", L("Nessuno: non toccare il Wi-Fi integrato", "None: leave the built-in Wi-Fi alone")),
+            ]
+
+        def chosen(key: str | None) -> None:
+            if not key:
+                self._stop("info", L("Preparazione annullata.", "Preparation cancelled."))
+                return
+            self._answers["wifi"] = key
+            self._ask_dgpu()
+
+        self.app.push_screen(ChoiceModal(
+            "Wi-Fi / Bluetooth", choices,
+            L("«Nessuno» serve se usi un'altra scheda o una chiavetta Wi-Fi. Se non sai, lascia la prima.",
+              "\"None\" is for when you use another card or a Wi-Fi dongle. If unsure, keep the first.")), chosen)
+
+    def _ask_dgpu(self) -> None:
+        if not self._info.get("dgpu"):
+            self._answers["dgpu"] = False
+            self._ask_dual()
+            return
+        p = self._info["profile"]
+        gpu, dgpu = escape(str(p.get("gpu_name") or "GPU 1")), escape(str(p.get("dgpu_name") or "GPU 2"))
+        choices = [("yes", L(f"Usa {gpu} e spegni {dgpu} per macOS (consigliato)",
+                             f"Use {gpu} and switch {dgpu} off for macOS (recommended)")),
+                   ("no", L(f"Non spegnere {dgpu}: me ne occupo io", f"Do not switch {dgpu} off: I handle it"))]
+
+        def chosen(key: str | None) -> None:
+            if not key:
+                self._stop("info", L("Preparazione annullata.", "Preparation cancelled."))
+                return
+            self._answers["dgpu"] = key == "yes"
+            self._ask_dual()
+
+        self.app.push_screen(ChoiceModal(
+            L("Due schede video", "Two graphics cards"), choices,
+            L("macOS non sa usare la seconda scheda video di questo computer: di solito si spegne, "
+              "e lo schermo va collegato a quella supportata.",
+              "macOS cannot use this computer's second graphics card: it is usually switched off, "
+              "and the screen goes on the supported one.")), chosen)
+
+    def _ask_dual(self) -> None:
+        choices = [("none", L("No, solo macOS", "No, only macOS")), ("windows", L("Sì, Windows", "Yes, Windows")),
+                   ("linux", L("Sì, Linux", "Yes, Linux")), ("both", L("Sì, Windows e Linux", "Yes, Windows and Linux"))]
+
+        def chosen(key: str | None) -> None:
+            if not key:
+                self._stop("info", L("Preparazione annullata.", "Preparation cancelled."))
+                return
+            self._answers["dual"] = "" if key == "none" else key
+            self._confirm()
+
+        self.app.push_screen(ChoiceModal(
+            L("Sullo stesso computer c'è anche Windows o Linux?", "Is Windows or Linux on the same computer too?"),
+            choices, L("OpenCore li mostrerà nel suo menu di avvio (per Linux aggiungo OpenLinuxBoot).",
+                       "OpenCore will show them in its boot menu (for Linux I add OpenLinuxBoot).")), chosen)
+
+    def _confirm(self) -> None:
+        version = escape(str(self._info["versions"][self._answers["version"]].get("name", "")))
+        where = escape(hse.describe(self._target))
+        day = hse.today()
+        if self._kind == "efi":
+            text = L(
+                f"Preparo la EFI per [b]{version}[/b] e la scrivo su:\n  {where}\n"
+                "nella cartella principale, come cartella [b]EFI[/b].\n"
+                f"Se lì c'è già una cartella EFI la rinomino in [b]{hse.BACKUP_PREFIX}{day}[/b]: non la cancello.\n"
+                "Non formatto e non tocco gli altri file. Servono Internet e qualche minuto.",
+                f"I prepare the EFI for [b]{version}[/b] and write it to:\n  {where}\n"
+                "in the main folder, as the [b]EFI[/b] folder.\n"
+                f"If there is already an EFI folder I rename it to [b]{hse.BACKUP_PREFIX}{day}[/b]: I do not delete it.\n"
+                "I do not format and I leave the other files alone. It needs the Internet and a few minutes.")
+        else:
+            text = L(
+                f"Preparo la EFI per [b]{version}[/b] e la scrivo su:\n  {where}\n"
+                f"in una cartella nuova, [b]{hse.FOLDER_PREFIX}{day}[/b].\n"
+                "Non formatto e non tocco gli altri file. Servono Internet e qualche minuto.",
+                f"I prepare the EFI for [b]{version}[/b] and write it to:\n  {where}\n"
+                f"in a new folder, [b]{hse.FOLDER_PREFIX}{day}[/b].\n"
+                "I do not format and I leave the other files alone. It needs the Internet and a few minutes.")
+
+        def answer(yes: bool | None) -> None:
+            if yes:
+                self._log, self._pct, self._status = [], 0, ""
+                self._say("wait", L("HackMate prepara la EFI: non togliere la chiavetta.",
+                                    "HackMate is preparing the EFI: do not unplug the stick."))
+                self._build()
+            else:
+                self._stop("info", L("Preparazione annullata.", "Preparation cancelled."))
+
+        self.app.push_screen(ConfirmModal(L("Preparo la EFI?", "Prepare the EFI?"), text,
+                                          L("Prepara", "Prepare")), answer)
+
+    # -- prepara: il lavoro -----------------------------------------------------------------------
+    def _event(self, method: str, data: dict) -> None:
+        if method == "progress":
+            try:
+                self._pct = int(data.get("pct", self._pct))
+            except (TypeError, ValueError):
+                pass
+            self._status = str(data.get("message") or self._status)
+        elif method == "log":
+            msg = str(data.get("message") or "").rstrip()
+            if msg.strip():
+                self._log = (self._log + [msg])[-8:]
+        s = self.sym
+        width = 30
+        done = max(0, min(width, self._pct * width // 100))
+        bar = escape(s.bar_on * done + s.bar_off * (width - done))
+        text = f"{bar} {self._pct}%  {escape(self._status)}\n[{C_DIM}]" + "\n".join(escape(x) for x in self._log) + "[/]"
+        self.app.call_from_thread(self.set_text, "#se-progress", text)
+
+    @work(thread=True, exclusive=True, group="se-build")
+    def _build(self) -> None:
+        bridge = self._bridge
+        if bridge is None:
+            self.app.call_from_thread(self._stop, "warn", L("HackMate non è pronto: riprova.",
+                                                            "HackMate is not ready: try again."))
+            return
+        built = hse.build(bridge, self._info, self._answers, self._event)
+        self._close_bridge()
+        if not built["ok"]:
+            self.app.call_from_thread(self._stop, "warn", L(
+                f"La EFI non è stata preparata: {built['error']}\nSulla chiavetta non ho scritto nulla. "
+                "Controlla Internet e riprova.",
+                f"The EFI was not prepared: {built['error']}\nI wrote nothing on the stick. "
+                "Check the Internet and try again."))
+            return
+        self._event("progress", {"pct": 99, "message": L("Scrivo la EFI sulla chiavetta...",
+                                                         "Writing the EFI to the stick...")})
+        macos = str(self._info["versions"][self._answers["version"]].get("name", ""))
+        fix = None
+        if not hmlcorrezioni.spente():
+            try:
+                pc, rete = hmlcorrezioni.computer(), hmlcorrezioni.rete_aperta()
+                fix = lambda oc: hmlcorrezioni.correggi_cartella(oc, pc, hs._version_key(macos), rete)  # noqa: E731
+            except Exception as exc:  # noqa: BLE001 - le correzioni sono un aiuto in più
+                hs.log(f"solo EFI, correzioni: {type(exc).__name__}: {exc}")
+        res = hse.write_to(self._target, self._kind, built["efi"], macos, self._answers.get("wifi", "itlwm"), fix=fix)
+        res["manual_ssdts"] = (built.get("result") or {}).get("needs_manual_ssdts") or []
+        res["macos"] = macos
+        self.app.call_from_thread(self._show_written, res)
+
+    def _show_written(self, res: dict) -> None:
+        s = self.sym
+        b, a = escape(s.bullet), escape(s.arrow)
+        self.set_text("#se-progress", "")
+        self._busy(False)
+        if not res.get("ok"):
+            self._say("warn", escape(res.get("error") or L("Scrittura non riuscita.", "Writing failed.")))
+            return
+        part, dest, backup = escape(res["part"]), escape(res["dest"]), escape(res.get("backup") or "")
+        kc = res.get("kext_check") or {}
+        doc = res.get("doctor") or {}
+        bad = (kc.get("checked") and kc.get("level") == "warn") or (doc.get("counts") or {}).get("critical")
+        if bad:
+            self._say("warn", L(f"[b]La EFI è scritta su {part}[/b], ma i controlli qui sotto segnalano un problema: "
+                                "leggili prima di provarla.",
+                                f"[b]The EFI is written to {part}[/b], but the checks below report a problem: "
+                                "read them before trying it."))
+        else:
+            self._say("ok", L(f"[b]La EFI è pronta su {part}[/b], nella cartella {dest}.",
+                              f"[b]The EFI is ready on {part}[/b], in the {dest} folder."))
+        lines = [f"[b {C_ACC}]" + L("COSA HO FATTO", "WHAT I DID") + "[/]"]
+        lines.append(f" {s.badge('ok')} " + L(
+            f"EFI per {escape(res.get('macos', ''))}: OpenCore, config.plist, {len(res.get('kexts') or [])} driver "
+            f"(kext), {res.get('acpi', 0)} tabelle ACPI. Niente Recovery.",
+            f"EFI for {escape(res.get('macos', ''))}: OpenCore, config.plist, {len(res.get('kexts') or [])} drivers "
+            f"(kexts), {res.get('acpi', 0)} ACPI tables. No Recovery."))
+        if backup:
+            lines.append(f" {s.badge('ok')} " + L(
+                f"La EFI che c'era è al sicuro: l'ho rinominata [b]{backup}[/b], sulla stessa chiavetta.",
+                f"The EFI that was there is safe: I renamed it [b]{backup}[/b], on the same stick."))
+        ident = res.get("identity") or {}
+        if ident.get("state") == "kept":
+            lines.append(f" {s.badge('ok')} " + L(
+                f"Ho tenuto il numero di serie della EFI di prima ({escape(ident.get('new_model', ''))}): per macOS "
+                "resta lo stesso computer (iCloud e iMessage non cambiano).",
+                f"I kept the serial number of the old EFI ({escape(ident.get('new_model', ''))}): for macOS it stays "
+                "the same computer (iCloud and iMessage do not change)."))
+        elif ident.get("state") == "different":
+            lines.append(f" {s.badge('info')} " + L(
+                f"La EFI di prima era per un altro modello di Mac ({escape(ident.get('old_model', ''))}, ora "
+                f"{escape(ident.get('new_model', ''))}): il numero di serie è nuovo, iCloud e iMessage potrebbero "
+                "chiederti di accedere di nuovo.",
+                f"The old EFI was for another Mac model ({escape(ident.get('old_model', ''))}, now "
+                f"{escape(ident.get('new_model', ''))}): the serial number is new, iCloud and iMessage may ask you "
+                "to sign in again."))
+        fixes = res.get("fixes") or {}
+        if fixes.get("fatte"):
+            model = str(fixes.get("scheda") or "")
+            lines.append(f" {s.badge('ok')} " + L("Correzioni automatiche della guida:", "The guide's automatic fixes:"))
+            lines += [f"     {b} {escape(hmlcorrezioni.descrivi(x, model))}" for x in fixes["fatte"]]
+        if res.get("manual_ssdts"):
+            lines.append(f" {s.badge('warn')} " + L(
+                f"Tabelle ACPI da aggiungere a mano: {escape(', '.join(res['manual_ssdts']))} "
+                "(vedi EFI/OC/ACPI/README_MANUAL_SSDTS.txt).",
+                f"ACPI tables to add by hand: {escape(', '.join(res['manual_ssdts']))} "
+                "(see EFI/OC/ACPI/README_MANUAL_SSDTS.txt)."))
+        lines += ["", f"[b {C_ACC}]" + L("CONTROLLI SULLA EFI SCRITTA", "CHECKS ON THE WRITTEN EFI") + "[/]"]
+        lines += self._kext_lines(kc, "nella EFI", "in the EFI")
+        lines += self._doctor_lines(doc)
+        lines.append("")
+        if self._kind == "efi":
+            lines += L([
+                f"[b {C_ACC}]COME PROVARLA SENZA RISCHI[/]",
+                "   1. Lascia la chiavetta inserita e riavvia. All'accensione apri il menu di avvio (F12, F11, F8",
+                "      o Esc, dipende dalla marca) e scegli la voce [b]UEFI[/b] con il nome della chiavetta.",
+                f"   2. Compare OpenCore {a} scegli il tuo disco con macOS. Il disco del computer non viene",
+                "      toccato: se qualcosa non va, spegni, togli la chiavetta e il PC riparte come prima.",
+                "   3. Prova tutto: video, Wi-Fi, audio, porte USB, sospensione e batteria.",
+                "",
+                f"[b {C_ACC}]SE VA TUTTO BENE: METTERLA NEL DISCO DEL COMPUTER[/]",
+                f"   {b} Da macOS monta la partizione EFI del disco interno (per esempio con",
+                "     [b]sudo diskutil mount disk0s1[/b]; il numero giusto lo dice [b]diskutil list[/b]).",
+                f"   {b} Rinomina la sua cartella EFI in [b]EFI-vecchia[/b], poi copia lì la cartella EFI della chiavetta.",
+                f"   {b} Tieni la chiavetta come scorta: se il disco non parte più, avvii da lì.",
+                "",
+                f"[b {C_ACC}]COME TORNARE INDIETRO[/]",
+                (f"   {b} Sulla chiavetta: cancella la cartella EFI e rinomina [b]{backup}[/b] in [b]EFI[/b]."
+                 if backup else f"   {b} Sulla chiavetta: basta cancellare la cartella EFI."),
+                f"   {b} Sul disco interno: avvia dalla chiavetta, cancella la EFI nuova e rinomina [b]EFI-vecchia[/b] in [b]EFI[/b].",
+            ], [
+                f"[b {C_ACC}]HOW TO TRY IT SAFELY[/]",
+                "   1. Leave the stick plugged in and restart. At power-on open the boot menu (F12, F11, F8",
+                "      or Esc, depends on the brand) and pick the [b]UEFI[/b] entry with the name of the stick.",
+                f"   2. OpenCore appears {a} pick your disk with macOS. The computer's disk is not",
+                "      touched: if something is wrong, power off, unplug the stick and the PC boots as before.",
+                "   3. Try everything: display, Wi-Fi, audio, USB ports, sleep and battery.",
+                "",
+                f"[b {C_ACC}]IF ALL IS WELL: PUT IT ON THE COMPUTER'S DISK[/]",
+                f"   {b} From macOS mount the internal disk's EFI partition (for example with",
+                "     [b]sudo diskutil mount disk0s1[/b]; [b]diskutil list[/b] tells the right number).",
+                f"   {b} Rename its EFI folder to [b]EFI-old[/b], then copy the stick's EFI folder there.",
+                f"   {b} Keep the stick as a spare: if the disk no longer boots, you boot from there.",
+                "",
+                f"[b {C_ACC}]HOW TO GO BACK[/]",
+                (f"   {b} On the stick: delete the EFI folder and rename [b]{backup}[/b] to [b]EFI[/b]."
+                 if backup else f"   {b} On the stick: just delete the EFI folder."),
+                f"   {b} On the internal disk: boot from the stick, delete the new EFI and rename [b]EFI-old[/b] to [b]EFI[/b].",
+            ])
+        else:
+            lines += L([
+                f"[b {C_ACC}]COME USARLA[/]",
+                f"   {b} La cartella [b]{dest}[/b] è una copia da portare dove serve: così com'è non si avvia.",
+                f"   {b} Per provarla copia la cartella EFI nella cartella principale di una chiavetta FAT32 e",
+                "     avvia da lì (menu di avvio del PC, voce UEFI): il disco del computer non viene toccato.",
+                f"   {b} Se va tutto bene, da macOS copiala nella partizione EFI del disco interno, dopo aver",
+                "     rinominato in [b]EFI-vecchia[/b] la EFI che c'è: è quella che rimetti per tornare indietro.",
+            ], [
+                f"[b {C_ACC}]HOW TO USE IT[/]",
+                f"   {b} The [b]{dest}[/b] folder is a copy to take where it is needed: as it is, it does not boot.",
+                f"   {b} To try it copy the EFI folder to the main folder of a FAT32 stick and boot from there",
+                "     (the PC's boot menu, UEFI entry): the computer's disk is not touched.",
+                f"   {b} If all is well, from macOS copy it to the internal disk's EFI partition, after renaming",
+                "     the EFI already there to [b]EFI-old[/b]: that is the one you put back to go back.",
+            ])
+        lines += ["", f"[b {C_ACC}]" + L("DA SAPERE", "GOOD TO KNOW") + "[/]"]
+        lines += L([
+            f"   {b} La mappa delle porte USB (UTBMap) è quella automatica di HackMate: per una mappa precisa",
+            "     usa USBToolBox da Windows (è in EFI/HackMate-Extras) e rifai la mappa.",
+            f"   {b} La cartella EFI/HackMate-Extras contiene programmi da aprire in macOS (HeliPort, USBToolBox):",
+            "     non serve copiarla nel disco interno, dove la partizione EFI spesso è piccola (100-200 MB).",
+            f"   {b} Le tabelle ACPI (SSDT) sono fatte con SSDTTime sulle tabelle di questo computer: vanno bene",
+            "     solo qui. Una EFI fatta su misura a mano può contenere correzioni che HackMate non conosce:",
+            "     se la tua vecchia EFI aveva cose particolari, confronta i due config.plist prima di cambiare.",
+        ], [
+            f"   {b} The USB port map (UTBMap) is HackMate's automatic one: for a precise map use",
+            "     USBToolBox from Windows (it is in EFI/HackMate-Extras) and redo the map.",
+            f"   {b} The EFI/HackMate-Extras folder holds apps to open in macOS (HeliPort, USBToolBox): no need",
+            "     to copy it to the internal disk, whose EFI partition is often small (100-200 MB).",
+            f"   {b} The ACPI tables (SSDTs) are made by SSDTTime from this computer's tables: they only fit",
+            "     here. A hand-tailored EFI may hold fixes HackMate does not know about: if your old EFI",
+            "     had special things, compare the two config.plist files before switching.",
+        ])
+        self.set_text("#se-result", "\n".join(lines))
+
+    # -- controlla una EFI esistente ---------------------------------------------------------------
+    @work(thread=True, exclusive=True, group="se-list")
+    def _list_check(self) -> None:
+        targets = hse.check_targets()
+        self.app.call_from_thread(self._ask_check, targets)
+
+    def _ask_check(self, targets: list[dict]) -> None:
+        if not targets:
+            self._stop("warn", L("Non trovo partizioni FAT32 su nessun disco: non c'è una EFI da controllare.",
+                                 "I cannot find FAT32 partitions on any disk: there is no EFI to check."))
+            return
+        self._say("info", L("Scegli la partizione da controllare.", "Choose the partition to check."))
+        by_part = {t["part"]: t for t in targets}
+
+        def chosen(key: str | None) -> None:
+            if key not in by_part:
+                self._stop("info", L("Nessuna partizione scelta.", "No partition chosen."))
+                return
+            self._say("wait", L("Controllo la EFI (in sola lettura)...", "Checking the EFI (read-only)..."))
+            self.set_text("#se-result", "")
+            self._check(key)
+
+        self.app.push_screen(ChoiceModal(
+            L("Quale EFI controllo?", "Which EFI do I check?"), [(t["part"], hse.describe(t)) for t in targets],
+            L("Leggo soltanto: la partizione si apre in sola lettura e non scrivo niente, neanche sul disco interno.",
+              "I only read: the partition is opened read-only and I write nothing, not even on the internal disk.")),
+            chosen)
+
+    @work(thread=True, exclusive=True, group="se-check")
+    def _check(self, part: str) -> None:
+        res = hse.check_existing(part)
+        self.app.call_from_thread(self._show_check, res)
+
+    def _show_check(self, res: dict) -> None:
+        s = self.sym
+        self._busy(False)
+        part = escape(res.get("part", ""))
+        ro = L(f"Non ho scritto nulla su {part}.", f"I wrote nothing on {part}.")
+        if not res.get("ok"):
+            self._say("warn" if not res.get("efi") else "info", escape(res.get("error") or "") + "\n" + ro)
+            other = res.get("other") or []
+            self.set_text("#se-result", (L("Nella cartella EFI ci sono: ", "The EFI folder holds: ")
+                                         + escape(", ".join(other))) if other else "")
+            return
+        kc = res.get("kext_check") or {}
+        doc = res.get("doctor") or {}
+        c = doc.get("counts") or {}
+        if c.get("critical"):
+            self._say("block", L(f"[b]La EFI di {part} ha problemi[/b] che secondo HackMate ne impediscono l'avvio.",
+                                 f"[b]The EFI on {part} has problems[/b] that, according to HackMate, stop it booting."))
+        elif c.get("warn") or (kc.get("checked") and kc.get("level") == "warn"):
+            self._say("warn", L(f"[b]La EFI di {part} c'è[/b], con qualche avviso: leggi qui sotto.",
+                                f"[b]The EFI on {part} is there[/b], with some warnings: read below."))
+        else:
+            self._say("ok", L(f"[b]La EFI di {part} sembra in ordine.[/b]", f"[b]The EFI on {part} looks fine.[/b]"))
+        lines = [f"[b {C_ACC}]" + L("CONTROLLO DELLA EFI", "EFI CHECK") + "[/]"]
+        model = escape(res.get("model") or "")
+        lines.append(f" {s.badge('info')} " + L(
+            f"OpenCore in {escape(res.get('efi', ''))}" + (f", configurata come {model}." if model else "."),
+            f"OpenCore in {escape(res.get('efi', ''))}" + (f", set up as {model}." if model else ".")))
+        if res.get("other"):
+            lines.append(f" {s.badge('info')} " + L("Nella stessa cartella EFI: ", "In the same EFI folder: ")
+                         + escape(", ".join(res["other"])))
+        lines += self._kext_lines(kc, "nella EFI", "in the EFI")
+        lines += self._doctor_lines(doc)
+        lines += ["", f" {s.badge('ok')} {ro}"]
+        if c.get("critical") or c.get("warn") or (kc.get("checked") and kc.get("level") == "warn"):
+            lines.append("   " + L("Per una EFI nuova per questo computer usa «Prepara la EFI»: quella di prima resta, "
+                                   "rinominata.",
+                                   "For a new EFI for this computer use \"Prepare the EFI\": the old one stays, renamed."))
+        self.set_text("#se-result", "\n".join(lines))
+
+
+# --------------------------------------------------------------------------
 # Passo 1 — Benvenuto
 # --------------------------------------------------------------------------
 
@@ -2207,6 +2835,8 @@ class HwScreen(StepScreen):
                           f"macOS 27 - Stambha, experimental ({tag})")),
             ("anathema", L("macOS 27 - Anathema, ricerca (costruzione sul disco fisso o una tua copia)",
                            "macOS 27 - Anathema, research (built on the hard disk, or a copy of yours)")),
+            ("soloefi", L("Ho già macOS qui: solo la cartella EFI di OpenCore, oppure controlla una EFI",
+                          "I already have macOS here: only the OpenCore EFI folder, or check an EFI")),
         ]
         text = L(
             "Sono strade diverse.\n"
@@ -2214,13 +2844,17 @@ class HwScreen(StepScreen):
             "La seconda avvia il macOS dei Mac con Apple Silicon traducendolo: è nuova, più lenta e non "
             "sempre si avvia.\n"
             "La terza, Anathema, è un progetto di ricerca: costruisce macOS 27 sul disco fisso (ore di lavoro) "
-            "oppure usa una tua copia già pronta, e lo installa su un SSD o un disco che scegli.",
+            "oppure usa una tua copia già pronta, e lo installa su un SSD o un disco che scegli.\n"
+            "L'ultima è per chi ha già macOS su questo computer: prepara solo la cartella EFI di OpenCore "
+            "(niente installazione, niente cancellato), oppure controlla una EFI che hai già.",
             "These are different routes.\n"
             "The first is the classic one: an OpenCore stick tailored to this computer.\n"
             "The second boots the macOS of Apple Silicon Macs by translating it: it is new, slower and "
             "does not always boot.\n"
             "The third, Anathema, is a research project: it builds macOS 27 on the hard disk (hours of work) "
-            "or uses a ready copy of yours, and installs it on an SSD or disk of your choice.")
+            "or uses a ready copy of yours, and installs it on an SSD or disk of your choice.\n"
+            "The last one is for people who already have macOS on this computer: it only prepares the OpenCore "
+            "EFI folder (no installer, nothing erased), or checks an EFI you already have.")
         advice = doc.get("macos") or {}
         best = escape(str((advice.get("recommended") or {}).get("name") or ""))
         if best and advice.get("status") in ("ok", "compromise"):
@@ -2230,6 +2864,9 @@ class HwScreen(StepScreen):
         def chosen(key: str | None) -> None:
             if key == "anathema":
                 self.app.push_screen(AnathemaScreen())
+                return
+            if key == "soloefi":
+                self.app.push_screen(SoloEfiScreen())
                 return
             if key == "stambha" and verdict == "no":
                 def answer(yes: bool | None) -> None:
@@ -3609,6 +4246,8 @@ class Guide(App):
             ("assist", L("Modalità assistita: fatti seguire a distanza", "Assisted mode: get remote help")),
             ("reboot", L("Riavvia il computer", "Reboot the computer")),
             ("poweroff", L("Spegni il computer", "Power off the computer")),
+            ("soloefi", L("Solo la cartella EFI di OpenCore, o controlla una EFI (per chi ha già macOS)",
+                          "Only the OpenCore EFI folder, or check an EFI (if you already have macOS)")),
         ]
 
         def chosen(key: str | None) -> None:
@@ -3628,6 +4267,9 @@ class Guide(App):
                 self.set_timer(0.1, lambda: self.push_screen(AnathemaModal()))
             elif key == "anathema-build":
                 self.set_timer(0.1, lambda: self.push_screen(AnathemaScreen()))
+            elif key == "soloefi":
+                if not isinstance(self.screen, SoloEfiScreen):
+                    self.set_timer(0.1, lambda: self.push_screen(SoloEfiScreen()))
             elif key == "shell":
                 self.finish(EXIT_SHELL)
             elif key == "reboot":

@@ -276,6 +276,99 @@ guida non lo usa mai da sola e lascia sempre la strada per tornare indietro.
 (Chiavetta di prova in macchina virtuale, con un `config.plist` generato
 dal codice di HackMate per macOS Tahoe.)
 
+## Solo la cartella EFI (per chi ha già macOS)
+
+Se macOS è già installato sul computer (per esempio un portatile con Tahoe)
+e ti serve solo una EFI di OpenCore nuova o aggiornata, la guida può
+prepararla **senza scaricare l'installazione di macOS e senza cancellare
+nessuna chiavetta**. Usa HackMate come sempre, con il riconoscimento di
+precisione della guida, e le stesse correzioni automatiche della chiavetta
+completa.
+
+Si apre dal passo «Il tuo computer»: **Avanti** → nell'elenco delle strade
+l'ultima voce, **«Ho già macOS qui: solo la cartella EFI di OpenCore, oppure
+controlla una EFI»**. C'è anche nel menu **F9**.
+
+### Preparare la EFI
+
+Con **«Prepara la EFI»** la guida chiede:
+
+1. **dove metterla**:
+   - *nella cartella principale di una chiavetta FAT32* (consigliato): la
+     chiavetta si può avviare per provare la EFI;
+   - *in una cartella nuova* `HackMate-EFI-AAAAMMGG` su una chiavetta FAT32
+     o exFAT: solo una copia da portare dove serve;
+2. **quale chiavetta**: sono elencate solo le partizioni FAT32 (o exFAT)
+   delle chiavette e dei dischi USB. Il disco interno qui non compare: una
+   EFI nuova si prova prima dalla chiavetta;
+3. **per quale macOS** (quello che c'è sul computer, o che installerai), il
+   **Wi-Fi**, la **seconda scheda video** se c'è, e se sul computer ci sono
+   anche **Windows o Linux**: sono le domande di HackMate, in italiano;
+4. una conferma con il riepilogo.
+
+Poi HackMate prepara la EFI (OpenCore, `config.plist`, kext, tabelle ACPI)
+in una cartella vuota nella memoria della live, e solo alla fine la guida la
+copia sulla chiavetta:
+
+- la chiavetta **non viene formattata** e gli altri file restano dove sono;
+- se c'è già una cartella `EFI`, **non viene cancellata né sovrascritta**:
+  prima la nuova viene copiata accanto e controllata, poi la vecchia viene
+  rinominata `EFI.prima-di-HackMate-AAAAMMGG` (con `-2`, `-3`... se lo fai
+  più volte lo stesso giorno) e la nuova prende il nome `EFI`;
+- se la EFI di prima era per lo stesso modello di Mac, la nuova ne tiene il
+  **numero di serie** (con MLB, UUID e ROM), come la «Repair EFI» di
+  HackMate: per macOS resta lo stesso computer, e iCloud e iMessage non
+  cambiano;
+- se lo spazio non basta, o la partizione non è FAT32, la guida lo dice e
+  non scrive niente;
+- accanto alla EFI c'è un file `HackMate-Live-solo-EFI.txt` che ricorda
+  cosa è stato fatto e come tornare indietro.
+
+Finita la scrittura la guida ricontrolla la EFI sulla chiavetta: il
+controllo dei kext descritto qui sopra e il controllo di HackMate
+(`hackmate.py --doctor`), poi spiega:
+
+- **come provarla senza rischi**: avvia dalla chiavetta (menu di avvio del
+  PC, voce UEFI) e scegli il tuo disco con macOS in OpenCore. Il disco del
+  computer non viene toccato: se qualcosa non va basta togliere la chiavetta;
+- **come metterla nel disco del computer**, quando va tutto bene: da macOS
+  monta la partizione EFI (`sudo diskutil mount disk0s1`, il numero giusto lo
+  dice `diskutil list`), rinomina la sua `EFI` in `EFI-vecchia` e copia la
+  nuova;
+- **come tornare indietro**: sulla chiavetta cancella `EFI` e rinomina
+  `EFI.prima-di-HackMate-AAAAMMGG` in `EFI`; sul disco interno rimetti
+  `EFI-vecchia`.
+
+Da sapere:
+
+- la mappa delle porte USB (UTBMap) è quella automatica di HackMate: per una
+  mappa precisa usa USBToolBox da Windows (è in `EFI/HackMate-Extras`);
+- la cartella `EFI/HackMate-Extras` contiene programmi da aprire in macOS
+  (HeliPort, USBToolBox): non serve copiarla nel disco interno, dove la
+  partizione EFI spesso è piccola (100-200 MB);
+- le tabelle ACPI (SSDT) sono fatte con SSDTTime sulle tabelle di questo
+  computer e vanno bene solo qui; quelle che SSDTTime non riesce a fare sono
+  elencate in `EFI/OC/ACPI/README_MANUAL_SSDTS.txt`;
+- una EFI fatta a mano può contenere correzioni che HackMate non conosce: se
+  la tua aveva cose particolari, confronta i due `config.plist` prima di
+  cambiare.
+
+### Controllare una EFI esistente
+
+Con **«Controlla una EFI»** la guida elenca le partizioni FAT32 di tutti i
+dischi, prima le partizioni EFI dei dischi interni. Quella scelta viene
+aperta **in sola lettura** (non si scrive niente, neanche sul disco interno)
+e la guida mostra:
+
+- il controllo di HackMate (`hackmate.py --doctor`): quanti problemi gravi,
+  avvisi e note, e le voci una per una, in inglese come le scrive HackMate;
+- il controllo dei kext rispetto all'hardware riconosciuto;
+- il modello di Mac configurato e le altre cartelle presenti nella EFI (per
+  esempio `Microsoft`).
+
+Una EFI senza OpenCore (solo Windows o Linux) viene riconosciuta e lasciata
+stare.
+
 ## macOS 27 con Stambha (strada sperimentale)
 
 [Stambha](https://github.com/garvitsurana271/stambha), costruito su
