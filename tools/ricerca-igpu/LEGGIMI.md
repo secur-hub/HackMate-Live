@@ -20,6 +20,11 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
   ricostruiti sono di Apple: solo cifrati.
 - `chiavetta-intel.sh` e `HMLGraficaIntel/`: il caricatore di Anathema con i driver Intel. Li usano `prova-igpu-macos`
   e la **live** (copiati nella ISO da `scripts/03-configure-autostart.sh`): una modifica qui vale per tutte e due.
+- `HMLGraficaIntel/` con l'argomento di avvio `hml-cdclk=1` (o `675`; `540` per 540 MHz; spento se manca): alza il CDCLK
+  prima che parta il driver dello schermo di Apple, che non lo cambia (con 450 MHz un monitor 4K resta a 30 Hz). Sequenza
+  di i915 (`skl_set_cdclk`): pcode «pronto», `CDCLK_CTL` con l'override del divisore, pcode con la tensione; la VCO di
+  DPLL0 non cambia. Provato nel simulatore (NUC8 a 4K e 60 Hz), **mai su un PC vero**. Per leggere sul PC quanto lascia
+  il BIOS c'è `hml-cdclk-info` nella live.
 - `opengl-intel.sh` (con `anathema-media-x86.patch`): l'OpenGL accelerato Intel della live, parte facoltativa del
   passo «Driver Intel» (`prepara`: driver GL di Tahoe ricostruito dalla cache come in `gl-pezzi.sh`; `installa DISCO`:
   copiato nel volume di macOS 27 dopo «scrivi»). Anche questo va nella ISO; la prova della strada intera è
