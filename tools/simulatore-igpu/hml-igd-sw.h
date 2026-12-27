@@ -10,7 +10,7 @@
  * con l'indirizzo del batch, del comando e il numero del 3DPRIMITIVE; i cambi che la GPU non ha fatto (processore o
  * altro), trovati confrontando il contenuto all'inizio e alla fine di ogni invio e a ogni 3DSTATE_CONSTANT_* che la usa;
  * gli usi da parte di 3DSTATE_CONSTANT_VS/PS (buffer, registro, contenuto). Righe «storia scritture».
- * Con storia-scritture, mi-esegui o inventario: righe «gt comandi MI» con tutti i comandi MI visti (contatori per opcode)
+ * Con storia-scritture o mi-esegui (F26: non più con il solo inventario): righe «gt comandi MI» con tutti i comandi MI visti (contatori per opcode)
  * e cosa fa il simulatore con ognuno (eseguito, in parte, NON eseguito), i registri salvati con MI_STORE_REGISTER_MEM e
  * caricati con MI_LOAD_REGISTER_MEM, e le voci della GGTT nella finestra della memoria riservata che puntano altrove.
  *

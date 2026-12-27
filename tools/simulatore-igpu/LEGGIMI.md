@@ -350,7 +350,7 @@ Opzioni nuove, tutte spente di base (file nuovo `hml-igd-sw.h`):
   invio e a ogni 3DSTATE_CONSTANT_VS/PS che usa la zona; gli usi da 3DSTATE_CONSTANT (buffer, registro, contenuto);
   quando una zona nasce, le scritture di comandi e blitter già fatte su di lei (anello delle ultime 8192). Riepilogo
   ogni minuto: `storia scritture NNs: zN ...`.
-- Con `storia-scritture`, `mi-esegui` o `inventario`: righe `gt comandi MI NNs MOTORE:` con tutti i comandi MI visti
+- Con `storia-scritture` o `mi-esegui` (fino a F25 anche con il solo `inventario`, tolto in F26): righe `gt comandi MI NNs MOTORE:` con tutti i comandi MI visti
   (non più tagliati come la riga `inv comandi`) e cosa ne fa il simulatore (`eseguito`, `in parte`, `NON eseguito`);
   una riga con MI_STORE_DATA_IMM lunghi, i registri salvati con MI_STORE_REGISTER_MEM e caricati con
   MI_LOAD_REGISTER_MEM (con `(LRI)`, `(LRM)`, `(MATH)` se un comando li aveva scritti prima), i 3DPRIMITIVE indiretti, e
@@ -394,3 +394,18 @@ Run di F25 (skl, `copia_da=51178794578`, `metal=si-iop`, 25 min, `salva_schermo=
 | `52094348442` | come sopra e `mi-esegui=on` | finita, fermo a 18 command buffer | 100% grigio chiaro |
 | `52101833826` | `eu-alt=on` | finita, fermo a 13 command buffer | 0% (nero) |
 | `52108986863` | nessuna, su `prova/f21` (controllo) | finita, disegna | 2% acceso (sfondo assente) |
+
+## WindowServer fermo con prova/f25 e contatori delle query (F26, ramo `prova/f26`)
+
+Cambi (tutto il nuovo spento di base):
+
+- La struttura della storia delle scritture (`hml-igd-sw.h`) nasce solo con `storia-scritture` o `mi-esegui`, non più
+  con il solo `inventario=on`: con le opzioni di F21 il simulatore di F26 fa esattamente quello che faceva `prova/f21`
+  (le righe `gt comandi MI` escono solo con quelle due opzioni). `eu-alt=on` tocca `cr0` solo nei thread che chiedono
+  davvero il modo alternativo.
+- `query-conta=on`: i contatori delle statistiche della pipeline del motore 3D (0x2300-0x2357: IA_VERTICES,
+  IA_PRIMITIVES, VS_INVOCATION, CL_*, PS_INVOCATION, PS_DEPTH_COUNT), letti dal processore o con
+  MI_STORE_REGISTER_MEM, e PS_DEPTH_COUNT scritto da PIPE_CONTROL (post-sync 2) valgono i conti dell'interprete EU
+  invece di zero (approssimati: 8 vertici per thread del VS). Righe `gt query NNs:` ogni minuto con quante scritture
+  post-sync fanno PIPE_CONTROL e MI_FLUSH_DW (immediata, PS_DEPTH_COUNT, timestamp) e quante letture dei contatori.
+  Il timestamp (0x2358/0x235c, 12 MHz dal tempo virtuale) e CTX_TIMESTAMP c'erano già e avanzano.

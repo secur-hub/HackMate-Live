@@ -552,6 +552,9 @@ jobs:
           if grep -aq "hml-igd: gt comandi MI" igd.log; then
             echo "== comandi MI (F25): tutti, con cosa ne fa il simulatore, ultimi riepiloghi"; grep -a "hml-igd: gt comandi MI" igd.log | tail -8 | cut -c1-3000 || true
           fi
+          if grep -aq "hml-igd: gt query" igd.log; then
+            echo "== query e statistiche della pipeline (query-conta, F26): riepiloghi"; grep -a "hml-igd: gt query" igd.log | tail -25 | cut -c1-600 || true
+          fi
           if grep -aq "hml-igd: storia scritture" igd.log; then
             echo "== storia delle scritture (storia-scritture, F25): eventi"; grep -a "hml-igd: storia scritture" igd.log | grep -av "storia scritture [0-9]*s:" | cut -c1-900 | head -1600 || true
             echo "== storia delle scritture (F25): ultimo riepilogo"; grep -a "hml-igd: storia scritture [0-9]*s:" igd.log | tail -12 | cut -c1-1200 || true

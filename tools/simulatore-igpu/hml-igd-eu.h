@@ -1571,15 +1571,15 @@ static void eu_set_masc(EuThr *t, bool on, uint32_t dmask)
 }
 
 /* eu-alt=on (F25): il modo dei float del thread dal bit 16 della DW3 di 3DSTATE_VS/3DSTATE_PS (0 IEEE, 1 alternativo),
- * anche in cr0.0 bit 0. In ALT niente infiniti né NaN: ±Fmax al loro posto (così 1/0 * 0 = 0 e non NaN). Spento: come
- * prima (cr0 a zero, IEEE). Conta sempre i thread che lo chiedono. */
+ * anche in cr0.0 bit 0. In ALT niente infiniti né NaN: ±Fmax al loro posto (così 1/0 * 0 = 0 e non NaN). Spento, o acceso
+ * con un thread IEEE: come prima, cr0 non si tocca (F26). Conta sempre i thread che lo chiedono. */
 static void eu_set_alt(EuThr *t, bool on, uint32_t dw3, uint64_t *count)
 {
     bool want = (dw3 >> 16) & 1;
     *count += want;
     t->alt = on && want;
-    if (on) {
-        uint32_t cr = t->alt ? 1 : 0;
+    if (t->alt) {                                   /* F26: cr0 si tocca solo se il thread è davvero in ALT */
+        uint32_t cr = 1;
         memcpy(t->r + EU_R_CR, &cr, 4);
     }
 }

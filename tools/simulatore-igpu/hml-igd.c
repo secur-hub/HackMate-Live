@@ -288,6 +288,11 @@ struct HmlIgd {
     bool mi_exec;
     struct HmlSw *sw;
     bool sw_live, sw_zones;        /* storia-scritture: zone o «vs» (sw_live), almeno una zona (sw_zones) */
+    /* F26 (spento di base): query-conta=on. I contatori delle statistiche della pipeline (0x2300-0x2357 del motore 3D,
+     * letti dal processore o con MI_STORE_REGISTER_MEM) e PS_DEPTH_COUNT di PIPE_CONTROL (post-sync 2) valgono i conti
+     * dell'interprete EU invece di zero; righe «gt query» ogni minuto con quante volte il driver li usa */
+    bool qcount;
+    uint64_t q_pc[4], q_fd[4], q_reads;
     /* F12 (spenti di base): attribuzione=on (chi ha scritto ogni punto dello schermo, righe «a3d»), pulizia-gen9=on
      * (colore delle pulizie veloci dalle DW12-15 della superficie), maschere=on (texture a un canale come copertura) */
     bool d3attr, d3clr9, d3mask;
@@ -1711,6 +1716,36 @@ static uint32_t gt_ring_head(const GtCtx *c, uint32_t n)
 #include "hml-igd-eu.h"
 #include "hml-igd-sw.h"
 
+/* query-conta=on (F26): i contatori delle statistiche della pipeline del motore 3D (registro relativo a 0x2000, al più
+ * 0x357) dai conti dell'interprete EU. Numeri approssimati (i vertici sono 8 per thread del VS): servono a vedere se il
+ * driver li usa e se con valori diversi da zero cambia qualcosa. */
+static bool q_stat(HmlIgd *s, uint32_t r, uint64_t *v)
+{
+    const Eu *e = s->eu_st;
+    uint64_t vs = e ? e->vs_thr : 0, prims = e ? e->prims : 0, px = e ? e->pixels : 0;
+    switch (r) {
+    case 0x300: case 0x308: case 0x328: case 0x330: *v = 0; return true;   /* HS, DS, GS: non usati */
+    case 0x310: *v = 8 * vs; return true;                                    /* IA_VERTICES_COUNT */
+    case 0x318: *v = prims; return true;                                     /* IA_PRIMITIVES_COUNT */
+    case 0x320: *v = 8 * vs; return true;                                    /* VS_INVOCATION_COUNT */
+    case 0x338: case 0x340: *v = prims; return true;                         /* CL_INVOCATION, CL_PRIMITIVES */
+    case 0x348: case 0x350: *v = px; return true;                            /* PS_INVOCATION, PS_DEPTH_COUNT */
+    }
+    return false;
+}
+
+static void q_report(HmlIgd *s, unsigned secs)
+{
+    uint64_t d = 0, p = 0;
+    q_stat(s, 0x350, &d);
+    q_stat(s, 0x318, &p);
+    SAY("gt query %us: PIPE_CONTROL con scrittura dopo: immediata %" PRIu64 ", PS_DEPTH_COUNT %" PRIu64 ", timestamp %"
+        PRIu64 "; MI_FLUSH_DW: immediata %" PRIu64 ", timestamp %" PRIu64 "; letture dei contatori 0x2300-0x2357 "
+        "(processore e MI_STORE_REGISTER_MEM) %" PRIu64 "; ora PS_DEPTH_COUNT=%" PRIu64 " IA_PRIMITIVES=%" PRIu64
+        "%s", secs, s->q_pc[1], s->q_pc[2], s->q_pc[3], s->q_fd[1], s->q_fd[3], s->q_reads, d, p,
+        s->eu_st ? "" : " (eu spento: zero)");
+}
+
 /* Esegue una sequenza di comandi; buf = i comandi già letti (anello) oppure NULL e si legge dalla memoria (batch). */
 static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool ggtt, uint64_t va, int depth)
 {
@@ -1864,6 +1899,9 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 if (idx) {
                     a = c->lrca + (d[1] & 0xFF8);
                 }
+                if (s->qcount) {                                  /* query-conta (F26) */
+                    s->q_fd[op2]++;
+                }
                 if (op2 == 1) {
                     gt_store(s, c, g, a, &d[3], len >= 5 ? 2 : 1);
                 } else if (op2 == 3) {
@@ -1967,10 +2005,16 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 uint32_t f = d[1], op2 = (f >> 14) & 3;
                 bool idx = f & (1u << 21), g = idx || (f & (1u << 24));
                 uint64_t a = idx ? c->lrca + (d[2] & 0xFF8) : ((uint64_t)(d[3] & 0xFFFF) << 32) | (d[2] & ~7u);
+                if (s->qcount) {
+                    s->q_pc[op2]++;
+                }
                 if (op2 == 1) {
                     gt_store(s, c, g, a, &d[4], len >= 6 ? 2 : 1);
                 } else if (op2 == 2 || op2 == 3) {
                     uint64_t t = op2 == 3 ? gt_timestamp() : 0;
+                    if (op2 == 2 && s->qcount) {                  /* query-conta (F26): PS_DEPTH_COUNT dai punti */
+                        q_stat(s, 0x350, &t);
+                    }
                     uint32_t tv[2] = { (uint32_t)t, (uint32_t)(t >> 32) };
                     gt_store(s, c, g, a, tv, 2);
                 }
@@ -2271,6 +2315,12 @@ static bool gt_reg_read(HmlIgd *s, uint32_t off, uint32_t *v)
         return false;
     }
     uint32_t r = off - eng_base[e];
+    uint64_t q;
+    if (s->qcount && e == 0 && r >= 0x300 && r < 0x358 && q_stat(s, r & ~7u, &q)) {   /* query-conta (F26) */
+        s->q_reads++;
+        *v = r & 4 ? (uint32_t)(q >> 32) : (uint32_t)q;
+        return true;
+    }
     switch (r) {
     case 0x358: *v = (uint32_t)gt_timestamp(); return true;        /* RING_TIMESTAMP */
     case 0x35C: *v = gt_timestamp() >> 32; return true;
@@ -2373,6 +2423,9 @@ static void vblank_tick(void *opaque)
     }
     if (s->sw && (s->ticks + 1) % (60 * 60) == 0) {
         sw_report(s, (s->ticks + 1) / 60);
+    }
+    if (s->qcount && (s->ticks + 1) % (60 * 60) == 0) {
+        q_report(s, (s->ticks + 1) / 60);
     }
     /* ogni 30 s: i registri GT letti più spesso (un driver che aspetta il motore 3D li interroga in giro) */
     if (++s->ticks % (60 * 30) == 0 && s->trace_gt) {
@@ -2866,7 +2919,7 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
         s->inv_planes = g_new0(InvPlane, INV_MAX_PLANES);
         inv_init(s);
     }
-    if (s->sw_spec || s->mi_exec || s->inv) {
+    if (s->sw_spec || s->mi_exec) {                     /* F26: non più con il solo inventario=on */
         sw_init(s);
     }
     s->gtt = g_new0(uint64_t, GTT_ENTRIES);
@@ -2991,6 +3044,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_STRING("storia-scritture", HmlIgd, sw_spec),           /* F25: chi scrive una zona (0xVA:LEN/f0xFIS/vs) */
     DEFINE_PROP_BOOL("mi-esegui", HmlIgd, mi_exec, false),             /* F25: LRM, LRR, MATH, COPY_MEM_MEM, SDI lunghi */
     DEFINE_PROP_BOOL("eu-alt", HmlIgd, eu_alt, false),                 /* F25: float ALT se VS/PS lo chiedono (DW3 bit 16) */
+    DEFINE_PROP_BOOL("query-conta", HmlIgd, qcount, false),            /* F26: statistiche e PS_DEPTH_COUNT dai conti EU */
     DEFINE_PROP_BOOL("inventario", HmlIgd, inv, false),               /* F9: che cosa arriva ai motori (righe «inv») */
     DEFINE_PROP_BOOL("blitter", HmlIgd, blit, false),                  /* F9: XY_SRC_COPY/FAST_COPY/COLOR_BLT eseguiti */                /* prova: disegna i 3DPRIMITIVE (hml-igd-3d.h) */
     DEFINE_PROP_BOOL("attribuzione", HmlIgd, d3attr, false),           /* F12: chi scrive i punti dello schermo (righe «a3d») */
