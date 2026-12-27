@@ -197,3 +197,18 @@ Esito delle run di F14 (cfl tranne dove detto, `si-iop`, copia `51178794578`, 25
 Con le opzioni di disegno di F12 insieme a `eu=on` WindowServer disegna circa 200 volte di meno (da capire quale
 opzione); con `attribuzione=on` da sola no. Il colore di fondo cambia da una run all'altra (fff, bbb, 999) ma è sempre
 un fondo chiaro quasi uniforme scritto da un solo disegno a tutto schermo; le immagini sono negli artifact cifrati.
+
+Esito delle run di F23 (kbl, cioè HD 620 8086:5916 del portatile con il pannello eDP 1920x1280, 32 MB riservati e
+driver corretto con `memoria=32-corretta`, copia `51178794578`, 40 min, `salva_schermo=si`, simulatore senza opzioni
+di disegno; tutte e due riuscite e senza panic):
+
+- `52042621690`, `si-iop`: «compositore scelto: CompositorMetal» su tutti e due gli schermi (a 25, 45 e 120 s); 56
+  pipeline di disegno riuscite e 0 fallite; 27.948 command buffer mandati e finiti in 2.200 s, 0 errori; un solo
+  WindowServer per tutta la prova, nessun programma caduto; driver che chiede 20 MB invece di 35;
+- `52042632778`, `live` (script del ramo `guida/metal-intel` `6616ffe`, la strada della chiavetta): fix40 tolta,
+  56/0 pipeline, 28.014 command buffer in 2.230 s, 0 errori, nessun panic; anche qui 20 MB invece di 35. Questa strada
+  usa `HMLGraficaIntel` senza la voce HD620 (la 5916 è già nell'elenco del driver di Tahoe): non serve.
+- Schermo allo 0% in tutte e due, come sempre con Metal senza `eu=on`: il simulatore non disegna il 3D.
+
+Proposta per la guida (non unita): `tools/ricerca-igpu/proposte/f23-metal-5916.patch`, da applicare con `git am` su
+`guida/metal-intel` o `rilascio/v1.11`: `METAL_TESTED["5916"] = "desktop"` e i test (597 test OK su `guida/metal-intel`).
