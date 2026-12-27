@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 from pathlib import Path
 
 LIB = Path(__file__).resolve().parent.parent / "rootfs-overlay/usr/local/lib/hackmate-live"
@@ -229,6 +230,29 @@ class Correzioni(Base):
         self.assertEqual(res["fatte"], ["tastiera", "touch", "menu"])
         self.assertTrue(any(c[0] == "curl" for c in self.comandi))
         self.assertEqual(self.leggi()["Kernel"]["Add"][1]["ExecutablePath"], "Contents/MacOS/AirportItlwm")
+
+    def test_su_fat32_permessi_e_date_non_si_toccano(self):
+        """Sulla chiavetta FAT32 il kernel rifiuta di cambiare permessi e date dei file: con shutil.copytree la copia
+        dei kext falliva e annullava tutte le correzioni. Ora si copiano solo cartelle e contenuti."""
+        def no(*a, **kw):
+            raise PermissionError(1, "Operation not permitted")
+        with mock.patch.object(os, "chmod", no), mock.patch.object(os, "utime", no), \
+                mock.patch.object(os, "chflags", no, create=True):
+            res = C.correggi_cartella(self.oc, DELL, SEQUOIA, "Casa")
+        self.assertEqual(res["errore"], "")
+        self.assertEqual(res["fatte"], ["itlwm", "rete", "tastiera", "touch", "menu", "modello", "usb", "grafica"])
+        conf = C._info(self.oc / "Kexts/itlwm.kext")["IOKitPersonalities"]["itlwm"]["WiFiConfig"]
+        self.assertEqual(conf, {"WiFi_1": {"ssid": "Casa", "password": ""}})
+        self.assertFalse(list((self.oc / "Kexts").glob("*.nuovo")), "no half-copied kext left behind")
+
+    def test_copia_dei_kext_completa(self):
+        sorgente = self.oc / "Kexts/VoodooI2C.kext"
+        (sorgente / "Contents/Resources").mkdir()
+        (sorgente / "Contents/Resources/vuota").mkdir()
+        dest = self.tmp / "copia/VoodooI2C.kext"
+        C._copia_albero(sorgente, dest)
+        self.assertEqual(impronte(dest), impronte(sorgente))
+        self.assertTrue((dest / "Contents/Resources/vuota").is_dir(), "empty folders too")
 
     def test_scrittura_non_riuscita_rimette_tutto(self):
         prima = impronte(self.oc)

@@ -82,6 +82,18 @@ SCHEDE = (
 )
 
 
+def _copia_albero(sorgente: Path, dest: Path) -> None:
+    """Copia cartelle e contenuti dei file, senza permessi né date. Sulla chiavetta (FAT32) il kernel rifiuta di
+    cambiarli, e shutil.copytree, che li copia, fallirebbe annullando tutte le correzioni. Come copytree, segue i
+    collegamenti simbolici (FAT32 non li conosce)."""
+    dest.mkdir(parents=True)
+    for p in sorted(sorgente.iterdir()):
+        if p.is_dir():
+            _copia_albero(p, dest / p.name)
+        else:
+            shutil.copyfile(p, dest / p.name)
+
+
 # --------------------------------------------------------------------------
 # Il computer
 def pannello(edid: bytes) -> str:
@@ -264,7 +276,7 @@ def prepara(oc: Path, cfg: dict, pc: dict, macos: tuple, rete: str, work: Path) 
                 conf["WiFiConfig"] = voluta
                 copia = work / "itlwm-rete/itlwm.kext"
                 shutil.rmtree(copia, ignore_errors=True)
-                shutil.copytree(sorgente, copia)
+                _copia_albero(sorgente, copia)
                 (copia / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
                 pronti["itlwm.kext"] = copia
                 fatte.append("rete")
@@ -401,7 +413,7 @@ def correggi_cartella(oc: Path, pc: dict, macos: tuple = (), rete: str = "") -> 
         for n, sorgente in pronti.items():
             nuovo = kexts / f"{n}.nuovo"
             shutil.rmtree(nuovo, ignore_errors=True)
-            shutil.copytree(sorgente, nuovo)
+            _copia_albero(sorgente, nuovo)
             if (kexts / n).exists():
                 if (vecchi / n).exists():                   # l'originale di HackMate è già al sicuro
                     shutil.rmtree(kexts / n)
