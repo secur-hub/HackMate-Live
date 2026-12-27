@@ -492,6 +492,7 @@ class IntelDrivers(Build):
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x5916"}, "errors": [], "stolen_mb": 32}
         igpu.is_laptop = lambda root="/": True
         self.assertEqual(hana.intel_plan()["memory"], "19,9")
+        self.assertEqual(hana.intel_plan()["metal"], "desktop", "HD 620 with 32 MB: the desktop is composed with Metal")
         igpu.collect = lambda root="/", mem="/dev/mem": {}
         self.assertEqual(hana.intel_plan(), {})
 

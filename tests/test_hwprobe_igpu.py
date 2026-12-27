@@ -282,7 +282,9 @@ class TahoeDriver(unittest.TestCase):
     def test_metal_says_how_far_it_was_tested(self):
         self.assertEqual(igpu.tahoe_driver("3ea5", False)["metal"], "desktop")
         self.assertEqual(igpu.tahoe_driver("1912", False)["metal"], "desktop")
-        for dev, laptop in (("5912", False), ("5916", True), ("1916", True)):
+        self.assertEqual(igpu.tahoe_driver("5916", True)["metal"], "desktop")
+        self.assertEqual(igpu.tahoe_driver("5916", True, "no", 32)["metal"], "desktop", "32 MB: driver corrected")
+        for dev, laptop in (("5912", False), ("1916", True), ("191b", True)):
             self.assertEqual(igpu.tahoe_driver(dev, laptop)["metal"], "never", dev)
 
     def test_laptops(self):
