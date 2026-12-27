@@ -1,9 +1,9 @@
 #!/bin/sh
 # HackMate-Live: macOS 27 usa tutto il disco. Servizio di launchd che la live mette nel disco quando lo scrive
 # (costruisci-in-alpine.sh scrivi), solo se il disco è più grande del sistema di Anathema (circa 36 GB).
-# La live ha già allungato la partizione APFS fino alla fine del disco; Linux però non sa allargare il contenitore APFS
-# che c'è dentro. Lo fa qui macOS stesso, al primo avvio: diskutil apfs resizeContainer <partizione> 0 (0 = tutto lo
-# spazio). Poi il servizio si toglie da solo. Se non riesce riprova ai due avvii dopo, poi si toglie lo stesso: macOS
+# La live lascia lo spazio libero subito dopo la partizione APFS; Linux però non sa allargare il contenitore APFS. Lo fa
+# qui macOS stesso, al primo avvio: diskutil apfs resizeContainer <partizione> 0 (0 = fino alla fine dello spazio libero
+# che segue la partizione: si allargano partizione e contenitore). Poi il servizio si toglie da solo. Se non riesce riprova ai due avvii dopo, poi si toglie lo stesso: macOS
 # funziona come prima, solo con meno spazio.
 # Registro, da leggere con Console o nel Terminale: cat /Library/Logs/HackMate/allarga-disco.log
 # (HML_RADICE, HML_PERCORSO e HML_ATTESA servono solo alle prove automatiche della live: tests/test_disco_intero.py)
@@ -64,6 +64,15 @@ fi
 scrivi "diskutil apfs resizeContainer $fisica 0"
 out=$(diskutil apfs resizeContainer "$fisica" 0 2>&1); rc=$?
 printf '%s\n' "$out" | righe
+# -69743: la partizione è già lunga fino in fondo ma il contenitore no (per esempio un disco scritto da una chiavetta
+# che allungava lei la partizione). diskutil con 0 allarga solo dentro lo spazio libero dopo la partizione: prima la si
+# riporta alla grandezza del contenitore, poi la si allarga di nuovo con lui.
+if [ $rc != 0 ] && printf '%s' "$out" | grep -q -- '-69743'; then
+	scrivi "la partizione è già più lunga del contenitore: la riporto a $prima byte e poi allargo tutto"
+	diskutil apfs resizeContainer "$fisica" "$prima" 2>&1 | righe
+	out=$(diskutil apfs resizeContainer "$fisica" 0 2>&1); rc=$?
+	printf '%s\n' "$out" | righe
+fi
 dopo=$(diskutil info / 2>/dev/null | byte 'Container Total Space')
 scrivi "esito $rc: contenitore da $prima a ${dopo:-?} byte"
 df -h / 2>&1 | righe

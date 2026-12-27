@@ -29,7 +29,8 @@ done
 # audio (HML_AUDIO=ioaudiohda): la correzione di IOAudioHDA e lo script che lo compila sul PC (solo sorgenti nostri;
 # IOAudioHDA si scarica da GitHub quando serve)
 cp "$SRC/tools/ricerca-igpu/ioaudiohda-compila.sh" "$SRC/tools/ricerca-igpu/ioaudiohda-grafica.patch" \
-	"$SRC/tools/ricerca-igpu/ioaudiohda-hdmi-prima.patch" "$SRC/tools/ricerca-igpu/audio-hdmi.py" "$I/"
+	"$SRC/tools/ricerca-igpu/ioaudiohda-hdmi-prima.patch" "$SRC/tools/ricerca-igpu/ioaudiohda-realtek-coef.patch" \
+	"$SRC/tools/ricerca-igpu/audio-hdmi.py" "$I/"
 cp -R "$SRC/tools/ricerca-igpu/HMLMetalAdattatore" "$SRC/tools/ricerca-igpu/diritti-amfi" "$I/"
 
 log "Compilo la libreria di compatibilità per Stambha"

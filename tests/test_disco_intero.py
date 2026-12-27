@@ -1,7 +1,7 @@
 """Disco intero: macOS 27 prende tutto il disco su cui la live lo scrive.
 
-- costruisci-in-alpine.sh «scrivi» (disco_intero): la partizione 2 allungata fino alla fine del disco, uguale per il resto,
-  e il servizio di launchd nel volume M27 (con un anathema-media finto che registra i comandi);
+- costruisci-in-alpine.sh «scrivi» (disco_intero): il servizio di launchd nel volume M27 (con un anathema-media finto che
+  registra i comandi), con lo spazio libero lasciato dopo la partizione 2 (sgdisk vero);
 - disco-intero/allarga-disco.sh: il servizio che al primo avvio chiama diskutil (finto) e poi si toglie;
 - hmlanathema.disk_whole() e la riga della guida dopo la scrittura.
 """
@@ -84,24 +84,17 @@ class DiscoIntero(unittest.TestCase):
         return subprocess.run(["bash", "-c", prog, "x", str(img)], cwd=self.tmp, capture_output=True, text=True,
                               encoding="utf-8")
 
-    def test_partition_reaches_the_end_and_keeps_everything_else(self):
+    def test_service_in_the_volume_and_free_space_left_after_the_partition(self):
+        """diskutil grows the partition into the free space that follows it: the table stays as sgdisk -e left it."""
         img = self.disco(3)
         prima = sgdisk_info(img)
         out = self.esegui(img)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        dopo = sgdisk_info(img)
-        for k in ("tipo", "guid", "inizio", "nome"):
-            self.assertEqual(dopo[k], prima[k], k)
+        self.assertEqual(sgdisk_info(img), prima, "the partition is not stretched (diskutil -69743, run 52031791669)")
         ultimo = int(re.search(r"last usable sector is (\d+)",
                                subprocess.run(["sgdisk", "-p", str(img)], capture_output=True, text=True).stdout).group(1))
-        self.assertGreater(dopo["fine"], prima["fine"])
-        self.assertLessEqual(dopo["fine"], ultimo)
-        self.assertLess(ultimo - dopo["fine"], 8, "up to the last usable sector")
-        self.assertEqual((dopo["fine"] - dopo["inizio"] + 1) % 8, 0, "a whole number of 4 KiB blocks")
-        self.assertIn("No problems found", subprocess.run(["sgdisk", "-v", str(img)], capture_output=True, text=True).stdout)
         libero = (self.tmp / "w/m27/disco-intero.txt").read_text()
-        self.assertRegex(libero, r"^libero=\d+\n$")
-        self.assertGreater(int(libero.split("=")[1]), 4_000_000)
+        self.assertEqual(libero, f"libero={ultimo - prima['fine']}\n")
         calls = (self.tmp / "w/metal/chiamate").read_text()
         self.assertIn("put /usr/local/hackmate/allarga-disco.sh", calls)
         self.assertIn("put /Library/LaunchDaemons/org.hackmate.allarga-disco.plist", calls)
@@ -118,23 +111,13 @@ class DiscoIntero(unittest.TestCase):
         self.assertFalse((self.tmp / "w/metal/chiamate").exists(), "no service either")
         self.assertFalse((self.tmp / "w/m27/disco-intero.txt").exists())
 
-    def test_without_the_service_the_partition_is_not_touched(self):
+    def test_without_anathema_media_nothing_is_written(self):
         img = self.disco(3)
-        prima = sgdisk_info(img)
         (self.tmp / "w/metal/anathema-media").unlink()
         out = self.esegui(img)
         self.assertNotEqual(out.returncode, 0)
         self.assertIn("manca anathema-media", out.stdout)
-        self.assertEqual(sgdisk_info(img), prima)
-
-    def test_only_an_apfs_partition_is_stretched(self):
-        img = self.disco(3)
-        subprocess.run(["sgdisk", "-t", "2:8300", str(img)], check=True, capture_output=True)
-        prima = sgdisk_info(img)
-        out = self.esegui(img, "allunga_partizione")
-        self.assertNotEqual(out.returncode, 0)
-        self.assertIn("non è APFS", out.stdout)
-        self.assertEqual(sgdisk_info(img), prima)
+        self.assertFalse((self.tmp / "w/m27/disco-intero.txt").exists())
 
     def test_scrivi_calls_it_after_metal_and_can_be_switched_off(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -159,7 +142,8 @@ class Servizio(unittest.TestCase):
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
 
-    def diskutil(self, resize_ok: bool, container: int = 36297465856, disk: int = 120034123776) -> None:
+    def diskutil(self, resize_ok: bool, container: int = 36297465856, disk: int = 120034123776,
+                 lunga: bool = False) -> None:
         stato = self.tmp / "contenitore"
         stato.write_text(str(container))
         (self.bin / "diskutil").write_text(f"""#!/bin/sh
@@ -173,11 +157,15 @@ case "$*" in
 "info disk0s2") echo "   Part of Whole:             disk0" ;;
 "info disk0") echo "   Disk Size:                 120.0 GB ({disk} Bytes) (exactly 234441648 512-Byte-Units)" ;;
 "apfs resizeContainer disk0s2 0")
+    if [ -f {self.tmp}/lunga ]; then echo "Error: -69743: The new size must be different than the existing size"; exit 1; fi
     {'echo 119500000000 > ' + str(stato) + '; echo "Finished APFS operation"' if resize_ok else 'echo "Error: -69519"; exit 1'} ;;
+"apfs resizeContainer disk0s2 $c") rm -f {self.tmp}/lunga; echo "Finished APFS operation" ;;
 list*) echo "/dev/disk0 (internal, physical):" ;;
 esac
 """)
         (self.bin / "diskutil").chmod(0o755)
+        if lunga:
+            (self.tmp / "lunga").write_text("")
 
     def avvia(self) -> subprocess.CompletedProcess:
         env = dict(os.environ, HML_RADICE=str(self.root), HML_PERCORSO=str(self.bin), HML_ATTESA="0")
@@ -199,6 +187,17 @@ esac
         self.assertIn("contenitore da 36297465856 a 119500000000 byte", self.registro())
         self.assertFalse(self.installato())
         self.assertFalse((self.root / "usr/local/hackmate/allarga-disco.sh").exists())
+
+    def test_partition_already_long(self):
+        """-69743: the partition already reaches the end; it goes back to the container size, then both grow."""
+        self.diskutil(resize_ok=True, lunga=True)
+        self.avvia()
+        calls = (self.tmp / "chiamate").read_text().splitlines()
+        self.assertEqual([c for c in calls if "resizeContainer" in c],
+                         ["apfs resizeContainer disk0s2 0", "apfs resizeContainer disk0s2 36297465856",
+                          "apfs resizeContainer disk0s2 0"])
+        self.assertIn("Fatto: macOS ora usa tutto il disco", self.registro())
+        self.assertFalse(self.installato())
 
     def test_retries_on_the_next_starts_then_gives_up(self):
         self.diskutil(resize_ok=False)

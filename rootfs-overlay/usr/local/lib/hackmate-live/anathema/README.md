@@ -21,9 +21,9 @@ strada sperimentale che lavora sul disco fisso.
     `HMLMetalAdattatore`), che la fase `scrivi` mette nel disco scelto. La prova senza file Apple è
     `tools/ricerca-igpu/prova-metal-live/`.
 - `disco-intero/` — il servizio di launchd che «scrivi» mette nel volume di macOS quando il disco è più grande del
-  sistema (almeno 2 GiB in più): `allarga-disco.sh` e `org.hackmate.allarga-disco.plist`. «scrivi» allunga la
-  partizione 2 fino alla fine del disco (stesso inizio, tipo, GUID e nome) e al primo avvio macOS allarga da solo il
-  contenitore APFS (`diskutil apfs resizeContainer <partizione> 0`), scrive l'esito in
+  sistema (almeno 2 GiB in più): `allarga-disco.sh` e `org.hackmate.allarga-disco.plist`. «scrivi» lascia lo spazio
+  libero dopo la partizione 2 (sgdisk -e) e al primo avvio macOS allarga da solo partizione e contenitore APFS
+  (`diskutil apfs resizeContainer <partizione> 0`), scrive l'esito in
   `/Library/Logs/HackMate/allarga-disco.log` e si toglie (riprova al massimo per tre avvii). Linux e Anathema non sanno
   allargare un contenitore APFS: `anathema-media apfs-edit` cambia i file, non la grandezza. `HML_DISCO_INTERO=0` lo
   spegne. Su questo ramo (`chiavetta/amico-z270-safari`) la versione fissata è il loro `main` d7a1104: con la lista di

@@ -107,7 +107,7 @@ on:
         type: string
         default: ""
       disco:
-        description: "Grandezza del disco finto in GB (file sparso). Con più di 40 la live allunga la partizione e mette il servizio che allarga il contenitore APFS al primo avvio (disco intero, A41); in più il servizio di controllo di A41 (righe HMLA41: Safari, disco, rete)"
+        description: "Grandezza del disco finto in GB (file sparso). Con più di 40 la live mette il servizio che allarga partizione e contenitore APFS al primo avvio (disco intero, A41); in più il servizio di controllo di A41 (righe HMLA41: Safari, disco, rete)"
         type: string
         default: "40"
       tentativo:
@@ -387,7 +387,7 @@ jobs:
             -v "$([ "$STRADA" = live ] && echo /work/hml || echo "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema"):/hml:ro" alpine:3.25 \
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
           [ "$METAL" != live ] || cut -c1-300 /work/logs/usb-metal.log
-          # disco intero (A41): partizione 2 allungata e servizio nel volume, solo con la strada della live
+          # disco intero (A41): il servizio nel volume e lo spazio libero dopo la partizione 2
           if [ -f /work/logs/usb-disco-intero.log ]; then echo "== disco intero"; cut -c1-300 /work/logs/usb-disco-intero.log; fi
           sudo sgdisk -p "$loop" | tail -4
           sudo losetup -d "$loop"

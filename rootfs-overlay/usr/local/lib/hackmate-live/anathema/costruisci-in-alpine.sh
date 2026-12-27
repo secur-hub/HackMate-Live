@@ -131,16 +131,15 @@ con_metal() {
 }
 # Disco intero. Il passo 82 di Anathema fa un disco con il contenitore APFS di circa 36 GB, e «scrivi» lo copia così com'è:
 # su un disco più grande il resto restava vuoto (sul PC di un amico macOS vedeva 35 GB su 120). Linux non sa allargare un
-# contenitore APFS, e nemmeno Anathema (anathema-media apfs-edit cambia i file, non la grandezza). Allora:
-# 1. nel volume M27 va un servizio di launchd (disco-intero/): al primo avvio macOS allarga da solo il contenitore con
-#    diskutil apfs resizeContainer <partizione> 0, scrive com'è andata in /Library/Logs/HackMate/allarga-disco.log e si
-#    toglie (se non riesce riprova ai due avvii dopo, poi si toglie lo stesso);
-# 2. la voce della partizione 2 nella tabella GPT si allunga fino all'ultimo settore usabile: stesso inizio, stesso tipo,
-#    stesso GUID e stesso nome, quindi il volume, il suo UUID e il caricatore non cambiano. A macOS resta solo da
-#    allargare il contenitore dentro la partizione.
+# contenitore APFS, e nemmeno Anathema (anathema-media apfs-edit cambia i file, non la grandezza). Allora nel volume M27 va
+# un servizio di launchd (disco-intero/): al primo avvio macOS allarga da solo partizione e contenitore fino alla fine del
+# disco con diskutil apfs resizeContainer <partizione> 0, scrive com'è andata in /Library/Logs/HackMate/allarga-disco.log
+# e si toglie (se non riesce riprova ai due avvii dopo, poi si toglie lo stesso). La tabella GPT resta quella di sgdisk -e:
+# lo spazio libero deve stare dopo la partizione, perché diskutil allarga la partizione dentro lo spazio libero che la
+# segue. Allungare noi la voce della partizione non va: con la partizione già lunga diskutil risponde «-69743: The new
+# size must be different than the existing size» (prova 52031791669).
 # Si fa solo se dopo la partizione restano almeno 2 GiB. HML_DISCO_INTERO=0 lascia il disco come prima.
 DISCO_MIN_LIBERO=4194304          # settori da 512 byte: 2 GiB
-APFS_TIPO=7C3457EF-0000-11AA-AA11-00306543ECAC
 gpt_campo() { sed -n "s/^$1: *//p" | head -n 1; }
 gpt_ultimo() { sgdisk -p "$1" | sed -n 's/.*last usable sector is \([0-9][0-9]*\).*/\1/p'; }
 disco_libero() {  # settori liberi fra la fine della partizione 2 e l'ultimo usabile
@@ -148,32 +147,6 @@ disco_libero() {  # settori liberi fra la fine della partizione 2 e l'ultimo usa
 	fine=$(sgdisk -i 2 "$1" | gpt_campo 'Last sector' | cut -d' ' -f1)
 	[ -n "$fine" ] || { echo 0; return; }
 	echo $(($(gpt_ultimo "$1") - fine))
-}
-allunga_partizione() {  # allunga_partizione DISCO: la partizione 2 (APFS) fino alla fine del disco, uguale per il resto
-	local dev=$1 info tipo guid inizio fine attr nome ultimo nuova dopo
-	info=$(sgdisk -i 2 "$dev") || return 1
-	tipo=$(printf '%s\n' "$info" | gpt_campo 'Partition GUID code' | cut -d' ' -f1)
-	guid=$(printf '%s\n' "$info" | gpt_campo 'Partition unique GUID')
-	inizio=$(printf '%s\n' "$info" | gpt_campo 'First sector' | cut -d' ' -f1)
-	fine=$(printf '%s\n' "$info" | gpt_campo 'Last sector' | cut -d' ' -f1)
-	attr=$(printf '%s\n' "$info" | gpt_campo 'Attribute flags')
-	nome=$(printf '%s\n' "$info" | sed -n "s/^Partition name: '\(.*\)'\$/\1/p")
-	[ "$tipo" = "$APFS_TIPO" ] || { echo "la partizione 2 non è APFS ($tipo): non la tocco"; return 1; }
-	ultimo=$(gpt_ultimo "$dev")
-	nuova=$((inizio + (ultimo - inizio + 1) / 8 * 8 - 1))       # grandezza multipla di 4 KiB, come i blocchi di APFS
-	if [ "$nuova" -le "$fine" ]; then echo "partizione 2 già fino alla fine del disco"; return 0; fi
-	echo "partizione 2: settori $inizio-$fine -> $inizio-$nuova (GUID $guid, nome «$nome»)"
-	local cmd=(sgdisk -d 2 -n "2:$inizio:$nuova" -t "2:$tipo" -u "2:$guid")
-	[ -z "$nome" ] || cmd+=(-c "2:$nome")
-	[ -z "$attr" ] || [ "$attr" = 0000000000000000 ] || cmd+=(-A "2:=:$attr")
-	"${cmd[@]}" "$dev" >/dev/null || return 1
-	dopo=$(sgdisk -i 2 "$dev") || return 1
-	[ "$(printf '%s\n' "$dopo" | gpt_campo 'Partition GUID code' | cut -d' ' -f1)" = "$tipo" ] \
-		&& [ "$(printf '%s\n' "$dopo" | gpt_campo 'Partition unique GUID')" = "$guid" ] \
-		&& [ "$(printf '%s\n' "$dopo" | gpt_campo 'First sector' | cut -d' ' -f1)" = "$inizio" ] \
-		&& [ "$(printf '%s\n' "$dopo" | gpt_campo 'Last sector' | cut -d' ' -f1)" = "$nuova" ] \
-		|| { echo "la partizione 2 riletta non è quella scritta"; return 1; }
-	sgdisk -v "$dev" | tail -n 1
 }
 servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenitore, nel volume M27 (con apfs-edit)
 	local dev=$1 qui am= dove= n r d ops=()
@@ -200,7 +173,7 @@ servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenito
 	done
 	echo "servizio org.hackmate.allarga-disco nel volume M27 ($dove)"
 }
-disco_intero() {  # disco_intero DISCO: servizio e poi partizione; senza il servizio la partizione non si tocca
+disco_intero() {  # disco_intero DISCO: il servizio che allarga macOS al primo avvio, se dopo la partizione c'è spazio
 	local libero
 	libero=$(disco_libero "$1")
 	if [ "$libero" -lt "$DISCO_MIN_LIBERO" ]; then
@@ -208,8 +181,7 @@ disco_intero() {  # disco_intero DISCO: servizio e poi partizione; senza il serv
 	fi
 	echo "dopo macOS restano $((libero / 2097152)) GiB liberi: macOS li prenderà al primo avvio"
 	servizio_disco "$1" || return 1
-	allunga_partizione "$1" || return 1
-	sync; blockdev --rereadpt "$1" 2>/dev/null || true
+	sync
 	printf 'libero=%s\n' "$libero" >"$W/m27/disco-intero.txt"
 }
 # Il corredo della chiavetta completa: un caricatore già pronto per ogni variante di hwprobe/igpu.py tahoe_driver().

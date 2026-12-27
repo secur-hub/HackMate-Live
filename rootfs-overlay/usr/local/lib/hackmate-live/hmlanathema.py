@@ -709,7 +709,8 @@ def progress() -> dict:
 
 def disk_whole() -> dict:
     """Disco intero, dopo «scrivi»: {'state': 'ok' | 'failed' | '', 'free': byte che macOS prenderà al primo avvio}.
-    'ok': servizio nel disco e partizione allungata (costruisci-in-alpine.sh disco_intero scrive m27/disco-intero.txt);
+    'ok': servizio nel disco e spazio libero dopo la partizione (costruisci-in-alpine.sh disco_intero scrive
+    m27/disco-intero.txt);
     'failed': il passo usb-disco-intero non è riuscito (macOS parte con circa 36 GB); '': niente da allargare."""
     if any(step == "usb-disco-intero" and result != "OK" for step, result, _m in progress()["done"]):
         return {"state": "failed", "free": 0}
