@@ -1,0 +1,42 @@
+IMMAGINI DELLO SCHERMO SIMULATO (prova-igpu-macos, HackMate-Live)
+==================================================================
+
+Questo zip contiene le immagini PNG dello schermo della grafica Intel simulata,
+salvate durante la prova: una ogni 5 minuti ("giro1-05min.png", "giro1-10min.png", ...),
+l'ultima buona ("giro1-ultima.png") e quella presa subito prima dello spegnimento
+("giro1-prima-di-spegnere.png").
+
+Le immagini sono cifrate con AES-256. Per aprirle serve la password personale
+(quella salvata nel segreto CHIAVE_PERSONALE del repository). Il nome dei file
+si vede anche senza password, il contenuto no.
+
+COME APRIRLO
+------------
+
+Windows
+  - Installa 7-Zip (gratuito, https://www.7-zip.org).
+  - Tasto destro sullo zip > 7-Zip > "Estrai qui" (oppure doppio clic per aprirlo in 7-Zip).
+  - Quando lo chiede, scrivi la password.
+  - Attenzione: l'apertura degli zip integrata in Windows (Esplora file) di solito NON apre
+    gli zip AES-256 e dà un errore: usa 7-Zip.
+
+Mac
+  - L'Utility Archivio del Mac (il doppio clic normale) NON apre gli zip AES-256.
+  - Installa Keka (https://www.keka.io, anche nel Mac App Store)
+    oppure The Unarchiver (gratuito, nel Mac App Store).
+  - Tasto destro sullo zip > Apri con > Keka (o The Unarchiver), poi scrivi la password.
+  - Le immagini PNG si aprono con Anteprima.
+
+iPhone / iPad
+  - L'app File di iOS non apre gli zip AES-256.
+  - Usa un'app che apra gli zip cifrati AES, per esempio "iZip" o "Documents" di Readdle:
+    apri lo zip con l'app, scrivi la password, poi guarda le immagini.
+
+Android
+  - Usa un'app che apra gli zip cifrati AES, per esempio "ZArchiver" o "RAR" di RARLAB:
+    tocca lo zip, scegli "Estrai", scrivi la password.
+
+ATTENZIONE
+----------
+Sono immagini di macOS: non pubblicarle e non condividerle. Dopo averle guardate
+puoi cancellare la cartella estratta. Lo zip su GitHub si cancella da solo dopo 7 giorni.
