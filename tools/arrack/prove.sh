@@ -18,7 +18,15 @@ rm -rf "$PWD/build/testpfx"; cp -R engine/run/template "$PWD/build/testpfx"
 wine() { DYLD_INSERT_LIBRARIES="$PWD/build/winbridge.dylib" engine/run/bin/wine "$@"; }
 
 esito avvio-wine 60 wine cmd /c ver
-for v in 0 1; do export WINEMSYNC=$v; esito "sync-msync$v" 90 wine build/sync.exe; done
+# WINEMSYNC lo legge wineserver quando nasce: fra una prova e l'altra va spento, se no vale quello di prima.
+spegni() { engine/run/bin/wineserver -k 2>/dev/null; engine/run/bin/wineserver -w 2>/dev/null; }
+for v in 0 1; do
+    export WINEMSYNC=$v; spegni; esito "sync-msync$v" 90 wine build/sync.exe
+    # Il file condiviso di msync è già cancellato, ma wineserver lo tiene aperto: dice se la correzione lavora davvero.
+    echo "     msync$v, file condiviso aperto: $(lsof -c wineserver 2>/dev/null | grep -c darwin_msync)"
+    for g in 2 3; do spegni; esito "velocita-msync$v-$g" 60 wine build/sync.exe speed; done
+done
+spegni
 esito display 60 wine build/displays.exe 15 4
 esito ponte-steam-finto 90 make test-bridge
 esito script-di-installazione 150 make test-setup
