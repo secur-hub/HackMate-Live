@@ -31,9 +31,9 @@ on:
         options: ["no", ioaudiohda, anathemahda]
         default: "no"
       corredo_piu:
-        description: "Con driver_intel: caricatori in più per un PC preciso, «modello|piattaforma|hdmi|memoria|rete|audio» separati da spazi (rete 0, 1, re = Realtek, alc = Killer; audio vuoto o ioaudiohda). Di base il PC di un amico (Z270: HD 530 con HDMI su C e D, RTL8111, ALC887); vuoto = nessuno"
+        description: "Con driver_intel: caricatori in più per un PC preciso, «modello|piattaforma|hdmi|memoria|rete|audio» separati da spazi (rete 0, 1, re = Realtek, alc = Killer; audio vuoto o ioaudiohda). Di base il PC di un amico (Z270: HD 530 con HDMI su C e D, RTL8111, ALC887) e il NUC8 (Iris Plus 655, I219-V con la rete Intel, ALC235 con IOAudioHDA); l ultima voce è quella che il collaudo scrive sul disco finto; vuoto = nessuno"
         type: string
-        default: "skl|59120000|BCD||re|ioaudiohda skl|59120000|CD||re| skl|59120000|CD||re|ioaudiohda"
+        default: "skl|59120000|BCD||re|ioaudiohda skl|59120000|CD||re| cfl||no||1|ioaudiohda skl|59120000|CD||re|ioaudiohda"
       licenze_apple:
         description: "Con driver_intel: scrivi AGREE se hai letto e accetti le licenze Apple di KDK, SDK e macOS 26"
         type: string
