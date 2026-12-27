@@ -336,3 +336,61 @@ Run di F21 (skl, `copia_da=51178794578`, `metal=si-iop`, 25 min, `salva_schermo=
 | `52037882287` | `ppgtt-64k=on`, `eu-traccia=a4e7…:2075…:8389…` | finita | 100% acceso, 97% bianco (sfondo assente) |
 | `52044570897` | `eu-kernel=4194304`, `eu-tempo=100`, `eu-superficie=…:0xd0` | annullata (QEMU fermo nel PS `a4e7`) | 0% |
 | `52054270881` | `eu-kernel=4194304`, `eu-tempo=90`, `eu-traccia=2075…` | finita | 99% acceso (bianco 64%, grigio 32%, sfondo assente) |
+
+## Riquadro dell'utente: chi scrive le costanti r3 del VS (F25, ramo `prova/f25`)
+
+Opzioni nuove, tutte spente di base (file nuovo `hml-igd-sw.h`):
+
+- `storia-scritture=ZONA/ZONA/...` (fino a 12 zone separate da `/`): `0x40c31900:0x80` = indirizzo della GPU (PPGTT
+  del contesto che lo usa) e lunghezza (al più 256 byte, dentro la pagina); `f0x1d2551900:0x80` = indirizzo fisico;
+  `vs` = le costanti del VS dei disegni dei PS seguiti con `eu-traccia` diventano zone da sole (fino a 8). Righe
+  `storia scritture`: ogni scrittura sulla zona dei comandi (MI con il nome, PIPE_CONTROL), del blitter, dei disegni 3D
+  e dei render target, del processore attraverso l'apertura, con batch, comando, numero del 3DPRIMITIVE e dell'invio;
+  i cambi che la GPU non ha fatto («FUORI DALLA GPU»), trovati confrontando il contenuto all'inizio e alla fine di ogni
+  invio e a ogni 3DSTATE_CONSTANT_VS/PS che usa la zona; gli usi da 3DSTATE_CONSTANT (buffer, registro, contenuto);
+  quando una zona nasce, le scritture di comandi e blitter già fatte su di lei (anello delle ultime 8192). Riepilogo
+  ogni minuto: `storia scritture NNs: zN ...`.
+- Con `storia-scritture`, `mi-esegui` o `inventario`: righe `gt comandi MI NNs MOTORE:` con tutti i comandi MI visti
+  (non più tagliati come la riga `inv comandi`) e cosa ne fa il simulatore (`eseguito`, `in parte`, `NON eseguito`);
+  una riga con MI_STORE_DATA_IMM lunghi, i registri salvati con MI_STORE_REGISTER_MEM e caricati con
+  MI_LOAD_REGISTER_MEM (con `(LRI)`, `(LRM)`, `(MATH)` se un comando li aveva scritti prima), i 3DPRIMITIVE indiretti, e
+  le voci della GGTT nella finestra della memoria riservata che puntano altrove (con cfl e skl lì l'apertura è sempre la
+  memoria riservata).
+- `mi-esegui=on`: MI_LOAD_REGISTER_IMM (tutti i registri, in una copia vista solo dai comandi), MI_LOAD_REGISTER_MEM,
+  MI_LOAD_REGISTER_REG, MI_MATH (ALU di Gen9 su R0-R15 = CS_GPR, CF e ZF), MI_STORE_REGISTER_MEM dalla copia,
+  MI_COPY_MEM_MEM, MI_STORE_DATA_IMM con tutte le parole (prima al più 2), 3DPRIMITIVE indiretti con i parametri dai
+  registri 3DPRIM_*. Prova: `prove/prova-mi.c`:
+  `sed -n '/INIZIO-MI/,/FINE-MI/p' ../hml-igd-sw.h > /tmp/q/mi.h && cc -Wall -Wextra -I/tmp/q -o prova-mi prova-mi.c && ./prova-mi`.
+- `eu-alt=on`: il modo dei float «alternativo» di Gen9 (DW3 bit 16 di 3DSTATE_VS/3DSTATE_PS, anche in cr0.0 bit 0:
+  niente infiniti né NaN, 1/0 = Fmax e 0 * Fmax = 0) quando lo stato lo chiede. Sempre: i thread che lo chiedono
+  contati nella riga `d3d eu NNs: F25:` e il modo dei float nella traccia del VS dei PS seguiti. Prova in
+  `prove/prova-eu.c`.
+
+Che cosa si è visto (solo numeri, run `52094304245`, `52094348442`, `52101833826`):
+
+- Nessun comando MI, nessuna copia del blitter, nessun disegno e nessuno shader scrive le costanti del VS
+  `d8e2add6fe035368` (zone automatiche e `0x40c2f700`/`0x40c31900`: «comandi 0, blitter 0, disegni 3D 0»; «nessuna
+  scrittura di comandi o blitter fra le ultime 2500»). I buffer sono di un anello che riempie il processore: fra un
+  invio e l'altro cambiano «fuori dalla GPU» (13 volte per `0x40c2f700` in 24 minuti). Al disegno del PS `20755038`
+  `r2`, `r4`, `r5` ci sono, `r3` (+0x20..+0x3f) è zero, o con i valori vecchi del giro prima dell'anello (una volta
+  `00000001 11d3526a 00000001 11d34f50 ...`, numeri da 64 bit, non float): il processore non li scrive per quel disegno.
+- I comandi MI che non si eseguivano non c'entrano: su rcs in 24 minuti MI_MATH 75, MI_LOAD_REGISTER_MEM 15,
+  MI_LOAD_REGISTER_REG 60, MI_SEMAPHORE_WAIT 15, MI_ATOMIC 3, MI_STORE_DATA_IMM 15 (mai più di 2 parole), nessun
+  MI_COPY_MEM_MEM; MI_STORE_REGISTER_MEM soprattutto dei timestamp (0x2358/0x235c) e di R5 dopo MI_MATH. Con
+  `mi-esegui=on` (run `52094348442`) r3 resta uguale.
+- Il modo dei float è IEEE in tutti i thread (VS 0 di 19244, PS 0 di 1430730 in ALT; DW3 di 3DSTATE_VS e PS = 0):
+  l'idea che l'hardware vero annulli `1/0 * 0` con il modo alternativo non regge, e con `eu-alt=on` i vertici restano NaN.
+- Attenzione: in tutte e tre le run di F25 WindowServer si ferma dopo 13-18 command buffer (1000-2600 disegni, schermo
+  tutto bianco o nero), mentre una run di controllo su `prova/f21` con le opzioni di F21 nello stesso periodo
+  (`52108986863`) disegna normalmente (259000 disegni, 9065 command buffer). La causa non è chiara: con le opzioni nuove
+  spente il codice nuovo non cambia niente di ciò che vede macOS, ma con `inventario=on` la struttura della storia
+  esiste. Da provare prima di usare questo ramo: le opzioni di F21 senza `inventario=on` su `prova/f25`.
+
+Run di F25 (skl, `copia_da=51178794578`, `metal=si-iop`, 25 min, `salva_schermo=si`, opzioni della `52054270881`):
+
+| run | opzioni in più | esito | schermo alla fine |
+|---|---|---|---|
+| `52094304245` | `storia-scritture=vs/0x40c31900:0x80/0x40c2f700:0x80` | finita, WindowServer fermo a 18 command buffer | 100% bianco |
+| `52094348442` | come sopra e `mi-esegui=on` | finita, fermo a 18 command buffer | 100% grigio chiaro |
+| `52101833826` | `eu-alt=on` | finita, fermo a 13 command buffer | 0% (nero) |
+| `52108986863` | nessuna, su `prova/f21` (controllo) | finita, disegna | 2% acceso (sfondo assente) |
