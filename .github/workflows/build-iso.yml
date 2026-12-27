@@ -14,8 +14,21 @@ on:
     # i commit che toccano solo questi file non cambiano la ISO: niente costruzione (i tag v* la fanno sempre)
     paths-ignore:
       - "STATO-DEI-LAVORI.md"
-      - "tools/simulatore-igpu/**"
+      # cartelle di ricerca e simulatori, che la ISO non usa. Di tools/ricerca-igpu solo appunti e prove: gli script dei
+      # driver Intel li copia nella ISO scripts/03-configure-autostart.sh. tools/assistenza no: la usano i test.
+      - "tools/ricerca-amd/**"
+      - "tools/ricerca-anathema-nuovo/**"
+      - "tools/ricerca-audio/**"
+      - "tools/ricerca-cpu/**"
+      - "tools/ricerca-desktop/**"
       - "tools/ricerca-kext/**"
+      - "tools/ricerca-latitude/**"
+      - "tools/ricerca-igpu/*.md"
+      - "tools/ricerca-igpu/prova-*/**"
+      - "tools/simulatore-*/**"
+      - "tools/solo-efi/**"
+      - "tools/menu-grafico/**"
+      - "tools/prova-correzioni/**"
       - ".github/workflows/prova-*.yml"
       - ".github/workflows/verifica-kext.yml"
   pull_request:
