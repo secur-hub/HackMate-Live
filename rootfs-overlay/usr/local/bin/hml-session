@@ -96,12 +96,16 @@ while :; do
 	esac
 	case "$rc" in
 		0)
+			echo HackMate >"$RUN/tool-running"
 			/usr/local/bin/hml-run-hackmate
+			rm -f "$RUN/tool-running"
 			echo hackmate >"$RUN/last-tool"
 			echo post >"$RUN/guide-stage"
 			;;
 		46)
+			echo Stambha >"$RUN/tool-running"
 			/usr/local/bin/hml-run-stambha
+			rm -f "$RUN/tool-running"
 			echo stambha >"$RUN/last-tool"
 			echo post >"$RUN/guide-stage"
 			;;

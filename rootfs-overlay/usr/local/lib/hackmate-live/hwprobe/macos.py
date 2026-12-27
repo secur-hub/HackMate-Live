@@ -203,8 +203,38 @@ def limits(facts: dict, profile: dict) -> list[dict]:
     return out
 
 
-def _notes(facts: dict, recommended: dict | None, available: list[dict], check_ids: set[str]) -> list[dict]:
+# Polaris ids no macOS driver takes (see checks.py): they do not lift any limit.
+_AMD_NO_DRIVER = {"6fdf", "699f", "6987", "6981", "6985", "6995"}
+
+
+def _usable_amd(facts: dict) -> str:
+    """Name of a dedicated AMD card with a driver up to macOS 26, or ''."""
+    for g in facts.get("gpus") or []:
+        if g.get("vendor") != "amd" or g.get("role") != "dgpu":
+            continue
+        label = f"{g.get('device_name', '')} {g.get('name', '')}"
+        if _AMD_LEGACY.search(label) or str(g.get("ids", "")).lower().partition(":")[2] in _AMD_NO_DRIVER:
+            continue
+        return g.get("device_name") or g.get("name") or "AMD"
+    return ""
+
+
+def _notes(facts: dict, recommended: dict | None, available: list[dict], check_ids: set[str],
+           profile: dict | None = None) -> list[dict]:
     out: list[dict] = []
+    profile = profile or {}
+    offered = {v["version"] for v in available}
+    generation = int(profile.get("cpu_generation") or 0)
+    card = _usable_amd(facts)
+    if (card and profile.get("cpu_vendor") == "intel" and profile.get("platform") == "desktop"
+            and 4 <= generation <= 6 and "13" in offered and "14" not in offered):
+        out.append(_note(
+            "hackmate-amd", _("Con la scheda AMD l'hardware andrebbe oltre {name}").format(name=name_of("13")),
+            _("HackMate decide le versioni guardando solo il processore ({ordinal} generazione), ma il limite di "
+              "Apple riguarda la grafica integrata, che qui non disegna lo schermo: i driver della {card} ci sono "
+              "anche in macOS Sequoia (15) e Tahoe (26). HackMate però non prepara quelle versioni per questo "
+              "computer, quindi per ora la scelta è {name}.").format(
+                  ordinal=ordinal(generation), card=card, name=name_of("13"))))
     if _NO_GPU_CHECKS & check_ids:
         out.append(_note("no-gpu", _("Nessuna versione avrà l'accelerazione grafica"),
                          _("Su questo computer manca una scheda video con driver macOS (vedi gli avvisi): "
@@ -213,7 +243,6 @@ def _notes(facts: dict, recommended: dict | None, available: list[dict], check_i
         return out
     key = version_key(recommended["version"])
     wifi = ((facts.get("network") or {}).get("wifi") or [{}])[0]
-    offered = {v["version"] for v in available}
     if wifi.get("chipset") == "broadcom" and wifi.get("broadcom_native") and key > (13,) and "13" in offered:
         out.append(_note(
             "wifi-broadcom", _("Wi-Fi Broadcom {model}").format(model=wifi["broadcom_native"]),
@@ -259,7 +288,7 @@ def _advise(facts: dict, profile: dict, checks: list, result: dict) -> None:
         result["status"] = "blocked"
         return
     if not available:
-        result["notes"] = _notes(facts, None, available, check_ids)
+        result["notes"] = _notes(facts, None, available, check_ids, profile)
         return
 
     found = sorted(limits(facts, profile), key=lambda item: version_key(item["max"]))
@@ -285,7 +314,7 @@ def _advise(facts: dict, profile: dict, checks: list, result: dict) -> None:
             _("Per questo processore e questa scheda video HackMate propone al massimo {name}.").format(
                 name=available[0]["name"])))
     result["reasons"] = reasons
-    result["notes"] = _notes(facts, recommended, available, check_ids)
+    result["notes"] = _notes(facts, recommended, available, check_ids, profile)
 
 
 def headline(result: dict) -> str:

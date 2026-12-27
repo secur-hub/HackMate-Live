@@ -82,6 +82,20 @@ def parse_config(config: bytes | None) -> dict:
                     "link_speed": link_status & 0xF,
                     "link_width": (link_status >> 4) & 0x3F,
                 }
+                # On ports: is the link really up?  IOPCIFamily marks a port "nolink" when Data Link Layer Link
+                # Active stays off (STATO 3.8, E8); hot-plug and presence say whether a card is expected behind it.
+                if (flags >> 4) & 0xF in (0x4, 0x6) and ptr + 0x1C <= len(config):
+                    link_cap = struct.unpack_from("<I", config, ptr + 0x0C)[0]
+                    pcie = caps["pcie"]
+                    pcie["link_speed_max"] = link_cap & 0xF
+                    pcie["link_width_max"] = (link_cap >> 4) & 0x3F
+                    pcie["dll_active_reporting"] = bool(link_cap & (1 << 20))
+                    pcie["dll_link_active"] = bool(link_status & (1 << 13))
+                    if flags & (1 << 8):                    # slot implemented
+                        slot_cap = struct.unpack_from("<I", config, ptr + 0x14)[0]
+                        slot_status = struct.unpack_from("<H", config, ptr + 0x1A)[0]
+                        pcie["hotplug_capable"] = bool(slot_cap & (1 << 6))
+                        pcie["presence_detect"] = bool(slot_status & (1 << 6))
             ptr = config[ptr + 1] & 0xFC
     caps["capabilities"] = ids
     ext: list[int] = []

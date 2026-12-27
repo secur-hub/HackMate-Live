@@ -35,8 +35,24 @@ static int traccia;
 static unsigned riaperture;
 extern int *__error(void);
 extern int close(int);
+extern char *getenv(const char *);
+extern int open(const char *, int, ...);
+/* HML_METAL_REGISTRO=FILE (la live: sul PC vero la console non la legge nessuno): le stesse righe in coda a quel file, al
+   massimo 4 MB per ogni avvio di WindowServer; se il file non si apre si torna alla console. */
+#define REGISTRO_MASSIMO (4u << 20)
+static int su_file;
+static unsigned scritti;
+static int apri_registro(void)
+{
+	const char *f = getenv("HML_METAL_REGISTRO");
+	int fd = f && f[0] == '/' ? open(f, 1 | 8 | 0x200 | 0x20000, 0644) : -1; /* O_WRONLY | O_APPEND | O_CREAT | O_NOCTTY */
+	su_file = fd >= 0;
+	return fd;
+}
 static void scrivi(const char *a, const char *b, const char *c)
 {
+	if (su_file && scritti > REGISTRO_MASSIMO) return;
+	if (fd_console < 0) fd_console = apri_registro();
 	if (fd_console < 0) {
 		/* con la traccia anche O_NONBLOCK: meglio perdere una riga che fermare WindowServer su una console piena */
 		fd_console = open("/dev/console", 1 | 0x20000 | (traccia ? 4 : 0)); /* O_WRONLY | O_NOCTTY */
@@ -51,6 +67,11 @@ static void scrivi(const char *a, const char *b, const char *c)
 		for (; *t && n < sizeof riga - 2; t++) riga[n++] = *t;
 	}
 	if (riga[n - 1] != '\n') riga[n++] = '\n';
+	if (su_file) {
+		scritti += (unsigned)n;
+		write(fd_console, riga, n);
+		return;
+	}
 	/* la console si può revocare (al cambio di sessione, dopo 2-3 minuti): da lì in poi le scritture falliscono e
 	   le righe non arrivano più al registro seriale. Si riapre (come fa m27aot); EAGAIN (console piena) no */
 	if (write(fd_console, riga, n) < 0 && fd_console > 2 && *__error() != 35) {
@@ -525,7 +546,6 @@ static void librerie_intel(void)
 extern void _os_log_impl(void *, void *, unsigned char, const char *, unsigned char *, unsigned int);
 extern void _os_log_error_impl(void *, void *, unsigned char, const char *, unsigned char *, unsigned int);
 extern void _os_log_fault_impl(void *, void *, unsigned char, const char *, unsigned char *, unsigned int);
-static void pf_log(const char *tipo, const char *fmt, void *ra); /* preferenze.c */
 static void nota_log(const char *tipo, const char *fmt)
 {
 	if (ascolto && righe_ascolto <= 200 && fmt) {
@@ -536,19 +556,16 @@ static void nota_log(const char *tipo, const char *fmt)
 static void my_os_log_impl(void *d, void *l, unsigned char t, const char *f, unsigned char *b, unsigned int n)
 {
 	nota_log(t >= 0x10 ? "(errore) " : "", f);
-	pf_log(t >= 0x10 ? "(errore) " : "", f, __builtin_return_address(0));
 	_os_log_impl(d, l, t, f, b, n);
 }
 static void my_os_log_error_impl(void *d, void *l, unsigned char t, const char *f, unsigned char *b, unsigned int n)
 {
 	nota_log("(errore) ", f);
-	pf_log("(errore) ", f, __builtin_return_address(0));
 	_os_log_error_impl(d, l, t, f, b, n);
 }
 static void my_os_log_fault_impl(void *d, void *l, unsigned char t, const char *f, unsigned char *b, unsigned int n)
 {
 	nota_log("(guasto) ", f);
-	pf_log("(guasto) ", f, __builtin_return_address(0));
 	_os_log_fault_impl(d, l, t, f, b, n);
 }
 
@@ -2587,8 +2604,6 @@ static void riassunto_pipeline(int sempre)
 }
 
 static void pf_ogni_secondo(void); /* preferenze.c */
-#include "backdrop.c" /* metal=si-ca con hml_bd: punti di arresto in QuartzCore sui campi dei backdrop (A17) */
-
 static void *filo_traccia(void *x)
 {
 	(void)x;
@@ -2601,7 +2616,6 @@ static void *filo_traccia(void *x)
 		sleep(1);
 		secondi++;
 		pf_ogni_secondo();
-		bd_ogni_secondo();
 		if (secondi < 180 || secondi % 10 == 0) {
 			if (capacita)
 				cp_cerca();
@@ -2954,6 +2968,8 @@ static int nome_uguale(const char *a, const char *b)
 	return *a == *b;
 }
 
+extern void schermo_avvia(void); /* schermo.c: HML_SCHERMO=1, lo schermo ha l'acceleratore? chi compone? */
+
 __attribute__((constructor)) static void avvio(void)
 {
 	char t[16];
@@ -2981,6 +2997,7 @@ __attribute__((constructor)) static void avvio(void)
 		_dyld_register_func_for_add_image(prova);
 		return;
 	}
+	schermo_avvia();
 	/* HML_METAL_TRACCIA=1: solo la traccia leggera (metal=si); =2: traccia e diagnosi; assente: solo la diagnosi */
 	const char *tr = getenv("HML_METAL_TRACCIA");
 	traccia = tr && (tr[0] == '1' || tr[0] == '2');
@@ -2991,8 +3008,6 @@ __attribute__((constructor)) static void avvio(void)
 	const char *ca = getenv("HML_METAL_CAPACITA");
 	capacita = traccia && ca && ca[0] == '1';
 	pf_leggi_ambiente();
-	if (traccia)
-		bd_leggi_ambiente();
 	if (capacita) {
 		leggi_finte(getenv("HML_METAL_FINTA"));
 		id_leggi(getenv("HML_METAL_IDENTITA"));

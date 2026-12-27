@@ -6,7 +6,7 @@ import os
 import time
 
 from . import upstream
-from . import acpi, audio, cpu, devices, dmi, firmware, inputdev, pci, storage, usb
+from . import acpi, audio, cpu, devices, dmi, extra, firmware, inputdev, pci, storage, usb
 from .i18n import F_
 from .pciids import PCI_IDS_PATHS, USB_IDS_PATHS, IdDatabase
 from .util import Tree, guarded
@@ -89,6 +89,7 @@ def collect(root: str = "/", extra_pci_ids: tuple[str, ...] = ()) -> dict:
     facts["input"] = guarded(errors, "input", lambda: inputdev.collect_input(tree, pci_devices, facts["acpi"]),
                              {"touchpad": None, "touchpads": [], "touchscreen": False, "ps2_keyboard": False,
                               "device_count": 0, "source": ""})
+    facts["extra"] = guarded(errors, "extra", lambda: extra.collect_extra(tree), {})
     facts["oc_paths"] = guarded(errors, "oc_paths", lambda: _oc_paths(facts), {})
     facts["platform"] = guarded(errors, "platform", lambda: _platform(facts), {
         "form_factor": "", "confidence": "", "reason": "", "conflict": False})

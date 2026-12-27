@@ -4,7 +4,7 @@
 
 HackMate-Live è una chiavetta avviabile: accendi il computer dalla chiavetta
 e ti ritrovi dentro una procedura guidata, in italiano o in inglese, che prepara, con
-[HackMate](https://github.com/riftaway7-code/hackmate), la chiavetta di
+[HackMate](https://github.com/hackmatelabs/hackmate), la chiavetta di
 installazione di macOS adatta a **quel** computer. Non serve installare
 nulla, non ci sono utenti né password.
 
@@ -30,11 +30,11 @@ La ISO va scritta "così com'è" (modalità immagine/DD), non copiata come file.
   la modalità scegli **«Scrivi in modalità Immagine DD»**. In alternativa
   [balenaEtcher](https://etcher.balena.io).
 - **macOS**: balenaEtcher, oppure dal Terminale
-  `sudo dd if=hackmate-live-1.6-x86_64.iso of=/dev/rdiskN bs=4m` (dove
+  `sudo dd if=hackmate-live-1.11-x86_64.iso of=/dev/rdiskN bs=4m` (dove
   `diskN` è la chiavetta, vedi `diskutil list`; smontala prima con
   `diskutil unmountDisk /dev/diskN`).
 - **Linux**:
-  `sudo dd if=hackmate-live-1.6-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+  `sudo dd if=hackmate-live-1.11-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
   (dove `/dev/sdX` è la chiavetta, vedi `lsblk`).
 
 Controlla sempre due volte il nome del disco: `dd` cancella senza chiedere.
@@ -212,8 +212,30 @@ non vengono cercati. Il controllo **non aggiunge e non modifica nulla**
 sulla chiavetta: un kext va anche scritto nella configurazione di OpenCore,
 nell'ordine giusto, e quello è il lavoro di HackMate. Nella stessa schermata
 trovi la versione di macOS che hai scelto, confrontata con quella
-consigliata. L'unica eccezione, solo se la chiedi tu, è l'audio sperimentale
-per Tahoe qui sotto.
+consigliata.
+
+### Correzioni automatiche
+
+Finito HackMate, se la chiavetta è completa la guida corregge da sola i
+difetti già noti, solo se ci sono davvero:
+
+- **Wi-Fi Intel**: mette il driver giusto, itlwm, quando HackMate ha copiato
+  quello per macOS Big Sur;
+- **tastiera, touchpad e touch screen**: attiva i componenti di
+  VoodooPS2Controller e VoodooI2C che mancano nella configurazione;
+- **menu di OpenCore**: usa quello di testo, perché quello grafico su un
+  computer vero si è bloccato con lo schermo nero;
+- **rete Wi-Fi senza password**: se la stai usando adesso, la imposta anche
+  per l'installazione di macOS. Le reti con password non vengono salvate.
+
+Se riconosce il tuo computer aggiunge ciò che serve a quel modello. Per ora
+ne conosce uno, il **Dell Latitude 5285**: grafica e schermo, porte USB e
+modello di Mac accettato da Sequoia.
+
+La schermata finale elenca ciò che è stato corretto. Prima la guida salva una
+copia, `EFI/OC/config.plist.prima-delle-correzioni` (e i driver sostituiti in
+`EFI/OC/Kexts-prima-delle-correzioni`): **«Togli le correzioni»** rimette
+tutto com'era. Per non farle mai, aggiungi `hml.nofix` ai parametri di avvio.
 
 ### Audio integrato in Tahoe: IOAudioHDA (sperimentale)
 
@@ -254,6 +276,99 @@ guida non lo usa mai da sola e lascia sempre la strada per tornare indietro.
 (Chiavetta di prova in macchina virtuale, con un `config.plist` generato
 dal codice di HackMate per macOS Tahoe.)
 
+## Solo la cartella EFI (per chi ha già macOS)
+
+Se macOS è già installato sul computer (per esempio un portatile con Tahoe)
+e ti serve solo una EFI di OpenCore nuova o aggiornata, la guida può
+prepararla **senza scaricare l'installazione di macOS e senza cancellare
+nessuna chiavetta**. Usa HackMate come sempre, con il riconoscimento di
+precisione della guida, e le stesse correzioni automatiche della chiavetta
+completa.
+
+Si apre dal passo «Il tuo computer»: **Avanti** → nell'elenco delle strade
+l'ultima voce, **«Ho già macOS qui: solo la cartella EFI di OpenCore, oppure
+controlla una EFI»**. C'è anche nel menu **F9**.
+
+### Preparare la EFI
+
+Con **«Prepara la EFI»** la guida chiede:
+
+1. **dove metterla**:
+   - *nella cartella principale di una chiavetta FAT32* (consigliato): la
+     chiavetta si può avviare per provare la EFI;
+   - *in una cartella nuova* `HackMate-EFI-AAAAMMGG` su una chiavetta FAT32
+     o exFAT: solo una copia da portare dove serve;
+2. **quale chiavetta**: sono elencate solo le partizioni FAT32 (o exFAT)
+   delle chiavette e dei dischi USB. Il disco interno qui non compare: una
+   EFI nuova si prova prima dalla chiavetta;
+3. **per quale macOS** (quello che c'è sul computer, o che installerai), il
+   **Wi-Fi**, la **seconda scheda video** se c'è, e se sul computer ci sono
+   anche **Windows o Linux**: sono le domande di HackMate, in italiano;
+4. una conferma con il riepilogo.
+
+Poi HackMate prepara la EFI (OpenCore, `config.plist`, kext, tabelle ACPI)
+in una cartella vuota nella memoria della live, e solo alla fine la guida la
+copia sulla chiavetta:
+
+- la chiavetta **non viene formattata** e gli altri file restano dove sono;
+- se c'è già una cartella `EFI`, **non viene cancellata né sovrascritta**:
+  prima la nuova viene copiata accanto e controllata, poi la vecchia viene
+  rinominata `EFI.prima-di-HackMate-AAAAMMGG` (con `-2`, `-3`... se lo fai
+  più volte lo stesso giorno) e la nuova prende il nome `EFI`;
+- se la EFI di prima era per lo stesso modello di Mac, la nuova ne tiene il
+  **numero di serie** (con MLB, UUID e ROM), come la «Repair EFI» di
+  HackMate: per macOS resta lo stesso computer, e iCloud e iMessage non
+  cambiano;
+- se lo spazio non basta, o la partizione non è FAT32, la guida lo dice e
+  non scrive niente;
+- accanto alla EFI c'è un file `HackMate-Live-solo-EFI.txt` che ricorda
+  cosa è stato fatto e come tornare indietro.
+
+Finita la scrittura la guida ricontrolla la EFI sulla chiavetta: il
+controllo dei kext descritto qui sopra e il controllo di HackMate
+(`hackmate.py --doctor`), poi spiega:
+
+- **come provarla senza rischi**: avvia dalla chiavetta (menu di avvio del
+  PC, voce UEFI) e scegli il tuo disco con macOS in OpenCore. Il disco del
+  computer non viene toccato: se qualcosa non va basta togliere la chiavetta;
+- **come metterla nel disco del computer**, quando va tutto bene: da macOS
+  monta la partizione EFI (`sudo diskutil mount disk0s1`, il numero giusto lo
+  dice `diskutil list`), rinomina la sua `EFI` in `EFI-vecchia` e copia la
+  nuova;
+- **come tornare indietro**: sulla chiavetta cancella `EFI` e rinomina
+  `EFI.prima-di-HackMate-AAAAMMGG` in `EFI`; sul disco interno rimetti
+  `EFI-vecchia`.
+
+Da sapere:
+
+- la mappa delle porte USB (UTBMap) è quella automatica di HackMate: per una
+  mappa precisa usa USBToolBox da Windows (è in `EFI/HackMate-Extras`);
+- la cartella `EFI/HackMate-Extras` contiene programmi da aprire in macOS
+  (HeliPort, USBToolBox): non serve copiarla nel disco interno, dove la
+  partizione EFI spesso è piccola (100-200 MB);
+- le tabelle ACPI (SSDT) sono fatte con SSDTTime sulle tabelle di questo
+  computer e vanno bene solo qui; quelle che SSDTTime non riesce a fare sono
+  elencate in `EFI/OC/ACPI/README_MANUAL_SSDTS.txt`;
+- una EFI fatta a mano può contenere correzioni che HackMate non conosce: se
+  la tua aveva cose particolari, confronta i due `config.plist` prima di
+  cambiare.
+
+### Controllare una EFI esistente
+
+Con **«Controlla una EFI»** la guida elenca le partizioni FAT32 di tutti i
+dischi, prima le partizioni EFI dei dischi interni. Quella scelta viene
+aperta **in sola lettura** (non si scrive niente, neanche sul disco interno)
+e la guida mostra:
+
+- il controllo di HackMate (`hackmate.py --doctor`): quanti problemi gravi,
+  avvisi e note, e le voci una per una, in inglese come le scrive HackMate;
+- il controllo dei kext rispetto all'hardware riconosciuto;
+- il modello di Mac configurato e le altre cartelle presenti nella EFI (per
+  esempio `Microsoft`).
+
+Una EFI senza OpenCore (solo Windows o Linux) viene riconosciuta e lasciata
+stare.
+
 ## macOS 27 con Stambha (strada sperimentale)
 
 [Stambha](https://github.com/garvitsurana271/stambha), costruito su
@@ -264,16 +379,16 @@ progetto di altri autori, in pieno sviluppo, che loro stessi dichiarano
 vero Mac». HackMate-Live non lo modifica: controlla se il tuo computer ne
 rispetta i requisiti, lo scarica e lo avvia sulla chiavetta che hai scelto.
 
-### Cosa serve (requisiti di Stambha 0.6.6)
+### Cosa serve (requisiti di Stambha 0.6.7)
 
 | Cosa | Requisito |
 |---|---|
 | Processore | Intel o AMD x86-64-v2 (da Intel Nehalem, AMD Bulldozer) |
 | Memoria | 8 GB con una scheda video dedicata (16 GB consigliati); 12 GB o più con la grafica integrata (dalla 0.6.6 si può provare anche con 8, in via sperimentale) |
 | Firmware | UEFI a 64 bit, Secure Boot disattivato |
-| Scheda video | NVIDIA GeForce GTX 16 o RTX 20/30/40/50. AMD (RX 6000/7000) e Intel (Iris Xe, UHD): sperimentali. Portatili con MUX: modalità «solo scheda dedicata» |
+| Scheda video | NVIDIA GeForce GTX 16 o RTX 20/30/40/50, AMD Radeon RX 6000/7000/9000 (dalla 0.6.7; qualche app può disegnare male). Grafica integrata Intel (Iris Xe, UHD) e dei Ryzen: sperimentale. Portatili con MUX: modalità «solo scheda dedicata» |
 | Disco | NVMe, oppure SATA in modalità AHCI, con **almeno 60 GB di spazio non allocato** (riduci una partizione e lascia lo spazio vuoto: Stambha non tocca le partizioni esistenti) |
-| Rete (per installare) | cavo (Intel, Realtek, Broadcom, Aquantia, Qualcomm Atheros, adattatori USB comuni) oppure un Wi-Fi supportato: Realtek RTL8852CE, Intel AX201/AX211, MediaTek MT7922; altri sono sperimentali (dalla 0.6.6 anche Realtek RTL8852BE e RTL8821CE, MediaTek MT7920, Broadcom BCM4350/DW1820A); gli altri Broadcom non hanno driver |
+| Rete (per installare) | cavo (Intel, Realtek, Broadcom, Aquantia, Qualcomm Atheros, adattatori USB comuni) oppure un Wi-Fi supportato: Realtek RTL8852CE, Intel AX201/AX211, MediaTek MT7921 e MT7922; altri sono sperimentali (anche Realtek RTL8852BE e RTL8821CE, MediaTek MT7920, Broadcom BCM4350/DW1820A, Intel BE200); l'Intel Wireless-AC 3165 funziona solo con l'opzione di avvio `--intel-wifi-7000`; gli altri Broadcom non hanno driver |
 | Chiavetta | da **8 GB** in su, verrà cancellata |
 
 Nel passo «Il tuo computer» il riquadro **macOS 27 con Stambha** confronta
@@ -359,8 +474,20 @@ AirDrop non funziona e l'aggiornamento di macOS a 27.3 non è ancora
 supportato (resta su 27.2). Grafica Intel: su Lunar Lake la scrivania può
 restare nera, su Arrow Lake la scheda video non parte ancora.
 
+**Rapporti di velocità (dalla 0.6.7).** Stambha chiede, una volta sola, se
+inviare ai suoi autori dei rapporti sulla velocità di macOS sul tuo PC. Si
+può rispondere di no. Con la chiavetta collegata, `stambha report` mostra
+l'ultimo rapporto inviato e `stambha report --off` li spegne.
+
+**Beta di Stambha.** Se gli autori hanno pubblicato una versione di prova più
+nuova di quella stabile, HackMate-Live chiede quale usare: **1** la stabile
+(consigliata, basta Invio), **2** la beta. La beta ha le correzioni più recenti,
+per esempio per i PC da 8 GB con grafica Intel, ma è meno provata. I requisiti
+mostrati dalla guida restano quelli della versione stabile.
+
 Con il parametro di avvio `hml.stambha=0.6.5` si usa una versione precisa
-di Stambha invece dell'ultima.
+di Stambha invece dell'ultima (vale anche per una beta: `0.6.7-beta.3`); con
+`hml.stambha=beta` si prende l'ultima beta senza domande.
 
 ## Rapporto hardware per Anathema (progetto di ricerca)
 
@@ -426,7 +553,7 @@ Come procede:
    scrivere: la guida lo dice e spiega come fare.
 2. **Strumenti.** Dentro quel file la live installa un piccolo Alpine con i
    pacchetti ufficiali e scarica il codice di Anathema a una versione fissata.
-3. **Licenze Apple.** La costruzione scarica da Apple macOS 27.3 beta e le
+3. **Licenze Apple.** La costruzione scarica da Apple macOS 27.3 e le
    intestazioni dell'SDK di macOS: le loro licenze le accetti tu, scrivendo
    AGREE. Quella della beta chiede riservatezza; quella dell'SDK di norma ne
    consente l'uso solo su computer Apple.
@@ -443,6 +570,19 @@ Come procede:
    disco USB; annota fin dove arriva e manda il rapporto (F9 → «Rapporto
    hardware per Anathema»). Per ora il disco viene usato tutto: l'installazione
    accanto a Windows sullo stesso disco arriverà più avanti.
+   **macOS prende tutto il disco.** Il sistema che Anathema prepara occupa circa
+   36 GB, e Linux non sa allargare un contenitore APFS. Quando il disco scelto è
+   più grande (almeno 2 GB in più), la live lascia lo spazio libero subito dopo
+   la partizione di macOS e mette in macOS un piccolo servizio che parte una
+   volta sola: al primo avvio, qualche minuto dopo l'accensione, fa
+   `diskutil apfs resizeContainer <partizione> 0`, che allarga partizione e
+   contenitore fino alla fine del disco, e poi si toglie da solo. Se
+   non riesce riprova ai due avvii dopo; poi si toglie lo stesso e macOS resta
+   com'era, con circa 36 GB. Com'è andata si legge in
+   `/Library/Logs/HackMate/allarga-disco.log` (in macOS, con Console o con
+   `cat` nel Terminale). A mano, dal Terminale di macOS: `diskutil list`, poi
+   `sudo diskutil apfs resizeContainer disk0s2 0` con la partizione
+   «Apple_APFS» del disco.
 6. **Pulizia.** «Elimina l'area di lavoro» cancella il file: lo spazio torna
    libero.
 
@@ -470,6 +610,76 @@ scrive subito sul disco USB, senza download da Apple né compilazione; i
 **programmi ricompilati** fanno saltare il passo più lungo della costruzione.
 La copia contiene software Apple: è solo per uso personale e non va condivisa.
 
+**Driver grafici Intel (sperimentale, facoltativo).** macOS 27 non ha driver per
+le grafiche Intel. Quando macOS 27 è pronto (costruito o dalla tua copia) e il
+computer ha una grafica conosciuta, compare il pulsante «Driver Intel»: la live
+scarica da Apple i driver di macOS 26 (Tahoe), li adatta e rifà solo il
+caricatore. Va fatto **prima** di «Installa su un disco».
+
+| Grafica | Computer | Prova |
+|---|---|---|
+| Iris Plus 655 (`3EA5`) | NUC8, non portatili | solo in un simulatore |
+| HD 530 (`1912`) | PC Skylake da fisso | un PC vero (macOS 27 parte, dichiara Metal 3) e il simulatore |
+| HD 630 (`5912`) | PC Kaby Lake da fisso | mai provata |
+| HD 620 (`5916`) | portatili Kaby Lake | solo in un simulatore |
+| HD 515, 520, 530, Iris 540 e 550 | portatili Skylake | mai provata |
+
+Molti portatili, soprattutto Dell, riservano alla grafica solo **32 MB** e non
+lo lasciano cambiare: ai driver originali non bastano e macOS si ferma
+all'avvio. La live se ne accorge e adatta il driver da sola. Negli altri casi
+in cui la memoria non basta lo dice e non aggiunge i driver: si alza a 64 MB la
+voce *DVMT Pre-Allocated* del BIOS.
+
+Con 32 MB di memoria grafica, come sul Latitude 5285, un monitor esterno arriva
+al massimo a 2560x1440 o 2560x1600 (anche 3440x1440): macOS scarta da solo i modi
+più grandi e accende il più alto che il monitor offre fra quelli che ci stanno.
+Il 4K (3840x2160), a 30 o a 60 Hz, si ha solo con 64 MB riservati, se il BIOS lo
+permette.
+
+Servono Internet, circa 12 GB liberi nell'area di lavoro (sulla chiavetta
+completa non ci stanno) e l'accettazione delle licenze Apple (AGREE). Le uscite
+HDMI dei PC da fisso la live le ricava dal BIOS. Se c'è una scheda Ethernet Intel
+adatta (I217, I218, I219, I210 e simili) si può aggiungere anche la **rete via
+cavo** di Anathema, anch'essa sperimentale. Con «Togli i driver Intel» torna il
+caricatore di prima; per cambiare un disco già scritto bisogna reinstallarlo.
+
+**Metal, l'accelerazione grafica (prova).** Nel pulsante «Driver Intel» la live
+propone per prima la scelta «con Metal»: prende da macOS 26 il driver Metal
+della grafica trovata, lo adatta e lo mette nel disco quando si preme «Installa
+su un disco». Servono altri 10 GB liberi e circa 1,6 GB di download in più, e un
+processore con AVX2. **Su un computer vero è stato provato una volta sola**: un
+PC fisso con HD 530, dove macOS 27 dichiara «Metal 3»; che la scrivania sia
+composta davvero con Metal è ancora da confermare.
+
+| Grafica | Metal nel simulatore |
+|---|---|
+| Iris Plus 655 (`3EA5`) | macOS lo usa per la scrivania, 30 minuti senza errori |
+| HD 530 (`1912`) | macOS lo usa per la scrivania, 40 minuti senza errori |
+| HD 620 (`5916`) | macOS lo usa per la scrivania, anche con 32 MB riservati |
+| tutte le altre della tabella (anche la UHD 630) | mai provato |
+
+Il simulatore conta i lavori della scheda ma non mostra l'immagine: che la
+scrivania si veda giusta si può sapere solo su un computer vero.
+
+Se lo schermo resta nero o si blocca, rifai «Driver Intel» scegliendo «senza
+Metal» e reinstalla. Il registro di Metal resta in macOS nel file
+`/private/var/tmp/HMLMetal.log`: allegalo alla segnalazione. Le schede AMD e
+NVIDIA non sono comprese.
+
+**OpenGL accelerato Intel (sperimentale, facoltativo).** Dopo la scelta dei driver
+la live chiede se aggiungere anche l'OpenGL accelerato: i programmi che usano
+OpenGL disegnano con la grafica Intel invece che con il processore. Il driver
+OpenGL di macOS 26 (Tahoe 26.7.3) non è un kext ma fa parte del sistema: la live
+scarica a pezzi dal programma di installazione di Tahoe circa 1,7 GB, ricostruisce
+il driver dalla cache delle librerie, lo firma e lo tiene pronto; lo copia nel
+sistema di macOS 27 a ogni «Installa su un disco». Vale per tutte le grafiche della
+tabella (è il driver dell'acceleratore KBL); è stato provato **solo nel simulatore**
+(Iris Plus 655 e HD 530: renderer accelerato e contesti OpenGL 4.1 creati), mai su
+un PC vero. Servono 10 GB liberi in più nell'area di lavoro e la licenza di macOS
+Tahoe, compresa nell'AGREE; serve Internet anche con la chiavetta completa.
+Insieme a Metal non è ancora stato provato. Se non riesce, i driver Intel restano
+e macOS 27 parte lo stesso, senza OpenGL accelerato.
+
 **La chiavetta completa.** C'è anche un modo senza area di lavoro e senza
 Internet: il flusso `chiavetta-completa` su GitHub prende la copia personale e
 la ISO e prepara un'immagine da scrivere con balenaEtcher. Contiene la live e,
@@ -480,8 +690,91 @@ l'immagine sulla chiavetta (Etcher avvisa se è troppo piccola) e si avvia il PC
 da lì. Parte Linux, si sceglie la lingua e la guida apre da sola la schermata di
 Anathema con «Installa su un disco». Si sceglie l'SSD o il disco, e la live ci
 scrive macOS 27 e il caricatore di Anathema e aggiunge la voce di avvio, come
-sopra. La chiavetta resta com'è: con la stessa si può installare di nuovo.
+sopra. Se è stata
+preparata con `driver_intel`, ha già i driver Intel e Metal per tutte le schede
+della tabella: la guida propone da sola quello del PC, senza scaricare niente.
+La chiavetta resta com'è: con la stessa si può installare di nuovo.
 Contiene software Apple: è solo per uso personale.
+
+## Comandi per le prove (dalla shell di root)
+
+Due comandi della live servono a raccogliere dati per le prove di macOS 27 sul
+proprio PC. Si lanciano dal menu **F9** → «Apri una shell di root».
+
+**`hml-cdclk-info`: il CDCLK e la memoria grafica (grafica Intel).** Legge, in
+sola lettura, l'orologio del motore dello schermo lasciato dal BIOS (CDCLK) e la
+memoria riservata alla grafica, e stampa solo numeri: niente file, niente rete.
+Un monitor 4K a 60 Hz chiede almeno 594 MHz; il driver dello schermo di Apple non
+alza il CDCLK e tiene quello che trova, quindi con 450 o 540 MHz il 4K si accende
+a 30 Hz. Se i915 è caricato il valore è quello che usa Linux in quel momento: per
+avere quello del BIOS si avvia la live con `modprobe.blacklist=i915`.
+
+**4K a 60 Hz: l'argomento `hml-cdclk=1` (prova).** Con questo argomento di avvio
+il nostro driver `HMLGraficaIntel` alza il CDCLK prima che parta il driver di
+Apple (`hml-cdclk=540` per 540 MHz). Senza l'argomento non cambia niente. Nel
+simulatore porta il NUC8 a 3840x2160 a 60 Hz; **su un PC vero non è mai stato
+provato**: il cambio avviene con lo schermo acceso e potrebbe dare un attimo di
+nero o peggio. Serve solo per il 4K a 60 Hz su DisplayPort o HDMI 2.0 (sul NUC8);
+con un'uscita HDMI 1.4, come quella di molte schede madri con HD 530, il 4K resta
+comunque a 30 Hz. Per provarlo **una volta sola** (alla partenza dopo il
+caricatore torna da solo agli argomenti di sempre), con il disco di macOS 27
+collegato e la sua partizione EFI al posto di `/dev/sdX1`:
+
+```sh
+mount /dev/sdX1 /mnt
+printf '%s hml-cdclk=1\n' "$(tr '\n' ' ' < /mnt/anathema/xargs.txt)" > /mnt/anathema/xargs-try.txt
+umount /mnt
+```
+
+Se va bene, lo stesso argomento si aggiunge a `xargs.txt` per renderlo fisso.
+
+**`hml-salva-vbios`: la VBIOS di una scheda AMD, solo cifrata.** Per le prove
+dei driver AMD di macOS 27 (per esempio con una RX 570 o 580) serve a volte la
+VBIOS della scheda. Il comando la legge (dalla ROM della scheda, dalla copia di
+amdgpu o dalla tabella ACPI VFCT), dice se macOS la accetterebbe e la salva
+**solo cifrata** con una chiave personale di almeno 12 caratteri, chiesta senza
+mostrarla, sulla chiavetta o sul disco che indichi:
+
+```sh
+mount /dev/sdX1 /mnt          # una chiavetta o un disco tuo
+hml-salva-vbios -o /mnt
+umount /mnt
+```
+
+Il comando non usa la rete: il file `PERSONALE-cifrato-vbios-....rom.aes`
+resta solo dove l'hai salvato. **La VBIOS di un PC vero non va mai pubblicata né
+caricata da nessuna parte**, nemmeno cifrata in un posto pubblico. Per riaprirla:
+`openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in FILE.rom.aes -out vbios.rom`.
+
+## Modalità assistita: farsi seguire a distanza
+
+Se qualcuno di cui ti fidi ti sta aiutando, può seguire dalla sua console web
+quello che succede sul tuo computer. Serve Internet.
+
+1. Quando Internet funziona premi «Assistenza» nel passo Internet, oppure menu
+   **F9** → «Modalità assistita». Se la guida chiede un indirizzo, te lo dà chi
+   ti aiuta.
+2. Compare un **codice** di 16 caratteri, nuovo ogni volta. Dettalo a chi ti
+   aiuta e a nessun altro.
+3. Quando la persona entra, la guida ti chiede se accettarla. Prima del tuo sì
+   non parte nessun dato.
+
+Chi ti assiste vede il rapporto dell'hardware, i dischi (nomi, dimensioni ed
+etichette), i registri con gli errori e lo schermo di HackMate e di Stambha. Può
+farti comparire un messaggio e chiederti di aprire un passo o uno strumento:
+**ogni volta decidi tu**. Da sola non può scrivere su un disco, usare una shell o leggere
+i tuoi documenti; cancellazioni, password e licenze restano alla tua tastiera.
+
+**Il controllo completo** è un permesso a parte, spento finché non scrivi «ACCETTO».
+Con quello chi ti assiste può eseguire **qualsiasi comando** come amministratore:
+copiare i tuoi file, cambiare impostazioni, cancellare dischi. Accettalo solo se ti
+fidi di quella persona e hai una copia dei tuoi dati. Un riquadro ti mostra ogni
+comando con la risposta; per quelli riconosciuti come pericolosi la guida chiede
+ancora. Si spegne con «Togli il controllo completo», con F10, a fine collegamento e
+quando si apre un altro passo.
+
+Numeri di serie, indirizzi di rete, nome del Wi-Fi e password vengono tolti dai testi
+prima di spedire; i file copiati con il controllo completo partono invece come sono. **F10** interrompe subito; allo spegnimento non resta nulla.
 
 ## Tasti utili
 
@@ -490,7 +783,8 @@ Contiene software Apple: è solo per uso personale.
 | Frecce, Tab | spostarsi; ↑ ↓ scorrono il testo quando è più lungo dello schermo |
 | Invio | confermare |
 | **F2** | cambiare tastiera |
-| **F9** | menu: ricomincia, lingua, avvia subito HackMate o Stambha, rapporto per Anathema, shell, riavvia, spegni |
+| **F10** | interrompe la modalità assistita |
+| **F9** | menu: modalità assistita, ricomincia, lingua, avvia subito HackMate o Stambha, rapporto per Anathema, shell, riavvia, spegni |
 | Ctrl+Alt+F2 | una shell di root su un'altra console (Ctrl+Alt+F1 per tornare) |
 
 ## Se qualcosa non va
@@ -523,8 +817,9 @@ con F10.
 | `hml.lang=en` / `it` | lingua della guida: salta la domanda iniziale |
 | `hml.fontpx=24` | altezza dei caratteri, in pixel, nel terminale grafico |
 | `hml.toram=yes` / `no` | forza o impedisce la copia del sistema in memoria |
+| `hml.nofix` | non fare le correzioni automatiche della chiavetta dopo HackMate |
 | `hml.noupdate` | non aggiornare HackMate all'avvio: usa la versione inclusa |
-| `hml.stambha=0.6.5` | strada per macOS 27: usa questa versione di Stambha invece dell'ultima |
+| `hml.stambha=0.6.5` | strada per macOS 27: usa questa versione di Stambha invece dell'ultima; `beta` prende l'ultima beta |
 | `hml.wait=90` | secondi di attesa massima della chiavetta di avvio (predefinito 45) |
 | `hml.shell` | apre una shell nell'initramfs, prima di avviare il sistema |
 | `hml.serial` | shell di root sulla porta seriale `ttyS0` (collaudo in macchina virtuale) |

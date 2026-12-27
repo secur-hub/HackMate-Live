@@ -1,4 +1,6 @@
 """Grafica Intel nel rapporto per Anathema: OpRegion, tabella video del BIOS (VBT), convertitore LSPCON."""
+import base64
+import hashlib
 import json
 import os
 import shutil
@@ -135,7 +137,81 @@ class HdmiOutputs(Fixture):
         self.assertIn("Uscite da dichiarare HDMI per i driver di Apple (Skylake/Kaby Lake): B", igpu.render_text(doc))
 
 
+def edid(serial=b"ABC123456"):
+    e = bytearray(128)
+    e[:8] = igpu.EDID_HEADER
+    e[8:12] = b"\x30\xe4\x01\x02"
+    struct.pack_into("<I", e, 12, 0xDEADBEEF)
+    e[54:72] = b"\0\0\0\xff\0" + serial.ljust(13, b" ")
+    e[72:90] = b"\0\0\0\xfe\0" + b"LP123WQ1".ljust(13, b" ")
+    e[126] = 1
+    e[127] = -sum(e[:127]) & 0xFF
+    return bytes(e)
+
+
+class RawData(unittest.TestCase):
+    """Quello che serve al simulatore: memoria riservata, EDID, registri e tabella video identica."""
+
+    def test_stolen_memory(self):
+        for gms, mb in ((0x01, 32), (0x02, 64), (0x10, 512), (0xF0, 4), (0xF7, 32), (0xFE, 60)):
+            cfg = bytearray(256)
+            struct.pack_into("<H", cfg, 0x50, gms << 8 | 0xC1)
+            self.assertEqual(igpu.stolen_memory(bytes(cfg))["stolen_mb"], mb, hex(gms))
+        self.assertEqual(igpu.stolen_memory(b"\0" * 64), {})             # senza permessi se ne leggono solo 64
+
+    def test_low_memory_is_a_warning(self):
+        i18n.set_language("it")
+        doc = {"gpu": dict.fromkeys(("device", "subsystem_vendor", "subsystem_device", "revision"), "0x5916"),
+               "errors": ["ASLS"], "ggc": "0x01c1", "stolen_mb": 32}
+        self.assertIn("ATTENZIONE", igpu.render_text(doc))
+        self.assertNotIn("ATTENZIONE", igpu.render_text(dict(doc, stolen_mb=64)))
+
+    def test_edid_loses_its_serial_number(self):
+        clean = igpu.edid_without_serial(edid())
+        self.assertNotIn(b"ABC123456", clean)
+        self.assertEqual(clean[12:16], bytes(4))
+        self.assertIn(b"LP123WQ1", clean)
+        self.assertEqual(sum(clean) & 0xFF, 0)
+        self.assertEqual(igpu.edid_without_serial(clean), clean)
+        self.assertEqual(igpu.edid_without_serial(bytes(128)), b"")
+
+    def test_panel_registers(self):
+        root = Path(tempfile.mkdtemp(prefix="hml-igpu-t-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        dev = root / "sys/bus/pci/devices/gpu"
+        dev.mkdir(parents=True)
+        area = bytearray(0x1000000 // 16)
+        struct.pack_into("<I", area, 0xC7204, 0x67)
+        (dev / "resource0").write_bytes(area)
+        on, off = b"\x86\x80\x16\x59\x07\x04", b"\x86\x80\x16\x59\x00\x00"
+        self.assertEqual(igpu.panel_registers(str(root), "gpu", on)["PP_CONTROL 0xC7204"], "0x00000067")
+        self.assertEqual(igpu.panel_registers(str(root), "gpu", off), {})
+        (dev / "power_state").write_text("D3hot\n")
+        self.assertEqual(igpu.panel_registers(str(root), "gpu", on), {})
+
+
 class Collect(Fixture):
+    def test_everything_for_the_simulator(self):
+        table = vbt(NUC8)
+        mem = self.machine(opregion(table))
+        dev = self.root / "sys/bus/pci/devices/0000:00:02.0"
+        cfg = bytearray((dev / "config").read_bytes())
+        cfg[4], cfg[0x51] = 7, 2
+        (dev / "config").write_bytes(bytes(cfg))
+        (dev / "resource0").write_bytes(bytes(igpu.REGISTERS_SIZE))
+        params = self.root / "sys/kernel/boot_params"
+        params.mkdir(parents=True)
+        (params / "data").write_bytes(bytes(0x140) + edid() + bytes(4096 - 0x140 - 128))
+        doc = igpu.collect(str(self.root), mem)
+        self.assertEqual((doc["stolen_mb"], doc["errors"]), (64, []))
+        igpu.write_files(doc, str(self.root / "out"))
+        text = (self.root / "out/grafica-intel.txt").read_text(encoding="utf-8")
+        body = text.split("-----BEGIN VBT-----\n")[1].split("\n-----END VBT-----")[0]
+        self.assertEqual(base64.b64decode(body), table)
+        self.assertIn(f"{len(table)} byte, sha256 {hashlib.sha256(table).hexdigest()}", text)
+        self.assertIn("PP_STATUS 0xC7200 = 0x00000000", text)
+        self.assertIn("BEGIN EDID", text)
+
     def test_mailbox4(self):
         mem = self.machine(opregion(vbt(NUC8), major=2, minor=0))
         doc = igpu.collect(str(self.root), mem)
@@ -181,6 +257,154 @@ class Collect(Fixture):
         self.assertIn("GRAFICA INTEL", rep["text"])
         self.assertTrue(rep["igpu"]["vbt"]["children"][0]["lspcon"])
         self.assertIn(str(out / "vbt.bin"), rep["files"])
+
+
+class TahoeDriver(unittest.TestCase):
+    """La variante dei driver Intel di Tahoe per macOS 27 (tools/ricerca-igpu)."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="hml-igpu-"))
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def put(self, path, text):
+        f = self.root / "sys" / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text + "\n")
+
+    def test_simulated_models(self):
+        nuc = igpu.tahoe_driver("0x3ea5", False, "no")
+        self.assertEqual((nuc["model"], nuc["platform"], nuc["simulated"]), ("cfl", "", True))
+        hd530 = igpu.tahoe_driver("0x1912", False, "D")
+        self.assertEqual((hd530["model"], hd530["platform"], hd530["hdmi"], hd530["simulated"]),
+                         ("skl", "59120000", "D", True))
+        self.assertEqual(igpu.tahoe_driver("1912", False, "")["hdmi"], "BCD", "unreadable table: every output")
+
+    def test_metal_says_how_far_it_was_tested(self):
+        self.assertEqual(igpu.tahoe_driver("3ea5", False)["metal"], "desktop")
+        self.assertEqual(igpu.tahoe_driver("1912", False)["metal"], "desktop")
+        self.assertEqual(igpu.tahoe_driver("5916", True)["metal"], "desktop")
+        self.assertEqual(igpu.tahoe_driver("5916", True, "no", 32)["metal"], "desktop", "32 MB: driver corrected")
+        for dev, laptop in (("5912", False), ("1916", True), ("191b", True)):
+            self.assertEqual(igpu.tahoe_driver(dev, laptop)["metal"], "never", dev)
+
+    def test_laptops(self):
+        for dev in igpu.KBL_LAPTOP:
+            plan = igpu.tahoe_driver(dev, True, "B")
+            self.assertEqual((plan["model"], plan["platform"], plan["hdmi"]), ("skl", "59160000", "no"), dev)
+            self.assertEqual(plan["simulated"], dev == "5916", dev)
+
+    def test_reserved_memory(self):
+        def mem(dev, laptop, mb):
+            plan = igpu.tahoe_driver(dev, laptop, "B", mb)
+            return plan["memory"], plan["needs_mb"], plan["stolen_mb"]
+        self.assertEqual(mem("5916", True, 32), ("19,9", 0, 32), "Dell Latitude 5285: 32 MB, no BIOS option")
+        self.assertEqual(mem("1916", True, 32), ("19,9", 0, 32))
+        self.assertEqual(mem("5916", True, 64), ("", 0, 64))
+        self.assertEqual(mem("5916", True, 35), ("", 0, 35))
+        self.assertEqual(mem("5916", True, 28), ("", 35, 28), "not even with the smaller request")
+        self.assertEqual(mem("5916", True, 0), ("", 35, 0))
+        self.assertEqual(mem("5916", True, None), ("", 0, None), "unknown: the driver stays as it is")
+        self.assertEqual(mem("1912", False, 32), ("", 39, 32), "the fix knows one platform only")
+        self.assertEqual(mem("1912", False, 64), ("", 0, 64))
+        self.assertEqual(mem("3ea5", False, 32), ("", 58, 32))
+        self.assertEqual(mem("3ea5", False, 64), ("", 0, 64))
+
+    def test_the_iso_has_every_file_the_script_uses(self):
+        import re
+        top = Path(__file__).resolve().parent.parent
+        script = (top / "tools/ricerca-igpu/chiavetta-intel.sh").read_text(encoding="utf-8")
+        copied = (top / "scripts/03-configure-autostart.sh").read_text(encoding="utf-8")
+        used = set(re.findall(r"\$RICERCA/([\w.-]+)", script))
+        self.assertEqual(used, {"HMLGraficaIntel", "memoria-kbl.py", "ioaudiohda-compila.sh", "audio-hdmi.py",
+                                "collezione-anathema.py"})
+        self.assertNotIn("/ricerca/", script.replace("tools/ricerca-igpu", ""), "in the live the folder is another one")
+        for name in used:
+            self.assertIn(f"tools/ricerca-igpu/{name}\"", copied)
+            self.assertTrue((top / "tools/ricerca-igpu" / name).exists(), name)
+
+    def test_nothing_for_the_others(self):
+        # Coffee Lake da fisso, Iris Xe, Haswell; e chi non è nella forma prevista (mini PC con HD 620, 3EA5 portatile)
+        for dev, laptop in (("3e92", False), ("9a49", True), ("0412", False), ("5916", False), ("3ea5", True),
+                            ("1912", True), ("", False)):
+            self.assertEqual(igpu.tahoe_driver(dev, laptop, "B"), {}, (dev, laptop))
+
+    def test_skylake_ids_are_those_of_our_kext(self):
+        import plistlib
+        plist = Path(__file__).resolve().parent.parent / "tools/ricerca-igpu/HMLGraficaIntel/Info.plist"
+        kext = {p["IOPCIMatch"][2:6].lower() for p in plistlib.loads(plist.read_bytes())["IOKitPersonalities"].values()}
+        native = {"5916", "5912"}                                      # già nell'elenco del driver di Tahoe
+        self.assertEqual(kext, ({"3ea5"} | set(igpu.KBL_LAPTOP) | set(igpu.KBL_DESKTOP)) - native)
+
+    def test_laptop_from_the_chassis_or_the_battery(self):
+        self.assertFalse(igpu.is_laptop(str(self.root)))
+        self.put("class/dmi/id/chassis_type", "10")
+        self.assertTrue(igpu.is_laptop(str(self.root)))
+        self.put("class/dmi/id/chassis_type", "35")                    # mini PC
+        self.put("class/power_supply/BAT0/type", "Battery")
+        self.assertFalse(igpu.is_laptop(str(self.root)))
+        self.put("class/dmi/id/chassis_type", "2")                     # sconosciuto: decide la batteria
+        self.assertTrue(igpu.is_laptop(str(self.root)))
+
+    def test_ethernet(self):
+        def card(name, vendor, device, klass):
+            for k, v in (("vendor", vendor), ("device", device), ("class", klass)):
+                self.put(f"bus/pci/devices/{name}/{k}", v)
+        self.assertEqual(igpu.ethernet_em(str(self.root)), "")
+        card("a", "0x10ec", "0x8168", "0x020000")                       # Realtek
+        card("b", "0x8086", "0x15f3", "0x020000")                       # I225: un altro driver, non quello di M27_NET
+        card("c", "0x8086", "0x2723", "0x028000")                       # Wi-Fi
+        self.assertEqual(igpu.ethernet_em(str(self.root)), "")
+        card("d", "0x8086", "0x15b8", "0x020000")                       # I219-V
+        self.assertEqual(igpu.ethernet_em(str(self.root)), "15b8")
+
+
+    def test_ethernet_driver_chosen_from_the_pci_ids(self):
+        """ethernet_anathema(): the network goes with the Intel drivers by itself, with the switch the card needs."""
+        def card(name, vendor, device, klass="0x020000"):
+            for k, v in (("vendor", vendor), ("device", device), ("class", klass)):
+                self.put(f"bus/pci/devices/{name}/{k}", v)
+        self.assertEqual(igpu.ethernet_anathema(str(self.root)), {}, "no network card")
+        card("0000:00:14.3", "0x8086", "0x2723", "0x028000")             # Wi-Fi: non conta
+        card("0000:01:00.0", "0x8086", "0x15f3")                         # I225: un altro driver, non c'è
+        self.assertEqual(igpu.ethernet_anathema(str(self.root)), {})
+        card("0000:03:00.0", "0x10ec", "0x8168")                         # Realtek RTL8111 (il PC di un amico, Z270)
+        self.assertEqual(igpu.ethernet_anathema(str(self.root)), {"driver": "re", "rete": "re", "id": "10ec:8168"})
+        card("0000:02:00.0", "0x1969", "0xe0a1")                         # Killer E2400, prima per indirizzo
+        self.assertEqual(igpu.ethernet_anathema(str(self.root)), {"driver": "alc", "rete": "alc", "id": "1969:e0a1"})
+        card("0000:00:1f.6", "0x8086", "0x15b8")                         # I219-V: l'Intel vince
+        self.assertEqual(igpu.ethernet_anathema(str(self.root)), {"driver": "em", "rete": "1", "id": "8086:15b8"})
+        self.assertEqual(igpu.ethernet_em(str(self.root)), "15b8")
+
+    def test_nuc8_ethernet_goes_with_the_intel_drivers(self):
+        """NUC8 (Iris Plus 655, 8086:3EA5): its I219-V (15BE, or 15BC on other boards of the series) is AnathemaEM's,
+        so the Intel drivers take the network by themselves (HML_RETE=1)."""
+        for k, v in (("vendor", "0x8086"), ("device", "0x3ea5"), ("class", "0x030000")):
+            self.put(f"bus/pci/devices/0000:00:02.0/{k}", v)
+        self.assertEqual(igpu.tahoe_driver("3ea5", False, "no")["model"], "cfl")
+        for dev in ("15be", "15bc"):
+            with self.subTest(dev=dev):
+                for k, v in (("vendor", "0x8086"), ("device", f"0x{dev}"), ("class", "0x020000")):
+                    self.put(f"bus/pci/devices/0000:00:1f.6/{k}", v)
+                self.assertEqual(igpu.ethernet_anathema(str(self.root)), {"driver": "em", "rete": "1", "id": f"8086:{dev}"})
+                self.assertEqual(igpu.ethernet_em(str(self.root)), dev)
+
+    def test_ethernet_ids_are_those_of_anathema(self):
+        """The lists match the IOPCIMatch of AnathemaRE and AnathemaALC at the pinned version (when the source is here)."""
+        import plistlib
+        import re
+        sys.path.insert(0, str(LIB))
+        import hmlanathema
+        src = Path("/home/user/summythq/anathema")
+        if not (src / ".git").exists():
+            self.skipTest("no Anathema source here")
+        for kext, ids in (("AnathemaRE", igpu.ETHERNET_RE), ("AnathemaALC", igpu.ETHERNET_ALC)):
+            out = subprocess.run(["git", "-C", str(src), "show", f"{hmlanathema.ANATHEMA_REV}:tools/m27/kext/{kext}/Info.plist"],
+                                 capture_output=True)
+            if out.returncode:
+                self.skipTest("this version is not in the local source")
+            pers = plistlib.loads(out.stdout)["IOKitPersonalities"].values()
+            match = {f"{m[6:10]}:{m[2:6]}".lower() for p in pers for m in re.findall(r"0x[0-9a-fA-F]{8}", p["IOPCIMatch"])}
+            self.assertEqual(match, set(ids), kext)
 
 
 if __name__ == "__main__":

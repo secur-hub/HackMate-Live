@@ -2,7 +2,9 @@
 # HackMate-Live e, in una partizione in più (HML-MACOS27), macOS 27 già costruito con Anathema con gli attrezzi per
 # installarlo. Si avvia la chiavetta, parte Linux, la guida trova macOS 27 e lo installa sul disco che scegli (SSD,
 # disco interno o esterno) con il caricatore di Anathema e la voce di avvio nel firmware: senza Internet e senza area di
-# lavoro sul disco fisso. Parte dalla copia personale cifrata (risultato finale di una prova anathema-prova con
+# lavoro sul disco fisso. Con driver_intel c'è anche il corredo: i driver Intel (schermo, rete e Metal) già pronti per
+# ogni scheda che la live riconosce; la guida propone quello del PC. Si preparano qui scaricando da Apple i KDK, l'SDK
+# e macOS 26 (licenze_apple=AGREE), e si collaudano senza rete su un disco finto. Parte dalla copia personale cifrata (risultato finale di una prova anathema-prova con
 # copia_personale) e dalla ISO costruita da build-iso. L'immagine, con un LEGGIMI.txt (utente e password di macOS), va
 # in un archivio 7z cifrato (AES-256, nomi compresi) con la password del segreto CHIAVE_PERSONALE: si apre con 7-Zip.
 # Contiene software Apple: solo per uso personale, resta 90 giorni.
@@ -12,11 +14,28 @@ on:
   workflow_dispatch:
     inputs:
       copia_da:
-        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale (su questo ramo una copia fatta con Anathema d7a1104, con la lista di fiducia e Safari: 51586887077)"
         type: string
-        default: "50842167900"
+        default: "51586887077"
       iso_da:
         description: "Numero della prova build-iso da cui prendere la ISO (vuoto: l'ultima riuscita su main)"
+        type: string
+        default: ""
+      driver_intel:
+        description: "Aggiunge i driver Intel con Metal già pronti per ogni scheda (scarica da Apple, vuole licenze_apple)"
+        type: boolean
+        default: false
+      audio:
+        description: "Con driver_intel: in più i caricatori con un driver audio (sperimentale, spento di base). ioaudiohda = IOAudioHDA 2.0.0 corretto, compilato dal sorgente (analogico Realtek e HDMI della grafica Intel); anathemahda = AnathemaHDA di Anathema (solo analogico). Uno solo: tutti e due vogliono lo stesso controller audio"
+        type: choice
+        options: ["no", ioaudiohda, anathemahda]
+        default: "no"
+      corredo_piu:
+        description: "Con driver_intel: caricatori in più per un PC preciso, «modello|piattaforma|hdmi|memoria|rete|audio» separati da spazi (rete 0, 1, re = Realtek, alc = Killer; audio vuoto o ioaudiohda). Di base il PC di un amico (Z270: HD 530 con HDMI su C e D, RTL8111, ALC887) e il NUC8 (Iris Plus 655, I219-V con la rete Intel, ALC235 con IOAudioHDA); l ultima voce è quella che il collaudo scrive sul disco finto; vuoto = nessuno"
+        type: string
+        default: "skl|59120000|BCD||re|ioaudiohda skl|59120000|CD||re| cfl||no||1|ioaudiohda skl|59120000|CD||re|ioaudiohda"
+      licenze_apple:
+        description: "Con driver_intel: scrivi AGREE se hai letto e accetti le licenze Apple di KDK, SDK e macOS 26"
         type: string
         default: ""
 
@@ -27,11 +46,24 @@ permissions:
 jobs:
   chiavetta:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
-      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      # il loro main del 24/12 (lista di fiducia, Safari): la copia deve essere fatta con la stessa versione
+      ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
     steps:
       - uses: actions/checkout@v4
+
+      - name: Licenze Apple per i driver Intel
+        if: inputs.driver_intel
+        env:
+          LICENZE: ${{ inputs.licenze_apple }}
+          PIU: ${{ inputs.corredo_piu }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Per i driver Intel serve licenze_apple=AGREE."; exit 1; }
+          for v in $PIU; do
+            printf '%s\n' "$v" | grep -qxE '(cfl|skl)\|[0-9]*\|(no|[BCD]+)\|[0-9,]*\|(0|1|re|alc)\|(ioaudiohda|anathemahda)?' \
+              || { echo "::error::corredo_piu: voce non valida: $v"; exit 1; }
+          done
 
       - name: Controllo della password
         env:
@@ -82,18 +114,114 @@ jobs:
             -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
           rm -f /work/copia/*.aes
-          sudo docker run --rm -v /work:/work -v "$PWD/tools:/tools:ro" alpine:3.25 sh -c '
+
+      - name: "Corredo: driver Intel e Metal per ogni scheda"
+        if: inputs.driver_intel
+        env:
+          AUDIO: ${{ inputs.audio != 'no' && inputs.audio || '' }}
+          PIU: ${{ inputs.corredo_piu }}
+        run: |
+          set -o pipefail
+          mkdir -p /work/hml /work/T && cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema/. /work/hml/
+          # la cartella intel/ come nella ISO (le stesse righe di scripts/03-configure-autostart.sh)
+          sed -n '/^I="\$T/,/^log "Compilo la libreria/p' scripts/03-configure-autostart.sh | sed '$d' > /work/copia.sh
+          T=/work/T SRC=$PWD sh -eu /work/copia.sh
+          cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel /work/hml/intel
+          grep -q "$ANATHEMA_REV" rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py
+          # audio: anche ogni caricatore con quel driver (IOAudioHDA si compila una volta, dal sorgente; resta nella chiavetta)
+          # corredo_piu: i caricatori in più per un PC preciso (rete Realtek o Killer, audio), con il loro nome
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_AUDIO="$AUDIO" -e HML_CORREDO_PIU="$PIU" \
+            -v /work:/work -v /work/hml:/hml:ro alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh corredo' 2>&1 | grep -E '^(===|corredo-|metal-|ERR|err|manca|HML_AUDIO|IOAudioHDA)|MB|GB' | cut -c1-200 \
+            || { for l in $(sudo ls -t /work/logs/*.log | head -1); do sudo tail -40 "$l"; done; exit 1; }
+          sudo rm -rf /work/kci; ls -l /work/m27/corredo; df -h /work
+
+      - name: Partizione di macOS 27 (Alpine con gli attrezzi, macOS 27 e il corredo)
+        run: |
+          sudo docker run --rm -v /work:/work alpine:3.25 sh -c '
             set -e
             apk add -q --no-cache coreutils e2fsprogs sgdisk >/dev/null
             D=/work/dati; A=$D/alpine
             mkdir -p "$A"
             # lo stesso Alpine che la live prepara nell area di lavoro, già con gli attrezzi della fase «scrivi»
             apk --root "$A" --initdb --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories \
-              --no-interactive --no-cache -q add alpine-base bash qemu-img sgdisk mtools python3 util-linux efibootmgr
+              --no-interactive --no-cache -q add alpine-base bash qemu-img sgdisk mtools python3 util-linux efibootmgr zstd
             mkdir -p "$A/etc/apk" "$A/work"
             cp /etc/apk/repositories "$A/etc/apk/repositories"
             mv /work/m27 "$A/work/m27"
-            du -sh "$A" "$A/work/m27"
+            if [ -d "$A/work/m27/corredo" ]; then      # di Metal servono solo i pezzi e l attrezzo che li scrive
+              mkdir -p "$A/work/metal"
+              mv /work/metal/radice /work/metal/anathema-media /work/metal/.pronto /work/metal/.adattatore "$A/work/metal/"
+              rm -rf /work/metal
+            fi
+            du -sh "$A" "$A/work/m27"'
+
+      - name: "Collaudo senza rete: la chiavetta sceglie il driver e scrive macOS 27 con Metal su un disco finto"
+        if: inputs.driver_intel
+        env:
+          AUDIO: ${{ inputs.audio != 'no' && inputs.audio || '' }}
+          PIU: ${{ inputs.corredo_piu }}
+        run: |
+          # la guida della live, per il PC di un amico (HD 530, HDMI su C e D, Realtek, ALC887), trova il caricatore pronto
+          if [ -n "$PIU" ]; then
+            sudo python3 -I -c 'import sys; from pathlib import Path
+          sys.path.insert(0, "rootfs-overlay/usr/local/lib/hackmate-live")
+          import hmlanathema as h
+          h.chroot_dir = lambda: Path("/work/dati/alpine")
+          for v in sys.argv[1:]:
+              mo, pi, hd, me, re, au = (v.split("|") + [""] * 6)[:6]
+              plan = {"model": mo, "platform": pi, "hdmi": hd, "memory": me, "needs_mb": 0}
+              ok = h.intel_ready(plan, re, True, au)
+              print("guida, caricatore pronto senza Internet:", v, ok)
+              assert ok, v' $PIU
+          fi
+          sudo docker run --rm --privileged --network none -v /dev:/dev -v /work:/work -e ANATHEMA_REV="$ANATHEMA_REV" -e AUDIO="$AUDIO" -e PIU="$PIU" alpine:3.25 sh -c '
+            set -e
+            A=/work/dati/alpine; M=$A/work/m27; cp -R /work/hml "$A/hml"
+            mount --rbind /dev "$A/dev"; mount -t proc proc "$A/proc"
+            prima=$(sha256sum < "$M/stick/stick.img")
+            fase() { chroot "$A" /usr/bin/env "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -4 /work/fase.txt; }
+            fase HML_MODELLO=skl HML_IGPU=59160000 HML_HDMI=no HML_MEMORIA=19,9 HML_RETE=1 HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
+            fase HML_MODELLO=cfl HML_IGPU= HML_HDMI=no HML_MEMORIA= HML_RETE=0 HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
+            # con audio: il caricatore di un PC fisso Skylake con l uscita HDMI su B e il driver audio, anche lui senza rete
+            if [ -n "$AUDIO" ]; then
+              fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=B HML_MEMORIA= HML_RETE=0 HML_METAL=0 HML_AUDIO=$AUDIO bash /hml/costruisci-in-alpine.sh intel
+              grep -x "audio=$AUDIO" "$M/intel.txt"
+            fi
+            # corredo_piu: ogni caricatore in più si prende senza rete; l ultimo (di base il PC di un amico: HDMI su C e D,
+            # rete Realtek, audio, con Metal) è quello che poi si scrive sul disco finto
+            for v in $PIU; do
+              ( IFS="|"; set -f; set -- $v
+                fase HML_MODELLO=$1 HML_IGPU=$2 HML_HDMI=$3 HML_MEMORIA=$4 HML_RETE=$5 HML_AUDIO=${6:-} HML_METAL=1 bash /hml/costruisci-in-alpine.sh intel
+                grep "caricatore già pronto" "$A/work/logs/intel-driver.log"
+                grep -x "rete=$5" "$M/intel.txt"; grep -x "audio=${6:-}" "$M/intel.txt" )
+            done
+            cat "$M/intel.txt"
+            # un disco finto più grande del sistema (sparso): «scrivi» deve mettere nel volume il servizio che
+            # allarga il contenitore al primo avvio (disco intero)
+            truncate -s 48G /work/disco.raw; L=$(losetup -f); losetup "$L" /work/disco.raw
+            trap "losetup -d $L" EXIT
+            fase bash /hml/costruisci-in-alpine.sh scrivi "$L"
+            chroot "$A" python3 -I /hml/intel/metal-iop.py --am /work/metal/anathema-media --img "$L" --verifica
+            # con la lista di fiducia l adattatore Metal arriva dal driver (niente DYLD_INSERT_LIBRARIES)
+            grep -qx driver "$A/work/metal/.adattatore"; echo "adattatore Metal: dal driver"
+            cat "$A/work/logs/usb-disco-intero.log"; grep -q "servizio org.hackmate.allarga-disco nel volume M27" "$A/work/logs/usb-disco-intero.log"
+            chroot "$A" sgdisk -p "$L" | tail -3; chroot "$A" sgdisk -v "$L" | tail -1
+            grep -q "^libero=" "$M/disco-intero.txt"
+            # la chiavetta torna come nuova: il driver lo sceglie la guida sul PC
+            mv "$M/stick/stick.img.originale" "$M/stick/stick.img"; rm -rf "$M/intel.txt" "$M/disco-intero.txt" "$A/work/logs" "$A/work/esp" "$A/work/strumenti"
+            [ "$prima" = "$(sha256sum < "$M/stick/stick.img")" ]
+            umount "$A/proc"; umount -l "$A/dev"; rm -rf "$A/hml"; echo "collaudo riuscito"'
+          sudo rm -f /work/disco.raw; df -h /work
+
+      - name: Immagine della chiavetta
+        env:
+          DRIVER: ${{ inputs.driver_intel }}
+        run: |
+          sudo docker run --rm -e DRIVER -v /work:/work -v "$PWD/tools:/tools:ro" alpine:3.25 sh -c '
+            set -e
+            apk add -q --no-cache coreutils e2fsprogs sgdisk >/dev/null
+            D=/work/dati; A=$D/alpine
             mkdir -p /work/uscita
             sh /tools/chiavetta-completa.sh "$(ls /work/iso/*.iso)" "$D" /work/uscita/hackmate-live-macos27.img
             M=$A/work/m27
@@ -104,7 +232,17 @@ jobs:
               echo "   (Etcher avvisa se e troppo piccola). La chiavetta viene cancellata."
               echo "2. Avvia il PC dalla chiavetta: menu di avvio, voce UEFI, Secure Boot disattivato."
               echo "3. Parte HackMate-Live: scegli la lingua, la guida trova macOS 27 sulla chiavetta."
+              if [ "$DRIVER" = true ]; then
+                echo "   Se il PC ha una grafica Intel conosciuta, si apre da sola la scelta dei driver: con Metal o senza."
+                echo "   La rete via cavo e l audio del PC, se la guida li riconosce, si aggiungono da soli."
+                echo "   Se poi lo schermo resta nero, rifai la scelta senza Metal e installa di nuovo; se la rete o"
+                echo "   l audio danno problemi, scegli «Solo i driver grafici Intel» e installa di nuovo."
+              fi
               echo "   Premi «Installa su un disco» e scegli l SSD o il disco: viene cancellato tutto."
+              echo "   macOS usa tutto il disco: al primo avvio si allarga da solo (qualche minuto), poi in"
+              echo "   Impostazioni di Sistema > Generali > Archiviazione si vede tutto lo spazio. Com e andata:"
+              echo "   /Library/Logs/HackMate/allarga-disco.log"
+              echo "   Safari c e (in Applicazioni)."
               echo "   Non servono Internet ne spazio sul disco fisso."
               echo "4. Riavvia e scegli «macOS 27 (Anathema)» nel menu di avvio. Per entrare in macOS 27:"
               echo "   utente:   $(cat "$M/credentials/user")"

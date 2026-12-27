@@ -36,6 +36,20 @@ def _status_present(status: str) -> bool | None:
         return None
 
 
+def table_header(data: bytes | None) -> dict | None:
+    """The 36-byte header every ACPI table starts with (ACPI 6.5, 5.2.6): it names the firmware without the table."""
+    if not data or len(data) < 36 or not data[:4].isalnum():
+        return None
+
+    def text(a: int, b: int) -> str:
+        return "".join(chr(c) for c in data[a:b] if 32 <= c < 127).rstrip()
+
+    return {"signature": text(0, 4), "length": int.from_bytes(data[4:8], "little"), "revision": data[8],
+            "oem_id": text(10, 16), "oem_table_id": text(16, 24),
+            "oem_revision": f"{int.from_bytes(data[24:28], 'little'):08x}", "creator_id": text(28, 32),
+            "creator_revision": f"{int.from_bytes(data[32:36], 'little'):08x}"}
+
+
 def collect_acpi(tree: Tree) -> dict:
     tables = []
     for name in tree.listdir(TABLES_DIR):
@@ -82,8 +96,14 @@ def collect_acpi(tree: Tree) -> dict:
     batteries = with_id(HID_BATTERY)
     i2c_hid = with_id(*CID_I2C_HID)
     ps2_mice = with_id(*PS2_MOUSE_IDS)
+    headers = {}
+    for name in tables:
+        head = table_header(tree.read_bytes(f"{TABLES_DIR}/{name}", limit=36))
+        if head:
+            headers[name] = head
     return {
         "available": bool(tables) or bool(devices),
+        "table_headers": headers,
         "tables": sorted(tables),
         "dynamic_tables": sorted(dynamic),
         "has_dmar": has_table("DMAR"),

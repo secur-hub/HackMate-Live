@@ -12,7 +12,7 @@ hardware: all tests were run in **QEMU with software emulation** (no KVM).
 
 Verified in a virtual machine:
 
-- complete, repeatable build of the ISO (about 425 MB);
+- complete, repeatable build of the ISO (about 580 MB);
 - **UEFI** boot (OVMF) from CD: graphical GRUB menu, initramfs, copy to
   RAM, OpenRC, graphical session (cage + foot on `simpledrm`), step-by-step
   guide, hardware probe, HackMate start and return to the guide;
@@ -113,10 +113,11 @@ Verified in a virtual machine:
   the bundled font does not contain the ideographs). The guide provides a
   cheat sheet screen by screen. The English translation was checked with
   the automated tests and in a virtual machine, not by a native speaker.
-- **Size**: about 425 MB. More than the 150-200 MB of a minimal Alpine
+- **Size**: about 580 MB. More than the 150-200 MB of a minimal Alpine
   because the graphical terminal brings in Mesa and LLVM (wlroots
-  dependencies even when rendering is software-only) and because Wi-Fi
-  firmware is included. It stays under the 600-700 MB limit of the
+  dependencies even when rendering is software-only), because Wi-Fi
+  firmware is included and, since 1.10, the kexts and OpenCore ready for
+  HackMate (about 150 MB). It stays under the 600-700 MB limit of the
   specification.
 
 ## Limits that come from HackMate
@@ -145,6 +146,16 @@ HackMate-Live starts HackMate; it does not replace it.
   HackMate still tries the latest versions; if the network drops or GitHub
   answers "rate limit" (60 requests an hour without an account), it uses the
   bundled ones, which may be a few weeks older.
+- **Legacy kexts (`kext-extra` folder)**: some kexts HackMate knows can no
+  longer be downloaded anywhere (for example RehabMan's, deleted from
+  Bitbucket). Recovered and checked copies are in the stick's `kext-extra`
+  folder, with a `README.txt`. HackMate does not use them by itself: if the
+  guide's final check reports one is missing, it tells you which zip to copy
+  by hand.
+- **Automatic fixes**: tried on an EFI prepared by HackMate. On the Dell
+  Latitude 5285, with the same settings put in by hand, the Sequoia installer
+  opens; an installed macOS, Wi-Fi, keyboard, touch, USB ports and graphics
+  acceleration are still to be verified.
 - **Screens that are not always linear**: HackMate's stick list does not
   refresh by itself (that is why the guide makes you choose the stick
   *beforehand*), and the final confirmation requires typing a phrase
@@ -172,9 +183,9 @@ it neither replaces nor modifies it.
   it neither faster nor more compatible.
 - **Not tested end to end here** (see above): creating the stick and
   booting macOS 27 remain to be confirmed on real hardware.
-- **The requirements check is a snapshot of Stambha 0.6.6** (December
+- **The requirements check is a snapshot of Stambha 0.6.7** (December
   2026), taken from its documentation and from the tables in its code:
-  NVIDIA cards by PCI ID, "experimental" AMD and Intel cards, supported
+  NVIDIA and AMD cards by PCI ID, "experimental" built-in graphics, supported
   Wi-Fi. Stambha changes fast: a later version may support hardware that
   shows up here as "not suitable", or the other way round. The outcome is
   an indication, not a guarantee: "requirements met" does not promise that
@@ -196,7 +207,7 @@ it neither replaces nor modifies it.
   Without a network this route does not start.
 - **Tool built for glibc**: it runs on Alpine thanks to `gcompat`,
   `libgcc` and a one-function library (`config/glibc-shim.c`). Tested with
-  versions 0.6.5 and 0.6.6; if a future version needed other glibc functions it would
+  versions 0.6.5, 0.6.6, 0.6.7-beta.3 and 0.6.7; if a future version needed other glibc functions it would
   not start, and HackMate-Live says so instead of going on ("This Stambha
   version does not start"). In that case `hml.stambha=0.6.5` goes back to
   a version that works.
@@ -274,6 +285,24 @@ it neither replaces nor modifies it.
   `Cargo.lock` (left behind after their update #80) and chunked reading of
   Apple's image (without it, extraction runs out of memory even with 15 GB).
   They are in the `anathema/` folder and explained there.
+- **Intel graphics drivers: one real PC so far** (see Metal below). NUC8 and
+  laptop HD 620 only in a simulator we wrote, with 32 MB of reserved memory
+  too; desktop HD 630 and Skylake laptops not even there, and the screen may stay
+  black. On laptops the external HDMI outputs are not adapted.
+  Metal (graphics acceleration) is a trial: in the simulator it composes the
+  desktop on the Iris Plus 655, the HD 530 and the HD 620 (with 32 MB too), on
+  the other cards it was never tried. On one real PC (desktop, HD 530, Z270) macOS 27 starts with the Intel
+  driver, recognises the monitor and reports Metal 3; whether the desktop is
+  really composed with Metal is still to be confirmed.
+- **One processor: WindowServer sometimes stops.** With Anathema `d7a1104` and
+  one processor (how macOS 27 starts by default) WindowServer sometimes stops
+  shortly after startup and the screen freezes: about one time in two in the
+  simulator. The way out is the "Processors" button → "Try with all the
+  processors" (one start only; if it goes well, make it permanent).
+- **Accelerated Intel OpenGL: simulator only.** Not yet tried again with
+  Anathema `d7a1104`. The rebuilt Tahoe OpenGL driver
+  creates contexts in the simulator, which does not really draw: whether the
+  drawing is right will only show on a real PC.
 - **Fixed version.** The live system always builds the version of the code
   the CI tried; a new version comes with an update of HackMate-Live.
 - **Tried:** on GitHub (Alpine in a container, 4 CPUs, 15 GB) the tools, the
@@ -302,6 +331,26 @@ it neither replaces nor modifies it.
 - Verified with automated tests and in a virtual machine; the issue follows
   their template, but no real issue was sent from here.
 
+## Limits of assisted mode
+
+- **It works only while the live system is running.** When the computer restarts
+  into macOS or its installer the connection drops. Boot the live system again and
+  the "boot logs" check looks in the EFI partitions for those left by OpenCore, if
+  "OC file logging" was on in HackMate.
+- **Inside HackMate and Stambha the "assisted mode on" notice is not shown**, and F10
+  does not stop it: go back to the guide to stop. At those times the helper can only
+  watch. The screen is visible if assisted mode was already on when the tool started.
+- **Data removal recognises known forms** (serial numbers, addresses, the Wi-Fi
+  name...). Personal data written differently, in a disk label for example, gets
+  through.
+- **Full control gives administrator powers.** The safeguards (a panel that is always
+  visible, a second question for dangerous commands, F10) help against mistakes, but do
+  not stop someone who wants to do harm: a command can be written so that it is not
+  recognised, and a program can escape being stopped. It works only inside the guide:
+  not in the BIOS, not in HackMate or Stambha, not in macOS.
+- **The portal cannot read the messages**, which are encrypted end to end, but whoever
+  runs it sees the Internet addresses and times of the connections.
+
 ## Limits of the hardware probe (`hwprobe`)
 
 The probe reads CPUID, PCI configuration space, SMBIOS and ACPI tables, HDA
@@ -323,9 +372,10 @@ precise than reading the output of `lspci`/`dmesg`, but:
   probe does **not** correct: it notes it in the report. The corrections
   applied are listed in the guide and in the report saved on the stick
   (`HackMate-Live-Report/`), so they can always be checked;
-- the report contains, in the file `dmi/DMI.bin`, the machine's serial
-  number and UUID: keep that in mind before sharing it. `facts.json` and
-  the text report contain no serial numbers or MAC addresses.
+- the report does not contain the PC's Windows key (ACPI tables MSDM and
+  SLIC) nor the raw SMBIOS table with the serial number and UUID: those
+  tables are not copied. `facts.json` and the text report contain no
+  serial numbers or MAC addresses.
 
 ## Warnings
 

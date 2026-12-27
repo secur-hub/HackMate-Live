@@ -9,6 +9,9 @@ di HackMate. Dopo HackMate spiega cosa fare con la chiavetta appena creata.
 Dal passo "Il tuo computer" le strade sono due: HackMate (OpenCore, fino a
 macOS Tahoe 26) oppure Stambha (macOS 27, sperimentale). La guida dice quale
 delle due questo computer può percorrere e accompagna in entrambe.
+Chi ha già macOS sul computer può anche preparare solo la cartella EFI di
+OpenCore, o controllare in sola lettura una EFI esistente (SoloEfiScreen,
+hmlsoloefi.py).
 
 Comunica con /usr/local/bin/hml-session tramite il codice di uscita:
     0 avvia HackMate      42 riavvia il terminale (cambio tastiera)
@@ -21,6 +24,7 @@ usa soltanto caratteri e colori disponibili ovunque.
 
 from __future__ import annotations
 
+import functools
 import sys
 import traceback
 
@@ -34,7 +38,10 @@ from textual.widgets import Button, Input, LoadingIndicator, OptionList, Static
 from textual.widgets.option_list import Option
 
 import hmlanathema as hana
+import hmlassist as hassist
 import hmlaudio
+import hmlcorrezioni
+import hmlsoloefi as hse
 import hmlsys as hs
 from hmli18n import LANGS, L, get_lang, lang_chosen, lang_name, set_lang
 
@@ -141,8 +148,9 @@ Button:disabled { background: #161b22; color: #484f58; border: tall #21262d; }
 .textmode OptionList:focus { border: solid #55ffff; }
 .textmode .dialog { border: solid #55ffff; background: #000000; }
 .textmode { background: #000000; color: #ffffff; }
-#hw-summary, #hw-checks, #hw-macos, #hw-stambha, #post-audio { height: auto; }
-#post-audio Button { margin: 1 0 0 2; }
+#hw-summary, #hw-checks, #hw-macos, #hw-stambha, #post-audio, #post-fix { height: auto; }
+#se-progress, #se-result { height: auto; margin: 1 0 0 0; }
+#post-audio Button, #post-fix Button { margin: 1 0 0 2; }
 .row { height: auto; }
 .row .k { width: 22; color: #8b949e; }
 .row .v { width: 1fr; }
@@ -164,10 +172,15 @@ ModalScreen { align: center middle; background: #010409 70%; }
 .dialog-actions Button { margin: 0 2 0 0; }
 #ana-box { width: 110; height: 90%; }
 #hana-list { max-height: 10; }
+#cmd-box { width: 96%; height: 94%; padding: 0 2; background: #161b22; border: thick #d29922; }
+#cmd-scroll { height: 1fr; background: #0d1117; padding: 0 1; }
+.textmode #cmd-box { border: solid #ffff55; background: #000000; }
+.textmode #cmd-scroll { background: #000000; }
 #hana-agree { margin: 1 0 0 0; width: 40; }
 #hana-log { margin: 1 0 0 0; color: #8b949e; }
 #ana-box VerticalScroll { height: 1fr; max-height: 100%; }
 .dialog Input { margin: 1 0 0 0; }
+#as-code { padding: 1 2; }
 """
 
 
@@ -243,7 +256,7 @@ class ChoiceModal(ModalScreen[str]):
         self.dismiss("")
 
 
-class PasswordModal(ModalScreen[str]):
+class WifiPasswordModal(ModalScreen[str]):
     """Chiede la password del Wi-Fi; restituisce '' se annullato."""
 
     BINDINGS = [Binding("escape", "cancel", show=False)]
@@ -562,6 +575,15 @@ class AnathemaScreen(StepScreen):
         "importa-pacchetti": ("strumenti per aprire la copia", "tools to open the copy"),
         "importa-copia": ("apertura della tua copia", "opening your copy"),
         "importa-download": ("download della tua copia", "downloading your copy"),
+        "intel-driver": ("caricatore con i driver grafici Intel", "loader with the Intel graphics drivers"),
+        "metal-pezzi": ("driver Metal per la grafica Intel", "Metal driver for the Intel graphics"),
+        "usb-metal": ("driver Metal sul disco", "Metal driver on the disk"),
+        "usb-processori": ("processori di macOS 27 sul disco", "macOS 27 processors on the disk"),
+        "usb-disco-intero": ("macOS a tutto il disco (finisce al primo avvio)",
+                             "macOS on the whole disk (finished at first start)"),
+        "70-processori": ("processori di macOS 27 nel caricatore", "macOS 27 processors in the loader"),
+        "intel-opengl": ("OpenGL accelerato Intel (sperimentale)", "accelerated Intel OpenGL (experimental)"),
+        "usb-opengl": ("OpenGL accelerato Intel nel disco", "accelerated Intel OpenGL on the disk"),
     }
 
     def heading(self) -> str:
@@ -576,6 +598,7 @@ class AnathemaScreen(StepScreen):
                                                       "Checking the computer and the disks..."), id="hana-state")
         yield OptionList(id="hana-list", classes="hidden")
         yield Input(placeholder="AGREE", id="hana-agree", classes="hidden")
+        yield Static("", id="hana-cpu")
         yield Static("", id="hana-msg")
         yield Static("", id="hana-log")
 
@@ -589,6 +612,12 @@ class AnathemaScreen(StepScreen):
         self._cands: list[dict] = []
         self._reqs: list[dict] | None = None
         self._stick_tried = False
+        self._plan: dict | None = None       # driver grafici Intel adatti a questo computer (hana.intel_plan)
+        self._intel_on: dict = {}            # quelli che ci sono già nel caricatore
+        self._intel_ready = False            # chiavetta completa: i driver di questa scheda sono già lì
+        self._intel_offered = False
+        self._cpu_disks: list[dict] = []     # dischi con il caricatore di Anathema (hana.cpu_disks)
+        self._cpu_advice: dict | None = None  # il consiglio di hwprobe sui processori
         self.refresh_state()
         self.set_interval(5, self._tick)
 
@@ -610,7 +639,17 @@ class AnathemaScreen(StepScreen):
         st["progress"] = hana.progress() if st["open"] else {}
         st["built"] = st["open"] and hana.built()
         st["phase"] = hana.load_state().get("phase", "")
+        if st["built"]:
+            if self._plan is None:
+                self._plan = hana.intel_plan()
+            self._intel_on = hana.intel_state()
+            plan = self._plan or {}       # con la rete e l'audio che la guida mette da sola
+            self._intel_ready = hana.intel_ready(self._plan, plan.get("network") or "0", False, plan.get("audio", ""))
         if not light:
+            if not st["running"]:    # mai mentre si scrive un disco: la sua partizione EFI non si tocca
+                self._cpu_disks = hana.cpu_disks()
+                if self._cpu_advice is None:
+                    self._cpu_advice = hana.cpu_advice()
             if self._reqs is None:
                 self._reqs = hana.requirements()
             if not st["open"]:
@@ -636,10 +675,17 @@ class AnathemaScreen(StepScreen):
         return "\n".join(lines)
 
     def _show_state(self, st: dict) -> None:
-        primary, second, third = _Btn(), _Btn(), _Btn()
+        primary, second, third, cpu = _Btn(), _Btn(), _Btn(), _Btn()
         self._draw(st, primary, second, third)
+        if self._cpu_disks and not st.get("running"):
+            cpu.label, cpu.hidden = L("Processori", "Processors"), False
+        self.set_text("#hana-cpu", "" if st.get("running") else self._cpu_lines())
+        if (st.get("stick") and self._intel_ready and not self._intel_on and not st.get("running")
+                and not self._intel_offered and self.app.screen is self):
+            self._intel_offered = True       # la prima volta la scelta del driver si apre da sola
+            self.call_later(self._ask_intel)
         spec = (str(primary.label), primary.disabled, None if second.hidden else str(second.label),
-                None if third.hidden else str(third.label))
+                None if third.hidden else str(third.label), None if cpu.hidden else str(cpu.label))
         if spec != self._buttons:
             self._buttons = spec
             # pulsanti nuovi invece di cambiare scritta: così la larghezza segue sempre il testo
@@ -650,13 +696,15 @@ class AnathemaScreen(StepScreen):
             bar = self.query_one("#actions", Horizontal)
         except NoMatches:
             return
-        for bid in ("#primary", "#second", "#third"):
+        for bid in ("#primary", "#second", "#third", "#cpu"):
             for old in bar.query(bid):
                 await old.remove()
-        label, disabled, second, third = spec
+        label, disabled, second, third, cpu = spec
         new = [Button(label, id="primary", variant="primary", disabled=disabled)]
         if third is not None:
             new.append(Button(third, id="third"))
+        if cpu is not None:
+            new.append(Button(cpu, id="cpu"))
         if second is not None:
             new.append(Button(second, id="second"))
         await bar.mount(*new)
@@ -679,6 +727,7 @@ class AnathemaScreen(StepScreen):
             self._mode = "running"
             writing = st.get("phase") == "scrivi"
             importing = st.get("phase") == "importa"
+            intel = st.get("phase") == "intel"
             self.set_text("#hana-state", "\n".join([
                 f"{s.badge('wait')} " + (L("[b]Installo macOS 27 sul disco.[/b] Non spegnere il computer e non "
                                            "togliere chiavette o dischi.",
@@ -689,6 +738,13 @@ class AnathemaScreen(StepScreen):
                                            "[b]Downloading and opening your copy.[/b] The download depends on the "
                                            "connection (about 15–20 GB); if it stops it resumes where it was.")
                                          if importing else
+                                         L("[b]Aggiungo i driver grafici Intel al caricatore.[/b] Scarico i driver da "
+                                           "Apple e li preparo: di solito meno di un'ora (con OpenGL accelerato "
+                                           "qualche minuto in più), dipende dalla connessione.",
+                                           "[b]Adding the Intel graphics drivers to the loader.[/b] I download the "
+                                           "drivers from Apple and prepare them: usually under an hour (a few more "
+                                           "minutes with accelerated OpenGL), it depends on the connection.")
+                                         if intel else
                                          L("[b]Costruzione in corso.[/b] Ci vogliono ore: puoi tornare alla guida, "
                                            "continua da sola. Non spegnere il computer.",
                                            "[b]Build running.[/b] It takes hours: you can go back to the guide, it "
@@ -696,7 +752,7 @@ class AnathemaScreen(StepScreen):
                 "", self._steps_text(prog)]))
             primary.label = L("Ferma", "Stop")
             return
-        if st["built"] and st.get("phase") == "scrivi" and prog.get("finished"):
+        if st["built"] and st.get("phase") == "scrivi" and prog.get("finished") and prog.get("failed") != "usb-metal":
             self._mode = "written"
             self.set_text("#hana-state", "\n".join([
                 f"{s.badge('ok')} " + L("[b]macOS 27 è sul disco.[/b]", "[b]macOS 27 is on the disk.[/b]"),
@@ -707,11 +763,15 @@ class AnathemaScreen(StepScreen):
                   "Restart and, with Secure Boot off, pick «macOS 27 (Anathema)» in the boot menu (internal disk) "
                   "or the USB disk's UEFI entry. It is a research test: note how far it gets and whether keyboard "
                   "and mouse respond, and send the report (F9 menu → Hardware report for Anathema)."),
+                self._privacy_line(),
+                *self._disk_whole_lines(),
                 *self._login_lines(),
+                *self._intel_lines(st),
                 *([] if st.get("stick") else
                   ["", L("Quando hai finito, elimina l'area di lavoro per liberare lo spazio sul disco.",
                          "When you are done, delete the work area to free the space on the disk.")])]))
             primary.label = L("Installa su un altro disco", "Install on another disk")
+            self._intel_button(third)
             second.label = L("Elimina l'area di lavoro", "Delete the work area")
             second.hidden = bool(st.get("stick"))
             return
@@ -729,12 +789,16 @@ class AnathemaScreen(StepScreen):
                 self._steps_text(prog), "",
                 L(f"Ora macOS 27 va installato su un disco da almeno {hs.human_size(hana.TARGET_BYTES)}: un SSD o "
                   "un disco interno libero, oppure una chiavetta da 64 GB o un disco esterno. Il disco scelto viene "
-                  "cancellato tutto e ci vanno macOS 27 e il caricatore di Anathema.",
+                  "cancellato tutto e ci vanno macOS 27 e il caricatore di Anathema. Se il disco è più grande, "
+                  "macOS prende da solo tutto lo spazio al primo avvio.",
                   f"Now macOS 27 goes onto a disk of at least {hs.human_size(hana.TARGET_BYTES)}: a free SSD or "
                   "internal disk, or a 64 GB stick or external disk. The chosen disk is erased completely and gets "
-                  "macOS 27 and Anathema's loader."),
-                *self._login_lines()]))
+                  "macOS 27 and Anathema's loader. If the disk is larger, macOS takes all the space by itself at "
+                  "the first start."),
+                *self._login_lines(),
+                *self._intel_lines(st)]))
             primary.label = L("Installa su un disco", "Install on a disk")
+            self._intel_button(third)
             second.label = L("Elimina l'area di lavoro", "Delete the work area")
             second.hidden = bool(st.get("stick"))
             return
@@ -768,11 +832,11 @@ class AnathemaScreen(StepScreen):
                           self._steps_text(prog), ""]
             lines += [
                 f"{s.badge('ok')} " + L("[b]Area di lavoro pronta.[/b]", "[b]Work area ready.[/b]"),
-                L("La costruzione scarica da Apple macOS 27.3 beta (circa 19 GB) e le intestazioni dell'SDK di "
+                L("La costruzione scarica da Apple macOS 27.3 (circa 19 GB) e le intestazioni dell'SDK di "
                   "macOS. Le loro licenze le devi accettare tu: quella della beta chiede riservatezza, quella "
                   "dell'SDK di norma ne consente l'uso solo su computer Apple. Se le hai lette e le accetti, "
                   "scrivi AGREE qui sotto.",
-                  "The build downloads from Apple macOS 27.3 beta (about 19 GB) and the macOS SDK headers. You "
+                  "The build downloads from Apple macOS 27.3 (about 19 GB) and the macOS SDK headers. You "
                   "must accept their licenses yourself: the beta's asks for confidentiality, the SDK's normally "
                   "allows its use on Apple computers only. If you have read and accept them, type AGREE below."),
                 L("Poi ci vogliono ore. Il computer deve restare acceso e collegato a Internet.",
@@ -805,7 +869,8 @@ class AnathemaScreen(StepScreen):
                    "project: on real PCs it has reached the desktop only in a few cases. The build takes hours and "
                    "a lot of space, so it is done on the hard disk: on a partition with at least "
                    f"{hs.human_size(hana.MIN_FREE)} free I create a single file (folder {hana.AREA_DIR}). Nothing "
-                   "is formatted or resized; at the end that file is deleted and the space is free again."), ""]
+                   "is formatted or resized; at the end that file is deleted and the space is free again."), "",
+                 self._privacy_line(), ""]
         lines += [f" {s.badge('ok' if r['ok'] else 'block')} {escape(r['text'])}" for r in reqs]
         usable = [c for c in self._cands if c["ok"] or c["has_area"]]
         lines += ["", L("[b]Dove lavorare:[/b]", "[b]Where to work:[/b]")]
@@ -855,12 +920,17 @@ class AnathemaScreen(StepScreen):
             {"start": self._ask_open, "open": self._start_build, "running": self._ask_stop,
              "built": self._ask_write, "written": self._ask_write}.get(self._mode, lambda: None)()
         elif bid == "third":
-            self._ask_copy_source()
+            if self._mode == "open":
+                self._ask_copy_source()
+            else:
+                self._ask_intel()
         elif bid == "second":
             if self._mode == "open":
                 self._close()
             else:
                 self._ask_remove()
+        elif bid == "cpu":
+            self._ask_cpu()
 
     def _ask_open(self) -> None:
         c = self._selected()
@@ -902,6 +972,43 @@ class AnathemaScreen(StepScreen):
         self._say("ok" if ok else "warn", "" if ok else why)
         self.refresh_state(light=True)
 
+    @staticmethod
+    def _privacy_line() -> str:
+        """Gli avvisi di sicurezza degli autori di Anathema (ARCHITECTURE.md, «Security limitations»)."""
+        return f"[{C_WARN}]" + L(
+            "Attenzione: in questo macOS le protezioni di sicurezza e i permessi della privacy non funzionano ancora "
+            "davvero. Un programma può leggere i tuoi dati senza chiedere. Usalo solo per prova: niente password vere, "
+            "account Apple personale o documenti importanti.",
+            "Warning: in this macOS the security protections and privacy permissions do not really work yet. A "
+            "program can read your data without asking. Use it only for testing: no real passwords, personal Apple "
+            "account or important documents.") + "[/]"
+
+    def _disk_whole_lines(self) -> list[str]:
+        """Dopo la scrittura: macOS si allarga da solo a tutto il disco al primo avvio (o perché no)."""
+        s = self.sym
+        whole = hana.disk_whole()
+        if whole["state"] == "ok":
+            return ["", f"{s.badge('ok')} " + L(
+                f"[b]Tutto il disco per macOS:[/b] al primo avvio macOS si allarga da solo e prende anche i "
+                f"{hs.human_size(whole['free'])} rimasti liberi (il sistema scritto ne occupa circa 36). Ci vuole "
+                "qualche minuto dopo l'accensione; poi in Impostazioni di Sistema → Generali → Archiviazione si vede "
+                "tutto il disco. Com'è andata è scritto in /Library/Logs/HackMate/allarga-disco.log.",
+                f"[b]The whole disk for macOS:[/b] at the first start macOS grows by itself and also takes the "
+                f"{hs.human_size(whole['free'])} left free (the written system takes about 36). It takes a few "
+                "minutes after power-on; then System Settings → General → Storage shows the whole disk. How it went "
+                "is written in /Library/Logs/HackMate/allarga-disco.log.")]
+        if whole["state"] == "failed":
+            return ["", f"{s.badge('warn')} " + L(
+                "[b]macOS userà solo circa 36 GB del disco:[/b] l'allargamento automatico non si è potuto preparare. "
+                "macOS funziona lo stesso; per prendere il resto, in macOS apri il Terminale e scrivi "
+                "«diskutil list», poi «sudo diskutil apfs resizeContainer diskXsY 0» con la partizione «Apple_APFS» "
+                "del disco (di solito disk0s2).",
+                "[b]macOS will use only about 36 GB of the disk:[/b] the automatic enlargement could not be prepared. "
+                "macOS works anyway; to take the rest, open Terminal in macOS and type «diskutil list», then "
+                "«sudo diskutil apfs resizeContainer diskXsY 0» with the disk's «Apple_APFS» partition (usually "
+                "disk0s2).")]
+        return []
+
     def _login_lines(self) -> list[str]:
         user, password = hana.macos_login()
         if not (user and password):
@@ -910,6 +1017,320 @@ class AnathemaScreen(StepScreen):
                       "(annotala).",
                       f"To log in to macOS 27: user [b]{escape(user)}[/b], password [b]{escape(password)}[/b] "
                       "(write it down).")]
+
+    # -- driver grafici Intel --------------------------------------------------------------------
+    def _intel_button(self, btn: "_Btn") -> None:
+        if self._plan or self._intel_on:
+            btn.label, btn.hidden = L("Driver Intel", "Intel drivers"), False
+
+    def _intel_lines(self, st: dict) -> list[str]:
+        """Lo stato dei driver Intel; niente se il computer non ha una grafica Intel conosciuta."""
+        s, plan, on = self.sym, self._plan or {}, self._intel_on
+        lines = []
+        prog = st.get("progress") or {}
+        if st.get("phase") == "intel" and prog.get("failed") == "intel-driver":
+            lines.append(f"{s.badge('block')} " + L(
+                "[b]I driver Intel non sono stati aggiunti:[/b] il caricatore è quello di prima. Controlla Internet e "
+                "riprova.",
+                "[b]The Intel drivers were not added:[/b] the loader is the previous one. Check the Internet and try "
+                "again."))
+        if st.get("phase") == "intel" and prog.get("failed") == "metal-pezzi":
+            lines.append(f"{s.badge('warn')} " + L(
+                "[b]Metal non è pronto:[/b] i driver dello schermo ci sono, l'accelerazione grafica no. Controlla Internet e "
+                "riprova da «Driver Intel».",
+                "[b]Metal is not ready:[/b] the display drivers are there, graphics acceleration is not. Check the Internet "
+                "and try again from \"Intel drivers\"."))
+        if st.get("phase") == "scrivi" and prog.get("failed") == "usb-metal":
+            lines.append(f"{s.badge('block')} " + L(
+                "[b]Metal non è stato aggiunto al disco, che non va usato così.[/b] Installa di nuovo; se succede ancora, "
+                "rifai i driver senza Metal da «Driver Intel» e poi installa.",
+                "[b]Metal was not added to the disk, which must not be used as it is.[/b] Install again; if it happens "
+                "again, redo the drivers without Metal from \"Intel drivers\" and then install."))
+        if prog.get("failed") == "intel-opengl" and on:
+            lines.append(f"{s.badge('warn')} " + L(
+                "[b]L'OpenGL accelerato non è stato preparato:[/b] i driver Intel nel caricatore ci sono lo stesso. "
+                "Puoi riprovare da «Driver Intel».",
+                "[b]Accelerated OpenGL was not prepared:[/b] the Intel drivers are in the loader all the same. You can "
+                "try again from \"Intel drivers\"."))
+        if prog.get("failed") == "usb-opengl" and st.get("phase") == "scrivi":
+            lines.append(f"{s.badge('warn')} " + L(
+                "[b]L'OpenGL accelerato non è stato copiato sul disco:[/b] macOS 27 parte lo stesso, senza. Puoi "
+                "reinstallare per riprovare.",
+                "[b]Accelerated OpenGL was not copied to the disk:[/b] macOS 27 starts all the same, without it. You "
+                "can install again to retry."))
+        if on:
+            net_on, audio_on = on.get("rete", "0") not in ("", "0"), bool(on.get("audio"))
+            gl_on = on.get("opengl") == "1"
+            extra_it = ["i driver grafici Intel"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
+                                         ("l'OpenGL accelerato (sperimentale)", gl_on),
+                                         ("la rete Ethernet", net_on), ("l'audio", audio_on)) if yes]
+            extra_en = ["The Intel graphics drivers"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
+                                         ("accelerated OpenGL (experimental)", gl_on),
+                                         ("Ethernet networking", net_on), ("sound", audio_on)) if yes]
+            lines.append(f"{s.badge('ok')} " + L(
+                "[b]Sono pronti " + " e ".join(", ".join(extra_it).rsplit(", ", 1)) + ".[/b] Valgono "
+                "per i dischi installati da ora in poi.",
+                "[b]" + " and ".join(", ".join(extra_en).rsplit(", ", 1)) + " are ready.[/b] They "
+                "apply to disks installed from now on."))
+        elif plan.get("needs_mb"):
+            name = escape(plan["name"])
+            lines.append(f"{s.badge('warn')} [b]Intel {name}:[/b] " + escape(hana.intel_memory_text(plan)))
+        elif plan:
+            name = escape(plan["name"])
+            lines.append(f"{s.badge('info')} " + L(
+                f"[b]Grafica Intel {name}:[/b] prima di installare puoi aggiungere i suoi driver con «Driver Intel» "
+                "(sperimentale, facoltativo).",
+                f"[b]Intel {name} graphics:[/b] before installing you can add its drivers with \"Intel drivers\" "
+                "(experimental, optional).") + (L(" Sono già sulla chiavetta.", " They are already on the stick.")
+                                                if self._intel_ready else ""))
+        return ["", *lines] if lines else []
+
+    def _ask_intel(self) -> None:
+        plan, on = self._plan or {}, self._intel_on
+        choices, note = [], ""
+        if plan.get("needs_mb"):
+            note = hana.intel_memory_text(plan)
+            if not on:
+                self._say("warn", note)
+                return
+        elif plan:
+            metal = plan.get("metal", "no")
+            # rete e audio: li ha trovati la live (intel_plan) e vanno da soli con i driver, senza domande in più
+            with_it = " e ".join(t for t, yes in (("la rete", plan.get("network")), ("l'audio", plan.get("audio"))) if yes)
+            with_en = " and ".join(t for t, yes in (("networking", plan.get("network")), ("sound", plan.get("audio")))
+                                   if yes)
+            if metal != "no":
+                choices.append(("metal", L(f"Aggiungi i driver grafici Intel con Metal{', ' + with_it if with_it else ''} "
+                                           "(prova)",
+                                           f"Add the Intel graphics drivers with Metal{', ' + with_en if with_en else ''} "
+                                           "(trial)")))
+            choices.append(("schermo", L(f"Aggiungi i driver grafici Intel{', ' + with_it if with_it else ''}, senza Metal",
+                                         f"Add the Intel graphics drivers{', ' + with_en if with_en else ''}, "
+                                         "without Metal")))
+            if with_it:
+                choices.append(("solo", L("Solo i driver grafici Intel, senza altro (se qualcosa non va)",
+                                          "Only the Intel graphics drivers, nothing else (if something goes wrong)")))
+            tested = L("Su questo modello sono stati provati solo in un simulatore, mai su un computer vero.",
+                       "On this model they were tested only in a simulator, never on a real computer.") \
+                if plan["simulated"] else \
+                L("ATTENZIONE: su questo modello non sono mai stati provati, nemmeno nel simulatore. Lo schermo potrebbe "
+                  "restare nero.",
+                  "WARNING: on this model they were never tested, not even in the simulator. The screen may stay black.")
+            where = L("Vale lo schermo del portatile; le uscite esterne HDMI potrebbero non funzionare.",
+                      "This is for the laptop's own screen; external HDMI outputs may not work.") if plan["laptop"] else \
+                L("Il monitor va collegato all'uscita video della scheda madre.",
+                  "The monitor must be connected to the motherboard's video output.")
+            memory = [L(f"Il BIOS riserva alla grafica solo {plan['stolen_mb']} MB: il driver viene adattato perché gli "
+                        "bastino. Un monitor esterno arriva al massimo a 2560x1440 o 2560x1600 (anche 3440x1440): macOS "
+                        "scarta da solo i modi più grandi. Il 4K si ha solo con 64 MB riservati, se il BIOS lo permette.",
+                        f"The BIOS reserves only {plan['stolen_mb']} MB for the graphics: the driver is adapted to fit. "
+                        "An external monitor goes up to 2560x1440 or 2560x1600 at most (3440x1440 too): macOS drops "
+                        "the bigger modes by itself. 4K only comes with 64 MB reserved, if the BIOS allows it.")] \
+                if plan.get("memory") else []
+            accel = {
+                "desktop": L("Metal (accelerazione grafica): su questo modello macOS lo usa per la scrivania nel simulatore, "
+                             "che però non mostra l'immagine. Su un computer vero, finora, solo su un PC fisso con HD 530: "
+                             "lo schermo potrebbe restare nero o sbagliato.",
+                             "Metal (graphics acceleration): on this model macOS uses it for the desktop in the simulator, "
+                             "which does not show the picture. On real computers, so far, only on a desktop PC with an HD "
+                             "530: the screen may stay black or look wrong."),
+                "shaders": L("Metal (accelerazione grafica): su questo modello il driver parte nel simulatore, ma la scrivania "
+                             "non è ancora stata provata. Lo schermo potrebbe restare nero.",
+                             "Metal (graphics acceleration): on this model the driver starts in the simulator, but the desktop "
+                             "has not been tested yet. The screen may stay black."),
+                "never": L("Metal (accelerazione grafica): su questo modello non è mai stato provato. Lo schermo potrebbe "
+                           "restare nero.",
+                           "Metal (graphics acceleration): on this model it was never tested. The screen may stay black."),
+            }.get(metal, L("Metal (accelerazione grafica) non c'è: vuole un processore con AVX2.",
+                           "Metal (graphics acceleration) is not available: it needs a processor with AVX2."))
+            found = []
+            if plan.get("network"):
+                card = {"re": "Realtek", "alc": "Killer/Atheros"}.get(plan["network"], "Intel")
+                ids = f" ({plan['network_id']})" if plan.get("network_id") else ""
+                found.append(L(f"Rete: ho trovato la scheda Ethernet {card}{ids} e la aggiungo da sola. Collega il cavo "
+                               "di rete.",
+                               f"Network: I found the {card} Ethernet card{ids} and add it by myself. Plug in the "
+                               "network cable."))
+            if plan.get("audio"):
+                codec = escape(plan.get("audio_codec") or L("audio", "audio"))
+                found.append(L(f"Audio: ho trovato {codec} e lo aggiungo da solo, per le prese della scheda madre e "
+                               "l'HDMI del monitor.",
+                               f"Sound: I found {codec} and add it by myself, for the motherboard's jacks and the "
+                               "monitor's HDMI."))
+            if plan.get("network") and plan.get("audio"):
+                found.append(L("Anche rete e audio sono stati provati solo in un simulatore.",
+                               "Networking and sound too were tested only in a simulator."))
+            elif found:
+                found.append(L("Anche la rete è stata provata solo in un simulatore.",
+                               "Networking too was tested only in a simulator.") if plan.get("network") else
+                             L("Anche l'audio è stato provato solo in un simulatore.",
+                               "Sound too was tested only in a simulator."))
+            again = L("Se qualcosa non va, da qui si rifanno i driver senza Metal, o solo quelli grafici, o si tolgono, e "
+                      "si reinstalla.",
+                      "If something goes wrong, redo the drivers here without Metal, or only the graphics ones, or remove "
+                      "them, and install again.") if found else \
+                L("Se qualcosa non va, da qui si rifanno i driver senza Metal, o si tolgono, e si reinstalla.",
+                  "If something goes wrong, redo the drivers without Metal here, or remove them, and install again.")
+            note = "\n".join([f"Intel {plan['name']}", tested, accel, *memory, where, *found, again])
+        if self._intel_ready:
+            note += "\n" + L("I driver sono già sulla chiavetta: non serve Internet.",
+                             "The drivers are already on the stick: no Internet needed.")
+            if not on:
+                choices.append(("nessuno", L("Nessun driver: installa macOS 27 senza", "No drivers: install macOS 27 without")))
+        if on:
+            choices.append(("via", L("Togli i driver Intel dal caricatore", "Remove the Intel drivers from the loader")))
+        if not choices:
+            return
+
+        def chosen(key: str) -> None:
+            if key in ("metal", "schermo", "solo"):
+                # «solo»: senza rete né audio, per tornare indietro se uno dei due non va sul PC vero
+                net, audio = ("0", "") if key == "solo" else (plan.get("network") or "0", plan.get("audio", ""))
+                add = functools.partial(self._intel_add, net, key == "metal", audio=audio)
+            if key == "via":
+                self._intel_remove()
+            elif key == "nessuno":
+                return
+            elif key and plan.get("opengl"):
+                self._ask_opengl(lambda gl: go(add, net, key == "metal", audio, gl))
+            elif key:
+                go(add, net, key == "metal", audio, False)
+
+        def go(add, net: str, metal: bool, audio: str, opengl: bool) -> None:
+            if not opengl and hana.intel_ready(plan, net, metal, audio):
+                add(licenses=False)
+                return
+            tahoe = L(" Per l'OpenGL accelerato scarico in più, a pezzi, il programma di installazione di macOS 26 "
+                      "(Tahoe 26.7.3), con la sua licenza, e ne uso il driver OpenGL Intel.",
+                      " For accelerated OpenGL I also download, in pieces, the macOS 26 installer (Tahoe 26.7.3), "
+                      "under its license, and use its Intel OpenGL driver.") if opengl else ""
+            self.app.push_screen(TypeModal(
+                L("Licenze Apple", "Apple's licenses"),
+                L("I driver arrivano dai kit di sviluppo del kernel di macOS 26 e 27, dalle intestazioni dell'SDK e, per "
+                  "Metal, da macOS 26: li scarico da Apple." + tahoe + " L'SDK di norma si può usare solo su computer "
+                  "Apple. Se hai letto le licenze e le accetti, scrivi AGREE.",
+                  "The drivers come from the macOS 26 and 27 Kernel Debug Kits, from the SDK headers and, for Metal, "
+                  "from macOS 26: I download them from Apple." + tahoe + " The SDK may normally be used on Apple "
+                  "computers only. If you have read the licenses and accept them, type AGREE."),
+                "AGREE", L("Aggiungi", "Add")),
+                lambda ok: add(opengl=opengl) if ok else self._say("warn", L(
+                    "Driver Intel non aggiunti: serve AGREE.", "Intel drivers not added: AGREE is needed.")))
+        self.app.push_screen(ChoiceModal(L("Driver grafici Intel (sperimentali)", "Intel graphics drivers (experimental)"),
+                                         choices, note), chosen)
+
+    def _ask_opengl(self, then) -> None:
+        """La parte facoltativa dei driver Intel: il driver OpenGL accelerato di Tahoe nel sistema di macOS 27."""
+        note = "\n".join([
+            f"[{C_WARN}]" + L("SPERIMENTALE: provato solo in un simulatore, mai su un computer vero.",
+                              "EXPERIMENTAL: tested only in a simulator, never on a real computer.") + "[/]",
+            L("I programmi che usano OpenGL possono disegnare con la grafica Intel invece che con il processore. Il "
+              "driver è quello di macOS 26 (Tahoe), adattato: va nel sistema di macOS 27 quando lo installi su un "
+              "disco. Insieme a Metal non è ancora stato provato.",
+              "Programs that use OpenGL can draw with the Intel graphics instead of the processor. The driver is the "
+              "macOS 26 (Tahoe) one, adapted: it goes into the macOS 27 system when you install it on a disk. It has "
+              "not been tested together with Metal yet."),
+            L("Serve Internet, anche con la chiavetta completa: circa 1,7 GB da Apple e "
+              f"{hs.human_size(hana.GL_FREE)} in più liberi nell'area di lavoro. Se qualcosa va storto, togli i driver "
+              "Intel e reinstalla.",
+              "It needs the Internet, even with the complete stick: about 1.7 GB from Apple and "
+              f"{hs.human_size(hana.GL_FREE)} more free in the work area. If something goes wrong, remove the Intel "
+              "drivers and install again.")])
+        choices = [("no", L("No, solo i driver", "No, only the drivers")),
+                   ("gl", L("Sì, anche l'OpenGL accelerato (sperimentale)",
+                            "Yes, accelerated OpenGL too (experimental)"))]
+        self.app.push_screen(ChoiceModal(L("OpenGL accelerato Intel?", "Accelerated Intel OpenGL?"), choices, note),
+                             lambda key: then(key == "gl") if key else None)
+
+    def _intel_add(self, network: str, metal: bool = False, licenses: bool = True, audio: str = "",
+                   opengl: bool = False) -> None:
+        ok, why = hana.start_intel(self._plan or {}, network, licenses=licenses, metal=metal, audio=audio,
+                                   opengl=opengl)
+        self._say("ok" if ok else "warn", "" if ok else why)
+        self.refresh_state(light=True)
+
+    def _intel_remove(self) -> None:
+        ok, msg = hana.remove_intel()
+        self._say("ok" if ok else "warn", msg)
+        self.refresh_state(light=True)
+
+    # -- processori di macOS 27 (sperimentale) ----------------------------------------------------
+    @staticmethod
+    def _cpu_now(d: dict) -> str:
+        value = d.get("cpus")
+        if value == "1":
+            return L("parte con un solo processore", "starts with one processor")
+        if value == "tutti":
+            return L("parte con tutti i processori", "starts with all the processors")
+        return L(f"parte con {value} processori", f"starts with {value} processors")
+
+    def _cpu_lines(self) -> str:
+        """Una riga per disco quando c'è qualcosa da dire: una prova pronta o appena fatta."""
+        s, lines = self.sym, []
+        for d in self._cpu_disks:
+            where = escape(d["dev"])
+            if d.get("try"):
+                lines.append(f"{s.badge('info')} " + L(
+                    f"[b]Processori ({where}):[/b] alla prossima accensione macOS 27 parte una volta con tutti.",
+                    f"[b]Processors ({where}):[/b] at the next start macOS 27 boots once with all of them."))
+            elif d.get("tried") and d.get("tried") != d.get("cpus"):
+                lines.append(f"{s.badge('info')} " + L(
+                    f"[b]Processori ({where}):[/b] la prova è stata fatta. Se macOS 27 è arrivato alla scrivania e "
+                    "andava bene, rendila fissa da «Processori».",
+                    f"[b]Processors ({where}):[/b] the test was done. If macOS 27 reached the desktop and worked "
+                    "well, make it permanent from \"Processors\"."))
+        return "\n".join(lines)
+
+    def _ask_cpu(self) -> None:
+        disks = self._cpu_disks
+        if len(disks) == 1:
+            self._cpu_menu(disks[0])
+            return
+        if not disks:
+            return
+        choices = [(str(i), f"{d['dev']}  {d.get('model') or ''}  {hs.human_size(int(d.get('size') or 0))}: "
+                            f"{self._cpu_now(d)}") for i, d in enumerate(disks)]
+        self.app.push_screen(ChoiceModal(L("Processori: quale disco?", "Processors: which disk?"), choices,
+                                         L("Su questi dischi c'è macOS 27 con il caricatore di Anathema.",
+                                           "These disks have macOS 27 with Anathema's loader.")),
+                             lambda key: self._cpu_menu(disks[int(key)]) if key else None)
+
+    def _cpu_menu(self, d: dict) -> None:
+        adv = self._cpu_advice or {}
+        choices = []
+        if d.get("try"):
+            choices.append(("annulla", L("Togli la prova non ancora fatta", "Remove the test not yet done")))
+        elif d.get("cpus") != "tutti":
+            choices.append(("prova", L("Prova con tutti i processori (una sola partenza)",
+                                       "Try with all the processors (one start only)")))
+        if d.get("cpus") != "tutti" and d.get("tried") == "tutti":
+            choices.append(("fisso", L("Usa sempre tutti i processori", "Always use all the processors")))
+        if d.get("cpus") != "1":
+            choices.append(("uno", L("Torna a un solo processore", "Go back to one processor")))
+        name = " ".join(x for x in (d["dev"], d.get("model") or "") if x)
+        note = [L(f"{name}: oggi macOS 27 {self._cpu_now(d)}.", f"{name}: today macOS 27 {self._cpu_now(d)}.")]
+        if d.get("tried") and not d.get("try"):
+            note.append(L("La prova è stata fatta. Se macOS è arrivato alla scrivania e andava bene, puoi renderla fissa.",
+                          "The test was done. If macOS reached the desktop and worked well, you can make it permanent."))
+        if adv.get("threads"):
+            note.append(L(f"Questo computer ha {adv.get('cores') or '?'} core e {adv['threads']} thread.",
+                          f"This computer has {adv.get('cores') or '?'} cores and {adv['threads']} threads.")
+                        + " " + (L("La prova è consigliata.", "The test is advised.") if adv.get("try") else
+                                 L("La prova non è consigliata qui, ma si può fare.",
+                                   "The test is not advised here, but it can be done.")))
+        note.append(L("Come funziona: il caricatore usa la prova una volta sola, poi torna da solo a come prima. Se macOS "
+                      "si blocca, spegni e riaccendi. È sperimentale.",
+                      "How it works: the loader uses the test once only, then goes back by itself to how it was. If "
+                      "macOS hangs, power off and on again. It is experimental."))
+        actions = {"prova": hana.cpu_try, "annulla": hana.cpu_cancel, "fisso": hana.cpu_keep, "uno": hana.cpu_back}
+        self.app.push_screen(ChoiceModal(L("Processori di macOS 27 (sperimentale)", "macOS 27 processors (experimental)"),
+                                         choices, "\n".join(note)),
+                             lambda key: self._cpu_do(actions[key], d["dev"]) if key in actions else None)
+
+    @work(thread=True, exclusive=True, group="hana-do")
+    def _cpu_do(self, fn, dev: str) -> None:
+        ok, msg = fn(dev)
+        self.app.call_from_thread(self._say, "ok" if ok else "warn", msg)
+        self.refresh_state()
 
     def _ask_copy_source(self) -> None:
         choices = [("internet", L("Da Internet: il tuo spazio personale (indirizzo https://...)",
@@ -1098,6 +1519,629 @@ class AnathemaScreen(StepScreen):
         ok, msg = hana.remove_area(dev, fstype)
         self.app.call_from_thread(self._say, "ok" if ok else "warn", msg)
         self.refresh_state()
+
+
+# --------------------------------------------------------------------------
+# Solo la cartella EFI (per chi ha già macOS) e controllo di una EFI esistente
+# --------------------------------------------------------------------------
+
+class SoloEfiScreen(StepScreen):
+    """Prepara solo la cartella EFI di OpenCore con HackMate (hmlsoloefi), senza Recovery e senza cancellare
+    nulla; oppure controlla in sola lettura una EFI che c'è già, anche quella del disco interno."""
+
+    INDEX = -1
+
+    def heading(self) -> str:
+        return L("Solo la cartella EFI di OpenCore", "Only the OpenCore EFI folder")
+
+    def body(self) -> ComposeResult:
+        yield Static(L(
+            "Qui preparo [b]solo la cartella EFI[/b] di OpenCore per questo computer, con HackMate e con il "
+            "riconoscimento di precisione della guida. Non scarico l'installazione di macOS (Recovery) e "
+            "[b]non cancello niente[/b]: la EFI va su una chiavetta che hai già, accanto ai file che ci sono.\n"
+            "Serve a chi ha già macOS su questo computer (per esempio un portatile con Tahoe) e vuole una EFI "
+            "nuova o aggiornata. La provi avviando dalla chiavetta: il disco del computer non viene toccato.\n"
+            "Con «Controlla una EFI» guardo, senza scrivere nulla, una EFI che hai già, anche quella del "
+            "disco interno.",
+            "Here I prepare [b]only the OpenCore EFI folder[/b] for this computer, with HackMate and with the "
+            "guide's precise detection. I do not download the macOS installer (Recovery) and [b]I erase "
+            "nothing[/b]: the EFI goes on a stick you already have, next to the files already there.\n"
+            "It is for people who already have macOS on this computer (for example a laptop with Tahoe) and "
+            "want a new or updated EFI. You try it by booting from the stick: the computer's disk is not touched.\n"
+            "With \"Check an EFI\" I look, without writing anything, at an EFI you already have, the internal "
+            "disk's one included."), classes="lead", id="se-intro")
+        yield Static("", id="se-state", classes="banner hidden")
+        yield Static("", id="se-progress")
+        yield Static("", id="se-result")
+
+    def actions(self) -> ComposeResult:
+        yield Button(L("← Torna alla guida", "← Back to the guide"), id="back")
+        yield Button(L("Prepara la EFI", "Prepare the EFI"), id="primary", variant="primary")
+        yield Button(L("Controlla una EFI", "Check an EFI"), id="check")
+
+    def on_mount(self) -> None:
+        self._bridge = None
+        self._info: dict = {}
+        self._answers: dict = {}
+        self._kind = ""
+        self._target: dict = {}
+        self._log: list[str] = []
+        self._pct = 0
+        self._status = ""
+        super().on_mount()
+
+    def on_unmount(self) -> None:
+        self._close_bridge()
+
+    def _close_bridge(self) -> None:
+        bridge, self._bridge = getattr(self, "_bridge", None), None
+        if bridge is not None:
+            bridge.close()
+
+    # -- utilità -----------------------------------------------------------------------------------
+    def _busy(self, busy: bool) -> None:
+        for bid in ("back", "primary", "check"):
+            try:
+                self.query_one(f"#{bid}", Button).disabled = busy
+            except NoMatches:
+                pass
+        if not busy:
+            self.focus_primary()
+
+    def _say(self, level: str, text: str) -> None:
+        try:
+            box = self.query_one("#se-state", Static)
+        except NoMatches:
+            return
+        box.remove_class("hidden", "ok", "warn", "block")
+        if level in ("ok", "warn", "block"):
+            box.add_class(level)
+        box.update(f"{self.sym.badge(level)} {text}")
+
+    def _stop(self, level: str, text: str) -> None:
+        """Un lavoro si è fermato: lo dico e rimetto a posto i pulsanti."""
+        self._close_bridge()
+        self.set_text("#se-progress", "")
+        self._say(level, escape(text))
+        self._busy(False)
+
+    def _kext_lines(self, kc: dict, where_it: str, where_en: str) -> list[str]:
+        """Il controllo dei kext della guida (hs.check_kexts) in parole."""
+        s = self.sym
+        b, a = escape(s.bullet), escape(s.arrow)
+        if not kc.get("checked"):
+            return [f" {s.badge('info')} " + L(
+                "Driver (kext): non posso confrontarli con questo computer (manca la rilevazione dell'hardware).",
+                "Drivers (kexts): I cannot compare them with this computer (the hardware detection is missing).")]
+        n = kc.get("count", 0)
+        items, others = kc.get("items") or [], kc.get("others") or []
+        if not items and not others:
+            return [f" {s.badge('ok')} " + L(
+                f"Driver (kext): {n} {where_it}; ci sono tutti quelli che servono all'hardware riconosciuto.",
+                f"Drivers (kexts): {n} {where_en}; all those the detected hardware needs are there.")]
+        lines = [f" {s.badge(kc.get('level', 'info'))} " + L(
+            f"[b]Driver (kext): {n} {where_it}, ma ne manca qualcuno[/b] che questo computer richiede:",
+            f"[b]Drivers (kexts): {n} {where_en}, but some are missing[/b] that this computer needs:")]
+        for item in items:
+            names = L(" oppure ", " or ").join(str(x) for x in item.get("any_of") or [])
+            lines.append(f"     {b} [b]{escape(str(item.get('what', '')))}[/b] {a} " + L(
+                f"manca {escape(names)}", f"{escape(names)} is missing"))
+            if item.get("effect"):
+                lines.append(f"       [{C_DIM}]{escape(str(item['effect']))}[/]")
+        if others:
+            lines.append(f"     {b} " + L("altri che HackMate di solito include: ",
+                                          "others that HackMate usually includes: ")
+                         + escape(", ".join(str(x) for x in others)))
+        return lines
+
+    def _doctor_lines(self, doc: dict) -> list[str]:
+        """Il controllo di HackMate (--doctor): conteggi in italiano, voci in inglese come le scrive HackMate."""
+        s = self.sym
+        if not doc.get("ran"):
+            return [f" {s.badge('info')} " + L("Il controllo di HackMate (--doctor) non è riuscito a partire.",
+                                               "HackMate's check (--doctor) could not run.")]
+        c = doc.get("counts") or {}
+        level = "block" if c.get("critical") else "warn" if c.get("warn") else "ok"
+        lines = [f" {s.badge(level)} " + L(
+            f"Controllo di HackMate (in inglese): {c.get('critical', 0)} gravi, {c.get('warn', 0)} avvisi, "
+            f"{c.get('info', 0)} note, {c.get('ok', 0)} controlli superati.",
+            f"HackMate's check: {c.get('critical', 0)} critical, {c.get('warn', 0)} warnings, "
+            f"{c.get('info', 0)} notes, {c.get('ok', 0)} checks passed.")]
+        badge = {"critical": "block", "warn": "warn", "info": "info"}
+        for lvl, title, detail in doc.get("items") or []:
+            if lvl == "ok":
+                continue
+            lines.append(f"     {s.badge(badge.get(lvl, 'info'))} {escape(str(title))}")
+            if detail:
+                lines.append(f"       [{C_DIM}]{escape(str(detail))}[/]")
+        return lines
+
+    # -- prepara: le domande ----------------------------------------------------------------------
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        bid = event.button.id
+        if bid == "back":
+            self.app.pop_screen()
+        elif bid == "primary":
+            self._ask_kind()
+        elif bid == "check":
+            self._busy(True)
+            self._say("wait", L("Cerco le partizioni EFI...", "Looking for EFI partitions..."))
+            self._list_check()
+
+    def _ask_kind(self) -> None:
+        backup = f"{hse.BACKUP_PREFIX}{hse.today()}"
+        choices = [
+            ("efi", L("Nella cartella principale di una chiavetta FAT32: si avvia, per provarla (consigliato)",
+                      "In the main folder of a FAT32 stick: it boots, to try it (recommended)")),
+            ("folder", L("In una cartella nuova su una chiavetta FAT32 o exFAT: solo da copiare, non si avvia",
+                         "In a new folder on a FAT32 or exFAT stick: only to copy, it does not boot")),
+        ]
+        text = L(
+            "In nessuno dei due casi cancello qualcosa. Se sulla chiavetta c'è già una cartella EFI, "
+            f"la rinomino in [b]{backup}[/b], così puoi sempre tornare indietro.\n"
+            "Il disco interno qui non si può scegliere: una EFI nuova si prova prima dalla chiavetta.",
+            "In neither case do I erase anything. If the stick already has an EFI folder, "
+            f"I rename it to [b]{backup}[/b], so you can always go back.\n"
+            "The internal disk cannot be chosen here: a new EFI is tried from the stick first.")
+
+        def chosen(key: str | None) -> None:
+            if key in hse.KINDS:
+                self._kind = key
+                self._busy(True)
+                self._say("wait", L("Cerco le chiavette...", "Looking for sticks..."))
+                self._list_targets(key)
+
+        self.app.push_screen(ChoiceModal(L("Dove metto la EFI?", "Where do I put the EFI?"), choices, text), chosen)
+
+    @work(thread=True, exclusive=True, group="se-list")
+    def _list_targets(self, kind: str) -> None:
+        targets = hse.write_targets(kind)
+        self.app.call_from_thread(self._ask_target, kind, targets)
+
+    def _ask_target(self, kind: str, targets: list[dict]) -> None:
+        if not targets:
+            self._stop("warn", L(
+                "Non trovo chiavette con una partizione FAT32. Inserisci una chiavetta (anche quella che usi di "
+                "solito: non la cancello) e riprova. Se la tua chiavetta è exFAT, scegli «In una cartella nuova»; "
+                "se è NTFS, usane un'altra." if kind == "efi" else
+                "Non trovo chiavette con una partizione FAT32 o exFAT. Inserisci una chiavetta (non la cancello) "
+                "e riprova.",
+                "I cannot find sticks with a FAT32 partition. Plug in a stick (even the one you use every day: "
+                "I do not erase it) and try again. If your stick is exFAT, choose \"In a new folder\"; "
+                "if it is NTFS, use another one." if kind == "efi" else
+                "I cannot find sticks with a FAT32 or exFAT partition. Plug in a stick (I do not erase it) "
+                "and try again."))
+            return
+        self._say("info", L("Scegli la chiavetta.", "Choose the stick."))
+        by_part = {t["part"]: t for t in targets}
+
+        def chosen(key: str | None) -> None:
+            if key not in by_part:
+                self._stop("info", L("Nessuna chiavetta scelta.", "No stick chosen."))
+                return
+            self._target = by_part[key]
+            self._say("wait", L("Aggiorno HackMate e leggo i dati del computer (può volerci un minuto)...",
+                                "Updating HackMate and reading the computer's data (it can take a minute)..."))
+            self._gather()
+
+        self.app.push_screen(ChoiceModal(
+            L("Su quale chiavetta?", "On which stick?"), [(t["part"], hse.describe(t)) for t in targets],
+            L("Controlla il nome e la dimensione: ci scrivo solo la cartella EFI, il resto non lo tocco.",
+              "Check the name and the size: I only write the EFI folder there, the rest is left alone.")), chosen)
+
+    @work(thread=True, exclusive=True, group="se-gather")
+    def _gather(self) -> None:
+        hse.update_hackmate()
+        try:
+            self._close_bridge()
+            self._bridge = hse.Bridge()
+            info = hse.gather(self._bridge)
+        except hse.BridgeError as exc:
+            self.app.call_from_thread(self._stop, "warn", L(f"HackMate non risponde: {exc}",
+                                                            f"HackMate does not answer: {exc}"))
+            return
+        if not info.get("versions"):
+            self.app.call_from_thread(self._stop, "warn", L(
+                "HackMate non trova versioni di macOS adatte a questo computer: la EFI non si può preparare.",
+                "HackMate finds no macOS version suited to this computer: the EFI cannot be prepared."))
+            return
+        self.app.call_from_thread(self._ask_macos, info)
+
+    def _ask_macos(self, info: dict) -> None:
+        self._info = info
+        self._answers = {}
+        vers = info["versions"]
+        advice = (hs.cached_hardware() or {}).get("macos") or {}
+        best = str((advice.get("recommended") or {}).get("version") or "")
+        current = ""
+        choices = []
+        for i, v in enumerate(vers):
+            label = str(v.get("name", "?"))
+            if v.get("notes"):
+                label += f"  ({v['notes']})"
+            if best and str(v.get("version", "")) == best and not current:
+                current = str(i)
+                label += L("  - consigliato qui", "  - recommended here")
+            choices.append((str(i), label))
+        self._say("info", L("Rispondi alle domande: sono le stesse che fa HackMate, in italiano.",
+                            "Answer the questions: they are the same ones HackMate asks."))
+
+        def chosen(key: str | None) -> None:
+            if not key:
+                self._stop("info", L("Preparazione annullata.", "Preparation cancelled."))
+                return
+            self._answers["version"] = int(key)
+            self._ask_wifi()
+
+        self.app.push_screen(ChoiceModal(
+            L("Per quale macOS?", "For which macOS?"), choices,
+            L("Scegli il macOS che c'è su questo computer, oppure quello che installerai. I driver (kext) e la "
+              "configurazione cambiano un po' da una versione all'altra.",
+              "Pick the macOS that is on this computer, or the one you will install. The drivers (kexts) and the "
+              "configuration change a little from one version to another."), current), chosen)
+
+    def _ask_wifi(self) -> None:
+        chip = str(self._info["profile"].get("wifi_chipset") or "")
+        if not chip:
+            self._answers["wifi"] = "itlwm"           # come HackMate: senza Wi-Fi riconosciuto non chiede
+            self._ask_dgpu()
+            return
+        if chip == "intel":
+            choices = [
+                ("itlwm", L("Standard: itlwm con HeliPort (va con tutte le versioni, Tahoe compreso)",
+                            "Standard: itlwm with HeliPort (works with every version, Tahoe included)")),
+                ("AirportItlwm", L("Nativo: AirportItlwm (solo fino a Sonoma)", "Native: AirportItlwm (Sonoma or older only)")),
+                ("none", L("Nessuno: non toccare il Wi-Fi integrato", "None: leave the built-in Wi-Fi alone")),
+            ]
+        else:
+            choices = [
+                ("itlwm", L("Tieni il Wi-Fi e il Bluetooth integrati", "Keep the built-in Wi-Fi and Bluetooth")),
+                ("none", L("Nessuno: non toccare il Wi-Fi integrato", "None: leave the built-in Wi-Fi alone")),
+            ]
+
+        def chosen(key: str | None) -> None:
+            if not key:
+                self._stop("info", L("Preparazione annullata.", "Preparation cancelled."))
+                return
+            self._answers["wifi"] = key
+            self._ask_dgpu()
+
+        self.app.push_screen(ChoiceModal(
+            "Wi-Fi / Bluetooth", choices,
+            L("«Nessuno» serve se usi un'altra scheda o una chiavetta Wi-Fi. Se non sai, lascia la prima.",
+              "\"None\" is for when you use another card or a Wi-Fi dongle. If unsure, keep the first.")), chosen)
+
+    def _ask_dgpu(self) -> None:
+        if not self._info.get("dgpu"):
+            self._answers["dgpu"] = False
+            self._ask_dual()
+            return
+        p = self._info["profile"]
+        gpu, dgpu = escape(str(p.get("gpu_name") or "GPU 1")), escape(str(p.get("dgpu_name") or "GPU 2"))
+        choices = [("yes", L(f"Usa {gpu} e spegni {dgpu} per macOS (consigliato)",
+                             f"Use {gpu} and switch {dgpu} off for macOS (recommended)")),
+                   ("no", L(f"Non spegnere {dgpu}: me ne occupo io", f"Do not switch {dgpu} off: I handle it"))]
+
+        def chosen(key: str | None) -> None:
+            if not key:
+                self._stop("info", L("Preparazione annullata.", "Preparation cancelled."))
+                return
+            self._answers["dgpu"] = key == "yes"
+            self._ask_dual()
+
+        self.app.push_screen(ChoiceModal(
+            L("Due schede video", "Two graphics cards"), choices,
+            L("macOS non sa usare la seconda scheda video di questo computer: di solito si spegne, "
+              "e lo schermo va collegato a quella supportata.",
+              "macOS cannot use this computer's second graphics card: it is usually switched off, "
+              "and the screen goes on the supported one.")), chosen)
+
+    def _ask_dual(self) -> None:
+        choices = [("none", L("No, solo macOS", "No, only macOS")), ("windows", L("Sì, Windows", "Yes, Windows")),
+                   ("linux", L("Sì, Linux", "Yes, Linux")), ("both", L("Sì, Windows e Linux", "Yes, Windows and Linux"))]
+
+        def chosen(key: str | None) -> None:
+            if not key:
+                self._stop("info", L("Preparazione annullata.", "Preparation cancelled."))
+                return
+            self._answers["dual"] = "" if key == "none" else key
+            self._confirm()
+
+        self.app.push_screen(ChoiceModal(
+            L("Sullo stesso computer c'è anche Windows o Linux?", "Is Windows or Linux on the same computer too?"),
+            choices, L("OpenCore li mostrerà nel suo menu di avvio (per Linux aggiungo OpenLinuxBoot).",
+                       "OpenCore will show them in its boot menu (for Linux I add OpenLinuxBoot).")), chosen)
+
+    def _confirm(self) -> None:
+        version = escape(str(self._info["versions"][self._answers["version"]].get("name", "")))
+        where = escape(hse.describe(self._target))
+        day = hse.today()
+        if self._kind == "efi":
+            text = L(
+                f"Preparo la EFI per [b]{version}[/b] e la scrivo su:\n  {where}\n"
+                "nella cartella principale, come cartella [b]EFI[/b].\n"
+                f"Se lì c'è già una cartella EFI la rinomino in [b]{hse.BACKUP_PREFIX}{day}[/b]: non la cancello.\n"
+                "Non formatto e non tocco gli altri file. Servono Internet e qualche minuto.",
+                f"I prepare the EFI for [b]{version}[/b] and write it to:\n  {where}\n"
+                "in the main folder, as the [b]EFI[/b] folder.\n"
+                f"If there is already an EFI folder I rename it to [b]{hse.BACKUP_PREFIX}{day}[/b]: I do not delete it.\n"
+                "I do not format and I leave the other files alone. It needs the Internet and a few minutes.")
+        else:
+            text = L(
+                f"Preparo la EFI per [b]{version}[/b] e la scrivo su:\n  {where}\n"
+                f"in una cartella nuova, [b]{hse.FOLDER_PREFIX}{day}[/b].\n"
+                "Non formatto e non tocco gli altri file. Servono Internet e qualche minuto.",
+                f"I prepare the EFI for [b]{version}[/b] and write it to:\n  {where}\n"
+                f"in a new folder, [b]{hse.FOLDER_PREFIX}{day}[/b].\n"
+                "I do not format and I leave the other files alone. It needs the Internet and a few minutes.")
+
+        def answer(yes: bool | None) -> None:
+            if yes:
+                self._log, self._pct, self._status = [], 0, ""
+                self._say("wait", L("HackMate prepara la EFI: non togliere la chiavetta.",
+                                    "HackMate is preparing the EFI: do not unplug the stick."))
+                self._build()
+            else:
+                self._stop("info", L("Preparazione annullata.", "Preparation cancelled."))
+
+        self.app.push_screen(ConfirmModal(L("Preparo la EFI?", "Prepare the EFI?"), text,
+                                          L("Prepara", "Prepare")), answer)
+
+    # -- prepara: il lavoro -----------------------------------------------------------------------
+    def _event(self, method: str, data: dict) -> None:
+        if method == "progress":
+            try:
+                self._pct = int(data.get("pct", self._pct))
+            except (TypeError, ValueError):
+                pass
+            self._status = str(data.get("message") or self._status)
+        elif method == "log":
+            msg = str(data.get("message") or "").rstrip()
+            if msg.strip():
+                self._log = (self._log + [msg])[-8:]
+        s = self.sym
+        width = 30
+        done = max(0, min(width, self._pct * width // 100))
+        bar = escape(s.bar_on * done + s.bar_off * (width - done))
+        text = f"{bar} {self._pct}%  {escape(self._status)}\n[{C_DIM}]" + "\n".join(escape(x) for x in self._log) + "[/]"
+        self.app.call_from_thread(self.set_text, "#se-progress", text)
+
+    @work(thread=True, exclusive=True, group="se-build")
+    def _build(self) -> None:
+        bridge = self._bridge
+        if bridge is None:
+            self.app.call_from_thread(self._stop, "warn", L("HackMate non è pronto: riprova.",
+                                                            "HackMate is not ready: try again."))
+            return
+        built = hse.build(bridge, self._info, self._answers, self._event)
+        self._close_bridge()
+        if not built["ok"]:
+            self.app.call_from_thread(self._stop, "warn", L(
+                f"La EFI non è stata preparata: {built['error']}\nSulla chiavetta non ho scritto nulla. "
+                "Controlla Internet e riprova.",
+                f"The EFI was not prepared: {built['error']}\nI wrote nothing on the stick. "
+                "Check the Internet and try again."))
+            return
+        self._event("progress", {"pct": 99, "message": L("Scrivo la EFI sulla chiavetta...",
+                                                         "Writing the EFI to the stick...")})
+        macos = str(self._info["versions"][self._answers["version"]].get("name", ""))
+        fix = None
+        if not hmlcorrezioni.spente():
+            try:
+                pc, rete = hmlcorrezioni.computer(), hmlcorrezioni.rete_aperta()
+                fix = lambda oc: hmlcorrezioni.correggi_cartella(oc, pc, hs._version_key(macos), rete)  # noqa: E731
+            except Exception as exc:  # noqa: BLE001 - le correzioni sono un aiuto in più
+                hs.log(f"solo EFI, correzioni: {type(exc).__name__}: {exc}")
+        res = hse.write_to(self._target, self._kind, built["efi"], macos, self._answers.get("wifi", "itlwm"), fix=fix)
+        res["manual_ssdts"] = (built.get("result") or {}).get("needs_manual_ssdts") or []
+        res["macos"] = macos
+        self.app.call_from_thread(self._show_written, res)
+
+    def _show_written(self, res: dict) -> None:
+        s = self.sym
+        b, a = escape(s.bullet), escape(s.arrow)
+        self.set_text("#se-progress", "")
+        self._busy(False)
+        if not res.get("ok"):
+            self._say("warn", escape(res.get("error") or L("Scrittura non riuscita.", "Writing failed.")))
+            return
+        part, dest, backup = escape(res["part"]), escape(res["dest"]), escape(res.get("backup") or "")
+        kc = res.get("kext_check") or {}
+        doc = res.get("doctor") or {}
+        bad = (kc.get("checked") and kc.get("level") == "warn") or (doc.get("counts") or {}).get("critical")
+        if bad:
+            self._say("warn", L(f"[b]La EFI è scritta su {part}[/b], ma i controlli qui sotto segnalano un problema: "
+                                "leggili prima di provarla.",
+                                f"[b]The EFI is written to {part}[/b], but the checks below report a problem: "
+                                "read them before trying it."))
+        else:
+            self._say("ok", L(f"[b]La EFI è pronta su {part}[/b], nella cartella {dest}.",
+                              f"[b]The EFI is ready on {part}[/b], in the {dest} folder."))
+        lines = [f"[b {C_ACC}]" + L("COSA HO FATTO", "WHAT I DID") + "[/]"]
+        lines.append(f" {s.badge('ok')} " + L(
+            f"EFI per {escape(res.get('macos', ''))}: OpenCore, config.plist, {len(res.get('kexts') or [])} driver "
+            f"(kext), {res.get('acpi', 0)} tabelle ACPI. Niente Recovery.",
+            f"EFI for {escape(res.get('macos', ''))}: OpenCore, config.plist, {len(res.get('kexts') or [])} drivers "
+            f"(kexts), {res.get('acpi', 0)} ACPI tables. No Recovery."))
+        if backup:
+            lines.append(f" {s.badge('ok')} " + L(
+                f"La EFI che c'era è al sicuro: l'ho rinominata [b]{backup}[/b], sulla stessa chiavetta.",
+                f"The EFI that was there is safe: I renamed it [b]{backup}[/b], on the same stick."))
+        ident = res.get("identity") or {}
+        if ident.get("state") == "kept":
+            lines.append(f" {s.badge('ok')} " + L(
+                f"Ho tenuto il numero di serie della EFI di prima ({escape(ident.get('new_model', ''))}): per macOS "
+                "resta lo stesso computer (iCloud e iMessage non cambiano).",
+                f"I kept the serial number of the old EFI ({escape(ident.get('new_model', ''))}): for macOS it stays "
+                "the same computer (iCloud and iMessage do not change)."))
+        elif ident.get("state") == "different":
+            lines.append(f" {s.badge('info')} " + L(
+                f"La EFI di prima era per un altro modello di Mac ({escape(ident.get('old_model', ''))}, ora "
+                f"{escape(ident.get('new_model', ''))}): il numero di serie è nuovo, iCloud e iMessage potrebbero "
+                "chiederti di accedere di nuovo.",
+                f"The old EFI was for another Mac model ({escape(ident.get('old_model', ''))}, now "
+                f"{escape(ident.get('new_model', ''))}): the serial number is new, iCloud and iMessage may ask you "
+                "to sign in again."))
+        fixes = res.get("fixes") or {}
+        if fixes.get("fatte"):
+            model = str(fixes.get("scheda") or "")
+            lines.append(f" {s.badge('ok')} " + L("Correzioni automatiche della guida:", "The guide's automatic fixes:"))
+            lines += [f"     {b} {escape(hmlcorrezioni.descrivi(x, model))}" for x in fixes["fatte"]]
+        if res.get("manual_ssdts"):
+            lines.append(f" {s.badge('warn')} " + L(
+                f"Tabelle ACPI da aggiungere a mano: {escape(', '.join(res['manual_ssdts']))} "
+                "(vedi EFI/OC/ACPI/README_MANUAL_SSDTS.txt).",
+                f"ACPI tables to add by hand: {escape(', '.join(res['manual_ssdts']))} "
+                "(see EFI/OC/ACPI/README_MANUAL_SSDTS.txt)."))
+        lines += ["", f"[b {C_ACC}]" + L("CONTROLLI SULLA EFI SCRITTA", "CHECKS ON THE WRITTEN EFI") + "[/]"]
+        lines += self._kext_lines(kc, "nella EFI", "in the EFI")
+        lines += self._doctor_lines(doc)
+        lines.append("")
+        if self._kind == "efi":
+            lines += L([
+                f"[b {C_ACC}]COME PROVARLA SENZA RISCHI[/]",
+                "   1. Lascia la chiavetta inserita e riavvia. All'accensione apri il menu di avvio (F12, F11, F8",
+                "      o Esc, dipende dalla marca) e scegli la voce [b]UEFI[/b] con il nome della chiavetta.",
+                f"   2. Compare OpenCore {a} scegli il tuo disco con macOS. Il disco del computer non viene",
+                "      toccato: se qualcosa non va, spegni, togli la chiavetta e il PC riparte come prima.",
+                "   3. Prova tutto: video, Wi-Fi, audio, porte USB, sospensione e batteria.",
+                "",
+                f"[b {C_ACC}]SE VA TUTTO BENE: METTERLA NEL DISCO DEL COMPUTER[/]",
+                f"   {b} Da macOS monta la partizione EFI del disco interno (per esempio con",
+                "     [b]sudo diskutil mount disk0s1[/b]; il numero giusto lo dice [b]diskutil list[/b]).",
+                f"   {b} Rinomina la sua cartella EFI in [b]EFI-vecchia[/b], poi copia lì la cartella EFI della chiavetta.",
+                f"   {b} Tieni la chiavetta come scorta: se il disco non parte più, avvii da lì.",
+                "",
+                f"[b {C_ACC}]COME TORNARE INDIETRO[/]",
+                (f"   {b} Sulla chiavetta: cancella la cartella EFI e rinomina [b]{backup}[/b] in [b]EFI[/b]."
+                 if backup else f"   {b} Sulla chiavetta: basta cancellare la cartella EFI."),
+                f"   {b} Sul disco interno: avvia dalla chiavetta, cancella la EFI nuova e rinomina [b]EFI-vecchia[/b] in [b]EFI[/b].",
+            ], [
+                f"[b {C_ACC}]HOW TO TRY IT SAFELY[/]",
+                "   1. Leave the stick plugged in and restart. At power-on open the boot menu (F12, F11, F8",
+                "      or Esc, depends on the brand) and pick the [b]UEFI[/b] entry with the name of the stick.",
+                f"   2. OpenCore appears {a} pick your disk with macOS. The computer's disk is not",
+                "      touched: if something is wrong, power off, unplug the stick and the PC boots as before.",
+                "   3. Try everything: display, Wi-Fi, audio, USB ports, sleep and battery.",
+                "",
+                f"[b {C_ACC}]IF ALL IS WELL: PUT IT ON THE COMPUTER'S DISK[/]",
+                f"   {b} From macOS mount the internal disk's EFI partition (for example with",
+                "     [b]sudo diskutil mount disk0s1[/b]; [b]diskutil list[/b] tells the right number).",
+                f"   {b} Rename its EFI folder to [b]EFI-old[/b], then copy the stick's EFI folder there.",
+                f"   {b} Keep the stick as a spare: if the disk no longer boots, you boot from there.",
+                "",
+                f"[b {C_ACC}]HOW TO GO BACK[/]",
+                (f"   {b} On the stick: delete the EFI folder and rename [b]{backup}[/b] to [b]EFI[/b]."
+                 if backup else f"   {b} On the stick: just delete the EFI folder."),
+                f"   {b} On the internal disk: boot from the stick, delete the new EFI and rename [b]EFI-old[/b] to [b]EFI[/b].",
+            ])
+        else:
+            lines += L([
+                f"[b {C_ACC}]COME USARLA[/]",
+                f"   {b} La cartella [b]{dest}[/b] è una copia da portare dove serve: così com'è non si avvia.",
+                f"   {b} Per provarla copia la cartella EFI nella cartella principale di una chiavetta FAT32 e",
+                "     avvia da lì (menu di avvio del PC, voce UEFI): il disco del computer non viene toccato.",
+                f"   {b} Se va tutto bene, da macOS copiala nella partizione EFI del disco interno, dopo aver",
+                "     rinominato in [b]EFI-vecchia[/b] la EFI che c'è: è quella che rimetti per tornare indietro.",
+            ], [
+                f"[b {C_ACC}]HOW TO USE IT[/]",
+                f"   {b} The [b]{dest}[/b] folder is a copy to take where it is needed: as it is, it does not boot.",
+                f"   {b} To try it copy the EFI folder to the main folder of a FAT32 stick and boot from there",
+                "     (the PC's boot menu, UEFI entry): the computer's disk is not touched.",
+                f"   {b} If all is well, from macOS copy it to the internal disk's EFI partition, after renaming",
+                "     the EFI already there to [b]EFI-old[/b]: that is the one you put back to go back.",
+            ])
+        lines += ["", f"[b {C_ACC}]" + L("DA SAPERE", "GOOD TO KNOW") + "[/]"]
+        lines += L([
+            f"   {b} La mappa delle porte USB (UTBMap) è quella automatica di HackMate: per una mappa precisa",
+            "     usa USBToolBox da Windows (è in EFI/HackMate-Extras) e rifai la mappa.",
+            f"   {b} La cartella EFI/HackMate-Extras contiene programmi da aprire in macOS (HeliPort, USBToolBox):",
+            "     non serve copiarla nel disco interno, dove la partizione EFI spesso è piccola (100-200 MB).",
+            f"   {b} Le tabelle ACPI (SSDT) sono fatte con SSDTTime sulle tabelle di questo computer: vanno bene",
+            "     solo qui. Una EFI fatta su misura a mano può contenere correzioni che HackMate non conosce:",
+            "     se la tua vecchia EFI aveva cose particolari, confronta i due config.plist prima di cambiare.",
+        ], [
+            f"   {b} The USB port map (UTBMap) is HackMate's automatic one: for a precise map use",
+            "     USBToolBox from Windows (it is in EFI/HackMate-Extras) and redo the map.",
+            f"   {b} The EFI/HackMate-Extras folder holds apps to open in macOS (HeliPort, USBToolBox): no need",
+            "     to copy it to the internal disk, whose EFI partition is often small (100-200 MB).",
+            f"   {b} The ACPI tables (SSDTs) are made by SSDTTime from this computer's tables: they only fit",
+            "     here. A hand-tailored EFI may hold fixes HackMate does not know about: if your old EFI",
+            "     had special things, compare the two config.plist files before switching.",
+        ])
+        self.set_text("#se-result", "\n".join(lines))
+
+    # -- controlla una EFI esistente ---------------------------------------------------------------
+    @work(thread=True, exclusive=True, group="se-list")
+    def _list_check(self) -> None:
+        targets = hse.check_targets()
+        self.app.call_from_thread(self._ask_check, targets)
+
+    def _ask_check(self, targets: list[dict]) -> None:
+        if not targets:
+            self._stop("warn", L("Non trovo partizioni FAT32 su nessun disco: non c'è una EFI da controllare.",
+                                 "I cannot find FAT32 partitions on any disk: there is no EFI to check."))
+            return
+        self._say("info", L("Scegli la partizione da controllare.", "Choose the partition to check."))
+        by_part = {t["part"]: t for t in targets}
+
+        def chosen(key: str | None) -> None:
+            if key not in by_part:
+                self._stop("info", L("Nessuna partizione scelta.", "No partition chosen."))
+                return
+            self._say("wait", L("Controllo la EFI (in sola lettura)...", "Checking the EFI (read-only)..."))
+            self.set_text("#se-result", "")
+            self._check(key)
+
+        self.app.push_screen(ChoiceModal(
+            L("Quale EFI controllo?", "Which EFI do I check?"), [(t["part"], hse.describe(t)) for t in targets],
+            L("Leggo soltanto: la partizione si apre in sola lettura e non scrivo niente, neanche sul disco interno.",
+              "I only read: the partition is opened read-only and I write nothing, not even on the internal disk.")),
+            chosen)
+
+    @work(thread=True, exclusive=True, group="se-check")
+    def _check(self, part: str) -> None:
+        res = hse.check_existing(part)
+        self.app.call_from_thread(self._show_check, res)
+
+    def _show_check(self, res: dict) -> None:
+        s = self.sym
+        self._busy(False)
+        part = escape(res.get("part", ""))
+        ro = L(f"Non ho scritto nulla su {part}.", f"I wrote nothing on {part}.")
+        if not res.get("ok"):
+            self._say("warn" if not res.get("efi") else "info", escape(res.get("error") or "") + "\n" + ro)
+            other = res.get("other") or []
+            self.set_text("#se-result", (L("Nella cartella EFI ci sono: ", "The EFI folder holds: ")
+                                         + escape(", ".join(other))) if other else "")
+            return
+        kc = res.get("kext_check") or {}
+        doc = res.get("doctor") or {}
+        c = doc.get("counts") or {}
+        if c.get("critical"):
+            self._say("block", L(f"[b]La EFI di {part} ha problemi[/b] che secondo HackMate ne impediscono l'avvio.",
+                                 f"[b]The EFI on {part} has problems[/b] that, according to HackMate, stop it booting."))
+        elif c.get("warn") or (kc.get("checked") and kc.get("level") == "warn"):
+            self._say("warn", L(f"[b]La EFI di {part} c'è[/b], con qualche avviso: leggi qui sotto.",
+                                f"[b]The EFI on {part} is there[/b], with some warnings: read below."))
+        else:
+            self._say("ok", L(f"[b]La EFI di {part} sembra in ordine.[/b]", f"[b]The EFI on {part} looks fine.[/b]"))
+        lines = [f"[b {C_ACC}]" + L("CONTROLLO DELLA EFI", "EFI CHECK") + "[/]"]
+        model = escape(res.get("model") or "")
+        lines.append(f" {s.badge('info')} " + L(
+            f"OpenCore in {escape(res.get('efi', ''))}" + (f", configurata come {model}." if model else "."),
+            f"OpenCore in {escape(res.get('efi', ''))}" + (f", set up as {model}." if model else ".")))
+        if res.get("other"):
+            lines.append(f" {s.badge('info')} " + L("Nella stessa cartella EFI: ", "In the same EFI folder: ")
+                         + escape(", ".join(res["other"])))
+        lines += self._kext_lines(kc, "nella EFI", "in the EFI")
+        lines += self._doctor_lines(doc)
+        lines += ["", f" {s.badge('ok')} {ro}"]
+        if c.get("critical") or c.get("warn") or (kc.get("checked") and kc.get("level") == "warn"):
+            lines.append("   " + L("Per una EFI nuova per questo computer usa «Prepara la EFI»: quella di prima resta, "
+                                   "rinominata.",
+                                   "For a new EFI for this computer use \"Prepare the EFI\": the old one stays, renamed."))
+        self.set_text("#se-result", "\n".join(lines))
 
 
 # --------------------------------------------------------------------------
@@ -1315,6 +2359,7 @@ class NetScreen(StepScreen):
         yield Button(L("Cerca reti Wi-Fi", "Scan for Wi-Fi"), id="scan", classes="hidden")
         yield Button(L("Avanti", "Next") + f" {self.sym.arrow}", id="primary", variant="primary", disabled=True)
         yield Button(L("Salta", "Skip"), id="skip")
+        yield Button(L("Assistenza", "Assistance"), id="assist", classes="hidden")
 
     def on_mount(self) -> None:
         self.query_one("#back", Button).focus()
@@ -1367,6 +2412,7 @@ class NetScreen(StepScreen):
             was_disabled = primary.disabled
             primary.disabled = False
             self.query_one("#skip", Button).add_class("hidden")
+            self.query_one("#assist", Button).remove_class("hidden")
             if was_disabled and not isinstance(self.app.screen, ModalScreen):
                 primary.focus()
             return
@@ -1479,7 +2525,7 @@ class NetScreen(StepScreen):
             def got(password: str | None) -> None:
                 if password:
                     self.connect(net, password)
-            self.app.push_screen(PasswordModal(net["ssid"], self.app.keymap_label()), got)  # type: ignore[attr-defined]
+            self.app.push_screen(WifiPasswordModal(net["ssid"], self.app.keymap_label()), got)  # type: ignore[attr-defined]
         else:
             self.connect(net, "")
 
@@ -1505,6 +2551,8 @@ class NetScreen(StepScreen):
             self.goto(0)
         elif bid == "scan":
             self.scan()
+        elif bid == "assist":
+            self.app.push_screen(AssistScreen())
         elif bid == "primary":
             self.goto(2)
         elif bid == "skip":
@@ -1821,6 +2869,8 @@ class HwScreen(StepScreen):
                           f"macOS 27 - Stambha, experimental ({tag})")),
             ("anathema", L("macOS 27 - Anathema, ricerca (costruzione sul disco fisso o una tua copia)",
                            "macOS 27 - Anathema, research (built on the hard disk, or a copy of yours)")),
+            ("soloefi", L("Ho già macOS qui: solo la cartella EFI di OpenCore, oppure controlla una EFI",
+                          "I already have macOS here: only the OpenCore EFI folder, or check an EFI")),
         ]
         text = L(
             "Sono strade diverse.\n"
@@ -1828,13 +2878,17 @@ class HwScreen(StepScreen):
             "La seconda avvia il macOS dei Mac con Apple Silicon traducendolo: è nuova, più lenta e non "
             "sempre si avvia.\n"
             "La terza, Anathema, è un progetto di ricerca: costruisce macOS 27 sul disco fisso (ore di lavoro) "
-            "oppure usa una tua copia già pronta, e lo installa su un SSD o un disco che scegli.",
+            "oppure usa una tua copia già pronta, e lo installa su un SSD o un disco che scegli.\n"
+            "L'ultima è per chi ha già macOS su questo computer: prepara solo la cartella EFI di OpenCore "
+            "(niente installazione, niente cancellato), oppure controlla una EFI che hai già.",
             "These are different routes.\n"
             "The first is the classic one: an OpenCore stick tailored to this computer.\n"
             "The second boots the macOS of Apple Silicon Macs by translating it: it is new, slower and "
             "does not always boot.\n"
             "The third, Anathema, is a research project: it builds macOS 27 on the hard disk (hours of work) "
-            "or uses a ready copy of yours, and installs it on an SSD or disk of your choice.")
+            "or uses a ready copy of yours, and installs it on an SSD or disk of your choice.\n"
+            "The last one is for people who already have macOS on this computer: it only prepares the OpenCore "
+            "EFI folder (no installer, nothing erased), or checks an EFI you already have.")
         advice = doc.get("macos") or {}
         best = escape(str((advice.get("recommended") or {}).get("name") or ""))
         if best and advice.get("status") in ("ok", "compromise"):
@@ -1844,6 +2898,9 @@ class HwScreen(StepScreen):
         def chosen(key: str | None) -> None:
             if key == "anathema":
                 self.app.push_screen(AnathemaScreen())
+                return
+            if key == "soloefi":
+                self.app.push_screen(SoloEfiScreen())
                 return
             if key == "stambha" and verdict == "no":
                 def answer(yes: bool | None) -> None:
@@ -2115,10 +3172,10 @@ class GoScreen(StepScreen):
         typed_sp = typed.replace("GB", " GB")
         dev_name = escape(str(dev).rsplit("/", 1)[-1])
         yield Static(
-            L("Scarico l'ultima versione di Stambha e la avvio sulla chiavetta scelta "
+            L("Scarico l'ultima versione di Stambha (se c'è una beta più nuova, scegli tu) e la avvio sulla chiavetta "
               f"([b]{model} {size}[/b], {dev}). Stambha è in [b]inglese[/b]: qui sotto c'è cosa ti chiede. "
               "Ci si muove con le frecce, si conferma con Invio.",
-              "I download the latest Stambha and start it on the chosen stick "
+              "I download the latest Stambha (if there is a newer beta, you choose) and start it on the stick "
               f"([b]{model} {size}[/b], {dev}). Below is what it asks. "
               "Move with the arrow keys, confirm with Enter."),
             classes="lead",
@@ -2311,6 +3368,7 @@ class PostScreen(StepScreen):
         yield Static(f"{self.sym.badge('wait')} " + L("Controllo la chiavetta...", "Checking the stick..."),
                      id="post-verdict", classes="banner")
         yield Static("", id="post-checks")
+        yield Vertical(id="post-fix", classes="hidden")
         yield Vertical(id="post-audio", classes="hidden")
         yield Static("", id="post-steps")
         yield Static("", id="post-msg", classes="note")
@@ -2335,6 +3393,11 @@ class PostScreen(StepScreen):
             return
         res = hs.verify_stick()
         build = hs.last_build()
+        if all(res.get(k) for k in ("found", "opencore", "config", "recovery")):
+            fixes = hmlcorrezioni.correggi(res["part"], (build or {}).get("macos", ""))
+            if fixes["fatte"]:
+                res = hs.verify_stick()          # con i driver appena corretti
+            res["fixes"] = fixes
         res["kext_check"] = hs.check_kexts(res.get("kexts"), build=build)
         res["macos_check"] = hs.compare_macos(build)
         res["audio_offer"] = hmlaudio.offer(res, (build or {}).get("macos", ""),
@@ -2504,11 +3567,67 @@ class PostScreen(StepScreen):
             self._audio_section({})
             self.query_one("#hackmate", Button).focus()
 
+    async def _render_fixes(self, fixes: dict) -> None:
+        """Ciò che la guida ha corretto da sola sulla chiavetta (hmlcorrezioni), con il modo per tornare indietro."""
+        try:
+            box = self.query_one("#post-fix", Vertical)
+        except NoMatches:
+            return
+        await box.remove_children()
+        done, missed = fixes.get("fatte") or [], fixes.get("mancate") or []
+        if not (done or missed or fixes.get("errore") or fixes.get("annullate")):
+            box.add_class("hidden")
+            return
+        s = self.sym
+        b = escape(s.bullet)
+        model = str(fixes.get("scheda") or "")
+        lines = []
+        if done:
+            lines.append(f"{s.badge('ok')} " + (L(
+                f"[b]Ho riconosciuto il computer ({escape(model)})[/b] e ho corretto la chiavetta:",
+                f"[b]I recognised the computer ({escape(model)})[/b] and fixed the stick:") if model else L(
+                "[b]Ho corretto la chiavetta[/b] preparata da HackMate:",
+                "[b]I fixed the stick[/b] prepared by HackMate:")))
+            lines += [f"   {b} {escape(hmlcorrezioni.descrivi(x, model))}" for x in done]
+        if fixes.get("errore"):
+            lines.append(f"{s.badge('warn')} {escape(str(fixes['errore']))}")
+        if missed:
+            lines.append(f"{s.badge('warn')} " + L("Da correggere, ma non ci sono riuscito:",
+                                                   "To be fixed, but I could not do it:"))
+            lines += [f"   {b} {escape(hmlcorrezioni.descrivi(x, model))}" for x in missed]
+        if fixes.get("annullate"):
+            lines.append(f"{s.badge('info')} " + L(
+                "Le correzioni automatiche sono state tolte: la chiavetta è come l'ha preparata HackMate.",
+                "The automatic fixes were removed: the stick is as HackMate prepared it."))
+        widgets: list = [Static(L("CORREZIONI AUTOMATICHE", "AUTOMATIC FIXES"), classes="section"),
+                         Static("\n".join(lines), classes="check")]
+        if fixes.get("annullabile"):
+            widgets.append(Button(L("Togli le correzioni", "Remove the fixes"), id="fix-revert"))
+        await box.mount(*widgets)
+        box.remove_class("hidden")
+
+    def ask_fix_revert(self) -> None:
+        self.app.push_screen(ConfirmModal(
+            L("Togliere le correzioni?", "Remove the fixes?"),
+            L("Rimetto la chiavetta come l'ha preparata HackMate. Fallo solo se macOS non parte e vuoi provare senza.",
+              "I put the stick back as HackMate prepared it. Do it only if macOS does not boot and you want to try "
+              "without them."),
+            L("Togli le correzioni", "Remove the fixes"), danger=True),
+            lambda ok: self.revert_fixes() if ok else None)
+
+    @work(thread=True, exclusive=True, group="audio")
+    def revert_fixes(self) -> None:
+        ok, msg = hmlcorrezioni.ripristina(getattr(self, "_report_part", ""))
+        self.app.call_from_thread(self.set_text, "#post-msg", f"{self.sym.badge('ok' if ok else 'warn')} {escape(msg)}")
+        if ok:
+            self.verify()
+
     def _audio_section(self, res: dict) -> None:
         """Audio integrato in Tahoe: proposta di IOAudioHDA (sperimentale), o
         come tornare alla configurazione di HackMate se è già sulla chiavetta."""
         self._report_part = res.get("part", "") or getattr(self, "_report_part", "")
         # i vecchi pulsanti vanno tolti del tutto prima di montare i nuovi (stessi id)
+        self.call_later(self._render_fixes, dict(res.get("fixes") or {}))
         self.call_later(self._render_audio, dict(res))
 
     async def _render_audio(self, res: dict) -> None:
@@ -2629,12 +3748,25 @@ class PostScreen(StepScreen):
                     lines.append(f"     {b} " + L("altri che HackMate di solito include: ",
                                                   "others that HackMate usually includes: ")
                                  + escape(", ".join(str(x) for x in others)))
+                extra = hs.kext_extra()
+                wanted = [str(x) for it in items for x in (it.get("any_of") or [])] + [str(x) for x in others]
+                trovati = sorted({(k, extra[k]) for k in wanted if k in extra})
+                if trovati:
+                    lines.append("     " + L(
+                        "Questi non si scaricano più da nessuna parte, ma una copia è nella cartella [b]kext-extra[/b] "
+                        "della chiavetta HackMate-Live (leggi LEGGIMI.txt): copiali a mano in EFI/OC/Kexts e aggiungili "
+                        "al config.plist.",
+                        "These can no longer be downloaded anywhere, but a copy is in the [b]kext-extra[/b] folder of the "
+                        "HackMate-Live stick (read README.txt): copy them by hand to EFI/OC/Kexts and add them to "
+                        "config.plist."))
+                    for k, f in trovati:
+                        lines.append(f"       {b} {escape(k)} {a} {escape(f)}")
                 lines.append("     " + L(
                     "Di solito è un download non riuscito: scegli «Riapri HackMate» e ripeti la preparazione.",
                     'It is usually a failed download: choose "Reopen HackMate" and run the preparation again.'))
                 lines.append("     " + L(
-                    "Se manca ancora, «Salva rapporto» e segnalalo agli autori di HackMate. Io non modifico la chiavetta.",
-                    'If it is still missing, "Save report" and tell HackMate\'s authors. I do not change the stick.'))
+                    "Se manca ancora, «Salva rapporto» e segnalalo agli autori di HackMate: questo non posso correggerlo io.",
+                    'If it is still missing, "Save report" and tell HackMate\'s authors: I cannot fix this one myself.'))
         macos = res.get("macos_check") or {}
         chosen, best = escape(str(macos.get("chosen", ""))), escape(str(macos.get("recommended", "")))
         relation = macos.get("relation")
@@ -2705,7 +3837,7 @@ class PostScreen(StepScreen):
             f"[b {C_ACC}]4. A INSTALLAZIONE FINITA[/]",
             "   Per avviare macOS senza chiavetta va copiata la cartella EFI sul disco interno:",
             "   è spiegato, con la mappatura delle porte USB, nel file POST_INSTALL.md di HackMate",
-            "   (github.com/riftaway7-code/hackmate).",
+            "   (github.com/hackmatelabs/hackmate).",
         ], [
             "",
             f"[b {C_ACC}]2. BOOT FROM THE STICK[/]",
@@ -2723,7 +3855,7 @@ class PostScreen(StepScreen):
             f"[b {C_ACC}]4. WHEN THE INSTALLATION IS DONE[/]",
             "   To boot macOS without the stick, the EFI folder must be copied to the internal disk:",
             "   this is explained, together with USB port mapping, in HackMate's POST_INSTALL.md file",
-            "   (github.com/riftaway7-code/hackmate).",
+            "   (github.com/hackmatelabs/hackmate).",
         ])
         self.set_text("#post-steps", "\n".join(lines))
 
@@ -2741,6 +3873,8 @@ class PostScreen(StepScreen):
         app = self.app
         if bid == "report":
             self.save_report()
+        elif bid == "fix-revert":
+            self.ask_fix_revert()
         elif bid in ("audio-apply", "audio-revert"):
             self.ask_audio(bid == "audio-apply")
         elif bid == "hackmate":
@@ -2752,6 +3886,205 @@ class PostScreen(StepScreen):
             app.ask_power(EXIT_POWEROFF)  # type: ignore[attr-defined]
         elif bid == "reboot":
             app.ask_power(EXIT_REBOOT)  # type: ignore[attr-defined]
+
+
+class AssistScreen(StepScreen):
+    """Modalità assistita: una persona di fiducia segue questo computer dalla sua console (vedi hmlassist.py)."""
+
+    INDEX = -1
+    BINDINGS = [Binding("escape", "back", show=False)]
+
+    def heading(self) -> str:
+        return L("Modalità assistita: una persona di fiducia ti segue a distanza",
+                 "Assisted mode: someone you trust follows you remotely")
+
+    def body(self) -> ComposeResult:
+        yield Static("", id="as-status", classes="banner")
+        yield Static("", id="as-code", classes="card hidden")
+        yield Static("", id="as-text", classes="lead")
+
+    def actions(self) -> ComposeResult:
+        yield Button(f"{self.sym.back} " + L("Torna alla guida", "Back to the guide"), id="back")
+        yield Button(L("Avvia l'assistenza", "Start assisted mode"), id="primary", variant="primary")
+        yield Button(L("Indirizzo", "Address"), id="address")
+        yield Button(L("Interrompi", "Stop"), id="stop", variant="error", classes="hidden")
+
+    def on_mount(self) -> None:
+        self._busy = ""
+        self.show()
+        super().on_mount()
+        self.set_interval(1, self.show)
+
+    def show(self) -> None:
+        s, st = self.sym, hassist.stato()
+        b = escape(s.bullet)
+        on = bool(st)
+        try:
+            banner, code = self.query_one("#as-status", Static), self.query_one("#as-code", Static)
+            for bid, hidden in (("#primary", on), ("#address", on), ("#stop", not on)):
+                btn = self.query_one(bid, Button)
+                btn.set_class(hidden, "hidden")
+                btn.disabled = bool(self._busy)
+        except NoMatches:
+            return
+        banner.remove_class("ok", "warn", "block")
+        code.set_class(st.get("fase") != "attesa", "hidden")
+        if self._busy:
+            banner.update(f"{s.badge('wait')} {escape(self._busy)}")
+            return
+        if not on:
+            where = hassist.indirizzo()
+            banner.update(f"{s.badge('todo')} " + L("L'assistenza è spenta. Portalino: ", "Assisted mode is off. Portal: ")
+                          + (escape(where) if where else L("da indicare", "not set")))
+            self.set_text("#as-text", "\n".join(L([
+                "Usala solo con una persona che conosci e con cui stai parlando adesso.",
+                "",
+                f"{b} Ti do un codice nuovo: lo detti a chi ti aiuta, che lo scrive nella sua console.",
+                f"{b} Vede il rapporto dell'hardware, i dischi (nomi e dimensioni), i registri e gli errori, e lo",
+                "  schermo di HackMate e di Stambha. Non può leggere i tuoi documenti.",
+                f"{b} Può chiederti di aprire un passo o uno strumento: ogni volta decidi tu, da qui.",
+                f"{b} Cancellare dischi, password e licenze restano a te, con questa tastiera. Solo se accetti",
+                "  il controllo completo, con una domanda a parte, può eseguire comandi da solo.",
+                f"{b} Numeri di serie, indirizzi di rete e nome del Wi-Fi vengono tolti prima di partire.",
+                f"{b} Con F10 interrompi in qualsiasi momento.",
+            ], [
+                "Use it only with someone you know and are talking to right now.",
+                "",
+                f"{b} You get a new code: read it out to your helper, who types it in their console.",
+                f"{b} They see the hardware report, the disks (names and sizes), logs and errors, and the",
+                "  HackMate and Stambha screens. They cannot read your documents.",
+                f"{b} They can ask you to open a step or a tool: you decide each time, from here.",
+                f"{b} Erasing disks, passwords and licences stay with you, on this keyboard. Only if you",
+                "  accept full control, with a separate question, can they run commands themselves.",
+                f"{b} Serial numbers, network addresses and the Wi-Fi name are removed before sending.",
+                f"{b} Press F10 to stop at any time.",
+            ])))
+            return
+        who = escape(st.get("chi") or "")
+        if st.get("errore"):
+            banner.update(f"{s.badge('warn')} " + L("Il portalino non risponde: riprovo da solo.",
+                                                    "The portal is not answering: I keep trying.")
+                          + f"\n{escape(st['errore'])}")
+            banner.add_class("warn")
+        elif st.get("fase") == "collegato":
+            banner.update(f"{s.badge('ok')} " + L(f"[b]{who}[/b] ti sta seguendo.", f"[b]{who}[/b] is following you."))
+            banner.add_class("ok")
+        else:
+            banner.update(f"{s.badge('wait')} " + L("Aspetto che la persona si colleghi...",
+                                                    "Waiting for the person to connect..."))
+        code.update(L("Detta questo codice a chi ti aiuta:", "Read this code out to your helper:")
+                    + f"\n\n    [b]{escape(st.get('codice', ''))}[/b]\n\n"
+                    + L("Vale solo per questa volta. Non darlo a nessun altro.",
+                        "It works only this time. Do not give it to anyone else."))
+        lines = []
+        if st.get("messaggi"):
+            lines += [f"[b]{L('MESSAGGI', 'MESSAGES')}[/b]"] + [escape(m.get("testo", "")) for m in st["messaggi"][-5:]] + [""]
+        if st.get("fatti"):
+            lines += [f"[b]{L('CHE COSA HA CHIESTO', 'WHAT THEY ASKED FOR')}[/b]"] + [escape(x) for x in st["fatti"][-12:]]
+        self.set_text("#as-text", "\n".join(lines))
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        bid = event.button.id
+        if bid == "back":
+            self.action_back()
+        elif bid == "address":
+            self.ask_address()
+        elif bid == "stop":
+            self.app.action_assist_stop()  # type: ignore[attr-defined]
+        elif bid == "primary":
+            if hassist.indirizzo():
+                self.start()
+            else:
+                self.ask_address(then_start=True)
+
+    def ask_address(self, then_start: bool = False) -> None:
+        def got(text: str | None) -> None:
+            if not text or not text.strip():
+                return
+            if not hassist.imposta_indirizzo(text):
+                self.app.notify(L("L'indirizzo non è valido: serve https://...", "The address is not valid: https://... is needed"),
+                                severity="warning")
+                return
+            self.show()
+            if then_start:
+                self.start()
+
+        self.app.push_screen(PasswordModal(
+            L("Indirizzo del portalino", "Portal address"),
+            L("Scrivi l'indirizzo che ti ha dato chi ti aiuta.", "Type the address your helper gave you."),
+            L("Usa questo", "Use this"), hidden=False, placeholder="https://"), got)
+
+    @work(thread=True, exclusive=True, group="assist")
+    def start(self) -> None:
+        self._busy = L("Preparo il codice...", "Preparing the code...")
+        self.app.call_from_thread(self.show)
+        ok, msg = hassist.avvia()
+        self._busy = ""
+        self.app.call_from_thread(self._started, ok, msg)
+
+    def _started(self, ok: bool, msg: str) -> None:
+        self.show()
+        if not ok:
+            self.app.notify(msg, severity="error", timeout=10, markup=False)
+        elif self.is_current:
+            self.query_one("#back", Button).focus()
+
+    def action_back(self) -> None:
+        if len(self.app.screen_stack) > 2:
+            self.app.pop_screen()
+        else:
+            self.goto(0)
+
+
+class AssistCommandsScreen(ModalScreen[None]):
+    """Il controllo completo è acceso: qui si vede ogni comando di chi assiste. I comandi partono solo finché questo
+    riquadro è sullo schermo (hmlassist.mostra), quindi per usare la guida il controllo si toglie."""
+
+    BINDINGS = [Binding("up", "scroll(-3)", show=False), Binding("down", "scroll(3)", show=False),
+                Binding("pageup", "scroll(-15)", show=False), Binding("pagedown", "scroll(15)", show=False)]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._shown = ""
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="cmd-box"):
+            yield Static("", id="cmd-title", classes="dialog-title")
+            with VerticalScroll(id="cmd-scroll", can_focus=False):
+                yield Static("", id="cmd-text")
+            with Horizontal(classes="dialog-actions"):
+                yield Button(L("Togli il controllo completo", "Withdraw full control"), id="off", variant="error")
+                yield Button(L("Interrompi tutto (F10)", "Stop everything (F10)"), id="stop")
+
+    def show(self, st: dict) -> None:
+        who = escape(st.get("chi") or "?")
+        lines = []
+        for v in (st.get("comandi") or {}).get("voci") or []:
+            lines.append(f"[b]{escape(v.get('ora', ''))}  $ {escape(v.get('testo', ''))}[/b]")
+            if v.get("uscita"):
+                lines.append(escape(v["uscita"].rstrip()))
+            lines += [f"[{C_WARN}]" + (escape(v["esito"]) if v.get("esito") else L("in corso...", "running...")) + "[/]", ""]
+        text = "\n".join(lines) or L("Ancora nessun comando.", "No command yet.")
+        try:
+            self.query_one("#cmd-title", Static).update(
+                L(f"CONTROLLO COMPLETO ACCESO: «{who}» può eseguire comandi su questo computer",
+                  f'FULL CONTROL ON: "{who}" can run commands on this computer'))
+            if text != self._shown:
+                self._shown = text
+                self.query_one("#cmd-text", Static).update(text)
+                self.query_one("#cmd-scroll", VerticalScroll).scroll_end(animate=False)
+        except NoMatches:
+            return
+
+    def action_scroll(self, lines: int) -> None:
+        self.query_one("#cmd-scroll", VerticalScroll).scroll_relative(y=lines, animate=False)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "stop":
+            self.app.action_assist_stop()  # type: ignore[attr-defined]
+        else:
+            event.button.disabled = True        # il riquadro si chiude quando l'agente ha spento davvero
+            hassist.rispondi(tipo="comandi-fine")
 
 
 # --------------------------------------------------------------------------
@@ -2792,6 +4125,7 @@ class Guide(App):
         Binding("f2", "keyboard", "Keyboard", priority=True),
         Binding("f9", "menu", "Menu", priority=True),
         Binding("ctrl+q", "menu", "Menu", show=False, priority=True),
+        Binding("f10", "assist_stop", "Stop assistance", show=False, priority=True),
     ]
 
     def __init__(self) -> None:
@@ -2801,6 +4135,9 @@ class Guide(App):
             use_console_palette()
         self.sym = Sym(self.text_mode)
         self.state = hs.load_state()
+        self._assist_seen: set = set()      # richieste già mostrate
+        self._assist_msg: int | None = None  # numero dell'ultimo messaggio mostrato
+        self._assist_on = False
 
     # -- utilità -------------------------------------------------------------
 
@@ -2840,6 +4177,7 @@ class Guide(App):
             self.push_screen(self._first_screen())
         else:
             self.push_screen(LanguageScreen())
+        self.set_interval(1, self.assist_tick)
 
     def _first_screen(self) -> Screen:
         if hs.read(hs.RUN / "guide-stage") == "post":
@@ -2939,14 +4277,20 @@ class Guide(App):
             ("anathema-build", L("Anathema: costruisci macOS 27 sul disco fisso (ricerca)",
                                  "Anathema: build macOS 27 on the hard disk (research)")),
             ("shell", L("Apri una shell di root (per esperti)", "Open a root shell (for experts)")),
+            ("assist", L("Modalità assistita: fatti seguire a distanza", "Assisted mode: get remote help")),
             ("reboot", L("Riavvia il computer", "Reboot the computer")),
             ("poweroff", L("Spegni il computer", "Power off the computer")),
+            ("soloefi", L("Solo la cartella EFI di OpenCore, o controlla una EFI (per chi ha già macOS)",
+                          "Only the OpenCore EFI folder, or check an EFI (if you already have macOS)")),
         ]
 
         def chosen(key: str | None) -> None:
             if key == "first":
                 hs.write(hs.RUN / "guide-stage", "")
                 self.goto(0)
+            elif key == "assist":
+                if not isinstance(self.screen, AssistScreen):
+                    self.set_timer(0.1, lambda: self.push_screen(AssistScreen()))
             elif key == "lang":
                 self.set_timer(0.1, self.action_language)
             elif key in ("hackmate", "stambha"):
@@ -2957,6 +4301,9 @@ class Guide(App):
                 self.set_timer(0.1, lambda: self.push_screen(AnathemaModal()))
             elif key == "anathema-build":
                 self.set_timer(0.1, lambda: self.push_screen(AnathemaScreen()))
+            elif key == "soloefi":
+                if not isinstance(self.screen, SoloEfiScreen):
+                    self.set_timer(0.1, lambda: self.push_screen(SoloEfiScreen()))
             elif key == "shell":
                 self.finish(EXIT_SHELL)
             elif key == "reboot":
@@ -2965,6 +4312,159 @@ class Guide(App):
                 self.ask_power(EXIT_POWEROFF)
 
         self.push_screen(ChoiceModal("Menu", choices), chosen)
+
+    # -- modalità assistita ----------------------------------------------------
+
+    def assist_tick(self) -> None:
+        """Una volta al secondo: avviso sullo schermo, richieste di chi assiste, messaggi."""
+        st = hassist.stato()
+        screen = self.screen
+        if st or self._assist_on:
+            for step in (s for s in self.screen_stack if isinstance(s, StepScreen)):
+                who = escape(st.get("chi") or "")
+                step.set_text("#hint", f"[b {C_WARN}]" + L("ASSISTENZA ATTIVA", "ASSISTED MODE ON") + (f" ({who})" if who else "")
+                              + "[/]  " + L("F10: interrompi  F9: menu", "F10: stop  F9: menu") if st else step.hint())
+        self._assist_on = bool(st)
+        screen = self._assist_panel(st)
+        if not st:
+            return
+        messages = st.get("messaggi") or []
+        last = messages[-1].get("n", 0) if messages else 0
+        if self._assist_msg is not None:
+            for m in messages:
+                if m.get("n", 0) > self._assist_msg:
+                    self.notify(m.get("testo", ""), title=L("Messaggio da chi ti assiste", "Message from your helper"),
+                                timeout=20, markup=False)
+        self._assist_msg = last
+        if isinstance(screen, (ModalScreen, LanguageScreen)) and not isinstance(screen, AssistCommandsScreen):
+            return                          # una domanda alla volta: questa aspetta
+        guest, req = st.get("ospite") or {}, st.get("richiesta") or {}
+        if guest.get("cid") and guest["cid"] not in self._assist_seen:
+            self._assist_seen.add(guest["cid"])
+            self._assist_ask_access(guest)
+        elif req.get("id") and req["id"] not in self._assist_seen:
+            self._assist_seen.add(req["id"])
+            self._assist_ask_step(req, st.get("chi") or "?")
+
+    def _assist_panel(self, st: dict) -> Screen:
+        """Il riquadro dei comandi c'è se e solo se il controllo completo è acceso. Restituisce la schermata in cima."""
+        on = bool((st.get("comandi") or {}).get("attivo"))
+        panel = next((s for s in self.screen_stack if isinstance(s, AssistCommandsScreen)), None)
+        if panel and not on:
+            while panel in self.screen_stack:           # anche la domanda su un comando, che non vale più
+                self.pop_screen()
+        elif on and not panel and not isinstance(self.screen, (ModalScreen, LanguageScreen)):
+            panel = AssistCommandsScreen()
+            self.push_screen(panel)
+        if on and panel and (self.screen is panel or self.screen_stack[-2] is panel and isinstance(self.screen, ConfirmModal)):
+            panel.show(st)
+            if panel.is_mounted:
+                hassist.mostra()
+        return self.screen
+
+    def _assist_ask_access(self, guest: dict) -> None:
+        def answer(yes: bool | None) -> None:
+            hassist.rispondi(tipo="accesso", ok=bool(yes), cid=guest["cid"])
+
+        name = escape(guest.get("nome") or "?")
+        self.push_screen(ConfirmModal(
+            L("Qualcuno chiede di assisterti", "Someone asks to assist you"),
+            L(f"Si presenta come «{name}» e conosce il tuo codice.\n\n"
+              "Accetta solo se è la persona con cui stai parlando in questo momento.",
+              f'They call themselves "{name}" and know your code.\n\n'
+              "Accept only if it is the person you are talking to right now."),
+            L("Accetta", "Accept"), L("Rifiuta", "Refuse"), danger=True), answer)
+
+    def _assist_ask_step(self, req: dict, who: str) -> None:
+        step, name = req.get("passo"), dict(hassist.passi()).get(req.get("passo"), "?")
+
+        def answer(yes: bool | None) -> None:
+            if not yes:
+                hassist.rispondi(tipo="passo", ok=False, id=req["id"])
+                return
+            if step == "vai-pronti" and not self.state.get("target"):
+                hassist.rispondi(tipo="passo", ok=False, id=req["id"],
+                                 motivo=L("Prima va scelta la chiavetta", "The stick must be chosen first"))
+                return
+            hassist.rispondi(tipo="passo", ok=True, id=req["id"])
+            self._assist_do(step)
+
+        if step == "comandi":
+            self._assist_ask_control(who, answer_to=req["id"])
+            return
+        if step == "comando":
+            self.push_screen(ConfirmModal(
+                L("Un comando che può toccare dischi o dati", "A command that may touch disks or data"),
+                L(f"«{escape(who)}» vuole eseguire:", f'"{escape(who)}" wants to run:')
+                + f"\n\n[b]{escape(req.get('testo', ''))}[/b]\n\n"
+                + L("Fatti spiegare a voce che cosa fa, su quale disco e se cancella qualcosa.",
+                    "Ask them to explain what it does, on which disk and whether it erases anything."),
+                L("Esegui", "Run it"), "No", danger=True),
+                lambda yes: hassist.rispondi(tipo="passo", ok=bool(yes), id=req["id"]))
+            return
+        extra = {
+            "riavvia": L("Alla riaccensione il collegamento sarà chiuso: per riaverlo serve un codice nuovo.",
+                         "After the restart the connection is closed: a new code is needed to get it back."),
+            "hackmate": L("La guida lascia il posto a HackMate, che ti farà le sue domande.",
+                          "The guide makes way for HackMate, which will ask its own questions."),
+            "stambha": L("La guida lascia il posto a Stambha, che ti farà le sue domande.",
+                         "The guide makes way for Stambha, which will ask its own questions."),
+        }.get(step, L("Si apre solo la schermata: le domande restano a te.",
+                      "Only the screen opens: the questions stay with you."))
+        self.push_screen(ConfirmModal(
+            L("Richiesta di chi ti assiste", "Request from your helper"),
+            L(f"«{escape(who)}» chiede: ", f'"{escape(who)}" asks: ') + f"[b]{escape(name)}[/b]\n\n{extra}",
+            L("Sì, fallo", "Yes, do it"), "No", danger=step == "riavvia"), answer)
+
+    def _assist_ask_control(self, who: str, answer_to: str) -> None:
+        word = L("ACCETTO", "ACCEPT")
+        b = escape(self.sym.bullet)
+        self.push_screen(TypeModal(
+            L(f"«{escape(who)}» chiede il controllo completo", f'"{escape(who)}" asks for full control'),
+            "\n".join(L([
+                "Potrà eseguire [b]qualsiasi comando[/b] come amministratore: copiare i tuoi",
+                "file, cambiare impostazioni, cancellare dischi. Un errore può farti perdere i dati.",
+                f"{b} Vedi qui ogni comando e la risposta. F10 interrompe tutto.",
+                f"{b} Se riconosco un comando pericoloso ti chiedo ancora, ma non li",
+                "  riconosco tutti.",
+                "Accetta solo se hai una copia dei tuoi dati e ti fidi di questa persona.",
+                f"Per accettare scrivi  [b]{word}[/b]  e premi Invio. Esc rifiuta.",
+            ], [
+                "They can run [b]any command[/b] as administrator: copy your files, change",
+                "settings, erase disks. A mistake can make you lose data.",
+                f"{b} You see every command and its answer here. F10 stops everything.",
+                f"{b} If I recognise a dangerous command I ask again, but I cannot",
+                "  recognise them all.",
+                "Accept only if you have a copy of your data and you trust this person.",
+                f"To accept, type  [b]{word}[/b]  and press Enter. Esc refuses.",
+            ])), word, L("Accetta", "Accept")),
+            lambda yes: hassist.rispondi(tipo="passo", ok=bool(yes), id=answer_to))
+
+    def _assist_do(self, step: str) -> None:
+        if step in ("hackmate", "stambha"):
+            if step != route_of(self):
+                self.state.pop("target", None)
+            self.start_tool(step)
+            return
+        if step == "riavvia":
+            self.finish(EXIT_REBOOT)
+            return
+        while len(self.screen_stack) > 2:   # le schermate aperte sopra il passo in corso
+            self.pop_screen()
+        if step == "schermata-anathema":
+            self.push_screen(AnathemaScreen())
+        else:
+            self.goto({"vai-internet": 1, "vai-computer": 2, "vai-chiavetta": 3, "vai-pronti": 4}[step])
+
+    def action_assist_stop(self) -> None:
+        if hassist.stato():
+            self._assist_stop()
+
+    @work(thread=True, exclusive=True, group="assist-stop")
+    def _assist_stop(self) -> None:
+        hassist.ferma()
+        self.call_from_thread(self.notify, L("Assistenza interrotta: nessuno è più collegato.",
+                                             "Assisted mode stopped: nobody is connected any more."), timeout=6)
 
     def ask_power(self, code: int) -> None:
         off = code == EXIT_POWEROFF

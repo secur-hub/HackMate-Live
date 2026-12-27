@@ -1,0 +1,47 @@
+# Il modo «solo EFI» della guida (hmlsoloefi.py) con HackMate vero, su una partizione FAT32 vera (immagine e loop
+# device): la EFI esce completa, quella che c'era viene messa da parte, il controllo in sola lettura non cambia un byte.
+# Nei risultati solo testo (registri ed elenchi dei file): niente file di Apple.
+name: prova-solo-efi
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [guida/solo-efi]
+    paths:
+      - rootfs-overlay/usr/local/lib/hackmate-live/hmlsoloefi.py
+      - tests/test_hmlsoloefi.py
+      - tools/solo-efi/**
+      - .github/workflows/prova-solo-efi.yml
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test del modo solo EFI (con il --doctor vero di HackMate)
+        run: |
+          pip install --quiet "textual>=8,<9" pytest
+          git clone -q --depth 1 https://github.com/hackmatelabs/hackmate hackmate
+          git -C hackmate log -1 --format='HackMate %h %ad %s' --date=short
+          HACKMATE_SRC="$PWD/hackmate/src" python3 -m pytest -q tests/test_hmlsoloefi.py
+      - name: Solo EFI su una chiavetta finta, con HackMate vero
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          sudo modprobe vfat || true
+          sudo --preserve-env=GITHUB_TOKEN /usr/bin/python3 -c 'import sys; print(sys.version)'
+          sudo --preserve-env=GITHUB_TOKEN tools/solo-efi/prova-loop.sh "$PWD/hackmate" "$PWD/risultati"
+      - name: Risultati
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: risultati-solo-efi
+          path: risultati/
+          if-no-files-found: ignore

@@ -1,0 +1,31 @@
+Passo 81 con poco spazio, per il main di Anathema (d7a1104). Due cose, tutte e due solo se richieste:
+- DELETE_TARS=1 (come nelle versioni prima): subito dopo averli spacchettati elimina gli archivi del sistema, così
+  l'albero dei file e il contenitore APFS ci stanno insieme anche nell'area di lavoro della live;
+- DELETE_SRC_ROOT=1 (nuova): da db9d87fa e 8cc3dc45 il passo 81 fa la lista di fiducia (trust cache) confrontando
+  i programmi modificati con quelli originali in SRC_ROOT ($WORK/root27, circa 36 GB). Prima la cancellavamo subito
+  dopo il passo 50; ora deve restare fino alla lista, e dopo non serve più a nessun passo (70, 82 e 90 non la leggono).
+  Qui si cancella appena la lista è fatta, prima di creare il contenitore: senza, sulle macchine di GitHub (105 GB)
+  root27, albero e contenitore insieme non ci starebbero.
+
+diff --git a/tools/m27/r273/pipeline/81-install-host.sh b/tools/m27/r273/pipeline/81-install-host.sh
+index 2cf78f64..8c5e17af 100755
+--- a/tools/m27/r273/pipeline/81-install-host.sh
++++ b/tools/m27/r273/pipeline/81-install-host.sh
+@@ -31,6 +31,8 @@ dd if="$DEBDIR/$NAME.inst.img" bs=1M skip=1 ${MAIN_MB:+count="$MAIN_MB"} status=
+ for t in overlay signed; do "$AM" m27-untar "$DEBDIR/$NAME.$t.tar" --out "$TREE" --meta "$META"; done
+ # Anathema.app and its updater (45-companion.sh); absent when the app was not built
+ [ ! -f "$DEBDIR/$NAME.companion.tar" ] || "$AM" m27-untar "$DEBDIR/$NAME.companion.tar" --out "$TREE" --meta "$META"
++# DELETE_TARS=1: the root tars are unpacked now; removing them here makes room for the container (~28 GB)
++[ "${DELETE_TARS:-}" = 1 ] && rm -f "$DEBDIR/$NAME.inst.img" "$DEBDIR/$NAME.main.mb" "$DEBDIR/$NAME.overlay.tar" "$DEBDIR/$NAME.signed.tar" "$DEBDIR/$NAME.companion.tar"
+ AUTOLOGIN=; [ "$M27_AUTOLOGIN" = 1 ] && AUTOLOGIN=1
+ if [ -n "$AUTOLOGIN" ]; then log "apply (replaces guest/apply.sh), AUTOLOGIN on: test build"; else log "apply (replaces guest/apply.sh), autologin off: the login window"; fi
+ "$AM" m27-apply "$TREE" --payload "$WORK/payload" --meta "$META" ${AUTOLOGIN:+--autologin} ${DONOR_DSLOCAL:+--donor-dslocal "$DONOR_DSLOCAL"}
+@@ -43,6 +45,8 @@ if [ "$M27_TRUST_CACHE" = 1 ]; then
+ 	nice -n 10 "$AM" m27-trust-cache "$TREE" --uuid "$UUID" --aot-list "$WORK/payload/aot/list.tsv" --orig-root "$SRC_ROOT" \
+ 		--out "$WORK/trustcache.bin" --report "$WORK/trustcache.tsv" --jobs 4 >&2 || die "trust cache failed"
+ else log "no trust cache (M27_TRUST_CACHE=0): anchor apple fails for every m27aot build"; fi
++# DELETE_SRC_ROOT=1: nothing after the trust cache reads SRC_ROOT (~36 GB); removing it here makes room for the container
++[ "${DELETE_SRC_ROOT:-}" = 1 ] && rm -rf "${SRC_ROOT:-$WORK/root27}"
+ log "mkfs: volume UUID $UUID"
+ "$AM" apfs-mkfs "$DEBDIR/$NAME.container.img" --name M27 --uuid "$UUID" --from-dir "$TREE" --meta "$META"
+ echo "$UUID" > "$WORK/target_uuid"

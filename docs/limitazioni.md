@@ -13,7 +13,7 @@ fisico: tutte le prove sono state fatte in **QEMU con emulazione software**
 
 Verificato in macchina virtuale:
 
-- build completa e ripetibile della ISO (circa 425 MB);
+- build completa e ripetibile della ISO (circa 580 MB);
 - avvio **UEFI** (OVMF) da CD: menu grafico di GRUB, initramfs, copia in
   RAM, OpenRC, sessione grafica (cage + foot su `simpledrm`), procedura
   guidata, sonda hardware, avvio di HackMate e ritorno alla guida;
@@ -118,10 +118,11 @@ Verificato in macchina virtuale:
   promemoria schermata per schermata. La traduzione inglese è stata
   verificata con i test automatici e in macchina virtuale, non da un
   madrelingua.
-- **Dimensione**: circa 425 MB. Più dei 150-200 MB di una Alpine minimale
+- **Dimensione**: circa 580 MB. Più dei 150-200 MB di una Alpine minimale
   perché il terminale grafico porta con sé Mesa e LLVM (dipendenze di
-  wlroots anche quando il disegno è solo software) e perché sono inclusi i
-  firmware Wi-Fi. Resta sotto il limite di 600-700 MB della specifica.
+  wlroots anche quando il disegno è solo software), perché sono inclusi i
+  firmware Wi-Fi e, dalla 1.10, i kext e OpenCore già pronti per HackMate
+  (circa 150 MB). Resta sotto il limite di 600-700 MB della specifica.
 
 ## Limiti che vengono da HackMate
 
@@ -149,6 +150,16 @@ HackMate-Live avvia HackMate, non lo sostituisce.
   prova comunque le versioni più recenti; se la rete cade o GitHub risponde
   "rate limit" (60 richieste l'ora senza account), usa quelli inclusi, che
   possono essere di qualche settimana più vecchi.
+- **Kext storici (cartella `kext-extra`)**: alcuni kext che HackMate
+  conosce non si scaricano più da nessuna parte (per esempio quelli di
+  RehabMan, cancellati da Bitbucket). Le copie recuperate e controllate
+  sono nella cartella `kext-extra` della chiavetta, con un `LEGGIMI.txt`.
+  HackMate non le usa da solo: se il controllo finale della guida segnala
+  che ne manca uno, la guida dice quale zip copiare a mano.
+- **Correzioni automatiche**: provate su una EFI preparata da HackMate. Sul
+  Dell Latitude 5285, con le stesse impostazioni messe a mano, si apre
+  l'installazione di Sequoia; macOS installato, Wi-Fi, tastiera, touch,
+  porte USB e accelerazione grafica sono ancora da verificare.
 - **Schermate in inglese e non sempre lineari**: l'elenco delle chiavette
   di HackMate non si aggiorna da solo (per questo la guida fa scegliere la
   chiavetta *prima*), e la conferma finale richiede di scrivere una frase
@@ -175,10 +186,10 @@ non lo sostituisce e non lo modifica.
   rende né più veloce né più compatibile.
 - **Non collaudato qui fino in fondo** (vedi sopra): la creazione della
   chiavetta e l'avvio di macOS 27 sono da confermare su hardware reale.
-- **Il controllo dei requisiti è una fotografia di Stambha 0.6.6**
+- **Il controllo dei requisiti è una fotografia di Stambha 0.6.7**
   (dicembre 2026), ricavata dalla sua documentazione e dalle tabelle del
-  suo codice: schede video NVIDIA per ID PCI, schede AMD e Intel
-  «sperimentali», Wi-Fi supportati. Stambha cambia in fretta: una versione
+  suo codice: schede video NVIDIA e AMD per ID PCI, grafica integrata
+  «sperimentale», Wi-Fi supportati. Stambha cambia in fretta: una versione
   successiva può supportare hardware che qui risulta «non adatto», o il
   contrario. L'esito è un'indicazione, non una garanzia: «requisiti
   soddisfatti» non promette che macOS 27 si avvii. La guida lascia
@@ -200,7 +211,7 @@ non lo sostituisce e non lo modifica.
   rete questa strada non parte.
 - **Strumento compilato per glibc**: gira su Alpine grazie a `gcompat`,
   `libgcc` e a una libreria di una funzione (`config/glibc-shim.c`).
-  Provato con le versioni 0.6.5 e 0.6.6; se una versione futura richiedesse altre
+  Provato con le versioni 0.6.5, 0.6.6, 0.6.7-beta.3 e 0.6.7; se una versione futura richiedesse altre
   funzioni di glibc non partirebbe, e HackMate-Live lo dice invece di
   proseguire («Questa versione di Stambha non parte»). In quel caso
   `hml.stambha=0.6.5` permette di tornare a una versione che funziona.
@@ -283,6 +294,24 @@ non lo sostituisce e non lo modifica.
   il `Cargo.lock` di m27src (rimasto indietro dopo il loro aggiornamento #80)
   e la lettura a pezzi dell'immagine Apple (senza, l'estrazione esaurisce la
   memoria anche con 15 GB). Sono nella cartella `anathema/` e spiegate lì.
+- **Driver grafici Intel: un solo PC vero.** Su un PC fisso con HD 530 (Z270)
+  macOS 27 parte con il driver Intel, riconosce il monitor e dichiara Metal 3;
+  che la scrivania sia davvero composta con Metal è ancora da confermare. NUC8 e
+  HD 620 dei portatili solo in un simulatore scritto da noi, anche con 32 MB di
+  memoria riservata; HD 630 da fisso e portatili Skylake nemmeno lì, e lo schermo
+  può restare nero. Sui portatili le uscite HDMI esterne non sono adattate.
+  Metal (accelerazione grafica) è una prova: nel simulatore compone la
+  scrivania sull'Iris Plus 655, sulla HD 530 e sulla HD 620 (anche con 32 MB),
+  sulle altre schede mai provato.
+- **Un solo processore: WindowServer a volte si ferma.** Con Anathema `d7a1104`
+  e un solo processore (come parte macOS 27 di base) WindowServer a volte si
+  ferma poco dopo l'avvio e lo schermo resta fermo: nel simulatore circa una
+  volta su due. La via d'uscita è il pulsante «Processori» → «Prova con tutti i
+  processori» (una sola partenza; se va bene la si rende fissa).
+- **OpenGL accelerato Intel: solo nel simulatore.** Non ancora riprovato con
+  Anathema `d7a1104`. Il driver OpenGL di Tahoe
+  ricostruito crea i contesti nel simulatore, che però non disegna davvero: se
+  il disegno è giusto si vedrà solo su un PC vero.
 - **Versione fissata.** La live costruisce sempre la versione del codice
   provata dalla CI; una versione nuova arriva con un aggiornamento di
   HackMate-Live.
@@ -315,6 +344,26 @@ non lo sostituisce e non lo modifica.
   segnalazione è quello del loro modello, ma nessuna segnalazione vera è
   stata inviata da qui.
 
+## Limiti della modalità assistita
+
+- **Funziona solo mentre è accesa la live.** Quando il computer riparte in macOS o
+  nel suo installatore il collegamento cade. Riavviando la live, il controllo
+  «Registri di avvio» cerca nelle partizioni EFI quelli lasciati da OpenCore, se
+  in HackMate era attivo «OC file logging».
+- **Dentro HackMate e Stambha l'avviso «assistenza attiva» non si vede**, e F10 non
+  la interrompe: si interrompe tornando alla guida. In quei momenti chi assiste può
+  solo guardare. Lo schermo si vede se l'assistenza era già accesa all'avvio dello strumento.
+- **La pulizia dei dati riconosce forme note** (numeri di serie, indirizzi, nome del
+  Wi-Fi...). Un dato personale scritto in altro modo, per esempio nell'etichetta di
+  un disco, passa.
+- **Il controllo completo dà i poteri di amministratore.** Le protezioni (riquadro
+  sempre visibile, seconda domanda per i comandi pericolosi, F10) aiutano contro gli
+  errori, ma non fermano chi vuole fare danni: un comando può essere scritto in modo da
+  non essere riconosciuto, e un programma può sottrarsi all'interruzione. Funziona solo
+  dentro la guida: non nel BIOS, non in HackMate o Stambha, non in macOS.
+- **Il portalino non legge i messaggi**, che sono cifrati fra i due capi, ma chi lo
+  gestisce vede gli indirizzi Internet e gli orari dei collegamenti.
+
 ## Limiti della sonda hardware (`hwprobe`)
 
 La sonda legge direttamente CPUID, spazio di configurazione PCI, tabelle
@@ -336,9 +385,10 @@ più precisa della lettura dell'output di `lspci`/`dmesg`, ma:
   la sonda **non** corregge: lo annota nel rapporto. Le correzioni
   applicate sono elencate nella guida e nel rapporto salvato sulla
   chiavetta (`HackMate-Live-Rapporto/`), così sono sempre controllabili;
-- il rapporto contiene, nel file `dmi/DMI.bin`, numero di serie e UUID
-  della macchina: tienine conto prima di condividerlo. `facts.json` e il
-  rapporto testuale non contengono seriali né indirizzi MAC.
+- il rapporto non contiene la chiave di Windows del PC (tabelle ACPI MSDM
+  e SLIC) né la tabella SMBIOS grezza con numero di serie e UUID: quelle
+  tabelle non vengono copiate. `facts.json` e il rapporto testuale non
+  contengono seriali né indirizzi MAC.
 
 ## Avvertenze
 

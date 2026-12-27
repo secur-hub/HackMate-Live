@@ -3,7 +3,7 @@
 # HackMate-Live
 
 A tiny bootable USB stick that powers the computer on and takes you straight
-into [HackMate](https://github.com/riftaway7-code/hackmate) – the tool that
+into [HackMate](https://github.com/hackmatelabs/hackmate) – the tool that
 prepares a macOS (OpenCore) install stick tailored to a PC – with nothing to
 install, no login and no commands.
 
@@ -24,7 +24,8 @@ install, no login and no commands.
   the computer meets the requirements of
   [Stambha](https://github.com/garvitsurana271/stambha) and, if you want,
   prepares its stick instead of HackMate's.
-- **Size**: an ISO of about 425 MB.
+- **Size**: an ISO of about 580 MB (with the kexts and OpenCore ready for
+  HackMate).
 
 ```
  power on ─► boot menu ─► [1 Welcome] ─► [2 Internet] ─► [3 Your computer]
@@ -41,6 +42,69 @@ install, no login and no commands.
 > were **not**. The details, with no sugar-coating, are in
 > [docs/limitations.md](docs/limitations.md).
 
+## What's new in 1.11
+
+Everything new for macOS 27 belongs to the experimental route with Anathema
+("macOS 27 with Anathema" in the guide) and is a **trial**: read
+[docs/limitations.md](docs/limitations.md) before using it.
+
+- **Newer Anathema, with Safari.** The live system builds macOS 27 with a more
+  recent Anathema (`d7a1104`), which checks the system programs against its
+  trust list. macOS 27 now has Safari.
+- **macOS takes the whole disk.** At the first start macOS grows by itself into
+  the free space of the chosen disk, instead of staying at about 36 GB.
+- **Intel drivers with Metal.** Behind the "Intel drivers" button the live
+  system adds the macOS 26 Metal driver, adapted: programs and the desktop can
+  use graphics acceleration. In the simulator it works on the Iris Plus 655
+  (NUC8) and the HD 530; Metal tried in the simulator on the HD 620 too (Kaby
+  Lake laptops), even with 32 MB reserved. The other Intel graphics in the table,
+  such as the UHD 630, use the same driver but have not been tried yet.
+- **The first real PC.** On a desktop PC with an HD 530, macOS 27 starts with
+  the Intel driver, recognises the monitor and reports "Metal 3". Whether the
+  desktop is really composed with Metal is still to be confirmed.
+- **Network and sound picked by themselves.** The guide recognises the wired
+  network card (Intel, Realtek or Killer) and the motherboard's sound, and adds
+  them together with the Intel drivers, with no extra questions. Sound uses
+  IOAudioHDA, which drives the motherboard's jacks and the monitor's HDMI.
+- **NUC8: network and sound.** On the NUC8 the guide adds by itself the Intel
+  network (I219-V) and the Realtek ALC235 sound (headphones, with the fixed
+  IOAudioHDA), tried in the simulator; the NUC8 loader is in the full stick too.
+- **Processors.** By default macOS 27 starts with one processor. The
+  "Processors" button tries one start with all of them and, if it goes well,
+  makes it permanent.
+- **Known problem.** With one processor, on this Anathema version, WindowServer
+  (the macOS screen) sometimes stops shortly after startup: about one time in two
+  in the simulator. The way out is "Processors" → "Try with all the
+  processors".
+- **Full stick with the drivers ready.** The stick with macOS 27 already built
+  also holds the Intel drivers for every recognised graphics: they are added
+  with no Internet.
+- **32 MB fix.** On laptops that reserve only 32 MB for the graphics (for
+  example Kaby Lake with an HD 620) the live system adapts the driver by
+  itself; where the memory is not enough it says so beforehand.
+- **Accelerated OpenGL (optional).** After choosing the drivers you can add the
+  macOS 26 Intel OpenGL driver: programs that use OpenGL draw with the graphics
+  instead of the processor. Tried only in the simulator.
+- **"EFI only" mode.** For those who already have macOS installed: HackMate
+  prepares only the EFI folder, on a FAT32 stick or in a folder, with no
+  Recovery and nothing formatted. "Check an EFI" verifies it without writing.
+- **AMD cards in the hardware report.** The guide warns when the card is an RX 580
+  2048SP or an RX 550 "Lexa", which macOS does not recognise by itself, explains
+  why the integrated graphics stays without a screen next to an AMD card and why
+  HackMate offers at most Ventura on Intel desktop PCs of the 4th to 6th
+  generation.
+- **Commands for trials.** `hml-cdclk-info` reads the display clock and the
+  graphics memory of an Intel PC; the `hml-cdclk=1` argument (a trial, never
+  tried on a real PC) is for 4K at 60 Hz; `hml-salva-vbios` saves an AMD card's
+  VBIOS encrypted only, on your own stick or disk and never on the network. With
+  32 MB of graphics memory the guide explains how far an external monitor goes
+  (2560x1440).
+- **Stambha 0.6.7.** Requirements and texts updated to the latest version
+  (among its news: Radeon RX 6000, 7000 and 9000 and MT7921 Wi-Fi).
+- **Safer automatic fixes.** On FAT32 sticks copying the kexts no longer stops
+  because of file permissions. HackMate is downloaded from its new address,
+  [hackmatelabs/hackmate](https://github.com/hackmatelabs/hackmate).
+
 ## Three steps
 
 1. **Get the ISO**: download it from the repository's
@@ -51,7 +115,7 @@ install, no login and no commands.
    ```
 2. **Write it to a USB stick** in image mode (Rufus "DD", balenaEtcher, or):
    ```sh
-   sudo dd if=iso/hackmate-live-1.6-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.11-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Boot the computer from the stick** and follow the guide.
 
@@ -170,6 +234,7 @@ rootfs-overlay/               files copied as they are into the live system
     hmli18n.py, i18n.sh       language (Italian/English) for Python and the shell
     hmlsys.py                 network, Wi-Fi, sticks, clock: no interface
     hmlaudio.py               experimental Tahoe audio: IOAudioHDA instead of AppleALC
+    hmlcorrezioni.py          known defects fixed on the stick after HackMate, records of recognised computers
     hmlanathema.py            Anathema built by the live system on a work area on the hard disk
     anathema/                 build script in Alpine (the same as the CI's) and fixes
     hwprobe/                  low-level hardware probe
@@ -192,6 +257,7 @@ tests/
   test_guide.py               the guide driven as a user would (in English too)
   test_hmlsys.py              network, Wi-Fi, sticks
   test_hmlaudio.py            IOAudioHDA: download, config.plist, restore
+  test_hmlcorrezioni.py       automatic fixes: what changes, backup, restore
   test_hmlanathema.py         Anathema: work area, build start, progress
   test_hwprobe_*.py           the hardware probe on simulated machines
 .github/workflows/            ISO build and Releases on GitHub
@@ -274,7 +340,7 @@ wherever something can fail there is always a fallback.
 | Choice | Why |
 |---|---|
 | **A second route, not a replacement** | There is no macOS 27 for x86: HackMate and OpenCore cannot install it. [Stambha](https://github.com/garvitsurana271/stambha) (GPL-2.0, built on [Stela](https://github.com/tylertms/Stela)) does something else: it boots the Apple Silicon macOS and translates it. The guide asks which route to take after the hardware detection; HackMate remains the default. |
-| **Requirements check inside the probe** (`hwprobe/stambha.py`) | The same facts read at a low level (CPUID, PCI, SMBIOS, EFI variables, partitions in `/sys/block`) are compared with the requirements published by Stambha 0.6.6: x86-64-v2 CPU, memory, UEFI, Secure Boot, graphics card (by PCI ID), NVMe or AHCI disk with 60 GB unallocated, network. You see the outcome *before* erasing a stick. |
+| **Requirements check inside the probe** (`hwprobe/stambha.py`) | The same facts read at a low level (CPUID, PCI, SMBIOS, EFI variables, partitions in `/sys/block`) are compared with the requirements published by Stambha 0.6.7: x86-64-v2 CPU, memory, UEFI, Secure Boot, graphics card (by PCI ID), NVMe or AHCI disk with 60 GB unallocated, network. You see the outcome *before* erasing a stick. |
 | **Stambha downloaded on demand, not bundled in the ISO** | It is updated often and weighs 100 MB: a bundled copy would soon be old. `hml-run-stambha` fetches the latest version published by its authors and compares the file's SHA-256 checksum with the one published next to it; if they differ it does not run it. |
 | **`gcompat` + `libgcc` + a one-function library** | The tool is built for glibc. On Alpine it runs with gcompat, except for one symbol gcompat lacks (`__res_init`): `config/glibc-shim.c` provides it and is loaded for Stambha only. |
 | **"Online" installer preselected** | The "Offline" one would download about 18 GB of macOS into the user's folder, which on a live system is RAM. "Online" downloads only the boot files (about 0.5 GB); the rest arrives during installation. |
@@ -361,7 +427,7 @@ Completion criteria of the specification:
 | UEFI and Legacy BIOS | yes, both verified in QEMU |
 | boot to RAM, network via DHCP | yes, verified in QEMU |
 | HackMate starts by itself, as root, with no login | yes, verified (preceded by the guide) |
-| ISO under 600-700 MB | yes: about 425 MB |
+| ISO under 600-700 MB | yes: about 580 MB |
 | HackMate within 30-40 seconds | **estimated, not measured**: without KVM, emulation is 10-20 times slower than real hardware (about 2 minutes in the test VM) |
 | errors handled understandably | yes: graphics → text fallback, network guidance, recovery menu if HackMate or the guide close badly |
 | limitations documented | [docs/limitations.md](docs/limitations.md) |
@@ -382,8 +448,9 @@ Completion criteria of the specification:
   the file's SHA-256 checksum is compared with the one published by its
   authors. After that it is Stambha that downloads macOS from Apple's
   servers.
-- The hardware report saved on the stick contains, in `dmi/DMI.bin`, the
-  machine's serial number and UUID.
+- The hardware report saved on the stick does not contain the PC's Windows
+  key (ACPI tables MSDM and SLIC) nor the raw SMBIOS table with the serial
+  number and UUID: those tables are not copied.
 
 ## License
 

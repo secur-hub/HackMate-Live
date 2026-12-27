@@ -3,7 +3,7 @@
 # HackMate-Live
 
 Una chiavetta USB avviabile, leggerissima, che accende il computer e porta
-dritto dentro [HackMate](https://github.com/riftaway7-code/hackmate) – lo
+dritto dentro [HackMate](https://github.com/hackmatelabs/hackmate) – lo
 strumento che prepara la chiavetta di installazione di macOS (OpenCore) su
 misura per un PC – senza installare nulla, senza login, senza comandi.
 
@@ -24,7 +24,8 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
   se il computer rispetta i requisiti di
   [Stambha](https://github.com/garvitsurana271/stambha) e, se lo vuoi,
   prepara la sua chiavetta al posto di quella di HackMate.
-- **Dimensione**: ISO di circa 425 MB.
+- **Dimensione**: ISO di circa 580 MB (con i kext e OpenCore già pronti per
+  HackMate).
 
 ```
  accensione ─► menu di avvio ─► [1 Benvenuto] ─► [2 Internet] ─► [3 Il tuo computer]
@@ -41,6 +42,67 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
 > creazione della sua chiavetta né l'avvio di macOS 27. I dettagli, senza
 > sconti, sono in [docs/limitazioni.md](docs/limitazioni.md).
 
+## Novità della 1.11
+
+Tutte le novità per macOS 27 riguardano la strada sperimentale con Anathema
+(«macOS 27 con Anathema» nella guida) e sono **prove**: leggi
+[docs/limitazioni.md](docs/limitazioni.md) prima di usarle.
+
+- **Anathema più nuovo, con Safari.** La live costruisce macOS 27 con una versione
+  più recente di Anathema (`d7a1104`), che controlla i programmi di sistema con la
+  sua lista di fiducia. In macOS 27 c'è Safari.
+- **macOS prende tutto il disco.** Al primo avvio macOS si allarga da solo nello
+  spazio libero del disco scelto, invece di restare a circa 36 GB.
+- **Driver Intel con Metal.** Nel pulsante «Driver Intel» la live aggiunge il
+  driver Metal di macOS 26, adattato: i programmi e la scrivania possono usare
+  l'accelerazione grafica. Nel simulatore funziona sull'Iris Plus 655 (NUC8) e
+  sulla HD 530; Metal provato nel simulatore anche sulla HD 620 (portatili Kaby
+  Lake), anche con 32 MB riservati. Sulle altre grafiche Intel della tabella, come
+  la UHD 630, usa lo stesso driver ma non è ancora stato provato.
+- **Il primo PC vero.** Su un PC fisso con HD 530 macOS 27 parte con il driver
+  Intel, riconosce il monitor e dichiara «Metal 3». Che la scrivania sia composta
+  davvero con Metal è ancora da confermare.
+- **Rete e audio scelti da soli.** La guida riconosce la scheda di rete via cavo
+  (Intel, Realtek o Killer) e l'audio della scheda madre, e li aggiunge insieme ai
+  driver Intel senza domande in più. L'audio usa IOAudioHDA, che fa le prese
+  della scheda madre e l'HDMI del monitor.
+- **NUC8: rete e audio.** Sul NUC8 la guida aggiunge da sola la rete Intel
+  (I219-V) e l'audio Realtek ALC235 (cuffie, con IOAudioHDA corretto), provati
+  nel simulatore; il caricatore del NUC8 è anche nella chiavetta completa.
+- **Processori.** Di base macOS 27 parte con un solo processore. Il pulsante
+  «Processori» prova una partenza con tutti e, se va bene, la rende fissa.
+- **Problema noto.** Con un solo processore, con questa versione di Anathema,
+  WindowServer (lo schermo di macOS) a volte si ferma poco dopo l'avvio: nel
+  simulatore circa una volta su due. La via d'uscita è «Processori» → «Prova con
+  tutti i processori».
+- **Chiavetta completa con i driver pronti.** La chiavetta con macOS 27 già
+  costruito contiene anche i driver Intel per ogni grafica riconosciuta: si
+  aggiungono senza Internet.
+- **Correzione dei 32 MB.** Sui portatili che riservano alla grafica solo 32 MB
+  (per esempio i Kaby Lake con HD 620) la live adatta il driver da sola; dove la
+  memoria non basta lo dice prima.
+- **OpenGL accelerato (facoltativo).** Dopo la scelta dei driver si può
+  aggiungere il driver OpenGL Intel di macOS 26: i programmi che usano OpenGL
+  disegnano con la grafica invece che con il processore. Provato solo nel
+  simulatore.
+- **Modo «solo EFI».** Per chi ha già macOS installato: HackMate prepara solo la
+  cartella EFI, su una chiavetta FAT32 o in una cartella, senza Recovery e senza
+  formattare nulla. «Controlla una EFI» la verifica senza scrivere.
+- **Schede AMD nel rapporto hardware.** La guida avvisa se la scheda è una RX 580
+  2048SP o una RX 550 «Lexa», che macOS non riconosce da solo, spiega perché la
+  grafica integrata resta senza schermo accanto a una scheda AMD e perché HackMate
+  propone al massimo Ventura sui PC fissi Intel dalla 4ª alla 6ª generazione.
+- **Comandi per le prove.** `hml-cdclk-info` legge l'orologio dello schermo e la
+  memoria grafica di un PC Intel; l'argomento `hml-cdclk=1` (prova, mai provato su
+  un PC vero) serve al 4K a 60 Hz; `hml-salva-vbios` salva la VBIOS di una scheda
+  AMD solo cifrata, sulla tua chiavetta o sul tuo disco e mai in rete. Con 32 MB di
+  memoria grafica la guida spiega fin dove arriva un monitor esterno (2560x1440).
+- **Stambha 0.6.7.** Requisiti e testi aggiornati all'ultima versione (tra le
+  novità: Radeon RX 6000, 7000 e 9000 e il Wi-Fi MT7921).
+- **Correzioni automatiche più sicure.** Sulle chiavette FAT32 la copia dei kext
+  non si ferma più per i permessi dei file. HackMate si scarica dal suo nuovo
+  indirizzo, [hackmatelabs/hackmate](https://github.com/hackmatelabs/hackmate).
+
 ## Uso in tre passi
 
 1. **Procurati la ISO**: scaricala dalla pagina [Releases](../../releases)
@@ -53,7 +115,7 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
 2. **Scrivila su una chiavetta** in modalità immagine (Rufus «DD»,
    balenaEtcher, oppure):
    ```sh
-   sudo dd if=iso/hackmate-live-1.6-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=iso/hackmate-live-1.11-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
    ```
 3. **Avvia il computer dalla chiavetta** e segui la guida.
 
@@ -174,6 +236,7 @@ rootfs-overlay/               file copiati tali e quali nel sistema live
     hmli18n.py, i18n.sh       lingua (italiano/inglese) per Python e per la shell
     hmlsys.py                 rete, Wi-Fi, chiavette, orologio: senza interfaccia
     hmlaudio.py               audio sperimentale per Tahoe: IOAudioHDA al posto di AppleALC
+    hmlcorrezioni.py          difetti noti corretti sulla chiavetta dopo HackMate, schede dei computer riconosciuti
     hmlanathema.py            Anathema costruito dalla live su un'area di lavoro nel disco fisso
     anathema/                 script di costruzione in Alpine (lo stesso della CI) e correzioni
     hwprobe/                  sonda hardware a basso livello
@@ -196,6 +259,7 @@ tests/
   test_guide.py               la guida pilotata come farebbe un utente (anche in inglese)
   test_hmlsys.py              rete, Wi-Fi, chiavette
   test_hmlaudio.py            IOAudioHDA: download, config.plist, ripristino
+  test_hmlcorrezioni.py       correzioni automatiche: cosa cambia, copia di riserva, ripristino
   test_hmlanathema.py         Anathema: area di lavoro, avvio della costruzione, avanzamento
   test_hwprobe_*.py           la sonda hardware su macchine simulate
 .github/workflows/            build della ISO e Release automatiche su GitHub
@@ -278,7 +342,7 @@ e dove qualcosa può fallire c'è sempre un ripiego.
 | Scelta | Perché |
 |---|---|
 | **Una seconda strada, non una sostituzione** | macOS 27 non esiste per x86: HackMate e OpenCore non possono installarlo. [Stambha](https://github.com/garvitsurana271/stambha) (GPL-2.0, costruito su [Stela](https://github.com/tylertms/Stela)) fa un'altra cosa: avvia il macOS per Apple Silicon traducendolo. La guida chiede quale strada seguire dopo il riconoscimento dell'hardware; HackMate resta la scelta predefinita. |
-| **Controllo dei requisiti nella sonda** (`hwprobe/stambha.py`) | Gli stessi fatti letti a basso livello (CPUID, PCI, SMBIOS, variabili EFI, partizioni in `/sys/block`) vengono confrontati con i requisiti pubblicati da Stambha 0.6.6: CPU x86-64-v2, memoria, UEFI, Secure Boot, scheda video (per ID PCI), disco NVMe o AHCI con 60 GB non allocati, rete. L'esito si vede *prima* di cancellare una chiavetta. |
+| **Controllo dei requisiti nella sonda** (`hwprobe/stambha.py`) | Gli stessi fatti letti a basso livello (CPUID, PCI, SMBIOS, variabili EFI, partizioni in `/sys/block`) vengono confrontati con i requisiti pubblicati da Stambha 0.6.7: CPU x86-64-v2, memoria, UEFI, Secure Boot, scheda video (per ID PCI), disco NVMe o AHCI con 60 GB non allocati, rete. L'esito si vede *prima* di cancellare una chiavetta. |
 | **Stambha scaricato al momento, non incluso nella ISO** | Viene aggiornato spesso e pesa 100 MB: una copia inclusa sarebbe presto vecchia. `hml-run-stambha` prende l'ultima versione pubblicata dai suoi autori e ne confronta l'impronta SHA-256 con quella pubblicata accanto al file; se non coincide non lo avvia. |
 | **`gcompat` + `libgcc` + una libreria di una funzione** | Lo strumento è compilato per glibc. Su Alpine gira con gcompat, tranne che per un simbolo che gcompat non ha (`__res_init`): lo fornisce `config/glibc-shim.c`, caricata solo per Stambha. |
 | **Programma di installazione «Online» preselezionato** | Quello «Offline» scaricherebbe circa 18 GB di macOS nella cartella dell'utente, che in un sistema live è la RAM. «Online» scarica solo i file di avvio (circa 0,5 GB); il resto arriva durante l'installazione. |
@@ -367,7 +431,7 @@ Criteri di completamento della specifica:
 | UEFI e Legacy BIOS | sì, verificati entrambi in QEMU |
 | avvio in RAM, rete via DHCP | sì, verificati in QEMU |
 | HackMate parte da solo, come root, senza login | sì, verificato (preceduto dalla guida) |
-| ISO sotto i 600-700 MB | sì: circa 425 MB |
+| ISO sotto i 600-700 MB | sì: circa 580 MB |
 | HackMate entro 30-40 secondi | **stimato, non misurato**: senza KVM l'emulazione è 10-20 volte più lenta dell'hardware reale (circa 2 minuti nella VM di prova) |
 | errori gestiti in modo comprensibile | sì: ripiego grafico → testo, guida per la rete, menu di recupero se HackMate o la guida si chiudono male |
 | limitazioni documentate | [docs/limitazioni.md](docs/limitazioni.md) |
@@ -386,8 +450,9 @@ Criteri di completamento della specifica:
 - Stambha viene scaricato da GitHub solo se scegli la strada per macOS 27;
   l'impronta SHA-256 del file viene confrontata con quella pubblicata dagli
   autori. Poi è Stambha a scaricare macOS dai server Apple.
-- Il rapporto hardware salvato sulla chiavetta contiene, in `dmi/DMI.bin`,
-  numero di serie e UUID della macchina.
+- Il rapporto hardware salvato sulla chiavetta non contiene la chiave di
+  Windows del PC (tabelle ACPI MSDM e SLIC) né la tabella SMBIOS grezza con
+  numero di serie e UUID: quelle tabelle non vengono copiate.
 
 ## Licenza
 

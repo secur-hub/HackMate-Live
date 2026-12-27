@@ -7,6 +7,7 @@
 # 3. Avvia HackMate, passando il profilo hardware corretto dalla sonda a
 #    basso livello se la procedura guidata lo ha preparato.
 # Parametri kernel: hml.noupdate (non aggiornare HackMate).
+# Con --update-only fa solo il punto 1 ed esce.
 
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export HOME=/root
@@ -91,14 +92,30 @@ tune_memory() {
 	fi
 }
 
+mirror() {
+	# Modalità assistita accesa: chi assiste vede anche questo schermo (vedi hmlschermo.py).
+	if [ -e "$RUN/assist/attiva" ]; then
+		python3 "$LIB/hmlschermo.py" "$RUN/assist/schermo.txt" "$@"
+	else
+		"$@"
+	fi
+}
+
 run_hackmate() {
 	set --
 	# Il profilo corretto viene usato solo se la procedura guidata lo ha
 	# preparato e l'utente non lo ha disattivato.
 	[ -s "$RUN/spec.json" ] && [ ! -e "$RUN/spec-disabled" ] && set -- --spec "$RUN/spec.json"
 	cd "$HM" || return 1
-	python3 src/hackmate.py "$@"
+	mirror python3 src/hackmate.py "$@"
 }
+
+# Solo l'aggiornamento, senza avviare HackMate: lo usa il modo «solo EFI» della guida
+# (hmlsoloefi.py), che poi fa lavorare HackMate attraverso il suo src/bridge.py.
+if [ "${1:-}" = "--update-only" ]; then
+	update_hackmate
+	exit 0
+fi
 
 clear
 printf '\n'

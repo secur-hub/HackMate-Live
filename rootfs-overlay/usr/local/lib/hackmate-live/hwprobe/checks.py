@@ -110,8 +110,8 @@ def run_checks(facts: dict, profile: dict | None = None) -> list[dict]:
         except Exception:  # noqa: BLE001
             profile = {}
     out: list[dict] = []
-    for step in (_virtual, _cpu, _hackmate_verdicts, _graphics_extra, _storage_mode, _disks, _firmware, _memory,
-                 _network, _audio, _platform, _probe_errors):
+    for step in (_virtual, _cpu, _hackmate_verdicts, _graphics_extra, _polaris_extra, _storage_mode, _disks,
+                 _firmware, _memory, _network, _audio, _platform, _probe_errors):
         try:
             step(facts, profile, out)
         except Exception as exc:  # noqa: BLE001 - a broken check must not hide the others
@@ -289,6 +289,55 @@ def _graphics_extra(facts, profile, out):
               "video collegate alla scheda NVIDIA (spesso HDMI o DisplayPort) potrebbero non funzionare.").format(
                   name=nvidia.get("name", _("La scheda NVIDIA"))),
             _("Nessuna azione necessaria.")))
+
+
+# AMD cards that no macOS driver takes, checked on the IOPCIMatch lists of Tahoe 26.7.3 (25G342):
+# AMD9500Controller, AMDRadeonX4000 and X4000HWServices take 67C0-67CF, 67D0, 67DF, 67E0-67EF and 67FF.
+_AMD_6FDF = {"6fdf"}                                     # RX 580 2048SP, RX 590 GME (Polaris 20 XL)
+_AMD_LEXA = {"699f", "6987", "6981", "6985", "6995"}     # RX 540/550/550X/640, WX 2100/3100/3200 (Polaris 12/23)
+
+
+def _amd_device_id(gpu: dict) -> str:
+    return str(gpu.get("ids", "")).lower().partition(":")[2]
+
+
+def _polaris_extra(facts, profile, out):
+    gpus = [g for g in facts.get("gpus") or [] if g.get("role") == "dgpu" and g.get("vendor") == "amd"]
+    for gpu in gpus:
+        did = _amd_device_id(gpu)
+        name = gpu.get("device_name") or gpu.get("name") or "AMD"
+        where = gpu.get("oc_path") or _("la scheda video")
+        if did in _AMD_6FDF:
+            out.append(_check(
+                "gpu-amd-6fdf", "warn", _("Radeon RX 580 2048SP: macOS non ha il driver"),
+                _("{name} (id {ids}): è una versione ridotta della RX 580 (o una RX 590 GME). I driver AMD di "
+                  "macOS, fino a Tahoe (26), prendono le RX 570/580/590 con id 67DF ma non questa: macOS "
+                  "partirebbe senza accelerazione grafica, lento e a scatti.").format(name=name, ids=gpu.get("ids")),
+                _("La strada sicura è una RX 570, 580 o 590 normale (id 67DF). Per provare comunque, dopo "
+                  "HackMate aggiungi nel config.plist, in DeviceProperties > Add > {where}, la voce device-id "
+                  "(Data) DF670000: è solo un esperimento, perché il driver rilegge il numero del chip dalla "
+                  "scheda e la comunità riferisce successi soprattutto dopo aver cambiato la VBIOS.").format(
+                      where=where)))
+        elif did in _AMD_LEXA:
+            out.append(_check(
+                "gpu-amd-lexa", "warn", _("Radeon RX 550/540 «Lexa»: serve un cambio di identità"),
+                _("{name} (id {ids}): macOS ha il driver solo per la versione «Baffin» di questa scheda (id 67FF). "
+                  "HackMate non fa il cambio di identità: senza, macOS parte senza accelerazione grafica.").format(
+                      name=name, ids=gpu.get("ids")),
+                _("Dopo HackMate aggiungi nel config.plist, in DeviceProperties > Add > {where}, la voce "
+                  "device-id (Data) FF670000 (cambio provato dalla comunità sulla RX 550).").format(where=where)))
+    igpu = next((g for g in facts.get("gpus") or [] if g.get("role") == "igpu" and g.get("vendor") == "intel"), None)
+    usable = [g for g in gpus if _amd_device_id(g) not in _AMD_6FDF | _AMD_LEXA]
+    gen = int(profile.get("cpu_generation") or 0)
+    if igpu and usable and profile.get("platform") == "desktop" and 6 <= gen <= 10:
+        out.append(_check(
+            "igpu-senza-schermo", "info", _("La grafica integrata resterà senza schermo"),
+            _("{igpu}: con la scheda {card} per i monitor, HackMate configura la grafica integrata «senza "
+              "schermo»: in macOS aiuta solo con i video, e le uscite video della scheda madre restano "
+              "spente.").format(igpu=igpu.get("device_name") or igpu.get("name") or "Intel",
+                                card=usable[0].get("device_name") or usable[0].get("name") or "AMD"),
+            _("Collega i monitor alla scheda AMD. Nel BIOS metti come grafica principale la scheda PCIe (PEG); "
+              "la grafica integrata può restare attiva (voce «iGPU Multi-Monitor») o essere spenta.")))
 
 
 def _storage_mode(facts, profile, out):

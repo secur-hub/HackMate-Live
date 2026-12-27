@@ -14,7 +14,7 @@ on:
       prove:
         description: "Numeri delle prove anathema-prova da cui prendere i file PERSONALE-cifrato-* (separati da spazi)"
         type: string
-        default: "50842167900"
+        default: "51178794578"
 
 permissions:
   contents: read

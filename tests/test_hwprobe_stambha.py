@@ -292,15 +292,17 @@ class Tables(unittest.TestCase):
             self.assertEqual(stambha.gpu_class(self.gpu(ids)), "no", ids)
 
     def test_amd_cards(self):
-        self.assertEqual(stambha.gpu_class(self.gpu("1002:73ff", "Navi 23 [Radeon RX 6600/6600 XT/6600M]")),
-                         "experimental")
-        self.assertEqual(stambha.gpu_class(self.gpu("1002:744c", "Navi 31 [Radeon RX 7900 XT/7900 XTX]")),
-                         "experimental")
-        self.assertEqual(stambha.gpu_class(self.gpu("1002:7550", "Navi 48 [Radeon RX 9070/9070 XT]")), "experimental")
+        # 0.6.7: Radeon RX 6000, 7000 and 9000 work
+        self.assertEqual(stambha.gpu_class(self.gpu("1002:73ff", "Navi 23 [Radeon RX 6600/6600 XT/6600M]")), "ok")
+        self.assertEqual(stambha.gpu_class(self.gpu("1002:744c", "Navi 31 [Radeon RX 7900 XT/7900 XTX]")), "ok")
+        self.assertEqual(stambha.gpu_class(self.gpu("1002:7550", "Navi 48 [Radeon RX 9070/9070 XT]")), "ok")
+        self.assertEqual(stambha.gpu_class(self.gpu("1002:7590", "Navi 44 [Radeon RX 9060 XT]")), "ok")
         self.assertEqual(stambha.gpu_class(self.gpu("1002:67df", "Ellesmere [Radeon RX 470/480/570/580]")), "no")
         self.assertEqual(stambha.gpu_class(self.gpu("1002:731f", "Navi 10 [Radeon RX 5600 OEM/5600 XT / 5700/5700 XT]")),
                          "no")
-        self.assertEqual(stambha.gpu_class(self.gpu("1002:1681", "Rembrandt [Radeon 680M]", role="igpu")), "no")
+        # 0.6.7: Ryzen built-in graphics are experimental
+        self.assertEqual(stambha.gpu_class(self.gpu("1002:1681", "Rembrandt [Radeon 680M]", role="igpu")),
+                         "experimental")
 
     def test_intel_graphics(self):
         self.assertEqual(stambha.gpu_class(self.gpu("8086:9a49", "TigerLake-LP GT2 [Iris Xe Graphics]", "igpu"), 11),
@@ -317,7 +319,10 @@ class Tables(unittest.TestCase):
             ("8086:51f0", "Alder Lake-P PCH CNVi WiFi"): "depends",
             ("8086:a0f0", "Wireless-AC 9560"): "no",
             ("8086:2723", "Wi-Fi 6 AX200"): "experimental",
-            ("14c3:7961", "MT7921"): "experimental",
+            ("14c3:7961", "MT7921"): "works",                # working since 0.6.7
+            ("8086:272b", "Wi-Fi 7 BE200"): "experimental",   # new in 0.6.7
+            ("8086:3166", "Dual Band Wireless-AC 3165"): "option",
+            ("8086:3165", "Wireless 3165"): "no",
             ("10ec:b852", "RTL8852BE"): "experimental",      # driver since 0.6.6
             ("14c3:7920", "MT7920"): "experimental",
             ("14e4:43a3", "BCM4350 802.11ac"): "experimental",
@@ -328,6 +333,24 @@ class Tables(unittest.TestCase):
         }
         for (ids, name), expected in cases.items():
             self.assertEqual(stambha.wifi_class({"ids": ids, "device_name": name})[0], expected, (ids, name))
+
+
+class Stambha067(StambhaCase):
+    def radeon(self, m):
+        m.pci("09:00.0", 0x1002, 0x73ff, 0x030000, parent="00:03.1", driver="amdgpu", boot_vga=True)
+
+    def test_radeon_rx6000_is_supported(self):
+        result, by_id, _ = self.assess(fx.build_desktop_ryzen, self.radeon)
+        self.assertEqual(by_id["stambha-gpu"]["level"], "ok")
+        self.assertIn("Radeon", by_id["stambha-gpu"]["detail"])
+        self.assertNotEqual(result["verdict"], "experimental")
+
+    def test_ac3165_needs_its_boot_option(self):
+        wifi = {"pci": [{}], "network": {"wifi": [{"ids": "8086:3166", "device_name": "Dual Band Wireless-AC 3165"}]}}
+        out = []
+        stambha._network(wifi, {}, out)
+        item = next(i for i in out if i["id"] == "stambha-wifi")
+        self.assertIn("--intel-wifi-7000", item["detail"])
 
 
 class Robustness(StambhaCase):

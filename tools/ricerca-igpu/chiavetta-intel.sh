@@ -4,15 +4,47 @@
 # AppleIntelKBLGraphicsFramebuffer con HMLGraficaIntel; e AppleIntelKBLGraphics).
 # Il sistema (il disco con macOS 27) non cambia. Si esegue come root in alpine:3.25, con:
 #   /hml       rootfs-overlay/usr/local/lib/hackmate-live/anathema (le nostre patch al codice ufficiale)
-#   /ricerca   tools/ricerca-igpu
+#   /ricerca   tools/ricerca-igpu (HML_RICERCA: un'altra cartella con HMLGraficaIntel e memoria-kbl.py; nella live è /hml/intel)
 #   /work/m27  la copia aperta (costruisci-in-alpine.sh importa): stick/stick.img e target_uuid
 # LICENZE_APPLE=AGREE: si scaricano i KDK e le intestazioni del kernel dall'SDK di Apple.
+# La usano la prova nel simulatore (prova-igpu-macos.yml) e la live (costruisci-in-alpine.sh intel). Si può fermare e
+# rilanciare: quello che è già scaricato per intero non si riscarica, e la chiavetta si sostituisce solo alla fine.
 # Risultato: /work/m27/stick/stick.img sostituita (la vecchia resta in stick.img.originale) e /work/kcbuild-intel.log.
+#
+# HML_AUDIO (spento se vuoto, 0 o no): chi guida il controller audio HDA del chipset. Un solo driver per volta, perché
+# sullo stesso controller stanno sia il codec analogico (Realtek, all'indirizzo 0) sia quello HDMI della grafica Intel.
+#   ioaudiohda          IOAudioHDA 2.0.0 (chris1111, GPL-3.0) compilato qui dal sorgente con la correzione
+#                       ioaudiohda-grafica.patch (ioaudiohda-compila.sh, stessa cartella /work/kci e stesso SDK), più
+#                       IOAudioFamily nella collezione: analogico e HDMI insieme. Il kext resta nella chiavetta, non si
+#                       pubblica. HML_IOAUDIOHDA_KEXT=CARTELLA usa invece un IOAudioHDA.kext già pronto (solo prove).
+#   1 o anathemahda     AnathemaHDA di Anathema (M27_HDA=1): solo l'analogico, l'HDMI resta muto.
+#   gfxhda              solo prove: AppleGFXHDA di Tahoe (audio HDMI/DP dei Mac), con IOAudioFamily di macOS 27.
+# HML_AUDIO_ANALISI=1 (solo prove): prima l'analisi a tavolino dei driver di Tahoe sull'audio (audio-hdmi.py, nomi e numeri).
 set -euo pipefail
 REV=${ANATHEMA_REV:?serve ANATHEMA_REV}
 [ "${LICENZE_APPLE:-}" = AGREE ] || { echo "serve LICENZE_APPLE=AGREE"; exit 3; }
 W=/work/kci
+RICERCA=${HML_RICERCA:-/ricerca}
 log() { echo "=== [$(date +%H:%M:%S)] $*"; }
+# il driver audio, controllato subito: due driver per lo stesso controller non vanno
+AUDIO=
+for a in ${HML_AUDIO//,/ }; do
+	case $a in
+		0|no) ;;
+		ioaudiohda|gfxhda) AUDIO="$AUDIO $a" ;;
+		1|anathemahda) AUDIO="$AUDIO anathemahda" ;;
+		*) echo "HML_AUDIO sconosciuto: $a (ioaudiohda, anathemahda o 1, oppure vuoto)"; exit 3 ;;
+	esac
+done
+[ "${M27_HDA:-0}" != 1 ] || AUDIO="$AUDIO anathemahda"
+AUDIO=$(printf '%s\n' $AUDIO | sort -u | tr '\n' ' ' | sed 's/ $//')
+case $AUDIO in
+	*" "*) echo "HML_AUDIO: un solo driver audio per volta, non «$AUDIO». IOAudioHDA e AnathemaHDA vogliono tutti e due"
+	       echo "il controller HDA del chipset (codec analogico e codec HDMI sono sullo stesso controller): scegline uno."
+	       exit 3 ;;
+esac
+unset M27_HDA
+case ${HML_RETE:-0} in 0|1|re|alc) ;; *) echo "HML_RETE sconosciuto: $HML_RETE (0, 1, re o alc)"; exit 3 ;; esac
 mkdir -p "$W"
 
 log "pacchetti"
@@ -30,10 +62,6 @@ for pt in /hml/patches/"${REV:0:7}"/*.patch; do
 	[ -f "$pt" ] || continue
 	git -C "$W/src" apply "$pt" && echo "patch: $(basename "$pt")"
 done
-# solo prove: l'identità di un Mac (proposta per B, anathema-identita.patch) quando gli argomenti di avvio la chiedono
-case " ${HML_XARGS:-} " in
-	*" anacpi_model="*|*" anacpi_board="*) git -C "$W/src" apply /ricerca/anathema-identita.patch && echo "patch: anathema-identita.patch (prova)" ;;
-esac
 cd "$W/src"
 
 log "Rust"
@@ -44,20 +72,61 @@ cargo build -q --release --locked -p anathema-media -p anathema-kc
 AM=$W/src/target/release/anathema-media
 
 log "intestazioni del kernel (SDK di Apple)"
-[ -d "$W/sdk/MacOSX.sdk" ] || python3 -I tools/m27/kext/fetch_kernel_headers.py --accept-license --dest "$W/sdk"
+if [ ! -f "$W/.fatto-sdk" ]; then     # senza il segno: mai scaricate, o scaricate a metà
+	rm -rf "$W/sdk"
+	python3 -I tools/m27/kext/fetch_kernel_headers.py --accept-license --dest "$W/sdk"
+	: >"$W/.fatto-sdk"
+fi
 
 # il KDK del kernel della copia (builds.conf della versione di Anathema; prima di quel file la beta 26C5056a)
 K27=$(sed -n 's/^M27_KDK_BUILD=//p' tools/m27/r273/pipeline/builds.conf 2>/dev/null); K27=${K27:-26C5056a}
 log "KDK di macOS 27.3 ($K27) e di Tahoe (25G342)"
 for b in $K27 25G342; do
-	if [ ! -d "$W/kdk/k_$b/kdk_files/System" ]; then
+	if [ ! -f "$W/.fatto-kdk-$b" ]; then
+		mkdir -p "$W/kdk"
+		rm -rf "$W/kdk/k_$b"
+		# dopo una costruzione completa nella live il KDK di macOS 27 c'è già
+		if [ "$b" = "$K27" ] && [ -f /work/m27/.fatto-kdk ] && [ -d "/work/m27/kdk/k_$b/kdk_files/System" ]; then
+			ln -s "/work/m27/kdk/k_$b" "$W/kdk/k_$b"
+			: >"$W/.fatto-kdk-$b"
+			continue
+		fi
+		rm -f "$W/kdk"/*"_$b.dmg"
 		"$AM" kdk fetch "$b" --out "$W/kdk" | tail -1
 		dmg=$(ls "$W/kdk"/*"_$b.dmg")
-		rm -rf "$W/kdk/k_$b/kdk_files"
 		"$AM" kdk extract "$dmg" "$W/kdk/k_$b/kdk_files" | tail -1
 		rm -f "$dmg"
+		: >"$W/.fatto-kdk-$b"
 	fi
 done
+if [ -n "$AUDIO" ] && [ "${HML_AUDIO_ANALISI:-0}" = 1 ]; then
+	log "audio HDMI: cosa c'è nei KDK e cosa fanno i driver dello schermo di Tahoe (solo nomi e numeri)"
+	apk add -q --no-cache py3-capstone llvm >/dev/null || true
+	{ python3 -I "$RICERCA/audio-hdmi.py" kext "$W/kdk/k_25G342/kdk_files/System/Library/Extensions" \
+		"$W/kdk/k_$K27/kdk_files/System/Library/Extensions"
+	  for fbk in AppleIntelCFLGraphicsFramebuffer AppleIntelKBLGraphicsFramebuffer; do
+		python3 -I "$RICERCA/audio-hdmi.py" fb "$W/kdk/k_25G342/kdk_files/System/Library/Extensions/$fbk.kext/Contents/MacOS/$fbk"
+	  done
+	  # AppleGFXHDA c'è nel KDK di Tahoe e non in quello di macOS 27: che cosa prende e che cosa chiede
+	  G=$W/kdk/k_25G342/kdk_files/System/Library/Extensions/AppleGFXHDA.kext
+	  python3 -I "$RICERCA/audio-hdmi.py" plist "$G" "--c'è" "$W/kdk/k_$K27/kdk_files/System/Library/Extensions" \
+		"$W/kdk/k_25G342/kdk_files/System/Library/Extensions"
+	  python3 -I "$RICERCA/audio-hdmi.py" fb --cerca 'Intel|AGDC|ELD|Eld|Framebuffer|8086|HDMI|Hdmi|DisplayPort|Codec' "$G/Contents/MacOS/AppleGFXHDA"
+	  for fbk in AppleIntelCFLGraphicsFramebuffer AppleIntelKBLGraphicsFramebuffer; do
+		python3 -I "$RICERCA/audio-hdmi.py" plist "$W/kdk/k_25G342/kdk_files/System/Library/Extensions/$fbk.kext" | grep -v personalità
+	  done; } > /work/audio-statico.txt 2>&1 || true
+	echo "analisi a tavolino: $(wc -l < /work/audio-statico.txt) righe in /work/audio-statico.txt"
+fi
+# IOAudioHDA dal sorgente con la correzione della grafica: qui ci sono già Anathema (anathema-kextld) e l'SDK con
+# Kernel.framework, che servono a compilarlo. Il sorgente si scarica da GitHub a un commit fissato.
+if [ "$AUDIO" = ioaudiohda ]; then
+	if [ -n "${HML_IOAUDIOHDA_KEXT:-}" ]; then
+		[ -f "$HML_IOAUDIOHDA_KEXT/Contents/MacOS/IOAudioHDA" ] || { echo "manca $HML_IOAUDIOHDA_KEXT"; exit 3; }
+		log "IOAudioHDA già pronto: $HML_IOAUDIOHDA_KEXT"
+	else
+		HML_RICERCA=$RICERCA bash "$RICERCA/ioaudiohda-compila.sh"
+	fi
+fi
 # HML_MODELLO: cfl (Coffee Lake, i NUC8: driver dello schermo CFL) oppure skl (Skylake, per esempio HD 530: driver
 # dello schermo KBL). HML_GRAFICA_INTEL=0 lascia fuori HMLGraficaIntel (prove senza).
 MODELLO=${HML_MODELLO:-cfl}
@@ -106,10 +175,20 @@ for port in sorted(set(ports)):
 open(p, "wb").write(d)
 PYEND
 fi
+# HML_MEMORIA=19,9: per i portatili con solo 32 MB riservati alla grafica (molti Dell), la piattaforma 0x59160000 chiede
+# 19 MB di «stolen» e, se si può scrivere, 9 di «fbmem» invece di 34 e 0 (memoria-kbl.py). Vuota: il driver resta com'è.
+# La live la sceglie da sola (hwprobe/igpu.py driver_memory). Se la correzione non riesce ci si ferma qui.
+if [ -n "${HML_MEMORIA:-}" ]; then
+	[ "$MODELLO" = skl ] && [ "${HML_IGPU:-}" = 59160000 ] || { echo "HML_MEMORIA vale solo con HML_MODELLO=skl e HML_IGPU=59160000"; exit 3; }
+	log "meno memoria riservata per la grafica"
+	apk add -q --no-cache py3-capstone >/dev/null
+	python3 -I "$RICERCA/memoria-kbl.py" "$W/intel/AppleIntelKBLGraphicsFramebuffer.kext/Contents/MacOS/AppleIntelKBLGraphicsFramebuffer" \
+		--stolen "${HML_MEMORIA%,*}" --fbmem "${HML_MEMORIA#*,}" 2>&1 | tee /work/memoria-kbl.txt
+fi
 # HMLGraficaIntel: per Skylake l'identità Kaby Lake, per i NUC8 il convertitore LSPCON in PCON (HDMI 2.0)
 if [ "${HML_GRAFICA_INTEL:-1}" = 1 ]; then
 	log "HMLGraficaIntel"
-	rm -rf "$W/hmlgi" && cp -R /ricerca/HMLGraficaIntel "$W/hmlgi"
+	rm -rf "$W/hmlgi" && cp -R "$RICERCA/HMLGraficaIntel" "$W/hmlgi"
 	SDK=$W/sdk/MacOSX.sdk KEXTLD=$W/src/target/release/anathema-kextld bash tools/m27/kext/portable/build.sh "$W/hmlgi"
 	cp -R "$W/hmlgi/HMLGraficaIntel.kext" "$W/intel/"
 	ROOTS="$ROOTS org.hackmate-live.grafica-intel"
@@ -167,28 +246,147 @@ log "passo 70 con i driver Intel"
 M=$W/m27
 mkdir -p "$M/deb"
 cp /work/m27/target_uuid "$M/target_uuid"
-mcopy -n -i /work/m27/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI "$W/BOOTX64.EFI"
+# Caricatore: di solito quello della copia (HML_CARICATORE=copia). Con una versione di Anathema diversa da quella della
+# copia (solo prove, come in prova/a28) si costruisce quello della versione (HML_CARICATORE=nuovo): dal loro main di
+# dicembre caricatore e AnathemaAMFI vanno in coppia (il caricatore rifiuta una collezione in cui AnathemaAMFI non prende
+# il controllo dell'interfaccia AMFI), quindi un caricatore 0.1.0 con una collezione del main non è una coppia provata.
+CARICATORE=
+if [ "${HML_CARICATORE:-copia}" = copia ]; then
+	mcopy -n -i /work/m27/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI "$W/BOOTX64.EFI"
+	CARICATORE=$W/BOOTX64.EFI
+else
+	log "caricatore costruito da Anathema $REV (non quello della copia)"
+fi
 P=tools/m27/r273/pipeline
 sed -i -e 's|--ext "$S/ext_ana" --ext "$KDK273/Extensions"|--ext "$S/ext_ana" --ext "$INTEL_EXT" --ext "$KDK273/Extensions"|' \
 	-e "s|com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel|com.apple.AppleGraphicsDeviceControl $ROOTS net.summyt.anathema.accel|" \
 	"$P/70-stick-portable.sh"
 grep -q 'INTEL_EXT' "$P/70-stick-portable.sh" && grep -q 'AppleIntelKBLGraphics' "$P/70-stick-portable.sh" \
 	|| { echo "il passo 70 di questa versione non ha la riga di kcbuild attesa"; exit 4; }
-# HML_RETE=1: la rete Ethernet di Anathema (M27_NET=1: IONetworkingFamily e AnathemaGbE, che guida le Intel I217,
-# I218, I219 e la 82574L), sperimentale e spenta in partenza
-[ "${HML_RETE:-0}" = 1 ] && { export M27_NET=1; log "rete Ethernet accesa (M27_NET=1)"; }
+# HML_AUDIO=ioaudiohda (o gfxhda): IOAudioHDA e IOAudioFamily (anche fra le radici: IOAudioHDA la aspetta in memoria)
+# con IOAudioFamily corretta per l'entitlement, come chiavetta-e4.sh. HML_AUDIO=anathemahda: M27_HDA=1, lo fa il passo 70.
+case $AUDIO in
+	ioaudiohda|gfxhda)
+		TERZI_EXT=$W/terzi; rm -rf "$TERZI_EXT"; mkdir -p "$TERZI_EXT"
+		if [ "$AUDIO" = gfxhda ]; then
+			cp -R "$W/kdk/k_25G342/kdk_files/System/Library/Extensions/AppleGFXHDA.kext" "$TERZI_EXT/"; AUD=com.apple.driver.AppleGFXHDA
+		else
+			cp -R "${HML_IOAUDIOHDA_KEXT:-/work/terzi/IOAudioHDA.kext}" "$TERZI_EXT/IOAudioHDA.kext"; AUD=com.chris1111.IOAudioHDA
+		fi
+		sed -i -e 's|--ext "$INTEL_EXT"|--ext "$INTEL_EXT" --ext "$TERZI_EXT"|' \
+			-e "s|$ROOTS net.summyt.anathema.accel|$ROOTS com.apple.iokit.IOAudioFamily $AUD net.summyt.anathema.accel|" \
+			-e 's|$NET_OVR \\|$NET_OVR --override com.apple.iokit.IOAudioFamily=$S/ext_ovr/IOAudioFamily.kext \\|' \
+			"$P/70-stick-portable.sh"
+		grep -q 'TERZI_EXT' "$P/70-stick-portable.sh" && grep -q "$AUD" "$P/70-stick-portable.sh" &&
+			grep -q 'IOAudioFamily=$S/ext_ovr' "$P/70-stick-portable.sh" || { echo "driver audio non messo nel passo 70"; exit 4; }
+		export TERZI_EXT
+		log "audio: $AUD e IOAudioFamily nella collezione" ;;
+	anathemahda) export M27_HDA=1; log "audio: AnathemaHDA (M27_HDA=1), solo l'analogico" ;;
+esac
+# HML_RETE: la rete Ethernet di Anathema, sperimentale e spenta in partenza. 1 = M27_NET=1 (IONetworkingFamily e
+# AnathemaEM, che guida le Intel I217, I218, I219, 82574L...); re = in più AnathemaRE (M27_NET_RE=1: Realtek
+# RTL8111/8168, 8136...); alc = in più AnathemaALC (M27_NET_ALC=1: Killer E2200/E2400/E2500, Atheros AR816x/817x).
+# La guida della live lo sceglie dagli ID PCI (hwprobe/igpu.py ethernet_anathema).
+case ${HML_RETE:-0} in
+	0) ;;
+	1) export M27_NET=1; log "rete Ethernet accesa (M27_NET=1)" ;;
+	re) export M27_NET=1 M27_NET_RE=1; log "rete Ethernet Realtek accesa (M27_NET=1 M27_NET_RE=1)" ;;
+	alc) export M27_NET=1 M27_NET_ALC=1; log "rete Ethernet Killer/Atheros accesa (M27_NET=1 M27_NET_ALC=1)" ;;
+esac
+# HML_CPUS: quanti processori usa macOS. Vuoto o 1 = come sempre (il passo 70 mette cpus=1: un solo thread); 0 o tutti
+# = niente cpus= (M27_CPUS=0 del passo 70: partono tutti i processori); un numero N = cpus=N (al massimo N processori).
+# Gli stessi valori di costruisci-in-alpine.sh (cpu_valore). Il kernel prende la prima occorrenza di cpus=, quindi non
+# basta aggiungerlo in HML_XARGS: si toglie quello del passo 70.
+case "${HML_CPUS:-}" in tutti|all) HML_CPUS=0 ;; 1) HML_CPUS= ;; esac
+case "${HML_CPUS:-}" in
+	'') ;;
+	*[!0-9]*) echo "HML_CPUS deve essere vuoto, 1, 0, tutti o un numero (non «$HML_CPUS»)"; exit 3 ;;
+	*) export M27_CPUS=0; log "processori: $([ "$HML_CPUS" = 0 ] && echo "tutti (niente cpus=)" || echo "cpus=$HML_CPUS") (M27_CPUS=0)" ;;
+esac
+# Anathema dal main d7a1104 in poi (084301ec, 6f737459, 9c4f920b): la collezione porta dentro AnathemaAMFI la lista dei
+# programmi di sistema (trust cache) del disco installato, e il caricatore nuovo non avvia una collezione con il posto
+# per la lista vuoto. Il passo 70 la prende da $WORK/trustcache.bin. Come `anathema-core collection --installed-xkc`,
+# la si prende dalla collezione della copia (stick.img); se lì non c'è, da /work/m27/trustcache.bin (passo 81 o 83).
+# Una copia fatta con una versione di prima non ha lista: allora M27_TRUST_CACHE=0 (anx_no_trust_list=1 in xargs.txt),
+# come per una costruzione senza lista voluta. Le versioni di prima non hanno stick_list_args e restano come prima.
+NUOVA=0; CON_LISTA=0; STESSA=0
+grep -q 'stick_list_args' "$P/70-stick-portable.sh" && NUOVA=1
+# Caricatore e collezione in coppia (come prova/f2): il caricatore della copia deve essere della stessa generazione del
+# passo 70. Quello nuovo (d7a1104 in poi) conosce anx_no_trust_list e rifiuta una collezione senza lista; quello di
+# prima non sa niente della lista. Una coppia mista non è mai stata provata: ci si ferma prima di scrivere.
+if [ -n "$CARICATORE" ]; then
+	caricatore_nuovo=0; grep -aq 'anx_no_trust_list' "$CARICATORE" && caricatore_nuovo=1
+	if [ $NUOVA = 1 ] && [ $caricatore_nuovo = 0 ]; then
+		echo "il caricatore della copia è di una versione di Anathema più vecchia di $REV: con la collezione nuova non va." \
+			"Serve una copia fatta con la stessa versione"; exit 6
+	fi
+	if [ $NUOVA = 0 ] && [ $caricatore_nuovo = 1 ]; then
+		echo "il caricatore della copia è di una versione di Anathema più nuova di $REV: rifiuterebbe questa collezione." \
+			"Serve una copia fatta con la stessa versione"; exit 6
+	fi
+fi
+if [ $NUOVA = 1 ]; then
+	log "lista dei programmi di sistema (Anathema nuovo)"
+	ORIG=/work/m27/stick/stick.img
+	[ -f /work/m27/stick/stick.img.originale ] && ORIG=/work/m27/stick/stick.img.originale
+	mcopy -n -i "$ORIG" ::/anathema/xkc.bin "$W/installata.bin"
+	rm -f "$M/trustcache.bin"
+	rc=0; python3 -I "$RICERCA/collezione-anathema.py" lista "$W/installata.bin" "$M/trustcache.bin" || rc=$?
+	[ $rc = 0 ] && STESSA=1     # la collezione della copia è di questa generazione (ha la lista)
+	if [ $rc = 2 ] && [ -s /work/m27/trustcache.bin ]; then
+		cp /work/m27/trustcache.bin "$M/trustcache.bin"; rc=0
+		echo "lista presa da /work/m27/trustcache.bin"
+	fi
+	case $rc in
+		0) "$AM" trust-cache-info "$M/trustcache.bin" --uuid "$(head -n1 "$M/target_uuid" | tr -d '[:space:]')" \
+				|| { echo "la lista non è di questo disco (target_uuid): ci si ferma"; exit 6; }
+			CON_LISTA=1 ;;
+		2) echo "la copia è di una versione di prima, senza lista: chiavetta senza lista (M27_TRUST_CACHE=0)"
+			export M27_TRUST_CACHE=0 ;;
+		*) echo "la lista della copia è vuota o rovinata: macOS si fermerebbe alla schermata di accesso, ci si ferma"; exit 6 ;;
+	esac
+fi
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sdk/MacOSX.sdk \
-	LOADER_EFI=$W/BOOTX64.EFI INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
+	INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
+if [ -n "$CARICATORE" ]; then export LOADER_EFI=$CARICATORE; else unset LOADER_EFI; fi
 (cd "$P" && ./70-stick-portable.sh)
 cp "$M/stick/kcbuild.log" /work/kcbuild-intel.log
 grep -c AppleIntel "$M/stick/xkc_raw.bin.map" | sed 's/^/driver Intel nella collezione: /'
+if [ -n "$AUDIO" ]; then
+	grep -i -E 'audio|hda' "$M/stick/xkc_raw.bin.map" | awk '{print "audio nella collezione: " $1, $2, $3}' | sort -u | head -20 || true
+	if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -qiE 'IOAudioHDA|AnathemaHDA|AppleGFXHDA'; then
+		echo "simboli non risolti nel driver audio"; exit 5
+	fi
+fi
 if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -q AppleIntel; then
 	echo "simboli non risolti nei driver Intel"; exit 5
 fi
+# Anathema nuovo: la regola di 61b2b397 (anathema-core collection rifiuta un insieme di driver a cui manca un kext che il
+# sistema installato usa; senza il kext della sandbox launchd riavvia il PC). Il passo 70 non la applica, la si controlla
+# qui: ogni kext della collezione della copia deve esserci anche nella nostra, quelli di Apple nella stessa versione.
+# Con una collezione della copia della stessa generazione (con la lista) è un errore; con una di prima solo un avviso.
+if [ $NUOVA = 1 ]; then
+	rc=0; python3 -I "$RICERCA/collezione-anathema.py" confronta "$W/installata.bin" "$M/stick/xkc.bin" || rc=$?
+	if [ $rc != 0 ]; then
+		[ $STESSA = 1 ] && { echo "alla collezione con i driver Intel mancano kext della copia: ci si ferma"; exit 7; }
+		echo "attenzione: la copia è di un'altra versione di Anathema, i kext che mancano sono attesi"
+	fi
+	if [ $CON_LISTA = 1 ]; then
+		python3 -I "$RICERCA/collezione-anathema.py" lista "$M/stick/xkc.bin" "$W/lista-nuova.bin" >/dev/null &&
+			cmp -s "$W/lista-nuova.bin" "$M/trustcache.bin" ||
+			{ echo "la lista dei programmi di sistema non è arrivata intera nella collezione nuova"; exit 7; }
+		echo "la lista dei programmi di sistema della copia è nella collezione nuova"
+	fi
+fi
 # argomenti di avvio in più per macOS (prove: per esempio io=0x7 per il registro dell'avvio dei driver)
-if [ -n "${HML_XARGS:-}" ]; then
+if [ -n "${HML_XARGS:-}" ] || [ -n "${HML_CPUS:-}" ]; then
 	cur=$(mcopy -n -i "$M/stick/stick.img" ::/anathema/xargs.txt -)
-	printf '%s %s' "$cur" "$HML_XARGS" > "$W/xargs.txt"
+	# HML_CPUS: ogni cpus= rimasto si toglie (anche con un passo 70 che non conosce M27_CPUS), poi cpus=N se N > 0
+	if [ -n "${HML_CPUS:-}" ]; then
+		cur=$(printf '%s' "$cur" | tr ' ' '\n' | { grep -v '^cpus=' || true; } | tr '\n' ' ' | sed 's/ *$//')
+		[ "$HML_CPUS" = 0 ] || cur="$cur cpus=$HML_CPUS"
+	fi
+	printf '%s%s' "$cur" "${HML_XARGS:+ $HML_XARGS}" > "$W/xargs.txt"
 	mcopy -o -i "$M/stick/stick.img" "$W/xargs.txt" ::/anathema/xargs.txt
 	echo "xargs.txt: $(mcopy -n -i "$M/stick/stick.img" ::/anathema/xargs.txt -)"
 fi
@@ -198,6 +396,11 @@ if [ -n "${HML_IGPU:-}" ]; then
 	mcopy -o -i "$M/stick/stick.img" "$W/xigpu" ::/anathema/xigpu
 	echo "xigpu: $(mcopy -n -i "$M/stick/stick.img" ::/anathema/xigpu -)"
 fi
-[ -f /work/m27/stick/stick.img.originale ] || cp /work/m27/stick/stick.img /work/m27/stick/stick.img.originale
-cp "$M/stick/stick.img" /work/m27/stick/stick.img
+# copia e poi cambio di nome: se ci si ferma qui a metà, non resta mai una chiavetta incompleta
+if [ ! -f /work/m27/stick/stick.img.originale ]; then
+	cp /work/m27/stick/stick.img /work/m27/stick/originale.tmp
+	mv /work/m27/stick/originale.tmp /work/m27/stick/stick.img.originale
+fi
+cp "$M/stick/stick.img" /work/m27/stick/nuova.tmp
+mv /work/m27/stick/nuova.tmp /work/m27/stick/stick.img
 log "fatto: chiavetta con i driver Intel in /work/m27/stick/stick.img"

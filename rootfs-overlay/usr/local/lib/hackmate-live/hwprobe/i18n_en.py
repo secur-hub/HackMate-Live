@@ -21,6 +21,10 @@ EN: dict[str, str] = {
         "INTEL GRAPHICS (for the research on Tahoe's drivers in macOS 27)",
     "Scheda: 8086:{dev} (sottosistema {sv}:{sd}, revisione {rev})":
         "Device: 8086:{dev} (subsystem {sv}:{sd}, revision {rev})",
+    "Memoria riservata dal BIOS alla grafica: {mb} MB (GGC {ggc})":
+        "Memory the BIOS reserves for the graphics: {mb} MB (GGC {ggc})",
+    "ATTENZIONE: sono meno di {mb} MB. Se il BIOS ha la voce DVMT, conviene alzarla: ai driver di Apple può non bastare.":
+        "WARNING: that is less than {mb} MB. If the BIOS has a DVMT setting, raise it: Apple's drivers may need more.",
     "Tabella video del BIOS non letta: {what}": "BIOS video table not read: {what}",
     "Tabella video del BIOS: versione {ver} (OpRegion {op}, {src})": "BIOS video table: version {ver} (OpRegion {op}, {src})",
     "canale AUX {aux}": "AUX channel {aux}",
@@ -212,6 +216,42 @@ EN: dict[str, str] = {
         "{name}: macOS will only use the Intel integrated graphics. Video outputs wired to the NVIDIA card "
         "(often HDMI or DisplayPort) may not work.",
 
+    # ------------------------------------------------------------------ checks.py: Polaris and headless iGPU
+    "la scheda video": "the graphics card",
+    "Radeon RX 580 2048SP: macOS non ha il driver": "Radeon RX 580 2048SP: macOS has no driver for it",
+    "{name} (id {ids}): è una versione ridotta della RX 580 (o una RX 590 GME). I driver AMD di "
+    "macOS, fino a Tahoe (26), prendono le RX 570/580/590 con id 67DF ma non questa: macOS "
+    "partirebbe senza accelerazione grafica, lento e a scatti.":
+        "{name} (id {ids}): it is a cut-down RX 580 (or an RX 590 GME). The AMD drivers of macOS, up to "
+        "Tahoe (26), take the RX 570/580/590 with id 67DF but not this one: macOS would start without "
+        "graphics acceleration, slow and choppy.",
+    "La strada sicura è una RX 570, 580 o 590 normale (id 67DF). Per provare comunque, dopo "
+    "HackMate aggiungi nel config.plist, in DeviceProperties > Add > {where}, la voce device-id "
+    "(Data) DF670000: è solo un esperimento, perché il driver rilegge il numero del chip dalla "
+    "scheda e la comunità riferisce successi soprattutto dopo aver cambiato la VBIOS.":
+        "The safe way is a regular RX 570, 580 or 590 (id 67DF). To try anyway, after HackMate add to "
+        "config.plist, under DeviceProperties > Add > {where}, the key device-id (Data) DF670000: it is only an "
+        "experiment, because the driver reads the chip number back from the card, and the community reports "
+        "success mostly after changing the VBIOS.",
+    "Radeon RX 550/540 «Lexa»: serve un cambio di identità": "Radeon RX 550/540 \"Lexa\": needs an identity change",
+    "{name} (id {ids}): macOS ha il driver solo per la versione «Baffin» di questa scheda (id 67FF). "
+    "HackMate non fa il cambio di identità: senza, macOS parte senza accelerazione grafica.":
+        "{name} (id {ids}): macOS only has a driver for the \"Baffin\" version of this card (id 67FF). "
+        "HackMate does not change the identity: without it, macOS starts without graphics acceleration.",
+    "Dopo HackMate aggiungi nel config.plist, in DeviceProperties > Add > {where}, la voce "
+    "device-id (Data) FF670000 (cambio provato dalla comunità sulla RX 550).":
+        "After HackMate add to config.plist, under DeviceProperties > Add > {where}, the key device-id "
+        "(Data) FF670000 (change tested by the community on the RX 550).",
+    "La grafica integrata resterà senza schermo": "The integrated graphics will have no screen",
+    "{igpu}: con la scheda {card} per i monitor, HackMate configura la grafica integrata «senza "
+    "schermo»: in macOS aiuta solo con i video, e le uscite video della scheda madre restano "
+    "spente.":
+        "{igpu}: with the {card} driving the monitors, HackMate sets the integrated graphics up \"headless\": "
+        "in macOS it only helps with video, and the motherboard's video outputs stay off.",
+    "Collega i monitor alla scheda AMD. Nel BIOS metti come grafica principale la scheda PCIe (PEG); "
+    "la grafica integrata può restare attiva (voce «iGPU Multi-Monitor») o essere spenta.":
+        "Connect the monitors to the AMD card. In the BIOS set the PCIe card (PEG) as primary display; the "
+        "integrated graphics can stay on (\"iGPU Multi-Monitor\" option) or be turned off.",
     # ------------------------------------------------------------------ checks.py: disks
     "Attenzione: se sul computer c'è Windows, cambiare questa impostazione senza preparazione gli "
     "impedisce di avviarsi (prima va avviato una volta in modalità provvisoria, oppure rimetti "
@@ -599,9 +639,9 @@ EN: dict[str, str] = {
     "NOTA SULLA RISERVATEZZA": "PRIVACY NOTE",
     "facts.json e questo rapporto non contengono numeri di serie né indirizzi MAC.":
         "facts.json and this report contain no serial numbers and no MAC addresses.",
-    "Il file dmi/DMI.bin (tabella SMBIOS grezza) contiene invece numero di serie e UUID del computer:":
-        "The file dmi/DMI.bin (raw SMBIOS table), however, contains the computer's serial number and UUID:",
-    "non pubblicarlo su forum o siti pubblici.": "do not post it on forums or public websites.",
+    "Le tabelle con la chiave di Windows (MSDM, SLIC) e la tabella SMBIOS grezza (numero di serie, UUID)":
+        "The tables with the Windows key (MSDM, SLIC) and the raw SMBIOS table (serial number, UUID)",
+    "non vengono copiate nel rapporto.": "are not copied into the report.",
     "Rapporto non generato per un errore interno: {error}":
         "Report not generated because of an internal error: {error}",
     # ------------------------------------------------------------------ stambha.py (macOS 27)
@@ -659,14 +699,16 @@ EN: dict[str, str] = {
         'Stambha draws with the NVIDIA card. If the built-in screen is wired to the integrated graphics, each frame is copied from one card to the other and the picture is slower.',
     'Se il BIOS o il programma del produttore ha un selettore della grafica (MUX), scegli la modalità «solo scheda dedicata» (dGPU only).':
         'If the BIOS or the manufacturer\'s utility has a graphics switch (MUX), choose the "discrete graphics only" (dGPU only) mode.',
-    '{name}: Stambha dichiara le Radeon RX 6000 e RX 7000 capaci di avviare macOS, ma ancora sperimentali (le RX 9000 sono in prova).':
-        '{name}: Stambha says Radeon RX 6000 and RX 7000 cards boot macOS, but calls them experimental (RX 9000 is in testing).',
+    '{name}: Stambha dichiara la grafica integrata dei Ryzen capace di arrivare alla scrivania di macOS su alcuni PC, ma ancora sperimentale.':
+        '{name}: Stambha says Ryzen built-in graphics reach the macOS desktop on some PCs, but calls them experimental.',
+    '{name}: secondo Stambha le Radeon RX 6000, 7000 e 9000 funzionano, anche se qualche app può disegnare male.':
+        '{name}: according to Stambha, Radeon RX 6000, 7000 and 9000 cards work, though some apps may draw wrong.',
     '{name}: Stambha dichiara la grafica integrata Intel (Iris Xe, UHD) capace di arrivare alla scrivania di macOS, ma ancora sperimentale.':
         '{name}: Stambha says Intel built-in graphics (Iris Xe, UHD) reach the macOS desktop, but calls them experimental.',
     'Scheda video: supporto sperimentale':
         'Graphics card: experimental support',
-    'Si può provare, mettendo in conto blocchi e lentezza. Il supporto pieno oggi è solo per le NVIDIA GTX 16 e RTX 20/30/40/50.':
-        'You can try, expecting freezes and slowness. Full support today is only for NVIDIA GTX 16 and RTX 20/30/40/50 cards.',
+    'Si può provare, mettendo in conto blocchi e lentezza. Il supporto pieno oggi è per le NVIDIA GTX 16 e RTX 20/30/40/50 e le Radeon RX 6000/7000/9000.':
+        'You can try, expecting freezes and slowness. Full support today is for NVIDIA GTX 16 and RTX 20/30/40/50 and Radeon RX 6000/7000/9000 cards.',
     'Questa è una macchina virtuale: Stambha ha bisogno della scheda video di un PC reale.':
         'This is a virtual machine: Stambha needs the graphics card of a real PC.',
     'Non ho riconosciuto alcuna scheda video.':
@@ -675,8 +717,8 @@ EN: dict[str, str] = {
         '{names}: not one of the cards Stambha can use. NVIDIA GTX 10 and earlier, AMD up to the RX 5000 series and older Intel graphics are not covered.',
     'Scheda video non supportata da Stambha':
         'Graphics card not supported by Stambha',
-    'Serve una NVIDIA GeForce GTX 16 o RTX 20/30/40/50 (in via sperimentale: Radeon RX 6000/7000, grafica integrata Intel recente).':
-        'An NVIDIA GeForce GTX 16 or RTX 20/30/40/50 is needed (experimentally: Radeon RX 6000/7000, recent Intel built-in graphics).',
+    'Serve una NVIDIA GeForce GTX 16 o RTX 20/30/40/50 oppure una Radeon RX 6000/7000/9000 (in via sperimentale: grafica integrata Intel recente o dei Ryzen).':
+        'An NVIDIA GeForce GTX 16 or RTX 20/30/40/50 or a Radeon RX 6000/7000/9000 is needed (experimentally: recent Intel or Ryzen built-in graphics).',
     'Poca memoria per Stambha':
         'Not enough memory for Stambha',
     'Memoria rilevata: circa {gb} GB. Stambha ne richiede almeno 8 (16 consigliati).':
@@ -699,8 +741,8 @@ EN: dict[str, str] = {
         '{name}: according to Stambha, Lunar Lake graphics now start, but the macOS desktop can stay black with only the pointer.',
     "Si può provare, ma è probabile che non si arrivi alla scrivania.":
         'You can try, but it will probably not reach the desktop.',
-    'Aggiungi memoria RAM, oppure usa una scheda video NVIDIA dedicata.':
-        'Add RAM, or use a discrete NVIDIA graphics card.',
+    'Aggiungi memoria RAM, oppure usa una scheda video dedicata supportata (NVIDIA o Radeon).':
+        'Add RAM, or use a supported discrete graphics card (NVIDIA or Radeon).',
     'Memoria sufficiente':
         'Enough memory',
     'Memoria rilevata: circa {gb} GB. Bastano, ma Stambha ne consiglia 16.':
@@ -757,6 +799,8 @@ EN: dict[str, str] = {
         'Wi-Fi: it might work',
     '{name}: Stambha lo indica come sperimentale.':
         '{name}: Stambha lists it as experimental.',
+    "{name}: Stambha lo usa solo con l'opzione di avvio {option} (per il Bluetooth serve anche --intel-bluetooth-rom).":
+        '{name}: Stambha drives it only with the boot option {option} (its Bluetooth also needs --intel-bluetooth-rom).',
     '{name}: funziona se il modulo radio è un AX201 o un AX211; i più vecchi (9560, 9462) non sono supportati.':
         '{name}: it works if the radio module is an AX201 or an AX211; older ones (9560, 9462) are not supported.',
     "Per l'installazione è più sicuro il cavo di rete.":
@@ -789,6 +833,7 @@ EN: dict[str, str] = {
     'Grafica integrata: è meno potente di una scheda dedicata e usa la memoria del computer.':
         'Built-in graphics: less powerful than a dedicated card, and they use the computer\'s memory.',
     'scheda video NVIDIA supportata': 'supported NVIDIA graphics card',
+    'scheda video Radeon supportata': 'supported Radeon graphics card',
     'disco NVMe': 'NVMe disk',
     'Disco meccanico (HDD): macOS si avvia e apre i programmi molto lentamente. Meglio un SSD.':
         'Mechanical disk (HDD): macOS boots and opens programs very slowly. An SSD is better.',
@@ -799,6 +844,27 @@ EN: dict[str, str] = {
     'È una stima dai componenti, non una misura: in ogni caso macOS con Stambha è più lento che su un vero Mac.':
         'It is an estimate from the parts, not a measurement: in any case macOS with Stambha is slower than on a real Mac.',
     'A favore: {list}.': 'In its favour: {list}.',
+    # ------------------------------------------------------------------ cpu.py: processors for macOS 27
+    "c'è un solo thread": "there is only one thread",
+    "computer virtuale: sotto un hypervisor si è visto il blocco IPI timeout":
+        "virtual machine: under a hypervisor the IPI timeout hang was seen",
+    "più processori fisici: mai provato": "several physical processors: never tried",
+    "processore ibrido (core P ed E): mai provato": "hybrid processor (P and E cores): never tried",
+    "il contatore del tempo (TSC) non è invariante: serve la correzione che c'è solo nel main di Anathema":
+        "the time stamp counter (TSC) is not invariant: it needs the fix that is only in Anathema's main branch",
+    "processore troppo vecchio o mai provato": "processor too old or never tried",
+    "Intel Haswell o più recente con TSC invariante: come i PC su cui gli autori di Anathema arrivano alla "
+    "scrivania con tutti i core":
+        "Intel Haswell or newer with an invariant TSC: like the PCs where Anathema's authors reach the desktop "
+        "with all the cores",
+    "AMD Ryzen con TSC invariante: gli autori di Anathema arrivano alla scrivania con tutti i core":
+        "AMD Ryzen with an invariant TSC: Anathema's authors reach the desktop with all the cores",
+    "Processori per macOS 27: {sockets} processore, {cores} core, {threads} thread; di base ne parte uno "
+    "(cpus=1). Prova con tutti: {verdict} ({why}).":
+        "Processors for macOS 27: {sockets} processor, {cores} cores, {threads} threads; by default one starts "
+        "(cpus=1). Trying all of them: {verdict} ({why}).",
+    "consigliata": "advised",
+    "non consigliata": "not advised",
     # ------------------------------------------------------------------ anathema.py
     "anathema-segnalazione.txt": "anathema-report.txt",
     "anathema-segnalazione.html": "anathema-report.html",
@@ -852,6 +918,15 @@ EN: dict[str, str] = {
         "with --anathema, also writes the files to send (text, page with the link, device list)",
     "File scritti in {path}": "Files written to {path}",
     # ------------------------------------------------------------------ macos.py
+    "Con la scheda AMD l'hardware andrebbe oltre {name}": "With the AMD card the hardware could go beyond {name}",
+    "HackMate decide le versioni guardando solo il processore ({ordinal} generazione), ma il limite di "
+    "Apple riguarda la grafica integrata, che qui non disegna lo schermo: i driver della {card} ci sono "
+    "anche in macOS Sequoia (15) e Tahoe (26). HackMate però non prepara quelle versioni per questo "
+    "computer, quindi per ora la scelta è {name}.":
+        "HackMate picks the versions by looking at the processor only ({ordinal} generation), but Apple's limit "
+        "is about the integrated graphics, which does not drive the screen here: the drivers for the {card} are "
+        "also in macOS Sequoia (15) and Tahoe (26). HackMate does not prepare those versions for this computer, "
+        "though, so for now the choice is {name}.",
     "nessuna: prima vanno risolti gli ostacoli segnalati": "none: the obstacles reported have to be solved first",
     "{name} (con dei limiti)": "{name} (with some limits)",
     "HackMate non propone alcuna versione per questo hardware": "HackMate offers no version for this hardware",

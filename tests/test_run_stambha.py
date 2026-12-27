@@ -59,9 +59,10 @@ class Releases:
         self.files = {}          # percorso -> contenuto
         self.online = True
         self.requests = []
+        self.list = None         # le etichette nel feed dei rilasci; None: non risponde
 
-    def publish(self, version: str, data: bytes, checksum: str | None = "ok"):
-        name = f"stambha-{version}-linux-x86_64.tar.gz"
+    def publish(self, version: str, data: bytes, checksum: str | None = "ok", named: str = ""):
+        name = f"stambha-{named or version}-linux-x86_64.tar.gz"
         base = f"/releases/download/v{version}/"
         self.files[base + name] = data
         if checksum == "ok":
@@ -79,6 +80,20 @@ def make_handler(rel: Releases):
             rel.requests.append(self.path)
             if not rel.online:
                 self.send_error(503)
+                return
+            if self.path == "/releases.atom":
+                if rel.list is None:
+                    self.send_error(403)
+                    return
+                # come quello vero: i collegamenti nel testo delle note sono scritti con &quot;
+                data = "".join(
+                    f'<entry><link rel="alternate" type="text/html" href="https://github.com/x/y/releases/tag/{t}"/>'
+                    '<content type="html">&lt;a href=&quot;https://github.com/x/y/releases/tag/v99.0.0-beta.1&quot;&gt;'
+                    "</content></entry>" for t in rel.list).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
                 return
             prefix = "/releases/latest/download/"
             if self.path.startswith(prefix):
@@ -194,6 +209,64 @@ class RunStambha(unittest.TestCase):
         rc, out = self.launch()
         self.assertEqual(rc, 0, out)
         self.assertEqual((self.dir / ".version").read_text().strip(), "10.0.0")
+
+    # -- le beta -------------------------------------------------------------
+
+    def _with_beta(self, *tags):
+        self.rel.publish("9.9.9", archive("9.9.9", self.calls))
+        # come i rilasci veri: il file della beta porta il numero senza «-beta.3»
+        self.rel.publish("9.10.0-beta.3", archive("9.10.0", self.calls), named="9.10.0")
+        self.rel.list = list(tags or ("v9.10.0-beta.3", "v9.10.0-beta.2", "v9.9.9"))
+
+    def _version(self) -> str:
+        return (self.dir / ".version").read_text().strip()
+
+    def test_beta_is_offered_and_enter_keeps_the_stable_one(self):
+        self._with_beta()
+        rc, out = self.launch("\n")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("9.10.0-beta.3, beta", out)
+        self.assertEqual(self._version(), "9.9.9")
+
+    def test_chosen_beta_is_downloaded_and_verified(self):
+        self._with_beta()
+        rc, out = self.launch("2\n")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Scarico Stambha 9.10.0-beta.3", out)
+        self.assertIn("Impronta SHA-256 verificata", out)
+        self.assertEqual(self._version(), "9.10.0-beta.3")
+        self.assertEqual(self.tool_calls(), [""])
+
+    def test_beta_with_the_full_name_works_too(self):
+        self._with_beta("v9.10.0-beta.4", "v9.9.9")
+        self.rel.publish("9.10.0-beta.4", archive("9.10.0-beta.4", self.calls))
+        rc, out = self.launch("2\n")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self._version(), "9.10.0-beta.4")
+
+    def test_beta_with_a_wrong_checksum_is_refused(self):
+        self._with_beta()
+        self.rel.publish("9.10.0-beta.3", archive("9.10.0", self.calls), checksum="0" * 64, named="9.10.0")
+        rc, out = self.launch("2\n2\n")
+        self.assertEqual(rc, 97, out)
+        self.assertIn("NON coincide", out)
+        self.assertEqual(self.tool_calls(), [])
+
+    def test_retry_keeps_the_choice_already_made(self):
+        self._with_beta()
+        self.rel.publish("9.10.0-beta.3", archive("9.10.0", self.calls, tool_exit=3), named="9.10.0")
+        rc, out = self.launch("2\n1\n\n2\n")           # beta, riprova, Invio, torna alla guida
+        self.assertEqual(rc, 3, out)
+        self.assertEqual(self._version(), "9.10.0-beta.3")
+        self.assertEqual(self.tool_calls(), ["", ""])
+
+    def test_old_or_other_prereleases_are_not_offered(self):
+        for tags in (("v9.9.9", "v9.9.9-beta.1"), ("v9.10.0-gpu-experimental", "v9.9.9"), ("v9.9.9",)):
+            self._with_beta(*tags)
+            rc, out = self.launch("")
+            self.assertEqual(rc, 0, out)
+            self.assertNotIn("versione di prova", out, tags)
+            self.assertEqual(self._version(), "9.9.9")
 
     # -- quando qualcosa va storto -------------------------------------------
 

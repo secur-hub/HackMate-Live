@@ -15,12 +15,20 @@
  * Tahoe non gestisce più le uscite HDMI native: «System supports TypeC only»). È quello che fanno Linux (i915,
  * intel_lspcon.c) e WhateverGreen: scrittura I2C sopra il canale AUX dell'uscita, indirizzo 0x40, registro 0x40 = 1,
  * poi si rilegge il registro 0x41 finché vale 1.
+ * Con l'argomento di avvio hml-cdclk=1 (o 675, o 540; spento se manca): il CDCLK, l'orologio del motore dello schermo,
+ * va alzato prima che parta il driver dello schermo di Apple, che non lo cambia e tiene quello lasciato dal firmware
+ * (spesso 450 MHz: «Pixel clock (594000000) is greater than max supported CD clock», e il 4K resta a 30 Hz). Sequenza
+ * di Linux (i915, skl_set_cdclk, Skylake, Kaby Lake, Coffee Lake): richiesta al pcode (SKL_PCODE_CDCLK_CONTROL,
+ * PREPARE_FOR_CHANGE) finché risponde pronto, CDCLK_CTL con il divisore in override (Display WA #1183), frequenza
+ * nuova, override tolto, poi al pcode il livello di tensione. La VCO di DPLL0 (8100 o 8640 MHz) non cambia: con 8100
+ * si arriva a 675 MHz, con 8640 a 617,14; 540 c'è con tutte e due.
  * Poi la ricerca dei driver riparte e quelli Intel trovano la scheda. Il driver resta attaccato (con una sua
  * categoria, senza togliere il posto a nessuno): le funzioni nuove stanno nel suo codice.
  */
 #include <IOKit/IOService.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/pci/IOPCIDevice.h>
+#include <pexpert/pexpert.h>
 
 class HMLGraficaIntel : public IOService {
     OSDeclareDefaultStructors(HMLGraficaIntel)
@@ -197,6 +205,95 @@ void lspcon_pcon(IOPCIDevice *pci, int port)
     map->release();
 }
 
+// --- CDCLK (hml-cdclk=): registri e numeri come in i915 (i915_reg.h, intel_cdclk.c) ---
+constexpr uint32_t CDCLK_CTL = 0x46000, LCPLL1_CTL = 0x46010, DPLL_CTRL1 = 0x6C058;
+constexpr uint32_t PCODE_MAILBOX = 0x138124, PCODE_DATA = 0x138128, PCODE_DATA1 = 0x13812C, PCODE_READY = 1u << 31;
+constexpr uint32_t SKL_PCODE_CDCLK_CONTROL = 7, SKL_CDCLK_PREPARE_FOR_CHANGE = 3, SKL_CDCLK_READY_FOR_CHANGE = 1;
+constexpr uint32_t CDCLK_FREQ_SEL_MASK = 3u << 26, CDCLK_DIVMUX_CD_OVERRIDE = 1u << 19, CDCLK_FREQ_DECIMAL_MASK = 0x7ff;
+
+inline uint32_t rd(volatile uint32_t *mmio, uint32_t reg) { return mmio[reg / 4]; }
+inline void wr(volatile uint32_t *mmio, uint32_t reg, uint32_t v) { mmio[reg / 4] = v; }
+
+// una richiesta al pcode (snb_pcode_rw): 0 = risposta senza errori, *data = la risposta
+int pcode(volatile uint32_t *mmio, uint32_t mbox, uint32_t *data)
+{
+    if (rd(mmio, PCODE_MAILBOX) & PCODE_READY) {
+        return -1;                                                   // occupato da qualcun altro
+    }
+    wr(mmio, PCODE_DATA, *data);
+    wr(mmio, PCODE_DATA1, 0);
+    wr(mmio, PCODE_MAILBOX, PCODE_READY | mbox);
+    for (int i = 0; i < 2000 && (rd(mmio, PCODE_MAILBOX) & PCODE_READY); i++) {     // fino a 20 ms, come i915
+        IODelay(10);
+    }
+    uint32_t mb = rd(mmio, PCODE_MAILBOX);
+    if (mb & PCODE_READY) {
+        return -2;                                                   // nessuna risposta
+    }
+    *data = rd(mmio, PCODE_DATA);
+    return (int)(mb & 0xff);                                         // GEN7_PCODE_*: 0 = a posto
+}
+
+uint32_t cdclk_khz(uint32_t ctl) { return (ctl & CDCLK_FREQ_DECIMAL_MASK) * 500 + 1000; }
+
+// hml-cdclk=1/675 (il massimo con la VCO di DPLL0) o 540
+void cdclk_raise(IOPCIDevice *pci, uint32_t want)
+{
+    pci->setMemoryEnable(true);
+    IOMemoryMap *map = pci->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0);
+    if (!map) {
+        IOLog("HMLGraficaIntel: CDCLK: registri della scheda non accessibili\n");
+        return;
+    }
+    volatile uint32_t *mmio = (volatile uint32_t *)map->getVirtualAddress();
+    uint32_t ctl = rd(mmio, CDCLK_CTL), rate = (rd(mmio, DPLL_CTRL1) >> 1) & 7, now = cdclk_khz(ctl);
+    bool vco8640 = rate >= 3;                                        // 1620, 1080, 2160 = 8640 MHz; 2700, 1350, 810 = 8100
+    uint32_t khz = want == 540 ? 540000 : vco8640 ? 617143 : 675000;
+    uint32_t sel = khz == 540000 ? 1u << 26 : 3u << 26;              // 540: 1; 617,14 e 675: 3
+    uint32_t dec = (khz - 1000 + 250) / 500;                         // skl_cdclk_decimal
+    uint32_t volt = khz > 540000 ? 3 : 2;                            // skl_calc_voltage_level
+    uint32_t data = 0;
+    int err = 0, tries = 0;
+    if (!(rd(mmio, LCPLL1_CTL) & (1u << 31))) {
+        IOLog("HMLGraficaIntel: CDCLK: DPLL0 spenta, non lo cambio (lo sceglierà il driver dello schermo)\n");
+    } else if (now >= khz) {
+        IOLog("HMLGraficaIntel: CDCLK: già a %u kHz (VCO %u), non serve cambiarlo\n", now, vco8640 ? 8640 : 8100);
+    } else {
+        // 1. richiesta al pcode finché risponde «pronto» (skl_pcode_request: 3 ms, poi ancora fino a 50 ms)
+        do {
+            data = SKL_CDCLK_PREPARE_FOR_CHANGE;
+            err = pcode(mmio, SKL_PCODE_CDCLK_CONTROL, &data);
+            if (err != 0 || (data & SKL_CDCLK_READY_FOR_CHANGE)) {
+                break;                                               // pronto, o errore: come skl_pcode_try_request
+            }
+            IODelay(100);
+        } while (++tries < 530);
+        if (err != 0 || !(data & SKL_CDCLK_READY_FOR_CHANGE)) {
+            IOLog("HMLGraficaIntel: CDCLK: il pcode non è pronto al cambio (errore %d, risposta 0x%x), resta a %u kHz\n",
+                  err, data, now);
+        } else {
+            // 2. cambio (Display WA #1183: override del divisore durante il cambio)
+            ctl |= CDCLK_DIVMUX_CD_OVERRIDE;
+            wr(mmio, CDCLK_CTL, ctl);
+            (void)rd(mmio, CDCLK_CTL);
+            ctl &= ~(CDCLK_FREQ_SEL_MASK | CDCLK_FREQ_DECIMAL_MASK);
+            wr(mmio, CDCLK_CTL, ctl);
+            ctl |= sel | dec;
+            wr(mmio, CDCLK_CTL, ctl);
+            ctl &= ~CDCLK_DIVMUX_CD_OVERRIDE;
+            wr(mmio, CDCLK_CTL, ctl);
+            (void)rd(mmio, CDCLK_CTL);
+            // 3. al pcode la tensione per la frequenza nuova
+            data = volt;
+            err = pcode(mmio, SKL_PCODE_CDCLK_CONTROL, &data);
+            IOLog("HMLGraficaIntel: CDCLK: da %u a %u kHz (VCO %u, CDCLK_CTL 0x%08x, pcode pronto dopo %d tentativi, "
+                  "tensione %u: %s)\n", now, cdclk_khz(rd(mmio, CDCLK_CTL)), vco8640 ? 8640 : 8100, rd(mmio, CDCLK_CTL),
+                  tries + 1, volt, err == 0 ? "a posto" : "errore");
+        }
+    }
+    map->release();
+}
+
 }  // namespace
 
 // Il cambio d'identità avviene nella prova (probe): macOS prova tutti i candidati prima di avviarne uno, e questo
@@ -246,8 +343,13 @@ bool HMLGraficaIntel::start(IOService *provider)
 {
     IOPCIDevice *pci = OSDynamicCast(IOPCIDevice, provider);
     OSNumber *lspcon = OSDynamicCast(OSNumber, getProperty("hml-lspcon-pcon"));
+    UInt32 cdclk = 0;
     if (!pci || !IOService::start(provider)) {
         return false;
+    }
+    // hml-cdclk=: prima del driver dello schermo di Apple (parte dopo, nello stesso giro di avvii: priorità più bassa)
+    if (PE_parse_boot_argn("hml-cdclk", &cdclk, sizeof(cdclk)) && cdclk) {
+        cdclk_raise(pci, cdclk);
     }
     if (lspcon) {
         lspcon_pcon(pci, (int)lspcon->unsigned32BitValue());

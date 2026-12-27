@@ -82,11 +82,13 @@ class GuideFlow(unittest.TestCase):
         os.environ["HML_GUIDE_LOG"] = str(self.run_dir / "guide.log")
         os.environ.pop("HML_LANG", None)
         os.environ["HML_HACKMATE_HOME"] = str(self.run_dir / "hackmate")     # nessuna cronologia vera
-        for mod in ("guide", "hmlanathema", "hmlaudio", "hmlsys", "hmli18n"):
+        for mod in ("guide", "hmlassist", "hmlanathema", "hmlaudio", "hmlcorrezioni", "hmlsys", "hmli18n"):
             sys.modules.pop(mod, None)
         import hmlsys as hs
         import guide
         self.hs, self.guide = hs, guide
+        self.fixes = {"fatte": [], "mancate": [], "scheda": "", "annullabile": False, "annullate": False, "errore": ""}
+        guide.hmlcorrezioni.correggi = lambda part, macos="": dict(self.fixes)      # mai un disco vero nei test
         (self.run_dir / "mode").write_text("ram")
         (self.run_dir / "bootdisk").write_text("sda")
         (self.run_dir / "keymap").write_text("it")
@@ -103,6 +105,8 @@ class GuideFlow(unittest.TestCase):
         hs.probe_hardware = lambda: (hs.write(hs.HW_CACHE, json.dumps(HW)), HW)[1]
         hs.verify_stick = lambda: {"found": True, "part": "/dev/sdb1", "opencore": True, "config": True,
                                    "recovery": True}
+        guide.hana.cpu_disks = lambda: []                  # mai una partizione EFI vera nei test
+        guide.hana.cpu_advice = lambda: {"cores": 4, "threads": 4, "default": "1", "try": True, "why": "intel"}
 
     def _run(self, coro):
         return asyncio.run(coro)
@@ -211,6 +215,185 @@ class GuideFlow(unittest.TestCase):
             return app.return_value
 
         self.assertEqual(self._run(go()), guide.EXIT_SHELL)
+
+    def test_wifi_network_with_a_password(self):
+        """Dalla 1.8 alla 1.10 la finestra della password del Wi-Fi non si apriva: due classi con lo stesso nome."""
+        guide, hs = self.guide, self.hs
+        joined = []
+        hs.interfaces = lambda: [{"name": "wlan0", "wifi": True, "carrier": False, "ip": "", "driver": "iwlwifi"}]
+        hs.check_internet = lambda timeout=7: {"ok": False, "stage": "nolink", "message": "Nessun cavo",
+                                               "clock_fixed": "", "apple": True}
+        hs.wifi_scan = lambda iface: [{"ssid": "Casa [5G]", "signal": -50, "freq": 5200, "security": "psk"}]
+        hs.wifi_connect = lambda *a: (joined.append(a), (True, "Collegato"))[1]
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 37)) as pilot:
+                await pilot.pause(0.5)
+                app.goto(1)
+                await pilot.pause(1.5)
+                await pilot.press("enter")              # la prima rete dell'elenco
+                await pilot.pause(0.3)
+                self.assertIsInstance(app.screen, guide.WifiPasswordModal)
+                self.assertIn("Casa [5G]", self._texts(app.screen))
+                await pilot.press(*"segreta-1", "enter")
+                await pilot.pause(0.5)
+
+        self._run(go())
+        self.assertEqual(joined, [("wlan0", "Casa [5G]", "segreta-1", "psk")])
+
+    # -- modalità assistita ------------------------------------------------------
+
+    def _assist(self, **state) -> list:
+        """L'agente finto: stato() restituisce 'state', le risposte della guida finiscono nell'elenco."""
+        ha, answers = self.guide.hassist, []
+        self.assist = dict({"pid": 1, "fase": "attesa", "codice": "ABCD-EFGH-JKMN-2345"}, **state)
+        ha.stato = lambda: self.assist
+        ha.rispondi = lambda **c: answers.append(c)
+        ha.indirizzo = lambda: "https://esempio.it/a/"
+        return answers
+
+    def test_assisted_mode_start_and_stop(self):
+        guide = self.guide
+        self._assist()
+        code, self.assist = self.assist, {}
+        guide.hassist.avvia = lambda: (setattr(self, "assist", code), (True, ""))[1]
+        guide.hassist.ferma = lambda: setattr(self, "assist", {})
+
+        async def go():
+            for size in ((80, 25), (110, 37)):
+                app = guide.Guide()
+                async with app.run_test(size=size) as pilot:
+                    await pilot.pause(0.5)
+                    await pilot.press("f9", *["down"] * 8, "enter")
+                    await pilot.pause(0.6)
+                    self.assertIsInstance(app.screen, guide.AssistScreen)
+                    self.assertIn("https://esempio.it/a/", self._texts(app.screen))
+                    await pilot.press("enter")              # Avvia
+                    await pilot.pause(1.5)
+                    self.assertIn("ABCD-EFGH-JKMN-2345", self._texts(app.screen))
+                    self.assertIn("F10", self._texts(app.screen))
+                    await pilot.press("enter")              # Torna alla guida: l'avviso resta
+                    await pilot.pause(1.3)
+                    self.assertIsInstance(app.screen, guide.WelcomeScreen)
+                    self.assertIn("ASSISTENZA ATTIVA", self._texts(app.screen))
+                    await pilot.press("f10")
+                    await pilot.pause(1.5)
+                    self.assertEqual(self.assist, {})
+                    self.assertNotIn("ASSISTENZA ATTIVA", self._texts(app.screen))
+
+        self._run(go())
+
+    def test_assisted_mode_asks_every_time(self):
+        guide = self.guide
+        answers = self._assist(fase="chiede", ospite={"cid": "c1", "nome": "Peppe [x]"})
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(80, 25)) as pilot:
+                await pilot.pause(1.5)
+                self.assertIsInstance(app.screen, guide.ConfirmModal)
+                self.assertIn("Peppe [x]", self._texts(app.screen))
+                await pilot.press("enter")                  # il fuoco è sul no
+                await pilot.pause(1.3)
+                self.assertEqual(answers.pop(), {"tipo": "accesso", "ok": False, "cid": "c1"})
+                self.assertNotIsInstance(app.screen, guide.ConfirmModal)    # la stessa domanda non torna
+                self.assist.update(ospite={"cid": "c2", "nome": "Peppe"})
+                await pilot.pause(1.3)
+                await pilot.press("right", "enter")
+                self.assertEqual(answers.pop(), {"tipo": "accesso", "ok": True, "cid": "c2"})
+                self.assist.update(fase="collegato", chi="Peppe", ospite={}, richiesta={"id": "1", "passo": "vai-pronti"})
+                await pilot.pause(1.3)
+                await pilot.press("enter")                  # sì, ma senza chiavetta scelta non si può
+                await pilot.pause(0.2)
+                self.assertFalse(answers.pop()["ok"])
+                self.assertIsInstance(app.screen, guide.WelcomeScreen)
+                self.assist.update(richiesta={"id": "2", "passo": "vai-internet"})
+                await pilot.pause(1.3)
+                await pilot.press("enter")
+                await pilot.pause(0.5)
+                self.assertEqual(answers.pop(), {"tipo": "passo", "ok": True, "id": "2"})
+                self.assertIsInstance(app.screen, guide.NetScreen)
+                self.assist.update(richiesta={"id": "3", "passo": "hackmate"})
+                await pilot.pause(1.3)
+                await pilot.press("escape")                 # Esc = no
+                await pilot.pause(0.2)
+                self.assertFalse(answers.pop()["ok"])
+                self.assist.update(richiesta={"id": "4", "passo": "hackmate"})
+                await pilot.pause(1.3)
+                await pilot.press("enter")
+                await pilot.pause(0.3)
+            return app.return_value
+
+        self.assertEqual(self._run(go()), guide.EXIT_HACKMATE)
+        self.assertEqual(answers.pop(), {"tipo": "passo", "ok": True, "id": "4"})
+
+    def test_full_control_is_a_separate_yes_and_always_visible(self):
+        guide = self.guide
+        answers = self._assist(fase="collegato", chi="Peppe", richiesta={"id": "1", "passo": "comandi"})
+        shown = []
+        guide.hassist.mostra = lambda: shown.append(1)
+        guide.hassist.ferma = lambda: setattr(self, "assist", {})
+
+        async def go():
+            for size in ((80, 25), (110, 37)):
+                app = guide.Guide()
+                self.assist.update(richiesta={"id": f"a{size[0]}", "passo": "comandi"}, comandi={})
+                async with app.run_test(size=size) as pilot:
+                    await pilot.pause(1.5)
+                    self.assertIsInstance(app.screen, guide.TypeModal)
+                    self.assertIn("qualsiasi comando", self._texts(app.screen))
+                    for button in app.screen.query("Button"):       # si deve vedere tutto anche a 80x25
+                        self.assertTrue(app.screen.region.contains_region(button.region), (size, button.region))
+                    await pilot.press("enter")                      # senza la parola è un no
+                    await pilot.pause(0.2)
+                    self.assertEqual(answers.pop(), {"tipo": "passo", "ok": False, "id": f"a{size[0]}"})
+                    self.assist.update(richiesta={"id": f"b{size[0]}", "passo": "comandi"})
+                    await pilot.pause(1.3)
+                    await pilot.press(*"ACCETTO", "enter")
+                    await pilot.pause(0.2)
+                    self.assertTrue(answers.pop()["ok"])
+                    self.assertEqual(shown, [])
+                    voce = {"n": 1, "ora": "10:00:00", "testo": "ls [b]x", "uscita": "uno\ndue [/x]", "esito": ""}
+                    self.assist.update(richiesta={}, comandi={"attivo": True, "voci": [voce]})
+                    await pilot.pause(2.3)
+                    self.assertIsInstance(app.screen, guide.AssistCommandsScreen)
+                    text = self._texts(app.screen)
+                    for part in ("Peppe", "ls [b]x", "due [/x]", "in corso"):
+                        self.assertIn(part, text)
+                    self.assertTrue(shown)
+                    await pilot.press("escape", "f9")               # non si nasconde
+                    await pilot.pause(0.2)
+                    self.assertIsInstance(app.screen, guide.AssistCommandsScreen)
+                    self.assist.update(richiesta={"id": f"c{size[0]}", "passo": "comando", "testo": "mkfs.vfat /dev/sdb1"})
+                    await pilot.pause(1.3)
+                    self.assertIsInstance(app.screen, guide.ConfirmModal)
+                    self.assertIn("mkfs.vfat /dev/sdb1", self._texts(app.screen))
+                    shown.clear()
+                    await pilot.pause(1.2)
+                    self.assertTrue(shown)                          # sotto la domanda il riquadro c'è ancora
+                    await pilot.press("enter")                      # il fuoco è sul no
+                    await pilot.pause(0.2)
+                    self.assertEqual(answers.pop(), {"tipo": "passo", "ok": False, "id": f"c{size[0]}"})
+                    await pilot.press("enter")                      # Togli il controllo completo
+                    await pilot.pause(0.2)
+                    self.assertEqual(answers.pop(), {"tipo": "comandi-fine"})
+                    self.assist.update(richiesta={}, comandi={"attivo": False})
+                    await pilot.pause(1.3)
+                    self.assertIsInstance(app.screen, guide.WelcomeScreen)
+                    shown.clear()
+                    self.assist.update(comandi={"attivo": True, "voci": []})
+                    await pilot.pause(1.3)
+                    await pilot.press("f10")
+                    await pilot.pause(1.5)
+                    self.assertEqual(self.assist, {})
+                    self.assertIsInstance(app.screen, guide.WelcomeScreen)
+                answers.clear(), shown.clear()
+                self._assist(fase="collegato", chi="Peppe").clear()
+                guide.hassist.mostra = lambda: shown.append(1)
+                guide.hassist.rispondi = lambda **c: answers.append(c)
+
+        self._run(go())
 
     # -- la seconda strada: macOS 27 con Stambha -------------------------------
 
@@ -446,7 +629,7 @@ class GuideFlow(unittest.TestCase):
                 self.assertIn("manca LucyRTL8125Ethernet", text)
                 self.assertIn("senza, la presa di rete non funziona", text)
                 self.assertIn("altri che HackMate di solito include: RestrictEvents", text)
-                self.assertIn("Io non modifico la chiavetta.", text)
+                self.assertIn("questo non posso correggerlo io.", text)
                 self.assertNotIn("Wi-Fi Intel", text)                 # quello c'è
                 # versione più recente di quella consigliata: lo dico, con il motivo
                 self.assertIn("macOS scelto: macOS Tahoe (26).", text)
@@ -455,6 +638,58 @@ class GuideFlow(unittest.TestCase):
                 self.assertIn("1. IMPOSTA IL BIOS", text)             # le istruzioni restano
                 self.assertEqual(app.focused.id, "hackmate")         # Riapri HackMate
                 self.assertTrue(app.screen.query_one("#post-verdict").has_class("warn"))
+        self._run(go())
+
+    # -- correzioni automatiche della chiavetta -------------------------------
+    def test_post_screen_shows_the_fixes_and_can_remove_them(self):
+        guide = self.guide
+        (self.run_dir / "guide-stage").write_text("post")
+        self.fixes.update(fatte=["itlwm", "tastiera", "usb"], scheda="Dell Latitude 5285", annullabile=True)
+        calls = []
+
+        def revert(part):
+            calls.append(part)
+            self.fixes.update(fatte=[], annullabile=False, annullate=True)
+            return True, "di nuovo come prima"
+        guide.hmlcorrezioni.ripristina = revert
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                await pilot.pause(1.0)
+                text = self._texts(app.screen)
+                self.assertIn("Ho riconosciuto il computer (Dell Latitude 5285)", text)
+                self.assertIn("Wi-Fi Intel: messo il driver giusto", text)
+                self.assertIn("Dell Latitude 5285: porte USB già mappate", text)
+                app.screen.query_one("#fix-revert").press()
+                await pilot.pause(0.5)
+                self.assertEqual(app.focused.id, "no")
+                app.screen.query_one("#yes").press()
+                await pilot.pause(1.0)
+                text = self._texts(app.screen)
+                self.assertIn("Le correzioni automatiche sono state tolte", text)
+                self.assertIn("di nuovo come prima", text)
+                self.assertFalse(app.screen.query("#fix-revert"))
+        self._run(go())
+        self.assertEqual(calls, ["/dev/sdb1"])
+
+    def test_no_fix_section_when_there_is_nothing_to_say_and_none_on_a_broken_stick(self):
+        guide, hs = self.guide, self.hs
+        (self.run_dir / "guide-stage").write_text("post")
+        calls = []
+        guide.hmlcorrezioni.correggi = lambda part, macos="": (calls.append(part), dict(self.fixes))[1]
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(100, 45)) as pilot:
+                await pilot.pause(1.0)
+                self.assertTrue(app.screen.query_one("#post-fix").has_class("hidden"))
+                self.assertEqual(calls, ["/dev/sdb1"])
+                hs.verify_stick = lambda: {"found": True, "part": "/dev/sdb1", "opencore": False, "config": True,
+                                           "recovery": True}
+                app.screen.verify()
+                await pilot.pause(1.0)
+                self.assertEqual(calls, ["/dev/sdb1"])          # incompleta: non la tocco
         self._run(go())
 
     # -- audio sperimentale per Tahoe (IOAudioHDA) ---------------------------
@@ -1007,7 +1242,8 @@ class GuideFlow(unittest.TestCase):
     # ------------------------------------------------------------------
     # Anathema: costruzione sul disco fisso (menu F9)
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
-              programs=False, login=("", ""), mem_ok=True, stick=False, stick_part=""):
+              programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None,
+              ready=False, cpu_disks=None):
         hana = self.guide.hana
         calls = []
         hana.stick_copy_part = lambda: stick_part
@@ -1048,11 +1284,430 @@ class GuideFlow(unittest.TestCase):
         hana.start_import_url = lambda url, kind, pw: (calls.append(("import-url", kind, url, pw)), (True, ""))[1]
         hana.has_programs_copy = lambda: programs
         hana.macos_login = lambda: login
+        hana.intel_plan = lambda: dict(intel or {})
+        hana.intel_state = lambda: dict(intel_on or {})
+        hana.intel_ready = lambda plan, network=False, metal=False, audio="": bool(plan) and ready
+        # («gl» in fondo solo con l'OpenGL accelerato)
+        hana.start_intel = lambda plan, network=False, licenses=False, metal=False, audio="", opengl=False: (
+            calls.append(("intel", plan["model"], network, licenses, metal, audio) + (("gl",) if opengl else ())),
+            (True, ""))[1]
+        hana.remove_intel = lambda: (calls.append(("intel-via",)), (True, "Driver Intel tolti"))[1]
+        hana.cpu_disks = lambda: [dict(d) for d in cpu_disks or []]
+        for name in ("try", "cancel", "keep", "back"):
+            setattr(hana, f"cpu_{name}", lambda dev, *a, n=name: (calls.append(("cpu", n, dev)), (True, f"fatto {n}"))[1])
         return calls
 
     async def _open_hana(self, app, pilot):
         app.push_screen(self.guide.AnathemaScreen())
         await pilot.pause(1.2)
+
+    INTEL = {"model": "skl", "platform": "59120000", "hdmi": "D", "name": "HD 530", "laptop": False,
+             "simulated": True, "network": "1", "network_id": "8086:15b8", "metal": "shaders"}
+    # il PC di un amico: ASUS Z270, HD 530, Realtek RTL8111 e codec Realtek ALC887
+    FRIEND = dict(INTEL, hdmi="CD", network="re", network_id="10ec:8168", audio="ioaudiohda",
+                  audio_codec="Realtek ALC887", metal="desktop")
+
+    def _intel(self, steps, **state):
+        """Opens the screen with a ready copy, presses «Driver Intel» and hands over to steps(app, pilot)."""
+        calls = self._hana(opened=True, built=True, **state)
+
+        async def go():
+            app = self.guide.Guide()
+            async with app.run_test(size=(120, 50)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                await steps(app, pilot)
+        self._run(go())
+        return calls
+
+    def test_intel_drivers_with_network(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = self._texts(app.screen)
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choice"] = self._texts(app.screen)
+            box = app.screen.query_one("#choices")
+            seen["count"] = box.option_count
+            seen["options"] = [str(box.get_option_at_index(i).prompt) for i in range(box.option_count)]
+            await pilot.press("down", "enter")
+            await pilot.pause(0.3)
+            seen["license"] = self._texts(app.screen)
+            await pilot.press(*"AGREE", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=self.INTEL)
+        self.assertIn("Grafica Intel HD 530", seen["state"])
+        self.assertIn("solo in un simulatore", seen["choice"])
+        self.assertIn("la scrivania non è ancora stata provata", " ".join(seen["choice"].split()))
+        self.assertEqual(seen["count"], 3, "with and without Metal (the network goes with them), or graphics only")
+        self.assertIn("Aggiungi i driver grafici Intel, la rete, senza Metal", seen["options"])
+        self.assertIn("Anche la rete è stata provata solo in un simulatore", " ".join(seen["choice"].split()))
+        self.assertIn("ho trovato la scheda Ethernet Intel (8086:15b8)", " ".join(seen["choice"].split()))
+        self.assertIn("scrivi AGREE", seen["license"])
+        self.assertIn(("intel", "skl", "1", True, False, ""), calls)
+
+    def test_complete_stick_offers_the_drivers_by_itself(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("home", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=self.INTEL, stick=True, ready=True)
+        self.assertIn("non serve Internet", seen["choice"])
+        self.assertEqual(seen["count"], 4, "with and without Metal, graphics only, or no drivers at all")
+        self.assertIn(("intel", "skl", "1", False, True, ""), calls, "straight away: nothing is downloaded from Apple")
+
+    def test_friend_pc_gets_network_and_sound_by_itself(self):
+        """Complete stick on the friend's PC: one screen, the first choice already has Metal, network and sound."""
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            box = app.screen.query_one("#choices")
+            seen["options"] = [str(box.get_option_at_index(i).prompt) for i in range(box.option_count)]
+            await pilot.press("home", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=self.FRIEND, stick=True, ready=True)
+        self.assertEqual(seen["options"], [
+            "Aggiungi i driver grafici Intel con Metal, la rete e l'audio (prova)",
+            "Aggiungi i driver grafici Intel, la rete e l'audio, senza Metal",
+            "Solo i driver grafici Intel, senza altro (se qualcosa non va)",
+            "Nessun driver: installa macOS 27 senza"])
+        self.assertIn("ho trovato la scheda Ethernet Realtek (10ec:8168) e la aggiungo da sola", seen["choice"])
+        self.assertIn("ho trovato Realtek ALC887 e lo aggiungo da solo", seen["choice"])
+        self.assertIn("non serve Internet", seen["choice"])
+        self.assertIn(("intel", "skl", "re", False, True, "ioaudiohda"), calls, "no AGREE: all of it is on the stick")
+
+    def test_friend_pc_graphics_only_leaves_network_and_sound_out(self):
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            await pilot.press("down", "down", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=self.FRIEND, stick=True, ready=True)
+        self.assertIn(("intel", "skl", "0", False, False, ""), calls)
+
+    def test_friend_pc_without_metal_keeps_network_and_sound(self):
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            await pilot.press("down", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=self.FRIEND, stick=True, ready=True)
+        self.assertIn(("intel", "skl", "re", False, False, "ioaudiohda"), calls)
+
+    def test_ready_line_names_network_and_sound(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = " ".join(self._texts(app.screen).split())
+        self._intel(steps, intel=self.FRIEND, intel_on={"modello": "skl", "rete": "re", "metal": "1",
+                                                        "audio": "ioaudiohda"})
+        self.assertIn("Sono pronti i driver grafici Intel, Metal, la rete Ethernet e l'audio", seen["state"])
+
+    def test_intel_drivers_without_metal(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choice"] = self._texts(app.screen)
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            await pilot.press(*"AGREE", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=dict(self.INTEL, network="", metal="no"))
+        self.assertIn("AVX2", seen["choice"])
+        self.assertIn(("intel", "skl", "0", True, False, ""), calls)
+
+    def test_intel_drivers_need_agree(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choice"] = self._texts(app.screen)
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            await pilot.press(*"no", "enter")
+            await pilot.pause(0.3)
+            seen["end"] = self._texts(app.screen)
+        calls = self._intel(steps, intel=dict(self.INTEL, name="HD 620", laptop=True, simulated=False, network="",
+                                              metal="never"))
+        self.assertIn("mai stati provati", seen["choice"])
+        self.assertIn("non è mai stato provato", " ".join(seen["choice"].split()))
+        self.assertEqual(seen["count"], 2, "no network card, no sound: no «graphics only» either")
+        self.assertIn("serve AGREE", seen["end"])
+        self.assertFalse([c for c in calls if c[0] == "intel"])
+
+    def test_intel_drivers_adapted_to_little_memory(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choice"] = self._texts(app.screen)
+        self._intel(steps, intel=dict(self.INTEL, name="HD 620", laptop=True, memory="19,9", stolen_mb=32))
+        self.assertIn("solo 32 MB", seen["choice"])
+        self.assertIn("2560x1440", seen["choice"])
+        self.assertIn("64 MB riservati", " ".join(seen["choice"].split()))
+
+    def test_intel_drivers_refused_with_too_little_memory(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = self._texts(app.screen)
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choices"] = len(app.screen.query("#choices"))
+        calls = self._intel(steps, intel=dict(self.INTEL, needs_mb=39, stolen_mb=32))
+        self.assertIn("DVMT", seen["state"])
+        self.assertEqual(seen["choices"], 0)
+        self.assertFalse([c for c in calls if c[0] == "intel"])
+
+    def test_intel_drivers_removed(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = self._texts(app.screen)
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            await pilot.press("end", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=self.INTEL, intel_on={"modello": "skl", "rete": "1", "metal": "1"})
+        self.assertIn("Sono pronti i driver grafici Intel, Metal e la rete Ethernet", seen["state"])
+        self.assertIn(("intel-via",), calls)
+
+    def test_intel_drivers_with_opengl(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            await pilot.press("enter")                       # con Metal (e la rete)
+            await pilot.pause(0.3)
+            seen["opengl"] = self._texts(app.screen)
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("down", "enter")               # sì, anche OpenGL
+            await pilot.pause(0.3)
+            seen["license"] = self._texts(app.screen)
+            await pilot.press(*"AGREE", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=dict(self.INTEL, opengl=True))
+        self.assertIn("SPERIMENTALE", seen["opengl"])
+        self.assertIn("simulatore", seen["opengl"])
+        self.assertIn("Insieme a Metal non è ancora stato provato", " ".join(seen["opengl"].split()))
+        self.assertEqual(seen["count"], 2)
+        self.assertIn("Tahoe 26.7.3", seen["license"])
+        self.assertIn(("intel", "skl", "1", True, True, "", "gl"), calls)
+
+    def test_intel_drivers_without_opengl(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            await pilot.press("down", "enter")               # driver e rete, senza Metal
+            await pilot.pause(0.3)
+            await pilot.press("enter")                       # no, solo i driver
+            await pilot.pause(0.3)
+            seen["license"] = self._texts(app.screen)
+            await pilot.press(*"AGREE", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=dict(self.INTEL, opengl=True))
+        self.assertNotIn("Tahoe 26.7.3", seen["license"])
+        self.assertIn(("intel", "skl", "1", True, False, ""), calls)
+
+    def test_complete_stick_with_opengl_asks_for_the_licenses(self):
+        """On the complete stick the drivers need no Internet, accelerated OpenGL does: only then AGREE is asked."""
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            await pilot.press("home", "enter")               # con Metal, la rete e l'audio
+            await pilot.pause(0.3)
+            seen["opengl"] = " ".join(self._texts(app.screen).split())
+            await pilot.press("enter")                       # no
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=dict(self.FRIEND, opengl=True), stick=True, ready=True)
+        self.assertIn("anche con la chiavetta completa", seen["opengl"])
+        self.assertIn(("intel", "skl", "re", False, True, "ioaudiohda"), calls, "without OpenGL: straight away")
+
+        async def steps_gl(app, pilot):
+            await pilot.pause(0.3)
+            await pilot.press("home", "enter")
+            await pilot.pause(0.3)
+            await pilot.press("down", "enter")               # sì, anche OpenGL
+            await pilot.pause(0.3)
+            seen["license"] = self._texts(app.screen)
+            await pilot.press(*"AGREE", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps_gl, intel=dict(self.FRIEND, opengl=True), stick=True, ready=True)
+        self.assertIn("Tahoe 26.7.3", seen["license"])
+        self.assertIn(("intel", "skl", "re", True, True, "ioaudiohda", "gl"), calls)
+
+    def test_opengl_question_cancelled(self):
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=dict(self.INTEL, opengl=True))
+        self.assertFalse([c for c in calls if c[0] == "intel"])
+
+    def test_opengl_state_lines(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = self._texts(app.screen)
+        self._intel(steps, intel=dict(self.INTEL, opengl=True), intel_on={"modello": "skl", "rete": "0", "opengl": "1"})
+        self.assertIn("Sono pronti i driver grafici Intel e l'OpenGL accelerato (sperimentale)", seen["state"])
+        self._intel(steps, intel=dict(self.INTEL, opengl=True), intel_on={"modello": "skl", "opengl": "0"},
+                    phase="intel", progress={"failed": "intel-opengl"})
+        self.assertIn("non è stato preparato", seen["state"])
+        self.assertNotIn("l'OpenGL accelerato (sperimentale)", seen["state"])
+        self._intel(steps, intel=dict(self.INTEL, opengl=True), intel_on={"modello": "skl", "opengl": "1"},
+                    phase="scrivi", progress={"failed": "usb-opengl", "finished": True})
+        self.assertIn("non è stato copiato sul disco", seen["state"])
+
+    def test_no_intel_button_without_known_graphics(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["third"] = len(app.screen.query("#third"))
+            seen["state"] = self._texts(app.screen)
+        self._intel(steps)
+        self.assertEqual(seen["third"], 0)
+        self.assertNotIn("Grafica Intel", seen["state"])
+
+    def test_intel_drivers_failed(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = self._texts(app.screen)
+        self._intel(steps, intel=self.INTEL, phase="intel", progress={"failed": "intel-driver"})
+        self.assertIn("non sono stati aggiunti", seen["state"])
+
+    # -- processori di macOS 27 -----------------------------------------------------------------
+    CPU_DISK = {"dev": "/dev/sdc1", "model": "SanDisk Extreme", "size": 64 * 10**9, "usb": True, "args": "-v cpus=1",
+                "cpus": "1", "try": None, "tried": None, "boot_try": False, "before": False}
+
+    def _cpu(self, steps, disks, **state):
+        calls = self._hana(opened=True, built=True, stick=True, cpu_disks=disks, **state)
+
+        async def go():
+            app = self.guide.Guide()
+            async with app.run_test(size=(130, 50)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                await steps(app, pilot)
+        self._run(go())
+        return calls
+
+    def test_processors_one_test_boot(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["button"] = str(app.screen.query_one("#cpu").label)
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("enter")
+            await pilot.pause(0.5)
+            seen["end"] = self._texts(app.screen)
+        calls = self._cpu(steps, [self.CPU_DISK])
+        self.assertEqual(seen["button"], "Processori")
+        self.assertIn("oggi macOS 27 parte con un solo processore", seen["choice"])
+        self.assertIn("4 core e 4 thread. La prova è consigliata", seen["choice"])
+        self.assertIn("una volta sola", seen["choice"])
+        self.assertEqual(seen["count"], 1, "nothing to keep yet, nothing to go back to")
+        self.assertIn(("cpu", "try", "/dev/sdc1"), calls)
+        self.assertIn("fatto try", seen["end"])
+
+    def test_processors_after_the_test_can_be_kept(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = " ".join(self._texts(app.screen).split())
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("down", "enter")
+            await pilot.pause(0.5)
+        calls = self._cpu(steps, [dict(self.CPU_DISK, tried="tutti", boot_try=True)])
+        self.assertIn("Processori (/dev/sdc1): la prova è stata fatta", seen["state"])
+        self.assertEqual(seen["count"], 2, "try again, or keep it")
+        self.assertIn(("cpu", "keep", "/dev/sdc1"), calls)
+
+    def test_processors_pending_test_and_going_back(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = " ".join(self._texts(app.screen).split())
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("enter")
+            await pilot.pause(0.5)
+        calls = self._cpu(steps, [dict(self.CPU_DISK, **{"try": "tutti"})])
+        self.assertIn("alla prossima accensione macOS 27 parte una volta con tutti", seen["state"])
+        self.assertEqual(seen["count"], 1)
+        self.assertIn(("cpu", "cancel", "/dev/sdc1"), calls)
+        calls = self._cpu(steps, [dict(self.CPU_DISK, cpus="tutti", args="-v")])
+        self.assertIn(("cpu", "back", "/dev/sdc1"), calls)
+
+    def test_processors_two_disks_ask_which(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["which"] = self._texts(app.screen)
+            await pilot.press("down", "enter")
+            await pilot.pause(0.3)
+            seen["menu"] = self._texts(app.screen)
+            await pilot.press("enter")
+            await pilot.pause(0.5)
+        other = dict(self.CPU_DISK, dev="/dev/nvme1n1p1", model="Samsung 970", usb=False)
+        calls = self._cpu(steps, [self.CPU_DISK, other])
+        self.assertIn("quale disco", seen["which"])
+        self.assertIn("Samsung 970", seen["menu"])
+        self.assertIn(("cpu", "try", "/dev/nvme1n1p1"), calls)
+
+    def test_no_processors_button_without_a_disk_or_while_writing(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["cpu"] = len(app.screen.query("#cpu"))
+        self._cpu(steps, [])
+        self.assertEqual(seen["cpu"], 0)
+        self._cpu(steps, [self.CPU_DISK], running=True, phase="scrivi")
+        self.assertEqual(seen["cpu"], 0, "the disk being written is not touched")
+
+    def test_processors_in_english(self):
+        (self.run_dir / "lang").write_text("en\n")
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["button"] = str(app.screen.query_one("#cpu").label)
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            lst = app.screen.query_one("#choices")
+            seen["options"] = [str(lst.get_option_at_index(i).prompt) for i in range(lst.option_count)]
+        self._cpu(steps, [dict(self.CPU_DISK, tried="tutti")])
+        self.assertEqual(seen["button"], "Processors")
+        self.assertIn("today macOS 27 starts with one processor", seen["choice"])
+        self.assertEqual(seen["options"], ["Try with all the processors (one start only)",
+                                           "Always use all the processors"])
+        self.assertNotIn("processore", seen["choice"] + " ".join(seen["options"]))
 
     def test_anathema_build_starts_from_a_partition(self):
         guide = self.guide

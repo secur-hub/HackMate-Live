@@ -14,11 +14,21 @@ on:
     # i commit che toccano solo questi file non cambiano la ISO: niente costruzione (i tag v* la fanno sempre)
     paths-ignore:
       - "STATO-DEI-LAVORI.md"
-      - "tools/simulatore-igpu/**"
-      - "tools/ricerca-kext/**"
+      # cartelle di ricerca e simulatori, che la ISO non usa. Di tools/ricerca-igpu solo appunti e prove: gli script dei
+      # driver Intel li copia nella ISO scripts/03-configure-autostart.sh. tools/assistenza no: la usano i test.
       - "tools/ricerca-amd/**"
+      - "tools/ricerca-anathema-nuovo/**"
+      - "tools/ricerca-audio/**"
+      - "tools/ricerca-cpu/**"
+      - "tools/ricerca-desktop/**"
+      - "tools/ricerca-kext/**"
       - "tools/ricerca-latitude/**"
-      - "tools/simulatore-amd/**"
+      - "tools/ricerca-igpu/*.md"
+      - "tools/ricerca-igpu/prova-*/**"
+      - "tools/simulatore-*/**"
+      - "tools/solo-efi/**"
+      - "tools/menu-grafico/**"
+      - "tools/prova-correzioni/**"
       - ".github/workflows/prova-*.yml"
       - ".github/workflows/verifica-kext.yml"
   pull_request:
@@ -55,7 +65,9 @@ jobs:
         env:
           # Per scaricare i kext di HackMate senza il limite di 60 richieste l'ora.
           GITHUB_TOKEN: ${{ github.token }}
-        run: sudo --preserve-env=GITHUB_TOKEN ./build.sh
+          # Indirizzo del portalino della modalità assistita (Settings > Variables; facoltativo, non è un segreto).
+          HML_ASSIST_URL: ${{ vars.HML_ASSIST_URL }}
+        run: sudo --preserve-env=GITHUB_TOKEN,HML_ASSIST_URL ./build.sh
       - name: Verifica dell'impronta
         run: cd iso && sha256sum -c ./*.sha256 && ls -l
       - uses: actions/upload-artifact@v4

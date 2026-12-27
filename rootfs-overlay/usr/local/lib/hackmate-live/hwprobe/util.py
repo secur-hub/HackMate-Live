@@ -10,6 +10,7 @@ returns a default instead of raising.
 from __future__ import annotations
 
 import os
+import re
 
 
 class Tree:
@@ -114,6 +115,28 @@ class Tree:
         finally:
             os.close(fd)
         return data if len(data) == length else None
+
+
+# Lenovo's cameras (and some of its other USB parts) carry their "8S" label code as the USB manufacturer string:
+# 8S, the part number and the serial number in one word (same rule as Anathema's tools/hwprobe, commit 4ba3b971).
+_PART_CODE_RE = re.compile(r"8S[0-9A-Z]{18,}")
+_MAC_RE = re.compile(r"\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b")
+_UUID_RE = re.compile(r"\b[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}\b")
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def clean_label(text: str | None, limit: int = 80) -> str:
+    """A name read from a device (USB strings, input and HID names), ready to be saved in a shareable report.
+
+    One line, no control characters, at most ``limit`` characters, and without what a device maker may put in a
+    name by mistake: Lenovo's "8S" label codes (they hold the serial number), MAC addresses and UUIDs.
+    """
+    lines = str(text or "").strip().splitlines()
+    text = _CTRL_RE.sub(" ", lines[0] if lines else "")
+    text = _PART_CODE_RE.sub("(part code)", text)
+    text = _MAC_RE.sub("xx:xx:xx:xx:xx:xx", text)
+    text = _UUID_RE.sub("(uuid)", text)
+    return " ".join(text.split())[:limit].strip()
 
 
 def parse_int(text: str | None, base: int = 10) -> int | None:
