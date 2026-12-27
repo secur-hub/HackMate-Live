@@ -2393,6 +2393,7 @@ static inline uint8_t *eu_hp(HmlIgd *s, GtCtx *c, uint64_t a, int len, bool wr)
     }
     if (wr) {
         t->written = true;
+        HML_SW_WRITE(s, t->pa + (a & 0xFFF), len, 2);
     }
     return t->host + (a & 0xFFF);
 }
@@ -3863,6 +3864,7 @@ static int eu_vs(EuDraw *dw, const EuProg *p, int base, int cnt, uint32_t (*attr
         for (int i = 0; i < MIN(r + 8 * rl, 40); i++) {
             eu_trace_reg(t, "ingresso", i);
         }
+        HML_SW_VS(dw->s, dw->c, st->const_vs);              /* storia-scritture=vs (F25) */
     }
     int rc = eu_run(t, p, e->opstat);
     t->trace = 0;

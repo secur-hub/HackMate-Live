@@ -549,6 +549,13 @@ jobs:
             echo "== blitter e inventario (F9): riepiloghi, ultimi"; grep -a "hml-igd: inv \(comandi\|riepilogo\|superfici\)" igd.log | tail -8 | cut -c1-1500 || true
             echo "== blitter (F9): primi"; grep -a "hml-igd: inv blit" igd.log | head -20 | cut -c1-500 || true
           fi
+          if grep -aq "hml-igd: gt comandi MI" igd.log; then
+            echo "== comandi MI (F25): tutti, con cosa ne fa il simulatore, ultimi riepiloghi"; grep -a "hml-igd: gt comandi MI" igd.log | tail -8 | cut -c1-3000 || true
+          fi
+          if grep -aq "hml-igd: storia scritture" igd.log; then
+            echo "== storia delle scritture (storia-scritture, F25): eventi"; grep -a "hml-igd: storia scritture" igd.log | grep -av "storia scritture [0-9]*s:" | cut -c1-900 | head -1600 || true
+            echo "== storia delle scritture (F25): ultimo riepilogo"; grep -a "hml-igd: storia scritture [0-9]*s:" igd.log | tail -12 | cut -c1-1200 || true
+          fi
           if grep -aq "hml-igd: d3d" igd.log; then
             echo "== disegno 3D di prova (hml-igd-3d.h): kernel, primi disegni, riepiloghi"; grep -a "hml-igd: d3d" igd.log | cut -c1-900 | head -400 || true
             echo "== disegno 3D di prova: ultime righe"; grep -a "hml-igd: d3d" igd.log | cut -c1-900 | tail -60 || true

@@ -282,6 +282,11 @@ struct HmlIgd {
      * La forma compatta a 32 voci (VA[20:16]) è solo di Xe-HP (GEN12_PDE_64K). Contatori e prime differenze: «gt pagine64k» */
     bool pt64;
     uint64_t pt64_walks, pt64_diff, pt64_said;
+    /* storia-scritture=ZONE e mi-esegui=on (F25, prova/f25, spenti di base): vedi hml-igd-sw.h */
+    char *sw_spec;
+    bool mi_exec;
+    struct HmlSw *sw;
+    bool sw_live, sw_zones;        /* storia-scritture: zone o «vs» (sw_live), almeno una zona (sw_zones) */
     /* F12 (spenti di base): attribuzione=on (chi ha scritto ogni punto dello schermo, righe «a3d»), pulizia-gen9=on
      * (colore delle pulizie veloci dalle DW12-15 della superficie), maschere=on (texture a un canale come copertura) */
     bool d3attr, d3clr9, d3mask;
@@ -1305,6 +1310,13 @@ static uint8_t *stolen_ptr(HmlIgd *s, uint64_t phys, int len)
     return (uint8_t *)memory_region_get_ram_ptr(&s->stolen_mr) + (phys - base);
 }
 
+static void sw_write(HmlIgd *s, uint64_t pa, int len, int how);           /* hml-igd-sw.h (F25) */
+struct GtCtx;
+static void sw_auto_vs(HmlIgd *s, struct GtCtx *c, const uint32_t *cs);
+#define SW_ON(s) ((s)->sw_live)
+#define HML_SW_WRITE(s, pa, len, how) do { if (SW_ON(s)) { sw_write(s, pa, len, how); } } while (0)
+#define HML_SW_VS(s, c, cs) do { if ((s)->sw) { sw_auto_vs(s, c, cs); } } while (0)
+
 static void gpu_read(HmlIgd *s, uint64_t phys, void *buf, int len)
 {
     uint8_t *m = stolen_ptr(s, phys, len);
@@ -1413,6 +1425,7 @@ static void aperture_write(void *opaque, hwaddr addr, uint64_t val, unsigned siz
     uint64_t phys, v = cpu_to_le64(val);
     if (ggtt_phys(s, addr, &phys)) {
         gpu_write(s, phys, &v, size);
+        HML_SW_WRITE(s, phys, size, 3);
     }
 }
 
@@ -1560,9 +1573,14 @@ static bool gt_xlate(HmlIgd *s, GtCtx *c, bool ggtt, uint64_t va, uint64_t *pa)
     return ok;
 }
 
+static void sw_va(HmlIgd *s, GtCtx *c, bool ggtt, uint64_t va, int len);   /* hml-igd-sw.h (F25) */
+
 static bool gt_mem(HmlIgd *s, GtCtx *c, bool ggtt, uint64_t va, void *buf, int len, bool write)
 {
     uint8_t *b = buf;
+    if (write && s->sw_zones) {
+        sw_va(s, c, ggtt, va, len);
+    }
     while (len > 0) {
         int chunk = MIN(len, 4096 - (int)(va & 0xFFF));
         uint64_t pa;
@@ -1574,6 +1592,7 @@ static bool gt_mem(HmlIgd *s, GtCtx *c, bool ggtt, uint64_t va, void *buf, int l
         }
         if (write) {
             gpu_write(s, pa, b, chunk);
+            HML_SW_WRITE(s, pa, chunk, 0);
         } else {
             gpu_read(s, pa, b, chunk);
         }
@@ -1689,11 +1708,13 @@ static uint32_t gt_ring_head(const GtCtx *c, uint32_t n)
 #include "hml-igd-3d.h"
 #include "hml-igd-inv.h"
 #include "hml-igd-eu.h"
+#include "hml-igd-sw.h"
 
 /* Esegue una sequenza di comandi; buf = i comandi già letti (anello) oppure NULL e si legge dalla memoria (batch). */
 static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool ggtt, uint64_t va, int depth)
 {
     uint32_t i = 0;
+    uint64_t bstart = va;                                         /* per storia-scritture: il batch in corso */
     while (!c->bad) {
         uint32_t d[16] = { 0 };          /* 16: i blit hanno 10 parole (F9) */
         if (buf) {
@@ -1732,6 +1753,13 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
         if (s->inv) {
             inv_count(s, c->e, h);
         }
+        if (s->sw) {                                              /* F25: chi sta scrivendo */
+            s->sw->e = c->e;
+            s->sw->cmd_va = buf ? 4ull * i : va + 4ull * i;
+            s->sw->batch = buf ? 0 : bstart;
+            s->sw->cmd_h = h;
+            s->sw->depth = depth;
+        }
         if (s->gt_debug && c->dwords < 400) {
             SAY("gt:   %s[%u] %08x %08x %08x %08x %08x %08x", depth ? "batch" : "anello", i, d[0], d[1], d[2], d[3],
                 d[4], d[5]);
@@ -1742,6 +1770,32 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
             uint32_t lm = op == 0x20 ? 0x3FF : (op == 0x22 || op == 0x1A || op == 0x24 || op == 0x29 || op == 0x2F)
                           ? 0xFF : 0x3F;
             len = op < 0x10 ? 1 : (h & lm) + 2;
+            if (s->sw) {
+                sw_mi_seen(s, c->e, d, len);
+            }
+            if (s->mi_exec && hml_mi_handles(op)) {              /* mi-esegui=on (F25) */
+                uint32_t big[1030];
+                const uint32_t *full = d;
+                uint32_t n = MIN(len, 1030u);
+                if (len > 16) {
+                    if (buf) {
+                        for (uint32_t k = 0; k < n; k++) {
+                            big[k] = i + k < nbuf ? buf[i + k] : 0;
+                        }
+                    } else {
+                        gt_mem(s, c, ggtt, va + 4ull * i, big, 4 * n, false);
+                        for (uint32_t k = 0; k < n; k++) {
+                            big[k] = le32_to_cpu(big[k]);
+                        }
+                    }
+                    full = big;
+                }
+                sw_mi_run(s, c, full, n);
+                if (op != 0x22) {                                 /* LRI: anche gli effetti di prima (schermo) */
+                    i += len;
+                    continue;
+                }
+            }
             switch (op) {
             case 0x00: case 0x04: case 0x05: case 0x08: case 0x0B:              /* NOOP, ARB, ... */
                 break;
@@ -1849,6 +1903,7 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 }
                 ggtt = g;                                         /* batch concatenato: si continua di là */
                 va = a;
+                bstart = a;
                 i = 0;
                 continue;
             }
@@ -1879,8 +1934,30 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
         } else if (type == 3) {                                   /* 3D / media */
             uint32_t op = h >> 16;
             len = (op == 0x6904 || op == 0x780B || (h >> 27) == 0x0D) ? 1 : (h & 0xFF) + 2;
+            if (s->sw) {                                          /* F25 */
+                s->sw->prims += op == 0x7B00;
+                if (s->sw_zones && (op == 0x7815 || op == 0x7817)) {
+                    sw_const(s, c, d, op == 0x7815);
+                }
+            }
+            const uint32_t *rp = buf ? buf + i : NULL;
+            uint32_t rn = buf ? nbuf - i : 0, ind[16];
+            if (s->sw && op == 0x7B00 && (h & (1u << 10))) {      /* 3DPRIMITIVE indiretto (F25) */
+                s->sw->prim_ind++;
+                if (s->mi_exec && len >= 7 && len <= 16) {        /* mi-esegui: i parametri dai registri 3DPRIM_* */
+                    static const uint32_t r3[5] = { 0x2434, 0x2430, 0x2438, 0x243C, 0x2440 };
+                    memcpy(ind, d, sizeof(ind));
+                    ind[0] &= ~(1u << 10);
+                    for (int k = 0; k < 5; k++) {
+                        ind[2 + k] = sw_reg(s, r3[k]);
+                    }
+                    rp = ind;
+                    rn = len;
+                    s->sw->prim_ind_done++;
+                }
+            }
             if (s->d3d) {                                         /* disegno-3d=on: stato 3D e 3DPRIMITIVE */
-                d3_cmd(s, c, buf ? buf + i : NULL, buf ? nbuf - i : 0, len, ggtt, va + 4ull * i);
+                d3_cmd(s, c, rp, rn, len, ggtt, va + 4ull * i);
             }
             if (s->inv) {
                 inv_3d(s, c, buf ? !c->pdp[0] : ggtt, d, len);
@@ -1975,7 +2052,13 @@ static void gt_run_context(HmlIgd *s, int e, uint64_t desc)
         }
         c.head = head;
         c.size = size;
+        if (SW_ON(s)) {
+            sw_ctx(s, &c, false);
+        }
         gt_run(s, &c, ring, n, true, 0, 0);
+        if (SW_ON(s)) {
+            sw_ctx(s, &c, true);
+        }
         g_free(ring);
     }
     uint32_t turns = (head >> 21) + (tail < h);                   /* un giro in più se si è tornati all'inizio */
@@ -2286,6 +2369,9 @@ static void vblank_tick(void *opaque)
     }
     if (s->inv && (s->ticks + 1) % (60 * 60) == 0) {
         inv_summary(s, (s->ticks + 1) / 60);
+    }
+    if (s->sw && (s->ticks + 1) % (60 * 60) == 0) {
+        sw_report(s, (s->ticks + 1) / 60);
     }
     /* ogni 30 s: i registri GT letti più spesso (un driver che aspetta il motore 3D li interroga in giro) */
     if (++s->ticks % (60 * 30) == 0 && s->trace_gt) {
@@ -2779,6 +2865,9 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
         s->inv_planes = g_new0(InvPlane, INV_MAX_PLANES);
         inv_init(s);
     }
+    if (s->sw_spec || s->mi_exec || s->inv) {
+        sw_init(s);
+    }
     s->gtt = g_new0(uint64_t, GTT_ENTRIES);
 
     int port = monitor_index(s);
@@ -2898,6 +2987,8 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("eu-maschere", HmlIgd, eu_masc, false),           /* F20: sr0.2/sr0.3/ce0 veri invece di zero */
     DEFINE_PROP_STRING("eu-superficie", HmlIgd, eu_sup),               /* F20: formati da seguire (es. 0xd1:0x84) */
     DEFINE_PROP_BOOL("ppgtt-64k", HmlIgd, pt64, false),                /* F21: pagine da 64 KiB con la voce 16*k (Gen9) */
+    DEFINE_PROP_STRING("storia-scritture", HmlIgd, sw_spec),           /* F25: chi scrive una zona (0xVA:LEN/f0xFIS/vs) */
+    DEFINE_PROP_BOOL("mi-esegui", HmlIgd, mi_exec, false),             /* F25: LRM, LRR, MATH, COPY_MEM_MEM, SDI lunghi */
     DEFINE_PROP_BOOL("inventario", HmlIgd, inv, false),               /* F9: che cosa arriva ai motori (righe «inv») */
     DEFINE_PROP_BOOL("blitter", HmlIgd, blit, false),                  /* F9: XY_SRC_COPY/FAST_COPY/COLOR_BLT eseguiti */                /* prova: disegna i 3DPRIMITIVE (hml-igd-3d.h) */
     DEFINE_PROP_BOOL("attribuzione", HmlIgd, d3attr, false),           /* F12: chi scrive i punti dello schermo (righe «a3d») */

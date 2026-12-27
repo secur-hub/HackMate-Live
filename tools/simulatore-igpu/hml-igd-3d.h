@@ -280,6 +280,11 @@ static bool d3_rd(HmlIgd *s, GtCtx *c, uint64_t va, void *buf, int len)
     return true;
 }
 
+#ifndef HML_SW_WRITE                                    /* storia-scritture (F25): solo dentro hml-igd.c */
+#define HML_SW_WRITE(s, pa, len, how) do { } while (0)
+#define HML_SW_VS(s, c, cs) do { } while (0)
+#endif
+
 static bool d3_wr(HmlIgd *s, GtCtx *c, uint64_t va, const void *buf, int len)
 {
     const uint8_t *b = buf;
@@ -295,6 +300,7 @@ static bool d3_wr(HmlIgd *s, GtCtx *c, uint64_t va, const void *buf, int len)
         } else {
             gpu_write(s, t->pa + (va & 0xFFF), b, chunk);
         }
+        HML_SW_WRITE(s, t->pa + (va & 0xFFF), chunk, 1);
         va += chunk;
         b += chunk;
         len -= chunk;
