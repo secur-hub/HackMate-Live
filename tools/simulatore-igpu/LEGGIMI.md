@@ -412,3 +412,33 @@ Cambi (tutto il nuovo spento di base):
 - `eu-intorno=N` (byte, al più 0x400, multipli di 32): nei primi due disegni di un PS seguito con `eu-traccia`, la memoria
   da N byte prima a N byte dopo ogni buffer di 3DSTATE_CONSTANT_VS (righe `eu traccia ... t0 intorno buffer B`, `<- spinto`
   sulle righe che arrivano nei registri): per vedere se i valori che mancano in `r3` stanno poco più in là.
+
+Che cosa si è visto (solo numeri, run `52134692211`, `52134727765`, `52142325936`):
+
+- WindowServer: il diff `prova/f21..prova/f25` non cambia niente di ciò che vede macOS con il solo `inventario=on`
+  (nessun registro, nessuna scrittura in memoria, nessun tempo diverso: solo contatori e righe di testo). Nelle tre run di
+  F25 WindowServer non era bloccato dalla GPU: tutti i command buffer mandati erano finiti (errori 0), i suoi thread
+  aspettavano messaggi, e semplicemente non arrivava lavoro nuovo dopo 13-18 command buffer. Con la storia separata
+  dall'inventario le tre run di F26 disegnano come F21 (9775, 6221 e 9088 command buffer; 415935 e 264165 disegni in
+  23 minuti nelle prime due): la causa esatta non è dimostrata (potrebbe anche essere stato il caso), ma con le opzioni
+  di F21 il codice di F26 è di nuovo quello di `prova/f21`.
+- `query-conta=on`: in 23 minuti PIPE_CONTROL fa 153746 scritture immediate e nessuna di PS_DEPTH_COUNT o di
+  timestamp; MI_FLUSH_DW 528 immediate e nessun timestamp; nessuna lettura dei contatori delle statistiche. Il driver
+  Metal non usa query di occlusione né statistiche: i loro valori non possono spiegare `r3`. Con i contatori diversi
+  da zero `r3` resta zero e i vertici restano NaN.
+- `eu-intorno=512`: il blocco delle costanti di ogni disegno sta in un anello a passi di 0x100. Nel blocco del VS
+  `d8e2add6fe035368` il processore scrive `+0x00..+0x17` (la trasformazione 2x3) e `+0x40..+0xa7` (r4, r5 e altre
+  40 byte, fra cui due indirizzi del processore da 0x00007000...); `+0x18..+0x3f` restano come erano (zero, o i valori
+  di un giro prima). Il VS legge proprio `r3.16..r3.28` = `+0x30..+0x3f`: 4 float scelti con `VertexID & 3`, poi
+  `r4.0 / k` (r4.0 = larghezza/altezza del render target, 306/115 = 2.66, 88/115 = 0.765) e `corner + k`. Gli altri
+  blocchi dell'anello (altri shader) sono pieni senza buchi. Nessuno scrive `+0x30..+0x3f` vicino, né prima né dopo
+  (da -0x200 a +0x200 non c'è nessun gruppo di 4 float che sembri quello mancante).
+
+Run di F26 (skl, `copia_da=51178794578`, `metal=si-iop`, 25 min, `salva_schermo=si`, `licenze_apple=AGREE`, opzioni
+della `52108986863`: `eu=on,blitter=on,attribuzione=on,inventario=on,eu-tempo=90,eu-kernel=4194304,eu-lod=on,eu-salti=on,eu-maschere=on,eu-superficie=0xd1:0x84,eu-traccia=20755038314d00a4`):
+
+| run | opzioni in più | esito | command buffer | schermo alla fine |
+|---|---|---|---|---|
+| `52134692211` | nessuna | finita, disegna | 9775 | 2% acceso (sfondo assente) |
+| `52134727765` | `query-conta=on` | finita, disegna | 6221 | 99% acceso, 96% bianco |
+| `52142325936` | `eu-intorno=512` | finita, disegna | 9088 | 99% acceso, bianco 81%, grigio 14% |
