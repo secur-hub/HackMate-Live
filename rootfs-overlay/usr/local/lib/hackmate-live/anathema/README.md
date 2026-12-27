@@ -20,6 +20,9 @@ strada sperimentale che lavora sul disco fisso.
     Con `HML_METAL=1` prepara anche Metal (`intel/metal-pezzi.sh`: il driver di Tahoe ricostruito e
     `HMLMetalAdattatore`), che la fase `scrivi` mette nel disco scelto. La prova senza file Apple è
     `tools/ricerca-igpu/prova-metal-live/`.
+    Con `HML_RETE=wifi` aggiunge `itlwm` 2.3.0 (scaricato dalla release ufficiale, sha256 fisso) e gli adattatori
+    Ethernet USB. `wifi-rete.py` toglie le reti d'esempio degli autori e, nella fase `scrivi`, mette nel disco la rete di
+    `HML_WIFI_SSID` e `HML_WIFI_CHIAVE`.
 - `disco-intero/` — il servizio di launchd che «scrivi» mette nel volume di macOS quando il disco è più grande del
   sistema (almeno 2 GiB in più): `allarga-disco.sh` e `org.hackmate.allarga-disco.plist`. «scrivi» lascia lo spazio
   libero dopo la partizione 2 (sgdisk -e) e al primo avvio macOS allarga da solo partizione e contenitore APFS

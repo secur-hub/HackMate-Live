@@ -44,7 +44,7 @@ case $AUDIO in
 	       exit 3 ;;
 esac
 unset M27_HDA
-case ${HML_RETE:-0} in 0|1|re|alc) ;; *) echo "HML_RETE sconosciuto: $HML_RETE (0, 1, re o alc)"; exit 3 ;; esac
+case ${HML_RETE:-0} in 0|1|re|alc|wifi) ;; *) echo "HML_RETE sconosciuto: $HML_RETE (0, 1, re, alc o wifi)"; exit 3 ;; esac
 mkdir -p "$W"
 
 log "pacchetti"
@@ -242,6 +242,19 @@ print("0x3EA50004: uscita 1 (busid 5) ora HDMI (0x800)")
 PYEND
 fi
 
+# HML_RETE=wifi: anche il Wi-Fi Intel dalla 7260 alla 8265, che Anathema non guida, con itlwm (OpenIntelWireless, GPL-2.0;
+# per macOS è una scheda Ethernet). La rete a cui collegarsi si mette dopo, sul disco scritto (wifi-rete.py disco).
+if [ "${HML_RETE:-0}" = wifi ]; then
+	log "Wi-Fi Intel (itlwm 2.3.0)"
+	IT=$W/itlwm-2.3.0.zip; IT_SHA=31ed2e5b4bca92645bfab0a397a1f50212c72a04ea15591c061fe74233e4f82b
+	echo "$IT_SHA  $IT" | sha256sum -c - >/dev/null 2>&1 || curl -fsSL --retry 3 --max-time 300 -o "$IT" \
+		https://github.com/OpenIntelWireless/itlwm/releases/download/v2.3.0/itlwm_v2.3.0_stable.kext.zip
+	echo "$IT_SHA  $IT" | sha256sum -c - >/dev/null || { echo "itlwm scaricato non è quello atteso"; rm -f "$IT"; exit 5; }
+	python3 -I -m zipfile -e "$IT" "$W/intel/"
+	python3 -I /hml/wifi-rete.py prepara "$W/intel/itlwm.kext"
+	ROOTS="$ROOTS com.zxystd.itlwm"
+fi
+
 log "passo 70 con i driver Intel"
 M=$W/m27
 mkdir -p "$M/deb"
@@ -286,12 +299,16 @@ esac
 # HML_RETE: la rete Ethernet di Anathema, sperimentale e spenta in partenza. 1 = M27_NET=1 (IONetworkingFamily e
 # AnathemaEM, che guida le Intel I217, I218, I219, 82574L...); re = in più AnathemaRE (M27_NET_RE=1: Realtek
 # RTL8111/8168, 8136...); alc = in più AnathemaALC (M27_NET_ALC=1: Killer E2200/E2400/E2500, Atheros AR816x/817x).
-# La guida della live lo sceglie dagli ID PCI (hwprobe/igpu.py ethernet_anathema).
+# wifi = M27_NET=1 più gli adattatori Ethernet USB (M27_NET_URE=1: Realtek RTL8153/8156 con i driver di Apple;
+# M27_NET_AXEN=1: ASIX AX88179 con AnathemaAXEN, sperimentale) e il Wi-Fi Intel con itlwm (sopra); per i portatili.
+# La guida della live lo sceglie dagli ID PCI (hwprobe/igpu.py ethernet_anathema, wifi_itlwm).
 case ${HML_RETE:-0} in
 	0) ;;
 	1) export M27_NET=1; log "rete Ethernet accesa (M27_NET=1)" ;;
 	re) export M27_NET=1 M27_NET_RE=1; log "rete Ethernet Realtek accesa (M27_NET=1 M27_NET_RE=1)" ;;
 	alc) export M27_NET=1 M27_NET_ALC=1; log "rete Ethernet Killer/Atheros accesa (M27_NET=1 M27_NET_ALC=1)" ;;
+	wifi) export M27_NET=1 M27_NET_URE=1 M27_NET_AXEN=1; log "rete accesa: Ethernet, adattatori USB e Wi-Fi Intel" ;;
+	*) echo "HML_RETE sconosciuto: $HML_RETE"; exit 3 ;;
 esac
 # HML_CPUS: quanti processori usa macOS. Vuoto o 1 = come sempre (il passo 70 mette cpus=1: un solo thread); 0 o tutti
 # = niente cpus= (M27_CPUS=0 del passo 70: partono tutti i processori); un numero N = cpus=N (al massimo N processori).
@@ -377,6 +394,10 @@ if [ $NUOVA = 1 ]; then
 			{ echo "la lista dei programmi di sistema non è arrivata intera nella collezione nuova"; exit 7; }
 		echo "la lista dei programmi di sistema della copia è nella collezione nuova"
 	fi
+fi
+if [ "${HML_RETE:-0}" = wifi ]; then
+	if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -q itlwm; then echo "simboli non risolti in itlwm"; exit 5; fi
+	python3 -I /hml/wifi-rete.py controlla "$M/stick/xkc.bin"
 fi
 # argomenti di avvio in più per macOS (prove: per esempio io=0x7 per il registro dell'avvio dei driver)
 if [ -n "${HML_XARGS:-}" ] || [ -n "${HML_CPUS:-}" ]; then

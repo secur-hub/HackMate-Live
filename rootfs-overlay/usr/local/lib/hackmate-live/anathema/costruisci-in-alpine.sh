@@ -19,7 +19,7 @@
 #   costruisci-in-alpine.sh intel       rifà solo il caricatore di una copia già pronta, con in più i driver grafici Intel
 #                                       di Tahoe (intel/chiavetta-intel.sh, copiato nella ISO da tools/ricerca-igpu):
 #                                       HML_MODELLO, HML_IGPU, HML_HDMI, HML_RETE (0, 1 Intel, re Realtek, alc
-#                                       Killer/Atheros), HML_MEMORIA (meno memoria
+#                                       Killer/Atheros, wifi adattatori USB e Wi-Fi Intel), HML_MEMORIA (meno memoria
 #                                       riservata, per i portatili con 32 MB); vuole LICENZE_APPLE=AGREE. Il disco
 #                                       con macOS non cambia; il caricatore di prima resta in stick.img.originale.
 #                                       HML_METAL=1: prepara anche i pezzi Metal Intel di Tahoe (intel/metal-pezzi.sh);
@@ -398,6 +398,12 @@ if [ "$FASE" = scrivi ]; then
 		passo usb-processori cpu_caricatore "$DEV@@20480" || { echo "processori non cambiati: il disco parte con quelli di prima"; }
 	fi
 	sync
+	# il nome e la password del Wi-Fi vanno solo qui, nel disco appena scritto: l'area di lavoro può essere la chiavetta
+	if [ -n "${HML_WIFI_SSID:-}" ]; then
+		passo usb-wifi python3 -I "$(cd "$(dirname "$0")" && pwd)/wifi-rete.py" disco "$DEV@@20480" \
+			|| { echo "rete Wi-Fi non aggiunta: riscrivi il disco, anche senza rete"; exit 7; }
+		sync
+	fi
 	# Metal (fase intel con HML_METAL=1): i pezzi vanno nel disco appena scritto, non nella copia, così senza Metal basta
 	# riscriverlo. Prima si controlla che la cache di macOS sia quella attesa: se non lo è non si tocca niente.
 	if grep -qx 'metal=1' "$M/intel.txt" 2>/dev/null; then
@@ -438,7 +444,8 @@ if [ "$FASE" = corredo ]; then
 	AUDIO_CORREDO=$(audio_nome); unset HML_IOAUDIOHDA_KEXT
 	for v in "${varianti[@]}"; do
 		IFS='|' read -r HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA <<<"$v"
-		for HML_RETE in 0 1; do
+		reti="0 1"; [ "$HML_IGPU" != 59160000 ] || reti="0 1 wifi"      # il Wi-Fi Intel solo per i portatili
+		for HML_RETE in $reti; do
 			for HML_AUDIO in "" ${AUDIO_CORREDO}; do                     # senza audio sempre; con, se chiesto
 				export HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA HML_RETE HML_AUDIO
 				passo "corredo-$(corredo_nome)" tenta env HML_RICERCA="$INTEL" bash "$INTEL/chiavetta-intel.sh" || exit 5
@@ -477,7 +484,7 @@ if [ "$FASE" = intel ]; then
 		echo "HML_AUDIO: ioaudiohda (IOAudioHDA, analogico e HDMI) oppure anathemahda o 1 (AnathemaHDA, solo analogico):"
 		echo "uno solo, perché tutti e due vogliono lo stesso controller audio"; exit 3 ;; esac
 	[ -f "$M/stick/stick.img" ] && [ -f "$M/target_uuid" ] || { echo "manca una copia pronta (stick.img e target_uuid)"; exit 2; }
-	case ${HML_RETE:-0} in 0|1|re|alc) ;; *) echo "HML_RETE: 0, 1 (Intel), re (Realtek) o alc (Killer/Atheros)"; exit 3 ;; esac
+	case ${HML_RETE:-0} in 0|1|re|alc|wifi) ;; *) echo "HML_RETE: 0, 1 (Intel), re (Realtek), alc (Killer/Atheros) o wifi (adattatori USB e Wi-Fi Intel)"; exit 3 ;; esac
 	con_driver() {  # il registro completo va in logs/intel-driver.log; i titoli dei pezzi anche in quello principale
 		if corredo_vale; then corredo_usa; return; fi
 		HML_RICERCA=$INTEL bash "$INTEL/chiavetta-intel.sh" 2>&1 | while IFS= read -r riga; do

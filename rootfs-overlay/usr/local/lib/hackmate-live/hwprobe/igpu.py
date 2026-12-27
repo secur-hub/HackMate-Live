@@ -276,6 +276,9 @@ ETHERNET_RE = frozenset("""
 ETHERNET_ALC = frozenset("1969:1091 1969:1090 1969:10a1 1969:10a0 1969:e091 1969:e0a1 1969:e0b1".split())
 # HML_RETE di chiavetta-intel.sh per ogni driver: "1" = M27_NET=1 (Intel), "re" e "alc" anche l'interruttore in più
 NETWORK_RETE = {"em": "1", "re": "re", "alc": "alc"}
+# Le Wi-Fi Intel che Anathema non guida e itlwm 2.3.0 sì (itlwm/hal_iwm/mac80211.cpp): 7260, 3160, 7265, 3165, 8260, 4165,
+# 3168, 8265. Su macOS 27 nessuna è mai stata provata con la scheda vera.
+WIFI_ITLWM = frozenset("08b1 08b2 08b3 08b4 095a 095b 3165 3166 24f3 24f4 24f5 24f6 24fb 24fd".split())
 
 
 def _sysfs(root: str, *parts: str) -> str:
@@ -301,8 +304,8 @@ def is_laptop(root: str = "/") -> bool:
     return any(s.startswith("BAT") for s in supplies)
 
 
-def ethernet_em(root: str = "/") -> str:
-    """L'identificativo PCI della scheda Ethernet Intel che la rete di Anathema sa guidare, "" se non c'è."""
+def _intel_pci(root: str, known: frozenset, kind: str) -> str:
+    """L'identificativo PCI della prima scheda Intel di known con la classe che comincia per kind, "" se non c'è."""
     try:
         names = sorted(os.listdir(os.path.join(root, "sys/bus/pci/devices")))
     except OSError:
@@ -310,10 +313,20 @@ def ethernet_em(root: str = "/") -> str:
     for dev in names:
         base = ("bus/pci/devices", dev)
         device = _sysfs(root, *base, "device").lower().removeprefix("0x")
-        if (_sysfs(root, *base, "vendor").lower() == "0x8086" and device in ETHERNET_EM
-                and _sysfs(root, *base, "class").lower().startswith("0x0200")):
+        if (_sysfs(root, *base, "vendor").lower() == "0x8086" and device in known
+                and _sysfs(root, *base, "class").lower().startswith(kind)):
             return device
     return ""
+
+
+def ethernet_em(root: str = "/") -> str:
+    """L'identificativo PCI della scheda Ethernet Intel che la rete di Anathema sa guidare, "" se non c'è."""
+    return _intel_pci(root, ETHERNET_EM, "0x0200")
+
+
+def wifi_itlwm(root: str = "/") -> str:
+    """L'identificativo PCI della scheda Wi-Fi Intel che su macOS 27 può guidare solo itlwm, "" se non c'è."""
+    return _intel_pci(root, WIFI_ITLWM, "0x0280")
 
 
 def ethernet_anathema(root: str = "/") -> dict:
@@ -483,5 +496,5 @@ def write_files(doc: dict, out_dir: str) -> list[str]:
     return files
 
 
-__all__ = ["collect", "driver_memory", "edid_without_serial", "ethernet_em", "find_gpu", "is_laptop", "parse_vbt", "render_data", "render_text", "tahoe_driver",
-           "vbt_from_opregion", "write_files"]
+__all__ = ["collect", "driver_memory", "edid_without_serial", "ethernet_anathema", "ethernet_em", "find_gpu", "is_laptop", "parse_vbt", "render_data", "render_text", "tahoe_driver",
+           "vbt_from_opregion", "wifi_itlwm", "write_files"]

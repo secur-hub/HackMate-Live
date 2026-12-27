@@ -686,11 +686,10 @@ def progress() -> dict:
     for line in hs.read(str(summary)).splitlines():
         m = re.match(r"^(\S+)\s+(OK|ERRORE \d+)\s+(\d+) min", line)
         if m:
-            # disco riscritto da capo o driver Intel rifatti: l'esito di Metal di prima non vale più
-            stale = {"usb-disco": "usb-metal", "intel-driver": "metal-pezzi"}.get(m.group(1))
-            if stale:
-                res["done"] = [d for d in res["done"] if d[0] != stale]
-                res["failed"] = "" if res["failed"] == stale else res["failed"]
+            # disco riscritto da capo o driver Intel rifatti: l'esito di Metal e del Wi-Fi di prima non vale più
+            stale = {"usb-disco": ("usb-metal", "usb-wifi"), "intel-driver": ("metal-pezzi",)}.get(m.group(1), ())
+            res["done"] = [d for d in res["done"] if d[0] not in stale]
+            res["failed"] = "" if res["failed"] in stale else res["failed"]
             res["done"].append((m.group(1), m.group(2), int(m.group(3))))
             if m.group(2) != "OK" and m.group(1) != "00-preflight":
                 res["failed"] = m.group(1)
@@ -779,7 +778,9 @@ def intel_plan() -> dict:
     Quello di hwprobe.igpu.tahoe_driver() più quello che va messo da solo insieme ai driver, letto dal computer:
     'network': HML_RETE della scheda Ethernet che Anathema sa guidare ("1" Intel, "re" Realtek, "alc" Killer/Atheros)
     o "", 'network_id': 'vvvv:dddd' della scheda; 'audio': il driver audio ("ioaudiohda" se c'è un codec analogico
-    sul controller del chipset) o "", 'audio_codec': il nome del codec.
+    sul controller del chipset) o "", 'audio_codec': il nome del codec; 'wifi': la scheda Wi-Fi Intel per cui serve
+    itlwm, o "". Con una Wi-Fi così e una Ethernet Intel (o nessuna) 'network' è "wifi", che comprende anche la rete
+    Intel (M27_NET=1) e gli adattatori Ethernet USB; con una Realtek o Killer vince quella.
     'metal' diventa "no" se il processore non ha AVX2 (lo vuole il compilatore degli shader di Tahoe)."""
     if not (script_dir() / "intel" / "chiavetta-intel.sh").is_file():
         return {}
@@ -793,8 +794,11 @@ def intel_plan() -> dict:
         return {}
     if not _avx2():
         plan["metal"] = "no"
-    net, sound = igpu.ethernet_anathema(), _audio_plan()
-    return dict(plan, network=net.get("rete", ""), network_id=net.get("id", ""),
+    net, sound, wifi = igpu.ethernet_anathema(), _audio_plan(), igpu.wifi_itlwm()
+    rete = net.get("rete", "")
+    if wifi and rete in ("", "1"):
+        rete = "wifi"
+    return dict(plan, network=rete, network_id=net.get("id", ""), wifi=wifi,
                 audio=sound.get("driver", ""), audio_codec=sound.get("codec", ""))
 
 
@@ -828,17 +832,29 @@ def intel_memory_text(plan: dict) -> str:
              "startup. Raise the BIOS entry DVMT Pre-Allocated to 64 MB, if there is one, and try again.")
 
 
-NETWORKS = ("0", "1", "re", "alc")
+NETWORKS = ("0", "1", "re", "alc", "wifi")
 
 
 def _rete(network: bool | str) -> str:
-    """HML_RETE per gli script: "0" (niente rete), "1" (Ethernet Intel, M27_NET=1), "re" (in più Realtek, M27_NET_RE=1)
-    o "alc" (in più Killer/Atheros, M27_NET_ALC=1). True vale "1", come prima."""
+    """HML_RETE per gli script: "0" (niente rete), "1" (Ethernet Intel, M27_NET=1), "re" (in più Realtek, M27_NET_RE=1),
+    "alc" (in più Killer/Atheros, M27_NET_ALC=1) o "wifi" (Ethernet Intel, adattatori Ethernet USB e Wi-Fi Intel con
+    itlwm). True vale "1", come prima."""
     if isinstance(network, str) and network.strip().lower() in NETWORKS:
         return network.strip().lower()
     if isinstance(network, str) and network.strip():
         raise ValueError(f"rete sconosciuta: {network}")
     return str(int(bool(network)))
+
+
+def wifi_error(ssid: str, key: str) -> str:
+    """Perché questa rete non si può dare a macOS 27, "" se va bene (come controlla() in anathema/wifi-rete.py)."""
+    if not 1 <= len(ssid.encode("utf-8")) <= 32 or any(ord(c) < 32 or ord(c) == 127 for c in ssid + key):
+        return L("Il nome della rete deve avere da 1 a 32 caratteri, senza caratteri speciali di controllo.",
+                 "The network name must be 1 to 32 characters long, without control characters.")
+    if key and not 8 <= len(key.encode("utf-8")) <= 63:
+        return L("La password del Wi-Fi deve avere da 8 a 63 caratteri.",
+                 "The Wi-Fi password must be 8 to 63 characters long.")
+    return ""
 
 
 def _audio(audio: str) -> str:

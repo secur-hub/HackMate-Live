@@ -452,7 +452,7 @@ class PersonalCopy(Build):
 
 class IntelDrivers(Build):
     PLAN = {"model": "skl", "platform": "59120000", "hdmi": "D", "name": "HD 530", "laptop": False, "simulated": True,
-            "network": "1", "network_id": "8086:15b8", "audio": "", "audio_codec": "", "memory": "", "needs_mb": 0,
+            "network": "1", "network_id": "8086:15b8", "wifi": "", "audio": "", "audio_codec": "", "memory": "", "needs_mb": 0,
             "stolen_mb": 64, "metal": "desktop"}
 
     def setUp(self):
@@ -467,9 +467,11 @@ class IntelDrivers(Build):
         from hwprobe import igpu
         real_avx2, hana._avx2 = hana._avx2, lambda: True
         self.addCleanup(setattr, hana, "_avx2", real_avx2)
-        saved = igpu.collect, igpu.is_laptop, igpu.ethernet_anathema, hana._audio_plan
+        saved = igpu.collect, igpu.is_laptop, igpu.ethernet_anathema, hana._audio_plan, igpu.wifi_itlwm
         self.addCleanup(lambda: [setattr(igpu, k, v) for k, v in zip(("collect", "is_laptop", "ethernet_anathema"),
-                                                                    saved)] + [setattr(hana, "_audio_plan", saved[3])])
+                                                                    saved)] + [setattr(hana, "_audio_plan", saved[3]),
+                                                                               setattr(igpu, "wifi_itlwm", saved[4])])
+        igpu.wifi_itlwm = lambda root="/": ""
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x1912"}, "errors": [], "hdmi_outputs": "D",
                                                          "stolen_mb": 64}
         igpu.is_laptop = lambda root="/": False
@@ -485,6 +487,15 @@ class IntelDrivers(Build):
         hana._avx2 = lambda: False
         self.assertEqual(hana.intel_plan(), dict(self.PLAN, metal="no"))
         hana._avx2 = lambda: True
+        # a Wi-Fi that only itlwm drives: "wifi" also covers the Intel Ethernet (M27_NET=1) and USB adapters
+        igpu.wifi_itlwm = lambda root="/": "24fd"
+        self.assertEqual(hana.intel_plan(), dict(self.PLAN, network="wifi", wifi="24fd"))
+        igpu.ethernet_anathema = lambda root="/": {"driver": "re", "rete": "re", "id": "10ec:8168"}
+        self.assertEqual(hana.intel_plan()["network"], "re", "a Realtek card wins: re and wifi do not go together")
+        igpu.ethernet_anathema = lambda root="/": {}
+        self.assertEqual(hana.intel_plan()["network"], "wifi")
+        igpu.wifi_itlwm = lambda root="/": ""
+        self.assertEqual(hana.intel_plan()["network"], "")
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x5912"}, "errors": ["VBT"]}
         self.assertEqual(hana.intel_plan()["hdmi"], "BCD", "BIOS table not read")
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x5916"}, "errors": [], "stolen_mb": 32}
@@ -511,6 +522,8 @@ class IntelDrivers(Build):
         self.assertFalse(hana.intel_ready(self.PLAN, network=True))
         self.assertFalse(hana.intel_ready(dict(self.PLAN, hdmi="B")), "another card")
         self.assertFalse(hana.intel_ready(dict(self.PLAN, needs_mb=34)))
+        self.kit("skl_59120000_D_intera_retewifi.img.zst")
+        self.assertTrue(hana.intel_ready(self.PLAN, network="wifi"))
         (hana.work_dir() / "metal/.pronto").write_text("altra versione")
         self.assertFalse(hana.intel_ready(self.PLAN, metal=True))
         self.assertTrue(hana.intel_ready(self.PLAN))
@@ -569,7 +582,8 @@ class IntelDrivers(Build):
                          "no audio: HML_AUDIO is not passed, the script sees what it saw before")
         self.assertEqual(hana.load_state()["phase"], "intel")
         hana.start_intel(self.PLAN, licenses=True)
-        self.assertEqual(self.popen[1][1]["env"]["HML_RETE"], "0")
+        hana.start_intel(self.PLAN, network="wifi", licenses=True)
+        self.assertEqual([p[1]["env"]["HML_RETE"] for p in self.popen], ["1", "0", "wifi"])
 
     FRIEND = dict(PLAN, hdmi="CD", network="re", network_id="10ec:8168", audio="ioaudiohda",
                   audio_codec="Realtek ALC887")
@@ -615,8 +629,10 @@ class IntelDrivers(Build):
                          {"HML_HDMI": "CD", "HML_RETE": "re", "HML_AUDIO": "ioaudiohda", "HML_METAL": "1"})
         self.assertTrue(hana.start_intel(self.FRIEND, "alc", licenses=True)[0])
         self.assertEqual(self.popen[1][1]["env"]["HML_RETE"], "alc")
-        self.assertFalse(hana.start_intel(self.FRIEND, "wifi", licenses=True)[0], "unknown network: nothing starts")
-        self.assertEqual(len(self.popen), 2)
+        self.assertTrue(hana.start_intel(self.FRIEND, "wifi", licenses=True)[0])
+        self.assertEqual(self.popen[2][1]["env"]["HML_RETE"], "wifi")
+        self.assertFalse(hana.start_intel(self.FRIEND, "wlan", licenses=True)[0], "unknown network: nothing starts")
+        self.assertEqual(len(self.popen), 3)
 
     def test_friend_pc_loader_on_the_complete_stick(self):
         """The name of the ready loader carries network and sound: the stick never mixes them up."""
@@ -657,6 +673,10 @@ class IntelDrivers(Build):
         (logs / "riepilogo.txt").write_text(disk + "usb-metal ERRORE 1 1 min\n" + disk)
         p = hana.progress()
         self.assertEqual((p["failed"], [d for d in p["done"] if d[0] == "usb-metal"]), ("", []))
+        (logs / "riepilogo.txt").write_text(disk + "usb-wifi ERRORE 1 0 min\n")
+        self.assertEqual(hana.progress()["failed"], "usb-wifi")
+        (logs / "riepilogo.txt").write_text(disk + "usb-wifi ERRORE 1 0 min\n" + disk)
+        self.assertEqual(hana.progress()["failed"], "", "installed again without Wi-Fi")
         (logs / "riepilogo.txt").write_text("intel-driver OK 9 min\nmetal-pezzi ERRORE 1 1 min\nintel-driver OK 1 min\n")
         self.assertEqual(hana.progress()["failed"], "")
 
@@ -712,7 +732,10 @@ class IntelScript(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("rete re", (self.tmp / "w/logs/intel-driver.log").read_text())
         self.assertIn("rete=re", (self.tmp / "w/m27/intel.txt").read_text().split())
-        bad = self.run_phase("echo driver\n", HML_RETE="wifi")
+        wifi = self.run_phase('echo "rete $HML_RETE"\n', HML_RETE="wifi")
+        self.assertEqual(wifi.returncode, 0, wifi.stdout + wifi.stderr)
+        self.assertIn("rete=wifi", (self.tmp / "w/m27/intel.txt").read_text().split())
+        bad = self.run_phase("echo driver\n", HML_RETE="wlan")
         self.assertEqual(bad.returncode, 3, bad.stdout + bad.stderr)
 
     def test_friend_loader_comes_from_the_stick_without_internet(self):
@@ -736,13 +759,15 @@ class IntelScript(unittest.TestCase):
         self.assertEqual(other.returncode, 3, "Realtek without sound is not on the stick: it needs the licenses")
 
     def test_complete_stick_has_the_extra_loaders(self):
-        """corredo with HML_CORREDO_PIU: the usual 22 loaders and the friend's ones, each with its own name."""
+        """corredo with HML_CORREDO_PIU: the usual 24 loaders (22 plus Wi-Fi for the two laptop ones) and the friend's
+        ones, each with its own name."""
         body = 'echo "$HML_MODELLO $HML_HDMI $HML_RETE ${HML_AUDIO:-}" >>w/fatti; cp w/m27/stick/stick.img w/m27/stick/stick.img.originale 2>/dev/null || true\n'
         out = self.run_phase(body, phase="corredo", metal="mkdir -p \"$W/metal\"\n",
                              HML_CORREDO_PIU="skl|59120000|CD||re|ioaudiohda skl|59120000|CD||re| skl|59120000|CD||0|")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         names = sorted(p.name for p in (self.tmp / "w/m27/corredo").glob("*.zst"))
-        self.assertEqual(len(names), 24, names)
+        self.assertEqual(len(names), 26, names)
+        self.assertIn("skl_59160000_no_19,9_retewifi.img.zst", names)
         self.assertIn("skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst", names)
         self.assertIn("skl_59120000_CD_intera_retere.img.zst", names)
         done = (self.tmp / "w/fatti").read_text().splitlines()
