@@ -1050,10 +1050,12 @@ class AnathemaScreen(StepScreen):
             net_on, audio_on = on.get("rete", "0") not in ("", "0"), bool(on.get("audio"))
             extra_it = ["i driver grafici Intel"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
                                          ("la rete Ethernet", net_on and on.get("rete") != "wifi"),
-                                         ("il Wi-Fi Intel con gli adattatori Ethernet USB", on.get("rete") == "wifi"), ("l'audio", audio_on)) if yes]
+                                         ("il Wi-Fi Intel con gli adattatori Ethernet USB", on.get("rete") == "wifi"),
+                                         ("i driver da portatile", on.get("portatile") == "1"), ("l'audio", audio_on)) if yes]
             extra_en = ["The Intel graphics drivers"] + [t for t, yes in (("Metal", on.get("metal") == "1"),
                                          ("Ethernet networking", net_on and on.get("rete") != "wifi"),
-                                         ("Intel Wi-Fi with USB Ethernet adapters", on.get("rete") == "wifi"), ("sound", audio_on)) if yes]
+                                         ("Intel Wi-Fi with USB Ethernet adapters", on.get("rete") == "wifi"),
+                                         ("the laptop drivers", on.get("portatile") == "1"), ("sound", audio_on)) if yes]
             lines.append(f"{s.badge('ok')} " + L(
                 "[b]Sono pronti " + " e ".join(", ".join(extra_it).rsplit(", ", 1)) + ".[/b] Valgono "
                 "per i dischi installati da ora in poi.",
@@ -1094,7 +1096,7 @@ class AnathemaScreen(StepScreen):
             choices.append(("schermo", L(f"Aggiungi i driver grafici Intel{', ' + with_it if with_it else ''}, senza Metal",
                                          f"Add the Intel graphics drivers{', ' + with_en if with_en else ''}, "
                                          "without Metal")))
-            if with_it:
+            if with_it or plan.get("laptop"):
                 choices.append(("solo", L("Solo i driver grafici Intel, senza altro (se qualcosa non va)",
                                           "Only the Intel graphics drivers, nothing else (if something goes wrong)")))
             tested = L("Su questo modello sono stati provati solo in un simulatore, mai su un computer vero.",
@@ -1128,7 +1130,14 @@ class AnathemaScreen(StepScreen):
             }.get(metal, L("Metal (accelerazione grafica) non c'è: vuole un processore con AVX2.",
                            "Metal (graphics acceleration) is not available: it needs a processor with AVX2."))
             found = []
-            if plan.get("network") == "wifi":
+            if plan.get("network") == "wifi" and not plan.get("wifi"):
+                found.append(L("Rete: non ho trovato una scheda Ethernet che macOS 27 sappia guidare. Aggiungo da solo gli "
+                               "adattatori da USB a Ethernet con chip Realtek (RTL8153, RTL8156) o ASIX (AX88179): "
+                               "collegane uno prima di accendere. Alla domanda sul Wi-Fi scegli «Nessuna».",
+                               "Network: I found no Ethernet card that macOS 27 can drive. I add by myself USB to Ethernet "
+                               "adapters with Realtek (RTL8153, RTL8156) or ASIX (AX88179) chips: plug one in before "
+                               "power-on. When asked about Wi-Fi, choose \"None\"."))
+            elif plan.get("network") == "wifi":
                 ids = f" ({plan['wifi']})" if plan.get("wifi") else ""
                 found.append(L(f"Rete: ho trovato il Wi-Fi Intel{ids} e lo aggiungo da solo con itlwm, mai provato su macOS 27 "
                                "con una scheda vera; la rete Wi-Fi si sceglie quando installi. Vanno anche gli adattatori da "
@@ -1147,14 +1156,23 @@ class AnathemaScreen(StepScreen):
                                "network cable."))
             if plan.get("audio"):
                 codec = escape(plan.get("audio_codec") or L("audio", "audio"))
-                found.append(L(f"Audio: ho trovato {codec} e lo aggiungo da solo, per le prese della scheda madre e "
+                found.append(L(f"Audio: ho trovato {codec} e lo aggiungo da solo, per altoparlanti, cuffie e l'uscita "
+                               "video esterna.",
+                               f"Sound: I found {codec} and add it by myself, for speakers, headphones and the external "
+                               "video output.") if plan.get("laptop") else
+                             L(f"Audio: ho trovato {codec} e lo aggiungo da solo, per le prese della scheda madre e "
                                "l'HDMI del monitor.",
                                f"Sound: I found {codec} and add it by myself, for the motherboard's jacks and the "
                                "monitor's HDMI."))
+            if plan.get("laptop"):
+                found.append(L("Portatile: aggiungo da solo i driver di Anathema per batteria, alimentatore, coperchio, "
+                               "tastiera e touchpad (anche quelli I2C); provati solo in un simulatore.",
+                               "Laptop: I add by myself Anathema's drivers for battery, charger, lid, keyboard and "
+                               "touchpad (I2C ones too); tested only in a simulator."))
             if plan.get("network") and plan.get("audio"):
                 found.append(L("Anche rete e audio sono stati provati solo in un simulatore.",
                                "Networking and sound too were tested only in a simulator."))
-            elif found:
+            elif plan.get("network") or plan.get("audio"):
                 found.append(L("Anche la rete è stata provata solo in un simulatore.",
                                "Networking too was tested only in a simulator.") if plan.get("network") else
                              L("Anche l'audio è stato provato solo in un simulatore.",
@@ -1176,19 +1194,17 @@ class AnathemaScreen(StepScreen):
         if not choices:
             return
 
-        def network(key: str) -> bool | str:
-            return "wifi" if "wifi" in key else "rete" in key
-
         def chosen(key: str) -> None:
             if key in ("metal", "schermo", "solo"):
-                # «solo»: senza rete né audio, per tornare indietro se uno dei due non va sul PC vero
+                # «solo»: senza rete, audio e driver da portatile, per tornare indietro se uno non va sul PC vero
                 net, audio = ("0", "") if key == "solo" else (plan.get("network") or "0", plan.get("audio", ""))
-                add = functools.partial(self._intel_add, net, key == "metal", audio=audio)
+                laptop = "0" if key == "solo" else None
+                add = functools.partial(self._intel_add, net, key == "metal", audio=audio, laptop=laptop)
             if key == "via":
                 self._intel_remove()
             elif key == "nessuno":
                 return
-            elif key and hana.intel_ready(plan, net, key == "metal", audio):
+            elif key and hana.intel_ready(plan, net, key == "metal", audio, laptop):
                 add(licenses=False)
             elif key:
                 self.app.push_screen(TypeModal(
@@ -1205,8 +1221,9 @@ class AnathemaScreen(StepScreen):
         self.app.push_screen(ChoiceModal(L("Driver grafici Intel (sperimentali)", "Intel graphics drivers (experimental)"),
                                          choices, note), chosen)
 
-    def _intel_add(self, network: str, metal: bool = False, licenses: bool = True, audio: str = "") -> None:
-        ok, why = hana.start_intel(self._plan or {}, network, licenses=licenses, metal=metal, audio=audio)
+    def _intel_add(self, network: str, metal: bool = False, licenses: bool = True, audio: str = "",
+                   laptop: str | None = None) -> None:
+        ok, why = hana.start_intel(self._plan or {}, network, licenses=licenses, metal=metal, audio=audio, laptop=laptop)
         self._say("ok" if ok else "warn", "" if ok else why)
         self.refresh_state(light=True)
 

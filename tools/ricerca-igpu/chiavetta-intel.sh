@@ -20,6 +20,13 @@
 #   1 o anathemahda     AnathemaHDA di Anathema (M27_HDA=1): solo l'analogico, l'HDMI resta muto.
 #   gfxhda              solo prove: AppleGFXHDA di Tahoe (audio HDMI/DP dei Mac), con IOAudioFamily di macOS 27.
 # HML_AUDIO_ANALISI=1 (solo prove): prima l'analisi a tavolino dei driver di Tahoe sull'audio (audio-hdmi.py, nomi e numeri).
+#
+# HML_PORTATILE: i driver da portatile di Anathema, M27_LAPTOP=1 del passo 70 (AnathemaPlatform: batteria, alimentatore,
+# coperchio, retroilluminazione ed EC, con anacpi_events=1 negli argomenti; AnathemaCPPC, che sugli Intel non parte).
+# Tastiera e touchpad PS/2 e I2C (AnathemaPS2, AnathemaI2CHID): dal main d7a1104 il passo 70 li mette già in ogni
+# chiavetta fatta dai sorgenti (M27_INPUT=1 di base); nelle versioni di prima (beta1, installer 0.1.0) solo con
+# M27_LAPTOP=1. Vuoto = da solo: acceso con la piattaforma 59160000, che la guida sceglie solo sui
+# portatili (hwprobe/igpu.py tahoe_driver); 1 acceso, 0 spento.
 set -euo pipefail
 REV=${ANATHEMA_REV:?serve ANATHEMA_REV}
 [ "${LICENZE_APPLE:-}" = AGREE ] || { echo "serve LICENZE_APPLE=AGREE"; exit 3; }
@@ -45,6 +52,11 @@ case $AUDIO in
 esac
 unset M27_HDA
 case ${HML_RETE:-0} in 0|1|re|alc|wifi) ;; *) echo "HML_RETE sconosciuto: $HML_RETE (0, 1, re, alc o wifi)"; exit 3 ;; esac
+case ${HML_PORTATILE:-} in
+	'') PORTATILE=0; [ "${HML_IGPU:-}" != 59160000 ] || PORTATILE=1 ;;
+	0|1) PORTATILE=$HML_PORTATILE ;;
+	*) echo "HML_PORTATILE sconosciuto: $HML_PORTATILE (vuoto, 0 o 1)"; exit 3 ;;
+esac
 mkdir -p "$W"
 
 log "pacchetti"
@@ -310,6 +322,11 @@ case ${HML_RETE:-0} in
 	wifi) export M27_NET=1 M27_NET_URE=1 M27_NET_AXEN=1; log "rete accesa: Ethernet, adattatori USB e Wi-Fi Intel" ;;
 	*) echo "HML_RETE sconosciuto: $HML_RETE"; exit 3 ;;
 esac
+if [ "$PORTATILE" = 1 ]; then
+	export M27_LAPTOP=1; log "driver da portatile accesi (M27_LAPTOP=1: batteria, alimentatore, coperchio, EC)"
+else
+	unset M27_LAPTOP
+fi
 # HML_CPUS: quanti processori usa macOS. Vuoto o 1 = come sempre (il passo 70 mette cpus=1: un solo thread); 0 o tutti
 # = niente cpus= (M27_CPUS=0 del passo 70: partono tutti i processori); un numero N = cpus=N (al massimo N processori).
 # Gli stessi valori di costruisci-in-alpine.sh (cpu_valore). Il kernel prende la prima occorrenza di cpus=, quindi non
@@ -398,6 +415,11 @@ fi
 if [ "${HML_RETE:-0}" = wifi ]; then
 	if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -q itlwm; then echo "simboli non risolti in itlwm"; exit 5; fi
 	python3 -I /hml/wifi-rete.py controlla "$M/stick/xkc.bin"
+fi
+if [ "$PORTATILE" = 1 ]; then
+	mcopy -n -i "$M/stick/stick.img" ::/anathema/xargs.txt - | grep -qw 'anacpi_events=1' \
+		|| { echo "M27_LAPTOP=1 non è arrivato al passo 70 (manca anacpi_events=1 negli argomenti)"; exit 5; }
+	echo "driver da portatile nella collezione (anacpi_events=1)"
 fi
 # argomenti di avvio in più per macOS (prove: per esempio io=0x7 per il registro dell'avvio dei driver)
 if [ -n "${HML_XARGS:-}" ] || [ -n "${HML_CPUS:-}" ]; then

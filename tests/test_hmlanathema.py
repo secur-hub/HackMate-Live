@@ -738,6 +738,17 @@ class IntelScript(unittest.TestCase):
         bad = self.run_phase("echo driver\n", HML_RETE="wlan")
         self.assertEqual(bad.returncode, 3, bad.stdout + bad.stderr)
 
+    def test_laptop_drivers_are_written_down(self):
+        """F24: with the laptop platform 59160000 chiavetta-intel.sh turns M27_LAPTOP on by itself; intel.txt says so."""
+        out = self.run_phase("echo driver\n", HML_IGPU="59160000", HML_HDMI="no")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("portatile=1", (self.tmp / "w/m27/intel.txt").read_text().split())
+        off = self.run_phase("echo driver\n", HML_IGPU="59160000", HML_HDMI="no", HML_PORTATILE="0")
+        self.assertEqual(off.returncode, 0, off.stdout + off.stderr)
+        self.assertIn("portatile=0", (self.tmp / "w/m27/intel.txt").read_text().split())
+        bad = self.run_phase("echo driver\n", HML_PORTATILE="si")
+        self.assertEqual(bad.returncode, 3, bad.stdout + bad.stderr)
+
     def test_friend_loader_comes_from_the_stick_without_internet(self):
         """On the complete stick the friend's loader (Realtek, sound) is taken as it is: no AGREE, no script."""
         d = self.tmp / "w/m27/corredo"
@@ -754,7 +765,7 @@ class IntelScript(unittest.TestCase):
         self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_text(), "caricatore del corredo")
         self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
                          ["modello=skl", "piattaforma=59120000", "hdmi=CD", "rete=re", "memoria=", "metal=0",
-                          "audio=ioaudiohda"])
+                          "audio=ioaudiohda", "portatile=0"])
         other = self.run_phase("echo mai; exit 9\n", licenses="", HML_HDMI="CD", HML_MEMORIA="", HML_RETE="re")
         self.assertEqual(other.returncode, 3, "Realtek without sound is not on the stick: it needs the licenses")
 
@@ -784,7 +795,7 @@ class IntelScript(unittest.TestCase):
         self.assertIn("dettaglio skl", (self.tmp / "w/logs/intel-driver.log").read_text())
         self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
                          ["modello=skl", "piattaforma=59120000", "hdmi=D", "rete=1", "memoria=19,9", "metal=0",
-                          "audio="])
+                          "audio=", "portatile=0"])
 
     def test_audio_one_driver_only(self):
         both = self.run_phase("echo driver\n", audio="ioaudiohda,anathemahda")

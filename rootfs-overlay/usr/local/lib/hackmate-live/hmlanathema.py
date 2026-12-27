@@ -780,7 +780,8 @@ def intel_plan() -> dict:
     o "", 'network_id': 'vvvv:dddd' della scheda; 'audio': il driver audio ("ioaudiohda" se c'è un codec analogico
     sul controller del chipset) o "", 'audio_codec': il nome del codec; 'wifi': la scheda Wi-Fi Intel per cui serve
     itlwm, o "". Con una Wi-Fi così e una Ethernet Intel (o nessuna) 'network' è "wifi", che comprende anche la rete
-    Intel (M27_NET=1) e gli adattatori Ethernet USB; con una Realtek o Killer vince quella.
+    Intel (M27_NET=1) e gli adattatori Ethernet USB; con una Realtek o Killer vince quella. Anche un portatile senza
+    Ethernet guidabile ha "wifi", per gli adattatori USB (itlwm, senza la sua scheda, non fa niente).
     'metal' diventa "no" se il processore non ha AVX2 (lo vuole il compilatore degli shader di Tahoe)."""
     if not (script_dir() / "intel" / "chiavetta-intel.sh").is_file():
         return {}
@@ -796,8 +797,8 @@ def intel_plan() -> dict:
         plan["metal"] = "no"
     net, sound, wifi = igpu.ethernet_anathema(), _audio_plan(), igpu.wifi_itlwm()
     rete = net.get("rete", "")
-    if wifi and rete in ("", "1"):
-        rete = "wifi"
+    if (wifi and rete in ("", "1")) or (not rete and plan.get("laptop")):
+        rete = "wifi"          # anche su un portatile senza Ethernet: almeno gli adattatori Ethernet USB
     return dict(plan, network=rete, network_id=net.get("id", ""), wifi=wifi,
                 audio=sound.get("driver", ""), audio_codec=sound.get("codec", ""))
 
@@ -817,7 +818,8 @@ def _intel_file() -> Path:
 
 def intel_state() -> dict:
     """Che cosa c'è nel caricatore: {} senza driver Intel, altrimenti {'modello', 'piattaforma', 'hdmi', 'rete',
-    'memoria', 'metal', 'audio'} ('audio' manca nei caricatori fatti prima; 'rete': 0, 1, re o alc). metal=1: i pezzi
+    'memoria', 'metal', 'audio', 'portatile'} ('audio' e 'portatile' mancano nei caricatori fatti prima; 'rete': 0, 1,
+    re, alc o wifi; portatile=1: i driver da portatile, M27_LAPTOP=1). metal=1: i pezzi
     Metal sono pronti e vanno sui dischi installati da ora in poi."""
     pairs = (line.partition("=") for line in hs.read(str(_intel_file())).splitlines() if "=" in line)
     return {k.strip(): v.strip() for k, _sep, v in pairs}
@@ -870,18 +872,35 @@ def _audio(audio: str) -> str:
     raise ValueError(f"driver audio sconosciuto o più di uno: {audio}")
 
 
-def intel_ready(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "") -> bool:
+def _portatile_auto(plan: dict) -> str:
+    """HML_PORTATILE che chiavetta-intel.sh sceglie da solo: "1" (M27_LAPTOP=1) con la piattaforma 59160000, quella che
+    tahoe_driver dà solo ai portatili."""
+    return "1" if plan.get("platform") == "59160000" else "0"
+
+
+def _portatile(plan: dict, laptop: str | None) -> str:
+    """HML_PORTATILE da passare: "" (da solo, il solito) oppure "0"/"1" se diverso da quello automatico."""
+    if laptop in (None, ""):
+        return ""
+    if laptop not in ("0", "1"):
+        raise ValueError(f"portatile: {laptop}")
+    return "" if laptop == _portatile_auto(plan) else laptop
+
+
+def intel_ready(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "",
+                laptop: str | None = None) -> bool:
     """La «chiavetta completa» ha già il caricatore per questa scheda (e, se richiesti, i pezzi Metal e il driver
-    audio)? Allora non serve Internet. Gli stessi controlli di corredo_vale() in costruisci-in-alpine.sh."""
+    audio)? Allora non serve Internet. Gli stessi controlli di corredo_vale() in costruisci-in-alpine.sh (anche il nome:
+    _portatileN solo se diverso da quello automatico)."""
     if not plan or plan.get("needs_mb"):
         return False
     m27 = work_dir() / "m27"
     try:
-        aud, net = _audio(audio), _rete(network)
+        aud, net, lap = _audio(audio), _rete(network), _portatile(plan, laptop)
     except ValueError:
         return False
     name = (f"{plan['model']}_{plan['platform'] or 'base'}_{plan['hdmi']}_{plan.get('memory') or 'intera'}"
-            f"_rete{net}{'_audio-' + aud if aud else ''}.img.zst")
+            f"_rete{net}{'_audio-' + aud if aud else ''}{'_portatile' + lap if lap else ''}.img.zst")
     uuid = hs.read(str(m27 / "corredo/target_uuid")).strip()
     return bool((m27 / "corredo" / name).is_file() and uuid and uuid == hs.read(str(m27 / "target_uuid")).strip()
                 and hs.read(str(m27 / "corredo/anathema")).strip() == ANATHEMA_REV
@@ -889,9 +908,9 @@ def intel_ready(plan: dict, network: bool | str = False, metal: bool = False, au
 
 
 def start_intel(plan: dict, network: bool | str = False, licenses: bool = False, metal: bool = False,
-                audio: str = "") -> tuple[bool, str]:
+                audio: str = "", laptop: str | None = None) -> tuple[bool, str]:
     """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesti, la rete (_rete), Metal e il
-    driver audio (_audio: spento di base)."""
+    driver audio (_audio: spento di base). laptop: i driver da portatile, None = da solo (_portatile_auto), "0"/"1"."""
     if not plan or not built():
         return False, L("Prima serve macOS 27 pronto e una grafica Intel conosciuta.",
                         "macOS 27 must be ready first, and the Intel graphics must be a known one.")
@@ -907,7 +926,11 @@ def start_intel(plan: dict, network: bool | str = False, licenses: bool = False,
     except ValueError:
         return False, L("Scegli un solo driver audio: IOAudioHDA (analogico e HDMI) oppure AnathemaHDA (solo analogico).",
                         "Choose one audio driver only: IOAudioHDA (analog and HDMI) or AnathemaHDA (analog only).")
-    ready = intel_ready(plan, network, metal, audio)
+    try:
+        lap = _portatile(plan, laptop)
+    except ValueError:
+        return False, L("Driver da portatile: 0 o 1.", "Laptop drivers: 0 or 1.")
+    ready = intel_ready(plan, network, metal, audio, laptop)
     free, need = _free_bytes(area_mnt()), READY_FREE if ready else INTEL_FREE + (METAL_FREE if metal else 0)
     if free < need:
         return False, L(f"Per i driver Intel servono circa {hs.human_size(need)} liberi nell'area di lavoro, ce ne "
@@ -919,6 +942,8 @@ def start_intel(plan: dict, network: bool | str = False, licenses: bool = False,
              "HML_RETE": network, "HML_MEMORIA": plan.get("memory", ""), "HML_METAL": "1" if metal else "0"}
     if audio:
         extra["HML_AUDIO"] = audio      # senza audio l'ambiente resta quello di prima
+    if lap:
+        extra["HML_PORTATILE"] = lap    # solo se diverso da quello che chiavetta-intel.sh sceglie da solo
     return start("intel", licenses=licenses, ready=ready, extra=extra)
 
 

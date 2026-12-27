@@ -23,6 +23,10 @@ strada sperimentale che lavora sul disco fisso.
     Con `HML_RETE=wifi` aggiunge `itlwm` 2.3.0 (scaricato dalla release ufficiale, sha256 fisso) e gli adattatori
     Ethernet USB. `wifi-rete.py` toglie le reti d'esempio degli autori e, nella fase `scrivi`, mette nel disco la rete di
     `HML_WIFI_SSID` e `HML_WIFI_CHIAVE`.
+    Con la piattaforma `59160000` (quella dei portatili Kaby Lake, come il Latitude 5285) accende da sola i driver da
+    portatile di Anathema (`M27_LAPTOP=1`: batteria, alimentatore, coperchio, EC e, prima del loro `main` d7a1104, anche
+    tastiera e touchpad I2C); `HML_PORTATILE=0` o `1` sceglie a mano. L'audio dell'ALC225 del Latitude (Dell lo chiama
+    ALC3253) va con IOAudioHDA e la correzione `ioaudiohda-realtek-coef.patch` (coefficiente 0x10, bit 9, come Linux).
 - `disco-intero/` — il servizio di launchd che «scrivi» mette nel volume di macOS quando il disco è più grande del
   sistema (almeno 2 GiB in più): `allarga-disco.sh` e `org.hackmate.allarga-disco.plist`. «scrivi» lascia lo spazio
   libero dopo la partizione 2 (sgdisk -e) e al primo avvio macOS allarga da solo partizione e contenitore APFS
