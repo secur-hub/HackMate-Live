@@ -8,7 +8,8 @@ alc_fix_pll_init) vengono solo i fatti: quale coefficiente e quale bit per quale
 
 Cosa cambia: eapdToVerb() aveva solo ALC898, ALC1150, ALCS1200A, ALC1220 (coefficiente 7, bit 1). Ora ha una tabella
 {codec, coefficiente, bit, variante} con in più ALC892 e ALC897 (coefficiente 7, bit 5), ALC888-VC/VD (7, bit 5),
-ALC891 (4, bit 10), ALC662 della variante 0x30 (4, bit 10) e i bit del PLL che Linux spegne a ogni avvio (ALC883, 887,
+ALC891 (4, bit 10), ALC662 della variante 0x30 (4, bit 10), ALC235 del NUC8 (coefficiente 0x10, bit 9; aggiunto da
+F22 il 27/12: Linux lo spegne insieme ad ALC233/255/283) e i bit del PLL che Linux spegne a ogni avvio (ALC883, 887,
 888, 889, 898: coefficiente 0x0a bit 10; ALC662, 891, 892, 897: coefficiente 4 bit 15). Scrive una riga per ogni bit:
 «coefficient 7 was 0020: EAPD given back to the pins» oppure «... already clear».
 
@@ -17,7 +18,7 @@ ignorate da git apply).
 
 --- a/tools/m27/kext/AnathemaHDA/AnathemaHDA.cpp
 +++ b/tools/m27/kext/AnathemaHDA/AnathemaHDA.cpp
-@@ -302,28 +302,74 @@
+@@ -302,28 +302,76 @@
  	return false;
  }
  
@@ -34,7 +35,7 @@ ignorate da git apply).
 +// ALC891, ALC892, ALC897: coefficient 0x04, bit 15) at every start (alc_fix_pll_init in alc882.c and alc662.c). Those
 +// facts are all that was taken: this code is ours. Wanted after every reset of the codec.
 +// HackMate (H2): the table holds the desktop codecs of Skylake boards too (ALC892, ALC897, ALC887, ALC662, ALC891),
-+// not only ALC898, ALC1150, ALC1200 and ALC1220.
++// not only ALC898, ALC1150, ALC1200 and ALC1220. HackMate (F22): and the ALC235 of the Intel NUC 8.
  void AnathemaHDADevice::eapdToVerb()
  {
 -	static const uint32_t known[] = { 0x10ec0899, 0x10ec0900, 0x10ec0b00, 0x10ec1168, 0x10ec1220 };
@@ -55,6 +56,8 @@ ignorate da git apply).
 +		{ 0x10ec0888, 7, 0x0020, 0x30, "EAPD given back to the pins" },	// ALC888-VD
 +		{ 0x10ec0867, 4, 0x0400, -1, "EAPD given back to the pins" },	// ALC891
 +		{ 0x10ec0662, 4, 0x0400, 0x30, "EAPD given back to the pins" },	// ALC662 of the 0x30 kind
++		// HackMate (F22): the ALC235 of the Intel NUC 8, coefficient 0x10 bit 9 (alc_fill_eapd_coef)
++		{ 0x10ec0235, 0x10, 0x0200, -1, "EAPD given back to the pins" },	// ALC235
 +		{ 0x10ec0883, 0x0a, 0x0400, -1, "PLL fix" },
 +		{ 0x10ec0887, 0x0a, 0x0400, -1, "PLL fix" },
 +		{ 0x10ec0888, 0x0a, 0x0400, -1, "PLL fix" },

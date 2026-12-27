@@ -6,6 +6,7 @@
  * insieme al codec HDMI finto (hml-hda-hdmi all'indirizzo 2) sullo stesso controller hml-hda-a170, come su un PC vero.
  *
  *   -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a0[,modello=alc892][,muto-coef7=on][,prese=14:1b][,uscita=0x14]
+ *   -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a0,modello=alc235[,muto-coef10=on][,prese=21:19][,uscita=0x21]
  *
  * modello: alc887, alc892 (predefinito), alc897, alc662, alc1150, alc1220. Cambiano l'ID (quello vero), la revisione, il
  * numero di DAC (3 sull'ALC662), le configurazioni dei piedini (valori tipici di schede H110/Z170) e quale coefficiente
@@ -32,6 +33,21 @@
  * predefinito 14 = casse sulla verde). Sulla riga di -device la virgola separa le opzioni: prese=14:1b (o 14,,1b).
  * Si cambia anche a macchina accesa (qom-set /machine/peripheral/ID prese 14,1b: «infila le cuffie»): il codec manda
  * la risposta non richiesta ai piedini che la vogliono, come quello vero.
+ *
+ * modello=alc235 (F22): il codec di un NUC8 vero (Realtek ALC235, 0x10ec0235 revisione 0x100002), della famiglia
+ * ALC269/ALC255 di Linux (sound/hda/codecs/realtek/alc269.c), con nodi diversi da quelli sopra: DAC 0x02 e 0x03, DAC
+ * digitale 0x06, ADC 0x08 <- 0x23 e 0x09 <- 0x22 (mixer con tutti gli ingressi, anche i microfoni digitali), mixer di
+ * ingresso 0x0b (0x18, 0x19, 0x1a, 0x1b, 0x1d), mixer di uscita 0x0c (DAC 0x02 e 0x0b) e 0x0d (DAC 0x03 e 0x0b), piedini
+ * 0x12 e 0x13 (microfoni digitali, solo ingresso), 0x14 (altoparlante), 0x18, 0x19, 0x1a (solo ingresso: microfoni),
+ * 0x1b (ingresso e uscita), 0x1d (beep), 0x1e (S/PDIF), 0x21 (cuffie). Le configurazioni dei piedini sono quelle che
+ * macOS legge sul NUC8 vero: 0x12 = 0x90a60120 (microfono digitale interno), 0x19 = 0x00a71030 (microfono della presa
+ * combinata), 0x21 = 0x02211010 (cuffie davanti), 0x13 = 0x40000000, 0x1d = 0x40900001, tutto il resto non collegato.
+ * Sottosistema del codec 8086:2074 (come il controller del NUC8). Linux all'avvio spegne il bit 9 del coefficiente 0x10
+ * (alc_fill_eapd_coef, insieme ad ALC233/255/283): con muto-coef10=on (o muto-coef7=on, è la stessa opzione) il codec
+ * parte con quel bit acceso e resta muto finché il driver non lo spegne. Predefiniti: si ascoltano le cuffie (uscita
+ * 0x21) e sulla presa combinata c'è una cuffia con microfono (prese=21:19). Non imitati: il modo «headset» della presa
+ * combinata (coefficienti 0x45/0x46/0x49 che Linux cambia per riconoscere il tipo di spina), la bassa potenza delle
+ * cuffie (coefficiente 0x57), il microfono digitale invertito (Linux lo corregge nel software per il NUC8).
  *
  * Non imitati: il PLL (coefficienti 0x0a o 0x04 che Linux azzera anche), i modi «headset» dei portatili, la separazione
  * delle uscite posteriori quando il driver ne cambia il compito (retasking: si guarda solo il controllo del piedino), il
@@ -79,8 +95,15 @@ typedef struct RtModel {
     int coef_idx;               /* coefficiente che Linux tocca per l'EAPD, -1 nessuno */
     uint16_t coef_mask;         /* il bit che Linux spegne */
     uint16_t coef0;             /* coefficiente 0 (variante del chip) */
-    uint32_t cfg[12];           /* piedini 0x14..0x1f */
+    uint32_t cfg[12];           /* piedini 0x14..0x1f (famiglia ALC882/ALC662) */
+    int fam;                    /* FAM_882 (0) o FAM_269 */
+    uint32_t ssid;              /* sottosistema del codec, 0 = 0x1458a182 */
+    uint32_t def_out;           /* presa ascoltata di base, 0 = 0x14 */
+    const char *def_jacks;      /* prese con la spina di base, NULL = "14" */
 } RtModel;
+
+#define FAM_882 0
+#define FAM_269 1
 
 #define NC 0x411111f0           /* piedino non collegato */
 /* sei prese dietro (verde, nera, arancio, grigia, rosa, blu), cuffie e microfono davanti, S/PDIF ottico: i valori tipici
@@ -97,6 +120,15 @@ static const RtModel models[] = {
     { "alc662", "Realtek ALC662 rev3", 0x10ec0662, 0x00100300, 3, 4, 0x0400, 0x0030, CFG_TRE },
     { "alc1150", "Realtek ALC1150", 0x10ec0900, 0x00100001, 4, 7, 0x0002, 0x0000, CFG_SEI },
     { "alc1220", "Realtek ALC1220", 0x10ec1220, 0x00100003, 4, 7, 0x0002, 0x0000, CFG_SEI },
+    /* NUC8: coefficiente 0x10 bit 9 (alc_fill_eapd_coef), due DAC, piedini nella tabella di build_269() */
+    { "alc235", "Realtek ALC235", 0x10ec0235, 0x00100002, 2, 0x10, 0x0200, 0x0000, { 0 }, FAM_269, 0x80862074, 0x21,
+      "21:19" },
+};
+
+/* piedini dell'ALC235 del NUC8 (configurazioni lette da macOS sul NUC8 vero) */
+static const struct { uint8_t nid; uint32_t cfg; } pins_alc235[] = {
+    { 0x12, 0x90a60120 }, { 0x13, 0x40000000 }, { 0x14, NC }, { 0x18, NC }, { 0x19, 0x00a71030 }, { 0x1a, NC },
+    { 0x1b, NC }, { 0x1d, 0x40900001 }, { 0x1e, NC }, { 0x21, 0x02211010 },
 };
 
 typedef struct RtNode {
@@ -118,7 +150,7 @@ struct HmlRealtek {
     HDACodecDevice hda;
     AudioBackend *audio_be;
     char *model_name, *jacks;
-    bool muted_coef, debug;
+    bool muted_coef, muted_coef10, debug;
     uint32_t vendor_id, out_pin;
     const RtModel *m;
     RtNode n[NNODES];
@@ -164,8 +196,19 @@ static void set_conn(RtNode *w, const uint8_t *c, int n)
     w->wcaps |= AC_WCAP_CONN_LIST;
 }
 
+static void build_269(HmlRealtek *s);
+
+static uint32_t ssid(HmlRealtek *s)
+{
+    return s->m->ssid ? s->m->ssid : 0x1458a182;
+}
+
 static void build(HmlRealtek *s)
 {
+    if (s->m->fam == FAM_269) {
+        build_269(s);
+        return;
+    }
     static const uint8_t mix_in[10] = { 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x14, 0x15, 0x16, 0x17 };
     static const uint8_t adc_in[11] = { 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x14, 0x15, 0x16, 0x17, 0x0b };
     uint8_t outmix[4] = { 0x0c, 0x0d, 0x0e, 0x0f };
@@ -263,6 +306,101 @@ static void build(HmlRealtek *s)
     s->n[NID_COEF].wcaps = 0x00f00040;          /* nodo del produttore con i coefficienti */
 }
 
+/* ALC235 (famiglia ALC269/ALC255): capacità come nei dump dei codec veri */
+static void build_269(HmlRealtek *s)
+{
+    static const uint8_t mix_in[5] = { 0x18, 0x19, 0x1a, 0x1b, 0x1d };
+    static const uint8_t adc_in[8] = { 0x18, 0x19, 0x1a, 0x1b, 0x1d, 0x0b, 0x12, 0x13 };
+    static const uint8_t outmix[2] = { 0x0c, 0x0d };
+    memset(s->n, 0, sizeof(s->n));
+    for (int i = 0; i < NNODES; i++) {
+        s->n[i].wcaps = T_VENDOR << 20;
+    }
+    for (int d = 0; d < 2; d++) {               /* DAC 0x02, 0x03: amplificatore senza muto, 0x57 passi da 0,75 dB */
+        RtNode *w = &s->n[0x02 + d];
+        w->wcaps = 0x0000041d;
+        w->outamp = 0x00025757;
+        w->pcm = 0x000e0560;
+        w->amp[1][0][0] = w->amp[1][0][1] = 0x57;   /* 0 dB */
+    }
+    s->n[0x06].wcaps = 0x00000611;              /* DAC digitale (S/PDIF) */
+    s->n[0x06].pcm = 0x000e0560;
+    for (int a = 0; a < 2; a++) {               /* ADC 0x08 <- 0x23, 0x09 <- 0x22 */
+        RtNode *w = &s->n[0x08 + a];
+        uint8_t c = a ? 0x22 : 0x23;
+        w->wcaps = 0x0010011b;
+        w->inamp = 0x80023f17;
+        w->pcm = 0x000e0560;
+        set_conn(w, &c, 1);
+        w->amp[0][0][0] = w->amp[0][0][1] = 0x80 | 0x17;
+    }
+    s->n[0x0b].wcaps = 0x0020010b;              /* mixer di ingresso (loopback) */
+    s->n[0x0b].inamp = 0x80051f17;
+    set_conn(&s->n[0x0b], mix_in, 5);
+    for (int i = 0; i < 5; i++) {
+        s->n[0x0b].amp[0][i][0] = s->n[0x0b].amp[0][i][1] = 0x80;
+    }
+    for (int i = 0; i < 2; i++) {               /* mixer di uscita 0x0c (DAC 0x02), 0x0d (DAC 0x03), chiusi all'avvio */
+        RtNode *w = &s->n[0x0c + i];
+        uint8_t c[2] = { 0x02 + i, 0x0b };
+        w->wcaps = 0x0020010b;
+        w->inamp = 0x80000000;
+        set_conn(w, c, 2);
+        for (int k = 0; k < 2; k++) {
+            w->amp[0][k][0] = w->amp[0][k][1] = 0x80;
+        }
+    }
+    for (int i = 0; i < 2; i++) {               /* mixer davanti agli ADC */
+        RtNode *w = &s->n[0x22 + i];
+        w->wcaps = 0x0020010b;
+        w->inamp = 0x80000000;
+        set_conn(w, adc_in, 8);
+        for (int k = 0; k < 8; k++) {
+            w->amp[0][k][0] = w->amp[0][k][1] = 0x80;
+        }
+    }
+    for (size_t i = 0; i < ARRAY_SIZE(pins_alc235); i++) {
+        uint32_t p = pins_alc235[i].nid;
+        RtNode *w = &s->n[p];
+        w->config = pins_alc235[i].cfg;
+        switch (p) {
+        case 0x12: case 0x13:                   /* microfoni digitali: solo ingresso, amplificazione 0-30 dB */
+            w->wcaps = 0x0040000b;
+            w->pincap = AC_PINCAP_IN;
+            w->inamp = 0x00270300;
+            break;
+        case 0x18: case 0x19: case 0x1a:        /* prese dei microfoni: solo ingresso */
+            w->wcaps = 0x0040008b;
+            w->pincap = AC_PINCAP_IN | AC_PINCAP_PRES_DETECT | AC_PINCAP_TRIG_REQ | 0x3700;
+            w->inamp = 0x00270300;
+            break;
+        case 0x1d:                              /* beep */
+            w->wcaps = 0x00400000;
+            w->pincap = AC_PINCAP_IN;
+            break;
+        case 0x1e: {                            /* S/PDIF in uscita */
+            uint8_t c = 0x06;
+            w->wcaps = 0x00400300;
+            w->pincap = AC_PINCAP_OUT | AC_PINCAP_PRES_DETECT;
+            set_conn(w, &c, 1);
+            break;
+        }
+        default:                                /* 0x14 altoparlante, 0x1b, 0x21 cuffie: uscite con EAPD */
+            w->wcaps = 0x0040018d | (p == 0x1b ? AC_WCAP_IN_AMP : 0);
+            w->outamp = 0x80000000;
+            w->pincap = AC_PINCAP_OUT | AC_PINCAP_EAPD | AC_PINCAP_PRES_DETECT | AC_PINCAP_TRIG_REQ |
+                        (p == 0x21 ? AC_PINCAP_HP_DRV : 0) | (p == 0x1b ? AC_PINCAP_IN | 0x3700 : 0);
+            if (p == 0x1b) {
+                w->inamp = 0x00270300;
+            }
+            set_conn(w, outmix, 2);
+            w->amp[1][0][0] = w->amp[1][0][1] = 0x80;
+            break;
+        }
+    }
+    s->n[NID_COEF].wcaps = 0x00f00040;
+}
+
 static const char *const colors[16] = { "?", "nera", "grigia", "blu", "verde", "rossa", "arancio", "gialla", "viola",
                                          "rosa", "?", "?", "?", "?", "bianca", "altra" };
 
@@ -277,8 +415,9 @@ static void pin_name(HmlRealtek *s, uint32_t nid, char *out, size_t n)
         snprintf(out, n, "non collegato");
         return;
     }
-    snprintf(out, n, "%s %s %s", devs[dev], colors[(c >> 12) & 0xf],
-             geo == 1 ? "dietro" : geo == 2 ? "davanti" : (c >> 28 & 3) == 1 ? "interno" : "di lato");
+    snprintf(out, n, "%s %s %s%s", devs[dev], colors[(c >> 12) & 0xf],
+             geo == 1 ? "dietro" : geo == 2 ? "davanti" : (c >> 28 & 3) == 1 ? "interno" :
+             geo == 3 || geo == 4 ? "di lato" : "senza posizione", ((c >> 16) & 0xf) == 6 ? " (digitale)" : "");
 }
 
 /* ---- prese (presenza) ---------------------------------------------------------------------------------------- */
@@ -294,8 +433,8 @@ static uint32_t parse_jacks(const char *str)
             p++;
             continue;
         }
-        if (v >= 0x14 && v <= 0x1f) {
-            mask |= 1u << (v - 0x14);
+        if (v >= 0x12 && v <= 0x21) {
+            mask |= 1u << (v - 0x12);
         }
         p = end;
     }
@@ -304,15 +443,15 @@ static uint32_t parse_jacks(const char *str)
 
 static uint32_t pin_sense(HmlRealtek *s, uint32_t nid)
 {
-    if (nid < 0x14 || nid > 0x1f || !(s->n[nid].pincap & AC_PINCAP_PRES_DETECT)) {
+    if (nid < 0x12 || nid > 0x21 || !(s->n[nid].pincap & AC_PINCAP_PRES_DETECT)) {
         return 0;
     }
-    return (parse_jacks(s->jacks) >> (nid - 0x14)) & 1 ? AC_PINSENSE_PRESENCE : 0;
+    return (parse_jacks(s->jacks) >> (nid - 0x12)) & 1 ? AC_PINSENSE_PRESENCE : 0;
 }
 
 static void jacks_changed(HmlRealtek *s)
 {
-    for (uint32_t p = 0x14; p <= 0x1f; p++) {
+    for (uint32_t p = 0x12; p <= 0x21; p++) {
         RtNode *w = &s->n[p];
         uint32_t now = pin_sense(s, p);
         if (now == w->sense) {
@@ -349,7 +488,7 @@ static void jacks_set(Object *obj, const char *v, Error **errp)
 static double dac_db(RtNode *d)
 {
     int g = MAX(d->amp[1][0][0] & 0x7f, d->amp[1][0][1] & 0x7f);
-    return (g - 0x40) * 0.75;
+    return (g - (int)(d->outamp & 0x7f)) * 0.75;    /* 0 dB a 0x40 (ALC882/662) o 0x57 (ALC235) */
 }
 
 /* il DAC che arriva al piedino lungo la selezione (senza guardare i muti), o 0 */
@@ -378,7 +517,7 @@ static uint32_t pin_audible(HmlRealtek *s, uint32_t pin, char *why, size_t n)
     RtNode *w = &s->n[pin];
     char name[80];
     pin_name(s, pin, name, sizeof(name));
-    if (pin < 0x14 || pin > 0x1b || !(w->pincap & AC_PINCAP_OUT)) {
+    if (pin >= NNODES || wtype(w) != AC_WID_PIN || !(w->pincap & AC_PINCAP_OUT) || (w->wcaps & AC_WCAP_DIGITAL)) {
         snprintf(why, n, "AUDIO MUTO: il piedino 0x%02x non è un'uscita analogica", pin);
         return 0;
     }
@@ -463,6 +602,39 @@ static RtNode *stream_leader(HmlRealtek *s, int out, int stnr)
 }
 
 static void out_cb(void *opaque, int avail);
+
+/* un flusso di registrazione parte: da quale piedino arriverebbe il suono (il codec manda comunque silenzio) */
+static void say_rec(HmlRealtek *s, int stnr)
+{
+    for (uint32_t a = 0x02; a < NNODES; a++) {
+        RtNode *adc = &s->n[a];
+        if (wtype(adc) != AC_WID_AUD_IN || adc->stream != (uint32_t)stnr || !adc->nconn) {
+            continue;
+        }
+        char list[256] = "";
+        uint32_t mix = adc->conn[MIN(adc->sel, (uint32_t)adc->nconn - 1)];
+        RtNode *m = &s->n[mix];
+        bool adc_muted = (adc->inamp & AC_AMPCAP_MUTE) && (adc->amp[0][0][0] & 0x80) && (adc->amp[0][0][1] & 0x80);
+        for (int k = 0; k < m->nconn && wtype(m) == AC_WID_AUD_MIX; k++) {
+            uint32_t p = m->conn[k];
+            if ((m->amp[0][k][0] & 0x80) && (m->amp[0][k][1] & 0x80)) {
+                continue;
+            }
+            char name[80], one[200];
+            if (p < NNODES && wtype(&s->n[p]) == AC_WID_PIN) {
+                pin_name(s, p, name, sizeof(name));
+                snprintf(one, sizeof(one), "%s0x%02x (%s%s%s)", *list ? ", " : "", p, name,
+                         (s->n[p].pinctl & AC_PINCTL_IN_EN) ? "" : ", ingresso del piedino spento",
+                         (s->n[p].pincap & AC_PINCAP_PRES_DETECT) && !pin_sense(s, p) ? ", presa vuota" : "");
+            } else {
+                snprintf(one, sizeof(one), "%s0x%02x", *list ? ", " : "", p);
+            }
+            pstrcat(list, sizeof(list), one);
+        }
+        SAY("REGISTRAZIONE: flusso %d, ADC 0x%02x%s <- 0x%02x <- ingressi aperti: %s (il codec finto manda silenzio)",
+            stnr, a, adc_muted ? " (muto)" : "", mix, *list ? list : "nessuno");
+    }
+}
 
 static void voice_setup(HmlRealtek *s, uint32_t freq)
 {
@@ -598,6 +770,9 @@ static void update_streams(HmlRealtek *s)
             if (on && !t->on) {
                 t->start = now;
                 t->pos = 0;
+                if (!out) {
+                    say_rec(s, i);
+                }
             }
             t->on = on;
             any |= on;
@@ -687,7 +862,7 @@ static uint32_t param(HmlRealtek *s, uint32_t nid, uint32_t id)
     if (nid == 0) {
         switch (id) {
         case AC_PAR_VENDOR_ID:    return s->vendor_id;
-        case AC_PAR_SUBSYSTEM_ID: return 0x1458a182;
+        case AC_PAR_SUBSYSTEM_ID: return ssid(s);
         case AC_PAR_REV_ID:       return s->m->rev;
         case AC_PAR_NODE_COUNT:   return (NID_AFG << 16) | 1;
         }
@@ -752,7 +927,7 @@ static void command(HDACodecDevice *hda, uint32_t nid, uint32_t data)
     RtNode *w = nid >= 0x02 && nid < NNODES ? &s->n[nid] : NULL;
     switch (verb) {
     case AC_VERB_PARAMETERS:       r = param(s, nid, pay); goto done;
-    case AC_VERB_GET_SUBSYSTEM_ID: r = 0x1458a182; goto done;
+    case AC_VERB_GET_SUBSYSTEM_ID: r = ssid(s); goto done;
     case AC_VERB_GET_POWER_STATE:
         r = w ? w->power : s->afg_power;
         r = (r & 0xf) | ((r & 0xf) << 4);
@@ -929,7 +1104,7 @@ static void reset_state(HmlRealtek *s)
     }
     s->coef_index = 0;
     s->afg_power = 0;
-    for (uint32_t p = 0x14; p <= 0x1f; p++) {
+    for (uint32_t p = 0x12; p <= 0x21; p++) {
         s->n[p].sense = pin_sense(s, p);
     }
 }
@@ -944,9 +1119,16 @@ static void rt_init(HDACodecDevice *hda, Error **errp)
         }
     }
     if (!s->m) {
-        error_setg(errp, "hml-hda-realtek: modello «%s» sconosciuto (alc887, alc892, alc897, alc662, alc1150, alc1220)",
-                   s->model_name);
+        error_setg(errp, "hml-hda-realtek: modello «%s» sconosciuto (alc887, alc892, alc897, alc662, alc1150, alc1220, "
+                   "alc235)", s->model_name);
         return;
+    }
+    s->muted_coef |= s->muted_coef10;           /* muto-coef10 (ALC235) e muto-coef7 sono la stessa opzione */
+    if (!s->jacks) {
+        s->jacks = g_strdup(s->m->def_jacks ? s->m->def_jacks : "14");
+    }
+    if (!s->out_pin) {
+        s->out_pin = s->m->def_out ? s->m->def_out : 0x14;
     }
     if (!audio_be_check(&s->audio_be, errp)) {
         return;
@@ -954,13 +1136,12 @@ static void rt_init(HDACodecDevice *hda, Error **errp)
     if (!s->vendor_id) {
         s->vendor_id = s->m->vid;
     }
-    if (s->out_pin < 0x14 || s->out_pin > 0x1b) {
-        error_setg(errp, "hml-hda-realtek: uscita=0x%02x non è una presa analogica (0x14-0x1b)", s->out_pin);
-        return;
-    }
     reset_state(s);
-    if (s->out_pin == 0x17 && s->m->ndacs < 4) {
-        error_setg(errp, "hml-hda-realtek: l'%s non ha il piedino 0x17", s->m->name);
+    if (s->out_pin >= NNODES || wtype(&s->n[s->out_pin]) != AC_WID_PIN || !(s->n[s->out_pin].pincap & AC_PINCAP_OUT) ||
+        (s->n[s->out_pin].wcaps & AC_WCAP_DIGITAL)) {
+        error_setg(errp, "hml-hda-realtek: uscita=0x%02x non è una presa analogica in uscita dell'%s (%s)", s->out_pin,
+                   s->m->name, s->m->fam == FAM_269 ? "0x14, 0x1b, 0x21" : s->m->ndacs < 4 ? "0x14-0x16, 0x18-0x1b" :
+                   "0x14-0x1b");
         return;
     }
     s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, tick, s);
@@ -969,9 +1150,13 @@ static void rt_init(HDACodecDevice *hda, Error **errp)
     pin_name(s, s->out_pin, name, sizeof(name));
     SAY("codec %s (%08x) all'indirizzo %u; si ascolta la presa 0x%02x (%s); prese con la spina: %s%s", s->m->linux_name,
         s->vendor_id, hda->cad, s->out_pin, name, s->jacks && *s->jacks ? s->jacks : "nessuna",
-        s->muted_coef ? (s->m->coef_idx >= 0 ? "; muto-coef7: muto finché il driver non spegne il bit del coefficiente"
+        s->muted_coef ? (s->m->coef_idx >= 0 ? "; muto finché il driver non spegne il bit del coefficiente"
                                              : "; muto-coef7 chiesto, ma questo modello non ha un coefficiente noto")
                       : "");
+    if (s->m->fam == FAM_269) {
+        SAY("sottosistema del codec %08x; piedini: 0x12 %08x, 0x19 %08x, 0x21 %08x (come li legge macOS sul NUC8 vero)",
+            ssid(s), s->n[0x12].config, s->n[0x19].config, s->n[0x21].config);
+    }
     if (s->muted_coef && s->m->coef_idx >= 0) {
         SAY("coefficiente 0x%02x all'avvio: 0x%04x (bit 0x%04x acceso, come lo lascia certo BIOS)", s->m->coef_idx,
             s->coef[s->m->coef_idx], s->m->coef_mask);
@@ -1005,7 +1190,7 @@ static void rt_reset(DeviceState *dev)
 static void rt_instance_init(Object *obj)
 {
     HmlRealtek *s = HML_HDA_REALTEK(obj);
-    s->jacks = g_strdup("14");
+    s->jacks = NULL;                            /* quelle del modello, decise in rt_init */
     object_property_add_str(obj, "prese", jacks_get, jacks_set);
 }
 
@@ -1018,7 +1203,8 @@ static const Property rt_properties[] = {
     DEFINE_AUDIO_PROPERTIES(HmlRealtek, audio_be),
     DEFINE_PROP_STRING("modello", HmlRealtek, model_name),
     DEFINE_PROP_BOOL("muto-coef7", HmlRealtek, muted_coef, false),
-    DEFINE_PROP_UINT32("uscita", HmlRealtek, out_pin, 0x14),
+    DEFINE_PROP_BOOL("muto-coef10", HmlRealtek, muted_coef10, false),
+    DEFINE_PROP_UINT32("uscita", HmlRealtek, out_pin, 0),     /* 0: quella del modello (0x14, o 0x21 sull'ALC235) */
     DEFINE_PROP_UINT32("vendor-id", HmlRealtek, vendor_id, 0),
     DEFINE_PROP_BOOL("debug", HmlRealtek, debug, false),
 };
@@ -1039,7 +1225,8 @@ static void rt_class_init(ObjectClass *klass, const void *data)
     set_bit(DEVICE_CATEGORY_SOUND, dc->categories);
     device_class_set_legacy_reset(dc, rt_reset);
     dc->vmsd = &vmstate_rt;
-    dc->desc = "codec audio analogico Realtek da PC fisso, finto (ALC887/892/897/662/1150/1220), per HackMate-Live";
+    dc->desc = "codec audio analogico Realtek finto (ALC887/892/897/662/1150/1220 da PC fisso, ALC235 del NUC8), per "
+               "HackMate-Live";
     device_class_set_props(dc, rt_properties);
 }
 

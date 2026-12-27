@@ -88,7 +88,7 @@ on:
         options: ["no", ioaudiohda, ioaudiohda-realtek, anathemahda-realtek, ioaudiohda-orig, ioaudiohda-esca, gfxhda]
         default: "no"
       codec_analogico:
-        description: "Con audio=*-realtek: il modello del codec Realtek finto (hml-hda-realtek) e le sue opzioni, come per -device (alc892, alc887, alc897, alc662, alc1150, alc1220; per esempio alc892,muto-coef7=on oppure alc897,prese=14:1b,uscita=0x1b: le prese si separano con i due punti, non con la virgola). alc892 = sei prese dietro più il pannello frontale; alc887 e alc662 = tre prese dietro più il pannello frontale"
+        description: "Con audio=*-realtek: il modello del codec Realtek finto (hml-hda-realtek) e le sue opzioni, come per -device (alc892, alc887, alc897, alc662, alc1150, alc1220, alc235; per esempio alc892,muto-coef7=on oppure alc897,prese=14:1b,uscita=0x1b: le prese si separano con i due punti, non con la virgola). alc892 = sei prese dietro più il pannello frontale; alc887 e alc662 = tre prese dietro più il pannello frontale; alc235 = il codec del NUC8 (cuffie 0x21, microfono digitale 0x12, presa combinata 0x19; per esempio alc235,muto-coef10=on), con modello=cfl il controller ha il sottosistema del NUC8"
         type: string
         default: "alc892"
       strada:
@@ -517,7 +517,10 @@ jobs:
           HDA=
           if [ "$AUDIO" != no ]; then
             IGD="$IGD,audio=on"
-            HDA="-audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-$(case "$MODELLO" in skl) echo a170;; kbl) echo 9d71;; *) echo 9dc8;; esac),id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0"
+            # F22: con il codec alc235 (quello del NUC8) il controller 9dc8 ha anche il sottosistema 8086:2074 del NUC8 vero
+            PCH=$(case "$MODELLO" in skl) echo a170;; kbl) echo 9d71;; *) echo 9dc8;; esac)
+            case "$AUDIO:$PCH:${{ github.event.inputs.codec_analogico || 'alc892' }}" in *-realtek:9dc8:alc235*) PCH=9dc8-nuc8 ;; esac
+            HDA="-audiodev wav,id=a0,path=/work/hdmi.wav -device hml-hda-$PCH,id=hda,addr=1b.0 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0"
             [ "$AUDIO" != ioaudiohda-esca ] || HDA="$HDA -device hml-pci-esca,addr=0a.0"
             # *-realtek: in più il codec analogico Realtek finto all'indirizzo 0 dello stesso controller, come sul PC vero
             # (le prese analogiche finiscono in /work/realtek.wav)
