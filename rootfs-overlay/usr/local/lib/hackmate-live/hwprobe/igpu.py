@@ -277,9 +277,22 @@ ETHERNET_RE = frozenset("""
 ETHERNET_ALC = frozenset("1969:1091 1969:1090 1969:10a1 1969:10a0 1969:e091 1969:e0a1 1969:e0b1".split())
 # HML_RETE di chiavetta-intel.sh per ogni driver: "1" = M27_NET=1 (Intel), "re" e "alc" anche l'interruttore in più
 NETWORK_RETE = {"em": "1", "re": "re", "alc": "alc"}
-# Le Wi-Fi Intel che Anathema non guida e itlwm 2.3.0 sì (itlwm/hal_iwm/mac80211.cpp): 7260, 3160, 7265, 3165, 8260, 4165,
-# 3168, 8265. Su macOS 27 nessuna è mai stata provata con la scheda vera.
-WIFI_ITLWM = frozenset("08b1 08b2 08b3 08b4 095a 095b 3165 3166 24f3 24f4 24f5 24f6 24fb 24fd".split())
+# Le Wi-Fi Intel che itlwm 2.3.0 guida con la sua parte presa da iwm(4) di OpenBSD (itlwm/hal_iwm/mac80211.cpp, firmware
+# compresso dentro il kext). Su macOS 27 nessuna è mai stata provata con la scheda vera.
+# Dalla 7260 alla 8265 (7260, 3160, 7265, 3165, 8260, 3168, 8265): Anathema non le guida. La 4165 (24f5, 24f6) ha il
+# suo nome in itlwm ma non è nella tabella con cui itlwm sceglie le schede (iwm_devices): resta fuori.
+WIFI_ITLWM_8000 = frozenset("08b1 08b2 08b3 08b4 095a 095b 3165 3166 24f3 24f4 24fb 24fd".split())
+# La famiglia 9000 (F27b): la 9260 (2526, firmware iwm-9260-46) e la 9560/9462/9461 integrata (CNVi) di Coffee Lake,
+# Whiskey Lake e Cannon Lake (9df0, a370; il NUC8 ha la 9df0 a 00:14.3) e di Gemini Lake (30dc, 31dc), firmware
+# iwm-9000-46. itlwm le riconosce dal solo ID del dispositivo, qualunque sia il sottosistema (0034, 0030, 00a4...).
+# Anathema dal main d7a1104 le guida anche con AnathemaWiFi/AnxWiFi80211 (M27_WIFI), che nelle nostre chiavette è spento:
+# le due strade non vanno mai insieme nello stesso caricatore (chiavetta-intel.sh lascia fuori itlwm con M27_WIFI).
+# Fuori di proposito: 271b e 271c, che itlwm tratta come 9560 integrate ma per Linux sono schede 9160/9260 a parte
+# (firmware e impostazioni diversi), e gli «ID» 0060, 0064, 00a0, 00a4, 0260, 0264, 02a0, 40a4, 42a4 della sua tabella,
+# che sono sottosistemi e non dispositivi. Le 9560/9462 dietro gli ID della AX201 (02f0, 06f0, 34f0, 3df0, 4df0, 43f0,
+# a0f0) itlwm le guida con un'altra parte (iwx): non servono alle grafiche che la chiavetta conosce, restano fuori.
+WIFI_ITLWM_9000 = frozenset("2526 9df0 a370 30dc 31dc".split())
+WIFI_ITLWM = WIFI_ITLWM_8000 | WIFI_ITLWM_9000
 
 
 def _sysfs(root: str, *parts: str) -> str:

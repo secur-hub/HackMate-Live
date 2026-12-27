@@ -54,7 +54,8 @@ a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
 - **Laptop sound.** The Realtek ALC225 (Dell calls it ALC3253) works with
   IOAudioHDA, fixed like the NUC8's ALC235: it plays from the internal speakers.
 - **Intel Wi-Fi (experimental).** With an Intel Wi-Fi card between the 7260 and
-  the 8265 the guide can add [itlwm](https://github.com/OpenIntelWireless/itlwm):
+  the 8265, or of the 9000 family (9260, and the built-in 9560, 9462 or 9461 like
+  the NUC8's), the guide can add [itlwm](https://github.com/OpenIntelWireless/itlwm):
   it asks for the network name and password before installing and
   writes them, in plain text, only to the macOS 27 disk.
 - **USB network adapters.** The same choice covers USB (USB-C too) to Ethernet

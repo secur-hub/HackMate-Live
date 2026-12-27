@@ -64,13 +64,15 @@ class FriendZ270(ProbeCase):
 
 
 def build_nuc8(root: str) -> fx.Machine:
-    """A NUC8 (NUC8i5BEH/BEK): Iris Plus 655 8086:3ea5, I219-V 8086:15be, HDA 8086:9dc8 with ALC235 and Intel HDMI."""
+    """A NUC8 (NUC8i5BEH/BEK): Iris Plus 655 8086:3ea5, I219-V 8086:15be, HDA 8086:9dc8 with ALC235 and Intel HDMI,
+    Wi-Fi 9560 built into the chipset (CNVi 8086:9df0, subsystem 8086:0034) at 00:14.3."""
     m = fx.Machine(root)
     m.pci_ids()
     m.pci_root()
     m.pci("00:00.0", 0x8086, 0x3ed0, 0x060000)
     m.pci("00:02.0", 0x8086, 0x3ea5, 0x030000, driver="i915", boot_vga=True)
     m.pci("00:14.0", 0x8086, 0x9ded, 0x0c0330, driver="xhci_hcd")
+    m.pci("00:14.3", 0x8086, 0x9df0, 0x028000, driver="iwlwifi", subsys=(0x8086, 0x0034))
     m.pci("00:1f.3", 0x8086, 0x9dc8, 0x040300, driver="snd_hda_intel", subsys=(0x8086, 0x2074))
     m.pci("00:1f.6", 0x8086, 0x15be, 0x020000, driver="e1000e")
     m.codec(0, 0, 0x10EC0235, "ALC235", "Realtek", "00:1f.3", subsystem_id=0x80862074)
@@ -126,12 +128,16 @@ class Nuc8(ProbeCase):
         build_nuc8(self.root())
         plan = igpu.tahoe_driver("3ea5", False, "BCD", 64)
         self.assertEqual((plan["model"], plan["platform"], plan["hdmi"], plan["memory"]), ("cfl", "", "no", ""))
+        # F27b: the 9560 is itlwm's, so the plan is "wifi" (which keeps the Intel network, M27_NET=1)
+        self.assertEqual(igpu.wifi_itlwm(self.root()), "9df0")
         rete = igpu.ethernet_anathema(self.root())["rete"]
+        self.assertEqual(rete, "1")
+        rete = "wifi" if igpu.wifi_itlwm(self.root()) and rete in ("", "1") else rete   # as in intel_plan()
         aud = audio.m27_audio(self.root())["driver"]
         # the same name intel_ready() looks for
         want = (f"{plan['model']}_{plan['platform'] or 'base'}_{plan['hdmi']}_{plan.get('memory') or 'intera'}"
                 f"_rete{hana._rete(rete)}_audio-{hana._audio(aud)}.img.zst")
-        self.assertEqual(want, "cfl_base_no_intera_rete1_audio-ioaudiohda.img.zst")
+        self.assertEqual(want, "cfl_base_no_intera_retewifi_audio-ioaudiohda.img.zst")
         self.assertIn(want, corredo_piu_names().values(), "the NUC8 loader is precomputed on the complete stick")
 
     def test_the_friend_pc_loader_is_still_there(self):

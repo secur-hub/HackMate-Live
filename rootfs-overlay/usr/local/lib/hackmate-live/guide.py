@@ -1165,6 +1165,11 @@ class AnathemaScreen(StepScreen):
                                "power-on. When asked about Wi-Fi, choose \"None\"."))
             elif plan.get("network") == "wifi":
                 ids = f" ({plan['wifi']})" if plan.get("wifi") else ""
+                # con la Wi-Fi c'è anche la rete Intel (M27_NET=1): il NUC8 ha la 9560 e la I219-V
+                eth = f" ({plan['network_id']})" if plan.get("network_id") else ""
+                cable = L(f" Anche la scheda Ethernet Intel{eth} va da sola: puoi usare il cavo di rete.",
+                          f" The Intel Ethernet card{eth} works by itself too: you can use the network cable.") \
+                    if plan.get("network_id") else ""
                 found.append(L(f"Rete: ho trovato il Wi-Fi Intel{ids} e lo aggiungo da solo con itlwm, mai provato su macOS 27 "
                                "con una scheda vera; la rete Wi-Fi si sceglie quando installi. Vanno anche gli adattatori da "
                                "USB a Ethernet con chip Realtek (RTL8153, RTL8156) o ASIX (AX88179), collegati prima di "
@@ -1172,7 +1177,7 @@ class AnathemaScreen(StepScreen):
                                f"Network: I found the Intel Wi-Fi{ids} and add it by myself with itlwm, never tested on "
                                "macOS 27 with a real card; the Wi-Fi network is chosen when you install. USB to Ethernet "
                                "adapters with Realtek (RTL8153, RTL8156) or ASIX (AX88179) chips work too, plugged in before "
-                               "power-on."))
+                               "power-on.") + cable)
             elif plan.get("network"):
                 card = {"re": "Realtek", "alc": "Killer/Atheros"}.get(plan["network"], "Intel")
                 ids = f" ({plan['network_id']})" if plan.get("network_id") else ""

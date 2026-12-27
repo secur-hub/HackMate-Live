@@ -151,6 +151,24 @@ class Scripts(unittest.TestCase):
         self.assertIn("wifi) export M27_NET=1 M27_NET_URE=1 M27_NET_AXEN=1;", text)
         self.assertRegex(text, r"case \$\{HML_RETE:-0\} in 0\|1\|re\|alc\|wifi\) ;;")
 
+    def test_itlwm_stays_out_with_anathema_wifi(self):
+        """F27b: with M27_WIFI (Anathema's Wi-Fi, which drives the 9260/9560 too) itlwm is not put in the loader:
+        never two drivers for the same card. Only the decision, not the download."""
+        text = CHIAVETTA.read_text(encoding="utf-8")
+        i = text.index('if [ "${HML_RETE:-0}" = wifi ] && [ -n "${M27_WIFI:-}" ]; then')
+        block = text[i:text.index("\nfi\n", i) + 4]
+        block = block.replace("\tIT=", "\techo ITLWM; exit 0; IT=", 1)
+        code = 'log() { echo "$*"; }\n' + block + "echo SENZA\n"
+        run = lambda **env: subprocess.run(["bash", "-c", code], capture_output=True, text=True,  # noqa: E731
+                                           env={"PATH": "/usr/bin:/bin", **env}).stdout
+        self.assertIn("ITLWM", run(HML_RETE="wifi"))
+        out = run(HML_RETE="wifi", M27_WIFI="intel")
+        self.assertNotIn("ITLWM", out)
+        self.assertIn("itlwm lasciato fuori", out)
+        self.assertEqual(run(HML_RETE="1").strip(), "SENZA")
+        self.assertIn('if [ "${HML_RETE:-0}" = wifi ] && [ -z "${M27_WIFI:-}" ]; then', text,
+                      "the final check (symbols, room for the network) only when itlwm is there")
+
     def test_corredo_name_with_explicit_laptop_value(self):
         text = COSTRUISCI.read_text(encoding="utf-8")
         funcs = re.search(r"^audio_nome\(\) \{.*?^corredo_nome\(\) \{.*?^\}", text, re.M | re.S).group(0)

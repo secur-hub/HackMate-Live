@@ -649,7 +649,8 @@ little room) and accepting Apple's licenses (AGREE). On desktop PCs the live
 system reads the HDMI outputs from the BIOS. If there is a suitable Intel Ethernet
 card (I217, I218, I219, I210 and the like) Anathema's **wired networking**,
 experimental too, can be added as well. With an Intel Wi-Fi card between the 7260
-and the 8265, **Wi-Fi** can be added with
+and the 8265, or of the 9000 family (9260, and the built-in 9560, 9462 or 9461
+like the NUC8's), **Wi-Fi** can be added with
 [itlwm](https://github.com/OpenIntelWireless/itlwm): the guide asks for the network
 name and password (WPA or WPA2) before installing and writes them, in plain text,
 only to the macOS 27 disk. The same choice covers USB to Ethernet adapters with

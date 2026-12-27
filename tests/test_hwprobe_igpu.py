@@ -360,6 +360,42 @@ class TahoeDriver(unittest.TestCase):
         card("e", "0x8086", "0x24fd", "0x028000")                       # 8265, quella del Latitude 5285
         self.assertEqual(igpu.wifi_itlwm(str(self.root)), "24fd")
 
+    def test_wifi_9000_family_is_itlwm(self):
+        """F27b: the 9260 and the built-in 9560/9462/9461 (CNVi) are in itlwm 2.3.0's iwm part (firmware iwm-9000-46)."""
+        def card(name, device, klass="0x028000"):
+            for k, v in (("vendor", "0x8086"), ("device", device), ("class", klass)):
+                self.put(f"bus/pci/devices/{name}/{k}", v)
+        card("0000:00:14.3", "0x9df0")                                   # 9560 del NUC8 (Cannon Point-LP)
+        self.assertEqual(igpu.wifi_itlwm(str(self.root)), "9df0")
+        for dev in ("2526", "a370", "30dc", "31dc"):
+            with self.subTest(dev=dev):
+                card("0000:00:14.3", f"0x{dev}")
+                self.assertEqual(igpu.wifi_itlwm(str(self.root)), dev)
+        for dev in ("271b", "271c", "02f0", "a0f0", "00a0"):              # fuori di proposito (vedi WIFI_ITLWM_9000)
+            with self.subTest(dev=dev):
+                card("0000:00:14.3", f"0x{dev}")
+                self.assertEqual(igpu.wifi_itlwm(str(self.root)), "")
+        card("0000:00:14.3", "0x9df0", "0x020000")                       # stessa ID ma non una scheda Wi-Fi
+        self.assertEqual(igpu.wifi_itlwm(str(self.root)), "")
+        self.assertEqual(igpu.WIFI_ITLWM, igpu.WIFI_ITLWM_8000 | igpu.WIFI_ITLWM_9000)
+        self.assertFalse(igpu.WIFI_ITLWM_8000 & igpu.WIFI_ITLWM_9000)
+
+    def test_wifi_ids_are_in_itlwm(self):
+        """Every id of WIFI_ITLWM is in itlwm's iwm table (hal_iwm/mac80211.cpp), when its source is here."""
+        import os
+        import re
+        src = Path(os.environ.get("HML_ITLWM_SRC", "/nonexistent")) / "itlwm/hal_iwm/mac80211.cpp"
+        if not src.is_file():
+            self.skipTest("itlwm source not here (HML_ITLWM_SRC)")
+        text = src.read_text(encoding="utf-8", errors="replace")
+        table = text[text.index("iwm_devices[] = {"):]
+        table = table[:table.index("};")]
+        names = {ln.strip().split("{ PCI_VENDOR_INTEL, ")[1].rstrip(" },") for ln in table.splitlines()
+                 if ln.strip().startswith("{ PCI_VENDOR_INTEL")}
+        ids = {m.group(2).lower().removeprefix("0x") for m in re.finditer(r"#define\s+(\w+)\s+(0x[0-9A-Fa-f]{4})", text)
+               if m.group(1) in names}
+        self.assertLessEqual(igpu.WIFI_ITLWM, ids)
+
 
     def test_ethernet_driver_chosen_from_the_pci_ids(self):
         """ethernet_anathema(): the network goes with the Intel drivers by itself, with the switch the card needs."""

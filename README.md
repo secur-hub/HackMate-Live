@@ -54,7 +54,8 @@ Come per la 1.11, tutto riguarda la strada sperimentale con Anathema ed è una
 - **Audio dei portatili.** L'audio Realtek ALC225 (Dell lo chiama ALC3253) va con
   IOAudioHDA, corretto come l'ALC235 del NUC8: suona dagli altoparlanti interni.
 - **Wi-Fi Intel (sperimentale).** Con una scheda Wi-Fi Intel fra la 7260 e la
-  8265 la guida può aggiungere [itlwm](https://github.com/OpenIntelWireless/itlwm):
+  8265, o della famiglia 9000 (9260, e la 9560, 9462 o 9461 integrata come quella
+  del NUC8), la guida può aggiungere [itlwm](https://github.com/OpenIntelWireless/itlwm):
   chiede nome e password della rete prima di installare e li
   scrive, in chiaro, solo sul disco di macOS 27.
 - **Adattatori di rete USB.** La stessa scelta fa funzionare gli adattatori da

@@ -649,7 +649,8 @@ completa non ci stanno) e l'accettazione delle licenze Apple (AGREE). Le uscite
 HDMI dei PC da fisso la live le ricava dal BIOS. Se c'è una scheda Ethernet Intel
 adatta (I217, I218, I219, I210 e simili) si può aggiungere anche la **rete via
 cavo** di Anathema, anch'essa sperimentale. Con una scheda Wi-Fi Intel fra la
-7260 e la 8265 si può aggiungere il **Wi-Fi** con
+7260 e la 8265, o della famiglia 9000 (9260, e la 9560, 9462 o 9461 integrata,
+come quella del NUC8), si può aggiungere il **Wi-Fi** con
 [itlwm](https://github.com/OpenIntelWireless/itlwm): la guida chiede nome e
 password della rete (WPA o WPA2) prima di installare e li scrive, in chiaro, solo
 sul disco di macOS 27. La stessa scelta fa funzionare gli adattatori da USB a

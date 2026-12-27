@@ -653,6 +653,41 @@ class IntelDrivers(Build):
         self.assertTrue(hana.start_intel(plan, plan["network"], licenses=True, metal=True)[0])
         self.assertEqual(self.popen[-1][1]["env"]["HML_RETE"], "1")
 
+    def test_nuc8_with_its_9560_plans_wifi(self):
+        """F27b: the NUC8 with its built-in Wi-Fi 9560 (CNVi 8086:9DF0) and the I219-V: HML_RETE=wifi, which has the
+        Intel network too (M27_NET=1), and the loader name of the complete stick."""
+        from hwprobe import igpu
+        root = self.tmp / "nuc8w"
+        for slot, ids in (("0000:00:02.0", ("0x8086", "0x3ea5", "0x030000")),
+                          ("0000:00:14.3", ("0x8086", "0x9df0", "0x028000")),
+                          ("0000:00:1f.6", ("0x8086", "0x15be", "0x020000"))):
+            d = root / "sys/bus/pci/devices" / slot
+            d.mkdir(parents=True)
+            for name, value in zip(("vendor", "device", "class"), ids):
+                (d / name).write_text(value + "\n")
+        saved = (igpu.collect, igpu.is_laptop, igpu.ethernet_anathema, igpu.wifi_itlwm, hana._audio_plan, hana._avx2,
+                 hana.script_dir)
+        real_eth, real_wifi = igpu.ethernet_anathema, igpu.wifi_itlwm
+        self.addCleanup(lambda: ([setattr(igpu, k, v) for k, v in zip(
+            ("collect", "is_laptop", "ethernet_anathema", "wifi_itlwm"), saved)],
+            setattr(hana, "_audio_plan", saved[4]), setattr(hana, "_avx2", saved[5]), setattr(hana, "script_dir", saved[6])))
+        igpu.collect = lambda r="/", mem="/dev/mem": {"gpu": {"device": "0x3ea5"}, "errors": [], "stolen_mb": 64}
+        igpu.is_laptop = lambda r="/": False
+        igpu.ethernet_anathema = lambda r="/": real_eth(str(root))
+        igpu.wifi_itlwm = lambda r="/": real_wifi(str(root))
+        hana._audio_plan = lambda: {"driver": "ioaudiohda", "codec": "Realtek ALC235"}
+        hana._avx2 = lambda: True
+        src = self.tmp / "script-w"
+        (src / "intel").mkdir(parents=True)
+        (src / "intel/chiavetta-intel.sh").write_text("")
+        hana.script_dir = lambda: src
+        plan = hana.intel_plan()
+        self.assertEqual((plan["model"], plan["network"], plan["network_id"], plan["wifi"]),
+                         ("cfl", "wifi", "8086:15be", "9df0"))
+        self.assertTrue(hana.start_intel(plan, plan["network"], licenses=True, metal=True, audio=plan["audio"])[0])
+        env = self.popen[-1][1]["env"]
+        self.assertEqual((env["HML_RETE"], env["HML_AUDIO"]), ("wifi", "ioaudiohda"))
+
     def test_friend_pc_variant_reaches_the_script(self):
         ok, msg = hana.start_intel(self.FRIEND, self.FRIEND["network"], licenses=True, metal=True,
                                    audio=self.FRIEND["audio"])

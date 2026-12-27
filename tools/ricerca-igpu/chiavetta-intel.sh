@@ -254,9 +254,14 @@ print("0x3EA50004: uscita 1 (busid 5) ora HDMI (0x800)")
 PYEND
 fi
 
-# HML_RETE=wifi: anche il Wi-Fi Intel dalla 7260 alla 8265, che Anathema non guida, con itlwm (OpenIntelWireless, GPL-2.0;
-# per macOS è una scheda Ethernet). La rete a cui collegarsi si mette dopo, sul disco scritto (wifi-rete.py disco).
-if [ "${HML_RETE:-0}" = wifi ]; then
+# HML_RETE=wifi: anche il Wi-Fi Intel con itlwm (OpenIntelWireless, GPL-2.0; per macOS è una scheda Ethernet): dalla 7260
+# alla 8265 e la famiglia 9000 (9260, 9560/9462/9461 integrate come quella del NUC8), elenco in hwprobe/igpu.py
+# WIFI_ITLWM. Il kext è sempre lo stesso, con tutti i firmware dentro (iwm-8265-36, iwm-9000-46...). La rete a cui
+# collegarsi si mette dopo, sul disco scritto (wifi-rete.py disco). Con M27_WIFI (il Wi-Fi di Anathema, AnathemaWiFi o
+# AnxWiFi80211, che guida anche la 9260/9560) itlwm resta fuori: due driver per la stessa scheda non vanno insieme.
+if [ "${HML_RETE:-0}" = wifi ] && [ -n "${M27_WIFI:-}" ]; then
+	log "Wi-Fi: M27_WIFI=$M27_WIFI (Anathema), itlwm lasciato fuori"
+elif [ "${HML_RETE:-0}" = wifi ]; then
 	log "Wi-Fi Intel (itlwm 2.3.0)"
 	IT=$W/itlwm-2.3.0.zip; IT_SHA=31ed2e5b4bca92645bfab0a397a1f50212c72a04ea15591c061fe74233e4f82b
 	echo "$IT_SHA  $IT" | sha256sum -c - >/dev/null 2>&1 || curl -fsSL --retry 3 --max-time 300 -o "$IT" \
@@ -324,7 +329,8 @@ esac
 # AnathemaEM, che guida le Intel I217, I218, I219, 82574L...); re = in più AnathemaRE (M27_NET_RE=1: Realtek
 # RTL8111/8168, 8136...); alc = in più AnathemaALC (M27_NET_ALC=1: Killer E2200/E2400/E2500, Atheros AR816x/817x).
 # wifi = M27_NET=1 più gli adattatori Ethernet USB (M27_NET_URE=1: Realtek RTL8153/8156 con i driver di Apple;
-# M27_NET_AXEN=1: ASIX AX88179 con AnathemaAXEN, sperimentale) e il Wi-Fi Intel con itlwm (sopra); per i portatili.
+# M27_NET_AXEN=1: ASIX AX88179 con AnathemaAXEN, sperimentale) e il Wi-Fi Intel con itlwm (sopra); per i portatili e
+# per i PC con una Wi-Fi Intel che guida itlwm (il NUC8 con la 9560: la sua I219-V resta con M27_NET=1).
 # La guida della live lo sceglie dagli ID PCI (hwprobe/igpu.py ethernet_anathema, wifi_itlwm).
 case ${HML_RETE:-0} in
 	0) ;;
@@ -426,7 +432,7 @@ if [ $NUOVA = 1 ]; then
 		echo "la lista dei programmi di sistema della copia è nella collezione nuova"
 	fi
 fi
-if [ "${HML_RETE:-0}" = wifi ]; then
+if [ "${HML_RETE:-0}" = wifi ] && [ -z "${M27_WIFI:-}" ]; then
 	if grep -A200 '^UNRESOLVED' /work/kcbuild-intel.log | grep -q itlwm; then echo "simboli non risolti in itlwm"; exit 5; fi
 	python3 -I /hml/wifi-rete.py controlla "$M/stick/xkc.bin"
 fi
