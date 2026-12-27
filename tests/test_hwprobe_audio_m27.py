@@ -118,6 +118,14 @@ class Nuc8(ProbeCase):
         sound = audio.m27_audio(self.root())
         self.assertEqual((sound["driver"], sound["codec_id"]), ("ioaudiohda", "0x10ec0235"))
 
+    def test_nuc8_with_alc233(self):
+        """F28b: a NUC8 «BE» with the real ALC233 (0x10ec0233) on the same 9dc8 controller gets IOAudioHDA too."""
+        m = build_nuc8(self.root())
+        m.codec(0, 0, 0x10EC0233, "ALC233", "Realtek", "00:1f.3", subsystem_id=0x80862074)
+        sound = audio.m27_audio(self.root())
+        self.assertEqual((sound["driver"], sound["codec"], sound["codec_id"], sound["controller"]),
+                         ("ioaudiohda", "Realtek ALC233", "0x10ec0233", "8086:9dc8"))
+
     def test_the_complete_stick_has_the_nuc8_loader(self):
         import sys
         from pathlib import Path
