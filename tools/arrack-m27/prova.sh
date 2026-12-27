@@ -1,0 +1,43 @@
+#!/bin/sh
+# HackMate: Wine di Arrack dentro macOS 27/Anathema, nel simulatore. Lo avvia launchd come root; tutto va sulla console,
+# che è la porta seriale. Il pacchetto (Wine, prove) arriva da un secondo disco USB, scritto da pacco-disco.sh:
+#   1 MiB intestazione «HMLWINE1 <byte>», 2 MiB il tar.gz, 3 GiB il posto per i registri completi.
+exec >/dev/console 2>&1
+W=/Users/Shared/hml-wine
+d() { echo "HMLWINE $*"; }
+p() { while IFS= read -r l; do printf 'HMLWINE %s %.230s\n' "$1" "$l"; done; }
+d "inizio $(date -u +%H:%M:%S)"
+sleep 40
+sw_vers 2>&1 | p sistema; uname -mrs | p sistema; sysctl -n hw.ncpu hw.memsize machdep.cpu.brand_string 2>&1 | p sistema
+df -g / 2>&1 | tail -1 | p spazio
+D=
+for n in 1 2 3 4 5 6; do
+  for x in /dev/rdisk[0-9] /dev/rdisk[0-9][0-9]; do
+    [ -c "$x" ] || continue
+    t=$(dd if="$x" bs=1048576 skip=1 count=1 2>/dev/null | head -c 40 | tr -d '\0' | head -1)
+    case "$t" in "HMLWINE1 "*) D=$x; B=${t#HMLWINE1 }; break 2 ;; esac
+  done
+  sleep 10
+done
+[ -n "$D" ] || { d "ERRORE: il disco con Wine non si vede"; ls /dev/disk* | p dischi; d fine; exit 1; }
+d "pacchetto su $D, $B byte"
+mkdir -p "$W"; t0=$(date +%s)
+dd if="$D" bs=1048576 skip=2 count=$(( (B + 1048575) / 1048576 )) 2>/dev/null | tar xzf - -C "$W" 2>&1 | tail -3 | p tar
+d "aperto in $(( $(date +%s) - t0 )) s, $(du -sm "$W" | cut -f1) MB"
+U=$(id -un 501 2>/dev/null); [ -n "$U" ] || { d "ERRORE: manca l'utente 501"; d fine; exit 1; }
+chown -R 501 "$W"; mkdir -p "$W/registri"; chown 501 "$W/registri"
+come() { launchctl asuser 501 sudo -u "$U" -H /bin/sh "$W/utente.sh" "$1" 2>&1; }
+come testo
+# le finestre vogliono la sessione dell'utente (Dock acceso)
+i=0; while ! pgrep -x Dock >/dev/null && [ $i -lt 60 ]; do sleep 10; i=$((i + 1)); done
+pgrep -x Dock >/dev/null && d "scrivania pronta dopo altri $((i * 10)) s" || d "ERRORE: la scrivania non arriva (si prova lo stesso)"
+for x in WindowServer loginwindow Dock Finder; do pgrep -x $x >/dev/null && d "acceso $x" || d "spento $x"; done
+sleep 30
+come finestre
+# arresti anomali dei programmi di Wine: solo motivo e nomi delle funzioni
+for f in $(ls -t /Users/"$U"/Library/Logs/DiagnosticReports/*wine* /Library/Logs/DiagnosticReports/*wine* 2>/dev/null | head -3); do
+  d "arresto: $(basename "$f")"
+  grep -E '"(type|signal|subtype|indicator|namespace)"|"symbol"' "$f" | head -25 | p arresto
+done
+tar czf "$W/registri.tgz" -C "$W" registri 2>/dev/null; dd if="$W/registri.tgz" of="$D" bs=1048576 seek=3072 conv=sync 2>/dev/null; sync
+d "fine $(date -u +%H:%M:%S)"

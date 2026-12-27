@@ -1,0 +1,57 @@
+#!/bin/sh
+# Le prove, come utente normale. utente.sh testo | finestre
+W=/Users/Shared/hml-wine; R=$W/registri; cd "$W" || exit 1
+d() { echo "HMLWINE $*"; }
+p() { while IFS= read -r l; do printf 'HMLWINE %s %.230s\n' "$1" "$l"; done; }
+export WINEPREFIX=$W/pfx WINEDEBUG=err+all,fixme-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml='
+wine() { DYLD_INSERT_LIBRARIES="$W/run/lib/winbridge.dylib" exec "$W/run/bin/wine" "$@"; }
+spegni() { "$W/run/bin/wineserver" -k 2>/dev/null; sleep 3; pkill -9 -x wineserver 2>/dev/null; }
+esito() { # nome secondi comando...
+  n=$1; t=$2; shift 2; t0=$(date +%s); f=
+  ( "$@" ) > "$R/$n.log" 2>&1 < /dev/null & pid=$!; i=0
+  while kill -0 $pid 2>/dev/null; do
+    sleep 1; i=$((i + 1))
+    if [ $i -ge "$t" ]; then
+      f=" (fermato)"; ps -axo pid,stat,time,comm | grep -i -E 'wine|\.exe' | grep -v grep | p "$n-processi"
+      sample $pid 2 -file "$R/$n.sample" >/dev/null 2>&1; kill -9 $pid 2>/dev/null; break
+    fi
+  done
+  wait $pid 2>/dev/null; rc=$?
+  [ $rc = 0 ] && e=RIUSCITA || e="NO (uscita $rc)"
+  d "ESITO $n $e$f, $(( $(date +%s) - t0 )) s"
+  tr -d '\r' < "$R/$n.log" | grep -v '^$' | tail -${RIGHE:-12} | p "$n"
+}
+motore() { cp "$W/$1/lib/wine/x86_64-unix/"*.so "$W/run/lib/wine/x86_64-unix/"; cp "$W/$1/bin/wineserver" "$W/run/bin/"; d "motore $1"; }
+case $1 in
+testo)
+  d "utente $(id -un), $(id -u)"
+  esito dyld-wine 60 "$W/run/bin/wine" --version
+  rm -rf "$W/pfx"; cp -R "$W/run/template" "$W/pfx"
+  for m in originale corretto; do
+    spegni; motore $m
+    for v in 0 1; do
+      [ $m$v = originale1 ] && continue
+      export WINEMSYNC=$v; spegni
+      esito "$m-msync$v-avvio64" 240 wine cmd /c ver
+      grep -q 'Microsoft Windows' "$R/$m-msync$v-avvio64.log" || {
+        # non parte: si riprova chiedendo a Wine e a dyld che cosa fanno
+        spegni; RIGHE=45; export RIGHE
+        ( WINEDEBUG=+process,+module,+seh,+virtual DYLD_PRINT_LIBRARIES=1; export WINEDEBUG DYLD_PRINT_LIBRARIES; esito "$m-msync$v-diagnosi" 120 wine cmd /c ver )
+        unset RIGHE; continue; }
+      esito "$m-msync$v-avvio32" 180 wine 'C:\windows\syswow64\cmd.exe' /c ver
+      esito "$m-msync$v-sync" 180 wine sync.exe
+    done
+  done ;;
+finestre)
+  export WINEMSYNC=1; spegni
+  esito schermi 240 wine displays.exe 15 4
+  for b in 64 32; do
+    ( sleep 25; "$W/finestre" ) > "$R/elenco-$b.log" 2>&1 &
+    esito "finestra$b" 180 wine "finestra$b.exe"
+    p "elenco$b" < "$R/elenco-$b.log"
+  done
+  "$W/metal" 2>&1 | p metal
+  spegni; rm -rf "$W/pfx-nuovo"; WINEPREFIX=$W/pfx-nuovo; export WINEPREFIX
+  esito windows-nuovo 420 wine wineboot --init
+  spegni ;;
+esac
