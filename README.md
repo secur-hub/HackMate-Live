@@ -95,7 +95,8 @@ Tutte le novità per macOS 27 riguardano la strada sperimentale con Anathema
   della scheda madre e l'HDMI del monitor.
 - **NUC8: rete e audio.** Sul NUC8 la guida aggiunge da sola la rete Intel
   (I219-V) e l'audio Realtek ALC235 (cuffie, con IOAudioHDA corretto), provati
-  nel simulatore; il caricatore del NUC8 è anche nella chiavetta completa.
+  nel simulatore; il caricatore del NUC8 è anche nella chiavetta completa. La
+  stessa correzione vale per l'ALC233 (Linux chiama «ALC233» anche l'ALC235).
 - **Processori.** Di base macOS 27 parte con un solo processore. Il pulsante
   «Processori» prova una partenza con tutti e, se va bene, la rende fissa.
 - **Problema noto.** Con un solo processore, con questa versione di Anathema,

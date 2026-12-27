@@ -96,6 +96,7 @@ Everything new for macOS 27 belongs to the experimental route with Anathema
 - **NUC8: network and sound.** On the NUC8 the guide adds by itself the Intel
   network (I219-V) and the Realtek ALC235 sound (headphones, with the fixed
   IOAudioHDA), tried in the simulator; the NUC8 loader is in the full stick too.
+  The same fix covers the ALC233 (Linux calls the ALC235 "ALC233" as well).
 - **Processors.** By default macOS 27 starts with one processor. The
   "Processors" button tries one start with all of them and, if it goes well,
   makes it permanent.
