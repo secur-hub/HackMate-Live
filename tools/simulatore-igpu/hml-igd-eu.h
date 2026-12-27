@@ -3894,6 +3894,23 @@ static int eu_vs(EuDraw *dw, const EuProg *p, int base, int cnt, uint32_t (*attr
             eu_trace_reg(t, "ingresso", i);
         }
         HML_SW_VS(dw->s, dw->c, st->const_vs);              /* storia-scritture=vs (F25) */
+        uint32_t nb = MIN(dw->s->eu_near, 0x400u) & ~31u;  /* eu-intorno=N (F26): la memoria attorno alle costanti */
+        for (int b = 0; nb && b < 4; b++) {
+            uint32_t bl = b == 0 ? cs[1] & 0xFFFF : b == 1 ? cs[1] >> 16 : b == 2 ? cs[2] & 0xFFFF : cs[2] >> 16;
+            uint64_t bp = ((uint64_t)cs[4 + 2 * b] << 32 | cs[3 + 2 * b]) & 0xFFFFFFFFFFE0ull;
+            if (!bl || !bp) {
+                continue;
+            }
+            for (int64_t o = -(int64_t)nb; o < (int64_t)(32 * bl + nb); o += 32) {
+                uint32_t m[8] = { 0 };
+                bool ok = d3_rd(dw->s, dw->c, bp + o, m, 32);
+                SAY("eu traccia %016" PRIx64 " t0 intorno buffer %d (%#" PRIx64 ") %s%#" PRIx64 ": %08x %08x %08x %08x "
+                    "%08x %08x %08x %08x%s%s", dw->vs_trace, b, bp, o < 0 ? "-" : "+", (uint64_t)(o < 0 ? -o : o),
+                    le32_to_cpu(m[0]), le32_to_cpu(m[1]), le32_to_cpu(m[2]), le32_to_cpu(m[3]), le32_to_cpu(m[4]),
+                    le32_to_cpu(m[5]), le32_to_cpu(m[6]), le32_to_cpu(m[7]), ok ? "" : " (non tradotto)",
+                    o >= 0 && o < 32 * (int64_t)bl ? " <- spinto" : "");
+            }
+        }
     }
     int rc = eu_run(t, p, e->opstat);
     t->trace = 0;

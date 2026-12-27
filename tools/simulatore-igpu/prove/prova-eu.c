@@ -36,7 +36,7 @@ static uint8_t *mem;
 
 typedef struct HmlIgd {
     bool d3d, eu, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr, eu_lod, eu_salti, eu_masc, eu_alt;
-    uint32_t eu_tempo, eu_kmax;
+    uint32_t eu_tempo, eu_kmax, eu_near;
     char *eu_trace, *eu_sup;
     struct D3 *d3;
     struct Eu *eu_st;
@@ -1227,7 +1227,7 @@ static void prova_lod(void)
     controlla(st.eu_st->fallback == 1 && su.eu_st->done == 2 && su.eu_st->fallback == 0, "eu-tempo=100: nessun ritorno per il tempo");
 
     /* eu-traccia: i primi due thread del PS del primo disegno, istruzione per istruzione */
-    HmlIgd sx = { .d3d = true, .eu = true, .eu_lod = true, .eu_trace = (char *)"1234:712897db2220d1f0" };
+    HmlIgd sx = { .d3d = true, .eu = true, .eu_lod = true, .eu_trace = (char *)"1234:712897db2220d1f0", .eu_near = 0x40 };
     l_draw(&sx, &c, &base);
     controlla(sx.eu_st->trace_thr == 2 && sx.eu_st->done == 1, "eu-traccia: due thread seguiti");
 

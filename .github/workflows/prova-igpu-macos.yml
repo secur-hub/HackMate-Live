@@ -569,6 +569,9 @@ jobs:
               if grep -aq "hml-igd: eu traccia" igd.log; then
                 echo "== interprete EU: eu-traccia (F18), valori istruzione per istruzione"; grep -a "hml-igd: eu traccia" igd.log | grep -av "eu traccia superficie" | cut -c1-520 | head -900 || true
               fi
+              if grep -aq "hml-igd: eu traccia [0-9a-f]* t0 intorno" igd.log; then
+                echo "== interprete EU: eu-intorno (F26), la memoria attorno alle costanti del VS"; grep -a "hml-igd: eu traccia [0-9a-f]* t0 intorno" igd.log | cut -c1-300 | head -400 || true
+              fi
               if grep -aq "hml-igd: eu traccia superficie" igd.log; then
                 echo "== interprete EU: eu-superficie (F20), chi scrive e chi legge le superfici seguite"; grep -a "hml-igd: eu traccia superficie" igd.log | cut -c1-600 | head -400 || true
               fi

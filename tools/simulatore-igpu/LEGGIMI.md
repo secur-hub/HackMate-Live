@@ -409,3 +409,6 @@ Cambi (tutto il nuovo spento di base):
   invece di zero (approssimati: 8 vertici per thread del VS). Righe `gt query NNs:` ogni minuto con quante scritture
   post-sync fanno PIPE_CONTROL e MI_FLUSH_DW (immediata, PS_DEPTH_COUNT, timestamp) e quante letture dei contatori.
   Il timestamp (0x2358/0x235c, 12 MHz dal tempo virtuale) e CTX_TIMESTAMP c'erano già e avanzano.
+- `eu-intorno=N` (byte, al più 0x400, multipli di 32): nei primi due disegni di un PS seguito con `eu-traccia`, la memoria
+  da N byte prima a N byte dopo ogni buffer di 3DSTATE_CONSTANT_VS (righe `eu traccia ... t0 intorno buffer B`, `<- spinto`
+  sulle righe che arrivano nei registri): per vedere se i valori che mancano in `r3` stanno poco più in là.
