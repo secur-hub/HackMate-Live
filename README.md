@@ -42,6 +42,33 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
 > creazione della sua chiavetta né l'avvio di macOS 27. I dettagli, senza
 > sconti, sono in [docs/limitazioni.md](docs/limitazioni.md).
 
+## Novità della 1.12
+
+Come per la 1.11, tutto riguarda la strada sperimentale con Anathema ed è una
+**prova**: leggi [docs/limitazioni.md](docs/limitazioni.md) prima di usarla.
+
+- **Portatili Kaby Lake (come il Latitude 5285).** La live prepara i driver
+  Intel anche per i portatili con HD 620 (`5916`), con Metal e con la correzione
+  dei 32 MB riservati; il caricatore del Latitude è anche nella chiavetta
+  completa e si aggiunge senza Internet.
+- **Audio dei portatili.** L'audio Realtek ALC225 (Dell lo chiama ALC3253) va con
+  IOAudioHDA, corretto come l'ALC235 del NUC8: suona dagli altoparlanti interni.
+- **Wi-Fi Intel (sperimentale).** Con una scheda Wi-Fi Intel fra la 7260 e la
+  8265 la guida può aggiungere [itlwm](https://github.com/OpenIntelWireless/itlwm):
+  chiede nome e password della rete prima di installare e li
+  scrive, in chiaro, solo sul disco di macOS 27.
+- **Adattatori di rete USB.** La stessa scelta fa funzionare gli adattatori da
+  USB (anche USB-C) a Ethernet con chip Realtek RTL8153 o RTL8156 o ASIX AX88179:
+  utile sui portatili senza presa di rete.
+- **Driver da portatile.** Sui portatili Kaby Lake la live accende da sola i
+  driver da portatile di Anathema (`M27_LAPTOP`): tastiera e touchpad, batteria,
+  alimentatore e coperchio.
+- **Problema noto (resta dalla 1.11).** Con un solo processore WindowServer a
+  volte si ferma poco dopo l'avvio; la via d'uscita è «Processori» → «Prova con
+  tutti i processori».
+- **Provato solo nel simulatore.** Tutto questo è stato provato solo nel nostro
+  simulatore, non su un Latitude vero: vedi le limitazioni.
+
 ## Novità della 1.11
 
 Tutte le novità per macOS 27 riguardano la strada sperimentale con Anathema

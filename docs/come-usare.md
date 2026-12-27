@@ -636,6 +636,14 @@ più grandi e accende il più alto che il monitor offre fra quelli che ci stanno
 Il 4K (3840x2160), a 30 o a 60 Hz, si ha solo con 64 MB riservati, se il BIOS lo
 permette.
 
+**Portatili Kaby Lake (prova).** Con la HD 620 dei portatili (piattaforma
+`59160000`, come il Latitude 5285) la live aggiunge da sola, insieme ai driver
+Intel, i driver da portatile di Anathema (`M27_LAPTOP`: tastiera e touchpad,
+batteria, alimentatore, coperchio) e l'audio Realtek ALC225 con IOAudioHDA
+corretto. Se il portatile non ha una presa di rete supportata la guida propone
+la rete «Wi-Fi» (itlwm e adattatori USB, vedi sotto). Tutto provato solo nel
+simulatore, mai su un portatile vero.
+
 Servono Internet, circa 12 GB liberi nell'area di lavoro (sulla chiavetta
 completa non ci stanno) e l'accettazione delle licenze Apple (AGREE). Le uscite
 HDMI dei PC da fisso la live le ricava dal BIOS. Se c'è una scheda Ethernet Intel

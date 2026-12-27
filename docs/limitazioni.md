@@ -303,6 +303,14 @@ non lo sostituisce e non lo modifica.
   Metal (accelerazione grafica) è una prova: nel simulatore compone la
   scrivania sull'Iris Plus 655, sulla HD 530 e sulla HD 620 (anche con 32 MB),
   sulle altre schede mai provato.
+- **Portatili Kaby Lake (Latitude 5285): solo nel simulatore.** HD 620 con
+  Metal, audio ALC225, Wi-Fi Intel con itlwm, adattatori di rete USB e driver da
+  portatile (`M27_LAPTOP`) sono stati provati solo nel nostro simulatore, che
+  imita il Latitude: manca il Latitude vero. Non sono ancora provati il pannello
+  interno (eDP), batteria e coperchio (QEMU non li ha), tastiera e touchpad I2C,
+  la scheda Wi-Fi 8265 vera (nel simulatore itlwm si carica senza scheda) e una
+  porta USB-C vera con il suo adattatore. Il microfono della presa combinata non
+  è dichiarato dal BIOS e non c'è.
 - **Un solo processore: WindowServer a volte si ferma.** Con Anathema `d7a1104`
   e un solo processore (come parte macOS 27 di base) WindowServer a volte si
   ferma poco dopo l'avvio e lo schermo resta fermo: nel simulatore circa una

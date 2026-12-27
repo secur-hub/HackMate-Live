@@ -294,6 +294,14 @@ it neither replaces nor modifies it.
   the other cards it was never tried. On one real PC (desktop, HD 530, Z270) macOS 27 starts with the Intel
   driver, recognises the monitor and reports Metal 3; whether the desktop is
   really composed with Metal is still to be confirmed.
+- **Kaby Lake laptops (Latitude 5285): simulator only.** HD 620 with Metal,
+  ALC225 sound, Intel Wi-Fi with itlwm, USB network adapters and the laptop
+  drivers (`M27_LAPTOP`) were tried only in our simulator, which imitates the
+  Latitude: the real Latitude is missing. Not tried yet: the internal panel
+  (eDP), battery and lid (QEMU has neither), I2C keyboard and touchpad, a real
+  Wi-Fi 8265 card (in the simulator itlwm loads with no card) and a real USB-C
+  port with its adapter. The microphone of the combo jack is not declared by the
+  BIOS and is not there.
 - **One processor: WindowServer sometimes stops.** With Anathema `d7a1104` and
   one processor (how macOS 27 starts by default) WindowServer sometimes stops
   shortly after startup and the screen freezes: about one time in two in the

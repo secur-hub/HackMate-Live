@@ -636,6 +636,14 @@ modes by itself and turns on the highest one the monitor offers among those that
 fit. 4K (3840x2160), at 30 or 60 Hz, only comes with 64 MB reserved, if the BIOS
 allows it.
 
+**Kaby Lake laptops (trial).** With the laptops' HD 620 (platform `59160000`,
+like the Latitude 5285) the live system adds by itself, together with the Intel
+drivers, Anathema's laptop drivers (`M27_LAPTOP`: keyboard and touchpad, battery,
+power adapter, lid) and the Realtek ALC225 sound with the fixed IOAudioHDA. If
+the laptop has no supported network socket the guide offers the "Wi-Fi" network
+(itlwm and USB adapters, see below). All tried only in the simulator, never on a
+real laptop.
+
 It needs the Internet, about 12 GB free in the work area (the full stick has too
 little room) and accepting Apple's licenses (AGREE). On desktop PCs the live
 system reads the HDMI outputs from the BIOS. If there is a suitable Intel Ethernet

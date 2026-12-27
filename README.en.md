@@ -42,6 +42,33 @@ install, no login and no commands.
 > were **not**. The details, with no sugar-coating, are in
 > [docs/limitations.md](docs/limitations.md).
 
+## What's new in 1.12
+
+As for 1.11, everything belongs to the experimental route with Anathema and is
+a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
+
+- **Kaby Lake laptops (like the Latitude 5285).** The live system prepares the
+  Intel drivers for laptops with the HD 620 (`5916`) too, with Metal and with the
+  32 MB reserved-memory fix; the Latitude loader is also on the complete stick and
+  is added without Internet.
+- **Laptop sound.** The Realtek ALC225 (Dell calls it ALC3253) works with
+  IOAudioHDA, fixed like the NUC8's ALC235: it plays from the internal speakers.
+- **Intel Wi-Fi (experimental).** With an Intel Wi-Fi card between the 7260 and
+  the 8265 the guide can add [itlwm](https://github.com/OpenIntelWireless/itlwm):
+  it asks for the network name and password before installing and
+  writes them, in plain text, only to the macOS 27 disk.
+- **USB network adapters.** The same choice covers USB (USB-C too) to Ethernet
+  adapters with Realtek RTL8153 or RTL8156 or ASIX AX88179 chips: useful on
+  laptops without a network socket.
+- **Laptop drivers.** On Kaby Lake laptops the live system turns on Anathema's
+  laptop drivers by itself (`M27_LAPTOP`): keyboard and touchpad, battery, power
+  adapter and lid.
+- **Known problem (still there from 1.11).** With one processor WindowServer
+  sometimes stops shortly after startup; the way out is "Processors" → "Try with
+  all the processors".
+- **Tried only in the simulator.** All this was tried only in our simulator, not
+  on a real Latitude: see the limitations.
+
 ## What's new in 1.11
 
 Everything new for macOS 27 belongs to the experimental route with Anathema
