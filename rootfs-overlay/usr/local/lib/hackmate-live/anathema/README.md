@@ -17,6 +17,9 @@ strada sperimentale che lavora sul disco fisso.
   - `intel`: rifà solo il caricatore di una copia già pronta, con i driver grafici Intel di Tahoe. Usa
     `intel/chiavetta-intel.sh`, `intel/memoria-kbl.py` e `intel/HMLGraficaIntel/`, che qui non ci sono: li copia
     `scripts/03-configure-autostart.sh` da `tools/ricerca-igpu/` quando si crea la ISO.
+    Con `HML_METAL=1` prepara anche Metal (`intel/metal-pezzi.sh`: il driver di Tahoe ricostruito e
+    `HMLMetalAdattatore`), che la fase `scrivi` mette nel disco scelto. La prova senza file Apple è
+    `tools/ricerca-igpu/prova-metal-live/`.
 - `m27src-b2e6c1d.Cargo.lock` — alla versione fissata il `Cargo.lock` di m27src nel codice ufficiale
   è rimasto indietro rispetto alle dipendenze di `anathema-media` (aggiornamento automatico #80) e
   la compilazione con `--locked` si ferma, anche nella loro pipeline. Questo file aggiunge solo le

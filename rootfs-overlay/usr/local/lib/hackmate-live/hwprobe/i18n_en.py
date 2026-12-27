@@ -803,6 +803,27 @@ EN: dict[str, str] = {
     'È una stima dai componenti, non una misura: in ogni caso macOS con Stambha è più lento che su un vero Mac.':
         'It is an estimate from the parts, not a measurement: in any case macOS with Stambha is slower than on a real Mac.',
     'A favore: {list}.': 'In its favour: {list}.',
+    # ------------------------------------------------------------------ cpu.py: processors for macOS 27
+    "c'è un solo thread": "there is only one thread",
+    "computer virtuale: sotto un hypervisor si è visto il blocco IPI timeout":
+        "virtual machine: under a hypervisor the IPI timeout hang was seen",
+    "più processori fisici: mai provato": "several physical processors: never tried",
+    "processore ibrido (core P ed E): mai provato": "hybrid processor (P and E cores): never tried",
+    "il contatore del tempo (TSC) non è invariante: serve la correzione che c'è solo nel main di Anathema":
+        "the time stamp counter (TSC) is not invariant: it needs the fix that is only in Anathema's main branch",
+    "processore troppo vecchio o mai provato": "processor too old or never tried",
+    "Intel Haswell o più recente con TSC invariante: come i PC su cui gli autori di Anathema arrivano alla "
+    "scrivania con tutti i core":
+        "Intel Haswell or newer with an invariant TSC: like the PCs where Anathema's authors reach the desktop "
+        "with all the cores",
+    "AMD Ryzen con TSC invariante: gli autori di Anathema arrivano alla scrivania con tutti i core":
+        "AMD Ryzen with an invariant TSC: Anathema's authors reach the desktop with all the cores",
+    "Processori per macOS 27: {sockets} processore, {cores} core, {threads} thread; di base ne parte uno "
+    "(cpus=1). Prova con tutti: {verdict} ({why}).":
+        "Processors for macOS 27: {sockets} processor, {cores} cores, {threads} threads; by default one starts "
+        "(cpus=1). Trying all of them: {verdict} ({why}).",
+    "consigliata": "advised",
+    "non consigliata": "not advised",
     # ------------------------------------------------------------------ anathema.py
     "anathema-segnalazione.txt": "anathema-report.txt",
     "anathema-segnalazione.html": "anathema-report.html",

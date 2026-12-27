@@ -279,6 +279,12 @@ class TahoeDriver(unittest.TestCase):
                          ("skl", "59120000", "D", True))
         self.assertEqual(igpu.tahoe_driver("1912", False, "")["hdmi"], "BCD", "unreadable table: every output")
 
+    def test_metal_says_how_far_it_was_tested(self):
+        self.assertEqual(igpu.tahoe_driver("3ea5", False)["metal"], "desktop")
+        self.assertEqual(igpu.tahoe_driver("1912", False)["metal"], "desktop")
+        for dev, laptop in (("5912", False), ("5916", True), ("1916", True)):
+            self.assertEqual(igpu.tahoe_driver(dev, laptop)["metal"], "never", dev)
+
     def test_laptops(self):
         for dev in igpu.KBL_LAPTOP:
             plan = igpu.tahoe_driver(dev, True, "B")
@@ -307,7 +313,7 @@ class TahoeDriver(unittest.TestCase):
         script = (top / "tools/ricerca-igpu/chiavetta-intel.sh").read_text(encoding="utf-8")
         copied = (top / "scripts/03-configure-autostart.sh").read_text(encoding="utf-8")
         used = set(re.findall(r"\$RICERCA/([\w.-]+)", script))
-        self.assertEqual(used, {"HMLGraficaIntel", "memoria-kbl.py"})
+        self.assertEqual(used, {"HMLGraficaIntel", "memoria-kbl.py", "ioaudiohda-compila.sh", "audio-hdmi.py"})
         self.assertNotIn("/ricerca/", script.replace("tools/ricerca-igpu", ""), "in the live the folder is another one")
         for name in used:
             self.assertIn(f"tools/ricerca-igpu/{name}\"", copied)
@@ -347,6 +353,42 @@ class TahoeDriver(unittest.TestCase):
         self.assertEqual(igpu.ethernet_em(str(self.root)), "")
         card("d", "0x8086", "0x15b8", "0x020000")                       # I219-V
         self.assertEqual(igpu.ethernet_em(str(self.root)), "15b8")
+
+
+    def test_ethernet_driver_chosen_from_the_pci_ids(self):
+        """ethernet_anathema(): the network goes with the Intel drivers by itself, with the switch the card needs."""
+        def card(name, vendor, device, klass="0x020000"):
+            for k, v in (("vendor", vendor), ("device", device), ("class", klass)):
+                self.put(f"bus/pci/devices/{name}/{k}", v)
+        self.assertEqual(igpu.ethernet_anathema(str(self.root)), {}, "no network card")
+        card("0000:00:14.3", "0x8086", "0x2723", "0x028000")             # Wi-Fi: non conta
+        card("0000:01:00.0", "0x8086", "0x15f3")                         # I225: un altro driver, non c'è
+        self.assertEqual(igpu.ethernet_anathema(str(self.root)), {})
+        card("0000:03:00.0", "0x10ec", "0x8168")                         # Realtek RTL8111 (il PC di un amico, Z270)
+        self.assertEqual(igpu.ethernet_anathema(str(self.root)), {"driver": "re", "rete": "re", "id": "10ec:8168"})
+        card("0000:02:00.0", "0x1969", "0xe0a1")                         # Killer E2400, prima per indirizzo
+        self.assertEqual(igpu.ethernet_anathema(str(self.root)), {"driver": "alc", "rete": "alc", "id": "1969:e0a1"})
+        card("0000:00:1f.6", "0x8086", "0x15b8")                         # I219-V: l'Intel vince
+        self.assertEqual(igpu.ethernet_anathema(str(self.root)), {"driver": "em", "rete": "1", "id": "8086:15b8"})
+        self.assertEqual(igpu.ethernet_em(str(self.root)), "15b8")
+
+    def test_ethernet_ids_are_those_of_anathema(self):
+        """The lists match the IOPCIMatch of AnathemaRE and AnathemaALC at the pinned version (when the source is here)."""
+        import plistlib
+        import re
+        sys.path.insert(0, str(LIB))
+        import hmlanathema
+        src = Path("/home/user/summythq/anathema")
+        if not (src / ".git").exists():
+            self.skipTest("no Anathema source here")
+        for kext, ids in (("AnathemaRE", igpu.ETHERNET_RE), ("AnathemaALC", igpu.ETHERNET_ALC)):
+            out = subprocess.run(["git", "-C", str(src), "show", f"{hmlanathema.ANATHEMA_REV}:tools/m27/kext/{kext}/Info.plist"],
+                                 capture_output=True)
+            if out.returncode:
+                self.skipTest("this version is not in the local source")
+            pers = plistlib.loads(out.stdout)["IOKitPersonalities"].values()
+            match = {f"{m[6:10]}:{m[2:6]}".lower() for p in pers for m in re.findall(r"0x[0-9a-fA-F]{8}", p["IOPCIMatch"])}
+            self.assertEqual(match, set(ids), kext)
 
 
 if __name__ == "__main__":

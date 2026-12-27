@@ -105,6 +105,8 @@ class GuideFlow(unittest.TestCase):
         hs.probe_hardware = lambda: (hs.write(hs.HW_CACHE, json.dumps(HW)), HW)[1]
         hs.verify_stick = lambda: {"found": True, "part": "/dev/sdb1", "opencore": True, "config": True,
                                    "recovery": True}
+        guide.hana.cpu_disks = lambda: []                  # mai una partizione EFI vera nei test
+        guide.hana.cpu_advice = lambda: {"cores": 4, "threads": 4, "default": "1", "try": True, "why": "intel"}
 
     def _run(self, coro):
         return asyncio.run(coro)
@@ -1240,7 +1242,8 @@ class GuideFlow(unittest.TestCase):
     # ------------------------------------------------------------------
     # Anathema: costruzione sul disco fisso (menu F9)
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
-              programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None):
+              programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None,
+              ready=False, cpu_disks=None):
         hana = self.guide.hana
         calls = []
         hana.stick_copy_part = lambda: stick_part
@@ -1283,9 +1286,13 @@ class GuideFlow(unittest.TestCase):
         hana.macos_login = lambda: login
         hana.intel_plan = lambda: dict(intel or {})
         hana.intel_state = lambda: dict(intel_on or {})
-        hana.start_intel = lambda plan, network=False, licenses=False: (
-            calls.append(("intel", plan["model"], network, licenses)), (True, ""))[1]
+        hana.intel_ready = lambda plan, network=False, metal=False, audio="": bool(plan) and ready
+        hana.start_intel = lambda plan, network=False, licenses=False, metal=False, audio="": (
+            calls.append(("intel", plan["model"], network, licenses, metal, audio)), (True, ""))[1]
         hana.remove_intel = lambda: (calls.append(("intel-via",)), (True, "Driver Intel tolti"))[1]
+        hana.cpu_disks = lambda: [dict(d) for d in cpu_disks or []]
+        for name in ("try", "cancel", "keep", "back"):
+            setattr(hana, f"cpu_{name}", lambda dev, *a, n=name: (calls.append(("cpu", n, dev)), (True, f"fatto {n}"))[1])
         return calls
 
     async def _open_hana(self, app, pilot):
@@ -1293,7 +1300,10 @@ class GuideFlow(unittest.TestCase):
         await pilot.pause(1.2)
 
     INTEL = {"model": "skl", "platform": "59120000", "hdmi": "D", "name": "HD 530", "laptop": False,
-             "simulated": True, "network": "15b8"}
+             "simulated": True, "network": "1", "network_id": "8086:15b8", "metal": "shaders"}
+    # il PC di un amico: ASUS Z270, HD 530, Realtek RTL8111 e codec Realtek ALC887
+    FRIEND = dict(INTEL, hdmi="CD", network="re", network_id="10ec:8168", audio="ioaudiohda",
+                  audio_codec="Realtek ALC887", metal="desktop")
 
     def _intel(self, steps, **state):
         """Opens the screen with a ready copy, presses «Driver Intel» and hands over to steps(app, pilot)."""
@@ -1316,7 +1326,9 @@ class GuideFlow(unittest.TestCase):
             await pilot.click("#third")
             await pilot.pause(0.3)
             seen["choice"] = self._texts(app.screen)
-            seen["count"] = app.screen.query_one("#choices").option_count
+            box = app.screen.query_one("#choices")
+            seen["count"] = box.option_count
+            seen["options"] = [str(box.get_option_at_index(i).prompt) for i in range(box.option_count)]
             await pilot.press("down", "enter")
             await pilot.pause(0.3)
             seen["license"] = self._texts(app.screen)
@@ -1325,9 +1337,89 @@ class GuideFlow(unittest.TestCase):
         calls = self._intel(steps, intel=self.INTEL)
         self.assertIn("Grafica Intel HD 530", seen["state"])
         self.assertIn("solo in un simulatore", seen["choice"])
-        self.assertEqual(seen["count"], 2)
+        self.assertIn("la scrivania non è ancora stata provata", " ".join(seen["choice"].split()))
+        self.assertEqual(seen["count"], 3, "with and without Metal (the network goes with them), or graphics only")
+        self.assertIn("Aggiungi i driver grafici Intel, la rete, senza Metal", seen["options"])
+        self.assertIn("Anche la rete è stata provata solo in un simulatore", " ".join(seen["choice"].split()))
+        self.assertIn("ho trovato la scheda Ethernet Intel (8086:15b8)", " ".join(seen["choice"].split()))
         self.assertIn("scrivi AGREE", seen["license"])
-        self.assertIn(("intel", "skl", True, True), calls)
+        self.assertIn(("intel", "skl", "1", True, False, ""), calls)
+
+    def test_complete_stick_offers_the_drivers_by_itself(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("home", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=self.INTEL, stick=True, ready=True)
+        self.assertIn("non serve Internet", seen["choice"])
+        self.assertEqual(seen["count"], 4, "with and without Metal, graphics only, or no drivers at all")
+        self.assertIn(("intel", "skl", "1", False, True, ""), calls, "straight away: nothing is downloaded from Apple")
+
+    def test_friend_pc_gets_network_and_sound_by_itself(self):
+        """Complete stick on the friend's PC: one screen, the first choice already has Metal, network and sound."""
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            box = app.screen.query_one("#choices")
+            seen["options"] = [str(box.get_option_at_index(i).prompt) for i in range(box.option_count)]
+            await pilot.press("home", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=self.FRIEND, stick=True, ready=True)
+        self.assertEqual(seen["options"], [
+            "Aggiungi i driver grafici Intel con Metal, la rete e l'audio (prova)",
+            "Aggiungi i driver grafici Intel, la rete e l'audio, senza Metal",
+            "Solo i driver grafici Intel, senza altro (se qualcosa non va)",
+            "Nessun driver: installa macOS 27 senza"])
+        self.assertIn("ho trovato la scheda Ethernet Realtek (10ec:8168) e la aggiungo da sola", seen["choice"])
+        self.assertIn("ho trovato Realtek ALC887 e lo aggiungo da solo", seen["choice"])
+        self.assertIn("non serve Internet", seen["choice"])
+        self.assertIn(("intel", "skl", "re", False, True, "ioaudiohda"), calls, "no AGREE: all of it is on the stick")
+
+    def test_friend_pc_graphics_only_leaves_network_and_sound_out(self):
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            await pilot.press("down", "down", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=self.FRIEND, stick=True, ready=True)
+        self.assertIn(("intel", "skl", "0", False, False, ""), calls)
+
+    def test_friend_pc_without_metal_keeps_network_and_sound(self):
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            await pilot.press("down", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=self.FRIEND, stick=True, ready=True)
+        self.assertIn(("intel", "skl", "re", False, False, "ioaudiohda"), calls)
+
+    def test_ready_line_names_network_and_sound(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = " ".join(self._texts(app.screen).split())
+        self._intel(steps, intel=self.FRIEND, intel_on={"modello": "skl", "rete": "re", "metal": "1",
+                                                        "audio": "ioaudiohda"})
+        self.assertIn("Sono pronti i driver grafici Intel, Metal, la rete Ethernet e l'audio", seen["state"])
+
+    def test_intel_drivers_without_metal(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choice"] = self._texts(app.screen)
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            await pilot.press(*"AGREE", "enter")
+            await pilot.pause(0.3)
+        calls = self._intel(steps, intel=dict(self.INTEL, network="", metal="no"))
+        self.assertIn("AVX2", seen["choice"])
+        self.assertIn(("intel", "skl", "0", True, False, ""), calls)
 
     def test_intel_drivers_need_agree(self):
         seen = {}
@@ -1342,9 +1434,11 @@ class GuideFlow(unittest.TestCase):
             await pilot.press(*"no", "enter")
             await pilot.pause(0.3)
             seen["end"] = self._texts(app.screen)
-        calls = self._intel(steps, intel=dict(self.INTEL, name="HD 620", laptop=True, simulated=False, network=""))
+        calls = self._intel(steps, intel=dict(self.INTEL, name="HD 620", laptop=True, simulated=False, network="",
+                                              metal="never"))
         self.assertIn("mai stati provati", seen["choice"])
-        self.assertEqual(seen["count"], 1, "no network card, no network choice")
+        self.assertIn("non è mai stato provato", " ".join(seen["choice"].split()))
+        self.assertEqual(seen["count"], 2, "no network card, no sound: no «graphics only» either")
         self.assertIn("serve AGREE", seen["end"])
         self.assertFalse([c for c in calls if c[0] == "intel"])
 
@@ -1380,8 +1474,8 @@ class GuideFlow(unittest.TestCase):
             await pilot.pause(0.3)
             await pilot.press("end", "enter")
             await pilot.pause(0.3)
-        calls = self._intel(steps, intel=self.INTEL, intel_on={"modello": "skl", "rete": "1"})
-        self.assertIn("ci sono i driver grafici Intel e la rete Ethernet", seen["state"])
+        calls = self._intel(steps, intel=self.INTEL, intel_on={"modello": "skl", "rete": "1", "metal": "1"})
+        self.assertIn("Sono pronti i driver grafici Intel, Metal e la rete Ethernet", seen["state"])
         self.assertIn(("intel-via",), calls)
 
     def test_no_intel_button_without_known_graphics(self):
@@ -1401,6 +1495,121 @@ class GuideFlow(unittest.TestCase):
             seen["state"] = self._texts(app.screen)
         self._intel(steps, intel=self.INTEL, phase="intel", progress={"failed": "intel-driver"})
         self.assertIn("non sono stati aggiunti", seen["state"])
+
+    # -- processori di macOS 27 -----------------------------------------------------------------
+    CPU_DISK = {"dev": "/dev/sdc1", "model": "SanDisk Extreme", "size": 64 * 10**9, "usb": True, "args": "-v cpus=1",
+                "cpus": "1", "try": None, "tried": None, "boot_try": False, "before": False}
+
+    def _cpu(self, steps, disks, **state):
+        calls = self._hana(opened=True, built=True, stick=True, cpu_disks=disks, **state)
+
+        async def go():
+            app = self.guide.Guide()
+            async with app.run_test(size=(130, 50)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                await steps(app, pilot)
+        self._run(go())
+        return calls
+
+    def test_processors_one_test_boot(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["button"] = str(app.screen.query_one("#cpu").label)
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("enter")
+            await pilot.pause(0.5)
+            seen["end"] = self._texts(app.screen)
+        calls = self._cpu(steps, [self.CPU_DISK])
+        self.assertEqual(seen["button"], "Processori")
+        self.assertIn("oggi macOS 27 parte con un solo processore", seen["choice"])
+        self.assertIn("4 core e 4 thread. La prova è consigliata", seen["choice"])
+        self.assertIn("una volta sola", seen["choice"])
+        self.assertEqual(seen["count"], 1, "nothing to keep yet, nothing to go back to")
+        self.assertIn(("cpu", "try", "/dev/sdc1"), calls)
+        self.assertIn("fatto try", seen["end"])
+
+    def test_processors_after_the_test_can_be_kept(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = " ".join(self._texts(app.screen).split())
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("down", "enter")
+            await pilot.pause(0.5)
+        calls = self._cpu(steps, [dict(self.CPU_DISK, tried="tutti", boot_try=True)])
+        self.assertIn("Processori (/dev/sdc1): la prova è stata fatta", seen["state"])
+        self.assertEqual(seen["count"], 2, "try again, or keep it")
+        self.assertIn(("cpu", "keep", "/dev/sdc1"), calls)
+
+    def test_processors_pending_test_and_going_back(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = " ".join(self._texts(app.screen).split())
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["count"] = app.screen.query_one("#choices").option_count
+            await pilot.press("enter")
+            await pilot.pause(0.5)
+        calls = self._cpu(steps, [dict(self.CPU_DISK, **{"try": "tutti"})])
+        self.assertIn("alla prossima accensione macOS 27 parte una volta con tutti", seen["state"])
+        self.assertEqual(seen["count"], 1)
+        self.assertIn(("cpu", "cancel", "/dev/sdc1"), calls)
+        calls = self._cpu(steps, [dict(self.CPU_DISK, cpus="tutti", args="-v")])
+        self.assertIn(("cpu", "back", "/dev/sdc1"), calls)
+
+    def test_processors_two_disks_ask_which(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["which"] = self._texts(app.screen)
+            await pilot.press("down", "enter")
+            await pilot.pause(0.3)
+            seen["menu"] = self._texts(app.screen)
+            await pilot.press("enter")
+            await pilot.pause(0.5)
+        other = dict(self.CPU_DISK, dev="/dev/nvme1n1p1", model="Samsung 970", usb=False)
+        calls = self._cpu(steps, [self.CPU_DISK, other])
+        self.assertIn("quale disco", seen["which"])
+        self.assertIn("Samsung 970", seen["menu"])
+        self.assertIn(("cpu", "try", "/dev/nvme1n1p1"), calls)
+
+    def test_no_processors_button_without_a_disk_or_while_writing(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["cpu"] = len(app.screen.query("#cpu"))
+        self._cpu(steps, [])
+        self.assertEqual(seen["cpu"], 0)
+        self._cpu(steps, [self.CPU_DISK], running=True, phase="scrivi")
+        self.assertEqual(seen["cpu"], 0, "the disk being written is not touched")
+
+    def test_processors_in_english(self):
+        (self.run_dir / "lang").write_text("en\n")
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["button"] = str(app.screen.query_one("#cpu").label)
+            await pilot.click("#cpu")
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            lst = app.screen.query_one("#choices")
+            seen["options"] = [str(lst.get_option_at_index(i).prompt) for i in range(lst.option_count)]
+        self._cpu(steps, [dict(self.CPU_DISK, tried="tutti")])
+        self.assertEqual(seen["button"], "Processors")
+        self.assertIn("today macOS 27 starts with one processor", seen["choice"])
+        self.assertEqual(seen["options"], ["Try with all the processors (one start only)",
+                                           "Always use all the processors"])
+        self.assertNotIn("processore", seen["choice"] + " ".join(seen["options"]))
 
     def test_anathema_build_starts_from_a_partition(self):
         guide = self.guide

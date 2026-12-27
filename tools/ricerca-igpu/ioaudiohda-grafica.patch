@@ -1,0 +1,189 @@
+IOAudioHDA 2.0.0 (https://github.com/chris1111/IOAudioHDA, commit 69160c3aa4c743876c5d6f269b6e6291faa6c43b, tag v2.0.0),
+licenza GPL-3.0: questa correzione è un'opera derivata e resta sotto GPL-3.0.
+HackMate-Live, ricerca A25 (seguito di A22, audio HDMI con la grafica Intel sotto macOS 27 e Anathema).
+
+Che cosa cambia: IOAudioHDA trova la grafica Intel (00:02.0) anche mentre il suo driver sta ancora partendo.
+IOService::getMatchingServices() restituisce solo i servizi il cui «matching» è finito: sotto Anathema il driver dello
+schermo parte dopo IOAudioHDA e la grafica resta occupata per molti secondi, così IOAudioHDA scriveva «no Intel graphics
+found, no wait» e saltava il codec HDMI. Ora la cerca prima fra i fratelli del controller HDA sul bus PCI (piano
+IOService, dove i dispositivi PCI ci sono da subito) e, se la grafica è ancora occupata (getBusyState), aspetta il suo
+framebuffer fino a 120 s invece di 30. Nessun altro comportamento cambia.
+
+Si applica con: git apply ioaudiohda-grafica.patch (o patch -p1) nella cartella del sorgente.
+
+diff --git a/IOAudioHDA/IOAudioHDAController.hpp b/IOAudioHDA/IOAudioHDAController.hpp
+index 233785d..a1d3572 100644
+--- a/IOAudioHDA/IOAudioHDAController.hpp
++++ b/IOAudioHDA/IOAudioHDAController.hpp
+@@ -232,10 +232,12 @@ private:
+     volatile OSReturn familyLoadResult {0};   // result of the last load request
+     bool startFamilyWait();
+     // Intel graphics: the HDMI codec answers the controller reset only once the Intel graphics
+-    // driver has powered its audio, so the reset waits for the framebuffers (at most 30 s).
++    // driver has powered its audio, so the reset waits for the framebuffers (at most 30 s, or
++    // 120 s while the graphics driver is still starting).
+     uint32_t graphicsWaitStart {0};
+     uint32_t framebufferTick {0};
+     bool graphicsWaitDone {false};
++    bool graphicsWasBusy {false};
+     bool waitForIntelGraphics();
+     // Radeon: one output per display needs the displays lit before the outputs are planned. The
+     // start waits until the number of displays stops changing (at most 12 s).
+@@ -245,10 +247,11 @@ private:
+     bool radeonWaitDone {false};
+     bool waitForRadeonDisplays();
+     uint32_t radeonDisplayCount();
+-    static IOPCIDevice *findIntelGraphics();
++    IOPCIDevice *findIntelGraphics();
+     static bool hasDisplayWithAudio();
+     int displayPowerState();
+-    static bool hasIntelGraphics();
++    bool hasIntelGraphics();
++    int intelGraphicsBusy();
+     static bool hasIntelFramebuffer();
+     bool startHardware();
+     static void familyTimerFired(OSObject *owner, IOTimerEventSource *sender);
+diff --git a/IOAudioHDA/IOAudioHDAHDMI.cpp b/IOAudioHDA/IOAudioHDAHDMI.cpp
+index 2716938..a7d3a3c 100644
+--- a/IOAudioHDA/IOAudioHDAHDMI.cpp
++++ b/IOAudioHDA/IOAudioHDAHDMI.cpp
+@@ -785,6 +785,10 @@ bool IOAudioHDAController::waitForIntelGraphics() {
+     if (!framebufferTick && hasIntelFramebuffer()) framebufferTick = familyWaitTicks;
+     uint32_t waited = familyWaitTicks - graphicsWaitStart;
+     bool ready = framebufferTick && familyWaitTicks >= framebufferTick + 2;
++    // No framebuffer yet, but the Intel graphics are still busy: their driver is being matched or
++    // started (on some loaders it starts well after this controller). Keep waiting for it, up to 120 s.
++    bool busy = !framebufferTick && intelGraphicsBusy() > 0;
++    if (busy) graphicsWasBusy = true;
+     // Skylake to Comet Lake graphics: the display codec (HDMI / DP) answers the controller reset
+     // only while the graphics power well 2 is on, and the graphics driver turns that on once the
+     // display is lit. The display publishes audio-codec-info some seconds after its framebuffer
+@@ -807,11 +811,12 @@ bool IOAudioHDAController::waitForIntelGraphics() {
+     // Found: 2 s more for its displays. Not found after 30 s: the Intel graphics have no display
+     // (screens on another graphics card). Some framebuffers come up late (10 s on a NUC5 with
+     // Clover), so the wait is not cut shorter.
+-    if (!ready && (framebufferTick ? true : waited < 30)) return true;
++    if (!ready && (framebufferTick ? true : (waited < 30 || (busy && waited < 120)))) return true;
+     graphicsWaitDone = true;
+     char text[96];
+-    if (ready) snprintf(text, sizeof(text), "Intel framebuffer after %u s, reset %u s later", framebufferTick - graphicsWaitStart, familyWaitTicks - framebufferTick);
+-    else       snprintf(text, sizeof(text), "no Intel framebuffer after %u s", waited);
++    if (ready) snprintf(text, sizeof(text), "Intel framebuffer after %u s%s, reset %u s later", framebufferTick - graphicsWaitStart,
++                        graphicsWasBusy ? " (graphics driver was still starting)" : "", familyWaitTicks - framebufferTick);
++    else       snprintf(text, sizeof(text), "no Intel framebuffer after %u s%s", waited, busy ? " (graphics still busy)" : "");
+     setProperty("IOAudioHDAGraphicsWait", text);
+     LOG("graphics wait: %s", text);
+     return false;
+@@ -876,20 +881,53 @@ bool IOAudioHDAController::waitForRadeonDisplays() {
+     return false;
+ }
+ 
++// An Intel display controller: vendor 0x8086, PCI class 0x03, from the properties the PCI family
++// sets on the device when it creates it (there before the device is registered or matched).
++static bool isIntelDisplayController(IORegistryEntry *entry) {
++    IOPCIDevice *device = OSDynamicCast(IOPCIDevice, entry);
++    if (!device) return false;
++    OSData *vendor = OSDynamicCast(OSData, device->getProperty("vendor-id"));
++    OSData *classCode = OSDynamicCast(OSData, device->getProperty("class-code"));
++    if (!vendor || !classCode || vendor->getLength() < 2 || classCode->getLength() < 3) return false;
++    const uint8_t *v = static_cast<const uint8_t *>(vendor->getBytesNoCopy());
++    const uint8_t *c = static_cast<const uint8_t *>(classCode->getBytesNoCopy());
++    return v[0] == 0x86 && v[1] == 0x80 && c[2] == 0x03;
++}
++
+ // The Intel display controller (PCI class 0x03, vendor 0x8086), retained; null if none.
++// It is looked for first next to this controller, on the same PCI bus (the Intel graphics are
++// 00:02.0, the Intel HDA controller 00:1f.3, 00:1b.0 or 00:03.0), in the service plane:
++// IOService::getMatchingServices() only returns services whose matching is over, so it misses the
++// graphics for as long as their driver is still starting (it can take more than a minute after
++// this controller started when the graphics driver is loaded late). The registry-wide lookup
++// stays as a fallback.
+ IOPCIDevice *IOAudioHDAController::findIntelGraphics() {
++    IOPCIDevice *found = nullptr;
++    IOService *bus = pciDevice ? pciDevice->getProvider() : nullptr;
++    if (bus) {
++        OSIterator *children = bus->getChildIterator(gIOServicePlane);
++        if (children) {
++            while (OSObject *object = children->getNextObject()) {
++                IORegistryEntry *entry = OSDynamicCast(IORegistryEntry, object);
++                if (entry && isIntelDisplayController(entry)) {
++                    found = OSDynamicCast(IOPCIDevice, entry);
++                    found->retain();
++                    break;
++                }
++            }
++            children->release();
++        }
++    }
++    if (found) return found;
+     OSDictionary *match = IOService::serviceMatching("IOPCIDevice");
+     if (!match) return nullptr;
+     OSIterator *iterator = IOService::getMatchingServices(match);
+     match->release();
+     if (!iterator) return nullptr;
+-    IOPCIDevice *found = nullptr;
+     while (OSObject *object = iterator->getNextObject()) {
+-        IOPCIDevice *device = OSDynamicCast(IOPCIDevice, object);
+-        if (!device) continue;
+-        if (device->configRead16(kIOPCIConfigVendorID) == 0x8086 &&
+-            device->configRead8(kIOPCIConfigClassCode + 2) == 0x03) {
+-            found = device;
++        IORegistryEntry *entry = OSDynamicCast(IORegistryEntry, object);
++        if (entry && isIntelDisplayController(entry)) {
++            found = OSDynamicCast(IOPCIDevice, entry);
+             found->retain();
+             break;
+         }
+@@ -898,6 +936,16 @@ IOPCIDevice *IOAudioHDAController::findIntelGraphics() {
+     return found;
+ }
+ 
++// 1 while the Intel graphics are busy (their driver is being matched or started), 0 once they
++// are not, -1 when there are none.
++int IOAudioHDAController::intelGraphicsBusy() {
++    IOPCIDevice *gpu = findIntelGraphics();
++    if (!gpu) return -1;
++    int busy = gpu->getBusyState() ? 1 : 0;
++    gpu->release();
++    return busy;
++}
++
+ // An Intel framebuffer whose display takes audio (it publishes audio-codec-info).
+ bool IOAudioHDAController::hasDisplayWithAudio() {
+     OSDictionary *match = IOService::serviceMatching("AppleIntelFramebuffer");
+@@ -950,29 +998,13 @@ int IOAudioHDAController::displayPowerState() {
+     return state;
+ }
+ 
+-// An Intel display controller (PCI class 0x03, vendor 0x8086) on the machine.
++// An Intel display controller (PCI class 0x03, vendor 0x8086) on the machine, even while its
++// driver is still starting (see findIntelGraphics).
+ bool IOAudioHDAController::hasIntelGraphics() {
+-    OSDictionary *match = IOService::serviceMatching("IOPCIDevice");
+-    if (!match) return false;
+-    OSIterator *iterator = IOService::getMatchingServices(match);
+-    match->release();
+-    if (!iterator) return false;
+-    bool found = false;
+-    while (OSObject *object = iterator->getNextObject()) {
+-        IOService *device = OSDynamicCast(IOService, object);
+-        if (!device) continue;
+-        OSData *vendor = OSDynamicCast(OSData, device->getProperty("vendor-id"));
+-        OSData *classCode = OSDynamicCast(OSData, device->getProperty("class-code"));
+-        if (!vendor || !classCode || vendor->getLength() < 2 || classCode->getLength() < 3) continue;
+-        const uint8_t *v = static_cast<const uint8_t *>(vendor->getBytesNoCopy());
+-        const uint8_t *c = static_cast<const uint8_t *>(classCode->getBytesNoCopy());
+-        if (v[0] == 0x86 && v[1] == 0x80 && c[2] == 0x03) {
+-            found = true;
+-            break;
+-        }
+-    }
+-    iterator->release();
+-    return found;
++    IOPCIDevice *gpu = findIntelGraphics();
++    if (!gpu) return false;
++    gpu->release();
++    return true;
+ }
+ 
+ bool IOAudioHDAController::hasIntelFramebuffer() {

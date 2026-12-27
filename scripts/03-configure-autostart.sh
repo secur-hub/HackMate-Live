@@ -20,6 +20,15 @@ rm -rf "$I"
 mkdir -p "$I"
 cp "$SRC/tools/ricerca-igpu/chiavetta-intel.sh" "$SRC/tools/ricerca-igpu/memoria-kbl.py" "$I/"
 cp -R "$SRC/tools/ricerca-igpu/HMLGraficaIntel" "$I/"
+# Metal: gli script che lo preparano sul PC e il nostro adattatore (sorgenti; nessun file di Apple nella ISO)
+for f in metal-pezzi.sh metal-installa.py metal-iop.py metal-plugin-generico.sh anathema-media-x86.patch; do
+	cp "$SRC/tools/ricerca-igpu/$f" "$I/"
+done
+# audio (HML_AUDIO=ioaudiohda): la correzione di IOAudioHDA e lo script che lo compila sul PC (solo sorgenti nostri;
+# IOAudioHDA si scarica da GitHub quando serve)
+cp "$SRC/tools/ricerca-igpu/ioaudiohda-compila.sh" "$SRC/tools/ricerca-igpu/ioaudiohda-grafica.patch" \
+	"$SRC/tools/ricerca-igpu/ioaudiohda-hdmi-prima.patch" "$SRC/tools/ricerca-igpu/audio-hdmi.py" "$I/"
+cp -R "$SRC/tools/ricerca-igpu/HMLMetalAdattatore" "$I/"
 
 log "Compilo la libreria di compatibilità per Stambha"
 # Una sola funzione, senza libc (vedi config/glibc-shim.c). Con --resume

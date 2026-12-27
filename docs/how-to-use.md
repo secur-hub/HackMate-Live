@@ -527,6 +527,26 @@ card (I217, I218, I219, I210 and the like) Anathema's **wired networking**,
 experimental too, can be added as well. "Remove the Intel drivers" puts the
 previous loader back; a disk already written has to be installed again.
 
+**Metal, graphics acceleration (trial).** Behind the "Intel drivers" button the
+live system offers "with Metal" first: it takes the Metal driver for the
+graphics it found from macOS 26, adapts it and puts it on the disk when you
+press "Install on a disk". It needs 10 GB more free space, about 1.6 GB more to
+download, and a processor with AVX2. **It was never tested on a real computer.**
+
+| Graphics | Metal in the simulator |
+|---|---|
+| Iris Plus 655 (`3EA5`) | macOS uses it for the desktop, 30 minutes without errors |
+| HD 530 (`1912`) | the driver starts; desktop never tested |
+| all the others in the table | never tested |
+
+The simulator counts the card's jobs but does not show the picture: only a real
+computer can tell whether the desktop looks right.
+
+If the screen stays black or freezes, use "Intel drivers" again, choose
+"without Metal" and reinstall. Metal's log stays in macOS in the file
+`/private/var/tmp/HMLMetal.log`: attach it to your report. AMD and NVIDIA cards
+are not covered.
+
 **The full stick.** There is also a way with no work area and no Internet: the
 `chiavetta-completa` workflow on GitHub takes the personal copy and the ISO and
 prepares an image to write with balenaEtcher. It holds the live system and, in
@@ -536,7 +556,10 @@ password: open it with 7-Zip, not other programs. Write the image to the stick
 (Etcher warns if it is too small) and boot the PC from it. Linux starts, you
 pick the language and the guide opens the Anathema screen by itself with
 "Install on a disk". Choose the SSD or disk, and the live system writes macOS 27
-and Anathema's loader to it and adds the boot entry, as above. The stick stays
+and Anathema's loader to it and adds the boot entry, as above. If it was
+prepared with `driver_intel`, it already has the Intel drivers and Metal for all
+the cards in the table: the guide offers the PC's own one by itself and
+downloads nothing. The stick stays
 as it is: the same stick can install again. It holds Apple software: it is for
 personal use only.
 

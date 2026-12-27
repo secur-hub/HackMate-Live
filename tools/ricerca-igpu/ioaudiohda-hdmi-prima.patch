@@ -1,0 +1,67 @@
+diff --git a/IOAudioHDA/HDAOutputPlan.hpp b/IOAudioHDA/HDAOutputPlan.hpp
+index 0928469..3b85508 100644
+--- a/IOAudioHDA/HDAOutputPlan.hpp
++++ b/IOAudioHDA/HDAOutputPlan.hpp
+@@ -236,6 +236,32 @@ inline void planOutputs(const Codec *const *codecs, uint32_t numCodecs, uint32_t
+     if (plan->valid[2]) mark(plan->path[2]);
+     int next = kFirstExtraOutput;
+     int room = static_cast<int>(outputStreams) - baseCount;   // stream descriptors left
++    // HDMI / DisplayPort pins with a display connected, on any codec (the HDMI codec of a
++    // graphics card has no analog output at all). Each needs a digital converter of its own.
++    // They come before the other analog jacks: on a controller with few output streams (four on
++    // many Intel ones) a desktop board's extra line outs would otherwise take them all, and the
++    // display, often the only speakers, would get no output.
++    for (int k = 0; k < numSinks && next < kMaxOutputs && room > 0; k++) {
++        for (uint32_t c = 0; c < numCodecs && c < kMaxCodecs; c++) {
++            const Codec *codec = codecs[c];
++            if (codec->address != sinks[k].codec) continue;
++            const Widget *pin = findWidget(codec, sinks[k].pin);
++            OutputPath path {};
++            if (!pin || !findPinPath(codec, pin, true, &path, &usedDACs[c], &usedVias[c])) break;
++            plan->path[next] = path;
++            plan->valid[next] = true;
++            plan->kind[next] = kKindHDMI;
++            plan->config[next] = pin->config;
++            plan->displayPort[next] = sinks[k].displayPort;
++            plan->sinkName[next][0] = 0;
++            appendText(plan->sinkName[next], kNameSize, sinks[k].name);
++            usedDACs[c].add(path.dac);
++            usedVias[c].add(path.via);
++            next++;
++            room--;
++            break;
++        }
++    }
+     for (uint32_t c = 0; c < numCodecs && c < kMaxCodecs; c++) {
+         const Codec *codec = codecs[c];
+         bool driven = false;
+@@ -268,29 +294,6 @@ inline void planOutputs(const Codec *const *codecs, uint32_t numCodecs, uint32_t
+         }
+     }
+ 
+-    // HDMI / DisplayPort pins with a display connected, on any codec (the HDMI codec of a
+-    // graphics card has no analog output at all). Each needs a digital converter of its own.
+-    for (int k = 0; k < numSinks && next < kMaxOutputs && room > 0; k++) {
+-        for (uint32_t c = 0; c < numCodecs && c < kMaxCodecs; c++) {
+-            const Codec *codec = codecs[c];
+-            if (codec->address != sinks[k].codec) continue;
+-            const Widget *pin = findWidget(codec, sinks[k].pin);
+-            OutputPath path {};
+-            if (!pin || !findPinPath(codec, pin, true, &path, &usedDACs[c], &usedVias[c])) break;
+-            plan->path[next] = path;
+-            plan->valid[next] = true;
+-            plan->kind[next] = kKindHDMI;
+-            plan->config[next] = pin->config;
+-            plan->displayPort[next] = sinks[k].displayPort;
+-            plan->sinkName[next][0] = 0;
+-            appendText(plan->sinkName[next], kNameSize, sinks[k].name);
+-            usedDACs[c].add(path.dac);
+-            usedVias[c].add(path.via);
+-            next++;
+-            room--;
+-            break;
+-        }
+-    }
+     int extras = next - kFirstExtraOutput;
+ 
+     int total = baseCount + extras;

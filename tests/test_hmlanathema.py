@@ -7,6 +7,7 @@ sono temporanee. La prova vera, con un Alpine e la compilazione, la fa la CI
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -451,7 +452,8 @@ class PersonalCopy(Build):
 
 class IntelDrivers(Build):
     PLAN = {"model": "skl", "platform": "59120000", "hdmi": "D", "name": "HD 530", "laptop": False, "simulated": True,
-            "network": "15b8", "memory": "", "needs_mb": 0, "stolen_mb": 64}
+            "network": "1", "network_id": "8086:15b8", "audio": "", "audio_codec": "", "memory": "", "needs_mb": 0,
+            "stolen_mb": 64, "metal": "desktop"}
 
     def setUp(self):
         super().setUp()
@@ -463,12 +465,16 @@ class IntelDrivers(Build):
 
     def test_plan_from_the_hardware(self):
         from hwprobe import igpu
-        saved = igpu.collect, igpu.is_laptop, igpu.ethernet_em
-        self.addCleanup(lambda: [setattr(igpu, k, v) for k, v in zip(("collect", "is_laptop", "ethernet_em"), saved)])
+        real_avx2, hana._avx2 = hana._avx2, lambda: True
+        self.addCleanup(setattr, hana, "_avx2", real_avx2)
+        saved = igpu.collect, igpu.is_laptop, igpu.ethernet_anathema, hana._audio_plan
+        self.addCleanup(lambda: [setattr(igpu, k, v) for k, v in zip(("collect", "is_laptop", "ethernet_anathema"),
+                                                                    saved)] + [setattr(hana, "_audio_plan", saved[3])])
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x1912"}, "errors": [], "hdmi_outputs": "D",
                                                          "stolen_mb": 64}
         igpu.is_laptop = lambda root="/": False
-        igpu.ethernet_em = lambda root="/": "15b8"
+        igpu.ethernet_anathema = lambda root="/": {"driver": "em", "rete": "1", "id": "8086:15b8"}
+        hana._audio_plan = lambda: {}       # the audio of this machine does not count
         self.assertEqual(hana.intel_plan(), {}, "no sources in this folder: they are added when the ISO is made")
         src = self.tmp / "script"
         (src / "intel").mkdir(parents=True)
@@ -476,6 +482,9 @@ class IntelDrivers(Build):
         real, hana.script_dir = hana.script_dir, lambda: src
         self.addCleanup(setattr, hana, "script_dir", real)
         self.assertEqual(hana.intel_plan(), self.PLAN)
+        hana._avx2 = lambda: False
+        self.assertEqual(hana.intel_plan(), dict(self.PLAN, metal="no"))
+        hana._avx2 = lambda: True
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x5912"}, "errors": ["VBT"]}
         self.assertEqual(hana.intel_plan()["hdmi"], "BCD", "BIOS table not read")
         igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x5916"}, "errors": [], "stolen_mb": 32}
@@ -483,6 +492,59 @@ class IntelDrivers(Build):
         self.assertEqual(hana.intel_plan()["memory"], "19,9")
         igpu.collect = lambda root="/", mem="/dev/mem": {}
         self.assertEqual(hana.intel_plan(), {})
+
+    def kit(self, *names: str) -> None:
+        """What chiavetta-completa.yml leaves on the complete stick."""
+        (self.m27 / "corredo").mkdir(exist_ok=True)
+        (hana.work_dir() / "metal").mkdir(exist_ok=True)
+        for path in (self.m27 / "target_uuid", self.m27 / "corredo/target_uuid"):
+            path.write_text("UUID\n")
+        for path in (self.m27 / "corredo/anathema", hana.work_dir() / "metal/.pronto"):
+            path.write_text(hana.ANATHEMA_REV)
+        for name in names:
+            (self.m27 / "corredo" / name).write_text("x")
+
+    def test_ready_loader_on_the_complete_stick(self):
+        self.assertFalse(hana.intel_ready(self.PLAN))
+        self.kit("skl_59120000_D_intera_rete0.img.zst")
+        self.assertTrue(hana.intel_ready(self.PLAN, metal=True))
+        self.assertFalse(hana.intel_ready(self.PLAN, network=True))
+        self.assertFalse(hana.intel_ready(dict(self.PLAN, hdmi="B")), "another card")
+        self.assertFalse(hana.intel_ready(dict(self.PLAN, needs_mb=34)))
+        (hana.work_dir() / "metal/.pronto").write_text("altra versione")
+        self.assertFalse(hana.intel_ready(self.PLAN, metal=True))
+        self.assertTrue(hana.intel_ready(self.PLAN))
+        (self.m27 / "target_uuid").write_text("ALTRO\n")
+        self.assertFalse(hana.intel_ready(self.PLAN), "another copy of macOS")
+
+    def test_ready_loader_needs_neither_licenses_nor_space(self):
+        self.kit("skl_59120000_D_intera_rete0.img.zst")
+        hana._free_bytes = lambda p: GB
+        seen = {}
+        real, hana.start = hana.start, lambda phase, **kw: (seen.update(kw, phase=phase), (True, ""))[1]
+        self.addCleanup(setattr, hana, "start", real)
+        self.assertEqual(hana.start_intel(self.PLAN, metal=True), (True, ""))
+        self.assertEqual((seen["phase"], seen["licenses"], seen["ready"]), ("intel", False, True))
+        self.assertEqual(seen["extra"]["HML_METAL"], "1")
+        self.assertFalse(hana.start_intel(self.PLAN, network=True, licenses=True)[0], "not on the stick: space needed")
+
+    def test_the_kit_covers_every_card(self):
+        """corredo_varianti() in the script against every answer of tahoe_driver()."""
+        from hwprobe import igpu
+        text = (LIB / "anathema/costruisci-in-alpine.sh").read_text(encoding="utf-8")
+        body = re.search(r"^corredo_varianti\(\) \{(.*?)^\}", text, re.S | re.M).group(1)
+        kit = set(re.search(r"printf '%s\\n' (.*)", body).group(1).replace("'", "").split())
+        outputs = re.search(r"for u in ([^;]+);", body).group(1).split()
+        kit |= {f"skl|59120000|{u}|" for u in outputs}
+        needed = set()
+        for dev in {"3ea5", *igpu.KBL_DESKTOP, *igpu.KBL_LAPTOP}:
+            for laptop in (True, False):
+                for hdmi in ("no", "B", "C", "D", "BC", "BD", "CD", "BCD"):
+                    for mb in (None, 32, 64):
+                        p = igpu.tahoe_driver(dev, laptop, hdmi, mb)
+                        if p and not p["needs_mb"]:
+                            needed.add("|".join((p["model"], p["platform"], p["hdmi"], p["memory"])))
+        self.assertEqual(kit, needed)
 
     def test_start_needs_licenses_a_copy_and_space(self):
         ok, msg = hana.start_intel(self.PLAN)
@@ -503,10 +565,100 @@ class IntelDrivers(Build):
         self.assertEqual(cmd[-1], "intel")
         self.assertEqual({k: v for k, v in kw["env"].items() if k.startswith(("HML_", "LIC"))},
                          {"HML_MODELLO": "skl", "HML_IGPU": "59120000", "HML_HDMI": "D", "HML_RETE": "1",
-                          "HML_MEMORIA": "", "LICENZE_APPLE": "AGREE"})
+                          "HML_MEMORIA": "", "HML_METAL": "0", "LICENZE_APPLE": "AGREE"},
+                         "no audio: HML_AUDIO is not passed, the script sees what it saw before")
         self.assertEqual(hana.load_state()["phase"], "intel")
         hana.start_intel(self.PLAN, licenses=True)
         self.assertEqual(self.popen[1][1]["env"]["HML_RETE"], "0")
+
+    FRIEND = dict(PLAN, hdmi="CD", network="re", network_id="10ec:8168", audio="ioaudiohda",
+                  audio_codec="Realtek ALC887")
+
+    def test_plan_puts_network_and_sound_by_itself(self):
+        """intel_plan(): the network driver from the PCI IDs and the sound driver from the codec, no questions."""
+        from hwprobe import igpu
+        saved = igpu.collect, igpu.is_laptop, igpu.ethernet_anathema, hana._audio_plan, hana._avx2, hana.script_dir
+        self.addCleanup(lambda: ([setattr(igpu, k, v) for k, v in zip(("collect", "is_laptop", "ethernet_anathema"),
+                                                                     saved)],
+                                 setattr(hana, "_audio_plan", saved[3]), setattr(hana, "_avx2", saved[4]),
+                                 setattr(hana, "script_dir", saved[5])))
+        igpu.collect = lambda root="/", mem="/dev/mem": {"gpu": {"device": "0x1912"}, "errors": [], "hdmi_outputs": "CD",
+                                                         "stolen_mb": 64}
+        igpu.is_laptop = lambda root="/": False
+        hana._avx2 = lambda: True
+        src = self.tmp / "script"
+        (src / "intel").mkdir(parents=True)
+        (src / "intel/chiavetta-intel.sh").write_text("")
+        hana.script_dir = lambda: src
+        cases = (({"driver": "re", "rete": "re", "id": "10ec:8168"}, "re"),
+                 ({"driver": "alc", "rete": "alc", "id": "1969:e0a1"}, "alc"),
+                 ({"driver": "em", "rete": "1", "id": "8086:15b8"}, "1"),
+                 ({}, ""))
+        sound = {"driver": "ioaudiohda", "codec": "Realtek ALC887", "codec_id": "0x10ec0887", "controller": "8086:a2f0"}
+        for net, rete in cases:
+            for audio in (sound, {}):
+                with self.subTest(net=net.get("id"), audio=bool(audio)):
+                    igpu.ethernet_anathema = lambda root="/", n=net: dict(n)
+                    hana._audio_plan = lambda a=audio: dict(a)
+                    plan = hana.intel_plan()
+                    self.assertEqual((plan["network"], plan["network_id"]), (rete, net.get("id", "")))
+                    self.assertEqual((plan["audio"], plan["audio_codec"]),
+                                     ("ioaudiohda", "Realtek ALC887") if audio else ("", ""))
+                    self.assertEqual(plan["hdmi"], "CD", "the outputs still come from the BIOS table")
+
+    def test_friend_pc_variant_reaches_the_script(self):
+        ok, msg = hana.start_intel(self.FRIEND, self.FRIEND["network"], licenses=True, metal=True,
+                                   audio=self.FRIEND["audio"])
+        self.assertTrue(ok, msg)
+        env = self.popen[0][1]["env"]
+        self.assertEqual({k: env[k] for k in ("HML_HDMI", "HML_RETE", "HML_AUDIO", "HML_METAL")},
+                         {"HML_HDMI": "CD", "HML_RETE": "re", "HML_AUDIO": "ioaudiohda", "HML_METAL": "1"})
+        self.assertTrue(hana.start_intel(self.FRIEND, "alc", licenses=True)[0])
+        self.assertEqual(self.popen[1][1]["env"]["HML_RETE"], "alc")
+        self.assertFalse(hana.start_intel(self.FRIEND, "wifi", licenses=True)[0], "unknown network: nothing starts")
+        self.assertEqual(len(self.popen), 2)
+
+    def test_friend_pc_loader_on_the_complete_stick(self):
+        """The name of the ready loader carries network and sound: the stick never mixes them up."""
+        self.kit("skl_59120000_CD_intera_rete0.img.zst", "skl_59120000_CD_intera_rete1.img.zst")
+        self.assertTrue(hana.intel_ready(self.FRIEND))
+        self.assertFalse(hana.intel_ready(self.FRIEND, "re", True, "ioaudiohda"))
+        self.assertFalse(hana.intel_ready(self.FRIEND, "re", True))
+        self.kit("skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst")
+        self.assertTrue(hana.intel_ready(self.FRIEND, "re", True, "ioaudiohda"))
+        self.assertFalse(hana.intel_ready(self.FRIEND, "re", True), "Realtek without sound is another loader")
+        self.assertFalse(hana.intel_ready(self.FRIEND, "alc", True, "ioaudiohda"))
+        self.assertFalse(hana.intel_ready(self.FRIEND, "nessuna"))
+
+    def test_audio_one_driver_only(self):
+        self.assertTrue(hana.start_intel(self.PLAN, licenses=True, audio="ioaudiohda")[0])
+        self.assertTrue(hana.start_intel(self.PLAN, licenses=True, audio="1")[0])
+        self.assertEqual([p[1]["env"]["HML_AUDIO"] for p in self.popen], ["ioaudiohda", "anathemahda"])
+        ok, msg = hana.start_intel(self.PLAN, licenses=True, audio="ioaudiohda,anathemahda")
+        self.assertFalse(ok)
+        self.assertIn("IOAudioHDA", msg)
+        self.assertEqual(len(self.popen), 2)
+
+    def test_metal_needs_more_space_and_the_right_processor(self):
+        self.assertTrue(hana.start_intel(self.PLAN, licenses=True, metal=True)[0])
+        self.assertTrue(hana.start_intel(dict(self.PLAN, metal="no"), licenses=True, metal=True)[0])
+        self.assertEqual([p[1]["env"]["HML_METAL"] for p in self.popen], ["1", "0"])
+        hana._free_bytes = lambda p: 15 * GB
+        self.assertFalse(hana.start_intel(self.PLAN, licenses=True, metal=True)[0])
+        self.assertTrue(hana.start_intel(self.PLAN, licenses=True)[0], "enough without Metal")
+
+    def test_an_old_metal_failure_does_not_stay(self):
+        logs = hana.work_dir() / "logs"
+        logs.mkdir(parents=True)
+        hana.save_state(phase="scrivi")
+        disk = "usb-disco OK 9 min\nusb-caricatore OK 0 min\n"
+        (logs / "riepilogo.txt").write_text(disk + "usb-metal ERRORE 1 1 min\n")
+        self.assertEqual(hana.progress()["failed"], "usb-metal")
+        (logs / "riepilogo.txt").write_text(disk + "usb-metal ERRORE 1 1 min\n" + disk)
+        p = hana.progress()
+        self.assertEqual((p["failed"], [d for d in p["done"] if d[0] == "usb-metal"]), ("", []))
+        (logs / "riepilogo.txt").write_text("intel-driver OK 9 min\nmetal-pezzi ERRORE 1 1 min\nintel-driver OK 1 min\n")
+        self.assertEqual(hana.progress()["failed"], "")
 
     def test_little_reserved_memory(self):
         laptop = dict(self.PLAN, platform="59160000", laptop=True, memory="19,9", stolen_mb=32)
@@ -543,13 +695,59 @@ class IntelScript(unittest.TestCase):
         (self.tmp / "w/m27/stick/stick.img").write_text("prima")
         (self.tmp / "w/m27/target_uuid").write_text("UUID\n")
 
-    def run_phase(self, body: str, licenses: str = "AGREE") -> subprocess.CompletedProcess:
+    def run_phase(self, body: str, licenses: str = "AGREE", metal: str = "", audio: str = "", phase: str = "intel",
+                  **more: str) -> subprocess.CompletedProcess:
         (self.tmp / "hml/intel/chiavetta-intel.sh").write_bytes(("set -e\n" + body).encode())
+        (self.tmp / "hml/intel/metal-pezzi.sh").write_bytes(("set -e\n" + metal).encode())
         env = dict(os.environ, ANATHEMA_W="w", ANATHEMA_REV=hana.ANATHEMA_REV, LICENZE_APPLE=licenses,
+                   HML_METAL="1" if metal else "0",
                    HML_MODELLO="skl", HML_IGPU="59120000", HML_HDMI="D", HML_RETE="1",
-                   HML_MEMORIA="19,9")
-        return subprocess.run(["bash", "hml/costruisci-in-alpine.sh", "intel"], env=env, cwd=self.tmp,
+                   HML_MEMORIA="19,9", HML_AUDIO=audio)
+        env.update(more)
+        return subprocess.run(["bash", "hml/costruisci-in-alpine.sh", phase], env=env, cwd=self.tmp,
                               capture_output=True, text=True, encoding="utf-8")
+
+    def test_network_driver_reaches_the_script(self):
+        out = self.run_phase('echo "rete $HML_RETE"\n', HML_RETE="re")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("rete re", (self.tmp / "w/logs/intel-driver.log").read_text())
+        self.assertIn("rete=re", (self.tmp / "w/m27/intel.txt").read_text().split())
+        bad = self.run_phase("echo driver\n", HML_RETE="wifi")
+        self.assertEqual(bad.returncode, 3, bad.stdout + bad.stderr)
+
+    def test_friend_loader_comes_from_the_stick_without_internet(self):
+        """On the complete stick the friend's loader (Realtek, sound) is taken as it is: no AGREE, no script."""
+        d = self.tmp / "w/m27/corredo"
+        d.mkdir()
+        (d / "target_uuid").write_text("UUID\n")
+        (d / "anathema").write_text(hana.ANATHEMA_REV)
+        name = "skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst"
+        (self.tmp / "pronto").write_text("caricatore del corredo")
+        subprocess.run(["zstd", "-q", str(self.tmp / "pronto"), "-o", str(d / name)], check=True)
+        out = self.run_phase("echo mai; exit 9\n", licenses="", HML_HDMI="CD", HML_MEMORIA="", HML_RETE="re",
+                             audio="ioaudiohda")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn(f"caricatore già pronto: {name}", (self.tmp / "w/logs/intel-driver.log").read_text())
+        self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_text(), "caricatore del corredo")
+        self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
+                         ["modello=skl", "piattaforma=59120000", "hdmi=CD", "rete=re", "memoria=", "metal=0",
+                          "audio=ioaudiohda"])
+        other = self.run_phase("echo mai; exit 9\n", licenses="", HML_HDMI="CD", HML_MEMORIA="", HML_RETE="re")
+        self.assertEqual(other.returncode, 3, "Realtek without sound is not on the stick: it needs the licenses")
+
+    def test_complete_stick_has_the_extra_loaders(self):
+        """corredo with HML_CORREDO_PIU: the usual 22 loaders and the friend's ones, each with its own name."""
+        body = 'echo "$HML_MODELLO $HML_HDMI $HML_RETE ${HML_AUDIO:-}" >>w/fatti; cp w/m27/stick/stick.img w/m27/stick/stick.img.originale 2>/dev/null || true\n'
+        out = self.run_phase(body, phase="corredo", metal="mkdir -p \"$W/metal\"\n",
+                             HML_CORREDO_PIU="skl|59120000|CD||re|ioaudiohda skl|59120000|CD||re| skl|59120000|CD||0|")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        names = sorted(p.name for p in (self.tmp / "w/m27/corredo").glob("*.zst"))
+        self.assertEqual(len(names), 24, names)
+        self.assertIn("skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst", names)
+        self.assertIn("skl_59120000_CD_intera_retere.img.zst", names)
+        done = (self.tmp / "w/fatti").read_text().splitlines()
+        self.assertIn("skl CD re ioaudiohda", done)
+        self.assertEqual(done.count("skl CD 0 "), 1, "a loader already there is not redone")
 
     def test_success(self):
         out = self.run_phase('echo "=== [10:00:00] KDK di prova"; echo "dettaglio $HML_MODELLO"; '
@@ -560,7 +758,62 @@ class IntelScript(unittest.TestCase):
         self.assertRegex((self.tmp / "w/logs/riepilogo.txt").read_text(), r"intel-driver +OK")
         self.assertIn("dettaglio skl", (self.tmp / "w/logs/intel-driver.log").read_text())
         self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
-                         ["modello=skl", "piattaforma=59120000", "hdmi=D", "rete=1", "memoria=19,9"])
+                         ["modello=skl", "piattaforma=59120000", "hdmi=D", "rete=1", "memoria=19,9", "metal=0",
+                          "audio="])
+
+    def test_audio_one_driver_only(self):
+        both = self.run_phase("echo driver\n", audio="ioaudiohda,anathemahda")
+        self.assertEqual(both.returncode, 3, both.stdout + both.stderr)
+        self.assertIn("uno solo", both.stdout)
+        one = self.run_phase('echo "audio $HML_AUDIO"\n', audio="1")
+        self.assertEqual(one.returncode, 0, one.stdout + one.stderr)
+        self.assertIn("audio=anathemahda", (self.tmp / "w/m27/intel.txt").read_text())
+
+    PIECES = ('echo "== cache-dylib"; echo volta >>w/volte; mkdir -p "$W/metal/tahoe" "$W/metal/anathema" "$W/metal/radice"; '
+              'echo x >"$W/metal/anathema-media"; test -f "$HML_RICERCA/chiavetta-intel.sh"\n')
+
+    def test_metal_pieces_are_prepared_once(self):
+        first, second = (self.run_phase("echo driver\n", metal=self.PIECES) for _ in range(2))
+        self.assertEqual((first.returncode, second.returncode), (0, 0), first.stdout + first.stderr + second.stdout)
+        self.assertIn("\n  cache-dylib\n", first.stdout, "titles reach the main log")
+        self.assertEqual((self.tmp / "w/volte").read_text().split(), ["volta"], "the second time they are ready")
+        self.assertIn("metal=1", (self.tmp / "w/m27/intel.txt").read_text().split())
+        self.assertFalse((self.tmp / "w/metal/tahoe").exists(), "Apple's leftovers are gone")
+        self.assertTrue((self.tmp / "w/metal/radice").exists())
+
+    def test_metal_failure_keeps_the_display_drivers(self):
+        out = self.run_phase("echo driver\n", metal="echo provo; false; echo mai\n")
+        self.assertEqual(out.returncode, 6, out.stdout + out.stderr)
+        self.assertNotIn("fatto: driver Intel", out.stdout)
+        self.assertRegex((self.tmp / "w/logs/riepilogo.txt").read_text(), r"metal-pezzi +ERRORE 1")
+        self.assertIn("metal=0", (self.tmp / "w/m27/intel.txt").read_text().split())
+        self.assertFalse((self.tmp / "w/metal/.pronto").exists())
+
+    def metal_disk(self, check: int, install: int = 0) -> tuple[int, list[str]]:
+        """metal_disco() with stand-ins for the two tools that write the disk."""
+        (self.tmp / "w/metal").mkdir(parents=True, exist_ok=True)
+        for name in ("anathema-media", ".pronto"):
+            (self.tmp / "w/metal" / name).write_text("#!/bin/sh\n")
+            os.chmod(self.tmp / "w/metal" / name, 0o755)
+        log = "import sys; open('w/chiamate', 'a').write(sys.argv[0].rsplit('/', 1)[-1] + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        (self.tmp / "hml/intel/metal-iop.py").write_text(log + f"sys.exit({check} if '--verifica' in sys.argv else 0)\n")
+        (self.tmp / "hml/intel/metal-installa.py").write_text(log + f"sys.exit({install})\n")
+        (self.tmp / "w/chiamate").write_text("")
+        prog = ('set -euo pipefail; W=w; eval "$(sed -n \'/^metal_disco() {/,/^}/p\' hml/costruisci-in-alpine.sh)"; rc=0; '
+                'metal_disco /dev/finto hml/intel || rc=$?; exit $rc')
+        out = subprocess.run(["bash", "-c", prog], cwd=self.tmp, capture_output=True, text=True, encoding="utf-8")
+        return out.returncode, (self.tmp / "w/chiamate").read_text().splitlines()
+
+    def test_metal_on_the_disk(self):
+        rc, calls = self.metal_disk(3)
+        self.assertEqual((rc, [c.split()[0] for c in calls]), (0, ["metal-iop.py", "metal-installa.py", "metal-iop.py"]))
+        self.assertTrue(all("--img /dev/finto" in c for c in calls))
+        for option in ("--togli-fix39", "--togli-fix65", "--tieni-ca OCCLUSION_CULLING", "--coredisplay useIOP=YES"):
+            self.assertIn(option, calls[1])
+        rc, calls = self.metal_disk(1)
+        self.assertEqual((rc, len(calls)), (1, 1), "an unexpected cache: nothing is written")
+        rc, calls = self.metal_disk(3, install=1)
+        self.assertEqual((rc, len(calls)), (1, 2), "without the driver, Anathema's own fix stays")
 
     def test_failure_leaves_the_loader(self):
         out = self.run_phase("echo provo; false; echo mai\n")
@@ -581,9 +834,14 @@ class IntelScript(unittest.TestCase):
         self.assertIn('cp -R "$RICERCA/HMLGraficaIntel"', text)
         self.assertLess(text.index("stick/nuova.tmp"), text.index("mv /work/m27/stick/nuova.tmp"))
         phase3 = (repo / "scripts/03-configure-autostart.sh").read_text(encoding="utf-8")
-        for name in ("chiavetta-intel.sh", "HMLGraficaIntel"):
+        for name in ("chiavetta-intel.sh", "HMLGraficaIntel", "HMLMetalAdattatore"):
             self.assertTrue((repo / "tools/ricerca-igpu" / name).exists())
             self.assertIn(f"$SRC/tools/ricerca-igpu/{name}", phase3)
+        for name in ("metal-pezzi.sh", "metal-installa.py", "metal-iop.py", "metal-plugin-generico.sh",
+                     "anathema-media-x86.patch"):
+            self.assertTrue((repo / "tools/ricerca-igpu" / name).is_file())
+            self.assertIn(name, phase3)
+        subprocess.run(["bash", "-n", (repo / "tools/ricerca-igpu/metal-pezzi.sh").as_posix()], check=True)
 
 
 @unittest.skipUnless(all(shutil.which(t) for t in ("openssl", "zstd")) and
@@ -755,6 +1013,212 @@ class ImportScript(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual((self.tmp / "w/copia/aot/Dock.x86").read_bytes(), b"x86")
         self.assertFalse((self.tmp / "w/copia/cache").exists(), "only the recompiled programs are kept")
+
+
+# The line step 70 of Anathema 0.1.0 (8083935) writes, with a made-up volume
+ARGS70 = ("-v keepsyms=1 debug=0x14e npci=0x3000 dart=0 cpus=1 kt_fixed_zones=200 kt_var_heaps=6 rd=uuid "
+          "boot-uuid=11111111-2222-3333-4444-555555555555 ipc_control_port_options=0 serial=3 anxlog=1 dk=0x8001 "
+          "anxcsrint=1")
+SCRIPT = LIB / "anathema/costruisci-in-alpine.sh"
+
+
+def shell_fn(names: str, body: str, env: dict | None = None) -> subprocess.CompletedProcess:
+    """Runs body after loading the named functions of costruisci-in-alpine.sh."""
+    load = "".join(f'eval "$(sed -n \'/^{n}() {{/,/^}}/p\' {SCRIPT})"\n' for n in names.split())
+    return subprocess.run(["bash", "-c", "set -euo pipefail\n" + load + body], capture_output=True, text=True,
+                          env=dict(os.environ, **(env or {})))
+
+
+class Processors(unittest.TestCase):
+    """HML_CPUS: from hwprobe to M27_CPUS at step 70, and to xargs.txt on a disk just written."""
+
+    def test_the_line_with_and_without_cpus(self):
+        all_cpus = ARGS70.replace(" cpus=1", "")
+        self.assertEqual(hana.args_cpus(ARGS70), "1")
+        self.assertEqual(hana.args_with_cpus(ARGS70, "tutti"), all_cpus)
+        self.assertEqual(hana.args_cpus(all_cpus), "tutti")
+        self.assertEqual(hana.args_with_cpus(all_cpus, "1"), ARGS70, "back in the same place, after dart=0")
+        self.assertEqual(hana.args_with_cpus(ARGS70, "4"), ARGS70.replace("cpus=1", "cpus=4"))
+        self.assertEqual(hana.args_with_cpus("-v boot-uuid=X", "1"), "-v boot-uuid=X cpus=1")
+        self.assertEqual(hana.args_with_cpus("-v cpus=2 cpus=1\n", "tutti"), "-v")
+        self.assertEqual(hana.args_cpus("-v cpus=2 cpus=1"), "2", "the kernel takes the first one")
+        self.assertEqual(hana.args_cpus("cpus=0"), "tutti")
+
+    def test_script_and_live_change_the_line_alike(self):
+        for line in (ARGS70, ARGS70.replace(" cpus=1", ""), "-v boot-uuid=X", "cpus=3 -v dart=0 cpus=1"):
+            for value in ("1", "tutti", "4"):
+                out = shell_fn("xargs_cpu", f'xargs_cpu "$RIGA" {value}', {"RIGA": line})
+                with self.subTest(line=line, value=value):
+                    self.assertEqual(out.stdout, hana.args_with_cpus(line, value), out.stderr)
+
+    def test_values_of_the_switch(self):
+        for given, expected in (("", ""), ("1", "1"), ("tutti", "tutti"), ("all", "tutti"), ("0", "tutti"),
+                                ("00", "tutti"), ("4", "4"), ("08", "8")):
+            out = shell_fn("cpu_valore", "cpu_valore", {"HML_CPUS": given})
+            self.assertEqual((out.returncode, out.stdout.strip()), (0, expected), given)
+        out = shell_fn("cpu_valore", "cpu_valore", {"HML_CPUS": "molti"})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("HML_CPUS sconosciuto", out.stderr)
+
+    @unittest.skipUnless(shutil.which("mcopy") and shutil.which("mkfs.vfat"), "mtools and dosfstools needed")
+    def test_loader_on_a_real_fat_partition(self):
+        with tempfile.TemporaryDirectory() as w:
+            fs = Path(w, "esp.img")
+            subprocess.run(["mkfs.vfat", "-C", str(fs), "2048"], check=True, capture_output=True)
+            Path(w, "xargs.txt").write_text(ARGS70)
+            subprocess.run(["mmd", "-i", str(fs), "::/anathema"], check=True)
+            subprocess.run(["mcopy", "-i", str(fs), str(Path(w, "xargs.txt")), "::/anathema/xargs.txt"], check=True)
+            disk = Path(w, "disk.img")      # GPT-like: the EFI partition at LBA 40, as in step 82
+            disk.write_bytes(b"\0" * 20480 + fs.read_bytes())
+            fns = "cpu_valore xargs_cpu cpu_caricatore"
+            read = 'MTOOLS_SKIP_CHECK=1 mcopy -n -i "$IMG" ::/anathema/xargs.txt -'
+            for value, expected in (("tutti", ARGS70.replace(" cpus=1", "")), ("tutti", None), ("2", None),
+                                    ("1", ARGS70)):
+                out = shell_fn(fns, f'cpu_caricatore "$IMG"; echo; {read}',
+                               {"HML_CPUS": value, "W": w, "IMG": f"{disk}@@20480"})
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                last = out.stdout.strip().splitlines()[-1]
+                if expected is None:
+                    expected = hana.args_with_cpus(ARGS70, value)
+                self.assertEqual(last, expected, (value, out.stdout))
+            self.assertIn("processori: già 1", shell_fn(fns, 'cpu_caricatore "$IMG"',
+                                                         {"HML_CPUS": "1", "W": w, "IMG": f"{disk}@@20480"}).stdout)
+            self.assertEqual(shell_fn(fns, 'cpu_caricatore "$IMG"; echo niente',
+                                      {"HML_CPUS": "", "W": w, "IMG": "/non/esiste"}).stdout.strip(), "niente",
+                             "not set: the loader is not even read")
+            self.assertEqual(shell_fn(fns, 'cpu_caricatore "$IMG"', {"HML_CPUS": "x", "W": w,
+                                                                     "IMG": f"{disk}@@20480"}).returncode, 2)
+
+    def test_wired_into_step_70_and_the_writing(self):
+        text = SCRIPT.read_text()
+        build = text[text.index('[ "$FASE" = completa ] ||'):]
+        self.assertLess(build.index("export M27_CPUS=0"), build.index("passo 70-stick ./70-stick-portable.sh"))
+        self.assertLess(build.index("passo 70-stick ./70-stick-portable.sh"), build.index("passo 70-processori"))
+        write = text[text.index('if [ "$FASE" = scrivi ]'):text.index('log "fatto: disco scritto su $DEV"')]
+        self.assertLess(write.index("passo usb-caricatore"), write.index('passo usb-processori cpu_caricatore "$DEV@@20480"'))
+        self.assertIn('if [ -n "${HML_CPUS:-}" ]', write, "nothing changes unless the live asks")
+
+    def test_hwprobe_decides_and_one_stays_the_default(self):
+        advice = hana.cpu_advice()
+        self.assertEqual(advice["default"], "1")
+        self.assertEqual(hana.cpu_default(), "1")
+        saved = hana.cpu_advice
+        self.addCleanup(setattr, hana, "cpu_advice", saved)
+        for given, expected in (("tutti", "tutti"), ("4", "4"), ("molti", "1"), ("", "1")):
+            hana.cpu_advice = lambda g=given: {"default": g}
+            self.assertEqual(hana.cpu_default(), expected)
+
+
+class ProcessorsOnTheDisk(Build):
+    """«Prova con tutti i processori» on a disk where macOS 27 is already installed (mounts are simulated)."""
+
+    def setUp(self):
+        super().setUp()
+        disks = json.loads(json.dumps(LSBLK))
+        disks["blockdevices"].append(
+            {"name": "sdc", "path": "/dev/sdc", "size": 64 * GB, "type": "disk", "tran": "usb", "model": "SanDisk Extreme",
+             "children": [{"name": "sdc1", "path": "/dev/sdc1", "size": GB // 5, "type": "part", "fstype": "vfat"},
+                          {"name": "sdc2", "path": "/dev/sdc2", "size": 63 * GB, "type": "part", "fstype": "apfs"}]})
+        disks["blockdevices"][0]["children"].append(      # the live's own EFI partition is never looked at
+            {"name": "sda3", "path": "/dev/sda3", "size": GB // 10, "type": "part", "fstype": "vfat"})
+        self.lsblk = json.dumps(disks)
+        for dev in ("sdc1", "sda3", "nvme0n1p1"):
+            (hs.RUN / "anathema-esp" / dev).mkdir(parents=True)
+        self.esp = hs.RUN / "anathema-esp/sdc1/anathema"
+        self.esp.mkdir()
+        (self.esp / "xargs.txt").write_text(ARGS70)
+        (self.esp / "xkernel").write_bytes(b"\0")
+        (hs.RUN / "anathema-esp/sda3/anathema").mkdir()
+        (hs.RUN / "anathema-esp/sda3/anathema/xargs.txt").write_text(ARGS70)
+        (hs.RUN / "anathema-esp/sda3/anathema/xkernel").write_bytes(b"\0")
+        (hs.RUN / "anathema-esp/nvme0n1p1/EFI").mkdir()     # Windows' EFI partition: no Anathema
+
+    def _run(self, cmd, timeout=15, input_text=None):
+        if cmd[0] == "lsblk":
+            self.calls.append(cmd)
+            return 0, self.lsblk
+        return super()._run(cmd, timeout, input_text)
+
+    def disk(self) -> dict:
+        found = hana.cpu_disks()
+        self.assertEqual([d["dev"] for d in found], ["/dev/sdc1"])
+        return found[0]
+
+    def test_found_read_only_and_closed_again(self):
+        d = self.disk()
+        self.assertEqual((d["cpus"], d["try"], d["tried"], d["boot_try"], d["before"]), ("1", None, None, False, False))
+        self.assertEqual((d["model"], d["usb"], d["size"]), ("SanDisk Extreme", True, 64 * GB))
+        mounts = [c for c in self.calls if c[0] == "mount"]
+        self.assertTrue(mounts and all(c[3:5] == ["-o", "ro"] for c in mounts))
+        self.assertFalse([c for c in mounts if c[5] == "/dev/sda3"], "never the live's own disk")
+        self.assertEqual(self.mounted, set(), "everything unmounted")
+
+    def test_one_test_boot_then_keep_or_go_back(self):
+        ok, msg = hana.cpu_try("/dev/sdc1")
+        self.assertTrue(ok, msg)
+        self.assertIn("una volta con tutti i processori", msg)
+        self.assertEqual((self.esp / "xargs-try.txt").read_text(), ARGS70.replace(" cpus=1", ""))
+        self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70, "the stable line is untouched")
+        self.assertIn(["mount", "-t", "vfat", "-o", "rw", "/dev/sdc1", str(hs.RUN / "anathema-esp/sdc1")], self.calls)
+        self.assertEqual(self.mounted, set())
+        self.assertEqual(self.disk()["try"], "tutti")
+        # the loader: copy to xargs-tried.txt, delete the try file, boot once, leave boot-try.log
+        os.replace(self.esp / "xargs-try.txt", self.esp / "xargs-tried.txt")
+        (self.esp / "boot-try.log").write_text("anathema-xboot boot log\n")
+        d = self.disk()
+        self.assertEqual((d["try"], d["tried"], d["boot_try"]), (None, "tutti", True))
+        ok, msg = hana.cpu_keep("/dev/sdc1")
+        self.assertTrue(ok, msg)
+        self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70.replace(" cpus=1", ""))
+        self.assertEqual((self.esp / "xargs-prima.txt").read_text(), ARGS70)
+        self.assertEqual(self.disk()["cpus"], "tutti")
+        self.assertFalse(list(self.esp.glob("*.tmp")))
+        ok, msg = hana.cpu_back("/dev/sdc1")
+        self.assertTrue(ok, msg)
+        self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70)
+        self.assertFalse((self.esp / "xargs-prima.txt").exists())
+        ok, msg = hana.cpu_back("/dev/sdc1")
+        self.assertEqual(((self.esp / "xargs.txt").read_text(), ok), (ARGS70, True), "twice is harmless")
+
+    def test_a_new_test_forgets_the_old_one_and_can_be_cancelled(self):
+        (self.esp / "xargs-tried.txt").write_text(ARGS70.replace(" cpus=1", ""))
+        (self.esp / "boot-try.log").write_text("old\n")
+        self.assertTrue(hana.cpu_try("/dev/sdc1", "2")[0])
+        self.assertEqual((self.esp / "xargs-try.txt").read_text(), ARGS70.replace("cpus=1", "cpus=2"))
+        self.assertFalse((self.esp / "xargs-tried.txt").exists())
+        self.assertFalse((self.esp / "boot-try.log").exists())
+        ok, msg = hana.cpu_cancel("/dev/sdc1")
+        self.assertTrue(ok, msg)
+        self.assertFalse((self.esp / "xargs-try.txt").exists())
+
+    def test_refusals_leave_the_disk_alone(self):
+        (self.esp / "xargs.txt").write_text(ARGS70.replace(" cpus=1", ""))
+        ok, msg = hana.cpu_try("/dev/sdc1")
+        self.assertFalse(ok)
+        self.assertIn("parte già così", msg)
+        self.assertFalse((self.esp / "xargs-try.txt").exists())
+        self.assertEqual(self.mounted, set())
+        ok, msg = hana.cpu_try("/dev/nvme0n1p1")
+        self.assertFalse(ok)
+        self.assertIn("non c'è il caricatore", msg)
+        self.failing.add("mount")
+        self.assertFalse(hana.cpu_try("/dev/sdc1")[0])
+        self.failing.clear()
+        hana.pid_file().write_text(str(os.getpid()))
+        self.addCleanup(hana.pid_file().unlink, True)
+        ok, msg = hana.cpu_try("/dev/sdc1")
+        self.assertFalse(ok)
+        self.assertIn("in corso", msg)
+
+    def test_start_passes_hml_cpus_to_the_build_and_the_writing(self):
+        for phase, args in (("completa", ()), ("scrivi", ("/dev/sdc",))):
+            ok, msg = hana.start(phase, *args, licenses=True)
+            self.assertTrue(ok, msg)
+            self.assertEqual(self.popen[-1][1]["env"]["HML_CPUS"], "1")
+        hana.start("scrivi", "/dev/sdc", extra={"HML_CPUS": "tutti"})
+        self.assertEqual(self.popen[-1][1]["env"]["HML_CPUS"], "tutti")
+        hana.start("importa", "risultato", "/copia", secret="x")
+        self.assertNotIn("HML_CPUS", self.popen[-1][1]["env"])
 
 
 class Script(unittest.TestCase):

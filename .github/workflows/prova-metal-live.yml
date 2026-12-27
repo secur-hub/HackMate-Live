@@ -1,0 +1,39 @@
+# Metal come lo aggiunge la live (costruisci-in-alpine.sh, fasi «intel» e «scrivi»), in Alpine e senza file di Apple: gli
+# attrezzi si compilano davvero e il disco si scrive su un macOS finto (tools/ricerca-igpu/prova-metal-live/prova.sh).
+name: prova-metal-live
+
+on:
+  push:
+    branches: [guida/metal-intel]
+    paths:
+      - ".github/workflows/prova-metal-live.yml"
+      - "tools/ricerca-igpu/**"
+      - "rootfs-overlay/usr/local/lib/hackmate-live/anathema/**"
+      - "scripts/03-configure-autostart.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prova della cache finta (metal-iop.py)
+        run: python3 tools/ricerca-igpu/prova-metal-iop/prova.py
+      - name: La cartella come nella ISO
+        run: |
+          mkdir -p /tmp/T /tmp/hml && cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema/. /tmp/hml/
+          # le stesse righe di scripts/03-configure-autostart.sh che copiano i file nella ISO
+          sed -n '/^I="\$T/,/^log "Compilo la libreria/p' scripts/03-configure-autostart.sh | sed '$d' > /tmp/copia.sh
+          grep -q metal-pezzi.sh /tmp/copia.sh
+          T=/tmp/T SRC=$PWD sh -eu /tmp/copia.sh
+          cp -R /tmp/T/usr/local/lib/hackmate-live/anathema/intel /tmp/hml/intel; ls -R /tmp/hml/intel | head -40
+      - name: Attrezzi e disco finto in Alpine
+        run: |
+          REV=$(sed -n 's/^ANATHEMA_REV = "\([0-9a-f]*\)".*/\1/p' rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py)
+          test -n "$REV"
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$REV" -v /tmp/hml:/hml:ro -v "$PWD:/repo:ro" \
+            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /repo/tools/ricerca-igpu/prova-metal-live/prova.sh'

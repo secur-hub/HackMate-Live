@@ -7,5 +7,10 @@ exports:
   - targets:     [ x86_64-macos ]
     symbols:     [ _IOServiceOpen, _IOConnectCallMethod, _IOConnectCallScalarMethod, _IOConnectCallStructMethod,
                    _IORegistryEntryCreateCFProperty, _IORegistryEntrySearchCFProperty,
-                   _IORegistryEntryCreateCFProperties, _IORegistryEntryFromPath, _IOServiceGetMatchingServices ]
+                   _IORegistryEntryCreateCFProperties, _IORegistryEntryFromPath, _IORegistryEntryGetRegistryEntryID, _IOServiceGetMatchingServices,
+                   _IOObjectGetClass, _IOServiceClose, _IOConnectCallAsyncMethod, _IOConnectCallAsyncScalarMethod,
+                   _IOConnectCallAsyncStructMethod, _IOConnectMapMemory64, _IOConnectSetNotificationPort,
+                   _IOConnectTrap0, _IOConnectTrap1, _IOConnectTrap2, _IOConnectTrap3, _IOConnectTrap4, _IOConnectTrap5,
+                   _IOConnectTrap6, _IOServiceMatching, _IOServiceGetMatchingService, _IORegistryEntryGetChildIterator,
+                   _IOIteratorNext, _IOObjectRelease ]
 ...
