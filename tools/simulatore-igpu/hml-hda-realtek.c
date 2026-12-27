@@ -47,7 +47,8 @@
  * parte con quel bit acceso e resta muto finché il driver non lo spegne. Predefiniti: si ascoltano le cuffie (uscita
  * 0x21) e sulla presa combinata c'è una cuffia con microfono (prese=21:19). Non imitati: il modo «headset» della presa
  * combinata (coefficienti 0x45/0x46/0x49 che Linux cambia per riconoscere il tipo di spina), la bassa potenza delle
- * cuffie (coefficiente 0x57), il microfono digitale invertito (Linux lo corregge nel software per il NUC8).
+ * cuffie (coefficiente 0x57), il microfono digitale invertito (Linux lo corregge nel software per il NUC8). L'EAPD dei
+ * piedini 0x14, 0x1b e 0x21 parte acceso, come sui codec veri della famiglia.
  *
  * Non imitati: il PLL (coefficienti 0x0a o 0x04 che Linux azzera anche), i modi «headset» dei portatili, la separazione
  * delle uscite posteriori quando il driver ne cambia il compito (retasking: si guarda solo il controllo del piedino), il
@@ -395,6 +396,9 @@ static void build_269(HmlRealtek *s)
             }
             set_conn(w, outmix, 2);
             w->amp[1][0][0] = w->amp[1][0][1] = 0x80;
+            /* EAPD già acceso dopo il reset, come «EAPD 0x2» nei dump dei codec veri della famiglia ALC269: Linux lo
+             * accende solo su 0x14 (alc_auto_setup_eapd) e le cuffie 0x21 suonano lo stesso (prova F22 nel Linux) */
+            w->eapd = AC_EAPDBTL_EAPD;
             break;
         }
     }
