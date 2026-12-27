@@ -1453,6 +1453,8 @@ class GuideFlow(unittest.TestCase):
             seen["choice"] = self._texts(app.screen)
         self._intel(steps, intel=dict(self.INTEL, name="HD 620", laptop=True, memory="19,9", stolen_mb=32))
         self.assertIn("solo 32 MB", seen["choice"])
+        self.assertIn("2560x1440", seen["choice"])
+        self.assertIn("64 MB riservati", " ".join(seen["choice"].split()))
 
     def test_intel_drivers_refused_with_too_little_memory(self):
         seen = {}

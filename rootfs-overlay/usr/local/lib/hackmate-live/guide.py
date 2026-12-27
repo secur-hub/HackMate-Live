@@ -1090,8 +1090,11 @@ class AnathemaScreen(StepScreen):
                 L("Il monitor va collegato all'uscita video della scheda madre.",
                   "The monitor must be connected to the motherboard's video output.")
             memory = [L(f"Il BIOS riserva alla grafica solo {plan['stolen_mb']} MB: il driver viene adattato perché gli "
-                        "bastino.",
-                        f"The BIOS reserves only {plan['stolen_mb']} MB for the graphics: the driver is adapted to fit.")] \
+                        "bastino. Un monitor esterno arriva al massimo a 2560x1440 o 2560x1600 (anche 3440x1440): macOS "
+                        "scarta da solo i modi più grandi. Il 4K si ha solo con 64 MB riservati, se il BIOS lo permette.",
+                        f"The BIOS reserves only {plan['stolen_mb']} MB for the graphics: the driver is adapted to fit. "
+                        "An external monitor goes up to 2560x1440 or 2560x1600 at most (3440x1440 too): macOS drops "
+                        "the bigger modes by itself. 4K only comes with 64 MB reserved, if the BIOS allows it.")] \
                 if plan.get("memory") else []
             accel = {
                 "desktop": L("Metal (accelerazione grafica): su questo modello macOS lo usa per la scrivania nel simulatore, "

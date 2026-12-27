@@ -606,7 +606,7 @@ caricatore. Va fatto **prima** di «Installa su un disco».
 | Grafica | Computer | Prova |
 |---|---|---|
 | Iris Plus 655 (`3EA5`) | NUC8, non portatili | solo in un simulatore |
-| HD 530 (`1912`) | PC Skylake da fisso | solo in un simulatore |
+| HD 530 (`1912`) | PC Skylake da fisso | un PC vero (macOS 27 parte, dichiara Metal 3) e il simulatore |
 | HD 630 (`5912`) | PC Kaby Lake da fisso | mai provata |
 | HD 620 (`5916`) | portatili Kaby Lake | solo in un simulatore |
 | HD 515, 520, 530, Iris 540 e 550 | portatili Skylake | mai provata |
@@ -616,6 +616,12 @@ lo lasciano cambiare: ai driver originali non bastano e macOS si ferma
 all'avvio. La live se ne accorge e adatta il driver da sola. Negli altri casi
 in cui la memoria non basta lo dice e non aggiunge i driver: si alza a 64 MB la
 voce *DVMT Pre-Allocated* del BIOS.
+
+Con 32 MB di memoria grafica, come sul Latitude 5285, un monitor esterno arriva
+al massimo a 2560x1440 o 2560x1600 (anche 3440x1440): macOS scarta da solo i modi
+più grandi e accende il più alto che il monitor offre fra quelli che ci stanno.
+Il 4K (3840x2160), a 30 o a 60 Hz, si ha solo con 64 MB riservati, se il BIOS lo
+permette.
 
 Servono Internet, circa 12 GB liberi nell'area di lavoro (sulla chiavetta
 completa non ci stanno) e l'accettazione delle licenze Apple (AGREE). Le uscite
@@ -675,6 +681,56 @@ preparata con `driver_intel`, ha già i driver Intel e Metal per tutte le schede
 della tabella: la guida propone da sola quello del PC, senza scaricare niente.
 La chiavetta resta com'è: con la stessa si può installare di nuovo.
 Contiene software Apple: è solo per uso personale.
+
+## Comandi per le prove (dalla shell di root)
+
+Due comandi della live servono a raccogliere dati per le prove di macOS 27 sul
+proprio PC. Si lanciano dal menu **F9** → «Apri una shell di root».
+
+**`hml-cdclk-info`: il CDCLK e la memoria grafica (grafica Intel).** Legge, in
+sola lettura, l'orologio del motore dello schermo lasciato dal BIOS (CDCLK) e la
+memoria riservata alla grafica, e stampa solo numeri: niente file, niente rete.
+Un monitor 4K a 60 Hz chiede almeno 594 MHz; il driver dello schermo di Apple non
+alza il CDCLK e tiene quello che trova, quindi con 450 o 540 MHz il 4K si accende
+a 30 Hz. Se i915 è caricato il valore è quello che usa Linux in quel momento: per
+avere quello del BIOS si avvia la live con `modprobe.blacklist=i915`.
+
+**4K a 60 Hz: l'argomento `hml-cdclk=1` (prova).** Con questo argomento di avvio
+il nostro driver `HMLGraficaIntel` alza il CDCLK prima che parta il driver di
+Apple (`hml-cdclk=540` per 540 MHz). Senza l'argomento non cambia niente. Nel
+simulatore porta il NUC8 a 3840x2160 a 60 Hz; **su un PC vero non è mai stato
+provato**: il cambio avviene con lo schermo acceso e potrebbe dare un attimo di
+nero o peggio. Serve solo per il 4K a 60 Hz su DisplayPort o HDMI 2.0 (sul NUC8);
+con un'uscita HDMI 1.4, come quella di molte schede madri con HD 530, il 4K resta
+comunque a 30 Hz. Per provarlo **una volta sola** (alla partenza dopo il
+caricatore torna da solo agli argomenti di sempre), con il disco di macOS 27
+collegato e la sua partizione EFI al posto di `/dev/sdX1`:
+
+```sh
+mount /dev/sdX1 /mnt
+printf '%s hml-cdclk=1\n' "$(tr '\n' ' ' < /mnt/anathema/xargs.txt)" > /mnt/anathema/xargs-try.txt
+umount /mnt
+```
+
+Se va bene, lo stesso argomento si aggiunge a `xargs.txt` per renderlo fisso.
+
+**`hml-salva-vbios`: la VBIOS di una scheda AMD, solo cifrata.** Per le prove
+dei driver AMD di macOS 27 (per esempio con una RX 570 o 580) serve a volte la
+VBIOS della scheda. Il comando la legge (dalla ROM della scheda, dalla copia di
+amdgpu o dalla tabella ACPI VFCT), dice se macOS la accetterebbe e la salva
+**solo cifrata** con una chiave personale di almeno 12 caratteri, chiesta senza
+mostrarla, sulla chiavetta o sul disco che indichi:
+
+```sh
+mount /dev/sdX1 /mnt          # una chiavetta o un disco tuo
+hml-salva-vbios -o /mnt
+umount /mnt
+```
+
+Il comando non usa la rete: il file `PERSONALE-cifrato-vbios-....rom.aes`
+resta solo dove l'hai salvato. **La VBIOS di un PC vero non va mai pubblicata né
+caricata da nessuna parte**, nemmeno cifrata in un posto pubblico. Per riaprirla:
+`openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in FILE.rom.aes -out vbios.rom`.
 
 ## Modalità assistita: farsi seguire a distanza
 

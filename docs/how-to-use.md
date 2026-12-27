@@ -606,7 +606,7 @@ the loader. Do it **before** "Install on a disk".
 | Graphics | Computer | Tested |
 |---|---|---|
 | Iris Plus 655 (`3EA5`) | NUC8, not laptops | only in a simulator |
-| HD 530 (`1912`) | Skylake desktop PCs | only in a simulator |
+| HD 530 (`1912`) | Skylake desktop PCs | one real PC (macOS 27 starts, reports Metal 3) and the simulator |
 | HD 630 (`5912`) | Kaby Lake desktop PCs | never |
 | HD 620 (`5916`) | Kaby Lake laptops | only in a simulator |
 | HD 515, 520, 530, Iris 540 and 550 | Skylake laptops | never |
@@ -616,6 +616,12 @@ do not let you change it: that is too little for the original drivers and macOS
 stops at startup. The live system notices it and adapts the driver by itself. In
 the other cases where the memory is too little it says so and does not add the
 drivers: raise the BIOS entry *DVMT Pre-Allocated* to 64 MB.
+
+With 32 MB of graphics memory, as on the Latitude 5285, an external monitor goes
+up to 2560x1440 or 2560x1600 at most (3440x1440 too): macOS drops the bigger
+modes by itself and turns on the highest one the monitor offers among those that
+fit. 4K (3840x2160), at 30 or 60 Hz, only comes with 64 MB reserved, if the BIOS
+allows it.
 
 It needs the Internet, about 12 GB free in the work area (the full stick has too
 little room) and accepting Apple's licenses (AGREE). On desktop PCs the live
@@ -676,6 +682,56 @@ the cards in the table: the guide offers the PC's own one by itself and
 downloads nothing. The stick stays
 as it is: the same stick can install again. It holds Apple software: it is for
 personal use only.
+
+## Commands for trials (from the root shell)
+
+Two commands of the live system collect data for macOS 27 trials on your own
+PC. Run them from the **F9** menu → "Open a root shell".
+
+**`hml-cdclk-info`: CDCLK and graphics memory (Intel graphics).** It reads, read
+only, the display engine clock left by the BIOS (CDCLK) and the memory reserved
+for the graphics, and prints numbers only: no files, no network. A 4K monitor at
+60 Hz needs at least 594 MHz; Apple's display driver does not raise the CDCLK and
+keeps what it finds, so with 450 or 540 MHz 4K turns on at 30 Hz. If i915 is
+loaded the value is the one Linux is using at that moment: for the BIOS one,
+boot the live system with `modprobe.blacklist=i915`.
+
+**4K at 60 Hz: the `hml-cdclk=1` argument (trial).** With this boot argument our
+`HMLGraficaIntel` driver raises the CDCLK before Apple's driver starts
+(`hml-cdclk=540` for 540 MHz). Without the argument nothing changes. In the
+simulator it brings the NUC8 to 3840x2160 at 60 Hz; **it was never tried on a
+real PC**: the change happens with the screen on and could give a moment of
+black or worse. It only matters for 4K at 60 Hz over DisplayPort or HDMI 2.0 (on
+the NUC8); with an HDMI 1.4 output, like that of many motherboards with an HD
+530, 4K stays at 30 Hz anyway. To try it **once** (on the start after that the
+loader goes back by itself to the usual arguments), with the macOS 27 disk
+connected and its EFI partition in place of `/dev/sdX1`:
+
+```sh
+mount /dev/sdX1 /mnt
+printf '%s hml-cdclk=1\n' "$(tr '\n' ' ' < /mnt/anathema/xargs.txt)" > /mnt/anathema/xargs-try.txt
+umount /mnt
+```
+
+If it goes well, add the same argument to `xargs.txt` to make it permanent.
+
+**`hml-salva-vbios`: an AMD card's VBIOS, encrypted only.** AMD driver trials
+under macOS 27 (for example with an RX 570 or 580) sometimes need the card's
+VBIOS. The command reads it (from the card's ROM, from amdgpu's copy or from the
+ACPI VFCT table), says whether macOS would accept it and saves it **encrypted
+only** with a personal key of at least 12 characters, asked without showing it,
+on the stick or disk you name:
+
+```sh
+mount /dev/sdX1 /mnt          # a stick or disk of yours
+hml-salva-vbios -o /mnt
+umount /mnt
+```
+
+The command does not use the network: the `PERSONALE-cifrato-vbios-....rom.aes`
+file stays only where you saved it. **A real PC's VBIOS must never be published
+or uploaded anywhere**, not even encrypted in a public place. To open it again:
+`openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in FILE.rom.aes -out vbios.rom`.
 
 ## Assisted mode: getting remote help
 

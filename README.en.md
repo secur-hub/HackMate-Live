@@ -75,6 +75,17 @@ Everything new for macOS 27 belongs to the experimental route with Anathema
 - **"EFI only" mode.** For those who already have macOS installed: HackMate
   prepares only the EFI folder, on a FAT32 stick or in a folder, with no
   Recovery and nothing formatted. "Check an EFI" verifies it without writing.
+- **AMD cards in the hardware report.** The guide warns when the card is an RX 580
+  2048SP or an RX 550 "Lexa", which macOS does not recognise by itself, explains
+  why the integrated graphics stays without a screen next to an AMD card and why
+  HackMate offers at most Ventura on Intel desktop PCs of the 4th to 6th
+  generation.
+- **Commands for trials.** `hml-cdclk-info` reads the display clock and the
+  graphics memory of an Intel PC; the `hml-cdclk=1` argument (a trial, never
+  tried on a real PC) is for 4K at 60 Hz; `hml-salva-vbios` saves an AMD card's
+  VBIOS encrypted only, on your own stick or disk and never on the network. With
+  32 MB of graphics memory the guide explains how far an external monitor goes
+  (2560x1440).
 - **Stambha 0.6.7.** Requirements and texts updated to the latest version
   (among its news: Radeon RX 6000, 7000 and 9000 and MT7921 Wi-Fi).
 - **Safer automatic fixes.** On FAT32 sticks copying the kexts no longer stops
