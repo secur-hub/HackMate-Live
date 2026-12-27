@@ -6,7 +6,7 @@
  * Con hml_specchio=1 fra gli argomenti del kernel, dopo PREPARE mette lo stesso flusso anche sugli altri due convertitori del
  * codec HDMI (0x02-0x04, con /dev/snd/hwC0D2), come fa IOAudioHDA sotto macOS: prova per il codec finto (hml-hda.c).
  *   audio-prova -a [DISPOSITIVO]     uscita analogica (codec Realtek all'indirizzo 0, hml-hda-realtek.c; predefinito
- *                                    /dev/snd/pcmC0D0p): prima scrive il coefficiente 7 del nodo 0x20 (/dev/snd/hwC0D0) e
+ *                                    /dev/snd/pcmC0D0p): prima scrive i coefficienti 7 e 0x10 del nodo 0x20 (/dev/snd/hwC0D0) e
  *                                    i comandi del mixer di ALSA, poi accende tutti i «Playback Switch» e porta i «Playback
  *                                    Volume» al massimo (0 dB sui DAC Realtek) (come farebbe alsactl), poi suona.
  */
@@ -210,9 +210,11 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "-a")) {
         const char *dev = argc > 2 ? argv[2] : "/dev/snd/pcmC0D0p";
         coef_say(7);
+        coef_say(0x10);                         /* F22: quello dell'ALC235 (bit 9) */
         mixer_up();
         int bad = play(dev);
         coef_say(7);
+        coef_say(0x10);
         return bad;
     }
     if (argc > 1) {
