@@ -4,7 +4,8 @@
 //! registro proprio, che imposta pipe, transcoder, uscita B e piano come li lascia il BIOS) e offre lo schermo ai
 //! programmi UEFI con il protocollo GOP, con l'immagine nell'apertura della scheda (BAR2). Così il caricatore di
 //! Anathema e macOS trovano lo schermo di avvio sulla grafica Intel stessa, come sul PC vero («boot pipe»).
-//! Con la HD 620 (modello=kbl) l'uscita è il pannello interno di un portatile, 1920x1280.
+//! Con la HD 620 (modello=kbl) l'uscita è il pannello interno di un portatile, 1920x1280 o la misura che la scheda dice
+//! (pannello=, letta dal registro FW_MODESET); con device=0x1916 la stessa scheda si presenta come HD 520.
 //! Nessuna libreria: le strutture UEFI che servono sono scritte qui (specifica UEFI 2.x).
 #![no_std]
 #![no_main]
@@ -109,6 +110,8 @@ struct Gop {
 
 static mut BS: *mut BootServices = null_mut();
 static mut ROWS: u32 = HEIGHT; // altezza dell'uscita: la decide efi_main dalla scheda trovata
+static mut COLS: u32 = WIDTH; // larghezza dell'uscita
+static mut PITCH: u32 = WIDTH; // punti per riga in memoria: righe di 64 byte (1366 -> 1376)
 static mut INFO: ModeInfo = ModeInfo {
     version: 0, hres: WIDTH, vres: HEIGHT, pixel_format: 1, // PixelBlueGreenRedReserved8BitPerColor
     mask: PixelBitmask { r: 0, g: 0, b: 0, x: 0 }, pixels_per_scan_line: WIDTH,
@@ -143,7 +146,7 @@ extern "efiapi" fn set_mode(_g: *mut Gop, n: u32) -> Status {
     }
     unsafe {
         let p = fb();
-        for i in 0..(WIDTH * ROWS) as usize {
+        for i in 0..(PITCH * ROWS) as usize {
             p.add(i).write_volatile(0);
         }
     }
@@ -153,31 +156,32 @@ extern "efiapi" fn set_mode(_g: *mut Gop, n: u32) -> Status {
 #[allow(clippy::too_many_arguments)]
 extern "efiapi" fn blt(_g: *mut Gop, buf: *mut u32, op: u32, sx: usize, sy: usize, dx: usize, dy: usize,
                        w: usize, h: usize, delta: usize) -> Status {
-    let fw = WIDTH as usize;
     let stride = if delta == 0 { w } else { delta / 4 };
     unsafe {
         let fh = ROWS as usize;
+        let cols = COLS as usize;
+        let fw = PITCH as usize;
         let v = fb();
         match op {
             0 => { // riempi il video con il primo pixel del buffer
-                if buf.is_null() || dx + w > fw || dy + h > fh { return INVALID_PARAMETER; }
+                if buf.is_null() || dx + w > cols || dy + h > fh { return INVALID_PARAMETER; }
                 let c = *buf;
                 for y in 0..h { for x in 0..w { v.add((dy + y) * fw + dx + x).write_volatile(c); } }
             }
             1 => { // video -> buffer
-                if buf.is_null() || sx + w > fw || sy + h > fh { return INVALID_PARAMETER; }
+                if buf.is_null() || sx + w > cols || sy + h > fh { return INVALID_PARAMETER; }
                 for y in 0..h { for x in 0..w {
                     *buf.add((dy + y) * stride + dx + x) = v.add((sy + y) * fw + sx + x).read_volatile();
                 } }
             }
             2 => { // buffer -> video
-                if buf.is_null() || dx + w > fw || dy + h > fh { return INVALID_PARAMETER; }
+                if buf.is_null() || dx + w > cols || dy + h > fh { return INVALID_PARAMETER; }
                 for y in 0..h { for x in 0..w {
                     v.add((dy + y) * fw + dx + x).write_volatile(*buf.add((sy + y) * stride + sx + x));
                 } }
             }
             3 => { // video -> video (anche sovrapposti)
-                if sx + w > fw || sy + h > fh || dx + w > fw || dy + h > fh { return INVALID_PARAMETER; }
+                if sx + w > cols || sy + h > fh || dx + w > cols || dy + h > fh { return INVALID_PARAMETER; }
                 let rows: &mut dyn Iterator<Item = usize> = if dy > sy { &mut (0..h).rev() } else { &mut (0..h) };
                 for y in rows {
                     if dx > sx {
@@ -218,14 +222,23 @@ pub extern "efiapi" fn efi_main(_image: Handle, st: *mut SystemTable) -> Status 
             let pci = p as *mut PciIo;
             let id = cfg32(pci, 0);
             // Iris Plus 655 (NUC8), HD 530 (modello=skl) o HD 620 (modello=kbl)
-            if id != 0x3EA5_8086 && id != 0x1912_8086 && id != 0x5916_8086 {
+            if id != 0x3EA5_8086 && id != 0x1912_8086 && id != 0x5916_8086 && id != 0x1916_8086 {
                 continue;
             }
-            if id == 0x5916_8086 {
-                ROWS = HEIGHT_KBL;
-                (*addr_of_mut!(INFO)).vres = HEIGHT_KBL;
-            }
             ((*pci).attributes)(pci, PCI_ATTR_ENABLE, PCI_DEVICE_ENABLE, null_mut());
+            if id == 0x5916_8086 || id == 0x1916_8086 {
+                // la misura del pannello, se la scheda la dice (altrimenti 1920x1280 come prima)
+                let mut size: u32 = 0;
+                ((*pci).mem.read)(pci, PCI_WIDTH_U32, 0, FW_MODESET, 1, &mut size as *mut u32 as *mut c_void);
+                let (w, h) = if size >> 16 >= 64 && size & 0xffff >= 64 { (size >> 16, size & 0xffff) } else { (WIDTH, HEIGHT_KBL) };
+                COLS = w;
+                ROWS = h;
+                PITCH = (w * 4).div_ceil(64) * 16;
+                let info = addr_of_mut!(INFO);
+                (*info).hres = w;
+                (*info).vres = h;
+                (*info).pixels_per_scan_line = PITCH;
+            }
             // BAR2: l'apertura (64 bit), dove sta l'immagine
             let lo = cfg32(pci, 0x18) as u64 & !0xF;
             let hi = cfg32(pci, 0x1C) as u64;
@@ -234,13 +247,13 @@ pub extern "efiapi" fn efi_main(_image: Handle, st: *mut SystemTable) -> Status 
                 return NOT_FOUND;
             }
             // la scheda accende l'uscita come il firmware (pipe A, uscita del monitor, piano lineare XRGB su GGTT 0)
-            let mut req: u32 = (WIDTH << 16) | ROWS;
+            let mut req: u32 = (COLS << 16) | ROWS;
             ((*pci).mem.write)(pci, PCI_WIDTH_U32, 0, FW_MODESET, 1, &mut req as *mut u32 as *mut c_void);
             let mode = addr_of_mut!(MODE);
             (*mode).info = addr_of_mut!(INFO);
             (*mode).size_of_info = core::mem::size_of::<ModeInfo>();
             (*mode).fb_base = base;
-            (*mode).fb_size = (WIDTH * ROWS * 4) as usize;
+            (*mode).fb_size = (PITCH * ROWS * 4) as usize;
             let gop = addr_of_mut!(GOP);
             (*gop).mode = mode;
             set_mode(gop, 0);

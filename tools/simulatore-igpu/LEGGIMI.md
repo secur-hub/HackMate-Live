@@ -86,6 +86,9 @@ scritte da zero in `hml-igd-kbl.h`: non sono la copia di quelle vere (la VBT ver
 
 - `-device hml-igd,modello=kbl`: monitor sull'uscita A e 1920x1280 senza doverli dare. `vbt=` ed `edid=` valgono come
   sempre. `stolen=32` riserva 32 MB invece di 64, come fanno certi Dell.
+- Altri portatili (A43, 27/12): `pannello=1366x768` o `pannello=1920x1080` (15,6", tempi tipici, non letti da un PC vero) al
+  posto del 1920x1280; `device=0x1916` dà l'ID della HD 520 di Skylake (rev 07) invece di 5916. La ROM legge la misura del
+  pannello dalla scheda (registro FW_MODESET, solo kbl) e va fatta con `crea-rom.py ... 8086 1916` per la 1916.
 - Senza ROM il pannello parte spento e lo accende il driver; con la ROM (`crea-rom.py ... 8086 5916`) lo accende il
   firmware.
 - Il pannello risponde su AUX solo se alimentato (PP_CONTROL, acceso o VDD forzata); quando si spegne il collegamento va
@@ -115,6 +118,8 @@ monitor finto dichiara gli altoparlanti (blocco audio PCM a 2 canali nell'EDID).
 - `hml-pci-esca` (solo prove): un dispositivo PCI Intel di classe schermo vuoto, `8086:0bad`. macOS lo registra subito, mentre
   la grafica vera resta «occupata» finché il suo driver non ha finito di partire (circa 96 s qui): serve a mostrare che
   IOAudioHDA, che all'avvio cerca la grafica Intel, la manca per questo. Su un PC vero non c'è (macOS ci attacca IONDRVFramebuffer).
+  Con `vendor=0x1002,device-id=0x6660,bar-mb=256` (A43) fa da scheda dedicata senza driver, come la Radeon R5 M330 di certi
+  portatili: due BAR a 32 bit che rispondono 0, e nel registro chi le legge o le scrive e chi cambia il registro di comando.
 
 Uso: `-device hml-igd,...,audio=on -audiodev wav,id=a0,path=hdmi.wav -device hml-hda-a170,id=hda,addr=1b.0
 -device hml-hda-hdmi,bus=hda.0,cad=2,audiodev=a0`. Per Linux: `HML_AUDIO=1 crea-sistema-prova.sh` (moduli audio e

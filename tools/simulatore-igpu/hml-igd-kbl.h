@@ -28,19 +28,31 @@
  * Quelli dell'EDID del pannello vero: orizzontale 48/32/80, verticale 3/10/57, 168,48 MHz / (2080 * 1350) = 60,00 Hz.
  * Sincronismi tutti e due negativi: nel DTD della VBT i915 legge le polarità in bit diversi da quelli dell'EDID, e
  * «negativo» (zero) è l'unico valore che le due letture intendono allo stesso modo. */
-#define HML_KBL_CLOCK_KHZ      168480
-#define HML_KBL_HACTIVE        1920
-#define HML_KBL_HFRONT         48
-#define HML_KBL_HSYNC          32
-#define HML_KBL_HBLANK         160
+/* Altri pannelli (pannello=, prova di un portatile con un altro schermo, per esempio un 15,6" 1366x768 o 1920x1080):
+ * temporizzazioni tipiche di quei pannelli, non lette da un PC vero. Il primo è quello del Latitude e resta il predefinito. */
+typedef struct HmlKblPanel {
+    const char *res;
+    uint32_t clock_khz, hactive, hfront, hsync, hblank, vactive, vfront, vsync, vblank, width_mm, height_mm;
+} HmlKblPanel;
+static const HmlKblPanel hml_kbl_panels[] = {
+    { "1920x1280", 168480, 1920, 48, 32, 160, 1280, 3, 10, 70, 259, 173 },
+    { "1366x768",   72300, 1366, 48, 32, 160,  768, 3,  5, 22, 344, 194 },   /* 72,3 MHz / (1526 * 790) = 59,97 Hz */
+    { "1920x1080", 138500, 1920, 48, 32, 160, 1080, 3,  5, 30, 344, 194 },   /* 138,5 MHz / (2080 * 1110) = 59,99 Hz */
+};
+static const HmlKblPanel *hml_kbl_panel = &hml_kbl_panels[0];
+#define HML_KBL_CLOCK_KHZ      (hml_kbl_panel->clock_khz)
+#define HML_KBL_HACTIVE        ((int)hml_kbl_panel->hactive)
+#define HML_KBL_HFRONT         (hml_kbl_panel->hfront)
+#define HML_KBL_HSYNC          (hml_kbl_panel->hsync)
+#define HML_KBL_HBLANK         (hml_kbl_panel->hblank)
 #define HML_KBL_HTOTAL         (HML_KBL_HACTIVE + HML_KBL_HBLANK)      /* 2080 */
-#define HML_KBL_VACTIVE        1280
-#define HML_KBL_VFRONT         3
-#define HML_KBL_VSYNC          10
-#define HML_KBL_VBLANK         70
+#define HML_KBL_VACTIVE        ((int)hml_kbl_panel->vactive)
+#define HML_KBL_VFRONT         (hml_kbl_panel->vfront)
+#define HML_KBL_VSYNC          (hml_kbl_panel->vsync)
+#define HML_KBL_VBLANK         (hml_kbl_panel->vblank)
 #define HML_KBL_VTOTAL         (HML_KBL_VACTIVE + HML_KBL_VBLANK)      /* 1350 */
-#define HML_KBL_WIDTH_MM       259
-#define HML_KBL_HEIGHT_MM      173
+#define HML_KBL_WIDTH_MM       (hml_kbl_panel->width_mm)
+#define HML_KBL_HEIGHT_MM      (hml_kbl_panel->height_mm)
 
 /* --- collegamento eDP -----------------------------------------------------------------------------------------
  * 168,48 MHz * 24 bit = 505 MB/s: ci sta in 2 corsie HBR (540 MB/s), e 2 corsie sono quelle che i915 dà all'uscita A

@@ -669,21 +669,75 @@ static const TypeInfo pch_info[] = {
     { .name = "hml-hda-9dc8", .parent = "intel-hda", .class_init = pch_class_init, .class_data = id_9dc8 },
 };
 
-/* l'esca (vedi in alto): solo lo spazio PCI, nessuna BAR */
+/* l'esca (vedi in alto): solo lo spazio PCI, nessuna BAR. Con vendor= e bar-mb= fa anche da scheda dedicata senza driver
+ * (per esempio la Radeon R5 M330 di un portatile, 1002:6660, classe 0x0380): una BAR di memoria da bar-mb MB e una da
+ * 256 KiB, tutte e due a 32 bit (sui PC di quegli anni il BIOS le mette sotto i 4 GiB), che rispondono 0. Il registro
+ * dice chi le tocca e chi scrive nello spazio PCI (le prime volte): così si vede se macOS o il caricatore la usano. */
 typedef struct HmlEsca {
     PCIDevice parent_obj;
-    uint32_t device_id;
+    uint32_t device_id, vendor_id, class_id, bar_mb;
+    MemoryRegion bar0, bar2;
+    int accessi, scritture;
 } HmlEsca;
+
+static uint64_t esca_read(void *opaque, hwaddr addr, unsigned size)
+{
+    HmlEsca *e = opaque;
+    if (e->accessi < 20 && ++e->accessi) {
+        SAY("esca %04x:%04x: lettura BAR +0x%" PRIx64 " (%u byte)", e->vendor_id, e->device_id, (uint64_t)addr, size);
+    }
+    return 0;
+}
+
+static void esca_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+{
+    HmlEsca *e = opaque;
+    if (e->accessi < 20 && ++e->accessi) {
+        SAY("esca %04x:%04x: scrittura BAR +0x%" PRIx64 " = 0x%" PRIx64, e->vendor_id, e->device_id, (uint64_t)addr, val);
+    }
+}
+
+static const MemoryRegionOps esca_ops = {
+    .read = esca_read,
+    .write = esca_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 1, .max_access_size = 4 },
+};
+
+static void esca_config_write(PCIDevice *dev, uint32_t addr, uint32_t val, int len)
+{
+    HmlEsca *e = (HmlEsca *)dev;
+    /* le BAR le misura ogni firmware e ogni sistema: si scrivono solo i cambi del registro di comando (memoria, bus
+     * master) e le scritture oltre l'intestazione (risparmio energetico, capacità) */
+    bool dice = addr >= 0x40 || (addr == PCI_COMMAND && (val & 0xffff) != pci_get_word(dev->config + PCI_COMMAND));
+    if (e->bar_mb && dice && e->scritture < 40 && ++e->scritture) {
+        SAY("esca %04x:%04x: spazio PCI +0x%02x = 0x%x (%d byte)", e->vendor_id, e->device_id, addr, val, len);
+    }
+    pci_default_write_config(dev, addr, val, len);
+}
 
 static void esca_realize(PCIDevice *dev, Error **errp)
 {
     HmlEsca *e = (HmlEsca *)dev;
+    pci_config_set_vendor_id(dev->config, e->vendor_id);
     pci_config_set_device_id(dev->config, e->device_id);
-    SAY("esca: 8086:%04x di classe 0x0380 (schermo), senza registri", e->device_id);
+    pci_config_set_class(dev->config, e->class_id);
+    if (e->bar_mb) {
+        memory_region_init_io(&e->bar0, OBJECT(dev), &esca_ops, e, "hml-pci-esca-bar0", (uint64_t)e->bar_mb << 20);
+        pci_register_bar(dev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY | PCI_BASE_ADDRESS_MEM_PREFETCH, &e->bar0);
+        memory_region_init_io(&e->bar2, OBJECT(dev), &esca_ops, e, "hml-pci-esca-bar2", 256 * 1024);
+        pci_register_bar(dev, 2, PCI_BASE_ADDRESS_SPACE_MEMORY, &e->bar2);
+        pci_set_byte(dev->config + PCI_INTERRUPT_PIN, 1);
+    }
+    SAY("esca: %04x:%04x di classe 0x%04x (schermo), %s", e->vendor_id, e->device_id, e->class_id,
+        e->bar_mb ? "con le BAR, senza driver" : "senza registri");
 }
 
 static const Property esca_properties[] = {
-    DEFINE_PROP_UINT32("id", HmlEsca, device_id, 0x0bad),   /* un ID che nessun driver conosce */
+    DEFINE_PROP_UINT32("device-id", HmlEsca, device_id, 0x0bad),   /* un ID che nessun driver conosce («id» è il nome di QEMU) */
+    DEFINE_PROP_UINT32("vendor", HmlEsca, vendor_id, 0x8086),
+    DEFINE_PROP_UINT32("classe", HmlEsca, class_id, 0x0380),
+    DEFINE_PROP_UINT32("bar-mb", HmlEsca, bar_mb, 0),       /* 0 = nessuna BAR, come prima */
 };
 
 static void esca_class_init(ObjectClass *klass, const void *data)
@@ -694,7 +748,8 @@ static void esca_class_init(ObjectClass *klass, const void *data)
     k->device_id = 0x0bad;
     k->class_id = 0x0380;                         /* PCI_CLASS_DISPLAY_OTHER */
     k->realize = esca_realize;
-    dc->desc = "dispositivo PCI Intel di classe schermo, vuoto (solo prove dell'audio HDMI), per HackMate-Live";
+    k->config_write = esca_config_write;
+    dc->desc = "dispositivo PCI di classe schermo, vuoto (prove dell'audio HDMI, scheda dedicata senza driver), per HackMate-Live";
     device_class_set_props(dc, esca_properties);
 }
 

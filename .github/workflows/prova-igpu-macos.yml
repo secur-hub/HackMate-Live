@@ -45,6 +45,11 @@ on:
         type: choice
         options: ["64", "32", "32-corretta"]
         default: "64"
+      portatile:
+        description: "Solo per kbl (A43): un altro portatile con la stessa finta grafica. hd520-1366 = HD 520 di Skylake (8086:1916, rev 07: HMLGraficaIntel la presenta come 5916) con un pannello eDP 1366x768; hd520-1366-radeon = in più una Radeon R5 M330 finta senza driver (1002:6660, classe 0x0380, BAR da 256 MB a 32 bit, dietro una porta PCIe), come un Lenovo ideapad 300; hd520-1080-radeon = lo stesso con un pannello 1920x1080"
+        type: choice
+        options: ["no", hd520-1366, hd520-1366-radeon, hd520-1080-radeon]
+        default: "no"
       rete:
         description: "Rete Ethernet di Anathema: true = M27_NET=1 con una Intel 82574L finta (e1000e di QEMU, stesso driver delle I219); realtek = in più M27_NET_RE=1 con una RTL8111H finta (rtl8168 del QEMU di Anthem, dietro una porta PCIe); killer = in più M27_NET_ALC=1 con una Killer E2400 finta (ar8171 di Anthem). realtek e killer usano il QEMU di Anthem con la finta grafica (tools/ricerca-desktop/a39/Dockerfile)"
         type: choice
@@ -135,6 +140,7 @@ jobs:
       MODELLO_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'skl' || github.event.inputs.modello || 'cfl' }}
       HDMI_CHIAVETTA: ${{ github.event.inputs.modello == 'kbl' && 'no' || github.event.inputs.uscita_hdmi || 'B' }}
       MEMORIA: ${{ github.event.inputs.memoria || '64' }}
+      PORTATILE: ${{ github.event.inputs.portatile || 'no' }}
       RETE: ${{ github.event.inputs.rete == 'true' && '1' || github.event.inputs.rete == 'realtek' && 're' || github.event.inputs.rete == 'killer' && 'alc' || '0' }}
       CHIPSET: ${{ github.event.inputs.chipset || 'a170' }}
       METAL: ${{ github.event.inputs.metal || 'no' }}
@@ -159,6 +165,7 @@ jobs:
         run: |
           [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
           [ "$MEMORIA" = 64 ] || [ "$MODELLO $PIATTAFORMA" = "kbl 59160000" ] || { echo "::error::memoria=$MEMORIA vale solo con modello=kbl e la piattaforma 59160000."; exit 1; }
+          [ "$PORTATILE" = no ] || [ "$MODELLO" = kbl ] || { echo "::error::portatile=$PORTATILE vale solo con modello=kbl."; exit 1; }
           echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
           if grep -q AuthenticAMD /proc/cpuinfo; then qui=amd; else qui=intel; fi
           # amd: un EPYC simulato (le correzioni di Anathema per la macchina virtuale sono provate così);
@@ -177,7 +184,7 @@ jobs:
           fi
           if [ "$TENTATIVO" -lt 6 ]; then
             gh workflow run prova-igpu-macos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f licenze_apple=AGREE \
-              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f chipset="$CHIPSET" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f audio="$AUDIO" -f strada="${{ github.event.inputs.strada || 'ricerca' }}" -f codec_analogico="${{ github.event.inputs.codec_analogico || 'alc892' }}" \
+              -f copia_da="$COPIA_DA" -f minuti="$MINUTI" -f lspcon="$LSPCON" -f traccia="${{ github.event.inputs.traccia || 'no' }}" -f schermo="$SCHERMO" -f argomenti="$ARGOMENTI" -f piattaforma="$PIATTAFORMA" -f modello="$MODELLO" -f memoria="$MEMORIA" -f portatile="$PORTATILE" -f uscita_hdmi="${{ github.event.inputs.uscita_hdmi || 'B' }}" -f presa_hdmi="${{ github.event.inputs.presa_hdmi || 'B' }}" -f rete="${{ github.event.inputs.rete || 'false' }}" -f chipset="$CHIPSET" -f metal="$METAL" -f processore="$PROCESSORE" -f cpu_qemu="$CPU_A_MANO" -f audio="$AUDIO" -f strada="${{ github.event.inputs.strada || 'ricerca' }}" -f codec_analogico="${{ github.event.inputs.codec_analogico || 'alc892' }}" \
               -f cpu="$CPU_PROVA" -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina $qui, ne serve una $PROCESSORE: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else
@@ -240,7 +247,7 @@ jobs:
           rustup target add x86_64-unknown-uefi >/dev/null
           (cd tools/simulatore-igpu/gop && cargo build -q --release)
           python3 -I tools/simulatore-igpu/crea-rom.py tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi /work/hml-gop.rom \
-            8086 "$(case "$MODELLO" in skl) echo 1912;; kbl) echo 5916;; *) echo 3EA5;; esac)"
+            8086 "$(case "$MODELLO" in skl) echo 1912;; kbl) [ "$PORTATILE" = no ] && echo 5916 || echo 1916;; *) echo 3EA5;; esac)"
           # rete realtek/killer o il chipset serie 200: il QEMU di Anthem (rtl8168, ar8171, intel-hda con device-id) con la
           # stessa finta grafica e gli stessi codec finti; altrimenti quello di sempre
           if [ "$RETE" = re ] || [ "$RETE" = alc ] || [ "$CHIPSET" = a2f0 ]; then
@@ -525,6 +532,15 @@ jobs:
             kbl) IGD="monitor=A,stolen=${MEMORIA%%-*}" ;;
             *) IGD="vbt=/work/vbt/vbt-nuc8.bin,lspcon=$LSPCON" ;;
           esac
+          # portatile (A43): HD 520 (1916) con il suo pannello e, con -radeon, la scheda dedicata senza driver dietro una
+          # porta PCIe del chipset (00:1d.0, bus 1), come sui portatili Skylake con una Radeon
+          DGPU=
+          case "$PORTATILE" in
+            hd520-1366*) IGD="$IGD,device=0x1916,pannello=1366x768" ;;
+            hd520-1080*) IGD="$IGD,device=0x1916,pannello=1920x1080" ;;
+          esac
+          case "$PORTATILE" in *-radeon) DGPU="-device pcie-root-port,id=rpg,chassis=2,slot=2,addr=1d.0 -device hml-pci-esca,bus=rpg,vendor=0x1002,device-id=0x6660,classe=0x0380,bar-mb=256" ;; esac
+          echo "portatile: $PORTATILE ($IGD; ${DGPU:-nessuna scheda dedicata})"
           # audio: la grafica con i registri audio, il controller HDA del chipset (con l'ID del PC vero) a 00:1b.0 e il
           # codec HDMI all'indirizzo 2; quello che arriva al monitor finisce in /work/hdmi.wav
           HDA=
@@ -578,7 +594,7 @@ jobs:
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
               -device "hml-igd,id=igd,addr=02.0,modello=$MODELLO,$IGD$TRACCIA$IGD_EXTRA" \
               -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
-              -m 8G -smp "${SMP_QEMU:-1}" $VGA -serial file:/work/serial.log $NET $HDA \
+              -m 8G -smp "${SMP_QEMU:-1}" $VGA -serial file:/work/serial.log $NET $HDA $DGPU \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
               -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
               2> /work/igd.log || true
@@ -688,6 +704,12 @@ jobs:
             echo "== più processori: programmi in crash"
             sudo cat serial-giro*.log serial.log 2>/dev/null | grep -aE "m27aot-crash\[|Segmentation|EXC_BAD|abort\(\)|_dispatch_alloc" | awk '!s[$0]++' | cut -c1-300 | head -40 || true
             echo "== più processori: QEMU, processori virtuali all'ultimo minuto"; sudo cat cpu-tutte.txt 2>/dev/null | grep -v "^QEMU\|^(qemu)" | head -20 || true
+          fi
+          if [ "$PORTATILE" != no ]; then
+            echo "== portatile (A43): la finta grafica e la scheda dedicata finta (chi la tocca)"
+            grep -a "pronta\|firmware:\|esca" igd.log | awk '!s[$0]++' | cut -c1-300 | head -80 || true
+            echo "== portatile: kernel (identità della grafica, scheda AMD, IONDRV, AnathemaFB, PCI)"
+            grep -aiE "HMLGraficaIntel|1002|6660|radeon|AMD|IONDRV|AnathemaFB|anfb|pci configuration|PCI0|rpg|bridge" serial.log | awk '!s[$0]++' | cut -c1-300 | head -80 || true
           fi
           echo "== kernel: errori"; grep -aiE "panic|backtrace|fault|assert" serial.log | head -40
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220

@@ -237,6 +237,8 @@ struct HmlIgd {
     bool trace;                /* scrive le letture e scritture dei registri dello schermo (una volta per valore) */
     bool trace_gt;             /* come trace, ma per la parte 3D/GT (tutto ciò che non è schermo) */
     char *model;               /* cfl (predefinito: Iris Plus 655 dei NUC8), skl (HD 530 di un PC Skylake) o kbl (HD 620) */
+    char *panel;               /* solo kbl: pannello= (1920x1280 predefinito, 1366x768, 1920x1080: hml_kbl_panels) */
+    uint32_t device_prop;      /* solo kbl: device= un altro ID PCI (0x1916, HD 520 di Skylake); 0 = 0x5916 */
     bool skl;
     bool kbl;                  /* portatile Kaby Lake: pannello eDP sull'uscita A. Mai insieme a skl */
     uint32_t stolen_mb;        /* «memoria rubata», dove il firmware tiene l'immagine dello schermo: 64 MB (o 32, solo kbl) */
@@ -808,7 +810,7 @@ static void gmbus3_write(HmlIgd *s, uint32_t v)
  * già addestrato), in LS è HDMI. Il driver UEFI della scheda (gop/) lo chiede scrivendo (larghezza<<16)|altezza. */
 static void firmware_plane(HmlIgd *s, int w, int h)
 {
-    W(s, PLANE_STRIDE(0), (w * 4) / 64);
+    W(s, PLANE_STRIDE(0), (w * 4 + 63) / 64);                           /* righe di 64 byte: 1366 -> 1376 punti */
     W(s, PLANE_OFFSET(0), 0);
     W(s, 0x7018C, 0);                                                    /* PLANE_POS */
     W(s, 0x70190, ((h - 1) << 16) | (w - 1));                            /* PLANE_SIZE */
@@ -1088,6 +1090,8 @@ static uint32_t reg_read_raw(HmlIgd *s, uint32_t off)
     case FORCEWAKE_ACK_MEDIA:   return R(s, FORCEWAKE_MEDIA) & 0xffff;
     case FORCEWAKE_ACK_BLITTER: return R(s, FORCEWAKE_BLITTER) & 0xffff;
     case GT_THREAD_STATUS:      return 0;
+    case FW_MODESET:            /* solo kbl: il driver UEFI (gop/) legge qui la misura del pannello */
+        return s->kbl ? ((uint32_t)HML_KBL_HACTIVE << 16) | HML_KBL_VACTIVE : 0;
     case 0x941C:                return 0;          /* GDRST: il reset è già finito */
     /* fusibili della Iris Plus 655 (GT3e): 2 slice, 3 subslice ciascuna (la quarta spenta), 8 EU ognuna = 48 EU;
      * della HD 530 e della HD 620 (GT2): 1 slice, 24 EU */
@@ -2734,6 +2738,20 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     }
     skl_model = s->skl;
     kbl_model = s->kbl;
+    if (s->panel && *s->panel) {
+        size_t i;
+        for (i = 0; i < ARRAY_SIZE(hml_kbl_panels) && strcmp(s->panel, hml_kbl_panels[i].res); i++) {
+        }
+        if (!s->kbl || i == ARRAY_SIZE(hml_kbl_panels)) {
+            error_setg(errp, "hml-igd: pannello=%s: solo con modello=kbl, 1920x1280, 1366x768 o 1920x1080", s->panel);
+            return;
+        }
+        hml_kbl_panel = &hml_kbl_panels[i];
+    }
+    if (s->device_prop && (!s->kbl || (s->device_prop != 0x5916 && s->device_prop != 0x1916))) {
+        error_setg(errp, "hml-igd: device=0x%x: solo con modello=kbl, 0x5916 o 0x1916", s->device_prop);
+        return;
+    }
     s->xres = s->xres != RES_AUTO ? s->xres : s->kbl ? HML_KBL_HACTIVE : 1920;
     s->yres = s->yres != RES_AUTO ? s->yres : s->kbl ? HML_KBL_VACTIVE : 1080;
     if (s->stolen_mb != 64 && !(s->kbl && s->stolen_mb == 32)) {
@@ -2792,11 +2810,13 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     }
 
     pci_config_set_vendor_id(dev->config, 0x8086);
-    pci_config_set_device_id(dev->config, s->kbl ? HML_KBL_DEVICE_ID : s->skl ? 0x1912 : 0x3EA5);
+    pci_config_set_device_id(dev->config, s->kbl ? (s->device_prop ? s->device_prop : HML_KBL_DEVICE_ID) :
+                             s->skl ? 0x1912 : 0x3EA5);
     pci_config_set_class(dev->config, PCI_CLASS_DISPLAY_VGA);
     pci_set_word(dev->config + PCI_SUBSYSTEM_VENDOR_ID, s->kbl ? HML_KBL_SUBVENDOR_ID : 0x8086);
     pci_set_word(dev->config + PCI_SUBSYSTEM_ID, s->kbl ? HML_KBL_SUBDEVICE_ID : s->skl ? 0x2212 : 0x2074);
-    pci_set_byte(dev->config + PCI_REVISION_ID, s->kbl ? HML_KBL_REVISION : s->skl ? 0x06 : 0x01);   /* stepping di serie */
+    pci_set_byte(dev->config + PCI_REVISION_ID, s->kbl ? (s->device_prop == 0x1916 ? 0x07 : HML_KBL_REVISION) :
+                 s->skl ? 0x06 : 0x01);   /* stepping di serie (HD 520 dei portatili Skylake: 07) */
     pci_set_byte(dev->config + PCI_INTERRUPT_PIN, 1);
     /* GGC: GTT da 8 MiB (GGMS=3), 64 MiB di memoria riservata (GMS=2; 1 = 32 MiB, stolen=32), VGA spenta */
     pci_set_word(dev->config + 0x50, ((s->stolen_mb / 32) << 8) | (3 << 6) | (1 << 1));
@@ -2832,8 +2852,10 @@ static void hml_igd_realize(PCIDevice *dev, Error **errp)
     }
     timer_mod(s->vblank, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 60);
     if (s->kbl) {
-        SAY("8086:%04X pronta (HD 620, Kaby Lake): monitor sull'uscita A, pannello interno eDP, %u MB di memoria riservata",
-            HML_KBL_DEVICE_ID, s->stolen_mb);
+        SAY("8086:%04X pronta (%s): monitor sull'uscita A, pannello interno eDP %dx%d, %u MB di memoria riservata",
+            s->device_prop ? s->device_prop : HML_KBL_DEVICE_ID,
+            s->device_prop == 0x1916 ? "HD 520, Skylake" : "HD 620, Kaby Lake", HML_KBL_HACTIVE, HML_KBL_VACTIVE,
+            s->stolen_mb);
         return;
     }
     SAY("8086:%04X pronta (%s): monitor sull'uscita %c, LSPCON %s all'avvio (%s)", s->skl ? 0x1912 : 0x3EA5,
@@ -2863,6 +2885,8 @@ static void hml_igd_exit(PCIDevice *dev)
 static const Property hml_igd_properties[] = {
     DEFINE_PROP_STRING("vbt", HmlIgd, vbt_file),
     DEFINE_PROP_STRING("modello", HmlIgd, model),
+    DEFINE_PROP_STRING("pannello", HmlIgd, panel),                     /* solo kbl: 1920x1280, 1366x768, 1920x1080 */
+    DEFINE_PROP_UINT32("device", HmlIgd, device_prop, 0),              /* solo kbl: 0x1916 = HD 520 (Skylake) */
     DEFINE_PROP_STRING("edid", HmlIgd, edid_file),
     DEFINE_PROP_STRING("lspcon", HmlIgd, lspcon_mode_prop),
     DEFINE_PROP_STRING("monitor", HmlIgd, monitor_port),
