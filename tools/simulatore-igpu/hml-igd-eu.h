@@ -24,6 +24,8 @@
  * Si include da hml-igd.c dopo hml-igd-3d.h, con HML_EU definito.
  */
 
+#include <float.h>
+
 #define EU_MAXINS     32768          /* istruzioni per kernel fino a 256 KB; oltre (eu-kernel > 262144, F21) 1 ogni 8 byte */
 #define EU_MAXVERT    4096           /* vertici per disegno eseguiti dal VS */
 #define EU_VUE        64             /* posti da 128 bit nella VUE */
@@ -750,6 +752,7 @@ typedef struct EuThr {
     uint64_t trace;                 /* eu-traccia (F18): hash del kernel seguito, 0 = niente */
     int trace_n;
     bool masc;                      /* eu-maschere=on (F20): ce0 aggiornato a ogni istruzione */
+    bool alt;                       /* eu-alt=on (F25): modo dei float «alternativo» chiesto dallo stato del VS o del PS */
 } EuThr;
 
 static uint16_t eu_f2h(float f)
@@ -869,6 +872,9 @@ static inline double eu_imm_f(const EuOp *o, int ch)
 static inline double eu_getf(const EuThr *t, const EuOp *o, int ch)
 {
     double v = o->file == EU_O_IMM ? eu_imm_f(o, ch) : eu_rawf(eu_ptr(t, o, ch), o->type);
+    if (t->alt && !isfinite(v)) {                               /* ALT: niente infiniti né NaN, il più grande float */
+        v = isnan(v) ? FLT_MAX : v > 0 ? FLT_MAX : -FLT_MAX;
+    }
     if (o->mod & 1) {
         v = fabs(v);
     }
@@ -929,6 +935,10 @@ static inline void eu_putf(EuThr *t, const EuOp *d, int ch, double v, int sat)
 {
     uint8_t *p = eu_dptr(t, d, ch);
     if (d->type == EU_F || d->type == EU_HF) {
+        if (t->alt && !(fabs(v) <= FLT_MAX)) {                   /* ALT (PRM vol. 7, «Floating-Point Modes»): un risultato
+                                                                 * troppo grande, infinito o NaN diventa ±Fmax */
+            v = isnan(v) ? FLT_MAX : v > 0 ? FLT_MAX : -FLT_MAX;
+        }
         if (sat) {
             v = !(v > 0) ? 0 : v > 1 ? 1 : v;
         }
@@ -1188,7 +1198,7 @@ static uint32_t *eu_slowstat;
 
 static void eu_alu(EuThr *t, const EuIns *in, uint32_t em, uint32_t pm)
 {
-    if (in->fastf) {
+    if (in->fastf && !t->alt) {
         eu_alu_fast(t, in, em, pm);
         return;
     }
@@ -1557,6 +1567,20 @@ static void eu_set_masc(EuThr *t, bool on, uint32_t dmask)
         memcpy(t->r + EU_R_SR + 8, &dmask, 4);
         memcpy(t->r + EU_R_SR + 12, &t->disp, 4);
         memcpy(t->r + EU_R_CE, &t->disp, 4);
+    }
+}
+
+/* eu-alt=on (F25): il modo dei float del thread dal bit 16 della DW3 di 3DSTATE_VS/3DSTATE_PS (0 IEEE, 1 alternativo),
+ * anche in cr0.0 bit 0. In ALT niente infiniti né NaN: ±Fmax al loro posto (così 1/0 * 0 = 0 e non NaN). Spento: come
+ * prima (cr0 a zero, IEEE). Conta sempre i thread che lo chiedono. */
+static void eu_set_alt(EuThr *t, bool on, uint32_t dw3, uint64_t *count)
+{
+    bool want = (dw3 >> 16) & 1;
+    *count += want;
+    t->alt = on && want;
+    if (on) {
+        uint32_t cr = t->alt ? 1 : 0;
+        memcpy(t->r + EU_R_CR, &cr, 4);
     }
 }
 
@@ -1976,6 +2000,7 @@ typedef struct Eu {
     GHashTable *miss;               /* inventario: mancanza -> numero di kernel che ce l'hanno */
     EuThr *thr;
     uint64_t draws, done, fallback, vs_thr, ps_thr, pixels, prims, ns, ns_vs, ns_ps, aborted, rt_writes, samples;
+    uint64_t alt_vs, alt_ps;        /* F25: thread con il bit «Floating Point Mode» (DW3 bit 16) = alternativo */
     uint64_t rt_reads, vs_off;
     uint64_t steps, culled, budget;
     uint32_t nprog_vs, nprog_ps, bad_vs, bad_ps, said_bad, said_draws;
@@ -3842,6 +3867,7 @@ static int eu_vs(EuDraw *dw, const EuProg *p, int base, int cnt, uint32_t (*attr
     }
     t->disp = (1u << cnt) - 1;
     eu_set_masc(t, dw->s->eu_masc, t->disp);
+    eu_set_alt(t, dw->s->eu_alt, st->vs[3], &e->alt_vs);
     t->width = 8;
     t->stage = 0;
     t->err = NULL;
@@ -3859,8 +3885,11 @@ static int eu_vs(EuDraw *dw, const EuProg *p, int base, int cnt, uint32_t (*attr
         t->trace_n = 0;
         const uint32_t *cs = st->const_vs;
         SAY("eu traccia %016" PRIx64 " t0: VS %016" PRIx64 " SIMD8, vertici %d, GRF dati %d, costanti fino a r%d (lunghezze "
-            "%08x %08x, buffer %08x%08x %08x%08x), attributi %d da %d; il primo registro degli attributi r%d",
-            dw->vs_trace, p->hash, cnt, grf, r - 1, cs[1], cs[2], cs[4], cs[3], cs[6], cs[5], 2 * rl, 2 * ro, r);
+            "%08x %08x, buffer %08x%08x %08x%08x), attributi %d da %d; il primo registro degli attributi r%d; modo dei "
+            "float VS %s, PS %s (3DSTATE_VS DW3 %08x, 3DSTATE_PS DW3 %08x)%s",
+            dw->vs_trace, p->hash, cnt, grf, r - 1, cs[1], cs[2], cs[4], cs[3], cs[6], cs[5], 2 * rl, 2 * ro, r,
+            (st->vs[3] >> 16) & 1 ? "ALT" : "IEEE", (st->ps[3] >> 16) & 1 ? "ALT" : "IEEE", st->vs[3], st->ps[3],
+            t->alt ? ", eseguito in ALT (eu-alt=on)" : "");
         for (int i = 0; i < MIN(r + 8 * rl, 40); i++) {
             eu_trace_reg(t, "ingresso", i);
         }
@@ -4001,6 +4030,7 @@ static void eu_ps_thread(EuDraw *dw, EuPs *ps, const EuVtx *v[3], const float bc
     }
     t->disp = disp;
     eu_set_masc(t, dw->s->eu_masc, dw->cov & disp);
+    eu_set_alt(t, dw->s->eu_alt, dw->st->ps[3], &e->alt_ps);
     t->width = W;
     t->stage = 1;
     t->err = NULL;
@@ -4619,6 +4649,8 @@ static void eu_report(HmlIgd *s, uint32_t secs)
         return;
     }
     e->last_said = e->draws;
+    SAY("d3d eu %us: F25: thread con il modo dei float alternativo (DW3 bit 16): VS %" PRIu64 " di %" PRIu64 ", PS %" PRIu64
+        " di %" PRIu64 "; eu-alt=%s", secs, e->alt_vs, e->vs_thr, e->alt_ps, e->ps_thr, s->eu_alt ? "on" : "off");
     SAY("d3d eu %us: 3DPRIMITIVE %" PRIu64 ": eseguiti con gli shader %" PRIu64 ", alla strada di disegno-3d %" PRIu64
         "; thread VS %" PRIu64 " PS %" PRIu64 " (PS interrotti %" PRIu64 "), triangoli %" PRIu64 " (scartati %" PRIu64
         "), disegni fermati per tempo %" PRIu64 "; punti scritti %" PRIu64 ", scritture RT %" PRIu64 ", letture RT %"

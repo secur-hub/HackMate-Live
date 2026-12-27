@@ -275,6 +275,7 @@ struct HmlIgd {
      * subspan, ce0 = canali attivi, invece di zero), eu-superficie=FMT:FMT (chi scrive e chi legge le superfici di quei
      * formati, righe «eu traccia superficie», solo numeri) */
     bool eu_masc;
+    bool eu_alt;                   /* eu-alt=on (F25): modo dei float alternativo quando lo chiede lo stato del VS/PS */
     char *eu_sup;
     /* F21 (spento di base): ppgtt-64k=on. Con il bit IPS (11) di una PDE la tabella delle pagine resta di 512 voci da
      * 4 KiB e l'hardware Gen9 usa solo le voci 0, 16, 32, ... (voce 16*k per la pagina da 64 KiB numero k = VA[20:16]),
@@ -2989,6 +2990,7 @@ static const Property hml_igd_properties[] = {
     DEFINE_PROP_BOOL("ppgtt-64k", HmlIgd, pt64, false),                /* F21: pagine da 64 KiB con la voce 16*k (Gen9) */
     DEFINE_PROP_STRING("storia-scritture", HmlIgd, sw_spec),           /* F25: chi scrive una zona (0xVA:LEN/f0xFIS/vs) */
     DEFINE_PROP_BOOL("mi-esegui", HmlIgd, mi_exec, false),             /* F25: LRM, LRR, MATH, COPY_MEM_MEM, SDI lunghi */
+    DEFINE_PROP_BOOL("eu-alt", HmlIgd, eu_alt, false),                 /* F25: float ALT se VS/PS lo chiedono (DW3 bit 16) */
     DEFINE_PROP_BOOL("inventario", HmlIgd, inv, false),               /* F9: che cosa arriva ai motori (righe «inv») */
     DEFINE_PROP_BOOL("blitter", HmlIgd, blit, false),                  /* F9: XY_SRC_COPY/FAST_COPY/COLOR_BLT eseguiti */                /* prova: disegna i 3DPRIMITIVE (hml-igd-3d.h) */
     DEFINE_PROP_BOOL("attribuzione", HmlIgd, d3attr, false),           /* F12: chi scrive i punti dello schermo (righe «a3d») */

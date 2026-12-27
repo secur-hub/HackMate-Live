@@ -35,7 +35,7 @@ typedef struct { int x; } AddressSpace, MemoryRegion;
 static uint8_t *mem;
 
 typedef struct HmlIgd {
-    bool d3d, eu, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr, eu_lod, eu_salti, eu_masc;
+    bool d3d, eu, d3attr, d3clr9, d3mask, d3ds, d3copy, d3grad, d3texc, d3yuv, d3rtr, eu_lod, eu_salti, eu_masc, eu_alt;
     uint32_t eu_tempo, eu_kmax;
     char *eu_trace, *eu_sup;
     struct D3 *d3;
@@ -1262,6 +1262,38 @@ static void prova_lod(void)
               "eu-kernel=1048576: kernel di più di 256 KB eseguito");
 }
 
+/* F25, eu-alt=on: con il bit 16 della DW3 di 3DSTATE_VS (modo dei float alternativo) math inv di 0 dà il float più
+ * grande e non l'infinito, e 0 per quel valore dà 0 e non NaN (il VS d8e2add6fe035368 del riquadro fa 1/0 e poi lo
+ * moltiplica per gli zeri della sua matrice); cr0.0 bit 0 dice ALT. Spento, o con il bit a 0: IEEE come prima. */
+static void prova_alt(void)
+{
+    static EuThr th;
+    EuOp d = { .file = EU_O_REG, .type = EU_F }, z = { .file = EU_O_REG, .type = EU_F };
+    for (int ch = 0; ch < 32; ch++) {
+        d.off[ch] = (uint16_t)(32 * 10 + 4 * (ch & 7));
+        z.off[ch] = (uint16_t)(32 * 11 + 4 * (ch & 7));
+    }
+    for (int k = 0; k < 4; k++) {
+        bool on = k & 1, bit = k & 2;
+        uint64_t n = 0;
+        memset(th.r, 0, EU_R_SIZE);
+        eu_set_alt(&th, on, bit ? 1u << 16 : 0, &n);
+        eu_putf(&th, &d, 0, eu_math(1, eu_getf(&th, &z, 0), 0), 0);   /* r10.0 = 1 / r11.0 (= 0) */
+        float inv, prod;
+        memcpy(&inv, th.r + 32 * 10, 4);
+        eu_putf(&th, &d, 1, eu_getf(&th, &z, 1) * eu_getf(&th, &d, 0), 0); /* r10.1 = 0 * r10.0 */
+        memcpy(&prod, th.r + 32 * 10 + 4, 4);
+        uint32_t cr;
+        memcpy(&cr, th.r + EU_R_CR, 4);
+        bool alt = on && bit;
+        printf("    eu-alt=%s, DW3 bit 16=%d: 1/0 = %g, 0 * (1/0) = %g, cr0 = %u, contati %" PRIu64 "\n", on ? "on " : "off",
+               bit, inv, prod, cr, n);
+        controlla(alt ? inv == FLT_MAX && prod == 0 && cr == 1 : isinf(inv) && isnan(prod) && cr == 0,
+                  alt ? "eu-alt: in ALT 1/0 = Fmax e 0 * Fmax = 0" : "eu-alt: in IEEE 1/0 = inf e 0 * inf = NaN");
+        controlla(n == (uint64_t)bit, "eu-alt: thread che chiedono ALT contati");
+    }
+}
+
 int main(void)
 {
     if (getenv("PROVA_EU_TEMPO")) {
@@ -1322,6 +1354,7 @@ int main(void)
                   "eu-superficie: render target seguito, disegni e punti contati, righe «eu traccia superficie»");
     }
     prova_lod();
+    prova_alt();
     if (errori) {
         printf("PROVA EU: %d errori\n", errori);
         return 1;
