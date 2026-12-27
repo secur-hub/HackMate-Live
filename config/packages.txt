@@ -44,6 +44,7 @@ wpa_supplicant
 iw
 ca-certificates
 curl
+openssl          # hml-salva-vbios: la VBIOS di una scheda AMD si salva solo cifrata
 
 # --- Hardware e dischi -----------------------------------------------------
 util-linux-misc
