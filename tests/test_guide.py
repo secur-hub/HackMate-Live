@@ -1287,10 +1287,11 @@ class GuideFlow(unittest.TestCase):
         hana.macos_login = lambda: login
         hana.intel_plan = lambda: dict(intel or {})
         hana.intel_state = lambda: dict(intel_on or {})
-        hana.intel_ready = lambda plan, network=False, metal=False, audio="": bool(plan) and ready
-        # («gl» in fondo solo con l'OpenGL accelerato)
-        hana.start_intel = lambda plan, network=False, licenses=False, metal=False, audio="", opengl=False: (
-            calls.append(("intel", plan["model"], network, licenses, metal, audio) + (("gl",) if opengl else ())),
+        hana.intel_ready = lambda plan, network=False, metal=False, audio="", laptop=None: bool(plan) and ready
+        # («gl» in fondo solo con l'OpenGL accelerato, «portatile» solo quando la guida sceglie i driver da portatile)
+        hana.start_intel = lambda plan, network=False, licenses=False, metal=False, audio="", opengl=False, laptop=None: (
+            calls.append(("intel", plan["model"], network, licenses, metal, audio) + (("gl",) if opengl else ())
+                         + ((("portatile", laptop),) if laptop is not None else ())),
             (True, ""))[1]
         hana.remove_intel = lambda: (calls.append(("intel-via",)), (True, "Driver Intel tolti"))[1]
         hana.cpu_disks = lambda: [dict(d) for d in cpu_disks or []]
@@ -1390,7 +1391,7 @@ class GuideFlow(unittest.TestCase):
             await pilot.press("down", "down", "enter")
             await pilot.pause(0.3)
         calls = self._intel(steps, intel=self.FRIEND, stick=True, ready=True)
-        self.assertIn(("intel", "skl", "0", False, False, ""), calls)
+        self.assertIn(("intel", "skl", "0", False, False, "", ("portatile", "0")), calls)
 
     def test_friend_pc_without_metal_keeps_network_and_sound(self):
         async def steps(app, pilot):
@@ -1419,10 +1420,11 @@ class GuideFlow(unittest.TestCase):
             seen["count"] = app.screen.query_one("#choices").option_count
             await pilot.press("down", "enter")
             await pilot.pause(0.3)
-        calls = self._intel(steps, intel=dict(self.INTEL, network="", wifi="24fd"), ready=True)
-        self.assertEqual(seen["count"], 5, "with and without Metal, with and without Wi-Fi, or nothing")
+        # intel_plan() dà già network="wifi" con una Wi-Fi da itlwm: la guida la aggiunge da sola, come la rete via cavo
+        calls = self._intel(steps, intel=dict(self.INTEL, network="wifi", network_id="", wifi="24fd"), ready=True)
+        self.assertEqual(seen["count"], 4, "with or without Metal, graphics only, or nothing")
         self.assertIn("mai provato su macOS 27 con una scheda vera", seen["choice"])
-        self.assertIn(("intel", "skl", "wifi", False, True), calls)
+        self.assertIn(("intel", "skl", "wifi", False, False, ""), calls)
 
     def _wifi_write(self, steps):
         """«Installa su un disco» with the Wi-Fi in the loader; steps(app, pilot) answers the Wi-Fi questions."""
@@ -1512,7 +1514,7 @@ class GuideFlow(unittest.TestCase):
                                               metal="never"))
         self.assertIn("mai stati provati", seen["choice"])
         self.assertIn("non è mai stato provato", " ".join(seen["choice"].split()))
-        self.assertEqual(seen["count"], 2, "no network card, no sound: no «graphics only» either")
+        self.assertEqual(seen["count"], 3, "laptop: «graphics only» leaves the laptop drivers out")
         self.assertIn("serve AGREE", seen["end"])
         self.assertFalse([c for c in calls if c[0] == "intel"])
 
