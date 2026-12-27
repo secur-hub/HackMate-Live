@@ -608,6 +608,36 @@ class IntelDrivers(Build):
                                      ("ioaudiohda", "Realtek ALC887") if audio else ("", ""))
                     self.assertEqual(plan["hdmi"], "CD", "the outputs still come from the BIOS table")
 
+    def test_nuc8_plan_has_the_intel_network(self):
+        """The NUC8 (8086:3EA5 with an I219-V 8086:15BE): intel_plan() reads the PCI bus and puts HML_RETE=1."""
+        from hwprobe import igpu
+        root = self.tmp / "nuc8"
+        for slot, ids in (("0000:00:02.0", ("0x8086", "0x3ea5", "0x030000")),
+                          ("0000:00:1f.6", ("0x8086", "0x15be", "0x020000"))):
+            d = root / "sys/bus/pci/devices" / slot
+            d.mkdir(parents=True)
+            for name, value in zip(("vendor", "device", "class"), ids):
+                (d / name).write_text(value + "\n")
+        real_eth = igpu.ethernet_anathema
+        saved = igpu.collect, igpu.is_laptop, igpu.ethernet_anathema, hana._audio_plan, hana._avx2, hana.script_dir
+        self.addCleanup(lambda: ([setattr(igpu, k, v) for k, v in zip(("collect", "is_laptop", "ethernet_anathema"),
+                                                                     saved)],
+                                 setattr(hana, "_audio_plan", saved[3]), setattr(hana, "_avx2", saved[4]),
+                                 setattr(hana, "script_dir", saved[5])))
+        igpu.collect = lambda r="/", mem="/dev/mem": {"gpu": {"device": "0x3ea5"}, "errors": [], "stolen_mb": 64}
+        igpu.is_laptop = lambda r="/": False
+        igpu.ethernet_anathema = lambda r="/": real_eth(str(root))
+        hana._audio_plan, hana._avx2 = lambda: {}, lambda: True
+        src = self.tmp / "script"
+        (src / "intel").mkdir(parents=True)
+        (src / "intel/chiavetta-intel.sh").write_text("")
+        hana.script_dir = lambda: src
+        plan = hana.intel_plan()
+        self.assertEqual((plan["model"], plan["network"], plan["network_id"]), ("cfl", "1", "8086:15be"))
+        self.assertEqual(plan["metal"], "desktop")
+        self.assertTrue(hana.start_intel(plan, plan["network"], licenses=True, metal=True)[0])
+        self.assertEqual(self.popen[-1][1]["env"]["HML_RETE"], "1")
+
     def test_friend_pc_variant_reaches_the_script(self):
         ok, msg = hana.start_intel(self.FRIEND, self.FRIEND["network"], licenses=True, metal=True,
                                    audio=self.FRIEND["audio"])

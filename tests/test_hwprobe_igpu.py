@@ -372,6 +372,19 @@ class TahoeDriver(unittest.TestCase):
         self.assertEqual(igpu.ethernet_anathema(str(self.root)), {"driver": "em", "rete": "1", "id": "8086:15b8"})
         self.assertEqual(igpu.ethernet_em(str(self.root)), "15b8")
 
+    def test_nuc8_ethernet_goes_with_the_intel_drivers(self):
+        """NUC8 (Iris Plus 655, 8086:3EA5): its I219-V (15BE, or 15BC on other boards of the series) is AnathemaEM's,
+        so the Intel drivers take the network by themselves (HML_RETE=1)."""
+        for k, v in (("vendor", "0x8086"), ("device", "0x3ea5"), ("class", "0x030000")):
+            self.put(f"bus/pci/devices/0000:00:02.0/{k}", v)
+        self.assertEqual(igpu.tahoe_driver("3ea5", False, "no")["model"], "cfl")
+        for dev in ("15be", "15bc"):
+            with self.subTest(dev=dev):
+                for k, v in (("vendor", "0x8086"), ("device", f"0x{dev}"), ("class", "0x020000")):
+                    self.put(f"bus/pci/devices/0000:00:1f.6/{k}", v)
+                self.assertEqual(igpu.ethernet_anathema(str(self.root)), {"driver": "em", "rete": "1", "id": f"8086:{dev}"})
+                self.assertEqual(igpu.ethernet_em(str(self.root)), dev)
+
     def test_ethernet_ids_are_those_of_anathema(self):
         """The lists match the IOPCIMatch of AnathemaRE and AnathemaALC at the pinned version (when the source is here)."""
         import plistlib
