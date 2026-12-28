@@ -216,10 +216,10 @@ jobs:
           gh run download "$PEZZI" -R "$GITHUB_REPOSITORY" -n wine-office -D pezzi; gh run download "$PEZZI" -R "$GITHUB_REPOSITORY" -n programmi-prove-office -D uscita-prove
           T=tools/office-patch; mkdir p; arrack/engine/mingw/bin/x86_64-w64-mingw32-clang++ -std=c++17 -O1 -static -o p/blocco.exe $T/blocco.cpp -ld3d11 -ldxgi -ld3dcompiler_47 -ldxguid -luuid -luser32
           mv arrack/engine/run p/motore; bash pezzi/monta-office.sh p/motore "$PWD/arrack/engine/wine/Wine Devel.app/Contents/Resources/wine"
-          cp uscita-prove/prove64.exe pezzi/solo-senza-scheda-grafica/opengl-processore.dylib $T/m27/gira.sh $T/m27/aiuto.sh p/; [ ! -f $T/m27/modi.txt ] || cp $T/m27/modi.txt p/
+          cp uscita-prove/prove64.exe pezzi/solo-senza-scheda-grafica/opengl-processore.dylib $T/m27/gira.sh $T/m27/aiuto.sh p/; cp $T/m27/modi*.txt p/ 2>/dev/null || true
           clang -arch x86_64 -mmacosx-version-min=15.0 -O1 -fno-stack-protector -dynamiclib -o p/traccia.dylib $T/m27/traccia.c
           brew list bison >/dev/null 2>&1 || brew install -q bison
-          bash $T/m27/winemac.sh arrack "$PWD/p/motore/lib/wine/x86_64-unix/winemac.so" $T/patches/48-*.patch
+          bash $T/m27/winemac.sh arrack p $T/patches/4[89]-*.patch
           grep -oE '\{"[0-9]{2}-[a-z0-9-]+"' $T/prove.cpp | tr -d '{"' | sort > p/prove.txt; wc -l p/prove.txt
           find p -type f -iname '*steamclient*' -print -delete     # il ponte con Steam non si carica
           COPYFILE_DISABLE=1 tar czf patch-m27.tar.gz --uid 0 --gid 0 --uname root --gname wheel -C p .; ls -l patch-m27.tar.gz
@@ -240,7 +240,7 @@ jobs:
     env:
       COPIA_DA: "51586887077"
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
-      MINUTI: "120"
+      MINUTI: "150"
     steps:
       - uses: actions/checkout@v4
       - name: Computer di prova

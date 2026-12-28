@@ -1,1 +1,1 @@
-avvio:p0 muove:p0 avvio:0:10 muove:0:10 due:0:10 distrugge:0:10 uscite:0:8 uscite-sole:0:8 scambio:0:3 occupata:0:3 molti:0:3 filo:0:3 prove
+muove:0,48:60 due:0,48:60 avvio:0,48:15 distrugge:0,48:15

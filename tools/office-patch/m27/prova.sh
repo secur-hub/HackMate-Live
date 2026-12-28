@@ -20,7 +20,7 @@ i=0; while ! pgrep -x Dock >/dev/null && [ $i -lt 60 ]; do sleep 10; i=$((i + 1)
 pgrep -x Dock >/dev/null && d "scrivania pronta" || d "ERRORE: la scrivania non arriva"
 sleep 20; [ -x /usr/bin/sample ] || d "manca sample"
 /bin/bash "$W/aiuto.sh" "$W" & a=$!
-launchctl asuser 501 sudo -u "$U" -H /bin/bash "$W/gira.sh" "$W" "$W/registri" $(cat "$W/modi.txt" 2>/dev/null) 2>&1 | sed -l 's/^/HMLP | /'
+launchctl asuser 501 sudo -u "$U" -H /bin/bash "$W/gira.sh" "$W" "$W/registri" $(cat "$W/modi-m27.txt" 2>/dev/null || cat "$W/modi.txt" 2>/dev/null) 2>&1 | sed -l 's/^/HMLP | /'
 kill $a; for f in $(ls -t /Users/"$U"/Library/Logs/DiagnosticReports/*wine* 2>/dev/null | head -3); do d "arresto: $(basename "$f")"; done
 tar czf "$W/r.tgz" -C "$W" registri 2>/dev/null; dd if="$W/r.tgz" of="$D" bs=1048576 seek=3072 conv=sync 2>/dev/null; sync
 d "SPENGERE $(date -u +%H:%M:%S)"
