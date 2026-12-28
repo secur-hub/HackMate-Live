@@ -1,0 +1,38 @@
+Titolo:  30-kerberos-senza-krb5
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Il Wine per Mac non contiene Kerberos, perché è compilato senza la libreria krb5. Il servizio di installazione di Office lo cerca
+  all'avvio e senza si ferma. Ora il pacchetto c'è, come su un Windows fuori da un dominio, e risponde sempre «nessuna credenziale».
+
+diff --git a/dlls/kerberos/krb5_ap.c b/dlls/kerberos/krb5_ap.c
+index 71e66ba4c0cbb916f0dbe62752649fe0f9b42a0b..294190977f0c2187030b024644cc471cdc095b57 100644
+--- a/dlls/kerberos/krb5_ap.c
++++ b/dlls/kerberos/krb5_ap.c
+@@ -72,6 +72,12 @@ static const SecPkgInfoW infoW =
+ 
+ static LSA_SECPKG_FUNCTION_TABLE *lsa_funcs;
+ 
++/* Set when this Wine was built without krb5 (as on macOS): the package is there, as on a Windows machine
++ * outside a domain, but there are never any credentials. */
++static BOOL no_krb5;
++#undef KRB5_CALL
++#define KRB5_CALL( func, params ) (no_krb5 ? (NTSTATUS)SEC_E_NO_CREDENTIALS : WINE_UNIX_CALL( unix_ ## func, params ))
++
+ struct cred_handle
+ {
+     UINT64 handle;
+@@ -1374,8 +1380,8 @@ BOOL WINAPI DllMain( HINSTANCE hinst, DWORD reason, void *reserved )
+         DisableThreadLibraryCalls( hinst );
+         if (__wine_init_unix_call())
+         {
+-            ERR( "no Kerberos support\n" );
+-            return FALSE;
++            WARN( "no krb5 library, Kerberos has no credentials\n" );
++            no_krb5 = TRUE;
+         }
+         break;
+ 

@@ -30,6 +30,11 @@ static int t_sicurezza() {      // va per prima: più avanti altre prove possono
     SC_HANDLE m = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT), s = m ? OpenServiceW(m, L"SamSs", SERVICE_QUERY_STATUS) : NULL; SERVICE_STATUS st; SERVE(s && QueryServiceStatus(s, &st));
     printf("     SamSs, stato %lu\n", st.dwCurrentState); SERVE(st.dwCurrentState == SERVICE_RUNNING); return 0;
 }
+/* 30 */
+static int t_kerberos() {       // 16 = Kerberos, 10 = NTLM
+    auto r = FN(LONG (WINAPI *)(WCHAR *, ULONG, void *, void *), "rpcrt4", "RpcServerRegisterAuthInfoW"); LONG n = r(NULL, 10, NULL, NULL), k = r(NULL, 16, NULL, NULL);
+    printf("     registrazione: NTLM %ld, Kerberos %ld\n", n, k); return n || k;
+}
 /* 02 */
 static int t_popup() {
     auto f = FN(BOOL (WINAPI *)(const POINT *, const SIZE *, UINT, RECT *, RECT *), "user32", "CalculatePopupWindowPosition");
@@ -367,7 +372,7 @@ static int t_present1() {
 }
 
 static const struct { const char *n; int (*f)(); } prove[] = {
-    {"29-sicurezza", t_sicurezza},
+    {"29-sicurezza", t_sicurezza}, {"30-kerberos", t_kerberos},
     {"02-popup", t_popup}, {"03-filtro-com", t_filtro}, {"04-nome-corto", t_nomecorto}, {"05-licenze-oneste", t_licenze}, {"06-lingua", t_lingua}, {"07-certificati", t_certificati},
     {"08-browser", t_browser}, {"09-rete", t_rete}, {"10-disco", t_disco}, {"13-pacchetti", t_pacchetti}, {"14-accessibilita", t_accessibilita}, {"16-video", t_video}, {"18-msi", t_msi},
     {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"23-firma", t_firma}, {"25-configurazione", t_configurazione}, {"26-analisi", t_analisi}, {"27-svuota", t_svuota}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},

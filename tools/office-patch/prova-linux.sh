@@ -7,7 +7,7 @@ pezzi=$(cd "$1" && pwd); prog=$(cd "$2" && pwd); mkdir -p "$3"; reg=$(cd "$3" &&
 cp -a /opt/wine-devel "$W/prima"; cp -a /opt/wine-devel "$W/dopo"
 for c in x86_64 i386; do
     d=$(dirname "$(find "$W/dopo" -path "*$c-windows/d3d11.dll" | head -1)"); echo "$c: ${d#"$W/"}"
-    for f in "$pezzi/lib/wine/$c-windows"/*.{dll,exe} "$pezzi/wined3d/lib/wine/$c-windows"/*.dll; do cp --remove-destination "$f" "$d/"; done
+    for f in "$pezzi/lib/wine/$c-windows"/* "$pezzi/wined3d/lib/wine/$c-windows"/*.dll; do cp --remove-destination "$f" "$d/"; done
 done
 # Un file firmato da un certificato di prova nostro, creato qui: serve solo alla prova 23.
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Prova HackMate' -addext extendedKeyUsage=codeSigning -keyout "$W/k.pem" -out "$W/c.pem" 2> /dev/null
