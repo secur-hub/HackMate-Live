@@ -20,7 +20,36 @@ env:
   CORRETTI_DA: "52180759041"
 
 jobs:
+  # Primo passo: dove va il tempo. Con PASSO diverso da «profilo» si costruiscono e si misurano i motori.
+  scelta:
+    runs-on: ubuntu-24.04
+    outputs: { passo: "${{ steps.p.outputs.passo }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: echo "passo=$(cat tools/arrack-velocita/passo.txt)" >> "$GITHUB_OUTPUT"
+
+  profilo:
+    needs: scelta
+    if: needs.scelta.outputs.passo == 'profilo'
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: arrack-wine-corretto, path: motori/arrack, run-id: "${{ env.CORRETTI_DA }}", github-token: "${{ github.token }}" }
+      - name: Base del filo, chi la cambia e quanto costa
+        run: clang -O2 -arch x86_64 -mfsgsbase -o base-filo tools/arrack-velocita/base-filo.c && ./base-filo
+      - name: Motore e cartella Windows pronta
+        run: PRONTI=arrack bash tools/arrack-velocita/prepara.sh motori
+      - name: Dove va il tempo
+        run: cd arrack && bash ../tools/arrack-velocita/profilo.sh "$PWD/banco/arrack" "$PWD/pronto-arrack" "$PWD/misure.exe" "$PWD/profilo"
+      - name: Avvio
+        run: cd arrack && bash ../tools/arrack-velocita/avvio.sh "$PWD/banco/arrack" "$PWD/pronto-arrack" "$PWD/avvio"
+
   controllo:
+    needs: scelta
+    if: needs.scelta.outputs.passo != 'profilo'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -78,9 +107,6 @@ jobs:
         with: { name: arrack-wine-corretto, path: motori/arrack, run-id: "${{ env.CORRETTI_DA }}", github-token: "${{ github.token }}" }
       - name: Motori e cartella Windows pronta
         run: bash tools/arrack-velocita/prepara.sh motori
-      - name: Dove va il tempo
-        if: matrix.computer == 1
-        run: cd arrack && bash ../tools/arrack-velocita/profilo.sh "$PWD/banco/arrack" "$PWD/pronto-arrack" "$PWD/misure.exe" "$PWD/profilo" | tee profilo.txt
       - name: Misure
         run: |
           cd arrack; mkdir -p dati; m=(); for d in originale arrack segnali attesa uno alert server qos o3 o3h lto; do [ -d banco/$d ] && m+=("$d=$PWD/banco/$d"); done

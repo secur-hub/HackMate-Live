@@ -24,7 +24,7 @@ export WINEDEBUG=-all
 for g in sinc processi file memoria messaggi gdi registro; do
     "$w/bin/wine" "$exe" $g > "$reg/mis-$g.txt" 2>/dev/null & sleep 2.2
     p=$(pgrep -n -f 'misure.exe'); s=$(pgrep -n wineserver)
-    echo "== campione durante «$g» (programma $p, wineserver $s)"
+    echo "== campione durante «${g}» (programma $p, wineserver $s)"
     [ -n "$p" ] && campiona "$g-programma" 3 "$p" & [ -n "$s" ] && campiona "$g-wineserver" 3 "$s" & wait %2 %3 2>/dev/null; wait
 done
 spegni
