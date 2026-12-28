@@ -346,6 +346,20 @@ class TahoeDriver(unittest.TestCase):
             self.assertIn(f"tools/ricerca-igpu/{name}\"", copied)
             self.assertTrue((top / "tools/ricerca-igpu" / name).exists(), name)
 
+    def test_the_script_runs_without_audio(self):
+        """The live does not pass HML_AUDIO when there is no audio: the script must not stop on an unset variable
+        (set -u). HML_RETE wrong on purpose: it stops at the check right after the audio one, before touching /work."""
+        import os
+        import subprocess
+        top = Path(__file__).resolve().parent.parent
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("HML_", "M27_"))}
+        env.update(ANATHEMA_REV="0" * 40, LICENZE_APPLE="AGREE", HML_RETE="prova")
+        out = subprocess.run(["bash", str(top / "tools/ricerca-igpu/chiavetta-intel.sh")], env=env,
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 3, out.stderr)
+        self.assertIn("HML_RETE sconosciuto", out.stdout)
+        self.assertNotIn("unbound", out.stderr)
+
     def test_nothing_for_the_others(self):
         # Coffee Lake da fisso, Iris Xe, Haswell; e chi non è nella forma prevista (mini PC con HD 620, 3EA5 portatile)
         for dev, laptop in (("3e92", False), ("9a49", True), ("0412", False), ("5916", False), ("3ea5", True),
