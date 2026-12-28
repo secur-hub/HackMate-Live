@@ -175,3 +175,9 @@ aspettarli solo dopo, aspetta 2 secondi e spegne la scheda. Il firmware vero cal
 Terza prova (52202422532, 28/12, con le due correzioni): calibrazione INIT finita, immagine di lavoro caricata (paging,
 PHY DB, contesti PHY), poi itlwm si ferma a «could not init LAR (error 5)»: senza `lar=on` il modello risponde a
 MCC_UPDATE_CMD solo con lo stato. Le schede vere hanno il LAR acceso: `rete=wifi9560` ora mette `lar=on`.
+Quarta prova (52211423044, 28/12, con `lar=on`): questa volta itlwm si è fermato prima, durante il caricamento del
+firmware INIT (dopo il primo pezzo il modello ha alzato l'interruzione, itlwm non ha mandato il secondo né scritto
+«failed to load»); nelle prove 2 e 3 lo stesso punto era passato con lo stesso codice, quindi sembra una gara
+saltuaria fra itlwm e il modello che risponde subito. Da capire alla prossima prova (al massimo 4 per agente: finite).
+In tutte e quattro: collezione costruita (34 MB, nessun simbolo aperto in itlwm), macOS parte, nessun panic, la rete
+via cavo (82574L al posto della I219-V) prende l'indirizzo e naviga.
