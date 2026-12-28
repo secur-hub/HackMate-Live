@@ -8,7 +8,13 @@
 #include <string>
 #include <vector>
 typedef std::vector<VARIANT> Lista;
-static void dice(const char *cosa, bool ok, const std::string &nota = "") { printf("USO %s: %s%s%s\n", cosa, ok ? "si" : "no", nota.empty() ? "" : ", ", nota.c_str()); fflush(stdout); OutputDebugStringA((std::string("HMLSEGNO dopo ") + cosa).c_str()); }
+static DWORD partenza = GetTickCount();
+// Quando non riesce dice anche dopo quanto e se in quel momento una finestra di dialogo di Office teneva fermo il programma
+static void dice(const char *cosa, bool ok, const std::string &nota = "")
+{
+    HWND h = ok ? NULL : FindWindowW(L"NUIDialog", NULL); char p[90] = ""; if (!ok) sprintf(p, " (dopo %lu s, finestra di dialogo %s)", (unsigned long)((GetTickCount() - partenza) / 1000), h && IsWindowVisible(h) ? "aperta" : "assente");
+    printf("USO %s: %s%s%s%s\n", cosa, ok ? "si" : "no", nota.empty() ? "" : ", ", nota.c_str(), p); fflush(stdout); OutputDebugStringA((std::string("HMLSEGNO dopo ") + cosa).c_str());
+}
 static std::string utf(const WCHAR *w) { char b[600] = ""; if (w) WideCharToMultiByte(CP_UTF8, 0, w, -1, b, 599, 0, 0); for (char *p = b; *p; p++) if (*p == '\r' || *p == '\n') *p = ' '; return b; }
 static std::string num(long long n) { char b[40]; sprintf(b, "%lld", n); return b; }
 
@@ -113,15 +119,16 @@ static int powerpoint()
 {
     IDispatch *app = avvia(L"PowerPoint.Application"), *p; if (!app) return 1;
     metti(app, L"Visible", V(-1L)); p = ogg(ogg(app, L"Presentations"), L"Open", Lista(1, V(L"C:\\scaletta.rtf"))); dice("apri documento", p != NULL, errore);
-    { bool ok = fai(p, L"SaveCopyAs", Lista(1, V(L"C:\\copia.pptx"))); creato("salva una copia", ok, L"C:\\copia.pptx"); }
-    { Lista a; a.push_back(V(L"C:\\uso.odp")); a.push_back(V(35L)); bool ok = fai(p, L"SaveAs", a); creato("salva in .odp", ok, L"C:\\uso.odp"); }
     { Lista a; a.push_back(V(L"C:\\uso.pptx")); a.push_back(V(24L)); bool ok = fai(p, L"SaveAs", a); creato("salva con nome", ok, L"C:\\uso.pptx"); }
+    { bool ok = fai(p, L"SaveCopyAs", Lista(1, V(L"C:\\copia.pptx"))); creato("salva una copia", ok, L"C:\\copia.pptx"); }
     { Lista a; a.push_back(V(L"C:\\usop.pdf")); a.push_back(V(32L)); bool ok = fai(p, L"SaveAs", a); creato("PDF", ok, L"C:\\usop.pdf"); }
     IDispatch *tutte = ogg(app, L"Presentations"), *p2 = ogg(tutte, L"Open", Lista(1, V(L"C:\\secondo.rtf"))); std::string e = errore; dice("due documenti insieme", p2 && testo(tutte, L"Count") == L"2", e);
     IDispatch *t = ogg(ogg(ogg(ogg(ogg(p2, L"Slides"), L"Item", Lista(1, V(1L))), L"Shapes"), L"Item", Lista(1, V(1L))), L"TextFrame"); t = ogg(t, L"TextRange"); e = errore;
     dice("copia da PowerPoint", t && fai(t, L"Copy"), e + errore); puts("APPUNTI copiato"); fflush(stdout); aspetta_file(L"C:\\appunti.txt", 90);
     bool ok = fai(t, L"Paste"); e = errore; dice("incolla dal Mac in PowerPoint", ok && testo(t, L"Text").find(L"scritto dal Mac") != std::wstring::npos, e);
-    puts("PRONTO"); fflush(stdout); aspetta_file(L"C:\\fine.txt", 1500); fai(p2, L"Close");
+    puts("PRONTO"); fflush(stdout); aspetta_file(L"C:\\fine.txt", 1500);
+    { bool ok = fai(p, L"SaveCopyAs", Lista(1, V(L"C:\\copia2.pptx"))); creato("salva una copia alla fine", ok, L"C:\\copia2.pptx"); }
+    fai(p2, L"Close");
     fai(p, L"Close"); dice("chiusura", fai(app, L"Quit"), errore); return 0;
 }
 

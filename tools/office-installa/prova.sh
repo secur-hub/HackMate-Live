@@ -140,29 +140,19 @@ wine reg query 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\Fonts' 2>/dev/
 echo "file ttf e ttc in tutto Windows:"; (cd "$C" && find . -path ./office -prune -o -type f \( -iname 'calibri*' -o -iname 'cambria*' -o -iname 'aptos*' -o -iname 'segoe*' -o -iname 'consola*' \) -iname '*.tt[fc]' -print) | cut -c1-160 | head -60
 usa() { entro "${TEMPO_USO:-60}" wine "$W/uso.exe" "$@" 2>/dev/null | tr -d '\r'; }
 dov() { CLASSI=$1 misura dove "dove:$2" | grep -E '^-?[0-9]+ -?[0-9]+ -?[0-9]+$' | head -1; }   # tipo di finestra, parola: x y inizio della riga
-riquadro() { local f="$R/riquadro.png"; screencapture -x "$f"; entro 60 "$W/misura" "$f" "$(sed -nE 's/^finestre di Windows: .*schermo ([0-9]+)$/\1/p' "$R/finestre.txt")" riquadro "$@" | sed -nE 's/.*comune ([0-9.]+)%$/\1/p'; rm -f "$f"; }
-# La finestra «Microsoft rispetta la tua privacy»: il proprietario ha detto di premere «Avanti», solo in queste prove. Ai dati facoltativi si
-# risponde no. Davanti a qualunque altra finestra non si preme niente. Nel motore e in office.reg non cambia nulla: agli utenti la finestra compare.
+# La finestra «Microsoft rispetta la tua privacy»: il proprietario ha detto di premere «Avanti», solo in queste prove. Alla pagina dopo si
+# risponde «Non inviare dati facoltativi». Davanti a qualunque altra finestra non si preme niente. Nel motore e in office.reg non cambia
+# nulla: agli utenti la finestra compare e la scelta resta loro.
 avanti() { # programma
-  local i p q n s prima
+  local i p q v b
   for i in $(seq 1 24); do finestre > /dev/null; grep -q '\[NUIDialog\]' "$R/finestre.txt" && break; sleep 5; done
   for i in 1 2 3 4; do
     q=$(grep -m1 '\[NUIDialog\]' "$R/finestre.txt" | cut -c1-150); [ -n "$q" ] || { echo "-- $1: nessuna finestra di dialogo di Office"; return 0; }
-    case "$q" in *"'Microsoft rispetta la tua privacy"*) ;; *) echo "FERMO $1: finestra diversa, non premo niente: $q"; CLASSI=NUIDialog misura; return 1 ;; esac
-    CLASSI=NUIDialog misura > "$R/pagina.txt"; echo "-- $1: pagina $i"; grep '^  \[' "$R/pagina.txt"
-    if grep -qiE '\[no,.*(facoltativ|inviare)' "$R/pagina.txt"; then
-      n=$(dov NUIDialog '^no,'); s=$(dov NUIDialog '^sì,'); [ -n "$s" ] || s=$(dov NUIDialog '^si,'); p=$(dov NUIDialog accetta); set -- "$1" $n $s
-      [ $# = 7 ] && [ -n "$p" ] || { echo "FERMO $1: le due risposte o il pulsante non si trovano, non premo niente"; return 1; }
-      # Si conferma solo se il segno accanto al «No» è comparso con il clic ed è più pieno di quello accanto al «Sì»
-      prima=$(riquadro $(($4 - 32)) $(($3 - 11)) 28 22); usa clicca ${n% *}; echo "PREMUTO «No» ai dati facoltativi nella finestra della privacy di $1"; sleep 3; finestre > /dev/null
-      if awk -v x="$prima" -v a="$(riquadro $(($4 - 32)) $(($3 - 11)) 28 22)" -v b="$(riquadro $(($7 - 32)) $(($6 - 11)) 28 22)" 'BEGIN{print "  segno accanto al no: prima " x "%, dopo " a "%; accanto al sì " b "%"; exit !(a+0 > b+0 && a+0 > x+0)}'; then
-        usa clicca ${p% *}; echo "PREMUTO «Accetta» nella finestra della privacy di $1, con «No» scelto"
-      else echo "FERMO $1: non è sicuro che «No» sia scelto, non confermo"; return 1; fi
-    elif grep -qi 'proprietario di tali dati' "$R/pagina.txt"; then
-      p=$(dov NUIDialog avanti); [ -n "$p" ] || { echo "FERMO $1: «Avanti» non si trova"; return 1; }
-      usa attiva NUIDialog; usa clicca ${p% *}; echo "PREMUTO «Avanti» a ${p% *} nella finestra:$q"
-    else echo "FERMO $1: pagina diversa da quelle previste, non premo niente"; return 1; fi
-    sleep 8; finestre > /dev/null
+    CLASSI=NUIDialog misura > "$R/pagina.txt"; echo "-- $1: pagina $i:$q"; grep '^  \[' "$R/pagina.txt"
+    case "$q" in *"'Microsoft rispetta la tua privacy"*) v='^avanti' b='Avanti' ;; *"'Come migliorare assieme'"*) v='^non inviare' b='Non inviare dati facoltativi' ;;
+      *) echo "FERMO $1: finestra diversa, non premo niente:$q"; return 1 ;; esac
+    grep -qi "^  \[${v#^}" "$R/pagina.txt" && p=$(dov NUIDialog "$v") && [ -n "$p" ] || { echo "FERMO $1: «$b» non si trova, non premo niente"; return 1; }
+    usa attiva NUIDialog > /dev/null; usa clicca ${p% *}; echo "PREMUTO «$b» a ${p% *} nella finestra:$q"; sleep 8; finestre > /dev/null
   done
   echo "FERMO $1: la finestra della privacy c'è ancora"; return 1
 }
@@ -209,7 +199,7 @@ if [ "$PROVE" = uso ]; then
   }
   prova_uso excel XLMAIN incasso
   prova_uso word OpusApp 'Secondo documento'
-  CANALI=err+all,fixme+all,warn+all,+seh,+opc,+wincodecs,+storage,+debugstr,+loaddll prova_uso powerpoint PPTFrameClass "Secondo documento"; for x in 'salva una copia' 'salva in .odp' 'salva con nome'; do riassunto tratto "$R/uso-powerpoint.log" "$x"; done
+  CANALI=err+all,fixme+all,warn+all,+seh,+opc,+wincodecs,+storage,+debugstr,+loaddll prova_uso powerpoint PPTFrameClass "Secondo documento"; for x in 'salva con nome' 'salva una copia' PDF; do riassunto tratto "$R/uso-powerpoint.log" "$x"; done
   # Che cosa manca a Direct2D quando Office disegna senza Direct3D: solo le chiamate agli effetti, mai testo né contenuto di file
   V='HKCU\Software\Microsoft\Office\16.0\Common\Graphics'; wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 1 /f > /dev/null 2>&1
   WINEDEBUG=err+all,fixme+all,+d2d ATTESE='20 25' apri word-uno WINWORD 'C:\prova.rtf' | grep -E '^(==|AVVIO|--)'
@@ -238,8 +228,6 @@ for g in 1 2; do
   WINEDEBUG=err+all,fixme+all,warn+d2d,warn+dwrite,warn+dxgi,warn+d3d11 apri word-$g WINWORD 'C:\prova.rtf'; riassunto disegno "$R/word-$g.log"
   apri excel-$g EXCEL 'C:\prova.csv'; if [ $g = 1 ]; then apri powerpoint-1 POWERPNT /B; else WINEDEBUG=err+all,fixme+all,warn+all,+seh,+file,+loaddll apri powerpoint-2 POWERPNT 'C:\scaletta.rtf'; fi   # senza documento c'è solo la pagina iniziale, senza schede
 done
-# I comandi a OpenGL dati dallo stesso filo che li chiede, invece che da uno a parte
-WINE_D3D_CONFIG=csmt=0 apri word-filo WINWORD 'C:\prova.rtf'
 # Il confronto: con 1 Office disegna senza Direct3D e gli serve l'effetto Atlas di Direct2D
 V='HKCU\Software\Microsoft\Office\16.0\Common\Graphics'; wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 1 /f > /dev/null 2>&1
 WINEDEBUG=err+all,fixme+all,warn+d2d,warn+dwrite,warn+dxgi,warn+d3d11,+dcomp ATTESE='20 25 45' apri word-uno WINWORD 'C:\prova.rtf'; riassunto disegno "$R/word-uno.log"

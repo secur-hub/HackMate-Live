@@ -41,7 +41,7 @@ elif sys.argv[1] == 'tratto':
     r = leggi(sys.argv[2]); seg = [i for i, l in enumerate(r) if 'HMLSEGNO' in l]; fine = [i for i in seg if sys.argv[3] in r[i]][:1]
     if fine:
         inizio = max([i for i in seg if i < fine[0]] or [0]); P = lambda l: re.sub(r'0x[0-9a-fA-F]+|\b[0-9a-fA-F]{8,16}\b', '#', re.sub(r'^([0-9a-f]{4}:){1,2}', '', l))[:190]
-        t = [l for l in r[inizio + 1:fine[0]] if l.strip() and not re.search(r' (rip|rax|rsi|r10|r14)=|RtlUnwindEx|RestoreContext|desktop\.ini|glsl|WinEventHook|EtwEvent|xmlreader_IsDefault|:nsi:', l)]
+        t = [l for l in r[inizio + 1:fine[0]] if l.strip() and not re.search(r' (rip|rax|rsi|r10|r14)=|RtlUnwindEx|RestoreContext|desktop\.ini|glsl|WinEventHook|EtwEvent|trace:seh:(?!dispatch_exception code)|skip_dword|xmlreader_IsDefault|:nsi:', l)]
         c = collections.Counter(P(l) for l in t); print(f'-- fino a «{sys.argv[3]}»: {len(t)} righe, {len(c)} diverse; errori e segnaposti:')
         for k, v in [x for x in c.items() if re.match(r'(err|fixme):', x[0])][:50]: print(f'{v:6} {k}')
         # Che cosa ha fatto lo stesso filo subito prima di ogni eccezione C++
@@ -50,7 +50,7 @@ elif sys.argv[1] == 'tratto':
 elif sys.argv[1] == 'eccezioni':
     # Le ultime chiamate a Wine dello stesso filo prima delle prime eccezioni C++, senza indirizzi né registri del processore
     P = lambda l: re.sub(r'0x[0-9a-fA-F]+|\b[0-9a-fA-F]{8,16}\b', '#', re.sub(r'^([0-9a-f]{4}:)+', '', l))[:200]
-    r = [l for l in leggi(sys.argv[2]) if l.strip() and not re.search(r' (rip|rax|rsi|r8|r10|r14)=|RtlUnwindEx|RestoreContext|desktop\\.ini|glsl|WinEventHook|EtwEvent|xmlreader_IsDefault|:nsi:', l)]
+    r = [l for l in leggi(sys.argv[2]) if l.strip() and not re.search(r' (rip|rax|rsi|r8|r10|r14)=|RtlUnwindEx|RestoreContext|desktop\\.ini|glsl|WinEventHook|EtwEvent|trace:seh:(?!dispatch_exception code)|skip_dword|xmlreader_IsDefault|:nsi:', l)]
     e = [n for n, l in enumerate(r) if 'dispatch_exception code=e06d7363' in l]; print('-- eccezioni C++:', len(e))
     for n in e[:4]:
         filo = re.match(r'^(?:[0-9a-f]{4}:)*', r[n])[0]; print(f'-- prima dell\'eccezione alla riga {n}, stesso filo:')
