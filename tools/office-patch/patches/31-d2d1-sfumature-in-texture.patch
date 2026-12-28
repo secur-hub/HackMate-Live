@@ -1,0 +1,156 @@
+Titolo:  31-d2d1-sfumature-in-texture
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  I colori delle sfumature di Direct2D stanno in una texture di una riga invece che in un buffer letto come texture. Il disegno è lo stesso,
+  ma l'OpenGL del processore di Apple si chiudeva appena usato quel tipo di buffer: succede sui Mac senza scheda, come quelli di GitHub.
+
+diff --git a/dlls/d2d1/brush.c b/dlls/d2d1/brush.c
+index ce97d2e7aab4aa56e414a26c55d9c7cddd6e1a0e..2408439c706b22281794d18fd117e994bfb68d60 100644
+--- a/dlls/d2d1/brush.c
++++ b/dlls/d2d1/brush.c
+@@ -131,12 +131,12 @@ HRESULT d2d_gradient_create(ID2D1Factory *factory, ID3D11Device1 *device, const
+         UINT32 stop_count, D2D1_GAMMA gamma, D2D1_EXTEND_MODE extend_mode, struct d2d_gradient **out)
+ {
+     D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc;
+-    D3D11_SUBRESOURCE_DATA buffer_data;
++    D3D11_TEXTURE2D_DESC texture_desc;
++    D3D11_SUBRESOURCE_DATA data_desc;
+     ID3D11ShaderResourceView *view;
+     struct d2d_gradient *gradient;
+-    D3D11_BUFFER_DESC buffer_desc;
+     struct d2d_vec4 *data;
+-    ID3D11Buffer *buffer;
++    ID3D11Texture2D *texture;
+     unsigned int i;
+     HRESULT hr;
+ 
+@@ -156,31 +156,39 @@ HRESULT d2d_gradient_create(ID2D1Factory *factory, ID3D11Device1 *device, const
+         data[i * 2 + 1].w = stops[i].color.a;
+     }
+ 
+-    buffer_desc.ByteWidth = 2 * stop_count * sizeof(*data);
+-    buffer_desc.Usage = D3D11_USAGE_DEFAULT;
+-    buffer_desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+-    buffer_desc.CPUAccessFlags = 0;
+-    buffer_desc.MiscFlags = 0;
+-
+-    buffer_data.pSysMem = data;
+-    buffer_data.SysMemPitch = 0;
+-    buffer_data.SysMemSlicePitch = 0;
+-
+-    hr = ID3D11Device1_CreateBuffer(device, &buffer_desc, &buffer_data, &buffer);
++    /* One row of a texture rather than a buffer: Apple's software OpenGL
++     * renderer crashes in the buffer operation following glTexBuffer(). */
++    texture_desc.Width = 2 * stop_count;
++    texture_desc.Height = 1;
++    texture_desc.MipLevels = 1;
++    texture_desc.ArraySize = 1;
++    texture_desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
++    texture_desc.SampleDesc.Count = 1;
++    texture_desc.SampleDesc.Quality = 0;
++    texture_desc.Usage = D3D11_USAGE_DEFAULT;
++    texture_desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
++    texture_desc.CPUAccessFlags = 0;
++    texture_desc.MiscFlags = 0;
++
++    data_desc.pSysMem = data;
++    data_desc.SysMemPitch = 2 * stop_count * sizeof(*data);
++    data_desc.SysMemSlicePitch = 0;
++
++    hr = ID3D11Device1_CreateTexture2D(device, &texture_desc, &data_desc, &texture);
+     free(data);
+     if (FAILED(hr))
+     {
+-        ERR("Failed to create buffer, hr %#lx.\n", hr);
++        ERR("Failed to create texture, hr %#lx.\n", hr);
+         return hr;
+     }
+ 
+     srv_desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+-    srv_desc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+-    srv_desc.Buffer.ElementOffset = 0;
+-    srv_desc.Buffer.ElementWidth = 2 * stop_count;
++    srv_desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
++    srv_desc.Texture2D.MostDetailedMip = 0;
++    srv_desc.Texture2D.MipLevels = 1;
+ 
+-    hr = ID3D11Device1_CreateShaderResourceView(device, (ID3D11Resource *)buffer, &srv_desc, &view);
+-    ID3D11Buffer_Release(buffer);
++    hr = ID3D11Device1_CreateShaderResourceView(device, (ID3D11Resource *)texture, &srv_desc, &view);
++    ID3D11Texture2D_Release(texture);
+     if (FAILED(hr))
+     {
+         ERR("Failed to create view, hr %#lx.\n", hr);
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index b2a9d98cb3607d5e367663a8491c313b0b559f54..f91e99148a1bed47c84baccd363d07dadf5c5555 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -4965,7 +4965,7 @@ static const char shape_ps_code[] =
+     "\n"
+     "SamplerState s0, s1;\n"
+     "Texture2D t0, t1;\n"
+-    "Buffer<float4> b0, b1;\n"
++    "Texture2D<float4> b0, b1;\n"
+     "\n"
+     "struct input\n"
+     "{\n"
+@@ -4980,14 +4980,14 @@ static const char shape_ps_code[] =
+     "    return float4(colour.rgb * colour.a, colour.a);\n"
+     "}\n"
+     "\n"
+-    "float4 sample_gradient(Buffer<float4> gradient, uint stop_count, float position)\n"
++    "float4 sample_gradient(Texture2D<float4> gradient, uint stop_count, float position)\n"
+     "{\n"
+     "    float4 c_low, c_high;\n"
+     "    float p_low, p_high;\n"
+     "    uint i;\n"
+     "\n"
+-    "    p_low = gradient.Load(0).x;\n"
+-    "    c_low = gradient.Load(1);\n"
++    "    p_low = gradient.Load(int3(0, 0, 0)).x;\n"
++    "    c_low = gradient.Load(int3(1, 0, 0));\n"
+     "    c_high = c_low;\n"
+     "\n"
+     "    if (position < p_low)\n"
+@@ -4996,8 +4996,8 @@ static const char shape_ps_code[] =
+     "    [loop]\n"
+     "    for (i = 1; i < stop_count; ++i)\n"
+     "    {\n"
+-    "        p_high = gradient.Load(i * 2).x;\n"
+-    "        c_high = gradient.Load(i * 2 + 1);\n"
++    "        p_high = gradient.Load(int3(i * 2, 0, 0)).x;\n"
++    "        c_high = gradient.Load(int3(i * 2 + 1, 0, 0));\n"
+     "\n"
+     "        if (position >= p_low && position <= p_high)\n"
+     "            return p_high > p_low ? lerp(c_low, c_high, (position - p_low) / (p_high - p_low)) : c_high;\n"
+@@ -5009,7 +5009,7 @@ static const char shape_ps_code[] =
+     "    return c_high;\n"
+     "}\n"
+     "\n"
+-    "float4 brush_linear(struct brush brush, Buffer<float4> gradient, float2 position)\n"
++    "float4 brush_linear(struct brush brush, Texture2D<float4> gradient, float2 position)\n"
+     "{\n"
+     "    float2 start, end, v_p, v_q;\n"
+     "    uint stop_count;\n"
+@@ -5026,7 +5026,7 @@ static const char shape_ps_code[] =
+     "    return premultiply(sample_gradient(gradient, stop_count, p));\n"
+     "}\n"
+     "\n"
+-    "float4 brush_radial(struct brush brush, Buffer<float4> gradient, float2 position)\n"
++    "float4 brush_radial(struct brush brush, Texture2D<float4> gradient, float2 position)\n"
+     "{\n"
+     "    float2 centre, offset, ra, rb, v_p, v_q, r;\n"
+     "    float b, c, l, t;\n"
+@@ -5078,7 +5078,7 @@ static const char shape_ps_code[] =
+     "    return colour;\n"
+     "}\n"
+     "\n"
+-    "float4 sample_brush(struct brush brush, Texture2D t, SamplerState s, Buffer<float4> b, float2 position)\n"
++    "float4 sample_brush(struct brush brush, Texture2D t, SamplerState s, Texture2D<float4> b, float2 position)\n"
+     "{\n"
+     "    if (brush.type == BRUSH_TYPE_SOLID)\n"
+     "        return brush.data[0] * brush.opacity;\n"

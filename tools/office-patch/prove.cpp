@@ -335,7 +335,11 @@ static int t_ombra() {
 static int t_sfumatura() {
     BENE(prepara()); D2D1_GRADIENT_STOP g[2] = {{0, {1, 0, 0, 0.5f}}, {1, {1, 0, 0, 0.5f}}}; ID2D1GradientStopCollection *c; ID2D1LinearGradientBrush *l;
     BENE(((ID2D1RenderTarget *)dc)->CreateGradientStopCollection(g, 2, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &c)); D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES p = {{0, 0}, {64, 0}}; BENE(dc->CreateLinearGradientBrush(&p, NULL, c, &l));
-    dc->BeginDraw(); pulisci(0, 0, 0, 0); dc->FillRectangle(&tutto, l); BENE(dc->EndDraw(NULL, NULL)); return atteso("rosso al 50%", punto(32, 32), 0x80800000);
+    dc->BeginDraw(); pulisci(0, 0, 0, 0); dc->FillRectangle(&tutto, l); BENE(dc->EndDraw(NULL, NULL)); if (atteso("rosso al 50%", punto(32, 32), 0x80800000)) return 1;
+    D2D1_GRADIENT_STOP t[3] = {{0, {1, 0, 0, 1}}, {0.5f, {0, 1, 0, 1}}, {1, {0, 0, 1, 1}}}; ID2D1RadialGradientBrush *q; BENE(((ID2D1RenderTarget *)dc)->CreateGradientStopCollection(t, 3, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &c));
+    BENE(dc->CreateLinearGradientBrush(&p, NULL, c, &l)); D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES z = {{32, 32}, {0, 0}, 32, 32}; BENE(dc->CreateRadialGradientBrush(&z, NULL, c, &q));
+    dc->BeginDraw(); dc->FillRectangle(&tutto, l); BENE(dc->EndDraw(NULL, NULL)); int no = atteso("tre colori, a meta", punto(32, 32), 0xff00fb04) | atteso("tre colori, a tre quarti", punto(48, 32), 0xff007b84);
+    dc->BeginDraw(); dc->FillRectangle(&tutto, q); BENE(dc->EndDraw(NULL, NULL)); return no | atteso("circolare, al centro", punto(32, 32), 0xfff40b00) | atteso("circolare, all'angolo", punto(1, 1), 0xff0000ff);
 }
 /* 28 */
 static int converti(const char *hlsl, DXGI_FORMAT f, const float *v, const DWORD *e) {
