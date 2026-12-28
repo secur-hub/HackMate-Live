@@ -106,6 +106,7 @@ class GuideFlow(unittest.TestCase):
         hs.verify_stick = lambda: {"found": True, "part": "/dev/sdb1", "opencore": True, "config": True,
                                    "recovery": True}
         guide.hana.cpu_disks = lambda: []                  # mai una partizione EFI vera nei test
+        guide.hana.cpu_damaged = lambda: []
         guide.hana.cpu_advice = lambda: {"cores": 4, "threads": 4, "default": "1", "try": True, "why": "intel"}
 
     def _run(self, coro):
@@ -1243,7 +1244,8 @@ class GuideFlow(unittest.TestCase):
     # Anathema: costruzione sul disco fisso (menu F9)
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
               programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None,
-              ready=False, cpu_disks=None, opencore=None, no_gl="", refused="", written=None, no_room="", assist=False):
+              ready=False, cpu_disks=None, opencore=None, no_gl="", refused="", written=None, no_room="", assist=False,
+              damaged=None):
         hana = self.guide.hana
         calls = []
         hana.stick_copy_part = lambda: stick_part
@@ -1304,6 +1306,7 @@ class GuideFlow(unittest.TestCase):
         hana.kit_outdated = lambda: False
         hana.disk_identity = lambda d: {}
         hana.cpu_disks = lambda: [dict(d) for d in cpu_disks or []]
+        hana.cpu_damaged = lambda: [dict(d) for d in damaged or []]
         hana.opencore_disks = lambda: list(opencore or [])
         for name in ("try", "cancel", "keep", "back"):
             setattr(hana, f"cpu_{name}", lambda dev, *a, n=name: (calls.append(("cpu", n, dev)), (True, f"fatto {n}"))[1])
@@ -2033,10 +2036,28 @@ class GuideFlow(unittest.TestCase):
         self.assertEqual(seen[0], "macOS 27 non parte? Torna a un processore")
         self.assertIn("Il macOS 27 su /dev/sdc1 SanDisk Extreme", seen[1])
         self.assertIn("i tuoi file, i programmi e i driver restano come sono", seen[1])
+        self.assertIn("prima la riparo con fsck.fat: solo quella partizione", seen[1], "said before doing it")
         self.assertEqual(calls, [("cpu", "back", "/dev/sdc1")])
         self.assertIn("fatto back Ora riavvia", seen[2])
         seen, calls = self._rescue([["escape"]], [dict(self.CPU_DISK, cpus="tutti")])
         self.assertEqual(calls, [], "nothing without the confirmation")
+
+    DAMAGED = {"dev": "/dev/sdc1", "model": "SanDisk Extreme", "size": 64 * 10**9, "usb": True, "sure": True}
+
+    def test_damaged_boot_partition_is_repaired_only_after_saying_it(self):
+        seen, calls = self._rescue([["enter"]], [], damaged=[self.DAMAGED])
+        self.assertIn("La partizione di avvio (EFI) su /dev/sdc1 SanDisk Extreme (64 GB) è rovinata", seen[1])
+        self.assertIn("ho trovato il caricatore di macOS 27", seen[1])
+        self.assertIn("La riparo con fsck.fat (solo quella partizione", seen[1])
+        self.assertIn("Ripara e torna a un processore", seen[1])
+        self.assertEqual(calls, [("cpu", "back", "/dev/sdc1")])
+        seen, calls = self._rescue([["escape"]], [], damaged=[dict(self.DAMAGED, sure=False)])
+        self.assertIn("Non riesco a leggerla: può essere quella di macOS 27, ma anche di un altro macOS", seen[1])
+        self.assertEqual(calls, [], "nothing without the confirmation")
+        seen, calls = self._rescue([["down", "enter"], ["escape"]], [dict(self.CPU_DISK, cpus="tutti", dev="/dev/sdd1")],
+                                   damaged=[self.DAMAGED])
+        self.assertIn("Su quale disco?", seen[1])
+        self.assertIn("su /dev/sdc1 SanDisk Extreme (64 GB) è rovinata", seen[2])
 
     def test_going_back_asks_which_disk_and_explains_when_there_is_none(self):
         other = dict(self.CPU_DISK, dev="/dev/nvme1n1p1", model="Samsung 970", cpus="tutti")

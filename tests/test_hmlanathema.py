@@ -1607,8 +1607,49 @@ class ProcessorsOnTheDisk(Build):
         hs.run = run
         ok, msg = hana.cpu_back("/dev/sdc1")
         self.assertTrue(ok, msg)
+        self.assertIn("l'ho riparata", msg)
         self.assertEqual(checked, [["fsck.fat", "-a", "/dev/sdc1"]])
         self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70)
+        self.assertIn("fsck.fat", hana.repair_note(), "said before, by who asks")
+
+    def _damaged(self, listing: str, **parttypes) -> list[dict]:
+        """cpu_damaged() with every EFI partition refused by mount; listing is what fsck.fat -n -l prints."""
+        disks = json.loads(self.lsblk)
+        for disk in disks["blockdevices"]:
+            for part in disk.get("children", []):
+                part["parttype"] = parttypes.get(part["name"], "")
+        self.lsblk, real, self.checked = json.dumps(disks), hs.run, []
+
+        def run(cmd, *a, **k):
+            if cmd[0] == "fsck.fat":
+                self.checked.append(cmd)
+                return 1, listing
+            return (32, "wrong fs type") if cmd[0] == "mount" else real(cmd, *a, **k)
+        hs.run = run
+        self.addCleanup(setattr, hs, "run", real)
+        return hana.cpu_damaged()
+
+    def test_a_partition_that_does_not_even_open_is_still_found(self):
+        ours = "Checking file /\nChecking file /anathema\nChecking file /anathema/xkernel\n"
+        efi = dict(sdc1=hana.GPT_EFI.upper(), sda3=hana.GPT_EFI, nvme0n1p1=hana.GPT_EFI)
+        found = self._damaged(ours, **efi)
+        self.assertEqual(hana.cpu_disks(), [], "the usual search cannot see it")
+        self.assertEqual(found, [{"dev": "/dev/sdc1", "model": "SanDisk Extreme", "size": 64 * GB, "usb": True, "sure": True}])
+        self.assertEqual(self.checked, [["fsck.fat", "-n", "-l", "/dev/sdc1"]],
+                         "only read (-n), and only there: not the live's disk, not Windows' (no APFS beside it)")
+
+    def test_unreadable_is_not_sure_and_another_loader_is_not_ours(self):
+        self.assertEqual([d["sure"] for d in self._damaged("Logical sector size is zero.", sdc1=hana.GPT_EFI)], [False])
+        self.assertEqual(self._damaged("Checking file /EFI/OC/OpenCore.efi\n", sdc1=hana.GPT_EFI), [])
+        self.assertEqual(self._damaged("", sdc1="ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"), [], "not an EFI partition")
+
+    def test_a_healthy_one_is_never_called_damaged(self):
+        disks = json.loads(self.lsblk)
+        disks["blockdevices"][-1]["children"][0]["parttype"] = hana.GPT_EFI
+        self.lsblk = json.dumps(disks)
+        self.assertEqual(hana.cpu_damaged(), [])
+        self.assertFalse([c for c in self.calls if c[0] == "fsck.fat"])
+        self.assertEqual(self.mounted, set())
 
     def test_refusals_leave_the_disk_alone(self):
         (self.esp / "xargs.txt").write_text(ARGS70.replace(" cpus=1", ""))

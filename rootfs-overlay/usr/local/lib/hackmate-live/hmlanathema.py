@@ -161,7 +161,7 @@ def requirements(online: bool | None = None) -> list[dict]:
 # --------------------------------------------------------------------------
 # Partizioni per l'area di lavoro
 def _lsblk() -> list[dict]:
-    rc, out = hs.run(["lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT,TRAN,MODEL,PKNAME"],
+    rc, out = hs.run(["lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT,TRAN,MODEL,PKNAME,PARTTYPE"],
                      timeout=10)
     if rc != 0:
         return []
@@ -1358,7 +1358,7 @@ def _cpu_disks() -> list[dict]:
         if not was_mounted:
             rc, _o = hs.run(["mount", "-t", "vfat", "-o", "ro", dev, str(mnt)], timeout=30)
             if rc != 0:
-                continue
+                continue                # se è la nostra, rovinata da un blocco, la trova cpu_damaged()
         try:
             folder = mnt / "anathema"
             if (folder / "xargs.txt").is_file() and (folder / "xkernel").is_file():
@@ -1368,6 +1368,43 @@ def _cpu_disks() -> list[dict]:
         finally:
             if not was_mounted:
                 hs.run(["umount", str(mnt)], timeout=30)
+    return out
+
+
+GPT_EFI, GPT_APFS = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "7c3457ef-0000-11aa-aa11-00306543ecac"
+
+
+def cpu_damaged() -> list[dict]:
+    """Le partizioni EFI di macOS 27 che non si aprono nemmeno in sola lettura, come può succedere dopo un blocco:
+    cpu_disks() non le vede. Si guardano solo quelle di tipo EFI con una partizione APFS sullo stesso disco, mai quello
+    della live, e solo leggendo: fsck.fat -n elenca i file senza scrivere niente.
+    [{'dev', 'model', 'size', 'usb', 'sure'}]; sure: dentro c'è il caricatore di Anathema. Falso se non si legge proprio
+    niente: può essere anche di un altro macOS. Se si legge e il caricatore non c'è, non è nostra e non compare."""
+    with _ESP_LOCK:
+        boot, parts, out = hs.boot_disk(), [p for p in _lsblk() if p.get("type") == "part"], []
+        apfs = {p["_disk"].get("name") for p in parts
+                if p.get("fstype") == "apfs" or (p.get("parttype") or "").lower() == GPT_APFS}
+        for p in parts:
+            disk = p["_disk"]
+            if (p.get("parttype") or "").lower() != GPT_EFI or disk.get("name") == boot or disk.get("name") not in apfs \
+                    or p.get("mountpoint"):
+                continue
+            dev = p.get("path") or f"/dev/{p.get('name')}"
+            mnt = _esp_mnt(dev)
+            mnt.mkdir(parents=True, exist_ok=True)
+            if _mounted(mnt):
+                continue
+            if hs.run(["mount", "-t", "vfat", "-o", "ro", dev, str(mnt)], timeout=30)[0] == 0:
+                hs.run(["umount", str(mnt)], timeout=30)
+                continue                                    # si apre: è di cpu_disks(), o non è nostra
+            _rc, text = hs.run(["fsck.fat", "-n", "-l", dev], timeout=120)
+            files = re.findall(r"^Checking file (/.*)$", text, re.M)
+            sure = any(f.lower().startswith("/anathema/xkernel") for f in files)
+            hs.log(f"anathema processori {dev}: non si apre; file letti {len(files)}, caricatore {'sì' if sure else 'no'}")
+            if sure or not files:
+                out.append({"dev": dev, "model": " ".join(str(disk.get("model") or "").split()),
+                            "size": int(disk.get("size") or 0), "usb": (disk.get("tran") or "").lower() == "usb",
+                            "sure": sure})
     return out
 
 
@@ -1394,7 +1431,7 @@ class _Refused(Exception):
 def _esp_change(dev: str, change) -> tuple[bool, str]:
     """Monta la partizione EFI di dev in scrittura, chiama change(cartella anathema, stato) -> messaggio, smonta. Dopo un
     blocco la partizione può essere rimasta a metà e Linux rifiutarla o tenerla in sola lettura: allora fsck.fat la mette
-    a posto (solo quella) e si riprova una volta."""
+    a posto (solo quella) e si riprova una volta. Chi chiama lo dice prima, nella domanda di conferma (repair_note)."""
     if running():
         return False, L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
                         "A build or an installation is running: wait until it is done.")
@@ -1403,8 +1440,24 @@ def _esp_change(dev: str, change) -> tuple[bool, str]:
         if broken:
             rc, out = hs.run(["fsck.fat", "-a", dev], timeout=120)
             hs.log(f"anathema processori {dev}: fsck.fat {rc}: {out.strip()[-300:]}")
-            ok, msg, _broken = _esp_once(dev, change)
+            ok, msg, broken = _esp_once(dev, change)
+            if not broken:
+                msg = L("La partizione EFI era rimasta a metà: l'ho riparata. ",
+                        "The EFI partition had been left half-written: I repaired it. ") + msg
+            else:
+                msg += " " + L("Ho provato anche a ripararla, senza riuscirci: serve l'assistenza (F9 → Modalità assistita) "
+                               "o installare di nuovo macOS 27.",
+                               "I also tried to repair it, without success: get remote help (F9 → Assisted mode) or "
+                               "install macOS 27 again.")
     return ok, msg
+
+
+def repair_note() -> str:
+    """Da dire prima di cambiare i processori di un disco: che cosa si fa se la sua partizione EFI non si apre."""
+    return L("Se dopo un blocco la partizione di avvio (EFI) di quel disco è rovinata, prima la riparo con fsck.fat: solo "
+             "quella partizione, non i tuoi file.",
+             "If a hang left that disk's boot partition (EFI) damaged, I repair it first with fsck.fat: only that "
+             "partition, not your files.")
 
 
 def _esp_once(dev: str, change) -> tuple[bool, str, bool]:

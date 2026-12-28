@@ -1651,6 +1651,7 @@ class AnathemaScreen(StepScreen):
                       "si blocca, spegni e riaccendi. È sperimentale.",
                       "How it works: the loader uses the test once only, then goes back by itself to how it was. If "
                       "macOS hangs, power off and on again. It is experimental."))
+        note.append(hana.repair_note())
         actions = {"prova": hana.cpu_try, "annulla": hana.cpu_cancel, "fisso": hana.cpu_keep, "uno": hana.cpu_back}
         self.app.push_screen(ChoiceModal(L("Processori di macOS 27 (sperimentale)", "macOS 27 processors (experimental)"),
                                          choices, "\n".join(note)),
@@ -4854,9 +4855,10 @@ class Guide(App):
     def cpu_rescue(self) -> None:
         """Cerca i dischi con macOS 27 (anche installati con la 1.12) e, dopo una conferma, li riporta a un processore."""
         busy = hana.running()
-        self.call_from_thread(self._cpu_rescue_ask, [] if busy else hana.cpu_disks(), busy)
+        disks = [] if busy else hana.cpu_disks()
+        self.call_from_thread(self._cpu_rescue_ask, disks, busy, [] if busy else hana.cpu_damaged())
 
-    def _cpu_rescue_ask(self, disks: list[dict], busy: bool) -> None:
+    def _cpu_rescue_ask(self, disks: list[dict], busy: bool, damaged: list[dict] | None = None) -> None:
         title = cpu_rescue_name()
         ok = L("Ho capito", "OK")
 
@@ -4868,23 +4870,42 @@ class Guide(App):
             self.push_screen(ChoiceModal(title, [("ok", ok)], text))
 
         def go(d: dict) -> None:
+            if "sure" in d:             # la partizione di avvio non si apre: prima la riparazione, detta per nome
+                self.push_screen(ConfirmModal(title, L(
+                    f"La partizione di avvio (EFI) su {name(d)} è rovinata: può succedere dopo un blocco.\n\n",
+                    f"The boot partition (EFI) on {name(d)} is damaged: it can happen after a hang.\n\n") + (L(
+                        "Dentro ho trovato il caricatore di macOS 27.", "Inside I found macOS 27's loader.") if d["sure"] else
+                    L(f"[b {C_WARN}]Non riesco a leggerla: può essere quella di macOS 27, ma anche di un altro macOS.[/] "
+                      "Vai avanti solo se è il disco dove hai installato macOS 27.",
+                      f"[b {C_WARN}]I cannot read it: it may be macOS 27's, but also another macOS's.[/] Go on only if it is "
+                      "the disk where you installed macOS 27.")) + L(
+                    "\n\nLa riparo con fsck.fat (solo quella partizione, non i tuoi file: può togliere pezzi di file già "
+                    "persi) e poi, se è di macOS 27, lo faccio partire con un solo processore. Non serve Internet.",
+                    "\n\nI repair it with fsck.fat (only that partition, not your files: it may drop pieces of files "
+                    "already lost) and then, if it is macOS 27's, I set it to start with one processor. No Internet needed."),
+                    L("Ripara e torna a un processore", "Repair and go back to one processor")),
+                    lambda yes: self.cpu_rescue_do(d["dev"]) if yes else None)
+                return
             self.push_screen(ConfirmModal(title, L(
                 f"Il macOS 27 su {name(d)} partirà con un solo processore: più lento, ma più prudente.\n\nCambio soltanto "
                 "questa scelta nella partizione di avvio: i tuoi file, i programmi e i driver restano come sono. Non serve "
                 "Internet.",
                 f"The macOS 27 on {name(d)} will start with one processor: slower, but more careful.\n\nI change only this "
-                "choice in the boot partition: your files, programs and drivers stay as they are. No Internet needed."),
+                "choice in the boot partition: your files, programs and drivers stay as they are. No Internet needed.")
+                + "\n\n" + hana.repair_note(),
                 L("Torna a un processore", "Go back to one processor")),
                 lambda yes: self.cpu_rescue_do(d["dev"]) if yes else None)
         slow = [d for d in disks if d.get("cpus") == "1" and not d.get("try")]
-        fast = [d for d in disks if d not in slow]
+        fast = [d for d in disks if d not in slow] + list(damaged or [])
         if busy:
             say(L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
                   "A build or an installation is running: wait until it is done."))
         elif len(fast) == 1:
             go(fast[0])
         elif fast:
-            self.push_screen(ChoiceModal(title, [(str(i), name(d)) for i, d in enumerate(fast)],
+            self.push_screen(ChoiceModal(title, [(str(i), name(d) + (L(": partizione di avvio rovinata",
+                                                                       ": damaged boot partition") if "sure" in d else ""))
+                                                 for i, d in enumerate(fast)],
                                          L("Su quale disco?", "On which disk?")),
                              lambda key: go(fast[int(key)]) if key else None)
         elif slow:
