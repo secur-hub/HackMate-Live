@@ -4,7 +4,7 @@ Dentro ci sono solo pezzi di Wine compilati da noi. Nessun file di Microsoft, ne
 il servizio licenze (sppc) risponde sempre «non trovato» e non accetta chiavi né conferme di attivazione.
 
   lib/wine/...            le librerie corrette
-  wined3d/lib/wine/...    dxgi.dll di Wine corretta, da usare solo con il Direct3D di Wine
+  wined3d/lib/wine/...    dxgi e wined3d corrette, da usare solo con il Direct3D di Wine
   monta-office.sh         le mette al loro posto in un motore spento
   office.reg              impostazioni consigliate (wine regedit /S office.reg)
   patches/, licenze/      le correzioni, con origine, autore e licenza di ognuna

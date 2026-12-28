@@ -14,6 +14,8 @@
 #include <dxgi1_2.h>
 #include <d2d1_1.h>
 #include <d2d1effects.h>
+#include <d3dcompiler.h>
+#include <math.h>
 #include <webservices.h>
 
 #define FN(tipo, dll, nome) ((tipo)(void *)GetProcAddress(LoadLibraryA(dll), nome))
@@ -217,6 +219,8 @@ static int t_firma() {
     GUID az = {0x00aac56b,0xcd44,0x11d0,{0x8c,0xc2,0x00,0xc0,0x4f,0xc2,0x95,0xee}}; DWORD v;
     auto f = FN(LONG (WINAPI *)(HWND, GUID *, void *), "wintrust", "WinVerifyTrust"); SERVE(f);
     WINTRUST_FILE_INFO fi; memset(&fi, 0, sizeof(fi)); fi.cbStruct = sizeof(fi); fi.pcwszFilePath = L"C:\\windows\\system32\\kernel32.dll";
+    // Con un file firmato (HM_FIRMATO) Wine tiene il file aperto fino alla chiusura, ed è lì che toccava i dati vecchi.
+    static WCHAR firmato[MAX_PATH]; if (GetEnvironmentVariableW(L"HM_FIRMATO", firmato, MAX_PATH)) fi.pcwszFilePath = firmato;
     BYTE *pag = (BYTE *)VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); WINTRUST_DATA *d = (WINTRUST_DATA *)pag; WINTRUST_FILE_INFO *df = (WINTRUST_FILE_INFO *)(pag + 2048);
     *df = fi; d->cbStruct = sizeof(*d); d->dwUIChoice = 2; d->dwUnionChoice = 1; d->pFile = df; d->dwStateAction = 1;
     LONG r = f((HWND)INVALID_HANDLE_VALUE, &az, d); WINTRUST_DATA c = *d; WINTRUST_FILE_INFO cf = *df; c.pFile = &cf; c.dwStateAction = 2;
@@ -323,6 +327,25 @@ static int t_sfumatura() {
     BENE(((ID2D1RenderTarget *)dc)->CreateGradientStopCollection(g, 2, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &c)); D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES p = {{0, 0}, {64, 0}}; BENE(dc->CreateLinearGradientBrush(&p, NULL, c, &l));
     dc->BeginDraw(); pulisci(0, 0, 0, 0); dc->FillRectangle(&tutto, l); BENE(dc->EndDraw(NULL, NULL)); return atteso("rosso al 50%", punto(32, 32), 0x80800000);
 }
+/* 28 */
+static int converti(const char *hlsl, DXGI_FORMAT f, const float *v, const DWORD *e) {
+    static const char *vs = "float4 main(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }";
+    auto comp = FN(decltype(&D3DCompile), "d3dcompiler_47", "D3DCompile"); ID3DBlob *a, *b, *m = NULL; ID3D11VertexShader *V; ID3D11PixelShader *P; ID3D11Buffer *B; ID3D11Texture2D *t, *s; ID3D11RenderTargetView *r;
+    BENE(comp(vs, strlen(vs), NULL, NULL, NULL, "main", "vs_4_0", 0, 0, &a, &m)); HRESULT h = comp(hlsl, strlen(hlsl), NULL, NULL, NULL, "main", "ps_4_0", 0, 0, &b, &m); if (FAILED(h) && m) printf("     %s\n", (char *)m->GetBufferPointer()); BENE(h);
+    BENE(dev->CreateVertexShader(a->GetBufferPointer(), a->GetBufferSize(), NULL, &V)); BENE(dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), NULL, &P));
+    D3D11_BUFFER_DESC bd = {16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER}; D3D11_SUBRESOURCE_DATA sd = {v}; BENE(dev->CreateBuffer(&bd, &sd, &B));
+    D3D11_TEXTURE2D_DESC td = {4, 4, 1, 1, f, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET}; BENE(dev->CreateTexture2D(&td, NULL, &t)); BENE(dev->CreateRenderTargetView(t, NULL, &r));
+    td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ; BENE(dev->CreateTexture2D(&td, NULL, &s));
+    D3D11_VIEWPORT vp = {0, 0, 4, 4, 0, 1}; imm->RSSetViewports(1, &vp); imm->OMSetRenderTargets(1, &r, NULL); imm->VSSetShader(V, NULL, 0); imm->PSSetShader(P, NULL, 0); imm->PSSetConstantBuffers(0, 1, &B); imm->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); imm->Draw(3, 0);
+    imm->CopyResource(s, t); D3D11_MAPPED_SUBRESOURCE q; BENE(imm->Map(s, 0, D3D11_MAP_READ, 0, &q)); DWORD *d = (DWORD *)((BYTE *)q.pData + q.RowPitch) + 4;
+    printf("     %08lx %08lx %08lx %08lx\n", d[0], d[1], d[2], d[3]); return memcmp(d, e, 16) != 0;
+}
+static int t_interi() {     // conversioni che prima passavano da EXT_shader_integer_mix, a un canale e a più canali
+    BENE(scheda()); float v[4] = {-3.7f, 5e9f, NAN, -5e9f}, u[4] = {-3.7f, 5e9f, 7.9f, 1e6f}; DWORD ev[4] = {(DWORD)-3, 0x7fffffff, 0, 0x80000000}, eu[4] = {0, 0xffffffff, 7, 1000000}; int no = 0;
+    no |= converti("float4 v; int4 main() : SV_Target { return (int4)v; }", DXGI_FORMAT_R32G32B32A32_SINT, v, ev);
+    no |= converti("float4 v; int4 main() : SV_Target { int4 r; r.x = (int)v.x; r.w = (int)v.w; r.y = (int)v.y; r.z = (int)v.z; return r; }", DXGI_FORMAT_R32G32B32A32_SINT, v, ev);
+    no |= converti("float4 v; uint4 main() : SV_Target { return (uint4)v; }", DXGI_FORMAT_R32G32B32A32_UINT, u, eu); return no;
+}
 /* 12 */
 static int t_present1() {
     BENE(scheda()); HWND w = CreateWindowExW(0, L"static", L"prova", WS_POPUP | WS_VISIBLE, 50, 50, 64, 64, NULL, NULL, NULL, NULL); IDXGIDevice *g; IDXGIAdapter *a; IDXGIFactory2 *f; IDXGISwapChain1 *s;
@@ -342,7 +365,7 @@ static const struct { const char *n; int (*f)(); } prove[] = {
     {"02-popup", t_popup}, {"03-filtro-com", t_filtro}, {"04-nome-corto", t_nomecorto}, {"05-licenze-oneste", t_licenze}, {"06-lingua", t_lingua}, {"07-certificati", t_certificati},
     {"08-browser", t_browser}, {"09-rete", t_rete}, {"10-disco", t_disco}, {"13-pacchetti", t_pacchetti}, {"14-accessibilita", t_accessibilita}, {"16-video", t_video}, {"18-msi", t_msi},
     {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"23-firma", t_firma}, {"25-configurazione", t_configurazione}, {"26-analisi", t_analisi}, {"27-svuota", t_svuota}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},
-    {"12-present1", t_present1}, {"15-livelli", t_livelli}, {"15-lista", t_lista}, {"15-ombra", t_ombra}, {"21-sfumatura", t_sfumatura} };
+    {"12-present1", t_present1}, {"15-livelli", t_livelli}, {"15-lista", t_lista}, {"15-ombra", t_ombra}, {"21-sfumatura", t_sfumatura}, {"28-interi-gl41", t_interi} };
 
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);

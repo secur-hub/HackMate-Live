@@ -1,0 +1,75 @@
+Titolo:  28-wined3d-opengl41
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Il Direct3D di Wine si fermava al livello 9_3 sull'OpenGL 4.1, l'ultimo del Mac, perché chiedeva due estensioni che lì non ci sono;
+  Direct2D pretende il livello 10_0 e quindi non disegnava. Le conversioni da decimale a intero ora usano operazioni sui bit invece di
+  EXT_shader_integer_mix, e senza ARB_polygon_offset_clamp si perde solo DepthBiasClamp. Con questo il livello diventa 10_1.
+  Vale solo con wined3d.
+
+diff --git a/dlls/wined3d/adapter_gl.c b/dlls/wined3d/adapter_gl.c
+index 3ff5c113c93e1eb17a5fed46d299f4107b93b947..24423260557dafbcac03bce532dc4b29196ac9cd 100644
+--- a/dlls/wined3d/adapter_gl.c
++++ b/dlls/wined3d/adapter_gl.c
+@@ -1249,11 +1249,13 @@ static enum wined3d_feature_level feature_level_from_caps(const struct wined3d_g
+     shader_model = min(shader_model, max(shader_caps->hs_version, 4));
+     shader_model = min(shader_model, max(shader_caps->ds_version, 4));
+ 
++    /* Without ARB_polygon_offset_clamp only DepthBiasClamp is ignored. macOS
++     * stops at OpenGL 4.1 and doesn't have it. */
+     if (gl_info->supported[WINED3D_GL_VERSION_3_2]
+-            && gl_info->supported[ARB_POLYGON_OFFSET_CLAMP]
+             && gl_info->supported[ARB_SAMPLER_OBJECTS])
+     {
+         if (shader_model >= 5
++                && gl_info->supported[ARB_POLYGON_OFFSET_CLAMP]
+                 && gl_info->supported[ARB_DRAW_INDIRECT]
+                 && gl_info->supported[ARB_TEXTURE_COMPRESSION_BPTC])
+             return WINED3D_FEATURE_LEVEL_11_1;
+diff --git a/dlls/wined3d/glsl_shader.c b/dlls/wined3d/glsl_shader.c
+index bcfed6beae9a2e5c7a27fd7dddb05ab92c0d63af..c98987a72e8fe0a4f968bb6aba6e09a7e804348f 100644
+--- a/dlls/wined3d/glsl_shader.c
++++ b/dlls/wined3d/glsl_shader.c
+@@ -4527,10 +4527,12 @@ static void shader_glsl_to_int(const struct wined3d_shader_instruction *ins)
+     shader_glsl_add_src_param(ins, &ins->src[0], write_mask, &src_param);
+ 
+     if (mask_size > 1)
+-        shader_addline(buffer, "mix(mix(ivec%u(max(%s, vec%u(-2147483648.0))), ivec%u(0x7fffffff), greaterThanEqual(%s, vec%u(2147483648.0))), ivec%u(0), isnan(%s)));\n",
+-                mask_size, src_param.param_str, mask_size, mask_size, src_param.param_str, mask_size, mask_size, src_param.param_str);
++        shader_addline(buffer, "((ivec%u(max(%s, vec%u(-2147483648.0))) & ~(-ivec%u(greaterThanEqual(%s, vec%u(2147483648.0)))))"
++                " | (ivec%u(0x7fffffff) & -ivec%u(greaterThanEqual(%s, vec%u(2147483648.0))))) & ~(-ivec%u(isnan(%s))));\n",
++                mask_size, src_param.param_str, mask_size, mask_size, src_param.param_str, mask_size,
++                mask_size, mask_size, src_param.param_str, mask_size, mask_size, src_param.param_str);
+     else
+-        shader_addline(buffer, "mix(mix(int(max(%s, -2147483648.0)), 0x7fffffff, %s >= 2147483648.0), 0, isnan(%s)));\n",
++        shader_addline(buffer, "isnan(%s) ? 0 : (%s >= 2147483648.0 ? 0x7fffffff : int(max(%s, -2147483648.0))));\n",
+                 src_param.param_str, src_param.param_str, src_param.param_str);
+ }
+ 
+@@ -4546,10 +4548,10 @@ static void shader_glsl_to_uint(const struct wined3d_shader_instruction *ins)
+     shader_glsl_add_src_param(ins, &ins->src[0], write_mask, &src_param);
+ 
+     if (mask_size > 1)
+-        shader_addline(buffer, "mix(uvec%u(max(%s, vec%u(0.0))), uvec%u(0xffffffffu), greaterThanEqual(%s, vec%u(4294967296.0))));\n",
+-                mask_size, src_param.param_str, mask_size, mask_size, src_param.param_str, mask_size);
++        shader_addline(buffer, "uvec%u(max(%s, vec%u(0.0))) | uvec%u(-ivec%u(greaterThanEqual(%s, vec%u(4294967296.0)))));\n",
++                mask_size, src_param.param_str, mask_size, mask_size, mask_size, src_param.param_str, mask_size);
+     else
+-        shader_addline(buffer, "mix(uint(max(%s, 0.0)), 0xffffffffu, %s >= 4294967296.0));\n",
++        shader_addline(buffer, "%s >= 4294967296.0 ? 0xffffffffu : uint(max(%s, 0.0)));\n",
+                 src_param.param_str, src_param.param_str);
+ }
+ 
+@@ -11332,8 +11334,7 @@ static unsigned int shader_glsl_get_shader_model(const struct wined3d_gl_info *g
+ {
+     BOOL shader_model_4 = gl_info->glsl_version >= MAKEDWORD_VERSION(1, 50)
+             && gl_info->supported[ARB_SHADER_BIT_ENCODING]
+-            && gl_info->supported[ARB_TEXTURE_SWIZZLE]
+-            && gl_info->supported[EXT_SHADER_INTEGER_MIX];
++            && gl_info->supported[ARB_TEXTURE_SWIZZLE];
+ 
+     if (shader_model_4
+             && gl_info->supported[ARB_COMPUTE_SHADER]
