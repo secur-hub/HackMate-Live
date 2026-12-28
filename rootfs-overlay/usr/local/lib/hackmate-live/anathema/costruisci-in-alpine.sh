@@ -451,7 +451,7 @@ if [ "$FASE" = scrivi ]; then
 	# OpenGL accelerato Intel (facoltativo, preparato dal passo «Driver Intel»): nel volume di macOS 27 appena scritto.
 	# Se non riesce macOS 27 parte lo stesso, senza.
 	if grep -qx 'opengl=1' "$M/intel.txt" 2>/dev/null && [ -f "$(dirname "$0")/intel/opengl-intel.sh" ]; then
-		passo usb-opengl bash "$(dirname "$0")/intel/opengl-intel.sh" installa "$DEV" \
+		passo usb-opengl bash "$(dirname "$0")/intel/opengl-intel.sh" installa "$DEV" && gl_scritto=1 \
 			|| log "OpenGL accelerato Intel non copiato: macOS 27 resta senza"
 		sync
 	fi
@@ -473,6 +473,8 @@ if [ "$FASE" = scrivi ]; then
 			log "voce di avvio non aggiunta: si sceglie il disco dal menu di avvio del PC"
 		fi
 	fi
+	# che cosa c'è davvero su questo disco: la guida lo dice alla fine (hmlanathema.written_drivers)
+	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; } >"$M/scritto.txt"
 	log "fatto: disco scritto su $DEV"
 	exit 0
 fi

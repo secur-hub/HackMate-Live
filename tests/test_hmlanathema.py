@@ -549,6 +549,42 @@ class IntelDrivers(Build):
         (self.m27 / "target_uuid").write_text("ALTRO\n")
         self.assertFalse(hana.intel_ready(self.PLAN), "another copy of macOS")
 
+    def test_loaders_made_with_other_fixes_are_refused(self):
+        """A stick made before the Realtek driver was fixed keeps the old driver: the mark has the patches in it."""
+        self.kit("skl_59120000_D_intera_rete0.img.zst")
+        self.assertFalse(hana.kit_outdated())
+        for old in (hana.ANATHEMA_REV, hana.ANATHEMA_REV + " correzioni=0123456789abcdef"):
+            (self.m27 / "corredo/anathema").write_text(old)
+            self.assertFalse(hana.intel_ready(self.PLAN), old)
+            self.assertTrue(hana.kit_outdated())
+        (self.m27 / "corredo/anathema").unlink()
+        self.assertFalse(hana.kit_outdated(), "no kit at all")
+
+    def test_nuc_with_little_space_gets_the_drivers_without_opengl(self):
+        """Seen on a NUC8: complete stick, 1.15 GB free. OpenGL does not fit, the ready drivers do."""
+        plan = {"model": "cfl", "platform": "", "hdmi": "no", "memory": "", "needs_mb": None, "network": "anawifi",
+                "audio": "ioaudiohda", "metal": "desktop", "opengl": True, "laptop": False}
+        self.kit("cfl_base_no_intera_reteanawifi_audio-ioaudiohda.img.zst")
+        hana._free_bytes = lambda p: 1_150_000_000
+        args = (plan, "anawifi", True, "ioaudiohda")
+        self.assertIn("OpenGL accelerato: qui non si può aggiungere", hana.opengl_space(*args))
+        ok, why = hana.start_intel(plan, "anawifi", licenses=True, metal=True, audio="ioaudiohda", opengl=True)
+        self.assertFalse(ok)
+        self.assertEqual(hana.intel_refused(), why, "the reason stays")
+        log = hana.log_file("intel").read_text(encoding="utf-8")
+        self.assertIn(why, log)
+        self.assertIn("rete=anawifi audio=ioaudiohda metal=1 opengl=1", log)
+        self.assertEqual(self.popen, [])
+        self.assertEqual(hana.start_intel(plan, "anawifi", metal=True, audio="ioaudiohda"), (True, ""))
+        self.assertEqual(hana.intel_refused(), "", "started: the old reason goes away")
+        hana._free_bytes = lambda p: 11 * GB
+        self.assertEqual(hana.opengl_space(*args), "")
+
+    def test_what_was_written_on_the_disk(self):
+        self.assertEqual(hana.written_drivers(), {})
+        (self.m27 / "scritto.txt").write_text("disco=/dev/sda\nmodello=cfl\nrete=anawifi\nmetal=1\nopengl=0\n")
+        self.assertEqual(hana.written_drivers()["rete"], "anawifi")
+
     def test_ready_loader_needs_neither_licenses_nor_space(self):
         self.kit("skl_59120000_D_intera_rete0.img.zst")
         hana._free_bytes = lambda p: GB
@@ -849,6 +885,10 @@ class IntelScript(unittest.TestCase):
                           "audio=ioaudiohda", "opengl=0", "portatile=0", "senza_intel=0"])
         other = self.run_phase("echo mai; exit 9\n", licenses="", HML_HDMI="CD", HML_MEMORIA="", HML_RETE="re")
         self.assertEqual(other.returncode, 3, "Realtek without sound is not on the stick: it needs the licenses")
+        (d / "anathema").write_text(hana.ANATHEMA_REV)
+        old = self.run_phase("echo mai; exit 9\n", licenses="", HML_HDMI="CD", HML_MEMORIA="", HML_RETE="re",
+                             audio="ioaudiohda")
+        self.assertEqual(old.returncode, 3, "made before our fixes: not used, it needs the licenses")
 
     def test_complete_stick_has_the_extra_loaders(self):
         """corredo with HML_CORREDO_PIU: the usual 24 loaders (22 plus Wi-Fi for the two laptop ones) and the friend's
@@ -885,10 +925,6 @@ class IntelScript(unittest.TestCase):
         self.assertIn("uno solo", both.stdout)
         one = self.run_phase('echo "audio $HML_AUDIO"\n', audio="1")
         self.assertEqual(one.returncode, 0, one.stdout + one.stderr)
-        (d / "anathema").write_text(hana.ANATHEMA_REV)
-        old = self.run_phase("echo mai; exit 9\n", licenses="", HML_HDMI="CD", HML_MEMORIA="", HML_RETE="re",
-                             audio="ioaudiohda")
-        self.assertEqual(old.returncode, 3, "made before our fixes: not used, it needs the licenses")
         self.assertIn("audio=anathemahda", (self.tmp / "w/m27/intel.txt").read_text())
 
     PIECES = ('echo "== cache-dylib"; echo volta >>w/volte; mkdir -p "$W/metal/tahoe" "$W/metal/anathema" "$W/metal/radice"; '

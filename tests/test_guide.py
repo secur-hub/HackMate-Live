@@ -1243,7 +1243,7 @@ class GuideFlow(unittest.TestCase):
     # Anathema: costruzione sul disco fisso (menu F9)
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
               programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None,
-              ready=False, cpu_disks=None, opencore=None):
+              ready=False, cpu_disks=None, opencore=None, no_gl="", refused="", written=None):
         hana = self.guide.hana
         calls = []
         hana.stick_copy_part = lambda: stick_part
@@ -1294,6 +1294,11 @@ class GuideFlow(unittest.TestCase):
                          + ((("portatile", laptop),) if laptop is not None else ())),
             (True, ""))[1]
         hana.remove_intel = lambda: (calls.append(("intel-via",)), (True, "Driver Intel tolti"))[1]
+        hana.opengl_space = lambda plan, network=False, metal=False, audio="", laptop=None: no_gl
+        hana.intel_refused = lambda: refused
+        hana.written_drivers = lambda: dict(written or {})
+        hana.kit_outdated = lambda: False
+        hana.disk_identity = lambda d: {}
         hana.cpu_disks = lambda: [dict(d) for d in cpu_disks or []]
         hana.opencore_disks = lambda: list(opencore or [])
         for name in ("try", "cancel", "keep", "back"):
@@ -1446,7 +1451,7 @@ class GuideFlow(unittest.TestCase):
     def _wifi_write(self, steps, rete="wifi", seen=None):
         """«Installa su un disco» with the Wi-Fi in the loader; steps(app, pilot) answers the Wi-Fi questions."""
         guide = self.guide
-        calls = self._hana(opened=True, built=True, intel=dict(self.INTEL, wifi="24fd" if rete == "wifi" else "9df0"),
+        calls = self._hana(opened=True, built=True, intel=dict(self.INTEL, network=rete, wifi="24fd" if rete == "wifi" else "9df0"),
                            intel_on={"modello": "skl", "rete": rete, "metal": "0"})
         ready = {"wifi": "il Wi-Fi Intel con gli adattatori", "anawifi": "il Wi-Fi Intel con il driver di Anathema"}[rete]
 
@@ -1732,6 +1737,117 @@ class GuideFlow(unittest.TestCase):
         for k in ("auto", "state", "again"):
             self.assertIn("preparato per un altro computer", seen[k], k)
         self.assertNotIn("Su quale disco", seen["again"])
+
+    NUC = {"model": "cfl", "platform": "", "hdmi": "no", "memory": "", "needs_mb": None, "name": "Iris Plus 655",
+           "laptop": False, "simulated": True, "metal": "desktop", "opengl": True, "network": "anawifi",
+           "network_id": "8086:15be", "wifi": "9df0", "wifi_driver": "anathema", "audio": "ioaudiohda",
+           "audio_codec": "Realtek ALC233"}
+
+    def _install(self, answer, **state):
+        """Presses «Installa su un disco» and gives the answer; returns the texts seen and the calls."""
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            if isinstance(app.screen, self.guide.ChoiceModal):     # the complete stick offers the drivers by itself
+                await pilot.press("escape")
+                await pilot.pause(0.3)
+            seen["state"] = " ".join(self._texts(app.screen).split())
+            app.screen.query_one("#primary").press()
+            await pilot.pause(0.4)
+            seen["asked"] = " ".join(self._texts(app.screen).split())
+            if isinstance(app.screen, self.guide.ChoiceModal):
+                box = app.screen.query_one("#choices")
+                seen["options"] = [str(box.get_option_at_index(i).prompt) for i in range(box.option_count)]
+            await pilot.press(*answer)
+            await pilot.pause(0.4)
+            seen["next"] = " ".join(self._texts(app.screen).split())
+        return seen, self._intel(steps, **state)
+
+    def test_never_installs_in_silence_without_the_ready_drivers(self):
+        """The NUC8: drivers on the stick, never added, and the disk got the basic loader without a word."""
+        seen, calls = self._install(["enter"], intel=self.NUC, stick=True, ready=True,
+                                    refused="Per i driver Intel servono circa 10 GB liberi")
+        self.assertEqual(seen["options"], ["Metti prima i driver (consigliato)", "Installa senza driver"])
+        self.assertIn("mancheranno: l'accelerazione grafica, la rete, l'audio", seen["asked"])
+        self.assertIn("I driver sono già sulla chiavetta", seen["asked"])
+        self.assertIn("servono circa 10 GB liberi", seen["asked"])
+        self.assertIn("I driver non sono stati aggiunti: Per i driver Intel servono", seen["state"], "it stays on screen")
+        self.assertIn("Driver grafici Intel (sperimentali)", seen["next"], "Enter takes the default: the drivers")
+        self.assertEqual(calls, [])
+
+    def test_installing_without_the_drivers_is_a_clear_choice(self):
+        seen, calls = self._install(["down", "enter"], intel=self.NUC, stick=True, ready=True)
+        self.assertIn("Su quale disco installare macOS 27?", seen["next"])
+        self.assertNotIn(("intel-via",), calls)
+
+    def test_another_pcs_loader_is_removed_before_installing_without_drivers(self):
+        on = {"modello": "skl", "piattaforma": "59120000", "hdmi": "CD", "rete": "re", "audio": "ioaudiohda", "metal": "0",
+              "senza_intel": "1"}
+        seen, calls = self._install(["down", "enter"], intel=self.NUC, stick=True, ready=True, intel_on=on)
+        self.assertIn("preparato per un altro computer", seen["asked"])
+        self.assertIn(("intel-via",), calls)
+        self.assertIn("Su quale disco installare macOS 27?", seen["next"])
+
+    def test_opengl_is_not_offered_without_the_space(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            await pilot.press("home", "enter")
+            await pilot.pause(0.3)
+            seen["next"] = " ".join(self._texts(app.screen).split())
+        calls = self._intel(steps, intel=self.NUC, stick=True, ready=True,
+                            no_gl="OpenGL accelerato: qui non si può aggiungere, ce ne sono 1,15 GB")
+        self.assertIn("OpenGL accelerato: qui non si può aggiungere", seen["choice"])
+        self.assertNotIn("OpenGL accelerato Intel?", seen["next"])
+        self.assertIn(("intel", "cfl", "anawifi", False, True, "ioaudiohda"), calls, "the same drivers, without OpenGL")
+
+    def test_after_installing_the_disk_is_described(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = " ".join(self._texts(app.screen).split())
+        done = {"phase": "scrivi", "progress": {"finished": True}, "stick": True, "intel": self.NUC}
+        self._intel(steps, **done, written={"disco": "/dev/sda", "opengl": "0"})
+        self.assertIn("Driver su questo disco: grafica Intel no, Metal no, rete no, audio no", seen["state"])
+        self.assertIn("installa di nuovo", seen["state"])
+        self._intel(steps, **done, written={"disco": "/dev/sda", "modello": "cfl", "rete": "anawifi", "metal": "1",
+                                            "audio": "ioaudiohda", "senza_intel": "0", "opengl": "0"})
+        self.assertIn("grafica Intel sì, Metal sì, rete sì (Wi-Fi Intel con il driver di Anathema), audio sì", seen["state"])
+        self._intel(steps, **done, written={"disco": "/dev/sda", "modello": "skl", "rete": "re", "metal": "0",
+                                            "audio": "ioaudiohda", "senza_intel": "1", "opengl": "0"})
+        self.assertIn("grafica Intel no, Metal no, rete sì (Ethernet Realtek), audio sì", seen["state"])
+
+    def test_intel_graphics_without_drivers_are_explained(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = " ".join(self._texts(app.screen).split())
+            seen["third"] = len(app.screen.query("#third"))
+        self._intel(steps, intel=dict(self.B85, clash=False, intel_gpu="0412"))
+        self.assertIn("Scrivania senza accelerazione: per la grafica Intel di questo computer (8086:0412)", seen["state"])
+        self.assertEqual(seen["third"], 1)
+        self._intel(steps, intel=dict(self.B85, clash=True, intel_gpu="3e92", network="", audio=""))
+        self.assertIn("(8086:3e92) partirebbero nel modo sbagliato", seen["state"])
+        self.assertEqual(seen["third"], 0, "nothing to choose")
+
+    def test_the_chosen_disk_goes_to_the_script(self):
+        """Model and size of the disk the user saw reach «scrivi», which checks them before writing."""
+        identity = {"HML_DISCO_MISURA": "64000000000", "HML_DISCO_MODELLO": "SanDisk Extreme"}
+
+        async def steps(app, pilot):
+            self.guide.hana.disk_identity = lambda d: dict(identity)
+            app.screen.query_one("#primary").press()
+            await pilot.pause(0.4)
+            await pilot.press("enter")
+            await pilot.pause(0.4)
+            app.screen.query_one("#typed").value = "sdc"
+            app.screen.query_one("#yes").press()
+            await pilot.pause(0.4)
+        calls = self._intel(steps)
+        self.assertIn(("start", "scrivi", "/dev/sdc", False, identity), calls)
 
     def test_own_loader_goes_straight_to_the_disk(self):
         seen = {}
