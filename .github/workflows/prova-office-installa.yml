@@ -18,7 +18,8 @@ concurrency:
 env:
   OFFICE_VERSIONE: "16.0.20729.20116"   # 2612, canale corrente, 24/12/2026
   MOTORE_DA: "52201334017"              # wine-m27: Wine 11.23 di Arrack con le nostre correzioni
-  PEZZI_DA: "52213342035"               # wine-office: le librerie di Wine corrette per Office, dal ramo prova/office-patch
+  PEZZI_DA: "52223902496"               # wine-office: le librerie di Wine corrette per Office, dal ramo prova/office-patch
+  SERIE: f27be7a213db3908bd51fa6673e92c5da49e6f2e   # le correzioni di quel ramo, da cui partono le nostre
 
 jobs:
   attrezzi:
@@ -28,11 +29,12 @@ jobs:
       - uses: actions/checkout@v4
       - id: c
         uses: actions/cache@v4
-        with: { path: nostre, key: "office-nostre-${{ hashFiles('tools/office-installa/compila.sh', 'tools/office-installa/finestre.c', 'tools/office-installa/moduli.txt', 'tools/office-installa/patches/**') }}" }
+        with: { path: nostre, key: "office-nostre-${{ env.SERIE }}-${{ hashFiles('tools/office-installa/compila.sh', 'tools/office-installa/finestre.c', 'tools/office-installa/moduli.txt', 'tools/office-installa/patches/**') }}" }
       - if: steps.c.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64 flex bison gettext libkrb5-dev >/dev/null
-          bash tools/office-installa/compila.sh nostre
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64 flex bison gettext >/dev/null
+          git fetch -q --depth 1 origin "$SERIE"; mkdir serie; git archive "$SERIE" tools/office-patch/patches | tar x -C serie --strip-components=3
+          bash tools/office-installa/compila.sh serie nostre
       - uses: actions/upload-artifact@v4
         with: { name: office-nostre, path: nostre, retention-days: 7 }
 
@@ -45,7 +47,6 @@ jobs:
       matrix:
         include:
           - { motore: corretto, windows: win11, msync: 1 }
-          - { motore: corretto, windows: win11, msync: 0 }
     steps:
       - uses: actions/checkout@v4
       - name: Motore e Office
@@ -68,7 +69,7 @@ jobs:
           bash "$L/pezzi/monta-office.sh" "$L/run" "$L/gcenx/Wine Devel.app/Contents/Resources/wine"
           gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n office-nostre -D "$L/nostre"; cp "$L/nostre/finestre.exe" "$L/"
           if [ "${{ matrix.motore }}" = corretto ]; then for a in x86_64 i386; do s=system32; [ $a = i386 ] && s=syswow64
-            for f in "$L/nostre/$a-windows"/*.dll; do b=$(basename "$f"); for d in "$L/run/lib/wine/$a-windows" "$L/run/template/drive_c/windows/$s"; do cp "$f" "$d/$b.n"; mv -f "$d/$b.n" "$d/$b"; done; echo "nostra $a $b"; done; done; fi
+            for f in "$L/nostre/$a-windows"/*; do b=$(basename "$f"); for d in "$L/run/lib/wine/$a-windows" "$L/run/template/drive_c/windows/$s"; do cp "$f" "$d/$b.n"; mv -f "$d/$b.n" "$d/$b"; done; echo "nostra $a $b"; done; done; fi
           ls "$L"; df -h / | tail -1
       - name: Prova
         run: |

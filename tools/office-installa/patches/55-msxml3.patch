@@ -1,0 +1,1650 @@
+Origine: https://github.com/Altars3668/wine-altars (06f43f8), altars-up/0243, 0244, 0245, 0246, 0250, 0251, 0268, 0283
+Autore:  AltarsCN (Altars3668), il progetto dichiara di averle scritte con l'aiuto di un'intelligenza artificiale
+Licenza: LGPL-2.1 o successiva, come Wine
+Per:     Wine 11.23 dopo la serie di tools/office-patch; adattate dove il contesto era diverso, senza le prove
+Serve a: schemi, ricerche e scrittura della configurazione di App-V (errore 30175, xmlutils.cpp:624)
+
+diff --git a/dlls/msxml3/Makefile.in b/dlls/msxml3/Makefile.in
+index 0c9404a..42be130 100644
+--- a/dlls/msxml3/Makefile.in
++++ b/dlls/msxml3/Makefile.in
+@@ -1,5 +1,6 @@
+ MODULE    = msxml3.dll
+ IMPORTS   = $(XSLT_PE_LIBS) $(XML2_PE_LIBS) uuid urlmon shlwapi oleaut32 ole32 user32 advapi32
++DELAYIMPORTS = mlang
+ EXTRAINCL = $(XSLT_PE_CFLAGS) $(XML2_PE_CFLAGS)
+ 
+ VER_FILEDESCRIPTION_STR = "Wine MSXML 3.0"
+@@ -25,6 +26,7 @@ SOURCES = \
+ 	msxml.mc \
+ 	msxml3_v1.idl \
+ 	mxnamespace.c \
++	msxsl.c \
+ 	mxwriter.c \
+ 	node.c \
+ 	nodelist.c \
+diff --git a/dlls/msxml3/domdoc.c b/dlls/msxml3/domdoc.c
+index 5723bb7..accb302 100644
+--- a/dlls/msxml3/domdoc.c
++++ b/dlls/msxml3/domdoc.c
+@@ -1111,6 +1111,12 @@ static HRESULT WINAPI domdoc_createNode(IXMLDOMDocument3 *iface, VARIANT type, B
+     if (!node)
+         return E_INVALIDARG;
+ 
++    if (doc->node->properties->writer_locks)
++    {
++        *node = NULL;
++        return E_FAIL;
++    }
++
+     if (FAILED(hr = get_node_type(&type, &node_type)))
+         return hr;
+ 
+@@ -1958,9 +1964,25 @@ static HRESULT WINAPI domdoc_validateNode(IXMLDOMDocument3 *iface, IXMLDOMNode *
+ 
+ static HRESULT WINAPI domdoc_importNode(IXMLDOMDocument3 *iface, IXMLDOMNode *node, VARIANT_BOOL deep, IXMLDOMNode **clone)
+ {
+-    FIXME("%p, %p, %d, %p: stub\n", iface, node, deep, clone);
++    domdoc *doc = impl_from_IXMLDOMDocument3(iface);
++    struct domnode *src, *cloned;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("%p, %p, %d, %p.\n", iface, node, deep, clone);
++
++    if (!clone)
++        return E_INVALIDARG;
++    *clone = NULL;
++    if (!node || !(src = get_node_obj(node)))
++        return E_INVALIDARG;
++
++    if (FAILED(hr = node_import_domnode(src, !!deep, doc->node, &cloned)))
++        return hr;
++
++    if (FAILED(hr = create_node(cloned, clone)))
++        domnode_destroy_tree(cloned);
++
++    return hr;
+ }
+ 
+ static const struct IXMLDOMDocument3Vtbl XMLDOMDocument3Vtbl =
+diff --git a/dlls/msxml3/msxml_private.h b/dlls/msxml3/msxml_private.h
+index 718cadb..11d2d95 100644
+--- a/dlls/msxml3/msxml_private.h
++++ b/dlls/msxml3/msxml_private.h
+@@ -229,6 +229,7 @@ struct domdoc_properties
+     bool XPath;
+     bool prohibit_dtd;
+     bool normalize_attribute_values;
++    unsigned int writer_locks;
+     int max_element_depth;
+     IUri *uri;
+ };
+@@ -269,6 +270,8 @@ extern struct domdoc_properties *domdoc_create_properties(MSXML_VERSION version)
+ extern MSXML_VERSION domdoc_version(const struct domnode *doc);
+ extern HRESULT domnode_create(DOMNodeType type, const WCHAR *name, int name_len,
+         const WCHAR *uri, int uri_len, struct domnode *owner, struct domnode **node);
++extern void domnode_append_child(struct domnode *parent, struct domnode *node);
++extern void domnode_insert_attribute(struct domnode *parent, struct domnode *node, struct domnode *ref_node);
+ extern void domnode_destroy_tree(struct domnode *tree);
+ extern struct domnode *domnode_addref(struct domnode *node);
+ extern void domnode_release(struct domnode *node);
+@@ -606,4 +609,21 @@ extern HRESULT stream_wrapper_create(const void *, DWORD, ISequentialStream **);
+ /* ... */
+ #define E_XML_REQUIRED_ATTRIBUTE_MISSING    0xC00CE020
+ 
++
++/* MSXML's extension functions, urn:schemas-microsoft-com:xslt */
++struct _xsltTransformContext;
++extern HRESULT msxsl_language(const WCHAR *language, LCID *lcid);
++extern HRESULT msxsl_string_compare(const WCHAR *x, const WCHAR *y, const WCHAR *language, const WCHAR *options,
++        int *result);
++extern WCHAR *msxsl_utc(const WCHAR *value);
++extern double msxsl_number(const WCHAR *value);
++extern WCHAR *msxsl_local_name(const WCHAR *qname);
++extern WCHAR *msxsl_qname_prefix(const WCHAR *qname);
++extern const WCHAR *msxsl_reserved_namespace(const WCHAR *prefix);
++extern HRESULT msxsl_format_date(const WCHAR *value, const WCHAR *format, const WCHAR *language, BOOL time,
++        WCHAR **out);
++extern void msxsl_register_xslt_functions(struct _xsltTransformContext *ctxt);
++
++extern HRESULT node_import_domnode(struct domnode *, bool, struct domnode *, struct domnode **);
++
+ #endif /* __MSXML_PRIVATE__ */
+diff --git a/dlls/msxml3/msxsl.c b/dlls/msxml3/msxsl.c
+new file mode 100644
+index 0000000..8b1bfae
+--- /dev/null
++++ b/dlls/msxml3/msxsl.c
+@@ -0,0 +1,640 @@
++/*
++ * MSXML's extension functions, in the urn:schemas-microsoft-com:xslt namespace
++ *
++ * Copyright 2026 AltarsCN
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* What the functions answer is what MSXML 6 answers on Windows 11 (tools/msxslfuncprobe in the
++ * wine-altars tree records it).  The XPath engine (xpath.c) and the XSLT processor (libxslt,
++ * registered below) share it. */
++
++#define COBJMACROS
++
++#include <stdarg.h>
++#include <math.h>
++
++#include <libxml/xpathInternals.h>
++#include <libxslt/extensions.h>
++#include <libxslt/transform.h>
++#include <libxslt/xsltInternals.h>
++#include <libxslt/xsltutils.h>
++
++#include "windef.h"
++#include "winbase.h"
++#include "winnls.h"
++#include "ole2.h"
++#include "mlang.h"
++#include "msxml6.h"
++
++#include "msxml_private.h"
++
++
++/* A language is the user's own when none is given, or a name MLang knows as it is: de and
++ * en-us are taken, de-de (which MLang only takes for de) is not. */
++HRESULT msxsl_language(const WCHAR *language, LCID *lcid)
++{
++    if (!language || !*language)
++    {
++        *lcid = LOCALE_USER_DEFAULT;
++        return S_OK;
++    }
++    return Rfc1766ToLcidW(lcid, language) == S_OK ? S_OK : E_FAIL;
++}
++
++/* ms:string-compare(x, y[, language[, options]]): -1, 0 or 1 as x sorts before, with or after y
++ * in the language, case sensitive with lowercase first; the options "i" ignore case, "u" put
++ * uppercase first. */
++HRESULT msxsl_string_compare(const WCHAR *x, const WCHAR *y, const WCHAR *language, const WCHAR *options,
++        int *result)
++{
++    WCHAR locale[LOCALE_NAME_MAX_LENGTH];
++    BOOL upper_first = FALSE;
++    DWORD flags = 0;
++    LCID lcid;
++    int ret;
++
++    if (options && *options)
++    {
++        if (!wcscmp(options, L"i")) flags = NORM_IGNORECASE;
++        else if (!wcscmp(options, L"u")) upper_first = TRUE;
++        else return E_FAIL;
++    }
++    if (FAILED(msxsl_language(language, &lcid)) || !LCIDToLocaleName(lcid, locale, ARRAY_SIZE(locale), 0))
++        return E_FAIL;
++
++    ret = CompareStringEx(locale, upper_first ? NORM_IGNORECASE : flags, x, -1, y, -1, NULL, NULL, 0);
++    /* uppercase first reverses what case alone decides */
++    if (ret == CSTR_EQUAL && upper_first)
++        ret = 2 * CSTR_EQUAL - CompareStringEx(locale, 0, x, -1, y, -1, NULL, NULL, 0);
++    if (!ret) return E_FAIL;
++    *result = ret - CSTR_EQUAL;
++    return S_OK;
++}
++
++#define XSD_YEAR   0x1
++#define XSD_MONTH  0x2
++#define XSD_DAY    0x4
++#define XSD_TIME   0x8
++
++/* an XML Schema date, time, dateTime, gYearMonth, gYear, gMonthDay, gDay or gMonth; the parts
++ * it lacks are those of 2000-01-01T00:00:00 */
++struct xsd_date
++{
++    int year, month, day, hour, minute, second, msec;
++    unsigned int parts;
++    BOOL fraction;
++    BOOL zone;
++    int zone_minutes;
++};
++
++static BOOL is_xml_space(WCHAR c)
++{
++    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
++}
++
++static BOOL parse_digits(const WCHAR **p, int count, int *value)
++{
++    int i, v = 0;
++
++    for (i = 0; i < count; i++)
++    {
++        if ((*p)[i] < '0' || (*p)[i] > '9') return FALSE;
++        v = v * 10 + (*p)[i] - '0';
++    }
++    *p += count;
++    *value = v;
++    return TRUE;
++}
++
++static BOOL is_digit(WCHAR c)
++{
++    return c >= '0' && c <= '9';
++}
++
++static BOOL is_leap_year(int year)
++{
++    return !(year % 4) && (year % 100 || !(year % 400));
++}
++
++static int days_in_month(int year, int month)
++{
++    static const int days[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
++    return month == 2 && is_leap_year(year) ? 29 : days[month - 1];
++}
++
++/* days from 0001-01-01 in the proleptic Gregorian calendar */
++static LONGLONG days_from_date(int year, int month, int day)
++{
++    LONGLONG y = year - 1;
++    LONGLONG days = y * 365 + y / 4 - y / 100 + y / 400;
++    int m;
++
++    for (m = 1; m < month; m++) days += days_in_month(year, m);
++    return days + day - 1;
++}
++
++static void date_from_days(LONGLONG days, int *year, int *month, int *day)
++{
++    LONGLONG y400, y100, y4, y1;
++    int y, m;
++
++    y400 = days / 146097; days %= 146097;
++    y100 = days / 36524; if (y100 == 4) y100 = 3; days -= y100 * 36524;
++    y4 = days / 1461; days %= 1461;
++    y1 = days / 365; if (y1 == 4) y1 = 3; days -= y1 * 365;
++    y = 400 * y400 + 100 * y100 + 4 * y4 + y1 + 1;
++    for (m = 1; days >= days_in_month(y, m); m++) days -= days_in_month(y, m);
++    *year = y;
++    *month = m;
++    *day = days + 1;
++}
++
++static BOOL parse_time(const WCHAR **p, struct xsd_date *date)
++{
++    int digits = 0, value = 0;
++
++    if (!parse_digits(p, 2, &date->hour) || **p != ':') return FALSE;
++    ++*p;
++    if (!parse_digits(p, 2, &date->minute) || **p != ':') return FALSE;
++    ++*p;
++    if (!parse_digits(p, 2, &date->second)) return FALSE;
++    if (**p == '.')
++    {
++        ++*p;
++        if (!is_digit(**p)) return FALSE;
++        /* rounded to the millisecond: .9999 is a whole second more */
++        for (; is_digit(**p); ++*p)
++            if (digits < 4) value = value * 10 + **p - '0', digits++;
++        for (; digits < 4; digits++) value *= 10;
++        date->msec = (value + 5) / 10;
++        date->fraction = TRUE;
++    }
++    date->parts |= XSD_TIME;
++    return TRUE;
++}
++
++static BOOL parse_zone(const WCHAR **p, struct xsd_date *date)
++{
++    int hours, minutes, sign;
++
++    if (**p == 'Z')
++    {
++        ++*p;
++        date->zone = TRUE;
++        return TRUE;
++    }
++    if (**p != '+' && **p != '-') return TRUE;
++    sign = **p == '-' ? -1 : 1;
++    ++*p;
++    if (!parse_digits(p, 2, &hours) || **p != ':') return FALSE;
++    ++*p;
++    if (!parse_digits(p, 2, &minutes) || minutes > 59 || hours * 60 + minutes > 14 * 60) return FALSE;
++    date->zone = TRUE;
++    date->zone_minutes = sign * (hours * 60 + minutes);
++    return TRUE;
++}
++
++static BOOL parse_xsd_date(const WCHAR *str, struct xsd_date *date)
++{
++    const WCHAR *p = str, *end;
++    int year;
++
++    memset(date, 0, sizeof(*date));
++    date->year = 2000;
++    date->month = 1;
++    date->day = 1;
++
++    while (is_xml_space(*p)) p++;
++    end = p + wcslen(p);
++    while (end > p && is_xml_space(end[-1])) end--;
++
++    if (p[0] == '-' && p[1] == '-')
++    {
++        p += 2;
++        if (*p == '-')
++        {
++            p++;
++            if (!parse_digits(&p, 2, &date->day)) return FALSE;
++            date->parts = XSD_DAY;
++        }
++        else
++        {
++            if (!parse_digits(&p, 2, &date->month)) return FALSE;
++            date->parts = XSD_MONTH;
++            if (*p == '-' && is_digit(p[1]))
++            {
++                p++;
++                if (!parse_digits(&p, 2, &date->day)) return FALSE;
++                date->parts |= XSD_DAY;
++            }
++        }
++    }
++    else if (is_digit(p[0]) && is_digit(p[1]) && p[2] == ':')
++    {
++        if (!parse_time(&p, date)) return FALSE;
++    }
++    else
++    {
++        /* four digits, no more and no sign: 0001 to 9999 */
++        if (!parse_digits(&p, 4, &year) || is_digit(*p) || !year) return FALSE;
++        date->year = year;
++        date->parts = XSD_YEAR;
++        if (*p == '-' && is_digit(p[1]))
++        {
++            p++;
++            if (!parse_digits(&p, 2, &date->month)) return FALSE;
++            date->parts |= XSD_MONTH;
++            if (*p == '-' && is_digit(p[1]))
++            {
++                p++;
++                if (!parse_digits(&p, 2, &date->day)) return FALSE;
++                date->parts |= XSD_DAY;
++                if (*p == 'T')
++                {
++                    p++;
++                    if (!parse_time(&p, date)) return FALSE;
++                }
++            }
++        }
++    }
++    if (!parse_zone(&p, date) || p != end) return FALSE;
++
++    if (date->month < 1 || date->month > 12) return FALSE;
++    if (date->day < 1 || date->day > days_in_month(date->year, date->month)) return FALSE;
++    if (date->minute > 59 || date->second > 59) return FALSE;
++    if (date->hour > 24 || (date->hour == 24 && (date->minute || date->second || date->msec))) return FALSE;
++    return TRUE;
++}
++
++/* Carries 24:00:00 and a rounded-up millisecond, and moves the date to UTC when it has a time
++ * zone; a date without a time is midnight.  Fails when the year leaves 0001-9999. */
++static BOOL xsd_date_normalize(struct xsd_date *date)
++{
++    LONGLONG seconds;
++
++    seconds = days_from_date(date->year, date->month, date->day) * 86400
++            + date->hour * 3600 + date->minute * 60 + date->second - date->zone_minutes * 60;
++    if (date->msec == 1000)
++    {
++        seconds++;
++        date->msec = 0;
++    }
++    if (seconds < 0) return FALSE;
++    date->hour = seconds % 86400 / 3600;
++    date->minute = seconds % 3600 / 60;
++    date->second = seconds % 60;
++    date_from_days(seconds / 86400, &date->year, &date->month, &date->day);
++    date->zone_minutes = 0;
++    return date->year <= 9999;
++}
++
++/* ms:utc(value): the value in UTC, written without its time zone; the parts it lacks are dashes
++ * (----------T10:00:00 for a time), a fraction of a second is three digits, anything else is "". */
++WCHAR *msxsl_utc(const WCHAR *value)
++{
++    struct xsd_date date;
++    WCHAR buffer[64], *p = buffer;
++
++    if (!parse_xsd_date(value, &date) || !xsd_date_normalize(&date))
++        return wcsdup(L"");
++
++    if (date.parts & XSD_YEAR) p += swprintf(p, 5, L"%04d", date.year);
++    else if (date.parts & (XSD_MONTH | XSD_DAY | XSD_TIME)) p += swprintf(p, 5, L"----");
++    if (date.parts & XSD_MONTH) p += swprintf(p, 4, L"-%02d", date.month);
++    else if (date.parts & (XSD_DAY | XSD_TIME)) p += swprintf(p, 4, L"---");
++    if (date.parts & XSD_DAY) p += swprintf(p, 4, L"-%02d", date.day);
++    else if (date.parts & XSD_TIME) p += swprintf(p, 4, L"---");
++    if (date.parts & XSD_TIME)
++    {
++        p += swprintf(p, 10, L"T%02d:%02d:%02d", date.hour, date.minute, date.second);
++        if (date.fraction) swprintf(p, 5, L".%03d", date.msec);
++    }
++    return wcsdup(buffer);
++}
++
++/* ms:number(value): an XML Schema double; NaN when the string is not one */
++double msxsl_number(const WCHAR *value)
++{
++    const WCHAR *p = value, *start, *end;
++    WCHAR buffer[400];
++    size_t len;
++    BOOL digits = FALSE;
++
++    while (is_xml_space(*p)) p++;
++    end = p + wcslen(p);
++    while (end > p && is_xml_space(end[-1])) end--;
++    len = end - p;
++
++    if (len == 3 && !wcsncmp(p, L"INF", 3)) return INFINITY;
++    if (len == 4 && !wcsncmp(p, L"-INF", 4)) return -INFINITY;
++    if (len == 3 && !wcsncmp(p, L"NaN", 3)) return NAN;
++
++    start = p;
++    if (*p == '+' || *p == '-') p++;
++    while (is_digit(*p)) p++, digits = TRUE;
++    if (*p == '.')
++        for (p++; is_digit(*p); p++) digits = TRUE;
++    if (!digits) return NAN;
++    if (*p == 'e' || *p == 'E')
++    {
++        p++;
++        if (*p == '+' || *p == '-') p++;
++        if (!is_digit(*p)) return NAN;
++        while (is_digit(*p)) p++;
++    }
++    if (p != end || len >= ARRAY_SIZE(buffer)) return NAN;
++
++    memcpy(buffer, start, len * sizeof(WCHAR));
++    buffer[len] = 0;
++    return wcstod(buffer, NULL);
++}
++
++/* ms:local-name(qname): the local part of a qualified name, "" for anything else */
++WCHAR *msxsl_local_name(const WCHAR *qname)
++{
++    const WCHAR *colon;
++
++    if (!parser_is_valid_qualified_name(qname)) return wcsdup(L"");
++    colon = wcschr(qname, ':');
++    return wcsdup(colon ? colon + 1 : qname);
++}
++
++/* the prefix of a qualified name, NULL when it has none or is not one */
++WCHAR *msxsl_qname_prefix(const WCHAR *qname)
++{
++    const WCHAR *colon;
++    WCHAR *prefix;
++
++    if (!parser_is_valid_qualified_name(qname) || !(colon = wcschr(qname, ':'))) return NULL;
++    if (!(prefix = malloc((colon - qname + 1) * sizeof(WCHAR)))) return NULL;
++    memcpy(prefix, qname, (colon - qname) * sizeof(WCHAR));
++    prefix[colon - qname] = 0;
++    return prefix;
++}
++
++/* the namespaces ms:namespace-uri() knows whatever the node declares */
++const WCHAR *msxsl_reserved_namespace(const WCHAR *prefix)
++{
++    if (!wcscmp(prefix, L"xml")) return L"http://www.w3.org/XML/1998/namespace";
++    if (!wcscmp(prefix, L"xmlns")) return L"http://www.w3.org/2000/xmlns/";
++    return NULL;
++}
++
++/* ms:format-date(value[, format[, language]]) and ms:format-time(): the date or the time of an
++ * XML Schema value, in UTC, through GetDateFormat or GetTimeFormat; the language's own format
++ * when none is given.  A date the value lacks is 2000-01-01, a time midnight.  E_FAIL for a
++ * language MSXML refuses; *out is "" for a value it cannot read or before 1601. */
++HRESULT msxsl_format_date(const WCHAR *value, const WCHAR *format, const WCHAR *language, BOOL time,
++        WCHAR **out)
++{
++    struct xsd_date date;
++    SYSTEMTIME st = { 0 };
++    FILETIME ft;
++    WCHAR *buffer;
++    LCID lcid;
++    int len;
++
++    if (FAILED(msxsl_language(language, &lcid))) return E_FAIL;
++
++    *out = NULL;
++    if (!parse_xsd_date(value, &date) || !xsd_date_normalize(&date)
++            || (time ? !(date.parts & (XSD_TIME | XSD_DAY)) : date.year < 1601))
++        return (*out = wcsdup(L"")) ? S_OK : E_OUTOFMEMORY;
++
++    if (date.year < 1601) date.year = 2000, date.month = date.day = 1;
++    st.wYear = date.year;
++    st.wMonth = date.month;
++    st.wDay = date.day;
++    st.wHour = date.hour;
++    st.wMinute = date.minute;
++    st.wSecond = date.second;
++    /* the day of the week */
++    SystemTimeToFileTime(&st, &ft);
++    FileTimeToSystemTime(&ft, &st);
++
++    if (format && !*format) format = NULL;
++    if (time) len = GetTimeFormatW(lcid, 0, &st, format, NULL, 0);
++    else len = GetDateFormatW(lcid, format ? 0 : DATE_SHORTDATE, &st, format, NULL, 0);
++    if (!len || !(buffer = malloc(len * sizeof(WCHAR)))) return (*out = wcsdup(L"")) ? S_OK : E_OUTOFMEMORY;
++    if (time) GetTimeFormatW(lcid, 0, &st, format, buffer, len);
++    else GetDateFormatW(lcid, format ? 0 : DATE_SHORTDATE, &st, format, buffer, len);
++    *out = buffer;
++    return S_OK;
++}
++
++/* the XSLT side: libxslt calls these with the parser context of its XPath engine */
++
++static WCHAR *pop_string(xmlXPathParserContextPtr ctxt)
++{
++    xmlChar *str = xmlXPathPopString(ctxt);
++    WCHAR *ret = str ? (WCHAR *)bstr_from_xmlChar(str) : NULL;
++
++    xmlFree(str);
++    return ret;
++}
++
++/* takes a string from malloc() */
++static void push_string(xmlXPathParserContextPtr ctxt, WCHAR *str)
++{
++    xmlChar *utf8 = str ? xmlchar_from_wchar(str) : NULL;
++
++    free(str);
++    if (!utf8)
++    {
++        xmlXPathSetError(ctxt, XPATH_MEMORY_ERROR);
++        return;
++    }
++    valuePush(ctxt, xmlXPathNewString(utf8));
++    free(utf8);
++}
++
++/* a language or an option the function does not take stops the transformation */
++static void msxsl_error(xmlXPathParserContextPtr ctxt, const char *function)
++{
++    xsltTransformError(xsltXPathGetTransformContext(ctxt), NULL, NULL, "ms:%s: invalid argument\n", function);
++    xmlXPathSetError(ctxt, XPATH_INVALID_OPERAND);
++}
++
++static void xslt_string_compare(xmlXPathParserContextPtr ctxt, int nargs)
++{
++    BSTR x, y, language = NULL, options = NULL;
++    int result;
++
++    if (nargs < 2 || nargs > 4)
++    {
++        xmlXPathSetArityError(ctxt);
++        return;
++    }
++    if (nargs == 4) options = pop_string(ctxt);
++    if (nargs >= 3) language = pop_string(ctxt);
++    y = pop_string(ctxt);
++    x = pop_string(ctxt);
++    if (x && y && SUCCEEDED(msxsl_string_compare(x, y, language, options, &result)))
++        valuePush(ctxt, xmlXPathNewFloat(result));
++    else
++        msxsl_error(ctxt, "string-compare");
++    SysFreeString(x);
++    SysFreeString(y);
++    SysFreeString(language);
++    SysFreeString(options);
++}
++
++static void xslt_utc(xmlXPathParserContextPtr ctxt, int nargs)
++{
++    BSTR value;
++
++    CHECK_ARITY(1);
++    value = pop_string(ctxt);
++    push_string(ctxt, msxsl_utc(value ? value : L""));
++    SysFreeString(value);
++}
++
++static void xslt_number(xmlXPathParserContextPtr ctxt, int nargs)
++{
++    BSTR value;
++
++    CHECK_ARITY(1);
++    value = pop_string(ctxt);
++    valuePush(ctxt, xmlXPathNewFloat(msxsl_number(value ? value : L"")));
++    SysFreeString(value);
++}
++
++static void xslt_local_name(xmlXPathParserContextPtr ctxt, int nargs)
++{
++    BSTR value;
++
++    CHECK_ARITY(1);
++    value = pop_string(ctxt);
++    push_string(ctxt, msxsl_local_name(value ? value : L""));
++    SysFreeString(value);
++}
++
++static void xslt_namespace_uri(xmlXPathParserContextPtr ctxt, int nargs)
++{
++    const WCHAR *reserved;
++    xmlNodePtr node;
++    WCHAR *prefix;
++    xmlNsPtr ns;
++    BSTR value;
++
++    CHECK_ARITY(1);
++    value = pop_string(ctxt);
++    prefix = value ? msxsl_qname_prefix(value) : NULL;
++    SysFreeString(value);
++    if (!prefix)
++    {
++        valuePush(ctxt, xmlXPathNewCString(""));
++        return;
++    }
++    if ((reserved = msxsl_reserved_namespace(prefix)))
++    {
++        push_string(ctxt, wcsdup(reserved));
++        free(prefix);
++        return;
++    }
++    /* the prefixes in scope on the node being looked at, not those of the stylesheet */
++    node = ctxt->context->node;
++    if (node && node->type == XML_ATTRIBUTE_NODE) node = node->parent;
++    if (node && node->type == XML_ELEMENT_NODE)
++    {
++        xmlChar *prefix_utf8 = xmlchar_from_wchar(prefix);
++        ns = xmlSearchNs(node->doc, node, prefix_utf8);
++        free(prefix_utf8);
++        valuePush(ctxt, xmlXPathNewString(ns ? ns->href : BAD_CAST ""));
++    }
++    else
++        valuePush(ctxt, xmlXPathNewCString(""));
++    free(prefix);
++}
++
++static void xslt_format(xmlXPathParserContextPtr ctxt, int nargs, BOOL time)
++{
++    BSTR value, format = NULL, language = NULL;
++    WCHAR *out;
++
++    if (nargs < 1 || nargs > 3)
++    {
++        xmlXPathSetArityError(ctxt);
++        return;
++    }
++    if (nargs == 3) language = pop_string(ctxt);
++    if (nargs >= 2) format = pop_string(ctxt);
++    value = pop_string(ctxt);
++    if (SUCCEEDED(msxsl_format_date(value ? value : L"", format, language, time, &out)))
++        push_string(ctxt, out);
++    else
++        msxsl_error(ctxt, time ? "format-time" : "format-date");
++    SysFreeString(value);
++    SysFreeString(format);
++    SysFreeString(language);
++}
++
++static void xslt_format_date(xmlXPathParserContextPtr ctxt, int nargs)
++{
++    xslt_format(ctxt, nargs, FALSE);
++}
++
++static void xslt_format_time(xmlXPathParserContextPtr ctxt, int nargs)
++{
++    xslt_format(ctxt, nargs, TRUE);
++}
++
++/* without a schema no node has a type */
++static void xslt_type_name(xmlXPathParserContextPtr ctxt, int nargs)
++{
++    if (nargs > 1)
++    {
++        xmlXPathSetArityError(ctxt);
++        return;
++    }
++    if (nargs) xmlXPathFreeObject(valuePop(ctxt));
++    valuePush(ctxt, xmlXPathNewCString(""));
++}
++
++static void xslt_schema_info_available(xmlXPathParserContextPtr ctxt, int nargs)
++{
++    CHECK_ARITY(0);
++    valuePush(ctxt, xmlXPathNewBoolean(0));
++}
++
++/* MSXML 4.0 brought the functions; ms:type-is() needs a schema and stays unknown */
++void msxsl_register_xslt_functions(xsltTransformContextPtr ctxt)
++{
++    static const struct
++    {
++        const char *name;
++        xmlXPathFunction func;
++    }
++    functions[] =
++    {
++        { "string-compare", xslt_string_compare },
++        { "utc", xslt_utc },
++        { "number", xslt_number },
++        { "local-name", xslt_local_name },
++        { "namespace-uri", xslt_namespace_uri },
++        { "format-date", xslt_format_date },
++        { "format-time", xslt_format_time },
++        { "type-local-name", xslt_type_name },
++        { "type-namespace-uri", xslt_type_name },
++        { "schema-info-available", xslt_schema_info_available },
++    };
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(functions); i++)
++        xsltRegisterExtFunction(ctxt, BAD_CAST functions[i].name, BAD_CAST "urn:schemas-microsoft-com:xslt",
++                functions[i].func);
++}
+diff --git a/dlls/msxml3/mxwriter.c b/dlls/msxml3/mxwriter.c
+index 5a57915..af4025a 100644
+--- a/dlls/msxml3/mxwriter.c
++++ b/dlls/msxml3/mxwriter.c
+@@ -31,7 +31,7 @@
+ 
+ #include "wine/debug.h"
+ 
+-#include "msxml_dispex.h"
++#include "msxml_private.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(msxml);
+ 
+@@ -190,6 +190,12 @@ typedef struct
+     BSTR element;
+ 
+     IStream *dest;
++    IXMLDOMDocument *dest_doc;
++    struct domnode *dest_node;
++    struct domnode *doc_current;
++    BSTR doc_text;
++    DOMNodeType doc_text_type;
++    bool doc_active;
+ 
+     output_buffer buffer;
+ } mxwriter;
+@@ -774,6 +780,79 @@ static inline mxwriter *impl_from_IVBSAXErrorHandler(IVBSAXErrorHandler *iface)
+     return CONTAINING_RECORD(iface, mxwriter, IVBSAXErrorHandler_iface);
+ }
+ 
++static HRESULT mxwriter_dom_add_node(mxwriter *writer, DOMNodeType type, const WCHAR *name, int name_len,
++        const WCHAR *uri, int uri_len, const WCHAR *data, int data_len, struct domnode **result)
++{
++    struct domnode *node;
++    HRESULT hr;
++    BSTR value;
++
++    if (FAILED(hr = domnode_create(type, name, name_len, uri, uri_len, writer->dest_node, &node)))
++        return hr;
++
++    if (data)
++    {
++        if (!(value = SysAllocStringLen(data, data_len)))
++            hr = E_OUTOFMEMORY;
++        else
++        {
++            hr = node_put_data(node, value);
++            SysFreeString(value);
++        }
++    }
++
++    if (SUCCEEDED(hr))
++    {
++        domnode_append_child(writer->doc_current, node);
++        if (result) *result = node;
++    }
++    else
++        domnode_destroy_tree(node);
++
++    return hr;
++}
++
++static HRESULT mxwriter_dom_add_text(mxwriter *writer, const WCHAR *chars, int count)
++{
++    UINT length = SysStringLen(writer->doc_text);
++    BSTR text;
++
++    if (!count) return S_OK;
++    if (!(text = SysAllocStringLen(NULL, length + count))) return E_OUTOFMEMORY;
++    if (length) memcpy(text, writer->doc_text, length * sizeof(WCHAR));
++    memcpy(text + length, chars, count * sizeof(WCHAR));
++    SysFreeString(writer->doc_text);
++    writer->doc_text = text;
++    return S_OK;
++}
++
++static HRESULT mxwriter_dom_flush_text(mxwriter *writer)
++{
++    HRESULT hr = S_OK;
++
++    if (writer->doc_text && writer->doc_current != writer->dest_node)
++        hr = mxwriter_dom_add_node(writer, writer->doc_text_type, NULL, 0, NULL, 0,
++                writer->doc_text, SysStringLen(writer->doc_text), NULL);
++    SysFreeString(writer->doc_text);
++    writer->doc_text = NULL;
++    return hr;
++}
++
++static void mxwriter_release_document(mxwriter *writer)
++{
++    if (writer->doc_active)
++    {
++        --writer->dest_node->properties->writer_locks;
++        writer->doc_active = false;
++    }
++    SysFreeString(writer->doc_text);
++    writer->doc_text = NULL;
++    writer->doc_current = NULL;
++    writer->dest_node = NULL;
++    if (writer->dest_doc) IXMLDOMDocument_Release(writer->dest_doc);
++    writer->dest_doc = NULL;
++}
++
+ static HRESULT WINAPI mxwriter_QueryInterface(IMXWriter *iface, REFIID riid, void **obj)
+ {
+     mxwriter *This = impl_from_IMXWriter( iface );
+@@ -867,6 +946,7 @@ static ULONG WINAPI mxwriter_Release(IMXWriter *iface)
+         free_output_buffer(&This->buffer);
+ 
+         if (This->dest) IStream_Release(This->dest);
++        mxwriter_release_document(This);
+         SysFreeString(This->version);
+         SysFreeString(This->encoding);
+ 
+@@ -931,14 +1011,36 @@ static HRESULT WINAPI mxwriter_put_output(IMXWriter *iface, VARIANT dest)
+     {
+         if (This->dest) IStream_Release(This->dest);
+         This->dest = NULL;
++        mxwriter_release_document(This);
+         close_output_buffer(This);
+         break;
+     }
+     case VT_UNKNOWN:
++    case VT_DISPATCH:
+     {
++        IUnknown *unknown = V_UNKNOWN(&dest);
++        struct domnode *node;
++        IXMLDOMDocument *doc;
+         IStream *stream;
+ 
+-        hr = IUnknown_QueryInterface(V_UNKNOWN(&dest), &IID_IStream, (void**)&stream);
++        if (unknown && IUnknown_QueryInterface(unknown, &IID_IXMLDOMDocument, (void **)&doc) == S_OK)
++        {
++            if (!(node = get_node_obj(doc)) || node->type != NODE_DOCUMENT || !node->properties)
++            {
++                IXMLDOMDocument_Release(doc);
++                return E_NOTIMPL;
++            }
++            close_output_buffer(This);
++            if (This->dest) IStream_Release(This->dest);
++            This->dest = NULL;
++            mxwriter_release_document(This);
++            This->dest_doc = doc;
++            This->dest_node = node;
++            This->doc_current = node;
++            break;
++        }
++
++        hr = unknown ? IUnknown_QueryInterface(unknown, &IID_IStream, (void **)&stream) : E_INVALIDARG;
+         if (hr == S_OK)
+         {
+             /* Recreate the output buffer to make sure it's using the correct encoding. */
+@@ -946,10 +1048,11 @@ static HRESULT WINAPI mxwriter_put_output(IMXWriter *iface, VARIANT dest)
+ 
+             if (This->dest) IStream_Release(This->dest);
+             This->dest = stream;
++            mxwriter_release_document(This);
+             break;
+         }
+ 
+-        FIXME("unhandled interface type for VT_UNKNOWN destination\n");
++        FIXME("unhandled interface type for output destination\n");
+         return E_NOTIMPL;
+     }
+     default:
+@@ -1235,6 +1338,20 @@ static HRESULT WINAPI SAXContentHandler_startDocument(ISAXContentHandler *iface)
+         This->prop_changed = FALSE;
+     }
+ 
++    if (This->dest_doc)
++    {
++        node_unlink_children(This->dest_node);
++        This->doc_current = This->dest_node;
++        SysFreeString(This->doc_text);
++        This->doc_text = NULL;
++        This->doc_text_type = NODE_TEXT;
++        if (!This->doc_active)
++        {
++            ++This->dest_node->properties->writer_locks;
++            This->doc_active = true;
++        }
++        return S_OK;
++    }
+     if (This->props[MXWriter_OmitXmlDecl] == VARIANT_TRUE) return S_OK;
+ 
+     write_prolog_buffer(This);
+@@ -1255,9 +1372,22 @@ static HRESULT WINAPI SAXContentHandler_startDocument(ISAXContentHandler *iface)
+ static HRESULT WINAPI SAXContentHandler_endDocument(ISAXContentHandler *iface)
+ {
+     mxwriter *This = impl_from_ISAXContentHandler( iface );
++    HRESULT hr;
++
+     TRACE("(%p)\n", This);
+     This->prop_changed = FALSE;
+-    return flush_output_buffer(This);
++    hr = flush_output_buffer(This);
++    if (This->dest_doc)
++    {
++        if (SUCCEEDED(hr)) hr = mxwriter_dom_flush_text(This);
++        if (This->doc_active)
++        {
++            --This->dest_node->properties->writer_locks;
++            This->doc_active = false;
++        }
++        This->doc_current = This->dest_node;
++    }
++    return hr;
+ }
+ 
+ static HRESULT WINAPI SAXContentHandler_startPrefixMapping(
+@@ -1321,6 +1451,8 @@ static HRESULT WINAPI SAXContentHandler_startElement(
+     ISAXAttributes *attr)
+ {
+     mxwriter *This = impl_from_ISAXContentHandler( iface );
++    struct domnode *element = NULL;
++    HRESULT hr;
+ 
+     TRACE("(%p)->(%s %s %s %p)\n", This, debugstr_wn(namespaceUri, nnamespaceUri),
+         debugstr_wn(local_name, nlocal_name), debugstr_wn(QName, nQName), attr);
+@@ -1331,10 +1463,18 @@ static HRESULT WINAPI SAXContentHandler_startElement(
+ 
+     mxwriter_write_starttag(This, QName, nQName);
+ 
++    if (This->dest_doc)
++    {
++        if (FAILED(hr = mxwriter_dom_flush_text(This))) return hr;
++        if (FAILED(hr = mxwriter_dom_add_node(This, NODE_ELEMENT, QName,
++                nQName == -1 ? wcslen(QName) : nQName, namespaceUri, nnamespaceUri, NULL, 0, &element)))
++            return hr;
++        This->doc_current = element;
++    }
++
+     if (attr)
+     {
+         int length, i, escape;
+-        HRESULT hr;
+ 
+         hr = ISAXAttributes_getLength(attr, &length);
+         if (FAILED(hr)) return hr;
+@@ -1354,6 +1494,32 @@ static HRESULT WINAPI SAXContentHandler_startElement(
+             if (FAILED(hr)) return hr;
+ 
+             mxwriter_write_attribute(This, qname, qname_len, value, value_len, escape);
++
++            if (element)
++            {
++                struct domnode *attribute;
++                BSTR data;
++
++                if (FAILED(hr = domnode_create(NODE_ATTRIBUTE, qname, qname_len, NULL, 0,
++                        This->dest_node, &attribute)))
++                    return hr;
++                if (!(data = SysAllocStringLen(value, value_len)))
++                    hr = E_OUTOFMEMORY;
++                else
++                {
++                    hr = node_put_data(attribute, data);
++                    SysFreeString(data);
++                }
++                if (FAILED(hr))
++                {
++                    domnode_destroy_tree(attribute);
++                    return hr;
++                }
++                attribute->flags |= DOMNODE_PARSED_VALUE;
++                if (domnode_is_namespace_declaration(attribute))
++                    attribute->flags |= DOMNODE_READONLY_VALUE;
++                domnode_insert_attribute(element, attribute, NULL);
++            }
+         }
+     }
+ 
+@@ -1370,6 +1536,7 @@ static HRESULT WINAPI SAXContentHandler_endElement(
+     int nQName)
+ {
+     mxwriter *This = impl_from_ISAXContentHandler( iface );
++    HRESULT hr;
+ 
+     TRACE("(%p)->(%s:%d %s:%d %s:%d)\n", This, debugstr_wn(namespaceUri, nnamespaceUri), nnamespaceUri,
+         debugstr_wn(local_name, nlocal_name), nlocal_name, debugstr_wn(QName, nQName), nQName);
+@@ -1394,6 +1561,12 @@ static HRESULT WINAPI SAXContentHandler_endElement(
+ 
+     set_element_name(This, NULL, 0);
+ 
++    if (This->dest_doc && This->doc_current != This->dest_node)
++    {
++        if (FAILED(hr = mxwriter_dom_flush_text(This))) return hr;
++        This->doc_current = This->doc_current->parent;
++    }
++
+     return S_OK;
+ }
+ 
+@@ -1419,6 +1592,7 @@ static HRESULT WINAPI SAXContentHandler_characters(ISAXContentHandler *iface, co
+             write_output_buffer(writer, chars, nchars);
+         else
+             write_escaped_string(writer, chars, nchars, EscapeText);
++        if (writer->dest_doc) return mxwriter_dom_add_text(writer, chars, nchars);
+     }
+ 
+     return S_OK;
+@@ -1436,6 +1610,7 @@ static HRESULT WINAPI SAXContentHandler_ignorableWhitespace(
+     if (!chars) return E_INVALIDARG;
+ 
+     write_output_buffer(This, chars, nchars);
++    if (This->dest_doc) return mxwriter_dom_add_text(This, chars, nchars);
+ 
+     return S_OK;
+ }
+@@ -1448,6 +1623,7 @@ static HRESULT WINAPI SAXContentHandler_processingInstruction(
+     int ndata)
+ {
+     mxwriter *writer = impl_from_ISAXContentHandler(iface);
++    HRESULT hr;
+ 
+     TRACE("%p, %s, %s.\n", iface, debugstr_wn(target, ntarget), debugstr_wn(data, ndata));
+ 
+@@ -1468,6 +1644,13 @@ static HRESULT WINAPI SAXContentHandler_processingInstruction(
+     write_output_buffer(writer, L"?>\r\n", 4);
+     writer->newline = TRUE;
+ 
++    if (writer->dest_doc)
++    {
++        if (FAILED(hr = mxwriter_dom_flush_text(writer))) return hr;
++        return mxwriter_dom_add_node(writer, NODE_PROCESSING_INSTRUCTION, target,
++                ntarget == -1 ? wcslen(target) : ntarget, NULL, 0, data ? data : L"",
++                data ? (ndata == -1 ? wcslen(data) : ndata) : 0, NULL);
++    }
+     return S_OK;
+ }
+ 
+@@ -1594,6 +1777,7 @@ static HRESULT WINAPI SAXLexicalHandler_endEntity(ISAXLexicalHandler *iface, con
+ static HRESULT WINAPI SAXLexicalHandler_startCDATA(ISAXLexicalHandler *iface)
+ {
+     mxwriter *writer = impl_from_ISAXLexicalHandler(iface);
++    HRESULT hr;
+ 
+     TRACE("%p.\n", iface);
+ 
+@@ -1601,6 +1785,12 @@ static HRESULT WINAPI SAXLexicalHandler_startCDATA(ISAXLexicalHandler *iface)
+     write_output_buffer(writer, L"<![CDATA[", 9);
+     writer->cdata = TRUE;
+ 
++    if (writer->dest_doc)
++    {
++        if (FAILED(hr = mxwriter_dom_flush_text(writer))) return hr;
++        writer->doc_text_type = NODE_CDATA_SECTION;
++        if (!(writer->doc_text = SysAllocStringLen(NULL, 0))) return E_OUTOFMEMORY;
++    }
+     return S_OK;
+ }
+ 
+@@ -1613,12 +1803,19 @@ static HRESULT WINAPI SAXLexicalHandler_endCDATA(ISAXLexicalHandler *iface)
+     write_output_buffer(writer, L"]]>", 3);
+     writer->cdata = FALSE;
+ 
++    if (writer->dest_doc)
++    {
++        HRESULT hr = mxwriter_dom_flush_text(writer);
++        writer->doc_text_type = NODE_TEXT;
++        return hr;
++    }
+     return S_OK;
+ }
+ 
+ static HRESULT WINAPI SAXLexicalHandler_comment(ISAXLexicalHandler *iface, const WCHAR *chars, int nchars)
+ {
+     mxwriter *writer = impl_from_ISAXLexicalHandler(iface);
++    HRESULT hr;
+ 
+     TRACE("%p, %s:%d.\n", iface, debugstr_wn(chars, nchars), nchars);
+ 
+@@ -1632,6 +1829,11 @@ static HRESULT WINAPI SAXLexicalHandler_comment(ISAXLexicalHandler *iface, const
+         write_output_buffer(writer, chars, nchars);
+     write_output_buffer(writer, L"-->\r\n", 5);
+ 
++    if (writer->dest_doc)
++    {
++        if (FAILED(hr = mxwriter_dom_flush_text(writer))) return hr;
++        return mxwriter_dom_add_node(writer, NODE_COMMENT, NULL, 0, NULL, 0, chars, nchars, NULL);
++    }
+     return S_OK;
+ }
+ 
+@@ -2612,6 +2814,12 @@ HRESULT MXWriter_create(MSXML_VERSION version, void **ppObj)
+     This->newline = TRUE;
+ 
+     This->dest = NULL;
++    This->dest_doc = NULL;
++    This->dest_node = NULL;
++    This->doc_current = NULL;
++    This->doc_text = NULL;
++    This->doc_text_type = NODE_TEXT;
++    This->doc_active = false;
+ 
+     hr = init_output_buffer(This->xml_enc, &This->buffer);
+     if (hr != S_OK) {
+diff --git a/dlls/msxml3/node.c b/dlls/msxml3/node.c
+index 36e122b..5562f97 100644
+--- a/dlls/msxml3/node.c
++++ b/dlls/msxml3/node.c
+@@ -715,7 +715,7 @@ void node_unlink_children(struct domnode *node)
+     }
+ }
+ 
+-static void domnode_append_child(struct domnode *parent, struct domnode *node)
++void domnode_append_child(struct domnode *parent, struct domnode *node)
+ {
+     domnode_unlink_child(node);
+ 
+@@ -1105,7 +1105,7 @@ static bool domnode_has_namespace_declaration_name(const struct domnode *node)
+     return false;
+ }
+ 
+-static void domnode_insert_attribute(struct domnode *parent, struct domnode *node, struct domnode *ref_node)
++void domnode_insert_attribute(struct domnode *parent, struct domnode *node, struct domnode *ref_node)
+ {
+     domnode_unlink_attribute(node);
+ 
+@@ -1363,6 +1363,7 @@ static struct domdoc_properties* domdoc_properties_clone(struct domdoc_propertie
+             IXMLDOMSchemaCollection2_AddRef(pcopy->schemaCache);
+         pcopy->XPath = properties->XPath;
+         pcopy->max_element_depth = properties->max_element_depth;
++        pcopy->writer_locks = 0;
+         list_init(&pcopy->namespaces.entries);
+         pcopy->namespaces.value = SysAllocString(properties->namespaces.value);
+         if (pcopy->namespaces.value)
+@@ -1450,7 +1451,7 @@ void domnode_release(struct domnode *node)
+ }
+ 
+ /* TODO: needs to handle allocation failures */
+-HRESULT node_clone_domnode(struct domnode *node, bool deep, struct domnode **cloned)
++static HRESULT clone_domnode(struct domnode *node, bool deep, struct domnode *owner, struct domnode **cloned)
+ {
+     struct domnode *object, *n, *child;
+     HRESULT hr;
+@@ -1458,7 +1459,7 @@ HRESULT node_clone_domnode(struct domnode *node, bool deep, struct domnode **clo
+     *cloned = NULL;
+ 
+     if (FAILED(hr = domnode_create(node->type, node->qname, SysStringLen(node->qname), node->uri, SysStringLen(node->uri),
+-            node->owner, &object)))
++            owner ? owner : node->owner, &object)))
+     {
+         return hr;
+     }
+@@ -1473,14 +1474,14 @@ HRESULT node_clone_domnode(struct domnode *node, bool deep, struct domnode **clo
+     {
+         LIST_FOR_EACH_ENTRY(n, &node->children, struct domnode, entry)
+         {
+-            node_clone_domnode(n, true, &child);
++            clone_domnode(n, true, owner, &child);
+             domnode_append_child(object, child);
+         }
+     }
+ 
+     LIST_FOR_EACH_ENTRY(n, &node->attributes, struct domnode, entry)
+     {
+-        node_clone_domnode(n, true, &child);
++        clone_domnode(n, true, owner, &child);
+         domnode_insert_attribute(object, child, NULL);
+     }
+ 
+@@ -1492,6 +1493,28 @@ HRESULT node_clone_domnode(struct domnode *node, bool deep, struct domnode **clo
+     return hr;
+ }
+ 
++HRESULT node_clone_domnode(struct domnode *node, bool deep, struct domnode **cloned)
++{
++    return clone_domnode(node, deep, NULL, cloned);
++}
++
++/* A clone owned by another document, not in its tree yet. */
++HRESULT node_import_domnode(struct domnode *node, bool deep, struct domnode *doc, struct domnode **cloned)
++{
++    *cloned = NULL;
++
++    switch (node->type)
++    {
++    case NODE_DOCUMENT:
++    case NODE_DOCUMENT_TYPE:
++    case NODE_ENTITY:
++    case NODE_NOTATION:
++        return E_FAIL;
++    default:
++        return clone_domnode(node, deep, doc, cloned);
++    }
++}
++
+ HRESULT node_clone(struct domnode *node, VARIANT_BOOL deep, IXMLDOMNode **out)
+ {
+     struct domnode *cloned_node;
+@@ -3290,6 +3313,8 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
+ 
+         node_transform_bind_scripts(ctxt, owner_doc, sheet_doc, &scripts);
+         ctxt->userData = &scripts;
++        if (domdoc_version(node_get_doc(node)) >= MSXML4)
++            msxsl_register_xslt_functions(ctxt);
+ 
+         if (xslparams)
+         {
+@@ -3324,6 +3349,11 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
+                 hr = node_transform_write_to_bstr(xsltSS, result, p);
+             xmlFreeDoc(result);
+         }
++        else
++        {
++            /* an error while transforming, such as an extension function refusing its argument */
++            hr = E_FAIL;
++        }
+ 
+         xsltFreeStylesheet(xsltSS);
+     }
+diff --git a/dlls/msxml3/schema.c b/dlls/msxml3/schema.c
+index bceb8d0..e6242a8 100644
+--- a/dlls/msxml3/schema.c
++++ b/dlls/msxml3/schema.c
+@@ -748,12 +748,86 @@ static BOOL link_datatypes(xmlDocPtr schema)
+     return TRUE;
+ }
+ 
++/* Turn MSXML's \uXXXX escapes in a pattern facet into the characters they mean.
++ *
++ * XML Schema regular expressions have no numeric escape at all -- the grammar
++ * allows \n, \r, \t, the punctuation escapes, the character-class shorthands
++ * and \p{...}, and nothing else.  MSXML takes \uXXXX anyway, and schemas
++ * written against it use it freely.  libxml2 goes by the specification, refuses
++ * the facet, and with it the whole schema: one unusable pattern and
++ * IXMLDOMSchemaCollection::add fails outright.
++ *
++ * Measured: Office's App-V runtime keeps its deployment-configuration schema as
++ * an embedded resource and adds it to a schema cache before it will configure a
++ * package.  Two of its facets are
++ *
++ *   [^\uFDD0-\uFDEF\uFFF9-\uFFFF\p{IsPrivateUse}]+
++ *   [^"&<>\u0000-\u0020\u007F\u0080-\u009F...]+
++ *
++ * so the schema never loaded, ConfigurePackage answered E_FAIL from its own
++ * xmlutils, and the Click-to-Run install failed the App-V step with 30175.
++ *
++ * U+0000 becomes U+0001: it cannot be held in a C string, and the two are
++ * indistinguishable to a pattern matching XML content, which can contain
++ * neither.
++ */
++static void rewrite_unicode_escapes(xmlNodePtr node)
++{
++    for (; node; node = node->next)
++    {
++        if (node->type != XML_ELEMENT_NODE) continue;
++
++        if (!xmlStrcmp(node->name, BAD_CAST "pattern"))
++        {
++            xmlChar *value = xmlGetProp(node, BAD_CAST "value");
++
++            if (value)
++            {
++                int len = xmlStrlen(value);
++                xmlChar *out = xmlMalloc(len + 1), *w = out;
++                const xmlChar *r = value;
++                BOOL changed = FALSE;
++
++                if (out)
++                {
++                    while (*r)
++                    {
++                        unsigned int cp;
++
++                        if (r[0] == '\\' && r[1] == 'u' &&
++                            sscanf((const char *)r + 2, "%4x", &cp) == 1 &&
++                            isxdigit(r[2]) && isxdigit(r[3]) && isxdigit(r[4]) && isxdigit(r[5]))
++                        {
++                            if (!cp) cp = 1;
++                            w += xmlCopyCharMultiByte(w, cp);
++                            r += 6;
++                            changed = TRUE;
++                        }
++                        else *w++ = *r++;
++                    }
++                    *w = 0;
++                    if (changed)
++                    {
++                        TRACE("rewrote pattern %s as %s\n", debugstr_a((char *)value),
++                              debugstr_a((char *)out));
++                        xmlSetProp(node, BAD_CAST "value", out);
++                    }
++                    xmlFree(out);
++                }
++                xmlFree(value);
++            }
++        }
++        rewrite_unicode_escapes(node->children);
++    }
++}
++
+ static cache_entry* cache_entry_from_xsd_doc(xmlDocPtr doc, xmlChar const* nsURI, MSXML_VERSION v)
+ {
+     cache_entry* entry = malloc(sizeof(cache_entry));
+     xmlSchemaParserCtxtPtr spctx;
+     xmlDocPtr new_doc = xmlCopyDoc(doc, 1);
+ 
++    rewrite_unicode_escapes((xmlNodePtr)new_doc->children);
+     link_datatypes(new_doc);
+ 
+     /* TODO: if the nsURI is different from the default xmlns or targetNamespace,
+@@ -921,7 +995,9 @@ static xmlDocPtr create_xmldoc_for_text(BSTR xml)
+     xmlChar *str = xmlchar_from_wchar(xml);
+     xmlDocPtr doc;
+ 
+-    doc = xmlParseMemory((const char *)str, xmlStrlen(str));
++    /* the text is UTF-8 now, whatever encoding its declaration names: a document loaded from UTF-16 keeps
++     * encoding="utf-16" in it */
++    doc = xmlReadMemory((const char *)str, xmlStrlen(str), NULL, "UTF-8", 0);
+     free(str);
+     return doc;
+ }
+diff --git a/dlls/msxml3/xpath.c b/dlls/msxml3/xpath.c
+index 79ae20e..d6a99b6 100644
+--- a/dlls/msxml3/xpath.c
++++ b/dlls/msxml3/xpath.c
+@@ -792,6 +792,7 @@ static void xpath_push_unary_step(struct xpath_parser_context *ctxt, enum xpath_
+ 
+     step->op = op;
+     step->ch1 = ch;
++    step->ch2 = -1;
+     step->value = value;
+     step->value2 = value2;
+ }
+@@ -1747,6 +1748,8 @@ static void xpath_compile_filter_expr(struct xpath_parser_context *ctxt)
+  * [6] Names ::= Name (S Name)*
+  *
+  */
++/* An XML name, colons and all, as libxml2 scans it: the prefix of a function (ms:string-compare) is part
++ * of it, and an axis (child::) shows as "::" in it. */
+ static WCHAR * xpath_scan_name(struct xpath_parser_context *ctxt)
+ {
+    const WCHAR *start = ctxt->cur;
+@@ -1759,7 +1762,7 @@ static WCHAR * xpath_scan_name(struct xpath_parser_context *ctxt)
+    {
+        ++len;
+    }
+-   while (xml_is_ncnamechar(ctxt->cur[len]));
++   while (xml_is_ncnamechar(ctxt->cur[len]) || ctxt->cur[len] == ':');
+ 
+    return xpath_strndup(ctxt, start, len);
+ }
+@@ -1909,6 +1912,9 @@ static void xpath_compile_unary_expr(struct xpath_parser_context *ctxt)
+     xpath_parse_skipspaces(ctxt);
+     while (xpath_parse_cmp(ctxt, L"-"))
+     {
++        /* MSXML before 4.0 takes a single minus: --1 does not compile, -(-1) does */
++        if (found && ctxt->context && ctxt->context->properties && ctxt->context->properties->version < MSXML4)
++            return xpath_parser_context_set_error(ctxt, XPATH_EXPR_ERROR);
+         minus = 1 - minus;
+         found = true;
+         xpath_parse_skipspaces(ctxt);
+@@ -4796,7 +4802,8 @@ static int xpath_evaluate_predicate_result(struct xpath_parser_context *ctxt, st
+         case _XPATH_BOOLEAN:
+             return res->boolval;
+         case _XPATH_NUMBER:
+-            return xpath_adjust_nodeset_index(ctxt, res->floatval) == ctxt->context->proximityPosition;
++            /* compared as a number: [1.5] is no position at all */
++            return (ctxt->context->xpath ? res->floatval : res->floatval + 1) == ctxt->context->proximityPosition;
+         case _XPATH_NODESET:
+             return res->nodesetval && res->nodesetval->count;
+         case _XPATH_STRING:
+@@ -4991,8 +4998,11 @@ static xpath_function_ptr xpath_lookup_function(struct xpath_context *ctxt, cons
+ {
+     for (size_t i = 0; i < ctxt->functions.count; ++i)
+     {
++        const WCHAR *entry_uri = ctxt->functions.entries[i].uri;
++
+         if (wcscmp(ctxt->functions.entries[i].name, name)) continue;
+-        if (uri && wcscmp(ctxt->functions.entries[i].uri, uri)) continue;
++        /* a function in a namespace is found by its namespace, and only by it */
++        if (!uri != !entry_uri || (uri && wcscmp(entry_uri, uri))) continue;
+         return ctxt->functions.entries[i].func;
+     }
+ 
+@@ -7748,6 +7758,200 @@ static void xpath_register_xpath_functions(struct xpath_context *ctxt)
+     xpath_register_func(ctxt, L"translate", xpath_builtin_translate);
+ }
+ 
++/* MSXML's extension functions (msxsl.c has what they answer) */
++
++static void xpath_ms_string_compare(struct xpath_parser_context *ctxt, int nargs)
++{
++    WCHAR *x, *y, *language = NULL, *options = NULL;
++    int result;
++
++    if (nargs < 2 || nargs > 4)
++        return xpath_parser_context_set_error(ctxt, XPATH_INVALID_ARITY);
++    if (ctxt->stack.count < nargs)
++        return xpath_parser_context_set_error(ctxt, XPATH_STACK_ERROR);
++
++    if (nargs == 4) options = xpath_pop_string(ctxt);
++    if (nargs >= 3) language = xpath_pop_string(ctxt);
++    y = xpath_pop_string(ctxt);
++    x = xpath_pop_string(ctxt);
++
++    if (x && y && SUCCEEDED(msxsl_string_compare(x, y, language, options, &result)))
++        xpath_push_value(ctxt, xpath_new_number(ctxt, result));
++    else
++        xpath_parser_context_set_error(ctxt, XPATH_INVALID_OPERAND);
++
++    free(x);
++    free(y);
++    free(language);
++    free(options);
++}
++
++/* takes a string from malloc() */
++static void xpath_ms_push_string(struct xpath_parser_context *ctxt, WCHAR *str)
++{
++    if (str)
++        xpath_push_value(ctxt, xpath_new_string(ctxt, str));
++    else
++        xpath_parser_context_set_error(ctxt, XPATH_MEMORY_ERROR);
++    free(str);
++}
++
++static void xpath_ms_utc(struct xpath_parser_context *ctxt, int nargs)
++{
++    WCHAR *value;
++
++    if (!xpath_builtin_check_stack(ctxt, nargs, 1))
++        return;
++    value = xpath_pop_string(ctxt);
++    xpath_ms_push_string(ctxt, msxsl_utc(value ? value : L""));
++    free(value);
++}
++
++static void xpath_ms_number(struct xpath_parser_context *ctxt, int nargs)
++{
++    WCHAR *value;
++
++    if (!xpath_builtin_check_stack(ctxt, nargs, 1))
++        return;
++    value = xpath_pop_string(ctxt);
++    xpath_push_value(ctxt, xpath_new_number(ctxt, msxsl_number(value ? value : L"")));
++    free(value);
++}
++
++static void xpath_ms_local_name(struct xpath_parser_context *ctxt, int nargs)
++{
++    WCHAR *value;
++
++    if (!xpath_builtin_check_stack(ctxt, nargs, 1))
++        return;
++    value = xpath_pop_string(ctxt);
++    xpath_ms_push_string(ctxt, msxsl_local_name(value ? value : L""));
++    free(value);
++}
++
++/* the namespace a prefix has on a node: used by the element or declared there or above it */
++static BSTR xpath_ms_lookup_prefix(struct domnode *node, const WCHAR *prefix)
++{
++    struct domnode *attr;
++    BSTR uri;
++
++    if (node->type == NODE_ATTRIBUTE) node = xpath_get_parent(node);
++    for (; node; node = xpath_get_parent(node))
++    {
++        if (node->type != NODE_ELEMENT) continue;
++        LIST_FOR_EACH_ENTRY(attr, &node->attributes, struct domnode, entry)
++        {
++            if (attr->prefix && !wcscmp(attr->prefix, L"xmlns") && !wcscmp(attr->name, prefix)
++                    && SUCCEEDED(node_get_text(attr, &uri)))
++                return uri;
++        }
++        if (node->prefix && !wcscmp(node->prefix, prefix) && node->uri)
++            return SysAllocString(node->uri);
++    }
++    return NULL;
++}
++
++static void xpath_ms_namespace_uri(struct xpath_parser_context *ctxt, int nargs)
++{
++    const WCHAR *reserved;
++    WCHAR *value, *prefix;
++    BSTR uri = NULL;
++
++    if (!xpath_builtin_check_stack(ctxt, nargs, 1))
++        return;
++    value = xpath_pop_string(ctxt);
++    prefix = value ? msxsl_qname_prefix(value) : NULL;
++    free(value);
++
++    if (prefix && (reserved = msxsl_reserved_namespace(prefix)))
++        xpath_push_value(ctxt, xpath_new_string(ctxt, reserved));
++    else
++    {
++        if (prefix) uri = xpath_ms_lookup_prefix(ctxt->context->node, prefix);
++        xpath_push_value(ctxt, xpath_new_string(ctxt, uri ? uri : L""));
++        SysFreeString(uri);
++    }
++    free(prefix);
++}
++
++static void xpath_ms_format(struct xpath_parser_context *ctxt, int nargs, BOOL time)
++{
++    WCHAR *value, *format = NULL, *language = NULL, *out;
++
++    if (nargs < 1 || nargs > 3)
++        return xpath_parser_context_set_error(ctxt, XPATH_INVALID_ARITY);
++    if (ctxt->stack.count < nargs)
++        return xpath_parser_context_set_error(ctxt, XPATH_STACK_ERROR);
++
++    if (nargs == 3) language = xpath_pop_string(ctxt);
++    if (nargs >= 2) format = xpath_pop_string(ctxt);
++    value = xpath_pop_string(ctxt);
++
++    if (SUCCEEDED(msxsl_format_date(value ? value : L"", format, language, time, &out)))
++        xpath_ms_push_string(ctxt, out);
++    else
++        xpath_parser_context_set_error(ctxt, XPATH_INVALID_OPERAND);
++
++    free(value);
++    free(format);
++    free(language);
++}
++
++static void xpath_ms_format_date(struct xpath_parser_context *ctxt, int nargs)
++{
++    xpath_ms_format(ctxt, nargs, FALSE);
++}
++
++static void xpath_ms_format_time(struct xpath_parser_context *ctxt, int nargs)
++{
++    xpath_ms_format(ctxt, nargs, TRUE);
++}
++
++/* without a schema no node has a type */
++static void xpath_ms_type_name(struct xpath_parser_context *ctxt, int nargs)
++{
++    if (nargs > 1)
++        return xpath_parser_context_set_error(ctxt, XPATH_INVALID_ARITY);
++    if (ctxt->stack.count < nargs)
++        return xpath_parser_context_set_error(ctxt, XPATH_STACK_ERROR);
++    if (nargs) xpath_free_object(xpath_pop_value(ctxt));
++    xpath_push_value(ctxt, xpath_new_string(ctxt, L""));
++}
++
++static void xpath_ms_schema_info_available(struct xpath_parser_context *ctxt, int nargs)
++{
++    if (nargs)
++        return xpath_parser_context_set_error(ctxt, XPATH_INVALID_ARITY);
++    xpath_push_value(ctxt, xpath_new_boolean(ctxt, 0));
++}
++
++/* MSXML 4.0 brought them; ms:type-is() needs a schema and stays unknown */
++static void xpath_register_ms_functions(struct xpath_context *ctxt)
++{
++    static const struct
++    {
++        const WCHAR *name;
++        xpath_function func;
++    }
++    functions[] =
++    {
++        { L"string-compare", xpath_ms_string_compare },
++        { L"utc", xpath_ms_utc },
++        { L"number", xpath_ms_number },
++        { L"local-name", xpath_ms_local_name },
++        { L"namespace-uri", xpath_ms_namespace_uri },
++        { L"format-date", xpath_ms_format_date },
++        { L"format-time", xpath_ms_format_time },
++        { L"type-local-name", xpath_ms_type_name },
++        { L"type-namespace-uri", xpath_ms_type_name },
++        { L"schema-info-available", xpath_ms_schema_info_available },
++    };
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(functions); i++)
++        xpath_register_func_uri(ctxt, functions[i].name, L"urn:schemas-microsoft-com:xslt", functions[i].func);
++}
++
+ static void xpath_register_xslpattern_functions(struct xpath_context *ctxt)
+ {
+     xpath_register_func(ctxt, L"index", xslpattern_builtin_index);
+@@ -7775,7 +7979,12 @@ struct xpath_context * xpath_create_context(bool xpath, struct domnode *node)
+     ret->proximityPosition = -1;
+ 
+     if (xpath)
++    {
+         xpath_register_xpath_functions(ret);
++        /* the extension functions came with MSXML 4.0 */
++        if (ret->properties->version >= MSXML4)
++            xpath_register_ms_functions(ret);
++    }
+     else
+         xpath_register_xslpattern_functions(ret);
+ 

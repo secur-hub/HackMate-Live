@@ -1,0 +1,64 @@
+Origine: https://github.com/Altars3668/wine-altars (06f43f8), altars-up/0029
+Autore:  AltarsCN (Altars3668), il progetto dichiara di averle scritte con l'aiuto di un'intelligenza artificiale
+Licenza: LGPL-2.1 o successiva, come Wine
+Per:     Wine 11.23 dopo la serie di tools/office-patch; adattate dove il contesto era diverso, senza le prove
+Serve a: CoCancelCall, che l'installatore di Office cerca
+
+diff --git a/dlls/combase/combase.c b/dlls/combase/combase.c
+index 870f48d..0b7f29a 100644
+--- a/dlls/combase/combase.c
++++ b/dlls/combase/combase.c
+@@ -3450,6 +3450,28 @@ HRESULT WINAPI CoRegisterChannelHook(REFGUID guidExtension, IChannelHook *channe
+     return rpc_register_channel_hook(guidExtension, channel_hook);
+ }
+ 
++/***********************************************************************
++ *           CoCancelCall    (combase.@)
++ *
++ * There is nothing here that tracks an outstanding call, so from this side
++ * there is never one left to cancel and RPC_E_CALL_COMPLETE -- "it already
++ * finished" -- is the true answer rather than a polite one.  Callers handle it:
++ * it is what Windows returns once the call being cancelled has come back.
++ *
++ * What this is really for is existing at all.  Office's Click-to-Run installer
++ * delay-imports CoCancelCall from ole32, which did not export it -- only
++ * combase did, and only as a stub -- so the delay-load helper raised
++ * VcppException(ERROR_PROC_NOT_FOUND), 0xc06d007f, nobody caught it and setup
++ * died on the spot with no message of its own.
++ */
++HRESULT WINAPI CoCancelCall(DWORD thread_id, ULONG timeout)
++{
++    FIXME("%#lx, %lu: no outstanding calls are tracked, reporting the call complete\n",
++          thread_id, timeout);
++
++    return RPC_E_CALL_COMPLETE;
++}
++
+ /***********************************************************************
+  *           CoDisableCallCancellation    (combase.@)
+  */
+diff --git a/dlls/combase/combase.spec b/dlls/combase/combase.spec
+index 19249e1..59e5db2 100644
+--- a/dlls/combase/combase.spec
++++ b/dlls/combase/combase.spec
+@@ -75,7 +75,7 @@
+ @ stub ClearCleanupFlag
+ @ stdcall CoAddRefServerProcess()
+ @ stub CoAllowUnmarshalerCLSID
+-@ stub CoCancelCall
++@ stdcall CoCancelCall(long long)
+ @ stdcall CoCopyProxy(ptr ptr)
+ @ stdcall CoCreateErrorInfo(ptr) CreateErrorInfo
+ @ stdcall CoCreateFreeThreadedMarshaler(ptr ptr)
+diff --git a/dlls/ole32/ole32.spec b/dlls/ole32/ole32.spec
+index 1db0141..99306ae 100644
+--- a/dlls/ole32/ole32.spec
++++ b/dlls/ole32/ole32.spec
+@@ -16,6 +16,7 @@
+ @ stdcall CoCreateInstanceEx(ptr ptr long ptr long ptr) combase.CoCreateInstanceEx
+ @ stdcall CoCreateInstanceFromApp(ptr ptr long ptr long ptr) combase.CoCreateInstanceFromApp
+ @ stdcall CoDecrementMTAUsage(ptr) combase.CoDecrementMTAUsage
++@ stdcall CoCancelCall(long long) combase.CoCancelCall
+ @ stdcall CoDisableCallCancellation(ptr) combase.CoDisableCallCancellation
+ @ stdcall CoDisconnectObject(ptr long) combase.CoDisconnectObject
+ @ stdcall CoDosDateTimeToFileTime(long long ptr) kernel32.DosDateTimeToFileTime

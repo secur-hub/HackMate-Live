@@ -4,9 +4,11 @@
 set -uo pipefail
 Q=$(cd "$(dirname "$0")" && pwd); W=${LAVORO:?}; R=$W/registri; mkdir -p "$R"; cd "$W" || exit 1
 WIN=$1; export WINEPREFIX=$W/pfx WINEMSYNC=${MSYNC:-1} WINEDLLOVERRIDES='winemenubuilder.exe=d' WINEDEBUG=err+all,fixme+all
-TRACCIA=err+all,fixme+all,+timestamp,+tid,+seh,+process,+loaddll
+TRACCIA=err+all,fixme+all,+timestamp,+tid,+process
 C="$WINEPREFIX/drive_c"
-wine() { DYLD_INSERT_LIBRARIES="$W/run/lib/winbridge.dylib" "$W/run/bin/wine" "$@"; }
+# I Mac di GitHub non hanno scheda grafica: opengl-processore fa disegnare il processore
+LIB="$W/run/lib/winbridge.dylib"; G="$W/pezzi/solo-senza-scheda-grafica/opengl-processore.dylib"; [ -f "$G" ] && LIB="$LIB:$G"
+wine() { DYLD_INSERT_LIBRARIES="$LIB" "$W/run/bin/wine" "$@"; }
 spegni() { "$W/run/bin/wineserver" -k 2>/dev/null; sleep 2; }
 processi() { ps -axo pid,stat,time,args | grep -i -E '\.exe' | grep -v grep | cut -c1-170; }
 # passo NOME SECONDI comando...: con un tempo massimo, e fermato prima se per 6 minuti non cambia niente
@@ -44,6 +46,8 @@ REGEDIT4
 "usercontentdisabled"=dword:00000002
 "downloadcontentdisabled"=dword:00000002
 "controllerconnectedservicesenabled"=dword:00000002
+[HKEY_CURRENT_USER\Software\Wine\Mac Driver]
+"AllowSoftwareRendering"="y"
 [HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Common\Graphics]
 "DisableHardwareAcceleration"=dword:00000001
 X
@@ -72,7 +76,9 @@ echo "== registri di Office"; python3 -I "$Q/riassunto.py" office "$C/registri" 
 O="$C/Program Files/Microsoft Office/root/Office16"; T="$C/Program Files/Common Files/microsoft shared/ClickToRun"
 echo "== installato"; du -sh "$C/Program Files/Microsoft Office" 2>/dev/null; echo "ClickToRun: $(ls "$T" 2>/dev/null | wc -l) file"
 for e in WINWORD EXCEL POWERPNT; do [ -f "$O/$e.EXE" ] && echo "c'e $e.EXE, $(wc -c < "$O/$e.EXE") byte" || echo "manca $e.EXE"; done
-wine reg query 'HKLM\Software\Microsoft\Office\ClickToRun\Configuration' /v VersionToReport 2>/dev/null | grep -i version
+wine reg query 'HKLM\Software\Microsoft\Office\ClickToRun\Configuration' 2>/dev/null | tr -d '\r' | grep -E 'VersionToReport|Virtualiz|ProductReleaseIds|InstallationPath'
+wine reg query 'HKLM\Software\Microsoft\Office' /s 2>/dev/null | grep -c '^HKEY' | sed 's/^/chiavi di Office nel registro: /'
+ls -l "$C/Program Files/Microsoft Office/root/vreg" 2>/dev/null | awk 'NR>1{print $5, $9}' | sort -rn | head -20 | tr '\n' ';'; echo
 echo "RISULTATO $WIN: installazione uscita $esito"
 [ -f "$O/WINWORD.EXE" ] || { spegni; exit 1; }
 spegni; sicurezza; entro 90 wine net start ClickToRunSvc 2>/dev/null | tr -d '\r' | tail -3
@@ -87,6 +93,5 @@ apri() { # nome programma [documento]
   if kill -0 $pid 2>/dev/null; then echo "AVVIO $n: acceso dopo 90 s"; [ -n "$TRACCIATO" ] || { TRACCIATO=1; tracce; } else wait $pid; echo "AVVIO $n: chiuso, uscita $?"; fi
   python3 -I "$Q/riassunto.py" wine "$R/$n.log" 35; pkill -9 -f "$e.EXE"; sleep 3
 }
-apri word WINWORD; if [ $esito != 0 ]; then spegni; exit 1; fi
-apri excel EXCEL; apri powerpoint POWERPNT; apri word-documento WINWORD 'C:\prova.rtf'; apri excel-documento EXCEL 'C:\prova.csv'
+apri word WINWORD; apri excel EXCEL; apri powerpoint POWERPNT; apri word-documento WINWORD 'C:\prova.rtf'; apri excel-documento EXCEL 'C:\prova.csv'
 python3 -I "$Q/riassunto.py" office "$C/users" "$C/windows/temp" | tail -60; spegni

@@ -1,1 +1,1 @@
-kerberos ucrtbase msvcrt
+ucrtbase msvcrt combase ole32 ntdll kernelbase msxml3 xmllite appxdeploymentclient services.exe
