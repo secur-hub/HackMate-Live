@@ -1,0 +1,91 @@
+name: prova-wine-finestre
+
+# Un programma che disegna dentro la finestra di un altro (accesso di Office, WebView2) in Wine per Mac:
+# misura quanti punti si vedono prima e dopo la nostra correzione. Nessun file di Apple o Microsoft.
+on:
+  push:
+    branches: [prova/wine-finestre]
+    paths: [".github/workflows/prova-wine-finestre.yml", "tools/wine-finestre/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-wine-finestre-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ARRACK_REV: cdfc9b1
+  CORRETTI_DA: "52180759041"
+
+jobs:
+  wine:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Arrack, Wine originale e compilatore Windows
+        run: |
+          for i in 1 2 3 4 5; do git clone -q https://github.com/idiazraz/arrack && break; rm -rf arrack; sleep 15; done
+          git -C arrack checkout -q "$ARRACK_REV"; cd arrack && bin/fetch-components
+      - name: win32u.so con la correzione
+        run: |
+          brew list bison >/dev/null 2>&1 || brew install -q bison
+          bash tools/wine-finestre/compila.sh arrack uscita
+      - uses: actions/upload-artifact@v4
+        with: { name: wine-finestre, path: uscita, retention-days: 30 }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: registri-compila, path: "arrack/deps-finestre/build/*.log", retention-days: 7, if-no-files-found: ignore }
+
+  # Prima della correzione: parte subito, senza aspettare la compilazione.
+  attuale:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env: { NOME: attuale }
+    steps: &prova
+      - uses: actions/checkout@v4
+      - name: Arrack e motore
+        run: |
+          for i in 1 2 3 4 5; do git clone -q https://github.com/idiazraz/arrack && break; rm -rf arrack; sleep 15; done
+          git -C arrack checkout -q "$ARRACK_REV"; cd arrack && bin/fetch-components && make > make.log 2>&1 && bin/build-engine
+      - name: Pezzi già corretti
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          for i in 1 2 3; do gh run download "$CORRETTI_DA" -R "$GITHUB_REPOSITORY" -n arrack-wine-corretto -D corretti && break; rm -rf corretti; sleep 10; done
+          find corretti -type f
+      - if: env.NOME == 'nuovo'
+        uses: actions/download-artifact@v4
+        with: { name: wine-finestre, path: nuovi }
+      - name: Programmi di prova
+        run: |
+          mkdir -p b; M=$PWD/arrack/engine/mingw/bin; S=tools/wine-finestre
+          for a in x86_64 i686; do $M/$a-w64-mingw32-clang -O2 -Wall -o b/due-$a.exe $S/due.c -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid; done
+          clang -fobjc-arc -O2 -Wno-deprecated-declarations -o b/conta $S/conta.m -framework Foundation -framework CoreGraphics -framework ImageIO
+          clang -Wno-deprecated-declarations -o b/fbo $S/fbo.c -framework OpenGL && b/fbo
+          p=corretti; [ "$NOME" = nuovo ] && p="corretti nuovi"
+          bash tools/wine-finestre/motore.sh arrack "$PWD/motore" $p; shasum -a 256 motore/lib/wine/x86_64-unix/win32u.so
+      - name: Punti visti da fuori, 64 bit
+        run: bash tools/wine-finestre/prova.sh "$PWD/motore" b registri x86_64 gdi gdi-bitblt gdi-adotta gdi-nipote gdi-top gl gl-adotta gl-nipote d3d9 d3d11 d3d11-nipote d3d11-top
+      - name: Punti visti da fuori, 32 bit
+        run: bash tools/wine-finestre/prova.sh "$PWD/motore" b registri i686 gdi-bitblt d3d11
+      - name: Velocità delle finestre normali
+        run: |
+          export WINEPREFIX="$PWD/motore-pfx" WINEMSYNC=1 WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml='
+          for i in 1 2 3; do motore/bin/wine b/due-x86_64.exe V x | tr -d '\r' | tee -a registri/velocita.txt; done
+      - name: Riepilogo
+        if: always()
+        run: |
+          { echo "### $NOME"; echo '```'; cat registri/*-riepilogo.txt registri/velocita.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          ! find registri -name '*.png' | grep .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "registri-${{ env.NOME }}", path: registri, retention-days: 14, if-no-files-found: ignore }
+
+  nuovo:
+    needs: wine
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env: { NOME: nuovo }
+    steps: *prova
