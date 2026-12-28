@@ -151,8 +151,8 @@ avanti() { # programma
     CLASSI=NUIDialog misura > "$R/pagina.txt"; echo "-- $1: pagina $i:$q"; grep '^  \[' "$R/pagina.txt"
     case "$q" in *"'Microsoft rispetta la tua privacy"*) v='^avanti' b='Avanti' ;; *"'Come migliorare assieme'"*) v='^non inviare' b='Non inviare dati facoltativi' ;;
       *) echo "FERMO $1: finestra diversa, non premo niente:$q"; return 1 ;; esac
-    grep -qi "^  \[${v#^}" "$R/pagina.txt" && p=$(dov NUIDialog "$v") && [ -n "$p" ] || { echo "FERMO $1: «$b» non si trova, non premo niente"; return 1; }
-    usa attiva NUIDialog > /dev/null; usa clicca ${p% *}; echo "PREMUTO «$b» a ${p% *} nella finestra:$q"; sleep 8; finestre > /dev/null
+    grep -qi "^  \[${v#^}" "$R/pagina.txt" && p=$(dov NUIDialog "$v") && [ -n "$p" ] || { echo "FERMO $1: «${b}» non si trova, non premo niente"; return 1; }
+    usa attiva NUIDialog > /dev/null; usa clicca ${p% *}; echo "PREMUTO «${b}» a ${p% *} nella finestra:$q"; sleep 8; finestre > /dev/null
   done
   echo "FERMO $1: la finestra della privacy c'è ancora"; return 1
 }
@@ -173,6 +173,12 @@ if [ "$PROVE" = uso ]; then
   printf '{\\rtf1\\ansi Secondo documento di prova\\par}' > "$C/secondo.rtf"; printf 'mese;incasso\nuno;3\n' > "$C/secondo.csv"
   # I Mac di GitHub non hanno stampanti: deve bastare quella di riserva del motore, «PDF (Wine)»
   lpstat -p 2>&1 | cut -c1-80; wine reg query 'HKCU\Software\Microsoft\Windows NT\CurrentVersion\Windows' /v Device 2>/dev/null | grep REG_SZ
+  # In macOS 27, nel simulatore senza rete, i documenti non si aprono. Qui sì: è la rete? La si toglie solo ai programmi di Wine
+  senza_rete() { sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip))(deny network-inbound (local ip))' /usr/bin/env DYLD_INSERT_LIBRARIES="$LIB" "$W/run/bin/wine" "$@"; }
+  sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip))' /usr/bin/curl -sI -m 10 https://officecdn.microsoft.com > /dev/null; echo "senza rete: curl esce con $? (0 vorrebbe dire che la rete c'è ancora)"
+  for x in con senza; do spegni; w=wine; [ $x = con ] || w=senza_rete
+    WINEDEBUG=err+all,fixme+all,+file,+volume,+seh,+loaddll,warn+all $w 'C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE' 'C:\prova.csv' > "$R/rete-$x.log" 2>&1 < /dev/null & sleep 75
+    echo "== Excel $x rete"; finestre | grep -E '^  EXCEL.EXE \[(XLMAIN|NUIDialog)' | cut -c1-130; CLASSI=NUIDialog misura | grep '^  \['; riassunto dopo "$R/rete-$x.log" prova.csv; chiudi_office; done; spegni
   prova_uso() { # programma tipo_di_finestra testo_copiato: documenti con l'automazione, poi finestre, menu e accesso con il mouse
     local prog=$1 cl=$2 t="$R/uso-$1.txt" p s pw; echo "== uso: $prog"; rm -f "$C/appunti.txt" "$C/fine.txt"
     printf 'scritto dal Mac' | pbcopy; WINEDEBUG=${CANALI:-err+all,fixme+all,+loaddll} wine "$W/uso.exe" $prog > "$t" 2> "$R/uso-$prog.log" < /dev/null & pw=$!

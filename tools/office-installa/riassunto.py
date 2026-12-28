@@ -1,4 +1,4 @@
-# riassunto.py wine FILE [N] | disegno FILE | guasti FILE | tratto FILE SEGNO | eccezioni FILE | campione FILE | fili FILE | office CARTELLE...: dai registri solo messaggi, nomi e codici di errore, senza ripetizioni.
+# riassunto.py wine FILE [N] | disegno FILE | guasti FILE | tratto FILE SEGNO | eccezioni FILE | dopo FILE NOME | campione FILE | fili FILE | office CARTELLE...: dai registri solo messaggi, nomi e codici di errore, senza ripetizioni.
 import collections, glob, os, re, sys
 def leggi(f):
     d = open(f, 'rb').read(400_000_000)
@@ -52,9 +52,21 @@ elif sys.argv[1] == 'eccezioni':
     P = lambda l: re.sub(r'0x[0-9a-fA-F]+|\b[0-9a-fA-F]{8,16}\b', '#', re.sub(r'^([0-9a-f]{4}:)+', '', l))[:200]
     r = [l for l in leggi(sys.argv[2]) if l.strip() and not re.search(r' (rip|rax|rsi|r8|r10|r14)=|RtlUnwindEx|RestoreContext|desktop\\.ini|glsl|WinEventHook|EtwEvent|trace:seh:(?!dispatch_exception code)|skip_dword|xmlreader_IsDefault|:nsi:', l)]
     e = [n for n, l in enumerate(r) if 'dispatch_exception code=e06d7363' in l]; print('-- eccezioni C++:', len(e))
-    for n in e[:4]:
+    N = re.compile(r'Rtl(Dos|Get)|NtQueryObject|Nt(Read|Write)File|get_nt_and_unix_names|:font:')
+    for n in [n for k, n in enumerate(e) if not k or n - e[k - 1] > 40][-5:]:     # le ultime, una per gruppo: le prime Office se le aspetta
         filo = re.match(r'^(?:[0-9a-f]{4}:)*', r[n])[0]; print(f'-- prima dell\'eccezione alla riga {n}, stesso filo:')
-        for l in [l for l in r[max(0, n - 20000):n + 1] if l.startswith(filo)][-40:]: print('   ', P(l))
+        for l in [l for l in r[max(0, n - 20000):n + 1] if l.startswith(filo) and not N.search(l)][-30:]: print('   ', P(l))
+elif sys.argv[1] == 'dopo':
+    # Che cosa succede dopo le aperture di un file, nel filo che lo apre: dopo FILE NOME
+    P = lambda l: re.sub(r'0x[0-9a-fA-F]+|\b[0-9a-fA-F]{12,16}\b', '#', re.sub(r'^([0-9a-f]{4}:)+', '', l))[:200]
+    r = [l for l in leggi(sys.argv[2]) if l.strip() and not re.search(r' (rip|rax|rsi|r8|r10|r14)=|EtwEvent|trace:seh:(?!dispatch_exception code)|Rtl(Dos|Get)|desktop\\.ini|glsl|WinEventHook|IsDefault|:nsi:|skip_dword|:font:|d3d', l)]
+    a = [n for n, l in enumerate(r) if 'CreateFileW L"' in l and sys.argv[3].lower() in l.lower()]; print(f'-- aperture di {sys.argv[3]}: {len(a)}')
+    for n in a: print('   ', P(r[n]))
+    for n in a[-1:]:
+        filo = re.match(r'^(?:[0-9a-f]{4}:)*', r[n])[0]; print('-- dopo l\'ultima, stesso filo:'); u = ''
+        for l in [P(l) for l in r[n:n + 30000] if l.startswith(filo)][:110]:
+            if l != u: print('   ', l)
+            u = l
 elif sys.argv[1] == 'campione':
     # Uscita di «sample» del Mac: per ogni filo le funzioni in cui passa almeno metà del tempo, senza indirizzi
     tot, n = 0, 0
