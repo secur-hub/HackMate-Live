@@ -14,7 +14,7 @@ n=0
 for c in x86_64 i386; do
     [ $c = x86_64 ] && s=system32 || s=syswow64
     f=("$qui/lib/wine/$c-windows"/*)
-    [ $dxmt = 1 ] || f+=("$orig/lib/wine/$c-windows"/{d3d11,d3d10core}.dll "$qui/wined3d/lib/wine/$c-windows"/{dxgi,wined3d}.dll)
+    [ $dxmt = 1 ] || f+=("$orig/lib/wine/$c-windows"/d3d10core.dll "$qui/wined3d/lib/wine/$c-windows"/{d3d11,dxgi,wined3d}.dll)
     for d in "${f[@]}"; do
         metti "$d" "$motore/lib/wine/$c-windows/$(basename "$d")"; n=$((n+1))
         for p in ${pref[@]+"${pref[@]}"}; do [ ! -d "$p/drive_c/windows/$s" ] || metti "$d" "$p/drive_c/windows/$s/$(basename "$d")"; done

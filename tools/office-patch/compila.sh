@@ -17,7 +17,7 @@ O="$W/originale/Wine Devel.app/Contents/Resources/wine"
 echo "== correzioni"
 for p in "$arrack"/patches/wine-11.23-{darwin-msync,display-lock}.patch "$qui"/patches/*.patch; do echo "$(basename "$p")"; patch -s -d wine-11.23 -p1 --forward < "$p"; done
 
-LIB="d2d1 user32 combase kernel32 sppc kernelbase crypt32 ieframe wininet winhttp virtdisk dxgi appxdeploymentclient uiautomationcore colorcnv evr mf msi ole32 webservices mfsensorgroup wintrust twinapi.appcore wined3d kerberos taskschd schedsvc ncrypt ntdll msvcrt ucrtbase xmllite msxml3"
+LIB="d2d1 user32 combase kernel32 sppc kernelbase crypt32 ieframe wininet winhttp virtdisk dxgi appxdeploymentclient uiautomationcore colorcnv evr mf msi ole32 webservices mfsensorgroup wintrust twinapi.appcore wined3d kerberos taskschd schedsvc ncrypt ntdll d3d11 msvcrt ucrtbase xmllite msxml3"
 PATH="$(brew --prefix bison)/bin:$PATH:$W/mingw/bin"; export PATH
 mkdir -p build; cd build
 CROSSCFLAGS='-O2' ../wine-11.23/configure --enable-archs=i386,x86_64 --host=x86_64-apple-darwin --disable-tests --without-x \
@@ -45,6 +45,6 @@ for l in $LIB; do for c in $(arch $l); do
     [ -z "$m" ] || male=1
 done; done
 [ $male = 0 ]
-# dxgi e wined3d servono solo con il Direct3D di Wine: DXMT porta la sua dxgi. Stanno a parte.
-for c in x86_64 i386; do mkdir -p "$uscita/wined3d/lib/wine/$c-windows"; mv "$uscita/lib/wine/$c-windows/"{dxgi,wined3d}.dll "$uscita/wined3d/lib/wine/$c-windows/"; done
+# d3d11, dxgi e wined3d servono solo con il Direct3D di Wine: DXMT porta le sue. Stanno a parte.
+for c in x86_64 i386; do mkdir -p "$uscita/wined3d/lib/wine/$c-windows"; mv "$uscita/lib/wine/$c-windows/"{d3d11,dxgi,wined3d}.dll "$uscita/wined3d/lib/wine/$c-windows/"; done
 echo "== fatto"; du -sh "$uscita"

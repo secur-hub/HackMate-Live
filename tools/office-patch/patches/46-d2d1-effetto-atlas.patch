@@ -1,0 +1,242 @@
+Titolo:  46-d2d1-effetto-atlas
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Direct2D conosce l'effetto Atlas: prende un pezzo di una bitmap grande e lo porta all'origine. Office lo usa quando disegna senza
+  accelerazione, e senza non poteva crearlo. Se l'ingresso è una bitmap il pezzo si disegna direttamente, senza rileggere niente.
+  InputPaddingRect si conserva ma non cambia il disegno: su Windows è un aiuto per la velocità.
+
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index f91e99148a1bed47c84baccd363d07dadf5c5555..2921e322d4618d7d93b7b20bea98309aa7616663 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2931,6 +2931,33 @@ static float d2d_effect_get_scale(const struct d2d_device_context *context, cons
+     return context->drawing_state.unitMode == D2D1_UNIT_MODE_PIXELS ? scale : scale * context->desc.dpiX / 96.0f;
+ }
+ 
++/* Get the rectangle of a Crop or Atlas effect, with its unbounded edges moved to
++ * coordinates which are out of reach, but can still be transformed. */
++static bool d2d_effect_get_input_rect(struct d2d_effect *effect, D2D1_RECT_F *rect)
++{
++    static const float limit = 16777216.0f;
++
++    if (!d2d_effect_get_property(effect, 0, rect, sizeof(*rect)))
++        return false;
++    rect->left = min(max(rect->left, -limit), limit);
++    rect->top = min(max(rect->top, -limit), limit);
++    rect->right = min(max(rect->right, -limit), limit);
++    rect->bottom = min(max(rect->bottom, -limit), limit);
++    return true;
++}
++
++/* The output of an Atlas effect has the corner of its input rectangle at the origin. */
++static bool d2d_effect_get_atlas_origin(struct d2d_effect *effect, D2D1_POINT_2F *origin)
++{
++    D2D1_RECT_F rect;
++
++    if (!d2d_effect_get_property(effect, D2D1_ATLAS_PROP_INPUT_RECT, &rect, sizeof(rect)))
++        return false;
++    origin->x = fabsf(rect.left) < 16777216.0f ? rect.left : 0.0f;
++    origin->y = fabsf(rect.top) < 16777216.0f ? rect.top : 0.0f;
++    return true;
++}
++
+ /* Get the matrix of a transform effect. The depth part of a 3D transform is ignored. */
+ static bool d2d_effect_get_transform(struct d2d_effect *effect, const CLSID *clsid, D2D1_MATRIX_3X2_F *t)
+ {
+@@ -2939,6 +2966,19 @@ static bool d2d_effect_get_transform(struct d2d_effect *effect, const CLSID *cls
+     if (IsEqualGUID(clsid, &CLSID_D2D12DAffineTransform))
+         return d2d_effect_get_property(effect, D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX, t, sizeof(*t));
+ 
++    if (IsEqualGUID(clsid, &CLSID_D2D1Atlas))
++    {
++        D2D1_POINT_2F origin;
++
++        if (!d2d_effect_get_atlas_origin(effect, &origin))
++            return false;
++        t->_11 = t->_22 = 1.0f;
++        t->_12 = t->_21 = 0.0f;
++        t->_31 = -origin.x;
++        t->_32 = -origin.y;
++        return true;
++    }
++
+     if (!IsEqualGUID(clsid, &CLSID_D2D13DTransform)
+             || !d2d_effect_get_property(effect, D2D1_3DTRANSFORM_PROP_TRANSFORM_MATRIX, &m, sizeof(m)))
+         return false;
+@@ -3482,16 +3522,16 @@ static bool d2d_effect_evaluate(struct d2d_device_context *context, ID2D1Image *
+     else if (IsEqualGUID(&clsid, &CLSID_D2D1Crop) || IsEqualGUID(&clsid, &CLSID_D2D1Atlas))
+     {
+         float scale = context->drawing_state.unitMode == D2D1_UNIT_MODE_PIXELS ? 1.0f : context->desc.dpiX / 96.0f;
+-        D2D1_RECT_F bounds;
++        D2D1_RECT_F bounds, crop;
+         unsigned int x, y;
+ 
+-        if (d2d_effect_get_property(effect, 0, color, sizeof(color)))
++        if (d2d_effect_get_input_rect(effect, &crop))
+         {
+-            TRACE("crop {%.8e, %.8e, %.8e, %.8e}.\n", color[0], color[1], color[2], color[3]);
++            TRACE("crop %s.\n", debug_d2d_rect_f(&crop));
+             d2d_rect_set(&bounds, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+             for (j = 0; j < 4; ++j)
+             {
+-                float px = (j & 1) ? color[2] : color[0], py = (j & 2) ? color[3] : color[1];
++                float px = (j & 1) ? crop.right : crop.left, py = (j & 2) ? crop.bottom : crop.top;
+ 
+                 d2d_rect_expand(&bounds, &(D2D1_POINT_2F){(px * m._11 + py * m._21 + m._31) * scale,
+                         (px * m._12 + py * m._22 + m._32) * scale});
+@@ -3548,6 +3588,54 @@ done:
+     return ret;
+ }
+ 
++/* An Atlas effect on a bitmap is a part of that bitmap: draw it directly, instead of
++ * reading the bitmap back and evaluating the effect for the whole target. */
++static bool d2d_device_context_draw_atlas(struct d2d_device_context *context, struct d2d_effect *effect,
++        const D2D1_POINT_2F *target_offset, const D2D1_RECT_F *image_rect, D2D1_INTERPOLATION_MODE interpolation_mode)
++{
++    D2D1_POINT_2F origin, offset = {0.0f, 0.0f};
++    D2D1_RECT_F src, r;
++    ID2D1Bitmap *bitmap;
++    D2D1_SIZE_F size;
++    CLSID clsid;
++
++    if (effect->input_count != 1 || !effect->inputs[0]
++            || !d2d_effect_get_property(effect, D2D1_PROPERTY_CLSID, &clsid, sizeof(clsid))
++            || !IsEqualGUID(&clsid, &CLSID_D2D1Atlas) || !d2d_effect_get_atlas_origin(effect, &origin)
++            || !d2d_effect_get_input_rect(effect, &src))
++        return false;
++    if (FAILED(ID2D1Image_QueryInterface(effect->inputs[0], &IID_ID2D1Bitmap, (void **)&bitmap)))
++        return false;
++
++    /* The source rectangle of a bitmap is always in DIPs. */
++    if (context->drawing_state.unitMode == D2D1_UNIT_MODE_PIXELS)
++    {
++        ID2D1Bitmap_Release(bitmap);
++        return false;
++    }
++
++    if (target_offset)
++        offset = *target_offset;
++    size = ID2D1Bitmap_GetSize(bitmap);
++    d2d_rect_set(&r, 0.0f, 0.0f, size.width, size.height);
++    d2d_rect_intersect(&src, &r);
++    if (image_rect)
++    {
++        d2d_rect_set(&r, image_rect->left + origin.x, image_rect->top + origin.y,
++                image_rect->right + origin.x, image_rect->bottom + origin.y);
++        d2d_rect_intersect(&src, &r);
++        offset.x -= image_rect->left;
++        offset.y -= image_rect->top;
++    }
++    offset.x += src.left - origin.x;
++    offset.y += src.top - origin.y;
++
++    if (src.left < src.right && src.top < src.bottom)
++        d2d_device_context_draw_bitmap(context, bitmap, NULL, 1.0f, interpolation_mode, &src, &offset, NULL);
++    ID2D1Bitmap_Release(bitmap);
++    return true;
++}
++
+ static void d2d_device_context_draw_effect(struct d2d_device_context *context, ID2D1Image *image,
+         const D2D1_POINT_2F *target_offset, const D2D1_RECT_F *image_rect)
+ {
+@@ -3632,6 +3720,7 @@ static void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+     ID2D1CommandList *command_list;
++    struct d2d_effect *effect;
+     ID2D1Bitmap *bitmap;
+ 
+     TRACE("iface %p, image %p, target_offset %s, image_rect %s, interpolation_mode %#x, composite_mode %#x.\n",
+@@ -3687,9 +3776,10 @@ static void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *
+         return;
+     }
+ 
+-    if (d2d_effect_from_image(image))
++    if ((effect = d2d_effect_from_image(image)))
+     {
+-        d2d_device_context_draw_effect(context, image, target_offset, image_rect);
++        if (!d2d_device_context_draw_atlas(context, effect, target_offset, image_rect, interpolation_mode))
++            d2d_device_context_draw_effect(context, image, target_offset, image_rect);
+         return;
+     }
+ 
+diff --git a/dlls/d2d1/effect.c b/dlls/d2d1/effect.c
+index 7575aaba80e1a5a0d1af0b4cb4803b7cfdc22a5c..4e298594b2b5f9e80b5cc1c5fa34ad79b8d87702 100644
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -1335,6 +1335,45 @@ static HRESULT __stdcall crop_factory(IUnknown **effect)
+     return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+ }
+ 
++static const WCHAR atlas_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Atlas'/>            \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Atlas'/>            \
++    <Inputs >                                                             \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++    <Property name='InputRect' type='vector4' />                          \
++    <Property name='InputPaddingRect' type='vector4' />                   \
++  </Effect>";
++
++struct atlas_properties
++{
++    D2D1_VECTOR_4F input_rect;
++    D2D1_VECTOR_4F input_padding_rect;
++};
++
++EFFECT_PROPERTY_RW(atlas, input_rect, VECTOR4)
++EFFECT_PROPERTY_RW(atlas, input_padding_rect, VECTOR4)
++
++static const D2D1_PROPERTY_BINDING atlas_bindings[] =
++{
++    { L"InputRect", BINDING_RW(atlas, input_rect) },
++    { L"InputPaddingRect", BINDING_RW(atlas, input_padding_rect) },
++};
++
++static HRESULT __stdcall atlas_factory(IUnknown **effect)
++{
++    static const struct atlas_properties properties =
++    {
++        .input_rect = { -FLT_MAX, -FLT_MAX, FLT_MAX, FLT_MAX },
++        .input_padding_rect = { -FLT_MAX, -FLT_MAX, FLT_MAX, FLT_MAX },
++    };
++    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
++}
++
+ static const WCHAR shadow_description[] =
+ L"<?xml version='1.0'?>                                                   \
+   <Effect>                                                                \
+@@ -1984,6 +2023,7 @@ void d2d_effects_init_builtins(struct d2d_factory *factory)
+         { &CLSID_D2D13DPerspectiveTransform, X2(_3d_perspective_transform) },
+         { &CLSID_D2D1Composite, X2(composite) },
+         { &CLSID_D2D1Crop, X2(crop) },
++        { &CLSID_D2D1Atlas, X2(atlas) },
+         { &CLSID_D2D1Shadow, X2(shadow) },
+         { &CLSID_D2D1Grayscale, X(grayscale) },
+         { &CLSID_D2D1ColorMatrix, X2(color_matrix) },
+diff --git a/include/d2d1effects.idl b/include/d2d1effects.idl
+index 8396f8683f5a0a996d5450960d0db6edbc61efec..375840606212ed05fa3c25a9132d299355bd8e30 100644
+--- a/include/d2d1effects.idl
++++ b/include/d2d1effects.idl
+@@ -114,6 +114,13 @@ typedef enum D2D1_COMPOSITE_PROP
+     D2D1_COMPOSITE_PROP_FORCE_DWORD = 0xffffffff
+ } D2D1_COMPOSITE_PROP;
+ 
++typedef enum D2D1_ATLAS_PROP
++{
++    D2D1_ATLAS_PROP_INPUT_RECT = 0x0,
++    D2D1_ATLAS_PROP_INPUT_PADDING_RECT = 0x1,
++    D2D1_ATLAS_PROP_FORCE_DWORD = 0xffffffff
++} D2D1_ATLAS_PROP;
++
+ typedef enum D2D1_CROP_PROP
+ {
+     D2D1_CROP_PROP_RECT = 0x0,

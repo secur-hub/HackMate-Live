@@ -11,6 +11,8 @@
 #include <wincrypt.h>
 #include <wintrust.h>
 #include <d3d11.h>
+#include <d3d10.h>
+#include <float.h>
 #include <dxgi1_2.h>
 #include <d2d1_1.h>
 #include <d2d1effects.h>
@@ -379,6 +381,82 @@ static int t_present1() {
     DWORD in = *(DWORD *)((BYTE *)m.pData + 10 * m.RowPitch + 40), fu = *(DWORD *)((BYTE *)m.pData + 50 * m.RowPitch + 200); return atteso("dentro il rettangolo", in, 0xff00ff00) | atteso("fuori", fu, 0xffff0000);
 }
 
+/* 46: un pezzo di una bitmap grande, portato all'origine, come fa Office con icone e scritte */
+static int t_atlante() {
+    static const GUID atlante = {0x913e2be4,0xfdcf,0x4fe2,{0xa5,0xf0,0x24,0x54,0xf1,0x4f,0xf4,0x08}}, sposta = {0x6aa97485,0x6354,0x4cfc,{0x90,0x8c,0xe4,0xa7,0x4f,0x62,0xc9,0x6c}};
+    BENE(prepara()); D2D1_BITMAP_PROPERTIES1 p; memset(&p, 0, sizeof(p)); p.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM; p.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED; p.dpiX = p.dpiY = 96;
+    static DWORD px[64 * 64]; auto da = [](int x, int y) { return (DWORD)(0xff000000 | x << 18 | y << 10); }; for (int i = 0; i < 64 * 64; i++) px[i] = da(i % 64, i / 64);
+    D2D1_SIZE_U s = {64, 64}; ID2D1Bitmap1 *b; BENE(dc->CreateBitmap(s, px, 256, &p, &b)); ID2D1Effect *e, *t; BENE(dc->CreateEffect(atlante, &e)); e->SetInput(0, b); ID2D1Image *o, *q; e->GetOutput(&o);
+    float d[4] = {0}; BENE(e->GetValue(0, D2D1_PROPERTY_TYPE_VECTOR4, (BYTE *)d, 16)); SERVE(d[0] == -FLT_MAX && d[1] == -FLT_MAX && d[2] == FLT_MAX && d[3] == FLT_MAX); int no = 0;
+    auto disegna = [&](ID2D1Image *i, D2D1_POINT_2F *w, D2D1_RECT_F *r) { dc->BeginDraw(); pulisci(1, 1, 1, 1); dc->DrawImage(i, w, r, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_OVER); return dc->EndDraw(NULL, NULL); };
+    BENE(disegna(o, NULL, NULL)); no |= atteso("senza rettangolo", punto(20, 50), da(20, 50));
+    float r[4] = {32, 8, 56, 40}; BENE(e->SetValue(0, D2D1_PROPERTY_TYPE_VECTOR4, (BYTE *)r, 16)); D2D1_POINT_2F w = {4, 4}, z = {20, 20};
+    BENE(disegna(o, &w, NULL)); no |= atteso("il pezzo", punto(10, 11), da(38, 15)) | atteso("prima del pezzo", punto(2, 2), 0xffffffff) | atteso("dopo il pezzo", punto(30, 10), 0xffffffff);
+    D2D1_RECT_F v = {8, 8, 16, 16}; BENE(disegna(o, &z, &v)); no |= atteso("una parte del pezzo", punto(22, 23), da(42, 19)) | atteso("oltre la parte", punto(30, 30), 0xffffffff);
+    BENE(dc->CreateEffect(sposta, &t)); t->SetInput(0, o); D2D1_MATRIX_3X2_F m = {{{1, 0, 0, 1, 10, 0}}}; BENE(t->SetValue(2, D2D1_PROPERTY_TYPE_MATRIX_3X2, (BYTE *)&m, 24)); t->GetOutput(&q);
+    BENE(disegna(q, NULL, NULL)); no |= atteso("in fila con un altro effetto", punto(15, 5), da(37, 13)) | atteso("fuori, in fila", punto(36, 5), 0xffffffff); return no;
+}
+/* 45 e 47: due dispositivi che si passano una superficie, come il disegno e la composizione di Office */
+struct Lato { ID3D11Device *d; ID3D11DeviceContext *c; ID3D11Texture2D *t; IDXGIKeyedMutex *k; ID3D11RenderTargetView *v; };
+static Lato A, Z; static HANDLE manico;
+static HRESULT lato(Lato &l) {
+    HRESULT h; if (FAILED(h = scheda())) return h; l.d = dev; l.c = imm; return S_OK;
+}
+static HRESULT viste(Lato &l) { HRESULT h; if (FAILED(h = l.t->QueryInterface(__uuidof(IDXGIKeyedMutex), (void **)&l.k))) return h; return l.d->CreateRenderTargetView(l.t, NULL, &l.v); }
+static HRESULT coppia(UINT w, UINT h, UINT m) {
+    HRESULT r; if (FAILED(r = lato(A)) || FAILED(r = lato(Z))) return r; D3D11_TEXTURE2D_DESC d = {w, h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, m};
+    if (FAILED(r = A.d->CreateTexture2D(&d, NULL, &A.t))) return r; IDXGIResource *i; if (FAILED(r = A.t->QueryInterface(__uuidof(IDXGIResource), (void **)&i))) return r; if (FAILED(r = i->GetSharedHandle(&manico))) return r;
+    if (FAILED(r = Z.d->OpenSharedResource(manico, __uuidof(ID3D11Texture2D), (void **)&Z.t)) || FAILED(r = viste(A))) return r; return viste(Z);
+}
+static DWORD leggi(Lato &l, UINT x, UINT y) {
+    D3D11_TEXTURE2D_DESC d; l.t->GetDesc(&d); d.Usage = D3D11_USAGE_STAGING; d.BindFlags = d.MiscFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; ID3D11Texture2D *s; D3D11_MAPPED_SUBRESOURCE m;
+    if (FAILED(l.d->CreateTexture2D(&d, NULL, &s))) return 0xdeadbeef; l.c->CopyResource(s, l.t); if (FAILED(l.c->Map(s, 0, D3D11_MAP_READ, 0, &m))) return 0xdeadbeef;
+    DWORD v = *(DWORD *)((BYTE *)m.pData + y * m.RowPitch + x * 4); l.c->Unmap(s, 0); s->Release(); return v;
+}
+static const float rosso[4] = {1, 0, 0, 1}, verde[4] = {0, 1, 0, 1}, blu[4] = {0, 0, 1, 1};
+static int t_scambio() {
+    BENE(coppia(64, 64, D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)); SERVE(manico); int no = 0;
+    BENE(A.k->AcquireSync(0, 1000)); A.c->ClearRenderTargetView(A.v, rosso); BENE(A.k->ReleaseSync(1)); BENE(Z.k->AcquireSync(1, 1000)); no |= atteso("da A a B", leggi(Z, 30, 30), 0xffff0000);
+    SERVE(A.k->AcquireSync(0, 0) == (HRESULT)WAIT_TIMEOUT); SERVE(FAILED(A.k->ReleaseSync(0)));
+    Z.c->ClearRenderTargetView(Z.v, verde); BENE(Z.k->ReleaseSync(0)); BENE(A.k->AcquireSync(0, 1000)); no |= atteso("da B ad A", leggi(A, 5, 60), 0xff00ff00); BENE(A.k->ReleaseSync(0));
+    D3D11_TEXTURE2D_DESC d; A.t->GetDesc(&d); d.MiscFlags = 0; ID3D11Texture2D *t; BENE(A.d->CreateTexture2D(&d, NULL, &t)); IDXGIResource *i; HANDLE h = 0; IUnknown *u; t->QueryInterface(__uuidof(IDXGIResource), (void **)&i);
+    SERVE(FAILED(i->GetSharedHandle(&h)) && !h); SERVE(FAILED(t->QueryInterface(__uuidof(IDXGIKeyedMutex), (void **)&u))); SERVE(FAILED(Z.d->OpenSharedResource((HANDLE)(ULONG_PTR)0x1234, __uuidof(ID3D11Texture2D), (void **)&u))); return no;
+}
+static int t_scambio_d2d() {    // Direct2D scrive su A, B compone: è la strada di testo e icone
+    BENE(coppia(64, 64, D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)); IDXGIDevice *g; ID2D1Device *d; D2D1_FACTORY_OPTIONS o = {D2D1_DEBUG_LEVEL_NONE}; BENE(D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, __uuidof(ID2D1Factory1), &o, (void **)&fab));
+    BENE(A.d->QueryInterface(__uuidof(IDXGIDevice), (void **)&g)); BENE(fab->CreateDevice(g, &d)); BENE(d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc)); IDXGISurface *s; BENE(A.t->QueryInterface(__uuidof(IDXGISurface), (void **)&s));
+    D2D1_BITMAP_PROPERTIES1 p; memset(&p, 0, sizeof(p)); p.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM; p.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED; p.dpiX = p.dpiY = 96; p.bitmapOptions = (D2D1_BITMAP_OPTIONS)(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW);
+    BENE(dc->CreateBitmapFromDxgiSurface(s, &p, &tela)); dc->SetTarget(tela); int no = 0; DWORD c[2] = {0xffff0000, 0xff0000ff};
+    for (int i = 0; i < 2; i++) {
+        BENE(A.k->AcquireSync(0, 1000)); dc->BeginDraw(); if (!i) pulisci(1, 1, 1, 1); auto r = pennello(!i, 0, i, 1); dc->FillRectangle(&meta, r); BENE(dc->EndDraw(NULL, NULL)); BENE(A.k->ReleaseSync(1));
+        BENE(Z.k->AcquireSync(1, 1000)); no |= atteso(i ? "secondo disegno" : "primo disegno", leggi(Z, 30, 30), c[i]) | atteso("sfondo", leggi(Z, 3, 3), 0xffffffff); BENE(Z.k->ReleaseSync(0));
+    }
+    return no;
+}
+static int t_agganciata() {     // la vista resta agganciata da un turno all'altro, o viene agganciata prima del proprio turno
+    BENE(coppia(64, 64, D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)); auto comp = FN(decltype(&D3DCompile), "d3dcompiler_47", "D3DCompile"); ID3DBlob *a, *b, *m = NULL; ID3D11VertexShader *V; ID3D11PixelShader *P; ID3D11Buffer *B;
+    const char *vs = "float4 main(uint i : SV_VertexID) : SV_Position { return float4(i == 2 ? 3 : -1, i == 1 ? 3 : -1, 0, 1); }", *ps = "float4 v; float4 main() : SV_Target { return v; }";
+    BENE(comp(vs, strlen(vs), NULL, NULL, NULL, "main", "vs_4_0", 0, 0, &a, &m)); BENE(comp(ps, strlen(ps), NULL, NULL, NULL, "main", "ps_4_0", 0, 0, &b, &m));
+    BENE(A.d->CreateVertexShader(a->GetBufferPointer(), a->GetBufferSize(), NULL, &V)); BENE(A.d->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), NULL, &P)); D3D11_BUFFER_DESC bd = {16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER}; BENE(A.d->CreateBuffer(&bd, NULL, &B));
+    D3D11_VIEWPORT vp = {0, 0, 64, 64, 0, 1}; A.c->RSSetViewports(1, &vp); A.c->VSSetShader(V, NULL, 0); A.c->PSSetShader(P, NULL, 0); A.c->PSSetConstantBuffers(0, 1, &B); A.c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); int no = 0;
+    BENE(A.k->AcquireSync(0, 1000)); A.c->OMSetRenderTargets(1, &A.v, NULL); A.c->UpdateSubresource(B, 0, NULL, rosso, 0, 0); A.c->Draw(3, 0); BENE(A.k->ReleaseSync(1)); BENE(Z.k->AcquireSync(1, 1000)); no |= atteso("primo turno", leggi(Z, 9, 9), 0xffff0000); BENE(Z.k->ReleaseSync(0));
+    BENE(A.k->AcquireSync(0, 1000)); A.c->UpdateSubresource(B, 0, NULL, verde, 0, 0); A.c->Draw(3, 0); BENE(A.k->ReleaseSync(1)); BENE(Z.k->AcquireSync(1, 1000)); no |= atteso("secondo turno, vista ancora agganciata", leggi(Z, 9, 9), 0xff00ff00);
+    Z.c->ClearRenderTargetView(Z.v, blu); BENE(Z.k->ReleaseSync(0)); A.c->OMSetRenderTargets(1, &A.v, NULL); BENE(A.k->AcquireSync(0, 1000)); no |= atteso("agganciata prima del turno", leggi(A, 9, 9), 0xff0000ff); BENE(A.k->ReleaseSync(0)); return no;
+}
+static int t_scambio10() {      // chi scrive usa Direct3D 10
+    auto f = FN(decltype(&D3D10CreateDevice), "d3d10", "D3D10CreateDevice"); SERVE(f); ID3D10Device *d; BENE(f(NULL, D3D10_DRIVER_TYPE_HARDWARE, NULL, D3D10_CREATE_DEVICE_BGRA_SUPPORT, D3D10_SDK_VERSION, &d)); BENE(lato(Z));
+    static DWORD px[64 * 64]; for (auto &x : px) x = 0xff0000ff; D3D10_SUBRESOURCE_DATA sd = {px, 256}; D3D10_TEXTURE2D_DESC t = {64, 64, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D10_USAGE_DEFAULT, D3D10_BIND_RENDER_TARGET | D3D10_BIND_SHADER_RESOURCE, 0, D3D10_RESOURCE_MISC_SHARED_KEYEDMUTEX};
+    ID3D10Texture2D *x, *y; ID3D10RenderTargetView *v; IDXGIResource *i; IDXGIKeyedMutex *k; BENE(d->CreateTexture2D(&t, NULL, &x)); BENE(x->QueryInterface(__uuidof(IDXGIResource), (void **)&i)); BENE(i->GetSharedHandle(&manico)); BENE(x->QueryInterface(__uuidof(IDXGIKeyedMutex), (void **)&k));
+    BENE(Z.d->OpenSharedResource(manico, __uuidof(ID3D11Texture2D), (void **)&Z.t)); BENE(viste(Z)); BENE(d->CreateRenderTargetView(x, NULL, &v)); int no = 0;
+    BENE(k->AcquireSync(0, 1000)); d->ClearRenderTargetView(v, rosso); BENE(k->ReleaseSync(1)); BENE(Z.k->AcquireSync(1, 1000)); no |= atteso("riempita", leggi(Z, 9, 9), 0xffff0000); BENE(Z.k->ReleaseSync(0));
+    t.MiscFlags = 0; BENE(d->CreateTexture2D(&t, &sd, &y)); BENE(k->AcquireSync(0, 1000)); d->CopyResource(x, y); BENE(k->ReleaseSync(1)); BENE(Z.k->AcquireSync(1, 1000)); no |= atteso("copiata", leggi(Z, 9, 9), 0xff0000ff); BENE(Z.k->ReleaseSync(0)); return no;
+}
+static int t_scambio_tempo() {  // quanto costa un passaggio con la misura che usa Office
+    BENE(coppia(2048, 1280, D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)); LARGE_INTEGER f, a, b; QueryPerformanceFrequency(&f); int no = 0;
+    for (int i = 0; i < 21; i++) { if (i == 1) QueryPerformanceCounter(&a); BENE(A.k->AcquireSync(0, 5000)); A.c->ClearRenderTargetView(A.v, i & 1 ? verde : rosso); BENE(A.k->ReleaseSync(1)); BENE(Z.k->AcquireSync(1, 5000)); if (i == 20) no = atteso("ultimo", leggi(Z, 2000, 1200), 0xffff0000); BENE(Z.k->ReleaseSync(0)); }
+    QueryPerformanceCounter(&b); printf("     %.1f ms per ogni passaggio di 2048x1280\n", (b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart / 20); return no;
+}
+
 /* 32 */
 static int t_avvisi() {     // anche queste devono dire di no, senza chiudere chi le chiama
     auto a = FN(HRESULT (WINAPI *)(void *, const GUID *, UINT, const void *, const void *, UINT, LPCWSTR), "sppc", "SLActivateProduct"); auto o = FN(HRESULT (WINAPI *)(void **), "sppc", "SLOpen");
@@ -477,7 +555,8 @@ static const struct { const char *n; int (*f)(); } prove[] = {
     {"02-popup", t_popup}, {"03-filtro-com", t_filtro}, {"04-nome-corto", t_nomecorto}, {"05-licenze-oneste", t_licenze}, {"06-lingua", t_lingua}, {"07-certificati", t_certificati},
     {"08-browser", t_browser}, {"09-rete", t_rete}, {"10-disco", t_disco}, {"13-pacchetti", t_pacchetti}, {"14-accessibilita", t_accessibilita}, {"16-video", t_video}, {"18-msi", t_msi},
     {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"23-firma", t_firma}, {"25-configurazione", t_configurazione}, {"26-analisi", t_analisi}, {"27-svuota", t_svuota}, {"32-avvisi-licenza", t_avvisi}, {"33-attivita", t_attivita}, {"34-avvio-attivita", t_avvio}, {"35-fuoco", t_fuoco}, {"36-chiavi", t_chiavi}, {"36-segreto", t_segreto}, {"39-annulla", t_annulla}, {"40-tabelle", t_tabelle}, {"42-schema", t_schema}, {"43-percorsi", t_lunghi}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},
-    {"12-present1", t_present1}, {"15-livelli", t_livelli}, {"15-lista", t_lista}, {"15-ombra", t_ombra}, {"21-sfumatura", t_sfumatura}, {"28-interi-gl41", t_interi} };
+    {"12-present1", t_present1}, {"15-livelli", t_livelli}, {"15-lista", t_lista}, {"15-ombra", t_ombra}, {"21-sfumatura", t_sfumatura}, {"28-interi-gl41", t_interi},
+    {"45-scambio", t_scambio}, {"45-scambio-d2d", t_scambio_d2d}, {"45-tempo", t_scambio_tempo}, {"46-atlante", t_atlante}, {"47-agganciata", t_agganciata}, {"47-scambio-d3d10", t_scambio10} };
 
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
