@@ -162,6 +162,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlAmdMonitor, HML_AMD_MONITOR)
 /* spazio SMC (indirizzi di smu_7_1_3_d.h; sotto 0x40000 è la RAM della SMC) */
 #define SMC_FW_HEADER       0x20000     /* SMU7_FIRMWARE_HEADER_LOCATION */
 #define SMC_SOFT_REGS       0x3F800     /* scelto qui: SoftRegisters dell'intestazione finta */
+/* smu_7_1_3_d.h: orologi di UVD (DCLK, VCLK) e VCE (ECLK), CNTL e subito dopo STATUS */
+#define SMC_CG_DCLK_CNTL    0xC050009Cu
+#define SMC_CG_ECLK_STATUS  0xC05000B0u
 #define SMC_UCODE_STATUS    (SMC_SOFT_REGS + 0x6C)  /* SMU74_SoftRegisters.UcodeLoadStatus */
 #define SMC_FIRMWARE_FLAGS  0x3F000     /* ixFIRMWARE_FLAGS: bit 0 = interruzioni attive */
 #define SMC_SYSCON_RESET    0x80000000
@@ -256,6 +259,12 @@ static const char *p_reg_name(int sp, uint64_t off)
         case SMC_FW_HEADER + 0x30: return "FW_SOFT_REGS";
         case SMC_FW_HEADER + 0x34: return "FW_DPM_TABLE";
         case SMC_UCODE_STATUS: return "UCODE_LOAD_STATUS";
+        case SMC_CG_DCLK_CNTL: return "CG_DCLK_CNTL";
+        case SMC_CG_DCLK_CNTL + 4: return "CG_DCLK_STATUS";
+        case SMC_CG_DCLK_CNTL + 8: return "CG_VCLK_CNTL";
+        case SMC_CG_DCLK_CNTL + 12: return "CG_VCLK_STATUS";
+        case SMC_CG_DCLK_CNTL + 16: return "CG_ECLK_CNTL";
+        case SMC_CG_ECLK_STATUS: return "CG_ECLK_STATUS";
         case SMC_FIRMWARE_FLAGS: return "FIRMWARE_FLAGS";
         case SMC_SYSCON_RESET: return "SMC_SYSCON_RESET_CNTL";
         case SMC_SYSCON_CLOCK0: return "SMC_SYSCON_CLOCK_CNTL_0";
@@ -853,6 +862,11 @@ static uint32_t reg_read(HmlAmd *s, int sp, uint64_t off)
                 v |= 0xC0000000;                        /* TRAIN_DONE_D0 e TRAIN_DONE_D1 */
             } else if (sp == SP_MMIO && p_ddc(off) >= 0 && ((off / 4) & 3) == 3) {
                 v = p_ddc_y(s, p_ddc(off));
+            } else if (sp == SP_SMC && off > SMC_CG_DCLK_CNTL && off <= SMC_CG_ECLK_STATUS && (off & 4) == 0) {
+                /* CG_{DCLK,VCLK,ECLK}_STATUS: orologio stabile (bit 0, lo aspetta anche vi_set_uvd_clock di amdgpu);
+                 * DIR_CNTL_DONETOG (bit 1) segue DIR_CNTL_TOG (bit 9) del CNTL. Con 0 CAIL leggeva CG_VCLK_STATUS
+                 * 20891 volte, poi «CAIL_ASICSetup() failed» (run 52324911302) */
+                v = (v & ~3u) | 1 | ((store_get(s, SP_SMC, off - 4) >> 9 & 1) << 1);
             } else if (sp == SP_MMIO && off == P_DENTIST_DISPCLK) {
                 v |= 0x180000;  /* cambio di DISPCLK e DPREFCLK finito (il controller lo leggeva 110 volte, sempre 0) */
             }
