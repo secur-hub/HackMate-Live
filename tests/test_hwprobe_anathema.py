@@ -12,7 +12,9 @@ import io
 import json
 import os
 import re
+import struct
 import tempfile
+import types
 import unittest
 
 import hwprobe_fixtures as fx
@@ -21,6 +23,8 @@ from hwprobe_fixtures import ProbeCase
 import hwprobe
 from hwprobe import __main__ as cli
 from hwprobe import anathema as an
+from hwprobe import cpu as hcpu
+from hwprobe.util import Tree
 
 PLAIN_LINE = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{4}(?: class=[0-9a-f]{4,6})?$")   # hwdb's parse.rs, plain lists
 
@@ -256,7 +260,7 @@ class Processors(Report):
     def test_skylake_desktop_of_a_friend(self):
         rep = self.cpu("GenuineIntel", 6, 0x5E, 3, "Intel(R) Core(TM) i5-6600 CPU @ 3.30GHz", cores=4, threads=4)
         self.assertEqual(rep["cpus"], {"sockets": 1, "cores": 4, "threads": 4, "default": "tutti", "try": True,
-                                       "why": "intel"})
+                                       "why": "intel", "tried": True})
         line = [l for l in an.render_text(rep).splitlines() if l.startswith("Processori per macOS 27")]
         self.assertEqual(line, ["Processori per macOS 27: 1 processore, 4 core, 4 thread; "
                                 "all'installazione si propone: tutti (Intel Haswell o più recente con TSC "
@@ -286,16 +290,82 @@ class Processors(Report):
             "one": self.cpu("GenuineIntel", 6, 0x5E, 3, "Intel(R) Celeron(R) G3900", cores=1, threads=1),
             "tsc": self.cpu("GenuineIntel", 6, 0x5E, 3, "Intel(R) Core(TM) i5-6600", cores=4, threads=4,
                             extra=" constant_tsc"),
-            "hybrid": self.cpu("GenuineIntel", 6, 0x97, 2, "12th Gen Intel(R) Core(TM) i5-12600K", cores=10,
-                               threads=16, extra=" constant_tsc nonstop_tsc hybrid"),
         }
         for why, rep in cases.items():
             with self.subTest(why=why):
                 self.assertEqual((rep["cpus"]["try"], rep["cpus"]["why"], rep["cpus"]["default"]), (False, why, "1"))
                 self.assertIn("si propone: uno solo (cpus=1)", an.render_text(rep))
 
+    # what Linux really shows: the flags line of a 12th generation processor has no word for P and E cores
+    # (X86_FEATURE_HYBRID_CPU is hidden), the two kinds of cores are two devices under /sys/devices
+    ADL_FLAGS = ("fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse "
+                 "sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc art arch_perfmon pebs bts rep_good nopl "
+                 "xtopology nonstop_tsc cpuid aperfmperf tsc_known_freq pni pclmulqdq dtes64 monitor ds_cpl vmx smx est "
+                 "tm2 ssse3 sdbg fma cx16 xtpr pdcm sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx "
+                 "f16c rdrand lahf_lm abm 3dnowprefetch cpuid_fault epb ssbd ibrs ibpb stibp ibrs_enhanced fsgsbase "
+                 "tsc_adjust bmi1 avx2 smep bmi2 erms invpcid rdseed adx smap clflushopt clwb intel_pt sha_ni xsaveopt "
+                 "xsavec xgetbv1 xsaves split_lock_detect avx_vnni dtherm ida arat pln pts hwp hwp_notify hwp_act_window "
+                 "hwp_epp hwp_pkg_req hfi umip pku ospke waitpkg gfni vaes vpclmulqdq rdpid movdiri movdir64b fsrm "
+                 "md_clear serialize arch_lbr ibt flush_l1d arch_capabilities")
+
+    def twelfth(self, model, stepping, name, p_threads, e_cores, sysfs=True):
+        """/proc/cpuinfo and /sys/devices of a real processor: P cores with two threads, then E cores with one."""
+        ids = [n // 2 * 4 for n in range(p_threads)] + [p_threads * 2 + n for n in range(e_cores)]
+
+        with tempfile.TemporaryDirectory() as root:
+            m = fx.Machine(root)
+            m.file("/proc/cpuinfo", "\n\n".join("\n".join([
+                f"processor\t: {n}", "vendor_id\t: GenuineIntel", "cpu family\t: 6", f"model\t\t: {model}",
+                f"model name\t: {name}", f"stepping\t: {stepping}", "physical id\t: 0", f"siblings\t: {len(ids)}",
+                f"core id\t\t: {core}", f"cpu cores\t: {len(set(ids))}", f"flags\t\t: {self.ADL_FLAGS}"])
+                for n, core in enumerate(ids)) + "\n")
+            if sysfs and e_cores:
+                m.file("/sys/devices/cpu_core/cpus", f"0-{p_threads - 1}")
+                m.file("/sys/devices/cpu_atom/cpus", f"{p_threads}-{len(ids) - 1}")
+            elif sysfs:
+                m.file("/sys/devices/cpu/type", "4")
+            return hcpu.macos27_cpus(hcpu.collect_cpu(Tree(root)))
+
+    def test_hybrid_processors_as_linux_shows_them(self):
+        self.assertNotIn("hybrid", self.ADL_FLAGS.split())
+        for model, stepping, name, p, e, cores in (
+                (0x97, 2, "12th Gen Intel(R) Core(TM) i7-12700K", 16, 4, 12),
+                (0xB7, 1, "13th Gen Intel(R) Core(TM) i7-13700K", 16, 8, 16),
+                (0x9A, 3, "12th Gen Intel(R) Core(TM) i5-1240P", 8, 8, 12)):
+            for sysfs in (True, False):         # without the two devices the count of the threads still tells
+                with self.subTest(name=name, sysfs=sysfs):
+                    got = self.twelfth(model, stepping, name, p, e, sysfs)
+                    self.assertEqual((got["cores"], got["threads"]), (cores, p + e))
+                    self.assertEqual((got["why"], got["default"], got["try"]), ("hybrid", "1", False))
+
+    def test_same_model_without_e_cores_is_not_hybrid(self):
+        got = self.twelfth(0x97, 5, "12th Gen Intel(R) Core(TM) i5-12400", 12, 0)
+        self.assertEqual((got["why"], got["default"], got["tried"]), ("intel", "tutti", False))
+
+    def test_hybrid_from_cpuid_when_there_is_nothing_else(self):
+        """Core Ultra 200S: no hyper-threading, so the count of the threads says nothing."""
+        for bit in (0, 1):
+            leaf = {0: struct.pack("<IIII", 0x23, 0x756E6547, 0x6C65746E, 0x49656E69),
+                    1: struct.pack("<IIII", 0xC0662, 0, 0, 0), 7: struct.pack("<IIII", 2, 0, 0, bit << 15)}
+            tree = types.SimpleNamespace(pread=lambda rel, n, off: leaf.get(off), isdir=lambda rel: False)
+            dev = hcpu._read_cpuid_device(tree)
+            self.assertEqual((dev["vendor_id"], dev["model"], dev["hybrid"]), ("GenuineIntel", 0xC6, bool(bit)))
+            self.assertIs(hcpu.is_hybrid(tree, dev, "intel", 6, 0xC6, 20, 20), bool(bit))
+            self.assertIsNone(hcpu.is_hybrid(tree, {}, "intel", 6, 0xC6, 20, 20), "unknown, not «no»")
+
+    def test_only_what_was_tried_is_called_tried(self):
+        for args, tried in ((("GenuineIntel", 6, 0x3C, 3, "Intel(R) Core(TM) i7-4770 CPU @ 3.40GHz"), True),
+                            (("GenuineIntel", 6, 0x9E, 13, "Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz"), True),
+                            (("GenuineIntel", 6, 0x9E, 9, "Intel(R) Core(TM) i7-7700 CPU @ 3.60GHz"), False),
+                            (("GenuineIntel", 6, 0x8E, 10, "Intel(R) Core(TM) i5-8259U CPU @ 2.30GHz"), False),
+                            (("AuthenticAMD", 0x19, 0x50, 0, "AMD Ryzen 5 5500"), True),
+                            (("AuthenticAMD", 0x19, 0x21, 2, "AMD Ryzen 7 5800X3D"), False)):
+            with self.subTest(name=args[-1]):
+                rep = self.cpu(*args, cores=4, threads=8)
+                self.assertEqual((rep["cpus"]["tried"], rep["cpus"]["try"]), (tried, True))
+                self.assertEqual("mai provato su questo modello" in an.render_text(rep), not tried)
+
     def test_unknown_flags_do_not_block_and_english(self):
-        from hwprobe import cpu as hcpu
         facts = {"vendor": "intel", "class": "client", "candidates": [{"generation": 6}], "cores": 4, "threads": 4,
                  "sockets": 1, "flags": {}}
         self.assertTrue(hcpu.macos27_cpus(facts)["try"], "no flags line: unknown, not «absent»")
@@ -307,7 +377,7 @@ class Processors(Report):
         self.assertEqual(hcpu.macos27_cpus_line(hcpu.macos27_cpus(facts)),
                          "Processors for macOS 27: 1 processor, 4 cores, 4 threads; proposed when installing: "
                          "all of them (Intel Haswell or newer with an invariant TSC: like the PCs "
-                         "where Anathema's authors reach the desktop with all the cores).")
+                         "where Anathema's authors reach the desktop with all the cores; never tried on this model).")
 
 
 class Cli(ProbeCase):
