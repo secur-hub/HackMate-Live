@@ -153,6 +153,16 @@ jobs:
             python3 tools/ricerca-amd/amd-funzioni.py "$EXT_AMD" "${f%%:*}" $(echo "${f#*:}" | tr ',' ' ') | tee -a /work/amd/rapporto-funzioni.txt || true
           done
 
+      - name: Pile dei panic di C3, per nomi (panic-nomi.py)
+        run: |
+          P=tools/ricerca-amd/panic-nomi.py
+          pip install -q --break-system-packages capstone 2>&1 | tail -1 || true
+          python3 -I $P simboli "$EXT_AMD" AMD9500Controller,AMDFramebuffer,AMDRadeonX4000HWLibs > "$RUNNER_TEMP/simboli.txt" || true
+          { for f in tools/ricerca-amd/c3-panic-*.txt; do
+              echo "== $f"; python3 -I $P leggi "$RUNNER_TEMP/simboli.txt" "$f"
+              n=$(sed -n '1s/.*HWLibs + //p' "$f"); [ -z "$n" ] || python3 $P intorno "$EXT_AMD" AMDRadeonX4000HWLibs "$n"
+            done; } 2>&1 | tee -a /work/amd/rapporto-funzioni.txt || true
+
       - name: HWLibs - quale per quale chip (personalità, nomi dei chip nei simboli e nelle stringhe)
         run: |
           python3 -I tools/ricerca-amd/amd-hwlibs.py "$EXT_AMD" /work/amd | tee /work/amd/rapporto-hwlibs.txt
