@@ -29,7 +29,7 @@
 #include <wintrust.h>
 #include <softpub.h>
 #include <winhttp.h>
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <dxgi1_5.h>
 #include <d2d1_1.h>
 #include <dwrite_3.h>
