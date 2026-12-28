@@ -194,8 +194,13 @@ jobs:
             AMD9500Controller,AMDFramebuffer,AMDSupport,AMDRadeonX4000,AMDRadeonX4000HWServices,AMDRadeonX4000HWLibs \
             > "$RUNNER_TEMP/simboli.txt" || true
           wc -l "$RUNNER_TEMP/simboli.txt"
-          echo "== pila del panic della run 52331378964"
-          python3 -I tools/ricerca-amd/panic-nomi.py leggi "$RUNNER_TEMP/simboli.txt" tools/ricerca-amd/c3-panic-52331378964.txt || true
+          # i tre kext servono anche dopo l'avvio, se c'è un panic: il KDK si cancella prima di scrivere il disco
+          pip install -q --break-system-packages capstone 2>&1 | tail -1 || true
+          mkdir -p "$RUNNER_TEMP/kext"
+          for k in AMD9500Controller AMDRadeonX4000 AMDRadeonX4000HWLibs; do
+            sudo find /work/kca/kdk/k_25G342/kdk_files/System/Library/Extensions -type d -name "$k.kext" -prune -exec cp -R {} "$RUNNER_TEMP/kext/" \; -quit
+          done
+          sudo chown -R "$(id -u)" "$RUNNER_TEMP/kext"; ls "$RUNNER_TEMP/kext"
 
       - name: Funzioni dei kext AMD, per nomi (solo testo)
         if: github.event.inputs.funzioni != ''
@@ -359,7 +364,9 @@ jobs:
           echo "== arresti anomali"; grep -aE "^\s*\[[0-9]+\] (sym|bt|msg|note|exc)|m27aot-crash|Crashed|SIGSEGV|SIGABRT" serial.log | awk '!s[$0]++' | cut -c1-300 | head -30
           echo "== kernel: errori"; grep -aiE "panic|backtrace|page fault|assert" serial.log | awk '!s[$0]++' | head -30
           echo "== panic del kernel (motivo e pila)"; grep -a -m1 -A30 "panic(cpu" serial.log | cut -c1-220 || true
-          [ ! -s "$RUNNER_TEMP/simboli.txt" ] || { echo "== pila del panic, per nomi"; python3 -I "$GITHUB_WORKSPACE/tools/ricerca-amd/panic-nomi.py" leggi "$RUNNER_TEMP/simboli.txt" serial.log | tee /work/panic-nomi.txt; }
+          [ ! -s "$RUNNER_TEMP/simboli.txt" ] || { echo "== pila del panic, per nomi"; python3 -I "$GITHUB_WORKSPACE/tools/ricerca-amd/panic-nomi.py" leggi "$RUNNER_TEMP/simboli.txt" serial.log | tee /work/panic-nomi.txt
+            prima=$(grep -aoE 'com\.apple\.kext\.AMD[A-Za-z0-9]* \+ [0-9]+' serial.log | head -1)
+            [ -z "$prima" ] || python3 "$GITHUB_WORKSPACE/tools/ricerca-amd/panic-nomi.py" intorno "$RUNNER_TEMP/kext" "$(echo "$prima" | sed 's/com.apple.kext.//; s/ .*//')" "${prima##* }" 2>&1 | tee -a /work/panic-nomi.txt; } || true
           echo "== righe della seriale: $(wc -l < serial.log)"
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
           mkdir -p /work/rapporto && cp serial.log qemu.log kcbuild-amd.log mappa-amd.txt andamento.txt rapporto-funzioni.txt panic-nomi.txt /work/rapporto/ 2>/dev/null || true

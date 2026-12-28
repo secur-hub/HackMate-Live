@@ -183,7 +183,9 @@ def powerplay():
     add("vddc", struct.pack("<BB", 0, 2) + struct.pack("<4H", 800, 0, 0, 0) + struct.pack("<4H", 1150, 0, 0, 0))
     add("pcie", struct.pack("<BB", 1, 2) + struct.pack("<BB2xI", 0, 16, 30000) + struct.pack("<BB2xI", 2, 16, 134000))
     add("limit", struct.pack("<BB", 0, 1) + struct.pack("<IIHHH", 145000, 225000, 1200, 1000, 1200))
-    add("thermal", struct.pack("<9B", 0, 23, 0, 0, 0, 0, 0, 0, 0))   # ATOM_PP_THERMALCONTROLLER_POLARIS10
+    # ATOM_PP_THERMALCONTROLLER_POLARIS10, 2 impulsi al giro, 1000-3000 giri: con il massimo a 0 macOS divide per zero
+    # (PhwPolaris10_EnableDPMTasks, usFanRPMMax * 100 / ulMaxRPM; C3, run 52338484878 e 52344030040)
+    add("thermal", struct.pack("<9B", 0, 23, 0, 0, 2, 10, 30, 0, 0))
     # Le tabelle che ogni VBIOS Polaris ha e che qui mancavano (C3, run 52331378964: con la PowerTune assente il PowerPlay
     # di macOS legge il campo 0xE da un puntatore nullo, e 0xE in phm_cac_tdp_table è usMaximumPowerDeliveryLimit).
     # Numeri inventati, dell'ordine di una RX 570.
