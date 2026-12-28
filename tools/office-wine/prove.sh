@@ -24,7 +24,7 @@ gruppo() { # motore bit gruppo
   [ $male = 1 ] || return 0
   # i servizi di Wine prendono WINEDEBUG da chi li accende: per questi gruppi si riparte da spento
   case $g in servizio|attivita|bits|msi|wmi) spegni ;; esac
-  f=$U/$e-$b-$g-note.log; WINEDEBUG=err+all,fixme+all tempo $((t + 20)) "$f" wine prova$b.exe $g
+  f=$U/$e-$b-$g-note.log; DXMT_LOG_PATH= DXMT_LOG_LEVEL=debug WINEDEBUG=err+all,fixme+all,warn+d2d tempo $((t + 20)) "$f" wine prova$b.exe $g
   tr -d '\r' < "$f" | grep -aE '^[0-9a-f]+:(fixme|err):' | sed -E 's/^[0-9a-f]+://; s/0x[0-9a-fA-F]+|[0-9A-F]{8,16}/#/g' | cut -c1-220 | awk '!s[$0]++' | head -60 | sed "s/^/$b|$e|$g|/" >> "$U/mancanze.txt"
   case $g in servizio|attivita|bits|msi|wmi) spegni ;; esac; }
 scambio() { # bit giro: appunti fra Windows e un programma Mac, nei due versi

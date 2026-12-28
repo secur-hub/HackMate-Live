@@ -69,8 +69,8 @@ jobs:
       - name: Le prove su macOS 15
         env: { GH_TOKEN: "${{ github.token }}", BITS: "${{ matrix.bit }}", SOLO_DISEGNO: "${{ matrix.solo }}" }
         run: |
-          gh run download "$WINE_DA" -R "$GITHUB_REPOSITORY" -n wine-m27 -D w & a=$!
-          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n prove-office -D p; wait $a
+          scarica() { for i in 1 2 3 4; do rm -rf $3; gh run download "$1" -R "$GITHUB_REPOSITORY" -n $2 -D $3 && return 0; sleep 15; done; return 1; }
+          scarica "$GITHUB_RUN_ID" prove-office p; scarica "$WINE_DA" wine-m27 w
           arch -x86_64 /usr/bin/true || { echo "::notice::Rosetta non c'è già: prova saltata"; exit 0; }
           mkdir motore prove; tar xzf w/wine-m27.tar.gz -C motore; tar xzf p/prove-office.tar.gz -C prove
           bash prove/prove.sh motore/run prove uscita
