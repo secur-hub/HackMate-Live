@@ -22,6 +22,8 @@ else:
             if not re.search(r'error|fail|unexpected|exception|0x8[0-9a-f]{7}|rollback|denied', l, re.I): continue
             c = re.split(r'\t+', l); t = ' | '.join(c[3:]) if len(c) > 5 else l; s = re.sub(r'\d+', '', t)[:140]
             if s in visti or len(visti) > 45: continue
-            visti.add(s); print(f'  {i}: {t[:430]}')
+            if re.search(r'Identity\.|biyhq|MachineMetadata|"ErrorCode": 0,', t): continue
+            t = re.sub(r'"(MachineId|SessionID|GeoID|Ver|C2RClientVer|CV|AriaTenantToken)": ("[^"]*"|\d+),? ?', '', t)
+            visti.add(s); print(f'  {i}: {t[:700]}')
         print('  -- ultime:')
-        for l in r[-12:]: print('  ', ' | '.join(re.split(r'\t+', l)[1:])[:300])
+        for l in [x for x in r if not re.search(r'Telemetry\.|biyhq|Identity\.', x)][-14:]: print('  ', re.sub(r'"(MachineId|SessionID|GeoID|Ver|C2RClientVer|CV|AriaTenantToken)": ("[^"]*"|\d+),? ?', '', ' | '.join(re.split(r'\t+', l)[1:]))[:420])

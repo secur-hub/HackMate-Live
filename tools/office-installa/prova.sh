@@ -8,7 +8,7 @@ C="$WINEPREFIX/drive_c"
 wine() { DYLD_INSERT_LIBRARIES="$W/run/lib/winbridge.dylib" "$W/run/bin/wine" "$@"; }
 spegni() { "$W/run/bin/wineserver" -k 2>/dev/null; sleep 2; }
 processi() { ps -axo pid,stat,time,args | grep -i -E '\.exe' | grep -v grep | cut -c1-170; }
-# passo NOME SECONDI comando...: con un tempo massimo, e fermato prima se per 10 minuti non cambia niente
+# passo NOME SECONDI comando...: con un tempo massimo, e fermato prima se per 6 minuti non cambia niente
 passo() {
   local n=$1 t=$2 i=0 fermo=0 prima='' ora rc s0; shift 2; s0=$(date +%s)
   ( "$@" ) > "$R/$n.log" 2>&1 < /dev/null & local pid=$!
@@ -17,13 +17,21 @@ passo() {
     ora="$(du -sm "$C/Program Files/Microsoft Office" 2>/dev/null | cut -f1)/$(du -sk "$C/registri" "$C/users" "$C/windows/temp" 2>/dev/null | awk '{s+=$1}END{print s}')"
     if [ "$ora" = "$prima" ]; then fermo=$((fermo + 60)); else fermo=0; fi; prima=$ora
     [ $((i % 180)) = 0 ] && echo "  $n: $i s, Office $ora (MB/KB dei registri), fermo da $fermo s"
-    if [ $i -ge "$t" ] || [ $fermo -ge 600 ]; then
-      echo "  $n fermato dopo $i s; programmi:"; processi; finestre; kill -9 $pid 2>/dev/null; break
+    if [ $i -ge "$t" ] || [ $fermo -ge 360 ]; then
+      echo "  $n fermato dopo $i s; programmi:"; processi; finestre; tracce; kill -9 $pid 2>/dev/null; break
     fi
   done
   wait $pid; rc=$?; echo "PASSO $n: uscita $rc, $(( $(date +%s) - s0 )) s"; return $rc
 }
 finestre() { ( wine "$W/finestre.exe" 2>/dev/null | tr -d '\r' | head -45 ) & local p=$! j=0; while kill -0 $p 2>/dev/null && [ $j -lt 40 ]; do sleep 1; j=$((j + 1)); done; kill $p 2>/dev/null; wait $p 2>/dev/null; }
+# Dove sono fermi i programmi di Office: libreria e funzione di ogni filo
+entro() { local t=$1 p j=0; shift; "$@" & p=$!; while kill -0 $p 2>/dev/null && [ $j -lt "$t" ]; do sleep 1; j=$((j + 1)); done; kill -9 $p 2>/dev/null; wait $p 2>/dev/null; }
+tracce() {
+  local l="$R/processi-wine.log" id nome; entro 40 wine winedbg --command 'info proc' > "$l" 2>/dev/null
+  tr -d '\r' < "$l" | grep -i -E 'setup|clicktorun|integrat|winword|excel|powerpnt|lsass|c2rclient' | head -7 | while read -r id _ nome; do
+    echo "  -- traccia $nome"; entro 60 wine winedbg --command 'bt all' "0x$id" < /dev/null 2>/dev/null | tr -d '\r' > "$R/bt"
+    grep -E '^(Backtracing|=>| *[0-9]+ 0x)' "$R/bt" | cut -c1-150 | awk '/^Back/{n=0} {n++} n<=9' | head -130; done; }
+sicurezza() { entro 40 wine net start SamSs > /dev/null 2>&1; }
 echo "== Windows: $WIN"; sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string hw.ncpu | tr '\n' ' '; df -h . | tail -1
 cp -cR "$W/run/template" "$WINEPREFIX"
 passo versione 240 wine winecfg -v "$WIN"; passo ver 120 wine cmd /c ver; tr -d '\r' < "$R/ver.log" | grep -i windows
@@ -62,6 +70,7 @@ echo "== installazione"
 cd "$C/office"; passo installa "${TEMPO:-3000}" wine 'C:\office\setup.exe' /configure 'C:\office\prova.xml'; esito=$?; cd "$W"
 echo "== programmi rimasti"; processi
 echo "== registro di Wine"; python3 -I "$Q/riassunto.py" wine "$R/installa.log"
+grep -a -h 'loader_section' "$R"/installa.log | cut -c1-260 | head -12
 echo "== registri di Office"; python3 -I "$Q/riassunto.py" office "$C/registri" "$C/users" "$C/windows/temp"
 O="$C/Program Files/Microsoft Office/root/Office16"; T="$C/Program Files/Common Files/microsoft shared/ClickToRun"
 echo "== installato"; du -sh "$C/Program Files/Microsoft Office" 2>/dev/null; echo "ClickToRun: $(ls "$T" 2>/dev/null | wc -l) file"
@@ -69,14 +78,16 @@ for e in WINWORD EXCEL POWERPNT; do [ -f "$O/$e.EXE" ] && echo "c'e $e.EXE, $(wc
 wine reg query 'HKLM\Software\Microsoft\Office\ClickToRun\Configuration' /v VersionToReport 2>/dev/null | grep -i version
 echo "RISULTATO $WIN: installazione uscita $esito"
 [ -f "$O/WINWORD.EXE" ] || { spegni; exit 1; }
+spegni; sicurezza; entro 90 wine net start ClickToRunSvc 2>/dev/null | tr -d '\r' | tail -3
 for f in "$T"/Appv*64.dll "$T"/C2R64.dll; do [ -f "$f" ] && [ ! -e "$O/$(basename "$f")" ] && cp "$f" "$O/"; done
 printf '{\\rtf1\\ansi Prova di HackMate: documento nostro.\\par Seconda riga.}' > "$C/prova.rtf"; printf 'nome;numero\nuno;1\ndue;2\n' > "$C/prova.csv"
+TRACCIATO=
 apri() { # nome programma [documento]
   local n=$1 e=$2 s; shift 2; echo "== avvio $n"
   wine "C:\\Program Files\\Microsoft Office\\root\\Office16\\$e.EXE" "$@" > "$R/$n.log" 2>&1 < /dev/null & local pid=$!
   for s in 20 25 45; do sleep $s; echo "-- dopo altri $s s: $(kill -0 $pid 2>/dev/null && echo acceso || echo chiuso)"; finestre; done
   processi | grep -i -E 'office16|clicktorun' | cut -c1-120
-  if kill -0 $pid 2>/dev/null; then echo "AVVIO $n: acceso dopo 90 s"; else wait $pid; echo "AVVIO $n: chiuso, uscita $?"; fi
+  if kill -0 $pid 2>/dev/null; then echo "AVVIO $n: acceso dopo 90 s"; [ -n "$TRACCIATO" ] || { TRACCIATO=1; tracce; } else wait $pid; echo "AVVIO $n: chiuso, uscita $?"; fi
   python3 -I "$Q/riassunto.py" wine "$R/$n.log" 35; pkill -9 -f "$e.EXE"; sleep 3
 }
 apri word WINWORD; apri excel EXCEL; apri powerpoint POWERPNT; apri word-documento WINWORD 'C:\prova.rtf'; apri excel-documento EXCEL 'C:\prova.csv'

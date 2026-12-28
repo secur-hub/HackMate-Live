@@ -1,0 +1,26 @@
+--- a/dlls/kerberos/krb5_ap.c
++++ b/dlls/kerberos/krb5_ap.c
+@@ -72,6 +72,12 @@
+ 
+ static LSA_SECPKG_FUNCTION_TABLE *lsa_funcs;
+ 
++/* Set when this Wine was built without krb5 (as on macOS): the package is there, as on a Windows machine
++ * outside a domain, but there are never any credentials. */
++static BOOL no_krb5;
++#undef KRB5_CALL
++#define KRB5_CALL( func, params ) (no_krb5 ? (NTSTATUS)SEC_E_NO_CREDENTIALS : WINE_UNIX_CALL( unix_ ## func, params ))
++
+ struct cred_handle
+ {
+     UINT64 handle;
+@@ -1374,8 +1380,8 @@
+         DisableThreadLibraryCalls( hinst );
+         if (__wine_init_unix_call())
+         {
+-            ERR( "no Kerberos support\n" );
+-            return FALSE;
++            WARN( "no krb5 library, Kerberos has no credentials\n" );
++            no_krb5 = TRUE;
+         }
+         break;
+ 
