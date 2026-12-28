@@ -255,7 +255,7 @@ jobs:
           # rete realtek/killer o il chipset serie 200: il QEMU di Anthem (rtl8168, ar8171, intel-hda con device-id) con la
           # stessa finta grafica e gli stessi codec finti; altrimenti quello di sempre
           if [ "$RETE" = re ] || [ "$RETE" = alc ] || [ "$RETE" = wifi ] || [ "$CHIPSET" = a2f0 ]; then
-            sudo docker build -q -t hml-qemu-igd $([ -z "$WIFI_SCHEDA" ] || echo --build-arg HML_IWL_GRUPPO0=1) -f tools/ricerca-desktop/a39/Dockerfile tools
+            sudo docker build -q -t hml-qemu-igd $([ -z "$WIFI_SCHEDA" ] || echo --build-arg HML_IWL_ITLWM=1) -f tools/ricerca-desktop/a39/Dockerfile tools
           else
             sudo docker build -q -t hml-qemu-igd tools/simulatore-igpu
           fi

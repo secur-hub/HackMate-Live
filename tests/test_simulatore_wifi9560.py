@@ -47,25 +47,20 @@ class Wifi9560(unittest.TestCase):
         self.assertIn("ARG QEMU_COMMIT=caafa7ff3c629266111725aa2bc30bacce69ab1c", docker)
 
 
-class Gruppo0(unittest.TestCase):
+class ModelloPerItlwm(unittest.TestCase):
     def test_patch_is_off_by_default_and_only_for_wifi9560(self):
         docker = (TOP / "tools/ricerca-desktop/a39/Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("ARG HML_IWL_GRUPPO0=0", docker)
-        self.assertIn('RUN if [ "$HML_IWL_GRUPPO0" = 1 ]; then sh /igd/iwl-9000-gruppo0.sh /qemu; fi', docker)
-        self.assertIn('$([ -z "$WIFI_SCHEDA" ] || echo --build-arg HML_IWL_GRUPPO0=1)', WF.read_text(encoding="utf-8"))
+        self.assertIn("ARG HML_IWL_ITLWM=0", docker)
+        self.assertIn('RUN if [ "$HML_IWL_ITLWM" = 1 ]; then sh /igd/iwl-9000-itlwm.sh /qemu; fi', docker)
+        self.assertIn('$([ -z "$WIFI_SCHEDA" ] || echo --build-arg HML_IWL_ITLWM=1)', WF.read_text(encoding="utf-8"))
 
-    def test_patch_changes_the_two_lines(self):
-        import subprocess
-        import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            f = Path(d) / "hw/net/iwl-9000.c"
-            f.parent.mkdir(parents=True)
-            f.write_text("    uint16_t id = WIDE(c->group, c->cmd);\n    uint16_t id = (c->group << 8) | c->cmd;\n")
-            sh = TOP / "tools/simulatore-igpu/iwl-9000-gruppo0.sh"
-            r = subprocess.run(["sh", str(sh), d], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertEqual(f.read_text().count("c->group ? c->group : LONG_GROUP"), 2)
-            self.assertNotEqual(subprocess.run(["sh", str(sh), d], capture_output=True).returncode, 0, "only once")
+    def test_patch_touches_only_the_model(self):
+        patch = (TOP / "tools/simulatore-igpu/iwl-9000-itlwm.patch").read_text(encoding="utf-8")
+        files = re.findall(r"^\+\+\+ b/(\S+)", patch, re.M)
+        self.assertEqual(files, ["hw/net/iwl-9000.c"])
+        self.assertEqual(patch.count("c->group ? c->group : LONG_GROUP"), 2, "group 0 is LONG_GROUP")
+        self.assertIn("timer_mod(s->calib_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 30);", patch)
+        self.assertIn("timer_del(s->calib_timer);", patch, "a reset drops pending results")
 
 
 if __name__ == "__main__":

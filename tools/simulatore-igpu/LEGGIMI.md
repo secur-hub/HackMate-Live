@@ -164,8 +164,11 @@ e mette la scheda a 00:04.0, con `debug=on` (righe «iwl-9000: [tempo] ...»: fi
 82574L finta (e1000e) al posto della I219-V. Nei registri solo righe di testo e numeri (`conta-rete.py wifi.pcap`).
 
 Prima prova (52184278541, 27/12): itlwm riconosce la 9df0, carica `iwm-9000-46` e il firmware INIT risponde «alive»,
-ma la lettura della NVM fallisce («failed to read nvm», «attach failed», nessun panic). Il motivo è nel modello: accetta
-i comandi solo nel gruppo LONG_GROUP (1), come Linux, mentre itlwm li manda nel gruppo 0 con l'intestazione corta (come
-iwm di OpenBSD); il firmware vero tratta i due gruppi allo stesso modo. `iwl-9000-gruppo0.sh` fa fare lo stesso al
-modello (due righe di `hw/net/iwl-9000.c`), solo quando il Dockerfile di a39 riceve `HML_IWL_GRUPPO0=1`: lo passa
-`rete=wifi9560`.
+ma la lettura della NVM fallisce («failed to read nvm», «attach failed», nessun panic): il modello accetta i comandi solo
+nel gruppo LONG_GROUP (1), come Linux, mentre itlwm li manda nel gruppo 0 con l'intestazione corta (come iwm di
+OpenBSD); il firmware vero tratta i due gruppi allo stesso modo. Seconda prova (52193832716, 28/12, con il gruppo 0
+corretto): NVM letta, «attach succeed», indirizzo e versione del firmware (46.4e1ceb39.0); poi all'accensione
+dell'interfaccia il modello manda i risultati della calibrazione insieme alla risposta al comando, itlwm comincia ad
+aspettarli solo dopo, aspetta 2 secondi e spegne la scheda. Il firmware vero calibra per un po'. `iwl-9000-itlwm.patch`
+(applicato da `iwl-9000-itlwm.sh`, solo quando il Dockerfile di a39 riceve `HML_IWL_ITLWM=1`, cioè con
+`rete=wifi9560`) fa le due cose come il firmware vero: gruppo 0 uguale a LONG_GROUP, risultati 30 ms dopo.

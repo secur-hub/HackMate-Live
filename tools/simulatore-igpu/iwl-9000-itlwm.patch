@@ -1,0 +1,90 @@
+# F27b, solo per le prove: la Wi-Fi 9000 finta del QEMU di Anthem (destinal/anthem-qemu caafa7f, hw/net/iwl-9000.c,
+# GPL-2.0-or-later come QEMU) davanti a itlwm. Vedi iwl-9000-itlwm.sh.
+diff --git a/hw/net/iwl-9000.c b/hw/net/iwl-9000.c
+index 2e07bf6..58e1a57 100644
+--- a/hw/net/iwl-9000.c
++++ b/hw/net/iwl-9000.c
+@@ -143,6 +143,7 @@ struct Iwl9State {
+     RxQ rxq[NUM_RXQ];
+     TxQ txq[IWL_GEN1_TXQS];
+     QEMUTimer *boot_timer;
++    QEMUTimer *calib_timer;             /* HackMate: the INIT image's calibration takes a while */
+     QEMUBH *bh;
+ 
+     /* the firmware's tables since it booted, and what it was told on the way */
+@@ -565,6 +566,7 @@ static void fw_reset(Iwl9State *s)
+     int i;
+ 
+     timer_del(s->boot_timer);
++    timer_del(s->calib_timer);
+     timer_del(s->scan_timer);
+     timer_del(s->te_timer);
+     timer_del(s->beacon_timer);
+@@ -1264,8 +1266,9 @@ static void cmd_nvm_access(Iwl9State *s, const IwlHcmd *c)
+ /* the INIT image calibrates when told the PHY configuration: it hands the results to the driver (which gives them
+  * to the runtime image later) and says it is done. The runtime image takes the same command; saying "done" again
+  * there is harmless, and which image runs is not visible at this interface. */
+-static void cmd_phy_cfg(Iwl9State *s, const IwlHcmd *c)
++static void calib_done(void *opaque)
+ {
++    Iwl9State *s = opaque;
+     /* the driver insists on getting all four kinds of result, the per-channel-group ones with one group (0) */
+     static const uint8_t types[] = { IWL_PHY_DB_CFG, IWL_PHY_DB_CALIB_NCH, IWL_PHY_DB_CALIB_CHG_PAPD,
+                                      IWL_PHY_DB_CALIB_CHG_TXP };
+@@ -1273,7 +1276,6 @@ static void cmd_phy_cfg(Iwl9State *s, const IwlHcmd *c)
+     uint32_t zero = 0;
+     int i;
+ 
+-    respond_status(s, c, 0);
+     for (i = 0; i < ARRAY_SIZE(types); i++) {
+         stw_le_p(n, types[i]);
+         stw_le_p(n + 2, sizeof(n) - 4);
+@@ -1282,6 +1284,14 @@ static void cmd_phy_cfg(Iwl9State *s, const IwlHcmd *c)
+     notify(s, LEGACY_GROUP, INIT_COMPLETE_NOTIF, &zero, sizeof(zero));
+ }
+ 
++/* HackMate: the answer at once, the results 30 ms later, as a real INIT image that calibrates (itlwm, from OpenBSD's
++ * iwm, starts waiting for them only after the answer: results that come at once are missed and it gives up) */
++static void cmd_phy_cfg(Iwl9State *s, const IwlHcmd *c)
++{
++    respond_status(s, c, 0);
++    timer_mod(s->calib_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 30);
++}
++
+ /* LAR: the answer is the "world" domain ("ZZ") whatever was asked, with the NVM's channel flags as the map */
+ static void cmd_mcc_update(Iwl9State *s, const IwlHcmd *c)
+ {
+@@ -1825,7 +1835,7 @@ static bool cmd_size_ok(const IwlHcmd *c)
+         { WIDE(DATA_PATH_GROUP, DQA_ENABLE_CMD), 4, 4 },
+         { WIDE(0x04, 0x04), 20, 20 },                   /* PHY_OPS: TEMP_REPORTING_THRESHOLDS_CMD */
+     };
+-    uint16_t id = WIDE(c->group, c->cmd);
++    uint16_t id = WIDE(c->group ? c->group : LONG_GROUP, c->cmd);   /* HackMate: group 0 is LONG_GROUP */
+     int i;
+ 
+     for (i = 0; i < ARRAY_SIZE(sizes); i++) {
+@@ -1841,7 +1851,7 @@ static void handle_cmd(Iwl9State *s, const IwlHcmd *c)
+ {
+     static const uint8_t stats[IWL_NOTIF_STATISTICS_SIZE];      /* nothing measured */
+     static const uint8_t smem[IWL_SHARED_MEM_CFG_SIZE];
+-    uint16_t id = (c->group << 8) | c->cmd;
++    uint16_t id = ((c->group ? c->group : LONG_GROUP) << 8) | c->cmd;   /* HackMate: as the firmware does */
+ 
+     DBG(s, "cmd %02x.%02x v%u seq 0x%04x len %u", c->group, c->cmd, c->version, c->seq, c->len);
+     if (s->debug) {
+@@ -2645,6 +2655,7 @@ static void iwl_realize(PCIDevice *pd, Error **errp)
+         g_queue_init(&s->rxq[i].pending);
+     }
+     s->boot_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, fw_booted, s);
++    s->calib_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, calib_done, s);
+     s->scan_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, scan_done, s);
+     s->te_timer = timer_new_us(QEMU_CLOCK_VIRTUAL, te_end, s);
+     s->beacon_timer = timer_new_us(QEMU_CLOCK_VIRTUAL, ap_beacon, s);
+@@ -2663,6 +2674,7 @@ static void iwl_exit(PCIDevice *pd)
+     fw_reset(s);
+     anx_ap_link_stop(&s->link);
+     timer_free(s->boot_timer);
++    timer_free(s->calib_timer);
+     timer_free(s->scan_timer);
+     timer_free(s->te_timer);
+     timer_free(s->beacon_timer);
