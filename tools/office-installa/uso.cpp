@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 typedef std::vector<VARIANT> Lista;
-static void dice(const char *cosa, bool ok, const std::string &nota = "") { printf("USO %s: %s%s%s\n", cosa, ok ? "si" : "no", nota.empty() ? "" : ", ", nota.c_str()); fflush(stdout); }
+static void dice(const char *cosa, bool ok, const std::string &nota = "") { printf("USO %s: %s%s%s\n", cosa, ok ? "si" : "no", nota.empty() ? "" : ", ", nota.c_str()); fflush(stdout); OutputDebugStringA((std::string("HMLSEGNO dopo ") + cosa).c_str()); }
 static std::string utf(const WCHAR *w) { char b[600] = ""; if (w) WideCharToMultiByte(CP_UTF8, 0, w, -1, b, 599, 0, 0); for (char *p = b; *p; p++) if (*p == '\r' || *p == '\n') *p = ' '; return b; }
 static std::string num(long long n) { char b[40]; sprintf(b, "%lld", n); return b; }
 
@@ -59,7 +59,8 @@ static void creato(const char *cosa, bool ok, const WCHAR *file)
 static IDispatch *avvia(const WCHAR *prog)
 {
     CLSID c; HRESULT hr = CLSIDFromProgID(prog, &c); IDispatch *d = NULL; DWORD t = GetTickCount();
-    if (SUCCEEDED(hr)) hr = CoCreateInstance(c, NULL, CLSCTX_LOCAL_SERVER, IID_IDispatch, (void **)&d);
+    bool noto = SUCCEEDED(hr);    // la prima volta Office può metterci più dei 30 secondi che Wine gli dà
+    for (int i = 0; noto && !d && i < 4; i++) { if (i) { printf("avvio %d: 0x%08lx\n", i, (unsigned long)hr); fflush(stdout); Sleep(15000); } hr = CoCreateInstance(c, NULL, CLSCTX_LOCAL_SERVER, IID_IDispatch, (void **)&d); }
     char b[60]; sprintf(b, "0x%08lx, %lu s", (unsigned long)hr, (unsigned long)((GetTickCount() - t) / 1000)); dice("avvio con automazione", d != NULL, b); if (d) return d;
     // Se non è registrato per nome: il programma si avvia normalmente e lo si cerca fra quelli accesi
     static const struct { const WCHAR *p, *e; CLSID c; } noti[] = {
@@ -99,6 +100,10 @@ static int excel()
     IDispatch *f = ogg(app, L"ActiveSheet"), *c = ogg(f, L"Range", Lista(1, V(L"D1"))); bool ok = metti(c, L"Formula", V(L"=6*7")); std::string e = errore; dice("formula", ok && testo(c, L"Value2") == L"42", e);
     { Lista a; a.push_back(V(0L)); a.push_back(V(L"C:\\usox.pdf")); ok = fai(l, L"ExportAsFixedFormat", a); creato("PDF", ok, L"C:\\usox.pdf"); }
     { Lista a; a.push_back(V(L"C:\\uso.xlsx")); a.push_back(V(51L)); ok = fai(l, L"SaveAs", a); creato("salva con nome", ok, L"C:\\uso.xlsx"); }
+    IDispatch *l2 = ogg(libri, L"Open", Lista(1, V(L"C:\\secondo.csv"))); e = errore; dice("due documenti insieme", l2 && testo(libri, L"Count") == L"2", e);
+    f = ogg(app, L"ActiveSheet"); dice("copia da Excel", fai(ogg(f, L"Range", Lista(1, V(L"A1:B2"))), L"Copy"), errore); puts("APPUNTI copiato"); fflush(stdout); aspetta_file(L"C:\\appunti.txt", 90);
+    c = ogg(f, L"Range", Lista(1, V(L"D5"))); fai(c, L"Select"); ok = fai(f, L"Paste"); e = errore; dice("incolla dal Mac in Excel", ok && testo(c, L"Value2").find(L"scritto dal Mac") != std::wstring::npos, e);
+    puts("PRONTO"); fflush(stdout); aspetta_file(L"C:\\fine.txt", 1500); if (l2) fai(l2, L"Close", Lista(1, V(0L)));
     fai(l, L"Close", Lista(1, V(0L))); dice("chiusura", fai(app, L"Quit"), errore); return 0;
 }
 static int powerpoint()
@@ -138,6 +143,7 @@ static int finestra(const WCHAR *classe)
     printf("finestra %s\n", IsWindowEnabled(h) ? "libera" : "bloccata dalla finestra della privacy"); int ok[5] = {}, dopo = 0;
     for (int i = 0; i < 10; i++)
     {
+        if (IsIconic(h)) { ShowWindowAsync(h, SW_RESTORE); for (int j = 0; j < 50 && IsIconic(h); j++) Sleep(200); }    // da ridotta torna ingrandita, com'era prima
         ShowWindowAsync(h, SW_RESTORE); ok[0] += aspetta(h, 3, 0, 0, 0, 0);
         SetWindowPos(h, 0, 40 + i * 20, 60 + i * 10, 1000, 600, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS); ok[1] += aspetta(h, 0, 40 + i * 20, 60 + i * 10, 1000, 600);
         SetWindowPos(h, 0, 40 + i * 20, 60 + i * 10, 1100 - i * 20, 620 + i * 10, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS); ok[2] += aspetta(h, 0, 40 + i * 20, 60 + i * 10, 1100 - i * 20, 620 + i * 10);

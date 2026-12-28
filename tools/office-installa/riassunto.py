@@ -1,4 +1,4 @@
-# riassunto.py wine FILE [N] | disegno FILE | guasti FILE | campione FILE | fili FILE | office CARTELLE...: dai registri solo messaggi, nomi e codici di errore, senza ripetizioni.
+# riassunto.py wine FILE [N] | disegno FILE | guasti FILE | tratto FILE SEGNO | campione FILE | fili FILE | office CARTELLE...: dai registri solo messaggi, nomi e codici di errore, senza ripetizioni.
 import collections, glob, os, re, sys
 def leggi(f):
     d = open(f, 'rb').read(400_000_000)
@@ -36,6 +36,14 @@ elif sys.argv[1] == 'guasti':
         t = T(r[i]) or re.findall(r'thread ([0-9a-f]{4})', r[i]); s = [l for l in r[max(0, i - 40000):i + 1] if T(l) == t and not re.search(r' (rax|rsi|r[0-9]+|rip|xmm)', l)]
         print('-- filo', t, 'prima della riga', i)
         for l in s[-90:]: print('  ', l[:190])
+elif sys.argv[1] == 'tratto':
+    # Che cosa succede in Wine fra due segni lasciati da uso.exe: tratto FILE TESTO_DEL_SEGNO_FINALE
+    r = leggi(sys.argv[2]); seg = [i for i, l in enumerate(r) if 'HMLSEGNO' in l]; fine = [i for i in seg if sys.argv[3] in r[i]][:1]
+    if fine:
+        inizio = max([i for i in seg if i < fine[0]] or [0]); t = [re.sub(r'0x[0-9a-fA-F]+|\b[0-9A-F]{8,16}\b', '#', re.sub(r'^([0-9a-f]{4}:){1,2}', '', l))[:200] for l in r[inizio + 1:fine[0]] if l.strip()]
+        c = collections.Counter(t); print(f'-- fino a «{sys.argv[3]}»: {len(t)} righe, {len(c)} diverse; le più rare e gli errori:')
+        for k, v in sorted(c.items(), key=lambda x: x[1])[:90]: print(f'{v:6} {k}')
+        print('-- eccezioni:', dict(collections.Counter(m[1] for l in t for m in [re.search(r'code=([0-9a-f#]+)', l)] if m)))
 elif sys.argv[1] == 'campione':
     # Uscita di «sample» del Mac: per ogni filo le funzioni in cui passa almeno metà del tempo, senza indirizzi
     tot, n = 0, 0

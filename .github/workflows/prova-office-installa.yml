@@ -65,7 +65,7 @@ jobs:
 
   installa:
     needs: motore
-    strategy: { fail-fast: false, matrix: { prove: [uso, stabile] } }
+    strategy: { fail-fast: false, matrix: { prove: [uso] } }
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:

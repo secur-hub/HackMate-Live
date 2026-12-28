@@ -141,28 +141,32 @@ if [ "$PROVE" = stabile ]; then
   spegni; exit 0
 fi
 if [ "$PROVE" = uso ]; then
-  printf '{\\rtf1\\ansi Secondo documento di prova\\par}' > "$C/secondo.rtf"
-  for x in Word Excel PowerPoint; do echo "registrato per nome $x: $(wine reg query "HKCR\\$x.Application\\CLSID" /ve 2>/dev/null | grep -c REG_SZ)"; done
-  echo "== uso: Word"; wine "$W/uso.exe" word > "$R/uso-word.txt" 2> "$R/uso-word.log" < /dev/null & pw=$!
-  attesa() { local i=0; while ! grep -q "$1" "$R/uso-word.txt" && kill -0 $pw 2>/dev/null && [ $i -lt "$2" ]; do sleep 1; i=$((i + 1)); done; grep -q "$1" "$R/uso-word.txt"; }
-  if attesa 'APPUNTI copiato' 500; then sleep 4; pbpaste | grep -q 'Secondo documento' && echo "USO copia da Word verso il Mac: si" || echo "USO copia da Word verso il Mac: no"; printf 'scritto dal Mac' | pbcopy; sleep 4; : > "$C/appunti.txt"; fi
-  if attesa '^PRONTO' 300; then
-    sed 's/\r$//' "$R/uso-word.txt"; finestre; usa quante OpusApp; usa quante NUIDialog; misura uso-pronto
-    if grep -q NUIDialog "$R/finestre.txt"; then entro 40 wine "$W/finestre.exe" scosta 2>/dev/null | tr -d '\r'; fi
-    echo "-- finestre dieci volte"; TEMPO_USO=600 usa finestra OpusApp; finestre > /dev/null; misura uso-dopo
-    echo "-- menu del tasto destro"; usa attiva OpusApp; TEMPO_USO=120 usa menu 900 600
-    echo "-- menu File"; usa attiva OpusApp; usa file; sleep 8; finestre > /dev/null; misura uso-file; usa esc; sleep 4; finestre > /dev/null; misura uso-file-chiuso
-    # La pagina di accesso di Microsoft: si apre e si guarda. Non si scrive niente e non si conferma niente
-    echo "== accesso"; usa attiva OpusApp; finestre > /dev/null; p=$(CLASSI=OpusApp misura accesso dove:accedi | grep -E '^[0-9]+ [0-9]+$' | head -1); echo "scritta «Accedi» a: ${p:-non trovata}"
-    if [ -z "$p" ]; then usa file; sleep 8; finestre > /dev/null; p=$(CLASSI=OpusApp misura accesso dove:account | grep -E '^[0-9]+ [0-9]+$' | head -1); echo "scritta «Account» a: ${p:-non trovata}"; [ -n "$p" ] && { usa clicca $p; sleep 10; finestre > /dev/null; p=$(CLASSI=OpusApp misura accesso dove:accedi | grep -E '^[0-9]+ [0-9]+$' | head -1); echo "scritta «Accedi» a: ${p:-non trovata}"; }; fi
-    if [ -n "$p" ]; then usa clicca $p; for s in 15 30 45; do sleep $s; echo "-- dopo altri $s s"; finestre; CLASSI='[^]]*' misura accesso; done; fi
-    processi | cut -c1-150
-  fi
-  : > "$C/fine.txt"; attesa 'USO chiusura' 60; echo "-- tutto quello che ha detto"; sed 's/\r$//' "$R/uso-word.txt"; kill -9 $pw 2>/dev/null
-  echo "-- componenti per le pagine web"; grep -oiE '(mshtml|ieframe|webview2loader|embeddedbrowserwebview|msedgewebview2|wininet|winhttp|webauth|aad[a-z]*|oneauth|msoidcli[a-z]*|msal[a-z]*)\.(dll|exe)' "$R/uso-word.log" | sort -f | uniq -ic | sort -rn | head -20
-  grep -iE 'mshtml|webview|urlmon|wininet|winhttp|secur32|crypt|bcrypt|combase|ole:' "$R/uso-word.log" | sed -E 's/^[0-9a-f:]*//; s/https?:[^ "]*/indirizzo/g; s/0x[0-9a-fA-F]+/#/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -40
-  riassunto wine "$R/uso-word.log" 30; chiudi_office
-  for x in excel powerpoint; do echo "== uso: $x"; TEMPO_USO=300 usa $x; chiudi_office; done
+  printf '{\\rtf1\\ansi Secondo documento di prova\\par}' > "$C/secondo.rtf"; printf 'mese;incasso\nuno;3\n' > "$C/secondo.csv"
+  # I Mac di GitHub non hanno stampanti, e senza Office non sa impaginare: una finta, che non stampa da nessuna parte
+  P=$(find /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/PrintCore.framework -name 'Generic.ppd' 2>/dev/null | head -1)
+  sudo -n lpadmin -p Prova -E -v socket://127.0.0.1:9 -P "$P" 2>&1 | head -3; sudo -n lpadmin -d Prova 2>&1 | head -3; lpstat -p 2>&1 | cut -c1-80
+  prova_uso() { # programma tipo_di_finestra testo_copiato: documenti con l'automazione, poi finestre, menu e accesso con il mouse
+    local prog=$1 cl=$2 t="$R/uso-$1.txt" p s pw; echo "== uso: $prog"; rm -f "$C/appunti.txt" "$C/fine.txt"
+    WINEDEBUG=${CANALI:-err+all,fixme+all} wine "$W/uso.exe" $prog > "$t" 2> "$R/uso-$prog.log" < /dev/null & pw=$!
+    attesa() { local i=0; while ! grep -q "$1" "$t" && kill -0 $pw 2>/dev/null && [ $i -lt "$2" ]; do sleep 1; i=$((i + 1)); done; grep -q "$1" "$t"; }
+    if attesa 'APPUNTI copiato' 700; then sleep 4; pbpaste | grep -q "$3" && echo "USO copia da $prog verso il Mac: si" || echo "USO copia da $prog verso il Mac: no"; printf 'scritto dal Mac' | pbcopy; sleep 4; : > "$C/appunti.txt"; fi
+    if attesa '^PRONTO' 300; then
+      finestre; misura uso-pronto; grep -q NUIDialog "$R/finestre.txt" && entro 40 wine "$W/finestre.exe" scosta 2>/dev/null | tr -d '\r'
+      echo "-- finestre dieci volte"; TEMPO_USO=600 usa finestra $cl
+      echo "-- menu del tasto destro"; usa attiva $cl; TEMPO_USO=120 usa menu 900 600
+      echo "-- menu File"; usa attiva $cl; usa file; sleep 8; finestre > /dev/null; misura uso-file; usa esc; sleep 4; finestre > /dev/null; misura uso-file-chiuso
+      # La pagina di accesso di Microsoft: si apre e si guarda. Non si scrive niente e non si conferma niente
+      echo "== accesso: $prog"; usa attiva $cl; finestre > /dev/null; p=$(CLASSI=$cl misura accesso dove:accedi | grep -E '^[0-9]+ [0-9]+$' | head -1); echo "scritta «Accedi» a: ${p:-non trovata}"
+      if [ -n "$p" ]; then usa clicca $p; for s in 15 30 45; do sleep $s; echo "-- dopo altri $s s"; finestre; CLASSI='[^]]*' misura accesso | grep -v '^misura: '; done; fi
+      processi | cut -c1-150
+    fi
+    : > "$C/fine.txt"; attesa 'USO chiusura' 90; echo "-- tutto quello che ha detto"; sed 's/\r$//' "$t"; kill -9 $pw 2>/dev/null; wait $pw 2>/dev/null
+    echo "-- pagine web"; grep -iE 'mshtml|webview|urlmon|ieframe|WebAuthenticationCore|OnlineId' "$R/uso-$prog.log" | sed -E 's/^([0-9a-f]{4}:)*//; s/https?:[^ "]*/indirizzo/g; s/(0x)?[0-9a-fA-F]{8,16}/#/g' | cut -c1-190 | sort | uniq -c | sort -rn | head -25
+    riassunto wine "$R/uso-$prog.log" 12 | grep -v wintypes; chiudi_office
+  }
+  prova_uso excel XLMAIN incasso
+  prova_uso word OpusApp 'Secondo documento'
+  CANALI=err+all,fixme+all,warn+all,+seh prova_uso powerpoint PPTFrameClass niente; for x in PDF 'salva con nome'; do riassunto tratto "$R/uso-powerpoint.log" "$x"; done
   spegni; exit 0
 fi
 # Il controllo: testo disegnato con GDI. Se la misura non lo legge, a sbagliare è la misura
