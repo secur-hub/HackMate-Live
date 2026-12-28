@@ -51,7 +51,7 @@ jobs:
       - run: pip install "textual>=8,<9" >/dev/null && sudo apt-get install -y -qq mtools dosfstools clang >/dev/null
       - name: Test mirati della guida e degli script
         run: |
-          cd tests && python3 -m unittest test_pc_b85 test_confronta_dischi test_hmlassist test_disco_intero test_usb_porte test_nuc8_wifi test_latitude_f24 test_hwprobe_audio_m27 test_hwprobe_igpu \
+          cd tests && python3 -m unittest test_pc_b85 test_confronta_dischi test_hmlassist test_disco_intero test_usb_porte test_nuc8_wifi test_latitude_f24 test_hwprobe_audio_m27 test_hwprobe_igpu test_hwprobe_anathema \
             test_hmlanathema.Candidates test_hmlanathema.Build test_hmlanathema.FullStick test_hmlanathema.IntelDrivers test_hmlanathema.IntelScript \
             test_hmlanathema.Processors test_hmlanathema.ProcessorsOnTheDisk test_hmlanathema.Script 2>&1 | tail -40
           exit "${PIPESTATUS[0]}"
