@@ -143,7 +143,6 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlAmdMonitor, HML_AMD_MONITOR)
 #define P_CONFIG_REG_APER_SIZE P_(0x150D) /* BAR dei registri in byte (AMDVIHardware::getRegisterAperSize) */
 #define P_CONFIG_MEMSIZE    P_(0x150A)  /* VRAM in MB; != 0 = già avviata (amdgpu_device_need_post) */
 #define P_RLC_SAFE_MODE     P_(0xEC05)  /* gfx_8_0_d.h: bit 0 = CMD, torna 0 quando la RLC ha preso il comando */
-#define P_RLC_GPM_STAT      P_(0xEC40)  /* bit 0 = RLC occupata, bit 1 e 2 = alimentazione e orologio di GFX accesi */
 #define P_HDP_MEM_FLUSH     P_(0x1520)
 #define P_DC_HPD_INT_STATUS P_(0x1898)  /* dce_11_2_d.h: HPD n a 0x1898 + 8n; bit 1 = SENSE, bit 4 = SENSE_DELAYED */
 #define P_CRTC_CONTROL      P_(0x1B9C)
@@ -331,7 +330,6 @@ static const char *p_reg_name(int sp, uint64_t off)
     case P_MC_SEQ_MISC0: return "MC_SEQ_MISC0";
     case P_PCIE_EFUSE4: return "PCIE_EFUSE4";
     case P_RLC_SAFE_MODE: return "RLC_SAFE_MODE";
-    case P_RLC_GPM_STAT: return "RLC_GPM_STAT";
     case P_BUS_CNTL: return "BUS_CNTL";
     case P_CONFIG_MEMSIZE: return "CONFIG_MEMSIZE";
     case P_CONFIG_APER_SIZE: return "CONFIG_APER_SIZE";
