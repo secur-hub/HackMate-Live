@@ -780,6 +780,7 @@ class AnathemaScreen(StepScreen):
                 *self._disk_whole_lines(),
                 *self._login_lines(),
                 *self._intel_lines(st),
+                *self._refused_lines(),
                 *([] if st.get("stick") else
                   ["", L("Quando hai finito, elimina l'area di lavoro per liberare lo spazio sul disco.",
                          "When you are done, delete the work area to free the space on the disk.")])]))
@@ -810,6 +811,7 @@ class AnathemaScreen(StepScreen):
                   "the first start."),
                 *self._login_lines(),
                 *self._intel_lines(st)]))
+                *self._refused_lines(),
             primary.label = L("Installa su un disco", "Install on a disk")
             self._intel_button(third)
             second.label = L("Elimina l'area di lavoro", "Delete the work area")
@@ -1023,6 +1025,36 @@ class AnathemaScreen(StepScreen):
         return []
 
     def _after_install_lines(self) -> list[str]:
+    def _written_lines(self) -> list[str]:
+        """Dopo l'installazione: che cosa è finito davvero sul disco (hana.written_drivers), anche quando non c'è niente."""
+        on = hana.written_drivers()
+        if not on:
+            return []
+        yes, no = L("sì", "yes"), "no"
+        net = {"1": "Ethernet Intel", "re": "Ethernet Realtek", "alc": "Ethernet Killer/Atheros",
+               "wifi": L("Wi-Fi Intel e adattatori USB", "Intel Wi-Fi and USB adapters"),
+               "anawifi": L("Wi-Fi Intel con il driver di Anathema", "Intel Wi-Fi with Anathema's driver")
+               }.get(on.get("rete", "0"), "")
+        graphics = bool(on.get("modello")) and on.get("senza_intel") != "1"
+        found = [(L("grafica Intel", "Intel graphics"), yes if graphics else no),
+                 (L("Metal", "Metal"), yes if on.get("metal") == "1" else no),
+                 (L("rete", "networking"), f"{yes} ({net})" if net else no),
+                 (L("audio", "sound"), yes if on.get("audio") else no)]
+        if on.get("opengl") == "1":
+            found.append((L("OpenGL accelerato", "accelerated OpenGL"), yes))
+        nothing = not (graphics or net or on.get("audio"))
+        line = L("[b]Driver su questo disco:[/b] ", "[b]Drivers on this disk:[/b] ") + ", ".join(f"{k} {v}" for k, v in found)
+        if nothing:
+            line += L(". È il caricatore di base: per averli aggiungili e installa di nuovo.",
+                      ". This is the basic loader: to have them, add them and install again.")
+        return [f"{self.sym.badge('warn' if nothing else 'ok')} {line}"]
+
+    def _refused_lines(self) -> list[str]:
+        """L'ultima richiesta di driver non è partita: il motivo resta finché non si riprova o si tolgono."""
+        why = hana.intel_refused()
+        return ["", f"{self.sym.badge('block')} " + L("[b]I driver non sono stati aggiunti:[/b] ",
+                                                      "[b]The drivers were not added:[/b] ") + escape(why)] if why else []
+
         """Dopo l'installazione: una vecchia EFI di OpenCore da non scegliere, e come accendere tutti i processori."""
         s, lines = self.sym, []
         if self._opencore:
@@ -1148,9 +1180,21 @@ class AnathemaScreen(StepScreen):
                  f"may stay black. Before installing choose again from \"{button}\".")
 
     def _network_sound_lines(self, st: dict) -> list[str]:
+    def _kit_lines(self) -> list[str]:
+        """I caricatori pronti della chiavetta sono di una versione di prima: perché adesso si scarica."""
+        if self._intel_ready or not hana.kit_outdated():
+            return []
+        return [L("I caricatori già sulla chiavetta sono di una versione precedente e non si usano più (i driver sono stati "
+                  "corretti): conviene rifare la chiavetta completa, oppure si scaricano da Apple.",
+                  "The loaders already on the stick are from an earlier version and are no longer used (the drivers were "
+                  "fixed): it is best to make the complete stick again, or they are downloaded from Apple.")]
+
         """Senza grafica Intel: niente driver grafici né Metal, solo la rete e l'audio."""
         s, plan, on = self.sym, self._plan or {}, self._intel_on
         lines = []
+        if plan.get("clash"):
+            return [f"{s.badge('warn')} " + L("[b]Scrivania senza accelerazione.[/b] ",
+                                              "[b]Desktop without acceleration.[/b] ") + escape(hana.clash_text(plan))]
         if st.get("phase") == "intel" and (st.get("progress") or {}).get("failed") == "intel-driver":
             lines.append(f"{s.badge('block')} " + L(
                 "[b]La rete e l'audio non sono stati aggiunti:[/b] il caricatore è quello di prima. Riprova.",
@@ -1169,6 +1213,15 @@ class AnathemaScreen(StepScreen):
                 "[b]The loader does not have this computer's networking and sound yet.[/b] Add them from \"Network and "
                 "sound\" before installing."))
         lines.append(f"{s.badge('info')} " + L(
+        if plan.get("intel_gpu"):
+            gpu = escape(plan["intel_gpu"])
+            lines.append(f"{s.badge('info')} " + L(
+                f"[b]Scrivania senza accelerazione:[/b] per la grafica Intel di questo computer (8086:{gpu}) non ci sono "
+                "driver. macOS 27 disegna con il processore (niente Metal): la scrivania funziona, ma animazioni e video sono "
+                "lenti.",
+                f"[b]Desktop without acceleration:[/b] there are no drivers for this computer's Intel graphics (8086:{gpu}). "
+                "macOS 27 draws with the processor (no Metal): the desktop works, but animations and videos are slow."))
+            return lines
             "Questo computer non ha una grafica Intel accesa: macOS 27 disegna con il processore, senza accelerazione "
             "grafica (niente Metal). La scrivania funziona, ma animazioni e video sono lenti.",
             "This computer has no active Intel graphics: macOS 27 draws with the processor, without graphics acceleration "
@@ -1178,23 +1231,19 @@ class AnathemaScreen(StepScreen):
     def _ask_network_sound(self) -> None:
         plan, on = self._plan or {}, self._intel_on
         other = hana.loader_for_other_pc(plan, on)
+        if plan.get("clash"):
+            if on:
+                self.app.push_screen(ChoiceModal(
+                    L("Rete e audio per macOS 27", "Networking and sound for macOS 27"),
+                    [("via", L("Rimetti il caricatore di base (consigliato)", "Restore the basic loader (recommended)"))],
+                    self._other_pc_text() + "\n" + escape(hana.clash_text(plan))),
+                    lambda key: self._intel_remove() if key == "via" else None)
+            return
         found = []
         if plan.get("wifi"):
-    def _kit_lines(self) -> list[str]:
-        """I caricatori pronti della chiavetta sono di una versione di prima: perché adesso si scarica."""
-        if self._intel_ready or not hana.kit_outdated():
-            return []
-        return [L("I caricatori già sulla chiavetta sono di una versione precedente e non si usano più (i driver sono stati "
-                  "corretti): conviene rifare la chiavetta completa, oppure si scaricano da Apple.",
-                  "The loaders already on the stick are from an earlier version and are no longer used (the drivers were "
-                  "fixed): it is best to make the complete stick again, or they are downloaded from Apple.")]
-
             found.append(L(f"Rete: Wi-Fi Intel ({plan['wifi']}) con il driver di Anathema.",
                            f"Network: Intel Wi-Fi ({plan['wifi']}) with Anathema's driver."))
         if plan.get("network_id"):
-        if plan.get("clash"):
-            return [f"{s.badge('warn')} " + L("[b]Scrivania senza accelerazione.[/b] ",
-                                              "[b]Desktop without acceleration.[/b] ") + escape(hana.clash_text(plan))]
             card = {"re": "Realtek", "alc": "Killer/Atheros"}.get(plan["network"], "Intel")
             found.append(L(f"Rete: scheda Ethernet {card} ({plan['network_id']}). Collega il cavo di rete.",
                            f"Network: {card} Ethernet card ({plan['network_id']}). Plug in the network cable."))
@@ -1213,15 +1262,6 @@ class AnathemaScreen(StepScreen):
             choices.append(("rete", L("Solo la rete (se con l'audio qualcosa non va)",
                                       "Only networking (if something goes wrong with sound)")))
         if on:
-        if plan.get("intel_gpu"):
-            gpu = escape(plan["intel_gpu"])
-            lines.append(f"{s.badge('info')} " + L(
-                f"[b]Scrivania senza accelerazione:[/b] per la grafica Intel di questo computer (8086:{gpu}) non ci sono "
-                "driver. macOS 27 disegna con il processore (niente Metal): la scrivania funziona, ma animazioni e video sono "
-                "lenti.",
-                f"[b]Desktop without acceleration:[/b] there are no drivers for this computer's Intel graphics (8086:{gpu}). "
-                "macOS 27 draws with the processor (no Metal): the desktop works, but animations and videos are slow."))
-            return lines
             choices.append(("via", L("Togli tutto: il caricatore di base, senza rete né audio",
                                      "Remove everything: the basic loader, without networking or sound")))
         else:
@@ -1231,14 +1271,6 @@ class AnathemaScreen(StepScreen):
             L("Scrivania senza accelerazione: per la grafica di questo computer Metal e OpenGL accelerato non ci sono.",
               "Desktop without acceleration: there is no Metal or accelerated OpenGL for this computer's graphics.")]
             + self._kit_lines() + ([L("È già tutto sulla chiavetta: non serve Internet.",
-        if plan.get("clash"):
-            if on:
-                self.app.push_screen(ChoiceModal(
-                    L("Rete e audio per macOS 27", "Networking and sound for macOS 27"),
-                    [("via", L("Rimetti il caricatore di base (consigliato)", "Restore the basic loader (recommended)"))],
-                    self._other_pc_text() + "\n" + escape(hana.clash_text(plan))),
-                    lambda key: self._intel_remove() if key == "via" else None)
-            return
                   "Everything is already on the stick: no Internet needed.")] if self._intel_ready else []))
 
         def chosen(key: str) -> None:
@@ -1389,7 +1421,10 @@ class AnathemaScreen(StepScreen):
                       "them, and install again.") if found else \
                 L("Se qualcosa non va, da qui si rifanno i driver senza Metal, o si tolgono, e si reinstalla.",
                   "If something goes wrong, redo the drivers without Metal here, or remove them, and install again.")
-            note = "\n".join([f"Intel {plan['name']}", tested, accel, *memory, where, *found, again])
+            no_gl = hana.opengl_space(plan, plan.get("network") or "0", metal != "no", plan.get("audio", "")) \
+                if plan.get("opengl") else ""
+            note = "\n".join([f"Intel {plan['name']}", *self._kit_lines(), tested, accel, *([no_gl] if no_gl else []), *memory,
+                              where, *found, again])
         if self._intel_ready:
             note += "\n" + L("I driver sono già sulla chiavetta: non serve Internet.",
                              "The drivers are already on the stick: no Internet needed.")
@@ -1410,7 +1445,7 @@ class AnathemaScreen(StepScreen):
                 self._intel_remove()
             elif key == "nessuno":
                 return
-            elif key and plan.get("opengl"):
+            elif key and plan.get("opengl") and not hana.opengl_space(plan, net, key == "metal", audio, laptop):
                 self._ask_opengl(lambda gl: go(add, net, key == "metal", audio, gl, laptop))
             elif key:
                 go(add, net, key == "metal", audio, False, laptop)
@@ -1789,6 +1824,7 @@ class AnathemaScreen(StepScreen):
         self.refresh_state(light=True)
 
     @work(thread=True, exclusive=True, group="hana-do")
+            identity = hana.disk_identity(d)     # il disco mostrato: lo script lo ricontrolla subito prima di scrivere
     def _close(self) -> None:
         hana.close_area()
         self.refresh_state()
@@ -1824,7 +1860,6 @@ class AnathemaScreen(StepScreen):
 class SoloEfiScreen(StepScreen):
     """Prepara solo la cartella EFI di OpenCore con HackMate (hmlsoloefi), senza Recovery e senza cancellare
     nulla; oppure controlla in sola lettura una EFI che c'è già, anche quella del disco interno."""
-            identity = hana.disk_identity(d)     # il disco mostrato: lo script lo ricontrolla subito prima di scrivere
 
     INDEX = -1
 

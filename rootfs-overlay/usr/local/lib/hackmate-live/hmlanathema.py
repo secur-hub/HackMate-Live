@@ -1103,8 +1103,50 @@ def intel_ready(plan: dict, network: bool | str = False, metal: bool = False, au
                 and (not metal or hs.read(str(work_dir() / "metal/.pronto")).strip() == ANATHEMA_REV))
 
 
+def _intel_need(ready: bool, metal: bool, opengl: bool) -> int:
+    """I byte liberi che servono nell'area per la fase «intel»."""
+    return (READY_FREE if ready else INTEL_FREE + (METAL_FREE if metal else 0)) + (GL_FREE if opengl else 0)
+
+
+def opengl_space(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "",
+                 laptop: str | None = None) -> str:
+    """Perché con questi driver l'OpenGL accelerato non si può aggiungere: lo spazio nell'area non basta (sulla chiavetta
+    completa succede sempre). '' se basta."""
+    need = _intel_need(intel_ready(plan, network, metal, audio, laptop), metal, True)
+    free = _free_bytes(area_mnt())
+    if free >= need:
+        return ""
+    return L(f"OpenGL accelerato: qui non si può aggiungere, servono circa {hs.human_size(need)} liberi nell'area di lavoro "
+             f"e ce ne sono {hs.human_size(free)}. Gli altri driver si aggiungono lo stesso.",
+             f"Accelerated OpenGL: it cannot be added here, about {hs.human_size(need)} free are needed in the work area and "
+             f"there are {hs.human_size(free)}. The other drivers are added all the same.")
+
+
+def intel_refused() -> str:
+    """Perché l'ultima richiesta di driver non è partita; '' se è partita o non ce ne sono state."""
+    return str(load_state().get("intel_refused") or "")
+
+
 def start_intel(plan: dict, network: bool | str = False, licenses: bool = False, metal: bool = False,
                 audio: str = "", opengl: bool = False, laptop: str | None = None) -> tuple[bool, str]:
+    """_start_intel(), e se non parte il motivo resta nei registri e nello stato: senza, chi installa dopo crede di avere i
+    driver (visto su un NUC8, rimasto con il caricatore di base)."""
+    ok, why = _start_intel(plan, network, licenses, metal, audio, opengl, laptop)
+    save_state(intel_refused="" if ok else why)
+    if not ok:
+        asked = f"rete={network} audio={audio or 'no'} metal={int(bool(metal))} opengl={int(bool(opengl))}"
+        hs.log(f"anathema driver Intel non partiti ({asked}): {why}")
+        try:
+            log_file("intel").parent.mkdir(parents=True, exist_ok=True)
+            with open(log_file("intel"), "a", encoding="utf-8") as log:
+                log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} non partito ({asked}): {why}\n")
+        except OSError as exc:
+            hs.log(f"anathema registro dei driver: {exc}")
+    return ok, why
+
+
+def _start_intel(plan: dict, network: bool | str, licenses: bool, metal: bool, audio: str, opengl: bool,
+                 laptop: str | None) -> tuple[bool, str]:
     """Rifà il caricatore della copia pronta con i driver Intel di plan e, se richiesti, la rete (_rete), Metal e il
     driver audio (_audio: spento di base); con opengl prepara anche l'OpenGL accelerato Intel per i dischi installati
     da ora in poi (si scarica sempre da Apple, anche con la chiavetta completa: vuole le licenze). laptop: i driver da
@@ -1114,6 +1156,8 @@ def start_intel(plan: dict, network: bool | str = False, licenses: bool = False,
                         "macOS 27 must be ready first, and the Intel graphics must be a known one.")
     if plan.get("needs_mb"):
         return False, intel_memory_text(plan)
+    if plan.get("clash"):
+        return False, clash_text(plan)
     metal = metal and plan.get("metal") != "no"
     opengl = bool(opengl and plan.get("opengl"))
     try:
@@ -1131,7 +1175,7 @@ def start_intel(plan: dict, network: bool | str = False, licenses: bool = False,
         return False, L("Driver da portatile: 0 o 1.", "Laptop drivers: 0 or 1.")
     ready = intel_ready(plan, network, metal, audio, laptop)
     free = _free_bytes(area_mnt())
-    need = (READY_FREE if ready else INTEL_FREE + (METAL_FREE if metal else 0)) + (GL_FREE if opengl else 0)
+    need = _intel_need(ready, metal, opengl)
     if free < need:
         return False, L(f"Per i driver Intel servono circa {hs.human_size(need)} liberi nell'area di lavoro, ce ne "
                         f"sono {hs.human_size(free)}. Sulla chiavetta completa lo spazio non basta: usa un'area di lavoro "
@@ -1140,6 +1184,8 @@ def start_intel(plan: dict, network: bool | str = False, licenses: bool = False,
                         f"{hs.human_size(free)}. The complete stick has too little space: use a work area on a disk.")
     extra = {"HML_MODELLO": plan["model"], "HML_IGPU": plan["platform"], "HML_HDMI": plan["hdmi"],
              "HML_RETE": network, "HML_MEMORIA": plan.get("memory", ""), "HML_METAL": "1" if metal else "0"}
+    if plan.get("without_intel"):
+        extra["HML_SENZA_INTEL"] = "1"  # solo per intel.txt: si riconosce se poi la chiavetta va su un altro PC
     if audio:
         extra["HML_AUDIO"] = audio      # senza audio l'ambiente resta quello di prima
     if opengl:
@@ -1156,16 +1202,21 @@ def remove_intel() -> tuple[bool, str]:
     stick = work_dir() / "m27" / "stick" / "stick.img"
     try:
         os.replace(stick.with_name("stick.img.originale"), stick)
-    if plan.get("clash"):
-        return False, clash_text(plan)
         _intel_file().unlink(missing_ok=True)
         shutil.rmtree(work_dir() / "m27" / "gl", ignore_errors=True)   # l'OpenGL preparato non va più nei dischi
     except OSError as exc:
         hs.log(f"anathema driver Intel: {exc}")
         return False, L("Non riesco a rimettere il caricatore di prima.", "The previous loader could not be restored.")
-    save_state(phase="")
+    save_state(phase="", intel_refused="")
     return True, L("Driver Intel tolti: il caricatore è quello di prima.",
                    "Intel drivers removed: the loader is the previous one.")
+
+
+def disk_identity(d: dict) -> dict:
+    """Modello e misura del disco scelto, per lo script: prima di scrivere controlla che dietro lo stesso nome ci sia
+    ancora quel disco. Il modello si legge da /sys, come fa lo script (quello di lsblk può essere più lungo)."""
+    model = hs.read(f"/sys/block/{d['name']}/device/model")
+    return {"HML_DISCO_MISURA": str(d["size"]), "HML_DISCO_MODELLO": " ".join(model.split())}
 
 
 def usb_targets() -> list[dict]:
@@ -1184,8 +1235,6 @@ _CPUS_TOKEN = re.compile(r"^cpus=(\d+)$")
 
 
 def cpu_advice() -> dict:
-    if plan.get("without_intel"):
-        extra["HML_SENZA_INTEL"] = "1"  # solo per intel.txt: si riconosce se poi la chiavetta va su un altro PC
     """Il consiglio di hwprobe per questo computer: {'sockets', 'cores', 'threads', 'default', 'try', 'why'}."""
     try:
         from hwprobe import cpu as hcpu
@@ -1212,13 +1261,6 @@ def args_cpus(args: str) -> str:
 
 
 def args_with_cpus(args: str, value: str) -> str:
-def disk_identity(d: dict) -> dict:
-    """Modello e misura del disco scelto, per lo script: prima di scrivere controlla che dietro lo stesso nome ci sia
-    ancora quel disco. Il modello si legge da /sys, come fa lo script (quello di lsblk può essere più lungo)."""
-    model = hs.read(f"/sys/block/{d['name']}/device/model")
-    return {"HML_DISCO_MISURA": str(d["size"]), "HML_DISCO_MODELLO": " ".join(model.split())}
-
-
     """La stessa riga con cpus= secondo value ('1', un numero o 'tutti'), come xargs_cpu() nello script."""
     put = f"cpus={int(value)}" if value.isdigit() and int(value) else ""
     out = []
