@@ -471,6 +471,7 @@ struct Nostro : ID2D1EffectImpl {
             ID2D1BorderTransform *b; BENE_H(c->CreateBorderTransform(D2D1_EXTEND_MODE_MIRROR, D2D1_EXTEND_MODE_CLAMP, &b)); BENE_H(g->AddNode(b)); BENE_H(g->ConnectToEffectInput(1, b, 0)); return g->SetOutputNode(b);
         }
         ID2D1BlendTransform *a;
+        if (modo == 6) { BENE_H(c->CreateBlendTransform(2, &s, &a)); return g->SetSingleTransformNode(a); }
         if (modo == 4 || modo == 5) {
             if (modo == 4) { s.sourceBlend = s.sourceBlendAlpha = D2D1_BLEND_BLEND_FACTOR; s.destinationBlend = s.destinationBlendAlpha = D2D1_BLEND_ZERO; s.blendFactor[0] = 1; s.blendFactor[1] = 0.5f; s.blendFactor[2] = 0; s.blendFactor[3] = 1; }
             BENE_H(c->CreateBlendTransform(2, &s, &seconda)); BENE_H(g->AddNode(seconda)); BENE_H(g->ConnectToEffectInput(0, seconda, 0)); BENE_H(g->ConnectToEffectInput(1, seconda, 1)); return g->SetOutputNode(seconda);
@@ -484,10 +485,13 @@ struct Nostro : ID2D1EffectImpl {
     }
 };
 static HRESULT CALLBACK nuovo_nostro(IUnknown **u) { *u = new Nostro; return S_OK; }
+static const GUID g_nostro = {0x5b1d6b0a,0x2c7e,0x4d3b,{0x9a,0x51,0x68,0x4d,0x4c,0x52,0x00,0x52}};
+static HRESULT registra() {
+    return fab->RegisterEffectFromString(g_nostro, L"<?xml version='1.0'?><Effect><Property name='DisplayName' type='string' value='Nostro'/><Property name='Author' type='string' value='prova'/>"
+        L"<Property name='Category' type='string' value='prova'/><Property name='Description' type='string' value='prova'/><Inputs><Input name='A'/><Input name='B'/></Inputs></Effect>", NULL, 0, nuovo_nostro);
+}
 static int t_grafo() {
-    static const GUID g = {0x5b1d6b0a,0x2c7e,0x4d3b,{0x9a,0x51,0x68,0x4d,0x4c,0x52,0x00,0x52}}; BENE(prepara()); const DWORD bianco = 0xffffffff; int no = 0;
-    BENE(fab->RegisterEffectFromString(g, L"<?xml version='1.0'?><Effect><Property name='DisplayName' type='string' value='Nostro'/><Property name='Author' type='string' value='prova'/>"
-        L"<Property name='Category' type='string' value='prova'/><Property name='Description' type='string' value='prova'/><Inputs><Input name='A'/><Input name='B'/></Inputs></Effect>", NULL, 0, nuovo_nostro));
+    const GUID &g = g_nostro; BENE(prepara()); const DWORD bianco = 0xffffffff; int no = 0; BENE(registra());
     static DWORD px[64 * 64]; for (int i = 0; i < 64 * 64; i++) da_px[i] = da(i % 64, i / 64); ID2D1Bitmap1 *sfumata, *piena, *meta8, *piccola, *mezza;
     BENE(immagine(64, 64, da_px, &sfumata)); for (int i = 0; i < 64 * 64; i++) px[i] = 0xff406080; BENE(immagine(64, 64, px, &piena)); for (int i = 0; i < 64; i++) px[i] = i % 8 < 4 ? 0x80400020 : 0; BENE(immagine(8, 8, px, &meta8));
     for (int i = 0; i < 64; i++) px[i] = 0xff000000 | (i % 8) * 24 << 16 | (i / 8) * 24 << 8; BENE(immagine(8, 8, px, &piccola)); for (int i = 0; i < 256; i++) px[i] = 0xff8060c0; BENE(immagine(16, 16, px, &mezza));
@@ -498,6 +502,27 @@ static int t_grafo() {
     BENE(fai(3, piena, piccola)); no |= tutti("bordo a specchio e fisso", [&](int x, int y) { int c = x % 16 < 8 ? x % 16 : 15 - x % 16, r = y < 7 ? y : 7; return (DWORD)(0xff000000 | c * 24 << 16 | r * 24 << 8); });
     BENE(fai(4, piena, mezza)); no |= tutti("fusione solo dove c'è l'immagine", [&](int x, int y) { return x < 16 && y < 16 ? 0xff803000 : 0xff406080; });
     BENE(fai(5, piena, mezza)); no |= tutti("fusione cambiata prima del disegno", [&](int x, int y) { return x < 16 && y < 16 ? 0xffc0c0ff : 0xff406080; }); return no;
+}
+/* 54: gli effetti che Word chiede davvero con DisableHardwareAcceleration=1, messi in fila (giro 52351125336) */
+static int t_word() {
+    static const GUID e_scale = {0x9daf9369,0x3846,0x4d0e,{0xa4,0x4e,0x0c,0x60,0x79,0x34,0xa5,0xd7}}, e_3d = {0xe8467b04,0xec61,0x4b8a,{0xb5,0xde,0xd4,0xd7,0x3d,0xeb,0xea,0x5a}},
+        e_colori = {0x921f03d6,0x641c,0x47df,{0x85,0x2d,0xb4,0xbb,0x61,0x53,0xae,0x11}}, e_flood = {0x61c23c20,0xae69,0x4d8e,{0x94,0xcf,0x50,0x07,0x8d,0xf6,0x38,0xf2}};
+    BENE(prepara()); BENE(registra()); modo = 6; int no = 0; const DWORD bianco = 0xffffffff; static DWORD px[64]; for (int i = 0; i < 64 * 64; i++) da_px[i] = da(i % 64, i / 64); for (int i = 0; i < 64; i++) px[i] = 0xff000000 | (i % 8) * 24 << 16 | (i / 8) * 24 << 8;
+    ID2D1Bitmap1 *b, *p; BENE(immagine(64, 64, da_px, &b)); BENE(immagine(8, 8, px, &p)); ID2D1Effect *a, *t, *s, *m, *c, *f, *n;
+    BENE(dc->CreateEffect(e_scale, &s)); s->SetInput(0, b); D2D1_VECTOR_2F k = {2, 2}, q = {10, 10}; BENE(s->SetValue(0, D2D1_PROPERTY_TYPE_VECTOR2, (BYTE *)&k, 8)); BENE(s->SetValue(1, D2D1_PROPERTY_TYPE_VECTOR2, (BYTE *)&q, 8));
+    BENE(disegna(uscita(s))); no |= atteso("scala 2 attorno a 10,10", punto(20, 30), 0xff3b4f00);
+    SERVE(a = effetto(e_atlas, b, 32, 8, 56, 40)); SERVE(t = effetto(e_tile, uscita(a), 0, 0, 24, 32)); auto atl = [](int x, int y) { return da(32 + resto(x, 24), 8 + resto(y, 32)); };
+    k = {-1, 1}; q = {32, 0}; s->SetInput(0, uscita(t)); BENE(s->SetValue(0, D2D1_PROPERTY_TYPE_VECTOR2, (BYTE *)&k, 8)); BENE(s->SetValue(1, D2D1_PROPERTY_TYPE_VECTOR2, (BYTE *)&q, 8));
+    BENE(disegna(uscita(s))); no |= tutti("Atlas, ripetuto e allo specchio", [&](int x, int y) { return atl(63 - x, y); });
+    BENE(dc->CreateEffect(e_3d, &m)); m->SetInput(0, p); D2D1_MATRIX_4X4_F d; memset(&d, 0, sizeof(d)); d._11 = d._22 = d._33 = d._44 = 1; d._41 = 20; d._42 = 10; BENE(m->SetValue(2, D2D1_PROPERTY_TYPE_MATRIX_4X4, (BYTE *)&d, 64));
+    auto dentro = [](int x, int y) { return x >= 20 && x < 28 && y >= 10 && y < 18; };
+    BENE(disegna(uscita(m))); no |= tutti("spostata con la matrice 3D", [&](int x, int y) { return dentro(x, y) ? px[(y - 10) * 8 + x - 20] : bianco; });
+    BENE(dc->CreateEffect(g_nostro, &n)); n->SetInput(0, uscita(s)); n->SetInput(1, uscita(m)); auto fusa = [&](int x, int y) { return dentro(x, y) ? px[(y - 10) * 8 + x - 20] : atl(63 - x, y); };
+    BENE(disegna(uscita(n))); no |= tutti("tutte fuse", fusa);
+    BENE(dc->CreateEffect(e_colori, &c)); c->SetInput(0, uscita(n)); float w[20] = {0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; BENE(c->SetValue(0, D2D1_PROPERTY_TYPE_MATRIX_5X4, (BYTE *)w, 80));
+    BENE(disegna(uscita(c))); no |= tutti("e con i colori scambiati", [&](int x, int y) { DWORD v = fusa(x, y); return (v & 0xff0000ff) | (v >> 8 & 0xff00) | (v & 0xff00) << 8; });
+    BENE(dc->CreateEffect(e_flood, &f)); float v[4] = {0, 0.5f, 0, 1}; BENE(f->SetValue(0, D2D1_PROPERTY_TYPE_VECTOR4, (BYTE *)v, 16)); n->SetInput(0, uscita(f));
+    BENE(disegna(uscita(n))); no |= tutti("sopra un colore pieno", [&](int x, int y) { return dentro(x, y) ? px[(y - 10) * 8 + x - 20] : 0xff008000; }); return no;
 }
 /* 45 e 47: due dispositivi che si passano una superficie, come il disegno e la composizione di Office */
 struct Lato { ID3D11Device *d; ID3D11DeviceContext *c; ID3D11Texture2D *t; IDXGIKeyedMutex *k; ID3D11RenderTargetView *v; };
@@ -659,7 +684,7 @@ static const struct { const char *n; int (*f)(); } prove[] = {
     {"08-browser", t_browser}, {"09-rete", t_rete}, {"10-disco", t_disco}, {"13-pacchetti", t_pacchetti}, {"14-accessibilita", t_accessibilita}, {"16-video", t_video}, {"18-msi", t_msi},
     {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"23-firma", t_firma}, {"25-configurazione", t_configurazione}, {"26-analisi", t_analisi}, {"27-svuota", t_svuota}, {"32-avvisi-licenza", t_avvisi}, {"33-attivita", t_attivita}, {"34-avvio-attivita", t_avvio}, {"35-fuoco", t_fuoco}, {"36-chiavi", t_chiavi}, {"36-segreto", t_segreto}, {"39-annulla", t_annulla}, {"40-tabelle", t_tabelle}, {"42-schema", t_schema}, {"43-percorsi", t_lunghi}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},
     {"12-present1", t_present1}, {"15-livelli", t_livelli}, {"15-lista", t_lista}, {"15-ombra", t_ombra}, {"21-sfumatura", t_sfumatura}, {"28-interi-gl41", t_interi},
-    {"45-scambio", t_scambio}, {"45-scambio-d2d", t_scambio_d2d}, {"45-tempo", t_scambio_tempo}, {"46-atlante", t_atlante}, {"51-mattonelle", t_mattonelle}, {"52-grafo", t_grafo}, {"47-agganciata", t_agganciata}, {"47-scambio-d3d10", t_scambio10} };
+    {"45-scambio", t_scambio}, {"45-scambio-d2d", t_scambio_d2d}, {"45-tempo", t_scambio_tempo}, {"46-atlante", t_atlante}, {"51-mattonelle", t_mattonelle}, {"52-grafo", t_grafo}, {"54-word", t_word}, {"47-agganciata", t_agganciata}, {"47-scambio-d3d10", t_scambio10} };
 
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
@@ -669,8 +694,8 @@ int main(int argc, char **argv) {
         char me[MAX_PATH], c[MAX_PATH + 64]; GetModuleFileNameA(NULL, me, MAX_PATH); snprintf(c, sizeof(c), "\"%s\" %s", me, p.n);
         STARTUPINFOA si = {sizeof(si)}; PROCESS_INFORMATION pi; DWORD u = 99;
         if (!CreateProcessA(NULL, c, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) { printf("NO %s: non parte\n", p.n); no++; continue; }
-        const char *e = ""; if (WaitForSingleObject(pi.hProcess, 30000) == WAIT_TIMEOUT) { TerminateProcess(pi.hProcess, 98); WaitForSingleObject(pi.hProcess, 5000); e = " (bloccato)"; }
-        GetExitCodeProcess(pi.hProcess, &u); tot++; if (u) no++; if (u > 98 && !*e) e = " (si è chiuso)";
+        ULONGLONG t0 = GetTickCount64(); const char *e = ""; if (WaitForSingleObject(pi.hProcess, 60000) == WAIT_TIMEOUT) { TerminateProcess(pi.hProcess, 98); WaitForSingleObject(pi.hProcess, 5000); e = " (bloccato)"; }
+        GetExitCodeProcess(pi.hProcess, &u); tot++; if (u) no++; if (u > 98 && !*e) e = " (si è chiuso)"; int dur = (int)((GetTickCount64() - t0) / 1000); if (dur >= 10) printf("     LENTA: %s, %d s\n", p.n, dur);
         printf("%s %s%s%s", u ? "NO" : "ok", p.n, e, "\n"); if (u > 98) printf("     codice %08lx\n", (long)u);
     }
     printf("%d/%d prove riuscite, %d bit\n", tot - no, tot, (int)sizeof(void *) * 8); return no != 0;

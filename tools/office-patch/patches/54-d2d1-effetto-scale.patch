@@ -1,0 +1,56 @@
+Titolo:  54-d2d1-effetto-scale
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  L'effetto Scale ora ingrandisce e riduce davvero; prima si creava ma il disegno usciva alla misura di partenza. Word lo chiede quando
+  disegna senza accelerazione. InterpolationMode, BorderMode e Sharpness si conservano ma non cambiano il disegno, che è sempre lineare.
+
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index 8036c8a1a24bb464314ecc50256f7ce67d2a03d7..468a379630c26c2186e5f400da2977ab655168db 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2979,6 +2979,21 @@ static bool d2d_effect_get_transform(struct d2d_effect *effect, const CLSID *cls
+         return true;
+     }
+ 
++    if (IsEqualGUID(clsid, &CLSID_D2D1Scale))
++    {
++        D2D_VECTOR_2F scale, centre;
++
++        if (!d2d_effect_get_property(effect, D2D1_SCALE_PROP_SCALE, &scale, sizeof(scale))
++                || !d2d_effect_get_property(effect, D2D1_SCALE_PROP_CENTER_POINT, &centre, sizeof(centre)))
++            return false;
++        t->_11 = scale.x;
++        t->_22 = scale.y;
++        t->_12 = t->_21 = 0.0f;
++        t->_31 = centre.x * (1.0f - scale.x);
++        t->_32 = centre.y * (1.0f - scale.y);
++        return true;
++    }
++
+     if (!IsEqualGUID(clsid, &CLSID_D2D13DTransform)
+             || !d2d_effect_get_property(effect, D2D1_3DTRANSFORM_PROP_TRANSFORM_MATRIX, &m, sizeof(m)))
+         return false;
+@@ -3685,7 +3700,8 @@ static bool d2d_effect_get_bounds(struct d2d_device_context *context, ID2D1Image
+             return false;
+         d2d_rect_intersect(&r, &rect);
+     }
+-    else if (IsEqualGUID(&clsid, &CLSID_D2D1ColorMatrix) || IsEqualGUID(&clsid, &CLSID_D2D12DAffineTransform))
++    else if (IsEqualGUID(&clsid, &CLSID_D2D1ColorMatrix) || IsEqualGUID(&clsid, &CLSID_D2D12DAffineTransform)
++            || IsEqualGUID(&clsid, &CLSID_D2D13DTransform) || IsEqualGUID(&clsid, &CLSID_D2D1Scale))
+     {
+         if (!d2d_effect_get_bounds(context, effect->inputs[0], &r, depth + 1))
+             return false;
+@@ -4102,7 +4118,8 @@ static bool d2d_effect_evaluate(struct d2d_device_context *context, ID2D1Image *
+             d2d_effect_buffer_crop(context, &inputs[0], &crop, &m);
+         }
+     }
+-    else if (IsEqualGUID(&clsid, &CLSID_D2D12DAffineTransform) || IsEqualGUID(&clsid, &CLSID_D2D13DTransform))
++    else if (IsEqualGUID(&clsid, &CLSID_D2D12DAffineTransform) || IsEqualGUID(&clsid, &CLSID_D2D13DTransform)
++            || IsEqualGUID(&clsid, &CLSID_D2D1Scale))
+     {
+         /* Already applied to the input. */
+     }

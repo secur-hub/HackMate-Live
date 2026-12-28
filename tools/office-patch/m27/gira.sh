@@ -9,7 +9,7 @@ w() { "$W/motore/bin/wine" "$@"; }
 adesso() { date +%s; }
 [ -d "$WINEPREFIX" ] || cp -R "$W/motore/template" "$WINEPREFIX"
 w reg add 'HKCU\Software\Wine\Mac Driver' /v AllowSoftwareRendering /d y /f > /dev/null 2>&1
-"$W/motore/bin/wineserver" -p60
+"$W/motore/bin/wineserver" -p900     # resta acceso anche mentre si prendono le pile: se si spegne, la prova dopo riparte a freddo
 # un comando con un tempo massimo: macOS non ha «timeout»
 entro() { local t=$1 p i=0; shift; "$@" & p=$!; while kill -0 $p 2>/dev/null; do sleep 1; i=$((i + 1)); [ $i -lt "$t" ] || { kill -9 $p 2>/dev/null; break; }; done; wait $p 2>/dev/null; }
 pile() { # NOME PROGRAMMA
@@ -50,12 +50,17 @@ if [ -z "${modi// /}" ]; then
 fi
 for v in $modi; do
     IFS=: read -r m r q <<< "$v"; r=${r:-p$ultima}
-    # «b32=NOME» o «b64=NOME»: una prova di prove32.exe o prove64.exe da sola, con le pile se dopo 20 s non ha finito
+    # «b32=NOME» o «b64=NOME»: una prova di prove32.exe o prove64.exe da sola. Quando dura più di 7 s si prendono le pile
+    # e si scrive dove il registro è rimasto fermo. Dopo LIMITE secondi in tutto non se ne cominciano altre.
     case $m in b32=*|b64=*)
+        nome=${m/=/-}; PILE=; monta 0; una "$nome-calda" "prove${m:1:2}.exe" "${m#*=}" 200 200 > /dev/null     # l'avvio a freddo non conta
         for i in $(seq "${q:-1}"); do for x in ${r//,/ }; do
-            PILE=1; monta "$x"; o=$(una "${m/=/-}-$x-$i" "prove${m:1:2}.exe" "${m#*=}" 20 230); prese=$(grep -c '^FERMA' <<< "$o")
-            e=$(sed -n 's/^ESITO .* uscita \([0-9]*\) in .*/\1/p' <<< "$o"); [ "$prese" = 0 ] || e=FERMA; case $e in 0) e=ok ;; FERMA) ;; *) e="NO-$e" ;; esac
-            echo "${m/=/-} winemac-$x $e" >> "$R/conta-prove.txt"; [ $e = ok ] || echo "$o"
+            [ $SECONDS -lt "${LIMITE:-2700}" ] || { echo "TEMPO FINITO a $nome, ripetizione $i"; continue 3; }
+            PILE=1; monta "$x"; n="$nome-$x-$i"; o=$(una "$n" "prove${m:1:2}.exe" "${m#*=}" 7 120 WINEDEBUG=+timestamp,+pid,err+all,fixme-all,+loaddll,+process)
+            e=$(sed -n 's/^ESITO .* uscita \([0-9]*\) in .*/\1/p' <<< "$o"); d=$(tr -d '\r' < "$R/$n.log" | awk -F: '$1+0>0{if(!a)a=$1; z=$1} END{printf "%d", z-a}')
+            v=svelta; ! grep -q '^FERMA' <<< "$o" || v=LENTA; [ "$e" = 0 ] || v="$v NO-$e"; echo "$nome winemac-$x $v" >> "$R/conta-prove.txt"
+            [ "$v" = svelta ] || { echo "$o"; echo "DURATA $n: $d s nel registro"; tr -d '\r' < "$R/$n.log" | awk -F: '$1+0>0{if (p && $1-p>2) printf "VUOTO %.1f s\n  prima: %s\n  dopo:  %s\n", $1-p, substr(l,1,170), substr($0,1,170); p=$1; l=$0}'; }
+            [ "$v" != svelta ] || rm -f "${R:?}/$n.log" "${R:?}/$n.txt"
         done; done; continue ;;
     esac
     for i in $(seq "${q:-1}"); do for x in ${r//,/ }; do

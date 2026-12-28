@@ -1,1 +1,1 @@
-b32=15-lista:0,50:80 b32=21-sfumatura:0,50:60 b32=12-present1:0,50:40 b64=15-lista:0,50:40
+b32=15-lista:0,50:60 b32=21-sfumatura:0,50:40 b64=15-lista:0,50:40

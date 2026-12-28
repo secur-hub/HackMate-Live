@@ -100,7 +100,7 @@ jobs:
     needs: [compila, linux]      # il Mac parte solo se su Linux va tutto
     if: "!cancelled() && needs.compila.result == 'success' && needs.linux.result == 'success'"
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 100
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - uses: actions/checkout@v4
@@ -242,10 +242,10 @@ jobs:
         with: { name: registri-giochi-office, path: "arrack/registri/**/*.log\narrack/registri/**/*.txt", retention-days: 14, if-no-files-found: ignore }
 
   motore-m27:     # solo con [m27] nel messaggio: riusa i pezzi di un giro già riuscito, prepara il pacchetto e fa le stesse prove su macOS 15
-    if: contains(github.event.head_commit.message, '[m27]') || contains(github.event.head_commit.message, '[m15]')     # [m15]: solo macOS 15, con modi-32.txt
+    if: contains(github.event.head_commit.message, '[m27]') || contains(github.event.head_commit.message, '[m15]') || contains(github.event.head_commit.message, '[lente]')     # [m15]: solo macOS 15, con modi-32.txt; [lente]: lo stesso insieme al giro normale
     runs-on: macos-15-intel
     timeout-minutes: 120
-    env: { GH_TOKEN: "${{ github.token }}", PEZZI: "52354377275", MODI: "${{ contains(github.event.head_commit.message, '[m15]') && 'modi-32.txt' || 'modi.txt' }}" }
+    env: { GH_TOKEN: "${{ github.token }}", PEZZI: "52354377275", MODI: "${{ contains(github.event.head_commit.message, '[m27]') && 'modi.txt' || 'modi-32.txt' }}" }
     steps:
       - uses: actions/checkout@v4
       - name: Motore di Arrack con le sue correzioni
@@ -271,7 +271,7 @@ jobs:
         with: { name: patch-m27, path: patch-m27.tar.gz, retention-days: 3, compression-level: 0 }
       - name: Le stesse prove su macOS 15
         run: |
-          sudo -b bash p/aiuto.sh "$PWD/p"; bash p/gira.sh p registri $(cat "p/$MODI") 2>&1 | tee giri.txt; cp giri.txt registri/
+          mkdir -p p/chiedi; sudo -b bash p/aiuto.sh "$PWD/p"; bash p/gira.sh p registri $(cat "p/$MODI") 2>&1 | tee giri.txt; cp giri.txt registri/
           { echo '### macOS 15'; echo '```'; grep -vE '^(DBG|MAC) ' giri.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; grep -q 'GIRI FINITI' giri.txt
       - uses: actions/upload-artifact@v4
         if: always()

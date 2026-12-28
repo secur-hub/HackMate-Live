@@ -4,7 +4,7 @@
 # Se un computer non ha proprio grafica (00-livello-direct3d non riesce in nessun motore mostrato), le prove di
 # grafica contano come «non fatte»: lo si scrive, e a quelle pensa il lavoro «linux».
 set -u
-cd "$1" || exit 1; mostra=$2; devono=$3; male=0; grafica='^(00|01|11|12|15|21|28|45|46|47|51|52)-'
+cd "$1" || exit 1; mostra=$2; devono=$3; male=0; grafica='^(00|01|11|12|15|21|28|45|46|47|51|52|54)-'
 esito() { tr -d '\r' < "$1-$2.txt" | awk -v p="$3" '($1=="ok"||$1=="NO")&&$2==p{print $1;exit}'; }
 senza=1; for n in $mostra; do for b in 64 32; do [ "$(esito $n $b 00-livello-direct3d)" != ok ] || senza=0; done; done
 for b in 64 32; do

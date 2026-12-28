@@ -9,6 +9,7 @@ while sleep 1; do for f in "$W"/chiedi/*.pid; do
       /Thread_/ {sub(/Thread_/, "filo "); print; next}
       match($0, /\(in [^)]*\)/) {l=substr($0, RSTART+4, RLENGTH-5); t=$0; sub(/  *\(in .*/, "", t); match(t, /^[^0-9]*[0-9]+ /); r=substr(t, 1, RLENGTH); n=substr(t, RLENGTH+1)
         if (l !~ /\.so$|^wine|opengl-processore|unknown/) {c=""; if (n ~ /mutexwait/) c=" [aspetta un lucchetto]"; else if (n ~ /cvwait/) c=" [aspetta un segnale]"; else if (n ~ /ulock/) c=" [ulock]"; else if (n ~ /mach_msg/) c=" [messaggio]"; else if (n ~ /sema/) c=" [semaforo]"; n="·" c}; print r n " (" l ")"; next}' "$W/chiedi/grezzo" > "$b.txt" 2>/dev/null
+    case $b in */b32-*|*/b64-*) chmod a+r "$b.txt"; touch "$b.fatto"; rm -f "${W:?}/chiedi/grezzo"; continue ;; esac     # qui basta la pila: l'attesa dura poco
     # chi blocca chi, secondo macOS: solo i numeri dei fili e le note «blocked by»
     /usr/sbin/spindump "$p" 2 50 -stdout -noBinary > "$W/chiedi/grezzo" 2>/dev/null & s=$!; i=0
     while kill -0 $s 2>/dev/null && [ $i -lt 100 ]; do sleep 1; i=$((i + 1)); done; kill -9 $s 2>/dev/null
