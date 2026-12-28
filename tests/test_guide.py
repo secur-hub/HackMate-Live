@@ -2059,9 +2059,10 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("La riparo con fsck.fat (solo quella partizione", seen[1])
         self.assertIn("Ripara e torna a un processore", seen[1])
         self.assertEqual(calls, [("cpu", "back", "/dev/sdc1")])
-        seen, calls = self._rescue([["escape"]], [], damaged=[dict(self.DAMAGED, sure=False)])
-        self.assertIn("Non riesco a leggerla: può essere quella di macOS 27, ma anche di un altro macOS", seen[1])
-        self.assertEqual(calls, [], "nothing without the confirmation")
+        self.assertEqual(self._rescue([["escape"]], [], damaged=[self.DAMAGED])[1], [], "nothing without the confirmation")
+        seen, calls = self._rescue([["enter"]], [], damaged=[dict(self.DAMAGED, sure=False)])
+        self.assertIn("anche di un altro macOS: non la tocco", seen[1])
+        self.assertEqual(calls, [])
         seen, calls = self._rescue([["down", "enter"], ["escape"]], [dict(self.CPU_DISK, cpus="tutti", dev="/dev/sdd1")],
                                    damaged=[self.DAMAGED])
         self.assertIn("Su quale disco?", seen[1])

@@ -4877,16 +4877,13 @@ class Guide(App):
             if "sure" in d:             # la partizione di avvio non si apre: prima la riparazione, detta per nome
                 self.push_screen(ConfirmModal(title, L(
                     f"La partizione di avvio (EFI) su {name(d)} è rovinata: può succedere dopo un blocco.\n\n",
-                    f"The boot partition (EFI) on {name(d)} is damaged: it can happen after a hang.\n\n") + (L(
-                        "Dentro ho trovato il caricatore di macOS 27.", "Inside I found macOS 27's loader.") if d["sure"] else
-                    L(f"[b {C_WARN}]Non riesco a leggerla: può essere quella di macOS 27, ma anche di un altro macOS.[/] "
-                      "Vai avanti solo se è il disco dove hai installato macOS 27.",
-                      f"[b {C_WARN}]I cannot read it: it may be macOS 27's, but also another macOS's.[/] Go on only if it is "
-                      "the disk where you installed macOS 27.")) + L(
-                    "\n\nLa riparo con fsck.fat (solo quella partizione, non i tuoi file: può togliere pezzi di file già "
-                    "persi) e poi, se è di macOS 27, lo faccio partire con un solo processore. Non serve Internet.",
-                    "\n\nI repair it with fsck.fat (only that partition, not your files: it may drop pieces of files "
-                    "already lost) and then, if it is macOS 27's, I set it to start with one processor. No Internet needed."),
+                    f"The boot partition (EFI) on {name(d)} is damaged: it can happen after a hang.\n\n") + L(
+                    "Dentro ho trovato il caricatore di macOS 27. La riparo con fsck.fat (solo quella partizione, non i tuoi "
+                    "file: può togliere pezzi già persi del caricatore) e poi faccio partire macOS 27 con un solo processore. "
+                    "Non serve Internet.",
+                    "Inside I found macOS 27's loader. I repair it with fsck.fat (only that partition, not your files: it may "
+                    "drop pieces of the loader already lost) and then I set macOS 27 to start with one processor. No Internet "
+                    "needed."),
                     L("Ripara e torna a un processore", "Repair and go back to one processor")),
                     lambda yes: self.cpu_rescue_do(d["dev"]) if yes else None)
                 return
@@ -4900,7 +4897,8 @@ class Guide(App):
                 L("Torna a un processore", "Go back to one processor")),
                 lambda yes: self.cpu_rescue_do(d["dev"]) if yes else None)
         slow = [d for d in disks if d.get("cpus") == "1" and not d.get("try")]
-        fast = [d for d in disks if d not in slow] + list(damaged or [])
+        fast = [d for d in disks if d not in slow] + [d for d in damaged or [] if d["sure"]]
+        unread = [d for d in damaged or [] if not d["sure"]]
         if busy:
             say(L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
                   "A build or an installation is running: wait until it is done."))
@@ -4912,6 +4910,12 @@ class Guide(App):
                                                  for i, d in enumerate(fast)],
                                          L("Su quale disco?", "On which disk?")),
                              lambda key: go(fast[int(key)]) if key else None)
+        elif unread:
+            say(L(f"Non riesco a leggere la partizione di avvio (EFI) su {', '.join(name(d) for d in unread)}. Può essere "
+                  "quella di macOS 27, ma anche di un altro macOS: non la tocco. Fatti seguire a distanza (F9 → Modalità "
+                  "assistita) o installa di nuovo macOS 27.",
+                  f"I cannot read the boot partition (EFI) on {', '.join(name(d) for d in unread)}. It may be macOS 27's, but "
+                  "also another macOS's: I leave it alone. Get remote help (F9 → Assisted mode) or install macOS 27 again."))
         elif slow:
             say(L(f"macOS 27 parte già con un solo processore ({', '.join(name(d) for d in slow)}): il problema è un altro. "
                   "Fatti seguire a distanza (F9 → Modalità assistita) o prova a installare di nuovo.",
