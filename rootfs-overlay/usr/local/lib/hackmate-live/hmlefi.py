@@ -5,6 +5,7 @@ La usa hmlanathema per la voce F9 «macOS 27 non parte?». Le regole:
 * guardare non scrive niente (``look``);
 * si scrive solo dove il caricatore di Anathema è riconosciuto e solo quello che è certo; nel dubbio ci si ferma;
 * prima di qualunque scrittura una copia della partizione va sulla chiavetta (``save``) e viene riletta;
+* anche prima di aggiornare macOS 27 (hmlaggiorna) si fa la stessa copia, intera;
 * la copia si rimette con ``restore``: comando ``hml-rimetti-efi`` nella shell della live.
 """
 
@@ -221,12 +222,12 @@ def save(dev: str, head: int, folder: Path, about: dict | None = None) -> str:
 
 
 def readme() -> str:
-    return ("Copie della partizione di avvio (EFI) di macOS 27, fatte da HackMate-Live prima di ripararla.\n"
+    return ("Copie della partizione di avvio (EFI) di macOS 27, fatte da HackMate-Live prima di ripararla o aggiornarla.\n"
             "Per rimetterne una com'era: avvia da questa chiavetta con quel disco collegato, F9 > «Apri una shell di root», e scrivi\n\n"
             "    hml-rimetti-efi\n\n"
             "Mostra le copie; poi «hml-rimetti-efi NOME» la rimette, solo sul disco da cui viene e dopo una conferma.\n"
             "Non darle ad altri: possono contenere la password del Wi-Fi e file di Apple.\n\n"
-            "Copies of macOS 27's boot partition (EFI), made by HackMate-Live before repairing it.\n"
+            "Copies of macOS 27's boot partition (EFI), made by HackMate-Live before repairing or updating it.\n"
             "To put one back: start from this stick with that disk connected, F9 > \"Open a root shell\", then type\n"
             "hml-rimetti-efi (lists them) and hml-rimetti-efi NAME (puts it back, only on the disk it came from, after asking).\n"
             "Do not give them away: they may hold the Wi-Fi password and Apple files.")
@@ -274,8 +275,8 @@ def restore(folder: Path, name: str, dev: str, partuuid: str = "") -> tuple[bool
     if h.hexdigest() != info["sha256"]:
         return False, L("Riletta, la partizione è diversa dalla copia: riprova.",
                         "Read back, the partition differs from the copy: try again.")
-    return True, L("Copia rimessa: la partizione è com'era prima della riparazione.",
-                   "Copy put back: the partition is as it was before the repair.") + (
+    return True, L("Copia rimessa: la partizione è com'era quando l'ho copiata.",
+                   "Copy put back: the partition is as it was when I copied it.") + (
         "" if info.get("whole") else " " + L("(Solo settori di avvio, FAT e cartella principale: la copia era ridotta.)",
                                              "(Only boot sectors, FATs and root folder: it was a reduced copy.)"))
 
@@ -295,15 +296,22 @@ def main(argv: list[str]) -> int:
                     f"{len(found)} copies. To put one back: hml-rimetti-efi NAME"))
             return 0
         info = found.get(argv[0]) or {}
-        dev = hana.part_by_uuid(info.get("partuuid") or "")
+        dev = hana.part_by_uuid(info.get("partuuid") or "", info.get("disco") or "")
         if not dev:
-            print(L("Quella copia non c'è, o il disco da cui viene non è collegato.",
-                    "There is no such copy, or the disk it came from is not connected."))
+            print(L("Quella copia non c'è, o il disco da cui viene non è collegato (o è collegato anche un disco gemello, scritto "
+                    "dalla stessa copia di macOS 27: allora lascia solo quello giusto).",
+                    "There is no such copy, or the disk it came from is not connected (or a twin disk, written from the same "
+                    "macOS 27 copy, is connected too: then leave only the right one)."))
             return 1
-        print(L(f"Rimetto {argv[0]} su {dev} ({info.get('model') or '?'}). La partizione di avvio torna rovinata com'era. "
-                "Scrivi SI per continuare: ",
-                f"I put {argv[0]} back on {dev} ({info.get('model') or '?'}). The boot partition becomes damaged again as it "
-                "was. Type SI to go on: "), end="", flush=True)
+        if not info.get("seriale"):
+            print(L("Attenzione: non posso distinguere quel disco da un altro uguale con macOS 27. Controlla che sia proprio lui.",
+                    "Careful: I cannot tell that disk from another identical one with macOS 27. Check that it is the right one."))
+        update = info.get("perche") == "aggiornamento"
+        print(L(f"Rimetto {argv[0]} su {dev} ({info.get('model') or '?'}). La partizione di avvio torna "
+                + ("com'era prima dell'aggiornamento. " if update else "rovinata com'era. ") + "Scrivi SI per continuare: ",
+                f"I put {argv[0]} back on {dev} ({info.get('model') or '?'}). The boot partition becomes "
+                + ("as it was before the update. " if update else "damaged again as it was. ") + "Type SI to go on: "),
+              end="", flush=True)
         try:
             if input().strip().upper() != "SI":
                 return 1
