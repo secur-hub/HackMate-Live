@@ -1,0 +1,972 @@
+diff --git a/dlls/win32u/Makefile.in b/dlls/win32u/Makefile.in
+index 454fb25..b7d7bff 100644
+--- a/dlls/win32u/Makefile.in
++++ b/dlls/win32u/Makefile.in
+@@ -29,6 +29,7 @@ SOURCES = \
+ 	driver.c \
+ 	emfdrv.c \
+ 	font.c \
++	foreign.c \
+ 	freetype.c \
+ 	gdiobj.c \
+ 	hook.c \
+diff --git a/dlls/win32u/dce.c b/dlls/win32u/dce.c
+index 0aa02b3..7cd12e1 100644
+--- a/dlls/win32u/dce.c
++++ b/dlls/win32u/dce.c
+@@ -45,6 +45,7 @@ struct dce
+     UINT        flags;
+     LONG        count;         /* usage count; 0 or 1 for cache DCEs, always 1 for window DCEs,
+                                   always >= 1 for class DCEs */
++    BOOL        foreign;       /* the top-level window belongs to another process */
+ };
+ 
+ static struct list dce_list = LIST_INIT(dce_list);
+@@ -826,6 +827,7 @@ static void update_visible_region( struct dce *dce )
+     HWND top_win = 0;
+     DWORD flags = dce->flags;
+     DWORD paint_flags = 0;
++    BOOL foreign = FALSE;
+     size_t size = 256;
+     RECT win_rect, top_rect;
+     WND *win;
+@@ -878,7 +880,17 @@ static void update_visible_region( struct dce *dce )
+             if (surface) window_surface_add_ref( surface );
+             release_win_ptr( win );
+         }
++        else if (win == WND_OTHER_PROCESS && !user_driver->dc_funcs.pPutImage && !is_desktop_window( top_win ))
++        {
++            RECT box;
++
++            /* the driver cannot draw there, let the other process do it */
++            foreign = TRUE;
++            if (NtGdiGetRgnBox( vis_rgn, &box ) > NULLREGION)
++                surface = get_foreign_surface( dce->hwnd, top_win, !(flags & DCX_WINDOW), &win_rect, &top_rect );
++        }
+     }
++    dce->foreign = foreign;
+ 
+     if (surface)
+     {
+@@ -997,6 +1009,7 @@ static struct dce *alloc_dce(void)
+     dce->clip_rgn  = 0;
+     dce->flags     = 0;
+     dce->count     = 1;
++    dce->foreign   = FALSE;
+ 
+     set_dc_dce( dce->hdc, dce );
+     return dce;
+@@ -1410,7 +1423,7 @@ HDC WINAPI NtUserGetDCEx( HWND hwnd, HRGN clip_rgn, DWORD flags )
+     dce->flags = (dce->flags & ~user_flags) | (flags & user_flags);
+ 
+     /* cross-process invalidation is not supported yet, so always update the vis rgn */
+-    if (!is_current_process_window( hwnd )) update_vis_rgn = TRUE;
++    if (!is_current_process_window( hwnd ) || dce->foreign) update_vis_rgn = TRUE;
+ 
+     if (set_dce_flags( dce->hdc, DCHF_VALIDATEVISRGN )) update_vis_rgn = TRUE;  /* DC was dirty */
+ 
+diff --git a/dlls/win32u/foreign.c b/dlls/win32u/foreign.c
+new file mode 100644
+index 0000000..7defc52
+--- /dev/null
++++ b/dlls/win32u/foreign.c
+@@ -0,0 +1,620 @@
++/*
++ * Windows drawn by one process inside the top-level window of another process
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/*
++ * Only the process which owns a top-level window has a surface for it. When the display driver has no other way
++ * to put pixels in a window (it has no PutImage), whatever another process draws in there is lost.
++ *
++ * The drawing process paints in a surface of its own instead, as large as the window it draws to, with its bits in a
++ * named section. It then tells the owner of the top-level window which rectangles have changed, and the owner copies
++ * them to the real surface, clipped to what is visible of the window at that time.
++ *
++ * Neither side ever waits for the other one: the rectangles go through a lock-free ring, and the notification
++ * is a message without a reply.
++ */
++
++#if 0
++#pragma makedep unix
++#endif
++
++#include "config.h"
++
++#include <pthread.h>
++#include <stdio.h>
++#include "ntstatus.h"
++#include "ntgdi_private.h"
++#include "ntuser_private.h"
++#include "wine/server.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(win);
++
++#define FOREIGN_MAGIC        0x57464731
++#define FOREIGN_HEADER_SIZE  4096
++#define FOREIGN_RECT_COUNT   64
++
++struct foreign_header
++{
++    ULONG magic;
++    LONG  width;
++    LONG  height;
++    LONG  pending;    /* the owner has been notified, and didn't look yet */
++    LONG  all;        /* the ring was full, everything in the drawn rect has to be copied */
++    ULONG head;       /* next rectangle to be written, by the drawing process */
++    ULONG tail;       /* next rectangle to be read, by the owner of the top-level window */
++    RECT  drawn;      /* everything drawn so far */
++    RECT  rects[FOREIGN_RECT_COUNT];
++};
++
++C_ASSERT( sizeof(struct foreign_header) <= FOREIGN_HEADER_SIZE );
++
++/* drawing process side */
++struct foreign_surface
++{
++    struct window_surface  header;
++    struct list            entry;     /* entry in foreign_surfaces */
++    HWND                   toplevel;
++    HANDLE                 section;
++    ULONG                  id;
++    DWORD                  notified;  /* time of the last notification */
++    struct foreign_header *shared;    /* mapped with the bitmap bits */
++};
++
++/* top-level window owner side */
++struct foreign_view
++{
++    struct list            entry;     /* entry in foreign_views */
++    HWND                   hwnd;
++    ULONG                  id;
++    LONG                   width;
++    LONG                   height;
++    struct foreign_header *shared;
++};
++
++static pthread_mutex_t foreign_surfaces_lock = PTHREAD_MUTEX_INITIALIZER;
++static struct list foreign_surfaces = LIST_INIT( foreign_surfaces );
++
++static pthread_mutex_t foreign_views_lock = PTHREAD_MUTEX_INITIALIZER;
++static struct list foreign_views = LIST_INIT( foreign_views );
++
++static void init_foreign_info( BITMAPINFO *info, LONG width, LONG height )
++{
++    memset( info, 0, sizeof(*info) );
++    info->bmiHeader.biSize        = sizeof(info->bmiHeader);
++    info->bmiHeader.biWidth       = width;
++    info->bmiHeader.biHeight      = -height; /* top-down */
++    info->bmiHeader.biPlanes      = 1;
++    info->bmiHeader.biBitCount    = 32;
++    info->bmiHeader.biSizeImage   = width * height * 4;
++    info->bmiHeader.biCompression = BI_RGB;
++}
++
++static void init_foreign_name( UNICODE_STRING *name, WCHAR *bufferW, ULONG id )
++{
++    char buffer[128];
++
++    snprintf( buffer, ARRAY_SIZE(buffer), "\\Sessions\\%u\\BaseNamedObjects\\__wine_foreign_%08x",
++              (int)RtlGetCurrentPeb()->SessionId, (int)id );
++    name->Buffer = bufferW;
++    name->MaximumLength = asciiz_to_unicode( bufferW, buffer );
++    name->Length = name->MaximumLength - sizeof(WCHAR);
++}
++
++/***********************************************************************
++ *           is_foreign_window
++ *
++ * Check for a window which cannot be drawn to by the display driver of the current process.
++ */
++BOOL is_foreign_window( HWND hwnd )
++{
++    HWND toplevel;
++
++    if (user_driver->dc_funcs.pPutImage) return FALSE; /* the driver can do it */
++    if (is_current_process_window( hwnd ) && !(get_window_long( hwnd, GWL_STYLE ) & WS_CHILD)) return FALSE;
++    if (!(toplevel = NtUserGetAncestor( hwnd, GA_ROOT )) || is_desktop_window( toplevel )) return FALSE;
++    return !is_current_process_window( toplevel );
++}
++
++/* the surface has to be locked */
++static void notify_foreign_surface( struct foreign_surface *surface )
++{
++    DWORD now = NtGetTickCount();
++
++    if (is_current_process_window( surface->toplevel )) return; /* it changed meanwhile, wait for the next paint */
++
++    /* a notification may be lost when the top-level window changes or its thread exits, try again after a while */
++    if (InterlockedExchange( &surface->shared->pending, 1 ) && now - surface->notified < 1000) return;
++    surface->notified = now;
++
++    if (!send_notify_message( surface->toplevel, WM_WINE_FOREIGN_FLUSH, HandleToUlong( surface->header.hwnd ),
++                              surface->id, FALSE ))
++        InterlockedExchange( &surface->shared->pending, 0 );
++}
++
++static void foreign_surface_set_clip( struct window_surface *window_surface, const RECT *rects, UINT count )
++{
++}
++
++static BOOL foreign_surface_flush( struct window_surface *window_surface, const RECT *rect, const RECT *dirty,
++                                   const BITMAPINFO *color_info, const void *color_bits, BOOL shape_changed,
++                                   const BITMAPINFO *shape_info, const void *shape_bits )
++{
++    struct foreign_surface *surface = CONTAINING_RECORD( window_surface, struct foreign_surface, header );
++    struct foreign_header *shared = surface->shared;
++    ULONG head = shared->head;
++
++    add_bounds_rect( &shared->drawn, dirty );
++    if (head - (ULONG)ReadAcquire( (LONG *)&shared->tail ) < FOREIGN_RECT_COUNT)
++    {
++        shared->rects[head % FOREIGN_RECT_COUNT] = *dirty;
++        WriteRelease( (LONG *)&shared->head, head + 1 );
++    }
++    else InterlockedExchange( &shared->all, 1 );
++
++    notify_foreign_surface( surface );
++    return TRUE;
++}
++
++static void foreign_surface_destroy( struct window_surface *window_surface )
++{
++    struct foreign_surface *surface = CONTAINING_RECORD( window_surface, struct foreign_surface, header );
++    TRACE( "freeing %p\n", surface );
++    NtClose( surface->section );
++}
++
++static const struct window_surface_funcs foreign_surface_funcs =
++{
++    .size = sizeof(struct foreign_surface),
++    .set_clip = foreign_surface_set_clip,
++    .flush = foreign_surface_flush,
++    .destroy = foreign_surface_destroy
++};
++
++static struct foreign_surface *create_foreign_surface( HWND hwnd, HWND toplevel, LONG width, LONG height )
++{
++    static LONG serial;
++
++    SECURITY_DESCRIPTOR sd = { .Revision = SECURITY_DESCRIPTOR_REVISION, .Control = SE_DACL_PRESENT };
++    char info_buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
++    BITMAPINFO *info = (BITMAPINFO *)info_buffer;
++    RECT rect = { 0, 0, width, height };
++    struct window_surface *window_surface;
++    struct foreign_surface *surface;
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING name;
++    LARGE_INTEGER size;
++    WCHAR bufferW[128];
++    NTSTATUS status;
++    HBITMAP bitmap;
++    HANDLE section;
++    void *bits;
++    ULONG id;
++    int i;
++
++    init_foreign_info( info, width, height );
++    size.QuadPart = FOREIGN_HEADER_SIZE + info->bmiHeader.biSizeImage;
++
++    for (i = 0; i < 16; i++)
++    {
++        id = (GetCurrentProcessId() << 16) | (InterlockedIncrement( &serial ) & 0xffff);
++        init_foreign_name( &name, bufferW, id );
++        InitializeObjectAttributes( &attr, &name, 0, NULL, &sd ); /* the processes may have different tokens */
++        status = NtCreateSection( &section, SECTION_ALL_ACCESS, &attr, &size, PAGE_READWRITE, SEC_COMMIT, 0 );
++        if (status != STATUS_OBJECT_NAME_COLLISION) break;
++    }
++    if (status)
++    {
++        WARN( "Failed to create a section for window %p, status %#x\n", hwnd, status );
++        return NULL;
++    }
++
++    if (!(bitmap = NtGdiCreateDIBSection( 0, section, FOREIGN_HEADER_SIZE, info, DIB_RGB_COLORS, 0, 0, 0, &bits )))
++    {
++        NtClose( section );
++        return NULL;
++    }
++    if (!(window_surface = window_surface_create( &foreign_surface_funcs, hwnd, &rect, info, bitmap )))
++    {
++        NtGdiDeleteObjectApp( bitmap );
++        NtClose( section );
++        return NULL;
++    }
++
++    surface = CONTAINING_RECORD( window_surface, struct foreign_surface, header );
++    surface->toplevel = toplevel;
++    surface->section  = section;
++    surface->id       = id;
++    surface->shared   = (struct foreign_header *)((char *)bits - FOREIGN_HEADER_SIZE);
++
++    reset_bounds( &surface->shared->drawn );
++    surface->shared->width  = width;
++    surface->shared->height = height;
++    WriteRelease( (LONG *)&surface->shared->magic, FOREIGN_MAGIC );
++
++    TRACE( "created %p id %08x for window %p in %p, %dx%d\n", surface, (int)id, hwnd, toplevel, (int)width, (int)height );
++    return surface;
++}
++
++static void copy_foreign_bits( struct foreign_surface *dst, struct foreign_surface *src )
++{
++    LONG width = min( dst->shared->width, src->shared->width ), height = min( dst->shared->height, src->shared->height );
++    char *dst_bits = (char *)dst->shared + FOREIGN_HEADER_SIZE, *src_bits = (char *)src->shared + FOREIGN_HEADER_SIZE;
++    RECT rect = { 0, 0, width, height };
++    LONG y;
++
++    window_surface_lock( &src->header );
++    for (y = 0; y < height; y++)
++        memcpy( dst_bits + y * dst->shared->width * 4, src_bits + y * src->shared->width * 4, width * 4 );
++    intersect_rect( &dst->shared->drawn, &src->shared->drawn, &rect );
++    if (IsRectEmpty( &dst->shared->drawn )) reset_bounds( &dst->shared->drawn );
++    dst->header.bounds = src->header.bounds;
++    window_surface_unlock( &src->header );
++}
++
++/* foreign_surfaces_lock has to be held */
++static void remove_foreign_surface( struct foreign_surface *surface )
++{
++    list_remove( &surface->entry );
++    register_window_surface( &surface->header, NULL );
++    window_surface_release( &surface->header );
++}
++
++/***********************************************************************
++ *           get_foreign_surface
++ *
++ * Get a surface to draw to a window inside the top-level window of another process. The window client or window rect
++ * is as returned with its visible region, the surface rect uses the same coordinates.
++ */
++struct window_surface *get_foreign_surface( HWND hwnd, HWND toplevel, BOOL client, const RECT *win_rect, RECT *surface_rect )
++{
++    struct foreign_surface *surface, *next, *found = NULL, *old = NULL;
++    struct window_rects rects;
++    LONG width, height;
++    const RECT *ref;
++
++    if (!get_window_rects( hwnd, COORDS_SCREEN, &rects, get_dpi_for_window( hwnd ) )) return NULL;
++
++    /* the window may be moving, only trust the offset of its client rect and its size */
++    ref = client ? &rects.client : &rects.window;
++    *surface_rect = rects.window;
++    OffsetRect( surface_rect, win_rect->left - ref->left, win_rect->top - ref->top );
++
++    width  = (max( 1, rects.window.right - rects.window.left ) + 127) & ~127;
++    height = (max( 1, rects.window.bottom - rects.window.top ) + 127) & ~127;
++    if (width > 32768 || height > 32768) return NULL;
++
++    pthread_mutex_lock( &foreign_surfaces_lock );
++
++    LIST_FOR_EACH_ENTRY_SAFE( surface, next, &foreign_surfaces, struct foreign_surface, entry )
++    {
++        if (surface->header.hwnd == hwnd) found = surface;
++        else if (!is_window( surface->header.hwnd )) remove_foreign_surface( surface );
++    }
++
++    /* keep a larger surface, unless it is much larger */
++    if (found && (found->shared->width < width || found->shared->height < height ||
++                  found->shared->width > width * 2 + 256 || found->shared->height > height * 2 + 256))
++    {
++        old = found;
++        found = NULL;
++    }
++
++    if (found)
++    {
++        window_surface_lock( &found->header );
++        if (found->toplevel != toplevel)
++        {
++            found->toplevel = toplevel;
++            InterlockedExchange( &found->shared->pending, 0 );
++            add_bounds_rect( &found->header.bounds, &found->shared->drawn );
++        }
++        window_surface_unlock( &found->header );
++    }
++    else if ((found = create_foreign_surface( hwnd, toplevel, width, height )))
++    {
++        if (old) copy_foreign_bits( found, old );
++        list_add_tail( &foreign_surfaces, &found->entry );
++        register_window_surface( NULL, &found->header );
++    }
++
++    if (old) remove_foreign_surface( old );
++    if (found) window_surface_add_ref( &found->header );
++
++    pthread_mutex_unlock( &foreign_surfaces_lock );
++    return found ? &found->header : NULL;
++}
++
++/***********************************************************************
++ *           flush_foreign_surface
++ *
++ * Send what was drawn to a window right away, without waiting for the thread to be idle.
++ */
++void flush_foreign_surface( HWND hwnd )
++{
++    struct foreign_surface *surface;
++
++    pthread_mutex_lock( &foreign_surfaces_lock );
++    LIST_FOR_EACH_ENTRY( surface, &foreign_surfaces, struct foreign_surface, entry )
++        if (surface->header.hwnd == hwnd) window_surface_flush( &surface->header );
++    pthread_mutex_unlock( &foreign_surfaces_lock );
++}
++
++/***********************************************************************
++ *           move_foreign_window_bits
++ *
++ * Move the bits of a window inside the top-level window of another process. They are relative to the window, so there's
++ * nothing to do when it just moves.
++ */
++void move_foreign_window_bits( HWND hwnd, const struct window_rects *old_rects, const struct window_rects *new_rects,
++                               const RECT *valid_rects )
++{
++    RECT dst = valid_rects[0], src = valid_rects[1];
++    HDC hdc;
++
++    OffsetRect( &src, -old_rects->window.left, -old_rects->window.top );
++    OffsetRect( &dst, -new_rects->window.left, -new_rects->window.top );
++    if (src.left == dst.left && src.top == dst.top) return;
++
++    hdc = NtUserGetDCEx( hwnd, 0, DCX_CACHE | DCX_WINDOW );
++    NtGdiStretchBlt( hdc, dst.left, dst.top, dst.right - dst.left, dst.bottom - dst.top,
++                     hdc, src.left, src.top, src.right - src.left, src.bottom - src.top, SRCCOPY, 0 );
++    NtUserReleaseDC( hwnd, hdc );
++}
++
++/* foreign_views_lock has to be held */
++static void remove_foreign_view( struct foreign_view *view )
++{
++    list_remove( &view->entry );
++    NtUnmapViewOfSection( GetCurrentProcess(), view->shared );
++    free( view );
++}
++
++/* foreign_views_lock has to be held */
++static struct foreign_view *get_foreign_view( HWND hwnd, ULONG id )
++{
++    struct foreign_view *view, *next, *found = NULL;
++    struct foreign_header *shared = NULL;
++    OBJECT_ATTRIBUTES attr;
++    LONG width, height;
++    UNICODE_STRING name;
++    WCHAR bufferW[128];
++    SIZE_T size = 0;
++    NTSTATUS status;
++    HANDLE section;
++
++    LIST_FOR_EACH_ENTRY_SAFE( view, next, &foreign_views, struct foreign_view, entry )
++    {
++        if (view->hwnd == hwnd && view->id == id) found = view;
++        else if ((view->hwnd == hwnd && view->id >> 16 == id >> 16) || !is_window( view->hwnd )) remove_foreign_view( view );
++    }
++    if (found) return found;
++
++    init_foreign_name( &name, bufferW, id );
++    InitializeObjectAttributes( &attr, &name, 0, NULL, NULL );
++    if ((status = NtOpenSection( &section, SECTION_MAP_READ | SECTION_MAP_WRITE, &attr )))
++    {
++        WARN( "Failed to open section %08x for window %p, status %#x\n", (int)id, hwnd, status );
++        return NULL;
++    }
++    status = NtMapViewOfSection( section, GetCurrentProcess(), (void **)&shared, zero_bits, 0, NULL, &size,
++                                 ViewShare, 0, PAGE_READWRITE );
++    NtClose( section );
++    if (status)
++    {
++        WARN( "Failed to map section %08x for window %p, status %#x\n", (int)id, hwnd, status );
++        return NULL;
++    }
++
++    if (size < FOREIGN_HEADER_SIZE || ReadAcquire( (LONG *)&shared->magic ) != FOREIGN_MAGIC) goto failed;
++    width = shared->width;
++    height = shared->height;
++    if (width <= 0 || height <= 0 || width > 32768 || height > 32768) goto failed;
++    if ((size - FOREIGN_HEADER_SIZE) / 4 / width < height) goto failed;
++    if (!(view = calloc( 1, sizeof(*view) ))) goto failed;
++
++    view->hwnd   = hwnd;
++    view->id     = id;
++    view->width  = width;
++    view->height = height;
++    view->shared = shared;
++    list_add_tail( &foreign_views, &view->entry );
++    return view;
++
++failed:
++    WARN( "Invalid section %08x for window %p\n", (int)id, hwnd );
++    NtUnmapViewOfSection( GetCurrentProcess(), shared );
++    return NULL;
++}
++
++/* copy the parts of the rects which are inside clip, all of them relative to the window; dc_org is the origin of the DC */
++static void copy_foreign_rects( struct foreign_view *view, HDC hdc, const RECT *dc_org, const RECT *clip,
++                                const RECT *rects, UINT count )
++{
++    char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
++    BITMAPINFO *info = (BITMAPINFO *)buffer;
++    RECT rect;
++    UINT i;
++
++    init_foreign_info( info, view->width, view->height );
++    for (i = 0; i < count; i++)
++    {
++        if (!intersect_rect( &rect, &rects[i], clip )) continue;
++        /* the origin of the source is always the bottom left */
++        NtGdiSetDIBitsToDeviceInternal( hdc, rect.left - dc_org->left, rect.top - dc_org->top,
++                                        rect.right - rect.left, rect.bottom - rect.top,
++                                        rect.left, view->height - rect.bottom, 0, view->height,
++                                        (char *)view->shared + FOREIGN_HEADER_SIZE, info, DIB_RGB_COLORS, 0, 0, FALSE, NULL );
++    }
++}
++
++static BOOL contains_rect( const RECT *outer, const RECT *inner )
++{
++    return outer->left <= inner->left && outer->top <= inner->top &&
++           outer->right >= inner->right && outer->bottom >= inner->bottom;
++}
++
++/* foreign_views_lock has to be held */
++static void present_foreign_view( struct foreign_view *view, RECT *rects, UINT count )
++{
++    RECT bounds = { 0, 0, view->width, view->height }, client;
++    struct window_rects win_rects;
++    BOOL has_frame = FALSE;
++    UINT context;
++    UINT i, j;
++    HDC hdc;
++
++    if (!get_window_rects( view->hwnd, COORDS_WINDOW, &win_rects, get_dpi_for_window( view->hwnd ) )) return;
++    if (!intersect_rect( &bounds, &bounds, &win_rects.window )) return;
++    if (!intersect_rect( &client, &bounds, &win_rects.client )) SetRectEmpty( &client );
++
++    /* don't copy the same thing more than once */
++    for (i = 0; i < count; i++)
++    {
++        if (!intersect_rect( &rects[i], &rects[i], &bounds )) continue;
++        for (j = 0; j < count; j++)
++        {
++            if (i == j || IsRectEmpty( &rects[j] ) || !contains_rect( &rects[j], &rects[i] )) continue;
++            SetRectEmpty( &rects[i] );
++            break;
++        }
++        if (!IsRectEmpty( &rects[i] ) && !contains_rect( &client, &rects[i] )) has_frame = TRUE;
++    }
++
++    TRACE( "window %p id %08x, %u rects, bounds %s, client %s\n", view->hwnd, (int)view->id, count,
++           wine_dbgstr_rect( &bounds ), wine_dbgstr_rect( &client ) );
++
++    /* The other process doesn't know when something else gets in front of its window, so what's visible is decided here. */
++    context = set_thread_dpi_awareness_context( get_window_dpi_awareness_context( view->hwnd ) );
++
++    if (!IsRectEmpty( &client ) &&
++        (hdc = NtUserGetDCEx( view->hwnd, 0, DCX_CACHE | DCX_CLIPCHILDREN | DCX_CLIPSIBLINGS )))
++    {
++        NtGdiSetLayout( hdc, -1, 0 );
++        copy_foreign_rects( view, hdc, &win_rects.client, &client, rects, count );
++        NtUserReleaseDC( view->hwnd, hdc );
++    }
++
++    if (has_frame && (hdc = NtUserGetDCEx( view->hwnd, 0, DCX_CACHE | DCX_WINDOW | DCX_CLIPSIBLINGS )))
++    {
++        NtGdiSetLayout( hdc, -1, 0 );
++        if (!IsRectEmpty( &win_rects.client ))
++            NtGdiExcludeClipRect( hdc, win_rects.client.left, win_rects.client.top, win_rects.client.right, win_rects.client.bottom );
++        copy_foreign_rects( view, hdc, &win_rects.window, &bounds, rects, count );
++        NtUserReleaseDC( view->hwnd, hdc );
++    }
++
++    set_thread_dpi_awareness_context( context );
++}
++
++/***********************************************************************
++ *           present_foreign_window
++ *
++ * Copy what another process has drawn to a window, in the process which owns its top-level window.
++ */
++LRESULT present_foreign_window( HWND toplevel, HWND hwnd, ULONG id )
++{
++    RECT rects[FOREIGN_RECT_COUNT];
++    struct foreign_header *shared;
++    struct foreign_view *view;
++    ULONG head, tail;
++    UINT count = 0;
++
++    TRACE( "toplevel %p window %p id %08x\n", toplevel, hwnd, (int)id );
++
++    if (!is_window( hwnd ) || NtUserGetAncestor( hwnd, GA_ROOT ) != toplevel) return 0;
++
++    pthread_mutex_lock( &foreign_views_lock );
++    if ((view = get_foreign_view( hwnd, id )))
++    {
++        shared = view->shared;
++
++        /* reset it first, so that anything we miss below causes a new notification */
++        InterlockedExchange( &shared->pending, 0 );
++        head = ReadAcquire( (LONG *)&shared->head );
++        tail = shared->tail;
++        if (InterlockedExchange( &shared->all, 0 ) || head - tail > FOREIGN_RECT_COUNT) rects[count++] = shared->drawn;
++        else for (; tail != head; tail++) rects[count++] = shared->rects[tail % FOREIGN_RECT_COUNT];
++        WriteRelease( (LONG *)&shared->tail, head );
++
++        if (count) present_foreign_view( view, rects, count );
++    }
++    pthread_mutex_unlock( &foreign_views_lock );
++
++    flush_window_surfaces( FALSE );
++    return 0;
++}
++
++/***********************************************************************
++ *           refresh_foreign_windows
++ *
++ * Restore what was drawn from a process to the top-level window of another one, after its windows have changed.
++ */
++void refresh_foreign_windows( HWND toplevel )
++{
++    struct foreign_surface *surface;
++    struct foreign_view *view;
++    RECT rect;
++
++    if (!list_empty( &foreign_surfaces ))
++    {
++        pthread_mutex_lock( &foreign_surfaces_lock );
++        LIST_FOR_EACH_ENTRY( surface, &foreign_surfaces, struct foreign_surface, entry )
++        {
++            if (surface->toplevel != toplevel) continue;
++            window_surface_lock( &surface->header );
++            if (!IsRectEmpty( &surface->shared->drawn ))
++                add_bounds_rect( &surface->header.bounds, &surface->shared->drawn );
++            window_surface_unlock( &surface->header );
++            window_surface_flush( &surface->header );
++        }
++        pthread_mutex_unlock( &foreign_surfaces_lock );
++    }
++
++    if (!list_empty( &foreign_views ))
++    {
++        pthread_mutex_lock( &foreign_views_lock );
++        LIST_FOR_EACH_ENTRY( view, &foreign_views, struct foreign_view, entry )
++        {
++            /* our own windows are painted by us as well, this could be outdated */
++            if (!is_window( view->hwnd ) || is_current_process_window( view->hwnd )) continue;
++            if (NtUserGetAncestor( view->hwnd, GA_ROOT ) != toplevel) continue;
++            rect = view->shared->drawn;
++            present_foreign_view( view, &rect, 1 );
++        }
++        pthread_mutex_unlock( &foreign_views_lock );
++    }
++}
++
++/***********************************************************************
++ *           free_foreign_window
++ */
++void free_foreign_window( HWND hwnd )
++{
++    struct foreign_surface *surface, *next;
++    struct foreign_view *view, *next_view;
++
++    pthread_mutex_lock( &foreign_surfaces_lock );
++    LIST_FOR_EACH_ENTRY_SAFE( surface, next, &foreign_surfaces, struct foreign_surface, entry )
++        if (surface->header.hwnd == hwnd) remove_foreign_surface( surface );
++    pthread_mutex_unlock( &foreign_surfaces_lock );
++
++    pthread_mutex_lock( &foreign_views_lock );
++    LIST_FOR_EACH_ENTRY_SAFE( view, next_view, &foreign_views, struct foreign_view, entry )
++        if (view->hwnd == hwnd) remove_foreign_view( view );
++    pthread_mutex_unlock( &foreign_views_lock );
++}
+diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
+index b6abebb..4818829 100644
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -2274,6 +2274,8 @@ static LRESULT handle_internal_message( HWND hwnd, UINT msg, WPARAM wparam, LPAR
+     case WM_WINE_SETPIXELFORMAT:
+         set_window_pixel_format( hwnd, wparam, lparam );
+         return 0;
++    case WM_WINE_FOREIGN_FLUSH:
++        return present_foreign_window( hwnd, UlongToHandle(wparam), lparam );
+     case WM_WINE_TRACKMOUSEEVENT:
+     {
+         TRACKMOUSEEVENT info;
+diff --git a/dlls/win32u/opengl.c b/dlls/win32u/opengl.c
+index 1068286..0c7e0cb 100644
+--- a/dlls/win32u/opengl.c
++++ b/dlls/win32u/opengl.c
+@@ -670,6 +670,10 @@ struct framebuffer_surface
+     LONG                    gamma_serial;   /* serial of the last gamma ramp update */
+     GLuint                  program;        /* shader program for gamma or multisampled blits */
+     D3DKMT_HANDLE           swapchain;      /* target swapchain for cross-process rendering */
++    BOOL                    foreign;        /* the pixels are read back and drawn with GDI, see foreign.c */
++    void                   *pixels;         /* buffer for them */
++    SIZE                    pixels_size;
++    ULONGLONG               present_time;   /* time of the last present */
+ };
+ 
+ static const struct opengl_drawable_funcs framebuffer_surface_funcs;
+@@ -962,6 +966,7 @@ static void framebuffer_surface_destroy( struct opengl_drawable *drawable )
+     }
+     if (surface->swapchain) d3dkmt_swapchain_destroy_remote( surface->swapchain );
+     if (surface->target) opengl_drawable_release( surface->target );
++    free( surface->pixels );
+ }
+ 
+ static NTSTATUS framebuffer_swapchain_acquire_image( struct opengl_drawable *drawable, UINT *index )
+@@ -1108,6 +1113,67 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
+     }
+ }
+ 
++/* The driver cannot show an OpenGL drawable in the top-level window of another process: read it back and draw
++ * the pixels with GDI. Slower than a shared surface, but clipped as any other window. */
++static void framebuffer_surface_present_foreign( struct opengl_drawable *drawable )
++{
++    struct framebuffer_surface *surface = framebuffer_from_opengl_drawable( drawable );
++    const struct opengl_funcs *funcs = &display_funcs;
++    SIZE size = drawable->virtual_size;
++    LARGE_INTEGER now, freq, delay;
++    BITMAPINFO info = {0};
++    LONGLONG elapsed;
++    HDC hdc;
++
++    if (!surface->pixels || memcmp( &surface->pixels_size, &size, sizeof(size) ))
++    {
++        free( surface->pixels );
++        surface->pixels_size = size;
++        if (!(surface->pixels = malloc( (size_t)size.cx * size.cy * 4 ))) return;
++    }
++
++    make_thread_context_current( surface->root_context, NULL );
++
++    if (drawable->read_fbo != drawable->draw_fbo)
++    {
++        funcs->p_glBindFramebuffer( GL_READ_FRAMEBUFFER, drawable->draw_fbo );
++        funcs->p_glReadBuffer( GL_COLOR_ATTACHMENT0 );
++        funcs->p_glBindFramebuffer( GL_DRAW_FRAMEBUFFER, drawable->read_fbo );
++        funcs->p_glDrawBuffer( GL_COLOR_ATTACHMENT0 );
++        funcs->p_glBlitFramebuffer( 0, 0, size.cx, size.cy, 0, 0, size.cx, size.cy, GL_COLOR_BUFFER_BIT, GL_NEAREST );
++    }
++
++    funcs->p_glBindFramebuffer( GL_READ_FRAMEBUFFER, drawable->read_fbo );
++    funcs->p_glReadBuffer( GL_COLOR_ATTACHMENT0 );
++    funcs->p_glReadPixels( 0, 0, size.cx, size.cy, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, surface->pixels );
++
++    info.bmiHeader.biSize        = sizeof(info.bmiHeader);
++    info.bmiHeader.biWidth       = size.cx;
++    info.bmiHeader.biHeight      = size.cy; /* bottom-up, as OpenGL does */
++    info.bmiHeader.biPlanes      = 1;
++    info.bmiHeader.biBitCount    = 32;
++    info.bmiHeader.biCompression = BI_RGB;
++
++    if ((hdc = NtUserGetDCEx( drawable->hwnd, 0, DCX_CACHE | DCX_USESTYLE )))
++    {
++        NtGdiSetDIBitsToDeviceInternal( hdc, 0, 0, size.cx, size.cy, 0, 0, 0, size.cy, surface->pixels, &info,
++                                        DIB_RGB_COLORS, 0, 0, FALSE, NULL );
++        NtUserReleaseDC( drawable->hwnd, hdc );
++        flush_foreign_surface( drawable->hwnd );
++    }
++
++    /* there's no display to wait for, don't let the application run wild if it wants to be synchronized */
++    NtQueryPerformanceCounter( &now, &freq );
++    if (drawable->interval && drawable->interval != INT_MIN)
++    {
++        elapsed = (now.QuadPart - surface->present_time) * 10000000 / freq.QuadPart;
++        delay.QuadPart = elapsed - 166667ll * abs( drawable->interval );
++        if (elapsed >= 0 && delay.QuadPart < 0) NtDelayExecution( FALSE, &delay );
++        NtQueryPerformanceCounter( &now, NULL );
++    }
++    surface->present_time = now.QuadPart;
++}
++
+ static void framebuffer_surface_flush( struct opengl_drawable *drawable, UINT flags )
+ {
+     struct framebuffer_surface *surface = framebuffer_from_opengl_drawable( drawable );
+@@ -1170,6 +1236,11 @@ static void framebuffer_surface_flush( struct opengl_drawable *drawable, UINT fl
+             if (!surface->swapchain) opengl_drawable_swap( surface->target );
+         }
+     }
++    else if (surface->foreign && (flags & GL_FLUSH_PRESENT))
++    {
++        drawable->interval = 0;
++        framebuffer_surface_present_foreign( drawable );
++    }
+ 
+     make_client_context_current();
+ }
+@@ -1225,6 +1296,7 @@ static BOOL framebuffer_surface_swap( struct opengl_drawable *drawable )
+         blit_framebuffer_surface( drawable );
+         if (!surface->swapchain) opengl_drawable_swap( surface->target );
+     }
++    else if (surface->foreign) framebuffer_surface_present_foreign( drawable );
+ 
+     make_client_context_current();
+ 
+@@ -2309,6 +2381,13 @@ void set_window_opengl_drawable( HWND hwnd, struct opengl_drawable *new_drawable
+     if (old_drawable) opengl_drawable_release( old_drawable );
+ }
+ 
++/* the window may have been moved in or out of the top-level window of another process */
++static BOOL is_drawable_outdated( struct opengl_drawable *drawable, HWND hwnd )
++{
++    BOOL foreign = drawable->funcs == &framebuffer_surface_funcs && framebuffer_from_opengl_drawable( drawable )->foreign;
++    return foreign != is_foreign_window( hwnd );
++}
++
+ static struct opengl_drawable *get_window_current_drawable( HWND hwnd )
+ {
+     struct opengl_drawable *drawable = NULL;
+@@ -2336,7 +2415,7 @@ static struct opengl_drawable *get_window_unused_drawable( HWND hwnd, int format
+         release_win_ptr( win );
+     }
+ 
+-    if (drawable && drawable->format != format)
++    if (drawable && (drawable->format != format || is_drawable_outdated( drawable, hwnd )))
+     {
+         opengl_drawable_release( drawable );
+         drawable = NULL;
+@@ -2355,7 +2434,13 @@ static struct opengl_drawable *get_window_unused_drawable( HWND hwnd, int format
+             WARN( "Failed to create a surface for window %p, format %d\n", hwnd, format );
+         else
+         {
+-            if (!(driver_funcs->p_surface_create( client, format, &drawable )))
++            if (is_foreign_window( hwnd ))
++            {
++                if ((drawable = framebuffer_surface_create( format, client, NULL, NULL )))
++                    framebuffer_from_opengl_drawable( drawable )->foreign = TRUE;
++                TRACE( "using GDI to present hwnd %p\n", hwnd );
++            }
++            else if (!(driver_funcs->p_surface_create( client, format, &drawable )))
+                 WARN( "Failed to create a drawable for window %p, format %d\n", hwnd, format );
+             else if (!raw && emulate_modeset && drawable->funcs != &framebuffer_surface_funcs)
+             {
+@@ -2719,7 +2804,7 @@ static BOOL win32u_wglSetPixelFormatWINE( HDC hdc, int format )
+     if (!(ptr = list_head( &drawables ))) drawable = NULL;
+     else drawable = LIST_ENTRY( ptr, struct opengl_drawable, entry );
+ 
+-    if (drawable && drawable->format != format)
++    if (drawable && (drawable->format != format || is_drawable_outdated( drawable, hwnd )))
+     {
+         opengl_drawable_release( drawable );
+         drawable = NULL;
+@@ -2757,6 +2842,7 @@ static void win32u_get_pixel_formats( struct wgl_pixel_format *formats, UINT max
+ static struct opengl_drawable *get_updated_drawable( HDC hdc, int format, struct opengl_drawable *drawable )
+ {
+     HWND hwnd = NULL;
++    HDC owner_hdc = 0;
+ 
+     /* return the memory DCs drawables directly */
+     if (hdc && !(hwnd = NtUserWindowFromDC( hdc ))) return get_dc_opengl_drawable( hdc );
+@@ -2764,7 +2850,7 @@ static struct opengl_drawable *get_updated_drawable( HDC hdc, int format, struct
+     if (!hwnd) return NULL;
+ 
+     /* if the drawable we were using is for the same window, keep using it */
+-    if (drawable && get_client_surface_window( drawable->client ) == hwnd)
++    if (drawable && get_client_surface_window( drawable->client ) == hwnd && !is_drawable_outdated( drawable, hwnd ))
+     {
+         opengl_drawable_add_ref( drawable );
+         return drawable;
+@@ -2772,10 +2858,18 @@ static struct opengl_drawable *get_updated_drawable( HDC hdc, int format, struct
+ 
+     /* retrieve D3D internal drawables from the DCs if they have any */
+     if (!hdc && drawable) hdc = drawable->owner_hdc;
+-    if (hdc && (drawable = get_dc_opengl_drawable( hdc ))) return drawable;
++    if (hdc && (drawable = get_dc_opengl_drawable( hdc )))
++    {
++        if (!is_drawable_outdated( drawable, hwnd )) return drawable;
++        owner_hdc = hdc;
++        format = drawable->format;
++        opengl_drawable_release( drawable );
++    }
+ 
+     /* get an updated drawable with the desired format */
+-    return get_window_unused_drawable( hwnd, format, FALSE );
++    drawable = get_window_unused_drawable( hwnd, format, FALSE );
++    if (drawable && owner_hdc) set_dc_opengl_drawable( owner_hdc, drawable );
++    return drawable;
+ }
+ 
+ static BOOL context_sync_drawables( struct opengl_context *context, HDC draw_hdc, HDC read_hdc )
+diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
+index d2ddf12..0930cd5 100644
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -43,6 +43,16 @@ extern ULONG_PTR get_icon_param( HICON handle );
+ extern ULONG_PTR set_icon_param( HICON handle, const struct free_icon_params *params );
+ extern HICON create_small_icon( HICON handle );
+ 
++/* foreign.c */
++extern BOOL is_foreign_window( HWND hwnd );
++extern struct window_surface *get_foreign_surface( HWND hwnd, HWND toplevel, BOOL client, const RECT *win_rect, RECT *surface_rect );
++extern void flush_foreign_surface( HWND hwnd );
++extern void move_foreign_window_bits( HWND hwnd, const struct window_rects *old_rects, const struct window_rects *new_rects,
++                                      const RECT *valid_rects );
++extern LRESULT present_foreign_window( HWND toplevel, HWND hwnd, ULONG id );
++extern void refresh_foreign_windows( HWND toplevel );
++extern void free_foreign_window( HWND hwnd );
++
+ /* dce.c */
+ extern struct window_surface dummy_surface;
+ extern void create_window_surface( HWND hwnd, BOOL create_layered, const RECT *surface_rect, struct ratio scale,
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index 557b8b9..06a0061 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2496,6 +2496,7 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
+ 
+             if (!surface_win || surface_win == hwnd)
+                 user_driver->pMoveWindowBits( hwnd, &old_rects, new_rects, valid_rects );
++            else if (is_foreign_window( hwnd )) move_foreign_window_bits( hwnd, &old_rects, new_rects, valid_rects );
+             else
+             {
+                 /* move a child window bits within its parent window surface, the surface itself
+@@ -2526,6 +2527,8 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
+                                         get_driver_window_surface( new_surface, scale ) );
+         invalidate_opengl_swapchains( toplevel, hwnd );
+         update_client_surfaces( toplevel );
++        if (is_child || (swp_flags & (SWP_SHOWWINDOW | SWP_FRAMECHANGED)) || !(swp_flags & SWP_NOSIZE))
++            refresh_foreign_windows( toplevel );
+     }
+ 
+     return ret;
+@@ -5558,6 +5561,7 @@ LRESULT destroy_window( HWND hwnd )
+ 
+     free_opengl_swapchains( &swapchains );
+     detach_client_surfaces( hwnd );
++    free_foreign_window( hwnd );
+     if (win->current_drawable) opengl_drawable_release( win->current_drawable );
+     if (win->unused_drawable) opengl_drawable_release( win->unused_drawable );
+     user_driver->pDestroyWindow( hwnd );
+@@ -5724,6 +5728,7 @@ void destroy_thread_windows(void)
+         if (entry->handle == capture) user_driver->pSetCapture( NULL, 0, toplevel );
+ 
+         detach_client_surfaces( entry->handle );
++        free_foreign_window( entry->handle );
+         user_driver->pDestroyWindow( entry->handle );
+         if (entry->current_drawable) opengl_drawable_release( entry->current_drawable );
+         if (entry->unused_drawable) opengl_drawable_release( entry->unused_drawable );
+diff --git a/include/ntuser.h b/include/ntuser.h
+index 85cbf2b..6d1af58 100644
+--- a/include/ntuser.h
++++ b/include/ntuser.h
+@@ -644,6 +644,7 @@ enum wine_internal_message
+     WM_WINE_SWAPCHAIN_DESTROY,
+     WM_WINE_SWAPCHAIN_INVALIDATE,
+     WM_WINE_SETPIXELFORMAT,
++    WM_WINE_FOREIGN_FLUSH,
+     WM_WINE_FIRST_DRIVER_MSG = 0x80001000,  /* range of messages reserved for the USER driver */
+     WM_WINE_CLIPCURSOR = 0x80001ff0, /* internal driver notification messages */
+     WM_WINE_SETCURSOR,
