@@ -283,7 +283,7 @@ def rispondi(**campi) -> None:
 
 def mostra() -> None:
     """La guida: il riquadro dei comandi è sullo schermo adesso."""
-    hs.write(VISTA, f"{time.monotonic():.1f}\n")
+    hs.write_whole(VISTA, f"{time.monotonic():.1f}\n")
 
 
 def _in_vista() -> bool:
@@ -681,6 +681,7 @@ class Agente:
         self._scritto = ""
         self.osservatore: Osservatore | None = None
         self.comandi = False                        # il controllo completo, acceso solo da chi è davanti al computer
+        self.gruppo = True                          # i comandi nascono in un cgroup: si vede quando si accende
         self.voci: list[dict] = []                  # comandi e risposte, per lo schermo: {'n', 'ora', 'testo', 'uscita', 'esito'}
         self._acceso = 0.0
         self._in_corso = False
@@ -816,6 +817,10 @@ class Agente:
         self.comandi, self._acceso, self.voci = True, time.monotonic(), []
         VISTA.unlink(missing_ok=True)
         self._registra(L("controllo completo acceso", "full control on"))
+        self.gruppo = hc.prepara_gruppo()
+        if not self.gruppo:
+            self._registra(L("cgroup non disponibile: allo spegnimento un comando può lasciare in funzione qualche processo",
+                             "cgroup not available: when it goes off, a command may leave some process running"))
         self._stato_comandi()
 
     def spegni_comandi(self, motivo: str) -> None:
@@ -852,7 +857,7 @@ class Agente:
                          "The command panel is not on the screen yet: try again")
         elif self._in_corso:
             problema = L("Un altro comando è ancora in corso", "Another command is still running")
-        elif self.richiesta:
+        elif self.richiesta or self.ospite:         # una domanda copre il riquadro: niente parte finché non si risponde
             problema = L("C'è già una richiesta che aspetta risposta", "Another request is still waiting")
         else:
             return False
@@ -1076,12 +1081,10 @@ class Agente:
             doc = {"pid": os.getpid(), "fase": "chiede" if self.ospite else self.fase, "codice": self.codice,
                    "portalino": self.rete.url.rsplit("/", 1)[0] + "/", "chi": self.chi, "ospite": self.ospite,
                    "errore": self.errore, "richiesta": self.richiesta, "messaggi": self.messaggi, "fatti": self.fatti,
-                   "comandi": {"attivo": self.comandi, "voci": self.voci if self.comandi else []}}
+                   "comandi": {"attivo": self.comandi, "voci": self.voci if self.comandi else [], "gruppo": self.gruppo}}
         testo = json.dumps(doc, ensure_ascii=False)
         if testo != self._scritto:
-            nuovo = STATO.with_suffix(".nuovo")
-            if hs.write(nuovo, testo):
-                os.replace(nuovo, STATO)
+            if hs.write_whole(STATO, testo):
                 self._scritto = testo
 
     def gira(self) -> None:
