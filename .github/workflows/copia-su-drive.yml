@@ -60,13 +60,29 @@ jobs:
           curl -fsSL https://rclone.org/install.sh | sudo bash >/dev/null 2>&1 || sudo apt-get install -y -qq rclone >/dev/null
           rclone version | head -1
           export RCLONE_CONFIG_DRIVE_TYPE=drive RCLONE_CONFIG_DRIVE_SCOPE=drive RCLONE_CONFIG_DRIVE_TOKEN="$TOKEN"
-          # il registro è pubblico: niente elenchi dei file né dati dell'account
-          if rclone lsf "drive:$CARTELLA" --max-depth 1 >/dev/null 2>&1; then
+          # il registro è pubblico: niente elenchi dei file, nomi delle altre cartelle né dati dell'account
+          motivo() {   # dal messaggio di rclone a una parola sola
+            case "$1" in
+              *"code 429"*|*Sorry...*) echo "Google rifiuta questo indirizzo (429)" ;;
+              *invalid_grant*|*"token expired"*|*"couldn't fetch token"*) echo "il permesso è scaduto o revocato: rifare rclone authorize" ;;
+              *"directory not found"*) echo "la cartella non c'è" ;;
+              *) echo "errore non riconosciuto" ;;
+            esac
+          }
+          guarda() { errore=$(rclone lsf "drive:$1" --max-depth 1 --retries 2 --low-level-retries 5 2>&1 >/dev/null); }
+          guarda "" || { echo "::error::Google Drive non si apre: $(motivo "$errore")"; exit 1; }
+          echo "Google Drive si apre"
+          if guarda "$CARTELLA"; then
             echo "la cartella «$CARTELLA» c'è già"
           elif [ "$ESISTENTE" = true ]; then
-            echo "::error::La cartella «$CARTELLA» non c'è (o Google non risponde): mi fermo prima di scaricare."; exit 1
+            echo "::error::Cartella «$CARTELLA»: $(motivo "$errore"). Mi fermo prima di scaricare."; exit 1
           else
-            echo "la cartella «$CARTELLA» non c'è ancora: la creo"
+            echo "cartella «$CARTELLA»: $(motivo "$errore"); la creo"
+          fi
+          libero=$(rclone about drive: --json 2>/dev/null | jq -r '.free // empty') || true
+          if [ -n "$libero" ]; then
+            [ "$libero" -ge $((14 * 1000 * 1000 * 1000)) ] && echo "spazio in Drive: basta (almeno 14 GB liberi)" \
+              || { echo "::error::In Google Drive ci sono meno di 14 GB liberi."; exit 1; }
           fi
 
       - name: Scarica la copia dalla prova
