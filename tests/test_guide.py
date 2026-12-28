@@ -1369,7 +1369,7 @@ class GuideFlow(unittest.TestCase):
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
               programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None,
               ready=False, cpu_disks=None, opencore=None, no_gl="", refused="", written=None, no_room="", assist=False,
-              damaged=None):
+              damaged=None, disk_login=None):
         hana = self.guide.hana
         calls = []
         hana.stick_copy_part = lambda: stick_part
@@ -1393,8 +1393,10 @@ class GuideFlow(unittest.TestCase):
         hana.open_area = lambda dev, fs: (calls.append(("open", dev, fs)), (True, ""))[1]
         hana.bootstrap = lambda: (calls.append(("bootstrap",)), (True, ""))[1]
         hana.source = lambda: (calls.append(("source",)), (True, ""))[1]
-        hana.start = lambda phase, *a, licenses=False, extra=None: (
-            calls.append(("start", phase, *a, licenses, *([extra] if extra else []))), (True, ""))[1]
+        self.passwords = []
+        hana.start = lambda phase, *a, licenses=False, extra=None, password="": (
+            self.passwords.append(password),
+            calls.append(("start", phase, *a, licenses, *([extra] if extra else []))), (True, ""))[2]
         hana.stop = lambda: calls.append(("stop",))
         hana.close_area = lambda: calls.append(("close",))
         hana.remove_area = lambda dev, fs: (calls.append(("remove", dev, fs)), (True, "Area eliminata"))[1]
@@ -1410,7 +1412,8 @@ class GuideFlow(unittest.TestCase):
         hana.start_import = lambda copy, pw: (calls.append(("import", copy["kind"], copy["path"], pw)), (True, ""))[1]
         hana.start_import_url = lambda url, kind, pw: (calls.append(("import-url", kind, url, pw)), (True, ""))[1]
         hana.has_programs_copy = lambda: programs
-        hana.macos_login = lambda: login
+        hana.copy_login = lambda: login
+        hana.disk_login = lambda: disk_login or (*login, "copia")
         hana.intel_plan = lambda: dict(intel or {})
         hana.intel_state = lambda: dict(intel_on or {})
         hana.intel_ready = lambda plan, network=False, metal=False, audio="", laptop=None: bool(plan) and ready
@@ -1602,6 +1605,7 @@ class GuideFlow(unittest.TestCase):
                     return
                 await pilot.press("enter")          # what will be missing and the processors: all of them
                 await pilot.pause(0.4)
+                await self._login_question(app, pilot)
                 await pilot.press("enter")
                 await pilot.pause(0.4)
                 app.screen.query_one("#typed").value = "sdc"
@@ -1609,6 +1613,15 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.4)
         self._run(go())
         return [c for c in calls if c[0] == "start"]
+
+    async def _login_question(self, app, pilot, password=""):
+        """The password for macOS: Enter takes the suggested one."""
+        self.assertIsInstance(app.screen, self.guide.PasswordModal)
+        self.assertIn("Password per entrare in macOS", self._texts(app.screen))
+        if password:
+            app.screen.query_one("#secret").value = password
+        await pilot.press("enter")
+        await pilot.pause(0.4)
 
     def _wifi_answer(self, key):
         async def steps(app, pilot):
@@ -2044,6 +2057,7 @@ class GuideFlow(unittest.TestCase):
             await pilot.pause(0.4)
             await pilot.press("enter")
             await pilot.pause(0.4)
+            await self._login_question(app, pilot)
             await pilot.press("enter")
             await pilot.pause(0.4)
             app.screen.query_one("#typed").value = "sdc"
@@ -2070,6 +2084,8 @@ class GuideFlow(unittest.TestCase):
             for keys in presses:
                 await pilot.press(*keys)
                 await pilot.pause(0.4)
+                if isinstance(app.screen, self.guide.PasswordModal):
+                    await self._login_question(app, pilot)
                 look(app)
             app.screen.query_one("#typed").value = "sdc"
             app.screen.query_one("#yes").press()
@@ -2452,6 +2468,11 @@ class GuideFlow(unittest.TestCase):
                 self.assertIsInstance(app.screen, guide.ChoiceModal)
                 await pilot.press("enter")
                 await pilot.pause(0.4)
+                await self._login_question(app, pilot, "Prova-2027.x")
+                self.assertIsInstance(app.screen, guide.ConfirmModal)    # «-» is elsewhere on the American keyboard
+                self.assertIn("cambiano posto", self._texts(app.screen))
+                app.screen.query_one("#yes").press()
+                await pilot.pause(0.4)
                 await pilot.press("enter")
                 await pilot.pause(0.4)
                 self.assertIsInstance(app.screen, guide.TypeModal)
@@ -2463,6 +2484,10 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.4)
                 await pilot.press("enter")
                 await pilot.pause(0.4)
+                await self._login_question(app, pilot, "corta")
+                self.assertIn("da 8 a 64 caratteri.", self._texts(app.screen))
+                self.assertEqual(app.screen.query_one("#secret").value, "corta", "to correct, not to type again")
+                await self._login_question(app, pilot, "Lunga2027!")
                 await pilot.press("enter")
                 await pilot.pause(0.4)
                 app.screen.query_one("#typed").value = "sdc"
@@ -2470,6 +2495,50 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.4)
         self._run(go())
         self.assertIn(("start", "scrivi", "/dev/sdc", False, {"HML_CPUS": "tutti"}), calls)
+        self.assertEqual(self.passwords[-1], "Lunga2027!")
+
+    def test_macos_password_suggested_and_shown_for_that_disk(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            app.screen.query_one("#primary").press()
+            await pilot.pause(0.4)
+            await pilot.press("enter")
+            await pilot.pause(0.4)
+            box = app.screen.query_one("#secret")
+            seen["box"] = (box.value, box.password)
+            seen["text"] = " ".join(self._texts(app.screen).split())
+            await self._login_question(app, pilot)
+            await pilot.press("enter")
+            await pilot.pause(0.4)
+            app.screen.query_one("#typed").value = "sdc"
+            app.screen.query_one("#yes").press()
+            await pilot.pause(0.4)
+        calls = self._intel(steps, login=("anathema", "Casuale1"))
+        self.assertEqual(seen["box"], ("Hackmate2026!", False), "visible, Enter accepts it")
+        self.assertIn("scritta in un progetto pubblico: la conoscono tutti", seen["text"])
+        self.assertEqual(self.passwords, ["Hackmate2026!"])
+        self.assertNotIn("Hackmate2026!", str(calls), "never among the script's variables")
+
+        async def look(app, pilot):
+            seen["state"] = " ".join(self._texts(app.screen).split())
+        done = {"phase": "scrivi", "progress": {"finished": True}, "stick": True, "login": ("anathema", "Casuale1")}
+        self._intel(look, **done, disk_login=("anathema", "Hackmate2026!", "base"))
+        self.assertIn("utente anathema, password Hackmate2026!", seen["state"])
+        self.assertIn("Utenti e gruppi", seen["state"])
+        self.assertNotIn("Casuale1", seen["state"])
+        self._intel(look, **done, disk_login=("anathema", "", "scelta"))
+        self.assertIn("password quella che hai scelto prima di installare", seen["state"])
+        failed = dict(done, progress={"finished": True, "failed": "usb-password", "done": [("usb-password", "ERRORE 1", 0)]})
+        self.addCleanup(setattr, self.guide.hana, "password_refused", self.guide.hana.password_refused)
+        self.guide.hana.password_refused = lambda: True
+        self._intel(look, **failed, written={"accesso": "copia"})
+        self.assertIn("non si è potuta mettere su questo disco", seen["state"])
+        self.assertIn("password Casuale1", seen["state"])
+        failed["progress"]["done"] = [("usb-password", "ERRORE 2", 0)]
+        self._intel(look, **failed)
+        self.assertNotIn("macOS 27 è sul disco", seen["state"])
+        self.assertIn("non è certa: installa di nuovo", seen["state"])
 
     def test_anathema_install_on_an_internal_disk(self):
         guide = self.guide
@@ -2485,6 +2554,7 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.4)
                 await pilot.press("enter")
                 await pilot.pause(0.4)
+                await self._login_question(app, pilot)
                 lst = app.screen.query_one("#choices")
                 self.assertEqual(lst.option_count, 2, "the work area's disk is never offered")
                 note = self._texts(app.screen)
@@ -2685,7 +2755,8 @@ class GuideFlow(unittest.TestCase):
                 await self._open_hana(app, pilot)
                 text = self._texts(app.screen)
                 self.assertIn("La tua copia è pronta", text)
-                self.assertIn("utente anathema, password Xy7-pass", text)
+                self.assertIn("utente anathema; la password la scegli installando", " ".join(text.split()))
+                self.assertNotIn("Xy7-pass", text, "it is not the one of the disk to come")
                 self.assertEqual(text.count("apertura della tua copia"), 1, "only the last attempt is listed")
         self._run(built())
         self._hana(opened=True, built=True, phase="intel", login=("anathema", "Xy7-pass"),

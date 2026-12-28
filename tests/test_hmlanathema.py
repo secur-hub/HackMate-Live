@@ -449,6 +449,46 @@ class PersonalCopy(Build):
         (creds / "user").write_text("anathema\n")
         (creds / "password").write_text("Xy7\n")
         self.assertEqual(hana.macos_login(), ("anathema", "Xy7"))
+        self.assertEqual(hana.disk_login(), ("anathema", "Xy7", "copia"))
+        written = hana.work_dir() / "m27/scritto.txt"
+        written.write_text("disco=/dev/sdc\naccesso=base\n")
+        self.assertEqual(hana.disk_login(), ("anathema", "Hackmate2026!", "base"))
+        self.assertEqual(hana.macos_login(), ("anathema", "Hackmate2026!"))
+        written.write_text("disco=/dev/sdc\naccesso=scelta\n")
+        self.assertEqual(hana.disk_login(), ("anathema", "", "scelta"), "after a restart of the live nobody knows it")
+
+    def test_macos_password_goes_to_the_script_from_stdin_only(self):
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        fake = subprocess.Popen
+
+        def popen(cmd, **kw):
+            proc = fake(cmd, **kw)
+            proc.stdin = os.fdopen(write, "wb")
+            return proc
+        subprocess.Popen = popen
+        ok, msg = hana.start("scrivi", "/dev/sdc", password="Segreta 2027")
+        self.assertTrue(ok, msg)
+        self.assertEqual(os.read(read, 100), b"Segreta 2027\n")
+        cmd, kw = self.popen[-1]
+        self.assertEqual(kw["stdin"], subprocess.PIPE)
+        self.assertEqual(kw["env"]["HML_ACCESSO"], "scelta")
+        self.assertNotIn("Segreta", str(cmd) + str(kw["env"]))
+        kept = hana.hs.RUN / "macos-password"
+        self.assertEqual(kept.read_text(), "Segreta 2027")
+        if os.name == "posix":
+            self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
+        self.assertEqual([str(f) for f in hana.work_dir().rglob("*") if f.is_file() and "Segreta" in f.read_text(errors="replace")],
+                         [], "nothing in the work area, which may be the stick")
+        (hana.work_dir() / "m27").mkdir(parents=True, exist_ok=True)
+        (hana.work_dir() / "m27/scritto.txt").write_text("accesso=scelta\n")
+        self.assertEqual(hana.disk_login()[1:], ("Segreta 2027", "scelta"))
+        self.assertEqual(hana.macos_login()[1], "Segreta 2027", "what the assistance removes from its texts")
+        subprocess.Popen = fake
+        hana.start("scrivi", "/dev/sdc")
+        self.assertEqual(self.popen[-1][1]["stdin"], subprocess.DEVNULL)
+        self.assertNotIn("HML_ACCESSO", self.popen[-1][1]["env"])
+        self.assertFalse(kept.exists(), "it was the password of another disk")
 
 
 class IntelDrivers(Build):

@@ -521,16 +521,17 @@ class PasswordModal(ModalScreen[str]):
 
     BINDINGS = [Binding("escape", "cancel", show=False)]
 
-    def __init__(self, title: str, text: str, yes: str, hidden: bool = True, placeholder: str = "") -> None:
+    def __init__(self, title: str, text: str, yes: str, hidden: bool = True, placeholder: str = "",
+                 value: str = "") -> None:
         super().__init__()
-        self._title, self._text, self._yes = title, text, yes
+        self._title, self._text, self._yes, self._value = title, text, yes, value
         self._hidden, self._placeholder = hidden, placeholder
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield Static(self._title, classes="dialog-title")
             yield Static(self._text)
-            yield Input(password=self._hidden, placeholder=self._placeholder, id="secret")
+            yield Input(self._value, password=self._hidden, placeholder=self._placeholder, id="secret")
             with Horizontal(classes="dialog-actions"):
                 yield Button(L("Annulla", "Cancel"), id="no")
                 yield Button(self._yes, id="yes", variant="primary")
@@ -591,6 +592,7 @@ class AnathemaScreen(StepScreen):
         "intel-driver": ("caricatore con i driver grafici Intel", "loader with the Intel graphics drivers"),
         "metal-pezzi": ("driver Metal per la grafica Intel", "Metal driver for the Intel graphics"),
         "usb-metal": ("driver Metal sul disco", "Metal driver on the disk"),
+        "usb-password": ("password per entrare in macOS", "password to log in to macOS"),
         "usb-processori": ("processori di macOS 27 sul disco", "macOS 27 processors on the disk"),
         "usb-disco-intero": ("macOS a tutto il disco (finisce al primo avvio)",
                              "macOS on the whole disk (finished at first start)"),
@@ -628,6 +630,7 @@ class AnathemaScreen(StepScreen):
         self._stick_tried = False
         self._plan: dict | None = None       # driver grafici Intel adatti a questo computer (hana.intel_plan)
         self._intel_on: dict = {}            # quelli che ci sono già nel caricatore
+        self._login_pw = ""                  # la password per entrare in macOS, dalla domanda a «scrivi»
         self._intel_ready = False            # chiavetta completa: i driver di questa scheda sono già lì
         self._room: dict[str, str] = {}      # le scelte dei driver: perché non c'è posto per prepararle ('' = si può)
         self._intel_offered = False
@@ -690,6 +693,9 @@ class AnathemaScreen(StepScreen):
             cur = prog["current"]
             label = self.STEP_NAMES.get(cur, (cur, cur))[0 if get_lang() == "it" else 1]
             lines.append(f" {s.badge('wait')} [b]{escape(label)}[/b]")
+        if not prog.get("running") and last.get("usb-password", ("OK",))[0] == "ERRORE 2":
+            lines.append(L("[b]Su quel disco la password per entrare in macOS non è certa:[/b] installa di nuovo.",
+                           "[b]On that disk the password to log in to macOS is not certain:[/b] install again."))
         if not prog.get("running") and last.get("copia-versione", ("OK",))[0] != "OK":
             lines.append(L("[b]La copia di macOS 27 è di un'altra versione di Anathema, o non si sa di quale:[/b] con i "
                            "driver di questa live non va. Elimina l'area di lavoro e rifai la copia, oppure scarica di "
@@ -785,7 +791,8 @@ class AnathemaScreen(StepScreen):
             primary.label = L("Ferma", "Stop")
             return
         if st["built"] and st.get("phase") == "scrivi" and prog.get("finished") \
-                and prog.get("failed") not in ("usb-metal", "usb-wifi", "usb-controllo", "usb-disco"):
+                and prog.get("failed") not in ("usb-metal", "usb-wifi", "usb-controllo", "usb-disco") \
+                and (prog.get("failed") != "usb-password" or hana.written_drivers()):
             self._mode = "written"
             self.set_text("#hana-state", "\n".join([
                 f"{s.badge('ok')} " + L("[b]macOS 27 è sul disco.[/b]", "[b]macOS 27 is on the disk.[/b]"),
@@ -831,7 +838,7 @@ class AnathemaScreen(StepScreen):
                   "internal disk, or a 64 GB stick or external disk. The chosen disk is erased completely and gets "
                   "macOS 27 and Anathema's loader. If the disk is larger, macOS takes all the space by itself at "
                   "the first start."),
-                *self._login_lines(),
+                *self._login_later(),
                 *self._refused_lines(),
                 *self._intel_lines(st)]))
             primary.label = L("Installa su un disco", "Install on a disk")
@@ -1122,13 +1129,36 @@ class AnathemaScreen(StepScreen):
         return lines
 
     def _login_lines(self) -> list[str]:
-        user, password = hana.macos_login()
-        if not (user and password):
+        """Dopo la scrittura: utente e password di quel disco."""
+        user, password, kind = hana.disk_login()
+        if not user or not (password or kind == "scelta"):
             return []
-        return ["", L(f"Per entrare in macOS 27: utente [b]{escape(user)}[/b], password [b]{escape(password)}[/b] "
-                      "(annotala).",
-                      f"To log in to macOS 27: user [b]{escape(user)}[/b], password [b]{escape(password)}[/b] "
-                      "(write it down).")]
+        if not password:
+            return ["", L(f"Per entrare in macOS 27: utente [b]{escape(user)}[/b], password quella che hai scelto prima di "
+                          "installare (qui non è più scritta).",
+                          f"To log in to macOS 27: user [b]{escape(user)}[/b], password the one you chose before installing "
+                          "(it is no longer written here).")]
+        lines = ["", L(f"Per entrare in macOS 27: utente [b]{escape(user)}[/b], password [b]{escape(password)}[/b] "
+                       "(annotala).",
+                       f"To log in to macOS 27: user [b]{escape(user)}[/b], password [b]{escape(password)}[/b] "
+                       "(write it down).")]
+        if kind == "base":
+            lines.append(L("È quella proposta, scritta in un progetto pubblico: la conoscono tutti. Se nel Mac metti dati "
+                           "veri cambiala in Impostazioni di Sistema › Utenti e gruppi.",
+                           "It is the suggested one, written in a public project: everybody knows it. If the Mac holds real "
+                           "data change it in System Settings › Users & Groups."))
+        elif kind == "copia" and hana.password_refused():
+            lines.append(f"{self.sym.badge('warn')} " + L(
+                "[b]La password scelta non si è potuta mettere su questo disco:[/b] vale quella qui sopra, della copia.",
+                "[b]The password you chose could not be put on this disk:[/b] the one above, from the copy, is valid."))
+        return lines
+
+    def _login_later(self) -> list[str]:
+        """Prima della scrittura: la password si sceglie installando."""
+        user = hana.copy_login()[0]
+        return ["", L(f"Per entrare in macOS 27: utente [b]{escape(user)}[/b]; la password la scegli installando.",
+                      f"To log in to macOS 27: user [b]{escape(user)}[/b]; you choose the password when installing.")
+                ] if user else []
 
     # -- driver grafici Intel --------------------------------------------------------------------
     def _no_intel(self) -> bool:
@@ -1890,7 +1920,45 @@ class AnathemaScreen(StepScreen):
                                        "All the processors: may hang"))]
         self.app.push_screen(ChoiceModal(L("Prima di installare macOS 27", "Before installing macOS 27"), choices,
                                          "\n".join(lines), current=choices[0][0]),
-                             lambda key: self._ask_disk(dict(extra or {}, HML_CPUS=key)) if key else None)
+                             lambda key: self._ask_login(dict(extra or {}, HML_CPUS=key)) if key else None)
+
+    def _ask_login(self, extra: dict, value: str = "", why: str = "") -> None:
+        """La password per entrare in macOS 27: quella proposta si accetta con Invio. Si vede mentre la si scrive."""
+        def go(password: str) -> None:
+            self._login_pw = password        # non in «extra»: quelle diventano variabili dello script
+            self._ask_disk(extra)
+
+        def typed(password: str) -> None:
+            if not password:
+                return
+            wrong = hana.login_error(password)
+            if wrong:
+                self._ask_login(extra, password, wrong)
+                return
+            moving = " ".join(hana.login_moving_keys(password).replace(" ", ""))
+            if not moving:
+                go(password)
+                return
+            self.app.push_screen(ConfirmModal(
+                L("Questi segni cambiano posto", "These signs change place"),
+                L(f"Nella schermata di accesso macOS usa di partenza la tastiera americana. Con una tastiera italiana questi "
+                  f"segni stanno su altri tasti: {escape(moving)} . Potresti non riuscire a scriverli. Vanno bene "
+                  "ovunque lettere, cifre e ! $ % , .",
+                  "At the login window macOS starts with the American keyboard. On other keyboards these signs are on "
+                  f"different keys: {escape(moving)} . You may be unable to type them. Letters, digits and ! $ % , . are safe "
+                  "on the Italian keyboard."),
+                L("Usala lo stesso", "Use it anyway")),
+                lambda ok: go(password) if ok else self._ask_login(extra, password))
+        text = L("Premi Invio per usare quella proposta, oppure scrivine una tua (da 8 a 64 caratteri). È anche la password di "
+                 "amministratore.\n[b]Quella proposta è scritta in un progetto pubblico: la conoscono tutti.[/b] Se nel Mac "
+                 "metterai dati veri cambiala, qui o dopo in Impostazioni di Sistema › Utenti e gruppi, e non usarla altrove.",
+                 "Press Enter to use the suggested one, or type your own (8 to 64 characters). It is the administrator "
+                 "password too.\n[b]The suggested one is written in a public project: everybody knows it.[/b] If the Mac will "
+                 "hold real data change it, here or later in System Settings › Users & Groups, and do not use it "
+                 "elsewhere.")
+        self.app.push_screen(PasswordModal(
+            L("Password per entrare in macOS", "Password to log in to macOS"), (f"[b]{why}[/b]\n" if why else "") + text,
+            L("Continua", "Continue"), hidden=False, value=value or hana.LOGIN_BASE), typed)
 
     def _ask_assist(self, extra: dict | None = None) -> None:
         """L'assistenza a distanza dentro il macOS installato: di base sì, ma spenta finché non la si apre."""
@@ -2047,7 +2115,8 @@ class AnathemaScreen(StepScreen):
                                          choices, note), chosen)
 
     def _write(self, dev: str, extra: dict | None = None) -> None:
-        ok, why = hana.start("scrivi", dev, **({"extra": extra} if extra else {}))
+        password, self._login_pw = self._login_pw, ""
+        ok, why = hana.start("scrivi", dev, password=password, **({"extra": extra} if extra else {}))
         self._say("ok" if ok else "warn", "" if ok else why)
         self.refresh_state(light=True)
 

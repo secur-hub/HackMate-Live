@@ -285,6 +285,17 @@ disco_intero() {  # disco_intero DISCO: il servizio che allarga macOS al primo a
 	sync
 	printf 'libero=%s\n' "$libero" >"$W/m27/disco-intero.txt"
 }
+accesso_disco() {  # accesso_disco DISCO: la password scelta nella guida ($ACCESSO) nel record dell'utente di macOS.
+	# Uscita 1 = vale ancora quella della copia, 2 = non si sa. Il record passa da /dev/shm (memoria), non dalla chiavetta.
+	local dev=$1 am dove t r=0 utente
+	utente=$(head -n 1 "$W/m27/credentials/user" 2>/dev/null) || utente=
+	[ -n "$utente" ] || { echo "la copia non dice come si chiama l'utente"; return 1; }
+	volume_m27 "$dev" || return 1
+	t=$(umask 077; mktemp -d /dev/shm/hml.XXXXXX 2>/dev/null || mktemp -d "$W/accesso.XXXXXX") || return 1
+	printf '%s' "$ACCESSO" | python3 -I "$(cd "$(dirname "$0")" && pwd)/accesso-macos.py" "$am" "$dove" "$utente" "$t" || r=$?
+	rm -rf "$t"; sync
+	return $r
+}
 # Il corredo della chiavetta completa: un caricatore già pronto per ogni variante di hwprobe/igpu.py tahoe_driver().
 corredo_varianti() {  # modello|piattaforma|uscite HDMI|memoria (tests/test_hmlanathema.py controlla che ci siano tutte)
 	printf '%s\n' 'cfl||no|' 'skl|59160000|no|' 'skl|59160000|no|19,9'
@@ -522,6 +533,10 @@ fi
 if [ "$FASE" = scrivi ]; then
 	DEV=${2:?serve il disco di destinazione, es. /dev/sdb}
 	M=$W/m27; DISK=$M/deb/pipe273.target.qcow2; STICK=$M/stick/stick.img
+	# HML_ACCESSO=base o scelta: la password per entrare in macOS è la prima riga di stdin (mai negli argomenti, nelle
+	# variabili dei programmi o nei registri). Vuoto: sul disco resta quella della copia.
+	ACCESSO=; export -n ACCESSO
+	case ${HML_ACCESSO:-} in '') ;; base|scelta) IFS= read -r ACCESSO || true ;; *) echo "HML_ACCESSO: base, scelta o vuoto"; exit 2 ;; esac
 	[ ! -f "$DISK" ] || copia_ferma     # prima di toccare il disco scelto
 	[ -b "$DEV" ] || { echo "$DEV non è un disco"; exit 2; }
 	# dopo una copia personale importata la costruzione non c'è stata: gli attrezzi vanno installati qui
@@ -592,6 +607,14 @@ if [ "$FASE" = scrivi ]; then
 		if passo "usb-aggiunta-$nome" nel_disco "$DEV" "$nome"; then aggiunte="$aggiunte${aggiunte:+,}$nome"
 		else echo "«$nome» non messo nel disco: macOS parte lo stesso, senza"; fi
 	done
+	# la password per entrare in macOS (accesso-macos.py): se non si riesce a metterla vale quella della copia, e la guida lo dice
+	accesso=copia
+	if [ -n "$ACCESSO" ]; then
+		esito=0; passo usb-password accesso_disco "$DEV" || esito=$?
+		ACCESSO=
+		[ $esito = 0 ] && accesso=$HML_ACCESSO
+		[ $esito != 2 ] || { echo "la password di macOS su questo disco non è certa: installa di nuovo"; exit 9; }
+	fi
 	# su un disco interno (SSD, NVMe, SATA) anche una voce nel menu di avvio del PC; una chiavetta USB si avvia comunque
 	# dalla voce UEFI del disco. Se non si riesce, il disco resta avviabile dal menu di avvio del firmware.
 	if [ "$(lsblk -dno TRAN "$DEV" 2>/dev/null | tr -d ' ')" != usb ] && [ -d /sys/firmware/efi ]; then
@@ -606,7 +629,7 @@ if [ "$FASE" = scrivi ]; then
 		fi
 	fi
 	# che cosa c'è davvero su questo disco: la guida lo dice alla fine (hmlanathema.written_drivers)
-	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; } >"$M/scritto.txt"
+	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; echo "accesso=$accesso"; } >"$M/scritto.txt"
 	# lo stesso, con le versioni e l'elenco dei file, resta anche sul disco: serve per aggiornarlo senza reinstallare
 	if passo usb-installato env HML_ESP="$W/esp" HML_CORREZIONI="$(patch_impronta)" python3 -I "$(cd "$(dirname "$0")" && pwd)/installato.py" scrivi "$DEV@@20480" "$M"
 	then echo "installato=1" >>"$M/scritto.txt"

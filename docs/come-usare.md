@@ -570,6 +570,16 @@ Come procede:
    disco USB; annota fin dove arriva e manda il rapporto (F9 → «Rapporto
    hardware per Anathema»). Per ora il disco viene usato tutto: l'installazione
    accanto a Windows sullo stesso disco arriverà più avanti.
+   **La password per entrare in macOS** la chiede la guida prima di scegliere il
+   disco. Propone `Hackmate2026!`: premi Invio per tenerla, oppure scrivine una
+   tua, da 8 a 64 caratteri senza accenti. È anche la password di
+   amministratore. Quella proposta è scritta qui, in un progetto pubblico, e la
+   conoscono tutti: se nel Mac metti dati veri cambiala, nella guida o dopo in
+   Impostazioni di Sistema › Utenti e gruppi, e non usarla altrove. Lettere,
+   cifre e `! $ % , .` si scrivono uguali con la tastiera italiana e con quella
+   americana, che macOS dovrebbe usare di partenza; gli altri segni no, e la guida avvisa. Alla
+   fine la guida mostra nome utente e password di quel disco: se non è riuscita
+   a mettere quella scelta, vale quella casuale della copia, e lo dice.
    **macOS prende tutto il disco.** Il sistema che Anathema prepara occupa circa
    36 GB, e Linux non sa allargare un contenitore APFS. Quando il disco scelto è
    più grande (almeno 2 GB in più), la live lascia lo spazio libero subito dopo
