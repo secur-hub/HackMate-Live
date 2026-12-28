@@ -255,7 +255,7 @@ jobs:
           # rete realtek/killer o il chipset serie 200: il QEMU di Anthem (rtl8168, ar8171, intel-hda con device-id) con la
           # stessa finta grafica e gli stessi codec finti; altrimenti quello di sempre
           if [ "$RETE" = re ] || [ "$RETE" = alc ] || [ "$RETE" = wifi ] || [ "$CHIPSET" = a2f0 ]; then
-            sudo docker build -q -t hml-qemu-igd -f tools/ricerca-desktop/a39/Dockerfile tools
+            sudo docker build -q -t hml-qemu-igd $([ -z "$WIFI_SCHEDA" ] || echo --build-arg HML_IWL_GRUPPO0=1) -f tools/ricerca-desktop/a39/Dockerfile tools
           else
             sudo docker build -q -t hml-qemu-igd tools/simulatore-igpu
           fi
@@ -607,7 +607,7 @@ jobs:
           # 0 nessuno la vedrebbe), con il suo traffico a parte (wifi.pcap) e i messaggi del modello (debug=on: firmware,
           # scansione, associazione, chiavi; «BAD:» con -d guest_errors quando il driver fa una cosa che la scheda rifiuta);
           # più la 82574L finta per la I219-V, che HML_RETE=wifi guida con M27_NET=1
-          [ "$WIFI_SCHEDA" = 9560 ] && NET="-netdev user,id=n0 -device e1000e,netdev=n0,addr=03.0 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap -netdev user,id=wan -device iwl-9560,netdev=wan,addr=04.0,id=wifi,debug=on -object filter-dump,id=f1,netdev=wan,file=/work/wifi.pcap -d guest_errors"
+          [ "$WIFI_SCHEDA" = 9560 ] && NET="-netdev user,id=n0 -device e1000e,netdev=n0,addr=03.0 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap -netdev user,id=wan -device iwl-9560,netdev=wan,addr=04.0,id=wifi,debug=on -object filter-dump,id=f1,netdev=wan,file=/work/wifi.pcap -d guest_errors,unimp"
           echo "rete: ${NET}"
           # con metal=si-iop: dopo un panic non si aspetta la fine del tempo; se è arrivato prima della diagnosi dello schermo
           # (una prova su 22, 51406216828: il driver Intel all'avvio) macOS si riaccende, al massimo due volte
@@ -742,13 +742,16 @@ jobs:
             echo "== Wi-Fi $WIFI_SCHEDA finta: avvio del firmware, reti, associazione, chiavi (in ordine, senza ripetizioni)"
             grep -a "^iwl-9000: \[" igd.log | grep -aE "firmware|scan|ap |authentication|association|eapol|key slot|left|MCC|sw reset|radio|mac [0-9]+:" \
               | sed -E 's/^iwl-9000: \[[0-9.]+\] //' | awk '!s[$0]++' | cut -c1-200 | head -80 || true
+            echo "== Wi-Fi $WIFI_SCHEDA finta: comandi del driver e risposte, in ordine (senza interruzioni e code)"
+            grep -a "iwl-9000" igd.log | grep -avE "\] (int 0x|rxq [0-9]+ widx|rxq [0-9]+: rb vid|(hw|fh) cause)" \
+              | sed -E 's/^iwl-9000: \[([0-9.]+)\] /[\1] /' | cut -c1-220 | head -250 || true
             echo "== Wi-Fi $WIFI_SCHEDA finta: pacchetti dati del client (dopo l'associazione)"
             echo "verso il client: $(grep -ac 'packet to the client' igd.log || true); dal client: $(grep -ac 'packet from the client' igd.log || true)"
             if [ -f wifi.pcap ]; then
               echo "== Wi-Fi: traffico sulla rete della scheda finta (solo numeri)"; sudo python3 -I "$GITHUB_WORKSPACE/tools/ricerca-igpu/conta-rete.py" wifi.pcap || true
             fi
-            echo "== Wi-Fi: interfacce viste da macOS"
-            grep -aiE "itlwm.*(attach|hw rev|fw ver|address|link|assoc|connect|ssid|scan|firmware|error|fail|timeout)" serial.log | awk '!s[$0]++' | cut -c1-300 | head -40 || true
+            echo "== Wi-Fi: itlwm nel registro del kernel, in ordine e con le ripetizioni (prime 300 righe)"
+            grep -a "itlwm" serial.log | grep -av "iwm_match devId" | cut -c1-250 | head -300 || true
           fi
           if [ -n "$CPU_PROVA" ]; then
             echo "== più processori (A36): cpu=$CPU_PROVA, QEMU -smp ${SMP_QEMU:-1}, argomenti: $(cat xargs-a36.txt 2>/dev/null)"

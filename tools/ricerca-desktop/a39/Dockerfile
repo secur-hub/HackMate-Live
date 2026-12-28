@@ -12,7 +12,11 @@ RUN apk add --no-cache build-base python3 meson samurai pkgconf git bash perl fl
 RUN git init -q /qemu && cd /qemu && git fetch -q --depth 1 https://github.com/destinal/anthem-qemu.git "$QEMU_COMMIT" \
     && git checkout -q FETCH_HEAD && test "$(git rev-parse HEAD)" = "$QEMU_COMMIT"
 COPY simulatore-igpu/hml-igd.c simulatore-igpu/hml-igd-kbl.h simulatore-igpu/hml-igd-audio.h simulatore-igpu/hml-hda.c \
-     simulatore-igpu/hml-hda-realtek.c simulatore-igpu/applica.sh /igd/
+     simulatore-igpu/hml-hda-realtek.c simulatore-igpu/applica.sh simulatore-igpu/iwl-9000-gruppo0.sh /igd/
+# F27b, solo con --build-arg HML_IWL_GRUPPO0=1 (rete=wifi9560 di prova-igpu-macos): la Wi-Fi 9000 finta accetta anche
+# i comandi nel gruppo 0, come il firmware vero, per itlwm (iwm di OpenBSD)
+ARG HML_IWL_GRUPPO0=0
+RUN if [ "$HML_IWL_GRUPPO0" = 1 ]; then sh /igd/iwl-9000-gruppo0.sh /qemu; fi
 RUN sh /igd/applica.sh /qemu && mkdir /qemu/b && cd /qemu/b \
     && ../configure --target-list=x86_64-softmmu --prefix=/usr/local --disable-docs --disable-werror \
        --enable-kvm --enable-slirp >/dev/null \
