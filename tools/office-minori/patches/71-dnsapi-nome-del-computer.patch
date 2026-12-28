@@ -1,0 +1,102 @@
+Titolo:  71-dnsapi-nome-del-computer
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack e la serie per Office 01-47; non dipende dalle altre patch, solo parte Windows
+Che cosa fa:
+  dnsapi.dll, appena caricata, chiedeva al sistema l'indirizzo del nome del computer, tenendo fermo chiunque altro nel programma volesse
+  caricare una libreria. Se nessuno conosce quel nome si aspettano secondi, in ogni programma che carica dnsapi o iphlpapi.
+  Ora lo chiede una volta sola, e solo a chi con DnsQuery cerca proprio il nome del computer. Le risposte sono le stesse.
+  La patch di velocità V_NOME fa sparire la stessa attesa in dnsapi.so, ma solo per i nomi in .local: le due stanno bene insieme.
+
+diff --git a/dlls/dnsapi/Makefile.in b/dlls/dnsapi/Makefile.in
+index 6920b4f48f9a927f300ad1e1b4b657696072221e..e1c1308ce57467d5ad328d4cbf9f274d80bcbea3 100644
+--- a/dlls/dnsapi/Makefile.in
++++ b/dlls/dnsapi/Makefile.in
+@@ -1,7 +1,7 @@
+ MODULE    = dnsapi.dll
+ UNIXLIB   = dnsapi.so
+ IMPORTLIB = dnsapi
+-DELAYIMPORTS = netapi32
++DELAYIMPORTS = netapi32 ws2_32
+ UNIX_LIBS    = $(RESOLV_LIBS)
+ 
+ VER_PRODUCTVERSION = 5,2,3790,4318
+diff --git a/dlls/dnsapi/dnsapi.h b/dlls/dnsapi/dnsapi.h
+index 6eebb1fa34325b47ffbe18267d89db40d3a64303..af1e5a38f6d28d41939f0026d8f93e49e83dd300 100644
+--- a/dlls/dnsapi/dnsapi.h
++++ b/dlls/dnsapi/dnsapi.h
+@@ -97,7 +97,6 @@ static inline char *strdup_ua( const char *src )
+     return dst;
+ }
+ 
+-void init_hostinfo( void );
+ void free_host_entries( void );
+ void destroy_cache( void );
+ BOOL get_cache_data_table( DNS_CACHE_ENTRY ** );
+diff --git a/dlls/dnsapi/main.c b/dlls/dnsapi/main.c
+index e513e023d8277c457a05ff0b94a4df7f7918a25c..eb3a3ae33b2f62d6c4eff2708335a20f1b68e421 100644
+--- a/dlls/dnsapi/main.c
++++ b/dlls/dnsapi/main.c
+@@ -40,8 +40,7 @@ BOOL WINAPI DllMain( HINSTANCE hinst, DWORD reason, void *reserved )
+     {
+     case DLL_PROCESS_ATTACH:
+         DisableThreadLibraryCalls( hinst );
+-        if (!__wine_init_unix_call()) init_hostinfo();
+-        else ERR( "No libresolv support, expect problems\n" );
++        if (__wine_init_unix_call()) ERR( "No libresolv support, expect problems\n" );
+         break;
+     case DLL_PROCESS_DETACH:
+         if (reserved) break;
+diff --git a/dlls/dnsapi/query.c b/dlls/dnsapi/query.c
+index 205b1348fe24c414a58e1604a1bad29e3d17b1bd..292eef18343c44dba8d75c4e95c49df448e433b3 100644
+--- a/dlls/dnsapi/query.c
++++ b/dlls/dnsapi/query.c
+@@ -32,6 +32,7 @@
+ #include "in6addr.h"
+ #include "inaddr.h"
+ #include "ip2string.h"
++#include "winsock2.h"
+ 
+ #include "wine/debug.h"
+ #include "dnsapi.h"
+@@ -805,7 +806,7 @@ static struct
+     IP6_ADDRESS ip6;
+ } hostinfo;
+ 
+-void init_hostinfo( void )
++static BOOL CALLBACK init_hostinfo( INIT_ONCE *once, void *param, void **context )
+ {
+     struct get_hostinfo_params params;
+ 
+@@ -814,6 +815,20 @@ void init_hostinfo( void )
+     params.ip4   = &hostinfo.ip4;
+     params.ip6   = &hostinfo.ip6;
+     RESOLV_CALL( get_hostinfo, &params );
++    return TRUE;
++}
++
++/* Resolving our own name takes seconds when nobody answers. Do it once, and only for a query about that name:
++ * never while loading, because every thread that needs the loader lock would wait too. */
++static BOOL is_local_hostname( const char *name )
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++    char host[DNS_MAX_NAME_BUFFER_LENGTH];
++
++    if (!__wine_unixlib_handle) return FALSE;
++    if (!gethostname( host, sizeof(host) ) && stricmp( name, host )) return FALSE;
++    InitOnceExecuteOnce( &once, init_hostinfo, NULL, NULL );
++    return !stricmp( name, hostinfo.name );
+ }
+ 
+ static DNS_STATUS do_query_hostname( const char *name, WORD type, DNS_RECORDA **result )
+@@ -913,7 +928,7 @@ DNS_STATUS WINAPI DnsQuery_UTF8( const char *name, WORD type, DWORD options, voi
+ 
+     if ((ret = DnsValidateName_UTF8( name, DnsNameDomain )) && ret != DNS_ERROR_NON_RFC_NAME) return ret;
+ 
+-    if ((type == DNS_TYPE_A || type == DNS_TYPE_AAAA || type == DNS_TYPE_CNAME) && !stricmp( name, hostinfo.name ))
++    if ((type == DNS_TYPE_A || type == DNS_TYPE_AAAA || type == DNS_TYPE_CNAME) && is_local_hostname( name ))
+     {
+         return do_query_hostname( name, type, result );
+     }
