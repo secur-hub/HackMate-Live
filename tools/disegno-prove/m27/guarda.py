@@ -17,7 +17,7 @@ import time
 
 COLORI = {"rosso": (1, 0, 0), "verde": (0, 1, 0), "blu": (0, 0, 1), "giallo": (1, 1, 0), "magenta": (1, 0, 1), "ciano": (0, 1, 1)}
 ALTRI = {(0, 0, 0): "nero", (1, 1, 1): "bianco"}
-RIGA = re.compile(rb"HMD (\d+) (\w+) (-?\d+) (-?\d+) (\d+) (\d+) (\w+) (\w+)\s*\n|HMDG (\S+) (\S+) (\S+) (\d+)\s*\n|HMDR (\d+)\s*\n|HMDF (\d+) paint (\d+) mosso (\d+) clic (\d+)")
+RIGA = re.compile(rb"HMD (\d+) (\w+) (-?\d+) (-?\d+) (\d+) (\d+) (\w+) (\w+)\s*\n|HMDG (\S+) (\S+) (\S+) (\d+)\s*\n|HMDR (\d+)\s*\n|HMDF (\d+) paint (\d+) mosso (\d+) clic (\d+) misure (\d+)")
 SCOSSE = 5     # per quanti casi persi di ogni prova si cerca di far tornare la finestra
 
 
@@ -193,9 +193,11 @@ def caso(m):
     g.rispondi(n + " avanti")
     f = attendi(lambda e: e.group(14) == n.encode(), 8)
     if f:
-        paint, mosso, clic = (int(i) for i in f.groups()[14:17])
+        paint, mosso, clic, misure = (int(i) for i in f.groups()[14:18])
         if esito not in ("giusto", "tardi"):
             conta[k]["persi-con-WM_PAINT" if paint else "persi-senza-WM_PAINT"] += 1
+            if misure:
+                conta[k]["persi-con-WM_SIZE-dopo"] += 1
         if torna:
             torna += f", visti dal programma: {mosso} movimenti {clic} clic"
     if esito != "giusto":

@@ -1,7 +1,10 @@
 /* Un disegno solo dopo che la finestra è cambiata: arriva sullo schermo? Programma nostro, indipendente da tools/wine-finestre/blocco.cpp.
  *   disegno.exe TIPO SCENA PRIMO QUANTI RISPOSTA
  * TIPO: gl (due superfici, SwapBuffers), gl1 (una sola, glFlush), d3d9, d3d11, d3d11c (il fotogramma è una copia), d2d, gdi (controllo).
- * SCENA: misura, misuradopo (disegna quando la finestra è ferma da 400 ms), massimizza, minimizza, nascosta, coperta, figlia, continuo.
+ * SCENA: misura, misuradopo (disegna quando la finestra è ferma da 400 ms), massimizza, minimizza, nascosta, coperta, figlia, continuo,
+ *        veloce (nessun caso da guardare: disegna più in fretta che può e scrive «HMDV» con i quadri al secondo).
+ *        Di norma si disegna subito dopo il cambio, senza badare a WM_PAINT. Con «P» in fondo (misuraP) si disegna una volta sola dentro il primo WM_PAINT,
+ *        come fanno i programmi normali; se in 1,5 s non arriva si disegna lo stesso e la scena stampata finisce con «senza».
  * Ogni caso ha un colore suo. Scrive «HMD n scena x y w h colore prima» e aspetta nel file RISPOSTA «n avanti» o «n ridisegna»:
  * chi guarda lo schermo sta fuori e decide lui quando passare oltre. Solo colori pieni, nessuno shader. */
 #include <windows.h>
@@ -12,11 +15,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdarg.h>
 
 static const char *nomi[6] = { "rosso", "verde", "blu", "giallo", "magenta", "ciano" };
 static const float tinte[6][4] = { {1,0,0,1}, {0,1,0,1}, {0,0,1,1}, {1,1,0,1}, {1,0,1,1}, {0,1,1,1} };
 static HWND cornice, tela, coperchio;
-static int paint, mosso, clic, larga, alta;
+static int paint, mosso, clic, larga, alta, attesa = -1;     /* attesa: il colore da usare nel primo WM_PAINT */
+static void disegna(int c);
+static int traccia, disegnata, rimisurata, avute;     /* rimisurata: WM_SIZE diversi da quella del disegno, arrivati dopo */
 static const char *tipo; static int fisso;      /* fisso: il buffer non segue la finestra */
 
 static HDC dc; static HGLRC gl;
@@ -30,11 +36,16 @@ static ID2D1Factory *fab; static ID2D1HwndRenderTarget *rt;
 static void muori(const char *che, HRESULT hr) { printf("HMDE %s %08lx %lu\n", che, (unsigned long)hr, GetLastError()); fflush(stdout); ExitProcess(4); }
 static void ok(HRESULT hr, const char *che) { if (FAILED(hr)) muori(che, hr); }
 
+static void segna(const char *f, ...)     /* con HMF_SPIA, fra gli eventi scritti da spia.c */
+{
+    char b[160]; va_list v; if (!traccia) return; va_start(v, f); vsnprintf(b, sizeof(b), f, v); va_end(v); fputs(b, stderr); fflush(stderr);
+}
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     if (h == tela) {
-        if (m == WM_PAINT) { paint++; ValidateRect(h, NULL); return 0; }     /* il programma disegna solo quando lo decide lui */
+        if (m == WM_PAINT) { paint++; ValidateRect(h, NULL); if (attesa >= 0 && !IsIconic(cornice)) { int c = attesa; attesa = -1; disegna(c); paint = 0; } return 0; }     /* il programma disegna solo quando lo decide lui */
         if (m == WM_ERASEBKGND) return 1;
+        if (m == WM_SIZE) { avute++; if (disegnata && (LOWORD(l) != larga || HIWORD(l) != alta)) rimisurata++; segna("MIS %dx%d\n", LOWORD(l), HIWORD(l)); }
         if (m == WM_MOUSEMOVE) mosso++;
         if (m == WM_LBUTTONDOWN) clic++;
     }
@@ -75,7 +86,12 @@ static void prepara(void)
         p.type = D2D1_RENDER_TARGET_TYPE_DEFAULT; ok(fab->CreateHwndRenderTarget(&p, &q, &rt), "hwndrt");
     }
 }
+static void fai(int c);
 static void disegna(int c)
+{
+    RECT r; GetClientRect(tela, &r); segna("DIS %ldx%ld\n", r.right, r.bottom); fai(c); disegnata = 1; GetClientRect(tela, &r); segna("FAT %ldx%ld\n", r.right, r.bottom);
+}
+static void fai(int c)
 {
     const float *t = tinte[c]; int w = larga, h = alta; misura(); int nuova = w != larga || h != alta;
     if (!strncmp(tipo, "gl", 2)) {
@@ -113,7 +129,7 @@ static int risposta(const char *f, int n)     /* 0 niente, 1 avanti, 2 ridisegna
 }
 int main(int argc, char **argv)
 {
-    if (argc < 6) return 2; tipo = argv[1]; const char *scena = argv[2]; int primo = atoi(argv[3]), quanti = atoi(argv[4]), prima = 0;
+    if (argc < 6) return 2; traccia = getenv("HMF_SPIA") != NULL; setvbuf(stderr, NULL, _IONBF, 0); tipo = argv[1]; char scena[32]; lstrcpynA(scena, argv[2], sizeof(scena)); int dipinge = scena[strlen(scena) - 1] == 'P'; if (dipinge) scena[strlen(scena) - 1] = 0; int primo = atoi(argv[3]), quanti = atoi(argv[4]), prima = 0;
     int figlia = !strcmp(scena, "figlia"), continuo = !strcmp(scena, "continuo");
     WNDCLASSA k = {}; k.style = CS_OWNDC; k.lpfnWndProc = proc; k.hInstance = GetModuleHandleA(NULL); k.lpszClassName = "HmlDisegno"; k.hCursor = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
     RegisterClassA(&k); k.lpszClassName = "HmlSfondo"; k.style = 0; k.hbrBackground = (HBRUSH)GetStockObject(GRAY_BRUSH); RegisterClassA(&k);
@@ -121,33 +137,43 @@ int main(int argc, char **argv)
     tela = figlia ? CreateWindowExA(0, "HmlDisegno", "", WS_CHILD | WS_VISIBLE, 20, 20, 380, 240, cornice, NULL, k.hInstance, NULL) : cornice;
     ShowWindow(cornice, SW_SHOWNOACTIVATE); UpdateWindow(cornice); gira(300); prepara(); prima = (primo + 5) % 6; disegna(prima); gira(700);
     printf("HMDI pronta %s %s %d bit\n", tipo, scena, (int)sizeof(void *) * 8); fflush(stdout);
+    if (!strcmp(scena, "veloce")) {
+        for (int g = 0; g < 4; g++) {
+            int q = 0; DWORD t = GetTickCount(), p; while ((p = GetTickCount() - t) < 5000) { disegna(q++ % 6); gira(0); }
+            printf("HMDV %s %dx%d %.1f quadri al secondo\n", tipo, larga, alta, q * 1000.0 / p); fflush(stdout);
+        }
+        printf("HMDI finita\n"); fflush(stdout); ExitProcess(0);
+    }
     for (int n = primo; n < primo + quanti; n++) {
         int c = n % 6, w = 340 + (n * 53) % 260, h = 260 + (n * 37) % 170; RECT r; POINT o = { 0, 0 };
+        const char *nome = scena; disegnata = rimisurata = avute = 0; GetClientRect(tela, &r); segna("CASO %d %s%s %ldx%ld\n", n, scena, dipinge ? "P" : "", r.right, r.bottom); if (dipinge) attesa = c;
         if (!strncmp(scena, "misura", 6) || continuo || figlia) {
             SetWindowPos(cornice, 0, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             if (figlia) MoveWindow(tela, 20, 20, w - 80, h - 100, TRUE);
             if (!strcmp(scena, "misuradopo")) gira(400);
-        } else if (!strcmp(scena, "massimizza")) ShowWindow(cornice, IsZoomed(cornice) ? SW_RESTORE : SW_MAXIMIZE);
+        } else if (!strcmp(scena, "massimizza")) { int z = IsZoomed(cornice); if (z) nome = "riduce"; ShowWindow(cornice, z ? SW_RESTORE : SW_MAXIMIZE); }
         else if (!strcmp(scena, "minimizza")) { ShowWindow(cornice, SW_MINIMIZE); gira(1500); ShowWindow(cornice, SW_RESTORE); }
         else if (!strcmp(scena, "nascosta")) { ShowWindow(cornice, SW_HIDE); gira(400); ShowWindow(cornice, SW_SHOWNA); }
         else if (!strcmp(scena, "coperta")) {
             if (!coperchio) coperchio = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "HmlSfondo", "", WS_POPUP, 40, 40, 700, 520, NULL, NULL, k.hInstance, NULL);
             SetWindowPos(coperchio, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE); gira(400);
         } else return 3;
-        paint = mosso = clic = 0; disegna(c);
+        const char *coda = dipinge ? "P" : "";
+        if (dipinge) { DWORD a = GetTickCount(); while (attesa >= 0 && GetTickCount() - a < 1500) gira(1); if (attesa >= 0) { coda = "Psenza"; attesa = -1; disegna(c); } mosso = clic = 0; }
+        else { paint = mosso = clic = 0; disegna(c); }
         if (!strcmp(scena, "coperta")) { gira(400); ShowWindow(coperchio, SW_HIDE); }
         GetClientRect(tela, &r); ClientToScreen(tela, &o);
-        printf("HMD %d %s %ld %ld %ld %ld %s %s\n", n, scena, o.x, o.y, r.right, r.bottom, nomi[c], nomi[prima]); fflush(stdout);
+        printf("HMD %d %s%s %ld %ld %ld %ld %s %s\n", n, nome, coda, o.x, o.y, r.right, r.bottom, nomi[c], nomi[prima]); fflush(stdout);
         DWORD t = GetTickCount(); int fine = 0, rifatto = 0, dopo = -1;
         while (!fine && GetTickCount() - t < 45000) {
-            gira(30); if (dopo < 0 && GetTickCount() - t > 900) dopo = paint;
+            gira(30); if (dopo < 0 && GetTickCount() - t > 900) { dopo = paint; GetClientRect(tela, &r); segna("POI %ldx%ld\n", r.right, r.bottom); }
             if (continuo) disegna(c);
             switch (risposta(argv[5], n)) {
                 case 1: fine = 1; break;
                 case 2: if (!rifatto) { rifatto = 1; RedrawWindow(tela, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW); disegna(c); printf("HMDR %d\n", n); fflush(stdout); }
             }
         }
-        printf("HMDF %d paint %d mosso %d clic %d%s\n", n, dopo < 0 ? paint : dopo, mosso, clic, fine ? "" : " SENZA-RISPOSTA"); fflush(stdout); prima = c;
+        printf("HMDF %d paint %d mosso %d clic %d misure %d su %d%s\n", n, dopo < 0 ? paint : dopo, mosso, clic, rimisurata, avute, fine ? "" : " SENZA-RISPOSTA"); fflush(stdout); prima = c;
     }
     printf("HMDI finita\n"); fflush(stdout); ExitProcess(0);
 }
