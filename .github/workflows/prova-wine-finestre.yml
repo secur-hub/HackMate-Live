@@ -29,7 +29,7 @@ jobs:
         run: |
           for i in 1 2 3 4 5; do git clone -q https://github.com/idiazraz/arrack && break; rm -rf arrack; sleep 15; done
           git -C arrack checkout -q "$ARRACK_REV"; cd arrack && bin/fetch-components
-      - name: win32u.so con la correzione
+      - name: win32u.so e winemac.so con le correzioni
         run: |
           brew list bison >/dev/null 2>&1 || brew install -q bison
           bash tools/wine-finestre/compila.sh arrack uscita
@@ -45,10 +45,11 @@ jobs:
           mkdir -p arrack/engine; ln -s "$PWD/arrack/deps-finestre/mingw" arrack/engine/mingw; ln -s "$PWD/arrack/deps-finestre/originale" arrack/engine/wine
           for i in 1 2 3; do gh run download "$CORRETTI_DA" -R "$GITHUB_REPOSITORY" -n arrack-wine-corretto -D corretti && break; rm -rf corretti; sleep 10; done
           P=$PWD/p; mkdir p; bash tools/wine-finestre/motore.sh arrack "$P/motore" corretti; rm -f p/*.log
-          cp corretti/lib/wine/x86_64-unix/win32u.so p/win32u-attuale.so; cp uscita/lib/wine/x86_64-unix/win32u.so p/win32u-nuovo.so
+          for l in win32u winemac; do cp p/motore/lib/wine/x86_64-unix/$l.so p/$l-attuale.so; cp uscita/lib/wine/x86_64-unix/$l.so p/$l-nuovo.so; done
           arrack/engine/mingw/bin/x86_64-w64-mingw32-clang -O2 -o p/due-x86_64.exe tools/wine-finestre/due.c -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid
           clang -arch x86_64 -mmacosx-version-min=15.0 -dynamiclib -Wno-deprecated-declarations -framework OpenGL -o p/opengl-processore.dylib tools/wine-finestre/opengl-processore.c
-          cp tools/wine-finestre/m27/utente.sh p/
+          arrack/engine/mingw/bin/x86_64-w64-mingw32-clang++ -std=c++17 -O1 -static -o p/blocco.exe tools/wine-finestre/blocco.cpp -ld3d11 -ldxgi -ld3dcompiler_47 -ldxguid -luuid -luser32
+          cp tools/wine-finestre/m27/{utente.sh,giro.txt,rimedio.txt} p/
           COPYFILE_DISABLE=1 tar czf finestre-m27.tar.gz --uid 0 --gid 0 --uname root --gname wheel -C p .; ls -l finestre-m27.tar.gz
       - uses: actions/upload-artifact@v4
         with: { name: finestre-m27, path: finestre-m27.tar.gz, retention-days: 3, compression-level: 0 }
@@ -116,11 +117,11 @@ jobs:
   macos27:
     needs: wine
     runs-on: ubuntu-24.04
-    timeout-minutes: 130
+    timeout-minutes: 180
     env:
       COPIA_DA: "51586887077"
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
-      MINUTI: "60"
+      MINUTI: "110"
     steps:
       - uses: actions/checkout@v4
       - name: Computer di prova
@@ -222,7 +223,7 @@ jobs:
         run: |
           cd /work 2>/dev/null || exit 0; sudo chmod a+r serial.log 2>/dev/null || exit 0; sudo rm -f f.ppm
           mkdir -p rapporto; dd if=wine.raw bs=1M skip=3072 count=500 status=none | tar xzf - -C rapporto 2>/dev/null || true
-          grep -aE 'HMLX|HML-[a-z]+ HMLR|^HMLR' serial.log | tr -d '\r' | cut -c1-200 | tee righe.txt
+          grep -aE 'HMLX|HMLB|HMLP|HML-[a-z0-9]+ HMLR|^HMLR' serial.log | tr -d '\r' | cut -c1-200 | tee righe.txt
           echo "== panic"; grep -a -m1 -A20 'panic(cpu' serial.log | cut -c1-200 || true
           cp serial.log qemu.log punti.txt rapporto/ 2>/dev/null || true
           { echo "### macOS 27"; echo '```'; cat punti.txt righe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

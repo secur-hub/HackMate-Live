@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compila win32u.so di Wine 11.23 con le correzioni di Arrack e la nostra per le finestre di altri processi.
+# Compila win32u.so e winemac.so di Wine 11.23 con le correzioni di Arrack e le nostre.
 # Stesso metodo di tools/arrack/wine-corretto.sh; ntdll.so e wineserver restano quelli già pronti.
 #   compila.sh CARTELLA_ARRACK USCITA      (Mac Intel; prima serve bin/fetch-components)
 set -euo pipefail
@@ -29,7 +29,7 @@ ls -lL lib
 
 echo "== correzioni"
 for p in darwin-msync display-lock; do patch -d wine-11.23 -p1 --forward < "$arrack/patches/wine-11.23-$p.patch"; done
-patch -d wine-11.23 -p1 --forward < "$qui/wine-11.23-foreign-windows.patch"
+for p in "$qui"/wine-11.23-*.patch "$qui"/esperimento-*.patch; do [ ! -f "$p" ] || { basename "$p"; patch -d wine-11.23 -p1 --forward < "$p"; }; done
 
 command -v bison >/dev/null && bison --version | head -1
 export PATH="$(brew --prefix bison)/bin:$PATH:$W/mingw/bin"
@@ -42,13 +42,18 @@ ac_cv_lib_soname_freetype=libfreetype.6.dylib ac_cv_lib_soname_vulkan=libvulkan.
     CC='/usr/bin/clang -arch x86_64 -mmacosx-version-min=15.0' CXX='/usr/bin/clang++ -arch x86_64 -mmacosx-version-min=15.0' \
     > configure.log 2>&1 || { tail -40 configure.log; exit 1; }
 grep -E 'SONAME_LIB(FREETYPE|VULKAN)|HAVE_FT2BUILD_H' include/config.h
-make -j"$(sysctl -n hw.ncpu)" dlls/win32u/win32u.so > make.log 2>&1 || { grep -nE 'error|Error' make.log | head -30; tail -30 make.log; exit 1; }
-grep -E 'win32u/.*warning' make.log | head -20 || true
+make -j"$(sysctl -n hw.ncpu)" dlls/win32u/win32u.so dlls/winemac.drv/winemac.so > make.log 2>&1 || { grep -nE 'error|Error' make.log | head -30; tail -30 make.log; exit 1; }
+grep -E '(win32u|winemac.drv)/.*warning' make.log | head -20 || true
 
 u="$uscita/lib/wine/x86_64-unix"; mkdir -p "$u"; cp dlls/win32u/win32u.so "$u/"
 install_name_tool -add_rpath @loader_path/../../ "$u/win32u.so"; strip -x "$u/win32u.so"; codesign -s - -f "$u/win32u.so"
 
+cp dlls/winemac.drv/winemac.so "$u/"; codesign -s - -f "$u/winemac.so"     # con i nomi delle funzioni, per leggere le pile
+
 echo "== confronto con l'originale: librerie e simboli esportati"
+o="$O/lib/wine/x86_64-unix/winemac.so"
+diff <(otool -L "$o" | tail -n +2 | awk '{print $1}' | sort) <(otool -L "$u/winemac.so" | tail -n +2 | awk '{print $1}' | sort) && echo "  winemac: stesse librerie" || true
+m=$(comm -23 <(nm -gU "$o" | awk '{print $NF}' | sort) <(nm -gU "$u/winemac.so" | awk '{print $NF}' | sort)); [ -z "$m" ] || { echo "  winemac, mancano: $m"; exit 1; }
 o="$O/lib/wine/x86_64-unix/win32u.so"
 diff <(otool -L "$o" | tail -n +2 | awk '{print $1}' | sort) <(otool -L "$u/win32u.so" | tail -n +2 | awk '{print $1}' | sort) && echo "  stesse librerie" || true
 nm -gU "$o" | awk '{print $NF}' | sort > "$W/a.txt"; nm -gU "$u/win32u.so" | awk '{print $NF}' | sort > "$W/b.txt"

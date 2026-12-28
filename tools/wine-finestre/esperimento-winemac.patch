@@ -1,0 +1,157 @@
+diff --git a/dlls/winemac.drv/cocoa_event.m b/dlls/winemac.drv/cocoa_event.m
+index 7a8ccff..196c80e 100644
+--- a/dlls/winemac.drv/cocoa_event.m
++++ b/dlls/winemac.drv/cocoa_event.m
+@@ -25,6 +25,8 @@
+ #include <sys/event.h>
+ #include <sys/time.h>
+ 
++#import <QuartzCore/QuartzCore.h>
++
+ #import "cocoa_event.h"
+ #import "cocoa_app.h"
+ #import "cocoa_window.h"
+@@ -484,6 +486,32 @@ - (int) registerHotKey:(UInt32)keyCode modifiers:(UInt32)modifiers vkey:(unsigne
+     }
+ 
+ 
++/* esperimento: HMF_MAC e' una somma di rimedi; HMF_CONTA conta le transazioni rimaste aperte fuori dal filo principale */
++int hmf_mac(void)
++{
++    static int v = -1;
++    if (v < 0) v = getenv("HMF_MAC") ? atoi(getenv("HMF_MAC")) : 0;
++    return v;
++}
++
++void hmf_conta(int dove)
++{
++    static const char *nomi[] = {"misura", "attesa", "corrente", "prima-flush", "dopo-flush"};
++    static int si[5], no[5], attivo = -1;
++    static SEL s;
++
++    if (attivo < 0)
++    {
++        s = NSSelectorFromString(@"currentState");
++        attivo = getenv("HMF_CONTA") && [CATransaction respondsToSelector:s];
++        if (getenv("HMF_CONTA")) fprintf(stderr, "HMF stato leggibile: %d\n", attivo);
++    }
++    if (!attivo || [NSThread isMainThread]) return;
++    int stato = ((int (*)(id, SEL))[CATransaction methodForSelector:s])([CATransaction class], s);
++    int n = stato ? ++si[dove] : ++no[dove];
++    if (!(n & (n - 1))) fprintf(stderr, "HMF %s: stato %d, aperte %d, chiuse %d\n", nomi[dove], stato, si[dove], no[dove]);
++}
++
+ /***********************************************************************
+  *              OnMainThread
+  *
+@@ -498,6 +526,15 @@ void OnMainThread(dispatch_block_t block)
+     dispatch_semaphore_t semaphore = NULL;
+     __block BOOL finished;
+ 
++    if ([NSThread isMainThread])
++    {
++        block();
++        return;
++    }
++
++    hmf_conta(1);
++    if (hmf_mac() & 1) [CATransaction flush];
++
+     if (!queue)
+     {
+         semaphore = dispatch_semaphore_create(0);
+diff --git a/dlls/winemac.drv/cocoa_opengl.m b/dlls/winemac.drv/cocoa_opengl.m
+index c15aefe..3f04646 100644
+--- a/dlls/winemac.drv/cocoa_opengl.m
++++ b/dlls/winemac.drv/cocoa_opengl.m
+@@ -25,6 +25,10 @@
+ 
+ #include "cocoa_app.h"
+ #include "cocoa_event.h"
++#import <QuartzCore/QuartzCore.h>
++
++extern int hmf_mac(void);
++extern void hmf_conta(int);
+ 
+ #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
+ 
+@@ -134,6 +138,18 @@ - (void) wine_updateBackingSize:(const CGSize*)size
+         }
+     }
+ 
++    - (BOOL) wine_backingSizeIsCurrent:(const CGSize*)size
++    {
++        GLint enabled;
++        int view_backing[2];
++
++        if (size->width == 0 || size->height == 0) return YES;
++        if (backing_size[0] != (GLint)size->width || backing_size[1] != (GLint)size->height) return NO;
++        if (CGLIsEnabled(self.CGLContextObj, kCGLCESurfaceBackingSize, &enabled) != kCGLNoError || !enabled) return NO;
++        return !macdrv_get_view_backing_size((WineContentView *)self.view, view_backing) ||
++               (view_backing[0] == backing_size[0] && view_backing[1] == backing_size[1]);
++    }
++
+     - (void) setView:(NSView*)newView
+     {
+         NSView* oldView = [self view];
+@@ -226,12 +242,10 @@ void macdrv_dispose_opengl_context(WineOpenGLContext *context)
+ /***********************************************************************
+  *              macdrv_make_context_current
+  */
+-void macdrv_make_context_current(WineOpenGLContext *context, WineContentView *view, CGRect r)
++static void attach_context_to_view(WineOpenGLContext *context, WineContentView *view, CGRect r)
+ {
+ @autoreleasepool
+ {
+-    if (context && view)
+-    {
+         if (view == (WineContentView *)[context view] || view == (WineContentView *)[context latentView])
+         {
+             [context wine_updateBackingSize:&r.size];
+@@ -261,8 +275,24 @@ void macdrv_make_context_current(WineOpenGLContext *context, WineContentView *vi
+                 [context setLatentView:(NSView *)view];
+             }
+         }
++}
++}
++
++void macdrv_make_context_current(WineOpenGLContext *context, WineContentView *view, CGRect r)
++{
++@autoreleasepool
++{
++    if (context && view)
++    {
++        if (!(hmf_mac() & 4)) attach_context_to_view(context, view, r);
++        else if (context.needsUpdate || (view != (WineContentView *)[context view] && view != (WineContentView *)[context latentView]) ||
++                 ![context wine_backingSizeIsCurrent:&r.size])
++            OnMainThread(^{ attach_context_to_view(context, view, r); });
+ 
++        hmf_conta(0);
+         [context makeCurrentContext];
++        hmf_conta(2);
++        if ((hmf_mac() & 2) && ![NSThread isMainThread]) [CATransaction flush];
+     }
+     else
+     {
+@@ -288,6 +318,11 @@ void macdrv_update_opengl_context(WineOpenGLContext *context)
+ {
+ @autoreleasepool
+ {
++    if (context.needsUpdate && (hmf_mac() & 4) && ![NSThread isMainThread])
++    {
++        OnMainThread(^{ macdrv_update_opengl_context(context); });
++        return;
++    }
+     if (context.needsUpdate)
+     {
+         BOOL reattach = context.needsReattach;
+@@ -328,6 +363,9 @@ void macdrv_flush_opengl_context(WineOpenGLContext *context)
+ @autoreleasepool
+ {
+     macdrv_update_opengl_context(context);
++    hmf_conta(3);
+     [context flushBuffer];
++    hmf_conta(4);
++    if ((hmf_mac() & 2) && ![NSThread isMainThread]) [CATransaction flush];
+ }
+ }
