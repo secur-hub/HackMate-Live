@@ -3,7 +3,7 @@
 # disco della prova. Tutto sulla console (seriale), righe HMLB85. Niente numeri di serie né indirizzi della scheda.
 riapri() { exec >/dev/console 2>&1; }
 riapri
-p() { while IFS= read -r l; do printf 'HMLB85 %s %.230s\n' "$1" "$l"; done; }
+p() { while IFS= read -r l || [ -n "$l" ]; do printf 'HMLB85 %s %.230s\n' "$1" "$l"; done; }
 pulito() { grep -v -i -E 'ether |lladdr|MACAddress|Serial|UUID'; }
 dall() { /bin/ps -o etime= -p 1 2>/dev/null | awk -F'[-:]' '{n=NF; s=$n+60*$(n-1); if (n>=3) s+=3600*$(n-2); print s}'; }
 fermo() { # fermo SECONDI COMANDO...

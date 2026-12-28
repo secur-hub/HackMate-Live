@@ -200,7 +200,8 @@ class FourDisks(tha.Base):
             disk("sdb", 250 * GB, part("sdb1", GB // 5, "vfat", "EFI"), part("sdb2", 240 * GB, "apfs")),
             disk("sdc", 500 * GB, part("sdc1", GB // 10, "vfat")),           # solo la partizione di avvio di Windows
             disk("sdd", 1000 * GB, part("sdd1", 1000 * GB, "ntfs", "Dati")),
-            disk("sde", 1000 * GB)]}
+            disk("sde", 1000 * GB),
+            disk("sdf", 1000 * GB, part("sdf1", 1000 * GB, "BitLocker"))]}
 
     def _run(self, cmd, timeout=15, input_text=None):
         if cmd[0] == "lsblk":
@@ -226,6 +227,8 @@ class FourDisks(tha.Base):
         self.assertEqual((by["sdd"]["boots"], by["sdd"]["windows"]), ([], True))
         self.assertEqual((by["sde"]["boots"], by["sde"]["windows"], by["sde"]["contents"]), ([], False, []))
         self.assertIn("(OpenCore)", by["sdb"]["contents"][0])
+        self.assertTrue(by["sdf"]["windows"], "a data disk locked by BitLocker is Windows' too")
+        self.assertIn("BitLocker", by["sdf"]["contents"][0])
 
     def test_looking_never_writes(self):
         self.targets()
@@ -241,6 +244,43 @@ class FourDisks(tha.Base):
 
     def test_other_opencore_loaders_are_named_after_installing(self):
         self.assertEqual(hana.opencore_disks(), ["/dev/sdb (Disco sdb)"])
+
+
+class ChosenDisk(unittest.TestCase):
+    """«scrivi» ricontrolla modello e misura subito prima di scrivere: sdb può essere diventato un altro disco."""
+
+    def check(self, size: str, model: str) -> subprocess.CompletedProcess:
+        text = (LIB / "anathema/costruisci-in-alpine.sh").read_text(encoding="utf-8")
+        body = re.search(r"^\tdisco_giusto\(\) \{.*?^\t\}", text, re.S | re.M).group(0)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "model").write_bytes(b"Disco  Finto 1TB \n")
+            script = ("set -e\nblockdev() { echo 1000; }\nDEV=/dev/sdz\n"
+                      + body.replace('"/sys/block/${DEV##*/}/device/model"', "model") + "\ndisco_giusto\n")
+            (Path(tmp) / "prova.sh").write_bytes(script.encode())
+            return subprocess.run(["bash", "prova.sh"], cwd=tmp, capture_output=True, text=True, encoding="utf-8",
+                                  env=dict(os.environ, HML_DISCO_MISURA=size, HML_DISCO_MODELLO=model))
+
+    def test_same_disk(self):
+        out = self.check("1000", "Disco Finto 1TB")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+    def test_another_disk_is_not_written(self):
+        for size, model in (("2000", "Disco Finto 1TB"), ("1000", "Un altro"), ("1000", "")):
+            out = self.check(size, model)
+            self.assertNotEqual(out.returncode, 0, (size, model))
+            self.assertIn("Non è stato scritto niente", out.stdout)
+
+    def test_the_check_comes_right_before_writing(self):
+        text = (LIB / "anathema/costruisci-in-alpine.sh").read_text(encoding="utf-8")
+        self.assertLess(text.index("passo usb-controllo disco_giusto || exit 2"), text.index("passo usb-disco qemu-img"))
+        between = text[text.index("passo usb-controllo disco_giusto"):text.index("passo usb-disco qemu-img")]
+        self.assertNotIn("passo ", between[10:], "nothing slow in between")
+
+    def test_the_guide_passes_model_and_size(self):
+        saved, hana.hs.read = hana.hs.read, lambda p, *a: "Disco  Finto 1TB \n" if str(p).endswith("model") else ""
+        self.addCleanup(setattr, hana.hs, "read", saved)
+        self.assertEqual(hana.disk_identity({"name": "sdz", "size": 1000}),
+                         {"HML_DISCO_MISURA": "1000", "HML_DISCO_MODELLO": "Disco Finto 1TB"})
 
 
 if __name__ == "__main__":

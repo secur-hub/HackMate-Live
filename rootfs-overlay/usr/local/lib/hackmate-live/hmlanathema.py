@@ -73,7 +73,7 @@ FS_OK = {"ext4": "ext4", "ext3": "ext3", "ext2": "ext2", "xfs": "xfs", "btrfs": 
 # Opzioni di montaggio in scrittura: con ntfs3 un file nuovo è sparso solo con "sparse", altrimenti
 # allungarlo scrive davvero tutti gli zeri (110 GB: visto in prova).
 RW_OPTIONS = {"ntfs": "rw,sparse"}
-FS_NAMES = {"ntfs": "NTFS (Windows)", "exfat": "exFAT", "ext4": "Linux ext4", "ext3": "Linux ext3",
+FS_NAMES = {"ntfs": "NTFS (Windows)", "bitlocker": "BitLocker (Windows)", "exfat": "exFAT", "ext4": "Linux ext4", "ext3": "Linux ext3",
             "ext2": "Linux ext2", "xfs": "Linux XFS", "btrfs": "Linux Btrfs"}
 PACKAGES = ["alpine-base", "bash"]
 APK_ETC = Path(os.environ.get("HML_APK_ETC", "/etc/apk"))   # chiavi e repository di Alpine della live
@@ -813,7 +813,7 @@ def install_targets() -> list[dict]:
         items, windows, mounted, boots, unknown = [], False, "", [], False
         for p in parts:
             fs = (p.get("fstype") or "").lower()
-            windows = windows or fs == "ntfs"
+            windows = windows or fs in ("ntfs", "bitlocker")   # un disco dati cifrato è comunque di Windows
             mounted = mounted or (p.get("mountpoint") or "")
             what = FS_NAMES.get(fs, fs.upper() if fs else L("senza file system", "no file system"))
             inside = []
@@ -1212,6 +1212,13 @@ def args_cpus(args: str) -> str:
 
 
 def args_with_cpus(args: str, value: str) -> str:
+def disk_identity(d: dict) -> dict:
+    """Modello e misura del disco scelto, per lo script: prima di scrivere controlla che dietro lo stesso nome ci sia
+    ancora quel disco. Il modello si legge da /sys, come fa lo script (quello di lsblk può essere più lungo)."""
+    model = hs.read(f"/sys/block/{d['name']}/device/model")
+    return {"HML_DISCO_MISURA": str(d["size"]), "HML_DISCO_MODELLO": " ".join(model.split())}
+
+
     """La stessa riga con cpus= secondo value ('1', un numero o 'tutti'), come xargs_cpu() nello script."""
     put = f"cpus={int(value)}" if value.isdigit() and int(value) else ""
     out = []

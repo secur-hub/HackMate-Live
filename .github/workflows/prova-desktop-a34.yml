@@ -177,7 +177,9 @@ jobs:
           mapfile -t V < /work/variabili
           fase "${V[@]}" bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt"
           truncate -s 64G /work/mac.raw; D=$(sudo losetup --find --show /work/mac.raw); echo "D=$D" >> "$GITHUB_ENV"
-          fase HML_CPUS=1 bash /hml/costruisci-in-alpine.sh scrivi "$D"
+          # come la guida: modello e misura del disco scelto (il disco finto non ha modello), ricontrollati prima di scrivere
+          fase HML_CPUS=1 HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
+          sudo grep usb-controllo "$A/work/logs/riepilogo.txt"; sudo cat "$A/work/m27/scritto.txt"
           echo "== partizione EFI"; export MTOOLS_SKIP_CHECK=1; sudo mdir -i "$D@@20480" ::/anathema | tail -20
           echo "usbmap.txt: $(sudo mcopy -n -i "$D@@20480" ::/anathema/usbmap.txt -)"
           sudo mcopy -n -i "$D@@20480" ::/anathema/usbmap.txt - | grep -qx '8086:8c31 1,2,3,4,5,6,7,9=usb3,10=usb3,11=usb3,12=usb3,16=usb3,17=usb3,20=usb3,21=usb3'

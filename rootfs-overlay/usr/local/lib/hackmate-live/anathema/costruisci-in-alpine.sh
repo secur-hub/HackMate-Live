@@ -408,6 +408,16 @@ if [ "$FASE" = scrivi ]; then
 	need=$(qemu-img info --output=json "$DISK" | python3 -c 'import json,sys; print(json.load(sys.stdin)["virtual-size"])')
 	have=$(blockdev --getsize64 "$DEV")
 	[ "$have" -ge "$need" ] || { echo "$DEV è troppo piccolo: servono $need byte, ne ha $have"; exit 2; }
+	disco_giusto() {  # quello che l'utente ha visto e confermato: un nome (sdb) può passare a un altro disco
+		local m s
+		s=$(blockdev --getsize64 "$DEV") || return 1
+		m=$(cat "/sys/block/${DEV##*/}/device/model" 2>/dev/null | tr -s ' \t\n' ' ' | sed 's/^ //; s/ $//')
+		if [ "$s" = "$HML_DISCO_MISURA" ] && [ "$m" = "${HML_DISCO_MODELLO:-}" ]; then echo "$DEV: è il disco scelto"; return 0; fi
+		echo "$DEV non è più il disco scelto: atteso «${HML_DISCO_MODELLO:-}» da $HML_DISCO_MISURA byte, trovato «$m» da $s."
+		echo "Non è stato scritto niente: torna alla guida e scegli di nuovo il disco."; return 1
+	}
+	if [ -n "${HML_DISCO_MISURA:-}" ]; then passo usb-controllo disco_giusto || exit 2; fi   # subito prima di scrivere
+	gl_scritto=0; rm -f "$M/scritto.txt"
 	passo usb-disco qemu-img convert -p -O raw "$DISK" "$DEV"
 	passo usb-gpt bash -c "sgdisk -e '$DEV' && sync && blockdev --rereadpt '$DEV' || true"
 	rm -rf "$W/esp" && mkdir -p "$W/esp"
