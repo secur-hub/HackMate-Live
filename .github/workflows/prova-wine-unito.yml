@@ -20,7 +20,7 @@ env:
   CORRETTI_DA: "52180759041"      # arrack-wine-corretto e arrack-dxmt-corretto
   VELOCE_DA: "52230743814"        # arrack-wine-veloce, il motore veloce da solo
   GH_TOKEN: "${{ github.token }}"
-  UNITO_DA: "0"                   # il giro da cui si prende il motore per macOS 27
+  UNITO_DA: "52247781528"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
 
 jobs:
   costruisci:
@@ -29,7 +29,13 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: Il motore già costruito, senza rifarlo
+        if: contains(github.event.head_commit.message, 'motore già pronto')
+        run: |
+          gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n wine-unito -D uscita; gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n programmi-prove
+          (cd uscita && shasum -a 256 -c SHA256.txt > ../somme.txt) || { grep -v ': OK' somme.txt; exit 1; }; echo "motore del giro $UNITO_DA, $(wc -l < somme.txt) file uguali"
       - name: Arrack, Wine originale, DXMT, compilatore Windows e pezzi degli altri rami
+        if: "!contains(github.event.head_commit.message, 'motore già pronto')"
         run: |
           for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done
           git -C arrack checkout -q "$ARRACK_REV"; (cd arrack && bin/fetch-components)
@@ -37,6 +43,7 @@ jobs:
           gh run download "$CORRETTI_DA" -R "$GITHUB_REPOSITORY" -n arrack-dxmt-corretto -D dxmt
           brew list bison >/dev/null 2>&1 || brew install -q bison
       - name: Il motore
+        if: "!contains(github.event.head_commit.message, 'motore già pronto')"
         run: bash tools/wine-unito/compila.sh arrack altri dxmt uscita
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -45,6 +52,7 @@ jobs:
         if: always()
         with: { name: wine-unito, path: uscita, retention-days: 60, if-no-files-found: ignore }
       - name: Programmi di prova
+        if: "!contains(github.event.head_commit.message, 'motore già pronto')"
         run: |
           mkdir prove; M=$PWD/arrack/deps-unito/mingw/bin; F=altri/wine-finestre
           for a in x86_64:64 i686:32; do
@@ -97,8 +105,11 @@ jobs:
           for b in 64 32; do
             entro 60 "$R/bin/wine" prove/prove$b.exe 00-livello-direct3d > giochi-$b.txt 2>&1 < /dev/null || true; "$R/bin/wineserver" -k || true
             entro 60 bash unito/office.sh "$R" "$WINEPREFIX" prove/prove$b.exe 00-livello-direct3d > office-$b.txt 2>&1 < /dev/null || true; "$R/bin/wineserver" -k || true
-            for m in giochi office; do echo "$m, $b bit: $(grep -aoiE '(winemetal|wined3d|d3d11|dxgi)\.dll' $m-$b.txt | tr 'A-Z' 'a-z' | sort -u | tr '\n' ' ')"; done
-            grep -aqi 'winemetal.dll' giochi-$b.txt && ! grep -aqi 'wined3d.dll' giochi-$b.txt || e=1
+            for m in giochi office; do
+              echo "$m, $b bit: $(grep -aoiE '(winemetal|wined3d|d3d11|dxgi|d3dcompiler_47)\.dll' $m-$b.txt | tr 'A-Z' 'a-z' | sort -u | tr '\n' ' ')"; grep -a 'livello Direct3D' $m-$b.txt || true
+            done
+            # wined3d c'è anche con DXMT: la caricano d2d1 e d3dcompiler_47. Decide winemetal, che c'è solo con DXMT.
+            grep -aqi 'winemetal.dll' giochi-$b.txt || e=1
             grep -aqi 'wined3d.dll' office-$b.txt && ! grep -aqi 'winemetal.dll' office-$b.txt || e=1
           done; exit $e
       - uses: actions/upload-artifact@v4
@@ -176,7 +187,8 @@ jobs:
           for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
           (cd arrack && bin/fetch-components && mkdir -p engine/wine && tar xf downloads/wine-devel-*.tar.xz -C engine/wine)
           gh run download "$VELOCE_DA" -R "$GITHUB_REPOSITORY" -n arrack-wine-veloce -D veloce-pezzi
-          bash altri/wine-finestre/motore.sh arrack "$PWD/veloce" veloce-pezzi; bash altri/wine-finestre/motore.sh arrack "$PWD/unito" unito-pezzi/motore
+          bash altri/wine-finestre/motore.sh arrack "$PWD/veloce" veloce-pezzi; mv unito-pezzi/motore/lib/wine-wined3d w3d
+          bash altri/wine-finestre/motore.sh arrack "$PWD/unito" unito-pezzi/motore; cp -R w3d unito/lib/wine-wined3d
       - name: Punti visti da fuori, 64 bit
         run: |
           export WINEDLLPATH_FIRST="$PWD/unito/lib/wine-wined3d"
@@ -209,10 +221,10 @@ jobs:
         with: { name: wine-unito, path: unito }
       - name: Motori e cartella Windows pronta
         run: |
-          mkdir motori; mv unito/motore motori/unito
+          mkdir motori; mv unito/motore motori/unito; mv motori/unito/lib/wine-wined3d w3d
           gh run download "$CORRETTI_DA" -R "$GITHUB_REPOSITORY" -n arrack-wine-corretto -D motori/arrack
           gh run download "$VELOCE_DA" -R "$GITHUB_REPOSITORY" -n arrack-wine-veloce -D motori/veloce
-          PRONTI=arrack bash tools/arrack-velocita/prepara.sh motori
+          PRONTI=arrack bash tools/arrack-velocita/prepara.sh motori; cp -R w3d arrack/banco/unito/lib/wine-wined3d
       - name: Misure
         run: |
           cd arrack; mkdir -p dati; m=(); for d in arrack veloce unito; do m+=("$d=$PWD/banco/$d"); done
