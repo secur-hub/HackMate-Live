@@ -12,14 +12,20 @@ set -euo pipefail
 QUI=$(cd "$(dirname "$0")" && pwd)
 A=$1; shift
 K=$A/tools/m27/kext/AnathemaAMFI
-if ! grep -q anx_ents_platform_check "$K/devid.c" 2>/dev/null; then
+OPZ=() S=()
+if [ ! -f "$K/devid.c" ]; then
+	echo "  diritti: mancano i sorgenti di AnathemaAMFI ($K), controllo NON fatto"
+	exit 4
+elif grep -q '^int anx_ents_check(' "$K/devid.c"; then      # da installer-v0.1.3: rifiutati anche gli altri diritti riservati
+	OPZ=(-DHML_ENTS_CHECK); S=(--riservati)
+elif ! grep -q anx_ents_platform_check "$K/devid.c"; then
 	echo "  diritti: questa versione di AnathemaAMFI non rifiuta i diritti riservati, nessun controllo"
 	exit 0
 fi
 CC=${CC:-$(command -v cc || command -v clang)}
 G=$(mktemp)
 trap 'rm -f "$G"' EXIT
-"$CC" -O1 -I"$K" -o "$G" "$QUI/giudice.c" "$K/devid.c" "$K/trustcache.c"
-S=(); [ "${HML_DIRITTI_SEVERO:-0}" = 1 ] && S=(--severo)
+"$CC" -O1 "${OPZ[@]}" -I"$K" -o "$G" "$QUI/giudice.c" "$K/devid.c" "$K/trustcache.c"
+[ "${HML_DIRITTI_SEVERO:-0}" = 1 ] && S+=(--severo)
 [ -n "${HML_DIRITTI_VOCI:-}" ] && S+=(--voci "$HML_DIRITTI_VOCI")
 python3 -I "$QUI/../diritti-amfi.py" --giudice "$G" "${S[@]}" "$@" | sed 's/^/  /'

@@ -10,7 +10,7 @@
  * lista integra): è il caso del main nuovo, e l'unico in cui il controllo agisce.
  * Scrive una riga «esito<TAB>chiave»: lista, nessuno, ammessi, rifiutato. Esce con 1 se rifiutato.
  *
- * Si compila così (A = cartella di Anathema):
+ * Si compila così (A = cartella di Anathema; da installer-v0.1.3 con -DHML_ENTS_CHECK, come fa controlla.sh):
  *     cc -O1 -I$A/tools/m27/kext/AnathemaAMFI -o giudice giudice.c $A/tools/m27/kext/AnathemaAMFI/devid.c \
  *        $A/tools/m27/kext/AnathemaAMFI/trustcache.c
  */
@@ -72,8 +72,13 @@ int main(int argc, char **argv)
 	/* anx_platform_keys_attach */
 	if (!anx_devid_has_ents(sb, n)) { printf("nessuno\t\n"); return 0; }
 	if (!(w = malloc(anx_devid_work_size()))) return 2;
+#ifdef HML_ENTS_CHECK      /* da installer-v0.1.3 (anx_other_code_attach): rifiutati anche gli altri diritti riservati, tranne con
+                          * un certificato di sviluppatore che li permette: i nostri pezzi non ne hanno, si suppone di no */
+	v = anx_ents_check(sb, n, w, chiave);
+#else
 	v = anx_ents_platform_check(sb, n, w, chiave);
+#endif
 	if (v == ANX_DV_OK) { printf("ammessi\t\n"); return 0; }
-	printf("rifiutato\t%s\n", v == ANX_DV_ENT_PLATFORM ? chiave : anx_devid_reason(v));
+	printf("rifiutato\t%s\n", v == ANX_DV_ENT_PLATFORM || v == ANX_DV_ENT_PROFILE ? chiave : anx_devid_reason(v));
 	return 1;
 }
