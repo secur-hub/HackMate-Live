@@ -25,7 +25,7 @@ pile() { # NOME PROGRAMMA
 }
 una() { # NOME PROGRAMMA ARGOMENTO SECONDI_PRIMA_DELLE_PILE MASSIMO [variabili...]
     local n=$1 g=$2 a=$3 prima=$4 max=$5 f="$R/$1.txt" p t0 s prese= e; shift 5; t0=$(adesso); : > "$f"
-    env DYLD_INSERT_LIBRARIES="$W/opengl-processore.dylib" ${1:+"$@"} "$W/motore/bin/wine" "$W/$g" "$a" > "$f" 2> "$R/$n.log" < /dev/null & p=$!
+    env DYLD_INSERT_LIBRARIES="$W/opengl-processore.dylib:$W/traccia.dylib" ${1:+"$@"} "$W/motore/bin/wine" "$W/$g" "$a" > "$f" 2> "$R/$n.log" < /dev/null & p=$!
     while kill -0 $p 2>/dev/null; do
         sleep 1; s=$(($(adesso) - t0))
         if [ -n "$PILE" ] && [ -z "$prese" ] && { grep -q '^FERMO' "$f" || [ $s -ge "$prima" ]; }; then prese=1; echo "FERMA $n a $s s: $(tr -d '\r' < "$f" | tail -1 | cut -c1-300)"; pile "$n" "$g"; fi
@@ -34,22 +34,22 @@ una() { # NOME PROGRAMMA ARGOMENTO SECONDI_PRIMA_DELLE_PILE MASSIMO [variabili..
     wait $p 2>/dev/null; e=$?; echo "ESITO $n uscita $e in $(($(adesso) - t0)) s${prese:+, pile prese}"
     tr -d '\r' < "$f" | grep -E '^(TEMPI|FERMO|RIPRESO|SCADUTO|ERRORE|Present)|     .*(ms|riga)' | cut -c1-260
     grep -aE 'err:' "$R/$n.log" | sed -E 's/^[0-9a-f]+://; s/0x[0-9a-f]+|[0-9A-F]{8,}/#/g' | sort | uniq -c | sort -rn | cut -c1-190 | head -4
-    s=$(grep -ac 'HML attesa' "$R/$n.log"); [ "$s" = 0 ] || echo "attese scadute: $s"
+    grep -a '^HMLT' "$R/$n.log" | head -45
 }
-# Ogni modo si puo' scrivere MODO:RIMEDIO:VOLTE. RIMEDIO e' il numero HML_MAC di m27/esperimento.patch, oppure «c» per csmt=0;
+# Ogni modo si puo' scrivere MODO:RIMEDIO:VOLTE. RIMEDIO e' il numero passato in HML_MAC a una winemac.so di prova, oppure «c» per csmt=0;
 # con «p» davanti, se si ferma si prendono le pile (e gli si lascia il tempo).
 PILE=1
-if [ -z "$modi" ]; then
-    for n in $(cat "$W/prove.txt"); do una "$n" prove64.exe "$n" 60 150; done
+case " $modi " in *" prove "*|"  ") for n in $(cat "$W/prove.txt"); do una "$n" prove64.exe "$n" 60 150; done; modi=${modi/prove/} ;; esac
+if [ -z "${modi// /}" ]; then
     modi=$(w "$W/blocco.exe" 2>/dev/null < /dev/null | tr -d '\r')
 fi
 for v in $modi; do
-    IFS=: read -r m r q <<< "$v"; r=${r:-p0}; nome=$r; PILE=; subito=1; ferma=8; max=60
+    IFS=: read -r m r q <<< "$v"; r=${r:-p0}; nome=$r; PILE=; subito=1; ferma=8; max=100
     case $r in p*) PILE=1; subito=; ferma=20; max=280; r=${r#p} ;; esac
     if [ "$r" = c ]; then x=WINE_D3D_CONFIG=csmt=0; else x=HML_MAC=$r; fi
     for i in $(seq "${q:-1}"); do una "blocco-$m-$nome-$i" blocco.exe "$m" 260 "$((max + 40))" "$x" HML_FERMO=$ferma HML_MAX=$max ${subito:+HML_SUBITO=1}; done
 done
 "$W/motore/bin/wineserver" -k; 
 # quante volte e' arrivato in fondo ogni modo con ogni rimedio
-for f in "$R"/blocco-*.txt; do n=$(basename "$f" .txt); if grep -q '^FINE' "$f"; then e=ok; elif grep -q '^SCADUTO' "$f"; then e=FERMO; else e=CHIUSO; fi; echo "${n%-*} $e"; done | sort | uniq -c | sed 's/^/CONTA/'
+for f in "$R"/[0-9b]*.txt; do n=$(basename "$f" .txt); case $n in blocco-*) ;; *) continue ;; esac; if grep -q '^FINE' "$f"; then e=ok; elif grep -q '^SCADUTO' "$f"; then e=FERMO; else e=CHIUSO; fi; echo "${n%-*} $e"; done | sort | uniq -c | sed 's/^/CONTA/'
 echo "GIRI FINITI"

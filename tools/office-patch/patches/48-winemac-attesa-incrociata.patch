@@ -1,0 +1,102 @@
+Titolo:  48-winemac-attesa-incrociata
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  In macOS 27 una finestra che cambia misura, o che si mostra, mentre un altro filo ci disegna con OpenGL poteva fermare per sempre il
+  programma. È riprodotto con un programma nostro (blocco.cpp); con Word ed Excel, che si fermavano all'avvio, è da confermare. Il filo di disegno cambiava la misura della superficie, che appartiene a un
+  livello di Core Animation, e poi aspettava il filo principale, fermo a sua volta. Ora quel cambio lo fa il filo principale.
+  La parte da ricompilare è winemac.so, non una DLL.
+
+diff --git a/dlls/winemac.drv/cocoa_opengl.m b/dlls/winemac.drv/cocoa_opengl.m
+index c15aefe85f19eb9f0718644e78d8b62b19fcb039..11042a918f4291f952fda7cd425f6a72028b81aa 100644
+--- a/dlls/winemac.drv/cocoa_opengl.m
++++ b/dlls/winemac.drv/cocoa_opengl.m
+@@ -104,6 +104,30 @@ - (void) wine_updateBackingSize:(const CGSize*)size
+     {
+         GLint enabled;
+ 
++        if (![NSThread isMainThread])
++        {
++            /* The size of the surface belongs to a layer, and Core Animation
++             * keeps the changes a thread makes to layers until the thread
++             * commits them. With some pending here, the main thread stops when
++             * it commits its own, as seen on macOS 27; and this thread is about
++             * to wait for the main thread, in -setView: or below. Neither would
++             * ever go on, so make the change on the main thread. */
++            if (size && (size->width == 0 || size->height == 0))
++                return;
++
++            if (CGLIsEnabled(self.CGLContextObj, kCGLCESurfaceBackingSize, &enabled) != kCGLNoError)
++                enabled = 0;
++
++            if (size && enabled && backing_size[0] == (GLint)size->width && backing_size[1] == (GLint)size->height)
++                [self resetSurfaceIfBackingSizeChanged];
++            else if (!size && !enabled)
++                backing_size[0] = backing_size[1] = 0;
++            else OnMainThread(^{
++                [self wine_updateBackingSize:size];
++            });
++            return;
++        }
++
+         if (size)
+         {
+             if (size->width == 0 || size->height == 0)
+@@ -281,6 +305,19 @@ void macdrv_make_context_current(WineOpenGLContext *context, WineContentView *vi
+ }
+ }
+ 
++/***********************************************************************
++ *              macdrv_clear_opengl_backing_size
++ *
++ * Let the surface of the context follow the size of its view.
++ */
++void macdrv_clear_opengl_backing_size(WineOpenGLContext *context)
++{
++@autoreleasepool
++{
++    [context wine_updateBackingSize:NULL];
++}
++}
++
+ /***********************************************************************
+  *              macdrv_update_opengl_context
+  */
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 221b5fb71f30f9ba5b519966b68ad58d12d61247..4e42afb739db5912ed5e0b5e089f1fbabf839d21 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -534,6 +534,7 @@ extern void macdrv_get_input_source_info(CFDataRef* uchr,CGEventSourceKeyboardTy
+ extern void macdrv_dispose_opengl_context(WineOpenGLContext *context);
+ extern void macdrv_make_context_current(WineOpenGLContext *context, WineContentView *view, CGRect r);
+ extern void macdrv_update_opengl_context(WineOpenGLContext *context);
++extern void macdrv_clear_opengl_backing_size(WineOpenGLContext *context);
+ extern void macdrv_flush_opengl_context(WineOpenGLContext *context);
+ 
+ 
+diff --git a/dlls/winemac.drv/opengl.c b/dlls/winemac.drv/opengl.c
+index 06c5301b6eeabb842b6bae71cac7938eca9f7ec5..29b9ed8c65ab571c7324fa40500f343f454b2d4b 100644
+--- a/dlls/winemac.drv/opengl.c
++++ b/dlls/winemac.drv/opengl.c
+@@ -1140,8 +1140,6 @@ static void macdrv_surface_destroy(struct opengl_drawable *base)
+ 
+ static void macdrv_context_select_drawable(struct macdrv_context *context, struct opengl_drawable *drawable)
+ {
+-    GLint enabled;
+-
+     TRACE("context %p, drawable %s\n", context, debugstr_opengl_drawable(drawable));
+ 
+     if (drawable && drawable->client)
+@@ -1152,8 +1150,7 @@ static void macdrv_context_select_drawable(struct macdrv_context *context, struc
+         return;
+     }
+ 
+-    if (CGLIsEnabled(context->base.host_context, kCGLCESurfaceBackingSize, &enabled) != kCGLNoError) enabled = 0;
+-    if (enabled) CGLDisable(context->base.host_context, kCGLCESurfaceBackingSize);
++    macdrv_clear_opengl_backing_size(context->context);
+     macdrv_make_context_current(context->context, NULL, CGRectNull);
+ }
+ 

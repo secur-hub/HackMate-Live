@@ -121,7 +121,16 @@ static void m_molti() {     // sei fili con il loro dispositivo, creato e distru
     for (int i = 1; i < 7; i++) h[i] = parti([](void *) -> DWORD { sono("altro"); Tempi t = {}; for (int i = 0; i < 6; i++) { double a = ora(); Dis s; dispositivo(s); ID3D11Texture2D *x = tela(s, 700, 400, 0); for (int j = 0; j < 5; j++) { FA("disegno"); riempi(s, x, j); leggi(s, x); } FA("Release"); x->Release(); s.v->Release(); s.p->Release(); s.b->Release(); s.c->Release(); s.d->Release(); segna(t, a); } FA("finito"); scrivi("altro", t); return 0; }, NULL);
     aspetta(h, 7);
 }
-static const struct { const char *n; void (*f)(); } modi[] = {{"letture", m_letture}, {"shader", m_shader}, {"uno", m_uno}, {"uno-attesa", m_uno_attesa}, {"filo", m_filo}, {"filo-attesa", m_filo_attesa}, {"avvio", m_avvio}, {"due", m_due}, {"occupata", m_occupata}, {"muove", m_muove}, {"distrugge", m_distrugge}, {"scambio", m_scambio}, {"molti", m_molti}};
+/* fili che nascono, usano la scheda e finiscono, come quelli di Office: con una finestra e senza */
+static DWORD CALLBACK breve(void *p) {
+    sono("breve"); InterlockedDecrement(&nvoci); Dis s; dispositivo(s); if (!p) { ID3D11Texture2D *t = tela(s, 256, 256, 0); riempi(s, t, 1); leggi(s, t); t->Release(); }
+    else { IDXGISwapChain1 *x = catena(s, (HWND)p); Tempi t = {}; for (int i = 0; i < 3; i++) presenta(s, x, i, 0, t); s.c->ClearState(); x->Release(); }
+    s.v->Release(); s.p->Release(); s.b->Release(); s.c->Release(); s.d->Release(); return 0;
+}
+static void uscite(HWND w) { for (int i = 0; i < 20; i++) { HANDLE h = parti(breve, w); aspetta(&h, 1); CloseHandle(h); FA("giro"); } }
+static void m_uscite() { W1 = finestra(40, 60, 600, 400, TELAIO); smaltisci(); uscite(W1); }
+static void m_uscite_sole() { uscite(NULL); }
+static const struct { const char *n; void (*f)(); } modi[] = {{"letture", m_letture}, {"shader", m_shader}, {"uno", m_uno}, {"uno-attesa", m_uno_attesa}, {"filo", m_filo}, {"filo-attesa", m_filo_attesa}, {"avvio", m_avvio}, {"due", m_due}, {"occupata", m_occupata}, {"muove", m_muove}, {"distrugge", m_distrugge}, {"scambio", m_scambio}, {"molti", m_molti}, {"uscite", m_uscite}, {"uscite-sole", m_uscite_sole}};
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX); QueryPerformanceFrequency(&freq);
     if (argc < 2) { for (auto &m : modi) printf("%s\n", m.n); return 0; }
