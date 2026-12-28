@@ -184,7 +184,7 @@ class NelloScript(unittest.TestCase):
                     'printf "%s\\n" "/a b" "" /c | nel_volume metal messo "$W/r"; echo /d | nel_volume metal cambiato')
             sha = hashlib.sha256(b"ciao").hexdigest()
             subprocess.run(["bash", "-c", prog], check=True)
-            self.assertEqual(Path(w, "m27/nel-volume.txt").read_text(), 
+            self.assertEqual(Path(w, "m27/nel-volume.txt").read_text(),
                              f"metal\tmesso\t{sha}\t/a b\nmetal\tmesso\t{sha}\t/c\nmetal\tcambiato\t\t/d\n")
 
 
