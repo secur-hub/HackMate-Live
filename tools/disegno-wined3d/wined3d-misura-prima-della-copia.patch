@@ -1,0 +1,18 @@
+--- a/dlls/wined3d/swapchain.c
++++ b/dlls/wined3d/swapchain.c
+@@ -665,6 +665,15 @@
+ 
+         wined3d_texture_load_location(back_buffer, 0, context, back_buffer->resource.draw_binding);
+ 
++        /* The window may have been resized since the last frame. win32u only
++         * applies the new size to the drawable in glClear(), glViewport() and
++         * a few other functions. If none was called since, it would do that
++         * in wglSwapBuffers(), after the blit, and drivers which reallocate
++         * the drawable (macOS) would present an empty one. */
++        gl_info->gl_ops.gl.p_glViewport(0, 0, back_buffer->resource.width, back_buffer->resource.height);
++        context->viewport_count = WINED3D_MAX_VIEWPORTS;
++        context_invalidate_state(context, STATE_VIEWPORT);
++
+         swapchain_blit(swapchain, context, src_rect, dst_rect);
+ 
+         if (swapchain->device->context_count > 1)

@@ -1,0 +1,185 @@
+name: prova-disegno-wined3d
+
+# Un fotogramma copiato subito dopo il cambio di misura si perde in macOS 27: qui wined3d fa applicare la misura
+# prima della copia finale. Si compila su Linux e si prova nel simulatore. Nessun file di Apple o Microsoft.
+on:
+  push:
+    branches: [prova/disegno-wined3d]
+    paths: [".github/workflows/prova-disegno-wined3d.yml", "tools/disegno-wined3d/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-disegno-wined3d
+  cancel-in-progress: true
+
+jobs:
+  compila:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env: { PATCH_OFFICE: 1616c10d098683cf4043b24e25c2677a77c7092e }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Attrezzi e sorgente
+        run: |
+          sudo apt-get update -q; sudo apt-get install -qy flex bison > apt.log 2>&1 || { tail -20 apt.log; exit 1; }
+          m=llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz; w=wine-11.23.tar.xz
+          curl -fsSLO --retry 3 https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$m; curl -fsSLO --retry 3 https://dl.winehq.org/wine/source/11.x/$w
+          printf '%s  %s\n' 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be $m b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f $w | sha256sum -c -
+          mkdir mingw; tar xf $m -C mingw --strip-components=1; tar xf $w
+          git fetch -q --depth 1 origin "$PATCH_OFFICE"; git archive FETCH_HEAD tools/office-patch/patches | tar x -C mingw
+      - name: wined3d prima e dopo, a 64 e 32 bit
+        run: |
+          for p in mingw/tools/office-patch/patches/{28,45}-*.patch; do patch -s -d wine-11.23 -p1 --forward < "$p"; done
+          export PATH="$PWD/mingw/bin:$PATH"; mkdir build; cd build
+          CROSSCFLAGS=-O2 ../wine-11.23/configure --enable-archs=i386,x86_64 --disable-tests --without-x --without-gstreamer --without-gnutls --without-sdl \
+            --without-freetype --without-krb5 --without-gssapi > configure.log 2>&1 || { tail -30 configure.log; exit 1; }
+          nomi() { llvm-readobj --coff-exports "$1" | awk '/^ *Name:/{print $2}' | sort -u; }
+          for v in prima dopo; do
+            [ $v = prima ] || patch -d ../wine-11.23 -p1 --forward < ../tools/disegno-wined3d/wined3d-misura-prima-della-copia.patch
+            make -j"$(nproc)" dlls/wined3d/{x86_64,i386}-windows/wined3d.dll > make-$v.log 2>&1 || { grep -E 'error|Error [0-9]' make-$v.log | head -40; exit 1; }
+            grep 'warning:' make-$v.log | sort | uniq -c | head || true
+            for c in x86_64 i386; do mkdir -p ../uscita/$v/$c-windows; cp dlls/wined3d/$c-windows/wined3d.dll ../uscita/$v/$c-windows/; done
+          done
+          cd ..; for c in x86_64 i386; do cmp <(nomi uscita/prima/$c-windows/wined3d.dll) <(nomi uscita/dopo/$c-windows/wined3d.dll); done; sha256sum uscita/*/*/*
+          for a in x86_64:64 i686:32; do ${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -Wall -o uscita/velocita${a#*:}.exe tools/disegno-wined3d/velocita.cpp -ld3d11 -ldxgi -ldxguid -luuid -luser32; done
+      - uses: actions/upload-artifact@v4
+        with: { name: disegno-wined3d, path: uscita, retention-days: 14 }
+
+  macos27:
+    needs: compila
+    strategy:
+      fail-fast: false
+      matrix:     # w: wined3d prima o dopo; r: rimedio di spia.c per winemac; giro e fasi: vedi tools/wine-finestre/m27/utente.sh
+        include:
+          - { nome: copia, w: dopo, r: 4, casi: 300, giro: "copia:50:1", fasi: "", guarda: guarda2.py, arco: x86_64 }
+          - { nome: singolo, w: dopo, r: 4, casi: 300, giro: "singolo:50:1", fasi: "", guarda: guarda2.py, arco: x86_64 }
+          - { nome: copia-senza-winemac, w: dopo, r: 0, casi: 100, giro: "copia:50:1", fasi: "", guarda: guarda2.py, arco: x86_64 }
+          - { nome: blocco, w: dopo, r: 4, casi: 0, giro: "muove:50:10 avvio:50:10 due:50:10 distrugge:50:10 distrugge-subito:50:10 uscite:50:10 uscite-sole:50:10 vista:50:4", fasi: "50", guarda: guarda.py, arco: x86_64 }
+          - { nome: copia-32bit, w: dopo, r: 4, casi: 300, giro: "copia:50:1", fasi: "", guarda: guarda2.py, arco: x86 }
+          - { nome: blocco-32bit, w: dopo, r: 4, casi: 100, giro: "singolo:50:1 muove:50:10 avvio:50:10 due:50:10 distrugge:50:10 distrugge-subito:50:10 uscite:50:10 uscite-sole:50:10", fasi: "", guarda: guarda2.py, arco: x86 }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      COPIA_DA: "51586887077"
+      ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
+      MINUTI: "110"
+      NOSTRI_DA: "52310300464"
+      MOTORE_DA: "52332049149"     # il motore di tools/office-patch, con le sue DLL e le winemac-48, -49 e -50.so
+    steps:
+      - uses: actions/checkout@v4
+      - name: Computer di prova
+        env: { CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}" }
+        run: |
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-), $(nproc) core"; ls -l /dev/kvm
+          if grep -q AuthenticAMD /proc/cpuinfo; then echo "CPU_QEMU=EPYC-Rome,kvm=on" >> "$GITHUB_ENV"
+          else echo "CPU_QEMU=EPYC-Rome,kvm=on,vendor=AuthenticAMD" >> "$GITHUB_ENV"; fi
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+      - name: Attrezzi e copia personale cifrata
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          (sudo apt-get update -qq; sudo apt-get install -y -qq socat gdisk >/dev/null) & a=$!
+          (A=/work/anathema; git init -q "$A"; git -C "$A" remote add origin https://github.com/summythq/anathema
+           for i in 1 2 3; do git -C "$A" fetch -q --depth 1 origin "$ANATHEMA_REV" && break; sleep 20; done; git -C "$A" checkout -q FETCH_HEAD
+           cd "$A" && cargo build -q --release -p anathema-media) > /work/media.log 2>&1 & b=$!
+          for t in 1 2 3; do
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica."; exit 1; }; sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
+          wait $a; wait $b || { tail -30 /work/media.log; exit 1; }
+          ls -lh /work/copia /work/anathema/target/release/anathema-media
+      - name: Disco con macOS 27 (scritto come fa la live, 4 processori)
+        env: { HML_CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}" }
+        run: |
+          set -o pipefail
+          H="$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema"; f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work -v "$H:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f" | tail -4
+          rm -f "$f"
+          truncate -s 40G /work/usb.raw; loop=$(sudo losetup --find --show /work/usb.raw)
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -e HML_CPUS=4 -e HML_DISCO_INTERO=0 -v /work:/work -v "$H:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -12
+          sudo losetup -d "$loop"; sudo rm -rf /work/m27/deb; ls -ls /work/usb.raw
+      - name: Prove nel disco (launchd) e accesso automatico
+        run: |
+          AM="sudo /work/anathema/target/release/anathema-media apfs-edit"; dove=
+          for n in 1 2 3 4 5; do
+            r=$($AM "/work/usb.raw@p$n" 2>&1 || true)
+            if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove="/work/usb.raw@p$n"; break; fi
+          done
+          [ -n "$dove" ] || { echo "::error::nessun volume M27 modificabile"; exit 1; }
+          T=/work/accesso; mkdir -p $T; L=/Library/Preferences/com.apple.loginwindow.plist; Q=tools/wine-finestre/m27
+          $AM "$dove" --volume M27 get $L --out $T/vecchio.plist >/dev/null 2>&1 && v=$T/vecchio.plist || v=-
+          sudo python3 -I tools/arrack-m27/accesso.py /work/m27/credentials $v $T/kcpassword $T/nuovo.plist
+          ops=()
+          for d in /usr/local /usr/local/hml-finestre; do $AM "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || ops+=(mkdir "$d" --mode 755 --owner 0:0); done
+          ops+=(put /usr/local/hml-finestre/prova.sh --from $Q/prova.sh --mode 755 --owner 0:0
+                put /Library/LaunchDaemons/org.hackmate.finestre.plist --from $Q/org.hackmate.finestre.plist --mode 644 --owner 0:0
+                put /etc/kcpassword --from $T/kcpassword --mode 600 --owner 0:0 put $L --from $T/nuovo.plist --mode 644 --owner 0:0)
+          $AM "$dove" --volume M27 "${ops[@]}" | tail -5
+      - name: Disco con Wine
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cd /work; gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n disegno-wined3d -D w; for i in 1 2 3 4 5; do gh run download "$NOSTRI_DA" -R "$GITHUB_REPOSITORY" -n finestre-m27 -D a && gh run download "$MOTORE_DA" -R "$GITHUB_REPOSITORY" -n patch-m27 -D b && break; rm -rf a b; sleep 20; done
+          mkdir q pezzi; tar xzf a/finestre-m27.tar.gz -C q; tar xzf b/patch-m27.tar.gz -C pezzi; rm -rf q/motore q/motore-pfx; mv pezzi/motore q/
+          U=lib/wine/x86_64-unix; cp pezzi/winemac-{48,49,50}.so q/; [ "$(sha256sum q/winemac-*.so | cut -d' ' -f1 | sort -u | wc -l)" = 5 ]; ls q q/motore; sha256sum q/*.so
+          { grep -v '^kill $sveglio' "$GITHUB_WORKSPACE"/tools/wine-finestre/m27/utente.sh; cat "$GITHUB_WORKSPACE"/tools/disegno-wined3d/velocita.sh; } > q/utente.sh; sh -n q/utente.sh
+          cp -R w/prima q/wined3d-prima; cp -R w/dopo q/wined3d-dopo; cp w/velocita*.exe q/
+          for c in x86_64:system32 i386:syswow64; do for d in q/motore/lib/wine/${c%:*}-windows q/motore/template/drive_c/windows/${c#*:}; do ls -l $d/wined3d.dll; cp --remove-destination w/${{ matrix.w }}/${c%:*}-windows/wined3d.dll $d/; done; done
+          echo "${{ matrix.giro }}" > q/giro.txt; echo "${{ matrix.fasi }}" > q/rimedio.txt; echo ${{ matrix.r }} > q/r.txt; echo ${{ matrix.casi }} > q/casi.txt
+          python3 -m venv zig; zig/bin/pip -q install ziglang==0.17.1; Z="zig/bin/python -m ziglang"; N="$GITHUB_WORKSPACE/tools/wine-finestre"
+          $Z cc -target x86_64-macos.13.0 -O1 -dynamiclib -o q/spia.dylib $N/spia.c
+          $Z c++ -target ${{ matrix.arco }}-windows-gnu -std=c++17 -O1 -w -o q/blocco.exe $N/blocco.cpp -ld3d11 -ldxgi -ld3dcompiler_47 -ldxguid -luuid -luser32
+          ls -l q/spia.dylib q/blocco.exe; mkdir pacco; tar czf pacco/finestre-m27.tar.gz --owner=0 --group=0 -C q .; rm -rf a b q pezzi
+          f=/work/pacco/finestre-m27.tar.gz; n=$(stat -c %s "$f"); [ "$n" -lt $((3000 * 1048576)) ]
+          truncate -s 4G /work/wine.raw; sgdisk -n 1:2048:0 -t 1:EF00 /work/wine.raw >/dev/null
+          printf 'HMLFIN1 %s\n' "$n" | dd of=/work/wine.raw bs=1M seek=1 conv=notrunc status=none
+          dd if="$f" of=/work/wine.raw bs=1M seek=2 conv=notrunc status=none; echo "$n byte"
+      - name: Punti visti sullo schermo di macOS 27
+        run: |
+          cd /work; t0=$(date +%s); touch serial.log
+          sudo python3 -I "$GITHUB_WORKSPACE/tools/wine-finestre/m27/${{ matrix.guarda }}" /work/serial.log /work/mon.sock /work 2>&1 | tee punti.txt & g=$!
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
+            apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null; cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
+            exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
+              -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
+              -m 10G -smp 4,sockets=1,cores=4,threads=1 -vga std -serial file:/work/serial.log -nic none \
+              -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+              -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
+              -drive file=wine.raw,format=raw,if=none,id=wine -device usb-storage,bus=xhci.0,port=2,drive=wine' \
+            "$((MINUTI * 60))" "$CPU_QEMU" 2> qemu.log || true
+          sleep 3; sudo pkill -f 'm27/guarda' || true; wait $g || true
+          echo "acceso $(( ($(date +%s) - t0) / 60 )) minuti"; head -5 qemu.log
+      - name: Riepilogo
+        if: always()
+        run: |
+          cd /work 2>/dev/null || exit 0; sudo chmod a+r serial.log 2>/dev/null || exit 0; sudo rm -f f.ppm
+          mkdir -p rapporto; dd if=wine.raw bs=1M skip=3072 count=500 status=none | tar xzf - -C rapporto 2>/dev/null || true
+          grep -aE 'HMLX|HMLB|HMLP|HMLV|HMLO|HML-[a-z0-9]+ HMLR|^HMLR' serial.log | tr -d '\r' | cut -c1-900 | tee righe.txt
+          echo "== panic"; grep -a -m1 -A20 'panic(cpu' serial.log | cut -c1-200 || true
+          cp serial.log qemu.log punti.txt rapporto/ 2>/dev/null || true
+          { echo "### macOS 27, ${{ matrix.nome }}"; echo '```'; grep -v '^SI' punti.txt; grep -v HMLO righe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          grep -aq 'HMLX SPENGERE' serial.log || { echo "::error::le prove non sono arrivate alla fine"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "registri-disegno-wined3d-${{ matrix.nome }}", path: /work/rapporto/, retention-days: 14, if-no-files-found: ignore }
