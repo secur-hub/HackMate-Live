@@ -12,7 +12,7 @@ gira() { echo "== $nome: $*" >> "$r"; "$w" "$prog/$@" >> "$r" 2>> "$reg/$nome.lo
 carico 'appena creato il prefisso'
 ( WINEDEBUG=err+all,fixme+all; export WINEDEBUG; gira prova-minori64.exe altre ); gira prova-minori32.exe altre
 if [ -z "$solo" ]; then
-    "$ws" -w; export WINEDEBUG=err+all,fixme-all,+schedsvc
+    "$ws" -w; export WINEDEBUG=err+all,fixme-all,+schedsvc,+timestamp
     gira prova-minori64.exe prima 'C:\attivita.txt'
     # Finita l'ultima finestra Wine si deve spegnere: il servizio non lo tiene acceso.
     t=$(date +%s); "$ws" -w & a=$!; ( sleep 40; "$ws" -k ) > /dev/null 2>&1 & k=$!; wait $a; t=$(( $(date +%s) - t )); kill $k 2> /dev/null
