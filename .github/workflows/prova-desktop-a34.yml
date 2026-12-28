@@ -128,7 +128,7 @@ jobs:
           done
           LC_ALL=C.UTF-8 7z x -y -p"$CHIAVE" -o/work/chiavetta "/work/arc-$t/hackmate-live-macos27.7z" hackmate-live-macos27.img >/dev/null
           rm -rf /work/arc-*; ls -ls /work/chiavetta; df -h /work | tail -1
-          L=$(sudo losetup -P --find --show /work/chiavetta/hackmate-live-macos27.img); sudo udevadm settle || true
+          L=$(sudo losetup -P --find --show /work/chiavetta/hackmate-live-macos27.img); sudo udevadm settle || true; echo "LC=$L" >> "$GITHUB_ENV"
           P=$(sudo blkid -L HML-MACOS27); echo "partizione $P"; sudo mkdir -p /mnt/m27 && sudo mount "$P" /mnt/m27
           A=/mnt/m27/alpine; echo "A=$A" >> "$GITHUB_ENV"; sudo ls "$A/work/m27/corredo"; df -h /mnt/m27 | tail -1
           sudo mkdir -p "$A/hml"; sudo cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema/. "$A/hml/"
@@ -174,7 +174,7 @@ jobs:
           export MTOOLS_SKIP_CHECK=1; sudo mcopy -n -i "$D@@20480" ::/anathema/usbmap.txt - > /work/u; sed 's/^8086:8c31/1b36:000d/' /work/u >> /work/u2; cat /work/u /work/u2 > /work/usbmap.txt
           sudo mcopy -o -i "$D@@20480" /work/usbmap.txt ::/anathema/usbmap.txt
           sync; sudo losetup -d "$D"
-          sudo umount "$A/sys" "$A/proc"; sudo umount -l "$A/dev"; sudo umount /mnt/m27; sudo losetup -D || true; rm -rf /work/chiavetta /work/tmp; df -h /work | tail -1
+          sudo umount "$A/sys" "$A/proc"; sudo umount -l "$A/dev"; sudo umount /mnt/m27; sudo losetup -d "$LC" || true; rm -rf /work/chiavetta /work/tmp; df -h /work | tail -1
       - name: Gli altri dischi del PC (una vecchia EFI di OpenCore, Windows)
         run: |
           echo "file finto della prova" > /work/finto
