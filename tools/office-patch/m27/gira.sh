@@ -15,38 +15,38 @@ entro() { local t=$1 p i=0; shift; "$@" & p=$!; while kill -0 $p 2>/dev/null; do
 pile() { # NOME PROGRAMMA
     local pid n; pid=$(ps -axo pid=,command= | grep -F "$2" | grep -vE 'grep|bash|/bin/sh|sudo' | awk '{print $1}' | tail -1)
     [ -n "$pid" ] || { echo "PILE $1: processo non trovato"; return; }
-    for n in 1 2; do
+    for n in 1; do
         echo "PILE $1: processo $pid, processore $(ps -o %cpu= -p "$pid" | tr -d ' ')%, tempo $(ps -o time= -p "$pid" | tr -d ' ')"
         echo "$pid" > "$W/chiedi/$1-$n.nuovo"; mv "$W/chiedi/$1-$n.nuovo" "$W/chiedi/$1-$n.pid"
-        for _ in $(seq 60); do [ -f "$W/chiedi/$1-$n.fatto" ] && break; sleep 1; done
-        [ -f "$W/chiedi/$1-$n.txt" ] && cp "$W/chiedi/$1-$n.txt" "$R/pila-$1-$n.txt"; sleep 8
+        for _ in $(seq 170); do [ -f "$W/chiedi/$1-$n.fatto" ] && break; sleep 1; done
+        [ -f "$W/chiedi/$1-$n.txt" ] && cp "$W/chiedi/$1-$n.txt" "$R/pila-$1-$n.txt"
     done
-    printf 'info process\nquit\n' > "$W/c.txt"; entro 40 w winedbg --file "Z:$W/c.txt" > "$W/processi.txt" 2>/dev/null < /dev/null
-    n=$(tr -d '\r' < "$W/processi.txt" | grep -F "$2" | grep -oE '[0-9a-f]{8}' | head -1)
-    [ -n "$n" ] || { echo "PILE $1: winedbg non lo trova"; return; }
-    printf 'attach 0x%s\ninfo share\nbt all\ndetach\nquit\n' "$n" > "$W/c.txt"; entro 90 w winedbg --file "Z:$W/c.txt" > "$R/winedbg-$1.txt" 2>&1 < /dev/null
-    # che cosa stanno facendo i fili, in breve
-    sed -n '/Backtrace\|^=>\|^  *[0-9]* 0x/p' "$R/winedbg-$1.txt" | tr -d '\r' | cut -c1-150 | awk '/Backtrace/{n=0} n++<9' | head -120 | sed 's/^/DBG /'
-    [ ! -f "$R/pila-$1-1.txt" ] || head -170 "$R/pila-$1-1.txt" | sed 's/^/MAC /'
+    [ ! -f "$R/pila-$1-1.txt" ] || head -230 "$R/pila-$1-1.txt" | sed 's/^/MAC /'
 }
-una() { # NOME PROGRAMMA ARGOMENTO SECONDI_PRIMA_DELLE_PILE MASSIMO [variabile]
-    local f="$R/$1.txt" p t0 s prese= e; t0=$(adesso); : > "$f"
-    env DYLD_INSERT_LIBRARIES="$W/opengl-processore.dylib" ${6:+"$6"} "$W/motore/bin/wine" "$W/$2" "$3" > "$f" 2> "$R/$1.log" < /dev/null & p=$!
+una() { # NOME PROGRAMMA ARGOMENTO SECONDI_PRIMA_DELLE_PILE MASSIMO [variabili...]
+    local n=$1 g=$2 a=$3 prima=$4 max=$5 f="$R/$1.txt" p t0 s prese= e; shift 5; t0=$(adesso); : > "$f"
+    env DYLD_INSERT_LIBRARIES="$W/opengl-processore.dylib" ${1:+"$@"} "$W/motore/bin/wine" "$W/$g" "$a" > "$f" 2> "$R/$n.log" < /dev/null & p=$!
     while kill -0 $p 2>/dev/null; do
         sleep 1; s=$(($(adesso) - t0))
-        if [ -z "$prese" ] && { grep -q '^FERMO' "$f" || [ $s -ge "$4" ]; }; then prese=1; echo "FERMA $1 a $s s: $(tr -d '\r' < "$f" | tail -1 | cut -c1-300)"; pile "$1" "$2"; fi
-        [ $s -lt "$5" ] || { echo "CHIUSA $1 dopo $s s"; "$W/motore/bin/wineserver" -k; sleep 2; kill -9 $p 2>/dev/null; break; }
+        if [ -n "$PILE" ] && [ -z "$prese" ] && { grep -q '^FERMO' "$f" || [ $s -ge "$prima" ]; }; then prese=1; echo "FERMA $n a $s s: $(tr -d '\r' < "$f" | tail -1 | cut -c1-300)"; pile "$n" "$g"; fi
+        [ $s -lt "$max" ] || { echo "CHIUSA $n dopo $s s"; "$W/motore/bin/wineserver" -k; sleep 2; kill -9 $p 2>/dev/null; break; }
     done
-    wait $p 2>/dev/null; e=$?; echo "ESITO $1 uscita $e in $(($(adesso) - t0)) s${prese:+, pile prese}"
-    tr -d '\r' < "$f" | grep -E '^(TEMPI|FERMO|RIPRESO|SCADUTO|FINE|ERRORE|Present)|     .*(ms|riga)' | cut -c1-260
-    grep -aE 'err:' "$R/$1.log" | sed -E 's/^[0-9a-f]+://; s/0x[0-9a-f]+|[0-9A-F]{8,}/#/g' | sort | uniq -c | sort -rn | cut -c1-190 | head -4
-    [ -z "$prese" ]
+    wait $p 2>/dev/null; e=$?; echo "ESITO $n uscita $e in $(($(adesso) - t0)) s${prese:+, pile prese}"
+    tr -d '\r' < "$f" | grep -E '^(TEMPI|FERMO|RIPRESO|SCADUTO|ERRORE|Present)|     .*(ms|riga)' | cut -c1-260
+    grep -aE 'err:' "$R/$n.log" | sed -E 's/^[0-9a-f]+://; s/0x[0-9a-f]+|[0-9A-F]{8,}/#/g' | sort | uniq -c | sort -rn | cut -c1-190 | head -4
+    s=$(grep -ac 'HML attesa' "$R/$n.log"); [ "$s" = 0 ] || echo "attese scadute: $s"
 }
+# Ogni modo si puo' scrivere MODO:RIMEDIO:VOLTE. RIMEDIO e' il numero HML_MAC di m27/esperimento.patch, oppure «c» per csmt=0;
+# con «p» davanti, se si ferma si prendono le pile (e gli si lascia il tempo).
+PILE=1
 if [ -z "$modi" ]; then
     for n in $(cat "$W/prove.txt"); do una "$n" prove64.exe "$n" 60 150; done
     modi=$(w "$W/blocco.exe" 2>/dev/null < /dev/null | tr -d '\r')
 fi
-for m in $modi; do
-    una "blocco-$m" blocco.exe "$m" 260 280 || una "blocco-$m-csmt0" blocco.exe "$m" 260 280 WINED3D_CONFIG=csmt=0 || true
+for v in $modi; do
+    IFS=: read -r m r q <<< "$v"; r=${r:-p0}; PILE=; ferma=8; max=45
+    case $r in p*) PILE=1; ferma=20; max=280; r=${r#p} ;; esac
+    if [ "$r" = c ]; then x=WINE_D3D_CONFIG=csmt=0; else x=HML_MAC=$r; fi
+    for i in $(seq "${q:-1}"); do una "blocco-$m-$r-$i" blocco.exe "$m" 260 "$((max + 40))" "$x" HML_FERMO=$ferma HML_MAX=$max; done
 done
 "$W/motore/bin/wineserver" -k; echo "GIRI FINITI"

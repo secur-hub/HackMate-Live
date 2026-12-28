@@ -1,0 +1,120 @@
+diff --git a/dlls/winemac.drv/cocoa_event.m b/dlls/winemac.drv/cocoa_event.m
+index 7a8ccff..1a784de 100644
+--- a/dlls/winemac.drv/cocoa_event.m
++++ b/dlls/winemac.drv/cocoa_event.m
+@@ -546,6 +546,40 @@ void OnMainThread(dispatch_block_t block)
+ }
+ 
+ 
++/* esperimento: HML_MAC e' una somma di rimedi da mettere a confronto */
++int hml_mac(void)
++{
++    static int v = -1;
++    if (v < 0) v = getenv("HML_MAC") ? atoi(getenv("HML_MAC")) : 0;
++    return v;
++}
++
++void OnMainThreadGL(dispatch_block_t block)
++{
++@autoreleasepool
++{
++    dispatch_semaphore_t semaphore;
++    static int scaduti;
++
++    if (!(hml_mac() & 1) || [[NSThread currentThread] threadDictionary][WineEventQueueThreadDictionaryKey])
++    {
++        OnMainThread(block);
++        return;
++    }
++    semaphore = dispatch_semaphore_create(0);
++    dispatch_retain(semaphore);
++    OnMainThreadAsync(^{
++        block();
++        dispatch_semaphore_signal(semaphore);
++        dispatch_release(semaphore);
++    });
++    if (dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC)))
++        fprintf(stderr, "HML attesa scaduta %d\n", ++scaduti);
++    dispatch_release(semaphore);
++}
++}
++
++
+ /***********************************************************************
+  *              macdrv_create_event_queue
+  *
+diff --git a/dlls/winemac.drv/cocoa_opengl.m b/dlls/winemac.drv/cocoa_opengl.m
+index c15aefe..460805c 100644
+--- a/dlls/winemac.drv/cocoa_opengl.m
++++ b/dlls/winemac.drv/cocoa_opengl.m
+@@ -25,10 +25,15 @@
+ 
+ #include "cocoa_app.h"
+ #include "cocoa_event.h"
++#import <QuartzCore/QuartzCore.h>
++#include <dlfcn.h>
+ 
+ #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
+ 
+ 
++extern int hml_mac(void);
++extern void OnMainThreadGL(dispatch_block_t block);
++
+ @interface WineOpenGLContext ()
+ @property (retain, nonatomic) NSView* latentView;
+ @property (nullable, weak) NSView *view;    /* redeclare this to avoid NSOpenGLContext's deprecation warnings */
+@@ -91,7 +96,7 @@ - (void) resetSurfaceIfBackingSizeChanged
+                 [super clearDrawable];
+                 [super setView:save];
+             }
+-            else OnMainThread(^{
++            else OnMainThreadGL(^{
+                 [super clearDrawable];
+                 [super setView:save];
+             });
+@@ -139,7 +144,7 @@ - (void) setView:(NSView*)newView
+         NSView* oldView = [self view];
+         if ([NSThread isMainThread])
+             [super setView:newView];
+-        else OnMainThread(^{
++        else OnMainThreadGL(^{
+             [super setView:newView];
+         });
+         [newView retain];
+@@ -151,7 +156,7 @@ - (void) clearDrawable
+         NSView* oldView = [self view];
+         if ([NSThread isMainThread])
+             [super clearDrawable];
+-        else OnMainThread(^{
++        else OnMainThreadGL(^{
+             [super clearDrawable];
+         });
+         [oldView release];
+@@ -308,9 +313,14 @@ void macdrv_update_opengl_context(WineOpenGLContext *context)
+                 [context clearDrawableLeavingSurfaceOnScreen];
+                 context.view = view;
+             }
+-            else OnMainThread(^{
+-                [context update];
+-            });
++            else
++            {
++                CGLError (*aggiorna)(CGLContextObj) = (hml_mac() & 2) ? dlsym(RTLD_DEFAULT, "CGLUpdateContext") : NULL;
++                if (aggiorna) aggiorna(context.CGLContextObj);
++                else OnMainThreadGL(^{
++                    [context update];
++                });
++            }
+             [context resetSurfaceIfBackingSizeChanged];
+         }
+     }
+@@ -328,6 +338,9 @@ void macdrv_flush_opengl_context(WineOpenGLContext *context)
+ @autoreleasepool
+ {
+     macdrv_update_opengl_context(context);
++    if (hml_mac() & 8) [CATransaction begin];
+     [context flushBuffer];
++    if (hml_mac() & 8) [CATransaction commit];
++    if ((hml_mac() & 4) && ![NSThread isMainThread]) [CATransaction flush];
+ }
+ }

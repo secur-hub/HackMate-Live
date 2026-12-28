@@ -1,0 +1,1 @@
+avvio:p0 muove:p0 avvio:c muove:c avvio:1:2 muove:1:2 avvio:2:2 muove:2:2 avvio:4:2 muove:4:2 avvio:8:2 muove:8:2 avvio:5:2 muove:5:2 filo:0 filo:1 filo:2 filo:4 distrugge:0 distrugge:1 distrugge:2 distrugge:4 due:1 due:4 occupata:1 occupata:4

@@ -6,6 +6,7 @@
 #include <dxgi1_2.h>
 #include <d3dcompiler.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #define BENE(x) do { HRESULT h_ = (x); if (FAILED(h_)) { printf("ERRORE riga %d: %s = %08lx\n", __LINE__, #x, (long)h_); fflush(stdout); TerminateProcess(GetCurrentProcess(), 4); } } while (0)
 static LARGE_INTEGER freq; static const char *modo;
@@ -15,16 +16,17 @@ struct Voce { const char *volatile che; volatile LONG passi; const char *nome; D
 static void sono(const char *n) { io = &voci[InterlockedIncrement(&nvoci) - 1]; io->nome = n; io->id = GetCurrentThreadId(); io->che = "inizio"; }
 #define FA(c) (io->che = (c), InterlockedIncrement(&io->passi))
 static DWORD CALLBACK guardiano(void *) {      // guarda ogni filo per conto suo: uno che va avanti non deve nascondere quello fermo
+    double pausa = getenv("HML_FERMO") ? atof(getenv("HML_FERMO")) * 1000 : 30000, tetto = getenv("HML_MAX") ? atof(getenv("HML_MAX")) * 1000 : 200000;
     LONG visti[16]; double da[16], inizio = ora(), inizio_fermo = 0; for (int i = 0; i < 16; i++) { visti[i] = -1; da[i] = inizio; }
     for (;;) {
         Sleep(500); double t = ora(); int fermi = 0;
         for (int i = 0; i < nvoci && i < 16; i++) {
             const char *c = voci[i].che; if (voci[i].passi != visti[i] || !c || !strcmp(c, "finito") || !strcmp(c, "riposo")) { visti[i] = voci[i].passi; da[i] = t; }
-            else if (t - da[i] > 30000) fermi++;
+            else if (t - da[i] > pausa) fermi++;
         }
         if (fermi && !inizio_fermo) { inizio_fermo = t; printf("FERMO %s:", modo); for (int i = 0; i < nvoci; i++) printf(" [%s %04lx: %s, passo %ld]", voci[i].nome, voci[i].id, voci[i].che, voci[i].passi); printf("\n"); }
-        if (!fermi && inizio_fermo) { printf("RIPRESO %s dopo %.0f s\n", modo, (t - inizio_fermo) / 1000 + 30); inizio_fermo = 0; }
-        if (t - inizio > 200000) { printf("SCADUTO %s, fili fermi %d\n", modo, fermi); TerminateProcess(GetCurrentProcess(), 3); }
+        if (!fermi && inizio_fermo) { printf("RIPRESO %s dopo %.0f s\n", modo, (t - inizio_fermo) / 1000); inizio_fermo = 0; }
+        if (t - inizio > tetto) { printf("SCADUTO %s, fili fermi %d\n", modo, fermi); TerminateProcess(GetCurrentProcess(), 3); }
     }
 }
 static LRESULT CALLBACK procedura(HWND w, UINT m, WPARAM p, LPARAM l) { if (m == WM_ERASEBKGND) return 1; if (m == WM_PAINT) { ValidateRect(w, NULL); return 0; } return DefWindowProcW(w, m, p, l); }
