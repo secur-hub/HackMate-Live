@@ -20,7 +20,7 @@ env:
 
 jobs:
   compila:
-    if: "!contains(github.event.head_commit.message, '[diagnosi]') && !contains(github.event.head_commit.message, '[m27]') && !contains(github.event.head_commit.message, '[linux]') && !contains(github.event.head_commit.message, '[m15]')"
+    if: "!contains(github.event.head_commit.message, '[diagnosi]') && !contains(github.event.head_commit.message, '[m27]') && !contains(github.event.head_commit.message, '[linux]') && !contains(github.event.head_commit.message, '[m15]') && !contains(github.event.head_commit.message, '[sonda]')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -276,6 +276,20 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: registri-patch-m15, path: registri, retention-days: 14, if-no-files-found: ignore }
+
+  sonda:     # solo con [sonda]: quanto aspetta OpenGL di Apple, fuori da Wine e dentro
+    if: contains(github.event.head_commit.message, '[sonda]')
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env: { GH_TOKEN: "${{ github.token }}", PACCHETTO: "52394976758" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sonda
+        run: |
+          gh run download "$PACCHETTO" -R "$GITHUB_REPOSITORY" -n patch-m27 -D scaricato; mkdir p; tar xzf scaricato/patch-m27.tar.gz -C p
+          clang -arch x86_64 -O1 -Wall -framework OpenGL -framework CoreGraphics -o p/sonda-gl tools/office-patch/m27/sonda-gl.c
+          bash tools/office-patch/m27/sonda-gl.sh p 2>&1 | tee sonda.txt
+          { echo '```'; cat sonda.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; grep -q 'SONDA FINITA' sonda.txt
 
   macos27:
     if: contains(github.event.head_commit.message, '[m27]')
