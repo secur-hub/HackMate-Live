@@ -134,7 +134,7 @@ for g in 1 2; do
   apri excel-$g EXCEL 'C:\prova.csv'; if [ $g = 1 ]; then apri powerpoint-1 POWERPNT /B; else apri powerpoint-2 POWERPNT 'C:\scaletta.rtf'; fi   # senza documento c'è solo la pagina iniziale, senza schede
 done
 # I comandi a OpenGL dati dallo stesso filo che li chiede, invece che da uno a parte
-WINED3D_CONFIG=csmt=0 apri word-filo WINWORD 'C:\prova.rtf'
+WINE_D3D_CONFIG=csmt=0 apri word-filo WINWORD 'C:\prova.rtf'
 # Il confronto: con 1 Office disegna senza Direct3D e gli serve l'effetto Atlas di Direct2D
 V='HKCU\Software\Microsoft\Office\16.0\Common\Graphics'; wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 1 /f > /dev/null 2>&1
 WINEDEBUG=err+all,fixme+all,warn+d2d,warn+dwrite,warn+dxgi,warn+d3d11,+dcomp ATTESE='20 25 45' apri word-uno WINWORD 'C:\prova.rtf'; riassunto disegno "$R/word-uno.log"
