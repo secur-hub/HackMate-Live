@@ -75,7 +75,14 @@ jobs:
               *) echo "errore non riconosciuto: $(printf '%s' "$1" | tr '\n' ' ' | sed -E 's#https?://[^ ]*##g; s/[^ ]+@[^ ]+//g; s/[A-Za-z0-9_\/+=-]{20,}//g' | cut -c1-300)" ;;
             esac
           }
-          guarda() { errore=$(rclone lsf "drive:$1" --max-depth 1 --retries 2 --low-level-retries 5 2>&1 >/dev/null); }
+          guarda() {   # Google a volte non risponde subito: quattro tentativi, ma se la cartella non c'è si sa al primo
+            for attesa in 15 30 60 0; do
+              errore=$(rclone lsf "drive:$1" --max-depth 1 --log-level ERROR --retries 2 --low-level-retries 5 2>&1 >/dev/null) && return 0
+              case "$errore" in *"directory not found"*|*invalid_grant*) return 1 ;; esac
+              [ "$attesa" = 0 ] || sleep "$attesa"
+            done
+            return 1
+          }
           guarda "" || { echo "::error::Google Drive non si apre: $(motivo "$errore")"; exit 1; }
           echo "Google Drive si apre"
           if guarda "$CARTELLA"; then
