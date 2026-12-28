@@ -322,6 +322,8 @@ it neither replaces nor modifies it.
   a Ryzen. On a computer never tried macOS 27 may hang, stay with a black screen
   or restart: go back to one processor with F9 → "macOS 27 does not start? Go
   back to one processor". If the problem was something else, that is not enough.
+- **USB sticks for exchanging files.** With macOS 27 and Anathema, FAT32 and exFAT
+  have been tried: by Anathema's authors in a simulated computer, not by us.
 - **Accelerated Intel OpenGL: simulator only.** Not yet tried again with
   Anathema `d7a1104`. The rebuilt Tahoe OpenGL driver
   creates contexts in the simulator, which does not really draw: whether the

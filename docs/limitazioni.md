@@ -331,6 +331,8 @@ non lo sostituisce e non lo modifica.
   su un Ryzen. Su un computer mai provato macOS 27 può bloccarsi, restare con lo
   schermo nero o riavviarsi: si torna a un processore con F9 → «macOS 27 non
   parte? Torna a un processore». Se il problema era un altro, non basta.
+- **Chiavette per scambiare file.** Con macOS 27 e Anathema sono provate FAT32 ed
+  exFAT: dagli autori di Anathema in un computer simulato, non da noi.
 - **OpenGL accelerato Intel: solo nel simulatore.** Non ancora riprovato con
   Anathema `d7a1104`. Il driver OpenGL di Tahoe
   ricostruito crea i contesti nel simulatore, che però non disegna davvero: se
