@@ -30,7 +30,7 @@ Driver Intel: con una copia pronta, sui computer con una grafica Intel conosciut
 grafici di Tahoe; ``remove_intel()`` rimette quello di prima. Con ``opengl`` prepara in più
 il driver OpenGL accelerato Intel di Tahoe, che «scrivi» copia nel sistema di macOS 27 (sperimentale).
 
-Processori (sperimentale): il passo 70 di Anathema mette ``cpus=1`` negli argomenti
+Processori: il passo 70 di Anathema mette ``cpus=1`` negli argomenti
 di avvio, quindi macOS 27 usa un solo thread. ``cpu_default()`` (da hwprobe, per ora
 sempre "1") arriva allo script come ``HML_CPUS``; su un disco già installato
 ``cpu_disks()`` trova il caricatore e ``cpu_try()`` scrive ``\\anathema\\xargs-try.txt``
@@ -47,6 +47,7 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -655,7 +656,8 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
     env = dict(_clean_env(), ANATHEMA_REV=ANATHEMA_REV, SKIP_BOOT="1",
                LICENZE_APPLE="AGREE" if licenses else "", **(extra or {}))
     if phase in ("completa", "scrivi") and "HML_CPUS" not in env:
-        env["HML_CPUS"] = cpu_default()   # quanti processori fa partire macOS 27 (passo 70, disco scritto)
+        # la copia resta sempre a un processore: quanti ne partono si decide sul disco, per il computer che lo usa
+        env["HML_CPUS"] = cpu_default() if phase == "scrivi" else "1"
     if secret:
         env["HML_CHIAVE"] = secret
     log = open(log_file(phase), "ab")
@@ -1277,13 +1279,13 @@ def cpu_advice() -> dict:
         from hwprobe import cpu as hcpu
         from hwprobe.util import Tree
         return hcpu.macos27_cpus(hcpu.collect_cpu(Tree("/")))
-    except Exception as exc:  # noqa: BLE001 - senza consiglio si resta a un processore
+    except Exception as exc:  # noqa: BLE001 - senza consiglio vale la proposta di tutti i computer sconosciuti
         hs.log(f"anathema processori: {exc}")
-        return {"sockets": 0, "cores": 0, "threads": 0, "default": "1", "try": False, "why": "old"}
+        return {"sockets": 0, "cores": 0, "threads": 0, "default": "tutti", "try": True, "why": "old"}
 
 
 def cpu_default() -> str:
-    """HML_CPUS per lo script: per ora "1" (cpus=1) su ogni computer, deciso da hwprobe."""
+    """Quanti processori proporre all'installazione, deciso da hwprobe: "tutti", o "1" dove c'è una prova contraria."""
     value = str(cpu_advice().get("default") or "1")
     return value if value == "tutti" or value.isdigit() else "1"
 
@@ -1339,6 +1341,11 @@ def cpu_disks() -> list[dict]:
     con macOS 27 già installato, mai quello della live. Si montano un momento in sola lettura.
     [{'dev', 'model', 'size', 'usb', 'args', 'cpus', 'try', 'tried', 'boot_try', 'before'}]
     cpus/try/tried: '1', un numero o 'tutti' (try e tried sono None se il file non c'è)."""
+    with _ESP_LOCK:
+        return _cpu_disks()
+
+
+def _cpu_disks() -> list[dict]:
     boot = hs.boot_disk()
     out = []
     for p in _lsblk():
@@ -1376,15 +1383,32 @@ def _write_file(path: Path, text: str) -> None:
         raise OSError(f"{path.name} riletto diverso")
 
 
+# la guida e la voce del menu F9 guardano gli stessi dischi: uno alla volta, le cartelle di montaggio sono le stesse
+_ESP_LOCK = threading.RLock()
+
+
 class _Refused(Exception):
     """change() non fa nulla, e dice perché (il disco resta com'era)."""
 
 
 def _esp_change(dev: str, change) -> tuple[bool, str]:
-    """Monta la partizione EFI di dev in scrittura, chiama change(cartella anathema, stato) -> messaggio, smonta."""
+    """Monta la partizione EFI di dev in scrittura, chiama change(cartella anathema, stato) -> messaggio, smonta. Dopo un
+    blocco la partizione può essere rimasta a metà e Linux rifiutarla o tenerla in sola lettura: allora fsck.fat la mette
+    a posto (solo quella) e si riprova una volta."""
     if running():
         return False, L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
                         "A build or an installation is running: wait until it is done.")
+    with _ESP_LOCK:
+        ok, msg, broken = _esp_once(dev, change)
+        if broken:
+            rc, out = hs.run(["fsck.fat", "-a", dev], timeout=120)
+            hs.log(f"anathema processori {dev}: fsck.fat {rc}: {out.strip()[-300:]}")
+            ok, msg, _broken = _esp_once(dev, change)
+    return ok, msg
+
+
+def _esp_once(dev: str, change) -> tuple[bool, str, bool]:
+    """Un tentativo di _esp_change: (riuscito, messaggio, la partizione non si apre o non si scrive)."""
     mnt = _esp_mnt(dev)
     mnt.mkdir(parents=True, exist_ok=True)
     if _mounted(mnt):
@@ -1392,18 +1416,18 @@ def _esp_change(dev: str, change) -> tuple[bool, str]:
     rc, out = hs.run(["mount", "-t", "vfat", "-o", "rw", dev, str(mnt)], timeout=30)
     if rc != 0:
         hs.log(f"anathema processori {dev}: {out.strip()}")
-        return False, L("Non riesco ad aprire la partizione EFI di quel disco.", "That disk's EFI partition cannot be opened.")
+        return False, L("Non riesco ad aprire la partizione EFI di quel disco.", "That disk's EFI partition cannot be opened."), True
     try:
         folder = mnt / "anathema"
         if not (folder / "xargs.txt").is_file():
-            return False, L("Su quel disco non c'è il caricatore di Anathema.", "Anathema's loader is not on that disk.")
-        return True, change(folder, _esp_state(dev, folder))
+            return False, L("Su quel disco non c'è il caricatore di Anathema.", "Anathema's loader is not on that disk."), False
+        return True, change(folder, _esp_state(dev, folder)), False
     except _Refused as exc:
-        return False, str(exc)
+        return False, str(exc), False
     except (OSError, ValueError) as exc:
         hs.log(f"anathema processori {dev}: {exc}")
         return False, L("Non riesco a scrivere sulla partizione EFI: il disco resta com'era.",
-                        "Writing to the EFI partition failed: the disk stays as it was.")
+                        "Writing to the EFI partition failed: the disk stays as it was."), True
     finally:
         os.sync()
         hs.run(["umount", str(mnt)], timeout=60)
@@ -1449,12 +1473,23 @@ def cpu_keep(dev: str, value: str = "tutti") -> tuple[bool, str]:
 
 
 def cpu_back(dev: str) -> tuple[bool, str]:
-    """Torna a un solo processore: rimette xargs-prima.txt se c'è, altrimenti aggiunge cpus=1."""
+    """Torna a un solo processore: la riga di adesso con cpus=1, il resto (Wi-Fi compreso) non cambia. xargs-prima.txt
+    serve solo se quella di adesso è rimasta vuota. Va bene anche per i dischi installati con la 1.12."""
     def change(folder: Path, st: dict) -> str:
-        before = _esp_read(folder, CPU_BEFORE)
-        _write_file(folder / "xargs.txt", before if before and args_cpus(before) == "1" else
-                    args_with_cpus(st["args"], "1"))
+        args = st["args"] or _esp_read(folder, CPU_BEFORE) or ""
+        if not args:
+            raise _Refused(L("Gli argomenti di avvio di quel disco sono vuoti: installa di nuovo macOS 27.",
+                             "That disk's boot arguments are empty: install macOS 27 again."))
+        _write_file(folder / "xargs.txt", args_with_cpus(args, "1"))
         (folder / CPU_BEFORE).unlink(missing_ok=True)
         (folder / CPU_TRY).unlink(missing_ok=True)
         return L("Fatto: macOS 27 parte di nuovo con un solo processore.", "Done: macOS 27 starts with one processor again.")
     return _esp_change(dev, change)
+
+
+ASSIST = "assistenza"      # anathema/nel-disco/assistenza: l'assistenza a distanza per il macOS installato
+
+
+def assist_available() -> bool:
+    """La live ha il programma di assistenza a distanza da mettere nel macOS installato?"""
+    return (script_dir() / "nel-disco" / ASSIST / "radice").is_dir()

@@ -47,9 +47,10 @@
 #                     e accettato la licenza di macOS 27.3 beta e quella dell'SDK di macOS
 #   BOOT_SECS         quanto lasciare acceso QEMU nella prova di avvio (predefinito 900)
 #   SKIP_BOOT=1       niente prova di avvio in QEMU (HackMate-Live: si prova sul PC vero)
-#   HML_CPUS          quanti processori fa partire macOS 27 (sperimentale): 1 (cpus=1, come finora), tutti, oppure un
+#   HML_CPUS          quanti processori fa partire macOS 27 (sperimentale): 1 (cpus=1), tutti, oppure un
 #                     numero. In «completa» tutti/numero vuol dire M27_CPUS=0 al passo 70; in «scrivi» si cambia
-#                     \anathema\xargs.txt sul disco appena scritto. Non impostata: il caricatore resta com'è.
+#                     \anathema\xargs.txt sul disco appena scritto (la guida chiede «tutti», e la riga a un processore
+#                     resta in xargs-prima.txt). Non impostata: il caricatore resta com'è.
 #
 # Nulla di Apple esce da /work: i registri in /work/logs sono solo testo prodotto dagli script.
 set -euo pipefail
@@ -304,12 +305,20 @@ xargs_cpu() {  # xargs_cpu RIGA VALORE: la stessa riga, con cpus= secondo VALORE
 		printf "%s", out
 	}'
 }
+cpu_letto() {  # cpu_letto IMMAGINE[@@OFFSET]: quanti processori chiede \anathema\xargs.txt (il kernel prende il primo cpus=)
+	MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/anathema/xargs.txt - 2>/dev/null | tr -s ' \t\r\n' '\n' \
+		| awk -F= '!f && /^cpus=[0-9]+$/ { n = $2 + 0; f = 1 } END { if (NR) print n ? n : "tutti" }'
+}
 cpu_caricatore() {  # cpu_caricatore IMMAGINE[@@OFFSET]: \anathema\xargs.txt secondo HML_CPUS (niente se non è impostato)
 	local v cur new
 	v=$(cpu_valore) || return 2
 	[ -n "$v" ] || return 0
 	cur=$(MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/anathema/xargs.txt -) || { echo "xargs.txt non letto"; return 1; }
 	new=$(xargs_cpu "$cur" "$v")
+	if [ "$v" != 1 ]; then   # la riga a un processore resta accanto, per tornarci dalla chiavetta (hana.cpu_back) o a mano
+		xargs_cpu "$cur" 1 >"$W/xargs-cpu.tmp"
+		MTOOLS_SKIP_CHECK=1 mcopy -o -i "$1" "$W/xargs-cpu.tmp" ::/anathema/xargs-prima.txt || return 1
+	fi
 	if [ "$new" = "$cur" ]; then echo "processori: già $v"; return 0; fi
 	printf '%s' "$new" >"$W/xargs-cpu.tmp"
 	MTOOLS_SKIP_CHECK=1 mcopy -o -i "$1" "$W/xargs-cpu.tmp" ::/anathema/xargs.txt || return 1
@@ -480,6 +489,7 @@ if [ "$FASE" = scrivi ]; then
 	if [ -n "${HML_CPUS:-}" ]; then
 		passo usb-processori cpu_caricatore "$DEV@@20480" || { echo "processori non cambiati: il disco parte con quelli di prima"; }
 	fi
+	cpu_scritto=$(cpu_letto "$DEV@@20480") || cpu_scritto=
 	# porte USB (usbmap.txt): solo per le schede madri che usb-porte.py conosce, le altre restano alla scelta del caricatore
 	if python3 -I "$(cd "$(dirname "$0")" && pwd)/usb-porte.py" >"$W/usbmap.txt"; then
 		passo usb-porte bash -c "MTOOLS_SKIP_CHECK=1 mcopy -o -i '$DEV@@20480' '$W/usbmap.txt' ::/anathema/usbmap.txt" \
@@ -533,7 +543,7 @@ if [ "$FASE" = scrivi ]; then
 		fi
 	fi
 	# che cosa c'è davvero su questo disco: la guida lo dice alla fine (hmlanathema.written_drivers)
-	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; } >"$M/scritto.txt"
+	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; } >"$M/scritto.txt"
 	log "fatto: disco scritto su $DEV"
 	exit 0
 fi
