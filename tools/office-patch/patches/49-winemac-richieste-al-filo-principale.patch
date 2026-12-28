@@ -1,0 +1,38 @@
+Titolo:  49-winemac-richieste-al-filo-principale
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Un programma poteva chiudersi da solo (c0000005 «in system thread») quando un filo lasciava la scheda grafica. Il filo principale
+  liberava gli oggetti della richiesta dopo aver già fatto ripartire chi l'aveva mandata: se questi li stava distruggendo, non c'erano più.
+  Ora li libera prima. Da ricompilare è winemac.so.
+
+diff --git a/dlls/winemac.drv/cocoa_event.m b/dlls/winemac.drv/cocoa_event.m
+index 7a8ccff7cfd6f46227ba2946c858edfb48b1a6e8..16835d43e13e3c9a184fe7131f42d6d699c36b67 100644
+--- a/dlls/winemac.drv/cocoa_event.m
++++ b/dlls/winemac.drv/cocoa_event.m
+@@ -497,6 +497,12 @@ void OnMainThread(dispatch_block_t block)
+     WineEventQueue* queue = threadDict[WineEventQueueThreadDictionaryKey];
+     dispatch_semaphore_t semaphore = NULL;
+     __block BOOL finished;
++    /* The copy retains what the block uses. If the request owned it, it would
++     * be released on the main thread after this thread has gone on. When the
++     * caller is the -dealloc of one of those objects, as when an OpenGL context
++     * clears its drawable, retaining didn't keep it and it's gone by then. So
++     * release the copy before letting this thread go on. */
++    void* request = [block copy];
+ 
+     if (!queue)
+     {
+@@ -506,7 +512,8 @@ void OnMainThread(dispatch_block_t block)
+ 
+     finished = FALSE;
+     OnMainThreadAsync(^{
+-        block();
++        ((dispatch_block_t)request)();
++        [(id)request release];
+         finished = TRUE;
+         if (queue)
+             [queue signalEventAvailable];

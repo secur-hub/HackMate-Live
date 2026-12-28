@@ -106,6 +106,12 @@ static void m_distrugge() {
     HANDLE h = parti([](void *) -> DWORD { sono("disegno"); Tempi t = {}; for (int g = 0; g < 20; g++) { FA("attesa finestra"); WaitForSingleObject(pronta, INFINITE); IDXGISwapChain1 *x = catena(S, w); for (int i = 0; i < 4; i++) { if (i == 2) SetEvent(chiudi); presenta(S, x, i, 0, t); } FA("Release catena"); x->Release(); } scrivi("disegno", t); return 0; }, NULL);
     for (int g = 0; g < 20; g++) { w = finestra(60 + g * 5, 60, 600, 400, TELAIO); smaltisci(); SetEvent(pronta); while (MsgWaitForMultipleObjects(1, &chiudi, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0) smaltisci(); FA("DestroyWindow"); DestroyWindow(w); } aspetta(&h, 1);
 }
+/* la finestra si chiude in un momento diverso ogni volta, anche prima del primo disegno */
+static void m_distrugge_subito() {
+    static HWND w; static HANDLE pronta = CreateEventW(NULL, FALSE, FALSE, NULL), chiudi = CreateEventW(NULL, FALSE, FALSE, NULL); dispositivo(S);
+    HANDLE h = parti([](void *) -> DWORD { sono("disegno"); Tempi t = {}; for (int g = 0; g < 60; g++) { FA("attesa finestra"); WaitForSingleObject(pronta, INFINITE); IDXGISwapChain1 *x = catena(S, w); SetEvent(chiudi); for (int i = 0; i < 3; i++) presenta(S, x, i, 0, t); FA("Release catena"); x->Release(); } scrivi("disegno", t); return 0; }, NULL);
+    for (int g = 0; g < 60; g++) { w = finestra(60 + g * 3, 60, 500, 350, TELAIO); smaltisci(); SetEvent(pronta); while (MsgWaitForMultipleObjects(1, &chiudi, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0) smaltisci(); Sleep(g % 12 * 3); FA("DestroyWindow"); DestroyWindow(w); } aspetta(&h, 1);
+}
 static HANDLE manico;
 static void m_scambio() {   // un filo scrive sulla superficie condivisa, un altro la legge e presenta, il terzo ha la finestra
     W1 = finestra(40, 60, 1000, 600, TELAIO); smaltisci(); dispositivo(S); TA = tela(S, 1280, 700, D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX); IDXGIResource *r; BENE(TA->QueryInterface(__uuidof(IDXGIResource), (void **)&r)); BENE(r->GetSharedHandle(&manico));
@@ -130,7 +136,7 @@ static DWORD CALLBACK breve(void *p) {
 static void uscite(HWND w) { for (int i = 0; i < 20; i++) { HANDLE h = parti(breve, w); aspetta(&h, 1); CloseHandle(h); FA("giro"); } }
 static void m_uscite() { W1 = finestra(40, 60, 600, 400, TELAIO); smaltisci(); uscite(W1); }
 static void m_uscite_sole() { uscite(NULL); }
-static const struct { const char *n; void (*f)(); } modi[] = {{"letture", m_letture}, {"shader", m_shader}, {"uno", m_uno}, {"uno-attesa", m_uno_attesa}, {"filo", m_filo}, {"filo-attesa", m_filo_attesa}, {"avvio", m_avvio}, {"due", m_due}, {"occupata", m_occupata}, {"muove", m_muove}, {"distrugge", m_distrugge}, {"scambio", m_scambio}, {"molti", m_molti}, {"uscite", m_uscite}, {"uscite-sole", m_uscite_sole}};
+static const struct { const char *n; void (*f)(); } modi[] = {{"letture", m_letture}, {"shader", m_shader}, {"uno", m_uno}, {"uno-attesa", m_uno_attesa}, {"filo", m_filo}, {"filo-attesa", m_filo_attesa}, {"avvio", m_avvio}, {"due", m_due}, {"occupata", m_occupata}, {"muove", m_muove}, {"distrugge", m_distrugge}, {"distrugge-subito", m_distrugge_subito}, {"scambio", m_scambio}, {"molti", m_molti}, {"uscite", m_uscite}, {"uscite-sole", m_uscite_sole}};
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX); QueryPerformanceFrequency(&freq);
     if (argc < 2) { for (auto &m : modi) printf("%s\n", m.n); return 0; }

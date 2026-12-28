@@ -12,4 +12,4 @@ il servizio licenze (sppc) risponde sempre «non trovato» e non accetta chiavi 
 
 Wine è sotto LGPL-2.1 o successiva. Sorgente: https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz più le
 due correzioni di https://github.com/idiazraz/arrack (cdfc9b1) e quelle di patches/, nell'ordine dei numeri.
-Si ricompila con compila.sh. La 48 cambia winemac.so, che qui dentro non c'è: la porta il motore unico (o m27/winemac.sh).
+Si ricompila con compila.sh. Le patch «winemac» cambiano winemac.so, che qui dentro non c'è: la porta il motore unico (o m27/winemac.sh).

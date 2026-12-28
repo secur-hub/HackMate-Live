@@ -1,0 +1,93 @@
+Titolo:  50-winemac-vista-ancora-in-uso
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Chiudere una finestra mentre un altro filo ci disegna liberava subito la vista di Cocoa, che quel filo poteva ancora usare: il programma
+  poteva chiudersi. Ora la vista esce subito dalla finestra, ma si libera quando nessuno usa più la superficie. Da ricompilare è winemac.so.
+
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index 3f2150bbaee6ebd715073c225144010777bbdb02..06e62bfd1193d3572ed6043ec0878b7f9a51241a 100644
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -3412,11 +3412,12 @@ void macdrv_set_window_min_max_sizes(WineWindow *window, CGSize min_size, CGSize
+ }
+ 
+ /***********************************************************************
+- *              macdrv_dispose_view
++ *              macdrv_detach_view
+  *
+- * Destroys a view previously returned by macdrv_create_view.
++ * Takes a view out of its window for good. The view stays valid until
++ * macdrv_dispose_view() is called on it.
+  */
+-void macdrv_dispose_view(WineContentView *view)
++void macdrv_detach_view(WineContentView *view)
+ {
+ @autoreleasepool
+ {
+@@ -3434,12 +3435,27 @@ void macdrv_dispose_view(WineContentView *view)
+                       name:WineDisplayConfigurationChangedNotification
+                     object:NSApp];
+         [view removeFromSuperview];
+-        [view release];
+         [window updateForGLSubviews];
+     });
+ }
+ }
+ 
++/***********************************************************************
++ *              macdrv_dispose_view
++ *
++ * Destroys a view previously returned by macdrv_create_view, after
++ * macdrv_detach_view() has been called on it.
++ */
++void macdrv_dispose_view(WineContentView *view)
++{
++@autoreleasepool
++{
++    OnMainThread(^{
++        [view release];
++    });
++}
++}
++
+ /***********************************************************************
+  *              macdrv_set_view_frame
+  */
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 4e42afb739db5912ed5e0b5e089f1fbabf839d21..8ff22f6b96b4aa019f7ad1a63f337e12c440fcb7 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -482,6 +482,7 @@ extern void macdrv_order_cocoa_window(WineWindow *window, WineWindow *prev,
+ extern void macdrv_give_cocoa_window_focus(WineWindow *window, bool activate);
+ extern void macdrv_set_window_min_max_sizes(WineWindow *window, CGSize min_size, CGSize max_size);
+ extern WineContentView *macdrv_create_view(CGRect rect);
++extern void macdrv_detach_view(WineContentView *view);
+ extern void macdrv_dispose_view(WineContentView *view);
+ extern void macdrv_set_view_frame(WineContentView *view, CGRect rect);
+ extern void macdrv_set_view_superview(WineContentView *view, WineContentView *parent, WineWindow *window, WineContentView *prev, WineContentView *next);
+diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+index 1aeeea80973808e7a352128109f1fb533f0f38ea..04b3bdb064df5badcae1d52805fd3796262fdf2c 100644
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -1087,6 +1087,7 @@ static void macdrv_client_surface_destroy(struct client_surface *client)
+     TRACE("%s\n", debugstr_client_surface(client));
+ 
+     if (surface->metal_swapchain) macdrv_destroy_swapchain(surface->metal_swapchain);
++    if (surface->cocoa_view) macdrv_dispose_view(surface->cocoa_view);
+ }
+ 
+ static void macdrv_client_surface_detach(struct client_surface *client)
+@@ -1106,7 +1107,8 @@ static void macdrv_client_surface_detach(struct client_surface *client)
+             release_win_data(data);
+         }
+ 
+-        macdrv_dispose_view(surface->cocoa_view);
++        /* a thread may still be drawing to the surface, which owns the view until it's destroyed */
++        macdrv_detach_view(surface->cocoa_view);
+     }
+ }
+ 

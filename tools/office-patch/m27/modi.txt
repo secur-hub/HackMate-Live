@@ -1,1 +1,1 @@
-muove:0,48:60 due:0,48:60 avvio:0,48:15 distrugge:0,48:15
+uscite-sole:48,49,50:20 molti:48,50:15 uscite:48,50:20 distrugge-subito:48,49,50:20 distrugge:48,50:30 muove:48,50:30 due:50:20 avvio:50:10 prove

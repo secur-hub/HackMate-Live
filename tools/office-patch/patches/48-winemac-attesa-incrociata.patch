@@ -6,9 +6,9 @@ Tipo:    codice vero
 Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
 Che cosa fa:
   In macOS 27 una finestra che cambia misura, o che si mostra, mentre un altro filo ci disegna con OpenGL poteva fermare per sempre il
-  programma. È riprodotto con un programma nostro (blocco.cpp); con Word ed Excel, che si fermavano all'avvio, è da confermare. Il filo di disegno cambiava la misura della superficie, che appartiene a un
-  livello di Core Animation, e poi aspettava il filo principale, fermo a sua volta. Ora quel cambio lo fa il filo principale.
-  La parte da ricompilare è winemac.so, non una DLL.
+  programma. È riprodotto con un programma nostro (blocco.cpp); con Word ed Excel, che si fermavano all'avvio, è da confermare.
+  Il filo di disegno cambiava la misura della superficie, che appartiene a un livello di Core Animation, e poi aspettava il filo
+  principale, fermo a sua volta. Ora quel cambio lo fa il filo principale. Da ricompilare è winemac.so, non una DLL.
 
 diff --git a/dlls/winemac.drv/cocoa_opengl.m b/dlls/winemac.drv/cocoa_opengl.m
 index c15aefe85f19eb9f0718644e78d8b62b19fcb039..11042a918f4291f952fda7cd425f6a72028b81aa 100644
