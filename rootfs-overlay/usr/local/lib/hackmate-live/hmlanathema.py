@@ -1538,6 +1538,8 @@ def _installed_follow(folder: Path) -> None:
         text = path.read_text(encoding="utf-8")
         data = json.loads(text)
         data["scelte"]["processori"] = args_cpus(_esp_read(folder, "xargs.txt") or "")
+        if "argomenti" in data:
+            data["argomenti"] = args_with_cpus(" ".join(data["argomenti"]), data["scelte"]["processori"]).split()
         before = f"anathema/{CPU_BEFORE}"
         data["efi"] = [f for f in data["efi"] if f["file"] != before]
         if (folder / CPU_BEFORE).is_file():

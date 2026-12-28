@@ -1573,6 +1573,7 @@ class ProcessorsOnTheDisk(Build):
         self.assertFalse(record.exists(), "a disk written by an older live has none, and gets none")
         self.assertTrue(hana.cpu_back("/dev/sdc1")[0])
         text = json.dumps({"formato": 1, "scelte": {"processori": "1", "rete": "re"}, "volume": [],
+                           "argomenti": ["-v", "dart=0", "cpus=1", "rd=uuid"],
                            "efi": [{"file": "anathema/xargs.txt", "personale": True},
                                    {"file": "anathema/xkernel", "byte": 1, "sha256": "x"}]}, indent=1) + "\n"
         record.write_text(text)
@@ -1581,6 +1582,7 @@ class ProcessorsOnTheDisk(Build):
         self.assertTrue(hana.cpu_keep("/dev/sdc1")[0])
         now = json.loads(record.read_text())
         self.assertEqual(now["scelte"], {"processori": "tutti", "rete": "re"})
+        self.assertEqual(now["argomenti"], ["-v", "dart=0", "rd=uuid"])
         self.assertEqual([f["file"] for f in now["efi"]], ["anathema/xargs-prima.txt", "anathema/xargs.txt", "anathema/xkernel"])
         self.assertTrue(hana.cpu_back("/dev/sdc1")[0])
         self.assertEqual(json.loads(record.read_text()), json.loads(text))

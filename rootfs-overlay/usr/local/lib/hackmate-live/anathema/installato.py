@@ -7,11 +7,13 @@ qualcuno li ha cambiati dopo) e che cosa abbiamo messo o cambiato nel volume di 
 
   installato.py scrivi DEV@@INIZIO CARTELLA   DEV@@INIZIO: la partizione EFI, come per mtools; CARTELLA: m27, con
                                               scritto.txt, nel-volume.txt e corredo/ o copia-rev
-  variabili: ANATHEMA_REV, HML_VERSIONE (versione della live), HML_ESP (la cartella con i file copiati nella EFI)
+  variabili: ANATHEMA_REV, HML_VERSIONE (versione della live), HML_CORREZIONI (patch_impronta, come nel corredo),
+             HML_ESP (la cartella con i file copiati nella EFI, com'erano prima di mettere il Wi-Fi)
 
 Il file può finire in una richiesta di assistenza: niente password, reti Wi-Fi, seriali, UUID né nomi. Per questo dei file
 che possono contenerli (xargs*.txt: boot-uuid e Wi-Fi; xkc.bin quando la rete è itlwm: la password sta lì dentro) si
-scrive solo che ci sono, «personale», senza grandezza né impronta. Dopo F9 «Processori» lo aggiorna hmlanathema.py.
+scrive solo che ci sono, «personale», senza grandezza né impronta. Gli argomenti di avvio («argomenti») si prendono dal file
+di prima del Wi-Fi, mai da quello del disco, e solo quelli con un nome in ARGOMENTI. Dopo F9 «Processori» lo aggiorna hmlanathema.py.
 """
 import hashlib
 import json
@@ -27,6 +29,9 @@ MACOS = {"versione": "27.3", "build": "26C62"}      # quella che costruiscono tu
 SCELTE = ("modello", "piattaforma", "hdmi", "memoria", "rete", "audio", "metal", "opengl", "portatile", "senza_intel",
           "processori", "aggiunte")
 SI_NO = ("metal", "opengl", "portatile", "senza_intel")
+# gli argomenti di avvio che scriviamo noi o il passo 70: tutto il resto (boot-uuid, anxwifi_*, parole mai viste) resta fuori
+ARGOMENTI = frozenset("""-v keepsyms debug npci dart cpus kt_fixed_zones kt_var_heaps rd ipc_control_port_options serial anxlog dk
+    m27aot_crash_detail anacpi_events anx_no_trust_list anxcsrint anx_apple_internal hml-cdclk io""".split())
 IN_PIU = ("anathema/xargs-prima.txt", "anathema/usbmap.txt")        # li aggiunge «scrivi» dopo il caricatore
 
 
@@ -63,8 +68,26 @@ def personale(nome: str, rete: str) -> bool:
     return bool(re.fullmatch(r"anathema/xargs.*", nome)) or (rete == "wifi" and nome == "anathema/xkc.bin")
 
 
-def scheda(m27: Path, file_efi: list, legge, rev: str, live: str) -> dict:
-    """legge(nome) -> byte del file nella EFI, None se non c'è."""
+def argomenti(riga: str, processori: str) -> list:
+    """Le parole ammesse della riga, con cpus= come sul disco (stesso posto di xargs_cpu). Dalla prima parola del Wi-Fi in
+    poi non si guarda più niente: una password scritta con spazi potrebbe imitare un argomento ammesso."""
+    metti, out = ([f"cpus={processori}"] if processori.isdigit() else []), []
+    for parola in riga.split():
+        nome, _, valore = parola.partition("=")
+        if nome.startswith("anxwifi"):
+            break
+        if nome == "cpus" or nome not in ARGOMENTI or not re.fullmatch(r"[0-9A-Za-z_.,-]{0,32}", valore):
+            continue
+        out.append(parola)
+        if parola == "dart=0":
+            out += metti
+            metti = []
+    return out + metti
+
+
+def scheda(m27: Path, file_efi: list, legge, rev: str, live: str, correzioni: str = "",
+           riga: str = "") -> dict:
+    """legge(nome) -> byte del file nella EFI, None se non c'è. riga: gli argomenti di avvio prima del Wi-Fi."""
     on = coppie(leggi(m27 / "scritto.txt"))
     commit, certo = versione_copia(m27, rev)
     scelte = {k: on.get(k, "") for k in SCELTE}
@@ -79,14 +102,16 @@ def scheda(m27: Path, file_efi: list, legge, rev: str, live: str) -> dict:
         efi.append({"file": nome, "personale": True} if personale(nome, scelte["rete"]) else
                    {"file": nome, "byte": len(dati), "sha256": hashlib.sha256(dati).hexdigest()})
     volume, visti = [], set()
-    for riga in leggi(m27 / "nel-volume.txt").splitlines():      # pezzo, messo o cambiato, percorso
-        pezzo, come, percorso = riga.split("\t", 2)
+    for voce in leggi(m27 / "nel-volume.txt").splitlines():      # pezzo, messo o cambiato, SHA-256, percorso
+        pezzo, come, sha, percorso = voce.split("\t", 3)
         if percorso not in visti:
             visti.add(percorso)
-            volume.append({"percorso": percorso, "pezzo": pezzo, "come": come})
+            volume.append({"percorso": percorso, "pezzo": pezzo, "come": come, **({"sha256": sha} if sha else {})})
     return {"formato": FORMATO, "hackmate_live": live,
-            "anathema": {"commit": commit, "certo": certo, "driver": versione_driver(commit)},
-            "macos": dict(MACOS), "scelte": scelte, "efi": efi, "volume": volume}
+            "anathema": {"commit": commit, "certo": certo, "driver": versione_driver(commit),
+                         "correzioni": correzioni},
+            "macos": dict(MACOS), "scelte": scelte,
+            "argomenti": argomenti(riga, scelte["processori"]), "efi": efi, "volume": volume}
 
 
 def main(argv: list) -> int:
@@ -103,7 +128,8 @@ def main(argv: list) -> int:
     nostri = [p.relative_to(esp).as_posix() for p in esp.rglob("*") if p.is_file()]
     if not nostri:
         raise SystemExit(f"{esp} è vuota")
-    dati = scheda(m27, nostri, legge, os.environ["ANATHEMA_REV"], os.environ.get("HML_VERSIONE", ""))
+    dati = scheda(m27, nostri, legge, os.environ["ANATHEMA_REV"], os.environ.get("HML_VERSIONE", ""),
+                  os.environ.get("HML_CORREZIONI", ""), leggi(esp / "anathema/xargs.txt"))
     testo = (json.dumps(dati, ensure_ascii=False, indent=1) + "\n").encode()
     r = subprocess.run(["mcopy", "-o", "-i", dev, "-", "::/" + NOME], env=env, input=testo, capture_output=True)
     if r.returncode or legge(NOME) != testo:

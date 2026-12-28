@@ -85,10 +85,13 @@ lavori_aot() {  # lavori_aot KB_DI_MEMORIA PROCESSORI: quanti pezzi il ricompila
 	[ "$n" -gt "$cpus" ] && n=$cpus
 	echo "$n"
 }
-nel_volume() {  # nel_volume PEZZO messo|cambiato: i percorsi (uno per riga) scritti nel volume M27, per installato.py
-	local f
+nel_volume() {  # nel_volume PEZZO messo|cambiato [RADICE]: i percorsi (uno per riga) scritti nel volume M27, per
+	# installato.py; con RADICE (la cartella da cui vengono) anche lo SHA-256 di ognuno
+	local f s
 	while IFS= read -r f; do
-		[ -z "$f" ] || printf '%s\t%s\t%s\n' "$1" "$2" "$f" >>"$W/m27/nel-volume.txt" || true
+		[ -n "$f" ] || continue
+		s=; [ -z "${3:-}" ] || s=$(sha256sum <"$3$f" | cut -d' ' -f1) || s=
+		printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$s" "$f" >>"$W/m27/nel-volume.txt" || true
 	done
 }
 metal_disco() {  # metal_disco DISCO CARTELLA: i pezzi Metal nel disco con macOS 27 appena scritto (come nella prova 51424006639).
@@ -102,7 +105,7 @@ metal_disco() {  # metal_disco DISCO CARTELLA: i pezzi Metal nel disco con macOS
 		$(adattatore_inserisci) --ambiente HML_METAL_TRACCIA=1 \
 		--ambiente HML_METAL_REGISTRO=/private/var/tmp/HMLMetal.log || return 1
 	python3 -I "$intel/metal-iop.py" --am "$am" --img "$dev" || return 1
-	(cd "$W/metal/radice" 2>/dev/null && find . -type f | sed 's|^\.||' | LC_ALL=C sort) | nel_volume metal messo
+	(cd "$W/metal/radice" 2>/dev/null && find . -type f | sed 's|^\.||' | LC_ALL=C sort) | nel_volume metal messo "$W/metal/radice"
 	# e quello che metal-installa.py e metal-iop.py cambiano nei file di macOS
 	printf '%s\n' /System/Library/LaunchDaemons/com.apple.WindowServer.plist /Library/Preferences/com.apple.CoreDisplay.plist \
 		'/System/Library/dyld/dyld_shared_cache_x86_64*' | nel_volume metal cambiato
@@ -229,7 +232,7 @@ nel_disco() {  # nel_disco DISCO NOME: la cartella nel-disco/NOME/radice nel vol
 	for f in "${file[@]}"; do
 		"$am" apfs-edit "$dove" --volume M27 stat "$f" >/dev/null 2>&1 || { echo "$f non è nel volume"; return 1; }
 	done
-	printf '%s\n' "${file[@]}" | nel_volume "$nome" messo
+	printf '%s\n' "${file[@]}" | nel_volume "$nome" messo "$base/"
 	sync; echo "$nome: ${#file[@]} file nel volume M27 ($dove)"
 }
 servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenitore, nel volume M27 (con apfs-edit)
@@ -544,7 +547,7 @@ if [ "$FASE" = scrivi ]; then
 	if grep -qx 'opengl=1' "$M/intel.txt" 2>/dev/null && [ -f "$(dirname "$0")/intel/opengl-intel.sh" ]; then
 		passo usb-opengl bash "$(dirname "$0")/intel/opengl-intel.sh" installa "$DEV" && gl_scritto=1 \
 			|| log "OpenGL accelerato Intel non copiato: macOS 27 resta senza"
-		[ "$gl_scritto" = 0 ] || (cd "$M/gl/radice" && find . -type f | sed 's|^\.||' | LC_ALL=C sort) | nel_volume opengl messo
+		[ "$gl_scritto" = 0 ] || (cd "$M/gl/radice" && find . -type f | sed 's|^\.||' | LC_ALL=C sort) | nel_volume opengl messo "$M/gl/radice"
 		sync
 	fi
 	# disco intero: macOS si allarga da solo a tutto il disco al primo avvio (se non riesce, il disco parte lo stesso)
@@ -574,7 +577,7 @@ if [ "$FASE" = scrivi ]; then
 	# che cosa c'è davvero su questo disco: la guida lo dice alla fine (hmlanathema.written_drivers)
 	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; } >"$M/scritto.txt"
 	# lo stesso, con le versioni e l'elenco dei file, resta anche sul disco: serve per aggiornarlo senza reinstallare
-	if passo usb-installato env HML_ESP="$W/esp" python3 -I "$(cd "$(dirname "$0")" && pwd)/installato.py" scrivi "$DEV@@20480" "$M"
+	if passo usb-installato env HML_ESP="$W/esp" HML_CORREZIONI="$(patch_impronta)" python3 -I "$(cd "$(dirname "$0")" && pwd)/installato.py" scrivi "$DEV@@20480" "$M"
 	then echo "installato=1" >>"$M/scritto.txt"
 	else echo "hackmate-installato.json non scritto: macOS parte lo stesso, ma quel disco non si potrà aggiornare senza reinstallare"
 		echo "installato=0" >>"$M/scritto.txt"; fi
