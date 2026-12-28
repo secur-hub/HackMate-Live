@@ -3,6 +3,7 @@
 //   prova-minori.exe prima FILE    registra le attività e aspetta (circa due minuti e mezzo)
 //   prova-minori.exe dopo FILE     nella sessione dopo: recupero e accesso (circa un minuto e mezzo)
 //   prova-minori.exe rete FILE     da lanciare dove la rete non c'è (mezzo minuto)
+//   prova-minori.exe costo 1|2     quanto costa chiedere se c'è la rete, in un processo nuovo
 //   prova-minori.exe altre         il resto, pochi secondi
 //   prova-minori.exe foto VOLTE    quanto ci mette una foto a rimpicciolirsi, passo per passo
 #undef _WIN32_WINNT
@@ -266,6 +267,14 @@ static void costo_rete() {
     DWORD e2 = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_SKIP_FRIENDLY_NAME, NULL, (IP_ADAPTER_ADDRESSES *)v.data(), &n); QueryPerformanceCounter(&c);
     double m = (b.QuadPart - a.QuadPart) * 1e3 / f.QuadPart; esito("costo-della-rete", !e && q && m < 1000, "%.0f ms per %lu indirizzi; l'altra strada %.0f ms (%lu)", m, q, (c.QuadPart - b.QuadPart) * 1e3 / f.QuadPart, e2);
 }
+// Una strada sola in un processo nuovo, compreso il caricamento: 1 è quella del servizio, 2 quella di prima.
+static void costo(int quale) {
+    double t = ms(); HMODULE m = LoadLibraryW(L"iphlpapi.dll"); auto leggera = (decltype(&GetUnicastIpAddressTable))GetProcAddress(m, "GetUnicastIpAddressTable"); auto libera = (decltype(&FreeMibTable))GetProcAddress(m, "FreeMibTable");
+    auto pesante = (decltype(&GetAdaptersAddresses))GetProcAddress(m, "GetAdaptersAddresses"); double carica = ms() - t, c[3]; DWORD e = 0;
+    for (double &x : c) { t = ms(); if (quale == 1) { MIB_UNICASTIPADDRESS_TABLE *p = NULL; if (!(e = leggera(AF_UNSPEC, &p))) libera(p); }
+        else { ULONG n = 65536; vector<BYTE> v(n); e = pesante(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_SKIP_FRIENDLY_NAME, NULL, (IP_ADAPTER_ADDRESSES *)v.data(), &n); } x = ms() - t; }
+    printf("   %-24s carica %.0f ms, poi %.1f %.1f %.1f ms, errore %lu\n", quale == 1 ? "GetUnicastIpAddressTable" : "GetAdaptersAddresses", carica, c[0], c[1], c[2], e);
+}
 static int altre() {
     costo_rete();
     CoCreateInstance(CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory, (void **)&wic);
@@ -313,6 +322,7 @@ int main() {
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     if (c > 1 && !wcscmp(v[1], L"altre")) altre();
     else if (c > 2 && !wcscmp(v[1], L"foto")) foto(max(1, (int)_wtoi(v[2])));
+    else if (c > 2 && !wcscmp(v[1], L"costo")) costo(_wtoi(v[2]));
     else if (c > 2) { registro = v[2]; if (!collega()) esito("servizio", false, "non risponde"); else if (!wcscmp(v[1], L"prima")) prima(); else if (!wcscmp(v[1], L"rete")) rete(); else dopo(); }
     printf("%d prove riuscite, %d no\n", bene, male); fflush(stdout); return male != 0;
 }

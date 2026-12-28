@@ -21,7 +21,15 @@ b=(); for l in $LIB; do for c in x86_64 i386; do b+=("dlls/$l/$c-windows/$(file 
 make -k -j"$n" "${b[@]}" > make.log 2>&1 || { grep -E '(error|Error [0-9]+)( |:|$)' make.log | grep -v -- ' -c -o ' | head -80; tail -20 make.log; exit 1; }
 echo "== avvisi nei file nostri"; grep -E 'warning:' make.log | grep -E 'schedsvc|taskschd|sppc|slc|scaler|registry|session|localspl|winspool|wineps' | sort -u | head -20 || true
 for l in $LIB; do for c in x86_64 i386; do
-    mkdir -p "$uscita/lib/wine/$c-windows"; n="$uscita/lib/wine/$c-windows/$(file $l)"; cp "dlls/$l/$c-windows/$(file $l)" "$n"
-    head -c 200 "$n" | grep -qa 'Wine builtin DLL' || { echo "manca la firma di Wine in $n"; exit 1; }
+    mkdir -p "$uscita/lib/wine/$c-windows"; d="$uscita/lib/wine/$c-windows/$(file $l)"; cp "dlls/$l/$c-windows/$(file $l)" "$d"
+    head -c 200 "$d" | grep -qa 'Wine builtin DLL' || { echo "manca la firma di Wine in $d"; exit 1; }
 done; done
+# La stessa schedsvc senza la condizione di rete (66), per confrontarle.
+patch -s -R -d ../wine-11.23 -p1 < "$qui"/patches/66-schedsvc-rete.patch
+make -j"$n" dlls/schedsvc/{x86_64,i386}-windows/schedsvc.dll > make-65.log 2>&1 || { tail -30 make-65.log; exit 1; }
+patch -s -d ../wine-11.23 -p1 < "$qui"/patches/66-schedsvc-rete.patch
+for c in x86_64 i386; do
+    mkdir -p "$uscita/senza-66/$c-windows"; cp dlls/schedsvc/$c-windows/schedsvc.dll "$uscita/senza-66/$c-windows/"
+    grep -qa 'addresses, network' "$uscita/lib/wine/$c-windows/schedsvc.dll" && ! grep -qa 'addresses, network' "$uscita/senza-66/$c-windows/schedsvc.dll" || { echo "le due schedsvc non sono quelle giuste ($c)"; exit 1; }
+done
 echo "== compilate"; du -sh "$uscita"

@@ -24,6 +24,7 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs: { compilate: "${{ steps.pubblicate.outcome == 'success' && 'si' || 'no' }}" }
     steps:
       - uses: actions/checkout@v4
       - name: Attrezzi, Wine 11.23 di WineHQ e pezzi già pronti
@@ -51,26 +52,34 @@ jobs:
         if: always()
         with: { name: registri-compila, path: "lavoro/build/*.log", retention-days: 7, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
+        with: { name: programmi-prove-minori, path: "programmi/prova-*.exe", retention-days: 14, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        id: pubblicate
         with: { name: wine-office-minori, path: nuovi, retention-days: 60 }
       - name: Prove
+        env: { PUNTUALI: "${{ contains(github.event.head_commit.message, '[mac]') && 'si' || '' }}" }
         run: |
           motore() { cp -a /opt/wine-devel "$1"; for c in x86_64 i386; do d=$(dirname "$(find "$1" -path "*$c-windows/d3d11.dll" | head -1)"); for f in "$2/lib/wine/$c-windows"/* "$2/wined3d/lib/wine/$c-windows"/*.dll; do cp --remove-destination "$f" "$d/"; done; done; }
-          motore serie pezzi & motore minori pezzi-nuovi & wait
+          motore serie pezzi & motore minori pezzi-nuovi & wait; [ -z "$PUNTUALI" ] || cp -a minori minori-puntuali
           T=tools/office-minori; mkdir registri
           xvfb-run -a -s '-screen 0 1280x1024x24' bash tools/office-patch/prova-linux.sh pezzi-nuovi programmi registri/serie47 > registri/serie47.txt 2>&1 & a=$!
           timeout -k 5 240 xvfb-run -a bash $T/prova-minori.sh serie programmi registri/minori serie solo-altre > /dev/null 2>&1 & b=$!
+          if [ -n "$PUNTUALI" ]; then xvfb-run -a bash $T/prova-puntuali.sh minori-puntuali programmi registri/puntuali nuovi/lib/wine nuovi/senza-66 senza66:prima con66:prima > registri/puntuali.txt 2>&1 & p=$!; fi
           sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0      # per la prova senza rete
           sudo systemctl start cups; timeout -k 5 900 xvfb-run -a bash $T/prova-stampa.sh minori programmi registri/stampa linux > /dev/null 2>&1 & c=$!
           xvfb-run -a bash $T/prova-minori.sh minori programmi registri/minori minori && e=0 || e=1
+          if [ -n "$PUNTUALI" ]; then wait $p || e=1; cat registri/puntuali.txt; fi
           wait $b; echo "---- la serie senza le nuove patch"; cat registri/minori/serie.txt
           wait $c || e=1; cat registri/stampa/stampa-linux.txt; wait $a || e=1; bash tools/office-patch/confronta.sh registri/serie47 "prima dopo prima-gl41 dopo-gl41" "dopo dopo-gl41" > confronto.txt || e=1; cat confronto.txt
           { echo '```'; cat registri/minori/minori.txt; echo ----; cat registri/stampa/stampa-linux.txt; echo ----; cat registri/minori/serie.txt; echo ----; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-linux, path: "registri/*.txt\nregistri/stampa/*.txt\nregistri/stampa/*.log\nregistri/minori/*.txt\nregistri/minori/*.log\nregistri/serie47/*.txt\nregistri/serie47/*.log", retention-days: 14, if-no-files-found: ignore }
+        with: { name: registri-linux, path: "registri/*.txt\nregistri/stampa/*.txt\nregistri/stampa/*.log\nregistri/minori/*.txt\nregistri/minori/*.log\nregistri/puntuali/*.txt\nregistri/puntuali/*.log\nregistri/serie47/*.txt\nregistri/serie47/*.log", retention-days: 14, if-no-files-found: ignore }
 
   mac:
-    if: contains(github.event.head_commit.message, '[mac]')
+    # Solo se su Linux si compila: i Mac sono pochi. Le librerie e i programmi sono quelli fatti lì.
+    needs: linux
+    if: "!cancelled() && needs.linux.outputs.compilate == 'si' && contains(github.event.head_commit.message, '[mac]')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -82,24 +91,17 @@ jobs:
           for n in arrack-wine-corretto arrack-dxmt-corretto; do gh run download "$PEZZI_ARRACK" -R "$GITHUB_REPOSITORY" -n $n -D arrack/build/patched; done
           chmod +x arrack/build/patched/bin/wineserver
           gh run download "$PEZZI_OFFICE" -R "$GITHUB_REPOSITORY" -n wine-office -D pezzi; gh run download "$PEZZI_OFFICE" -R "$GITHUB_REPOSITORY" -n programmi-prove-office -D uscita-prove
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n wine-office-minori -D nuovi; gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n programmi-prove-minori -D uscita-prove
           (cd arrack && make > make.log 2>&1 && bin/build-engine)
-          brew list bison >/dev/null 2>&1 || brew install -q bison
-          mkdir mingw; tar xf arrack/downloads/llvm-mingw-*.tar.xz -C mingw --strip-components=1
-          bash tools/office-minori/compila.sh arrack/patches mingw lavoro nuovi
-          for x in x86_64:64 i686:32; do mingw/bin/${x%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o uscita-prove/prova-minori${x#*:}.exe tools/office-minori/prova-minori.cpp \
-            -lole32 -loleaut32 -luuid -lwindowscodecs -lxmllite -lwinhttp -lshlwapi -ladvapi32 -luser32 -lshell32 -liphlpapi; done
-          for x in x86_64:64 i686:32; do mingw/bin/${x%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o uscita-prove/prova-stampa${x#*:}.exe tools/office-minori/prova-stampa.cpp \
-            -lwinspool -lcomdlg32 -lgdi32 -luser32 -lshell32 -ladvapi32; done
           for c in x86_64 i386; do cp nuovi/lib/wine/$c-windows/* pezzi/lib/wine/$c-windows/; done
           mv arrack/engine/run motore; bash pezzi/monta-office.sh motore "$PWD/arrack/engine/wine/Wine Devel.app/Contents/Resources/wine"
       - name: Prove
         env: { GRAFICA: "${{ github.workspace }}/pezzi/solo-senza-scheda-grafica/opengl-processore.dylib" }
         run: |
-          bash tools/office-minori/prova-minori.sh motore uscita-prove registri/minori minori && e=0 || e=1
-          bash tools/office-minori/prova-stampa.sh motore uscita-prove registri/stampa mac || e=1
+          bash tools/office-minori/prova-puntuali.sh motore uscita-prove registri/minori nuovi/lib/wine nuovi/senza-66 > puntuali.txt 2>&1 && e=0 || e=1; cat puntuali.txt
           bash tools/office-patch/prova.sh motore dopo registri/serie47
           bash tools/office-patch/confronta.sh registri/serie47 dopo dopo > confronto.txt || e=1; cat confronto.txt
-          { echo '```'; cat registri/minori/minori.txt registri/stampa/stampa-mac.txt confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+          { echo '```'; cat puntuali.txt confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-mac, path: "registri/stampa/*.txt\nregistri/stampa/*.log\nregistri/minori/*.txt\nregistri/minori/*.log\nregistri/serie47/*.txt\nregistri/serie47/*.log\nlavoro/build/*.log", retention-days: 14, if-no-files-found: ignore }
+        with: { name: registri-mac, path: "puntuali.txt\nregistri/minori/*.txt\nregistri/minori/*.log\nregistri/serie47/*.txt\nregistri/serie47/*.log", retention-days: 14, if-no-files-found: ignore }
