@@ -457,7 +457,7 @@ MACOS_LAUNCHD = "/private/var/log/com.apple.xpc.launchd/launchd.log"
 MACOS_METAL = "/private/var/tmp/HMLMetal.log"
 MACOS_RAPPORTI = "/Users/Shared/HackMate"
 APFS = "7c3457ef-0000-11aa-aa11-00306543ecac"
-MACOS_BYTE = 3_000_000          # di ogni registro si guarda la fine
+MACOS_BYTE = 15_000_000         # di ogni registro si guarda la fine: launchd.log cresce di circa 3 MB l'ora
 
 
 def usciti_male(righe: list[str]) -> tuple[list[str], list[str], list[str]]:
@@ -531,7 +531,7 @@ def controllo_macos() -> tuple[str, str, str]:
         quanti += 1
         riassunto, righe, avvii = usciti_male(launchd or [])
         grave = grave or any(re.search("WindowServer|loginwindow|coreaudiod|configd", r) for r in riassunto)
-        finestre = [r[:300] for r in launchd or [] if re.search("WindowServer|loginwindow", r)]
+        finestre = [r[:300] for r in launchd or [] if re.search(r"com\.apple\.(?:WindowServer|loginwindow)\b", r)]
         parti += [f"######## {dev}", "== " + L("Avvii nel registro", "Boots in the log"), *avvii,
                   "== " + L("Processi di sistema usciti male", "System processes that exited badly"), *riassunto[:80],
                   "== " + L("Le righe, con l'ora", "The lines, with the time"), *[r[:400] for r in righe[-150:]],

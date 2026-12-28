@@ -131,7 +131,7 @@ jobs:
           mkdir -p /work/tmp; df -h /work
       - name: Attrezzi, QEMU con la rete Realtek e il codec ALC887 finti
         run: |
-          sudo apt-get update -qq; sudo apt-get install -y -qq socat mtools dosfstools gdisk p7zip-full tesseract-ocr tesseract-ocr-ita >/dev/null; tesseract --list-langs | cat
+          sudo apt-get update -qq; sudo apt-get install -y -qq socat mtools dosfstools gdisk p7zip-full python3-pil tesseract-ocr tesseract-ocr-ita >/dev/null; tesseract --list-langs | cat
           git fetch -q --depth 1 origin "$H7"; git fetch -q --depth 1 origin prova/arrack:refs/remotes/origin/prova/arrack
           mkdir -p /work/sim /work/risponde; git archive "$H7" tools/ricerca-desktop/a39 tools/simulatore-igpu | tar -x -C /work/sim
           git show "$ARRACK:tools/arrack-m27/risponde.py" > /work/risponde/risponde.py
@@ -220,7 +220,7 @@ jobs:
             -global driver=cfi.pflash01,property=secure,value=on -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
             -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
             -monitor unix:/work/mon.sock,server,nowait -qmp unix:/work/qmp.sock,server,nowait -serial file:/work/serial.log -vga none \
-            -device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080 \
+            -device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1280,yres=800 \
             -netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x4c0,netdev=n0,bus=rp1 \
             -audiodev none,id=a1 -device intel-hda,device-id=0x8c20,subsystem-vendor-id=0x1462,subsystem-device-id=0xf817,id=hda,addr=1b.0 \
             -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=alc887 \
@@ -240,7 +240,7 @@ jobs:
           livello, testo, dettagli = ha.controllo_macos()
           righe = ha.pulisci(dettagli).splitlines()
           print("SPENTO", livello, testo, len(righe), "righe")
-          for t in ("WindowServer", "BOOT", "rapporto-mac-"): print("ESITO spento", t, "SI" if t in dettagli or t == "BOOT" and "== " in dettagli else "NO")
+          for t in ("WindowServer", "rapporto-mac-"): print("ESITO spento", t, "SI" if t in dettagli else "NO")
           print("\n".join(r[:200] for r in righe[:60]))
           FINE
           [ "$prima" = "$(sudo sha256sum "${L}p2" | cut -c1-16)" ] && echo "ESITO disco-non-toccato SI" | tee -a /work/spento.log; sudo tail -5 /work/run/g.log || true

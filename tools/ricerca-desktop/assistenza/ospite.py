@@ -1,13 +1,18 @@
 """Fuori dal macOS simulato: portalino finto con HTTPS, console finta, e chi è davanti al Mac (mouse e tastiera dal monitor di
 QEMU, leggendo le parole sullo schermo). Nessuna immagine resta.   ospite.py SERIALE QMP CARTELLA_CERTIFICATO RISPONDE.py"""
+import csv
 import importlib.util
+import io
 import os
 import re
 import ssl
+import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+
+from PIL import Image
 
 RADICE = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(RADICE / "tests"))
@@ -43,10 +48,28 @@ def seriale_dice(che: str, secondi: float) -> re.Match:
     raise SystemExit(f"::error::non detto dalla macchina: {che}")
 
 
+def leggi(ppm: str):
+    """Come risponde.leggi, ma veloce: con lo sfondo a colori a 5760 punti tesseract ci metteva minuti."""
+    with Image.open(ppm) as im:
+        w, h = im.size
+        im.convert("L").resize((w * 2, h * 2), Image.Resampling.BICUBIC).save(FOTO + ".pgm")
+    try:
+        t = subprocess.run(["tesseract", FOTO + ".pgm", "-", "-l", "eng+ita", "--psm", "11", "tsv"], capture_output=True, timeout=120,
+                           env=dict(os.environ, OMP_THREAD_LIMIT="1")).stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        d("lettura dello schermo troppo lenta")
+        t = ""
+    finally:
+        Path(FOTO + ".pgm").unlink(missing_ok=True)
+    return w, h, [(r["text"].strip(), (r["block_num"], r["par_num"], r["line_num"]), (int(r["left"]) + int(r["width"]) / 2) / 2,
+                   (int(r["top"]) + int(r["height"]) / 2) / 2)
+                  for r in csv.DictReader(io.StringIO(t), delimiter="\t", quoting=csv.QUOTE_NONE) if (r["text"] or "").strip() and float(r["conf"]) > 40]
+
+
 def schermo():
     R.fai(qmp, ("screendump", {"filename": FOTO}), ("aspetta", 1))
     try:
-        return R.leggi(FOTO)
+        return leggi(FOTO)
     finally:
         Path(FOTO).unlink(missing_ok=True)
 

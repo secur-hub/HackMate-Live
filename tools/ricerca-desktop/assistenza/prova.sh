@@ -11,6 +11,8 @@ i=0; while ! vivo Finder && [ $i -lt 240 ]; do sleep 10; i=$((i + 1)); done
 vivo Finder && d "ESITO scrivania SI" || d "ESITO scrivania NO"
 sleep 40; exec >/dev/console 2>&1
 u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u")
+# nessuno tocca mouse e tastiera per molti minuti: lo schermo non deve spegnersi (nella run 52377085773 è successo)
+/usr/bin/pmset -a displaysleep 0 sleep 0 | p energia; /usr/bin/caffeinate -dimsu -t 20000 >/dev/null 2>&1 &
 utente() { /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" -H "$@" 2>&1; }
 /usr/bin/sw_vers | p sistema
 /usr/bin/perl -v | sed -n 2p | p perl
@@ -42,7 +44,7 @@ i=0; while kill -0 $q 2>/dev/null && [ $i -lt 1800 ]; do sleep 1; i=$((i + 1)); 
 d "passo finestra"
 /bin/launchctl asuser "$n" /bin/launchctl setenv CURL_CA_BUNDLE $T/ca.pem
 utente /usr/bin/open -R "/Applications/HackMate Assistenza.app"; sleep 15; d FINDER
-i=0; while [ "$(conta '[m]otore.pl')" = 0 ] && [ $i -lt 420 ]; do sleep 1; i=$((i + 1)); done
+i=0; while [ "$(conta '[m]otore.pl')" = 0 ] && [ $i -lt 900 ]; do sleep 1; i=$((i + 1)); done
 if [ "$(conta '[m]otore.pl')" != 0 ]; then d "ESITO doppio-clic SI, dopo $i s"
 else d "ESITO doppio-clic NO"; utente /usr/bin/open -a "HackMate Assistenza" | p open; sleep 30; [ "$(conta '[m]otore.pl')" != 0 ] && d "ESITO open SI" || d "ESITO open NO"; fi
 /bin/ps -axo pid,ppid,user,rss,args | grep -E '[m]otore.pl|[f]inestra.js' | p processi

@@ -291,7 +291,7 @@ sub valori_privati {
 
 my $LAUNCHD = $ENV{HML_LAUNCHD_LOG} || '/private/var/log/com.apple.xpc.launchd/launchd.log';
 my $METAL = $ENV{HML_METAL_LOG} || '/private/var/tmp/HMLMetal.log';
-my $MAX_REGISTRO = 3_000_000;    # byte letti dalla fine di un registro
+my $MAX_REGISTRO = 15_000_000;   # byte letti dalla fine di un registro: launchd.log cresce di circa 3 MB l'ora
 my $MAX_SEZIONE = 120_000;       # caratteri di un controllo
 
 sub sezione { my ($nome, $t) = @_; $t =~ s/\s+\z//; return "== $nome\n" . ($t =~ /\S/ ? $t : L('(niente)', '(nothing)')) . "\n\n" }
@@ -380,7 +380,7 @@ sub controllo_uscite {
     $d .= sezione(L('Avvii nel registro', 'Boots in the log'), join "\n", @$avvii);
     $d .= sezione(L('Processi di sistema usciti male', 'System processes that exited badly'), join "\n", prime(80, @$riassunto));
     $d .= sezione(L('Le righe, con l\'ora', 'The lines, with the time'), join "\n", map { substr $_, 0, 400 } fine(150, @$righe));
-    $d .= sezione('WindowServer, loginwindow', join "\n", map { substr $_, 0, 300 } fine(60, grep { /WindowServer|loginwindow/ } @tutte));
+    $d .= sezione('WindowServer, loginwindow', join "\n", map { substr $_, 0, 300 } fine(60, grep { /com\.apple\.(?:WindowServer|loginwindow)\b/ } @tutte));
     $d .= sezione(L('launchctl: ultima uscita diversa da zero (di questo utente)', 'launchctl: last exit other than zero (this user)'),
         join "\n", prime(40, grep { !/^\S+\s+(?:0|-9|-15|Status)\s/ } righe(prog(15, '/bin/launchctl', 'list'))));
     my $grave = grep { /WindowServer|loginwindow|coreaudiod|configd/ } @$riassunto;
