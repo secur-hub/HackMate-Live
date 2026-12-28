@@ -1,9 +1,11 @@
 office-minori: difetti minori del Wine per Office, patch da 60 in poi. Si mettono dopo la serie 01-47 di tools/office-patch.
 Librerie da ricompilare: schedsvc taskschd sppc slc xmllite kernelbase wintypes user32 winhttp windowscodecs
+e, per la 70, localspl.dll winspool.drv wineps.drv (solo la parte Windows: i .so restano quelli)
 (slc, wintypes e windowscodecs non erano nell'elenco della serie).
 
   compila.sh          compila solo queste librerie, Linux o Mac
   prova-minori.*      le prove; il programma si rifiuta di girare fuori da Wine, perché chiama funzioni private delle licenze
+  prova-stampa.*      le prove della stampante di riserva, senza e con una coda di CUPS (serve sudo); guarda.py guarda le pagine
   patches/            ogni patch dice in testa che cosa fa e che cosa non fa
 
 Che cosa cambia nell'uso: Office registra le sue attività (aggiornamenti, manutenzione) e ora partono davvero, 30 secondi dopo l'avvio
@@ -11,7 +13,7 @@ di Wine quelle dell'accesso, 60 quelle perse. In Wine un accesso è ogni avvio d
 Finché un'attività lavora, Wine resta acceso.
 
 Le patch 60-64 sono definitive; dalla 65 in su sono aggiunte che si possono mettere o no, in ordine:
-  65 orari mensili delle attività    66 attività che vogliono la rete
+  65 orari mensili delle attività    66 attività che vogliono la rete    70 stampante «PDF (Wine)» quando non ce n'è nessuna
 Attività che ancora non partono da sole: quelle a un evento (EventTrigger: grande, in Wine non c'è un registro degli eventi da ascoltare),
 quando il computer è fermo (IdleTrigger e RunOnlyIfIdle: media) e quelle con azioni COM (media).
 

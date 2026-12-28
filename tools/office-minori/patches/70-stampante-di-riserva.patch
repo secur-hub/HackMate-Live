@@ -1,0 +1,993 @@
+Titolo:  70-stampante-di-riserva
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23; non dipende dalle altre patch
+Che cosa fa:
+  Quando nel sistema non c'è nessuna stampante, Wine ne offre una sua, «PDF (Wine)», e la fa predefinita. Molti programmi misurano le pagine
+  con la stampante, ed Excel senza non salva nemmeno un PDF. Appena ce n'è un'altra sparisce, al primo avvio di Wine senza programmi aperti.
+  A4, Letter, Legal, A3, A5, a 300 e 600 punti, a colori o in grigio, senza margini. La carta di partenza è quella del Paese.
+  Se ci si stampa, il PDF finisce in Documenti con il nome del documento, senza riscrivere quelli che ci sono, oppure nel file chiesto dal
+  programma. Ogni pagina è un'immagine: il testo non si può selezionare. Se il file non si può creare, o se il documento contiene PostScript
+  o dati già pronti per un'altra stampante, il lavoro fallisce con un errore vero e una finestra lo spiega: mai una stampa per finta.
+
+diff --git a/dlls/localspl/provider.c b/dlls/localspl/provider.c
+index e318736e09a543916142ac9b6f58d5fd19f8734b..dfc078868c3f52d6a291fc93fc8f45271e54bab5 100644
+--- a/dlls/localspl/provider.c
++++ b/dlls/localspl/provider.c
+@@ -3522,6 +3522,14 @@ static DWORD WINAPI fpStartDocPrinter(HANDLE hprinter, DWORD level, BYTE *doc_in
+         print_proc_unload(pp);
+     }
+ 
++    /* there is nobody at the end of this port that can make sense of raw data */
++    if (!datatype_valid && !info->pOutputFile && !wcscmp(printer->info->port, L"WINEPDF:"))
++    {
++        WARN("%s data cannot become a PDF file\n", debugstr_w(datatype));
++        SetLastError(ERROR_INVALID_DATATYPE);
++        return 0;
++    }
++
+     if (!datatype_valid)
+     {
+         pp = print_proc_load(printer->print_proc);
+diff --git a/dlls/wineps.drv/Makefile.in b/dlls/wineps.drv/Makefile.in
+index 0b3c5de212e300110e406845a02a57c9a7bc728d..a6324ed3821078bb5e459effc0c1cd61420a03f9 100644
+--- a/dlls/wineps.drv/Makefile.in
++++ b/dlls/wineps.drv/Makefile.in
+@@ -1,7 +1,8 @@
+ MODULE    = wineps.drv
+ UNIXLIB   = wineps.so
+-IMPORTS   = user32 gdi32 advapi32 win32u
+-DELAYIMPORTS = winspool
++IMPORTS   = $(ZLIB_PE_LIBS) user32 gdi32 advapi32 win32u
++DELAYIMPORTS = winspool shell32
++EXTRAINCL = $(ZLIB_PE_CFLAGS)
+ UNIX_LIBS = -lwin32u -lm
+ 
+ VER_FILEDESCRIPTION_STR = "Wine PostScript Driver"
+@@ -24,6 +25,7 @@ SOURCES = \
+ 	glyphs.c \
+ 	graphics.c \
+ 	init.c \
++	pdf.c \
+ 	pen.c \
+ 	ppd.c \
+ 	printproc.c \
+diff --git a/dlls/wineps.drv/pdf.c b/dlls/wineps.drv/pdf.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d36ea659efac31b03905f1dd4467cabeb8b2beb2
+--- /dev/null
++++ b/dlls/wineps.drv/pdf.c
+@@ -0,0 +1,636 @@
++/*
++ * Print processor for the printer that saves PDF files
++ *
++ * Copyright 2026 HackMate-Live
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* When there is no printer at all winspool offers one of its own, on the port WINEPDF:. What is
++ * printed there ends up here: every page is drawn at the resolution of the printer and goes into a
++ * PDF file as a picture. A page that cannot be drawn or written fails the whole job. */
++
++#include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <wchar.h>
++
++#include <zlib.h>
++
++#include "windef.h"
++#include "winbase.h"
++#include "wingdi.h"
++#include "winuser.h"
++#include "winspool.h"
++#include "winternl.h"
++#include "shlobj.h"
++#include "ddk/winsplp.h"
++#include "wine/debug.h"
++
++#include "pdf.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(psdrv);
++
++BOOL WINAPI SeekPrinter(HANDLE, LARGE_INTEGER, LARGE_INTEGER*, DWORD, BOOL);
++
++#define PDF_MAGIC     0x46445057
++#define MAX_BAND      (12 * 1024 * 1024)    /* bytes to draw on at a time */
++#define MAX_PIXELS    40000                 /* on a side */
++
++/* objects that are there once; each page adds PAGE_OBJECTS more */
++enum { OBJ_CATALOG = 1, OBJ_PAGES, OBJ_INFO, OBJ_FIRST_PAGE };
++enum { PAGE_DICT, PAGE_CONTENTS, PAGE_IMAGE, PAGE_IMAGE_SIZE, PAGE_OBJECTS };
++
++/* records of the spool file */
++enum { SPOOL_DEVMODE = 3, SPOOL_METAFILE_DATA = 12, SPOOL_METAFILE_EXT = 13, SPOOL_BW_METAFILE_EXT = 14 };
++
++struct spool_header
++{
++    unsigned int version, size, name, output;
++};
++
++struct spool_record
++{
++    unsigned int id, size;
++};
++
++struct pdf_job
++{
++    DWORD magic;
++    WCHAR *printer, *title;
++    WCHAR *output;              /* NULL to choose a name in the documents */
++    HDC hdc;
++    BOOL mono;
++    BOOL postscript;            /* found something that only a PostScript printer understands */
++    HANDLE file;
++    WCHAR *path;
++    ULONGLONG size;
++    ULONGLONG *offsets;         /* of the objects, from 1 on */
++    unsigned int offsets_size;
++    unsigned int pages;
++    DWORD error;                /* the first one */
++    BYTE buffer[32768];
++    unsigned int buffered;
++};
++
++static BOOL fail( struct pdf_job *job, DWORD error )
++{
++    if (!job->error) job->error = error ? error : ERROR_PRINT_CANCELLED;
++    return FALSE;
++}
++
++static BOOL flush_file( struct pdf_job *job )
++{
++    DWORD written;
++
++    if (job->error) return FALSE;
++    if (job->buffered && !WriteFile( job->file, job->buffer, job->buffered, &written, NULL ))
++        return fail( job, GetLastError() );
++    if (job->buffered && written != job->buffered) return fail( job, ERROR_DISK_FULL );
++    job->buffered = 0;
++    return TRUE;
++}
++
++static BOOL put_data( struct pdf_job *job, const void *data, unsigned int size )
++{
++    const BYTE *ptr = data;
++    unsigned int len;
++
++    job->size += size;
++    while (size)
++    {
++        len = min( size, sizeof(job->buffer) - job->buffered );
++        memcpy( job->buffer + job->buffered, ptr, len );
++        job->buffered += len;
++        ptr += len;
++        size -= len;
++        if (job->buffered == sizeof(job->buffer) && !flush_file( job )) return FALSE;
++    }
++    return !job->error;
++}
++
++static BOOL WINAPIV put_text( struct pdf_job *job, const char *format, ... )
++{
++    char buffer[512];
++    va_list args;
++    int len;
++
++    va_start( args, format );
++    len = vsnprintf( buffer, sizeof(buffer), format, args );
++    va_end( args );
++    if (len < 0 || len >= sizeof(buffer)) return fail( job, ERROR_INTERNAL_ERROR );
++    return put_data( job, buffer, len );
++}
++
++static BOOL begin_object( struct pdf_job *job, unsigned int id )
++{
++    ULONGLONG *offsets;
++    unsigned int size;
++
++    if (id >= job->offsets_size)
++    {
++        size = max( id + 1, job->offsets_size * 2 );
++        if (!(offsets = realloc( job->offsets, size * sizeof(*offsets) ))) return fail( job, ERROR_OUTOFMEMORY );
++        memset( offsets + job->offsets_size, 0, (size - job->offsets_size) * sizeof(*offsets) );
++        job->offsets = offsets;
++        job->offsets_size = size;
++    }
++    job->offsets[id] = job->size;
++    return put_text( job, "%u 0 obj\n", id );
++}
++
++/* Tenths of thousandths of a point, whatever the locale thinks of decimal separators. */
++static const char *points( int pixels, int dpi, char buffer[24] )
++{
++    LONGLONG value = ((LONGLONG)pixels * 72 * 10000 + dpi / 2) / dpi;
++
++    snprintf( buffer, 24, "%d.%04d", (int)(value / 10000), (int)(value % 10000) );
++    return buffer;
++}
++
++static BOOL is_postscript( int escape )
++{
++    switch (escape)
++    {
++    case PASSTHROUGH:
++    case POSTSCRIPT_DATA:
++    case POSTSCRIPT_PASSTHROUGH:
++    case ENCAPSULATED_POSTSCRIPT:
++        return TRUE;
++    default:
++        return FALSE;
++    }
++}
++
++static int CALLBACK draw_record( HDC hdc, HANDLETABLE *table, const ENHMETARECORD *record, int count, LPARAM arg )
++{
++    struct pdf_job *job = (struct pdf_job *)arg;
++    EMREXTCREATEFONTINDIRECTW *font;
++
++    switch (record->iType)
++    {
++    case EMR_EXTESCAPE:
++    {
++        const EMREXTESCAPE *escape = (const EMREXTESCAPE *)record;
++
++        if (is_postscript( escape->iEscape ))
++        {
++            WARN( "PostScript data, escape %d\n", escape->iEscape );
++            job->postscript = TRUE;
++            return 0;
++        }
++        return 1;
++    }
++    case EMR_EXTCREATEFONTINDIRECTW:
++        /* smooth, but not with the colours meant for a screen */
++        if ((font = malloc( record->nSize )))
++        {
++            memcpy( font, record, record->nSize );
++            font->elfw.elfLogFont.lfQuality = ANTIALIASED_QUALITY;
++            PlayEnhMetaFileRecord( hdc, table, (const ENHMETARECORD *)font, count );
++            free( font );
++            return 1;
++        }
++        break;
++    }
++    /* like PlayEnhMetaFile(), go on if a record has something odd */
++    PlayEnhMetaFileRecord( hdc, table, record, count );
++    return 1;
++}
++
++static BOOL write_compressed( struct pdf_job *job, z_stream *stream, int flush )
++{
++    BYTE out[16384];
++    int ret;
++
++    do
++    {
++        stream->next_out = out;
++        stream->avail_out = sizeof(out);
++        ret = deflate( stream, flush );
++        if (ret == Z_STREAM_ERROR) return fail( job, ERROR_INTERNAL_ERROR );
++        if (!put_data( job, out, sizeof(out) - stream->avail_out )) return FALSE;
++    } while (!stream->avail_out);
++    return TRUE;
++}
++
++/* Draws a band of the page after the other, and sends its rows to the file. */
++static BOOL write_pixels( struct pdf_job *job, HENHMETAFILE emf, int width, int height )
++{
++    BITMAPINFO info = { .bmiHeader = { .biSize = sizeof(BITMAPINFOHEADER), .biPlanes = 1, .biBitCount = 24 } };
++    int stride = (width * 3 + 3) & ~3, band = min( height, max( 1, MAX_BAND / stride ) ), y, row, x, state;
++    HBITMAP bitmap = NULL;
++    z_stream stream = {0};
++    BYTE *bits = NULL, *line = NULL, *src;
++    HDC hdc = NULL;
++    BOOL ret = FALSE;
++    RECT rect;
++
++    info.bmiHeader.biWidth = width;
++    info.bmiHeader.biHeight = -band;
++    if (deflateInit( &stream, 3 ) != Z_OK) return fail( job, ERROR_OUTOFMEMORY );
++    if (!(hdc = CreateCompatibleDC( 0 )) || !(line = malloc( width * 3 )) ||
++        !(bitmap = CreateDIBSection( hdc, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0 )))
++    {
++        fail( job, ERROR_OUTOFMEMORY );
++        goto done;
++    }
++    bitmap = SelectObject( hdc, bitmap );
++    SetGraphicsMode( hdc, GM_ADVANCED );
++
++    for (y = 0; y < height; y += band)
++    {
++        GdiFlush();
++        memset( bits, 0xff, (SIZE_T)stride * band );
++        SetRect( &rect, 0, -y, width, height - y );
++        state = SaveDC( hdc );
++        if (!EnumEnhMetaFile( hdc, emf, draw_record, job, &rect ))
++        {
++            fail( job, job->postscript ? ERROR_NOT_SUPPORTED : ERROR_INVALID_DATA );
++            goto done;
++        }
++        RestoreDC( hdc, state );
++        GdiFlush();
++
++        for (row = 0; row < min( band, height - y ); ++row)
++        {
++            src = bits + (SIZE_T)row * stride;
++            if (job->mono)
++            {
++                for (x = 0; x < width; ++x, src += 3) line[x] = (src[0] * 29 + src[1] * 150 + src[2] * 77) >> 8;
++                stream.avail_in = width;
++            }
++            else
++            {
++                for (x = 0; x < width; ++x, src += 3)
++                {
++                    line[x * 3 + 0] = src[2];
++                    line[x * 3 + 1] = src[1];
++                    line[x * 3 + 2] = src[0];
++                }
++                stream.avail_in = width * 3;
++            }
++            stream.next_in = line;
++            if (!write_compressed( job, &stream, Z_NO_FLUSH )) goto done;
++        }
++    }
++    ret = write_compressed( job, &stream, Z_FINISH );
++
++done:
++    deflateEnd( &stream );
++    free( line );
++    if (bits) DeleteObject( SelectObject( hdc, bitmap ));
++    if (hdc) DeleteDC( hdc );
++    return ret;
++}
++
++static BOOL write_page( struct pdf_job *job, HENHMETAFILE emf )
++{
++    unsigned int id = OBJ_FIRST_PAGE + job->pages * PAGE_OBJECTS;
++    int width = GetDeviceCaps( job->hdc, HORZRES ), height = GetDeviceCaps( job->hdc, VERTRES );
++    int page_width = GetDeviceCaps( job->hdc, PHYSICALWIDTH ), page_height = GetDeviceCaps( job->hdc, PHYSICALHEIGHT );
++    int dpi_x = GetDeviceCaps( job->hdc, LOGPIXELSX ), dpi_y = GetDeviceCaps( job->hdc, LOGPIXELSY );
++    int left = GetDeviceCaps( job->hdc, PHYSICALOFFSETX ), top = GetDeviceCaps( job->hdc, PHYSICALOFFSETY );
++    char s1[24], s2[24], s3[24], s4[24], contents[128];
++    ULONGLONG start, size;
++
++    TRACE( "page %u: %dx%d at %dx%d dpi\n", job->pages + 1, width, height, dpi_x, dpi_y );
++    if (width <= 0 || height <= 0 || width > MAX_PIXELS || height > MAX_PIXELS || dpi_x <= 0 || dpi_y <= 0)
++        return fail( job, ERROR_INVALID_DATA );
++
++    snprintf( contents, sizeof(contents), "q %s 0 0 %s %s %s cm /I Do Q\n", points( width, dpi_x, s1 ),
++              points( height, dpi_y, s2 ), points( max( left, 0 ), dpi_x, s3 ),
++              points( max( page_height - top - height, 0 ), dpi_y, s4 ));
++
++    begin_object( job, id + PAGE_DICT );
++    put_text( job, "<</Type/Page/Parent %u 0 R/MediaBox[0 0 %s %s]/Resources<</XObject<</I %u 0 R>>>>/Contents %u 0 R>>\nendobj\n",
++              OBJ_PAGES, points( page_width, dpi_x, s1 ), points( page_height, dpi_y, s2 ), id + PAGE_IMAGE, id + PAGE_CONTENTS );
++    begin_object( job, id + PAGE_CONTENTS );
++    put_text( job, "<</Length %u>>\nstream\n%s\nendstream\nendobj\n", (unsigned int)strlen( contents ), contents );
++    begin_object( job, id + PAGE_IMAGE );
++    put_text( job, "<</Type/XObject/Subtype/Image/Width %d/Height %d/ColorSpace/%s/BitsPerComponent 8/Filter/FlateDecode/Length %u 0 R>>\nstream\n",
++              width, height, job->mono ? "DeviceGray" : "DeviceRGB", id + PAGE_IMAGE_SIZE );
++    start = job->size;
++    if (!write_pixels( job, emf, width, height )) return FALSE;
++    size = job->size - start;
++    put_text( job, "\nendstream\nendobj\n" );
++    begin_object( job, id + PAGE_IMAGE_SIZE );
++    put_text( job, "%I64u\nendobj\n", size );
++    ++job->pages;
++    return !job->error;
++}
++
++static BOOL write_header( struct pdf_job *job )
++{
++    return put_data( job, "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n", 15 );
++}
++
++static BOOL write_footer( struct pdf_job *job )
++{
++    unsigned int i, count = OBJ_FIRST_PAGE + job->pages * PAGE_OBJECTS;
++    const WCHAR *ptr;
++    ULONGLONG start;
++
++    begin_object( job, OBJ_CATALOG );
++    put_text( job, "<</Type/Catalog/Pages %u 0 R>>\nendobj\n", OBJ_PAGES );
++    begin_object( job, OBJ_PAGES );
++    put_text( job, "<</Type/Pages/Count %u/Kids[", job->pages );
++    for (i = 0; i < job->pages; ++i) put_text( job, "%u 0 R\n", OBJ_FIRST_PAGE + i * PAGE_OBJECTS + PAGE_DICT );
++    put_text( job, "]>>\nendobj\n" );
++    begin_object( job, OBJ_INFO );
++    put_text( job, "<</Producer(Wine)/Title<FEFF" );
++    for (ptr = job->title ? job->title : L""; *ptr; ++ptr) put_text( job, "%04X", *ptr );
++    put_text( job, ">>>\nendobj\n" );
++    if (job->error) return FALSE;
++
++    start = job->size;
++    put_text( job, "xref\n0 %u\n0000000000 65535 f \n", count );
++    for (i = 1; i < count; ++i) put_text( job, "%010I64u 00000 n \n", job->offsets[i] );
++    put_text( job, "trailer\n<</Size %u/Root %u 0 R/Info %u 0 R>>\nstartxref\n%I64u\n%%%%EOF\n",
++              count, OBJ_CATALOG, OBJ_INFO, start );
++    return flush_file( job );
++}
++
++/* A file name out of the title of the document. */
++static void get_file_name( const WCHAR *title, WCHAR *name, unsigned int size )
++{
++    const WCHAR *ptr;
++    unsigned int len = 0;
++
++    if (!title) title = L"";
++    for (ptr = title; *ptr; ++ptr) if ((*ptr == '\\' || *ptr == '/') && ptr[1]) title = ptr + 1;
++    while (*title == ' ') ++title;
++    for (ptr = title; *ptr && len < size - 1; ++ptr)
++        name[len++] = *ptr < ' ' || wcschr( L"<>:\"/\\|?*", *ptr ) ? '_' : *ptr;
++    if (len > 4)
++    {
++        name[len] = 0;
++        if (!wcsicmp( name + len - 4, L".pdf" )) len -= 4;
++    }
++    /* half a character is not worth keeping */
++    if (len && IS_HIGH_SURROGATE( name[len - 1] )) --len;
++    while (len && (name[len - 1] == ' ' || name[len - 1] == '.')) --len;
++    name[len] = 0;
++    if (!len) wcscpy( name, L"PDF" );
++    else if (RtlIsDosDeviceName_U( name )) name[0] = '_';
++}
++
++static BOOL create_file( struct pdf_job *job )
++{
++    WCHAR dir[MAX_PATH], name[100];
++    unsigned int i, len;
++
++    if (job->output)
++    {
++        if (!(job->path = wcsdup( job->output ))) return fail( job, ERROR_OUTOFMEMORY );
++        job->file = CreateFileW( job->path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0 );
++        return job->file != INVALID_HANDLE_VALUE || fail( job, GetLastError() );
++    }
++
++    if (SHGetFolderPathW( NULL, CSIDL_PERSONAL | CSIDL_FLAG_CREATE, NULL, SHGFP_TYPE_CURRENT, dir ))
++        return fail( job, ERROR_PATH_NOT_FOUND );
++    get_file_name( job->title, name, ARRAY_SIZE(name) );
++    len = wcslen( dir ) + wcslen( name ) + 20;
++    if (!(job->path = malloc( len * sizeof(WCHAR) ))) return fail( job, ERROR_OUTOFMEMORY );
++    /* what is there already stays */
++    for (i = 1; i < 10000; ++i)
++    {
++        if (i == 1) swprintf( job->path, len, L"%s\\%s.pdf", dir, name );
++        else swprintf( job->path, len, L"%s\\%s (%u).pdf", dir, name, i );
++        job->file = CreateFileW( job->path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0 );
++        if (job->file != INVALID_HANDLE_VALUE) return TRUE;
++        if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS) break;
++    }
++    return fail( job, GetLastError() );
++}
++
++static BOOL read_spool( struct pdf_job *job, HANDLE spool, void *data, DWORD size )
++{
++    DWORD read;
++
++    if (!ReadPrinter( spool, data, size, &read )) return fail( job, GetLastError() );
++    return read == size || fail( job, ERROR_INVALID_DATA );
++}
++
++static BOOL seek_spool( struct pdf_job *job, HANDLE spool, LONGLONG distance, DWORD method, LARGE_INTEGER *pos )
++{
++    LARGE_INTEGER move = { .QuadPart = distance };
++
++    return SeekPrinter( spool, move, pos, method, FALSE ) || fail( job, GetLastError() );
++}
++
++static BOOL set_devmode( struct pdf_job *job, const DEVMODEW *devmode )
++{
++    if (devmode->dmFields & DM_COLOR) job->mono = devmode->dmColor == DMCOLOR_MONOCHROME;
++    return ResetDCW( job->hdc, devmode ) || fail( job, ERROR_INVALID_DATA );
++}
++
++static BOOL print_page( struct pdf_job *job, HANDLE spool )
++{
++    struct spool_record record;
++    ENHMETAHEADER *header;
++    HENHMETAFILE emf;
++    BOOL ret = FALSE;
++
++    if (!read_spool( job, spool, &record, sizeof(record) )) return FALSE;
++    if (record.size < sizeof(*header)) return fail( job, ERROR_INVALID_DATA );
++    if (!(header = malloc( record.size ))) return fail( job, ERROR_OUTOFMEMORY );
++    if (read_spool( job, spool, header, record.size ))
++    {
++        /* the frame is around what was drawn: make it the whole page, so that things stay in their place */
++        header->rclFrame.left = header->rclFrame.top = 0;
++        header->rclFrame.right = header->szlMillimeters.cx * 100;
++        header->rclFrame.bottom = header->szlMillimeters.cy * 100;
++        if ((emf = SetEnhMetaFileBits( record.size, (BYTE *)header )))
++        {
++            ret = write_page( job, emf );
++            DeleteEnhMetaFile( emf );
++        }
++        else fail( job, ERROR_INVALID_DATA );
++    }
++    free( header );
++    return ret;
++}
++
++static BOOL print_spool( struct pdf_job *job, HANDLE spool )
++{
++    struct spool_header header;
++    struct spool_record record;
++    LARGE_INTEGER next;
++    ULONGLONG distance;
++    DEVMODEW *devmode;
++    DWORD read;
++    BOOL ret;
++
++    if (!read_spool( job, spool, &header, sizeof(header) )) return FALSE;
++    if (header.version != 0x10000) return fail( job, ERROR_INVALID_DATA );
++    if (!seek_spool( job, spool, header.size, FILE_BEGIN, NULL )) return FALSE;
++
++    for (;;)
++    {
++        if (!ReadPrinter( spool, &record, sizeof(record), &read )) return fail( job, GetLastError() );
++        if (!read) return TRUE;
++        if (read != sizeof(record)) return fail( job, ERROR_INVALID_DATA );
++        if (!seek_spool( job, spool, 0, FILE_CURRENT, &next )) return FALSE;
++        next.QuadPart += record.size;
++
++        switch (record.id)
++        {
++        case SPOOL_DEVMODE:
++            if (record.size < FIELD_OFFSET(DEVMODEW, dmFormName)) break;
++            if (!(devmode = calloc( 1, max( record.size, sizeof(*devmode) )))) return fail( job, ERROR_OUTOFMEMORY );
++            ret = read_spool( job, spool, devmode, record.size ) && set_devmode( job, devmode );
++            free( devmode );
++            if (!ret) return FALSE;
++            break;
++
++        case SPOOL_METAFILE_DATA:
++            break;
++
++        case SPOOL_METAFILE_EXT:
++        case SPOOL_BW_METAFILE_EXT:
++            /* says how far back the drawing is */
++            if (!read_spool( job, spool, &distance, sizeof(distance) )) return FALSE;
++            if (!seek_spool( job, spool, -(LONGLONG)(distance + 2 * sizeof(record)), FILE_CURRENT, NULL )) return FALSE;
++            if (!print_page( job, spool )) return FALSE;
++            break;
++
++        default:
++            WARN( "skipping record %u\n", record.id );
++            break;
++        }
++        if (!seek_spool( job, spool, next.QuadPart, FILE_BEGIN, NULL )) return FALSE;
++    }
++}
++
++/* Programs often say nothing when a job fails, and whoever printed would look for the file in vain. */
++static void show_error( const struct pdf_job *job )
++{
++    BOOL italian = PRIMARYLANGID( GetUserDefaultUILanguage() ) == LANG_ITALIAN;
++    WCHAR text[1024], reason[400];
++    USEROBJECTFLAGS flags;
++
++    if (!GetUserObjectInformationW( GetProcessWindowStation(), UOI_FLAGS, &flags, sizeof(flags), NULL ) ||
++        !(flags.dwFlags & WSF_VISIBLE)) return;
++
++    if (job->postscript)
++        wcscpy( reason, italian ? L"Il documento contiene parti in PostScript, che questa stampante non sa disegnare."
++                                : L"The document has PostScript parts, which this printer cannot draw." );
++    else if (!FormatMessageW( FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, job->error, 0,
++                              reason, ARRAY_SIZE(reason), NULL ))
++        swprintf( reason, ARRAY_SIZE(reason), italian ? L"Errore %lu." : L"Error %lu.", job->error );
++
++    swprintf( text, ARRAY_SIZE(text), italian ? L"Il PDF non è stato creato.\n\n%s\n%.400s"
++                                              : L"The PDF file was not created.\n\n%s\n%.400s",
++              reason, job->path ? job->path : L"" );
++    MessageBoxW( NULL, text, job->printer, MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TASKMODAL );
++}
++
++/* Whether what goes to a port has to become a PDF file. */
++BOOL pdf_is_printer( const WCHAR *printer, const WCHAR *port )
++{
++    PRINTER_INFO_5W *info;
++    HANDLE handle;
++    DWORD size = 0;
++    BOOL ret = FALSE;
++
++    /* the user may have sent the port elsewhere */
++    if (wcsncmp( port, PDF_PORT, wcslen( PDF_PORT )) && wcsncmp( port, L"FILE:", 5 )) return FALSE;
++    if (!printer || !OpenPrinterW( (WCHAR *)printer, &handle, NULL )) return FALSE;
++    GetPrinterW( handle, 5, NULL, 0, &size );
++    if (size && (info = malloc( size )))
++    {
++        ret = GetPrinterW( handle, 5, (BYTE *)info, size, &size ) && info->pPortName && !wcscmp( info->pPortName, PDF_PORT );
++        free( info );
++    }
++    ClosePrinter( handle );
++    return ret;
++}
++
++struct pdf_job *pdf_get_job( HANDLE handle )
++{
++    struct pdf_job *job = handle;
++
++    return job && job->magic == PDF_MAGIC ? job : NULL;
++}
++
++struct pdf_job *pdf_open( const PRINTPROCESSOROPENDATA *data )
++{
++    struct pdf_job *job;
++
++    if (!(job = calloc( 1, sizeof(*job) ))) return NULL;
++    job->magic = PDF_MAGIC;
++    job->file = INVALID_HANDLE_VALUE;
++    job->printer = wcsdup( data->pPrinterName );
++    if (data->pDocumentName) job->title = wcsdup( data->pDocumentName );
++    if (data->pOutputFile && *data->pOutputFile && wcscmp( data->pOutputFile, PDF_PORT ))
++        job->output = wcsdup( data->pOutputFile );
++    if (!job->printer || !(job->hdc = CreateDCW( L"winspool", data->pPrinterName, NULL, data->pDevMode )))
++    {
++        pdf_close( job );
++        SetLastError( ERROR_INVALID_PRINTER_NAME );
++        return NULL;
++    }
++    if (data->pDevMode && (data->pDevMode->dmFields & DM_COLOR))
++        job->mono = data->pDevMode->dmColor == DMCOLOR_MONOCHROME;
++    return job;
++}
++
++BOOL pdf_print( struct pdf_job *job, const WCHAR *spool_name )
++{
++    HANDLE spool;
++
++    if (!OpenPrinterW( (WCHAR *)spool_name, &spool, NULL )) fail( job, GetLastError() );
++    else
++    {
++        if (create_file( job ) && write_header( job ) && print_spool( job, spool ))
++        {
++            /* a file without pages is not a PDF */
++            if (job->pages) write_footer( job );
++            else fail( job, ERROR_INVALID_DATA );
++        }
++        ClosePrinter( spool );
++    }
++
++    if (job->file != INVALID_HANDLE_VALUE)
++    {
++        if (!CloseHandle( job->file )) fail( job, GetLastError() );
++        if (job->error) DeleteFileW( job->path );
++    }
++    if (job->error)
++    {
++        ERR( "%s was not created, error %lu\n", debugstr_w(job->path), job->error );
++        show_error( job );
++        SetLastError( job->error );
++        return FALSE;
++    }
++    TRACE( "%u pages in %s\n", job->pages, debugstr_w(job->path) );
++    return TRUE;
++}
++
++void pdf_close( struct pdf_job *job )
++{
++    DWORD error = job->error;
++
++    if (job->hdc) DeleteDC( job->hdc );
++    free( job->printer );
++    free( job->title );
++    free( job->output );
++    free( job->path );
++    free( job->offsets );
++    job->magic = 0;
++    free( job );
++    if (error) SetLastError( error );
++}
+diff --git a/dlls/wineps.drv/pdf.h b/dlls/wineps.drv/pdf.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..305b73351382ba886cbc76d2592a42e98325cdab
+--- /dev/null
++++ b/dlls/wineps.drv/pdf.h
+@@ -0,0 +1,34 @@
++/*
++ * Print processor for the printer that saves PDF files
++ *
++ * Copyright 2026 HackMate-Live
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_WINEPS_PDF_H
++#define __WINE_WINEPS_PDF_H
++
++#define PDF_PORT L"WINEPDF:"    /* the same as in winspool.drv and localspl */
++
++struct pdf_job;
++
++extern BOOL pdf_is_printer( const WCHAR *printer, const WCHAR *port );
++extern struct pdf_job *pdf_get_job( HANDLE handle );
++extern struct pdf_job *pdf_open( const PRINTPROCESSOROPENDATA *data );
++extern BOOL pdf_print( struct pdf_job *job, const WCHAR *spool_name );
++extern void pdf_close( struct pdf_job *job );
++
++#endif
+diff --git a/dlls/wineps.drv/printproc.c b/dlls/wineps.drv/printproc.c
+index 91e4f651d4b1d84af545eb0c638eb706bcd248c0..cc8f55d916a063e4ba417f4ce2b86a6fce87419a 100644
+--- a/dlls/wineps.drv/printproc.c
++++ b/dlls/wineps.drv/printproc.c
+@@ -29,6 +29,7 @@
+ #include <usp10.h>
+ 
+ #include "psdrv.h"
++#include "pdf.h"
+ 
+ #include "wine/debug.h"
+ 
+@@ -2971,6 +2972,9 @@ HANDLE WINAPI OpenPrintProcessor(WCHAR *port, PRINTPROCESSOROPENDATA *open_data)
+         return NULL;
+     }
+ 
++    if (pdf_is_printer(open_data->pPrinterName, port))
++        return (HANDLE)pdf_open(open_data);
++
+     if (!OpenPrinterW(port, &hport, NULL))
+         return NULL;
+ 
+@@ -3002,7 +3006,8 @@ HANDLE WINAPI OpenPrintProcessor(WCHAR *port, PRINTPROCESSOROPENDATA *open_data)
+ 
+ BOOL WINAPI PrintDocumentOnPrintProcessor(HANDLE pp, WCHAR *doc_name)
+ {
+-    struct pp_data *data = get_handle_data(pp);
++    struct pdf_job *pdf_job = pdf_get_job(pp);
++    struct pp_data *data = pdf_job ? NULL : get_handle_data(pp);
+     DEVMODEW *devmode = NULL;
+     emfspool_header header;
+     LARGE_INTEGER pos, cur;
+@@ -3014,6 +3019,8 @@ BOOL WINAPI PrintDocumentOnPrintProcessor(HANDLE pp, WCHAR *doc_name)
+ 
+     TRACE("%p, %s\n", pp, debugstr_w(doc_name));
+ 
++    if (pdf_job)
++        return pdf_print(pdf_job, doc_name);
+     if (!data)
+         return FALSE;
+ 
+@@ -3176,10 +3183,16 @@ BOOL WINAPI ControlPrintProcessor(HANDLE pp, DWORD cmd)
+ 
+ BOOL WINAPI ClosePrintProcessor(HANDLE pp)
+ {
+-    struct pp_data *data = get_handle_data(pp);
++    struct pdf_job *pdf_job = pdf_get_job(pp);
++    struct pp_data *data = pdf_job ? NULL : get_handle_data(pp);
+ 
+     TRACE("%p\n", pp);
+ 
++    if (pdf_job)
++    {
++        pdf_close(pdf_job);
++        return TRUE;
++    }
+     if (!data)
+         return FALSE;
+ 
+diff --git a/dlls/winspool.drv/info.c b/dlls/winspool.drv/info.c
+index 6170dc7f90e977882b54f449c62282053d8d4c5c..d531cd52e3029432578ed31e5ba1222d2f92664e 100644
+--- a/dlls/winspool.drv/info.c
++++ b/dlls/winspool.drv/info.c
+@@ -586,13 +586,20 @@ static DWORD WINSPOOL_GetOpenedPrinterRegKey(HANDLE hPrinter, HKEY *phkey)
+     return open_printer_reg_key( name, phkey );
+ }
+ 
+-static BOOL get_internal_fallback_ppd( const WCHAR *ppd )
++/* The printer there is when there is no other one: wineps.drv makes a PDF file of what is printed on
++ * its port. Programs measure their pages with a printer, and some do not even save a PDF without. */
++static const WCHAR pdf_printer_name[] = L"PDF (Wine)";
++static const WCHAR pdf_printer_port[] = L"WINEPDF:";
++
++static BOOL get_internal_ppd( const WCHAR *ppd, unsigned int id )
+ {
++    const char *page_size;
++    DWORD paper = 0;
+     char *ptr, *end;
+     DWORD size, written;
+     HANDLE file;
+     BOOL ret;
+-    HRSRC res = FindResourceW( WINSPOOL_hInstance, MAKEINTRESOURCEW(1), L"PPDFILE" );
++    HRSRC res = FindResourceW( WINSPOOL_hInstance, MAKEINTRESOURCEW(id), L"PPDFILE" );
+ 
+     if (!res || !(ptr = LoadResource( WINSPOOL_hInstance, res ))) return FALSE;
+     size = SizeofResource( WINSPOOL_hInstance, res );
+@@ -601,6 +608,15 @@ static BOOL get_internal_fallback_ppd( const WCHAR *ppd )
+     file = CreateFileW( ppd, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, 0 );
+     if (file == INVALID_HANDLE_VALUE) return FALSE;
+     ret = WriteFile( file, ptr, size, &written, NULL ) && written == size;
++    if (ret && id == 2)
++    {
++        /* the paper of the country */
++        GetLocaleInfoW( LOCALE_USER_DEFAULT, LOCALE_IPAPERSIZE | LOCALE_RETURN_NUMBER,
++                        (WCHAR *)&paper, sizeof(paper) / sizeof(WCHAR) );
++        page_size = paper == DMPAPER_LETTER ? "*DefaultPageSize: Letter\n" : "*DefaultPageSize: A4\n";
++        size = strlen( page_size );
++        ret = WriteFile( file, page_size, size, &written, NULL ) && written == size;
++    }
+     CloseHandle( file );
+     if (ret) TRACE( "using internal fallback for %s\n", debugstr_w( ppd ));
+     else DeleteFileW( ppd );
+@@ -641,7 +657,8 @@ static BOOL add_printer_driver( const WCHAR *name, const WCHAR *ppd_dir )
+ 
+     ppd_params.printer = name;
+     ppd_params.ppd = nt_ppd.Buffer;
+-    res = !UNIX_CALL( get_ppd, &ppd_params ) || get_internal_fallback_ppd( ppd );
++    if (!wcscmp( name, pdf_printer_name )) res = get_internal_ppd( ppd, 2 );
++    else res = !UNIX_CALL( get_ppd, &ppd_params ) || get_internal_ppd( ppd, 1 );
+     if (!res) goto end;
+ 
+     AddPrintProcessorW(NULL, NULL, driver_nt, (WCHAR *)L"wineps");
+@@ -1082,6 +1099,60 @@ static void old_printer_check( BOOL delete_phase )
+     free(pi);
+ }
+ 
++/* Offers the printer that makes PDF files if there is no other one, takes it away if there is. */
++static void update_pdf_printer(void)
++{
++    BOOL italian = PRIMARYLANGID( GetUserDefaultUILanguage() ) == LANG_ITALIAN, present = FALSE, others = FALSE;
++    WCHAR *ppd_dir, name[256];
++    PRINTER_INFO_2W pi2;
++    HANDLE printer;
++    HKEY key;
++    DWORD i, size;
++
++    if (create_printers_reg_key( system_printers_key, &key )) return;
++    for (i = 0; size = ARRAY_SIZE(name), !RegEnumKeyExW( key, i, name, &size, NULL, NULL, NULL, NULL ); i++)
++    {
++        if (!wcscmp( name, pdf_printer_name )) present = TRUE;
++        else others = TRUE;
++    }
++    RegCloseKey( key );
++
++    if (others)
++    {
++        if (!present) return;
++        TRACE( "there are printers, deleting %s\n", debugstr_w(pdf_printer_name) );
++        if (OpenPrinterW( (WCHAR *)pdf_printer_name, &printer, NULL ))
++        {
++            DeletePrinter( printer );
++            ClosePrinter( printer );
++        }
++        DeletePrinterDriverExW( NULL, NULL, (WCHAR *)pdf_printer_name, 0, 0 );
++        return;
++    }
++
++    if (!present)
++    {
++        if (!(ppd_dir = get_ppd_dir())) return;
++        if (add_printer_driver( pdf_printer_name, ppd_dir ))
++        {
++            memset( &pi2, 0, sizeof(pi2) );
++            pi2.pPrinterName    = (WCHAR *)pdf_printer_name;
++            pi2.pDriverName     = (WCHAR *)pdf_printer_name;
++            pi2.pPortName       = (WCHAR *)pdf_printer_port;
++            pi2.pPrintProcessor = (WCHAR *)L"wineps";
++            pi2.pDatatype       = (WCHAR *)L"RAW";
++            pi2.pComment        = (WCHAR *)(italian ? L"Salva un PDF nella cartella Documenti"
++                                                    : L"Saves a PDF file in the documents folder");
++            pi2.pLocation = pi2.pParameters = pi2.pShareName = pi2.pSepFile = (WCHAR *)L"";
++            if ((printer = AddPrinterW( NULL, 2, (BYTE *)&pi2 ))) ClosePrinter( printer );
++            else ERR( "%s not added, error %lu\n", debugstr_w(pdf_printer_name), GetLastError() );
++        }
++        RemoveDirectoryW( ppd_dir );
++        free( ppd_dir );
++    }
++    SetDefaultPrinterW( pdf_printer_name );
++}
++
+ static HANDLE init_mutex;
+ 
+ void WINSPOOL_LoadSystemPrinters(void)
+@@ -1125,6 +1196,7 @@ void WINSPOOL_LoadSystemPrinters(void)
+     old_printer_check( FALSE );
+     init_unix_printers();
+     old_printer_check( TRUE );
++    update_pdf_printer();
+ 
+     ReleaseMutex( init_mutex );
+     return;
+diff --git a/dlls/winspool.drv/pdf.ppd b/dlls/winspool.drv/pdf.ppd
+new file mode 100644
+index 0000000000000000000000000000000000000000..848983838f8750430817f89c063608dddac88fd5
+--- /dev/null
++++ b/dlls/winspool.drv/pdf.ppd
+@@ -0,0 +1,57 @@
++*PPD-Adobe: "4.3"
++*FormatVersion:	"4.3"
++*FileVersion:	"1.0"
++*LanguageVersion: English
++*LanguageEncoding: ISOLatin1
++*PCFileName:	"WINEPDF.PPD"
++*Manufacturer:	"Wine"
++*Product:	"(Wine PDF)"
++*ModelName:     "Wine PDF"
++*ShortNickName: "Wine PDF"
++*NickName:      "Wine PDF"
++*PSVersion:	"(3010.000) 550"
++*LanguageLevel:	"3"
++*ColorDevice:   True
++*DefaultColorSpace: RGB
++*FileSystem:	False
++*Throughput:	"8"
++*LandscapeOrientation: Plus90
++*VariablePaperSize: False
++*TTRasterizer:	Type42
++
++*OpenUI *PageSize/Media Size: PickOne
++*OrderDependency: 10 AnySetup *PageSize
++*PageSize A4/A4:		"<</PageSize[595 842]/ImagingBBox null>>setpagedevice"
++*PageSize Letter/Letter:	"<</PageSize[612 792]/ImagingBBox null>>setpagedevice"
++*PageSize Legal/Legal:		"<</PageSize[612 1008]/ImagingBBox null>>setpagedevice"
++*PageSize A3/A3:		"<</PageSize[842 1191]/ImagingBBox null>>setpagedevice"
++*PageSize A5/A5:		"<</PageSize[420 595]/ImagingBBox null>>setpagedevice"
++*CloseUI: *PageSize
++
++*DefaultImageableArea: A4
++*ImageableArea A4/A4:		"0 0 595 842"
++*ImageableArea Letter/Letter:	"0 0 612 792"
++*ImageableArea Legal/Legal:	"0 0 612 1008"
++*ImageableArea A3/A3:		"0 0 842 1191"
++*ImageableArea A5/A5:		"0 0 420 595"
++
++*DefaultPaperDimension: A4
++*PaperDimension A4/A4:		"595 842"
++*PaperDimension Letter/Letter:	"612 792"
++*PaperDimension Legal/Legal:	"612 1008"
++*PaperDimension A3/A3:		"842 1191"
++*PaperDimension A5/A5:		"420 595"
++
++*OpenUI *InputSlot/Media Source: PickOne
++*OrderDependency: 10 AnySetup *InputSlot
++*DefaultInputSlot: Default
++*InputSlot Default/Default: ""
++*CloseUI: *InputSlot
++
++*OpenUI *Resolution/Output Resolution: PickOne
++*OrderDependency: 20 AnySetup *Resolution
++*DefaultResolution: 300dpi
++*Resolution 300dpi/300 DPI: "<</HWResolution[300 300]>>setpagedevice"
++*Resolution 600dpi/600 DPI: "<</HWResolution[600 600]>>setpagedevice"
++*CloseUI: *Resolution
++
+diff --git a/dlls/winspool.drv/winspool.rc b/dlls/winspool.drv/winspool.rc
+index 85771c020344a49c248c0b09766ccaba26d333f4..71671cc96df621546ad4536fe4566e2471892970 100644
+--- a/dlls/winspool.drv/winspool.rc
++++ b/dlls/winspool.drv/winspool.rc
+@@ -46,3 +46,6 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+ 
+ /* @makedep: generic.ppd */
+ 1 PPDFILE generic.ppd
++
++/* @makedep: pdf.ppd */
++2 PPDFILE pdf.ppd

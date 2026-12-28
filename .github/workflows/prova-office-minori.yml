@@ -33,7 +33,7 @@ jobs:
            sudo curl -fsSL --retry 3 -o /etc/apt/sources.list.d/winehq-noble.sources https://dl.winehq.org/wine-builds/ubuntu/dists/noble/winehq-noble.sources
            sudo apt-get update -q; v=11.23~noble-1
            sudo apt-get install -qy flex bison winehq-devel=$v wine-devel=$v wine-devel-amd64=$v wine-devel-i386:i386=$v \
-             libgl1-mesa-dri libgl1-mesa-dri:i386 libgl1:i386 libegl1:i386 libglx-mesa0:i386 libegl-mesa0:i386 xvfb osslsigncode) > apt.log 2>&1 & a=$!
+             libgl1-mesa-dri libgl1-mesa-dri:i386 libgl1:i386 libegl1:i386 libglx-mesa0:i386 libegl-mesa0:i386 xvfb osslsigncode cups cups-client poppler-utils libcups2t64:i386) > apt.log 2>&1 & a=$!
           (for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV") & b=$!
           (m=llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64; curl -fsSL --retry 3 -o m.tar.xz https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$m.tar.xz
            echo "7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be  m.tar.xz" | sha256sum -c - && mkdir mingw && tar xf m.tar.xz -C mingw --strip-components=1) & c=$!
@@ -44,6 +44,8 @@ jobs:
           bash tools/office-minori/compila.sh arrack/patches mingw lavoro nuovi & a=$!
           for x in x86_64:64 i686:32; do mingw/bin/${x%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o programmi/prova-minori${x#*:}.exe tools/office-minori/prova-minori.cpp \
             -lole32 -loleaut32 -luuid -lwindowscodecs -lxmllite -lwinhttp -lshlwapi -ladvapi32 -luser32 -lshell32 || e=1; done
+          for x in x86_64:64 i686:32; do mingw/bin/${x%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o programmi/prova-stampa${x#*:}.exe tools/office-minori/prova-stampa.cpp \
+            -lwinspool -lcomdlg32 -lgdi32 -luser32 -lshell32 -ladvapi32 || e=1; done
           wait $a; [ -z "${e:-}" ]; cp -r pezzi pezzi-nuovi; cp nuovi/lib/wine/x86_64-windows/* pezzi-nuovi/lib/wine/x86_64-windows/; cp nuovi/lib/wine/i386-windows/* pezzi-nuovi/lib/wine/i386-windows/
       - uses: actions/upload-artifact@v4
         if: always()
@@ -58,13 +60,14 @@ jobs:
           xvfb-run -a -s '-screen 0 1280x1024x24' bash tools/office-patch/prova-linux.sh pezzi-nuovi programmi registri/serie47 > registri/serie47.txt 2>&1 & a=$!
           timeout -k 5 240 xvfb-run -a bash $T/prova-minori.sh serie programmi registri/minori serie solo-altre > /dev/null 2>&1 & b=$!
           sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0      # per la prova senza rete
+          sudo systemctl start cups; timeout -k 5 900 xvfb-run -a bash $T/prova-stampa.sh minori programmi registri/stampa linux > /dev/null 2>&1 & c=$!
           xvfb-run -a bash $T/prova-minori.sh minori programmi registri/minori minori && e=0 || e=1
           wait $b; echo "---- la serie senza le nuove patch"; cat registri/minori/serie.txt
-          wait $a || e=1; bash tools/office-patch/confronta.sh registri/serie47 "prima dopo prima-gl41 dopo-gl41" "dopo dopo-gl41" > confronto.txt || e=1; cat confronto.txt
-          { echo '```'; cat registri/minori/minori.txt; echo ----; cat registri/minori/serie.txt; echo ----; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+          wait $c || e=1; cat registri/stampa/stampa-linux.txt; wait $a || e=1; bash tools/office-patch/confronta.sh registri/serie47 "prima dopo prima-gl41 dopo-gl41" "dopo dopo-gl41" > confronto.txt || e=1; cat confronto.txt
+          { echo '```'; cat registri/minori/minori.txt; echo ----; cat registri/stampa/stampa-linux.txt; echo ----; cat registri/minori/serie.txt; echo ----; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-linux, path: "registri/*.txt\nregistri/minori/*.txt\nregistri/minori/*.log\nregistri/serie47/*.txt\nregistri/serie47/*.log", retention-days: 14, if-no-files-found: ignore }
+        with: { name: registri-linux, path: "registri/*.txt\nregistri/stampa/*.txt\nregistri/stampa/*.log\nregistri/minori/*.txt\nregistri/minori/*.log\nregistri/serie47/*.txt\nregistri/serie47/*.log", retention-days: 14, if-no-files-found: ignore }
 
   mac:
     if: contains(github.event.head_commit.message, '[mac]')
@@ -85,15 +88,18 @@ jobs:
           bash tools/office-minori/compila.sh arrack/patches mingw lavoro nuovi
           for x in x86_64:64 i686:32; do mingw/bin/${x%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o uscita-prove/prova-minori${x#*:}.exe tools/office-minori/prova-minori.cpp \
             -lole32 -loleaut32 -luuid -lwindowscodecs -lxmllite -lwinhttp -lshlwapi -ladvapi32 -luser32 -lshell32; done
+          for x in x86_64:64 i686:32; do mingw/bin/${x%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o uscita-prove/prova-stampa${x#*:}.exe tools/office-minori/prova-stampa.cpp \
+            -lwinspool -lcomdlg32 -lgdi32 -luser32 -lshell32 -ladvapi32; done
           for c in x86_64 i386; do cp nuovi/lib/wine/$c-windows/* pezzi/lib/wine/$c-windows/; done
           mv arrack/engine/run motore; bash pezzi/monta-office.sh motore "$PWD/arrack/engine/wine/Wine Devel.app/Contents/Resources/wine"
       - name: Prove
         env: { GRAFICA: "${{ github.workspace }}/pezzi/solo-senza-scheda-grafica/opengl-processore.dylib" }
         run: |
           bash tools/office-minori/prova-minori.sh motore uscita-prove registri/minori minori && e=0 || e=1
+          bash tools/office-minori/prova-stampa.sh motore uscita-prove registri/stampa mac || e=1
           bash tools/office-patch/prova.sh motore dopo registri/serie47
           bash tools/office-patch/confronta.sh registri/serie47 dopo dopo > confronto.txt || e=1; cat confronto.txt
-          { echo '```'; cat registri/minori/minori.txt confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+          { echo '```'; cat registri/minori/minori.txt registri/stampa/stampa-mac.txt confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-mac, path: "registri/minori/*.txt\nregistri/minori/*.log\nregistri/serie47/*.txt\nregistri/serie47/*.log\nlavoro/build/*.log", retention-days: 14, if-no-files-found: ignore }
+        with: { name: registri-mac, path: "registri/stampa/*.txt\nregistri/stampa/*.log\nregistri/minori/*.txt\nregistri/minori/*.log\nregistri/serie47/*.txt\nregistri/serie47/*.log\nlavoro/build/*.log", retention-days: 14, if-no-files-found: ignore }
