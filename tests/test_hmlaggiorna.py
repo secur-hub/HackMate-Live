@@ -41,6 +41,24 @@ def vuota(per: int = 1) -> bytes:
     return bytes(disk)
 
 
+def corto(name: str) -> bytes:
+    """Il nome 8.3 come lo scrive mtools, b"" se non ci sta."""
+    stem, _, ext = name.upper().partition(".")
+    ok = 0 < len(stem) <= 8 and len(ext) <= 3 and (stem + ext).replace("-", "").isalnum()
+    return (stem.ljust(8) + ext.ljust(3)).encode() if ok else b""
+
+
+def metti(fat: Fat, path: str, data: bytes, segni: int = 0) -> None:
+    """Un file come lo lascia un altro programma: se il nome sta in 8.3 c'è solo quello, tutto maiuscolo; le minuscole sono
+    due segni nella voce (mtools, Linux) o si perdono (segni=0)."""
+    fat.create(path, data)
+    short, e = corto(path.rpartition("/")[2]), fat.find(path)
+    if short:
+        for at in e.long:
+            fat._change(at, [(0, b"\xe5")])
+        fat._change(e.at, [(0, short), (12, bytes([segni]))])
+
+
 def cartella(fat: Fat, path: str) -> None:
     """Una cartella, come la fa un altro sistema (qui non serve che regga alle interruzioni)."""
     parent, _, name = path.rpartition("/")
@@ -183,7 +201,7 @@ def accendi(fat: Fat) -> dict:
         for s in left:
             fat.finish(s)
     return {n.lower(): fat.read("anathema/" + n) for n in fat.names("anathema")
-            if n in ("xkernel", "xkc.bin", "xcp3.bin", "xargs.txt", "xnuovo.bin", "hackmate-installato.json")}
+            if n.lower() in ("xkernel", "xkc.bin", "xcp3.bin", "xargs.txt", "xnuovo.bin", "hackmate-installato.json")}
 
 
 class _Disco(unittest.TestCase):
@@ -199,7 +217,7 @@ class _Disco(unittest.TestCase):
             for d in ("EFI", "EFI/BOOT", "EFI/OC", "EFI/Microsoft", "anathema"):
                 cartella(fat, d)
             for n, data in {**ALTRI, **files}.items():
-                fat.create(n, data)
+                metti(fat, n, data)
             if card != {"senza": 1}:
                 fat.create(ag.SCHEDA, json.dumps(card).encode())
         self.prima = self.dev.read_bytes()
@@ -428,6 +446,14 @@ class Interruzioni(_Disco):
             self.ogni_taglio(ag.torna, check)
 
 
+    def test_names_with_the_lower_case_marks(self):
+        with Fat(str(self.dev), write=True) as fat:
+            for i, name in enumerate(("minus.bin", "minus.BIN", "MINUS2.bin", "MINUS2")):
+                metti(fat, "EFI/OC/" + name if i != 1 else "EFI/Microsoft/" + name, b"x", (0x18, 0x08, 0x10, 0)[i])
+            self.assertLessEqual({"minus.bin", "MINUS2.bin", "MINUS2"}, set(fat.names("EFI/OC")))
+            self.assertIn("minus.BIN", fat.names("EFI/Microsoft"))
+
+
 class Rifiuti(_Disco):
     def test_disks_from_before(self):
         for more, listed, word in ((b"", False, "0.1.0"), (ag.AMFI, True, "d7a1104"), (ag.AMFI + ag.SANDBOX, True, "scheda")):
@@ -524,7 +550,7 @@ class DallaGuida(_Disco):
             cartella(fat, "EFI/BOOT")
             cartella(fat, "anathema")
             for n, data in pronto().items():
-                fat.create(n, data)
+                metti(fat, n, data)
         self.chi = {"partuuid": "u", "model": "Disco", "disco": "impronta", "seriale": True}
         for obj, name, value in (
                 (hana, "running", lambda: False), (hana, "live_version", lambda: "1.14"), (hana, "patch_mark", lambda: "nuove"),

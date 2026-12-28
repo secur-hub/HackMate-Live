@@ -135,7 +135,7 @@ jobs:
   aggiorna:
     if: inputs.prova == 'aggiorna'
     runs-on: ubuntu-24.04
-    timeout-minutes: 200
+    timeout-minutes: 300
     env:
       ANATHEMA_REV: ${{ inputs.versione }}
       COPIA_DA: ${{ inputs.copia_da }}

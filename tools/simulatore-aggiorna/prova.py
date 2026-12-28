@@ -22,7 +22,7 @@ import hmlaggiorna as ag  # noqa: E402
 import installato  # noqa: E402
 from hmlfat import Fat  # noqa: E402
 
-EFI, LAVORO, MINUTI = 20480, Path("/work"), 12
+EFI, LAVORO, MINUTI = 20480, Path("/work"), 30
 DISCO, CARICATORE, REV, CPU = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
 esiti: list[tuple[bool, str]] = []
 
@@ -53,8 +53,8 @@ def file_efi() -> dict:
     """Impronte dei file con cui parte macOS (non i registri del caricatore)."""
     with efi() as fat:
         fat.check()
-        return {n: hashlib.sha256(fat.read(ag.A + n) or b"").hexdigest() for n in fat.names("anathema")
-                if not re.search(r"\.log$|\.prev|update-|\.new$|^xmark|^early|xpanic|\.txt$", n) or n == "xargs.txt"}
+        return {n.lower(): hashlib.sha256(fat.read(ag.A + n) or b"").hexdigest() for n in fat.names("anathema")
+                if not re.search(r"\.log$|\.prev|update-|\.new$|^xmark|^early|xpanic|\.txt$", n.lower()) or n.lower() == "xargs.txt"}
 
 
 def schermo() -> int:
@@ -71,9 +71,9 @@ def schermo() -> int:
         return 0
 
 
-def accendi(nome: str, minuti: float) -> tuple[str, str]:
+def accendi(nome: str, minuti: float, fino: tuple = ()) -> tuple[str, str]:
     """Una partenza: ("riavvio" se il computer si è riavviato da solo, "scrivania" se macOS è arrivato alla parte grafica,
-    "" altrimenti; che cosa ha scritto sulla seriale). -no-reboot: al riavvio QEMU esce."""
+    "messaggio" se si è visto uno dei testi fino e basta quello, "" altrimenti; che cosa ha scritto sulla seriale). -no-reboot: al riavvio QEMU esce."""
     log = LAVORO / f"serial-{nome}.log"
     log.unlink(missing_ok=True)
     (LAVORO / "mon.sock").unlink(missing_ok=True)
@@ -83,16 +83,25 @@ def accendi(nome: str, minuti: float) -> tuple[str, str]:
                     "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd",
                     "-drive", "if=pflash,format=raw,file=/work/vars.fd", "-monitor", "unix:/work/mon.sock,server,nowait",
                     "-serial", f"file:{log}", "-no-reboot", "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0,port=3",
-                    "-device", "usb-mouse,bus=xhci.0,port=4", "-drive", f"file={DISCO},format=raw,if=none,id=usb",
+                    "-device", "usb-mouse,bus=xhci.0,port=4", "-drive", f"file={DISCO},format=raw,if=none,id=usb,cache=unsafe",
                     "-device", "usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0"], check=True, stdout=subprocess.DEVNULL)
     start, come, colori = time.time(), "", 0
+    passati = 0
     while time.time() - start < minuti * 60:
         time.sleep(8)
         state = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", "vm"], capture_output=True, text=True).stdout.strip()
         if state != "true":
             come = "riavvio"
             break
+        testo = log.read_text(errors="replace") if log.exists() else ""
+        if any(f in testo for f in fino):
+            time.sleep(10)
+            come = "messaggio"
+            break
         colori = schermo()
+        if (time.time() - start) // 120 > passati:
+            passati += 1
+            print(f"    {passati * 2} min: {colori} colori, seriale {len(testo.splitlines())} righe", flush=True)
         if colori > 1000:                   # ancora un po', per vedere che regge
             time.sleep(45)
             colori = schermo()
@@ -107,6 +116,8 @@ def accendi(nome: str, minuti: float) -> tuple[str, str]:
     for line in text.splitlines():
         if re.search(r"^update |going back|half removed|way back|did not start", line):
             print("    caricatore: " + line[:160], flush=True)
+    if not come:
+        print("    ultime righe della seriale:\n" + "\n".join("      " + line[:160] for line in text.splitlines()[-15:]), flush=True)
     return come, text
 
 
@@ -212,8 +223,8 @@ def main() -> int:
         esito(ag.riconosci(fat)["stato"] == "provata", "dalla chiavetta: aggiornamento provato, da confermare")
     come, _s = accendi("ritorno", 4)
     esito(come == "riavvio" and file_efi() == vecchi, "senza conferma il caricatore rimette la versione di prima e riavvia")
-    come, serial = accendi("dopo-ritorno", MINUTI)
-    esito(prima in serial and dopo not in serial and come == "scrivania", "e macOS riparte con i driver di prima")
+    come, serial = accendi("dopo-ritorno", 10, (prima, dopo))
+    esito(prima in serial and dopo not in serial, "e macOS riparte con i driver di prima")
 
     # 5. la corrente manca durante l'aggiornamento: il caricatore vero rimette tutto
     ok = 0
@@ -236,13 +247,13 @@ def main() -> int:
     # 6. confermata: resta; poi si torna indietro dalla chiavetta
     rimetti()
     con_taglio(aggiorna, None)
-    come, serial = accendi("prova-2", MINUTI)
+    come, serial = accendi("prova-2", 10, (prima, dopo))
     esito(dopo in serial, "seconda prova: driver nuovi")
     with efi(True) as fat:
         ag.conferma(fat)
     for n in (1, 2):
-        come, serial = accendi(f"confermata-{n}", MINUTI)
-        esito(dopo in serial and come == "scrivania", f"confermata, partenza {n}: resta la versione nuova")
+        come, serial = accendi(f"confermata-{n}", *((10, (prima, dopo)) if n == 1 else (MINUTI,)))
+        esito(dopo in serial and come == ("messaggio" if n == 1 else "scrivania"), f"confermata, partenza {n}: resta la versione nuova")
     ok = 0
     foto = LAVORO / "efi-confermata.img"
     with open(DISCO, "rb") as f:

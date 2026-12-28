@@ -421,6 +421,8 @@ def _same(e: Voce, name: str) -> bool:
 
 def _short(e: bytes) -> str:
     name, ext = (e[a:b].decode("latin-1").rstrip() for a, b in ((0, 8), (8, 11)))
+    if len(e) == 32:                    # «xkc.bin» si scrive XKC.BIN più due segni: nome minuscolo, estensione minuscola
+        name, ext = name.lower() if e[12] & 0x08 else name, ext.lower() if e[12] & 0x10 else ext
     return f"{name}.{ext}" if ext else name
 
 

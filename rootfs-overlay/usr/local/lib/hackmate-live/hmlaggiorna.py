@@ -316,6 +316,9 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
                         "A processor test is already waiting on that disk: do it, or remove it from \"Processors\", then try "
                         "again."))
     known = {f["file"]: f for f in data["efi"]}
+    # su FAT maiuscole e minuscole non contano, e un nome corto può tornare tutto maiuscolo: valgono i nomi della scheda
+    canon = {n.lower(): n for n in (*known, XKC, XARGS)}
+    nuovi = {canon.get(n.lower(), n.lower()): d for n, d in nuovi.items()}
     for name, f in known.items():                   # i nostri file sono ancora quelli che avevamo messo?
         if not name.startswith(A) or f.get("personale") or name == A + "usbmap.txt":
             continue
@@ -331,13 +334,13 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
                                 "d'accordo con i driver nuovi.",
                                 "The Metal graphics inside that macOS 27 differ from this stick's, and they must match the new "
                                 "drivers."))
-    old = fat.read(XKC) or b""
+    old, extra = fat.read(XKC) or b"", _avanzi(fat)
     change: dict[str, bytes] = {}
     news: list[str] = []
     for name, new in sorted(nuovi.items()):
         if not name.startswith(A) or re.fullmatch(r"anathema/(xargs.*|usbmap\.txt|hackmate-installato\.json)", name, re.I):
             continue                                # caricatore, argomenti e porte USB: restano quelli del disco
-        now = None if name in _avanzi(fat) else fat.read(name)      # un avanzo lo toglie _pulisci()
+        now = None if name in extra else fat.read(name)      # un avanzo lo toglie _pulisci()
         if now is not None and name not in known:
             raise Rifiuto(L(f"Su quel disco c'è già un file {name} che non è nostro. Non ho scritto niente.",
                             f"That disk already has a file {name} that is not ours. I wrote nothing."))
