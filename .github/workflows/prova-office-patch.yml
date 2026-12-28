@@ -45,7 +45,11 @@ jobs:
           mkdir uscita/solo-senza-scheda-grafica; clang -arch x86_64 -mmacosx-version-min=15.0 -O1 -dynamiclib -framework OpenGL -o uscita/solo-senza-scheda-grafica/opengl-processore.dylib tools/office-patch/opengl-processore.c
           cd tools/office-patch; cp -R patches licenze monta-office.sh compila.sh office.reg LEGGIMI.txt ../../uscita/
           cp opengl-processore.c ../../uscita/solo-senza-scheda-grafica/
-          cd ../../uscita; find . -type f | sort; if find . -type f | grep -iE 'msvcp|vcruntime|msxml|steam'; then exit 1; fi
+          cd ../../uscita; find . -type f | sort; if find . -type f | grep -iE 'msvcp|vcruntime|msxml[^3]|steam'; then exit 1; fi
+          # ogni libreria deve portare la firma che Wine mette alle proprie: niente file di Windows, qualunque nome abbiano
+          find . -type f \( -name '*.dll' -o -name '*.exe' \) | while read -r l; do
+            [ "$(dd if="$l" bs=1 skip=64 count=16 2>/dev/null)" = 'Wine builtin DLL' ] || { echo "::error::$l non viene da Wine"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
         with: { name: wine-office, path: uscita, retention-days: 60 }
       - uses: actions/upload-artifact@v4
