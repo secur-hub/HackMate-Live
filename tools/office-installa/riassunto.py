@@ -1,11 +1,11 @@
-# riassunto.py wine FILE [N] | office CARTELLE...: dai registri solo messaggi, nomi e codici di errore, senza ripetizioni.
+# riassunto.py wine FILE [N] | guasti FILE | fili FILE | office CARTELLE...: dai registri solo messaggi, nomi e codici di errore, senza ripetizioni.
 import collections, glob, os, re, sys
 def leggi(f):
     d = open(f, 'rb').read(400_000_000)
     return d.decode('utf-16-le' if d[:2] == b'\xff\xfe' or d[1:2] == b'\0' else 'utf-8', 'replace').replace('\r', '').split('\n')
 if sys.argv[1] == 'wine':
     n = int(sys.argv[3]) if len(sys.argv) > 3 else 70
-    r = [re.sub(r'^(\d+\.\d+:)?([0-9a-f]{4}:){1,2}', '', l) for l in leggi(sys.argv[2]) if l.strip()]
+    r = [re.sub(r'^(\d+\.\d+:)?([0-9a-f]{4}:){1,2}', '', l) for l in leggi(sys.argv[2]) if l.strip() and not re.search(r':trace:(seh|process|loaddll):', l)]
     c = collections.Counter(re.sub(r'0x[0-9a-fA-F]+|\b[0-9A-F]{8,16}\b', '#', l)[:210] for l in r)
     grave = [k for k in c if re.search(r'err:|unimplemented|Unhandled|not found|exception|Assertion', k)]; g = set(grave)
     print(f'-- righe {len(r)}, messaggi diversi {len(c)}; gravi:')
@@ -14,6 +14,21 @@ if sys.argv[1] == 'wine':
     for k, v in [x for x in c.most_common() if x[0] not in g][:n]: print(f'{v:6} {k}')
     print('-- ultime:')
     for l in r[-15:]: print('   ', l[:210])
+elif sys.argv[1] == 'guasti':
+    # Gli errori dei blocchi con l'ora, le eccezioni gravi e le ultime mosse del filo che cade
+    r = leggi(sys.argv[2]); T = lambda l: re.findall(r'\b([0-9a-f]{4}):', l[:24])[:1]
+    for l in [x for x in r if re.search(r'loader_section|already unregistered|Unhandled|err:(seh|virtual|module|service|rpc)', x)][:40]: print('  ', l[:260])
+    c = collections.Counter(m[1] for l in r for m in [re.search(r'dispatch_exception code=([0-9a-f]+)', l)] if m); print('-- eccezioni per codice:', dict(c.most_common(12)))
+    for l in [x for x in r if 'CreateProcessInternalW app' in x][:60]: print('   avvio', l[:12], l.split('app', 1)[1][:200])
+    for i in [i for i, l in enumerate(r) if re.search(r'already unregistered|Unhandled (page|exc)', l)][:2]:
+        t = T(r[i]) or re.findall(r'thread ([0-9a-f]{4})', r[i]); s = [l for l in r[max(0, i - 40000):i + 1] if T(l) == t and not re.search(r' (rax|rsi|r[0-9]+|rip|xmm)', l)]
+        print('-- filo', t, 'prima della riga', i)
+        for l in s[-90:]: print('  ', l[:190])
+elif sys.argv[1] == 'fili':
+    q, n, tot = False, 0, 0
+    for l in leggi(sys.argv[2]):
+        if l.startswith('Backtracing'): q, n = bool(re.search(r'setup|clicktorun|integrat|winword|excel|powerpnt|c2r|lsass', l, re.I)), 0
+        if q and re.match(r'Backtracing|=>| *\d+ 0x', l) and n < 13 and tot < 420: n += 1; tot += 1; print('  ', l[:150])
 else:
     fs = sorted({f for d in sys.argv[2:] for f in glob.glob(d + '/**/*.log', recursive=True)}, key=os.path.getmtime)
     for f in fs[-12:]:

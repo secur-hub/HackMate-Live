@@ -4,6 +4,7 @@
 set -uo pipefail
 Q=$(cd "$(dirname "$0")" && pwd); W=${LAVORO:?}; R=$W/registri; mkdir -p "$R"; cd "$W" || exit 1
 WIN=$1; export WINEPREFIX=$W/pfx WINEMSYNC=${MSYNC:-1} WINEDLLOVERRIDES='winemenubuilder.exe=d' WINEDEBUG=err+all,fixme+all
+TRACCIA=err+all,fixme+all,+timestamp,+tid,+seh,+process
 C="$WINEPREFIX/drive_c"
 wine() { DYLD_INSERT_LIBRARIES="$W/run/lib/winbridge.dylib" "$W/run/bin/wine" "$@"; }
 spegni() { "$W/run/bin/wineserver" -k 2>/dev/null; sleep 2; }
@@ -23,14 +24,10 @@ passo() {
   done
   wait $pid; rc=$?; echo "PASSO $n: uscita $rc, $(( $(date +%s) - s0 )) s"; return $rc
 }
-finestre() { ( wine "$W/finestre.exe" 2>/dev/null | tr -d '\r' | head -45 ) & local p=$! j=0; while kill -0 $p 2>/dev/null && [ $j -lt 40 ]; do sleep 1; j=$((j + 1)); done; kill $p 2>/dev/null; wait $p 2>/dev/null; }
-# Dove sono fermi i programmi di Office: libreria e funzione di ogni filo
 entro() { local t=$1 p j=0; shift; "$@" & p=$!; while kill -0 $p 2>/dev/null && [ $j -lt "$t" ]; do sleep 1; j=$((j + 1)); done; kill -9 $p 2>/dev/null; wait $p 2>/dev/null; }
-tracce() {
-  local l="$R/processi-wine.log" id nome; entro 40 wine winedbg --command 'info proc' > "$l" 2>/dev/null
-  tr -d '\r' < "$l" | grep -i -E 'setup|clicktorun|integrat|winword|excel|powerpnt|lsass|c2rclient' | head -7 | while read -r id _ nome; do
-    echo "  -- traccia $nome"; entro 60 wine winedbg --command 'bt all' "0x$id" < /dev/null 2>/dev/null | tr -d '\r' > "$R/bt"
-    grep -E '^(Backtracing|=>| *[0-9]+ 0x)' "$R/bt" | cut -c1-150 | awk '/^Back/{n=0} {n++} n<=9' | head -130; done; }
+finestre() { entro 40 wine "$W/finestre.exe" > "$R/finestre.log" 2>/dev/null; tr -d '\r' < "$R/finestre.log" | head -45; }
+# Dove sono fermi i programmi di Office: libreria e punto di ogni filo (winedbg elenca tutti i programmi, si tengono quelli)
+tracce() { WINEDEBUG=-all entro 150 wine winedbg --command 'bt all' > "$R/bt" 2>/dev/null; echo "-- fili fermi"; python3 -I "$Q/riassunto.py" fili "$R/bt"; }
 sicurezza() { entro 40 wine net start SamSs > /dev/null 2>&1; }
 echo "== Windows: $WIN"; sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string hw.ncpu | tr '\n' ' '; df -h . | tail -1
 cp -cR "$W/run/template" "$WINEPREFIX"
@@ -67,10 +64,10 @@ cat > "$C/office/prova.xml" <<X
 </Configuration>
 X
 echo "== installazione"
-cd "$C/office"; passo installa "${TEMPO:-3000}" wine 'C:\office\setup.exe' /configure 'C:\office\prova.xml'; esito=$?; cd "$W"
+cd "$C/office"; WINEDEBUG=$TRACCIA; passo installa "${TEMPO:-3000}" wine 'C:\office\setup.exe' /configure 'C:\office\prova.xml'; esito=$?; cd "$W"; WINEDEBUG=err+all,fixme+all
 echo "== programmi rimasti"; processi
 echo "== registro di Wine"; python3 -I "$Q/riassunto.py" wine "$R/installa.log"
-grep -a -h 'loader_section' "$R"/installa.log | cut -c1-260 | head -12
+python3 -I "$Q/riassunto.py" guasti "$R/installa.log"
 echo "== registri di Office"; python3 -I "$Q/riassunto.py" office "$C/registri" "$C/users" "$C/windows/temp"
 O="$C/Program Files/Microsoft Office/root/Office16"; T="$C/Program Files/Common Files/microsoft shared/ClickToRun"
 echo "== installato"; du -sh "$C/Program Files/Microsoft Office" 2>/dev/null; echo "ClickToRun: $(ls "$T" 2>/dev/null | wc -l) file"
@@ -90,5 +87,6 @@ apri() { # nome programma [documento]
   if kill -0 $pid 2>/dev/null; then echo "AVVIO $n: acceso dopo 90 s"; [ -n "$TRACCIATO" ] || { TRACCIATO=1; tracce; } else wait $pid; echo "AVVIO $n: chiuso, uscita $?"; fi
   python3 -I "$Q/riassunto.py" wine "$R/$n.log" 35; pkill -9 -f "$e.EXE"; sleep 3
 }
-apri word WINWORD; apri excel EXCEL; apri powerpoint POWERPNT; apri word-documento WINWORD 'C:\prova.rtf'; apri excel-documento EXCEL 'C:\prova.csv'
+apri word WINWORD; if [ $esito != 0 ]; then spegni; exit 1; fi
+apri excel EXCEL; apri powerpoint POWERPNT; apri word-documento WINWORD 'C:\prova.rtf'; apri excel-documento EXCEL 'C:\prova.csv'
 python3 -I "$Q/riassunto.py" office "$C/users" "$C/windows/temp" | tail -60; spegni

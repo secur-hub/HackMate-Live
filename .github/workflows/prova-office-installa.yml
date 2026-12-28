@@ -18,7 +18,7 @@ concurrency:
 env:
   OFFICE_VERSIONE: "16.0.20729.20116"   # 2612, canale corrente, 24/12/2026
   MOTORE_DA: "52201334017"              # wine-m27: Wine 11.23 di Arrack con le nostre correzioni
-  PEZZI_DA: "52209002571"               # wine-office: le librerie di Wine corrette per Office, dal ramo prova/office-patch
+  PEZZI_DA: "52213342035"               # wine-office: le librerie di Wine corrette per Office, dal ramo prova/office-patch
 
 jobs:
   attrezzi:
@@ -39,12 +39,13 @@ jobs:
   installa:
     needs: attrezzi
     runs-on: macos-15-intel
-    timeout-minutes: 120
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { motore: corretto, windows: win11 }
+          - { motore: corretto, windows: win11, msync: 1 }
+          - { motore: corretto, windows: win11, msync: 0 }
     steps:
       - uses: actions/checkout@v4
       - name: Motore e Office
@@ -71,5 +72,5 @@ jobs:
           ls "$L"; df -h / | tail -1
       - name: Prova
         run: |
-          echo "== motore ${{ matrix.motore }}"
-          bash tools/office-installa/prova.sh ${{ matrix.windows }}
+          echo "== motore ${{ matrix.motore }}, msync ${{ matrix.msync }}"
+          MSYNC=${{ matrix.msync }} bash tools/office-installa/prova.sh ${{ matrix.windows }}
