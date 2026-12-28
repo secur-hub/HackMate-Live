@@ -453,20 +453,19 @@ index dea2cbb..76cbb28 100644
  {
  #define SYSCALL_ENTRY(id,name,args) args,
 diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
-index 81b5471..dc70908 100644
+index 81b5471..f8588bb 100644
 --- a/dlls/ntdll/unix/unix_private.h
 +++ b/dlls/ntdll/unix/unix_private.h
-@@ -126,6 +126,9 @@ struct thread_data
+@@ -126,6 +126,8 @@ struct thread_data
      void        *start;             /* thread entry point */
      void        *param;             /* thread entry point parameter */
      struct list  entry;             /* entry in TEB list */
 +    volatile int msync_locks;       /* locks held in the msync shared memory */
 +    volatile int msync_suspend;     /* SIGUSR1 arrived meanwhile */
-+    unsigned int alert_miss;        /* short waits in a row that ended in a sleep anyway */
      char         debug_info[0x800]; /* debug_info structure */
      char         signal_stack[];    /* signal stack */
      /* char kernel_stack[] */
-@@ -133,6 +136,19 @@ struct thread_data
+@@ -133,6 +135,19 @@ struct thread_data
  
  extern pthread_key_t thread_data_key;
  
@@ -1426,15 +1425,14 @@ index e28729a..f416033 100644
                        uint32_t count, const uint32_t *slots, uint32_t wait_all,
                        uint32_t alert_slot, uint64_t timeout_ns, uint32_t *out_index) {
 diff --git a/server/thread.c b/server/thread.c
-index 7b3cd8e..9e17443 100644
+index 7b3cd8e..8473cc7 100644
 --- a/server/thread.c
 +++ b/server/thread.c
-@@ -45,6 +45,8 @@
+@@ -45,6 +45,7 @@
  #include <mach/mach_time.h>
  #include <mach/mach_port.h>
  #include <mach/thread_act.h>
 +#include <pthread.h>
-+#include <pthread/qos.h>
  #endif
  
  #include "ntstatus.h"
