@@ -101,8 +101,9 @@ static int excel()
     { Lista a; a.push_back(V(0L)); a.push_back(V(L"C:\\usox.pdf")); ok = fai(l, L"ExportAsFixedFormat", a); creato("PDF", ok, L"C:\\usox.pdf"); }
     { Lista a; a.push_back(V(L"C:\\uso.xlsx")); a.push_back(V(51L)); ok = fai(l, L"SaveAs", a); creato("salva con nome", ok, L"C:\\uso.xlsx"); }
     IDispatch *l2 = ogg(libri, L"Open", Lista(1, V(L"C:\\secondo.csv"))); e = errore; dice("due documenti insieme", l2 && testo(libri, L"Count") == L"2", e);
-    f = ogg(app, L"ActiveSheet"); dice("copia da Excel", fai(ogg(f, L"Range", Lista(1, V(L"A1:B2"))), L"Copy"), errore); puts("APPUNTI copiato"); fflush(stdout); aspetta_file(L"C:\\appunti.txt", 90);
-    c = ogg(f, L"Range", Lista(1, V(L"D5"))); fai(c, L"Select"); ok = fai(f, L"Paste"); e = errore; dice("incolla dal Mac in Excel", ok && testo(c, L"Value2").find(L"scritto dal Mac") != std::wstring::npos, e);
+    f = ogg(app, L"ActiveSheet"); c = ogg(f, L"Range", Lista(1, V(L"D5"))); fai(c, L"Select"); ok = fai(f, L"Paste"); e = errore;
+    dice("incolla dal Mac in Excel", ok && testo(c, L"Value2").find(L"scritto dal Mac") != std::wstring::npos, e);
+    dice("copia da Excel", fai(ogg(f, L"Range", Lista(1, V(L"A1:B2"))), L"Copy"), errore); puts("APPUNTI copiato"); fflush(stdout); aspetta_file(L"C:\\appunti.txt", 90);
     puts("PRONTO"); fflush(stdout); aspetta_file(L"C:\\fine.txt", 1500); if (l2) fai(l2, L"Close", Lista(1, V(0L)));
     fai(l, L"Close", Lista(1, V(0L))); dice("chiusura", fai(app, L"Quit"), errore); return 0;
 }
@@ -110,8 +111,10 @@ static int powerpoint()
 {
     IDispatch *app = avvia(L"PowerPoint.Application"), *p; if (!app) return 1;
     metti(app, L"Visible", V(-1L)); p = ogg(ogg(app, L"Presentations"), L"Open", Lista(1, V(L"C:\\scaletta.rtf"))); dice("apri documento", p != NULL, errore);
-    { Lista a; a.push_back(V(L"C:\\usop.pdf")); a.push_back(V(32L)); bool ok = fai(p, L"SaveAs", a); creato("PDF", ok, L"C:\\usop.pdf"); }
+    { bool ok = fai(p, L"SaveCopyAs", Lista(1, V(L"C:\\copia.pptx"))); creato("salva una copia", ok, L"C:\\copia.pptx"); }
+    { Lista a; a.push_back(V(L"C:\\uso.odp")); a.push_back(V(35L)); bool ok = fai(p, L"SaveAs", a); creato("salva in .odp", ok, L"C:\\uso.odp"); }
     { Lista a; a.push_back(V(L"C:\\uso.pptx")); a.push_back(V(24L)); bool ok = fai(p, L"SaveAs", a); creato("salva con nome", ok, L"C:\\uso.pptx"); }
+    { Lista a; a.push_back(V(L"C:\\usop.pdf")); a.push_back(V(32L)); bool ok = fai(p, L"SaveAs", a); creato("PDF", ok, L"C:\\usop.pdf"); }
     fai(p, L"Close"); dice("chiusura", fai(app, L"Quit"), errore); return 0;
 }
 

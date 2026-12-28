@@ -40,10 +40,13 @@ elif sys.argv[1] == 'tratto':
     # Che cosa succede in Wine fra due segni lasciati da uso.exe: tratto FILE TESTO_DEL_SEGNO_FINALE
     r = leggi(sys.argv[2]); seg = [i for i, l in enumerate(r) if 'HMLSEGNO' in l]; fine = [i for i in seg if sys.argv[3] in r[i]][:1]
     if fine:
-        inizio = max([i for i in seg if i < fine[0]] or [0]); t = [re.sub(r'0x[0-9a-fA-F]+|\b[0-9A-F]{8,16}\b', '#', re.sub(r'^([0-9a-f]{4}:){1,2}', '', l))[:200] for l in r[inizio + 1:fine[0]] if l.strip()]
-        c = collections.Counter(t); print(f'-- fino a «{sys.argv[3]}»: {len(t)} righe, {len(c)} diverse; le più rare e gli errori:')
-        for k, v in sorted(c.items(), key=lambda x: x[1])[:90]: print(f'{v:6} {k}')
-        print('-- eccezioni:', dict(collections.Counter(m[1] for l in t for m in [re.search(r'code=([0-9a-f#]+)', l)] if m)))
+        inizio = max([i for i in seg if i < fine[0]] or [0]); P = lambda l: re.sub(r'0x[0-9a-fA-F]+|\b[0-9a-fA-F]{8,16}\b', '#', re.sub(r'^([0-9a-f]{4}:){1,2}', '', l))[:190]
+        t = [l for l in r[inizio + 1:fine[0]] if l.strip() and not re.search(r' (rip|rax|rsi|r10|r14)=|RtlUnwindEx|RestoreContext|desktop\.ini|glsl|WinEventHook|EtwEvent|xmlreader_IsDefault|:nsi:', l)]
+        c = collections.Counter(P(l) for l in t); print(f'-- fino a «{sys.argv[3]}»: {len(t)} righe, {len(c)} diverse; errori e segnaposti:')
+        for k, v in [x for x in c.items() if re.match(r'(err|fixme):', x[0])][:50]: print(f'{v:6} {k}')
+        # Che cosa ha fatto lo stesso filo subito prima di ogni eccezione C++
+        for n in [n for n, l in enumerate(t) if 'dispatch_exception code=e06d7363' in l][:4]:
+            filo = re.findall(r'^(?:[0-9a-f]{4}:)*', t[n])[0]; print('-- prima di un\'eccezione C++, stesso filo:'); [print('   ', P(l)) for l in [l for l in t[:n + 1] if l.startswith(filo)][-22:]]
 elif sys.argv[1] == 'campione':
     # Uscita di «sample» del Mac: per ogni filo le funzioni in cui passa almeno metà del tempo, senza indirizzi
     tot, n = 0, 0

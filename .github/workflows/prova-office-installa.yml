@@ -84,7 +84,6 @@ jobs:
   # La stessa prova dentro la nostra copia di macOS 27, nel simulatore e senza rete. Da Apple non si scarica niente: si usa
   # la copia personale già salvata e cifrata. Office si scarica da Microsoft qui, e qui resta.
   macos27:
-    if: ${{ false }}   # si riaccende con il motore che non si ferma più in macOS 27
     needs: motore
     env:
       COPIA_DA: "51586887077"

@@ -159,7 +159,7 @@ if [ "$PROVE" = uso ]; then
   sudo -n lpadmin -p Prova -E -v socket://127.0.0.1:9 -P "$P" 2>&1 | head -3; sudo -n lpadmin -d Prova 2>&1 | head -3; lpstat -p 2>&1 | cut -c1-80
   prova_uso() { # programma tipo_di_finestra testo_copiato: documenti con l'automazione, poi finestre, menu e accesso con il mouse
     local prog=$1 cl=$2 t="$R/uso-$1.txt" p s pw; echo "== uso: $prog"; rm -f "$C/appunti.txt" "$C/fine.txt"
-    WINEDEBUG=${CANALI:-err+all,fixme+all} wine "$W/uso.exe" $prog > "$t" 2> "$R/uso-$prog.log" < /dev/null & pw=$!
+    printf 'scritto dal Mac' | pbcopy; WINEDEBUG=${CANALI:-err+all,fixme+all} wine "$W/uso.exe" $prog > "$t" 2> "$R/uso-$prog.log" < /dev/null & pw=$!
     attesa() { local i=0; while ! grep -q "$1" "$t" && kill -0 $pw 2>/dev/null && [ $i -lt "$2" ]; do sleep 1; i=$((i + 1)); done; grep -q "$1" "$t"; }
     if attesa 'APPUNTI copiato' 700; then sleep 4; pbpaste | grep -q "$3" && echo "USO copia da $prog verso il Mac: si" || echo "USO copia da $prog verso il Mac: no"; printf 'scritto dal Mac' | pbcopy; sleep 4; : > "$C/appunti.txt"; fi
     if attesa '^PRONTO' 300; then
@@ -178,7 +178,7 @@ if [ "$PROVE" = uso ]; then
   }
   prova_uso excel XLMAIN incasso
   prova_uso word OpusApp 'Secondo documento'
-  CANALI=err+all,fixme+all,warn+all,+seh prova_uso powerpoint PPTFrameClass niente; for x in PDF 'salva con nome'; do riassunto tratto "$R/uso-powerpoint.log" "$x"; done
+  CANALI=err+all,fixme+all,warn+all,+seh,+opc,+wincodecs,+storage,+debugstr prova_uso powerpoint PPTFrameClass niente; for x in 'salva una copia' 'salva in .odp' 'salva con nome'; do riassunto tratto "$R/uso-powerpoint.log" "$x"; done
   spegni; exit 0
 fi
 # Il rapporto delle cadute funziona? Un programma nostro che cade apposta
