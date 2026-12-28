@@ -3,9 +3,10 @@ Windows Registry Editor Version 5.00
 ; Consigliato per Office con questo motore. Nessuna voce riguarda licenze o attivazione: Office chiede l'accesso
 ; o la chiave come su un PC vero e, senza, resta non attivato.
 
-; Office disegna senza accelerazione propria
+; Office disegna con la scheda grafica: ora le finestre sono intere (giro 52268855263). Scritto per esteso perché chi
+; aveva già usato la versione precedente di questo file ha il valore 1
 [HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Common\Graphics]
-"DisableHardwareAcceleration"=dword:00000001
+"DisableHardwareAcceleration"=dword:00000000
 
 ; L'accesso passa dalla finestra del browser: il gestore di account di Windows qui non c'è
 [HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Common\Identity]

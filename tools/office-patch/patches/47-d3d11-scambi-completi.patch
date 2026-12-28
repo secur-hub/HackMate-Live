@@ -7,7 +7,8 @@ Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
 Che cosa fa:
   Uno scambio porta tutto quello che è stato disegnato: anche se la vista resta agganciata da un turno all'altro, se il contenuto c'era
   da prima dello scambio o se a scrivere è Direct3D 10. Una vista agganciata prima del proprio turno non fa più perdere il disegno
-  dell'altro. DiscardView1 è un suggerimento e non scrive più avvisi.
+  dell'altro. DiscardView1 è un suggerimento e non scrive più avvisi. Il controllo a ogni
+  scrittura guarda solo il tipo di risorsa: la 45 faceva una domanda anche ai buffer, 1942 avvisi in un avvio di Word.
 
 diff --git a/dlls/d3d11/d3d11_private.h b/dlls/d3d11/d3d11_private.h
 index bdb3e692ce8d246c3fa7ed1df2820c0dc9abe38f..9cf79b71d5bfed190fd61343cc6b7321da850489 100644
@@ -35,7 +36,7 @@ index bdb3e692ce8d246c3fa7ed1df2820c0dc9abe38f..9cf79b71d5bfed190fd61343cc6b7321
  struct d3d_texture2d *unsafe_impl_from_ID3D10Texture2D(ID3D10Texture2D *iface);
  
 diff --git a/dlls/d3d11/device.c b/dlls/d3d11/device.c
-index a6809dbe04447d5ffac0c60903c852480c537f8c..3c8420d51ac88e60000cafc49d16a9aee2a5a03e 100644
+index a6809dbe04447d5ffac0c60903c852480c537f8c..a6d002aa6d122fbffa1f16e6c021271e9dec0c3b 100644
 --- a/dlls/d3d11/device.c
 +++ b/dlls/d3d11/device.c
 @@ -1108,7 +1108,7 @@ static void STDMETHODCALLTYPE d3d11_device_context_OMSetRenderTargets(ID3D11Devi
@@ -87,24 +88,25 @@ index a6809dbe04447d5ffac0c60903c852480c537f8c..3c8420d51ac88e60000cafc49d16a9ae
  }
  
  static HRESULT STDMETHODCALLTYPE d3d11_device_context_UpdateTileMappings(ID3D11DeviceContext4 *iface,
-@@ -6126,6 +6134,16 @@ static void STDMETHODCALLTYPE d3d10_device_GSSetSamplers(ID3D10Device1 *iface,
+@@ -6126,6 +6134,17 @@ static void STDMETHODCALLTYPE d3d10_device_GSSetSamplers(ID3D10Device1 *iface,
      d3d10_device_set_samplers(iface, WINED3D_SHADER_TYPE_GEOMETRY, start_slot, sampler_count, samplers);
  }
  
 +static void d3d10_shared_resource_mark_dirty(ID3D10Resource *resource)
 +{
-+    ID3D11Resource *d3d11_resource;
++    D3D10_RESOURCE_DIMENSION dimension;
 +
-+    if (!resource || FAILED(ID3D10Resource_QueryInterface(resource, &IID_ID3D11Resource, (void **)&d3d11_resource)))
++    if (!resource)
 +        return;
-+    d3d_shared_resource_mark_dirty(d3d11_resource);
-+    ID3D11Resource_Release(d3d11_resource);
++    ID3D10Resource_GetType(resource, &dimension);
++    if (dimension == D3D10_RESOURCE_DIMENSION_TEXTURE2D)
++        d3d_shared_texture_mark_dirty(unsafe_impl_from_ID3D10Texture2D((ID3D10Texture2D *)resource));
 +}
 +
  static void STDMETHODCALLTYPE d3d10_device_OMSetRenderTargets(ID3D10Device1 *iface,
          UINT rtv_count, ID3D10RenderTargetView *const *rtvs, ID3D10DepthStencilView *depth_stencil_view)
  {
-@@ -6147,6 +6165,8 @@ static void STDMETHODCALLTYPE d3d10_device_OMSetRenderTargets(ID3D10Device1 *ifa
+@@ -6147,6 +6166,8 @@ static void STDMETHODCALLTYPE d3d10_device_OMSetRenderTargets(ID3D10Device1 *ifa
          struct d3d_rendertarget_view *rtv = unsafe_impl_from_ID3D10RenderTargetView(rtvs[i]);
  
          wined3d_rtvs[i] = rtv ? rtv->wined3d_view : NULL;
@@ -113,7 +115,7 @@ index a6809dbe04447d5ffac0c60903c852480c537f8c..3c8420d51ac88e60000cafc49d16a9ae
      }
  
      dsv = unsafe_impl_from_ID3D10DepthStencilView(depth_stencil_view);
-@@ -6280,6 +6300,7 @@ static void STDMETHODCALLTYPE d3d10_device_CopySubresourceRegion(ID3D10Device1 *
+@@ -6280,6 +6301,7 @@ static void STDMETHODCALLTYPE d3d10_device_CopySubresourceRegion(ID3D10Device1 *
          wined3d_box_set(&wined3d_src_box, src_box->left, src_box->top,
                  src_box->right, src_box->bottom, src_box->front, src_box->back);
  
@@ -121,7 +123,7 @@ index a6809dbe04447d5ffac0c60903c852480c537f8c..3c8420d51ac88e60000cafc49d16a9ae
      wined3d_dst_resource = wined3d_resource_from_d3d10_resource(dst_resource);
      wined3d_src_resource = wined3d_resource_from_d3d10_resource(src_resource);
      wined3d_device_context_copy_sub_resource_region(device->immediate_context.wined3d_context,
-@@ -6295,6 +6316,7 @@ static void STDMETHODCALLTYPE d3d10_device_CopyResource(ID3D10Device1 *iface,
+@@ -6295,6 +6317,7 @@ static void STDMETHODCALLTYPE d3d10_device_CopyResource(ID3D10Device1 *iface,
  
      TRACE("iface %p, dst_resource %p, src_resource %p.\n", iface, dst_resource, src_resource);
  
@@ -129,7 +131,7 @@ index a6809dbe04447d5ffac0c60903c852480c537f8c..3c8420d51ac88e60000cafc49d16a9ae
      wined3d_dst_resource = wined3d_resource_from_d3d10_resource(dst_resource);
      wined3d_src_resource = wined3d_resource_from_d3d10_resource(src_resource);
      wined3d_device_context_copy_resource(device->immediate_context.wined3d_context,
-@@ -6330,6 +6352,7 @@ static void STDMETHODCALLTYPE d3d10_device_ClearRenderTargetView(ID3D10Device1 *
+@@ -6330,6 +6353,7 @@ static void STDMETHODCALLTYPE d3d10_device_ClearRenderTargetView(ID3D10Device1 *
  
      if (!view)
          return;
@@ -137,7 +139,7 @@ index a6809dbe04447d5ffac0c60903c852480c537f8c..3c8420d51ac88e60000cafc49d16a9ae
  
      if (FAILED(hr = wined3d_device_context_clear_rendertarget_view(device->immediate_context.wined3d_context,
              view->wined3d_view, NULL, WINED3DCLEAR_TARGET, &color, 0.0f, 0)))
-@@ -6381,6 +6404,7 @@ static void STDMETHODCALLTYPE d3d10_device_ResolveSubresource(ID3D10Device1 *ifa
+@@ -6381,6 +6405,7 @@ static void STDMETHODCALLTYPE d3d10_device_ResolveSubresource(ID3D10Device1 *ifa
              iface, dst_resource, dst_subresource_idx,
              src_resource, src_subresource_idx, debug_dxgi_format(format));
  
@@ -146,10 +148,10 @@ index a6809dbe04447d5ffac0c60903c852480c537f8c..3c8420d51ac88e60000cafc49d16a9ae
      wined3d_src_resource = wined3d_resource_from_d3d10_resource(src_resource);
      wined3d_format = wined3dformat_from_dxgi_format(format);
 diff --git a/dlls/d3d11/shared.c b/dlls/d3d11/shared.c
-index bb1290b1ff7f5171414c70d235c100a5881e3bec..5b855d1ad97333a645e2f372fd53360b43c976ea 100644
+index bb1290b1ff7f5171414c70d235c100a5881e3bec..6ec2e41a6ce302f4fb1b94a3c6325ee1edbeccba 100644
 --- a/dlls/d3d11/shared.c
 +++ b/dlls/d3d11/shared.c
-@@ -233,19 +233,72 @@ static HRESULT shared_surface_upload(struct d3d_shared_surface *shared, struct d
+@@ -233,19 +233,75 @@ static HRESULT shared_surface_upload(struct d3d_shared_surface *shared, struct d
   * one's copy over whatever it had drawn in the meantime and destroy it.  So the
   * carry is driven by "was this texture written to", which is what this marks.
   * Over-marking is harmless -- it costs one readback -- so binding as a render
@@ -162,19 +164,21 @@ index bb1290b1ff7f5171414c70d235c100a5881e3bec..5b855d1ad97333a645e2f372fd53360b
 + * other participant are still the ones to have. */
 +static struct d3d_texture2d *shared_texture_from_resource(ID3D11Resource *resource)
  {
++    D3D11_RESOURCE_DIMENSION dimension;
      struct d3d_texture2d *texture;
-     ID3D11Texture2D *tex2d;
+-    ID3D11Texture2D *tex2d;
  
--    if (!resource)
++    /* This runs for every write to every resource, most of which are buffers. */
+     if (!resource)
 -        return;
 -    if (FAILED(ID3D11Resource_QueryInterface(resource, &IID_ID3D11Texture2D, (void **)&tex2d)))
 -        return;
 -    if ((texture = unsafe_impl_from_ID3D11Texture2D(tex2d)) && texture->shared)
--        texture->shared_dirty = TRUE;
-+    if (!resource || FAILED(ID3D11Resource_QueryInterface(resource, &IID_ID3D11Texture2D, (void **)&tex2d)))
 +        return NULL;
-+    texture = unsafe_impl_from_ID3D11Texture2D(tex2d);
-     ID3D11Texture2D_Release(tex2d);
++    ID3D11Resource_GetType(resource, &dimension);
++    if (dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D)
++        return NULL;
++    texture = unsafe_impl_from_ID3D11Texture2D((ID3D11Texture2D *)resource);
 +    return texture->shared ? texture : NULL;
 +}
 +
@@ -191,7 +195,8 @@ index bb1290b1ff7f5171414c70d235c100a5881e3bec..5b855d1ad97333a645e2f372fd53360b
 +    struct d3d_texture2d *texture;
 +
 +    if ((texture = shared_texture_from_resource(resource)))
-+        texture->shared_dirty = TRUE;
+         texture->shared_dirty = TRUE;
+-    ID3D11Texture2D_Release(tex2d);
 +}
 +
 +void d3d_shared_texture_mark_dirty(struct d3d_texture2d *texture)
@@ -230,7 +235,7 @@ index bb1290b1ff7f5171414c70d235c100a5881e3bec..5b855d1ad97333a645e2f372fd53360b
  }
  
  /* IDXGIKeyedMutex, one per participating texture, all over the same state. */
-@@ -446,8 +499,14 @@ static HRESULT STDMETHODCALLTYPE d3d_keyed_mutex_ReleaseSync(IDXGIKeyedMutex *if
+@@ -446,8 +502,14 @@ static HRESULT STDMETHODCALLTYPE d3d_keyed_mutex_ReleaseSync(IDXGIKeyedMutex *if
       * one that had never been given anything, while the renderer had drawn
       * and released before the opener existed.  A participant that only read
       * the surface is still skipped -- that is what shared_dirty is for. */
@@ -246,7 +251,7 @@ index bb1290b1ff7f5171414c70d235c100a5881e3bec..5b855d1ad97333a645e2f372fd53360b
  
      /* Whoever held it may have drawn, so its pixels are the ones that matter
       * from here on.  Copy them out now, before the flag below lets anyone else
-@@ -461,7 +520,7 @@ static HRESULT STDMETHODCALLTYPE d3d_keyed_mutex_ReleaseSync(IDXGIKeyedMutex *if
+@@ -461,7 +523,7 @@ static HRESULT STDMETHODCALLTYPE d3d_keyed_mutex_ReleaseSync(IDXGIKeyedMutex *if
          if (SUCCEEDED(hr) && others)
          {
              texture->shared_generation = ++shared->generation;
