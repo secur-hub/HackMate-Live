@@ -20,20 +20,21 @@ index 5d1558a6230f7f8a36386bfac5688e9249b9ffa6..805c3c2db7f0edb51367c078e94e4127
  SOURCES = \
  	atsvc.c \
 diff --git a/dlls/schedsvc/triggers.c b/dlls/schedsvc/triggers.c
-index da06b8c9710572a6e04f38075131681da9a2a00c..5b94aa7ea47a34da5088c308cd5b5c74b71f76d5 100644
+index da06b8c9710572a6e04f38075131681da9a2a00c..58842beaa9cee64b81ad32d073d9ca3eec60c875 100644
 --- a/dlls/schedsvc/triggers.c
 +++ b/dlls/schedsvc/triggers.c
-@@ -28,6 +28,9 @@
+@@ -28,6 +28,10 @@
  
  #include "windef.h"
  #include "winbase.h"
 +#include "winsock2.h"
 +#include "ws2ipdef.h"
 +#include "iphlpapi.h"
++#include "netioapi.h"
  #include "winreg.h"
  #include "winuser.h"
  #include "userenv.h"
-@@ -49,7 +52,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(schedsvc);
+@@ -49,7 +53,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(schedsvc);
  #define ON_TIME          (1 * MINUTE)    /* an occurrence noticed later than this was missed */
  #define MISSED_DELAY     (1 * MINUTE)    /* missed tasks wait for the session to settle */
  #define LOGON_DELAY      (30 * SECOND)   /* so do the ones for the logon, unless they ask for a delay of their own */
@@ -42,7 +43,7 @@ index da06b8c9710572a6e04f38075131681da9a2a00c..5b94aa7ea47a34da5088c308cd5b5c74
  #define LONGEST_SLEEP    (1 * HOUR)      /* somebody may set the clock */
  #define MAX_INSTANCES    60
  #define LONGEST_GAP      (8 * 366)       /* days without an occurrence: 29 February around 2100 */
-@@ -106,7 +109,7 @@ struct task
+@@ -106,7 +110,7 @@ struct task
      unsigned int trigger_count;
      struct action *actions;
      unsigned int action_count;
@@ -51,7 +52,7 @@ index da06b8c9710572a6e04f38075131681da9a2a00c..5b94aa7ea47a34da5088c308cd5b5c74
      enum instances_policy policy;
      ULONGLONG time_limit;
      unsigned int priority;
-@@ -601,6 +604,7 @@ static BOOL set_value(struct task *task, const struct position *pos, const WCHAR
+@@ -601,6 +605,7 @@ static BOOL set_value(struct task *task, const struct position *pos, const WCHAR
          if (is_at(pos, 2, L"Enabled")) task->enabled = parse_bool(value);
          else if (is_at(pos, 2, L"StartWhenAvailable")) task->start_when_available = parse_bool(value);
          else if (is_at(pos, 2, L"DisallowStartIfOnBatteries")) task->not_on_batteries = parse_bool(value);
@@ -59,7 +60,7 @@ index da06b8c9710572a6e04f38075131681da9a2a00c..5b94aa7ea47a34da5088c308cd5b5c74
          else if (is_at(pos, 2, L"ExecutionTimeLimit")) parse_duration(value, &task->time_limit);
          else if (is_at(pos, 2, L"Priority")) task->priority = wcstoul(value, NULL, 10);
          else if (is_at(pos, 2, L"MultipleInstancesPolicy"))
-@@ -923,6 +927,36 @@ static BOOL on_batteries(void)
+@@ -923,6 +928,36 @@ static BOOL on_batteries(void)
      return GetSystemPowerStatus(&status) && !status.ACLineStatus;
  }
  
@@ -96,7 +97,7 @@ index da06b8c9710572a6e04f38075131681da9a2a00c..5b94aa7ea47a34da5088c308cd5b5c74
  static void run_task(struct task *task, ULONGLONG now)
  {
      struct instance *instance;
-@@ -930,13 +964,13 @@ static void run_task(struct task *task, ULONGLONG now)
+@@ -930,13 +965,13 @@ static void run_task(struct task *task, ULONGLONG now)
      task->missed = FALSE;
  
      if (!task->action_count) return;
