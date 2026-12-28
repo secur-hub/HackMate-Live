@@ -619,6 +619,7 @@ the loader. Do it **before** "Install on a disk".
 | Graphics | Computer | Tested |
 |---|---|---|
 | Iris Plus 655 (`3EA5`) | NUC8, not laptops | only in a simulator |
+| UHD 620 (`3EA9`) | NUC8 of the BE series, not laptops | only in a simulator |
 | HD 530 (`1912`) | Skylake desktop PCs | one real PC (macOS 27 starts, reports Metal 3) and the simulator |
 | HD 630 (`5912`) | Kaby Lake desktop PCs | never |
 | HD 620 (`5916`) | Kaby Lake laptops | only in a simulator |
@@ -668,6 +669,7 @@ desktop is really composed with Metal is still to be confirmed.
 | Graphics | Metal in the simulator |
 |---|---|
 | Iris Plus 655 (`3EA5`) | macOS uses it for the desktop, 30 minutes without errors |
+| NUC8 UHD 620 (`3EA9`) | macOS uses it for the desktop, 40 minutes without errors |
 | HD 530 (`1912`) | macOS uses it for the desktop, 40 minutes without errors |
 | HD 620 (`5916`) | macOS uses it for the desktop, even with 32 MB reserved |
 | all the others in the table (UHD 630 too) | never tested |
