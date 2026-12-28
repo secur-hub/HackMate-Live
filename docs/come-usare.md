@@ -871,7 +871,10 @@ in Applicazioni:
   cd /Applications && curl -fL https://github.com/secur-hub/HackMate-Live/archive/refs/tags/v1.13.tar.gz | tar -xz --strip-components 11 "*/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app"
   ```
 
-- **Con una chiavetta.** Avvia HackMate-Live, inserisci una seconda chiavetta FAT32 o
+- **Con la chiavetta di HackMate-Live.** Inseriscila con macOS 27 acceso. Se si apre il disco
+  `HACKMATE_LIVE`, trascina **HackMate Assistenza** in Applicazioni. Su qualche computer
+  potrebbe non comparire: usa uno degli altri due modi.
+- **Con un'altra chiavetta.** Avvia HackMate-Live, inserisci una seconda chiavetta FAT32 o
   exFAT, premi **F9** → «Assistenza per un macOS 27 già installato: copiala su una
   chiavetta». Poi, da macOS 27, apri la cartella `HackMate-macOS` e trascina
   **HackMate Assistenza** in Applicazioni.

@@ -68,8 +68,9 @@ printf '%s\n' 'package HmlProva; INIT { no warnings; my $v = \&main::nuovo_codic
 /bin/launchctl asuser "$n" /bin/launchctl setenv PERL5OPT "-I$T -MHmlProva"
 /usr/sbin/ioreg -n Root -d 1 | grep IOConsoleLocked | p schermo; /usr/sbin/ioreg -r -d 1 -w0 -c IOHIDSystem | grep -o '"HIDIdleTime" = [0-9]*' | p mouse
 /bin/launchctl asuser "$n" /bin/launchctl setenv CURL_CA_BUNDLE $T/ca.pem
-utente /usr/bin/open -R "/Applications/HackMate Assistenza.app"; sleep 15; d FINDER
-i=0; while [ "$(conta '[m]otore.pl')" = 0 ] && [ $i -lt 900 ]; do sleep 1; i=$((i + 1)); done
+# nella finestra di Applicazioni i nomi non si leggono (run 52396080747): un collegamento sulla Scrivania, dove si leggono
+utente /bin/sh -c 'ln -s "/Applications/HackMate Assistenza.app" "$HOME/Desktop/HackMate Assistenza"' | p scrivania; sleep 15; d FINDER
+i=0; while [ "$(conta '[m]otore.pl')" = 0 ] && [ $i -lt 420 ]; do sleep 1; i=$((i + 1)); done
 if [ "$(conta '[m]otore.pl')" != 0 ]; then d "ESITO doppio-clic SI, dopo $i s"
 else d "ESITO doppio-clic NO"; utente /usr/bin/open -a "HackMate Assistenza" | p open; sleep 30; [ "$(conta '[m]otore.pl')" != 0 ] && d "ESITO open SI" || d "ESITO open NO"; fi
 /bin/ps -axo pid,ppid,user,rss,args | grep -E '[m]otore.pl|[f]inestra.js' | p processi

@@ -868,7 +868,10 @@ to be in Applications:
   cd /Applications && curl -fL https://github.com/secur-hub/HackMate-Live/archive/refs/tags/v1.13.tar.gz | tar -xz --strip-components 11 "*/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app"
   ```
 
-- **With a stick.** Start HackMate-Live, plug in a second stick formatted FAT32 or exFAT,
+- **With the HackMate-Live stick.** Plug it in while macOS 27 is running. If the
+  `HACKMATE_LIVE` disk opens, drag **HackMate Assistenza** into Applications. On some
+  computers it may not show up: use one of the other two ways.
+- **With another stick.** Start HackMate-Live, plug in a second stick formatted FAT32 or exFAT,
   press **F9** → "Assistance for an installed macOS 27: copy it to a stick". Then, from
   macOS 27, open the `HackMate-macOS` folder and drag **HackMate Assistenza** into
   Applications.

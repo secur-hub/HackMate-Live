@@ -158,12 +158,12 @@ def m_controlli(c) -> list:
 
 def finestra() -> None:
     seriale_dice("HMLASSIST FINDER", 7200)
-    for su in (0, 45, 0, 60):
+    for su in (45, 0, 60, 45, 0):
         if re.search("ESITO doppio-clic", righe()):
             break
         clicca(r"(?i)hackmate|assistenza", 40, 2, su)
         time.sleep(20)
-    seriale_dice("FINESTRA pronta", 400)
+    seriale_dice("FINESTRA pronta", 1200)
     esito("finestra-letta", visto(r"Assistance is off|Assistenza spenta", 90))
     clicca("Connect|Collega")
     codice = seriale_dice(r"CODICE-B ([2-9A-Z-]{19})", 90).group(1)
