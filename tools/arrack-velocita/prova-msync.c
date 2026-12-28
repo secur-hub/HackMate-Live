@@ -20,7 +20,7 @@ static volatile long presi, rinviati; static void usr1(int s) { (void)s; __sync_
 #include <sys/wait.h>
 
 static darwin_msync_t *m; static uint32_t A, B, C, X, STOP, MAN;
-struct comune { volatile long fatti, presiA, presiB, presiC, dentro, male, vivi, sempre; } *co;
+struct comune { volatile long fatti, presiA, presiB, presiC, dentro, male, vivi, sempre, smetti; } *co;
 static double ora(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e9 + t.tv_nsec; }
 static void errore(const char *s) { printf("FAIL %s\n", s); fflush(stdout); __sync_fetch_and_add(&co->male, 1); }
 static unsigned caso(unsigned *r) { *r = *r * 1103515245u + 12345u; return *r >> 16; }
@@ -47,9 +47,9 @@ static void *consuma(void *p) {
 static void *chiave(void *p) { /* un mutex preso con attese doppie: dentro ce n'è uno solo */
     uint32_t me = (uint32_t)(uintptr_t)p + 1000u, i, s[2] = {X, STOP};
     __sync_fetch_and_add(&co->vivi, 1);
-    for (;;) {
+    while (!co->smetti) {
         int rc = (co->fatti & 1) ? darwin_msync_wait(m, me, 2, s, 0, 0, DMSYNC_TIMEOUT_INFINITE, &i) : darwin_msync_wait(m, me, 1, &X, 0, 0, 2000000ull, &i);
-        if (rc == DMSYNC_TIMEOUT) { if (co->fatti < 0) break; continue; }
+        if (rc == DMSYNC_TIMEOUT) continue;
         if (rc) { errore("mutex rifiutato"); break; }
         if (i == 1) break;
         if (__sync_add_and_fetch(&co->dentro, 1) != 1) errore("due fili dentro il mutex");
@@ -92,8 +92,8 @@ int main(int n, char **v) {
         int ms = 0; while ((vale(A) || vale(B) || vale(C)) && ms < 4000) { usleep(ms < 10 ? 50 : 1000); ms++; }
         if (ms >= 4000) { printf("restano A=%ld B=%ld C=%ld\n", vale(A), vale(B), vale(C)); errore("una sveglia si è persa"); persi = 1; }
     }
-    long tot = da[0] + da[1] + da[2]; co->fatti |= 1; darwin_msync_set_event(m, STOP, NULL);
-    for (int ms = 0; co->vivi && ms < 5000; ms++) { usleep(1000); if (ms == 3000) co->fatti = -1000000000; }
+    long tot = da[0] + da[1] + da[2]; co->smetti = 1; darwin_msync_set_event(m, STOP, NULL);
+    for (int ms = 0; co->vivi && ms < 5000; ms++) usleep(1000);
     if (co->vivi) { printf("ancora vivi: %ld\n", co->vivi); errore("fili che non finiscono"); kill(figli[0], SIGKILL); kill(figli[1], SIGKILL); }
     else for (int j = 0; j < 4; j++) pthread_join(t[j], NULL);
     waitpid(figli[0], NULL, 0); waitpid(figli[1], NULL, 0);
