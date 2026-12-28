@@ -12,9 +12,10 @@ tempo() { # secondi file comando...
   local t=$1 f=$2 p i=0; shift 2; ( "$@" ) > "$f" 2>&1 < /dev/null & p=$!
   while kill -0 $p 2>/dev/null; do sleep 0.5 2>/dev/null || sleep 1; i=$((i + 1)); [ $i -lt $((t * 2)) ] || { kill -9 $p 2>/dev/null; wait $p 2>/dev/null; spegni; return 124; }; done; wait $p; }
 gruppo() { # motore bit gruppo
-  local e=$1 b=$2 g=$3 n rc male=0 f
+  local e=$1 b=$2 g=$3 n rc male=0 f t=100
+  case $g in d2d|d3d*|livello|opengl) t=${TEMPO_DISEGNO:-30} ;; esac
   for n in 1 2; do
-    f=$U/$e-$b-$g-$n.log; WINEDEBUG=err+all,fixme-all tempo 100 "$f" wine prova$b.exe $g; rc=$?
+    f=$U/$e-$b-$g-$n.log; WINEDEBUG=err+all,fixme-all tempo $t "$f" wine prova$b.exe $g; rc=$?
     tr -d '\r' < "$f" | grep '^ESITO|' | sed "s/^/$b|$n|$e|/" >> "$U/righe.txt"; [ $g = opengl ] && tr -d '\r' < "$f" | grep '^ESTENSIONI' | tr ' ' '\n' | grep GL_ > "$U/estensioni-$b.txt"
     grep -q '^FINITO' "$f" || { echo "$b|$n|$e|ESITO|$g/FINE DEL GRUPPO|NO|$rc|$([ $rc = 124 ] && echo bloccato || echo chiuso)|ultima: $(tr -d '\r' < "$f" | grep '^ESITO|' | tail -1 | cut -d'|' -f2) $(grep -m1 -E 'Unhandled|err:' "$f" | tr -d '|\r' | cut -c1-160)" >> "$U/righe.txt"; }
     grep -q '^ESITO|[^|]*|NO' "$f" && male=1; grep -q '^FINITO' "$f" || male=1
@@ -23,7 +24,7 @@ gruppo() { # motore bit gruppo
   [ $male = 1 ] || return 0
   # i servizi di Wine prendono WINEDEBUG da chi li accende: per questi gruppi si riparte da spento
   case $g in servizio|attivita|bits|msi|wmi) spegni ;; esac
-  f=$U/$e-$b-$g-note.log; WINEDEBUG=err+all,fixme+all tempo 120 "$f" wine prova$b.exe $g
+  f=$U/$e-$b-$g-note.log; WINEDEBUG=err+all,fixme+all tempo $((t + 20)) "$f" wine prova$b.exe $g
   tr -d '\r' < "$f" | grep -aE '^[0-9a-f]+:(fixme|err):' | sed -E 's/^[0-9a-f]+://; s/0x[0-9a-fA-F]+|[0-9A-F]{8,16}/#/g' | cut -c1-220 | awk '!s[$0]++' | head -60 | sed "s/^/$b|$e|$g|/" >> "$U/mancanze.txt"
   case $g in servizio|attivita|bits|msi|wmi) spegni ;; esac; }
 scambio() { # bit giro: appunti fra Windows e un programma Mac, nei due versi
