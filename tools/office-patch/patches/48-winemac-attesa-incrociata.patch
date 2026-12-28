@@ -11,7 +11,7 @@ Che cosa fa:
   principale, fermo a sua volta. Ora quel cambio lo fa il filo principale. Da ricompilare è winemac.so, non una DLL.
 
 diff --git a/dlls/winemac.drv/cocoa_opengl.m b/dlls/winemac.drv/cocoa_opengl.m
-index c15aefe85f19eb9f0718644e78d8b62b19fcb039..11042a918f4291f952fda7cd425f6a72028b81aa 100644
+index c15aefe85f19eb9f0718644e78d8b62b19fcb039..e62a797dc5ce37dcf5519aefcf482120b3d5941c 100644
 --- a/dlls/winemac.drv/cocoa_opengl.m
 +++ b/dlls/winemac.drv/cocoa_opengl.m
 @@ -104,6 +104,30 @@ - (void) wine_updateBackingSize:(const CGSize*)size
@@ -20,12 +20,12 @@ index c15aefe85f19eb9f0718644e78d8b62b19fcb039..11042a918f4291f952fda7cd425f6a72
  
 +        if (![NSThread isMainThread])
 +        {
-+            /* The size of the surface belongs to a layer, and Core Animation
-+             * keeps the changes a thread makes to layers until the thread
-+             * commits them. With some pending here, the main thread stops when
-+             * it commits its own, as seen on macOS 27; and this thread is about
-+             * to wait for the main thread, in -setView: or below. Neither would
-+             * ever go on, so make the change on the main thread. */
++            /* Don't change the size of the surface here. On macOS 27, after
++             * that, the main thread may stop while it updates the layers of the
++             * window, until this thread goes on. But this thread is about to
++             * wait for the main thread, in -setView: or below, so neither would
++             * ever go on. What the main thread waits for isn't known; it doesn't
++             * happen when the main thread makes the change. */
 +            if (size && (size->width == 0 || size->height == 0))
 +                return;
 +
