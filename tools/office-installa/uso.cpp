@@ -180,10 +180,27 @@ static int menu(int x, int y)   // il menu del tasto destro nel documento, dieci
     }
     dice("menu aperto", aperti == 10, num(aperti) + " su 10"); dice("menu chiuso", chiusi == 10, num(chiusi) + " su 10"); return 0;
 }
+// Che cosa risponde Wine su un file e sul suo disco, chiesto nei modi che usa Office
+static int guarda(const WCHAR *f)
+{
+    static const struct { const char *n; DWORD a, s, c; } modi[] = { { "lettura", GENERIC_READ, 7, OPEN_EXISTING }, { "lettura e scrittura", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING },
+        { "solo per me", GENERIC_READ | GENERIC_WRITE, 0, OPEN_EXISTING }, { "attributi e cancellazione", DELETE | FILE_READ_ATTRIBUTES, 7, OPEN_EXISTING } };
+    WCHAR r[8] = { f[0], ':', '\\', 0 }, b[600] = L"", t[60] = L""; DWORD n = 0, m = 0, fl = 0; ULARGE_INTEGER q = {}; SetLastError(0); DWORD at = GetFileAttributesW(f), er = GetLastError();
+    printf("file %s: attributi 0x%lx, errore %lu\n", utf(f).c_str(), at, er);
+    for (int i = 0; i < 4; i++) { SetLastError(0); HANDLE h = CreateFileW(f, modi[i].a, modi[i].s, NULL, modi[i].c, 0, NULL); er = GetLastError(); printf("  %s: %s, errore %lu\n", modi[i].n, h != INVALID_HANDLE_VALUE ? "si" : "no", er); if (h == INVALID_HANDLE_VALUE) continue;
+        if (!i) { BY_HANDLE_FILE_INFORMATION k = {}; BOOL o = GetFileInformationByHandle(h, &k); printf("  informazioni %d, volume %08lx, numero %08lx%08lx\n", o, k.dwVolumeSerialNumber, k.nFileIndexHigh, k.nFileIndexLow);
+            for (DWORD x = 0; x < 5; x++) if (x != 3) { SetLastError(0); b[0] = 0; GetFinalPathNameByHandleW(h, b, 599, x); er = GetLastError(); printf("  percorso %lu: %s, errore %lu\n", x, utf(b).c_str(), er); } }
+        CloseHandle(h); }
+    b[0] = 0; SetLastError(0); BOOL o = GetVolumeInformationW(r, b, 599, &n, &m, &fl, t, 59); er = GetLastError(); printf("  disco: %d, tipo %u, '%s', %s, numero %08lx, opzioni %lx, errore %lu\n", o, GetDriveTypeW(r), utf(b).c_str(), utf(t).c_str(), n, fl, er);
+    SetLastError(0); o = GetDiskFreeSpaceExW(r, &q, NULL, NULL); er = GetLastError(); printf("  spazio: %d, %llu MB, errore %lu\n", o, (unsigned long long)(q.QuadPart >> 20), er);
+    SetLastError(0); b[0] = 0; o = GetVolumeNameForVolumeMountPointW(r, b, 599); er = GetLastError(); printf("  nome del volume: %d, %s, errore %lu\n", o, utf(b).c_str(), er);
+    SetLastError(0); b[0] = 0; o = GetVolumePathNameW(f, b, 599); er = GetLastError(); printf("  radice: %d, %s, errore %lu\n", o, utf(b).c_str(), er); return 0;
+}
 int main()
 {
     int c = 0; WCHAR **v = CommandLineToArgvW(GetCommandLineW(), &c); std::wstring a = c > 1 ? v[1] : L""; SetProcessDPIAware();
     if (a == L"cade") { *(volatile int *)0 = 1; return 0; }     // apposta: prova del rapporto delle cadute
+    if (a == L"guarda" && c > 2) return guarda(v[2]);
     if (a == L"finestra" && c > 2) return finestra(v[2]);
     if (a == L"quante" && c > 2) { int n; cerca(v[2], &n); printf("finestre %s: %d\n", utf(v[2]).c_str(), n); return 0; }
     if (a == L"viva" && c > 2) { HWND h = cerca(v[2]); printf("finestra %s, risponde %s\n", h ? "presente" : "assente", h && viva(h) ? "si" : "no"); return 0; }

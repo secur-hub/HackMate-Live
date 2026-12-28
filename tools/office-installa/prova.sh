@@ -116,7 +116,7 @@ printf '{\\rtf1\\ansi Prova di HackMate: documento nostro\\par}' > "$C/scaletta.
 caduta() { local f="$C/caduta.txt" a=-1 b i=0; [ -f "$f" ] || return 0
   while b=$(wc -c < "$f"); [ "$a" != "$b" ] && [ $i -lt 12 ]; do a=$b; sleep 10; i=$((i + 1)); done
   echo "-- $1: programma caduto"; tr -d '\r' < "$f" | LC_ALL=C awk '/^Unhandled exception/{print "  " substr($0,1,160)} /^Backtrace/{q=1;n=0;next} /^Modules/{q=2;next} /^Threads/{q=3;next}
-    q==1&&/^ *(=>)? *[0-9]+ 0x/{if(n++<45){sub(/\(.*/,""); print "  " substr($0,1,150)};next} q==1&&/^0x/{q=0} q==2&&/^(PE|ELF|Mach-O)/{m=m " " $NF} END{print "  moduli:" substr(m,1,3000)}'
+    q==1&&/^ *(=>)? *[0-9]+ 0x/{if(n++<45){sub(/ *\(0x.*/,""); print "  " substr($0,1,150)};next} q==1&&/^0x/{q=0} q==2&&/^(PE|ELF|Mach-O)/{m=m " " $NF} END{print "  moduli:" substr(m,1,3000)}'
   grep -a -m3 'in system thread' "$R/$1.log" | cut -c1-200; rm -f "$f"; }
 apri() { # nome programma [documento]; ATTESE = secondi, e dopo ogni attesa oltre i 90 si misura di nuovo
   local n=$1 e=$2 s t=0; shift 2; echo "== avvio $n"; rm -f "$C/caduta.txt"
@@ -181,9 +181,8 @@ if [ "$PROVE" = stabile ]; then
 fi
 if [ "$PROVE" = uso ]; then
   printf '{\\rtf1\\ansi Secondo documento di prova\\par}' > "$C/secondo.rtf"; printf 'mese;incasso\nuno;3\n' > "$C/secondo.csv"
-  # I Mac di GitHub non hanno stampanti, e senza Office non sa impaginare: una finta, che non stampa da nessuna parte
-  P=$(find /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/PrintCore.framework -name 'Generic.ppd' 2>/dev/null | head -1)
-  sudo -n lpadmin -p Prova -E -v socket://127.0.0.1:9 -P "$P" 2>&1 | head -3; sudo -n lpadmin -d Prova 2>&1 | head -3; lpstat -p 2>&1 | cut -c1-80
+  # I Mac di GitHub non hanno stampanti: deve bastare quella di riserva del motore, «PDF (Wine)»
+  lpstat -p 2>&1 | cut -c1-80; wine reg query 'HKCU\Software\Microsoft\Windows NT\CurrentVersion\Windows' /v Device 2>/dev/null | grep REG_SZ
   prova_uso() { # programma tipo_di_finestra testo_copiato: documenti con l'automazione, poi finestre, menu e accesso con il mouse
     local prog=$1 cl=$2 t="$R/uso-$1.txt" p s pw; echo "== uso: $prog"; rm -f "$C/appunti.txt" "$C/fine.txt"
     printf 'scritto dal Mac' | pbcopy; WINEDEBUG=${CANALI:-err+all,fixme+all,+loaddll} wine "$W/uso.exe" $prog > "$t" 2> "$R/uso-$prog.log" < /dev/null & pw=$!
@@ -225,9 +224,19 @@ rm -f "$C/caduta.txt"; entro 60 wine "$W/uso.exe" cade > "$R/cade.log" 2>&1 < /d
 # Il controllo: testo disegnato con GDI. Se la misura non lo legge, a sbagliare è la misura
 printf 'Prova di HackMate documento nostro\r\nuno due\r\n' > "$C/controllo.txt"
 ATTESE=20 apri controllo notepad 'C:\controllo.txt'
+# In macOS 27 Excel dice che non può accedere al nostro file, Word apre un documento vuoto. Che cosa risponde Wine, e cambia qualcosa se il file è altrove?
+perche() {
+  local io=$(id -un) f n; local D="$C/users/$io/Documents"; mkdir -p "$D"; cp "$C/prova.csv" "$D/prova2.csv"; cp "$C/prova.csv" "$HOME/prova3.csv"
+  echo "== documenti"; mount | grep -E 'on (/|/Volumes/[A-Z]+) ' | cut -c1-160; ls -lO@e "$C/prova.csv" | cut -c1-120 | sed "s/$io/utente/g"
+  for f in 'C:\prova.csv' "C:\\users\\$io\\Documents\\prova2.csv" "Z:$(echo "$HOME/prova3.csv" | tr / '\\')"; do n=${f##*\\}; n=${n%.csv}; usa guarda "$f" | sed "s/$io/utente/g"
+    WINEDEBUG=err+all,fixme+all,+file,+volume,+seh,+loaddll,warn+all wine 'C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE' "$f" > "$R/perche-$n.log" 2>&1 < /dev/null & sleep 60
+    echo "-- $n"; finestre | grep -E '^  EXCEL.EXE \[(XLMAIN|NUIDialog)' | cut -c1-130
+    LC_ALL=C grep -aiE "$n\\.csv|volume:" "$R/perche-$n.log" | sed -E "s/$io/utente/g; s/^([0-9a-f]{4}:)+//" | cut -c1-210 | uniq | head -40; pkill -9 -f EXCEL.EXE; sleep 4; done; rm -f "$HOME/prova3.csv"
+}
+[ -z "${SENZA_PYTHON:-}" ] || perche
 for g in 1 2; do
   WINEDEBUG=err+all,fixme+all,warn+d2d,warn+dwrite,warn+dxgi,warn+d3d11 apri word-$g WINWORD 'C:\prova.rtf'; riassunto disegno "$R/word-$g.log"
-  apri excel-$g EXCEL 'C:\prova.csv'; if [ $g = 1 ]; then apri powerpoint-1 POWERPNT /B; else apri powerpoint-2 POWERPNT 'C:\scaletta.rtf'; fi   # senza documento c'è solo la pagina iniziale, senza schede
+  apri excel-$g EXCEL 'C:\prova.csv'; if [ $g = 1 ]; then apri powerpoint-1 POWERPNT /B; else WINEDEBUG=err+all,fixme+all,warn+all,+seh,+file,+loaddll apri powerpoint-2 POWERPNT 'C:\scaletta.rtf'; fi   # senza documento c'è solo la pagina iniziale, senza schede
 done
 # I comandi a OpenGL dati dallo stesso filo che li chiede, invece che da uno a parte
 WINE_D3D_CONFIG=csmt=0 apri word-filo WINWORD 'C:\prova.rtf'

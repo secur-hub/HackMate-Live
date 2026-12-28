@@ -22,7 +22,8 @@ GRUPPI = {"schede": "file home inserisci disegno progettazione layout riferiment
           "documento": "prova hackmate documento nostro modello misura larga nome numero uno due"}
 visto = False
 for l in r[a:s]:
-    m = re.match(r"^\s*(\S+)\.exe \[(OpusApp|XLMAIN|PPTFrameClass|NUIDialog|Notepad|MsoSplash)\].* (\d+)x(\d+) @(-?\d+),(-?\d+)$", l, re.I)
+    m = re.match(r"^\s*(\S+)\.exe \[(OpusApp|XLMAIN|PPTFrameClass|NUIDialog|Notepad|MsoSplash)\].* (\d+)x(\d+) @(-?\d+),(-?\d+)$", l, re.I) \
+        or re.match(r"^\s+\[((_WwG|EXCEL7|mdiClass|paneClassDC))\].* (\d+)x(\d+) @(-?\d+),(-?\d+)$", l)      # la sola zona del documento
     if not m: continue
     w, h, x, y = (int(int(v) * k) for v in m.groups()[2:]); x2, y2 = min(W, x + w), min(H, y + h); x, y = max(0, x), max(0, y)
     if x2 - x < 80 or y2 - y < 40: continue

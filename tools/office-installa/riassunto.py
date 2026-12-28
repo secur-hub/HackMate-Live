@@ -1,4 +1,4 @@
-# riassunto.py wine FILE [N] | disegno FILE | guasti FILE | tratto FILE SEGNO | campione FILE | fili FILE | office CARTELLE...: dai registri solo messaggi, nomi e codici di errore, senza ripetizioni.
+# riassunto.py wine FILE [N] | disegno FILE | guasti FILE | tratto FILE SEGNO | eccezioni FILE | campione FILE | fili FILE | office CARTELLE...: dai registri solo messaggi, nomi e codici di errore, senza ripetizioni.
 import collections, glob, os, re, sys
 def leggi(f):
     d = open(f, 'rb').read(400_000_000)
@@ -47,6 +47,14 @@ elif sys.argv[1] == 'tratto':
         # Che cosa ha fatto lo stesso filo subito prima di ogni eccezione C++
         for n in [n for n, l in enumerate(t) if 'dispatch_exception code=e06d7363' in l][:4]:
             filo = re.findall(r'^(?:[0-9a-f]{4}:)*', t[n])[0]; print('-- prima di un\'eccezione C++, stesso filo:'); [print('   ', P(l)) for l in [l for l in t[:n + 1] if l.startswith(filo)][-22:]]
+elif sys.argv[1] == 'eccezioni':
+    # Le ultime chiamate a Wine dello stesso filo prima delle prime eccezioni C++, senza indirizzi né registri del processore
+    P = lambda l: re.sub(r'0x[0-9a-fA-F]+|\b[0-9a-fA-F]{8,16}\b', '#', re.sub(r'^([0-9a-f]{4}:)+', '', l))[:200]
+    r = [l for l in leggi(sys.argv[2]) if l.strip() and not re.search(r' (rip|rax|rsi|r8|r10|r14)=|RtlUnwindEx|RestoreContext|desktop\\.ini|glsl|WinEventHook|EtwEvent|xmlreader_IsDefault|:nsi:', l)]
+    e = [n for n, l in enumerate(r) if 'dispatch_exception code=e06d7363' in l]; print('-- eccezioni C++:', len(e))
+    for n in e[:4]:
+        filo = re.match(r'^(?:[0-9a-f]{4}:)*', r[n])[0]; print(f'-- prima dell\'eccezione alla riga {n}, stesso filo:')
+        for l in [l for l in r[max(0, n - 20000):n + 1] if l.startswith(filo)][-40:]: print('   ', P(l))
 elif sys.argv[1] == 'campione':
     # Uscita di «sample» del Mac: per ogni filo le funzioni in cui passa almeno metà del tempo, senza indirizzi
     tot, n = 0, 0
