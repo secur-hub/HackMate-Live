@@ -9,7 +9,6 @@
 #include <d3dcompiler.h>
 #include <string.h>
 #define CK(x) do { HRESULT h_ = (x); if (FAILED(h_)) { printf("FAIL %s %08lx\n", #x, h_); return 1; } } while (0)
-#define P(b) ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b)
 #define L 1280
 #define A 720
 static const char src[] =
@@ -44,7 +43,7 @@ int main(int argc, char **argv) {
     D3D11_SAMPLER_DESC ss = {.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR, .AddressU = D3D11_TEXTURE_ADDRESS_WRAP, .AddressV = D3D11_TEXTURE_ADDRESS_WRAP, .AddressW = D3D11_TEXTURE_ADDRESS_WRAP, .MaxLOD = 100}; ID3D11SamplerState *sm; CK(ID3D11Device_CreateSamplerState(d, &ss, &sm));
     D3D11_RASTERIZER_DESC rd = {.FillMode = D3D11_FILL_SOLID, .CullMode = D3D11_CULL_NONE, .DepthClipEnable = TRUE}; ID3D11RasterizerState *rs; CK(ID3D11Device_CreateRasterizerState(d, &rd, &rs));
     ID3DBlob *vb = compila(tri ? "vt" : pix || shader ? "vp" : "vd", "vs_5_0", NULL), *pb = compila(pix ? "pp" : "pd", "ps_5_0", NULL); if (!vb || !pb) return 1;
-    ID3D11VertexShader *vs; ID3D11PixelShader *ps; CK(ID3D11Device_CreateVertexShader(d, P(vb), NULL, &vs)); CK(ID3D11Device_CreatePixelShader(d, P(pb), NULL, &ps));
+    ID3D11VertexShader *vs; ID3D11PixelShader *ps; CK(ID3D11Device_CreateVertexShader(d, ID3D10Blob_GetBufferPointer(vb), ID3D10Blob_GetBufferSize(vb), NULL, &vs)); CK(ID3D11Device_CreatePixelShader(d, ID3D10Blob_GetBufferPointer(pb), ID3D10Blob_GetBufferSize(pb), NULL, &ps));
     ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ID3D11DeviceContext_VSSetShader(c, vs, NULL, 0); ID3D11DeviceContext_PSSetShader(c, ps, NULL, 0); ID3D11DeviceContext_RSSetState(c, rs);
     ID3D11DeviceContext_VSSetConstantBuffers(c, 0, 1, &cb); ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &cb); ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &sm); ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &sv[0]);
     D3D11_VIEWPORT vp = {0, 0, L, A, 0, 1}, piccola = {0, 0, L / 8, A / 8, 0, 1}; D3D11_MAPPED_SUBRESOURCE m; const float nero[4] = {0, 0, 0, 1}; int acceso = 0;
@@ -53,7 +52,7 @@ int main(int argc, char **argv) {
     if (shader) {
         static ID3DBlob *b[40]; char k[16]; double t0 = adesso(); for (int i = 0; i < 40; i++) { sprintf(k, "%d", (seme % 9000 + 1) * 40 + i); if (!(b[i] = compila("ps", "ps_5_0", k))) return 1; }
         double t1 = adesso(); ID3D11DeviceContext_OMSetRenderTargets(c, 1, &rv, NULL); ID3D11DeviceContext_RSSetViewports(c, 1, &vp); ID3D11DeviceContext_ClearRenderTargetView(c, rv, nero);
-        for (int i = 0; i < 40; i++) { ID3D11PixelShader *q; CK(ID3D11Device_CreatePixelShader(d, P(b[i]), NULL, &q)); ID3D11DeviceContext_PSSetShader(c, q, NULL, 0); ID3D11DeviceContext_Draw(c, 3, 0); }
+        for (int i = 0; i < 40; i++) { ID3D11PixelShader *q; CK(ID3D11Device_CreatePixelShader(d, ID3D10Blob_GetBufferPointer(b[i]), ID3D10Blob_GetBufferSize(b[i]), NULL, &q)); ID3D11DeviceContext_PSSetShader(c, q, NULL, 0); ID3D11DeviceContext_Draw(c, 3, 0); }
         RILEGGI(); double t2 = adesso(); printf("lettura HLSL %.0f ms\nVELOCITA shader: 40 in %.0f ms\n", t1 - t0, t2 - t1); printf("%s punti accesi %d\n", acceso ? "PASS" : "FAIL", acceso); return !acceso;
     }
     double grande = 0; int f = 0, letto = 0;
