@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       cosa:
-        description: "Quale copia: l'archivio per Etcher (immagine-etcher) o il risultato finale per la live"
+        description: "Quale copia: l'archivio per Etcher (immagine-etcher), il risultato finale per la live o la chiavetta completa (live più macOS 27)"
         type: choice
-        options: [immagine-etcher, risultato-finale]
+        options: [immagine-etcher, risultato-finale, chiavetta-completa]
         default: immagine-etcher
       copia_da:
         description: "Numero della prova da cui prenderla (vuoto = l'ultima riuscita che ce l'ha)"
@@ -23,6 +23,14 @@ on:
         description: "Cartella di Google Drive in cui metterla"
         type: string
         default: "HackMate"
+      cartella_esistente:
+        description: "Si ferma, prima di scaricare, se la cartella non c'è già (per non riempire l'account sbagliato)"
+        type: boolean
+        default: false
+      nome_file:
+        description: "Nome da dare all'archivio in Drive, per esempio con la data (vuoto = quello originale)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -43,13 +51,36 @@ jobs:
                exit 1 ;;
           esac
 
+      - name: Prepara rclone e guarda la cartella
+        env:
+          TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
+          CARTELLA: ${{ github.event.inputs.cartella }}
+          ESISTENTE: ${{ github.event.inputs.cartella_esistente }}
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash >/dev/null 2>&1 || sudo apt-get install -y -qq rclone >/dev/null
+          rclone version | head -1
+          export RCLONE_CONFIG_DRIVE_TYPE=drive RCLONE_CONFIG_DRIVE_SCOPE=drive RCLONE_CONFIG_DRIVE_TOKEN="$TOKEN"
+          # il registro è pubblico: niente elenchi dei file né dati dell'account
+          if rclone lsf "drive:$CARTELLA" --max-depth 1 >/dev/null 2>&1; then
+            echo "la cartella «$CARTELLA» c'è già"
+          elif [ "$ESISTENTE" = true ]; then
+            echo "::error::La cartella «$CARTELLA» non c'è (o Google non risponde): mi fermo prima di scaricare."; exit 1
+          else
+            echo "la cartella «$CARTELLA» non c'è ancora: la creo"
+          fi
+
       - name: Scarica la copia dalla prova
         env:
           GH_TOKEN: ${{ github.token }}
           COPIA_DA: ${{ github.event.inputs.copia_da }}
           COSA: ${{ github.event.inputs.cosa }}
+          NOME_FILE: ${{ github.event.inputs.nome_file }}
         run: |
           nome="PERSONALE-cifrato-anathema-$COSA"
+          if [ "$COSA" = chiavetta-completa ]; then
+            nome="PERSONALE-cifrato-chiavetta-completa"
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true   # 13 GB, due volte
+          fi
           if [ -z "$COPIA_DA" ]; then   # l'ultima prova che ha quel file e non è scaduto
             COPIA_DA=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$nome&per_page=20" \
                        -q '[.artifacts[] | select(.expired | not)][0].workflow_run.id')
@@ -57,15 +88,20 @@ jobs:
           [ -n "$COPIA_DA" ] || { echo "::error::Nessuna prova con $nome"; exit 1; }
           echo "copia $nome dalla prova $COPIA_DA"
           gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n "$nome" -D "$RUNNER_TEMP/copia"
+          if [ -n "$NOME_FILE" ]; then
+            printf '%s\n' "$NOME_FILE" | grep -qxE '[A-Za-z0-9][A-Za-z0-9._-]*' || { echo "::error::nome_file non valido"; exit 1; }
+            set -- "$RUNNER_TEMP"/copia/*
+            [ $# -eq 1 ] || { echo "::error::nome_file vale solo se la copia è un file solo"; exit 1; }
+            mv "$1" "$RUNNER_TEMP/copia/$NOME_FILE"
+          fi
           ls -lh "$RUNNER_TEMP/copia"
+          (cd "$RUNNER_TEMP/copia" && sha256sum ./*)
 
       - name: Carica su Google Drive
         env:
           TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
           CARTELLA: ${{ github.event.inputs.cartella }}
         run: |
-          curl -fsSL https://rclone.org/install.sh | sudo bash >/dev/null 2>&1 || sudo apt-get install -y -qq rclone >/dev/null
-          rclone version | head -1
           # configurazione solo in memoria (variabili d'ambiente), niente file con il permesso sul disco
           export RCLONE_CONFIG_DRIVE_TYPE=drive RCLONE_CONFIG_DRIVE_SCOPE=drive RCLONE_CONFIG_DRIVE_TOKEN="$TOKEN"
           # Google a volte risponde 429 («richieste automatiche») agli indirizzi dei centri dati: più tentativi, più lenti
@@ -74,5 +110,7 @@ jobs:
             --retries 6 --retries-sleep 60s --low-level-retries 30 --stats 60s --stats-one-line -v 2>&1 \
             | grep -v -i -E 'token|<html|<body|<div|font face' \
             || { echo "::error::La copia su Google Drive non è riuscita (vedi sopra): si può rilanciare."; exit 1; }
-          rclone lsl "drive:$CARTELLA"
+          # quello che è in Drive deve avere la stessa impronta di quello scaricato qui
+          rclone check "$RUNNER_TEMP/copia" "drive:$CARTELLA" --one-way 2>&1 | grep -v -i -E 'token|<html|<body|<div|font face' \
+            || { echo "::error::Il file in Google Drive non è uguale all'originale."; exit 1; }
           echo "Fatto: in Google Drive, cartella «$CARTELLA». Il file è nella cartella: per la live condividilo con «Chiunque abbia il link»; per Etcher basta scaricarlo."
