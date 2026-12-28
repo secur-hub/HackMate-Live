@@ -57,7 +57,10 @@ PAUSA = 3.0                 # secondi tra una lettura e l'altra del portalino
 PAUSA_ATTESA = 6.0          # quando non è ancora collegato nessuno
 SCADENZA_PASSO = 600        # dopo dieci minuti senza risposta una richiesta decade
 VISTA_VALE = 6.0            # secondi senza vedere il riquadro dei comandi: il controllo completo si spegne
-STRUTTURA = ("t", "stato", "cid", "id", "passo", "b64", "sha256")    # parti fisse dei messaggi: non sono testo di questo computer
+# Parti fisse dei messaggi: non sono testo di questo computer. «controlli» e «passi» sono gli elenchi di qui sotto: la
+# console rimanda indietro i loro identificativi, che devono restare uguali anche se una parola è tra i valori privati
+# (visto con «anathema»: «Stato di Anathema» rispondeva «Richiesta sconosciuta»).
+STRUTTURA = ("t", "stato", "cid", "id", "passo", "b64", "sha256", "controlli", "passi")
 MAX_RIGHE = 150             # righe di un registro in un solo invio
 
 

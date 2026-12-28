@@ -247,6 +247,23 @@ class Permessi(SenzaRete):
         self.ag.manda({"t": "evento", "testo": "x", "dettagli": "disco SERIALE99 su 10.1.2.3"})
         self.assertEqual(self.usciti()[-1]["dettagli"], "disco [privato] su [ip]")
 
+    def test_lists_keep_their_identifiers_even_if_one_is_a_private_word(self):
+        """Visto su un PC vero: tra i valori privati c'era «anathema» e la console rimandava indietro «[privato]»."""
+        self.ha.valori_privati = lambda: ["anathema"]
+        self.collega()
+        self.ag._privati = ["anathema"]
+        self.ag._presentati()
+        m = self.usciti()[-1]
+        self.assertIn("anathema", [k for k, _n in m["controlli"]])
+        self.assertIn("schermata-anathema", [k for k, _n in m["passi"]])
+        for passo in ("anathema", "schermata-anathema"):
+            self.assertIn(passo, [k for k, _n in m["controlli"] + m["passi"]])
+            self.ag.ricevi({"t": "esegui", "cid": "c1", "id": passo, "passo": passo})
+            esito = self.usciti()[-1]
+            self.assertEqual((esito["passo"], esito["livello"] in ("corso", "attesa")), (passo, True), esito)
+        self.ag.manda({"t": "evento", "testo": "utente anathema", "dettagli": ""})
+        self.assertEqual(self.usciti()[-1]["testo"], "utente [privato]", "i testi si puliscono come prima")
+
     def test_identifiers_of_the_console_come_back_untouched(self):
         """La console riconosce le risposte da questi: sono UUID, che nel testo invece si tolgono."""
         cid, id_ = "0b3e08de-f150-4adf-856c-bd8cabec4b45", "1f3e08de-f150-4adf-856c-bd8cabec4b46"
