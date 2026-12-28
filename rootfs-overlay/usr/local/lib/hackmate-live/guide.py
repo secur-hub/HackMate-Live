@@ -617,6 +617,7 @@ class AnathemaScreen(StepScreen):
         self._intel_on: dict = {}            # quelli che ci sono già nel caricatore
         self._intel_ready = False            # chiavetta completa: i driver di questa scheda sono già lì
         self._intel_offered = False
+        self._opencore: list[str] = []       # dischi con una EFI di OpenCore o Clover (hana.opencore_disks)
         self._cpu_disks: list[dict] = []     # dischi con il caricatore di Anathema (hana.cpu_disks)
         self._cpu_advice: dict | None = None  # il consiglio di hwprobe sui processori
         self.refresh_state()
@@ -649,6 +650,7 @@ class AnathemaScreen(StepScreen):
         if not light:
             if not st["running"]:    # mai mentre si scrive un disco: la sua partizione EFI non si tocca
                 self._cpu_disks = hana.cpu_disks()
+                self._opencore = hana.opencore_disks()
                 if self._cpu_advice is None:
                     self._cpu_advice = hana.cpu_advice()
             if self._reqs is None:
@@ -681,7 +683,8 @@ class AnathemaScreen(StepScreen):
         if self._cpu_disks and not st.get("running"):
             cpu.label, cpu.hidden = L("Processori", "Processors"), False
         self.set_text("#hana-cpu", "" if st.get("running") else self._cpu_lines())
-        if (st.get("stick") and self._intel_ready and not self._intel_on and not st.get("running")
+        other = hana.loader_for_other_pc(self._plan or {}, self._intel_on)
+        if (st.get("stick") and self._intel_ready and (other or not self._intel_on) and not st.get("running")
                 and not self._intel_offered and self.app.screen is self):
             self._intel_offered = True       # la prima volta la scelta del driver si apre da sola
             self.call_later(self._ask_intel)
@@ -739,6 +742,12 @@ class AnathemaScreen(StepScreen):
                                            "[b]Downloading and opening your copy.[/b] The download depends on the "
                                            "connection (about 15–20 GB); if it stops it resumes where it was.")
                                          if importing else
+                                         L("[b]Aggiungo la rete e l'audio al caricatore.[/b] Se sono già sulla chiavetta "
+                                           "bastano pochi minuti, altrimenti li scarico (di solito meno di un'ora).",
+                                           "[b]Adding networking and sound to the loader.[/b] If they are already on the "
+                                           "stick it takes a few minutes, otherwise I download them (usually under an "
+                                           "hour).")
+                                         if intel and self._no_intel() else
                                          L("[b]Aggiungo i driver grafici Intel al caricatore.[/b] Scarico i driver da "
                                            "Apple e li preparo: di solito meno di un'ora (con OpenGL accelerato "
                                            "qualche minuto in più), dipende dalla connessione.",
@@ -766,6 +775,7 @@ class AnathemaScreen(StepScreen):
                   "or the USB disk's UEFI entry. It is a research test: note how far it gets and whether keyboard "
                   "and mouse respond, and send the report (F9 menu → Hardware report for Anathema)."),
                 self._privacy_line(),
+                *self._after_install_lines(),
                 *self._disk_whole_lines(),
                 *self._login_lines(),
                 *self._intel_lines(st),
@@ -1011,6 +1021,25 @@ class AnathemaScreen(StepScreen):
                 "disk0s2).")]
         return []
 
+    def _after_install_lines(self) -> list[str]:
+        """Dopo l'installazione: una vecchia EFI di OpenCore da non scegliere, e come accendere tutti i processori."""
+        s, lines = self.sym, []
+        if self._opencore:
+            where = escape(", ".join(self._opencore))
+            lines += ["", f"{s.badge('warn')} " + L(
+                f"[b]C'è anche un altro caricatore (OpenCore o Clover) su {where}.[/b] Non avvia macOS 27: all'accensione "
+                "scegli «macOS 27 (Anathema)», non quello. Se è su una chiavetta, toglila.",
+                f"[b]There is another loader (OpenCore or Clover) on {where}.[/b] It does not start macOS 27: at power-on "
+                "pick «macOS 27 (Anathema)», not that one. If it is on a stick, unplug it.")]
+        if (self._cpu_advice or {}).get("try") and any(d.get("cpus") == "1" and not d.get("try") and not d.get("tried")
+                                                       for d in self._cpu_disks):
+            lines += ["", f"{s.badge('info')} " + L(
+                "macOS 27 parte con un solo processore, il modo più sicuro ma lento. Quando la scrivania funziona, torna qui "
+                "con la chiavetta e premi «Processori» per provarli tutti.",
+                "macOS 27 starts with one processor, the safest way but slow. Once the desktop works, come back here with "
+                "the stick and press \"Processors\" to try all of them.")]
+        return lines
+
     def _login_lines(self) -> list[str]:
         user, password = hana.macos_login()
         if not (user and password):
@@ -1021,8 +1050,14 @@ class AnathemaScreen(StepScreen):
                       "(write it down).")]
 
     # -- driver grafici Intel --------------------------------------------------------------------
+    def _no_intel(self) -> bool:
+        """PC senza grafica Intel: dal caricatore servono solo la rete e l'audio (hana.plan_without_intel)."""
+        return bool((self._plan or {}).get("without_intel"))
+
     def _intel_button(self, btn: "_Btn") -> None:
-        if self._plan or self._intel_on:
+        if self._no_intel():
+            btn.label, btn.hidden = L("Rete e audio", "Network and sound"), False
+        elif self._plan or self._intel_on:
             btn.label, btn.hidden = L("Driver Intel", "Intel drivers"), False
 
     def _intel_lines(self, st: dict) -> list[str]:
@@ -1030,6 +1065,10 @@ class AnathemaScreen(StepScreen):
         s, plan, on = self.sym, self._plan or {}, self._intel_on
         lines = []
         prog = st.get("progress") or {}
+        if hana.loader_for_other_pc(plan, on):
+            return ["", f"{s.badge('warn')} " + self._other_pc_text()]
+        if self._no_intel():
+            return ["", *self._network_sound_lines(st)]
         if st.get("phase") == "intel" and prog.get("failed") == "intel-driver":
             lines.append(f"{s.badge('block')} " + L(
                 "[b]I driver Intel non sono stati aggiunti:[/b] il caricatore è quello di prima. Controlla Internet e "
@@ -1099,7 +1138,106 @@ class AnathemaScreen(StepScreen):
                                                 if self._intel_ready else ""))
         return ["", *lines] if lines else []
 
+    def _other_pc_text(self) -> str:
+        button = L("Rete e audio", "Network and sound") if self._no_intel() else L("Driver Intel", "Intel drivers")
+        return L("[b]Il caricatore è preparato per un altro computer[/b] (l'ultimo su cui hai usato questa chiavetta): qui lo "
+                 f"schermo potrebbe restare nero. Prima di installare rifai la scelta da «{button}».",
+                 "[b]The loader is prepared for another computer[/b] (the last one this stick was used on): here the screen "
+                 f"may stay black. Before installing choose again from \"{button}\".")
+
+    def _network_sound_lines(self, st: dict) -> list[str]:
+        """Senza grafica Intel: niente driver grafici né Metal, solo la rete e l'audio."""
+        s, plan, on = self.sym, self._plan or {}, self._intel_on
+        lines = []
+        if st.get("phase") == "intel" and (st.get("progress") or {}).get("failed") == "intel-driver":
+            lines.append(f"{s.badge('block')} " + L(
+                "[b]La rete e l'audio non sono stati aggiunti:[/b] il caricatore è quello di prima. Riprova.",
+                "[b]Networking and sound were not added:[/b] the loader is the previous one. Try again."))
+        net, sound = on.get("rete", "0") not in ("", "0"), bool(on.get("audio"))
+        if on:
+            it = " e ".join(t for t, yes in (("la rete", net), ("l'audio", sound)) if yes)
+            en = " and ".join(t for t, yes in (("networking", net), ("sound", sound)) if yes)
+            lines.append(f"{s.badge('ok')} " + L(
+                f"[b]Nel caricatore ci sono {it}.[/b] Valgono per i dischi installati da ora in poi.",
+                f"[b]The loader has {en}.[/b] They apply to disks installed from now on."))
+        else:
+            lines.append(f"{s.badge('warn')} " + L(
+                "[b]Il caricatore non ha ancora la rete e l'audio di questo computer.[/b] Aggiungili da «Rete e audio» prima "
+                "di installare.",
+                "[b]The loader does not have this computer's networking and sound yet.[/b] Add them from \"Network and "
+                "sound\" before installing."))
+        lines.append(f"{s.badge('info')} " + L(
+            "Questo computer non ha una grafica Intel accesa: macOS 27 disegna con il processore, senza accelerazione "
+            "grafica (niente Metal). La scrivania funziona, ma animazioni e video sono lenti.",
+            "This computer has no active Intel graphics: macOS 27 draws with the processor, without graphics acceleration "
+            "(no Metal). The desktop works, but animations and videos are slow."))
+        return lines
+
+    def _ask_network_sound(self) -> None:
+        plan, on = self._plan or {}, self._intel_on
+        other = hana.loader_for_other_pc(plan, on)
+        found = []
+        if plan.get("wifi"):
+            found.append(L(f"Rete: Wi-Fi Intel ({plan['wifi']}) con il driver di Anathema.",
+                           f"Network: Intel Wi-Fi ({plan['wifi']}) with Anathema's driver."))
+        if plan.get("network_id"):
+            card = {"re": "Realtek", "alc": "Killer/Atheros"}.get(plan["network"], "Intel")
+            found.append(L(f"Rete: scheda Ethernet {card} ({plan['network_id']}). Collega il cavo di rete.",
+                           f"Network: {card} Ethernet card ({plan['network_id']}). Plug in the network cable."))
+        if not found:
+            found.append(L("Rete: non ho trovato una scheda che macOS 27 sappia guidare.",
+                           "Network: I found no card that macOS 27 can drive."))
+        if plan.get("audio"):
+            codec = escape(plan.get("audio_codec") or L("audio", "audio"))
+            found.append(L(f"Audio: {codec}, per le prese della scheda madre. L'audio nel monitor (HDMI) di norma non va.",
+                           f"Sound: {codec}, for the motherboard's jacks. Sound in the monitor (HDMI) normally does not "
+                           "work."))
+        net_only = bool(plan.get("audio") and (plan.get("network_id") or plan.get("wifi")))
+        choices = [("tutto", L("Aggiungi la rete e l'audio", "Add networking and sound") if net_only else
+                    L("Aggiungi l'audio", "Add sound") if plan.get("audio") else L("Aggiungi la rete", "Add networking"))]
+        if net_only:
+            choices.append(("rete", L("Solo la rete (se con l'audio qualcosa non va)",
+                                      "Only networking (if something goes wrong with sound)")))
+        if on:
+            choices.append(("via", L("Togli tutto: il caricatore di base, senza rete né audio",
+                                     "Remove everything: the basic loader, without networking or sound")))
+        else:
+            choices.append(("nessuno", L("Niente: installa macOS 27 senza rete né audio",
+                                         "Nothing: install macOS 27 without networking or sound")))
+        note = "\n".join(([self._other_pc_text()] if other else []) + found + [
+            L("Niente grafica Intel su questo computer: Metal e OpenGL accelerato non ci sono.",
+              "No Intel graphics on this computer: there is no Metal or accelerated OpenGL.")]
+            + ([L("È già tutto sulla chiavetta: non serve Internet.",
+                  "Everything is already on the stick: no Internet needed.")] if self._intel_ready else []))
+
+        def chosen(key: str) -> None:
+            if key == "via":
+                self._intel_remove()
+            if key not in ("tutto", "rete"):
+                return
+            net, audio = plan["network"], plan.get("audio", "") if key == "tutto" else ""
+            add = functools.partial(self._intel_add, net, False, audio=audio)
+            if hana.intel_ready(plan, net, False, audio):
+                add(licenses=False)
+                return
+            self.app.push_screen(TypeModal(
+                L("Licenze Apple", "Apple's licenses"),
+                L("Questo caricatore non è sulla chiavetta: per farlo scarico da Apple i kit di sviluppo del kernel di macOS "
+                  "26 e 27 e le intestazioni dell'SDK, che di norma si può usare solo su computer Apple. Se hai letto le "
+                  "licenze e le accetti, scrivi AGREE.",
+                  "This loader is not on the stick: to make it I download from Apple the macOS 26 and 27 Kernel Debug Kits "
+                  "and the SDK headers, which may normally be used on Apple computers only. If you have read the licenses "
+                  "and accept them, type AGREE."),
+                "AGREE", L("Aggiungi", "Add")),
+                lambda ok: add() if ok else self._say("warn", L(
+                    "Rete e audio non aggiunti: serve AGREE.", "Networking and sound not added: AGREE is needed.")))
+        self.app.push_screen(ChoiceModal(L("Rete e audio per macOS 27", "Networking and sound for macOS 27"),
+                                         choices, note), chosen)
+
     def _ask_intel(self) -> None:
+        if self._no_intel():
+            self._ask_network_sound()
+            return
         plan, on = self._plan or {}, self._intel_on
         choices, note = [], ""
         if plan.get("needs_mb"):
@@ -1474,7 +1612,11 @@ class AnathemaScreen(StepScreen):
                              lambda ok: (hana.stop(), self.refresh_state(light=True)) if ok else None)
 
     def _ask_write(self) -> None:
-        """Se nel caricatore c'è il Wi-Fi, prima la rete a cui si collegherà macOS 27; poi il disco."""
+        """Se nel caricatore c'è il Wi-Fi, prima la rete a cui si collegherà macOS 27; poi il disco. Mai con il caricatore
+        preparato per un altro computer: prima si rifà la scelta."""
+        if hana.loader_for_other_pc(self._plan or {}, self._intel_on):
+            self._ask_intel()
+            return
         rete = self._intel_on.get("rete")
         if rete not in hana.WIFI_NETWORKS:
             self._ask_disk()
@@ -1539,9 +1681,30 @@ class AnathemaScreen(StepScreen):
 
         def label(d: dict) -> str:
             text = f"{d['dev']}  {d['model']}  ({hs.human_size(d['size'])}, {kinds[d['kind']]})"
-            if d["windows"]:
+            if d.get("boots"):
+                names = ", ".join(d["boots"])
+                text += L(f"  —  ATTENZIONE: da qui si avvia {names}", f"  —  WARNING: {names} starts from here")
+            elif d["windows"]:
                 text += L("  —  ATTENZIONE: contiene Windows o dati NTFS", "  —  WARNING: holds Windows or NTFS data")
+            elif d.get("unknown"):
+                text += L("  —  ATTENZIONE: ha una partizione di avvio che non riesco a leggere",
+                          "  —  WARNING: it has a boot partition I cannot read")
             return text
+
+        def lost(d: dict) -> str:
+            """Che cosa non si avvia più cancellando il disco: gli altri dischi possono dipendere dalla sua partizione EFI."""
+            if d.get("boots"):
+                names = ", ".join(d["boots"])
+                return L(f"ATTENZIONE: da questo disco si avvia {names}. Cancellandolo NON partirà più, anche se il suo "
+                         "sistema sta su un altro disco: la partizione di avvio (EFI) è qui. Se vuoi tenerlo, scegli un "
+                         "altro disco.",
+                         f"WARNING: {names} starts from this disk. If you erase it, it will NOT start any more, even if its "
+                         "system is on another disk: the boot partition (EFI) is here. To keep it, choose another disk.")
+            if d.get("unknown"):
+                return L("ATTENZIONE: su questo disco c'è una partizione di avvio (EFI) che non riesco a leggere: potrebbe "
+                         "servire a un altro sistema.",
+                         "WARNING: this disk has a boot partition (EFI) I cannot read: another system may need it.")
+            return ""
         choices = [(d["dev"], label(d)) for d in usable]
         # i dischi che non si possono usare restano visibili sotto l'elenco, con il motivo
         excluded = "\n".join(f"{d['dev']} {d['model']}: {d['why']}" for d in disks if not d["ok"])
@@ -1553,6 +1716,7 @@ class AnathemaScreen(StepScreen):
         def type_name(d: dict) -> None:
             self.app.push_screen(TypeModal(
                 L(f"Cancellare {d['dev']}?", f"Erase {d['dev']}?"),
+                (lost(d) + "\n" if lost(d) else "") +
                 L(f"Tutto il contenuto di {d['dev']} verrà cancellato. Per confermare scrivi il suo nome: {d['name']}",
                   f"Everything on {d['dev']} will be erased. To confirm, type its name: {d['name']}"),
                 d["name"], L("Cancella e installa", "Erase and install")),
@@ -1570,12 +1734,14 @@ class AnathemaScreen(StepScreen):
             text = L(f"{d['dev']} ({d['model']}, {hs.human_size(d['size'])}) è un disco DENTRO il computer.\n"
                      f"Ora contiene: {now}.\n"
                      "Verrà cancellato TUTTO e ci andranno macOS 27 e il caricatore di Anathema; nel menu di avvio "
-                     "comparirà «macOS 27 (Anathema)».",
+                     "comparirà «macOS 27 (Anathema)», al primo posto. Gli altri dischi non vengono toccati.",
                      f"{d['dev']} ({d['model']}, {hs.human_size(d['size'])}) is a disk INSIDE the computer.\n"
                      f"It now holds: {now}.\n"
                      "EVERYTHING on it will be erased and macOS 27 with Anathema's loader written to it; the boot "
-                     "menu will show «macOS 27 (Anathema)».")
-            if d["windows"]:
+                     "menu will show «macOS 27 (Anathema)», in first place. The other disks are not touched.")
+            if lost(d):
+                text += "\n" + lost(d)
+            if d["windows"] and "Windows" not in d.get("boots", []):
                 text += "\n" + L("ATTENZIONE: su questo disco c'è Windows o ci sono dati NTFS. Se è il disco da cui "
                                  "avvii Windows, Windows non partirà più.",
                                  "WARNING: this disk holds Windows or NTFS data. If it is the disk Windows starts "

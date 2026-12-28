@@ -1,0 +1,168 @@
+"""C1: PC fisso Haswell su B85 senza grafica Intel (RX 570, RTL8111, ALC887) con la strada Anathema.
+
+La guida deve aggiungere rete e audio con un caricatore che è già sulla chiavetta completa, senza mai proporre Metal o
+OpenGL, e i dischi con un altro sistema (OpenCore, Windows) vanno riconosciuti prima di cancellarli.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+import test_hmlanathema as tha
+from hwprobe_fixtures import ProbeCase
+from pc_b85 import build_b85
+from test_hwprobe_audio_m27 import corredo_piu_names
+
+from hwprobe import audio, igpu
+from hwprobe.cpu import collect_cpu, macos27_cpus
+from hwprobe.util import Tree
+
+LIB = Path(__file__).resolve().parent.parent / "rootfs-overlay/usr/local/lib/hackmate-live"
+sys.path.insert(0, str(LIB))
+import hmlanathema as hana  # noqa: E402
+
+GB = tha.GB
+
+
+def plan_for(case, **machine) -> dict:
+    """hana.intel_plan() sul PC finto: le stesse funzioni di hwprobe, con la radice del PC finto."""
+    root = case.root()
+    build_b85(root, **machine)
+    names = ("collect", "is_laptop", "ethernet_anathema", "wifi_itlwm", "wifi_anathema")
+    saved = {k: getattr(igpu, k) for k in names}
+    saved_h = {k: getattr(hana, k) for k in ("_audio_plan", "_avx2", "script_dir")}
+    case.addCleanup(lambda: [setattr(igpu, k, v) for k, v in saved.items()] +
+                    [setattr(hana, k, v) for k, v in saved_h.items()])
+    igpu.collect = lambda r="/", mem="/dev/mem": saved["collect"](root, "/dev/null")
+    for k in names[1:]:
+        setattr(igpu, k, (lambda f: lambda r="/": f(root))(saved[k]))
+    hana._audio_plan = lambda: audio.m27_audio(root)
+    hana._avx2 = lambda: True
+    src = Path(root) / "script"
+    (src / "intel").mkdir(parents=True)
+    (src / "intel/chiavetta-intel.sh").write_text("")
+    (src / "intel/opengl-intel.sh").write_text("")
+    hana.script_dir = lambda: src
+    return hana.intel_plan()
+
+
+class Plan(ProbeCase):
+    def name(self, plan: dict) -> str:
+        return (f"{plan['model']}_{plan['platform'] or 'base'}_{plan['hdmi']}_{plan.get('memory') or 'intera'}"
+                f"_rete{hana._rete(plan['network'])}{'_audio-' + plan['audio'] if plan['audio'] else ''}.img.zst")
+
+    def test_network_and_sound_without_metal(self):
+        plan = plan_for(self)
+        self.assertTrue(plan["without_intel"])
+        self.assertEqual((plan["network"], plan["network_id"], plan["audio"]), ("re", "10ec:8168", "ioaudiohda"))
+        self.assertIn("ALC887", plan["audio_codec"])
+        self.assertEqual((plan["metal"], plan["opengl"]), ("no", False))
+
+    def test_the_loader_is_on_the_complete_stick(self):
+        self.assertIn(self.name(plan_for(self)), corredo_piu_names().values(), "no Internet needed")
+
+    def test_the_loader_without_sound_too(self):
+        self.assertIn(self.name(dict(plan_for(self), audio="")), corredo_piu_names().values())
+
+    def test_sound_only(self):
+        plan = plan_for(self, ethernet=False)
+        self.assertEqual((plan["network"], plan["network_id"], plan["audio"]), ("1", "", "ioaudiohda"))
+        self.assertIn(self.name(plan), corredo_piu_names().values())
+
+    def test_nothing_to_add(self):
+        self.assertEqual(plan_for(self, ethernet=False, sound=False), {})
+
+    def test_laptops_are_left_alone(self):
+        self.assertEqual(plan_for(self, chassis=10), {})
+
+    def test_all_the_processors_are_advised(self):
+        root = self.root()
+        build_b85(root)
+        advice = macos27_cpus(collect_cpu(Tree(root)))
+        self.assertEqual((advice["cores"], advice["threads"], advice["try"], advice["why"]), (4, 8, True, "intel"))
+
+
+class OtherPc(unittest.TestCase):
+    PLAN = {"without_intel": True, "metal": "no", "opengl": False, "network": "re", "audio": "ioaudiohda"}
+
+    def test_a_stick_used_on_an_intel_pc_with_metal(self):
+        on = {"modello": "cfl", "rete": "anawifi", "audio": "ioaudiohda", "metal": "1", "opengl": "0"}
+        self.assertTrue(hana.loader_for_other_pc(self.PLAN, on))
+        self.assertTrue(hana.loader_for_other_pc({}, on), "a PC with no plan at all cannot use Metal either")
+        self.assertFalse(hana.loader_for_other_pc({"metal": "desktop"}, on))
+
+    def test_this_pcs_own_loader(self):
+        own = {"modello": "skl", "rete": "re", "audio": "ioaudiohda", "metal": "0", "opengl": "0", "portatile": "0"}
+        self.assertFalse(hana.loader_for_other_pc(self.PLAN, own))
+        self.assertFalse(hana.loader_for_other_pc(self.PLAN, dict(own, audio="")), "networking only is a choice")
+        self.assertTrue(hana.loader_for_other_pc(self.PLAN, dict(own, rete="anawifi")))
+        self.assertTrue(hana.loader_for_other_pc(self.PLAN, dict(own, portatile="1")))
+        self.assertFalse(hana.loader_for_other_pc(self.PLAN, {}))
+
+
+class FourDisks(tha.Base):
+    """Quattro dischi: una vecchia EFI di OpenCore, l'avvio di Windows su un disco e i suoi dati su un altro, uno vuoto."""
+
+    ESP = {"/dev/sdb1": ("EFI/OC/OpenCore.efi", "EFI/BOOT/BOOTx64.efi"),
+           "/dev/sdc1": ("efi/microsoft/boot/bootmgfw.efi", "EFI/ubuntu/shimx64.efi")}
+
+    def setUp(self):
+        super().setUp()
+
+        def part(name, size, fs, label=""):
+            return {"name": name, "path": f"/dev/{name}", "size": size, "type": "part", "fstype": fs, "label": label}
+
+        def disk(name, size, *parts):
+            return {"name": name, "path": f"/dev/{name}", "size": size, "type": "disk", "tran": "sata",
+                    "model": f"Disco {name}", "children": list(parts)}
+        self.disks = {"blockdevices": [
+            disk("sdb", 250 * GB, part("sdb1", GB // 5, "vfat", "EFI"), part("sdb2", 240 * GB, "apfs")),
+            disk("sdc", 500 * GB, part("sdc1", GB // 10, "vfat")),           # solo la partizione di avvio di Windows
+            disk("sdd", 1000 * GB, part("sdd1", 1000 * GB, "ntfs", "Dati")),
+            disk("sde", 1000 * GB)]}
+
+    def _run(self, cmd, timeout=15, input_text=None):
+        if cmd[0] == "lsblk":
+            self.calls.append(cmd)
+            return 0, json.dumps(self.disks)
+        if cmd[0] == "mount" and cmd[-2] in self.failing:
+            self.calls.append(cmd)
+            return 32, "bad superblock"
+        if cmd[0] == "mount":
+            for f in self.ESP.get(cmd[-2], ()):
+                (Path(cmd[-1]) / f).parent.mkdir(parents=True, exist_ok=True)
+                (Path(cmd[-1]) / f).write_text("")
+        return super()._run(cmd, timeout, input_text)
+
+    def targets(self):
+        return {d["name"]: d for d in hana.install_targets()}
+
+    def test_what_starts_from_each_disk(self):
+        by = self.targets()
+        self.assertEqual(by["sdb"]["boots"], ["OpenCore", "macOS"])
+        self.assertEqual(by["sdc"]["boots"], ["Windows", "Linux (ubuntu)"])
+        self.assertTrue(by["sdc"]["windows"], "Windows' boot partition counts even without an NTFS partition next to it")
+        self.assertEqual((by["sdd"]["boots"], by["sdd"]["windows"]), ([], True))
+        self.assertEqual((by["sde"]["boots"], by["sde"]["windows"], by["sde"]["contents"]), ([], False, []))
+        self.assertIn("(OpenCore)", by["sdb"]["contents"][0])
+
+    def test_looking_never_writes(self):
+        self.targets()
+        mounts = [c for c in self.calls if c[0] == "mount"]
+        self.assertEqual([c[-2] for c in mounts], ["/dev/sdb1", "/dev/sdc1"])
+        self.assertTrue(all(c[c.index("-o") + 1] == "ro" for c in mounts))
+        self.assertEqual(self.mounted, set(), "nothing stays mounted: the disk can still be chosen")
+        self.assertEqual({c[0] for c in self.calls}, {"lsblk", "mount", "umount"})
+
+    def test_an_unreadable_boot_partition_is_said(self):
+        self.failing.add("/dev/sdb1")
+        self.assertTrue(self.targets()["sdb"]["unknown"])
+
+    def test_other_opencore_loaders_are_named_after_installing(self):
+        self.assertEqual(hana.opencore_disks(), ["/dev/sdb (Disco sdb)"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1243,7 +1243,7 @@ class GuideFlow(unittest.TestCase):
     # Anathema: costruzione sul disco fisso (menu F9)
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
               programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None,
-              ready=False, cpu_disks=None):
+              ready=False, cpu_disks=None, opencore=None):
         hana = self.guide.hana
         calls = []
         hana.stick_copy_part = lambda: stick_part
@@ -1295,6 +1295,7 @@ class GuideFlow(unittest.TestCase):
             (True, ""))[1]
         hana.remove_intel = lambda: (calls.append(("intel-via",)), (True, "Driver Intel tolti"))[1]
         hana.cpu_disks = lambda: [dict(d) for d in cpu_disks or []]
+        hana.opencore_disks = lambda: list(opencore or [])
         for name in ("try", "cancel", "keep", "back"):
             setattr(hana, f"cpu_{name}", lambda dev, *a, n=name: (calls.append(("cpu", n, dev)), (True, f"fatto {n}"))[1])
         return calls
@@ -1685,6 +1686,77 @@ class GuideFlow(unittest.TestCase):
         self._intel(steps)
         self.assertEqual(seen["third"], 0)
         self.assertNotIn("Grafica Intel", seen["state"])
+
+    # PC fisso B85 con una Radeon e la grafica Intel spenta: rete e audio, mai Metal
+    B85 = {"model": "skl", "platform": "59120000", "hdmi": "CD", "memory": "", "needs_mb": None, "name": "",
+           "laptop": False, "simulated": True, "metal": "no", "opengl": False, "without_intel": True, "network": "re",
+           "network_id": "10ec:8168", "wifi": "", "audio": "ioaudiohda", "audio_codec": "Realtek ALC887-VD"}
+
+    def test_pc_without_intel_gets_network_and_sound_only(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            box = app.screen.query_one("#choices")
+            seen["options"] = [str(box.get_option_at_index(i).prompt) for i in range(box.option_count)]
+            await pilot.press("home", "enter")
+            await pilot.pause(0.3)
+            seen["state"] = " ".join(self._texts(app.screen).split())
+            seen["button"] = str(app.screen.query_one("#third").label)
+        calls = self._intel(steps, intel=self.B85, stick=True, ready=True)
+        self.assertEqual(seen["options"], ["Aggiungi la rete e l'audio", "Solo la rete (se con l'audio qualcosa non va)",
+                                           "Niente: installa macOS 27 senza rete né audio"])
+        self.assertIn("scheda Ethernet Realtek (10ec:8168)", seen["choice"])
+        self.assertIn("non serve Internet", seen["choice"])
+        self.assertEqual(seen["button"], "Rete e audio")
+        self.assertNotIn("driver grafici Intel", seen["state"] + seen["choice"])
+        self.assertIn("senza accelerazione grafica", seen["state"])
+        self.assertIn(("intel", "skl", "re", False, False, "ioaudiohda"), calls, "no AGREE, no Metal")
+
+    def test_stick_prepared_for_another_pc_is_noticed(self):
+        """La chiavetta usata prima su un PC Intel con Metal: qui non si installa finché non si rifà la scelta."""
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            seen["auto"] = " ".join(self._texts(app.screen).split())
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            seen["state"] = " ".join(self._texts(app.screen).split())
+            await pilot.click("#primary")
+            await pilot.pause(0.3)
+            seen["again"] = " ".join(self._texts(app.screen).split())
+        self._intel(steps, intel=self.B85, stick=True, ready=True,
+                    intel_on={"modello": "cfl", "rete": "anawifi", "audio": "ioaudiohda", "metal": "1"})
+        for k in ("auto", "state", "again"):
+            self.assertIn("preparato per un altro computer", seen[k], k)
+        self.assertNotIn("Su quale disco", seen["again"])
+
+    def test_own_loader_goes_straight_to_the_disk(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = " ".join(self._texts(app.screen).split())
+            await pilot.click("#primary")
+            await pilot.pause(0.3)
+            seen["disk"] = " ".join(self._texts(app.screen).split())
+        self._intel(steps, intel=self.B85, stick=True, ready=True,
+                    intel_on={"modello": "skl", "rete": "re", "audio": "ioaudiohda", "metal": "0", "opengl": "0"})
+        self.assertIn("Nel caricatore ci sono la rete e l'audio", seen["state"])
+        self.assertIn("Su quale disco installare macOS 27?", seen["disk"])
+
+    def test_after_installing_opencore_and_processors_are_explained(self):
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = " ".join(self._texts(app.screen).split())
+        self._intel(steps, intel=self.B85, stick=True, phase="scrivi", progress={"finished": True},
+                    intel_on={"modello": "skl", "rete": "re", "audio": "ioaudiohda", "metal": "0"},
+                    opencore=["/dev/sdb (Vecchio disco)"],
+                    cpu_disks=[{"dev": "/dev/sda1", "cpus": "1", "try": None, "tried": None, "size": 1}])
+        self.assertIn("un altro caricatore (OpenCore o Clover) su /dev/sdb (Vecchio disco)", seen["state"])
+        self.assertIn("premi «Processori»", seen["state"])
 
     def test_intel_drivers_failed(self):
         seen = {}

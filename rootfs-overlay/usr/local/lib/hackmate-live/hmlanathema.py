@@ -731,10 +731,71 @@ def release_copy() -> None:
         hs.run(["umount", str(copy_mnt())], timeout=60)
 
 
+BOOT_FILES = (("OpenCore", ("EFI/OC/OpenCore.efi",)),
+              ("Clover", ("EFI/CLOVER/CLOVERX64.efi",)),
+              ("Windows", ("EFI/Microsoft/Boot/bootmgfw.efi",)),
+              ("macOS 27 (Anathema)", ("anathema/xkernel",)))
+LINUX_LOADERS = ("shimx64.efi", "grubx64.efi", "systemd-bootx64.efi")
+
+
+def _has_file(root: Path, path: str) -> bool:
+    """Come su una FAT: maiuscole e minuscole non contano."""
+    here = root
+    for name in path.split("/"):
+        try:
+            here = next(p for p in here.iterdir() if p.name.lower() == name.lower())
+        except (OSError, StopIteration):
+            return False
+    return here.is_file()
+
+
+def esp_boots(part: str) -> list[str] | None:
+    """Che cosa si avvia da una partizione EFI, guardandola in sola lettura: ["OpenCore", "Windows", ...]. None se non
+    si riesce a guardare."""
+    mnt = hs.RUN / "anathema-guarda" / Path(part).name
+    try:
+        mnt.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    if _mounted(mnt):
+        hs.run(["umount", str(mnt)], timeout=30)
+    rc, _out = hs.run(["mount", "-t", "vfat", "-o", "ro", part, str(mnt)], timeout=30)
+    if rc != 0:
+        return None
+    try:
+        found = [name for name, files in BOOT_FILES if any(_has_file(mnt, f) for f in files)]
+        efi = next((p for p in mnt.iterdir() if p.name.lower() == "efi" and p.is_dir()), None)
+        for folder in sorted(efi.iterdir()) if efi else []:
+            if folder.is_dir() and folder.name.lower() != "boot" and any(_has_file(folder, f) for f in LINUX_LOADERS):
+                found.append(f"Linux ({folder.name})")
+        return found
+    except OSError:
+        return None
+    finally:
+        hs.run(["umount", str(mnt)], timeout=30)
+
+
+def opencore_disks() -> list[str]:
+    """I dischi (chiavette comprese, mai quello della live) con una EFI di OpenCore o Clover: il PC potrebbe avviare quella
+    al posto di Anathema. Sola lettura."""
+    boot, out = hs.boot_disk(), []
+    for p in _lsblk():
+        if p.get("type") != "part" or (p.get("fstype") or "") != "vfat" or p["_disk"].get("name") == boot \
+                or p.get("mountpoint"):
+            continue
+        if {"OpenCore", "Clover"} & set(esp_boots(p.get("path") or f"/dev/{p.get('name')}") or []):
+            d = p["_disk"]
+            name = f"{d.get('path') or '/dev/' + str(d.get('name'))} ({' '.join(str(d.get('model') or '').split())})"
+            out += [name] if name not in out else []
+    return out
+
+
 def install_targets() -> list[dict]:
     """Dischi su cui installare macOS 27 (il disco costruito più il caricatore di Anathema): chiavette e dischi USB,
     ma anche SSD e dischi interni, vuoti o con partizioni (si cancellano). Mai quello da cui gira la live né quello
-    che contiene l'area di lavoro. [{'dev', 'name', 'model', 'size', 'usb', 'kind', 'contents', 'windows', 'ok', 'why'}]"""
+    che contiene l'area di lavoro. [{'dev', 'name', 'model', 'size', 'usb', 'kind', 'contents', 'windows', 'boots', 'unknown', 'ok', 'why'}]
+    'boots': che cosa si avvia da quel disco (esp_boots: OpenCore, Windows... e macOS se c'è un volume APFS o HFS+);
+    'unknown': c'è una partizione EFI che non si è riusciti a guardare. Non si scrive niente."""
     release_copy()
     boot = hs.boot_disk()
     area_dev = load_state().get("dev", "")
@@ -748,13 +809,22 @@ def install_targets() -> list[dict]:
         tran = (d.get("tran") or "").lower()
         kind = "usb" if tran == "usb" else ("nvme" if tran == "nvme" or name.startswith("nvme") else "sata")
         size = int(d.get("size") or 0)
-        items, windows, mounted = [], False, ""
+        items, windows, mounted, boots, unknown = [], False, "", [], False
         for p in parts:
             fs = (p.get("fstype") or "").lower()
             windows = windows or fs == "ntfs"
             mounted = mounted or (p.get("mountpoint") or "")
             what = FS_NAMES.get(fs, fs.upper() if fs else L("senza file system", "no file system"))
-            items.append(" ".join(x for x in (what, p.get("label") or "", hs.human_size(int(p.get("size") or 0))) if x))
+            inside = []
+            if fs == "vfat" and not p.get("mountpoint"):
+                seen = esp_boots(p.get("path") or f"/dev/{p.get('name')}")
+                unknown = unknown or seen is None
+                inside = seen or []
+            elif fs in ("apfs", "hfsplus"):
+                inside = ["macOS"]
+            boots += [b for b in inside if b not in boots]
+            items.append(" ".join(x for x in (what, p.get("label") or "", hs.human_size(int(p.get("size") or 0)),
+                                              "(" + ", ".join(inside) + ")" if inside and fs == "vfat" else "") if x))
         why = ""
         if area_dev and any((p.get("path") or f"/dev/{p.get('name')}") == area_dev for p in parts):
             why = L("qui c'è l'area di lavoro, da cui si copia macOS 27: per installare su questo disco metti l'area su "
@@ -769,7 +839,8 @@ def install_targets() -> list[dict]:
                     f"a partition is open ({mounted}): close it and try again")
         out.append({"dev": d.get("path") or f"/dev/{name}", "name": name,
                     "model": " ".join(str(d.get("model") or "").split()), "size": size, "usb": kind == "usb",
-                    "kind": kind, "contents": items, "windows": windows, "ok": not why, "why": why})
+                    "kind": kind, "contents": items, "windows": windows or "Windows" in boots, "boots": boots,
+                    "unknown": unknown, "ok": not why, "why": why})
     return out
 
 
@@ -789,13 +860,14 @@ def intel_plan() -> dict:
     sua scheda, non fa niente).
     'opengl': se questa live sa aggiungere l'OpenGL accelerato (il driver OpenGL dell'acceleratore
     AppleIntelKBLGraphics, lo stesso per tutte le varianti: Skylake e Kaby Lake come KBL, Coffee Lake).
-    'metal' diventa "no" se il processore non ha AVX2 (lo vuole il compilatore degli shader di Tahoe)."""
+    'metal' diventa "no" se il processore non ha AVX2 (lo vuole il compilatore degli shader di Tahoe).
+    Senza nessuna grafica Intel (spenta nel BIOS o processore che non l'ha) vedi plan_without_intel()."""
     if not (script_dir() / "intel" / "chiavetta-intel.sh").is_file():
         return {}
     from hwprobe import igpu
     doc = igpu.collect("/", "/dev/mem")
     if not doc:
-        return {}
+        return plan_without_intel()
     plan = igpu.tahoe_driver(doc["gpu"]["device"], igpu.is_laptop(), doc.get("hdmi_outputs") or "BCD",
                              doc.get("stolen_mb"))
     if not plan:
@@ -812,6 +884,46 @@ def intel_plan() -> dict:
                 wifi_driver="anathema" if wifi_ana else "itlwm" if wifi else "",
                 audio=sound.get("driver", ""), audio_codec=sound.get("codec", ""),
                 opengl=(script_dir() / "intel" / "opengl-intel.sh").is_file())
+
+
+def plan_without_intel() -> dict:
+    """Un PC fisso senza grafica Intel (per esempio con una Radeon e quella del processore spenta nel BIOS): solo la rete
+    e l'audio, 'without_intel': True. {} se non c'è niente da aggiungere, e sui portatili.
+
+    Il caricatore di base non ha né rete né audio. Quelli della chiavetta completa che li hanno contengono anche i driver
+    Intel di Tahoe, che senza una scheda Intel non partono: si usa uno di quelli, sempre senza Metal e senza OpenGL.
+    Si sceglie quello che c'è nella chiavetta completa: con una Realtek skl|59120000|CD, altrimenti cfl."""
+    from hwprobe import igpu
+    if igpu.is_laptop():
+        return {}
+    net, sound, wifi = igpu.ethernet_anathema(), _audio_plan(), igpu.wifi_anathema()
+    rete = net.get("rete", "")
+    if wifi and rete in ("", "1"):
+        rete = "anawifi"
+    elif not wifi and not rete and not sound:
+        return {}
+    model, platform, hdmi = ("skl", "59120000", "CD") if rete == "re" else ("cfl", "", "no")
+    return {"model": model, "platform": platform, "hdmi": hdmi, "memory": "", "needs_mb": None, "stolen_mb": None,
+            "name": "", "laptop": False, "simulated": True, "metal": "no", "opengl": False, "without_intel": True,
+            # senza una scheda di rete guidabile: il caricatore con la rete Intel, l'unico che ha l'audio
+            "network": rete or "1", "network_id": net.get("id", ""), "wifi": wifi if rete == "anawifi" else "",
+            "wifi_driver": "anathema" if rete == "anawifi" else "",
+            "audio": sound.get("driver", ""), "audio_codec": sound.get("codec", "")}
+
+
+def loader_for_other_pc(plan: dict, on: dict) -> bool:
+    """Il caricatore preparato (intel_state) è di un altro computer? La chiavetta si usa su più PC e quello scelto per
+    ultimo resta: con Metal Intel o l'OpenGL Intel su un PC che non li può usare lo schermo resterebbe nero."""
+    if not on:
+        return False
+    if on.get("metal") == "1" and plan.get("metal", "no") == "no":
+        return True
+    if on.get("opengl") == "1" and not plan.get("opengl"):
+        return True
+    if not plan.get("without_intel"):
+        return False
+    return (on.get("rete", "0") not in ("", "0", plan["network"]) or on.get("audio", "") not in ("", plan["audio"])
+            or on.get("portatile") == "1")
 
 
 def _audio_plan() -> dict:
