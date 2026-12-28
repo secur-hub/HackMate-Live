@@ -312,10 +312,16 @@ it neither replaces nor modifies it.
   only work with the itlwm choice). The memory reserved by the BIOS (DVMT) must
   be at least 64 MB.
 - **One processor: WindowServer sometimes stops.** With Anathema `d7a1104` and
-  one processor (how macOS 27 starts by default) WindowServer sometimes stops
+  one processor WindowServer sometimes stops
   shortly after startup and the screen freezes: about one time in two in the
-  simulator. The way out is the "Processors" button → "Try with all the
+  simulator. From 1.13 the guide proposes installing with all the processors; on
+  a disk already installed there is the "Processors" button → "Try with all the
   processors" (one start only; if it goes well, make it permanent).
+- **All the processors: tried on few computers.** On a real PC, so far, only on a
+  desktop with an i5-6600; Anathema's authors get there on other Intel PCs and on
+  a Ryzen. On a computer never tried macOS 27 may hang, stay with a black screen
+  or restart: go back to one processor with F9 → "macOS 27 does not start? Go
+  back to one processor". If the problem was something else, that is not enough.
 - **Accelerated Intel OpenGL: simulator only.** Not yet tried again with
   Anathema `d7a1104`. The rebuilt Tahoe OpenGL driver
   creates contexts in the simulator, which does not really draw: whether the
