@@ -1,0 +1,91 @@
+name: prova-arrack-velocita
+
+# Rende più veloce Wine 11.23 di Arrack e tiene solo ciò che si misura: stesso Mac, giri alternati, almeno 7 per motore.
+# Nessun file di Apple; il ponte con Steam si costruisce solo per le prove e non si carica.
+on:
+  push:
+    branches: [prova/arrack-velocita]
+    paths: [".github/workflows/prova-arrack-velocita.yml", "tools/arrack-velocita/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-arrack-velocita
+  cancel-in-progress: true
+
+env:
+  ARRACK_REV: cdfc9b1
+  CORRETTI_DA: "52180759041"
+
+jobs:
+  controllo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Il programma di misura si compila e msync regge alla prova dura
+        run: |
+          (sudo apt-get install -y -q gcc-mingw-w64-x86-64 || (sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64)) > apt.log 2>&1 & a=$!
+          for i in 1 2 3 4; do git clone -q https://github.com/idiazraz/arrack && break; sleep 5; done; git -C arrack checkout -q "$ARRACK_REV"
+          curl -fsSL --retry 3 https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz | tar xJ
+          for p in arrack/patches/wine-11.23-{darwin-msync,display-lock}.patch tools/arrack-velocita/veloce.patch; do patch -s -d wine-11.23 -p1 < $p; done
+          bash tools/arrack-velocita/prova-msync.sh wine-11.23 8
+          wait $a; x86_64-w64-mingw32-gcc -O2 -Wall -Wno-cast-function-type -Wno-incompatible-pointer-types -o misure.exe tools/arrack-velocita/misure.c -lgdi32 -luser32 -ladvapi32 -lmsimg32
+
+  motori:
+    needs: controllo
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sorgente di Arrack, Wine originale e compilatore Windows
+        run: |
+          for i in 1 2 3 4; do git clone -q https://github.com/idiazraz/arrack && break; sleep 5; done; git -C arrack checkout -q "$ARRACK_REV"
+          (cd arrack && bin/fetch-components) & a=$!; brew list bison >/dev/null 2>&1 || brew install -q bison; wait $a
+      - name: msync da solo, sul Mac
+        run: |
+          mkdir s; curl -fsSL --retry 3 -o s/w.tar.xz https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz
+          tar xf s/w.tar.xz -C s wine-11.23/include wine-11.23/server wine-11.23/dlls/ntdll wine-11.23/dlls/win32u
+          for p in arrack/patches/wine-11.23-{darwin-msync,display-lock}.patch tools/arrack-velocita/veloce.patch; do patch -s -d s/wine-11.23 -p1 < $p; done
+          bash tools/arrack-velocita/prova-msync.sh s/wine-11.23 8
+      - name: Un motore per ogni modifica
+        run: |
+          bash tools/arrack-velocita/wine-varianti.sh arrack uscita \
+            segnali="-O2 -DV_SEGNALI -DV_PAUSA=4000" \
+            attesa="-O2 -DV_SEGNALI -DV_PAUSA=4000 -DV_ATTESA=20000" \
+            uno="-O2 -DV_SEGNALI -DV_PAUSA=4000 -DV_UNO -DV_ABB" \
+            alert="-O2 -DV_ALERT=20000" \
+            server="-O2 -DV_GIRO=30000" \
+            qos="-O2 -DV_QOS" \
+            o3="-O3" o3h="-O3 h" lto="-O2 -flto"
+      - uses: actions/upload-artifact@v4
+        with: { name: motori, path: uscita, retention-days: 7 }
+
+  misure:
+    needs: motori
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: { computer: [1, 2] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: motori, path: motori }
+      - uses: actions/download-artifact@v4
+        with: { name: arrack-wine-corretto, path: motori/arrack, run-id: "${{ env.CORRETTI_DA }}", github-token: "${{ github.token }}" }
+      - name: Motori e cartella Windows pronta
+        run: bash tools/arrack-velocita/prepara.sh motori
+      - name: Dove va il tempo
+        if: matrix.computer == 1
+        run: cd arrack && bash ../tools/arrack-velocita/profilo.sh "$PWD/banco/arrack" "$PWD/pronto-arrack" "$PWD/misure.exe" "$PWD/profilo" | tee profilo.txt
+      - name: Misure
+        run: |
+          cd arrack; mkdir -p dati; m=(); for d in originale arrack segnali attesa uno alert server qos o3 o3h lto; do [ -d banco/$d ] && m+=("$d=$PWD/banco/$d"); done
+          python3 ../tools/arrack-velocita/banco.py misura "$PWD/dati" "${m[@]}" --exe "$PWD/misure.exe" --prefisso "$PWD/pronto-arrack" --giri 7 > computer-${{ matrix.computer }}.json
+          python3 ../tools/arrack-velocita/banco.py tabella computer-${{ matrix.computer }}.json --tutte
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "misure-${{ matrix.computer }}", path: "arrack/computer-*.json\narrack/profilo.txt\narrack/profilo/*.txt", retention-days: 30, if-no-files-found: ignore }
