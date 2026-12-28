@@ -14,7 +14,7 @@ sys.path.insert(0, str(LIB))
 import hmlanathema as hana  # noqa: E402
 
 SCRIPT = LIB / "anathema/wifi-anathema.py"
-PATCH = LIB / "anathema/patches/d7a1104/05-wifi-nome-con-spazi.patch"
+PATCH = LIB / "anathema/patches/070cf06/05-wifi-nome-con-spazi.patch"
 spec = importlib.util.spec_from_file_location("wifi_anathema", SCRIPT)
 wa = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wa)

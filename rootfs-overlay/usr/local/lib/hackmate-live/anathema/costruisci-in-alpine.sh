@@ -659,6 +659,8 @@ log "$(cd "$SRC" && rustc --version) / $(clang --version | head -1)"
 
 # --------------------------------------------------------------------------- 2. strumenti
 cd "$SRC"
+# i driver: da installer-v0.1.3 sono un sottomodulo al commit fissato dal codice principale (già scaricati = niente rete)
+passo driver-sorgenti sh "$(cd "$(dirname "$0")" && pwd)/sottomodulo.sh" "$SRC"
 # Correzioni al codice ufficiale che non sono ancora lì (patches/*.patch, ciascuna spiega perché).
 # Una patch già applicata (ripresa dopo un'interruzione) si riconosce e si salta.
 # Le patch sono per versione: patches/<prime 7 cifre di ANATHEMA_REV>/.

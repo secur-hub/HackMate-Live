@@ -56,9 +56,8 @@ import hmlefi
 import hmlsys as hs
 from hmli18n import L
 
-ANATHEMA_REV = "d7a1104c9a0aab6875da7c0f14e9742f0544db77"   # come in .github/workflows/anathema-prova.yml
-# (ramo della chiavetta del PC di un amico: il loro main del 24/12, con la lista di fiducia e Safari; main e
-# prossima-versione restano su installer-v0.1.0 8083935)
+ANATHEMA_REV = "070cf06ac279470e83da11e4fde85b65909a51d5"   # come in .github/workflows/anathema-prova.yml
+# (installer-v0.1.5 del 28/12; i driver sono nel sottomodulo anathema-drivers, che scarica anathema/sottomodulo.sh)
 ANATHEMA_REPO = "https://github.com/summythq/anathema"
 AREA_DIR = "HackMate-Live-Anathema"
 AREA_FILE = "officina.img"
@@ -473,6 +472,7 @@ def source() -> tuple[bool, str]:
     cmd = (f"apk add --no-cache git >/dev/null && git init -q /work/src && "
            f"git -C /work/src fetch -q --depth 1 {ANATHEMA_REPO} {ANATHEMA_REV} && "
            f"git -C /work/src -c advice.detachedHead=false checkout -q FETCH_HEAD")
+    # i driver (sottomodulo tools/m27/kext) li scarica costruisci-in-alpine.sh con sottomodulo.sh
     rc, out = in_chroot(cmd)
     if rc != 0:
         hs.log(f"anathema source: {out.strip()[-500:]}")

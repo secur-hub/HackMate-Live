@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       copia_da:
-        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale (su questo ramo una copia fatta con Anathema d7a1104, con la lista di fiducia e Safari: 51586887077)"
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale (una copia fatta con Anathema 070cf06, installer-v0.1.5; quella di prima, 51586887077, è di d7a1104 e qui non va)"
         type: string
-        default: "51586887077"
+        required: true
       iso_da:
         description: "Numero della prova build-iso da cui prendere la ISO (vuoto: l'ultima riuscita su main)"
         type: string
@@ -48,8 +48,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
-      # il loro main del 24/12 (lista di fiducia, Safari): la copia deve essere fatta con la stessa versione
-      ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
+      # installer-v0.1.5 del 28/12: la copia deve essere fatta con la stessa versione
+      ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5
     steps:
       - uses: actions/checkout@v4
 

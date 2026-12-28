@@ -79,6 +79,7 @@ if [ ! -d "$W/src/.git" ]; then
 fi
 git -C "$W/src" fetch -q --depth 1 origin "$REV"
 git -C "$W/src" -c advice.detachedHead=false checkout -q -f FETCH_HEAD
+[ ! -f /hml/sottomodulo.sh ] || sh /hml/sottomodulo.sh "$W/src" pulito     # i driver di Anathema (da installer-v0.1.3 un sottomodulo)
 for pt in /hml/patches/"${REV:0:7}"/*.patch; do
 	[ -f "$pt" ] || continue
 	git -C "$W/src" apply "$pt" && echo "patch: $(basename "$pt")"
