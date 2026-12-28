@@ -167,7 +167,7 @@ static int ruolo_b(char **v)
     quadro(0);
     /* la grafica GDI resta ferma (deve sopravvivere da sola), il resto va a 20 quadri al secondo */
     if (strncmp(modo, "gdi", 3)) SetTimer(h, 1, 50, NULL);
-    messaggi(3600000);
+    while (IsWindow(disegno)) messaggi(200);   /* se chi lo contiene sparisce, si chiude anche lui */
     return 0;
 }
 

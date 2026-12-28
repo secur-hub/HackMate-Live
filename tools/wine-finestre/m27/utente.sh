@@ -12,6 +12,8 @@ prova() { # motore modo
   spegni
   grep -aE 'err:|Unhandled' "$R/$1-$2/wine.txt" | sort | uniq -c | sort -rn | cut -c1-180 | head -4
 }
+# dopo una ventina di minuti macOS spegne lo schermo, e da fuori si conterebbe il nero
+caffeinate -dimsu & sveglio=$!
 for m in attuale nuovo; do
   # sempre un file nuovo: macOS ricorda la firma di quello di prima
   cp "$W/win32u-$m.so" "$W/motore/$F.nuovo" && mv -f "$W/motore/$F.nuovo" "$W/motore/$F"
@@ -20,3 +22,4 @@ for m in attuale nuovo; do
 done
 DYLD_INSERT_LIBRARIES="$W/opengl-processore.dylib" "$W/motore/bin/wine" "$W/due-x86_64.exe" V x 2>/dev/null | tr -d '\r'
 spegni
+kill $sveglio 2>/dev/null

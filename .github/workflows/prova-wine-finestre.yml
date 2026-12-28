@@ -56,6 +56,7 @@ jobs:
   # Prima e dopo sullo stesso computer
   prova:
     needs: wine
+    if: ${{ !contains(github.event.head_commit.message, 'solo macOS 27') }}
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
