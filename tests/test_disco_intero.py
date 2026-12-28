@@ -248,24 +248,39 @@ class Servizio(unittest.TestCase):
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
 
+    # what diskutil said in the run with 4 processors, while the desktop was starting: nothing had been changed yet
+    GARA = """Started APFS operation
+Performing fsck_apfs -n -x /dev/disk0s2
+error: container /dev/rdisk3 is mounted with write access; please re-run with -l
+Storage system check exit code is 65
+Error: -69716: Storage system verify or repair failed"""
+
     def diskutil(self, resize_ok: bool, container: int = 36297465856, disk: int = 120034123776,
-                 lunga: bool = False) -> None:
-        stato = self.tmp / "contenitore"
-        stato.write_text(str(container))
+                 lunga: bool = False, gare: int = 0, meta: bool = False) -> None:
+        """gare: how many times it fails like in GARA; meta: a failure leaves the partition already grown."""
+        (self.tmp / "gare").write_text(str(gare))
+        (self.tmp / "gara").write_text(self.GARA)
+        (self.tmp / "partizione").write_text(str(119500000000 if lunga else container))
+        tmp = self.tmp.as_posix()
+        (self.tmp / "contenitore").write_text(str(container))
         (self.bin / "diskutil").write_text(f"""#!/bin/sh
-echo "$*" >> {self.tmp}/chiamate
-c=$(cat {stato})
+echo "$*" >> {tmp}/chiamate
+c=$(cat {tmp}/contenitore)
 case "$*" in
 "info /") echo "   Volume Name:               Macintosh HD"
           echo "   Part of Whole:             disk3"
           echo "   APFS Physical Store:       disk0s2"
           echo "   Container Total Space:     36.3 GB ($c Bytes) (exactly 1 512-Byte-Units)" ;;
-"info disk0s2") echo "   Part of Whole:             disk0" ;;
+"info disk0s2") echo "   Part of Whole:             disk0"
+          echo "   Disk Size:                 36.3 GB ($(cat {tmp}/partizione) Bytes) (exactly 1 512-Byte-Units)" ;;
 "info disk0") echo "   Disk Size:                 120.0 GB ({disk} Bytes) (exactly 234441648 512-Byte-Units)" ;;
 "apfs resizeContainer disk0s2 0")
-    if [ -f {self.tmp}/lunga ]; then echo "Error: -69743: The new size must be different than the existing size"; exit 1; fi
-    {'echo 119500000000 > ' + str(stato) + '; echo "Finished APFS operation"' if resize_ok else 'echo "Error: -69519"; exit 1'} ;;
-"apfs resizeContainer disk0s2 $c") rm -f {self.tmp}/lunga; echo "Finished APFS operation" ;;
+    g=$(cat {tmp}/gare); if [ "$g" -gt 0 ]; then echo $((g - 1)) > {tmp}/gare; cat {tmp}/gara; exit 1; fi
+    if [ -f {tmp}/lunga ]; then echo "Error: -69743: The new size must be different than the existing size"; exit 1; fi
+    {'echo 119500000000 > ' + tmp + "/partizione" if resize_ok or meta else ':'}
+    {'touch ' + tmp + "/lunga" if meta else ':'}
+    {'echo 119500000000 > ' + tmp + '/contenitore; echo "Finished APFS operation"' if resize_ok else 'echo "Error: -69519"; exit 1'} ;;
+"apfs resizeContainer disk0s2 $c") rm -f {tmp}/lunga; echo $c > {tmp}/partizione; echo "Finished APFS operation" ;;
 list*) echo "/dev/disk0 (internal, physical):" ;;
 esac
 """)
@@ -274,7 +289,8 @@ esac
             (self.tmp / "lunga").write_text("")
 
     def avvia(self) -> subprocess.CompletedProcess:
-        env = dict(os.environ, HML_RADICE=str(self.root), HML_PERCORSO=str(self.bin), HML_ATTESA="0")
+        env = dict(os.environ, HML_RADICE=str(self.root), HML_PERCORSO=str(self.bin), HML_ATTESA="0",
+                   HML_TENTATIVI="4")
         return subprocess.run(["sh", str(self.root / "usr/local/hackmate/allarga-disco.sh")], env=env,
                               capture_output=True, text=True, encoding="utf-8", timeout=60)
 
@@ -314,7 +330,25 @@ esac
         self.avvia()
         self.assertFalse(self.installato())
         self.assertIn("Non riuscito dopo 3 avvii", self.registro())
+        self.assertEqual((self.tmp / "chiamate").read_text().count("resizeContainer"), 3 * 4)
+
+    def test_a_race_at_the_first_start_is_tried_again_in_the_same_start(self):
+        self.diskutil(resize_ok=True, gare=2)
+        self.avvia()
         self.assertEqual((self.tmp / "chiamate").read_text().count("resizeContainer"), 3)
+        self.assertIn("Error: -69716", self.registro())
+        self.assertIn("il contenitore è come prima: riprovo", self.registro())
+        self.assertIn("Fatto: macOS ora usa tutto il disco (avvio 1, tentativo 3)", self.registro())
+        self.assertFalse(self.installato())
+
+    def test_never_left_half_way(self):
+        """The partition grew, the container did not: at the end the partition is as long as the container again."""
+        self.diskutil(resize_ok=False, meta=True)
+        self.avvia()
+        self.assertIn("la partizione è rimasta più lunga del contenitore", self.registro())
+        self.assertEqual((self.tmp / "partizione").read_text().strip(), "36297465856")
+        self.assertEqual((self.tmp / "contenitore").read_text().strip(), "36297465856")
+        self.assertTrue(self.installato(), "and it tries again at the next start")
 
     def test_already_whole(self):
         self.diskutil(resize_ok=True, container=119500000000)

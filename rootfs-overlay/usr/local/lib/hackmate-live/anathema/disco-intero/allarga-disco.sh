@@ -3,10 +3,11 @@
 # (costruisci-in-alpine.sh scrivi), solo se il disco è più grande del sistema di Anathema (circa 36 GB).
 # La live lascia lo spazio libero subito dopo la partizione APFS; Linux però non sa allargare il contenitore APFS. Lo fa
 # qui macOS stesso, al primo avvio: diskutil apfs resizeContainer <partizione> 0 (0 = fino alla fine dello spazio libero
-# che segue la partizione: si allargano partizione e contenitore). Poi il servizio si toglie da solo. Se non riesce riprova ai due avvii dopo, poi si toglie lo stesso: macOS
-# funziona come prima, solo con meno spazio.
+# che segue la partizione: si allargano partizione e contenitore). Poi il servizio si toglie da solo. Se non riesce riprova
+# ogni minuto nello stesso avvio, poi ai due avvii dopo, e alla fine si toglie lo stesso: macOS funziona come prima, solo
+# con meno spazio.
 # Registro, da leggere con Console o nel Terminale: cat /Library/Logs/HackMate/allarga-disco.log
-# (HML_RADICE, HML_PERCORSO e HML_ATTESA servono solo alle prove automatiche della live: tests/test_disco_intero.py)
+# (HML_RADICE, HML_PERCORSO, HML_ATTESA e HML_TENTATIVI servono solo alle prove automatiche della live: tests/test_disco_intero.py)
 PATH=${HML_PERCORSO:+$HML_PERCORSO:}/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 R=${HML_RADICE:-}
@@ -17,6 +18,7 @@ CONTO=$QUI/allarga-disco.avvii
 CARTELLA=$R/Library/Logs/HackMate
 REG=$CARTELLA/allarga-disco.log
 PROVE=3
+TENTATIVI=${HML_TENTATIVI:-10}
 mkdir -p "$CARTELLA" "$QUI"
 # ogni riga va nel registro e sulla console (sulla seriale, nelle prove nel simulatore)
 scrivi() {
@@ -61,25 +63,40 @@ fi
 if [ $((totale - prima)) -lt 2147483648 ]; then
 	togli "Il contenitore usa già tutto il disco"
 fi
-scrivi "diskutil apfs resizeContainer $fisica 0"
-out=$(diskutil apfs resizeContainer "$fisica" 0 2>&1); rc=$?
-printf '%s\n' "$out" | righe
-# -69743: la partizione è già lunga fino in fondo ma il contenitore no (per esempio un disco scritto da una chiavetta
-# che allungava lei la partizione). diskutil con 0 allarga solo dentro lo spazio libero dopo la partizione: prima la si
-# riporta alla grandezza del contenitore, poi la si allarga di nuovo con lui.
-if [ $rc != 0 ] && printf '%s' "$out" | grep -q -- '-69743'; then
-	scrivi "la partizione è già più lunga del contenitore: la riporto a $prima byte e poi allargo tutto"
-	diskutil apfs resizeContainer "$fisica" "$prima" 2>&1 | righe
+# Un tentativo può fallire senza toccare niente: nella prova con 4 processori (run 52359938515), mentre partiva la
+# scrivania, diskutil non ha riconosciuto il disco come in uso, ha controllato il contenitore senza il modo «live» e
+# fsck_apfs si è rifiutato (-69716, «container is mounted with write access; please re-run with -l»), prima di cambiare la
+# tabella delle partizioni. Allora si riprova dopo un po' nello stesso avvio, rileggendo ogni volta com'è il disco.
+grande() { diskutil info "$fisica" 2>/dev/null | byte 'Disk Size'; }      # la partizione
+t=0; fatto=
+while [ $t -lt "$TENTATIVI" ]; do
+	t=$((t + 1))
+	scrivi "tentativo $t di $TENTATIVI: diskutil apfs resizeContainer $fisica 0"
 	out=$(diskutil apfs resizeContainer "$fisica" 0 2>&1); rc=$?
 	printf '%s\n' "$out" | righe
+	# -69743: la partizione è già lunga fino in fondo ma il contenitore no (un disco scritto da una chiavetta che allungava
+	# lei la partizione, o un tentativo interrotto a metà). diskutil con 0 allarga solo dentro lo spazio libero dopo la
+	# partizione: prima la si riporta alla grandezza del contenitore, poi la si allarga di nuovo con lui.
+	if [ $rc != 0 ] && printf '%s' "$out" | grep -q -- '-69743'; then
+		scrivi "la partizione è già più lunga del contenitore: la riporto a $prima byte e poi allargo tutto"
+		diskutil apfs resizeContainer "$fisica" "$prima" 2>&1 | righe
+		out=$(diskutil apfs resizeContainer "$fisica" 0 2>&1); rc=$?
+		printf '%s\n' "$out" | righe
+	fi
+	dopo=$(diskutil info / 2>/dev/null | byte 'Container Total Space')
+	scrivi "esito $rc: contenitore da $prima a ${dopo:-?} byte, partizione $(grande) byte"
+	if [ -n "$dopo" ] && [ "$dopo" -gt $((prima + 1073741824)) ]; then fatto=si; break; fi
+	[ $t -ge "$TENTATIVI" ] || { scrivi "il contenitore è come prima: riprovo fra $((ATTESA * 6)) secondi"; sleep $((ATTESA * 6)); }
+done
+# mai a metà: se la partizione è rimasta più lunga del contenitore, la si riporta com'era
+p=$(grande)
+if [ -z "$fatto" ] && [ -n "$p" ] && [ "$p" -gt $((prima + 1073741824)) ]; then
+	scrivi "la partizione è rimasta più lunga del contenitore: la riporto a $prima byte"
+	diskutil apfs resizeContainer "$fisica" "$prima" 2>&1 | righe
 fi
-dopo=$(diskutil info / 2>/dev/null | byte 'Container Total Space')
-scrivi "esito $rc: contenitore da $prima a ${dopo:-?} byte"
 df -h / 2>&1 | righe
 diskutil list "$intero" 2>&1 | righe
-if [ -n "$dopo" ] && [ "$dopo" -gt $((prima + 1073741824)) ]; then
-	togli "Fatto: macOS ora usa tutto il disco"
-fi
+[ -z "$fatto" ] || togli "Fatto: macOS ora usa tutto il disco (avvio $n, tentativo $t)"
 [ "$n" -lt "$PROVE" ] || togli "Non riuscito dopo $PROVE avvii: il disco resta com'era"
 scrivi "non riuscito: riprovo al prossimo avvio"
 exit 0
