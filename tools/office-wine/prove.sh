@@ -31,12 +31,15 @@ scambio() { # bit giro: appunti fra Windows e un programma Mac, nei due versi
   ( WINEDEBUG=-all tempo 60 "$f" wine prova$b.exe appscrive ) & p=$!; while ! grep -q '^ESITO' "$f" 2>/dev/null && [ $i -lt 60 ]; do sleep 0.5; i=$((i + 1)); done; sleep 2; "$Q/appunti" legge > "$f.mac"; wait $p
   "$Q/appunti" scrive || echo "il programma Mac non scrive negli appunti"; WINEDEBUG=-all tempo 60 "$f.2" wine prova$b.exe applegge
   cat "$f" "$f.mac" "$f.2" | tr -d '\r' | grep '^ESITO|' | sed "s/^/$b|$n|dxmt|/" >> "$U/righe.txt"; echo "$(date +%H:%M:%S) appunti Mac $b giro $n: NO $(cat "$f" "$f.mac" "$f.2" | grep -c '|NO|')"; }
-t0=$SECONDS; BITS=${BITS:-64 32}; TUTTI="versione servizio attivita bits msi winrt licenza cifre testo d2d d3dscheda d3dwarp livelli appunti scrittura stampa accesso rete wmi livello opengl cornice gancio"
+t0=$SECONDS; BITS=${BITS:-64 32}; TUTTI="versione servizio attivita bits msi winrt licenza cifre testo d2d d3dscheda d3dwarp livelli appunti scrittura stampa accesso rete wmi dcomp cornice gancio"; [ -z "${SOLO_DISEGNO:-}" ] || TUTTI="testo d2d d3dscheda d3dwarp dcomp livello"
 WINEDEBUG=-all tempo 120 "$U/avvio.log" wine cmd /c ver
-for b in $BITS; do for g in $TUTTI; do gruppo dxmt $b $g; done; scambio $b 1; scambio $b 2; done
+for b in $BITS; do for g in $TUTTI; do gruppo dxmt $b $g; done; [ -n "${SOLO_DISEGNO:-}" ] || { scambio $b 1; scambio $b 2; }; done
 WINEDEBUG=-all tempo 60 "$U/win11.log" wine winecfg -v win11; for b in $BITS; do gruppo win11 $b versione; done; WINEDEBUG=-all tempo 60 "$U/win10.log" wine winecfg -v win10; spegni
 # lo stesso con il DirectX di Wine (wined3d, sopra OpenGL) al posto di DXMT
 copia "$M" "$U/motore3d"; for a in x86_64 i386; do for f in d3d11 dxgi d3d10core; do rm -f "$U/motore3d/lib/wine/$a-windows/$f.dll"; cp "$Q/wined3d/$a-windows/$f.dll" "$U/motore3d/lib/wine/$a-windows/"; done; done
 copia "$U/pfx" "$U/pfx3d"; for f in d3d11 dxgi d3d10core; do rm -f "$U/pfx3d/drive_c/windows/system32/$f.dll" "$U/pfx3d/drive_c/windows/syswow64/$f.dll"; cp "$Q/wined3d/x86_64-windows/$f.dll" "$U/pfx3d/drive_c/windows/system32/"; cp "$Q/wined3d/i386-windows/$f.dll" "$U/pfx3d/drive_c/windows/syswow64/"; done
-RUN=$U/motore3d; WINEPREFIX=$U/pfx3d; for b in $BITS; do for g in livello d2d d3dscheda d3dwarp; do gruppo wined3d $b $g; done; done; spegni
+RUN=$U/motore3d; WINEPREFIX=$U/pfx3d
+# i Mac virtuali non hanno una scheda: si permette a Wine l'OpenGL fatto dal processore
+WINEDEBUG=-all tempo 60 "$U/registro.log" wine reg add 'HKCU\Software\Wine\Mac Driver' /v AllowSoftwareRendering /d y /f; spegni
+for b in $BITS; do for g in opengl livello dcomp d2d d3dscheda d3dwarp; do gruppo wined3d $b $g; done; done; spegni
 echo "righe $(wc -l < "$U/righe.txt" | tr -d ' '), NO $(grep -c '|NO|' "$U/righe.txt"), note $(wc -l < "$U/mancanze.txt" | tr -d ' '), $((SECONDS - t0)) s"

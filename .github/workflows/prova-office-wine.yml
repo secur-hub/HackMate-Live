@@ -55,24 +55,29 @@ jobs:
 
   mac15:
     needs: costruisci
-    runs-on: macos-15-intel
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      matrix: { bit: ["64", "32"] }
+      matrix:
+        include:
+          - { bit: "64", mac: macos-15-intel, nome: "64", solo: "" }
+          - { bit: "32", mac: macos-15-intel, nome: "32", solo: "" }
+          - { bit: "64 32", mac: macos-15, nome: "metal", solo: "1" }   # Apple Silicon con Metal, via Rosetta: solo il disegno
     steps:
       - uses: actions/checkout@v4
       - name: Le prove su macOS 15
-        env: { GH_TOKEN: "${{ github.token }}", BITS: "${{ matrix.bit }}" }
+        env: { GH_TOKEN: "${{ github.token }}", BITS: "${{ matrix.bit }}", SOLO_DISEGNO: "${{ matrix.solo }}" }
         run: |
           gh run download "$WINE_DA" -R "$GITHUB_REPOSITORY" -n wine-m27 -D w & a=$!
           gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n prove-office -D p; wait $a
+          arch -x86_64 /usr/bin/true || { echo "::notice::Rosetta non c'è già: prova saltata"; exit 0; }
           mkdir motore prove; tar xzf w/wine-m27.tar.gz -C motore; tar xzf p/prove-office.tar.gz -C prove
           bash prove/prove.sh motore/run prove uscita
           python3 tools/office-wine/tabella.py "mac15=uscita/righe.txt" | tee uscita/tabella.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "registri-mac15-${{ matrix.bit }}", path: "uscita/*.*", retention-days: 14, if-no-files-found: ignore }
+        with: { name: "registri-mac15-${{ matrix.nome }}", path: "uscita/*.*", retention-days: 14, if-no-files-found: ignore }
 
   macos27:
     needs: costruisci
