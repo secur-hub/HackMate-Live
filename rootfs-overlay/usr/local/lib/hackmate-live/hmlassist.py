@@ -731,7 +731,7 @@ class Agente:
                 if self.fase == "collegato" and cid == self.cid:
                     self._presentati()
                 elif not self.ospite:
-                    nome = " ".join(_CONTROLLO.sub("", str(m.get("nome") or "")).split())[:40]
+                    nome = " ".join("".join(c for c in str(m.get("nome") or "") if hc.ammesso(c)).split())[:40]
                     self.ospite = {"cid": cid, "nome": nome or "?", "rid": secrets.token_hex(16)}
                     self.manda({"t": "stato", "stato": "chiede", "cid": cid})
                 return
@@ -747,7 +747,7 @@ class Agente:
             elif tipo == "comando":
                 self._comando(str(m.get("id") or "")[:40], m.get("testo"))
             elif tipo == "prendi":
-                self._prendi(str(m.get("id") or "")[:40], str(m.get("percorso") or "")[:500])
+                self._prendi(str(m.get("id") or "")[:40], str(m.get("percorso") or ""))
             elif tipo == "ferma-comando":
                 self._fermo = L("Fermato da chi assiste", "Stopped by the helper")
             elif tipo == "fine-comandi":
@@ -863,12 +863,18 @@ class Agente:
         if self._non_si_puo(r):
             return
         if not buono:
-            self._esito(r, "errore", L(f"Comando vuoto, oltre {hc.MAX_TESTO} caratteri o con caratteri invisibili",
-                                       f"Empty command, over {hc.MAX_TESTO} characters or with invisible characters"))
-        elif hc.pericoloso(buono):
+            self._esito(r, "errore", L(
+                f"Comando vuoto, oltre {hc.MAX_TESTO} caratteri, con più righe vuote di fila, più di {hc.MAX_SPAZI} spazi di "
+                "fila o caratteri che non si vedrebbero bene sullo schermo",
+                f"Empty command, over {hc.MAX_TESTO} characters, with several empty lines in a row, more than {hc.MAX_SPAZI} "
+                "spaces in a row or characters that would not show well on the screen"))
+        elif hc.pericoloso(buono) or hc.lungo(buono):
             self._chiedi(dict(r, testo=buono))
             self._esito(r, "attesa", L("Può toccare dischi o dati: aspetto il sì sul computer",
-                                       "It may touch disks or data: waiting for the yes on the computer"))
+                                       "It may touch disks or data: waiting for the yes on the computer")
+                        if hc.pericoloso(buono) else
+                        L("È lungo: aspetto che lo leggano e dicano di sì sul computer",
+                          "It is long: waiting for them to read it and say yes on the computer"))
         else:
             self._avvia_comando(r, buono)
 
@@ -902,11 +908,18 @@ class Agente:
 
     def _prendi(self, id_: str, percorso: str) -> None:
         """Un file intero verso la console, o il .tar.gz dei rapporti con percorso 'rapporto'."""
-        r = {"id": id_, "passo": "file", "nome": L("File: ", "File: ") + percorso}
+        r = {"id": id_, "passo": "file", "nome": L("File: ", "File: ") + percorso[:500]}
         if self._non_si_puo(r):
             return
+        if percorso != "rapporto":
+            try:                    # sullo schermo va il file vero, non il nome di un collegamento
+                percorso = hc.percorso_vero(percorso)
+            except (OSError, ValueError):
+                self._esito(r, "errore", L("Il percorso non va bene: deve essere intero e senza caratteri che non si vedono",
+                                           "The path is not valid: it must be complete and without invisible characters"))
+                return
         self._in_corso, self._fermo = True, ""
-        voce = self._voce(L("[copia di un file] ", "[file copy] ") + _per_schermo(percorso))
+        voce = self._voce(L("[copia di un file] ", "[file copy] ") + percorso)
         self._registra("file " + percorso)
         self._esito(r, "corso", L("In corso...", "Working..."))
         threading.Thread(target=self._giro_file, args=(r, percorso, voce), daemon=True).start()

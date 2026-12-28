@@ -450,6 +450,57 @@ class ControlloCompleto(SenzaRete):
         for no in ("", "  ", "ls \u202e x", "ls\x1b[2J", "echo a\u200bb", "x" * 5000):
             self.assertEqual(testo_valido(no), "", repr(no))
 
+    def test_only_text_that_can_be_seen(self):
+        from hmlcomandi import lungo, testo_valido
+        for si in ("ls", "for f in *; do\n\techo \"$f\"\ndone", "echo 'perché è così' €", "a\n\nb", "x" + " " * 16 + "y",
+                   "\n\n ls \n\n"):
+            self.assertEqual(testo_valido(si), si.strip(), repr(si))
+        for no in ("ls" + "\n" * 300 + "id", "a\n\n\nb", "a\n \n\t\nb", "ls" + " " * 17 + "; id", "ls\t\t\t\t\t; id", "ls\x0bid",
+                   *(f"ls{chr(c)}id" for c in (0x34F, 0xFE0F, 0x2800, 0x3164, 0x115F, 0x1160, 0xFFA0, 0x17B4, 0xA0, 0xAD, 0x200B,
+                                             0x202E, 0x2028, 0x2060, 0x3000, 0xE0020, 0x0430, 0x85, 0x0D))):
+            self.assertEqual(testo_valido(no), "", ascii(no))
+        self.assertTrue(lungo("a\n" * 10 + "a") and lungo("x" * 601))
+        self.assertFalse(lungo("a\n" * 9 + "a") or lungo("x" * 600))
+
+    def test_a_long_one_is_shown_whole_before_it_runs(self):
+        self.accendi()
+        testo = "\n".join(f"echo {i}" for i in range(30))
+        self.comando(testo)
+        self.assertEqual((self.ag.richiesta["testo"], self.ag.voci), (testo, []))
+        self.risposta(True)
+        self.assertEqual(self.aspetta("k")["livello"], "ok")
+
+    def test_the_real_path_of_a_file_is_shown(self):
+        self.accendi()
+        vero = Path(os.path.realpath(self.dir)) / "vero.txt"
+        vero.write_text("x")
+        (self.dir / "sotto").mkdir()
+        giro = str(self.dir / "sotto" / ".." / "vero.txt")
+        self.ag.ricevi({"t": "prendi", "cid": "c1", "id": "g", "percorso": giro})
+        self.assertEqual(self.aspetta("g")["livello"], "ok")
+        self.assertIn(str(vero), self.ag.voci[-1]["testo"])
+        self.assertNotIn("..", self.ag.voci[-1]["testo"])
+        quante = len(self.ag.voci)
+        for i, no in enumerate((str(vero) + "\u3164", "vero.txt", str(vero) + "\n", str(self.dir / ("x" + " " * 40 + "y")))):
+            self.ag.ricevi({"t": "prendi", "cid": "c1", "id": f"n{i}", "percorso": no})
+            self.assertEqual(self.aspetta(f"n{i}")["livello"], "errore", ascii(no))
+        self.assertEqual(len(self.ag.voci), quante)
+
+    @unittest.skipIf(os.name == "nt", "servono i collegamenti di Linux")
+    def test_links_show_where_they_go(self):
+        import hmlcomandi
+        self.accendi()
+        vero = Path(os.path.realpath(self.dir)) / "vero.txt"
+        vero.write_text("x")
+        (self.dir / "innocuo.txt").symlink_to(vero)
+        self.ag.ricevi({"t": "prendi", "cid": "c1", "id": "l", "percorso": str(self.dir / "innocuo.txt")})
+        self.assertEqual(self.aspetta("l")["livello"], "ok")
+        self.assertTrue(self.ag.voci[-1]["testo"].endswith(str(vero)), self.ag.voci[-1])
+        os.mkfifo(self.dir / "tubo")
+        for no in (vero.parent / "innocuo.txt", vero.parent / "tubo", vero.parent):
+            with self.assertRaises((ValueError, OSError)):
+                hmlcomandi.leggi_file(str(no))
+
     def test_who_and_when_it_ends(self):
         self.accendi()
         self.comando("echo x", cid="c2")

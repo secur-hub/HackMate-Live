@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import tarfile
 import threading
@@ -25,6 +26,8 @@ MAX_DURATA = 1800
 MAX_FILE = 3_000_000
 MAX_TOTALE_FILE = 15_000_000            # per sessione: il portalino ha un limite per casella
 PEZZO = 150_000
+MAX_SPAZI, TAB = 16, 4                  # colonne vuote di fila in una riga, e quante ne vale una tabulazione
+CORTO = (10, 600)                       # righe e caratteri: oltre, il comando si mostra intero e si chiede il sì
 
 _STRUMENTI = (r"mkfs(?:\.\w+)?|mke2fs|mkswap|mkdosfs|mkntfs|dd|wipefs|sgdisk|gdisk|cgdisk|sfdisk|fdisk|cfdisk|parted|partprobe|"
               r"blkdiscard|shred|hdparm|nvme|cryptsetup|lvremove|vgremove|pvremove|pvcreate|mdadm|zpool|ntfsfix|ntfsresize|"
@@ -36,13 +39,35 @@ _PERICOLO = re.compile(
     r"|/sys/firmware/efi/efivars|/proc/sysrq-trigger", re.I)
 
 
+def ammesso(c: str) -> bool:
+    """I caratteri che si vedono di sicuro: ASCII, lettere e segni delle lingue latine, euro. Un elenco di ciò che va bene,
+    perché quelli invisibili sono troppi per elencarli."""
+    return " " <= c <= "~" or "\u00a1" <= c <= "\u017f" and c != "\u00ad" or c == "\u20ac"
+
+
 def testo_valido(testo) -> str:
-    """Il comando così come si vedrà e si eseguirà, '' se non va bene. Niente caratteri invisibili: quello che si legge
-    sullo schermo deve essere quello che parte."""
-    testo = str(testo or "").replace("\r\n", "\n").strip()
-    if not testo or len(testo) > MAX_TESTO or not all(c.isprintable() or c in "\n\t" for c in testo):
+    """Il comando così come si vedrà e si eseguirà, '' se non va bene: quello che si legge sullo schermo deve essere quello
+    che parte. Niente caratteri fuori da ammesso(), più di una riga vuota di fila, o lunghi spazi in una riga."""
+    testo = str(testo or "").replace("\r\n", "\n").strip(" \t\n")
+    if not testo or len(testo) > MAX_TESTO or not all(ammesso(c) or c in "\n\t" for c in testo) \
+            or re.search(r"\n[ \t]*\n[ \t]*\n", testo) or " " * (MAX_SPAZI + 1) in testo.replace("\t", " " * TAB):
         return ""
     return testo
+
+
+def lungo(testo: str) -> bool:
+    """Non si legge in un colpo d'occhio nel riquadro dei comandi: va mostrato intero prima di partire."""
+    return testo.count("\n") >= CORTO[0] or len(testo) > CORTO[1]
+
+
+def percorso_vero(percorso: str) -> str:
+    """Il file che si leggerebbe davvero, senza collegamenti né «..». ValueError se non è un percorso che si può mostrare."""
+    if testo_valido(percorso) != percorso or "\n" in percorso or not Path(percorso).is_absolute():
+        raise ValueError(percorso)
+    vero = os.path.realpath(percorso)
+    if testo_valido(vero) != vero or "\n" in vero:
+        raise ValueError(percorso)
+    return vero
 
 
 def pericoloso(testo: str) -> bool:
@@ -142,11 +167,14 @@ def esegui(testo: str, fermo, uscita=lambda t: None, durata: float = MAX_DURATA)
 
 
 def leggi_file(percorso: str) -> bytes:
-    """Un file normale, intero. OSError o ValueError se non si può."""
-    f = Path(percorso)
-    if not f.is_absolute() or not f.is_file():
+    """Un file normale, intero, proprio quello: percorso viene da percorso_vero(). OSError o ValueError se non si può."""
+    if percorso_vero(percorso) != percorso:
         raise ValueError(percorso)
-    with open(f, "rb") as fh:
+    modo = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    with open(os.open(percorso, modo), "rb") as fh:
+        aperto = f"/proc/self/fd/{fh.fileno()}"
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode) or os.path.exists(aperto) and os.path.realpath(aperto) != percorso:
+            raise ValueError(percorso)
         dati = fh.read(MAX_FILE + 1)
     if len(dati) > MAX_FILE:
         raise ValueError(f"> {MAX_FILE} byte")

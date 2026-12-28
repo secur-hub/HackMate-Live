@@ -372,8 +372,10 @@ class GuideFlow(unittest.TestCase):
                     self.assertIsInstance(app.screen, guide.AssistCommandsScreen)
                     self.assist.update(richiesta={"id": "x", "rid": f"c{size[0]}", "passo": "comando", "testo": "mkfs.vfat /dev/sdb1"})
                     await pilot.pause(1.3)
-                    self.assertIsInstance(app.screen, guide.ConfirmModal)
+                    self.assertIsInstance(app.screen, guide.AssistCommandModal)
                     self.assertIn("mkfs.vfat /dev/sdb1", self._texts(app.screen))
+                    self.assertIn("1 riga, 19 caratteri", self._texts(app.screen))
+                    self.assertFalse(app.screen.query_one("#yes").disabled, "si vede tutto")
                     shown.clear()
                     await pilot.pause(1.2)
                     self.assertTrue(shown)                          # sotto la domanda il riquadro c'è ancora
@@ -398,6 +400,47 @@ class GuideFlow(unittest.TestCase):
                 self._assist(fase="collegato", chi="Peppe").clear()
                 guide.hassist.mostra = lambda: shown.append(1)
                 guide.hassist.rispondi = lambda **c: answers.append(c)
+
+        self._run(go())
+
+    def test_a_long_command_must_be_seen_to_the_end(self):
+        guide = self.guide
+        text = "\n".join(["ls [b]x"] + [f"echo {i}" for i in range(28)] + ["rm -rf /mnt \\"])
+        voce = {"n": 1, "ora": "10:00:00", "testo": "a\nb", "uscita": "\n".join(f"riga {i}" for i in range(90)), "esito": "Finito"}
+
+        async def go():
+            for size in ((80, 25), (110, 37)):
+                answers = self._assist(fase="collegato", chi="Peppe", comandi={"attivo": True, "voci": [voce]})
+                guide.hassist.mostra = lambda: None
+                app = guide.Guide()
+                async with app.run_test(size=size) as pilot:
+                    await pilot.pause(2.5)
+                    self.assertIsInstance(app.screen, guide.AssistCommandsScreen)
+                    text_now = self._texts(app.screen)
+                    for part in ("$ (2 righe, 3 caratteri)\n  1  a\n  2  b", "│ riga 0", "↑ continua sopra"):
+                        self.assertIn(part, text_now)
+                    self.assist.update(richiesta={"id": "x", "rid": "r1", "passo": "comando", "testo": text})
+                    await pilot.pause(1.6)
+                    self.assertIsInstance(app.screen, guide.AssistCommandModal)
+                    shown = self._texts(app.screen)
+                    for part in ("30 righe", "↓ continua", "  1  ls [b]x", " 30  rm -rf /mnt \\"):
+                        self.assertIn(part, shown)
+                    for button in app.screen.query("Button"):
+                        self.assertTrue(app.screen.region.contains_region(button.region), (size, button.region))
+                    yes = app.screen.query_one("#yes")
+                    self.assertTrue(yes.disabled)
+                    await pilot.press("right", "enter")         # il fuoco resta sul no: «Esegui» è spento
+                    await pilot.pause(0.3)
+                    self.assertEqual([a["ok"] for a in answers], [False])
+                    self.assist.update(richiesta={"id": "x", "rid": "r2", "passo": "comando", "testo": text})
+                    await pilot.pause(1.6)
+                    await pilot.press(*["pagedown"] * 8)
+                    await pilot.pause(0.5)
+                    self.assertIn("Fine del comando", self._texts(app.screen))
+                    await pilot.press("right", "enter")
+                    await pilot.pause(0.3)
+                    self.assertEqual((answers[-1]["ok"], answers[-1]["rid"]), (True, "r2"))
+                    self.assertEqual(answers[-1]["impronta"], guide.hassist.impronta("r2", "comando", text))
 
         self._run(go())
 

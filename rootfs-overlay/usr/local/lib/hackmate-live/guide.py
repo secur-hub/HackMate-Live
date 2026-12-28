@@ -176,6 +176,9 @@ ModalScreen { align: center middle; background: #010409 70%; }
 #cmd-scroll { height: 1fr; background: #0d1117; padding: 0 1; }
 .textmode #cmd-box { border: solid #ffff55; background: #000000; }
 .textmode #cmd-scroll { background: #000000; }
+#cmd-more, #ask-more { height: 1; color: #d29922; }
+.dialog #ask-text { max-height: 24vh; background: #0d1117; padding: 0 1; }
+.textmode .dialog #ask-text { background: #000000; }
 #hana-agree { margin: 1 0 0 0; width: 40; }
 #hana-log { margin: 1 0 0 0; color: #8b949e; }
 #ana-box VerticalScroll { height: 1fr; max-height: 100%; }
@@ -4574,6 +4577,72 @@ class AssistScreen(StepScreen):
             self.goto(0)
 
 
+def numbered(text: str) -> str:
+    """Un comando di più righe con il numero davanti: una riga che va a capo non si confonde con una riga nuova."""
+    lines = text.expandtabs(4).split("\n")
+    return text.expandtabs(4) if len(lines) == 1 else "\n".join(f"{i:>3}  {line}" for i, line in enumerate(lines, 1))
+
+
+def how_long(text: str) -> str:
+    n = text.count("\n") + 1
+    return L(f"{n} {'riga' if n == 1 else 'righe'}, {len(text)} caratteri", f"{n} line{'s' * (n > 1)}, {len(text)} characters")
+
+
+class AssistCommandModal(ModalScreen[bool]):
+    """Il sì a un comando: «Esegui» si accende solo quando si è visto fino all'ultima riga. Esc = no."""
+
+    BINDINGS = [Binding("escape", "no", show=False),
+                Binding("up", "scroll(-1)", show=False, priority=True), Binding("down", "scroll(1)", show=False, priority=True),
+                Binding("pageup", "scroll(-5)", show=False, priority=True),
+                Binding("pagedown", "scroll(5)", show=False, priority=True),
+                Binding("left", "app.focus_previous", show=False), Binding("right", "app.focus_next", show=False)]
+
+    def __init__(self, who: str, text: str) -> None:
+        super().__init__()
+        self._who, self._text = who, text
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static(L("Un comando che aspetta il tuo sì", "A command waiting for your yes"), classes="dialog-title")
+            yield Static(L(f"«{self._who}» vuole eseguire ({how_long(self._text)}):",
+                           f'"{self._who}" wants to run ({how_long(self._text)}):'), markup=False)
+            with VerticalScroll(id="ask-text", can_focus=False):
+                yield Static(numbered(self._text), markup=False)
+            yield Static("", id="ask-more")
+            yield Static(L("Può toccare dischi o dati. Fatti spiegare a voce che cosa fa, su quale disco e se cancella "
+                           "qualcosa.",
+                           "It may touch disks or data. Ask them to explain what it does, on which disk and whether it "
+                           "erases anything."))
+            with Horizontal(classes="dialog-actions"):
+                yield Button("No", id="no")
+                yield Button(L("Esegui", "Run it"), id="yes", variant="error", disabled=True)
+
+    def on_mount(self) -> None:
+        self.query_one("#no", Button).focus()
+        self.set_interval(0.2, self._look)
+
+    def _look(self) -> None:
+        box = self.query_one("#ask-text", VerticalScroll)
+        if not box.size.height:
+            return
+        left = round(box.max_scroll_y - box.scroll_y)
+        self.query_one("#ask-more", Static).update(
+            L(f"↓ continua: altre {left} righe. Scorri con ↓ fino in fondo.",
+              f"↓ continues: {left} more lines. Scroll with ↓ to the end.") if left > 0 else
+            L("Fine del comando.", "End of the command."))
+        if left <= 0:
+            self.query_one("#yes", Button).disabled = False
+
+    def action_scroll(self, lines: int) -> None:
+        self.query_one("#ask-text", VerticalScroll).scroll_relative(y=lines, animate=False)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "yes")
+
+    def action_no(self) -> None:
+        self.dismiss(False)
+
+
 class AssistCommandsScreen(ModalScreen[None]):
     """Il controllo completo è acceso: qui si vede ogni comando di chi assiste. I comandi partono solo finché questo
     riquadro è sullo schermo (hmlassist.mostra), quindi per usare la guida il controllo si toglie."""
@@ -4590,17 +4659,23 @@ class AssistCommandsScreen(ModalScreen[None]):
             yield Static("", id="cmd-title", classes="dialog-title")
             with VerticalScroll(id="cmd-scroll", can_focus=False):
                 yield Static("", id="cmd-text")
+            yield Static("", id="cmd-more", markup=False)
             with Horizontal(classes="dialog-actions"):
                 yield Button(L("Togli il controllo completo", "Withdraw full control"), id="off", variant="error")
                 yield Button(L("Interrompi tutto (F10)", "Stop everything (F10)"), id="stop")
+
+    def on_mount(self) -> None:
+        self.set_interval(0.3, self._look)
 
     def show(self, st: dict) -> None:
         who = escape(st.get("chi") or "?")
         lines = []
         for v in (st.get("comandi") or {}).get("voci") or []:
-            lines.append(f"[b]{escape(v.get('ora', ''))}  $ {escape(v.get('testo', ''))}[/b]")
-            if v.get("uscita"):
-                lines.append(escape(v["uscita"].rstrip()))
+            text = v.get("testo", "")
+            head = f"({how_long(text)})\n" if "\n" in text else ""
+            lines.append(f"[b]{escape(v.get('ora', ''))}  $ {head}{escape(numbered(text))} [/b]")
+            if v.get("uscita"):             # la barra: una risposta non può sembrare un comando
+                lines += ["│ " + escape(r) for r in v["uscita"].rstrip().split("\n")]
             lines += [f"[{C_WARN}]" + (escape(v["esito"]) if v.get("esito") else L("in corso...", "running...")) + "[/]", ""]
         text = "\n".join(lines) or L("Ancora nessun comando.", "No command yet.")
         try:
@@ -4608,11 +4683,21 @@ class AssistCommandsScreen(ModalScreen[None]):
                 L(f"CONTROLLO COMPLETO ACCESO: «{who}» può eseguire comandi su questo computer",
                   f'FULL CONTROL ON: "{who}" can run commands on this computer'))
             if text != self._shown:
+                box = self.query_one("#cmd-scroll", VerticalScroll)
+                follow = not self._shown or box.scroll_y >= box.max_scroll_y - 1    # chi sta rileggendo resta dov'è
                 self._shown = text
                 self.query_one("#cmd-text", Static).update(text)
-                self.query_one("#cmd-scroll", VerticalScroll).scroll_end(animate=False)
+                if follow:
+                    box.scroll_end(animate=False)
         except NoMatches:
             return
+
+    def _look(self) -> None:
+        box = self.query_one("#cmd-scroll", VerticalScroll)
+        up, down = round(box.scroll_y), round(box.max_scroll_y - box.scroll_y)
+        self.query_one("#cmd-more", Static).update("   ".join(
+            [L(f"↑ continua sopra: {up} righe", f"↑ continues above: {up} lines")] * (up > 0)
+            + [L(f"↓ continua sotto: {down} righe", f"↓ continues below: {down} lines")] * (down > 0)))
 
     def action_scroll(self, lines: int) -> None:
         self.query_one("#cmd-scroll", VerticalScroll).scroll_relative(y=lines, animate=False)
@@ -5011,7 +5096,7 @@ class Guide(App):
         elif on and not panel and not isinstance(self.screen, (ModalScreen, LanguageScreen)):
             panel = AssistCommandsScreen()
             self.push_screen(panel)
-        if on and panel and (self.screen is panel or self.screen_stack[-2] is panel and isinstance(self.screen, ConfirmModal)):
+        if on and panel and (self.screen is panel or self.screen_stack[-2] is panel and isinstance(self.screen, AssistCommandModal)):
             panel.show(st)
             if panel.is_mounted:
                 hassist.mostra()
@@ -5050,13 +5135,7 @@ class Guide(App):
             self._assist_ask_control(who, req["rid"], tell)
             return
         if step == "comando":
-            self._assist_ask(req["rid"], ConfirmModal(
-                L("Un comando che può toccare dischi o dati", "A command that may touch disks or data"),
-                L(f"«{escape(who)}» vuole eseguire:", f'"{escape(who)}" wants to run:')
-                + f"\n\n[b]{escape(req.get('testo', ''))}[/b]\n\n"
-                + L("Fatti spiegare a voce che cosa fa, su quale disco e se cancella qualcosa.",
-                    "Ask them to explain what it does, on which disk and whether it erases anything."),
-                L("Esegui", "Run it"), "No", danger=True), tell)
+            self._assist_ask(req["rid"], AssistCommandModal(who, req.get("testo", "")), tell)
             return
         extra = {
             "riavvia": L("Alla riaccensione il collegamento sarà chiuso: per riaverlo serve un codice nuovo.",
