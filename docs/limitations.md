@@ -309,12 +309,13 @@ it neither replaces nor modifies it.
   sound (ALC233/235 with IOAudioHDA) and all the processors work, for over 15
   minutes of use. Not tried: Wi-Fi (the 9560 with Anathema's driver only in the
   simulator, with an emulated card), HDMI sound, sleep, OpenGL, 4K monitors. A USB
-  stick in Mac OS Extended format could not be read: the cause is not known. Anathema's Wi-Fi driver runs at 54 Mb/s, only with WPA2 or open
+  stick in Mac OS Extended format could not be read: the cause is not known
+  yet (see "USB sticks and disks" below). Anathema's Wi-Fi driver runs at 54 Mb/s, only with WPA2 or open
   networks, no Bluetooth, and does **not** make USB network adapters work (those
   only work with the itlwm choice). The memory reserved by the BIOS (DVMT) must
   be at least 64 MB.
-- **One processor: WindowServer sometimes stops.** With Anathema `d7a1104` and
-  one processor WindowServer sometimes stops
+- **One processor: WindowServer sometimes stops.** With the Anathema
+  version used up to 1.12 (`d7a1104`) and one processor WindowServer sometimes stops
   shortly after startup and the screen freezes: about one time in two in the
   simulator. From 1.13 the guide proposes installing with all the processors; on
   a disk already installed there is the "Processors" button → "Try with all the
@@ -332,12 +333,36 @@ it neither replaces nor modifies it.
   without that stick connected, or without room, nothing is repaired. With little
   room the copy holds only boot sectors, FATs and root folder. [How to put it
   back](how-to-use.md#putting-the-boot-partition-back-as-it-was).
-- **USB sticks for exchanging files.** With macOS 27 and Anathema, FAT32 and exFAT
-  have been tried: by Anathema's authors in a simulated computer, not by us.
+- **USB sticks and disks in macOS 27.** To exchange files use **FAT32 or exFAT**.
+  Tried so far:
+  - **FAT32 and exFAT**: they open, tried by Anathema's authors in a simulated
+    computer; not by us, and not on a real PC;
+  - **plain Mac OS Extended (HFS+)**: Apple's driver is there, but nobody tried it;
+    on a real PC such a stick could not be read, cause not known yet;
+  - **they do not open** (the driver is missing): Windows' NTFS, old-style encrypted
+    Mac disks (CoreStorage) and Linux partitions, including the one on the
+    HackMate-Live stick, which is why it does not show up on the Desktop.
+- **macOS 27 does not tell you when a disk is not readable.** Anathema turns that
+  message off: the stick seems not to be there. Look in Disk Utility → View → "Show
+  All Devices". **Never press "Initialize"**: it erases everything. Copy the data from
+  another computer.
+- **Disks that used to be part of a RAID.** From the Anathema version of 1.13 on, a
+  disk, a USB SSD too, with the old mark of a RAID (Intel RST and the like) does not
+  open by itself: it is grey in Disk Utility and, if you are sure it is no longer in a
+  RAID, "Mount" there opens it. An ordinary USB SSD is not touched (read in their code,
+  not tried).
 - **Accelerated Intel OpenGL: simulator only.** Not yet tried again with
-  Anathema `d7a1104`. The rebuilt Tahoe OpenGL driver
+  the Anathema version of 1.13. The rebuilt Tahoe OpenGL driver
   creates contexts in the simulator, which does not really draw: whether the
   drawing is right will only show on a real PC.
+- **New Anathema (0.1.5) in 1.13: still to be tried on a real PC.** The trials on real
+  computers described here were made with the version before (`d7a1104`). Apps now run
+  in their sandbox, and programs signed by nobody that ask for reserved macOS
+  permissions do not start: it is safer, but some program that used to start may not.
+- **Updating a macOS 27 already installed: not yet.** To move to the new version you
+  reinstall, and the disk is erased: save your files first. 1.13 writes a record on the
+  disk (`anathema/hackmate-installato.json`, no passwords or personal data) that future
+  updates will use.
 - **Fixed version.** The live system always builds the version of the code
   the CI tried; a new version comes with an update of HackMate-Live.
 - **Tried:** on GitHub (Alpine in a container, 4 CPUs, 15 GB) the tools, the

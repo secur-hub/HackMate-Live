@@ -286,7 +286,7 @@ NETWORK_RETE = {"em": "1", "re": "re", "alc": "alc"}
 # 3168, 8265. Su macOS 27 nessuna è mai stata provata con la scheda vera.
 WIFI_ITLWM = frozenset("08b1 08b2 08b3 08b4 095a 095b 3165 3166 24f3 24f4 24f5 24f6 24fb 24fd".split())
 # Le Wi-Fi Intel che guida il driver Wi-Fi di Anathema (AnathemaWiFi, HML_RETE=anawifi): gli ID Intel dell'IOPCIMatch di
-# tools/m27/kext/AnathemaWiFi/Info.plist alla versione fissata (d7a1104). Wireless-AC 9260 (2526 271b 271c), 9560/9462/
+# tools/m27/kext/AnathemaWiFi/Info.plist alla versione fissata (installer-v0.1.5). Wireless-AC 9260 (2526 271b 271c), 9560/9462/
 # 9461 integrate (9df0 Cannon Point, quella dei NUC8; a370 Cannon Lake; 30dc 31dc Gemini Lake), AX200 (2723), AX201/
 # AX101/AX203 integrate (02f0 06f0 34f0 3df0 4df0 43f0 a0f0), AX210 (2725) e AX211 (51f0 51f1 54f0 7a70 7af0 7f70 7e40
 # 2729). Gli autori le hanno provate solo su schede finte in QEMU, tranne un'AX201 vera passata a una macchina virtuale.

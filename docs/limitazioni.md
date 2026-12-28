@@ -318,12 +318,13 @@ non lo sostituisce e non lo modifica.
   cavo (I219-V), audio (ALC233/235 con IOAudioHDA) e tutti i processori, per oltre
   15 minuti di uso. Non provati: Wi-Fi (la 9560 con il driver di Anathema solo nel
   simulatore, con una scheda finta), audio HDMI, sospensione, OpenGL, monitor 4K.
-  Una chiavetta in formato Mac OS Esteso non si è letta: la causa non è nota. Il driver Wi-Fi di Anathema va a
+  Una chiavetta in formato Mac OS Esteso non si è letta: la causa non è ancora
+  nota (vedi «Chiavette e dischi USB» qui sotto). Il driver Wi-Fi di Anathema va a
   54 Mb/s, solo con reti WPA2 o aperte, senza Bluetooth, e **non** fa funzionare
   gli adattatori di rete USB (quelli vanno solo con la scelta itlwm). La memoria
   riservata dal BIOS (DVMT) deve essere di almeno 64 MB.
-- **Un solo processore: WindowServer a volte si ferma.** Con Anathema `d7a1104`
-  e un solo processore WindowServer a volte si
+- **Un solo processore: WindowServer a volte si ferma.** Con la versione
+  di Anathema usata fino alla 1.12 (`d7a1104`) e un solo processore WindowServer a volte si
   ferma poco dopo l'avvio e lo schermo resta fermo: nel simulatore circa una
   volta su due. Dalla 1.13 la guida propone di installare con tutti i
   processori; su un disco già installato c'è il pulsante «Processori» → «Prova
@@ -341,12 +342,37 @@ non lo sostituisce e non lo modifica.
   chiavetta collegata, o senza posto, non si ripara. Se il posto è poco la copia
   tiene solo settori di avvio, FAT e cartella principale. [Come si
   rimette](come-usare.md#rimettere-la-partizione-di-avvio-comera).
-- **Chiavette per scambiare file.** Con macOS 27 e Anathema sono provate FAT32 ed
-  exFAT: dagli autori di Anathema in un computer simulato, non da noi.
+- **Chiavette e dischi USB in macOS 27.** Per scambiare file usa **FAT32 o exFAT**.
+  Provati finora:
+  - **FAT32 ed exFAT**: si aprono, provato dagli autori di Anathema in un computer
+    simulato; non da noi, e non su un PC vero;
+  - **Mac OS Esteso (HFS+) semplice**: il driver di Apple c'è, ma nessuno l'ha
+    provato; su un PC vero una chiavetta così non si è letta, causa non ancora nota;
+  - **non si aprono** (il driver manca): NTFS di Windows, i dischi Mac cifrati di
+    vecchio tipo (CoreStorage) e le partizioni Linux, compresa quella della chiavetta di
+    HackMate-Live, che quindi non compare sulla Scrivania.
+- **macOS 27 non avvisa se un disco non è leggibile.** Anathema spegne quell'avviso:
+  la chiavetta sembra non esserci. Guarda in Utility Disco → Vista → «Mostra tutti i
+  dispositivi». **Non premere mai «Inizializza»**: cancella tutto. I dati si copiano
+  da un altro computer.
+- **Dischi che facevano parte di un RAID.** Dalla versione di Anathema della 1.13 un
+  disco, anche un SSD USB, con il vecchio marchio di un RAID (Intel RST e simili)
+  non si apre da solo: è in grigio in Utility Disco e, se sei sicuro che non è più in
+  un RAID, si apre da lì con «Attiva». Un SSD USB normale non è toccato (letto nel
+  loro codice, non provato).
 - **OpenGL accelerato Intel: solo nel simulatore.** Non ancora riprovato con
-  Anathema `d7a1104`. Il driver OpenGL di Tahoe
+  la versione di Anathema della 1.13. Il driver OpenGL di Tahoe
   ricostruito crea i contesti nel simulatore, che però non disegna davvero: se
   il disegno è giusto si vedrà solo su un PC vero.
+- **Anathema nuovo (0.1.5) nella 1.13: da provare su un PC vero.** Le prove su
+  computer veri scritte qui sono state fatte con la versione di prima (`d7a1104`).
+  Le app ora girano nel loro recinto (sandbox) e i programmi non firmati che chiedono
+  permessi riservati di macOS non partono: è più sicuro, ma qualche programma che prima
+  partiva può non partire più.
+- **Aggiornare un macOS 27 già installato: non ancora.** Per passare alla versione
+  nuova si reinstalla, e il disco si cancella: prima salva i tuoi file. La 1.13 scrive
+  sul disco una scheda (`anathema/hackmate-installato.json`, senza password né dati
+  personali) che servirà agli aggiornamenti futuri.
 - **Versione fissata.** La live costruisce sempre la versione del codice
   provata dalla CI; una versione nuova arriva con un aggiornamento di
   HackMate-Live.

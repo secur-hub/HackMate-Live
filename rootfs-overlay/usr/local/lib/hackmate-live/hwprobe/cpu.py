@@ -484,7 +484,7 @@ def decide_candidate(cpu: dict, name: str = "") -> dict | None:
 # writes the disk ("default", the user can still pick one) and can go back to one later.  Anathema's authors reached the
 # desktop with all the cores on Haswell (Dell OptiPlex 9020, XPS 8700 4C/8T), Coffee Lake and a Ryzen 5 5500, their
 # installer no longer sets cpus=1 (22ba390a), and a friend's i5-6600 runs with 4 of them.  Every fix for several
-# processors they published is in the revision we use, d7a1104: also 7d2d31f9, for the time stamp counters some AMD
+# processors they published is in the revision we use (since d7a1104): also 7d2d31f9, for the time stamp counters some AMD
 # firmware leaves apart, and the longer time-outs for virtual machines (60717e8e, 90943735).  One processor is proposed
 # only where there is a reason: a hybrid processor (a Raptor Lake stalled at "cpu 1" with cpus=4 or more) and a TSC that
 # is not invariant (XNU panics with "Non-monotonic time" when the counters drift apart, and 7d2d31f9 only aligns them at

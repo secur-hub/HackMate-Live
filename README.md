@@ -59,7 +59,11 @@ Come per la 1.12, tutto riguarda la strada sperimentale con Anathema ed è una
 - **NUC8 BE con UHD 620 (`3EA9`): provato su un PC vero.** Vanno scrivania, Metal,
   rete col cavo, audio e tutti i processori, per oltre 15 minuti di uso. Non
   ancora provati: Wi-Fi, audio HDMI, sospensione e OpenGL. Una chiavetta in
-  formato Mac OS Esteso non si è letta: la causa non è nota.
+  formato Mac OS Esteso non si è letta: la causa non è ancora nota.
+- **Anathema 0.1.5.** macOS 27 si costruisce con la versione appena uscita, che
+  corregge diversi problemi di sicurezza: app nel loro recinto (sandbox), download
+  controllati, Wi-Fi. Non ancora provata su un PC vero. Chi ha già installato
+  macOS 27 può continuare a usarlo; per passare alla nuova si reinstalla.
 - **PC fissi senza grafica Intel** (per esempio con una scheda AMD). La guida
   aggiunge la rete e l'audio senza accendere i driver grafici Intel. La scrivania
   va, ma senza accelerazione: niente Metal.
@@ -535,6 +539,9 @@ Criteri di completamento della specifica:
 Gli script e i file di questo repository sono distribuiti con licenza MIT
 (vedi [LICENSE](LICENSE)). La ISO contiene software di terzi con le
 rispettive licenze: Alpine Linux, kernel Linux, firmware, HackMate (MIT),
-SSDTTime. Stambha (GPL-2.0) **non** è nella ISO: viene scaricato dal suo
+SSDTTime. [Anathema](https://github.com/summythq/anathema) e i suoi
+[driver](https://github.com/summythq/anathema-drivers) (MIT, con parti di altri
+autori sotto le loro licenze) si scaricano quando si costruisce macOS 27: nella ISO
+ci sono solo le nostre correzioni. Stambha (GPL-2.0) **non** è nella ISO: viene scaricato dal suo
 repository quando lo si usa, senza modifiche. macOS è software Apple: installarlo su hardware non Apple può
 violarne la licenza.

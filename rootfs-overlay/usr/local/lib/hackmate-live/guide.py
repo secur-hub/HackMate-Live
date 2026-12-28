@@ -1101,6 +1101,11 @@ class AnathemaScreen(StepScreen):
                 "con la chiavetta e premi «Processori» per provarli tutti.",
                 "macOS 27 starts with one processor, the most careful way but slow. Once the desktop works, come back here "
                 "with the stick and press \"Processors\" to try all of them.")]
+        lines += ["", f"{s.badge('info')} " + L(
+            "[b]Chiavette e dischi USB in macOS 27:[/b] usa FAT32 o exFAT. NTFS, dischi Mac cifrati di vecchio tipo e la parte "
+            "Linux di questa chiavetta non si aprono, e macOS non avvisa. Non premere mai «Inizializza»: cancella tutto.",
+            "[b]USB sticks and disks in macOS 27:[/b] use FAT32 or exFAT. NTFS, old-style encrypted Mac disks and the Linux "
+            "part of this stick do not open, and macOS does not say so. Never press \"Initialize\": it erases everything.")]
         return lines
 
     def _login_lines(self) -> list[str]:

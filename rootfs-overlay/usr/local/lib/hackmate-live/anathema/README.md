@@ -29,7 +29,7 @@ strada sperimentale che lavora sul disco fisso.
     linux-firmware (impronte fissate da Anathema) e la licenza di Intel va in `\anathema\LICENCE.iwlwifi_firmware`.
     Per macOS è una scheda Ethernet; `wifi-anathema.py`, nella fase `scrivi`, mette la rete di `HML_WIFI_SSID` e
     `HML_WIFI_CHIAVE` negli argomenti di avvio del disco (`anxwifi_ssid=`, `anxwifi_psk=`, con `%XX` per spazi e
-    simili: `patches/d7a1104/05-wifi-nome-con-spazi.patch`). Dopo l'avvio la rete si cambia anche dal Terminale con
+    simili: `patches/VERSIONE/05-wifi-nome-con-spazi.patch`). Dopo l'avvio la rete si cambia anche dal Terminale con
     `sudo sysctl -w net.anxwifi.ssid="NOME" net.anxwifi.psk="PASSWORD"`.
     Con la piattaforma `59160000` (quella dei portatili Kaby Lake, come il Latitude 5285) accende da sola i driver da
     portatile di Anathema (`M27_LAPTOP=1`: batteria, alimentatore, coperchio, EC e, prima del loro `main` d7a1104, anche
@@ -41,13 +41,22 @@ strada sperimentale che lavora sul disco fisso.
   (`diskutil apfs resizeContainer <partizione> 0`), scrive l'esito in
   `/Library/Logs/HackMate/allarga-disco.log` e si toglie (riprova al massimo per tre avvii). Linux e Anathema non sanno
   allargare un contenitore APFS: `anathema-media apfs-edit` cambia i file, non la grandezza. `HML_DISCO_INTERO=0` lo
-  spegne. Su questo ramo (`chiavetta/amico-z270-safari`) la versione fissata è il loro `main` d7a1104: con la lista di
+  spegne. Dal loro `main` d7a1104 in poi: con la lista di
   fiducia l'adattatore Metal arriva dal driver (`metal/.adattatore` = `driver`), senza `DYLD_INSERT_LIBRARIES`.
 - `nel-disco/NOME/radice/` — cartelle pronte da mettere nel macOS appena scritto (`HML_NEL_DISCO="NOME ..."`, funzione
   `nel_disco`): ogni file va allo stesso percorso nel volume M27. Solo roba con il nostro nome: `/usr/local/hackmate*`,
   `/Library/Application Support/HackMate*`, `/Library/Logs/HackMate*`, `/Applications/HackMate*.app` e
   `/Library/LaunchDaemons` o `LaunchAgents` con `org.hackmate.*.plist`; mai `com.apple.*`, mai sopra un file che c'è già.
   `assistenza` non può mettere niente in `LaunchDaemons` e `LaunchAgents`: non parte mai da sola.
+- `sottomodulo.sh` — la versione fissata è **installer-v0.1.5** (`070cf06`, 28/12/2026). Da installer-v0.1.3 i driver
+  non stanno più nel codice principale ma nel sottomodulo `tools/m27/kext`
+  ([anathema-drivers](https://github.com/summythq/anathema-drivers), MIT con parti di altri autori sotto le loro licenze):
+  questo script li scarica al commit che il codice principale fissa e controlla che per la nostra versione sia
+  `8ed6c7a`. Con le versioni di prima non fa niente. Lo chiamano anche gli script di `intel/`.
+- `installato.py` — alla fine di `scrivi` mette nella EFI `\anathema\hackmate-installato.json`: versioni, scelte, i nostri
+  file della EFI con grandezza e SHA-256, che cosa abbiamo messo o cambiato nel volume M27. Niente password, Wi-Fi,
+  seriali, UUID o nomi: `xargs*.txt` (e `xkc.bin` con `itlwm`) sono solo segnati «personale». Servirà ad aggiornare senza
+  reinstallare; F9 «Processori» lo tiene aggiornato. Se non si scrive l'installazione vale lo stesso.
 - `m27src-b2e6c1d.Cargo.lock` — alla versione fissata il `Cargo.lock` di m27src nel codice ufficiale
   è rimasto indietro rispetto alle dipendenze di `anathema-media` (aggiornamento automatico #80) e
   la compilazione con `--locked` si ferma, anche nella loro pipeline. Questo file aggiunge solo le
@@ -60,7 +69,7 @@ strada sperimentale che lavora sul disco fisso.
 - `m27src-a8b20fb.Cargo.lock` — lo stesso per installer-v0.1.2 (a8b20fb): identico a quello della 8083935 (stessa
   riga in più nell'ufficiale). `m27src-d7a1104.Cargo.lock` — per il loro `main` d7a1104: gli autori hanno tolto la riga
   (84d1791c), quindi è identico all'ufficiale e al nostro della 8083935; c'è solo per uniformità. Tutti e due provati con
-  `--locked`.
+  `--locked`. `m27src-070cf06.Cargo.lock` — per installer-v0.1.5: identico all'ufficiale.
 
 Il workflow `.github/workflows/anathema-prova.yml` esegue la fase `strumenti` a ogni modifica di
 questa cartella; la fase `completa` si avvia a mano dalla scheda Actions. Vengono caricati solo i
@@ -77,7 +86,9 @@ registri di testo e gli strumenti compilati: nessun file Apple.
   la 03 aggiunge `DELETE_SRC_ROOT=1`, perché da quella versione il passo 81 fa la lista di fiducia (trust cache)
   leggendo l'albero 27.3, che lo script prima cancellava dopo il passo 50 (ora la cancella il passo 81 appena ha finito
   la lista). Il passo 70 di quella versione non fa una chiavetta senza `trustcache.bin` (o con `M27_TRUST_CACHE=0`):
-  la copia personale «risultato» ora la contiene, e `importa` la rimette a posto. In `b2e6c1d/`:
+  la copia personale «risultato» ora la contiene, e `importa` la rimette a posto. In `070cf06/` (installer-v0.1.5): la 03,
+  uguale, e la 05 (Wi-Fi con gli spazi) rifatta sul sottomodulo; la 06 (Realtek 1.0.1) è già nel loro codice.
+  In `b2e6c1d/`:
   - `01-udif-blocchi-giganti.patch`: `SharedSupport.dmg` di macOS 27.3 contiene un blocco non compresso
     da 13 GiB che `anathema-media` caricava tutto in memoria, così l'estrazione (passo 05) veniva uccisa
     anche con 15 GB di RAM (provato su GitHub). Da tejaskhanna989/anathema_unofficial_installer (MIT).
