@@ -1,0 +1,422 @@
+Titolo:  34-taskschd-avvio
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  IRegisteredTask::Run e RunEx avviano davvero il comando dell'attività, con argomenti e variabili, e danno il processo in corso; prima
+  rispondevano «non realizzato». Il programma parte da chi lo chiede, non dal servizio, così le sue finestre si vedono. Le attività
+  continuano a non partire da sole all'orario: Wine non ha ancora quella parte.
+
+diff --git a/dlls/taskschd/regtask.c b/dlls/taskschd/regtask.c
+index 4bc860c2d9617aa6e2a1c3dea4b03b1b2d92a084..221152905bf785833100d25992e83fa8f8de9e75 100644
+--- a/dlls/taskschd/regtask.c
++++ b/dlls/taskschd/regtask.c
+@@ -17,6 +17,9 @@
+  */
+ 
+ #include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <wchar.h>
+ 
+ #define COBJMACROS
+ 
+@@ -32,6 +35,301 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(taskschd);
+ 
++typedef struct
++{
++    IRunningTask IRunningTask_iface;
++    LONG ref;
++    WCHAR *path;
++    GUID guid;
++    HANDLE process;
++    DWORD pid;
++} RunningTask;
++
++static inline RunningTask *impl_from_IRunningTask(IRunningTask *iface)
++{
++    return CONTAINING_RECORD(iface, RunningTask, IRunningTask_iface);
++}
++
++static HRESULT WINAPI RunningTask_QueryInterface(IRunningTask *iface, REFIID riid, void **obj)
++{
++    if (!riid || !obj) return E_INVALIDARG;
++
++    TRACE("%p,%s,%p\n", iface, debugstr_guid(riid), obj);
++
++    if (IsEqualGUID(riid, &IID_IRunningTask) ||
++        IsEqualGUID(riid, &IID_IDispatch) ||
++        IsEqualGUID(riid, &IID_IUnknown))
++    {
++        IRunningTask_AddRef(iface);
++        *obj = iface;
++        return S_OK;
++    }
++
++    FIXME("interface %s is not implemented\n", debugstr_guid(riid));
++    *obj = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI RunningTask_AddRef(IRunningTask *iface)
++{
++    return InterlockedIncrement(&impl_from_IRunningTask(iface)->ref);
++}
++
++static ULONG WINAPI RunningTask_Release(IRunningTask *iface)
++{
++    RunningTask *task = impl_from_IRunningTask(iface);
++    LONG ref = InterlockedDecrement(&task->ref);
++
++    if (!ref)
++    {
++        CloseHandle(task->process);
++        free(task->path);
++        free(task);
++    }
++    return ref;
++}
++
++static HRESULT WINAPI RunningTask_GetTypeInfoCount(IRunningTask *iface, UINT *count)
++{
++    FIXME("%p,%p: stub\n", iface, count);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI RunningTask_GetTypeInfo(IRunningTask *iface, UINT index, LCID lcid, ITypeInfo **info)
++{
++    FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI RunningTask_GetIDsOfNames(IRunningTask *iface, REFIID riid, LPOLESTR *names,
++                                                UINT count, LCID lcid, DISPID *dispid)
++{
++    FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI RunningTask_Invoke(IRunningTask *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
++                                         DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
++{
++    FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
++          params, result, excepinfo, argerr);
++    return E_NOTIMPL;
++}
++
++static HRESULT return_string(const WCHAR *str, BSTR *ret)
++{
++    if (!ret) return E_POINTER;
++    return (*ret = SysAllocString(str)) ? S_OK : E_OUTOFMEMORY;
++}
++
++static HRESULT WINAPI RunningTask_get_Name(IRunningTask *iface, BSTR *name)
++{
++    RunningTask *task = impl_from_IRunningTask(iface);
++    const WCHAR *p = wcsrchr(task->path, '\\');
++
++    return return_string(p ? p + 1 : task->path, name);
++}
++
++static HRESULT WINAPI RunningTask_get_InstanceGuid(IRunningTask *iface, BSTR *guid)
++{
++    WCHAR str[39];
++
++    StringFromGUID2(&impl_from_IRunningTask(iface)->guid, str, ARRAY_SIZE(str));
++    return return_string(str, guid);
++}
++
++static HRESULT WINAPI RunningTask_get_Path(IRunningTask *iface, BSTR *path)
++{
++    return return_string(impl_from_IRunningTask(iface)->path, path);
++}
++
++static HRESULT WINAPI RunningTask_get_State(IRunningTask *iface, TASK_STATE *state)
++{
++    if (!state) return E_POINTER;
++    if (WaitForSingleObject(impl_from_IRunningTask(iface)->process, 0) == WAIT_TIMEOUT)
++        *state = TASK_STATE_RUNNING;
++    else
++        *state = TASK_STATE_READY;
++    return S_OK;
++}
++
++static HRESULT WINAPI RunningTask_get_CurrentAction(IRunningTask *iface, BSTR *name)
++{
++    return return_string(L"", name);
++}
++
++static HRESULT WINAPI RunningTask_Stop(IRunningTask *iface)
++{
++    RunningTask *task = impl_from_IRunningTask(iface);
++
++    if (WaitForSingleObject(task->process, 0) != WAIT_TIMEOUT) return SCHED_E_TASK_NOT_RUNNING;
++    return TerminateProcess(task->process, SCHED_S_TASK_TERMINATED) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
++}
++
++static HRESULT WINAPI RunningTask_Refresh(IRunningTask *iface)
++{
++    return S_OK;
++}
++
++static HRESULT WINAPI RunningTask_get_EnginePID(IRunningTask *iface, DWORD *pid)
++{
++    if (!pid) return E_POINTER;
++    *pid = impl_from_IRunningTask(iface)->pid;
++    return S_OK;
++}
++
++static const IRunningTaskVtbl RunningTask_vtbl =
++{
++    RunningTask_QueryInterface,
++    RunningTask_AddRef,
++    RunningTask_Release,
++    RunningTask_GetTypeInfoCount,
++    RunningTask_GetTypeInfo,
++    RunningTask_GetIDsOfNames,
++    RunningTask_Invoke,
++    RunningTask_get_Name,
++    RunningTask_get_InstanceGuid,
++    RunningTask_get_Path,
++    RunningTask_get_State,
++    RunningTask_get_CurrentAction,
++    RunningTask_Stop,
++    RunningTask_Refresh,
++    RunningTask_get_EnginePID
++};
++
++/* Takes over the process handle. */
++static HRESULT RunningTask_create(const WCHAR *path, HANDLE process, DWORD pid, IRunningTask **obj)
++{
++    RunningTask *task;
++
++    if (!(task = calloc(1, sizeof(*task))) || !(task->path = wcsdup(path)))
++    {
++        free(task);
++        CloseHandle(process);
++        return E_OUTOFMEMORY;
++    }
++    task->IRunningTask_iface.lpVtbl = &RunningTask_vtbl;
++    task->ref = 1;
++    CoCreateGuid(&task->guid);
++    task->process = process;
++    task->pid = pid;
++    *obj = &task->IRunningTask_iface;
++    return S_OK;
++}
++
++/* The argument $(ArgN) stands for: a lone string is the first one, an array gives them all. */
++static const WCHAR *get_run_argument(const VARIANT *params, unsigned int n)
++{
++    LONG low, high, index;
++    BSTR *strings;
++
++    if (V_VT(params) == VT_BSTR) return !n && V_BSTR(params) ? V_BSTR(params) : L"";
++    if (V_VT(params) != (VT_ARRAY | VT_BSTR) || !V_ARRAY(params) || SafeArrayGetDim(V_ARRAY(params)) != 1 ||
++        FAILED(SafeArrayGetLBound(V_ARRAY(params), 1, &low)) || FAILED(SafeArrayGetUBound(V_ARRAY(params), 1, &high)))
++        return L"";
++    index = low + n;
++    if (index > high) return L"";
++    strings = V_ARRAY(params)->pvData;
++    return strings[n] ? strings[n] : L"";
++}
++
++/* Fills in the arguments, then the environment. */
++static WCHAR *expand_run_string(const WCHAR *str, const VARIANT *params)
++{
++    WCHAR *filled = NULL, *ret = NULL, *end;
++    SIZE_T len = 0;
++    int pass;
++    DWORD size;
++
++    for (pass = 0; pass < 2; ++pass)
++    {
++        const WCHAR *p = str;
++
++        len = 0;
++        while (*p)
++        {
++            if (!wcsnicmp(p, L"$(Arg", 5) && p[5] >= '0' && p[5] <= '9')
++            {
++                unsigned int n = wcstoul(p + 5, &end, 10);
++
++                if (*end == ')' && n < 32)
++                {
++                    const WCHAR *arg = get_run_argument(params, n);
++
++                    if (filled) wcscpy(filled + len, arg);
++                    len += wcslen(arg);
++                    p = end + 1;
++                    continue;
++                }
++            }
++            if (filled) filled[len] = *p;
++            ++len;
++            ++p;
++        }
++        if (filled) filled[len] = 0;
++        else if (!(filled = malloc((len + 1) * sizeof(WCHAR)))) return NULL;
++    }
++
++    if ((size = ExpandEnvironmentStringsW(filled, NULL, 0)) && (ret = malloc(size * sizeof(WCHAR))))
++        ExpandEnvironmentStringsW(filled, ret, size);
++    free(filled);
++    return ret;
++}
++
++static HRESULT start_exec_action(IExecAction *exec, const VARIANT *params, HANDLE *process, DWORD *pid)
++{
++    WCHAR *path = NULL, *args = NULL, *dir = NULL, *cmdline = NULL, *program;
++    BSTR path_str = NULL, args_str = NULL, dir_str = NULL;
++    STARTUPINFOW si = {sizeof(si)};
++    PROCESS_INFORMATION pi;
++    HRESULT hr;
++    SIZE_T len;
++
++    if (SUCCEEDED(hr = IExecAction_get_Path(exec, &path_str)) &&
++        SUCCEEDED(hr = IExecAction_get_Arguments(exec, &args_str)))
++        hr = IExecAction_get_WorkingDirectory(exec, &dir_str);
++    if (FAILED(hr)) goto done;
++
++    hr = E_OUTOFMEMORY;
++    if (!(path = expand_run_string(path_str ? path_str : L"", params))) goto done;
++    if (!(args = expand_run_string(args_str ? args_str : L"", params))) goto done;
++    if (dir_str && *dir_str && !(dir = expand_run_string(dir_str, params))) goto done;
++
++    /* the path may come with quotes of its own */
++    program = path;
++    len = wcslen(path);
++    if (len >= 2 && path[0] == '"' && path[len - 1] == '"')
++    {
++        path[len - 1] = 0;
++        ++program;
++    }
++    len = wcslen(program) + wcslen(args) + 4;
++    if (!(cmdline = malloc(len * sizeof(WCHAR)))) goto done;
++    swprintf(cmdline, len, *args ? L"\"%s\" %s" : L"\"%s\"", program, args);
++
++    TRACE("starting %s in %s\n", debugstr_w(cmdline), debugstr_w(dir));
++    if (!CreateProcessW(NULL, cmdline, NULL, NULL, FALSE, 0, NULL, dir, &si, &pi))
++    {
++        hr = HRESULT_FROM_WIN32(GetLastError());
++        WARN("failed to start %s, hr %#lx\n", debugstr_w(cmdline), hr);
++        goto done;
++    }
++    CloseHandle(pi.hThread);
++    *process = pi.hProcess;
++    *pid = pi.dwProcessId;
++    hr = S_OK;
++
++done:
++    SysFreeString(path_str);
++    SysFreeString(args_str);
++    SysFreeString(dir_str);
++    free(path);
++    free(args);
++    free(dir);
++    free(cmdline);
++    return hr;
++}
++
+ typedef struct
+ {
+     IRegisteredTask IRegisteredTask_iface;
+@@ -183,17 +481,67 @@ static HRESULT WINAPI regtask_put_Enabled(IRegisteredTask *iface, VARIANT_BOOL e
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI regtask_Run(IRegisteredTask *iface, VARIANT params, IRunningTask **task)
++static HRESULT WINAPI regtask_RunEx(IRegisteredTask *iface, VARIANT params, LONG flags,
++                                    LONG session_id, BSTR user, IRunningTask **task)
+ {
+-    FIXME("%p,%s,%p: stub\n", iface, debugstr_variant(&params), task);
+-    return E_NOTIMPL;
++    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
++    IActionCollection *actions;
++    TASK_ACTION_TYPE type;
++    HANDLE process = NULL;
++    DWORD enabled, state;
++    LONG count = 0, i;
++    IAction *action;
++    DWORD pid = 0;
++    HRESULT hr;
++
++    TRACE("%p,%s,%lx,%lx,%s,%p\n", iface, debugstr_variant(&params), flags, session_id, debugstr_w(user), task);
++
++    if (task) *task = NULL;
++    if (flags & ~TASK_RUN_IGNORE_CONSTRAINTS) FIXME("flags %#lx are ignored\n", flags);
++
++    if (FAILED(hr = SchRpcGetTaskInfo(regtask->path, 0, &enabled, &state))) return hr;
++    if (!enabled) return SCHED_E_TASK_DISABLED;
++
++    /* The task is started from here rather than by the service: there is one user, and a program the
++     * service started would open its windows where that user does not see them. */
++    if (FAILED(hr = ITaskDefinition_get_Actions(regtask->taskdef, &actions))) return hr;
++    IActionCollection_get_Count(actions, &count);
++    if (!count) hr = SCHED_E_MISSINGNODE;
++    if (count > 1) FIXME("%ld actions are started together rather than one after the other\n", count);
++
++    for (i = 1; i <= count && SUCCEEDED(hr); ++i)
++    {
++        IExecAction *exec;
++
++        if (FAILED(hr = IActionCollection_get_Item(actions, i, &action))) break;
++        if (SUCCEEDED(hr = IAction_get_Type(action, &type)) && type != TASK_ACTION_EXEC)
++        {
++            FIXME("actions of type %d are not started\n", type);
++            hr = E_NOTIMPL;
++        }
++        if (SUCCEEDED(hr) && SUCCEEDED(hr = IAction_QueryInterface(action, &IID_IExecAction, (void **)&exec)))
++        {
++            HANDLE started;
++
++            if (SUCCEEDED(hr = start_exec_action(exec, &params, &started, &pid)))
++            {
++                if (process) CloseHandle(process);
++                process = started;
++            }
++            IExecAction_Release(exec);
++        }
++        IAction_Release(action);
++    }
++    IActionCollection_Release(actions);
++
++    if (SUCCEEDED(hr) && task) return RunningTask_create(regtask->path, process, pid, task);
++    if (process) CloseHandle(process);
++    return hr;
+ }
+ 
+-static HRESULT WINAPI regtask_RunEx(IRegisteredTask *iface, VARIANT params, LONG flags,
+-                                    LONG session_id, BSTR user, IRunningTask **task)
++static HRESULT WINAPI regtask_Run(IRegisteredTask *iface, VARIANT params, IRunningTask **task)
+ {
+-    FIXME("%p,%s,%lx,%lx,%s,%p: stub\n", iface, debugstr_variant(&params), flags, session_id, debugstr_w(user), task);
+-    return E_NOTIMPL;
++    return regtask_RunEx(iface, params, 0, 0, NULL, task);
+ }
+ 
+ static HRESULT WINAPI regtask_GetInstances(IRegisteredTask *iface, LONG flags, IRunningTaskCollection **tasks)
+diff --git a/include/taskschd.idl b/include/taskschd.idl
+index 9403249a9882576d0f49ab4c433c24d57d306556..3d1d1ff1a4d671ac83034a65ed8a6b3ef1229f64 100644
+--- a/include/taskschd.idl
++++ b/include/taskschd.idl
+@@ -54,6 +54,15 @@ typedef enum _TASK_LOGON_TYPE
+     TASK_LOGON_INTERACTIVE_TOKEN_OR_PASSWORD
+ } TASK_LOGON_TYPE;
+ 
++typedef enum _TASK_RUN_FLAGS
++{
++    TASK_RUN_NO_FLAGS           = 0x00,
++    TASK_RUN_AS_SELF            = 0x01,
++    TASK_RUN_IGNORE_CONSTRAINTS = 0x02,
++    TASK_RUN_USE_SESSION_ID     = 0x04,
++    TASK_RUN_USER_SID           = 0x08
++} TASK_RUN_FLAGS;
++
+ typedef enum _TASK_RUNLEVEL
+ {
+     TASK_RUNLEVEL_LUA,

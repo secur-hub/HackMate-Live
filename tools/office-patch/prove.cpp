@@ -17,6 +17,7 @@
 #include <d3dcompiler.h>
 #include <math.h>
 #include <webservices.h>
+#include <taskschd.h>
 
 #define FN(tipo, dll, nome) ((tipo)(void *)GetProcAddress(LoadLibraryA(dll), nome))
 #define SERVE(x) do { if (!(x)) { printf("     riga %d: %s\n", __LINE__, #x); return 1; } } while (0)
@@ -375,11 +376,76 @@ static int t_present1() {
     DWORD in = *(DWORD *)((BYTE *)m.pData + 10 * m.RowPitch + 40), fu = *(DWORD *)((BYTE *)m.pData + 50 * m.RowPitch + 200); return atteso("dentro il rettangolo", in, 0xff00ff00) | atteso("fuori", fu, 0xffff0000);
 }
 
+/* 32 */
+static int t_avvisi() {     // anche queste devono dire di no, senza chiudere chi le chiama
+    auto a = FN(HRESULT (WINAPI *)(void *, const GUID *, UINT, const void *, const void *, UINT, LPCWSTR), "sppc", "SLActivateProduct"); auto o = FN(HRESULT (WINAPI *)(void **), "sppc", "SLOpen");
+    auto f = FN(HRESULT (WINAPI *)(void *, LPCWSTR, const GUID *), "sppc", "SLFireEvent"); auto r = FN(HRESULT (WINAPI *)(void *, LPCWSTR, const GUID *, HANDLE), "sppc", "SLRegisterEvent"), u = FN(HRESULT (WINAPI *)(void *, LPCWSTR, const GUID *, HANDLE), "sppc", "SLUnregisterEvent");
+    void *h = NULL; SERVE(a && f && r && u && o); BENE(o(&h)); HANDLE e = CreateEventW(NULL, 0, 0, NULL); HRESULT x[4] = {r(h, L"msft:rm/event/licensingstatechanged", NULL, e), f(h, L"prova", &vuoto), u(h, L"prova", NULL, e), a(h, &vuoto, 0, NULL, NULL, 0, NULL)};
+    printf("     avvisi %08lx %08lx %08lx, attivazione %08lx\n", (long)x[0], (long)x[1], (long)x[2], (long)x[3]); return !(FAILED(x[0]) && FAILED(x[1]) && FAILED(x[2]) && FAILED(x[3]));
+}
+/* 33, 34 */
+static ITaskFolder *cartella; static ITaskDefinition *definizione;
+static BSTR B(const WCHAR *s) { return SysAllocString(s); }
+static VARIANT testo(const WCHAR *s) { VARIANT v; VariantInit(&v); if (s) { V_VT(&v) = VT_BSTR; V_BSTR(&v) = B(s); } return v; }
+static HRESULT attivita() {
+    static const GUID c = {0x0f87369f,0xa4e5,0x4cfc,{0xbd,0x3e,0x73,0xe6,0x15,0x45,0x72,0xdd}}; ITaskService *s; HRESULT h; CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (FAILED(h = CoCreateInstance(c, NULL, CLSCTX_INPROC_SERVER, __uuidof(ITaskService), (void **)&s)) || FAILED(h = s->Connect(testo(NULL), testo(NULL), testo(NULL), testo(NULL))) || FAILED(h = s->GetFolder(B(L"\\"), &cartella))) return h;
+    return s->NewTask(0, &definizione);
+}
+static HRESULT azione(const WCHAR *p, const WCHAR *a) {
+    IActionCollection *c; IAction *z; IExecAction *e; HRESULT h; if (FAILED(h = definizione->get_Actions(&c)) || FAILED(h = c->Create(TASK_ACTION_EXEC, &z)) || FAILED(h = z->QueryInterface(__uuidof(IExecAction), (void **)&e))) return h;
+    return FAILED(h = e->put_Path(B(p))) ? h : e->put_Arguments(B(a));
+}
+static HRESULT registra(const WCHAR *nome, IRegisteredTask **t) { return cartella->RegisterTaskDefinition(B(nome), definizione, TASK_CREATE_OR_UPDATE, testo(NULL), testo(NULL), TASK_LOGON_INTERACTIVE_TOKEN, testo(NULL), t); }
+static int t_attivita() {       // orari e comando si ritrovano dopo averla salvata e riletta
+    BENE(attivita()); ITriggerCollection *c; ITrigger *g; IWeeklyTrigger *w; IRegisteredTask *t; BENE(definizione->get_Triggers(&c)); BENE(c->Create(TASK_TRIGGER_WEEKLY, &g)); BENE(g->QueryInterface(__uuidof(IWeeklyTrigger), (void **)&w));
+    BENE(g->put_StartBoundary(B(L"2027-01-04T03:00:00"))); BENE(w->put_DaysOfWeek(0x22)); BENE(w->put_WeeksInterval(2)); BENE(c->Create(TASK_TRIGGER_LOGON, &g)); BENE(g->put_Id(B(L"all'accesso")));
+    BENE(azione(L"C:\\Program Files\\HackMate & C\\prova.exe", L"/aggiorna \"uno due\"")); BENE(registra(L"HackMate prova 33", &t)); t->Release(); t = NULL;
+    BENE(cartella->GetTask(B(L"\\HackMate prova 33"), &t)); ITaskDefinition *d; IActionCollection *a; IAction *z; IExecAction *e; BSTR p = NULL, q = NULL, o = NULL, i = NULL; LONG n = 0, m = 0; short gg = 0, ss = 0;
+    BENE(t->get_Definition(&d)); BENE(d->get_Triggers(&c)); BENE(c->get_Count(&n)); BENE(d->get_Actions(&a)); BENE(a->get_Count(&m)); printf("     riletti %ld orari e %ld comandi\n", (long)n, (long)m); SERVE(n == 2 && m == 1);
+    BENE(c->get_Item(1, &g)); BENE(g->QueryInterface(__uuidof(IWeeklyTrigger), (void **)&w)); w->get_DaysOfWeek(&gg); w->get_WeeksInterval(&ss); g->get_StartBoundary(&o); BENE(c->get_Item(2, &g)); g->get_Id(&i);
+    BENE(a->get_Item(1, &z)); BENE(z->QueryInterface(__uuidof(IExecAction), (void **)&e)); e->get_Path(&p); e->get_Arguments(&q); printf("     %ls %ls, da %ls, giorni %x ogni %d settimane, %ls\n", p, q, o, gg, ss, i); BENE(cartella->DeleteTask(B(L"HackMate prova 33"), 0));
+    return !(gg == 0x22 && ss == 2 && o && !wcscmp(o, L"2027-01-04T03:00:00") && i && !wcscmp(i, L"all'accesso") && p && !wcscmp(p, L"C:\\Program Files\\HackMate & C\\prova.exe") && q && !wcscmp(q, L"/aggiorna \"uno due\""));
+}
+static int t_avvio() {      // l'attività parte davvero, con l'argomento e le variabili al loro posto
+    BENE(attivita()); IRegisteredTask *t; IRunningTask *r = NULL; BENE(azione(L"%SystemRoot%\\system32\\cmd.exe", L"/c echo $(Arg0)> C:\\hm-prova34.txt")); BENE(registra(L"HackMate prova 34", &t)); DeleteFileW(L"C:\\hm-prova34.txt");
+    HRESULT h = t->Run(testo(L"ciao"), &r); TASK_STATE s = TASK_STATE_UNKNOWN; DWORD pid = 0; if (SUCCEEDED(h) && r) { r->get_EnginePID(&pid); for (int k = 0; k < 150 && SUCCEEDED(r->get_State(&s)) && s == TASK_STATE_RUNNING; k++) Sleep(100); }
+    char b[16] = ""; DWORD n = 0; HANDLE f = CreateFileW(L"C:\\hm-prova34.txt", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL); if (f != INVALID_HANDLE_VALUE) { ReadFile(f, b, 15, &n, NULL); CloseHandle(f); } DeleteFileW(L"C:\\hm-prova34.txt"); cartella->DeleteTask(B(L"HackMate prova 34"), 0);
+    printf("     avvio %08lx, processo %s, scritto «%.4s»\n", (long)h, pid ? "sì" : "no", b); return !(h == S_OK && pid && s == TASK_STATE_READY && !strncmp(b, "ciao", 4));
+}
+/* 35 */
+static int t_fuoco() {      // un clic non porta davanti una finestra che ha chiesto di non essere attivata
+    HWND a = CreateWindowExW(0, L"static", L"a", WS_POPUP | WS_VISIBLE, 40, 40, 100, 100, NULL, NULL, NULL, NULL), b = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOPMOST, L"static", L"b", WS_POPUP | SS_NOTIFY, 200, 40, 100, 100, NULL, NULL, NULL, NULL);
+    ShowWindow(b, SW_SHOWNOACTIVATE); SetForegroundWindow(a); MSG m; LPARAM l = MAKELONG(HTCLIENT, WM_LBUTTONDOWN);
+    LRESULT x = DefWindowProcW(a, WM_MOUSEACTIVATE, (WPARAM)a, l), y = DefWindowProcW(b, WM_MOUSEACTIVATE, (WPARAM)b, l), z = DefWindowProcA(b, WM_MOUSEACTIVATE, (WPARAM)b, l);
+    HWND f = CreateWindowExW(0, L"static", L"f", WS_CHILD | WS_VISIBLE, 0, 0, 10, 10, b, NULL, NULL, NULL); LRESULT k = DefWindowProcW(f, WM_MOUSEACTIVATE, (WPARAM)b, l);
+    for (int i = 0; i < 20; i++) { while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m); Sleep(20); }
+    printf("     finestra normale %d, che non si attiva %d %d, sua figlia %d\n", (int)x, (int)y, (int)z, (int)k); return !(x == MA_ACTIVATE && y == MA_NOACTIVATE && z == MA_NOACTIVATE && k == MA_NOACTIVATE);
+}
+/* 36 */
+static int chiave(const WCHAR *alg, ULONG_PTR p) {
+    auto cr = FN(LONG (WINAPI *)(ULONG_PTR, ULONG_PTR *, LPCWSTR, LPCWSTR, DWORD, DWORD), "ncrypt", "NCryptCreatePersistedKey"); auto fi = FN(LONG (WINAPI *)(ULONG_PTR, DWORD), "ncrypt", "NCryptFinalizeKey"), ca = FN(LONG (WINAPI *)(ULONG_PTR, DWORD), "ncrypt", "NCryptDeleteKey");
+    auto ap = FN(LONG (WINAPI *)(ULONG_PTR, ULONG_PTR *, LPCWSTR, DWORD, DWORD), "ncrypt", "NCryptOpenKey"); auto li = FN(LONG (WINAPI *)(ULONG_PTR), "ncrypt", "NCryptFreeObject");
+    auto fr = FN(LONG (WINAPI *)(ULONG_PTR, void *, BYTE *, DWORD, BYTE *, DWORD, DWORD *, DWORD), "ncrypt", "NCryptSignHash"); auto ve = FN(LONG (WINAPI *)(ULONG_PTR, void *, BYTE *, DWORD, BYTE *, DWORD, DWORD), "ncrypt", "NCryptVerifySignature");
+    static const WCHAR *nome = L"HackMate\\prova 36"; ULONG_PTR k, j = 0; BYTE im[32], q[512]; DWORD n = 0; for (int i = 0; i < 32; i++) im[i] = i; bool rsa = !wcscmp(alg, L"RSA"); struct { LPCWSTR a; } pad = {L"SHA256"}; void *pp = rsa ? &pad : NULL; DWORD fl = rsa ? 2 : 0;
+    BENE(cr(p, &k, alg, nome, 0, 0x80)); BENE(fi(k, 0)); BENE(fr(k, pp, im, 32, q, 512, &n, fl)); BENE(li(k)); LONG h = ap(p, &j, nome, 0, 0); printf("     %ls: firma di %lu byte, riaperta %08lx\n", alg, (unsigned long)n, (long)h); SERVE(!h);
+    BENE(ve(j, pp, im, 32, q, n, fl)); im[0] ^= 1; SERVE(ve(j, pp, im, 32, q, n, fl)); im[0] ^= 1; BENE(fr(j, pp, im, 32, q, 512, &n, fl)); BENE(ve(j, pp, im, 32, q, n, fl));
+    SERVE(cr(p, &k, alg, nome, 0, 0) == (LONG)0x8009000F); BENE(ca(j, 0)); SERVE(ap(p, &j, nome, 0, 0) == (LONG)0x80090016); return 0;
+}
+static int t_chiavi() { auto o = FN(LONG (WINAPI *)(ULONG_PTR *, LPCWSTR, DWORD), "ncrypt", "NCryptOpenStorageProvider"); ULONG_PTR p; BENE(o(&p, L"Microsoft Software Key Storage Provider", 0)); return chiave(L"RSA", p) || chiave(L"ECDSA_P256", p); }
+static int t_segreto() {
+    auto cr = FN(LONG (WINAPI *)(LPCWSTR, DWORD, void **), "ncrypt", "NCryptCreateProtectionDescriptor"); auto ch = FN(LONG (WINAPI *)(void *), "ncrypt", "NCryptCloseProtectionDescriptor");
+    auto pr = FN(LONG (WINAPI *)(void *, DWORD, const BYTE *, ULONG, void *, HWND, BYTE **, ULONG *), "ncrypt", "NCryptProtectSecret"); auto sp = FN(LONG (WINAPI *)(void **, DWORD, const BYTE *, ULONG, void *, HWND, BYTE **, ULONG *), "ncrypt", "NCryptUnprotectSecret");
+    void *d, *e = NULL; BYTE *a = NULL, *b = NULL; ULONG n = 0, m = 0; SERVE(cr && ch && pr && sp); LONG no = cr(L"SID=S-1-5-21-1-2-3-513", 0, &d); BENE(cr(L"LOCAL=user", 0, &d)); BENE(pr(d, 0x40, (const BYTE *)"segreto", 8, NULL, NULL, &a, &n)); BENE(sp(&e, 0x40, a, n, NULL, NULL, &b, &m));
+    bool chiaro = false; for (ULONG i = 0; i + 7 <= n; i++) chiaro |= !memcmp(a + i, "segreto", 7); printf("     protetto in %lu byte, riletto «%s», gruppo di dominio %08lx\n", (unsigned long)n, (char *)b, (long)no);
+    SERVE(m == 8 && !memcmp(b, "segreto", 8) && !chiaro && e && no == (LONG)0x80090029); a[n - 5] ^= 1; BENE(ch(d)); BENE(ch(e)); LONG g = sp(NULL, 0, a, n, NULL, NULL, &b, &m); printf("     rovinato: %08lx\n", (long)g); return !FAILED(g);
+}
+
 static const struct { const char *n; int (*f)(); } prove[] = {
     {"29-sicurezza", t_sicurezza}, {"30-kerberos", t_kerberos},
     {"02-popup", t_popup}, {"03-filtro-com", t_filtro}, {"04-nome-corto", t_nomecorto}, {"05-licenze-oneste", t_licenze}, {"06-lingua", t_lingua}, {"07-certificati", t_certificati},
     {"08-browser", t_browser}, {"09-rete", t_rete}, {"10-disco", t_disco}, {"13-pacchetti", t_pacchetti}, {"14-accessibilita", t_accessibilita}, {"16-video", t_video}, {"18-msi", t_msi},
-    {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"23-firma", t_firma}, {"25-configurazione", t_configurazione}, {"26-analisi", t_analisi}, {"27-svuota", t_svuota}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},
+    {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"23-firma", t_firma}, {"25-configurazione", t_configurazione}, {"26-analisi", t_analisi}, {"27-svuota", t_svuota}, {"32-avvisi-licenza", t_avvisi}, {"33-attivita", t_attivita}, {"34-avvio-attivita", t_avvio}, {"35-fuoco", t_fuoco}, {"36-chiavi", t_chiavi}, {"36-segreto", t_segreto}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},
     {"12-present1", t_present1}, {"15-livelli", t_livelli}, {"15-lista", t_lista}, {"15-ombra", t_ombra}, {"21-sfumatura", t_sfumatura}, {"28-interi-gl41", t_interi} };
 
 int main(int argc, char **argv) {

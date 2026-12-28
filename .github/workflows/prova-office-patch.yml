@@ -38,7 +38,7 @@ jobs:
           mkdir uscita-prove; M=arrack/deps-office/mingw/bin
           for a in x86_64:64 i686:32; do
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o uscita-prove/prove${a#*:}.exe tools/office-patch/prove.cpp \
-              -ld3d11 -ldxgi -ld2d1 -ldxguid -luuid -lole32 -lcrypt32 -luser32 -ladvapi32
+              -ld3d11 -ldxgi -ld2d1 -ldxguid -luuid -lole32 -lcrypt32 -luser32 -ladvapi32 -loleaut32
           done
       - name: Pacchetto
         run: |

@@ -1,0 +1,42 @@
+Titolo:  35-user32-finestre-che-non-si-attivano
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Un clic su una finestra con WS_EX_NOACTIVATE (menu, barre e riquadri di Office) non le dà più il fuoco: chi scriveva lo perdeva.
+  La correzione sta in user32.dll, così non tocca win32u.so, che ha già altre correzioni.
+
+diff --git a/dlls/user32/defwnd.c b/dlls/user32/defwnd.c
+index fd45c7843ed52d580fc0fe4cb00c4cdd3325d3d1..9bd541e284e35ad675eed12c6bd23b02e8123236 100644
+--- a/dlls/user32/defwnd.c
++++ b/dlls/user32/defwnd.c
+@@ -128,6 +128,13 @@ LRESULT WINAPI DefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
+     }
+ 
+     default:
++        /* a click does not activate a window that asked never to be */
++        if (msg == WM_MOUSEACTIVATE && (GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_NOACTIVATE) &&
++            !(GetWindowLongW( hwnd, GWL_STYLE ) & WS_CHILD))
++        {
++            result = MA_NOACTIVATE;
++            break;
++        }
+         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, TRUE );
+         break;
+     }
+@@ -192,6 +199,13 @@ LRESULT WINAPI DefWindowProcW(
+     }
+ 
+     default:
++        /* a click does not activate a window that asked never to be */
++        if (msg == WM_MOUSEACTIVATE && (GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_NOACTIVATE) &&
++            !(GetWindowLongW( hwnd, GWL_STYLE ) & WS_CHILD))
++        {
++            result = MA_NOACTIVATE;
++            break;
++        }
+         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, FALSE );
+         break;
+     }

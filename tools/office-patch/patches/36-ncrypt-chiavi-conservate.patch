@@ -1,0 +1,495 @@
+Titolo:  36-ncrypt-chiavi-conservate
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Una chiave creata con un nome si conserva nel registro, protetta come fa CryptProtectData, e NCryptOpenKey la riapre; NCryptDeleteKey la
+  toglie. NCryptProtectSecret e NCryptUnprotectSecret proteggono per l'utente o per la macchina; per i gruppi di un dominio rispondono
+  «non disponibile». Prima le chiavi non si potevano riaprire e le altre funzioni chiudevano il programma.
+
+diff --git a/dlls/ncrypt/Makefile.in b/dlls/ncrypt/Makefile.in
+index 86e57733f61c88fbaa9f0f583a791ac1d8a4e1ee..7e02171768f2c3e3b451be38aceb96caad51be4d 100644
+--- a/dlls/ncrypt/Makefile.in
++++ b/dlls/ncrypt/Makefile.in
+@@ -1,6 +1,7 @@
+ IMPORTLIB = ncrypt
+ MODULE    = ncrypt.dll
+-IMPORTS   = bcrypt
++IMPORTS   = bcrypt advapi32
++DELAYIMPORTS = crypt32
+ 
+ SOURCES = \
+ 	main.c
+diff --git a/dlls/ncrypt/main.c b/dlls/ncrypt/main.c
+index fbe8f83d73bcc9deca77f48bdd14096ee3049871..9a670a752bd90bf9313309169145da8566a6a6ee 100644
+--- a/dlls/ncrypt/main.c
++++ b/dlls/ncrypt/main.c
+@@ -19,11 +19,14 @@
+  */
+ 
+ #include <stdarg.h>
++#include <stddef.h>
+ #include <stdlib.h>
+ 
+ #include "ntstatus.h"
+ #include "windef.h"
+ #include "winbase.h"
++#include "winreg.h"
++#include "wincrypt.h"
+ #include "ncrypt.h"
+ #include "bcrypt.h"
+ #include "wine/debug.h"
+@@ -69,6 +72,8 @@ struct key
+     struct object     obj;
+     enum algid        algid;
+     BCRYPT_KEY_HANDLE handle;
++    WCHAR            *name;     /* NULL unless the key is kept */
++    BOOL              machine;
+ };
+ 
+ struct provider
+@@ -250,6 +255,76 @@ static struct key *create_key_object(enum algid algid, NCRYPT_PROV_HANDLE provid
+     return key;
+ }
+ 
++/* Keys with a name are kept in the registry, one value each, protected as CryptProtectData does.
++ * Names may hold any character, so they are the names of values rather than of registry keys. */
++static const WCHAR stored_keys_path[] = L"Software\\Wine\\Crypto\\NCrypt";
++
++struct stored_key
++{
++    DWORD version;
++    DWORD export_policy;
++    DWORD usage;
++    DWORD blob_size;
++    BYTE  blob[1];
++};
++
++static HKEY stored_keys_root(BOOL machine)
++{
++    return machine ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER;
++}
++
++static BOOL stored_key_exists(const WCHAR *name, BOOL machine)
++{
++    return !RegGetValueW(stored_keys_root(machine), stored_keys_path, name, RRF_RT_REG_BINARY, NULL, NULL, NULL);
++}
++
++static DWORD get_dword_property(struct key *key, const WCHAR *name)
++{
++    struct object_property *property = get_object_property(&key->obj, name);
++    return property && property->value_size == sizeof(DWORD) ? *(DWORD *)property->value : 0;
++}
++
++static SECURITY_STATUS store_key(struct key *key)
++{
++    const WCHAR *type = key->algid == RSA ? BCRYPT_RSAFULLPRIVATE_BLOB : BCRYPT_ECCPRIVATE_BLOB;
++    struct stored_key *stored;
++    DATA_BLOB in, out;
++    NTSTATUS status;
++    ULONG size;
++    LSTATUS err;
++    HKEY hkey;
++
++    if ((status = BCryptExportKey(key->handle, NULL, type, NULL, 0, &size, 0))) return map_ntstatus(status);
++    in.cbData = offsetof(struct stored_key, blob[size]);
++    if (!(stored = calloc(1, in.cbData))) return NTE_NO_MEMORY;
++    stored->version = 1;
++    stored->export_policy = get_dword_property(key, NCRYPT_EXPORT_POLICY_PROPERTY);
++    stored->usage = get_dword_property(key, NCRYPT_KEY_USAGE_PROPERTY);
++    stored->blob_size = size;
++    if ((status = BCryptExportKey(key->handle, NULL, type, stored->blob, size, &size, 0)))
++    {
++        SecureZeroMemory(stored, in.cbData);
++        free(stored);
++        return map_ntstatus(status);
++    }
++
++    in.pbData = (BYTE *)stored;
++    err = CryptProtectData(&in, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN |
++                           (key->machine ? CRYPTPROTECT_LOCAL_MACHINE : 0), &out) ? 0 : GetLastError();
++    SecureZeroMemory(stored, in.cbData);
++    free(stored);
++    if (err) return HRESULT_FROM_WIN32(err);
++
++    if (!(err = RegCreateKeyExW(stored_keys_root(key->machine), stored_keys_path, 0, NULL, 0, KEY_SET_VALUE, NULL,
++                                &hkey, NULL)))
++    {
++        err = RegSetValueExW(hkey, key->name, 0, REG_BINARY, out.pbData, out.cbData);
++        RegCloseKey(hkey);
++    }
++    LocalFree(out.pbData);
++    return HRESULT_FROM_WIN32(err);
++}
++
+ SECURITY_STATUS WINAPI NCryptCreatePersistedKey(NCRYPT_PROV_HANDLE provider, NCRYPT_KEY_HANDLE *handle,
+                                                 const WCHAR *algid, const WCHAR *name, DWORD keyspec, DWORD flags)
+ {
+@@ -263,7 +338,8 @@ SECURITY_STATUS WINAPI NCryptCreatePersistedKey(NCRYPT_PROV_HANDLE provider, NCR
+ 
+     if (!provider) return NTE_INVALID_HANDLE;
+     if (!algid) return HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER);
+-    if (name) FIXME("Persistent keys are not supported\n");
++    if (name && !(flags & NCRYPT_OVERWRITE_KEY_FLAG) && stored_key_exists(name, !!(flags & NCRYPT_MACHINE_KEY_FLAG)))
++        return NTE_EXISTS;
+ 
+     if (!wcsicmp(algid, BCRYPT_RSA_ALGORITHM))
+     {
+@@ -302,6 +378,19 @@ SECURITY_STATUS WINAPI NCryptCreatePersistedKey(NCRYPT_PROV_HANDLE provider, NCR
+     }
+     set_object_property(&key->obj, NCRYPT_LENGTH_PROPERTY, (BYTE *)&bitlen, sizeof(bitlen));
+     set_object_property(&key->obj, BCRYPT_PUBLIC_KEY_LENGTH, (BYTE *)&bitlen, sizeof(bitlen));
++    if (name)
++    {
++        if (!(key->name = wcsdup(name)))
++        {
++            NCryptFreeObject((NCRYPT_HANDLE)key);
++            return NTE_NO_MEMORY;
++        }
++        key->machine = !!(flags & NCRYPT_MACHINE_KEY_FLAG);
++        set_object_property(&key->obj, NCRYPT_NAME_PROPERTY, (BYTE *)name, (wcslen(name) + 1) * sizeof(WCHAR));
++        set_object_property(&key->obj, NCRYPT_UNIQUE_NAME_PROPERTY, (BYTE *)name, (wcslen(name) + 1) * sizeof(WCHAR));
++        bitlen = flags & NCRYPT_MACHINE_KEY_FLAG;
++        set_object_property(&key->obj, NCRYPT_KEY_TYPE_PROPERTY, (BYTE *)&bitlen, sizeof(bitlen));
++    }
+ 
+     *handle = (NCRYPT_KEY_HANDLE)key;
+     return ERROR_SUCCESS;
+@@ -321,10 +410,20 @@ SECURITY_STATUS WINAPI NCryptDecrypt(NCRYPT_KEY_HANDLE handle, BYTE *input, DWOR
+     return map_ntstatus(status);
+ }
+ 
+-SECURITY_STATUS WINAPI NCryptDeleteKey(NCRYPT_KEY_HANDLE key, DWORD flags)
++SECURITY_STATUS WINAPI NCryptDeleteKey(NCRYPT_KEY_HANDLE handle, DWORD flags)
+ {
+-    FIXME("(%#Ix, %#lx): stub\n", key, flags);
+-    return NTE_NOT_SUPPORTED;
++    struct key *key = (struct key *)handle;
++    LSTATUS err;
++
++    TRACE("(%#Ix, %#lx)\n", handle, flags);
++
++    if (!key || key->obj.type != KEY) return NTE_INVALID_HANDLE;
++    if (flags & ~NCRYPT_SILENT_FLAG) return NTE_BAD_FLAGS;
++
++    if (key->name && (err = RegDeleteKeyValueW(stored_keys_root(key->machine), stored_keys_path, key->name)) &&
++        err != ERROR_FILE_NOT_FOUND)
++        return HRESULT_FROM_WIN32(err);
++    return NCryptFreeObject(handle);
+ }
+ 
+ SECURITY_STATUS WINAPI NCryptEncrypt(NCRYPT_KEY_HANDLE handle, BYTE *input, DWORD insize, void *padding, BYTE *output,
+@@ -387,7 +486,7 @@ SECURITY_STATUS WINAPI NCryptFinalizeKey(NCRYPT_KEY_HANDLE handle, DWORD flags)
+         return map_ntstatus(status);
+     }
+ 
+-    return ERROR_SUCCESS;
++    return key->name ? store_key(key) : ERROR_SUCCESS;
+ }
+ 
+ SECURITY_STATUS WINAPI NCryptFreeBuffer(PVOID buf)
+@@ -416,6 +515,7 @@ SECURITY_STATUS WINAPI NCryptFreeObject(NCRYPT_HANDLE handle)
+     {
+         struct key *key = (struct key *)object;
+         if ((ret = map_ntstatus( BCryptDestroyKey(key->handle) ))) return ret;
++        free(key->name);
+         break;
+     }
+     case PROVIDER:
+@@ -629,11 +729,62 @@ BOOL WINAPI NCryptIsKeyHandle(NCRYPT_KEY_HANDLE hKey)
+     return FALSE;
+ }
+ 
+-SECURITY_STATUS WINAPI NCryptOpenKey(NCRYPT_PROV_HANDLE provider, NCRYPT_KEY_HANDLE *key,
++SECURITY_STATUS WINAPI NCryptOpenKey(NCRYPT_PROV_HANDLE provider, NCRYPT_KEY_HANDLE *handle,
+                                      const WCHAR *name, DWORD keyspec, DWORD flags)
+ {
+-    FIXME("(%#Ix, %p, %s, %#lx, %#lx): stub\n", provider, key, wine_dbgstr_w(name), keyspec, flags);
+-    return NTE_NOT_SUPPORTED;
++    BOOL machine = !!(flags & NCRYPT_MACHINE_KEY_FLAG);
++    struct stored_key *stored;
++    DATA_BLOB in, out;
++    SECURITY_STATUS ret;
++    struct key *key;
++    DWORD size = 0;
++
++    TRACE("(%#Ix, %p, %s, %#lx, %#lx)\n", provider, handle, wine_dbgstr_w(name), keyspec, flags);
++
++    if (!provider) return NTE_INVALID_HANDLE;
++    if (!handle || !name) return HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER);
++
++    if (RegGetValueW(stored_keys_root(machine), stored_keys_path, name, RRF_RT_REG_BINARY, NULL, NULL, &size) || !size)
++        return NTE_BAD_KEYSET;
++    if (!(in.pbData = malloc(size))) return NTE_NO_MEMORY;
++    in.cbData = size;
++    if (RegGetValueW(stored_keys_root(machine), stored_keys_path, name, RRF_RT_REG_BINARY, NULL, in.pbData, &in.cbData) ||
++        !CryptUnprotectData(&in, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out))
++    {
++        WARN("key %s cannot be read\n", wine_dbgstr_w(name));
++        free(in.pbData);
++        return NTE_BAD_KEYSET;
++    }
++    free(in.pbData);
++
++    stored = (struct stored_key *)out.pbData;
++    if (out.cbData < offsetof(struct stored_key, blob[sizeof(BCRYPT_KEY_BLOB)]) || stored->version != 1 ||
++        stored->blob_size > out.cbData - offsetof(struct stored_key, blob))
++        ret = NTE_BAD_KEYSET;
++    else
++        ret = NCryptImportKey(provider, 0, ((BCRYPT_KEY_BLOB *)stored->blob)->Magic == BCRYPT_RSAFULLPRIVATE_MAGIC ?
++                              BCRYPT_RSAFULLPRIVATE_BLOB : BCRYPT_ECCPRIVATE_BLOB, NULL, handle, stored->blob,
++                              stored->blob_size, 0);
++    if (!ret)
++    {
++        key = (struct key *)*handle;
++        set_object_property(&key->obj, NCRYPT_EXPORT_POLICY_PROPERTY, (BYTE *)&stored->export_policy, sizeof(DWORD));
++        set_object_property(&key->obj, NCRYPT_KEY_USAGE_PROPERTY, (BYTE *)&stored->usage, sizeof(DWORD));
++        set_object_property(&key->obj, NCRYPT_NAME_PROPERTY, (BYTE *)name, (wcslen(name) + 1) * sizeof(WCHAR));
++        set_object_property(&key->obj, NCRYPT_UNIQUE_NAME_PROPERTY, (BYTE *)name, (wcslen(name) + 1) * sizeof(WCHAR));
++        size = flags & NCRYPT_MACHINE_KEY_FLAG;
++        set_object_property(&key->obj, NCRYPT_KEY_TYPE_PROPERTY, (BYTE *)&size, sizeof(size));
++        key->machine = machine;
++        if (!(key->name = wcsdup(name)))
++        {
++            NCryptFreeObject(*handle);
++            *handle = 0;
++            ret = NTE_NO_MEMORY;
++        }
++    }
++    SecureZeroMemory(out.pbData, out.cbData);
++    LocalFree(out.pbData);
++    return ret;
+ }
+ 
+ SECURITY_STATUS WINAPI NCryptOpenStorageProvider(NCRYPT_PROV_HANDLE *handle, const WCHAR *name, DWORD flags)
+@@ -697,3 +848,143 @@ SECURITY_STATUS WINAPI NCryptVerifySignature(NCRYPT_KEY_HANDLE handle, void *pad
+ 
+     return map_ntstatus(BCryptVerifySignature(key->handle, padding, hash, hash_size, signature, signature_size, flags));
+ }
++
++/* Secrets are protected as CryptProtectData does, for the user or for the machine.  Protecting them for the
++ * members of a group takes the keys a domain hands out, and there is no domain here. */
++struct NCRYPT_DESCRIPTOR
++{
++    DWORD magic;
++    BOOL  machine;
++    WCHAR rule[1];
++};
++
++#define DESCRIPTOR_MAGIC 0x43534544     /* DESC */
++
++struct protected_secret
++{
++    DWORD magic;
++    DWORD machine;
++};
++
++#define SECRET_MAGIC 0x31534e57         /* WNS1 */
++
++static void *alloc_result(const NCRYPT_ALLOC_PARA *para, SIZE_T size)
++{
++    return para && para->pfnAlloc ? para->pfnAlloc(size) : LocalAlloc(LMEM_FIXED, size);
++}
++
++static const WCHAR *descriptor_rule(BOOL machine)
++{
++    return machine ? L"LOCAL=machine" : L"LOCAL=user";
++}
++
++SECURITY_STATUS WINAPI NCryptCreateProtectionDescriptor(const WCHAR *rule, DWORD flags, NCRYPT_DESCRIPTOR_HANDLE *handle)
++{
++    NCRYPT_DESCRIPTOR_HANDLE descriptor;
++    BOOL machine;
++
++    TRACE("(%s, %#lx, %p)\n", wine_dbgstr_w(rule), flags, handle);
++
++    if (!rule || !handle) return NTE_INVALID_PARAMETER;
++    machine = !wcsicmp(rule, L"LOCAL=machine");
++    if (!machine && wcsicmp(rule, L"LOCAL=user") && wcsicmp(rule, L"LOCAL=logon"))
++    {
++        FIXME("rule %s is not supported\n", wine_dbgstr_w(rule));
++        return NTE_NOT_SUPPORTED;
++    }
++
++    if (!(descriptor = malloc(offsetof(struct NCRYPT_DESCRIPTOR, rule[wcslen(rule) + 1])))) return NTE_NO_MEMORY;
++    descriptor->magic = DESCRIPTOR_MAGIC;
++    descriptor->machine = machine;
++    wcscpy(descriptor->rule, rule);
++    *handle = descriptor;
++    return ERROR_SUCCESS;
++}
++
++SECURITY_STATUS WINAPI NCryptCloseProtectionDescriptor(NCRYPT_DESCRIPTOR_HANDLE handle)
++{
++    TRACE("(%p)\n", handle);
++
++    if (!handle || handle->magic != DESCRIPTOR_MAGIC) return NTE_INVALID_HANDLE;
++    handle->magic = 0;
++    free(handle);
++    return ERROR_SUCCESS;
++}
++
++SECURITY_STATUS WINAPI NCryptGetProtectionDescriptorInfo(NCRYPT_DESCRIPTOR_HANDLE handle, const NCRYPT_ALLOC_PARA *para,
++                                                         DWORD type, void **info)
++{
++    TRACE("(%p, %p, %#lx, %p)\n", handle, para, type, info);
++
++    if (!handle || handle->magic != DESCRIPTOR_MAGIC) return NTE_INVALID_HANDLE;
++    if (!info) return NTE_INVALID_PARAMETER;
++    if (type != NCRYPT_PROTECTION_INFO_TYPE_DESCRIPTOR_STRING) return NTE_NOT_SUPPORTED;
++    if (!(*info = alloc_result(para, (wcslen(handle->rule) + 1) * sizeof(WCHAR)))) return NTE_NO_MEMORY;
++    wcscpy(*info, handle->rule);
++    return ERROR_SUCCESS;
++}
++
++SECURITY_STATUS WINAPI NCryptProtectSecret(NCRYPT_DESCRIPTOR_HANDLE handle, DWORD flags, const BYTE *data, ULONG size,
++                                           const NCRYPT_ALLOC_PARA *para, HWND hwnd, BYTE **blob, ULONG *blob_size)
++{
++    struct protected_secret *secret;
++    DATA_BLOB in, out;
++
++    TRACE("(%p, %#lx, %p, %lu, %p, %p, %p, %p)\n", handle, flags, data, size, para, hwnd, blob, blob_size);
++
++    if (!handle || handle->magic != DESCRIPTOR_MAGIC) return NTE_INVALID_HANDLE;
++    if (!data || !size || !blob || !blob_size) return NTE_INVALID_PARAMETER;
++    if (flags & ~NCRYPT_SILENT_FLAG) return NTE_BAD_FLAGS;
++
++    in.pbData = (BYTE *)data;
++    in.cbData = size;
++    if (!CryptProtectData(&in, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN |
++                          (handle->machine ? CRYPTPROTECT_LOCAL_MACHINE : 0), &out))
++        return HRESULT_FROM_WIN32(GetLastError());
++
++    if (!(secret = alloc_result(para, sizeof(*secret) + out.cbData)))
++    {
++        LocalFree(out.pbData);
++        return NTE_NO_MEMORY;
++    }
++    secret->magic = SECRET_MAGIC;
++    secret->machine = handle->machine;
++    memcpy(secret + 1, out.pbData, out.cbData);
++    *blob = (BYTE *)secret;
++    *blob_size = sizeof(*secret) + out.cbData;
++    LocalFree(out.pbData);
++    return ERROR_SUCCESS;
++}
++
++SECURITY_STATUS WINAPI NCryptUnprotectSecret(NCRYPT_DESCRIPTOR_HANDLE *handle, DWORD flags, const BYTE *blob, ULONG blob_size,
++                                             const NCRYPT_ALLOC_PARA *para, HWND hwnd, BYTE **data, ULONG *size)
++{
++    const struct protected_secret *secret = (const struct protected_secret *)blob;
++    SECURITY_STATUS ret = ERROR_SUCCESS;
++    DATA_BLOB in, out;
++
++    TRACE("(%p, %#lx, %p, %lu, %p, %p, %p, %p)\n", handle, flags, blob, blob_size, para, hwnd, data, size);
++
++    if (handle) *handle = NULL;
++    if (!blob || !blob_size) return NTE_INVALID_PARAMETER;
++    if (flags & ~(NCRYPT_SILENT_FLAG | NCRYPT_UNPROTECT_NO_DECRYPT)) return NTE_BAD_FLAGS;
++    if (blob_size <= sizeof(*secret) || secret->magic != SECRET_MAGIC) return NTE_BAD_DATA;
++
++    if (!(flags & NCRYPT_UNPROTECT_NO_DECRYPT))
++    {
++        if (!data || !size) return NTE_INVALID_PARAMETER;
++        in.pbData = (BYTE *)(secret + 1);
++        in.cbData = blob_size - sizeof(*secret);
++        if (!CryptUnprotectData(&in, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out)) return NTE_BAD_DATA;
++        if ((*data = alloc_result(para, out.cbData)))
++        {
++            memcpy(*data, out.pbData, out.cbData);
++            *size = out.cbData;
++        }
++        else ret = NTE_NO_MEMORY;
++        SecureZeroMemory(out.pbData, out.cbData);
++        LocalFree(out.pbData);
++    }
++    if (!ret && handle) ret = NCryptCreateProtectionDescriptor(descriptor_rule(secret->machine), 0, handle);
++    return ret;
++}
+diff --git a/dlls/ncrypt/ncrypt.spec b/dlls/ncrypt/ncrypt.spec
+index 0a362aa694ec0db54f8157963a4d46476cf01ef2..9277dc79a963f22a74e8fe6581e56c4510ebf1ba 100644
+--- a/dlls/ncrypt/ncrypt.spec
++++ b/dlls/ncrypt/ncrypt.spec
+@@ -58,10 +58,10 @@
+ @ stub GetKeyStorageInterface
+ @ stub GetSChannelInterface
+ @ stub NCryptCloseKeyProtector
+-@ stub NCryptCloseProtectionDescriptor
++@ stdcall NCryptCloseProtectionDescriptor(ptr)
+ @ stub NCryptCreateClaim
+ @ stdcall NCryptCreatePersistedKey(long ptr wstr wstr long long)
+-@ stub NCryptCreateProtectionDescriptor
++@ stdcall NCryptCreateProtectionDescriptor(wstr long ptr)
+ @ stdcall NCryptDecrypt(long ptr long ptr ptr long ptr long)
+ @ stdcall NCryptDeleteKey(long long)
+ @ stub NCryptDeriveKey
+@@ -75,7 +75,7 @@
+ @ stdcall NCryptFreeBuffer(ptr)
+ @ stdcall NCryptFreeObject(long)
+ @ stdcall NCryptGetProperty(ptr wstr ptr long ptr long)
+-@ stub NCryptGetProtectionDescriptorInfo
++@ stdcall NCryptGetProtectionDescriptorInfo(ptr ptr long ptr)
+ @ stdcall NCryptImportKey(long long wstr ptr ptr ptr long long)
+ @ stdcall NCryptIsAlgSupported(long wstr long)
+ @ stdcall NCryptIsKeyHandle(long)
+@@ -85,7 +85,7 @@
+ @ stub NCryptOpenKeyProtector
+ @ stdcall NCryptOpenStorageProvider(ptr wstr long)
+ @ stub NCryptProtectKey
+-@ stub NCryptProtectSecret
++@ stdcall NCryptProtectSecret(ptr long ptr long ptr ptr ptr ptr)
+ @ stub NCryptQueryProtectionDescriptorName
+ @ stub NCryptRegisterProtectionDescriptorName
+ @ stub NCryptSecretAgreement
+@@ -99,7 +99,7 @@
+ @ stub NCryptStreamUpdate
+ @ stub NCryptTranslateHandle
+ @ stub NCryptUnprotectKey
+-@ stub NCryptUnprotectSecret
++@ stdcall NCryptUnprotectSecret(ptr long ptr long ptr ptr ptr ptr)
+ @ stub NCryptVerifyClaim
+ @ stdcall NCryptVerifySignature(ptr ptr ptr long ptr long long)
+ @ stub SslChangeNotify
+diff --git a/include/ncrypt.h b/include/ncrypt.h
+index 8a8f0f5a469cf2532d0be73e49a176b5bb93c0eb..32e17de6c09432c393c3497b30354ccfc28eaabd 100644
+--- a/include/ncrypt.h
++++ b/include/ncrypt.h
+@@ -107,6 +107,7 @@ typedef ULONG_PTR NCRYPT_SECRET_HANDLE;
+ 
+ #define NCRYPT_MACHINE_KEY_FLAG     0x00000020
+ #define NCRYPT_SILENT_FLAG          0x00000040
++#define NCRYPT_OVERWRITE_KEY_FLAG   0x00000080
+ 
+ #define NCRYPT_NO_PADDING_FLAG 0x00000001
+ #define NCRYPT_PAD_PKCS1_FLAG  0x00000002
+@@ -158,6 +159,28 @@ typedef ULONG_PTR NCRYPT_SECRET_HANDLE;
+ #define NCRYPT_SCARD_PIN_ID                     L"SmartCardPinId"
+ #define NCRYPT_SCARD_PIN_INFO                   L"SmartCardPinInfo"
+ 
++typedef void * (WINAPI *PFN_NCRYPT_ALLOC)(SIZE_T);
++typedef void (WINAPI *PFN_NCRYPT_FREE)(void *);
++
++typedef struct NCRYPT_ALLOC_PARA {
++    DWORD cbSize;
++    PFN_NCRYPT_ALLOC pfnAlloc;
++    PFN_NCRYPT_FREE pfnFree;
++} NCRYPT_ALLOC_PARA;
++
++struct NCRYPT_DESCRIPTOR;
++typedef struct NCRYPT_DESCRIPTOR *NCRYPT_DESCRIPTOR_HANDLE;
++
++#define NCRYPT_PROTECTION_INFO_TYPE_DESCRIPTOR_STRING   0x00000001
++#define NCRYPT_UNPROTECT_NO_DECRYPT                     0x00000001
++
++SECURITY_STATUS WINAPI NCryptCloseProtectionDescriptor(NCRYPT_DESCRIPTOR_HANDLE);
++SECURITY_STATUS WINAPI NCryptCreateProtectionDescriptor(const WCHAR *, DWORD, NCRYPT_DESCRIPTOR_HANDLE *);
++SECURITY_STATUS WINAPI NCryptGetProtectionDescriptorInfo(NCRYPT_DESCRIPTOR_HANDLE, const NCRYPT_ALLOC_PARA *, DWORD, void **);
++SECURITY_STATUS WINAPI NCryptProtectSecret(NCRYPT_DESCRIPTOR_HANDLE, DWORD, const BYTE *, ULONG, const NCRYPT_ALLOC_PARA *,
++                                           HWND, BYTE **, ULONG *);
++SECURITY_STATUS WINAPI NCryptUnprotectSecret(NCRYPT_DESCRIPTOR_HANDLE *, DWORD, const BYTE *, ULONG, const NCRYPT_ALLOC_PARA *,
++                                             HWND, BYTE **, ULONG *);
+ SECURITY_STATUS WINAPI NCryptCreatePersistedKey(NCRYPT_PROV_HANDLE, NCRYPT_KEY_HANDLE *, const WCHAR *, const WCHAR *,
+                                                 DWORD, DWORD);
+ SECURITY_STATUS WINAPI NCryptDecrypt(NCRYPT_KEY_HANDLE, BYTE *, DWORD, void *, BYTE *, DWORD, DWORD *, DWORD);
