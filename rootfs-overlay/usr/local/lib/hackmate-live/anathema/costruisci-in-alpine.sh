@@ -153,10 +153,8 @@ disco_libero() {  # settori liberi fra la fine della partizione 2 e l'ultimo usa
 	[ -n "$fine" ] || { echo 0; return; }
 	echo $(($(gpt_ultimo "$1") - fine))
 }
-servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenitore, nel volume M27 (con apfs-edit)
-	local dev=$1 qui am= dove= n r d ops=()
-	qui=$(cd "$(dirname "$0")" && pwd)/disco-intero
-	[ -f "$qui/allarga-disco.sh" ] && [ -f "$qui/org.hackmate.allarga-disco.plist" ] || { echo "manca $qui"; return 1; }
+volume_m27() {  # volume_m27 DISCO: l'attrezzo che scrive nel volume di macOS (am) e la partizione dove sta M27 (dove)
+	local dev=$1 n r; am= dove=
 	for r in "$W/metal/anathema-media" "$W/kci/src/target/release/anathema-media" "$SRC/target/release/anathema-media"; do
 		[ -x "$r" ] && { am=$r; break; }
 	done
@@ -166,6 +164,51 @@ servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenito
 		if printf '%s' "$r" | grep -q editable && printf '%s' "$r" | grep -q M27; then dove=$dev@p$n; break; fi
 	done
 	[ -n "$dove" ] || { echo "volume M27 non trovato"; return 1; }
+}
+# Aggiunte al sistema installato: AGGANCIO per tutto quello che la live vuole mettere nel macOS appena scritto.
+#   anathema/nel-disco/NOME/radice/...   una cartella pronta: ogni file va allo stesso percorso nel volume M27
+#   HML_NEL_DISCO="NOME ..."             quali mettere (nomi con a-z 0-9 e -); vuoto = nessuna, il disco resta come prima
+# Proprietario root:wheel (0:0), permessi 755 per le cartelle, i file eseguibili e i .sh, 644 per gli altri. Solo in
+# /usr/local, /Library/LaunchDaemons, LaunchAgents, Application Support e Logs: niente file di sistema né /System, quindi
+# la lista di fiducia di AnathemaAMFI e il volume di sistema restano com'erano. Servizi e script fatti girare dai programmi
+# di macOS (/bin/bash) sono provati (disco-intero); un programma nostro compilato non è in quella lista e va provato a
+# parte. Se non riesce macOS parte lo stesso; che cosa è andato a posto sta in m27/scritto.txt (aggiunte=).
+nel_disco_ammesso() {  # il percorso è fra quelli dove si può scrivere?
+	case /$1/ in
+	*/../*|*/./*|*//*) return 1 ;;
+	/usr/|/usr/local/*|/Library/|/Library/LaunchDaemons/*|/Library/LaunchAgents/*|"/Library/Application Support/"*|/Library/Logs/*) ;;
+	*) return 1 ;;
+	esac
+}
+nel_disco() {  # nel_disco DISCO NOME: la cartella nel-disco/NOME/radice nel volume M27 (con apfs-edit)
+	local dev=$1 nome=$2 base am dove f modo ops=() file=()
+	case $nome in ''|*[!a-z0-9-]*) echo "nome non valido: $nome"; return 1 ;; esac
+	base=$(cd "$(dirname "$0")" && pwd)/nel-disco/$nome/radice
+	[ -d "$base" ] || { echo "manca $base"; return 1; }
+	[ -z "$(find "$base" ! -type d ! -type f)" ] || { echo "$nome: solo cartelle e file normali"; return 1; }
+	volume_m27 "$dev" || return 1
+	while IFS= read -r f; do
+		[ -n "$f" ] || continue
+		nel_disco_ammesso "$f" || { echo "$nome: /$f non è fra le cartelle ammesse"; return 1; }
+		if [ -d "$base/$f" ]; then
+			"$am" apfs-edit "$dove" --volume M27 stat "/$f" >/dev/null 2>&1 || ops+=(mkdir "/$f" --mode 755 --owner 0:0)
+		else
+			modo=644; case $f in *.sh) modo=755 ;; *) [ ! -x "$base/$f" ] || modo=755 ;; esac
+			ops+=(put "/$f" --from "$base/$f" --mode $modo --owner 0:0); file+=("/$f")
+		fi
+	done <<<"$(cd "$base" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort)"     # prima le cartelle, poi il contenuto
+	[ ${#file[@]} -gt 0 ] || { echo "$nome: cartella vuota"; return 1; }
+	"$am" apfs-edit "$dove" --volume M27 "${ops[@]}" | tail -n 3 || return 1
+	for f in "${file[@]}"; do
+		"$am" apfs-edit "$dove" --volume M27 stat "$f" >/dev/null 2>&1 || { echo "$f non è nel volume"; return 1; }
+	done
+	sync; echo "$nome: ${#file[@]} file nel volume M27 ($dove)"
+}
+servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenitore, nel volume M27 (con apfs-edit)
+	local dev=$1 qui am dove r d ops=()
+	qui=$(cd "$(dirname "$0")" && pwd)/disco-intero
+	[ -f "$qui/allarga-disco.sh" ] && [ -f "$qui/org.hackmate.allarga-disco.plist" ] || { echo "manca $qui"; return 1; }
+	volume_m27 "$dev" || return 1
 	for d in /usr/local /usr/local/hackmate /Library/LaunchDaemons /Library/Logs /Library/Logs/HackMate; do
 		"$am" apfs-edit "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || ops+=(mkdir "$d" --mode 755 --owner 0:0)
 	done
@@ -461,6 +504,12 @@ if [ "$FASE" = scrivi ]; then
 	if [ "${HML_DISCO_INTERO:-1}" != 0 ]; then
 		passo usb-disco-intero disco_intero "$DEV" || echo "disco intero non preparato: macOS parte con circa 36 GB"
 	fi
+	# le aggiunte della live al sistema installato (HML_NEL_DISCO, vedi nel_disco)
+	aggiunte=
+	for nome in ${HML_NEL_DISCO:-}; do
+		if passo "usb-aggiunta-$nome" nel_disco "$DEV" "$nome"; then aggiunte="$aggiunte${aggiunte:+,}$nome"
+		else echo "«$nome» non messo nel disco: macOS parte lo stesso, senza"; fi
+	done
 	# su un disco interno (SSD, NVMe, SATA) anche una voce nel menu di avvio del PC; una chiavetta USB si avvia comunque
 	# dalla voce UEFI del disco. Se non si riesce, il disco resta avviabile dal menu di avvio del firmware.
 	if [ "$(lsblk -dno TRAN "$DEV" 2>/dev/null | tr -d ' ')" != usb ] && [ -d /sys/firmware/efi ]; then
@@ -475,7 +524,7 @@ if [ "$FASE" = scrivi ]; then
 		fi
 	fi
 	# che cosa c'è davvero su questo disco: la guida lo dice alla fine (hmlanathema.written_drivers)
-	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; } >"$M/scritto.txt"
+	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; } >"$M/scritto.txt"
 	log "fatto: disco scritto su $DEV"
 	exit 0
 fi

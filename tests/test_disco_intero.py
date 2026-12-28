@@ -127,6 +127,81 @@ class DiscoIntero(unittest.TestCase):
         self.assertIn("|| echo", scrivi[scrivi.index("passo usb-disco-intero"):], "a failure does not stop the install")
 
 
+@unittest.skipUnless(shutil.which("bash"), "needs bash")
+class NelDisco(unittest.TestCase):
+    """HML_NEL_DISCO: a ready folder of the live copied into the installed macOS (nel_disco in «scrivi»)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="hml-nel-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        (self.tmp / "w/metal").mkdir(parents=True)
+        (self.tmp / "vol/Library/LaunchDaemons").mkdir(parents=True)
+        (self.tmp / "vol/usr/local").mkdir(parents=True)
+        # fake anathema-media: the M27 volume is the folder vol; --from must be a real file, the parent folder must exist
+        am = self.tmp / "w/metal/anathema-media"
+        am.write_bytes(b"""#!/bin/bash
+q=$(cd "$(dirname "$0")/../.." && pwd); echo "$*" >>"$q/chiamate"; shift
+case $1 in *@p2) ;; *) exit 1 ;; esac
+shift; [ $# -gt 0 ] || { echo "volume M27 (editable)"; exit 0; }
+shift 2
+while [ $# -gt 0 ]; do case $1 in
+stat) [ -e "$q/vol$2" ]; exit ;;
+mkdir) mkdir "$q/vol$2" || exit 1; shift 6 ;;
+put) cp "$4" "$q/vol$2" || exit 1; shift 8 ;;
+*) exit 9 ;;
+esac; done
+""")
+        am.chmod(0o755)
+
+    def put(self, path: str, text: str = "x", mode: int = 0o644, name: str = "prova") -> None:
+        f = self.tmp / "hml/nel-disco" / name / "radice" / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        f.chmod(mode)
+
+    def esegui(self, name: str = "prova") -> subprocess.CompletedProcess:
+        (self.tmp / "hml").mkdir(exist_ok=True)
+        (self.tmp / "hml/x.sh").write_bytes(
+            f'set -euo pipefail; W=w; SRC=w/src\n{funzioni()}\nnel_disco disco "$1"\n'.encode())
+        return subprocess.run(["bash", "hml/x.sh", name], cwd=self.tmp, capture_output=True, text=True, encoding="utf-8")
+
+    def test_the_folder_goes_into_the_volume(self):
+        self.put("usr/local/hackmate/assistenza/avvia.sh", "#!/bin/sh")
+        self.put("usr/local/hackmate/assistenza/con spazio.txt", "ciao")
+        self.put("Library/LaunchDaemons/org.hackmate.prova.plist", "<plist/>")
+        out = self.esegui()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("prova: 3 file nel volume M27 (disco@p2)", out.stdout)
+        vol = self.tmp / "vol"
+        self.assertEqual((vol / "usr/local/hackmate/assistenza/con spazio.txt").read_text(), "ciao")
+        self.assertTrue((vol / "Library/LaunchDaemons/org.hackmate.prova.plist").is_file())
+        calls = (self.tmp / "chiamate").read_text()
+        self.assertRegex(calls, r"put /usr/local/hackmate/assistenza/avvia\.sh --from \S+ --mode 755 --owner 0:0")
+        self.assertRegex(calls, r"put /Library/LaunchDaemons/org\.hackmate\.prova\.plist --from \S+ --mode 644 --owner 0:0")
+        self.assertNotIn("mkdir /Library ", calls, "folders of macOS are left as they are")
+        out = self.esegui()
+        self.assertEqual(out.returncode, 0, "again on the same disk: " + out.stdout + out.stderr)
+
+    def test_system_places_and_bad_names_are_refused_before_writing(self):
+        for path in ("System/Library/x", "Library/Preferences/x.plist", "usr/bin/x", "private/etc/x"):
+            shutil.rmtree(self.tmp / "hml", True)
+            self.put("usr/local/ok")
+            self.put(path)
+            out = self.esegui()
+            self.assertNotEqual(out.returncode, 0, path)
+            self.assertIn("non è fra le cartelle ammesse", out.stdout)
+            self.assertNotIn(" put ", (self.tmp / "chiamate").read_text())
+        for name in ("../prova", "", "manca"):
+            self.assertNotEqual(self.esegui(name).returncode, 0, name)
+
+    def test_scrivi_adds_them_only_when_asked_and_goes_on_if_it_fails(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        scrivi = text[text.index('if [ "$FASE" = scrivi ]'):text.index("fatto: disco scritto su")]
+        self.assertLess(scrivi.index("usb-disco-intero disco_intero"), scrivi.index("${HML_NEL_DISCO:-}"))
+        self.assertIn('if passo "usb-aggiunta-$nome" nel_disco', scrivi)
+        self.assertIn('echo "aggiunte=$aggiunte"', scrivi)
+
+
 @unittest.skipUnless(shutil.which("sh"), "needs sh")
 class Servizio(unittest.TestCase):
     """allarga-disco.sh con un diskutil finto: allarga, riprova, si toglie."""
