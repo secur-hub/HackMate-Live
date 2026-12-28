@@ -194,10 +194,10 @@ class Fat:
     def _contents(self, first: int, size: int) -> bytes:
         if not size:
             return b""
-        chain, out = self.chain(first), []
-        if len(chain) != -(-size // self.cluster):
-            raise Rovinata("un file non è lungo quanto dice la sua voce")
-        for a, n in _runs(chain):
+        chain, out, need = self.chain(first), [], -(-size // self.cluster)
+        if len(chain) < need:
+            raise Rovinata("un file è più corto di quanto dice la sua voce")
+        for a, n in _runs(chain[:need]):        # un firmware può tenere da parte più posto di quello che serve
             for k in range(0, n * self.cluster, CHUNK):
                 out.append(self._read(self._at(a) + k, min(CHUNK, n * self.cluster - k)))
         return b"".join(out)[:size]
@@ -218,8 +218,8 @@ class Fat:
             chain = self.chain(first)
             if used.intersection(chain):
                 raise Rovinata("due file usano lo stesso posto")
-            if size is not None and len(chain) != -(-size // self.cluster):
-                raise Rovinata("un file non è lungo quanto dice la sua voce")
+            if size is not None and len(chain) < -(-size // self.cluster):
+                raise Rovinata("un file è più corto di quanto dice la sua voce")
             used.update(chain)
 
         take(self.root, None)

@@ -27,6 +27,7 @@ import struct
 import subprocess
 import sys
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape as xml
@@ -608,6 +609,17 @@ def _piano(dev: str) -> Piano:
         return prepara(fat, files, live, commit, hana.patch_mark(), _metal, lambda line: _installato().argomenti(line, ""))
 
 
+@contextmanager
+def _scrivi(dev: str):
+    """La partizione aperta per scrivere. Se si trova rovinata a questo punto può essere già cambiato qualcosa: è un errore di
+    scrittura, e che cosa è rimasto lo dice _dopo_errore()."""
+    try:
+        with Fat(dev, write=True) as fat:
+            yield fat
+    except Rovinata as exc:
+        raise OSError(str(exc)) from exc
+
+
 def _fai(d: dict, do) -> tuple[bool, str]:
     """Chiama do(dev) se il disco è ancora quello scelto e nessuno ci lavora; gli errori diventano una frase."""
     dev = d["dev"]
@@ -630,10 +642,12 @@ def _fai(d: dict, do) -> tuple[bool, str]:
                             "version together: macOS 27 stays as it was.")
         except Rovinata as exc:
             hs.log(f"aggiorna {dev}: {exc}")
-            return False, L("La partizione di avvio (EFI) di quel disco non è a posto: non la cambio. Prova F9 → «macOS 27 non "
-                            "parte?», che sa ripararla, poi riprova.",
-                            "That disk's boot partition (EFI) is not in order: I do not change it. Try F9 → \"macOS 27 does not "
-                            "start?\", which can repair it, then try again.")
+            return False, L("La partizione di avvio (EFI) di quel disco non è a posto: non la cambio e non ho scritto niente. "
+                            "Fai partire una volta macOS 27 (il suo caricatore ne sistema una parte) e riprova; se resta così, F9 → "
+                            "Modalità assistita.",
+                            "That disk's boot partition (EFI) is not in order: I do not change it and I wrote nothing. "
+                            "Start macOS 27 once (its loader puts part of it right) and try again; if it stays like this, F9 → "
+                            "Assisted mode.")
         except (OSError, subprocess.SubprocessError, ImportError) as exc:
             hs.log(f"aggiorna {dev}: {exc}")
             return False, L("Qualcosa è andato storto leggendo o scrivendo.", "Something went wrong while reading or writing.") + " " \
@@ -650,12 +664,14 @@ def _dopo_errore(dev: str) -> str:
             state = "normale"
         if state in ("normale", "tornata"):
             return L("macOS 27 su quel disco è com'era prima.", "macOS 27 on that disk is as it was before.")
+        if state == "confermata":
+            return L("Su quel disco resta la versione aggiornata.", "The updated version stays on that disk.")
     except (OSError, Rovinata, SenzaSpazio, Rifiuto) as exc:
         hs.log(f"aggiorna {dev}: {exc}")
-    return L("Alla prossima accensione il caricatore rimette da solo la versione di prima. Se non succede, la copia della "
-             "partizione è sulla chiavetta (comando hml-rimetti-efi nella shell).",
-             "At the next start the loader puts the previous version back by itself. If it does not, the partition's copy is on "
-             "the stick (command hml-rimetti-efi in the shell).")
+    return L("Se il cambio era cominciato, alla prossima accensione il caricatore rimette da solo la versione di prima. Se macOS "
+             "non parte, la copia della partizione fatta prima è sulla chiavetta (comando hml-rimetti-efi nella shell).",
+             "If the change had begun, at the next start the loader puts the previous version back by itself. If macOS does not "
+             "start, the copy of the partition made before is on the stick (command hml-rimetti-efi in the shell).")
 
 
 def anteprima(d: dict) -> tuple[bool, str]:
@@ -687,7 +703,7 @@ def aggiorna(d: dict, prova: bool = True) -> tuple[bool, str]:
                             "Before updating I save a whole copy of that partition on the stick, and I cannot: the complete "
                             "HackMate-Live stick is needed (the one with macOS 27 inside) with about 350 MB free. I wrote nothing on "
                             "that disk."))
-        with Fat(dev, write=True) as fat:
+        with _scrivi(dev) as fat:
             applica(fat, p, prova)
         hs.log(f"aggiorna {dev}: {p.previous} → {p.version}, {len(p.nuovi)} file, prova={prova}, copia {saved}")
         if not prova:
@@ -704,7 +720,7 @@ def aggiorna(d: dict, prova: bool = True) -> tuple[bool, str]:
 
 def tieni(d: dict) -> tuple[bool, str]:
     def do(dev: str) -> str:
-        with Fat(dev, write=True) as fat:
+        with _scrivi(dev) as fat:
             conferma(fat)
         hs.log(f"aggiorna {dev}: confermata")
         return L("Fatto: la versione nuova resta. Se più avanti dà problemi, da qui torni a quella di prima.",
@@ -714,7 +730,7 @@ def tieni(d: dict) -> tuple[bool, str]:
 
 def indietro(d: dict) -> tuple[bool, str]:
     def do(dev: str) -> str:
-        with Fat(dev, write=True) as fat:
+        with _scrivi(dev) as fat:
             cpus = [hana.args_cpus((fat.read(XARGS) or b"").decode("utf-8", "replace"))]
             torna(fat)
             cpus.append(hana.args_cpus((fat.read(XARGS) or b"").decode("utf-8", "replace")))

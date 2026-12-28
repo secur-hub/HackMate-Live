@@ -473,6 +473,16 @@ class Rifiuti(_Disco):
                 self.apri(do)
         self.assertEqual(before[1024:], self.dev.read_bytes()[1024:])
 
+    def test_room_kept_by_a_firmware_is_fine(self):
+        with Fat(str(self.dev), write=True) as fat:
+            last = fat.chain(fat.find(ag.XKC).first)[-1]
+            extra = fat._take(1)[0]
+            fat._set({extra: 0x0FFFFFFF, last: extra})
+        p = self.piano()
+        self.apri(lambda fat: ag.applica(fat, p))
+        self.assertNotEqual(self.apri(accendi), self.vecchi)
+        self.assertEqual(self.apri(accendi), self.vecchi)
+
     def test_a_partition_that_is_not_whole(self):
         p = self.piano()
         with Fat(str(self.dev), write=True) as fat:
@@ -600,7 +610,7 @@ class DallaGuida(_Disco):
                 finally:
                     Fat._write = real
                 self.assertFalse(ok)
-                self.assertIn("com'era prima" if back else "Alla prossima accensione", text)
+                self.assertIn("com'era prima" if back else "alla prossima accensione", text)
                 self.assertEqual(self.apri(accendi), self.vecchi)
 
     def test_nothing_private_in_the_log(self):
