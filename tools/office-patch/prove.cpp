@@ -9,6 +9,7 @@
 #include <exdisp.h>
 #include <shlguid.h>
 #include <wincrypt.h>
+#include <wintrust.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <d2d1_1.h>
@@ -52,13 +53,21 @@ static int t_nomecorto() {
     SERVE(w(h, L"PROVA~1.TMP") && a(h, "PROVA~2.TMP") && !w(h, NULL) && !w(INVALID_HANDLE_VALUE, L"X")); CloseHandle(h);
     return 0;
 }
+struct Stato { GUID sku; int stato; DWORD resto, giorni; HRESULT perche; ULONGLONG fine; };
+static bool non_attivo(void *h, GUID *id) {     // 24: una voce sola, stato 0 = non attivato, 0xC004F014 = nessuna chiave
+    UINT n = 0; Stato *s = NULL;
+    HRESULT r = FN(HRESULT (WINAPI *)(void *, GUID *, GUID *, LPCWSTR, UINT *, Stato **), "sppc", "SLGetLicensingStatusInformation")(h, id, NULL, NULL, &n, &s);
+    if (FAILED(r)) { printf("     stato della licenza: errore %08lx\n", (long)r); return false; }
+    printf("     stato della licenza: %u voci, stato %d, motivo %08lx\n", n, s ? s->stato : -1, s ? (long)s->perche : 0);
+    return n == 1 && s && s->stato == 0 && s->perche == (HRESULT)0xC004F014;
+}
 /* 05: niente risulta mai installato, attivo o genuino */
 static int t_licenze() {
     typedef void *H; H h = NULL; UINT n = 7; void *p = (void *)1; GUID id = {0x0ff1ce15,0xa989,0x479d,{0xaf,0x46,0xf2,0x75,0xc6,0x37,0x06,0x63}}, id2 = vuoto; DWORD dw = 0; int t = 0; BYTE b[4] = {0};
     auto apri = FN(HRESULT (WINAPI *)(H *), "sppc", "SLOpen"); SERVE(apri && apri(&h) == S_OK);
 #define L(nome, ...) FN(HRESULT (WINAPI *)(__VA_ARGS__), "sppc", nome)
 #define NEGA(e) do { HRESULT h_ = (e); if (SUCCEEDED(h_)) { printf("     riga %d: risposta non onesta %08lx\n", __LINE__, (long)h_); return 1; } } while (0)
-    NEGA(L("SLGetLicensingStatusInformation", H, GUID *, GUID *, LPCWSTR, UINT *, void **)(h, &id, NULL, NULL, &n, &p));
+    SERVE(non_attivo(h, &id));
     n = 7; NEGA(L("SLGetSLIDList", H, UINT, GUID *, UINT, UINT *, void **)(h, 0, &id, 1, &n, &p)); SERVE(n == 0 && !p);
     NEGA(L("SLGetInstalledProductKeyIds", H, GUID *, UINT *, void **)(h, &id, &n, &p)); SERVE(n == 0);
     NEGA(L("SLConsumeRight", H, GUID *, GUID *, LPCWSTR, void *)(h, &id, NULL, L"x", NULL));
@@ -74,8 +83,7 @@ static int t_licenze() {
     NEGA(L("SLSetAuthenticationData", H, UINT, BYTE *)(h, 4, b));
     NEGA(L("SLPersistRTSPayloadOverride", H, GUID *, GUID *, BYTE *, DWORD)(h, &id, &id, b, 4));
     SERVE(L("SLInstallLicense", H, UINT, BYTE *, GUID *)(h, 4, b, &id2) == S_OK);
-    NEGA(L("SLGetLicensingStatusInformation", H, GUID *, GUID *, LPCWSTR, UINT *, void **)(h, &id, NULL, NULL, &n, &p));
-    return 0;
+    SERVE(non_attivo(h, &id)); return 0;
 }
 /* 06: come fa Office, si intercetta RegOpenKeyExW/RegQueryValueExW di kernelbase e da lì si confrontano testi */
 static LONG giri;
@@ -173,7 +181,7 @@ static int t_msi() {
 }
 /* 19: un contenitore che, come quello di Office, non lascia leggere ciò che non è mai stato scritto */
 struct Memoria : ILockBytes {
-    BYTE *d, *s; ULONGLONG n = 0; LONG r = 1; int male = 0; enum { M = 1 << 20 };
+    BYTE *d, *s; ULONGLONG n = 0; LONG r = 1; int male = 0, svuotato = 0; enum { M = 1 << 20 };
     Memoria() { d = (BYTE *)calloc(M, 1); s = (BYTE *)calloc(M, 1); }
     HRESULT WINAPI QueryInterface(REFIID i, void **o) { if (i == iid_sconosciuto || i == __uuidof(ILockBytes)) { *o = this; AddRef(); return S_OK; } *o = NULL; return E_NOINTERFACE; }
     ULONG WINAPI AddRef() { return ++r; } ULONG WINAPI Release() { return --r; }
@@ -184,7 +192,7 @@ struct Memoria : ILockBytes {
     HRESULT WINAPI WriteAt(ULARGE_INTEGER o, const void *b, ULONG c, ULONG *l) {
         if (l) *l = 0; if (o.QuadPart + c > M) return STG_E_MEDIUMFULL; memcpy(d + o.QuadPart, b, c); memset(s + o.QuadPart, 1, c);
         if (o.QuadPart + c > n) n = o.QuadPart + c; if (l) *l = c; return S_OK; }
-    HRESULT WINAPI Flush() { return S_OK; } HRESULT WINAPI SetSize(ULARGE_INTEGER c) { if (c.QuadPart > M) return STG_E_MEDIUMFULL; n = c.QuadPart; return S_OK; }
+    HRESULT WINAPI Flush() { svuotato++; return S_OK; } HRESULT WINAPI SetSize(ULARGE_INTEGER c) { if (c.QuadPart > M) return STG_E_MEDIUMFULL; n = c.QuadPart; return S_OK; }
     HRESULT WINAPI LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) { return S_OK; } HRESULT WINAPI UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) { return S_OK; }
     HRESULT WINAPI Stat(STATSTG *t, DWORD) { memset(t, 0, sizeof(*t)); t->type = STGTY_LOCKBYTES; t->cbSize.QuadPart = n; t->grfMode = STGM_READWRITE; return S_OK; }
 };
@@ -197,6 +205,37 @@ static int t_documento() {
     if (SUCCEEDED(h)) h = g->OpenStream(L"grafico", NULL, md, 0, &f); if (SUCCEEDED(h)) h = f->Read(b, sizeof(b), &n);
     printf("     esito %08lx, letture di blocchi mai scritti %d\n", (long)h, m->male);
     return FAILED(h) || m->male || memcmp(a, b, sizeof(a));
+}
+/* 27: un file che non è un documento composto non va svuotato */
+static int t_svuota() {
+    Memoria *m = new Memoria; IStorage *g = NULL; ULARGE_INTEGER z; z.QuadPart = 0; static BYTE a[4096] = "PK"; m->WriteAt(z, a, sizeof(a), NULL);
+    HRESULT h = StgOpenStorageOnILockBytes(m, NULL, STGM_READWRITE | STGM_SHARE_EXCLUSIVE, NULL, 0, &g);
+    printf("     esito %08lx, svuotato %d volte\n", (long)h, m->svuotato); return SUCCEEDED(h) || m->svuotato;
+}
+/* 23: dopo la verifica il programma libera i suoi dati, poi chiude con dati nuovi */
+static int t_firma() {
+    GUID az = {0x00aac56b,0xcd44,0x11d0,{0x8c,0xc2,0x00,0xc0,0x4f,0xc2,0x95,0xee}}; DWORD v;
+    auto f = FN(LONG (WINAPI *)(HWND, GUID *, void *), "wintrust", "WinVerifyTrust"); SERVE(f);
+    WINTRUST_FILE_INFO fi; memset(&fi, 0, sizeof(fi)); fi.cbStruct = sizeof(fi); fi.pcwszFilePath = L"C:\\windows\\system32\\kernel32.dll";
+    BYTE *pag = (BYTE *)VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); WINTRUST_DATA *d = (WINTRUST_DATA *)pag; WINTRUST_FILE_INFO *df = (WINTRUST_FILE_INFO *)(pag + 2048);
+    *df = fi; d->cbStruct = sizeof(*d); d->dwUIChoice = 2; d->dwUnionChoice = 1; d->pFile = df; d->dwStateAction = 1;
+    LONG r = f((HWND)INVALID_HANDLE_VALUE, &az, d); WINTRUST_DATA c = *d; WINTRUST_FILE_INFO cf = *df; c.pFile = &cf; c.dwStateAction = 2;
+    printf("     verifica %08lx, stato %d\n", (long)r, c.hWVTStateData != NULL); SERVE(c.hWVTStateData); VirtualProtect(pag, 4096, PAGE_NOACCESS, &v);
+    f((HWND)INVALID_HANDLE_VALUE, &az, &c); return 0;
+}
+/* 25 */
+static int t_configurazione() {
+    BOOL b = FALSE; UINT32 n = 5, l = 5, p = 0;
+    auto o = FN(BOOL (WINAPI *)(BOOL *), "kernel32", "OOBEComplete"); auto f = FN(LONG (WINAPI *)(LPCWSTR, UINT32, UINT32 *, WCHAR **, UINT32 *, WCHAR *, UINT32 *), "kernel32", "FindPackagesByPackageFamily");
+    SERVE(o && f); SERVE(o(&b) && b); SERVE(!f(L"Microsoft.Prova_8wekyb3d8bbwe", 0x10, &n, NULL, &l, NULL, &p) && n == 0 && l == 0); return 0;
+}
+/* 26 */
+static int t_analisi() {
+    static const GUID iid2 = {0x101704ea,0xa7f9,0x46d2,{0xab,0x94,0x01,0x68,0x65,0xaf,0xdb,0x25}}; const WCHAR *n = L"Windows.System.Profile.AnalyticsInfo"; void *s, *f = NULL, *o = NULL, *m = NULL; UINT32 q = 9;
+    BENE(FN(HRESULT (WINAPI *)(int), "combase", "RoInitialize")(1)); BENE(FN(HRESULT (WINAPI *)(LPCWSTR, UINT, void **), "combase", "WindowsCreateString")(n, lstrlenW(n), &s));
+    BENE(FN(HRESULT (WINAPI *)(void *, const GUID *, void **), "combase", "RoGetActivationFactory")(s, &iid2, &f));
+    BENE((*(HRESULT (WINAPI ***)(void *, void *, void **))f)[6](f, NULL, &o)); SERVE(o); BENE((*(HRESULT (WINAPI ***)(void *, void **))o)[8](o, &m)); SERVE(m);
+    BENE((*(HRESULT (WINAPI ***)(void *, UINT32 *))m)[7](m, &q)); SERVE(q == 0); return 0;
 }
 /* 20 */
 static int t_xml() {
@@ -302,7 +341,7 @@ static int t_present1() {
 static const struct { const char *n; int (*f)(); } prove[] = {
     {"02-popup", t_popup}, {"03-filtro-com", t_filtro}, {"04-nome-corto", t_nomecorto}, {"05-licenze-oneste", t_licenze}, {"06-lingua", t_lingua}, {"07-certificati", t_certificati},
     {"08-browser", t_browser}, {"09-rete", t_rete}, {"10-disco", t_disco}, {"13-pacchetti", t_pacchetti}, {"14-accessibilita", t_accessibilita}, {"16-video", t_video}, {"18-msi", t_msi},
-    {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},
+    {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"23-firma", t_firma}, {"25-configurazione", t_configurazione}, {"26-analisi", t_analisi}, {"27-svuota", t_svuota}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},
     {"12-present1", t_present1}, {"15-livelli", t_livelli}, {"15-lista", t_lista}, {"15-ombra", t_ombra}, {"21-sfumatura", t_sfumatura} };
 
 int main(int argc, char **argv) {

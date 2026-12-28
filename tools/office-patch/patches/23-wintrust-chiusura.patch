@@ -1,0 +1,34 @@
+Titolo:  23-wintrust-chiusura
+Origine: https://github.com/Altars3668/wine-altars (06f43f8), altars-up/0027
+Autore:  AltarsCN (Altars3668), il progetto dichiara di averla scritta con l'aiuto di un'intelligenza artificiale
+Licenza: LGPL-2.1 o successiva (come Wine, testo in licenze/LGPL-2.1-office-fedora.txt)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Chiudendo una verifica di firma si usano i dati passati in quel momento, non quelli vecchi che il programma può aver già liberato: l'installazione di Office si chiudeva o restava bloccata qui.
+
+diff --git a/dlls/wintrust/wintrust_main.c b/dlls/wintrust/wintrust_main.c
+index a9b1587e5becaa8e31a1f060cf1038135e325b66..44a61277967cf064ba100e765b0877002e07a562 100644
+--- a/dlls/wintrust/wintrust_main.c
++++ b/dlls/wintrust/wintrust_main.c
+@@ -307,6 +307,20 @@ static LONG WINTRUST_DefaultClose(HWND hwnd, GUID *actionID,
+ 
+     if (provData)
+     {
++        /* Cleanup reaches back through pWintrustData -- SoftpubCleanup resets
++         * the file handle it opened, among other things -- and that pointer is
++         * still the WINTRUST_DATA the verify call was given.  A caller that
++         * verifies and then closes is free to have reused or freed that
++         * structure in between, and following the stale pointer writes into
++         * whatever now occupies the memory.  Measured: Office's Click-to-Run
++         * installer faults there, in SoftpubCleanup's
++         * pFile->hFile = INVALID_HANDLE_VALUE, and the install deadlocks
++         * behind the dead thread.
++         *
++         * The structure passed to close is the one the caller is vouching for,
++         * so point at that. */
++        provData->pWintrustData = data;
++
+         if (provData->psPfns->pfnCleanupPolicy)
+             err = provData->psPfns->pfnCleanupPolicy(provData);
+ 

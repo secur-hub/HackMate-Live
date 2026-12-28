@@ -1,0 +1,65 @@
+Titolo:  24-sppc-senza-licenza
+Origine: https://github.com/Altars3668/wine-altars (06f43f8), altars-up/0017, adattata
+Autore:  AltarsCN (Altars3668), il progetto dichiara di averla scritta con l'aiuto di un'intelligenza artificiale
+Licenza: LGPL-2.1 o successiva (come Wine, testo in licenze/LGPL-2.1-office-fedora.txt)
+Tipo:    risposta vuota, non fa il lavoro
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Alla domanda sullo stato della licenza risponde «non attivato, nessuna chiave», nella forma che usa Windows, invece di fallire.
+  Se la domanda fallisce, Office crede guasto il servizio licenze e si ferma; con «non attivato» propone il suo accesso.
+  Non attiva niente: lo stato è sempre SL_LICENSING_STATUS_UNLICENSED con SL_E_PKEY_NOT_INSTALLED.
+
+diff --git a/dlls/sppc/sppc.c b/dlls/sppc/sppc.c
+index 224389630826462cd76bed7708a7a247043a4276..674cdc0f2afa9b2abc9b94ba22d68085d2448055 100644
+--- a/dlls/sppc/sppc.c
++++ b/dlls/sppc/sppc.c
+@@ -33,9 +33,25 @@ WINE_DEFAULT_DEBUG_CHANNEL(slc);
+ HRESULT WINAPI SLGetLicensingStatusInformation(HSLC handle, const SLID *app, const SLID *product,
+                                                LPCWSTR name, UINT *count, SL_LICENSING_STATUS **status)
+ {
+-    FIXME("(%p %p %p %s %p %p) stub\n", handle, app, product, debugstr_w(name), count, status );
++    SL_LICENSING_STATUS *ret;
+ 
+-    return SL_E_RIGHT_NOT_CONSUMED;
++    /* There is no protection platform, no product key and no license: say so in the shape Windows uses,
++     * one entry marked "unlicensed". Failing the call instead reads as a broken licensing service, and
++     * Office stops there rather than offering its own sign-in. The caller frees the array with LocalFree. */
++    FIXME("(%p %p %p %s %p %p) reporting one unlicensed sku\n", handle, app, product,
++          debugstr_w(name), count, status );
++
++    if (!count || !status) return E_INVALIDARG;
++    if (!(ret = LocalAlloc( LMEM_FIXED | LMEM_ZEROINIT, sizeof(*ret) ))) return E_OUTOFMEMORY;
++
++    if (product) ret->SkuId = *product;
++    else if (app) ret->SkuId = *app;
++    ret->eStatus = SL_LICENSING_STATUS_UNLICENSED;
++    ret->hrReason = SL_E_PKEY_NOT_INSTALLED;
++
++    *status = ret;
++    *count = 1;
++    return S_OK;
+ }
+ 
+ HRESULT WINAPI SLOpen(HSLC *handle)
+@@ -177,7 +193,7 @@ HRESULT WINAPI SLLoadApplicationPolicies(const SLID *app, const SLID *product, D
+ {
+     FIXME("(%s, %s, %lx, %p) stub\n", wine_dbgstr_guid(app), wine_dbgstr_guid(product), flags, policy);
+     if (policy) *policy = NULL;
+-    return SL_E_VALUE_NOT_FOUND;
++    return SL_E_APPLICATION_POLICIES_MISSING;
+ }
+ 
+ HRESULT WINAPI SLUnloadApplicationPolicies(HANDLE policy, DWORD flags)
+diff --git a/include/slerror.h b/include/slerror.h
+index 4980a96e73d9f480879df1da4292891d86dadf5f..b297441b9e659485938db23a57758f9959158f03 100644
+--- a/include/slerror.h
++++ b/include/slerror.h
+@@ -22,6 +22,8 @@
+ #define SL_E_RIGHT_NOT_CONSUMED       0xC004F002
+ #define SL_E_VALUE_NOT_FOUND          0xC004F012
+ #define SL_E_RIGHT_NOT_GRANTED        0xC004F013
++#define SL_E_PKEY_NOT_INSTALLED       0xC004F014
+ #define SL_E_DATATYPE_MISMATCHED      0xC004F01E
++#define SL_E_APPLICATION_POLICIES_MISSING 0xC004F072
+ 
+ #endif /* __WINE_SLERROR_H */

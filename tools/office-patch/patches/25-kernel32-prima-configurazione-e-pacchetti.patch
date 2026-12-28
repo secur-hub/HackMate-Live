@@ -1,0 +1,103 @@
+Titolo:  25-kernel32-prima-configurazione-e-pacchetti
+Origine: https://github.com/Altars3668/wine-altars (06f43f8), altars-up/0013, parte kernel32 e kernelbase
+Autore:  AltarsCN (Altars3668), il progetto dichiara di averla scritta con l'aiuto di un'intelligenza artificiale
+Licenza: LGPL-2.1 o successiva (come Wine, testo in licenze/LGPL-2.1-office-fedora.txt)
+Tipo:    risposta vuota, non fa il lavoro
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  OOBEComplete dice che la prima configurazione di Windows è finita; FindPackagesByPackageFamily dice che non c'è nessun pacchetto dello Store. Mancavano e la chiamata chiudeva il programma.
+
+diff --git a/dlls/kernel32/kernel32.spec b/dlls/kernel32/kernel32.spec
+index 46f255fbbbde3ea3701e95031f1ee4e51da13540..813f311d6f5d8a37631f456b61a77e8b31eba9f8 100644
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -507,6 +507,7 @@
+ @ stdcall -import FindNextFileA(long ptr)
+ @ stdcall -import FindNextFileNameW(ptr ptr ptr)
+ @ stdcall -import FindNextFileW(long ptr)
++@ stdcall -import FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr)
+ @ stdcall -import FindNextStreamW(long ptr)
+ @ stdcall FindNextVolumeA(long ptr long)
+ @ stub FindNextVolumeMountPointA
+@@ -1146,6 +1147,7 @@
+ @ stub NotifyNLSUserCache
+ # @ stub NotifyUILanguageChange
+ # @ stub NumaVirtualQueryNode
++@ stdcall OOBEComplete(ptr)
+ @ stdcall OpenConsoleW(wstr long long long)
+ @ stub OpenDataFile
+ @ stdcall -import OpenEventA(long long str)
+diff --git a/dlls/kernel32/kernel_main.c b/dlls/kernel32/kernel_main.c
+index edf54e84b724f259a462a4638ee9b6ddbbb9af52..3f3f6cbd73ab6f13457af8afd5129e5ce5aa6ac2 100644
+--- a/dlls/kernel32/kernel_main.c
++++ b/dlls/kernel32/kernel_main.c
+@@ -223,3 +223,23 @@ HANDLE WINAPI CreateBoundaryDescriptorA(LPCSTR name, ULONG flags)
+     FIXME("%s, %#lx - stub\n", debugstr_a(name), flags);
+     return NULL;
+ }
++
++/***********************************************************************
++ *           OOBEComplete   (KERNEL32.@)
++ *
++ * Whether the out-of-box experience has finished. A Wine prefix is never in
++ * OOBE -- there is no first-run wizard to be part-way through -- so the answer
++ * is always yes. Office asks before deciding whether it may show UI.
++ */
++BOOL WINAPI OOBEComplete( BOOL *is_complete )
++{
++    TRACE( "%p\n", is_complete );
++
++    if (!is_complete)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    *is_complete = TRUE;
++    return TRUE;
++}
+diff --git a/dlls/kernelbase/kernelbase.spec b/dlls/kernelbase/kernelbase.spec
+index b4c1e9e0ae0c0d10227afaef7bce69a5410ad7c6..49d69121cae8b81b2c3928816d0fcb7bb62bfa67 100644
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -380,7 +380,7 @@
+ @ stdcall FindNextFileW(long ptr)
+ @ stdcall FindNextStreamW(long ptr)
+ @ stdcall FindNextVolumeW(long ptr long)
+-# @ stub FindPackagesByPackageFamily
++@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr)
+ @ stdcall FindResourceExW(long wstr wstr long)
+ @ stdcall FindResourceW(long wstr wstr)
+ @ stdcall FindStringOrdinal(long wstr long wstr long long)
+diff --git a/dlls/kernelbase/version.c b/dlls/kernelbase/version.c
+index 809577afcfc8154040a41825304d7775541e86f0..6010b98a52f8abcd4d9a73b41457c377902a0ba4 100644
+--- a/dlls/kernelbase/version.c
++++ b/dlls/kernelbase/version.c
+@@ -1575,6 +1575,28 @@ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackageFullName( UINT32 *length, W
+ }
+ 
+ 
++/***********************************************************************
++ *         FindPackagesByPackageFamily   (kernelbase.@)
++ *
++ * Wine has no MSIX/AppX package repository, so nothing matches any family.
++ * Answering "no packages" is what a machine with none installed reports, and
++ * callers handle it; leaving the export off entirely does not, because a delay
++ * import that cannot bind raises rather than returning an error.
++ */
++LONG WINAPI FindPackagesByPackageFamily( const WCHAR *family_name, UINT32 filters, UINT32 *count,
++                                         WCHAR **full_names, UINT32 *buffer_length, WCHAR *buffer,
++                                         UINT32 *properties )
++{
++    TRACE( "%s, %#x, %p, %p, %p, %p, %p\n", debugstr_w(family_name), filters, count,
++           full_names, buffer_length, buffer, properties );
++
++    if (!family_name || !count || !buffer_length) return ERROR_INVALID_PARAMETER;
++
++    *count = 0;
++    *buffer_length = 0;
++    return ERROR_SUCCESS;
++}
++
+ /***********************************************************************
+  *         GetCurrentPackageId   (kernelbase.@)
+  */

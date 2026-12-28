@@ -1,0 +1,101 @@
+Titolo:  27-ole32-non-svuotare-se-non-scritto
+Origine: https://github.com/Altars3668/wine-altars (06f43f8), altars-up/0064, adattata alla 19
+Autore:  AltarsCN (Altars3668), il progetto dichiara di averla scritta con l'aiuto di un'intelligenza artificiale
+Licenza: LGPL-2.1 o successiva (come Wine, testo in licenze/LGPL-2.1-office-fedora.txt)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Un documento aperto e mai modificato non viene più «svuotato»: Word perdeva i documenti di OneDrive e si chiudeva.
+
+diff --git a/dlls/ole32/storage32.c b/dlls/ole32/storage32.c
+index e9d87f036f8f2fc3fa07398536b78f99a61c2b79..1e1de95e880c751e6047d529310836c464f4f764 100644
+--- a/dlls/ole32/storage32.c
++++ b/dlls/ole32/storage32.c
+@@ -2933,6 +2933,7 @@ static HRESULT StorageImpl_WriteAt(StorageImpl* This,
+   const ULONG    size,
+   ULONG*         bytesWritten)
+ {
++    This->lockBytesDirty = TRUE;
+     return ILockBytes_WriteAt(This->lockBytes,offset,buffer,size,bytesWritten);
+ }
+ 
+@@ -4328,6 +4329,7 @@ static ULONG StorageImpl_GetNextFreeBigBlock(
+     static const BYTE zeroes[MAX_BIG_BLOCK_SIZE];
+     ULARGE_INTEGER pos = statstg.cbSize;
+ 
++    This->lockBytesDirty = TRUE;
+     ILockBytes_SetSize(This->lockBytes, neededSize);
+ 
+     /* Some ILockBytes implementations (e.g. the one in Office) don't support
+@@ -4674,6 +4676,7 @@ static HRESULT StorageImpl_Refresh(StorageImpl *This, BOOL new_object, BOOL crea
+ 
+     /* Discard any existing data. */
+     size.QuadPart = 0;
++    This->lockBytesDirty = TRUE;
+     ILockBytes_SetSize(This->lockBytes, size);
+ 
+     /*
+@@ -4706,6 +4709,7 @@ static HRESULT StorageImpl_Refresh(StorageImpl *This, BOOL new_object, BOOL crea
+      */
+     size.HighPart = 0;
+     size.LowPart  = This->bigBlockSize * 3;
++    This->lockBytesDirty = TRUE;
+     ILockBytes_SetSize(This->lockBytes, size);
+ 
+     /*
+@@ -5213,8 +5217,13 @@ static HRESULT StorageImpl_Flush(StorageBaseImpl *storage)
+     if (This->blockChainCache[i])
+       hr = BlockChainStream_Flush(This->blockChainCache[i]);
+ 
+-  if (SUCCEEDED(hr))
++  /* A storage that wrote nothing leaves its ILockBytes alone, as on Windows: some of them
++   * commit themselves on Flush. */
++  if (SUCCEEDED(hr) && This->lockBytesDirty)
++  {
+     hr = ILockBytes_Flush(This->lockBytes);
++    if (SUCCEEDED(hr)) This->lockBytesDirty = FALSE;
++  }
+ 
+   return hr;
+ }
+@@ -5359,6 +5368,7 @@ static HRESULT StorageImpl_Construct(
+    */
+   This->bigBlockSize   = sector_size;
+   This->smallBlockSize = DEF_SMALL_BLOCK_SIZE;
++  This->lockBytesDirty = FALSE;
+   if (hFile)
+     hr = FileLockBytesImpl_Construct(hFile, openFlags, pwcsName, &This->lockBytes);
+   else
+@@ -5391,6 +5401,10 @@ static HRESULT StorageImpl_Construct(
+   else
+   {
+     StorageImpl_Flush(&This->base);
++    /* Opened for writing in direct mode, it flushes its ILockBytes when released, whether or
++     * not it wrote anything. */
++    if (STGM_ACCESS_MODE(openFlags) != STGM_READ && !(openFlags & STGM_TRANSACTED))
++      This->lockBytesDirty = TRUE;
+     *result = This;
+   }
+ 
+@@ -9044,6 +9058,9 @@ HRESULT WINAPI StgOpenStorageOnILockBytes(
+ 
+   if (FAILED(hr))
+   {
++    /* As for a file, data that is not a storage is reported as such. */
++    if (hr == STG_E_INVALIDHEADER)
++      hr = STG_E_FILEALREADYEXISTS;
+     return hr;
+   }
+ 
+diff --git a/dlls/ole32/storage32.h b/dlls/ole32/storage32.h
+index dd4b89aceec69d98772039f04c281db0cc33ce11..203df1a8181bfd8bb209689d67d864851c56aa0e 100644
+--- a/dlls/ole32/storage32.h
++++ b/dlls/ole32/storage32.h
+@@ -414,6 +414,7 @@ struct StorageImpl
+   ULONG locks_supported;
+ 
+   ILockBytes* lockBytes;
++  BOOL lockBytesDirty; /* written to since it was last flushed */
+ 
+   ULONG locked_bytes[8];
+ };
