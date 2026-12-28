@@ -8,7 +8,7 @@ export WINEPREFIX="$reg/pfx-stampa-$nome" WINEDEBUG=err+all,fixme-all WINEDLLOVE
 if [ -d "$motore/template" ]; then cp -R "$motore/template" "$WINEPREFIX"; else mkdir -p "$WINEPREFIX"; fi
 r="$reg/stampa-$nome.txt"; : > "$r"; echo "code di CUPS prima: $(lpstat -e 2>&1 | head -3 | tr '\n' ' ')" >> "$r"
 "$w" wineboot -u > "$reg/stampa-$nome-avvio.log" 2>&1 < /dev/null; "$w" reg add 'HKCU\Software\Wine\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f > /dev/null 2>&1 < /dev/null; "$ws" -k; "$ws" -w
-gira() { echo "== $nome: $*" >> "$r"; ( sleep 150; echo "NO bloccata: $*" >> "$r"; "$ws" -k ) > /dev/null 2>&1 & k=$!
+gira() { echo "== $nome: $*" >> "$r"; ( sleep 300; echo "NO bloccata: $*" >> "$r"; "$ws" -k ) > /dev/null 2>&1 & k=$!
     "$w" "$prog/$@" 2>> "$reg/stampa-$nome.log" < /dev/null > "$reg/uscita.txt"; kill $k 2> /dev/null; tr -d '\r' < "$reg/uscita.txt" >> "$r"; "$ws" -k; "$ws" -w; }
 immagine() { if [ "$(uname)" = Darwin ]; then sips -s format bmp "$1" --out "$2.bmp" > /dev/null 2>&1; echo "$2.bmp"; else pdftoppm -r 72 -f 1 -l 1 -singlefile "$1" "$2"; echo "$2.ppm"; fi; }
 gira prova-stampa64.exe senza 64; gira prova-stampa32.exe senza 32

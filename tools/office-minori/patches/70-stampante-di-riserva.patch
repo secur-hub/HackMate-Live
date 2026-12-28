@@ -13,7 +13,7 @@ Che cosa fa:
   o dati già pronti per un'altra stampante, il lavoro fallisce con un errore vero e una finestra lo spiega: mai una stampa per finta.
 
 diff --git a/dlls/localspl/provider.c b/dlls/localspl/provider.c
-index e318736e09a543916142ac9b6f58d5fd19f8734b..dfc078868c3f52d6a291fc93fc8f45271e54bab5 100644
+index e318736e09a543916142ac9b6f58d5fd19f8734b..8cc7310fe3fbf0e19ae2a212808326c0ada3ddb5 100644
 --- a/dlls/localspl/provider.c
 +++ b/dlls/localspl/provider.c
 @@ -3522,6 +3522,14 @@ static DWORD WINAPI fpStartDocPrinter(HANDLE hprinter, DWORD level, BYTE *doc_in
@@ -31,6 +31,34 @@ index e318736e09a543916142ac9b6f58d5fd19f8734b..dfc078868c3f52d6a291fc93fc8f4527
      if (!datatype_valid)
      {
          pp = print_proc_load(printer->print_proc);
+@@ -3788,6 +3796,7 @@ static BOOL WINAPI fpScheduleJob(HANDLE hprinter, DWORD job_id)
+     const WCHAR *port_name, *port;
+     job_info_t *job;
+     printproc_t *pp;
++    DWORD error = 0;
+     HANDLE hpp;
+     HKEY hkey;
+ 
+@@ -3884,13 +3893,18 @@ static BOOL WINAPI fpScheduleJob(HANDLE hprinter, DWORD job_id)
+     swprintf(name, ARRAY_SIZE(name), L"%s, Job %d", printer->name, job->id);
+     ret = pp->print(hpp, name);
+     if (!ret)
+-        WARN("PrintDocumentOnPrintProcessor failed %ld\n", GetLastError());
++    {
++        error = GetLastError();
++        WARN("PrintDocumentOnPrintProcessor failed %ld\n", error);
++    }
+     pp->close(hpp);
+     print_proc_unload(pp);
+ 
+     if (!(printer->info->attributes & PRINTER_ATTRIBUTE_KEEPPRINTEDJOBS))
+         DeleteFileW(job->filename);
+     free_job(job);
++    /* what went wrong, not what cleaning up left behind */
++    if (!ret) SetLastError(error);
+ cleanup:
+     LeaveCriticalSection(&printer->info->jobs_cs);
+     return ret;
 diff --git a/dlls/wineps.drv/Makefile.in b/dlls/wineps.drv/Makefile.in
 index 0b3c5de212e300110e406845a02a57c9a7bc728d..a6324ed3821078bb5e459effc0c1cd61420a03f9 100644
 --- a/dlls/wineps.drv/Makefile.in
