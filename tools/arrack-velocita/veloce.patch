@@ -1,3 +1,70 @@
+diff --git a/dlls/dnsapi/libresolv.c b/dlls/dnsapi/libresolv.c
+index dd9b32d..c40f3a9 100644
+--- a/dlls/dnsapi/libresolv.c
++++ b/dlls/dnsapi/libresolv.c
+@@ -24,6 +24,12 @@
+ 
+ #include "config.h"
+ 
++#if defined(V_NOME) && defined(__APPLE__)
++#include <sys/socket.h>
++#include <net/if.h>
++#include <ifaddrs.h>
++#include <strings.h>
++#endif
+ #ifdef HAVE_RESOLV
+ #include <stdarg.h>
+ #include <string.h>
+@@ -325,6 +331,38 @@ static NTSTATUS resolv_query( void *args )
+     return ret;
+ }
+ 
++#if defined(V_NOME) && defined(__APPLE__)
++/* A name in .local is announced by this Mac itself. When mDNSResponder can't answer (no network, or a name that
++ * was changed), getaddrinfo() takes five seconds to give up, in every process that loads dnsapi. The answer
++ * would be the addresses of our own interfaces: read them. */
++static BOOL get_local_hostinfo( struct get_hostinfo_params *params )
++{
++    struct ifaddrs *list, *ifa;
++    size_t len = strlen( params->name );
++    BOOL have_ip6 = FALSE;
++
++    if (len <= 6 || strcasecmp( params->name + len - 6, ".local" )) return FALSE;
++    if (getifaddrs( &list )) return FALSE;
++    for (ifa = list; ifa; ifa = ifa->ifa_next)
++    {
++        if (!ifa->ifa_addr || !(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK)) continue;
++        if (ifa->ifa_addr->sa_family == AF_INET && !*params->ip4)
++            *params->ip4 = ((struct sockaddr_in *)ifa->ifa_addr)->sin_addr.s_addr;
++        else if (ifa->ifa_addr->sa_family == AF_INET6 && !have_ip6)
++        {
++            const struct in6_addr *addr = &((struct sockaddr_in6 *)ifa->ifa_addr)->sin6_addr;
++
++            if (IN6_IS_ADDR_LINKLOCAL( addr )) continue;
++            memcpy( params->ip6, addr->s6_addr, sizeof(*params->ip6) );
++            have_ip6 = TRUE;
++        }
++    }
++    freeifaddrs( list );
++    strcpy( params->cname, params->name );
++    return TRUE;
++}
++#endif
++
+ static NTSTATUS get_hostinfo( void *args )
+ {
+     struct addrinfo hints = { .ai_flags = AI_CANONNAME }, *result, *next;
+@@ -339,6 +377,10 @@ static NTSTATUS get_hostinfo( void *args )
+ 
+     if (gethostname( params->name, DNS_MAX_NAME_LENGTH )) return map_h_errno( h_errno );
+ 
++#if defined(V_NOME) && defined(__APPLE__)
++    if (get_local_hostinfo( params )) return ERROR_SUCCESS;
++#endif
++
+     if (!getaddrinfo( params->name, NULL, &hints, &result ))
+     {
+         if (result->ai_canonname) strcpy( params->cname, result->ai_canonname );
 diff --git a/dlls/ntdll/unix/darwin_msync.c b/dlls/ntdll/unix/darwin_msync.c
 index 11759ee..855f75a 100644
 --- a/dlls/ntdll/unix/darwin_msync.c
@@ -448,7 +515,7 @@ index 81b5471..dc70908 100644
  {
      return pthread_getspecific( thread_data_key );
 diff --git a/server/darwin_msync.c b/server/darwin_msync.c
-index e28729a..215c9fc 100644
+index e28729a..23e0b13 100644
 --- a/server/darwin_msync.c
 +++ b/server/darwin_msync.c
 @@ -25,7 +25,11 @@
@@ -481,7 +548,7 @@ index e28729a..215c9fc 100644
  } darwin_msync_slot_t;
  _Static_assert(sizeof(darwin_msync_slot_t) == 64, "slot must be 64 bytes");
  
-@@ -138,11 +144,20 @@ static uint64_t compute_deadline_ns(uint64_t timeout_ns, int *out_has_deadline)
+@@ -138,14 +144,26 @@ static uint64_t compute_deadline_ns(uint64_t timeout_ns, int *out_has_deadline)
  static void cpu_yield(void) {
  #if defined(__aarch64__)
      __asm__ __volatile__("yield" ::: "memory");
@@ -502,7 +569,13 @@ index e28729a..215c9fc 100644
  /* Robust owner-PID cross-process futex micro-lock:
   * 0 = free, pid = locked uncontended, (pid | MLOCK_WAITERS_BIT) = locked contended.
   * Bounded wait slices detect dead or zombie owners so wineserver can never wedge. */
-@@ -169,7 +184,12 @@ static void mlock_acquire(_Atomic uint32_t *lk) {
++#ifdef DMSYNC_FAST
++static uint32_t fast_pid;
++#endif
+ static uint32_t mlock_self_pid(void) {
+     uint32_t pid = (uint32_t)getpid() & MLOCK_PID_MASK;
+     return pid ? pid : 1u;
+@@ -169,7 +187,12 @@ static void mlock_acquire(_Atomic uint32_t *lk) {
              lk, &expected, my_pid, memory_order_acquire, memory_order_relaxed), 1)) {
          return;
      }
@@ -515,7 +588,7 @@ index e28729a..215c9fc 100644
          if (atomic_load_explicit(lk, memory_order_relaxed) == 0u) {
              expected = 0u;
              if (atomic_compare_exchange_weak_explicit(
-@@ -224,6 +244,12 @@ static void mlock_release(_Atomic uint32_t *lk) {
+@@ -224,6 +247,12 @@ static void mlock_release(_Atomic uint32_t *lk) {
      }
  }
  
@@ -528,7 +601,7 @@ index e28729a..215c9fc 100644
  typedef struct mlock_sig_guard {
      sigset_t saved;
      int      active;
-@@ -240,6 +266,7 @@ static void mlock_sig_block(mlock_sig_guard_t *g) {
+@@ -240,6 +269,7 @@ static void mlock_sig_block(mlock_sig_guard_t *g) {
  static void mlock_sig_restore(const mlock_sig_guard_t *g) {
      if (g->active) (void)pthread_sigmask(SIG_SETMASK, &g->saved, NULL);
  }
@@ -536,7 +609,7 @@ index e28729a..215c9fc 100644
  
  static void mlock_lock(_Atomic uint32_t *lk, mlock_sig_guard_t *g) {
      mlock_sig_block(g);
-@@ -300,7 +327,7 @@ static uint32_t collect_multi_waiters_locked(darwin_msync_shm_t *shm, darwin_msy
+@@ -300,7 +330,7 @@ static uint32_t collect_multi_waiters_locked(darwin_msync_shm_t *shm, darwin_msy
          if ((int32_t)(target_seq - nd->reg_seq) > 0) {
              *pp = nd->next_node;
              nd->next_node = 0u;
@@ -545,7 +618,7 @@ index e28729a..215c9fc 100644
              if (w != 0u && w < shm->hdr.waiter_cap) {
                  atomic_store_explicit(&shm->waiters[w].woke, 1u, memory_order_release);
                  out_w[n++] = w;
-@@ -334,6 +361,57 @@ static void wake_all_multi_waiters(darwin_msync_shm_t *shm, darwin_msync_slot_t
+@@ -334,6 +364,57 @@ static void wake_all_multi_waiters(darwin_msync_shm_t *shm, darwin_msync_slot_t
      }
  }
  
@@ -603,7 +676,7 @@ index e28729a..215c9fc 100644
  static void attach_node_locked(darwin_msync_shm_t *shm, darwin_msync_slot_t *s,
                                 uint32_t sid, uint32_t waiter_idx, uint32_t node_idx) {
      shm->nodes[node_idx].waiter_idx = waiter_idx;
-@@ -400,7 +478,9 @@ static void free_node(darwin_msync_shm_t *shm, uint32_t n) {
+@@ -400,7 +481,9 @@ static void free_node(darwin_msync_shm_t *shm, uint32_t n) {
      mlock_unlock(&shm->hdr.pool_lock, &g);
  }
  
@@ -614,7 +687,7 @@ index e28729a..215c9fc 100644
      darwin_msync_slot_t *s = &shm->slots[slot_idx];
      mlock_sig_guard_t g;
      mlock_lock(&s->lock, &g);
-@@ -409,6 +489,7 @@ static void unlink_node_from_slot(darwin_msync_shm_t *shm, uint32_t slot_idx, ui
+@@ -409,6 +492,7 @@ static void unlink_node_from_slot(darwin_msync_shm_t *shm, uint32_t slot_idx, ui
          if (*pp == node_idx) {
              *pp = shm->nodes[node_idx].next_node;
              shm->nodes[node_idx].next_node = 0u;
@@ -622,7 +695,7 @@ index e28729a..215c9fc 100644
              break;
          }
          pp = &shm->nodes[*pp].next_node;
-@@ -417,22 +498,42 @@ static void unlink_node_from_slot(darwin_msync_shm_t *shm, uint32_t slot_idx, ui
+@@ -417,22 +501,42 @@ static void unlink_node_from_slot(darwin_msync_shm_t *shm, uint32_t slot_idx, ui
      mlock_unlock(&s->lock, &g);
      free_node(shm, node_idx);
      if (do_free) push_slot_to_freelist(shm, slot_idx);
@@ -668,7 +741,7 @@ index e28729a..215c9fc 100644
      shm->hdr.version     = DMSYNC_VERSION;
      shm->hdr.slot_cap    = DMSYNC_SLOT_CAP;
      shm->hdr.waiter_cap  = DMSYNC_WAITER_CAP;
-@@ -479,6 +580,9 @@ darwin_msync_t *darwin_msync_attach_fd(int fd) {
+@@ -479,6 +583,9 @@ darwin_msync_t *darwin_msync_attach_fd(int fd) {
      }
      ctx->shm      = shm;
      ctx->map_size = sz;
@@ -678,7 +751,7 @@ index e28729a..215c9fc 100644
      return ctx;
  }
  
-@@ -636,7 +740,7 @@ int darwin_msync_release_semaphore(darwin_msync_t *ctx, uint32_t slot, uint32_t
+@@ -636,7 +743,7 @@ int darwin_msync_release_semaphore(darwin_msync_t *ctx, uint32_t slot, uint32_t
                  }
              }
          }
@@ -687,7 +760,7 @@ index e28729a..215c9fc 100644
      }
      return rc;
  }
-@@ -666,6 +770,7 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
+@@ -666,6 +773,7 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
  
      uint32_t direct     = 0u;
      uint32_t manual     = 0u;
@@ -695,7 +768,7 @@ index e28729a..215c9fc 100644
      int      has_mw     = 0;
      uint32_t target_seq = 0u;
      int rc = DMSYNC_OK;
-@@ -679,6 +784,7 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
+@@ -679,6 +787,7 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
          s->val = 1u;
          s->pulse_credits = 0u;
          manual     = s->flags & 1u;
@@ -703,7 +776,7 @@ index e28729a..215c9fc 100644
          target_seq = atomic_fetch_add_explicit(&s->wake_seq, 1u, memory_order_release) + 1u;
          direct     = s->direct_waiters;
          has_mw     = (s->mw_head != 0u);
-@@ -695,7 +801,10 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
+@@ -695,7 +804,10 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
                                                    OS_SYNC_WAKE_BY_ADDRESS_SHARED);
              }
          }
@@ -715,7 +788,7 @@ index e28729a..215c9fc 100644
      }
      return rc;
  }
-@@ -813,7 +922,7 @@ int darwin_msync_release_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t call
+@@ -813,7 +925,7 @@ int darwin_msync_release_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t call
              (void)os_sync_wake_by_address_any((void *)&s->wake_seq, sizeof(uint32_t),
                                                OS_SYNC_WAKE_BY_ADDRESS_SHARED);
          }
@@ -724,7 +797,7 @@ index e28729a..215c9fc 100644
      }
      return rc;
  }
-@@ -845,6 +954,11 @@ int darwin_msync_query_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t caller
+@@ -845,6 +957,11 @@ int darwin_msync_query_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t caller
  int darwin_msync_abandon_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t dead_tid) {
      darwin_msync_slot_t *s = get_slot(ctx, slot);
      if (!s || dead_tid == 0u) return DMSYNC_INVALID;
@@ -736,7 +809,7 @@ index e28729a..215c9fc 100644
  
      uint32_t direct      = 0u;
      int      has_mw      = 0;
-@@ -872,7 +986,7 @@ int darwin_msync_abandon_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t dead
+@@ -872,7 +989,7 @@ int darwin_msync_abandon_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t dead
              (void)os_sync_wake_by_address_any((void *)&s->wake_seq, sizeof(uint32_t),
                                                OS_SYNC_WAKE_BY_ADDRESS_SHARED);
          }
@@ -745,7 +818,7 @@ index e28729a..215c9fc 100644
      }
      return rc;
  }
-@@ -963,6 +1077,37 @@ static int sleep_on_word(_Atomic uint32_t *word, uint32_t expected, uint64_t dea
+@@ -963,6 +1080,37 @@ static int sleep_on_word(_Atomic uint32_t *word, uint32_t expected, uint64_t dea
      return DMSYNC_ERR_IO;
  }
  
@@ -783,7 +856,7 @@ index e28729a..215c9fc 100644
  /* Fast path: single object, non-alertable (the 99% hot path for DOOM Eternal's job semaphores!). */
  static int wait_single_fast(darwin_msync_t *ctx, uint32_t caller_tid, uint32_t slot,
                              uint64_t timeout_ns, uint32_t *out_index) {
-@@ -991,6 +1136,31 @@ static int wait_single_fast(darwin_msync_t *ctx, uint32_t caller_tid, uint32_t s
+@@ -991,6 +1139,31 @@ static int wait_single_fast(darwin_msync_t *ctx, uint32_t caller_tid, uint32_t s
          return DMSYNC_TIMEOUT;
      }
  
@@ -815,7 +888,7 @@ index e28729a..215c9fc 100644
      s->direct_waiters++;
      uint32_t efaults = 0u;
      for (;;) {
-@@ -1067,7 +1237,7 @@ static int wait_any_register_nodes(darwin_msync_shm_t *shm, const wait_any_view_
+@@ -1067,7 +1240,7 @@ static int wait_any_register_nodes(darwin_msync_shm_t *shm, const wait_any_view_
              won = 1;
              break;
          }
@@ -824,7 +897,7 @@ index e28729a..215c9fc 100644
          mlock_unlock(&s->lock, &g);
          nodes[reg_cnt++] = nd;
      }
-@@ -1120,6 +1290,13 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1120,6 +1293,13 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
      int has_deadline = 0;
      uint64_t deadline = compute_deadline_ns(timeout_ns, &has_deadline);
  
@@ -838,7 +911,7 @@ index e28729a..215c9fc 100644
      /* Fast poll pass before touching the multi-waiter pool */
      for (uint32_t i = 0u; i < total; i++) {
          darwin_msync_slot_t *s = &shm->slots[all_slots[i]];
-@@ -1131,6 +1308,11 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1131,6 +1311,11 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
          }
          start_pgen[i] = s->pulse_gen;
          start_gen[i]  = s->gen;
@@ -850,7 +923,7 @@ index e28729a..215c9fc 100644
          if (slot_is_signaled_locked(s, caller_tid, start_pgen[i])) {
              if (alert_slot && i == count) {
                  mlock_unlock(&s->lock, &g);
-@@ -1144,11 +1326,21 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1144,11 +1329,21 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
          mlock_unlock(&s->lock, &g);
      }
      if (has_deadline && timeout_ns == 0u) return DMSYNC_TIMEOUT;
@@ -873,7 +946,7 @@ index e28729a..215c9fc 100644
  
      int final_rc = DMSYNC_TIMEOUT;
      uint32_t final_idx = 0u;
-@@ -1165,10 +1357,22 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1165,10 +1360,22 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
          uint32_t reg_cnt = 0u;
          int won = wait_any_register_nodes(shm, &view, w, nodes, &reg_cnt, &final_rc, &final_idx);
  
@@ -899,7 +972,7 @@ index e28729a..215c9fc 100644
              break;
          }
  
-@@ -1178,9 +1382,7 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1178,9 +1385,7 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
              src = sleep_on_word(&shm->waiters[w].woke, 0u, deadline, has_deadline, &efaults);
          }
  
@@ -910,7 +983,7 @@ index e28729a..215c9fc 100644
  
          /* Check if anything was freed or is now signaled before declaring timeout */
          if (wait_any_scan_slots(shm, &view, &final_rc, &final_idx)) break;
-@@ -1193,6 +1395,14 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1193,6 +1398,14 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
      }
  
      free_waiter_block(shm, w);
@@ -925,7 +998,7 @@ index e28729a..215c9fc 100644
      if ((final_rc == DMSYNC_OK || final_rc == DMSYNC_ABANDONED) && out_index) {
          *out_index = final_idx;
      }
-@@ -1207,7 +1417,7 @@ static int wait_all_attach_one(darwin_msync_shm_t *shm, uint32_t sid, uint32_t g
+@@ -1207,7 +1420,7 @@ static int wait_all_attach_one(darwin_msync_shm_t *shm, uint32_t sid, uint32_t g
      mlock_lock(&s->lock, &g);
      if (s->type != DMSYNC_TYPE_NONE && s->gen == gen &&
          !slot_is_signaled_locked(s, tid, pgen)) {
@@ -934,7 +1007,7 @@ index e28729a..215c9fc 100644
          attached = 1;
      }
      mlock_unlock(&s->lock, &g);
-@@ -1373,6 +1583,96 @@ static int wait_all_atomic(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1373,6 +1586,95 @@ static int wait_all_atomic(darwin_msync_t *ctx, uint32_t caller_tid,
      }
  }
  
@@ -942,7 +1015,6 @@ index e28729a..215c9fc 100644
 +/* Operations that touch nothing but the shared memory: no libsystem call, no thread-local storage, because
 + * the thread base register still belongs to Windows. DMSYNC_BUSY = nothing done, take the normal path. */
 +#define DMSYNC_BUSY 100
-+static uint32_t fast_pid;
 +
 +static int fast_enter(darwin_msync_slot_t *s, mlock_sig_guard_t *g, struct thread_data *data) {
 +    dmsync_sig_enter_data(g, data);
