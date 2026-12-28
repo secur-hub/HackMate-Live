@@ -267,13 +267,14 @@ _HYBRID_FAM6 = {0x8A, 0x97, 0x9A, 0xB7, 0xBA, 0xBF, 0xAA, 0xAC, 0xB5, 0xC5, 0xC6
 def is_hybrid(tree: Tree, dev: dict, vendor: str, family: int | None, model: int | None, cores: int,
               threads: int) -> bool | None:
     """P and E cores together?  /proc/cpuinfo never says it: the kernel keeps X86_FEATURE_HYBRID_CPU out of the flags
-    line (cpufeatures.h).  What says it: the two performance units of a hybrid processor, /sys/devices/cpu_core and
-    cpu_atom (every other one has a single /sys/devices/cpu), then CPUID 7 EDX bit 15, then, for the models that have
-    E-cores, fewer than two threads per core with hyper-threading on.  None: nothing to tell from."""
+    line (cpufeatures.h).  What says it: the processors listed by the E-cores' performance unit, /sys/devices/cpu_atom/cpus
+    (the directory goes by the model: an i5-12400 can have it, empty), then CPUID 7 EDX bit 15, then, for the models that
+    have E-cores, fewer than two threads per core with hyper-threading on.  None: nothing to tell from."""
     if vendor != "intel":
         return False if vendor else None
-    if tree.isdir("/sys/devices/cpu_atom"):
-        return True
+    atom = tree.read_bytes("/sys/devices/cpu_atom/cpus")
+    if atom is not None:
+        return bool(atom.strip())
     if "hybrid" in dev:
         return dev["hybrid"]
     if family == 6 and model in _HYBRID_FAM6:

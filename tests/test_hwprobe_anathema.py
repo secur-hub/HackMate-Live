@@ -322,6 +322,9 @@ class Processors(Report):
             if sysfs and e_cores:
                 m.file("/sys/devices/cpu_core/cpus", f"0-{p_threads - 1}")
                 m.file("/sys/devices/cpu_atom/cpus", f"{p_threads}-{len(ids) - 1}")
+            elif sysfs == "empty":
+                m.file("/sys/devices/cpu_core/cpus", f"0-{p_threads - 1}\n")
+                m.file("/sys/devices/cpu_atom/cpus", "\n")
             elif sysfs:
                 m.file("/sys/devices/cpu/type", "4")
             return hcpu.macos27_cpus(hcpu.collect_cpu(Tree(root)))
@@ -339,15 +342,19 @@ class Processors(Report):
                     self.assertEqual((got["why"], got["default"], got["try"]), ("hybrid", "1", False))
 
     def test_same_model_without_e_cores_is_not_hybrid(self):
-        got = self.twelfth(0x97, 5, "12th Gen Intel(R) Core(TM) i5-12400", 12, 0)
-        self.assertEqual((got["why"], got["default"], got["tried"]), ("intel", "tutti", False))
+        """The kernel makes cpu_atom by the model: on an i5-12400 it can be there, with no processor in it."""
+        for sysfs in (True, "empty"):
+            with self.subTest(sysfs=sysfs):
+                got = self.twelfth(0x97, 5, "12th Gen Intel(R) Core(TM) i5-12400", 12, 0, sysfs)
+                self.assertEqual((got["why"], got["default"], got["tried"]), ("intel", "tutti", False))
 
     def test_hybrid_from_cpuid_when_there_is_nothing_else(self):
         """Core Ultra 200S: no hyper-threading, so the count of the threads says nothing."""
         for bit in (0, 1):
             leaf = {0: struct.pack("<IIII", 0x23, 0x756E6547, 0x6C65746E, 0x49656E69),
                     1: struct.pack("<IIII", 0xC0662, 0, 0, 0), 7: struct.pack("<IIII", 2, 0, 0, bit << 15)}
-            tree = types.SimpleNamespace(pread=lambda rel, n, off: leaf.get(off), isdir=lambda rel: False)
+            tree = types.SimpleNamespace(pread=lambda rel, n, off: leaf.get(off), isdir=lambda rel: False,
+                                         read_bytes=lambda rel: None)
             dev = hcpu._read_cpuid_device(tree)
             self.assertEqual((dev["vendor_id"], dev["model"], dev["hybrid"]), ("GenuineIntel", 0xC6, bool(bit)))
             self.assertIs(hcpu.is_hybrid(tree, dev, "intel", 6, 0xC6, 20, 20), bool(bit))
