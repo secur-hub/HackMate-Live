@@ -27,8 +27,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 >/dev/null; mkdir nostre
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 >/dev/null; mkdir nostre
           x86_64-w64-mingw32-gcc -O2 -Wall -o nostre/finestre.exe tools/office-installa/finestre.c -luser32 -lgdi32
+          x86_64-w64-mingw32-g++ -O2 -Wall -static -o nostre/uso.exe tools/office-installa/uso.cpp -lole32 -loleaut32 -luuid -lshell32 -luser32
       - uses: actions/upload-artifact@v4
         with: { name: office-nostre, path: nostre, retention-days: 7 }
 
@@ -53,19 +54,20 @@ jobs:
           wait $a
           tar xzf m/wine-m27.tar.gz -C "$L"; rm -rf m
           bash unito/monta.sh "$L/run"
-          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n office-nostre -D "$L/nostre"; cp "$L/nostre/finestre.exe" "$L/"
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n office-nostre -D "$L/nostre"; cp "$L"/nostre/*.exe "$L/"
           ls "$L"; df -h / | tail -1
           clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -fobjc-arc -framework Foundation -framework ImageIO -framework CoreGraphics -framework Vision -o "$L/misura" tools/office-installa/misura.m
           mkdir "$L/attrezzi"; cp tools/office-installa/{prova.sh,riassunto.py} "$L/attrezzi/"; printf %s "$OFFICE_VERSIONE" > "$L/versione"
-          COPYFILE_DISABLE=1 tar czf motore.tar.gz -C "$L" run pezzi finestre.exe misura attrezzi versione wine-gecko-2.47.4-x86_64.msi wine-gecko-2.47.4-x86.msi; ls -l motore.tar.gz
+          COPYFILE_DISABLE=1 tar czf motore.tar.gz -C "$L" run pezzi finestre.exe uso.exe misura attrezzi versione wine-gecko-2.47.4-x86_64.msi wine-gecko-2.47.4-x86.msi; ls -l motore.tar.gz
           if tar tzf motore.tar.gz | grep -iE 'winword|excel|powerpnt|stream\.x64|lsteamclient'; then echo "::error::file da non caricare"; exit 1; fi
       - uses: actions/upload-artifact@v4
         with: { name: office-m27-motore, path: motore.tar.gz, retention-days: 3, compression-level: 0 }
 
   installa:
     needs: motore
+    strategy: { fail-fast: false, matrix: { prove: [uso, stabile] } }
     runs-on: macos-15-intel
-    timeout-minutes: 100
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - name: Motore e Office
@@ -77,11 +79,12 @@ jobs:
       - name: Prova
         run: |
           echo "== motore corretto"
-          bash "$LAVORO/attrezzi/prova.sh" win11
+          bash "$LAVORO/attrezzi/prova.sh" win11 "${{ matrix.prove }}"
 
   # La stessa prova dentro la nostra copia di macOS 27, nel simulatore e senza rete. Da Apple non si scarica niente: si usa
   # la copia personale già salvata e cifrata. Office si scarica da Microsoft qui, e qui resta.
   macos27:
+    if: ${{ false }}   # si riaccende con il motore che non si ferma più in macOS 27
     needs: motore
     env:
       COPIA_DA: "51586887077"

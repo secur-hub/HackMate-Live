@@ -1,9 +1,9 @@
 #!/bin/bash
-# Su un Mac Intel: installa e avvia Microsoft 365 nel nostro Wine. prova.sh win11|win10
+# Su un Mac Intel: installa e avvia Microsoft 365 nel nostro Wine. prova.sh win11|win10 [avvio|uso|stabile]
 # Niente account, chiavi o attivazione: Office resta non attivato. Licenza d'uso accettata dal proprietario solo per questa prova.
 set -uo pipefail
 Q=$(cd "$(dirname "$0")" && pwd); W=${LAVORO:?}; R=$W/registri; mkdir -p "$R"; cd "$W" || exit 1
-WIN=$1; export WINEPREFIX=$W/pfx WINEMSYNC=${MSYNC:-1} WINEDLLOVERRIDES='winemenubuilder.exe=d' WINEDEBUG=err+all,fixme+all
+WIN=$1; PROVE=${2:-avvio}; export WINEPREFIX=$W/pfx WINEMSYNC=${MSYNC:-1} WINEDLLOVERRIDES='winemenubuilder.exe=d' WINEDEBUG=err+all,fixme+all
 # Direct3D di Wine invece di DXMT, per l'installazione e per ogni avvio
 export WINEDLLPATH_FIRST=$W/run/lib/wine-wined3d
 TRACCIA=err+all,fixme+all,+timestamp,+tid,+process
@@ -40,8 +40,8 @@ misura() {
   if [ -n "${SENZA_PYTHON:-}" ]; then echo "MISURA $1"; sleep 45; return; fi
   local l s f="$R/schermo.png"; s=$(sed -nE 's/^finestre di Windows: .*schermo ([0-9]+)$/\1/p' "$R/finestre.txt")
   screencapture -x "$f" 2>&1 | head -2; [ -s "$f" ] || { echo "misura: foto dello schermo non riuscita"; return; }
-  grep -E '^  [A-Za-z]+\.(EXE|exe) \[(OpusApp|XLMAIN|PPTFrameClass|NUIDialog|Notepad|MsoSplash)\]' "$R/finestre.txt" | while read -r l; do
-    entro 60 "$W/misura" "$f" "$s" $(echo "$l" | sed -nE 's/^([A-Za-z]+)\.(EXE|exe) \[([A-Za-z]+)\].* ([0-9]+)x([0-9]+) @(-?[0-9]+),(-?[0-9]+)$/\1-\3 \6 \7 \4 \5/p'); done
+  grep -E "^  [A-Za-z0-9_]+\.(EXE|exe) \\[(${CLASSI:-OpusApp|XLMAIN|PPTFrameClass|NUIDialog|Notepad|MsoSplash})\\]" "$R/finestre.txt" | sed -nE 's/^  ([A-Za-z0-9_]+)\.(EXE|exe) \[([^]]*)\].* ([0-9]+)x([0-9]+) @(-?[0-9]+),(-?[0-9]+)$/\1-\3|\6 \7 \4 \5/p' | tr ' ' '~' | tr '|' ' ' | while read -r l q; do
+    entro 60 "$W/misura" "$f" "$s" "${2:-$l}" ${q//\~/ }; done
   rm -f "$f"
 }
 sicurezza() { entro 40 wine net start SamSs > /dev/null 2>&1; }
@@ -126,6 +126,45 @@ echo "== caratteri installati da Office"; F="$C/Program Files/Microsoft Office/r
 echo "nella cartella di Office: $(ls "$F" 2>/dev/null | wc -l | tr -d ' ')"; ls "$F" 2>/dev/null | tr '\n' ' '; echo
 wine reg query 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\Fonts' 2>/dev/null | tr -d '\r' | grep -iE '^ *(calibri|cambria|aptos|segoe|consolas)' | sed 's/^ */nel registro: /'
 echo "file ttf e ttc in tutto Windows:"; (cd "$C" && find . -path ./office -prune -o -type f \( -iname 'calibri*' -o -iname 'cambria*' -o -iname 'aptos*' -o -iname 'segoe*' -o -iname 'consola*' \) -iname '*.tt[fc]' -print) | cut -c1-160 | head -60
+usa() { entro "${TEMPO_USO:-60}" wine "$W/uso.exe" "$@" 2>/dev/null | tr -d '\r'; }
+# Memoria e processore dei programmi di un tipo, in un minuto
+consumo() { local a b m; a=$(ps -axo time,args | grep -i "$1" | grep -v grep | awk '{n=split($1,t,":"); s=0; for(i=1;i<=n;i++) s=s*60+t[i]; k+=s}END{print k+0}'); sleep 60
+  b=$(ps -axo time,args | grep -i "$1" | grep -v grep | awk '{n=split($1,t,":"); s=0; for(i=1;i<=n;i++) s=s*60+t[i]; k+=s}END{print k+0}'); m=$(ps -axo rss,args | grep -i "$1" | grep -v grep | awk '{k+=$1}END{printf "%.0f", k/1024}')
+  echo "CONSUMO $2: memoria $m MB, processore $(awk -v a="$a" -v b="$b" 'BEGIN{printf "%.0f", (b-a)/0.6}')% di uno"; }
+chiudi_office() { pkill -9 -f 'WINWORD.EXE'; pkill -9 -f 'EXCEL.EXE'; pkill -9 -f 'POWERPNT.EXE'; sleep 4; }
+if [ "$PROVE" = stabile ]; then
+  for x in 'WINWORD OpusApp C:\prova.rtf' 'EXCEL XLMAIN C:\prova.csv' 'POWERPNT PPTFrameClass C:\scaletta.rtf'; do set -- $x; echo "== quindici minuti: $1"
+    wine "C:\\Program Files\\Microsoft Office\\root\\Office16\\$1.EXE" "$3" > "$R/stabile-$1.log" 2>&1 < /dev/null & pid=$!; sleep 90; consumo "Office16.$1" "$1 all'inizio"; consumo 'bin/wineserver' "wineserver con $1 all'inizio"
+    sleep 600; consumo "Office16.$1" "$1 alla fine"; consumo 'bin/wineserver' "wineserver con $1 alla fine"; finestre | head -12; usa viva "$2"; misura "$1-fine"
+    kill -0 $pid 2>/dev/null && echo "STABILE $1: acceso dopo quindici minuti" || { wait $pid; echo "STABILE $1: chiuso, uscita $?"; }
+    riassunto wine "$R/stabile-$1.log" 12; chiudi_office; done
+  spegni; exit 0
+fi
+if [ "$PROVE" = uso ]; then
+  printf '{\\rtf1\\ansi Secondo documento di prova\\par}' > "$C/secondo.rtf"
+  for x in Word Excel PowerPoint; do echo "registrato per nome $x: $(wine reg query "HKCR\\$x.Application\\CLSID" /ve 2>/dev/null | grep -c REG_SZ)"; done
+  echo "== uso: Word"; wine "$W/uso.exe" word > "$R/uso-word.txt" 2> "$R/uso-word.log" < /dev/null & pw=$!
+  attesa() { local i=0; while ! grep -q "$1" "$R/uso-word.txt" && kill -0 $pw 2>/dev/null && [ $i -lt "$2" ]; do sleep 1; i=$((i + 1)); done; grep -q "$1" "$R/uso-word.txt"; }
+  if attesa 'APPUNTI copiato' 500; then sleep 4; pbpaste | grep -q 'Secondo documento' && echo "USO copia da Word verso il Mac: si" || echo "USO copia da Word verso il Mac: no"; printf 'scritto dal Mac' | pbcopy; sleep 4; : > "$C/appunti.txt"; fi
+  if attesa '^PRONTO' 300; then
+    sed 's/\r$//' "$R/uso-word.txt"; finestre; usa quante OpusApp; usa quante NUIDialog; misura uso-pronto
+    if grep -q NUIDialog "$R/finestre.txt"; then entro 40 wine "$W/finestre.exe" scosta 2>/dev/null | tr -d '\r'; fi
+    echo "-- finestre dieci volte"; TEMPO_USO=600 usa finestra OpusApp; finestre > /dev/null; misura uso-dopo
+    echo "-- menu del tasto destro"; usa attiva OpusApp; TEMPO_USO=120 usa menu 900 600
+    echo "-- menu File"; usa attiva OpusApp; usa file; sleep 8; finestre > /dev/null; misura uso-file; usa esc; sleep 4; finestre > /dev/null; misura uso-file-chiuso
+    # La pagina di accesso di Microsoft: si apre e si guarda. Non si scrive niente e non si conferma niente
+    echo "== accesso"; usa attiva OpusApp; finestre > /dev/null; p=$(CLASSI=OpusApp misura accesso dove:accedi | grep -E '^[0-9]+ [0-9]+$' | head -1); echo "scritta «Accedi» a: ${p:-non trovata}"
+    if [ -z "$p" ]; then usa file; sleep 8; finestre > /dev/null; p=$(CLASSI=OpusApp misura accesso dove:account | grep -E '^[0-9]+ [0-9]+$' | head -1); echo "scritta «Account» a: ${p:-non trovata}"; [ -n "$p" ] && { usa clicca $p; sleep 10; finestre > /dev/null; p=$(CLASSI=OpusApp misura accesso dove:accedi | grep -E '^[0-9]+ [0-9]+$' | head -1); echo "scritta «Accedi» a: ${p:-non trovata}"; }; fi
+    if [ -n "$p" ]; then usa clicca $p; for s in 15 30 45; do sleep $s; echo "-- dopo altri $s s"; finestre; CLASSI='[^]]*' misura accesso; done; fi
+    processi | cut -c1-150
+  fi
+  : > "$C/fine.txt"; attesa 'USO chiusura' 60; echo "-- tutto quello che ha detto"; sed 's/\r$//' "$R/uso-word.txt"; kill -9 $pw 2>/dev/null
+  echo "-- componenti per le pagine web"; grep -oiE '(mshtml|ieframe|webview2loader|embeddedbrowserwebview|msedgewebview2|wininet|winhttp|webauth|aad[a-z]*|oneauth|msoidcli[a-z]*|msal[a-z]*)\.(dll|exe)' "$R/uso-word.log" | sort -f | uniq -ic | sort -rn | head -20
+  grep -iE 'mshtml|webview|urlmon|wininet|winhttp|secur32|crypt|bcrypt|combase|ole:' "$R/uso-word.log" | sed -E 's/^[0-9a-f:]*//; s/https?:[^ "]*/indirizzo/g; s/0x[0-9a-fA-F]+/#/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -40
+  riassunto wine "$R/uso-word.log" 30; chiudi_office
+  for x in excel powerpoint; do echo "== uso: $x"; TEMPO_USO=300 usa $x; chiudi_office; done
+  spegni; exit 0
+fi
 # Il controllo: testo disegnato con GDI. Se la misura non lo legge, a sbagliare è la misura
 printf 'Prova di HackMate documento nostro\r\nuno due\r\n' > "$C/controllo.txt"
 ATTESE=20 apri controllo notepad 'C:\controllo.txt'

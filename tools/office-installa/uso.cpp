@@ -1,0 +1,182 @@
+// Usare Office da fuori, come farebbe una persona o un altro programma. Niente account, niente risposte alla finestra della privacy.
+//   uso finestra CLASSE | menu X Y | clicca X Y | file (Alt+F) | esc | quante CLASSE | attiva CLASSE | viva CLASSE
+//   uso word|excel|powerpoint   apre il programma con la sua automazione (documentata da Microsoft): documenti, PDF, salva con nome, appunti
+#include <windows.h>
+#include <ole2.h>
+#include <oleauto.h>
+#include <stdio.h>
+#include <string>
+#include <vector>
+typedef std::vector<VARIANT> Lista;
+static void dice(const char *cosa, bool ok, const std::string &nota = "") { printf("USO %s: %s%s%s\n", cosa, ok ? "si" : "no", nota.empty() ? "" : ", ", nota.c_str()); fflush(stdout); }
+static std::string utf(const WCHAR *w) { char b[600] = ""; if (w) WideCharToMultiByte(CP_UTF8, 0, w, -1, b, 599, 0, 0); for (char *p = b; *p; p++) if (*p == '\r' || *p == '\n') *p = ' '; return b; }
+static std::string num(long long n) { char b[40]; sprintf(b, "%lld", n); return b; }
+
+// --- automazione
+static std::string errore;
+static VARIANT V(const WCHAR *s) { VARIANT v; VariantInit(&v); v.vt = VT_BSTR; v.bstrVal = SysAllocString(s); return v; }
+static VARIANT V(long n) { VARIANT v; VariantInit(&v); v.vt = VT_I4; v.lVal = n; return v; }
+static bool chiama(IDispatch *d, WORD tipo, const WCHAR *nome, Lista a, VARIANT *esce)
+{
+    VARIANT tmp; VariantInit(&tmp); if (esce) VariantInit(esce); errore = "";
+    if (!d) { errore = "oggetto mancante"; return false; }
+    DISPID id, metti = DISPID_PROPERTYPUT; LPOLESTR n = (LPOLESTR)nome; HRESULT hr = d->GetIDsOfNames(IID_NULL, &n, 1, LOCALE_USER_DEFAULT, &id);
+    if (SUCCEEDED(hr))
+    {
+        Lista r(a.rbegin(), a.rend()); DISPPARAMS p = { r.empty() ? NULL : &r[0], NULL, (UINT)r.size(), 0 }; EXCEPINFO e = {}; UINT k = 0;
+        if (tipo == DISPATCH_PROPERTYPUT) { p.rgdispidNamedArgs = &metti; p.cNamedArgs = 1; }
+        for (int i = 0; i < 40; i++)      // Office risponde «occupato» mentre si apre
+        {
+            hr = d->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, tipo, &p, &tmp, &e, &k);
+            if (hr != RPC_E_CALL_REJECTED && hr != RPC_E_SERVERCALL_RETRYLATER) break;
+            Sleep(500);
+        }
+        if (hr == DISP_E_EXCEPTION) { if (e.pfnDeferredFillIn) e.pfnDeferredFillIn(&e); errore = utf(e.bstrDescription).substr(0, 160) + " "; if (e.scode) hr = e.scode; }
+    }
+    if (FAILED(hr)) { char b[20]; sprintf(b, "0x%08lx", (unsigned long)hr); errore += b; return false; }
+    if (esce) *esce = tmp; else VariantClear(&tmp);
+    return true;
+}
+static IDispatch *ogg(IDispatch *d, const WCHAR *nome, Lista a = Lista())
+{
+    VARIANT v; if (!chiama(d, DISPATCH_PROPERTYGET | DISPATCH_METHOD, nome, a, &v)) return NULL;
+    if (v.vt == VT_DISPATCH) return v.pdispVal;
+    errore = "non è un oggetto"; return NULL;
+}
+static bool fai(IDispatch *d, const WCHAR *nome, Lista a = Lista()) { return chiama(d, DISPATCH_METHOD, nome, a, NULL); }
+static bool metti(IDispatch *d, const WCHAR *nome, VARIANT v) { return chiama(d, DISPATCH_PROPERTYPUT, nome, Lista(1, v), NULL); }
+static std::wstring testo(IDispatch *d, const WCHAR *nome)
+{
+    VARIANT v, s; VariantInit(&s); if (!chiama(d, DISPATCH_PROPERTYGET | DISPATCH_METHOD, nome, Lista(), &v)) return L"";
+    if (FAILED(VariantChangeType(&s, &v, 0, VT_BSTR)) || !s.bstrVal) return L"";
+    return s.bstrVal;
+}
+static void creato(const char *cosa, bool ok, const WCHAR *file)
+{
+    std::string e = errore; WIN32_FILE_ATTRIBUTE_DATA a = {}; bool c = GetFileAttributesExW(file, GetFileExInfoStandard, &a) && a.nFileSizeLow > 0;
+    dice(cosa, ok && c, c ? num(a.nFileSizeLow) + " byte" : (e.empty() ? "file non creato" : e));
+}
+static IDispatch *avvia(const WCHAR *prog)
+{
+    CLSID c; HRESULT hr = CLSIDFromProgID(prog, &c); IDispatch *d = NULL; DWORD t = GetTickCount();
+    if (SUCCEEDED(hr)) hr = CoCreateInstance(c, NULL, CLSCTX_LOCAL_SERVER, IID_IDispatch, (void **)&d);
+    char b[60]; sprintf(b, "0x%08lx, %lu s", (unsigned long)hr, (unsigned long)((GetTickCount() - t) / 1000)); dice("avvio con automazione", d != NULL, b); if (d) return d;
+    // Se non è registrato per nome: il programma si avvia normalmente e lo si cerca fra quelli accesi
+    static const struct { const WCHAR *p, *e; CLSID c; } noti[] = {
+        { L"Word.Application", L"WINWORD.EXE", { 0x000209FF, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } } }, { L"Excel.Application", L"EXCEL.EXE", { 0x00024500, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } } },
+        { L"PowerPoint.Application", L"POWERPNT.EXE", { 0x91493441, 0x5A91, 0x11CF, { 0x87, 0, 0, 0xAA, 0, 0x60, 0x26, 0x3B } } } };
+    for (int i = 0; i < 3; i++) if (!wcscmp(noti[i].p, prog))
+    {
+        std::wstring r = std::wstring(L"\"C:\\Program Files\\Microsoft Office\\root\\Office16\\") + noti[i].e + L"\""; STARTUPINFOW s = {}; s.cb = sizeof(s); PROCESS_INFORMATION q; IUnknown *u = NULL;
+        if (!CreateProcessW(NULL, &r[0], NULL, NULL, FALSE, 0, NULL, NULL, &s, &q)) break;
+        for (int j = 0; j < 60 && !u; j++) { Sleep(2000); GetActiveObject(noti[i].c, NULL, &u); }
+        if (u) u->QueryInterface(IID_IDispatch, (void **)&d);
+        dice("avvio normale e poi automazione", d != NULL);
+    }
+    return d;
+}
+static void aspetta_file(const WCHAR *f, int secondi) { for (int i = 0; i < secondi && GetFileAttributesW(f) == INVALID_FILE_ATTRIBUTES; i++) Sleep(1000); }
+static int word()
+{
+    IDispatch *app = avvia(L"Word.Application"), *docs, *d1, *d2, *r; if (!app) return 1;
+    metti(app, L"DisplayAlerts", V(0L)); dice("finestra visibile", metti(app, L"Visible", V(-1L)), errore);
+    docs = ogg(app, L"Documents"); d1 = ogg(docs, L"Open", Lista(1, V(L"C:\\prova.rtf"))); dice("apri documento", d1 != NULL, errore);
+    d2 = ogg(docs, L"Open", Lista(1, V(L"C:\\secondo.rtf"))); std::string e = errore; dice("due documenti insieme", d2 && testo(docs, L"Count") == L"2", e);
+    { Lista a; a.push_back(V(L"C:\\uso.pdf")); a.push_back(V(17L)); bool ok = fai(d1, L"ExportAsFixedFormat", a); creato("PDF", ok, L"C:\\uso.pdf"); }
+    { Lista a; a.push_back(V(L"C:\\uso.docx")); a.push_back(V(12L)); bool ok = fai(d1, L"SaveAs2", a); creato("salva con nome", ok, L"C:\\uso.docx"); }
+    r = ogg(d2, L"Content"); dice("copia da Word", fai(r, L"Copy"), errore); puts("APPUNTI copiato"); fflush(stdout); aspetta_file(L"C:\\appunti.txt", 90);
+    // Ora il Mac mette il suo testo negli appunti
+    IDispatch *sel = ogg(app, L"Selection"); bool ok = fai(sel, L"Paste"); e = errore; std::wstring t = testo(ogg(d2, L"Content"), L"Text");
+    dice("incolla dal Mac in Word", ok && t.find(L"scritto dal Mac") != std::wstring::npos, e);
+    ok = fai(sel, L"TypeText", Lista(1, V(L"scrivo io"))); e = errore; t = testo(ogg(d2, L"Content"), L"Text"); dice("scrivere nel documento", ok && t.find(L"scrivo io") != std::wstring::npos, e);
+    puts("PRONTO"); fflush(stdout); aspetta_file(L"C:\\fine.txt", 1500);      // adesso si provano menu e finestre con il mouse
+    dice("chiusura", fai(app, L"Quit", Lista(1, V(0L))), errore); return 0;
+}
+static int excel()
+{
+    IDispatch *app = avvia(L"Excel.Application"), *libri, *l; if (!app) return 1;
+    metti(app, L"DisplayAlerts", V(0L)); metti(app, L"Visible", V(-1L)); libri = ogg(app, L"Workbooks"); l = ogg(libri, L"Open", Lista(1, V(L"C:\\prova.csv"))); dice("apri documento", l != NULL, errore);
+    IDispatch *f = ogg(app, L"ActiveSheet"), *c = ogg(f, L"Range", Lista(1, V(L"D1"))); bool ok = metti(c, L"Formula", V(L"=6*7")); std::string e = errore; dice("formula", ok && testo(c, L"Value2") == L"42", e);
+    { Lista a; a.push_back(V(0L)); a.push_back(V(L"C:\\usox.pdf")); ok = fai(l, L"ExportAsFixedFormat", a); creato("PDF", ok, L"C:\\usox.pdf"); }
+    { Lista a; a.push_back(V(L"C:\\uso.xlsx")); a.push_back(V(51L)); ok = fai(l, L"SaveAs", a); creato("salva con nome", ok, L"C:\\uso.xlsx"); }
+    fai(l, L"Close", Lista(1, V(0L))); dice("chiusura", fai(app, L"Quit"), errore); return 0;
+}
+static int powerpoint()
+{
+    IDispatch *app = avvia(L"PowerPoint.Application"), *p; if (!app) return 1;
+    metti(app, L"Visible", V(-1L)); p = ogg(ogg(app, L"Presentations"), L"Open", Lista(1, V(L"C:\\scaletta.rtf"))); dice("apri documento", p != NULL, errore);
+    { Lista a; a.push_back(V(L"C:\\usop.pdf")); a.push_back(V(32L)); bool ok = fai(p, L"SaveAs", a); creato("PDF", ok, L"C:\\usop.pdf"); }
+    { Lista a; a.push_back(V(L"C:\\uso.pptx")); a.push_back(V(24L)); bool ok = fai(p, L"SaveAs", a); creato("salva con nome", ok, L"C:\\uso.pptx"); }
+    fai(p, L"Close"); dice("chiusura", fai(app, L"Quit"), errore); return 0;
+}
+
+// --- finestre, mouse e tastiera
+struct Cerca { const WCHAR *classe; HWND h; int n; };
+static BOOL CALLBACK trova(HWND h, LPARAM l)
+{
+    Cerca *c = (Cerca *)l; WCHAR k[80] = L""; GetClassNameW(h, k, 80);
+    if (IsWindowVisible(h) && !lstrcmpiW(k, c->classe)) { if (!c->h) c->h = h; c->n++; }
+    return TRUE;
+}
+static HWND cerca(const WCHAR *classe, int *n = NULL) { Cerca c = { classe, NULL, 0 }; EnumWindows(trova, (LPARAM)&c); if (n) *n = c.n; return c.h; }
+static bool viva(HWND h) { DWORD_PTR r; return SendMessageTimeoutW(h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 8000, &r) != 0; }
+static bool aspetta(HWND h, int cosa, int x, int y, int w, int a)
+{
+    for (int i = 0; i < 50; i++, Sleep(200))
+    {
+        RECT r; GetWindowRect(h, &r);
+        if (cosa == 0 && r.left == x && r.top == y && r.right - r.left == w && r.bottom - r.top == a) return true;
+        if (cosa == 1 && IsZoomed(h)) return true;
+        if (cosa == 2 && IsIconic(h)) return true;
+        if (cosa == 3 && !IsZoomed(h) && !IsIconic(h)) return true;
+    }
+    return false;
+}
+static int finestra(const WCHAR *classe)
+{
+    HWND h = cerca(classe); if (!h) { dice("finestra trovata", false); return 1; }
+    printf("finestra %s\n", IsWindowEnabled(h) ? "libera" : "bloccata dalla finestra della privacy"); int ok[5] = {}, dopo = 0;
+    for (int i = 0; i < 10; i++)
+    {
+        ShowWindowAsync(h, SW_RESTORE); ok[0] += aspetta(h, 3, 0, 0, 0, 0);
+        SetWindowPos(h, 0, 40 + i * 20, 60 + i * 10, 1000, 600, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS); ok[1] += aspetta(h, 0, 40 + i * 20, 60 + i * 10, 1000, 600);
+        SetWindowPos(h, 0, 40 + i * 20, 60 + i * 10, 1100 - i * 20, 620 + i * 10, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS); ok[2] += aspetta(h, 0, 40 + i * 20, 60 + i * 10, 1100 - i * 20, 620 + i * 10);
+        ShowWindowAsync(h, SW_MAXIMIZE); ok[3] += aspetta(h, 1, 0, 0, 0, 0);
+        ShowWindowAsync(h, SW_MINIMIZE); ok[4] += aspetta(h, 2, 0, 0, 0, 0);
+        dopo += viva(h);
+    }
+    ShowWindowAsync(h, SW_RESTORE); Sleep(1500); ShowWindowAsync(h, SW_MAXIMIZE); Sleep(1500);
+    static const char *n[] = { "ripristinare", "spostare", "ridimensionare", "ingrandire", "ridurre" };
+    for (int i = 0; i < 5; i++) dice(n[i], ok[i] == 10, num(ok[i]) + " su 10");
+    dice("risponde dopo ogni giro", dopo == 10, num(dopo) + " su 10"); return 0;
+}
+static void tasto(WORD k, bool su) { INPUT i = {}; i.type = INPUT_KEYBOARD; i.ki.wVk = k; i.ki.dwFlags = su ? KEYEVENTF_KEYUP : 0; SendInput(1, &i, sizeof(i)); Sleep(60); }
+static void mouse(DWORD f) { INPUT i = {}; i.type = INPUT_MOUSE; i.mi.dwFlags = f; SendInput(1, &i, sizeof(i)); Sleep(80); }
+static BOOL CALLBACK conta(HWND h, LPARAM l) { WCHAR k[80] = L""; GetClassNameW(h, k, 80); if (IsWindowVisible(h) && (wcsstr(k, L"ToolWindow") || wcsstr(k, L"Tool Window") || wcsstr(k, L"Popup") || !wcscmp(k, L"#32768"))) ++*(int *)l; return TRUE; }
+static int menu(int x, int y)   // il menu del tasto destro nel documento, dieci volte
+{
+    int aperti = 0, chiusi = 0, prima = 0, n; EnumWindows(conta, (LPARAM)&prima);
+    for (int i = 0; i < 10; i++)
+    {
+        SetCursorPos(x, y); Sleep(200); mouse(MOUSEEVENTF_RIGHTDOWN); mouse(MOUSEEVENTF_RIGHTUP); Sleep(1800); n = 0; EnumWindows(conta, (LPARAM)&n); aperti += n > prima;
+        tasto(VK_ESCAPE, false); tasto(VK_ESCAPE, true); Sleep(500); tasto(VK_ESCAPE, false); tasto(VK_ESCAPE, true); Sleep(900); n = 0; EnumWindows(conta, (LPARAM)&n); chiusi += n <= prima;
+    }
+    dice("menu aperto", aperti == 10, num(aperti) + " su 10"); dice("menu chiuso", chiusi == 10, num(chiusi) + " su 10"); return 0;
+}
+int main()
+{
+    int c = 0; WCHAR **v = CommandLineToArgvW(GetCommandLineW(), &c); std::wstring a = c > 1 ? v[1] : L""; SetProcessDPIAware();
+    if (a == L"finestra" && c > 2) return finestra(v[2]);
+    if (a == L"quante" && c > 2) { int n; cerca(v[2], &n); printf("finestre %s: %d\n", utf(v[2]).c_str(), n); return 0; }
+    if (a == L"viva" && c > 2) { HWND h = cerca(v[2]); printf("finestra %s, risponde %s\n", h ? "presente" : "assente", h && viva(h) ? "si" : "no"); return 0; }
+    if (a == L"attiva" && c > 2) { HWND h = cerca(v[2]); if (h) { SetForegroundWindow(h); Sleep(800); } printf("finestra %s, davanti %s\n", !h ? "assente" : IsWindowEnabled(h) ? "libera" : "bloccata", h && GetForegroundWindow() == h ? "si" : "no"); return 0; }
+    if (a == L"menu" && c > 3) return menu(_wtoi(v[2]), _wtoi(v[3]));
+    if (a == L"clicca" && c > 3) { SetCursorPos(_wtoi(v[2]), _wtoi(v[3])); Sleep(300); mouse(MOUSEEVENTF_LEFTDOWN); mouse(MOUSEEVENTF_LEFTUP); return 0; }
+    if (a == L"file") { tasto(VK_MENU, false); tasto('F', false); tasto('F', true); tasto(VK_MENU, true); return 0; }
+    if (a == L"esc") { tasto(VK_ESCAPE, false); tasto(VK_ESCAPE, true); return 0; }
+    if (FAILED(OleInitialize(NULL))) return 2;
+    if (a == L"word") return word();
+    if (a == L"excel") return excel();
+    if (a == L"powerpoint") return powerpoint();
+    puts("uso: comando sconosciuto"); return 2;
+}
