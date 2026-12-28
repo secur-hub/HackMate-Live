@@ -115,7 +115,7 @@ apri() { # nome programma [documento]; ATTESE = secondi, e dopo ogni attesa oltr
   # la finestra della privacy copre tutto: si sposta di lato, senza rispondere, e si misura quello che c'è sotto
   if grep -q 'NUIDialog' "$R/finestre.txt"; then entro 40 wine "$W/finestre.exe" scosta 2>/dev/null | tr -d '\r'; sleep 8; echo "-- finestra della privacy spostata"; finestre; misura "$n-sotto"; fi
   # Direct3D fermo: dove si trovano i fili, visti dal Mac (solo nomi di funzioni) e da Wine
-  if grep -q 'wined3d_cs" wait timed out' "$R/$n.log"; then echo "-- $n: Direct3D fermo"
+  if grep -q 'wined3d_cs" wait timed out' "$R/$n.log" || grep -q MsoSplash "$R/finestre.txt"; then echo "-- $n: fermo"
     local q=$(pgrep -f "Office16.$e.EXE" | tail -1); entro 60 sample "$q" 4 -file "$R/$n-campione.log" > /dev/null 2>&1; sleep 10; entro 60 sample "$q" 4 -file "$R/$n-campione2.log" > /dev/null 2>&1; WINEDEBUG=-all entro 150 wine winedbg --command 'bt all' > "$R/$n-fili.log" 2>/dev/null
     riassunto campione "$R/$n-campione.log"; riassunto campione "$R/$n-campione2.log"; riassunto fili "$R/$n-fili.log"; fi
   processi | grep -i -E 'office16|clicktorun' | cut -c1-120
