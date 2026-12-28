@@ -102,6 +102,7 @@ def visto(che: str, secondi: float = 60) -> bool:
     while time.time() < scade:
         t = parole(schermo()[2])
         if re.search(che, t):
+            d(f"letto {che} in:\n" + "\n".join("    " + r for r in t.splitlines() if len(r) > 12)[:1200])
             return True
         time.sleep(3)
     d(f"non letto {che}; sullo schermo:\n{t[:1500]}")
@@ -196,7 +197,8 @@ def finestra() -> None:
     esito("console-avvisata-della-caduta", m)
 
 
-for prova in (motore, finestra):
+seriale_dice(r"HMLASSIST (?:passo rapporto|solo la finestra)", 7200)
+for prova in (finestra,) if "HMLASSIST solo la finestra" in righe() else (motore, finestra):
     def corri(prova=prova):
         try:
             prova()

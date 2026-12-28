@@ -48,13 +48,18 @@ As for 1.12, everything belongs to the experimental route with Anathema and is
 a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
 
 - **All the processors from the first start.** When you install macOS 27 the
-  guide proposes starting it with all the processors, which is much faster, and
-  warns you that on some computers it may hang. It proposes only one where a
+  guide proposes starting it with all the processors, tells you when that was
+  never tried on that model and warns you that it may hang. It proposes only one where a
   hang was already seen, or where the processor's time counter is not constant.
 - **"macOS 27 does not start? Go back to one processor".** New entry in the F9
-  menu: it sets the disk back to a single processor without reinstalling, without
-  Internet and without touching anything else. It works on disks installed with
-  1.12 too.
+  menu: it sets the disk back to a single processor without reinstalling and
+  without Internet. If the hang damaged that disk's boot partition (EFI), it tells
+  you, saves a copy of it on the stick and repairs it; if it is not certain how it
+  was, it stops and explains. It works on disks installed with 1.12 too.
+- **BE-series NUC8 with the UHD 620 (`3EA9`): tried on a real PC.** Desktop, Metal,
+  wired network, sound and all the processors work, for over 15 minutes of use.
+  Not tried yet: Wi-Fi, HDMI sound, sleep and OpenGL. A USB stick in Mac OS
+  Extended format could not be read: the cause is not known.
 - **Desktop PCs without Intel graphics** (with an AMD card, for example). The
   guide adds networking and sound without turning on the Intel graphics drivers.
   The desktop works, but without acceleration: no Metal.
@@ -69,6 +74,12 @@ a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
 - **Safer disks.** Before erasing a disk the guide warns if Windows (with
   BitLocker too) or OpenCore starts from it, and right before writing it checks
   again that it is still the disk you chose.
+- **HackMate Assistenza: remote help from macOS 27 too.** If something is wrong
+  after the installation, your helper can look for the cause without you starting
+  from the stick again. The guide puts it in Applications: it is **off until you
+  open it**, gives a new code every time and at first only allows reading. It can
+  also be added to a macOS 27 that is already installed:
+  [how to use it](docs/how-to-use.md#hackmate-assistenza-remote-help-from-macos-27).
 - **Complete sticks to be made again.** The ready loaders of a stick made with
   1.12 are no longer valid: the complete stick must be made again with this
   version.

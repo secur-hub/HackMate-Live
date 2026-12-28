@@ -709,7 +709,7 @@ sub riga {    # una riga dell'elenco sullo schermo. tipo: '', 'comando', 'uscita
 my $indirizzo_scritto = '';
 sub indirizzo {
     return $indirizzo_scritto if $indirizzo_scritto ne '';
-    for my $f (grep { $_ } $ENV{HML_ASSIST_CONF}, '/usr/local/hackmate/assistenza.conf') {
+    for my $f (grep { $_ } $ENV{HML_ASSIST_CONF}, '/usr/local/hackmate/assistenza.conf', dirname($MOTORE) . '/assistenza.conf') {
         return normalizza_indirizzo($1) if leggi_byte($f, 10_000) =~ /^HML_ASSIST_URL=["']?([^"'\n]+)/m && normalizza_indirizzo($1) ne '';
     }
     return '';

@@ -550,6 +550,12 @@ class _Btn:
         self.label, self.disabled, self.hidden = "...", False, True
 
 
+def assist_mac_name() -> str:
+    """La voce del menu F9 che copia il programma di assistenza per un macOS 27 già installato."""
+    return L("Assistenza per un macOS 27 già installato: copiala su una chiavetta",
+             "Assistance for an installed macOS 27: copy it to a stick")
+
+
 def cpu_rescue_name() -> str:
     """La voce del menu F9 che riporta a un processore il macOS 27 di un disco."""
     return L("macOS 27 non parte? Torna a un processore", "macOS 27 does not start? Go back to one processor")
@@ -1083,10 +1089,10 @@ class AnathemaScreen(StepScreen):
         cpus = hana.written_drivers().get("processori", "")
         if cpus and cpus != "1":
             lines += ["", f"{s.badge('warn')} " + L(
-                "[b]macOS 27 parte con tutti i processori:[/b] è più veloce, ma su alcuni computer può bloccarsi. Se lo schermo "
+                "[b]macOS 27 parte con tutti i processori:[/b] su alcuni computer può bloccarsi. Se lo schermo "
                 "resta nero o fermo per più di 5 minuti, o il computer si riavvia da solo: spegni, avvia da questa chiavetta, "
                 f"premi F9 e scegli «{cpu_rescue_name()}». Non serve reinstallare.",
-                "[b]macOS 27 starts with all the processors:[/b] it is faster, but on some computers it may hang. If the "
+                "[b]macOS 27 starts with all the processors:[/b] on some computers it may hang. If the "
                 "screen stays black or frozen for more than 5 minutes, or the computer restarts by itself: power off, start "
                 f"from this stick, press F9 and pick \"{cpu_rescue_name()}\". No need to reinstall.")]
         elif (self._cpu_advice or {}).get("why") != "one" and any(
@@ -1644,13 +1650,16 @@ class AnathemaScreen(StepScreen):
         if adv.get("threads"):
             note.append(L(f"Questo computer ha {adv.get('cores') or '?'} core e {adv['threads']} thread.",
                           f"This computer has {adv.get('cores') or '?'} cores and {adv['threads']} threads.")
-                        + " " + (L("La prova è consigliata.", "The test is advised.") if adv.get("try") else
+                        + " " + (L("La prova è consigliata.", "The test is advised.") if adv.get("tried") else
+                                 L("Su questo modello nessuno l'ha ancora provato: la prova si può fare.",
+                                   "Nobody has tried it on this model yet: the test can be done.") if adv.get("try") else
                                  L("La prova non è consigliata qui, ma si può fare.",
                                    "The test is not advised here, but it can be done.")))
         note.append(L("Come funziona: il caricatore usa la prova una volta sola, poi torna da solo a come prima. Se macOS "
                       "si blocca, spegni e riaccendi. È sperimentale.",
                       "How it works: the loader uses the test once only, then goes back by itself to how it was. If "
                       "macOS hangs, power off and on again. It is experimental."))
+        note.append(hana.repair_note())
         actions = {"prova": hana.cpu_try, "annulla": hana.cpu_cancel, "fisso": hana.cpu_keep, "uno": hana.cpu_back}
         self.app.push_screen(ChoiceModal(L("Processori di macOS 27 (sperimentale)", "macOS 27 processors (experimental)"),
                                          choices, "\n".join(note)),
@@ -1837,14 +1846,16 @@ class AnathemaScreen(StepScreen):
             choices = [("1", L("Continua", "Continue"))]
         else:
             lines += ["", L(
-                "[b]Processori.[/b] Con tutti i processori macOS 27 è molto più veloce, ma su alcuni computer può bloccarsi: "
+                "[b]Processori.[/b] Con tutti i processori macOS 27 usa tutto il computer, ma su alcuni modelli può bloccarsi: "
                 "schermo nero, immagine ferma o riavvii da solo. Se succede non serve reinstallare: aspetta 5 minuti, spegni, "
                 f"avvia da questa chiavetta, premi F9 e scegli «{cpu_rescue_name()}».",
-                "[b]Processors.[/b] With all the processors macOS 27 is much faster, but on some computers it may hang: "
+                "[b]Processors.[/b] With all the processors macOS 27 uses the whole computer, but on some models it may hang: "
                 "black screen, frozen picture or restarts by itself. If that happens there is no need to reinstall: wait 5 "
                 f"minutes, power off, start from this stick, press F9 and pick \"{cpu_rescue_name()}\".")]
             if adv.get("try", True):
-                choices = [("tutti", L("Tutti i processori (consigliato)", "All the processors (recommended)")),
+                choices = [("tutti", L("Tutti i processori (consigliato)", "All the processors (recommended)")
+                            if adv.get("tried") else L("Tutti i processori (proposto: mai provato su questo modello)",
+                                                       "All the processors (proposed: never tried on this model)")),
                            ("1", L("Un solo processore: più lento, più prudente", "Only one processor: slower, safer"))]
             else:
                 lines.append({
@@ -1858,8 +1869,8 @@ class AnathemaScreen(StepScreen):
                              "several processors macOS may stop."),
                 }.get(adv.get("why"), L("Qui è consigliato uno solo.", "Only one is recommended here.")))
                 choices = [("1", L("Un solo processore (consigliato qui)", "Only one processor (recommended here)")),
-                           ("tutti", L("Tutti i processori: più veloce, può bloccarsi",
-                                       "All the processors: faster, may hang"))]
+                           ("tutti", L("Tutti i processori: può bloccarsi",
+                                       "All the processors: may hang"))]
         self.app.push_screen(ChoiceModal(L("Prima di installare macOS 27", "Before installing macOS 27"), choices,
                                          "\n".join(lines), current=choices[0][0]),
                              lambda key: self._ask_disk(dict(extra or {}, HML_CPUS=key)) if key else None)
@@ -4815,6 +4826,8 @@ class Guide(App):
             ("soloefi", L("Solo la cartella EFI di OpenCore, o controlla una EFI (per chi ha già macOS)",
                           "Only the OpenCore EFI folder, or check an EFI (if you already have macOS)")),
         ]
+        if hana.assist_available():
+            choices.append(("assist-mac", assist_mac_name()))
 
         def chosen(key: str | None) -> None:
             if key == "first":
@@ -4831,6 +4844,8 @@ class Guide(App):
                 self.start_tool(key)
             elif key == "anathema":
                 self.set_timer(0.1, lambda: self.push_screen(AnathemaModal()))
+            elif key == "assist-mac":
+                self.set_timer(0.1, self.assist_mac)
             elif key == "un-processore":
                 self.notify(L("Cerco i dischi con macOS 27…", "Looking for disks with macOS 27…"), timeout=5)
                 self.cpu_rescue()
@@ -4848,15 +4863,42 @@ class Guide(App):
 
         self.push_screen(ChoiceModal("Menu", choices), chosen)
 
+    # -- assistenza a distanza per un macOS 27 già installato ---------------------
+
+    def assist_mac(self) -> None:
+        """Copia HackMate Assistenza su una chiavetta FAT32/exFAT: dal macOS 27 che c'è già si trascina in Applicazioni.
+        Si potrebbe scrivere direttamente in quel disco, ma toccarlo mentre ha i dati di qualcuno è un rischio inutile."""
+        title, targets = assist_mac_name(), hs.save_targets()
+        if not targets:
+            self.push_screen(ConfirmModal(title, L(
+                "Inserisci una chiavetta USB formattata FAT32 o exFAT (non quella di HackMate-Live) e scegli di nuovo questa "
+                "voce. Non viene cancellato nulla.",
+                "Plug in a USB stick formatted FAT32 or exFAT (not the HackMate-Live one) and pick this entry again. "
+                "Nothing is erased."), L("Ho capito", "OK")))
+            return
+        kinds = {t["part"]: t.get("fstype") or "vfat" for t in targets}
+        choices = [(t["part"], f"{t['part']}  {t['label'] or t['model']}  ({hs.human_size(t['size'])})") for t in targets]
+        self.push_screen(ChoiceModal(title, choices, L(
+            f"Ci metto HackMate Assistenza, nella cartella «{hana.ASSIST_FOLDER}». Poi, da macOS 27, trascinala in Applicazioni "
+            "e aprila con un doppio clic. Sulla chiavetta non viene cancellato nulla.",
+            f'HackMate Assistenza goes in the "{hana.ASSIST_FOLDER}" folder. Then, from macOS 27, drag it into Applications and '
+            "double-click it. Nothing on the stick is erased.")), lambda part: self._assist_mac_copy(part, kinds[part]) if part else None)
+
+    @work(thread=True, exclusive=True, group="assist-mac")
+    def _assist_mac_copy(self, part: str, fstype: str) -> None:
+        ok, msg = hana.copy_assist(part, fstype)
+        self.call_from_thread(self.notify, msg, timeout=15, severity="information" if ok else "error")
+
     # -- macOS 27 non parte? torna a un processore -------------------------------
 
     @work(thread=True, exclusive=True, group="cpu-uno")
     def cpu_rescue(self) -> None:
         """Cerca i dischi con macOS 27 (anche installati con la 1.12) e, dopo una conferma, li riporta a un processore."""
         busy = hana.running()
-        self.call_from_thread(self._cpu_rescue_ask, [] if busy else hana.cpu_disks(), busy)
+        disks = [] if busy else hana.cpu_disks()
+        self.call_from_thread(self._cpu_rescue_ask, disks, busy, [] if busy else hana.cpu_damaged())
 
-    def _cpu_rescue_ask(self, disks: list[dict], busy: bool) -> None:
+    def _cpu_rescue_ask(self, disks: list[dict], busy: bool, damaged: list[dict] | None = None) -> None:
         title = cpu_rescue_name()
         ok = L("Ho capito", "OK")
 
@@ -4868,25 +4910,50 @@ class Guide(App):
             self.push_screen(ChoiceModal(title, [("ok", ok)], text))
 
         def go(d: dict) -> None:
+            if "sure" in d:             # la partizione di avvio non si apre: prima la riparazione, detta per nome
+                self.push_screen(ConfirmModal(title, L(
+                    f"La partizione di avvio (EFI) su {name(d)} è rovinata: può succedere dopo un blocco.\n\n",
+                    f"The boot partition (EFI) on {name(d)} is damaged: it can happen after a hang.\n\n") + L(
+                    "Dentro ho trovato il caricatore di macOS 27. Prima ne salvo una copia su questa chiavetta: senza la copia "
+                    "non tocco niente. Poi la riparo: rimetto io i pezzi di cui sono certo (settore di avvio, tabella dei "
+                    "file), il resto lo fa fsck.fat, che può togliere pezzi già persi del caricatore. Scrivo solo su quella "
+                    "partizione, non sui tuoi file. Alla fine macOS 27 parte con un solo processore. Non serve Internet.",
+                    "Inside I found macOS 27's loader. First I save a copy of it on this stick: without the copy I touch "
+                    "nothing. Then I repair it: I put back the pieces I am certain of (boot sector, file table) and fsck.fat "
+                    "does the rest; it may drop pieces of the loader already lost. I write only on that partition, not on "
+                    "your files. At the end macOS 27 starts with one processor. No Internet needed."),
+                    L("Ripara e torna a un processore", "Repair and go back to one processor")),
+                    lambda yes: self.cpu_rescue_do(d["dev"]) if yes else None)
+                return
             self.push_screen(ConfirmModal(title, L(
                 f"Il macOS 27 su {name(d)} partirà con un solo processore: più lento, ma più prudente.\n\nCambio soltanto "
                 "questa scelta nella partizione di avvio: i tuoi file, i programmi e i driver restano come sono. Non serve "
                 "Internet.",
                 f"The macOS 27 on {name(d)} will start with one processor: slower, but more careful.\n\nI change only this "
-                "choice in the boot partition: your files, programs and drivers stay as they are. No Internet needed."),
+                "choice in the boot partition: your files, programs and drivers stay as they are. No Internet needed.")
+                + "\n\n" + hana.repair_note(),
                 L("Torna a un processore", "Go back to one processor")),
                 lambda yes: self.cpu_rescue_do(d["dev"]) if yes else None)
         slow = [d for d in disks if d.get("cpus") == "1" and not d.get("try")]
-        fast = [d for d in disks if d not in slow]
+        fast = [d for d in disks if d not in slow] + [d for d in damaged or [] if d["sure"]]
+        unread = [d for d in damaged or [] if not d["sure"]]
         if busy:
             say(L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
                   "A build or an installation is running: wait until it is done."))
         elif len(fast) == 1:
             go(fast[0])
         elif fast:
-            self.push_screen(ChoiceModal(title, [(str(i), name(d)) for i, d in enumerate(fast)],
+            self.push_screen(ChoiceModal(title, [(str(i), name(d) + (L(": partizione di avvio rovinata",
+                                                                       ": damaged boot partition") if "sure" in d else ""))
+                                                 for i, d in enumerate(fast)],
                                          L("Su quale disco?", "On which disk?")),
                              lambda key: go(fast[int(key)]) if key else None)
+        elif unread:
+            say(L(f"La partizione di avvio (EFI) su {', '.join(name(d) for d in unread)} è rovinata e non è certo com'era. Può "
+                  "essere quella di macOS 27, ma anche di un altro macOS: non la tocco. Fatti seguire a distanza (F9 → Modalità "
+                  "assistita) o installa di nuovo macOS 27.",
+                  f"The boot partition (EFI) on {', '.join(name(d) for d in unread)} is damaged and it is not certain how it "
+                  "was. It may be macOS 27's, but also another macOS's: I leave it alone. Get remote help (F9 → Assisted mode) or install macOS 27 again."))
         elif slow:
             say(L(f"macOS 27 parte già con un solo processore ({', '.join(name(d) for d in slow)}): il problema è un altro. "
                   "Fatti seguire a distanza (F9 → Modalità assistita) o prova a installare di nuovo.",

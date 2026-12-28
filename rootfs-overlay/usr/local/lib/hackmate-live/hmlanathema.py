@@ -49,8 +49,10 @@ import signal
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
+import hmlefi
 import hmlsys as hs
 from hmli18n import L
 
@@ -161,7 +163,7 @@ def requirements(online: bool | None = None) -> list[dict]:
 # --------------------------------------------------------------------------
 # Partizioni per l'area di lavoro
 def _lsblk() -> list[dict]:
-    rc, out = hs.run(["lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT,TRAN,MODEL,PKNAME"],
+    rc, out = hs.run(["lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT,TRAN,MODEL,PKNAME,PARTTYPE,PARTUUID"],
                      timeout=10)
     if rc != 0:
         return []
@@ -650,6 +652,8 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
     (work_dir() / "logs").mkdir(parents=True, exist_ok=True)
     try:
         sync_scripts()
+        if phase == "scrivi" and ASSIST in (extra or {}).get("HML_NEL_DISCO", "").split():
+            write_assist_conf(chroot_dir() / "hml/nel-disco" / ASSIST / "radice/usr/local/hackmate/assistenza.conf")
     except OSError as exc:
         hs.log(f"anathema scripts: {exc}")
         return False, L("Non riesco a preparare lo script di costruzione.", "The build script could not be prepared.")
@@ -1358,7 +1362,7 @@ def _cpu_disks() -> list[dict]:
         if not was_mounted:
             rc, _o = hs.run(["mount", "-t", "vfat", "-o", "ro", dev, str(mnt)], timeout=30)
             if rc != 0:
-                continue
+                continue                # se è la nostra, rovinata da un blocco, la trova cpu_damaged()
         try:
             folder = mnt / "anathema"
             if (folder / "xargs.txt").is_file() and (folder / "xkernel").is_file():
@@ -1368,6 +1372,42 @@ def _cpu_disks() -> list[dict]:
         finally:
             if not was_mounted:
                 hs.run(["umount", str(mnt)], timeout=30)
+    return out
+
+
+GPT_EFI, GPT_APFS = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "7c3457ef-0000-11aa-aa11-00306543ecac"
+
+
+def cpu_damaged() -> list[dict]:
+    """Le partizioni EFI di macOS 27 che non si aprono nemmeno in sola lettura, come può succedere dopo un blocco:
+    cpu_disks() non le vede. Si guardano solo quelle di tipo EFI con una partizione APFS sullo stesso disco, mai quello
+    della live, e solo leggendo (hmlefi.look).
+    [{'dev', 'model', 'size', 'usb', 'sure'}]; sure: dentro c'è il caricatore di Anathema e si sa con certezza che cosa
+    rimettere. Falso se non si legge proprio niente (può essere di un altro macOS) o se non è certo com'era: non si tocca.
+    Se si legge e il caricatore non c'è, non compare."""
+    with _ESP_LOCK:
+        boot, parts, out = hs.boot_disk(), [p for p in _lsblk() if p.get("type") == "part"], []
+        apfs = {p["_disk"].get("name") for p in parts
+                if p.get("fstype") == "apfs" or (p.get("parttype") or "").lower() == GPT_APFS}
+        for p in parts:
+            disk = p["_disk"]
+            if (p.get("parttype") or "").lower() != GPT_EFI or disk.get("name") == boot or disk.get("name") not in apfs \
+                    or p.get("mountpoint"):
+                continue
+            dev = p.get("path") or f"/dev/{p.get('name')}"
+            mnt = _esp_mnt(dev)
+            mnt.mkdir(parents=True, exist_ok=True)
+            if _mounted(mnt):
+                continue
+            if hs.run(["mount", "-t", "vfat", "-o", "ro", dev, str(mnt)], timeout=30)[0] == 0:
+                hs.run(["umount", str(mnt)], timeout=30)
+                continue                                    # si apre: è di cpu_disks(), o non è nostra
+            look = hmlefi.look(dev)
+            hs.log(f"anathema processori {dev}: non si apre; {look or 'non si legge'}")
+            if look.get("loader") or not look:
+                out.append({"dev": dev, "model": " ".join(str(disk.get("model") or "").split()),
+                            "size": int(disk.get("size") or 0), "usb": (disk.get("tran") or "").lower() == "usb",
+                            "sure": bool(look) and not look["stop"]})
     return out
 
 
@@ -1383,6 +1423,37 @@ def _write_file(path: Path, text: str) -> None:
         raise OSError(f"{path.name} riletto diverso")
 
 
+@contextmanager
+def stick_copies():
+    """La cartella «copie-efi» sulla partizione HML-MACOS27 della chiavetta completa: resta anche dopo lo spegnimento, la
+    live invece vive in memoria. None se non c'è o non si scrive. All'uscita è tutto sulla chiavetta."""
+    part, mnt, folder = stick_copy_part(), hs.RUN / "chiavetta-copie", None
+    if part:
+        mnt.mkdir(parents=True, exist_ok=True)
+        rc, out = hs.run(["mount", "-t", "ext4", "-o", "rw", part, str(mnt)], timeout=60)
+        if rc != 0:
+            hs.log(f"copie efi {part}: {out.strip()}")
+        else:
+            folder = mnt / "copie-efi"
+            try:
+                folder.mkdir(mode=0o700, exist_ok=True)
+            except OSError as exc:
+                hs.log(f"copie efi {part}: {exc}")
+                folder = None
+    try:
+        yield folder
+    finally:
+        if part and rc == 0:
+            os.sync()
+            hs.run(["umount", str(mnt)], timeout=120)
+
+
+def part_by_uuid(uuid: str) -> str:
+    """Il dispositivo della partizione con quel codice (PARTUUID), "" se non è collegata o ce n'è più di una."""
+    found = [p for p in _lsblk() if uuid and p.get("type") == "part" and p.get("partuuid") == uuid]
+    return (found[0].get("path") or f"/dev/{found[0].get('name')}") if len(found) == 1 else ""
+
+
 # la guida e la voce del menu F9 guardano gli stessi dischi: uno alla volta, le cartelle di montaggio sono le stesse
 _ESP_LOCK = threading.RLock()
 
@@ -1393,18 +1464,62 @@ class _Refused(Exception):
 
 def _esp_change(dev: str, change) -> tuple[bool, str]:
     """Monta la partizione EFI di dev in scrittura, chiama change(cartella anathema, stato) -> messaggio, smonta. Dopo un
-    blocco la partizione può essere rimasta a metà e Linux rifiutarla o tenerla in sola lettura: allora fsck.fat la mette
-    a posto (solo quella) e si riprova una volta."""
+    blocco la partizione può essere rimasta a metà e Linux rifiutarla o tenerla in sola lettura: allora, solo se
+    dentro c'è il caricatore di Anathema ed è certo com'era, se ne salva una copia sulla chiavetta (senza copia non si
+    ripara), si rimette quello che manca, fsck.fat fa il resto (solo su quella) e si riprova una volta. Chi chiama lo dice prima, nella domanda di conferma (repair_note)."""
     if running():
         return False, L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
                         "A build or an installation is running: wait until it is done.")
     with _ESP_LOCK:
         ok, msg, broken = _esp_once(dev, change)
         if broken:
+            look = hmlefi.look(dev)
+            if not look.get("loader") or look["stop"]:
+                hs.log(f"anathema processori {dev}: non si ripara; {look or 'non si legge'}")
+                return False, msg + " " + L(
+                    "Non la riparo: da quello che resta non è certo com'era, e provando potrei perdere altro. Non ho scritto "
+                    "niente: serve l'assistenza (F9 → Modalità assistita) o installare di nuovo macOS 27.",
+                    "I do not repair it: from what is left it is not certain how it was, and trying could lose more. I wrote "
+                    "nothing: get remote help (F9 → Assisted mode) or install macOS 27 again.")
+            part = next((p for p in _lsblk() if (p.get("path") or f"/dev/{p.get('name')}") == dev), {})
+            with stick_copies() as folder:
+                saved = hmlefi.save(dev, look["head"], folder, {
+                    "partuuid": part.get("partuuid") or "",
+                    "model": " ".join(str((part.get("_disk") or {}).get("model") or "").split())}) if folder else ""
+            if not saved:
+                return False, msg + " " + L(
+                    "Si potrebbe riparare, ma prima devo salvarne una copia sulla chiavetta e non ci riesco: serve la "
+                    "chiavetta completa di HackMate-Live (quella con macOS 27 dentro), collegata e con un po' di posto libero. Non ho "
+                    "scritto niente su quel disco.",
+                    "It could be repaired, but first I must save a copy of it on the stick and I cannot: the complete "
+                    "HackMate-Live stick is needed (the one with macOS 27 inside), connected and with some free space. I wrote nothing on "
+                    "that disk.")
+            try:
+                hmlefi.write(dev, look["writes"])
+            except OSError as exc:
+                hs.log(f"anathema processori {dev}: {exc}")
             rc, out = hs.run(["fsck.fat", "-a", dev], timeout=120)
             hs.log(f"anathema processori {dev}: fsck.fat {rc}: {out.strip()[-300:]}")
-            ok, msg, _broken = _esp_once(dev, change)
+            ok, msg, broken = _esp_once(dev, change)
+            if not broken:
+                msg = L(f"La partizione EFI era rimasta a metà: l'ho riparata. Com'era prima è nella copia {saved} sulla "
+                        "chiavetta (per rimetterla: hml-rimetti-efi nella shell). ",
+                        f"The EFI partition had been left half-written: I repaired it. How it was before is in the copy "
+                        f"{saved} on the stick (to put it back: hml-rimetti-efi in the shell). ") + msg
+            else:
+                msg += " " + L("Ho provato anche a ripararla, senza riuscirci: serve l'assistenza (F9 → Modalità assistita) "
+                               f"o installare di nuovo macOS 27. Com'era prima è nella copia {saved} sulla chiavetta.",
+                               "I also tried to repair it, without success: get remote help (F9 → Assisted mode) or "
+                               f"install macOS 27 again. How it was before is in the copy {saved} on the stick.")
     return ok, msg
+
+
+def repair_note() -> str:
+    """Da dire prima di cambiare i processori di un disco: che cosa si fa se la sua partizione EFI non si apre."""
+    return L("Se dopo un blocco la partizione di avvio (EFI) di quel disco è rovinata, prima ne salvo una copia sulla "
+             "chiavetta e poi la riparo, con le mie correzioni e fsck.fat: solo quella partizione, non i tuoi file.",
+             "If a hang left that disk's boot partition (EFI) damaged, I first save a copy of it on the stick and then "
+             "repair it, with my own fixes and fsck.fat: only that partition, not your files.")
 
 
 def _esp_once(dev: str, change) -> tuple[bool, str, bool]:
@@ -1493,3 +1608,48 @@ ASSIST = "assistenza"      # anathema/nel-disco/assistenza: l'assistenza a dista
 def assist_available() -> bool:
     """La live ha il programma di assistenza a distanza da mettere nel macOS installato?"""
     return (script_dir() / "nel-disco" / ASSIST / "radice").is_dir()
+
+
+ASSIST_APP = "HackMate Assistenza.app"
+ASSIST_FOLDER = "HackMate-macOS"        # sulla chiavetta FAT32/exFAT
+_CODICE = re.compile(r"(?:[A-Za-z2-9]{4}-){3}[A-Za-z2-9]{4}|[A-Z2-9]{16}")
+
+
+def assist_address() -> str:
+    """L'indirizzo del portalino da lasciare al programma per macOS: solo https, solo caratteri che non escono dalle
+    virgolette, e mai qualcosa che somigli a un codice di collegamento. "" se non c'è o non va: lo chiede la finestra."""
+    import hmlassist
+    url = hmlassist.indirizzo()
+    m = re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)", url)
+    if not m or any(_CODICE.fullmatch(p) for p in m.group(1).split("/")):
+        return ""
+    return url
+
+
+def write_assist_conf(file: Path) -> bool:
+    """La riga che legge motore.pl. Non c'è altro: nessun codice, nessuna password. Senza un indirizzo buono niente file."""
+    file.unlink(missing_ok=True)
+    url = assist_address()
+    if not url:
+        return False
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(f"HML_ASSIST_URL='{url}'\n", encoding="ascii", newline="\n")
+    return True
+
+
+def copy_assist(part: str, fstype: str = "vfat") -> tuple[bool, str]:
+    """HackMate Assistenza su una chiavetta FAT32/exFAT, per un macOS 27 già installato: lì si trascina in Applicazioni.
+    I dischi con macOS non si toccano, e sulla chiavetta non si cancella niente."""
+    src = script_dir() / "nel-disco" / ASSIST / "radice/Applications" / ASSIST_APP
+    tmp = hs.RUN / "assistenza-mac"
+    try:
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.copytree(src, tmp / ASSIST_APP)
+        write_assist_conf(tmp / ASSIST_APP / "Contents/Resources/assistenza.conf")
+    except OSError as exc:
+        hs.log(f"assistenza per macOS: {exc}")
+        return False, L("Non riesco a preparare la copia.", "The copy could not be prepared.")
+    try:
+        return hs.copy_files_to_partition(part, [str(tmp / ASSIST_APP)], ASSIST_FOLDER, fstype)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)

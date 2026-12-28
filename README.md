@@ -48,12 +48,18 @@ Come per la 1.12, tutto riguarda la strada sperimentale con Anathema ed è una
 **prova**: leggi [docs/limitazioni.md](docs/limitazioni.md) prima di usarla.
 
 - **Tutti i processori dal primo avvio.** Quando installi macOS 27 la guida
-  propone di farlo partire con tutti i processori, molto più veloce, e ti avvisa
-  che su alcuni computer può bloccarsi. Ne propone uno solo dove si è già visto
+  propone di farlo partire con tutti i processori, ti dice se su quel modello non
+  è mai stato provato e ti avvisa che può bloccarsi. Ne propone uno solo dove si è già visto
   un blocco, o dove il contatore del tempo del processore non è costante.
 - **«macOS 27 non parte? Torna a un processore».** Nuova voce del menu F9:
-  riporta il disco a un processore solo, senza reinstallare, senza Internet e
-  senza toccare altro. Va anche sui dischi installati con la 1.12.
+  riporta il disco a un processore solo, senza reinstallare e senza Internet. Se
+  il blocco ha rovinato la partizione di avvio (EFI) di quel disco, te lo dice,
+  ne salva una copia sulla chiavetta e la ripara; se non è certo com'era, si
+  ferma e lo spiega. Va anche sui dischi installati con la 1.12.
+- **NUC8 BE con UHD 620 (`3EA9`): provato su un PC vero.** Vanno scrivania, Metal,
+  rete col cavo, audio e tutti i processori, per oltre 15 minuti di uso. Non
+  ancora provati: Wi-Fi, audio HDMI, sospensione e OpenGL. Una chiavetta in
+  formato Mac OS Esteso non si è letta: la causa non è nota.
 - **PC fissi senza grafica Intel** (per esempio con una scheda AMD). La guida
   aggiunge la rete e l'audio senza accendere i driver grafici Intel. La scrivania
   va, ma senza accelerazione: niente Metal.
@@ -68,6 +74,12 @@ Come per la 1.12, tutto riguarda la strada sperimentale con Anathema ed è una
 - **Dischi più al sicuro.** Prima di cancellare un disco la guida avvisa se da lì
   si avviano Windows (anche con BitLocker) o OpenCore, e subito prima di scrivere
   ricontrolla che sia ancora il disco scelto.
+- **HackMate Assistenza: aiuto a distanza anche da macOS 27.** Se qualcosa non va
+  dopo l'installazione, chi ti aiuta può cercare la causa senza farti riavviare
+  dalla chiavetta. La guida la mette in Applicazioni: è **spenta finché non la
+  apri**, dà un codice nuovo ogni volta e all'inizio permette solo di leggere. Si
+  aggiunge anche a un macOS 27 già installato:
+  [come si usa](docs/come-usare.md#hackmate-assistenza-aiuto-a-distanza-da-macos-27).
 - **Chiavette complete da rifare.** I caricatori pronti di una chiavetta fatta
   con la 1.12 non valgono più: la chiavetta completa va rifatta con questa
   versione.

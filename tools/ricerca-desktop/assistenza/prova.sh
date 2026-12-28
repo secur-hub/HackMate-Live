@@ -15,6 +15,7 @@ u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u")
 /usr/bin/pmset -a displaysleep 0 sleep 0 | p energia; /usr/bin/caffeinate -dimsu -t 20000 >/dev/null 2>&1 &
 utente() { /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" -H "$@" 2>&1; }
 /usr/bin/sw_vers | p sistema
+if [ "$(cat $T/parti)" = tutto ]; then
 /usr/bin/perl -v | sed -n 2p | p perl
 for m in Compress::Raw::Zlib Digest::SHA JSON::PP MIME::Base64 Time::HiRes Encode; do /usr/bin/perl -M$m -e 'printf "%s %s\n", $ARGV[0], $ARGV[0]->VERSION' $m 2>&1 | p modulo; done
 for x in /usr/bin/python3 /usr/bin/osascript /usr/bin/curl /usr/sbin/ioreg /usr/sbin/system_profiler /usr/bin/log /usr/sbin/kextstat /usr/bin/security; do [ -x $x ] && echo "$x si" || echo "$x NO"; done | p programma
@@ -23,6 +24,7 @@ for x in /usr/bin/python3 /usr/bin/osascript /usr/bin/curl /usr/sbin/ioreg /usr/
 /usr/bin/grep -aE 'exited (due to|with|abn)|BOOT_TIME' /private/var/log/com.apple.xpc.launchd/launchd.log | /usr/bin/awk '{k=$0; sub(/^[^(]*/,"",k); gsub(/[0-9]+/,"N",k)} !v[k]++' | head -40 | p launchd-forma
 /bin/launchctl list | grep -i hackmate | p residente
 
+# --- rapporto senza rete
 d "passo rapporto senza rete"
 for x in en0 en1; do /sbin/ifconfig $x down 2>/dev/null; done; sleep 3
 t0=$(date +%s); utente /usr/bin/perl "$R/motore.pl" --rapporto > /tmp/hml-dove; f=$(tail -1 /tmp/hml-dove)
@@ -40,6 +42,24 @@ utente env CURL_CA_BUNDLE=$T/ca.pem /usr/bin/perl $T/persona.pl "$R/motore.pl" >
 /usr/bin/tail -f /tmp/hml-persona 2>/dev/null | p A & z=$!
 i=0; while kill -0 $q 2>/dev/null && [ $i -lt 1800 ]; do sleep 1; i=$((i + 1)); done; kill $q 2>/dev/null; sleep 2; kill $z 2>/dev/null
 [ "$(conta '[m]otore.pl')" = 0 ] && d "ESITO motore-finito SI" || d "ESITO motore-finito NO"
+
+else d "solo la finestra: il resto è nella run 52377085773"; fi
+
+d "passo chiavette e copia in Applicazioni"
+/sbin/mount | grep -v 'disk1s\|devfs\|autofs\|map ' | p montati
+/usr/sbin/diskutil list external | p dischi
+APP="HackMate Assistenza.app"; vero=$T/vero.app; mv "/Applications/$APP" $vero; mv /usr/local/hackmate/assistenza.conf $T/   # come un macOS 27 installato prima
+uguale() { /usr/bin/diff -r -x assistenza.conf $vero "$1" 2>&1 | head -5 | p diverso; /usr/bin/diff -rq -x assistenza.conf $vero "$1" >/dev/null 2>&1; }
+v=$(ls -d /Volumes/*/"$APP" 2>/dev/null | head -1); [ -n "$v" ] && d "ESITO iso-letta-da-macOS SI $v" || d "ESITO iso-letta-da-macOS NO"
+[ -z "$v" ] || { uguale "$v" && d "ESITO iso-uguale SI" || d "ESITO iso-uguale NO"; /bin/ls -l "$v/Contents/MacOS" | p iso; }
+utente /bin/sh -c 'cd /private/tmp && /usr/bin/curl -fsSL http://10.0.2.2:8080/prova.tar.gz | /usr/bin/tar -xz --strip-components 11 "*/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app"' | p tar
+uguale "/private/tmp/$APP" && d "ESITO scaricata-con-curl SI" || d "ESITO scaricata-con-curl NO"
+f=$(ls -d /Volumes/*/HackMate-macOS/"$APP" 2>/dev/null | head -1)
+utente /bin/cp -R "${f:-/manca}" /Applications/ | p copia
+if uguale "/Applications/$APP"; then d "ESITO copiata-dalla-chiavetta SI"
+else d "ESITO copiata-dalla-chiavetta NO"; rm -rf "/Applications/$APP"; cp -R $vero "/Applications/$APP"; mv $T/assistenza.conf /usr/local/hackmate/; fi
+/bin/ls -lR "/Applications/$APP" | p app
+/usr/bin/xattr -lr "/Applications/$APP" | p attributi
 
 d "passo finestra"
 /bin/launchctl asuser "$n" /bin/launchctl setenv CURL_CA_BUNDLE $T/ca.pem

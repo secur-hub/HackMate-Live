@@ -853,6 +853,7 @@ EN: dict[str, str] = {
         "hybrid processor (P and E cores): on such a PC, with 4 or more processors, the start sometimes hung",
     "il contatore del tempo (TSC) non è invariante: con più processori macOS può fermarsi":
         "the time stamp counter (TSC) is not invariant: with several processors macOS may stop",
+    "; mai provato su questo modello": "; never tried on this model",
     "su un processore così non è mai stato provato": "it was never tried on a processor like this",
     "Intel Haswell o più recente con TSC invariante: come i PC su cui gli autori di Anathema arrivano alla "
     "scrivania con tutti i core":

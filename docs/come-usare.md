@@ -619,7 +619,7 @@ caricatore. Va fatto **prima** di «Installa su un disco».
 | Grafica | Computer | Prova |
 |---|---|---|
 | Iris Plus 655 (`3EA5`) | NUC8, non portatili | solo in un simulatore |
-| UHD 620 (`3EA9`) | NUC8 della serie BE, non portatili | solo in un simulatore |
+| UHD 620 (`3EA9`) | NUC8 della serie BE, non portatili | un PC vero (scrivania, Metal, rete col cavo, audio) e il simulatore |
 | HD 530 (`1912`) | PC Skylake da fisso | un PC vero (macOS 27 parte, dichiara Metal 3) e il simulatore |
 | HD 630 (`5912`) | PC Kaby Lake da fisso | mai provata |
 | HD 620 (`5916`) | portatili Kaby Lake | solo in un simulatore |
@@ -669,8 +669,9 @@ caricatore di prima; per cambiare un disco già scritto bisogna reinstallarlo.
 propone per prima la scelta «con Metal»: prende da macOS 26 il driver Metal
 della grafica trovata, lo adatta e lo mette nel disco quando si preme «Installa
 su un disco». Servono altri 10 GB liberi e circa 1,6 GB di download in più, e un
-processore con AVX2. **Su un computer vero è stato provato una volta sola**: un
-PC fisso con HD 530, dove macOS 27 dichiara «Metal 3»; che la scrivania sia
+processore con AVX2. **Su computer veri è stato provato due volte**: su un
+NUC8 BE con UHD 620 (`3EA9`), dove va, e su un PC fisso con HD 530, dove macOS 27
+dichiara «Metal 3»; che lì la scrivania sia
 composta davvero con Metal è ancora da confermare.
 
 | Grafica | Metal nel simulatore |
@@ -718,6 +719,24 @@ preparata con `driver_intel`, ha già i driver Intel e Metal per tutte le schede
 della tabella: la guida propone da sola quello del PC, senza scaricare niente.
 La chiavetta resta com'è: con la stessa si può installare di nuovo.
 Contiene software Apple: è solo per uso personale.
+
+## Rimettere la partizione di avvio com'era
+
+Quando F9 → «macOS 27 non parte? Torna a un processore» trova la partizione di
+avvio (EFI) rovinata, prima di scrivere ne salva una copia sulla chiavetta
+completa, nella cartella `copie-efi`. La copia resta lì anche a computer spento.
+Per annullare la riparazione: avvia da quella chiavetta con il disco collegato,
+menu **F9** → «Apri una shell di root», e scrivi
+
+```sh
+hml-rimetti-efi              # elenca le copie
+hml-rimetti-efi NOME         # rimette quella, dopo una conferma
+```
+
+Scrive solo sulla partizione da cui viene la copia, dopo avere controllato che la
+copia sia intatta, e alla fine rilegge. La partizione torna rovinata com'era:
+serve a chi vuole provare un'altra strada. Non dare quelle copie ad altri:
+possono contenere la password del Wi-Fi e file di Apple.
 
 ## Comandi per le prove (dalla shell di root)
 
@@ -799,6 +818,53 @@ quando si apre un altro passo.
 Numeri di serie, indirizzi di rete, nome del Wi-Fi e password vengono tolti dai testi
 prima di spedire; i file copiati con il controllo completo partono invece come sono. **F10** interrompe subito; allo spegnimento non resta nulla.
 
+### HackMate Assistenza: aiuto a distanza da macOS 27
+
+È la stessa assistenza, ma dentro il macOS 27 installato con Anathema: serve a capire
+perché mancano grafica, audio o rete, o perché qualcosa si è chiuso, senza riavviare
+dalla chiavetta.
+
+**È spenta finché non la apri.** Non parte da sola, non lascia programmi accesi e non
+apre porte verso l'esterno. Chiudendo la finestra finisce tutto.
+
+1. Apri **Applicazioni** e fai doppio clic su **HackMate Assistenza**.
+2. Premi «Collega» e detta il **codice** a chi ti aiuta. È nuovo ogni volta. Se la
+   finestra chiede un indirizzo, te lo dà chi ti aiuta.
+3. Quando la persona chiede di entrare, premi «Fai entrare» solo se la conosci e la
+   stavi aspettando.
+
+**Che cosa vede chi ti aiuta.** Solo controlli in lettura da un elenco fisso: versione
+di macOS, processori, driver caricati, grafica e Metal, audio, rete, USB, spazio,
+programmi che si sono chiusi male e registri di sistema. Appena entra riceve un rapporto con
+queste informazioni. Numeri di serie, indirizzi di rete, nomi delle reti e nome utente
+vengono tolti prima. Non vede lo schermo né i tuoi documenti.
+
+**Il controllo completo** è a parte: si accende solo se scrivi «ACCETTO». Da quel momento può
+eseguire qualsiasi comando con i tuoi permessi, quindi anche leggere e cambiare i tuoi
+file. Vedi ogni comando nella finestra; per quelli riconosciuti come pericolosi e per
+ogni copia di file devi dire ancora sì. Si spegne se chiudi, copri o riduci la finestra, o con
+«Togli il controllo». La password di amministratore la chiede macOS: scrivila solo tu,
+e solo se sei d'accordo con il comando mostrato.
+
+**Senza Internet** premi «Salva un rapporto»: il file finisce in
+`/Utenti/Condivisa/HackMate` (in inglese `/Users/Shared/HackMate`) e puoi copiarlo su
+una chiavetta.
+
+**Se macOS 27 è già installato**, l'app si aggiunge senza reinstallare. Basta che stia
+in Applicazioni:
+
+- **Con Internet.** In macOS 27 apri Terminale e incolla questa riga, che la prende da
+  questo progetto:
+
+  ```sh
+  cd /Applications && curl -fL https://github.com/secur-hub/HackMate-Live/archive/refs/tags/v1.13.tar.gz | tar -xz --strip-components 11 "*/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app"
+  ```
+
+- **Con una chiavetta.** Avvia HackMate-Live, inserisci una seconda chiavetta FAT32 o
+  exFAT, premi **F9** → «Assistenza per un macOS 27 già installato: copiala su una
+  chiavetta». Poi, da macOS 27, apri la cartella `HackMate-macOS` e trascina
+  **HackMate Assistenza** in Applicazioni.
+
 ## Tasti utili
 
 | Tasto | Cosa fa |
@@ -807,7 +873,7 @@ prima di spedire; i file copiati con il controllo completo partono invece come s
 | Invio | confermare |
 | **F2** | cambiare tastiera |
 | **F10** | interrompe la modalità assistita |
-| **F9** | menu: modalità assistita, ricomincia, lingua, avvia subito HackMate o Stambha, rapporto per Anathema, shell, riavvia, spegni |
+| **F9** | menu: modalità assistita, copia dell'assistenza per macOS 27, ricomincia, lingua, avvia subito HackMate o Stambha, rapporto per Anathema, shell, riavvia, spegni |
 | Ctrl+Alt+F2 | una shell di root su un'altra console (Ctrl+Alt+F1 per tornare) |
 
 ## Se qualcosa non va

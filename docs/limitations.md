@@ -86,7 +86,8 @@ Verified in a virtual machine:
   boot stick must stay plugged in (a second stick is needed as the target).
   Below 2 GB the macOS download (700 MB, kept in RAM) may not fit.
 - **No persistence**: everything lives in RAM. At power-off everything is
-  lost except what was written to the target stick. This is a choice: no
+  lost except what was written to the target stick (and the copies of the EFI
+  partition on the complete stick). This is a choice: no
   state to corrupt, no data left behind.
 - **Secure Boot**: the ISO is not signed. It must be turned off in the BIOS
   (for macOS it has to be off anyway).
@@ -285,13 +286,14 @@ it neither replaces nor modifies it.
   `Cargo.lock` (left behind after their update #80) and chunked reading of
   Apple's image (without it, extraction runs out of memory even with 15 GB).
   They are in the `anathema/` folder and explained there.
-- **Intel graphics drivers: one real PC so far** (see Metal below). NUC8 and
-  laptop HD 620 only in a simulator we wrote, with 32 MB of reserved memory
+- **Intel graphics drivers: two real PCs so far** (see Metal below). The NUC8 with
+  the Iris Plus 655 and laptop HD 620 only in a simulator we wrote, with 32 MB of reserved memory
   too; desktop HD 630 and Skylake laptops not even there, and the screen may stay
   black. On laptops the external HDMI outputs are not adapted.
   Metal (graphics acceleration) is a trial: in the simulator it composes the
   desktop on the Iris Plus 655, the HD 530 and the HD 620 (with 32 MB too), on
-  the other cards it was never tried. On one real PC (desktop, HD 530, Z270) macOS 27 starts with the Intel
+  the other cards it was never tried. On a real BE-series NUC8
+  with the UHD 620 (`3EA9`) the desktop and Metal work. On a real desktop PC (HD 530, Z270) macOS 27 starts with the Intel
   driver, recognises the monitor and reports Metal 3; whether the desktop is
   really composed with Metal is still to be confirmed.
 - **Kaby Lake laptops (Latitude 5285): simulator only.** HD 620 with Metal,
@@ -302,12 +304,12 @@ it neither replaces nor modifies it.
   Wi-Fi 8265 card (in the simulator itlwm loads with no card) and a real USB-C
   port with its adapter. The microphone of the combo jack is not declared by the
   BIOS and is not there.
-- **BE-series NUC8 with the UHD 620 (`3EA9`): simulator only.** Graphics with
-  Metal (the card shows up as a UHD 630, `3E9B`), Wi-Fi 9560 with Anathema's
-  driver and ALC233 sound were tried only in our simulator, with emulated
-  cards: a real BE-series NUC8 was never tried. Still to try: the real HDMI
-  converter (LSPCON), 4K monitors, HDMI sound with the `3E9B` identity, a real
-  9560 card. Anathema's Wi-Fi driver runs at 54 Mb/s, only with WPA2 or open
+- **BE-series NUC8 with the UHD 620 (`3EA9`): tried on a real PC, one only.**
+  Desktop, Metal (the card shows up as a UHD 630, `3E9B`), wired network (I219-V),
+  sound (ALC233/235 with IOAudioHDA) and all the processors work, for over 15
+  minutes of use. Not tried: Wi-Fi (the 9560 with Anathema's driver only in the
+  simulator, with an emulated card), HDMI sound, sleep, OpenGL, 4K monitors. A USB
+  stick in Mac OS Extended format could not be read: the cause is not known. Anathema's Wi-Fi driver runs at 54 Mb/s, only with WPA2 or open
   networks, no Bluetooth, and does **not** make USB network adapters work (those
   only work with the itlwm choice). The memory reserved by the BIOS (DVMT) must
   be at least 64 MB.
@@ -317,11 +319,21 @@ it neither replaces nor modifies it.
   simulator. From 1.13 the guide proposes installing with all the processors; on
   a disk already installed there is the "Processors" button → "Try with all the
   processors" (one start only; if it goes well, make it permanent).
-- **All the processors: tried on few computers.** On a real PC, so far, only on a
-  desktop with an i5-6600; Anathema's authors get there on other Intel PCs and on
-  a Ryzen. On a computer never tried macOS 27 may hang, stay with a black screen
+- **All the processors: tried on few computers.** On a real PC, so far, on a
+  desktop with an i5-6600 and on a NUC8 with an i7-8560U (over 15 minutes of use).
+  Anathema's authors get there on other Intel PCs and on a Ryzen. On a computer never tried macOS 27 may hang, stay with a black screen
   or restart: go back to one processor with F9 → "macOS 27 does not start? Go
   back to one processor". If the problem was something else, that is not enough.
+- **One processor is for getting macOS to start, not for using it at length.** On
+  that NUC8, with a single processor, the desktop was very slow and the screen went
+  down after about 10 minutes.
+- **Damaged boot partition (EFI): repaired only if it is certain how it was.** The
+  copy of the state before goes on the complete stick (`copie-efi` folder):
+  without that stick connected, or without room, nothing is repaired. With little
+  room the copy holds only boot sectors, FATs and root folder. [How to put it
+  back](how-to-use.md#putting-the-boot-partition-back-as-it-was).
+- **USB sticks for exchanging files.** With macOS 27 and Anathema, FAT32 and exFAT
+  have been tried: by Anathema's authors in a simulated computer, not by us.
 - **Accelerated Intel OpenGL: simulator only.** Not yet tried again with
   Anathema `d7a1104`. The rebuilt Tahoe OpenGL driver
   creates contexts in the simulator, which does not really draw: whether the

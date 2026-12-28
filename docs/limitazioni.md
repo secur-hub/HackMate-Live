@@ -89,7 +89,8 @@ Verificato in macchina virtuale:
   chiavetta come destinazione). Sotto i 2 GB il download di macOS (700 MB,
   tenuto in RAM) può non starci.
 - **Nessuna persistenza**: tutto vive in RAM. Allo spegnimento si perde
-  ogni cosa tranne ciò che è stato scritto sulla chiavetta di destinazione.
+  ogni cosa tranne ciò che è stato scritto sulla chiavetta di destinazione (e
+  le copie della partizione EFI sulla chiavetta completa).
   È una scelta: nessuno stato da corrompere, nessun dato lasciato in giro.
 - **Secure Boot**: la ISO non è firmata. Va disattivato nel BIOS (per
   macOS va disattivato comunque).
@@ -294,10 +295,11 @@ non lo sostituisce e non lo modifica.
   il `Cargo.lock` di m27src (rimasto indietro dopo il loro aggiornamento #80)
   e la lettura a pezzi dell'immagine Apple (senza, l'estrazione esaurisce la
   memoria anche con 15 GB). Sono nella cartella `anathema/` e spiegate lì.
-- **Driver grafici Intel: un solo PC vero.** Su un PC fisso con HD 530 (Z270)
+- **Driver grafici Intel: due PC veri.** Su un NUC8 BE con UHD 620 (`3EA9`)
+  scrivania e Metal vanno. Su un PC fisso con HD 530 (Z270)
   macOS 27 parte con il driver Intel, riconosce il monitor e dichiara Metal 3;
-  che la scrivania sia davvero composta con Metal è ancora da confermare. NUC8 e
-  HD 620 dei portatili solo in un simulatore scritto da noi, anche con 32 MB di
+  che la scrivania sia davvero composta con Metal è ancora da confermare. NUC8
+  con Iris Plus 655 e HD 620 dei portatili solo in un simulatore scritto da noi, anche con 32 MB di
   memoria riservata; HD 630 da fisso e portatili Skylake nemmeno lì, e lo schermo
   può restare nero. Sui portatili le uscite HDMI esterne non sono adattate.
   Metal (accelerazione grafica) è una prova: nel simulatore compone la
@@ -311,12 +313,12 @@ non lo sostituisce e non lo modifica.
   la scheda Wi-Fi 8265 vera (nel simulatore itlwm si carica senza scheda) e una
   porta USB-C vera con il suo adattatore. Il microfono della presa combinata non
   è dichiarato dal BIOS e non c'è.
-- **NUC8 della serie BE con UHD 620 (`3EA9`): solo nel simulatore.** Grafica
-  con Metal (la scheda si presenta come UHD 630, `3E9B`), Wi-Fi 9560 con il
-  driver di Anathema e audio ALC233 sono stati provati solo nel nostro
-  simulatore, con schede finte: un NUC8 BE vero non è mai stato provato. Da
-  provare: il convertitore HDMI (LSPCON) vero, i monitor 4K, l'audio sull'HDMI
-  con l'identità `3E9B`, la Wi-Fi 9560 vera. Il driver Wi-Fi di Anathema va a
+- **NUC8 della serie BE con UHD 620 (`3EA9`): provato su un PC vero, uno solo.**
+  Vanno scrivania, Metal (la scheda si presenta come UHD 630, `3E9B`), rete col
+  cavo (I219-V), audio (ALC233/235 con IOAudioHDA) e tutti i processori, per oltre
+  15 minuti di uso. Non provati: Wi-Fi (la 9560 con il driver di Anathema solo nel
+  simulatore, con una scheda finta), audio HDMI, sospensione, OpenGL, monitor 4K.
+  Una chiavetta in formato Mac OS Esteso non si è letta: la causa non è nota. Il driver Wi-Fi di Anathema va a
   54 Mb/s, solo con reti WPA2 o aperte, senza Bluetooth, e **non** fa funzionare
   gli adattatori di rete USB (quelli vanno solo con la scelta itlwm). La memoria
   riservata dal BIOS (DVMT) deve essere di almeno 64 MB.
@@ -326,11 +328,21 @@ non lo sostituisce e non lo modifica.
   volta su due. Dalla 1.13 la guida propone di installare con tutti i
   processori; su un disco già installato c'è il pulsante «Processori» → «Prova
   con tutti i processori» (una sola partenza; se va bene la si rende fissa).
-- **Tutti i processori: provati su pochi computer.** Su un PC vero, finora, solo
-  su un fisso con un i5-6600; gli autori di Anathema ci arrivano su altri Intel e
-  su un Ryzen. Su un computer mai provato macOS 27 può bloccarsi, restare con lo
+- **Tutti i processori: provati su pochi computer.** Su un PC vero, finora, su
+  un fisso con un i5-6600 e su un NUC8 con un i7-8560U (oltre 15 minuti di uso).
+  Gli autori di Anathema ci arrivano su altri Intel e su un Ryzen. Su un computer mai provato macOS 27 può bloccarsi, restare con lo
   schermo nero o riavviarsi: si torna a un processore con F9 → «macOS 27 non
   parte? Torna a un processore». Se il problema era un altro, non basta.
+- **Un solo processore serve per far partire macOS, non per usarlo a lungo.** Su
+  quel NUC8, con un processore solo, la scrivania era molto lenta e lo schermo è
+  caduto dopo circa 10 minuti.
+- **Partizione di avvio (EFI) rovinata: si ripara solo se è certo com'era.** La
+  copia di prima va sulla chiavetta completa (cartella `copie-efi`): senza quella
+  chiavetta collegata, o senza posto, non si ripara. Se il posto è poco la copia
+  tiene solo settori di avvio, FAT e cartella principale. [Come si
+  rimette](come-usare.md#rimettere-la-partizione-di-avvio-comera).
+- **Chiavette per scambiare file.** Con macOS 27 e Anathema sono provate FAT32 ed
+  exFAT: dagli autori di Anathema in un computer simulato, non da noi.
 - **OpenGL accelerato Intel: solo nel simulatore.** Non ancora riprovato con
   Anathema `d7a1104`. Il driver OpenGL di Tahoe
   ricostruito crea i contesti nel simulatore, che però non disegna davvero: se
@@ -369,8 +381,9 @@ non lo sostituisce e non lo modifica.
 
 ## Limiti della modalità assistita
 
-- **Funziona solo mentre è accesa la live.** Quando il computer riparte in macOS o
-  nel suo installatore il collegamento cade. Riavviando la live, il controllo
+- **La modalità assistita della live funziona solo mentre è accesa la live.** Quando il
+  computer riparte in macOS o nel suo installatore il collegamento cade; dal macOS 27
+  installato con Anathema si usa HackMate Assistenza, che va aperta a mano. Riavviando la live, il controllo
   «Registri di avvio» cerca nelle partizioni EFI quelli lasciati da OpenCore, se
   in HackMate era attivo «OC file logging».
 - **Dentro HackMate e Stambha l'avviso «assistenza attiva» non si vede**, e F10 non

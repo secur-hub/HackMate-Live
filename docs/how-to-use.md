@@ -619,7 +619,7 @@ the loader. Do it **before** "Install on a disk".
 | Graphics | Computer | Tested |
 |---|---|---|
 | Iris Plus 655 (`3EA5`) | NUC8, not laptops | only in a simulator |
-| UHD 620 (`3EA9`) | NUC8 of the BE series, not laptops | only in a simulator |
+| UHD 620 (`3EA9`) | NUC8 of the BE series, not laptops | one real PC (desktop, Metal, wired network, sound) and the simulator |
 | HD 530 (`1912`) | Skylake desktop PCs | one real PC (macOS 27 starts, reports Metal 3) and the simulator |
 | HD 630 (`5912`) | Kaby Lake desktop PCs | never |
 | HD 620 (`5916`) | Kaby Lake laptops | only in a simulator |
@@ -669,9 +669,9 @@ previous loader back; a disk already written has to be installed again.
 live system offers "with Metal" first: it takes the Metal driver for the
 graphics it found from macOS 26, adapts it and puts it on the disk when you
 press "Install on a disk". It needs 10 GB more free space, about 1.6 GB more to
-download, and a processor with AVX2. **It was tried on one real computer only**:
-a desktop PC with an HD 530, where macOS 27 reports "Metal 3"; whether the
-desktop is really composed with Metal is still to be confirmed.
+download, and a processor with AVX2. **It was tried on two real computers**:
+a BE-series NUC8 with the UHD 620 (`3EA9`), where it works, and a desktop PC with
+an HD 530, where macOS 27 reports "Metal 3"; whether the desktop there is really composed with Metal is still to be confirmed.
 
 | Graphics | Metal in the simulator |
 |---|---|
@@ -719,6 +719,24 @@ the cards in the table: the guide offers the PC's own one by itself and
 downloads nothing. The stick stays
 as it is: the same stick can install again. It holds Apple software: it is for
 personal use only.
+
+## Putting the boot partition back as it was
+
+When F9 → "macOS 27 does not start? Go back to one processor" finds the boot
+partition (EFI) damaged, before writing it saves a copy of it on the complete
+stick, in the `copie-efi` folder. The copy stays there with the computer off. To
+undo the repair: start from that stick with the disk connected, **F9** menu →
+"Open a root shell", and type
+
+```sh
+hml-rimetti-efi              # lists the copies
+hml-rimetti-efi NAME         # puts that one back, after asking
+```
+
+It writes only on the partition the copy came from, after checking that the copy
+is intact, and reads it again at the end. The partition is damaged again as it
+was: this is for trying another way. Do not give those copies away: they may hold
+the Wi-Fi password and Apple files.
 
 ## Commands for trials (from the root shell)
 
@@ -799,6 +817,52 @@ connection ends and when another step is opened.
 Serial numbers, network addresses, the Wi-Fi name and passwords are removed from texts
 before sending; files copied with full control are sent as they are. **F10** stops it at once; nothing is left after power-off.
 
+### HackMate Assistenza: remote help from macOS 27
+
+It is the same assistance, but inside the macOS 27 installed with Anathema: it helps find out
+why graphics, sound or networking are missing, or why something quit, without starting
+from the stick again.
+
+**It is off until you open it.** It does not start by itself, leaves nothing running and
+opens no ports to the outside. Closing the window ends everything.
+
+1. Open **Applications** and double-click **HackMate Assistenza**.
+2. Press "Connect" and read the **code** out to your helper. It is new every time. If the
+   window asks for an address, your helper has it.
+3. When someone asks to enter, press "Let them in" only if you know them and were
+   expecting them.
+
+**What your helper sees.** Only read-only checks from a fixed list: macOS version,
+processors, loaded drivers, graphics and Metal, sound, network, USB, space, programs that
+quit badly and system logs. On entering they receive a report with this information.
+Serial numbers, network addresses, network names and your user name are removed first.
+They do not see your screen or your documents.
+
+**Full control** is separate: it turns on only if you type "ACCEPT". From then on they can
+run any command with your permissions, so they can also read and change your files. You see each
+command in the window; those recognised as dangerous, and every file copy, need another
+yes. It turns off if you close, cover or minimize the window, or with "Withdraw control".
+macOS asks for the administrator password: only you type it, and only if you agree with
+the command shown.
+
+**Without Internet** press "Save a report": the file goes to `/Users/Shared/HackMate` and
+you can copy it to a stick.
+
+**If macOS 27 is already installed**, the app is added without reinstalling. It only needs
+to be in Applications:
+
+- **With Internet.** In macOS 27 open Terminal and paste this line, which takes it from
+  this project:
+
+  ```sh
+  cd /Applications && curl -fL https://github.com/secur-hub/HackMate-Live/archive/refs/tags/v1.13.tar.gz | tar -xz --strip-components 11 "*/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app"
+  ```
+
+- **With a stick.** Start HackMate-Live, plug in a second stick formatted FAT32 or exFAT,
+  press **F9** → "Assistance for an installed macOS 27: copy it to a stick". Then, from
+  macOS 27, open the `HackMate-macOS` folder and drag **HackMate Assistenza** into
+  Applications.
+
 ## Useful keys
 
 | Key | What it does |
@@ -807,7 +871,7 @@ before sending; files copied with full control are sent as they are. **F10** sto
 | Enter | confirm |
 | **F2** | change keyboard layout |
 | **F10** | stops assisted mode |
-| **F9** | menu: assisted mode, start over, language, start HackMate or Stambha now, report for Anathema, shell, reboot, power off |
+| **F9** | menu: assisted mode, copy of the assistance for macOS 27, start over, language, start HackMate or Stambha now, report for Anathema, shell, reboot, power off |
 | Ctrl+Alt+F2 | a root shell on another console (Ctrl+Alt+F1 to go back) |
 
 ## If something goes wrong

@@ -383,7 +383,7 @@ class AnathemaHelpers(unittest.TestCase):
                 mounted.append(cmd[-1])
             elif cmd[0] == "cp":
                 import shutil
-                shutil.copy(cmd[1], cmd[2])
+                shutil.copy(cmd[-2], cmd[-1])
             return 0, ""
         hs.run = fake
         ok, msg = hs.copy_files_to_partition("/dev/sdb1", [str(src)], "Anathema-Rapporto")

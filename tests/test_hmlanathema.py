@@ -22,6 +22,7 @@ _TMP = tempfile.mkdtemp(prefix="hml-ana-")
 os.environ.setdefault("HML_RUN", _TMP)
 
 import hmlanathema as hana  # noqa: E402
+import hmlefi  # noqa: E402
 import hmlsys as hs  # noqa: E402
 
 GB = 10**9
@@ -205,6 +206,17 @@ class Build(Base):
         self.assertFalse(ok)
         self.assertIn("licenze", msg)
         self.assertEqual(self.popen, [])
+
+    def test_scrivi_leaves_the_address_for_the_assistance_program(self):
+        import hmlassist
+        vero, hmlassist.indirizzo = hmlassist.indirizzo, lambda: "https://esempio.it/assistenza/"
+        self.addCleanup(setattr, hmlassist, "indirizzo", vero)
+        conf = hana.chroot_dir() / "hml/nel-disco/assistenza/radice/usr/local/hackmate/assistenza.conf"
+        self.assertTrue(hana.start("scrivi", "/dev/sdz", extra={"HML_NEL_DISCO": "assistenza"})[0])
+        self.assertEqual(conf.read_text(encoding="ascii"), "HML_ASSIST_URL='https://esempio.it/assistenza/'\n")
+        self.assertTrue(hana.start("scrivi", "/dev/sdz")[0])
+        self.assertFalse(conf.exists(), "not asked for: nothing is written")
+        self.assertFalse((hana.script_dir() / "nel-disco/assistenza/radice/usr").exists())
 
     def test_start_runs_the_script_in_the_area(self):
         os.environ["SSL_CERT_FILE"] = "/somewhere/host-only.pem"
@@ -1596,19 +1608,112 @@ class ProcessorsOnTheDisk(Build):
         """The partition was left half-way: Linux refuses it, fsck.fat repairs that partition only, then it works."""
         (self.esp / "xargs.txt").write_text(ARGS70.replace(" cpus=1", ""))
         real, checked = hs.run, []
+        self._look({"loader": True, "stop": False, "writes": [(7, b"x")], "head": 99})
+        self._stick()
 
         def run(cmd, *a, **k):
             if cmd[0] == "fsck.fat":
-                checked.append(cmd)
+                checked.extend(self.written + [cmd])
                 return 1, "Dirty bit is set. Automatically removing dirty bit."
-            if cmd[0] == "mount" and not checked:
+            if cmd[:3] == ["mount", "-t", "vfat"] and not checked:
                 return 32, "wrong fs type, bad superblock"
             return real(cmd, *a, **k)
         hs.run = run
         ok, msg = hana.cpu_back("/dev/sdc1")
         self.assertTrue(ok, msg)
-        self.assertEqual(checked, [["fsck.fat", "-a", "/dev/sdc1"]])
+        self.assertIn("l'ho riparata", msg)
+        self.assertEqual(checked, ["copy", [(7, b"x")], ["fsck.fat", "-a", "/dev/sdc1"]],
+                         "the copy, then what is certain, then fsck.fat")
+        self.assertIn("efi-prova", msg)
+        self.assertEqual(self.saved, [("/dev/sdc1", 99, hs.RUN / "chiavetta-copie/copie-efi",
+                                       {"partuuid": "uuid-1", "model": "SanDisk Extreme"})])
         self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70)
+        self.assertIn("fsck.fat", hana.repair_note(), "said before, by who asks")
+
+    def _look(self, look: dict) -> None:
+        """What hmlefi.look() reads, and nothing really written."""
+        saved, self.looked, self.written = (hmlefi.look, hmlefi.write), [], []
+        hmlefi.look = lambda dev: (self.looked.append(dev), dict(look))[1]
+        hmlefi.write = lambda dev, writes: self.written.append(writes)
+        self.addCleanup(lambda: (setattr(hmlefi, "look", saved[0]), setattr(hmlefi, "write", saved[1])))
+
+    def _stick(self, name: str = "efi-prova") -> None:
+        """The complete stick is there, and the copy gets that name ("" = not made)."""
+        disks = json.loads(self.lsblk)
+        disks["blockdevices"][0]["children"].append({"name": "sda9", "path": "/dev/sda9", "size": 40 * GB, "type": "part",
+                                                     "fstype": "ext4", "label": hana.STICK_LABEL})
+        disks["blockdevices"][-1]["children"][0]["partuuid"] = "uuid-1"
+        self.lsblk, self.saved, real = json.dumps(disks), [], hmlefi.save
+        hmlefi.save = lambda *a: (self.saved.append(a), self.written.append("copy") if name else None, name)[2]
+        self.addCleanup(setattr, hmlefi, "save", real)
+
+    def test_no_copy_no_repair(self):
+        """Without the complete stick, or without room on it: nothing is written, and it is said."""
+        for stick in (False, True):
+            with self.subTest(stick=stick):
+                self._look({"loader": True, "stop": False, "writes": [(7, b"x")], "head": 99})
+                if stick:
+                    self._stick("")
+                real = hs.run
+                hs.run = lambda cmd, *a, **k: (32, "no") if cmd[:3] == ["mount", "-t", "vfat"] else real(cmd, *a, **k)
+                ok, msg = hana.cpu_back("/dev/sdc1")
+                hs.run = real
+                self.assertFalse(ok)
+                self.assertIn("non ci riesco", msg)
+                self.assertEqual((self.written, len(self.saved) if stick else 0), ([], int(stick)))
+                self.assertFalse([c for c in self.calls if c[0] == "fsck.fat"])
+
+    def test_part_by_uuid(self):
+        self._stick()
+        self.assertEqual([hana.part_by_uuid(u) for u in ("uuid-1", "", "altro")], ["/dev/sdc1", "", ""])
+
+    def test_nothing_is_written_when_it_is_not_certain(self):
+        (self.esp / "xargs.txt").write_text(ARGS70.replace(" cpus=1", ""))
+        for look in ({}, {"loader": False, "stop": False, "writes": []}, {"loader": True, "stop": True, "writes": []}):
+            with self.subTest(look=look):
+                self._look(look)
+                self.failing.add("mount")
+                ok, msg = hana.cpu_back("/dev/sdc1")
+                self.failing.clear()
+                self.assertFalse(ok)
+                self.assertIn("Non ho scritto niente", msg)
+                self.assertEqual(self.written, [])
+                self.assertFalse([c for c in self.calls if c[0] == "fsck.fat"])
+
+    def _damaged(self, look: dict, **parttypes) -> list[dict]:
+        """cpu_damaged() with every EFI partition refused by mount; look is what is read without mounting it."""
+        disks = json.loads(self.lsblk)
+        for disk in disks["blockdevices"]:
+            for part in disk.get("children", []):
+                part["parttype"] = parttypes.get(part["name"], "")
+        self.lsblk, real = json.dumps(disks), hs.run
+        self._look(look)
+        hs.run = lambda cmd, *a, **k: (32, "wrong fs type") if cmd[0] == "mount" else real(cmd, *a, **k)
+        try:
+            return hana.cpu_damaged()
+        finally:
+            hs.run = real
+
+    def test_a_partition_that_does_not_even_open_is_still_found(self):
+        efi = dict(sdc1=hana.GPT_EFI.upper(), sda3=hana.GPT_EFI, nvme0n1p1=hana.GPT_EFI)
+        found = self._damaged({"loader": True, "stop": False}, **efi)
+        self.assertEqual(found, [{"dev": "/dev/sdc1", "model": "SanDisk Extreme", "size": 64 * GB, "usb": True, "sure": True}])
+        self.assertEqual(self.looked, ["/dev/sdc1"], "not the live's disk, not Windows' (no APFS beside it)")
+        self.assertFalse([c for c in self.calls if c[0] == "fsck.fat"], "nothing is written while looking")
+
+    def test_unreadable_is_not_sure_and_another_loader_is_not_ours(self):
+        self.assertEqual([d["sure"] for d in self._damaged({}, sdc1=hana.GPT_EFI)], [False])
+        self.assertEqual([d["sure"] for d in self._damaged({"loader": True, "stop": True}, sdc1=hana.GPT_EFI)], [False])
+        self.assertEqual(self._damaged({"loader": False, "stop": False}, sdc1=hana.GPT_EFI), [])
+        self.assertEqual(self._damaged({}, sdc1="ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"), [], "not an EFI partition")
+
+    def test_a_healthy_one_is_never_called_damaged(self):
+        disks = json.loads(self.lsblk)
+        disks["blockdevices"][-1]["children"][0]["parttype"] = hana.GPT_EFI
+        self.lsblk = json.dumps(disks)
+        self.assertEqual(hana.cpu_damaged(), [])
+        self.assertFalse([c for c in self.calls if c[0] == "fsck.fat"])
+        self.assertEqual(self.mounted, set())
 
     def test_refusals_leave_the_disk_alone(self):
         (self.esp / "xargs.txt").write_text(ARGS70.replace(" cpus=1", ""))

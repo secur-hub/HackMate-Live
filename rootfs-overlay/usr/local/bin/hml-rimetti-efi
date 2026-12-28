@@ -1,0 +1,3 @@
+#!/bin/sh
+# Rimette una copia della partizione di avvio (EFI) fatta da F9 prima di ripararla: senza nome le elenca.
+exec python3 /usr/local/lib/hackmate-live/hmlefi.py "$@"

@@ -253,7 +253,35 @@ def _read_cpuid_device(tree: Tree) -> dict:
     eax = struct.unpack("<IIII", leaf1)[0]
     out["eax"] = eax
     out["family"], out["model"], out["stepping"] = signature_from_eax(eax)
+    leaf7 = tree.pread("/dev/cpu/0/cpuid", 16, 7) if _eax >= 7 else None
+    if leaf7:
+        out["hybrid"] = bool(struct.unpack("<IIII", leaf7)[3] >> 15 & 1)
     return out
+
+
+# Intel models sold with two kinds of cores (and, for the same number, sometimes without E-cores: i5-12400):
+# Lakefield, Alder Lake, Raptor Lake, Meteor Lake, Arrow Lake, Lunar Lake, Panther Lake
+_HYBRID_FAM6 = {0x8A, 0x97, 0x9A, 0xB7, 0xBA, 0xBF, 0xAA, 0xAC, 0xB5, 0xC5, 0xC6, 0xBD, 0xCC}
+
+
+def is_hybrid(tree: Tree, dev: dict, vendor: str, family: int | None, model: int | None, cores: int,
+              threads: int) -> bool | None:
+    """P and E cores together?  /proc/cpuinfo never says it: the kernel keeps X86_FEATURE_HYBRID_CPU out of the flags
+    line (cpufeatures.h).  What says it: the processors listed by the E-cores' performance unit, /sys/devices/cpu_atom/cpus
+    (the directory goes by the model: an i5-12400 can have it, empty), then CPUID 7 EDX bit 15, then, for the models that
+    have E-cores, fewer than two threads per core with hyper-threading on.  None: nothing to tell from."""
+    if vendor != "intel":
+        return False if vendor else None
+    atom = tree.read_bytes("/sys/devices/cpu_atom/cpus")
+    if atom is not None:
+        return bool(atom.strip())
+    if "hybrid" in dev:
+        return dev["hybrid"]
+    if family == 6 and model in _HYBRID_FAM6:
+        if cores < threads < 2 * cores:
+            return True
+        return False if tree.isdir("/sys/devices/cpu") else None
+    return False if model is not None else None
 
 
 def _parse_cpuinfo(text: str) -> dict:
@@ -357,7 +385,7 @@ def collect_cpu(tree: Tree) -> dict:
             "svm": flag("svm"),
             "ht": flag("ht"),
             "hypervisor": flag("hypervisor"),
-            "hybrid": flag("hybrid"),
+            "hybrid": is_hybrid(tree, dev, vendor, family, model, info["cores"], info["threads"]),
             # a time stamp counter that ticks at one rate in every state: what macOS 27 wants from every core
             "constant_tsc": flag("constant_tsc"),
             "nonstop_tsc": flag("nonstop_tsc"),
@@ -474,13 +502,28 @@ MACOS27_CPUS_WHY = {
 }
 
 
+# The processors that reached the desktop with several cores, by CPUID (family, model): only these are "recommended",
+# the others are proposed and said to be never tried.
+_MACOS27_TRIED = {
+    ("intel", 6, 0x3C),     # Haswell: XPS 8700 and OptiPlex 9020 of Anathema's authors
+    ("intel", 6, 0x5E),     # Skylake: a friend's i5-6600
+    ("intel", 6, 0x9E),     # Coffee Lake (i9-9900K), stepping 10 and later; before that it is Kaby Lake, never tried
+    ("amd", 0x19, 0x50),    # Ryzen 5 5500
+}
+# The same, by name: the CPUID of this one (6, 0x8E, 10) is also that of many Kaby Lake R laptops, never tried.
+_MACOS27_TRIED_NAMES = ("i7-8560U",)    # a real NUC8, 4 cores and 8 threads: the screen lasted over 15 minutes
+
+
 def macos27_cpus(cpu: dict, virtual: bool = False) -> dict:
-    """{"sockets", "cores", "threads", "default": "tutti" or "1", "try": bool, "why": key of MACOS27_CPUS_WHY}.
-    try: all of them are the proposal (default "tutti")."""
+    """{"sockets", "cores", "threads", "default": "tutti" or "1", "try": bool, "tried": bool, "why": key of
+    MACOS27_CPUS_WHY}.  try: all of them are the proposal (default "tutti"); tried: seen working on this very model."""
     cpu = cpu if isinstance(cpu, dict) else {}
     flags = cpu.get("flags") or {}
     out = {"sockets": cpu.get("sockets") or 0, "cores": cpu.get("cores") or 0, "threads": cpu.get("threads") or 0,
-           "default": "tutti", "try": True, "why": "old"}
+           "default": "tutti", "try": True, "why": "old",
+           "tried": (cpu.get("vendor"), cpu.get("family"), cpu.get("model")) in _MACOS27_TRIED
+           and not (cpu.get("model") == 0x9E and (cpu.get("stepping") or 0) < 10)
+           or any(n in (cpu.get("name") or "") for n in _MACOS27_TRIED_NAMES)}
     if out["threads"] == 1:
         out["why"] = "one"
     elif virtual or flags.get("hypervisor"):
@@ -498,14 +541,19 @@ def macos27_cpus(cpu: dict, virtual: bool = False) -> dict:
         out["why"] = "amd"
     if out["why"] in ("one", "hybrid", "tsc"):
         out["default"], out["try"] = "1", False
+    if out["why"] not in ("intel", "amd"):
+        out["tried"] = False
     return out
 
 
 def macos27_cpus_line(advice: dict) -> str:
     """One line for the reports: processors, cores, threads, and how many are proposed when installing."""
     why = MACOS27_CPUS_WHY.get(advice.get("why"), MACOS27_CPUS_WHY["old"])
+    why = _(why)
+    if advice.get("why") in ("intel", "amd") and not advice.get("tried"):
+        why += _("; mai provato su questo modello")
     return _("Processori per macOS 27: {sockets} processore, {cores} core, {threads} thread; "
              "all'installazione si propone: {verdict} ({why}).").format(
         sockets=advice.get("sockets") or "?", cores=advice.get("cores") or "?", threads=advice.get("threads") or "?",
         verdict=_("tutti") if advice.get("try") else _("uno solo (cpus=1)"),
-        why=_(why))
+        why=why)

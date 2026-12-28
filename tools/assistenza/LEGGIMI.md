@@ -60,7 +60,9 @@ solo script per programmi di macOS: `finestra.js` (`osascript`) è la finestra, 
 - La password di amministratore la chiede la finestra di macOS; i comandi che potrebbero chiederla o leggerla si rifiutano.
 - `pulisci_live()` ripete le regole di `hmlassist.pulisci()` e `usciti_male()` è in tutti e due: vanno cambiate insieme.
 - Con macOS spento, dalla live, il controllo `macos` legge gli stessi registri dal suo disco con `anathema-media`, senza montarlo.
-- L'indirizzo si legge da `/usr/local/hackmate/assistenza.conf` (riga `HML_ASSIST_URL=...`); senza, lo chiede la finestra.
+- L'indirizzo si legge da `/usr/local/hackmate/assistenza.conf` o da `Contents/Resources/assistenza.conf` (riga
+  `HML_ASSIST_URL=...`): li scrive `hana.write_assist_conf()` durante «Installa su un disco» e nella copia su chiavetta del menu
+  F9. Senza, lo chiede la finestra.
 
 ## Prove
 

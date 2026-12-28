@@ -58,12 +58,18 @@ if [ "${n:-0}" -ge 500 ]; then
     /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a $x 2>&1 | p "$x"
     sleep 60; vivo $x && echo "HMLB85 ESITO $x aperto e vivo dopo 60 s" || echo "HMLB85 ESITO $x NO"; done
   # il programma messo dalla live in /Applications (HML_NEL_DISCO): si apre come con un doppio clic?
-  /bin/cat /usr/local/hml-nel/nota.txt 2>&1 | p nel; /bin/ls -ld "/Applications/HackMate Prova.app/Contents/MacOS/avvia" 2>&1 | p nel
+  /bin/cat /usr/local/hackmate-prova/nota.txt 2>&1 | p nel; /bin/ls -ld "/Applications/HackMate Prova.app/Contents/MacOS/avvia" 2>&1 | p nel
   /bin/rm -f /tmp/hml-nel-aperto; /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open "/Applications/HackMate Prova.app" 2>&1 | p nel
   sleep 30; [ -s /tmp/hml-nel-aperto ] && echo "HMLB85 ESITO programma aggiunto aperto" || echo "HMLB85 ESITO programma aggiunto NON aperto"
 fi
 /bin/ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -E '\.(ips|panic)$' | sed -E 's/-[0-9]{4}.*//' | sort | uniq -c | p arresti
-tail -3 /Library/Logs/HackMate/allarga-disco.log 2>/dev/null | p allarga
+# macOS allargato a tutto il disco già in questo avvio? (il servizio riprova da solo: si aspetta che dica com'è finita)
+D=/Library/Logs/HackMate/allarga-disco.log; i=0
+while ! grep -qE 'Il servizio si toglie|riprovo al prossimo avvio' $D 2>/dev/null && [ $i -lt 120 ]; do sleep 10; i=$((i + 1)); done
+grep -E 'inizio:|tentativo|esito|Error|error|metà|più lunga|toglie|riprovo' $D 2>/dev/null | p allarga
+if grep -q 'Fatto: macOS ora usa tutto il disco' $D 2>/dev/null; then
+  echo "HMLB85 ESITO disco allargato SI, $(grep -c 'tentativo .* di ' $D) tentativi, contenitore $(/usr/sbin/diskutil info / | sed -n 's/^ *Container Total Space: *//p' | cut -c1-40)"
+else echo "HMLB85 ESITO disco allargato NO"; fi
 echo "HMLB85 ESITO processori $(/usr/sbin/sysctl -n hw.activecpu)"
 echo "HMLB85 CHIUSO a $(dall) s"
 sleep 20; /sbin/shutdown -h now

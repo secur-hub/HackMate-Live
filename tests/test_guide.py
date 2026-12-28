@@ -106,7 +106,8 @@ class GuideFlow(unittest.TestCase):
         hs.verify_stick = lambda: {"found": True, "part": "/dev/sdb1", "opencore": True, "config": True,
                                    "recovery": True}
         guide.hana.cpu_disks = lambda: []                  # mai una partizione EFI vera nei test
-        guide.hana.cpu_advice = lambda: {"cores": 4, "threads": 4, "default": "1", "try": True, "why": "intel"}
+        guide.hana.cpu_damaged = lambda: []
+        guide.hana.cpu_advice = lambda: {"cores": 4, "threads": 4, "default": "1", "try": True, "tried": True, "why": "intel"}
 
     def _run(self, coro):
         return asyncio.run(coro)
@@ -1243,7 +1244,8 @@ class GuideFlow(unittest.TestCase):
     # Anathema: costruzione sul disco fisso (menu F9)
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
               programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None,
-              ready=False, cpu_disks=None, opencore=None, no_gl="", refused="", written=None, no_room="", assist=False):
+              ready=False, cpu_disks=None, opencore=None, no_gl="", refused="", written=None, no_room="", assist=False,
+              damaged=None):
         hana = self.guide.hana
         calls = []
         hana.stick_copy_part = lambda: stick_part
@@ -1304,6 +1306,7 @@ class GuideFlow(unittest.TestCase):
         hana.kit_outdated = lambda: False
         hana.disk_identity = lambda d: {}
         hana.cpu_disks = lambda: [dict(d) for d in cpu_disks or []]
+        hana.cpu_damaged = lambda: [dict(d) for d in damaged or []]
         hana.opencore_disks = lambda: list(opencore or [])
         for name in ("try", "cancel", "keep", "back"):
             setattr(hana, f"cpu_{name}", lambda dev, *a, n=name: (calls.append(("cpu", n, dev)), (True, f"fatto {n}"))[1])
@@ -1954,13 +1957,21 @@ class GuideFlow(unittest.TestCase):
         on = {"modello": "skl", "rete": "re", "audio": "ioaudiohda", "metal": "0", "opengl": "0"}
         seen, calls = self._before_writing([["enter"], ["enter"]], intel=self.B85, intel_on=on)
         self.assertIn("mancheranno: Metal (l'accelerazione grafica).", seen[0], "networking and sound are there")
-        self.assertIn("su alcuni computer può bloccarsi: schermo nero, immagine ferma o riavvii da solo", seen[0])
+        self.assertIn("su alcuni modelli può bloccarsi: schermo nero, immagine ferma o riavvii da solo", seen[0])
+        self.assertNotIn("veloce", seen[0], "not measured on a real PC")
         self.assertIn("premi F9 e scegli «macOS 27 non parte? Torna a un processore»", seen[0])
         self.assertIn("Tutti i processori (consigliato)", seen[0])
         self.assertIn("Su quale disco", seen[1])
         self.assertEqual(calls, [("start", "scrivi", "/dev/sdc", False, {"HML_CPUS": "tutti"})])
         seen, calls = self._before_writing([["down", "enter"], ["enter"]], intel=self.B85, intel_on=on)
         self.assertEqual(calls[0][-1], {"HML_CPUS": "1"}, "one processor is a choice")
+
+    def test_never_tried_on_this_model_is_said(self):
+        adv = {"cores": 4, "threads": 8, "default": "tutti", "try": True, "tried": False, "why": "intel"}
+        seen, calls = self._before_writing([["enter"], ["enter"]], advice=adv)
+        self.assertIn("Tutti i processori (proposto: mai provato su questo modello)", seen[0])
+        self.assertNotIn("consigliato", seen[0])
+        self.assertEqual(calls[0][-1], {"HML_CPUS": "tutti"}, "still the proposal")
 
     def test_one_processor_is_the_proposal_where_the_start_hung(self):
         adv = {"cores": 10, "threads": 16, "default": "1", "try": False, "why": "hybrid"}
@@ -1995,7 +2006,7 @@ class GuideFlow(unittest.TestCase):
         self._intel(steps, **done, cpu_disks=[disk], assist=True,
                     written={"disco": "/dev/sdc", "opengl": "0", "aggiunte": "assistenza", "processori": "tutti"})
         self.assertIn("Driver su questo disco: grafica Intel no, Metal no, rete no, audio no", seen["state"])
-        self.assertIn("macOS 27 parte con tutti i processori: è più veloce, ma su alcuni computer può bloccarsi", seen["state"])
+        self.assertIn("macOS 27 parte con tutti i processori: su alcuni computer può bloccarsi", seen["state"])
         self.assertEqual(seen["state"].count("macOS 27 non parte? Torna a un processore"), 1, "said once")
         self.assertIn("Assistenza a distanza: installata, spenta finché non la apri.", seen["state"])
         self._intel(steps, **done, cpu_disks=[self.CPU_DISK], assist=True,
@@ -2028,15 +2039,63 @@ class GuideFlow(unittest.TestCase):
         self._run(go())
         return seen[1:], [c for c in calls if c[0] == "cpu"]
 
+    def test_assistance_for_an_installed_macos_goes_to_a_stick(self):
+        guide, hs, seen, copied, targets = self.guide, self.hs, [], [], []
+        hs.save_targets = lambda: list(targets)
+        guide.hana.copy_assist = lambda part, fstype: (copied.append((part, fstype)), (True, "Salvato"))[1]
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(80, 25)) as pilot:
+                await pilot.pause(0.5)
+                if isinstance(app.screen, guide.LanguageScreen):
+                    await pilot.press("enter")
+                    await pilot.pause(0.3)
+                for keys in (["enter"], ["enter"], ["escape"]):
+                    await pilot.press("f9")
+                    await pilot.pause(0.3)
+                    await pilot.press("end", "enter")
+                    await pilot.pause(0.6)
+                    seen.append(" ".join(self._texts(app.screen).split()))
+                    await pilot.press(*keys)
+                    await pilot.pause(0.6)
+                    targets[:] = [{"part": "/dev/sdb1", "label": "DATI", "fstype": "exfat", "model": "Kingston", "size": 32 * 10**9}]
+        self._run(go())
+        self.assertIn("Inserisci una chiavetta USB formattata FAT32 o exFAT", seen[0])
+        self.assertIn("trascinala in Applicazioni", seen[1])
+        self.assertIn("non viene cancellato nulla", seen[1])
+        self.assertEqual(copied, [("/dev/sdb1", "exfat")], "only after choosing the stick")
+
     def test_mac_does_not_start_go_back_to_one_processor(self):
         seen, calls = self._rescue([["enter"]], [dict(self.CPU_DISK, cpus="tutti")])
         self.assertEqual(seen[0], "macOS 27 non parte? Torna a un processore")
         self.assertIn("Il macOS 27 su /dev/sdc1 SanDisk Extreme", seen[1])
         self.assertIn("i tuoi file, i programmi e i driver restano come sono", seen[1])
+        self.assertIn("prima ne salvo una copia sulla chiavetta e poi la riparo, con le mie correzioni e fsck.fat: solo quella", seen[1], "said before doing it")
         self.assertEqual(calls, [("cpu", "back", "/dev/sdc1")])
         self.assertIn("fatto back Ora riavvia", seen[2])
         seen, calls = self._rescue([["escape"]], [dict(self.CPU_DISK, cpus="tutti")])
         self.assertEqual(calls, [], "nothing without the confirmation")
+
+    DAMAGED = {"dev": "/dev/sdc1", "model": "SanDisk Extreme", "size": 64 * 10**9, "usb": True, "sure": True}
+
+    def test_damaged_boot_partition_is_repaired_only_after_saying_it(self):
+        seen, calls = self._rescue([["enter"]], [], damaged=[self.DAMAGED])
+        self.assertIn("La partizione di avvio (EFI) su /dev/sdc1 SanDisk Extreme (64 GB) è rovinata", seen[1])
+        self.assertIn("ho trovato il caricatore di macOS 27", seen[1])
+        self.assertIn("Prima ne salvo una copia su questa chiavetta: senza la copia non tocco niente", seen[1])
+        self.assertIn("rimetto io i pezzi di cui sono certo", seen[1])
+        self.assertIn("il resto lo fa fsck.fat", seen[1])
+        self.assertIn("Ripara e torna a un processore", seen[1])
+        self.assertEqual(calls, [("cpu", "back", "/dev/sdc1")])
+        self.assertEqual(self._rescue([["escape"]], [], damaged=[self.DAMAGED])[1], [], "nothing without the confirmation")
+        seen, calls = self._rescue([["enter"]], [], damaged=[dict(self.DAMAGED, sure=False)])
+        self.assertIn("anche di un altro macOS: non la tocco", seen[1])
+        self.assertEqual(calls, [])
+        seen, calls = self._rescue([["down", "enter"], ["escape"]], [dict(self.CPU_DISK, cpus="tutti", dev="/dev/sdd1")],
+                                   damaged=[self.DAMAGED])
+        self.assertIn("Su quale disco?", seen[1])
+        self.assertIn("su /dev/sdc1 SanDisk Extreme (64 GB) è rovinata", seen[2])
 
     def test_going_back_asks_which_disk_and_explains_when_there_is_none(self):
         other = dict(self.CPU_DISK, dev="/dev/nvme1n1p1", model="Samsung 970", cpus="tutti")

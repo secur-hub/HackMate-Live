@@ -43,10 +43,10 @@ riga senza ora
 """
 
 
-def perl(corpo: str, *args: str, dati: str = "") -> str:
+def perl(corpo: str, *args: str, dati: str = "", ambiente: dict | None = None, motore: Path = MOTORE) -> str:
     """Esegue corpo dopo aver caricato il motore come libreria."""
-    out = subprocess.run([PERL, "-e", "binmode STDOUT, ':raw'; my $m = shift; require $m; " + corpo, MOTORE.as_posix(), *args],
-                         input=dati.encode(), capture_output=True, timeout=120)
+    out = subprocess.run([PERL, "-e", "binmode STDOUT, ':raw'; my $m = shift; require $m; " + corpo, motore.as_posix(), *args],
+                         input=dati.encode(), capture_output=True, timeout=120, env=dict(os.environ, **(ambiente or {})))
     if out.returncode:
         raise AssertionError(out.stderr.decode("utf-8", "replace"))
     return out.stdout.decode("utf-8")
@@ -201,6 +201,59 @@ class MacosSpento(Base):
         file.pop(ha.MACOS_METAL)
         (radice / "work/metal/anathema-media").unlink()
         self.assertEqual(ha.controllo_macos()[0], "avviso")
+
+
+class Indirizzo(Base):
+    """L'indirizzo del portalino che la live lascia nel macOS installato o sulla chiavetta."""
+
+    BUONI = ("https://www.esempio.it/assistenza/", "https://esempio.it:8443/a-b/c_d/", "https://esempio.it/")
+
+    def setUp(self):
+        super().setUp()
+        import hmlanathema
+        self.hana = hmlanathema
+        self.file = self.dir / "x/assistenza.conf"
+
+    def scrive(self, url):
+        self.ha.indirizzo = lambda: url
+        sys.modules["hmlassist"] = self.ha
+        return self.hana.write_assist_conf(self.file)
+
+    def test_only_a_plain_https_address(self):
+        for url in self.BUONI:
+            self.assertTrue(self.scrive(url), url)
+            self.assertEqual(self.file.read_bytes(), f"HML_ASSIST_URL='{url}'\n".encode())
+        for url in ("", "http://127.0.0.1/", "http://esempio.it/", "https://e.it/a'b/", 'https://e.it/a"b/', "https://e.it/a\nX=1/", "https://e.it/$(id)/", "https://e.it/`id`/",
+                    "https://e.it/a b/", "https://e.it/\\x/", "https://u:p@e.it/", "https://e.it/?c=1", "https://e.it/#x", f"https://e.it/{CODICE}/", f"https://e.it/{CODICE.replace('-', '')}/", "https://\u00e8.it/"):
+            self.assertFalse(self.scrive(url), url)
+            self.assertFalse(self.file.exists(), "quello di prima non resta")
+
+    @unittest.skipUnless(PERL, "perl non installato")
+    def test_the_program_reads_it(self):
+        for url in self.BUONI:
+            self.scrive(url)
+            self.assertEqual(perl("print indirizzo();", ambiente={"HML_ASSIST_CONF": self.file.as_posix()}), url)
+
+    @unittest.skipUnless(PERL, "perl non installato")
+    def test_the_copy_for_an_installed_macos(self):
+        copiati = []
+
+        def copia(part, files, folder, fstype):
+            shutil.copytree(files[0], self.dir / "chiavetta" / folder / Path(files[0]).name)
+            copiati.append((part, folder, fstype))
+            return True, "ok"
+        self.hana.hs.copy_files_to_partition = copia
+        self.ha.indirizzo = lambda: self.BUONI[0]
+        self.assertEqual(self.hana.copy_assist("/dev/sdb1", "exfat"), (True, "ok"))
+        self.assertEqual(copiati, [("/dev/sdb1", "HackMate-macOS", "exfat")])
+        app = self.dir / "chiavetta/HackMate-macOS/HackMate Assistenza.app"
+        file = {f.relative_to(app).as_posix() for f in app.rglob("*") if f.is_file()}
+        self.assertEqual(file, {"Contents/Info.plist", "Contents/MacOS/avvia.sh", "Contents/Resources/motore.pl", "Contents/Resources/finestra.js",
+                                "Contents/Resources/assistenza.conf"})
+        self.assertFalse((self.dir / "assistenza-mac").exists())
+        self.assertFalse((APP / "Resources/assistenza.conf").exists())         # mai nella cartella della live
+        # senza /usr/local/hackmate/assistenza.conf vale quello dentro l'app
+        self.assertEqual(perl("print indirizzo();", motore=app / "Contents/Resources/motore.pl"), self.BUONI[0])
 
 
 @unittest.skipUnless(PERL and os.path.exists("/usr/bin/curl") and hasattr(os, "setsid"), "serve un sistema con perl, curl e setsid")

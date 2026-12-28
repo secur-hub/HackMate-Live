@@ -170,21 +170,27 @@ volume_m27() {  # volume_m27 DISCO: l'attrezzo che scrive nel volume di macOS (a
 #   anathema/nel-disco/NOME/radice/...   una cartella pronta: ogni file va allo stesso percorso nel volume M27
 #   HML_NEL_DISCO="NOME ..."             quali mettere (nomi con a-z 0-9 e -); vuoto = nessuna, il disco resta come prima
 # Proprietario root:wheel (0:0), permessi 755 per le cartelle, i file eseguibili (anche Contents/MacOS) e i .sh, 644 per
-# gli altri. Solo in /usr/local, /Library/LaunchDaemons, LaunchAgents, Application Support, Logs e, in /Applications, un
-# pacchetto nostro (HackMate*.app). Mai sopra un file che c'è già. «assistenza» non può mettere niente in LaunchDaemons e
+# gli altri. Solo roba con il nostro nome: /usr/local/hackmate*, /Library/Application Support/HackMate*,
+# /Library/Logs/HackMate*, /Applications/HackMate*.app e i servizi org.hackmate.*.plist in /Library/LaunchDaemons e
+# LaunchAgents. Mai com.apple.*, mai sopra un file che c'è già. «assistenza» non può mettere niente in LaunchDaemons e
 # LaunchAgents: parte solo se la apre l'utente. Niente file di sistema né /System, quindi
 # la lista di fiducia di AnathemaAMFI e il volume di sistema restano com'erano. Servizi e script fatti girare dai programmi
 # di macOS (/bin/bash) sono provati (disco-intero); un programma nostro compilato non è in quella lista e va provato a
 # parte. Se non riesce macOS parte lo stesso; che cosa è andato a posto sta in m27/scritto.txt (aggiunte=).
-nel_disco_ammesso() {  # nel_disco_ammesso NOME PERCORSO: è fra quelli dove quell'aggiunta può scrivere?
-	local app
-	case /$2/ in
-	*/../*|*/./*|*//*) return 1 ;;
-	*/LaunchDaemons/*|*/LaunchAgents/*) [ "$1" != assistenza ] || return 1 ;;
-	/Applications/*/*) app=${2#Applications/}; case ${app%%/*} in HackMate*.app) return 0 ;; esac; return 1 ;;
+nel_disco_ammesso() {  # nel_disco_ammesso NOME PERCORSO [cartella]: è fra quelli dove quell'aggiunta può scrivere?
+	case /${2,,}/ in
+	*/../*|*/./*|*//*|*/com.apple.*) return 1 ;;
+	*/launchdaemons/*|*/launchagents/*) [ "$1" != assistenza ] || return 1 ;;
 	esac
-	case /$2/ in
-	/Applications/|/usr/|/usr/local/*|/Library/|/Library/LaunchDaemons/*|/Library/LaunchAgents/*|"/Library/Application Support/"*|/Library/Logs/*) ;;
+	case $2 in      # solo roba con il nostro nome
+	Applications/HackMate*.app/?*|usr/local/hackmate*/?*|"Library/Application Support/HackMate"*/?*|Library/Logs/HackMate*/?*) return 0 ;;
+	Library/LaunchDaemons/*/*|Library/LaunchAgents/*/*) return 1 ;;
+	Library/LaunchDaemons/org.hackmate.?*.plist|Library/LaunchAgents/org.hackmate.?*.plist) return 0 ;;
+	esac
+	[ "${3:-}" = cartella ] || return 1
+	case $2 in      # le nostre cartelle, e quelle di macOS che le contengono (vuote non aggiungono niente)
+	Applications/HackMate*.app|usr/local/hackmate*|"Library/Application Support/HackMate"*|Library/Logs/HackMate*) ;;
+	Applications|usr|usr/local|Library|Library/LaunchDaemons|Library/LaunchAgents|"Library/Application Support"|Library/Logs) ;;
 	*) return 1 ;;
 	esac
 }
@@ -197,7 +203,8 @@ nel_disco() {  # nel_disco DISCO NOME: la cartella nel-disco/NOME/radice nel vol
 	volume_m27 "$dev" || return 1
 	while IFS= read -r f; do
 		[ -n "$f" ] || continue
-		nel_disco_ammesso "$nome" "$f" || { echo "$nome: /$f non è fra le cartelle ammesse"; return 1; }
+		if [ -d "$base/$f" ]; then modo=cartella; else modo=file; fi
+		nel_disco_ammesso "$nome" "$f" "$modo" || { echo "$nome: /$f non è fra le cartelle ammesse"; return 1; }
 		if [ -d "$base/$f" ]; then
 			if ! "$am" apfs-edit "$dove" --volume M27 stat "/$f" >/dev/null 2>&1; then ops+=(mkdir "/$f" --mode 755 --owner 0:0)
 			else case $f in Applications/*) echo "$nome: /$f c'è già nel disco, non lo tocco"; return 1 ;; esac; fi
