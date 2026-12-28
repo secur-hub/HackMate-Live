@@ -9,6 +9,8 @@ C="$WINEPREFIX/drive_c"
 # I Mac di GitHub non hanno scheda grafica: opengl-processore fa disegnare il processore
 LIB="$W/run/lib/winbridge.dylib"; G="$W/pezzi/solo-senza-scheda-grafica/opengl-processore.dylib"; [ -f "$G" ] && LIB="$LIB:$G"
 wine() { DYLD_INSERT_LIBRARIES="$LIB" "$W/run/bin/wine" "$@"; }
+# In macOS 27 python3 non c'è (e chiamarlo farebbe scaricare gli strumenti di Apple): i registri si leggono fuori
+riassunto() { [ -n "${SENZA_PYTHON:-}" ] || python3 -I "$Q/riassunto.py" "$@"; }
 spegni() { "$W/run/bin/wineserver" -k 2>/dev/null; sleep 2; }
 processi() { ps -axo pid,stat,time,args | grep -i -E '\.exe' | grep -v grep | cut -c1-170; }
 # passo NOME SECONDI comando...: con un tempo massimo, e fermato prima se per 6 minuti non cambia niente
@@ -20,7 +22,7 @@ passo() {
     ora="$(du -sm "$C/Program Files/Microsoft Office" 2>/dev/null | cut -f1)/$(du -sk "$C/registri" "$C/users" "$C/windows/temp" 2>/dev/null | awk '{s+=$1}END{print s}')"
     if [ "$ora" = "$prima" ]; then fermo=$((fermo + 60)); else fermo=0; fi; prima=$ora
     [ $((i % 180)) = 0 ] && echo "  $n: $i s, Office $ora (MB/KB dei registri), fermo da $fermo s"
-    if [ $i -ge "$t" ] || [ $fermo -ge 360 ]; then
+    if [ $i -ge "$t" ] || [ $fermo -ge "${FERMO:-360}" ]; then
       echo "  $n fermato dopo $i s; programmi:"; processi; finestre; tracce; kill -9 $pid 2>/dev/null; break
     fi
   done
@@ -29,7 +31,7 @@ passo() {
 entro() { local t=$1 p j=0; shift; "$@" & p=$!; while kill -0 $p 2>/dev/null && [ $j -lt "$t" ]; do sleep 1; j=$((j + 1)); done; kill -9 $p 2>/dev/null; wait $p 2>/dev/null; }
 finestre() { entro 40 wine "$W/finestre.exe" > "$R/finestre.log" 2>/dev/null; tr -d '\r' < "$R/finestre.log" | head -45; }
 # Dove sono fermi i programmi di Office: libreria e punto di ogni filo (winedbg elenca tutti i programmi, si tengono quelli)
-tracce() { WINEDEBUG=-all entro 150 wine winedbg --command 'bt all' > "$R/bt" 2>/dev/null; echo "-- fili fermi"; python3 -I "$Q/riassunto.py" fili "$R/bt"; }
+tracce() { [ -z "${SENZA_PYTHON:-}" ] || return 0; WINEDEBUG=-all entro 150 wine winedbg --command 'bt all' > "$R/bt" 2>/dev/null; echo "-- fili fermi"; riassunto fili "$R/bt"; }
 sicurezza() { entro 40 wine net start SamSs > /dev/null 2>&1; }
 echo "== Windows: $WIN"; sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string hw.ncpu | tr '\n' ' '; df -h . | tail -1
 cp -cR "$W/run/template" "$WINEPREFIX"
@@ -46,6 +48,9 @@ REGEDIT4
 "usercontentdisabled"=dword:00000002
 "downloadcontentdisabled"=dword:00000002
 "controllerconnectedservicesenabled"=dword:00000002
+; La riched20 che Office porta con sé viene prima di quella di Wine, più piccola: senza, PowerPoint non parte
+[HKEY_CURRENT_USER\Software\Wine\DllOverrides]
+"riched20"="native,builtin"
 [HKEY_CURRENT_USER\Software\Wine\Mac Driver]
 "AllowSoftwareRendering"="y"
 [HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Common\Graphics]
@@ -70,15 +75,16 @@ X
 echo "== installazione"
 cd "$C/office"; WINEDEBUG=$TRACCIA; passo installa "${TEMPO:-3000}" wine 'C:\office\setup.exe' /configure 'C:\office\prova.xml'; esito=$?; cd "$W"; WINEDEBUG=err+all,fixme+all
 echo "== programmi rimasti"; processi
-echo "== registro di Wine"; python3 -I "$Q/riassunto.py" wine "$R/installa.log"
-python3 -I "$Q/riassunto.py" guasti "$R/installa.log"
-echo "== registri di Office"; python3 -I "$Q/riassunto.py" office "$C/registri" "$C/users" "$C/windows/temp"
+echo "== registro di Wine"; riassunto wine "$R/installa.log"
+riassunto guasti "$R/installa.log"
+echo "== registri di Office"; riassunto office "$C/registri" "$C/users" "$C/windows/temp"
 O="$C/Program Files/Microsoft Office/root/Office16"; T="$C/Program Files/Common Files/microsoft shared/ClickToRun"
 echo "== installato"; du -sh "$C/Program Files/Microsoft Office" 2>/dev/null; echo "ClickToRun: $(ls "$T" 2>/dev/null | wc -l) file"
 for e in WINWORD EXCEL POWERPNT; do [ -f "$O/$e.EXE" ] && echo "c'e $e.EXE, $(wc -c < "$O/$e.EXE") byte" || echo "manca $e.EXE"; done
 wine reg query 'HKLM\Software\Microsoft\Office\ClickToRun\Configuration' 2>/dev/null | tr -d '\r' | grep -E 'VersionToReport|Virtualiz|ProductReleaseIds|InstallationPath'
 wine reg query 'HKLM\Software\Microsoft\Office' /s 2>/dev/null | grep -c '^HKEY' | sed 's/^/chiavi di Office nel registro: /'
 ls -l "$C/Program Files/Microsoft Office/root/vreg" 2>/dev/null | awk 'NR>1{print $5, $9}' | sort -rn | head -20 | tr '\n' ';'; echo
+(cd "$C/Program Files" && find . -iname "riched20.dll" -exec ls -l {} \; | awk '{print "riched20 di Office:", $5, $9, $10, $11, $12, $13}')
 echo "RISULTATO $WIN: installazione uscita $esito"
 [ -f "$O/WINWORD.EXE" ] || { spegni; exit 1; }
 spegni; sicurezza; entro 90 wine net start ClickToRunSvc 2>/dev/null | tr -d '\r' | tail -3
@@ -91,7 +97,7 @@ apri() { # nome programma [documento]
   for s in 20 25 45; do sleep $s; echo "-- dopo altri $s s: $(kill -0 $pid 2>/dev/null && echo acceso || echo chiuso)"; finestre; done
   processi | grep -i -E 'office16|clicktorun' | cut -c1-120
   if kill -0 $pid 2>/dev/null; then echo "AVVIO $n: acceso dopo 90 s"; [ -n "$TRACCIATO" ] || { TRACCIATO=1; tracce; } else wait $pid; echo "AVVIO $n: chiuso, uscita $?"; fi
-  python3 -I "$Q/riassunto.py" wine "$R/$n.log" 35; pkill -9 -f "$e.EXE"; sleep 3
+  riassunto wine "$R/$n.log" 35; pkill -9 -f "$e.EXE"; sleep 3
 }
 apri word WINWORD; apri excel EXCEL; apri powerpoint POWERPNT; apri word-documento WINWORD 'C:\prova.rtf'; apri excel-documento EXCEL 'C:\prova.csv'
-python3 -I "$Q/riassunto.py" office "$C/users" "$C/windows/temp" | tail -60; spegni
+riassunto office "$C/users" "$C/windows/temp" | tail -60; spegni
