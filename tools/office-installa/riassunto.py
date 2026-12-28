@@ -19,6 +19,8 @@ elif sys.argv[1] == 'guasti':
     r = leggi(sys.argv[2]); T = lambda l: re.findall(r'\b([0-9a-f]{4}):', l[:24])[:1]
     for l in [x for x in r if re.search(r'loader_section|already unregistered|Unhandled|err:(seh|virtual|module|service|rpc)', x)][:40]: print('  ', l[:260])
     c = collections.Counter(m[1] for l in r for m in [re.search(r'dispatch_exception code=([0-9a-f]+)', l)] if m); print('-- eccezioni per codice:', dict(c.most_common(12)))
+    lib = collections.Counter(m[1].lower().replace('\\\\', '\\') + ' ' + m[2] for l in r for m in [re.search(r'Loaded L"([^"]*(?:vcruntime|ucrtbase|msvcp|msvcr|concrt)[^"]*)" at \S+: (\w+)', l, re.I)] if m)
+    for k, v in lib.most_common(40): print(f'   libreria {v:4} {k}')
     for l in [x for x in r if 'CreateProcessInternalW app' in x][:60]: print('   avvio', l[:12], l.split('app', 1)[1][:200])
     for i in [i for i, l in enumerate(r) if re.search(r'already unregistered|Unhandled (page|exc)', l)][:2]:
         t = T(r[i]) or re.findall(r'thread ([0-9a-f]{4})', r[i]); s = [l for l in r[max(0, i - 40000):i + 1] if T(l) == t and not re.search(r' (rax|rsi|r[0-9]+|rip|xmm)', l)]

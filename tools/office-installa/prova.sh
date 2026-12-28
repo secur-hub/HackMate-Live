@@ -4,7 +4,7 @@
 set -uo pipefail
 Q=$(cd "$(dirname "$0")" && pwd); W=${LAVORO:?}; R=$W/registri; mkdir -p "$R"; cd "$W" || exit 1
 WIN=$1; export WINEPREFIX=$W/pfx WINEMSYNC=${MSYNC:-1} WINEDLLOVERRIDES='winemenubuilder.exe=d' WINEDEBUG=err+all,fixme+all
-TRACCIA=err+all,fixme+all,+timestamp,+tid,+seh,+process
+TRACCIA=err+all,fixme+all,+timestamp,+tid,+seh,+process,+loaddll
 C="$WINEPREFIX/drive_c"
 wine() { DYLD_INSERT_LIBRARIES="$W/run/lib/winbridge.dylib" "$W/run/bin/wine" "$@"; }
 spegni() { "$W/run/bin/wineserver" -k 2>/dev/null; sleep 2; }

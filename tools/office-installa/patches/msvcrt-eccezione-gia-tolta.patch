@@ -12,21 +12,30 @@ Visto installando Microsoft 365 2612 (OfficeClickToRun.exe). Correzione nostra, 
      {
          if (cur->next == fi)
          {
-@@ -1006,11 +1006,23 @@
- void CDECL __CxxUnregisterExceptionObject(cxx_frame_info *frame_info, BOOL in_use)
- {
-     thread_data_t *data = msvcrt_get_thread_data();
-+    frame_info *cur;
+@@ -1000,6 +1000,15 @@
+     return TRUE;
+ }
  
-     TRACE("(%p)\n", frame_info);
++static BOOL is_frame_linked(const thread_data_t *data, const frame_info *fi)
++{
++    const frame_info *cur;
++
++    for (cur = data->frame_info_head; cur; cur = cur->next)
++        if (cur == fi) return TRUE;
++    return FALSE;
++}
++
+ /*********************************************************************
+  *  __CxxUnregisterExceptionObject (MSVCRT.@)
+  */
+@@ -1011,6 +1020,16 @@
  
      if(frame_info->rec == (void*)-1)
          return;
 +
 +    /* A frame that is no longer in the list was already unregistered: the exception it
 +     * stands for was released then, and the thread's current exception was restored. */
-+    for (cur = data->frame_info_head; cur && cur != &frame_info->frame_info; cur = cur->next) ;
-+    if (!cur)
++    if (!is_frame_linked(data, &frame_info->frame_info))
 +    {
 +        ERR("frame %p already unregistered: head %p, exception %p (%lx), saved %p, in_use %d\n", frame_info,
 +            data->frame_info_head, data->exc_record, data->exc_record ? data->exc_record->ExceptionCode : 0,
