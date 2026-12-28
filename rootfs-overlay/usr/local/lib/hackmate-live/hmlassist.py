@@ -17,7 +17,9 @@ Che cosa può fare chi assiste:
   l'impronta di quello che la guida ha mostrato (impronta());
 * il CONTROLLO COMPLETO (hmlcomandi.py) esegue comandi come root e scarica file. È spento finché chi è davanti al
   computer non lo accetta a parte, vale solo mentre il riquadro dei comandi è sul suo schermo, chiede ancora per i
-  comandi che riconosce come pericolosi e si spegne con F10, a fine collegamento o quando si apre un altro passo.
+  comandi che riconosce come pericolosi o lunghi e si spegne con F10, a fine collegamento o quando si apre un altro
+  passo. Un comando però gira come root e può cambiare anche questi file: da quando è stato acceso, l'unica interruzione
+  sicura è spegnere il computer o staccare la rete, e la guida lo dice.
 
 Senza il controllo completo non si può eseguire altro, scrivere su un disco o inserire password e licenze. Prima che la persona sia accettata non parte
 nessun dato, e da ogni testo mandato si tolgono numeri di serie, indirizzi e password (pulisci()).

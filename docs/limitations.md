@@ -381,7 +381,9 @@ it neither replaces nor modifies it.
 - **Full control gives administrator powers.** The safeguards (a panel that is always
   visible, a second question for dangerous commands, F10) help against mistakes, but do
   not stop someone who wants to do harm: a command can be written so that it is not
-  recognised, and a program can escape being stopped. It works only inside the guide:
+  recognised, and a program can escape being stopped or change what the guide shows. Once
+  it was turned on, the only safe way to stop is to power off the computer or unplug the
+  network. It works only inside the guide:
   not in the BIOS, not in HackMate or Stambha, not in macOS.
 - **The portal cannot read the messages**, which are encrypted end to end, but whoever
   runs it sees the Internet addresses and times of the connections.

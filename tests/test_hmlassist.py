@@ -554,6 +554,36 @@ class ControlloCompleto(SenzaRete):
         self.assertEqual(hmlcomandi.spegni_tutto(), 0)
 
     @unittest.skipIf(os.name == "nt", "servono i processi di Linux")
+    def test_commands_are_born_in_their_group(self):
+        """Un gruppo finto: il comando ci entra prima di partire e lo spegnimento lo ferma tutto insieme."""
+        import hmlcomandi as hc
+        self.assertEqual(hc.GRUPPO.parent.parent, self.dir)
+        hc.GRUPPO.mkdir(parents=True)
+        (hc.GRUPPO / "cgroup.procs").write_text("")
+        self.assertEqual(hc.esegui("echo \"$0 'uno' $(cat '%s')\"; exit 4" % (hc.GRUPPO / "cgroup.procs"), lambda: "")[:2],
+                         (4, f"{shutil.which('sh')} 'uno' 0\n"))
+        (hc.GRUPPO / "cgroup.procs").write_text("")
+        hc.spegni_tutto()
+        self.assertEqual((hc.GRUPPO / "cgroup.kill").read_text(), "1")
+
+    @unittest.skipUnless(os.environ.get("GITHUB_ACTIONS") and shutil.which("sudo"), "serve essere root su una macchina di prova")
+    def test_a_child_that_hides_is_stopped_too(self):
+        """Da root, con il kernel vero: un figlio in un'altra sessione e con l'ambiente vuoto si ferma lo stesso."""
+        prova = """
+import subprocess, sys, time
+import hmlcomandi as hc
+hc.esegui("setsid env -i /bin/sleep 98765 >/dev/null 2>&1 & sleep 0.5", lambda: "")
+vivi = lambda: subprocess.run(["pgrep", "-fx", "/bin/sleep 98765"], capture_output=True, text=True).stdout.split()
+prima = vivi(); hc.spegni_tutto(); time.sleep(0.5)
+print(hc.prepara_gruppo(), len(prima), len(vivi()))
+subprocess.run(["umount", str(hc.GRUPPI)])
+"""
+        out = subprocess.run(["sudo", "env", f"PYTHONPATH={LIB}", f"HML_RUN={self.dir}/r", sys.executable, "-c", prova],
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout.split(), ["True", "1", "0"], out.stderr)
+        subprocess.run(["sudo", "rm", "-rf", f"{self.dir}/r"], check=False)
+
+    @unittest.skipIf(os.name == "nt", "servono i processi di Linux")
     def test_stop_button(self):
         self.accendi()
         self.comando("echo prima; sleep 987")

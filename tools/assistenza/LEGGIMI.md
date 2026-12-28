@@ -36,12 +36,17 @@ Variables); senza, la guida lo chiede.
 - Chi conosce il codice deve comunque essere accettato sul computer; prima parte solo «qualcuno chiede di entrare».
 - L'agente riconosce solo gli identificativi di `controlli()` e `passi()`: per aggiungerne uno che cambia qualcosa si passa da
   `passi()`, cioè dalla conferma.
+- Un sì vale per una richiesta sola: l'agente le dà un numero a caso (`rid`, che non esce dal computer; l'`id` della console
+  serve solo a riferirle l'esito) e riceve dalla guida l'impronta di passo e testo mostrati, che ricontrolla prima di
+  eseguire. Una richiesta alla volta; quando scade o cambia, la domanda sparisce dallo schermo.
 - Il **controllo completo** (`hmlcomandi.py`, passo `comandi`; chiesto dal proprietario il 23/12) esegue comandi liberi come
   root. È spento in partenza e lo accende solo chi è davanti al computer, scrivendo una parola. Vale finché la guida
   scrive in `vista` che il riquadro `AssistCommandsScreen` è sullo schermo: se sparisce, l'agente lo spegne. Un comando alla
-  volta, 30 minuti al massimo; i caratteri invisibili si rifiutano, così il testo mostrato è quello eseguito.
+  volta, 30 minuti al massimo; si accettano solo caratteri che si vedono (`ammesso()`), senza lunghi vuoti: il testo mostrato è
+  quello eseguito. Quelli lunghi si mostrano interi e aspettano un sì; di un file si mostra il percorso vero.
   `pericoloso()` fa chiedere ancora, ma è un aiuto contro gli sbagli e non una barriera. Allo spegnimento si fermano
-  tutti i processi con la marca nell'ambiente. Ogni comando resta in `/var/log/hml-assistenza.log`.
+  tutti i processi del loro cgroup e quelli con la marca nell'ambiente. Root può comunque sottrarsi o falsare i file di
+  stato: dopo averlo acceso l'unica interruzione sicura è spegnere il computer o staccare la rete. Ogni comando resta in `/var/log/hml-assistenza.log`.
 - I testi che escono passano da `pulisci()`, tranne VBT ed EDID. I file copiati con il controllo completo partono come sono;
   «Copia tutti i rapporti» lascia fuori `dmi/` (numero di serie) e la tabella MSDM (licenza di Windows).
 - Chi può modificare i file del portalino può cambiare la console e leggere i codici che ci si scrivono: lo spazio web va

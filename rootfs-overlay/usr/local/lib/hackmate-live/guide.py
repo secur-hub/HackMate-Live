@@ -4487,7 +4487,8 @@ class AssistScreen(StepScreen):
                 f"{b} Cancellare dischi, password e licenze restano a te, con questa tastiera. Solo se accetti",
                 "  il controllo completo, con una domanda a parte, può eseguire comandi da solo.",
                 f"{b} Numeri di serie, indirizzi di rete e nome del Wi-Fi vengono tolti prima di partire.",
-                f"{b} Con F10 interrompi in qualsiasi momento.",
+                f"{b} Con F10 interrompi in qualsiasi momento. Se hai acceso il controllo completo, l'unica interruzione",
+                "  sicura è spegnere il computer o staccare la rete.",
             ], [
                 "Use it only with someone you know and are talking to right now.",
                 "",
@@ -4498,7 +4499,8 @@ class AssistScreen(StepScreen):
                 f"{b} Erasing disks, passwords and licences stay with you, on this keyboard. Only if you",
                 "  accept full control, with a separate question, can they run commands themselves.",
                 f"{b} Serial numbers, network addresses and the Wi-Fi name are removed before sending.",
-                f"{b} Press F10 to stop at any time.",
+                f"{b} Press F10 to stop at any time. If you turned full control on, the only safe way to stop is to",
+                "  power off the computer or unplug the network.",
             ])))
             return
         who = escape(st.get("chi") or "")
@@ -4660,9 +4662,11 @@ class AssistCommandsScreen(ModalScreen[None]):
             with VerticalScroll(id="cmd-scroll", can_focus=False):
                 yield Static("", id="cmd-text")
             yield Static("", id="cmd-more", markup=False)
+            yield Static(L("Interruzione sicura: spegni il computer o stacca la rete.",
+                           "Safe way to stop: power off the computer or unplug the network."))
             with Horizontal(classes="dialog-actions"):
                 yield Button(L("Togli il controllo completo", "Withdraw full control"), id="off", variant="error")
-                yield Button(L("Interrompi tutto (F10)", "Stop everything (F10)"), id="stop")
+                yield Button(L("Interrompi (F10)", "Stop (F10)"), id="stop")
 
     def on_mount(self) -> None:
         self.set_interval(0.3, self._look)
@@ -4762,6 +4766,7 @@ class Guide(App):
         self._assist_dialog: tuple[str, ModalScreen] | None = None      # la domanda aperta adesso, e di quale richiesta è
         self._assist_msg: int | None = None  # numero dell'ultimo messaggio mostrato
         self._assist_on = False
+        self._assist_control = False        # il controllo completo è stato acceso, in questo collegamento o prima
 
     # -- utilità -------------------------------------------------------------
 
@@ -5090,6 +5095,7 @@ class Guide(App):
         """Il riquadro dei comandi c'è se e solo se il controllo completo è acceso. Restituisce la schermata in cima."""
         on = bool((st.get("comandi") or {}).get("attivo"))
         panel = next((s for s in self.screen_stack if isinstance(s, AssistCommandsScreen)), None)
+        self._assist_control = self._assist_control or on
         if panel and not on:
             while panel in self.screen_stack:           # anche la domanda su un comando, che non vale più
                 self.pop_screen()
@@ -5157,19 +5163,21 @@ class Guide(App):
         modal = TypeModal(
             L(f"«{escape(who)}» chiede il controllo completo", f'"{escape(who)}" asks for full control'),
             "\n".join(L([
-                "Potrà eseguire [b]qualsiasi comando[/b] come amministratore: copiare i tuoi",
-                "file, cambiare impostazioni, cancellare dischi. Un errore può farti perdere i dati.",
-                f"{b} Vedi qui ogni comando e la risposta. F10 interrompe tutto.",
-                f"{b} Se riconosco un comando pericoloso ti chiedo ancora, ma non li",
-                "  riconosco tutti.",
-                "Accetta solo se hai una copia dei tuoi dati e ti fidi di questa persona.",
+                "Potrà eseguire [b]qualsiasi comando[/b] come amministratore: copiare i tuoi file, cambiare impostazioni, "
+                "cancellare dischi. Un errore può farti perdere i dati.",
+                f"{b} Vedi qui ogni comando. Per quelli che riconosco come pericolosi ti chiedo ancora, ma non li "
+                "riconosco tutti.",
+                f"{b} F10 chiede di smettere, ma un programma può resistere: [b]l'unica interruzione sicura è spegnere il "
+                "computer o staccare la rete[/b].",
+                "Accetta solo se hai una copia dei dati e ti fidi di questa persona.",
                 f"Per accettare scrivi  [b]{word}[/b]  e premi Invio. Esc rifiuta.",
             ], [
-                "They can run [b]any command[/b] as administrator: copy your files, change",
-                "settings, erase disks. A mistake can make you lose data.",
-                f"{b} You see every command and its answer here. F10 stops everything.",
-                f"{b} If I recognise a dangerous command I ask again, but I cannot",
-                "  recognise them all.",
+                "They can run [b]any command[/b] as administrator: copy your files, change settings, erase disks. A "
+                "mistake can make you lose data.",
+                f"{b} You see every command here. For those I recognise as dangerous I ask again, but I cannot "
+                "recognise them all.",
+                f"{b} F10 asks to stop, but a program can resist: [b]the only safe way to stop is to power off the "
+                "computer or unplug the network[/b].",
                 "Accept only if you have a copy of your data and you trust this person.",
                 f"To accept, type  [b]{word}[/b]  and press Enter. Esc refuses.",
             ])), word, L("Accetta", "Accept"))
@@ -5198,8 +5206,13 @@ class Guide(App):
     @work(thread=True, exclusive=True, group="assist-stop")
     def _assist_stop(self) -> None:
         hassist.ferma()
-        self.call_from_thread(self.notify, L("Assistenza interrotta: nessuno è più collegato.",
-                                             "Assisted mode stopped: nobody is connected any more."), timeout=6)
+        self.call_from_thread(self.notify, L(
+            "Assistenza interrotta. Il controllo completo era stato acceso: per essere sicuro che non resti niente in "
+            "funzione spegni il computer o stacca la rete.",
+            "Assisted mode stopped. Full control had been on: to be sure nothing is left running, power off the computer or "
+            "unplug the network.") if self._assist_control else L(
+            "Assistenza interrotta: nessuno è più collegato.",
+            "Assisted mode stopped: nobody is connected any more."), timeout=20 if self._assist_control else 6)
 
     def ask_power(self, code: int) -> None:
         off = code == EXIT_POWEROFF

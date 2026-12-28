@@ -346,6 +346,8 @@ class GuideFlow(unittest.TestCase):
                     await pilot.pause(1.5)
                     self.assertIsInstance(app.screen, guide.TypeModal)
                     self.assertIn("qualsiasi comando", self._texts(app.screen))
+                    self.assertIn("l'unica interruzione sicura è spegnere il computer o staccare la rete", self._texts(app.screen))
+                    self.assertNotIn("interrompe tutto", self._texts(app.screen))
                     for button in app.screen.query("Button"):       # si deve vedere tutto anche a 80x25
                         self.assertTrue(app.screen.region.contains_region(button.region), (size, button.region))
                     await pilot.press("enter")                      # senza la parola è un no
@@ -396,6 +398,7 @@ class GuideFlow(unittest.TestCase):
                     await pilot.pause(1.5)
                     self.assertEqual(self.assist, {})
                     self.assertIsInstance(app.screen, guide.WelcomeScreen)
+                    self.assertIn("spegni il computer o stacca la rete", " ".join(n.message for n in app._notifications))
                 answers.clear(), shown.clear()
                 self._assist(fase="collegato", chi="Peppe").clear()
                 guide.hassist.mostra = lambda: shown.append(1)

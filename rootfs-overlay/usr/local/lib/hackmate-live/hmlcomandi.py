@@ -2,7 +2,8 @@
 
 Qui c'è solo il mestiere: controllare il testo, riconoscere i comandi che toccano i dischi, eseguirne uno alla volta e
 spegnere tutto quello che ne è nato. Un comando gira come root: le protezioni aiutano contro gli sbagli e tengono
-informato chi è davanti al computer, non fermano una persona che vuole fare danni.
+informato chi è davanti al computer, non fermano una persona che vuole fare danni. I comandi stanno in un gruppo del kernel
+(cgroup) che si ferma tutto insieme, ma root può uscirne: l'interruzione sicura è spegnere il computer o staccare la rete.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ MAX_DURATA = 1800
 MAX_FILE = 3_000_000
 MAX_TOTALE_FILE = 15_000_000            # per sessione: il portalino ha un limite per casella
 PEZZO = 150_000
+GRUPPI = Path(os.environ.get("HML_RUN", "/run/hml")) / "gruppi"      # cgroup v2, montato qui solo per questo
+GRUPPO = GRUPPI / "comandi"
 MAX_SPAZI, TAB = 16, 4                  # colonne vuote di fila in una riga, e quante ne vale una tabulazione
 CORTO = (10, 600)                       # righe e caratteri: oltre, il comando si mostra intero e si chiede il sì
 
@@ -76,9 +79,29 @@ def pericoloso(testo: str) -> bool:
     return bool(_PERICOLO.search(testo) or _PERICOLO.search(semplice))
 
 
+def prepara_gruppo() -> bool:
+    """Il gruppo dove nascono i comandi, così si fermano anche i figli che hanno cambiato sessione o ambiente. Se non si può
+    (non è Linux, non si è root) resta la ricerca per ambiente di spegni_tutto()."""
+    if not (GRUPPO / "cgroup.procs").exists() and hasattr(os, "geteuid") and os.geteuid() == 0:
+        try:
+            GRUPPI.mkdir(parents=True, exist_ok=True)
+            if not (GRUPPI / "cgroup.procs").exists():
+                subprocess.run(["mount", "-t", "cgroup2", "none", str(GRUPPI)], capture_output=True, timeout=10, check=True)
+            GRUPPO.mkdir(exist_ok=True)
+        except (OSError, subprocess.SubprocessError):
+            return False
+    return (GRUPPO / "cgroup.procs").exists()
+
+
 def spegni_tutto() -> int:
     """Ferma ogni processo nato da un comando, anche in sottofondo. Quanti ne ha trovati."""
     trovati = set()
+    try:
+        if (GRUPPO / "cgroup.procs").exists():
+            trovati |= {int(p) for p in (GRUPPO / "cgroup.procs").read_text().split()}
+            (GRUPPO / "cgroup.kill").write_text("1")
+    except (OSError, ValueError):
+        pass                                                    # un kernel senza cgroup.kill: li trova il giro qui sotto
     for _giro in range(5):                                      # uno può nascere mentre si guarda
         vivi = []
         for ambiente in Path("/proc").glob("[0-9]*/environ"):
@@ -122,8 +145,12 @@ def esegui(testo: str, fermo, uscita=lambda t: None, durata: float = MAX_DURATA)
     la risposta mentre cresce. codice None se il comando è stato fermato o non è partito."""
     casa = "/root" if os.access("/root", os.R_OK | os.X_OK) else None       # chi non è root (i test) non ci entra
     ambiente = dict(os.environ, **{MARCA: "1", "TERM": "dumb", "PAGER": "cat", "HOME": casa or os.path.expanduser("~")})
+    sh = shutil.which("sh") or "/bin/sh"
+    comando = [sh, "-c", testo]
+    if prepara_gruppo():            # prima entra nel gruppo, poi diventa il comando
+        comando = [sh, "-c", 'echo 0 2>/dev/null >"$1"; exec "$0" -c "$2"', sh, str(GRUPPO / "cgroup.procs"), testo]
     try:
-        proc = subprocess.Popen([shutil.which("sh") or "/bin/sh", "-c", testo], stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen(comando, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, cwd=casa,
                                 env=ambiente)
     except OSError as exc:
