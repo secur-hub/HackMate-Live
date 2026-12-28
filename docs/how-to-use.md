@@ -619,7 +619,7 @@ the loader. Do it **before** "Install on a disk".
 | Graphics | Computer | Tested |
 |---|---|---|
 | Iris Plus 655 (`3EA5`) | NUC8, not laptops | only in a simulator |
-| UHD 620 (`3EA9`) | NUC8 of the BE series, not laptops | only in a simulator |
+| UHD 620 (`3EA9`) | NUC8 of the BE series, not laptops | one real PC (desktop, Metal, wired network, sound) and the simulator |
 | HD 530 (`1912`) | Skylake desktop PCs | one real PC (macOS 27 starts, reports Metal 3) and the simulator |
 | HD 630 (`5912`) | Kaby Lake desktop PCs | never |
 | HD 620 (`5916`) | Kaby Lake laptops | only in a simulator |
@@ -669,9 +669,9 @@ previous loader back; a disk already written has to be installed again.
 live system offers "with Metal" first: it takes the Metal driver for the
 graphics it found from macOS 26, adapts it and puts it on the disk when you
 press "Install on a disk". It needs 10 GB more free space, about 1.6 GB more to
-download, and a processor with AVX2. **It was tried on one real computer only**:
-a desktop PC with an HD 530, where macOS 27 reports "Metal 3"; whether the
-desktop is really composed with Metal is still to be confirmed.
+download, and a processor with AVX2. **It was tried on two real computers**:
+a BE-series NUC8 with the UHD 620 (`3EA9`), where it works, and a desktop PC with
+an HD 530, where macOS 27 reports "Metal 3"; whether the desktop there is really composed with Metal is still to be confirmed.
 
 | Graphics | Metal in the simulator |
 |---|---|

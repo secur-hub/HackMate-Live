@@ -56,6 +56,10 @@ a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
   without Internet. If the hang damaged that disk's boot partition (EFI), it tells
   you, saves a copy of it on the stick and repairs it; if it is not certain how it
   was, it stops and explains. It works on disks installed with 1.12 too.
+- **BE-series NUC8 with the UHD 620 (`3EA9`): tried on a real PC.** Desktop, Metal,
+  wired network, sound and all the processors work, for over 15 minutes of use.
+  Not tried yet: Wi-Fi, HDMI sound, sleep and OpenGL. A USB stick in Mac OS
+  Extended format could not be read: the cause is not known.
 - **Desktop PCs without Intel graphics** (with an AMD card, for example). The
   guide adds networking and sound without turning on the Intel graphics drivers.
   The desktop works, but without acceleration: no Metal.

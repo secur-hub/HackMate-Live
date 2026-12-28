@@ -56,6 +56,10 @@ Come per la 1.12, tutto riguarda la strada sperimentale con Anathema ed è una
   il blocco ha rovinato la partizione di avvio (EFI) di quel disco, te lo dice,
   ne salva una copia sulla chiavetta e la ripara; se non è certo com'era, si
   ferma e lo spiega. Va anche sui dischi installati con la 1.12.
+- **NUC8 BE con UHD 620 (`3EA9`): provato su un PC vero.** Vanno scrivania, Metal,
+  rete col cavo, audio e tutti i processori, per oltre 15 minuti di uso. Non
+  ancora provati: Wi-Fi, audio HDMI, sospensione e OpenGL. Una chiavetta in
+  formato Mac OS Esteso non si è letta: la causa non è nota.
 - **PC fissi senza grafica Intel** (per esempio con una scheda AMD). La guida
   aggiunge la rete e l'audio senza accendere i driver grafici Intel. La scrivania
   va, ma senza accelerazione: niente Metal.

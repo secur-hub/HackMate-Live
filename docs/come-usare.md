@@ -619,7 +619,7 @@ caricatore. Va fatto **prima** di «Installa su un disco».
 | Grafica | Computer | Prova |
 |---|---|---|
 | Iris Plus 655 (`3EA5`) | NUC8, non portatili | solo in un simulatore |
-| UHD 620 (`3EA9`) | NUC8 della serie BE, non portatili | solo in un simulatore |
+| UHD 620 (`3EA9`) | NUC8 della serie BE, non portatili | un PC vero (scrivania, Metal, rete col cavo, audio) e il simulatore |
 | HD 530 (`1912`) | PC Skylake da fisso | un PC vero (macOS 27 parte, dichiara Metal 3) e il simulatore |
 | HD 630 (`5912`) | PC Kaby Lake da fisso | mai provata |
 | HD 620 (`5916`) | portatili Kaby Lake | solo in un simulatore |
@@ -669,8 +669,9 @@ caricatore di prima; per cambiare un disco già scritto bisogna reinstallarlo.
 propone per prima la scelta «con Metal»: prende da macOS 26 il driver Metal
 della grafica trovata, lo adatta e lo mette nel disco quando si preme «Installa
 su un disco». Servono altri 10 GB liberi e circa 1,6 GB di download in più, e un
-processore con AVX2. **Su un computer vero è stato provato una volta sola**: un
-PC fisso con HD 530, dove macOS 27 dichiara «Metal 3»; che la scrivania sia
+processore con AVX2. **Su computer veri è stato provato due volte**: su un
+NUC8 BE con UHD 620 (`3EA9`), dove va, e su un PC fisso con HD 530, dove macOS 27
+dichiara «Metal 3»; che lì la scrivania sia
 composta davvero con Metal è ancora da confermare.
 
 | Grafica | Metal nel simulatore |
