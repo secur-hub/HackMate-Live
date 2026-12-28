@@ -3,6 +3,10 @@
 //   prova-minori.exe prima FILE    registra le attività e aspetta (circa due minuti e mezzo)
 //   prova-minori.exe dopo FILE     nella sessione dopo: recupero e accesso (circa un minuto e mezzo)
 //   prova-minori.exe altre         il resto, pochi secondi
+#undef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#undef NTDDI_VERSION
+#define NTDDI_VERSION 0x0A000000
 #include <windows.h>
 #include <initguid.h>
 #include <objbase.h>
@@ -126,6 +130,7 @@ static int prima() {
     registra(L"registrata", L"<RegistrationTrigger><Enabled>true</Enabled></RegistrationTrigger>"); wstring dopo_reg = tra(0);
     registra(L"due", orario(q20), L"", L" 3", L"", comando(L"seconda"));
 
+    { IRegisteredTask *r = prendi(L"persa-si"); if (r) { r->put_Enabled(VARIANT_TRUE); r->Release(); } }     // era già accesa: non cambia niente
     IRegisteredTask *t = prendi(L"spenta"); VARIANT_BOOL e = VARIANT_TRUE; TASK_STATE st = TASK_STATE_UNKNOWN; HRESULT hr = t ? t->put_Enabled(VARIANT_FALSE) : E_FAIL;
     if (t) { t->Release(); t = prendi(L"spenta"); t->get_Enabled(&e); t->get_State(&st); t->Release(); }
     esito("spegnere-un-attivita", hr == S_OK && !e && st == TASK_STATE_DISABLED, "%08lx, accesa %d, stato %d", hr, e, st);

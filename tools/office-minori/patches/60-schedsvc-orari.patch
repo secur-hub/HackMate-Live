@@ -31,7 +31,7 @@ index 40dee0b48df47bd22c673ba2541731c53695e0ee..5d1558a6230f7f8a36386bfac5688e92
 +	svc_main.c \
 +	triggers.c
 diff --git a/dlls/schedsvc/schedsvc.c b/dlls/schedsvc/schedsvc.c
-index fd66327d268bc972c234b73e52add3b8e53b389c..51ae2821360b8f913d8b295254f985bc0f82367c 100644
+index fd66327d268bc972c234b73e52add3b8e53b389c..04b295bfd42312a38bde193767b7314c6bdbe8c4 100644
 --- a/dlls/schedsvc/schedsvc.c
 +++ b/dlls/schedsvc/schedsvc.c
 @@ -19,6 +19,9 @@
@@ -221,7 +221,7 @@ index fd66327d268bc972c234b73e52add3b8e53b389c..51ae2821360b8f913d8b295254f985bc
      else
          *task_state = TASK_STATE_UNKNOWN;
      return S_OK;
-@@ -926,12 +999,35 @@ HRESULT __cdecl SchRpcGetTaskInfo(const WCHAR *path, DWORD flags, DWORD *enabled
+@@ -926,12 +999,36 @@ HRESULT __cdecl SchRpcGetTaskInfo(const WCHAR *path, DWORD flags, DWORD *enabled
  
  HRESULT __cdecl SchRpcGetNumberOfMissedRuns(const WCHAR *path, DWORD *runs)
  {
@@ -246,6 +246,7 @@ index fd66327d268bc972c234b73e52add3b8e53b389c..51ae2821360b8f913d8b295254f985bc
 +    if ((hr = read_xml(full_name, &xml)) == S_OK)
 +    {
 +        if (!(new_xml = set_xml_enabled(xml, !!enabled))) hr = SCHED_E_MALFORMEDXML;
++        else if (!wcscmp(new_xml, xml)) free(new_xml);    /* it was so already */
 +        else
 +        {
 +            if ((hr = write_xml_utf8(full_name, OPEN_EXISTING, new_xml)) == S_OK)
