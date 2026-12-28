@@ -48,7 +48,7 @@ jobs:
       - name: msync da solo, sul Mac
         run: |
           mkdir s; curl -fsSL --retry 3 -o s/w.tar.xz https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz
-          tar xf s/w.tar.xz -C s wine-11.23/include wine-11.23/server wine-11.23/dlls/ntdll wine-11.23/dlls/win32u
+          tar xf s/w.tar.xz -C s wine-11.23/include wine-11.23/server wine-11.23/dlls/ntdll wine-11.23/dlls/win32u wine-11.23/dlls/dnsapi
           for p in arrack/patches/wine-11.23-{darwin-msync,display-lock}.patch tools/arrack-velocita/veloce.patch; do patch -s -d s/wine-11.23 -p1 < $p; done
           bash tools/arrack-velocita/prova-msync.sh s/wine-11.23 8
       - name: Un motore per ogni modifica

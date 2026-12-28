@@ -165,7 +165,7 @@ static int CALLBACK una(const LOGFONTW *f, const TEXTMETRICW *m, DWORD tipo, LPA
 }
 
 int main(int c, char **v) {
-    if (n > 1 && !strcmp(v[1], "caratteri")) { LOGFONTW l = {0}; l.lfCharSet = DEFAULT_CHARSET; HDC dc = GetDC(NULL); EnumFontFamiliesExW(dc, &l, (FONTENUMPROCW)una, 0, 0); printf("caratteri %u, impronta %016llx\n", facce, somma); return 0; }
+    if (c > 1 && !strcmp(v[1], "caratteri")) { LOGFONTW l = {0}; l.lfCharSet = DEFAULT_CHARSET; HDC dc = GetDC(NULL); EnumFontFamiliesExW(dc, &l, (FONTENUMPROCW)una, 0, 0); printf("caratteri %u, impronta %016llx\n", facce, somma); return 0; }
     static const struct { const char *n; void (*f)(void); } g[] = {{"sinc", sinc}, {"processi", processi}, {"file", file}, {"memoria", memoria}, {"sistema", sistema}, {"messaggi", messaggi}, {"gdi", gdi}, {"registro", registro}};
     if (c > 1 && !strcmp(v[1], "nulla")) return 0;
     if (c > 2 && !strcmp(v[1], "tieni")) { puts("pronto"); fflush(stdout); Sleep(atoi(v[2]) * 1000); return 0; }
