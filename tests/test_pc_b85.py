@@ -91,8 +91,11 @@ class Plan(ProbeCase):
 class UnsupportedIntel(ProbeCase):
     """Grafica Intel accesa ma senza driver per macOS 27: scrivania senza accelerazione, mai un piano vuoto."""
 
-    def plan(self, device: str) -> dict:
+    def setUp(self):
+        super().setUp()
         plan_for(self)                      # mette al loro posto le funzioni finte del PC B85
+
+    def plan(self, device: str) -> dict:
         igpu.collect = lambda r="/", mem="/dev/mem": {"gpu": {"device": device}, "errors": []}
         return hana.intel_plan()
 
