@@ -95,7 +95,7 @@ if find "$m" | grep -iE 'steam|msvcp|vcruntime'; then echo "::error::file che no
 mkdir -p "$uscita/licenze"; cp "$altri"/office-patch/licenze/* "$uscita/licenze/"
 cp "$arrack/LICENSE" "$uscita/licenze/GPL-3.0-arrack.txt"; cp "$arrack/LICENSES/LGPL-2.1.txt" "$uscita/licenze/LGPL-2.1.txt"; cp "$W/wine-11.23/LICENSE" "$uscita/licenze/LGPL-2.1-wine.txt"
 curl -fsSL --retry 3 -o "$uscita/licenze/LICENZA-dxmt.txt" https://raw.githubusercontent.com/3Shain/dxmt/v0.81/LICENSE
-cp "$qui"/{monta.sh,office.sh,LEGGIMI.txt} "$uscita/"; cat "$altri/office-patch/office.reg" "$qui/office-aggiunte.reg" > "$uscita/office.reg"
+cp "$qui"/{monta.sh,office.sh,LEGGIMI.txt} "$uscita/"; bash "$qui/office-reg.sh" "$altri/office-patch/office.reg" > "$uscita/office.reg"
 bash "$qui/caratteri.sh" "$uscita"
 python3 "$qui/elenco.py" "$uscita/patches" > "$uscita/PATCH.txt"; wc -l "$uscita/PATCH.txt"
 (cd "$uscita" && find motore -type f | sort | xargs shasum -a 256 > SHA256.txt); du -sh "$uscita"; [ $male = 0 ]

@@ -26,6 +26,8 @@ clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -fobjc-arc -framework Cocoa -o 
 
 P=$T/finestre; mkdir -p "$P"; cp -cR "$N" "$T/n"; mv "$T/n/lib/wine-wined3d" "$T/w3d"
 bash "$F/motore.sh" "$A" "$P/motore" "$T/n"; cp -R "$T/w3d" "$P/motore/lib/wine-wined3d"
-cp "$B/due-x86_64.exe" "$B/opengl-processore.dylib" "$P/"; cp "$Q/finestre.sh" "$P/utente.sh"
+f=$(cd "$(dirname "$(find "$G/finestre" -name win32u.so | head -1)")/../../.." && pwd); bash "$F/motore.sh" "$A" "$P/finestre" "$f"   # le sole finestre, per confronto
+python3 "$Q/due-chiusa.py" "$F/due.c" > "$T/due.c"; $M/x86_64-w64-mingw32-clang -O2 -Wall -o "$P/due-x86_64.exe" "$T/due.c" -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid
+cp "$B/opengl-processore.dylib" "$P/"; cp "$Q/finestre.sh" "$P/utente.sh"
 
 for p in velocita finestre; do COPYFILE_DISABLE=1 tar czf "$U/$p.tar.gz" --uid 0 --gid 0 --uname root --gname wheel -C "$T/$p" .; done; ls -l "$U"

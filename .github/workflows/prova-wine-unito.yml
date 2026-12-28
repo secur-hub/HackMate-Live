@@ -20,7 +20,8 @@ env:
   CORRETTI_DA: "52180759041"      # arrack-wine-corretto e arrack-dxmt-corretto
   VELOCE_DA: "52230743814"        # arrack-wine-veloce, il motore veloce da solo
   GH_TOKEN: "${{ github.token }}"
-  UNITO_DA: "52247781528"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
+  FINESTRE_DA: "52232214411"      # wine-finestre, il motore con le sole finestre di altri processi, per confronto
+  UNITO_DA: "52258752708"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
 
 jobs:
   costruisci:
@@ -34,6 +35,8 @@ jobs:
         run: |
           gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n wine-unito -D uscita; gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n programmi-prove
           (cd uscita && shasum -a 256 -c SHA256.txt > ../somme.txt) || { grep -v ': OK' somme.txt; exit 1; }; echo "motore del giro $UNITO_DA, $(wc -l < somme.txt) file uguali"
+          # il motore è quello; istruzioni, script e impostazioni sono quelli di questo commit
+          bash tools/wine-unito/prendi.sh altri; cp tools/wine-unito/{monta.sh,office.sh,LEGGIMI.txt} uscita/; bash tools/wine-unito/office-reg.sh altri/office-patch/office.reg > uscita/office.reg
       - name: Arrack, Wine originale, DXMT, compilatore Windows e pezzi degli altri rami
         if: "!contains(github.event.head_commit.message, 'motore già pronto')"
         run: |
@@ -260,6 +263,7 @@ jobs:
           for a in arrack-wine-corretto arrack-dxmt-corretto; do gh run download "$CORRETTI_DA" -R "$GITHUB_REPOSITORY" -n $a -D arrack/build/patched; done
           gh run download "$CORRETTI_DA" -R "$GITHUB_REPOSITORY" -n arrack-wine-corretto -D motori/arrack
           gh run download "$VELOCE_DA" -R "$GITHUB_REPOSITORY" -n arrack-wine-veloce -D motori/veloce
+          gh run download "$FINESTRE_DA" -R "$GITHUB_REPOSITORY" -n wine-finestre -D motori/finestre; find motori/finestre -type f | head -5
           chmod +x arrack/build/patched/bin/wineserver; (cd arrack && make > make.log 2>&1 && bin/build-engine)
           bash tools/wine-unito/m27/pacco.sh arrack unito motori prove altri pacchi
       - uses: actions/upload-artifact@v4
@@ -277,7 +281,7 @@ jobs:
       matrix:
         include:
           - { tipo: velocita, cartella: hml-wine, daemon: org.hackmate.wine, da: tools/arrack-m27, segno: HMLWINE1, fine: "HMLWINE CHIUSO", minuti: 110 }
-          - { tipo: finestre, cartella: hml-finestre, daemon: org.hackmate.finestre, da: altri/wine-finestre/m27, segno: HMLFIN1, fine: "HMLX SPENGERE", minuti: 60 }
+          - { tipo: finestre, cartella: hml-finestre, daemon: org.hackmate.finestre, da: altri/wine-finestre/m27, segno: HMLFIN1, fine: "HMLX SPENGERE", minuti: 90 }
     env:
       COPIA_DA: "51586887077"
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
@@ -371,7 +375,7 @@ jobs:
       - name: macOS 27 con Wine
         run: |
           Q=$PWD; cd /work; t0=$(date +%s); touch serial.log
-          if [ "$TIPO" = finestre ]; then sudo python3 -I "$Q/altri/wine-finestre/m27/guarda.py" /work/serial.log /work/mon.sock /work > punti.txt 2>&1 & g=$!
+          if [ "$TIPO" = finestre ]; then sudo python3 -I "$Q/tools/wine-unito/m27/guarda.py" /work/serial.log /work/mon.sock /work > punti.txt 2>&1 & g=$!
           else ( while sleep 15; do sudo grep -aq "$FINE" serial.log && { sleep 15; echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; }; done ) & g=$!; fi
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
             apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null; cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
@@ -396,8 +400,9 @@ jobs:
           echo "== panic"; grep -a -m1 -A20 'panic(cpu' serial.log | cut -c1-200 || true
           cp serial.log qemu.log punti.txt rapporto/ 2>/dev/null || true; e=0
           if [ "$TIPO" = finestre ]; then
-            cat punti.txt; { echo '```'; grep CONTA punti.txt; grep '^HMLR' righe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            grep -q 'CONTA unito: giuste 52 sbagliate 0' punti.txt || e=1
+            cat punti.txt; { echo '```'; grep -E '^(CONTA|NO|  dopo)' punti.txt; grep 'dopo-la-chiusura' righe.txt; grep '^HMLR' righe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            # sei modi, 52 fasi; poi d3d11 altre cinque volte con ogni motore, nove fasi l'una
+            grep -q 'CONTA unito: giuste 97 sbagliate 0' punti.txt || e=1
           else
             python3 "$Q/tools/wine-unito/m27/dati.py" rapporto/registri > rapporto/macos27.json && python3 "$Q/tools/arrack-velocita/banco.py" tabella rapporto/macos27.json --base veloce --tutte || true
             { echo '```'; grep ESITO righe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; ! grep 'ESITO.*NO (' righe.txt || e=1
