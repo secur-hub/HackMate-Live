@@ -6,7 +6,11 @@ OpenGL, e i dischi con un altro sistema (OpenCore, Windows) vanno riconosciuti p
 from __future__ import annotations
 
 import json
+import os
+import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -85,13 +89,60 @@ class Plan(ProbeCase):
 
 
 class OtherPc(unittest.TestCase):
-    PLAN = {"without_intel": True, "metal": "no", "opengl": False, "network": "re", "audio": "ioaudiohda"}
+    """Un caricatore è di questo PC solo se tutto quello che dipende dal computer coincide, in tutti e due i versi."""
+
+    PLAN = {"model": "skl", "platform": "59120000", "hdmi": "CD", "memory": "", "laptop": False, "without_intel": True,
+            "metal": "no", "opengl": False, "network": "re", "audio": "ioaudiohda"}
+    INTEL = dict(PLAN, without_intel=False, metal="desktop", opengl=True)
+    PCS = {
+        "B85 senza Intel": PLAN,
+        "NUC8 3EA9": dict(INTEL, model="cfl", platform="", hdmi="no", network="anawifi"),
+        "portatile 5916": dict(INTEL, platform="59160000", hdmi="no", laptop=True, network="wifi"),
+        "portatile 5916 con 32 MB": dict(INTEL, platform="59160000", hdmi="no", laptop=True, network="wifi",
+                                         memory="19,9"),
+        "fisso 1912, stesse prese, rete e audio del B85": INTEL,
+        "fisso 1912 con HDMI su D": dict(INTEL, hdmi="D"),
+        "fisso 1912 con rete Intel": dict(INTEL, network="1"),
+        "fisso 1912 senza audio": dict(INTEL, audio=""),
+    }
+
+    @staticmethod
+    def loader(plan: dict, **changes) -> dict:
+        """intel.txt come lo scrive la fase «intel» con la prima scelta della guida."""
+        on = {"modello": plan["model"], "piattaforma": plan["platform"], "hdmi": plan["hdmi"], "rete": plan["network"] or "0",
+              "memoria": plan["memory"], "metal": str(int(plan["metal"] != "no")), "audio": plan["audio"],
+              "opengl": str(int(plan["opengl"])), "portatile": str(int(plan["platform"] == "59160000")),
+              "senza_intel": str(int(plan["without_intel"]))}
+        return dict(on, **changes)
+
+    def test_every_pc_against_every_other(self):
+        for a, mine in self.PCS.items():
+            for b, other in self.PCS.items():
+                got = hana.loader_for_other_pc(mine, self.loader(other))
+                if a == b:
+                    self.assertFalse(got, f"{a}: è il suo, non si rifà")
+                elif (a, b) != ("fisso 1912, stesse prese, rete e audio del B85", "fisso 1912 senza audio"):
+                    self.assertTrue(got, f"caricatore di «{b}» su «{a}»")
+
+    def test_the_choices_of_the_guide_on_the_same_pc_are_not_redone(self):
+        for name, plan in self.PCS.items():
+            for change in ({"metal": "0"}, {"opengl": "0"}, {"audio": ""}, {"rete": "0"}, {"portatile": "0"},
+                           {"metal": "0", "opengl": "0", "rete": "0", "audio": "", "portatile": "0"}):
+                self.assertFalse(hana.loader_for_other_pc(plan, self.loader(plan, **change)), (name, change))
+
+    def test_loaders_made_by_an_older_version_say_less(self):
+        old = {k: v for k, v in self.loader(self.PLAN).items() if k not in ("audio", "opengl", "portatile", "senza_intel")}
+        self.assertFalse(hana.loader_for_other_pc(self.PLAN, old))
+        self.assertTrue(hana.loader_for_other_pc(self.PCS["NUC8 3EA9"], old))
+
+    def test_no_loader_suits_a_pc_the_drivers_would_break(self):
+        self.assertTrue(hana.loader_for_other_pc({"clash": True, "without_intel": True}, self.loader(self.PLAN)))
+        self.assertFalse(hana.loader_for_other_pc({"clash": True, "without_intel": True}, {}))
 
     def test_a_stick_used_on_an_intel_pc_with_metal(self):
         on = {"modello": "cfl", "rete": "anawifi", "audio": "ioaudiohda", "metal": "1", "opengl": "0"}
         self.assertTrue(hana.loader_for_other_pc(self.PLAN, on))
         self.assertTrue(hana.loader_for_other_pc({}, on), "a PC with no plan at all cannot use Metal either")
-        self.assertFalse(hana.loader_for_other_pc({"metal": "desktop"}, on))
 
     def test_this_pcs_own_loader(self):
         own = {"modello": "skl", "rete": "re", "audio": "ioaudiohda", "metal": "0", "opengl": "0", "portatile": "0"}

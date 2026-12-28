@@ -913,17 +913,25 @@ def plan_without_intel() -> dict:
 
 def loader_for_other_pc(plan: dict, on: dict) -> bool:
     """Il caricatore preparato (intel_state) è di un altro computer? La chiavetta si usa su più PC e quello scelto per
-    ultimo resta: con Metal Intel o l'OpenGL Intel su un PC che non li può usare lo schermo resterebbe nero."""
+    ultimo resta. Si confronta tutto quello che intel_plan() legge dal computer: modello, piattaforma, uscite HDMI,
+    memoria, rete, audio, Metal, OpenGL, portatile e se il PC è senza grafica Intel (senza_intel). Quello che manca in
+    intel.txt (caricatori fatti prima) non si confronta. Le scelte che la guida offre sullo stesso PC vanno bene: senza
+    Metal, senza OpenGL, senza rete, senza audio, senza i driver da portatile."""
     if not on:
         return False
-    if on.get("metal") == "1" and plan.get("metal", "no") == "no":
+    if not plan or plan.get("clash"):
+        return True             # qui nessun caricatore con i driver Intel va bene
+    if "senza_intel" in on and (on["senza_intel"] == "1") != bool(plan.get("without_intel")):
         return True
-    if on.get("opengl") == "1" and not plan.get("opengl"):
+    card = {"modello": plan.get("model", ""), "piattaforma": plan.get("platform", ""),
+            "hdmi": plan.get("hdmi") or "no", "memoria": plan.get("memory", "")}
+    if any(k in on and (on[k] or ("no" if k == "hdmi" else "")) != v for k, v in card.items()):
         return True
-    if not plan.get("without_intel"):
-        return False
-    return (on.get("rete", "0") not in ("", "0", plan["network"]) or on.get("audio", "") not in ("", plan["audio"])
-            or on.get("portatile") == "1")
+    return (on.get("metal") == "1" and plan.get("metal", "no") == "no"
+            or on.get("opengl") == "1" and not plan.get("opengl")
+            or on.get("portatile") == "1" and not plan.get("laptop")
+            or on.get("rete", "0") not in ("", "0", plan.get("network") or "0")
+            or on.get("audio", "") not in ("", plan.get("audio", "")))
 
 
 def _audio_plan() -> dict:
@@ -941,10 +949,21 @@ def _intel_file() -> Path:
 
 def intel_state() -> dict:
     """Che cosa c'è nel caricatore: {} senza driver Intel, altrimenti {'modello', 'piattaforma', 'hdmi', 'rete',
-    'memoria', 'metal', 'audio', 'opengl', 'portatile'} ('audio', 'opengl' e 'portatile' mancano nei caricatori fatti
-    prima; 'rete': 0, 1, re, alc, wifi o anawifi; portatile=1: i driver da portatile, M27_LAPTOP=1). metal=1 e opengl=1: i pezzi
-    Metal e l'OpenGL accelerato sono pronti e vanno sui dischi installati da ora in poi."""
-    pairs = (line.partition("=") for line in hs.read(str(_intel_file())).splitlines() if "=" in line)
+    'memoria', 'metal', 'audio', 'opengl', 'portatile', 'senza_intel'} (gli ultimi quattro mancano nei caricatori fatti
+    prima; senza_intel=1: scelto con plan_without_intel; 'rete': 0, 1, re, alc, wifi o anawifi; portatile=1: i driver da
+    portatile, M27_LAPTOP=1). metal=1 e opengl=1: i pezzi Metal e l'OpenGL accelerato sono pronti e vanno sui dischi
+    installati da ora in poi."""
+    return _pairs(_intel_file())
+
+
+def written_drivers() -> dict:
+    """Che cosa «scrivi» ha messo sull'ultimo disco finito: 'disco' e le chiavi di intel_state(), che mancano se il
+    caricatore era quello di base. opengl=1 solo se copiato davvero. {} se non si sa."""
+    return _pairs(work_dir() / "m27" / "scritto.txt")
+
+
+def _pairs(path: Path) -> dict:
+    pairs = (line.partition("=") for line in hs.read(str(path)).splitlines() if "=" in line)
     return {k.strip(): v.strip() for k, _sep, v in pairs}
 
 
@@ -1165,6 +1184,8 @@ def _esp_read(folder: Path, name: str) -> str | None:
 
 
 def _esp_state(dev: str, folder: Path) -> dict:
+    if plan.get("without_intel"):
+        extra["HML_SENZA_INTEL"] = "1"  # solo per intel.txt: si riconosce se poi la chiavetta va su un altro PC
     args = _esp_read(folder, "xargs.txt") or ""
     trial = _esp_read(folder, CPU_TRY)
     tried = _esp_read(folder, CPU_TRIED)

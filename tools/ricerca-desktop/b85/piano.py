@@ -25,4 +25,4 @@ h.chroot_dir = lambda: Path(sys.argv[1])
 assert h.intel_ready(p, p["network"], False, p["audio"]), "il caricatore non è sulla chiavetta"
 print("caricatore già sulla chiavetta: sì, non serve Internet", file=sys.stderr)
 print(f"HML_MODELLO={p['model']}\nHML_IGPU={p['platform']}\nHML_HDMI={p['hdmi']}\nHML_RETE={p['network']}\n"
-      f"HML_MEMORIA={p['memory']}\nHML_METAL=0\nHML_AUDIO={p['audio']}")
+      f"HML_MEMORIA={p['memory']}\nHML_METAL=0\nHML_AUDIO={p['audio']}\nHML_SENZA_INTEL={int(p['without_intel'])}")
