@@ -20,7 +20,7 @@ env:
 
 jobs:
   compila:
-    if: "!contains(github.event.head_commit.message, '[diagnosi]') && !contains(github.event.head_commit.message, '[m27]')"
+    if: "!contains(github.event.head_commit.message, '[diagnosi]') && !contains(github.event.head_commit.message, '[m27]') && !contains(github.event.head_commit.message, '[linux]')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -58,8 +58,47 @@ jobs:
         if: failure()
         with: { name: registri-compila, path: "arrack/deps-office/build/*.log", retention-days: 7, if-no-files-found: ignore }
 
+  compila-linux:     # solo con [linux] nel messaggio: ricompila la sola d2d1 senza occupare un Mac, il resto viene da un giro già riuscito
+    if: contains(github.event.head_commit.message, '[linux]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env: { GH_TOKEN: "${{ github.token }}", PEZZI: "52282007596" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Attrezzi, sorgente e pezzi già pronti
+        run: |
+          sudo apt-get update -q; sudo apt-get install -qy flex bison > apt.log 2>&1 || { tail -20 apt.log; exit 1; }
+          m=llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz; w=wine-11.23.tar.xz
+          curl -fsSLO --retry 3 https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$m; curl -fsSLO --retry 3 https://dl.winehq.org/wine/source/11.x/$w
+          printf '%s  %s\n' 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be $m b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f $w | sha256sum -c -
+          mkdir mingw; tar xf $m -C mingw --strip-components=1; tar xf $w
+          for i in 1 2 3 4; do git clone -q https://github.com/idiazraz/arrack arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
+          gh run download "$PEZZI" -R "$GITHUB_REPOSITORY" -n wine-office -D uscita
+      - name: d2d1 e programmi di prova
+        run: |
+          for p in arrack/patches/wine-11.23-{darwin-msync,display-lock}.patch tools/office-patch/patches/*.patch; do patch -s -d wine-11.23 -p1 --forward < "$p"; done
+          PATH="$PWD/mingw/bin:$PATH"; mkdir build uscita-prove; cd build
+          CROSSCFLAGS=-O2 ../wine-11.23/configure --enable-archs=i386,x86_64 --disable-tests --without-x --without-gstreamer --without-gnutls --without-sdl \
+            --without-freetype --without-krb5 --without-gssapi > configure.log 2>&1 || { tail -30 configure.log; exit 1; }
+          make -k -j"$(nproc)" dlls/d2d1/{x86_64,i386}-windows/d2d1.dll > make.log 2>&1 || { grep -E 'error|Error [0-9]' make.log | grep -v -- ' -c -o ' | head -60; exit 1; }
+          grep 'warning:' make.log | sort | uniq -c | head -20 || true
+          nomi() { llvm-readobj --coff-exports "$1" | awk '/^ *Name:/{print $2}' | sort -u; }
+          for c in x86_64 i386; do
+            n=dlls/d2d1/$c-windows/d2d1.dll; v=../uscita/lib/wine/$c-windows/d2d1.dll
+            m=$(comm -23 <(nomi $v) <(nomi $n)); [ -z "$m" ] || { echo "$c: mancano $m"; exit 1; }; cp $n $v
+          done; cd ..
+          for a in x86_64:64 i686:32; do
+            ${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o uscita-prove/prove${a#*:}.exe tools/office-patch/prove.cpp \
+              -ld3d11 -ldxgi -ld2d1 -ldxguid -luuid -lole32 -lcrypt32 -luser32 -ladvapi32 -loleaut32
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: wine-office, path: uscita, retention-days: 3 }
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-prove-office, path: uscita-prove, retention-days: 3 }
+
   prove:
     needs: [compila, linux]      # il Mac parte solo se su Linux va tutto
+    if: "!cancelled() && needs.compila.result == 'success' && needs.linux.result == 'success'"
     runs-on: macos-15-intel
     timeout-minutes: 60
     env: { GH_TOKEN: "${{ github.token }}" }
@@ -110,7 +149,8 @@ jobs:
         with: { name: registri-prove-office, path: "registri/*.txt\nregistri/*.log", retention-days: 14, if-no-files-found: ignore }
 
   linux:
-    needs: compila
+    needs: [compila, compila-linux]
+    if: "!cancelled() && (needs.compila.result == 'success' || needs.compila-linux.result == 'success')"
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
