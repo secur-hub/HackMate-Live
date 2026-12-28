@@ -42,9 +42,22 @@ testo)
       esito "$m-msync$v-sync" 180 wine sync.exe
     done
   done ;;
-finestre)
+pezzi)
+  "$W/carica" -s "$W/funzioni.txt" > "$R/funzioni.log" 2>&1; grep -v '^MANCA' "$R/funzioni.log" | p funzioni; grep '^MANCA' "$R/funzioni.log" | head -60 | p funzioni
+  "$W/carica" "$W"/run/lib/wine/x86_64-unix/*.so > "$R/pezzi.log" 2>&1; grep -c '^ok' "$R/pezzi.log" | p pezzi-ok; grep '^NO' "$R/pezzi.log" | p pezzi
+  "$W/carica" "$W"/originale/lib/wine/x86_64-unix/*.so 2>&1 | p pezzi-originale
   export WINEMSYNC=1; spegni
-  esito schermi 240 wine displays.exe 15 4
+  ( WINEDEBUG=warn+all,+module; export WINEDEBUG; esito finestra-traccia 90 wine finestra64.exe ) | grep ESITO
+  grep -n -i -E 'win32u|winemac|dlopen|unix' "$R/finestra-traccia.log" | head -50 | p traccia
+  spegni; rm -rf "$W/pfx-nuovo"
+  ( WINEPREFIX=$W/pfx-nuovo; WINEDEBUG=+module,+seh,+virtual; export WINEPREFIX WINEDEBUG; esito nuovo-traccia 120 wine wineboot --init ) | grep ESITO
+  head -c 30000000 "$R/nuovo-traccia.log" > "$R/n" && mv "$R/n" "$R/nuovo-traccia.log"
+  grep -n -m1 -B45 -A25 -E 'code=c0000005' "$R/nuovo-traccia.log" | p nuovo
+  WINEPREFIX=$W/pfx-nuovo spegni ;;
+finestre)
+  export WINEMSYNC=1
+  for m in originale corretto; do spegni; motore $m; RIGHE=3; esito "schermi-$m" 120 wine displays.exe 15 4; unset RIGHE
+    n=$(grep -c 'odd result' "$R/schermi-$m.log"); [ "$n" = 0 ] || d "ESITO schermi-$m NO davvero: $n risposte sbagliate"; head -c 20000 "$R/schermi-$m.log" > "$R/n"; mv "$R/n" "$R/schermi-$m.log"; done
   for b in 64 32; do
     ( sleep 25; "$W/finestre" ) > "$R/elenco-$b.log" 2>&1 &
     esito "finestra$b" 180 wine "finestra$b.exe"

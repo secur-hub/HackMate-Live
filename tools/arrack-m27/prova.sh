@@ -28,6 +28,7 @@ U=$(id -un 501 2>/dev/null); [ -n "$U" ] || { d "ERRORE: manca l'utente 501"; d 
 chown -R 501 "$W"; mkdir -p "$W/registri"; chown 501 "$W/registri"
 come() { launchctl asuser 501 sudo -u "$U" -H /bin/sh "$W/utente.sh" "$1" 2>&1; }
 come testo
+come pezzi
 # le finestre vogliono la sessione dell'utente (Dock acceso)
 i=0; while ! pgrep -x Dock >/dev/null && [ $i -lt 60 ]; do sleep 10; i=$((i + 1)); done
 pgrep -x Dock >/dev/null && d "scrivania pronta dopo altri $((i * 10)) s" || d "ERRORE: la scrivania non arriva (si prova lo stesso)"
