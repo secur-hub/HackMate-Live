@@ -61,7 +61,8 @@ jobs:
       fail-fast: false
       # metal: Apple Silicon via Rosetta, solo il disegno; con [metal] nel messaggio del commit gira solo quello
       matrix:
-        include: ${{ fromJSON(contains(github.event.head_commit.message, '[metal]') && '[{"bit": "64 32", "mac": "macos-15", "nome": "metal", "solo": "1"}]' || '[{"bit": "64", "mac": "macos-15-intel", "nome": "64", "solo": ""}, {"bit": "32", "mac": "macos-15-intel", "nome": "32", "solo": ""}, {"bit": "64 32", "mac": "macos-15", "nome": "metal", "solo": "1"}]') }}
+        include: >-
+          ${{ fromJSON(contains(github.event.head_commit.message, '[metal]') && '[{"bit": "64 32", "mac": "macos-15", "nome": "metal", "solo": "1"}]' || '[{"bit": "64", "mac": "macos-15-intel", "nome": "64", "solo": ""}, {"bit": "32", "mac": "macos-15-intel", "nome": "32", "solo": ""}, {"bit": "64 32", "mac": "macos-15", "nome": "metal", "solo": "1"}]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Le prove su macOS 15

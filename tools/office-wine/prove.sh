@@ -21,10 +21,11 @@ gruppo() { # motore bit gruppo
     grep -q '^ESITO|[^|]*|NO' "$f" && male=1; grep -q '^FINITO' "$f" || male=1
     echo "$(date +%H:%M:%S) $e $b $g giro $n: uscita $rc, SI $(grep -ac '^ESITO|[^|]*|SI' "$f"), NO $(grep -ac '^ESITO|[^|]*|NO' "$f")"
   done
+  [ -z "${SOLO_DISEGNO:-}" ] || tr -d '\r' < "$f" | grep -vE 'winemenubuilder' | cut -c1-220
   [ $male = 1 ] || return 0
   # i servizi di Wine prendono WINEDEBUG da chi li accende: per questi gruppi si riparte da spento
   case $g in servizio|attivita|bits|msi|wmi) spegni ;; esac
-  f=$U/$e-$b-$g-note.log; DXMT_LOG_PATH= DXMT_LOG_LEVEL=debug WINEDEBUG=err+all,fixme+all,warn+d2d tempo $((t + 20)) "$f" wine prova$b.exe $g
+  f=$U/$e-$b-$g-note.log; DXMT_LOG_PATH= DXMT_LOG_LEVEL=info WINEDEBUG=err+all,fixme+all,warn+d2d tempo $((t + 20)) "$f" wine prova$b.exe $g
   tr -d '\r' < "$f" | grep -aE '^[0-9a-f]+:(fixme|err):' | sed -E 's/^[0-9a-f]+://; s/0x[0-9a-fA-F]+|[0-9A-F]{8,16}/#/g' | cut -c1-220 | awk '!s[$0]++' | head -60 | sed "s/^/$b|$e|$g|/" >> "$U/mancanze.txt"
   case $g in servizio|attivita|bits|msi|wmi) spegni ;; esac; }
 scambio() { # bit giro: appunti fra Windows e un programma Mac, nei due versi
@@ -32,10 +33,11 @@ scambio() { # bit giro: appunti fra Windows e un programma Mac, nei due versi
   ( WINEDEBUG=-all tempo 60 "$f" wine prova$b.exe appscrive ) & p=$!; while ! grep -q '^ESITO' "$f" 2>/dev/null && [ $i -lt 60 ]; do sleep 0.5; i=$((i + 1)); done; sleep 2; "$Q/appunti" legge > "$f.mac"; wait $p
   "$Q/appunti" scrive || echo "il programma Mac non scrive negli appunti"; WINEDEBUG=-all tempo 60 "$f.2" wine prova$b.exe applegge
   cat "$f" "$f.mac" "$f.2" | tr -d '\r' | grep '^ESITO|' | sed "s/^/$b|$n|dxmt|/" >> "$U/righe.txt"; echo "$(date +%H:%M:%S) appunti Mac $b giro $n: NO $(cat "$f" "$f.mac" "$f.2" | grep -c '|NO|')"; }
-t0=$SECONDS; BITS=${BITS:-64 32}; TUTTI="versione servizio attivita bits msi winrt licenza cifre testo d2d d3dscheda d3dwarp livelli appunti scrittura stampa accesso rete wmi dcomp cornice gancio"; [ -z "${SOLO_DISEGNO:-}" ] || TUTTI="testo d2d d3dscheda d3dwarp dcomp livello"
+t0=$SECONDS; BITS=${BITS:-64 32}; TUTTI="versione servizio attivita bits msi winrt licenza cifre testo d2d d3dscheda d3dwarp livelli appunti scrittura stampa accesso rete wmi dcomp cornice gancio"; [ -z "${SOLO_DISEGNO:-}" ] || TUTTI="d3dscheda d2d"
 WINEDEBUG=-all tempo 120 "$U/avvio.log" wine cmd /c ver
 for b in $BITS; do for g in $TUTTI; do gruppo dxmt $b $g; done; [ -n "${SOLO_DISEGNO:-}" ] || { scambio $b 1; scambio $b 2; }; done
 WINEDEBUG=-all tempo 60 "$U/win11.log" wine winecfg -v win11; for b in $BITS; do gruppo win11 $b versione; done; WINEDEBUG=-all tempo 60 "$U/win10.log" wine winecfg -v win10; spegni
+if [ -n "${SOLO_DISEGNO:-}" ]; then cut -c1-220 "$U/mancanze.txt"; exit 0; fi
 # lo stesso con il DirectX di Wine (wined3d, sopra OpenGL) al posto di DXMT
 copia "$M" "$U/motore3d"; for a in x86_64 i386; do for f in d3d11 dxgi d3d10core; do rm -f "$U/motore3d/lib/wine/$a-windows/$f.dll"; cp "$Q/wined3d/$a-windows/$f.dll" "$U/motore3d/lib/wine/$a-windows/"; done; done
 copia "$U/pfx" "$U/pfx3d"; for f in d3d11 dxgi d3d10core; do rm -f "$U/pfx3d/drive_c/windows/system32/$f.dll" "$U/pfx3d/drive_c/windows/syswow64/$f.dll"; cp "$Q/wined3d/x86_64-windows/$f.dll" "$U/pfx3d/drive_c/windows/system32/"; cp "$Q/wined3d/i386-windows/$f.dll" "$U/pfx3d/drive_c/windows/syswow64/"; done
