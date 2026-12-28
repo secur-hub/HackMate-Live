@@ -66,7 +66,8 @@ jobs:
               *"code 429"*|*Sorry...*) echo "Google rifiuta questo indirizzo (429)" ;;
               *invalid_grant*|*"token expired"*|*"couldn't fetch token"*) echo "il permesso è scaduto o revocato: rifare rclone authorize" ;;
               *"directory not found"*) echo "la cartella non c'è" ;;
-              *) echo "errore non riconosciuto" ;;
+              # il messaggio senza indirizzi, email e codici lunghi
+              *) echo "errore non riconosciuto: $(printf '%s' "$1" | tr '\n' ' ' | sed -E 's#https?://[^ ]*##g; s/[^ ]+@[^ ]+//g; s/[A-Za-z0-9_\/+=-]{20,}//g' | cut -c1-300)" ;;
             esac
           }
           guarda() { errore=$(rclone lsf "drive:$1" --max-depth 1 --retries 2 --low-level-retries 5 2>&1 >/dev/null); }
