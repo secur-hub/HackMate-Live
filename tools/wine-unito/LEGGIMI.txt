@@ -12,6 +12,8 @@ Come si sceglie il Direct3D: di norma si usa DXMT. Con WINEDLLPATH_FIRST=MOTORE/
 d3d11, d3d10core, dxgi e wined3d da quella cartella. La variabile vale per tutto ciò che si avvia da lì; il motore e il
 prefisso non cambiano. Conviene comunque tenere Office e i giochi in due prefissi diversi.
 WINEMSYNC=1 accende la sincronizzazione veloce.
+Le attività pianificate partono da sole mentre Wine è acceso, e Wine resta acceso finché lavorano. Se nel Mac non c'è nessuna
+stampante c'è «PDF (Wine)», che scrive un PDF in Documenti; sparisce appena ce n'è una vera.
 
 Dentro ci sono solo pezzi di Wine e DXMT compilati da noi o presi dalle loro pubblicazioni. Nessun programma o carattere chiuso di
 Microsoft, nessuna chiave, nessun attivatore, niente ponte con Steam (si costruisce sul proprio Mac con gli attrezzi di Arrack).
