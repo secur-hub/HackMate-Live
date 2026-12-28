@@ -10,10 +10,39 @@ strada sperimentale che lavora sul disco fisso.
     `anathema-media`, `anathema-kextld`, `m27aot`, `m27src` (con `liblzraven` alla versione che
     indica il progetto), il caricatore UEFI e gli oggetti di runtime del ricompilatore senza SDK
     Apple (`--sdkfree`, che il progetto dichiara identici a quelli fatti su Mac). Nessun file Apple.
-  - `completa`: in più scarica da Apple macOS 27.3 beta (26C5056a) e le intestazioni dell'SDK di
+  - `completa`: in più scarica da Apple macOS 27.3 (26C62, con il KDK 26C60) e le intestazioni dell'SDK di
     macOS, esegue i passi Linux della pipeline ufficiale (05, 20, 30, 40, 50, 81, 82, 70) e avvia
     il risultato in QEMU (passo 90). Richiede `LICENZE_APPLE=AGREE`, cioè che chi la avvia abbia
     letto e accettato le licenze Apple, e circa 100 GB su `/work`.
+  - `intel`: rifà solo il caricatore di una copia già pronta, con i driver grafici Intel di Tahoe. Usa
+    `intel/chiavetta-intel.sh`, `intel/memoria-kbl.py` e `intel/HMLGraficaIntel/`, che qui non ci sono: li copia
+    `scripts/03-configure-autostart.sh` da `tools/ricerca-igpu/` quando si crea la ISO.
+    Con `HML_METAL=1` prepara anche Metal (`intel/metal-pezzi.sh`: il driver di Tahoe ricostruito e
+    `HMLMetalAdattatore`), che la fase `scrivi` mette nel disco scelto. La prova senza file Apple è
+    `tools/ricerca-igpu/prova-metal-live/`.
+    Con `HML_RETE=wifi` aggiunge `itlwm` 2.3.0 (scaricato dalla release ufficiale, sha256 fisso) e gli adattatori
+    Ethernet USB. `wifi-rete.py` toglie le reti d'esempio degli autori e, nella fase `scrivi`, mette nel disco la rete di
+    `HML_WIFI_SSID` e `HML_WIFI_CHIAVE`.
+    Con `HML_RETE=anawifi` (strada separata, per le schede che itlwm non conosce, come la Wireless-AC 9560 dei NUC8)
+    aggiunge la rete Ethernet di Anathema e il loro driver Wi-Fi `AnathemaWiFi` (`M27_NET=1 M27_WIFI=intel`): 9260,
+    9560, 9462, 9461, AX200, AX201, AX101, AX203, AX210, AX211. Il firmware Intel lo scarica il passo 70 da
+    linux-firmware (impronte fissate da Anathema) e la licenza di Intel va in `\anathema\LICENCE.iwlwifi_firmware`.
+    Per macOS è una scheda Ethernet; `wifi-anathema.py`, nella fase `scrivi`, mette la rete di `HML_WIFI_SSID` e
+    `HML_WIFI_CHIAVE` negli argomenti di avvio del disco (`anxwifi_ssid=`, `anxwifi_psk=`, con `%XX` per spazi e
+    simili: `patches/d7a1104/05-wifi-nome-con-spazi.patch`). Dopo l'avvio la rete si cambia anche dal Terminale con
+    `sudo sysctl -w net.anxwifi.ssid="NOME" net.anxwifi.psk="PASSWORD"`.
+    Con la piattaforma `59160000` (quella dei portatili Kaby Lake, come il Latitude 5285) accende da sola i driver da
+    portatile di Anathema (`M27_LAPTOP=1`: batteria, alimentatore, coperchio, EC e, prima del loro `main` d7a1104, anche
+    tastiera e touchpad I2C); `HML_PORTATILE=0` o `1` sceglie a mano. L'audio dell'ALC225 del Latitude (Dell lo chiama
+    ALC3253) va con IOAudioHDA e la correzione `ioaudiohda-realtek-coef.patch` (coefficiente 0x10, bit 9, come Linux).
+- `disco-intero/` — il servizio di launchd che «scrivi» mette nel volume di macOS quando il disco è più grande del
+  sistema (almeno 2 GiB in più): `allarga-disco.sh` e `org.hackmate.allarga-disco.plist`. «scrivi» lascia lo spazio
+  libero dopo la partizione 2 (sgdisk -e) e al primo avvio macOS allarga da solo partizione e contenitore APFS
+  (`diskutil apfs resizeContainer <partizione> 0`), scrive l'esito in
+  `/Library/Logs/HackMate/allarga-disco.log` e si toglie (riprova al massimo per tre avvii). Linux e Anathema non sanno
+  allargare un contenitore APFS: `anathema-media apfs-edit` cambia i file, non la grandezza. `HML_DISCO_INTERO=0` lo
+  spegne. Su questo ramo (`chiavetta/amico-z270-safari`) la versione fissata è il loro `main` d7a1104: con la lista di
+  fiducia l'adattatore Metal arriva dal driver (`metal/.adattatore` = `driver`), senza `DYLD_INSERT_LIBRARIES`.
 - `m27src-b2e6c1d.Cargo.lock` — alla versione fissata il `Cargo.lock` di m27src nel codice ufficiale
   è rimasto indietro rispetto alle dipendenze di `anathema-media` (aggiornamento automatico #80) e
   la compilazione con `--locked` si ferma, anche nella loro pipeline. Questo file aggiunge solo le
@@ -22,6 +51,11 @@ strada sperimentale che lavora sul disco fisso.
 - `m27src-9a5310c.Cargo.lock` — lo stesso per v0.1.0-beta1 (9a5310c, macOS 27.3 26C62 con il KDK 26C60): il
   `Cargo.lock` ufficiale ha ancora una riga in più (`windows-sys` fra le dipendenze di un pacchetto) e con `--locked`
   la compilazione si ferma; qui quella riga è tolta, nient'altro cambia.
+- `m27src-8083935.Cargo.lock` — lo stesso per installer-v0.1.0 (8083935, stesso macOS 27.3 26C62): è la versione in uso.
+- `m27src-a8b20fb.Cargo.lock` — lo stesso per installer-v0.1.2 (a8b20fb): identico a quello della 8083935 (stessa
+  riga in più nell'ufficiale). `m27src-d7a1104.Cargo.lock` — per il loro `main` d7a1104: gli autori hanno tolto la riga
+  (84d1791c), quindi è identico all'ufficiale e al nostro della 8083935; c'è solo per uniformità. Tutti e due provati con
+  `--locked`.
 
 Il workflow `.github/workflows/anathema-prova.yml` esegue la fase `strumenti` a ogni modifica di
 questa cartella; la fase `completa` si avvia a mano dalla scheda Actions. Vengono caricati solo i
@@ -32,7 +66,13 @@ registri di testo e gli strumenti compilati: nessun file Apple.
   perché e da dove viene. In `9a5310c/` (v0.1.0-beta1) resta solo la 03: la 01 e la 02 sono state risolte dagli
   autori (i blocchi non compressi si leggono sul posto; il passo 20 senza Tahoe); in più la 04
   (`04-aot-senza-cryptex-app.patch`): il passo 40 salta i due programmi della cryptex App (servizi di Safari e delle
-  password) che il passo 05 senza Mac non estrae, invece di fermarsi dopo tre ore. In `b2e6c1d/`:
+  password) che il passo 05 senza Mac non estrae, invece di fermarsi dopo tre ore. In `8083935/` (installer-v0.1.0) ci sono le
+  stesse due, senza modifiche, e così in `a8b20fb/` (installer-v0.1.2). In `d7a1104/` (il loro `main` del 24/12, da
+  provare) resta solo la 03, rifatta: la 04 non serve più perché il passo 05 estrae anche la cryptex App (763a7b71);
+  la 03 aggiunge `DELETE_SRC_ROOT=1`, perché da quella versione il passo 81 fa la lista di fiducia (trust cache)
+  leggendo l'albero 27.3, che lo script prima cancellava dopo il passo 50 (ora la cancella il passo 81 appena ha finito
+  la lista). Il passo 70 di quella versione non fa una chiavetta senza `trustcache.bin` (o con `M27_TRUST_CACHE=0`):
+  la copia personale «risultato» ora la contiene, e `importa` la rimette a posto. In `b2e6c1d/`:
   - `01-udif-blocchi-giganti.patch`: `SharedSupport.dmg` di macOS 27.3 contiene un blocco non compresso
     da 13 GiB che `anathema-media` caricava tutto in memoria, così l'estrazione (passo 05) veniva uccisa
     anche con 15 GB di RAM (provato su GitHub). Da tejaskhanna989/anathema_unofficial_installer (MIT).

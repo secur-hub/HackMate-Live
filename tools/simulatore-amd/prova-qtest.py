@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Prova di hml-amd senza macOS e senza nessun file di Apple: parla con QEMU attraverso qtest (nessun processore che gira).
+
+  prova-qtest.py [QEMU]          (predefinito qemu-system-x86_64, costruito con applica.sh)
+
+Controlla, sulla finta Polaris impostata come la scheda da imitare (ASUS RX 570 da 8 GB, 1043:0519, revisione EF):
+  - identità PCI e registri fissi (CONFIG_MEMSIZE, SMC, numero del chip in PCIE 0x150FFF3);
+  - DC_GPIO_HPD_Y con e senza monitor, DENTIST_DISPCLK_CNTL con i cambi finiti;
+  - la linea DDC: alta a riposo, bassa quando il driver la tira giù, poi l'EDID intero letto muovendo i pin come fa il
+    controller di Apple (I2C «a mano»), con le somme di controllo; nessuna risposta dove il monitor non c'è;
+e che la finta Navi 21 risponda come prima (nessuna linea DDC, stessi valori fissi). Esce con 1 se un controllo fallisce.
+"""
+import subprocess
+import sys
+import tempfile
+
+QEMU = sys.argv[1] if len(sys.argv) > 1 else "qemu-system-x86_64"
+BAR5 = 0xE0000000
+DDC1, HPD_Y, DENTIST = 0x4868 * 4, 0x488F * 4, 0x124 * 4
+esiti = []
+
+
+def ok(nome, vero, extra=""):
+    esiti.append(bool(vero))
+    print(("ok     " if vero else "ERRORE ") + nome + (" (%s)" % extra if extra else ""), flush=True)
+
+
+class Scheda:
+    def __init__(self, opzioni):
+        self.reg = tempfile.TemporaryFile("w+")         # il registro di hml-amd (su file: una pipe piena bloccherebbe QEMU)
+        self.p = subprocess.Popen([QEMU, "-machine", "q35,accel=qtest", "-display", "none", "-nodefaults", "-qtest", "stdio",
+                                   "-device", "hml-amd,addr=05.0,bar64=off," + opzioni],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.reg, text=True)
+        self.pci_w(0x24, BAR5)
+        self.pci_w(0x04, 0x2)
+
+    def registro(self):
+        self.reg.seek(0)
+        return self.reg.read()
+
+    def cmd(self, c):
+        self.p.stdin.write(c + "\n")
+        self.p.stdin.flush()
+        while True:
+            r = self.p.stdout.readline()
+            if not r:
+                sys.exit("QEMU si è fermato:\n" + self.registro()[-3000:])
+            if r.startswith("OK"):
+                return int(r.split()[1], 16) if len(r.split()) > 1 else 0
+            if not r.startswith("IRQ"):
+                sys.exit("risposta di qtest inattesa: " + r)
+
+    def pci_w(self, reg, v):
+        self.cmd("outl 0xcf8 %#x" % (0x80000000 | 5 << 11 | reg))
+        self.cmd("outl 0xcfc %#x" % v)
+
+    def pci_r(self, reg):
+        self.cmd("outl 0xcf8 %#x" % (0x80000000 | 5 << 11 | reg))
+        return self.cmd("inl 0xcfc")
+
+    def r(self, a):
+        return self.cmd("readl %#x" % (BAR5 + a))
+
+    def w(self, a, v):
+        self.cmd("writel %#x %#x" % (BAR5 + a, v))
+
+    def chiudi(self):
+        self.p.terminate()
+        self.p.wait()
+        return self.registro()
+
+
+class DDC:
+    """I2C a mano sui pin della linea n (da 0): si tira giù con EN = 1 e A = 0, si lascia andare con EN = 0."""
+
+    def __init__(self, s, n=0):
+        self.s, self.b = s, DDC1 + 16 * n
+        self.en = 0
+        s.w(self.b + 8, 0)
+        s.w(self.b + 4, 0)
+        s.w(self.b, 0x101)
+
+    def pin(self, bit, alto):
+        self.en = self.en & ~bit if alto else self.en | bit
+        self.s.w(self.b + 8, self.en)
+
+    def scl(self, v):
+        self.pin(1, v)
+
+    def sda(self, v):
+        self.pin(0x100, v)
+
+    def start(self):
+        self.sda(1), self.scl(1), self.sda(0), self.scl(0)
+
+    def stop(self):
+        self.sda(0), self.scl(1), self.sda(1)
+
+    def bit_fuori(self, v):
+        self.sda(v), self.scl(1), self.scl(0)
+
+    def bit_dentro(self):
+        self.sda(1), self.scl(1)
+        v = self.s.r(self.b + 12) >> 8 & 1
+        self.scl(0)
+        return v
+
+    def scrivi(self, byte):
+        for i in range(7, -1, -1):
+            self.bit_fuori(byte >> i & 1)
+        return self.bit_dentro() == 0           # True = il dispositivo ha risposto (ACK)
+
+    def edid(self, quanti, dev=0x50):
+        self.start()
+        if not self.scrivi(dev << 1) or not self.scrivi(0):
+            self.stop()
+            return None
+        self.start()                            # start ripetuto, poi la lettura
+        if not self.scrivi(dev << 1 | 1):
+            self.stop()
+            return None
+        out = bytearray()
+        for i in range(quanti):
+            v = 0
+            for _ in range(8):
+                v = v << 1 | self.bit_dentro()
+            out.append(v)
+            self.bit_fuori(1 if i == quanti - 1 else 0)
+        self.stop()
+        return bytes(out)
+
+
+s = Scheda("modello=rx570,memsize-mb=8192,monitor=1,sub-vendor=0x1043,sub-id=0x0519")
+ok("identità 1002:67DF", s.pci_r(0) == 0x67DF1002, "%#x" % s.pci_r(0))
+ok("revisione EF, classe VGA", s.pci_r(8) == 0x030000EF, "%#x" % s.pci_r(8))
+ok("sottosistema 1043:0519", s.pci_r(0x2C) == 0x05191043, "%#x" % s.pci_r(0x2C))
+ok("CONFIG_MEMSIZE 8192 MB", s.r(0x150A * 4) == 8192)
+s.w(0x38, 0x150FFF3)
+v = s.r(0x3C)
+ok("numero del chip in PCIE 0x150FFF3", (v >> 4) & 0xFFFF == 0x67DF and v >> 28 == 0, "%#x" % v)
+s.w(0x1AC * 4, 0x80000370)
+ok("SMC in funzione (0x20500-0x206FF)", 0x20500 <= s.r(0x1AD * 4) <= 0x206FF)
+ok("HPD1 acceso, gli altri spenti", s.r(HPD_Y) == 1, "%#x" % s.r(HPD_Y))
+ok("DENTIST: cambi finiti", s.r(DENTIST) & 0x180000 == 0x180000, "%#x" % s.r(DENTIST))
+s.w(DENTIST, 0x10)
+ok("DENTIST: finiti anche dopo una scrittura", s.r(DENTIST) == 0x180010, "%#x" % s.r(DENTIST))
+
+ok("DDC1 alta a riposo", s.r(DDC1 + 12) == 0x101, "%#x" % s.r(DDC1 + 12))
+d = DDC(s)
+ok("DDC1 alta con i pin presi dal driver", s.r(DDC1 + 12) == 0x101, "%#x" % s.r(DDC1 + 12))
+d.scl(0)
+ok("SCL giù se il driver la tira giù", s.r(DDC1 + 12) == 0x100, "%#x" % s.r(DDC1 + 12))
+d.scl(1)
+ok("indirizzo 0x51: nessuna risposta", d.edid(1, 0x51) is None)
+e = d.edid(256)
+ok("EDID letto muovendo i pin", e is not None)
+if e:
+    ok("firma dell'EDID", e[:8] == b"\x00\xff\xff\xff\xff\xff\xff\x00")
+    ok("somme di controllo dei due blocchi", sum(e[:128]) % 256 == 0 and sum(e[128:]) % 256 == 0)
+    marca = e[8] << 8 | e[9]
+    ok("marca HML", "".join(chr(64 + (marca >> k & 31)) for k in (10, 5, 0)) == "HML")
+    t = e[54:72]
+    ha, hb = t[2] | (t[4] >> 4) << 8, t[3] | (t[4] & 15) << 8
+    va, vb = t[5] | (t[7] >> 4) << 8, t[6] | (t[7] & 15) << 8
+    hz = (t[0] | t[1] << 8) * 10000 / ((ha + hb) * (va + vb))
+    ok("1920x1080 a 60 Hz", (ha, va, round(hz, 2)) == (1920, 1080, 60.0), "%dx%d %.2f Hz" % (ha, va, hz))
+    ok("descrittori nome, limiti e vuoto", (e[75], e[93], e[111]) == (0xFC, 0xFD, 0x10) and b"HML FINTO\n" in e)
+    ok("estensione CEA con blocco HDMI", e[126] == 1 and e[128:130] == b"\x02\x03" and b"\x65\x03\x0c\x00" in e[132:142])
+    ok("EDID uguale alla seconda lettura", d.edid(128) == e[:128])
+ok("DDC1 di nuovo alta alla fine", s.r(DDC1 + 12) == 0x101)
+ok("DDC2 senza monitor: alta, nessuna risposta", s.r(DDC1 + 16 + 12) == 0x101 and DDC(s, 1).edid(1) is None)
+reg = s.chiudi()
+ok("lettura dell'EDID scritta nel registro", "monitor DDC1: EDID letto, 256 byte da 0" in reg)
+n = reg.count(" DC_GPIO_DDCn")
+ok("accessi alle linee DDC non riempiono il registro", 0 < n <= 100, "%d volte" % n)
+
+s = Scheda("modello=rx570")
+ok("senza monitor: HPD spento", s.r(HPD_Y) == 0)
+ok("senza monitor: DDC1 alta, nessuna risposta", s.r(DDC1 + 12) == 0x101 and DDC(s).edid(1) is None)
+s.chiudi()
+
+s = Scheda("modello=rx580,monitor=5")
+ok("monitor=5: HPD1 e HPD3", s.r(HPD_Y) == 0x10001, "%#x" % s.r(HPD_Y))
+ok("monitor=5: EDID su DDC3, non su DDC2", DDC(s, 2).edid(8) is not None and DDC(s, 1).edid(8) is None)
+s.chiudi()
+
+s = Scheda("modello=navi21")
+ok("Navi 21 come prima", s.pci_r(0) == 0x73BF1002 and s.r(0x378C) == 16384 and s.r(0x5818C) == 0x80000000
+   and s.r(0x58244) == 1 and s.r(DDC1 + 12) == 0)
+s.chiudi()
+
+print("%d controlli su %d riusciti" % (sum(esiti), len(esiti)))
+sys.exit(0 if all(esiti) else 1)

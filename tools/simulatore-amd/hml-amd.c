@@ -44,6 +44,11 @@
  *     (SMU74_Firmware_Header: solo indirizzi delle tabelle, nessun codice), messaggi con SMC_MESSAGE_0/SMC_RESP_0/
  *     SMC_MSG_ARG_0 che rispondono «OK» (1); LoadUcodes scrive in UcodeLoadStatus i firmware chiesti come «caricati»;
  *     la ROM anche con ixROM_INDEX/ixROM_DATA dello spazio SMC (vi_read_bios_from_rom);
+ *   - linee DDC dei connettori (DC_GPIO_DDC1-6: MASK, A, EN, Y): il controller di Apple, dopo l'HPD, legge il monitor
+ *     muovendo i pin (I2C «a mano»; nella run 51600320165 trovava Y sempre a 0, cioè linea bloccata, e rinunciava).
+ *     Qui le linee stanno alte quando nessuno le tira giù e, per i connettori in `monitor`, dietro c'è un monitor
+ *     finto (indirizzo 0x50) con un EDID scritto da noi: 1920x1080 a 60 Hz, HDMI. Il motore I2C (DC_I2C_*) e il canale
+ *     AUX (DP_AUX*) non sono simulati: hanno solo il nome nel registro, così si vede se servono;
  *   - nessun firmware AMD, nessun byte di un VBIOS vero. Nel registro lo spazio SMC è «C».
  */
 #include "qemu/osdep.h"
@@ -55,11 +60,16 @@
 #include "hw/pci/pcie.h"
 #include "hw/pci/msi.h"
 #include "hw/core/qdev-properties.h"
+#include "hw/i2c/i2c.h"
+#include "hw/i2c/bitbang_i2c.h"
 #include "migration/vmstate.h"
 #include "system/system.h"
 
 #define TYPE_HML_AMD "hml-amd"
 OBJECT_DECLARE_SIMPLE_TYPE(HmlAmd, HML_AMD)
+
+#define TYPE_HML_AMD_MONITOR "hml-amd-monitor"
+OBJECT_DECLARE_SIMPLE_TYPE(HmlAmdMonitor, HML_AMD_MONITOR)
 
 #define DOORBELL_SIZE (2 * MiB)
 #define IO_SIZE       256
@@ -109,6 +119,10 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlAmd, HML_AMD)
 #define P_DPREFCLK_CNTL     P_(0x118)   /* dce_11_2_d.h */
 #define P_DENTIST_DISPCLK   P_(0x124)   /* bit 19 DISPCLK_CHG_DONE, bit 20 DPREFCLK_CHG_DONE */
 #define P_DC_GPIO_HPD_Y     P_(0x488F)  /* stato dei pin HPD: HPD1 bit 0, HPD2 bit 8, HPD3 16, HPD4 24, HPD5 26, HPD6 28 */
+#define P_DC_GPIO_DDC1_MASK P_(0x4868)  /* DDC n (0-5): MASK, A, EN, Y a 0x4868 + 4n; SCL bit 0, SDA bit 8 */
+#define P_DC_I2C_CONTROL    P_(0x16D4)  /* motore I2C, fino a DC_I2C_DATA 0x16EE (non simulato) */
+#define P_DC_I2C_DATA       P_(0x16EE)
+#define P_DP_AUX0_CONTROL   P_(0x5C00)  /* canali AUX, 6 da 0x1C registri (non simulati) */
 #define P_VGA_RENDER_CONTROL P_(0xC0)
 #define P_D1VGA_CONTROL     P_(0xCC)
 #define P_SRBM_STATUS2      P_(0x393)   /* oss_3_0_d.h */
@@ -174,6 +188,14 @@ typedef struct Last {
     uint32_t val;
 } Last;
 
+/* Monitor finto sulla linea DDC (I2C 0x50): 256 byte di EDID, indirizzo che avanza da solo come una EEPROM */
+struct HmlAmdMonitor {
+    I2CSlave parent_obj;
+    uint8_t edid[256], pos;
+    bool first;
+    unsigned linea, letti, inizio;
+};
+
 struct HmlAmd {
     PCIDevice parent_obj;
     MemoryRegion vram, doorbell, mmio, io;
@@ -185,6 +207,8 @@ struct HmlAmd {
     uint32_t hpd_mask, strap_rev;
     uint32_t smc_idx[12];       /* indirizzi delle coppie SMC_IND_INDEX_n (0-7 e 11) */
     uint32_t smc_logged;
+    bitbang_i2c_interface ddc[6];
+    uint32_t ddc_logged;
 
     uint32_t *regs;             /* valori del BAR5 */
     GHashTable *ind;            /* registri oltre il BAR5 (indiretti) e SMN: chiave spazio<<48|offset -> valore */
@@ -214,6 +238,12 @@ struct HmlAmd {
 static uint64_t key(int sp, uint64_t off)
 {
     return ((uint64_t)sp << 48) | (off & 0xFFFFFFFFFFFFull);
+}
+
+/* linea DDC (0-5) a cui appartiene un registro DC_GPIO_DDCn_*, -1 se nessuna */
+static int p_ddc(uint64_t off)
+{
+    return off >= P_DC_GPIO_DDC1_MASK && off < P_DC_GPIO_DDC1_MASK + P_(6 * 4) ? (off - P_DC_GPIO_DDC1_MASK) / 16 : -1;
 }
 
 static const char *p_reg_name(int sp, uint64_t off)
@@ -246,6 +276,16 @@ static const char *p_reg_name(int sp, uint64_t off)
     }
     if (off >= P_DC_HPD_INT_STATUS && off < P_DC_HPD_INT_STATUS + 6 * 32 && !(off & 31)) {
         return "DC_HPD_INT_STATUS";
+    }
+    if (p_ddc(off) >= 0) {
+        static const char *const n[4] = { "DC_GPIO_DDCn_MASK", "DC_GPIO_DDCn_A", "DC_GPIO_DDCn_EN", "DC_GPIO_DDCn_Y" };
+        return n[(off / 4) & 3];
+    }
+    if (off >= P_DC_I2C_CONTROL && off <= P_DC_I2C_DATA) {
+        return "DC_I2C (motore, non simulato)";
+    }
+    if (off >= P_DP_AUX0_CONTROL && off < P_DP_AUX0_CONTROL + P_(6 * 0x1C)) {
+        return "DP_AUXn (non simulato)";
     }
     switch (off) {
     case MM_INDEX: return "MM_INDEX";
@@ -361,6 +401,9 @@ static void note(HmlAmd *s, int sp, char rw, uint64_t off, uint32_t val)
     c->last = val;
     s->total[sp][rw == 'W']++;
     s->last[s->last_pos++ % NLAST] = (Last){ sp, rw, off, val };
+    if (s->polaris && sp == SP_MMIO && p_ddc(off) >= 0 && ++s->ddc_logged > 80) {
+        return;                 /* un EDID letto a mano sono migliaia di accessi: contati, scritti solo i primi 80 */
+    }
     if (s->logged < s->log_max) {
         s->logged++;
         SAY("%c %c %06" PRIx64 " %08x %s", rw, sp_name[sp], off, val, reg_name(s, sp, off));
@@ -405,7 +448,7 @@ static bool p_reg_fixed(HmlAmd *s, int sp, uint64_t off, uint32_t *v)
         return false;
     }
     if (off >= P_DC_HPD_INT_STATUS && off < P_DC_HPD_INT_STATUS + 6 * 32 && !(off & 31)) {
-        /* connettore n: SENSE e SENSE_DELAYED accesi se il bit n di monitor è acceso (nessun EDID dietro) */
+        /* connettore n: SENSE e SENSE_DELAYED accesi se il bit n di monitor è acceso */
         *v = (s->hpd_mask >> ((off - P_DC_HPD_INT_STATUS) / 32)) & 1 ? 0x12 : 0;
         return true;
     }
@@ -471,6 +514,133 @@ static bool reg_fixed(HmlAmd *s, int sp, uint64_t off, uint32_t *v)
     }
     return false;
 }
+
+static uint32_t store_get(HmlAmd *s, int sp, uint64_t off);
+
+/* --- linee DDC e monitor finto ------------------------------------------------------------------------------ */
+/* livelli che il driver mette sulla linea n: bassa solo se il pin è suo (MASK), in uscita (EN) e a 0 (A) */
+static void p_ddc_livelli(HmlAmd *s, int n, int *scl, int *sda)
+{
+    uint64_t b = P_DC_GPIO_DDC1_MASK + 16 * n;
+    uint32_t giu = store_get(s, SP_MMIO, b) & store_get(s, SP_MMIO, b + 8) & ~store_get(s, SP_MMIO, b + 4);
+    *scl = !(giu & 1);
+    *sda = !(giu & 0x100);
+}
+
+/* dopo una scrittura in MASK, A o EN: il clock che scende va prima del dato, quello che sale dopo */
+static void p_ddc_aggiorna(HmlAmd *s, int n)
+{
+    int scl, sda;
+    p_ddc_livelli(s, n, &scl, &sda);
+    if (!scl) {
+        bitbang_i2c_set(&s->ddc[n], BITBANG_I2C_SCL, 0);
+    }
+    bitbang_i2c_set(&s->ddc[n], BITBANG_I2C_SDA, sda);
+    if (scl) {
+        bitbang_i2c_set(&s->ddc[n], BITBANG_I2C_SCL, 1);
+    }
+}
+
+/* DC_GPIO_DDCn_Y: lo stato vero delle due linee (il dato può tenerlo giù anche il monitor) */
+static uint32_t p_ddc_y(HmlAmd *s, int n)
+{
+    int scl, sda;
+    p_ddc_livelli(s, n, &scl, &sda);
+    sda = bitbang_i2c_set(&s->ddc[n], BITBANG_I2C_SDA, sda);    /* stesso livello: non cambia niente, risponde la linea */
+    return scl | (sda << 8);
+}
+
+static uint8_t edid_somma(const uint8_t *b)
+{
+    uint8_t t = 0;
+    for (int i = 0; i < 127; i++) {
+        t += b[i];
+    }
+    return -t;
+}
+
+/* EDID 1.3 inventato: marca «HML», 1920x1080 a 60 Hz (CEA VIC 16), estensione CEA-861 con il blocco HDMI */
+static void edid_crea(uint8_t *e)
+{
+    static const uint8_t base[126] = {
+        0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00,
+        0x21, 0xAC, 0x80, 0x10, 0x01, 0x00, 0x00, 0x00, 1, 36,          /* HML, prodotto 0x1080, 2026 */
+        1, 3, 0x80, 53, 30, 120, 0x0A,                                  /* digitale, 53x30 cm, gamma 2,2, RGB */
+        0xEE, 0x91, 0xA3, 0x54, 0x4C, 0x99, 0x26, 0x0F, 0x50, 0x54,     /* colori sRGB */
+        0x21, 0x08, 0x00,                                               /* 640x480, 800x600, 1024x768 a 60 Hz */
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        0x02, 0x3A, 0x80, 0x18, 0x71, 0x38, 0x2D, 0x40, 0x58, 0x2C, 0x45, 0x00, 0x12, 0x2C, 0x21, 0x00, 0x00, 0x1E,
+        0, 0, 0, 0xFC, 0, 'H', 'M', 'L', ' ', 'F', 'I', 'N', 'T', 'O', '\n', ' ', ' ', ' ',
+        0, 0, 0, 0xFD, 0, 50, 76, 30, 83, 17, 0, '\n', ' ', ' ', ' ', ' ', ' ', ' ',
+        0, 0, 0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    static const uint8_t cea[14] = {
+        0x02, 0x03, 14, 0x00,
+        0x43, 0x90, 0x04, 0x01,                                         /* VIC 16 (nativo), 4, 1 */
+        0x65, 0x03, 0x0C, 0x00, 0x10, 0x00,                             /* HDMI (00-0C-03), indirizzo 1.0.0.0 */
+    };
+    memset(e, 0, 256);
+    memcpy(e, base, sizeof(base));
+    e[126] = 1;
+    e[127] = edid_somma(e);
+    memcpy(e + 128, cea, sizeof(cea));
+    e[255] = edid_somma(e + 128);
+}
+
+static int monitor_event(I2CSlave *i2c, enum i2c_event event)
+{
+    HmlAmdMonitor *m = HML_AMD_MONITOR(i2c);
+    if (event == I2C_START_SEND) {
+        m->first = true;
+    } else if (event == I2C_START_RECV) {
+        m->inizio = m->pos;
+        m->letti = 0;
+    } else if (event == I2C_FINISH && m->letti) {
+        SAY("monitor DDC%u: EDID letto, %u byte da %#x [%.1f s]", m->linea + 1, m->letti, m->inizio,
+            qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) / 1000.0);
+        m->letti = 0;
+    }
+    return 0;
+}
+
+static uint8_t monitor_recv(I2CSlave *i2c)
+{
+    HmlAmdMonitor *m = HML_AMD_MONITOR(i2c);
+    m->letti++;
+    return m->edid[m->pos++];
+}
+
+static int monitor_send(I2CSlave *i2c, uint8_t data)
+{
+    HmlAmdMonitor *m = HML_AMD_MONITOR(i2c);
+    if (m->first) {
+        m->pos = data;          /* primo byte: l'indirizzo; gli altri sarebbero scritture nell'EDID, ignorate */
+        m->first = false;
+    }
+    return 0;
+}
+
+static void hml_amd_monitor_init(Object *obj)
+{
+    edid_crea(HML_AMD_MONITOR(obj)->edid);
+}
+
+static void hml_amd_monitor_class_init(ObjectClass *klass, const void *data)
+{
+    I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
+    k->event = monitor_event;
+    k->recv = monitor_recv;
+    k->send = monitor_send;
+    DEVICE_CLASS(klass)->user_creatable = false;
+}
+
+static const TypeInfo hml_amd_monitor_info = {
+    .name = TYPE_HML_AMD_MONITOR,
+    .parent = TYPE_I2C_SLAVE,
+    .instance_size = sizeof(HmlAmdMonitor),
+    .instance_init = hml_amd_monitor_init,
+    .class_init = hml_amd_monitor_class_init,
+};
 
 static uint32_t store_get(HmlAmd *s, int sp, uint64_t off)
 {
@@ -670,6 +840,8 @@ static uint32_t reg_read(HmlAmd *s, int sp, uint64_t off)
                 v |= 1;                                 /* RUN: il firmware del controller di memoria gira */
             } else if (sp == SP_MMIO && off == P_MC_SEQ_TRAIN_WAKE) {
                 v |= 0xC0000000;                        /* TRAIN_DONE_D0 e TRAIN_DONE_D1 */
+            } else if (sp == SP_MMIO && p_ddc(off) >= 0 && ((off / 4) & 3) == 3) {
+                v = p_ddc_y(s, p_ddc(off));
             } else if (sp == SP_MMIO && off == P_DENTIST_DISPCLK) {
                 v |= 0x180000;  /* cambio di DISPCLK e DPREFCLK finito (il controller lo leggeva 110 volte, sempre 0) */
             }
@@ -745,6 +917,9 @@ static void reg_write(HmlAmd *s, int sp, uint64_t off, uint32_t v)
             }
         }
         store_set(s, sp, off, v);
+        if (sp == SP_MMIO && p_ddc(off) >= 0) {
+            p_ddc_aggiorna(s, p_ddc(off));
+        }
         if (sp == SP_MMIO && off == P_SMC_MESSAGE_0) {
             smc_message(s, v);
         }
@@ -1066,6 +1241,17 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
         store_set(s, SP_SMC, SMC_FW_HEADER + 0x60, 0x38000);            /* AvfsTable */
         store_set(s, SP_SMC, SMC_SOFT_REGS, 2700);                      /* RefClockFrequency: 27 MHz (10 kHz) */
         store_set(s, SP_SMC, SMC_CG_MULT_THERMAL, 45 << 9);             /* 45 gradi */
+        /* linee DDC: connettore n = DDC n+1 = HPD n+1; il monitor c'è dove il bit di `monitor` è acceso */
+        for (int i = 0; i < 6; i++) {
+            g_autofree char *nome = g_strdup_printf("hml-amd-ddc%d", i + 1);
+            I2CBus *bus = i2c_init_bus(DEVICE(s), nome);
+            bitbang_i2c_init(&s->ddc[i], bus);
+            if ((s->hpd_mask >> i) & 1) {
+                I2CSlave *mon = i2c_slave_new(TYPE_HML_AMD_MONITOR, 0x50);
+                HML_AMD_MONITOR(mon)->linea = i;
+                i2c_slave_realize_and_unref(mon, bus, &error_abort);
+            }
+        }
     }
 
     memory_region_init_ram(&s->vram, obj, "hml-amd-vram", (uint64_t)s->vram_mb * MiB, &error_fatal);
@@ -1146,7 +1332,7 @@ static const Property hml_amd_properties[] = {
     DEFINE_PROP_UINT32("sub-id", HmlAmd, subsys_id, 0),
     DEFINE_PROP_UINT32("revisione", HmlAmd, revision, 0),
     DEFINE_PROP_STRING("modello", HmlAmd, modello),                  /* navi21 (predefinito), polaris = rx580, rx570 */
-    DEFINE_PROP_UINT32("monitor", HmlAmd, hpd_mask, 0),              /* Polaris: connettori con HPD acceso (bit n) */
+    DEFINE_PROP_UINT32("monitor", HmlAmd, hpd_mask, 0),              /* Polaris: connettori con un monitor acceso (bit n: HPD e EDID su DDC n+1) */
     DEFINE_PROP_UINT32("rev-interna", HmlAmd, strap_rev, 1),         /* Polaris: PCIE_EFUSE4 (rev_id di amdgpu) */
     DEFINE_PROP_BOOL("bar64", HmlAmd, bar64, true),
     DEFINE_PROP_STRING("vbios", HmlAmd, vbios_file),
@@ -1197,6 +1383,7 @@ static const TypeInfo hml_amd_info = {
 
 static void hml_amd_register_types(void)
 {
+    type_register_static(&hml_amd_monitor_info);
     type_register_static(&hml_amd_info);
 }
 
