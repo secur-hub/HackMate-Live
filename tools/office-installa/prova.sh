@@ -120,7 +120,7 @@ apri() { # nome programma [documento]; ATTESE = secondi, e dopo ogni attesa oltr
     riassunto campione "$R/$n-campione.log"; riassunto campione "$R/$n-campione2.log"; riassunto fili "$R/$n-fili.log"; fi
   processi | grep -i -E 'office16|clicktorun' | cut -c1-120
   kill -0 $pid 2>/dev/null && echo "AVVIO $n: acceso dopo $t s" || { wait $pid; echo "AVVIO $n: chiuso, uscita $?"; }
-  riassunto wine "$R/$n.log" 25; pkill -9 -f "$e.EXE"; pkill -9 -f "$e.exe"; sleep 3
+  riassunto wine "$R/$n.log" 25; pkill -9 -f "$e.EXE"; pkill -9 -f "$e.exe"; pkill -9 -f winedbg; sleep 3   # anche l'avviso di un programma caduto, che resterebbe sopra alle finestre dopo
 }
 echo "== caratteri installati da Office"; F="$C/Program Files/Microsoft Office/root/vfs/Fonts/private"
 echo "nella cartella di Office: $(ls "$F" 2>/dev/null | wc -l | tr -d ' ')"; ls "$F" 2>/dev/null | tr '\n' ' '; echo
