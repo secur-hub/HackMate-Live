@@ -346,11 +346,10 @@ it neither replaces nor modifies it.
   message off: the stick seems not to be there. Look in Disk Utility → View → "Show
   All Devices". **Never press "Initialize"**: it erases everything. Copy the data from
   another computer.
-- **Disks that used to be part of a RAID.** From the Anathema version of 1.13 on, a
-  disk, a USB SSD too, with the old mark of a RAID (Intel RST and the like) does not
-  open by itself: it is grey in Disk Utility and, if you are sure it is no longer in a
-  RAID, "Mount" there opens it. An ordinary USB SSD is not touched (read in their code,
-  not tried).
+- **Disks in a BIOS RAID (Intel RST and the like): unplug them before starting
+  macOS 27.** macOS sees each disk on its own and may write to it, so the two halves of
+  a RAID are no longer the same. Anathema's own installer has a driver that prevents
+  this (AnathemaDriveGuard); the copy made by HackMate-Live does not have it.
 - **Accelerated Intel OpenGL: simulator only.** Not yet tried again with
   the Anathema version of 1.13. The rebuilt Tahoe OpenGL driver
   creates contexts in the simulator, which does not really draw: whether the

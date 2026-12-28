@@ -355,11 +355,10 @@ non lo sostituisce e non lo modifica.
   la chiavetta sembra non esserci. Guarda in Utility Disco → Vista → «Mostra tutti i
   dispositivi». **Non premere mai «Inizializza»**: cancella tutto. I dati si copiano
   da un altro computer.
-- **Dischi che facevano parte di un RAID.** Dalla versione di Anathema della 1.13 un
-  disco, anche un SSD USB, con il vecchio marchio di un RAID (Intel RST e simili)
-  non si apre da solo: è in grigio in Utility Disco e, se sei sicuro che non è più in
-  un RAID, si apre da lì con «Attiva». Un SSD USB normale non è toccato (letto nel
-  loro codice, non provato).
+- **Dischi in un RAID del BIOS (Intel RST e simili): scollegali prima di avviare
+  macOS 27.** macOS vede ogni disco per conto suo e può scriverci, così le due metà di
+  un RAID non sono più uguali. Il programma di installazione di Anathema ha un driver
+  che lo evita (AnathemaDriveGuard); nella copia fatta da HackMate-Live non c'è.
 - **OpenGL accelerato Intel: solo nel simulatore.** Non ancora riprovato con
   la versione di Anathema della 1.13. Il driver OpenGL di Tahoe
   ricostruito crea i contesti nel simulatore, che però non disegna davvero: se
