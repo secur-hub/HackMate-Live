@@ -136,9 +136,11 @@ def flusso(d, sez, simboli, esterni, nomi, stringhe, testi, lp, ins, simbolo):
         if i.id == X.X86_INS_RET:
             righe.append((off, "fine, restituisce %s" % vale.get("rax", "?")))
             continue
-        if len(ops) == 2 and ops[0].type == X.X86_OP_MEM and o.startswith("mov") and ops[1].type == X.X86_OP_IMM \
+        if len(ops) == 2 and ops[0].type == X.X86_OP_MEM and o.startswith(("mov", "or", "and", "bts")) \
                 and ops[0].mem.base not in (X.X86_REG_RBP, X.X86_REG_RSP):
-            righe.append((off, "scrive %#x in %s" % (ops[1].imm & 0xffffffff, dico(ops[0], i))))
+            v = dico(ops[1], i)
+            if v != "?":
+                righe.append((off, "%s %s in %s" % ("scrive" if o.startswith("mov") else o, v, dico(ops[0], i))))
             continue
         if len(ops) == 2 and ops[0].type == X.X86_OP_REG:
             r = REG.get(i.reg_name(ops[0].reg))
