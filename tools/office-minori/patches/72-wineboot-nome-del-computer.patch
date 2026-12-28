@@ -9,6 +9,7 @@ Che cosa fa:
   risponde. Ora la domanda va in un filo a parte e wineboot l'aspetta mezzo secondo. Se la risposta tarda si parte col nome corto, come
   quando non c'è risposta, e i nomi giusti si scrivono appena arriva: alla fine il registro è lo stesso di prima.
   Che cosa cambia: con un DNS lento che però risponde, nei primi secondi un programma può trovare vuoto il dominio del computer.
+  Sul Mac il nome può avere le maiuscole nei primi secondi e le minuscole dopo.
 
 diff --git a/programs/wineboot/wineboot.c b/programs/wineboot/wineboot.c
 index 65b402eb5e394076fd7e3443c7b6742dd815f355..51e752be6d0ba3e8eebcf316857a27cb2fb6c631 100644

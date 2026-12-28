@@ -7,12 +7,10 @@ Per:     Wine 11.23 con le due correzioni di Arrack, la serie per Office 01-47 e
 Che cosa fa:
   Un'attività che vuole la rete (RunOnlyIfNetworkAvailable) non parte se non c'è. Se ha StartWhenAvailable si riprova ogni dieci minuti,
   altrimenti conta come persa, come a batteria. Rete vuol dire avere un indirizzo vero; nel dubbio si parte.
-FUORI DAL MOTORE, da non usare così com'è:
-  Su macOS 15 il servizio si ferma 5 secondi la prima volta che carica iphlpapi.dll, e le attività di quel momento partono tutte tardi
-  (giro 52348935965: 5,08 e 5,11 s con questa patch, 0,24 s al massimo senza). Chiedere gli indirizzi costa solo 5-23 ms: il tempo se ne va
-  nel caricamento. iphlpapi porta con sé dnsapi.dll, che appena caricata chiede al sistema l'indirizzo del nome del computer
-  (get_hostinfo, getaddrinfo): dove quel nome non si trova si aspetta. Questo si legge nel codice; il tempo di quella sola domanda non è
-  stato misurato. Va corretta prima dnsapi, facendo la domanda soltanto quando serve. Senza la 66, RunOnlyIfNetworkAvailable non conta.
+VUOLE LA 71:
+  Chiedere gli indirizzi carica iphlpapi.dll e con lei dnsapi.dll. Senza la 71 su macOS 15 il servizio si ferma 5 secondi (giro 52348935965:
+  5,08 e 5,11 s) e le attività di quel momento partono tutte tardi. Con la 71 non si ferma più (giro 52372153406, due volte: il passo più
+  lungo fra due partenze è 0,22 e 0,51 s, 42 prove su 42).
 
 diff --git a/dlls/schedsvc/Makefile.in b/dlls/schedsvc/Makefile.in
 index 5d1558a6230f7f8a36386bfac5688e9249b9ffa6..805c3c2db7f0edb51367c078e94e412709130691 100644

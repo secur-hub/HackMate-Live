@@ -17,8 +17,9 @@ Finché un'attività lavora, Wine resta acceso.
 
 Le patch 60-64 sono definitive; dalla 65 in su sono aggiunte che si possono mettere o no, in ordine:
   65 orari mensili delle attività    70 stampante «PDF (Wine)» quando non ce n'è nessuna
-  66 attività che vogliono la rete: FUORI, su macOS 15 ferma il servizio 5 secondi; il motivo è in testa alla patch.
-     compila.sh la mette ancora, per il confronto: la schedsvc da usare è quella in senza-66.
+  66 attività che vogliono la rete: solo insieme alla 71, altrimenti su macOS 15 il servizio si ferma 5 secondi
+  71 dnsapi e 72 wineboot non aspettano più il nome del computer (la 72 vuole la 71)
+Le cartelle senza-66 e senza-71 che fa compila.sh servono solo ai confronti.
 Attività che ancora non partono da sole: quelle a un evento (EventTrigger: grande, in Wine non c'è un registro degli eventi da ascoltare),
 quando il computer è fermo (IdleTrigger e RunOnlyIfIdle: media) e quelle con azioni COM (media).
 
@@ -38,6 +39,12 @@ faceva wineboot.exe a ogni avvio di Wine. Misurato da solo su Linux con un DNS c
   la domanda fuori da Wine      6,0 s
   caricare dnsapi o iphlpapi    6,0 s -> 1-4 ms, a 64 e 32 bit
   avvio a freddo di Wine        18,5 s -> 0,9 s (con la sola 71: 6,4 s)
+Su macOS 15 (giro 52372153406, Arrack senza le patch di velocità): caricare dnsapi 5,0 s -> 2-7 ms, iphlpapi 5,0 s -> 9-25 ms, avvio a
+freddo 17-19 s -> 3,6-6,2 s. Con la dnsapi.so di velocità l'avvio dura già 3-5,7 s e la 71 e la 72 non aggiungono niente di misurabile: servono ai
+nomi che non finiscono in .local, provati su Linux e non sul Mac. Fuori da Wine la stessa domanda lì dura 35 s e non 5: non so perché.
+Quel giro è rosso per due cose. GetAdaptersAddresses: sul Mac la stessa porta è ripetuta e il conto cresce da solo, anche con la dnsapi di
+prima (95, poi 102); ora la prova conta ogni porta una volta. E un'attività 6 s dopo l'ora, nel giro di controllo senza la 66, con Spotlight e un
+altro programma del Mac che occupavano il processore (carico 6,2): che sia quello il motivo è probabile, non dimostrato.
 Le risposte di DnsQuery, DnsQueryConfig, GetNetworkParams, GetAdaptersAddresses, gethostname e getaddrinfo sono le stesse con la rete,
 senza, con un nome che non si trova e con un DNS lento. Chi cerca proprio il nome del computer aspetta ancora, una volta sola.
 V_NOME, nella dnsapi.so di velocità, toglie la stessa attesa solo sul Mac e solo per i nomi in .local: vanno bene insieme.

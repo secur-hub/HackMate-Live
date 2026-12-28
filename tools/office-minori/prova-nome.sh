@@ -31,7 +31,7 @@ if [ "$1" != dentro ]; then
         rimetti() { sudo networksetup -setdnsservers "$s" ${d:-Empty}; sudo hostname "$nome"; }
         trap 'rimetti; sudo kill $tace 2> /dev/null' EXIT
         condizioni="normale cambiato muto"
-        avvolgi() { local q=$1 r; shift; case $q in cambiato) sudo hostname nome-cambiato.local;; muto) sudo hostname computer.azienda.example; sudo networksetup -setdnsservers "$s" 127.0.0.1; sleep 2;; esac
+        avvolgi() { local q=$1 r; shift; case $q in cambiato) sudo hostname nome-cambiato.local;; muto) sudo networksetup -setdnsservers "$s" 127.0.0.1; sleep 3; sudo hostname computer.azienda.example;;      # in quest'ordine: cambiare il DNS rimette il nome esac
             bash "$qui" "$@"; r=$?; rimetti; sleep 1; return $r; }
     fi
     for q in $condizioni; do

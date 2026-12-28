@@ -104,7 +104,9 @@ static void funzioni() {
             s += " {" + largo(i->FriendlyName) + " " + std::to_string(i->IfType) + " " + std::to_string(i->OperStatus) + " '" + largo(i->DnsSuffix) + "'";
             for (auto *u = i->FirstUnicastAddress; u; u = u->Next) s += " " + indirizzo(u->Address.lpSockaddr);
             s += " dns"; for (auto *u = i->FirstDnsServerAddress; u; u = u->Next) s += " " + indirizzo(u->Address.lpSockaddr);
-            s += " porta"; for (auto *u = i->FirstGatewayAddress; u; u = u->Next) s += " " + indirizzo(u->Address.lpSockaddr); s += "}";
+            s += " porta"; string gia = " ";        // su macOS la stessa porta torna decine di volte, e sempre di più: ogni indirizzo una volta sola
+            for (auto *u = i->FirstGatewayAddress; u; u = u->Next) { string p = indirizzo(u->Address.lpSockaddr) + " "; if (gia.find(" " + p) == string::npos) gia += p; }
+            s += gia + "}";
         }
         return s;
     });
