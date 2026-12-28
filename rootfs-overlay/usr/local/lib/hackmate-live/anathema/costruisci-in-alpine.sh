@@ -208,9 +208,10 @@ corredo_nome() {  # senza audio il nome è quello di sempre; HML_PORTATILE solo 
 	[ "$(portatile_valore)" = "$(portatile_auto)" ] || p=_portatile$(portatile_valore)
 	printf '%s' "${HML_MODELLO:-cfl}_${HML_IGPU:-base}_${HML_HDMI:-no}_${HML_MEMORIA:-intera}_rete${HML_RETE:-0}${a:+_audio-$a}$p.img.zst"
 }
-patch_impronta() {  # le nostre correzioni ad Anathema (patches/REV): nomi e contenuto, come patch_mark() in hmlanathema.py
-	local LC_ALL=C p
-	for p in "$(cd "$(dirname "$0")" && pwd)"/patches/"${ANATHEMA_REV:0:7}"/*.patch; do
+patch_impronta() {  # quello che mettiamo noi in un caricatore: nomi e contenuto, stessi file e ordine di patch_mark() in hmlanathema.py
+	local LC_ALL=C p b; b=$(cd "$(dirname "$0")" && pwd)
+	for p in "$b"/patches/"${ANATHEMA_REV:0:7}"/*.patch "$b"/intel/chiavetta-intel.sh "$b"/intel/HMLGraficaIntel/* \
+		"$b"/intel/memoria-kbl.py "$b"/intel/ioaudiohda-compila.sh "$b"/intel/ioaudiohda-*.patch "$b"/wifi-rete.py; do
 		[ -f "$p" ] || continue
 		printf '%s\n' "${p##*/}"; cat "$p"
 	done | sha256sum | cut -c1-16

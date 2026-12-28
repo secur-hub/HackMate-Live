@@ -168,6 +168,7 @@ jobs:
           sys.path.insert(0, "rootfs-overlay/usr/local/lib/hackmate-live")
           import hmlanathema as h
           h.chroot_dir = lambda: Path("/work/dati/alpine")
+          h.script_dir = lambda: Path("/work/hml")      # con la cartella intel, come nella live: entra nell impronta
           for v in sys.argv[1:]:
               mo, pi, hd, me, re, au = (v.split("|") + [""] * 6)[:6]
               plan = {"model": mo, "platform": pi, "hdmi": hd, "memory": me, "needs_mb": 0}

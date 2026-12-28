@@ -1063,17 +1063,25 @@ def _portatile(plan: dict, laptop: str | None) -> str:
     return "" if laptop == _portatile_auto(plan) else laptop
 
 
+LOADER_SOURCES = ("intel/chiavetta-intel.sh", "intel/HMLGraficaIntel/*", "intel/memoria-kbl.py",
+                  "intel/ioaudiohda-compila.sh", "intel/ioaudiohda-*.patch", "wifi-rete.py")
+
+
 def patch_mark() -> str:
-    """L'impronta delle nostre correzioni ad Anathema (patches/REV), come patch_impronta() in costruisci-in-alpine.sh: i
-    caricatori pronti fatti con altre correzioni (per esempio il driver Realtek di prima) non valgono più."""
+    """L'impronta di quello che mettiamo noi in un caricatore, come patch_impronta() in costruisci-in-alpine.sh: le
+    correzioni ad Anathema (patches/REV) e, dalla cartella intel, lo script che lo fa, HMLGraficaIntel, la correzione della
+    memoria e quelle di IOAudioHDA, più quella di itlwm. I caricatori pronti fatti con altri (per esempio il driver
+    Realtek di prima) non valgono più."""
     h = hashlib.sha256()
-    for p in sorted((script_dir() / "patches" / ANATHEMA_REV[:7]).glob("*.patch"), key=lambda p: p.name.encode()):
-        h.update(p.name.encode() + b"\n" + p.read_bytes())
+    base = script_dir()
+    for pattern in (f"patches/{ANATHEMA_REV[:7]}/*.patch", *LOADER_SOURCES):
+        for p in sorted((p for p in base.glob(pattern) if p.is_file()), key=lambda p: p.name.encode()):
+            h.update(p.name.encode() + b"\n" + p.read_bytes())
     return h.hexdigest()[:16]
 
 
 def kit_mark() -> str:
-    """Il segno dei caricatori pronti (corredo/anathema): versione di Anathema e impronta delle correzioni."""
+    """Il segno dei caricatori pronti (corredo/anathema): versione di Anathema e impronta di patch_mark()."""
     return f"{ANATHEMA_REV} correzioni={patch_mark()}"
 
 

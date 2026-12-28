@@ -22,6 +22,7 @@ if not r.wasSuccessful():
 p = Piano.piano
 print("piano:", {k: v for k, v in p.items() if v not in ("", None)}, file=sys.stderr)
 h.chroot_dir = lambda: Path(sys.argv[1])
+h.script_dir = lambda: Path(sys.argv[1]) / "hml"        # con la cartella intel, come nella live: entra nell'impronta
 if h.kit_outdated():
     # Solo nella prova: i caricatori di questa chiavetta sono fatti con le correzioni di prima. La guida li deve rifiutare;
     # per non scaricare da Apple qui se ne riscrive il segno, e il caricatore resta quello vecchio.

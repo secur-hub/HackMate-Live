@@ -865,13 +865,52 @@ class IntelScript(unittest.TestCase):
         bad = self.run_phase("echo driver\n", HML_PORTATILE="si")
         self.assertEqual(bad.returncode, 3, bad.stdout + bad.stderr)
 
+    def marks(self) -> tuple[str, str]:
+        """The kit's mark for the guide and for the script, over the same folder."""
+        text = (self.tmp / "hml/costruisci-in-alpine.sh").read_text(encoding="utf-8")
+        body = re.search(r"^patch_impronta\(\) \{.*?^corredo_segno\(\)[^\n]*\n", text, re.S | re.M).group(0)
+        (self.tmp / "hml/segno.sh").write_bytes(("set -euo pipefail\n" + body + "corredo_segno\n").encode())
+        out = subprocess.run(["bash", "hml/segno.sh"], cwd=self.tmp, env=dict(os.environ, ANATHEMA_REV=hana.ANATHEMA_REV),
+                             capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        saved, hana.script_dir = hana.script_dir, lambda: self.tmp / "hml"
+        try:
+            return hana.kit_mark(), out.stdout
+        finally:
+            hana.script_dir = saved
+
+    def test_the_mark_follows_everything_that_changes_a_loader(self):
+        """The folder of the ISO: patches, chiavetta-intel.sh, HMLGraficaIntel, memory and audio fixes."""
+        hml, src = self.tmp / "hml", Path(__file__).resolve().parents[1] / "tools/ricerca-igpu"
+        shutil.copytree(LIB / "anathema/patches", hml / "patches")
+        shutil.copy(LIB / "anathema/wifi-rete.py", hml)
+        shutil.copytree(src / "HMLGraficaIntel", hml / "intel/HMLGraficaIntel")
+        for f in ("chiavetta-intel.sh", "memoria-kbl.py", "ioaudiohda-compila.sh", "ioaudiohda-grafica.patch",
+                  "ioaudiohda-hdmi-prima.patch", "ioaudiohda-realtek-coef.patch", "metal-pezzi.sh"):
+            shutil.copy(src / f, hml / "intel")
+        guide, script = self.marks()
+        self.assertEqual(guide, script)
+        seen = {guide}
+        patch = next((hml / f"patches/{hana.ANATHEMA_REV[:7]}").glob("*.patch"))
+        for f in (patch, hml / "wifi-rete.py", hml / "intel/chiavetta-intel.sh", hml / "intel/memoria-kbl.py",
+                  hml / "intel/HMLGraficaIntel/HMLGraficaIntel.cpp", hml / "intel/HMLGraficaIntel/Info.plist",
+                  hml / "intel/ioaudiohda-realtek-coef.patch"):
+            f.write_bytes(f.read_bytes() + b"\n")
+            guide, script = self.marks()
+            self.assertEqual(guide, script, f.name)
+            self.assertNotIn(guide, seen, f.name)
+            seen.add(guide)
+        (hml / "intel/metal-pezzi.sh").write_text("altro")
+        self.assertIn(self.marks()[0], seen, "Metal's pieces are not in the loader")
+
     def test_friend_loader_comes_from_the_stick_without_internet(self):
         """On the complete stick the friend's loader (Realtek, sound) is taken as it is: no AGREE, no script."""
         d = self.tmp / "w/m27/corredo"
         d.mkdir()
         (d / "target_uuid").write_text("UUID\n")
         shutil.copytree(LIB / "anathema/patches", self.tmp / "hml/patches")
-        (d / "anathema").write_text(hana.kit_mark())        # the script and the guide must agree on the mark
+        self.assertEqual(self.marks()[0], self.marks()[1])
+        (d / "anathema").write_text(self.marks()[0])
         name = "skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst"
         (self.tmp / "pronto").write_text("caricatore del corredo")
         subprocess.run(["zstd", "-q", str(self.tmp / "pronto"), "-o", str(d / name)], check=True)
