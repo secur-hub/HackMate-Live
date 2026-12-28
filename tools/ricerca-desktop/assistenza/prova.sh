@@ -1,0 +1,65 @@
+#!/bin/sh
+# HackMate Assistenza dentro macOS 27 simulato. Servizio di launchd messo SOLO nel disco della prova: il programma vero non ne
+# ha. Tutto sulla console (seriale), righe HMLASSIST; dall'altra parte c'è ospite.py, con il portalino finto e la console finta.
+exec >/dev/console 2>&1
+d() { exec >/dev/console 2>&1; echo "HMLASSIST $*"; }
+p() { while IFS= read -r l || [ -n "$l" ]; do printf 'HMLASSIST %s %.230s\n' "$1" "$l"; done; }
+vivo() { /bin/ps -axo comm 2>/dev/null | grep -q "/$1\$"; }
+conta() { /bin/ps -axo args= | grep -c "$1"; }
+R="/Applications/HackMate Assistenza.app/Contents/Resources"; T=/usr/local/hml-prova
+i=0; while ! vivo Finder && [ $i -lt 240 ]; do sleep 10; i=$((i + 1)); done
+vivo Finder && d "ESITO scrivania SI" || d "ESITO scrivania NO"
+sleep 40; exec >/dev/console 2>&1
+u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u")
+utente() { /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" -H "$@" 2>&1; }
+/usr/bin/sw_vers | p sistema
+/usr/bin/perl -v | sed -n 2p | p perl
+for m in Compress::Raw::Zlib Digest::SHA JSON::PP MIME::Base64 Time::HiRes Encode; do /usr/bin/perl -M$m -e 'printf "%s %s\n", $ARGV[0], $ARGV[0]->VERSION' $m 2>&1 | p modulo; done
+for x in /usr/bin/python3 /usr/bin/osascript /usr/bin/curl /usr/sbin/ioreg /usr/sbin/system_profiler /usr/bin/log /usr/sbin/kextstat /usr/bin/security; do [ -x $x ] && echo "$x si" || echo "$x NO"; done | p programma
+/bin/ls -lR "/Applications/HackMate Assistenza.app" | p app
+/bin/ls -l /private/var/log/com.apple.xpc.launchd/ /private/var/tmp/HMLMetal.log 2>&1 | p registri
+/usr/bin/grep -aE 'exited (due to|with|abn)|BOOT_TIME' /private/var/log/com.apple.xpc.launchd/launchd.log | /usr/bin/awk '{k=$0; sub(/^[^(]*/,"",k); gsub(/[0-9]+/,"N",k)} !v[k]++' | head -40 | p launchd-forma
+/bin/launchctl list | grep -i hackmate | p residente
+
+d "passo rapporto senza rete"
+for x in en0 en1; do /sbin/ifconfig $x down 2>/dev/null; done; sleep 3
+t0=$(date +%s); utente /usr/bin/perl "$R/motore.pl" --rapporto > /tmp/hml-dove; f=$(tail -1 /tmp/hml-dove)
+d "rapporto in $(( $(date +%s) - t0 )) s: $f, $(/usr/bin/stat -f '%z byte, di %Su, %Sp' "$f")"
+/usr/bin/grep -qE 'END OF THE REPORT|FINE DEL RAPPORTO' "$f" && d "ESITO rapporto-senza-rete SI" || d "ESITO rapporto-senza-rete NO"
+s=$(/usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice | sed -n 's/.*IOPlatformSerialNumber" = "\(.*\)"/\1/p'); h=$(/usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice | sed -n 's/.*IOPlatformUUID" = "\(.*\)"/\1/p'); m=$(/sbin/ifconfig en0 | awk '/ether/{print $2}')
+no=; for x in "$s" "$h" "$m"; do [ -n "$x" ] && [ ${#x} -gt 3 ] && /usr/bin/grep -qiF -- "$x" "$f" && no=1; done; [ -z "$no" ] && d "ESITO niente-privati SI" || d "ESITO niente-privati NO"
+/usr/bin/cut -c1-200 "$f" | /usr/bin/awk '/^####/{n=0} n++<45' | p rapporto
+for x in en0 en1; do /sbin/ifconfig $x up 2>/dev/null; done
+i=0; while [ $i -lt 60 ] && ! /sbin/ifconfig en0 | grep -q 'inet '; do sleep 2; i=$((i + 1)); done
+
+d "passo motore"
+export CURL_CA_BUNDLE=$T/ca.pem
+utente env CURL_CA_BUNDLE=$T/ca.pem /usr/bin/perl $T/persona.pl "$R/motore.pl" > /tmp/hml-persona & q=$!
+/usr/bin/tail -f /tmp/hml-persona 2>/dev/null | p A & z=$!
+i=0; while kill -0 $q 2>/dev/null && [ $i -lt 1800 ]; do sleep 1; i=$((i + 1)); done; kill $q 2>/dev/null; sleep 2; kill $z 2>/dev/null
+[ "$(conta '[m]otore.pl')" = 0 ] && d "ESITO motore-finito SI" || d "ESITO motore-finito NO"
+
+d "passo finestra"
+/bin/launchctl asuser "$n" /bin/launchctl setenv CURL_CA_BUNDLE $T/ca.pem
+utente /usr/bin/open -R "/Applications/HackMate Assistenza.app"; sleep 15; d FINDER
+i=0; while [ "$(conta '[m]otore.pl')" = 0 ] && [ $i -lt 420 ]; do sleep 1; i=$((i + 1)); done
+if [ "$(conta '[m]otore.pl')" != 0 ]; then d "ESITO doppio-clic SI, dopo $i s"
+else d "ESITO doppio-clic NO"; utente /usr/bin/open -a "HackMate Assistenza" | p open; sleep 30; [ "$(conta '[m]otore.pl')" != 0 ] && d "ESITO open SI" || d "ESITO open NO"; fi
+/bin/ps -axo pid,ppid,user,rss,args | grep -E '[m]otore.pl|[f]inestra.js' | p processi
+# il codice lo legge la prova dallo stato (è root): alla console finta serve quello esatto
+dir=$(ls -dt /private/var/folders/*/*/T/hml-assistenza-* 2>/dev/null | head -1); d "FINESTRA pronta"
+cod=; i=0; while [ $i -lt 2400 ]; do
+  c=$(/usr/bin/perl -MJSON::PP -e 'local $/; open F, shift; my $d = decode_json(<F>); print "$d->{codice}"' "$dir/stato.json" 2>/dev/null)
+  [ -n "$c" ] && [ "$c" != "$cod" ] && { cod=$c; d "CODICE-B $c"; }
+  /bin/ps -axo comm= | grep -q SecurityAgent && [ -z "$sa" ] && { sa=1; d "ESITO finestra-password VISTA"; }
+  [ -e /Users/Shared/hml-cade ] && break
+  sleep 1; i=$((i + 1)); done
+[ -e /Users/Shared/hml-cade ] || d "ESITO controllo-completo-finestra NO"
+/bin/ps -axo rss=,args= | grep '[f]inestra.js' | p memoria
+d "ora cade WindowServer, processi: motore $(conta '[m]otore.pl'), comando $(conta '[s]leep 555')"
+kill -SEGV $(/usr/bin/pgrep -x WindowServer); sleep 25; exec >/dev/console 2>&1
+[ "$(conta '[m]otore.pl')" = 0 ] && [ "$(conta '[s]leep 555')" = 0 ] && d "ESITO caduta-ferma-tutto SI" || { d "ESITO caduta-ferma-tutto NO"; /bin/ps -axo pid,ppid,args | grep -E '[m]otore.pl|[s]leep 555' | p rimasto; }
+f=$(ls -t /Users/Shared/HackMate/rapporto-mac-*.txt | head -1); /usr/bin/grep -qE 'END OF THE REPORT|FINE DEL RAPPORTO' "$f" && d "ESITO rapporto-resta SI $f" || d "ESITO rapporto-resta NO"
+H=$(eval echo "~$u"); /usr/bin/tail -25 "$H/Library/Logs/HackMate/assistenza.log" | p diario
+sleep 20; /usr/bin/sudo -u "$u" -H /usr/bin/perl -e 'require shift; my @r = controllo_uscite(); print "$r[0] $r[1]\n$r[2]"' "$R/motore.pl" 2>&1 | head -60 | p uscite
+d CHIUSO; sync; sleep 10; /sbin/shutdown -h now

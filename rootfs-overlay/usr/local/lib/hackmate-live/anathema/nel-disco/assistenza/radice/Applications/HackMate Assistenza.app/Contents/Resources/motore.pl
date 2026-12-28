@@ -598,19 +598,21 @@ sub semplice { my $t = shift; $t =~ s/\\\n|['"\\]//g; return $t }    # r''m, "dd
 sub pericoloso { my $t = shift; return $t =~ $PERICOLO || semplice($t) =~ $PERICOLO ? 1 : 0 }
 sub vietato { my $t = shift; return $t =~ $VIETATO || semplice($t) =~ $VIETATO ? 1 : 0 }
 
-# pid => inizio di quello che è vivo e nato dai pid dati, compresi. Un pid con un altro inizio è un altro processo.
+# pid => inizio di quello che è vivo e nato dai pid dati, compresi: i figli, e chi è rimasto nel loro gruppo anche se il padre
+# è già finito. Un pid con un altro inizio è un altro processo; un inizio non dato vuol dire «appena avviato da noi».
 sub discendenti {
     my %radici = @_;
     my (%figli_di, %inizio, %trovati);
-    for (split /\n/, prog(5, '/bin/ps', '-axo', 'pid=,ppid=,lstart=')) {
-        next unless /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/;
-        push @{ $figli_di{$2} }, $1;
-        $inizio{$1} = $3;
+    for (split /\n/, prog(5, '/bin/ps', '-axo', 'pid=,ppid=,pgid=,lstart=')) {
+        next unless /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/;
+        push @{ $figli_di{$_} }, $1 for $2, $3;
+        $inizio{$1} = $4;
     }
-    my @coda = grep { $inizio{$_} && (!defined $radici{$_} || $radici{$_} eq $inizio{$_}) } keys %radici;
+    my @coda = grep { !defined $radici{$_} || ($inizio{$_} // '') eq $radici{$_} } keys %radici;
+    my %passati;
     while (defined(my $p = shift @coda)) {
-        next if $trovati{$p} || !$inizio{$p};
-        $trovati{$p} = $inizio{$p};
+        next if $passati{$p}++;
+        $trovati{$p} = $inizio{$p} if $inizio{$p};
         push @coda, @{ $figli_di{$p} || [] };
     }
     return %trovati;
@@ -979,6 +981,7 @@ sub avvia_comando {
             my (undef, $uscita, $f) = @_;
             unlink $file;
             undef $comando;
+            %rimasti = discendenti($c->{pid} => undef, %rimasti);      # chi resta in sottofondo si ferma allo spegnimento
             my $fatto = $uscita & 127 ? 128 + ($uscita & 127) : $uscita >> 8;
             my $x = $scritto->($f);
             if ($capo) {

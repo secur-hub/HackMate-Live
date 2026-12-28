@@ -1,0 +1,188 @@
+"""Fuori dal macOS simulato: portalino finto con HTTPS, console finta, e chi è davanti al Mac (mouse e tastiera dal monitor di
+QEMU, leggendo le parole sullo schermo). Nessuna immagine resta.   ospite.py SERIALE QMP CARTELLA_CERTIFICATO RISPONDE.py"""
+import importlib.util
+import os
+import re
+import ssl
+import sys
+import threading
+import time
+from pathlib import Path
+
+RADICE = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(RADICE / "tests"))
+import portalino_finto  # noqa: E402
+
+seriale, qmp, cert, risponde = sys.argv[1:]
+os.environ["SSL_CERT_FILE"] = cert + "/ca.pem"
+from console_finta import Console  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("risponde", risponde)
+R = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(R)
+FOTO = "/work/ocr.ppm"
+
+
+def d(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def righe() -> str:
+    return re.sub(r"[^\x20-\x7e\n]", "", Path(seriale).read_text(encoding="utf-8", errors="replace"))
+
+
+def seriale_dice(che: str, secondi: float) -> re.Match:
+    scade = time.time() + secondi
+    while time.time() < scade:
+        m = re.search(che, righe())
+        if m:
+            return m
+        if "HMLASSIST CHIUSO" in righe():
+            break
+        time.sleep(1)
+    raise SystemExit(f"::error::non detto dalla macchina: {che}")
+
+
+def schermo():
+    R.fai(qmp, ("screendump", {"filename": FOTO}), ("aspetta", 1))
+    try:
+        return R.leggi(FOTO)
+    finally:
+        Path(FOTO).unlink(missing_ok=True)
+
+
+def parole(p) -> str:
+    per_riga = {}
+    for t, riga, _x, _y in p:
+        per_riga.setdefault(riga, []).append(t)
+    return "\n".join(" ".join(r) for r in per_riga.values())
+
+
+def clicca(che: str, secondi: float = 120, volte: int = 1, su: int = 0) -> bool:
+    """Preme la parola più in basso che corrisponde (i pulsanti stanno sotto le spiegazioni)."""
+    scade = time.time() + secondi
+    while time.time() < scade:
+        w, h, p = schermo()
+        buone = sorted((y, x, t) for t, _r, x, y in p if re.fullmatch(che, t))
+        if buone:
+            y, x, t = buone[-1]
+            d(f"premo «{t}» a {x:.0f},{y - su:.0f}")
+            R.fai(qmp, *R.clic(x, y - su, w, h, volte))
+            return True
+        time.sleep(3)
+    d(f"NON TROVO {che}; letto:\n" + parole(schermo()[2])[:1500])
+    return False
+
+
+def visto(che: str, secondi: float = 60) -> bool:
+    scade = time.time() + secondi
+    while time.time() < scade:
+        t = parole(schermo()[2])
+        if re.search(che, t):
+            return True
+        time.sleep(3)
+    d(f"non letto {che}; sullo schermo:\n{t[:1500]}")
+    return False
+
+
+def esito(nome: str, bene) -> None:
+    d(f"ESITO {nome} {'SI' if bene else 'NO'}")
+
+
+def breve(m: dict, n: int = 500) -> str:
+    return f"[{m['livello']}] {m['testo']} | {m.get('dettagli', '')[:n]!r}"
+
+
+server = portalino_finto.crea(8443)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(cert + "/server.pem", cert + "/server.key")
+server.socket = ctx.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+URL = "https://127.0.0.1:8443/"
+
+
+def motore() -> None:
+    codice = seriale_dice(r"CODICE-A ([2-9A-Z-]{19})", 7200).group(1)
+    c = Console(URL, codice)
+    c.entra("Prova A")
+    m = c.aspetta(lambda m: m.get("stato") == "collegato")
+    esito("motore-collegato", True)
+    c.manda(t="comando", id="prima", testo="id")
+    m = c.esito("prima")
+    esito("comando-prima-di-ACCETTO-rifiutato", m["livello"] == "errore" and not m.get("dettagli"))
+    for passo, _nome in [p for p in m_controlli(c) if p[0] != "rapporto-mac"]:
+        t0 = time.time()
+        c.manda(t="esegui", id="k-" + passo, passo=passo)
+        m = c.esito("k-" + passo, 400)
+        d(f"controllo {passo} in {time.time() - t0:.0f} s: {breve(m, 160)}")
+        esito(f"controllo-{passo}", m.get("dettagli") or passo == "metal")
+    esito("rapporto-arrivato", c.aspetta(lambda m: m["t"] == "file", 400))
+    c.manda(t="esegui", id="cc", passo="comandi")
+    c.aspetta(lambda m: m.get("stato") == "comandi" and m["attivo"] is True, 60)
+    c.manda(t="comando", id="id", testo="id -u; sw_vers -buildVersion; sleep 300 &")
+    d(breve(c.esito("id")))
+    c.manda(t="comando", id="rm", testo="rm -rf /Users/Shared/HackMate")
+    esito("pericoloso-chiede", c.esito("rm")["testo"] in ("Refused on the computer", "Rifiutato sul computer"))
+    c.manda(t="fine-comandi")
+    c.aspetta(lambda m: m.get("stato") == "comandi" and m["attivo"] is False, 60)
+    esito("motore-console", True)
+    c.manda(t="fine")
+
+
+def m_controlli(c) -> list:
+    return next(m for m in c.visti if m.get("stato") == "collegato")["controlli"]
+
+
+def finestra() -> None:
+    seriale_dice("HMLASSIST FINDER", 7200)
+    for su in (0, 45, 0, 60):
+        if re.search("ESITO doppio-clic", righe()):
+            break
+        clicca(r"(?i)hackmate|assistenza", 40, 2, su)
+        time.sleep(20)
+    seriale_dice("FINESTRA pronta", 400)
+    esito("finestra-letta", visto(r"Assistance is off|Assistenza spenta", 90))
+    clicca("Connect|Collega")
+    codice = seriale_dice(r"CODICE-B ([2-9A-Z-]{19})", 90).group(1)
+    esito("codice-sullo-schermo", visto(codice[:4], 60))
+    c = Console(URL, codice)
+    c.entra("Prova B")
+    clicca("Let|entrare")
+    c.aspetta(lambda m: m.get("stato") == "collegato", 90)
+    esito("fatto-entrare-col-mouse", True)
+    c.manda(t="comando", id="prima", testo="id")
+    esito("finestra-comando-prima-rifiutato", c.esito("prima")["livello"] == "errore")
+    c.aspetta(lambda m: m["t"] == "file", 400)
+    c.manda(t="esegui", id="cc", passo="comandi")
+    visto("ACCEPT|ACCETTO", 60)
+    R.fai(qmp, *R.scrivi("accept" if visto("ACCEPT", 5) else "accetto")[:-2])
+    clicca("Accept|Accetta")
+    c.aspetta(lambda m: m.get("stato") == "comandi" and m["attivo"] is True, 90)
+    esito("accettato-con-la-parola", True)
+    time.sleep(25)
+    c.manda(t="comando", id="e", testo="echo buongiorno; uname -m")
+    d(breve(c.esito("e")))
+    esito("resta-acceso-se-visibile", c.esito("e")["livello"] == "ok")
+    esito("comando-sullo-schermo", visto("buongiorno", 40))
+    c.manda(t="comando", id="su", testo="sudo id")
+    time.sleep(12)
+    esito("password-chiesta-da-macOS", visto(r"(?i)password", 60))
+    c.manda(t="ferma-comando")
+    d(breve(c.esito("su")))
+    c.manda(t="comando", id="cade", testo="touch /Users/Shared/hml-cade; sleep 555")
+    m = c.aspetta(lambda m: m.get("stato") == "fine", 90)
+    esito("console-avvisata-della-caduta", m)
+
+
+for prova in (motore, finestra):
+    def corri(prova=prova):
+        try:
+            prova()
+        except (Exception, SystemExit) as errore:           # si va avanti con la prova dopo: la macchina non aspetta
+            d(f"ESITO {prova.__name__}-fino-in-fondo NO: {str(errore)[:1500]}")
+        else:
+            esito(prova.__name__ + "-fino-in-fondo", True)
+    filo = threading.Thread(target=corri, daemon=True)
+    filo.start()
+    while filo.is_alive() and "HMLASSIST CHIUSO" not in righe():
+        filo.join(5)
+d("fine delle prove")

@@ -137,7 +137,7 @@ function run(argv) {
   const metti = (e, t) => { if (ObjC.unwrap(e.stringValue) !== t) e.stringValue = $(t); };
   const nome = (b, t) => { if (ObjC.unwrap(b.title) !== t) b.title = $(t); b.hidden = !t; };
 
-  let d = null, prima = '', misura = '', chiesta = '';
+  let d = null, prima = '', misura = '', chiesta = '', fuoco = '';
 
   function testi() {
     const q = d.richiesta, f = d.fase;
@@ -175,6 +175,8 @@ function run(argv) {
     }
     chiesto.s.hidden = chiede || !q || !q.testo;
     campo.hidden = !(serve || (!chiede && q && q.parola));
+    if (!campo.isHidden && id !== fuoco) w.makeFirstResponder(campo);
+    fuoco = id;
     nome(si, chiede ? L('Fai entrare', 'Let them in') : q ? L('Accetta', 'Accept') : '');
     nome(no, chiede || q ? L('Rifiuta', 'Refuse') : '');
     metti(nomeElenco, L('Che cosa succede', 'What is happening') + (d.rapporto ? L('   (rapporto: ', '   (report: ') + d.rapporto + ')' : ''));
