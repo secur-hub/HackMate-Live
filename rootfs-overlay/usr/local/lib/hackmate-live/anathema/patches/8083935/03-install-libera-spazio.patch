@@ -1,0 +1,17 @@
+Passo 81 con poco spazio: subito dopo averli spacchettati elimina gli archivi del sistema (DELETE_TARS=1),
+così l'albero dei file e il contenitore APFS ci stanno insieme anche nell'area di lavoro della live.
+Rifatta per Anathema v0.1.0-beta1 (9a5310c), che aggiunge l'archivio companion.
+
+diff --git a/tools/m27/r273/pipeline/81-install-host.sh b/tools/m27/r273/pipeline/81-install-host.sh
+index 78c26c1..76b3dd4 100755
+--- a/tools/m27/r273/pipeline/81-install-host.sh
++++ b/tools/m27/r273/pipeline/81-install-host.sh
+@@ -25,6 +25,8 @@ dd if="$DEBDIR/$NAME.inst.img" bs=1M skip=1 ${MAIN_MB:+count="$MAIN_MB"} status=
+ for t in overlay signed; do "$AM" m27-untar "$DEBDIR/$NAME.$t.tar" --out "$TREE" --meta "$META"; done
+ # Anathema.app and its updater (45-companion.sh); absent when the app was not built
+ [ ! -f "$DEBDIR/$NAME.companion.tar" ] || "$AM" m27-untar "$DEBDIR/$NAME.companion.tar" --out "$TREE" --meta "$META"
++# DELETE_TARS=1: the root tars are unpacked now; removing them here makes room for the container (~28 GB)
++[ "${DELETE_TARS:-}" = 1 ] && rm -f "$DEBDIR/$NAME.inst.img" "$DEBDIR/$NAME.main.mb" "$DEBDIR/$NAME.overlay.tar" "$DEBDIR/$NAME.signed.tar" "$DEBDIR/$NAME.companion.tar"
+ AUTOLOGIN=; [ "$M27_AUTOLOGIN" = 1 ] && AUTOLOGIN=1
+ if [ -n "$AUTOLOGIN" ]; then log "apply (replaces guest/apply.sh), AUTOLOGIN on: test build"; else log "apply (replaces guest/apply.sh), autologin off: the login window"; fi
+ "$AM" m27-apply "$TREE" --payload "$WORK/payload" --meta "$META" ${AUTOLOGIN:+--autologin} ${DONOR_DSLOCAL:+--donor-dslocal "$DONOR_DSLOCAL"}

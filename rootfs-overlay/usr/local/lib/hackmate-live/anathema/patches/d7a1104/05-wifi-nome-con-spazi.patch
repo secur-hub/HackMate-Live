@@ -1,0 +1,71 @@
+Wi-Fi di Anathema dietro un'interfaccia Ethernet (AnathemaWiFi, M27_WIFI=intel; HML_RETE=anawifi della chiavetta).
+La rete a cui collegarsi arriva dagli argomenti di avvio anxwifi_ssid= e anxwifi_psk=, ma un argomento di avvio finisce
+al primo spazio: una rete come «Casa Rossi» non si potrebbe dare. Con questa correzione il driver legge %XX come quel
+byte (%20 lo spazio, %25 il segno di percento; mai %00), e i due spazi per nome e password bastano anche per un nome di
+32 byte e una password di 63 tutti scritti così. Tutto il resto resta com'è: un argomento senza % è letto come prima.
+La guida della live scrive nome e password così (anathema/wifi-anathema.py) solo nel disco appena scritto.
+
+diff --git a/tools/m27/kext/AnathemaWiFi/AnathemaWiFi.cpp b/tools/m27/kext/AnathemaWiFi/AnathemaWiFi.cpp
+index 6a2f7b89..38e3915f 100644
+--- a/tools/m27/kext/AnathemaWiFi/AnathemaWiFi.cpp
++++ b/tools/m27/kext/AnathemaWiFi/AnathemaWiFi.cpp
+@@ -45,6 +45,8 @@ int anx_ctl_set_country(const char *text);
+ #define LOG(fmt, ...) IOLog("AnathemaWiFi: " fmt "\n", ##__VA_ARGS__)
+ 
+ static bool parseMac(const char *t, uint8_t m[6]);
++/* HackMate-Live: anxwifi_ssid= and anxwifi_psk= may carry %XX for the bytes a boot-arg cannot hold (a space ends it) */
++static void pctDecode(char *s);
+ using namespace anxwifi;
+ 
+ class AnathemaWiFi;
+@@ -257,13 +259,15 @@ bool AnathemaWiFi::start(IOService *provider)
+ 	    caps.mac[2], caps.mac[3], caps.mac[4], caps.mac[5]);
+ 
+ 	{
+-		char ssid[64] = {}, psk[80] = {};
++		char ssid[3 * kWiFiMaxSSID + 32] = {}, psk[3 * kWiFiMaxPassphrase + 32] = {};
+ 		if (PE_parse_boot_argn("anxwifi_ssid", ssid, sizeof ssid - 1) && ssid[0]) {
++			pctDecode(ssid);
+ 			bzero(&joinParams, sizeof joinParams);
+ 			size_t n = strnlen(ssid, kWiFiMaxSSID);
+ 			memcpy(joinParams.ssid, ssid, n);
+ 			joinParams.ssidLen = (uint8_t)n;
+ 			if (PE_parse_boot_argn("anxwifi_psk", psk, sizeof psk - 1) && psk[0]) {
++				pctDecode(psk);
+ 				joinParams.security = kWiFiSecWPA2PSK;
+ 				strlcpy(joinParams.passphrase, psk, sizeof joinParams.passphrase);
+ 				/* the person chose this; say what it costs, never what it is */
+@@ -576,6 +580,33 @@ IOReturn AnathemaWiFi::disable(IONetworkInterface *)
+ 	return kIOReturnSuccess;
+ }
+ 
++static int hexDigit(char c)
++{
++	if (c >= '0' && c <= '9')
++		return c - '0';
++	if (c >= 'a' && c <= 'f')
++		return c - 'a' + 10;
++	if (c >= 'A' && c <= 'F')
++		return c - 'A' + 10;
++	return -1;
++}
++
++/* in place: %XX becomes that byte (never a NUL); anything else, a lone % included, stays as it is */
++static void pctDecode(char *s)
++{
++	char *o = s;
++	for (const char *i = s; *i; i++) {
++		int h, l;
++		if (i[0] == '%' && (h = hexDigit(i[1])) >= 0 && (l = hexDigit(i[2])) >= 0 && (h | l)) {
++			*o++ = (char)(h << 4 | l);
++			i += 2;
++		} else {
++			*o++ = *i;
++		}
++	}
++	*o = 0;
++}
++
+ /* "random" (a random locally administered unicast address), "perm" or "0" (back to the device's own), or
+  * xx:xx:xx:xx:xx:xx */
+ static bool parseMac(const char *t, uint8_t m[6])
