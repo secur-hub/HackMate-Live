@@ -16,7 +16,7 @@ on:
       minuti:
         description: "Minuti al massimo"
         type: string
-        default: "150"
+        default: "170"
       smp:
         description: "Processori del PC finto"
         type: string
@@ -142,9 +142,6 @@ jobs:
           sudo mkdir -p "$A/hml"; sudo cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema/. "$A/hml/"
           sed -n '/^I="\$T/,/^log "Compilo la libreria/p' scripts/03-configure-autostart.sh | sed '$d' > /work/copia.sh
           mkdir -p /work/T; T=/work/T SRC=$PWD sh -eu /work/copia.sh; sudo cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel "$A/hml/intel"
-          # /Applications non è ancora fra le cartelle ammesse di nel_disco: qui lo si aggiunge solo alla copia della prova
-          grep -q "/Applications/" "$A/hml/costruisci-in-alpine.sh" || sudo sed -i 's#^\t/usr/|/usr/local/\*|#\t/Applications/*|&#; s#|\t/usr/|#|/usr/|#' "$A/hml/costruisci-in-alpine.sh"
-          sudo grep -n '/Applications/' "$A/hml/costruisci-in-alpine.sh"
           sudo mkdir -p "$A/hml/nel-disco/assistenza/radice/usr/local/hackmate"     # come farà la live col suo indirizzo
           echo "HML_ASSIST_URL='https://10.0.2.2:8443/'" | sudo tee "$A/hml/nel-disco/assistenza/radice/usr/local/hackmate/assistenza.conf"
           sudo mkdir -p /work/am; sudo cp "$A/work/metal/anathema-media" /work/am/
