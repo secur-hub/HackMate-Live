@@ -45,7 +45,7 @@ server = portalino_finto.crea()
 url = f"http://127.0.0.1:{server.server_address[1]}/"
 conf = Path("/tmp/hml-conf")
 conf.write_text(f"HML_ASSIST_URL='{url}'\n")
-subprocess.run(["open", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
+subprocess.run(["open", "--stderr", "/tmp/hml-err", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
 finche(lambda t: "Connect" in t, "aperta, spenta")
 assert not server.sessioni, "si è collegata da sola"
 premi("Connect")

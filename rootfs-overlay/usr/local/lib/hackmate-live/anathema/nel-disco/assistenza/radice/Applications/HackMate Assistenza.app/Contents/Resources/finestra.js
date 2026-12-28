@@ -245,7 +245,7 @@ function run(argv) {
 
   const file = cartella + '/stato.json';
   let vista = 0, data = 0;
-  while (w.isVisible || w.isMiniaturized || app.isHidden) {
+  const giro = () => {
     for (let e = app.nextEventMatchingMaskUntilDateInModeDequeue($.NSEventMaskAny, $.NSDate.dateWithTimeIntervalSinceNow(0.2), $.NSDefaultRunLoopMode, true); !e.isNil();
       e = app.nextEventMatchingMaskUntilDateInModeDequeue($.NSEventMaskAny, $.NSDate.distantPast, $.NSDefaultRunLoopMode, true)) {
       app.sendEvent(e);
@@ -268,10 +268,13 @@ function run(argv) {
     if (adesso - vista >= 1000 && w.isVisible && !w.isMiniaturized && (Number(w.occlusionState) & 2)) { vista = adesso; dici({ tipo: 'vista' }); }
     const s = v.bounds.size, m = s.width + 'x' + s.height;
     if (m !== misura) { misura = m; disponi(); }
-  }
+  };
+  let guasto = null;                                        // un errore qui chiude la finestra, e quindi anche il collegamento
+  try { while (w.isVisible || w.isMiniaturized || app.isHidden) giro(); } catch (e) { guasto = e; }
 
   dici({ tipo: 'fine' });
   tubo.fileHandleForWriting.closeFile;
   for (let i = 0; i < 80 && motore.isRunning; i++) $.NSThread.sleepForTimeInterval(0.1);       // il tempo di salutare
   fm.removeItemAtPathError($(cartella), null);
+  if (guasto) throw guasto;
 }
