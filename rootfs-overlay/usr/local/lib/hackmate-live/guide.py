@@ -1678,12 +1678,55 @@ class AnathemaScreen(StepScreen):
                              lambda ok: (hana.stop(), self.refresh_state(light=True)) if ok else None)
 
     def _ask_write(self) -> None:
-        """Se nel caricatore c'è il Wi-Fi, prima la rete a cui si collegherà macOS 27; poi il disco. Mai con il caricatore
-        preparato per un altro computer: prima si rifà la scelta."""
-        if hana.loader_for_other_pc(self._plan or {}, self._intel_on):
-            self._ask_intel()
+        """Prima di cancellare un disco: mai in silenzio senza i driver che questo computer può avere, né con il caricatore
+        preparato per un altro computer. Poi il Wi-Fi, se c'è nel caricatore, e il disco."""
+        plan, on = self._plan or {}, self._intel_on
+        other = hana.loader_for_other_pc(plan, on)
+        can = bool(plan) and not plan.get("clash") and not plan.get("needs_mb")
+        if not other and (on or not can):
+            self._ask_wifi_then_disk()
             return
         rete = self._intel_on.get("rete")
+        choices = [("senza", L("Installa senza driver", "Install without drivers"))]
+        if can:
+            choices.insert(0, ("driver", L("Metti prima i driver (consigliato)", "Add the drivers first (recommended)")))
+        parts = [(L("l'accelerazione grafica", "graphics acceleration"), not plan.get("without_intel")),
+                 (L("la rete", "networking"), plan.get("network")), (L("l'audio", "sound"), plan.get("audio"))]
+        missing = ", ".join(t for t, yes in parts if yes)
+        lines = [self._other_pc_text()] if other else [L(
+            f"[b]Nel caricatore non ci sono i driver di questo computer.[/b] Se installi adesso mancheranno: {missing}. Per "
+            "averli dopo bisogna installare di nuovo.",
+            f"[b]The loader does not have this computer's drivers.[/b] If you install now you will lack: {missing}. To have "
+            "them later you must install again.")]
+        refused = hana.intel_refused()
+        if refused and can:
+            lines.append(L("L'ultima volta non sono stati aggiunti: ", "Last time they were not added: ") + escape(refused))
+        if can:
+            lines.append(L("I driver sono già sulla chiavetta: ci vogliono pochi minuti, senza Internet.",
+                           "The drivers are already on the stick: it takes a few minutes, without the Internet.")
+                         if self._intel_ready else
+                         L("I driver non sono pronti sulla chiavetta: si scaricano da Apple (serve Internet).",
+                           "The drivers are not ready on the stick: they are downloaded from Apple (Internet needed)."))
+        elif other:
+            lines.append(L("«Installa senza driver» rimette prima il caricatore di base.",
+                           "\"Install without drivers\" first restores the basic loader."))
+
+        def chosen(key: str) -> None:
+            if key == "driver":
+                self._ask_intel()
+            elif key == "senza":
+                if on:                      # i driver di un altro computer: si tolgono, non si installano
+                    ok, why = hana.remove_intel()
+                    if not ok:
+                        self._say("warn", why)
+                        return
+                    self._intel_on = {}
+                self._ask_wifi_then_disk()
+        self.app.push_screen(ChoiceModal(L("Installare macOS 27 senza i driver?", "Install macOS 27 without the drivers?"),
+                                         choices, "\n".join(lines), current=choices[0][0]), chosen)
+
+    def _ask_wifi_then_disk(self) -> None:
+        """Se nel caricatore c'è il Wi-Fi, prima la rete a cui si collegherà macOS 27; poi il disco."""
         if rete not in hana.WIFI_NETWORKS:
             self._ask_disk()
             return
@@ -1781,6 +1824,7 @@ class AnathemaScreen(StepScreen):
 
         def type_name(d: dict) -> None:
             self.app.push_screen(TypeModal(
+            identity = hana.disk_identity(d)     # il disco mostrato: lo script lo ricontrolla subito prima di scrivere
                 L(f"Cancellare {d['dev']}?", f"Erase {d['dev']}?"),
                 (lost(d) + "\n" if lost(d) else "") +
                 L(f"Tutto il contenuto di {d['dev']} verrà cancellato. Per confermare scrivi il suo nome: {d['name']}",
@@ -1824,7 +1868,6 @@ class AnathemaScreen(StepScreen):
         self.refresh_state(light=True)
 
     @work(thread=True, exclusive=True, group="hana-do")
-            identity = hana.disk_identity(d)     # il disco mostrato: lo script lo ricontrolla subito prima di scrivere
     def _close(self) -> None:
         hana.close_area()
         self.refresh_state()
