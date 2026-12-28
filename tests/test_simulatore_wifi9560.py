@@ -31,6 +31,7 @@ class Wifi9560(unittest.TestCase):
     def test_fake_card_and_network(self):
         line = next(ln for ln in self.wf.splitlines() if '[ "$WIFI_SCHEDA" = 9560 ] && NET=' in ln)
         self.assertIn("-device iwl-9560,netdev=wan,addr=04.0", line)
+        self.assertIn(",lar=on", line, "LAR like the real cards: itlwm needs a full MCC answer")
         self.assertIn("-device e1000e,netdev=n0,addr=03.0", line, "the I219-V stand-in: wifi keeps M27_NET=1")
         self.assertIn("file=/work/wifi.pcap", line)
         self.assertIn("-d guest_errors", line)

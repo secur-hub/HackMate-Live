@@ -606,8 +606,10 @@ jobs:
           # wifi9560 (F27b, NUC8): la 9560 finta sul bus principale come la CNVi vera (00:04.0 qui: a 14.3 senza la funzione
           # 0 nessuno la vedrebbe), con il suo traffico a parte (wifi.pcap) e i messaggi del modello (debug=on: firmware,
           # scansione, associazione, chiavi; «BAD:» con -d guest_errors quando il driver fa una cosa che la scheda rifiuta);
-          # più la 82574L finta per la I219-V, che HML_RETE=wifi guida con M27_NET=1
-          [ "$WIFI_SCHEDA" = 9560 ] && NET="-netdev user,id=n0 -device e1000e,netdev=n0,addr=03.0 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap -netdev user,id=wan -device iwl-9560,netdev=wan,addr=04.0,id=wifi,debug=on -object filter-dump,id=f1,netdev=wan,file=/work/wifi.pcap -d guest_errors,unimp"
+          # più la 82574L finta per la I219-V, che HML_RETE=wifi guida con M27_NET=1. lar=on come le schede vere (dalla 8000 in
+          # poi il paese lo sceglie il firmware): senza, il modello risponde a MCC_UPDATE solo con lo stato e itlwm si ferma
+          # («could not init LAR», prova 52202422532)
+          [ "$WIFI_SCHEDA" = 9560 ] && NET="-netdev user,id=n0 -device e1000e,netdev=n0,addr=03.0 -object filter-dump,id=f0,netdev=n0,file=/work/rete.pcap -netdev user,id=wan -device iwl-9560,netdev=wan,addr=04.0,id=wifi,debug=on,lar=on -object filter-dump,id=f1,netdev=wan,file=/work/wifi.pcap -d guest_errors,unimp"
           echo "rete: ${NET}"
           # con metal=si-iop: dopo un panic non si aspetta la fine del tempo; se è arrivato prima della diagnosi dello schermo
           # (una prova su 22, 51406216828: il driver Intel all'avvio) macOS si riaccende, al massimo due volte
@@ -744,7 +746,8 @@ jobs:
               | sed -E 's/^iwl-9000: \[[0-9.]+\] //' | awk '!s[$0]++' | cut -c1-200 | head -80 || true
             echo "== Wi-Fi $WIFI_SCHEDA finta: comandi del driver e risposte, in ordine (senza interruzioni e code)"
             grep -a "iwl-9000" igd.log | grep -avE "\] (int 0x|rxq [0-9]+ widx|rxq [0-9]+: rb vid|(hw|fh) cause)" \
-              | sed -E 's/^iwl-9000: \[([0-9.]+)\] /[\1] /' | cut -c1-220 | head -250 || true
+              | grep -avE "NVM section 3 offset 0: 2048|^iwl-9000: \[[0-9.]+\]   0000030000000008" \
+              | sed -E 's/^iwl-9000: \[([0-9.]+)\] /[\1] /' | cut -c1-200 | head -900 || true
             echo "== Wi-Fi $WIFI_SCHEDA finta: pacchetti dati del client (dopo l'associazione)"
             echo "verso il client: $(grep -ac 'packet to the client' igd.log || true); dal client: $(grep -ac 'packet from the client' igd.log || true)"
             if [ -f wifi.pcap ]; then

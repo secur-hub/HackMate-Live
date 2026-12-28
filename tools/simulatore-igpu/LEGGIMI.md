@@ -172,3 +172,6 @@ dell'interfaccia il modello manda i risultati della calibrazione insieme alla ri
 aspettarli solo dopo, aspetta 2 secondi e spegne la scheda. Il firmware vero calibra per un po'. `iwl-9000-itlwm.patch`
 (applicato da `iwl-9000-itlwm.sh`, solo quando il Dockerfile di a39 riceve `HML_IWL_ITLWM=1`, cioè con
 `rete=wifi9560`) fa le due cose come il firmware vero: gruppo 0 uguale a LONG_GROUP, risultati 30 ms dopo.
+Terza prova (52202422532, 28/12, con le due correzioni): calibrazione INIT finita, immagine di lavoro caricata (paging,
+PHY DB, contesti PHY), poi itlwm si ferma a «could not init LAR (error 5)»: senza `lar=on` il modello risponde a
+MCC_UPDATE_CMD solo con lo stato. Le schede vere hanno il LAR acceso: `rete=wifi9560` ora mette `lar=on`.
