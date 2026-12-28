@@ -26,6 +26,10 @@ on:
         description: "Solo i test, senza simulatore"
         type: boolean
         default: false
+      un_avvio:
+        description: "Solo il primo avvio e la riparazione della EFI (F9), senza il secondo avvio"
+        type: boolean
+        default: false
       tentativo:
         description: "Lo usa la prova da sola quando la macchina non è Intel"
         type: string
@@ -55,10 +59,11 @@ jobs:
           sudo mkfs.vfat -F 32 "${L}p1" >/dev/null; sudo mkdir -p /mnt/e; sudo mount "${L}p1" /mnt/e; sudo mkdir -p /mnt/e/anathema /mnt/e/EFI/BOOT
           head -c 3000000 /dev/urandom | sudo tee /mnt/e/anathema/xkernel >/dev/null; echo "-v dart=0 boot-uuid=X" | sudo tee /mnt/e/anathema/xargs.txt >/dev/null; sudo umount /mnt/e
           sudo env PYTHONPATH="$PWD/rootfs-overlay/usr/local/lib/hackmate-live" python3 tools/ricerca-desktop/b85/efi-rovinata.py "$L"
+          sudo env PYTHONPATH="$PWD/rootfs-overlay/usr/local/lib/hackmate-live" python3 tools/ricerca-desktop/b85/efi-rovinata.py "$L" grande
           sudo losetup -d "$L"
       - name: Test mirati della guida e degli script
         run: |
-          cd tests && python3 -m unittest test_pc_b85 test_confronta_dischi test_hmlassist test_disco_intero test_usb_porte test_nuc8_wifi test_latitude_f24 test_hwprobe_audio_m27 test_hwprobe_igpu test_hwprobe_anathema \
+          cd tests && python3 -m unittest test_hmlefi test_pc_b85 test_confronta_dischi test_hmlassist test_disco_intero test_usb_porte test_nuc8_wifi test_latitude_f24 test_hwprobe_audio_m27 test_hwprobe_igpu test_hwprobe_anathema \
             test_hmlanathema.Candidates test_hmlanathema.Build test_hmlanathema.FullStick test_hmlanathema.IntelDrivers test_hmlanathema.IntelScript \
             test_hmlanathema.Processors test_hmlanathema.ProcessorsOnTheDisk test_hmlanathema.Script 2>&1 | tail -40
           exit "${PIPESTATUS[0]}"
@@ -89,6 +94,7 @@ jobs:
       CHIAVETTA_DA: ${{ inputs.chiavetta_da }}
       MINUTI: ${{ inputs.minuti }}
       SMP: ${{ inputs.smp }}
+      UN_AVVIO: ${{ inputs.un_avvio }}
     steps:
       - name: Macchina giusta (Intel, per un Haswell simulato)
         env: { GH_TOKEN: "${{ github.token }}", TENTATIVO: "${{ inputs.tentativo }}" }
@@ -97,7 +103,7 @@ jobs:
           grep -q GenuineIntel /proc/cpuinfo && exit 0
           if [ "$TENTATIVO" -lt 8 ]; then
             gh workflow run prova-desktop-a34.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f chiavetta_da="$CHIAVETTA_DA" \
-              -f minuti="$MINUTI" -f smp="$SMP" -f tentativo=$((TENTATIVO + 1))
+              -f minuti="$MINUTI" -f smp="$SMP" -f un_avvio="$UN_AVVIO" -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina AMD: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else echo "::error::Troppe macchine sbagliate di fila."; fi
           exit 1
@@ -278,6 +284,7 @@ jobs:
           sudo env PYTHONPATH="$GITHUB_WORKSPACE/rootfs-overlay/usr/local/lib/hackmate-live" python3 "$GITHUB_WORKSPACE/tools/ricerca-desktop/b85/efi-rovinata.py" "$L"
           sudo losetup -d "$L"; sudo mcopy -n -i mac.raw@@20480 ::/anathema/xargs.txt - > xb; echo "argomenti: $(cat xb)"
           [ "$(sed 's/ cpus=1 / /' xb)" = "$(cat xa)" ] || { echo "::error::è cambiato altro negli argomenti"; exit 1; }
+          [ "$UN_AVVIO" != true ] || { echo "senza il secondo avvio, come chiesto"; exit 0; }
           avvia uno "$M2"
           sudo mdir -i mac.raw@@20480 ::/anathema | grep -iE 'xargs|boot' || true
           grep -aq 'HMLB85 CHIUSO' serial-uno.log || { echo "::error::il secondo avvio non è arrivato in fondo"; exit 1; }
