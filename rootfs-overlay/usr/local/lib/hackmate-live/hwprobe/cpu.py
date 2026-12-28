@@ -510,6 +510,8 @@ _MACOS27_TRIED = {
     ("intel", 6, 0x9E),     # Coffee Lake (i9-9900K), stepping 10 and later; before that it is Kaby Lake, never tried
     ("amd", 0x19, 0x50),    # Ryzen 5 5500
 }
+# The same, by name: the CPUID of this one (6, 0x8E, 10) is also that of many Kaby Lake R laptops, never tried.
+_MACOS27_TRIED_NAMES = ("i7-8560U",)    # a real NUC8, 4 cores and 8 threads: the screen lasted over 15 minutes
 
 
 def macos27_cpus(cpu: dict, virtual: bool = False) -> dict:
@@ -520,7 +522,8 @@ def macos27_cpus(cpu: dict, virtual: bool = False) -> dict:
     out = {"sockets": cpu.get("sockets") or 0, "cores": cpu.get("cores") or 0, "threads": cpu.get("threads") or 0,
            "default": "tutti", "try": True, "why": "old",
            "tried": (cpu.get("vendor"), cpu.get("family"), cpu.get("model")) in _MACOS27_TRIED
-           and not (cpu.get("model") == 0x9E and (cpu.get("stepping") or 0) < 10)}
+           and not (cpu.get("model") == 0x9E and (cpu.get("stepping") or 0) < 10)
+           or any(n in (cpu.get("name") or "") for n in _MACOS27_TRIED_NAMES)}
     if out["threads"] == 1:
         out["why"] = "one"
     elif virtual or flags.get("hypervisor"):

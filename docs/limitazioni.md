@@ -327,11 +327,15 @@ non lo sostituisce e non lo modifica.
   volta su due. Dalla 1.13 la guida propone di installare con tutti i
   processori; su un disco già installato c'è il pulsante «Processori» → «Prova
   con tutti i processori» (una sola partenza; se va bene la si rende fissa).
-- **Tutti i processori: provati su pochi computer.** Su un PC vero, finora, solo
-  su un fisso con un i5-6600; gli autori di Anathema ci arrivano su altri Intel e
+- **Tutti i processori: provati su pochi computer.** Su un PC vero, finora, su
+  un fisso con un i5-6600 e su un NUC8 con un i7-8560U, dove lo schermo ha retto
+  oltre 15 minuti (rete e audio lì non sono ancora confermati). Gli autori di Anathema ci arrivano su altri Intel e
   su un Ryzen. Su un computer mai provato macOS 27 può bloccarsi, restare con lo
   schermo nero o riavviarsi: si torna a un processore con F9 → «macOS 27 non
   parte? Torna a un processore». Se il problema era un altro, non basta.
+- **Un solo processore serve per far partire macOS, non per usarlo a lungo.** Su
+  quel NUC8, con un processore solo, la scrivania era molto lenta e lo schermo è
+  caduto dopo circa 10 minuti.
 - **Partizione di avvio (EFI) rovinata: si ripara solo se è certo com'era.** La
   copia di prima va sulla chiavetta completa (cartella `copie-efi`): senza quella
   chiavetta collegata, o senza posto, non si ripara. Se il posto è poco la copia

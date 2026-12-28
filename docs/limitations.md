@@ -318,11 +318,15 @@ it neither replaces nor modifies it.
   simulator. From 1.13 the guide proposes installing with all the processors; on
   a disk already installed there is the "Processors" button → "Try with all the
   processors" (one start only; if it goes well, make it permanent).
-- **All the processors: tried on few computers.** On a real PC, so far, only on a
-  desktop with an i5-6600; Anathema's authors get there on other Intel PCs and on
+- **All the processors: tried on few computers.** On a real PC, so far, on a
+  desktop with an i5-6600 and on a NUC8 with an i7-8560U, where the screen lasted
+  over 15 minutes (network and sound there are not confirmed yet). Anathema's authors get there on other Intel PCs and on
   a Ryzen. On a computer never tried macOS 27 may hang, stay with a black screen
   or restart: go back to one processor with F9 → "macOS 27 does not start? Go
   back to one processor". If the problem was something else, that is not enough.
+- **One processor is for getting macOS to start, not for using it at length.** On
+  that NUC8, with a single processor, the desktop was very slow and the screen went
+  down after about 10 minutes.
 - **Damaged boot partition (EFI): repaired only if it is certain how it was.** The
   copy of the state before goes on the complete stick (`copie-efi` folder):
   without that stick connected, or without room, nothing is repaired. With little

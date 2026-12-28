@@ -372,6 +372,18 @@ class Processors(Report):
                 self.assertEqual((rep["cpus"]["tried"], rep["cpus"]["try"]), (tried, True))
                 self.assertEqual("mai provato su questo modello" in an.render_text(rep), not tried)
 
+    def test_seen_on_a_real_nuc8_goes_by_the_name(self):
+        flags = {"constant_tsc": True, "nonstop_tsc": True}
+        facts = {"vendor": "intel", "class": "client", "family": 6, "model": 0x8E, "stepping": 10, "flags": flags,
+                 "candidates": [{"generation": 8}], "sockets": 1, "cores": 4, "threads": 8}
+        for name, tried in (("Intel(R) Core(TM) i7-8560U CPU @ 2.70GHz", True),
+                            ("Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz", False)):       # same CPUID, another processor
+            with self.subTest(name=name):
+                got = hcpu.macos27_cpus(dict(facts, name=name))
+                self.assertEqual((got["default"], got["try"], got["tried"]), ("tutti", True, tried))
+                self.assertEqual("mai provato su questo modello" in hcpu.macos27_cpus_line(got), not tried)
+        self.assertFalse(hcpu.macos27_cpus(dict(facts, name="i7-8560U"), virtual=True)["tried"])
+
     def test_unknown_flags_do_not_block_and_english(self):
         facts = {"vendor": "intel", "class": "client", "candidates": [{"generation": 6}], "cores": 4, "threads": 4,
                  "sockets": 1, "flags": {}}
