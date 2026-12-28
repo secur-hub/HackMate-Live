@@ -21,19 +21,20 @@ jobs:
       fail-fast: false
       matrix:     # mac: quali winemac.so (vedi utente.sh); tipi e scene: vedi disegno.cpp; numero di casi dopo i due punti
         include:
-          - { nome: eventi, piano: "r4:gl:misura:50 r4:glr:misura:20 r4:glr:misuradopo:10 r4:d3d11:massimizza:16 r4:d2d:minimizza:8 r4:gl:massimizza:8 r4:d3d11:misura:12 50:gl:misura:20 r4:gl1:nascosta:6 r4:gl1:coperta:6", arco: x86_64 }
+          - { nome: eventi, piano: "r4:gl:misura:50 r4:glr:misura:20 r4:glr:misuradopo:10 r4:d3d11:massimizza:16 r4:d2d:minimizza:8 r4:gl:massimizza:8 r4:d3d11:misura:12 50:gl:misura:20 r9:gl:misura:30 r9:glr:misura:20 r9:gl:misuraP:20 r9:glr:misuraP:20 r9:gl:massimizzaP:12 r9:d3d11:massimizzaP:12 r9:d3d11:massimizza:12 r9:d2d:minimizzaP:8 r4:gl1:nascosta:6 r4:gl1:coperta:6", arco: x86_64 }
           - { nome: paint-50, mac: "50", tipi: "gl glr d3d11 d3d9 d2d", scene: "misuraP:50 massimizzaP:30 nascostaP:20 minimizzaP:20 figliaP:20", arco: x86_64 }
           - { nome: paint-r4, mac: "r4", tipi: "gl glr d3d11 d3d9 d2d", scene: "misuraP:50 massimizzaP:30 nascostaP:20 minimizzaP:20 figliaP:20", arco: x86_64 }
+          - { nome: paint-r9, mac: "r9", tipi: "gl glr d3d11 d3d9 d2d", scene: "misuraP:50 massimizzaP:30 nascostaP:20 minimizzaP:20 figliaP:20", arco: x86_64 }
           - { nome: paint-originale, mac: "o", tipi: "gl glr d3d11 d3d9 d2d", scene: "misuraP:50 massimizzaP:30 nascostaP:20 minimizzaP:20 figliaP:20", arco: x86_64 }
           - { nome: intermedio, mac: "50e r4e", tipi: "gl glr gl1 d3d11 d3d9", scene: "misuraP:24 massimizzaP:14 nascostaP:10 misura:16 massimizza:8", arco: x86_64 }
-          - { nome: velocita, mac: "50 50e r4 r4e", tipi: "gl glr gl1 d3d11 d3d9", scene: "veloce:1 continuo:4", arco: x86_64 }
+          - { nome: velocita, mac: "50 50e r9", tipi: "gl glr gl1 d3d11 d3d9", scene: "veloce:1 continuo:4", arco: x86_64 }
           - { nome: d3d-r4w, mac: "r4w", tipi: "d3d11 d3d11c d3d9 d2d", arco: x86_64 }
-          - { nome: r4-32bit, mac: "r4", tipi: "gl glr d3d11 d3d9", arco: x86 }
+          - { nome: r9-32bit, mac: "r9", tipi: "gl glr d3d11 d3d9", arco: x86 }
           - { nome: 50-32bit, mac: "50", tipi: "gl d3d11 d3d9", arco: x86 }
-          - { nome: rimedi-d3d, mac: "r3 r5 r8", tipi: "d3d11 d3d11c", scene: "misura:30 misuradopo:15 massimizza:20 minimizza:10 figlia:10", arco: x86_64 }
-          - { nome: rimedi-gl, mac: "r3 r5 r8", tipi: "gl glr", scene: "misura:30 misuradopo:15 massimizza:20 minimizza:10 figlia:10", arco: x86_64 }
-          - { nome: ritaglio, mac: "o r4 r5 r8", tipi: "glf d3d11s", scene: "misura:24 figlia:8 massimizza:8", arco: x86_64 }
-          - { nome: una-superficie, mac: "o r8", tipi: "gl1", arco: x86_64 }
+          - { nome: d3d-r9, mac: "r9", tipi: "d3d11 d3d11c d3d9 d2d", arco: x86_64 }
+          - { nome: gl-r9, mac: "r9", tipi: "gl glr gl1 glf", arco: x86_64 }
+          - { nome: ritaglio, mac: "o r4 r9", tipi: "glf d3d11s", scene: "misura:24 figlia:8 massimizza:8", arco: x86_64 }
+          - { nome: una-superficie, mac: "o", tipi: "gl1", arco: x86_64 }
     runs-on: ubuntu-24.04
     timeout-minutes: 200
     env:
@@ -42,7 +43,7 @@ jobs:
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
       MINUTI: "135"
       NOSTRI_DA: "52310300464"     # winemac originale e opengl-processore.dylib
-      SPIA_REV: 0eb9b29             # tools/wine-finestre/spia.c con i rimedi fino all'8
+      SPIA_REV: 3e777b6             # tools/wine-finestre/spia.c con i rimedi fino al 9
       WINED3D_DA: "52387506780"     # wined3d.dll prima e dopo la correzione, ramo prova/disegno-wined3d
       MOTORE_DA: "52332049149"     # il motore di tools/office-patch con winemac-50.so (patch 48, 49 e 50)
     steps:
@@ -170,7 +171,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Programmi e motore
-        env: { GH_TOKEN: "${{ github.token }}", SPIA_REV: 0eb9b29 }
+        env: { GH_TOKEN: "${{ github.token }}", SPIA_REV: 3e777b6 }
         run: |
           mkdir -p w/registri; T=$PWD/tools
           for i in 1 2 3; do gh run download 52310300464 -R "$GITHUB_REPOSITORY" -n finestre-m27 -D a && gh run download 52332049149 -R "$GITHUB_REPOSITORY" -n patch-m27 -D b && gh run download 52387506780 -R "$GITHUB_REPOSITORY" -n disegno-wined3d -D c && break; rm -rf a b c; sleep 15; done
@@ -180,7 +181,7 @@ jobs:
           zig/bin/python -m ziglang cc -target x86_64-macos.13.0 -O1 -dynamiclib -o w/spia.dylib spia.c
           zig/bin/python -m ziglang c++ -target x86_64-windows-gnu -std=c++17 -O1 -o w/disegno-x86_64.exe $T/disegno-prove/disegno.cpp -ld3d9 -ld3d11 -ldxgi -ld2d1 -lopengl32 -lgdi32 -luser32 -luuid -ldxguid
           cp $T/disegno-prove/m27/utente.sh w/; echo x86_64 > w/arco.txt; echo '-1 x' > w/risposta
-          for s in gdi:misura:6 d3d11:misura:24 d3d11:misuradopo:10 d3d11:massimizza:10 d3d11:minimizza:6 gl:misura:24 gl:massimizza:10 glr:misura:16 gl1:misura:12 gl1:nascosta:8 gl1:coperta:8 gl:misuraP:16 glr:misuraP:16 d3d11:misuraP:16 d3d11:massimizzaP:8 gl:massimizzaP:8 d3d11s:misura:12 d3d9s:misura:12 glf:misura:12 d2d:misura:12; do IFS=: read t c n <<< "$s"; for m in o r4; do echo "$m $t $c $n"; done; done > w/piano.txt; wc -l w/piano.txt
+          for s in gdi:misura:6 d3d11:misura:24 d3d11:misuradopo:10 d3d11:massimizza:10 d3d11:minimizza:6 gl:misura:24 gl:massimizza:10 glr:misura:16 gl1:misura:12 gl1:nascosta:8 gl1:coperta:8 gl:misuraP:16 glr:misuraP:16 d3d11:misuraP:16 d3d11:massimizzaP:8 gl:massimizzaP:8 d3d11s:misura:12 d3d9s:misura:12 glf:misura:12 d2d:misura:12; do IFS=: read t c n <<< "$s"; for m in o r9; do echo "$m $t $c $n"; done; done > w/piano.txt; wc -l w/piano.txt
       - name: Che cosa si vede sullo schermo di macOS 15
         run: |
           sw_vers; W=$PWD/w; mkdir foto; : > serie.txt
