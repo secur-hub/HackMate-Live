@@ -32,7 +32,7 @@ on:
         type: string
         default: ""
       pezzi_mb:
-        description: "Divide l'archivio in pezzi di tanti MB (.001, .002...: 7-Zip apre il primo e li unisce). Google interrompe i file grandi: così, rilanciando, si riprende dai pezzi che mancano. Vuoto = file intero"
+        description: "Divide l'archivio in pezzi di tanti MB (.001, .002...: 7-Zip apre il primo e li unisce). Vuoto = file intero, che riprende da solo se Google lo interrompe"
         type: string
         default: ""
 
@@ -45,6 +45,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
+      - uses: actions/checkout@v4
       - name: Controllo del permesso
         env:
           TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN_PC || secrets.RCLONE_DRIVE_TOKEN }}
@@ -132,12 +133,27 @@ jobs:
         env:
           TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN_PC || secrets.RCLONE_DRIVE_TOKEN }}
           CARTELLA: ${{ github.event.inputs.cartella }}
+          COSA: ${{ github.event.inputs.cosa }}
+          PEZZI_MB: ${{ github.event.inputs.pezzi_mb }}
         run: |
           # configurazione solo in memoria (variabili d'ambiente), niente file con il permesso sul disco
           export RCLONE_CONFIG_DRIVE_TYPE=drive RCLONE_CONFIG_DRIVE_SCOPE=drive RCLONE_CONFIG_DRIVE_TOKEN="$TOKEN"
           # Google a volte risponde 429 («richieste automatiche») agli indirizzi dei centri dati: più tentativi, più lenti
           set -o pipefail
           # con --checksum i pezzi già in Drive e uguali si saltano; delle pagine di errore di Google resta una riga
+          if [ -z "$PEZZI_MB" ] && [ "$COSA" = chiavetta-completa ]; then
+            # file unico da 13 GB: rclone lo ricomincerebbe da capo a ogni interruzione, carica-drive.py riprende.
+            # rclone deve poter rinnovare il permesso: la configurazione sta in memoria (/dev/shm) e si cancella
+            unset RCLONE_CONFIG_DRIVE_TYPE RCLONE_CONFIG_DRIVE_SCOPE RCLONE_CONFIG_DRIVE_TOKEN
+            export RCLONE_CONFIG=/dev/shm/hackmate-rclone.conf
+            trap 'rm -f /dev/shm/hackmate-rclone.conf' EXIT
+            (umask 077; printf '[drive]\ntype = drive\nscope = drive\ntoken = %s\n' "$(printf '%s' "$TOKEN" | tr -d '\r\n')" > "$RCLONE_CONFIG")
+            unset TOKEN
+            set -- "$RUNNER_TEMP"/copia/*
+            [ $# -eq 1 ] || { echo "::error::Mi aspettavo un file solo."; exit 1; }
+            python3 tools/carica-drive.py "$1" "$CARTELLA" "$(basename "$1")"
+            exit
+          fi
           rclone copy "$RUNNER_TEMP/copia" "drive:$CARTELLA" --checksum --drive-chunk-size 64M --transfers 1 --tpslimit 2 \
             --retries 12 --retries-sleep 90s --low-level-retries 30 --stats 60s --stats-one-line -v 2>&1 \
             | sed -u -E 's/ with body:.*/ (pagina di errore di Google)/' \
