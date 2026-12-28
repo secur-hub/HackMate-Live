@@ -1,6 +1,6 @@
 #!/bin/bash
 # Un solo motore Wine 11.23: Arrack, velocità, finestre di altri processi, Office. Compila solo i pezzi che cambiano e li
-# mette sopra il Wine di Gcenx; accanto mette DXMT (giochi) e il Direct3D di Wine (Office).
+# mette sopra il Wine di Gcenx; accanto ci sono DXMT (giochi) e il Direct3D di Wine (Office).
 #   compila.sh CARTELLA_ARRACK PEZZI_ALTRI DXMT_CORRETTO USCITA      (Mac Intel; prima serve bin/fetch-components)
 set -euo pipefail
 qui=$(cd "$(dirname "$0")" && pwd); arrack=$(cd "$1" && pwd); altri=$(cd "$2" && pwd); dxmt=$(cd "$3" && pwd); mkdir -p "$4"; uscita=$(cd "$4" && pwd)
