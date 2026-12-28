@@ -125,7 +125,7 @@ jobs:
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
       MINUTI: "110"
       NOSTRI_DA: "52310300464"
-      MOTORE_DA: "52332049149"     # il motore di tools/office-patch, con le sue DLL e la winemac.so con le patch 48, 49 e 50
+      MOTORE_DA: "52332049149"     # il motore di tools/office-patch, con le sue DLL e le winemac-48, -49 e -50.so
       SENZA_MAC: ${{ contains(github.event.head_commit.message, 'senza Mac') }}
     steps:
       - uses: actions/checkout@v4
@@ -200,7 +200,7 @@ jobs:
           if [ "$SENZA_MAC" = true ]; then
             cd /work; for i in 1 2 3 4 5; do gh run download "$NOSTRI_DA" -R "$GITHUB_REPOSITORY" -n finestre-m27 -D a && gh run download "$MOTORE_DA" -R "$GITHUB_REPOSITORY" -n patch-m27 -D b && break; rm -rf a b; sleep 20; done
             mkdir q pezzi; tar xzf a/finestre-m27.tar.gz -C q; tar xzf b/patch-m27.tar.gz -C pezzi; rm -rf q/motore q/motore-pfx; mv pezzi/motore q/
-            U=lib/wine/x86_64-unix; cp q/motore/$U/winemac.so q/winemac-48.so; cmp -s q/winemac-48.so q/winemac-attuale.so && exit 1; ls q q/motore; sha256sum q/*.so
+            U=lib/wine/x86_64-unix; cp pezzi/winemac-{48,49,50}.so q/; [ "$(sha256sum q/winemac-*.so | cut -d' ' -f1 | sort -u | wc -l)" = 5 ]; ls q q/motore; sha256sum q/*.so
             cp "$GITHUB_WORKSPACE"/tools/wine-finestre/m27/{utente.sh,giro.txt,rimedio.txt} q/; mkdir pacco; tar czf pacco/finestre-m27.tar.gz --owner=0 --group=0 -C q .; rm -rf a b q pezzi
           fi
           [ -f /work/pacco/finestre-m27.tar.gz ] || for i in $(seq 90); do
