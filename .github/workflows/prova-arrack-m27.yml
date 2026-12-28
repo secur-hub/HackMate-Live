@@ -131,7 +131,7 @@ jobs:
           ( while sleep 10; do
               echo "screendump /work/s.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; sleep 1
               [ -s s.ppm ] && echo "$(( $(date +%s) - t0 )) s: $(sudo python3 -I "$GITHUB_WORKSPACE/tools/arrack-m27/schermo.py" s.ppm 2>/dev/null)"
-              if sudo grep -aq 'HMLWINE fine' serial.log; then sleep 15; echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; fi
+              if sudo grep -aq 'HMLWINE CHIUSO' serial.log; then sleep 15; echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; fi
             done ) > schermo.log 2>&1 & g=$!
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
             apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null; cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
@@ -159,7 +159,7 @@ jobs:
           cp serial.log qemu.log schermo.log rapporto/ 2>/dev/null || true
           { echo '```'; grep -a 'HMLWINE ESITO' serial.log | tr -d '\r'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           n=$(grep -ac 'HMLWINE ESITO .*RIUSCITA' serial.log || true); echo "prove riuscite: $n"
-          grep -aq 'HMLWINE fine' serial.log || { echo "::error::le prove non sono arrivate alla fine"; exit 1; }
+          grep -aq 'HMLWINE CHIUSO' serial.log || { echo "::error::le prove non sono arrivate alla fine"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: registri-arrack-m27, path: /work/rapporto/, retention-days: 14, if-no-files-found: ignore }

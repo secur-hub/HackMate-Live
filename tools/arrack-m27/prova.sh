@@ -19,12 +19,12 @@ for n in 1 2 3 4 5 6; do
   done
   sleep 10
 done
-[ -n "$D" ] || { d "ERRORE: il disco con Wine non si vede"; ls /dev/disk* | p dischi; d fine; exit 1; }
+[ -n "$D" ] || { d "ERRORE: il disco con Wine non si vede"; ls /dev/disk* | p dischi; d CHIUSO; exit 1; }
 d "pacchetto su $D, $B byte"
 mkdir -p "$W"; t0=$(date +%s)
 dd if="$D" bs=1048576 skip=2 count=$(( (B + 1048575) / 1048576 )) 2>/dev/null | tar xzf - -C "$W" 2>&1 | tail -3 | p tar
 d "aperto in $(( $(date +%s) - t0 )) s, $(du -sm "$W" | cut -f1) MB"
-U=$(id -un 501 2>/dev/null); [ -n "$U" ] || { d "ERRORE: manca l'utente 501"; d fine; exit 1; }
+U=$(id -un 501 2>/dev/null); [ -n "$U" ] || { d "ERRORE: manca l'utente 501"; d CHIUSO; exit 1; }
 chown -R 501 "$W"; mkdir -p "$W/registri"; chown 501 "$W/registri"
 come() { launchctl asuser 501 sudo -u "$U" -H /bin/sh "$W/utente.sh" "$1" 2>&1; }
 come testo
@@ -41,4 +41,4 @@ for f in $(ls -t /Users/"$U"/Library/Logs/DiagnosticReports/*wine* /Library/Logs
   grep -E '"(type|signal|subtype|indicator|namespace)"|"symbol"' "$f" | head -25 | p arresto
 done
 tar czf "$W/registri.tgz" -C "$W" registri 2>/dev/null; dd if="$W/registri.tgz" of="$D" bs=1048576 seek=3072 conv=sync 2>/dev/null; sync
-d "fine $(date -u +%H:%M:%S)"
+d "CHIUSO $(date -u +%H:%M:%S)"
