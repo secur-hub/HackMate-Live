@@ -811,12 +811,14 @@ i tuoi documenti; cancellazioni, password e licenze restano alla tua tastiera.
 Con quello chi ti assiste può eseguire **qualsiasi comando** come amministratore:
 copiare i tuoi file, cambiare impostazioni, cancellare dischi. Accettalo solo se ti
 fidi di quella persona e hai una copia dei tuoi dati. Un riquadro ti mostra ogni
-comando con la risposta; per quelli riconosciuti come pericolosi la guida chiede
-ancora. Si spegne con «Togli il controllo completo», con F10, a fine collegamento e
-quando si apre un altro passo.
+comando con la risposta; per quelli lunghi o riconosciuti come pericolosi la guida
+chiede ancora. Si spegne con «Togli il controllo completo», con F10, a fine
+collegamento e quando si apre un altro passo. Un comando eseguito come amministratore
+può però resistere: **da quando hai acceso il controllo completo, l'unica
+interruzione sicura è spegnere il computer o staccare la rete.**
 
 Numeri di serie, indirizzi di rete, nome del Wi-Fi e password vengono tolti dai testi
-prima di spedire; i file copiati con il controllo completo partono invece come sono. **F10** interrompe subito; allo spegnimento non resta nulla.
+prima di spedire; i file copiati con il controllo completo partono invece come sono. **F10** interrompe il collegamento; allo spegnimento non resta nulla.
 
 ## Tasti utili
 

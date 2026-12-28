@@ -287,7 +287,8 @@ class GuideFlow(unittest.TestCase):
 
     def test_assisted_mode_asks_every_time(self):
         guide = self.guide
-        answers = self._assist(fase="chiede", ospite={"cid": "c1", "nome": "Peppe [x]"})
+        mark = guide.hassist.impronta
+        answers = self._assist(fase="chiede", ospite={"cid": "c1", "nome": "Peppe [x]", "rid": "r1"})
 
         async def go():
             app = guide.Guide()
@@ -297,41 +298,42 @@ class GuideFlow(unittest.TestCase):
                 self.assertIn("Peppe [x]", self._texts(app.screen))
                 await pilot.press("enter")                  # il fuoco è sul no
                 await pilot.pause(1.3)
-                self.assertEqual(answers.pop(), {"tipo": "accesso", "ok": False, "cid": "c1"})
+                self.assertEqual(answers.pop(), {"tipo": "accesso", "ok": False, "rid": "r1", "impronta": mark("r1", "c1", "Peppe [x]")})
                 self.assertNotIsInstance(app.screen, guide.ConfirmModal)    # la stessa domanda non torna
-                self.assist.update(ospite={"cid": "c2", "nome": "Peppe"})
+                self.assist.update(ospite={"cid": "c2", "nome": "Peppe", "rid": "r2"})
                 await pilot.pause(1.3)
                 await pilot.press("right", "enter")
-                self.assertEqual(answers.pop(), {"tipo": "accesso", "ok": True, "cid": "c2"})
-                self.assist.update(fase="collegato", chi="Peppe", ospite={}, richiesta={"id": "1", "passo": "vai-pronti"})
+                self.assertEqual(answers.pop(), {"tipo": "accesso", "ok": True, "rid": "r2", "impronta": mark("r2", "c2", "Peppe")})
+                self.assist.update(fase="collegato", chi="Peppe", ospite={}, richiesta={"id": "x", "rid": "1", "passo": "vai-pronti"})
                 await pilot.pause(1.3)
                 await pilot.press("enter")                  # sì, ma senza chiavetta scelta non si può
                 await pilot.pause(0.2)
                 self.assertFalse(answers.pop()["ok"])
                 self.assertIsInstance(app.screen, guide.WelcomeScreen)
-                self.assist.update(richiesta={"id": "2", "passo": "vai-internet"})
+                self.assist.update(richiesta={"id": "x", "rid": "2", "passo": "vai-internet"})
                 await pilot.pause(1.3)
                 await pilot.press("enter")
                 await pilot.pause(0.5)
-                self.assertEqual(answers.pop(), {"tipo": "passo", "ok": True, "id": "2"})
+                self.assertEqual(answers.pop(), {"tipo": "passo", "ok": True, "rid": "2", "impronta": mark("2", "vai-internet", "")})
                 self.assertIsInstance(app.screen, guide.NetScreen)
-                self.assist.update(richiesta={"id": "3", "passo": "hackmate"})
+                self.assist.update(richiesta={"id": "x", "rid": "3", "passo": "hackmate"})
                 await pilot.pause(1.3)
                 await pilot.press("escape")                 # Esc = no
                 await pilot.pause(0.2)
                 self.assertFalse(answers.pop()["ok"])
-                self.assist.update(richiesta={"id": "4", "passo": "hackmate"})
+                self.assist.update(richiesta={"id": "x", "rid": "4", "passo": "hackmate"})
                 await pilot.pause(1.3)
                 await pilot.press("enter")
                 await pilot.pause(0.3)
             return app.return_value
 
         self.assertEqual(self._run(go()), guide.EXIT_HACKMATE)
-        self.assertEqual(answers.pop(), {"tipo": "passo", "ok": True, "id": "4"})
+        self.assertEqual(answers.pop(), {"tipo": "passo", "ok": True, "rid": "4", "impronta": mark("4", "hackmate", "")})
 
     def test_full_control_is_a_separate_yes_and_always_visible(self):
         guide = self.guide
-        answers = self._assist(fase="collegato", chi="Peppe", richiesta={"id": "1", "passo": "comandi"})
+        mark = guide.hassist.impronta
+        answers = self._assist(fase="collegato", chi="Peppe", richiesta={"id": "x", "rid": "1", "passo": "comandi"})
         shown = []
         guide.hassist.mostra = lambda: shown.append(1)
         guide.hassist.ferma = lambda: setattr(self, "assist", {})
@@ -339,21 +341,25 @@ class GuideFlow(unittest.TestCase):
         async def go():
             for size in ((80, 25), (110, 37)):
                 app = guide.Guide()
-                self.assist.update(richiesta={"id": f"a{size[0]}", "passo": "comandi"}, comandi={})
+                self.assist.update(richiesta={"id": "x", "rid": f"a{size[0]}", "passo": "comandi"}, comandi={})
                 async with app.run_test(size=size) as pilot:
                     await pilot.pause(1.5)
                     self.assertIsInstance(app.screen, guide.TypeModal)
                     self.assertIn("qualsiasi comando", self._texts(app.screen))
+                    self.assertIn("l'unica interruzione sicura è spegnere il computer o staccare la rete", self._texts(app.screen))
+                    self.assertNotIn("interrompe tutto", self._texts(app.screen))
                     for button in app.screen.query("Button"):       # si deve vedere tutto anche a 80x25
                         self.assertTrue(app.screen.region.contains_region(button.region), (size, button.region))
                     await pilot.press("enter")                      # senza la parola è un no
                     await pilot.pause(0.2)
-                    self.assertEqual(answers.pop(), {"tipo": "passo", "ok": False, "id": f"a{size[0]}"})
-                    self.assist.update(richiesta={"id": f"b{size[0]}", "passo": "comandi"})
+                    self.assertEqual(answers.pop(), {"tipo": "passo", "ok": False, "rid": f"a{size[0]}",
+                                                     "impronta": mark(f"a{size[0]}", "comandi", "")})
+                    self.assist.update(richiesta={"id": "x", "rid": f"b{size[0]}", "passo": "comandi"})
                     await pilot.pause(1.3)
                     await pilot.press(*"ACCETTO", "enter")
                     await pilot.pause(0.2)
-                    self.assertTrue(answers.pop()["ok"])
+                    self.assertEqual({k: v for k, v in answers.pop().items() if k in ("ok", "parola")},
+                                     {"ok": True, "parola": "ACCETTO"})
                     self.assertEqual(shown, [])
                     voce = {"n": 1, "ora": "10:00:00", "testo": "ls [b]x", "uscita": "uno\ndue [/x]", "esito": ""}
                     self.assist.update(richiesta={}, comandi={"attivo": True, "voci": [voce]})
@@ -366,16 +372,19 @@ class GuideFlow(unittest.TestCase):
                     await pilot.press("escape", "f9")               # non si nasconde
                     await pilot.pause(0.2)
                     self.assertIsInstance(app.screen, guide.AssistCommandsScreen)
-                    self.assist.update(richiesta={"id": f"c{size[0]}", "passo": "comando", "testo": "mkfs.vfat /dev/sdb1"})
+                    self.assist.update(richiesta={"id": "x", "rid": f"c{size[0]}", "passo": "comando", "testo": "mkfs.vfat /dev/sdb1"})
                     await pilot.pause(1.3)
-                    self.assertIsInstance(app.screen, guide.ConfirmModal)
+                    self.assertIsInstance(app.screen, guide.AssistCommandModal)
                     self.assertIn("mkfs.vfat /dev/sdb1", self._texts(app.screen))
+                    self.assertIn("1 riga, 19 caratteri", self._texts(app.screen))
+                    self.assertFalse(app.screen.query_one("#yes").disabled, "si vede tutto")
                     shown.clear()
                     await pilot.pause(1.2)
                     self.assertTrue(shown)                          # sotto la domanda il riquadro c'è ancora
                     await pilot.press("enter")                      # il fuoco è sul no
                     await pilot.pause(0.2)
-                    self.assertEqual(answers.pop(), {"tipo": "passo", "ok": False, "id": f"c{size[0]}"})
+                    self.assertEqual(answers.pop(), {"tipo": "passo", "ok": False, "rid": f"c{size[0]}",
+                                                     "impronta": mark(f"c{size[0]}", "comando", "mkfs.vfat /dev/sdb1")})
                     await pilot.press("enter")                      # Togli il controllo completo
                     await pilot.pause(0.2)
                     self.assertEqual(answers.pop(), {"tipo": "comandi-fine"})
@@ -389,10 +398,87 @@ class GuideFlow(unittest.TestCase):
                     await pilot.pause(1.5)
                     self.assertEqual(self.assist, {})
                     self.assertIsInstance(app.screen, guide.WelcomeScreen)
+                    self.assertIn("spegni il computer o stacca la rete", " ".join(n.message for n in app._notifications))
                 answers.clear(), shown.clear()
                 self._assist(fase="collegato", chi="Peppe").clear()
                 guide.hassist.mostra = lambda: shown.append(1)
                 guide.hassist.rispondi = lambda **c: answers.append(c)
+
+        self._run(go())
+
+    def test_a_long_command_must_be_seen_to_the_end(self):
+        guide = self.guide
+        text = "\n".join(["ls [b]x"] + [f"echo {i}" for i in range(28)] + ["rm -rf /mnt \\"])
+        voce = {"n": 1, "ora": "10:00:00", "testo": "a\nb", "uscita": "\n".join(f"riga {i}" for i in range(90)), "esito": "Finito"}
+
+        async def go():
+            for size in ((80, 25), (110, 37)):
+                answers = self._assist(fase="collegato", chi="Peppe", comandi={"attivo": True, "voci": [voce]})
+                guide.hassist.mostra = lambda: None
+                app = guide.Guide()
+                async with app.run_test(size=size) as pilot:
+                    await pilot.pause(2.5)
+                    self.assertIsInstance(app.screen, guide.AssistCommandsScreen)
+                    text_now = self._texts(app.screen)
+                    for part in ("$ (2 righe, 3 caratteri)\n  1  a\n  2  b", "│ riga 0", "↑ continua sopra"):
+                        self.assertIn(part, text_now)
+                    self.assist.update(richiesta={"id": "x", "rid": "r1", "passo": "comando", "testo": text})
+                    await pilot.pause(1.6)
+                    self.assertIsInstance(app.screen, guide.AssistCommandModal)
+                    shown = self._texts(app.screen)
+                    for part in ("30 righe", "↓ continua", "  1  ls [b]x", " 30  rm -rf /mnt \\"):
+                        self.assertIn(part, shown)
+                    for button in app.screen.query("Button"):
+                        self.assertTrue(app.screen.region.contains_region(button.region), (size, button.region))
+                    yes = app.screen.query_one("#yes")
+                    self.assertTrue(yes.disabled)
+                    await pilot.press("right", "enter")         # il fuoco resta sul no: «Esegui» è spento
+                    await pilot.pause(0.3)
+                    self.assertEqual([a["ok"] for a in answers], [False])
+                    self.assist.update(richiesta={"id": "x", "rid": "r2", "passo": "comando", "testo": text})
+                    await pilot.pause(1.6)
+                    await pilot.press(*["pagedown"] * 8)
+                    await pilot.pause(0.5)
+                    self.assertIn("Fine del comando", self._texts(app.screen))
+                    await pilot.press("right", "enter")
+                    await pilot.pause(0.3)
+                    self.assertEqual((answers[-1]["ok"], answers[-1]["rid"]), (True, "r2"))
+                    self.assertEqual(answers[-1]["impronta"], guide.hassist.impronta("r2", "comando", text))
+
+        self._run(go())
+
+    def test_a_question_leaves_the_screen_with_its_request(self):
+        """La richiesta scade, cambia o viene ritirata: la domanda si chiude da sola e non risponde per un'altra."""
+        guide = self.guide
+        answers = self._assist(fase="collegato", chi="Peppe", richiesta={"id": "1", "rid": "r1", "passo": "vai-internet"})
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(80, 25)) as pilot:
+                await pilot.pause(1.5)
+                self.assertIn("Apri il passo Internet", self._texts(app.screen))
+                self.assist.update(richiesta={})                                    # scaduta
+                await pilot.pause(1.3)
+                self.assertIsInstance(app.screen, guide.WelcomeScreen)
+                self.assist.update(richiesta={"id": "1", "rid": "r2", "passo": "vai-internet"})
+                await pilot.pause(1.3)
+                self.assist.update(richiesta={"id": "1", "rid": "r3", "passo": "comandi"})     # stesso id, altra cosa
+                await pilot.pause(2.3)
+                self.assertIsInstance(app.screen, guide.TypeModal)
+                self.assertIn("qualsiasi comando", self._texts(app.screen))
+                await pilot.press("escape")
+                await pilot.pause(0.2)
+                self.assertEqual([(a["rid"], a["ok"]) for a in answers], [("r3", False)])
+                self.assist.update(richiesta={"id": "1", "rid": "r4", "passo": "vai-internet"})
+                await pilot.pause(1.3)
+                self.assertIsInstance(app.screen, guide.ConfirmModal)
+                self.assist.update(richiesta={"id": "1", "rid": "r5", "passo": "riavvia"})
+                await pilot.press("enter")                          # prima che la domanda si chiuda: non vale
+                await pilot.pause(0.1)
+                self.assertEqual(len(answers), 1)
+                self.assertIsInstance(app.screen, guide.WelcomeScreen)
+                self.assist.clear()
+                await pilot.pause(1.2)
 
         self._run(go())
 

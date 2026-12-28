@@ -176,6 +176,9 @@ ModalScreen { align: center middle; background: #010409 70%; }
 #cmd-scroll { height: 1fr; background: #0d1117; padding: 0 1; }
 .textmode #cmd-box { border: solid #ffff55; background: #000000; }
 .textmode #cmd-scroll { background: #000000; }
+#cmd-more, #ask-more { height: 1; color: #d29922; }
+.dialog #ask-text { max-height: 24vh; background: #0d1117; padding: 0 1; }
+.textmode .dialog #ask-text { background: #000000; }
 #hana-agree { margin: 1 0 0 0; width: 40; }
 #hana-log { margin: 1 0 0 0; color: #8b949e; }
 #ana-box VerticalScroll { height: 1fr; max-height: 100%; }
@@ -484,6 +487,7 @@ class TypeModal(ModalScreen[bool]):
     def __init__(self, title: str, text: str, expected: str, yes: str) -> None:
         super().__init__()
         self._title, self._text, self._expected, self._yes = title, text, expected, yes
+        self.typed = ""         # quello che è stato scritto davvero
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
@@ -498,7 +502,8 @@ class TypeModal(ModalScreen[bool]):
         self.query_one("#typed", Input).focus()
 
     def _value_ok(self) -> bool:
-        return self.query_one("#typed", Input).value.strip() == self._expected
+        self.typed = self.query_one("#typed", Input).value.strip()
+        return self.typed == self._expected
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self.dismiss(self._value_ok())
@@ -4492,7 +4497,8 @@ class AssistScreen(StepScreen):
                 f"{b} Cancellare dischi, password e licenze restano a te, con questa tastiera. Solo se accetti",
                 "  il controllo completo, con una domanda a parte, può eseguire comandi da solo.",
                 f"{b} Numeri di serie, indirizzi di rete e nome del Wi-Fi vengono tolti prima di partire.",
-                f"{b} Con F10 interrompi in qualsiasi momento.",
+                f"{b} Con F10 interrompi in qualsiasi momento. Se hai acceso il controllo completo, l'unica interruzione",
+                "  sicura è spegnere il computer o staccare la rete.",
             ], [
                 "Use it only with someone you know and are talking to right now.",
                 "",
@@ -4503,7 +4509,8 @@ class AssistScreen(StepScreen):
                 f"{b} Erasing disks, passwords and licences stay with you, on this keyboard. Only if you",
                 "  accept full control, with a separate question, can they run commands themselves.",
                 f"{b} Serial numbers, network addresses and the Wi-Fi name are removed before sending.",
-                f"{b} Press F10 to stop at any time.",
+                f"{b} Press F10 to stop at any time. If you turned full control on, the only safe way to stop is to",
+                "  power off the computer or unplug the network.",
             ])))
             return
         who = escape(st.get("chi") or "")
@@ -4582,6 +4589,72 @@ class AssistScreen(StepScreen):
             self.goto(0)
 
 
+def numbered(text: str) -> str:
+    """Un comando di più righe con il numero davanti: una riga che va a capo non si confonde con una riga nuova."""
+    lines = text.expandtabs(4).split("\n")
+    return text.expandtabs(4) if len(lines) == 1 else "\n".join(f"{i:>3}  {line}" for i, line in enumerate(lines, 1))
+
+
+def how_long(text: str) -> str:
+    n = text.count("\n") + 1
+    return L(f"{n} {'riga' if n == 1 else 'righe'}, {len(text)} caratteri", f"{n} line{'s' * (n > 1)}, {len(text)} characters")
+
+
+class AssistCommandModal(ModalScreen[bool]):
+    """Il sì a un comando: «Esegui» si accende solo quando si è visto fino all'ultima riga. Esc = no."""
+
+    BINDINGS = [Binding("escape", "no", show=False),
+                Binding("up", "scroll(-1)", show=False, priority=True), Binding("down", "scroll(1)", show=False, priority=True),
+                Binding("pageup", "scroll(-5)", show=False, priority=True),
+                Binding("pagedown", "scroll(5)", show=False, priority=True),
+                Binding("left", "app.focus_previous", show=False), Binding("right", "app.focus_next", show=False)]
+
+    def __init__(self, who: str, text: str) -> None:
+        super().__init__()
+        self._who, self._text = who, text
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static(L("Un comando che aspetta il tuo sì", "A command waiting for your yes"), classes="dialog-title")
+            yield Static(L(f"«{self._who}» vuole eseguire ({how_long(self._text)}):",
+                           f'"{self._who}" wants to run ({how_long(self._text)}):'), markup=False)
+            with VerticalScroll(id="ask-text", can_focus=False):
+                yield Static(numbered(self._text), markup=False)
+            yield Static("", id="ask-more")
+            yield Static(L("Può toccare dischi o dati. Fatti spiegare a voce che cosa fa, su quale disco e se cancella "
+                           "qualcosa.",
+                           "It may touch disks or data. Ask them to explain what it does, on which disk and whether it "
+                           "erases anything."))
+            with Horizontal(classes="dialog-actions"):
+                yield Button("No", id="no")
+                yield Button(L("Esegui", "Run it"), id="yes", variant="error", disabled=True)
+
+    def on_mount(self) -> None:
+        self.query_one("#no", Button).focus()
+        self.set_interval(0.2, self._look)
+
+    def _look(self) -> None:
+        box = self.query_one("#ask-text", VerticalScroll)
+        if not box.size.height:
+            return
+        left = round(box.max_scroll_y - box.scroll_y)
+        self.query_one("#ask-more", Static).update(
+            L(f"↓ continua: altre {left} righe. Scorri con ↓ fino in fondo.",
+              f"↓ continues: {left} more lines. Scroll with ↓ to the end.") if left > 0 else
+            L("Fine del comando.", "End of the command."))
+        if left <= 0:
+            self.query_one("#yes", Button).disabled = False
+
+    def action_scroll(self, lines: int) -> None:
+        self.query_one("#ask-text", VerticalScroll).scroll_relative(y=lines, animate=False)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "yes")
+
+    def action_no(self) -> None:
+        self.dismiss(False)
+
+
 class AssistCommandsScreen(ModalScreen[None]):
     """Il controllo completo è acceso: qui si vede ogni comando di chi assiste. I comandi partono solo finché questo
     riquadro è sullo schermo (hmlassist.mostra), quindi per usare la guida il controllo si toglie."""
@@ -4598,17 +4671,25 @@ class AssistCommandsScreen(ModalScreen[None]):
             yield Static("", id="cmd-title", classes="dialog-title")
             with VerticalScroll(id="cmd-scroll", can_focus=False):
                 yield Static("", id="cmd-text")
+            yield Static("", id="cmd-more", markup=False)
+            yield Static(L("Interruzione sicura: spegni il computer o stacca la rete.",
+                           "Safe way to stop: power off the computer or unplug the network."))
             with Horizontal(classes="dialog-actions"):
                 yield Button(L("Togli il controllo completo", "Withdraw full control"), id="off", variant="error")
-                yield Button(L("Interrompi tutto (F10)", "Stop everything (F10)"), id="stop")
+                yield Button(L("Interrompi (F10)", "Stop (F10)"), id="stop")
+
+    def on_mount(self) -> None:
+        self.set_interval(0.3, self._look)
 
     def show(self, st: dict) -> None:
         who = escape(st.get("chi") or "?")
         lines = []
         for v in (st.get("comandi") or {}).get("voci") or []:
-            lines.append(f"[b]{escape(v.get('ora', ''))}  $ {escape(v.get('testo', ''))}[/b]")
-            if v.get("uscita"):
-                lines.append(escape(v["uscita"].rstrip()))
+            text = v.get("testo", "")
+            head = f"({how_long(text)})\n" if "\n" in text else ""
+            lines.append(f"[b]{escape(v.get('ora', ''))}  $ {head}{escape(numbered(text))} [/b]")
+            if v.get("uscita"):             # la barra: una risposta non può sembrare un comando
+                lines += ["│ " + escape(r) for r in v["uscita"].rstrip().split("\n")]
             lines += [f"[{C_WARN}]" + (escape(v["esito"]) if v.get("esito") else L("in corso...", "running...")) + "[/]", ""]
         text = "\n".join(lines) or L("Ancora nessun comando.", "No command yet.")
         try:
@@ -4616,11 +4697,21 @@ class AssistCommandsScreen(ModalScreen[None]):
                 L(f"CONTROLLO COMPLETO ACCESO: «{who}» può eseguire comandi su questo computer",
                   f'FULL CONTROL ON: "{who}" can run commands on this computer'))
             if text != self._shown:
+                box = self.query_one("#cmd-scroll", VerticalScroll)
+                follow = not self._shown or box.scroll_y >= box.max_scroll_y - 1    # chi sta rileggendo resta dov'è
                 self._shown = text
                 self.query_one("#cmd-text", Static).update(text)
-                self.query_one("#cmd-scroll", VerticalScroll).scroll_end(animate=False)
+                if follow:
+                    box.scroll_end(animate=False)
         except NoMatches:
             return
+
+    def _look(self) -> None:
+        box = self.query_one("#cmd-scroll", VerticalScroll)
+        up, down = round(box.scroll_y), round(box.max_scroll_y - box.scroll_y)
+        self.query_one("#cmd-more", Static).update("   ".join(
+            [L(f"↑ continua sopra: {up} righe", f"↑ continues above: {up} lines")] * (up > 0)
+            + [L(f"↓ continua sotto: {down} righe", f"↓ continues below: {down} lines")] * (down > 0)))
 
     def action_scroll(self, lines: int) -> None:
         self.query_one("#cmd-scroll", VerticalScroll).scroll_relative(y=lines, animate=False)
@@ -4681,9 +4772,11 @@ class Guide(App):
             use_console_palette()
         self.sym = Sym(self.text_mode)
         self.state = hs.load_state()
-        self._assist_seen: set = set()      # richieste già mostrate
+        self._assist_seen: set = set()      # richieste già mostrate (il 'rid' dato dall'agente)
+        self._assist_dialog: tuple[str, ModalScreen] | None = None      # la domanda aperta adesso, e di quale richiesta è
         self._assist_msg: int | None = None  # numero dell'ultimo messaggio mostrato
         self._assist_on = False
+        self._assist_control = False        # il controllo completo è stato acceso, in questo collegamento o prima
 
     # -- utilità -------------------------------------------------------------
 
@@ -4958,6 +5051,8 @@ class Guide(App):
                               + "[/]  " + L("F10: interrompi  F9: menu", "F10: stop  F9: menu") if st else step.hint())
         self._assist_on = bool(st)
         screen = self._assist_panel(st)
+        self._assist_drop(st)
+        screen = self.screen
         if not st:
             return
         messages = st.get("messaggi") or []
@@ -4971,35 +5066,65 @@ class Guide(App):
         if isinstance(screen, (ModalScreen, LanguageScreen)) and not isinstance(screen, AssistCommandsScreen):
             return                          # una domanda alla volta: questa aspetta
         guest, req = st.get("ospite") or {}, st.get("richiesta") or {}
-        if guest.get("cid") and guest["cid"] not in self._assist_seen:
-            self._assist_seen.add(guest["cid"])
-            self._assist_ask_access(guest)
-        elif req.get("id") and req["id"] not in self._assist_seen:
-            self._assist_seen.add(req["id"])
-            self._assist_ask_step(req, st.get("chi") or "?")
+        if guest.get("rid") and guest["rid"] not in self._assist_seen:
+            self._assist_seen.add(guest["rid"])
+            self._assist_ask_access(dict(guest))
+        elif req.get("rid") and req["rid"] not in self._assist_seen:
+            self._assist_seen.add(req["rid"])
+            self._assist_ask_step(dict(req), st.get("chi") or "?")
+
+    @staticmethod
+    def _assist_waiting(st: dict) -> set:
+        """Le richieste che l'agente sta aspettando adesso."""
+        return {(st.get(k) or {}).get("rid") for k in ("ospite", "richiesta")} - {None, ""}
+
+    def _assist_drop(self, st: dict) -> None:
+        """Toglie dallo schermo la domanda di una richiesta scaduta, cambiata o ritirata: nessuno la può più accettare."""
+        if not self._assist_dialog:
+            return
+        rid, modal = self._assist_dialog
+        if modal not in self.screen_stack:
+            self._assist_dialog = None
+        elif rid not in self._assist_waiting(st) and self.screen is modal:
+            self._assist_dialog = None
+            self.pop_screen()               # senza risposta: l'agente ha già chiuso la richiesta
+            if st:
+                self.notify(L("La richiesta di chi ti assiste è scaduta o è stata ritirata.",
+                              "Your helper's request expired or was withdrawn."), timeout=8)
+
+    def _assist_ask(self, rid: str, modal: ModalScreen, answer) -> None:
+        """Mostra la domanda. answer(sì) solo se la richiesta è ancora quella: lo ricontrolla comunque l'agente."""
+        def done(yes: bool | None) -> None:
+            self._assist_dialog = None
+            if rid in self._assist_waiting(hassist.stato()):
+                answer(yes is True)
+        self._assist_dialog = (rid, modal)
+        self.push_screen(modal, done)
 
     def _assist_panel(self, st: dict) -> Screen:
         """Il riquadro dei comandi c'è se e solo se il controllo completo è acceso. Restituisce la schermata in cima."""
         on = bool((st.get("comandi") or {}).get("attivo"))
         panel = next((s for s in self.screen_stack if isinstance(s, AssistCommandsScreen)), None)
+        self._assist_control = self._assist_control or on
         if panel and not on:
             while panel in self.screen_stack:           # anche la domanda su un comando, che non vale più
                 self.pop_screen()
         elif on and not panel and not isinstance(self.screen, (ModalScreen, LanguageScreen)):
             panel = AssistCommandsScreen()
             self.push_screen(panel)
-        if on and panel and (self.screen is panel or self.screen_stack[-2] is panel and isinstance(self.screen, ConfirmModal)):
+        if on and panel and (self.screen is panel or self.screen_stack[-2] is panel and isinstance(self.screen, AssistCommandModal)):
             panel.show(st)
             if panel.is_mounted:
                 hassist.mostra()
         return self.screen
 
     def _assist_ask_access(self, guest: dict) -> None:
-        def answer(yes: bool | None) -> None:
-            hassist.rispondi(tipo="accesso", ok=bool(yes), cid=guest["cid"])
+        def answer(yes: bool) -> None:
+            hassist.rispondi(tipo="accesso", ok=yes, rid=guest["rid"],
+                             impronta=hassist.impronta(guest["rid"], guest["cid"], guest["nome"]))
 
         name = escape(guest.get("nome") or "?")
-        self.push_screen(ConfirmModal(
+        self._assist_ask(guest["rid"], ConfirmModal(
             L("Qualcuno chiede di assisterti", "Someone asks to assist you"),
             L(f"Si presenta come «{name}» e conosce il tuo codice.\n\n"
               "Accetta solo se è la persona con cui stai parlando in questo momento.",
@@ -5010,29 +5135,23 @@ class Guide(App):
     def _assist_ask_step(self, req: dict, who: str) -> None:
         step, name = req.get("passo"), dict(hassist.passi()).get(req.get("passo"), "?")
 
-        def answer(yes: bool | None) -> None:
-            if not yes:
-                hassist.rispondi(tipo="passo", ok=False, id=req["id"])
+        def tell(yes: bool, **more) -> None:
+            hassist.rispondi(tipo="passo", ok=yes, rid=req["rid"], **more,
+                             impronta=hassist.impronta(req["rid"], step, req.get("testo", "")))
+
+        def answer(yes: bool) -> None:
+            if yes and step == "vai-pronti" and not self.state.get("target"):
+                tell(False, motivo=L("Prima va scelta la chiavetta", "The stick must be chosen first"))
                 return
-            if step == "vai-pronti" and not self.state.get("target"):
-                hassist.rispondi(tipo="passo", ok=False, id=req["id"],
-                                 motivo=L("Prima va scelta la chiavetta", "The stick must be chosen first"))
-                return
-            hassist.rispondi(tipo="passo", ok=True, id=req["id"])
-            self._assist_do(step)
+            tell(yes)
+            if yes:
+                self._assist_do(step)
 
         if step == "comandi":
-            self._assist_ask_control(who, answer_to=req["id"])
+            self._assist_ask_control(who, req["rid"], tell)
             return
         if step == "comando":
-            self.push_screen(ConfirmModal(
-                L("Un comando che può toccare dischi o dati", "A command that may touch disks or data"),
-                L(f"«{escape(who)}» vuole eseguire:", f'"{escape(who)}" wants to run:')
-                + f"\n\n[b]{escape(req.get('testo', ''))}[/b]\n\n"
-                + L("Fatti spiegare a voce che cosa fa, su quale disco e se cancella qualcosa.",
-                    "Ask them to explain what it does, on which disk and whether it erases anything."),
-                L("Esegui", "Run it"), "No", danger=True),
-                lambda yes: hassist.rispondi(tipo="passo", ok=bool(yes), id=req["id"]))
+            self._assist_ask(req["rid"], AssistCommandModal(who, req.get("testo", "")), tell)
             return
         extra = {
             "riavvia": L("Alla riaccensione il collegamento sarà chiuso: per riaverlo serve un codice nuovo.",
@@ -5043,34 +5162,36 @@ class Guide(App):
                          "The guide makes way for Stambha, which will ask its own questions."),
         }.get(step, L("Si apre solo la schermata: le domande restano a te.",
                       "Only the screen opens: the questions stay with you."))
-        self.push_screen(ConfirmModal(
+        self._assist_ask(req["rid"], ConfirmModal(
             L("Richiesta di chi ti assiste", "Request from your helper"),
             L(f"«{escape(who)}» chiede: ", f'"{escape(who)}" asks: ') + f"[b]{escape(name)}[/b]\n\n{extra}",
             L("Sì, fallo", "Yes, do it"), "No", danger=step == "riavvia"), answer)
 
-    def _assist_ask_control(self, who: str, answer_to: str) -> None:
-        word = L("ACCETTO", "ACCEPT")
+    def _assist_ask_control(self, who: str, rid: str, tell) -> None:
+        word = L(*hassist.PAROLE)
         b = escape(self.sym.bullet)
-        self.push_screen(TypeModal(
+        modal = TypeModal(
             L(f"«{escape(who)}» chiede il controllo completo", f'"{escape(who)}" asks for full control'),
             "\n".join(L([
-                "Potrà eseguire [b]qualsiasi comando[/b] come amministratore: copiare i tuoi",
-                "file, cambiare impostazioni, cancellare dischi. Un errore può farti perdere i dati.",
-                f"{b} Vedi qui ogni comando e la risposta. F10 interrompe tutto.",
-                f"{b} Se riconosco un comando pericoloso ti chiedo ancora, ma non li",
-                "  riconosco tutti.",
-                "Accetta solo se hai una copia dei tuoi dati e ti fidi di questa persona.",
+                "Potrà eseguire [b]qualsiasi comando[/b] come amministratore: copiare i tuoi file, cambiare impostazioni, "
+                "cancellare dischi. Un errore può farti perdere i dati.",
+                f"{b} Vedi qui ogni comando. Per quelli che riconosco come pericolosi ti chiedo ancora, ma non li "
+                "riconosco tutti.",
+                f"{b} F10 chiede di smettere, ma un programma può resistere: [b]l'unica interruzione sicura è spegnere il "
+                "computer o staccare la rete[/b].",
+                "Accetta solo se hai una copia dei dati e ti fidi di questa persona.",
                 f"Per accettare scrivi  [b]{word}[/b]  e premi Invio. Esc rifiuta.",
             ], [
-                "They can run [b]any command[/b] as administrator: copy your files, change",
-                "settings, erase disks. A mistake can make you lose data.",
-                f"{b} You see every command and its answer here. F10 stops everything.",
-                f"{b} If I recognise a dangerous command I ask again, but I cannot",
-                "  recognise them all.",
+                "They can run [b]any command[/b] as administrator: copy your files, change settings, erase disks. A "
+                "mistake can make you lose data.",
+                f"{b} You see every command here. For those I recognise as dangerous I ask again, but I cannot "
+                "recognise them all.",
+                f"{b} F10 asks to stop, but a program can resist: [b]the only safe way to stop is to power off the "
+                "computer or unplug the network[/b].",
                 "Accept only if you have a copy of your data and you trust this person.",
                 f"To accept, type  [b]{word}[/b]  and press Enter. Esc refuses.",
-            ])), word, L("Accetta", "Accept")),
-            lambda yes: hassist.rispondi(tipo="passo", ok=bool(yes), id=answer_to))
+            ])), word, L("Accetta", "Accept"))
+        self._assist_ask(rid, modal, lambda yes: tell(yes, **({"parola": modal.typed} if yes else {})))
 
     def _assist_do(self, step: str) -> None:
         if step in ("hackmate", "stambha"):
@@ -5095,8 +5216,13 @@ class Guide(App):
     @work(thread=True, exclusive=True, group="assist-stop")
     def _assist_stop(self) -> None:
         hassist.ferma()
-        self.call_from_thread(self.notify, L("Assistenza interrotta: nessuno è più collegato.",
-                                             "Assisted mode stopped: nobody is connected any more."), timeout=6)
+        self.call_from_thread(self.notify, L(
+            "Assistenza interrotta. Il controllo completo era stato acceso: per essere sicuro che non resti niente in "
+            "funzione spegni il computer o stacca la rete.",
+            "Assisted mode stopped. Full control had been on: to be sure nothing is left running, power off the computer or "
+            "unplug the network.") if self._assist_control else L(
+            "Assistenza interrotta: nessuno è più collegato.",
+            "Assisted mode stopped: nobody is connected any more."), timeout=20 if self._assist_control else 6)
 
     def ask_power(self, code: int) -> None:
         off = code == EXIT_POWEROFF
