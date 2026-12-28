@@ -25,7 +25,8 @@ Nessun byte di un VBIOS vero. Con --senza-tabelle le tabelle principali restano 
   - FirmwareInfo v2.2 (voce 4): frequenze d'avvio di una RX 580 (1340/2000 MHz), riferimento 27 MHz, PLL;
   - GPIO_I2C_Info (voce 10): una linea DDC1 (registri DC_GPIO_DDC1_* di dce_11_2_d.h);
   - Object_Header v1.3 (voce 22): GPU, un codificatore UNIPHY e un connettore DisplayPort con HPD1, la linea DDC1 e
-    l'etichetta DFP1, un percorso di schermo (DFP1);
+    l'etichetta DFP1, un percorso di schermo (DFP1). Con --hdmi il connettore è un HDMI tipo A (come il monitor del PC
+    da imitare: DDC a mano sui pin, niente canale AUX né link training); con --sottosistema=VVVV:SSSS quello della scheda;
   - GPIO_Pin_LUT (voce 12): il pin dell'HPD1; ASIC_InternalSS_Info v3.1 (voce 26) senza voci.
   - PowerPlayInfo (voce 15): tabella «Tonga» v7.1 minima (stati, sclk, mclk, tensioni, PCIe, limiti), funzione
     powerplay(). Niente VRAM_Info, ventola, PowerTune: vedi STATO § 3.3b (A31).
@@ -120,7 +121,8 @@ def tabelle_polaris(rom):
     rom[P_GPIO:P_GPIO + len(g)] = g
     voce_d(10, P_GPIO)
     # Object_Header v1.3: intestazione (18 byte), tabelle degli oggetti, percorso, record
-    GPU, ENC, CONN = 0x1101, 0x211E, 0x3113            # GPU_ENUM_ID1, UNIPHY enum 1, DISPLAYPORT enum 1
+    # GPU_ENUM_ID1, UNIPHY enum 1, DISPLAYPORT enum 1 (con --hdmi HDMI_TYPE_A enum 1; ObjectID.h di amdgpu)
+    GPU, ENC, CONN = 0x1101, 0x211E, 0x310C if "--hdmi" in sys.argv else 0x3113
     DFP1 = 1 << 3                                      # ATOM_DEVICE_DFP1_SUPPORT
     o = bytearray(0x100)
     CONN_T, ENC_T, PATH_T, SD_C, SD_E, REC_C, REC_E = 0x20, 0x40, 0x60, 0x80, 0x88, 0x90, 0xB0
@@ -220,8 +222,8 @@ def polaris(out, dev):
     # ATOM_ROM_HEADER (v1.1): intestazione comune, «ATOM», 13 campi a 16 bit, ucExtendedFunctionCode, ucReserved
     fields = [0] * 13
     fields[5] = STR                                       # usBIOS_BootupMessageOffset (le stringhe)
-    fields[8] = 0x1DA2                                    # usSubsystemVendorID (Sapphire, come hml-amd)
-    fields[9] = 0xE366                                    # usSubsystemID (Nitro+ RX 580, valore d'esempio)
+    sotto = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--sottosistema=")] or ["1DA2:E366"]
+    fields[8], fields[9] = (int(x, 16) for x in sotto[0].split(":"))   # usSubsystemVendorID, ID (di base Sapphire)
     fields[10] = PCIR                                     # usPCI_InfoOffset
     fields[11] = MCMD                                     # usMasterCommandTableOffset
     fields[12] = MDATA                                    # usMasterDataTableOffset
@@ -237,7 +239,8 @@ def polaris(out, dev):
     open(out, "wb").write(rom)
     print("ROM minima Polaris %s: %d byte, 1002:%04X, ATOM v1.1 a %#x, %s, %d stringhe del BIOS" %
           (out, SIZE, dev, HDR, "tabelle vuote" if vuote else
-           "81 tabelle di comando vuote (EOT), FirmwareInfo 2.2, GPIO_I2C_Info, Object_Header 1.3 (un DisplayPort), "
+           "81 tabelle di comando vuote (EOT), FirmwareInfo 2.2, GPIO_I2C_Info, Object_Header 1.3 (un %s), " %
+           ("HDMI" if "--hdmi" in sys.argv else "DisplayPort") +
            "PowerPlay 7.1",
            len(stringhe)))
 
