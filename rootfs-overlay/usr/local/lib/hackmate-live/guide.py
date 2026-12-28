@@ -4878,12 +4878,14 @@ class Guide(App):
                 self.push_screen(ConfirmModal(title, L(
                     f"La partizione di avvio (EFI) su {name(d)} è rovinata: può succedere dopo un blocco.\n\n",
                     f"The boot partition (EFI) on {name(d)} is damaged: it can happen after a hang.\n\n") + L(
-                    "Dentro ho trovato il caricatore di macOS 27. La riparo con fsck.fat (solo quella partizione, non i tuoi "
-                    "file: può togliere pezzi già persi del caricatore) e poi faccio partire macOS 27 con un solo processore. "
-                    "Non serve Internet.",
-                    "Inside I found macOS 27's loader. I repair it with fsck.fat (only that partition, not your files: it may "
-                    "drop pieces of the loader already lost) and then I set macOS 27 to start with one processor. No Internet "
-                    "needed."),
+                    "Dentro ho trovato il caricatore di macOS 27. Prima ne salvo una copia su questa chiavetta: senza la copia "
+                    "non tocco niente. Poi la riparo: rimetto io i pezzi di cui sono certo (settore di avvio, tabella dei "
+                    "file), il resto lo fa fsck.fat, che può togliere pezzi già persi del caricatore. Scrivo solo su quella "
+                    "partizione, non sui tuoi file. Alla fine macOS 27 parte con un solo processore. Non serve Internet.",
+                    "Inside I found macOS 27's loader. First I save a copy of it on this stick: without the copy I touch "
+                    "nothing. Then I repair it: I put back the pieces I am certain of (boot sector, file table) and fsck.fat "
+                    "does the rest; it may drop pieces of the loader already lost. I write only on that partition, not on "
+                    "your files. At the end macOS 27 starts with one processor. No Internet needed."),
                     L("Ripara e torna a un processore", "Repair and go back to one processor")),
                     lambda yes: self.cpu_rescue_do(d["dev"]) if yes else None)
                 return
