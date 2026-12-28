@@ -1,0 +1,35 @@
+PROVA DEI GIOCHI WINDOWS SU MACOS (HackMate-Live)
+
+A che cosa serve
+  Controlla se sul PC avviato dalla chiavetta di HackMate i giochi Windows possono girare:
+  scheda video, finestre, DirectX 9 e DirectX 11, e misura quanto sono veloci. Non installa giochi e non contiene Steam.
+
+Come si fa
+  1. Copia questa cartella intera su una seconda chiavetta USB (o sul disco del Mac).
+     Servono tutti e tre i file: «Prova giochi.command», «wine.tar.gz» e questo.
+  2. Avvia il PC dalla chiavetta di HackMate e aspetta la scrivania di macOS.
+  3. Apri la cartella e fai doppio clic su «Prova giochi.command».
+  4. Aspetta: da 10 a 30 minuti, senza usare il PC. Si aprono e si chiudono da sole alcune finestre.
+  5. Alla fine manda il file «Esito-prova-giochi.txt»: è sulla Scrivania e accanto al programma.
+
+Se il doppio clic non parte
+  Apri Terminale (Applicazioni, Utility), scrivi   bash   e uno spazio, trascina nella finestra
+  il file «Prova giochi.command» e premi Invio.
+
+Se il PC si blocca
+  Riavvialo e manda lo stesso il file dell'esito: dice a quale prova si è fermato.
+
+Che cosa c'è nell'esito
+  Versione di macOS, processore, memoria, scheda video, risultato delle prove e velocità.
+  Niente nomi, password o file tuoi. La prova non usa Internet.
+
+Per togliere tutto
+  Butta nel Cestino la cartella «HackMate-Giochi» dalla tua cartella Inizio.
+
+Programmi usati, licenze e sorgenti (i testi delle licenze sono in wine.tar.gz, cartella licenze)
+  Arrack, GPL-3.0:                       https://github.com/idiazraz/arrack (commit cdfc9b1)
+  Wine 11.23, LGPL-2.1, con le due correzioni di Arrack (cartella patches di Arrack):
+                                         https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz
+  Wine per Mac costruito da Gcenx:       https://github.com/Gcenx/macOS_Wine_builds
+  DXMT 0.81, con la correzione di Arrack: https://github.com/3Shain/dxmt (v0.81)
+  Come è stato costruito il pacchetto:   https://github.com/secur-hub/HackMate-Live, ramo prova/arrack
