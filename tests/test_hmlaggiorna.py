@@ -7,13 +7,18 @@ import json
 import plistlib
 import struct
 import sys
+import shutil
+import subprocess
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "rootfs-overlay/usr/local/lib/hackmate-live"))
 import hmlaggiorna as ag  # noqa: E402
+import hmlefi  # noqa: E402
 import hmlfat  # noqa: E402
+import hmlsys as hs  # noqa: E402
 from hmlfat import Fat  # noqa: E402
 
 REV = "070cf06ac279470e83da11e4fde85b65909a51d5"
@@ -477,6 +482,177 @@ class Rifiuti(_Disco):
         with self.assertRaises(hmlfat.Rovinata):
             self.apri(lambda fat: ag.applica(fat, p))
         self.assertEqual(before, self.dev.read_bytes())
+
+
+class DallaGuida(_Disco):
+    """Le funzioni che chiama la guida, con la chiavetta e il disco finti."""
+
+    def setUp(self):
+        super().setUp()
+        hana, self.log, self.copie = ag.hana, [], self.tmp / "copie"
+        self.copie.mkdir()
+        m27 = self.tmp / "work/m27"
+        (m27 / "corredo").mkdir(parents=True)
+        (m27 / "stick").mkdir()
+        (m27 / "corredo/anathema").write_text("segno")
+        image = m27 / "stick/stick.img"
+        image.write_bytes(vuota())
+        with Fat(str(image), write=True) as fat:
+            cartella(fat, "EFI")
+            cartella(fat, "EFI/BOOT")
+            cartella(fat, "anathema")
+            for n, data in pronto().items():
+                fat.create(n, data)
+        self.chi = {"partuuid": "u", "model": "Disco", "disco": "impronta", "seriale": True}
+        for obj, name, value in (
+                (hana, "running", lambda: False), (hana, "live_version", lambda: "1.14"), (hana, "patch_mark", lambda: "nuove"),
+                (hana, "kit_mark", lambda: "segno"), (hana, "work_dir", lambda: self.tmp / "work"), (hana, "_mounted", lambda p: True),
+                (hana, "script_dir", lambda: Path(ag.__file__).parent / "anathema"),
+                (hana, "part_about", lambda dev: dict(self.chi)), (hana, "stick_copies", lambda: nullcontext(self.copie)),
+                (hana, "cpu_disks", lambda: [{"dev": str(self.dev), "model": "Disco", "size": 5, "usb": False}]),
+                (hs, "log", self.log.append)):
+            self.addCleanup(setattr, obj, name, getattr(obj, name))
+            setattr(obj, name, value)
+
+    def disco_solo(self) -> dict:
+        found = ag.dischi()
+        self.assertEqual(len(found), 1)
+        return found[0]
+
+    def test_from_the_preview_to_the_way_back(self):
+        d = self.disco_solo()
+        self.assertEqual((d["stato"], d["installato"]), ("normale", "1.13"))
+        ok, text = ag.anteprima(d)
+        self.assertTrue(ok, text)
+        self.assertIn("HackMate-Live 1.14 (Anathema 070cf06, nuove)", text)
+        self.assertIn("HMLGraficaIntel 1.0 → 1.1", text)
+        self.assertEqual(self.dev.read_bytes(), self.prima)
+        ok, text = ag.aggiorna(d)
+        self.assertTrue(ok, text)
+        (name, info), = hmlefi.copies(self.copie).items()
+        self.assertEqual((info["whole"], info["perche"], info["disco"]), (True, "aggiornamento", "impronta"))
+        self.assertFalse(ag.tieni(self.disco_solo())[0], "prima la prova")
+        new = self.apri(accendi)
+        self.assertEqual(self.disco_solo()["stato"], "provata")
+        self.assertTrue(ag.tieni(self.disco_solo())[0])
+        self.assertEqual(self.apri(accendi), new)
+        self.assertEqual((self.disco_solo()["stato"], self.disco_solo()["installato"]), ("confermata", "1.14"))
+        self.assertTrue(ag.indietro(self.disco_solo())[0])
+        self.assertEqual(self.apri(accendi), self.vecchi)
+        ok, text = hmlefi.restore(self.copie, name, str(self.dev), "u")
+        self.assertTrue(ok, text)
+        self.assertEqual(self.dev.read_bytes(), self.prima, "la copia intera rimette tutto, byte per byte")
+
+    def test_no_copy_no_update(self):
+        d = self.disco_solo()
+        for folder in (nullcontext(None), nullcontext(self.tmp / "manca")):
+            ag.hana.stick_copies = lambda: folder
+            ok, text = ag.aggiorna(d)
+            self.assertFalse(ok)
+            self.assertIn("copia intera", text)
+        self.assertEqual(self.dev.read_bytes(), self.prima)
+
+    def test_another_disk_took_its_place(self):
+        d = self.disco_solo()
+        self.chi["disco"] = "un gemello"
+        for do in (ag.anteprima, ag.aggiorna, ag.tieni, ag.indietro):
+            self.assertIn("non è più collegato", do(d)[1])
+        self.assertEqual(self.dev.read_bytes(), self.prima)
+
+    def test_a_stick_without_the_right_files(self):
+        d = self.disco_solo()
+        (self.tmp / "work/m27/corredo/anathema").write_text("un'altra versione")
+        ok, text = ag.aggiorna(d)
+        self.assertFalse(ok)
+        self.assertIn("chiavetta completa", text)
+        self.assertEqual(self.dev.read_bytes(), self.prima)
+
+    def test_names_of_the_ready_loaders(self):
+        kit = self.tmp / "work/m27/corredo"
+        for choices, name in (({"modello": "cfl", "rete": "1", "hdmi": "no"}, "cfl_base_no_intera_rete1"),
+                              ({"modello": "skl", "piattaforma": "59160000", "hdmi": "no", "memoria": "19,9", "rete": "wifi", "portatile": True,
+                                "audio": "ioaudiohda"}, "skl_59160000_no_19,9_retewifi_audio-ioaudiohda"),
+                              ({"modello": "skl", "piattaforma": "59160000", "hdmi": "no", "rete": "0", "portatile": False},
+                               "skl_59160000_no_intera_rete0_portatile0")):
+            self.assertEqual(ag._pronto(choices), (None, False))
+            (kit / f"{name}.img.zst").write_bytes(b"z")
+            self.assertEqual(ag._pronto(choices), (kit / f"{name}.img.zst", True))
+
+    def test_the_disk_stops_answering_half_way(self):
+        """Il disco si stacca o dà errore a metà: si rimette subito com'era, o ci pensa il caricatore."""
+        d, real = self.disco_solo(), Fat._write
+        with Registra(str(self.dev)) as fat:
+            ag.applica(fat, ag.prepara(fat, pronto(), "1.14", REV, "nuove", ammessi=ammessi))
+            total = sum(p is not None for p in fat.passi)
+        for limit, back in ((20, True), (total - 20, True), (total - 20, False)):
+            with self.subTest(limit=limit, back=back):
+                self.dev.write_bytes(self.prima)
+                count = [0]
+
+                def write(fat, at, data):
+                    count[0] += 1
+                    if count[0] == limit or (count[0] > limit and not back):
+                        raise OSError("staccato")
+                    real(fat, at, data)
+                Fat._write = write
+                try:
+                    ok, text = ag.aggiorna(d)
+                finally:
+                    Fat._write = real
+                self.assertFalse(ok)
+                self.assertIn("com'era prima" if back else "Alla prossima accensione", text)
+                self.assertEqual(self.apri(accendi), self.vecchi)
+
+    def test_nothing_private_in_the_log(self):
+        self.assertTrue(ag.aggiorna(self.disco_solo())[0])
+        text = "\n".join(self.log)
+        self.assertIn("HackMate-Live 1.14", text)
+        for word in ("AAAA-BBBB", "impronta"):
+            self.assertNotIn(word, text)
+
+
+class Veri(unittest.TestCase):
+    """Con gli strumenti veri: una partizione fatta da mkfs.fat come quella dei nostri dischi, riempita da mtools, cambiata da
+    noi, riletta da mtools e guardata da fsck.fat."""
+
+    @unittest.skipUnless(shutil.which("mkfs.fat") and shutil.which("mcopy") and shutil.which("fsck.fat"), "servono dosfstools e mtools")
+    def test_fsck_finds_nothing_to_say(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        dev = str(tmp / "esp.img")
+        subprocess.run(["mkfs.fat", "-F", "32", "-C", dev, str(200 * 1024)], check=True, capture_output=True)
+        src = tmp / "src"
+        big = xkc(KEXT, lista(1, 9), more=ag.AMFI + ag.SANDBOX + b"A" * 9_000_000)
+        files = {**nostri(big), **ALTRI, "anathema/xkernel": b"K" * 5_000_001}
+        files[ag.SCHEDA] = json.dumps(scheda({k: v for k, v in files.items() if k in nostri()})).encode()
+        for n, data in files.items():
+            (src / n).parent.mkdir(parents=True, exist_ok=True)
+            (src / n).write_bytes(data)
+        subprocess.run(["mcopy", "-s", "-i", dev, str(src / "EFI"), str(src / "anathema"), "::/"], check=True, capture_output=True)
+
+        def fsck():
+            r = subprocess.run(["fsck.fat", "-n", "-v", dev], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+        def mtools(name):
+            return subprocess.run(["mcopy", "-n", "-i", dev, "::/" + name, "-"], check=True, capture_output=True).stdout
+        fsck()
+        new = {**pronto(xkc({**KEXT, "org.hackmate.HMLGraficaIntel": "1.1"}, lista(2, 7), more=ag.AMFI + ag.SANDBOX + b"B" * 9_500_000)),
+               "anathema/xkernel": b"N" * 5_100_000}
+        with Fat(dev, write=True) as fat:
+            p = ag.prepara(fat, new, "1.14", REV, "nuove", ammessi=ammessi)
+            ag.applica(fat, p)
+        fsck()
+        for n, data in p.nuovi.items():
+            self.assertEqual(mtools(n), data, n)
+        with Fat(dev, write=True) as fat:
+            accendi(fat)
+            ag.conferma(fat)
+        fsck()
+        with Fat(dev, write=True) as fat:
+            ag.torna(fat)
+        fsck()
+        for n, data in files.items():
+            self.assertEqual(mtools(n), data, n)
 
 
 if __name__ == "__main__":

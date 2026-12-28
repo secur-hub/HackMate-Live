@@ -37,6 +37,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Input, LoadingIndicator, OptionList, Static
 from textual.widgets.option_list import Option
 
+import hmlaggiorna as hagg
 import hmlanathema as hana
 import hmlassist as hassist
 import hmlaudio
@@ -558,6 +559,11 @@ class _Btn:
 def cpu_rescue_name() -> str:
     """La voce del menu F9 che riporta a un processore il macOS 27 di un disco."""
     return L("macOS 27 non parte? Torna a un processore", "macOS 27 does not start? Go back to one processor")
+
+
+def update_name() -> str:
+    """La voce del menu F9 che aggiorna i file di avvio di un macOS 27 già installato."""
+    return L("Aggiorna un macOS 27 già installato, senza reinstallare", "Update an installed macOS 27, without reinstalling")
 
 
 class AnathemaScreen(StepScreen):
@@ -4922,6 +4928,7 @@ class Guide(App):
             ("poweroff", L("Spegni il computer", "Power off the computer")),
             ("soloefi", L("Solo la cartella EFI di OpenCore, o controlla una EFI (per chi ha già macOS)",
                           "Only the OpenCore EFI folder, or check an EFI (if you already have macOS)")),
+            ("aggiorna-m27", update_name()),
         ]
 
         def chosen(key: str | None) -> None:
@@ -4942,6 +4949,9 @@ class Guide(App):
             elif key == "un-processore":
                 self.notify(L("Cerco i dischi con macOS 27…", "Looking for disks with macOS 27…"), timeout=5)
                 self.cpu_rescue()
+            elif key == "aggiorna-m27":
+                self.notify(L("Cerco i dischi con macOS 27…", "Looking for disks with macOS 27…"), timeout=5)
+                self.update_scan()
             elif key == "anathema-build":
                 self.set_timer(0.1, lambda: self.push_screen(AnathemaScreen()))
             elif key == "soloefi":
@@ -5037,6 +5047,100 @@ class Guide(App):
             msg += " " + L("Ora riavvia (F9 → Riavvia il computer) e togli la chiavetta.",
                            "Now restart (F9 → Reboot the computer) and unplug the stick.")
         self.call_from_thread(self.push_screen, ChoiceModal(cpu_rescue_name(), [("ok", L("Ho capito", "OK"))], escape(msg)))
+
+    # -- aggiornare un macOS 27 già installato (hmlaggiorna) ---------------------
+
+    def _update_say(self, text: str) -> None:
+        self.push_screen(ChoiceModal(update_name(), [("ok", L("Ho capito", "OK"))], escape(text)))
+
+    @work(thread=True, exclusive=True, group="aggiorna")
+    def update_scan(self) -> None:
+        busy = hana.running()
+        self.call_from_thread(self._update_ask, [] if busy else hagg.dischi(), busy)
+
+    def _update_ask(self, disks: list[dict], busy: bool) -> None:
+        def name(d: dict) -> str:
+            return " ".join(x for x in (d["dev"], d.get("model") or "", f"({hs.human_size(int(d['size']))})" if d.get("size") else "",
+                                        f"– HackMate-Live {d['installato']}" if d.get("installato") else "") if x)
+        if busy:
+            self._update_say(L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
+                               "A build or an installation is running: wait until it is done."))
+        elif not disks:
+            self._update_say(L("Non trovo dischi con macOS 27 e il caricatore di Anathema. Collega il disco e riprova.",
+                               "I find no disks with macOS 27 and Anathema's loader. Connect the disk and try again."))
+        elif len(disks) == 1:
+            self._update_look(disks[0], name(disks[0]))
+        else:
+            self.push_screen(ChoiceModal(update_name(), [(str(i), name(d)) for i, d in enumerate(disks)],
+                                         L("Quale disco?", "Which disk?")),
+                             lambda key: self._update_look(disks[int(key)], name(disks[int(key)])) if key else None)
+
+    def _update_look(self, d: dict, name: str) -> None:
+        """Secondo lo stato del disco: che cosa si può fare. Solo per aggiornare si prepara prima l'anteprima."""
+        back = ("indietro", L("Torna alla versione di prima", "Go back to the previous version"))
+        new, old = d.get("dopo") or "?", d.get("prima") or "?"
+        if d["stato"] == "altra":
+            self._update_say(L("Su quel disco c'è un aggiornamento in corso fatto da un altro programma: non lo tocco.",
+                               "An update made by another program is under way on that disk: I leave it alone."))
+        elif d["stato"] == "meta":
+            self._update_menu(d, name, L("Un aggiornamento è rimasto a metà. Si può rimettere tutto com'era prima; se non fai niente ci "
+                                         "pensa il caricatore alla prossima accensione.",
+                                         "An update was left half done. Everything can be put back as it was; if you do nothing the "
+                                         "loader does it at the next start."), [back])
+        elif d["stato"] == "pronta":
+            self._update_menu(d, name, L(f"L'aggiornamento a {new} è pronto, ma la prova non è ancora stata fatta: riavvia e fai "
+                                         "partire macOS 27 da quel disco.",
+                                         f"The update to {new} is ready, but the test has not been done yet: restart and start macOS 27 "
+                                         "from that disk."),
+                              [("indietro", L("Togli l'aggiornamento", "Remove the update"))])
+        elif d["stato"] == "provata":
+            self._update_menu(d, name, L(f"La partenza di prova con {new} c'è stata. macOS 27 è arrivato alla scrivania, e grafica, rete e "
+                                         f"audio andavano bene? Se non scegli niente, alla prossima partenza torna {old}.",
+                                         f"The test start with {new} was done. Did macOS 27 reach the desktop, and did graphics, network "
+                                         f"and sound work? If you choose nothing, {old} comes back at the next start."),
+                              [("tieni", L("Sì, tieni la versione nuova", "Yes, keep the new version")), back])
+        else:
+            self.notify(L("Preparo i file nuovi: può volerci un minuto…", "Preparing the new files: it may take a minute…"), timeout=20)
+            self.update_preview(d, name)
+
+    @work(thread=True, exclusive=True, group="aggiorna")
+    def update_preview(self, d: dict, name: str) -> None:
+        ok, text = hagg.anteprima(d)
+        self.call_from_thread(self._update_offer, d, name, ok, text)
+
+    def _update_offer(self, d: dict, name: str, ok: bool, text: str) -> None:
+        choices = []
+        if ok:
+            choices.append(("prova", L("Aggiorna, con una partenza di prova", "Update, with one test start")))
+            if d["stato"] == "tornata":
+                choices.append(("subito", L("La prova era già andata bene: aggiorna e tieni", "The test already went well: update and keep")))
+            text += "\n\n" + L(
+                "Cambio solo i file di avvio: i tuoi file, i programmi, le scelte e il Wi-Fi restano. Prima salvo una copia sulla "
+                "chiavetta; se la corrente manca, macOS 27 torna com'era.",
+                "I change only the start files: your files, programs, choices and Wi-Fi stay. First I save a copy on the stick; if "
+                "the power goes, macOS 27 goes back to how it was.")
+        if d["stato"] == "confermata":
+            choices.append(("indietro", L("Torna alla versione di prima", "Go back to the previous version") + f": {d.get('prima') or '?'}"))
+        if not choices:
+            self._update_say(text)
+            return
+        self._update_menu(d, name, text, choices)
+
+    def _update_menu(self, d: dict, name: str, text: str, choices: list[tuple[str, str]]) -> None:
+        do = {"prova": hagg.aggiorna, "subito": lambda disk: hagg.aggiorna(disk, prova=False), "tieni": hagg.tieni,
+              "indietro": hagg.indietro}
+
+        def chosen(key: str) -> None:
+            if key in do:
+                self.notify(L("Ci lavoro: non spegnere e non staccare niente…", "Working: do not power off or unplug anything…"),
+                            timeout=30)
+                self.update_do(do[key], d)
+        self.push_screen(ChoiceModal(update_name(), choices, escape(f"{name}\n\n{text}")), chosen)
+
+    @work(thread=True, exclusive=True, group="aggiorna")
+    def update_do(self, fn, d: dict) -> None:
+        _ok, msg = fn(d)
+        self.call_from_thread(self._update_say, msg)
 
     # -- modalità assistita ----------------------------------------------------
 

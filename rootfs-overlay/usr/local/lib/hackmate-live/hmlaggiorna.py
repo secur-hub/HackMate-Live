@@ -24,11 +24,16 @@ import json
 import plistlib
 import re
 import struct
+import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape as xml
 
+import hmlanathema as hana
+import hmlefi
+import hmlsys as hs
 from hmlfat import Fat, Rovinata, Scambio, SenzaSpazio
 from hmli18n import L
 
@@ -505,3 +510,216 @@ def file_del_caricatore(image: Path) -> dict[str, bytes]:
             for name in fat.names(folder):
                 out[f"{folder}/{name}"] = fat.read(f"{folder}/{name}") or b""
         return out
+
+
+# -- dalla guida -------------------------------------------------------------------------------------------------------
+def dischi() -> list[dict]:
+    """I dischi con macOS 27 collegati, con quello che riconosci() ne dice: {'dev', 'model', 'size', 'usb', 'chi' (part_about),
+    'stato', 'prima', 'dopo', 'installato': versione di HackMate-Live o ""}. Legge soltanto."""
+    out = []
+    with hana._ESP_LOCK:
+        for d in hana.cpu_disks():
+            try:
+                with Fat(d["dev"]) as fat:
+                    st = riconosci(fat)
+            except (OSError, Rovinata) as exc:
+                hs.log(f"aggiorna {d['dev']}: {exc}")
+                continue
+            card = st.pop("scheda") or {}
+            out.append({**{k: d.get(k) for k in ("dev", "model", "size", "usb")}, **st, "chi": hana.part_about(d["dev"]),
+                        "installato": str(card.get("hackmate_live") or "")})
+    return out
+
+
+def _pronto(choices: dict) -> tuple[Path | None, bool]:
+    """Il caricatore di questa chiavetta fatto con le stesse scelte: (file, è compresso). None se non c'è."""
+    m27 = hana.work_dir() / "m27"
+    if hs.read(str(m27 / "corredo/anathema")).strip() != hana.kit_mark():
+        return None, False
+    if not choices.get("modello"):                  # senza driver Intel: quello di base
+        found = [m27 / "stick/stick.img.originale"] + ([] if hana.intel_state() else [m27 / "stick/stick.img"])
+        return next((p for p in found if p.is_file()), None), False
+    auto = "1" if choices.get("piattaforma") == "59160000" else "0"
+    lap = "1" if choices.get("portatile") else "0"
+    name = (f"{choices['modello']}_{choices.get('piattaforma') or 'base'}_{choices.get('hdmi') or 'no'}_"
+            f"{choices.get('memoria') or 'intera'}_rete{choices.get('rete') or '0'}"
+            + (f"_audio-{choices['audio']}" if choices.get("audio") else "") + (f"_portatile{lap}" if lap != auto else ""))
+    if (m27 / "corredo" / f"{name}.img.zst").is_file():
+        return m27 / "corredo" / f"{name}.img.zst", True
+    ready = hana.intel_state()                      # preparato a mano da «Driver Intel» con le stesse scelte
+    same = ready and all((ready.get(k) or "") == (choices.get(k) or "") for k in ("modello", "piattaforma", "hdmi", "rete", "memoria",
+                                                                                  "audio")) and (ready.get("portatile") or "0") == lap
+    img = m27 / "stick/stick.img"
+    return (img, False) if same and img.is_file() else (None, False)
+
+
+def nuovi_file(choices: dict) -> dict[str, bytes]:
+    """I file di avvio di questa chiavetta per quelle scelte. Rifiuto se la chiavetta non li ha."""
+    if not hana._mounted(hana.area_mnt()):
+        ok, msg = hana.open_stick_copy()
+        if not ok:
+            raise Rifiuto(msg)
+    path, packed = _pronto(choices)
+    if not path:
+        raise Rifiuto(L("Su questa chiavetta non ci sono i file di avvio per le scelte di quel disco (grafica, rete, audio): serve la "
+                        "chiavetta completa dell'ultima versione. Se ce l'hai già, prepara prima «Driver Intel» con le stesse "
+                        "scelte. Non ho scritto niente.",
+                        "This stick does not have the start files for that disk's choices (graphics, network, sound): the complete "
+                        "stick of the latest version is needed. If this is it, first prepare \"Intel drivers\" with the same "
+                        "choices. I wrote nothing."))
+    if not packed:
+        return file_del_caricatore(path)
+    image = hs.RUN / "aggiorna.img"
+    try:
+        with open(image, "wb") as out:
+            done = subprocess.run(["chroot", str(hana.chroot_dir()), "zstd", "-dqcf",
+                                   "/" + path.relative_to(hana.chroot_dir()).as_posix()], stdout=out,
+                                  stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, env=hana._clean_env(), timeout=600)
+        if done.returncode:
+            raise OSError(done.stderr.decode("utf-8", "replace").strip()[-200:])
+        return file_del_caricatore(image)
+    finally:
+        image.unlink(missing_ok=True)
+
+
+def _installato():
+    """anathema/installato.py: le parole ammesse degli argomenti di avvio si decidono lì."""
+    path = str(hana.script_dir())
+    if path not in sys.path:
+        sys.path.append(path)
+    import installato
+    return installato
+
+
+def _metal(path: str) -> str:
+    try:
+        return hashlib.sha256((hana.work_dir() / "metal/radice" / path.lstrip("/")).read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _piano(dev: str) -> Piano:
+    live, commit = hana.live_version(), hana.ANATHEMA_REV
+    with Fat(dev) as fat:
+        choices = controlla_scheda(fat, live, commit)["scelte"]     # prima il disco: il rifiuto più chiaro è il suo
+    files = nuovi_file(choices)
+    with Fat(dev) as fat:
+        fat.check()
+        return prepara(fat, files, live, commit, hana.patch_mark(), _metal, lambda line: _installato().argomenti(line, ""))
+
+
+def _fai(d: dict, do) -> tuple[bool, str]:
+    """Chiama do(dev) se il disco è ancora quello scelto e nessuno ci lavora; gli errori diventano una frase."""
+    dev = d["dev"]
+    if hana.running():
+        return False, L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
+                        "A build or an installation is running: wait until it is done.")
+    with hana._ESP_LOCK:
+        if not d.get("chi") or hana.part_about(dev) != d["chi"]:
+            return False, L("Quel disco non è più collegato, o è cambiato: torna indietro e scegli di nuovo. Non ho scritto niente.",
+                            "That disk is no longer connected, or it changed: go back and choose again. I wrote nothing.")
+        try:
+            return True, do(dev)
+        except Rifiuto as exc:
+            return False, str(exc)
+        except SenzaSpazio as exc:
+            hs.log(f"aggiorna {dev}: {exc}")
+            return False, L("Nella partizione di avvio (EFI) di quel disco non c'è abbastanza spazio libero per tenere insieme la "
+                            "versione vecchia e la nuova: macOS 27 resta com'era.",
+                            "That disk's boot partition (EFI) does not have enough free space to hold the old and the new "
+                            "version together: macOS 27 stays as it was.")
+        except Rovinata as exc:
+            hs.log(f"aggiorna {dev}: {exc}")
+            return False, L("La partizione di avvio (EFI) di quel disco non è a posto: non la cambio. Prova F9 → «macOS 27 non "
+                            "parte?», che sa ripararla, poi riprova.",
+                            "That disk's boot partition (EFI) is not in order: I do not change it. Try F9 → \"macOS 27 does not "
+                            "start?\", which can repair it, then try again.")
+        except (OSError, subprocess.SubprocessError, ImportError) as exc:
+            hs.log(f"aggiorna {dev}: {exc}")
+            return False, L("Qualcosa è andato storto leggendo o scrivendo.", "Something went wrong while reading or writing.") + " " \
+                + _dopo_errore(dev)
+
+
+def _dopo_errore(dev: str) -> str:
+    try:
+        with Fat(dev) as fat:
+            state = riconosci(fat)["stato"]
+        if state == "meta":
+            with Fat(dev, write=True) as fat:
+                torna(fat)
+            state = "normale"
+        if state in ("normale", "tornata"):
+            return L("macOS 27 su quel disco è com'era prima.", "macOS 27 on that disk is as it was before.")
+    except (OSError, Rovinata, SenzaSpazio, Rifiuto) as exc:
+        hs.log(f"aggiorna {dev}: {exc}")
+    return L("Alla prossima accensione il caricatore rimette da solo la versione di prima. Se non succede, la copia della "
+             "partizione è sulla chiavetta (comando hml-rimetti-efi nella shell).",
+             "At the next start the loader puts the previous version back by itself. If it does not, the partition's copy is on "
+             "the stick (command hml-rimetti-efi in the shell).")
+
+
+def anteprima(d: dict) -> tuple[bool, str]:
+    """Si può aggiornare? Il testo dice che cosa cambia, oppure perché no. Non scrive su quel disco."""
+    def do(dev: str) -> str:
+        p = _piano(dev)
+        news = NOVITA.get(hana.live_version())
+        text = [L(f"Adesso: {p.previous}", f"Now: {p.previous}"), L(f"Dopo: {p.version}", f"After: {p.version}")]
+        if news:
+            text += ["", L(*news)]
+        if p.driver:
+            text += ["", L("Driver che cambiano:", "Drivers that change:"), *("  " + x for x in p.driver[:12])]
+            if len(p.driver) > 12:
+                text.append(L(f"  e altri {len(p.driver) - 12}", f"  and {len(p.driver) - 12} more"))
+        return "\n".join(text)
+    return _fai(d, do)
+
+
+def aggiorna(d: dict, prova: bool = True) -> tuple[bool, str]:
+    """Copia la partizione sulla chiavetta, poi mette i file nuovi. Senza la copia non si scrive."""
+    def do(dev: str) -> str:
+        p = _piano(dev)
+        with hana.stick_copies() as folder:
+            saved = hmlefi.save(dev, 0, folder, dict(hana.part_about(dev), perche="aggiornamento")) if folder else ""
+        if not saved:
+            raise Rifiuto(L("Prima di aggiornare salvo una copia intera di quella partizione sulla chiavetta, e non ci riesco: serve la "
+                            "chiavetta completa di HackMate-Live (quella con macOS 27 dentro) con circa 350 MB liberi. Non ho "
+                            "scritto niente su quel disco.",
+                            "Before updating I save a whole copy of that partition on the stick, and I cannot: the complete "
+                            "HackMate-Live stick is needed (the one with macOS 27 inside) with about 350 MB free. I wrote nothing on "
+                            "that disk."))
+        with Fat(dev, write=True) as fat:
+            applica(fat, p, prova)
+        hs.log(f"aggiorna {dev}: {p.previous} → {p.version}, {len(p.nuovi)} file, prova={prova}, copia {saved}")
+        if not prova:
+            return L("Fatto: macOS 27 è aggiornato. Se dà problemi, da qui torni alla versione di prima.",
+                     "Done: macOS 27 is updated. If it gives trouble, from here you can go back to the previous version.")
+        return L("Pronto per la prova. Riavvia e fai partire macOS 27 da quel disco: parte UNA volta con la versione nuova. Poi, "
+                 "da macOS, scegli Riavvia, parti di nuovo da questa chiavetta e torna qui per dire se va bene. Se non lo fai, "
+                 "o se macOS si blocca, alla partenza dopo torna da solo alla versione di prima.",
+                 "Ready for the test. Restart and start macOS 27 from that disk: it starts ONCE with the new version. Then, in "
+                 "macOS, choose Restart, start from this stick again and come back here to say whether it works. If you do not, "
+                 "or if macOS hangs, at the start after that it goes back to the previous version by itself.")
+    return _fai(d, do)
+
+
+def tieni(d: dict) -> tuple[bool, str]:
+    def do(dev: str) -> str:
+        with Fat(dev, write=True) as fat:
+            conferma(fat)
+        hs.log(f"aggiorna {dev}: confermata")
+        return L("Fatto: la versione nuova resta. Se più avanti dà problemi, da qui torni a quella di prima.",
+                 "Done: the new version stays. If it gives trouble later, from here you can go back to the previous one.")
+    return _fai(d, do)
+
+
+def indietro(d: dict) -> tuple[bool, str]:
+    def do(dev: str) -> str:
+        with Fat(dev, write=True) as fat:
+            cpus = [hana.args_cpus((fat.read(XARGS) or b"").decode("utf-8", "replace"))]
+            torna(fat)
+            cpus.append(hana.args_cpus((fat.read(XARGS) or b"").decode("utf-8", "replace")))
+        hs.log(f"aggiorna {dev}: tornata la versione di prima")
+        return L("Fatto: macOS 27 è tornato alla versione di prima.", "Done: macOS 27 is back to the previous version.") + (
+            "" if cpus[0] == cpus[1] else " " + L("Anche i processori sono quelli di allora: controlla «Processori».",
+                                                  "The processors are those of then too: check \"Processors\"."))
+    return _fai(d, do)

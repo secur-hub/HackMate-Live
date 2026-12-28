@@ -107,6 +107,7 @@ class GuideFlow(unittest.TestCase):
                                    "recovery": True}
         guide.hana.cpu_disks = lambda: []                  # mai una partizione EFI vera nei test
         guide.hana.cpu_damaged = lambda: []
+        guide.hagg.dischi = lambda: []
         guide.hana.cpu_advice = lambda: {"cores": 4, "threads": 4, "default": "1", "try": True, "tried": True, "why": "intel"}
 
     def _run(self, coro):
@@ -2695,6 +2696,65 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.3)
                 self.assertNotIsInstance(app.screen, guide.AnathemaScreen)
         self._run(go())
+
+    def _update(self, disk: dict, *keys: str, preview=(True, "Adesso: vecchia\nDopo: nuova")) -> tuple[list, str, list]:
+        """F9 → aggiorna un macOS 27 installato: (che cosa è stato chiamato, il testo della domanda, le scelte)."""
+        guide, calls = self.guide, []
+        full = {"dev": "/dev/sdc1", "model": "SanDisk [Extreme]", "size": 64 * 10**9, "usb": True, "chi": {"disco": "x"},
+                "stato": "normale", "prima": "", "dopo": "", "installato": "1.13", **disk}
+        for name, value in (("dischi", lambda: [full]), ("anteprima", lambda d: (calls.append("anteprima"), preview)[1]),
+                            ("aggiorna", lambda d, prova=True: (calls.append(("aggiorna", prova)), (True, "fatto"))[1]),
+                            ("tieni", lambda d: (calls.append("tieni"), (True, "fatto"))[1]),
+                            ("indietro", lambda d: (calls.append("indietro"), (True, "fatto"))[1])):
+            self.addCleanup(setattr, guide.hagg, name, getattr(guide.hagg, name))
+            setattr(guide.hagg, name, value)
+        seen = {}
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await pilot.press("f9")
+                await pilot.pause(0.3)
+                lst = app.screen.query_one("#choices")
+                lst.highlighted = lst.get_option_index("aggiorna-m27")
+                await pilot.press("enter")
+                await pilot.pause(1.0)
+                seen["text"] = " ".join(self._texts(app.screen).split())
+                seen["choices"] = [o.id for o in app.screen.query_one("#choices").options]
+                for key in keys:
+                    await pilot.press(key)
+                await pilot.pause(0.5)
+                if keys:
+                    self.assertIn("fatto", self._texts(app.screen))
+        self._run(go())
+        return calls, seen["text"], seen["choices"]
+
+    def test_update_an_installed_macos(self):
+        calls, text, choices = self._update({}, "enter")
+        self.assertEqual((calls, choices), (["anteprima", ("aggiorna", True)], ["prova"]))
+        for words in ("SanDisk [Extreme]", "HackMate-Live 1.13", "Dopo: nuova", "Prima salvo una copia"):
+            self.assertIn(words, text)
+        calls, text, choices = self._update({"stato": "tornata"}, "down", "enter")
+        self.assertEqual((calls, choices), (["anteprima", ("aggiorna", False)], ["prova", "subito"]))
+
+    def test_update_refused_says_why_and_writes_nothing(self):
+        calls, text, choices = self._update({}, preview=(False, "serve installare di nuovo"))
+        self.assertEqual((calls, choices), (["anteprima"], ["ok"]))
+        self.assertIn("serve installare di nuovo", text)
+        self.assertNotIn("Cambio solo", text)
+
+    def test_update_after_the_trial(self):
+        done = {"stato": "provata", "prima": "HackMate-Live 1.13", "dopo": "HackMate-Live 1.14"}
+        calls, text, choices = self._update(done, "enter")
+        self.assertEqual((calls, choices), (["tieni"], ["tieni", "indietro"]))
+        self.assertIn("alla prossima partenza torna HackMate-Live 1.13", text)
+        self.assertEqual(self._update(done, "down", "enter")[0], ["indietro"])
+        self.assertEqual(self._update({**done, "stato": "pronta"}, "enter")[0], ["indietro"])
+        self.assertEqual(self._update({**done, "stato": "meta"}, "enter")[0], ["indietro"])
+        calls, text, choices = self._update({**done, "stato": "confermata"}, "enter", preview=(False, "niente da aggiornare"))
+        self.assertEqual((calls, choices), (["anteprima", "indietro"], ["indietro"]))
+        self.assertEqual(self._update({"stato": "altra"})[2], ["ok"])
 
     def _texts(self, screen) -> str:
         from textual.widgets import Button, Static
