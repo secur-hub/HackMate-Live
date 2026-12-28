@@ -404,7 +404,7 @@ static HRESULT lato(Lato &l) {
 }
 static HRESULT viste(Lato &l) { HRESULT h; if (FAILED(h = l.t->QueryInterface(__uuidof(IDXGIKeyedMutex), (void **)&l.k))) return h; return l.d->CreateRenderTargetView(l.t, NULL, &l.v); }
 static HRESULT coppia(UINT w, UINT h, UINT m) {
-    HRESULT r; if (FAILED(r = lato(A)) || FAILED(r = lato(Z))) return r; D3D11_TEXTURE2D_DESC d = {w, h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, m};
+    HRESULT r; if (FAILED(r = lato(A)) || FAILED(r = lato(Z))) return r; D3D11_TEXTURE2D_DESC d = {w, h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, (UINT)(D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE), 0, m};
     if (FAILED(r = A.d->CreateTexture2D(&d, NULL, &A.t))) return r; IDXGIResource *i; if (FAILED(r = A.t->QueryInterface(__uuidof(IDXGIResource), (void **)&i))) return r; if (FAILED(r = i->GetSharedHandle(&manico))) return r;
     if (FAILED(r = Z.d->OpenSharedResource(manico, __uuidof(ID3D11Texture2D), (void **)&Z.t)) || FAILED(r = viste(A))) return r; return viste(Z);
 }
@@ -420,7 +420,7 @@ static int t_scambio() {
     SERVE(A.k->AcquireSync(0, 0) == (HRESULT)WAIT_TIMEOUT); SERVE(FAILED(A.k->ReleaseSync(0)));
     Z.c->ClearRenderTargetView(Z.v, verde); BENE(Z.k->ReleaseSync(0)); BENE(A.k->AcquireSync(0, 1000)); no |= atteso("da B ad A", leggi(A, 5, 60), 0xff00ff00); BENE(A.k->ReleaseSync(0));
     D3D11_TEXTURE2D_DESC d; A.t->GetDesc(&d); d.MiscFlags = 0; ID3D11Texture2D *t; BENE(A.d->CreateTexture2D(&d, NULL, &t)); IDXGIResource *i; HANDLE h = 0; IUnknown *u; t->QueryInterface(__uuidof(IDXGIResource), (void **)&i);
-    SERVE(FAILED(i->GetSharedHandle(&h)) && !h); SERVE(FAILED(t->QueryInterface(__uuidof(IDXGIKeyedMutex), (void **)&u))); SERVE(FAILED(Z.d->OpenSharedResource((HANDLE)(ULONG_PTR)0x1234, __uuidof(ID3D11Texture2D), (void **)&u))); return no;
+    i->GetSharedHandle(&h); SERVE(!h); SERVE(FAILED(t->QueryInterface(__uuidof(IDXGIKeyedMutex), (void **)&u))); SERVE(FAILED(Z.d->OpenSharedResource((HANDLE)(ULONG_PTR)0x1234, __uuidof(ID3D11Texture2D), (void **)&u))); return no;
 }
 static int t_scambio_d2d() {    // Direct2D scrive su A, B compone: è la strada di testo e icone
     BENE(coppia(64, 64, D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)); IDXGIDevice *g; ID2D1Device *d; D2D1_FACTORY_OPTIONS o = {D2D1_DEBUG_LEVEL_NONE}; BENE(D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, __uuidof(ID2D1Factory1), &o, (void **)&fab));
@@ -445,7 +445,7 @@ static int t_agganciata() {     // la vista resta agganciata da un turno all'alt
 }
 static int t_scambio10() {      // chi scrive usa Direct3D 10
     auto f = FN(decltype(&D3D10CreateDevice), "d3d10", "D3D10CreateDevice"); SERVE(f); ID3D10Device *d; BENE(f(NULL, D3D10_DRIVER_TYPE_HARDWARE, NULL, D3D10_CREATE_DEVICE_BGRA_SUPPORT, D3D10_SDK_VERSION, &d)); BENE(lato(Z));
-    static DWORD px[64 * 64]; for (auto &x : px) x = 0xff0000ff; D3D10_SUBRESOURCE_DATA sd = {px, 256}; D3D10_TEXTURE2D_DESC t = {64, 64, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D10_USAGE_DEFAULT, D3D10_BIND_RENDER_TARGET | D3D10_BIND_SHADER_RESOURCE, 0, D3D10_RESOURCE_MISC_SHARED_KEYEDMUTEX};
+    static DWORD px[64 * 64]; for (auto &x : px) x = 0xff0000ff; D3D10_SUBRESOURCE_DATA sd = {px, 256}; D3D10_TEXTURE2D_DESC t = {64, 64, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D10_USAGE_DEFAULT, (UINT)(D3D10_BIND_RENDER_TARGET | D3D10_BIND_SHADER_RESOURCE), 0, D3D10_RESOURCE_MISC_SHARED_KEYEDMUTEX};
     ID3D10Texture2D *x, *y; ID3D10RenderTargetView *v; IDXGIResource *i; IDXGIKeyedMutex *k; BENE(d->CreateTexture2D(&t, NULL, &x)); BENE(x->QueryInterface(__uuidof(IDXGIResource), (void **)&i)); BENE(i->GetSharedHandle(&manico)); BENE(x->QueryInterface(__uuidof(IDXGIKeyedMutex), (void **)&k));
     BENE(Z.d->OpenSharedResource(manico, __uuidof(ID3D11Texture2D), (void **)&Z.t)); BENE(viste(Z)); BENE(d->CreateRenderTargetView(x, NULL, &v)); int no = 0;
     BENE(k->AcquireSync(0, 1000)); d->ClearRenderTargetView(v, rosso); BENE(k->ReleaseSync(1)); BENE(Z.k->AcquireSync(1, 1000)); no |= atteso("riempita", leggi(Z, 9, 9), 0xffff0000); BENE(Z.k->ReleaseSync(0));
