@@ -39,12 +39,15 @@ if [ "$M" = pacchetto ]; then
   H=$(eval echo "~$U"); E="$C/Esito-prova-giochi.txt"
   [ -s "$E" ] && d "ESITO file-accanto RIUSCITA" || d "ESITO file-accanto NO"
   cmp -s "$E" "$H/Desktop/Esito-prova-giochi.txt" && d "ESITO file-scrivania RIUSCITA" || d "ESITO file-scrivania NO"
-  # Il doppio clic su un .command deve partire dal Finder: il Terminale di macOS 27 rifiuta i documenti aperti da un servizio.
-  # Il file sta sulla Scrivania; quando legge TASTO, chi ospita la prova usa mouse e tastiera (risponde.py).
-  F="$H/Desktop/clic.command"; printf '#!/bin/bash\ntouch /Users/Shared/clic-ok\n' > "$F"; chmod 755 "$F"; chown 501 "$F"; sleep 15; d TASTO
-  i=0; while [ ! -e /Users/Shared/clic-ok ] && [ $i -lt 300 ]; do sleep 1; i=$((i + 1)); done
-  if [ -e /Users/Shared/clic-ok ]; then d "ESITO doppio-clic RIUSCITA, $i s"
-  else utente "$H"/HackMate-Giochi/wine-*/finestre | p finestre; d "ESITO doppio-clic NO"; fi
+  # La strada del LEGGIMI: «bash» e il file dentro Terminale. Il doppio clic no: su questo macOS 27 il Finder risponde «Finder is
+  # not allowed to open documents in Terminal» (provato sulle due copie, run 52226499567). Quando legge TASTO, chi ospita la prova
+  # scrive il comando con la tastiera (risponde.py) e risponde alla domanda di macOS sulla Scrivania.
+  F=/Users/Shared/clic.command; printf '#!/bin/bash\ntouch /Users/Shared/clic-ok; sleep 1; cp "$0" "$HOME/Desktop/prova-scrivania" && touch /Users/Shared/clic-scrivania\n' > $F; chmod 644 $F; chown 501 $F
+  aspetta() { i=0; while [ ! -e "$1" ] && [ $i -lt "$2" ]; do sleep 1; i=$((i + 1)); done; [ -e "$1" ]; }
+  utente open -a Terminal | p terminale; sleep 20; d TASTO
+  if aspetta /Users/Shared/clic-ok 300; then d "ESITO terminale RIUSCITA, $i s"
+  else utente "$H"/HackMate-Giochi/wine-*/finestre | p finestre; d "ESITO terminale NO"; fi
+  if aspetta /Users/Shared/clic-scrivania 120; then d "ESITO scrivania-da-terminale RIUSCITA, $i s"; else d "ESITO scrivania-da-terminale NO"; fi
   p rapporto < "$E"; cp "$E" "$W/registri/"; cp -R "$H"/HackMate-Giochi/prova-*/registri "$W/registri/dettagli" 2>/dev/null
   tar czf "$W/registri.tgz" -C "$W" registri 2>/dev/null; dd if="$W/registri.tgz" of="$D" bs=1048576 seek=3072 conv=sync 2>/dev/null; sync
   d "CHIUSO $(date -u +%H:%M:%S)"; exit 0

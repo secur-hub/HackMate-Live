@@ -151,7 +151,7 @@ jobs:
           ( while sleep 10; do
               echo "screendump /work/s.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; sleep 1
               [ -s s.ppm ] && echo "$(( $(date +%s) - t0 )) s: $(sudo python3 -I "$GITHUB_WORKSPACE/tools/arrack-m27/schermo.py" s.ppm 2>/dev/null)"
-              if sudo grep -aq 'HMLWINE TASTO' serial.log && ! sudo grep -aq 'ESITO doppio-clic' serial.log; then volta=$((${volta:-0} + 1)); echo "schermo $volta:"; sudo python3 -I "$GITHUB_WORKSPACE/tools/arrack-m27/risponde.py" s.ppm /work/qmp.sock $volta 2>&1; fi >> risposta.log
+              if sudo grep -aq 'HMLWINE TASTO' serial.log && ! sudo grep -aq 'ESITO scrivania-da-terminale' serial.log; then echo "schermo:"; sudo python3 -I "$GITHUB_WORKSPACE/tools/arrack-m27/risponde.py" s.ppm /work/qmp.sock 2>&1; fi >> risposta.log
               if sudo grep -aq 'HMLWINE CHIUSO' serial.log; then sleep 15; echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; fi
             done ) > schermo.log 2>&1 & g=$!
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
@@ -173,7 +173,7 @@ jobs:
         run: |
           cd /work 2>/dev/null || exit 0; sudo chmod a+r serial.log 2>/dev/null || exit 0
           mkdir -p rapporto/registri; dd if=wine.raw bs=1M skip=3072 count=900 status=none | tar xzf - -C rapporto/registri 2>/dev/null || true
-          echo "== il doppio clic nel Finder"; cat risposta.log 2>/dev/null || true
+          echo "== il comando scritto in Terminale"; cat risposta.log 2>/dev/null || true
           echo "== Wine"; grep -a 'HMLWINE' serial.log | tr -d '\r' | cut -c1-300
           echo "== schermo (magenta = finestra di prova)"; awk '{k=$0; sub(/^[0-9]+ s: /,"",k); if (k!=u) print; u=k}' schermo.log | awk '/magenta 0.0%/{if (n++%6==0) print; next} {print}' | head -80
           echo "== panic"; grep -a -m1 -A20 'panic(cpu' serial.log | cut -c1-200 || true
@@ -189,7 +189,7 @@ jobs:
           if sudo grep -v '^$' m27/credentials/password | grep -qFf - "$E"; then echo "::error::c'è la password nell'esito"; exit 1; fi
           for x in avvio64 avvio32 finestra64 finestra32 lavori-m1 lavori-m0; do grep '^riuscite:' "$E" | grep -qw -- $x || { echo "::error::$x non riuscita"; exit 1; }; done
           grep -q '^DirectX 11 SALTATO: macOS non vede nessuna scheda con Metal' "$E"
-          for x in doppio-clic file-accanto; do grep -aq "HMLWINE ESITO $x RIUSCITA" serial.log || { echo "::error::$x"; exit 1; }; done
+          for x in terminale file-accanto; do grep -aq "HMLWINE ESITO $x RIUSCITA" serial.log || { echo "::error::$x"; exit 1; }; done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "registri-arrack-m27-${{ matrix.nome }}", path: /work/rapporto/, retention-days: 14, if-no-files-found: ignore }
