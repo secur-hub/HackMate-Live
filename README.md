@@ -52,8 +52,9 @@ Come per la 1.12, tutto riguarda la strada sperimentale con Anathema ed è una
   è mai stato provato e ti avvisa che può bloccarsi. Ne propone uno solo dove si è già visto
   un blocco, o dove il contatore del tempo del processore non è costante.
 - **«macOS 27 non parte? Torna a un processore».** Nuova voce del menu F9:
-  riporta il disco a un processore solo, senza reinstallare, senza Internet e
-  senza toccare altro. Va anche sui dischi installati con la 1.12.
+  riporta il disco a un processore solo, senza reinstallare e senza Internet. Se
+  il blocco ha rovinato la partizione di avvio (EFI) di quel disco, te lo dice e
+  prima ripara quella. Va anche sui dischi installati con la 1.12.
 - **PC fissi senza grafica Intel** (per esempio con una scheda AMD). La guida
   aggiunge la rete e l'audio senza accendere i driver grafici Intel. La scrivania
   va, ma senza accelerazione: niente Metal.

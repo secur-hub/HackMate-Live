@@ -52,9 +52,9 @@ a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
   never tried on that model and warns you that it may hang. It proposes only one where a
   hang was already seen, or where the processor's time counter is not constant.
 - **"macOS 27 does not start? Go back to one processor".** New entry in the F9
-  menu: it sets the disk back to a single processor without reinstalling, without
-  Internet and without touching anything else. It works on disks installed with
-  1.12 too.
+  menu: it sets the disk back to a single processor without reinstalling and
+  without Internet. If the hang damaged that disk's boot partition (EFI), it tells
+  you and repairs that one first. It works on disks installed with 1.12 too.
 - **Desktop PCs without Intel graphics** (with an AMD card, for example). The
   guide adds networking and sound without turning on the Intel graphics drivers.
   The desktop works, but without acceleration: no Metal.
