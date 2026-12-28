@@ -40,9 +40,8 @@ if [ "$M" = pacchetto ]; then
   [ -s "$E" ] && d "ESITO file-accanto RIUSCITA" || d "ESITO file-accanto NO"
   cmp -s "$E" "$H/Desktop/Esito-prova-giochi.txt" && d "ESITO file-scrivania RIUSCITA" || d "ESITO file-scrivania NO"
   # Il doppio clic su un .command deve partire dal Finder: il Terminale di macOS 27 rifiuta i documenti aperti da un servizio.
-  # Qui si apre la finestra del Finder; quando legge TASTO, chi ospita la prova usa mouse e tastiera (risponde.py).
-  printf '#!/bin/bash\ntouch /Users/Shared/clic-ok\n' > /Users/Shared/clic.command; chmod 755 /Users/Shared/clic.command; chown 501 /Users/Shared/clic.command
-  utente open -R /Users/Shared/clic.command | p clic; sleep 15; d TASTO
+  # Il file sta sulla Scrivania; quando legge TASTO, chi ospita la prova usa mouse e tastiera (risponde.py).
+  F="$H/Desktop/clic.command"; printf '#!/bin/bash\ntouch /Users/Shared/clic-ok\n' > "$F"; chmod 755 "$F"; chown 501 "$F"; sleep 15; d TASTO
   i=0; while [ ! -e /Users/Shared/clic-ok ] && [ $i -lt 300 ]; do sleep 1; i=$((i + 1)); done
   if [ -e /Users/Shared/clic-ok ]; then d "ESITO doppio-clic RIUSCITA, $i s"
   else utente "$H"/HackMate-Giochi/wine-*/finestre | p finestre; d "ESITO doppio-clic NO"; fi

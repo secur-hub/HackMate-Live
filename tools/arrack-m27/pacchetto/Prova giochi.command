@@ -11,7 +11,7 @@ echo; echo "HackMate: prova dei giochi Windows"; echo
 liberi=$(df -m "$HOME" | awk 'NR==2{print $4}')
 [ "${liberi:-0}" -gt 4000 ] || fine "Servono 4 GB liberi sul disco, ne restano ${liberi:-0} MB." 1
 echo "Chiudi gli altri programmi. Durante la prova si aprono e si chiudono da sole alcune finestre: non toccarle."
-echo "Se macOS chiede se Terminale può accedere alla Scrivania o alla chiavetta, premi Consenti."
+echo "Se macOS chiede se Terminale può accedere alla Scrivania o alla chiavetta, premi Consenti (Allow)."
 echo "Se il PC si blocca del tutto, riavvialo: l'esito fino a quel punto resta salvato."; echo
 L="$HOME/HackMate-Giochi"; ora=$(date +%Y%m%d-%H%M%S)-$$; P="$L/prova-$ora"; R="$P/registri"; E="$P/Esito-prova-giochi.txt"
 mkdir -p "$R" || fine "Non riesco a creare la cartella HackMate-Giochi." 1

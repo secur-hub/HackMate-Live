@@ -1,5 +1,6 @@
 """risponde.py SCHERMO.ppm QMP.sock VOLTA: fa nel simulatore quello che farebbe chi usa il PC. Se in mezzo allo schermo c'è una
-domanda preme il pulsante del sì; altrimenti fa doppio clic su «clic.command» nella finestra del Finder (ogni tanto Comando-O).
+domanda preme il pulsante del sì; altrimenti apre «clic.command» dalla Scrivania: doppio clic, oppure un clic e Comando-O,
+oppure il nome scritto sulla tastiera e Comando-O.
 Stampa solo le parole lette, nessuna immagine viene conservata."""
 import csv, io, json, re, socket, subprocess, sys, time
 SI = re.compile(r"^(run|open|allow|continue|ok|esegui|apri|consenti|continua)\W*$", re.I)
@@ -44,12 +45,20 @@ def clic(x, y, w, h, volte):
     return b
 
 
+def tasti(*k):
+    return [("send-key", {"keys": [{"type": "qcode", "data": x} for x in k]}), ("aspetta", .5)]
+
+
 if __name__ == "__main__":
     w, h, p = leggi(sys.argv[1]); righe = {}
     for q in p: righe.setdefault(q[1], []).append(q)
     for r in righe.values():
         if any(len(re.sub(r"\W", "", q[0])) > 3 for q in r): print(f"  letto a {r[0][2]:.0f},{r[0][3]:.0f}: {' '.join(q[0] for q in r)[:120]}")
-    b = pulsante(p, w, h); e = [q for q in p if re.match(r"clic\.?com", q[0], re.I)]
+    b = pulsante(p, w, h); e = [q for q in p if "comman" in q[0].lower() and q[2] > w / 2]
+    apri = tasti("meta_l", "o"); n = int(sys.argv[3])
     if b: print(f"premo «{b[2]}» a {b[1]:.0f},{b[0]:.0f}"); fai(sys.argv[2], *clic(b[1], b[0], w, h, 1))
-    elif e and int(sys.argv[3]) % 3: print(f"doppio clic a {e[-1][2]:.0f},{e[-1][3]:.0f}"); fai(sys.argv[2], *clic(e[-1][2], e[-1][3], w, h, 2))
-    else: print("Comando-O"); fai(sys.argv[2], ("send-key", {"keys": [{"type": "qcode", "data": k} for k in ("meta_l", "o")]}))
+    elif e and n % 3:   # l'icona sta sopra il nome
+        x, y = e[-1][2], e[-1][3] - 40; print(f"{'doppio clic' if n % 3 == 1 else 'clic e Comando-O'} a {x:.0f},{y:.0f}")
+        fai(sys.argv[2], *clic(x, y, w, h, 2 if n % 3 == 1 else 1), *([] if n % 3 == 1 else apri))
+    else:
+        print("nome dalla tastiera e Comando-O"); fai(sys.argv[2], *(a for k in "clic" for a in tasti(k)[:1]), ("aspetta", 1), *apri)
