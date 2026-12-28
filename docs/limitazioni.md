@@ -311,6 +311,12 @@ non lo sostituisce e non lo modifica.
   la scheda Wi-Fi 8265 vera (nel simulatore itlwm si carica senza scheda) e una
   porta USB-C vera con il suo adattatore. Il microfono della presa combinata non
   è dichiarato dal BIOS e non c'è.
+- **Wi-Fi 9560 del NUC8: solo nel simulatore, e non ancora collegato.** Sul
+  NUC8 la guida aggiunge itlwm per la sua Wi-Fi 9560 insieme alla rete Intel via
+  cavo. Nel nostro simulatore, con una 9560 finta (un modello del QEMU di Anthem,
+  corretto da noi in tre punti), itlwm la riconosce, carica il firmware e si
+  prepara senza panic, ma un collegamento a una rete Wi-Fi non c'è ancora stato.
+  Con la scheda vera non è mai stato provato.
 - **Un solo processore: WindowServer a volte si ferma.** Con Anathema `d7a1104`
   e un solo processore (come parte macOS 27 di base) WindowServer a volte si
   ferma poco dopo l'avvio e lo schermo resta fermo: nel simulatore circa una
