@@ -15,7 +15,7 @@ gruppo() { # motore bit gruppo
   local e=$1 b=$2 g=$3 n rc male=0 f
   for n in 1 2; do
     f=$U/$e-$b-$g-$n.log; WINEDEBUG=err+all,fixme-all tempo 100 "$f" wine prova$b.exe $g; rc=$?
-    tr -d '\r' < "$f" | grep '^ESITO|' | sed "s/^/$b|$n|$e|/" >> "$U/righe.txt"
+    tr -d '\r' < "$f" | grep '^ESITO|' | sed "s/^/$b|$n|$e|/" >> "$U/righe.txt"; [ $g = opengl ] && tr -d '\r' < "$f" | grep '^ESTENSIONI' | tr ' ' '\n' | grep GL_ > "$U/estensioni-$b.txt"
     grep -q '^FINITO' "$f" || { echo "$b|$n|$e|ESITO|$g/FINE DEL GRUPPO|NO|$rc|$([ $rc = 124 ] && echo bloccato || echo chiuso)|ultima: $(tr -d '\r' < "$f" | grep '^ESITO|' | tail -1 | cut -d'|' -f2) $(grep -m1 -E 'Unhandled|err:' "$f" | tr -d '|\r' | cut -c1-160)" >> "$U/righe.txt"; }
     grep -q '^ESITO|[^|]*|NO' "$f" && male=1; grep -q '^FINITO' "$f" || male=1
     echo "$(date +%H:%M:%S) $e $b $g giro $n: uscita $rc, SI $(grep -ac '^ESITO|[^|]*|SI' "$f"), NO $(grep -ac '^ESITO|[^|]*|NO' "$f")"
@@ -26,12 +26,17 @@ gruppo() { # motore bit gruppo
   f=$U/$e-$b-$g-note.log; WINEDEBUG=err+all,fixme+all tempo 120 "$f" wine prova$b.exe $g
   tr -d '\r' < "$f" | grep -aE '^[0-9a-f]+:(fixme|err):' | sed -E 's/^[0-9a-f]+://; s/0x[0-9a-fA-F]+|[0-9A-F]{8,16}/#/g' | cut -c1-220 | awk '!s[$0]++' | head -60 | sed "s/^/$b|$e|$g|/" >> "$U/mancanze.txt"
   case $g in servizio|attivita|bits|msi|wmi) spegni ;; esac; }
-t0=$SECONDS; BITS=${BITS:-64 32}; TUTTI="versione servizio attivita bits msi winrt licenza cifre testo d2d d3dscheda d3dwarp livelli appunti scrittura stampa accesso rete wmi"
+scambio() { # bit giro: appunti fra Windows e un programma Mac, nei due versi
+  local b=$1 n=$2 f=$U/appunti-$1-$2.log p i=0
+  ( WINEDEBUG=-all tempo 60 "$f" wine prova$b.exe appscrive ) & p=$!; while ! grep -q '^ESITO' "$f" 2>/dev/null && [ $i -lt 60 ]; do sleep 0.5; i=$((i + 1)); done; sleep 2; "$Q/appunti" legge > "$f.mac"; wait $p
+  "$Q/appunti" scrive || echo "il programma Mac non scrive negli appunti"; WINEDEBUG=-all tempo 60 "$f.2" wine prova$b.exe applegge
+  cat "$f" "$f.mac" "$f.2" | tr -d '\r' | grep '^ESITO|' | sed "s/^/$b|$n|dxmt|/" >> "$U/righe.txt"; echo "$(date +%H:%M:%S) appunti Mac $b giro $n: NO $(cat "$f" "$f.mac" "$f.2" | grep -c '|NO|')"; }
+t0=$SECONDS; BITS=${BITS:-64 32}; TUTTI="versione servizio attivita bits msi winrt licenza cifre testo d2d d3dscheda d3dwarp livelli appunti scrittura stampa accesso rete wmi livello opengl cornice gancio"
 WINEDEBUG=-all tempo 120 "$U/avvio.log" wine cmd /c ver
-for b in $BITS; do for g in $TUTTI; do gruppo dxmt $b $g; done; done
+for b in $BITS; do for g in $TUTTI; do gruppo dxmt $b $g; done; scambio $b 1; scambio $b 2; done
 WINEDEBUG=-all tempo 60 "$U/win11.log" wine winecfg -v win11; for b in $BITS; do gruppo win11 $b versione; done; WINEDEBUG=-all tempo 60 "$U/win10.log" wine winecfg -v win10; spegni
 # lo stesso con il DirectX di Wine (wined3d, sopra OpenGL) al posto di DXMT
 copia "$M" "$U/motore3d"; for a in x86_64 i386; do for f in d3d11 dxgi d3d10core; do rm -f "$U/motore3d/lib/wine/$a-windows/$f.dll"; cp "$Q/wined3d/$a-windows/$f.dll" "$U/motore3d/lib/wine/$a-windows/"; done; done
 copia "$U/pfx" "$U/pfx3d"; for f in d3d11 dxgi d3d10core; do rm -f "$U/pfx3d/drive_c/windows/system32/$f.dll" "$U/pfx3d/drive_c/windows/syswow64/$f.dll"; cp "$Q/wined3d/x86_64-windows/$f.dll" "$U/pfx3d/drive_c/windows/system32/"; cp "$Q/wined3d/i386-windows/$f.dll" "$U/pfx3d/drive_c/windows/syswow64/"; done
-RUN=$U/motore3d; WINEPREFIX=$U/pfx3d; for b in $BITS; do for g in d2d d3dscheda d3dwarp; do gruppo wined3d $b $g; done; done; spegni
+RUN=$U/motore3d; WINEPREFIX=$U/pfx3d; for b in $BITS; do for g in livello d2d d3dscheda d3dwarp; do gruppo wined3d $b $g; done; done; spegni
 echo "righe $(wc -l < "$U/righe.txt" | tr -d ' '), NO $(grep -c '|NO|' "$U/righe.txt"), note $(wc -l < "$U/mancanze.txt" | tr -d ' '), $((SECONDS - t0)) s"

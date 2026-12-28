@@ -1,0 +1,8 @@
+// Il programma Mac dall'altra parte degli appunti. appunti scrive | appunti legge DOVE (righe come quelle di prova.exe)
+#import <Cocoa/Cocoa.h>
+static void riga(NSString *n, BOOL ok, NSString *d) { printf("ESITO|appunti Mac/%s|%s|00000000|NSPasteboard|%s\n", n.UTF8String, ok ? "SI" : "NO", d.UTF8String); }
+int main(int c, char **v) { @autoreleasepool {
+    NSPasteboard *p = NSPasteboard.generalPasteboard;
+    if (c > 1 && !strcmp(v[1], "scrive")) { [p clearContents]; [p declareTypes:@[NSPasteboardTypeString, NSPasteboardTypeHTML, NSPasteboardTypeRTF] owner:nil]; BOOL a = [p setString:@"daMacè" forType:NSPasteboardTypeString], b = [p setString:@"<html><body><b>daMac</b></body></html>" forType:NSPasteboardTypeHTML], r = [p setData:[@"{\\rtf1\\ansi{\\b daMac}}" dataUsingEncoding:NSASCIIStringEncoding] forType:NSPasteboardTypeRTF]; return !(a && b && r); }
+    NSString *t = [p stringForType:NSPasteboardTypeString] ?: @"", *h = [[NSString alloc] initWithData:[p dataForType:NSPasteboardTypeHTML] ?: NSData.data encoding:NSUTF8StringEncoding] ?: @"", *r = [[NSString alloc] initWithData:[p dataForType:NSPasteboardTypeRTF] ?: NSData.data encoding:NSASCIIStringEncoding] ?: @"";
+    riga(@"testo da Windows", [t isEqual:@"daWindowsè"], [NSString stringWithFormat:@"%lu caratteri", (unsigned long)t.length]); riga(@"HTML da Windows", [h containsString:@"<b>daWindows</b>"] && ![h containsString:@"StartHTML"], [NSString stringWithFormat:@"%lu caratteri", (unsigned long)h.length]); riga(@"RTF da Windows", [r containsString:@"daWindows"], [NSString stringWithFormat:@"%lu caratteri", (unsigned long)r.length]); } return 0; }
