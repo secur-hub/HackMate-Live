@@ -31,6 +31,10 @@ on:
         description: "Nome da dare all'archivio in Drive, per esempio con la data (vuoto = quello originale)"
         type: string
         default: ""
+      pezzi_mb:
+        description: "Divide l'archivio in pezzi di tanti MB (.001, .002...: 7-Zip apre il primo e li unisce). Google interrompe i file grandi: così, rilanciando, si riprende dai pezzi che mancano. Vuoto = file intero"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -92,6 +96,7 @@ jobs:
           COPIA_DA: ${{ github.event.inputs.copia_da }}
           COSA: ${{ github.event.inputs.cosa }}
           NOME_FILE: ${{ github.event.inputs.nome_file }}
+          PEZZI_MB: ${{ github.event.inputs.pezzi_mb }}
         run: |
           nome="PERSONALE-cifrato-anathema-$COSA"
           if [ "$COSA" = chiavetta-completa ]; then
@@ -113,6 +118,15 @@ jobs:
           fi
           ls -lh "$RUNNER_TEMP/copia"
           (cd "$RUNNER_TEMP/copia" && sha256sum ./*)
+          if [ -n "$PEZZI_MB" ]; then
+            printf '%s\n' "$PEZZI_MB" | grep -qxE '[1-9][0-9]{1,4}' || { echo "::error::pezzi_mb non valido"; exit 1; }
+            for f in "$RUNNER_TEMP"/copia/*; do
+              split -b "${PEZZI_MB}M" --numeric-suffixes=1 -a 3 "$f" "$f."
+              [ "$(cat "$f".[0-9][0-9][0-9] | sha256sum)" = "$(sha256sum < "$f")" ] || { echo "::error::i pezzi non tornano"; exit 1; }
+              rm -f "$f"
+            done
+            echo "divisa in $(ls "$RUNNER_TEMP/copia" | wc -l) pezzi, uniti sono uguali all'originale"
+          fi
 
       - name: Carica su Google Drive
         env:
@@ -123,9 +137,11 @@ jobs:
           export RCLONE_CONFIG_DRIVE_TYPE=drive RCLONE_CONFIG_DRIVE_SCOPE=drive RCLONE_CONFIG_DRIVE_TOKEN="$TOKEN"
           # Google a volte risponde 429 («richieste automatiche») agli indirizzi dei centri dati: più tentativi, più lenti
           set -o pipefail
-          rclone copy "$RUNNER_TEMP/copia" "drive:$CARTELLA" --drive-chunk-size 64M --transfers 1 --tpslimit 2 \
-            --retries 6 --retries-sleep 60s --low-level-retries 30 --stats 60s --stats-one-line -v 2>&1 \
-            | grep -v -i -E 'token|<html|<body|<div|font face' \
+          # con --checksum i pezzi già in Drive e uguali si saltano; delle pagine di errore di Google resta una riga
+          rclone copy "$RUNNER_TEMP/copia" "drive:$CARTELLA" --checksum --drive-chunk-size 64M --transfers 1 --tpslimit 2 \
+            --retries 12 --retries-sleep 90s --low-level-retries 30 --stats 60s --stats-one-line -v 2>&1 \
+            | sed -u -E 's/ with body:.*/ (pagina di errore di Google)/' \
+            | grep --line-buffered -v -i -E 'token|<html|<body|<div|font face' \
             || { echo "::error::La copia su Google Drive non è riuscita (vedi sopra): si può rilanciare."; exit 1; }
           # quello che è in Drive deve avere la stessa impronta di quello scaricato qui
           rclone check "$RUNNER_TEMP/copia" "drive:$CARTELLA" --one-way 2>&1 | grep -v -i -E 'token|<html|<body|<div|font face' \
