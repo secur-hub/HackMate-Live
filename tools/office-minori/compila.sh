@@ -1,0 +1,26 @@
+#!/bin/bash
+# Compila le librerie di Wine cambiate dalle patch da 60 in poi, sopra la serie per Office, a 64 e 32 bit. Linux o Mac.
+#   compila.sh PATCH_ARRACK CARTELLA_MINGW LAVORO USCITA
+set -euo pipefail
+qui=$(cd "$(dirname "$0")" && pwd); arrack=$(cd "$1" && pwd); mingw=$(cd "$2" && pwd); mkdir -p "$3" "$4"; W=$(cd "$3" && pwd); uscita=$(cd "$4" && pwd); cd "$W"
+LIB="schedsvc taskschd sppc slc xmllite kernelbase wintypes user32 winhttp windowscodecs"
+f=wine-11.23.tar.xz
+[ -f $f ] || { curl -fsSL --retry 3 -o $f.part https://dl.winehq.org/wine/source/11.x/$f; mv $f.part $f; }
+echo "b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f  $f" | shasum -a 256 -c -
+tar xf $f
+for p in "$arrack"/wine-11.23-{darwin-msync,display-lock}.patch "$qui"/../office-patch/patches/*.patch "$qui"/patches/*.patch; do patch -s -d wine-11.23 -p1 --forward < "$p" || { echo "non entra $(basename "$p")"; exit 1; }; done
+export PATH="$mingw/bin:$PATH"; opz=()
+if [ "$(uname)" = Darwin ]; then
+    export PATH="$(brew --prefix bison)/bin:$PATH"; opz=(--host=x86_64-apple-darwin CC='/usr/bin/clang -arch x86_64 -mmacosx-version-min=15.0' CXX='/usr/bin/clang++ -arch x86_64 -mmacosx-version-min=15.0'); n=$(sysctl -n hw.ncpu)
+else n=$(nproc); fi
+mkdir -p build; cd build
+CROSSCFLAGS='-O2' ../wine-11.23/configure --enable-archs=i386,x86_64 --disable-tests --without-x --without-gstreamer --without-gnutls --without-sdl --without-freetype \
+    --without-krb5 --without-gssapi --enable-kerberos ${opz[@]+"${opz[@]}"} > configure.log 2>&1 || { tail -40 configure.log; exit 1; }
+b=(); for l in $LIB; do for c in x86_64 i386; do b+=("dlls/$l/$c-windows/$l.dll"); done; done
+make -k -j"$n" "${b[@]}" > make.log 2>&1 || { grep -E '(error|Error [0-9]+)( |:|$)' make.log | grep -v -- ' -c -o ' | head -80; tail -20 make.log; exit 1; }
+echo "== avvisi nei file nostri"; grep -E 'warning:' make.log | grep -E 'schedsvc|taskschd|sppc|slc|scaler|registry|session' | sort -u | head -20 || true
+for l in $LIB; do for c in x86_64 i386; do
+    mkdir -p "$uscita/lib/wine/$c-windows"; n="$uscita/lib/wine/$c-windows/$l.dll"; cp "dlls/$l/$c-windows/$l.dll" "$n"
+    head -c 200 "$n" | grep -qa 'Wine builtin DLL' || { echo "manca la firma di Wine in $n"; exit 1; }
+done; done
+echo "== compilate"; du -sh "$uscita"

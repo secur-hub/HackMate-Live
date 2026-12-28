@@ -1,0 +1,255 @@
+Titolo:  61-licenze-private
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack e la serie per Office 01-47
+Che cosa fa:
+  Le funzioni private delle licenze (SLp* e le altre rimaste segnaposto in sppc e slc) rispondono «non supportato» invece di chiudere chi
+  le chiama. Solo a 64 bit: a 32 bit, senza conoscerne gli argomenti, si rovinerebbe la memoria di chi chiama, e restano segnaposto.
+  Quelle pubbliche di slc passano a sppc, come in Windows. Nessuna dice mai «attivato».
+
+diff --git a/dlls/slc/slc.c b/dlls/slc/slc.c
+index 1e468560b894e5691c9a32f9b1c4676894d2b5ec..53bf644f8bf0a0e5acb2d8fb1da42ed0e2386e2c 100644
+--- a/dlls/slc/slc.c
++++ b/dlls/slc/slc.c
+@@ -60,3 +60,16 @@ HRESULT WINAPI SLGetWindowsInformationDWORD(LPCWSTR lpszValueName, LPDWORD pdwVa
+ 
+     return status ? E_FAIL : S_OK;
+ }
++
++#ifndef SL_E_NOT_SUPPORTED
++#define SL_E_NOT_SUPPORTED ((HRESULT)0xC004F016)
++#endif
++
++#ifdef _WIN64
++/* What sppc doesn't have either, see there. */
++HRESULT WINAPI slc_not_supported(void)
++{
++    WARN("licensing function, not supported\n");
++    return SL_E_NOT_SUPPORTED;
++}
++#endif
+diff --git a/dlls/slc/slc.spec b/dlls/slc/slc.spec
+index a5250df23b9f2a88f489ff3194cd80f961fbd245..0d3be4e844fea36eab46e5b4d7d137336e730712 100644
+--- a/dlls/slc/slc.spec
++++ b/dlls/slc/slc.spec
+@@ -1,41 +1,57 @@
+-@ stub SLpAuthenticateGenuineTicketResponse
+-@ stub SLpBeginGenuineTicketTransaction
+-@ stub SLpCheckProductKey
+-@ stub SLpGetGenuineBlob
+-@ stub SLpGetGenuineLocal
+-@ stub SLpGetLicenseAcquisitionInfo
+-@ stub SLpGetMachineUGUID
+-@ stub SLpVLActivateProduct
++@ stdcall -arch=win64 SLpAuthenticateGenuineTicketResponse() slc_not_supported
++@ stub -arch=win32 SLpAuthenticateGenuineTicketResponse
++@ stdcall -arch=win64 SLpBeginGenuineTicketTransaction() slc_not_supported
++@ stub -arch=win32 SLpBeginGenuineTicketTransaction
++@ stdcall -arch=win64 SLpCheckProductKey() slc_not_supported
++@ stub -arch=win32 SLpCheckProductKey
++@ stdcall -arch=win64 SLpGetGenuineBlob() slc_not_supported
++@ stub -arch=win32 SLpGetGenuineBlob
++@ stdcall -arch=win64 SLpGetGenuineLocal() slc_not_supported
++@ stub -arch=win32 SLpGetGenuineLocal
++@ stdcall -arch=win64 SLpGetLicenseAcquisitionInfo() slc_not_supported
++@ stub -arch=win32 SLpGetLicenseAcquisitionInfo
++@ stdcall -arch=win64 SLpGetMachineUGUID() slc_not_supported
++@ stub -arch=win32 SLpGetMachineUGUID
++@ stdcall -arch=win64 SLpVLActivateProduct() slc_not_supported
++@ stub -arch=win32 SLpVLActivateProduct
+ @ stdcall SLClose(ptr) sppc.SLClose
+-@ stub SLConsumeRight
+-@ stub SLConsumeWindowsRight
+-@ stub SLDepositOfflineConfirmationId
+-@ stub SLFireEvent
+-@ stub SLGenerateOfflineInstallationId
+-@ stub SLGetInstalledSAMLicenseApplications
+-@ stub SLGetLicense
+-@ stub SLGetLicenseFileId
+-@ stub SLGetLicenseInformation
++@ stdcall SLConsumeRight(ptr ptr ptr wstr ptr) sppc.SLConsumeRight
++@ stdcall -arch=win64 SLConsumeWindowsRight() slc_not_supported
++@ stub -arch=win32 SLConsumeWindowsRight
++@ stdcall SLDepositOfflineConfirmationId(ptr ptr wstr wstr) sppc.SLDepositOfflineConfirmationId
++@ stdcall SLFireEvent(ptr wstr ptr) sppc.SLFireEvent
++@ stdcall SLGenerateOfflineInstallationId(ptr ptr ptr) sppc.SLGenerateOfflineInstallationId
++@ stdcall -arch=win64 SLGetInstalledSAMLicenseApplications() slc_not_supported
++@ stub -arch=win32 SLGetInstalledSAMLicenseApplications
++@ stdcall SLGetLicense(ptr ptr ptr ptr) sppc.SLGetLicense
++@ stdcall SLGetLicenseFileId(ptr long ptr ptr) sppc.SLGetLicenseFileId
++@ stdcall SLGetLicenseInformation(ptr ptr wstr ptr ptr ptr) sppc.SLGetLicenseInformation
+ @ stdcall SLGetLicensingStatusInformation(ptr ptr ptr wstr ptr ptr) sppc.SLGetLicensingStatusInformation
+-@ stub SLGetPKeyId
+-@ stub SLGetPKeyInformation
+-@ stub SLGetPolicyInformation
+-@ stub SLGetPolicyInformationDWORD
+-@ stub SLGetProductSkuInformation
+-@ stub SLGetSAMLicense
+-@ stub SLGetSLIDList
+-@ stub SLGetServiceInformation
++@ stdcall SLGetPKeyId(ptr wstr wstr long ptr ptr) sppc.SLGetPKeyId
++@ stdcall SLGetPKeyInformation(ptr ptr wstr ptr ptr ptr) sppc.SLGetPKeyInformation
++@ stdcall SLGetPolicyInformation(ptr wstr ptr ptr ptr) sppc.SLGetPolicyInformation
++@ stdcall SLGetPolicyInformationDWORD(ptr wstr ptr) sppc.SLGetPolicyInformationDWORD
++@ stdcall SLGetProductSkuInformation(ptr ptr wstr ptr ptr ptr) sppc.SLGetProductSkuInformation
++@ stdcall -arch=win64 SLGetSAMLicense() slc_not_supported
++@ stub -arch=win32 SLGetSAMLicense
++@ stdcall SLGetSLIDList(ptr long ptr long ptr ptr) sppc.SLGetSLIDList
++@ stdcall SLGetServiceInformation(ptr wstr ptr ptr ptr) sppc.SLGetServiceInformation
+ @ stdcall SLGetWindowsInformation(wstr ptr ptr ptr)
+ @ stdcall SLGetWindowsInformationDWORD(wstr ptr)
+-@ stub SLInstallLicense
+-@ stub SLInstallProofOfPurchase
+-@ stub SLInstallSAMLicense
++@ stdcall SLInstallLicense(ptr long ptr ptr) sppc.SLInstallLicense
++@ stdcall SLInstallProofOfPurchase(ptr wstr wstr long ptr ptr) sppc.SLInstallProofOfPurchase
++@ stdcall -arch=win64 SLInstallSAMLicense() slc_not_supported
++@ stub -arch=win32 SLInstallSAMLicense
+ @ stdcall SLOpen(ptr) sppc.SLOpen
+-@ stub SLReArmWindows
+-@ stub SLRegisterEvent
+-@ stub SLRegisterWindowsEvent
+-@ stub SLUninstallLicense
+-@ stub SLUninstallProofOfPurchase
+-@ stub SLUninstallSAMLicense
+-@ stub SLUnregisterEvent
+-@ stub SLUnregisterWindowsEvent
++@ stdcall -arch=win64 SLReArmWindows() slc_not_supported
++@ stub -arch=win32 SLReArmWindows
++@ stdcall SLRegisterEvent(ptr wstr ptr ptr) sppc.SLRegisterEvent
++@ stdcall -arch=win64 SLRegisterWindowsEvent() slc_not_supported
++@ stub -arch=win32 SLRegisterWindowsEvent
++@ stdcall SLUninstallLicense(ptr ptr) sppc.SLUninstallLicense
++@ stdcall SLUninstallProofOfPurchase(ptr ptr) sppc.SLUninstallProofOfPurchase
++@ stdcall -arch=win64 SLUninstallSAMLicense() slc_not_supported
++@ stub -arch=win32 SLUninstallSAMLicense
++@ stdcall SLUnregisterEvent(ptr wstr ptr ptr) sppc.SLUnregisterEvent
++@ stdcall -arch=win64 SLUnregisterWindowsEvent() slc_not_supported
++@ stub -arch=win32 SLUnregisterWindowsEvent
+diff --git a/dlls/sppc/sppc.c b/dlls/sppc/sppc.c
+index be7cc018aa5e3183e2f969b7dfacd5e32568547e..8c4dbe2d1ad05e90849a1cc314e4f9489f9abb7e 100644
+--- a/dlls/sppc/sppc.c
++++ b/dlls/sppc/sppc.c
+@@ -333,3 +333,14 @@ HRESULT WINAPI SLUnregisterEvent(HSLC handle, LPCWSTR event_id, const SLID *app,
+     FIXME("(%p, %s, %s, %p) stub\n", handle, debugstr_w(event_id), wine_dbgstr_guid(app), event);
+     return SL_E_NOT_SUPPORTED;
+ }
++
++#ifdef _WIN64
++/* Private functions that nobody documents. Their callers used to be killed by an unimplemented
++ * function; an error tells them the same thing, that there is no licensing service to talk to.
++ * Only for 64-bit: elsewhere the stack can't be cleaned up without knowing the arguments. */
++HRESULT WINAPI sppc_not_supported(void)
++{
++    WARN("private licensing function, not supported\n");
++    return SL_E_NOT_SUPPORTED;
++}
++#endif
+diff --git a/dlls/sppc/sppc.spec b/dlls/sppc/sppc.spec
+index 6e962e0688998d00bb01305c2822be647baa48c8..1a2219669fdb590a41a592a2b8f86e144c8dae6b 100644
+--- a/dlls/sppc/sppc.spec
++++ b/dlls/sppc/sppc.spec
+@@ -1,39 +1,65 @@
+-@ stub SLCallServer
+-@ stub SLpAuthenticateGenuineTicketResponse
+-@ stub SLpBeginGenuineTicketTransaction
+-@ stub SLpClearActivationInProgress
+-@ stub SLpDepositDownlevelGenuineTicket
+-@ stub SLpDepositTokenActivationResponse
+-@ stub SLpGenerateTokenActivationChallenge
+-@ stub SLpGetGenuineBlob
+-@ stub SLpGetGenuineLocal
+-@ stub SLpGetLicenseAcquisitionInfo
+-@ stub SLpGetMSPidInformation
+-@ stub SLpGetMachineUGUID
+-@ stub SLpGetTokenActivationGrantInfo
+-@ stub SLpIAActivateProduct
+-@ stub SLpIsCurrentInstalledProductKeyDefaultKey
+-@ stub SLpProcessVMPipeMessage
+-@ stub SLpSetActivationInProgress
+-@ stub SLpTriggerServiceWorker
+-@ stub SLpVLActivateProduct
++@ stdcall -arch=win64 SLCallServer() sppc_not_supported
++@ stub -arch=win32 SLCallServer
++@ stdcall -arch=win64 SLpAuthenticateGenuineTicketResponse() sppc_not_supported
++@ stub -arch=win32 SLpAuthenticateGenuineTicketResponse
++@ stdcall -arch=win64 SLpBeginGenuineTicketTransaction() sppc_not_supported
++@ stub -arch=win32 SLpBeginGenuineTicketTransaction
++@ stdcall -arch=win64 SLpClearActivationInProgress() sppc_not_supported
++@ stub -arch=win32 SLpClearActivationInProgress
++@ stdcall -arch=win64 SLpDepositDownlevelGenuineTicket() sppc_not_supported
++@ stub -arch=win32 SLpDepositDownlevelGenuineTicket
++@ stdcall -arch=win64 SLpDepositTokenActivationResponse() sppc_not_supported
++@ stub -arch=win32 SLpDepositTokenActivationResponse
++@ stdcall -arch=win64 SLpGenerateTokenActivationChallenge() sppc_not_supported
++@ stub -arch=win32 SLpGenerateTokenActivationChallenge
++@ stdcall -arch=win64 SLpGetGenuineBlob() sppc_not_supported
++@ stub -arch=win32 SLpGetGenuineBlob
++@ stdcall -arch=win64 SLpGetGenuineLocal() sppc_not_supported
++@ stub -arch=win32 SLpGetGenuineLocal
++@ stdcall -arch=win64 SLpGetLicenseAcquisitionInfo() sppc_not_supported
++@ stub -arch=win32 SLpGetLicenseAcquisitionInfo
++@ stdcall -arch=win64 SLpGetMSPidInformation() sppc_not_supported
++@ stub -arch=win32 SLpGetMSPidInformation
++@ stdcall -arch=win64 SLpGetMachineUGUID() sppc_not_supported
++@ stub -arch=win32 SLpGetMachineUGUID
++@ stdcall -arch=win64 SLpGetTokenActivationGrantInfo() sppc_not_supported
++@ stub -arch=win32 SLpGetTokenActivationGrantInfo
++@ stdcall -arch=win64 SLpIAActivateProduct() sppc_not_supported
++@ stub -arch=win32 SLpIAActivateProduct
++@ stdcall -arch=win64 SLpIsCurrentInstalledProductKeyDefaultKey() sppc_not_supported
++@ stub -arch=win32 SLpIsCurrentInstalledProductKeyDefaultKey
++@ stdcall -arch=win64 SLpProcessVMPipeMessage() sppc_not_supported
++@ stub -arch=win32 SLpProcessVMPipeMessage
++@ stdcall -arch=win64 SLpSetActivationInProgress() sppc_not_supported
++@ stub -arch=win32 SLpSetActivationInProgress
++@ stdcall -arch=win64 SLpTriggerServiceWorker() sppc_not_supported
++@ stub -arch=win32 SLpTriggerServiceWorker
++@ stdcall -arch=win64 SLpVLActivateProduct() sppc_not_supported
++@ stub -arch=win32 SLpVLActivateProduct
+ @ stdcall SLActivateProduct(ptr ptr long ptr ptr long wstr)
+ @ stdcall SLClose(ptr)
+ @ stdcall SLConsumeRight(ptr ptr ptr wstr ptr)
+-@ stub SLDepositMigrationBlob
++@ stdcall -arch=win64 SLDepositMigrationBlob() sppc_not_supported
++@ stub -arch=win32 SLDepositMigrationBlob
+ @ stdcall SLDepositOfflineConfirmationId(ptr ptr wstr wstr)
+-@ stub SLDepositOfflineConfirmationIdEx
+-@ stub SLDepositStoreToken
++@ stdcall -arch=win64 SLDepositOfflineConfirmationIdEx() sppc_not_supported
++@ stub -arch=win32 SLDepositOfflineConfirmationIdEx
++@ stdcall -arch=win64 SLDepositStoreToken() sppc_not_supported
++@ stub -arch=win32 SLDepositStoreToken
+ @ stdcall SLFireEvent(ptr wstr ptr)
+-@ stub SLGatherMigrationBlob
+-@ stub SLGatherMigrationBlobEx
++@ stdcall -arch=win64 SLGatherMigrationBlob() sppc_not_supported
++@ stub -arch=win32 SLGatherMigrationBlob
++@ stdcall -arch=win64 SLGatherMigrationBlobEx() sppc_not_supported
++@ stub -arch=win32 SLGatherMigrationBlobEx
+ @ stdcall SLGenerateOfflineInstallationId(ptr ptr ptr)
+-@ stub SLGenerateOfflineInstallationIdEx
++@ stdcall -arch=win64 SLGenerateOfflineInstallationIdEx() sppc_not_supported
++@ stub -arch=win32 SLGenerateOfflineInstallationIdEx
+ @ stdcall SLGetActiveLicenseInfo(ptr ptr ptr wstr ptr ptr)
+ @ stdcall SLGetApplicationInformation(ptr ptr wstr ptr ptr ptr)
+ @ stdcall SLGetApplicationPolicy(ptr wstr ptr ptr ptr)
+ @ stdcall SLGetAuthenticationResult(ptr ptr ptr)
+-@ stub SLGetEncryptedPIDEx
++@ stdcall -arch=win64 SLGetEncryptedPIDEx() sppc_not_supported
++@ stub -arch=win32 SLGetEncryptedPIDEx
+ @ stdcall SLGetGenuineInformation(ptr wstr ptr ptr ptr)
+ @ stdcall SLGetInstalledProductKeyIds(ptr ptr ptr ptr)
+ @ stdcall SLGetLicense(ptr ptr ptr ptr)
+@@ -50,7 +76,8 @@
+ @ stdcall SLInstallLicense(ptr long ptr ptr)
+ @ stdcall SLInstallProofOfPurchase(ptr wstr wstr long ptr ptr)
+ @ stdcall SLInstallProofOfPurchaseEx(ptr ptr ptr wstr wstr long ptr ptr)
+-@ stub SLIsGenuineLocalEx
++@ stdcall -arch=win64 SLIsGenuineLocalEx() sppc_not_supported
++@ stub -arch=win32 SLIsGenuineLocalEx
+ @ stdcall SLLoadApplicationPolicies(ptr ptr long ptr)
+ @ stdcall SLOpen(ptr)
+ @ stdcall SLPersistApplicationPolicies(ptr ptr long)

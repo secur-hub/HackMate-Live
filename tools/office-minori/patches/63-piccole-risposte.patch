@@ -1,0 +1,64 @@
+Titolo:  63-piccole-risposte
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack e la serie per Office 01-47
+Che cosa fa:
+  RegQueryInfoKey dice quanto è grande il descrittore di sicurezza (prima sempre zero, 204 volte nell'installazione di Office) e WinHTTP
+  rilegge la regola di accesso automatico (opzione 77), che prima si poteva solo impostare.
+
+diff --git a/dlls/kernelbase/registry.c b/dlls/kernelbase/registry.c
+index 6393cfd6874c742db71c2302894af712b8ab652d..7fb9325c9320c46be527d6ac39b49aa5c5d41964 100644
+--- a/dlls/kernelbase/registry.c
++++ b/dlls/kernelbase/registry.c
+@@ -1010,8 +1010,13 @@ LSTATUS WINAPI RegQueryInfoKeyW( HKEY hkey, LPWSTR class, LPDWORD class_len, LPD
+ 
+     if (security)
+     {
+-        FIXME( "security argument not supported.\n");
+-        *security = 0;
++        ULONG size = 0;
++
++        /* without the right to read the descriptor its size is zero */
++        if (NtQuerySecurityObject( hkey, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
++                                   DACL_SECURITY_INFORMATION, NULL, 0, &size ) != STATUS_BUFFER_TOO_SMALL)
++            size = 0;
++        *security = size;
+     }
+ 
+  done:
+@@ -1105,8 +1110,13 @@ LSTATUS WINAPI RegQueryInfoKeyA( HKEY hkey, LPSTR class, LPDWORD class_len, LPDW
+ 
+     if (security)
+     {
+-        FIXME( "security argument not supported.\n");
+-        *security = 0;
++        ULONG size = 0;
++
++        /* without the right to read the descriptor its size is zero */
++        if (NtQuerySecurityObject( hkey, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
++                                   DACL_SECURITY_INFORMATION, NULL, 0, &size ) != STATUS_BUFFER_TOO_SMALL)
++            size = 0;
++        *security = size;
+     }
+ 
+  done:
+diff --git a/dlls/winhttp/session.c b/dlls/winhttp/session.c
+index 73ef3e1c9d53f985b52dae1846abcb8d655da1de..b61d4a81468cb362c8cef12a76ff0834cd10a38d 100644
+--- a/dlls/winhttp/session.c
++++ b/dlls/winhttp/session.c
+@@ -1096,6 +1096,13 @@ static BOOL request_query_option( struct object_header *hdr, DWORD option, void
+         *buflen = sizeof(DWORD);
+         return TRUE;
+ 
++    case WINHTTP_OPTION_AUTOLOGON_POLICY:
++        if (!validate_buffer( buffer, buflen, sizeof(DWORD) )) return FALSE;
++
++        *(DWORD *)buffer = request->hdr.logon_policy;
++        *buflen = sizeof(DWORD);
++        return TRUE;
++
+     case WINHTTP_OPTION_URL:
+     {
+         WCHAR *url;

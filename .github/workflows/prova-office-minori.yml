@@ -1,0 +1,98 @@
+name: prova-office-minori
+
+# Difetti minori del Wine per Office: attività pianificate, licenze private, immagini, piccole risposte.
+# Su Linux sempre; su macOS 15 solo con [mac] nel messaggio del commit. Nessun file di Microsoft o di Apple.
+on:
+  push:
+    branches: [prova/office-minori]
+    paths: [".github/workflows/prova-office-minori.yml", "tools/office-minori/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-office-minori-${{ github.sha }}
+
+env:
+  ARRACK_REV: cdfc9b1
+  PEZZI_ARRACK: "52180759041"
+  PEZZI_OFFICE: "52282007596"     # la serie 01-47 già compilata e provata
+  GH_TOKEN: "${{ github.token }}"
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Attrezzi, Wine 11.23 di WineHQ e pezzi già pronti
+        run: |
+          (sudo dpkg --add-architecture i386; sudo mkdir -pm755 /etc/apt/keyrings
+           curl -fsSL --retry 3 https://dl.winehq.org/wine-builds/winehq.key | sudo tee /etc/apt/keyrings/winehq-archive.key > /dev/null
+           sudo curl -fsSL --retry 3 -o /etc/apt/sources.list.d/winehq-noble.sources https://dl.winehq.org/wine-builds/ubuntu/dists/noble/winehq-noble.sources
+           sudo apt-get update -q; v=11.23~noble-1
+           sudo apt-get install -qy flex bison winehq-devel=$v wine-devel=$v wine-devel-amd64=$v wine-devel-i386:i386=$v \
+             libgl1-mesa-dri libgl1-mesa-dri:i386 libgl1:i386 libegl1:i386 libglx-mesa0:i386 libegl-mesa0:i386 xvfb osslsigncode) > apt.log 2>&1 & a=$!
+          (for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV") & b=$!
+          (m=llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64; curl -fsSL --retry 3 -o m.tar.xz https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$m.tar.xz
+           echo "7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be  m.tar.xz" | sha256sum -c - && mkdir mingw && tar xf m.tar.xz -C mingw --strip-components=1) & c=$!
+          (gh run download "$PEZZI_OFFICE" -R "$GITHUB_REPOSITORY" -n wine-office -D pezzi && gh run download "$PEZZI_OFFICE" -R "$GITHUB_REPOSITORY" -n programmi-prove-office -D programmi) & d=$!
+          wait $a || { tail -40 apt.log; exit 1; }; wait $b; wait $c; wait $d
+      - name: Librerie e programma di prova
+        run: |
+          bash tools/office-minori/compila.sh arrack/patches mingw lavoro nuovi & a=$!
+          for x in x86_64:64 i686:32; do mingw/bin/${x%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o programmi/prova-minori${x#*:}.exe tools/office-minori/prova-minori.cpp \
+            -lole32 -loleaut32 -luuid -lwindowscodecs -lxmllite -lwinhttp -lshlwapi -ladvapi32 -luser32 -lshell32; done
+          wait $a; cp -r pezzi pezzi-nuovi; cp nuovi/lib/wine/x86_64-windows/* pezzi-nuovi/lib/wine/x86_64-windows/; cp nuovi/lib/wine/i386-windows/* pezzi-nuovi/lib/wine/i386-windows/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-compila, path: "lavoro/build/*.log", retention-days: 7, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: wine-office-minori, path: nuovi, retention-days: 60 }
+      - name: Prove
+        run: |
+          motore() { cp -a /opt/wine-devel "$1"; for c in x86_64 i386; do d=$(dirname "$(find "$1" -path "*$c-windows/d3d11.dll" | head -1)"); for f in "$2/lib/wine/$c-windows"/* "$2/wined3d/lib/wine/$c-windows"/*.dll; do cp --remove-destination "$f" "$d/"; done; done; }
+          motore serie pezzi & motore minori pezzi-nuovi & wait
+          T=tools/office-minori; mkdir registri
+          xvfb-run -a -s '-screen 0 1280x1024x24' bash tools/office-patch/prova-linux.sh pezzi-nuovi programmi registri/serie47 > registri/serie47.txt 2>&1 & a=$!
+          xvfb-run -a bash $T/prova-minori.sh serie programmi registri/minori serie solo-altre > /dev/null 2>&1 & b=$!
+          xvfb-run -a bash $T/prova-minori.sh minori programmi registri/minori minori && e=0 || e=1
+          wait $b; echo "---- la serie senza le nuove patch"; cat registri/minori/serie.txt
+          wait $a || e=1; bash tools/office-patch/confronta.sh registri/serie47 "prima dopo prima-gl41 dopo-gl41" "dopo dopo-gl41" > confronto.txt || e=1; cat confronto.txt
+          { echo '```'; cat registri/minori/minori.txt; echo ----; cat registri/minori/serie.txt; echo ----; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-linux, path: "registri/**/*.txt\nregistri/**/*.log\n!registri/**/pfx*/**", retention-days: 14, if-no-files-found: ignore }
+
+  mac:
+    if: contains(github.event.head_commit.message, '[mac]')
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Motore di Arrack, serie per Office e librerie nuove
+        run: |
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done
+          git -C arrack checkout -q "$ARRACK_REV"; (cd arrack && bin/fetch-components)
+          for n in arrack-wine-corretto arrack-dxmt-corretto; do gh run download "$PEZZI_ARRACK" -R "$GITHUB_REPOSITORY" -n $n -D arrack/build/patched; done
+          chmod +x arrack/build/patched/bin/wineserver
+          gh run download "$PEZZI_OFFICE" -R "$GITHUB_REPOSITORY" -n wine-office -D pezzi; gh run download "$PEZZI_OFFICE" -R "$GITHUB_REPOSITORY" -n programmi-prove-office -D uscita-prove
+          (cd arrack && make > make.log 2>&1 && bin/build-engine)
+          brew list bison >/dev/null 2>&1 || brew install -q bison
+          mkdir mingw; tar xf arrack/downloads/llvm-mingw-*.tar.xz -C mingw --strip-components=1
+          bash tools/office-minori/compila.sh arrack/patches mingw lavoro nuovi
+          for x in x86_64:64 i686:32; do mingw/bin/${x%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o uscita-prove/prova-minori${x#*:}.exe tools/office-minori/prova-minori.cpp \
+            -lole32 -loleaut32 -luuid -lwindowscodecs -lxmllite -lwinhttp -lshlwapi -ladvapi32 -luser32 -lshell32; done
+          for c in x86_64 i386; do cp nuovi/lib/wine/$c-windows/* pezzi/lib/wine/$c-windows/; done
+          mv arrack/engine/run motore; bash pezzi/monta-office.sh motore "$PWD/arrack/engine/wine/Wine Devel.app/Contents/Resources/wine"
+      - name: Prove
+        env: { GRAFICA: "${{ github.workspace }}/pezzi/solo-senza-scheda-grafica/opengl-processore.dylib" }
+        run: |
+          bash tools/office-minori/prova-minori.sh motore uscita-prove registri/minori minori && e=0 || e=1
+          bash tools/office-patch/prova.sh motore dopo registri/serie47
+          bash tools/office-patch/confronta.sh registri/serie47 dopo dopo > confronto.txt || e=1; cat confronto.txt
+          { echo '```'; cat registri/minori/minori.txt confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-mac, path: "registri/**/*.txt\nregistri/**/*.log\n!registri/**/pfx*/**\nlavoro/build/*.log", retention-days: 14, if-no-files-found: ignore }

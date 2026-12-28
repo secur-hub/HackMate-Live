@@ -1,0 +1,71 @@
+Titolo:  62-risposte-ripetute
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack e la serie per Office 01-47
+Che cosa fa:
+  Quattro risposte già giuste scrivevano ogni volta un avviso: Word, Excel e PowerPoint le chiedono decine di migliaia di volte
+  (IXmlReader::IsDefault 72 mila, CreateFile2 5 mila). Ora stanno zitte. CreateFile2 passa anche le opzioni di sicurezza, prima ignorate.
+
+diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
+index 3d53dbe77e2c5d39ede9e5d9bad0bc23d8db8b23..6788405e0b2b5234b9c9053b5f88a9279e70cff8 100644
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -732,13 +732,13 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateFile2( LPCWSTR name, DWORD access, DWORD s
+     DWORD attributes = params ? params->dwFileAttributes : 0;
+     DWORD flags = params ? params->dwFileFlags : 0;
+ 
+-    TRACE( "%s %#lx %#lx %#lx %p", debugstr_w(name), access, sharing, creation, params );
+-    if (params) FIXME( "Ignoring extended parameters %p\n", params );
++    TRACE( "%s %#lx %#lx %#lx %p\n", debugstr_w(name), access, sharing, creation, params );
+ 
+     if (attributes & ~attributes_mask) FIXME( "unsupported attributes %#lx\n", attributes );
+     if (flags & ~flags_mask) FIXME( "unsupported flags %#lx\n", flags );
+     attributes &= attributes_mask;
+     flags &= flags_mask;
++    if (params) flags |= params->dwSecurityQosFlags & SECURITY_VALID_SQOS_FLAGS;
+ 
+     return CreateFileW( name, access, sharing, sa, creation, flags | attributes, template );
+ }
+diff --git a/dlls/user32/misc.c b/dlls/user32/misc.c
+index 0fa04b855daecbe664b9db08102f647d2a309652..65a56984d4596f8584d32c5c9a2b60e888359739 100644
+--- a/dlls/user32/misc.c
++++ b/dlls/user32/misc.c
+@@ -454,7 +454,7 @@ BOOL WINAPI IsImmersiveProcess( HANDLE process )
+  */
+ BOOL WINAPI IsWindowRedirectedForPrint( HWND hwnd )
+ {
+-    FIXME("(%p): stub\n", hwnd);
++    TRACE("(%p)\n", hwnd);    /* PrintWindow() redirects nothing here */
+     return FALSE;
+ }
+ 
+diff --git a/dlls/wintypes/main.c b/dlls/wintypes/main.c
+index 2c5d4c45f3d63e7dcb1593dfb1332312db3424a7..703d5efb55ebdb39425c8ff7e49ce5e3e0219424 100644
+--- a/dlls/wintypes/main.c
++++ b/dlls/wintypes/main.c
+@@ -1808,7 +1808,8 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
+ 
+ HRESULT WINAPI RoIsApiContractMajorVersionPresent(const WCHAR *name, UINT16 major, BOOL *result)
+ {
+-    FIXME("name %s, major %u, result %p\n", debugstr_w(name), major, result);
++    /* No contract is there in full, and whoever asks is ready to do without. */
++    TRACE("name %s, major %u, result %p\n", debugstr_w(name), major, result);
+     *result = FALSE;
+     return S_OK;
+ }
+diff --git a/dlls/xmllite/reader.c b/dlls/xmllite/reader.c
+index e40306d71a9aec47010f4a147ae4c0203630c764..8a29330bfb39a75c438f52698c3ef9c11b8451ca 100644
+--- a/dlls/xmllite/reader.c
++++ b/dlls/xmllite/reader.c
+@@ -3719,7 +3719,8 @@ static HRESULT WINAPI xmlreader_GetBaseUri(IXmlReader* iface,
+ 
+ static BOOL WINAPI xmlreader_IsDefault(IXmlReader* iface)
+ {
+-    FIXME("%p: stub\n", iface);
++    TRACE("%p\n", iface);
++    /* only a DTD gives attributes a default, and values are never taken from there */
+     return FALSE;
+ }
+ 

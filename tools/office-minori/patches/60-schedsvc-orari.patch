@@ -1,0 +1,1772 @@
+Titolo:  60-schedsvc-orari
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack e la serie per Office 01-47
+Che cosa fa:
+  Le attività pianificate partono da sole: a un orario, ogni tanti giorni, in certi giorni della settimana, all'accesso, alla
+  registrazione, con ripetizioni, ritardi fissi e a caso. Prima si registravano e basta. Un filo del servizio dorme fino alla prossima scadenza
+  (un risveglio l'ora al massimo). Quello che è già partito si segna prima di partire, così non si ripete se il servizio o Wine ripartono.
+  Un'attività persa a Wine spento parte un minuto dopo l'avvio, se ha StartWhenAvailable; quelle dell'accesso senza ritardo aspettano 30 secondi.
+  Rispetta batteria, tempo massimo, priorità, una alla volta/coda/insieme. Le attività di sistema restano fuori vista, nessuna apre una console.
+  Spegnere, fermare, ultima e prossima volta rispondono davvero. Non ci sono: orari mensili, eventi, inattività, rete, azioni COM.
+  Riscrivendo un'attività con una più corta non resta più in fondo un pezzo della vecchia.
+
+diff --git a/dlls/schedsvc/Makefile.in b/dlls/schedsvc/Makefile.in
+index 40dee0b48df47bd22c673ba2541731c53695e0ee..5d1558a6230f7f8a36386bfac5688e9249b9ffa6 100644
+--- a/dlls/schedsvc/Makefile.in
++++ b/dlls/schedsvc/Makefile.in
+@@ -1,9 +1,10 @@
+ MODULE    = schedsvc.dll
+-IMPORTS   = rpcrt4 advapi32 ole32 xmllite
++IMPORTS   = rpcrt4 advapi32 ole32 xmllite userenv
+ 
+ SOURCES = \
+ 	atsvc.c \
+ 	atsvc.idl \
+ 	schedsvc.c \
+ 	schrpc.idl \
+-	svc_main.c
++	svc_main.c \
++	triggers.c
+diff --git a/dlls/schedsvc/schedsvc.c b/dlls/schedsvc/schedsvc.c
+index fd66327d268bc972c234b73e52add3b8e53b389c..51ae2821360b8f913d8b295254f985bc0f82367c 100644
+--- a/dlls/schedsvc/schedsvc.c
++++ b/dlls/schedsvc/schedsvc.c
+@@ -19,6 +19,9 @@
+  */
+ 
+ #include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <wchar.h>
+ 
+ #define COBJMACROS
+ 
+@@ -34,6 +37,8 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(schedsvc);
+ 
++#define TASK_MAX_RUN_TIMES 1440
++
+ static const char bom_utf8[] = { 0xef,0xbb,0xbf };
+ 
+ struct task_info
+@@ -140,6 +145,8 @@ static HRESULT write_xml_utf8(const WCHAR *name, DWORD disposition, const WCHAR
+     }
+     WideCharToMultiByte(CP_UTF8, 0, xmlW, -1, xml, size, NULL, NULL);
+ 
++    /* nothing of a longer task that was here before must be left */
++    SetEndOfFile(hfile);
+     if (!WriteFile(hfile, bom_utf8, sizeof(bom_utf8), &size, NULL))
+     {
+         hr = HRESULT_FROM_WIN32(GetLastError());
+@@ -172,11 +179,49 @@ failed:
+     return hr;
+ }
+ 
++/* Returns the same task with <Enabled> changed in its settings. */
++static WCHAR *set_xml_enabled(const WCHAR *xml, BOOL enabled)
++{
++    static const WCHAR openW[] = L"<Enabled>", closeW[] = L"</Enabled>";
++    const WCHAR *settings, *end, *p, *rest, *before = L"", *after = L"", *value = enabled ? L"true" : L"false";
++    WCHAR *ret;
++    SIZE_T len;
++
++    if ((settings = wcsstr(xml, L"<Settings>")) && (end = wcsstr(settings, L"</Settings>")))
++    {
++        if ((p = wcsstr(settings, openW)) && p < end && (rest = wcsstr(p, closeW)) && rest < end)
++            p += wcslen(openW);
++        else
++        {
++            p = rest = settings + wcslen(L"<Settings>");
++            before = openW;
++            after = closeW;
++        }
++    }
++    else if ((p = wcsstr(xml, L"<Settings/>")) || (p = wcsstr(xml, L"<Settings />")))
++    {
++        rest = wcschr(p, '>') + 1;
++        before = L"<Settings><Enabled>";
++        after = L"</Enabled></Settings>";
++    }
++    else if ((p = rest = wcsstr(xml, L"<Actions")))
++    {
++        before = L"<Settings><Enabled>";
++        after = L"</Enabled></Settings>";
++    }
++    else return NULL;
++
++    len = wcslen(xml) + wcslen(before) + wcslen(value) + wcslen(after) + 1;
++    if (!(ret = malloc(len * sizeof(WCHAR)))) return NULL;
++    swprintf(ret, len, L"%.*s%s%s%s%s", (int)(p - xml), xml, before, value, after, rest);
++    return ret;
++}
++
+ HRESULT __cdecl SchRpcRegisterTask(const WCHAR *path, const WCHAR *xml, DWORD flags, const WCHAR *sddl,
+                                    DWORD task_logon_type, DWORD n_creds, const TASK_USER_CRED *creds,
+                                    WCHAR **actual_path, TASK_XML_ERROR_INFO **xml_error_info)
+ {
+-    WCHAR *full_name, *relative_path;
++    WCHAR *full_name, *relative_path, *disabled = NULL;
+     DWORD disposition;
+     HRESULT hr;
+ 
+@@ -238,13 +283,22 @@ HRESULT __cdecl SchRpcRegisterTask(const WCHAR *path, const WCHAR *xml, DWORD fl
+         break;
+     }
+ 
++    if ((flags & TASK_DISABLE) && (disabled = set_xml_enabled(xml, FALSE))) xml = disabled;
++
+     hr = write_xml_utf8(full_name, disposition, xml);
+     if (hr == S_OK)
+     {
+         *actual_path = wcsdup(relative_path);
+         schedsvc_auto_start();
++        /* what counts is what is in the file */
++        if (read_xml(full_name, &relative_path) == S_OK)
++        {
++            triggers_register_task(*actual_path, relative_path, !!(flags & TASK_IGNORE_REGISTRATION_TRIGGERS));
++            free(relative_path);
++        }
+     }
+ 
++    free(disabled);
+     free(full_name);
+     return hr;
+ }
+@@ -267,7 +321,7 @@ static int detect_encoding(const void *buffer, DWORD size)
+     }
+ }
+ 
+-static HRESULT read_xml(const WCHAR *name, WCHAR **xml)
++HRESULT read_xml(const WCHAR *name, WCHAR **xml)
+ {
+     char *src, *buff;
+     HANDLE hfile;
+@@ -840,8 +894,10 @@ HRESULT __cdecl SchRpcStopInstance(GUID guid, DWORD flags)
+ 
+ HRESULT __cdecl SchRpcStop(const WCHAR *path, DWORD flags)
+ {
+-    FIXME("%s,%#lx: stub\n", debugstr_w(path), flags);
+-    return E_NOTIMPL;
++    TRACE("%s,%#lx\n", debugstr_w(path), flags);
++
++    if (flags || !path) return E_INVALIDARG;
++    return triggers_stop_task(path);
+ }
+ 
+ HRESULT __cdecl SchRpcRun(const WCHAR *path, DWORD n_args, const WCHAR **args, DWORD flags,
+@@ -872,6 +928,7 @@ HRESULT __cdecl SchRpcDelete(const WCHAR *path, DWORD flags)
+         hr = HRESULT_FROM_WIN32(GetLastError());
+         if (hr == HRESULT_FROM_WIN32(ERROR_DIRECTORY))
+             hr = DeleteFileW(full_name) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
++        if (hr == S_OK) triggers_delete_task(path);
+     }
+ 
+     free(full_name);
+@@ -887,15 +944,28 @@ HRESULT __cdecl SchRpcRename(const WCHAR *path, const WCHAR *name, DWORD flags)
+ HRESULT __cdecl SchRpcScheduledRuntimes(const WCHAR *path, SYSTEMTIME *start, SYSTEMTIME *end, DWORD flags,
+                                         DWORD n_requested, DWORD *n_runtimes, SYSTEMTIME **runtimes)
+ {
+-    FIXME("%s,%p,%p,%#lx,%lu,%p,%p: stub\n", debugstr_w(path), start, end, flags,
+-          n_requested, n_runtimes, runtimes);
+-    return E_NOTIMPL;
++    SYSTEMTIME *times;
++    HRESULT hr;
++
++    TRACE("%s,%p,%p,%#lx,%lu,%p,%p\n", debugstr_w(path), start, end, flags, n_requested, n_runtimes, runtimes);
++
++    *n_runtimes = 0;
++    *runtimes = NULL;
++    if (!n_requested || n_requested > TASK_MAX_RUN_TIMES) n_requested = TASK_MAX_RUN_TIMES;
++    if (!(times = calloc(n_requested, sizeof(*times)))) return E_OUTOFMEMORY;
++    hr = triggers_get_run_times(path, start, end, n_requested, n_runtimes, times);
++    if (*n_runtimes) *runtimes = times;
++    else free(times);
++    return hr;
+ }
+ 
+ HRESULT __cdecl SchRpcGetLastRunInfo(const WCHAR *path, SYSTEMTIME *last_runtime, DWORD *last_return_code)
+ {
+-    FIXME("%s,%p,%p: stub\n", debugstr_w(path), last_runtime, last_return_code);
+-    return E_NOTIMPL;
++    TRACE("%s,%p,%p\n", debugstr_w(path), last_runtime, last_return_code);
++
++    memset(last_runtime, 0, sizeof(*last_runtime));
++    *last_return_code = 0;
++    return triggers_get_last_run(path, last_runtime, last_return_code, NULL);
+ }
+ 
+ HRESULT __cdecl SchRpcGetTaskInfo(const WCHAR *path, DWORD flags, DWORD *enabled, DWORD *task_state)
+@@ -904,7 +974,7 @@ HRESULT __cdecl SchRpcGetTaskInfo(const WCHAR *path, DWORD flags, DWORD *enabled
+     struct task_info info;
+     HRESULT hr;
+ 
+-    FIXME("%s,%#lx,%p,%p: stub\n", debugstr_w(path), flags, enabled, task_state);
++    TRACE("%s,%#lx,%p,%p\n", debugstr_w(path), flags, enabled, task_state);
+ 
+     full_name = get_full_name(path, NULL);
+     if (!full_name) return E_OUTOFMEMORY;
+@@ -918,7 +988,10 @@ HRESULT __cdecl SchRpcGetTaskInfo(const WCHAR *path, DWORD flags, DWORD *enabled
+ 
+     *enabled = info.enabled;
+     if (flags & SCH_FLAG_STATE)
+-        *task_state = *enabled ? TASK_STATE_READY : TASK_STATE_DISABLED;
++    {
++        if (triggers_is_running(path)) *task_state = TASK_STATE_RUNNING;
++        else *task_state = *enabled ? TASK_STATE_READY : TASK_STATE_DISABLED;
++    }
+     else
+         *task_state = TASK_STATE_UNKNOWN;
+     return S_OK;
+@@ -926,12 +999,35 @@ HRESULT __cdecl SchRpcGetTaskInfo(const WCHAR *path, DWORD flags, DWORD *enabled
+ 
+ HRESULT __cdecl SchRpcGetNumberOfMissedRuns(const WCHAR *path, DWORD *runs)
+ {
+-    FIXME("%s,%p: stub\n", debugstr_w(path), runs);
+-    return E_NOTIMPL;
++    TRACE("%s,%p\n", debugstr_w(path), runs);
++
++    *runs = 0;
++    return triggers_get_last_run(path, NULL, NULL, runs);
+ }
+ 
+ HRESULT __cdecl SchRpcEnableTask(const WCHAR *path, DWORD enabled)
+ {
+-    FIXME("%s,%lu: stub\n", debugstr_w(path), enabled);
+-    return E_NOTIMPL;
++    WCHAR *full_name, *xml, *new_xml;
++    HRESULT hr;
++
++    TRACE("%s,%lu\n", debugstr_w(path), enabled);
++
++    if (!(full_name = get_full_name(path, NULL))) return E_OUTOFMEMORY;
++    if ((hr = read_xml(full_name, &xml)) == S_OK)
++    {
++        if (!(new_xml = set_xml_enabled(xml, !!enabled))) hr = SCHED_E_MALFORMEDXML;
++        else
++        {
++            if ((hr = write_xml_utf8(full_name, OPEN_EXISTING, new_xml)) == S_OK)
++            {
++                free(new_xml);
++                new_xml = NULL;
++                if ((hr = read_xml(full_name, &new_xml)) == S_OK) triggers_enable_task(path, new_xml);
++            }
++            free(new_xml);
++        }
++        free(xml);
++    }
++    free(full_name);
++    return hr;
+ }
+diff --git a/dlls/schedsvc/schedsvc_private.h b/dlls/schedsvc/schedsvc_private.h
+index fae5d2b376a186020b9d4284b5027952d8ea9c1f..5f71fd16d009bb12fe42ddff4a70b0d0297919bf 100644
+--- a/dlls/schedsvc/schedsvc_private.h
++++ b/dlls/schedsvc/schedsvc_private.h
+@@ -30,4 +30,17 @@ void check_task_time(void);
+ void load_at_tasks(void);
+ void check_missed_task_time(void);
+ 
++HRESULT read_xml(const WCHAR *name, WCHAR **xml);
++
++BOOL triggers_init(void);
++DWORD WINAPI triggers_thread(void *done_event);
++void triggers_register_task(const WCHAR *path, const WCHAR *xml, BOOL ignore_registration);
++void triggers_enable_task(const WCHAR *path, const WCHAR *xml);
++void triggers_delete_task(const WCHAR *path);
++HRESULT triggers_stop_task(const WCHAR *path);
++BOOL triggers_is_running(const WCHAR *path);
++HRESULT triggers_get_last_run(const WCHAR *path, SYSTEMTIME *time, DWORD *result, DWORD *missed);
++HRESULT triggers_get_run_times(const WCHAR *path, const SYSTEMTIME *start, const SYSTEMTIME *end, DWORD max_count,
++                               DWORD *count, SYSTEMTIME *times);
++
+ #endif /* __WINE_SCHEDSVC_PRIVATE_H__ */
+diff --git a/dlls/schedsvc/svc_main.c b/dlls/schedsvc/svc_main.c
+index 1e525c065064f1008a273e7f983e68b9a7f5cb0b..52094895fd78920b293c20412b226a548594d0e5 100644
+--- a/dlls/schedsvc/svc_main.c
++++ b/dlls/schedsvc/svc_main.c
+@@ -385,7 +385,7 @@ static void RPC_finish(void)
+ 
+ void WINAPI ServiceMain(DWORD argc, LPWSTR *argv)
+ {
+-    HANDLE thread;
++    HANDLE thread, triggers = NULL;
+     DWORD tid;
+ 
+     TRACE("starting Task Scheduler Service\n");
+@@ -401,6 +401,7 @@ void WINAPI ServiceMain(DWORD argc, LPWSTR *argv)
+ 
+     done_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+     thread = CreateThread(NULL, 0, tasks_monitor_thread, NULL, 0, &tid);
++    if (triggers_init()) triggers = CreateThread(NULL, 0, triggers_thread, done_event, 0, &tid);
+ 
+     if (thread && RPC_init() == RPC_S_OK)
+     {
+@@ -408,6 +409,7 @@ void WINAPI ServiceMain(DWORD argc, LPWSTR *argv)
+         WaitForSingleObject(thread, INFINITE);
+         CloseHandle(thread);
+         RPC_finish();
++        if (triggers) WaitForSingleObject(triggers, 5000);
+     }
+ 
+     schedsvc_update_status(SERVICE_STOPPED);
+diff --git a/dlls/schedsvc/triggers.c b/dlls/schedsvc/triggers.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..3fb7aac6c0dd011f2d823cb1a97f9f292e341835
+--- /dev/null
++++ b/dlls/schedsvc/triggers.c
+@@ -0,0 +1,1343 @@
++/*
++ * Starting tasks when their triggers say so
++ *
++ * Copyright 2026 HackMate-Live
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stdarg.h>
++#include <stddef.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <wchar.h>
++
++#define COBJMACROS
++
++#include "windef.h"
++#include "winbase.h"
++#include "winreg.h"
++#include "winuser.h"
++#include "userenv.h"
++#include "objbase.h"
++#include "xmllite.h"
++#include "taskschd.h"
++#include "wine/debug.h"
++
++#include "schedsvc_private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(schedsvc);
++
++/* All times are in units of 100 ns, UTC unless said otherwise. */
++#define SECOND  ((ULONGLONG)10000000)
++#define MINUTE  (60 * SECOND)
++#define HOUR    (60 * MINUTE)
++#define DAY     (24 * HOUR)
++
++#define ON_TIME          (1 * MINUTE)    /* an occurrence noticed later than this was missed */
++#define MISSED_DELAY     (1 * MINUTE)    /* missed tasks wait for the session to settle */
++#define LOGON_DELAY      (30 * SECOND)   /* so do the ones for the logon, unless they ask for a delay of their own */
++#define BATTERY_RETRY    (10 * MINUTE)
++#define LONGEST_SLEEP    (1 * HOUR)      /* somebody may set the clock */
++#define MAX_INSTANCES    60
++
++enum trigger_type
++{
++    TRIGGER_UNSUPPORTED,
++    TRIGGER_TIME,
++    TRIGGER_DAILY,
++    TRIGGER_WEEKLY,
++    TRIGGER_SESSION,        /* logon and boot: here a session lasts as long as the wineserver */
++    TRIGGER_REGISTRATION,
++};
++
++struct trigger
++{
++    enum trigger_type type;
++    BOOL enabled;
++    BOOL utc;                       /* start and end are in UTC and not in local time */
++    ULONGLONG start, end;           /* as written, 0 if missing */
++    BOOL end_utc;
++    ULONGLONG interval, duration;   /* repetition */
++    ULONGLONG random_delay, delay;
++    unsigned int days_interval, weeks_interval, days_of_week;
++    ULONGLONG handled;              /* every occurrence up to this time was dealt with */
++};
++
++struct action
++{
++    WCHAR *command, *arguments, *directory;
++};
++
++enum instances_policy
++{
++    POLICY_IGNORE_NEW,
++    POLICY_PARALLEL,
++    POLICY_QUEUE,
++    POLICY_STOP_EXISTING,
++};
++
++struct task
++{
++    struct task *next;
++    LONG ref;
++    WCHAR *path;                    /* relative to the tasks directory, no leading backslash */
++    DWORD hash;                     /* of the XML */
++    struct trigger *triggers;
++    unsigned int trigger_count;
++    struct action *actions;
++    unsigned int action_count;
++    BOOL enabled, start_when_available, not_on_batteries, service_account;
++    enum instances_policy policy;
++    ULONGLONG time_limit;
++    unsigned int priority;
++    ULONGLONG registered, last_run;
++    DWORD last_result, missed_runs;
++    BOOL has_run;
++    BOOL missed;                    /* has to run as soon as it can */
++    ULONGLONG missed_from;          /* but not before */
++};
++
++struct instance
++{
++    struct task *task;
++    unsigned int action;
++    HANDLE process;
++    ULONGLONG deadline;
++};
++
++/* What is kept in the registry for each task. */
++struct saved_state
++{
++    DWORD version;
++    DWORD hash;
++    ULONGLONG registered, last_run;
++    DWORD last_result, missed_runs;
++    DWORD has_run, missed;
++    DWORD trigger_count, reserved;
++    ULONGLONG handled[1];
++};
++#define SAVED_STATE_VERSION 1
++
++static CRITICAL_SECTION tasks_cs;
++static CRITICAL_SECTION_DEBUG tasks_cs_debug =
++{
++    0, 0, &tasks_cs,
++    { &tasks_cs_debug.ProcessLocksList, &tasks_cs_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": tasks_cs") }
++};
++static CRITICAL_SECTION tasks_cs = { &tasks_cs_debug, -1, 0, 0, 0, 0 };
++
++static struct task *tasks;
++static struct instance instances[MAX_INSTANCES];
++static unsigned int instance_count;
++static HANDLE changed_event;
++static HKEY state_key;
++static ULONGLONG session_start, service_start;
++
++static ULONGLONG get_now(void)
++{
++    FILETIME ft;
++
++    GetSystemTimeAsFileTime(&ft);
++    return ((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
++}
++
++static BOOL ticks_to_systemtime(ULONGLONG ticks, SYSTEMTIME *st)
++{
++    FILETIME ft = { ticks, ticks >> 32 };
++    return FileTimeToSystemTime(&ft, st);
++}
++
++static ULONGLONG systemtime_to_ticks(const SYSTEMTIME *st)
++{
++    FILETIME ft;
++
++    if (!SystemTimeToFileTime(st, &ft)) return 0;
++    return ((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
++}
++
++/* Goes through the calendar, so that a task for 9 o'clock stays at 9 when the clock changes. */
++static ULONGLONG local_to_utc(ULONGLONG ticks)
++{
++    SYSTEMTIME local, utc;
++
++    if (!ticks_to_systemtime(ticks, &local) || !TzSpecificLocalTimeToSystemTime(NULL, &local, &utc)) return ticks;
++    return systemtime_to_ticks(&utc);
++}
++
++static ULONGLONG utc_to_local(ULONGLONG ticks)
++{
++    SYSTEMTIME local, utc;
++
++    if (!ticks_to_systemtime(ticks, &utc) || !SystemTimeToTzSpecificLocalTime(NULL, &utc, &local)) return ticks;
++    return systemtime_to_ticks(&local);
++}
++
++static BOOL parse_digits(const WCHAR **str, unsigned int count, WORD *value)
++{
++    *value = 0;
++    while (count--)
++    {
++        if (**str < '0' || **str > '9') return FALSE;
++        *value = *value * 10 + *(*str)++ - '0';
++    }
++    return TRUE;
++}
++
++/* YYYY-MM-DDTHH:MM:SS[.fff][Z|+HH:MM|-HH:MM] */
++static BOOL parse_time(const WCHAR *str, ULONGLONG *ticks, BOOL *utc)
++{
++    SYSTEMTIME st = {0};
++    WORD hours, minutes;
++    BOOL negative;
++
++    *utc = FALSE;
++    if (!parse_digits(&str, 4, &st.wYear) || *str++ != '-' || !parse_digits(&str, 2, &st.wMonth) ||
++        *str++ != '-' || !parse_digits(&str, 2, &st.wDay)) return FALSE;
++    if (*str == 'T')
++    {
++        ++str;
++        if (!parse_digits(&str, 2, &st.wHour) || *str++ != ':' || !parse_digits(&str, 2, &st.wMinute) ||
++            *str++ != ':' || !parse_digits(&str, 2, &st.wSecond)) return FALSE;
++        if (*str == '.') for (++str; *str >= '0' && *str <= '9'; ++str) {}
++    }
++    if (!(*ticks = systemtime_to_ticks(&st))) return FALSE;
++    if (*str == 'Z')
++    {
++        *utc = TRUE;
++        ++str;
++    }
++    else if (*str == '+' || *str == '-')
++    {
++        negative = *str++ == '-';
++        if (!parse_digits(&str, 2, &hours) || *str++ != ':' || !parse_digits(&str, 2, &minutes)) return FALSE;
++        if (negative) *ticks += hours * HOUR + minutes * MINUTE;
++        else *ticks -= hours * HOUR + minutes * MINUTE;
++        *utc = TRUE;
++    }
++    return !*str;
++}
++
++/* P[nY][nM][nD][T[nH][nM][nS]] */
++static BOOL parse_duration(const WCHAR *str, ULONGLONG *ticks)
++{
++    BOOL time = FALSE;
++    ULONGLONG n, unit;
++
++    *ticks = 0;
++    if (*str++ != 'P') return FALSE;
++    while (*str)
++    {
++        if (*str == 'T')
++        {
++            time = TRUE;
++            ++str;
++            continue;
++        }
++        if (*str < '0' || *str > '9') return FALSE;
++        for (n = 0; *str >= '0' && *str <= '9'; ++str) if (n < 100000000) n = n * 10 + *str - '0';
++        if (*str == '.') for (++str; *str >= '0' && *str <= '9'; ++str) {}
++        switch (*str++)
++        {
++        case 'Y': unit = 365 * DAY; break;
++        case 'M': unit = time ? MINUTE : 30 * DAY; break;
++        case 'W': unit = 7 * DAY; break;
++        case 'D': unit = DAY; break;
++        case 'H': unit = HOUR; break;
++        case 'S': unit = SECOND; break;
++        default: return FALSE;
++        }
++        if (n > 36500 * DAY / unit) n = 36500 * DAY / unit;
++        *ticks += n * unit;
++    }
++    return TRUE;
++}
++
++static ULONGLONG trigger_wall_to_utc(const struct trigger *trigger, ULONGLONG wall)
++{
++    return trigger->utc ? wall : local_to_utc(wall);
++}
++
++/* Finds the last time the trigger goes off by itself up to a given moment, and the first one after
++ * it. Zero if there is none. Repetitions don't count here. */
++static void find_occurrences(const struct trigger *trigger, ULONGLONG registered, ULONGLONG session,
++                             ULONGLONG moment, ULONGLONG *last, ULONGLONG *next)
++{
++    ULONGLONG single = 0, wall, day, first_day, time_of_day, utc, period;
++    unsigned int back;
++
++    *last = *next = 0;
++
++    switch (trigger->type)
++    {
++    case TRIGGER_TIME:
++        if (trigger->start) single = trigger_wall_to_utc(trigger, trigger->start);
++        break;
++
++    case TRIGGER_SESSION:
++        single = session;
++        break;
++
++    case TRIGGER_REGISTRATION:
++        single = registered;
++        break;
++
++    case TRIGGER_DAILY:
++    case TRIGGER_WEEKLY:
++        if (!trigger->start) return;
++        if (trigger->type == TRIGGER_DAILY) period = max(1, trigger->days_interval);
++        else if (trigger->days_of_week & 0x7f) period = 7 * max(1, trigger->weeks_interval);
++        else return;
++
++        first_day = trigger->start / DAY;
++        time_of_day = trigger->start % DAY;
++        wall = trigger->utc ? moment : utc_to_local(moment);
++        /* one day more on each side, as the local time may have jumped */
++        back = period + 1;
++        day = max(first_day, wall / DAY > back ? wall / DAY - back : 0);
++        for (;; ++day)
++        {
++            if (trigger->type == TRIGGER_DAILY)
++            {
++                if ((day - first_day) % period) continue;
++            }
++            else
++            {
++                /* day 0 was a Monday, weeks begin on Sunday */
++                unsigned int weekday = (day + 1) % 7;
++                ULONGLONG first_week = (first_day + 1) / 7, week = (day + 1) / 7;
++
++                if (!(trigger->days_of_week & (1 << weekday))) continue;
++                if ((week - first_week) % max(1, trigger->weeks_interval)) continue;
++            }
++            utc = trigger_wall_to_utc(trigger, day * DAY + time_of_day);
++            if (utc > moment)
++            {
++                *next = utc;
++                return;
++            }
++            *last = utc;
++        }
++
++    default:
++        return;
++    }
++
++    if (!single) return;
++    if (single > moment) *next = single;
++    else *last = single;
++}
++
++/* The first time after a given moment at which the trigger goes off, repetitions included and random
++ * delays left out. Zero if it never does again. */
++static ULONGLONG get_next_occurrence(const struct trigger *trigger, ULONGLONG registered, ULONGLONG session, ULONGLONG moment)
++{
++    ULONGLONG last, next, repeated, passed, end;
++
++    if (!trigger->enabled) return 0;
++    find_occurrences(trigger, registered, session, moment, &last, &next);
++    if (last && trigger->interval)
++    {
++        passed = ((moment - last) / trigger->interval + 1) * trigger->interval;
++        repeated = last + passed;
++        if ((!trigger->duration || passed < trigger->duration) && (!next || repeated < next)) next = repeated;
++    }
++    if (!next) return 0;
++
++    if (trigger->end)
++    {
++        end = trigger->end_utc ? trigger->end : local_to_utc(trigger->end);
++        if (next >= end) return 0;
++    }
++    /* a logon counts only from the start on */
++    if ((trigger->type == TRIGGER_SESSION || trigger->type == TRIGGER_REGISTRATION) && trigger->start &&
++        next < trigger_wall_to_utc(trigger, trigger->start)) return 0;
++    return next;
++}
++
++static DWORD hash_data(DWORD hash, const void *data, SIZE_T size)
++{
++    const BYTE *p = data;
++
++    while (size--) hash = (hash ^ *p++) * 0x01000193;
++    return hash;
++}
++
++/* The random delay has to be the same each time it's asked for: it comes from what it belongs to. */
++static ULONGLONG get_delay(const struct task *task, const struct trigger *trigger, ULONGLONG occurrence)
++{
++    ULONGLONG delay = 0;
++    DWORD hash;
++
++    if (trigger->type == TRIGGER_SESSION || trigger->type == TRIGGER_REGISTRATION)
++        delay = trigger->delay;
++    if (trigger->type == TRIGGER_SESSION && !delay) delay = LOGON_DELAY;
++    if (trigger->random_delay >= SECOND)
++    {
++        hash = hash_data(0x811c9dc5, task->path, wcslen(task->path) * sizeof(WCHAR));
++        hash = hash_data(hash, &occurrence, sizeof(occurrence));
++        hash ^= hash >> 15;
++        delay += hash % (trigger->random_delay / SECOND) * SECOND;
++    }
++    return delay;
++}
++
++static void task_release(struct task *task)
++{
++    unsigned int i;
++
++    if (InterlockedDecrement(&task->ref)) return;
++    for (i = 0; i < task->action_count; ++i)
++    {
++        free(task->actions[i].command);
++        free(task->actions[i].arguments);
++        free(task->actions[i].directory);
++    }
++    free(task->actions);
++    free(task->triggers);
++    free(task->path);
++    free(task);
++}
++
++static BOOL is_service_account(const WCHAR *user)
++{
++    static const WCHAR *names[] =
++    {
++        L"S-1-5-18", L"S-1-5-19", L"S-1-5-20", L"SYSTEM", L"LocalSystem", L"LocalService", L"NetworkService",
++        L"NT AUTHORITY\\SYSTEM", L"NT AUTHORITY\\LocalService", L"NT AUTHORITY\\NetworkService",
++        L"NT AUTHORITY\\LOCAL SERVICE", L"NT AUTHORITY\\NETWORK SERVICE",
++    };
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(names); ++i) if (!wcsicmp(user, names[i])) return TRUE;
++    return FALSE;
++}
++
++/* Where the parser is: the names of the elements around it, below Task. */
++#define MAX_DEPTH 8
++struct position
++{
++    unsigned int depth;
++    WCHAR names[MAX_DEPTH][40];
++};
++
++static BOOL is_at(const struct position *pos, unsigned int depth, const WCHAR *name)
++{
++    return depth < pos->depth && depth < MAX_DEPTH && !wcscmp(pos->names[depth], name);
++}
++
++static BOOL begin_element(struct task *task, const struct position *pos)
++{
++    static const WCHAR *days[] =
++    {
++        L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L"Thursday", L"Friday", L"Saturday"
++    };
++    struct trigger *trigger;
++    unsigned int i;
++    void *array;
++
++    if (pos->depth == 3 && is_at(pos, 1, L"Triggers"))
++    {
++        if (!(array = realloc(task->triggers, (task->trigger_count + 1) * sizeof(*task->triggers)))) return FALSE;
++        task->triggers = array;
++        trigger = &task->triggers[task->trigger_count++];
++        memset(trigger, 0, sizeof(*trigger));
++        trigger->enabled = TRUE;
++        trigger->days_interval = trigger->weeks_interval = 1;
++        if (is_at(pos, 2, L"TimeTrigger")) trigger->type = TRIGGER_TIME;
++        else if (is_at(pos, 2, L"LogonTrigger") || is_at(pos, 2, L"BootTrigger")) trigger->type = TRIGGER_SESSION;
++        else if (is_at(pos, 2, L"RegistrationTrigger")) trigger->type = TRIGGER_REGISTRATION;
++        else if (!is_at(pos, 2, L"CalendarTrigger"))
++            FIXME("%s: %s is not supported\n", debugstr_w(task->path), debugstr_w(pos->names[2]));
++        return TRUE;
++    }
++    if (is_at(pos, 1, L"Triggers") && is_at(pos, 2, L"CalendarTrigger"))
++    {
++        trigger = &task->triggers[task->trigger_count - 1];
++        if (pos->depth == 4)
++        {
++            if (is_at(pos, 3, L"ScheduleByDay")) trigger->type = TRIGGER_DAILY;
++            else if (is_at(pos, 3, L"ScheduleByWeek")) trigger->type = TRIGGER_WEEKLY;
++            else if (!wcsncmp(pos->names[3], L"ScheduleBy", 10))
++                FIXME("%s: %s is not supported\n", debugstr_w(task->path), debugstr_w(pos->names[3]));
++        }
++        else if (pos->depth == 6 && is_at(pos, 3, L"ScheduleByWeek") && is_at(pos, 4, L"DaysOfWeek"))
++        {
++            for (i = 0; i < ARRAY_SIZE(days); ++i) if (is_at(pos, 5, days[i])) trigger->days_of_week |= 1 << i;
++        }
++        return TRUE;
++    }
++    if (pos->depth == 3 && is_at(pos, 1, L"Actions"))
++    {
++        if (!is_at(pos, 2, L"Exec"))
++        {
++            FIXME("%s: action %s is not supported\n", debugstr_w(task->path), debugstr_w(pos->names[2]));
++            return TRUE;
++        }
++        if (!(array = realloc(task->actions, (task->action_count + 1) * sizeof(*task->actions)))) return FALSE;
++        task->actions = array;
++        memset(&task->actions[task->action_count++], 0, sizeof(*task->actions));
++    }
++    return TRUE;
++}
++
++static BOOL parse_bool(const WCHAR *str)
++{
++    return !wcscmp(str, L"true") || !wcscmp(str, L"1");
++}
++
++static void set_trigger_value(struct trigger *trigger, const struct position *pos, const WCHAR *value)
++{
++    if (pos->depth == 4)
++    {
++        if (is_at(pos, 3, L"Enabled")) trigger->enabled = parse_bool(value);
++        else if (is_at(pos, 3, L"StartBoundary"))
++        {
++            if (!parse_time(value, &trigger->start, &trigger->utc)) trigger->start = 0;
++        }
++        else if (is_at(pos, 3, L"EndBoundary"))
++        {
++            if (!parse_time(value, &trigger->end, &trigger->end_utc)) trigger->end = 0;
++        }
++        else if (is_at(pos, 3, L"RandomDelay")) parse_duration(value, &trigger->random_delay);
++        else if (is_at(pos, 3, L"Delay")) parse_duration(value, &trigger->delay);
++    }
++    else if (pos->depth == 5)
++    {
++        if (is_at(pos, 3, L"Repetition"))
++        {
++            if (is_at(pos, 4, L"Interval"))
++            {
++                if (!parse_duration(value, &trigger->interval)) trigger->interval = 0;
++                else if (trigger->interval && trigger->interval < MINUTE) trigger->interval = MINUTE;
++            }
++            else if (is_at(pos, 4, L"Duration")) parse_duration(value, &trigger->duration);
++        }
++        else if (is_at(pos, 4, L"DaysInterval")) trigger->days_interval = min(wcstoul(value, NULL, 10), 365);
++        else if (is_at(pos, 4, L"WeeksInterval")) trigger->weeks_interval = min(wcstoul(value, NULL, 10), 52);
++    }
++}
++
++static BOOL set_value(struct task *task, const struct position *pos, const WCHAR *value)
++{
++    if (is_at(pos, 1, L"Triggers"))
++    {
++        if (task->trigger_count) set_trigger_value(&task->triggers[task->trigger_count - 1], pos, value);
++    }
++    else if (is_at(pos, 1, L"Settings") && pos->depth == 3)
++    {
++        if (is_at(pos, 2, L"Enabled")) task->enabled = parse_bool(value);
++        else if (is_at(pos, 2, L"StartWhenAvailable")) task->start_when_available = parse_bool(value);
++        else if (is_at(pos, 2, L"DisallowStartIfOnBatteries")) task->not_on_batteries = parse_bool(value);
++        else if (is_at(pos, 2, L"ExecutionTimeLimit")) parse_duration(value, &task->time_limit);
++        else if (is_at(pos, 2, L"Priority")) task->priority = wcstoul(value, NULL, 10);
++        else if (is_at(pos, 2, L"MultipleInstancesPolicy"))
++        {
++            if (!wcscmp(value, L"Parallel")) task->policy = POLICY_PARALLEL;
++            else if (!wcscmp(value, L"Queue")) task->policy = POLICY_QUEUE;
++            else if (!wcscmp(value, L"StopExisting")) task->policy = POLICY_STOP_EXISTING;
++            else task->policy = POLICY_IGNORE_NEW;
++        }
++    }
++    else if (is_at(pos, 1, L"Principals") && pos->depth == 4)
++    {
++        if (is_at(pos, 3, L"UserId") && is_service_account(value)) task->service_account = TRUE;
++        else if (is_at(pos, 3, L"LogonType") && (!wcscmp(value, L"S4U") || !wcscmp(value, L"Password")))
++            task->service_account = TRUE;
++    }
++    else if (is_at(pos, 1, L"Actions") && is_at(pos, 2, L"Exec") && pos->depth == 4)
++    {
++        struct action *action = &task->actions[task->action_count - 1];
++        WCHAR **field = NULL;
++
++        if (is_at(pos, 3, L"Command")) field = &action->command;
++        else if (is_at(pos, 3, L"Arguments")) field = &action->arguments;
++        else if (is_at(pos, 3, L"WorkingDirectory")) field = &action->directory;
++        if (field)
++        {
++            free(*field);
++            if (!(*field = wcsdup(value))) return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++static BOOL parse_task_xml(struct task *task, const WCHAR *xml)
++{
++    struct position pos = {0};
++    IXmlReader *reader = NULL;
++    IStream *stream = NULL;
++    const WCHAR *str;
++    XmlNodeType type;
++    BOOL ret = FALSE, empty;
++    HGLOBAL hmem;
++    SIZE_T size;
++
++    /* the XML may come from a UTF-16 file */
++    if (*xml == 0xfeff) ++xml;
++    size = wcslen(xml) * sizeof(WCHAR);
++    if (!(hmem = GlobalAlloc(0, size))) return FALSE;
++    memcpy(GlobalLock(hmem), xml, size);
++    GlobalUnlock(hmem);
++    if (FAILED(CreateStreamOnHGlobal(hmem, TRUE, &stream)))
++    {
++        GlobalFree(hmem);
++        return FALSE;
++    }
++    if (FAILED(CreateXmlReader(&IID_IXmlReader, (void **)&reader, NULL))) goto done;
++    if (FAILED(IXmlReader_SetInput(reader, (IUnknown *)stream))) goto done;
++
++    while (IXmlReader_Read(reader, &type) == S_OK)
++    {
++        switch (type)
++        {
++        case XmlNodeType_Element:
++            empty = IXmlReader_IsEmptyElement(reader);
++            if (FAILED(IXmlReader_GetLocalName(reader, &str, NULL))) goto done;
++            if (!pos.depth && wcscmp(str, L"Task")) goto done;
++            if (pos.depth < MAX_DEPTH) lstrcpynW(pos.names[pos.depth], str, ARRAY_SIZE(pos.names[0]));
++            ++pos.depth;
++            if (!begin_element(task, &pos)) goto done;
++            if (empty) --pos.depth;
++            break;
++
++        case XmlNodeType_EndElement:
++            if (!pos.depth) goto done;
++            if (!--pos.depth)
++            {
++                ret = TRUE;
++                goto done;
++            }
++            break;
++
++        case XmlNodeType_Text:
++            if (FAILED(IXmlReader_GetValue(reader, &str, NULL)) || !set_value(task, &pos, str)) goto done;
++            break;
++
++        default:
++            break;
++        }
++    }
++
++done:
++    if (reader) IXmlReader_Release(reader);
++    IStream_Release(stream);
++    return ret;
++}
++
++static struct task *create_task(const WCHAR *path, const WCHAR *xml)
++{
++    struct task *task;
++
++    if (!(task = calloc(1, sizeof(*task)))) return NULL;
++    task->ref = 1;
++    /* what Windows takes for granted */
++    task->enabled = TRUE;
++    task->not_on_batteries = TRUE;
++    task->time_limit = 72 * HOUR;
++    task->priority = 7;
++    task->hash = hash_data(0x811c9dc5, xml, wcslen(xml) * sizeof(WCHAR));
++    if (!(task->path = wcsdup(path)) || !parse_task_xml(task, xml))
++    {
++        WARN("cannot make sense of %s\n", debugstr_w(path));
++        task_release(task);
++        return NULL;
++    }
++    return task;
++}
++
++static struct task **find_task(const WCHAR *path)
++{
++    struct task **ptr;
++
++    while (*path == '\\' || *path == '/') ++path;
++    for (ptr = &tasks; *ptr; ptr = &(*ptr)->next) if (!wcsicmp((*ptr)->path, path)) return ptr;
++    return NULL;
++}
++
++static void save_state(const struct task *task)
++{
++    DWORD size = offsetof(struct saved_state, handled[task->trigger_count]);
++    struct saved_state *state;
++    unsigned int i;
++
++    if (!state_key || !(state = calloc(1, max(size, sizeof(*state))))) return;
++    state->version = SAVED_STATE_VERSION;
++    state->hash = task->hash;
++    state->registered = task->registered;
++    state->last_run = task->last_run;
++    state->last_result = task->last_result;
++    state->missed_runs = task->missed_runs;
++    state->has_run = task->has_run;
++    state->missed = task->missed;
++    state->trigger_count = task->trigger_count;
++    for (i = 0; i < task->trigger_count; ++i) state->handled[i] = task->triggers[i].handled;
++    RegSetValueExW(state_key, task->path, 0, REG_BINARY, (BYTE *)state, size);
++    free(state);
++}
++
++/* Returns FALSE if this is not the task that was there before. */
++static BOOL load_state(struct task *task)
++{
++    struct saved_state *state;
++    DWORD size = 0, type;
++    unsigned int i;
++    BOOL ret = FALSE;
++
++    if (!state_key || RegQueryValueExW(state_key, task->path, NULL, &type, NULL, &size) || type != REG_BINARY ||
++        size < offsetof(struct saved_state, handled[0]) || !(state = malloc(size))) return FALSE;
++    if (!RegQueryValueExW(state_key, task->path, NULL, &type, (BYTE *)state, &size) &&
++        state->version == SAVED_STATE_VERSION && state->hash == task->hash &&
++        state->trigger_count == task->trigger_count &&
++        size >= offsetof(struct saved_state, handled[task->trigger_count]))
++    {
++        task->registered = state->registered;
++        task->last_run = state->last_run;
++        task->last_result = state->last_result;
++        task->missed_runs = state->missed_runs;
++        task->has_run = state->has_run;
++        task->missed = state->missed;
++        for (i = 0; i < task->trigger_count; ++i) task->triggers[i].handled = state->handled[i];
++        ret = TRUE;
++    }
++    free(state);
++    return ret;
++}
++
++static void set_new_task(struct task *task, ULONGLONG now)
++{
++    unsigned int i;
++
++    task->registered = now;
++    for (i = 0; i < task->trigger_count; ++i) task->triggers[i].handled = now;
++}
++
++static BOOL has_instances(const struct task *task)
++{
++    unsigned int i;
++
++    for (i = 0; i < instance_count; ++i) if (!wcsicmp(instances[i].task->path, task->path)) return TRUE;
++    return FALSE;
++}
++
++static WCHAR *expand_string(HANDLE token, const WCHAR *str)
++{
++    WCHAR *filled, *ret, *p;
++    DWORD size = 1024;
++
++    if (!(filled = wcsdup(str ? str : L""))) return NULL;
++    /* nobody gives arguments to a task that starts by itself */
++    for (p = filled; (p = wcsstr(p, L"$(Arg"));)
++    {
++        WCHAR *end = p + 5;
++
++        while (*end >= '0' && *end <= '9') ++end;
++        if (end > p + 5 && *end == ')') memmove(p, end + 1, (wcslen(end + 1) + 1) * sizeof(WCHAR));
++        else p += 5;
++    }
++    for (;;)
++    {
++        if (!(ret = malloc(size * sizeof(WCHAR)))) break;
++        if (ExpandEnvironmentStringsForUserW(token, filled, ret, size)) break;
++        free(ret);
++        ret = NULL;
++        if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || size >= 65536) break;
++        size *= 2;
++    }
++    free(filled);
++    return ret;
++}
++
++static DWORD get_priority_class(unsigned int priority)
++{
++    if (priority <= 1) return HIGH_PRIORITY_CLASS;
++    if (priority <= 3) return ABOVE_NORMAL_PRIORITY_CLASS;
++    if (priority <= 6) return NORMAL_PRIORITY_CLASS;
++    if (priority <= 8) return BELOW_NORMAL_PRIORITY_CLASS;
++    return IDLE_PRIORITY_CLASS;
++}
++
++static DWORD start_action(const struct task *task, const struct action *action, HANDLE *process)
++{
++    WCHAR *path = NULL, *args = NULL, *dir = NULL, *cmdline = NULL, *program;
++    STARTUPINFOW si = { sizeof(si) };
++    PROCESS_INFORMATION pi;
++    HANDLE token = NULL;
++    void *env = NULL;
++    DWORD ret = ERROR_OUTOFMEMORY;
++    SIZE_T len;
++
++    OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token);
++    CreateEnvironmentBlock(&env, token, FALSE);
++
++    if (!(path = expand_string(token, action->command)) || !(args = expand_string(token, action->arguments)) ||
++        !(dir = expand_string(token, action->directory))) goto done;
++
++    program = path;
++    len = wcslen(path);
++    if (len >= 2 && path[0] == '"' && path[len - 1] == '"')
++    {
++        path[len - 1] = 0;
++        ++program;
++    }
++    len = wcslen(program) + wcslen(args) + 4;
++    if (!(cmdline = malloc(len * sizeof(WCHAR)))) goto done;
++    swprintf(cmdline, len, *args ? L"\"%s\" %s" : L"\"%s\"", program, args);
++
++    /* The tasks of the user go where the user is, the ones of the system stay out of sight like
++     * services do. A console never shows up in either case. */
++    if (!task->service_account) si.lpDesktop = (WCHAR *)L"WinSta0\\Default";
++    si.dwFlags = STARTF_USESHOWWINDOW;
++    si.wShowWindow = SW_SHOWNOACTIVATE;
++
++    TRACE("%s: starting %s in %s\n", debugstr_w(task->path), debugstr_w(cmdline), debugstr_w(dir));
++    if (CreateProcessW(NULL, cmdline, NULL, NULL, FALSE,
++                       CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | get_priority_class(task->priority),
++                       env, *dir ? dir : NULL, &si, &pi))
++    {
++        CloseHandle(pi.hThread);
++        *process = pi.hProcess;
++        ret = ERROR_SUCCESS;
++    }
++    else
++    {
++        ret = GetLastError();
++        WARN("%s: failed to start %s, error %lu\n", debugstr_w(task->path), debugstr_w(cmdline), ret);
++    }
++
++done:
++    if (env) DestroyEnvironmentBlock(env);
++    if (token) CloseHandle(token);
++    free(path);
++    free(args);
++    free(dir);
++    free(cmdline);
++    return ret;
++}
++
++/* Starts the first action that can be started, from a given one on. */
++static BOOL start_actions(struct instance *instance)
++{
++    struct task *task = instance->task;
++    DWORD error;
++
++    for (; instance->action < task->action_count; ++instance->action)
++    {
++        if (!(error = start_action(task, &task->actions[instance->action], &instance->process))) return TRUE;
++        task->last_result = HRESULT_FROM_WIN32(error);
++    }
++    return FALSE;
++}
++
++static void stop_instances(const WCHAR *path)
++{
++    unsigned int i;
++
++    for (i = 0; i < instance_count; ++i)
++    {
++        if (wcsicmp(instances[i].task->path, path)) continue;
++        instances[i].action = instances[i].task->action_count;   /* nothing else after this */
++        TerminateProcess(instances[i].process, SCHED_S_TASK_TERMINATED);
++    }
++}
++
++static BOOL on_batteries(void)
++{
++    SYSTEM_POWER_STATUS status;
++
++    return GetSystemPowerStatus(&status) && !status.ACLineStatus;
++}
++
++static void run_task(struct task *task, ULONGLONG now)
++{
++    struct instance *instance;
++
++    task->missed = FALSE;
++
++    if (!task->action_count) return;
++    if (task->not_on_batteries && on_batteries())
++    {
++        TRACE("%s: not on batteries\n", debugstr_w(task->path));
++        if (task->start_when_available)
++        {
++            task->missed = TRUE;
++            task->missed_from = now + BATTERY_RETRY;
++        }
++        else ++task->missed_runs;
++        return;
++    }
++    if (has_instances(task))
++    {
++        TRACE("%s: already running, policy %u\n", debugstr_w(task->path), task->policy);
++        switch (task->policy)
++        {
++        case POLICY_IGNORE_NEW:
++            return;
++        case POLICY_QUEUE:
++            task->missed = TRUE;    /* until the instance ends */
++            task->missed_from = ~(ULONGLONG)0;
++            return;
++        case POLICY_STOP_EXISTING:
++            stop_instances(task->path);
++            break;
++        case POLICY_PARALLEL:
++            break;
++        }
++    }
++    if (instance_count == MAX_INSTANCES)
++    {
++        WARN("%s: too many tasks are running\n", debugstr_w(task->path));
++        ++task->missed_runs;
++        return;
++    }
++
++    instance = &instances[instance_count];
++    memset(instance, 0, sizeof(*instance));
++    instance->task = task;
++    instance->deadline = task->time_limit ? now + task->time_limit : ~(ULONGLONG)0;
++    task->has_run = TRUE;
++    task->last_run = now;
++    task->last_result = SCHED_S_TASK_RUNNING;
++    /* It must be known that the task has run even if everything stops right here. */
++    save_state(task);
++    if (!start_actions(instance)) return;
++    InterlockedIncrement(&task->ref);
++    ++instance_count;
++}
++
++/* Runs what is due, and tells when there will be something else to do. */
++static ULONGLONG check_task(struct task *task, ULONGLONG now)
++{
++    ULONGLONG wake = ~(ULONGLONG)0, occurrence, due, jump;
++    BOOL on_time = FALSE, late = FALSE, dirty = FALSE;
++    unsigned int i;
++
++    if (!task->enabled) return wake;
++
++    for (i = 0; i < task->trigger_count; ++i)
++    {
++        struct trigger *trigger = &task->triggers[i];
++
++        if (trigger->type == TRIGGER_UNSUPPORTED || !trigger->enabled) continue;
++        /* somebody has put the clock back */
++        if (trigger->handled > now)
++        {
++            trigger->handled = now;
++            dirty = TRUE;
++        }
++        while ((occurrence = get_next_occurrence(trigger, task->registered, session_start, trigger->handled)))
++        {
++            due = occurrence + get_delay(task, trigger, occurrence);
++            if (due > now)
++            {
++                wake = min(wake, due);
++                break;
++            }
++            if (now - due < ON_TIME) on_time = TRUE;
++            else late = TRUE;
++            /* no need to look at each of the ones of the last month */
++            jump = now - trigger->random_delay - trigger->delay - LOGON_DELAY - ON_TIME;
++            trigger->handled = max(occurrence, jump);
++            dirty = TRUE;
++        }
++    }
++
++    if (on_time) run_task(task, now);
++    else if (late)
++    {
++        TRACE("%s: missed, start when available %d\n", debugstr_w(task->path), task->start_when_available);
++        if (!task->start_when_available) ++task->missed_runs;
++        else if (!task->missed)
++        {
++            task->missed = TRUE;
++            task->missed_from = service_start + MISSED_DELAY;
++        }
++    }
++    if (task->missed && task->missed_from <= now)
++    {
++        run_task(task, now);
++        dirty = TRUE;
++    }
++    if (task->missed) wake = min(wake, task->missed_from);
++    if (dirty) save_state(task);
++    return wake;
++}
++
++static void instance_ended(unsigned int index)
++{
++    struct instance *instance = &instances[index];
++    struct task *task = instance->task, **ptr;
++    DWORD code = 0;
++
++    GetExitCodeProcess(instance->process, &code);
++    CloseHandle(instance->process);
++    instance->process = NULL;
++    task->last_result = code;
++    TRACE("%s: action %u ended with %#lx\n", debugstr_w(task->path), instance->action, code);
++
++    if (instance->action < task->action_count)
++    {
++        ++instance->action;
++        if (start_actions(instance)) return;
++    }
++
++    instances[index] = instances[--instance_count];
++    /* the task may have been registered again in the meantime */
++    if ((ptr = find_task(task->path)))
++    {
++        (*ptr)->last_result = task->last_result;
++        if ((*ptr)->missed && (*ptr)->missed_from == ~(ULONGLONG)0) (*ptr)->missed_from = 0;
++        save_state(*ptr);
++    }
++    task_release(task);
++}
++
++static void add_task(struct task *task)
++{
++    task->next = tasks;
++    tasks = task;
++}
++
++static void load_tasks(const WCHAR *dir, const WCHAR *relative)
++{
++    WCHAR *full, *path, *xml;
++    WIN32_FIND_DATAW data;
++    struct task *task;
++    HANDLE find;
++    SIZE_T len;
++
++    len = wcslen(dir) + MAX_PATH + 2;
++    if (!(full = malloc(len * sizeof(WCHAR)))) return;
++    swprintf(full, len, L"%s\\*", dir);
++    find = FindFirstFileW(full, &data);
++    free(full);
++    if (find == INVALID_HANDLE_VALUE) return;
++
++    do
++    {
++        if (!wcscmp(data.cFileName, L".") || !wcscmp(data.cFileName, L"..")) continue;
++
++        len = wcslen(dir) + wcslen(data.cFileName) + 2;
++        full = malloc(len * sizeof(WCHAR));
++        if (full) swprintf(full, len, L"%s\\%s", dir, data.cFileName);
++        len = wcslen(relative) + wcslen(data.cFileName) + 2;
++        path = malloc(len * sizeof(WCHAR));
++        if (path) swprintf(path, len, *relative ? L"%s\\%s" : L"%s%s", relative, data.cFileName);
++
++        if (!full || !path) ;
++        else if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
++        {
++            if (!(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) load_tasks(full, path);
++        }
++        else if (!find_task(path) && read_xml(full, &xml) == S_OK)
++        {
++            if ((task = create_task(path, xml)))
++            {
++                if (!load_state(task))
++                {
++                    set_new_task(task, get_now());
++                    save_state(task);
++                }
++                task->missed_from = service_start + MISSED_DELAY;
++                TRACE("%s: %u triggers, %u actions, enabled %d\n", debugstr_w(path), task->trigger_count,
++                      task->action_count, task->enabled);
++                add_task(task);
++            }
++            free(xml);
++        }
++        free(full);
++        free(path);
++    } while (FindNextFileW(find, &data));
++    FindClose(find);
++}
++
++/* The key of the session goes away with the wineserver: if it's there the service was only started again,
++ * and nobody has logged on. */
++static void open_state(void)
++{
++    DWORD disposition, size = sizeof(session_start), type;
++    HKEY key;
++
++    service_start = session_start = get_now();
++    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Wine\\TaskScheduler", 0, NULL, 0, KEY_ALL_ACCESS, NULL,
++                        &state_key, NULL))
++    {
++        WARN("cannot keep the state of the tasks\n");
++        state_key = NULL;
++        return;
++    }
++    if (RegCreateKeyExW(state_key, L"Session", 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &key, &disposition))
++        return;
++    if (disposition == REG_CREATED_NEW_KEY ||
++        RegQueryValueExW(key, L"Start", NULL, &type, (BYTE *)&session_start, &size) || size != sizeof(session_start))
++    {
++        session_start = service_start;
++        RegSetValueExW(key, L"Start", 0, REG_BINARY, (BYTE *)&session_start, sizeof(session_start));
++    }
++    RegCloseKey(key);
++}
++
++BOOL triggers_init(void)
++{
++    if (!(changed_event = CreateEventW(NULL, FALSE, FALSE, NULL))) return FALSE;
++    open_state();
++    return TRUE;
++}
++
++DWORD WINAPI triggers_thread(void *done_event)
++{
++    HANDLE handles[MAX_INSTANCES + 3], timer;
++    WCHAR dir[MAX_PATH];
++    ULONGLONG now, wake;
++    LARGE_INTEGER time;
++    struct task *task;
++    unsigned int i;
++    DWORD ret;
++
++    SetThreadDescription(GetCurrentThread(), L"wine_schedsvc_triggers");
++    if (!(timer = CreateWaitableTimerW(NULL, FALSE, NULL))) return 1;
++
++    GetSystemDirectoryW(dir, ARRAY_SIZE(dir));
++    wcscat(dir, L"\\tasks");
++    EnterCriticalSection(&tasks_cs);
++    load_tasks(dir, L"");
++    LeaveCriticalSection(&tasks_cs);
++
++    for (;;)
++    {
++        EnterCriticalSection(&tasks_cs);
++
++        now = get_now();
++        for (i = instance_count; i--;)
++        {
++            if (WaitForSingleObject(instances[i].process, 0) == WAIT_OBJECT_0) instance_ended(i);
++            else if (instances[i].deadline <= now)
++            {
++                WARN("%s: out of time\n", debugstr_w(instances[i].task->path));
++                instances[i].action = instances[i].task->action_count;
++                instances[i].deadline = ~(ULONGLONG)0;
++                TerminateProcess(instances[i].process, SCHED_S_TASK_TERMINATED);
++            }
++        }
++
++        wake = ~(ULONGLONG)0;
++        for (task = tasks; task; task = task->next) wake = min(wake, check_task(task, now));
++
++        handles[0] = done_event;
++        handles[1] = changed_event;
++        handles[2] = timer;
++        for (i = 0; i < instance_count; ++i)
++        {
++            handles[i + 3] = instances[i].process;
++            wake = min(wake, instances[i].deadline);
++        }
++        ret = i + 3;
++        LeaveCriticalSection(&tasks_cs);
++
++        if (wake != ~(ULONGLONG)0)
++        {
++            time.QuadPart = min(wake, now + LONGEST_SLEEP);
++            SetWaitableTimer(timer, &time, 0, NULL, NULL, FALSE);
++        }
++        else CancelWaitableTimer(timer);
++
++        TRACE("next in %I64d seconds\n", wake == ~(ULONGLONG)0 ? (LONGLONG)-1 : (LONGLONG)(wake - now) / (LONGLONG)SECOND);
++        ret = WaitForMultipleObjects(ret, handles, FALSE, INFINITE);
++        if (ret == WAIT_OBJECT_0) break;
++        if (ret == WAIT_FAILED)
++        {
++            ERR("wait failed, error %lu\n", GetLastError());
++            break;
++        }
++    }
++
++    CloseHandle(timer);
++    return 0;
++}
++
++void triggers_register_task(const WCHAR *path, const WCHAR *xml, BOOL ignore_registration)
++{
++    struct task *task, *old = NULL, **ptr;
++    ULONGLONG now = get_now();
++    unsigned int i;
++
++    while (*path == '\\' || *path == '/') ++path;
++
++    EnterCriticalSection(&tasks_cs);
++    if ((ptr = find_task(path)))
++    {
++        old = *ptr;
++        *ptr = old->next;
++    }
++    if ((task = create_task(path, xml)))
++    {
++        /* Programs like to register the same thing over and over: that changes nothing of what the
++         * task has already done, or still has to do. */
++        if (!load_state(task))
++        {
++            set_new_task(task, now);
++            if (old)
++            {
++                task->has_run = old->has_run;
++                task->last_run = old->last_run;
++                task->last_result = old->last_result;
++            }
++        }
++        else task->missed_from = old ? old->missed_from : service_start + MISSED_DELAY;
++
++        for (i = 0; i < task->trigger_count; ++i)
++        {
++            if (task->triggers[i].type != TRIGGER_REGISTRATION) continue;
++            task->registered = now;
++            task->triggers[i].handled = ignore_registration ? now : now - 1;
++        }
++        save_state(task);
++        add_task(task);
++    }
++    if (old) task_release(old);
++    LeaveCriticalSection(&tasks_cs);
++    SetEvent(changed_event);
++}
++
++/* The task is the same as before, but for being enabled. */
++void triggers_enable_task(const WCHAR *path, const WCHAR *xml)
++{
++    struct task *task, **ptr;
++    ULONGLONG now = get_now();
++    unsigned int i;
++
++    EnterCriticalSection(&tasks_cs);
++    if ((ptr = find_task(path)) && (task = create_task((*ptr)->path, xml)))
++    {
++        struct task *old = *ptr;
++
++        task->registered = old->registered;
++        task->has_run = old->has_run;
++        task->last_run = old->last_run;
++        task->last_result = old->last_result;
++        task->missed_runs = old->missed_runs;
++        /* what came while it was disabled was not missed */
++        for (i = 0; i < task->trigger_count; ++i) task->triggers[i].handled = now;
++        task->next = old->next;
++        *ptr = task;
++        task_release(old);
++        save_state(task);
++    }
++    LeaveCriticalSection(&tasks_cs);
++    SetEvent(changed_event);
++}
++
++void triggers_delete_task(const WCHAR *path)
++{
++    struct task *task, **ptr;
++
++    EnterCriticalSection(&tasks_cs);
++    if ((ptr = find_task(path)))
++    {
++        task = *ptr;
++        *ptr = task->next;
++        if (state_key) RegDeleteValueW(state_key, task->path);
++        task_release(task);
++    }
++    LeaveCriticalSection(&tasks_cs);
++    SetEvent(changed_event);
++}
++
++HRESULT triggers_stop_task(const WCHAR *path)
++{
++    struct task **ptr;
++    HRESULT hr = HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
++
++    EnterCriticalSection(&tasks_cs);
++    if ((ptr = find_task(path)))
++    {
++        hr = has_instances(*ptr) ? S_OK : SCHED_E_TASK_NOT_RUNNING;
++        stop_instances((*ptr)->path);
++    }
++    LeaveCriticalSection(&tasks_cs);
++    return hr;
++}
++
++BOOL triggers_is_running(const WCHAR *path)
++{
++    struct task **ptr;
++    BOOL ret;
++
++    EnterCriticalSection(&tasks_cs);
++    ret = (ptr = find_task(path)) && has_instances(*ptr);
++    LeaveCriticalSection(&tasks_cs);
++    return ret;
++}
++
++HRESULT triggers_get_last_run(const WCHAR *path, SYSTEMTIME *time, DWORD *result, DWORD *missed)
++{
++    struct task **ptr;
++    HRESULT hr = HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
++
++    EnterCriticalSection(&tasks_cs);
++    if ((ptr = find_task(path)))
++    {
++        if (missed) *missed = (*ptr)->missed_runs;
++        hr = S_OK;
++        if (time)
++        {
++            if ((*ptr)->has_run)
++            {
++                ticks_to_systemtime(utc_to_local((*ptr)->last_run), time);
++                *result = (*ptr)->last_result;
++            }
++            else hr = SCHED_S_TASK_HAS_NOT_RUN;
++        }
++    }
++    LeaveCriticalSection(&tasks_cs);
++    return hr;
++}
++
++/* Lists the times the task will start at, in local time. */
++HRESULT triggers_get_run_times(const WCHAR *path, const SYSTEMTIME *start, const SYSTEMTIME *end, DWORD max_count,
++                               DWORD *count, SYSTEMTIME *times)
++{
++    ULONGLONG moment, last = ~(ULONGLONG)0, next, occurrence;
++    struct task **ptr, *task;
++    unsigned int i;
++
++    *count = 0;
++    moment = start ? local_to_utc(systemtime_to_ticks(start)) - 1 : get_now();
++    if (end) last = local_to_utc(systemtime_to_ticks(end));
++
++    EnterCriticalSection(&tasks_cs);
++    if (!(ptr = find_task(path)))
++    {
++        LeaveCriticalSection(&tasks_cs);
++        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
++    }
++    task = *ptr;
++    while (task->enabled && *count < max_count)
++    {
++        next = 0;
++        for (i = 0; i < task->trigger_count; ++i)
++        {
++            if (task->triggers[i].type == TRIGGER_UNSUPPORTED) continue;
++            occurrence = get_next_occurrence(&task->triggers[i], task->registered, session_start, moment);
++            if (occurrence && (!next || occurrence < next)) next = occurrence;
++        }
++        if (!next || next >= last) break;
++        ticks_to_systemtime(utc_to_local(next), &times[(*count)++]);
++        moment = next;
++    }
++    LeaveCriticalSection(&tasks_cs);
++    return *count == max_count ? S_OK : S_FALSE;
++}
+diff --git a/dlls/taskschd/regtask.c b/dlls/taskschd/regtask.c
+index 221152905bf785833100d25992e83fa8f8de9e75..57758232142cbb6d3a30d19696aeb76d002cf8a1 100644
+--- a/dlls/taskschd/regtask.c
++++ b/dlls/taskschd/regtask.c
+@@ -477,7 +477,18 @@ static HRESULT WINAPI regtask_get_Enabled(IRegisteredTask *iface, VARIANT_BOOL *
+ 
+ static HRESULT WINAPI regtask_put_Enabled(IRegisteredTask *iface, VARIANT_BOOL enabled)
+ {
+-    FIXME("%p,%d: stub\n", iface, enabled);
++    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
++    ITaskSettings *settings;
++    HRESULT hr;
++
++    TRACE("%p,%d\n", iface, enabled);
++
++    if ((hr = SchRpcEnableTask(regtask->path, !!enabled)) != S_OK) return hr;
++    if (SUCCEEDED(ITaskDefinition_get_Settings(regtask->taskdef, &settings)) && settings)
++    {
++        ITaskSettings_put_Enabled(settings, enabled ? VARIANT_TRUE : VARIANT_FALSE);
++        ITaskSettings_Release(settings);
++    }
+     return S_OK;
+ }
+ 
+@@ -552,26 +563,61 @@ static HRESULT WINAPI regtask_GetInstances(IRegisteredTask *iface, LONG flags, I
+ 
+ static HRESULT WINAPI regtask_get_LastRunTime(IRegisteredTask *iface, DATE *date)
+ {
+-    FIXME("%p,%p: stub\n", iface, date);
+-    return SCHED_S_TASK_HAS_NOT_RUN;
++    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
++    SYSTEMTIME time;
++    DWORD result;
++    HRESULT hr;
++
++    TRACE("%p,%p\n", iface, date);
++
++    if (!date) return E_POINTER;
++    *date = 0;
++    if ((hr = SchRpcGetLastRunInfo(regtask->path, &time, &result)) == S_OK && !SystemTimeToVariantTime(&time, date))
++        hr = E_FAIL;
++    return hr;
+ }
+ 
+ static HRESULT WINAPI regtask_get_LastTaskResult(IRegisteredTask *iface, LONG *result)
+ {
+-    FIXME("%p,%p: stub\n", iface, result);
+-    return E_NOTIMPL;
++    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
++    SYSTEMTIME time;
++    DWORD code;
++    HRESULT hr;
++
++    TRACE("%p,%p\n", iface, result);
++
++    if (!result) return E_POINTER;
++    hr = SchRpcGetLastRunInfo(regtask->path, &time, &code);
++    *result = hr == SCHED_S_TASK_HAS_NOT_RUN ? SCHED_S_TASK_HAS_NOT_RUN : code;
++    return FAILED(hr) ? hr : S_OK;
+ }
+ 
+ static HRESULT WINAPI regtask_get_NumberOfMissedRuns(IRegisteredTask *iface, LONG *runs)
+ {
+-    FIXME("%p,%p: stub\n", iface, runs);
+-    return E_NOTIMPL;
++    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
++
++    TRACE("%p,%p\n", iface, runs);
++
++    if (!runs) return E_POINTER;
++    return SchRpcGetNumberOfMissedRuns(regtask->path, (DWORD *)runs);
+ }
+ 
+ static HRESULT WINAPI regtask_get_NextRunTime(IRegisteredTask *iface, DATE *date)
+ {
+-    FIXME("%p,%p: stub\n", iface, date);
+-    return E_NOTIMPL;
++    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
++    SYSTEMTIME *times = NULL;
++    DWORD count = 0;
++    HRESULT hr;
++
++    TRACE("%p,%p\n", iface, date);
++
++    if (!date) return E_POINTER;
++    *date = 0;
++    hr = SchRpcScheduledRuntimes(regtask->path, NULL, NULL, 0, 1, &count, &times);
++    if (FAILED(hr)) return hr;
++    if (count) SystemTimeToVariantTime(times, date);
++    MIDL_user_free(times);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI regtask_get_Definition(IRegisteredTask *iface, ITaskDefinition **task)
+@@ -613,8 +659,12 @@ static HRESULT WINAPI regtask_SetSecurityDescriptor(IRegisteredTask *iface, BSTR
+ 
+ static HRESULT WINAPI regtask_Stop(IRegisteredTask *iface, LONG flags)
+ {
+-    FIXME("%p,%lx: stub\n", iface, flags);
+-    return E_NOTIMPL;
++    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
++
++    TRACE("%p,%lx\n", iface, flags);
++
++    if (flags) return E_INVALIDARG;
++    return SchRpcStop(regtask->path, 0);
+ }
+ 
+ static HRESULT WINAPI regtask_GetRunTimes(IRegisteredTask *iface, const LPSYSTEMTIME start, const LPSYSTEMTIME end,

@@ -1,0 +1,287 @@
+Titolo:  64-windowscodecs-immagini
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack e la serie per Office 01-47
+Che cosa fa:
+  Le immagini si rimpiccioliscono e si ingrandiscono con i modi lineare, cubico, a media (Fant) e cubico alto. Prima si prendeva un punto
+  ogni tanti, e icone e miniature di Office venivano sgranate. Per i formati a 8 bit per colore; per gli altri resta come prima.
+
+diff --git a/dlls/windowscodecs/scaler.c b/dlls/windowscodecs/scaler.c
+index 3710944c400f0f7fd4687ffcad7bcd4b9a722d14..f79868c488fc6aeab5390a4b4929c8b753fc85be 100644
+--- a/dlls/windowscodecs/scaler.c
++++ b/dlls/windowscodecs/scaler.c
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include <stdarg.h>
++#include <math.h>
+ 
+ #define COBJMACROS
+ 
+@@ -31,6 +32,14 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(wincodecs);
+ 
++/* For each pixel of the result, the ones of the source it's made of and how much each one counts. */
++struct axis
++{
++    UINT *first, *count;
++    float *weights;
++    UINT max_count;
++};
++
+ typedef struct BitmapScaler {
+     IWICBitmapScaler IWICBitmapScaler_iface;
+     LONG ref;
+@@ -42,6 +51,9 @@ typedef struct BitmapScaler {
+     UINT bpp;
+     void (*fn_get_required_source_rect)(struct BitmapScaler*,UINT,UINT,WICRect*);
+     void (*fn_copy_scanline)(struct BitmapScaler*,UINT,UINT,UINT,BYTE**,UINT,UINT,BYTE*);
++    struct axis axis_x, axis_y;
++    UINT channels;
++    BOOL straight_alpha, premultiplied;
+     CRITICAL_SECTION lock; /* must be held when initialized */
+ } BitmapScaler;
+ 
+@@ -55,6 +67,79 @@ static inline BitmapScaler *impl_from_IMILBitmapScaler(IMILBitmapScaler *iface)
+     return CONTAINING_RECORD(iface, BitmapScaler, IMILBitmapScaler_iface);
+ }
+ 
++static void axis_cleanup(struct axis *axis)
++{
++    free(axis->first);
++    free(axis->count);
++    free(axis->weights);
++    memset(axis, 0, sizeof(*axis));
++}
++
++static double get_weight(WICBitmapInterpolationMode mode, double x)
++{
++    x = fabs(x);
++    if (mode == WICBitmapInterpolationModeCubic || mode == WICBitmapInterpolationModeHighQualityCubic)
++    {
++        if (x < 1.0) return (1.5 * x - 2.5) * x * x + 1.0;
++        if (x < 2.0) return ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0;
++        return 0.0;
++    }
++    return x < 1.0 ? 1.0 - x : 0.0;
++}
++
++static BOOL axis_init(struct axis *axis, UINT src_size, UINT dst_size, WICBitmapInterpolationMode mode)
++{
++    double scale = (double)src_size / dst_size, stretch = max(scale, 1.0), radius, center, weight, sum;
++    BOOL area = mode == WICBitmapInterpolationModeFant && scale > 1.0;
++    float *weights;
++    LONG first, last, i;
++    UINT n;
++
++    /* when shrinking, every pixel of the source has to count: that's what keeps small pictures clean */
++    if (area) radius = scale / 2.0;
++    else if (mode == WICBitmapInterpolationModeCubic || mode == WICBitmapInterpolationModeHighQualityCubic)
++        radius = 2.0 * stretch;
++    else radius = stretch;
++
++    axis->max_count = min((ULONGLONG)src_size, (ULONGLONG)(2.0 * radius) + 3);
++    axis->first = calloc(dst_size, sizeof(*axis->first));
++    axis->count = calloc(dst_size, sizeof(*axis->count));
++    axis->weights = calloc(dst_size, axis->max_count * sizeof(*axis->weights));
++    if (!axis->first || !axis->count || !axis->weights)
++    {
++        axis_cleanup(axis);
++        return FALSE;
++    }
++
++    for (n = 0; n < dst_size; ++n)
++    {
++        center = (n + 0.5) * scale;
++        first = floor(center - radius);
++        last = ceil(center + radius) - 1;
++        first = max(0, min(first, (LONG)src_size - 1));
++        last = max(first, min(last, (LONG)src_size - 1));
++        last = min(last, first + (LONG)axis->max_count - 1);
++        weights = axis->weights + (SIZE_T)n * axis->max_count;
++        sum = 0.0;
++        for (i = first; i <= last; ++i)
++        {
++            if (area) weight = max(0.0, min(i + 1.0, center + radius) - max((double)i, center - radius));
++            else weight = get_weight(mode, (i + 0.5 - center) / stretch);
++            weights[i - first] = weight;
++            sum += weight;
++        }
++        if (sum <= 0.0)
++        {
++            weights[0] = sum = 1.0;
++            last = first;
++        }
++        for (i = first; i <= last; ++i) weights[i - first] /= sum;
++        axis->first[n] = first;
++        axis->count[n] = last - first + 1;
++    }
++    return TRUE;
++}
++
+ static HRESULT WINAPI BitmapScaler_QueryInterface(IWICBitmapScaler *iface, REFIID iid,
+     void **ppv)
+ {
+@@ -106,6 +191,8 @@ static ULONG WINAPI BitmapScaler_Release(IWICBitmapScaler *iface)
+         This->lock.DebugInfo->Spare[0] = 0;
+         DeleteCriticalSection(&This->lock);
+         if (This->source) IWICBitmapSource_Release(This->source);
++        axis_cleanup(&This->axis_x);
++        axis_cleanup(&This->axis_y);
+         free(This);
+     }
+ 
+@@ -203,6 +290,99 @@ static void NearestNeighbor_CopyScanline(BitmapScaler *This,
+     }
+ }
+ 
++static void Filter_GetRequiredSourceRect(BitmapScaler *This, UINT x, UINT y, WICRect *src_rect)
++{
++    src_rect->X = This->axis_x.first[x];
++    src_rect->Y = This->axis_y.first[y];
++    src_rect->Width = This->axis_x.count[x];
++    src_rect->Height = This->axis_y.count[y];
++}
++
++static BYTE to_byte(float value)
++{
++    if (value <= 0.0f) return 0;
++    if (value >= 255.0f) return 255;
++    return value + 0.5f;
++}
++
++static void Filter_CopyScanline(BitmapScaler *This, UINT dst_x, UINT dst_y, UINT dst_width,
++    BYTE **src_data, UINT src_data_x, UINT src_data_y, BYTE *pbBuffer)
++{
++    const struct axis *ax = &This->axis_x, *ay = &This->axis_y;
++    UINT channels = This->channels, first, width, x, y, c, i;
++    const float *weights;
++    float *row, weight;
++
++    first = ax->first[dst_x];
++    width = ax->first[dst_x + dst_width - 1] + ax->count[dst_x + dst_width - 1] - first;
++    if (!(row = calloc(width * channels, sizeof(*row))))
++    {
++        NearestNeighbor_CopyScanline(This, dst_x, dst_y, dst_width, src_data, src_data_x, src_data_y, pbBuffer);
++        return;
++    }
++
++    weights = ay->weights + (SIZE_T)dst_y * ay->max_count;
++    for (y = 0; y < ay->count[dst_y]; ++y)
++    {
++        const BYTE *src = src_data[ay->first[dst_y] + y - src_data_y] + (first - src_data_x) * channels;
++
++        weight = weights[y];
++        if (This->straight_alpha)
++        {
++            /* the colour of what can't be seen must not leak into the rest */
++            for (x = 0; x < width; ++x, src += 4)
++            {
++                float alpha = weight * src[3];
++
++                row[x * 4 + 0] += alpha * src[0];
++                row[x * 4 + 1] += alpha * src[1];
++                row[x * 4 + 2] += alpha * src[2];
++                row[x * 4 + 3] += alpha;
++            }
++        }
++        else for (x = 0; x < width * channels; ++x) row[x] += weight * src[x];
++    }
++
++    for (x = 0; x < dst_width; ++x, pbBuffer += channels)
++    {
++        const float *src = row + (ax->first[dst_x + x] - first) * channels;
++        float sum[4] = {0.0f};
++
++        weights = ax->weights + (SIZE_T)(dst_x + x) * ax->max_count;
++        for (i = 0; i < ax->count[dst_x + x]; ++i)
++            for (c = 0; c < channels; ++c) sum[c] += weights[i] * *src++;
++
++        if (This->straight_alpha)
++        {
++            if (sum[3] > 0.0f) for (c = 0; c < 3; ++c) pbBuffer[c] = to_byte(sum[c] / sum[3]);
++            else pbBuffer[0] = pbBuffer[1] = pbBuffer[2] = 0;
++            pbBuffer[3] = to_byte(sum[3]);
++        }
++        else
++        {
++            for (c = 0; c < channels; ++c) pbBuffer[c] = to_byte(sum[c]);
++            /* cubic curves overshoot a little */
++            if (This->premultiplied) for (c = 0; c < 3; ++c) pbBuffer[c] = min(pbBuffer[c], pbBuffer[3]);
++        }
++    }
++    free(row);
++}
++
++/* Which formats can be blended a byte at a time. */
++static BOOL init_filter_format(BitmapScaler *This, const GUID *format)
++{
++    This->straight_alpha = IsEqualGUID(format, &GUID_WICPixelFormat32bppBGRA) ||
++                           IsEqualGUID(format, &GUID_WICPixelFormat32bppRGBA);
++    This->premultiplied = IsEqualGUID(format, &GUID_WICPixelFormat32bppPBGRA) ||
++                          IsEqualGUID(format, &GUID_WICPixelFormat32bppPRGBA);
++    This->channels = This->bpp / 8;
++    return This->straight_alpha || This->premultiplied ||
++           IsEqualGUID(format, &GUID_WICPixelFormat32bppBGR) ||
++           IsEqualGUID(format, &GUID_WICPixelFormat24bppBGR) ||
++           IsEqualGUID(format, &GUID_WICPixelFormat24bppRGB) ||
++           IsEqualGUID(format, &GUID_WICPixelFormat8bppGray);
++}
++
+ static HRESULT WINAPI BitmapScaler_CopyPixels(IWICBitmapScaler *iface,
+     const WICRect *prc, UINT cbStride, UINT cbBufferSize, BYTE *pbBuffer)
+ {
+@@ -351,8 +531,28 @@ static HRESULT WINAPI BitmapScaler_Initialize(IWICBitmapScaler *iface,
+     {
+         switch (mode)
+         {
++        case WICBitmapInterpolationModeLinear:
++        case WICBitmapInterpolationModeCubic:
++        case WICBitmapInterpolationModeFant:
++        case WICBitmapInterpolationModeHighQualityCubic:
++            if (init_filter_format(This, &src_pixelformat))
++            {
++                if (!axis_init(&This->axis_x, This->src_width, uiWidth, mode) ||
++                    !axis_init(&This->axis_y, This->src_height, uiHeight, mode))
++                {
++                    axis_cleanup(&This->axis_x);
++                    hr = E_OUTOFMEMORY;
++                    break;
++                }
++                IWICBitmapSource_AddRef(pISource);
++                This->source = pISource;
++                This->fn_get_required_source_rect = Filter_GetRequiredSourceRect;
++                This->fn_copy_scanline = Filter_CopyScanline;
++                break;
++            }
++            /* fall-through */
+         default:
+-            FIXME("unsupported mode %i\n", mode);
++            FIXME("unsupported mode %i for format %s\n", mode, debugstr_guid(&src_pixelformat));
+             /* fall-through */
+         case WICBitmapInterpolationModeNearestNeighbor:
+             if ((This->bpp % 8) == 0)
+@@ -527,6 +727,8 @@ HRESULT BitmapScaler_Create(IWICBitmapScaler **scaler)
+     This->src_height = 0;
+     This->mode = 0;
+     This->bpp = 0;
++    memset(&This->axis_x, 0, sizeof(This->axis_x));
++    memset(&This->axis_y, 0, sizeof(This->axis_y));
+     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
+     This->lock.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": BitmapScaler.lock");
+ 
+diff --git a/include/wincodec.idl b/include/wincodec.idl
+index 97765b2a2f6b5f37ebac1937222d83fc59ec35bc..48762764c296830a904dede1efc1a6fb79d39c98 100644
+--- a/include/wincodec.idl
++++ b/include/wincodec.idl
+@@ -81,6 +81,7 @@ typedef enum WICBitmapInterpolationMode {
+     WICBitmapInterpolationModeLinear = 0x00000001,
+     WICBitmapInterpolationModeCubic = 0x00000002,
+     WICBitmapInterpolationModeFant = 0x00000003,
++    WICBitmapInterpolationModeHighQualityCubic = 0x00000004,
+     WICBITMAPINTERPOLATIONMODE_FORCE_DWORD = CODEC_FORCE_DWORD
+ } WICBitmapInterpolationMode;
+ 
