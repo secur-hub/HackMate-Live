@@ -409,6 +409,11 @@ if [ "$FASE" = scrivi ]; then
 	if [ -n "${HML_CPUS:-}" ]; then
 		passo usb-processori cpu_caricatore "$DEV@@20480" || { echo "processori non cambiati: il disco parte con quelli di prima"; }
 	fi
+	# porte USB (usbmap.txt): solo per le schede madri che usb-porte.py conosce, le altre restano alla scelta del caricatore
+	if python3 -I "$(cd "$(dirname "$0")" && pwd)/usb-porte.py" >"$W/usbmap.txt"; then
+		passo usb-porte bash -c "MTOOLS_SKIP_CHECK=1 mcopy -o -i '$DEV@@20480' '$W/usbmap.txt' ::/anathema/usbmap.txt" \
+			|| echo "usbmap.txt non scritto: le porte USB le sceglie il caricatore"
+	fi
 	sync
 	# il nome e la password del Wi-Fi vanno solo qui, nel disco appena scritto: l'area di lavoro può essere la chiavetta.
 	# itlwm (rete=wifi) li legge dal suo Info.plist nella collezione, il driver di Anathema (rete=anawifi) dagli
