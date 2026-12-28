@@ -678,25 +678,11 @@ static int t_schema() {     // uno schema con i caratteri scritti come \uXXXX, c
     VariantInit(&r); BENE(chiama(d, L"loadXML", &x, 1, &r)); SERVE(V_BOOL(&r)); VARIANT a[2]; V_VT(&a[0]) = VT_DISPATCH; V_DISPATCH(&a[0]) = d; a[1] = testo(L"urn:prova"); HRESULT h = chiama(s, L"add", a, 2, NULL); printf("     schema aggiunto: %08lx\n", (long)h); return FAILED(h);
 }
 
-/* 55 */
-typedef LONG (WINAPI *chiedi_nome)(const char *, WORD, DWORD, void *, void **, void **); struct domanda { chiedi_nome q; const char *n; LONG e; };
-static DWORD WINAPI domanda_filo(void *p) { domanda *x = (domanda *)p; void *r = NULL; x->e = x->q(x->n, 1, 0, NULL, &r, NULL); if (!x->e && !r) x->e = -2; return 0; }
-static int t_nome() {     // caricare dnsapi non aspetta la rete, e il nome di questo computer si trova (o no) sempre allo stesso modo
-    ULONGLONG t0 = GetTickCount64(); auto q = FN(chiedi_nome, "dnsapi", "DnsQuery_A"); int carica = (int)(GetTickCount64() - t0); SERVE(q);
-    auto avvia = FN(int (WINAPI *)(WORD, void *), "ws2_32", "WSAStartup"); auto nome = FN(int (WINAPI *)(char *, int), "ws2_32", "gethostname"); static char dati[1024], me[256]; SERVE(avvia && nome && !avvia(0x202, dati) && !nome(me, sizeof(me)) && me[0]);
-    void *r = NULL; t0 = GetTickCount64(); LONG n = q("127.0.0.1", 1, 0, NULL, &r, NULL); int numero = (int)(GetTickCount64() - t0); SERVE(!n && r);
-    domanda a[4]; HANDLE f[4]; t0 = GetTickCount64();
-    for (int i = 0; i < 4; i++) { a[i].q = q; a[i].n = me; a[i].e = -1; f[i] = CreateThread(NULL, 0, domanda_filo, &a[i], 0, NULL); }
-    SERVE(WaitForMultipleObjects(4, f, TRUE, 40000) == WAIT_OBJECT_0); int prima = (int)(GetTickCount64() - t0); t0 = GetTickCount64(); r = NULL; LONG e = q(me, 1, 0, NULL, &r, NULL); int dopo = (int)(GetTickCount64() - t0);
-    printf("     caricata in %d ms, numero %d ms, nome del computer: risposta %ld in %d ms, la seconda volta %d ms\n", carica, numero, (long)e, prima, dopo);
-    for (auto &x : a) SERVE(x.e == e); SERVE(e == 0 || e == 9003); SERVE(carica < 2000 && numero < 1000 && dopo < 1000); return 0;
-}
-
 static const struct { const char *n; int (*f)(); } prove[] = {
     {"29-sicurezza", t_sicurezza}, {"30-kerberos", t_kerberos},
     {"02-popup", t_popup}, {"03-filtro-com", t_filtro}, {"04-nome-corto", t_nomecorto}, {"05-licenze-oneste", t_licenze}, {"06-lingua", t_lingua}, {"07-certificati", t_certificati},
     {"08-browser", t_browser}, {"09-rete", t_rete}, {"10-disco", t_disco}, {"13-pacchetti", t_pacchetti}, {"14-accessibilita", t_accessibilita}, {"16-video", t_video}, {"18-msi", t_msi},
-    {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"23-firma", t_firma}, {"25-configurazione", t_configurazione}, {"26-analisi", t_analisi}, {"27-svuota", t_svuota}, {"32-avvisi-licenza", t_avvisi}, {"33-attivita", t_attivita}, {"34-avvio-attivita", t_avvio}, {"35-fuoco", t_fuoco}, {"36-chiavi", t_chiavi}, {"36-segreto", t_segreto}, {"39-annulla", t_annulla}, {"40-tabelle", t_tabelle}, {"42-schema", t_schema}, {"43-percorsi", t_lunghi}, {"55-nome-del-computer", t_nome}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},
+    {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"23-firma", t_firma}, {"25-configurazione", t_configurazione}, {"26-analisi", t_analisi}, {"27-svuota", t_svuota}, {"32-avvisi-licenza", t_avvisi}, {"33-attivita", t_attivita}, {"34-avvio-attivita", t_avvio}, {"35-fuoco", t_fuoco}, {"36-chiavi", t_chiavi}, {"36-segreto", t_segreto}, {"39-annulla", t_annulla}, {"40-tabelle", t_tabelle}, {"42-schema", t_schema}, {"43-percorsi", t_lunghi}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},
     {"12-present1", t_present1}, {"15-livelli", t_livelli}, {"15-lista", t_lista}, {"15-ombra", t_ombra}, {"21-sfumatura", t_sfumatura}, {"28-interi-gl41", t_interi},
     {"45-scambio", t_scambio}, {"45-scambio-d2d", t_scambio_d2d}, {"45-tempo", t_scambio_tempo}, {"46-atlante", t_atlante}, {"51-mattonelle", t_mattonelle}, {"52-grafo", t_grafo}, {"54-word", t_word}, {"47-agganciata", t_agganciata}, {"47-scambio-d3d10", t_scambio10} };
 

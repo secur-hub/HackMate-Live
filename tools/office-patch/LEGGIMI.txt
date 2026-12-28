@@ -17,5 +17,5 @@ Si ricompila con compila.sh. Le patch «winemac» cambiano winemac.so, che qui d
 Office disegna con la scheda (DisableHardwareAcceleration=0, il valore consigliato). Le patch da 51 a 54 servono alla riserva,
 quando Office disegna senza: provate con programmi nostri, non ancora con Office vero.
 
-Le patch 55 e 56 (dnsapi.dll e wineboot.exe) tolgono le attese di 5 secondi all'avvio sui Mac il cui nome non si trova in rete.
-Valgono per tutti i programmi, non solo per Office.
+I numeri 55 e 56 (dnsapi e wineboot, attesa di 5 secondi sul nome del computer) sono stati ritirati senza provarli: fanno la stessa
+cosa delle patch 71 e 72 di prova/office-minori (fd4b66b), che coprono anche i nomi senza punto. Non vanno messe insieme.

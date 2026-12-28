@@ -129,12 +129,6 @@ jobs:
           bash pezzi/monta-office.sh motore-dopo "$O"; bash pezzi/monta-office.sh motore-dopo-dxmt "$O" --dxmt
       - name: Che grafica ha questo Mac
         run: clang -w -O1 -framework OpenGL -framework CoreGraphics -o opengl tools/office-patch/opengl.c && mkdir -p registri && ./opengl | tee registri/opengl.txt
-      - name: Avvio da spento, con e senza le patch 55 e 56
-        run: |
-          O="$PWD/arrack/engine/wine/Wine Devel.app/Contents/Resources/wine"; cp -cR motore-dopo motore-senza
-          for f in x86_64:system32:dnsapi.dll x86_64:system32:wineboot.exe i386:syswow64:dnsapi.dll; do IFS=: read -r c s l <<< "$f"
-            for d in "motore-senza/lib/wine/$c-windows" "motore-senza/template/drive_c/windows/$s"; do cp "$O/lib/wine/$c-windows/$l" "$d/$l.nuovo"; mv -f "$d/$l.nuovo" "$d/$l"; if cmp -s "motore-dopo${d#motore-senza}/$l" "$d/$l"; then echo "::error::$d/$l è uguale: il confronto non vale"; exit 1; fi; done; done
-          mkdir -p registri; HOSTS=1 bash tools/office-patch/avvio.sh motore-dopo motore-senza avvii 2>&1 | tee registri/avvio.txt; { echo '```'; cat registri/avvio.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; grep -q 'AVVIO FINITO' registri/avvio.txt
       - name: Prove
         env: { GRAFICA: "${{ github.workspace }}/pezzi/solo-senza-scheda-grafica/opengl-processore.dylib" }
         run: for n in prima dopo dopo-dxmt; do bash tools/office-patch/prova.sh "motore-$n" $n registri; done
