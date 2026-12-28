@@ -1,5 +1,6 @@
 #!/bin/bash
-# Monta Wine e i nostri pezzi per le prove di Office, senza eseguire programmi Intel: va bene anche un Mac Apple Silicon. Nessun file di Office.
+# Monta Wine e i nostri pezzi per le prove di Office, copiando soltanto file: non serve un Mac. Nessun file di Office.
+# Il lettore dello schermo (misura.m) lo compila il Mac che lo usa; in macOS 27 non serve.
 #   motore.sh CARTELLA RUN_DEL_MOTORE_UNITO      (MOTORE_DA e GH_TOKEN dall'ambiente; crea CARTELLA/motore.tar.gz)
 set -euo pipefail
 D=$1 UNITO=$2; Q=$(cd "$(dirname "$0")" && pwd); L=$D/lavoro; mkdir -p "$L"; cd "$D"; REPO=$GITHUB_REPOSITORY
@@ -15,7 +16,8 @@ v 26cecc47706b091908f7f814bddb074c61beb8063318e9efc5a7f789857793d6 $G-x86.msi "$
 wait $a; tar xzf m/wine-m27.tar.gz -C "$L"; rm -rf m
 bash unito/monta.sh "$L/run"
 gh run download "$GITHUB_RUN_ID" -R "$REPO" -n office-nostre -D nostre; cp nostre/*.exe "$L/"
-clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -fobjc-arc -framework Foundation -framework ImageIO -framework CoreGraphics -framework Vision -o "$L/misura" "$Q/misura.m"
 mkdir "$L/attrezzi"; cp "$Q"/{prova.sh,riassunto.py} "$L/attrezzi/"; printf %s "$OFFICE_VERSIONE" > "$L/versione"
-COPYFILE_DISABLE=1 tar czf motore.tar.gz -C "$L" run pezzi finestre.exe uso.exe misura attrezzi versione wine-gecko-2.47.4-x86_64.msi wine-gecko-2.47.4-x86.msi; ls -l motore.tar.gz
+COPYFILE_DISABLE=1 tar czf motore.tar.gz -C "$L" run pezzi finestre.exe uso.exe attrezzi versione wine-gecko-2.47.4-x86_64.msi wine-gecko-2.47.4-x86.msi; ls -l motore.tar.gz
 if tar tzf motore.tar.gz | grep -iE 'winword|excel|powerpnt|stream\.x64|lsteamclient'; then echo "::error::file da non caricare"; exit 1; fi
+# Su Linux due nomi diversi solo per le maiuscole convivono, sul Mac no: uno coprirebbe l'altro
+if tar tzf motore.tar.gz | tr '[:upper:]' '[:lower:]' | sort | uniq -d | grep .; then echo "::error::nomi doppi"; exit 1; fi

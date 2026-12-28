@@ -33,9 +33,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: office-nostre, path: nostre, retention-days: 7 }
 
-  motore:       # Wine e i nostri pezzi montati una volta sola: nessun file di Office. Non esegue programmi Intel, quindi non serve un Mac Intel
+  motore:       # Wine e i nostri pezzi montati una volta sola: nessun file di Office. Si copiano soltanto file, quindi non serve un Mac
     needs: attrezzi
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -45,9 +45,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: office-m27-motore, path: motore.tar.gz, retention-days: 3, compression-level: 0 }
 
-  confronto:    # Montato qui o su un Mac Intel è lo stesso? Si rifà il motore di un giro precedente, montato su Intel, e si confronta
+  confronto:    # Montato su Linux o su un Mac Intel è lo stesso? Si rifà il motore di un giro precedente, montato su Intel, e si confronta
     needs: attrezzi
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +57,7 @@ jobs:
           bash tools/office-installa/motore.sh "$RUNNER_TEMP/m" 52282155724
           gh run download 52325091024 -R "$GITHUB_REPOSITORY" -n office-m27-motore -D "$RUNNER_TEMP/intel"
           bash tools/office-installa/elenco.sh "$RUNNER_TEMP/m/motore.tar.gz" > qui; bash tools/office-installa/elenco.sh "$RUNNER_TEMP/intel/motore.tar.gz" > intel
-          echo "righe: qui $(wc -l < qui), Intel $(wc -l < intel); firme valide: qui $(grep -c '^firma valida' qui), Intel $(grep -c '^firma valida' intel)"
+          echo "righe: qui $(wc -l < qui), Intel $(wc -l < intel)"
           diff intel qui | head -40; cmp intel qui && echo "CONFRONTO: identici"
 
   installa:
@@ -72,6 +72,7 @@ jobs:
         run: |
           L=$HOME/lavoro; mkdir -p "$L"; echo "LAVORO=$L" >> "$GITHUB_ENV"
           gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n office-m27-motore -D m; tar xzf m/motore.tar.gz -C "$L"; rm -rf m
+          clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -fobjc-arc -framework Foundation -framework ImageIO -framework CoreGraphics -framework Vision -o "$L/misura" tools/office-installa/misura.m
           bash tools/office-installa/scarica.sh "$L/sorgente"; df -h / | tail -1
       - name: Prova
         run: |
