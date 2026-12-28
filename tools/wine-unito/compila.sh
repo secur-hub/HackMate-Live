@@ -21,7 +21,7 @@ for l in freetype.6 inotify.0; do ln -sf "$O/lib/lib$l.dylib" "lib/lib${l%.*}.dy
 echo "== correzioni, in quest'ordine"
 mkdir -p "$uscita/patches"; n=0; cambiati=""
 for p in "$arrack"/patches/wine-11.23-{darwin-msync,display-lock}.patch "$qui/../arrack-velocita/veloce.patch" "$altri/wine-finestre/wine-11.23-foreign-windows.patch" \
-         "$altri"/office-patch/patches/*.patch "$qui/scelta-direct3d.patch" "$qui/caratteri-originali.patch" \
+         "$altri"/office-patch/patches/*.patch "$altri"/office-minori/patches/*.patch "$qui/scelta-direct3d.patch" "$qui/caratteri-originali.patch" \
          "$qui/services-lsass-quando-serve.patch" "$qui/mac-ultimo-disegno.patch"; do
     patch -s -d wine-11.23 -p1 --forward < "$p" || { echo "::error::$(basename "$p") non si applica"; exit 1; }
     n=$((n+1)); cp "$p" "$uscita/patches/$(printf %02d $n)-$(basename "$p")"
@@ -33,7 +33,7 @@ UNIX="dlls/ntdll/ntdll.so dlls/win32u/win32u.so dlls/dnsapi/dnsapi.so dlls/winem
 # Le librerie Windows toccate dalle correzioni; le msvcr hanno lo stesso sorgente di msvcrt, quindi la stessa correzione.
 LIB="d2d1 user32 combase kernel32 sppc kernelbase crypt32 ieframe wininet winhttp virtdisk appxdeploymentclient uiautomationcore colorcnv evr mf msi ole32 webservices
  mfsensorgroup wintrust twinapi.appcore kerberos taskschd schedsvc ncrypt ntdll msvcrt ucrtbase xmllite msxml3 ntoskrnl.exe msvcr80 msvcr90 msvcr100 msvcr110 msvcr120
- crtdll msvcr70 msvcr71 msvcrtd services.exe"
+ crtdll msvcr70 msvcr71 msvcrtd services.exe slc wintypes windowscodecs"
 OFFICE="d3d11 d3d10core dxgi wined3d"
 for d in $cambiati; do case " $(echo $LIB $OFFICE) win32u dnsapi winemac.drv " in *" $d "*) ;; *) echo "::error::$d cambia ma non si compila"; exit 1;; esac; done
 arch() { case $1 in services.exe) echo x86_64;; crtdll|msvcr7*|msvcrtd) echo i386;; *) echo x86_64 i386;; esac; }

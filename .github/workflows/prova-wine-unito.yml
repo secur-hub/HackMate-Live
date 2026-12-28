@@ -12,7 +12,8 @@ permissions:
   actions: read
 
 concurrency:
-  group: "prova-wine-unito-${{ contains(github.event.head_commit.message, 'macOS 27') }}"
+  # con «in parallelo» nel messaggio del commit non ferma i giri già avviati
+  group: "prova-wine-unito-${{ contains(github.event.head_commit.message, 'macOS 27') }}-${{ contains(github.event.head_commit.message, 'in parallelo') && github.sha || '' }}"
   cancel-in-progress: true
 
 env:
@@ -60,6 +61,7 @@ jobs:
           mkdir prove; M=$PWD/arrack/deps-unito/mingw/bin; F=altri/wine-finestre
           for a in x86_64:64 i686:32; do
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o prove/prove${a#*:}.exe altri/office-patch/prove.cpp -ld3d11 -ldxgi -ld2d1 -ldxguid -luuid -lole32 -lcrypt32 -luser32 -ladvapi32 -loleaut32
+            $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o prove/prova-minori${a#*:}.exe altri/office-minori/prova-minori.cpp -lole32 -loleaut32 -luuid -lwindowscodecs -lxmllite -lwinhttp -lshlwapi -ladvapi32 -luser32 -lshell32
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -municode -o prove/caratteri${a#*:}.exe tools/wine-unito/caratteri.cpp -ldwrite -lgdi32 -luser32 -luuid -lole32
             $M/${a%:*}-w64-mingw32-clang -O2 -Wall -o prove/due-${a%:*}.exe $F/due.c -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid
           done
@@ -149,6 +151,11 @@ jobs:
           bash altri/office-patch/prova.sh motore unito registri
           bash altri/office-patch/confronta.sh registri unito unito > confronto.txt && e=0 || e=1
           cat confronto.txt; { echo '```'; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - name: Attività pianificate, licenze e immagini (serie dei difetti minori)
+        if: always()
+        run: |
+          bash altri/office-minori/prova-minori.sh motore uscita-prove registri/minori unito && e=0 || e=1
+          { echo '```'; cat registri/minori/unito.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - name: La stessa prova molte volte, per i blocchi rari
         if: always()
         run: |
@@ -157,7 +164,7 @@ jobs:
           cat ripetute.txt; { echo '```'; grep -vE 'Thread_|\(in ' ripetute.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-office, path: "registri/*.txt\nregistri/*.log", retention-days: 14, if-no-files-found: ignore }
+        with: { name: registri-office, path: "registri/*.txt\nregistri/*.log\nregistri/minori/*.txt\nregistri/minori/*.log", retention-days: 14, if-no-files-found: ignore }
 
   linux:     # le librerie Windows del motore unito sullo stesso Wine per Linux, dove la grafica la fa il processore
     needs: costruisci
