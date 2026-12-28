@@ -139,6 +139,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlAmdMonitor, HML_AMD_MONITOR)
 #define P_MC_SEQ_MISC0      P_(0xA80)
 #define P_PCIE_EFUSE4       P_(0xFC3)   /* bit 28-31: revisione interna (vi_get_rev_id) */
 #define P_BUS_CNTL          P_(0x1508)
+#define P_CONFIG_APER_SIZE  P_(0x150C)  /* BAR0 in MB, vista dall'acceleratore (AMDVIHWMemory::getHWMemoryApertureSize) */
+#define P_CONFIG_REG_APER_SIZE P_(0x150D) /* BAR dei registri in byte (AMDVIHardware::getRegisterAperSize) */
 #define P_CONFIG_MEMSIZE    P_(0x150A)  /* VRAM in MB; != 0 = già avviata (amdgpu_device_need_post) */
 #define P_HDP_MEM_FLUSH     P_(0x1520)
 #define P_DC_HPD_INT_STATUS P_(0x1898)  /* dce_11_2_d.h: HPD n a 0x1898 + 8n; bit 1 = SENSE, bit 4 = SENSE_DELAYED */
@@ -318,6 +320,8 @@ static const char *p_reg_name(int sp, uint64_t off)
     case P_PCIE_EFUSE4: return "PCIE_EFUSE4";
     case P_BUS_CNTL: return "BUS_CNTL";
     case P_CONFIG_MEMSIZE: return "CONFIG_MEMSIZE";
+    case P_CONFIG_APER_SIZE: return "CONFIG_APER_SIZE";
+    case P_CONFIG_REG_APER_SIZE: return "CONFIG_REG_APER_SIZE";
     case P_HDP_MEM_FLUSH: return "HDP_MEM_COHERENCY_FLUSH_CNTL";
     case P_CRTC_CONTROL: return "CRTC0_CONTROL";
     case P_DPREFCLK_CNTL: return "DPREFCLK_CNTL";
@@ -464,6 +468,13 @@ static bool p_reg_fixed(HmlAmd *s, int sp, uint64_t off, uint32_t *v)
     }
     case P_CONFIG_MEMSIZE:
         *v = s->memsize_mb;     /* VRAM in MB; != 0 = il VBIOS ha già avviato la scheda («posted») */
+        return true;
+    case P_CONFIG_APER_SIZE:
+        /* con 0 AMDRadeonX4000_AMDHWMemory::init fallisce e l'acceleratore si ferma prima di initCAIL (C5) */
+        *v = s->vram_mb;
+        return true;
+    case P_CONFIG_REG_APER_SIZE:
+        *v = s->mmio_kb * KiB;  /* con 0 l'acceleratore passa da MM_INDEX per ogni registro */
         return true;
     case P_PCIE_EFUSE4:
         *v = s->strap_rev << 28;    /* STRAP_BIF_ATI_REV_ID */
