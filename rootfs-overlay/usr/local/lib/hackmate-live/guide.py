@@ -484,6 +484,7 @@ class TypeModal(ModalScreen[bool]):
     def __init__(self, title: str, text: str, expected: str, yes: str) -> None:
         super().__init__()
         self._title, self._text, self._expected, self._yes = title, text, expected, yes
+        self.typed = ""         # quello che è stato scritto davvero
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
@@ -498,7 +499,8 @@ class TypeModal(ModalScreen[bool]):
         self.query_one("#typed", Input).focus()
 
     def _value_ok(self) -> bool:
-        return self.query_one("#typed", Input).value.strip() == self._expected
+        self.typed = self.query_one("#typed", Input).value.strip()
+        return self.typed == self._expected
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self.dismiss(self._value_ok())
@@ -4671,7 +4673,8 @@ class Guide(App):
             use_console_palette()
         self.sym = Sym(self.text_mode)
         self.state = hs.load_state()
-        self._assist_seen: set = set()      # richieste già mostrate
+        self._assist_seen: set = set()      # richieste già mostrate (il 'rid' dato dall'agente)
+        self._assist_dialog: tuple[str, ModalScreen] | None = None      # la domanda aperta adesso, e di quale richiesta è
         self._assist_msg: int | None = None  # numero dell'ultimo messaggio mostrato
         self._assist_on = False
 
@@ -4948,6 +4951,8 @@ class Guide(App):
                               + "[/]  " + L("F10: interrompi  F9: menu", "F10: stop  F9: menu") if st else step.hint())
         self._assist_on = bool(st)
         screen = self._assist_panel(st)
+        self._assist_drop(st)
+        screen = self.screen
         if not st:
             return
         messages = st.get("messaggi") or []
@@ -4961,12 +4966,40 @@ class Guide(App):
         if isinstance(screen, (ModalScreen, LanguageScreen)) and not isinstance(screen, AssistCommandsScreen):
             return                          # una domanda alla volta: questa aspetta
         guest, req = st.get("ospite") or {}, st.get("richiesta") or {}
-        if guest.get("cid") and guest["cid"] not in self._assist_seen:
-            self._assist_seen.add(guest["cid"])
-            self._assist_ask_access(guest)
-        elif req.get("id") and req["id"] not in self._assist_seen:
-            self._assist_seen.add(req["id"])
-            self._assist_ask_step(req, st.get("chi") or "?")
+        if guest.get("rid") and guest["rid"] not in self._assist_seen:
+            self._assist_seen.add(guest["rid"])
+            self._assist_ask_access(dict(guest))
+        elif req.get("rid") and req["rid"] not in self._assist_seen:
+            self._assist_seen.add(req["rid"])
+            self._assist_ask_step(dict(req), st.get("chi") or "?")
+
+    @staticmethod
+    def _assist_waiting(st: dict) -> set:
+        """Le richieste che l'agente sta aspettando adesso."""
+        return {(st.get(k) or {}).get("rid") for k in ("ospite", "richiesta")} - {None, ""}
+
+    def _assist_drop(self, st: dict) -> None:
+        """Toglie dallo schermo la domanda di una richiesta scaduta, cambiata o ritirata: nessuno la può più accettare."""
+        if not self._assist_dialog:
+            return
+        rid, modal = self._assist_dialog
+        if modal not in self.screen_stack:
+            self._assist_dialog = None
+        elif rid not in self._assist_waiting(st) and self.screen is modal:
+            self._assist_dialog = None
+            self.pop_screen()               # senza risposta: l'agente ha già chiuso la richiesta
+            if st:
+                self.notify(L("La richiesta di chi ti assiste è scaduta o è stata ritirata.",
+                              "Your helper's request expired or was withdrawn."), timeout=8)
+
+    def _assist_ask(self, rid: str, modal: ModalScreen, answer) -> None:
+        """Mostra la domanda. answer(sì) solo se la richiesta è ancora quella: lo ricontrolla comunque l'agente."""
+        def done(yes: bool | None) -> None:
+            self._assist_dialog = None
+            if rid in self._assist_waiting(hassist.stato()):
+                answer(yes is True)
+        self._assist_dialog = (rid, modal)
+        self.push_screen(modal, done)
 
     def _assist_panel(self, st: dict) -> Screen:
         """Il riquadro dei comandi c'è se e solo se il controllo completo è acceso. Restituisce la schermata in cima."""
@@ -4985,11 +5018,12 @@ class Guide(App):
         return self.screen
 
     def _assist_ask_access(self, guest: dict) -> None:
-        def answer(yes: bool | None) -> None:
-            hassist.rispondi(tipo="accesso", ok=bool(yes), cid=guest["cid"])
+        def answer(yes: bool) -> None:
+            hassist.rispondi(tipo="accesso", ok=yes, rid=guest["rid"],
+                             impronta=hassist.impronta(guest["rid"], guest["cid"], guest["nome"]))
 
         name = escape(guest.get("nome") or "?")
-        self.push_screen(ConfirmModal(
+        self._assist_ask(guest["rid"], ConfirmModal(
             L("Qualcuno chiede di assisterti", "Someone asks to assist you"),
             L(f"Si presenta come «{name}» e conosce il tuo codice.\n\n"
               "Accetta solo se è la persona con cui stai parlando in questo momento.",
@@ -5000,29 +5034,29 @@ class Guide(App):
     def _assist_ask_step(self, req: dict, who: str) -> None:
         step, name = req.get("passo"), dict(hassist.passi()).get(req.get("passo"), "?")
 
-        def answer(yes: bool | None) -> None:
-            if not yes:
-                hassist.rispondi(tipo="passo", ok=False, id=req["id"])
+        def tell(yes: bool, **more) -> None:
+            hassist.rispondi(tipo="passo", ok=yes, rid=req["rid"], **more,
+                             impronta=hassist.impronta(req["rid"], step, req.get("testo", "")))
+
+        def answer(yes: bool) -> None:
+            if yes and step == "vai-pronti" and not self.state.get("target"):
+                tell(False, motivo=L("Prima va scelta la chiavetta", "The stick must be chosen first"))
                 return
-            if step == "vai-pronti" and not self.state.get("target"):
-                hassist.rispondi(tipo="passo", ok=False, id=req["id"],
-                                 motivo=L("Prima va scelta la chiavetta", "The stick must be chosen first"))
-                return
-            hassist.rispondi(tipo="passo", ok=True, id=req["id"])
-            self._assist_do(step)
+            tell(yes)
+            if yes:
+                self._assist_do(step)
 
         if step == "comandi":
-            self._assist_ask_control(who, answer_to=req["id"])
+            self._assist_ask_control(who, req["rid"], tell)
             return
         if step == "comando":
-            self.push_screen(ConfirmModal(
+            self._assist_ask(req["rid"], ConfirmModal(
                 L("Un comando che può toccare dischi o dati", "A command that may touch disks or data"),
                 L(f"«{escape(who)}» vuole eseguire:", f'"{escape(who)}" wants to run:')
                 + f"\n\n[b]{escape(req.get('testo', ''))}[/b]\n\n"
                 + L("Fatti spiegare a voce che cosa fa, su quale disco e se cancella qualcosa.",
                     "Ask them to explain what it does, on which disk and whether it erases anything."),
-                L("Esegui", "Run it"), "No", danger=True),
-                lambda yes: hassist.rispondi(tipo="passo", ok=bool(yes), id=req["id"]))
+                L("Esegui", "Run it"), "No", danger=True), tell)
             return
         extra = {
             "riavvia": L("Alla riaccensione il collegamento sarà chiuso: per riaverlo serve un codice nuovo.",
@@ -5033,15 +5067,15 @@ class Guide(App):
                          "The guide makes way for Stambha, which will ask its own questions."),
         }.get(step, L("Si apre solo la schermata: le domande restano a te.",
                       "Only the screen opens: the questions stay with you."))
-        self.push_screen(ConfirmModal(
+        self._assist_ask(req["rid"], ConfirmModal(
             L("Richiesta di chi ti assiste", "Request from your helper"),
             L(f"«{escape(who)}» chiede: ", f'"{escape(who)}" asks: ') + f"[b]{escape(name)}[/b]\n\n{extra}",
             L("Sì, fallo", "Yes, do it"), "No", danger=step == "riavvia"), answer)
 
-    def _assist_ask_control(self, who: str, answer_to: str) -> None:
-        word = L("ACCETTO", "ACCEPT")
+    def _assist_ask_control(self, who: str, rid: str, tell) -> None:
+        word = L(*hassist.PAROLE)
         b = escape(self.sym.bullet)
-        self.push_screen(TypeModal(
+        modal = TypeModal(
             L(f"«{escape(who)}» chiede il controllo completo", f'"{escape(who)}" asks for full control'),
             "\n".join(L([
                 "Potrà eseguire [b]qualsiasi comando[/b] come amministratore: copiare i tuoi",
@@ -5059,8 +5093,8 @@ class Guide(App):
                 "  recognise them all.",
                 "Accept only if you have a copy of your data and you trust this person.",
                 f"To accept, type  [b]{word}[/b]  and press Enter. Esc refuses.",
-            ])), word, L("Accetta", "Accept")),
-            lambda yes: hassist.rispondi(tipo="passo", ok=bool(yes), id=answer_to))
+            ])), word, L("Accetta", "Accept"))
+        self._assist_ask(rid, modal, lambda yes: tell(yes, **({"parola": modal.typed} if yes else {})))
 
     def _assist_do(self, step: str) -> None:
         if step in ("hackmate", "stambha"):

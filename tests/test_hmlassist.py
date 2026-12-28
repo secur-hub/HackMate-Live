@@ -185,8 +185,26 @@ class SenzaRete(Base):
 
     def collega(self, cid="c1") -> None:
         self.ag.ricevi({"t": "ciao", "cid": cid, "nome": "Peppe"})
-        self.ag.risposta({"tipo": "accesso", "ok": True, "cid": cid})
+        self.entra(True)
         self.usciti()
+
+    def entra(self, ok: bool, **altro) -> None:
+        """La risposta della guida a chi vuole entrare, come la scrive lei."""
+        o = self.ag.ospite
+        if not o:                   # è già dentro
+            return
+        self.ag.risposta(dict({"tipo": "accesso", "ok": ok, "rid": o["rid"],
+                               "impronta": self.ha.impronta(o["rid"], o["cid"], o["nome"])}, **altro))
+
+    def risposta(self, si: bool, **altro) -> dict:
+        """La risposta della guida alla richiesta di adesso, come la scrive lei. La restituisce."""
+        q = self.ag.richiesta
+        r = dict({"tipo": "passo", "ok": si, "rid": q["rid"],
+                  "impronta": self.ha.impronta(q["rid"], q["passo"], q.get("testo", ""))},
+                 **({"parola": "ACCETTO"} if si and q["passo"] == "comandi" else {}))
+        r.update(altro)
+        self.ag.risposta(r)
+        return r
 
 
 class Permessi(SenzaRete):
@@ -204,16 +222,16 @@ class Permessi(SenzaRete):
 
     def test_refused(self):
         self.ag.ricevi({"t": "ciao", "cid": "c1", "nome": "?"})
-        self.ag.risposta({"tipo": "accesso", "ok": False, "cid": "c1"})
+        self.entra(False)
         self.assertEqual(self.usciti()[-1]["stato"], "rifiutato")
         self.ag.ricevi({"t": "esegui", "cid": "c1", "id": "1", "passo": "registri"})
         self.assertEqual((self.ag.fase, self.usciti(), self.ag._lavori.qsize()), ("attesa", [], 0))
 
     def test_yes_is_for_one_console(self):
         self.ag.ricevi({"t": "ciao", "cid": "c1", "nome": "Peppe"})
-        self.ag.risposta({"tipo": "accesso", "ok": True, "cid": "altro"})
+        self.entra(True, rid="altro")
         self.assertEqual(self.ag.fase, "attesa")
-        self.ag.risposta({"tipo": "accesso", "ok": True, "cid": "c1"})
+        self.entra(True)
         benvenuto = self.usciti()[-1]
         self.assertEqual((benvenuto["stato"], benvenuto["cid"]), ("collegato", "c1"))
         self.assertIn("hackmate", dict(benvenuto["passi"]))
@@ -227,11 +245,67 @@ class Permessi(SenzaRete):
         self.assertEqual(self.usciti()[-1]["livello"], "attesa")
         self.ag.ricevi({"t": "esegui", "cid": "c1", "id": "8", "passo": "riavvia"})      # una alla volta
         self.assertEqual((self.ag.richiesta["id"], self.usciti()[-1]["livello"]), ("7", "errore"))
-        self.ag.risposta({"tipo": "passo", "ok": False, "id": "7"})
+        self.risposta(False)
         self.assertEqual((self.ag.richiesta, self.usciti()[-1]["livello"]), ({}, "errore"))
         self.hs.write(self.ha.STRUMENTO, "HackMate\n")
         self.ag.ricevi({"t": "esegui", "cid": "c1", "id": "9", "passo": "vai-internet"})
         self.assertEqual((self.ag.richiesta, self.usciti()[-1]["livello"]), ({}, "errore"))
+
+    def chiedi(self, passo: str, id_: str = "1") -> dict:
+        self.ag.ricevi({"t": "esegui", "cid": "c1", "id": id_, "passo": passo})
+        return dict(self.ag.richiesta)
+
+    def test_the_number_of_a_request_is_never_the_console_s(self):
+        """Lo stesso id (o nessuno) due volte: due richieste diverse, e il sì di una non vale per l'altra."""
+        self.collega()
+        for id_ in ("7", ""):
+            prima = self.chiedi("vai-internet", id_)
+            si = self.risposta(True)
+            dopo = self.chiedi("comandi", id_)
+            self.assertNotEqual(prima["rid"], dopo["rid"])
+            self.assertGreaterEqual(len(dopo["rid"]), 32)
+            self.ag.risposta(dict(si, parola="ACCETTO"))
+            self.assertEqual((self.ag.comandi, self.ag.richiesta["passo"]), (False, "comandi"), "ignorata")
+            self.risposta(False)
+        self.ag.ricevi({"t": "ciao", "cid": "c2", "nome": "Uno"})
+        uno = dict(self.ag.ospite)
+        self.entra(False)
+        self.ag.ricevi({"t": "ciao", "cid": "c2", "nome": "Due"})
+        self.ag.risposta({"tipo": "accesso", "ok": True, "rid": uno["rid"], "impronta": self.ha.impronta(uno["rid"], "c2", "Uno")})
+        self.assertEqual((self.ag.cid, self.ag.ospite["nome"]), ("c1", "Due"))
+
+    def test_an_expired_request_cannot_be_accepted(self):
+        self.collega()
+        self.chiedi("vai-internet")
+        vecchia = dict(self.ag.richiesta)
+        self.ag.richiesta["scade"] = time.monotonic() - 1
+        self.usciti()
+        self.ag.risposta({"tipo": "passo", "ok": True, "rid": vecchia["rid"],
+                          "impronta": self.ha.impronta(vecchia["rid"], "vai-internet", "")})
+        self.assertEqual([(m["livello"], m["id"]) for m in self.usciti()], [("errore", "1")])
+        self.assertEqual(self.ag.richiesta, {})
+
+    def test_the_yes_is_for_what_was_on_the_screen(self):
+        """Un sì calcolato su un altro passo, su un altro testo o senza impronta è un no."""
+        self.collega()
+        for altro in ({"impronta": ""}, {"impronta": None}, {"ok": 1}, {"ok": "si"}):
+            self.chiedi("comandi")
+            self.risposta(True, **altro)
+            self.assertEqual((self.ag.comandi, self.ag.richiesta), (False, {}), altro)
+        rid = self.chiedi("comandi")["rid"]
+        self.risposta(True, impronta=self.ha.impronta(rid, "vai-internet", ""))
+        self.assertFalse(self.ag.comandi)
+
+    def test_the_word_is_checked_here_too(self):
+        self.collega()
+        for parola in (None, "", "accetto", "SI", True):
+            self.chiedi("comandi")
+            self.risposta(True, parola=parola)
+            self.assertFalse(self.ag.comandi, parola)
+        self.chiedi("comandi")
+        self.risposta(True, parola="ACCEPT")
+        self.assertTrue(self.ag.comandi)
+        self.ag.spegni_comandi("fine prova")
 
     def test_only_known_requests(self):
         self.collega()
@@ -268,7 +342,7 @@ class Permessi(SenzaRete):
         """La console riconosce le risposte da questi: sono UUID, che nel testo invece si tolgono."""
         cid, id_ = "0b3e08de-f150-4adf-856c-bd8cabec4b45", "1f3e08de-f150-4adf-856c-bd8cabec4b46"
         self.ag.ricevi({"t": "ciao", "cid": cid, "nome": "Peppe"})
-        self.ag.risposta({"tipo": "accesso", "ok": True, "cid": cid})
+        self.entra(True)
         self.assertEqual({m["cid"] for m in self.usciti()}, {cid})
         self.ag.ricevi({"t": "esegui", "cid": cid, "id": id_, "passo": "registri"})
         self.assertEqual(self.usciti()[-1]["id"], id_)
@@ -298,7 +372,7 @@ class ControlloCompleto(SenzaRete):
         self.collega()
         self.ag.ricevi({"t": "esegui", "cid": "c1", "id": "cc", "passo": "comandi"})
         self.assertFalse(self.ag.comandi)
-        self.ag.risposta({"tipo": "passo", "ok": True, "id": "cc"})
+        self.risposta(True)
         self.ha.mostra()
         self.assertTrue(self.ag.comandi)
         self.addCleanup(self.ag.spegni_comandi, "fine prova")
@@ -315,7 +389,7 @@ class ControlloCompleto(SenzaRete):
         self.ag.ricevi({"t": "prendi", "cid": "c1", "id": "f", "percorso": str(self.dir / "hml-guide.log")})
         self.assertIn("spento", self.aspetta("f")["testo"])
         self.ag.ricevi({"t": "esegui", "cid": "c1", "id": "cc", "passo": "comandi"})
-        self.ag.risposta({"tipo": "passo", "ok": False, "id": "cc"})
+        self.risposta(False)
         self.comando(f"echo x > '{prova.as_posix()}'", "k2")
         self.assertEqual(self.aspetta("k2")["livello"], "errore")
         self.assertFalse(prova.exists())
@@ -347,15 +421,24 @@ class ControlloCompleto(SenzaRete):
         testo = f"rm '{prova.as_posix()}'"
         self.comando(testo)
         self.assertEqual((self.ag.richiesta["passo"], self.ag.richiesta["testo"]), ("comando", testo))
-        self.ag.risposta({"tipo": "passo", "ok": False, "id": "k"})
+        self.risposta(False)
         self.assertTrue(prova.exists())
         self.comando(testo, "k2")
-        self.ag.risposta({"tipo": "passo", "ok": True, "id": "k2"})
+        self.risposta(True)
         self.assertEqual(self.aspetta("k2")["livello"], "ok")
         self.assertFalse(prova.exists())
         self.comando(testo, "k3")
         self.ag.spegni_comandi("prova")
         self.assertEqual(self.ag.richiesta, {})             # la domanda rimasta aperta non vale più
+
+    def test_the_yes_is_for_that_command(self):
+        self.accendi()
+        prova = self.dir / "resta"
+        prova.write_text("x")
+        self.comando(f"rm '{prova.as_posix()}'")
+        rid = self.ag.richiesta["rid"]
+        self.risposta(True, impronta=self.ha.impronta(rid, "comando", "rm /altro"))
+        self.assertEqual((self.aspetta("k")["livello"], self.ag.voci, prova.exists()), ("errore", [], True))
 
     def test_what_counts_as_dangerous(self):
         from hmlcomandi import pericoloso, testo_valido
@@ -372,7 +455,7 @@ class ControlloCompleto(SenzaRete):
         self.comando("echo x", cid="c2")
         self.assertEqual(self.ag.voci, [])
         self.ag.ricevi({"t": "esegui", "cid": "c1", "id": "p", "passo": "vai-internet"})
-        self.ag.risposta({"tipo": "passo", "ok": True, "id": "p"})
+        self.risposta(True)
         self.assertFalse(self.ag.comandi)                   # si apre un altro passo: il riquadro non c'è più
         for fine in (lambda: self.ag.risposta({"tipo": "comandi-fine"}), lambda: self.ag.ricevi({"t": "fine-comandi", "cid": "c1"}),
                      lambda: self.ag.ricevi({"t": "fine", "cid": "c1"})):
@@ -555,8 +638,9 @@ class Giro(Base):
         scade = time.time() + 5                                 # la guida lo legge da qui
         while json.loads(ha.STATO.read_text(encoding="utf-8"))["fase"] != "chiede" and time.time() < scade:
             time.sleep(0.1)
-        self.assertEqual(json.loads(ha.STATO.read_text(encoding="utf-8"))["ospite"], {"cid": "c1", "nome": "Peppe"})
-        ha.rispondi(tipo="accesso", ok=True, cid="c1")
+        ospite = json.loads(ha.STATO.read_text(encoding="utf-8"))["ospite"]
+        self.assertEqual((ospite["cid"], ospite["nome"]), ("c1", "Peppe"))
+        ha.rispondi(tipo="accesso", ok=True, rid=ospite["rid"], impronta=ha.impronta(ospite["rid"], "c1", "Peppe"))
         aspetta(lambda m: m.get("stato") == "collegato")
         manda(t="esegui", id="k", passo="kernel")
         self.assertEqual(aspetta(lambda m: m.get("livello") == "avviso" and m.get("id") == "k")["dettagli"],
@@ -565,7 +649,10 @@ class Giro(Base):
         self.assertIn("ZeroDivisionError", aspetta(lambda m: m.get("livello") == "errore" and m.get("id") == "d")["testo"])
         manda(t="esegui", id="p", passo="vai-internet")
         aspetta(lambda m: m.get("livello") == "attesa")
-        ha.rispondi(tipo="passo", ok=True, id="p")
+        scade = time.time() + 5
+        while not (richiesta := json.loads(ha.STATO.read_text(encoding="utf-8"))["richiesta"]) and time.time() < scade:
+            time.sleep(0.1)
+        ha.rispondi(tipo="passo", ok=True, rid=richiesta["rid"], impronta=ha.impronta(richiesta["rid"], "vai-internet", ""))
         aspetta(lambda m: m.get("livello") == "ok" and m.get("id") == "p")
         manda(t="scrivi", testo="prova la porta USB dietro")
         scade = time.time() + 5
