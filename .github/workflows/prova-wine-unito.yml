@@ -1,0 +1,222 @@
+name: prova-wine-unito
+
+# Un solo motore Wine 11.23 con Arrack, velocità, finestre di altri processi, correzioni per Office e DXMT, e tutte le loro prove.
+# Nessun file di Microsoft o di Apple. Il ponte con Steam serve solo alle prove e non si carica.
+on:
+  push:
+    branches: [prova/wine-unito]
+    paths: [".github/workflows/prova-wine-unito.yml", "tools/wine-unito/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: "prova-wine-unito-${{ contains(github.event.head_commit.message, 'macOS 27') }}"
+  cancel-in-progress: true
+
+env:
+  ARRACK_REV: cdfc9b1
+  CORRETTI_DA: "52180759041"      # arrack-wine-corretto e arrack-dxmt-corretto
+  VELOCE_DA: "52230743814"        # arrack-wine-veloce, il motore veloce da solo
+  GH_TOKEN: "${{ github.token }}"
+
+jobs:
+  costruisci:
+    if: "!contains(github.event.head_commit.message, 'macOS 27')"
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Arrack, Wine originale, DXMT, compilatore Windows e pezzi degli altri rami
+        run: |
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done
+          git -C arrack checkout -q "$ARRACK_REV"; (cd arrack && bin/fetch-components)
+          bash tools/wine-unito/prendi.sh altri
+          gh run download "$CORRETTI_DA" -R "$GITHUB_REPOSITORY" -n arrack-dxmt-corretto -D dxmt
+          brew list bison >/dev/null 2>&1 || brew install -q bison
+      - name: Il motore
+        run: bash tools/wine-unito/compila.sh arrack altri dxmt uscita
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: registri-compila, path: "arrack/deps-unito/build/*.log", retention-days: 7, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: wine-unito, path: uscita, retention-days: 60 }
+      - name: Programmi di prova
+        run: |
+          mkdir prove; M=$PWD/arrack/deps-unito/mingw/bin; F=altri/wine-finestre
+          for a in x86_64:64 i686:32; do
+            $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o prove/prove${a#*:}.exe altri/office-patch/prove.cpp -ld3d11 -ldxgi -ld2d1 -ldxguid -luuid -lole32 -lcrypt32 -luser32 -ladvapi32 -loleaut32
+            $M/${a%:*}-w64-mingw32-clang -O2 -Wall -o prove/due-${a%:*}.exe $F/due.c -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid
+          done
+          clang -fobjc-arc -O2 -Wno-deprecated-declarations -o prove/conta $F/conta.m -framework Foundation -framework CoreGraphics -framework ImageIO
+          clang -arch x86_64 -mmacosx-version-min=15.0 -O1 -dynamiclib -Wno-deprecated-declarations -framework OpenGL -o prove/opengl-processore.dylib $F/opengl-processore.c
+          tar czf prove.tgz prove
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-prove, path: prove.tgz, retention-days: 30 }
+
+  # Le stesse prove di prova-arrack.yml, più la scelta fra DXMT e il Direct3D di Wine.
+  giochi:
+    needs: costruisci
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wine-unito, path: unito }
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-prove }
+      - name: Motore e ponte con Steam (solo per le prove, non si carica)
+        run: |
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
+          mkdir -p arrack/build/patched; cp -R unito/motore/. arrack/build/patched/; chmod +x arrack/build/patched/bin/wineserver
+          cd arrack && make > make.log 2>&1 && bin/build-engine
+          bin/setup-bridge-deps && JOBS=$(sysctl -n hw.ncpu) bin/build-bridge || { tail -30 deps/*.log build/bridge-*.log; exit 1; }
+          bin/build-engine
+          make winsteam build/sync.exe build/bridge64.exe build/bridge32.exe build/fakesteam/steamclient.dylib build/setup.exe build/game64.exe build/game32.exe build/capture.dylib
+          M=engine/mingw/bin/x86_64-w64-mingw32-clang
+          $M -O2 -o build/displays.exe tests/displays.c -luser32 -lgdi32 -lwin32u || $M -O2 -o build/displays.exe tests/displays.c -luser32 -lgdi32
+          for f in $(cd build/patched && find . -type f); do cmp "build/patched/$f" "engine/run/$f"; done
+      - name: Prove di Arrack
+        run: |
+          bash tools/arrack/prove.sh arrack unito
+          { echo '```'; cat arrack/registri/unito/riepilogo.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          awk '!/RIUSCITA/{n++} END {exit n>0 || NR<11}' arrack/registri/unito/riepilogo.txt
+      - name: sync.exe trenta volte
+        run: |
+          cd arrack; export WINEPREFIX="$PWD/build/testpfx" WINEMSYNC=1 WINEDEBUG=-all; n=0
+          for i in $(seq 30); do engine/run/bin/wine build/sync.exe > s.log 2>&1 < /dev/null && ! grep -q FAIL s.log && n=$((n+1)) || tail -15 s.log; done
+          engine/run/bin/wineserver -k; echo "sync.exe riuscita $n volte su 30"; [ $n = 30 ]
+      - name: DXMT per i giochi, Direct3D di Wine per Office, stesso motore e stesso prefisso
+        if: always()
+        run: |
+          tar xzf prove.tgz; export WINEDEBUG=+loaddll WINEPREFIX="$PWD/arrack/build/testpfx" R="$PWD/arrack/engine/run"; e=0
+          entro() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          for b in 64 32; do
+            entro 60 "$R/bin/wine" prove/prove$b.exe 00-livello-direct3d > giochi-$b.txt 2>&1 < /dev/null || true; "$R/bin/wineserver" -k || true
+            entro 60 bash unito/office.sh "$R" "$WINEPREFIX" prove/prove$b.exe 00-livello-direct3d > office-$b.txt 2>&1 < /dev/null || true; "$R/bin/wineserver" -k || true
+            for m in giochi office; do echo "$m, $b bit: $(grep -aoiE '(winemetal|wined3d|d3d11|dxgi)\.dll' $m-$b.txt | tr 'A-Z' 'a-z' | sort -u | tr '\n' ' ')"; done
+            grep -aqi 'winemetal.dll' giochi-$b.txt && ! grep -aqi 'wined3d.dll' giochi-$b.txt || e=1
+            grep -aqi 'wined3d.dll' office-$b.txt && ! grep -aqi 'winemetal.dll' office-$b.txt || e=1
+          done; exit $e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-giochi, path: "arrack/registri/**/*.log\narrack/registri/**/*.txt", retention-days: 14, if-no-files-found: ignore }
+
+  office:
+    needs: costruisci
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wine-unito, path: unito }
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-prove }
+      - name: Motore con monta.sh, come lo monterà chi lo usa
+        run: |
+          bash tools/wine-unito/prendi.sh altri; tar xzf prove.tgz; mv prove uscita-prove
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
+          (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run motore; bash unito/monta.sh motore
+      - name: Prove della serie Office
+        run: |
+          export GRAFICA="$PWD/uscita-prove/opengl-processore.dylib" WINEDLLPATH_FIRST="$PWD/motore/lib/wine-wined3d"
+          bash altri/office-patch/prova.sh motore unito registri
+          bash altri/office-patch/confronta.sh registri unito unito > confronto.txt && e=0 || e=1
+          cat confronto.txt; { echo '```'; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-office, path: "registri/*.txt\nregistri/*.log", retention-days: 14, if-no-files-found: ignore }
+
+  linux:     # le librerie Windows del motore unito sullo stesso Wine per Linux, dove la grafica la fa il processore
+    needs: costruisci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wine-unito, path: unito }
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-prove }
+      - name: Wine 11.23 di WineHQ
+        run: |
+          sudo dpkg --add-architecture i386; sudo mkdir -pm755 /etc/apt/keyrings
+          curl -fsSL --retry 3 https://dl.winehq.org/wine-builds/winehq.key | sudo tee /etc/apt/keyrings/winehq-archive.key > /dev/null
+          sudo curl -fsSL --retry 3 -o /etc/apt/sources.list.d/winehq-noble.sources https://dl.winehq.org/wine-builds/ubuntu/dists/noble/winehq-noble.sources
+          sudo apt-get update -q; v=11.23~noble-1
+          sudo apt-get install -qy winehq-devel=$v wine-devel=$v wine-devel-amd64=$v wine-devel-i386:i386=$v \
+            libgl1-mesa-dri libgl1-mesa-dri:i386 libgl1:i386 libegl1:i386 libglx-mesa0:i386 libegl-mesa0:i386 xvfb mesa-utils osslsigncode > apt.log 2>&1 || { tail -40 apt.log; exit 1; }
+      - name: Prove della serie Office
+        run: |
+          bash tools/wine-unito/prendi.sh altri; tar xzf prove.tgz
+          mkdir -p pezzi/lib/wine pezzi/wined3d/lib/wine
+          for c in x86_64 i386; do cp -R unito/motore/lib/wine/$c-windows pezzi/lib/wine/; rm -f pezzi/lib/wine/$c-windows/{winemetal,d3d11,d3d10core,dxgi}.dll; cp -R unito/motore/lib/wine-wined3d/$c-windows pezzi/wined3d/lib/wine/; done
+          xvfb-run -a -s '-screen 0 1280x1024x24' bash altri/office-patch/prova-linux.sh pezzi prove registri
+          bash altri/office-patch/confronta.sh registri "prima dopo prima-gl41 dopo-gl41" "dopo dopo-gl41" > confronto.txt && e=0 || e=1
+          cat confronto.txt; { echo '```'; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-linux, path: "registri/*.txt\nregistri/*.log", retention-days: 14, if-no-files-found: ignore }
+
+  finestre:
+    needs: costruisci
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wine-unito, path: unito-pezzi }
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-prove }
+      - name: Motore unito e motore veloce da solo
+        run: |
+          bash tools/wine-unito/prendi.sh altri; tar xzf prove.tgz; mkdir registri
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
+          (cd arrack && bin/fetch-components && mkdir -p engine/wine && tar xf downloads/wine-devel-*.tar.xz -C engine/wine)
+          gh run download "$VELOCE_DA" -R "$GITHUB_REPOSITORY" -n arrack-wine-veloce -D veloce-pezzi
+          bash altri/wine-finestre/motore.sh arrack "$PWD/veloce" veloce-pezzi; bash altri/wine-finestre/motore.sh arrack "$PWD/unito" unito-pezzi/motore
+      - name: Punti visti da fuori, 64 bit
+        run: |
+          export WINEDLLPATH_FIRST="$PWD/unito/lib/wine-wined3d"
+          bash altri/wine-finestre/prova.sh "$PWD/unito" prove registri/unito x86_64 gdi gdi-bitblt gdi-adotta gdi-nipote gdi-top gl gl-adotta gl-nipote d3d9 d3d11 d3d11-nipote d3d11-top
+      - name: Punti visti da fuori, 32 bit
+        run: |
+          export WINEDLLPATH_FIRST="$PWD/unito/lib/wine-wined3d"
+          bash altri/wine-finestre/prova.sh "$PWD/unito" prove registri/unito i686 gdi-bitblt d3d9 d3d11
+      - name: Velocità delle finestre normali, a turno con il motore veloce da solo
+        run: bash tools/wine-unito/finestre-velocita.sh 10 "$PWD/prove" veloce="$PWD/veloce" unito="$PWD/unito" | tee registri/velocita.txt
+      - name: Riepilogo
+        if: always()
+        run: |
+          cat registri/unito/*-riepilogo.txt | awk '/^CONTA/{g+=$3; s+=$5} /bloccata$/{b++} END {print "finestre: giuste " g+0 ", sbagliate " s+0 ", bloccate " b+0; exit !(g>=118 && s+0==0 && b+0==0)}' > esito.txt && e=0 || e=1
+          cat esito.txt; { echo '```'; cat esito.txt registri/velocita.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; ! find registri -name '*.png' | grep .; exit $e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-finestre, path: registri, retention-days: 14, if-no-files-found: ignore }
+
+  misure:
+    needs: costruisci
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: { computer: [1, 2] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wine-unito, path: unito }
+      - name: Motori e cartella Windows pronta
+        run: |
+          mkdir motori; mv unito/motore motori/unito
+          gh run download "$CORRETTI_DA" -R "$GITHUB_REPOSITORY" -n arrack-wine-corretto -D motori/arrack
+          gh run download "$VELOCE_DA" -R "$GITHUB_REPOSITORY" -n arrack-wine-veloce -D motori/veloce
+          PRONTI=arrack bash tools/arrack-velocita/prepara.sh motori
+      - name: Misure
+        run: |
+          cd arrack; mkdir -p dati; m=(); for d in arrack veloce unito; do m+=("$d=$PWD/banco/$d"); done
+          python3 ../tools/arrack-velocita/banco.py misura "$PWD/dati" "${m[@]}" --exe "$PWD/misure.exe" --prefisso "$PWD/pronto-arrack" --giri 11 > computer-${{ matrix.computer }}.json
+          python3 ../tools/arrack-velocita/banco.py tabella computer-${{ matrix.computer }}.json --base veloce --tutte
+          bash ../tools/arrack-velocita/nuovo.sh 4 veloce="$PWD/banco/veloce" unito="$PWD/banco/unito"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "misure-${{ matrix.computer }}", path: "arrack/computer-*.json", retention-days: 30, if-no-files-found: ignore }

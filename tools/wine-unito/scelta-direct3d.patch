@@ -1,0 +1,26 @@
+Titolo:  scelta-direct3d
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Licenza: LGPL-2.1 o successiva (come Wine)
+Che cosa fa:
+  La variabile WINEDLLPATH_FIRST dice a Wine in quale cartella cercare le proprie librerie prima che nella sua. Così lo stesso motore
+  usa DXMT per i giochi e il Direct3D di Wine (lib/wine-wined3d) per Office. Senza la variabile non cambia niente.
+
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -295,13 +295,15 @@
+ static void set_dll_path(void)
+ {
+     char *p, *path = getenv( "WINEDLLPATH" );
++    char *first = getenv( "WINEDLLPATH_FIRST" ); /* a directory searched even before our own */
+     int i, count = 0;
+ 
+     if (path) for (p = path, count = 1; *p; p++) if (*p == ':') count++;
+ 
+-    dll_paths = malloc( (count + 2) * sizeof(*dll_paths) );
++    dll_paths = malloc( (count + 3) * sizeof(*dll_paths) );
+     count = 0;
+ 
++    if (first && first[0] == '/') dll_paths[count++] = strdup( first );
+     if (!build_dir) dll_paths[count++] = dll_dir;
+ 
+     if (path)

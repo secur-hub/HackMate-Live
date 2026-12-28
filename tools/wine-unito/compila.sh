@@ -1,0 +1,94 @@
+#!/bin/bash
+# Un solo motore Wine 11.23: Arrack, velocità, finestre di altri processi, Office. Compila solo i pezzi che cambiano e li
+# mette sopra il Wine di Gcenx; accanto mette DXMT (giochi) e il Direct3D di Wine (Office).
+#   compila.sh CARTELLA_ARRACK PEZZI_ALTRI DXMT_CORRETTO USCITA      (Mac Intel; prima serve bin/fetch-components)
+set -euo pipefail
+qui=$(cd "$(dirname "$0")" && pwd); arrack=$(cd "$1" && pwd); altri=$(cd "$2" && pwd); dxmt=$(cd "$3" && pwd); mkdir -p "$4"; uscita=$(cd "$4" && pwd)
+W="$arrack/deps-unito"; mkdir -p "$W"/{lib,inc,mingw,originale}; cd "$W"
+prendi() { local f=${2##*/}; [ -f "$f" ] || { curl -fsSL --retry 3 -o "$f.part" "$2"; mv "$f.part" "$f"; }; echo "$1  $f" | shasum -a 256 -c -; }
+prendi b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz
+prendi 0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289 https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz
+curl -fsSL --retry 3 --create-dirs -o inc/sys/inotify.h \
+  https://raw.githubusercontent.com/libinotify-kqueue/libinotify-kqueue/0de168e0a9363f6f261e59f93b9f976b57d4fab6/sys/inotify.h
+tar xf "$arrack"/downloads/llvm-mingw-*.tar.xz -C mingw --strip-components=1 & a=$!
+tar xf "$arrack"/downloads/wine-devel-*.tar.xz -C originale & b=$!
+tar xf wine-11.23.tar.xz & c=$!
+tar xf freetype-2.13.3.tar.xz & d=$!
+wait $a; wait $b; wait $c; wait $d
+O="$W/originale/Wine Devel.app/Contents/Resources/wine"
+for l in freetype.6 inotify.0; do ln -sf "$O/lib/lib$l.dylib" "lib/lib${l%.*}.dylib"; done
+
+echo "== correzioni, in quest'ordine"
+mkdir -p "$uscita/patches"; n=0; cambiati=""
+for p in "$arrack"/patches/wine-11.23-{darwin-msync,display-lock}.patch "$qui/../arrack-velocita/veloce.patch" "$altri/wine-finestre/wine-11.23-foreign-windows.patch" \
+         "$altri"/office-patch/patches/*.patch "$qui/scelta-direct3d.patch"; do
+    patch -s -d wine-11.23 -p1 --forward < "$p" || { echo "::error::$(basename "$p") non si applica"; exit 1; }
+    n=$((n+1)); cp "$p" "$uscita/patches/$(printf %02d $n)-$(basename "$p")"
+    cambiati+=" $(sed -n 's#^+++ b/dlls/\([^/]*\)/.*#\1#p' "$p" | sort -u | tr '\n' ' ')"
+done
+echo "$n correzioni"; [ -z "$(find wine-11.23 -name '*.rej')" ]
+
+UNIX="dlls/ntdll/ntdll.so dlls/win32u/win32u.so dlls/dnsapi/dnsapi.so server/wineserver"
+# Le librerie Windows toccate dalle correzioni; le msvcr hanno lo stesso sorgente di msvcrt, quindi la stessa correzione.
+LIB="d2d1 user32 combase kernel32 sppc kernelbase crypt32 ieframe wininet winhttp virtdisk appxdeploymentclient uiautomationcore colorcnv evr mf msi ole32 webservices
+ mfsensorgroup wintrust twinapi.appcore kerberos taskschd schedsvc ncrypt ntdll msvcrt ucrtbase xmllite msxml3 ntoskrnl.exe msvcr80 msvcr90 msvcr100 msvcr110 msvcr120
+ crtdll msvcr70 msvcr71 msvcrtd services.exe"
+OFFICE="d3d11 d3d10core dxgi wined3d"
+for d in $cambiati; do case " $(echo $LIB $OFFICE) win32u dnsapi " in *" $d "*) ;; *) echo "::error::$d cambia ma non si compila"; exit 1;; esac; done
+arch() { case $1 in services.exe) echo x86_64;; crtdll|msvcr7*|msvcrtd) echo i386;; *) echo x86_64 i386;; esac; }
+nome() { case $1 in *.exe) echo "$1";; *) echo "$1.dll";; esac; }
+dove() { case $1 in services.exe) echo "programs/services/$2-windows/$1";; *) echo "dlls/$1/$2-windows/$(nome "$1")";; esac; }
+b=(); for l in $LIB $OFFICE; do for c in $(arch $l); do b+=("$(dove $l $c)"); done; done
+
+export PATH="$(brew --prefix bison)/bin:$PATH:$W/mingw/bin"
+mkdir -p build; cd build
+VELOCE="-DV_SEGNALI -DV_PAUSA=4000 -DV_ATTESA=20000 -DV_UNO -DV_ABB -DV_CORSIA -DV_SLEEP -DV_NOME -DV_FONT"
+FREETYPE_CFLAGS="-I$W/freetype-2.13.3/include" FREETYPE_LIBS="-L$W/lib -lfreetype" \
+INOTIFY_CFLAGS="-I$W/inc" INOTIFY_LIBS="-L$W/lib -linotify" CROSSCFLAGS='-O2' \
+ac_cv_lib_soname_freetype=libfreetype.6.dylib ac_cv_lib_soname_vulkan=libvulkan.1.dylib \
+../wine-11.23/configure --enable-archs=i386,x86_64 --host=x86_64-apple-darwin --disable-tests --without-x \
+    --without-gstreamer --without-gnutls --without-sdl --without-krb5 --without-gssapi --enable-kerberos \
+    CC='/usr/bin/clang -arch x86_64 -mmacosx-version-min=15.0' CXX='/usr/bin/clang++ -arch x86_64 -mmacosx-version-min=15.0' \
+    > configure.log 2>&1 || { tail -40 configure.log; exit 1; }
+make -k -j"$(sysctl -n hw.ncpu)" CFLAGS="-g -O2 $VELOCE" $UNIX "${b[@]}" > make.log 2>&1 \
+    || { grep -E '(error|Error [0-9]+|ndefined)( |:|$)' make.log | grep -v -- ' -c -o ' | head -60; tail -20 make.log; exit 1; }
+grep 'warning:' make.log | sort -u | head -20 || true
+
+m="$uscita/motore"; u="$m/lib/wine/x86_64-unix"; mkdir -p "$u" "$m/bin"; cp $UNIX "$u/"; mv "$u/wineserver" "$m/bin/"
+for f in ntdll win32u; do install_name_tool -add_rpath @loader_path/../../ "$u/$f.so"; done
+install_name_tool -add_rpath @loader_path/../lib "$m/bin/wineserver"
+install_name_tool -change "$(otool -L "$m/bin/wineserver" | awk '/libinotify/{print $1}')" @rpath/libinotify.0.dylib "$m/bin/wineserver"
+for f in "$u"/*.so "$m/bin/wineserver"; do strip -x "$f"; codesign -s - -f "$f" 2>/dev/null; done
+strings - "$u/ntdll.so" > "$W/s.txt"; grep -q WINEDLLPATH_FIRST "$W/s.txt"; strings - "$u/win32u.so" > "$W/s.txt"; grep -q __wine_foreign "$W/s.txt"; grep -q macfonts.dat "$W/s.txt"
+
+echo "== confronto con l'originale: funzioni offerte"
+male=0; nomi() { "$W/mingw/bin/llvm-readobj" --coff-exports "$1" | awk '/^ *Name:/{print $2}' | sort -u; }
+for f in ntdll win32u dnsapi; do
+    x=$(comm -23 <(nm -gU "$O/lib/wine/x86_64-unix/$f.so" | awk '{print $NF}' | sort -u) <(nm -gU "$u/$f.so" | awk '{print $NF}' | sort -u) | tr '\n' ' ')
+    echo "$f.so mancano: ${x:-nessuna}"; [ -z "$x" ] || male=1
+done
+for l in $LIB $OFFICE; do for c in $(arch $l); do
+    case " $OFFICE " in *" $l "*) d="$m/lib/wine-wined3d/$c-windows";; *) d="$m/lib/wine/$c-windows";; esac
+    mkdir -p "$d"; n="$d/$(nome $l)"; v="$O/lib/wine/$c-windows/$(nome $l)"; cp "$(dove $l $c)" "$n"; nomi "$n" > "$W/n.txt"
+    if [ -f "$v" ]; then nomi "$v" > "$W/v.txt"; else : > "$W/v.txt"; case $l in mfsensorgroup|kerberos) ;; *) echo "nell'originale non c'è $l $c"; male=1;; esac; fi
+    x=$(comm -23 "$W/v.txt" "$W/n.txt" | tr '\n' ' '); [ -z "$x" ] || male=1
+    printf '%-7s %-22s %5s funzioni, mancano: %s, nuove: %s\n' $c $l "$(wc -l < "$W/n.txt" | tr -d ' ')" "${x:-nessuna}" "$(comm -13 "$W/v.txt" "$W/n.txt" | wc -l | tr -d ' ')"
+done; done
+[ $male = 0 ]
+
+echo "== DXMT 0.81 con la correzione, per i giochi"
+mkdir -p "$W/dxmt"; tar xf "$arrack"/downloads/dxmt-*.tar.gz -C "$W/dxmt" --strip-components=1
+for d in x86_64-windows i386-windows x86_64-unix; do cp "$W/dxmt/$d"/* "$m/lib/wine/$d/"; done
+cp -R "$dxmt/lib" "$m/"
+# Ogni libreria Windows deve portare la firma che Wine mette alle proprie: niente file di altri, qualunque nome abbiano.
+find "$m" -type f \( -name '*.dll' -o -name '*.exe' \) | while read -r l; do
+    [ "$(dd if="$l" bs=1 skip=64 count=16 2>/dev/null)" = 'Wine builtin DLL' ] || { echo "::error::$l non viene da Wine o DXMT"; exit 1; }
+done
+if find "$m" | grep -iE 'steam|msvcp|vcruntime'; then exit 1; fi
+
+mkdir -p "$uscita/licenze"; cp "$altri"/office-patch/licenze/* "$uscita/licenze/"
+cp "$arrack/LICENSE" "$uscita/licenze/GPL-3.0-arrack.txt"; cp "$arrack/LICENSES/LGPL-2.1.txt" "$uscita/licenze/LGPL-2.1.txt"; cp "$W/wine-11.23/LICENSE" "$uscita/licenze/LGPL-2.1-wine.txt"
+curl -fsSL --retry 3 -o "$uscita/licenze/LICENZA-dxmt.txt" https://raw.githubusercontent.com/3Shain/dxmt/v0.81/LICENSE
+cp "$qui"/{monta.sh,office.sh,LEGGIMI.txt} "$altri/office-patch/office.reg" "$uscita/"
+python3 "$qui/elenco.py" "$uscita/patches" > "$uscita/PATCH.txt"; wc -l "$uscita/PATCH.txt"
+(cd "$uscita" && find motore -type f | sort | xargs shasum -a 256 > SHA256.txt); du -sh "$uscita"
