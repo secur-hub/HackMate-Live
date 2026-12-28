@@ -17,6 +17,10 @@ for n in 1 2 3 4 5 6; do
   done; sleep 10
 done
 [ -n "$D" ] || { d "ERRORE: il disco con Office non si vede"; d CHIUSO; exit 1; }
+# Il sistema occupa quasi tutti i suoi 33 GB: prima si allarga fino in fondo al disco (è un disco del simulatore)
+F=$(diskutil info / | sed -n 's/^ *APFS Physical Store: *//p' | head -1)
+d "allargo $F"; diskutil apfs resizeContainer "$F" 0 2>&1 | tail -4 | p; df -g / | tail -1 | p
+L=$(df -g / | awk 'END{print $4}'); [ "${L:-0}" -ge 20 ] || { d "ERRORE: liberi solo $L GB"; diskutil list | p; d CHIUSO; exit 1; }
 mkdir -p "$W/sorgente"; t0=$(date +%s)
 dd if="$D" bs=$M skip=2 count=$(((A + M - 1) / M)) 2>/dev/null | tar xzf - -C "$W" 2>&1 | tail -3 | p
 dd if="$D" bs=$M skip=2048 count=$(((B + M - 1) / M)) 2>/dev/null | tar xf - -C "$W/sorgente" 2>&1 | tail -3 | p

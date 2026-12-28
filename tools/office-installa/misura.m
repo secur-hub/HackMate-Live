@@ -1,0 +1,22 @@
+// La finestra è davvero disegnata? misura IMMAGINE LARGHEZZA_SCHERMO NOME X Y W H: solo numeri e parole corte, mai immagini.
+//   clang -fobjc-arc -framework Foundation -framework ImageIO -framework CoreGraphics -framework Vision -o misura misura.m
+#import <Foundation/Foundation.h>
+#import <ImageIO/ImageIO.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <Vision/Vision.h>
+int main(int c, char **v) { @autoreleasepool {
+    if (c < 8) return 2;
+    CGImageSourceRef s = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:@(v[1])], NULL);
+    CGImageRef i = s ? CGImageSourceCreateImageAtIndex(s, 0, NULL) : NULL; if (!i) { puts("misura: nessuna immagine"); return 1; }
+    double k = (double)CGImageGetWidth(i) / atof(v[2]);
+    CGRect r = CGRectIntegral(CGRectIntersection(CGRectMake(atof(v[4]) * k, atof(v[5]) * k, atof(v[6]) * k, atof(v[7]) * k), CGRectMake(0, 0, CGImageGetWidth(i), CGImageGetHeight(i))));
+    CGImageRef p = CGRectIsEmpty(r) ? NULL : CGImageCreateWithImageInRect(i, r); if (!p) { puts("misura: finestra fuori dallo schermo"); return 1; }
+    size_t w = CGImageGetWidth(p), h = CGImageGetHeight(p); uint32_t *b = calloc(w * h, 4), *n = calloc(1 << 24, 4);
+    CGColorSpaceRef q = CGColorSpaceCreateDeviceRGB();
+    CGContextRef x = CGBitmapContextCreate(b, w, h, 8, w * 4, q, kCGImageAlphaNoneSkipLast); CGContextDrawImage(x, CGRectMake(0, 0, w, h), p);
+    size_t colori = 0, piu = 0; for (size_t j = 0; j < w * h; j++) { uint32_t *z = &n[b[j] & 0xffffff]; if (!(*z)++) colori++; if (*z > piu) piu = *z; }
+    printf("misura %s: %zux%zu, colori %zu, punti diversi dal colore piu comune %.1f%%\n", v[3], w, h, colori, 100.0 * (w * h - piu) / (w * h));
+    VNRecognizeTextRequest *t = [VNRecognizeTextRequest new]; t.recognitionLanguages = @[@"it-IT", @"en-US"]; NSError *e;
+    [[[VNImageRequestHandler alloc] initWithCGImage:p options:@{}] performRequests:@[t] error:&e]; if (e) printf("  lettura: %s\n", e.localizedDescription.UTF8String);
+    int m = 0; for (VNRecognizedTextObservation *o in t.results) { NSString *l = [o topCandidates:1].firstObject.string; if (l.length && l.length <= 48 && m++ < 45) printf("  [%s]", l.UTF8String); }
+    printf("\n  righe di testo lette: %lu\n", (unsigned long)t.results.count); return 0; } }

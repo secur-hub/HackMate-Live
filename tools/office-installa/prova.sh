@@ -29,9 +29,19 @@ passo() {
   wait $pid; rc=$?; echo "PASSO $n: uscita $rc, $(( $(date +%s) - s0 )) s"; return $rc
 }
 entro() { local t=$1 p j=0; shift; "$@" & p=$!; while kill -0 $p 2>/dev/null && [ $j -lt "$t" ]; do sleep 1; j=$((j + 1)); done; kill -9 $p 2>/dev/null; wait $p 2>/dev/null; }
-finestre() { entro 40 wine "$W/finestre.exe" > "$R/finestre.log" 2>/dev/null; tr -d '\r' < "$R/finestre.log" | head -45; }
+finestre() { entro 40 wine "$W/finestre.exe" > "$R/finestre.log" 2>/dev/null; tr -d '\r' < "$R/finestre.log" > "$R/finestre.txt"; head -45 "$R/finestre.txt"; }
 # Dove sono fermi i programmi di Office: libreria e punto di ogni filo (winedbg elenca tutti i programmi, si tengono quelli)
 tracce() { [ -z "${SENZA_PYTHON:-}" ] || return 0; WINEDEBUG=-all entro 150 wine winedbg --command 'bt all' > "$R/bt" 2>/dev/null; echo "-- fili fermi"; riassunto fili "$R/bt"; }
+# Le finestre sono disegnate davvero? Una foto dello schermo letta qui e cancellata subito: escono solo numeri e parole corte.
+# In macOS 27 la foto la fa il simulatore, da fuori, quando legge «MISURA».
+misura() {
+  if [ -n "${SENZA_PYTHON:-}" ]; then echo "MISURA $1"; sleep 45; return; fi
+  local l s f="$R/schermo.png"; s=$(sed -nE 's/^finestre di Windows: .*schermo ([0-9]+)$/\1/p' "$R/finestre.txt")
+  screencapture -x "$f" 2>&1 | head -2; [ -s "$f" ] || { echo "misura: foto dello schermo non riuscita"; return; }
+  grep -E '^  [A-Z]+\.EXE \[(OpusApp|XLMAIN|PPTFrameClass|NUIDialog)\]' "$R/finestre.txt" | while read -r l; do
+    entro 60 "$W/misura" "$f" "$s" $(echo "$l" | sed -nE 's/^([A-Z]+)\.EXE \[([A-Za-z]+)\].* ([0-9]+)x([0-9]+) @(-?[0-9]+),(-?[0-9]+)$/\1-\2 \5 \6 \3 \4/p'); done
+  rm -f "$f"
+}
 sicurezza() { entro 40 wine net start SamSs > /dev/null 2>&1; }
 echo "== Windows: $WIN"; sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string hw.ncpu | tr '\n' ' '; df -h . | tail -1
 cp -cR "$W/run/template" "$WINEPREFIX"
@@ -94,7 +104,7 @@ TRACCIATO=
 apri() { # nome programma [documento]
   local n=$1 e=$2 s; shift 2; echo "== avvio $n"
   wine "C:\\Program Files\\Microsoft Office\\root\\Office16\\$e.EXE" "$@" > "$R/$n.log" 2>&1 < /dev/null & local pid=$!
-  for s in 20 25 45; do sleep $s; echo "-- dopo altri $s s: $(kill -0 $pid 2>/dev/null && echo acceso || echo chiuso)"; finestre; done
+  for s in 20 25 45; do sleep $s; echo "-- dopo altri $s s: $(kill -0 $pid 2>/dev/null && echo acceso || echo chiuso)"; finestre; done; misura "$n"
   processi | grep -i -E 'office16|clicktorun' | cut -c1-120
   if kill -0 $pid 2>/dev/null; then echo "AVVIO $n: acceso dopo 90 s"; [ -n "$TRACCIATO" ] || { TRACCIATO=1; tracce; } else wait $pid; echo "AVVIO $n: chiuso, uscita $?"; fi
   riassunto wine "$R/$n.log" 35; pkill -9 -f "$e.EXE"; sleep 3
