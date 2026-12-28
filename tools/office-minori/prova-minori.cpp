@@ -260,14 +260,8 @@ static void foto(int volte) {
     double prima = tutte[0], peggio = 0; for (size_t i = 1; i < tutte.size(); ++i) peggio = max(peggio, tutte[i]); std::sort(tutte.begin(), tutte.end());
     esito("foto", ok, "%d volte: la prima %.0f ms, in mezzo %.0f, la peggiore delle altre %.0f", volte, prima, tutte[tutte.size() / 2], peggio);
 }
-// Quanto costa sapere se c'è una rete: il servizio usa la prima strada, la seconda guarda anche percorsi e nomi.
-static void costo_rete() {
-    LARGE_INTEGER f, a, b, c; MIB_UNICASTIPADDRESS_TABLE *t = NULL; ULONG n = 65536; vector<BYTE> v(n); QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a);
-    DWORD e = GetUnicastIpAddressTable(AF_UNSPEC, &t), q = e ? 0 : t->NumEntries; if (!e) FreeMibTable(t); QueryPerformanceCounter(&b);
-    DWORD e2 = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_SKIP_FRIENDLY_NAME, NULL, (IP_ADAPTER_ADDRESSES *)v.data(), &n); QueryPerformanceCounter(&c);
-    double m = (b.QuadPart - a.QuadPart) * 1e3 / f.QuadPart; esito("costo-della-rete", !e && q && m < 1000, "%.0f ms per %lu indirizzi; l'altra strada %.0f ms (%lu)", m, q, (c.QuadPart - b.QuadPart) * 1e3 / f.QuadPart, e2);
-}
-// Una strada sola in un processo nuovo, compreso il caricamento: 1 è quella del servizio, 2 quella di prima.
+// Una strada sola in un processo nuovo, compreso il caricamento, che su certi Mac è quello che costa: 1 è quella del servizio, 2 quella di prima.
+// Per questo il programma non si collega a iphlpapi: le attività che lancia sembrerebbero partire tardi.
 static void costo(int quale) {
     double t = ms(); HMODULE m = LoadLibraryW(L"iphlpapi.dll"); auto leggera = (decltype(&GetUnicastIpAddressTable))GetProcAddress(m, "GetUnicastIpAddressTable"); auto libera = (decltype(&FreeMibTable))GetProcAddress(m, "FreeMibTable");
     auto pesante = (decltype(&GetAdaptersAddresses))GetProcAddress(m, "GetAdaptersAddresses"); double carica = ms() - t, c[3]; DWORD e = 0;
@@ -276,7 +270,6 @@ static void costo(int quale) {
     printf("   %-24s carica %.0f ms, poi %.1f %.1f %.1f ms, errore %lu\n", quale == 1 ? "GetUnicastIpAddressTable" : "GetAdaptersAddresses", carica, c[0], c[1], c[2], e);
 }
 static int altre() {
-    costo_rete();
     CoCreateInstance(CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory, (void **)&wic);
     vector<BYTE> a, u; vector<BYTE> righe(64 * 64 * 4);     // colonne bianche e nere di un punto
     for (int i = 0; i < 64 * 64; ++i) for (int c = 0; c < 4; ++c) righe[i * 4 + c] = c == 3 ? 255 : (i & 1) ? 255 : 0;

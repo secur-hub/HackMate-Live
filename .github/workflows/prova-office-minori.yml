@@ -44,7 +44,7 @@ jobs:
         run: |
           bash tools/office-minori/compila.sh arrack/patches mingw lavoro nuovi & a=$!
           for x in x86_64:64 i686:32; do mingw/bin/${x%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o programmi/prova-minori${x#*:}.exe tools/office-minori/prova-minori.cpp \
-            -lole32 -loleaut32 -luuid -lwindowscodecs -lxmllite -lwinhttp -lshlwapi -ladvapi32 -luser32 -lshell32 -liphlpapi || e=1; done
+            -lole32 -loleaut32 -luuid -lwindowscodecs -lxmllite -lwinhttp -lshlwapi -ladvapi32 -luser32 -lshell32 || e=1; done
           for x in x86_64:64 i686:32; do mingw/bin/${x%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o programmi/prova-stampa${x#*:}.exe tools/office-minori/prova-stampa.cpp \
             -lwinspool -lcomdlg32 -lgdi32 -luser32 -lshell32 -ladvapi32 || e=1; done
           wait $a; [ -z "${e:-}" ]; cp -r pezzi pezzi-nuovi; cp nuovi/lib/wine/x86_64-windows/* pezzi-nuovi/lib/wine/x86_64-windows/; cp nuovi/lib/wine/i386-windows/* pezzi-nuovi/lib/wine/i386-windows/

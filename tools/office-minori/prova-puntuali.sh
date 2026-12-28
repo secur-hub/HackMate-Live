@@ -16,6 +16,6 @@ for prova; do
     # Quanto passa fra una partenza e l'altra nello stesso giro del servizio: chi si ferma ritarda quelle dopo.
     tr -d '\r' < "$reg/$nome.log" | awk -F: '/triggers_thread next in/ { n = 0 } /start_action .*: starting/ { t = $1 + 0; split($0, q, "\""); if (n++) { d = t - prima; tot = t - inizio } else { d = tot = 0; inizio = t } prima = t
         printf "   parte %-34s %7.3f s dopo la precedente, %7.3f dalla prima del giro\n", q[2], d, tot; if (d > peggio) { peggio = d; chi = q[2] } }
-        END { printf "%s passo-piu-lungo            %.3f s, %s\n", peggio < 1.5 ? "ok" : "NO", peggio, chi; exit !(peggio < 1.5) }' || e=1
+        END { printf "%s passo-piu-lungo            %.3f s, %s\n", (peggio < 1.5) ? "ok" : "NO", peggio, chi; exit !(peggio < 1.5) }' || e=1
 done
 metti "$senza" || e=1; echo "== esito: $([ $e = 0 ] && echo tutto bene || echo da guardare)"; exit $e

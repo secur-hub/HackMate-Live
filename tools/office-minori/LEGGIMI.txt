@@ -6,6 +6,7 @@ e, per la 70, localspl.dll winspool.drv wineps.drv (solo la parte Windows: i .so
   compila.sh          compila solo queste librerie, Linux o Mac
   prova-minori.*      le prove; il programma si rifiuta di girare fuori da Wine, perché chiama funzioni private delle licenze
   prova-stampa.*      le prove della stampante di riserva, senza e con una coda di CUPS (serve sudo); guarda.py guarda le pagine
+  prova-puntuali.sh   le attività partono in orario? schedsvc senza e con la 66 sullo stesso motore; usa la cartella senza-66 di compila.sh
   patches/            ogni patch dice in testa che cosa fa e che cosa non fa
 
 Che cosa cambia nell'uso: Office registra le sue attività (aggiornamenti, manutenzione) e ora partono davvero, 30 secondi dopo l'avvio
@@ -13,7 +14,9 @@ di Wine quelle dell'accesso, 60 quelle perse. In Wine un accesso è ogni avvio d
 Finché un'attività lavora, Wine resta acceso.
 
 Le patch 60-64 sono definitive; dalla 65 in su sono aggiunte che si possono mettere o no, in ordine:
-  65 orari mensili delle attività    66 attività che vogliono la rete    70 stampante «PDF (Wine)» quando non ce n'è nessuna
+  65 orari mensili delle attività    70 stampante «PDF (Wine)» quando non ce n'è nessuna
+  66 attività che vogliono la rete: FUORI, su macOS 15 ferma il servizio 5 secondi; il motivo è in testa alla patch.
+     compila.sh la mette ancora, per il confronto: la schedsvc da usare è quella in senza-66.
 Attività che ancora non partono da sole: quelle a un evento (EventTrigger: grande, in Wine non c'è un registro degli eventi da ascoltare),
 quando il computer è fermo (IdleTrigger e RunOnlyIfIdle: media) e quelle con azioni COM (media).
 
@@ -27,6 +30,10 @@ Avvisi di Office vero, giro 52296219215 su macOS 15 (volte nel registro):
      18  BitmapScaler modo cubico              patch 64 (giro 52268855263)
       0  Kerberos, Negotiate                   Office non li ha mai chiesti: niente da fare
       0  SLp*                                  mai chiamate in questi giri: la patch 61 è una precauzione
+
+Da correggere, visto nel giro 52348935965 su un Mac di GitHub: ogni programma che carica iphlpapi.dll, e quindi dnsapi.dll, parte 5 secondi
+più tardi. Che siano dnsapi e il nome del computer si legge nel codice, non è misurato da solo. Correzione piccola, solo parte Windows:
+in dlls/dnsapi chiamare init_hostinfo() alla prima domanda sul nome del computer e non in DllMain. Non fatta.
 
 Lasciati com'erano (grandezza del lavoro a occhio, non misurata):
     180  AddPackageOptions, StagePackageOptions    media; servono a pacchetti Store che qui non ci sono

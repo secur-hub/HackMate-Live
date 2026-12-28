@@ -7,6 +7,12 @@ Per:     Wine 11.23 con le due correzioni di Arrack, la serie per Office 01-47 e
 Che cosa fa:
   Un'attività che vuole la rete (RunOnlyIfNetworkAvailable) non parte se non c'è. Se ha StartWhenAvailable si riprova ogni dieci minuti,
   altrimenti conta come persa, come a batteria. Rete vuol dire avere un indirizzo vero; nel dubbio si parte.
+FUORI DAL MOTORE, da non usare così com'è:
+  Su macOS 15 il servizio si ferma 5 secondi la prima volta che carica iphlpapi.dll, e le attività di quel momento partono tutte tardi
+  (giro 52348935965: 5,08 e 5,11 s con questa patch, 0,24 s al massimo senza). Chiedere gli indirizzi costa solo 5-23 ms: il tempo se ne va
+  nel caricamento. iphlpapi porta con sé dnsapi.dll, che appena caricata chiede al sistema l'indirizzo del nome del computer
+  (get_hostinfo, getaddrinfo): dove quel nome non si trova si aspetta. Questo si legge nel codice; il tempo di quella sola domanda non è
+  stato misurato. Va corretta prima dnsapi, facendo la domanda soltanto quando serve. Senza la 66, RunOnlyIfNetworkAvailable non conta.
 
 diff --git a/dlls/schedsvc/Makefile.in b/dlls/schedsvc/Makefile.in
 index 5d1558a6230f7f8a36386bfac5688e9249b9ffa6..805c3c2db7f0edb51367c078e94e412709130691 100644
@@ -20,7 +26,7 @@ index 5d1558a6230f7f8a36386bfac5688e9249b9ffa6..805c3c2db7f0edb51367c078e94e4127
  SOURCES = \
  	atsvc.c \
 diff --git a/dlls/schedsvc/triggers.c b/dlls/schedsvc/triggers.c
-index da06b8c9710572a6e04f38075131681da9a2a00c..58842beaa9cee64b81ad32d073d9ca3eec60c875 100644
+index da06b8c9710572a6e04f38075131681da9a2a00c..30d74458e3a70d7cb9a67248c0768c4836f5e288 100644
 --- a/dlls/schedsvc/triggers.c
 +++ b/dlls/schedsvc/triggers.c
 @@ -28,6 +28,10 @@
@@ -60,12 +66,11 @@ index da06b8c9710572a6e04f38075131681da9a2a00c..58842beaa9cee64b81ad32d073d9ca3e
          else if (is_at(pos, 2, L"ExecutionTimeLimit")) parse_duration(value, &task->time_limit);
          else if (is_at(pos, 2, L"Priority")) task->priority = wcstoul(value, NULL, 10);
          else if (is_at(pos, 2, L"MultipleInstancesPolicy"))
-@@ -923,6 +928,36 @@ static BOOL on_batteries(void)
+@@ -923,6 +928,35 @@ static BOOL on_batteries(void)
      return GetSystemPowerStatus(&status) && !status.ACLineStatus;
  }
  
-+/* Whether there is an address to talk to others with. In doubt it says yes. The addresses are all it takes:
-+ * GetAdaptersAddresses() looks up the routes and the resolver too, and nothing else starts in the meantime. */
++/* Whether there is an address to talk to others with. In doubt it says yes. */
 +static BOOL has_network(void)
 +{
 +    MIB_UNICASTIPADDRESS_TABLE *table;
@@ -97,7 +102,7 @@ index da06b8c9710572a6e04f38075131681da9a2a00c..58842beaa9cee64b81ad32d073d9ca3e
  static void run_task(struct task *task, ULONGLONG now)
  {
      struct instance *instance;
-@@ -930,13 +965,13 @@ static void run_task(struct task *task, ULONGLONG now)
+@@ -930,13 +964,13 @@ static void run_task(struct task *task, ULONGLONG now)
      task->missed = FALSE;
  
      if (!task->action_count) return;
