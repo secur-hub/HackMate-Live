@@ -12,7 +12,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: prova-disegno-wined3d
+  group: prova-disegno-wined3d-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -54,22 +54,21 @@ jobs:
       fail-fast: false
       matrix:     # w: wined3d prima o dopo; r: rimedio di spia.c per winemac; giro e fasi: vedi tools/wine-finestre/m27/utente.sh
         include:
-          - { nome: copia, w: dopo, r: 4, casi: 300, giro: "copia:50:1", fasi: "", guarda: guarda2.py, arco: x86_64 }
-          - { nome: singolo, w: dopo, r: 4, casi: 300, giro: "singolo:50:1", fasi: "", guarda: guarda2.py, arco: x86_64 }
-          - { nome: copia-senza-winemac, w: dopo, r: 0, casi: 100, giro: "copia:50:1", fasi: "", guarda: guarda2.py, arco: x86_64 }
-          - { nome: blocco, w: dopo, r: 4, casi: 0, giro: "muove:50:10 avvio:50:10 due:50:10 distrugge:50:10 distrugge-subito:50:10 uscite:50:10 uscite-sole:50:10 vista:50:4", fasi: "50", guarda: guarda.py, arco: x86_64 }
-          - { nome: copia-32bit, w: dopo, r: 4, casi: 300, giro: "copia:50:1", fasi: "", guarda: guarda2.py, arco: x86 }
-          - { nome: blocco-32bit, w: dopo, r: 4, casi: 100, giro: "singolo:50:1 muove:50:10 avvio:50:10 due:50:10 distrugge:50:10 distrugge-subito:50:10 uscite:50:10 uscite-sole:50:10", fasi: "", guarda: guarda2.py, arco: x86 }
+          - { nome: corsa, w: dopo, r: 4, casi: 350, giro: "copia:50:1", fasi: "", guarda: guarda2.py, arco: x86_64, prova: corsa }
+          - { nome: corsa-prima, w: prima, r: 4, casi: 140, giro: "copia:50:1", fasi: "", guarda: guarda2.py, arco: x86_64, prova: corsa }
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
       COPIA_DA: "51586887077"
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
       MINUTI: "110"
+      PROVE: 686dbfd     # le prove di tools/wine-finestre, a questo commit di prova/wine-finestre
       NOSTRI_DA: "52310300464"
       MOTORE_DA: "52332049149"     # il motore di tools/office-patch, con le sue DLL e le winemac-48, -49 e -50.so
     steps:
       - uses: actions/checkout@v4
+      - name: Le prove
+        run: git fetch -q --depth 20 origin prova/wine-finestre && git archive "$PROVE" tools/wine-finestre | tar x
       - name: Computer di prova
         env: { CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}" }
         run: |
@@ -147,7 +146,7 @@ jobs:
           echo "${{ matrix.giro }}" > q/giro.txt; echo "${{ matrix.fasi }}" > q/rimedio.txt; echo ${{ matrix.r }} > q/r.txt; echo ${{ matrix.casi }} > q/casi.txt
           python3 -m venv zig; zig/bin/pip -q install ziglang==0.17.1; Z="zig/bin/python -m ziglang"; N="$GITHUB_WORKSPACE/tools/wine-finestre"
           $Z cc -target x86_64-macos.13.0 -O1 -dynamiclib -o q/spia.dylib $N/spia.c
-          $Z c++ -target ${{ matrix.arco }}-windows-gnu -std=c++17 -O1 -w -o q/blocco.exe $N/blocco.cpp -ld3d11 -ldxgi -ld3dcompiler_47 -ldxguid -luuid -luser32
+          $Z c++ -target ${{ matrix.arco }}-windows-gnu -std=c++17 -O1 -w -o q/blocco.exe -I $N $([ "${{ matrix.prova }}" = corsa ] && echo "$GITHUB_WORKSPACE/tools/disegno-wined3d/corsa.cpp" || echo $N/blocco.cpp) -ld3d11 -ldxgi -ld3dcompiler_47 -ldxguid -luuid -luser32
           ls -l q/spia.dylib q/blocco.exe; mkdir pacco; tar czf pacco/finestre-m27.tar.gz --owner=0 --group=0 -C q .; rm -rf a b q pezzi
           f=/work/pacco/finestre-m27.tar.gz; n=$(stat -c %s "$f"); [ "$n" -lt $((3000 * 1048576)) ]
           truncate -s 4G /work/wine.raw; sgdisk -n 1:2048:0 -t 1:EF00 /work/wine.raw >/dev/null
