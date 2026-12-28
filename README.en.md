@@ -63,11 +63,22 @@ a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
 - **Laptop drivers.** On Kaby Lake laptops the live system turns on Anathema's
   laptop drivers by itself (`M27_LAPTOP`): keyboard and touchpad, battery, power
   adapter and lid.
+- **NUC8 with the UHD 620 (`3EA9`).** BE-series NUC8s with the UHD 620 use the
+  same Intel drivers as the NUC8 with the Iris Plus 655: the card shows up as a
+  UHD 630 (`3E9B`). Metal tried in the simulator: it composes the desktop. The
+  loader is already on the complete stick.
+- **Intel Wi-Fi 9560 with Anathema's driver (experimental).** With an Intel
+  9260, 9560 (the NUC8's), AX200, AX201, AX210 or AX211 Wi-Fi card the guide adds
+  Anathema's Wi-Fi driver together with the Intel wired network; name and
+  password are chosen before installing. In the simulator it joins a WPA2 network
+  and browses. This loader (NUC8 with Wi-Fi) is on the complete stick too.
+- **ALC233 sound.** The IOAudioHDA fix for the ALC235 also covers the ALC233
+  (Linux calls the ALC235 "ALC233" as well).
 - **Known problem (still there from 1.11).** With one processor WindowServer
   sometimes stops shortly after startup; the way out is "Processors" → "Try with
   all the processors".
 - **Tried only in the simulator.** All this was tried only in our simulator, not
-  on a real Latitude: see the limitations.
+  on a real Latitude nor on a real BE-series NUC8: see the limitations.
 
 ## What's new in 1.11
 
@@ -96,7 +107,6 @@ Everything new for macOS 27 belongs to the experimental route with Anathema
 - **NUC8: network and sound.** On the NUC8 the guide adds by itself the Intel
   network (I219-V) and the Realtek ALC235 sound (headphones, with the fixed
   IOAudioHDA), tried in the simulator; the NUC8 loader is in the full stick too.
-  The same fix covers the ALC233 (Linux calls the ALC235 "ALC233" as well).
 - **Processors.** By default macOS 27 starts with one processor. The
   "Processors" button tries one start with all of them and, if it goes well,
   makes it permanent.

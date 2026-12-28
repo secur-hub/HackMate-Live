@@ -655,7 +655,14 @@ and the 8265, **Wi-Fi** can be added with
 name and password (WPA or WPA2) before installing and writes them, in plain text,
 only to the macOS 27 disk. The same choice covers USB to Ethernet adapters with
 Realtek (RTL8153, RTL8156) or ASIX (AX88179) chips. On macOS 27 it was never tested
-with a real card. "Remove the Intel drivers" puts the
+with a real card. With an Intel 9260, 9560 (the NUC8's), AX200, AX201, AX210 or
+AX211 Wi-Fi card the guide uses Anathema's Wi-Fi driver instead, together with
+the Intel wired network: here too name and password are chosen before installing
+(WPA2 or open networks only; they go into the disk's boot arguments); until restart they
+can also be changed from the Terminal with
+`sudo sysctl -w net.anxwifi.ssid="NAME" net.anxwifi.psk="PASSWORD"`. Tried only in
+the simulator with an emulated card; USB adapters do not work with this choice.
+"Remove the Intel drivers" puts the
 previous loader back; a disk already written has to be installed again.
 
 **Metal, graphics acceleration (trial).** Behind the "Intel drivers" button the

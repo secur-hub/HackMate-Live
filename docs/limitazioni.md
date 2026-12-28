@@ -311,6 +311,15 @@ non lo sostituisce e non lo modifica.
   la scheda Wi-Fi 8265 vera (nel simulatore itlwm si carica senza scheda) e una
   porta USB-C vera con il suo adattatore. Il microfono della presa combinata non
   è dichiarato dal BIOS e non c'è.
+- **NUC8 della serie BE con UHD 620 (`3EA9`): solo nel simulatore.** Grafica
+  con Metal (la scheda si presenta come UHD 630, `3E9B`), Wi-Fi 9560 con il
+  driver di Anathema e audio ALC233 sono stati provati solo nel nostro
+  simulatore, con schede finte: un NUC8 BE vero non è mai stato provato. Da
+  provare: il convertitore HDMI (LSPCON) vero, i monitor 4K, l'audio sull'HDMI
+  con l'identità `3E9B`, la Wi-Fi 9560 vera. Il driver Wi-Fi di Anathema va a
+  54 Mb/s, solo con reti WPA2 o aperte, senza Bluetooth, e **non** fa funzionare
+  gli adattatori di rete USB (quelli vanno solo con la scelta itlwm). La memoria
+  riservata dal BIOS (DVMT) deve essere di almeno 64 MB.
 - **Un solo processore: WindowServer a volte si ferma.** Con Anathema `d7a1104`
   e un solo processore (come parte macOS 27 di base) WindowServer a volte si
   ferma poco dopo l'avvio e lo schermo resta fermo: nel simulatore circa una

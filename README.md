@@ -63,11 +63,24 @@ Come per la 1.11, tutto riguarda la strada sperimentale con Anathema ed è una
 - **Driver da portatile.** Sui portatili Kaby Lake la live accende da sola i
   driver da portatile di Anathema (`M27_LAPTOP`): tastiera e touchpad, batteria,
   alimentatore e coperchio.
+- **NUC8 con UHD 620 (`3EA9`).** I NUC8 della serie BE con la UHD 620 usano gli
+  stessi driver Intel del NUC8 con Iris Plus 655: la scheda si presenta come UHD
+  630 (`3E9B`). Metal provato nel simulatore: compone la scrivania. Il caricatore
+  è già nella chiavetta completa.
+- **Wi-Fi Intel 9560 con il driver di Anathema (sperimentale).** Con una Wi-Fi
+  Intel 9260, 9560 (quella dei NUC8), AX200, AX201, AX210 o AX211 la guida
+  aggiunge il driver Wi-Fi di Anathema insieme alla rete via cavo Intel; nome e
+  password si scelgono prima di installare. Nel simulatore si collega a una rete
+  WPA2 e naviga. Anche questo caricatore (NUC8 con il Wi-Fi) è nella chiavetta
+  completa.
+- **Audio ALC233.** La correzione di IOAudioHDA dell'ALC235 vale anche per
+  l'ALC233 (Linux chiama «ALC233» anche l'ALC235).
 - **Problema noto (resta dalla 1.11).** Con un solo processore WindowServer a
   volte si ferma poco dopo l'avvio; la via d'uscita è «Processori» → «Prova con
   tutti i processori».
 - **Provato solo nel simulatore.** Tutto questo è stato provato solo nel nostro
-  simulatore, non su un Latitude vero: vedi le limitazioni.
+  simulatore, non su un Latitude vero né su un NUC8 della serie BE vero: vedi le
+  limitazioni.
 
 ## Novità della 1.11
 
@@ -95,8 +108,7 @@ Tutte le novità per macOS 27 riguardano la strada sperimentale con Anathema
   della scheda madre e l'HDMI del monitor.
 - **NUC8: rete e audio.** Sul NUC8 la guida aggiunge da sola la rete Intel
   (I219-V) e l'audio Realtek ALC235 (cuffie, con IOAudioHDA corretto), provati
-  nel simulatore; il caricatore del NUC8 è anche nella chiavetta completa. La
-  stessa correzione vale per l'ALC233 (Linux chiama «ALC233» anche l'ALC235).
+  nel simulatore; il caricatore del NUC8 è anche nella chiavetta completa.
 - **Processori.** Di base macOS 27 parte con un solo processore. Il pulsante
   «Processori» prova una partenza con tutti e, se va bene, la rende fissa.
 - **Problema noto.** Con un solo processore, con questa versione di Anathema,

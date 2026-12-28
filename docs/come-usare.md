@@ -655,7 +655,14 @@ cavo** di Anathema, anch'essa sperimentale. Con una scheda Wi-Fi Intel fra la
 password della rete (WPA o WPA2) prima di installare e li scrive, in chiaro, solo
 sul disco di macOS 27. La stessa scelta fa funzionare gli adattatori da USB a
 Ethernet con chip Realtek (RTL8153, RTL8156) o ASIX (AX88179). Su macOS 27 non è
-mai stato provato con una scheda vera. Con «Togli i driver Intel» torna il
+mai stato provato con una scheda vera. Con una Wi-Fi Intel 9260, 9560 (quella dei
+NUC8), AX200, AX201, AX210 o AX211 la guida usa invece il driver Wi-Fi di
+Anathema, insieme alla rete via cavo Intel: anche qui nome e password si
+scelgono prima di installare (solo reti WPA2 o aperte; vanno negli argomenti di
+avvio del disco); fino al riavvio si cambiano anche dal Terminale con
+`sudo sysctl -w net.anxwifi.ssid="NOME" net.anxwifi.psk="PASSWORD"`. Provato solo
+nel simulatore con una scheda finta; gli adattatori USB con questa scelta non
+funzionano. Con «Togli i driver Intel» torna il
 caricatore di prima; per cambiare un disco già scritto bisogna reinstallarlo.
 
 **Metal, l'accelerazione grafica (prova).** Nel pulsante «Driver Intel» la live

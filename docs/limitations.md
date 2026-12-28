@@ -302,6 +302,15 @@ it neither replaces nor modifies it.
   Wi-Fi 8265 card (in the simulator itlwm loads with no card) and a real USB-C
   port with its adapter. The microphone of the combo jack is not declared by the
   BIOS and is not there.
+- **BE-series NUC8 with the UHD 620 (`3EA9`): simulator only.** Graphics with
+  Metal (the card shows up as a UHD 630, `3E9B`), Wi-Fi 9560 with Anathema's
+  driver and ALC233 sound were tried only in our simulator, with emulated
+  cards: a real BE-series NUC8 was never tried. Still to try: the real HDMI
+  converter (LSPCON), 4K monitors, HDMI sound with the `3E9B` identity, a real
+  9560 card. Anathema's Wi-Fi driver runs at 54 Mb/s, only with WPA2 or open
+  networks, no Bluetooth, and does **not** make USB network adapters work (those
+  only work with the itlwm choice). The memory reserved by the BIOS (DVMT) must
+  be at least 64 MB.
 - **One processor: WindowServer sometimes stops.** With Anathema `d7a1104` and
   one processor (how macOS 27 starts by default) WindowServer sometimes stops
   shortly after startup and the screen freezes: about one time in two in the
