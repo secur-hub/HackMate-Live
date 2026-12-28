@@ -26,15 +26,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - id: c
-        uses: actions/cache@v4
-        with: { path: nostre, key: "office-nostre-${{ env.UNITO_DA }}-${{ hashFiles('tools/office-installa/compila.sh', 'tools/office-installa/finestre.c', 'tools/office-installa/patches/**') }}" }
-      - if: steps.c.outputs.cache-hit != 'true'
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64 flex bison gettext >/dev/null
-          gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n wine-unito -D unito; [ -d unito/patches ] || { mkdir -p u; for t in unito/*.t*gz; do tar xzf "$t" -C u; done; rm -rf unito; mv "$(dirname "$(find u -type d -name patches | head -1)")" unito; }
-          ls unito/patches | wc -l; bash tools/office-installa/compila.sh unito/patches nostre
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 >/dev/null; mkdir nostre
+          x86_64-w64-mingw32-gcc -O2 -Wall -o nostre/finestre.exe tools/office-installa/finestre.c -luser32 -lgdi32
       - uses: actions/upload-artifact@v4
         with: { name: office-nostre, path: nostre, retention-days: 7 }
 
@@ -60,8 +54,6 @@ jobs:
           tar xzf m/wine-m27.tar.gz -C "$L"; rm -rf m
           bash unito/monta.sh "$L/run"
           gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n office-nostre -D "$L/nostre"; cp "$L/nostre/finestre.exe" "$L/"
-          # Il Direct3D di Wine con le superfici condivise, al posto di quello del motore unito
-          for a in x86_64 i386; do for f in "$L/nostre/$a-windows"/*.dll; do d=$L/run/lib/wine-wined3d/$a-windows/$(basename "$f"); [ -f "$d" ]; cp "$f" "$d.n"; mv -f "$d.n" "$d"; done; done
           ls "$L"; df -h / | tail -1
           clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -fobjc-arc -framework Foundation -framework ImageIO -framework CoreGraphics -framework Vision -o "$L/misura" tools/office-installa/misura.m
           mkdir "$L/attrezzi"; cp tools/office-installa/{prova.sh,riassunto.py} "$L/attrezzi/"; printf %s "$OFFICE_VERSIONE" > "$L/versione"
@@ -208,9 +200,10 @@ jobs:
           for c in user password; do sudo grep -v '^$' m27/credentials/$c | sed 's/^/::add-mask::/'; done   # mai nei registri
           echo "== prova"; grep -a 'HMLWINE' serial.log | tr -d '\r' | cut -c1-260
           mkdir -p r; dd if=office.raw bs=1M skip=8192 status=none | tar xzf - -C r 2>/dev/null || true
-          for l in installa word-1 excel-1 powerpoint-1 word-2 word-uno; do [ -f r/registri/$l.log ] && { echo "== registro di Wine: $l"; python3 -I "$Q/riassunto.py" wine r/registri/$l.log 25; }; done
+          for l in installa word-1 excel-1 powerpoint-1 word-2 word-filo word-uno; do [ -f r/registri/$l.log ] && { echo "== registro di Wine: $l"; python3 -I "$Q/riassunto.py" wine r/registri/$l.log 25; }; done
           [ -f r/registri/installa.log ] && python3 -I "$Q/riassunto.py" guasti r/registri/installa.log
           for l in word-1 word-uno; do [ -f r/registri/$l.log ] && { echo "== disegno: $l"; python3 -I "$Q/riassunto.py" disegno r/registri/$l.log; }; done
+          for l in word-1 word-filo; do [ -f r/registri/$l-campione.log ] && { echo "== Direct3D fermo: $l"; python3 -I "$Q/riassunto.py" campione r/registri/$l-campione.log; python3 -I "$Q/riassunto.py" fili r/registri/$l-fili.log; }; done
           echo "== registri di Office"; python3 -I "$Q/riassunto.py" office r/pfx/drive_c/registri r/pfx/drive_c/users | tail -120
           echo "== disegno"; grep -v ' s: ' schermo.log || true
           echo "== schermo"; grep ' s: ' schermo.log | awk '{k=$0; sub(/^[0-9]+ s: /,"",k); if (k!=u) print; u=k}' | awk 'n++%6==0' | tail -40

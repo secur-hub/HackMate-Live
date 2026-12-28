@@ -1,4 +1,4 @@
-# riassunto.py wine FILE [N] | disegno FILE | guasti FILE | fili FILE | office CARTELLE...: dai registri solo messaggi, nomi e codici di errore, senza ripetizioni.
+# riassunto.py wine FILE [N] | disegno FILE | guasti FILE | campione FILE | fili FILE | office CARTELLE...: dai registri solo messaggi, nomi e codici di errore, senza ripetizioni.
 import collections, glob, os, re, sys
 def leggi(f):
     d = open(f, 'rb').read(400_000_000)
@@ -36,6 +36,15 @@ elif sys.argv[1] == 'guasti':
         t = T(r[i]) or re.findall(r'thread ([0-9a-f]{4})', r[i]); s = [l for l in r[max(0, i - 40000):i + 1] if T(l) == t and not re.search(r' (rax|rsi|r[0-9]+|rip|xmm)', l)]
         print('-- filo', t, 'prima della riga', i)
         for l in s[-90:]: print('  ', l[:190])
+elif sys.argv[1] == 'campione':
+    # Uscita di «sample» del Mac: per ogni filo le funzioni in cui passa almeno metà del tempo, senza indirizzi
+    tot, n = 0, 0
+    for l in leggi(sys.argv[2]):
+        m = re.match(r'^([ +!:|]*)(\d+) (.*)', l)
+        if not m or l.startswith('Sort') or n > 260: continue
+        k = int(m[2]); nome = re.sub(r'\s*\[0x.*|\s*load address.*|0x[0-9a-f]+', '', m[3]).strip()
+        if nome.startswith('Thread_'): tot = k; print(f'  filo, {k} campioni'); n += 1; continue
+        if tot and k * 2 >= tot: print(f'    {k:5} {nome[:130]}'); n += 1
 elif sys.argv[1] == 'fili':
     q, n, tot = False, 0, 0
     for l in leggi(sys.argv[2]):
