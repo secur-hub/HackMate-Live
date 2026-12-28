@@ -29,7 +29,7 @@ Nessun byte di un VBIOS vero. Con --senza-tabelle le tabelle principali restano 
     da imitare: DDC a mano sui pin, niente canale AUX né link training); con --sottosistema=VVVV:SSSS quello della scheda;
   - GPIO_Pin_LUT (voce 12): il pin dell'HPD1; ASIC_InternalSS_Info v3.1 (voce 26) senza voci.
   - PowerPlayInfo (voce 15): tabella «Tonga» v7.1 minima (stati, sclk, mclk, tensioni, PCIe, limiti), funzione
-    powerplay(). Niente VRAM_Info, ventola, PowerTune: vedi STATO § 3.3b (A31).
+    powerplay(), con ventola, PowerTune, MM e GPIO (C3). Niente VRAM_Info: vedi STATO § 3.3b (A31).
 """
 import struct
 import sys
@@ -184,6 +184,16 @@ def powerplay():
     add("pcie", struct.pack("<BB", 1, 2) + struct.pack("<BB2xI", 0, 16, 30000) + struct.pack("<BB2xI", 2, 16, 134000))
     add("limit", struct.pack("<BB", 0, 1) + struct.pack("<IIHHH", 145000, 225000, 1200, 1000, 1200))
     add("thermal", struct.pack("<9B", 0, 23, 0, 0, 0, 0, 0, 0, 0))   # ATOM_PP_THERMALCONTROLLER_POLARIS10
+    # Le tabelle che ogni VBIOS Polaris ha e che qui mancavano (C3, run 52331378964: con la PowerTune assente il PowerPlay
+    # di macOS legge il campo 0xE da un puntatore nullo, e 0xE in phm_cac_tdp_table è usMaximumPowerDeliveryLimit).
+    # Numeri inventati, dell'ordine di una RX 570.
+    add("mm", struct.pack("<BB", 0, 2) + struct.pack("<Bh5I", 0, 0, 30000, 30000, 30000, 30000, 30000)
+        + struct.pack("<Bh5I", 1, 0, 60000, 60000, 60000, 60000, 60000))    # UVD (DCLK, VCLK), VCE, ACP, SAMU
+    add("fan", struct.pack("<BB7HBHHHIBB7H3BH", 9, 3, 4000, 6500, 8500, 2000, 4000, 7000, 10900, 0, 100, 4836, 3000,
+                           90000, 75, 20, *[0] * 7, 0, 0, 0, 0))            # ATOM_Polaris_Fan_Table
+    add("ptune", struct.pack("<B19H7BH3BH", 4, 120, 120, 100, 0, 0, 0, 0, 120, 90, 0, 0, 94, 0, 105, 0, 0, 115, 0, 0,
+                             *[0] * 7, 0, 0, 0, 0, 0))                      # ATOM_Polaris_PowerTune_Table (W, A, gradi)
+    add("gpio", struct.pack("<BB5x", 0, 0))
     total = HDR_LEN + len(sub)
     h = struct.pack("<HBB", total, 7, 1)
     h += struct.pack("<BH", 0, HDR_LEN)                             # ucTableRevision, usTableSize
@@ -191,9 +201,10 @@ def powerplay():
     h += struct.pack("<HI", 150, 0)                                 # usVoltageTime, ulPlatformCaps
     h += struct.pack("<II", 145000, 225000)                         # overdrive sclk e mclk
     h += struct.pack("<HH", 0, 0)                                   # power control limit, ULV
-    h += struct.pack("<4H", off["state"], 0, off["thermal"], 0)    # stati, ventola, controllo termico, riservato
+    h += struct.pack("<4H", off["state"], off["fan"], off["thermal"], 0)    # stati, ventola, controllo termico, riservato
     h += struct.pack("<4H", off["mclk"], off["sclk"], off["vddc"], 0)
-    h += struct.pack("<7H", 0, 0, 0, 0, off["limit"], off["pcie"], 0)   # MM, VCE, PPM, PowerTune, limiti, PCIe, GPIO
+    # MM, VCE, PPM, PowerTune, limiti, PCIe, GPIO
+    h += struct.pack("<7H", off["mm"], 0, 0, off["ptune"], off["limit"], off["pcie"], off["gpio"])
     h += bytes(12)
     assert len(h) == HDR_LEN, len(h)
     return h + sub

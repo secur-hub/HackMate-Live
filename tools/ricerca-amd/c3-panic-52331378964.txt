@@ -1,0 +1,11 @@
+com.apple.kext.AMDRadeonX4000HWLibs + 1193868
+com.apple.kext.AMDRadeonX4000HWLibs + 1206864
+com.apple.kext.AMDRadeonX4000HWLibs + 492909
+com.apple.kext.AMDRadeonX4000HWLibs + 485990
+com.apple.kext.AMDRadeonX4000HWLibs + 486855
+com.apple.kext.AMDRadeonX4000HWLibs + 1965892
+com.apple.kext.AMD9500Controller + 278004
+com.apple.kext.AMD9500Controller + 216796
+com.apple.kext.AMDFramebuffer + 65201
+com.apple.kext.AMDFramebuffer + 7568
+com.apple.kext.AMDFramebuffer + 3193
