@@ -345,10 +345,45 @@ esac
         """The partition grew, the container did not: at the end the partition is as long as the container again."""
         self.diskutil(resize_ok=False, meta=True)
         self.avvia()
-        self.assertIn("la partizione è rimasta più lunga del contenitore", self.registro())
+        self.assertIn("è più lunga del contenitore: la riporto a 36297465856 byte", self.registro())
         self.assertEqual((self.tmp / "partizione").read_text().strip(), "36297465856")
         self.assertEqual((self.tmp / "contenitore").read_text().strip(), "36297465856")
         self.assertTrue(self.installato(), "and it tries again at the next start")
+
+    def _dopo(self, volte: int, valore: str) -> None:
+        """From the reading number volte on, «diskutil info /» shows another container size ("" = it does not answer)."""
+        finto = self.bin / "diskutil"
+        tmp = self.tmp.as_posix()
+        finto.write_text(finto.read_text().replace(f"c=$(cat {tmp}/contenitore)\n", f"""c=$(cat {tmp}/contenitore)
+if [ "$*" = "info /" ]; then echo x >> {tmp}/letture; fi
+if [ -f {tmp}/letture ] && [ $(wc -l < {tmp}/letture) -ge {volte} ] && [ "$*" = "info /" ]; then
+    c={valore}; [ -n "$c" ] || exit 1; fi
+""", 1))
+
+    def _ristretto(self) -> bool:
+        return any("resizeContainer" in c and not c.endswith(" 0")
+                   for c in (self.tmp / "chiamate").read_text().splitlines())
+
+    def test_a_container_already_grown_is_never_shrunk(self):
+        """The answer of the attempt was a failure, but the container is large when read again (1: is diskutil there?, 2: the
+        size at the start, 3: after -69743, before the shrink; 4: after the attempt)."""
+        for volte in (3, 4, 5):
+            with self.subTest(volte=volte):
+                self.setUp()
+                self.diskutil(resize_ok=False, lunga=volte == 3, gare=0 if volte == 3 else 9)
+                self._dopo(volte, "119500000000")
+                self.avvia()
+                self.assertFalse(self._ristretto(), self.registro())
+                self.assertIn("Fatto: macOS ora usa tutto il disco", self.registro())
+                self.assertFalse(self.installato())
+
+    def test_unreadable_container_is_not_shrunk(self):
+        self.diskutil(resize_ok=False, lunga=True)
+        self._dopo(3, "")
+        self.avvia()
+        self.assertFalse(self._ristretto(), self.registro())
+        self.assertIn("non restringo niente", self.registro())
+        self.assertTrue(self.installato())
 
     def test_already_whole(self):
         self.diskutil(resize_ok=True, container=119500000000)
