@@ -646,7 +646,7 @@ sub guardia {
         open STDERR, '>&', \*STDOUT;
         chdir '/';
         %ENV = (PATH => '/usr/bin:/bin:/usr/sbin:/sbin', HOME => $MAC ? '/var/root' : '/', TERM => 'dumb', PAGER => 'cat', $MARCA => 1);
-        exec '/bin/sh', '-c', $comando;
+        { no warnings 'exec'; exec '/bin/sh', '-c', $comando }
         POSIX::_exit(127);
     }
     my ($codice, %visti) = ('fermato', $pid => undef);
@@ -981,7 +981,7 @@ sub avvia_comando {
             my (undef, $uscita, $f) = @_;
             unlink $file;
             undef $comando;
-            %rimasti = discendenti($c->{pid} => undef, %rimasti);      # chi resta in sottofondo si ferma allo spegnimento
+            %rimasti = discendenti(%rimasti, $c->{pid} => undef);      # chi resta in sottofondo si ferma allo spegnimento
             my $fatto = $uscita & 127 ? 128 + ($uscita & 127) : $uscita >> 8;
             my $x = $scritto->($f);
             if ($capo) {
@@ -1002,14 +1002,14 @@ sub ferma_comando {
     return unless $comando;
     $comando->{fermo} ||= $_[0];
     unlink $comando->{file};                               # la guardia di un comando da amministratore lo vede e lo uccide
-    ferma_tutti($comando->{pid}, $comando->{pid} => undef, %rimasti);
+    ferma_tutti($comando->{pid}, %rimasti, $comando->{pid} => undef);
 }
 
 sub guarda_comando {
     return unless $comando;
     if (time - $comando->{ps} >= 1) {                      # chi nasce dal comando, per ritrovarlo anche se cambia padre
         $comando->{ps} = time;
-        %rimasti = discendenti($comando->{pid} => undef, %rimasti);
+        %rimasti = discendenti(%rimasti, $comando->{pid} => undef);
     }
     ferma_comando(L('Fermato: troppo lungo', 'Stopped: it took too long')) if time > $comando->{scade};
 }

@@ -61,6 +61,7 @@ jobs:
       - name: Motore su un Mac vero, con il perl di macOS
         run: sw_vers; /usr/bin/perl -v | sed -n 2p; python3 -m unittest -v tests.test_assistenza_macos 2>&1 | tail -60; exit "${PIPESTATUS[0]}"
       - name: Rapporto vero, senza dati privati
+        if: always()
         run: |
           app="rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app"
           sudo cp -R "$app" /Applications/; ls -lR "/Applications/HackMate Assistenza.app"
@@ -70,6 +71,7 @@ jobs:
             "$(scutil --get LocalHostName)" "$(id -un)" "$(ifconfig en0 | awk '/ether/{print $2}')"; do
             [ -n "$x" ] || continue; if grep -qiwF -- "$x" "$f"; then echo "::error::un valore privato è nel rapporto"; exit 1; fi; done; echo "nessun valore privato"
       - name: La finestra, premuta davvero
+        if: always()
         run: python3 -u tests/prova_finestra.py
 
   simulatore:
