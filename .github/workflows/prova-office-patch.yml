@@ -20,7 +20,7 @@ env:
 
 jobs:
   compila:
-    if: "!contains(github.event.head_commit.message, '[diagnosi]') && !contains(github.event.head_commit.message, '[m27]') && !contains(github.event.head_commit.message, '[linux]')"
+    if: "!contains(github.event.head_commit.message, '[diagnosi]') && !contains(github.event.head_commit.message, '[m27]') && !contains(github.event.head_commit.message, '[linux]') && !contains(github.event.head_commit.message, '[m15]')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -242,10 +242,10 @@ jobs:
         with: { name: registri-giochi-office, path: "arrack/registri/**/*.log\narrack/registri/**/*.txt", retention-days: 14, if-no-files-found: ignore }
 
   motore-m27:     # solo con [m27] nel messaggio: riusa i pezzi di un giro già riuscito, prepara il pacchetto e fa le stesse prove su macOS 15
-    if: contains(github.event.head_commit.message, '[m27]')
+    if: contains(github.event.head_commit.message, '[m27]') || contains(github.event.head_commit.message, '[m15]')     # [m15]: solo macOS 15, con modi-32.txt
     runs-on: macos-15-intel
     timeout-minutes: 120
-    env: { GH_TOKEN: "${{ github.token }}", PEZZI: "52282007596" }
+    env: { GH_TOKEN: "${{ github.token }}", PEZZI: "52354377275", MODI: "${{ contains(github.event.head_commit.message, '[m15]') && 'modi-32.txt' || 'modi.txt' }}" }
     steps:
       - uses: actions/checkout@v4
       - name: Motore di Arrack con le sue correzioni
@@ -260,7 +260,7 @@ jobs:
           gh run download "$PEZZI" -R "$GITHUB_REPOSITORY" -n wine-office -D pezzi; gh run download "$PEZZI" -R "$GITHUB_REPOSITORY" -n programmi-prove-office -D uscita-prove
           T=tools/office-patch; mkdir p; arrack/engine/mingw/bin/x86_64-w64-mingw32-clang++ -std=c++17 -O1 -static -o p/blocco.exe $T/blocco.cpp -ld3d11 -ldxgi -ld3dcompiler_47 -ldxguid -luuid -luser32
           mv arrack/engine/run p/motore; bash pezzi/monta-office.sh p/motore "$PWD/arrack/engine/wine/Wine Devel.app/Contents/Resources/wine"
-          cp uscita-prove/prove64.exe pezzi/solo-senza-scheda-grafica/opengl-processore.dylib $T/m27/gira.sh $T/m27/aiuto.sh p/; cp $T/m27/modi*.txt p/ 2>/dev/null || true
+          cp uscita-prove/prove{64,32}.exe pezzi/solo-senza-scheda-grafica/opengl-processore.dylib $T/m27/gira.sh $T/m27/aiuto.sh p/; cp $T/m27/modi*.txt p/ 2>/dev/null || true
           clang -arch x86_64 -mmacosx-version-min=15.0 -O1 -fno-stack-protector -dynamiclib -o p/traccia.dylib $T/m27/traccia.c
           brew list bison >/dev/null 2>&1 || brew install -q bison
           bash $T/m27/winemac.sh arrack p $T/patches/*-winemac-*.patch
@@ -271,7 +271,7 @@ jobs:
         with: { name: patch-m27, path: patch-m27.tar.gz, retention-days: 3, compression-level: 0 }
       - name: Le stesse prove su macOS 15
         run: |
-          sudo -b bash p/aiuto.sh "$PWD/p"; bash p/gira.sh p registri $(cat p/modi.txt 2>/dev/null) 2>&1 | tee giri.txt; cp giri.txt registri/
+          sudo -b bash p/aiuto.sh "$PWD/p"; bash p/gira.sh p registri $(cat "p/$MODI") 2>&1 | tee giri.txt; cp giri.txt registri/
           { echo '### macOS 15'; echo '```'; grep -vE '^(DBG|MAC) ' giri.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; grep -q 'GIRI FINITI' giri.txt
       - uses: actions/upload-artifact@v4
         if: always()

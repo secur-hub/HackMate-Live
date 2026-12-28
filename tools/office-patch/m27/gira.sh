@@ -50,6 +50,14 @@ if [ -z "${modi// /}" ]; then
 fi
 for v in $modi; do
     IFS=: read -r m r q <<< "$v"; r=${r:-p$ultima}
+    # «b32=NOME» o «b64=NOME»: una prova di prove32.exe o prove64.exe da sola, con le pile se dopo 20 s non ha finito
+    case $m in b32=*|b64=*)
+        for i in $(seq "${q:-1}"); do for x in ${r//,/ }; do
+            PILE=1; monta "$x"; o=$(una "${m/=/-}-$x-$i" "prove${m:1:2}.exe" "${m#*=}" 20 230); prese=$(grep -c '^FERMA' <<< "$o")
+            e=$(sed -n 's/^ESITO .* uscita \([0-9]*\) in .*/\1/p' <<< "$o"); [ "$prese" = 0 ] || e=FERMA; case $e in 0) e=ok ;; FERMA) ;; *) e="NO-$e" ;; esac
+            echo "${m/=/-} winemac-$x $e" >> "$R/conta-prove.txt"; [ $e = ok ] || echo "$o"
+        done; done; continue ;;
+    esac
     for i in $(seq "${q:-1}"); do for x in ${r//,/ }; do
         PILE=; subito=1; ferma=8; max=100; case $x in p*) PILE=1; subito=; ferma=20; max=280 ;; esac
         monta "${x#p}"; una "blocco-$m-$x-$i" blocco.exe "$m" 260 "$((max + 40))" HML_FERMO=$ferma HML_MAX=$max ${subito:+HML_SUBITO=1}
@@ -58,4 +66,5 @@ done
 "$W/motore/bin/wineserver" -k; 
 # quante volte e' arrivato in fondo ogni modo con ogni rimedio
 for f in "$R"/[0-9b]*.txt; do n=$(basename "$f" .txt); case $n in blocco-*) ;; *) continue ;; esac; if grep -aq 'in system thread' "${f%.txt}.log"; then e=CADUTO; elif grep -q '^FINE' "$f"; then e=ok; elif grep -q '^SCADUTO' "$f"; then e=FERMO; else e=CHIUSO; fi; echo "${n%-*} $e"; done | sort | uniq -c | sed 's/^/CONTA/'
+[ ! -f "$R/conta-prove.txt" ] || sort "$R/conta-prove.txt" | uniq -c | sed 's/^/CONTA/'
 echo "GIRI FINITI"
