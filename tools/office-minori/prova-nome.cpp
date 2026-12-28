@@ -2,6 +2,7 @@
 //   prova-nome.exe carica LIBRERIA    quanto ci mette a caricarsi in un processo nuovo
 //   prova-nome.exe lucchetto          mentre un filo carica dnsapi, un altro riesce a caricare una libreria?
 //   prova-nome.exe funzioni           risposte (righe r, da confrontare) e tempi (righe t)
+//   prova-nome.exe nome               il nome e il dominio scritti all'avvio di Wine
 //   prova-nome.exe fili               otto fili chiedono insieme il nome del computer
 #undef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
@@ -113,6 +114,10 @@ int main(int c, char **v) {
     HMODULE nt = GetModuleHandleA("ntdll.dll"); if (!GetProcAddress(nt, "wine_get_version")) { puts("solo dentro Wine"); return 2; }
     string che = c > 1 ? v[1] : "";
     if (che == "carica" && c > 2) { double a = ora(); HMODULE m = LoadLibraryA(v[2]); printf("%.0f\n", ora() - a); return !m; }
+    if (che == "nome") {
+        char h[300] = "", o[300] = ""; DWORD n = sizeof h; GetComputerNameExA(ComputerNamePhysicalDnsHostname, h, &n); n = sizeof o; GetComputerNameExA(ComputerNamePhysicalDnsDomain, o, &n);
+        printf("%s dominio %s\n", h, *o ? o : "-"); return 0;
+    }
     WSADATA d; WSAStartup(MAKEWORD(2, 2), &d);
     if (che == "funzioni") { funzioni(); return 0; }
     if (che == "lucchetto") {
@@ -128,5 +133,5 @@ int main(int c, char **v) {
         bool uguali = m != NULL; for (int i = 2; i < 8; i++) uguali = uguali && r[i] == r[i % 2];
         printf("%s %.0f %s\n", uguali ? "uguali" : "diversi", altro, r[1].c_str()); return !uguali;
     }
-    puts("carica LIBRERIA | lucchetto | funzioni | fili"); return 2;
+    puts("carica LIBRERIA | lucchetto | nome | funzioni | fili"); return 2;
 }

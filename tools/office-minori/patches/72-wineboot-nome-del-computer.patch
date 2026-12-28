@@ -1,0 +1,119 @@
+Titolo:  72-wineboot-nome-del-computer
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con la 71; solo parte Windows (wineboot.exe)
+Che cosa fa:
+  All'avvio di Wine tutti i programmi aspettano wineboot, e wineboot aspettava di sapere il nome intero del computer: secondi, se nessuno
+  risponde. Ora la domanda va in un filo a parte e wineboot l'aspetta mezzo secondo. Se la risposta tarda si parte col nome corto, come
+  quando non c'è risposta, e i nomi giusti si scrivono appena arriva: alla fine il registro è lo stesso di prima.
+  Che cosa cambia: con un DNS lento che però risponde, nei primi secondi un programma può trovare vuoto il dominio del computer.
+
+diff --git a/programs/wineboot/wineboot.c b/programs/wineboot/wineboot.c
+index 65b402eb5e394076fd7e3443c7b6742dd815f355..51e752be6d0ba3e8eebcf316857a27cb2fb6c631 100644
+--- a/programs/wineboot/wineboot.c
++++ b/programs/wineboot/wineboot.c
+@@ -846,25 +846,34 @@ static void create_dynamic_registry_keys(void)
+         RegCloseKey( key );
+ }
+ 
+-/* create the ComputerName registry keys */
+-static void create_computer_name_keys(void)
++static char host_name[256];
++static char *canon_name;  /* set by resolve_host_name, valid once the thread has terminated */
++
++/* When nobody answers this takes seconds, so it runs in its own thread. */
++static DWORD WINAPI resolve_host_name( void *arg )
+ {
+     struct addrinfo hints = {0}, *res;
+-    char *dot, buffer[256], *name = buffer;
+-    HKEY key, subkey;
+ 
+-    if (gethostname( buffer, sizeof(buffer) )) return;
+     hints.ai_flags = AI_CANONNAME | AI_DNS_ONLY;
+-    if (getaddrinfo( buffer, NULL, &hints, &res ) != 0)
+-        res = NULL;
+-    else if (res->ai_canonname && stricmp( res->ai_canonname, "localhost" ) != 0)
+-        name = res->ai_canonname;
++    if (getaddrinfo( host_name, NULL, &hints, &res )) return 0;
++    if (res->ai_canonname && stricmp( res->ai_canonname, "localhost" )) canon_name = strdup( res->ai_canonname );
++    freeaddrinfo( res );
++    return 0;
++}
++
++/* create the ComputerName registry keys */
++static void set_computer_name( const char *full_name )
++{
++    char *dot, *name, buffer[256];
++    HKEY key, subkey;
++
++    if (!(name = strdup( full_name ))) return;
+     dot = strchr( name, '.' );
+     if (dot) *dot++ = 0;
+     else dot = name + strlen(name);
+     SetComputerNameExA( ComputerNamePhysicalDnsDomain, dot );
+     SetComputerNameExA( ComputerNamePhysicalDnsHostname, name );
+-    if (res) freeaddrinfo( res );
++    free( name );
+ 
+     if (RegOpenKeyW( HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control\\ComputerName", &key ))
+         return;
+@@ -885,6 +894,32 @@ static void create_computer_name_keys(void)
+     RegCloseKey( key );
+ }
+ 
++/* Everything else waits for wineboot. If the answer is late go on with the host name, as if there was none;
++ * the returned thread is still working then, and finish_computer_name_keys() has to be called. */
++static HANDLE create_computer_name_keys(void)
++{
++    HANDLE thread;
++
++    if (gethostname( host_name, sizeof(host_name) )) return NULL;
++    if (!(thread = CreateThread( NULL, 0, resolve_host_name, NULL, 0, NULL ))) resolve_host_name( NULL );
++    else if (WaitForSingleObject( thread, 500 ))
++    {
++        set_computer_name( host_name );
++        return thread;
++    }
++    set_computer_name( canon_name ? canon_name : host_name );
++    if (thread) CloseHandle( thread );
++    return NULL;
++}
++
++static void finish_computer_name_keys( HANDLE thread )
++{
++    if (!thread) return;
++    WaitForSingleObject( thread, INFINITE );
++    if (canon_name) set_computer_name( canon_name );
++    CloseHandle( thread );
++}
++
+ static void create_volatile_environment_registry_key(void)
+ {
+     WCHAR path[MAX_PATH];
+@@ -1854,7 +1889,7 @@ int __cdecl main( int argc, char *argv[] )
+     /* First, set the current directory to SystemRoot */
+     int i, j;
+     BOOL end_session, force, init, kill, restart, shutdown, update;
+-    HANDLE event;
++    HANDLE event, name_thread;
+     OBJECT_ATTRIBUTES attr;
+     UNICODE_STRING nameW = RTL_CONSTANT_STRING( L"\\KernelObjects\\__wineboot_event" );
+     HANDLE process = 0;
+@@ -1945,7 +1980,7 @@ int __cdecl main( int argc, char *argv[] )
+     create_user_shared_data();
+     create_hardware_registry_keys();
+     create_dynamic_registry_keys();
+-    create_computer_name_keys();
++    name_thread = create_computer_name_keys();
+     wininit();
+     pendingRename();
+ 
+@@ -1976,5 +2011,6 @@ int __cdecl main( int argc, char *argv[] )
+     WINE_TRACE("Operation done\n");
+ 
+     SetEvent( event );
++    finish_computer_name_keys( name_thread );
+     return 0;
+ }
