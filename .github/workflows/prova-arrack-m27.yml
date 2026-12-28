@@ -151,7 +151,7 @@ jobs:
           ( while sleep 10; do
               echo "screendump /work/s.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; sleep 1
               [ -s s.ppm ] && echo "$(( $(date +%s) - t0 )) s: $(sudo python3 -I "$GITHUB_WORKSPACE/tools/arrack-m27/schermo.py" s.ppm 2>/dev/null)"
-              if sudo grep -aq 'HMLWINE TASTO' serial.log && ! sudo grep -aq 'ESITO doppio-clic' serial.log; then echo "domanda:"; sudo python3 -I "$GITHUB_WORKSPACE/tools/arrack-m27/risponde.py" s.ppm /work/qmp.sock 2>&1; fi >> risposta.log
+              if sudo grep -aq 'HMLWINE TASTO' serial.log && ! sudo grep -aq 'ESITO doppio-clic' serial.log; then volta=$((${volta:-0} + 1)); echo "schermo $volta:"; sudo python3 -I "$GITHUB_WORKSPACE/tools/arrack-m27/risponde.py" s.ppm /work/qmp.sock $volta 2>&1; fi >> risposta.log
               if sudo grep -aq 'HMLWINE CHIUSO' serial.log; then sleep 15; echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; fi
             done ) > schermo.log 2>&1 & g=$!
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
@@ -173,7 +173,7 @@ jobs:
         run: |
           cd /work 2>/dev/null || exit 0; sudo chmod a+r serial.log 2>/dev/null || exit 0
           mkdir -p rapporto/registri; dd if=wine.raw bs=1M skip=3072 count=900 status=none | tar xzf - -C rapporto/registri 2>/dev/null || true
-          echo "== domande di macOS e risposte"; cat risposta.log 2>/dev/null || true
+          echo "== il doppio clic nel Finder"; cat risposta.log 2>/dev/null || true
           echo "== Wine"; grep -a 'HMLWINE' serial.log | tr -d '\r' | cut -c1-300
           echo "== schermo (magenta = finestra di prova)"; awk '{k=$0; sub(/^[0-9]+ s: /,"",k); if (k!=u) print; u=k}' schermo.log | awk '/magenta 0.0%/{if (n++%6==0) print; next} {print}' | head -80
           echo "== panic"; grep -a -m1 -A20 'panic(cpu' serial.log | cut -c1-200 || true

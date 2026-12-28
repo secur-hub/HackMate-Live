@@ -39,16 +39,13 @@ if [ "$M" = pacchetto ]; then
   H=$(eval echo "~$U"); E="$C/Esito-prova-giochi.txt"
   [ -s "$E" ] && d "ESITO file-accanto RIUSCITA" || d "ESITO file-accanto NO"
   cmp -s "$E" "$H/Desktop/Esito-prova-giochi.txt" && d "ESITO file-scrivania RIUSCITA" || d "ESITO file-scrivania NO"
-  # Il doppio clic su un .command: macOS 27 chiede conferma. Quando legge TASTO, chi ospita la prova legge la domanda sullo
-  # schermo e preme il pulsante del sì (risponde.py), come farebbe una persona.
+  # Il doppio clic su un .command deve partire dal Finder: il Terminale di macOS 27 rifiuta i documenti aperti da un servizio.
+  # Qui si apre la finestra del Finder; quando legge TASTO, chi ospita la prova usa mouse e tastiera (risponde.py).
   printf '#!/bin/bash\ntouch /Users/Shared/clic-ok\n' > /Users/Shared/clic.command; chmod 755 /Users/Shared/clic.command; chown 501 /Users/Shared/clic.command
-  aspetta() { i=0; while [ ! -e /Users/Shared/clic-ok ] && [ $i -lt "$1" ]; do sleep 1; i=$((i + 1)); done; [ -e /Users/Shared/clic-ok ]; }
-  utente open /Users/Shared/clic.command | p clic
-  if aspetta 45; then d "ESITO doppio-clic RIUSCITA, $i s"
-  else
-    d TASTO; if aspetta 120; then d "ESITO doppio-clic RIUSCITA, dopo la conferma"
-    else utente "$H"/HackMate-Giochi/wine-*/finestre | p finestre; d "ESITO doppio-clic NO"; fi
-  fi
+  utente open -R /Users/Shared/clic.command | p clic; sleep 15; d TASTO
+  i=0; while [ ! -e /Users/Shared/clic-ok ] && [ $i -lt 300 ]; do sleep 1; i=$((i + 1)); done
+  if [ -e /Users/Shared/clic-ok ]; then d "ESITO doppio-clic RIUSCITA, $i s"
+  else utente "$H"/HackMate-Giochi/wine-*/finestre | p finestre; d "ESITO doppio-clic NO"; fi
   p rapporto < "$E"; cp "$E" "$W/registri/"; cp -R "$H"/HackMate-Giochi/prova-*/registri "$W/registri/dettagli" 2>/dev/null
   tar czf "$W/registri.tgz" -C "$W" registri 2>/dev/null; dd if="$W/registri.tgz" of="$D" bs=1048576 seek=3072 conv=sync 2>/dev/null; sync
   d "CHIUSO $(date -u +%H:%M:%S)"; exit 0
