@@ -9,7 +9,6 @@ import json
 import os
 import re
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
@@ -23,6 +22,7 @@ _TMP = tempfile.mkdtemp(prefix="hml-ana-")
 os.environ.setdefault("HML_RUN", _TMP)
 
 import hmlanathema as hana  # noqa: E402
+import hmlefi  # noqa: E402
 import hmlsys as hs  # noqa: E402
 
 GB = 10**9
@@ -1597,10 +1597,11 @@ class ProcessorsOnTheDisk(Build):
         """The partition was left half-way: Linux refuses it, fsck.fat repairs that partition only, then it works."""
         (self.esp / "xargs.txt").write_text(ARGS70.replace(" cpus=1", ""))
         real, checked = hs.run, []
+        self._look({"loader": True, "stop": False, "writes": [(7, b"x")]})
 
         def run(cmd, *a, **k):
             if cmd[0] == "fsck.fat":
-                checked.append(cmd)
+                checked.extend(self.written + [cmd])
                 return 1, "Dirty bit is set. Automatically removing dirty bit."
             if cmd[0] == "mount" and not checked:
                 return 32, "wrong fs type, bad superblock"
@@ -1609,9 +1610,29 @@ class ProcessorsOnTheDisk(Build):
         ok, msg = hana.cpu_back("/dev/sdc1")
         self.assertTrue(ok, msg)
         self.assertIn("l'ho riparata", msg)
-        self.assertEqual(checked, [["fsck.fat", "-a", "/dev/sdc1"]])
+        self.assertEqual(checked, [[(7, b"x")], ["fsck.fat", "-a", "/dev/sdc1"]], "first what is certain, then fsck.fat")
         self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70)
         self.assertIn("fsck.fat", hana.repair_note(), "said before, by who asks")
+
+    def _look(self, look: dict) -> None:
+        """What hmlefi.look() reads, and nothing really written."""
+        saved, self.looked, self.written = (hmlefi.look, hmlefi.write), [], []
+        hmlefi.look = lambda dev: (self.looked.append(dev), dict(look))[1]
+        hmlefi.write = lambda dev, writes: self.written.append(writes)
+        self.addCleanup(lambda: (setattr(hmlefi, "look", saved[0]), setattr(hmlefi, "write", saved[1])))
+
+    def test_nothing_is_written_when_it_is_not_certain(self):
+        (self.esp / "xargs.txt").write_text(ARGS70.replace(" cpus=1", ""))
+        for look in ({}, {"loader": False, "stop": False, "writes": []}, {"loader": True, "stop": True, "writes": []}):
+            with self.subTest(look=look):
+                self._look(look)
+                self.failing.add("mount")
+                ok, msg = hana.cpu_back("/dev/sdc1")
+                self.failing.clear()
+                self.assertFalse(ok)
+                self.assertIn("Non ho scritto niente", msg)
+                self.assertEqual(self.written, [])
+                self.assertFalse([c for c in self.calls if c[0] == "fsck.fat"])
 
     def _damaged(self, look: dict, **parttypes) -> list[dict]:
         """cpu_damaged() with every EFI partition refused by mount; look is what is read without mounting it."""
@@ -1619,65 +1640,26 @@ class ProcessorsOnTheDisk(Build):
         for disk in disks["blockdevices"]:
             for part in disk.get("children", []):
                 part["parttype"] = parttypes.get(part["name"], "")
-        self.lsblk, real, real_look, self.looked = json.dumps(disks), hs.run, hana._esp_look, []
+        self.lsblk, real = json.dumps(disks), hs.run
+        self._look(look)
         hs.run = lambda cmd, *a, **k: (32, "wrong fs type") if cmd[0] == "mount" else real(cmd, *a, **k)
-        hana._esp_look = lambda dev: (self.looked.append(dev), look)[1]
         try:
             return hana.cpu_damaged()
         finally:
-            hs.run, hana._esp_look = real, real_look
+            hs.run = real
 
     def test_a_partition_that_does_not_even_open_is_still_found(self):
         efi = dict(sdc1=hana.GPT_EFI.upper(), sda3=hana.GPT_EFI, nvme0n1p1=hana.GPT_EFI)
-        found = self._damaged({"at": 0, "loader": True}, **efi)
+        found = self._damaged({"loader": True, "stop": False}, **efi)
         self.assertEqual(found, [{"dev": "/dev/sdc1", "model": "SanDisk Extreme", "size": 64 * GB, "usb": True, "sure": True}])
         self.assertEqual(self.looked, ["/dev/sdc1"], "not the live's disk, not Windows' (no APFS beside it)")
         self.assertFalse([c for c in self.calls if c[0] == "fsck.fat"], "nothing is written while looking")
 
     def test_unreadable_is_not_sure_and_another_loader_is_not_ours(self):
         self.assertEqual([d["sure"] for d in self._damaged({}, sdc1=hana.GPT_EFI)], [False])
-        self.assertEqual(self._damaged({"at": 0, "loader": False}, sdc1=hana.GPT_EFI), [])
+        self.assertEqual([d["sure"] for d in self._damaged({"loader": True, "stop": True}, sdc1=hana.GPT_EFI)], [False])
+        self.assertEqual(self._damaged({"loader": False, "stop": False}, sdc1=hana.GPT_EFI), [])
         self.assertEqual(self._damaged({}, sdc1="ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"), [], "not an EFI partition")
-
-    def _fat(self, folder: bytes = b"ANATHEMA   ", file: bytes = b"XKERNEL    ") -> Path:
-        """A tiny FAT32: 32 reserved sectors, two FATs of 4, the root folder in cluster 2, ours in cluster 3."""
-        def entry(name, attr, first):
-            return name + bytes([attr]) + b"\0" * 8 + struct.pack("<HHHHI", 0, 0, 0, first, 0)
-        boot = bytearray(512)
-        struct.pack_into("<HBHB", boot, 11, 512, 1, 32, 2)
-        struct.pack_into("<I", boot, 36, 4)
-        struct.pack_into("<I", boot, 44, 2)
-        boot[82:90], boot[510:] = b"FAT32   ", b"\x55\xaa"
-        disk = bytearray(512 * 64)
-        disk[0:512] = disk[3072:3584] = boot
-        for n in (0, 1):
-            struct.pack_into("<4I", disk, (32 + 4 * n) * 512, 0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF, 4)
-            struct.pack_into("<I", disk, (32 + 4 * n) * 512 + 16, 0x0FFFFFFF)
-        disk[40 * 512:40 * 512 + 96] = entry(b"EFI        ", 0x10, 9) + entry(b"\xe5ECCHIA    ", 0x10, 9) \
-            + entry(folder, 0x10, 3)
-        disk[41 * 512:42 * 512] = entry(b".          ", 0x10, 3) + entry(b"ALTRO      ", 0x20, 9) * 15
-        disk[42 * 512:42 * 512 + 32] = entry(file, 0x20, 9)     # the folder goes on in cluster 4
-        img = Path(self.enterContext(tempfile.TemporaryDirectory()), "esp.img")
-        img.write_bytes(disk)
-        return img
-
-    def test_what_stops_even_fsck_is_mended_only_where_the_loader_is(self):
-        for name, spoil in (("root", [(32 * 512 + 8, b"\0" * 4), (36 * 512 + 8, b"\0" * 4)]), ("boot", [(0, b"\0" * 512)])):
-            for ours in (True, False):
-                with self.subTest(name=name, ours=ours):
-                    img = self._fat(file=b"XKERNEL    " if ours else b"ALTRO      ")
-                    good = img.read_bytes()
-                    self.assertFalse(hana._esp_mend(str(img)), "healthy: nothing to do")
-                    raw = bytearray(good)
-                    for pos, data in spoil:
-                        raw[pos:pos + len(data)] = data
-                    img.write_bytes(raw)
-                    self.assertIs(hana._esp_look(str(img))["loader"], ours)
-                    self.assertEqual(img.read_bytes(), bytes(raw), "looking does not write")
-                    self.assertIs(hana._esp_mend(str(img)), ours)
-                    self.assertEqual(img.read_bytes(), good if ours else bytes(raw))
-        img.write_bytes(b"\0" * 32768)
-        self.assertEqual((hana._esp_look(str(img)), hana._esp_mend(str(img)), hana._esp_look("/non/esiste")), ({}, False, {}))
 
     def test_a_healthy_one_is_never_called_damaged(self):
         disks = json.loads(self.lsblk)

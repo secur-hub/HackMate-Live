@@ -4911,11 +4911,11 @@ class Guide(App):
                                          L("Su quale disco?", "On which disk?")),
                              lambda key: go(fast[int(key)]) if key else None)
         elif unread:
-            say(L(f"Non riesco a leggere la partizione di avvio (EFI) su {', '.join(name(d) for d in unread)}. Può essere "
-                  "quella di macOS 27, ma anche di un altro macOS: non la tocco. Fatti seguire a distanza (F9 → Modalità "
+            say(L(f"La partizione di avvio (EFI) su {', '.join(name(d) for d in unread)} è rovinata e non è certo com'era. Può "
+                  "essere quella di macOS 27, ma anche di un altro macOS: non la tocco. Fatti seguire a distanza (F9 → Modalità "
                   "assistita) o installa di nuovo macOS 27.",
-                  f"I cannot read the boot partition (EFI) on {', '.join(name(d) for d in unread)}. It may be macOS 27's, but "
-                  "also another macOS's: I leave it alone. Get remote help (F9 → Assisted mode) or install macOS 27 again."))
+                  f"The boot partition (EFI) on {', '.join(name(d) for d in unread)} is damaged and it is not certain how it "
+                  "was. It may be macOS 27's, but also another macOS's: I leave it alone. Get remote help (F9 → Assisted mode) or install macOS 27 again."))
         elif slow:
             say(L(f"macOS 27 parte già con un solo processore ({', '.join(name(d) for d in slow)}): il problema è un altro. "
                   "Fatti seguire a distanza (F9 → Modalità assistita) o prova a installare di nuovo.",

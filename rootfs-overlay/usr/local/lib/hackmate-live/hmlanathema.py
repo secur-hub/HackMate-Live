@@ -46,12 +46,12 @@ import os
 import re
 import shutil
 import signal
-import struct
 import subprocess
 import threading
 import time
 from pathlib import Path
 
+import hmlefi
 import hmlsys as hs
 from hmli18n import L
 
@@ -1375,87 +1375,13 @@ def _cpu_disks() -> list[dict]:
 GPT_EFI, GPT_APFS = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "7c3457ef-0000-11aa-aa11-00306543ecac"
 
 
-def _esp_look(dev: str) -> dict:
-    """La partizione EFI (FAT32) letta da noi, senza montarla e senza scrivere: serve quando Linux non la apre.
-    {'at': dove sta il settore di avvio buono (0, o 3072 se vale solo la sua copia), 'fats': dove sta, nelle due FAT, il
-    primo pezzo della cartella principale, 'fat_ok': tutti validi, 'loader': c'è \\anathema\\xkernel}; {} se non si legge."""
-    def names(raw: bytes) -> dict:
-        found = {}
-        for i in range(0, len(raw), 32):
-            e = raw[i:i + 32]
-            if len(e) < 32 or not e[0]:
-                break
-            if e[0] != 0xE5 and e[11] != 0x0F:
-                found[e[:11]] = (e[11], struct.unpack_from("<H", e, 20)[0] << 16 | struct.unpack_from("<H", e, 26)[0])
-        return found
-    try:
-        with open(dev, "rb") as f:
-            for at in (0, 6 * 512):
-                f.seek(at)
-                b = f.read(512)
-                if len(b) < 512 or b[510:] != b"\x55\xaa" or b[82:87] != b"FAT32":
-                    continue
-                size, per, reserved, fats = struct.unpack_from("<HBHB", b, 11)
-                length, root = struct.unpack_from("<I", b, 36)[0], struct.unpack_from("<I", b, 44)[0]
-                if size != 512 or per not in (1, 2, 4, 8, 16, 32, 64, 128) or not reserved or fats not in (1, 2) \
-                        or not 0 < length < 1 << 20 or not 2 <= root < length * 128:
-                    continue
-
-                def folder(n: int) -> bytes:
-                    """I pezzi di una cartella, seguendo la prima FAT finché è valida (il primo si legge comunque)."""
-                    raw = b""
-                    for _i in range(64):
-                        f.seek((reserved + fats * length + (n - 2) * per) * size)
-                        raw += f.read(per * size)
-                        f.seek(reserved * size + n * 4)
-                        n = struct.unpack("<I", f.read(4))[0] & 0x0FFFFFFF
-                        if not 2 <= n < length * 128:
-                            break
-                    return raw
-                where = [(reserved + n * length) * size + root * 4 for n in range(fats)]
-                valid = []
-                for pos in where:
-                    f.seek(pos)
-                    n = struct.unpack("<I", f.read(4))[0] & 0x0FFFFFFF
-                    valid.append(2 <= n < length * 128 or n >= 0x0FFFFFF8)
-                kind, first = names(folder(root)).get(b"ANATHEMA   ", (0, 0))
-                loader = bool(kind & 0x10 and 2 <= first < length * 128 and b"XKERNEL    " in names(folder(first)))
-                return {"at": at, "fats": where, "fat_ok": all(valid), "loader": loader}
-    except (OSError, struct.error) as exc:
-        hs.log(f"anathema processori {dev}: {exc}")
-    return {}
-
-
-def _esp_mend(dev: str) -> bool:
-    """I due guasti che fermano anche fsck.fat («root dir starts with a bad cluster», settore di avvio illeggibile): il
-    settore di avvio si rimette dalla sua copia, il primo pezzo della cartella principale torna segnato come usato.
-    Solo se dentro si è riconosciuto il caricatore di Anathema; il resto lo fa fsck.fat."""
-    look = _esp_look(dev)
-    if not look.get("loader") or (not look["at"] and look["fat_ok"]):
-        return False
-    with open(dev, "r+b") as f:
-        if look["at"]:
-            f.seek(look["at"])
-            boot = f.read(512)
-            f.seek(0)
-            f.write(boot)
-        if not look["fat_ok"]:
-            for pos in look["fats"]:
-                f.seek(pos)
-                f.write(struct.pack("<I", 0x0FFFFFFF))
-        f.flush()
-        os.fsync(f.fileno())
-    hs.log(f"anathema processori {dev}: rimesso {'il settore di avvio ' if look['at'] else ''}"
-           f"{'' if look['fat_ok'] else 'la cartella principale'}")
-    return True
-
-
 def cpu_damaged() -> list[dict]:
     """Le partizioni EFI di macOS 27 che non si aprono nemmeno in sola lettura, come può succedere dopo un blocco:
     cpu_disks() non le vede. Si guardano solo quelle di tipo EFI con una partizione APFS sullo stesso disco, mai quello
-    della live, e solo leggendo (_esp_look).
-    [{'dev', 'model', 'size', 'usb', 'sure'}]; sure: dentro c'è il caricatore di Anathema, si può riparare. Falso se non si
-    legge proprio niente: può essere di un altro macOS e non si tocca. Se si legge e il caricatore non c'è, non compare."""
+    della live, e solo leggendo (hmlefi.look).
+    [{'dev', 'model', 'size', 'usb', 'sure'}]; sure: dentro c'è il caricatore di Anathema e si sa con certezza che cosa
+    rimettere. Falso se non si legge proprio niente (può essere di un altro macOS) o se non è certo com'era: non si tocca.
+    Se si legge e il caricatore non c'è, non compare."""
     with _ESP_LOCK:
         boot, parts, out = hs.boot_disk(), [p for p in _lsblk() if p.get("type") == "part"], []
         apfs = {p["_disk"].get("name") for p in parts
@@ -1473,12 +1399,12 @@ def cpu_damaged() -> list[dict]:
             if hs.run(["mount", "-t", "vfat", "-o", "ro", dev, str(mnt)], timeout=30)[0] == 0:
                 hs.run(["umount", str(mnt)], timeout=30)
                 continue                                    # si apre: è di cpu_disks(), o non è nostra
-            look = _esp_look(dev)
+            look = hmlefi.look(dev)
             hs.log(f"anathema processori {dev}: non si apre; {look or 'non si legge'}")
             if look.get("loader") or not look:
                 out.append({"dev": dev, "model": " ".join(str(disk.get("model") or "").split()),
                             "size": int(disk.get("size") or 0), "usb": (disk.get("tran") or "").lower() == "usb",
-                            "sure": bool(look)})
+                            "sure": bool(look) and not look["stop"]})
     return out
 
 
@@ -1504,16 +1430,25 @@ class _Refused(Exception):
 
 def _esp_change(dev: str, change) -> tuple[bool, str]:
     """Monta la partizione EFI di dev in scrittura, chiama change(cartella anathema, stato) -> messaggio, smonta. Dopo un
-    blocco la partizione può essere rimasta a metà e Linux rifiutarla o tenerla in sola lettura: allora fsck.fat la mette
-    a posto (solo quella) e si riprova una volta. Chi chiama lo dice prima, nella domanda di conferma (repair_note)."""
+    blocco la partizione può essere rimasta a metà e Linux rifiutarla o tenerla in sola lettura: allora, solo se
+    dentro c'è il caricatore di Anathema ed è certo com'era, si rimette quello che manca, fsck.fat fa il resto (solo su
+    quella) e si riprova una volta. Chi chiama lo dice prima, nella domanda di conferma (repair_note)."""
     if running():
         return False, L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
                         "A build or an installation is running: wait until it is done.")
     with _ESP_LOCK:
         ok, msg, broken = _esp_once(dev, change)
         if broken:
+            look = hmlefi.look(dev)
+            if not look.get("loader") or look["stop"]:
+                hs.log(f"anathema processori {dev}: non si ripara; {look or 'non si legge'}")
+                return False, msg + " " + L(
+                    "Non la riparo: da quello che resta non è certo com'era, e provando potrei perdere altro. Non ho scritto "
+                    "niente: serve l'assistenza (F9 → Modalità assistita) o installare di nuovo macOS 27.",
+                    "I do not repair it: from what is left it is not certain how it was, and trying could lose more. I wrote "
+                    "nothing: get remote help (F9 → Assisted mode) or install macOS 27 again.")
             try:
-                _esp_mend(dev)
+                hmlefi.write(dev, look["writes"])
             except OSError as exc:
                 hs.log(f"anathema processori {dev}: {exc}")
             rc, out = hs.run(["fsck.fat", "-a", dev], timeout=120)
