@@ -142,6 +142,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlAmdMonitor, HML_AMD_MONITOR)
 #define P_CONFIG_APER_SIZE  P_(0x150C)  /* BAR0 in MB, vista dall'acceleratore (AMDVIHWMemory::getHWMemoryApertureSize) */
 #define P_CONFIG_REG_APER_SIZE P_(0x150D) /* BAR dei registri in byte (AMDVIHardware::getRegisterAperSize) */
 #define P_CONFIG_MEMSIZE    P_(0x150A)  /* VRAM in MB; != 0 = già avviata (amdgpu_device_need_post) */
+#define P_RLC_SAFE_MODE     P_(0xEC05)  /* gfx_8_0_d.h: bit 0 = CMD, torna 0 quando la RLC ha preso il comando */
+#define P_RLC_GPM_STAT      P_(0xEC40)  /* bit 0 = RLC occupata, bit 1 e 2 = alimentazione e orologio di GFX accesi */
 #define P_HDP_MEM_FLUSH     P_(0x1520)
 #define P_DC_HPD_INT_STATUS P_(0x1898)  /* dce_11_2_d.h: HPD n a 0x1898 + 8n; bit 1 = SENSE, bit 4 = SENSE_DELAYED */
 #define P_CRTC_CONTROL      P_(0x1B9C)
@@ -328,6 +330,8 @@ static const char *p_reg_name(int sp, uint64_t off)
     case P_MC_SEQ_TRAIN_WAKE: return "MC_SEQ_TRAIN_WAKEUP_CNTL";
     case P_MC_SEQ_MISC0: return "MC_SEQ_MISC0";
     case P_PCIE_EFUSE4: return "PCIE_EFUSE4";
+    case P_RLC_SAFE_MODE: return "RLC_SAFE_MODE";
+    case P_RLC_GPM_STAT: return "RLC_GPM_STAT";
     case P_BUS_CNTL: return "BUS_CNTL";
     case P_CONFIG_MEMSIZE: return "CONFIG_MEMSIZE";
     case P_CONFIG_APER_SIZE: return "CONFIG_APER_SIZE";
@@ -485,6 +489,9 @@ static bool p_reg_fixed(HmlAmd *s, int sp, uint64_t off, uint32_t *v)
         return true;
     case P_CONFIG_REG_APER_SIZE:
         *v = s->mmio_kb * KiB;  /* con 0 l'acceleratore passa da MM_INDEX per ogni registro */
+        return true;
+    case P_RLC_GPM_STAT:
+        *v = 6;                     /* GFX alimentata e con l'orologio, RLC ferma (gfx_v8_0_set_safe_mode) */
         return true;
     case P_PCIE_EFUSE4:
         *v = s->strap_rev << 28;    /* STRAP_BIF_ATI_REV_ID */
@@ -833,6 +840,26 @@ static uint32_t smc_rw(HmlAmd *s, int n, bool write, uint32_t v)
 }
 
 /* Lettura e scrittura di un registro (diretto, indiretto o SMN) con le regole speciali. */
+/* Polaris: registri di posizione di un CRTC acceso (CRTC_CONTROL bit 0), con il tempo di 1080p a 60 Hz: 1125 righe.
+ * Solo il tempo che passa: nessuna immagine. CRTC spento: 0 = resta il valore scritto. */
+static bool p_crtc_conta(HmlAmd *s, uint64_t off, uint32_t *v)
+{
+    static const uint16_t passo[6] = { 0, 0x200, 0x400, 0x2600, 0x2800, 0x2A00 };
+    for (int i = 0; i < 6; i++) {
+        uint64_t righe, base = P_(0x1B9C + passo[i]);
+        if (off != base + 4 * 10 && off != base + 4 * 12) {    /* STATUS_FRAME_COUNT 0x1BA6, STATUS_HV_COUNT 0x1BA8 */
+            continue;
+        }
+        if (!(store_get(s, SP_MMIO, base) & 1)) {
+            return false;
+        }
+        righe = (uint64_t)qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 14815;
+        *v = off == base + 4 * 10 ? (righe / 1125) & 0xFFFFFF : righe % 1125;
+        return true;
+    }
+    return false;
+}
+
 static uint32_t reg_read(HmlAmd *s, int sp, uint64_t off)
 {
     uint32_t v;
@@ -881,6 +908,10 @@ static uint32_t reg_read(HmlAmd *s, int sp, uint64_t off)
                  * DIR_CNTL_DONETOG (bit 1) segue DIR_CNTL_TOG (bit 9) del CNTL. Con 0 CAIL leggeva CG_VCLK_STATUS
                  * 20891 volte, poi «CAIL_ASICSetup() failed» (run 52324911302) */
                 v = (v & ~3u) | 1 | ((store_get(s, SP_SMC, off - 4) >> 9 & 1) << 1);
+            } else if (sp == SP_MMIO && off == P_RLC_SAFE_MODE) {
+                v &= ~1u;                               /* comando preso subito */
+            } else if (sp == SP_MMIO && p_crtc_conta(s, off, &v)) {
+                ;
             } else if (sp == SP_MMIO && off == P_DENTIST_DISPCLK) {
                 v |= 0x180000;  /* cambio di DISPCLK e DPREFCLK finito (il controller lo leggeva 110 volte, sempre 0) */
             }

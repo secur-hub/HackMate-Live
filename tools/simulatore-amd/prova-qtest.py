@@ -155,6 +155,32 @@ ok("DENTIST: cambi finiti", s.r(DENTIST) & 0x180000 == 0x180000, "%#x" % s.r(DEN
 s.w(DENTIST, 0x10)
 ok("DENTIST: finiti anche dopo una scrittura", s.r(DENTIST) == 0x180010, "%#x" % s.r(DENTIST))
 
+s.w(0xEC05 * 4, 3)
+ok("RLC_SAFE_MODE: il comando torna 0", s.r(0xEC05 * 4) == 2, "%#x" % s.r(0xEC05 * 4))
+ok("RLC_GPM_STAT: GFX accesa, RLC ferma", s.r(0xEC40 * 4) == 6)
+for crtc, base in ((0, 0x1B9C), (3, 0x419C)):
+    fermo = (s.r((base + 12) * 4), s.r((base + 10) * 4))
+    s.w(base * 4, 1)
+    s.cmd("clock_step 20000000")
+    a = (s.r((base + 12) * 4), s.r((base + 10) * 4))
+    s.cmd("clock_step 17000000")
+    b = (s.r((base + 12) * 4), s.r((base + 10) * 4))
+    ok("CRTC%d: fermo da spento, conta da acceso" % crtc, fermo == (0, 0) and a[0] != b[0] and b[1] > a[1], "%s %s" % (a, b))
+    s.w(base * 4, 0)
+
+
+def vram(alto, basso, v=None):
+    s.w(0x18, alto)
+    s.w(0, 0x80000000 | basso)
+    if v is None:
+        return s.r(4)
+    s.w(4, v)
+
+
+vram(3, 0x7FF84F2C, 0x12345678)
+vram(0, 0x1000, 0xCAFE)
+ok("VRAM con MM_INDEX: cima degli 8 GB e BAR0 distinti", (vram(3, 0x7FF84F2C), vram(0, 0x1000), vram(3, 0x7FF84F30)) ==
+   (0x12345678, 0xCAFE, 0))
 ok("DDC1 alta a riposo", s.r(DDC1 + 12) == 0x101, "%#x" % s.r(DDC1 + 12))
 d = DDC(s)
 ok("DDC1 alta con i pin presi dal driver", s.r(DDC1 + 12) == 0x101, "%#x" % s.r(DDC1 + 12))
