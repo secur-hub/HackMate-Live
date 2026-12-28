@@ -33,35 +33,32 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: office-nostre, path: nostre, retention-days: 7 }
 
-  motore:       # Wine e i nostri pezzi montati una volta sola: nessun file di Office
+  motore:       # Wine e i nostri pezzi montati una volta sola: nessun file di Office. Non esegue programmi Intel, quindi non serve un Mac Intel
     needs: attrezzi
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Motore
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          L=$HOME/lavoro; mkdir -p "$L"; echo "LAVORO=$L" >> "$GITHUB_ENV"; df -h / | tail -1
-          gh run download "$MOTORE_DA" -R "$GITHUB_REPOSITORY" -n wine-m27 -D m & a=$!
-          gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n wine-unito -D unito; [ -f unito/monta.sh ] || { mkdir -p u; for t in unito/*.t*gz; do tar xzf "$t" -C u; done; rm -rf unito; mv "$(dirname "$(find u -name monta.sh | head -1)")" unito; }
-          gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n programmi-prove; tar xzf prove.tgz
-          mkdir -p "$L/pezzi/solo-senza-scheda-grafica"; cp "$(find . -name opengl-processore.dylib | head -1)" "$L/pezzi/solo-senza-scheda-grafica/"; cp unito/office.reg "$L/pezzi/"
-          v() { curl -fsSL --retry 3 -o "$3" "$2" && echo "$1  $3" | shasum -a 256 -c -; }
-          G=https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4
-          v e590b7d988a32d6aa4cf1d8aa3aa3d33766fdd4cf4c89c2dcc2095ecb28d066f $G-x86_64.msi "$L/wine-gecko-2.47.4-x86_64.msi"
-          v 26cecc47706b091908f7f814bddb074c61beb8063318e9efc5a7f789857793d6 $G-x86.msi "$L/wine-gecko-2.47.4-x86.msi"
-          wait $a
-          tar xzf m/wine-m27.tar.gz -C "$L"; rm -rf m
-          bash unito/monta.sh "$L/run"
-          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n office-nostre -D "$L/nostre"; cp "$L"/nostre/*.exe "$L/"
-          ls "$L"; df -h / | tail -1
-          clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -fobjc-arc -framework Foundation -framework ImageIO -framework CoreGraphics -framework Vision -o "$L/misura" tools/office-installa/misura.m
-          mkdir "$L/attrezzi"; cp tools/office-installa/{prova.sh,riassunto.py} "$L/attrezzi/"; printf %s "$OFFICE_VERSIONE" > "$L/versione"
-          COPYFILE_DISABLE=1 tar czf motore.tar.gz -C "$L" run pezzi finestre.exe uso.exe misura attrezzi versione wine-gecko-2.47.4-x86_64.msi wine-gecko-2.47.4-x86.msi; ls -l motore.tar.gz
-          if tar tzf motore.tar.gz | grep -iE 'winword|excel|powerpnt|stream\.x64|lsteamclient'; then echo "::error::file da non caricare"; exit 1; fi
+        run: bash tools/office-installa/motore.sh "$RUNNER_TEMP/m" "$UNITO_DA"; mv "$RUNNER_TEMP/m/motore.tar.gz" .
       - uses: actions/upload-artifact@v4
         with: { name: office-m27-motore, path: motore.tar.gz, retention-days: 3, compression-level: 0 }
+
+  confronto:    # Montato qui o su un Mac Intel è lo stesso? Si rifà il motore di un giro precedente, montato su Intel, e si confronta
+    needs: attrezzi
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confronto
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          bash tools/office-installa/motore.sh "$RUNNER_TEMP/m" 52282155724
+          gh run download 52325091024 -R "$GITHUB_REPOSITORY" -n office-m27-motore -D "$RUNNER_TEMP/intel"
+          bash tools/office-installa/elenco.sh "$RUNNER_TEMP/m/motore.tar.gz" > qui; bash tools/office-installa/elenco.sh "$RUNNER_TEMP/intel/motore.tar.gz" > intel
+          echo "righe: qui $(wc -l < qui), Intel $(wc -l < intel); firme valide: qui $(grep -c '^firma valida' qui), Intel $(grep -c '^firma valida' intel)"
+          diff intel qui | head -40; cmp intel qui && echo "CONFRONTO: identici"
 
   installa:
     needs: motore
