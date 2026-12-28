@@ -394,22 +394,22 @@ def _testo(p: Piano, tries: int, phase: str) -> bytes:
             + "".join(f"target={t}\n" for t in sorted(p.nuovi)) + "end\n").encode()
 
 
-def _pulisci(fat: Fat, *more: str) -> None:
-    """Toglie quello che resta di un aggiornamento finito: prima ciò che dice che cosa rimettere, poi le copie. Solo i nomi
-    che facciamo noi."""
+def _resti(fat: Fat, *more: str) -> list[str]:
+    """Quello che resta di un aggiornamento finito, nell'ordine in cui si toglie: i file aggiunti e non più voluti, ciò che
+    dice che cosa rimettere, poi le copie. Solo i nomi che facciamo noi."""
     names = {f["file"].lower() for f in (_scheda(fat) or {}).get("efi", [])} | {SCHEDA, XARGS, *more}
     for f in (UNDO, BACK):
         p = _pending(fat.read(f))
         names |= {t.lower() for t in (p or {}).get("target", [])} | {s.path.lower() for s in _scambi(fat.read(f))}
-    for t in _avanzi(fat):
-        names.add(t.lower())
+    extra = _avanzi(fat)
+    names |= {t.lower() for t in extra}
+    return extra + [BACK, UNDO] + [A + n for n in fat.names(A[:-1]) for end in (".prev-absent", ".prev", ".new")
+                                   if n.lower().endswith(end) and A + n.lower()[:-len(end)] in names]
+
+
+def _pulisci(fat: Fat, *more: str) -> None:
+    for t in _resti(fat, *more):
         fat.remove(t)
-    for f in (BACK, UNDO):
-        fat.remove(f)
-    for n in fat.names(A[:-1]):
-        for end in (".prev-absent", ".prev", ".new"):
-            if n.lower().endswith(end) and A + n.lower()[:-len(end)] in names:
-                fat.remove(A + n)
 
 
 def applica(fat: Fat, p: Piano, prova: bool = True) -> None:
@@ -419,11 +419,13 @@ def applica(fat: Fat, p: Piano, prova: bool = True) -> None:
     if riconosci(fat)["stato"] not in ("normale", "tornata", "confermata"):
         raise Rifiuto(L("Su quel disco c'è già un aggiornamento da confermare o da togliere.",
                         "That disk already has an update to confirm or to remove."))
-    _pulisci(fat, *p.nuovi)
-    old = {t: fat.read(t) for t in p.nuovi}
+    gone = _resti(fat, *p.nuovi)
+    old = {t: None if t in gone else fat.read(t) for t in p.nuovi}
     need = sum(fat.need(len(new)) + fat.need(len(old[t] or b"")) for t, new in p.nuovi.items()) + 64 * 1024
-    if fat.free() < need:
-        raise SenzaSpazio(f"servono {need // MB + 1} MB, liberi {fat.free() // MB}")
+    room = fat.free() + sum(e.size // fat.cluster * fat.cluster for e in map(fat.find, gone) if e)
+    if room < need:                     # si guarda prima di togliere le copie dell'aggiornamento precedente
+        raise SenzaSpazio(f"servono {need // MB + 1} MB, liberi {room // MB}")
+    _pulisci(fat, *p.nuovi)
     for t, new in p.nuovi.items():
         if old[t] is not None:
             fat.create(t + ".new", new)

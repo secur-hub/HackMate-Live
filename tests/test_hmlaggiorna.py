@@ -320,6 +320,18 @@ class Aggiornamento(_Disco):
         self.assertEqual(self.apri(accendi), self.vecchi)
         self.assertEqual(before[1024:], self.dev.read_bytes()[1024:], "cambia solo il conto dei posti liberi")
 
+    def test_no_room_keeps_the_way_back(self):
+        """Il secondo aggiornamento non ci sta: quello di prima si può ancora togliere."""
+        self.apri(lambda fat: ag.applica(fat, self.piano_su(fat), prova=False))
+        big = pronto(xkc({**KEXT, "org.hackmate.HMLGraficaIntel": "1.2", "org.hackmate.Nuovo": "1.0"}, lista(2, 7),
+                         more=ag.AMFI + ag.SANDBOX + b"G" * 690_000))
+        p = self.piano(files=big, live="1.15", fixes="terze")
+        with self.assertRaises(hmlfat.SenzaSpazio):
+            self.apri(lambda fat: ag.applica(fat, p))
+        self.assertEqual(self.apri(ag.riconosci)["stato"], "confermata")
+        self.apri(ag.torna)
+        self.assertEqual(self.apri(accendi), self.vecchi)
+
     def test_wifi_password_goes_along_in_memory(self):
         old = xkc(KEXT, lista(1, 9), wifi=rete("casa &amp; bottega", "segreta123"))
         new = xkc({**KEXT, "org.hackmate.HMLGraficaIntel": "1.1"}, lista(2, 7), wifi=rete("HML-nessuna-rete", "", "HML" + "-" * 200))
