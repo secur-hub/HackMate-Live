@@ -18,7 +18,7 @@ concurrency:
 env:
   OFFICE_VERSIONE: "16.0.20729.20116"   # 2612, canale corrente, 24/12/2026
   MOTORE_DA: "52201334017"              # wine-m27: Wine 11.23 di Arrack con le nostre correzioni
-  PEZZI_DA: "52207952408"               # wine-office: le librerie di Wine corrette per Office, dal ramo prova/office-patch
+  PEZZI_DA: "52209002571"               # wine-office: le librerie di Wine corrette per Office, dal ramo prova/office-patch
 
 jobs:
   attrezzi:
