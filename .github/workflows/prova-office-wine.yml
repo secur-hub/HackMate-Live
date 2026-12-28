@@ -59,14 +59,13 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      # metal: Apple Silicon via Rosetta, solo il disegno; con [metal] nel messaggio del commit gira solo quello
       matrix:
-        include:
-          - { bit: "64", mac: macos-15-intel, nome: "64", solo: "" }
-          - { bit: "32", mac: macos-15-intel, nome: "32", solo: "" }
-          - { bit: "64 32", mac: macos-15, nome: "metal", solo: "1" }   # Apple Silicon con Metal, via Rosetta: solo il disegno
+        include: ${{ fromJSON(contains(github.event.head_commit.message, '[metal]') && '[{"bit": "64 32", "mac": "macos-15", "nome": "metal", "solo": "1"}]' || '[{"bit": "64", "mac": "macos-15-intel", "nome": "64", "solo": ""}, {"bit": "32", "mac": "macos-15-intel", "nome": "32", "solo": ""}, {"bit": "64 32", "mac": "macos-15", "nome": "metal", "solo": "1"}]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Le prove su macOS 15
+        timeout-minutes: 40
         env: { GH_TOKEN: "${{ github.token }}", BITS: "${{ matrix.bit }}", SOLO_DISEGNO: "${{ matrix.solo }}" }
         run: |
           scarica() { for i in 1 2 3 4; do rm -rf $3; gh run download "$1" -R "$GITHUB_REPOSITORY" -n $2 -D $3 && return 0; sleep 15; done; return 1; }
