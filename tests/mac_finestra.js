@@ -9,7 +9,7 @@ function run([cosa, che]) {
     for (const f of w) {
       if (!String(f.name()).includes('HackMate')) continue;
       if (cosa === 'chiudi') { f.buttons.whose({ subrole: 'AXCloseButton' })[0].actions.byName('AXPress').perform(); return 'ok'; }
-      const righe = [];
+      const righe = [`FINESTRA ${f.position()} ${f.size()}`];
       for (const e of f.uiElements()) {
         const r = e.role(), n = r === 'AXButton' || r === 'AXCheckBox' ? e.title() || e.name() : r === 'AXScrollArea' ? '' : e.value();
         if (cosa === 'premi' && n === che) { e.actions.byName('AXPress').perform(); return 'premuto ' + che; }

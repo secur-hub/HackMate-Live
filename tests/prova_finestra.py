@@ -25,6 +25,11 @@ def finche(cosa, che: str, secondi: float = 60) -> str:
         t = finestra("leggi")
         if cosa(t):
             print(f"--- {che}\n{t}\n", flush=True)
+            misure = [list(map(int, m)) for m in re.findall(r"^\w+ (-?\d+),(-?\d+) (\d+),(\d+)", t, re.M)]
+            fx, fy, fw, fh = misure[0]
+            fuori = [m for m in misure[1:] if m[0] < fx or m[1] < fy or m[0] + m[2] > fx + fw or m[1] + m[3] > fy + fh]
+            if fuori:
+                sys.exit(f"::error::{che}: fuori dalla finestra {misure[0]}: {fuori}")
             return t
         time.sleep(0.5)
     sys.exit(f"::error::{che}: non visto. Ultima lettura:\n{t}")

@@ -210,16 +210,20 @@ function run(argv) {
       no.setFrame($.NSMakeRect(M + a + 8, y, no.frame.size.width + 24, 32));
       y -= 10;
     }
-    let x = M;
-    for (const p of [principale, rapporto, mostra, ferma, togli]) {
-      if (p.isHidden) continue;
-      p.sizeToFit;
-      const a = p.frame.size.width + 12;
-      p.setFrame($.NSMakeRect(x, M - 6, a, 32));
-      x += a + 4;
+    let sotto = M - 6;
+    for (const fila of [[principale, rapporto, mostra], [ferma, togli]]) {      // tutti insieme non ci starebbero in larghezza
+      let x = M;
+      for (const p of fila) {
+        if (p.isHidden) continue;
+        p.sizeToFit;
+        const a = p.frame.size.width + 12;
+        p.setFrame($.NSMakeRect(x, sotto, a, 32));
+        x += a + 4;
+      }
+      if (x > M) sotto += 36;
     }
+    sotto += 6;
     testo(nomeElenco, 4);
-    const sotto = M + 36;
     elenco.s.setFrame($.NSMakeRect(M, sotto, largo, Math.max(60, y - sotto)));
   }
 
