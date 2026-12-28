@@ -49,6 +49,7 @@ int main(int c, char **v) { @autoreleasepool {
         }
         double a = scala * scala; long at[3] = {am, ab, ag}; int ok = id && k[3] + k[0] + k[1] > 0;
         for (int j = 0; j < 3; j++) if (labs((long)(k[j] / a) - at[j]) > at[j] / 100 + 50) ok = 0;
+        if (k[4] / a > 50) ok = 0;   // punti che nessuno ha disegnato
         ok ? bene++ : male++;
         printf("%-4s %-11s %-12s magenta %6.0f/%d blu %6.0f/%d giallo %5.0f/%d verde %6.0f altro %6.0f riquadro %d,%d-%d,%d%s\n", ok ? "SI" : "NO", m, nome,
                k[0] / a, am, k[1] / a, ab, k[2] / a, ag, k[3] / a, k[4] / a, x1 < 0 ? 0 : x0, x1 < 0 ? 0 : y0, x1 + 1, y1 + 1, id ? "" : " (finestra non trovata)");

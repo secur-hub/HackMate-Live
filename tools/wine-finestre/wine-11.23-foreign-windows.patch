@@ -67,10 +67,10 @@ index 0aa02b3..7cd12e1 100644
  
 diff --git a/dlls/win32u/foreign.c b/dlls/win32u/foreign.c
 new file mode 100644
-index 0000000..7defc52
+index 0000000..7052139
 --- /dev/null
 +++ b/dlls/win32u/foreign.c
-@@ -0,0 +1,620 @@
+@@ -0,0 +1,719 @@
 +/*
 + * Windows drawn by one process inside the top-level window of another process
 + *
@@ -120,6 +120,7 @@ index 0000000..7defc52
 +#define FOREIGN_MAGIC        0x57464731
 +#define FOREIGN_HEADER_SIZE  4096
 +#define FOREIGN_RECT_COUNT   64
++#define FOREIGN_UNTOUCHED    0x5a000000  /* pixel which has never been drawn to, black for anyone reading it */
 +
 +struct foreign_header
 +{
@@ -230,6 +231,11 @@ index 0000000..7defc52
 +    struct foreign_surface *surface = CONTAINING_RECORD( window_surface, struct foreign_surface, header );
 +    struct foreign_header *shared = surface->shared;
 +    ULONG head = shared->head;
++    RECT bounds;
++
++    /* the dirty rect has been extended to aligned coordinates, and we don't want what's around */
++    if (!intersect_rect( &bounds, dirty, &window_surface->bounds )) return TRUE;
++    dirty = &bounds;
 +
 +    add_bounds_rect( &shared->drawn, dirty );
 +    if (head - (ULONG)ReadAcquire( (LONG *)&shared->tail ) < FOREIGN_RECT_COUNT)
@@ -314,6 +320,7 @@ index 0000000..7defc52
 +    surface->id       = id;
 +    surface->shared   = (struct foreign_header *)((char *)bits - FOREIGN_HEADER_SIZE);
 +
++    for (i = 0; i < width * height; i++) ((DWORD *)bits)[i] = FOREIGN_UNTOUCHED;
 +    reset_bounds( &surface->shared->drawn );
 +    surface->shared->width  = width;
 +    surface->shared->height = height;
@@ -514,24 +521,116 @@ index 0000000..7defc52
 +    return NULL;
 +}
 +
-+/* copy the parts of the rects which are inside clip, all of them relative to the window; dc_org is the origin of the DC */
-+static void copy_foreign_rects( struct foreign_view *view, HDC hdc, const RECT *dc_org, const RECT *clip,
-+                                const RECT *rects, UINT count )
++struct foreign_blit
++{
++    HDC          hdc;
++    POINT        dc_org;    /* origin of the DC, relative to the window */
++    const DWORD *bits;
++    POINT        bits_org;  /* origin of the bits, relative to the window */
++    LONG         width;
++    LONG         height;
++};
++
++static void blit_foreign_rect( const struct foreign_blit *blit, const RECT *rect )
 +{
 +    char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
 +    BITMAPINFO *info = (BITMAPINFO *)buffer;
++
++    if (IsRectEmpty( rect )) return;
++    init_foreign_info( info, blit->width, blit->height );
++    /* the origin of the source is always the bottom left */
++    NtGdiSetDIBitsToDeviceInternal( blit->hdc, rect->left - blit->dc_org.x, rect->top - blit->dc_org.y,
++                                    rect->right - rect->left, rect->bottom - rect->top,
++                                    rect->left - blit->bits_org.x, blit->height - (rect->bottom - blit->bits_org.y),
++                                    0, blit->height, blit->bits, info, DIB_RGB_COLORS, 0, 0, FALSE, NULL );
++}
++
++/* copy what's been drawn in a rect, leaving alone the pixels which were never touched */
++static void blit_foreign_pixels( const struct foreign_blit *blit, const RECT *rect )
++{
++    LONG x, y, start, width = rect->right - rect->left;
++    RECT run, pending = {0};
++
++    for (y = rect->top; y < rect->bottom; y++)
++    {
++        const DWORD *row = blit->bits + (y - blit->bits_org.y) * blit->width + rect->left - blit->bits_org.x;
++        BOOL untouched = FALSE;
++
++        for (x = 0; x < width; x++) untouched |= row[x] == FOREIGN_UNTOUCHED;
++
++        for (x = 0; x < width; x++)
++        {
++            if (untouched)
++            {
++                while (x < width && row[x] == FOREIGN_UNTOUCHED) x++;
++                if (x == width) break;
++                for (start = x; x < width && row[x] != FOREIGN_UNTOUCHED;) x++;
++            }
++            else
++            {
++                start = 0;
++                x = width;
++            }
++
++            SetRect( &run, rect->left + start, y, rect->left + x, y + 1 );
++            if (pending.bottom == y && pending.left == run.left && pending.right == run.right) pending.bottom++;
++            else
++            {
++                blit_foreign_rect( blit, &pending );
++                pending = run;
++            }
++        }
++    }
++    blit_foreign_rect( blit, &pending );
++}
++
++/* The window belongs to us, and somebody else has drawn over it: take the pixels away from the shared surface, as they
++ * would be outdated the next time. The other process may be drawing meanwhile. */
++static DWORD *take_foreign_pixels( struct foreign_view *view, const RECT *rect )
++{
++    LONG x, y, width = rect->right - rect->left, height = rect->bottom - rect->top;
++    DWORD *bits, *dst;
++
++    if (!(bits = dst = malloc( (size_t)width * height * 4 ))) return NULL;
++    for (y = rect->top; y < rect->bottom; y++)
++    {
++        LONG *src = (LONG *)((char *)view->shared + FOREIGN_HEADER_SIZE) + y * view->width;
++        for (x = rect->left; x < rect->right; x++, dst++)
++            if ((*dst = ReadNoFence( src + x )) != FOREIGN_UNTOUCHED) *dst = InterlockedExchange( src + x, FOREIGN_UNTOUCHED );
++    }
++    return bits;
++}
++
++/* copy the parts of the rects which are inside clip, all of them relative to the window */
++static void copy_foreign_rects( struct foreign_view *view, HDC hdc, const RECT *dc_rect, const RECT *clip,
++                                const RECT *rects, UINT count )
++{
++    struct foreign_blit blit = { .hdc = hdc, .dc_org = { dc_rect->left, dc_rect->top } };
++    BOOL take = is_current_process_window( view->hwnd ) != 0;
++    DWORD *bits = NULL;
 +    RECT rect;
 +    UINT i;
 +
-+    init_foreign_info( info, view->width, view->height );
 +    for (i = 0; i < count; i++)
 +    {
 +        if (!intersect_rect( &rect, &rects[i], clip )) continue;
-+        /* the origin of the source is always the bottom left */
-+        NtGdiSetDIBitsToDeviceInternal( hdc, rect.left - dc_org->left, rect.top - dc_org->top,
-+                                        rect.right - rect.left, rect.bottom - rect.top,
-+                                        rect.left, view->height - rect.bottom, 0, view->height,
-+                                        (char *)view->shared + FOREIGN_HEADER_SIZE, info, DIB_RGB_COLORS, 0, 0, FALSE, NULL );
++        if (take)
++        {
++            if (!(bits = take_foreign_pixels( view, &rect ))) return;
++            blit.bits = bits;
++            blit.bits_org.x = rect.left;
++            blit.bits_org.y = rect.top;
++            blit.width = rect.right - rect.left;
++            blit.height = rect.bottom - rect.top;
++        }
++        else
++        {
++            blit.bits = (const DWORD *)((char *)view->shared + FOREIGN_HEADER_SIZE);
++            blit.width = view->width;
++            blit.height = view->height;
++        }
++        blit_foreign_pixels( &blit, &rect );
++        if (take) free( bits );
 +    }
 +}
 +

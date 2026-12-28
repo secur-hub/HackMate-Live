@@ -75,6 +75,19 @@ jobs:
             WINEPREFIX="$PWD/$m-pfx" $m/bin/wine b/due-x86_64.exe V x | tr -d '\r' | sed "s/HMLR/HMLR $m/" | tee -a registri/velocita.txt; WINEPREFIX="$PWD/$m-pfx" $m/bin/wineserver -k || true
           done; done
           echo "== medie"; awk '{k=$2; for (i=3; i<NF; i++) k=k" "$i; if ($NF+0>0) {s[k]+=$NF; n[k]++}} END {for (k in s) printf "MEDIA %s %.0f (%d)\n", k, s[k]/n[k], n[k]}' registri/velocita.txt | sort | tee registri/medie.txt
+      - name: Le prove di Arrack con la correzione
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          rm -rf arrack/engine/wine arrack/engine/mingw; P=arrack/build/patched; mkdir -p arrack/build
+          for i in 1 2 3; do gh run download "$CORRETTI_DA" -R "$GITHUB_REPOSITORY" -n arrack-dxmt-corretto -D dxmt && break; rm -rf dxmt; sleep 10; done
+          mkdir -p $P; for d in corretti dxmt nuovi; do cp -R $d/ $P/; done; chmod +x $P/bin/wineserver
+          cd arrack; make > make.log 2>&1; bin/setup-bridge-deps > ponte.log 2>&1 && JOBS=$(sysctl -n hw.ncpu) bin/build-bridge >> ponte.log 2>&1 || { tail -30 ponte.log; exit 1; }
+          bin/build-engine; cmp build/patched/lib/wine/x86_64-unix/win32u.so engine/run/lib/wine/x86_64-unix/win32u.so
+          make winsteam build/sync.exe build/bridge64.exe build/bridge32.exe build/fakesteam/steamclient.dylib build/setup.exe build/game64.exe build/game32.exe build/capture.dylib > prove.log 2>&1
+          M=engine/mingw/bin/x86_64-w64-mingw32-clang
+          $M -O2 -o build/displays.exe tests/displays.c -luser32 -lgdi32 -lwin32u || $M -O2 -o build/displays.exe tests/displays.c -luser32 -lgdi32
+          cd ..; bash tools/arrack/prove.sh arrack finestre; mkdir -p registri/arrack; cp arrack/registri/finestre/* registri/arrack/
+          ! grep 'NO (uscita' registri/arrack/riepilogo.txt
       - name: Riepilogo
         if: always()
         run: |

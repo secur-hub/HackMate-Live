@@ -209,7 +209,13 @@ static void una_prova(const char *m)
     if (!com->pronto || com->errore) { printf("HMLR %s non-parte %x\n", m, (UINT)com->errore); fflush(stdout); goto fine; }
     messaggi(500);
     passo(m, "ferma", !strcmp(m, "d3d11-top") ? 480000 : 60000, 0, 0);
-    if (top) goto fine;
+    if (top) {      /* A ridipinge la sua finestra, poi B ci disegna ancora: non deve tornare niente di vecchio */
+        if (!strcmp(m, "gdi-top")) {
+            InvalidateRect(finestra, NULL, TRUE); UpdateWindow(finestra); passo(m, "ridipinta", 0, 0, 0);
+            PostMessageA(FindWindowA("HmlDueB", NULL), WM_COLORE, BLU, 0); passo(m, "colore", 0, 60000, 0);
+        }
+        goto fine;
+    }
     figlia = GetWindow(finestra, GW_CHILD);
     if (!figlia) { printf("HMLR %s senza-figlia\n", m); goto fine; }
     comanda(WM_COLORE, BLU); passo(m, "colore", 0, 60000, 0);
