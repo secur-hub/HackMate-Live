@@ -8,7 +8,9 @@
 #     EXT_AMD    cartella Extensions di Tahoe da cui copiare i kext AMD (KDK o installer)
 #     BUNDLE_ID  i kext AMD da mettere nella collezione (le loro librerie vengono da sole)
 # HML_HWLIBS="AMDRadeonX...HWLibs ...": tiene solo queste HWLibs (le altre si tolgono dalla copia);
-# HML_AMD_ENTITLEMENT=1: correzione dell'entitlement negli acceleratori (amd-entitlement.py).
+# HML_AMD_ENTITLEMENT=1: correzione dell'entitlement negli acceleratori (amd-entitlement.py);
+# HML_AMD_VCE=1: interruzione del codificatore video in AMDSupport (polaris-correzioni.py vce); se non si può fare si
+# esce con 2, senza collegare.
 # Esce con 0 se il collegamento riesce e nessun simbolo dei kext AMD resta aperto, 1 se ne restano, 2 se kcbuild si
 # ferma. Usa kcbuild-tutti.py (kcbuild di Anathema con l'elenco UNRESOLVED intero; HML_PLIST_RISERVA, vedi lì).
 # Nella cartella resta solo il registro (kcbuild.log, la mappa .map); la collezione si cancella.
@@ -30,6 +32,9 @@ if [ -n "${HML_HWLIBS:-}" ]; then
 fi
 # HML_AMD_ENTITLEMENT=1: negli acceleratori copyClientEntitlement diventa OSBoolean::withBoolean (amd-entitlement.py)
 [ "${HML_AMD_ENTITLEMENT:-0}" = 1 ] && python3 -I "$(dirname "$0")/amd-entitlement.py" "$W/amd"
+if [ "${HML_AMD_VCE:-0}" = 1 ]; then
+	python3 -I "$(dirname "$0")/polaris-correzioni.py" vce "$W/amd" || exit 2
+fi
 G=$A/tools/m27/r273/pipeline/gen_kext_overrides.py
 python3 -I "$G" "$W/ext_ovr" "$K/Extensions" "$K/Extensions" \
 	IOGraphicsFamily AppleGPUWrangler AppleGraphicsDeviceControl IOAcceleratorFamily2 CoreAnalyticsFamily >/dev/null || exit 2

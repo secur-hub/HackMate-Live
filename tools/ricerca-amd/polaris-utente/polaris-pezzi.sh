@@ -11,7 +11,9 @@
 # macchina della prova, mai pubblicati. Va lanciato dalla cartella del repository, con LICENZE_APPLE=AGREE.
 # Variabili: ANATHEMA_REV, HAO_REV, HAO_SHA_CACHE_DYLIB, HAO_SHA_DSC, HML_POLARIS (si|no), HML_POLARIS_PACCHETTI
 # (nomi dei pacchetti, predefiniti i cinque sopra), HML_POLARIS_ADATTATORE (si|no: HMLMetalAdattatore per i 12 metodi
-# tolti in macOS 27, caricato nel programma di prova), W (predefinita /work).
+# tolti in macOS 27, caricato nel programma di prova), HML_POLARIS_CORREZIONI (si|no: polaris-correzioni.py sul driver
+# Metal, buffer Managed -> Shared e heap Shared, visti su una RX 580 vera da HacktinMac), HML_ADATTATORE_NEL_DRIVER (1: il
+# driver Metal chiede lui l'adattatore, per gli Anathema con la lista di fiducia, come metal-pezzi.sh), W (predefinita /work).
 set -euo pipefail
 [ "${LICENZE_APPLE:-}" = AGREE ] || { echo "serve LICENZE_APPLE=AGREE"; exit 1; }
 REPO=$PWD
@@ -67,6 +69,18 @@ if [ "$SI" = si ]; then
 	# shellcheck disable=SC2086
 	python3 -I "$QUI/polaris-taglia.py" --hao "$T" --cache "$C" --ext "$X" --out "$E" --firma "$R/da-firmare.txt" $PACCHETTI
 
+	# prima della firma: correzioni del driver Metal e, se chiesto, l'adattatore fra le sue librerie
+	BRONZE=$E/AMDMTLBronzeDriver.bundle/Contents/MacOS/AMDMTLBronzeDriver
+	if [ "${HML_POLARIS_CORREZIONI:-si}" = si ] && [ -f "$BRONZE" ]; then
+		log "correzioni del driver Metal (polaris-correzioni.py; HML_POLARIS_CORREZIONI=no per farne a meno)"
+		python3 -I "$REPO/tools/ricerca-amd/polaris-correzioni.py" metal "$BRONZE"
+	fi
+	if [ "${HML_ADATTATORE_NEL_DRIVER:-0}" = 1 ] && [ -f "$BRONZE" ]; then
+		[ "${HML_POLARIS_ADATTATORE:-si}" = si ] || { echo "HML_ADATTATORE_NEL_DRIVER=1 vuole HML_POLARIS_ADATTATORE=si"; exit 1; }
+		log "adattatore fra le librerie del driver Metal (HML_ADATTATORE_NEL_DRIVER=1)"
+		python3 -I "$REPO/tools/ricerca-igpu/aggiungi-dylib.py" "$BRONZE" /usr/lib/HMLMetalAdattatore.dylib --libera-sezioni
+	fi
+
 	log "firma ad hoc con m27aot (nessun diritto)"
 	while IFS=$'\t' read -r f id; do
 		"$M27AOT" --sign "$f" --ident "$id" >/dev/null
@@ -109,13 +123,15 @@ fi
 log "programma di prova HMLProvaPolaris e servizio di launchd"
 D=$R/radice/usr/local/hml-polaris; mkdir -p "$D" "$R/radice/Library/LaunchDaemons"
 "$QUI/HMLProvaPolaris/build.sh" "$D"
-python3 -I - "$R/radice/Library/LaunchDaemons/org.hackmate.provapolaris.plist" "$R/radice/usr/lib/HMLMetalAdattatore.dylib" <<'PY'
+python3 -I - "$R/radice/Library/LaunchDaemons/org.hackmate.provapolaris.plist" "$R/radice/usr/lib/HMLMetalAdattatore.dylib" \
+	"${HML_ADATTATORE_NEL_DRIVER:-0}" <<'PY'
 import os, plistlib, sys
 d = {"Label": "org.hackmate.provapolaris", "ProgramArguments": ["/usr/local/hml-polaris/HMLProvaPolaris"],
      "RunAtLoad": True, "KeepAlive": False, "StandardOutPath": "/dev/console", "StandardErrorPath": "/dev/console",
      # os_log dei framework (Metal, OpenGL, VideoToolbox, AppleGVA) anche sullo stderr, quindi sulla console
      "EnvironmentVariables": {"OS_ACTIVITY_DT_MODE": "1"}}
-if os.path.exists(sys.argv[2]):
+# con l'adattatore nel driver niente variabile: la prova dice se arriva davvero dal driver
+if os.path.exists(sys.argv[2]) and sys.argv[3] != "1":
     d["EnvironmentVariables"]["DYLD_INSERT_LIBRARIES"] = "/usr/lib/HMLMetalAdattatore.dylib"
 plistlib.dump(d, open(sys.argv[1], "wb"), fmt=plistlib.FMT_XML)
 PY
