@@ -392,17 +392,55 @@ class GuideFlow(unittest.TestCase):
                     await pilot.pause(1.3)
                     self.assertIsInstance(app.screen, guide.WelcomeScreen)
                     shown.clear()
-                    self.assist.update(comandi={"attivo": True, "voci": []})
+                    self.assist.update(comandi={"attivo": True, "voci": [], "gruppo": size[0] != 80})
                     await pilot.pause(1.3)
                     await pilot.press("f10")
                     await pilot.pause(1.5)
                     self.assertEqual(self.assist, {})
                     self.assertIsInstance(app.screen, guide.WelcomeScreen)
-                    self.assertIn("spegni il computer o stacca la rete", " ".join(n.message for n in app._notifications))
+                    said = " ".join(n.message for n in app._notifications)
+                    self.assertIn("spegni il computer o stacca la rete", said)
+                    (self.assertIn if size[0] == 80 else self.assertNotIn)("cgroup non disponibile", said)
                 answers.clear(), shown.clear()
                 self._assist(fase="collegato", chi="Peppe").clear()
                 guide.hassist.mostra = lambda: shown.append(1)
                 guide.hassist.rispondi = lambda **c: answers.append(c)
+
+        self._run(go())
+
+    def test_only_the_assistance_question_may_cover_the_command_panel(self):
+        """Sotto la domanda dell'assistenza il riquadro vale come visto; sotto qualunque altra finestra no."""
+        guide = self.guide
+        self._assist(fase="collegato", chi="Peppe", comandi={"attivo": True, "voci": []})
+        shown = []
+        guide.hassist.mostra = lambda: shown.append(1)
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(80, 25)) as pilot:
+                await pilot.pause(2.5)
+                self.assertIsInstance(app.screen, guide.AssistCommandsScreen)
+                for req in ({"rid": "r1", "passo": "vai-internet"}, {"rid": "r2", "passo": "comandi"}):
+                    self.assist.update(richiesta=dict(req, id="x"))
+                    await pilot.pause(2.3)
+                    self.assertIsInstance(app.screen, (guide.ConfirmModal, guide.TypeModal))
+                    shown.clear()
+                    await pilot.pause(2.2)
+                    self.assertTrue(shown, req)
+                    app.push_screen(guide.ConfirmModal("Altro", "copre tutto", "Sì"))       # sopra la domanda
+                    await pilot.pause(0.2)
+                    shown.clear()
+                    await pilot.pause(2.2)
+                    self.assertEqual(shown, [])
+                    app.pop_screen()
+                    await pilot.press("escape")
+                    await pilot.pause(0.2)
+                self.assist.update(richiesta={})
+                app.push_screen(guide.ConfirmModal("Altro", "copre il riquadro", "Sì"))
+                await pilot.pause(0.2)
+                shown.clear()
+                await pilot.pause(2.2)
+                self.assertEqual(shown, [])
 
         self._run(go())
 

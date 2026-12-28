@@ -4766,6 +4766,7 @@ class Guide(App):
         self._assist_dialog: tuple[str, ModalScreen] | None = None      # la domanda aperta adesso, e di quale richiesta è
         self._assist_msg: int | None = None  # numero dell'ultimo messaggio mostrato
         self._assist_on = False
+        self._assist_loose = False         # e i comandi non erano in un cgroup
         self._assist_control = False        # il controllo completo è stato acceso, in questo collegamento o prima
 
     # -- utilità -------------------------------------------------------------
@@ -5091,18 +5092,23 @@ class Guide(App):
         self._assist_dialog = (rid, modal)
         self.push_screen(modal, done)
 
+    def _assist_asking(self) -> bool:
+        """In cima c'è la domanda dell'assistenza aperta adesso, e nient'altro: il riquadro dei comandi sotto vale ancora."""
+        return self._assist_dialog is not None and self.screen is self._assist_dialog[1]
+
     def _assist_panel(self, st: dict) -> Screen:
         """Il riquadro dei comandi c'è se e solo se il controllo completo è acceso. Restituisce la schermata in cima."""
         on = bool((st.get("comandi") or {}).get("attivo"))
         panel = next((s for s in self.screen_stack if isinstance(s, AssistCommandsScreen)), None)
         self._assist_control = self._assist_control or on
+        self._assist_loose = self._assist_loose or on and st["comandi"].get("gruppo") is False
         if panel and not on:
             while panel in self.screen_stack:           # anche la domanda su un comando, che non vale più
                 self.pop_screen()
         elif on and not panel and not isinstance(self.screen, (ModalScreen, LanguageScreen)):
             panel = AssistCommandsScreen()
             self.push_screen(panel)
-        if on and panel and (self.screen is panel or self.screen_stack[-2] is panel and isinstance(self.screen, AssistCommandModal)):
+        if on and panel and (self.screen is panel or self.screen_stack[-2] is panel and self._assist_asking()):
             panel.show(st)
             if panel.is_mounted:
                 hassist.mostra()
@@ -5210,7 +5216,11 @@ class Guide(App):
             "Assistenza interrotta. Il controllo completo era stato acceso: per essere sicuro che non resti niente in "
             "funzione spegni il computer o stacca la rete.",
             "Assisted mode stopped. Full control had been on: to be sure nothing is left running, power off the computer or "
-            "unplug the network.") if self._assist_control else L(
+            "unplug the network.")
+            + (L(" Qui i comandi non si possono fermare tutti insieme (cgroup non disponibile): qualcuno può essere ancora "
+                 "in funzione.",
+                 " Here commands cannot be stopped all together (cgroup not available): some may still be running.")
+               if self._assist_loose else "") if self._assist_control else L(
             "Assistenza interrotta: nessuno è più collegato.",
             "Assisted mode stopped: nobody is connected any more."), timeout=20 if self._assist_control else 6)
 

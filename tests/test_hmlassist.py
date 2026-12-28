@@ -6,6 +6,7 @@ Esecuzione: python3 -m unittest discover -s tests
 
 import base64
 import hashlib
+import io
 import json
 import os
 import random
@@ -17,6 +18,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 LIB = ROOT / "rootfs-overlay/usr/local/lib/hackmate-live"
@@ -449,6 +451,42 @@ class ControlloCompleto(SenzaRete):
             self.assertFalse(pericoloso(no), no)
         for no in ("", "  ", "ls \u202e x", "ls\x1b[2J", "echo a\u200bb", "x" * 5000):
             self.assertEqual(testo_valido(no), "", repr(no))
+
+    def test_the_view_file_is_never_half_written(self):
+        """La guida lo riscrive ogni secondo: chi legge in quell'istante trova sempre un'ora intera."""
+        self.ha.mostra()
+        viste, scrivi = [], Path.write_text
+
+        def a_meta(path, testo, *a, **k):
+            scrivi(path, "", *a, **k)                       # il file è appena stato troncato
+            viste.append(self.ha._in_vista())
+            return scrivi(path, testo, *a, **k)
+
+        with mock.patch.object(Path, "write_text", a_meta):
+            self.ha.mostra()
+        self.assertEqual((viste, self.ha._in_vista()), ([True], True))
+        self.assertEqual([p.name for p in self.ha.VISTA.parent.glob("vista*")], ["vista"])
+
+    def test_nothing_runs_under_an_open_question(self):
+        self.accendi()
+        self.ag.ricevi({"t": "ciao", "cid": "c2", "nome": "Altro"})
+        self.comando("echo coperto")
+        self.assertEqual((self.aspetta("k")["livello"], self.ag.voci), ("errore", []))
+        self.entra(False)
+        self.comando("echo visto", "k2")
+        self.assertEqual(self.aspetta("k2")["livello"], "ok")
+
+    def test_without_a_group_it_is_written_down(self):
+        import hmlcomandi
+        for c_e in (False, True):
+            with mock.patch.object(hmlcomandi, "prepara_gruppo", lambda c_e=c_e: c_e), \
+                    mock.patch("sys.stderr", io.StringIO()) as registro:
+                self.accendi()
+                self.ha.ATTIVA.write_text("1")
+                self.ag.scrivi_stato()
+                self.ag.spegni_comandi("fine")
+            self.assertEqual("cgroup non disponibile" in registro.getvalue(), not c_e)
+            self.assertIs(self.ha.stato()["comandi"]["gruppo"], c_e)
 
     def test_only_text_that_can_be_seen(self):
         from hmlcomandi import lungo, testo_valido
