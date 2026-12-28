@@ -366,7 +366,7 @@ jobs:
             grep -xq "audio=$HML_AUDIO" /work/m27/intel.txt
             if [ "$WIFI" != no ]; then
               echo "== Wi-Fi (F27a): costruzione"
-              grep -aiE "Wi-Fi|wifi|firmware|iwlwifi|LICENCE|AnathemaWiFi|collezione|patch:" /work/logs/intel-driver.log | cut -c1-300 | head -60 || true
+              grep -aE "Wi-Fi di Anathema nella collezione|licenza del firmware Intel|simboli non risolti|05-wifi|M27_WIFI|AnathemaWiFi \(|iwlwifi-9000|collezione: " /work/logs/intel-driver.log | cut -c1-300 | head -20 || true
               grep -xq "rete=anawifi" /work/m27/intel.txt
             fi
             grep -A6 '^UNRESOLVED' /work/kcbuild-intel.log || true
@@ -672,7 +672,8 @@ jobs:
             echo "== Wi-Fi (F27a): kernel (driver di Anathema, scheda, rete)"
             grep -aiE "AnathemaWiFi|anxwifi|iwl|9560|Wireless-AC|wifi|WPA|EAPOL|join|associat|en1|DHCP|IONetworking|link (up|down)" serial.log \
               | awk '!s[$0]++' | cut -c1-300 | head -120 || true
-            echo "== Wi-Fi: panic?"; grep -a -m3 '^panic(cpu' serial.log | cut -c1-300 || echo "nessun panic nel registro"
+            echo "== Wi-Fi: panic?"
+            if grep -aq '^panic(cpu' serial.log; then grep -a -m3 '^panic(cpu' serial.log | cut -c1-300; else echo "nessun panic nel registro"; fi
             if [ -f wifi-qemu.log ]; then
               echo "== Wi-Fi: la scheda finta ($(wc -l < wifi-qemu.log) righe; BAD = quello che una scheda vera non accetterebbe)"
               echo "BAD: $(grep -ac 'BAD' wifi-qemu.log || true)"; grep -a 'BAD' wifi-qemu.log | awk '!s[$0]++' | cut -c1-240 | head -30 || true
