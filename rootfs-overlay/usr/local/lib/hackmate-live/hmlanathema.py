@@ -639,6 +639,11 @@ def running() -> bool:
         return True
 
 
+def live_version() -> str:
+    m = re.search(r"^HML_VERSION='?([\w.-]+)", hs.read("/etc/hackmate-live/release"), re.M)
+    return m.group(1) if m else ""
+
+
 def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
           extra: dict | None = None, ready: bool = False) -> tuple[bool, str]:
     """Avvia lo script nell'area: 'completa' (strumenti + costruzione), 'intel' (driver Intel nel caricatore),
@@ -656,7 +661,7 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
         hs.log(f"anathema scripts: {exc}")
         return False, L("Non riesco a preparare lo script di costruzione.", "The build script could not be prepared.")
     env = dict(_clean_env(), ANATHEMA_REV=ANATHEMA_REV, SKIP_BOOT="1",
-               LICENZE_APPLE="AGREE" if licenses else "", **(extra or {}))
+               LICENZE_APPLE="AGREE" if licenses else "", HML_VERSIONE=live_version(), **(extra or {}))
     if phase in ("completa", "scrivi") and "HML_CPUS" not in env:
         # la copia resta sempre a un processore: quanti ne partono si decide sul disco, per il computer che lo usa
         env["HML_CPUS"] = cpu_default() if phase == "scrivi" else "1"
@@ -1520,6 +1525,35 @@ def repair_note() -> str:
              "repair it, with my own fixes and fsck.fat: only that partition, not your files.")
 
 
+INSTALLED = "hackmate-installato.json"       # anathema/installato.py: che cosa la live ha messo su quel disco
+
+
+def _installed_follow(folder: Path) -> None:
+    """Dopo un cambio dei processori: la scheda del disco dice quelli di adesso. Un disco di prima non ce l'ha, e se non si
+    riesce a scriverla la modifica vale lo stesso."""
+    path = folder / INSTALLED
+    if not path.is_file():
+        return
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = json.loads(text)
+        data["scelte"]["processori"] = args_cpus(_esp_read(folder, "xargs.txt") or "")
+        before = f"anathema/{CPU_BEFORE}"
+        data["efi"] = [f for f in data["efi"] if f["file"] != before]
+        if (folder / CPU_BEFORE).is_file():
+            data["efi"].append({"file": before, "personale": True})
+        data["efi"].sort(key=lambda f: f["file"])
+        new = json.dumps(data, ensure_ascii=False, indent=1) + "\n"
+        if new != text:
+            _write_file(path, new)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        hs.log(f"anathema {INSTALLED}: {exc}")
+        try:
+            (folder / "xargs-hml.tmp").unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _esp_once(dev: str, change) -> tuple[bool, str, bool]:
     """Un tentativo di _esp_change: (riuscito, messaggio, la partizione non si apre o non si scrive)."""
     mnt = _esp_mnt(dev)
@@ -1534,7 +1568,9 @@ def _esp_once(dev: str, change) -> tuple[bool, str, bool]:
         folder = mnt / "anathema"
         if not (folder / "xargs.txt").is_file():
             return False, L("Su quel disco non c'è il caricatore di Anathema.", "Anathema's loader is not on that disk."), False
-        return True, change(folder, _esp_state(dev, folder)), False
+        msg = change(folder, _esp_state(dev, folder))
+        _installed_follow(folder)
+        return True, msg, False
     except _Refused as exc:
         return False, str(exc), False
     except (OSError, ValueError) as exc:

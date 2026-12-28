@@ -1022,7 +1022,7 @@ class IntelScript(unittest.TestCase):
         (self.tmp / "hml/intel/metal-iop.py").write_text(log + f"sys.exit({check} if '--verifica' in sys.argv else 0)\n")
         (self.tmp / "hml/intel/metal-installa.py").write_text(log + f"sys.exit({install})\n")
         (self.tmp / "w/chiamate").write_text("")
-        prog = ('set -euo pipefail; W=w; eval "$(sed -n \'/^metal_disco() {/,/^}/p;/^adattatore_inserisci() {/,/^}/p\' hml/costruisci-in-alpine.sh)"; rc=0; '
+        prog = ('set -euo pipefail; W=w; eval "$(sed -n \'/^nel_volume() {/,/^}/p;/^metal_disco() {/,/^}/p;/^adattatore_inserisci() {/,/^}/p\' hml/costruisci-in-alpine.sh)"; rc=0; '
                 'metal_disco /dev/finto hml/intel || rc=$?; exit $rc')
         out = subprocess.run(["bash", "-c", prog], cwd=self.tmp, capture_output=True, text=True, encoding="utf-8")
         return out.returncode, (self.tmp / "w/chiamate").read_text().splitlines()
@@ -1269,6 +1269,7 @@ class ImportScript(unittest.TestCase):
         out = self.tmp / "w/m27"
         self.assertEqual((out / "deb/pipe273.target.qcow2").read_bytes(), (src / "deb/pipe273.target.qcow2").read_bytes())
         self.assertEqual((out / "credentials/password").read_text(), "Xy7\n")
+        self.assertEqual((out / "copia-rev").read_text(), hana.ANATHEMA_REV[:7] + "\n", "which Anathema the copy is of")
         self.assertEqual((out / "credentials/password").stat().st_mode & 0o777, 0o600)
 
     def test_downloaded_from_an_address(self):
@@ -1564,6 +1565,29 @@ class ProcessorsOnTheDisk(Build):
         self.assertFalse((self.esp / "xargs-prima.txt").exists())
         ok, msg = hana.cpu_back("/dev/sdc1")
         self.assertEqual(((self.esp / "xargs.txt").read_text(), ok), (ARGS70, True), "twice is harmless")
+
+    def test_the_record_on_the_disk_follows(self):
+        """\\anathema\\hackmate-installato.json (anathema/installato.py) says how many processors start now."""
+        record = self.esp / "hackmate-installato.json"
+        self.assertTrue(hana.cpu_keep("/dev/sdc1")[0])
+        self.assertFalse(record.exists(), "a disk written by an older live has none, and gets none")
+        self.assertTrue(hana.cpu_back("/dev/sdc1")[0])
+        text = json.dumps({"formato": 1, "scelte": {"processori": "1", "rete": "re"}, "volume": [],
+                           "efi": [{"file": "anathema/xargs.txt", "personale": True},
+                                   {"file": "anathema/xkernel", "byte": 1, "sha256": "x"}]}, indent=1) + "\n"
+        record.write_text(text)
+        self.assertTrue(hana.cpu_try("/dev/sdc1")[0])
+        self.assertEqual(record.read_text(), text, "a test of one start changes nothing for good")
+        self.assertTrue(hana.cpu_keep("/dev/sdc1")[0])
+        now = json.loads(record.read_text())
+        self.assertEqual(now["scelte"], {"processori": "tutti", "rete": "re"})
+        self.assertEqual([f["file"] for f in now["efi"]], ["anathema/xargs-prima.txt", "anathema/xargs.txt", "anathema/xkernel"])
+        self.assertTrue(hana.cpu_back("/dev/sdc1")[0])
+        self.assertEqual(json.loads(record.read_text()), json.loads(text))
+        record.write_text("{rotto")
+        self.assertTrue(hana.cpu_keep("/dev/sdc1")[0], "a broken record does not stop the change")
+        self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70.replace(" cpus=1", ""))
+        self.assertFalse(list(self.esp.glob("*.tmp")))
 
     def test_a_new_test_forgets_the_old_one_and_can_be_cancelled(self):
         (self.esp / "xargs-tried.txt").write_text(ARGS70.replace(" cpus=1", ""))

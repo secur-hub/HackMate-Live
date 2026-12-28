@@ -588,6 +588,7 @@ class AnathemaScreen(StepScreen):
         "usb-processori": ("processori di macOS 27 sul disco", "macOS 27 processors on the disk"),
         "usb-disco-intero": ("macOS a tutto il disco (finisce al primo avvio)",
                              "macOS on the whole disk (finished at first start)"),
+        "usb-installato": ("scheda di che cosa c'è sul disco", "record of what is on the disk"),
         "70-processori": ("processori di macOS 27 nel caricatore", "macOS 27 processors in the loader"),
         "intel-opengl": ("OpenGL accelerato Intel (sperimentale)", "accelerated Intel OpenGL (experimental)"),
         "usb-opengl": ("OpenGL accelerato Intel nel disco", "accelerated Intel OpenGL on the disk"),
@@ -1062,6 +1063,10 @@ class AnathemaScreen(StepScreen):
         elif "aggiunte" in on and hana.assist_available():
             lines.append(f"{self.sym.badge('info')} " + L("[b]Assistenza a distanza:[/b] non installata.",
                                                           "[b]Remote assistance:[/b] not installed."))
+        if on.get("installato") == "0":
+            lines.append(f"{self.sym.badge('warn')} " + L(
+                "macOS 27 è a posto, ma non sono riuscito a scrivere sul disco la scheda per gli aggiornamenti futuri.",
+                "macOS 27 is fine, but the record for future updates could not be written to the disk."))
         return lines
 
     def _refused_lines(self) -> list[str]:

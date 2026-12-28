@@ -85,6 +85,12 @@ lavori_aot() {  # lavori_aot KB_DI_MEMORIA PROCESSORI: quanti pezzi il ricompila
 	[ "$n" -gt "$cpus" ] && n=$cpus
 	echo "$n"
 }
+nel_volume() {  # nel_volume PEZZO messo|cambiato: i percorsi (uno per riga) scritti nel volume M27, per installato.py
+	local f
+	while IFS= read -r f; do
+		[ -z "$f" ] || printf '%s\t%s\t%s\n' "$1" "$2" "$f" >>"$W/m27/nel-volume.txt" || true
+	done
+}
 metal_disco() {  # metal_disco DISCO CARTELLA: i pezzi Metal nel disco con macOS 27 appena scritto (come nella prova 51424006639).
 	local dev=$1 intel=$2 am=$W/metal/anathema-media rc=0
 	[ -x "$am" ] && [ -f "$W/metal/.pronto" ] || { echo "mancano i pezzi Metal ($W/metal)"; return 1; }
@@ -96,6 +102,10 @@ metal_disco() {  # metal_disco DISCO CARTELLA: i pezzi Metal nel disco con macOS
 		$(adattatore_inserisci) --ambiente HML_METAL_TRACCIA=1 \
 		--ambiente HML_METAL_REGISTRO=/private/var/tmp/HMLMetal.log || return 1
 	python3 -I "$intel/metal-iop.py" --am "$am" --img "$dev" || return 1
+	(cd "$W/metal/radice" 2>/dev/null && find . -type f | sed 's|^\.||' | LC_ALL=C sort) | nel_volume metal messo
+	# e quello che metal-installa.py e metal-iop.py cambiano nei file di macOS
+	printf '%s\n' /System/Library/LaunchDaemons/com.apple.WindowServer.plist /Library/Preferences/com.apple.CoreDisplay.plist \
+		'/System/Library/dyld/dyld_shared_cache_x86_64*' | nel_volume metal cambiato
 	sync
 }
 # L'adattatore Metal (HMLMetalAdattatore, i 12 metodi tolti in macOS 27) arriva in WindowServer in due modi:
@@ -219,6 +229,7 @@ nel_disco() {  # nel_disco DISCO NOME: la cartella nel-disco/NOME/radice nel vol
 	for f in "${file[@]}"; do
 		"$am" apfs-edit "$dove" --volume M27 stat "$f" >/dev/null 2>&1 || { echo "$f non è nel volume"; return 1; }
 	done
+	printf '%s\n' "${file[@]}" | nel_volume "$nome" messo
 	sync; echo "$nome: ${#file[@]} file nel volume M27 ($dove)"
 }
 servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenitore, nel volume M27 (con apfs-edit)
@@ -236,6 +247,9 @@ servizio_disco() {  # servizio_disco DISCO: il servizio che allarga il contenito
 	for r in /usr/local/hackmate/allarga-disco.sh /Library/LaunchDaemons/org.hackmate.allarga-disco.plist; do
 		"$am" apfs-edit "$dove" --volume M27 stat "$r" >/dev/null 2>&1 || { echo "$r non è nel volume"; return 1; }
 	done
+	# questi due si tolgono da soli dopo il primo avvio
+	printf '%s\n' /usr/local/hackmate/allarga-disco.sh /Library/LaunchDaemons/org.hackmate.allarga-disco.plist \
+		| nel_volume disco-intero messo
 	echo "servizio org.hackmate.allarga-disco nel volume M27 ($dove)"
 }
 disco_intero() {  # disco_intero DISCO: il servizio che allarga macOS al primo avvio, se dopo la partizione c'è spazio
@@ -428,6 +442,12 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 		*) cat "$FILE" ;;
 		esac
 	}
+	copia_rev() {  # le 7 cifre nel nome anathema-risultato-XXXXXXX.tar.zst.aes, anche dentro lo .zip
+		{ case $(head -c 2 "$FILE") in
+		PK) python3 -I -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$FILE" ;;
+		*) printf '%s\n' "${FILE##*/}" ;;
+		esac; } | sed -n 's/^\(.*\/\)\{0,1\}anathema-risultato-\([0-9a-f]\{7\}\)\.tar\.zst\.aes$/\2/p' | head -n 1
+	}
 	# stessi parametri della prova su GitHub: AES-256-CBC, PBKDF2 con 200000 iterazioni
 	apri() { leggi | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:HML_CHIAVE | zstd -d -q; }
 	M=$W/m27; N=$W/importa.tmp
@@ -445,6 +465,7 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 		# versioni non rifà il caricatore (fase intel). Una lista rimasta da un'altra copia non vale per questa.
 		rm -f "$M/trustcache.bin" "$M/trustcache.tsv"
 		[ -f "$N/trustcache.bin" ] && mv -f "$N/trustcache.bin" "$M/"
+		copia_rev >"$M/copia-rev" || true      # con quale versione di Anathema è fatta (installato.py); vuoto = non si sa
 		for f in user password; do [ -f "$N/credentials/$f" ] && mv -f "$N/credentials/$f" "$M/credentials/"; done
 		chmod 600 "$M/credentials/password" 2>/dev/null || true ;;
 	programmi)
@@ -486,7 +507,7 @@ if [ "$FASE" = scrivi ]; then
 		echo "Non è stato scritto niente: torna alla guida e scegli di nuovo il disco."; return 1
 	}
 	if [ -n "${HML_DISCO_MISURA:-}" ]; then passo usb-controllo disco_giusto || exit 2; fi   # subito prima di scrivere
-	gl_scritto=0; rm -f "$M/scritto.txt"
+	gl_scritto=0; rm -f "$M/scritto.txt" "$M/nel-volume.txt"
 	passo usb-disco qemu-img convert -p -O raw "$DISK" "$DEV"
 	passo usb-gpt bash -c "sgdisk -e '$DEV' && sync && blockdev --rereadpt '$DEV' || true"
 	rm -rf "$W/esp" && mkdir -p "$W/esp"
@@ -523,6 +544,7 @@ if [ "$FASE" = scrivi ]; then
 	if grep -qx 'opengl=1' "$M/intel.txt" 2>/dev/null && [ -f "$(dirname "$0")/intel/opengl-intel.sh" ]; then
 		passo usb-opengl bash "$(dirname "$0")/intel/opengl-intel.sh" installa "$DEV" && gl_scritto=1 \
 			|| log "OpenGL accelerato Intel non copiato: macOS 27 resta senza"
+		[ "$gl_scritto" = 0 ] || (cd "$M/gl/radice" && find . -type f | sed 's|^\.||' | LC_ALL=C sort) | nel_volume opengl messo
 		sync
 	fi
 	# disco intero: macOS si allarga da solo a tutto il disco al primo avvio (se non riesce, il disco parte lo stesso)
@@ -551,6 +573,12 @@ if [ "$FASE" = scrivi ]; then
 	fi
 	# che cosa c'è davvero su questo disco: la guida lo dice alla fine (hmlanathema.written_drivers)
 	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; } >"$M/scritto.txt"
+	# lo stesso, con le versioni e l'elenco dei file, resta anche sul disco: serve per aggiornarlo senza reinstallare
+	if passo usb-installato env HML_ESP="$W/esp" python3 -I "$(cd "$(dirname "$0")" && pwd)/installato.py" scrivi "$DEV@@20480" "$M"
+	then echo "installato=1" >>"$M/scritto.txt"
+	else echo "hackmate-installato.json non scritto: macOS parte lo stesso, ma quel disco non si potrà aggiornare senza reinstallare"
+		echo "installato=0" >>"$M/scritto.txt"; fi
+	sync
 	log "fatto: disco scritto su $DEV"
 	exit 0
 fi
@@ -800,6 +828,7 @@ if ! fatto 81; then
 fi
 if ! fatto 82; then
 	passo 82-disk env FORCE=1 DELETE_CONTAINER=1 ./82-disk-host.sh; segna 82; spazio
+	printf '%s\n' "$ANATHEMA_REV" >"$M/copia-rev"
 fi
 rm -rf "$M/stick/stick.img.originale" "$M/intel.txt" "$M/gl"   # il caricatore si rifà senza driver Intel
 # HML_CPUS=tutti o un numero: il passo 70 lascia fuori cpus=1 (M27_CPUS=0); un numero si aggiunge subito dopo
