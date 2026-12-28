@@ -661,7 +661,9 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
         hs.log(f"anathema scripts: {exc}")
         return False, L("Non riesco a preparare lo script di costruzione.", "The build script could not be prepared.")
     env = dict(_clean_env(), ANATHEMA_REV=ANATHEMA_REV, SKIP_BOOT="1",
-               LICENZE_APPLE="AGREE" if licenses else "", HML_VERSIONE=live_version(), **(extra or {}))
+               LICENZE_APPLE="AGREE" if licenses else "", **(extra or {}))
+    if phase == "scrivi":
+        env["HML_VERSIONE"] = live_version()        # va nella scheda del disco (anathema/installato.py)
     if phase in ("completa", "scrivi") and "HML_CPUS" not in env:
         # la copia resta sempre a un processore: quanti ne partono si decide sul disco, per il computer che lo usa
         env["HML_CPUS"] = cpu_default() if phase == "scrivi" else "1"

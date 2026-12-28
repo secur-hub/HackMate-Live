@@ -27,7 +27,7 @@ if [ ! -x "$R/anathema/target/release/anathema-media" ]; then
 	git -C "$R/anathema" remote add origin https://github.com/summythq/anathema
 	git -C "$R/anathema" fetch -q --depth 1 origin "$ANATHEMA_REV"; git -C "$R/anathema" checkout -q FETCH_HEAD
 	# i driver di Anathema (da installer-v0.1.3 un sottomodulo): qui servono solo al controllo dei diritti, in fondo
-	[ ! -f "$RIC/../sottomodulo.sh" ] || sh "$RIC/../sottomodulo.sh" "$R/anathema" || echo "  driver di Anathema non scaricati: niente controllo dei diritti"
+	[ ! -f /hml/sottomodulo.sh ] || sh /hml/sottomodulo.sh "$R/anathema" || echo "  driver di Anathema non scaricati: niente controllo dei diritti"
 	git -C "$R/anathema" apply "$RIC/anathema-media-x86.patch"
 	(cd "$R/anathema" && cargo build -q --release --locked -p anathema-media)
 fi

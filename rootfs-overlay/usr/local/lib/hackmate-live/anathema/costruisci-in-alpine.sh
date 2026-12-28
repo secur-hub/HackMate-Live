@@ -85,15 +85,6 @@ lavori_aot() {  # lavori_aot KB_DI_MEMORIA PROCESSORI: quanti pezzi il ricompila
 	[ "$n" -gt "$cpus" ] && n=$cpus
 	echo "$n"
 }
-nel_volume() {  # nel_volume PEZZO messo|cambiato [RADICE]: i percorsi (uno per riga) scritti nel volume M27, per
-	# installato.py; con RADICE (la cartella da cui vengono) anche lo SHA-256 di ognuno
-	local f s
-	while IFS= read -r f; do
-		[ -n "$f" ] || continue
-		s=; [ -z "${3:-}" ] || s=$(sha256sum <"$3$f" | cut -d' ' -f1) || s=
-		printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$s" "$f" >>"$W/m27/nel-volume.txt" || true
-	done
-}
 metal_disco() {  # metal_disco DISCO CARTELLA: i pezzi Metal nel disco con macOS 27 appena scritto (come nella prova 51424006639).
 	local dev=$1 intel=$2 am=$W/metal/anathema-media rc=0
 	[ -x "$am" ] && [ -f "$W/metal/.pronto" ] || { echo "mancano i pezzi Metal ($W/metal)"; return 1; }
@@ -159,6 +150,15 @@ con_metal() {
 # size must be different than the existing size» (prova 52031791669).
 # Si fa solo se dopo la partizione restano almeno 2 GiB. HML_DISCO_INTERO=0 lascia il disco come prima.
 DISCO_MIN_LIBERO=4194304          # settori da 512 byte: 2 GiB
+nel_volume() {  # nel_volume PEZZO messo|cambiato [RADICE]: i percorsi (uno per riga) scritti nel volume M27, per
+	# installato.py; con RADICE (la cartella da cui vengono) anche lo SHA-256 di ognuno
+	local f s
+	while IFS= read -r f; do
+		[ -n "$f" ] || continue
+		s=; [ -z "${3:-}" ] || s=$(sha256sum <"$3$f" | cut -d' ' -f1) || s=
+		printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$s" "$f" >>"$W/m27/nel-volume.txt" || true
+	done
+}
 gpt_campo() { sed -n "s/^$1: *//p" | head -n 1; }
 gpt_ultimo() { sgdisk -p "$1" | sed -n 's/.*last usable sector is \([0-9][0-9]*\).*/\1/p'; }
 disco_libero() {  # settori liberi fra la fine della partizione 2 e l'ultimo usabile
