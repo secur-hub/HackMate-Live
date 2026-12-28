@@ -21,7 +21,10 @@ esito() { # nome secondi comando...
   d "ESITO $n $e$f, $(( $(date +%s) - t0 )) s"
   tr -d '\r' < "$R/$n.log" | grep -v '^$' | tail -${RIGHE:-12} | p "$n"
 }
-motore() { cp "$W/$1/lib/wine/x86_64-unix/"*.so "$W/run/lib/wine/x86_64-unix/"; cp "$W/$1/bin/wineserver" "$W/run/bin/"; d "motore $1"; }
+# Sempre un file nuovo (cp e poi mv): se si sovrascrive, macOS tiene in memoria la firma di quello di prima e rifiuta il nuovo.
+motore() {
+  for x in lib/wine/x86_64-unix/ntdll.so lib/wine/x86_64-unix/win32u.so bin/wineserver; do
+    cp "$W/$1/$x" "$W/run/$x.nuovo" && mv -f "$W/run/$x.nuovo" "$W/run/$x"; done; d "motore $1"; }
 case $1 in
 testo)
   d "utente $(id -un), $(id -u)"
