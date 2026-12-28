@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ARRACK_REV: cdfc9b1
+  PEZZI_DA: "52207915816"         # prova-office-wine: appunti (programma Mac, da appunti.m) e le DLL DirectX originali di Wine 11.23
   WINE_DA: "52201334017"          # prova-arrack-m27: wine-m27, il nostro Wine 11.23 corretto
   COPIA_DA: "51586887077"         # anathema-prova completa, main d7a1104
   ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
@@ -37,19 +37,19 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: msi, path: msi, retention-days: 7 }
 
-  costruisci:
+  costruisci:                      # su Linux, per non aspettare i Mac: i pezzi che vogliono un Mac arrivano dal giro PEZZI_DA
     needs: msi
-    runs-on: macos-15       # si compila per Intel anche da qui, e questi computer sono meno occupati
-    timeout-minutes: 25
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Attrezzi e prove
+      - name: Prove a 64 e 32 bit
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done
-          git -C arrack checkout -q "$ARRACK_REV"; (cd arrack && bin/fetch-components | tail -3)
-          bash tools/office-wine/costruisci.sh arrack prove; gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n msi -D prove
-          COPYFILE_DISABLE=1 tar czf prove-office.tar.gz -C prove .
+          f=llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz; curl -fsSL --retry 3 -O "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$f"
+          echo "7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be  $f" | sha256sum -c -; mkdir mingw prove; tar xf "$f" -C mingw --strip-components=1
+          gh run download "$PEZZI_DA" -R "$GITHUB_REPOSITORY" -n prove-office -D vecchie; tar xzf vecchie/prove-office.tar.gz -C prove ./appunti ./wined3d
+          bash tools/office-wine/costruisci.sh mingw prove; gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n msi -D prove; ls -l prove; tar czf prove-office.tar.gz -C prove .
       - uses: actions/upload-artifact@v4
         with: { name: prove-office, path: prove-office.tar.gz, retention-days: 7, compression-level: 0 }
 
