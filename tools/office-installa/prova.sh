@@ -43,6 +43,8 @@ REGEDIT4
 "DisableHardwareAcceleration"=dword:00000001
 X
 passo scelte 120 wine regedit /S "Z:$W/scelte.reg"
+if [ -f "$W/pezzi/office.reg" ]; then passo scelte-motore 120 wine regedit /S "Z:$W/pezzi/office.reg"; fi
+for s in RpcSs SamSs Schedule; do passo "servizio-$s" 60 wine net start $s; done
 mkdir -p "$C/registri"; mv "$W/sorgente" "$C/office"
 cat > "$C/office/prova.xml" <<X
 <Configuration>
