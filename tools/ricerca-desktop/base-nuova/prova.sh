@@ -1,0 +1,98 @@
+#!/bin/sh
+# HackMate: servizio di launchd messo solo nel disco delle prove con una base nuova di Anathema (prova-base-nuova.yml).
+# Il file «modo» accanto dice che cosa fare: breve (scrivania, TextEdit, Safari, processori), usb (chiavette finte), metal
+# (come breve, più la grafica Intel). Tutto sulla console (seriale), righe HMLBN. Niente numeri di serie, UUID o indirizzi.
+riapri() { exec >/dev/console 2>&1; }
+riapri
+p() { while IFS= read -r l || [ -n "$l" ]; do printf 'HMLBN %s %.230s\n' "$1" "$l"; done; }
+dall() { /bin/ps -o etime= -p 1 2>/dev/null | awk -F'[-:]' '{n=NF; s=$n+60*$(n-1); if (n>=3) s+=3600*$(n-2); print s}'; }
+fermo() { # fermo SECONDI COMANDO...: un comando che resta appeso non ferma la prova
+  t=$1; shift; "$@" & q=$!; i=0
+  while kill -0 $q 2>/dev/null; do sleep 1; i=$((i + 1)); [ $i -lt "$t" ] || { kill -9 $q; echo "FERMATO dopo $t s"; break; }; done
+  wait $q 2>/dev/null; r=$?; [ $r = 0 ] || echo "uscita $r dopo $i s"; return $r; }
+vivo() { /bin/ps -axo comm 2>/dev/null | grep -q "/$1\$"; }
+impronta() { /usr/bin/shasum -a 256 "$1" 2>&1 | cut -c1-64; }
+Q=/usr/local/hml-b85; MODO=$(cat $Q/modo)
+echo "HMLBN inizio $MODO a $(dall) s"
+i=0; while [ $i -lt 180 ] && ! vivo Finder; do sleep 10; i=$((i + 1)); riapri; done
+if vivo Finder; then echo "HMLBN ESITO scrivania SI a $(dall) s"; else echo "HMLBN ESITO scrivania NO dopo $(dall) s"; fi
+sleep 40; riapri
+
+parte_di() { /usr/sbin/diskutil list 2>/dev/null | awk -v n="$1" '{for (i = 1; i < NF; i++) if ($i == n) {print $NF; exit}}'; }
+montato() { /sbin/mount | grep -q " on /Volumes/$1 "; }
+aspetta() { # aspetta SECONDI COMANDO...
+  t=$1; shift; i=0; while [ $i -lt "$t" ]; do "$@" && return 0; sleep 2; i=$((i + 2)); done; return 1; }
+c_e() { [ -n "$(parte_di "$1")" ]; }
+smontato() { ! montato "$1"; }
+
+chiavetta() { # chiavetta NOME: la infila l'host quando legge PRONTO
+  n=$1; v=/Volumes/$n; echo "HMLBN PRONTO $n"
+  aspetta 90 c_e "$n" || { echo "HMLBN ESITO $n vista NO"; /usr/sbin/diskutil list external 2>&1 | grep -v -i uuid | p "$n"; return; }
+  d=$(parte_di "$n"); echo "HMLBN ESITO $n vista SI ($d)"
+  if aspetta 40 montato "$n"; then echo "HMLBN ESITO $n aperta da sola SI"
+  else echo "HMLBN ESITO $n aperta da sola NO"; fermo 60 /usr/sbin/diskutil mount "$d" 2>&1 | p "$n"; fi
+  montato "$n" || { echo "HMLBN ESITO $n aperta NO"; return; }
+  /sbin/mount | grep " on $v " | sed 's/^[^(]*//' | p "$n"
+  a=$(awk -v n="$n" '$1 == n {print $2}' $Q/attese)
+  if [ -n "$a" ]; then
+    [ "$(impronta $v/leggi.bin)" = "$a" ] && echo "HMLBN ESITO $n lettura SI" || { echo "HMLBN ESITO $n lettura NO"; /bin/ls -l $v 2>&1 | p "$n"; }
+  else echo "HMLBN ESITO $n lettura (nessun file di partenza)"; fi
+  fermo 120 /bin/dd if=/dev/urandom of=$v/scritto.bin bs=1048576 count=16 2>&1 | p "$n"; /bin/sync; h=$(impronta $v/scritto.bin)
+  fermo 60 /usr/sbin/diskutil unmount "$d" 2>&1 | p "$n"; aspetta 20 smontato "$n" || echo "HMLBN $n non si chiude"
+  fermo 60 /usr/sbin/diskutil mount "$d" 2>&1 | p "$n"
+  if [ ${#h} = 64 ] && montato "$n" && [ "$(impronta $v/scritto.bin)" = "$h" ]; then echo "HMLBN ESITO $n scrittura SI"; echo "HMLBN IMPRONTA $n $h"
+  else echo "HMLBN ESITO $n scrittura NO"; fi
+  fermo 60 /usr/sbin/diskutil eject "$d" 2>&1 | p "$n"; }
+
+finestre() {
+  u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null)
+  for x in TextEdit Safari; do
+    /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a $x 2>&1 | p "$x"; sleep 45
+    vivo $x && echo "HMLBN ESITO $x SI" || echo "HMLBN ESITO $x NO"; done; }
+
+quanti() { /bin/ps -axo comm 2>/dev/null | grep -c "/$1\$"; }
+webkit() { # una pagina di prova servita da qui: WebKit la carica e la disegna (con la 3D) nei suoi processi in sandbox?
+  f=/tmp/hml-web; rm -rf $f; mkdir -p $f; : >$f/richieste
+  cat >$f/pagina <<'PAGINA'
+<!doctype html><meta charset=utf-8><title>prova</title><canvas id=c width=600 height=400></canvas><p id=t>prova</p><script>
+var g=c.getContext('webgl'),n=0,ok='no',s='nessuna',t0=performance.now();
+if(g){var e=g.getExtension('WEBGL_debug_renderer_info');s=g.getParameter(e?e.UNMASKED_RENDERER_WEBGL:g.RENDERER)}
+function f(){n++;t.textContent='fotogramma '+n;if(g){g.clearColor(0,1,(n%50)/50,1);g.clear(g.COLOR_BUFFER_BIT);
+if(n==5){var b=new Uint8Array(4);g.readPixels(9,9,1,1,g.RGBA,g.UNSIGNED_BYTE,b);ok=b[0]==0&&b[1]==255?'si':'sbagliata'}}
+if(performance.now()-t0<20000)requestAnimationFrame(f);else fetch('/esito?webgl='+ok+'&fotogrammi='+n+'&scheda='+encodeURIComponent(s))}
+f()</script>
+PAGINA
+  { printf 'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %s\r\nConnection: close\r\n\r\n' "$(wc -c <$f/pagina | tr -d ' ')"; cat $f/pagina; } >$f/risposta
+  ( while [ ! -e $f/basta ]; do /usr/bin/nc -w 5 -l 127.0.0.1 8099 <$f/risposta | head -1 >>$f/richieste || sleep 1; done ) 2>/dev/null & s=$!
+  /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a Safari http://127.0.0.1:8099/ 2>&1 | p WebKit
+  i=0; while [ $i -lt 120 ] && ! grep -q 'GET /esito' $f/richieste; do sleep 5; i=$((i + 5)); done
+  grep -q 'GET / ' $f/richieste && echo "HMLBN ESITO WebKit pagina SI" || echo "HMLBN ESITO WebKit pagina NO"
+  grep -m1 'GET /esito' $f/richieste | tr -d '\r' | p WebKit
+  grep -q 'webgl=si' $f/richieste && echo "HMLBN ESITO WebKit WebGL SI" || echo "HMLBN ESITO WebKit WebGL NO"
+  for x in WebContent GPU Networking; do a=$(quanti "com.apple.WebKit.$x"); [ "$a" -gt 0 ] && echo "HMLBN ESITO WebKit $x SI ($a)" || echo "HMLBN ESITO WebKit $x NO"; done
+  touch $f/basta; kill $s 2>/dev/null; }
+
+case $MODO in
+breve) finestre; webkit ;;
+usb)
+  for n in HMLFAT HMLEXFAT HMLHFS; do riapri; chiavetta $n; done
+  # NTFS: macOS può non aprirla o aprirla in sola lettura; conta che il resto continui a rispondere
+  riapri; n=HMLNTFS; echo "HMLBN PRONTO $n"; aspetta 90 c_e $n && echo "HMLBN $n vista" || echo "HMLBN $n non vista per nome"
+  sleep 40; /sbin/mount | grep " on /Volumes/$n " | sed 's/^[^(]*//' | p $n
+  fermo 60 /usr/sbin/diskutil list >/tmp/hml-l 2>&1 && fermo 30 /bin/ls /Volumes >/dev/null 2>&1 && vivo Finder && vivo WindowServer \
+    && echo "HMLBN ESITO $n non blocca niente SI" || echo "HMLBN ESITO $n non blocca niente NO"
+  grep -v -i uuid /tmp/hml-l | p dischi ;;
+metal)
+  finestre; webkit
+  for c in AppleIntelFramebuffer IntelAccelerator HMLGraficaIntel IOAccelerator; do echo "$c: $(/usr/sbin/ioreg -w0 -r -c $c 2>/dev/null | grep -c -- '+-o')"; done | p istanze
+  sleep 60; /bin/sync ;;
+esac
+riapri
+/bin/ls /Library/Logs/DiagnosticReports /Users/*/Library/Logs/DiagnosticReports 2>/dev/null | grep -E '\.(ips|panic)$' | sed -E 's/-[0-9]{4}.*//' | sort | uniq -c | p arresti
+# il servizio che allarga macOS a tutto il disco: finché non dice com'è finita non si spegne
+D=/Library/Logs/HackMate/allarga-disco.log; i=0
+while ! grep -qE 'Il servizio si toglie|riprovo al prossimo avvio' $D 2>/dev/null && [ $i -lt 60 ]; do sleep 10; i=$((i + 1)); done
+grep -q 'Fatto: macOS ora usa tutto il disco' $D 2>/dev/null && echo "HMLBN ESITO disco allargato SI" || echo "HMLBN ESITO disco allargato NO"
+echo "HMLBN ESITO processori $(/usr/sbin/sysctl -n hw.activecpu)"
+echo "HMLBN CHIUSO a $(dall) s"
+sleep 15; /sbin/shutdown -h now

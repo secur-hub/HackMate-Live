@@ -4,6 +4,7 @@
 # lo schermo del firmware dietro la porta PCIe della scheda video: subito con tutti i processori, poi con uno solo dopo
 # «macOS 27 non parte? Torna a un processore» (hana.cpu_back, sulla partizione EFI lasciata «sporca»). Altri due dischi finti (una vecchia EFI di OpenCore, Windows) devono restare identici.
 # Non scarica niente da Apple. Nei registri solo testo e numeri: niente immagini dello schermo, niente file di Apple.
+# Con «base_nuova» invece: le prove di una base nuova di Anathema (prova-base-nuova.yml), una macchina per parte.
 # (Il nome del file è quello di A34 perché un workflow si può lanciare a mano solo se esiste già su main.)
 name: prova-desktop-a34
 
@@ -30,6 +31,14 @@ on:
         description: "Solo il primo avvio e la riparazione della EFI (F9), senza il secondo avvio"
         type: boolean
         default: false
+      base_nuova:
+        description: "Al posto del PC B85, parti della prova di una base nuova: usb f9 vecchio metal, oppure secca (solo gli attrezzi)"
+        type: string
+        default: ""
+      copia_nuova:
+        description: "Con base_nuova (usb, f9): run di anathema-prova con la copia cifrata"
+        type: string
+        default: "52402174656"
       tentativo:
         description: "Lo usa la prova da sola quando la macchina non è Intel"
         type: string
@@ -49,7 +58,7 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    if: inputs.tentativo == '1'
+    if: inputs.tentativo == '1' && inputs.base_nuova == ''
     steps:
       - uses: actions/checkout@v4
       - run: pip install "textual>=8,<9" >/dev/null && sudo apt-get install -y -qq mtools dosfstools gdisk clang >/dev/null
@@ -89,8 +98,9 @@ jobs:
   simulatore:
     runs-on: ubuntu-24.04
     timeout-minutes: 330
-    if: ${{ !inputs.solo_test }}
+    if: ${{ !inputs.solo_test && inputs.base_nuova == '' }}
     env:
+      ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5     # installer-v0.1.5, come la guida di questo ramo
       CHIAVETTA_DA: ${{ inputs.chiavetta_da }}
       MINUTI: ${{ inputs.minuti }}
       SMP: ${{ inputs.smp }}
@@ -174,6 +184,7 @@ jobs:
           L=$(sudo losetup -P --find --show /work/chiavetta/hackmate-live-macos27.img); sudo udevadm settle || true; echo "LC=$L" >> "$GITHUB_ENV"
           P=$(sudo blkid -L HML-MACOS27); echo "partizione $P"; sudo mkdir -p /mnt/m27 && sudo mount "$P" /mnt/m27
           A=/mnt/m27/alpine; echo "A=$A" >> "$GITHUB_ENV"; sudo ls "$A/work/m27/corredo"; df -h /mnt/m27 | tail -1
+          sudo grep -q "^$ANATHEMA_REV " "$A/work/m27/corredo/anathema" || { echo "::error::Questa chiavetta è fatta con un'altra versione di Anathema."; exit 1; }
           sudo mkdir -p "$A/hml"; sudo cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema/. "$A/hml/"
           sed -n '/^I="\$T/,/^log "Compilo la libreria/p' scripts/03-configure-autostart.sh | sed '$d' > /work/copia.sh
           mkdir -p /work/T; T=/work/T SRC=$PWD sh -eu /work/copia.sh; sudo cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel "$A/hml/intel"
@@ -307,6 +318,23 @@ jobs:
           done
           echo "== gli altri dischi: identici?"; cat confronto-*.log; cp confronto-*.log rapporto/ 2>/dev/null || true; bash /work/confronta.sh "alla fine" dopo || { echo "::error::un altro disco è cambiato"; exit 1; }
           { echo '```'; grep -ah 'HMLB85 ESITO' serial-*.log | tr -d '\r'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Programmi caduti, a confronto con la base di prima (52386141340)
+        if: always()
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          [ -f /work/serial-tutti.log ] || exit 0
+          gh run download 52386141340 -R "$GITHUB_REPOSITORY" -n registri-b85 -D /work/prima || { echo "::warning::registri di prima non trovati"; exit 0; }
+          python3 -I tools/ricerca-desktop/base-nuova/caduti.py /work/prima/serial-tutti.log /work/serial-tutti.log || echo "::warning::cadono programmi che prima non cadevano"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: registri-b85, path: /work/rapporto/, retention-days: 30, if-no-files-found: ignore }
+
+  base-nuova:
+    if: ${{ inputs.base_nuova != '' }}
+    uses: ./.github/workflows/prova-base-nuova.yml
+    with:
+      parti: ${{ inputs.base_nuova }}
+      copia_nuova: ${{ inputs.copia_nuova }}
+      chiavetta_da: ${{ inputs.chiavetta_da }}
+      tentativo: ${{ inputs.tentativo }}
+    secrets: inherit
