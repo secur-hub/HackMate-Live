@@ -39,9 +39,9 @@ di C3 e C5, e nessuna di queste patch lo sostituisce.
 - `prova-polaris-utente.yml`: `pezzi` accetta anche `si-driver` e `si-originali`.
 - `LICENZA-HacktinMac.txt`: testo MIT intero. `tests/test_polaris_correzioni.py`: 10 test su Mach-O finti.
 
-**Non ancora visto:** che le sequenze siano nei nostri file. Donatore e metodo di taglio sono gli stessi e gli indirizzi della
-cache restano, quindi dovrebbero esserci (supposto). Per `heap` c'è una riserva che lascia liberi i 4 byte che dipendono
-dalla cache. Il kext del KDK e quello della loro collezione potrebbero differire: lo dice la prova 1.
+**Visto nei file veri (run `52324745440`, 28/12):** le tre sequenze Metal ci sono, una volta sola, nel nostro taglio del driver
+(`0x11f1ac`, `0x11f222`, `0x11e406`), con gli stessi byte di HacktinMac: la riserva di `heap` non è servita. **Non ancora
+visto:** la sequenza `vce` nel kext del KDK (prova 1).
 
 ## Perché `metal-framebuffer` non è portata
 
@@ -71,11 +71,11 @@ disegna** e si vedono icone o menu vuoti:
    `LICENZA-HacktinMac.txt` e `kc-con-amd.sh`; nel workflow, `env` del lavoro, aggiungere `HML_AMD_VCE: "1"`; `gruppi=ridotti`.
    Atteso: `correzioni AMDSupport: vce AtiFbInterrupt::enable(void*): corretta a 0x...` e lo stesso esito di prima per i
    gruppi. Se dice `NON fatte`, `kc-con-amd.sh` esce con 2 e il gruppo risulta `kcbuild FERMO`: togliere la variabile.
-2. **`prova-polaris-utente`, NON coperta dal consenso** (scarica l'installer di Tahoe): serve un sì del proprietario.
-   `modo=avvio`, `pezzi=si-driver`, `gruppo=polaris10`, `scheda=nessuna`. Attese: tre righe `correzioni AMDMTLBronzeDriver`,
-   `aggiunto LC_LOAD_WEAK_DYLIB`, poi `dlopen` del driver riuscito e `metodi aggiunti` **senza** `DYLD_INSERT_LIBRARIES`.
-   Il controllo è `pezzi=si-originali`.
-   Consenso del proprietario arrivato il 28/12 per questo workflow su questo ramo; prima run `52324745440`.
+2. **`prova-polaris-utente` senza scheda: RIUSCITA**, run `52324745440` (`copia_da=50842167900`, `pezzi=si-driver`,
+   `gruppo=polaris10`, 18 min; consenso del proprietario del 28/12 per questo workflow su questo ramo). Correzioni applicate;
+   per l'adattatore mancava posto (24 byte liberi, ne servono 64) e `--libera-sezioni` ne ha fatto (104). In macOS 27.3 il
+   driver corretto si carica (36 classi). Senza `DYLD_INSERT_LIBRARIES`, nel passo `metal` i 12 metodi sono 0 prima del driver;
+   caricato il driver l'adattatore ne aggiunge 10 + 2. Nessun panic. Metal resta a 0 dispositivi: non c'è una scheda.
 3. **La stessa con la scheda finta di C3, quando l'acceleratore si pubblica** (si lancia solo al via): `modo=avvio`,
    `copia_da=51586887077` (Anathema d7a1104, lista di fiducia), `pezzi=si-driver`, `gruppo=polaris10-fb`, `scheda=570-hdmi`,
    `rif_a31=` commit intero di `prova/c3-rx570`, `argomenti=io=0x7`, `minuti=25`. Attese: `MetalPluginName` nel registro,
