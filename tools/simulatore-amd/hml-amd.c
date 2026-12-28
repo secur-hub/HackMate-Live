@@ -214,6 +214,7 @@ struct HmlAmd {
 
     uint32_t *regs;             /* valori del BAR5 */
     GHashTable *ind;            /* registri oltre il BAR5 (indiretti) e SMN: chiave spazio<<48|offset -> valore */
+    GHashTable *alta;           /* Polaris: parole di VRAM oltre il BAR0, scritte con MM_INDEX/MM_DATA */
     GHashTable *cnt;            /* conteggi: chiave spazio<<48|offset -> Cnt */
     uint64_t mm_index, smn_index, smn_index1;
     char *vbios_file;
@@ -677,7 +678,20 @@ static uint32_t vram_rw(HmlAmd *s, uint64_t addr, bool write, uint32_t v)
 {
     uint8_t *p = memory_region_get_ram_ptr(&s->vram);
     if (addr + 4 > (uint64_t)s->vram_mb * MiB) {
-        return 0;               /* oltre il BAR: la VRAM «vera» da 16 GB non c'è */
+        /* oltre il BAR: si ricordano solo le parole scritte con MM_INDEX/MM_DATA (la HWLibs azzera e riempie la zona
+         * riservata in cima alla VRAM, C5); dopo un milione di parole si smette, per non riempire la memoria */
+        uint64_t k = key(SP_N, addr);
+        if (!write) {
+            return GPOINTER_TO_UINT(g_hash_table_lookup(s->alta, &k));
+        }
+        if (v || g_hash_table_contains(s->alta, &k)) {
+            if (g_hash_table_size(s->alta) < 1000000 || g_hash_table_contains(s->alta, &k)) {
+                uint64_t *n = g_new(uint64_t, 1);
+                *n = k;
+                g_hash_table_replace(s->alta, n, GUINT_TO_POINTER(v));
+            }
+        }
+        return v;
     }
     if (write) {
         stl_le_p(p + addr, v);
@@ -1218,6 +1232,7 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
 
     s->regs = g_new0(uint32_t, s->mmio_kb * KiB / 4);
     s->ind = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
+    s->alta = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
     s->cnt = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, g_free);
     if (!s->polaris) {
         s->regs[MP1_C2PMSG_90 / 4] = 1; /* la SMU ha risposto «OK» all'ultimo messaggio (stato dopo il VBIOS) */
@@ -1329,6 +1344,7 @@ static void hml_amd_exit(PCIDevice *dev)
     g_free(s->regs);
     g_free(s->rom);
     g_hash_table_destroy(s->ind);
+    g_hash_table_destroy(s->alta);
     g_hash_table_destroy(s->cnt);
 }
 
