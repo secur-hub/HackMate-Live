@@ -155,6 +155,8 @@ def flusso(d, sez, simboli, esterni, nomi, stringhe, testi, lp, ins, simbolo):
                 vale[r] = v if len(v) < 90 else "?"
                 if o == "lea" and v[:1] in "'\"" and len(v) > 2:
                     righe.append((off, "testo %s" % v[:110]))
+            elif o in ("shl", "shr", "and", "or", "add") and ops[1].type == X.X86_OP_IMM and len(vale.get(r, "?")) < 60:
+                vale[r] = "(%s %s %#x)" % (vale.get(r, "?"), o, ops[1].imm & 0xffffffff)
             else:
                 vale.pop(r, None)
     for off, t in righe:
