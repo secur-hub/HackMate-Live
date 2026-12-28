@@ -79,14 +79,11 @@ jobs:
             const o = [], app = $.NSApplication.sharedApplication, f = $.NSFont.systemFontOfSize(12), c = $.NSColor.labelColor;
             const t = $.NSTextView.alloc.initWithFrame($.NSMakeRect(0, 0, 100, 100));
             const prova = (n, x) => { try { x(); o.push(n + ' ok'); } catch (e) { o.push(n + ' ERRORE ' + e); } };
-            const d = $.NSMutableDictionary.alloc.init;
-            prova('chiavi', () => { d.setObjectForKey(f, $('NSFont')); d.setObjectForKey(c, $('NSColor')); });
-            let a; prova('attribuito', () => { a = $.NSAttributedString.alloc.initWithStringAttributes($('riga\n'), d); });
-            prova('aggiungi', () => t.textStorage.appendAttributedString(a));
-            prova('lunghezza', () => o.push(String(Number(t.string.length)) + ' ' + String(t.textStorage.length)));
-            prova('scorri', () => t.scrollRangeToVisible($.NSMakeRange(Number(t.textStorage.length), 0)));
-            prova('matrice', () => { const [x, y] = [f, c]; const e = $.NSMutableDictionary.alloc.init; e.setObjectForKey(x, $('NSFont')); e.setObjectForKey(y, $('NSColor')); });
-            prova('mono', () => $.NSFont.monospacedSystemFontOfSizeWeight(12, 0.4));
+            const s = t.textStorage;
+            prova('aggiungi', () => s.mutableString.appendString($('riga\n')));
+            prova('font', () => s.addAttributeValueRange($('NSFont'), f, $.NSMakeRange(0, Number(s.length))));
+            prova('colore', () => s.addAttributeValueRange($('NSColor'), c, $.NSMakeRange(0, Number(s.length))));
+            prova('scorri', () => t.scrollRangeToVisible($.NSMakeRange(Number(s.length), 0)));
             prova('testo', () => o.push(ObjC.unwrap(t.string)));
             return o.join('\n');
           }

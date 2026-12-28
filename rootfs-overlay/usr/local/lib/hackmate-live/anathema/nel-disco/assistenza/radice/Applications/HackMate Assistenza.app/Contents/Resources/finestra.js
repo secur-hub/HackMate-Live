@@ -125,13 +125,13 @@ function run(argv) {
       ultima = r.n;
       nuove = true;
       const [font, colore] = TIPI[r.tipo] || TIPI[''];
-      const come = $.NSMutableDictionary.alloc.init;
-      come.setObjectForKey(font, $('NSFont'));
-      come.setObjectForKey(colore, $('NSColor'));
       const pezzo = (r.tipo === 'uscita' ? '' : r.ora + '  ') + r.testo.replace(/\s+$/, '') + '\n';
-      elenco.t.textStorage.appendAttributedString($.NSAttributedString.alloc.initWithStringAttributes($(pezzo), come));
+      const tutto = elenco.t.textStorage, da = Number(tutto.length);
+      tutto.mutableString.appendString($(pezzo));           // initWithString:attributes: da JavaScript non c'è
+      const dove = $.NSMakeRange(da, Number(tutto.length) - da);
+      try { tutto.addAttributeValueRange($('NSFont'), font, dove); tutto.addAttributeValueRange($('NSColor'), colore, dove); } catch (_) { /* resta senza colori */ }
     }
-    if (nuove) elenco.t.scrollRangeToVisible($.NSMakeRange(Number(elenco.t.string.length), 0));
+    if (nuove) elenco.t.scrollRangeToVisible($.NSMakeRange(Number(elenco.t.textStorage.length), 0));
   }
 
   const metti = (e, t) => { if (ObjC.unwrap(e.stringValue) !== t) e.stringValue = $(t); };
