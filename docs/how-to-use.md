@@ -838,12 +838,17 @@ quit badly and system logs. On entering they receive a report with this informat
 Serial numbers, network addresses, network names and your user name are removed first.
 They do not see your screen or your documents.
 
-**Full control** is separate: it turns on only if you type "ACCEPT". From then on they can
-run any command with your permissions, so they can also read and change your files. You see each
-command in the window; those recognised as dangerous, and every file copy, need another
-yes. It turns off if you close, cover or minimize the window, or with "Withdraw control".
-macOS asks for the administrator password: only you type it, and only if you agree with
-the command shown.
+**Full control** is separate, and turns on only if you type "ACCEPT". It is like handing
+over the keys to the Mac: your helper can see, change and delete your files. Accept only if
+you really trust them.
+
+- Only commands from a list that just reads start without asking. Every other command, and
+  every file copy, needs your yes. Commands appear in the window.
+- These warnings help against mistakes, but they do not stop someone who means harm.
+- **Never type your password in a window that appears by itself.** Type it only if you have
+  just read, in the assistance window, a command that starts with `sudo` and you agree.
+- It turns off if you close, cover or minimize the window, if the screen locks, or with
+  "Withdraw control".
 
 **Without Internet** press "Save a report": the file goes to `/Users/Shared/HackMate` and
 you can copy it to a stick.

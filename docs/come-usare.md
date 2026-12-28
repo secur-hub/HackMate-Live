@@ -839,12 +839,18 @@ programmi che si sono chiusi male e registri di sistema. Appena entra riceve un 
 queste informazioni. Numeri di serie, indirizzi di rete, nomi delle reti e nome utente
 vengono tolti prima. Non vede lo schermo né i tuoi documenti.
 
-**Il controllo completo** è a parte: si accende solo se scrivi «ACCETTO». Da quel momento può
-eseguire qualsiasi comando con i tuoi permessi, quindi anche leggere e cambiare i tuoi
-file. Vedi ogni comando nella finestra; per quelli riconosciuti come pericolosi e per
-ogni copia di file devi dire ancora sì. Si spegne se chiudi, copri o riduci la finestra, o con
-«Togli il controllo». La password di amministratore la chiede macOS: scrivila solo tu,
-e solo se sei d'accordo con il comando mostrato.
+**Il controllo completo** è a parte, e si accende solo se scrivi «ACCETTO». È come dare le
+chiavi del Mac: chi ti aiuta può vedere, cambiare e cancellare i tuoi file. Accetta solo
+se ti fidi davvero.
+
+- Partono senza chiedere solo i comandi di un elenco che legge e basta. Per ogni altro
+  comando, e per ogni copia di file, devi dire sì. I comandi compaiono nella finestra.
+- Questi avvisi aiutano contro gli sbagli, ma non fermano chi vuole fare danni.
+- **Non scrivere mai la password in una finestra che compare da sola.** Scrivila solo se hai
+  appena letto nella finestra dell'assistenza un comando che comincia con `sudo` e sei
+  d'accordo.
+- Si spegne se chiudi, copri o riduci la finestra, se lo schermo si blocca, o con «Togli il
+  controllo».
 
 **Senza Internet** premi «Salva un rapporto»: il file finisce in
 `/Utenti/Condivisa/HackMate` (in inglese `/Users/Shared/HackMate`) e puoi copiarlo su

@@ -62,21 +62,24 @@ else d "ESITO copiata-dalla-chiavetta NO"; rm -rf "/Applications/$APP"; cp -R $v
 /usr/bin/xattr -lr "/Applications/$APP" | p attributi
 
 d "passo finestra"
+# il codice serve esatto alla console finta: un modulo della prova, caricato dal perl della finestra, lo scrive in un file
+printf '%s\n' 'package HmlProva; INIT { no warnings; my $v = \&main::nuovo_codice; *main::nuovo_codice = sub { my $c = $v->(); open my $f, ">", "/private/tmp/hml-codice"; print $f $c; close $f; $c } } 1;' > $T/HmlProva.pm; chmod 644 $T/HmlProva.pm
+/bin/launchctl asuser "$n" /bin/launchctl setenv PERL5OPT "-I$T -MHmlProva"
+/usr/sbin/ioreg -n Root -d 1 | grep IOConsoleLocked | p schermo; /usr/sbin/ioreg -r -d 1 -w0 -c IOHIDSystem | grep -o '"HIDIdleTime" = [0-9]*' | p mouse
 /bin/launchctl asuser "$n" /bin/launchctl setenv CURL_CA_BUNDLE $T/ca.pem
 utente /usr/bin/open -R "/Applications/HackMate Assistenza.app"; sleep 15; d FINDER
 i=0; while [ "$(conta '[m]otore.pl')" = 0 ] && [ $i -lt 900 ]; do sleep 1; i=$((i + 1)); done
 if [ "$(conta '[m]otore.pl')" != 0 ]; then d "ESITO doppio-clic SI, dopo $i s"
 else d "ESITO doppio-clic NO"; utente /usr/bin/open -a "HackMate Assistenza" | p open; sleep 30; [ "$(conta '[m]otore.pl')" != 0 ] && d "ESITO open SI" || d "ESITO open NO"; fi
 /bin/ps -axo pid,ppid,user,rss,args | grep -E '[m]otore.pl|[f]inestra.js' | p processi
-# il codice lo legge la prova dallo stato (è root): alla console finta serve quello esatto
-dir=$(ls -dt /private/var/folders/*/*/T/hml-assistenza-* 2>/dev/null | head -1); d "FINESTRA pronta"
+d "FINESTRA pronta"
 cod=; i=0; while [ $i -lt 2400 ]; do
-  c=$(/usr/bin/perl -MJSON::PP -e 'local $/; open F, shift; my $d = decode_json(<F>); print "$d->{codice}"' "$dir/stato.json" 2>/dev/null)
+  c=$(cat /private/tmp/hml-codice 2>/dev/null)
   [ -n "$c" ] && [ "$c" != "$cod" ] && { cod=$c; d "CODICE-B $c"; }
   /bin/ps -axo comm= | grep -q SecurityAgent && [ -z "$sa" ] && { sa=1; d "ESITO finestra-password VISTA"; }
-  [ -e /Users/Shared/hml-cade ] && break
+  [ "$(conta '[s]leep 555')" != 0 ] && break
   sleep 1; i=$((i + 1)); done
-[ -e /Users/Shared/hml-cade ] || d "ESITO controllo-completo-finestra NO"
+[ "$(conta '[s]leep 555')" != 0 ] || d "ESITO controllo-completo-finestra NO"
 /bin/ps -axo rss=,args= | grep '[f]inestra.js' | p memoria
 d "ora cade WindowServer, processi: motore $(conta '[m]otore.pl'), comando $(conta '[s]leep 555')"
 kill -SEGV $(/usr/bin/pgrep -x WindowServer); sleep 25; exec >/dev/console 2>&1

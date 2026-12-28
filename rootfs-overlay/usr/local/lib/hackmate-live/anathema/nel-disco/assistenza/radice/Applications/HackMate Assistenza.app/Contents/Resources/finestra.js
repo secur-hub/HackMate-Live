@@ -1,9 +1,11 @@
 /* HackMate Assistenza, la finestra. Il lavoro lo fa motore.pl (lì è scritto anche che cosa è permesso): qui si mostra il suo
- * stato e gli si mandano le risposte di chi è davanti, una riga JSON per volta. Quando questa finestra si chiude, o cade, il
+ * stato (righe JSON dal suo stdout: un tubo, che un comando non può riscrivere) e gli si mandano le risposte di chi è davanti,
+ * una riga JSON per volta. Quando questa finestra si chiude, o cade, il
  * motore vede chiudersi il tubo e ferma tutto da solo.
  *
  * Il giro degli eventi è scritto a mano e i pulsanti si guardano a ogni giro: così non serve creare classi Objective-C. */
 ObjC.import('Cocoa');
+ObjC.bindFunction('poll', ['int', ['void *', 'unsigned int', 'int']]);
 
 let IT = true;
 const L = (it, en) => (IT ? it : en);
@@ -61,10 +63,27 @@ function menu(app) {                                        // Comando-C, Comand
   app.mainMenu = barra;
 }
 
-function leggi(file) {
-  const t = $.NSString.stringWithContentsOfFileEncodingError($(file), 4, null);
-  if (t.isNil()) return null;
-  try { return JSON.parse(t.js); } catch (_) { return null; }
+function lettore(manico) {                                  // le righe intere arrivate fin qui, senza mai aspettare
+  const n = Number(manico.fileDescriptor), A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const chiedi = [n & 255, n >> 8, 0, 0, 1, 0, 0, 0];       // struct pollfd: il numero del tubo, POLLIN
+  let b64 = '';
+  for (let i = 0; i < 9; i += 3) {
+    const t = (chiedi[i] << 16) | ((chiedi[i + 1] || 0) << 8) | (chiedi[i + 2] || 0);
+    b64 += A[t >> 18 & 63] + A[t >> 12 & 63] + A[t >> 6 & 63] + (i === 6 ? '=' : A[t & 63]);
+  }
+  const pollfd = $.NSMutableData.alloc.initWithBase64EncodedStringOptions($(b64), 0);
+  if (Number(pollfd.length) !== 8) throw new Error('pollfd');
+  let resto = '';
+  return () => {
+    for (let giri = 0; giri < 60 && Number($.poll(pollfd.mutableBytes, 1, 0)) > 0; giri++) {
+      const dati = manico.availableData;
+      if (!Number(dati.length)) break;
+      resto += $.NSString.alloc.initWithDataEncoding(dati, 1).js;     // il motore scrive solo ASCII
+    }
+    const righe = resto.split('\n');
+    resto = righe.pop();
+    return righe.map((r) => JSON.parse(r));
+  };
 }
 
 function run(argv) {
@@ -79,13 +98,14 @@ function run(argv) {
   const fm = $.NSFileManager.defaultManager;
   const cartella = ObjC.unwrap($.NSTemporaryDirectory()).replace(/\/+$/, '') + '/hml-assistenza-' + ObjC.unwrap($.NSUUID.UUID.UUIDString);
   fm.createDirectoryAtPathWithIntermediateDirectoriesAttributesError($(cartella), false, $({ NSFilePosixPermissions: 0o700 }), null);
-  const motore = $.NSTask.alloc.init, tubo = $.NSPipe.pipe;
+  const motore = $.NSTask.alloc.init, tubo = $.NSPipe.pipe, indietro = $.NSPipe.pipe;
   motore.launchPath = $('/usr/bin/perl');
   motore.arguments = $([dove + '/motore.pl', '--stato', cartella]);
   motore.standardInput = tubo;
-  motore.standardOutput = $.NSFileHandle.fileHandleWithNullDevice;
+  motore.standardOutput = indietro;
   motore.standardError = $.NSFileHandle.fileHandleWithNullDevice;
   motore.launch;
+  const arrivate = lettore(indietro.fileHandleForReading);
   const dici = (o) => {
     if (motore.isRunning) tubo.fileHandleForWriting.writeData($(JSON.stringify(o) + '\n').dataUsingEncoding(4));
   };
@@ -105,6 +125,7 @@ function run(argv) {
   const domanda = etichetta(v, $.NSFont.boldSystemFontOfSize(13));
   const chiesto = riquadro(v);
   chiesto.t.font = mono(12, 0);
+  const nota = etichetta(v, $.NSFont.systemFontOfSize(12), $.NSColor.systemRedColor);
   const campo = $.NSTextField.alloc.initWithFrame($.NSMakeRect(0, 0, 200, 24));
   v.addSubview(campo);
   const si = pulsante(v), no = pulsante(v);
@@ -135,12 +156,15 @@ function run(argv) {
   }
 
   const metti = (e, t) => { if (ObjC.unwrap(e.stringValue) !== t) e.stringValue = $(t); };
+  const acceso = (b, t) => { if (!!b.enabled !== t) b.enabled = t; };
   const nome = (b, t) => { if (ObjC.unwrap(b.title) !== t) b.title = $(t); b.hidden = !t; };
 
-  let d = null, prima = '', misura = '', chiesta = '', fuoco = '';
+  let d = null, misura = '', chiesta = '', fuoco = '', pronta = 0, letto = true;
 
   function testi() {
     const q = d.richiesta, f = d.fase;
+    const testo = !(f === 'chiede') && q && q.testo ? q.testo : '', quante = testo.split('\n').length;
+    const quanto = quante > 1 ? L(` (${quante} righe, ${testo.length} caratteri)`, ` (${quante} lines, ${testo.length} characters)`) : '';
     const chiede = f === 'chiede', serve = f === 'spento' && d.manca_indirizzo;
     metti(titolo, chiede ? L('Qualcuno chiede di entrare', 'Someone asks to enter')
       : f === 'spento' ? L('Assistenza spenta', 'Assistance is off')
@@ -150,8 +174,8 @@ function run(argv) {
       'Nessuno può vedere questo Mac. «Collega» dà un codice da dire solo alla persona che ti aiuta: potrà fare controlli in lettura, e per tutto il resto chiede qui. Senza rete puoi salvare un rapporto e copiarlo su una chiavetta.',
       'Nobody can see this Mac. "Connect" gives a code to tell only to the person who helps you: they can run read-only checks, and ask here for anything else. Without a network you can save a report and copy it to a USB stick.')
       : f === 'collegato' ? (d.comandi
-        ? L('CONTROLLO COMPLETO ACCESO: può eseguire comandi come te. Li vedi qui sotto. Si spegne se chiudi, copri o riduci questa finestra.',
-          'FULL CONTROL IS ON: they can run commands as you. You see them below. It turns off if you close, cover or minimize this window.')
+        ? L('CONTROLLO COMPLETO ACCESO: può eseguire comandi come te. Si spegne se chiudi, copri o riduci questa finestra. Non scrivere mai la password in una finestra che compare da sola.',
+          'FULL CONTROL IS ON: they can run commands as you. It turns off if you close, cover or minimize this window. Never type your password in a window that appears by itself.')
         : L('Può fare i controlli dell\'elenco, che leggono e basta. Chiudendo questa finestra finisce tutto.',
           'They can run the listed checks, which only read. Closing this window ends everything.'))
         : L('Di\' questo codice alla persona che ti aiuta, che lo scrive in ', 'Tell this code to the person who helps you, who types it at ') + d.portalino
@@ -161,19 +185,26 @@ function run(argv) {
     metti(errore, d.errore || '');
     metti(domanda, chiede ? L(`«${d.ospite}» vuole collegarsi a questo Mac. Lo conosci e lo aspettavi?`, `"${d.ospite}" wants to connect to this Mac. Do you know them, and were you expecting them?`)
       : serve ? L('Indirizzo della console (te lo dà chi ti aiuta):', 'Console address (your helper has it):')
-        : !q ? '' : q.parola ? L(`${d.chi} chiede il controllo completo: potrà eseguire qualsiasi comando come te, vedere e cambiare i tuoi file. Per accettare scrivi ${q.parola}:`,
-          `${d.chi} asks for full control: they can run any command as you, see and change your files. To accept, type ${q.parola}:`)
-          : q.passo === 'comando' ? L(`${d.chi} vuole eseguire questo comando, che può cambiare qualcosa o toccare dati:`, `${d.chi} wants to run this command, which may change something or touch data:`)
+        : !q ? '' : q.parola ? L(`${d.chi} chiede il controllo completo. È come dargli le chiavi del Mac: potrà vedere, cambiare e cancellare i tuoi file, e gli avvisi non bastano a fermare chi vuole fare danni. Accetta solo se ti fidi davvero. Per accettare scrivi ${q.parola}:`,
+          `${d.chi} asks for full control. It is like handing over the keys to this Mac: they can see, change and delete your files, and the warnings cannot stop someone who means harm. Accept only if you really trust them. To accept, type ${q.parola}:`)
+          : q.passo === 'comando' ? L(`${d.chi} vuole eseguire questo comando, che può cambiare qualcosa o toccare dati${quanto}:`, `${d.chi} wants to run this command, which may change something or touch data${quanto}:`)
             : q.passo === 'file' ? L(`${d.chi} vuole una copia di questo file:`, `${d.chi} wants a copy of this file:`)
               : L(`${d.chi} chiede: `, `${d.chi} asks: `) + q.nome);
     const id = chiede ? 'c' + d.ospite_cid : serve ? 'indirizzo' : q ? q.id : '';
     if (id !== chiesta) {                                   // una domanda nuova: campo vuoto, e la finestra viene avanti
       chiesta = id;
       campo.stringValue = $('');
-      chiesto.t.string = $(!chiede && q && q.testo ? q.testo : '');
+      pronta = Date.now() + 1200;                           // un clic già partito non deve rispondere alla domanda nuova
+      letto = false;
+      for (const b of [si, no]) { b.state = 0; acceso(b, false); }
       if (id && id !== 'indirizzo') { app.activateIgnoringOtherApps(true); w.makeKeyAndOrderFront(null); }
     }
-    chiesto.s.hidden = chiede || !q || !q.testo;
+    if (ObjC.unwrap(chiesto.t.string) !== testo) {          // sempre quello della domanda di adesso
+      chiesto.t.string = $(testo);
+      chiesto.t.layoutManager.ensureLayoutForTextContainer(chiesto.t.textContainer);
+      chiesto.t.scrollRangeToVisible($.NSMakeRange(0, 0));
+    }
+    chiesto.s.hidden = !testo;
     campo.hidden = !(serve || (!chiede && q && q.parola));
     if (!campo.isHidden && id !== fuoco) w.makeFirstResponder(campo);
     fuoco = id;
@@ -187,7 +218,6 @@ function run(argv) {
     rapporto.enabled = !d.rapporto;
     nome(mostra, d.file ? L('Mostra il rapporto', 'Show the report') : '');
     w.level = d.comandi ? 3 : 0;                            // a controllo acceso i comandi restano in vista
-    scrivi(d.righe);
   }
 
   function disponi() {
@@ -200,7 +230,11 @@ function run(argv) {
       if (c_e) giu(e, Math.ceil(e.cell.cellSizeForBounds($.NSMakeRect(0, 0, largo, 1000)).height), spazio);
     };
     testo(titolo, 6); testo(spiega, 10); testo(codice, 10); testo(errore, 10); testo(domanda, 8);
-    if (!chiesto.s.isHidden) giu(chiesto.s, 84, 8);
+    if (!chiesto.s.isHidden) {
+      const serve = Number(chiesto.t.layoutManager.usedRectForTextContainer(chiesto.t.textContainer).size.height) + 18;
+      giu(chiesto.s, Math.min(Math.max(serve, 44), Math.max(110, b.height - 420)), 6);
+      testo(nota, 8);
+    } else nota.hidden = true;
     if (!campo.isHidden) giu(campo, 24, 8);
     if (!si.isHidden) {
       for (const p of [si, no]) p.sizeToFit;
@@ -227,6 +261,33 @@ function run(argv) {
     elenco.s.setFrame($.NSMakeRect(M, sotto, largo, Math.max(60, y - sotto)));
   }
 
+  const inFondo = () => {                                   // il testo si è potuto leggere tutto
+    if (chiesto.s.isHidden) return true;
+    const r = chiesto.s.contentView.bounds;
+    return Number(r.origin.y) + Number(r.size.height) >= Number(chiesto.t.frame.size.height) - 6;
+  };
+
+  function abilita() {                                      // si risponde solo a una domanda che si è avuto il tempo di leggere
+    if (si.isHidden) return;
+    const pronto = Date.now() >= pronta;
+    if (pronto && !letto && inFondo()) letto = true;
+    acceso(no, pronto);
+    acceso(si, pronto && letto);
+    const t = chiesto.s.isHidden || letto || !pronto ? '' : L('Continua: scorri il testo fino in fondo per poter accettare.', 'There is more: scroll the text to the end to be able to accept.');
+    if (ObjC.unwrap(nota.stringValue) !== t) { metti(nota, t); disponi(); }
+  }
+
+  const siVede = () => {                                    // intera sullo schermo, non coperta, non ridotta
+    if (!w.isVisible || w.isMiniaturized || !(Number(w.occlusionState) & 2) || Number(w.alphaValue) < 1) return false;
+    const f = w.frame, lato = (a, la, b, lb) => Math.max(0, Math.min(a + la, b + lb) - Math.max(a, b));
+    let area = 0;
+    for (const s of ObjC.unwrap($.NSScreen.screens)) {
+      const g = s.frame;
+      area += lato(f.origin.x, f.size.width, g.origin.x, g.size.width) * lato(f.origin.y, f.size.height, g.origin.y, g.size.height);
+    }
+    return area >= 0.9 * f.size.width * f.size.height;
+  };
+
   function guarda() {
     if (premuto(principale)) dici(d.fase === 'spento' ? { tipo: 'collega', indirizzo: campo.isHidden ? '' : ObjC.unwrap(campo.stringValue) } : { tipo: 'stacca' });
     if (premuto(rapporto)) dici({ tipo: 'rapporto' });
@@ -236,7 +297,7 @@ function run(argv) {
     const ok = premuto(si) ? 1 : premuto(no) ? 0 : -1;
     if (ok < 0) return;
     if (d.fase === 'chiede') dici({ tipo: 'accesso', cid: d.ospite_cid, ok });
-    else if (d.richiesta) dici({ tipo: 'passo', id: d.richiesta.id, ok, parola: campo.isHidden ? '' : ObjC.unwrap(campo.stringValue) });
+    else if (d.richiesta) dici({ tipo: 'passo', id: d.richiesta.id, passo: d.richiesta.passo, testo: chiesto.s.isHidden ? '' : ObjC.unwrap(chiesto.t.string), ok, parola: campo.isHidden ? '' : ObjC.unwrap(campo.stringValue) });
   }
 
   app.finishLaunching;
@@ -247,7 +308,6 @@ function run(argv) {
   w.makeKeyAndOrderFront(null);
   app.activateIgnoringOtherApps(true);
 
-  const file = cartella + '/stato.json';
   let vista = 0, data = 0;
   const giro = () => {
     for (let e = app.nextEventMatchingMaskUntilDateInModeDequeue($.NSEventMaskAny, $.NSDate.dateWithTimeIntervalSinceNow(0.2), $.NSDefaultRunLoopMode, true); !e.isNil();
@@ -255,21 +315,24 @@ function run(argv) {
       app.sendEvent(e);
     }
     const adesso = Date.now();
+    if (d) guarda();                                        // prima di leggere: il clic era per la domanda di prima
     if (adesso - data >= 300) {
       data = adesso;
-      const nuovo = leggi(file);
-      if (nuovo) {
-        const segno = JSON.stringify(nuovo);
-        if (segno !== prima) { prima = segno; d = nuovo; IT = !!nuovo.italiano; testi(); disponi(); }
-      }
+      const nuovi = arrivate();
+      for (const n of nuovi) { d = n; IT = !!n.italiano; scrivi(n.righe); }
+      if (nuovi.length) { testi(); disponi(); }
       if (!motore.isRunning) {
         metti(errore, L('Il programma si è fermato: chiudi questa finestra e riaprila.', 'The program stopped: close this window and open it again.'));
         for (const p of [si, no, principale, ferma, togli, rapporto]) nome(p, '');
         disponi();
       }
     }
-    if (d) guarda();
-    if (adesso - vista >= 1000 && w.isVisible && !w.isMiniaturized && (Number(w.occlusionState) & 2)) { vista = adesso; dici({ tipo: 'vista' }); }
+    if (d) abilita();
+    if (adesso - vista >= 1000) {
+      vista = adesso;
+      if (d && d.comandi && w.isVisible && !w.isMiniaturized) w.orderFrontRegardless;      // davanti anche alle finestre dello stesso livello
+      if (siVede()) dici({ tipo: 'vista' });
+    }
     const s = v.bounds.size, m = s.width + 'x' + s.height;
     if (m !== misura) { misura = m; disponi(); }
   };

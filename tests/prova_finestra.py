@@ -36,7 +36,11 @@ def finche(cosa, che: str, secondi: float = 60) -> str:
 
 
 def premi(nome: str) -> None:
-    r = finestra("premi", nome)
+    for _ in range(20):                                     # appena arriva una domanda i pulsanti sono spenti
+        r = finestra("premi", nome)
+        if not r.startswith("spento"):
+            break
+        time.sleep(0.3)
     print(r, flush=True)
     if not r.startswith("premuto"):
         sys.exit(f"::error::pulsante {nome}: {r}")
@@ -72,9 +76,26 @@ premi("Accept")
 c.aspetta(lambda m: m.get("stato") == "comandi" and m["attivo"] is True)
 finche(lambda t: "FULL CONTROL IS ON" in t, "controllo completo")
 time.sleep(12)                                              # più di VISTA_VALE: la finestra visibile lo tiene acceso
-c.manda(t="comando", id="e", testo="echo ciao da $0; sw_vers -productVersion")
+c.manda(t="comando", id="e", testo="echo ciao da qui; sw_vers -productVersion")
 print(c.esito("e"))
 finche(lambda t: "echo ciao da" in t and "Finished, code 0" in t, "comando sullo schermo")
+# il sì vale per quello che si legge: stesso numero dalla console, testi diversi
+segni = [Path(f"/tmp/hml-segno{n}") for n in range(3)]
+for n in (0, 1):
+    c.manda(t="comando", id="uguale", testo=f"touch {segni[n]}")
+    finche(lambda t: f"touch {segni[n]}\n" in t.split("What is happening")[0] + "\n", f"domanda {n}")
+    premi("Refuse" if n == 0 else "Accept")
+    c.aspetta(lambda m: m["t"] == "esito" and m["id"] == "uguale" and m["livello"] == ("errore" if n == 0 else "ok"), 30)
+assert [s.exists() for s in segni] == [False, True, False], "è partito un altro comando"
+lungo = "\n".join(f"echo riga {n}" for n in range(30)) + f"\ntouch {segni[2]}"
+c.manda(t="comando", id="lungo", testo=lungo)
+finche(lambda t: "There is more" in t and "31 lines" in t, "testo lungo: va letto tutto")
+time.sleep(2)
+assert finestra("premi", "Accept").startswith("spento"), "si accetta senza aver letto tutto"
+print(finestra("scorri"))
+finche(lambda t: "There is more" not in t, "in fondo")
+premi("Accept")
+assert c.esito("lungo")["livello"] == "ok" and segni[2].exists()
 c.manda(t="comando", id="s", testo="sudo id")
 time.sleep(6)
 print("finestra della password:", subprocess.run(["pgrep", "-l", "SecurityAgent"], capture_output=True, text=True).stdout.strip() or "non vista")

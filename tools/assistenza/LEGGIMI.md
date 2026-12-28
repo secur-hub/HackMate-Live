@@ -57,7 +57,16 @@ solo script per programmi di macOS: `finestra.js` (`osascript`) è la finestra, 
   ferma quello che ha avviato ed esce. Un processo che si stacca apposta può sfuggire.
 - Il rapporto parte da solo appena si fa entrare qualcuno e resta in `/Users/Shared/HackMate`, salvato un pezzo alla volta. Senza
   rete lo fa il pulsante «Salva un rapporto».
-- La password di amministratore la chiede la finestra di macOS; i comandi che potrebbero chiederla o leggerla si rifiutano.
+- **Il controllo completo non è una barriera.** Chi scrive ACCETTO dà le chiavi del Mac a chi lo assiste. Partono senza chiedere
+  solo i comandi di un elenco che legge e basta (`%LEGGE` in `motore.pl`); tutti gli altri aspettano un sì. I filtri aiutano contro
+  gli sbagli, non contro chi vuole fare danni: un comando accettato può fare tutto quello che può fare l'utente, anche mostrare
+  finestre finte. Per questo **la password non si scrive mai in finestre che compaiono da sole**, ma solo subito dopo aver letto
+  nella finestra dell'assistenza un comando che comincia con `sudo` e che si vuole davvero.
+- Il sì vale per il testo mostrato: ogni domanda ha un numero a caso scelto dal motore, e la finestra rimanda il testo che ha nel
+  riquadro. Se è diverso non parte niente. Lo stato va alla finestra in un tubo, non in un file che un comando potrebbe riscrivere.
+- La password di amministratore la chiede la finestra di macOS; i comandi che potrebbero chiederla o leggerla si rifiutano, come
+  quelli da amministratore troppo lunghi per leggersi tutti nella richiesta.
+- Se non si riesce a sapere se lo schermo è sbloccato, o se la finestra non si vede bene, il controllo completo si spegne.
 - `pulisci_live()` ripete le regole di `hmlassist.pulisci()` e `usciti_male()` è in tutti e due: vanno cambiate insieme.
 - Con macOS spento, dalla live, il controllo `macos` legge gli stessi registri dal suo disco con `anathema-media`, senza montarlo.
 - L'indirizzo si legge da `/usr/local/hackmate/assistenza.conf` o da `Contents/Resources/assistenza.conf` (riga

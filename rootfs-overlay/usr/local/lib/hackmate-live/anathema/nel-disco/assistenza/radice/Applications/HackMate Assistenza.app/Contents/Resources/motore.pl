@@ -7,16 +7,18 @@
 #
 # È in perl perché macOS 27 non ha Python; perl, curl, ioreg e gli altri programmi usati sono quelli di Apple.
 #
-#   motore.pl --stato CARTELLA   lo avvia la finestra: una riga JSON per volta da stdin, lo stato in CARTELLA/stato.json
+#   motore.pl --stato CARTELLA   lo avvia la finestra: una riga JSON per volta da stdin, lo stato su stdout; CARTELLA è per i file
+#                                temporanei
 #   motore.pl --terminale        senza finestra, con la tastiera
 #   motore.pl --rapporto [FILE]  solo il rapporto, senza collegarsi
-#   motore.pl --guardia ...      un comando da amministratore: lo usa il motore stesso (vedi guardia())
 #
 # Sicurezza:
 #   - spento finché chi è davanti non preme «Collega»; nessuna porta in ascolto, nessun servizio;
 #   - se si chiude la finestra, o cade, si chiude anche stdin: il motore ferma tutto quello che ha avviato ed esce;
 #   - prima solo i CONTROLLI, che leggono; i comandi liberi solo dopo la parola scritta da chi è davanti, e solo finché la
 #     finestra è visibile, lo schermo non è bloccato e qualcuno usa il computer;
+#   - parte senza chiedere solo quello che legge e basta; il sì vale per il testo che la finestra mostrava, che torna indietro
+#     col sì. Non è una barriera: chi accetta il controllo completo dà le chiavi del Mac a chi lo aiuta;
 #   - la password di amministratore la chiede macOS con la sua finestra: qui non passa mai.
 use strict;
 use warnings;
@@ -24,6 +26,7 @@ use utf8;
 use Compress::Raw::Zlib;
 use Digest::SHA qw(hmac_sha256 hmac_sha512 sha256_hex);
 use Encode ();
+use Cwd ();
 use Errno qw(EINTR);
 use Fcntl qw(:DEFAULT :mode);
 use File::Basename qw(basename dirname);
@@ -52,11 +55,13 @@ sub righe { return grep { /\S/ } split /\n/, $_[0] // '' }
 sub prime { my $n = shift; return @_ > $n ? @_[0 .. $n - 1] : @_ }
 sub fine { my $n = shift; return @_ > $n ? @_[-$n .. -1] : @_ }
 
-sub leggi_byte {    # la fine di un file normale, al massimo $massimo byte (0: tutto)
-    my ($file, $massimo) = @_;
-    return '' unless -f $file && open my $fh, '<:raw', $file;
-    my $lungo = -s $fh;
-    seek $fh, $lungo - $massimo, 0 if $massimo && $lungo > $massimo;
+sub leggi_byte {    # la fine di un file normale, al massimo $massimo byte (0: tutto). Mai attraverso un collegamento
+    my ($file, $massimo, $di_tutti) = @_;                  # $di_tutti: sta dove scrivono tutti, quindi neanche un secondo nome
+    sysopen my $fh, $file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK or return '';
+    my @s = stat $fh;
+    return '' if !@s || !S_ISREG($s[2]) || $di_tutti && $s[3] != 1;
+    binmode $fh;
+    seek $fh, $s[7] - $massimo, 0 if $massimo && $s[7] > $massimo;
     local $/;
     my $dati = <$fh>;
     return $dati // '';
@@ -218,12 +223,30 @@ sub senza_controlli {
     return $t;
 }
 
+my $APPARECCHIO = qr/(?:iPhone|iPad|iPod|iMac|MacBook(?: Air| Pro)?|Mac(?: mini| Studio| Pro)?|AirPods(?: Pro| Max)?|Apple Watch)/;
+sub ip_o_versione {    # quattro numeri in una riga che parla di versioni: restano solo se sono loro la versione
+    my ($prima, $ip, $dopo) = @_;
+    return $ip if $prima =~ /(?<![A-Za-z])v(?:er(?:s\w*)?)?\.?["']?\s*[:=(]*\s*["']?\z/i || $prima =~ /\bcom\.[\w.-]+\s*\(?\z/ || $dopo =~ /\A["')]*\s*ver/i;
+    return '[ip]';
+}
+
 sub pulisci_mac {    # scritture che nella live non ci sono
     my $t = shift;
     $t =~ s/("?\b\w*Serial(?:Number)?\w*"?\s*=\s*)("[^"\n]*"|<[^>\n]*>|[^\s,}]+)/${1}[...]/gi;
     $t =~ s/(\bserial number \([^)\n]*\)\s*:\s*)\S+/${1}[...]/gi;
+    $t =~ s/(\b(?:SSID\w*|(?:Wi-?Fi |AirPort )?Network(?: Name)?)"?\s*[:=]\s*)(?!["<\s]|\[\.\.\.\])[^\n]+/${1}[...]/gi;    # fino in fondo: può avere spazi
     $t =~ s/("?\b\w*(?:MACAddress|BSSID|SSID\w*|UDID|ECID|ChipID)"?\s*[:=]\s*)("[^"\n]*"|<[^>\n]*>|[^\s,}]+)/${1}[...]/gi;
-    return $t;
+    $t =~ s/(\bAuthorization"?\s*[:=]\s*)[^\n]+/${1}[...]/gi;
+    $t =~ s/(\bBearer\s+)[\w.~+\/=-]{6,}/${1}[...]/gi;
+    $t =~ s/(\b\w*(?:token|secret|api[_-]?key|access[_-]?key|cookie)"?\s*[:=]\s*)("[^"\n]*"|[^\s,;&}]+)/${1}[...]/gi;
+    $t =~ s/(\bS\/?N"?\s*[:=]\s*)("[^"\n]*"|[^\s,;}]+)/${1}[...]/gi;
+    $t =~ s/(?<![\w:])[0-9a-f]{1,2}(?::[0-9a-f]{1,2}){5}(?![\w:])/[mac]/gi;
+    $t =~ s/(?<![\w.])(?=[0-9.]*[a-f])[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}(?![\w.])/[mac]/gi;
+    $t =~ s/(?<![0-9A-Za-z-])(?=\d*[a-f])(?=[a-f]*\d)[0-9a-f]{12}(?![0-9A-Za-z-])/[mac]/gi;    # col trattino è un UUID, con 0x un indirizzo di memoria
+    $t =~ s/(\b(?:mac|ether|address|indirizzo)\b\W{1,4})\d{12}\b/${1}[mac]/gi;
+    $t =~ s/\b($APPARECCHIO) (?:di|de|von|of) [^\n"',;()]+/$1 [...]/g;
+    $t =~ s/[^\s"'(]+['\x{2019}]s (?=$APPARECCHIO\b)/[...] /g;
+    return join "\n", map { my $r = $_; $r =~ s/($IPV4)/ip_o_versione($`, $1, $')/ge if $r =~ /\bver(?:s\w*)?\b/i; $r } split /\n/, $t, -1;
 }
 
 sub pulisci_live {    # le stesse regole, nello stesso ordine, di hmlassist._pulisci
@@ -255,7 +278,7 @@ sub pulisci_tutto {
 # Nomi che non dicono niente di una persona: l'utente creato da Anathema si chiama «anathema», e toglierlo toglierebbe
 # proprio i nomi dei driver da guardare.
 my %COMUNI = map { $_ => 1 } qw(anathema hackmate admin administrator user utente root apple mac macos m27 shared system data
-    preboot recovery update vm localhost unknown none), 'macintosh hd', 'macos base system', 'macintosh hd - data', 'm27 - data';
+    preboot recovery update vm localhost unknown none keyboard mouse trackpad bluetooth), 'macintosh hd', 'macos base system', 'macintosh hd - data', 'm27 - data';
 
 sub valori_privati {
     my @utente = getpwuid $<;
@@ -273,6 +296,7 @@ sub valori_privati {
             push @v, prog(8, '/usr/sbin/ipconfig', 'getsummary', $porta) =~ /^\s*SSID : (.+)/m;
         }
         push @v, prog(25, '/usr/sbin/system_profiler', 'SPSerialATADataType', 'SPNVMeDataType') =~ /Serial Number: (.+)/g;
+        push @v, prog(20, '/usr/sbin/system_profiler', 'SPBluetoothDataType') =~ /^\s+(\S.*):\n\s+Address:/mg;      # «iPhone di...», cuffie
         if (opendir my $d, '/Volumes') { push @v, map { caratteri($_) } grep { !/^\./ } readdir $d }
     }
     my %visto;
@@ -345,7 +369,7 @@ sub controllo_grafica {
 sub controllo_metal {
     return ('avviso', L('HMLMetal.log non c\'è: i driver Metal di HackMate non hanno scritto niente', 'No HMLMetal.log: HackMate\'s Metal drivers wrote nothing'), '') unless -e $METAL;
     return ('errore', L('HMLMetal.log c\'è ma non si può leggere', 'HMLMetal.log exists but cannot be read'), '') unless -r $METAL;
-    my @r = righe(caratteri(leggi_byte($METAL, $MAX_REGISTRO)));
+    my @r = righe(caratteri(leggi_byte($METAL, $MAX_REGISTRO, 1)));
     my @male = grep { /errore|error|fallit|fail|crash|rifiutat|panic/i && !/\b0 (?:errori|errors|fallit\w*|failed)\b|(?:errori|fallit\w*)[ :=]+0\b/i } @r;
     my $quando = strftime('%Y-%m-%d %H:%M:%S', localtime((stat $METAL)[9]));
     return (@male ? 'avviso' : 'ok', L('Ultima scrittura ', 'Last written ') . "$quando, " . L('righe: ', 'lines: ') . @r . L(', da guardare: ', ', to look at: ') . @male,
@@ -573,29 +597,56 @@ sub scrivi_rapporto {    # scrivi_rapporto(FILE o '', chiamata a ogni pezzo): il
 
 my $MARCA = 'HML_COMANDO_ASSISTENZA';
 my $MAX_TESTO = 4000;
+my $MAX_RIGHE = 40;
 my $MAX_USCITA = 300_000;
 my $MAX_DURATA = 1800;
 my $MAX_FILE = 3_000_000;
 my $MAX_TOTALE = 15_000_000;
 my $PEZZO = 150_000;
 
-sub testo_valido {    # quello che si legge sullo schermo deve essere quello che parte: niente caratteri invisibili
+# Quello che si legge sullo schermo deve essere quello che parte. Solo segni che si vedono di sicuro (un elenco chiuso, così ogni
+# carattere invisibile resta fuori senza doverlo conoscere), niente vuoti che spingono un pezzo fuori dal riquadro.
+my $SEGNI = qr/[\n\t\x20-\x7e\p{Latin}\x{300}-\x{304}\x{306}-\x{308}\x{30a}-\x{30c}\x{327}\x{328}\x{ab}\x{bb}\x{20ac}\x{a3}\x{b0}\x{a7}\x{2013}\x{2014}\x{2018}\x{2019}\x{201c}\x{201d}\x{2026}]/;
+sub testo_valido {
     my $t = testo(shift);
     $t =~ s/\r\n/\n/g;
     $t =~ s/\A\s+|\s+\z//g;
-    return '' if $t eq '' || length $t > $MAX_TESTO || $t =~ /[^\n\t\p{L}\p{M}\p{N}\p{P}\p{S} ]|[\x{115F}\x{1160}\x{3164}\x{FFA0}]/;
+    return '' if $t eq '' || length $t > $MAX_TESTO || $t !~ /\A$SEGNI+\z/ || $t =~ /\p{Default_Ignorable_Code_Point}|\p{M}{3}/;
+    return '' if $t =~ /\n[ \t]*\n[ \t]*\n| {13}|\t[ ]*\t[ ]*\t[ ]*\t|[ \t]\n/ || ($t =~ tr/\n//) >= $MAX_RIGHE;
     return $t;
+}
+sub si_vede_intero { my $t = shift; return length $t <= 300 && ($t =~ tr/\n//) < 6 }    # a colpo d'occhio, anche nella richiesta della password
+
+# Un comando parte senza chiedere solo se usa programmi di questo elenco, che leggono e basta, senza espansioni né scritture. Le
+# parole di $PERICOLO chiedono anche lì. Aiuta contro gli sbagli: NON è una barriera contro chi vuole fare danni.
+my %LEGGE = map { $_ => 1 } qw(ls cat head tail grep egrep fgrep ps uname sw_vers uptime date df du wc echo sleep true false exit cd pwd whoami id stat cut tr
+    kextstat ioreg system_profiler vm_stat ifconfig netstat lsof pgrep md5 shasum dmesg log sysctl);
+sub legge_e_basta {
+    my $t = shift;
+    $t =~ s{(?:[12]?>\s*/dev/null|2>&1)(?![\w./-])}{ }g;
+    return 0 if $t =~ /[\$`\\{}>]/;
+    for my $p (split /[;&|\n()]/, $t) {
+        next if $p !~ /\S/;
+        return 0 unless $p =~ m{\A\s*(?:/(?:usr/)?s?bin/)?(\w+)(?=\s|\z)(.*)}s && $LEGGE{$1};
+        return 0 if $1 eq 'log' && $2 !~ /\A\s+(?:show|stats)\b/ || $1 eq 'sysctl' && $2 =~ /=|\s-\w*w/;
+    }
+    return 1;
 }
 
 my $PERICOLO = qr{(?<![\w.-])(?:rm|rmdir|unlink|srm|dd|diskutil|gpt|fdisk|pdisk|newfs\w*|fsck\w*|asr|hdiutil|mount\w*|umount|nvram|bless|csrutil|spctl
     |kextload|kextunload|kextutil|kmutil|shutdown|reboot|halt|pmset|launchctl|tccutil|dscl|sysadminctl|passwd|chown|chmod|chflags|mv|truncate|tmutil|security
     |profiles|networksetup|scutil|softwareupdate|screencapture|osascript|open|pbpaste|killall|pkill|kill|defaults\s+(?:write|delete|import|rename)
+    |crontab|curl|wget|scp|sftp|ssh|ftp|telnet|nc|ncat|socat|rsync|base64|eval|source|xargs|tee|perl|python[\d.]*|ruby
     |find\b[^\n;|&]*\s-(?:delete|exec))(?![\w-])
+    |\|\s*(?:\S*/)?(?:ba|z|da|k|c|tc)?sh\b|\$[\{(']|`|Launch(?:Agents|Daemons)|LoginItems|StartupItems|(?<![\w.*])\.[A-Za-z]\w
     |/dev/r?disk|/(?:Documents|Desktop|Downloads|Pictures|Movies|Music|Volumes)\b|Library/(?:Mail|Messages|Safari|Keychains|Mobile|Cookies|Containers|CloudStorage)}xi;
 my $VIETATO = qr/hidden answer|administrator privileges|\bsudo\s+(?:-\w*[SAKn]|--(?:stdin|askpass))|SUDO_ASKPASS|dump-keychain|find-(?:generic|internet)-password|-authonly|kcpassword|shadowhash/i;
 
 sub semplice { my $t = shift; $t =~ s/\\\n|['"\\]//g; return $t }    # r''m, "dd" e simili
-sub pericoloso { my $t = shift; return $t =~ $PERICOLO || semplice($t) =~ $PERICOLO ? 1 : 0 }
+sub pericoloso {    # si chiede a chi è davanti
+    my $t = shift =~ s/\A\s*sudo\s+(?!-)//r;               # con sudo c'è già la richiesta di macOS
+    return !si_vede_intero($t) || !legge_e_basta($t) || $t =~ $PERICOLO || semplice($t) =~ $PERICOLO ? 1 : 0;
+}
 sub vietato { my $t = shift; return $t =~ $VIETATO || semplice($t) =~ $VIETATO ? 1 : 0 }
 
 # pid => inizio di quello che è vivo e nato dai pid dati, compresi: i figli, e chi è rimasto nel loro gruppo anche se il padre
@@ -632,8 +683,22 @@ sub ferma_tutti {    # ferma_tutti(GRUPPO, pid => inizio...)
     }
 }
 
+# La guardia gira da amministratore. Il suo testo si prende dal motore quando si apre, prima di qualunque comando, e resta in
+# memoria: un comando accettato potrebbe cambiare motore.pl sul disco, e allora partirebbe altro da quello che si è letto.
+my $GUARDIA = '';
+sub testo_guardia {
+    my $fonte = leggi_byte($MOTORE, 0);
+    my $t = "use strict; use POSIX qw(:sys_wait_h setsid); use Time::HiRes qw(time sleep); use Errno qw(EINTR); use Encode (); use MIME::Base64 qw(decode_base64);\n"
+        . "my (\$MAC, \$MARCA, \$MAX_DURATA) = (" . ($MAC ? 1 : 0) . ", '$MARCA', $MAX_DURATA); sub L { return \$_[1] }\n";
+    for my $n (qw(caratteri prog discendenti ferma_tutti guardia)) {
+        $fonte =~ /^(sub $n \{[^\n]*\}|sub $n \{.*?^\})$/ms or return '';
+        $t .= "$1\n";
+    }
+    return $t . 'exit guardia(@ARGV);';
+}
+
 sub guardia {
-    # Gira da amministratore, con la password data a macOS da chi è davanti: motore.pl --guardia PID_DEL_MOTORE FILE BASE64.
+    # Con la password data a macOS da chi è davanti: perl -e TESTO_DELLA_GUARDIA PID_DEL_MOTORE FILE BASE64.
     # Il motore non può fermare un processo di root, quindi ci pensa lei: se FILE sparisce o il motore non c'è più uccide il
     # comando. Il codice d'uscita va in fondo, perché con un errore «do shell script» butterebbe via il testo.
     my ($motore, $file, $b64) = @_;
@@ -685,6 +750,8 @@ my ($privati_pronti, $privati_scade, $privati_in_corso) = (0, 0, 0);
 my ($comandi, $comando, %rimasti) = (0);                  # controllo completo acceso; comando in corso; lasciati in sottofondo
 my ($vista, $guardata, $guarda_in_corso, $inviati, $acceso) = (0, 0, 0, 0, 0);
 my ($rapporto_stato, $rapporto_file, $scritto, $registro) = ('', '', '');
+my ($tubo, $da_scrivere, $mostrata) = (undef, '', 0);        # verso la finestra; $mostrata: l'ultima riga dell'elenco mandata
+my $JSON_TUBO = JSON::PP->new->ascii->canonical;
 
 sub registra {    # su disco, subito: deve restare anche se il computer si blocca
     my $t = shift;
@@ -702,7 +769,7 @@ sub riga {    # una riga dell'elenco sullo schermo. tipo: '', 'comando', 'uscita
     my ($t, $tipo) = @_;
     $t = senza_controlli($t);
     push @elenco, { n => ++$n_riga, ora => strftime('%H:%M:%S', localtime), testo => $t, tipo => $tipo // '' };
-    shift @elenco while @elenco > 200;
+    shift @elenco while @elenco > 200 && $elenco[0]{n} <= $mostrata;       # mai prima di averle mostrate
     registra(($chi ne '' ? "[$chi] " : '') . $t) unless ($tipo // '') eq 'uscita';
 }
 
@@ -718,17 +785,37 @@ sub indirizzo {
 sub scrivi_stato {
     my %doc = (
         fase => $ospite ? 'chiede' : $fase, codice => $codice, portalino => $url, chi => $chi, errore => $avviso || $errore, italiano => $ITALIANO,
-        ospite => $ospite ? $ospite->{nome} : '', ospite_cid => $ospite ? $ospite->{cid} : '', righe => \@elenco,
-        richiesta => $richiesta ? { map { $_ => $richiesta->{$_} } grep { defined $richiesta->{$_} } qw(id passo nome testo parola) } : undef,
+        ospite => $ospite ? $ospite->{nome} : '', ospite_cid => $ospite ? $ospite->{chiave} : '', righe => \@elenco,
+        richiesta => $richiesta ? { id => $richiesta->{chiave}, map { $_ => $richiesta->{$_} } grep { defined $richiesta->{$_} } qw(passo nome testo parola) } : undef,
         comandi => $comandi, in_corso => $comando ? 1 : 0, rapporto => $rapporto_stato, file => $rapporto_file,
         manca_indirizzo => indirizzo() eq '' ? 1 : 0, versione => $VERSIONE);
     return terminale_mostra(\%doc) if $terminale;
-    my $t = $JSON->encode(\%doc);
-    return if $t eq $scritto;
-    sysopen my $fh, "$dir_stato/stato.nuovo", O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600 or return;
-    syswrite $fh, $t;
-    close $fh;
-    $scritto = $t if rename "$dir_stato/stato.nuovo", "$dir_stato/stato.json";
+    spingi_stato();
+    return if $da_scrivere ne '';                          # la finestra non ha ancora letto tutto: ci si ripensa al prossimo giro
+    delete $doc{righe};
+    my @nuove = grep { $_->{n} > $mostrata } @elenco;
+    my $t = $JSON_TUBO->encode(\%doc);
+    return if $t eq $scritto && !@nuove;
+    ($scritto, $mostrata) = ($t, $n_riga // 0);
+    $da_scrivere = $JSON_TUBO->encode({ %doc, righe => \@nuove }) . "\n";
+    spingi_stato();
+}
+
+# Il tubo verso la finestra. Un file lo potrebbe riscrivere un comando, che gira con lo stesso utente, e far leggere altro a chi è
+# davanti. Non si aspetta mai chi legge: con la finestra bloccata il motore deve poter spegnere tutto.
+sub spingi_stato {
+    while ($da_scrivere ne '') {
+        my $n = syswrite $tubo, $da_scrivere, 65536;
+        return unless $n;
+        substr $da_scrivere, 0, $n, '';
+    }
+}
+
+sub apri_tubo {
+    open $tubo, '>&', \*STDOUT or return 0;
+    open STDOUT, '>', '/dev/null' or return 0;
+    fcntl $tubo, F_SETFD, FD_CLOEXEC or return 0;          # i comandi non lo ereditano
+    return fcntl $tubo, F_SETFL, (fcntl($tubo, F_GETFL, 0) || 0) | O_NONBLOCK;
 }
 
 # --------------------------------------------------------------------------
@@ -843,7 +930,7 @@ sub ricevi {
         if ($fase eq 'collegato' && $da eq $cid) { presentati() }
         elsif (!$ospite) {
             my $nome = join ' ', split ' ', senza_controlli(testo($m->{nome}));
-            $ospite = { cid => $da, nome => $nome =~ /\S/ ? substr $nome, 0, 40 : '?' };
+            $ospite = { chiave => unpack('H*', casuali(8)), cid => $da, nome => $nome =~ /\S/ ? substr $nome, 0, 40 : '?' };
             manda(t => 'stato', stato => 'chiede', cid => $da);
             riga(L('Chiede di entrare: ', 'Asks to enter: ') . $ospite->{nome});
         }
@@ -878,7 +965,7 @@ sub esegui {
     }
     return esito($r, 'ok', L('È già acceso', 'It is already on')) if $passo eq 'comandi' && $comandi;
     return esito($r, 'errore', L('C\'è già una richiesta che aspetta risposta', 'Another request is still waiting')) if $richiesta;
-    $richiesta = { %$r, scade => time + $SCADENZA_PASSO, $passo eq 'comandi' ? (parola => L('ACCETTO', 'ACCEPT')) : () };
+    domanda($r, $passo eq 'comandi' ? (parola => L('ACCETTO', 'ACCEPT')) : ());
     riga(L('Chiede: ', 'Asks: ') . $r->{nome});
     esito($r, 'attesa', L('Aspetto il sì sul computer', 'Waiting for the yes on the computer'));
 }
@@ -918,6 +1005,11 @@ sub avvia_lavoro {
 # Il controllo completo
 # --------------------------------------------------------------------------
 
+sub domanda {    # una sola alla volta. Il numero lo sceglie il motore: quello della console serve solo per rispondere a lei
+    my ($r, %altro) = @_;
+    $richiesta = { %$r, %altro, chiave => unpack('H*', casuali(8)), nata => time, scade => time + $SCADENZA_PASSO };
+}
+
 sub non_si_puo {
     my $r = shift;
     my $p = !$comandi ? L('Il controllo completo è spento', 'Full control is off')
@@ -933,28 +1025,31 @@ sub chiede_comando {
     my $t = testo_valido($grezzo);
     my $r = { id => $id, passo => 'comando', nome => '$ ' . substr((split /\n/, $t)[0] // '?', 0, 80) };
     return if non_si_puo($r);
-    return esito($r, 'errore', L("Comando vuoto, oltre $MAX_TESTO caratteri o con caratteri invisibili", "Empty command, over $MAX_TESTO characters or with invisible characters")) if $t eq '';
+    return esito($r, 'errore', L("Comando vuoto, oltre $MAX_TESTO caratteri o $MAX_RIGHE righe, con segni che non si vedono o con lunghi spazi vuoti",
+        "Empty command, over $MAX_TESTO characters or $MAX_RIGHE lines, with characters that cannot be seen or with long blank stretches")) if $t eq '';
     if (vietato($t)) {
         riga(L('Rifiutato, può chiedere o leggere password: ', 'Refused, it may ask for or read passwords: ') . $t, 'male');
         return esito($r, 'errore', L('Rifiutato: può chiedere o leggere password. Per un comando da amministratore comincia con «sudo»: la password la chiede macOS',
             'Refused: it may ask for or read passwords. For an administrator command start with "sudo": macOS asks for the password'));
     }
+    return esito($r, 'errore', L('Troppo lungo per un comando da amministratore: nella richiesta della password deve leggersi tutto (300 caratteri, 6 righe)',
+        'Too long for an administrator command: the password request must show all of it (300 characters, 6 lines)')) if $t =~ /\bsudo\b/ && !si_vede_intero($t);
     return avvia_comando($r, $t) unless pericoloso($t);
-    $richiesta = { %$r, testo => $t, scade => time + $SCADENZA_PASSO };
+    domanda($r, testo => $t);
     riga(L('Chiede di eseguire: ', 'Asks to run: ') . $t);
     esito($r, 'attesa', L('Può cambiare qualcosa o toccare dati: aspetto il sì sul computer', 'It may change something or touch data: waiting for the yes on the computer'));
 }
 
 sub comando_amministratore {    # gli argomenti per osascript: la finestra della password è di macOS, il testo resta fuori dallo script
-    my ($t, $file) = @_;
-    my $riga = join ' ', map { "'" . s/'/'\\''/gr . "'" } '/usr/bin/perl', $MOTORE, '--guardia', $$, $file, encode_base64(byte($t), '');
+    my ($t, $file, $mostra) = @_;
+    my $riga = join ' ', map { "'" . s/'/'\\''/gr . "'" } '/usr/bin/perl', '-e', $GUARDIA, $$, $file, encode_base64(byte($t), '');
     return ('/usr/bin/osascript', '-e', 'on run a',
         '-e', 'do shell script (item 1 of a) with prompt (item 2 of a) with administrator privileges without altering line endings', '-e', 'end run',
-        $riga, byte(L("$chi chiede di eseguire come amministratore: ", "$chi asks to run as administrator: ") . substr $t, 0, 300));
+        $riga, byte(L("HackMate Assistenza. «$chi» chiede di eseguire come amministratore: ", "HackMate Assistenza. \"$chi\" asks to run as administrator: ") . $mostra));
 }
 
 sub avvia_comando {
-    my ($r, $t) = @_;
+    my ($r, $t, $mostra) = @_;
     my $file = "$dir_stato/acceso-" . unpack 'H*', casuali(6);
     my $capo = $t =~ s/\A\s*sudo\s+(?!-)//;
     if ($capo && open my $fh, '>', $file) { close $fh }
@@ -969,7 +1064,7 @@ sub avvia_comando {
         my $persi = $f->{tagliati} + length($f->{dati}) - length $coda;
         return ($persi ? "[... $persi byte]\n" : '') . caratteri($coda);
     };
-    $c->{pid} = lancia('comando', comando => [$capo ? comando_amministratore($t, $file) : ('/bin/sh', '-c', byte($t))],
+    $c->{pid} = lancia('comando', comando => [$capo ? comando_amministratore($t, $file, $mostra // $t) : ('/bin/sh', '-c', byte($t))],
         ambiente => { $MARCA => 1, TERM => 'dumb', PAGER => 'cat' },
         su_dati => sub {
             return if time < $prossimo || $capo;
@@ -1036,7 +1131,10 @@ sub chiede_file {
         return esito($r, 'corso', L('In corso...', 'Working...'));
     }
     return esito($r, 'errore', L('Serve il percorso intero di un file', 'The full path of a file is needed')) if $percorso !~ m{^/} || testo_valido($percorso) ne $percorso;
-    $richiesta = { %$r, testo => $percorso, scade => time + $SCADENZA_PASSO };       # potrebbe essere un documento: si chiede sempre
+    my $vero = caratteri(Cwd::realpath(byte($percorso)) // '');                      # si mostra il file vero, non un collegamento
+    return esito($r, 'errore', L('Il file manca, o il suo vero percorso non si può mostrare', 'The file is missing, or its real path cannot be shown')) if !-f byte($vero) || testo_valido($vero) ne $vero;
+    $percorso = $vero;
+    domanda($r, testo => $percorso);       # potrebbe essere un documento: si chiede sempre
     riga(L('Chiede una copia del file: ', 'Asks for a copy of the file: ') . $percorso);
     esito($r, 'attesa', L('Aspetto il sì sul computer', 'Waiting for the yes on the computer'));
 }
@@ -1044,7 +1142,7 @@ sub chiede_file {
 sub copia_file {
     my $r = shift;
     my $f = byte($r->{testo});
-    my $dati = -f $f && -r $f && -s $f <= $MAX_FILE ? leggi_byte($f, 0) : undef;
+    my $dati = (Cwd::realpath($f) // '') eq $f && -f $f && -r $f && -s $f <= $MAX_FILE ? leggi_byte($f, 0) : undef;
     my $no = !defined $dati ? L("manca, non si può leggere o supera $MAX_FILE byte", "missing, unreadable or over $MAX_FILE bytes")
         : $inviati + length $dati > $MAX_TOTALE ? L('troppi file in questa sessione', 'too many files in this session') : '';
     return esito($r, 'errore', L('Non riesco a copiarlo: ', 'It cannot be copied: ') . $no) if $no ne '';
@@ -1108,8 +1206,8 @@ sub dalla_finestra {
     elsif ($tipo eq 'comandi-fine') { spegni_comandi(L('tolto da chi è davanti al Mac', 'withdrawn by who is at the Mac')) }
     elsif ($tipo eq 'ferma-comando') { ferma_comando(L('Fermato da chi è davanti al Mac', 'Stopped by who is at the Mac')) }
     elsif ($tipo eq 'fine') { $vivo = 0 }
-    elsif ($tipo eq 'accesso' && $ospite && testo($r->{cid}) eq $ospite->{cid}) { accesso($r->{ok}) }
-    elsif ($tipo eq 'passo' && $richiesta && testo($r->{id}) eq $richiesta->{id}) { risposta($r) }
+    elsif ($tipo eq 'accesso' && $ospite && testo($r->{cid}) eq $ospite->{chiave}) { accesso($r->{ok}) }
+    elsif ($tipo eq 'passo' && $richiesta && testo($r->{id}) eq $richiesta->{chiave}) { risposta($r) }
 }
 
 sub accesso {
@@ -1137,6 +1235,10 @@ sub risposta {
         return $avviso = L('Per accettare scrivi ', 'To accept, type ') . $f->{parola};
     }
     undef $richiesta;
+    if ($r->{ok} && (testo($r->{passo}) ne $f->{passo} || testo($r->{testo}) ne ($f->{testo} // ''))) {    # la finestra rimanda quello che mostrava
+        riga(L('Fermato: sullo schermo c\'era un testo diverso. ', 'Stopped: the screen showed a different text. ') . $f->{nome}, 'male');
+        return esito($f, 'errore', L('Fermato: sullo schermo c\'era un testo diverso', 'Stopped: the screen showed a different text'));
+    }
     if (!$r->{ok}) {
         riga(L('Rifiutato: ', 'Refused: ') . $f->{nome});
         return esito($f, 'errore', L('Rifiutato sul computer', 'Refused on the computer'));
@@ -1149,11 +1251,11 @@ sub risposta {
     }
     elsif ($f->{passo} eq 'file') { copia_file($f) if $comandi }
     elsif ($comando) { esito($f, 'errore', L('Un altro comando è ancora in corso', 'Another command is still running')) }
-    elsif ($f->{passo} eq 'efi') { avvia_comando($f, $LEGGI_EFI) }
+    elsif ($f->{passo} eq 'efi') { avvia_comando($f, $LEGGI_EFI, L('leggere i registri di avvio nella partizione EFI', 'read the boot logs in the EFI partition')) }
     elsif ($f->{passo} eq 'comando') { avvia_comando($f, $f->{testo}) if $comandi }
 }
 
-my ($mostrata, $detto) = (0, '');
+my $detto = '';
 sub terminale_mostra {
     my $d = shift;
     my $t = '';
@@ -1172,7 +1274,7 @@ sub terminale_mostra {
 sub dal_terminale {
     my $t = shift;
     $t =~ s/^\s+|\s+$//g;
-    my $d = $ospite ? { tipo => 'accesso', cid => $ospite->{cid} } : $richiesta ? { tipo => 'passo', id => $richiesta->{id} } : undef;
+    my $d = $ospite ? { tipo => 'accesso', cid => $ospite->{chiave} } : $richiesta && time - $richiesta->{nata} > 1 ? { tipo => 'passo', id => $richiesta->{chiave}, passo => $richiesta->{passo}, testo => $richiesta->{testo} } : undef;
     if ($t =~ /^(?:stop|ferma)$/i) { dalla_finestra({ tipo => 'stacca' }) }
     elsif ($t =~ /^(?:esci|quit|exit)$/i) { $vivo = 0 }
     elsif ($t =~ /^(?:rapporto|report)$/i) { dalla_finestra({ tipo => 'rapporto' }) }
@@ -1262,21 +1364,30 @@ sub saluta {    # l'ultimo messaggio, se la rete risponde in fretta
 # Il ciclo
 # --------------------------------------------------------------------------
 
+sub manca_qualcuno {    # il motivo per spegnere, '' se va tutto bene. Se non si riesce a saperlo si spegne
+    my ($radice, $hid, $da) = @_;
+    my ($bloccato) = $radice =~ /"IOConsoleLocked" = (\w+)/;
+    my ($fermo) = $hid =~ /"HIDIdleTime" = (\d+)/;
+    return L('non riesco a controllare che lo schermo sia sbloccato', 'it cannot be checked that the screen is unlocked') if !defined $bloccato || $bloccato !~ /\A(?:Yes|No)\z/ || !defined $fermo;
+    return L('lo schermo è bloccato', 'the screen is locked') if $bloccato eq 'Yes';
+    return L('nessuno usa il computer da 20 minuti', 'nobody has used the computer for 20 minutes') if $fermo / 1e9 > $NESSUNO && $da > $NESSUNO;
+    return '';
+}
+
 sub guarda_presenza {    # solo a controllo completo acceso: finestra visibile, schermo sbloccato, qualcuno al computer
     return unless $comandi;
-    return spegni_comandi(L('la finestra non è più visibile', 'the window is no longer visible')) if time - $vista > $VISTA_VALE;
+    return spegni_comandi(L('la finestra non si vede bene', 'the window cannot be seen well')) if time - $vista > $VISTA_VALE;
     return if !$MAC || $guarda_in_corso || time - $guardata < 10;
     $guarda_in_corso = lancia('presenza', codice => sub {
-        my ($bloccato) = prog(8, '/usr/sbin/ioreg', '-n', 'Root', '-d', '1') =~ /"IOConsoleLocked" = (\w+)/;
-        my ($fermo) = prog(8, '/usr/sbin/ioreg', '-r', '-d', '1', '-w0', '-c', 'IOHIDSystem') =~ /"HIDIdleTime" = (\d+)/;
-        return [($bloccato // '') eq 'Yes' ? 1 : 0, defined $fermo ? int($fermo / 1e9) : 0];
+        return [prog(8, '/usr/sbin/ioreg', '-n', 'Root', '-d', '1'), prog(8, '/usr/sbin/ioreg', '-r', '-d', '1', '-w0', '-c', 'IOHIDSystem')];
     }, su_fine => sub {
         ($guarda_in_corso, $guardata) = (0, time);
+        return unless $comandi;
         my $r = risultato($_[0])->{r};
-        return unless ref $r eq 'ARRAY';
-        spegni_comandi(L('lo schermo è bloccato', 'the screen is locked')) if $r->[0];
-        spegni_comandi(L('nessuno usa il computer da 20 minuti', 'nobody has used the computer for 20 minutes')) if $r->[1] > $NESSUNO && time - $acceso > $NESSUNO;
+        my $no = manca_qualcuno(ref $r eq 'ARRAY' ? (testo($r->[0]), testo($r->[1])) : ('', ''), time - $acceso);
+        spegni_comandi($no) if $no ne '';
     }) || 0;
+    spegni_comandi(manca_qualcuno('', '', 0)) unless $guarda_in_corso;
 }
 
 sub rinfresca_privati {    # un disco o una rete nuovi hanno nomi nuovi
@@ -1347,7 +1458,6 @@ sub ciclo {
 sub main {
     my @a = @_;
     umask 022;
-    return guardia(@a[1 .. 3]) if @a == 4 && $a[0] eq '--guardia';
     $ENV{PATH} = '/usr/bin:/bin:/usr/sbin:/sbin';
     delete @ENV{ grep { /^(?:DYLD_|PERL|SUDO_)|^(?:BASH_ENV|ENV)$/ } keys %ENV };
     $ENV{HOME} = (getpwuid $<)[7] unless $ENV{HOME} && -d $ENV{HOME};
@@ -1357,7 +1467,8 @@ sub main {
         print byte(scrivi_rapporto($a[1] // '', sub { print STDERR byte("$_[0]/$_[1] $_[2]\n") })), "\n";
         return 0;
     }
-    if (@a == 2 && $a[0] eq '--stato' && -d $a[1]) { $dir_stato = $a[1]; ciclo(); return 0 }
+    $GUARDIA = testo_guardia() or return 2;
+    if (@a == 2 && $a[0] eq '--stato' && -d $a[1]) { $dir_stato = $a[1]; apri_tubo() or return 2; ciclo(); return 0 }
     if (@a && $a[0] eq '--terminale') {
         require File::Temp;
         $terminale = 1;
