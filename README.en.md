@@ -42,6 +42,37 @@ install, no login and no commands.
 > were **not**. The details, with no sugar-coating, are in
 > [docs/limitations.md](docs/limitations.md).
 
+## What's new in 1.13
+
+As for 1.12, everything belongs to the experimental route with Anathema and is
+a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
+
+- **All the processors from the first start.** When you install macOS 27 the
+  guide proposes starting it with all the processors, which is much faster, and
+  warns you that on some computers it may hang. It proposes only one where a
+  hang was already seen, or where the processor's time counter is not constant.
+- **"macOS 27 does not start? Go back to one processor".** New entry in the F9
+  menu: it sets the disk back to a single processor without reinstalling, without
+  Internet and without touching anything else. It works on disks installed with
+  1.12 too.
+- **Desktop PCs without Intel graphics** (with an AMD card, for example). The
+  guide adds networking and sound without turning on the Intel graphics drivers.
+  The desktop works, but without acceleration: no Metal.
+- **Realtek network.** Fixed driver (AnathemaRE 1.0.1): so far tried only with
+  the automatic tests.
+- **Drivers never forgotten in silence.** Before installing, the guide always
+  says what will be missing (Metal, networking, sound) and at the end what is
+  really on the disk. If the stick was prepared for another computer, it says so.
+- **Why the drivers cannot be added.** Too little memory reserved for the
+  graphics by the BIOS, or too little space to prepare them: the guide explains it
+  before asking you to accept the licenses, and says what to change.
+- **Safer disks.** Before erasing a disk the guide warns if Windows (with
+  BitLocker too) or OpenCore starts from it, and right before writing it checks
+  again that it is still the disk you chose.
+- **Complete sticks to be made again.** The ready loaders of a stick made with
+  1.12 are no longer valid: the complete stick must be made again with this
+  version.
+
 ## What's new in 1.12
 
 As for 1.11, everything belongs to the experimental route with Anathema and is

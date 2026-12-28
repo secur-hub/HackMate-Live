@@ -42,6 +42,36 @@ misura per un PC – senza installare nulla, senza login, senza comandi.
 > creazione della sua chiavetta né l'avvio di macOS 27. I dettagli, senza
 > sconti, sono in [docs/limitazioni.md](docs/limitazioni.md).
 
+## Novità della 1.13
+
+Come per la 1.12, tutto riguarda la strada sperimentale con Anathema ed è una
+**prova**: leggi [docs/limitazioni.md](docs/limitazioni.md) prima di usarla.
+
+- **Tutti i processori dal primo avvio.** Quando installi macOS 27 la guida
+  propone di farlo partire con tutti i processori, molto più veloce, e ti avvisa
+  che su alcuni computer può bloccarsi. Ne propone uno solo dove si è già visto
+  un blocco, o dove il contatore del tempo del processore non è costante.
+- **«macOS 27 non parte? Torna a un processore».** Nuova voce del menu F9:
+  riporta il disco a un processore solo, senza reinstallare, senza Internet e
+  senza toccare altro. Va anche sui dischi installati con la 1.12.
+- **PC fissi senza grafica Intel** (per esempio con una scheda AMD). La guida
+  aggiunge la rete e l'audio senza accendere i driver grafici Intel. La scrivania
+  va, ma senza accelerazione: niente Metal.
+- **Rete Realtek.** Driver corretto (AnathemaRE 1.0.1): provato finora solo con
+  i test automatici.
+- **Driver mai dimenticati in silenzio.** Prima di installare la guida dice
+  sempre che cosa mancherà (Metal, rete, audio) e alla fine che cosa c'è davvero
+  sul disco. Se la chiavetta è stata preparata per un altro computer lo dice.
+- **Perché i driver non si possono aggiungere.** Poca memoria riservata alla
+  grafica dal BIOS, o poco spazio per prepararli: la guida lo spiega prima di
+  chiedere di accettare le licenze, e dice che cosa cambiare.
+- **Dischi più al sicuro.** Prima di cancellare un disco la guida avvisa se da lì
+  si avviano Windows (anche con BitLocker) o OpenCore, e subito prima di scrivere
+  ricontrolla che sia ancora il disco scelto.
+- **Chiavette complete da rifare.** I caricatori pronti di una chiavetta fatta
+  con la 1.12 non valgono più: la chiavetta completa va rifatta con questa
+  versione.
+
 ## Novità della 1.12
 
 Come per la 1.11, tutto riguarda la strada sperimentale con Anathema ed è una

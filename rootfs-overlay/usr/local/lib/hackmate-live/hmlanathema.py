@@ -30,7 +30,7 @@ Driver Intel: con una copia pronta, sui computer con una grafica Intel conosciut
 grafici di Tahoe; ``remove_intel()`` rimette quello di prima. Con ``opengl`` prepara in più
 il driver OpenGL accelerato Intel di Tahoe, che «scrivi» copia nel sistema di macOS 27 (sperimentale).
 
-Processori (sperimentale): il passo 70 di Anathema mette ``cpus=1`` negli argomenti
+Processori: il passo 70 di Anathema mette ``cpus=1`` negli argomenti
 di avvio, quindi macOS 27 usa un solo thread. ``cpu_default()`` (da hwprobe, per ora
 sempre "1") arriva allo script come ``HML_CPUS``; su un disco già installato
 ``cpu_disks()`` trova il caricatore e ``cpu_try()`` scrive ``\\anathema\\xargs-try.txt``
@@ -47,6 +47,7 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -655,7 +656,8 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
     env = dict(_clean_env(), ANATHEMA_REV=ANATHEMA_REV, SKIP_BOOT="1",
                LICENZE_APPLE="AGREE" if licenses else "", **(extra or {}))
     if phase in ("completa", "scrivi") and "HML_CPUS" not in env:
-        env["HML_CPUS"] = cpu_default()   # quanti processori fa partire macOS 27 (passo 70, disco scritto)
+        # la copia resta sempre a un processore: quanti ne partono si decide sul disco, per il computer che lo usa
+        env["HML_CPUS"] = cpu_default() if phase == "scrivi" else "1"
     if secret:
         env["HML_CHIAVE"] = secret
     log = open(log_file(phase), "ab")
@@ -989,10 +991,15 @@ def _pairs(path: Path) -> dict:
 def intel_memory_text(plan: dict) -> str:
     """Perché con questa memoria riservata i driver Intel non si aggiungono."""
     has, need = plan.get("stolen_mb"), plan["needs_mb"]
+    alone = bool(plan.get("network") or plan.get("audio"))       # anche questi caricatori contengono i driver Intel
     return L(f"Il BIOS riserva alla grafica {has} MB e a questi driver ne servono almeno {need}: macOS si fermerebbe "
-             "all'avvio. Alza a 64 MB la voce DVMT Pre-Allocated del BIOS, se c'è, e riprova.",
+             "all'avvio. " + ("La rete e l'audio da soli non si possono mettere: i caricatori che li hanno contengono gli "
+                              "stessi driver Intel. " if alone else "") +
+             "Alza ad almeno 64 MB la voce DVMT Pre-Allocated del BIOS, se c'è, e riprova.",
              f"The BIOS reserves {has} MB for the graphics and these drivers need at least {need}: macOS would stop at "
-             "startup. Raise the BIOS entry DVMT Pre-Allocated to 64 MB, if there is one, and try again.")
+             "startup. " + ("Networking and sound cannot be added alone: the loaders that have them contain the same Intel "
+                            "drivers. " if alone else "") +
+             "Raise the BIOS entry DVMT Pre-Allocated to at least 64 MB, if there is one, and try again.")
 
 
 def clash_text(plan: dict) -> str:
@@ -1119,6 +1126,25 @@ def _intel_need(ready: bool, metal: bool, opengl: bool) -> int:
     return (READY_FREE if ready else INTEL_FREE + (METAL_FREE if metal else 0)) + (GL_FREE if opengl else 0)
 
 
+def drivers_space(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "",
+                  laptop: str | None = None, opengl: bool = False) -> str:
+    """Perché questi driver non si possono aggiungere nell'area di adesso: lo spazio non basta. '' se basta. Con il
+    caricatore già pronto bastano pochi MB; per costruirlo servono 12-22 GB, che sulla chiavetta completa non ci sono."""
+    ready = intel_ready(plan, network, metal, audio, laptop)
+    need, free = _intel_need(ready, metal, opengl), _free_bytes(area_mnt())
+    if free >= need:
+        return ""
+    need_t, free_t = hs.human_size(need), hs.human_size(free)
+    if ready:
+        return L(f"Per i driver Intel servono circa {need_t} liberi nell'area di lavoro, ce ne sono {free_t}.",
+                 f"The Intel drivers need about {need_t} free in the work area, there are {free_t}.")
+    return L(f"Questi driver non sono fra quelli già pronti: per prepararli servono circa {need_t} liberi nell'area di lavoro "
+             f"e ce ne sono {free_t}. Serve una chiavetta completa aggiornata che li contenga, oppure un'area di lavoro su "
+             "un disco.",
+             f"These drivers are not among the ready ones: preparing them needs about {need_t} free in the work area and "
+             f"there are {free_t}. You need an updated complete stick that has them, or a work area on a disk.")
+
+
 def opengl_space(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "",
                  laptop: str | None = None) -> str:
     """Perché con questi driver l'OpenGL accelerato non si può aggiungere: lo spazio nell'area non basta (sulla chiavetta
@@ -1127,10 +1153,11 @@ def opengl_space(plan: dict, network: bool | str = False, metal: bool = False, a
     free = _free_bytes(area_mnt())
     if free >= need:
         return ""
+    alone = drivers_space(plan, network, metal, audio, laptop)      # non c'è posto nemmeno per gli altri
     return L(f"OpenGL accelerato: qui non si può aggiungere, servono circa {hs.human_size(need)} liberi nell'area di lavoro "
-             f"e ce ne sono {hs.human_size(free)}. Gli altri driver si aggiungono lo stesso.",
+             f"e ce ne sono {hs.human_size(free)}." + ("" if alone else " Gli altri driver si aggiungono lo stesso."),
              f"Accelerated OpenGL: it cannot be added here, about {hs.human_size(need)} free are needed in the work area and "
-             f"there are {hs.human_size(free)}. The other drivers are added all the same.")
+             f"there are {hs.human_size(free)}." + ("" if alone else " The other drivers are added all the same."))
 
 
 def intel_refused() -> str:
@@ -1185,14 +1212,9 @@ def _start_intel(plan: dict, network: bool | str, licenses: bool, metal: bool, a
     except ValueError:
         return False, L("Driver da portatile: 0 o 1.", "Laptop drivers: 0 or 1.")
     ready = intel_ready(plan, network, metal, audio, laptop)
-    free = _free_bytes(area_mnt())
-    need = _intel_need(ready, metal, opengl)
-    if free < need:
-        return False, L(f"Per i driver Intel servono circa {hs.human_size(need)} liberi nell'area di lavoro, ce ne "
-                        f"sono {hs.human_size(free)}. Sulla chiavetta completa lo spazio non basta: usa un'area di lavoro "
-                        "su un disco.",
-                        f"The Intel drivers need about {hs.human_size(need)} free in the work area, there are "
-                        f"{hs.human_size(free)}. The complete stick has too little space: use a work area on a disk.")
+    no_room = drivers_space(plan, network, metal, audio, laptop, opengl)
+    if no_room:
+        return False, no_room
     extra = {"HML_MODELLO": plan["model"], "HML_IGPU": plan["platform"], "HML_HDMI": plan["hdmi"],
              "HML_RETE": network, "HML_MEMORIA": plan.get("memory", ""), "HML_METAL": "1" if metal else "0"}
     if plan.get("without_intel"):
@@ -1257,13 +1279,13 @@ def cpu_advice() -> dict:
         from hwprobe import cpu as hcpu
         from hwprobe.util import Tree
         return hcpu.macos27_cpus(hcpu.collect_cpu(Tree("/")))
-    except Exception as exc:  # noqa: BLE001 - senza consiglio si resta a un processore
+    except Exception as exc:  # noqa: BLE001 - senza consiglio vale la proposta di tutti i computer sconosciuti
         hs.log(f"anathema processori: {exc}")
-        return {"sockets": 0, "cores": 0, "threads": 0, "default": "1", "try": False, "why": "old"}
+        return {"sockets": 0, "cores": 0, "threads": 0, "default": "tutti", "try": True, "why": "old"}
 
 
 def cpu_default() -> str:
-    """HML_CPUS per lo script: per ora "1" (cpus=1) su ogni computer, deciso da hwprobe."""
+    """Quanti processori proporre all'installazione, deciso da hwprobe: "tutti", o "1" dove c'è una prova contraria."""
     value = str(cpu_advice().get("default") or "1")
     return value if value == "tutti" or value.isdigit() else "1"
 
@@ -1319,6 +1341,11 @@ def cpu_disks() -> list[dict]:
     con macOS 27 già installato, mai quello della live. Si montano un momento in sola lettura.
     [{'dev', 'model', 'size', 'usb', 'args', 'cpus', 'try', 'tried', 'boot_try', 'before'}]
     cpus/try/tried: '1', un numero o 'tutti' (try e tried sono None se il file non c'è)."""
+    with _ESP_LOCK:
+        return _cpu_disks()
+
+
+def _cpu_disks() -> list[dict]:
     boot = hs.boot_disk()
     out = []
     for p in _lsblk():
@@ -1356,15 +1383,32 @@ def _write_file(path: Path, text: str) -> None:
         raise OSError(f"{path.name} riletto diverso")
 
 
+# la guida e la voce del menu F9 guardano gli stessi dischi: uno alla volta, le cartelle di montaggio sono le stesse
+_ESP_LOCK = threading.RLock()
+
+
 class _Refused(Exception):
     """change() non fa nulla, e dice perché (il disco resta com'era)."""
 
 
 def _esp_change(dev: str, change) -> tuple[bool, str]:
-    """Monta la partizione EFI di dev in scrittura, chiama change(cartella anathema, stato) -> messaggio, smonta."""
+    """Monta la partizione EFI di dev in scrittura, chiama change(cartella anathema, stato) -> messaggio, smonta. Dopo un
+    blocco la partizione può essere rimasta a metà e Linux rifiutarla o tenerla in sola lettura: allora fsck.fat la mette
+    a posto (solo quella) e si riprova una volta."""
     if running():
         return False, L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
                         "A build or an installation is running: wait until it is done.")
+    with _ESP_LOCK:
+        ok, msg, broken = _esp_once(dev, change)
+        if broken:
+            rc, out = hs.run(["fsck.fat", "-a", dev], timeout=120)
+            hs.log(f"anathema processori {dev}: fsck.fat {rc}: {out.strip()[-300:]}")
+            ok, msg, _broken = _esp_once(dev, change)
+    return ok, msg
+
+
+def _esp_once(dev: str, change) -> tuple[bool, str, bool]:
+    """Un tentativo di _esp_change: (riuscito, messaggio, la partizione non si apre o non si scrive)."""
     mnt = _esp_mnt(dev)
     mnt.mkdir(parents=True, exist_ok=True)
     if _mounted(mnt):
@@ -1372,18 +1416,18 @@ def _esp_change(dev: str, change) -> tuple[bool, str]:
     rc, out = hs.run(["mount", "-t", "vfat", "-o", "rw", dev, str(mnt)], timeout=30)
     if rc != 0:
         hs.log(f"anathema processori {dev}: {out.strip()}")
-        return False, L("Non riesco ad aprire la partizione EFI di quel disco.", "That disk's EFI partition cannot be opened.")
+        return False, L("Non riesco ad aprire la partizione EFI di quel disco.", "That disk's EFI partition cannot be opened."), True
     try:
         folder = mnt / "anathema"
         if not (folder / "xargs.txt").is_file():
-            return False, L("Su quel disco non c'è il caricatore di Anathema.", "Anathema's loader is not on that disk.")
-        return True, change(folder, _esp_state(dev, folder))
+            return False, L("Su quel disco non c'è il caricatore di Anathema.", "Anathema's loader is not on that disk."), False
+        return True, change(folder, _esp_state(dev, folder)), False
     except _Refused as exc:
-        return False, str(exc)
+        return False, str(exc), False
     except (OSError, ValueError) as exc:
         hs.log(f"anathema processori {dev}: {exc}")
         return False, L("Non riesco a scrivere sulla partizione EFI: il disco resta com'era.",
-                        "Writing to the EFI partition failed: the disk stays as it was.")
+                        "Writing to the EFI partition failed: the disk stays as it was."), True
     finally:
         os.sync()
         hs.run(["umount", str(mnt)], timeout=60)
@@ -1429,12 +1473,23 @@ def cpu_keep(dev: str, value: str = "tutti") -> tuple[bool, str]:
 
 
 def cpu_back(dev: str) -> tuple[bool, str]:
-    """Torna a un solo processore: rimette xargs-prima.txt se c'è, altrimenti aggiunge cpus=1."""
+    """Torna a un solo processore: la riga di adesso con cpus=1, il resto (Wi-Fi compreso) non cambia. xargs-prima.txt
+    serve solo se quella di adesso è rimasta vuota. Va bene anche per i dischi installati con la 1.12."""
     def change(folder: Path, st: dict) -> str:
-        before = _esp_read(folder, CPU_BEFORE)
-        _write_file(folder / "xargs.txt", before if before and args_cpus(before) == "1" else
-                    args_with_cpus(st["args"], "1"))
+        args = st["args"] or _esp_read(folder, CPU_BEFORE) or ""
+        if not args:
+            raise _Refused(L("Gli argomenti di avvio di quel disco sono vuoti: installa di nuovo macOS 27.",
+                             "That disk's boot arguments are empty: install macOS 27 again."))
+        _write_file(folder / "xargs.txt", args_with_cpus(args, "1"))
         (folder / CPU_BEFORE).unlink(missing_ok=True)
         (folder / CPU_TRY).unlink(missing_ok=True)
         return L("Fatto: macOS 27 parte di nuovo con un solo processore.", "Done: macOS 27 starts with one processor again.")
     return _esp_change(dev, change)
+
+
+ASSIST = "assistenza"      # anathema/nel-disco/assistenza: l'assistenza a distanza per il macOS installato
+
+
+def assist_available() -> bool:
+    """La live ha il programma di assistenza a distanza da mettere nel macOS installato?"""
+    return (script_dir() / "nel-disco" / ASSIST / "radice").is_dir()

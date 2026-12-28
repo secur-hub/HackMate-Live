@@ -580,6 +580,30 @@ class IntelDrivers(Build):
         hana._free_bytes = lambda p: 11 * GB
         self.assertEqual(hana.opengl_space(*args), "")
 
+    def test_no_room_and_no_ready_loader_promises_nothing(self):
+        """A complete stick without this PC's loader: 1.15 GB free, 12-22 needed. Said before any license is accepted."""
+        plan = {"model": "cfl", "platform": "", "hdmi": "no", "memory": "", "needs_mb": None, "network": "anawifi",
+                "audio": "ioaudiohda", "metal": "desktop", "opengl": True, "laptop": False}
+        hana._free_bytes = lambda p: 1_150_000_000
+        args = (plan, "anawifi", True, "ioaudiohda")
+        why = hana.drivers_space(*args)
+        self.assertIn("non sono fra quelli già pronti", why)
+        self.assertIn("Serve una chiavetta completa aggiornata", why)
+        self.assertIn("22 GB", why)
+        self.assertNotIn("Gli altri driver si aggiungono lo stesso", hana.opengl_space(*args))
+        self.assertEqual(hana.start_intel(plan, "anawifi", metal=True, audio="ioaudiohda"), (False, why),
+                         "the reason is the space, not the missing AGREE")
+        self.assertEqual(hana.intel_refused(), why)
+        self.kit("cfl_base_no_intera_reteanawifi_audio-ioaudiohda.img.zst")
+        self.assertEqual(hana.drivers_space(*args), "")
+        self.assertIn("Gli altri driver si aggiungono lo stesso", hana.opengl_space(*args))
+
+    def test_low_bios_memory_text(self):
+        plan = {"needs_mb": 48, "stolen_mb": 32, "network": "re", "audio": ""}
+        self.assertIn("Alza ad almeno 64 MB la voce DVMT Pre-Allocated", hana.intel_memory_text(plan))
+        self.assertIn("La rete e l'audio da soli non si possono mettere", hana.intel_memory_text(plan))
+        self.assertNotIn("La rete e l'audio", hana.intel_memory_text(dict(plan, network=False)))
+
     def test_what_was_written_on_the_disk(self):
         self.assertEqual(hana.written_drivers(), {})
         (self.m27 / "scritto.txt").write_text("disco=/dev/sda\nmodello=cfl\nrete=anawifi\nmetal=1\nopengl=0\n")
@@ -909,6 +933,7 @@ class IntelScript(unittest.TestCase):
         d.mkdir()
         (d / "target_uuid").write_text("UUID\n")
         shutil.copytree(LIB / "anathema/patches", self.tmp / "hml/patches")
+        (self.tmp / "hml/intel/chiavetta-intel.sh").write_bytes(b"set -e\necho mai; exit 9\n")   # the one run_phase writes
         self.assertEqual(self.marks()[0], self.marks()[1])
         (d / "anathema").write_text(self.marks()[0])
         name = "skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst"
@@ -1422,7 +1447,12 @@ class Processors(unittest.TestCase):
             subprocess.run(["mcopy", "-i", str(fs), str(Path(w, "xargs.txt")), "::/anathema/xargs.txt"], check=True)
             disk = Path(w, "disk.img")      # GPT-like: the EFI partition at LBA 40, as in step 82
             disk.write_bytes(b"\0" * 20480 + fs.read_bytes())
-            fns = "cpu_valore xargs_cpu cpu_caricatore"
+            fns = "cpu_valore xargs_cpu cpu_letto cpu_caricatore"
+            disk_env = {"W": w, "IMG": f"{disk}@@20480"}
+            self.assertEqual(shell_fn(fns, 'cpu_letto "$IMG"', disk_env).stdout.strip(), "1")
+            before = 'MTOOLS_SKIP_CHECK=1 mcopy -n -i "$IMG" ::/anathema/xargs-prima.txt -'
+            shell_fn(fns, 'cpu_caricatore "$IMG"', dict(disk_env, HML_CPUS="1"))
+            self.assertNotEqual(shell_fn(fns, before, disk_env).returncode, 0, "one processor: nothing to save")
             read = 'MTOOLS_SKIP_CHECK=1 mcopy -n -i "$IMG" ::/anathema/xargs.txt -'
             for value, expected in (("tutti", ARGS70.replace(" cpus=1", "")), ("tutti", None), ("2", None),
                                     ("1", ARGS70)):
@@ -1433,6 +1463,8 @@ class Processors(unittest.TestCase):
                 if expected is None:
                     expected = hana.args_with_cpus(ARGS70, value)
                 self.assertEqual(last, expected, (value, out.stdout))
+                self.assertEqual(shell_fn(fns, 'cpu_letto "$IMG"', disk_env).stdout.strip(), value)
+                self.assertEqual(shell_fn(fns, before, disk_env).stdout, ARGS70, "the line with one processor stays there")
             self.assertIn("processori: già 1", shell_fn(fns, 'cpu_caricatore "$IMG"',
                                                          {"HML_CPUS": "1", "W": w, "IMG": f"{disk}@@20480"}).stdout)
             self.assertEqual(shell_fn(fns, 'cpu_caricatore "$IMG"; echo niente',
@@ -1450,10 +1482,10 @@ class Processors(unittest.TestCase):
         self.assertLess(write.index("passo usb-caricatore"), write.index('passo usb-processori cpu_caricatore "$DEV@@20480"'))
         self.assertIn('if [ -n "${HML_CPUS:-}" ]', write, "nothing changes unless the live asks")
 
-    def test_hwprobe_decides_and_one_stays_the_default(self):
+    def test_hwprobe_decides(self):
         advice = hana.cpu_advice()
-        self.assertEqual(advice["default"], "1")
-        self.assertEqual(hana.cpu_default(), "1")
+        self.assertEqual(hana.cpu_default(), advice["default"])
+        self.assertEqual(advice["default"] == "tutti", advice["try"])
         saved = hana.cpu_advice
         self.addCleanup(setattr, hana, "cpu_advice", saved)
         for given, expected in (("tutti", "tutti"), ("4", "4"), ("molti", "1"), ("", "1")):
@@ -1543,6 +1575,41 @@ class ProcessorsOnTheDisk(Build):
         self.assertTrue(ok, msg)
         self.assertFalse((self.esp / "xargs-try.txt").exists())
 
+    def test_going_back_keeps_everything_else(self):
+        """Disks of 1.12 (no xargs-prima.txt), the Wi-Fi in the line, a test not yet done."""
+        line = ARGS70.replace(" cpus=1", "") + " anxwifi.ssid=Casa anxwifi.psk=segreta"
+        for before in (None, ARGS70):           # saved before the Wi-Fi was added: it must not be lost
+            (self.esp / "xargs.txt").write_text(line)
+            (self.esp / "xargs-try.txt").write_text("-v")
+            if before:
+                (self.esp / "xargs-prima.txt").write_text(before)
+            self.assertTrue(hana.cpu_back("/dev/sdc1")[0])
+            self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70 + " anxwifi.ssid=Casa anxwifi.psk=segreta")
+            self.assertEqual(sorted(p.name for p in self.esp.iterdir()), ["xargs.txt", "xkernel"])
+        (self.esp / "xargs.txt").write_text("")         # lost in the hang
+        self.assertFalse(hana.cpu_back("/dev/sdc1")[0])
+        (self.esp / "xargs-prima.txt").write_text(ARGS70)
+        self.assertTrue(hana.cpu_back("/dev/sdc1")[0])
+        self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70)
+
+    def test_going_back_right_after_a_hang(self):
+        """The partition was left half-way: Linux refuses it, fsck.fat repairs that partition only, then it works."""
+        (self.esp / "xargs.txt").write_text(ARGS70.replace(" cpus=1", ""))
+        real, checked = hs.run, []
+
+        def run(cmd, *a, **k):
+            if cmd[0] == "fsck.fat":
+                checked.append(cmd)
+                return 1, "Dirty bit is set. Automatically removing dirty bit."
+            if cmd[0] == "mount" and not checked:
+                return 32, "wrong fs type, bad superblock"
+            return real(cmd, *a, **k)
+        hs.run = run
+        ok, msg = hana.cpu_back("/dev/sdc1")
+        self.assertTrue(ok, msg)
+        self.assertEqual(checked, [["fsck.fat", "-a", "/dev/sdc1"]])
+        self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70)
+
     def test_refusals_leave_the_disk_alone(self):
         (self.esp / "xargs.txt").write_text(ARGS70.replace(" cpus=1", ""))
         ok, msg = hana.cpu_try("/dev/sdc1")
@@ -1563,12 +1630,15 @@ class ProcessorsOnTheDisk(Build):
         self.assertIn("in corso", msg)
 
     def test_start_passes_hml_cpus_to_the_build_and_the_writing(self):
-        for phase, args in (("completa", ()), ("scrivi", ("/dev/sdc",))):
+        """The copy stays on one processor; all of them are chosen on the disk, for the computer that uses it."""
+        saved, hana.cpu_advice = hana.cpu_advice, lambda: {"default": "tutti"}
+        self.addCleanup(setattr, hana, "cpu_advice", saved)
+        for phase, args, expected in (("completa", (), "1"), ("scrivi", ("/dev/sdc",), "tutti")):
             ok, msg = hana.start(phase, *args, licenses=True)
             self.assertTrue(ok, msg)
-            self.assertEqual(self.popen[-1][1]["env"]["HML_CPUS"], "1")
-        hana.start("scrivi", "/dev/sdc", extra={"HML_CPUS": "tutti"})
-        self.assertEqual(self.popen[-1][1]["env"]["HML_CPUS"], "tutti")
+            self.assertEqual(self.popen[-1][1]["env"]["HML_CPUS"], expected)
+        hana.start("scrivi", "/dev/sdc", extra={"HML_CPUS": "1"})
+        self.assertEqual(self.popen[-1][1]["env"]["HML_CPUS"], "1")
         hana.start("importa", "risultato", "/copia", secret="x")
         self.assertNotIn("HML_CPUS", self.popen[-1][1]["env"])
 

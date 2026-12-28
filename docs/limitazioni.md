@@ -321,10 +321,16 @@ non lo sostituisce e non lo modifica.
   gli adattatori di rete USB (quelli vanno solo con la scelta itlwm). La memoria
   riservata dal BIOS (DVMT) deve essere di almeno 64 MB.
 - **Un solo processore: WindowServer a volte si ferma.** Con Anathema `d7a1104`
-  e un solo processore (come parte macOS 27 di base) WindowServer a volte si
+  e un solo processore WindowServer a volte si
   ferma poco dopo l'avvio e lo schermo resta fermo: nel simulatore circa una
-  volta su due. La via d'uscita è il pulsante «Processori» → «Prova con tutti i
-  processori» (una sola partenza; se va bene la si rende fissa).
+  volta su due. Dalla 1.13 la guida propone di installare con tutti i
+  processori; su un disco già installato c'è il pulsante «Processori» → «Prova
+  con tutti i processori» (una sola partenza; se va bene la si rende fissa).
+- **Tutti i processori: provati su pochi computer.** Su un PC vero, finora, solo
+  su un fisso con un i5-6600; gli autori di Anathema ci arrivano su altri Intel e
+  su un Ryzen. Su un computer mai provato macOS 27 può bloccarsi, restare con lo
+  schermo nero o riavviarsi: si torna a un processore con F9 → «macOS 27 non
+  parte? Torna a un processore». Se il problema era un altro, non basta.
 - **OpenGL accelerato Intel: solo nel simulatore.** Non ancora riprovato con
   Anathema `d7a1104`. Il driver OpenGL di Tahoe
   ricostruito crea i contesti nel simulatore, che però non disegna davvero: se

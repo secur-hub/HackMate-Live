@@ -47,9 +47,10 @@
 #                     e accettato la licenza di macOS 27.3 beta e quella dell'SDK di macOS
 #   BOOT_SECS         quanto lasciare acceso QEMU nella prova di avvio (predefinito 900)
 #   SKIP_BOOT=1       niente prova di avvio in QEMU (HackMate-Live: si prova sul PC vero)
-#   HML_CPUS          quanti processori fa partire macOS 27 (sperimentale): 1 (cpus=1, come finora), tutti, oppure un
+#   HML_CPUS          quanti processori fa partire macOS 27 (sperimentale): 1 (cpus=1), tutti, oppure un
 #                     numero. In «completa» tutti/numero vuol dire M27_CPUS=0 al passo 70; in «scrivi» si cambia
-#                     \anathema\xargs.txt sul disco appena scritto. Non impostata: il caricatore resta com'è.
+#                     \anathema\xargs.txt sul disco appena scritto (la guida chiede «tutti», e la riga a un processore
+#                     resta in xargs-prima.txt). Non impostata: il caricatore resta com'è.
 #
 # Nulla di Apple esce da /work: i registri in /work/logs sono solo testo prodotto dagli script.
 set -euo pipefail
@@ -168,15 +169,22 @@ volume_m27() {  # volume_m27 DISCO: l'attrezzo che scrive nel volume di macOS (a
 # Aggiunte al sistema installato: AGGANCIO per tutto quello che la live vuole mettere nel macOS appena scritto.
 #   anathema/nel-disco/NOME/radice/...   una cartella pronta: ogni file va allo stesso percorso nel volume M27
 #   HML_NEL_DISCO="NOME ..."             quali mettere (nomi con a-z 0-9 e -); vuoto = nessuna, il disco resta come prima
-# Proprietario root:wheel (0:0), permessi 755 per le cartelle, i file eseguibili e i .sh, 644 per gli altri. Solo in
-# /usr/local, /Library/LaunchDaemons, LaunchAgents, Application Support e Logs: niente file di sistema né /System, quindi
+# Proprietario root:wheel (0:0), permessi 755 per le cartelle, i file eseguibili (anche Contents/MacOS) e i .sh, 644 per
+# gli altri. Solo in /usr/local, /Library/LaunchDaemons, LaunchAgents, Application Support, Logs e, in /Applications, un
+# pacchetto nostro (HackMate*.app). Mai sopra un file che c'è già. «assistenza» non può mettere niente in LaunchDaemons e
+# LaunchAgents: parte solo se la apre l'utente. Niente file di sistema né /System, quindi
 # la lista di fiducia di AnathemaAMFI e il volume di sistema restano com'erano. Servizi e script fatti girare dai programmi
 # di macOS (/bin/bash) sono provati (disco-intero); un programma nostro compilato non è in quella lista e va provato a
 # parte. Se non riesce macOS parte lo stesso; che cosa è andato a posto sta in m27/scritto.txt (aggiunte=).
-nel_disco_ammesso() {  # il percorso è fra quelli dove si può scrivere?
-	case /$1/ in
+nel_disco_ammesso() {  # nel_disco_ammesso NOME PERCORSO: è fra quelli dove quell'aggiunta può scrivere?
+	local app
+	case /$2/ in
 	*/../*|*/./*|*//*) return 1 ;;
-	/usr/|/usr/local/*|/Library/|/Library/LaunchDaemons/*|/Library/LaunchAgents/*|"/Library/Application Support/"*|/Library/Logs/*) ;;
+	*/LaunchDaemons/*|*/LaunchAgents/*) [ "$1" != assistenza ] || return 1 ;;
+	/Applications/*/*) app=${2#Applications/}; case ${app%%/*} in HackMate*.app) return 0 ;; esac; return 1 ;;
+	esac
+	case /$2/ in
+	/Applications/|/usr/|/usr/local/*|/Library/|/Library/LaunchDaemons/*|/Library/LaunchAgents/*|"/Library/Application Support/"*|/Library/Logs/*) ;;
 	*) return 1 ;;
 	esac
 }
@@ -189,11 +197,13 @@ nel_disco() {  # nel_disco DISCO NOME: la cartella nel-disco/NOME/radice nel vol
 	volume_m27 "$dev" || return 1
 	while IFS= read -r f; do
 		[ -n "$f" ] || continue
-		nel_disco_ammesso "$f" || { echo "$nome: /$f non è fra le cartelle ammesse"; return 1; }
+		nel_disco_ammesso "$nome" "$f" || { echo "$nome: /$f non è fra le cartelle ammesse"; return 1; }
 		if [ -d "$base/$f" ]; then
-			"$am" apfs-edit "$dove" --volume M27 stat "/$f" >/dev/null 2>&1 || ops+=(mkdir "/$f" --mode 755 --owner 0:0)
+			if ! "$am" apfs-edit "$dove" --volume M27 stat "/$f" >/dev/null 2>&1; then ops+=(mkdir "/$f" --mode 755 --owner 0:0)
+			else case $f in Applications/*) echo "$nome: /$f c'è già nel disco, non lo tocco"; return 1 ;; esac; fi
 		else
-			modo=644; case $f in *.sh) modo=755 ;; *) [ ! -x "$base/$f" ] || modo=755 ;; esac
+			! "$am" apfs-edit "$dove" --volume M27 stat "/$f" >/dev/null 2>&1 || { echo "$nome: /$f c'è già nel disco, non lo tocco"; return 1; }
+			modo=644; case $f in *.sh|*/Contents/MacOS/*) modo=755 ;; *) [ ! -x "$base/$f" ] || modo=755 ;; esac
 			ops+=(put "/$f" --from "$base/$f" --mode $modo --owner 0:0); file+=("/$f")
 		fi
 	done <<<"$(cd "$base" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort)"     # prima le cartelle, poi il contenuto
@@ -295,12 +305,20 @@ xargs_cpu() {  # xargs_cpu RIGA VALORE: la stessa riga, con cpus= secondo VALORE
 		printf "%s", out
 	}'
 }
+cpu_letto() {  # cpu_letto IMMAGINE[@@OFFSET]: quanti processori chiede \anathema\xargs.txt (il kernel prende il primo cpus=)
+	MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/anathema/xargs.txt - 2>/dev/null | tr -s ' \t\r\n' '\n' \
+		| awk -F= '!f && /^cpus=[0-9]+$/ { n = $2 + 0; f = 1 } END { if (NR) print n ? n : "tutti" }'
+}
 cpu_caricatore() {  # cpu_caricatore IMMAGINE[@@OFFSET]: \anathema\xargs.txt secondo HML_CPUS (niente se non è impostato)
 	local v cur new
 	v=$(cpu_valore) || return 2
 	[ -n "$v" ] || return 0
 	cur=$(MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/anathema/xargs.txt -) || { echo "xargs.txt non letto"; return 1; }
 	new=$(xargs_cpu "$cur" "$v")
+	if [ "$v" != 1 ]; then   # la riga a un processore resta accanto, per tornarci dalla chiavetta (hana.cpu_back) o a mano
+		xargs_cpu "$cur" 1 >"$W/xargs-cpu.tmp"
+		MTOOLS_SKIP_CHECK=1 mcopy -o -i "$1" "$W/xargs-cpu.tmp" ::/anathema/xargs-prima.txt || return 1
+	fi
 	if [ "$new" = "$cur" ]; then echo "processori: già $v"; return 0; fi
 	printf '%s' "$new" >"$W/xargs-cpu.tmp"
 	MTOOLS_SKIP_CHECK=1 mcopy -o -i "$1" "$W/xargs-cpu.tmp" ::/anathema/xargs.txt || return 1
@@ -471,6 +489,7 @@ if [ "$FASE" = scrivi ]; then
 	if [ -n "${HML_CPUS:-}" ]; then
 		passo usb-processori cpu_caricatore "$DEV@@20480" || { echo "processori non cambiati: il disco parte con quelli di prima"; }
 	fi
+	cpu_scritto=$(cpu_letto "$DEV@@20480") || cpu_scritto=
 	# porte USB (usbmap.txt): solo per le schede madri che usb-porte.py conosce, le altre restano alla scelta del caricatore
 	if python3 -I "$(cd "$(dirname "$0")" && pwd)/usb-porte.py" >"$W/usbmap.txt"; then
 		passo usb-porte bash -c "MTOOLS_SKIP_CHECK=1 mcopy -o -i '$DEV@@20480' '$W/usbmap.txt' ::/anathema/usbmap.txt" \
@@ -524,7 +543,7 @@ if [ "$FASE" = scrivi ]; then
 		fi
 	fi
 	# che cosa c'è davvero su questo disco: la guida lo dice alla fine (hmlanathema.written_drivers)
-	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; } >"$M/scritto.txt"
+	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; } >"$M/scritto.txt"
 	log "fatto: disco scritto su $DEV"
 	exit 0
 fi
