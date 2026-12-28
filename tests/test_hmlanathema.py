@@ -933,6 +933,7 @@ class IntelScript(unittest.TestCase):
         d.mkdir()
         (d / "target_uuid").write_text("UUID\n")
         shutil.copytree(LIB / "anathema/patches", self.tmp / "hml/patches")
+        (self.tmp / "hml/intel/chiavetta-intel.sh").write_bytes(b"set -e\necho mai; exit 9\n")   # the one run_phase writes
         self.assertEqual(self.marks()[0], self.marks()[1])
         (d / "anathema").write_text(self.marks()[0])
         name = "skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst"
