@@ -208,9 +208,17 @@ corredo_nome() {  # senza audio il nome è quello di sempre; HML_PORTATILE solo 
 	[ "$(portatile_valore)" = "$(portatile_auto)" ] || p=_portatile$(portatile_valore)
 	printf '%s' "${HML_MODELLO:-cfl}_${HML_IGPU:-base}_${HML_HDMI:-no}_${HML_MEMORIA:-intera}_rete${HML_RETE:-0}${a:+_audio-$a}$p.img.zst"
 }
+patch_impronta() {  # le nostre correzioni ad Anathema (patches/REV): nomi e contenuto, come patch_mark() in hmlanathema.py
+	local LC_ALL=C p
+	for p in "$(cd "$(dirname "$0")" && pwd)"/patches/"${ANATHEMA_REV:0:7}"/*.patch; do
+		[ -f "$p" ] || continue
+		printf '%s\n' "${p##*/}"; cat "$p"
+	done | sha256sum | cut -c1-16
+}
+corredo_segno() { printf '%s' "$ANATHEMA_REV correzioni=$(patch_impronta)"; }
 corredo_vale() {  # c'è il caricatore per questa scheda, fatto per questa copia e questa versione?
 	local d=$W/m27/corredo
-	[ -f "$d/$(corredo_nome)" ] && [ "$(cat "$d/anathema" 2>/dev/null)" = "$ANATHEMA_REV" ] && cmp -s "$d/target_uuid" "$W/m27/target_uuid"
+	[ -f "$d/$(corredo_nome)" ] && [ "$(cat "$d/anathema" 2>/dev/null)" = "$(corredo_segno)" ] && cmp -s "$d/target_uuid" "$W/m27/target_uuid"
 }
 corredo_usa() {  # copia e poi cambio di nome, come chiavetta-intel.sh: mai un caricatore a metà
 	local s=$W/m27/stick
@@ -498,7 +506,7 @@ if [ "$FASE" = corredo ]; then
 	done
 	mv -f "$M/stick/stick.img.originale" "$M/stick/stick.img"   # la copia resta com'era: il driver si sceglie sul PC
 	passo metal-pezzi con_metal || exit 6
-	cp "$M/target_uuid" "$D/target_uuid"; printf '%s' "$ANATHEMA_REV" >"$D/anathema"   # per ultimi: senza, il corredo non vale
+	cp "$M/target_uuid" "$D/target_uuid"; corredo_segno >"$D/anathema"   # per ultimi: senza, il corredo non vale
 	du -sh "$D"
 	log "fatto: corredo con $(ls "$D" | grep -c zst) caricatori e i pezzi Metal"
 	exit 0

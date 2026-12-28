@@ -40,6 +40,7 @@ senza ``cpus=1``: il caricatore lo usa per una sola partenza e lo rinomina
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -1048,7 +1049,7 @@ def intel_ready(plan: dict, network: bool | str = False, metal: bool = False, au
             f"_rete{net}{'_audio-' + aud if aud else ''}{'_portatile' + lap if lap else ''}.img.zst")
     uuid = hs.read(str(m27 / "corredo/target_uuid")).strip()
     return bool((m27 / "corredo" / name).is_file() and uuid and uuid == hs.read(str(m27 / "target_uuid")).strip()
-                and hs.read(str(m27 / "corredo/anathema")).strip() == ANATHEMA_REV
+                and hs.read(str(m27 / "corredo/anathema")).strip() == kit_mark()
                 and (not metal or hs.read(str(work_dir() / "metal/.pronto")).strip() == ANATHEMA_REV))
 
 
@@ -1062,6 +1063,26 @@ def start_intel(plan: dict, network: bool | str = False, licenses: bool = False,
         return False, L("Prima serve macOS 27 pronto e una grafica Intel conosciuta.",
                         "macOS 27 must be ready first, and the Intel graphics must be a known one.")
     if plan.get("needs_mb"):
+def patch_mark() -> str:
+    """L'impronta delle nostre correzioni ad Anathema (patches/REV), come patch_impronta() in costruisci-in-alpine.sh: i
+    caricatori pronti fatti con altre correzioni (per esempio il driver Realtek di prima) non valgono più."""
+    h = hashlib.sha256()
+    for p in sorted((script_dir() / "patches" / ANATHEMA_REV[:7]).glob("*.patch"), key=lambda p: p.name.encode()):
+        h.update(p.name.encode() + b"\n" + p.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def kit_mark() -> str:
+    """Il segno dei caricatori pronti (corredo/anathema): versione di Anathema e impronta delle correzioni."""
+    return f"{ANATHEMA_REV} correzioni={patch_mark()}"
+
+
+def kit_outdated() -> bool:
+    """Sulla chiavetta ci sono caricatori pronti, ma fatti da una versione diversa di HackMate-Live?"""
+    mark = hs.read(str(work_dir() / "m27" / "corredo/anathema")).strip()
+    return bool(mark) and mark != kit_mark()
+
+
         return False, intel_memory_text(plan)
     metal = metal and plan.get("metal") != "no"
     opengl = bool(opengl and plan.get("opengl"))
@@ -1163,6 +1184,8 @@ def args_with_cpus(args: str, value: str) -> str:
     for token in args.split():
         if _CPUS_TOKEN.match(token):
             continue
+    if plan.get("without_intel"):
+        extra["HML_SENZA_INTEL"] = "1"  # solo per intel.txt: si riconosce se poi la chiavetta va su un altro PC
         out.append(token)
         if put and token == "dart=0":
             out.append(put)
@@ -1184,8 +1207,6 @@ def _esp_read(folder: Path, name: str) -> str | None:
 
 
 def _esp_state(dev: str, folder: Path) -> dict:
-    if plan.get("without_intel"):
-        extra["HML_SENZA_INTEL"] = "1"  # solo per intel.txt: si riconosce se poi la chiavetta va su un altro PC
     args = _esp_read(folder, "xargs.txt") or ""
     trial = _esp_read(folder, CPU_TRY)
     tried = _esp_read(folder, CPU_TRIED)

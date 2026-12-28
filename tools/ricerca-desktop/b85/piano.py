@@ -22,6 +22,12 @@ if not r.wasSuccessful():
 p = Piano.piano
 print("piano:", {k: v for k, v in p.items() if v not in ("", None)}, file=sys.stderr)
 h.chroot_dir = lambda: Path(sys.argv[1])
+if h.kit_outdated():
+    # Solo nella prova: i caricatori di questa chiavetta sono fatti con le correzioni di prima. La guida li deve rifiutare;
+    # per non scaricare da Apple qui se ne riscrive il segno, e il caricatore resta quello vecchio.
+    assert not h.intel_ready(p, p["network"], False, p["audio"]), "un caricatore vecchio non è stato rifiutato"
+    print("caricatori fatti con le correzioni di prima: rifiutati. SOLO PER LA PROVA si accettano lo stesso", file=sys.stderr)
+    (h.work_dir() / "m27/corredo/anathema").write_text(h.kit_mark())
 assert h.intel_ready(p, p["network"], False, p["audio"]), "il caricatore non è sulla chiavetta"
 print("caricatore già sulla chiavetta: sì, non serve Internet", file=sys.stderr)
 print(f"HML_MODELLO={p['model']}\nHML_IGPU={p['platform']}\nHML_HDMI={p['hdmi']}\nHML_RETE={p['network']}\n"

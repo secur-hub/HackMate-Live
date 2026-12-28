@@ -526,8 +526,8 @@ class IntelDrivers(Build):
         (hana.work_dir() / "metal").mkdir(exist_ok=True)
         for path in (self.m27 / "target_uuid", self.m27 / "corredo/target_uuid"):
             path.write_text("UUID\n")
-        for path in (self.m27 / "corredo/anathema", hana.work_dir() / "metal/.pronto"):
-            path.write_text(hana.ANATHEMA_REV)
+        (self.m27 / "corredo/anathema").write_text(hana.kit_mark())
+        (hana.work_dir() / "metal/.pronto").write_text(hana.ANATHEMA_REV)
         for name in names:
             (self.m27 / "corredo" / name).write_text("x")
 
@@ -834,7 +834,8 @@ class IntelScript(unittest.TestCase):
         d = self.tmp / "w/m27/corredo"
         d.mkdir()
         (d / "target_uuid").write_text("UUID\n")
-        (d / "anathema").write_text(hana.ANATHEMA_REV)
+        shutil.copytree(LIB / "anathema/patches", self.tmp / "hml/patches")
+        (d / "anathema").write_text(hana.kit_mark())        # the script and the guide must agree on the mark
         name = "skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst"
         (self.tmp / "pronto").write_text("caricatore del corredo")
         subprocess.run(["zstd", "-q", str(self.tmp / "pronto"), "-o", str(d / name)], check=True)
@@ -884,6 +885,10 @@ class IntelScript(unittest.TestCase):
         self.assertIn("uno solo", both.stdout)
         one = self.run_phase('echo "audio $HML_AUDIO"\n', audio="1")
         self.assertEqual(one.returncode, 0, one.stdout + one.stderr)
+        (d / "anathema").write_text(hana.ANATHEMA_REV)
+        old = self.run_phase("echo mai; exit 9\n", licenses="", HML_HDMI="CD", HML_MEMORIA="", HML_RETE="re",
+                             audio="ioaudiohda")
+        self.assertEqual(old.returncode, 3, "made before our fixes: not used, it needs the licenses")
         self.assertIn("audio=anathemahda", (self.tmp / "w/m27/intel.txt").read_text())
 
     PIECES = ('echo "== cache-dylib"; echo volta >>w/volte; mkdir -p "$W/metal/tahoe" "$W/metal/anathema" "$W/metal/radice"; '

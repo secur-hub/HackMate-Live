@@ -1180,6 +1180,15 @@ class AnathemaScreen(StepScreen):
         if plan.get("wifi"):
             found.append(L(f"Rete: Wi-Fi Intel ({plan['wifi']}) con il driver di Anathema.",
                            f"Network: Intel Wi-Fi ({plan['wifi']}) with Anathema's driver."))
+    def _kit_lines(self) -> list[str]:
+        """I caricatori pronti della chiavetta sono di una versione di prima: perché adesso si scarica."""
+        if self._intel_ready or not hana.kit_outdated():
+            return []
+        return [L("I caricatori già sulla chiavetta sono di una versione precedente e non si usano più (i driver sono stati "
+                  "corretti): conviene rifare la chiavetta completa, oppure si scaricano da Apple.",
+                  "The loaders already on the stick are from an earlier version and are no longer used (the drivers were "
+                  "fixed): it is best to make the complete stick again, or they are downloaded from Apple.")]
+
         if plan.get("network_id"):
             card = {"re": "Realtek", "alc": "Killer/Atheros"}.get(plan["network"], "Intel")
             found.append(L(f"Rete: scheda Ethernet {card} ({plan['network_id']}). Collega il cavo di rete.",
