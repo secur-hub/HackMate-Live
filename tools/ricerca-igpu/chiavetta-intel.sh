@@ -35,7 +35,8 @@ RICERCA=${HML_RICERCA:-/ricerca}
 log() { echo "=== [$(date +%H:%M:%S)] $*"; }
 # il driver audio, controllato subito: due driver per lo stesso controller non vanno
 AUDIO=
-for a in ${HML_AUDIO//,/ }; do
+AUDIO_CHIESTO=${HML_AUDIO:-}     # la live non lo passa quando non c'è audio: con set -u serve il valore vuoto
+for a in ${AUDIO_CHIESTO//,/ }; do
 	case $a in
 		0|no) ;;
 		ioaudiohda|gfxhda) AUDIO="$AUDIO $a" ;;
