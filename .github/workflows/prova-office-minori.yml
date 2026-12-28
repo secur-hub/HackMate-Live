@@ -57,6 +57,7 @@ jobs:
           T=tools/office-minori; mkdir registri
           xvfb-run -a -s '-screen 0 1280x1024x24' bash tools/office-patch/prova-linux.sh pezzi-nuovi programmi registri/serie47 > registri/serie47.txt 2>&1 & a=$!
           timeout -k 5 240 xvfb-run -a bash $T/prova-minori.sh serie programmi registri/minori serie solo-altre > /dev/null 2>&1 & b=$!
+          sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0      # per la prova senza rete
           xvfb-run -a bash $T/prova-minori.sh minori programmi registri/minori minori && e=0 || e=1
           wait $b; echo "---- la serie senza le nuove patch"; cat registri/minori/serie.txt
           wait $a || e=1; bash tools/office-patch/confronta.sh registri/serie47 "prima dopo prima-gl41 dopo-gl41" "dopo dopo-gl41" > confronto.txt || e=1; cat confronto.txt

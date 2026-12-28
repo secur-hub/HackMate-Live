@@ -10,6 +10,11 @@ Che cosa cambia nell'uso: Office registra le sue attività (aggiornamenti, manut
 di Wine quelle dell'accesso, 60 quelle perse. In Wine un accesso è ogni avvio di Wine, quindi capita più spesso che in Windows.
 Finché un'attività lavora, Wine resta acceso.
 
+Le patch 60-64 sono definitive; dalla 65 in su sono aggiunte che si possono mettere o no, in ordine:
+  65 orari mensili delle attività    66 attività che vogliono la rete
+Attività che ancora non partono da sole: quelle a un evento (EventTrigger: grande, in Wine non c'è un registro degli eventi da ascoltare),
+quando il computer è fermo (IdleTrigger e RunOnlyIfIdle: media) e quelle con azioni COM (media).
+
 Avvisi di Office vero, giro 52296219215 su macOS 15 (volte nel registro):
   72194  IXmlReader::IsDefault                 patch 62
    5424  CreateFile2                           patch 62

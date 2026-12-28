@@ -1,0 +1,212 @@
+Titolo:  65-schedsvc-mesi
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack, la serie per Office 01-47 e le 60-64
+Che cosa fa:
+  Le attività con un orario mensile partono da sole: in certi giorni del mese, l'ultimo compreso, o per esempio il secondo martedì e
+  l'ultimo venerdì, in tutti i mesi o solo in alcuni. Un mese che non ha quel giorno si salta. Se i mesi non sono scritti valgono tutti.
+  Ripetizioni, ritardi, attività perse e niente doppioni sono quelli della 60.
+
+diff --git a/dlls/schedsvc/triggers.c b/dlls/schedsvc/triggers.c
+index 73119eea8419cde02db9ec6205d6397fd9e5c845..da06b8c9710572a6e04f38075131681da9a2a00c 100644
+--- a/dlls/schedsvc/triggers.c
++++ b/dlls/schedsvc/triggers.c
+@@ -52,6 +52,10 @@ WINE_DEFAULT_DEBUG_CHANNEL(schedsvc);
+ #define BATTERY_RETRY    (10 * MINUTE)
+ #define LONGEST_SLEEP    (1 * HOUR)      /* somebody may set the clock */
+ #define MAX_INSTANCES    60
++#define LONGEST_GAP      (8 * 366)       /* days without an occurrence: 29 February around 2100 */
++
++#define LAST_DAY         (1u << 31)      /* after the 31 days of the month */
++#define LAST_WEEK        (1u << 4)       /* after the first 4 weeks */
+ 
+ enum trigger_type
+ {
+@@ -59,6 +63,8 @@ enum trigger_type
+     TRIGGER_TIME,
+     TRIGGER_DAILY,
+     TRIGGER_WEEKLY,
++    TRIGGER_MONTHLY,
++    TRIGGER_MONTHLY_DOW,
+     TRIGGER_SESSION,        /* logon and boot: here a session lasts as long as the wineserver */
+     TRIGGER_REGISTRATION,
+ };
+@@ -73,6 +79,7 @@ struct trigger
+     ULONGLONG interval, duration;   /* repetition */
+     ULONGLONG random_delay, delay;
+     unsigned int days_interval, weeks_interval, days_of_week;
++    unsigned int days_of_month, weeks_of_month, months;
+     ULONGLONG handled;              /* every occurrence up to this time was dealt with */
+ };
+ 
+@@ -271,13 +278,48 @@ static ULONGLONG trigger_wall_to_utc(const struct trigger *trigger, ULONGLONG wa
+     return trigger->utc ? wall : local_to_utc(wall);
+ }
+ 
++/* Days are counted from 1 January 1601, a Monday. */
++static BOOL is_trigger_day(const struct trigger *trigger, ULONGLONG first_day, ULONGLONG day)
++{
++    unsigned int weekday = (day + 1) % 7;
++    SYSTEMTIME st, later;
++
++    switch (trigger->type)
++    {
++    case TRIGGER_DAILY:
++        return !((day - first_day) % max(1, trigger->days_interval));
++
++    case TRIGGER_WEEKLY:
++        /* weeks begin on Sunday */
++        return (trigger->days_of_week & (1 << weekday)) &&
++               !(((day + 1) / 7 - (first_day + 1) / 7) % max(1, trigger->weeks_interval));
++
++    case TRIGGER_MONTHLY:
++        if (!ticks_to_systemtime(day * DAY, &st) || !ticks_to_systemtime((day + 1) * DAY, &later)) return FALSE;
++        if (trigger->months && !(trigger->months & (1 << (st.wMonth - 1)))) return FALSE;
++        return (trigger->days_of_month & (1u << (st.wDay - 1))) ||
++               ((trigger->days_of_month & LAST_DAY) && later.wMonth != st.wMonth);
++
++    case TRIGGER_MONTHLY_DOW:
++        if (!(trigger->days_of_week & (1 << weekday))) return FALSE;
++        if (!ticks_to_systemtime(day * DAY, &st) || !ticks_to_systemtime((day + 7) * DAY, &later)) return FALSE;
++        if (trigger->months && !(trigger->months & (1 << (st.wMonth - 1)))) return FALSE;
++        /* the first Monday is the first one there is, not the one of the first row of the calendar */
++        return (st.wDay <= 28 && (trigger->weeks_of_month & (1 << ((st.wDay - 1) / 7)))) ||
++               ((trigger->weeks_of_month & LAST_WEEK) && later.wMonth != st.wMonth);
++
++    default:
++        return FALSE;
++    }
++}
++
+ /* Finds the last time the trigger goes off by itself up to a given moment, and the first one after
+  * it. Zero if there is none. Repetitions don't count here. */
+ static void find_occurrences(const struct trigger *trigger, ULONGLONG registered, ULONGLONG session,
+                              ULONGLONG moment, ULONGLONG *last, ULONGLONG *next)
+ {
+-    ULONGLONG single = 0, wall, day, first_day, time_of_day, utc, period;
+-    unsigned int back;
++    ULONGLONG single = 0, wall, day, middle, first_day, time_of_day, utc;
++    unsigned int n;
+ 
+     *last = *next = 0;
+ 
+@@ -297,40 +339,30 @@ static void find_occurrences(const struct trigger *trigger, ULONGLONG registered
+ 
+     case TRIGGER_DAILY:
+     case TRIGGER_WEEKLY:
++    case TRIGGER_MONTHLY:
++    case TRIGGER_MONTHLY_DOW:
+         if (!trigger->start) return;
+-        if (trigger->type == TRIGGER_DAILY) period = max(1, trigger->days_interval);
+-        else if (trigger->days_of_week & 0x7f) period = 7 * max(1, trigger->weeks_interval);
+-        else return;
+ 
+         first_day = trigger->start / DAY;
+         time_of_day = trigger->start % DAY;
+         wall = trigger->utc ? moment : utc_to_local(moment);
+-        /* one day more on each side, as the local time may have jumped */
+-        back = period + 1;
+-        day = max(first_day, wall / DAY > back ? wall / DAY - back : 0);
+-        for (;; ++day)
+-        {
+-            if (trigger->type == TRIGGER_DAILY)
+-            {
+-                if ((day - first_day) % period) continue;
+-            }
+-            else
+-            {
+-                /* day 0 was a Monday, weeks begin on Sunday */
+-                unsigned int weekday = (day + 1) % 7;
+-                ULONGLONG first_week = (first_day + 1) / 7, week = (day + 1) / 7;
++        /* one day more, as the local time may have jumped */
++        middle = max(first_day, wall / DAY + 2);
+ 
+-                if (!(trigger->days_of_week & (1 << weekday))) continue;
+-                if ((week - first_week) % max(1, trigger->weeks_interval)) continue;
+-            }
++        for (day = middle, n = 0; day > first_day && n < LONGEST_GAP; ++n)
++        {
++            if (!is_trigger_day(trigger, first_day, --day)) continue;
+             utc = trigger_wall_to_utc(trigger, day * DAY + time_of_day);
+-            if (utc > moment)
++            if (utc <= moment)
+             {
+-                *next = utc;
+-                return;
++                *last = utc;
++                break;
+             }
+-            *last = utc;
++            *next = utc;
+         }
++        for (day = middle, n = 0; !*next && n < LONGEST_GAP; ++day, ++n)
++            if (is_trigger_day(trigger, first_day, day)) *next = trigger_wall_to_utc(trigger, day * DAY + time_of_day);
++        return;
+ 
+     default:
+         return;
+@@ -445,6 +477,11 @@ static BOOL begin_element(struct task *task, const struct position *pos)
+     {
+         L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L"Thursday", L"Friday", L"Saturday"
+     };
++    static const WCHAR *months[] =
++    {
++        L"January", L"February", L"March", L"April", L"May", L"June",
++        L"July", L"August", L"September", L"October", L"November", L"December"
++    };
+     struct trigger *trigger;
+     unsigned int i;
+     void *array;
+@@ -471,13 +508,19 @@ static BOOL begin_element(struct task *task, const struct position *pos)
+         {
+             if (is_at(pos, 3, L"ScheduleByDay")) trigger->type = TRIGGER_DAILY;
+             else if (is_at(pos, 3, L"ScheduleByWeek")) trigger->type = TRIGGER_WEEKLY;
++            else if (is_at(pos, 3, L"ScheduleByMonth")) trigger->type = TRIGGER_MONTHLY;
++            else if (is_at(pos, 3, L"ScheduleByMonthDayOfWeek")) trigger->type = TRIGGER_MONTHLY_DOW;
+             else if (!wcsncmp(pos->names[3], L"ScheduleBy", 10))
+                 FIXME("%s: %s is not supported\n", debugstr_w(task->path), debugstr_w(pos->names[3]));
+         }
+-        else if (pos->depth == 6 && is_at(pos, 3, L"ScheduleByWeek") && is_at(pos, 4, L"DaysOfWeek"))
++        else if (pos->depth == 6 && is_at(pos, 4, L"DaysOfWeek"))
+         {
+             for (i = 0; i < ARRAY_SIZE(days); ++i) if (is_at(pos, 5, days[i])) trigger->days_of_week |= 1 << i;
+         }
++        else if (pos->depth == 6 && is_at(pos, 4, L"Months"))
++        {
++            for (i = 0; i < ARRAY_SIZE(months); ++i) if (is_at(pos, 5, months[i])) trigger->months |= 1 << i;
++        }
+         return TRUE;
+     }
+     if (pos->depth == 3 && is_at(pos, 1, L"Actions"))
+@@ -501,6 +544,8 @@ static BOOL parse_bool(const WCHAR *str)
+ 
+ static void set_trigger_value(struct trigger *trigger, const struct position *pos, const WCHAR *value)
+ {
++    unsigned int number;
++
+     if (pos->depth == 4)
+     {
+         if (is_at(pos, 3, L"Enabled")) trigger->enabled = parse_bool(value);
+@@ -529,6 +574,20 @@ static void set_trigger_value(struct trigger *trigger, const struct position *po
+         else if (is_at(pos, 4, L"DaysInterval")) trigger->days_interval = min(wcstoul(value, NULL, 10), 365);
+         else if (is_at(pos, 4, L"WeeksInterval")) trigger->weeks_interval = min(wcstoul(value, NULL, 10), 52);
+     }
++    else if (pos->depth == 6)
++    {
++        number = wcstoul(value, NULL, 10);
++        if (is_at(pos, 4, L"DaysOfMonth") && is_at(pos, 5, L"Day"))
++        {
++            if (!wcscmp(value, L"Last")) trigger->days_of_month |= LAST_DAY;
++            else if (number >= 1 && number <= 31) trigger->days_of_month |= 1u << (number - 1);
++        }
++        else if (is_at(pos, 4, L"Weeks") && is_at(pos, 5, L"Week"))
++        {
++            if (!wcscmp(value, L"Last")) trigger->weeks_of_month |= LAST_WEEK;
++            else if (number >= 1 && number <= 4) trigger->weeks_of_month |= 1 << (number - 1);
++        }
++    }
+ }
+ 
+ static BOOL set_value(struct task *task, const struct position *pos, const WCHAR *value)

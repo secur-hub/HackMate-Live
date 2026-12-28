@@ -1,0 +1,131 @@
+Titolo:  66-schedsvc-rete
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack, la serie per Office 01-47 e le 60-64
+Che cosa fa:
+  Un'attività che vuole la rete (RunOnlyIfNetworkAvailable) non parte se non c'è. Se ha StartWhenAvailable si riprova ogni dieci minuti,
+  altrimenti conta come persa, come a batteria. Rete vuol dire una scheda accesa con un indirizzo vero; nel dubbio si parte.
+
+diff --git a/dlls/schedsvc/Makefile.in b/dlls/schedsvc/Makefile.in
+index 5d1558a6230f7f8a36386bfac5688e9249b9ffa6..805c3c2db7f0edb51367c078e94e412709130691 100644
+--- a/dlls/schedsvc/Makefile.in
++++ b/dlls/schedsvc/Makefile.in
+@@ -1,5 +1,6 @@
+ MODULE    = schedsvc.dll
+ IMPORTS   = rpcrt4 advapi32 ole32 xmllite userenv
++DELAYIMPORTS = iphlpapi
+ 
+ SOURCES = \
+ 	atsvc.c \
+diff --git a/dlls/schedsvc/triggers.c b/dlls/schedsvc/triggers.c
+index da06b8c9710572a6e04f38075131681da9a2a00c..7e5d30107abbd1b4352acd03ec891095b2198e7b 100644
+--- a/dlls/schedsvc/triggers.c
++++ b/dlls/schedsvc/triggers.c
+@@ -28,6 +28,9 @@
+ 
+ #include "windef.h"
+ #include "winbase.h"
++#include "winsock2.h"
++#include "ws2ipdef.h"
++#include "iphlpapi.h"
+ #include "winreg.h"
+ #include "winuser.h"
+ #include "userenv.h"
+@@ -49,7 +52,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(schedsvc);
+ #define ON_TIME          (1 * MINUTE)    /* an occurrence noticed later than this was missed */
+ #define MISSED_DELAY     (1 * MINUTE)    /* missed tasks wait for the session to settle */
+ #define LOGON_DELAY      (30 * SECOND)   /* so do the ones for the logon, unless they ask for a delay of their own */
+-#define BATTERY_RETRY    (10 * MINUTE)
++#define CONDITION_RETRY  (10 * MINUTE)   /* while on batteries or without a network */
+ #define LONGEST_SLEEP    (1 * HOUR)      /* somebody may set the clock */
+ #define MAX_INSTANCES    60
+ #define LONGEST_GAP      (8 * 366)       /* days without an occurrence: 29 February around 2100 */
+@@ -106,7 +109,7 @@ struct task
+     unsigned int trigger_count;
+     struct action *actions;
+     unsigned int action_count;
+-    BOOL enabled, start_when_available, not_on_batteries, service_account;
++    BOOL enabled, start_when_available, not_on_batteries, needs_network, service_account;
+     enum instances_policy policy;
+     ULONGLONG time_limit;
+     unsigned int priority;
+@@ -601,6 +604,7 @@ static BOOL set_value(struct task *task, const struct position *pos, const WCHAR
+         if (is_at(pos, 2, L"Enabled")) task->enabled = parse_bool(value);
+         else if (is_at(pos, 2, L"StartWhenAvailable")) task->start_when_available = parse_bool(value);
+         else if (is_at(pos, 2, L"DisallowStartIfOnBatteries")) task->not_on_batteries = parse_bool(value);
++        else if (is_at(pos, 2, L"RunOnlyIfNetworkAvailable")) task->needs_network = parse_bool(value);
+         else if (is_at(pos, 2, L"ExecutionTimeLimit")) parse_duration(value, &task->time_limit);
+         else if (is_at(pos, 2, L"Priority")) task->priority = wcstoul(value, NULL, 10);
+         else if (is_at(pos, 2, L"MultipleInstancesPolicy"))
+@@ -923,6 +927,52 @@ static BOOL on_batteries(void)
+     return GetSystemPowerStatus(&status) && !status.ACLineStatus;
+ }
+ 
++/* Whether there is an address to talk to others with. In doubt it says yes. */
++static BOOL has_network(void)
++{
++    const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_SKIP_FRIENDLY_NAME;
++    IP_ADAPTER_ADDRESSES *adapters = NULL, *adapter, *tmp;
++    IP_ADAPTER_UNICAST_ADDRESS *address;
++    ULONG size = 16384, error;
++    BOOL ret = FALSE;
++
++    do
++    {
++        if (!(tmp = realloc(adapters, size)))
++        {
++            free(adapters);
++            return TRUE;
++        }
++        adapters = tmp;
++        error = GetAdaptersAddresses(AF_UNSPEC, flags, NULL, adapters, &size);
++    }
++    while (error == ERROR_BUFFER_OVERFLOW);
++
++    if (error) ret = error != ERROR_NO_DATA;
++    else for (adapter = adapters; adapter && !ret; adapter = adapter->Next)
++    {
++        if (adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK || adapter->OperStatus != IfOperStatusUp) continue;
++        for (address = adapter->FirstUnicastAddress; address && !ret; address = address->Next)
++        {
++            const SOCKADDR *addr = address->Address.lpSockaddr;
++
++            /* an address of the kind that a machine gives itself when nobody answers is no network */
++            if (addr->sa_family == AF_INET)
++            {
++                const BYTE *ip = (const BYTE *)&((const SOCKADDR_IN *)addr)->sin_addr;
++                ret = ip[0] && ip[0] != 127 && (ip[0] != 169 || ip[1] != 254);
++            }
++            else if (addr->sa_family == AF_INET6)
++            {
++                const BYTE *ip = (const BYTE *)&((const SOCKADDR_IN6 *)addr)->sin6_addr;
++                ret = ip[0] && (ip[0] != 0xfe || (ip[1] & 0xc0) != 0x80);
++            }
++        }
++    }
++    free(adapters);
++    return ret;
++}
++
+ static void run_task(struct task *task, ULONGLONG now)
+ {
+     struct instance *instance;
+@@ -930,13 +980,13 @@ static void run_task(struct task *task, ULONGLONG now)
+     task->missed = FALSE;
+ 
+     if (!task->action_count) return;
+-    if (task->not_on_batteries && on_batteries())
++    if ((task->not_on_batteries && on_batteries()) || (task->needs_network && !has_network()))
+     {
+-        TRACE("%s: not on batteries\n", debugstr_w(task->path));
++        TRACE("%s: on batteries or without a network\n", debugstr_w(task->path));
+         if (task->start_when_available)
+         {
+             task->missed = TRUE;
+-            task->missed_from = now + BATTERY_RETRY;
++            task->missed_from = now + CONDITION_RETRY;
+         }
+         else ++task->missed_runs;
+         return;

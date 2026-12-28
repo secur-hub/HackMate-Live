@@ -2,7 +2,9 @@
 //   prova-minori.exe scrivi NOME FILE [SECONDI]    lo lanciano le attività: lascia una riga in FILE
 //   prova-minori.exe prima FILE    registra le attività e aspetta (circa due minuti e mezzo)
 //   prova-minori.exe dopo FILE     nella sessione dopo: recupero e accesso (circa un minuto e mezzo)
+//   prova-minori.exe rete FILE     da lanciare dove la rete non c'è (mezzo minuto)
 //   prova-minori.exe altre         il resto, pochi secondi
+//   prova-minori.exe foto VOLTE    quanto ci mette una foto a rimpicciolirsi, passo per passo
 #undef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #undef NTDDI_VERSION
@@ -105,6 +107,14 @@ static double processore(DWORD pid) {      // millisecondi usati finora
 }
 
 static const wchar_t *giorni[] = {L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L"Thursday", L"Friday", L"Saturday"};
+static const wchar_t *mesi[] = {L"January", L"February", L"March", L"April", L"May", L"June", L"July", L"August", L"September", L"October", L"November", L"December"};
+struct Lungo { LONG *p; operator LONG *() const { return p; } operator short *() const { return (short *)p; } };     // mingw lo dichiara corto, ma scrive un LONG
+static wstring mensile(const wstring &da, const wstring &giorno, int mese) {
+    return L"<CalendarTrigger><StartBoundary>" + da + L"</StartBoundary><ScheduleByMonth><DaysOfMonth><Day>" + giorno + L"</Day></DaysOfMonth><Months><" + mesi[mese] + L" /></Months></ScheduleByMonth></CalendarTrigger>";
+}
+static wstring mensile_settimana(const wstring &da, const wstring &settimana, int giorno) {
+    return L"<CalendarTrigger><StartBoundary>" + da + L"</StartBoundary><ScheduleByMonthDayOfWeek><Weeks><Week>" + settimana + L"</Week></Weeks><DaysOfWeek><" + giorni[giorno] + L" /></DaysOfWeek></ScheduleByMonthDayOfWeek></CalendarTrigger>";
+}
 static int prima() {
     DeleteFileW(registro.c_str());
     ULONGLONG t0 = GetTickCount64(); wstring base = tra(0);
@@ -116,6 +126,14 @@ static int prima() {
     registra(L"giorno-no", L"<CalendarTrigger><StartBoundary>" + ieri + L"</StartBoundary><ScheduleByDay><DaysInterval>2</DaysInterval></ScheduleByDay></CalendarTrigger>");
     registra(L"settimana", L"<CalendarTrigger><StartBoundary>" + sette + L"</StartBoundary><ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek><" + giorni[oggi] + L" /></DaysOfWeek></ScheduleByWeek></CalendarTrigger>");
     registra(L"settimana-no", L"<CalendarTrigger><StartBoundary>" + sette + L"</StartBoundary><ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek><" + giorni[(oggi + 2) % 7] + L" /></DaysOfWeek></ScheduleByWeek></CalendarTrigger>");
+    // Orari mensili: il giorno del mese, l'ultimo se è l'ultimo, e il secondo martedì o quello che è oggi.
+    int g, m, a; swscanf(q20.c_str(), L"%d-%d-%d", &a, &m, &g); int altro = g > 15 ? g - 10 : g + 10;
+    SYSTEMTIME fm = {(WORD)(m == 12 ? a + 1 : a), (WORD)(m % 12 + 1), 0, 1}; FILETIME ff; SystemTimeToFileTime(&fm, &ff); ULARGE_INTEGER uf = {{ff.dwLowDateTime, ff.dwHighDateTime}}; uf.QuadPart -= 864000000000ULL;
+    ff.dwLowDateTime = uf.LowPart; ff.dwHighDateTime = uf.HighPart; FileTimeToSystemTime(&ff, &fm); int fine = fm.wDay; wstring vecchio = tra(20 - 40 * 86400).substr(0, 11) + q20.substr(11);
+    registra(L"mese", mensile(vecchio, std::to_wstring(g), m - 1)); registra(L"mese-no", mensile(vecchio, std::to_wstring(altro), m - 1)); registra(L"mese-altro", mensile(vecchio, std::to_wstring(g), m % 12));
+    registra(L"mese-ultimo", mensile(vecchio, L"Last", m - 1)); registra(L"mese-settimana", mensile_settimana(vecchio, g > 28 ? L"Last" : std::to_wstring((g - 1) / 7 + 1), oggi));
+    registra(L"mese-settimana-no", mensile_settimana(vecchio, std::to_wstring(((g - 1) / 7 + 1) % 4 + 1), oggi)); registra(L"mese-fine", mensile_settimana(vecchio, L"Last", oggi));
+    registra(L"con-rete", orario(q20), L"<RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>");
     registra(L"accesso", L"<LogonTrigger><Enabled>true</Enabled></LogonTrigger>");
     registra(L"accesso-ritardo", L"<LogonTrigger><Enabled>true</Enabled><Delay>PT45S</Delay></LogonTrigger>");
     registra(L"ripete", orario(tra(15), L"<Repetition><Interval>PT1M</Interval></Repetition>"));
@@ -139,6 +157,11 @@ static int prima() {
     char b[32]; sprintf(b, "%02d:%02d:%02d", s.wHour, s.wMinute, s.wSecond); int manca = secondi_da(base, b);
     esito("prossima-volta", hr == S_OK && manca >= 13 && manca <= 18, "%08lx, fra %d secondi", hr, manca);
     LONG res = 0; hr = t ? t->get_LastTaskResult(&res) : E_FAIL; esito("mai-partita", hr == S_OK && res == 0x41303, "%08lx, %08lx", hr, res); if (t) t->Release();
+    d = 0; s = {}; t = prendi(L"mese-altro"); hr = t ? t->get_NextRunTime(&d) : E_FAIL; if (t) t->Release(); VariantTimeToSystemTime(d, &s);
+    if (g <= 28) esito("prossima-del-mese", hr == S_OK && s.wDay == g && s.wMonth == m % 12 + 1, "%08lx, %d/%d", hr, s.wDay, s.wMonth);
+    t = prendi(L"mese"); ITaskDefinition *df = NULL; ITriggerCollection *tc = NULL; ITrigger *tr = NULL; IMonthlyTrigger *mt = NULL; LONG quali = 0; short qm = 0;
+    if (t) t->get_Definition(&df); if (df) df->get_Triggers(&tc); if (tc) tc->get_Item(1, &tr); if (tr) tr->QueryInterface(IID_IMonthlyTrigger, (void **)&mt); if (mt) { mt->get_DaysOfMonth(Lungo{&quali}); mt->get_MonthsOfYear(&qm); mt->Release(); }
+    if (tr) tr->Release(); if (tc) tc->Release(); if (df) df->Release(); if (t) t->Release(); esito("mese-riletto", (DWORD)quali == 1u << (g - 1) && qm == 1 << (m - 1), "%08lx %04x", quali, qm);
     long usati = (GetTickCount64() - t0) / 1000; printf("   registrate in %ld s\n", usati);
 
     Sleep(28000 - min(27000, (int)(GetTickCount64() - t0)));   // a 28 s: "lunga" è in corso
@@ -154,19 +177,21 @@ static int prima() {
     Sleep((DWORD)(155000 - (GetTickCount64() - t0)));
 
     auto r = leggi(registro.c_str()); auto conta = [&](const char *n) { return di(r, n).size(); };
-    for (const char *q : {"orario", "orario-utc", "giorno", "settimana", "rifatta", "due", "sistema"}) {
+    for (const char *q : {"orario", "orario-utc", "giorno", "settimana", "mese", "mese-settimana", "con-rete", "rifatta", "due", "sistema"}) {
         auto u = di(r, q); int rit = u.empty() ? -999 : secondi_da(q20, u[0].ora);
         esito(q, u.size() == 1 && rit >= 0 && rit <= 5, "%d volte, ritardo %d s", (int)u.size(), rit);
     }
-    for (const char *q : {"giorno-no", "settimana-no", "accesso", "accesso-ritardo", "persa-si", "persa-no", "spenta", "spenta-2", "tolta"})
+    for (const char *q : {"giorno-no", "settimana-no", "mese-no", "mese-altro", "mese-settimana-no", "accesso", "accesso-ritardo", "persa-si", "persa-no", "spenta", "spenta-2", "tolta"})
         esito((std::string("non-parte-") + q).c_str(), conta(q) == 0, "%s", ore(di(r, q)).c_str());
+    esito("mese-ultimo", conta("mese-ultimo") == (g == fine), "%d volte, oggi e' il %d di %d", (int)conta("mese-ultimo"), g, fine);
+    esito("mese-fine", conta("mese-fine") == (g + 7 > fine), "%d volte", (int)conta("mese-fine"));
     auto u = di(r, "ripete"); esito("ripete", u.size() == 3 && secondi_da(base, u[2].ora) - secondi_da(base, u[0].ora) >= 118, "%s", ore(u).c_str());
     esito("ripete-poco", conta("ripete-poco") == 2, "%s", ore(di(r, "ripete-poco")).c_str());
     esito("una-alla-volta", conta("lunga") == 1, "%s", ore(di(r, "lunga")).c_str());
     esito("tempo-massimo", conta("troppo-lunga") == 1 && di(r, "troppo-lunga", "finisce").empty(), "partita %d, finita %d", (int)conta("troppo-lunga"), (int)di(r, "troppo-lunga", "finisce").size());
     u = di(r, "caso"); int rit = u.empty() ? -1 : secondi_da(q20, u[0].ora); esito("ritardo-a-caso", u.size() == 1 && rit >= 0 && rit <= 45, "%d volte, dopo %d s", (int)u.size(), rit);
     u = di(r, "registrata"); rit = u.empty() ? -1 : secondi_da(dopo_reg, u[0].ora); esito("alla-registrazione", u.size() == 1 && rit <= 5, "%d volte, dopo %d s", (int)u.size(), rit);
-    auto a = di(r, "due", "finisce"), c = di(r, "seconda"); esito("due-comandi", a.size() == 1 && c.size() == 1 && c[0].ora >= a[0].ora, "%s poi %s", ore(a).c_str(), ore(c).c_str());
+    auto d1 = di(r, "due", "finisce"), d2 = di(r, "seconda"); esito("due-comandi", d1.size() == 1 && d2.size() == 1 && d2[0].ora >= d1[0].ora, "%s poi %s", ore(d1).c_str(), ore(d2).c_str());
     u = di(r, "orario"); esito("dove-sta-l-utente", !u.empty() && u[0].stazione == "WinSta0" && !u[0].console && u[0].priorita == "4000", "%s, console %d, priorita' %s", u.empty() ? "?" : u[0].stazione.c_str(), u.empty() ? -1 : u[0].console, u.empty() ? "?" : u[0].priorita.c_str());
     u = di(r, "sistema"); esito("fuori-vista-se-di-sistema", !u.empty() && u[0].stazione != "WinSta0" && !u[0].console && u[0].priorita == "20", "%s, priorita' %s", u.empty() ? "?" : u[0].stazione.c_str(), u.empty() ? "?" : u[0].priorita.c_str());
     t = prendi(L"orario"); d = 0; res = 0; hr = t ? t->get_LastRunTime(&d) : E_FAIL; if (t) t->get_LastTaskResult(&res); VariantTimeToSystemTime(d, &s); sprintf(b, "%02d:%02d:%02d", s.wHour, s.wMinute, s.wSecond);
@@ -181,10 +206,18 @@ static int dopo() {
     auto u = di(nuove, "accesso"); int rit = u.empty() ? -1 : secondi_da(base, u[0].ora); esito("accesso", u.size() == 1 && rit >= 15, "%d volte, dopo %d s", (int)u.size(), rit);
     u = di(nuove, "accesso-ritardo"); rit = u.empty() ? -1 : secondi_da(base, u[0].ora); esito("accesso-ritardo", u.size() == 1 && rit >= 30, "%d volte, dopo %d s", (int)u.size(), rit);
     u = di(nuove, "persa-si"); rit = u.empty() ? -1 : secondi_da(base, u[0].ora); esito("recuperata", u.size() == 1 && rit >= 30, "%d volte, dopo %d s", (int)u.size(), rit);
-    for (const char *q : {"orario", "giorno", "settimana", "caso", "due", "registrata"})
+    for (const char *q : {"orario", "giorno", "settimana", "mese", "mese-settimana", "caso", "due", "registrata"})
         esito((std::string("non-riparte-") + q).c_str(), di(nuove, q).size() == 1, "%s", ore(di(nuove, q)).c_str());
     for (const char *q : {"persa-no", "spenta", "tolta"}) esito((std::string("non-parte-") + q).c_str(), di(nuove, q).empty(), "%s", ore(di(nuove, q)).c_str());
     IRegisteredTask *t = prendi(L"persa-no"); LONG n = -1; HRESULT hr = t ? t->get_NumberOfMissedRuns(&n) : E_FAIL; esito("quante-perse", hr == S_OK && n == 1, "%08lx, %ld", hr, n); if (t) t->Release();
+    return 0;
+}
+
+// Senza rete quella che la vuole non parte, e si conta come persa.
+static int rete() {
+    DeleteFileW(registro.c_str()); wstring q = tra(8); registra(L"vuole-la-rete", orario(q), L"<RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>"); registra(L"non-la-vuole", orario(q));
+    Sleep(16000); auto r = leggi(registro.c_str()); esito("senza-rete-non-parte", di(r, "vuole-la-rete").empty(), "%s", ore(di(r, "vuole-la-rete")).c_str()); esito("senza-rete-parte-l-altra", di(r, "non-la-vuole").size() == 1, "%s", ore(di(r, "non-la-vuole")).c_str());
+    IRegisteredTask *t = prendi(L"vuole-la-rete"); LONG n = -1; HRESULT hr = t ? t->get_NumberOfMissedRuns(&n) : E_FAIL; esito("persa-senza-rete", hr == S_OK && n == 1, "%08lx, %ld", hr, n); if (t) t->Release();
     return 0;
 }
 
@@ -200,6 +233,29 @@ static HRESULT ridimensiona(const vector<BYTE> &da, UINT w, UINT h, REFGUID form
     if (hr == S_OK) { vector<BYTE> r(w2 * b); for (UINT y = 0; y < h2; ++y) { WICRect q = {0, (INT)y, (INT)w2, 1}; if (s->CopyPixels(&q, w2 * b, r.size(), r.data()) != S_OK || memcmp(r.data(), &a[y * w2 * b], r.size())) hr = E_UNEXPECTED; } }
     if (s) s->Release(); if (m) m->Release(); return hr;
 }
+static double ms() { LARGE_INTEGER f, q; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&q); return q.QuadPart * 1e3 / f.QuadPart; }
+// Accanto alla foto si misurano due cose che con le immagini non c'entrano, un conto sempre uguale e otto mega di memoria nuova:
+// se rallentano anche quelle, a rallentare è la macchina.
+static void foto(int volte) {
+    if (!wic) CoCreateInstance(CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory, (void **)&wic);
+    const UINT n = 1600 * 1200 * 4; vector<BYTE> da(n, 77), a(400 * 300 * 4), giu(n, 1); vector<double> tutte; bool ok = true;
+    printf("   foto, ms       conto memoria |  crea rilegge prepara copia | punto\n");
+    for (int i = 0; i < volte; ++i) {
+        double t[9]; IWICBitmap *m = NULL; IWICBitmapScaler *s = NULL, *p = NULL; std::fill(a.begin(), a.end(), 0);
+        t[0] = ms(); { volatile float f = 1; for (int k = 0; k < 5000000; ++k) f = f * 0.999f + 1; }
+        t[1] = ms(); { void *v = VirtualAlloc(NULL, n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); memset(v, 1, n); VirtualFree(v, 0, MEM_RELEASE); }
+        t[2] = ms(); ok &= wic->CreateBitmapFromMemory(1600, 1200, GUID_WICPixelFormat32bppPBGRA, 6400, n, da.data(), &m) == S_OK;
+        t[3] = ms(); ok &= m->CopyPixels(NULL, 6400, n, giu.data()) == S_OK;
+        t[4] = ms(); wic->CreateBitmapScaler(&s); ok &= s->Initialize(m, 400, 300, WICBitmapInterpolationModeCubic) == S_OK;
+        t[5] = ms(); ok &= s->CopyPixels(NULL, 1600, a.size(), a.data()) == S_OK && a[0] == 77 && a.back() == 77;
+        t[6] = ms(); wic->CreateBitmapScaler(&p); p->Initialize(m, 400, 300, WICBitmapInterpolationModeNearestNeighbor);
+        t[7] = ms(); p->CopyPixels(NULL, 1600, a.size(), a.data()); t[8] = ms(); p->Release(); s->Release(); m->Release();
+        printf("   foto %2d       %6.1f %7.1f |%6.1f %7.1f %7.1f %5.1f | %5.1f\n", i + 1, t[1] - t[0], t[2] - t[1], t[3] - t[2], t[4] - t[3], t[5] - t[4], t[6] - t[5], t[8] - t[7]);
+        tutte.push_back(t[3] - t[2] + t[6] - t[4]);
+    }
+    double prima = tutte[0], peggio = 0; for (size_t i = 1; i < tutte.size(); ++i) peggio = max(peggio, tutte[i]); std::sort(tutte.begin(), tutte.end());
+    esito("foto", ok, "%d volte: la prima %.0f ms, in mezzo %.0f, la peggiore delle altre %.0f", volte, prima, tutte[tutte.size() / 2], peggio);
+}
 static int altre() {
     CoCreateInstance(CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory, (void **)&wic);
     vector<BYTE> a, u; vector<BYTE> righe(64 * 64 * 4);     // colonne bianche e nere di un punto
@@ -214,9 +270,7 @@ static int altre() {
     bool sale = u[0] == 0 && u[28] == 255; for (int i = 1; i < 8; ++i) sale &= u[i * 4] >= u[i * 4 - 4]; esito("ingrandita", hr == S_OK && sale && u[12] > 60 && u[12] < 130, "%08lx, %d %d %d %d", hr, u[0], u[12], u[16], u[28]);
     vector<BYTE> tra_ = {0, 0, 255, 255, 0, 255, 0, 0}; hr = ridimensiona(tra_, 2, 1, GUID_WICPixelFormat32bppBGRA, 4, 1, 1, WICBitmapInterpolationModeFant, u);
     esito("trasparenza", hr == S_OK && u[1] == 0 && u[2] == 255 && u[3] >= 126 && u[3] <= 129, "%08lx, %d %d %d %d", hr, u[0], u[1], u[2], u[3]);
-    vector<BYTE> foto(1600 * 1200 * 4, 77); LARGE_INTEGER f, q1, q2; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&q1);
-    { IWICBitmap *m; IWICBitmapScaler *s; wic->CreateBitmapFromMemory(1600, 1200, GUID_WICPixelFormat32bppPBGRA, 6400, foto.size(), foto.data(), &m); wic->CreateBitmapScaler(&s); s->Initialize(m, 400, 300, WICBitmapInterpolationModeCubic); u.assign(400 * 300 * 4, 0); hr = s->CopyPixels(NULL, 1600, u.size(), u.data()); s->Release(); m->Release(); }
-    QueryPerformanceCounter(&q2); esito("foto", hr == S_OK && u[0] == 77 && u.back() == 77, "%.0f ms", (q2.QuadPart - q1.QuadPart) * 1e3 / f.QuadPart);
+    foto(8); LARGE_INTEGER f, q1, q2; QueryPerformanceFrequency(&f);
 
 #ifdef _WIN64
     for (const wchar_t *dll : {L"sppc.dll", L"slc.dll"}) {      // tutte quelle che cominciano per SLp, prese dall'elenco della libreria
@@ -247,6 +301,7 @@ int main() {
     if (!GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")) { puts("Solo dentro Wine."); return 2; }
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     if (c > 1 && !wcscmp(v[1], L"altre")) altre();
-    else if (c > 2) { registro = v[2]; if (!collega()) esito("servizio", false, "non risponde"); else if (!wcscmp(v[1], L"prima")) prima(); else dopo(); }
+    else if (c > 2 && !wcscmp(v[1], L"foto")) foto(max(1, (int)_wtoi(v[2])));
+    else if (c > 2) { registro = v[2]; if (!collega()) esito("servizio", false, "non risponde"); else if (!wcscmp(v[1], L"prima")) prima(); else if (!wcscmp(v[1], L"rete")) rete(); else dopo(); }
     printf("%d prove riuscite, %d no\n", bene, male); fflush(stdout); return male != 0;
 }
