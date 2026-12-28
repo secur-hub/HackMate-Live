@@ -1,6 +1,8 @@
 # Una base nuova di Anathema nel simulatore, prima di pubblicarla. La chiama prova-desktop-a34.yml (input base_nuova): un
 # workflow nuovo non si può lanciare a mano finché non è su main. Ogni parte ha la sua macchina e non aspetta le altre:
 #   usb      copia nuova, 4 processori: chiavette FAT32, exFAT, HFS+ semplice e NTFS infilate a macOS acceso
+#   sporche  copia nuova: FAT32 già inserita all'avvio, FAT32 pulita, FAT32 ed exFAT con il segno «non espulsa»: si aprono?
+#   accesso-base, accesso-scelta   copia nuova: la password proposta dalla guida, e un'altra, scritte sulla tastiera finta
 #   f9       copia nuova: la scheda del disco, F9 a un processore, avvio, F9 di nuovo a tutti, avvio
 #   vecchio  disco scritto dalla live 1.12 (Anathema d7a1104): registri, F9 e riparazione della EFI con la guida di oggi
 #   metal    chiavetta completa NUOVA (chiavetta_da): grafica Intel finta (HD 530) con Metal, e Safari con una pagina di prova (anche 3D)
@@ -41,7 +43,7 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "f9", "vecchio", "metal", "secca"}, parti
+          assert parti and not set(parti) - {"usb", "sporche", "accesso-base", "accesso-scelta", "f9", "vecchio", "metal", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p != "secca"]))
           FINE
       - name: Chiavette finte, senza macOS
@@ -50,7 +52,9 @@ jobs:
           sudo apt-get update -qq; sudo apt-get install -y -qq dosfstools exfatprogs hfsprogs ntfs-3g gdisk "linux-modules-extra-$(uname -r)" >/dev/null || sudo apt-get install -y -qq dosfstools exfatprogs hfsprogs ntfs-3g gdisk >/dev/null
           D=tools/ricerca-desktop/base-nuova; for f in $D/*.sh tools/ricerca-desktop/b85/prova.sh; do bash -n "$f"; done
           mkdir /tmp/c; sudo bash $D/chiavette.sh crea /tmp/c; cat /tmp/c/attese
-          sudo bash $D/chiavette.sh guarda /tmp/c; cd tests && python3 -m unittest test_base_nuova
+          sudo bash $D/chiavette.sh guarda /tmp/c
+          mkdir /tmp/s; sudo GRUPPO=sporche bash $D/chiavette.sh crea /tmp/s; sudo GRUPPO=sporche bash $D/chiavette.sh guarda /tmp/s | tee /tmp/s.txt
+          [ "$(grep -c 'dopo: .*da controllare' /tmp/s.txt)" = 2 ]; [ "$(grep -c 'intatto SI' /tmp/s.txt)" = 4 ]; cd tests && python3 -m unittest test_base_nuova
 
   parte:
     needs: piano
@@ -99,7 +103,7 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}", CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", HML_CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", TMPDIR: /work/tmp }
         run: |
           sudo apt-get update -qq; sudo apt-get install -y -qq socat mtools dosfstools gdisk p7zip-full exfatprogs hfsprogs ntfs-3g >/dev/null
-          [ "$PARTE" != usb ] || sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null || echo "senza moduli in più: exFAT e HFS+ forse non si aprono da Linux"
+          case $PARTE in usb|sporche) false ;; esac || sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null || echo "senza moduli in più: exFAT e HFS+ forse non si aprono da Linux"
           git fetch -q --depth 1 origin "$H7"; mkdir -p /work/sim; git archive "$H7" tools/ricerca-desktop/a39 tools/simulatore-igpu | tar -x -C /work/sim
           sudo docker build -q -t hml-qemu-b85 -f /work/sim/tools/ricerca-desktop/a39/Dockerfile /work/sim/tools > /work/docker.txt 2>&1 & qemu=$!
           prendi() { # prendi RUN NOME CARTELLA: fino a tre volte, la connessione a volte cade
@@ -143,34 +147,43 @@ jobs:
       - name: «Installa su un disco», senza rete
         run: |
           fase() { sudo unshare -n chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin ANATHEMA_REV="$ANATHEMA_REV" "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -12 /work/fase.txt; }
-          CPU=tutti; NEL=
+          CPU=tutti; NEL=; PW=; QUALE=      # due password di prova, pubbliche; la prima è quella che propone la guida
+          case $PARTE in accesso-base) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta) QUALE=scelta PW='Scelta,2027.$%' ;; esac
           case $PARTE in
           metal) CPU=1; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=1 HML_AUDIO= bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt" ;;
           f9) NEL=prova ;;
           esac
           truncate -s 64G /work/mac.raw; D=$(sudo losetup --find --show /work/mac.raw)
-          fase HML_CPUS=$CPU HML_NEL_DISCO=$NEL HML_VERSIONE=prova HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
+          printf '%s\n' "$PW" | fase HML_ACCESSO=$QUALE HML_CPUS=$CPU HML_NEL_DISCO=$NEL HML_VERSIONE=prova HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
           if [ "$PARTE" != vecchio ]; then      # la live di allora non scriveva scritto.txt
             sudo cat "$A/work/m27/scritto.txt"; sudo grep -qx "processori=$CPU" "$A/work/m27/scritto.txt"; sudo grep -qx installato=1 "$A/work/m27/scritto.txt"
           fi
           [ "$PARTE" != metal ] || sudo grep -qx metal=1 "$A/work/m27/scritto.txt"
-          # servizio di prova e accesso automatico, solo in questo disco
-          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb|metal) echo "$PARTE" ;; *) echo breve ;; esac | sudo tee "$H/modo"
-          : > /work/attese; [ "$PARTE" != usb ] || { mkdir -p /work/usb; sudo bash $B/chiavette.sh crea /work/usb; cp /work/usb/attese /work/attese; }
-          sudo cp $B/prova.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"
+          if [ -n "$QUALE" ]; then
+            sudo grep -qx "accesso=$QUALE" "$A/work/m27/scritto.txt"
+            sudo grep -rqF -e "$PW" "$A/work/logs" "$A/work/m27/scritto.txt" && { echo "::error::la password è finita in un registro"; exit 1; } || echo "ESITO password in nessun registro SI" | tee -a /work/prova.txt
+          fi
+          # servizio di prova e, tranne nelle prove della password, accesso automatico: solo in questo disco
+          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb|sporche|metal) echo "$PARTE" ;; accesso-*) echo accesso ;; *) echo breve ;; esac | sudo tee "$H/modo"
+          : > /work/attese; case $PARTE in usb|sporche) mkdir -p /work/usb; sudo GRUPPO=$PARTE bash $B/chiavette.sh crea /work/usb; cp /work/usb/attese /work/attese ;; esac
+          printf '%s' "$PW" | sudo tee "$H/parola" >/dev/null; sudo cat "$A/work/m27/credentials/user" | tr -d '\n' | sudo tee "$H/utente" >/dev/null
+          sudo cp $B/prova.sh $B/accesso.sh $B/sporche.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"
           sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
             set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
             for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
             [ -n "$dove" ]; L=/Library/Preferences/com.apple.loginwindow.plist
             $AM "$dove" --volume M27 get $L --out $H/vecchio.plist >/dev/null 2>&1 && v=$H/vecchio.plist || v=-
-            python3 -I $H/accesso.py /work/m27/credentials $v $H/kc $H/nuovo.plist
+            [ -n "$1" ] || python3 -I $H/accesso.py /work/m27/credentials $v $H/kc $H/nuovo.plist
             ops=(); $AM "$dove" --volume M27 stat /usr/local >/dev/null 2>&1 || ops+=(mkdir /usr/local --mode 755 --owner 0:0)
+            [ -n "$1" ] || ops+=(put /etc/kcpassword --from $H/kc --mode 600 --owner 0:0 put $L --from $H/nuovo.plist --mode 644 --owner 0:0)
             $AM "$dove" --volume M27 "${ops[@]}" mkdir /usr/local/hml-b85 --mode 755 --owner 0:0 \
               put /usr/local/hml-b85/prova.sh --from $H/prova.sh --mode 755 --owner 0:0 put /usr/local/hml-b85/modo --from $H/modo --mode 644 --owner 0:0 \
+              put /usr/local/hml-b85/accesso.sh --from $H/accesso.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/sporche.sh --from $H/sporche.sh --mode 644 --owner 0:0 \
+              put /usr/local/hml-b85/parola --from $H/parola --mode 600 --owner 0:0 put /usr/local/hml-b85/utente --from $H/utente --mode 600 --owner 0:0 \
               put /usr/local/hml-b85/attese --from $H/attese --mode 644 --owner 0:0 \
-              put /Library/LaunchDaemons/org.hackmate.b85.plist --from $H/org.hackmate.b85.plist --mode 644 --owner 0:0 \
-              put /etc/kcpassword --from $H/kc --mode 600 --owner 0:0 put $L --from $H/nuovo.plist --mode 644 --owner 0:0 | tail -3
-            rm -rf $H' "$D"
+              put /Library/LaunchDaemons/org.hackmate.b85.plist --from $H/org.hackmate.b85.plist --mode 644 --owner 0:0 | tail -3
+            rm -rf $H' "$D" "$QUALE"
+          printf '%s' "$PW" > /work/parola
           sync; sudo losetup -d "$D"; sudo umount "$A/proc"; sudo umount -l "$A/dev"
           if [ -n "$CHIAVETTA" ]; then sudo umount /mnt/m27; sudo losetup -d "$LC" || true; rm -rf /work/chiavetta; else sudo rm -rf /work/dati/alpine/work/m27; fi
           rm -rf /work/tmp; df -h /work | tail -1
@@ -179,12 +192,19 @@ jobs:
           export MTOOLS_SKIP_CHECK=1; G=$GITHUB_WORKSPACE; LIVE=$G/rootfs-overlay/usr/local/lib/hackmate-live; cd /work
           sudo docker run --rm -v /work:/work hml-qemu-b85 cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
           mon() { echo "$1" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; }
+          tasti() { # tasti TENTATIVO: la password sulla tastiera finta, americana; dal secondo prima si sveglia o si pulisce il campo
+            case $1 in 2) mon 'sendkey ret'; sleep 3 ;; 3) mon 'sendkey esc'; sleep 3; mon 'sendkey ret'; sleep 3 ;; 4) mon 'sendkey tab'; sleep 1 ;; esac
+            [ "$1" = 1 ] || { mon 'sendkey meta_l-a'; sleep 1; mon 'sendkey backspace'; sleep 1; }
+            python3 -I "$G/$B/tasti.py" < parola | while read -r k; do mon "sendkey $k"; sleep 0.4; done; sleep 1; mon 'sendkey ret'; }
           avvia() { # avvia NOME MINUTI PROCESSORI: un avvio, che si spegne da solo
             local n=$1 t0 g igd=() dischi=() smp=4,sockets=1,cores=2,threads=2; t0=$(date +%s); touch "serial-$n.log"; echo "== avvio $n (al massimo $2 minuti)"
             if [ "$PARTE" = metal ]; then smp=1; igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,romfile=/work/hml-gop.rom"); else igd=(-device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080); fi
-            [ "$PARTE" != usb ] || for x in FAT EXFAT HFS NTFS; do dischi+=(-drive "file=usb/HML$x.raw,format=raw,if=none,id=u$x"); done
+            local porte=; case $PARTE in usb) porte="FAT:1 EXFAT:2 HFS:5 NTFS:6" ;; sporche) porte="MBR:2 FATSP:5 EXSP:6"; dischi+=(-drive file=usb/HMLBOOT.raw,format=raw,if=none,id=uBOOT -device usb-storage,bus=xhci.0,port=1,drive=uBOOT,removable=on) ;; esac
+            for x in $porte; do x=${x%:*}; dischi+=(-drive "file=usb/HML$x.raw,format=raw,if=none,id=u$x"); done
             ( fine=0; date +%s > "vista-$n"; while sleep 5; do
-                [ "$PARTE" != usb ] || for v in FAT:1 EXFAT:2 HFS:5 NTFS:6; do x=${v%:*}
+                [[ $PARTE != accesso-* ]] || for x in 1 2 3 4; do
+                  if [ ! -e "scritta-$x" ] && sudo grep -aq "HMLBN PRONTO ACCESSO$x" "serial-$n.log"; then touch "scritta-$x"; tasti $x; echo "$(( $(date +%s) - t0 )) s: password scritta, tentativo $x"; fi; done
+                for v in $porte; do x=${v%:*}
                   if [ ! -e "messa-$x" ] && sudo grep -aq "HMLBN PRONTO HML$x" "serial-$n.log"; then touch "messa-$x"; sleep 2; mon "device_add usb-storage,bus=xhci.0,port=${v#*:},drive=u$x,id=s$x,removable=on"; echo "$(( $(date +%s) - t0 )) s: infilata HML$x"; fi; done
                 if sudo grep -aqE 'HMLBN CHIUSO|^panic\(cpu' "serial-$n.log"; then fine=$((fine + 1)); [ $fine -lt 18 ] || { mon quit; break; }; fi
               done ) & g=$!
@@ -212,6 +232,15 @@ jobs:
             for x in FAT EXFAT HFS; do for c in vista lettura scrittura; do grep -aqE "HMLBN ESITO HML$x $c (SI|\(nessun)" serial-usb.log || { echo "::error::HML$x: $c"; male=1; }; done; done
             grep -aq 'HMLBN ESITO HMLNTFS non blocca niente SI' serial-usb.log || { echo "::error::NTFS"; male=1; }
             sudo bash "$G/$B/chiavette.sh" guarda /work/usb /work/serial-usb.log | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ] && [ -z "${male:-}" ] ;;
+          sporche)
+            avvia sporche 45 4; sudo GRUPPO=sporche bash "$G/$B/chiavette.sh" guarda /work/usb | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ] || male=1
+            for x in BOOT MBR FATSP EXSP; do grep -aq "HMLBN ESITO HML$x aperta da sola SI" serial-sporche.log && continue
+              case $x in BOOT|MBR) echo "::error::HML$x, pulita, non si apre da sola"; male=1 ;; *) echo "::warning::HML$x, non espulsa, non si apre da sola" ;; esac; done
+            [ -z "${male:-}" ] ;;
+          accesso-*)
+            avvia accesso 45 4
+            for c in 'nessun portachiavi prima di entrare' 'nessun accesso automatico' 'password giusta accettata' 'password sbagliata rifiutata' 'entrato con la password scritta sulla tastiera' \
+              'portachiavi nato al primo accesso' 'portachiavi aperto dalla stessa password' 'sudo chiede la password'; do grep -aq "HMLBN ESITO $c SI" serial-accesso.log || { echo "::error::$c"; male=1; }; done; [ -z "${male:-}" ] ;;
           f9) scheda tutti; hana uno; scheda 1; avvia uno 40 1; hana tutti; scheda tutti; avvia tutti 40 4 ;;
           vecchio)
             avvia prima 40 4; [ -s boot-prima.txt ] && echo "ESITO registro del caricatore letto SI ($(wc -l < boot-prima.txt) righe)" | tee -a prova.txt

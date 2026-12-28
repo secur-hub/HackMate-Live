@@ -32,11 +32,11 @@ on:
         type: boolean
         default: false
       base_nuova:
-        description: "Al posto del PC B85, parti della prova di una base nuova: usb f9 vecchio metal, oppure secca (solo gli attrezzi)"
+        description: "Al posto del PC B85, parti della prova di una base nuova: usb sporche accesso-base accesso-scelta f9 vecchio metal, oppure secca (solo gli attrezzi)"
         type: string
         default: ""
       copia_nuova:
-        description: "Con base_nuova (usb, f9): run di anathema-prova con la copia cifrata"
+        description: "Con base_nuova (usb, sporche, accesso-*, f9): run di anathema-prova con la copia cifrata"
         type: string
         default: "52402174656"
       tentativo:

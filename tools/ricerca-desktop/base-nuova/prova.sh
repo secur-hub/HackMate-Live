@@ -1,7 +1,8 @@
 #!/bin/sh
 # HackMate: servizio di launchd messo solo nel disco delle prove con una base nuova di Anathema (prova-base-nuova.yml).
 # Il file «modo» accanto dice che cosa fare: breve (scrivania, TextEdit, Safari, processori), usb (chiavette finte), metal
-# (come breve, più la grafica Intel). Tutto sulla console (seriale), righe HMLBN. Niente numeri di serie, UUID o indirizzi.
+# (come breve, più la grafica Intel), sporche (una chiavetta già inserita, altre pulite e «non espulse»), accesso (niente accesso
+# automatico: la password la scrive l'host sulla tastiera finta). Tutto sulla console (seriale), righe HMLBN. Niente numeri di serie, UUID o indirizzi.
 riapri() { exec >/dev/console 2>&1; }
 riapri
 p() { while IFS= read -r l || [ -n "$l" ]; do printf 'HMLBN %s %.230s\n' "$1" "$l"; done; }
@@ -14,6 +15,7 @@ vivo() { /bin/ps -axo comm 2>/dev/null | grep -q "/$1\$"; }
 impronta() { /usr/bin/shasum -a 256 "$1" 2>&1 | cut -c1-64; }
 Q=/usr/local/hml-b85; MODO=$(cat $Q/modo)
 echo "HMLBN inizio $MODO a $(dall) s"
+[ "$MODO" != accesso ] || . $Q/accesso.sh
 i=0; while [ $i -lt 180 ] && ! vivo Finder; do sleep 10; i=$((i + 1)); riapri; done
 if vivo Finder; then echo "HMLBN ESITO scrivania SI a $(dall) s"; else echo "HMLBN ESITO scrivania NO dopo $(dall) s"; fi
 sleep 40; riapri
@@ -73,6 +75,8 @@ PAGINA
   touch $f/basta; kill $s 2>/dev/null; }
 
 case $MODO in
+sporche) . $Q/sporche.sh ;;
+accesso) dopo_accesso ;;
 breve) finestre; webkit ;;
 usb)
   for n in HMLFAT HMLEXFAT HMLHFS; do riapri; chiavetta $n; done

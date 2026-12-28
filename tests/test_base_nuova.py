@@ -32,10 +32,64 @@ class Workflow(unittest.TestCase):
                      "ESITO $x SI", "ESITO WebKit pagina SI", "ESITO WebKit $x SI"):
             self.assertIn(line, self.guest)
         self.assertIn("for x in WebContent GPU", self.guest)
+        entra, sporche = ((QUI / f).read_text(encoding="utf-8") for f in ("accesso.sh", "sporche.sh"))
+        self.assertIn("HMLBN PRONTO ACCESSO$t", entra)
+        wanted = re.search(r"for c in ('nessun portachiavi.*?); do", self.prova, re.S)[1]
+        for what in re.findall("'([^']+)'", wanted):
+            self.assertIn(f"HMLBN ESITO {what} SI", entra)
+        self.assertIn("HMLBN ESITO $1 aperta da sola SI", sporche)
+        self.assertIn("HMLBN PRONTO $n", sporche)
+
+    def test_the_two_passwords_are_accepted_by_the_guide_and_can_be_typed(self):
+        chosen = re.search(r"QUALE=scelta PW='([^']+)'", self.prova)[1]
+        for password, kind in ((hana.LOGIN_BASE, "base"), (chosen, "scelta")):
+            self.assertEqual((hana.login_error(password), hana.login_moving_keys(password)), ("", ""))
+            out = subprocess.run([sys.executable, "-I", str(QUI / "tasti.py")], input=password, capture_output=True, text=True)
+            self.assertEqual(len(out.stdout.split()), len(password), out.stderr)
+        self.assertEqual(out.stdout.split()[-3:], ["dot", "shift-4", "shift-5"])
 
     def test_started_from_the_workflow_on_main(self):
         caller = (REPO / ".github/workflows/prova-desktop-a34.yml").read_text(encoding="utf-8")
         self.assertIn("uses: ./.github/workflows/prova-base-nuova.yml", caller)
+
+
+class Sporca(unittest.TestCase):
+    """The mark of a stick that was not ejected, on made-up boot sectors."""
+
+    def fai(self, img, *args):
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", str(QUI / "sporca.py"), *args, str(img)], capture_output=True,
+                             text=True, encoding="utf-8")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout.strip()
+
+    def test_fat32(self):
+        with tempfile.TemporaryDirectory() as d:
+            img, b = Path(d) / "fat", bytearray(512 * 64)
+            for s in (0, 6):
+                b[512 * s + 11:512 * s + 13] = (512).to_bytes(2, "little")
+                b[512 * s + 14:512 * s + 16] = (32).to_bytes(2, "little")
+                b[512 * s + 16], b[512 * s + 36], b[512 * s + 50] = 2, 8, 6
+                b[512 * s + 0x52:512 * s + 0x5A] = b"FAT32   "
+            for s in (32, 40):
+                b[512 * s:512 * s + 8] = bytes.fromhex("f8ffff0fffffff0f")
+            img.write_bytes(b)
+            self.assertNotIn("da controllare", self.fai(img, "guarda"))
+            self.assertEqual(self.fai(img, "segna").count("da controllare"), 2)
+            now = img.read_bytes()
+            self.assertEqual([i for i in range(len(b)) if b[i] != now[i]],
+                             [0x41, 512 * 6 + 0x41, 512 * 32 + 7, 512 * 40 + 7], "nothing but the mark")
+            self.assertEqual(now[512 * 32 + 4:512 * 32 + 8].hex(), "ffffff07")
+
+    def test_exfat(self):
+        with tempfile.TemporaryDirectory() as d:
+            img, b = Path(d) / "ex", bytearray(512 * 32)
+            for s in (0, 12):
+                b[512 * s + 3:512 * s + 11], b[512 * s + 108] = b"EXFAT   ", 9
+            img.write_bytes(b)
+            self.assertEqual(self.fai(img, "guarda"), "exFAT pulita")
+            self.assertEqual(self.fai(img, "segna"), "exFAT da controllare")
+            now = img.read_bytes()
+            self.assertEqual([i for i in range(len(b)) if b[i] != now[i]], [0x6A, 512 * 12 + 0x6A])
 
 
 class Caduti(unittest.TestCase):
