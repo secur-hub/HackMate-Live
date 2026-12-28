@@ -18,38 +18,22 @@ concurrency:
 env:
   ARRACK_REV: cdfc9b1
   CORRETTI_DA: "52180759041"
+  INSIEME: "-DV_SEGNALI -DV_PAUSA=4000 -DV_ATTESA=20000 -DV_UNO -DV_ABB"
 
 jobs:
-  # Primo passo: dove va il tempo. Con PASSO diverso da «profilo» si costruiscono e si misurano i motori.
-  scelta:
-    runs-on: ubuntu-24.04
-    outputs: { passo: "${{ steps.p.outputs.passo }}" }
-    steps:
-      - uses: actions/checkout@v4
-      - id: p
-        run: echo "passo=$(cat tools/arrack-velocita/passo.txt)" >> "$GITHUB_OUTPUT"
-
   profilo:
-    needs: scelta
-    if: needs.scelta.outputs.passo == 'profilo'
     runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: arrack-wine-corretto, path: motori/arrack, run-id: "${{ env.CORRETTI_DA }}", github-token: "${{ github.token }}" }
-      - name: Base del filo, chi la cambia e quanto costa
-        run: clang -O2 -arch x86_64 -mfsgsbase -o base-filo tools/arrack-velocita/base-filo.c && ./base-filo
       - name: Motore e cartella Windows pronta
         run: PRONTI=arrack bash tools/arrack-velocita/prepara.sh motori
-      - name: Dove va il tempo
-        run: cd arrack && bash ../tools/arrack-velocita/profilo.sh "$PWD/banco/arrack" "$PWD/pronto-arrack" "$PWD/misure.exe" "$PWD/profilo"
       - name: Avvio
         run: cd arrack && bash ../tools/arrack-velocita/avvio.sh "$PWD/banco/arrack" "$PWD/pronto-arrack" "$PWD/avvio"
 
   controllo:
-    needs: scelta
-    if: needs.scelta.outputs.passo != 'profilo'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -82,13 +66,7 @@ jobs:
       - name: Un motore per ogni modifica
         run: |
           bash tools/arrack-velocita/wine-varianti.sh arrack uscita \
-            segnali="-O2 -DV_SEGNALI -DV_PAUSA=4000" \
-            attesa="-O2 -DV_SEGNALI -DV_PAUSA=4000 -DV_ATTESA=20000" \
-            uno="-O2 -DV_SEGNALI -DV_PAUSA=4000 -DV_UNO -DV_ABB" \
-            alert="-O2 -DV_ALERT=20000" \
-            server="-O2 -DV_GIRO=30000" \
-            qos="-O2 -DV_QOS" \
-            o3="-O3" o3h="-O3 h" lto="-O2 -flto"
+            insieme="-O2 $INSIEME" corsia="-O2 $INSIEME -DV_CORSIA" sleep="-O2 -DV_SLEEP" nostro="-O3 h $INSIEME -DV_CORSIA -DV_SLEEP"
       - uses: actions/upload-artifact@v4
         with: { name: motori, path: uscita, retention-days: 7 }
 
@@ -106,12 +84,44 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: arrack-wine-corretto, path: motori/arrack, run-id: "${{ env.CORRETTI_DA }}", github-token: "${{ github.token }}" }
       - name: Motori e cartella Windows pronta
-        run: bash tools/arrack-velocita/prepara.sh motori
+        run: PRONTI=arrack bash tools/arrack-velocita/prepara.sh motori
       - name: Misure
         run: |
-          cd arrack; mkdir -p dati; m=(); for d in originale arrack segnali attesa uno alert server qos o3 o3h lto; do [ -d banco/$d ] && m+=("$d=$PWD/banco/$d"); done
-          python3 ../tools/arrack-velocita/banco.py misura "$PWD/dati" "${m[@]}" --exe "$PWD/misure.exe" --prefisso "$PWD/pronto-arrack" --giri 7 > computer-${{ matrix.computer }}.json
+          cd arrack; mkdir -p dati; m=(); for d in originale arrack insieme corsia sleep nostro; do [ -d banco/$d ] && m+=("$d=$PWD/banco/$d"); done
+          python3 ../tools/arrack-velocita/banco.py misura "$PWD/dati" "${m[@]}" --exe "$PWD/misure.exe" --prefisso "$PWD/pronto-arrack" --giri 9 > computer-${{ matrix.computer }}.json
           python3 ../tools/arrack-velocita/banco.py tabella computer-${{ matrix.computer }}.json --tutte
+          bash ../tools/arrack-velocita/nuovo.sh 4 originale="$PWD/banco/originale" arrack="$PWD/banco/arrack" nostro="$PWD/banco/nostro"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "misure-${{ matrix.computer }}", path: "arrack/computer-*.json\narrack/profilo.txt\narrack/profilo/*.txt", retention-days: 30, if-no-files-found: ignore }
+
+  # Le stesse prove di prova-arrack.yml: il nostro motore non ne deve perdere nessuna.
+  prove:
+    needs: motori
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sorgente di Arrack, motore originale e ponte con Steam (solo per le prove, non si carica)
+        run: |
+          for i in 1 2 3 4; do git clone -q https://github.com/idiazraz/arrack && break; sleep 5; done; git -C arrack checkout -q "$ARRACK_REV"
+          cd arrack && make > make.log 2>&1 && bin/build-engine
+          bin/setup-bridge-deps && JOBS=$(sysctl -n hw.ncpu) bin/build-bridge || { tail -30 deps/*.log build/bridge-*.log; exit 1; }
+      - uses: actions/download-artifact@v4
+        with: { name: motori, path: motori }
+      - uses: actions/download-artifact@v4
+        with: { name: arrack-dxmt-corretto, path: arrack/build/patched, run-id: "${{ env.CORRETTI_DA }}", github-token: "${{ github.token }}" }
+      - name: Programmi di prova e motore nostro
+        run: |
+          cd arrack; make winsteam build/sync.exe build/bridge64.exe build/bridge32.exe build/fakesteam/steamclient.dylib build/setup.exe build/game64.exe build/game32.exe
+          M=engine/mingw/bin/x86_64-w64-mingw32-clang
+          $M -O2 -o build/displays.exe tests/displays.c -luser32 -lgdi32 -lwin32u || $M -O2 -o build/displays.exe tests/displays.c -luser32 -lgdi32
+          cp -R ../motori/nostro/. build/patched/; chmod +x build/patched/bin/wineserver; bin/build-engine
+          for f in $(cd build/patched && find . -type f); do cmp "build/patched/$f" "engine/run/$f"; done
+      - name: Prove con il nostro motore
+        run: |
+          bash tools/arrack/prove.sh arrack nostro
+          awk '!/RIUSCITA/{n++} END {exit n>0}' arrack/registri/nostro/riepilogo.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-prove, path: arrack/registri, retention-days: 30, if-no-files-found: ignore }

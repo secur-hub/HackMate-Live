@@ -1,8 +1,8 @@
 diff --git a/dlls/ntdll/unix/darwin_msync.c b/dlls/ntdll/unix/darwin_msync.c
-index 11759ee..9b5f2fe 100644
+index 11759ee..855f75a 100644
 --- a/dlls/ntdll/unix/darwin_msync.c
 +++ b/dlls/ntdll/unix/darwin_msync.c
-@@ -2,4 +2,41 @@
+@@ -2,4 +2,65 @@
  #pragma makedep unix
  #endif
  
@@ -30,6 +30,30 @@ index 11759ee..9b5f2fe 100644
 +    }
 +}
 +
++#ifdef V_CORSIA
++#define DMSYNC_FAST
++static inline void dmsync_sig_enter_data( struct dmsync_sig_guard *guard, struct thread_data *data )
++{
++    guard->data = data;
++    data->msync_locks++;
++    __asm__ __volatile__( "" ::: "memory" );
++}
++
++/* give the thread base register back to macOS, unless a signal handler has already done it */
++static inline void dmsync_use_kernel( const struct dmsync_sig_guard *guard )
++{
++    struct teb_data *teb_data = (struct teb_data *)&guard->data->teb->GdiTebBatch;
++    void *frame;
++    long ret = 0x3000003;  /* _thread_set_tsd_base */
++
++    __asm__ __volatile__( "movq %%gs:0x378,%0" : "=r" (frame) );
++    if (frame != teb_data->syscall_frame) return;
++    __asm__ __volatile__( "syscall" : "+a" (ret)
++                          : "D" (*(void **)((char *)guard->data->teb + 0x320)), "S" (0L)
++                          : "rcx", "r11", "rdx", "cc", "memory" );
++}
++#endif
++
 +static inline void dmsync_sig_leave( const struct dmsync_sig_guard *guard )
 +{
 +    struct thread_data *data = guard->data;
@@ -45,10 +69,18 @@ index 11759ee..9b5f2fe 100644
 +
  #include "../../../server/darwin_msync.c"
 diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
-index 87b644c..be8707a 100644
+index 87b644c..e17cfae 100644
 --- a/dlls/ntdll/unix/signal_x86_64.c
 +++ b/dlls/ntdll/unix/signal_x86_64.c
-@@ -2553,6 +2553,13 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+@@ -477,6 +477,7 @@ struct amd64_thread_data
+     DWORD                 fs;            /* 0338 WOW TEB selector */
+     DWORD                 mxcsr;         /* 033c Unix-side mxcsr register */
+     char                  syscall_dispatch; /* 0340 */
++    struct thread_data   *thread_data;   /* 0348 for the syscalls that don't switch %gs */
+ };
+ 
+ C_ASSERT( sizeof(struct amd64_thread_data) <= sizeof(((struct teb_data *)0)->cpu_data) );
+@@ -2553,6 +2554,13 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
      ucontext_t *sigcontext = _sigcontext;
      struct thread_data *data = init_handler( sigcontext );
  
@@ -62,11 +94,262 @@ index 87b644c..be8707a 100644
      if (!data->teb)
      {
          server_select( NULL, 0, SELECT_INTERRUPTIBLE, 0, NULL, NULL );
+@@ -2902,6 +2910,7 @@ void init_syscall_frame( LPTHREAD_START_ROUTINE entry, void *arg, TEB *teb )
+     sysarch( X86_64_SET_GSBASE, &teb );
+ #elif defined (__APPLE__)
+     thread_data->pthread_teb = mac_thread_gsbase();
++    thread_data->thread_data = data;
+ #else
+ # error Please define setting %gs for your architecture
+ #endif
+@@ -3136,6 +3145,42 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    "leaq -0x98(%rbp),%rcx\n"
+                    "2:\n\t"
+ #elif defined __APPLE__
++# ifdef V_CORSIA
++                   /* Changing %gs takes a macOS system call, both ways. Some system calls can do without:
++                    * their quick version answers here, or says STATUS_NOT_IMPLEMENTED and changes nothing. */
++                   "movl 0xb0(%rcx),%eax\n\t"      /* frame->syscall_id */
++                   "testl $0xfffff000,%eax\n\t"
++                   "jnz 7f\n\t"
++                   "leaq " __ASM_NAME("fast_syscalls") "(%rip),%rsi\n\t"
++                   "movq (%rsi,%rax,8),%rax\n\t"
++                   "testq %rax,%rax\n\t"
++                   "jz 7f\n\t"
++                   "testl $1,0x380(%r13)\n\t"      /* thread_data->syscall_trace */
++                   "jnz 7f\n\t"
++                   "pushq %r8\n\t"
++                   "pushq %r9\n\t"
++                   "pushq %r10\n\t"
++                   "pushq %r10\n\t"
++                   "movq %r10,%rdi\n\t"            /* 1st argument */
++                   "movq 0x18(%rcx),%rsi\n\t"      /* 2nd argument */
++                   "movq %r8,%rdx\n\t"             /* 3rd argument */
++                   "movq %r9,%rcx\n\t"             /* 4th argument */
++                   "movq 0x348(%r13),%r8\n\t"      /* amd64_thread_data()->thread_data */
++                   "movq %r15,%r9\n\t"             /* other arguments */
++                   "callq *%rax\n\t"
++                   "popq %r10\n\t"
++                   "popq %r10\n\t"
++                   "popq %r9\n\t"
++                   "popq %r8\n\t"
++                   "leaq -0x98(%rbp),%rcx\n\t"
++                   "cmpl $0xc0000002,%eax\n\t"     /* STATUS_NOT_IMPLEMENTED */
++                   "je 7f\n\t"
++                   "leaq 0x70(%rcx),%rsp\n\t"      /* %rsp > frame means no longer inside syscall */
++                   "cmpq %gs:0x378,%rcx\n\t"       /* a signal handler may have changed %gs meanwhile */
++                   "je " __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_gs_done") "\n\t"
++                   "jmp " __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return") "\n"
++                   "7:\n\t"
++# endif
+                    "movq 0x320(%r13),%rdi\n\t"     /* amd64_thread_data()->pthread_teb */
+                    "xorl %esi,%esi\n\t"
+                    "movl $0x3000003,%eax\n\t"      /* _thread_set_tsd_base */
+@@ -3202,6 +3247,9 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    "syscall\n\t"
+                    "movq %rdx,%rcx\n\t"
+                    "movq %r8,%rax\n\t"
++# ifdef V_CORSIA
++                   __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_gs_done") ":\n\t"
++# endif
+ #endif
+                    "movl 0xb4(%rcx),%edx\n\t"      /* frame->restore_flags */
+                    "testl $0x48,%edx\n\t"          /* CONTEXT_FLOATING_POINT | CONTEXT_XSTATE */
 diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
-index c5c0af0..e97e076 100644
+index c5c0af0..7dc9a04 100644
 --- a/dlls/ntdll/unix/sync.c
 +++ b/dlls/ntdll/unix/sync.c
-@@ -3860,6 +3860,27 @@ NTSTATUS WINAPI NtWaitForAlertByThreadId( const void *address, const LARGE_INTEG
+@@ -453,6 +453,10 @@ static NTSTATUS linux_wait_objs( int device, DWORD count, const int *objs, WAIT_
+ #elif defined(__APPLE__)
+ 
+ #include "wine/darwin_msync.h"
++#ifdef V_SLEEP
++#include <os/clock.h>
++#include <os/os_sync_wait_on_address.h>
++#endif
+ 
+ static pthread_mutex_t darwin_msync_init_lock = PTHREAD_MUTEX_INITIALIZER;
+ static darwin_msync_t *darwin_msync_client = NULL;
+@@ -1102,6 +1106,142 @@ static NTSTATUS inproc_query_mutex( HANDLE handle, MUTANT_BASIC_INFORMATION *inf
+     return ret;
+ }
+ 
++#if defined(V_CORSIA) && defined(__APPLE__) && defined(__x86_64__)
++
++/* Quick versions of the most frequent system calls, for when they don't need macOS at all.
++ * They run with the thread base register of Windows: nothing here can use thread-local storage, errno,
++ * locks or TRACE. STATUS_NOT_IMPLEMENTED means that nothing was done and the normal version has to do it. */
++
++#define DMSYNC_BUSY 100
++extern int darwin_msync_fast_event( darwin_msync_t *ctx, struct thread_data *data, uint32_t slot, uint32_t set, int32_t *prev );
++extern int darwin_msync_fast_release_semaphore( darwin_msync_t *ctx, struct thread_data *data, uint32_t slot, uint32_t count, uint32_t *prev );
++extern int darwin_msync_fast_release_mutex( darwin_msync_t *ctx, struct thread_data *data, uint32_t slot, uint32_t tid, int32_t *prev );
++extern int darwin_msync_fast_take( darwin_msync_t *ctx, struct thread_data *data, uint32_t slot, uint32_t tid );
++
++static mach_timebase_info_data_t fast_timebase;
++
++void init_fast_counter(void)
++{
++    mach_timebase_info( &fast_timebase );
++    mach_continuous_time();
++}
++
++NTSTATUS fast_NtQueryPerformanceCounter( LARGE_INTEGER *counter, LARGE_INTEGER *frequency )
++{
++    if (!fast_timebase.denom) return STATUS_NOT_IMPLEMENTED;
++    counter->QuadPart = mach_continuous_time() * fast_timebase.numer / fast_timebase.denom / 100;
++    if (frequency) frequency->QuadPart = TICKSPERSEC;
++    return STATUS_SUCCESS;
++}
++
++static struct inproc_sync *get_fast_sync( HANDLE handle, int type, ACCESS_MASK access )
++{
++    struct inproc_sync *sync;
++
++    if (!darwin_msync_client || is_pseudo_handle( handle )) return NULL;
++    if (!(sync = get_cached_inproc_sync( handle ))) return NULL;
++    if ((type == INPROC_SYNC_UNKNOWN || sync->type == type) && (sync->access & access) == access) return sync;
++    release_inproc_sync( sync );
++    return NULL;
++}
++
++static NTSTATUS fast_event( HANDLE handle, LONG *prev_state, struct thread_data *data, uint32_t set )
++{
++    struct inproc_sync *sync = get_fast_sync( handle, INPROC_SYNC_EVENT, EVENT_MODIFY_STATE );
++    int32_t prev;
++    int rc;
++
++    if (!sync) return STATUS_NOT_IMPLEMENTED;
++    rc = darwin_msync_fast_event( darwin_msync_client, data, sync->fd, set, &prev );
++    release_inproc_sync( sync );
++    if (rc != DMSYNC_OK) return STATUS_NOT_IMPLEMENTED;
++    if (prev_state) *prev_state = prev;
++    return STATUS_SUCCESS;
++}
++
++NTSTATUS fast_NtSetEvent( HANDLE handle, LONG *prev_state, void *arg3, void *arg4, struct thread_data *data )
++{
++    return fast_event( handle, prev_state, data, 1 );
++}
++
++NTSTATUS fast_NtResetEvent( HANDLE handle, LONG *prev_state, void *arg3, void *arg4, struct thread_data *data )
++{
++    return fast_event( handle, prev_state, data, 0 );
++}
++
++NTSTATUS fast_NtReleaseSemaphore( HANDLE handle, LONG count, ULONG *previous, void *arg4, struct thread_data *data )
++{
++    struct inproc_sync *sync;
++    uint32_t prev;
++    int rc;
++
++    if (count <= 0 || !(sync = get_fast_sync( handle, INPROC_SYNC_SEMAPHORE, SEMAPHORE_MODIFY_STATE )))
++        return STATUS_NOT_IMPLEMENTED;
++    rc = darwin_msync_fast_release_semaphore( darwin_msync_client, data, sync->fd, count, &prev );
++    release_inproc_sync( sync );
++    if (rc != DMSYNC_OK) return STATUS_NOT_IMPLEMENTED;
++    if (previous) *previous = prev;
++    return STATUS_SUCCESS;
++}
++
++NTSTATUS fast_NtReleaseMutant( HANDLE handle, LONG *prev_count, void *arg3, void *arg4, struct thread_data *data )
++{
++    struct inproc_sync *sync = get_fast_sync( handle, INPROC_SYNC_MUTEX, 0 );
++    int32_t prev;
++    int rc;
++
++    if (!sync) return STATUS_NOT_IMPLEMENTED;
++    rc = darwin_msync_fast_release_mutex( darwin_msync_client, data, sync->fd, data->tid, &prev );
++    release_inproc_sync( sync );
++    if (rc != DMSYNC_OK) return STATUS_NOT_IMPLEMENTED;
++    if (prev_count) *prev_count = prev;
++    return STATUS_SUCCESS;
++}
++
++static BOOL is_poll( const LARGE_INTEGER *timeout )
++{
++    return timeout && !timeout->QuadPart;
++}
++
++NTSTATUS fast_NtWaitForSingleObject( HANDLE handle, BOOLEAN alertable, const LARGE_INTEGER *timeout, void *arg4,
++                                     struct thread_data *data )
++{
++    BOOL poll = is_poll( timeout );
++    struct inproc_sync *sync;
++    int rc;
++
++    if (alertable || !(sync = get_fast_sync( handle, INPROC_SYNC_UNKNOWN, SYNCHRONIZE ))) return STATUS_NOT_IMPLEMENTED;
++    rc = darwin_msync_fast_take( darwin_msync_client, data, sync->fd, data->tid );
++    release_inproc_sync( sync );
++    if (rc == DMSYNC_OK) return STATUS_WAIT_0;
++    if (rc == DMSYNC_ABANDONED) return STATUS_ABANDONED;
++    return rc == DMSYNC_TIMEOUT && poll ? STATUS_TIMEOUT : STATUS_NOT_IMPLEMENTED;
++}
++
++NTSTATUS fast_NtWaitForMultipleObjects( DWORD count, const HANDLE *handles, WAIT_TYPE type, BOOLEAN alertable,
++                                        struct thread_data *data, void **args )
++{
++    const LARGE_INTEGER *timeout = args[0];
++    struct inproc_sync *syncs[8];
++    BOOL poll = is_poll( timeout );
++    int rc = DMSYNC_TIMEOUT;
++    DWORD i, n;
++
++    if (type != WaitAny || alertable || !count || count > ARRAY_SIZE(syncs)) return STATUS_NOT_IMPLEMENTED;
++    /* every handle has to be good before one of the objects is taken */
++    for (n = 0; n < count; n++)
++        if (!(syncs[n] = get_fast_sync( handles[n], INPROC_SYNC_UNKNOWN, SYNCHRONIZE ))) break;
++    if (n < count) rc = DMSYNC_BUSY;
++    for (i = 0; i < n && rc == DMSYNC_TIMEOUT; i++)
++        rc = darwin_msync_fast_take( darwin_msync_client, data, syncs[i]->fd, data->tid );
++    while (n) release_inproc_sync( syncs[--n] );
++    if (rc == DMSYNC_OK) return STATUS_WAIT_0 + i - 1;
++    if (rc == DMSYNC_ABANDONED) return STATUS_ABANDONED + i - 1;
++    return rc == DMSYNC_TIMEOUT && poll ? STATUS_TIMEOUT : STATUS_NOT_IMPLEMENTED;
++}
++
++#endif
++
+ static int get_inproc_alert_fd(void)
+ {
+     struct thread_data *data = get_thread_data();
+@@ -2667,6 +2807,25 @@ NTSTATUS WINAPI NtYieldExecution(void)
+ }
+ 
+ 
++#if defined(V_SLEEP) && defined(__APPLE__)
++/* macOS groups the wake-ups of nanosleep(), making Sleep(1) last several milliseconds. */
++static BOOL sleep_precise( timeout_t ticks )
++{
++    static mach_timebase_info_data_t timebase;
++    uint32_t word = 0;
++    uint64_t now, end;
++
++    if (ticks > TICKSPERSEC / 20) return FALSE;  /* only the short ones need precision */
++    if (!timebase.denom) mach_timebase_info( &timebase );
++    end = mach_absolute_time() * timebase.numer / timebase.denom + ticks * 100;
++    while ((now = mach_absolute_time() * timebase.numer / timebase.denom) < end)
++        if (os_sync_wait_on_address_with_timeout( &word, 0, sizeof(word), OS_SYNC_WAIT_ON_ADDRESS_NONE,
++                                                  OS_CLOCK_MACH_ABSOLUTE_TIME, end - now ) == -1 &&
++            errno != ETIMEDOUT && errno != EINTR) return FALSE;
++    return TRUE;
++}
++#endif
++
+ /******************************************************************
+  *		NtDelayExecution (NTDLL.@)
+  */
+@@ -2697,6 +2856,9 @@ NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeou
+         struct timespec ts, rem;
+         timeout_t diff = -timeout->QuadPart;
+ 
++#if defined(V_SLEEP) && defined(__APPLE__)
++        if (sleep_precise( diff )) return STATUS_SUCCESS;
++#endif
+         ts.tv_sec  = diff / TICKSPERSEC;
+         ts.tv_nsec = (diff % TICKSPERSEC) * 100;
+         while (nanosleep( &ts, &rem ) == -1 && errno == EINTR)
+@@ -3860,6 +4022,27 @@ NTSTATUS WINAPI NtWaitForAlertByThreadId( const void *address, const LARGE_INTEG
                  end = get_absolute_timeout( timeout );
          }
  
@@ -94,8 +377,44 @@ index c5c0af0..e97e076 100644
          while (!InterlockedExchange( futex, 0 ))
          {
              if (timeout)
+diff --git a/dlls/ntdll/unix/syscall.c b/dlls/ntdll/unix/syscall.c
+index dea2cbb..76cbb28 100644
+--- a/dlls/ntdll/unix/syscall.c
++++ b/dlls/ntdll/unix/syscall.c
+@@ -236,6 +236,31 @@ static void * const syscalls[] =
+ #undef SYSCALL_ENTRY
+ };
+ 
++#if defined(V_CORSIA) && defined(__APPLE__) && defined(__x86_64__)
++/* see __wine_syscall_dispatcher */
++void *fast_syscalls[0x1000];
++
++static void __attribute__((constructor)) init_fast_syscalls(void)
++{
++    static const struct { void *func, *fast; } list[] =
++    {
++        { NtQueryPerformanceCounter, fast_NtQueryPerformanceCounter },
++        { NtReleaseMutant, fast_NtReleaseMutant },
++        { NtReleaseSemaphore, fast_NtReleaseSemaphore },
++        { NtResetEvent, fast_NtResetEvent },
++        { NtSetEvent, fast_NtSetEvent },
++        { NtWaitForMultipleObjects, fast_NtWaitForMultipleObjects },
++        { NtWaitForSingleObject, fast_NtWaitForSingleObject },
++    };
++    unsigned int i, j;
++
++    init_fast_counter();
++    for (i = 0; i < ARRAY_SIZE(syscalls); i++)
++        for (j = 0; j < ARRAY_SIZE(list); j++)
++            if (syscalls[i] == list[j].func) fast_syscalls[i] = list[j].fast;
++}
++#endif
++
+ static BYTE syscall_args[ARRAY_SIZE(syscalls)] =
+ {
+ #define SYSCALL_ENTRY(id,name,args) args,
 diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
-index 81b5471..9fc50a8 100644
+index 81b5471..dc70908 100644
 --- a/dlls/ntdll/unix/unix_private.h
 +++ b/dlls/ntdll/unix/unix_private.h
 @@ -126,6 +126,9 @@ struct thread_data
@@ -108,8 +427,28 @@ index 81b5471..9fc50a8 100644
      char         debug_info[0x800]; /* debug_info structure */
      char         signal_stack[];    /* signal stack */
      /* char kernel_stack[] */
+@@ -133,6 +136,19 @@ struct thread_data
+ 
+ extern pthread_key_t thread_data_key;
+ 
++#if defined(V_CORSIA) && defined(__APPLE__) && defined(__x86_64__)
++extern void init_fast_counter(void);
++extern NTSTATUS fast_NtQueryPerformanceCounter( LARGE_INTEGER *counter, LARGE_INTEGER *frequency );
++extern NTSTATUS fast_NtReleaseMutant( HANDLE handle, LONG *prev_count, void *arg3, void *arg4, struct thread_data *data );
++extern NTSTATUS fast_NtReleaseSemaphore( HANDLE handle, LONG count, ULONG *previous, void *arg4, struct thread_data *data );
++extern NTSTATUS fast_NtResetEvent( HANDLE handle, LONG *prev_state, void *arg3, void *arg4, struct thread_data *data );
++extern NTSTATUS fast_NtSetEvent( HANDLE handle, LONG *prev_state, void *arg3, void *arg4, struct thread_data *data );
++extern NTSTATUS fast_NtWaitForMultipleObjects( DWORD count, const HANDLE *handles, WAIT_TYPE type, BOOLEAN alertable,
++                                               struct thread_data *data, void **args );
++extern NTSTATUS fast_NtWaitForSingleObject( HANDLE handle, BOOLEAN alertable, const LARGE_INTEGER *timeout, void *arg4,
++                                            struct thread_data *data );
++#endif
++
+ static inline struct thread_data *get_thread_data(void)
+ {
+     return pthread_getspecific( thread_data_key );
 diff --git a/server/darwin_msync.c b/server/darwin_msync.c
-index e28729a..438f78d 100644
+index e28729a..215c9fc 100644
 --- a/server/darwin_msync.c
 +++ b/server/darwin_msync.c
 @@ -25,7 +25,11 @@
@@ -329,7 +668,17 @@ index e28729a..438f78d 100644
      shm->hdr.version     = DMSYNC_VERSION;
      shm->hdr.slot_cap    = DMSYNC_SLOT_CAP;
      shm->hdr.waiter_cap  = DMSYNC_WAITER_CAP;
-@@ -636,7 +737,7 @@ int darwin_msync_release_semaphore(darwin_msync_t *ctx, uint32_t slot, uint32_t
+@@ -479,6 +580,9 @@ darwin_msync_t *darwin_msync_attach_fd(int fd) {
+     }
+     ctx->shm      = shm;
+     ctx->map_size = sz;
++#ifdef DMSYNC_FAST
++    fast_pid = mlock_self_pid();
++#endif
+     return ctx;
+ }
+ 
+@@ -636,7 +740,7 @@ int darwin_msync_release_semaphore(darwin_msync_t *ctx, uint32_t slot, uint32_t
                  }
              }
          }
@@ -338,7 +687,7 @@ index e28729a..438f78d 100644
      }
      return rc;
  }
-@@ -666,6 +767,7 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
+@@ -666,6 +770,7 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
  
      uint32_t direct     = 0u;
      uint32_t manual     = 0u;
@@ -346,7 +695,7 @@ index e28729a..438f78d 100644
      int      has_mw     = 0;
      uint32_t target_seq = 0u;
      int rc = DMSYNC_OK;
-@@ -679,6 +781,7 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
+@@ -679,6 +784,7 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
          s->val = 1u;
          s->pulse_credits = 0u;
          manual     = s->flags & 1u;
@@ -354,7 +703,7 @@ index e28729a..438f78d 100644
          target_seq = atomic_fetch_add_explicit(&s->wake_seq, 1u, memory_order_release) + 1u;
          direct     = s->direct_waiters;
          has_mw     = (s->mw_head != 0u);
-@@ -695,7 +798,10 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
+@@ -695,7 +801,10 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
                                                    OS_SYNC_WAKE_BY_ADDRESS_SHARED);
              }
          }
@@ -366,7 +715,7 @@ index e28729a..438f78d 100644
      }
      return rc;
  }
-@@ -813,7 +919,7 @@ int darwin_msync_release_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t call
+@@ -813,7 +922,7 @@ int darwin_msync_release_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t call
              (void)os_sync_wake_by_address_any((void *)&s->wake_seq, sizeof(uint32_t),
                                                OS_SYNC_WAKE_BY_ADDRESS_SHARED);
          }
@@ -375,7 +724,7 @@ index e28729a..438f78d 100644
      }
      return rc;
  }
-@@ -845,6 +951,11 @@ int darwin_msync_query_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t caller
+@@ -845,6 +954,11 @@ int darwin_msync_query_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t caller
  int darwin_msync_abandon_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t dead_tid) {
      darwin_msync_slot_t *s = get_slot(ctx, slot);
      if (!s || dead_tid == 0u) return DMSYNC_INVALID;
@@ -387,7 +736,7 @@ index e28729a..438f78d 100644
  
      uint32_t direct      = 0u;
      int      has_mw      = 0;
-@@ -872,7 +983,7 @@ int darwin_msync_abandon_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t dead
+@@ -872,7 +986,7 @@ int darwin_msync_abandon_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t dead
              (void)os_sync_wake_by_address_any((void *)&s->wake_seq, sizeof(uint32_t),
                                                OS_SYNC_WAKE_BY_ADDRESS_SHARED);
          }
@@ -396,7 +745,7 @@ index e28729a..438f78d 100644
      }
      return rc;
  }
-@@ -963,6 +1074,37 @@ static int sleep_on_word(_Atomic uint32_t *word, uint32_t expected, uint64_t dea
+@@ -963,6 +1077,37 @@ static int sleep_on_word(_Atomic uint32_t *word, uint32_t expected, uint64_t dea
      return DMSYNC_ERR_IO;
  }
  
@@ -434,7 +783,7 @@ index e28729a..438f78d 100644
  /* Fast path: single object, non-alertable (the 99% hot path for DOOM Eternal's job semaphores!). */
  static int wait_single_fast(darwin_msync_t *ctx, uint32_t caller_tid, uint32_t slot,
                              uint64_t timeout_ns, uint32_t *out_index) {
-@@ -991,6 +1133,31 @@ static int wait_single_fast(darwin_msync_t *ctx, uint32_t caller_tid, uint32_t s
+@@ -991,6 +1136,31 @@ static int wait_single_fast(darwin_msync_t *ctx, uint32_t caller_tid, uint32_t s
          return DMSYNC_TIMEOUT;
      }
  
@@ -466,7 +815,7 @@ index e28729a..438f78d 100644
      s->direct_waiters++;
      uint32_t efaults = 0u;
      for (;;) {
-@@ -1067,7 +1234,7 @@ static int wait_any_register_nodes(darwin_msync_shm_t *shm, const wait_any_view_
+@@ -1067,7 +1237,7 @@ static int wait_any_register_nodes(darwin_msync_shm_t *shm, const wait_any_view_
              won = 1;
              break;
          }
@@ -475,7 +824,7 @@ index e28729a..438f78d 100644
          mlock_unlock(&s->lock, &g);
          nodes[reg_cnt++] = nd;
      }
-@@ -1120,6 +1287,13 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1120,6 +1290,13 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
      int has_deadline = 0;
      uint64_t deadline = compute_deadline_ns(timeout_ns, &has_deadline);
  
@@ -489,7 +838,7 @@ index e28729a..438f78d 100644
      /* Fast poll pass before touching the multi-waiter pool */
      for (uint32_t i = 0u; i < total; i++) {
          darwin_msync_slot_t *s = &shm->slots[all_slots[i]];
-@@ -1131,6 +1305,11 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1131,6 +1308,11 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
          }
          start_pgen[i] = s->pulse_gen;
          start_gen[i]  = s->gen;
@@ -501,7 +850,7 @@ index e28729a..438f78d 100644
          if (slot_is_signaled_locked(s, caller_tid, start_pgen[i])) {
              if (alert_slot && i == count) {
                  mlock_unlock(&s->lock, &g);
-@@ -1144,11 +1323,21 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1144,11 +1326,21 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
          mlock_unlock(&s->lock, &g);
      }
      if (has_deadline && timeout_ns == 0u) return DMSYNC_TIMEOUT;
@@ -524,7 +873,7 @@ index e28729a..438f78d 100644
  
      int final_rc = DMSYNC_TIMEOUT;
      uint32_t final_idx = 0u;
-@@ -1165,10 +1354,22 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1165,10 +1357,22 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
          uint32_t reg_cnt = 0u;
          int won = wait_any_register_nodes(shm, &view, w, nodes, &reg_cnt, &final_rc, &final_idx);
  
@@ -550,7 +899,7 @@ index e28729a..438f78d 100644
              break;
          }
  
-@@ -1178,9 +1379,7 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1178,9 +1382,7 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
              src = sleep_on_word(&shm->waiters[w].woke, 0u, deadline, has_deadline, &efaults);
          }
  
@@ -561,7 +910,7 @@ index e28729a..438f78d 100644
  
          /* Check if anything was freed or is now signaled before declaring timeout */
          if (wait_any_scan_slots(shm, &view, &final_rc, &final_idx)) break;
-@@ -1193,6 +1392,14 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1193,6 +1395,14 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
      }
  
      free_waiter_block(shm, w);
@@ -576,7 +925,7 @@ index e28729a..438f78d 100644
      if ((final_rc == DMSYNC_OK || final_rc == DMSYNC_ABANDONED) && out_index) {
          *out_index = final_idx;
      }
-@@ -1207,7 +1414,7 @@ static int wait_all_attach_one(darwin_msync_shm_t *shm, uint32_t sid, uint32_t g
+@@ -1207,7 +1417,7 @@ static int wait_all_attach_one(darwin_msync_shm_t *shm, uint32_t sid, uint32_t g
      mlock_lock(&s->lock, &g);
      if (s->type != DMSYNC_TYPE_NONE && s->gen == gen &&
          !slot_is_signaled_locked(s, tid, pgen)) {
@@ -585,6 +934,103 @@ index e28729a..438f78d 100644
          attached = 1;
      }
      mlock_unlock(&s->lock, &g);
+@@ -1373,6 +1583,96 @@ static int wait_all_atomic(darwin_msync_t *ctx, uint32_t caller_tid,
+     }
+ }
+ 
++#ifdef DMSYNC_FAST
++/* Operations that touch nothing but the shared memory: no libsystem call, no thread-local storage, because
++ * the thread base register still belongs to Windows. DMSYNC_BUSY = nothing done, take the normal path. */
++#define DMSYNC_BUSY 100
++static uint32_t fast_pid;
++
++static int fast_enter(darwin_msync_slot_t *s, mlock_sig_guard_t *g, struct thread_data *data) {
++    dmsync_sig_enter_data(g, data);
++    for (uint32_t i = 0u; i < 20u; i++) {
++        uint32_t expected = 0u;
++        if (atomic_compare_exchange_strong_explicit(&s->lock, &expected, fast_pid,
++                                                    memory_order_acquire, memory_order_relaxed)) return 1;
++        cpu_yield();
++    }
++    dmsync_sig_leave(g);
++    return 0;
++}
++
++static void fast_leave(darwin_msync_slot_t *s, mlock_sig_guard_t *g) {
++    uint32_t expected = fast_pid;
++    if (!atomic_compare_exchange_strong_explicit(&s->lock, &expected, 0u,
++                                                 memory_order_release, memory_order_relaxed)) {
++        dmsync_use_kernel(g);   /* somebody sleeps on the lock */
++        mlock_release(&s->lock);
++    }
++    dmsync_sig_leave(g);
++}
++
++int darwin_msync_fast_event(darwin_msync_t *ctx, struct thread_data *data, uint32_t slot, uint32_t set, int32_t *out_prev) {
++    darwin_msync_slot_t *s = get_slot(ctx, slot);
++    mlock_sig_guard_t g;
++    int rc = DMSYNC_BUSY;
++    if (!s || !fast_enter(s, &g, data)) return DMSYNC_BUSY;
++    if (s->type == DMSYNC_TYPE_EVENT && (!set || (s->direct_waiters == 0u && s->mw_head == 0u))) {
++        *out_prev = (int32_t)s->val;
++        s->val = set;
++        s->pulse_credits = 0u;
++        if (set) atomic_fetch_add_explicit(&s->wake_seq, 1u, memory_order_release);
++        rc = DMSYNC_OK;
++    }
++    fast_leave(s, &g);
++    return rc;
++}
++
++int darwin_msync_fast_release_semaphore(darwin_msync_t *ctx, struct thread_data *data, uint32_t slot, uint32_t add_count, uint32_t *out_prev) {
++    darwin_msync_slot_t *s = get_slot(ctx, slot);
++    mlock_sig_guard_t g;
++    int rc = DMSYNC_BUSY;
++    if (!s || !fast_enter(s, &g, data)) return DMSYNC_BUSY;
++    if (s->type == DMSYNC_TYPE_SEMAPHORE && add_count <= s->aux - s->val && s->direct_waiters == 0u && s->mw_head == 0u) {
++        *out_prev = s->val;
++        s->val += add_count;
++        atomic_fetch_add_explicit(&s->wake_seq, 1u, memory_order_release);
++        rc = DMSYNC_OK;
++    }
++    fast_leave(s, &g);
++    return rc;
++}
++
++int darwin_msync_fast_release_mutex(darwin_msync_t *ctx, struct thread_data *data, uint32_t slot, uint32_t caller_tid, int32_t *out_prev_count) {
++    darwin_msync_slot_t *s = get_slot(ctx, slot);
++    mlock_sig_guard_t g;
++    int rc = DMSYNC_BUSY;
++    if (!s || !fast_enter(s, &g, data)) return DMSYNC_BUSY;
++    if (s->type == DMSYNC_TYPE_MUTEX && s->val != 0u && s->aux == caller_tid &&
++        (s->val > 1u || (s->direct_waiters == 0u && s->mw_head == 0u))) {
++        *out_prev_count = 1 - (int32_t)s->val;
++        if (--s->val == 0u) {
++            s->aux = 0u;
++            atomic_fetch_add_explicit(&s->wake_seq, 1u, memory_order_release);
++        }
++        rc = DMSYNC_OK;
++    }
++    fast_leave(s, &g);
++    return rc;
++}
++
++/* DMSYNC_OK or DMSYNC_ABANDONED if the object could be taken at once, DMSYNC_TIMEOUT if it isn't free. */
++int darwin_msync_fast_take(darwin_msync_t *ctx, struct thread_data *data, uint32_t slot, uint32_t caller_tid) {
++    darwin_msync_slot_t *s = get_slot(ctx, slot);
++    mlock_sig_guard_t g;
++    int rc = DMSYNC_BUSY;
++    if (!s || !fast_enter(s, &g, data)) return DMSYNC_BUSY;
++    if (s->type != DMSYNC_TYPE_NONE)
++        rc = slot_is_signaled_locked(s, caller_tid, s->pulse_gen) ? slot_acquire_locked(s, caller_tid) : DMSYNC_TIMEOUT;
++    fast_leave(s, &g);
++    return rc;
++}
++#endif
++
+ int darwin_msync_wait(darwin_msync_t *ctx, uint32_t caller_tid,
+                       uint32_t count, const uint32_t *slots, uint32_t wait_all,
+                       uint32_t alert_slot, uint64_t timeout_ns, uint32_t *out_index) {
 diff --git a/server/fd.c b/server/fd.c
 index 7384cf0..e6d31cb 100644
 --- a/server/fd.c

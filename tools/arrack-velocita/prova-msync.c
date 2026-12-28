@@ -12,12 +12,34 @@ static __thread volatile int chiusi, rimandato; static volatile long presi, rinv
 struct guardia { int x; };
 static inline void dmsync_sig_enter(struct guardia *g) { g->x = 0; chiusi++; __asm__ __volatile__("" ::: "memory"); }
 static inline void dmsync_sig_leave(const struct guardia *g) { (void)g; __asm__ __volatile__("" ::: "memory"); if (--chiusi || !rimandato) return; rimandato = 0; pthread_kill(pthread_self(), SIGUSR1); }
+#ifdef V_CORSIA
+#define DMSYNC_FAST
+struct thread_data;
+static inline void dmsync_sig_enter_data(struct guardia *g, struct thread_data *d) { (void)d; dmsync_sig_enter(g); }
+static inline void dmsync_use_kernel(const struct guardia *g) { (void)g; }
+#endif
 static void usr1(int s) { (void)s; if (chiusi) { rimandato = 1; __sync_fetch_and_add(&rinviati, 1); return; } __sync_fetch_and_add(&presi, 1); }
 #else
 static volatile long presi, rinviati; static void usr1(int s) { (void)s; __sync_fetch_and_add(&presi, 1); }
 #endif
 #include "darwin_msync.c"
 #include <sys/wait.h>
+#ifdef V_CORSIA
+/* Come fa ntdll: prima la corsia veloce, e solo se non basta la strada normale. */
+static int set_(darwin_msync_t *c, uint32_t s, int32_t *o) { int32_t x; return darwin_msync_fast_event(c, NULL, s, 1, &x) ? darwin_msync_set_event(c, s, o) : 0; }
+static int reset_(darwin_msync_t *c, uint32_t s, int32_t *o) { int32_t x; return darwin_msync_fast_event(c, NULL, s, 0, &x) ? darwin_msync_reset_event(c, s, o) : 0; }
+static int dai_(darwin_msync_t *c, uint32_t s, uint32_t n, uint32_t *o) { uint32_t x; return darwin_msync_fast_release_semaphore(c, NULL, s, n, &x) ? darwin_msync_release_semaphore(c, s, n, o) : 0; }
+static int rendi_(darwin_msync_t *c, uint32_t s, uint32_t me, int32_t *o) { int32_t x; return darwin_msync_fast_release_mutex(c, NULL, s, me, &x) ? darwin_msync_release_mutex(c, s, me, o) : 0; }
+static int aspetta_(darwin_msync_t *c, uint32_t me, uint32_t n, const uint32_t *s, uint32_t tutti, uint32_t al, uint64_t t, uint32_t *o) {
+    if (!tutti) for (uint32_t j = 0; j < n; j++) { int rc = darwin_msync_fast_take(c, NULL, s[j], me); if (!rc || rc == DMSYNC_ABANDONED) { *o = j; return rc; } if (rc != DMSYNC_TIMEOUT) break; }
+    return darwin_msync_wait(c, me, n, s, tutti, al, t, o);
+}
+#define darwin_msync_set_event set_
+#define darwin_msync_reset_event reset_
+#define darwin_msync_release_semaphore dai_
+#define darwin_msync_release_mutex rendi_
+#define darwin_msync_wait aspetta_
+#endif
 
 static darwin_msync_t *m; static uint32_t A, B, C, X, STOP, MAN;
 struct comune { volatile long fatti, presiA, presiB, presiC, dentro, male, vivi, sempre, smetti; } *co;
