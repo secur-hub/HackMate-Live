@@ -1,1 +1,1 @@
-muove:0:1:c avvio:0:1:c muove:6:1:c avvio:6:1:c muove:o:3 avvio:o:3 vista:48:1 vista:6:1 vista:4:1 muove:48:10 avvio:48:10 due:48:10 distrugge:48:10 muove:6:10 avvio:6:10 due:6:10 distrugge:6:10 muove:4:10 avvio:4:10 due:4:10 distrugge:4:10 muove:3:3 avvio:3:3
+muove:48:20 avvio:48:20 due:48:20 distrugge:48:20 vista:48:8

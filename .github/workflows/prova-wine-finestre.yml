@@ -125,7 +125,7 @@ jobs:
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
       MINUTI: "110"
       NOSTRI_DA: "52310300464"
-      MOTORE_DA: "52322188311"     # il motore di tools/office-patch, con le sue DLL e la sua winemac.so
+      MOTORE_DA: "52332049149"     # il motore di tools/office-patch, con le sue DLL e la winemac.so con le patch 48, 49 e 50
       SENZA_MAC: ${{ contains(github.event.head_commit.message, 'senza Mac') }}
     steps:
       - uses: actions/checkout@v4
