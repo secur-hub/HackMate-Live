@@ -1,7 +1,8 @@
 /* Solo per le prove. Segna in che ordine Cocoa cambia, ridisegna e riempie la superficie OpenGL di Wine, e prova due rimedi senza ricompilare
- * winemac.so. Si carica con DYLD_INSERT_LIBRARIES; HMF_SPIA=1 scrive gli eventi, HMF_R=1 o 2 sceglie il rimedio. Nessun file di Apple serve per compilarla.
+ * winemac.so. Si carica con DYLD_INSERT_LIBRARIES; HMF_SPIA=1 scrive gli eventi, HMF_R=1..4 sceglie il rimedio. Nessun file di Apple serve per compilarla.
  *   V setView  C clearDrawable  U update  F/f presenta, inizio e fine  S misura della vista  N da ridisegnare  W viewWillDraw  L updateLayer  H nascosta */
 #include <dlfcn.h>
+#include <execinfo.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +26,8 @@ static IMP i_view, i_clear, i_update, i_flush, i_size, i_need, i_will, i_layer, 
 static void n_view(id s, SEL c, id v) { segna('V'); ((void (*)(id, SEL, id))i_view)(s, c, v); }
 static void n_clear(id s, SEL c) { segna('C'); ((void (*)(id, SEL))i_clear)(s, c); }
 static void n_update(id s, SEL c) { segna('U'); ((void (*)(id, SEL))i_update)(s, c); }
-static void n_flush(id s, SEL c) { segna('F'); ((void (*)(id, SEL))i_flush)(s, c); segna('f'); }
+static __thread int salta;
+static void n_flush(id s, SEL c) { if (salta) { salta = 0; segna('x'); return; } segna('F'); ((void (*)(id, SEL))i_flush)(s, c); segna('f'); }
 static void n_size(id s, SEL c, Misura m) { if (cliente(s)) segna('S'); ((void (*)(id, SEL, Misura))i_size)(s, c, m); }
 static void n_will(id s, SEL c) { if (cliente(s)) segna('W'); ((void (*)(id, SEL))i_will)(s, c); }
 static void n_layer(id s, SEL c) { if (cliente(s)) segna('L'); ((void (*)(id, SEL))i_layer)(s, c); }
@@ -56,6 +58,23 @@ static void n_back(id s, SEL c, const void *m)
         M0(void, classe("CATransaction"), "flush"); segna('R');
     }
 }
+/* rimedio 3: il riaggancio dimentica la misura della superficie e la presentazione dopo la ricrea vuota; qui la rimette, come farà la patch.
+ * rimedio 4: in più, se il riaggancio arriva fra il disegno e la presentazione, prima presenta e poi riaggancia. */
+static IMP i_leave; static __thread int salta;
+static int chiama(const char *nome)
+{
+    void *p[24]; Dl_info d; int n = backtrace(p, 24);
+    for (int i = 1; i < n; i++) if (dladdr(p[i], &d) && d.dli_sname && strstr(d.dli_sname, nome)) return 1;
+    return 0;
+}
+static void n_leave(id s, SEL c)
+{
+    int riaggancio = rimedio >= 3 && chiama("macdrv_update_opengl_context"); void *t = NULL; int b[2]; Misura m;
+    ivar(s, "backing_size", &t); memcpy(b, &t, sizeof(b)); m.w = b[0]; m.h = b[1]; segna(riaggancio ? 'A' : 'D');
+    if (riaggancio && rimedio == 4 && chiama("macdrv_surface_swap")) { M0(void, s, "flushBuffer"); salta = 1; }
+    ((void (*)(id, SEL))i_leave)(s, c);
+    if (riaggancio) ((void (*)(id, SEL, const void *))msg)(s, sel("wine_updateBackingSize:"), &m);
+}
 static IMP cambia(id k, const char *n, void *nuovo)
 {
     void *m = metodo(k, sel(n)); IMP v; if (!m) { fprintf(stderr, "HMLV manca %s\n", n); return NULL; }
@@ -70,7 +89,7 @@ static void *cerca(void *x)
 #define X(i, k, n, f) i = codice(metodo(k, sel(n))); cambia(k, n, f)
     X(i_view, g, "setView:", n_view); X(i_clear, g, "clearDrawable", n_clear); X(i_update, g, "update", n_update); X(i_flush, g, "flushBuffer", n_flush);
     X(i_size, v, "setFrameSize:", n_size); X(i_need, v, "setNeedsDisplay:", n_need); X(i_will, v, "viewWillDraw", n_will); X(i_layer, v, "updateLayer", n_layer);
-    X(i_hide, v, "setHidden:", n_hide); X(i_init, v, "initWithFrame:", n_init); X(i_back, k, "wine_updateBackingSize:", n_back);
+    X(i_hide, v, "setHidden:", n_hide); X(i_init, v, "initWithFrame:", n_init); X(i_back, k, "wine_updateBackingSize:", n_back); X(i_leave, k, "clearDrawableLeavingSurfaceOnScreen", n_leave);
     fprintf(stderr, "HMLV pronta, rimedio %d\n", rimedio); return NULL;
 }
 __attribute__((constructor)) static void avvia(void)

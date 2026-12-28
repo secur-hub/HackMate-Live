@@ -16,7 +16,7 @@ static double ora() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.Qua
 struct Voce { const char *volatile che; volatile LONG passi; const char *nome; DWORD id; }; static Voce voci[16]; static LONG nvoci; static thread_local Voce *io;
 static void sono(const char *n) { io = &voci[InterlockedIncrement(&nvoci) - 1]; io->nome = n; io->id = GetCurrentThreadId(); io->che = "inizio"; }
 #define FA(c) (io->che = (c), InterlockedIncrement(&io->passi))
-static DWORD CALLBACK guardiano(void *) {      // guarda ogni filo per conto suo: uno che va avanti non deve nascondere quello fermo
+static DWORD guardiano(void *) {      // guarda ogni filo per conto suo: uno che va avanti non deve nascondere quello fermo
     double pausa = getenv("HML_FERMO") ? atof(getenv("HML_FERMO")) * 1000 : 30000, tetto = getenv("HML_MAX") ? atof(getenv("HML_MAX")) * 1000 : 200000;
     LONG visti[16]; double da[16], inizio = ora(), inizio_fermo = 0; for (int i = 0; i < 16; i++) { visti[i] = -1; da[i] = inizio; }
     for (;;) {
@@ -73,11 +73,14 @@ static void presenta(Dis &s, IDXGISwapChain1 *x, int i, UINT attesa, Tempi &t) {
     FA("Flush"); s.c->Flush(); segna(t, a);
 }
 struct Lavoro { const char *nome; HWND w; int giri; UINT attesa; bool letture; };
-static DWORD CALLBACK disegna(void *p) {
+static DWORD disegna(void *p) {
     Lavoro *l = (Lavoro *)p; sono(l->nome); Dis s; dispositivo(s); IDXGISwapChain1 *x = catena(s, l->w); Tempi t = {}; ID3D11Texture2D *b = l->letture ? tela(s, 1280, 700, 0) : NULL;
     for (int i = 0; i < l->giri; i++) { presenta(s, x, i, l->attesa, t); if (b) { riempi(s, b, i); leggi(s, b); } } FA("finito"); scrivi(l->nome, t); return 0;
 }
-static HANDLE parti(LPTHREAD_START_ROUTINE f, void *p) { return CreateThread(NULL, 0, f, p, 0, NULL); }
+/* a 32 bit un lambda non ha la convenzione di chiamata dei fili di Windows: ci pensa questo passaggio */
+struct Via { DWORD (*f)(void *); void *p; };
+static DWORD CALLBACK via(void *p) { Via v = *(Via *)p; delete (Via *)p; return v.f(v.p); }
+static HANDLE parti(DWORD (*f)(void *), void *p) { return CreateThread(NULL, 0, via, new Via{f, p}, 0, NULL); }
 /* il filo delle finestre smaltisce i messaggi finché gli altri non hanno finito */
 static void aspetta(HANDLE *h, int n, void (*intanto)(int) = NULL) {
     for (int i = 0; WaitForMultipleObjects(n, h, TRUE, 0) == WAIT_TIMEOUT; i++) { io->che = "riposo"; smaltisci(); if (intanto) intanto(i); else MsgWaitForMultipleObjects(0, NULL, FALSE, 20, QS_ALLINPUT); }
@@ -121,30 +124,41 @@ static void m_vista() {
     }
     aspetta(&h, 1);
 }
-/* un solo disegno subito dopo il cambio di misura, HML_CASI volte: «semplice», «mostra» (prima nascosta e rimostrata), «raffica» (altre quattro misure appena prima) */
+/* un solo disegno subito dopo il cambio di misura, HML_CASI volte: «semplice», «mostra» (prima nascosta e rimostrata), «raffica» (altre quattro misure appena prima), «ferma» (stessa misura).
+ * «copia» fa lo stesso senza cancellare: il fotogramma arriva copiato da un'altra tela, come nei ridisegni parziali */
+static bool copia;
 static void m_singolo() {
-    static const int mw[] = {800, 640, 720, 560}, mh[] = {600, 480, 540, 420}; static const char *const nomi[] = {"magenta", "blu", "giallo", "verde"}, *const generi[] = {"semplice", "mostra", "raffica"};
+    static const int mw[] = {800, 640, 720, 560}, mh[] = {600, 480, 540, 420}; static const char *const nomi[] = {"magenta", "blu", "giallo", "verde"}, *const generi[] = {"semplice", "mostra", "raffica", "ferma"};
+    static const float tinte[4][4] = {{1, 0, 1, 1}, {0, 0, 1, 1}, {1, 1, 0, 1}, {0, 1, 0, 1}}; static ID3D11Texture2D *pronte[4]; int k = 0;
     static int casi = getenv("HML_CASI") ? atoi(getenv("HML_CASI")) : 20; W1 = finestra(60, 60, 600, 400, WS_POPUP | WS_VISIBLE); smaltisci(); v_posata = CreateEventW(0, 0, 0, 0); v_fatto = CreateEventW(0, 0, 0, 0);
-    HANDLE h = parti([](void *) -> DWORD { sono("disegno"); Dis s; dispositivo(s); IDXGISwapChain1 *x = catena(s, W1); Tempi t = {}; presenta(s, x, 0, 0, t); SetEvent(v_fatto);
+    HANDLE h = parti([](void *) -> DWORD { sono("disegno"); Dis s; dispositivo(s); IDXGISwapChain1 *x = catena(s, W1); Tempi t = {}; presenta(s, x, 0, 0, t);
+        for (int i = 0; i < 4; i++) { pronte[i] = tela(s, 600, 400, 0); ID3D11RenderTargetView *v; BENE(s.d->CreateRenderTargetView(pronte[i], NULL, &v)); s.c->ClearRenderTargetView(v, tinte[i]); v->Release(); } SetEvent(v_fatto);
         for (int g = 0; g < casi; g++) {
-            io->che = "riposo"; WaitForSingleObject(v_posata, INFINITE); double a = ora(); FA("disegno"); ID3D11Texture2D *b; ID3D11RenderTargetView *v; BENE(x->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&b)); BENE(s.d->CreateRenderTargetView(b, NULL, &v));
-            float c[4] = {g % 4 == 0 || g % 4 == 2 ? 1.f : 0.f, g % 4 > 1 ? 1.f : 0.f, g % 4 < 2 ? 1.f : 0.f, 1}; s.c->ClearRenderTargetView(v, c); v->Release(); b->Release(); FA("Present"); x->Present(0, 0); FA("Flush"); s.c->Flush(); segna(t, a); io->che = "riposo"; SetEvent(v_fatto);
+            io->che = "riposo"; WaitForSingleObject(v_posata, INFINITE); double a = ora(); FA("disegno"); int q = (g + g / 4) % 4; ID3D11Texture2D *b; ID3D11RenderTargetView *v; BENE(x->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&b));
+            if (copia) s.c->CopySubresourceRegion(b, 0, 0, 0, 0, pronte[q], 0, NULL); else { BENE(s.d->CreateRenderTargetView(b, NULL, &v)); s.c->ClearRenderTargetView(v, tinte[q]); v->Release(); } b->Release(); FA("Present"); x->Present(0, 0); FA("Flush"); s.c->Flush(); segna(t, a); io->che = "riposo"; SetEvent(v_fatto);
         } scrivi("disegno", t); return 0; }, NULL);
     auto attendi = [](HANDLE e) { io->che = "riposo"; while (MsgWaitForMultipleObjects(1, &e, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0) smaltisci(); }; attendi(v_fatto);
     for (int g = 0; g < casi; g++) {
         for (double a = ora(); ora() - a < 400;) { io->che = "riposo"; smaltisci(); Sleep(20); }
-        fprintf(stderr, "CASO %d %s\n", g, generi[g % 3]); fflush(stderr); int k = (g + g / 4) % 4; FA("SetWindowPos");
-        if (g % 3 == 1) { ShowWindow(W1, SW_HIDE); smaltisci(); ShowWindow(W1, SW_SHOW); smaltisci(); }
-        if (g % 3 == 2) for (int i = 0; i < 4; i++) SetWindowPos(W1, NULL, 60 + i * 7, 60, 500 + i * 60, 380 + i * 30, SWP_NOZORDER | SWP_NOACTIVATE);
+        fprintf(stderr, "CASO %d %s\n", g, generi[g % 4]); fflush(stderr); if (g % 4 != 3) k = (k + 1) % 4; FA("SetWindowPos");
+        if (g % 4 == 1) { ShowWindow(W1, SW_HIDE); smaltisci(); ShowWindow(W1, SW_SHOW); smaltisci(); }
+        if (g % 4 == 2) for (int i = 0; i < 4; i++) SetWindowPos(W1, NULL, 60 + i * 7, 60, 500 + i * 60, 380 + i * 30, SWP_NOZORDER | SWP_NOACTIVATE);
         SetWindowPos(W1, NULL, 60, 60, mw[k], mh[k], SWP_NOZORDER | SWP_NOACTIVATE); SetEvent(v_posata); attendi(v_fatto);
-        printf("HMLU %d %s %d %d %s\n", g, generi[g % 3], mw[k], mh[k], nomi[g % 4]); for (double a = ora(); ora() - a < 6000;) { io->che = "riposo"; smaltisci(); Sleep(20); }
+        printf("HMLU %d %s %d %d %s\n", g, generi[g % 4], mw[k], mh[k], nomi[(g + g / 4) % 4]); for (double a = ora(); ora() - a < 6000;) { io->che = "riposo"; smaltisci(); Sleep(20); }
     }
     aspetta(&h, 1);
 }
+static void m_copia() { copia = true; m_singolo(); }
 static void m_distrugge() {
     static HWND w; static HANDLE pronta = CreateEventW(NULL, FALSE, FALSE, NULL), chiudi = CreateEventW(NULL, FALSE, FALSE, NULL); dispositivo(S);
     HANDLE h = parti([](void *) -> DWORD { sono("disegno"); Tempi t = {}; for (int g = 0; g < 20; g++) { FA("attesa finestra"); WaitForSingleObject(pronta, INFINITE); IDXGISwapChain1 *x = catena(S, w); for (int i = 0; i < 4; i++) { if (i == 2) SetEvent(chiudi); presenta(S, x, i, 0, t); } FA("Release catena"); x->Release(); } scrivi("disegno", t); return 0; }, NULL);
     for (int g = 0; g < 20; g++) { w = finestra(60 + g * 5, 60, 600, 400, TELAIO); smaltisci(); SetEvent(pronta); while (MsgWaitForMultipleObjects(1, &chiudi, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0) smaltisci(); FA("DestroyWindow"); DestroyWindow(w); } aspetta(&h, 1);
+}
+/* la finestra si chiude in un momento diverso ogni volta, anche prima del primo disegno */
+static void m_distrugge_subito() {
+    static HWND w; static HANDLE pronta = CreateEventW(NULL, FALSE, FALSE, NULL), chiudi = CreateEventW(NULL, FALSE, FALSE, NULL); dispositivo(S);
+    HANDLE h = parti([](void *) -> DWORD { sono("disegno"); Tempi t = {}; for (int g = 0; g < 60; g++) { FA("attesa finestra"); WaitForSingleObject(pronta, INFINITE); IDXGISwapChain1 *x = catena(S, w); SetEvent(chiudi); for (int i = 0; i < 3; i++) presenta(S, x, i, 0, t); FA("Release catena"); x->Release(); } scrivi("disegno", t); return 0; }, NULL);
+    for (int g = 0; g < 60; g++) { w = finestra(60 + g * 3, 60, 500, 350, TELAIO); smaltisci(); SetEvent(pronta); while (MsgWaitForMultipleObjects(1, &chiudi, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0) smaltisci(); Sleep(g % 12 * 3); FA("DestroyWindow"); DestroyWindow(w); } aspetta(&h, 1);
 }
 static HANDLE manico;
 static void m_scambio() {   // un filo scrive sulla superficie condivisa, un altro la legge e presenta, il terzo ha la finestra
@@ -161,7 +175,16 @@ static void m_molti() {     // sei fili con il loro dispositivo, creato e distru
     for (int i = 1; i < 7; i++) h[i] = parti([](void *) -> DWORD { sono("altro"); Tempi t = {}; for (int i = 0; i < 6; i++) { double a = ora(); Dis s; dispositivo(s); ID3D11Texture2D *x = tela(s, 700, 400, 0); for (int j = 0; j < 5; j++) { FA("disegno"); riempi(s, x, j); leggi(s, x); } FA("Release"); x->Release(); s.v->Release(); s.p->Release(); s.b->Release(); s.c->Release(); s.d->Release(); segna(t, a); } FA("finito"); scrivi("altro", t); return 0; }, NULL);
     aspetta(h, 7);
 }
-static const struct { const char *n; void (*f)(); } modi[] = {{"letture", m_letture}, {"shader", m_shader}, {"uno", m_uno}, {"uno-attesa", m_uno_attesa}, {"filo", m_filo}, {"filo-attesa", m_filo_attesa}, {"avvio", m_avvio}, {"due", m_due}, {"occupata", m_occupata}, {"muove", m_muove}, {"vista", m_vista}, {"singolo", m_singolo}, {"distrugge", m_distrugge}, {"scambio", m_scambio}, {"molti", m_molti}};
+/* fili che nascono, usano la scheda e finiscono, come quelli di Office: con una finestra e senza */
+static DWORD breve(void *p) {
+    sono("breve"); InterlockedDecrement(&nvoci); Dis s; dispositivo(s); if (!p) { ID3D11Texture2D *t = tela(s, 256, 256, 0); riempi(s, t, 1); leggi(s, t); t->Release(); }
+    else { IDXGISwapChain1 *x = catena(s, (HWND)p); Tempi t = {}; for (int i = 0; i < 3; i++) presenta(s, x, i, 0, t); s.c->ClearState(); x->Release(); }
+    s.v->Release(); s.p->Release(); s.b->Release(); s.c->Release(); s.d->Release(); return 0;
+}
+static void uscite(HWND w) { for (int i = 0; i < 20; i++) { HANDLE h = parti(breve, w); aspetta(&h, 1); CloseHandle(h); FA("giro"); } }
+static void m_uscite() { W1 = finestra(40, 60, 600, 400, TELAIO); smaltisci(); uscite(W1); }
+static void m_uscite_sole() { uscite(NULL); }
+static const struct { const char *n; void (*f)(); } modi[] = {{"letture", m_letture}, {"shader", m_shader}, {"uno", m_uno}, {"uno-attesa", m_uno_attesa}, {"filo", m_filo}, {"filo-attesa", m_filo_attesa}, {"avvio", m_avvio}, {"due", m_due}, {"occupata", m_occupata}, {"muove", m_muove}, {"vista", m_vista}, {"singolo", m_singolo}, {"copia", m_copia}, {"distrugge", m_distrugge}, {"distrugge-subito", m_distrugge_subito}, {"scambio", m_scambio}, {"molti", m_molti}, {"uscite", m_uscite}, {"uscite-sole", m_uscite_sole}};
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX); QueryPerformanceFrequency(&freq);
     if (argc < 2) { for (auto &m : modi) printf("%s\n", m.n); return 0; }
