@@ -1,7 +1,7 @@
 #!/bin/bash
 # Prende i pezzi fatti sugli altri rami, sempre dal commit scritto qui, senza cambiarli.   prendi.sh CARTELLA
 set -euo pipefail
-OFFICE=9c3cbeb28aee9167e0483c942e5fabccf5476733      # prova/office-patch
+OFFICE=af47ff20e6a2604c418138c5b866a849fdcf5d38      # prova/office-patch
 FINESTRE=0f7cbe81c8abd8c474750f2319642b0c275ba601    # prova/wine-finestre
 mkdir -p "$1"
 for x in $OFFICE:tools/office-patch $FINESTRE:tools/wine-finestre; do
