@@ -18,8 +18,7 @@ concurrency:
 env:
   OFFICE_VERSIONE: "16.0.20729.20116"   # 2612, canale corrente, 24/12/2026
   MOTORE_DA: "52201334017"              # wine-m27: Wine 11.23 di Arrack con le nostre correzioni
-  PEZZI_DA: "52223902496"               # wine-office: le librerie di Wine corrette per Office, dal ramo prova/office-patch
-  SERIE: f27be7a213db3908bd51fa6673e92c5da49e6f2e   # le correzioni di quel ramo, da cui partono le nostre
+  PEZZI_DA: "52242696447"               # wine-office definitivo: 44 correzioni, ramo prova/office-patch, 47c963d
 
 jobs:
   attrezzi:
@@ -27,14 +26,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - id: c
-        uses: actions/cache@v4
-        with: { path: nostre, key: "office-nostre-${{ env.SERIE }}-${{ hashFiles('tools/office-installa/compila.sh', 'tools/office-installa/finestre.c', 'tools/office-installa/moduli.txt', 'tools/office-installa/patches/**') }}" }
-      - if: steps.c.outputs.cache-hit != 'true'
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64 flex bison gettext >/dev/null
-          git fetch -q --depth 1 origin "$SERIE"; mkdir serie; git archive "$SERIE" tools/office-patch/patches | tar x -C serie --strip-components=3
-          bash tools/office-installa/compila.sh serie nostre
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 >/dev/null; mkdir nostre
+          x86_64-w64-mingw32-gcc -O2 -Wall -o nostre/finestre.exe tools/office-installa/finestre.c -luser32 -lgdi32
       - uses: actions/upload-artifact@v4
         with: { name: office-nostre, path: nostre, retention-days: 7 }
 
@@ -60,8 +54,6 @@ jobs:
           # Librerie di Wine corrette per Office, e wined3d al posto di DXMT
           bash "$L/pezzi/monta-office.sh" "$L/run" "$L/gcenx/Wine Devel.app/Contents/Resources/wine"
           gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n office-nostre -D "$L/nostre"; cp "$L/nostre/finestre.exe" "$L/"
-          for a in x86_64 i386; do s=system32; [ $a = i386 ] && s=syswow64
-            for f in "$L/nostre/$a-windows"/*; do b=$(basename "$f"); for d in "$L/run/lib/wine/$a-windows" "$L/run/template/drive_c/windows/$s"; do cp "$f" "$d/$b.n"; mv -f "$d/$b.n" "$d/$b"; done; echo "nostra $a $b"; done; done
           ls "$L"; df -h / | tail -1
           clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -fobjc-arc -framework Foundation -framework ImageIO -framework CoreGraphics -framework Vision -o "$L/misura" tools/office-installa/misura.m
           mkdir "$L/attrezzi"; cp tools/office-installa/{prova.sh,riassunto.py} "$L/attrezzi/"; printf %s "$OFFICE_VERSIONE" > "$L/versione"
@@ -172,6 +164,7 @@ jobs:
           a=$(stat -c %s "$f"); [ "$a" -lt $((2 * G - 4194304)) ]
           truncate -s 9G /work/office.raw; sgdisk -n 1:2048:0 -t 1:EF00 /work/office.raw >/dev/null
           tar cf - -C /work/sorgente . | dd of=/work/office.raw bs=1M seek=2048 conv=notrunc iflag=fullblock status=none
+          truncate -s 40G /work/vuoto.raw; printf HMLVUOTO | dd of=/work/vuoto.raw bs=1M seek=1 conv=notrunc status=none
           b=$(tar cf - -C /work/sorgente . | wc -c); [ "$b" -lt $((6 * G)) ]; rm -rf /work/sorgente
           printf 'HMLOFF1 %s %s\n' "$a" "$b" | dd of=/work/office.raw bs=1M seek=1 conv=notrunc status=none
           dd if="$f" of=/work/office.raw bs=1M seek=2 conv=notrunc status=none; echo "motore $a byte, Office $b byte"; df -h /work | tail -1
@@ -196,7 +189,8 @@ jobs:
               -m 10G -smp 4,sockets=1,cores=4,threads=1 -vga std -serial file:/work/serial.log -nic none \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-tablet,bus=xhci.0,port=4 \
               -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
-              -drive file=office.raw,format=raw,if=none,id=wine -device usb-storage,bus=xhci.0,port=2,drive=wine' \
+              -drive file=office.raw,format=raw,if=none,id=wine -device usb-storage,bus=xhci.0,port=2,drive=wine \
+              -drive file=vuoto.raw,format=raw,if=none,id=sd,cache=unsafe -device ide-hd,drive=sd,bus=ide.1' \
             "$((MINUTI * 60))" "$CPU_QEMU" 2> qemu.log || true
           kill $g 2>/dev/null || true; echo "acceso $(( ($(date +%s) - t0) / 60 )) minuti"; head -5 qemu.log
       - name: Che cosa ha fatto Office
@@ -206,8 +200,9 @@ jobs:
           for c in user password; do sudo grep -v '^$' m27/credentials/$c | sed 's/^/::add-mask::/'; done   # mai nei registri
           echo "== prova"; grep -a 'HMLWINE' serial.log | tr -d '\r' | cut -c1-260
           mkdir -p r; dd if=office.raw bs=1M skip=8192 status=none | tar xzf - -C r 2>/dev/null || true
-          for l in installa word excel powerpoint word-documento excel-documento; do [ -f r/registri/$l.log ] && { echo "== registro di Wine: $l"; python3 -I "$Q/riassunto.py" wine r/registri/$l.log 25; }; done
+          for l in installa word-documento word-caratteri word-scheda excel-documento powerpoint; do [ -f r/registri/$l.log ] && { echo "== registro di Wine: $l"; python3 -I "$Q/riassunto.py" wine r/registri/$l.log 25; }; done
           [ -f r/registri/installa.log ] && python3 -I "$Q/riassunto.py" guasti r/registri/installa.log
+          for l in word-documento word-scheda; do [ -f r/registri/$l.log ] && { echo "== disegno: $l"; python3 -I "$Q/riassunto.py" disegno r/registri/$l.log; }; done
           echo "== registri di Office"; python3 -I "$Q/riassunto.py" office r/pfx/drive_c/registri r/pfx/drive_c/users | tail -120
           echo "== disegno"; grep -A1 '^MISURA' schermo.log || true
           echo "== schermo"; grep ' s: ' schermo.log | awk '{k=$0; sub(/^[0-9]+ s: /,"",k); if (k!=u) print; u=k}' | awk 'n++%6==0' | tail -40

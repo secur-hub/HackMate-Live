@@ -1,11 +1,11 @@
-# riassunto.py wine FILE [N] | guasti FILE | fili FILE | office CARTELLE...: dai registri solo messaggi, nomi e codici di errore, senza ripetizioni.
+# riassunto.py wine FILE [N] | disegno FILE | guasti FILE | fili FILE | office CARTELLE...: dai registri solo messaggi, nomi e codici di errore, senza ripetizioni.
 import collections, glob, os, re, sys
 def leggi(f):
     d = open(f, 'rb').read(400_000_000)
     return d.decode('utf-16-le' if d[:2] == b'\xff\xfe' or d[1:2] == b'\0' else 'utf-8', 'replace').replace('\r', '').split('\n')
 if sys.argv[1] == 'wine':
     n = int(sys.argv[3]) if len(sys.argv) > 3 else 70
-    r = [re.sub(r'^(\d+\.\d+:)?([0-9a-f]{4}:){1,2}', '', l) for l in leggi(sys.argv[2]) if l.strip() and not re.search(r':trace:(seh|process|loaddll):', l)]
+    r = [re.sub(r'^(\d+\.\d+:)?([0-9a-f]{4}:){1,2}', '', l) for l in leggi(sys.argv[2]) if l.strip() and not re.search(r'(:|^)(trace:(seh|process|loaddll|dxgi)|warn:(d2d|dwrite|dxgi|d3d11|d3d)):', l)]
     c = collections.Counter(re.sub(r'0x[0-9a-fA-F]+|\b[0-9A-F]{8,16}\b', '#', l)[:210] for l in r)
     grave = [k for k in c if re.search(r'err:|unimplemented|Unhandled|not found|exception|Assertion', k)]; g = set(grave)
     print(f'-- righe {len(r)}, messaggi diversi {len(c)}; gravi:')
@@ -14,6 +14,14 @@ if sys.argv[1] == 'wine':
     for k, v in [x for x in c.most_common() if x[0] not in g][:n]: print(f'{v:6} {k}')
     print('-- ultime:')
     for l in r[-15:]: print('   ', l[:210])
+elif sys.argv[1] == 'disegno':
+    # Che cosa chiede Office a Direct2D, DirectWrite e DXGI: funzioni più usate, avvisi, catene di immagini
+    r = [l for l in leggi(sys.argv[2]) if re.search(r'(trace|warn):(dxgi|d2d|dwrite|d3d11|d3d):', l)]; N = lambda l: re.sub(r'0x[0-9a-fA-F]+|\b[0-9A-Fa-f]{8,16}\b', '#', re.sub(r'^.*?(?=(trace|warn):)', '', l))[:200]
+    c = collections.Counter(re.split(r'[ (]', N(l))[0] for l in r if 'trace:' in l); print('-- chiamate:', '; '.join(f'{k[11:]} {v}' for k, v in c.most_common(45)))
+    c = collections.Counter(N(l) for l in r if 'warn:' in l); print(f'-- avvisi: {sum(c.values())}')
+    for k, v in c.most_common(35): print(f'{v:6} {k}')
+    c = collections.Counter(N(l) for l in r if re.search(r'swapchain.*(init|desc|create)|create_swapchain|CreateSwapChain|SwapEffect|Width|Present1? ', l, re.I)); print('-- catene:')
+    for k, v in c.most_common(30): print(f'{v:6} {k}')
 elif sys.argv[1] == 'guasti':
     # Gli errori dei blocchi con l'ora, le eccezioni gravi e le ultime mosse del filo che cade
     r = leggi(sys.argv[2]); T = lambda l: re.findall(r'\b([0-9a-f]{4}):', l[:24])[:1]
