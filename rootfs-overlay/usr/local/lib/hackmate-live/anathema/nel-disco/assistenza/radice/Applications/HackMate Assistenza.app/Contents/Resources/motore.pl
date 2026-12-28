@@ -449,10 +449,114 @@ sub controllo_rete {
         : L('Nessuna scheda con un indirizzo', 'No adapter has an address'), $d);
 }
 
+sub plist {    # un elenco di proprietà XML, come quello di diskutil
+    my @t = $_[0] =~ m{<(/?\w+)(?:\s[^>]*?)?(/?)>([^<]*)}g;
+    my $valore;
+    $valore = sub {
+        my ($nome, $vuoto, $testo) = splice @t, 0, 3;
+        return undef unless defined $nome;
+        if ($nome eq 'dict' || $nome eq 'array') {
+            my @dentro;
+            while (!$vuoto && @t && $t[0] !~ m{^/}) { push @dentro, $valore->() }
+            splice @t, 0, 3 unless $vuoto;
+            return \@dentro if $nome eq 'array';
+            push @dentro, undef if @dentro % 2;
+            return {@dentro};
+        }
+        splice @t, 0, 3 unless $vuoto;                     # la chiusura
+        return $nome eq 'true' ? 1 : $nome eq 'false' ? 0 : $testo;
+    };
+    splice @t, 0, 3 while @t && $t[0] ne 'dict';
+    return @t ? $valore->() : {};
+}
+
+sub formato {    # il tipo scritto nella tabella delle partizioni, detto in chiaro. Mai il nome del volume
+    my $t = shift // '';
+    return L('Mac OS esteso cifrato (CoreStorage)', 'encrypted Mac OS Extended (CoreStorage)') if $t eq 'Apple_CoreStorage';
+    return L('Mac OS esteso (HFS+)', 'Mac OS Extended (HFS+)') if $t =~ /^Apple_HFS/;
+    return L('APFS, forse cifrato', 'APFS, maybe encrypted') if $t =~ /^Apple_APFS/;
+    return L('NTFS o exFAT', 'NTFS or exFAT') if $t =~ /^(?:Windows_NTFS|Microsoft Basic Data)$/;
+    return 'FAT' if $t =~ /FAT/;
+    return L('Linux, per esempio ext4', 'Linux, for example ext4') if $t =~ /^Linux/;
+    return $t =~ /\A[\w ]{1,30}\z/ ? $t : L('sconosciuto', 'unknown');
+}
+
+# Le memorie attaccate all'USB: (uscita di ioreg, uscita di diskutil list -plist) -> { presa, veloce, id, dischi, monta, formati }.
+# Dai due testi si prendono solo questi campi: seriali e nomi restano fuori.
+sub memorie_usb {
+    my ($io, $elenco) = @_;
+    my (@pila, @voci, %usb, %disco);
+    for (split /\n/, $io) {
+        if (/^([ |]*)\+-o .*?<class (\w+)/) {
+            my ($dove, $classe) = (length $1, $2);
+            pop @pila while @pila && $pila[-1]{dove} >= $dove;
+            push @voci, { dove => $dove, classe => $classe, p => {}, su => $pila[-1] };
+            push @pila, $voci[-1];
+        }
+        elsif (@voci && /^[ |]*"([^"]+)" = "?(.*?)"?\s*$/) { $voci[-1]{p}{$1} = $2 }
+    }
+    for my $v (@voci) {
+        my $d = $v;
+        $d = $d->{su} while $d && $d->{classe} !~ /^IOUSB(?:Host)?Device$/;
+        next if !$d || ($d->{p}{locationID} // '') !~ /^\d+$/;
+        my $u = $usb{ $d->{p}{locationID} } ||= { p => $d->{p}, dischi => {} };       # dietro un hub esce più volte
+        $u->{memoria} = 1 if ($v->{p}{bInterfaceClass} // '') eq '8';
+        $u->{dischi}{ $v->{p}{'BSD Name'} } = 1 if $v->{classe} eq 'IOMedia' && ($v->{p}{Whole} // '') eq 'Yes' && ($v->{p}{'BSD Name'} // '') =~ /^disk\d+$/;
+    }
+    my $tutti = plist($elenco)->{AllDisksAndPartitions};
+    $tutti = [] unless ref $tutti eq 'ARRAY';
+    my %montato;                                           # le partizioni con dentro un contenitore APFS che ha un volume montato
+    for my $c (@$tutti) {
+        next unless grep { defined $_->{MountPoint} } @{ $c->{APFSVolumes} || [] };
+        $montato{ $_->{DeviceIdentifier} } = 1 for @{ $c->{APFSPhysicalStores} || [] };
+    }
+    $disco{ $_->{DeviceIdentifier} // '' } = $_ for @$tutti;
+    my @esito;
+    for my $dove (sort { $a <=> $b } keys %usb) {
+        my ($u, $p) = ($usb{$dove}, $usb{$dove}{p});
+        next unless $u->{memoria} || %{ $u->{dischi} };
+        my $presa = join '.', map { hex } split //, sprintf('%08x', $dove) =~ s/\A..//r =~ s/0+\z//r;
+        my $veloce = ($p->{UsbLinkSpeed} // '') =~ /^(\d+)$/ && $1 ? $1 / 1e6
+            : ($p->{'Device Speed'} // '') =~ /^([0-5])$/ ? (1.5, 12, 480, 5000, 10000, 20000)[$1]
+            : ($p->{USBSpeed} // '') =~ /^([1-6])$/ ? (0, 12, 1.5, 480, 5000, 10000, 20000)[$1] : 0;
+        my %m = (presa => $presa || '?', veloce => $veloce ? ($veloce >= 1000 ? $veloce / 1000 . ' Gb/s' : "$veloce Mb/s") : L('velocità ignota', 'unknown speed'),
+            id => sprintf('%04x:%04x', map { /^\d+$/ ? $_ : 0 } map { $_ // 0 } @$p{qw(idVendor idProduct)}), dischi => [sort keys %{ $u->{dischi} }], monta => 0, formati => []);
+        for my $n (@{ $m{dischi} }) {
+            my $d = $disco{$n} or next;
+            my @parti = @{ $d->{Partitions} || [] };
+            for my $x (@parti ? @parti : $d) {
+                $m{monta}++ if defined $x->{MountPoint} || $montato{ $x->{DeviceIdentifier} // '' };
+                push @{ $m{formati} }, formato($x->{Content}) unless ($x->{Content} // '') eq 'EFI' && @parti > 1 || !@parti && ($x->{Content} // '') =~ /_scheme$|\A\z/;
+            }
+        }
+        my %gia;
+        $m{formati} = [grep { !$gia{$_}++ } @{ $m{formati} }];
+        push @esito, \%m;
+    }
+    return @esito;
+}
+
+sub verdetto_usb {    # macOS con Anathema non avvisa quando una chiavetta non si legge: lo si dice qui
+    my @m = @_;
+    return ('avviso', L('Nessuna chiavetta vista, nemmeno in ioreg. Se ce n\'è una inserita, il guasto è prima del formato: presa, cavo o chiavetta. Provala in un\'altra presa, senza hub',
+        'No stick seen, not even in ioreg. If one is plugged in, the fault comes before the format: port, cable or stick. Try another port, without a hub')) unless @m;
+    my ($male, @r) = (0);
+    for my $m (@m) {
+        my $t = L('Presa ', 'Port ') . "$m->{presa}, $m->{veloce}: ";
+        if ($m->{monta}) { push @r, $t . L('si legge', 'readable'); next }
+        $male++;
+        push @r, $t . (!@{ $m->{dischi} } ? L('vista, ma non dà nessun disco', 'seen, but it gives no disk')
+            : L('vista ma non leggibile, formato: ', 'seen but not readable, format: ') . (join(' + ', @{ $m->{formati} }) || L('nessuno riconosciuto', 'none recognized')));
+    }
+    return ($male ? 'avviso' : 'ok', join '; ', @r);
+}
+
 sub controllo_usb {
+    my @m = memorie_usb(prog(30, '/usr/sbin/ioreg', '-w0', '-l', '-r', '-c', 'IOUSBHostDevice'), prog(25, '/usr/sbin/diskutil', 'list', '-plist'));
     my @r = map { s/\s*<class.*//r } grep { /\+-o|"(?:PortNum|Device Speed|USBSpeed|idVendor|idProduct)"/ } righe(prog(20, '/usr/sbin/ioreg', '-w0', '-l', '-p', 'IOUSB'));
-    my $n = grep { /\+-o/ } @r;
-    return ('ok', L('Voci USB: ', 'USB entries: ') . $n, join "\n", map { substr $_, 0, 200 } prime(400, @r));
+    my ($livello, $t) = verdetto_usb(@m);
+    return ($livello, $t, sezione(L('Memorie USB', 'USB storage'), join "\n", map { "$_->{id}  " . (verdetto_usb($_))[1] . "  (@{ $_->{dischi} })" } @m)
+        . sezione(L('Tutto l\'USB', 'All of USB'), join "\n", map { substr $_, 0, 200 } prime(400, @r)));
 }
 
 sub riassunto_arresto {    # le righe utili di un .ips o .panic
@@ -526,7 +630,7 @@ my @CONTROLLI = (
     ['driver', 'Driver caricati (kext)', 'Loaded drivers (kexts)', \&controllo_driver],
     ['audio', 'Audio', 'Audio', \&controllo_audio],
     ['rete', 'Rete', 'Network', \&controllo_rete],
-    ['usb', 'USB', 'USB', \&controllo_usb],
+    ['usb', 'USB: chiavette viste e leggibili', 'USB: sticks seen and readable', \&controllo_usb],
     ['arresti', 'Arresti e blocchi recenti', 'Recent crashes and panics', \&controllo_arresti],
     ['anathema', 'Registri di Anathema e HackMate', 'Anathema and HackMate logs', \&controllo_anathema],
     ['spazio', 'Dischi e spazio', 'Disks and space', \&controllo_spazio],

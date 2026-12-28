@@ -852,6 +852,11 @@ se ti fidi davvero.
 - Si spegne se chiudi, copri o riduci la finestra, se lo schermo si blocca, o con «Togli il
   controllo».
 
+**Una chiavetta non compare?** Con Anathema macOS 27 non avvisa se non riesce a leggerla. Il
+controllo «USB», che è anche nel rapporto, dice se è stata vista ma ha un formato che non si
+legge, e quale, oppure se non è stata vista affatto. Se macOS ti propone di inizializzarla,
+non farlo: cancella tutto.
+
 **Senza Internet** premi «Salva un rapporto»: il file finisce in
 `/Utenti/Condivisa/HackMate` (in inglese `/Users/Shared/HackMate`) e puoi copiarlo su
 una chiavetta.

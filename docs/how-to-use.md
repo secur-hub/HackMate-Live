@@ -850,6 +850,11 @@ you really trust them.
 - It turns off if you close, cover or minimize the window, if the screen locks, or with
   "Withdraw control".
 
+**A stick does not show up?** With Anathema, macOS 27 gives no warning when it cannot read one.
+The "USB" check, also in the report, says whether it was seen but has a format that cannot be
+read, and which one, or was not seen at all. If macOS offers to initialize it, do not: that
+erases everything.
+
 **Without Internet** press "Save a report": the file goes to `/Users/Shared/HackMate` and
 you can copy it to a stick.
 

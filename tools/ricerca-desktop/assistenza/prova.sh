@@ -48,6 +48,7 @@ else d "solo la finestra: il resto è nella run 52377085773"; fi
 d "passo chiavette e copia in Applicazioni"
 /sbin/mount | grep -v 'disk1s\|devfs\|autofs\|map ' | p montati
 /usr/sbin/diskutil list external | p dischi
+utente /usr/bin/perl -e 'require shift; my @r = controllo_usb(); print byte("$r[0] $r[1]\n$r[2]")' "$R/motore.pl" | head -40 | p usb
 APP="HackMate Assistenza.app"; vero=$T/vero.app; mv "/Applications/$APP" $vero; mv /usr/local/hackmate/assistenza.conf $T/   # come un macOS 27 installato prima
 uguale() { /usr/bin/diff -r -x assistenza.conf $vero "$1" 2>&1 | head -5 | p diverso; /usr/bin/diff -rq -x assistenza.conf $vero "$1" >/dev/null 2>&1; }
 v=$(ls -d /Volumes/*/"$APP" 2>/dev/null | head -1); [ -n "$v" ] && d "ESITO iso-letta-da-macOS SI $v" || d "ESITO iso-letta-da-macOS NO"

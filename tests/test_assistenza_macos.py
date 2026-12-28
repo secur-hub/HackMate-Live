@@ -201,6 +201,58 @@ class Registri(Base):
         self.assertEqual([bool(perl("print byte(manca_qualcuno(@ARGV));", *map(str, c))) for c in casi], [False] + [True] * 6)
 
 
+def usb(posto: int, disco: str = "", interfaccia: int = 8, velocita: str = '"Device Speed" = 3', rientro: str = "") -> str:
+    """Un dispositivo come lo scrive «ioreg -l -r -c IOUSBHostDevice»."""
+    r = ["+-o Chiavetta di Tizio@%08x  <class IOUSBHostDevice, id 0x100000abc, registered, matched, active, busy 0 (3 ms), retain 30>" % posto, "  {", f'    "locationID" = {posto}',
+         '    "USB Serial Number" = "SEGRETO123"', '    "idVendor" = 2385', '    "idProduct" = 5734', "    " + velocita, "  }",
+         "  +-o IOUSBHostInterface@0  <class IOUSBHostInterface, id 0x100000abd>", "    {", f'      "bInterfaceClass" = {interfaccia}', "    }"]
+    if disco:
+        r += ["    +-o Kingston Media  <class IOMedia, id 0x100000abe>", "      {", '        "Whole" = Yes', f'        "BSD Name" = "{disco}"', "      }",
+              "      +-o NOMEVOLUME@1  <class IOMedia, id 0x100000abf>", "          {", '            "Whole" = No', f'            "BSD Name" = "{disco}s1"', "          }"]
+    return "\n".join(rientro + x for x in r) + "\n"
+
+
+@unittest.skipUnless(PERL, "perl non installato")
+class Usb(Base):
+    """«Vista ma non leggibile» non è «non vista»: la causa è in un altro posto."""
+
+    def verdetto(self, io: str, *dischi) -> list:
+        elenco = plistlib.dumps({"AllDisks": [], "AllDisksAndPartitions": list(dischi)}).decode()
+        return json.loads(perl("local $/; my $d = JSON::PP->new->utf8->decode(<STDIN>); print JSON::PP->new->utf8->encode([verdetto_usb(memorie_usb(@$d))]);", dati=json.dumps([io, elenco])))
+
+    @staticmethod
+    def disco(nome: str, *parti, **altro) -> dict:
+        return {"DeviceIdentifier": nome, "Content": "GUID_partition_scheme", "Size": 1, **altro,
+                "Partitions": [{"DeviceIdentifier": f"{nome}s{n + 1}", "Content": t, "VolumeName": "NOMEVOLUME", **({"MountPoint": m} if m else {})} for n, (t, m) in enumerate(parti)]}
+
+    def test_seen_but_not_readable(self):
+        for tipo, detto in (("Apple_HFS", "HFS+"), ("Apple_CoreStorage", "CoreStorage"), ("Microsoft Basic Data", "NTFS o exFAT"), ("Windows_NTFS", "NTFS o exFAT"),
+                            ("Linux Filesystem", "ext4"), ("Apple_APFS", "APFS")):
+            livello, testo = self.verdetto(usb(0x14300000, "disk4"), self.disco("disk4", ("EFI", None), (tipo, None)))
+            self.assertEqual(livello, "avviso")
+            self.assertTrue(testo.startswith("Presa 3, 5 Gb/s: vista ma non leggibile, formato: "), testo)
+            self.assertIn(detto, testo)
+            self.assertNotRegex(testo, "SEGRETO|Tizio|NOMEVOLUME|EFI")
+        self.assertIn("nessuno riconosciuto", self.verdetto(usb(0x14300000, "disk4"), {"DeviceIdentifier": "disk4", "Content": "", "Size": 1})[1])
+
+    def test_not_seen(self):
+        for io in ("", usb(0x14300000, interfaccia=3)):                         # una tastiera non è una chiavetta
+            livello, testo = self.verdetto(io, self.disco("disk0", ("Apple_APFS", None)))
+            self.assertEqual((livello, testo[:46]), ("avviso", "Nessuna chiavetta vista, nemmeno in ioreg. Se "))
+
+    def test_readable_and_no_disk(self):
+        montata = self.disco("disk4", ("EFI", None), ("Microsoft Basic Data", "/Volumes/NOMEVOLUME"))
+        self.assertEqual(self.verdetto(usb(0x14200000, "disk4", velocita='"UsbLinkSpeed" = 480000000'), montata), ["ok", "Presa 2, 480 Mb/s: si legge"])
+        apfs = [self.disco("disk4", ("Apple_APFS", None)), {"DeviceIdentifier": "disk5", "Content": "x", "APFSPhysicalStores": [{"DeviceIdentifier": "disk4s1"}],
+                                                           "APFSVolumes": [{"DeviceIdentifier": "disk5s1", "MountPoint": "/Volumes/NOMEVOLUME"}]}]
+        self.assertEqual(self.verdetto(usb(0x14200000, "disk4"), *apfs)[0], "ok")
+        self.assertIn("non dà nessun disco", self.verdetto(usb(0x14200000))[1])
+        # dietro un hub, che ioreg scrive due volte; una si legge e una no
+        hub = usb(0x14100000, interfaccia=9) + usb(0x14120000, "disk6", velocita='"USBSpeed" = 3', rientro="    ") + usb(0x14120000, "disk6", velocita='"USBSpeed" = 3')
+        self.assertEqual(self.verdetto(hub + usb(0x14200000, "disk4"), montata, self.disco("disk6", ("Linux", None))),
+                         ["avviso", "Presa 1.2, 480 Mb/s: vista ma non leggibile, formato: Linux, per esempio ext4; Presa 2, 5 Gb/s: si legge"])
+
+
 class MacosSpento(Base):
     """Il controllo della live che legge gli stessi registri dal disco di macOS, con anathema-media."""
 
