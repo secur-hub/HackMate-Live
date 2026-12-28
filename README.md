@@ -48,8 +48,8 @@ Come per la 1.12, tutto riguarda la strada sperimentale con Anathema ed è una
 **prova**: leggi [docs/limitazioni.md](docs/limitazioni.md) prima di usarla.
 
 - **Tutti i processori dal primo avvio.** Quando installi macOS 27 la guida
-  propone di farlo partire con tutti i processori, molto più veloce, e ti avvisa
-  che su alcuni computer può bloccarsi. Ne propone uno solo dove si è già visto
+  propone di farlo partire con tutti i processori, ti dice se su quel modello non
+  è mai stato provato e ti avvisa che può bloccarsi. Ne propone uno solo dove si è già visto
   un blocco, o dove il contatore del tempo del processore non è costante.
 - **«macOS 27 non parte? Torna a un processore».** Nuova voce del menu F9:
   riporta il disco a un processore solo, senza reinstallare, senza Internet e

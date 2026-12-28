@@ -107,7 +107,7 @@ class GuideFlow(unittest.TestCase):
                                    "recovery": True}
         guide.hana.cpu_disks = lambda: []                  # mai una partizione EFI vera nei test
         guide.hana.cpu_damaged = lambda: []
-        guide.hana.cpu_advice = lambda: {"cores": 4, "threads": 4, "default": "1", "try": True, "why": "intel"}
+        guide.hana.cpu_advice = lambda: {"cores": 4, "threads": 4, "default": "1", "try": True, "tried": True, "why": "intel"}
 
     def _run(self, coro):
         return asyncio.run(coro)
@@ -1957,13 +1957,21 @@ class GuideFlow(unittest.TestCase):
         on = {"modello": "skl", "rete": "re", "audio": "ioaudiohda", "metal": "0", "opengl": "0"}
         seen, calls = self._before_writing([["enter"], ["enter"]], intel=self.B85, intel_on=on)
         self.assertIn("mancheranno: Metal (l'accelerazione grafica).", seen[0], "networking and sound are there")
-        self.assertIn("su alcuni computer può bloccarsi: schermo nero, immagine ferma o riavvii da solo", seen[0])
+        self.assertIn("su alcuni modelli può bloccarsi: schermo nero, immagine ferma o riavvii da solo", seen[0])
+        self.assertNotIn("veloce", seen[0], "not measured on a real PC")
         self.assertIn("premi F9 e scegli «macOS 27 non parte? Torna a un processore»", seen[0])
         self.assertIn("Tutti i processori (consigliato)", seen[0])
         self.assertIn("Su quale disco", seen[1])
         self.assertEqual(calls, [("start", "scrivi", "/dev/sdc", False, {"HML_CPUS": "tutti"})])
         seen, calls = self._before_writing([["down", "enter"], ["enter"]], intel=self.B85, intel_on=on)
         self.assertEqual(calls[0][-1], {"HML_CPUS": "1"}, "one processor is a choice")
+
+    def test_never_tried_on_this_model_is_said(self):
+        adv = {"cores": 4, "threads": 8, "default": "tutti", "try": True, "tried": False, "why": "intel"}
+        seen, calls = self._before_writing([["enter"], ["enter"]], advice=adv)
+        self.assertIn("Tutti i processori (proposto: mai provato su questo modello)", seen[0])
+        self.assertNotIn("consigliato", seen[0])
+        self.assertEqual(calls[0][-1], {"HML_CPUS": "tutti"}, "still the proposal")
 
     def test_one_processor_is_the_proposal_where_the_start_hung(self):
         adv = {"cores": 10, "threads": 16, "default": "1", "try": False, "why": "hybrid"}
@@ -1998,7 +2006,7 @@ class GuideFlow(unittest.TestCase):
         self._intel(steps, **done, cpu_disks=[disk], assist=True,
                     written={"disco": "/dev/sdc", "opengl": "0", "aggiunte": "assistenza", "processori": "tutti"})
         self.assertIn("Driver su questo disco: grafica Intel no, Metal no, rete no, audio no", seen["state"])
-        self.assertIn("macOS 27 parte con tutti i processori: è più veloce, ma su alcuni computer può bloccarsi", seen["state"])
+        self.assertIn("macOS 27 parte con tutti i processori: su alcuni computer può bloccarsi", seen["state"])
         self.assertEqual(seen["state"].count("macOS 27 non parte? Torna a un processore"), 1, "said once")
         self.assertIn("Assistenza a distanza: installata, spenta finché non la apri.", seen["state"])
         self._intel(steps, **done, cpu_disks=[self.CPU_DISK], assist=True,

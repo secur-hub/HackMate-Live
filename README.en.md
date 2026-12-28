@@ -48,8 +48,8 @@ As for 1.12, everything belongs to the experimental route with Anathema and is
 a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
 
 - **All the processors from the first start.** When you install macOS 27 the
-  guide proposes starting it with all the processors, which is much faster, and
-  warns you that on some computers it may hang. It proposes only one where a
+  guide proposes starting it with all the processors, tells you when that was
+  never tried on that model and warns you that it may hang. It proposes only one where a
   hang was already seen, or where the processor's time counter is not constant.
 - **"macOS 27 does not start? Go back to one processor".** New entry in the F9
   menu: it sets the disk back to a single processor without reinstalling, without

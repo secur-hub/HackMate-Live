@@ -1083,10 +1083,10 @@ class AnathemaScreen(StepScreen):
         cpus = hana.written_drivers().get("processori", "")
         if cpus and cpus != "1":
             lines += ["", f"{s.badge('warn')} " + L(
-                "[b]macOS 27 parte con tutti i processori:[/b] è più veloce, ma su alcuni computer può bloccarsi. Se lo schermo "
+                "[b]macOS 27 parte con tutti i processori:[/b] su alcuni computer può bloccarsi. Se lo schermo "
                 "resta nero o fermo per più di 5 minuti, o il computer si riavvia da solo: spegni, avvia da questa chiavetta, "
                 f"premi F9 e scegli «{cpu_rescue_name()}». Non serve reinstallare.",
-                "[b]macOS 27 starts with all the processors:[/b] it is faster, but on some computers it may hang. If the "
+                "[b]macOS 27 starts with all the processors:[/b] on some computers it may hang. If the "
                 "screen stays black or frozen for more than 5 minutes, or the computer restarts by itself: power off, start "
                 f"from this stick, press F9 and pick \"{cpu_rescue_name()}\". No need to reinstall.")]
         elif (self._cpu_advice or {}).get("why") != "one" and any(
@@ -1644,7 +1644,9 @@ class AnathemaScreen(StepScreen):
         if adv.get("threads"):
             note.append(L(f"Questo computer ha {adv.get('cores') or '?'} core e {adv['threads']} thread.",
                           f"This computer has {adv.get('cores') or '?'} cores and {adv['threads']} threads.")
-                        + " " + (L("La prova è consigliata.", "The test is advised.") if adv.get("try") else
+                        + " " + (L("La prova è consigliata.", "The test is advised.") if adv.get("tried") else
+                                 L("Su questo modello nessuno l'ha ancora provato: la prova si può fare.",
+                                   "Nobody has tried it on this model yet: the test can be done.") if adv.get("try") else
                                  L("La prova non è consigliata qui, ma si può fare.",
                                    "The test is not advised here, but it can be done.")))
         note.append(L("Come funziona: il caricatore usa la prova una volta sola, poi torna da solo a come prima. Se macOS "
@@ -1838,14 +1840,16 @@ class AnathemaScreen(StepScreen):
             choices = [("1", L("Continua", "Continue"))]
         else:
             lines += ["", L(
-                "[b]Processori.[/b] Con tutti i processori macOS 27 è molto più veloce, ma su alcuni computer può bloccarsi: "
+                "[b]Processori.[/b] Con tutti i processori macOS 27 usa tutto il computer, ma su alcuni modelli può bloccarsi: "
                 "schermo nero, immagine ferma o riavvii da solo. Se succede non serve reinstallare: aspetta 5 minuti, spegni, "
                 f"avvia da questa chiavetta, premi F9 e scegli «{cpu_rescue_name()}».",
-                "[b]Processors.[/b] With all the processors macOS 27 is much faster, but on some computers it may hang: "
+                "[b]Processors.[/b] With all the processors macOS 27 uses the whole computer, but on some models it may hang: "
                 "black screen, frozen picture or restarts by itself. If that happens there is no need to reinstall: wait 5 "
                 f"minutes, power off, start from this stick, press F9 and pick \"{cpu_rescue_name()}\".")]
             if adv.get("try", True):
-                choices = [("tutti", L("Tutti i processori (consigliato)", "All the processors (recommended)")),
+                choices = [("tutti", L("Tutti i processori (consigliato)", "All the processors (recommended)")
+                            if adv.get("tried") else L("Tutti i processori (proposto: mai provato su questo modello)",
+                                                       "All the processors (proposed: never tried on this model)")),
                            ("1", L("Un solo processore: più lento, più prudente", "Only one processor: slower, safer"))]
             else:
                 lines.append({
@@ -1859,8 +1863,8 @@ class AnathemaScreen(StepScreen):
                              "several processors macOS may stop."),
                 }.get(adv.get("why"), L("Qui è consigliato uno solo.", "Only one is recommended here.")))
                 choices = [("1", L("Un solo processore (consigliato qui)", "Only one processor (recommended here)")),
-                           ("tutti", L("Tutti i processori: più veloce, può bloccarsi",
-                                       "All the processors: faster, may hang"))]
+                           ("tutti", L("Tutti i processori: può bloccarsi",
+                                       "All the processors: may hang"))]
         self.app.push_screen(ChoiceModal(L("Prima di installare macOS 27", "Before installing macOS 27"), choices,
                                          "\n".join(lines), current=choices[0][0]),
                              lambda key: self._ask_disk(dict(extra or {}, HML_CPUS=key)) if key else None)
