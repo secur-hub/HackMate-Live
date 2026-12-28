@@ -211,6 +211,13 @@ if [ "$PROVE" = uso ]; then
   prova_uso excel XLMAIN incasso
   prova_uso word OpusApp 'Secondo documento'
   CANALI=err+all,fixme+all,warn+all,+seh,+opc,+wincodecs,+storage,+debugstr,+loaddll prova_uso powerpoint PPTFrameClass "Secondo documento"; for x in 'salva una copia' 'salva in .odp' 'salva con nome'; do riassunto tratto "$R/uso-powerpoint.log" "$x"; done
+  # Che cosa manca a Direct2D quando Office disegna senza Direct3D: solo le chiamate agli effetti, mai testo né contenuto di file
+  V='HKCU\Software\Microsoft\Office\16.0\Common\Graphics'; wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 1 /f > /dev/null 2>&1
+  WINEDEBUG=err+all,fixme+all,+d2d ATTESE='20 25' apri word-uno WINWORD 'C:\prova.rtf' | grep -E '^(==|AVVIO|--)'
+  LC_ALL=C grep -aE 'd2d_effect_|d2d_transform_graph_|d2d_effect_context_|d2d_blend_transform_|DrawImage|CreateEffect|GetImageLocalBounds|GetImageWorldBounds|PushAxisAlignedClip|(fixme|warn|err):d2d' "$R/word-uno.log" | grep -avE 'RegisterEffectFromStr' | cut -c1-260 > "$R/effetti.txt"
+  echo "== effetti di Direct2D: prime 300 righe di $(wc -l < "$R/effetti.txt" | tr -d ' ')"; head -300 "$R/effetti.txt"
+  echo "== effetti di Direct2D, contati"; perl -pe 's/^([0-9a-f]{4}:)+//; s/\{[0-9a-f-]{36}\}(*SKIP)(*F)|0x[0-9a-f]+|\b[0-9a-f]{8,16}\b|(?<![\w#])-?\d+(\.\d+)?(e[-+]?\d+)?\b/#/gi' "$R/effetti.txt" | LC_ALL=C sort | uniq -c | sort -rn | head -400
+  wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 0 /f > /dev/null 2>&1
   spegni; exit 0
 fi
 # Il rapporto delle cadute funziona? Un programma nostro che cade apposta
