@@ -43,7 +43,7 @@ elif sys.argv[1] == 'campione':
         m = re.match(r'^([ +!:|]*)(\d+) (.*)', l)
         if not m or l.startswith('Sort') or n > 260: continue
         k = int(m[2]); nome = re.sub(r'\s*\[0x.*|\s*load address.*|0x[0-9a-f]+', '', m[3]).strip()
-        if nome.startswith('Thread_'): tot = k; print(f'  filo, {k} campioni'); n += 1; continue
+        if nome.startswith('Thread_'): tot = k; print('  filo', re.sub(r'^Thread_\d+:?\s*', '', nome)[:80], k); n += 1; continue
         if tot and k * 2 >= tot: print(f'    {k:5} {nome[:130]}'); n += 1
 elif sys.argv[1] == 'fili':
     q, n, tot = False, 0, 0

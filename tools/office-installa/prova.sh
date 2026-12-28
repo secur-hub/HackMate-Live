@@ -116,8 +116,8 @@ apri() { # nome programma [documento]; ATTESE = secondi, e dopo ogni attesa oltr
   if grep -q 'NUIDialog' "$R/finestre.txt"; then entro 40 wine "$W/finestre.exe" scosta 2>/dev/null | tr -d '\r'; sleep 8; echo "-- finestra della privacy spostata"; finestre; misura "$n-sotto"; fi
   # Direct3D fermo: dove si trovano i fili, visti dal Mac (solo nomi di funzioni) e da Wine
   if grep -q 'wined3d_cs" wait timed out' "$R/$n.log"; then echo "-- $n: Direct3D fermo"
-    entro 60 sample "$(pgrep -f "Office16.$e.EXE" | tail -1)" 4 -file "$R/$n-campione.log" > /dev/null 2>&1; WINEDEBUG=-all entro 150 wine winedbg --command 'bt all' > "$R/$n-fili.log" 2>/dev/null
-    riassunto campione "$R/$n-campione.log"; riassunto fili "$R/$n-fili.log"; fi
+    local q=$(pgrep -f "Office16.$e.EXE" | tail -1); entro 60 sample "$q" 4 -file "$R/$n-campione.log" > /dev/null 2>&1; sleep 10; entro 60 sample "$q" 4 -file "$R/$n-campione2.log" > /dev/null 2>&1; WINEDEBUG=-all entro 150 wine winedbg --command 'bt all' > "$R/$n-fili.log" 2>/dev/null
+    riassunto campione "$R/$n-campione.log"; riassunto campione "$R/$n-campione2.log"; riassunto fili "$R/$n-fili.log"; fi
   processi | grep -i -E 'office16|clicktorun' | cut -c1-120
   kill -0 $pid 2>/dev/null && echo "AVVIO $n: acceso dopo $t s" || { wait $pid; echo "AVVIO $n: chiuso, uscita $?"; }
   riassunto wine "$R/$n.log" 25; pkill -9 -f "$e.EXE"; pkill -9 -f "$e.exe"; sleep 3
@@ -134,8 +134,7 @@ for g in 1 2; do
   apri excel-$g EXCEL 'C:\prova.csv'; if [ $g = 1 ]; then apri powerpoint-1 POWERPNT /B; else apri powerpoint-2 POWERPNT 'C:\scaletta.rtf'; fi   # senza documento c'è solo la pagina iniziale, senza schede
 done
 # I comandi a OpenGL dati dallo stesso filo che li chiede, invece che da uno a parte
-D='HKCU\Software\Wine\Direct3D'; wine reg add "$D" /v csmt /t REG_DWORD /d 0 /f > /dev/null 2>&1
-apri word-filo WINWORD 'C:\prova.rtf'; wine reg delete "$D" /v csmt /f > /dev/null 2>&1
+WINED3D_CONFIG=csmt=0 apri word-filo WINWORD 'C:\prova.rtf'
 # Il confronto: con 1 Office disegna senza Direct3D e gli serve l'effetto Atlas di Direct2D
 V='HKCU\Software\Microsoft\Office\16.0\Common\Graphics'; wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 1 /f > /dev/null 2>&1
 WINEDEBUG=err+all,fixme+all,warn+d2d,warn+dwrite,warn+dxgi,warn+d3d11,+dcomp ATTESE='20 25 45' apri word-uno WINWORD 'C:\prova.rtf'; riassunto disegno "$R/word-uno.log"
