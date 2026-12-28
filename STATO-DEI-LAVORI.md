@@ -2904,6 +2904,13 @@ PC veri stanno **solo nel `main` `d7a1104`**.
 
 #### H: audio sul PC di un amico (25/12, sessione H, agenti H1-H4; finito, niente unito)
 
+**Conferma sul PC vero (28/12, dal proprietario):** con la chiavetta completa (IOAudioHDA con le patch di A25 e H3, scelto da solo
+dalla guida) sul PC di un amico (Z270, ALC887, HD 530 in HDMI) l'audio funziona, insieme a Metal 3, rete Realtek e 4 core. Non
+sappiamo ancora su quali uscite (prese dietro, frontale, casse del monitor). Se qualcuno trova muto: l'uscita predefinita è «HDMI»
+(`ioaudiohda-hdmi-prima.patch`), da cambiare in Impostazioni → Suono; poi `ioreg -w0 -r -l -c IOAudioHDAController`. Per
+l'ALC887 resta il bit 10 del coefficiente 0x0a (PLL), che IOAudioHDA non spegne: una riga in `ioaudiohda-realtek-coef.patch`,
+solo se servisse.
+
 **Prima prova su un PC vero: macOS 27 parte (27/12, PC di un amico, foto del proprietario non pubblicata).** «Informazioni» di macOS: macOS 27.3, grafica «Intel HD Graphics KBL CRB 1536 MB» (il driver KBL ha preso la HD 530), 39,82 GB di memoria, monitor 27" 1920x1080 riconosciuto per nome sull'uscita della scheda madre. Installato con la scelta «con Metal» secondo il proprietario. **Informazioni di sistema → Grafica/Monitor (letto da una foto del proprietario, non pubblicata):** «Intel HD Graphics KBL CRB», Device ID 0x5912 (come la live la presenta), Revision 0x0006, VRAM dinamica 1536 MB, **Metal Support: Metal 3**, monitor principale 1920x1080 a **75 Hz**, colore a 30 bit (ARGB2101010), online. Quindi il dispositivo Metal nasce sulla HD 530 vera. **Da confermare ancora:** che WindowServer componga con Metal (`log show` di WindowServer), quale chiavetta (completa di D o A39), rete, audio, `sysctl hw.ncpu hw.activecpu`, `boot.log`.
 
 **Dati veri del PC di un amico (26/12, rapporto della live, letto da A):** chipset **Z270 (serie 200)**, non serie 100: il controller HDA è quindi probabilmente 8086:a2f0 e l'xHCI 8086:a2af (le prove nel simulatore usavano a170 e a12f); codec **Realtek ALC887 (ALC887-VD)**; rete **Realtek RTL8111/8168 10ec:8168**, non Intel: serve `M27_NET=1 M27_NET_RE=1`, la chiavetta completa di D ha solo la rete Intel, quindi sotto macOS 27 oggi niente rete; nessun Wi-Fi; un solo disco interno, SSD SATA da 120 GB; 40 GB di RAM; UEFI, Secure Boot e CFG Lock spenti. Da confermare con `lspci -nn` gli ID del controller audio e USB.
