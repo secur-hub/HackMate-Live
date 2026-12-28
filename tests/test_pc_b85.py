@@ -106,7 +106,7 @@ class FourDisks(tha.Base):
     """Quattro dischi: una vecchia EFI di OpenCore, l'avvio di Windows su un disco e i suoi dati su un altro, uno vuoto."""
 
     ESP = {"/dev/sdb1": ("EFI/OC/OpenCore.efi", "EFI/BOOT/BOOTx64.efi"),
-           "/dev/sdc1": ("efi/microsoft/boot/bootmgfw.efi", "EFI/ubuntu/shimx64.efi")}
+           "/dev/sdc1": ("efi/microsoft/boot/bootmgfw.efi", "efi/ubuntu/shimx64.efi")}
 
     def setUp(self):
         super().setUp()

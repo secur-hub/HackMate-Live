@@ -28,7 +28,8 @@ PCI_IDS[0x8086][1].update({
 def build_b85(root: str, ethernet: bool = True, sound: bool = True, chassis: int = 3) -> fx.Machine:
     m = fx.Machine(root)
     m.pci_ids(PCI_IDS)
-    m.cpu("GenuineIntel", 6, 0x3C, 3, "Intel(R) Core(TM) i7-4770 CPU @ 3.40GHz", cores=4, threads=8)
+    m.cpu("GenuineIntel", 6, 0x3C, 3, "Intel(R) Core(TM) i7-4770 CPU @ 3.40GHz", cores=4, threads=8,
+          flags=fx.INTEL_FLAGS + " constant_tsc nonstop_tsc")
     m.meminfo(16000)
     m.efi(secure_boot=False)
     m.pci_root()
