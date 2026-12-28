@@ -2,7 +2,7 @@
 # nel Google Drive del proprietario, senza passare dal suo computer: la scarica dalla prova e la carica con rclone.
 #
 # Il permesso di scrittura è il segreto RCLONE_DRIVE_TOKEN: il testo che stampa «rclone authorize "drive"» sul computer
-# del proprietario dopo l'accesso a Google (meglio un account Google dedicato a HackMate). Il file resta cifrato con
+# del proprietario dopo l'accesso a Google (RCLONE_DRIVE_TOKEN_PC, se c'è, passa davanti). Il file resta cifrato con
 # la password del proprietario; la condivisione («Chiunque abbia il link») la fa lui da Drive, così il link non
 # compare in questo registro pubblico. Contiene software Apple: solo per uso personale.
 name: copia-su-drive
@@ -43,11 +43,11 @@ permissions:
 jobs:
   carica:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - name: Controllo del permesso
         env:
-          TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
+          TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN_PC || secrets.RCLONE_DRIVE_TOKEN }}
         run: |
           case "$TOKEN" in
             *access_token*refresh_token*|*refresh_token*access_token*) echo "permesso di Google Drive: ok" ;;
@@ -57,7 +57,7 @@ jobs:
 
       - name: Prepara rclone e guarda la cartella
         env:
-          TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
+          TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN_PC || secrets.RCLONE_DRIVE_TOKEN }}
           CARTELLA: ${{ github.event.inputs.cartella }}
           ESISTENTE: ${{ github.event.inputs.cartella_esistente }}
         run: |
@@ -130,7 +130,7 @@ jobs:
 
       - name: Carica su Google Drive
         env:
-          TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
+          TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN_PC || secrets.RCLONE_DRIVE_TOKEN }}
           CARTELLA: ${{ github.event.inputs.cartella }}
         run: |
           # configurazione solo in memoria (variabili d'ambiente), niente file con il permesso sul disco
