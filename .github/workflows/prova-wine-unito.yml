@@ -69,9 +69,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: programmi-prove, path: prove.tgz, retention-days: 30 }
 
+  # Con «solo blocchi e testo» nel messaggio del commit si fanno solo i lavori office e misure.
   # Le stesse prove di prova-arrack.yml, più la scelta fra DXMT e il Direct3D di Wine.
   giochi:
     needs: costruisci
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -123,7 +125,7 @@ jobs:
   office:
     needs: costruisci
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -147,12 +149,19 @@ jobs:
           bash altri/office-patch/prova.sh motore unito registri
           bash altri/office-patch/confronta.sh registri unito unito > confronto.txt && e=0 || e=1
           cat confronto.txt; { echo '```'; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - name: La stessa prova molte volte, per i blocchi rari
+        if: always()
+        run: |
+          export GRAFICA="$PWD/uscita-prove/opengl-processore.dylib" WINEDLLPATH_FIRST="$PWD/motore/lib/wine-wined3d"
+          bash tools/wine-unito/ripeti.sh motore uscita-prove 120 21-sfumatura 45-scambio-d2d > ripetute.txt && e=0 || e=1
+          cat ripetute.txt; { echo '```'; grep -vE 'Thread_|\(in ' ripetute.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: registri-office, path: "registri/*.txt\nregistri/*.log", retention-days: 14, if-no-files-found: ignore }
 
   linux:     # le librerie Windows del motore unito sullo stesso Wine per Linux, dove la grafica la fa il processore
     needs: costruisci
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo')"
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -185,6 +194,7 @@ jobs:
 
   finestre:
     needs: costruisci
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -243,6 +253,14 @@ jobs:
           python3 ../tools/arrack-velocita/banco.py misura "$PWD/dati" "${m[@]}" --exe "$PWD/misure.exe" --prefisso "$PWD/pronto-arrack" --giri 11 > computer-${{ matrix.computer }}.json
           python3 ../tools/arrack-velocita/banco.py tabella computer-${{ matrix.computer }}.json --base veloce --tutte
           bash ../tools/arrack-velocita/nuovo.sh 4 veloce="$PWD/banco/veloce" unito="$PWD/banco/unito"
+      - name: Il testo di GDI è un po' più lento, da dove viene (so = veloce con i pezzi Unix del motore unito, pe = veloce con le sue librerie Windows)
+        run: |
+          cd arrack; mkdir -p dati2; m=(); for x in so pe; do cp -cRp banco/veloce banco/$x; done
+          for f in banco/unito/lib/wine/x86_64-unix/{ntdll,win32u,dnsapi,winemac}.so banco/unito/bin/wineserver; do cp "$f" "banco/so/${f#banco/unito/}.nuovo"; mv -f "banco/so/${f#banco/unito/}.nuovo" "banco/so/${f#banco/unito/}"; done
+          for f in banco/unito/lib/wine/x86_64-windows/*; do cmp -s "$f" "banco/pe/${f#banco/unito/}" || { cp "$f" "banco/pe/${f#banco/unito/}.nuovo"; mv -f "banco/pe/${f#banco/unito/}.nuovo" "banco/pe/${f#banco/unito/}"; }; done
+          for d in veloce unito so pe; do m+=("$d=$PWD/banco/$d"); done
+          python3 ../tools/arrack-velocita/banco.py misura "$PWD/dati2" "${m[@]}" --exe "$PWD/misure.exe" --prefisso "$PWD/pronto-arrack" --giri 25 --gruppi gdi > computer-gdi-${{ matrix.computer }}.json
+          python3 ../tools/arrack-velocita/banco.py tabella computer-gdi-${{ matrix.computer }}.json --base veloce --tutte
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "misure-${{ matrix.computer }}", path: "arrack/computer-*.json", retention-days: 30, if-no-files-found: ignore }
@@ -275,7 +293,7 @@ jobs:
     name: "macos27-${{ matrix.tipo }}"
     if: contains(github.event.head_commit.message, 'macOS 27')
     runs-on: ubuntu-24.04
-    timeout-minutes: 200
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -363,10 +381,10 @@ jobs:
           sudo rm -rf /work/accesso /work/m27/credentials
       - name: Disco con Wine
         run: |
-          for i in $(seq 120); do
+          for i in $(seq 300); do
             gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "m27-$TIPO" -D /work/pacco 2>/dev/null && break
             s=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[]|select(.name=="pacco27").conclusion')
-            [ "$s" != failure ] || { echo "::error::il pacchetto di Wine non è riuscito"; exit 1; }; sleep 20
+            case "$s" in failure|cancelled) false;; esac || { echo "::error::il pacchetto di Wine non è riuscito"; exit 1; }; sleep 20
           done
           f=/work/pacco/$TIPO.tar.gz; n=$(stat -c %s "$f"); [ "$n" -lt $((3000 * 1048576)) ]
           truncate -s 4G /work/wine.raw; sgdisk -n 1:2048:0 -t 1:EF00 /work/wine.raw >/dev/null   # tipo EFI: macOS non chiede di inizializzarlo
