@@ -49,6 +49,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pip install "textual>=8,<9" >/dev/null && sudo apt-get install -y -qq mtools dosfstools gdisk clang >/dev/null
+      - name: Partizione EFI rovinata da un blocco, su un disco finto vero (F9)
+        run: |
+          truncate -s 600M /tmp/d.raw; sgdisk -n 1:40:+200M -t 1:EF00 -n 2:0:0 -t 2:AF0A /tmp/d.raw >/dev/null; L=$(sudo losetup -P --find --show /tmp/d.raw); sudo udevadm settle || true
+          sudo mkfs.vfat -F 32 "${L}p1" >/dev/null; sudo mkdir -p /mnt/e; sudo mount "${L}p1" /mnt/e; sudo mkdir -p /mnt/e/anathema /mnt/e/EFI/BOOT
+          head -c 3000000 /dev/urandom | sudo tee /mnt/e/anathema/xkernel >/dev/null; echo "-v dart=0 boot-uuid=X" | sudo tee /mnt/e/anathema/xargs.txt >/dev/null; sudo umount /mnt/e
+          sudo env PYTHONPATH="$PWD/rootfs-overlay/usr/local/lib/hackmate-live" python3 tools/ricerca-desktop/b85/efi-rovinata.py "$L"
+          sudo losetup -d "$L"
       - name: Test mirati della guida e degli script
         run: |
           cd tests && python3 -m unittest test_pc_b85 test_confronta_dischi test_hmlassist test_disco_intero test_usb_porte test_nuc8_wifi test_latitude_f24 test_hwprobe_audio_m27 test_hwprobe_igpu test_hwprobe_anathema \
@@ -57,13 +64,6 @@ jobs:
           exit "${PIPESTATUS[0]}"
       - name: Guida (schermate)
         run: cd tests && python3 -m unittest test_guide 2>&1 | tail -30; exit "${PIPESTATUS[0]}"
-      - name: Partizione EFI rovinata da un blocco, su un disco finto vero (F9)
-        run: |
-          truncate -s 600M /tmp/d.raw; sgdisk -n 1:40:+200M -t 1:EF00 -n 2:0:0 -t 2:AF0A /tmp/d.raw >/dev/null; L=$(sudo losetup -P --find --show /tmp/d.raw); sudo udevadm settle || true
-          sudo mkfs.vfat -F 32 "${L}p1" >/dev/null; sudo mkdir -p /mnt/e; sudo mount "${L}p1" /mnt/e; sudo mkdir -p /mnt/e/anathema /mnt/e/EFI/BOOT
-          head -c 3000000 /dev/urandom | sudo tee /mnt/e/anathema/xkernel >/dev/null; echo "-v dart=0 boot-uuid=X" | sudo tee /mnt/e/anathema/xargs.txt >/dev/null; sudo umount /mnt/e
-          sudo env PYTHONPATH="$PWD/rootfs-overlay/usr/local/lib/hackmate-live" python3 tools/ricerca-desktop/b85/efi-rovinata.py "$L"
-          sudo losetup -d "$L"
       - name: Riga delle porte USB letta dal caricatore vero, e driver Realtek 1.0.1 con i suoi test
         run: |
           git init -q /tmp/a && cd /tmp/a && git fetch -q --depth 1 https://github.com/summythq/anathema "$ANATHEMA_REV" && git checkout -q FETCH_HEAD

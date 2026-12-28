@@ -39,6 +39,9 @@ rc, out = hs.run(["mount", "-t", "vfat", "-o", "ro", dev, "/mnt"], timeout=30)
 print("Linux la monta:", rc == 0, out.strip()[:120])
 assert rc != 0
 assert dev not in [d["dev"] for d in h.cpu_disks()]
+print("disco:", [(p.get("name"), p.get("type"), p.get("fstype"), p.get("parttype")) for p in h._lsblk() if disco.endswith(p["_disk"]["name"])],
+      "disco della live:", hs.boot_disk())
+print("fsck.fat -n -l:", hs.run(["fsck.fat", "-n", "-l", dev], timeout=120))
 trovate = [d for d in h.cpu_damaged() if d["dev"].startswith(disco)]
 print("rovinate:", [(d["dev"], d["sure"]) for d in trovate])
 assert [(d["dev"], d["sure"]) for d in trovate] == [(dev, True)]
