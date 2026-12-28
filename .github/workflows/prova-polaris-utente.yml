@@ -31,9 +31,9 @@ on:
         type: boolean
         default: false
       pezzi:
-        description: "avvio: si = pezzi di Polaris nel disco; no = solo il programma di prova (controllo)"
+        description: "avvio: si = pezzi di Polaris nel disco, driver Metal corretto (polaris-correzioni.py); si-driver = come si, con l'adattatore chiesto dal driver e senza DYLD_INSERT_LIBRARIES; si-originali = driver senza correzioni, come in A32; no = solo il programma di prova (controllo)"
         type: choice
-        options: [si, "no"]
+        options: [si, si-driver, si-originali, "no"]
         default: si
       gruppo:
         description: "avvio: kext AMD nella collezione (polaris10 = AMD9500Controller, AMDRadeonX4000, X4000HWServices, X4000HWLibs; nessuno = controllo)"
@@ -290,7 +290,8 @@ jobs:
         run: |
           set -o pipefail
           command -v ld64.lld >/dev/null || command -v lld >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lld; }
-          LICENZE_APPLE=AGREE W=/work HML_POLARIS="$PEZZI" bash tools/ricerca-amd/polaris-utente/polaris-pezzi.sh
+          case $PEZZI in si-driver) export HML_ADATTATORE_NEL_DRIVER=1 ;; si-originali) export HML_POLARIS_CORREZIONI=no ;; esac
+          LICENZE_APPLE=AGREE W=/work HML_POLARIS="${PEZZI%%-*}" bash tools/ricerca-amd/polaris-utente/polaris-pezzi.sh
           sudo rm -rf /work/polaris/tahoe /work/polaris/anathema/target /work/polaris/aot-target
           df -h /work | tail -1
 
