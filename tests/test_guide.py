@@ -2688,6 +2688,18 @@ class GuideFlow(unittest.TestCase):
                 self.assertIn("utente anathema, password Xy7-pass", text)
                 self.assertEqual(text.count("apertura della tua copia"), 1, "only the last attempt is listed")
         self._run(built())
+        self._hana(opened=True, built=True, phase="intel", login=("anathema", "Xy7-pass"),
+                   progress={"failed": "copia-versione", "done": [("copia-versione", "ERRORE 1", 0)]})
+
+        async def other_version():
+            app = guide.Guide()
+            async with app.run_test(size=(110, 45)) as pilot:
+                await pilot.pause(0.5)
+                await self._open_hana(app, pilot)
+                text = self._texts(app.screen)
+                self.assertIn("è di un'altra versione di Anathema", text)
+                self.assertIn("rifai la copia", text)
+        self._run(other_version())
 
     def test_anathema_written_and_remove(self):
         guide = self.guide

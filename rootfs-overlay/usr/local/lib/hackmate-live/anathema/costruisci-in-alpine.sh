@@ -75,6 +75,25 @@ passo() {  # passo NOME comando...: esegue, registra durata ed esito in $LOGS/ri
 		| tee -a "$LOGS/riepilogo.txt"
 	return $rc
 }
+copia_giusta() {  # copia_giusta CARTELLA: la copia lì dentro è fatta con questa versione di Anathema (copia-rev)? I
+	# driver e il caricatore nuovi su un macOS preparato con un'altra versione non vanno insieme: meglio fermarsi prima.
+	local r nome=anathema-risultato-${ANATHEMA_REV:0:7}.tar.zst.aes
+	r=$(head -c 64 "$1/copia-rev" 2>/dev/null | tr -d ' \r\n') || r=
+	if [[ $r =~ ^[0-9a-f]{7,40}$ && $ANATHEMA_REV == "$r"* ]]; then echo "copia di Anathema ${r:0:7}: è la versione di questa live"; return 0; fi
+	if [[ $r =~ ^[0-9a-f]{7,40}$ ]]; then
+		echo "Questa copia di macOS 27 è fatta con un'altra versione di Anathema: ${r:0:7}, qui serve ${ANATHEMA_REV:0:7}."
+		echo "This macOS 27 copy was made with another version of Anathema: ${r:0:7}, this live needs ${ANATHEMA_REV:0:7}."
+	else
+		echo "Non si sa con quale versione di Anathema è fatta questa copia di macOS 27: qui serve ${ANATHEMA_REV:0:7}."
+		echo "The Anathema version of this macOS 27 copy is unknown: this live needs ${ANATHEMA_REV:0:7}."
+	fi
+	echo "Mi fermo senza cambiare niente. Elimina l'area di lavoro e rifai la copia, oppure scarica di nuovo quella giusta senza cambiarle nome: $nome (o lo .zip di GitHub)."
+	echo "Stopping, nothing was changed. Delete the work area and build the copy again, or download the right one again and keep its name: $nome (or the GitHub .zip)."
+	return 1
+}
+copia_ferma() {  # prima di usare la copia in $M: se è di un'altra versione, o non si sa, finisce qui con uscita 8
+	passo copia-versione copia_giusta "$M" || exit 8
+}
 lavori_aot() {  # lavori_aot KB_DI_MEMORIA PROCESSORI: quanti pezzi il ricompilatore (m27aot) compila insieme.
 	# Ogni pezzo di un programma grande può chiedere qualche GB a clang: un lavoro ogni 3 GB, tenendone 4 per la live e
 	# il sistema, mai più dei processori. Con 16 GB e 4 processori (le macchine di GitHub, collaudate) restano 4; con
@@ -416,7 +435,7 @@ PY
 			}
 			scarica() {  # riprende da dove era arrivato; ogni 30 secondi dice quanto ha scaricato
 				if [ -n "$DRIVE" ]; then URL=$(drive_link) || return 1; fi
-				curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 -C - -o "$FILE" "$URL" & local pid=$! n=0
+				curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 -C - -D "$FILE.testate" -o "$FILE" "$URL" & local pid=$! n=0
 				while kill -0 $pid 2>/dev/null; do   # controlla spesso, scrive ogni 30 secondi
 					sleep 2; n=$((n + 1))
 					[ $((n % 15)) = 0 ] && echo "scaricati $(du -h "$FILE" 2>/dev/null | cut -f1)" >&3
@@ -445,10 +464,16 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 		*) cat "$FILE" ;;
 		esac
 	}
+	nome_vero() {  # il nome che dà il sito (Google Drive non lo mette nell'indirizzo), altrimenti quello del file
+		local n=
+		[ -z "$SCARICATA" ] || n=$(tr -d '\r' 2>/dev/null <"$FILE.testate" \
+			| sed -n 's/^[Cc]ontent-[Dd]isposition:.*filename="\{0,1\}\([^";]*\).*/\1/p' | tail -n 1) || n=
+		printf '%s\n' "${n:-${FILE##*/}}"
+	}
 	copia_rev() {  # le 7 cifre nel nome anathema-risultato-XXXXXXX.tar.zst.aes, anche dentro lo .zip
 		{ case $(head -c 2 "$FILE") in
 		PK) python3 -I -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$FILE" ;;
-		*) printf '%s\n' "${FILE##*/}" ;;
+		*) nome_vero ;;
 		esac; } | sed -n 's/^\(.*\/\)\{0,1\}anathema-risultato-\([0-9a-f]\{7\}\)\.tar\.zst\.aes$/\2/p' | head -n 1
 	}
 	# stessi parametri della prova su GitHub: AES-256-CBC, PBKDF2 con 200000 iterazioni
@@ -459,6 +484,11 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 	risultato)
 		importa() { apri | tar -x -C "$N" && [ -f "$N/deb/pipe273.target.qcow2" ] && [ -f "$N/stick/stick.img" ]; }
 		passo importa-copia importa || { rm -rf "$N"; echo "la copia non si apre: password sbagliata o file incompleto"; exit 3; }
+		# con quale versione di Anathema è fatta: la scrive anathema-prova nella copia, prima c'era solo nel nome del file.
+		# Una copia sbagliata non prende il posto di quella che c'è già; se è stata scaricata va riscaricata.
+		[ -s "$N/copia-rev" ] || copia_rev >"$N/copia-rev" || true
+		passo copia-versione copia_giusta "$N" || {
+			rm -rf "$N"; [ -z "$SCARICATA" ] || rm -f "$SCARICATA" "$SCARICATA.completo" "$SCARICATA.testate"; exit 8; }
 		mkdir -p "$M/deb" "$M/stick" "$M/credentials"
 		# un caricatore con i driver Intel fatto per la copia di prima non vale per questa
 		rm -rf "$M/stick/stick.img.originale" "$M/intel.txt" "$M/gl"
@@ -468,7 +498,7 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 		# versioni non rifà il caricatore (fase intel). Una lista rimasta da un'altra copia non vale per questa.
 		rm -f "$M/trustcache.bin" "$M/trustcache.tsv"
 		[ -f "$N/trustcache.bin" ] && mv -f "$N/trustcache.bin" "$M/"
-		copia_rev >"$M/copia-rev" || true      # con quale versione di Anathema è fatta (installato.py); vuoto = non si sa
+		mv -f "$N/copia-rev" "$M/"
 		for f in user password; do [ -f "$N/credentials/$f" ] && mv -f "$N/credentials/$f" "$M/credentials/"; done
 		chmod 600 "$M/credentials/password" 2>/dev/null || true ;;
 	programmi)
@@ -480,7 +510,7 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 	esac
 	rm -rf "$N"
 	# il file scaricato non serve più (se la password era sbagliata resta, per riprovare senza riscaricarlo)
-	[ -n "$SCARICATA" ] && rm -f "$SCARICATA" "$SCARICATA.completo"
+	[ -n "$SCARICATA" ] && rm -f "$SCARICATA" "$SCARICATA.completo" "$SCARICATA.testate"
 	log "fatto: copia importata ($TIPO)"
 	exit 0
 fi
@@ -492,6 +522,7 @@ fi
 if [ "$FASE" = scrivi ]; then
 	DEV=${2:?serve il disco di destinazione, es. /dev/sdb}
 	M=$W/m27; DISK=$M/deb/pipe273.target.qcow2; STICK=$M/stick/stick.img
+	[ ! -f "$DISK" ] || copia_ferma     # prima di toccare il disco scelto
 	[ -b "$DEV" ] || { echo "$DEV non è un disco"; exit 2; }
 	# dopo una copia personale importata la costruzione non c'è stata: gli attrezzi vanno installati qui
 	for t in qemu-img sgdisk mcopy python3 blockdev; do
@@ -591,6 +622,7 @@ if [ "$FASE" = corredo ]; then
 	[ "${LICENZE_APPLE:-}" = AGREE ] || { echo "per i driver Intel vanno accettate le licenze Apple (LICENZE_APPLE=AGREE)"; exit 3; }
 	M=$W/m27; INTEL=$(cd "$(dirname "$0")" && pwd)/intel; D=$M/corredo
 	[ -f "$M/stick/stick.img" ] && [ -f "$M/target_uuid" ] || { echo "manca una copia pronta (stick.img e target_uuid)"; exit 2; }
+	copia_ferma
 	# HML_AUDIO: un driver audio solo (lo controlla chiavetta-intel.sh: qui ci si ferma prima di cominciare)
 	case $(audio_nome) in ""|ioaudiohda|anathemahda) ;; *) echo "HML_AUDIO per il corredo: ioaudiohda, anathemahda o 1 (uno solo), oppure vuoto"; exit 3 ;; esac
 	command -v zstd >/dev/null || passo corredo-pacchetti apk add --no-cache zstd
@@ -632,8 +664,10 @@ if [ "$FASE" = corredo ]; then
 fi
 
 if [ "$FASE" = intel ]; then
+	M=$W/m27
+	[ ! -f "$M/stick/stick.img" ] || copia_ferma     # prima di chiedere le licenze: con un'altra versione non servono
 	[ "${LICENZE_APPLE:-}" = AGREE ] || corredo_vale || { echo "per i driver Intel vanno accettate le licenze Apple (LICENZE_APPLE=AGREE)"; exit 3; }
-	M=$W/m27; INTEL=$(cd "$(dirname "$0")" && pwd)/intel
+	INTEL=$(cd "$(dirname "$0")" && pwd)/intel
 	[ -f "$INTEL/chiavetta-intel.sh" ] || { echo "in questa live mancano i driver Intel ($INTEL)"; exit 2; }
 	case $(audio_nome) in ""|ioaudiohda|anathemahda|gfxhda) ;; *)
 		echo "HML_AUDIO: ioaudiohda (IOAudioHDA, analogico e HDMI) oppure anathemahda o 1 (AnathemaHDA, solo analogico):"
@@ -676,6 +710,24 @@ if [ "$FASE" = intel ]; then
 	[ $esito = 0 ] || { echo "driver Intel nel caricatore, ma Metal non è pronto"; exit $esito; }
 	log "fatto: driver Intel nel caricatore"
 	exit 0
+fi
+
+fatto() { [ -f "$M/.fatto-$1" ]; }
+segna() { : >"$M/.fatto-$1"; }
+# I passi già fatti valgono solo per la versione di Anathema che li ha fatti (m27/lavoro-rev, scritto qui sotto)
+lavoro_giusto() {
+	fatto 50 || fatto 81 || fatto 82 || [ -d "$M/root27" ] || [ -d "$M/aot" ] || return 0
+	[ "$(cat "$M/lavoro-rev" 2>/dev/null)" != "$ANATHEMA_REV" ] || return 0
+	echo "La costruzione lasciata a metà in quest'area è di un'altra versione di Anathema: qui serve ${ANATHEMA_REV:0:7}."
+	echo "Elimina l'area di lavoro e ricomincia."
+	echo "The unfinished build in this work area was made with another version of Anathema: this live needs ${ANATHEMA_REV:0:7}."
+	echo "Delete the work area and start again."
+	return 1
+}
+if [ "$FASE" = completa ]; then     # subito, prima di compilare gli strumenti
+	M=$W/m27; mkdir -p "$M"
+	passo copia-versione lavoro_giusto || exit 8
+	printf '%s\n' "$ANATHEMA_REV" >"$M/lavoro-rev"
 fi
 
 # --------------------------------------------------------------------------- 1. pacchetti
@@ -775,8 +827,6 @@ P=$SRC/tools/m27/r273/pipeline
 
 # Punti di ripresa: dopo i passi 50, 81 e 82 si cancella quello che non serve più (lo spazio dell'area di lavoro
 # non basta per tenere tutto), quindi una ripresa dopo un'interruzione deve saltare i passi già fatti.
-fatto() { [ -f "$M/.fatto-$1" ]; }
-segna() { : >"$M/.fatto-$1"; }
 
 passo sdk-intestazioni tenta python3 -I "$SRC/tools/m27/kext/fetch_kernel_headers.py" --accept-license --dest "$M/sdk"
 # il KDK si estrae una volta sola: «kdk extract» rifiuta una cartella non vuota, quindi a una ripresa lo si salta,

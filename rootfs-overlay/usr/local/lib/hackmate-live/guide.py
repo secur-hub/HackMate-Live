@@ -587,6 +587,7 @@ class AnathemaScreen(StepScreen):
         "importa-pacchetti": ("strumenti per aprire la copia", "tools to open the copy"),
         "importa-copia": ("apertura della tua copia", "opening your copy"),
         "importa-download": ("download della tua copia", "downloading your copy"),
+        "copia-versione": ("versione di Anathema della copia", "Anathema version of the copy"),
         "intel-driver": ("caricatore con i driver grafici Intel", "loader with the Intel graphics drivers"),
         "metal-pezzi": ("driver Metal per la grafica Intel", "Metal driver for the Intel graphics"),
         "usb-metal": ("driver Metal sul disco", "Metal driver on the disk"),
@@ -689,6 +690,13 @@ class AnathemaScreen(StepScreen):
             cur = prog["current"]
             label = self.STEP_NAMES.get(cur, (cur, cur))[0 if get_lang() == "it" else 1]
             lines.append(f" {s.badge('wait')} [b]{escape(label)}[/b]")
+        if not prog.get("running") and last.get("copia-versione", ("OK",))[0] != "OK":
+            lines.append(L("[b]La copia di macOS 27 è di un'altra versione di Anathema, o non si sa di quale:[/b] con i "
+                           "driver di questa live non va. Elimina l'area di lavoro e rifai la copia, oppure scarica di "
+                           "nuovo quella giusta senza cambiarle nome. Non è stato cambiato niente.",
+                           "[b]The macOS 27 copy is from another version of Anathema, or from an unknown one:[/b] it does "
+                           "not work with this live's drivers. Delete the work area and build the copy again, or download "
+                           "the right one again and keep its name. Nothing was changed."))
         return "\n".join(lines)
 
     def _show_state(self, st: dict) -> None:
