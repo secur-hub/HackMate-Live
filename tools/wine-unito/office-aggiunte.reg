@@ -1,0 +1,18 @@
+
+; Caratteri liberi al posto di quelli di Office, solo dove gli originali non ci sono: se Office o l'utente li installa, vincono loro.
+; Carlito ha le stesse misure di Calibri, Caladea di Cambria, Selawik di Segoe UI. Gli altri sono solo simili: l'impaginazione può cambiare.
+[HKEY_CURRENT_USER\Software\Wine\Fonts\Replacements]
+"Calibri"="Carlito"
+"Cambria"="Caladea"
+"Calibri Light"="Carlito"
+"Aptos"="Open Sans"
+"Aptos Display"="Open Sans"
+"Aptos Narrow"="Carlito"
+"Segoe UI"="Selawik"
+"Segoe UI Light"="Selawik Light"
+"Segoe UI Semilight"="Selawik Semilight"
+"Segoe UI Semibold"="Selawik Semibold"
+
+; Il servizio di sicurezza parte prima degli altri, come su Windows: lo chiede il servizio di installazione di Office
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\SamSs]
+"Start"=dword:00000002

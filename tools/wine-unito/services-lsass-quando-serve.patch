@@ -1,0 +1,63 @@
+Titolo:  services-lsass-quando-serve
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi (completa la 29 della serie Office)
+Licenza: LGPL-2.1 o successiva (come Wine)
+Che cosa fa:
+  Il servizio di sicurezza (lsass.exe) parte prima degli altri solo quando serve: se SamSs è impostato in automatico, come fa office.reg,
+  o se nel prefisso c'è un servizio automatico di un programma, come quello di installazione di Office. Negli altri prefissi, quelli dei
+  giochi, partiva a ogni avvio e costava circa due decimi di secondo. Chi lo chiede più tardi lo avvia comunque, come sempre in Wine.
+
+--- a/programs/services/services.c
++++ b/programs/services/services.c
+@@ -405,8 +405,21 @@
+     return FALSE;
+ }
+ 
++/* one of the services that come with the system, which never call on the security authority as they start */
++static BOOL is_system_service(const struct service_entry *service)
++{
++    const WCHAR *path = service->config.lpBinaryPathName;
++    WCHAR dir[MAX_PATH];
++    UINT len = GetWindowsDirectoryW(dir, ARRAY_SIZE(dir));
++
++    if (!path || !(service->config.dwServiceType & SERVICE_WIN32)) return TRUE;
++    if (*path == '"') path++;
++    return !wcsnicmp(path, dir, len) || !wcsnicmp(path, L"%SystemRoot%", 12);
++}
++
+ static void scmdatabase_autostart_services(struct scmdatabase *db)
+ {
++    BOOL need_lsa = FALSE;
+     struct service_entry **services_list;
+     unsigned int i = 0;
+     unsigned int size = 32;
+@@ -425,15 +438,20 @@
+ 
+     /* The local security authority runs before any service does: on Windows, wininit starts lsass.exe before the
+      * service control manager starts services, and a service may call on it, through SSPI, as it starts, when
+-     * starting it on demand would wait for the services being started. */
++     * starting it on demand would wait for the services being started. It is one more process at every start, so
++     * only do it when it's set to start automatically or when there is a service that isn't one of ours. */
+     if ((lsa = scmdatabase_find_service(db, L"SamSs")) && lsa->config.dwStartType != SERVICE_DISABLED)
++    {
+         grab_service(lsa);
++        need_lsa = lsa->config.dwStartType == SERVICE_AUTO_START;
++    }
+     else
+         lsa = NULL;
+ 
+     LIST_FOR_EACH_ENTRY(service, &db->services, struct service_entry, entry)
+     {
+         if (service == lsa) continue;
++        if (service->config.dwStartType == SERVICE_AUTO_START && !is_system_service(service)) need_lsa = TRUE;
+         if (service->config.dwStartType == SERVICE_BOOT_START ||
+             service->config.dwStartType == SERVICE_SYSTEM_START ||
+             service->config.dwStartType == SERVICE_AUTO_START ||
+@@ -459,7 +477,7 @@
+ 
+     if (lsa)
+     {
+-        DWORD err = service_start(lsa, 0, NULL);
++        DWORD err = need_lsa ? service_start(lsa, 0, NULL) : ERROR_SUCCESS;
+         if (err != ERROR_SUCCESS && err != ERROR_SERVICE_ALREADY_RUNNING)
+             WINE_FIXME("%s failed to start: %ld\n", wine_dbgstr_w(lsa->name), err);
+         release_service(lsa);

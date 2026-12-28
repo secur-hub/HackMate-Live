@@ -57,6 +57,7 @@ jobs:
           mkdir prove; M=$PWD/arrack/deps-unito/mingw/bin; F=altri/wine-finestre
           for a in x86_64:64 i686:32; do
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o prove/prove${a#*:}.exe altri/office-patch/prove.cpp -ld3d11 -ldxgi -ld2d1 -ldxguid -luuid -lole32 -lcrypt32 -luser32 -ladvapi32 -loleaut32
+            $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -municode -o prove/caratteri${a#*:}.exe tools/wine-unito/caratteri.cpp -ldwrite -lgdi32 -luser32 -luuid -lole32
             $M/${a%:*}-w64-mingw32-clang -O2 -Wall -o prove/due-${a%:*}.exe $F/due.c -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid
           done
           clang -fobjc-arc -O2 -Wno-deprecated-declarations -o prove/conta $F/conta.m -framework Foundation -framework CoreGraphics -framework ImageIO
@@ -131,7 +132,13 @@ jobs:
           bash tools/wine-unito/prendi.sh altri; tar xzf prove.tgz; mv prove uscita-prove
           for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
           (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run motore; bash unito/monta.sh motore
+          # le impostazioni per Office, come le mette chi lo usa
+          WINEPREFIX="$PWD/motore/template" WINEDEBUG=-all motore/bin/wine regedit /S unito/office.reg; WINEPREFIX="$PWD/motore/template" motore/bin/wineserver -w
+          cp -R motore/template pfx-caratteri
+      - name: Caratteri liberi al posto di quelli di Office
+        run: bash tools/wine-unito/caratteri-prova.sh motore pfx-caratteri uscita-prove > caratteri.txt && e=0 || e=1; cat caratteri.txt; exit $e
       - name: Prove della serie Office
+        if: always()
         run: |
           export GRAFICA="$PWD/uscita-prove/opengl-processore.dylib" WINEDLLPATH_FIRST="$PWD/motore/lib/wine-wined3d"
           bash altri/office-patch/prova.sh motore unito registri
@@ -159,6 +166,8 @@ jobs:
           sudo apt-get update -q; v=11.23~noble-1
           sudo apt-get install -qy winehq-devel=$v wine-devel=$v wine-devel-amd64=$v wine-devel-i386:i386=$v \
             libgl1-mesa-dri libgl1-mesa-dri:i386 libgl1:i386 libegl1:i386 libglx-mesa0:i386 libegl-mesa0:i386 xvfb mesa-utils osslsigncode > apt.log 2>&1 || { tail -40 apt.log; exit 1; }
+          # come office.reg: il servizio di sicurezza in automatico (questa prova crea da sé il suo prefisso)
+          i=$(find /opt/wine-devel -name wine.inf); sudo sed -i '/^\[SamSsService\]/,/^StartType/s/^StartType=3/StartType=2/' "$i"; grep -A6 '^\[SamSsService\]' "$i" | grep StartType=2
       - name: Prove della serie Office
         run: |
           bash tools/wine-unito/prendi.sh altri; tar xzf prove.tgz

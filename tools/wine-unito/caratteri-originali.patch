@@ -1,0 +1,19 @@
+Titolo:  caratteri-originali
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Licenza: LGPL-2.1 o successiva (come Wine)
+Che cosa fa:
+  Un carattere sostituito (HKCU\Software\Wine\Fonts\Replacements, per esempio Carlito al posto di Calibri) lascia il posto a
+  quello vero anche quando il vero arriva dopo, caricato dal programma per sé con AddFontResourceEx. Prima il vero restava nascosto.
+
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -871,7 +871,8 @@
+ 
+ static const struct list *get_family_face_list( const struct gdi_font_family *family )
+ {
+-    return family->replacement ? &family->replacement->faces : &family->faces;
++    /* a real font added later, for example by a program for itself, wins over the replacement */
++    return family->replacement && list_empty( &family->faces ) ? &family->replacement->faces : &family->faces;
+ }
+ 
+ static struct gdi_font_face *family_find_face_from_filename( struct gdi_font_family *family, const WCHAR *file_name )

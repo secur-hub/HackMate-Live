@@ -5,6 +5,7 @@ wine-unito: un solo motore Wine 11.23 per macOS Intel, per i giochi (DXMT) e per
   office.sh        avvia un programma con il Direct3D di Wine:   office.sh MOTORE PREFISSO programma.exe
   office.reg       impostazioni consigliate per Office:   wine regedit /S office.reg
   PATCH.txt        elenco delle correzioni con origine e licenza; patches/ e licenze/ sono i testi interi
+  CARATTERI.txt    caratteri liberi al posto di Calibri, Cambria, Segoe UI e Aptos (li attiva office.reg), con origine e licenza
   SHA256.txt       impronte dei file
 
 Come si sceglie il Direct3D: di norma si usa DXMT. Con WINEDLLPATH_FIRST=MOTORE/lib/wine-wined3d (lo fa office.sh) Wine prende
@@ -12,8 +13,8 @@ d3d11, d3d10core, dxgi e wined3d da quella cartella. La variabile vale per tutto
 prefisso non cambiano. Conviene comunque tenere Office e i giochi in due prefissi diversi.
 WINEMSYNC=1 accende la sincronizzazione veloce.
 
-Dentro ci sono solo pezzi di Wine e DXMT compilati da noi o presi dalle loro pubblicazioni. Nessun file di Microsoft, nessuna
-chiave, nessun attivatore, niente ponte con Steam (si costruisce sul proprio Mac con gli attrezzi di Arrack).
+Dentro ci sono solo pezzi di Wine e DXMT compilati da noi o presi dalle loro pubblicazioni. Nessun programma o carattere chiuso di
+Microsoft, nessuna chiave, nessun attivatore, niente ponte con Steam (si costruisce sul proprio Mac con gli attrezzi di Arrack).
 
 Sorgenti: https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz più patches/, nell'ordine dei numeri;
 https://github.com/3Shain/dxmt v0.81 più la correzione di https://github.com/idiazraz/arrack (cdfc9b1).

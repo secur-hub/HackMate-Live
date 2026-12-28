@@ -21,7 +21,8 @@ for l in freetype.6 inotify.0; do ln -sf "$O/lib/lib$l.dylib" "lib/lib${l%.*}.dy
 echo "== correzioni, in quest'ordine"
 mkdir -p "$uscita/patches"; n=0; cambiati=""
 for p in "$arrack"/patches/wine-11.23-{darwin-msync,display-lock}.patch "$qui/../arrack-velocita/veloce.patch" "$altri/wine-finestre/wine-11.23-foreign-windows.patch" \
-         "$altri"/office-patch/patches/*.patch "$qui/scelta-direct3d.patch"; do
+         "$altri"/office-patch/patches/*.patch "$qui/scelta-direct3d.patch" "$qui/caratteri-originali.patch" \
+         "$qui/services-lsass-quando-serve.patch"; do
     patch -s -d wine-11.23 -p1 --forward < "$p" || { echo "::error::$(basename "$p") non si applica"; exit 1; }
     n=$((n+1)); cp "$p" "$uscita/patches/$(printf %02d $n)-$(basename "$p")"
     cambiati+=" $(sed -n 's#^+++ b/dlls/\([^/]*\)/.*#\1#p' "$p" | sort -u | tr '\n' ' ')"
@@ -94,6 +95,7 @@ if find "$m" | grep -iE 'steam|msvcp|vcruntime'; then echo "::error::file che no
 mkdir -p "$uscita/licenze"; cp "$altri"/office-patch/licenze/* "$uscita/licenze/"
 cp "$arrack/LICENSE" "$uscita/licenze/GPL-3.0-arrack.txt"; cp "$arrack/LICENSES/LGPL-2.1.txt" "$uscita/licenze/LGPL-2.1.txt"; cp "$W/wine-11.23/LICENSE" "$uscita/licenze/LGPL-2.1-wine.txt"
 curl -fsSL --retry 3 -o "$uscita/licenze/LICENZA-dxmt.txt" https://raw.githubusercontent.com/3Shain/dxmt/v0.81/LICENSE
-cp "$qui"/{monta.sh,office.sh,LEGGIMI.txt} "$altri/office-patch/office.reg" "$uscita/"
+cp "$qui"/{monta.sh,office.sh,LEGGIMI.txt} "$uscita/"; cat "$altri/office-patch/office.reg" "$qui/office-aggiunte.reg" > "$uscita/office.reg"
+bash "$qui/caratteri.sh" "$uscita"
 python3 "$qui/elenco.py" "$uscita/patches" > "$uscita/PATCH.txt"; wc -l "$uscita/PATCH.txt"
 (cd "$uscita" && find motore -type f | sort | xargs shasum -a 256 > SHA256.txt); du -sh "$uscita"; [ $male = 0 ]
