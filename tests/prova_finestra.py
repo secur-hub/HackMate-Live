@@ -1,0 +1,87 @@
+"""Solo su un Mac di GitHub: l'app aperta con «open», la finestra letta e premuta con l'accessibilità (mac_finestra.js), e la
+console finta dall'altra parte. Nei registri va solo testo della nostra finestra.   python3 tests/prova_finestra.py"""
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import portalino_finto  # noqa: E402
+from console_finta import Console  # noqa: E402
+
+APP = "/Applications/HackMate Assistenza.app"
+QUI = Path(__file__).resolve().parent
+
+
+def finestra(*args: str) -> str:
+    out = subprocess.run(["osascript", "-l", "JavaScript", str(QUI / "mac_finestra.js"), *args], capture_output=True, text=True, timeout=60)
+    return (out.stdout + out.stderr).strip()
+
+
+def finche(cosa, che: str, secondi: float = 60) -> str:
+    scade, t = time.time() + secondi, ""
+    while time.time() < scade:
+        t = finestra("leggi")
+        if cosa(t):
+            print(f"--- {che}\n{t}\n", flush=True)
+            return t
+        time.sleep(0.5)
+    sys.exit(f"::error::{che}: non visto. Ultima lettura:\n{t}")
+
+
+def premi(nome: str) -> None:
+    r = finestra("premi", nome)
+    print(r, flush=True)
+    if not r.startswith("premuto"):
+        sys.exit(f"::error::pulsante {nome}: {r}")
+
+
+def motori() -> str:
+    return subprocess.run(["pgrep", "-fl", "motore.pl"], capture_output=True, text=True).stdout.strip()
+
+
+server = portalino_finto.crea()
+url = f"http://127.0.0.1:{server.server_address[1]}/"
+conf = Path("/tmp/hml-conf")
+conf.write_text(f"HML_ASSIST_URL='{url}'\n")
+subprocess.run(["open", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
+finche(lambda t: "Connect" in t, "aperta, spenta")
+assert not server.sessioni, "si è collegata da sola"
+premi("Connect")
+t = finche(lambda t: re.search(r"(?:[2-9A-Z]{4}-){3}[2-9A-Z]{4}", t), "codice")
+c = Console(url, re.search(r"(?:[2-9A-Z]{4}-){3}[2-9A-Z]{4}", t).group(0))
+c.entra("Prova")
+finche(lambda t: "Let them in" in t, "chiede di entrare")
+premi("Let them in")
+c.aspetta(lambda m: m.get("stato") == "collegato")
+c.manda(t="comando", id="prima", testo="echo no")
+assert "off" in c.esito("prima")["testo"]
+finche(lambda t: "Report saved" in t, "rapporto automatico", 240)
+c.manda(t="esegui", id="cc", passo="comandi")
+finche(lambda t: "type ACCEPT" in t, "chiede il controllo completo")
+premi("Accept")
+finche(lambda t: "To accept, type ACCEPT" in t, "senza la parola non si accende")
+print(finestra("scrivi", "ACCEPT"))
+premi("Accept")
+c.aspetta(lambda m: m.get("stato") == "comandi" and m["attivo"] is True)
+finche(lambda t: "FULL CONTROL IS ON" in t, "controllo completo")
+time.sleep(12)                                              # più di VISTA_VALE: la finestra visibile lo tiene acceso
+c.manda(t="comando", id="e", testo="echo ciao da $0; sw_vers -productVersion")
+print(c.esito("e"))
+finche(lambda t: "echo ciao da" in t and "Finished, code 0" in t, "comando sullo schermo")
+c.manda(t="comando", id="s", testo="sudo id")
+time.sleep(6)
+print("finestra della password:", subprocess.run(["pgrep", "-l", "SecurityAgent"], capture_output=True, text=True).stdout.strip() or "non vista")
+finche(lambda t: "Stop the command" in t, "comando da amministratore in attesa della password")
+premi("Stop the command")
+print(c.esito("s"))
+c.manda(t="comando", id="l", testo="sleep 1234")
+finche(lambda t: "sleep 1234" in t, "comando lungo")
+print("memoria della finestra, KB:", subprocess.run("ps -axo rss=,command= | grep '[f]inestra.js'", shell=True, capture_output=True, text=True).stdout.strip()[:80])
+print(finestra("chiudi"))
+c.aspetta(lambda m: m.get("stato") == "fine", 20)
+time.sleep(4)
+assert not motori(), motori()
+assert not subprocess.run(["pgrep", "-f", "sleep 1234"], capture_output=True, text=True).stdout, "il comando è rimasto acceso"
+print("FINESTRA: tutto riuscito")

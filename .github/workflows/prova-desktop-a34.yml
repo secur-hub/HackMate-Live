@@ -49,30 +49,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pip install "textual>=8,<9" >/dev/null && sudo apt-get install -y -qq mtools dosfstools clang >/dev/null
-      - name: Test mirati della guida e degli script
+      - name: Assistenza dal macOS installato, motore e live (Linux)
+        run: python3 -m unittest -v tests.test_assistenza_macos tests.test_hmlassist tests.test_disco_intero 2>&1 | tail -90; exit "${PIPESTATUS[0]}"
+
+  mac:
+    strategy: { fail-fast: false, matrix: { macchina: [macos-15-intel, macos-26] } }
+    runs-on: ${{ matrix.macchina }}
+    timeout-minutes: 30
+    if: ${{ inputs.solo_test }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Motore su un Mac vero, con il perl di macOS
+        run: sw_vers; /usr/bin/perl -v | sed -n 2p; python3 -m unittest -v tests.test_assistenza_macos 2>&1 | tail -60; exit "${PIPESTATUS[0]}"
+      - name: Rapporto vero, senza dati privati
         run: |
-          cd tests && python3 -m unittest test_pc_b85 test_confronta_dischi test_hmlassist test_disco_intero test_usb_porte test_nuc8_wifi test_latitude_f24 test_hwprobe_audio_m27 test_hwprobe_igpu \
-            test_hmlanathema.Candidates test_hmlanathema.Build test_hmlanathema.FullStick test_hmlanathema.IntelDrivers test_hmlanathema.IntelScript \
-            test_hmlanathema.Processors test_hmlanathema.ProcessorsOnTheDisk test_hmlanathema.Script 2>&1 | tail -40
-          exit "${PIPESTATUS[0]}"
-      - name: Guida (schermate)
-        run: cd tests && python3 -m unittest test_guide 2>&1 | tail -30; exit "${PIPESTATUS[0]}"
-      - name: Riga delle porte USB letta dal caricatore vero, e driver Realtek 1.0.1 con i suoi test
-        run: |
-          git init -q /tmp/a && cd /tmp/a && git fetch -q --depth 1 https://github.com/summythq/anathema "$ANATHEMA_REV" && git checkout -q FETCH_HEAD
-          for p in "$GITHUB_WORKSPACE"/rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/d7a1104/*.patch; do git apply "$p" && echo "applicata $(basename "$p")"; done
-          mkdir -p /tmp/s/class/dmi/id "/tmp/s/bus/pci/devices/0000:00:14.0"
-          echo "B85M-E45 (MS-7817)" > /tmp/s/class/dmi/id/board_name; echo 0x8086 > "/tmp/s/bus/pci/devices/0000:00:14.0/vendor"; echo 0x8c31 > "/tmp/s/bus/pci/devices/0000:00:14.0/device"
-          python3 -c 'import importlib.util as u, pathlib, sys; s=u.spec_from_file_location("x", sys.argv[1]); m=u.module_from_spec(s); s.loader.exec_module(m); sys.exit(m.main(pathlib.Path("/tmp/s")))' \
-            "$GITHUB_WORKSPACE/rootfs-overlay/usr/local/lib/hackmate-live/anathema/usb-porte.py" > /tmp/usbmap.txt; cat /tmp/usbmap.txt
-          cp "$GITHUB_WORKSPACE/tools/ricerca-desktop/b85/hml_b85.rs" crates/anathema-xboot/tests/
-          HML_USBMAP=/tmp/usbmap.txt cargo test -q -p anathema-xboot --test hml_b85 --test usbmap 2>&1 | tail -15; [ "${PIPESTATUS[0]}" = 0 ]
-          git init -q /tmp/d && cd /tmp/d && git fetch -q --depth 1 https://github.com/summythq/anathema-drivers "$DRIVER_REV" && git checkout -q FETCH_HEAD
-          for f in AnathemaRE.cpp Info.plist info.c re.cpp re_var.h rtl81x9reg.h; do cmp "/tmp/a/tools/m27/kext/AnathemaRE/$f" "AnathemaRE/$f"; done
-          cmp /tmp/a/tools/m27/kext/shared/pci_quiet.h shared/pci_quiet.h
-          # il test ufficiale sui nostri sorgenti corretti
-          cp -R AnathemaRE/tests /tmp/a/tools/m27/kext/AnathemaRE/; mkdir -p /tmp/a/tools/m27/kext/AnathemaRGE/tests; cp -R AnathemaRGE/tests/stub /tmp/a/tools/m27/kext/AnathemaRGE/tests/
-          bash /tmp/a/tools/m27/kext/AnathemaRE/tests/run.sh && echo "driver Realtek: test riusciti"
+          app="rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app"
+          sudo cp -R "$app" /Applications/; ls -lR "/Applications/HackMate Assistenza.app"
+          time /usr/bin/perl "/Applications/HackMate Assistenza.app/Contents/Resources/motore.pl" --rapporto > dove; f=$(tail -1 dove); cut -c1-200 "$f" | head -420
+          grep -q 'END OF THE REPORT' "$f"
+          for x in "$(ioreg -rd1 -c IOPlatformExpertDevice | sed -n 's/.*IOPlatformSerialNumber" = "\(.*\)"/\1/p')" "$(ioreg -rd1 -c IOPlatformExpertDevice | sed -n 's/.*IOPlatformUUID" = "\(.*\)"/\1/p')" \
+            "$(scutil --get LocalHostName)" "$(id -un)" "$(ifconfig en0 | awk '/ether/{print $2}')"; do
+            [ -n "$x" ] || continue; if grep -qiwF -- "$x" "$f"; then echo "::error::un valore privato è nel rapporto"; exit 1; fi; done; echo "nessun valore privato"
+      - name: La finestra, premuta davvero
+        run: python3 -u tests/prova_finestra.py
 
   simulatore:
     runs-on: ubuntu-24.04
