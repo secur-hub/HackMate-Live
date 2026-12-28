@@ -39,7 +39,7 @@ jobs:
 
   costruisci:
     needs: msi
-    runs-on: macos-15-intel
+    runs-on: macos-15       # si compila per Intel anche da qui, e questi computer sono meno occupati
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +84,9 @@ jobs:
     if: contains(github.event.head_commit.message, '[m27]')
     runs-on: ubuntu-24.04
     timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix: { bit: ["64", "32"] }
     steps:
       - uses: actions/checkout@v4
       - name: Computer di prova
@@ -158,7 +161,7 @@ jobs:
           gh run download "$WINE_DA" -R "$GITHUB_REPOSITORY" -n wine-m27 -D /work/w; gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n prove-office -D /work/p
           a=/work/w/wine-m27.tar.gz; b=/work/p/prove-office.tar.gz; n=$(stat -c %s $a); m=$(stat -c %s $b); [ "$n" -lt $((2000 * 1048576)) ] && [ "$m" -lt $((1000 * 1048576)) ]
           truncate -s 4G /work/office.raw; sgdisk -n 1:2048:0 -t 1:EF00 /work/office.raw >/dev/null   # tipo EFI: macOS non chiede di inizializzarlo
-          printf 'HMLOFF1 %s %s\n' "$n" "$m" | dd of=/work/office.raw bs=1M seek=1 conv=notrunc status=none
+          printf 'HMLOFF1 %s %s ${{ matrix.bit }}\n' "$n" "$m" | dd of=/work/office.raw bs=1M seek=1 conv=notrunc status=none
           dd if=$a of=/work/office.raw bs=1M seek=2 conv=notrunc status=none; dd if=$b of=/work/office.raw bs=1M seek=2048 conv=notrunc status=none; echo "$n e $m byte"
       - name: macOS 27 con le prove
         run: |
@@ -194,4 +197,4 @@ jobs:
           grep -aq 'HMLOFF CHIUSO' serial.log || { echo "::error::le prove non sono arrivate alla fine"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-office-m27, path: /work/rapporto/, retention-days: 14, if-no-files-found: ignore }
+        with: { name: "registri-office-m27-${{ matrix.bit }}", path: /work/rapporto/, retention-days: 14, if-no-files-found: ignore }
