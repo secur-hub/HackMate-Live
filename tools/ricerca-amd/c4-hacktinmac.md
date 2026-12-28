@@ -6,7 +6,7 @@ minhnhan-tran. Il suo PC: RX 580 1002:67DF, i5-10400, OpenCore, macOS **27.2.1**
 (26C60) con Anathema: nessuno ha provato queste patch lì.
 
 Come leggere: **visto** = in una nostra prova; **letto** = nel loro codice o nei loro README (le prove sono loro);
-**supposto** = ragionamento. In questo lavoro non è partito nessun workflow e non è stato usato nessun file di Apple.
+**supposto** = ragionamento. I test locali non usano file di Apple.
 
 ## Tabella
 
@@ -65,7 +65,7 @@ disegna** e si vedono icone o menu vuoti:
   probabilmente ha aperto quella copia per leggere la funzione (**supposto**).
 - Si tiene `HML_HWLIBS=AMDRadeonX4000HWLibs`. Conferma definitiva solo sul PC: `ioreg -l | grep LoadPlugIn`.
 
-## Prove da fare (le lancia C3 o C5; io non ne ho lanciate)
+## Prove
 
 1. **`prova-amd-kc`, coperta dal consenso del 28/12.** Portare sul proprio ramo `polaris-correzioni.py`,
    `LICENZA-HacktinMac.txt` e `kc-con-amd.sh`; nel workflow, `env` del lavoro, aggiungere `HML_AMD_VCE: "1"`; `gruppi=ridotti`.
@@ -75,7 +75,13 @@ disegna** e si vedono icone o menu vuoti:
    `modo=avvio`, `pezzi=si-driver`, `gruppo=polaris10`, `scheda=nessuna`. Attese: tre righe `correzioni AMDMTLBronzeDriver`,
    `aggiunto LC_LOAD_WEAK_DYLIB`, poi `dlopen` del driver riuscito e `metodi aggiunti` **senza** `DYLD_INSERT_LIBRARIES`.
    Il controllo è `pezzi=si-originali`.
-3. L'effetto delle correzioni si vede solo con una scheda che disegna: sul PC vero.
+   Consenso del proprietario arrivato il 28/12 per questo workflow su questo ramo; prima run `52324745440`.
+3. **La stessa con la scheda finta di C3, quando l'acceleratore si pubblica** (si lancia solo al via): `modo=avvio`,
+   `copia_da=51586887077` (Anathema d7a1104, lista di fiducia), `pezzi=si-driver`, `gruppo=polaris10-fb`, `scheda=570-hdmi`,
+   `rif_a31=` commit intero di `prova/c3-rx570`, `argomenti=io=0x7`, `minuti=25`. Attese: `MetalPluginName` nel registro,
+   poi `HMLMetal[WindowServer]` con `metodi aggiunti` e il dispositivo Metal nel programma di prova. Il motore di Anathema,
+   `chiavetta-amd.sh` e `collezione-anathema.py` sono copie identiche di quelli di C3.
+4. L'effetto delle correzioni si vede solo con una scheda che disegna: sul PC vero.
 
 ## Appunti per C3 (niente toccato nei suoi file)
 

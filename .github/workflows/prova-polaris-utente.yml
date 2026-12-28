@@ -18,7 +18,7 @@ on:
         type: string
         default: ""
       copia_da:
-        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale: 50842167900 = v0.1.0-beta1 (A32); 51586887077 = Anathema d7a1104 con la lista di fiducia, la base della 1.12 (solo avvio, con pezzi=si-driver)"
         type: string
         default: "50842167900"
       modo:
@@ -41,12 +41,12 @@ on:
         options: [polaris10, polaris10-fb, nessuno]
         default: polaris10
       scheda:
-        description: "avvio: nessuna, oppure la finta Polaris di A31 (hml-amd dal ramo prova/a31: 67df-rom = RX 580, 570-rom = RX 570, con la ROM ATOM scritta da A31)"
+        description: "avvio: nessuna, oppure la finta Polaris di A31 (hml-amd dal ramo prova/a31: 67df-rom = RX 580, 570-rom = RX 570, con la ROM ATOM scritta da A31; 570-hdmi = ASUS RX 570 da 8 GB, 1043:0519, revisione EF, con un monitor HDMI: vuole rif_a31 = un commit di prova/c3-rx570)"
         type: choice
-        options: [nessuna, 67df-rom, 570-rom]
+        options: [nessuna, 67df-rom, 570-rom, 570-hdmi]
         default: nessuna
       rif_a31:
-        description: "avvio con scheda: ramo o commit di A31 da cui prendere tools/simulatore-amd"
+        description: "avvio con scheda: ramo o commit (intero, 40 cifre) da cui prendere tools/simulatore-amd"
         type: string
         default: prova/a31
       minuti:
@@ -192,7 +192,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
-      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      # la versione di Anathema con cui è fatta la copia: caricatore, strumenti e collezione vanno in coppia
+      ANATHEMA_REV: ${{ github.event.inputs.copia_da == '51586887077' && 'd7a1104c9a0aab6875da7c0f14e9742f0544db77' || '9a5310c95e9ec7d8efaacf913426f472496748a1' }}
       HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
       HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
       HAO_SHA_DSC: 724e63e109ab6aa1f3d4ad47f010c5795540ca27b49806e88ae63e7fa0e3ad77
@@ -212,6 +213,10 @@ jobs:
           [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
           [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
           case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
+          # con la lista di fiducia WindowServer perde le variabili DYLD_: l'adattatore arriva solo dal driver
+          [ "$COPIA_DA" != 51586887077 ] || [ "$PEZZI" = si-driver ] || [ "$PEZZI" = no ] \
+            || { echo "::error::con la copia 51586887077 serve pezzi=si-driver (o no, per il controllo)"; exit 1; }
+          echo "copia $COPIA_DA, Anathema $ANATHEMA_REV, pezzi $PEZZI, scheda $SCHEDA"
           echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"
           # come prova-amd-avvio: un EPYC simulato (su Intel con vendor AMD); i pezzi AMD tagliati dalla cache x86_64h
           # usano AVX2, che l'EPYC-Rome ha
@@ -254,9 +259,14 @@ jobs:
           git fetch -q --depth 1 origin "$RIF_A31"
           echo "simulatore di A31 al commit $(git rev-parse FETCH_HEAD)"
           mkdir -p /work/a31 && git archive FETCH_HEAD tools/simulatore-amd | tar -x -C /work/a31
-          python3 -I /work/a31/tools/simulatore-amd/crea-rom.py /work/hml-amd.rom 67DF --polaris
+          HDMI=(); [ "$SCHEDA" != 570-hdmi ] || HDMI=(--hdmi --sottosistema=1043:0519)
+          python3 -I /work/a31/tools/simulatore-amd/crea-rom.py /work/hml-amd.rom 67DF --polaris "${HDMI[@]}"
           sudo docker build -q -t hml-qemu-amd /work/a31/tools/simulatore-amd
           sudo docker run --rm hml-qemu-amd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep hml-amd'
+          if [ "$SCHEDA" = 570-hdmi ]; then
+            echo "== prova della scheda finta senza macOS (qtest)"
+            sudo docker run --rm -v /work/a31/tools/simulatore-amd:/amd:ro hml-qemu-amd python3 -I /amd/prova-qtest.py
+          fi
 
       - name: Copia personale cifrata
         env:
@@ -301,7 +311,7 @@ jobs:
           sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" \
             -e HML_AMD_RADICI="$HML_AMD_RADICI" -e HML_HWLIBS="$HML_HWLIBS" -e HML_AMD_ENTITLEMENT=1 -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-amd:/ricerca-amd:ro" \
-            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca-amd/chiavetta-amd.sh' 2>&1 | tail -30
+            -v "$PWD/tools/ricerca-igpu:/ricerca:ro" alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca-amd/chiavetta-amd.sh' 2>&1 | tail -30
           grep -A8 '^UNRESOLVED' /work/kcbuild-amd.log || true
 
       - name: Disco con macOS 27 (scritto come fa la live) e pezzi di Polaris
@@ -309,7 +319,7 @@ jobs:
           set -o pipefail
           truncate -s 40G /work/usb.raw
           loop=$(sudo losetup --find --show /work/usb.raw)
-          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -e HML_DISCO_INTERO=0 -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
           sudo losetup -d "$loop"
@@ -356,6 +366,8 @@ jobs:
           if [ "$SCHEDA" != nessuna ]; then
             IMG=hml-qemu-amd; AMD="-device hml-amd,id=amd,addr=05.0,bar64=off,vbios=/work/hml-amd.rom"
             case $SCHEDA in 67df*) AMD="$AMD,modello=rx580" ;; 570*) AMD="$AMD,modello=rx570" ;; esac
+            # come prova-amd-avvio (C3): la scheda da imitare, con il monitor acceso
+            [ "$SCHEDA" != 570-hdmi ] || AMD="$AMD,memsize-mb=8192,sub-vendor=0x1043,sub-id=0x0519,revisione=0xEF,monitor=1"
           fi
           echo "dispositivi in più: ${AMD:-nessuno}"
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work -e AMD="$AMD" "$IMG" sh -c '
@@ -381,6 +393,9 @@ jobs:
           sudo chmod a+r serial.log qemu.log 2>/dev/null || true
           echo "== righe della seriale: $(wc -l < serial.log); righe HMLPOL: $(grep -ac 'HMLPOL\[' serial.log)"
           echo "== programma di prova (HMLPOL)"; grep -a "HMLPOL\[" serial.log | sed 's/^.*HMLPOL\[/HMLPOL[/' | cut -c1-600 | awk '!s[$0]++' | head -600
+          echo "== adattatore (HMLMetal), per programma"; grep -aoE "HMLMetal\[[^]]*\]: .*" serial.log | awk '!s[$0]++' | cut -c1-240 | head -60
+          echo "== acceleratore AMD: nascita e aggancio (con io=0x7 anche attach/probe/start)"
+          grep -a "GraphicsAccelerator\|initCail\|initCAIL\|HWLibsCAIL\|HWServicesPolaris" serial.log | grep -av "HMLPOL\[" | awk '!s[$0]++' | cut -c1-240 | head -60
           echo "== messaggi dei framework nel programma (os_log sullo stderr)"
           grep -a -v "HMLPOL\[" serial.log | grep -aE "HMLProvaPolaris|Bronze|AMDMTL|AMDRadeon|ATIRadeon|AMDShared|GLDriver|VADriver|AppleGVA|MTLDevice|MTLCompiler|IOGPU" | awk '!s[$0]++' | cut -c1-300 | head -120
           echo "== kernel: kext AMD"; grep -aiE "AMD9500|AMDRadeonX4000|X4000HW|AMDSupport|AMDFramebuffer|Polaris|Baffin|Ellesmere|Accel|LoadPlugIn|67df" serial.log | grep -av "HMLPOL\[" | awk '!s[$0]++' | cut -c1-240 | head -120
