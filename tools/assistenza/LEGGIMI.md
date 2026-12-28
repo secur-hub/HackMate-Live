@@ -10,6 +10,7 @@ conferma ogni passo.
 | Comandi e file del controllo completo | `.../hmlcomandi.py` |
 | Copia dello schermo di HackMate e Stambha | `.../hmlschermo.py`, usato da `hml-run-*` solo ad assistenza accesa |
 | Schermate e conferme | `guide.py`: `AssistScreen`, `AssistCommandsScreen`, `Guide.assist_tick` |
+| Lo stesso dal macOS 27 installato | `.../anathema/nel-disco/assistenza/` |
 | Portalino: caselle (PHP) e console (pagina web) | `portalino/` |
 
 ## Mettere il portalino su uno spazio web
@@ -47,7 +48,24 @@ Variables); senza, la guida lo chiede.
 - Chi può modificare i file del portalino può cambiare la console e leggere i codici che ci si scrivono: lo spazio web va
   protetto come un account personale.
 
+## Dal macOS installato
+
+**HackMate Assistenza**, in Applicazioni, si collega allo stesso portalino e alla stessa console con gli stessi messaggi. Sono
+solo script per programmi di macOS: `finestra.js` (`osascript`) è la finestra, `motore.pl` (`perl`) fa il resto, `curl` va in rete.
+
+- Non parte mai da sola e non lascia servizi. Il motore vive finché è aperto il suo stdin: se la finestra si chiude o cade,
+  ferma quello che ha avviato ed esce. Un processo che si stacca apposta può sfuggire.
+- Il rapporto parte da solo appena si fa entrare qualcuno e resta in `/Users/Shared/HackMate`, salvato un pezzo alla volta. Senza
+  rete lo fa il pulsante «Salva un rapporto».
+- La password di amministratore la chiede la finestra di macOS; i comandi che potrebbero chiederla o leggerla si rifiutano.
+- `pulisci_live()` ripete le regole di `hmlassist.pulisci()` e `usciti_male()` è in tutti e due: vanno cambiate insieme.
+- Con macOS spento, dalla live, il controllo `macos` legge gli stessi registri dal suo disco con `anathema-media`, senza montarlo.
+- L'indirizzo si legge da `/usr/local/hackmate/assistenza.conf` (riga `HML_ASSIST_URL=...`); senza, lo chiede la finestra.
+
 ## Prove
 
 `python3 -m unittest tests.test_hmlassist`: con PHP prova `api.php`, con node il formato della console. Per provare la console a
 mano: `python3 tests/portalino_finto.py` e poi `http://127.0.0.1:8767/`.
+
+`python3 -m unittest tests.test_assistenza_macos`: il motore per macOS contro i moduli della live (serve perl; il dialogo intero
+solo su Linux e macOS). `tests/prova_finestra.py` preme la finestra vera su un Mac di GitHub.
