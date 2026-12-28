@@ -1056,7 +1056,8 @@ class AnathemaScreen(StepScreen):
 
     def _intel_button(self, btn: "_Btn") -> None:
         if self._no_intel():
-            btn.label, btn.hidden = L("Rete e audio", "Network and sound"), False
+            btn.label = L("Rete e audio", "Network and sound")
+            btn.hidden = bool((self._plan or {}).get("clash") and not self._intel_on)   # niente da scegliere
         elif self._plan or self._intel_on:
             btn.label, btn.hidden = L("Driver Intel", "Intel drivers"), False
 
@@ -1179,7 +1180,6 @@ class AnathemaScreen(StepScreen):
         found = []
         if plan.get("wifi"):
             found.append(L(f"Rete: Wi-Fi Intel ({plan['wifi']}) con il driver di Anathema.",
-                           f"Network: Intel Wi-Fi ({plan['wifi']}) with Anathema's driver."))
     def _kit_lines(self) -> list[str]:
         """I caricatori pronti della chiavetta sono di una versione di prima: perché adesso si scarica."""
         if self._intel_ready or not hana.kit_outdated():
@@ -1189,8 +1189,12 @@ class AnathemaScreen(StepScreen):
                   "The loaders already on the stick are from an earlier version and are no longer used (the drivers were "
                   "fixed): it is best to make the complete stick again, or they are downloaded from Apple.")]
 
+                           f"Network: Intel Wi-Fi ({plan['wifi']}) with Anathema's driver."))
         if plan.get("network_id"):
             card = {"re": "Realtek", "alc": "Killer/Atheros"}.get(plan["network"], "Intel")
+        if plan.get("clash"):
+            return [f"{s.badge('warn')} " + L("[b]Scrivania senza accelerazione.[/b] ",
+                                              "[b]Desktop without acceleration.[/b] ") + escape(hana.clash_text(plan))]
             found.append(L(f"Rete: scheda Ethernet {card} ({plan['network_id']}). Collega il cavo di rete.",
                            f"Network: {card} Ethernet card ({plan['network_id']}). Plug in the network cable."))
         if not found:
@@ -1209,15 +1213,32 @@ class AnathemaScreen(StepScreen):
                                       "Only networking (if something goes wrong with sound)")))
         if on:
             choices.append(("via", L("Togli tutto: il caricatore di base, senza rete né audio",
+        if plan.get("intel_gpu"):
+            gpu = escape(plan["intel_gpu"])
+            lines.append(f"{s.badge('info')} " + L(
+                f"[b]Scrivania senza accelerazione:[/b] per la grafica Intel di questo computer (8086:{gpu}) non ci sono "
+                "driver. macOS 27 disegna con il processore (niente Metal): la scrivania funziona, ma animazioni e video sono "
+                "lenti.",
+                f"[b]Desktop without acceleration:[/b] there are no drivers for this computer's Intel graphics (8086:{gpu}). "
+                "macOS 27 draws with the processor (no Metal): the desktop works, but animations and videos are slow."))
+            return lines
                                      "Remove everything: the basic loader, without networking or sound")))
         else:
             choices.append(("nessuno", L("Niente: installa macOS 27 senza rete né audio",
                                          "Nothing: install macOS 27 without networking or sound")))
         note = "\n".join(([self._other_pc_text()] if other else []) + found + [
-            L("Niente grafica Intel su questo computer: Metal e OpenGL accelerato non ci sono.",
-              "No Intel graphics on this computer: there is no Metal or accelerated OpenGL.")]
-            + ([L("È già tutto sulla chiavetta: non serve Internet.",
+            L("Scrivania senza accelerazione: per la grafica di questo computer Metal e OpenGL accelerato non ci sono.",
+              "Desktop without acceleration: there is no Metal or accelerated OpenGL for this computer's graphics.")]
+            + self._kit_lines() + ([L("È già tutto sulla chiavetta: non serve Internet.",
                   "Everything is already on the stick: no Internet needed.")] if self._intel_ready else []))
+        if plan.get("clash"):
+            if on:
+                self.app.push_screen(ChoiceModal(
+                    L("Rete e audio per macOS 27", "Networking and sound for macOS 27"),
+                    [("via", L("Rimetti il caricatore di base (consigliato)", "Restore the basic loader (recommended)"))],
+                    self._other_pc_text() + "\n" + escape(hana.clash_text(plan))),
+                    lambda key: self._intel_remove() if key == "via" else None)
+            return
 
         def chosen(key: str) -> None:
             if key == "via":

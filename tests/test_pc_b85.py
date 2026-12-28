@@ -88,6 +88,34 @@ class Plan(ProbeCase):
         self.assertEqual((advice["cores"], advice["threads"], advice["try"], advice["why"]), (4, 8, True, "intel"))
 
 
+class UnsupportedIntel(ProbeCase):
+    """Grafica Intel accesa ma senza driver per macOS 27: scrivania senza accelerazione, mai un piano vuoto."""
+
+    def plan(self, device: str) -> dict:
+        plan_for(self)                      # mette al loro posto le funzioni finte del PC B85
+        igpu.collect = lambda r="/", mem="/dev/mem": {"gpu": {"device": device}, "errors": []}
+        return hana.intel_plan()
+
+    def test_haswell_falls_back_to_network_and_sound(self):
+        plan = self.plan("0x0412")
+        self.assertEqual((plan["without_intel"], plan["clash"], plan["intel_gpu"]), (True, False, "0412"))
+        self.assertEqual((plan["network"], plan["audio"], plan["metal"]), ("re", "ioaudiohda", "no"))
+
+    def test_cards_the_ready_drivers_would_grab_get_the_basic_loader(self):
+        """AppleIntelKBLGraphics e il framebuffer Coffee Lake conoscono 3E92: con quei caricatori partirebbero male."""
+        for dev in ("0x3e92", "0x9bc8", "0x87c0"):
+            plan = self.plan(dev)
+            self.assertTrue(plan["clash"], dev)
+            self.assertEqual((plan["network"], plan["audio"]), ("", ""), dev)
+            self.assertFalse(hana.intel_ready(plan, "re", False, "ioaudiohda"), dev)
+            ok, why = hana._start_intel(plan, "re", True, False, "ioaudiohda", False, None)
+            self.assertFalse(ok, dev)
+
+    def test_the_text_says_why(self):
+        self.assertIn("8086:3e92", hana.clash_text({"intel_gpu": "3e92"}))
+        self.assertIn("scrivania senza accelerazione", hana.clash_text({"intel_gpu": "3e92"}))
+
+
 class OtherPc(unittest.TestCase):
     """Un caricatore è di questo PC solo se tutto quello che dipende dal computer coincide, in tutti e due i versi."""
 

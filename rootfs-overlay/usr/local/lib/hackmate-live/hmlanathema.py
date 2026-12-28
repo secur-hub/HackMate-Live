@@ -862,7 +862,8 @@ def intel_plan() -> dict:
     'opengl': se questa live sa aggiungere l'OpenGL accelerato (il driver OpenGL dell'acceleratore
     AppleIntelKBLGraphics, lo stesso per tutte le varianti: Skylake e Kaby Lake come KBL, Coffee Lake).
     'metal' diventa "no" se il processore non ha AVX2 (lo vuole il compilatore degli shader di Tahoe).
-    Senza nessuna grafica Intel (spenta nel BIOS o processore che non l'ha) vedi plan_without_intel()."""
+    Senza grafica Intel (spenta nel BIOS o processore che non l'ha), o con una accesa che i driver di Tahoe non
+    conoscono, vedi plan_without_intel()."""
     if not (script_dir() / "intel" / "chiavetta-intel.sh").is_file():
         return {}
     from hwprobe import igpu
@@ -872,7 +873,7 @@ def intel_plan() -> dict:
     plan = igpu.tahoe_driver(doc["gpu"]["device"], igpu.is_laptop(), doc.get("hdmi_outputs") or "BCD",
                              doc.get("stolen_mb"))
     if not plan:
-        return {}
+        return plan_without_intel(doc["gpu"]["device"])
     if not _avx2():
         plan["metal"] = "no"
     net, sound, wifi, wifi_ana = igpu.ethernet_anathema(), _audio_plan(), igpu.wifi_itlwm(), igpu.wifi_anathema()
@@ -887,9 +888,18 @@ def intel_plan() -> dict:
                 opengl=(script_dir() / "intel" / "opengl-intel.sh").is_file())
 
 
-def plan_without_intel() -> dict:
+# Le famiglie (prime due cifre dell'ID PCI) a cui i driver Intel dei caricatori con rete e audio si attaccano, anche alle
+# schede per cui tahoe_driver() non ha una variante: AppleIntelKBLGraphics conosce Kaby Lake (59xx), Coffee e Comet Lake
+# (3e92, 9bc8...) e 87C0, HMLGraficaIntel le Skylake (19xx). tools/ricerca-igpu/RISULTATI.md, «La UHD 620 dei NUC8».
+TAHOE_FAMILIES = ("19", "59", "3e", "87", "9b")
+
+
+def plan_without_intel(device: str = "") -> dict:
     """Un PC fisso senza grafica Intel (per esempio con una Radeon e quella del processore spenta nel BIOS): solo la rete
     e l'audio, 'without_intel': True. {} se non c'è niente da aggiungere, e sui portatili.
+    device: l'ID di una grafica Intel accesa ma senza driver ('intel_gpu'). Se i driver dei caricatori pronti si
+    attaccherebbero proprio a quella (TAHOE_FAMILIES: partirebbero con la piattaforma sbagliata, schermo nero), 'clash':
+    True e niente caricatore: resta quello di base, senza rete né audio.
 
     Il caricatore di base non ha né rete né audio. Quelli della chiavetta completa che li hanno contengono anche i driver
     Intel di Tahoe, che senza una scheda Intel non partono: si usa uno di quelli, sempre senza Metal e senza OpenGL.
@@ -897,6 +907,12 @@ def plan_without_intel() -> dict:
     from hwprobe import igpu
     if igpu.is_laptop():
         return {}
+    device = device.lower().removeprefix("0x")
+    if device.startswith(TAHOE_FAMILIES):
+        return {"model": "", "platform": "", "hdmi": "no", "memory": "", "needs_mb": None, "stolen_mb": None, "name": "",
+                "laptop": False, "simulated": False, "metal": "no", "opengl": False, "without_intel": True, "clash": True,
+                "intel_gpu": device, "network": "", "network_id": "", "wifi": "", "wifi_driver": "", "audio": "",
+                "audio_codec": ""}
     net, sound, wifi = igpu.ethernet_anathema(), _audio_plan(), igpu.wifi_anathema()
     rete = net.get("rete", "")
     if wifi and rete in ("", "1"):
@@ -906,6 +922,7 @@ def plan_without_intel() -> dict:
     model, platform, hdmi = ("skl", "59120000", "CD") if rete == "re" else ("cfl", "", "no")
     return {"model": model, "platform": platform, "hdmi": hdmi, "memory": "", "needs_mb": None, "stolen_mb": None,
             "name": "", "laptop": False, "simulated": True, "metal": "no", "opengl": False, "without_intel": True,
+            "clash": False, "intel_gpu": device,
             # senza una scheda di rete guidabile: il caricatore con la rete Intel, l'unico che ha l'audio
             "network": rete or "1", "network_id": net.get("id", ""), "wifi": wifi if rete == "anawifi" else "",
             "wifi_driver": "anathema" if rete == "anawifi" else "",
@@ -977,6 +994,19 @@ def intel_memory_text(plan: dict) -> str:
              "startup. Raise the BIOS entry DVMT Pre-Allocated to 64 MB, if there is one, and try again.")
 
 
+def clash_text(plan: dict) -> str:
+    """Perché su questa grafica Intel accesa non si aggiunge nessun caricatore con rete e audio."""
+    dev = plan.get("intel_gpu", "")
+    return L(f"I caricatori con la rete e l'audio contengono driver Intel che su questa grafica (8086:{dev}) partirebbero "
+             "nel modo sbagliato: lo schermo potrebbe restare nero. macOS 27 si installa con il caricatore di base: "
+             "scrivania senza accelerazione, senza rete né audio. Con una scheda video a parte puoi spegnere la grafica "
+             "Intel nel BIOS e riaprire questa schermata: allora la rete e l'audio si possono aggiungere.",
+             f"The loaders with networking and sound contain Intel drivers that would start the wrong way on these graphics "
+             f"(8086:{dev}): the screen may stay black. macOS 27 installs with the basic loader: a desktop without "
+             "acceleration, without networking or sound. With a separate graphics card you can turn the Intel graphics off "
+             "in the BIOS and open this screen again: then networking and sound can be added.")
+
+
 NETWORKS = ("0", "1", "re", "alc", "wifi", "anawifi")
 WIFI_NETWORKS = ("wifi", "anawifi")      # le reti per cui la guida chiede nome e password del Wi-Fi quando installa
 
@@ -1033,12 +1063,32 @@ def _portatile(plan: dict, laptop: str | None) -> str:
     return "" if laptop == _portatile_auto(plan) else laptop
 
 
+def patch_mark() -> str:
+    """L'impronta delle nostre correzioni ad Anathema (patches/REV), come patch_impronta() in costruisci-in-alpine.sh: i
+    caricatori pronti fatti con altre correzioni (per esempio il driver Realtek di prima) non valgono più."""
+    h = hashlib.sha256()
+    for p in sorted((script_dir() / "patches" / ANATHEMA_REV[:7]).glob("*.patch"), key=lambda p: p.name.encode()):
+        h.update(p.name.encode() + b"\n" + p.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def kit_mark() -> str:
+    """Il segno dei caricatori pronti (corredo/anathema): versione di Anathema e impronta delle correzioni."""
+    return f"{ANATHEMA_REV} correzioni={patch_mark()}"
+
+
+def kit_outdated() -> bool:
+    """Sulla chiavetta ci sono caricatori pronti, ma fatti da una versione diversa di HackMate-Live?"""
+    mark = hs.read(str(work_dir() / "m27" / "corredo/anathema")).strip()
+    return bool(mark) and mark != kit_mark()
+
+
 def intel_ready(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "",
                 laptop: str | None = None) -> bool:
     """La «chiavetta completa» ha già il caricatore per questa scheda (e, se richiesti, i pezzi Metal e il driver
     audio)? Allora non serve Internet. Gli stessi controlli di corredo_vale() in costruisci-in-alpine.sh (anche il nome:
     _portatileN solo se diverso da quello automatico)."""
-    if not plan or plan.get("needs_mb"):
+    if not plan or plan.get("needs_mb") or plan.get("clash"):
         return False
     m27 = work_dir() / "m27"
     try:
@@ -1063,26 +1113,6 @@ def start_intel(plan: dict, network: bool | str = False, licenses: bool = False,
         return False, L("Prima serve macOS 27 pronto e una grafica Intel conosciuta.",
                         "macOS 27 must be ready first, and the Intel graphics must be a known one.")
     if plan.get("needs_mb"):
-def patch_mark() -> str:
-    """L'impronta delle nostre correzioni ad Anathema (patches/REV), come patch_impronta() in costruisci-in-alpine.sh: i
-    caricatori pronti fatti con altre correzioni (per esempio il driver Realtek di prima) non valgono più."""
-    h = hashlib.sha256()
-    for p in sorted((script_dir() / "patches" / ANATHEMA_REV[:7]).glob("*.patch"), key=lambda p: p.name.encode()):
-        h.update(p.name.encode() + b"\n" + p.read_bytes())
-    return h.hexdigest()[:16]
-
-
-def kit_mark() -> str:
-    """Il segno dei caricatori pronti (corredo/anathema): versione di Anathema e impronta delle correzioni."""
-    return f"{ANATHEMA_REV} correzioni={patch_mark()}"
-
-
-def kit_outdated() -> bool:
-    """Sulla chiavetta ci sono caricatori pronti, ma fatti da una versione diversa di HackMate-Live?"""
-    mark = hs.read(str(work_dir() / "m27" / "corredo/anathema")).strip()
-    return bool(mark) and mark != kit_mark()
-
-
         return False, intel_memory_text(plan)
     metal = metal and plan.get("metal") != "no"
     opengl = bool(opengl and plan.get("opengl"))
@@ -1126,6 +1156,8 @@ def remove_intel() -> tuple[bool, str]:
     stick = work_dir() / "m27" / "stick" / "stick.img"
     try:
         os.replace(stick.with_name("stick.img.originale"), stick)
+    if plan.get("clash"):
+        return False, clash_text(plan)
         _intel_file().unlink(missing_ok=True)
         shutil.rmtree(work_dir() / "m27" / "gl", ignore_errors=True)   # l'OpenGL preparato non va più nei dischi
     except OSError as exc:
@@ -1152,6 +1184,8 @@ _CPUS_TOKEN = re.compile(r"^cpus=(\d+)$")
 
 
 def cpu_advice() -> dict:
+    if plan.get("without_intel"):
+        extra["HML_SENZA_INTEL"] = "1"  # solo per intel.txt: si riconosce se poi la chiavetta va su un altro PC
     """Il consiglio di hwprobe per questo computer: {'sockets', 'cores', 'threads', 'default', 'try', 'why'}."""
     try:
         from hwprobe import cpu as hcpu
@@ -1184,8 +1218,6 @@ def args_with_cpus(args: str, value: str) -> str:
     for token in args.split():
         if _CPUS_TOKEN.match(token):
             continue
-    if plan.get("without_intel"):
-        extra["HML_SENZA_INTEL"] = "1"  # solo per intel.txt: si riconosce se poi la chiavetta va su un altro PC
         out.append(token)
         if put and token == "dart=0":
             out.append(put)
