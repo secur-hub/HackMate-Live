@@ -1,5 +1,6 @@
 // La finestra è davvero disegnata? misura IMMAGINE LARGHEZZA_SCHERMO NOME X Y W H: solo numeri e parole corte, mai immagini.
-// Con NOME «dove:parola» dice invece il punto dello schermo dove quella parola è scritta (serve al mouse).
+// Con NOME «dove:parola» dice invece il punto dello schermo dove quella parola è scritta (serve al mouse) e
+// dove comincia la riga; «dove:^parola» vuole la riga che comincia così. Fra più righe vince la più corta, che di solito è il pulsante.
 //   clang -fobjc-arc -framework Foundation -framework ImageIO -framework CoreGraphics -framework Vision -o misura misura.m
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
@@ -14,11 +15,13 @@ int main(int c, char **v) { @autoreleasepool {
     CGImageRef p = CGRectIsEmpty(r) ? NULL : CGImageCreateWithImageInRect(i, r); if (!p) { puts("misura: finestra fuori dallo schermo"); return 1; }
     if (!strncmp(v[3], "dove:", 5)) {
         VNRecognizeTextRequest *t = [VNRecognizeTextRequest new]; t.recognitionLanguages = @[@"it-IT", @"en-US"]; [[[VNImageRequestHandler alloc] initWithCGImage:p options:@{}] performRequests:@[t] error:NULL];
-        for (VNRecognizedTextObservation *o in t.results) { VNRecognizedText *l = [o topCandidates:1].firstObject; NSRange g = [l.string.lowercaseString rangeOfString:@(v[3] + 5)];
-            if (g.location == NSNotFound) continue;
-            CGRect d = [l boundingBoxForRange:g error:NULL].boundingBox; if (CGRectIsEmpty(d)) d = o.boundingBox;
-            printf("%.0f %.0f\n", (r.origin.x + CGRectGetMidX(d) * r.size.width) / k, (r.origin.y + (1 - CGRectGetMidY(d)) * r.size.height) / k); return 0; }
-        return 1; }
+        NSString *cerca = @(v[3] + 5); BOOL inizio = [cerca hasPrefix:@"^"]; if (inizio) cerca = [cerca substringFromIndex:1];
+        VNRecognizedTextObservation *scelta = nil; NSUInteger corta = NSUIntegerMax;
+        for (VNRecognizedTextObservation *o in t.results) { NSString *l = [o topCandidates:1].firstObject.string.lowercaseString; if (!l) continue;
+            if ((inizio ? [l hasPrefix:cerca] : [l containsString:cerca]) && l.length < corta) { scelta = o; corta = l.length; } }
+        if (!scelta) return 1;
+        VNRecognizedText *l = [scelta topCandidates:1].firstObject; CGRect d = [l boundingBoxForRange:[l.string.lowercaseString rangeOfString:cerca] error:NULL].boundingBox; if (CGRectIsEmpty(d)) d = scelta.boundingBox;
+        printf("%.0f %.0f %.0f\n", (r.origin.x + CGRectGetMidX(d) * r.size.width) / k, (r.origin.y + (1 - CGRectGetMidY(d)) * r.size.height) / k, (r.origin.x + CGRectGetMinX(scelta.boundingBox) * r.size.width) / k); return 0; }
     size_t w = CGImageGetWidth(p), h = CGImageGetHeight(p); uint32_t *b = calloc(w * h, 4), *n = calloc(1 << 24, 4);
     CGColorSpaceRef q = CGColorSpaceCreateDeviceRGB();
     CGContextRef x = CGBitmapContextCreate(b, w, h, 8, w * 4, q, kCGImageAlphaNoneSkipLast); CGContextDrawImage(x, CGRectMake(0, 0, w, h), p);

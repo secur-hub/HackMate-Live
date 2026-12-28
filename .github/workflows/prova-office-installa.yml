@@ -18,7 +18,7 @@ concurrency:
 env:
   OFFICE_VERSIONE: "16.0.20729.20116"   # 2612, canale corrente, 24/12/2026
   MOTORE_DA: "52201334017"              # wine-m27: Wine 11.23 di Arrack con le nostre correzioni
-  UNITO_DA: "52282155724"               # wine-unito: motore unico, con le 47 correzioni per Office (b1c0c49)
+  UNITO_DA: "52338540167"               # wine-unito faf56cb: motore unico, con la correzione del blocco in macOS 27 (48)
 
 jobs:
   attrezzi:

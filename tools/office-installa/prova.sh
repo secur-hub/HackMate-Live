@@ -139,6 +139,33 @@ echo "nella cartella di Office: $(ls "$F" 2>/dev/null | wc -l | tr -d ' ')"; ls 
 wine reg query 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\Fonts' 2>/dev/null | tr -d '\r' | grep -iE '^ *(calibri|cambria|aptos|segoe|consolas)' | sed 's/^ */nel registro: /'
 echo "file ttf e ttc in tutto Windows:"; (cd "$C" && find . -path ./office -prune -o -type f \( -iname 'calibri*' -o -iname 'cambria*' -o -iname 'aptos*' -o -iname 'segoe*' -o -iname 'consola*' \) -iname '*.tt[fc]' -print) | cut -c1-160 | head -60
 usa() { entro "${TEMPO_USO:-60}" wine "$W/uso.exe" "$@" 2>/dev/null | tr -d '\r'; }
+dov() { CLASSI=$1 misura dove "dove:$2" | grep -E '^-?[0-9]+ -?[0-9]+ -?[0-9]+$' | head -1; }   # tipo di finestra, parola: x y inizio della riga
+riquadro() { local f="$R/riquadro.png"; screencapture -x "$f"; entro 60 "$W/misura" "$f" "$(sed -nE 's/^finestre di Windows: .*schermo ([0-9]+)$/\1/p' "$R/finestre.txt")" riquadro "$@" | sed -nE 's/.*comune ([0-9.]+)%$/\1/p'; rm -f "$f"; }
+# La finestra «Microsoft rispetta la tua privacy»: il proprietario ha detto di premere «Avanti», solo in queste prove. Ai dati facoltativi si
+# risponde no. Davanti a qualunque altra finestra non si preme niente. Nel motore e in office.reg non cambia nulla: agli utenti la finestra compare.
+avanti() { # programma
+  local i p q n s prima
+  for i in $(seq 1 24); do finestre > /dev/null; grep -q '\[NUIDialog\]' "$R/finestre.txt" && break; sleep 5; done
+  for i in 1 2 3 4; do
+    q=$(grep -m1 '\[NUIDialog\]' "$R/finestre.txt" | cut -c1-150); [ -n "$q" ] || { echo "-- $1: nessuna finestra di dialogo di Office"; return 0; }
+    case "$q" in *"'Microsoft rispetta la tua privacy"*) ;; *) echo "FERMO $1: finestra diversa, non premo niente: $q"; CLASSI=NUIDialog misura; return 1 ;; esac
+    CLASSI=NUIDialog misura > "$R/pagina.txt"; echo "-- $1: pagina $i"; grep '^  \[' "$R/pagina.txt"
+    if grep -qiE '\[no,.*(facoltativ|inviare)' "$R/pagina.txt"; then
+      n=$(dov NUIDialog '^no,'); s=$(dov NUIDialog '^sì,'); [ -n "$s" ] || s=$(dov NUIDialog '^si,'); p=$(dov NUIDialog accetta); set -- "$1" $n $s
+      [ $# = 7 ] && [ -n "$p" ] || { echo "FERMO $1: le due risposte o il pulsante non si trovano, non premo niente"; return 1; }
+      # Si conferma solo se il segno accanto al «No» è comparso con il clic ed è più pieno di quello accanto al «Sì»
+      prima=$(riquadro $(($4 - 32)) $(($3 - 11)) 28 22); usa clicca ${n% *}; echo "PREMUTO «No» ai dati facoltativi nella finestra della privacy di $1"; sleep 3; finestre > /dev/null
+      if awk -v x="$prima" -v a="$(riquadro $(($4 - 32)) $(($3 - 11)) 28 22)" -v b="$(riquadro $(($7 - 32)) $(($6 - 11)) 28 22)" 'BEGIN{print "  segno accanto al no: prima " x "%, dopo " a "%; accanto al sì " b "%"; exit !(a+0 > b+0 && a+0 > x+0)}'; then
+        usa clicca ${p% *}; echo "PREMUTO «Accetta» nella finestra della privacy di $1, con «No» scelto"
+      else echo "FERMO $1: non è sicuro che «No» sia scelto, non confermo"; return 1; fi
+    elif grep -qi 'proprietario di tali dati' "$R/pagina.txt"; then
+      p=$(dov NUIDialog avanti); [ -n "$p" ] || { echo "FERMO $1: «Avanti» non si trova"; return 1; }
+      usa attiva NUIDialog; usa clicca ${p% *}; echo "PREMUTO «Avanti» a ${p% *} nella finestra:$q"
+    else echo "FERMO $1: pagina diversa da quelle previste, non premo niente"; return 1; fi
+    sleep 8; finestre > /dev/null
+  done
+  echo "FERMO $1: la finestra della privacy c'è ancora"; return 1
+}
 # Memoria e processore dei programmi di un tipo, in un minuto
 consumo() { local a b m; a=$(ps -axo time,args | grep -i "$1" | grep -v grep | awk '{n=split($1,t,":"); s=0; for(i=1;i<=n;i++) s=s*60+t[i]; k+=s}END{print k+0}'); sleep 60
   b=$(ps -axo time,args | grep -i "$1" | grep -v grep | awk '{n=split($1,t,":"); s=0; for(i=1;i<=n;i++) s=s*60+t[i]; k+=s}END{print k+0}'); m=$(ps -axo rss,args | grep -i "$1" | grep -v grep | awk '{k+=$1}END{printf "%.0f", k/1024}')
@@ -159,26 +186,31 @@ if [ "$PROVE" = uso ]; then
   sudo -n lpadmin -p Prova -E -v socket://127.0.0.1:9 -P "$P" 2>&1 | head -3; sudo -n lpadmin -d Prova 2>&1 | head -3; lpstat -p 2>&1 | cut -c1-80
   prova_uso() { # programma tipo_di_finestra testo_copiato: documenti con l'automazione, poi finestre, menu e accesso con il mouse
     local prog=$1 cl=$2 t="$R/uso-$1.txt" p s pw; echo "== uso: $prog"; rm -f "$C/appunti.txt" "$C/fine.txt"
-    printf 'scritto dal Mac' | pbcopy; WINEDEBUG=${CANALI:-err+all,fixme+all} wine "$W/uso.exe" $prog > "$t" 2> "$R/uso-$prog.log" < /dev/null & pw=$!
+    printf 'scritto dal Mac' | pbcopy; WINEDEBUG=${CANALI:-err+all,fixme+all,+loaddll} wine "$W/uso.exe" $prog > "$t" 2> "$R/uso-$prog.log" < /dev/null & pw=$!
     attesa() { local i=0; while ! grep -q "$1" "$t" && kill -0 $pw 2>/dev/null && [ $i -lt "$2" ]; do sleep 1; i=$((i + 1)); done; grep -q "$1" "$t"; }
     if attesa 'APPUNTI copiato' 700; then sleep 4; pbpaste | grep -q "$3" && echo "USO copia da $prog verso il Mac: si" || echo "USO copia da $prog verso il Mac: no"; printf 'scritto dal Mac' | pbcopy; sleep 4; : > "$C/appunti.txt"; fi
     if attesa '^PRONTO' 300; then
-      finestre; misura uso-pronto; grep -q NUIDialog "$R/finestre.txt" && entro 40 wine "$W/finestre.exe" scosta 2>/dev/null | tr -d '\r'
+      finestre; misura uso-pronto; avanti $prog; finestre; misura uso-dopo-avanti
       echo "-- finestre dieci volte"; TEMPO_USO=600 usa finestra $cl
-      echo "-- menu del tasto destro"; usa attiva $cl; TEMPO_USO=120 usa menu 900 600
-      echo "-- menu File"; usa attiva $cl; usa file; sleep 8; finestre > /dev/null; misura uso-file; usa esc; sleep 4; finestre > /dev/null; misura uso-file-chiuso
-      # La pagina di accesso di Microsoft: si apre e si guarda. Non si scrive niente e non si conferma niente
-      echo "== accesso: $prog"; usa attiva $cl; finestre > /dev/null; p=$(CLASSI=$cl misura accesso dove:accedi | grep -E '^[0-9]+ [0-9]+$' | head -1); echo "scritta «Accedi» a: ${p:-non trovata}"
-      if [ -n "$p" ]; then usa clicca $p; for s in 15 30 45; do sleep $s; echo "-- dopo altri $s s"; finestre; CLASSI='[^]]*' misura accesso | grep -v '^misura: '; done; fi
+      if usa attiva $cl | tee "$R/libera.txt"; grep -q libera "$R/libera.txt"; then
+        echo "-- menu del tasto destro"; TEMPO_USO=120 usa menu 900 600
+        echo "-- menu File"; usa attiva $cl; usa file; sleep 8; finestre | head -8; misura uso-file; usa esc; sleep 4; finestre > /dev/null; misura uso-file-chiuso
+        # La pagina di accesso di Microsoft: si apre e si guarda. Non si scrive niente e non si conferma niente
+        echo "== accesso: $prog"; usa attiva $cl; finestre > /dev/null; p=$(dov $cl accedi); echo "scritta «Accedi» a: ${p:-non trovata}"
+        if [ -z "$p" ]; then usa file; sleep 8; finestre > /dev/null; p=$(dov $cl '^account'); echo "scritta «Account» a: ${p:-non trovata}"
+          if [ -n "$p" ]; then usa clicca ${p% *}; echo "PREMUTO «Account» nel menu File di $prog"; sleep 10; finestre > /dev/null; p=$(dov $cl '^accedi'); echo "scritta «Accedi» a: ${p:-non trovata}"; fi; fi
+        if [ -n "$p" ]; then usa clicca ${p% *}; echo "PREMUTO «Accedi» nella finestra principale di $prog"; for s in 15 30 45; do sleep $s; echo "-- dopo altri $s s"; finestre; CLASSI='[^]]*' misura accesso | grep -v '^misura: '; done; fi
+      else echo "FERMO $prog: la finestra principale è bloccata da un'altra, menu e accesso non provati"; finestre | grep -E '^  [A-Z]'; fi
       processi | cut -c1-150
     fi
     : > "$C/fine.txt"; attesa 'USO chiusura' 90; echo "-- tutto quello che ha detto"; sed 's/\r$//' "$t"; kill -9 $pw 2>/dev/null; wait $pw 2>/dev/null
+    echo "-- componenti caricati per le pagine"; grep -oiE '(mshtml|ieframe|webview2loader|embeddedbrowserwebview|msedgewebview2|webauth[a-z]*|aad[a-z]*|oneauth|msoidcli[a-z]*|msal[a-z]*|windows\.security\.authentication[a-z.]*)\.(dll|exe)' "$R/uso-$prog.log" | tr A-Z a-z | sort | uniq -c | sort -rn | head -20
     echo "-- pagine web"; grep -iE 'mshtml|webview|urlmon|ieframe|WebAuthenticationCore|OnlineId' "$R/uso-$prog.log" | sed -E 's/^([0-9a-f]{4}:)*//; s/https?:[^ "]*/indirizzo/g; s/(0x)?[0-9a-fA-F]{8,16}/#/g' | cut -c1-190 | sort | uniq -c | sort -rn | head -25
     riassunto wine "$R/uso-$prog.log" 12 | grep -v wintypes; chiudi_office
   }
   prova_uso excel XLMAIN incasso
   prova_uso word OpusApp 'Secondo documento'
-  CANALI=err+all,fixme+all,warn+all,+seh,+opc,+wincodecs,+storage,+debugstr prova_uso powerpoint PPTFrameClass niente; for x in 'salva una copia' 'salva in .odp' 'salva con nome'; do riassunto tratto "$R/uso-powerpoint.log" "$x"; done
+  CANALI=err+all,fixme+all,warn+all,+seh,+opc,+wincodecs,+storage,+debugstr,+loaddll prova_uso powerpoint PPTFrameClass "Secondo documento"; for x in 'salva una copia' 'salva in .odp' 'salva con nome'; do riassunto tratto "$R/uso-powerpoint.log" "$x"; done
   spegni; exit 0
 fi
 # Il rapporto delle cadute funziona? Un programma nostro che cade apposta

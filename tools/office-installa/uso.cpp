@@ -104,7 +104,9 @@ static int excel()
     f = ogg(app, L"ActiveSheet"); c = ogg(f, L"Range", Lista(1, V(L"D5"))); fai(c, L"Select"); ok = fai(f, L"Paste"); e = errore;
     dice("incolla dal Mac in Excel", ok && testo(c, L"Value2").find(L"scritto dal Mac") != std::wstring::npos, e);
     dice("copia da Excel", fai(ogg(f, L"Range", Lista(1, V(L"A1:B2"))), L"Copy"), errore); puts("APPUNTI copiato"); fflush(stdout); aspetta_file(L"C:\\appunti.txt", 90);
-    puts("PRONTO"); fflush(stdout); aspetta_file(L"C:\\fine.txt", 1500); if (l2) fai(l2, L"Close", Lista(1, V(0L)));
+    puts("PRONTO"); fflush(stdout); aspetta_file(L"C:\\fine.txt", 1500);
+    c = ogg(f, L"Range", Lista(1, V(L"D7"))); fai(c, L"Select"); ok = fai(f, L"Paste"); e = errore; dice("incolla dal Mac in Excel alla fine", ok && testo(c, L"Value2").find(L"scritto dal Mac") != std::wstring::npos, e);
+    if (l2) fai(l2, L"Close", Lista(1, V(0L)));
     fai(l, L"Close", Lista(1, V(0L))); dice("chiusura", fai(app, L"Quit"), errore); return 0;
 }
 static int powerpoint()
@@ -115,6 +117,11 @@ static int powerpoint()
     { Lista a; a.push_back(V(L"C:\\uso.odp")); a.push_back(V(35L)); bool ok = fai(p, L"SaveAs", a); creato("salva in .odp", ok, L"C:\\uso.odp"); }
     { Lista a; a.push_back(V(L"C:\\uso.pptx")); a.push_back(V(24L)); bool ok = fai(p, L"SaveAs", a); creato("salva con nome", ok, L"C:\\uso.pptx"); }
     { Lista a; a.push_back(V(L"C:\\usop.pdf")); a.push_back(V(32L)); bool ok = fai(p, L"SaveAs", a); creato("PDF", ok, L"C:\\usop.pdf"); }
+    IDispatch *tutte = ogg(app, L"Presentations"), *p2 = ogg(tutte, L"Open", Lista(1, V(L"C:\\secondo.rtf"))); std::string e = errore; dice("due documenti insieme", p2 && testo(tutte, L"Count") == L"2", e);
+    IDispatch *t = ogg(ogg(ogg(ogg(ogg(p2, L"Slides"), L"Item", Lista(1, V(1L))), L"Shapes"), L"Item", Lista(1, V(1L))), L"TextFrame"); t = ogg(t, L"TextRange"); e = errore;
+    dice("copia da PowerPoint", t && fai(t, L"Copy"), e + errore); puts("APPUNTI copiato"); fflush(stdout); aspetta_file(L"C:\\appunti.txt", 90);
+    bool ok = fai(t, L"Paste"); e = errore; dice("incolla dal Mac in PowerPoint", ok && testo(t, L"Text").find(L"scritto dal Mac") != std::wstring::npos, e);
+    puts("PRONTO"); fflush(stdout); aspetta_file(L"C:\\fine.txt", 1500); fai(p2, L"Close");
     fai(p, L"Close"); dice("chiusura", fai(app, L"Quit"), errore); return 0;
 }
 
@@ -167,6 +174,7 @@ static int menu(int x, int y)   // il menu del tasto destro nel documento, dieci
     int aperti = 0, chiusi = 0, prima = 0, n; EnumWindows(conta, (LPARAM)&prima);
     for (int i = 0; i < 10; i++)
     {
+        if (cerca(L"NUIDialog")) { puts("FERMO: si è aperta una finestra di dialogo, non premo niente"); break; }
         SetCursorPos(x, y); Sleep(200); mouse(MOUSEEVENTF_RIGHTDOWN); mouse(MOUSEEVENTF_RIGHTUP); Sleep(1800); n = 0; EnumWindows(conta, (LPARAM)&n); aperti += n > prima;
         tasto(VK_ESCAPE, false); tasto(VK_ESCAPE, true); Sleep(500); tasto(VK_ESCAPE, false); tasto(VK_ESCAPE, true); Sleep(900); n = 0; EnumWindows(conta, (LPARAM)&n); chiusi += n <= prima;
     }
@@ -182,6 +190,7 @@ int main()
     if (a == L"attiva" && c > 2) { HWND h = cerca(v[2]); if (h) { SetForegroundWindow(h); Sleep(800); } printf("finestra %s, davanti %s\n", !h ? "assente" : IsWindowEnabled(h) ? "libera" : "bloccata", h && GetForegroundWindow() == h ? "si" : "no"); return 0; }
     if (a == L"menu" && c > 3) return menu(_wtoi(v[2]), _wtoi(v[3]));
     if (a == L"clicca" && c > 3) { SetCursorPos(_wtoi(v[2]), _wtoi(v[3])); Sleep(300); mouse(MOUSEEVENTF_LEFTDOWN); mouse(MOUSEEVENTF_LEFTUP); return 0; }
+    if ((a == L"file" || a == L"esc") && cerca(L"NUIDialog")) { puts("FERMO: c'è una finestra di dialogo, non premo niente"); return 0; }
     if (a == L"file") { tasto(VK_MENU, false); tasto('F', false); tasto('F', true); tasto(VK_MENU, true); return 0; }
     if (a == L"esc") { tasto(VK_ESCAPE, false); tasto(VK_ESCAPE, true); return 0; }
     if (FAILED(OleInitialize(NULL))) return 2;
