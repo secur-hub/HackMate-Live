@@ -252,16 +252,16 @@ class FourDisks(tha.Base):
 class ChosenDisk(unittest.TestCase):
     """«scrivi» ricontrolla modello e misura subito prima di scrivere: sdb può essere diventato un altro disco."""
 
-    def check(self, size: str, model: str) -> subprocess.CompletedProcess:
+    def check(self, size: str, model: str, raw: bytes = b"Disco  Finto 1TB \n") -> subprocess.CompletedProcess:
         text = (LIB / "anathema/costruisci-in-alpine.sh").read_text(encoding="utf-8")
         body = re.search(r"^\tdisco_giusto\(\) \{.*?^\t\}", text, re.S | re.M).group(0)
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "model").write_bytes(b"Disco  Finto 1TB \n")
+            (Path(tmp) / "model").write_bytes(raw)
             script = ("set -e\nblockdev() { echo 1000; }\nDEV=/dev/sdz\n"
                       + body.replace('"/sys/block/${DEV##*/}/device/model"', "model") + "\ndisco_giusto\n")
             (Path(tmp) / "prova.sh").write_bytes(script.encode())
             return subprocess.run(["bash", "prova.sh"], cwd=tmp, capture_output=True, text=True, encoding="utf-8",
-                                  env=dict(os.environ, HML_DISCO_MISURA=size, HML_DISCO_MODELLO=model))
+                                  errors="replace", env=dict(os.environ, HML_DISCO_MISURA=size, HML_DISCO_MODELLO=model))
 
     def test_same_disk(self):
         out = self.check("1000", "Disco Finto 1TB")
@@ -280,10 +280,27 @@ class ChosenDisk(unittest.TestCase):
         self.assertNotIn("passo ", between[10:], "nothing slow in between")
 
     def test_the_guide_passes_model_and_size(self):
-        saved, hana.hs.read = hana.hs.read, lambda p, *a: "Disco  Finto 1TB \n" if str(p).endswith("model") else ""
-        self.addCleanup(setattr, hana.hs, "read", saved)
-        self.assertEqual(hana.disk_identity({"name": "sdz", "size": 1000}),
+        self.assertEqual(self.identity(b"Disco  Finto 1TB \n"),
                          {"HML_DISCO_MISURA": "1000", "HML_DISCO_MODELLO": "Disco Finto 1TB"})
+        self.assertEqual(self.identity(None)["HML_DISCO_MODELLO"], "", "no model file (eMMC, loop)")
+
+    def identity(self, raw: bytes | None) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            saved, hana.hs.SYS = hana.hs.SYS, Path(tmp)
+            self.addCleanup(setattr, hana.hs, "SYS", saved)
+            if raw is not None:
+                (Path(tmp) / "block/sdz/device").mkdir(parents=True)
+                (Path(tmp) / "block/sdz/device/model").write_bytes(raw)
+            return hana.disk_identity({"name": "sdz", "size": 1000})
+
+    @unittest.skipIf(os.name == "nt", "the environment holds bytes only on Linux")
+    def test_a_model_that_is_not_ascii_is_still_the_same_disk(self):
+        """Some cheap SSDs and USB bridges report broken bytes: the same disk must not be refused."""
+        for raw in (b"SSD \xff\xfe 1TB\n", "Unità  è \n".encode(), "SSD è".encode("latin-1"), b" \t A\x0bB\r \n", b"X\0Y \n", b""):
+            model = self.identity(raw)["HML_DISCO_MODELLO"]
+            out = self.check("1000", model, raw)
+            self.assertEqual(out.returncode, 0, (raw, model, out.stdout))
+            self.assertNotEqual(self.check("1000", model + "x", raw).returncode, 0, raw)
 
 
 if __name__ == "__main__":

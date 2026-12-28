@@ -1215,8 +1215,14 @@ def remove_intel() -> tuple[bool, str]:
 def disk_identity(d: dict) -> dict:
     """Modello e misura del disco scelto, per lo script: prima di scrivere controlla che dietro lo stesso nome ci sia
     ancora quel disco. Il modello si legge da /sys, come fa lo script (quello di lsblk può essere più lungo)."""
-    model = hs.read(f"/sys/block/{d['name']}/device/model")
-    return {"HML_DISCO_MISURA": str(d["size"]), "HML_DISCO_MODELLO": " ".join(model.split())}
+    try:
+        raw = (hs.SYS / "block" / d["name"] / "device/model").read_bytes()
+    except OSError:
+        raw = b""
+    # gli stessi byte che lo script si ritrova dopo tr, sed e $(): un modello non ASCII o rovinato resta identico
+    # (os.fsdecode, e la variabile d'ambiente torna gli stessi byte)
+    raw = re.sub(rb"[ \t\n]+", b" ", raw).removeprefix(b" ").removesuffix(b" ").replace(b"\0", b"")
+    return {"HML_DISCO_MISURA": str(d["size"]), "HML_DISCO_MODELLO": os.fsdecode(raw)}
 
 
 def usb_targets() -> list[dict]:
