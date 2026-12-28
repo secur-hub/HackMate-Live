@@ -23,3 +23,8 @@ Windows Registry Editor Version 5.00
 "FontSmoothingType"=dword:00000002
 "FontSmoothingGamma"=dword:00000578
 "FontSmoothingOrientation"=dword:00000001
+
+; La riched20 che Office installa per sé viene prima di quella di Wine, più ridotta: senza, PowerPoint si ferma con
+; «Memoria o risorse di sistema insufficienti» ed Excel cade aprendo un .csv. Dove non c'è, resta quella di Wine
+[HKEY_CURRENT_USER\Software\Wine\DllOverrides]
+"riched20"="native,builtin"

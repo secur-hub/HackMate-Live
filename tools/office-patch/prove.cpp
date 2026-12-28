@@ -165,8 +165,11 @@ static int t_pacchetti() {
     BENE(FN(HRESULT (WINAPI *)(LPCWSTR, UINT, void **), "combase", "WindowsCreateString")(n, lstrlenW(n), &s));
     BENE(FN(HRESULT (WINAPI *)(void *, IUnknown **), "combase", "RoActivateInstance")(s, &u));
     BENE(u->QueryInterface(iid6, (void **)&q)); void *op = (void *)1;
-    HRESULT h = (*(HRESULT (WINAPI ***)(void *, void *, void **))q)[6](q, NULL, &op); SERVE(FAILED(h)); // onesto: non disponibile
-    return 0;
+    // onesto: o risponde subito di no, o dà un'operazione che finisce in errore; mai «installato»
+    static const GUID info = {0x36,0,0,{0xc0,0,0,0,0,0,0,0x46}}; HRESULT h = (*(HRESULT (WINAPI ***)(void *, void *, void **))q)[6](q, NULL, &op), e = S_OK; int stato = 0; void *a;
+    if (SUCCEEDED(h)) { SERVE(op && op != (void *)1); BENE(((IUnknown *)op)->QueryInterface(info, &a)); auto t = *(HRESULT (WINAPI ***)(void *, void *))a;
+        for (int i = 0; i < 100 && !stato; i++) { BENE(t[7](a, &stato)); if (!stato) Sleep(20); } BENE(t[8](a, &e)); }
+    printf("     risposta %08lx, stato %d, errore %08lx\n", (long)h, stato, (long)e); return !(FAILED(h) || (stato == 3 && FAILED(e)));
 }
 /* 14 */
 static int t_accessibilita() {
@@ -455,7 +458,11 @@ static int t_tabelle() {
     static ULONG_PTR t[64]; in(t, (void *)avl_confronta, (void *)avl_prendi, (void *)avl_lascia, NULL); BOOLEAN nuovo; for (int i = 0; i < 1000; i++) { int k = i * 7919 % 1000; me(t, &k, sizeof(k), &nuovo); SERVE(nuovo); }
     for (int k = 0; k < 1000; k += 3) SERVE(to(t, &k)); void *r = NULL; int prec = -1, n = 0; while (int *p = (int *)en(t, &r)) { SERVE(*p > prec && *p % 3); prec = *p; n++; } int k = 500, m = 501; printf("     tabella: %d in ordine su %lu\n", n, (unsigned long)qu(t)); return !(n == 666 && qu(t) == 666 && ce(t, &k) && !ce(t, &m));
 }
-static int t_lunghi() { WCHAR b[300]; DWORD n = GetLongPathNameW(L"\\\\?\\C:\\windows\\system32", b, 300); printf("     %lu %ls\n", (unsigned long)n, n ? b : L"-"); return !(n == 23 && !wcsncmp(b, L"\\\\?\\C:\\", 7)); }
+static int t_lunghi() {     // il nome corto si allunga anche dietro \\?\, e un percorso che non c'è dà errore
+    WCHAR c[300] = L"\\\\?\\", b[300] = {}; CreateDirectoryW(L"C:\\Cartella dal nome lungo", NULL);
+    SERVE(GetShortPathNameW(L"C:\\Cartella dal nome lungo", c + 4, 290) && wcschr(c, L'~')); DWORD n = GetLongPathNameW(c, b, 300);
+    printf("     %ls diventa %ls\n", c, n ? b : L"-"); SERVE(n == 30 && !wcscmp(b, L"\\\\?\\C:\\Cartella dal nome lungo")); return GetLongPathNameW(L"\\\\?\\C:\\non esiste", b, 300) != 0;
+}
 /* 42 */
 static int t_schema() {     // uno schema con i caratteri scritti come \uXXXX, come quello di App-V
     static const GUID cd = {0x88d96a05,0xf192,0x11d4,{0xa6,0x5f,0x00,0x40,0x96,0x32,0x51,0xe5}}, cs = {0x88d96a07,0xf192,0x11d4,{0xa6,0x5f,0x00,0x40,0x96,0x32,0x51,0xe5}}; IDispatch *d, *s; BENE(CoInitialize(NULL));
