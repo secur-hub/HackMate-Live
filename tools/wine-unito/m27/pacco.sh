@@ -9,7 +9,7 @@ A=$(cd "$1" && pwd) N=$(cd "$2/motore" && pwd) G=$(cd "$3" && pwd) B=$(cd "$4" &
 if find "$A/engine/run" "$N" -iname '*lsteamclient*' | grep .; then echo "c'è il ponte con Steam: non si impacchetta"; exit 1; fi
 T=$(mktemp -d)
 
-P=$T/velocita; mkdir -p "$P"; cp -cR "$A/engine/run" "$P/run"
+P=$T/velocita; mkdir -p "$P"; cp -cR "$A/engine/run" "$P/run"; mkdir -p "$P/run/lib/wine-wined3d/"{x86_64,i386}-windows
 ( cd "$N" && find . -type f ) | while read -r f; do
   for m in arrack veloce unito; do   # un pezzo che un motore non cambia è quello del motore di Arrack; i pezzi nuovi agli altri non servono
     d=$G/$m; [ $m = unito ] && d=$N; [ -f "$d/$f" ] || d=$A/engine/run; [ -f "$d/$f" ] || d=$N
@@ -24,7 +24,8 @@ make -s -C "$A" build/sync.exe > "$T/make.log" 2>&1 || { tail -20 "$T/make.log";
 cp "$A/build/sync.exe" "$P/"; cp "$Q/velocita.sh" "$P/utente.sh"
 clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -fobjc-arc -framework Cocoa -o "$P/finestre" "$K/finestre.m"
 
-P=$T/finestre; mkdir -p "$P"; bash "$F/motore.sh" "$A" "$P/motore" "$N"
+P=$T/finestre; mkdir -p "$P"; cp -cR "$N" "$T/n"; mv "$T/n/lib/wine-wined3d" "$T/w3d"
+bash "$F/motore.sh" "$A" "$P/motore" "$T/n"; cp -R "$T/w3d" "$P/motore/lib/wine-wined3d"
 cp "$B/due-x86_64.exe" "$B/opengl-processore.dylib" "$P/"; cp "$Q/finestre.sh" "$P/utente.sh"
 
 for p in velocita finestre; do COPYFILE_DISABLE=1 tar czf "$U/$p.tar.gz" --uid 0 --gid 0 --uname root --gname wheel -C "$T/$p" .; done; ls -l "$U"
