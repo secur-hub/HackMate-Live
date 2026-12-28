@@ -888,9 +888,10 @@ def intel_plan() -> dict:
                 opengl=(script_dir() / "intel" / "opengl-intel.sh").is_file())
 
 
-# Le famiglie (prime due cifre dell'ID PCI) a cui i driver Intel dei caricatori con rete e audio si attaccano, anche alle
-# schede per cui tahoe_driver() non ha una variante: AppleIntelKBLGraphics conosce Kaby Lake (59xx), Coffee e Comet Lake
-# (3e92, 9bc8...) e 87C0, HMLGraficaIntel le Skylake (19xx). tools/ricerca-igpu/RISULTATI.md, «La UHD 620 dei NUC8».
+# Le famiglie (prime due cifre dell'ID PCI) in cui i driver Intel dei caricatori con rete e audio conoscono almeno una
+# scheda: AppleIntelKBLGraphics Kaby Lake (59xx), Coffee e Comet Lake (3e92, 9bc8...) e 87C0, HMLGraficaIntel alcune
+# Skylake (19xx). tools/ricerca-igpu/RISULTATI.md, «La UHD 620 dei NUC8». Per prudenza si esclude tutta la famiglia: non
+# ogni ID è nelle loro liste, e che cosa succede con quelli senza una variante in tahoe_driver() non è mai stato provato.
 TAHOE_FAMILIES = ("19", "59", "3e", "87", "9b")
 
 
@@ -898,7 +899,7 @@ def plan_without_intel(device: str = "") -> dict:
     """Un PC fisso senza grafica Intel (per esempio con una Radeon e quella del processore spenta nel BIOS): solo la rete
     e l'audio, 'without_intel': True. {} se non c'è niente da aggiungere, e sui portatili.
     device: l'ID di una grafica Intel accesa ma senza driver ('intel_gpu'). Se i driver dei caricatori pronti si
-    attaccherebbero proprio a quella (TAHOE_FAMILIES: partirebbero con la piattaforma sbagliata, schermo nero), 'clash':
+    potrebbero attaccare proprio a quella (TAHOE_FAMILIES: con la piattaforma sbagliata lo schermo può restare nero), 'clash':
     True e niente caricatore: resta quello di base, senza rete né audio.
 
     Il caricatore di base non ha né rete né audio. Quelli della chiavetta completa che li hanno contengono anche i driver
@@ -997,12 +998,14 @@ def intel_memory_text(plan: dict) -> str:
 def clash_text(plan: dict) -> str:
     """Perché su questa grafica Intel accesa non si aggiunge nessun caricatore con rete e audio."""
     dev = plan.get("intel_gpu", "")
-    return L(f"I caricatori con la rete e l'audio contengono driver Intel che su questa grafica (8086:{dev}) partirebbero "
-             "nel modo sbagliato: lo schermo potrebbe restare nero. macOS 27 si installa con il caricatore di base: "
+    return L("I caricatori con la rete e l'audio contengono anche driver Intel che potrebbero provare a guidare "
+             f"questa grafica (8086:{dev}) senza essere preparati per lei: non è mai stato provato e lo schermo potrebbe "
+             "restare nero. Per prudenza non si aggiungono: macOS 27 si installa con il caricatore di base: "
              "scrivania senza accelerazione, senza rete né audio. Con una scheda video a parte puoi spegnere la grafica "
              "Intel nel BIOS e riaprire questa schermata: allora la rete e l'audio si possono aggiungere.",
-             f"The loaders with networking and sound contain Intel drivers that would start the wrong way on these graphics "
-             f"(8086:{dev}): the screen may stay black. macOS 27 installs with the basic loader: a desktop without "
+             "The loaders with networking and sound also contain Intel drivers that may try to drive these graphics "
+             f"(8086:{dev}) without being prepared for them: it was never tested and the screen may stay black. To be safe "
+             "they are not added: macOS 27 installs with the basic loader: a desktop without "
              "acceleration, without networking or sound. With a separate graphics card you can turn the Intel graphics off "
              "in the BIOS and open this screen again: then networking and sound can be added.")
 

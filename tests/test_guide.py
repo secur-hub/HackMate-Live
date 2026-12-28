@@ -1830,7 +1830,7 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("Scrivania senza accelerazione: per la grafica Intel di questo computer (8086:0412)", seen["state"])
         self.assertEqual(seen["third"], 1)
         self._intel(steps, intel=dict(self.B85, clash=True, intel_gpu="3e92", network="", audio=""))
-        self.assertIn("(8086:3e92) partirebbero nel modo sbagliato", seen["state"])
+        self.assertIn("potrebbero provare a guidare questa grafica (8086:3e92)", seen["state"])
         self.assertEqual(seen["third"], 0, "nothing to choose")
 
     def test_the_chosen_disk_goes_to_the_script(self):
