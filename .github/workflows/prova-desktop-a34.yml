@@ -119,6 +119,35 @@ jobs:
           git archive "$A34" tools/ricerca-desktop/a34/desktop.py | tar -x -C /work/a34
           sudo docker build -q -t hml-qemu-b85 -f /work/sim/tools/ricerca-desktop/a39/Dockerfile /work/sim/tools
           sudo docker image prune -f >/dev/null; df -h / /work | cat
+      - name: Gli altri dischi del PC (una vecchia EFI di OpenCore, Windows)
+        run: |
+          echo "file finto della prova" > /work/finto
+          fai() { # fai FILE TIPO PERCORSI...
+            local f=$1 t=$2; shift 2; truncate -s 3G "$f"; sgdisk -n 1:2048:+200M -t 1:EF00 -n 2:0:0 -t 2:"$t" "$f" >/dev/null
+            local l; l=$(sudo losetup -P --find --show "$f"); sudo udevadm settle || true; sudo mkfs.vfat -F 32 "${l}p1" >/dev/null; sudo mkdir -p /mnt/e; sudo mount "${l}p1" /mnt/e
+            for x in "$@"; do sudo mkdir -p "/mnt/e/$(dirname "$x")"; sudo cp /work/finto "/mnt/e/$x"; done; sudo umount /mnt/e
+            sudo mkntfs -Q -q -L DATI "${l}p2" >/dev/null; sudo losetup -d "$l"; }
+          fai /work/opencore.raw 0700 EFI/OC/OpenCore.efi EFI/OC/config.plist EFI/BOOT/BOOTx64.efi
+          fai /work/windows.raw 0700 EFI/Microsoft/Boot/bootmgfw.efi EFI/BOOT/BOOTx64.efi
+          sha256sum /work/opencore.raw /work/windows.raw | tee /work/prima.sha
+          truncate -s 1G /work/usb3.raw; mkdir -p /work/srv; head -c 209715200 /dev/urandom > /work/srv/prova.bin; echo "impronta del file di rete: $(sha256sum /work/srv/prova.bin | cut -c1-16)"
+          for d in opencore windows; do cp --sparse=always /work/$d.raw /work/$d.orig; done
+          cat > /work/confronta.sh <<'FINE'
+          export MTOOLS_SKIP_CHECK=1; cd /work
+          for d in opencore windows; do
+            echo "-- $1: $d"; sudo python3 -I "$GITHUB_WORKSPACE/tools/ricerca-desktop/b85/confronta.py" $d.orig $d.raw
+            sudo mdir -a -/ -i $d.raw@@1048576 ::/ | grep -vE '^$|Total|bytes' > $d.ora; mdir -a -/ -i $d.orig@@1048576 ::/ | grep -vE '^$|Total|bytes' > $d.era; diff $d.era $d.ora || true
+          done
+          FINE
+          # il firmware da solo, senza macOS: tocca i dischi?
+          sudo docker run --rm -v /work:/work hml-qemu-b85 cp /usr/share/OVMF/OVMF_VARS.fd /work/vars-solo.fd
+          sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout 90 qemu-system-x86_64 -machine q35,accel=kvm,smm=on \
+            -cpu host -m 2G -display none -no-reboot -global driver=cfi.pflash01,property=secure,value=on -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \
+            -drive if=pflash,format=raw,file=vars-solo.fd -nic none -drive file=opencore.raw,format=raw,if=none,id=d0 -device ide-hd,drive=d0,bus=ide.0 \
+            -drive file=windows.raw,format=raw,if=none,id=d1 -device ide-hd,drive=d1,bus=ide.1 || true
+          bash /work/confronta.sh "firmware da solo" | tee /work/confronto-firmware.log
+          for d in opencore windows; do sudo cp --sparse=always /work/$d.orig /work/$d.raw; done
+
       - name: Chiavetta completa già fatta (cifrata), aperta come sul PC
         env: { GH_TOKEN: "${{ github.token }}", CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", TMPDIR: /work/tmp }
         run: |
@@ -175,18 +204,6 @@ jobs:
           sudo mcopy -o -i "$D@@20480" /work/usbmap.txt ::/anathema/usbmap.txt
           sync; sudo losetup -d "$D"
           sudo umount "$A/sys" "$A/proc"; sudo umount -l "$A/dev"; sudo umount /mnt/m27; sudo losetup -d "$LC" || true; rm -rf /work/chiavetta /work/tmp; df -h /work | tail -1
-      - name: Gli altri dischi del PC (una vecchia EFI di OpenCore, Windows)
-        run: |
-          echo "file finto della prova" > /work/finto
-          fai() { # fai FILE TIPO PERCORSI...
-            local f=$1 t=$2; shift 2; truncate -s 3G "$f"; sgdisk -n 1:2048:+200M -t 1:EF00 -n 2:0:0 -t 2:"$t" "$f" >/dev/null
-            local l; l=$(sudo losetup -P --find --show "$f"); sudo udevadm settle || true; sudo mkfs.vfat -F 32 "${l}p1" >/dev/null; sudo mkdir -p /mnt/e; sudo mount "${l}p1" /mnt/e
-            for x in "$@"; do sudo mkdir -p "/mnt/e/$(dirname "$x")"; sudo cp /work/finto "/mnt/e/$x"; done; sudo umount /mnt/e
-            sudo mkntfs -Q -q -L DATI "${l}p2" >/dev/null; sudo losetup -d "$l"; }
-          fai /work/opencore.raw 0700 EFI/OC/OpenCore.efi EFI/OC/config.plist EFI/BOOT/BOOTx64.efi
-          fai /work/windows.raw 0700 EFI/Microsoft/Boot/bootmgfw.efi EFI/BOOT/BOOTx64.efi
-          sha256sum /work/opencore.raw /work/windows.raw | tee /work/prima.sha
-          truncate -s 1G /work/usb3.raw; mkdir -p /work/srv; head -c 209715200 /dev/urandom > /work/srv/prova.bin; echo "impronta del file di rete: $(sha256sum /work/srv/prova.bin | cut -c1-16)"
       - name: macOS 27 sul PC B85 finto
         run: |
           cd /work; read -r M1 M2 <<<"$MINUTI"; export MTOOLS_SKIP_CHECK=1; CPU=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc
@@ -217,6 +234,7 @@ jobs:
             kill $g 2>/dev/null || true; run=$(( $(date +%s) - t0 )); echo "acceso $((run / 60)) minuti e $((run % 60)) secondi"; head -5 "qemu-$n.log"
             for f in boot.log boot-try.log; do sudo mcopy -n -i "mac.raw@@20480" "::/anathema/$f" "$n-$f" 2>/dev/null || true; done
             sudo chmod a+r ./*.log; [ "$run" -ge 60 ] || { echo "::error::QEMU si è fermato subito"; exit 1; }
+            bash /work/confronta.sh "dopo l'avvio $n" | tee "confronto-$n.log"
           }
           avvia uno "$M1"
           grep -aq 'HMLB85 CHIUSO' serial-uno.log || { echo "::error::il primo avvio non è arrivato in fondo"; exit 1; }
@@ -242,7 +260,7 @@ jobs:
             echo "== ultime righe ($(wc -l < "$s") in tutto)"; tail -8 "$s" | cut -c1-180
             cp "$s" "qemu-$n.log" "schermo-$n.log" rapporto/ 2>/dev/null || true
           done
-          echo "== gli altri dischi: identici?"; sha256sum -c prima.sha || { echo "::error::un altro disco è cambiato"; exit 1; }
+          echo "== gli altri dischi: identici?"; cat confronto-*.log; cp confronto-*.log rapporto/ 2>/dev/null || true; sha256sum -c prima.sha || { echo "::error::un altro disco è cambiato"; exit 1; }
           { echo '```'; grep -ah 'HMLB85 ESITO' serial-*.log | tr -d '\r'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
