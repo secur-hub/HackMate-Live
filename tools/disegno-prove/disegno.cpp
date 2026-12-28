@@ -20,6 +20,9 @@ static int paint, mosso, clic, larga, alta;
 static const char *tipo; static int fisso;      /* fisso: il buffer non segue la finestra */
 
 static HDC dc; static HGLRC gl;
+typedef void (WINAPI *due_t)(GLenum, GLuint); typedef void (WINAPI *crea_t)(GLsizei, GLuint *); typedef void (WINAPI *spazio_t)(GLenum, GLenum, GLsizei, GLsizei);
+typedef void (WINAPI *attacca_t)(GLenum, GLenum, GLenum, GLuint); typedef void (WINAPI *copia_t)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+static due_t usa; static copia_t copia; static GLuint mio;
 static IDirect3D9 *d9; static IDirect3DDevice9 *dev9;
 static ID3D11Device *d11; static ID3D11DeviceContext *cx; static IDXGISwapChain *sc;
 static ID2D1Factory *fab; static ID2D1HwndRenderTarget *rt;
@@ -50,6 +53,12 @@ static void prepara(void)
         PIXELFORMATDESCRIPTOR q; DescribePixelFormat(dc, f, sizeof(q), &q); printf("HMDI formato %d doppia %d\n", f, !!(q.dwFlags & PFD_DOUBLEBUFFER));
         if (!(gl = wglCreateContext(dc)) || !wglMakeCurrent(dc, gl)) muori("contesto", 0);
         printf("HMDI %s\n", (const char *)glGetString(GL_RENDERER)); glViewport(0, 0, 3000, 2000);
+        if (tipo[2] == 'f') {
+            crea_t cf = (crea_t)wglGetProcAddress("glGenFramebuffers"), cr = (crea_t)wglGetProcAddress("glGenRenderbuffers"); due_t br = (due_t)wglGetProcAddress("glBindRenderbuffer");
+            spazio_t sp = (spazio_t)wglGetProcAddress("glRenderbufferStorage"); attacca_t at = (attacca_t)wglGetProcAddress("glFramebufferRenderbuffer"); GLuint r;
+            usa = (due_t)wglGetProcAddress("glBindFramebuffer"); copia = (copia_t)wglGetProcAddress("glBlitFramebuffer"); if (!cf || !cr || !br || !sp || !at || !usa || !copia) muori("framebuffer", 0);
+            cr(1, &r); br(0x8D41, r); sp(0x8D41, GL_RGBA8, 600, 400); cf(1, &mio); usa(0x8D40, mio); at(0x8D40, 0x8CE0, 0x8D41, r);
+        }
     } else if (!strncmp(tipo, "d3d9", 4)) {
         if (!(d9 = Direct3DCreate9(D3D_SDK_VERSION))) muori("d3d9", 0);
         D3DPRESENT_PARAMETERS pp = {}; pp.Windowed = TRUE; pp.SwapEffect = D3DSWAPEFFECT_DISCARD; pp.hDeviceWindow = tela; pp.BackBufferWidth = larga; pp.BackBufferHeight = alta;
@@ -71,6 +80,10 @@ static void disegna(int c)
     const float *t = tinte[c]; int w = larga, h = alta; misura(); int nuova = w != larga || h != alta;
     if (!strncmp(tipo, "gl", 2)) {
         if (tipo[2] == 'r') { glColor3f(t[0], t[1], t[2]); glRectf(-1, -1, 1, 1); SwapBuffers(dc); return; }
+        if (tipo[2] == 'f') {     /* 0x8D40 framebuffer, 0x8CA8 da leggere, 0x8CA9 da scrivere */
+            usa(0x8D40, mio); glClearColor(t[0], t[1], t[2], 1); glClear(GL_COLOR_BUFFER_BIT); usa(0x8CA8, mio); usa(0x8CA9, 0);
+            copia(0, 0, 600, 400, 0, 0, larga, alta, GL_COLOR_BUFFER_BIT, GL_LINEAR); if (glGetError()) muori("copia", 0); SwapBuffers(dc); return;
+        }
         glViewport(0, 0, larga, alta); glClearColor(t[0], t[1], t[2], 1); glClear(GL_COLOR_BUFFER_BIT);
         if (tipo[2]) glFlush(); else SwapBuffers(dc);
     } else if (dev9) {
