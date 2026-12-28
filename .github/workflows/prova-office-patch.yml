@@ -20,6 +20,7 @@ env:
 
 jobs:
   compila:
+    if: "!contains(github.event.head_commit.message, '[diagnosi]')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -129,6 +130,34 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: registri-prove-linux, path: "registri/*.txt\nregistri/*.log", retention-days: 14, if-no-files-found: ignore }
+
+  diagnosi:     # solo se il messaggio del commit contiene [diagnosi]: riusa i pezzi di un giro già riuscito
+    if: contains(github.event.head_commit.message, '[diagnosi]')
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    env: { GH_TOKEN: "${{ github.token }}", PEZZI: "52223902496" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Motore di Arrack con le sue correzioni
+        run: |
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done
+          git -C arrack checkout -q "$ARRACK_REV"
+          for n in arrack-wine-corretto arrack-dxmt-corretto; do gh run download "$PEZZI_ARRACK" -R "$GITHUB_REPOSITORY" -n $n -D arrack/build/patched; done
+          chmod +x arrack/build/patched/bin/wineserver
+          cd arrack && make > make.log 2>&1 && bin/build-engine
+      - name: Sfumatura di Direct2D sull'OpenGL del processore
+        run: |
+          gh run download "$PEZZI" -R "$GITHUB_REPOSITORY" -n wine-office -D pezzi; gh run download "$PEZZI" -R "$GITHUB_REPOSITORY" -n programmi-prove-office -D uscita-prove
+          mkdir registri; clang -w -O1 -framework OpenGL -framework CoreGraphics -o opengl tools/office-patch/opengl.c; ./opengl 2>&1 | grep -v GL_ARB | tee registri/opengl.txt || true
+          O="$PWD/arrack/engine/wine/Wine Devel.app/Contents/Resources/wine"; mv arrack/engine/run motore; bash pezzi/monta-office.sh motore "$O"
+          export WINEPREFIX="$PWD/pfx" WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml='; cp -R motore/template pfx; D="$PWD/pezzi/solo-senza-scheda-grafica/opengl-processore.dylib"
+          WINEDEBUG=-all motore/bin/wine reg add 'HKCU\Software\Wine\Mac Driver' /v AllowSoftwareRendering /d y /f > /dev/null
+          una() { env DYLD_INSERT_LIBRARIES="$D" motore/bin/wine uscita-prove/prove64.exe 21-sfumatura > registri/$1.txt 2>&1 < /dev/null; echo "== $1: uscita $?"; }
+          WINEDEBUG=+tid,+timestamp,+seh,+d3d,+d3d11,+d2d una traccia; WINED3D_CONFIG=csmt=0 WINEDEBUG=+tid,+seh,+d3d,+d3d11,+d2d una senza-filo; WINEDEBUG=+tid,+seh,+wgl,+opengl,err+all una opengl-traccia
+          motore/bin/wineserver -k || true; ls -la registri; gzip -9 registri/{traccia,senza-filo,opengl-traccia}.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-diagnosi, path: "registri/*", retention-days: 7, if-no-files-found: ignore }
 
   giochi:     # lunga: solo se il messaggio del commit contiene [giochi]
     needs: compila
