@@ -172,6 +172,7 @@ static int menu(int x, int y)   // il menu del tasto destro nel documento, dieci
 int main()
 {
     int c = 0; WCHAR **v = CommandLineToArgvW(GetCommandLineW(), &c); std::wstring a = c > 1 ? v[1] : L""; SetProcessDPIAware();
+    if (a == L"cade") { *(volatile int *)0 = 1; return 0; }     // apposta: prova del rapporto delle cadute
     if (a == L"finestra" && c > 2) return finestra(v[2]);
     if (a == L"quante" && c > 2) { int n; cerca(v[2], &n); printf("finestre %s: %d\n", utf(v[2]).c_str(), n); return 0; }
     if (a == L"viva" && c > 2) { HWND h = cerca(v[2]); printf("finestra %s, risponde %s\n", h ? "presente" : "assente", h && viva(h) ? "si" : "no"); return 0; }

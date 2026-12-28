@@ -63,6 +63,12 @@ REGEDIT4
 ; La riched20 che Office porta con sé viene prima di quella di Wine, più piccola: senza, PowerPoint non parte
 [HKEY_CURRENT_USER\Software\Wine\DllOverrides]
 "riched20"="native,builtin"
+; Se un programma cade, il rapporto va in un file invece che in una finestra che aspetta un clic
+[HKEY_CURRENT_USER\Software\Wine\WineDbg]
+"ShowCrashDialog"=dword:00000000
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\AeDebug]
+"Debugger"="cmd /c winedbg --auto %ld %ld > C:\\caduta.txt 2>&1"
+"Auto"="1"
 [HKEY_CURRENT_USER\Software\Wine\Mac Driver]
 "AllowSoftwareRendering"="y"
 [HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Common\Graphics]
@@ -106,8 +112,14 @@ K=(Calibri Carlito 'Calibri Light' Cambria Aptos 'Open Sans' 'Segoe UI Semilight
 { printf '{\\rtf1\\ansi\\deff10\\margt400\\margl1000{\\fonttbl'; for i in ${!K[@]}; do printf '{\\f%s\\fnil %s;}' $i "${K[$i]}"; done; printf '{\\f10\\fswiss Arial;}}\\pard\\f10\\fs32 Prova di HackMate: documento nostro\\par'
   for i in ${!K[@]}; do printf '\\f%s\\fs32 Modello %s misura larga quanto basta per contare bene\\par' $i $i; done; printf '}'; } > "$C/prova.rtf"
 printf '{\\rtf1\\ansi Prova di HackMate: documento nostro\\par}' > "$C/scaletta.rtf"; printf 'nome;numero\nuno;1\ndue;2\n' > "$C/prova.csv"
+# Il rapporto di un programma caduto: errore, filo, moduli e scostamenti. Mai pila, registri del processore o codice
+caduta() { local f="$C/caduta.txt" a=-1 b i=0; [ -f "$f" ] || return 0
+  while b=$(wc -c < "$f"); [ "$a" != "$b" ] && [ $i -lt 12 ]; do a=$b; sleep 10; i=$((i + 1)); done
+  echo "-- $1: programma caduto"; tr -d '\r' < "$f" | LC_ALL=C awk '/^Unhandled exception/{print "  " substr($0,1,160)} /^Backtrace/{q=1;n=0;next} /^Modules/{q=2;next} /^Threads/{q=3;next}
+    q==1&&/^ *(=>)? *[0-9]+ 0x/{if(n++<45){sub(/\(.*/,""); print "  " substr($0,1,150)};next} q==1&&/^0x/{q=0} q==2&&/^(PE|ELF|Mach-O)/{m=m " " $NF} END{print "  moduli:" substr(m,1,3000)}'
+  grep -a -m3 'in system thread' "$R/$1.log" | cut -c1-200; rm -f "$f"; }
 apri() { # nome programma [documento]; ATTESE = secondi, e dopo ogni attesa oltre i 90 si misura di nuovo
-  local n=$1 e=$2 s t=0; shift 2; echo "== avvio $n"
+  local n=$1 e=$2 s t=0; shift 2; echo "== avvio $n"; rm -f "$C/caduta.txt"
   if [ "$e" = notepad ]; then wine notepad.exe "$@" > "$R/$n.log" 2>&1 < /dev/null &
   else wine "C:\\Program Files\\Microsoft Office\\root\\Office16\\$e.EXE" "$@" > "$R/$n.log" 2>&1 < /dev/null & fi; local pid=$!
   for s in ${ATTESE:-20 25 45 120}; do
@@ -118,7 +130,7 @@ apri() { # nome programma [documento]; ATTESE = secondi, e dopo ogni attesa oltr
   if grep -q 'wined3d_cs" wait timed out' "$R/$n.log" || grep -q MsoSplash "$R/finestre.txt"; then echo "-- $n: fermo"
     local q=$(pgrep -f "Office16.$e.EXE" | tail -1); entro 60 sample "$q" 4 -file "$R/$n-campione.log" > /dev/null 2>&1; sleep 10; entro 60 sample "$q" 4 -file "$R/$n-campione2.log" > /dev/null 2>&1; WINEDEBUG=-all entro 150 wine winedbg --command 'bt all' > "$R/$n-fili.log" 2>/dev/null
     riassunto campione "$R/$n-campione.log"; riassunto campione "$R/$n-campione2.log"; riassunto fili "$R/$n-fili.log"; fi
-  processi | grep -i -E 'office16|clicktorun' | cut -c1-120
+  caduta "$n"; processi | grep -i -E 'office16|clicktorun' | cut -c1-120
   kill -0 $pid 2>/dev/null && echo "AVVIO $n: acceso dopo $t s" || { wait $pid; echo "AVVIO $n: chiuso, uscita $?"; }
   riassunto wine "$R/$n.log" 25; pkill -9 -f "$e.EXE"; pkill -9 -f "$e.exe"; pkill -9 -f winedbg; sleep 3   # anche l'avviso di un programma caduto, che resterebbe sopra alle finestre dopo
 }
@@ -169,6 +181,8 @@ if [ "$PROVE" = uso ]; then
   CANALI=err+all,fixme+all,warn+all,+seh prova_uso powerpoint PPTFrameClass niente; for x in PDF 'salva con nome'; do riassunto tratto "$R/uso-powerpoint.log" "$x"; done
   spegni; exit 0
 fi
+# Il rapporto delle cadute funziona? Un programma nostro che cade apposta
+rm -f "$C/caduta.txt"; entro 60 wine "$W/uso.exe" cade > "$R/cade.log" 2>&1 < /dev/null; sleep 5; [ -f "$C/caduta.txt" ] && caduta cade || echo "cade: nessun rapporto"
 # Il controllo: testo disegnato con GDI. Se la misura non lo legge, a sbagliare è la misura
 printf 'Prova di HackMate documento nostro\r\nuno due\r\n' > "$C/controllo.txt"
 ATTESE=20 apri controllo notepad 'C:\controllo.txt'
