@@ -619,6 +619,7 @@ caricatore. Va fatto **prima** di «Installa su un disco».
 | Grafica | Computer | Prova |
 |---|---|---|
 | Iris Plus 655 (`3EA5`) | NUC8, non portatili | solo in un simulatore |
+| UHD 620 (`3EA9`) | NUC8 della serie BE, non portatili | solo in un simulatore |
 | HD 530 (`1912`) | PC Skylake da fisso | un PC vero (macOS 27 parte, dichiara Metal 3) e il simulatore |
 | HD 630 (`5912`) | PC Kaby Lake da fisso | mai provata |
 | HD 620 (`5916`) | portatili Kaby Lake | solo in un simulatore |
@@ -668,6 +669,7 @@ composta davvero con Metal è ancora da confermare.
 | Grafica | Metal nel simulatore |
 |---|---|
 | Iris Plus 655 (`3EA5`) | macOS lo usa per la scrivania, 30 minuti senza errori |
+| UHD 620 dei NUC8 (`3EA9`) | macOS lo usa per la scrivania, 40 minuti senza errori |
 | HD 530 (`1912`) | macOS lo usa per la scrivania, 40 minuti senza errori |
 | HD 620 (`5916`) | macOS lo usa per la scrivania, anche con 32 MB riservati |
 | tutte le altre della tabella (anche la UHD 630) | mai provato |

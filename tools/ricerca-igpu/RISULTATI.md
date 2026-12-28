@@ -119,6 +119,20 @@ prova (probe), prima che IONDRVFramebuffer prenda il posto dello schermo («AAPL
 l'HDMI nativa. Prova 50689747346: «PlatformID found: 59120000», EDID letto dal GMBUS (piedino 5), l'uscita resta HDMI
 e il driver la riprende con il suo piano; WindowServer disegna (contenuto che cambia).
 
+## La UHD 620 dei NUC8 della serie BE (8086:3EA9, F28a, 28/12)
+
+Nei driver di Tahoe 25G342 (contati nella prova, solo numeri) la 3EA9 non c'è: AppleIntelCFLGraphicsFramebuffer
+riconosce 3E91 3E92 3E98 3E9B 3EA5 3EA6 9BC4 9BC5 9BC8, AppleIntelKBLGraphics anche le Kaby Lake e 87C0 9B41 9BCA
+9BCC; nel programma dell'acceleratore e nel driver Metal ricostruito 3E9B e 3EA5 compaiono 4 volte ciascuna, 3EA9 e
+3EA0 mai. Quindi HMLGraficaIntel presenta la 3EA9 come 3E9B (UHD 630 GT2 dei Mac mini 2018, 24 EU come la 3EA9; non
+3EA5, che è una GT3 da 48 EU), con la piattaforma predefinita del driver (0x3EA50000) e l'LSPCON in PCON come per la
+3EA5. Prove `prova-igpu-macos` con `modello=cfl-gt2` e la copia di d7a1104 (`51586887077`), 40 min:
+- `52192661248`, `metal=si-iop`: «8086:3ea9 si presenta come 8086:3e9b», «PlatformID found: 3ea50000», LSPCON in PCON
+  e immagine sull'HDMI; CompositorMetal; pipeline 56/0; 25.466 command buffer a 2.100 s, 0 errori; un solo
+  WindowServer; nessun panic, nessun crash, nessun programma rifiutato.
+- `52192686715`, `metal=live` (gli script della live): fix40 tolta; pipeline 56/0; 22.958 command buffer a 1.870 s,
+  0 errori; un solo WindowServer; nessun panic.
+
 ## Cosa non dice
 
 Che il driver funzioni. Restano da provare su un NUC vero: l'identità della piattaforma (ig-platform-id) senza
