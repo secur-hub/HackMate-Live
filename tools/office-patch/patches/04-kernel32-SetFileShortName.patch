@@ -1,0 +1,60 @@
+Titolo:  04-kernel32-SetFileShortName
+Origine: https://github.com/TitoTFP/o365-wine (a6d9b78), 0004
+Autore:  Tito Fauzan Putra (TitoTFP)
+Licenza: MIT, Copyright (c) 2026 TitoTFP (testo in licenze/MIT-o365-wine.txt)
+Tipo:    risposta vuota, non fa il lavoro
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Aggiunge SetFileShortNameA/W. Il nome corto 8.3 non viene cambiato: la funzione controlla i parametri e risponde «fatto».
+
+diff --git a/dlls/kernel32/file.c b/dlls/kernel32/file.c
+index 40a4d38f0d2fdbbf227067330208455147668b7f..258c0708d8814c18d80ebfb6dc98079425373726 100644
+--- a/dlls/kernel32/file.c
++++ b/dlls/kernel32/file.c
+@@ -544,3 +544,31 @@ error:  /* We get here if there was an error opening the file */
+     WARN("(%s): return = HFILE_ERROR error= %d\n", name,ofs->nErrCode );
+     return HFILE_ERROR;
+ }
++
++/***********************************************************************
++ *           SetFileShortNameW   (KERNEL32.@)
++ */
++BOOL WINAPI SetFileShortNameW( HANDLE file, LPCWSTR name )
++{
++    FIXME("(%p, %s): stub\n", file, debugstr_w(name));
++    if (file == INVALID_HANDLE_VALUE || !name)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    return TRUE;
++}
++
++/***********************************************************************
++ *           SetFileShortNameA   (KERNEL32.@)
++ */
++BOOL WINAPI SetFileShortNameA( HANDLE file, LPCSTR name )
++{
++    FIXME("(%p, %s): stub\n", file, debugstr_a(name));
++    if (file == INVALID_HANDLE_VALUE || !name)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    return TRUE;
++}
+diff --git a/dlls/kernel32/kernel32.spec b/dlls/kernel32/kernel32.spec
+index 470565487dba67937bf9babe2b81525adc833214..46f255fbbbde3ea3701e95031f1ee4e51da13540 100644
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -1449,8 +1449,8 @@
+ # @ stub SetFileIoOverlappedRange
+ @ stdcall -import SetFilePointer(long long ptr long)
+ @ stdcall -import SetFilePointerEx(long int64 ptr long)
+-# @ stub SetFileShortNameA
+-# @ stub SetFileShortNameW
++@ stdcall SetFileShortNameA(long str)
++@ stdcall SetFileShortNameW(long wstr)
+ @ stdcall -import SetFileTime(long ptr ptr ptr)
+ @ stdcall -import SetFileValidData(ptr int64)
+ @ stdcall SetFirmwareEnvironmentVariableA(str str ptr long)

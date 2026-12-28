@@ -1,0 +1,14 @@
+wine-office: librerie di Wine 11.23 corrette per Microsoft 365 / Office 2024 per Windows, 64 e 32 bit.
+
+Dentro ci sono solo pezzi di Wine compilati da noi. Nessun file di Microsoft, nessuna chiave, nessun attivatore:
+il servizio licenze (sppc) risponde sempre «non trovato» e non accetta chiavi né conferme di attivazione.
+
+  lib/wine/...            le librerie corrette
+  wined3d/lib/wine/...    dxgi.dll di Wine corretta, da usare solo con il Direct3D di Wine
+  monta-office.sh         le mette al loro posto in un motore spento
+  office.reg              impostazioni consigliate (wine regedit /S office.reg)
+  patches/, licenze/      le correzioni, con origine, autore e licenza di ognuna
+
+Wine è sotto LGPL-2.1 o successiva. Sorgente: https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz più le
+due correzioni di https://github.com/idiazraz/arrack (cdfc9b1) e quelle di patches/, nell'ordine dei numeri.
+Si ricompila con compila.sh.

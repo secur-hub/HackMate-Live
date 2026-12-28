@@ -1,0 +1,176 @@
+Titolo:  22-mfsensorgroup
+Origine: https://github.com/Teralysk/office-fedora (0ce9ea9), office-wine/mfsensorgroup.c, riscritta come libreria di Wine
+Autore:  Teralysk (il progetto dichiara di averla scritta con l'aiuto di un'intelligenza artificiale)
+Licenza: LGPL-2.1 o successiva (testo in licenze/LGPL-2.1-office-fedora.txt)
+Tipo:    risposta vuota, non fa il lavoro
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Libreria che in Wine manca. Il controllo dell'uso della fotocamera esiste ma non segnala mai niente: senza, PowerPoint si chiude quando legge un video.
+
+diff --git a/configure b/configure
+index 2e2be05eb2e7472329116976c03dca3be5b74a6f..2305e046442563fa9e8fe5e2f53b718cef67188e 100755
+--- a/configure
++++ b/configure
+@@ -22488,6 +22488,7 @@ wine_fn_config_makefile dlls/mfplay enable_mfplay
+ wine_fn_config_makefile dlls/mfplay/tests enable_tests
+ wine_fn_config_makefile dlls/mfreadwrite enable_mfreadwrite
+ wine_fn_config_makefile dlls/mfreadwrite/tests enable_tests
++wine_fn_config_makefile dlls/mfsensorgroup enable_mfsensorgroup
+ wine_fn_config_makefile dlls/mfsrcsnk enable_mfsrcsnk
+ wine_fn_config_makefile dlls/mfsrcsnk/tests enable_tests
+ wine_fn_config_makefile dlls/mfwmaaec enable_mfwmaaec
+diff --git a/configure.ac b/configure.ac
+index 6f05453050ce605c4bfe779a3e2a4ad07bd79e31..75b847133643801476f11ab5e2055f87c8f453b4 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -2838,6 +2838,7 @@ WINE_CONFIG_MAKEFILE(dlls/mfplay)
+ WINE_CONFIG_MAKEFILE(dlls/mfplay/tests)
+ WINE_CONFIG_MAKEFILE(dlls/mfreadwrite)
+ WINE_CONFIG_MAKEFILE(dlls/mfreadwrite/tests)
++WINE_CONFIG_MAKEFILE(dlls/mfsensorgroup)
+ WINE_CONFIG_MAKEFILE(dlls/mfsrcsnk)
+ WINE_CONFIG_MAKEFILE(dlls/mfsrcsnk/tests)
+ WINE_CONFIG_MAKEFILE(dlls/mfwmaaec)
+diff --git a/dlls/mfsensorgroup/Makefile.in b/dlls/mfsensorgroup/Makefile.in
+new file mode 100644
+index 0000000000000000000000000000000000000000..a0ac0741e75dfa51a46724a7067c46d06e031a11
+--- /dev/null
++++ b/dlls/mfsensorgroup/Makefile.in
+@@ -0,0 +1,4 @@
++MODULE    = mfsensorgroup.dll
++
++SOURCES = \
++	mfsensorgroup.c
+diff --git a/dlls/mfsensorgroup/mfsensorgroup.c b/dlls/mfsensorgroup/mfsensorgroup.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..6ab41a2e0426cdc0b543fe9d1a4c4a2bcb482b24
+--- /dev/null
++++ b/dlls/mfsensorgroup/mfsensorgroup.c
+@@ -0,0 +1,120 @@
++/*
++ * Minimal mfsensorgroup.dll: a camera activity monitor that is valid but never reports anything.
++ *
++ * Based on office-wine/mfsensorgroup.c from https://github.com/Teralysk/office-fedora
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ */
++
++#include <stdarg.h>
++#include <stdlib.h>
++
++#define COBJMACROS
++#include "windef.h"
++#include "winbase.h"
++#include "objbase.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
++
++static const GUID IID_IMFSensorActivityMonitor_local =
++    { 0xd0cef145, 0xb3f4, 0x4340, { 0xa2, 0xe5, 0x7a, 0x50, 0x80, 0xca, 0x05, 0xcb } };
++static const GUID IID_IUnknown_local =
++    { 0x00000000, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
++
++struct activity_monitor
++{
++    const struct activity_monitor_vtbl *lpVtbl;
++    LONG refcount;
++    IUnknown *callback;
++};
++
++struct activity_monitor_vtbl
++{
++    HRESULT (WINAPI *QueryInterface)(struct activity_monitor *iface, REFIID iid, void **out);
++    ULONG (WINAPI *AddRef)(struct activity_monitor *iface);
++    ULONG (WINAPI *Release)(struct activity_monitor *iface);
++    HRESULT (WINAPI *Start)(struct activity_monitor *iface);
++    HRESULT (WINAPI *Stop)(struct activity_monitor *iface);
++};
++
++static ULONG WINAPI activity_monitor_AddRef(struct activity_monitor *monitor)
++{
++    return InterlockedIncrement(&monitor->refcount);
++}
++
++static HRESULT WINAPI activity_monitor_QueryInterface(struct activity_monitor *monitor, REFIID iid, void **out)
++{
++    TRACE("%p, %s, %p.\n", monitor, debugstr_guid(iid), out);
++
++    if (!out) return E_POINTER;
++    if (IsEqualGUID(iid, &IID_IUnknown_local) || IsEqualGUID(iid, &IID_IMFSensorActivityMonitor_local))
++    {
++        activity_monitor_AddRef(monitor);
++        *out = monitor;
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI activity_monitor_Release(struct activity_monitor *monitor)
++{
++    ULONG refcount = InterlockedDecrement(&monitor->refcount);
++
++    if (!refcount)
++    {
++        IUnknown_Release(monitor->callback);
++        free(monitor);
++    }
++    return refcount;
++}
++
++static HRESULT WINAPI activity_monitor_Start(struct activity_monitor *monitor)
++{
++    FIXME("%p: no camera activity is ever reported.\n", monitor);
++    return S_OK;
++}
++
++static HRESULT WINAPI activity_monitor_Stop(struct activity_monitor *monitor)
++{
++    TRACE("%p.\n", monitor);
++    return S_OK;
++}
++
++static const struct activity_monitor_vtbl activity_monitor_vtbl =
++{
++    activity_monitor_QueryInterface,
++    activity_monitor_AddRef,
++    activity_monitor_Release,
++    activity_monitor_Start,
++    activity_monitor_Stop,
++};
++
++/***********************************************************************
++ *      MFCreateSensorActivityMonitor (mfsensorgroup.@)
++ */
++HRESULT WINAPI MFCreateSensorActivityMonitor(IUnknown *callback, void **out)
++{
++    struct activity_monitor *monitor;
++
++    TRACE("%p, %p.\n", callback, out);
++
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!callback) return E_INVALIDARG;
++    if (!(monitor = calloc(1, sizeof(*monitor)))) return E_OUTOFMEMORY;
++    monitor->lpVtbl = &activity_monitor_vtbl;
++    monitor->refcount = 1;
++    IUnknown_AddRef(monitor->callback = callback);
++    *out = monitor;
++    return S_OK;
++}
+diff --git a/dlls/mfsensorgroup/mfsensorgroup.spec b/dlls/mfsensorgroup/mfsensorgroup.spec
+new file mode 100644
+index 0000000000000000000000000000000000000000..aa2745b47a506b08c9d59d5729c6a1418e0dd6ba
+--- /dev/null
++++ b/dlls/mfsensorgroup/mfsensorgroup.spec
+@@ -0,0 +1 @@
++@ stdcall MFCreateSensorActivityMonitor(ptr ptr)

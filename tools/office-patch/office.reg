@@ -1,0 +1,25 @@
+Windows Registry Editor Version 5.00
+
+; Consigliato per Office con questo motore. Nessuna voce riguarda licenze o attivazione: Office chiede l'accesso
+; o la chiave come su un PC vero e, senza, resta non attivato.
+
+; Office disegna senza accelerazione propria
+[HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Common\Graphics]
+"DisableHardwareAcceleration"=dword:00000001
+
+; L'accesso passa dalla finestra del browser: il gestore di account di Windows qui non c'è
+[HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Common\Identity]
+"DisableAADWAM"=dword:00000001
+"DisableMSAWAM"=dword:00000001
+"DisableADALatopWAMOverride"=dword:00000001
+"EnableADAL"=dword:00000001
+
+[HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Common\ExperimentConfigs\ExternalFeatureOverrides\all]
+"Microsoft.Office.Identity.TestGate.DisableBrokerForOneAuth"="true"
+
+; Testo leggibile
+[HKEY_CURRENT_USER\Control Panel\Desktop]
+"FontSmoothing"="2"
+"FontSmoothingType"=dword:00000002
+"FontSmoothingGamma"=dword:00000578
+"FontSmoothingOrientation"=dword:00000001

@@ -1,0 +1,321 @@
+// Prove nostre, una per correzione. Senza argomenti lancia tutte le prove, ognuna in un processo suo, perché
+// senza la correzione molte si chiudono o si bloccano.   prove.exe [nome-della-prova]
+#define _WIN32_WINNT 0x0A00
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#include <objidl.h>
+#include <servprov.h>
+#include <exdisp.h>
+#include <shlguid.h>
+#include <wincrypt.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <d2d1_1.h>
+#include <d2d1effects.h>
+#include <webservices.h>
+
+#define FN(tipo, dll, nome) ((tipo)(void *)GetProcAddress(LoadLibraryA(dll), nome))
+#define SERVE(x) do { if (!(x)) { printf("     riga %d: %s\n", __LINE__, #x); return 1; } } while (0)
+#define BENE(x) do { HRESULT h_ = (x); if (FAILED(h_)) { printf("     riga %d: %s = %08lx\n", __LINE__, #x, (long)h_); return 1; } } while (0)
+
+static const GUID vuoto = {0};
+static const GUID iid_sconosciuto = {0x00000000,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+
+/* 02 */
+static int t_popup() {
+    auto f = FN(BOOL (WINAPI *)(const POINT *, const SIZE *, UINT, RECT *, RECT *), "user32", "CalculatePopupWindowPosition");
+    SERVE(f);
+    MONITORINFO mi = {sizeof(mi)}; POINT a = {100, 100}; SIZE s = {50, 30}; RECT r, e = {90, 90, 140, 120};
+    SERVE(GetMonitorInfoW(MonitorFromPoint(a, MONITOR_DEFAULTTONEAREST), &mi));
+    SERVE(f(&a, &s, 0, NULL, &r) && r.left == 100 && r.top == 100 && r.right == 150 && r.bottom == 130);
+    SERVE(f(&a, &s, TPM_RIGHTALIGN | TPM_BOTTOMALIGN, NULL, &r) && r.left == 50 && r.top == 70);
+    SERVE(f(&a, &s, TPM_VERTICAL, &e, &r) && r.top == 120);           // sotto la zona da non coprire
+    a.x = mi.rcMonitor.right - 5; a.y = mi.rcMonitor.bottom - 5;
+    SERVE(f(&a, &s, 0, NULL, &r) && r.right == mi.rcMonitor.right && r.bottom == mi.rcMonitor.bottom);
+    SERVE(!f(NULL, &s, 0, NULL, &r));
+    return 0;
+}
+/* 03 */
+static int t_filtro() {
+    auto f = FN(HRESULT (WINAPI *)(IUnknown *), "combase", "CoRegisterActivationFilter"); SERVE(f);
+    static void *v[8]; static void **o = v;     // mai chiamato, basta che non sia nullo
+    BENE(CoInitializeEx(NULL, COINIT_MULTITHREADED)); SERVE(f((IUnknown *)&o) == S_OK && f(NULL) == E_INVALIDARG);
+    return 0;
+}
+/* 04 */
+static int t_nomecorto() {
+    auto w = FN(BOOL (WINAPI *)(HANDLE, LPCWSTR), "kernel32", "SetFileShortNameW");
+    auto a = FN(BOOL (WINAPI *)(HANDLE, LPCSTR), "kernel32", "SetFileShortNameA"); SERVE(w && a);
+    WCHAR d[MAX_PATH], p[MAX_PATH]; GetTempPathW(MAX_PATH, d); GetTempFileNameW(d, L"hm", 0, p);
+    HANDLE h = CreateFileW(p, GENERIC_ALL, 0, NULL, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL); SERVE(h != INVALID_HANDLE_VALUE);
+    SERVE(w(h, L"PROVA~1.TMP") && a(h, "PROVA~2.TMP") && !w(h, NULL) && !w(INVALID_HANDLE_VALUE, L"X")); CloseHandle(h);
+    return 0;
+}
+/* 05: niente risulta mai installato, attivo o genuino */
+static int t_licenze() {
+    typedef void *H; H h = NULL; UINT n = 7; void *p = (void *)1; GUID id = {0x0ff1ce15,0xa989,0x479d,{0xaf,0x46,0xf2,0x75,0xc6,0x37,0x06,0x63}}, id2 = vuoto; DWORD dw = 0; int t = 0; BYTE b[4] = {0};
+    auto apri = FN(HRESULT (WINAPI *)(H *), "sppc", "SLOpen"); SERVE(apri && apri(&h) == S_OK);
+#define L(nome, ...) FN(HRESULT (WINAPI *)(__VA_ARGS__), "sppc", nome)
+#define NEGA(e) do { HRESULT h_ = (e); if (SUCCEEDED(h_)) { printf("     riga %d: risposta non onesta %08lx\n", __LINE__, (long)h_); return 1; } } while (0)
+    NEGA(L("SLGetLicensingStatusInformation", H, GUID *, GUID *, LPCWSTR, UINT *, void **)(h, &id, NULL, NULL, &n, &p));
+    n = 7; NEGA(L("SLGetSLIDList", H, UINT, GUID *, UINT, UINT *, void **)(h, 0, &id, 1, &n, &p)); SERVE(n == 0 && !p);
+    NEGA(L("SLGetInstalledProductKeyIds", H, GUID *, UINT *, void **)(h, &id, &n, &p)); SERVE(n == 0);
+    NEGA(L("SLConsumeRight", H, GUID *, GUID *, LPCWSTR, void *)(h, &id, NULL, L"x", NULL));
+    NEGA(L("SLGetProductSkuInformation", H, GUID *, LPCWSTR, int *, UINT *, void **)(h, &id, L"Name", &t, &n, &p));
+    NEGA(L("SLGetGenuineInformation", GUID *, LPCWSTR, int *, UINT *, void **)(&id, L"x", &t, &n, &p));
+    NEGA(L("SLGetPolicyInformationDWORD", H, LPCWSTR, DWORD *)(h, L"x", &dw));
+    NEGA(L("SLInstallProofOfPurchase", H, LPCWSTR, LPCWSTR, UINT, BYTE *, GUID *)(h, L"msft:rm/algorithm/pkey/2009", L"NON-UNA-CHIAVE", 0, NULL, &id2));
+    NEGA(L("SLInstallProofOfPurchaseEx", H, GUID *, GUID *, LPCWSTR, LPCWSTR, UINT, BYTE *, GUID *)(h, &id, &id, L"x", L"NON-UNA-CHIAVE", 0, NULL, &id2));
+    NEGA(L("SLDepositOfflineConfirmationId", H, GUID *, LPCWSTR, LPCWSTR)(h, &id, L"0", L"0"));
+    NEGA(L("SLReArm", H, GUID *, GUID *, DWORD)(h, &id, &id, 0));
+    NEGA(L("SLSetGenuineInformation", GUID *, LPCWSTR, int, UINT, BYTE *)(&id, L"x", 4, 4, b));
+    NEGA(L("SLSetCurrentProductKey", H, GUID *, GUID *)(h, &id, &id));
+    NEGA(L("SLSetAuthenticationData", H, UINT, BYTE *)(h, 4, b));
+    NEGA(L("SLPersistRTSPayloadOverride", H, GUID *, GUID *, BYTE *, DWORD)(h, &id, &id, b, 4));
+    SERVE(L("SLInstallLicense", H, UINT, BYTE *, GUID *)(h, 4, b, &id2) == S_OK);
+    NEGA(L("SLGetLicensingStatusInformation", H, GUID *, GUID *, LPCWSTR, UINT *, void **)(h, &id, NULL, NULL, &n, &p));
+    return 0;
+}
+/* 06: come fa Office, si intercetta RegOpenKeyExW/RegQueryValueExW di kernelbase e da lì si confrontano testi */
+static LONG giri;
+static void devia(void *da, void *a) {
+    DWORD v; BYTE *p = (BYTE *)da; VirtualProtect(p, 16, PAGE_EXECUTE_READWRITE, &v);
+#ifdef _WIN64
+    p[0] = 0x48; p[1] = 0xb8; memcpy(p + 2, &a, 8); p[10] = 0xff; p[11] = 0xe0;
+#else
+    LONG d = (BYTE *)a - (p + 5); p[0] = 0xe9; memcpy(p + 1, &d, 4);
+#endif
+    FlushInstructionCache(GetCurrentProcess(), p, 16);
+}
+static LONG usa_lingua() {
+    if (InterlockedIncrement(&giri) > 200) { printf("     ricorsione: la lingua richiama se stessa\n"); fflush(stdout); TerminateProcess(GetCurrentProcess(), 1); }
+    WCHAR b[80]; CompareStringEx(L"sv-SE", 0, L"a", 1, L"b", 1, NULL, NULL, 0); GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SLONGDATE, b, 80);
+    return ERROR_FILE_NOT_FOUND;
+}
+static LONG WINAPI falso_apri(HKEY, LPCWSTR, DWORD, REGSAM, HKEY *k) { *k = 0; return usa_lingua(); }
+static LONG WINAPI falso_leggi(HKEY, LPCWSTR, DWORD *, DWORD *, BYTE *, DWORD *) { return usa_lingua(); }
+static int t_lingua() {
+    HMODULE k = GetModuleHandleA("kernelbase"); void *a = (void *)GetProcAddress(k, "RegOpenKeyExW"), *b = (void *)GetProcAddress(k, "RegQueryValueExW");
+    SERVE(a && b); devia(a, (void *)falso_apri); devia(b, (void *)falso_leggi);
+    int r = CompareStringEx(L"sv-SE", 0, L"a", 1, L"b", 1, NULL, NULL, 0); WCHAR d[80];
+    SERVE(r == CSTR_LESS_THAN); SERVE(GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SLONGDATE, d, 80) > 0);
+    printf("     chiamate intercettate: %ld\n", (long)giri);
+    return 0;
+}
+/* 07: il semaforo dei certificati è rimasto occupato da un programma chiuso male */
+static int t_certificati() {
+    HANDLE s = CreateSemaphoreW(NULL, 0, 1, L"crypt32_root_semaphore"); SERVE(s);
+    HCERTSTORE h = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_LOCAL_MACHINE | CERT_STORE_READONLY_FLAG, L"Root"); SERVE(h);
+    CertCloseStore(h, 0); return 0;
+}
+/* 08 */
+static int t_browser() {
+    static const GUID sid = {0x4C96BE40,0x915C,0x11CF,{0x99,0xD3,0x00,0xAA,0x00,0x4A,0xE8,0x37}};
+    BENE(OleInitialize(NULL)); IUnknown *w; IServiceProvider *sp; IUnknown *o = NULL;
+    BENE(CoCreateInstance(CLSID_WebBrowser, NULL, CLSCTX_INPROC_SERVER, iid_sconosciuto, (void **)&w));
+    BENE(w->QueryInterface(__uuidof(IServiceProvider), (void **)&sp));
+    BENE(sp->QueryService(sid, iid_sconosciuto, (void **)&o)); SERVE(o); return 0;
+}
+/* 09 */
+static int t_rete() {
+    typedef void *H; DWORD v = 1;
+    auto op = FN(H (WINAPI *)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, DWORD), "winhttp", "WinHttpOpen");
+    auto co = FN(H (WINAPI *)(H, LPCWSTR, WORD, DWORD), "winhttp", "WinHttpConnect");
+    auto rq = FN(H (WINAPI *)(H, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR *, DWORD), "winhttp", "WinHttpOpenRequest");
+    auto so = FN(BOOL (WINAPI *)(H, DWORD, void *, DWORD), "winhttp", "WinHttpSetOption");
+    H s = op(L"prova", 1, NULL, NULL, 0), c = co(s, L"localhost", 80, 0), r = rq(c, L"GET", L"/", NULL, NULL, NULL, 0); SERVE(r);
+    BOOL a = so(r, 140, &v, sizeof(v)), b = FN(BOOL (WINAPI *)(H, DWORD, void *, DWORD), "wininet", "InternetSetOptionW")(NULL, 11, &v, sizeof(v));
+    if (!a || !b) printf("     winhttp %d, wininet %d\n", a, b);
+    return !(a && b);
+}
+/* 10 */
+static int t_disco() {
+    auto f = FN(DWORD (WINAPI *)(HANDLE, DWORD, ULONG, void *, ULONG *), "virtdisk", "GetStorageDependencyInformation"); SERVE(f);
+    HANDLE h = CreateFileW(L"C:\\windows\\system32\\kernel32.dll", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD b[64] = {1}; ULONG u = 0; DWORD r = f(h, 0, sizeof(b), b, &u); if (r != 0xC03A0015) printf("     risposta %08lx\n", (long)r);
+    return r != 0xC03A0015;
+}
+/* 13 */
+static int t_pacchetti() {
+    static const GUID iid6 = {0x0847e909,0x53cd,0x4e4f,{0x83,0x2e,0x57,0xd1,0x80,0xf6,0xe4,0x47}};
+    const WCHAR *n = L"Windows.Management.Deployment.PackageManager"; void *s; IUnknown *u, *q;
+    BENE(FN(HRESULT (WINAPI *)(int), "combase", "RoInitialize")(1));
+    BENE(FN(HRESULT (WINAPI *)(LPCWSTR, UINT, void **), "combase", "WindowsCreateString")(n, lstrlenW(n), &s));
+    BENE(FN(HRESULT (WINAPI *)(void *, IUnknown **), "combase", "RoActivateInstance")(s, &u));
+    BENE(u->QueryInterface(iid6, (void **)&q)); void *op = (void *)1;
+    HRESULT h = (*(HRESULT (WINAPI ***)(void *, void *, void **))q)[6](q, NULL, &op); SERVE(FAILED(h)); // onesto: non disponibile
+    return 0;
+}
+/* 14 */
+static int t_accessibilita() {
+    static const GUID clsid = {0x6e29fabf,0x9977,0x42d1,{0x8d,0x0e,0xca,0x7e,0x61,0xad,0x87,0xe6}}, iid = {0x8609c4ec,0x4a1a,0x4d88,{0xa3,0x57,0x5a,0x66,0xe0,0x60,0xe1,0xcf}};
+    struct { GUID g; LPCWSTR n; int t; } p = {{0x12345678,1,2,{3,4,5,6,7,8,9,10}}, L"Prova", 1}; IUnknown *r; int a = 0, b = 0;
+    BENE(CoInitializeEx(NULL, COINIT_MULTITHREADED)); BENE(CoCreateInstance(clsid, NULL, CLSCTX_INPROC_SERVER, iid, (void **)&r));
+    auto f = (*(HRESULT (WINAPI ***)(void *, void *, int *))r)[3]; BENE(f(r, &p, &a)); BENE(f(r, &p, &b)); printf("     numero assegnato %d\n", a);
+    SERVE(a >= 35000 && a == b); return 0;
+}
+/* 16 */
+static int t_video() {
+    IUnknown *s = NULL; void *b = NULL;
+    BENE(FN(HRESULT (WINAPI *)(IUnknown *, IUnknown **), "evr", "MFCreateVideoSampleFromSurface")(NULL, &s));
+    /* IMFSample::ConvertToContiguousBuffer è la posizione 41 */
+    HRESULT h = (*(HRESULT (WINAPI ***)(void *, void **))s)[41](s, &b); printf("     risposta %08lx\n", (long)h); return h == E_NOTIMPL;
+}
+/* 18 */
+static int t_msi() {
+    HKEY k; WCHAR p[MAX_PATH]; DWORD n = MAX_PATH; const WCHAR *f = L"C:\\windows\\system32\\kernel32.dll";
+    SERVE(!RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\UserData\\S-1-5-18\\Components\\11111111222233334444555555555555", 0, NULL, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, NULL, &k, NULL));
+    RegSetValueExW(k, L"AAAAAAAABBBBCCCCDDDDEEEEEEEEEEEE", 0, REG_SZ, (const BYTE *)f, (lstrlenW(f) + 1) * 2); RegCloseKey(k);
+    SERVE(!RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Classes\\Installer\\Products\\AAAAAAAABBBBCCCCDDDDEEEEEEEEEEEE", 0, NULL, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, NULL, &k, NULL)); RegCloseKey(k);
+    int r = FN(int (WINAPI *)(LPCWSTR, LPCWSTR, LPWSTR, DWORD *), "msi", "MsiGetComponentPathW")(L"", L"{11111111-2222-3333-4444-555555555555}", p, &n);
+    printf("     stato %d\n", r); SERVE(r == 3 && !lstrcmpiW(p, f)); return 0;
+}
+/* 19: un contenitore che, come quello di Office, non lascia leggere ciò che non è mai stato scritto */
+struct Memoria : ILockBytes {
+    BYTE *d, *s; ULONGLONG n = 0; LONG r = 1; int male = 0; enum { M = 1 << 20 };
+    Memoria() { d = (BYTE *)calloc(M, 1); s = (BYTE *)calloc(M, 1); }
+    HRESULT WINAPI QueryInterface(REFIID i, void **o) { if (i == iid_sconosciuto || i == __uuidof(ILockBytes)) { *o = this; AddRef(); return S_OK; } *o = NULL; return E_NOINTERFACE; }
+    ULONG WINAPI AddRef() { return ++r; } ULONG WINAPI Release() { return --r; }
+    HRESULT WINAPI ReadAt(ULARGE_INTEGER o, void *b, ULONG c, ULONG *l) {
+        if (l) *l = 0; if (o.QuadPart >= n) return S_OK; if (o.QuadPart + c > n) c = n - o.QuadPart;
+        for (ULONG i = 0; i < c; i++) if (!s[o.QuadPart + i]) { male++; return STG_E_READFAULT; }
+        memcpy(b, d + o.QuadPart, c); if (l) *l = c; return S_OK; }
+    HRESULT WINAPI WriteAt(ULARGE_INTEGER o, const void *b, ULONG c, ULONG *l) {
+        if (l) *l = 0; if (o.QuadPart + c > M) return STG_E_MEDIUMFULL; memcpy(d + o.QuadPart, b, c); memset(s + o.QuadPart, 1, c);
+        if (o.QuadPart + c > n) n = o.QuadPart + c; if (l) *l = c; return S_OK; }
+    HRESULT WINAPI Flush() { return S_OK; } HRESULT WINAPI SetSize(ULARGE_INTEGER c) { if (c.QuadPart > M) return STG_E_MEDIUMFULL; n = c.QuadPart; return S_OK; }
+    HRESULT WINAPI LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) { return S_OK; } HRESULT WINAPI UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) { return S_OK; }
+    HRESULT WINAPI Stat(STATSTG *t, DWORD) { memset(t, 0, sizeof(*t)); t->type = STGTY_LOCKBYTES; t->cbSize.QuadPart = n; t->grfMode = STGM_READWRITE; return S_OK; }
+};
+static int t_documento() {
+    Memoria *m = new Memoria; IStorage *g; IStream *f; static BYTE a[20000], b[20000]; ULONG n; DWORD md = STGM_READWRITE | STGM_SHARE_EXCLUSIVE;
+    BENE(CoInitialize(NULL)); for (int i = 0; i < 20000; i++) a[i] = i * 7;
+    HRESULT h = StgCreateDocfileOnILockBytes(m, STGM_CREATE | md, 0, &g); if (SUCCEEDED(h)) h = g->CreateStream(L"grafico", STGM_CREATE | md, 0, 0, &f);
+    if (SUCCEEDED(h)) h = f->Write(a, sizeof(a), &n); if (SUCCEEDED(h)) { f->Release(); h = g->Commit(0); }
+    if (SUCCEEDED(h)) { g->Release(); h = StgOpenStorageOnILockBytes(m, NULL, md, NULL, 0, &g); }
+    if (SUCCEEDED(h)) h = g->OpenStream(L"grafico", NULL, md, 0, &f); if (SUCCEEDED(h)) h = f->Read(b, sizeof(b), &n);
+    printf("     esito %08lx, letture di blocchi mai scritti %d\n", (long)h, m->male);
+    return FAILED(h) || m->male || memcmp(a, b, sizeof(a));
+}
+/* 20 */
+static int t_xml() {
+    WS_XML_READER *r; WS_HEAP *hp; WCHAR *s = NULL; static BYTE x[] = "<t></t>";
+    WS_XML_STRING nome = {1, (BYTE *)"t", NULL, 0}, ns = {0, NULL, NULL, 0};
+    WS_ELEMENT_DESCRIPTION d; memset(&d, 0, sizeof(d)); d.elementLocalName = &nome; d.elementNs = &ns; d.type = WS_WSZ_TYPE;
+    WS_XML_READER_TEXT_ENCODING enc; memset(&enc, 0, sizeof(enc)); enc.encoding.encodingType = WS_XML_READER_ENCODING_TYPE_TEXT; enc.charSet = WS_CHARSET_UTF8;
+    WS_XML_READER_BUFFER_INPUT in; memset(&in, 0, sizeof(in)); in.input.inputType = WS_XML_READER_INPUT_TYPE_BUFFER; in.encodedData = x; in.encodedDataSize = sizeof(x) - 1;
+#define W(n) FN(decltype(&n), "webservices", #n)
+    BENE(W(WsCreateHeap)(1 << 16, 0, NULL, 0, &hp, NULL)); BENE(W(WsCreateReader)(NULL, 0, &r, NULL)); BENE(W(WsSetInput)(r, &enc.encoding, &in.input, NULL, 0, NULL));
+    HRESULT h = W(WsReadElement)(r, &d, WS_READ_OPTIONAL_POINTER, hp, &s, sizeof(s), NULL); printf("     esito %08lx, testo %s\n", (long)h, s ? "vuoto" : "mancante");
+    return FAILED(h) || !s || *s;
+}
+/* 22 */
+static int t_fotocamera() {
+    auto f = FN(HRESULT (WINAPI *)(IUnknown *, IUnknown **), "mfsensorgroup", "MFCreateSensorActivityMonitor"); SERVE(f);
+    Memoria *m = new Memoria; IUnknown *o; BENE(f(m, &o)); SERVE(o->Release() == 0); SERVE(f(NULL, &o) == E_INVALIDARG); return 0;
+}
+
+/* ---------- grafica ---------- */
+static ID3D11Device *dev; static ID3D11DeviceContext *imm; static D3D_FEATURE_LEVEL liv;
+static ID2D1Factory1 *fab; static ID2D1DeviceContext *dc; static ID2D1Bitmap1 *tela;
+static HRESULT scheda() {
+    D3D_FEATURE_LEVEL l[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_9_3, D3D_FEATURE_LEVEL_9_2, D3D_FEATURE_LEVEL_9_1};
+    return D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, l, 7, D3D11_SDK_VERSION, &dev, &liv, &imm);
+}
+static int t_livello() {     // quanto offre il Mac: Direct2D di Wine chiede almeno 10_0
+    BENE(scheda()); IDXGIDevice *g; IDXGIAdapter *a; DXGI_ADAPTER_DESC d; dev->QueryInterface(__uuidof(IDXGIDevice), (void **)&g); g->GetAdapter(&a); a->GetDesc(&d);
+    printf("     livello Direct3D %x_%x, scheda «%ls», memoria %lu MB\n", liv >> 12, (liv >> 8) & 15, d.Description, (unsigned long)(d.DedicatedVideoMemory >> 20));
+    SERVE(liv >= D3D_FEATURE_LEVEL_10_0); return 0;
+}
+static HRESULT prepara() {
+    HRESULT h; IDXGIDevice *g; ID2D1Device *d; D2D1_FACTORY_OPTIONS o = {D2D1_DEBUG_LEVEL_NONE}; if (FAILED(h = scheda())) return h;
+    if (FAILED(h = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &o, (void **)&fab))) return h;
+    dev->QueryInterface(__uuidof(IDXGIDevice), (void **)&g); if (FAILED(h = fab->CreateDevice(g, &d))) return h;
+    if (FAILED(h = d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc))) return h;
+    D2D1_BITMAP_PROPERTIES1 p; memset(&p, 0, sizeof(p)); p.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM; p.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED; p.dpiX = p.dpiY = 96; p.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
+    D2D1_SIZE_U s = {64, 64}; if (FAILED(h = dc->CreateBitmap(s, NULL, 0, &p, &tela))) return h; dc->SetTarget(tela); return S_OK;
+}
+static DWORD punto(int x, int y) {
+    D2D1_BITMAP_PROPERTIES1 p; memset(&p, 0, sizeof(p)); p.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM; p.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED; p.dpiX = p.dpiY = 96;
+    p.bitmapOptions = (D2D1_BITMAP_OPTIONS)(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW); D2D1_SIZE_U s = {64, 64}; ID2D1Bitmap1 *c; D2D1_MAPPED_RECT m; HRESULT h;
+    if (FAILED(h = dc->CreateBitmap(s, NULL, 0, &p, &c)) || FAILED(h = c->CopyFromBitmap(NULL, tela, NULL)) || FAILED(h = c->Map(D2D1_MAP_OPTIONS_READ, &m))) { printf("     lettura: %08lx\n", (long)h); return 0xdeadbeef; }
+    DWORD v = *(DWORD *)(m.bits + y * m.pitch + x * 4); c->Unmap(); c->Release(); return v;
+}
+static bool vicino(DWORD v, DWORD a) { for (int i = 0; i < 32; i += 8) if (abs((int)(v >> i & 255) - (int)(a >> i & 255)) > 3) return false; return true; }
+static int atteso(const char *che, DWORD v, DWORD a) { printf("     %s: %08lx, atteso %08lx\n", che, (long)v, (long)a); return !vicino(v, a); }
+static ID2D1SolidColorBrush *pennello(float r, float g, float b, float a) { D2D1_COLOR_F c = {r, g, b, a}; ID2D1SolidColorBrush *p = NULL; dc->CreateSolidColorBrush(&c, NULL, &p); return p; }
+static void pulisci(float r, float g, float b, float a) { D2D1_COLOR_F c = {r, g, b, a}; dc->Clear(&c); }
+static const D2D1_RECT_F tutto = {0, 0, 64, 64}, meta = {16, 16, 48, 48};
+/* 01 */
+static int t_contesti() {
+    static const GUID c4 = {0x8c427831,0x3d90,0x4476,{0xb6,0x47,0xc4,0xfa,0xe3,0x49,0xe4,0xdb}}, c5 = {0x7836d248,0x68cc,0x4df6,{0xb9,0xe8,0xde,0x99,0x1b,0xf6,0x2e,0xb7}};
+    BENE(prepara()); IUnknown *u; SERVE(SUCCEEDED(dc->QueryInterface(c4, (void **)&u))); SERVE(FAILED(dc->QueryInterface(c5, (void **)&u))); return 0;
+}
+/* 11 */
+static int t_condivisa() {
+    BENE(prepara()); D2D1_BITMAP_PROPERTIES p; memset(&p, 0, sizeof(p)); p.dpiX = p.dpiY = 96; ID2D1Bitmap *b; ID2D1Bitmap1 *b1;
+    BENE(((ID2D1RenderTarget *)dc)->CreateSharedBitmap(__uuidof(ID2D1Bitmap), tela, &p, &b)); BENE(b->QueryInterface(__uuidof(ID2D1Bitmap1), (void **)&b1));
+    printf("     opzioni %x, originale %x\n", (int)b1->GetOptions(), (int)tela->GetOptions()); return b1->GetOptions() != tela->GetOptions();
+}
+/* 15 */
+static int t_livelli() {
+    BENE(prepara()); auto n = pennello(0, 0, 0, 1); SERVE(n); D2D1_LAYER_PARAMETERS p; memset(&p, 0, sizeof(p)); p.contentBounds = {-1e6f, -1e6f, 1e6f, 1e6f}; p.maskTransform._11 = p.maskTransform._22 = 1; p.opacity = 0.5f; ID2D1Layer *l; dc->CreateLayer(NULL, &l);
+    dc->BeginDraw(); pulisci(1, 1, 1, 1); ((ID2D1RenderTarget *)dc)->PushLayer(&p, l); dc->FillRectangle(&meta, n); dc->PopLayer(); BENE(dc->EndDraw(NULL, NULL));
+    return atteso("nero al 50% su bianco", punto(32, 32), 0xff808080) | atteso("fuori", punto(4, 4), 0xffffffff);
+}
+static int t_lista() {
+    BENE(prepara()); auto r = pennello(1, 0, 0, 1); ID2D1CommandList *l; BENE(dc->CreateCommandList(&l));
+    dc->SetTarget(l); dc->BeginDraw(); dc->FillRectangle(&meta, r); HRESULT h = dc->EndDraw(NULL, NULL); BENE(l->Close()); dc->SetTarget(tela);
+    dc->BeginDraw(); pulisci(1, 1, 1, 1); dc->DrawImage(l, NULL, NULL, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER); BENE(dc->EndDraw(NULL, NULL)); BENE(h);
+    return atteso("disegno registrato", punto(32, 32), 0xffff0000);
+}
+static int t_ombra() {
+    static const GUID ombra = {0xC67EA361,0x1863,0x4e69,{0x89,0xDB,0x69,0x5D,0x3E,0x9A,0x5B,0x6B}};
+    BENE(prepara()); D2D1_BITMAP_PROPERTIES1 p; memset(&p, 0, sizeof(p)); p.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM; p.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED; p.dpiX = p.dpiY = 96;
+    static DWORD px[32 * 32]; for (auto &x : px) x = 0xffffffff; D2D1_SIZE_U s = {32, 32}; ID2D1Bitmap1 *b; BENE(dc->CreateBitmap(s, px, 128, &p, &b));
+    ID2D1Effect *e; BENE(dc->CreateEffect(ombra, &e)); e->SetInput(0, b); float dev = 4; e->SetValue(0, D2D1_PROPERTY_TYPE_FLOAT, (BYTE *)&dev, 4); ID2D1Image *o; e->GetOutput(&o); D2D1_POINT_2F q = {16, 16};
+    dc->BeginDraw(); pulisci(1, 1, 1, 1); dc->DrawImage(o, &q, NULL, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER); BENE(dc->EndDraw(NULL, NULL));
+    DWORD c = punto(32, 32), f = punto(13, 32); printf("     ombra: centro %08lx, bordo sfumato %08lx\n", (long)c, (long)f); return !((c & 255) < 40 && (f & 255) > 100 && (f & 255) < 250);
+}
+/* 21 */
+static int t_sfumatura() {
+    BENE(prepara()); D2D1_GRADIENT_STOP g[2] = {{0, {1, 0, 0, 0.5f}}, {1, {1, 0, 0, 0.5f}}}; ID2D1GradientStopCollection *c; ID2D1LinearGradientBrush *l;
+    BENE(((ID2D1RenderTarget *)dc)->CreateGradientStopCollection(g, 2, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &c)); D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES p = {{0, 0}, {64, 0}}; BENE(dc->CreateLinearGradientBrush(&p, NULL, c, &l));
+    dc->BeginDraw(); pulisci(0, 0, 0, 0); dc->FillRectangle(&tutto, l); BENE(dc->EndDraw(NULL, NULL)); return atteso("rosso al 50%", punto(32, 32), 0x80800000);
+}
+/* 12 */
+static int t_present1() {
+    BENE(scheda()); HWND w = CreateWindowExW(0, L"static", L"prova", WS_POPUP | WS_VISIBLE, 50, 50, 64, 64, NULL, NULL, NULL, NULL); IDXGIDevice *g; IDXGIAdapter *a; IDXGIFactory2 *f; IDXGISwapChain1 *s;
+    dev->QueryInterface(__uuidof(IDXGIDevice), (void **)&g); g->GetAdapter(&a); BENE(a->GetParent(__uuidof(IDXGIFactory2), (void **)&f));
+    DXGI_SWAP_CHAIN_DESC1 d; memset(&d, 0, sizeof(d)); d.Width = d.Height = 64; d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1; d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; d.BufferCount = 2; d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    BENE(f->CreateSwapChainForHwnd(dev, w, &d, NULL, NULL, &s)); float col[2][4] = {{1, 0, 0, 1}, {0, 1, 0, 1}}; RECT r = {0, 0, 32, 32};
+    for (int i = 0; i < 2; i++) {
+        ID3D11Texture2D *t; ID3D11RenderTargetView *v; BENE(s->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&t)); BENE(dev->CreateRenderTargetView(t, NULL, &v)); imm->ClearRenderTargetView(v, col[i]); v->Release(); t->Release();
+        DXGI_PRESENT_PARAMETERS p; memset(&p, 0, sizeof(p)); if (i) { p.DirtyRectsCount = 1; p.pDirtyRects = &r; } BENE(s->Present1(0, 0, &p));
+    }
+    ID3D11Texture2D *t, *c; D3D11_TEXTURE2D_DESC td; BENE(s->GetBuffer(1, __uuidof(ID3D11Texture2D), (void **)&t)); t->GetDesc(&td); td.Usage = D3D11_USAGE_STAGING; td.BindFlags = td.MiscFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    BENE(dev->CreateTexture2D(&td, NULL, &c)); imm->CopyResource(c, t); D3D11_MAPPED_SUBRESOURCE m; BENE(imm->Map(c, 0, D3D11_MAP_READ, 0, &m));
+    DWORD in = *(DWORD *)((BYTE *)m.pData + 10 * m.RowPitch + 40), fu = *(DWORD *)((BYTE *)m.pData + 50 * m.RowPitch + 200); return atteso("dentro il rettangolo", in, 0xff00ff00) | atteso("fuori", fu, 0xffff0000);
+}
+
+static const struct { const char *n; int (*f)(); } prove[] = {
+    {"02-popup", t_popup}, {"03-filtro-com", t_filtro}, {"04-nome-corto", t_nomecorto}, {"05-licenze-oneste", t_licenze}, {"06-lingua", t_lingua}, {"07-certificati", t_certificati},
+    {"08-browser", t_browser}, {"09-rete", t_rete}, {"10-disco", t_disco}, {"13-pacchetti", t_pacchetti}, {"14-accessibilita", t_accessibilita}, {"16-video", t_video}, {"18-msi", t_msi},
+    {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},
+    {"12-present1", t_present1}, {"15-livelli", t_livelli}, {"15-lista", t_lista}, {"15-ombra", t_ombra}, {"21-sfumatura", t_sfumatura} };
+
+int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    if (argc > 1) { for (auto &p : prove) if (!strcmp(p.n, argv[1])) { int r = p.f(); fflush(stdout); TerminateProcess(GetCurrentProcess(), r ? 1 : 0); } return 9; }
+    int no = 0, tot = 0;
+    for (auto &p : prove) {
+        char me[MAX_PATH], c[MAX_PATH + 64]; GetModuleFileNameA(NULL, me, MAX_PATH); snprintf(c, sizeof(c), "\"%s\" %s", me, p.n);
+        STARTUPINFOA si = {sizeof(si)}; PROCESS_INFORMATION pi; DWORD u = 99;
+        if (!CreateProcessA(NULL, c, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) { printf("NO %s: non parte\n", p.n); no++; continue; }
+        const char *e = ""; if (WaitForSingleObject(pi.hProcess, 30000) == WAIT_TIMEOUT) { TerminateProcess(pi.hProcess, 98); WaitForSingleObject(pi.hProcess, 5000); e = " (bloccato)"; }
+        GetExitCodeProcess(pi.hProcess, &u); tot++; if (u) no++; if (u > 98 && !*e) e = " (si è chiuso)";
+        printf("%s %s%s%s", u ? "NO" : "ok", p.n, e, "\n"); if (u > 98) printf("     codice %08lx\n", (long)u);
+    }
+    printf("%d/%d prove riuscite, %d bit\n", tot - no, tot, (int)sizeof(void *) * 8); return no != 0;
+}

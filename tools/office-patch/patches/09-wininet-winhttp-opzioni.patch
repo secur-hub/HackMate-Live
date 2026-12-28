@@ -1,0 +1,38 @@
+Titolo:  09-wininet-winhttp-opzioni
+Origine: https://github.com/TitoTFP/o365-wine (a6d9b78), 0009
+Autore:  Tito Fauzan Putra (TitoTFP)
+Licenza: MIT, Copyright (c) 2026 TitoTFP (testo in licenze/MIT-o365-wine.txt)
+Tipo:    risposta vuota, non fa il lavoro
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Accetta due opzioni di rete senza applicarle (attesa in ascolto, ripiego rapido da IPv6), che facevano fallire l'accesso.
+
+diff --git a/dlls/winhttp/session.c b/dlls/winhttp/session.c
+index dba1853e759578e053311c93ce605c8be5675e7f..73ef3e1c9d53f985b52dae1846abcb8d655da1de 100644
+--- a/dlls/winhttp/session.c
++++ b/dlls/winhttp/session.c
+@@ -1427,6 +1427,9 @@ static BOOL request_set_option( struct object_header *hdr, DWORD option, void *b
+         request->hdr.decompression = decompression;
+         return TRUE;
+     }
++    case WINHTTP_OPTION_IPV6_FAST_FALLBACK:
++        FIXME( "WINHTTP_OPTION_IPV6_FAST_FALLBACK on request (stub returning TRUE)\n" );
++        return TRUE;
+     default:
+         FIXME( "unimplemented option %lu\n", option );
+         SetLastError( ERROR_WINHTTP_INVALID_OPTION );
+diff --git a/dlls/wininet/internet.c b/dlls/wininet/internet.c
+index 210301b6588ecd3f2ea6b3541b91554334085a6c..cb359d9cefb8e907a0af75b9d60ddb75b1848539 100644
+--- a/dlls/wininet/internet.c
++++ b/dlls/wininet/internet.c
+@@ -3689,6 +3689,10 @@ BOOL WINAPI InternetSetOptionW(HINTERNET hInternet, DWORD dwOption,
+         ret = (res == ERROR_SUCCESS);
+         break;
+         }
++    case INTERNET_OPTION_LISTEN_TIMEOUT:
++        FIXME("Option INTERNET_OPTION_LISTEN_TIMEOUT STUB\n");
++        ret = TRUE;
++        break;
+     default:
+         FIXME("Option %ld STUB\n",dwOption);
+         SetLastError(ERROR_INTERNET_INVALID_OPTION);

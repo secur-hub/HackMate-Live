@@ -1,0 +1,48 @@
+Titolo:  19-ole32-blocchi-azzerati
+Origine: https://github.com/Teralysk/office-fedora (0ce9ea9), 0004-word-excel, parte ole32
+Autore:  Teralysk (il progetto dichiara di averla scritta con l'aiuto di un'intelligenza artificiale)
+Licenza: LGPL-2.1 o successiva (testo in licenze/LGPL-2.1-office-fedora.txt)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  I blocchi nuovi di un documento composto vengono scritti subito a zero: inserire un grafico non si blocca più.
+
+diff --git a/dlls/ole32/storage32.c b/dlls/ole32/storage32.c
+index 9397e96524bb7049294b116e23099b6f6f134889..e9d87f036f8f2fc3fa07398536b78f99a61c2b79 100644
+--- a/dlls/ole32/storage32.c
++++ b/dlls/ole32/storage32.c
+@@ -4324,8 +4324,23 @@ static ULONG StorageImpl_GetNextFreeBigBlock(
+   ILockBytes_Stat(This->lockBytes, &statstg, STATFLAG_NONAME);
+ 
+   if (neededSize.QuadPart > statstg.cbSize.QuadPart)
++  {
++    static const BYTE zeroes[MAX_BIG_BLOCK_SIZE];
++    ULARGE_INTEGER pos = statstg.cbSize;
++
+     ILockBytes_SetSize(This->lockBytes, neededSize);
+ 
++    /* Some ILockBytes implementations (e.g. the one in Office) don't support
++     * reading back data which has never been written, even below cbSize. */
++    while (pos.QuadPart < neededSize.QuadPart)
++    {
++      ULONG written = 0, count = min(neededSize.QuadPart - pos.QuadPart, sizeof(zeroes));
++
++      if (FAILED(StorageImpl_WriteAt(This, pos, zeroes, count, &written)) || !written) break;
++      pos.QuadPart += written;
++    }
++  }
++
+   This->prevFreeBlock = freeBlock;
+ 
+   return freeBlock;
+@@ -4700,6 +4715,10 @@ static HRESULT StorageImpl_Refresh(StorageImpl *This, BOOL new_object, BOOL crea
+     StorageUtl_WriteDWord(bigBlockBuffer, 0, BLOCK_SPECIAL);
+     StorageUtl_WriteDWord(bigBlockBuffer, sizeof(ULONG), BLOCK_END_OF_CHAIN);
+     StorageImpl_WriteBigBlock(This, 0, bigBlockBuffer);
++
++    /* The directory block is read back before being completely written. */
++    memset(bigBlockBuffer, 0, This->bigBlockSize);
++    StorageImpl_WriteBigBlock(This, 1, bigBlockBuffer);
+   }
+   else
+   {

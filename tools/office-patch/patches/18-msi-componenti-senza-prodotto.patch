@@ -1,0 +1,35 @@
+Titolo:  18-msi-componenti-senza-prodotto
+Origine: https://github.com/Teralysk/office-fedora (0ce9ea9), 0004-word-excel, parte msi
+Autore:  Teralysk (il progetto dichiara di averla scritta con l'aiuto di un'intelligenza artificiale)
+Licenza: LGPL-2.1 o successiva (testo in licenze/LGPL-2.1-office-fedora.txt)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  MsiGetComponentPath accetta il codice prodotto vuoto usato da Office e trova da sé il prodotto: servono dizionari e macro.
+
+diff --git a/dlls/msi/msi.c b/dlls/msi/msi.c
+index df8cb55cd9a29351f57934053f0053f2dbd80812..0f842b08db26c6ee4538084af1d66d613d6a5a41 100644
+--- a/dlls/msi/msi.c
++++ b/dlls/msi/msi.c
+@@ -2784,6 +2784,7 @@ static INSTALLSTATE MSI_GetComponentPath( const WCHAR *szProduct, const WCHAR *s
+                                           const WCHAR *szUserSid, MSIINSTALLCONTEXT ctx,
+                                           awstring *lpPathBuf, DWORD *pcchBuf )
+ {
++    WCHAR client[GUID_SIZE];
+     WCHAR *path = NULL, squashed_pc[SQUASHED_GUID_SIZE], squashed_comp[SQUASHED_GUID_SIZE];
+     HKEY hkey;
+     INSTALLSTATE state;
+@@ -2795,6 +2796,13 @@ static INSTALLSTATE MSI_GetComponentPath( const WCHAR *szProduct, const WCHAR *s
+     if (lpPathBuf->str.w && !pcchBuf)
+         return INSTALLSTATE_INVALIDARG;
+ 
++    /* Office Click-to-Run passes an empty product code: use the product owning the component */
++    if (!*szProduct)
++    {
++        if (MsiGetProductCodeW( szComponent, client )) return INSTALLSTATE_UNKNOWN;
++        szProduct = client;
++    }
++
+     if (!squash_guid( szProduct, squashed_pc ) || !squash_guid( szComponent, squashed_comp ))
+         return INSTALLSTATE_INVALIDARG;
+ 

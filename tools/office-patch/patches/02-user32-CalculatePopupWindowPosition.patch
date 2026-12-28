@@ -1,0 +1,113 @@
+Titolo:  02-user32-CalculatePopupWindowPosition
+Origine: https://github.com/TitoTFP/o365-wine (a6d9b78), 0002
+Autore:  Tito Fauzan Putra (TitoTFP)
+Licenza: MIT, Copyright (c) 2026 TitoTFP (testo in licenze/MIT-o365-wine.txt)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Aggiunge CalculatePopupWindowPosition, che calcola dove aprire menu e riquadri. Senza, il programma si chiude alla prima chiamata.
+
+diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+index 241b40054b8d58f84ef3a234ab17f6dfc4f2524e..f38edd405d004580eea67d82ed3df9ec5e9164b9 100644
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -244,7 +244,7 @@
+ # @ stub BuildReasonArray
+ @ stdcall CalcChildScroll(long long)
+ @ stdcall CalcMenuBar(long long long long ptr) CalcMenuBar
+-# @ stub CalculatePopupWindowPosition
++@ stdcall CalculatePopupWindowPosition(ptr ptr long ptr ptr)
+ @ stdcall CallMsgFilter(ptr long) NtUserCallMsgFilter
+ @ stdcall CallMsgFilterA(ptr long) NtUserCallMsgFilter
+ @ stdcall CallMsgFilterW(ptr long) NtUserCallMsgFilter
+diff --git a/dlls/user32/win.c b/dlls/user32/win.c
+index bcf88ee21bd2b61e80dfa3358f738c14f17a5714..9f7308756a8ee8cac9c3f3163dfbab1378260c2e 100644
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -1812,3 +1812,86 @@ WORD WINAPI TileChildWindows( HWND parent, UINT flags )
+ {
+     return TileWindows( parent, flags, NULL, 0, NULL );
+ }
++
++/**********************************************************************
++ *              CalculatePopupWindowPosition (USER32.@)
++ */
++#ifndef TPM_WORKAREA
++#define TPM_WORKAREA 0x10000
++#endif
++
++BOOL WINAPI CalculatePopupWindowPosition( const POINT *anchor, const SIZE *size,
++                                          UINT flags, RECT *exclude, RECT *pos )
++{
++    HMONITOR monitor;
++    MONITORINFO mi;
++    RECT bounds;
++    LONG x, y;
++
++    TRACE( "anchor %s, size %dx%d, flags %#x, exclude %s, pos %p\n",
++           anchor ? wine_dbgstr_point( anchor ) : "(null)",
++           size ? (int)size->cx : -1, size ? (int)size->cy : -1,
++           flags, wine_dbgstr_rect( exclude ), pos );
++
++    if (!anchor || !size || !pos || size->cx < 0 || size->cy < 0)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++
++    monitor = MonitorFromPoint( *anchor, MONITOR_DEFAULTTONEAREST );
++    mi.cbSize = sizeof(mi);
++    if (monitor && GetMonitorInfoW( monitor, &mi ))
++        bounds = (flags & TPM_WORKAREA) ? mi.rcWork : mi.rcMonitor;
++    else
++        SetRect( &bounds, 0, 0, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
++
++    if (flags & TPM_RIGHTALIGN)
++        x = anchor->x - size->cx;
++    else if (flags & TPM_CENTERALIGN)
++        x = anchor->x - size->cx / 2;
++    else
++        x = anchor->x;
++
++    if (flags & TPM_BOTTOMALIGN)
++        y = anchor->y - size->cy;
++    else if (flags & TPM_VCENTERALIGN)
++        y = anchor->y - size->cy / 2;
++    else
++        y = anchor->y;
++
++    if (x + size->cx > bounds.right)
++        x = bounds.right - size->cx;
++    if (x < bounds.left)
++        x = bounds.left;
++    if (y + size->cy > bounds.bottom)
++        y = bounds.bottom - size->cy;
++    if (y < bounds.top)
++        y = bounds.top;
++
++    if (exclude && !IsRectEmpty( exclude ))
++    {
++        RECT candidate, overlap;
++        SetRect( &candidate, x, y, x + size->cx, y + size->cy );
++        if (IntersectRect( &overlap, &candidate, exclude ))
++        {
++            if (flags & TPM_VERTICAL)
++            {
++                if (exclude->bottom + size->cy <= bounds.bottom)
++                    y = exclude->bottom;
++                else if (exclude->top - size->cy >= bounds.top)
++                    y = exclude->top - size->cy;
++            }
++            else
++            {
++                if (exclude->right + size->cx <= bounds.right)
++                    x = exclude->right;
++                else if (exclude->left - size->cx >= bounds.left)
++                    x = exclude->left - size->cx;
++            }
++        }
++    }
++
++    SetRect( pos, x, y, x + size->cx, y + size->cy );
++    return TRUE;
++}

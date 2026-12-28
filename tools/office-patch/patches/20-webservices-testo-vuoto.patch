@@ -1,0 +1,58 @@
+Titolo:  20-webservices-testo-vuoto
+Origine: https://github.com/Teralysk/office-fedora (0ce9ea9), 0005-images-en-ligne
+Autore:  Teralysk (il progetto dichiara di averla scritta con l'aiuto di un'intelligenza artificiale)
+Licenza: LGPL-2.1 o successiva (testo in licenze/LGPL-2.1-office-fedora.txt)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Un campo XML vuoto è un testo vuoto, non un valore mancante: immagini in linea e icone.
+
+diff --git a/dlls/webservices/reader.c b/dlls/webservices/reader.c
+index a15c516a385f850ffb48784209d3b19f5faa83ae..a0f498020ea5ba218a4eb041c33e88e230e98495 100644
+--- a/dlls/webservices/reader.c
++++ b/dlls/webservices/reader.c
+@@ -5338,6 +5338,29 @@ static HRESULT text_to_wsz( const WS_XML_TEXT *text, WS_HEAP *heap, WCHAR **ret
+     return S_OK;
+ }
+ 
++static HRESULT is_empty_element( struct reader *reader, const WS_XML_STRING *localname,
++                                 const WS_XML_STRING *ns, BOOL *ret )
++{
++    const WS_XML_ELEMENT_NODE *elem = &reader->current->hdr;
++    struct reader_pos pos;
++    HRESULT hr;
++    ULONG i;
++
++    *ret = FALSE;
++    if (!match_element( reader->current, localname, ns )) return S_OK;
++    for (i = 0; i < elem->attributeCount; i++)
++    {
++        const WS_XML_STRING *name = elem->attributes[i]->localName;
++        if (name->length == 3 && !memcmp( name->bytes, "nil", 3 )) return S_OK;
++    }
++
++    save_reader_position( reader, &pos );
++    if ((hr = read_next_node( reader )) != S_OK) return hr;
++    *ret = node_type( reader->current ) == WS_XML_NODE_TYPE_END_ELEMENT;
++    restore_reader_position( reader, &pos );
++    return S_OK;
++}
++
+ static HRESULT read_type_wsz( struct reader *reader, WS_TYPE_MAPPING mapping,
+                               const WS_XML_STRING *localname, const WS_XML_STRING *ns,
+                               const WS_WSZ_DESCRIPTION *desc, WS_READ_OPTION option,
+@@ -5354,6 +5377,14 @@ static HRESULT read_type_wsz( struct reader *reader, WS_TYPE_MAPPING mapping,
+     }
+     if ((hr = get_text( reader, mapping, localname, ns, &text, found )) != S_OK) return hr;
+     if (*found && (hr = text_to_wsz( text, heap, &str )) != S_OK) return hr;
++    if (!*found && mapping == WS_ELEMENT_TYPE_MAPPING && localname)
++    {
++        BOOL empty;
++
++        /* an element that is present but has no content is an empty string, not a missing value */
++        if ((hr = is_empty_element( reader, localname, ns, &empty )) != S_OK) return hr;
++        if (empty && !(str = ws_alloc_zero( heap, sizeof(*str) ))) return WS_E_QUOTA_EXCEEDED;
++    }
+ 
+     switch (option)
+     {

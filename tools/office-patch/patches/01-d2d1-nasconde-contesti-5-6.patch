@@ -1,0 +1,24 @@
+Titolo:  01-d2d1-nasconde-contesti-5-6
+Origine: https://github.com/TitoTFP/o365-wine (a6d9b78), 0001
+Autore:  Tito Fauzan Putra (TitoTFP)
+Licenza: MIT, Copyright (c) 2026 TitoTFP (testo in licenze/MIT-o365-wine.txt)
+Tipo:    nasconde una funzione incompleta
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Direct2D non offre più ID2D1DeviceContext5 e 6: i loro metodi SVG in Wine sono incompleti e Office si chiudeva usandoli. Con il contesto 4 Office usa un'altra strada.
+
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index df7b88043a407901daf76000bd7cb190f0ce03e5..c3bf2aa551b0e2af9888df865915a1fcb4e5eaab 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -221,9 +221,7 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_inner_QueryInterface(IUnknow
+ 
+     TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+ 
+-    if (IsEqualGUID(iid, &IID_ID2D1DeviceContext6)
+-            || IsEqualGUID(iid, &IID_ID2D1DeviceContext5)
+-            || IsEqualGUID(iid, &IID_ID2D1DeviceContext4)
++    if (IsEqualGUID(iid, &IID_ID2D1DeviceContext4)
+             || IsEqualGUID(iid, &IID_ID2D1DeviceContext3)
+             || IsEqualGUID(iid, &IID_ID2D1DeviceContext2)
+             || IsEqualGUID(iid, &IID_ID2D1DeviceContext1)

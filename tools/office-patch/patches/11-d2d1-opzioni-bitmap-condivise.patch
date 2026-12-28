@@ -1,0 +1,21 @@
+Titolo:  11-d2d1-opzioni-bitmap-condivise
+Origine: https://github.com/TitoTFP/o365-wine (a6d9b78), 0011
+Autore:  Tito Fauzan Putra (TitoTFP)
+Licenza: MIT, Copyright (c) 2026 TitoTFP (testo in licenze/MIT-o365-wine.txt)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Una bitmap condivisa conserva le opzioni di quella di partenza.
+
+diff --git a/dlls/d2d1/bitmap.c b/dlls/d2d1/bitmap.c
+index 24e57d2f62c200065623139c69b4b796fa3a62b3..a1b26e2e44bc859ab55f3823dad733b781987230 100644
+--- a/dlls/d2d1/bitmap.c
++++ b/dlls/d2d1/bitmap.c
+@@ -580,6 +580,7 @@ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid,
+                 d.pixelFormat.format = src_impl->format.format;
+             if (d.pixelFormat.alphaMode == D2D1_ALPHA_MODE_UNKNOWN)
+                 d.pixelFormat.alphaMode = src_impl->format.alphaMode;
++            d.bitmapOptions = src_impl->options;
+         }
+         else
+         {

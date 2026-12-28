@@ -1,0 +1,25 @@
+Titolo:  03-combase-CoRegisterActivationFilter
+Origine: https://github.com/TitoTFP/o365-wine (a6d9b78), 0003
+Autore:  Tito Fauzan Putra (TitoTFP)
+Licenza: MIT, Copyright (c) 2026 TitoTFP (testo in licenze/MIT-o365-wine.txt)
+Tipo:    risposta vuota, non fa il lavoro
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  CoRegisterActivationFilter risponde «fatto» invece di «non esiste»: il motore di installazione di Office si fermava. Il filtro non viene mai chiamato.
+
+diff --git a/dlls/combase/combase.c b/dlls/combase/combase.c
+index 94e256f7cc1771a6a29e2f3e6399e05ebbdf5511..870f48da9e37fc627b97622cf3e0c7b95931ea21 100644
+--- a/dlls/combase/combase.c
++++ b/dlls/combase/combase.c
+@@ -3564,7 +3564,10 @@ HRESULT WINAPI CoRegisterActivationFilter(IActivationFilter *filter)
+ {
+     FIXME("%p stub\n", filter);
+ 
+-    return E_NOTIMPL;
++    if (!filter)
++        return E_INVALIDARG;
++
++    return S_OK;
+ }
+ 
+ static void com_cleanup_tlsdata(void)

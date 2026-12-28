@@ -1,0 +1,25 @@
+Titolo:  08-ieframe-SID_STopLevelBrowser
+Origine: https://github.com/TitoTFP/o365-wine (a6d9b78), 0008
+Autore:  Tito Fauzan Putra (TitoTFP)
+Licenza: MIT, Copyright (c) 2026 TitoTFP (testo in licenze/MIT-o365-wine.txt)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  La finestra di accesso riesce a chiedere al controllo browser chi lo contiene.
+
+diff --git a/dlls/ieframe/webbrowser.c b/dlls/ieframe/webbrowser.c
+index 6875858b358daafa9e49dbcedc8ed6f47712a31b..e68592b3da505048e01ee29677e32a060b5dc2e2 100644
+--- a/dlls/ieframe/webbrowser.c
++++ b/dlls/ieframe/webbrowser.c
+@@ -1212,6 +1212,11 @@ static HRESULT STDMETHODCALLTYPE WBServiceProvider_QueryService(IServiceProvider
+         return IHTMLWindow2_QueryInterface(&This->doc_host.html_window.IHTMLWindow2_iface, riid, ppv);
+     }
+ 
++    if(IsEqualGUID(&SID_STopLevelBrowser, guidService) || IsEqualGUID(&IID_IShellBrowser, guidService)) {
++        TRACE("(%p)->(SID_STopLevelBrowser/IShellBrowser, %s %p)\n", This, debugstr_guid(riid), ppv);
++        return IUnknown_QueryInterface(This->hlink_frame.outer, riid, ppv);
++    }
++
+     if(IsEqualGUID(&IID_IBrowserService2, riid)) {
+         TRACE("(%p)->(IID_IBrowserService2 return E_FAIL)\n", This);
+         *ppv = NULL;

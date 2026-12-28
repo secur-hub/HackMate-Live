@@ -1,0 +1,122 @@
+name: prova-office-patch
+
+# Compila le librerie di Wine 11.23 con le correzioni pubbliche per Office e le prova prima e dopo.
+# Nessun file di Microsoft o di Apple. Il ponte con Steam serve solo alle prove e non si carica.
+on:
+  push:
+    branches: [prova/office-patch]
+    paths: [".github/workflows/prova-office-patch.yml", "tools/office-patch/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prova-office-patch-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ARRACK_REV: cdfc9b1
+  PEZZI_ARRACK: "52180759041"
+
+jobs:
+  compila:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sorgente di Arrack, Wine originale e compilatore Windows
+        run: |
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done
+          git -C arrack checkout -q "$ARRACK_REV"; cd arrack && bin/fetch-components
+      - name: Librerie corrette
+        run: |
+          brew list bison >/dev/null 2>&1 || brew install -q bison
+          bash tools/office-patch/compila.sh arrack uscita
+      - name: Pacchetto
+        run: |
+          cd tools/office-patch; cp -R patches licenze monta-office.sh compila.sh office.reg LEGGIMI.txt ../../uscita/
+          cd ../../uscita; find . -type f | sort; if find . -type f | grep -iE 'msvcp|vcruntime|msxml|steam'; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with: { name: wine-office, path: uscita, retention-days: 60 }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: registri-compila, path: "arrack/deps-office/build/*.log", retention-days: 7, if-no-files-found: ignore }
+
+  prove:
+    needs: compila
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Motore di Arrack con le sue correzioni
+        run: |
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done
+          git -C arrack checkout -q "$ARRACK_REV"
+          for n in arrack-wine-corretto arrack-dxmt-corretto; do gh run download "$PEZZI_ARRACK" -R "$GITHUB_REPOSITORY" -n $n -D arrack/build/patched; done
+          chmod +x arrack/build/patched/bin/wineserver
+          cd arrack && make > make.log 2>&1 && bin/build-engine
+      - name: Programmi di prova
+        run: |
+          mkdir uscita-prove; M=arrack/engine/mingw/bin
+          for a in x86_64:64 i686:32; do
+            $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o uscita-prove/prove${a#*:}.exe tools/office-patch/prove.cpp \
+              -ld3d11 -ldxgi -ld2d1 -ldxguid -luuid -lole32 -lcrypt32 -luser32
+          done
+      - uses: actions/download-artifact@v4
+        with: { name: wine-office, path: pezzi }
+      - name: Tre motori, prima, dopo, dopo con DXMT
+        run: |
+          O="$PWD/arrack/engine/wine/Wine Devel.app/Contents/Resources/wine"
+          for n in prima dopo dopo-dxmt; do cp -cR arrack/engine/run "motore-$n"; done
+          for c in x86_64 i386; do cp "$O/lib/wine/$c-windows/"{d3d11,d3d10core,dxgi}.dll "motore-prima/lib/wine/$c-windows/"; done
+          cp "$O/lib/wine/x86_64-windows/"{d3d11,d3d10core,dxgi}.dll motore-prima/template/drive_c/windows/system32/
+          cp "$O/lib/wine/i386-windows/"{d3d11,d3d10core,dxgi}.dll motore-prima/template/drive_c/windows/syswow64/
+          bash pezzi/monta-office.sh motore-dopo "$O"; bash pezzi/monta-office.sh motore-dopo-dxmt "$O" --dxmt
+      - name: Prove
+        run: for n in prima dopo dopo-dxmt; do bash tools/office-patch/prova.sh "motore-$n" $n registri; done
+      - name: Prima e dopo
+        if: always()
+        run: |
+          cd registri; for b in 64 32; do echo "== $b bit: prova | prima | dopo | dopo con DXMT"
+            grep -hE '^(ok|NO) ' dopo-$b.txt | tr -d '\r' | awk '{print $2}' | sort | while read -r p; do
+              printf '%-22s' "$p"; for n in prima dopo dopo-dxmt; do printf ' %-4s' "$(grep -E "^(ok|NO) $p( |$)" $n-$b.txt | cut -d' ' -f1)"; done; echo; done; done | tee confronto.txt
+          { echo '```'; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if grep -hE '^NO ' dopo-64.txt dopo-32.txt; then echo "::error::prove non riuscite con le correzioni"; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-prove-office, path: "registri/*.txt\nregistri/*.log", retention-days: 14, if-no-files-found: ignore }
+
+  giochi:
+    needs: compila
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Motore di Arrack con le sue correzioni
+        run: |
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done
+          git -C arrack checkout -q "$ARRACK_REV"
+          for n in arrack-wine-corretto arrack-dxmt-corretto; do gh run download "$PEZZI_ARRACK" -R "$GITHUB_REPOSITORY" -n $n -D arrack/build/patched; done
+          chmod +x arrack/build/patched/bin/wineserver
+          cd arrack && make > make.log 2>&1 && bin/build-engine
+      - name: Ponte con Steam (solo per le prove, non si carica)
+        run: |
+          cd arrack && bin/setup-bridge-deps && JOBS=$(sysctl -n hw.ncpu) bin/build-bridge || { tail -30 deps/*.log build/bridge-*.log; exit 1; }
+          bin/build-engine
+          make winsteam build/sync.exe build/bridge64.exe build/bridge32.exe build/fakesteam/steamclient.dylib build/setup.exe build/game64.exe build/game32.exe build/capture.dylib
+          M=engine/mingw/bin/x86_64-w64-mingw32-clang
+          $M -O2 -o build/displays.exe tests/displays.c -luser32 -lgdi32 -lwin32u || $M -O2 -o build/displays.exe tests/displays.c -luser32 -lgdi32
+      - uses: actions/download-artifact@v4
+        with: { name: wine-office, path: pezzi }
+      - name: Prove di Arrack con le librerie per Office
+        run: |
+          bash pezzi/monta-office.sh arrack/engine/run "$PWD/arrack/engine/wine/Wine Devel.app/Contents/Resources/wine" --dxmt
+          bash tools/arrack/prove.sh arrack office
+          { echo '```'; cat arrack/registri/office/riepilogo.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if grep 'NO (' arrack/registri/office/riepilogo.txt; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-giochi-office, path: "arrack/registri/**/*.log\narrack/registri/**/*.txt", retention-days: 14, if-no-files-found: ignore }
