@@ -38,12 +38,12 @@ costruisci() { # cartella opzioni...   ricompila solo i pezzi per il Mac
     rm -f $pezzi; mkdir -p "$d"
     make -j"$n" CFLAGS="-g $*" $pezzi > make.log 2>&1 || { grep -nE 'error|rror:|ndefined' make.log | head -20; tail -5 make.log; return 1; }
     cp $pezzi "$d/"
-    grep -c 'warning:' make.log | sed 's/^/  avvisi: /' || true; grep 'warning:' make.log | grep -E 'msync|fd\.c|sync\.c|libresolv|signal_x86|syscall\.c' | sort -u | head -8 || true
+    grep -c 'warning:' make.log | sed 's/^/  avvisi: /' || true; grep 'warning:' make.log | grep -E 'msync|fd\.c|sync\.c|libresolv|freetype|signal_x86|syscall\.c' | sort -u | head -8 || true
 }
 for v in "$@"; do
     nome=${v%%=*}; opz=" ${v#*=} "; h=0; case "$opz" in *" h "*) h=1; opz=${opz/ h / } ;; esac
     echo "== $nome:$opz$([ $h = 1 ] && echo '+ copia AVX2')"; t0=$SECONDS; p="$W/pezzi/$nome"
-    costruisci "$p" $opz || { echo "::warning::la variante $nome non si compila"; continue; }
+    costruisci "$p" $opz || { echo "::warning::la variante $nome non si compila"; [ "$nome" != nostro ] || exit 1; continue; }
     if [ $h = 1 ]; then
         costruisci "$p-h" $opz -march=haswell || continue
         for f in ntdll.so win32u.so dnsapi.so wineserver; do

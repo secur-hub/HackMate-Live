@@ -514,8 +514,347 @@ index 81b5471..dc70908 100644
  static inline struct thread_data *get_thread_data(void)
  {
      return pthread_getspecific( thread_data_key );
+diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
+index 97936e9..660e3b1 100644
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -6726,6 +6726,8 @@ static HKEY open_hkcu(void)
+ /***********************************************************************
+  *              font_init
+  */
++BOOL font_session_started;  /* another process has already loaded the fonts since wineserver started */
++
+ UINT font_init(void)
+ {
+     OBJECT_ATTRIBUTES attr = { sizeof(attr) };
+@@ -6750,6 +6752,13 @@ UINT font_init(void)
+     if (!(font_funcs = init_freetype_lib()))
+         return dpi;
+ 
++#ifdef V_FONT
++    {
++        HKEY key = reg_open_key( wine_fonts_key, cacheW, sizeof(cacheW) );
++        font_session_started = key != 0;
++        if (key) NtClose( key );
++    }
++#endif
+     load_system_bitmap_fonts();
+     load_file_system_fonts();
+     font_funcs->load_fonts();
+diff --git a/dlls/win32u/freetype.c b/dlls/win32u/freetype.c
+index ce89912..650ca49 100644
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -39,6 +39,7 @@
+ #include <stdio.h>
+ #include <assert.h>
+ #include <unistd.h>
++#include <limits.h>
+ 
+ #ifdef __APPLE__
+ #include <CoreText/CoreText.h>
+@@ -1016,6 +1017,238 @@ static void unix_face_destroy( struct unix_face *This )
+     free( This );
+ }
+ 
++#if defined(V_FONT) && defined(__APPLE__)
++
++/* Asking CoreText for the fonts of the Mac and opening each of them takes a quarter of a second, in every process.
++ * The first process of a session does it and writes down the result; the others read it, if the files and the
++ * folders of the fonts are still the same. A font activated or switched off without touching any folder is noticed
++ * at the next start of wineserver. */
++
++#define FONT_CACHE_MAGIC 0x31464d48  /* HMF1 */
++
++struct font_cache_header
++{
++    UINT      magic;
++    UINT      size;            /* of the whole file */
++    ULONGLONG checksum;        /* of what follows the header */
++    UINT      lcid;
++    UINT      aa_flags;
++};
++
++struct font_cache_path         /* a file or a folder, that has to be unchanged */
++{
++    UINT      type;            /* 1 */
++    UINT      size;            /* of this entry */
++    LONGLONG  mtime_sec;       /* -1 if it doesn't exist */
++    LONGLONG  mtime_nsec;
++    LONGLONG  file_size;       /* -1 for folders */
++    char      path[1];
++};
++
++struct font_cache_face
++{
++    UINT      type;            /* 2 */
++    UINT      size;
++    UINT      index;
++    UINT      ntm_flags;
++    UINT      weight;
++    UINT      version;
++    UINT      flags;
++    UINT      scalable;
++    FONTSIGNATURE fs;
++    struct bitmap_font_size bitmap_size;
++    UINT      len[5];          /* family, second, style, full name, file; 0 = none, otherwise with the final 0 */
++    WCHAR     text[1];
++};
++
++static struct { char *data; UINT len, max; BOOL failed; } *font_record;
++
++static void *record_entry( UINT size )
++{
++    char *ptr;
++
++    if (!font_record || font_record->failed) return NULL;
++    size = (size + 7) & ~7;
++    if (font_record->len + size > font_record->max)
++    {
++        UINT max = font_record->max * 2 + size;
++        if (!(ptr = realloc( font_record->data, max ))) { font_record->failed = TRUE; return NULL; }
++        font_record->data = ptr;
++        font_record->max = max;
++    }
++    ptr = font_record->data + font_record->len;
++    memset( ptr, 0, size );
++    ((UINT *)ptr)[1] = size;
++    font_record->len += size;
++    return ptr;
++}
++
++static void fill_path_entry( struct font_cache_path *entry, const char *path )
++{
++    struct stat st;
++
++    if (stat( path, &st )) entry->mtime_sec = entry->mtime_nsec = entry->file_size = -1;
++    else
++    {
++        entry->mtime_sec = st.st_mtimespec.tv_sec;
++        entry->mtime_nsec = st.st_mtimespec.tv_nsec;
++        entry->file_size = S_ISDIR( st.st_mode ) ? -1 : st.st_size;
++    }
++}
++
++static void record_path( const char *path, size_t len )
++{
++    struct font_cache_path *entry;
++    UINT pos;
++
++    if (!font_record) return;
++    for (pos = sizeof(struct font_cache_header); pos < font_record->len; pos += entry->size)
++    {
++        entry = (struct font_cache_path *)(font_record->data + pos);
++        if (entry->type == 1 && !strncmp( entry->path, path, len ) && !entry->path[len]) return;
++    }
++    if (!(entry = record_entry( offsetof( struct font_cache_path, path[len + 1] ) ))) return;
++    entry->type = 1;
++    memcpy( entry->path, path, len );
++    fill_path_entry( entry, entry->path );
++}
++
++static void record_face( const struct unix_face *face, const WCHAR *file, UINT index, UINT flags )
++{
++    const WCHAR *text[5] = { face->family_name, face->second_name, face->style_name, face->full_name, file };
++    struct font_cache_face *entry;
++    UINT i, len[5], total = 0;
++    WCHAR *ptr;
++
++    if (!font_record) return;
++    for (i = 0; i < 5; i++) total += len[i] = text[i] ? lstrlenW( text[i] ) + 1 : 0;
++    if (!(entry = record_entry( offsetof( struct font_cache_face, text[total] ) ))) return;
++    entry->type = 2;
++    entry->index = index;
++    entry->ntm_flags = face->ntm_flags;
++    entry->weight = face->weight;
++    entry->version = face->font_version;
++    entry->flags = flags;
++    entry->scalable = face->scalable;
++    entry->fs = face->fs;
++    if (!face->scalable) entry->bitmap_size = face->size;
++    for (i = 0, ptr = entry->text; i < 5; ptr += len[i++])
++    {
++        entry->len[i] = len[i];
++        if (len[i]) memcpy( ptr, text[i], len[i] * sizeof(WCHAR) );
++    }
++}
++
++static ULONGLONG font_cache_checksum( const char *data, UINT size )
++{
++    ULONGLONG ret = 0xcbf29ce484222325ull, val;
++    UINT i;
++
++    for (i = sizeof(struct font_cache_header); i + sizeof(val) <= size; i += sizeof(val))
++    {
++        memcpy( &val, data + i, sizeof(val) );
++        ret = (ret ^ val) * 0x100000001b3ull;
++        ret ^= ret >> 29;
++    }
++    return ret;
++}
++
++static char *get_font_cache_path(void)
++{
++    static const WCHAR nameW[] = {'\\','?','?','\\','C',':','\\','w','i','n','d','o','w','s','\\',
++                                  'm','a','c','f','o','n','t','s','.','d','a','t',0};
++    char *path = NULL;
++
++    ntdll_get_unix_file_name( nameW, &path, FILE_OPEN_IF );
++    return path;
++}
++
++static BOOL load_font_cache( const char *name )
++{
++    const struct font_cache_header *header;
++    const struct font_cache_path *path;
++    const struct font_cache_face *face;
++    struct font_cache_path now;
++    const WCHAR *text[5], *ptr;
++    BOOL ret = FALSE;
++    struct stat st;
++    char *data;
++    UINT pos, i;
++    int fd;
++
++    if ((fd = open( name, O_RDONLY )) == -1) return FALSE;
++    if (fstat( fd, &st ) || st.st_size < sizeof(*header) || st.st_size > 64 * 1024 * 1024 || !(data = malloc( st.st_size )))
++    {
++        close( fd );
++        return FALSE;
++    }
++    header = (const struct font_cache_header *)data;
++    if (read( fd, data, st.st_size ) != st.st_size || header->magic != FONT_CACHE_MAGIC || header->size != st.st_size ||
++        header->lcid != system_lcid || header->aa_flags != default_aa_flags ||
++        header->checksum != font_cache_checksum( data, header->size )) goto done;
++
++    for (pos = sizeof(*header); pos < header->size; pos += path->size)
++    {
++        path = (const struct font_cache_path *)(data + pos);
++        if (path->type != 1) continue;
++        fill_path_entry( &now, path->path );
++        if (now.mtime_sec != path->mtime_sec || now.mtime_nsec != path->mtime_nsec || now.file_size != path->file_size)
++        {
++            TRACE( "%s has changed\n", debugstr_a(path->path) );
++            goto done;
++        }
++    }
++    for (pos = sizeof(*header); pos < header->size; pos += face->size)
++    {
++        face = (const struct font_cache_face *)(data + pos);
++        if (face->type != 2) continue;
++        for (i = 0, ptr = face->text; i < 5; ptr += face->len[i++]) text[i] = face->len[i] ? ptr : NULL;
++        add_gdi_face( text[0], text[1], text[2], text[3], text[4], NULL, 0, face->index, face->fs, face->ntm_flags,
++                      face->weight, face->version, face->flags, face->scalable ? NULL : &face->bitmap_size );
++    }
++    ret = TRUE;
++done:
++    free( data );
++    close( fd );
++    return ret;
++}
++
++static void save_font_cache( const char *name )
++{
++    struct font_cache_header *header = (struct font_cache_header *)font_record->data;
++    char *tmp;
++    int fd;
++
++    if (font_record->failed || !(tmp = malloc( strlen( name ) + 20 ))) return;
++    header->magic = FONT_CACHE_MAGIC;
++    header->size = font_record->len;
++    header->lcid = system_lcid;
++    header->aa_flags = default_aa_flags;
++    header->checksum = font_cache_checksum( font_record->data, header->size );
++    sprintf( tmp, "%s.%u", name, (int)getpid() );
++    if ((fd = open( tmp, O_WRONLY | O_CREAT | O_EXCL, 0644 )) != -1)
++    {
++        BOOL ok = write( fd, font_record->data, header->size ) == header->size;
++        if (close( fd ) || !ok || rename( tmp, name )) unlink( tmp );
++    }
++    free( tmp );
++}
++
++static void record_font_folders( const char *cache )
++{
++    static const char * const folders[] = { "/System/Library/Fonts", "/System/Library/Fonts/Supplemental",
++                                            "/Library/Fonts", "/Network/Library/Fonts" };
++    const char *home = getenv( "HOME" ), *drives = strstr( cache, "/dosdevices/" );
++    char path[PATH_MAX];
++    UINT i;
++
++    for (i = 0; i < ARRAY_SIZE(folders); i++) record_path( folders[i], strlen( folders[i] ) );
++    if (home && snprintf( path, sizeof(path), "%s/Library/Fonts", home ) < sizeof(path)) record_path( path, strlen( path ) );
++    if (drives) record_path( cache, drives - cache + strlen( "/dosdevices" ) );  /* the names depend on the drives */
++}
++
++#endif
++
+ static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_ptr, SIZE_T data_size,
+                           DWORD face_index, DWORD flags, DWORD *num_faces )
+ {
+@@ -1045,6 +1278,10 @@ static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_p
+           unix_face->fs.fsUsb[0], unix_face->fs.fsUsb[1],
+           unix_face->fs.fsUsb[2], unix_face->fs.fsUsb[3]);
+ 
++#if defined(V_FONT) && defined(__APPLE__)
++    record_face( unix_face, file, face_index, flags );
++#endif
++
+     if (num_faces) *num_faces = unix_face->num_faces;
+     unix_face_destroy( unix_face );
+     return ret;
+@@ -1372,6 +1609,10 @@ static void load_mac_font_callback(const void *value, void *context)
+     if (path && CFStringGetFileSystemRepresentation(pathStr, path, len))
+     {
+         TRACE("font file %s\n", path);
++#ifdef V_FONT
++        record_path( path, strrchr( path, '/' ) - path );
++        record_path( path, strlen( path ));
++#endif
+         AddFontToList(NULL, path, NULL, 0, ADDFONT_EXTERNAL_FONT);
+     }
+     free( path );
+@@ -1543,6 +1784,26 @@ static void freetype_load_fonts(void)
+ {
+ #ifdef SONAME_LIBFONTCONFIG
+     load_fontconfig_fonts();
++#elif defined(__APPLE__) && defined(V_FONT)
++    char *cache = get_font_cache_path();
++
++    if (!cache || !font_session_started || !load_font_cache( cache ))
++    {
++        if (cache && (font_record = calloc( 1, sizeof(*font_record) )))
++        {
++            record_entry( sizeof(struct font_cache_header) );
++            record_font_folders( cache );
++        }
++        load_mac_fonts();
++        if (font_record)
++        {
++            save_font_cache( cache );
++            free( font_record->data );
++            free( font_record );
++            font_record = NULL;
++        }
++    }
++    free( cache );
+ #elif defined(__APPLE__)
+     load_mac_fonts();
+ #elif defined(__ANDROID__)
+diff --git a/dlls/win32u/ntgdi_private.h b/dlls/win32u/ntgdi_private.h
+index 10ccb6e..9148cec 100644
+--- a/dlls/win32u/ntgdi_private.h
++++ b/dlls/win32u/ntgdi_private.h
+@@ -349,6 +349,7 @@ extern int add_gdi_face( const WCHAR *family_name, const WCHAR *second_name,
+                          DWORD ntmflags, DWORD weight, DWORD version, DWORD flags,
+                          const struct bitmap_font_size *size );
+ extern UINT font_init(void);
++extern BOOL font_session_started;
+ extern const struct font_backend_funcs *init_freetype_lib(void);
+ 
+ /* opentype.c */
 diff --git a/server/darwin_msync.c b/server/darwin_msync.c
-index e28729a..23e0b13 100644
+index e28729a..f416033 100644
 --- a/server/darwin_msync.c
 +++ b/server/darwin_msync.c
 @@ -25,7 +25,11 @@
@@ -741,7 +1080,7 @@ index e28729a..23e0b13 100644
      shm->hdr.version     = DMSYNC_VERSION;
      shm->hdr.slot_cap    = DMSYNC_SLOT_CAP;
      shm->hdr.waiter_cap  = DMSYNC_WAITER_CAP;
-@@ -479,6 +583,9 @@ darwin_msync_t *darwin_msync_attach_fd(int fd) {
+@@ -451,6 +555,9 @@ darwin_msync_t *darwin_msync_create_from_fd(int fd) {
      }
      ctx->shm      = shm;
      ctx->map_size = sz;
@@ -751,7 +1090,17 @@ index e28729a..23e0b13 100644
      return ctx;
  }
  
-@@ -636,7 +743,7 @@ int darwin_msync_release_semaphore(darwin_msync_t *ctx, uint32_t slot, uint32_t
+@@ -479,6 +586,9 @@ darwin_msync_t *darwin_msync_attach_fd(int fd) {
+     }
+     ctx->shm      = shm;
+     ctx->map_size = sz;
++#ifdef DMSYNC_FAST
++    fast_pid = mlock_self_pid();
++#endif
+     return ctx;
+ }
+ 
+@@ -636,7 +746,7 @@ int darwin_msync_release_semaphore(darwin_msync_t *ctx, uint32_t slot, uint32_t
                  }
              }
          }
@@ -760,7 +1109,7 @@ index e28729a..23e0b13 100644
      }
      return rc;
  }
-@@ -666,6 +773,7 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
+@@ -666,6 +776,7 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
  
      uint32_t direct     = 0u;
      uint32_t manual     = 0u;
@@ -768,7 +1117,7 @@ index e28729a..23e0b13 100644
      int      has_mw     = 0;
      uint32_t target_seq = 0u;
      int rc = DMSYNC_OK;
-@@ -679,6 +787,7 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
+@@ -679,6 +790,7 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
          s->val = 1u;
          s->pulse_credits = 0u;
          manual     = s->flags & 1u;
@@ -776,7 +1125,7 @@ index e28729a..23e0b13 100644
          target_seq = atomic_fetch_add_explicit(&s->wake_seq, 1u, memory_order_release) + 1u;
          direct     = s->direct_waiters;
          has_mw     = (s->mw_head != 0u);
-@@ -695,7 +804,10 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
+@@ -695,7 +807,10 @@ int darwin_msync_set_event(darwin_msync_t *ctx, uint32_t slot, int32_t *out_prev
                                                    OS_SYNC_WAKE_BY_ADDRESS_SHARED);
              }
          }
@@ -788,7 +1137,7 @@ index e28729a..23e0b13 100644
      }
      return rc;
  }
-@@ -813,7 +925,7 @@ int darwin_msync_release_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t call
+@@ -813,7 +928,7 @@ int darwin_msync_release_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t call
              (void)os_sync_wake_by_address_any((void *)&s->wake_seq, sizeof(uint32_t),
                                                OS_SYNC_WAKE_BY_ADDRESS_SHARED);
          }
@@ -797,7 +1146,7 @@ index e28729a..23e0b13 100644
      }
      return rc;
  }
-@@ -845,6 +957,11 @@ int darwin_msync_query_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t caller
+@@ -845,6 +960,11 @@ int darwin_msync_query_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t caller
  int darwin_msync_abandon_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t dead_tid) {
      darwin_msync_slot_t *s = get_slot(ctx, slot);
      if (!s || dead_tid == 0u) return DMSYNC_INVALID;
@@ -809,7 +1158,7 @@ index e28729a..23e0b13 100644
  
      uint32_t direct      = 0u;
      int      has_mw      = 0;
-@@ -872,7 +989,7 @@ int darwin_msync_abandon_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t dead
+@@ -872,7 +992,7 @@ int darwin_msync_abandon_mutex(darwin_msync_t *ctx, uint32_t slot, uint32_t dead
              (void)os_sync_wake_by_address_any((void *)&s->wake_seq, sizeof(uint32_t),
                                                OS_SYNC_WAKE_BY_ADDRESS_SHARED);
          }
@@ -818,7 +1167,7 @@ index e28729a..23e0b13 100644
      }
      return rc;
  }
-@@ -963,6 +1080,37 @@ static int sleep_on_word(_Atomic uint32_t *word, uint32_t expected, uint64_t dea
+@@ -963,6 +1083,37 @@ static int sleep_on_word(_Atomic uint32_t *word, uint32_t expected, uint64_t dea
      return DMSYNC_ERR_IO;
  }
  
@@ -856,7 +1205,7 @@ index e28729a..23e0b13 100644
  /* Fast path: single object, non-alertable (the 99% hot path for DOOM Eternal's job semaphores!). */
  static int wait_single_fast(darwin_msync_t *ctx, uint32_t caller_tid, uint32_t slot,
                              uint64_t timeout_ns, uint32_t *out_index) {
-@@ -991,6 +1139,31 @@ static int wait_single_fast(darwin_msync_t *ctx, uint32_t caller_tid, uint32_t s
+@@ -991,6 +1142,31 @@ static int wait_single_fast(darwin_msync_t *ctx, uint32_t caller_tid, uint32_t s
          return DMSYNC_TIMEOUT;
      }
  
@@ -888,7 +1237,7 @@ index e28729a..23e0b13 100644
      s->direct_waiters++;
      uint32_t efaults = 0u;
      for (;;) {
-@@ -1067,7 +1240,7 @@ static int wait_any_register_nodes(darwin_msync_shm_t *shm, const wait_any_view_
+@@ -1067,7 +1243,7 @@ static int wait_any_register_nodes(darwin_msync_shm_t *shm, const wait_any_view_
              won = 1;
              break;
          }
@@ -897,7 +1246,7 @@ index e28729a..23e0b13 100644
          mlock_unlock(&s->lock, &g);
          nodes[reg_cnt++] = nd;
      }
-@@ -1120,6 +1293,13 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1120,6 +1296,13 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
      int has_deadline = 0;
      uint64_t deadline = compute_deadline_ns(timeout_ns, &has_deadline);
  
@@ -911,7 +1260,7 @@ index e28729a..23e0b13 100644
      /* Fast poll pass before touching the multi-waiter pool */
      for (uint32_t i = 0u; i < total; i++) {
          darwin_msync_slot_t *s = &shm->slots[all_slots[i]];
-@@ -1131,6 +1311,11 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1131,6 +1314,11 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
          }
          start_pgen[i] = s->pulse_gen;
          start_gen[i]  = s->gen;
@@ -923,7 +1272,7 @@ index e28729a..23e0b13 100644
          if (slot_is_signaled_locked(s, caller_tid, start_pgen[i])) {
              if (alert_slot && i == count) {
                  mlock_unlock(&s->lock, &g);
-@@ -1144,11 +1329,21 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1144,11 +1332,21 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
          mlock_unlock(&s->lock, &g);
      }
      if (has_deadline && timeout_ns == 0u) return DMSYNC_TIMEOUT;
@@ -946,7 +1295,7 @@ index e28729a..23e0b13 100644
  
      int final_rc = DMSYNC_TIMEOUT;
      uint32_t final_idx = 0u;
-@@ -1165,10 +1360,22 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1165,10 +1363,22 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
          uint32_t reg_cnt = 0u;
          int won = wait_any_register_nodes(shm, &view, w, nodes, &reg_cnt, &final_rc, &final_idx);
  
@@ -972,7 +1321,7 @@ index e28729a..23e0b13 100644
              break;
          }
  
-@@ -1178,9 +1385,7 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1178,9 +1388,7 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
              src = sleep_on_word(&shm->waiters[w].woke, 0u, deadline, has_deadline, &efaults);
          }
  
@@ -983,7 +1332,7 @@ index e28729a..23e0b13 100644
  
          /* Check if anything was freed or is now signaled before declaring timeout */
          if (wait_any_scan_slots(shm, &view, &final_rc, &final_idx)) break;
-@@ -1193,6 +1398,14 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1193,6 +1401,14 @@ static int wait_any_multi(darwin_msync_t *ctx, uint32_t caller_tid,
      }
  
      free_waiter_block(shm, w);
@@ -998,7 +1347,7 @@ index e28729a..23e0b13 100644
      if ((final_rc == DMSYNC_OK || final_rc == DMSYNC_ABANDONED) && out_index) {
          *out_index = final_idx;
      }
-@@ -1207,7 +1420,7 @@ static int wait_all_attach_one(darwin_msync_shm_t *shm, uint32_t sid, uint32_t g
+@@ -1207,7 +1423,7 @@ static int wait_all_attach_one(darwin_msync_shm_t *shm, uint32_t sid, uint32_t g
      mlock_lock(&s->lock, &g);
      if (s->type != DMSYNC_TYPE_NONE && s->gen == gen &&
          !slot_is_signaled_locked(s, tid, pgen)) {
@@ -1007,7 +1356,7 @@ index e28729a..23e0b13 100644
          attached = 1;
      }
      mlock_unlock(&s->lock, &g);
-@@ -1373,6 +1586,95 @@ static int wait_all_atomic(darwin_msync_t *ctx, uint32_t caller_tid,
+@@ -1373,6 +1589,96 @@ static int wait_all_atomic(darwin_msync_t *ctx, uint32_t caller_tid,
      }
  }
  
@@ -1017,6 +1366,7 @@ index e28729a..23e0b13 100644
 +#define DMSYNC_BUSY 100
 +
 +static int fast_enter(darwin_msync_slot_t *s, mlock_sig_guard_t *g, struct thread_data *data) {
++    if (!fast_pid) return 0;
 +    dmsync_sig_enter_data(g, data);
 +    for (uint32_t i = 0u; i < 20u; i++) {
 +        uint32_t expected = 0u;

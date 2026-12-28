@@ -151,7 +151,21 @@ static void registro(void) {
     GIRA("registro-apri-leggi", 50, 300, n = sizeof v; if (!RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows NT\\CurrentVersion", 0, KEY_READ, &k)) { RegQueryValueExA(k, "ProductName", NULL, NULL, (BYTE *)v, &n); RegCloseKey(k); });
 }
 
+/* ---- l'elenco dei caratteri: con la memoria dei caratteri deve restare identico ---- */
+static unsigned facce; static unsigned long long somma;
+static unsigned long long impasta(unsigned long long h, const void *p, size_t n) { const unsigned char *b = p; while (n--) h = (h ^ *b++) * 0x100000001b3ull; return h; }
+static int CALLBACK una(const LOGFONTW *f, const TEXTMETRICW *m, DWORD tipo, LPARAM livello) {
+    const ENUMLOGFONTEXW *e = (const ENUMLOGFONTEXW *)f; HDC dc = GetDC(NULL);
+    if (!livello) { LOGFONTW l = {0}; l.lfCharSet = DEFAULT_CHARSET; lstrcpynW(l.lfFaceName, f->lfFaceName, LF_FACESIZE); EnumFontFamiliesExW(dc, &l, (FONTENUMPROCW)una, 1, 0); }
+    else {
+        unsigned long long h = 0xcbf29ce484222325ull; h = impasta(h, e->elfFullName, wcslen(e->elfFullName) * 2); h = impasta(h, e->elfStyle, wcslen(e->elfStyle) * 2);
+        h = impasta(h, e->elfScript, wcslen(e->elfScript) * 2); h = impasta(h, &f->lfWeight, sizeof f->lfWeight); h = impasta(h, &m->tmHeight, sizeof m->tmHeight); h = impasta(h, &tipo, sizeof tipo); somma += h; facce++;
+    }
+    ReleaseDC(NULL, dc); return 1;
+}
+
 int main(int c, char **v) {
+    if (n > 1 && !strcmp(v[1], "caratteri")) { LOGFONTW l = {0}; l.lfCharSet = DEFAULT_CHARSET; HDC dc = GetDC(NULL); EnumFontFamiliesExW(dc, &l, (FONTENUMPROCW)una, 0, 0); printf("caratteri %u, impronta %016llx\n", facce, somma); return 0; }
     static const struct { const char *n; void (*f)(void); } g[] = {{"sinc", sinc}, {"processi", processi}, {"file", file}, {"memoria", memoria}, {"sistema", sistema}, {"messaggi", messaggi}, {"gdi", gdi}, {"registro", registro}};
     if (c > 1 && !strcmp(v[1], "nulla")) return 0;
     if (c > 2 && !strcmp(v[1], "tieni")) { puts("pronto"); fflush(stdout); Sleep(atoi(v[2]) * 1000); return 0; }

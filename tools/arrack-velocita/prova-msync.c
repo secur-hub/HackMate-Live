@@ -98,7 +98,11 @@ int main(int n, char **v) {
     fine = 1; darwin_msync_set_event(m, pa, NULL); pthread_join(q, NULL);
 
     pid_t figli[2];
-    for (int f = 0; f < 2; f++) if (!(figli[f] = fork())) { /* due processi con 5 fili, più i fili di questo */
+    for (int f = 0; f < 2; f++) if (!(figli[f] = fork())) {
+#ifdef V_CORSIA
+        fast_pid = mlock_self_pid();
+#endif
+        /* due processi con 5 fili, più i fili di questo */
         for (long j = 0; j < 5; j++) pthread_create(&t[j], NULL, consuma, (void *)(100 * (f + 1) + j));
         for (long j = 5; j < 8; j++) pthread_create(&t[j], NULL, chiave, (void *)(100 * (f + 1) + j));
         for (int j = 0; j < 8; j++) pthread_join(t[j], NULL);

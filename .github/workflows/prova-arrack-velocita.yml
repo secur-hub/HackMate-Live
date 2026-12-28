@@ -54,8 +54,8 @@ jobs:
       - name: Un motore per ogni modifica
         run: |
           bash tools/arrack-velocita/wine-varianti.sh arrack uscita \
-            insieme="-O2 $INSIEME" corsia="-O2 $INSIEME -DV_CORSIA" sleep="-O2 -DV_SLEEP" nome="-O2 -DV_NOME" \
-            nostro="-O3 h $INSIEME -DV_CORSIA -DV_SLEEP -DV_NOME"
+            nostro="-O3 h $INSIEME -DV_CORSIA -DV_SLEEP -DV_NOME -DV_FONT" \
+            insieme="-O2 $INSIEME" corsia="-O2 $INSIEME -DV_CORSIA" sleep="-O2 -DV_SLEEP" nome="-O2 -DV_NOME" caratteri="-O2 -DV_FONT"
       - uses: actions/upload-artifact@v4
         with: { name: motori, path: uscita, retention-days: 7 }
 
@@ -76,9 +76,11 @@ jobs:
         run: PRONTI=arrack bash tools/arrack-velocita/prepara.sh motori
       - name: Misure
         run: |
-          cd arrack; mkdir -p dati; m=(); for d in originale arrack insieme corsia sleep nome nostro; do [ -d banco/$d ] && m+=("$d=$PWD/banco/$d"); done
+          cd arrack; mkdir -p dati; m=(); for d in originale arrack insieme corsia sleep nome caratteri nostro; do [ -d banco/$d ] && m+=("$d=$PWD/banco/$d"); done
           python3 ../tools/arrack-velocita/banco.py misura "$PWD/dati" "${m[@]}" --exe "$PWD/misure.exe" --prefisso "$PWD/pronto-arrack" --giri 9 > computer-${{ matrix.computer }}.json
           python3 ../tools/arrack-velocita/banco.py tabella computer-${{ matrix.computer }}.json --tutte
+          echo "== elenco dei caratteri: deve essere lo stesso, letto da macOS (1) e dalla memoria (2, 3)"
+          for d in originale nostro; do export WINEPREFIX="$PWD/dati/pfx-$d" WINEDEBUG=-all WINEMSYNC=1; for i in 1 2 3; do echo "$d $i: $(banco/$d/bin/wine misure.exe caratteri)"; done; banco/$d/bin/wineserver -k; ls -l "$WINEPREFIX/drive_c/windows/macfonts.dat" 2>/dev/null | awk '{print "  memoria dei caratteri: " $5 " byte"}'; done
           bash ../tools/arrack-velocita/nuovo.sh 4 originale="$PWD/banco/originale" arrack="$PWD/banco/arrack" nostro="$PWD/banco/nostro"
       - uses: actions/upload-artifact@v4
         if: always()
