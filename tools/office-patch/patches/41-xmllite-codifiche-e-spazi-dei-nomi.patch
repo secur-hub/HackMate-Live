@@ -1,0 +1,939 @@
+Titolo:  41-xmllite-codifiche-e-spazi-dei-nomi
+Origine: https://github.com/Altars3668/wine-altars (06f43f8), altars-up/0019, 0063, 0142, 0191 e 0192, senza le prove
+Autore:  AltarsCN (Altars3668), il progetto dichiara di averla scritta con l'aiuto di un'intelligenza artificiale
+Licenza: LGPL-2.1 o successiva (come Wine, testo in licenze/LGPL-2.1-office-fedora.txt)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Lettura di XML in ogni codifica e a pezzi, scrittura degli spazi dei nomi come fa Windows.
+
+diff --git a/dlls/xmllite/Makefile.in b/dlls/xmllite/Makefile.in
+index b68910632e899fde85097d22938d1f192eab535b..959d91b7f380ec87ef6c2c74b2f1d6a62adda22c 100644
+--- a/dlls/xmllite/Makefile.in
++++ b/dlls/xmllite/Makefile.in
+@@ -1,5 +1,6 @@
+ MODULE    = xmllite.dll
+ IMPORTLIB = xmllite
++IMPORTS   = oleaut32
+ 
+ SOURCES = \
+ 	reader.c \
+diff --git a/dlls/xmllite/reader.c b/dlls/xmllite/reader.c
+index 27d4fd014c1d67e83bf812c0bd4736c42ec66bc8..e40306d71a9aec47010f4a147ae4c0203630c764 100644
+--- a/dlls/xmllite/reader.c
++++ b/dlls/xmllite/reader.c
+@@ -28,6 +28,7 @@
+ #include "initguid.h"
+ #include "objbase.h"
+ #include "xmllite.h"
++#include "mlang.h"
+ #include "xmllite_private.h"
+ 
+ #include "wine/debug.h"
+@@ -283,6 +284,7 @@ typedef struct
+     BOOL is_empty_element;
+     struct element empty_element; /* used for empty elements without end tag <a />,
+                                      and to keep <?xml reader position */
++    strval encoding;              /* the encoding the xml declaration names */
+     UINT resume[XmlReadResume_Last]; /* offsets used to resume reader */
+ } xmlreader;
+ 
+@@ -291,6 +293,8 @@ struct input_buffer
+     encoded_buffer utf16;
+     encoded_buffer encoded;
+     UINT code_page;
++    IMultiLanguage2 *mlang; /* converts code_page when the system does not */
++    DWORD mlang_mode;
+     xmlreaderinput *input;
+ };
+ 
+@@ -743,7 +747,11 @@ xml_encoding parse_encoding_name(const WCHAR *name, int len)
+         n = (min+max)/2;
+ 
+         if (len != -1)
++        {
+             c = wcsnicmp(xml_encoding_map[n].name, name, len);
++            /* a name that only begins like one is not it */
++            if (!c && xml_encoding_map[n].name[len]) c = 1;
++        }
+         else
+             c = wcsicmp(xml_encoding_map[n].name, name);
+         if (!c)
+@@ -770,6 +778,8 @@ static HRESULT alloc_input_buffer(xmlreaderinput *input)
+ 
+     buffer->input = input;
+     buffer->code_page = ~0; /* code page is unknown at this point */
++    buffer->mlang = NULL;
++    buffer->mlang_mode = 0;
+     hr = init_encoded_buffer(input, &buffer->utf16);
+     if (hr != S_OK) {
+         readerinput_free(input, buffer);
+@@ -789,6 +799,7 @@ static HRESULT alloc_input_buffer(xmlreaderinput *input)
+ 
+ static void free_input_buffer(input_buffer *buffer)
+ {
++    if (buffer->mlang) IMultiLanguage2_Release(buffer->mlang);
+     free_encoded_buffer(buffer->input, &buffer->encoded);
+     free_encoded_buffer(buffer->input, &buffer->utf16);
+     readerinput_free(buffer->input, buffer);
+@@ -895,7 +906,6 @@ static HRESULT readerinput_detectencoding(xmlreaderinput *readerinput, xml_encod
+     {
+         HRESULT hr = readerinput_growraw(readerinput);
+         if (FAILED(hr)) return hr;
+-        if (buffer->written < 3) return MX_E_INPUTEND;
+     }
+ 
+     ptrW = (WCHAR *)buffer->data;
+@@ -920,6 +930,9 @@ static HRESULT readerinput_detectencoding(xmlreaderinput *readerinput, xml_encod
+         buffer->cur += sizeof(utf16lebom);
+         *enc = XmlEncoding_UTF16;
+     }
++    /* and what a document without a mark or a declaration is in */
++    else
++        *enc = XmlEncoding_UTF8;
+ 
+     return S_OK;
+ }
+@@ -928,22 +941,55 @@ static int readerinput_get_utf8_convlen(xmlreaderinput *readerinput)
+ {
+     encoded_buffer *buffer = &readerinput->buffer->encoded;
+     int len = buffer->written;
++    unsigned char lead;
++    int need;
+ 
+     assert(len);
+ 
+     /* complete single byte char */
+     if (!(buffer->data[len-1] & 0x80)) return len;
+ 
+-    /* find start byte of multibyte char */
+-    while (--len && !(buffer->data[len] & 0xc0))
+-        ;
++    /* step back over continuation bytes (10xxxxxx) to the byte that begins the sequence */
++    while (len && (buffer->data[len-1] & 0xc0) == 0x80)
++        len--;
+ 
+-    return len;
++    if (!len) return 0;
++
++    /* that byte says how long the sequence is, and so whether all of it has been read */
++    lead = buffer->data[len-1];
++    need = (lead & 0xe0) == 0xc0 ? 2 :
++           (lead & 0xf0) == 0xe0 ? 3 :
++           (lead & 0xf8) == 0xf0 ? 4 : 1;
++
++    /* convert all of it if so, and stop before that character if not */
++    return len - 1 + need <= buffer->written ? buffer->written : len - 1;
+ }
+ 
+ /* Returns byte length of complete char sequence for buffer code page,
+    it's relative to current buffer position which is currently used for BOM handling
+    only. */
++/* the same for a code page of one or two bytes a character, or of EUC's three */
++static int readerinput_get_mbcs_convlen(xmlreaderinput *readerinput)
++{
++    encoded_buffer *buffer = &readerinput->buffer->encoded;
++    UINT cp = readerinput->buffer->code_page;
++    unsigned char *data = (unsigned char *)buffer->data;
++    unsigned int pos = buffer->cur, size;
++    BOOL euc = cp == 20932 || cp == 51932;
++    CPINFO info;
++
++    if (!euc && (!GetCPInfo(cp, &info) || info.MaxCharSize == 1)) return buffer->written;
++
++    while (pos < buffer->written)
++    {
++        if (euc) size = data[pos] == 0x8f ? 3 : data[pos] >= 0x80 ? 2 : 1;
++        else size = IsDBCSLeadByteEx(cp, data[pos]) ? 2 : 1;
++        if (pos + size > buffer->written) break;
++        pos += size;
++    }
++    return pos;
++}
++
+ static int readerinput_get_convlen(xmlreaderinput *readerinput)
+ {
+     encoded_buffer *buffer = &readerinput->buffer->encoded;
+@@ -951,8 +997,11 @@ static int readerinput_get_convlen(xmlreaderinput *readerinput)
+ 
+     if (readerinput->buffer->code_page == CP_UTF8)
+         len = readerinput_get_utf8_convlen(readerinput);
++    else if (readerinput->buffer->code_page != 1200)
++        len = readerinput_get_mbcs_convlen(readerinput);
+     else
+-        len = buffer->written;
++        /* whole characters; the half of one a read ended in waits for the rest */
++        len = buffer->cur + ((buffer->written - buffer->cur) & ~1);
+ 
+     TRACE("%d\n", len - buffer->cur);
+     return len - buffer->cur;
+@@ -969,7 +1018,9 @@ static void readerinput_shrinkraw(xmlreaderinput *readerinput, int len)
+         len = readerinput_get_convlen(readerinput);
+ 
+     assert(len >= 0);
+-    memmove(buffer->data, buffer->data + buffer->cur + (buffer->written - len), len);
++    /* len bytes from cur were converted; what stays is the incomplete character after them,
++       written - cur - len bytes from cur + len */
++    memmove(buffer->data, buffer->data + buffer->cur + len, buffer->written - buffer->cur - len);
+     /* everything below cur is lost too */
+     buffer->written -= len + buffer->cur;
+     /* after this point we don't need cur offset really,
+@@ -1005,44 +1056,114 @@ static void fixup_buffer_cr(encoded_buffer *buffer, int off)
+     *dest = 0;
+ }
+ 
+-/* note that raw buffer content is kept */
+-static void readerinput_switchencoding(xmlreaderinput *readerinput, xml_encoding enc)
++/* UTF-8 with each byte that is not part of a character made U+FFFF, which is not an XML
++ * character either, so that the reader fails there */
++static int utf8_to_wide(const unsigned char *src, int len, WCHAR *dest)
++{
++    unsigned int ch, i, size, ret = 0;
++    const unsigned char *end = src + len;
++
++    while (src < end)
++    {
++        if (*src < 0x80) { ch = *src; size = 1; }
++        else if ((*src & 0xe0) == 0xc0) { ch = *src & 0x1f; size = 2; }
++        else if ((*src & 0xf0) == 0xe0) { ch = *src & 0x0f; size = 3; }
++        else if ((*src & 0xf8) == 0xf0) { ch = *src & 0x07; size = 4; }
++        else { ch = 0xffff; size = 0; }
++
++        for (i = 1; i < size; i++)
++        {
++            if (src + i >= end || (src[i] & 0xc0) != 0x80) break;
++            ch = (ch << 6) | (src[i] & 0x3f);
++        }
++        if (!size || i < size || (size == 2 && ch < 0x80) || (size == 3 && ch < 0x800) ||
++            (size == 4 && (ch < 0x10000 || ch > 0x10ffff)) || (ch >= 0xd800 && ch <= 0xdfff))
++        {
++            ch = 0xffff;
++            size = 1;
++        }
++        src += size;
++
++        if (ch >= 0x10000)
++        {
++            if (dest)
++            {
++                dest[ret] = 0xd800 | ((ch - 0x10000) >> 10);
++                dest[ret + 1] = 0xdc00 | (ch & 0x3ff);
++            }
++            ret += 2;
++        }
++        else
++        {
++            if (dest) dest[ret] = ch;
++            ret++;
++        }
++    }
++    return ret;
++}
++
++/* converts len bytes of the input's code page, or asks for the size with no dest */
++static int readerinput_convert(xmlreaderinput *readerinput, const char *src, int len, WCHAR *dest, int dest_len)
++{
++    input_buffer *buffer = readerinput->buffer;
++    INT src_len = len, ret = dest ? dest_len : 0;
++    DWORD mode = buffer->mlang_mode;
++
++    if (buffer->code_page == CP_UTF8) return utf8_to_wide((const unsigned char *)src, len, dest);
++    if (!buffer->mlang) return MultiByteToWideChar(buffer->code_page, 0, src, len, dest, dest_len);
++
++    if (FAILED(IMultiLanguage2_ConvertStringToUnicode(buffer->mlang, &mode, buffer->code_page,
++                                                      (CHAR *)src, (UINT *)&src_len, dest, (UINT *)&ret)))
++        return 0;
++    if (dest) buffer->mlang_mode = mode;
++    return ret;
++}
++
++/* Converts all that the raw buffer holds, from where the data begins, in place of what was
++   converted before: until the declaration has been read the raw data is kept, since the
++   encoding it names may have to convert it again. */
++static void readerinput_convert_all(xmlreaderinput *readerinput)
+ {
+     encoded_buffer *src = &readerinput->buffer->encoded;
+     encoded_buffer *dest = &readerinput->buffer->utf16;
+     int len, dest_len;
+-    UINT cp = ~0u;
+-    HRESULT hr;
+     WCHAR *ptr;
+ 
+-    hr = get_code_page(enc, &cp);
+-    if (FAILED(hr)) return;
+-
+-    readerinput->buffer->code_page = cp;
+     len = readerinput_get_convlen(readerinput);
+-
+-    TRACE("switching to cp %d\n", cp);
++    dest->written = 0;
++    dest->prev_cr = FALSE;
+ 
+     /* just copy in this case */
+-    if (enc == XmlEncoding_UTF16)
++    if (readerinput->buffer->code_page == 1200)
+     {
+         readerinput_grow(readerinput, len);
+         memcpy(dest->data, src->data + src->cur, len);
+-        dest->written += len;
++        dest->written = len;
+     }
+     else
+     {
+-        dest_len = MultiByteToWideChar(cp, 0, src->data + src->cur, len, NULL, 0);
++        dest_len = readerinput_convert(readerinput, src->data + src->cur, len, NULL, 0);
+         readerinput_grow(readerinput, dest_len);
+         ptr = (WCHAR*)dest->data;
+-        MultiByteToWideChar(cp, 0, src->data + src->cur, len, ptr, dest_len);
++        readerinput_convert(readerinput, src->data + src->cur, len, ptr, dest_len);
+         ptr[dest_len] = 0;
+-        dest->written += dest_len*sizeof(WCHAR);
++        dest->written = dest_len*sizeof(WCHAR);
+     }
+ 
+     fixup_buffer_cr(dest, 0);
+ }
+ 
++static void readerinput_switchencoding(xmlreaderinput *readerinput, xml_encoding enc)
++{
++    UINT cp = ~0u;
++
++    if (FAILED(get_code_page(enc, &cp))) return;
++
++    TRACE("switching to cp %d\n", cp);
++    readerinput->buffer->code_page = cp;
++    readerinput_convert_all(readerinput);
++}
++
+ /* shrinks parsed data a buffer begins with */
+ static void reader_shrink(xmlreader *reader)
+ {
+@@ -1074,6 +1195,13 @@ static HRESULT reader_more(xmlreader *reader)
+     if (FAILED(hr = readerinput_growraw(readerinput)))
+         return hr;
+ 
++    /* what was read before is still there and was converted already; do it again whole */
++    if (reader->instate == XmlReadInState_Initial)
++    {
++        readerinput_convert_all(readerinput);
++        return hr;
++    }
++
+     len = readerinput_get_convlen(readerinput);
+     prev_len = dest->written / sizeof(WCHAR);
+ 
+@@ -1086,15 +1214,15 @@ static HRESULT reader_more(xmlreader *reader)
+     }
+     else
+     {
+-        dest_len = MultiByteToWideChar(cp, 0, src->data + src->cur, len, NULL, 0);
++        dest_len = readerinput_convert(readerinput, src->data + src->cur, len, NULL, 0);
+         readerinput_grow(readerinput, dest_len);
+         ptr = (WCHAR*)(dest->data + dest->written);
+-        MultiByteToWideChar(cp, 0, src->data + src->cur, len, ptr, dest_len);
++        readerinput_convert(readerinput, src->data + src->cur, len, ptr, dest_len);
+         ptr[dest_len] = 0;
+         dest->written += dest_len*sizeof(WCHAR);
+-        /* get rid of processed data */
+-        readerinput_shrinkraw(readerinput, len);
+     }
++    /* get rid of processed data; copied UTF-16 too, or the next chunk comes after it all over again */
++    readerinput_shrinkraw(readerinput, len);
+ 
+     fixup_buffer_cr(dest, prev_len);
+     return hr;
+@@ -1262,7 +1390,6 @@ static inline BOOL is_wchar_encname(WCHAR ch)
+ static HRESULT reader_parse_encname(xmlreader *reader, strval *val)
+ {
+     WCHAR *start = reader_get_ptr(reader), *ptr;
+-    xml_encoding enc;
+     int len;
+ 
+     if ((*start < 'A' || *start > 'Z') && (*start < 'a' || *start > 'z'))
+@@ -1274,20 +1401,165 @@ static HRESULT reader_parse_encname(xmlreader *reader, strval *val)
+     while (is_wchar_encname(*++ptr))
+         ;
+ 
++    /* a name that does not end where the quote is, is not one */
++    if (*ptr != '"' && *ptr != '\'')
++        return WC_E_ENCNAME;
++
+     len = ptr - start;
+-    enc = parse_encoding_name(start, len);
+     TRACE("encoding name %s\n", debugstr_wn(start, len));
+     val->str = start;
+     val->len = len;
+-
+-    if (enc == XmlEncoding_Unknown)
+-        return WC_E_ENCNAME;
++    /* whether the reader can read it is found out once the declaration is read */
++    reader->encoding = *val;
+ 
+     /* skip encoding name */
+     reader_skipn(reader, len);
+     return S_OK;
+ }
+ 
++/* 8-bit encodings a reader knows by itself, sorted as wcsicmp() sorts them */
++static const struct
++{
++    const WCHAR *name;
++    UINT cp;
++}
++reader_encodings[] =
++{
++    { L"ISO-8859-1", 28591 }, { L"ISO-8859-2", 28592 }, { L"ISO-8859-3", 28593 },
++    { L"ISO-8859-4", 28594 }, { L"ISO-8859-5", 28595 }, { L"ISO-8859-6", 28596 },
++    { L"ISO-8859-7", 28597 }, { L"ISO-8859-8", 28598 }, { L"ISO-8859-9", 28599 },
++    { L"US-ASCII",   20127 }, { L"UTF-8", CP_UTF8 },
++    { L"windows-1250", 1250 }, { L"windows-1251", 1251 }, { L"windows-1252", 1252 },
++    { L"windows-1253", 1253 }, { L"windows-1254", 1254 }, { L"windows-1255", 1255 },
++    { L"windows-1256", 1256 }, { L"windows-1257", 1257 }, { L"windows-1258", 1258 },
++};
++
++/* and those of wider characters, which a document of bytes cannot switch to */
++static const WCHAR *wide_encodings[] =
++{
++    L"UCS-2", L"UCS-4", L"UTF-16", L"UTF-16BE", L"UTF-16LE", L"UTF-32", L"unicode",
++};
++
++/* the code page of a declared encoding: 1200 for those of wide characters, the reader's own
++ * 8-bit ones, and whatever the MultiLanguage object knows */
++static HRESULT reader_get_encoding_code_page(xmlreader *reader, const WCHAR *name, UINT *cp,
++                                             IMultiLanguage2 **mlang)
++{
++    IMultiLanguage2 *ml;
++    MIMECSETINFO info;
++    unsigned int i;
++    HRESULT hr;
++    BSTR str;
++
++    *mlang = NULL;
++    for (i = 0; i < ARRAY_SIZE(reader_encodings); i++)
++    {
++        if (wcsicmp(reader_encodings[i].name, name)) continue;
++        *cp = reader_encodings[i].cp;
++        return S_OK;
++    }
++    for (i = 0; i < ARRAY_SIZE(wide_encodings); i++)
++    {
++        if (wcsicmp(wide_encodings[i], name)) continue;
++        *cp = 1200;
++        return S_OK;
++    }
++
++    if (!reader->mlang) return MX_E_ENCODINGSIGNATURE;
++    if (FAILED(IUnknown_QueryInterface(reader->mlang, &IID_IMultiLanguage2, (void **)&ml)))
++        return MX_E_ENCODING;
++
++    str = SysAllocString(name);
++    hr = IMultiLanguage2_GetCharsetInfo(ml, str, &info);
++    SysFreeString(str);
++    if (FAILED(hr))
++    {
++        IMultiLanguage2_Release(ml);
++        return MX_E_ENCODING;
++    }
++
++    TRACE("%s is code page %u\n", debugstr_w(name), info.uiInternetEncoding);
++    switch ((*cp = info.uiInternetEncoding))
++    {
++    case 1200: case 1201: case 12000: case 12001:
++        *cp = 1200;
++        IMultiLanguage2_Release(ml);
++        return S_OK;
++    case CP_UTF7:
++        IMultiLanguage2_Release(ml);
++        return MX_E_ENCODINGSWITCH;
++    }
++    if (IsValidCodePage(*cp) || *cp == CP_UTF8)
++        IMultiLanguage2_Release(ml);
++    else if (IMultiLanguage2_IsConvertible(ml, *cp, 1200) == S_OK)
++        *mlang = ml;
++    else
++    {
++        IMultiLanguage2_Release(ml);
++        return MX_E_ENCODING;
++    }
++    return S_OK;
++}
++
++/* A document of bytes is read, from the end of its declaration on, in the encoding the
++ * declaration names; one of wide characters cannot name an encoding of bytes. */
++static HRESULT reader_switch_declared_encoding(xmlreader *reader)
++{
++    xmlreaderinput *input = reader->input;
++    encoded_buffer *src = &input->buffer->encoded, *dest = &input->buffer->utf16;
++    IMultiLanguage2 *mlang;
++    WCHAR name[64];
++    const char *ptr;
++    int len, dest_len;
++    HRESULT hr;
++    UINT cp;
++
++    if (!reader->encoding.len) return S_OK;
++    if (reader->encoding.len >= ARRAY_SIZE(name))
++        return reader->mlang ? MX_E_ENCODING : MX_E_ENCODINGSIGNATURE;
++    memcpy(name, (WCHAR *)dest->data + reader->encoding.start, reader->encoding.len * sizeof(WCHAR));
++    name[reader->encoding.len] = 0;
++
++    if (FAILED(hr = reader_get_encoding_code_page(reader, name, &cp, &mlang))) return hr;
++    if (cp == input->buffer->code_page) goto done;
++    if (cp == 1200 || input->buffer->code_page == 1200)
++    {
++        hr = MX_E_ENCODINGSWITCH;
++        goto done;
++    }
++
++    /* the declaration is ASCII in anything read as bytes: convert again from its end */
++    for (ptr = src->data + src->cur; ptr + 1 < src->data + src->written; ptr++)
++        if (ptr[0] == '?' && ptr[1] == '>') break;
++    if (ptr + 1 >= src->data + src->written)
++    {
++        hr = MX_E_ENCODING;
++        goto done;
++    }
++
++    TRACE("switching to code page %u\n", cp);
++    input->buffer->code_page = cp;
++    if (input->buffer->mlang) IMultiLanguage2_Release(input->buffer->mlang);
++    input->buffer->mlang = mlang;
++    input->buffer->mlang_mode = 0;
++    mlang = NULL;
++
++    dest->written = reader_get_cur(reader) * sizeof(WCHAR);
++    dest->prev_cr = FALSE;
++    src->cur = ptr + 2 - src->data;
++    len = readerinput_get_convlen(input);
++    dest_len = readerinput_convert(input, src->data + src->cur, len, NULL, 0);
++    readerinput_grow(input, dest_len);
++    readerinput_convert(input, src->data + src->cur, len, (WCHAR *)(dest->data + dest->written), dest_len);
++    ((WCHAR *)(dest->data + dest->written))[dest_len] = 0;
++    dest->written += dest_len * sizeof(WCHAR);
++    fixup_buffer_cr(dest, reader_get_cur(reader));
++
++done:
++    if (mlang) IMultiLanguage2_Release(mlang);
++    return hr;
++}
++
+ /* [80] EncodingDecl ::= S 'encoding' Eq ('"' EncName '"' | "'" EncName "'" ) */
+ static HRESULT reader_parse_encdecl(xmlreader *reader, BOOL *spaces)
+ {
+@@ -1429,39 +1701,36 @@ static HRESULT reader_parse_comment(xmlreader *reader)
+         reader_set_strvalue(reader, StringValue_Value, NULL);
+     }
+ 
+-    /* will exit when there's no more data, it won't attempt to
+-       read more from stream */
++    /* will exit when there's no more data now; the end of the markup may be in what comes next */
+     while (*ptr)
+     {
+-        if (ptr[0] == '-')
++        if (ptr[0] == '-' && !reader_cmp(reader, L"--"))
+         {
+-            if (ptr[1] == '-')
++            if (!reader_cmp(reader, L"-->"))
+             {
+-                if (ptr[2] == '>')
+-                {
+-                    strval value;
++                strval value;
+ 
+-                    reader_init_strvalue(start, reader_get_cur(reader)-start, &value);
+-                    TRACE("%s\n", debug_strval(reader, &value));
++                reader_init_strvalue(start, reader_get_cur(reader)-start, &value);
++                TRACE("%s\n", debug_strval(reader, &value));
+ 
+-                    /* skip rest of markup '->' */
+-                    reader_skipn(reader, 3);
++                /* skip rest of markup '->' */
++                reader_skipn(reader, 3);
+ 
+-                    reader_set_strvalue(reader, StringValue_Value, &value);
+-                    reader->resume[XmlReadResume_Body] = 0;
+-                    reader->resumestate = XmlReadResumeState_Initial;
+-                    return S_OK;
+-                }
+-                else
+-                    return WC_E_COMMENT;
++                reader_set_strvalue(reader, StringValue_Value, &value);
++                reader->resume[XmlReadResume_Body] = 0;
++                reader->resumestate = XmlReadResumeState_Initial;
++                return S_OK;
+             }
++            else
++                return WC_E_COMMENT;
+         }
+ 
+         reader_skipn(reader, 1);
+-        ptr++;
++        ptr = reader_get_ptr(reader);
+     }
+ 
+-    return S_OK;
++    /* the document ends in the comment */
++    return is_reader_pending(reader) ? S_OK : WC_E_COMMENT;
+ }
+ 
+ /* [13] PubidChar ::= #x20 | #xD | #xA | [a-zA-Z0-9] | [-'()+,./:=?;!*#@$_%] */
+@@ -1585,7 +1854,6 @@ static HRESULT reader_parse_name(xmlreader *reader, strval *name)
+ /* [17] PITarget ::= Name - (('X' | 'x') ('M' | 'm') ('L' | 'l')) */
+ static HRESULT reader_parse_pitarget(xmlreader *reader, strval *target)
+ {
+-    static const strval xmlval = { (WCHAR *)L"xml", 3 };
+     strval name;
+     WCHAR *ptr;
+     HRESULT hr;
+@@ -1594,9 +1862,10 @@ static HRESULT reader_parse_pitarget(xmlreader *reader, strval *target)
+     hr = reader_parse_name(reader, &name);
+     if (FAILED(hr)) return is_reader_pending(reader) ? E_PENDING : WC_E_PI;
+ 
+-    /* now that we got name check for illegal content */
+-    if (strval_eq(reader, &name, &xmlval))
+-        return WC_E_LEADINGXML;
++    /* now that we got name check for illegal content: in any case, it is a declaration somewhere
++       other than at the start */
++    if (name.len == 3 && !wcsnicmp(reader_get_strptr(reader, &name), L"xml", 3))
++        return WC_E_TEXTXMLDECL;
+ 
+     /* PITarget can't be a qualified name */
+     ptr = reader_get_strptr(reader, &name);
+@@ -1642,7 +1911,7 @@ static HRESULT reader_parse_pi(xmlreader *reader)
+     {
+         if (ptr[0] == '?')
+         {
+-            if (ptr[1] == '>')
++            if (!reader_cmp(reader, L"?>"))
+             {
+                 UINT cur = reader_get_cur(reader);
+                 strval value;
+@@ -1672,7 +1941,8 @@ static HRESULT reader_parse_pi(xmlreader *reader)
+         ptr = reader_get_ptr(reader);
+     }
+ 
+-    return S_OK;
++    /* the document ends in the instruction */
++    return is_reader_pending(reader) ? S_OK : WC_E_PI;
+ }
+ 
+ /* This one is used to parse significant whitespace nodes, like in Misc production */
+@@ -1936,6 +2206,8 @@ static HRESULT reader_parse_local(xmlreader *reader, strval *local, BOOL check_f
+     else
+          reader->resume[XmlReadResume_Local] = 0;
+ 
++    if (!*ptr) return NC_E_QNAMECHARACTER;
++
+     reader_init_strvalue(start, reader_get_cur(reader)-start, local);
+ 
+     return S_OK;
+@@ -1961,6 +2233,7 @@ static HRESULT reader_parse_qname(xmlreader *reader, strval *prefix, strval *loc
+         ptr = reader_get_ptr(reader);
+         start = reader_get_cur(reader);
+         reader->resume[XmlReadResume_Name] = start;
++        if (!*ptr) return is_reader_pending(reader) ? E_PENDING : MX_E_INPUTEND;
+         if (!is_ncnamechar(*ptr)) return NC_E_QNAMECHARACTER;
+     }
+ 
+@@ -1983,6 +2256,8 @@ static HRESULT reader_parse_qname(xmlreader *reader, strval *prefix, strval *loc
+         }
+ 
+         if (is_reader_pending(reader)) return E_PENDING;
++        /* a name ends in something, not in the end of the document */
++        if (!*ptr) return NC_E_QNAMECHARACTER;
+ 
+         /* got a qualified name */
+         if (*ptr == ':')
+@@ -2392,7 +2667,7 @@ static HRESULT reader_parse_cdata(xmlreader *reader)
+ 
+     while (*ptr)
+     {
+-        if (*ptr == ']' && *(ptr+1) == ']' && *(ptr+2) == '>')
++        if (*ptr == ']' && !reader_cmp(reader, L"]]>"))
+         {
+             strval value;
+ 
+@@ -2414,7 +2689,8 @@ static HRESULT reader_parse_cdata(xmlreader *reader)
+         }
+     }
+ 
+-    return S_OK;
++    /* the document ends in the section */
++    return is_reader_pending(reader) ? S_OK : WC_E_CDSECT;
+ }
+ 
+ /* [14] CharData ::= [^<&]* - ([^<&]* ']]>' [^<&]*) */
+@@ -2446,7 +2722,7 @@ static HRESULT reader_parse_chardata(xmlreader *reader)
+     while (*ptr)
+     {
+         /* CDATA closing sequence ']]>' is not allowed */
+-        if (ptr[0] == ']' && ptr[1] == ']' && ptr[2] == '>')
++        if (ptr[0] == ']' && !reader_cmp(reader, L"]]>"))
+             return WC_E_CDSECTEND;
+ 
+         /* Found next markup part */
+@@ -2462,6 +2738,8 @@ static HRESULT reader_parse_chardata(xmlreader *reader)
+             return S_OK;
+         }
+ 
++        if (!is_char(*ptr)) return WC_E_XMLCHARACTER;
++
+         /* this covers a case when text has leading whitespace chars */
+         if (!is_wchar_space(*ptr)) reader->nodetype = XmlNodeType_Text;
+ 
+@@ -2473,6 +2751,18 @@ static HRESULT reader_parse_chardata(xmlreader *reader)
+         ptr = reader_get_ptr(reader);
+     }
+ 
++    /* the document ends in the text, so this is all of it; the next read finds the end */
++    if (!is_reader_pending(reader))
++    {
++        strval value;
++
++        reader->empty_element.position = position;
++        reader_init_strvalue(start, reader_get_cur(reader)-start, &value);
++        reader_set_strvalue(reader, StringValue_Value, &value);
++        reader->resume[XmlReadResume_Body] = 0;
++        reader->resumestate = XmlReadResumeState_Initial;
++    }
++
+     return S_OK;
+ }
+ 
+@@ -2499,6 +2789,10 @@ static HRESULT reader_parse_content(xmlreader *reader)
+ 
+     reader_shrink(reader);
+ 
++    /* the document ended with elements still open */
++    if (!*reader_get_ptr(reader))
++        return is_reader_pending(reader) ? E_PENDING : MX_E_INPUTEND;
++
+     /* handle end tag here, it indicates end of content as well */
+     if (!reader_cmp(reader, L"</"))
+         return reader_parse_endtag(reader);
+@@ -2560,6 +2854,8 @@ static HRESULT reader_parse_nextnode(xmlreader *reader)
+                 xml_encoding enc;
+ 
+                 hr = readerinput_growraw(reader->input);
++                /* nothing at all, so no root element */
++                if (hr == MX_E_INPUTEND) return WC_E_ROOTELEMENT;
+                 if (FAILED(hr)) return hr;
+ 
+                 reader->position.line_number = 1;
+@@ -2575,8 +2871,10 @@ static HRESULT reader_parse_nextnode(xmlreader *reader)
+                 readerinput_switchencoding(reader->input, enc);
+ 
+                 /* parse xml declaration */
++                reader->encoding.len = 0;
+                 hr = reader_parse_xmldecl(reader);
+                 if (FAILED(hr)) return hr;
++                if (hr == S_OK && FAILED(hr = reader_switch_declared_encoding(reader))) return hr;
+ 
+                 readerinput_shrinkraw(reader->input, -1);
+                 reader->instate = XmlReadInState_Misc_DTD;
+@@ -2614,7 +2912,11 @@ static HRESULT reader_parse_nextnode(xmlreader *reader)
+                 return hr;
+             break;
+         case XmlReadInState_Element:
+-            return reader_parse_element(reader);
++            hr = reader_parse_element(reader);
++            if (hr != S_FALSE) return hr;
++            if (is_reader_pending(reader)) return E_PENDING;
++            /* no root element, or something else where it should be */
++            return *reader_get_ptr(reader) ? WC_E_SYNTAX : WC_E_ROOTELEMENT;
+         case XmlReadInState_Content:
+             return reader_parse_content(reader);
+         case XmlReadInState_MiscEnd:
+@@ -2624,7 +2926,11 @@ static HRESULT reader_parse_nextnode(xmlreader *reader)
+             if (*reader_get_ptr(reader))
+             {
+                 WARN("found garbage in the end of XML\n");
+-                return WC_E_SYNTAX;
++                if (reader_cmp(reader, L"<")) return WC_E_SYNTAX;
++                /* markup, but the document had its element: an end tag without a start, or another one */
++                if (!reader_cmp(reader, L"</")) return NC_E_QNAMECHARACTER;
++                if (!reader_get_ptr(reader)[1]) return is_reader_pending(reader) ? E_PENDING : MX_E_INPUTEND;
++                return WC_E_ROOTELEMENT;
+             }
+ 
+             reader->instate = XmlReadInState_Eof;
+@@ -2837,8 +3143,6 @@ static HRESULT WINAPI xmlreader_SetProperty(IXmlReader* iface, UINT property, LO
+             This->mlang = (IUnknown*)value;
+             if (This->mlang)
+                 IUnknown_AddRef(This->mlang);
+-            if (This->mlang)
+-                FIXME("Ignoring MultiLanguage %p\n", This->mlang);
+             break;
+         case XmlReaderProperty_XmlResolver:
+             if (This->resolver)
+diff --git a/dlls/xmllite/writer.c b/dlls/xmllite/writer.c
+index 4c4ce7eb87d864c38ce369f7946c02891e7dad43..5567ff8cb8ccc40f46b9fe5aba894ac6025de7ec 100644
+--- a/dlls/xmllite/writer.c
++++ b/dlls/xmllite/writer.c
+@@ -80,6 +80,7 @@ struct element
+     struct list entry;
+     WCHAR *qname;
+     unsigned int len; /* qname length in chars */
++    WCHAR *uri; /* namespace passed for the element's own name, if any */
+     struct list ns;
+ };
+ 
+@@ -201,6 +202,7 @@ static struct element *alloc_element(xmlwriter *writer, const WCHAR *prefix, con
+         lstrcatW(ret->qname, L":");
+     }
+     lstrcatW(ret->qname, local);
++    ret->uri = NULL;
+     list_init(&ret->ns);
+ 
+     return ret;
+@@ -219,6 +221,7 @@ static void writer_free_element(xmlwriter *writer, struct element *element)
+     }
+ 
+     writer_free(writer, element->qname);
++    writer_free(writer, element->uri);
+     writer_free(writer, element);
+ }
+ 
+@@ -311,20 +314,19 @@ static struct ns *writer_push_ns(xmlwriter *writer, const WCHAR *prefix, int pre
+     return ns;
+ }
+ 
+-static struct ns *writer_find_ns_current(const xmlwriter *writer, const WCHAR *prefix, const WCHAR *uri)
++/* The default namespace in scope, if it is the given one. */
++static struct ns *writer_find_default_ns(const xmlwriter *writer, const WCHAR *uri)
+ {
+     struct element *element;
+     struct ns *ns;
+ 
+-    if (is_empty_string(prefix) || is_empty_string(uri))
+-        return NULL;
+-
+-    element = LIST_ENTRY(list_head(&writer->elements), struct element, entry);
+-
+-    LIST_FOR_EACH_ENTRY(ns, &element->ns, struct ns, entry)
++    LIST_FOR_EACH_ENTRY(element, &writer->elements, struct element, entry)
+     {
+-        if (!wcscmp(uri, ns->uri) && !wcscmp(prefix, ns->prefix))
+-            return ns;
++        LIST_FOR_EACH_ENTRY(ns, &element->ns, struct ns, entry)
++        {
++            if (ns->prefix_len) continue;
++            return wcscmp(uri, ns->uri ? ns->uri : L"") ? NULL : ns;
++        }
+     }
+ 
+     return NULL;
+@@ -1024,6 +1026,58 @@ static HRESULT write_output_attribute(xmlwriter *writer, const WCHAR *prefix, in
+     return *hr;
+ }
+ 
++/* The namespace an unprefixed element's name is in: the one it was started with, or else the
++ * default namespace declared around it. */
++static const WCHAR *writer_element_default_ns(const xmlwriter *writer, const struct element *element)
++{
++    struct element *outer;
++    struct ns *ns;
++
++    if (element->uri) return element->uri;
++    LIST_FOR_EACH_ENTRY(outer, &writer->elements, struct element, entry)
++    {
++        LIST_FOR_EACH_ENTRY(ns, &outer->ns, struct ns, entry)
++            if (!ns->prefix_len) return ns->uri ? ns->uri : L"";
++    }
++    return L"";
++}
++
++/* A namespace declaration written as an attribute, xmlns:prefix="uri" or xmlns="uri".  It is
++ * written where it stands and only once: a declaration the element needs for its own name or for
++ * one of its attributes is not repeated when the start tag is closed.  Declaring a prefix again on
++ * the same element fails, as does giving an unprefixed element a default namespace other than the
++ * one its name is in. */
++static HRESULT writer_declare_ns(xmlwriter *writer, const WCHAR *prefix, int prefix_len, const WCHAR *uri)
++{
++    struct element *element = LIST_ENTRY(list_head(&writer->elements), struct element, entry);
++    struct ns *ns, *found = NULL;
++    HRESULT hr = S_OK;
++
++    if (!uri) uri = L"";
++
++    LIST_FOR_EACH_ENTRY(ns, &element->ns, struct ns, entry)
++    {
++        if (ns->prefix_len != prefix_len || (prefix_len && wcscmp(ns->prefix, prefix))) continue;
++        found = ns;
++        break;
++    }
++
++    if (found)
++    {
++        if (found->emitted || wcscmp(found->uri ? found->uri : L"", uri)) return WR_E_NSPREFIXDECLARED;
++    }
++    else
++    {
++        if (!prefix_len && !wcschr(element->qname, ':') && wcscmp(writer_element_default_ns(writer, element), uri))
++            return WR_E_NSPREFIXDECLARED;
++        if (!(found = writer_push_ns(writer, prefix, prefix_len, uri))) return E_OUTOFMEMORY;
++    }
++    found->emitted = TRUE;
++
++    if (!prefix_len) return write_output_attribute(writer, NULL, 0, L"xmlns", 5, uri, &hr);
++    return write_output_attribute(writer, L"xmlns", 5, prefix, prefix_len, uri, &hr);
++}
++
+ static BOOL is_valid_xml_space_value(const WCHAR *value)
+ {
+     return value && (!wcscmp(value, L"preserve") || !wcscmp(value, L"default"));
+@@ -1071,6 +1125,10 @@ static HRESULT WINAPI xmlwriter_WriteAttributeString(IXmlWriter *iface, LPCWSTR
+ 
+     is_xmlns_local = !wcscmp(local, L"xmlns");
+ 
++    /* Default namespace declaration. */
++    if (is_xmlns_local && prefix_len == 0 && (is_empty_string(uri) || !wcscmp(uri, xmlnsuriW)))
++        return writer_declare_ns(writer, NULL, 0, value);
++
+     /* Trivial case, no prefix. */
+     if (prefix_len == 0 && is_empty_string(uri))
+         return write_output_attribute(writer, prefix, prefix_len, local, local_len, value, &hr);
+@@ -1091,15 +1149,13 @@ static HRESULT WINAPI xmlwriter_WriteAttributeString(IXmlWriter *iface, LPCWSTR
+ 
+     if (is_xmlns_prefix || (prefix_len == 0 && uri && !wcscmp(uri, xmlnsuriW)))
+     {
+-        if (prefix_len && !is_empty_string(uri))
++        /* "xmlns" only goes with its own namespace URI, and an empty prefix does not stand for it. */
++        if (prefix_len && !is_empty_string(uri) && wcscmp(uri, xmlnsuriW))
++            return WR_E_XMLNSPREFIXDECLARATION;
++        if (prefix && !*prefix)
+             return WR_E_XMLNSPREFIXDECLARATION;
+ 
+-        /* Look for exact match defined in current element, and write it out. */
+-        if (!(ns = writer_find_ns_current(writer, prefix, value)))
+-            ns = writer_push_ns(writer, local, local_len, value);
+-        ns->emitted = TRUE;
+-
+-        return write_output_attribute(writer, L"xmlns", 5, local, local_len, value, &hr);
++        return writer_declare_ns(writer, local, local_len, value);
+     }
+ 
+     /* Ignore prefix if URI wasn't specified. */
+@@ -2128,11 +2184,21 @@ static HRESULT WINAPI xmlwriter_WriteStartElement(IXmlWriter *iface, LPCWSTR pre
+             return WR_E_XMLNSURIDECLARATION;
+     }
+ 
+-    ns = writer_find_ns(writer, prefix, uri);
++    /* An empty prefix puts the element in the default namespace, which is declared again unless
++     * it is already the one in scope. */
++    if (prefix && !*prefix && !is_empty_string(uri))
++        ns = writer_find_default_ns(writer, uri);
++    else
++        ns = writer_find_ns(writer, prefix, uri);
+ 
+     element = alloc_element(writer, prefix, local_name);
+     if (!element)
+         return E_OUTOFMEMORY;
++    if (uri && !(element->uri = writer_strdupW(writer, uri)))
++    {
++        writer_free_element(writer, element);
++        return E_OUTOFMEMORY;
++    }
+ 
+     write_encoding_bom(writer, &hr);
+     write_node_indent(writer, &hr);

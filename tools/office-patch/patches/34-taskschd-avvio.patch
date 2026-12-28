@@ -401,7 +401,7 @@ index 4bc860c2d9617aa6e2a1c3dea4b03b1b2d92a084..221152905bf785833100d25992e83fa8
  
  static HRESULT WINAPI regtask_GetInstances(IRegisteredTask *iface, LONG flags, IRunningTaskCollection **tasks)
 diff --git a/include/taskschd.idl b/include/taskschd.idl
-index 9403249a9882576d0f49ab4c433c24d57d306556..3d1d1ff1a4d671ac83034a65ed8a6b3ef1229f64 100644
+index 173c020ae04a59e5081db2cf97a089b825d25e51..3f8ae0b5a5681ca718aff2a3f0dd17cb3b4deb95 100644
 --- a/include/taskschd.idl
 +++ b/include/taskschd.idl
 @@ -54,6 +54,15 @@ typedef enum _TASK_LOGON_TYPE

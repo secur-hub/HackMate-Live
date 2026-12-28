@@ -441,11 +441,35 @@ static int t_segreto() {
     SERVE(m == 8 && !memcmp(b, "segreto", 8) && !chiaro && e && no == (LONG)0x80090029); a[n - 5] ^= 1; BENE(ch(d)); BENE(ch(e)); LONG g = sp(NULL, 0, a, n, NULL, NULL, &b, &m); printf("     rovinato: %08lx\n", (long)g); return !FAILED(g);
 }
 
+/* 39, 40, 43 */
+static int t_annulla() { auto f = FN(HRESULT (WINAPI *)(DWORD, ULONG), "ole32", "CoCancelCall"); SERVE(f); return f(GetCurrentThreadId(), 0) != (HRESULT)0x80010117; }
+static int CALLBACK avl_confronta(void *, void *a, void *b) { int x = *(int *)a, y = *(int *)b; return x < y ? 0 : x > y ? 1 : 2; }
+static void *CALLBACK avl_prendi(void *, LONG n) { return malloc(n); }
+static void CALLBACK avl_lascia(void *, void *p) { free(p); }
+static int t_tabelle() {
+    struct U { USHORT l, m; const WCHAR *p; }; auto e = FN(BOOLEAN (WINAPI *)(U *, U *, BOOLEAN, void *), "ntdll", "RtlIsNameInExpression"); SERVE(e);
+    auto u = [](const WCHAR *s) { U r = {(USHORT)(wcslen(s) * 2), (USHORT)(wcslen(s) * 2 + 2), s}; return r; }; auto si = [&](const WCHAR *x, const WCHAR *n) { U a = u(x), b = u(n); return !!e(&a, &b, TRUE, NULL); };
+    SERVE(si(L"*.DOCX", L"lettera.docx") && si(L"L?TT*A.*", L"lettera.docx") && si(L"*", L"a") && !si(L"*.DOC", L"lettera.docx") && !si(L"L?A", L"lettera"));
+    auto in = FN(void (WINAPI *)(void *, void *, void *, void *, void *), "ntdll", "RtlInitializeGenericTableAvl"); auto me = FN(void *(WINAPI *)(void *, void *, ULONG, BOOLEAN *), "ntdll", "RtlInsertElementGenericTableAvl"); auto ce = FN(void *(WINAPI *)(void *, void *), "ntdll", "RtlLookupElementGenericTableAvl");
+    auto to = FN(BOOLEAN (WINAPI *)(void *, void *), "ntdll", "RtlDeleteElementGenericTableAvl"); auto en = FN(void *(WINAPI *)(void *, void **), "ntdll", "RtlEnumerateGenericTableWithoutSplayingAvl"); auto qu = FN(ULONG (WINAPI *)(void *), "ntdll", "RtlNumberGenericTableElementsAvl");
+    static ULONG_PTR t[64]; in(t, (void *)avl_confronta, (void *)avl_prendi, (void *)avl_lascia, NULL); BOOLEAN nuovo; for (int i = 0; i < 1000; i++) { int k = i * 7919 % 1000; me(t, &k, sizeof(k), &nuovo); SERVE(nuovo); }
+    for (int k = 0; k < 1000; k += 3) SERVE(to(t, &k)); void *r = NULL; int prec = -1, n = 0; while (int *p = (int *)en(t, &r)) { SERVE(*p > prec && *p % 3); prec = *p; n++; } int k = 500, m = 501; printf("     tabella: %d in ordine su %lu\n", n, (unsigned long)qu(t)); return !(n == 666 && qu(t) == 666 && ce(t, &k) && !ce(t, &m));
+}
+static int t_lunghi() { WCHAR b[300]; DWORD n = GetLongPathNameW(L"\\\\?\\C:\\windows\\system32", b, 300); printf("     %lu %ls\n", (unsigned long)n, n ? b : L"-"); return !(n == 23 && !wcsncmp(b, L"\\\\?\\C:\\", 7)); }
+/* 42 */
+static int t_schema() {     // uno schema con i caratteri scritti come \uXXXX, come quello di App-V
+    static const GUID cd = {0x88d96a05,0xf192,0x11d4,{0xa6,0x5f,0x00,0x40,0x96,0x32,0x51,0xe5}}, cs = {0x88d96a07,0xf192,0x11d4,{0xa6,0x5f,0x00,0x40,0x96,0x32,0x51,0xe5}}; IDispatch *d, *s; BENE(CoInitialize(NULL));
+    BENE(CoCreateInstance(cd, NULL, CLSCTX_INPROC_SERVER, IID_IDispatch, (void **)&d)); BENE(CoCreateInstance(cs, NULL, CLSCTX_INPROC_SERVER, IID_IDispatch, (void **)&s));
+    auto chiama = [](IDispatch *o, const WCHAR *n, VARIANT *a, UINT k, VARIANT *r) { DISPID i; LPOLESTR w = (LPOLESTR)n; HRESULT h = o->GetIDsOfNames(IID_NULL, &w, 1, 0, &i); DISPPARAMS p = {a, NULL, k, 0}; return FAILED(h) ? h : o->Invoke(i, IID_NULL, 0, DISPATCH_METHOD, &p, r, NULL, NULL); };
+    VARIANT x = testo(L"<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' targetNamespace='urn:prova' xmlns='urn:prova'><xs:element name='n'><xs:simpleType><xs:restriction base='xs:string'><xs:pattern value='[^\\u0000-\\u0020\\uFFF9-\\uFFFF]+'/></xs:restriction></xs:simpleType></xs:element></xs:schema>"), r;
+    VariantInit(&r); BENE(chiama(d, L"loadXML", &x, 1, &r)); SERVE(V_BOOL(&r)); VARIANT a[2]; V_VT(&a[0]) = VT_DISPATCH; V_DISPATCH(&a[0]) = d; a[1] = testo(L"urn:prova"); HRESULT h = chiama(s, L"add", a, 2, NULL); printf("     schema aggiunto: %08lx\n", (long)h); return FAILED(h);
+}
+
 static const struct { const char *n; int (*f)(); } prove[] = {
     {"29-sicurezza", t_sicurezza}, {"30-kerberos", t_kerberos},
     {"02-popup", t_popup}, {"03-filtro-com", t_filtro}, {"04-nome-corto", t_nomecorto}, {"05-licenze-oneste", t_licenze}, {"06-lingua", t_lingua}, {"07-certificati", t_certificati},
     {"08-browser", t_browser}, {"09-rete", t_rete}, {"10-disco", t_disco}, {"13-pacchetti", t_pacchetti}, {"14-accessibilita", t_accessibilita}, {"16-video", t_video}, {"18-msi", t_msi},
-    {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"23-firma", t_firma}, {"25-configurazione", t_configurazione}, {"26-analisi", t_analisi}, {"27-svuota", t_svuota}, {"32-avvisi-licenza", t_avvisi}, {"33-attivita", t_attivita}, {"34-avvio-attivita", t_avvio}, {"35-fuoco", t_fuoco}, {"36-chiavi", t_chiavi}, {"36-segreto", t_segreto}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},
+    {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"23-firma", t_firma}, {"25-configurazione", t_configurazione}, {"26-analisi", t_analisi}, {"27-svuota", t_svuota}, {"32-avvisi-licenza", t_avvisi}, {"33-attivita", t_attivita}, {"34-avvio-attivita", t_avvio}, {"35-fuoco", t_fuoco}, {"36-chiavi", t_chiavi}, {"36-segreto", t_segreto}, {"39-annulla", t_annulla}, {"40-tabelle", t_tabelle}, {"42-schema", t_schema}, {"43-percorsi", t_lunghi}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},
     {"12-present1", t_present1}, {"15-livelli", t_livelli}, {"15-lista", t_lista}, {"15-ombra", t_ombra}, {"21-sfumatura", t_sfumatura}, {"28-interi-gl41", t_interi} };
 
 int main(int argc, char **argv) {

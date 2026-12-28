@@ -1,5 +1,5 @@
 Titolo:  33-taskschd-attivita-intere
-Origine: https://github.com/Altars3668/wine-altars (06f43f8), altars-up/0193 e 0195
+Origine: https://github.com/Altars3668/wine-altars (06f43f8), altars-up/0189, 0193 e 0195
 Autore:  AltarsCN (Altars3668), il progetto dichiara di averla scritta con l'aiuto di un'intelligenza artificiale
 Licenza: LGPL-2.1 o successiva (come Wine, testo in licenze/LGPL-2.1-office-fedora.txt)
 Tipo:    codice vero
@@ -6315,10 +6315,30 @@ index 025522f322ca229260b07e70c784cf884e69f272..1a27ef7a80d51a45eb27d78e972b3f4e
  
      OleUninitialize();
 diff --git a/include/taskschd.idl b/include/taskschd.idl
-index eaa71da4d4573ca81cefed773ae90e59812c9699..9403249a9882576d0f49ab4c433c24d57d306556 100644
+index eaa71da4d4573ca81cefed773ae90e59812c9699..173c020ae04a59e5081db2cf97a089b825d25e51 100644
 --- a/include/taskschd.idl
 +++ b/include/taskschd.idl
-@@ -421,7 +421,7 @@ interface ITaskNamedValuePair : IDispatch
+@@ -350,6 +350,19 @@ interface ITaskSettings : IDispatch
+     [propput] HRESULT NetworkSettings([in] INetworkSettings *settings);
+ }
+ 
++[
++    object,
++    oleautomation,
++    uuid(2c05c3f0-6eed-4c05-a15f-ed7d7a98a369)
++]
++interface ITaskSettings2 : IDispatch
++{
++    [propget] HRESULT DisallowStartOnRemoteAppSession([out, retval] VARIANT_BOOL *disallow);
++    [propput] HRESULT DisallowStartOnRemoteAppSession([in] VARIANT_BOOL disallow);
++    [propget] HRESULT UseUnifiedSchedulingEngine([out, retval] VARIANT_BOOL *use);
++    [propput] HRESULT UseUnifiedSchedulingEngine([in] VARIANT_BOOL use);
++}
++
+ [
+     object,
+     oleautomation,
+@@ -421,7 +434,7 @@ interface ITaskNamedValuePair : IDispatch
  interface ITaskNamedValueCollection : IDispatch
  {
      [propget] HRESULT Count([out, retval] LONG *count);
@@ -6327,3 +6347,14 @@ index eaa71da4d4573ca81cefed773ae90e59812c9699..9403249a9882576d0f49ab4c433c24d5
      [propget] HRESULT _NewEnum([out, retval] IUnknown **penum);
      HRESULT Create([in] BSTR name, [in] BSTR value, [out, retval] ITaskNamedValuePair **pair);
      HRESULT Remove([in] LONG index);
+@@ -557,8 +570,8 @@ interface IWeeklyTrigger : ITrigger
+ ]
+ interface IMonthlyTrigger : ITrigger
+ {
+-    [propget] HRESULT DaysOfMonth([out, retval] short *pDays);
+-    [propput] HRESULT DaysOfMonth([in] short days);
++    [propget] HRESULT DaysOfMonth([out, retval] LONG *pDays);
++    [propput] HRESULT DaysOfMonth([in] LONG days);
+     [propget] HRESULT MonthsOfYear([out, retval] short *pMonths);
+     [propput] HRESULT MonthsOfYear([in] short months);
+     [propget] HRESULT RunOnLastDayOfMonth([out, retval] VARIANT_BOOL *pLastDay);
