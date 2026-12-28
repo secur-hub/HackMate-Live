@@ -59,10 +59,15 @@ for f in ntdll win32u; do install_name_tool -add_rpath @loader_path/../../ "$u/$
 install_name_tool -add_rpath @loader_path/../lib "$m/bin/wineserver"
 install_name_tool -change "$(otool -L "$m/bin/wineserver" | awk '/libinotify/{print $1}')" @rpath/libinotify.0.dylib "$m/bin/wineserver"
 for f in "$u"/*.so "$m/bin/wineserver"; do strip -x "$f"; codesign -s - -f "$f" 2>/dev/null; done
-strings - "$u/ntdll.so" > "$W/s.txt"; grep -q WINEDLLPATH_FIRST "$W/s.txt"; strings - "$u/win32u.so" > "$W/s.txt"; grep -q __wine_foreign "$W/s.txt"; grep -q macfonts.dat "$W/s.txt"
+# Da qui in poi gli errori si contano e si dicono alla fine: il motore si carica lo stesso, per poterlo guardare.
+male=0; sbaglio() { echo "::error::$*"; male=1; }
+python3 - "$u" <<'P' || sbaglio "nel motore manca una delle correzioni"
+import sys; n=open(sys.argv[1]+"/ntdll.so","rb").read(); w=open(sys.argv[1]+"/win32u.so","rb").read()
+sys.exit(not (b"WINEDLLPATH_FIRST" in n and b"__wine_foreign" in w and "macfonts.dat".encode("utf-16le") in w))
+P
 
 echo "== confronto con l'originale: funzioni offerte"
-male=0; nomi() { "$W/mingw/bin/llvm-readobj" --coff-exports "$1" | awk '/^ *Name:/{print $2}' | sort -u; }
+nomi() { "$W/mingw/bin/llvm-readobj" --coff-exports "$1" | awk '/^ *Name:/{print $2}' | sort -u; }
 for f in ntdll win32u dnsapi; do
     x=$(comm -23 <(nm -gU "$O/lib/wine/x86_64-unix/$f.so" | awk '{print $NF}' | sort -u) <(nm -gU "$u/$f.so" | awk '{print $NF}' | sort -u) | tr '\n' ' ')
     echo "$f.so mancano: ${x:-nessuna}"; [ -z "$x" ] || male=1
@@ -70,25 +75,25 @@ done
 for l in $LIB $OFFICE; do for c in $(arch $l); do
     case " $OFFICE " in *" $l "*) d="$m/lib/wine-wined3d/$c-windows";; *) d="$m/lib/wine/$c-windows";; esac
     mkdir -p "$d"; n="$d/$(nome $l)"; v="$O/lib/wine/$c-windows/$(nome $l)"; cp "$(dove $l $c)" "$n"; nomi "$n" > "$W/n.txt"
-    if [ -f "$v" ]; then nomi "$v" > "$W/v.txt"; else : > "$W/v.txt"; case $l in mfsensorgroup|kerberos) ;; *) echo "nell'originale non c'è $l $c"; male=1;; esac; fi
+    if [ -f "$v" ]; then nomi "$v" > "$W/v.txt"; else : > "$W/v.txt"; case $l in mfsensorgroup|kerberos) ;; *) sbaglio "nell'originale non c'è $l $c";; esac; fi
     x=$(comm -23 "$W/v.txt" "$W/n.txt" | tr '\n' ' '); [ -z "$x" ] || male=1
-    printf '%-7s %-22s %5s funzioni, mancano: %s, nuove: %s\n' $c $l "$(wc -l < "$W/n.txt" | tr -d ' ')" "${x:-nessuna}" "$(comm -13 "$W/v.txt" "$W/n.txt" | wc -l | tr -d ' ')"
+    printf '%-7s %-22s %5s funzioni, mancano: %s, nuove: %s\n' $c $l "$(wc -l < "$W/n.txt" | tr -d ' ')" "$(echo "${x:-nessuna}" | cut -c1-300)" "$(comm -13 "$W/v.txt" "$W/n.txt" | wc -l | tr -d ' ')"
 done; done
-[ $male = 0 ]
+[ $male = 0 ] || sbaglio "qualche libreria offre meno funzioni dell'originale"
 
 echo "== DXMT 0.81 con la correzione, per i giochi"
 mkdir -p "$W/dxmt"; tar xf "$arrack"/downloads/dxmt-*.tar.gz -C "$W/dxmt" --strip-components=1
 for d in x86_64-windows i386-windows x86_64-unix; do cp "$W/dxmt/$d"/* "$m/lib/wine/$d/"; done
 cp -R "$dxmt/lib" "$m/"
 # Ogni libreria Windows deve portare la firma che Wine mette alle proprie: niente file di altri, qualunque nome abbiano.
-find "$m" -type f \( -name '*.dll' -o -name '*.exe' \) | while read -r l; do
-    [ "$(dd if="$l" bs=1 skip=64 count=16 2>/dev/null)" = 'Wine builtin DLL' ] || { echo "::error::$l non viene da Wine o DXMT"; exit 1; }
-done
-if find "$m" | grep -iE 'steam|msvcp|vcruntime'; then exit 1; fi
+while read -r l; do
+    [ "$(dd if="$l" bs=1 skip=64 count=16 2>/dev/null)" = 'Wine builtin DLL' ] || sbaglio "$l non ha la firma di Wine"
+done < <(find "$m" -type f \( -name '*.dll' -o -name '*.exe' \))
+if find "$m" | grep -iE 'steam|msvcp|vcruntime'; then echo "::error::file che non devono esserci"; exit 1; fi
 
 mkdir -p "$uscita/licenze"; cp "$altri"/office-patch/licenze/* "$uscita/licenze/"
 cp "$arrack/LICENSE" "$uscita/licenze/GPL-3.0-arrack.txt"; cp "$arrack/LICENSES/LGPL-2.1.txt" "$uscita/licenze/LGPL-2.1.txt"; cp "$W/wine-11.23/LICENSE" "$uscita/licenze/LGPL-2.1-wine.txt"
 curl -fsSL --retry 3 -o "$uscita/licenze/LICENZA-dxmt.txt" https://raw.githubusercontent.com/3Shain/dxmt/v0.81/LICENSE
 cp "$qui"/{monta.sh,office.sh,LEGGIMI.txt} "$altri/office-patch/office.reg" "$uscita/"
 python3 "$qui/elenco.py" "$uscita/patches" > "$uscita/PATCH.txt"; wc -l "$uscita/PATCH.txt"
-(cd "$uscita" && find motore -type f | sort | xargs shasum -a 256 > SHA256.txt); du -sh "$uscita"
+(cd "$uscita" && find motore -type f | sort | xargs shasum -a 256 > SHA256.txt); du -sh "$uscita"; [ $male = 0 ]
