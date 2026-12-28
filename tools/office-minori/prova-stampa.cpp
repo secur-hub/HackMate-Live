@@ -63,17 +63,17 @@ static bool buono(const string &s, int pagine, const char *colori) {
     char c[40]; sprintf(c, "/Count %d", pagine); return s.compare(0, 5, "%PDF-") == 0 && s.size() > 6 && s.compare(s.size() - 6, 6, "%%EOF\n") == 0 && s.find(c) != string::npos && s.find(colori) != string::npos;
 }
 
+static string stretto(const wstring &w) { string s; for (wchar_t c : w) s += c < 128 && c >= 32 ? (char)c : c == '\n' ? '|' : '?'; return s; }
 // Chiude la finestra dell'errore e ricorda che cosa diceva.
-static wstring detto; static volatile LONG finito;
+static wstring detto; static volatile LONG finito, attesa;       // attesa: la finestra è prevista
 static DWORD WINAPI guardiano(void *) {
-    while (!finito) { HWND w = FindWindowW(L"#32770", nostra); if (w) { wchar_t b[1000] = L""; HWND t = GetDlgItem(w, 0xffff); if (t) GetWindowTextW(t, b, 1000); detto = b[0] ? b : L"(muta)"; PostMessageW(w, WM_COMMAND, IDOK, 0); PostMessageW(w, WM_CLOSE, 0, 0); Sleep(300); } Sleep(50); }
+    while (!finito) { HWND w = FindWindowW(L"#32770", nostra); if (w) { wchar_t b[1000] = L""; HWND t = GetDlgItem(w, 0xffff); if (t) GetWindowTextW(t, b, 1000); detto = b[0] ? b : L"(muta)"; if (!attesa) esito("finestra-inattesa", false, "%s", stretto(detto).c_str()); PostMessageW(w, WM_COMMAND, IDOK, 0); PostMessageW(w, WM_CLOSE, 0, 0); Sleep(300); } Sleep(50); }
     return 0;
 }
-static string stretto(const wstring &w) { string s; for (wchar_t c : w) s += c < 128 && c >= 32 ? (char)c : c == '\n' ? '|' : '?'; return s; }
 
 static int CALLBACK conta(const LOGFONTW *, const TEXTMETRICW *, DWORD, LPARAM p) { ++*(int *)p; return 1; }
 static int senza(const wchar_t *n) {
-    double t0 = ms(); auto e2 = elenco(2), e4 = elenco(4), e5 = elenco(5); esito("elenco", e2.size() == 1 && e4.size() == 1 && e5.size() == 1 && e2[0] == nostra && e4[0] == nostra && e5[0] == nostra, "%d %d %d: %ls, %.0f ms", (int)e2.size(), (int)e4.size(), (int)e5.size(), e2.empty() ? L"-" : e2[0].c_str(), ms() - t0);
+    HANDLE g = CreateThread(NULL, 0, guardiano, NULL, 0, NULL); double t0 = ms(); auto e2 = elenco(2), e4 = elenco(4), e5 = elenco(5); esito("elenco", e2.size() == 1 && e4.size() == 1 && e5.size() == 1 && e2[0] == nostra && e4[0] == nostra && e5[0] == nostra, "%d %d %d: %ls, %.0f ms", (int)e2.size(), (int)e4.size(), (int)e5.size(), e2.empty() ? L"-" : e2[0].c_str(), ms() - t0);
     esito("predefinita", predefinita() == nostra, "%ls", predefinita().c_str());
     wchar_t riga[300]; GetProfileStringW(L"windows", L"device", L"", riga, 300); esito("riga-device", !wcsncmp(riga, L"PDF (Wine),", 11), "%ls", riga);
 
@@ -99,12 +99,12 @@ static int senza(const wchar_t *n) {
     scelto = wstring(L"C:\\stampe\\sdraiata ") + n + L".pdf"; r = stampa(let, L"sdraiata", scelto.c_str(), 1); s = contenuto(scelto); esito("sdraiata", r > 0 && s.find("/MediaBox[0 0 792.0000 612.0000]") != string::npos, "%d", r); per_dopo("colori", scelto);
 
     // Quando non si può, si dice.
-    HANDLE g = CreateThread(NULL, 0, guardiano, NULL, 0, NULL); DWORD err = 0; detto.clear();
+    DWORD err = 0; detto.clear(); attesa = 1;
     r = stampa(a4, L"persa", L"C:\\non-c-e\\x.pdf", 1, false, &err); esito("cartella-che-non-c-e", r <= 0 && err == ERROR_PATH_NOT_FOUND && detto.find(L"C:\\non-c-e\\x.pdf") != wstring::npos, "%d, errore %lu: %s", r, err, stretto(detto).c_str()); detto.clear();
     r = stampa(a4, L"ps", L"C:\\stampe\\ps.pdf", 1, true, &err); esito("con-postscript-dentro", r <= 0 && err == ERROR_NOT_SUPPORTED && !esiste(L"C:\\stampe\\ps.pdf") && detto.find(L"PostScript") != wstring::npos, "%d, errore %lu: %s", r, err, stretto(detto).c_str());
-    finito = 1; WaitForSingleObject(g, 3000);
+    attesa = 0;
     HANDLE p = NULL; OpenPrinterW(nostra, &p, NULL); DOC_INFO_1W di = {(WCHAR *)L"grezza", NULL, (WCHAR *)L"RAW"}; SetLastError(0); DWORD j = StartDocPrinterW(p, 1, (BYTE *)&di); err = GetLastError(); esito("dati-grezzi-rifiutati", p && !j && err == ERROR_INVALID_DATATYPE, "%lu, errore %lu", j, err); if (p) ClosePrinter(p);
-    h = CreateDCW(NULL, nostra, NULL, NULL); DOCINFOW x = {sizeof x, L"annullata"}; StartDocW(h, &x); pagina(h, 1); r = AbortDoc(h); DeleteDC(h); esito("annullata", r > 0 && !esiste(wstring(doc) + L"\\annullata.pdf"), "%d", r);
+    h = CreateDCW(NULL, nostra, NULL, NULL); DOCINFOW x = {sizeof x, L"annullata"}; StartDocW(h, &x); pagina(h, 1); r = AbortDoc(h); DeleteDC(h); esito("annullata", r > 0 && !esiste(wstring(doc) + L"\\annullata.pdf"), "%d", r); finito = 1; WaitForSingleObject(g, 3000);
     return 0;
 }
 static int con(wchar_t *vera) {

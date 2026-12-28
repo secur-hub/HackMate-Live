@@ -56,10 +56,10 @@ index 0b3c5de212e300110e406845a02a57c9a7bc728d..a6324ed3821078bb5e459effc0c1cd61
  	printproc.c \
 diff --git a/dlls/wineps.drv/pdf.c b/dlls/wineps.drv/pdf.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..d36ea659efac31b03905f1dd4467cabeb8b2beb2
+index 0000000000000000000000000000000000000000..329d04742d33a5da24baac7640e61eacc414385d
 --- /dev/null
 +++ b/dlls/wineps.drv/pdf.c
-@@ -0,0 +1,636 @@
+@@ -0,0 +1,647 @@
 +/*
 + * Print processor for the printer that saves PDF files
 + *
@@ -272,6 +272,17 @@ index 0000000000000000000000000000000000000000..d36ea659efac31b03905f1dd4467cabe
 +    return 1;
 +}
 +
++/* the zlib that comes with Wine has no allocator of its own */
++static void *zalloc( void *opaque, unsigned int items, unsigned int size )
++{
++    return calloc( items, size );
++}
++
++static void zfree( void *opaque, void *ptr )
++{
++    free( ptr );
++}
++
 +static BOOL write_compressed( struct pdf_job *job, z_stream *stream, int flush )
 +{
 +    BYTE out[16384];
@@ -294,7 +305,7 @@ index 0000000000000000000000000000000000000000..d36ea659efac31b03905f1dd4467cabe
 +    BITMAPINFO info = { .bmiHeader = { .biSize = sizeof(BITMAPINFOHEADER), .biPlanes = 1, .biBitCount = 24 } };
 +    int stride = (width * 3 + 3) & ~3, band = min( height, max( 1, MAX_BAND / stride ) ), y, row, x, state;
 +    HBITMAP bitmap = NULL;
-+    z_stream stream = {0};
++    z_stream stream = { .zalloc = zalloc, .zfree = zfree };
 +    BYTE *bits = NULL, *line = NULL, *src;
 +    HDC hdc = NULL;
 +    BOOL ret = FALSE;
