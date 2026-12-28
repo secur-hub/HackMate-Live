@@ -37,11 +37,13 @@ jobs:
           mkdir uscita-prove; M=arrack/deps-office/mingw/bin
           for a in x86_64:64 i686:32; do
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o uscita-prove/prove${a#*:}.exe tools/office-patch/prove.cpp \
-              -ld3d11 -ldxgi -ld2d1 -ldxguid -luuid -lole32 -lcrypt32 -luser32
+              -ld3d11 -ldxgi -ld2d1 -ldxguid -luuid -lole32 -lcrypt32 -luser32 -ladvapi32
           done
       - name: Pacchetto
         run: |
+          mkdir uscita/solo-senza-scheda-grafica; clang -arch x86_64 -mmacosx-version-min=15.0 -O1 -dynamiclib -framework OpenGL -o uscita/solo-senza-scheda-grafica/opengl-processore.dylib tools/office-patch/opengl-processore.c
           cd tools/office-patch; cp -R patches licenze monta-office.sh compila.sh office.reg LEGGIMI.txt ../../uscita/
+          cp opengl-processore.c ../../uscita/solo-senza-scheda-grafica/
           cd ../../uscita; find . -type f | sort; if find . -type f | grep -iE 'msvcp|vcruntime|msxml|steam'; then exit 1; fi
       - uses: actions/upload-artifact@v4
         with: { name: wine-office, path: uscita, retention-days: 60 }
@@ -80,6 +82,7 @@ jobs:
       - name: Che grafica ha questo Mac
         run: clang -w -O1 -framework OpenGL -framework CoreGraphics -o opengl tools/office-patch/opengl.c && mkdir -p registri && ./opengl | tee registri/opengl.txt
       - name: Prove
+        env: { GRAFICA: "${{ github.workspace }}/pezzi/solo-senza-scheda-grafica/opengl-processore.dylib" }
         run: for n in prima dopo dopo-dxmt; do bash tools/office-patch/prova.sh "motore-$n" $n registri; done
       - name: Prima e dopo
         if: always()
@@ -90,9 +93,9 @@ jobs:
         if: always()
         run: |
           export WINEPREFIX="$PWD/registri/pfx-dopo" WINEDEBUG=+wgl,warn+all
-          motore-dopo/bin/wine uscita-prove/prove64.exe 00-livello-direct3d > registri/diagnosi.txt 2>&1 < /dev/null || true
+          DYLD_INSERT_LIBRARIES="$PWD/pezzi/solo-senza-scheda-grafica/opengl-processore.dylib" motore-dopo/bin/wine uscita-prove/prove64.exe 00-livello-direct3d > registri/diagnosi.txt 2>&1 < /dev/null || true
           motore-dopo/bin/wineserver -k || true
-          grep -E 'wgl|d3d' registri/diagnosi.txt | grep -vE 'Extension|glExt' | cut -c1-220 | head -150 > registri/diagnosi-breve.log; rm registri/diagnosi.txt; head -80 registri/diagnosi-breve.log
+          grep -E 'wgl|d3d' registri/diagnosi.txt | grep -vE 'Extension|glExt|not found' | cut -c1-220 | head -150 > registri/diagnosi-breve.log; rm registri/diagnosi.txt; head -80 registri/diagnosi-breve.log
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: registri-prove-office, path: "registri/*.txt\nregistri/*.log", retention-days: 14, if-no-files-found: ignore }
@@ -112,7 +115,7 @@ jobs:
           sudo curl -fsSL --retry 3 -o /etc/apt/sources.list.d/winehq-noble.sources https://dl.winehq.org/wine-builds/ubuntu/dists/noble/winehq-noble.sources
           sudo apt-get update -q; v=11.23~noble-1
           sudo apt-get install -qy winehq-devel=$v wine-devel=$v wine-devel-amd64=$v wine-devel-i386:i386=$v \
-            libgl1-mesa-dri libgl1-mesa-dri:i386 libglx-mesa0:i386 libegl-mesa0:i386 xvfb mesa-utils osslsigncode > apt.log 2>&1 || { tail -40 apt.log; exit 1; }
+            libgl1-mesa-dri libgl1-mesa-dri:i386 libgl1:i386 libegl1:i386 libglx-mesa0:i386 libegl-mesa0:i386 xvfb mesa-utils osslsigncode > apt.log 2>&1 || { tail -40 apt.log; exit 1; }
           /opt/wine-devel/bin/wine --version; xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 glxinfo -B | grep -E 'renderer|version'
       - uses: actions/download-artifact@v4
         with: { name: programmi-prove-office, path: uscita-prove }

@@ -7,6 +7,7 @@ il servizio licenze (sppc) risponde sempre «non trovato» e non accetta chiavi 
   wined3d/lib/wine/...    dxgi e wined3d corrette, da usare solo con il Direct3D di Wine
   monta-office.sh         le mette al loro posto in un motore spento
   office.reg              impostazioni consigliate (wine regedit /S office.reg)
+  solo-senza-scheda-grafica/   per i Mac senza scheda grafica (GitHub): spiegato nel file .c; su un Mac vero non serve
   patches/, licenze/      le correzioni, con origine, autore e licenza di ognuna
 
 Wine è sotto LGPL-2.1 o successiva. Sorgente: https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz più le

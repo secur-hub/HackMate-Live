@@ -1,0 +1,57 @@
+Titolo:  29-services-sicurezza-per-prima
+Origine: https://github.com/Altars3668/wine-altars (06f43f8), altars-up/0247
+Autore:  AltarsCN (Altars3668), il progetto dichiara di averla scritta con l'aiuto di un'intelligenza artificiale
+Licenza: LGPL-2.1 o successiva (come Wine, testo in licenze/LGPL-2.1-office-fedora.txt)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Il servizio di sicurezza (SamSs, lsass.exe) parte prima di tutti gli altri, come su Windows. Prima, un servizio che lo chiedeva mentre
+  gli altri stavano partendo aspettava 3 secondi e restava per sempre senza Negotiate, Kerberos e NTLM: succede al servizio di
+  installazione di Office, e poi nessun programma di Office si apre.
+
+diff --git a/programs/services/services.c b/programs/services/services.c
+index 127332c57f129545497b0b528089810cfeed8419..e2af26e2738702f0e6cc0001186c587c6e6a1a3c 100644
+--- a/programs/services/services.c
++++ b/programs/services/services.c
+@@ -412,7 +412,7 @@ static void scmdatabase_autostart_services(struct scmdatabase *db)
+     unsigned int i = 0;
+     unsigned int size = 32;
+     unsigned int delayed_cnt = 0;
+-    struct service_entry *service;
++    struct service_entry *service, *lsa;
+     HDEVINFO set;
+ 
+     services_list = malloc(size * sizeof(services_list[0]));
+@@ -424,8 +424,17 @@ static void scmdatabase_autostart_services(struct scmdatabase *db)
+ 
+     scmdatabase_lock(db);
+ 
++    /* The local security authority runs before any service does: on Windows, wininit starts lsass.exe before the
++     * service control manager starts services, and a service may call on it, through SSPI, as it starts, when
++     * starting it on demand would wait for the services being started. */
++    if ((lsa = scmdatabase_find_service(db, L"SamSs")) && lsa->config.dwStartType != SERVICE_DISABLED)
++        grab_service(lsa);
++    else
++        lsa = NULL;
++
+     LIST_FOR_EACH_ENTRY(service, &db->services, struct service_entry, entry)
+     {
++        if (service == lsa) continue;
+         if (service->config.dwStartType == SERVICE_BOOT_START ||
+             service->config.dwStartType == SERVICE_SYSTEM_START ||
+             service->config.dwStartType == SERVICE_AUTO_START ||
+@@ -449,6 +458,14 @@ static void scmdatabase_autostart_services(struct scmdatabase *db)
+     qsort(services_list, size, sizeof(services_list[0]), compare_service);
+     scmdatabase_lock_startup(db, INFINITE);
+ 
++    if (lsa)
++    {
++        DWORD err = service_start(lsa, 0, NULL);
++        if (err != ERROR_SUCCESS && err != ERROR_SERVICE_ALREADY_RUNNING)
++            WINE_FIXME("%s failed to start: %ld\n", wine_dbgstr_w(lsa->name), err);
++        release_service(lsa);
++    }
++
+     for (i = 0; i < size; i++)
+     {
+         DWORD err;

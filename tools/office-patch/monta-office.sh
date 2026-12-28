@@ -13,7 +13,7 @@ metti() { cp "$1" "$2.nuovo"; mv -f "$2.nuovo" "$2"; }
 n=0
 for c in x86_64 i386; do
     [ $c = x86_64 ] && s=system32 || s=syswow64
-    f=("$qui/lib/wine/$c-windows"/*.dll)
+    f=("$qui/lib/wine/$c-windows"/*.{dll,exe})
     [ $dxmt = 1 ] || f+=("$orig/lib/wine/$c-windows"/{d3d11,d3d10core}.dll "$qui/wined3d/lib/wine/$c-windows"/{dxgi,wined3d}.dll)
     for d in "${f[@]}"; do
         metti "$d" "$motore/lib/wine/$c-windows/$(basename "$d")"; n=$((n+1))

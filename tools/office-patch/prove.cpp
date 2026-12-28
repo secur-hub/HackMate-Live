@@ -25,6 +25,11 @@
 static const GUID vuoto = {0};
 static const GUID iid_sconosciuto = {0x00000000,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
+/* 29 */
+static int t_sicurezza() {      // va per prima: più avanti altre prove possono far partire il servizio da sole
+    SC_HANDLE m = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT), s = m ? OpenServiceW(m, L"SamSs", SERVICE_QUERY_STATUS) : NULL; SERVICE_STATUS st; SERVE(s && QueryServiceStatus(s, &st));
+    printf("     SamSs, stato %lu\n", st.dwCurrentState); SERVE(st.dwCurrentState == SERVICE_RUNNING); return 0;
+}
 /* 02 */
 static int t_popup() {
     auto f = FN(BOOL (WINAPI *)(const POINT *, const SIZE *, UINT, RECT *, RECT *), "user32", "CalculatePopupWindowPosition");
@@ -329,7 +334,7 @@ static int t_sfumatura() {
 }
 /* 28 */
 static int converti(const char *hlsl, DXGI_FORMAT f, const float *v, const DWORD *e) {
-    static const char *vs = "float4 main(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }";
+    static const char *vs = "float4 main(uint i : SV_VertexID) : SV_Position { return float4(i == 2 ? 3 : -1, i == 1 ? 3 : -1, 0, 1); }";
     auto comp = FN(decltype(&D3DCompile), "d3dcompiler_47", "D3DCompile"); ID3DBlob *a, *b, *m = NULL; ID3D11VertexShader *V; ID3D11PixelShader *P; ID3D11Buffer *B; ID3D11Texture2D *t, *s; ID3D11RenderTargetView *r;
     BENE(comp(vs, strlen(vs), NULL, NULL, NULL, "main", "vs_4_0", 0, 0, &a, &m)); HRESULT h = comp(hlsl, strlen(hlsl), NULL, NULL, NULL, "main", "ps_4_0", 0, 0, &b, &m); if (FAILED(h) && m) printf("     %s\n", (char *)m->GetBufferPointer()); BENE(h);
     BENE(dev->CreateVertexShader(a->GetBufferPointer(), a->GetBufferSize(), NULL, &V)); BENE(dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), NULL, &P));
@@ -362,6 +367,7 @@ static int t_present1() {
 }
 
 static const struct { const char *n; int (*f)(); } prove[] = {
+    {"29-sicurezza", t_sicurezza},
     {"02-popup", t_popup}, {"03-filtro-com", t_filtro}, {"04-nome-corto", t_nomecorto}, {"05-licenze-oneste", t_licenze}, {"06-lingua", t_lingua}, {"07-certificati", t_certificati},
     {"08-browser", t_browser}, {"09-rete", t_rete}, {"10-disco", t_disco}, {"13-pacchetti", t_pacchetti}, {"14-accessibilita", t_accessibilita}, {"16-video", t_video}, {"18-msi", t_msi},
     {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"23-firma", t_firma}, {"25-configurazione", t_configurazione}, {"26-analisi", t_analisi}, {"27-svuota", t_svuota}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},

@@ -24,7 +24,9 @@ CROSSCFLAGS='-O2' ../wine-11.23/configure --enable-archs=i386,x86_64 --host=x86_
     --without-gstreamer --without-gnutls --without-sdl --without-freetype \
     CC='/usr/bin/clang -arch x86_64 -mmacosx-version-min=15.0' CXX='/usr/bin/clang++ -arch x86_64 -mmacosx-version-min=15.0' \
     > configure.log 2>&1 || { tail -40 configure.log; exit 1; }
-b=(); for l in $LIB; do for c in x86_64 i386; do b+=("dlls/$l/$c-windows/$l.dll"); done; done
+LIB="$LIB services.exe"
+dove() { case $1 in *.exe) echo "programs/${1%.exe}/$2-windows/$1";; *) echo "dlls/$1/$2-windows/$1.dll";; esac; }
+b=(); for l in $LIB; do for c in x86_64 i386; do b+=("$(dove $l $c)"); done; done
 make -j"$(sysctl -n hw.ncpu)" "${b[@]}" > make.log 2>&1 || { grep -nE 'error|Error' make.log | head -40; tail -20 make.log; exit 1; }
 grep -E 'warning:' make.log | sort | uniq -c | sort -rn | head -20 || true
 
@@ -32,8 +34,8 @@ echo "== confronto con l'originale: funzioni offerte"
 nomi() { "$W/mingw/bin/llvm-readobj" --coff-exports "$1" | awk '/^ *Name:/{print $2}' | sort -u; }
 male=0
 for l in $LIB; do for c in x86_64 i386; do
-    mkdir -p "$uscita/lib/wine/$c-windows"; n="$uscita/lib/wine/$c-windows/$l.dll"; v="$O/lib/wine/$c-windows/$l.dll"
-    cp "dlls/$l/$c-windows/$l.dll" "$n"
+    mkdir -p "$uscita/lib/wine/$c-windows"; f=$(dove $l $c); n="$uscita/lib/wine/$c-windows/${f##*/}"; v="$O/lib/wine/$c-windows/${f##*/}"
+    cp "$f" "$n"
     head -c 200 "$n" | grep -qa 'Wine builtin DLL' || { echo "manca la firma di Wine in $n"; male=1; }
     nomi "$n" > "$W/n.txt"
     if [ -f "$v" ]; then nomi "$v" > "$W/v.txt"; else : > "$W/v.txt"; [ $l = mfsensorgroup ] || { echo "nell'originale non c'è $l"; male=1; }; fi
