@@ -30,16 +30,24 @@ def guarda(w, h, colore):
     dati = open(foto, "rb").read()
     _, misura, _, px = dati.split(b"\n", 3)
     lw = int(misura.split()[0])
-    visti = collections.Counter()
+    visti, media, bordo = collections.Counter(), [0, 0, 0, 0], [9999, 9999, -1, -1]
     for y in range(62, 58 + h, 5):
         riga = px[(y * lw + 62) * 3:(y * lw + 58 + w) * 3]
         for i in range(0, len(riga) - 2, 15):
-            visti[riga[i] >> 6, riga[i + 1] >> 6, riga[i + 2] >> 6] += 1
+            k = riga[i] >> 6, riga[i + 1] >> 6, riga[i + 2] >> 6
+            visti[k] += 1
+            if tuple(int(c > 1) for c in k) != COLORI[colore]:     # dove manca il colore giusto e che cosa c'è al suo posto
+                x = 2 + i // 3
+                bordo = [min(bordo[0], x), min(bordo[1], y - 60), max(bordo[2], x), max(bordo[3], y - 60)]
+                for j in range(3):
+                    media[j] += riga[i + j]
+                media[3] += 1
     giusti = sum(n for k, n in visti.items() if tuple(int(c > 1) for c in k) == COLORI[colore])
     primo, n = visti.most_common(1)[0]
     tutti = sum(visti.values())
     nome = next((c for c, v in COLORI.items() if v == tuple(int(x > 1) for x in primo)), "nero" if max(primo) == 0 else "altro")
-    return 100 * giusti // tutti, f"{nome}{100 * n // tutti}"
+    manca = "" if not media[3] or giusti * 2 < tutti else " manca {}-{},{}-{} rgb {}".format(bordo[0], bordo[2], bordo[1], bordo[3], "/".join(str(v // media[3]) for v in media[:3]))
+    return 100 * giusti // tutti, f"{nome}{100 * n // tutti}{manca}"
 
 
 fatti, conta = 0, collections.Counter()
@@ -60,7 +68,7 @@ while True:
                 esiti.append(guarda(int(w), int(h), colore))
             except (OSError, ValueError, IndexError) as e:
                 esiti.append((-1, type(e).__name__))
-        esito = "??" if esiti[0][0] < 0 or esiti[1][0] < 0 else "SI" if min(e[0] for e in esiti) >= 99 else "NO"
+        esito = "??" if esiti[0][0] < 0 or esiti[1][0] < 0 else "SI" if min(e[0] for e in esiti) >= 99 else "TARDI" if esiti[1][0] >= 99 else "PARZIALE" if esiti[1][0] >= 50 else "PERSO"
         conta[genere, esito] += 1
         print(f"{esito} caso {n} {genere} {w}x{h} {colore}: dopo 1 s {esiti[0][1]}, dopo 5 s {esiti[1][1]}", flush=True)
     if b"HMLX SPENGERE" in testo:

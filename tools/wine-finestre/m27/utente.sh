@@ -17,7 +17,7 @@ caffeinate -dimsu & sveglio=$!
 metti() { for l in win32u winemac; do cp "$W/$l-$1.so" "$W/motore/$D/$l.nuovo" && mv -f "$W/motore/$D/$l.nuovo" "$W/motore/$D/$l.so"; done; }   # sempre un file nuovo: macOS ricorda la firma di quello di prima
 blocco() { # modo rimedio numero
   tempi='HML_MAX=170 HML_SUBITO=1'; [ -z "$CONTA" ] || tempi=HML_MAX=60; tetto=200
-  case $1 in singolo|copia) false ;; esac || { tempi='HML_MAX=4000 HML_SUBITO=1 HMF_SPIA=1'; tetto=4100; }
+  case $1 in singolo|copia|misure) false ;; esac || { tempi='HML_MAX=4000 HML_SUBITO=1 HMF_SPIA=1'; tetto=4100; }
   n=$1-$2-$3; f=$R/blocco-$n.txt; x=$2; [ $x != o ] || x=0; rm -f "$W/chiedi/fatto"
   if [ $1 = vista ]; then e="s/^HMLF/HML-r$2 HMLF/"; else e='s/^HMLF/-/;s/^HMLU/HML-s HMLU/'; fi
   env HMF_MAC=$x ${CONTA:+HMF_CONTA=1} HML_FERMO=8 $tempi DYLD_INSERT_LIBRARIES="$W/opengl-processore.dylib:$W/spia.dylib" "$W/motore/bin/wine" "$W/blocco.exe" $1 2> "$f.err" < /dev/null | tee "$f" | sed -l "$e" | grep --line-buffered '^HML-' & p=$!
@@ -27,19 +27,19 @@ blocco() { # modo rimedio numero
   ! grep -q 'in system thread' "$f.err" || e="$e-CADUTA"
   echo "HMLB $1 $2 $e n$3 $i s $(tr -d '\r' < "$f" | grep -E '^(TEMPI|FERMO|ERRORE)' | tail -1 | cut -c1-150)"; echo "$1 $2 $e" >> "$R/blocco.txt"
   # l'ordine degli eventi di ogni caso, in una riga: millesimi dal primo, lettera, filo (p principale, d disegno)
-  case $1 in singolo|copia) false ;; esac || { tr -d '\r' < "$f.err" | awk '/^CASO/{if(r)print r; r="HMLO " $2 " " $3 ":"; t=0; n=0; next} /^HMLV [0-9]/{if(!r||n++>70)next; if(!t)t=$2; r=r " " int($2-t) $3 $4} END{print r}'; grep '^HMLV [mp]' "$f.err"; }
+  case $1 in singolo|copia|misure) false ;; esac || { tr -d '\r' < "$f.err" | awk '/^CASO/{if(r)print r; r="HMLO " $2 " " $3 ":"; t=0; n=0; next} /^HMLV [0-9]/{if(!r||n++>70)next; if(!t)t=$2; r=r " " int($2-t) $3 $4} END{print r}'; grep '^HMLV [mp]' "$f.err"; }
   [ -z "$CONTA" ] || grep '^HMF' "$f.err" | tail -12 | sed 's/^/HMLP /'
   [ $e = ok ] || { spegni; [ -z "$CONTA" ] || while [ -n "$chiesta" ] && [ ! -f "$W/chiedi/fatto" ]; do sleep 1; done; }
 }
-# winemac: «o» quello di Wine com'e', «48», «49» e «50» quelli di tools/office-patch, ognuno con le patch fino a quel numero, un numero il nostro con quel rimedio
-winemac() { case $1 in o) l=attuale ;; 4[89]|50) l=$1 ;; *) l=nuovo ;; esac; cp "$W/winemac-$l.so" "$W/motore/$D/winemac.nuovo"; mv -f "$W/motore/$D/winemac.nuovo" "$W/motore/$D/winemac.so"; }
+# winemac: «o» quello di Wine com'e', «48», «49» e «50» quelli di tools/office-patch, ognuno con le patch fino a quel numero, «riaggancio» la 50 con la nostra patch, un numero il nostro con quel rimedio
+winemac() { case $1 in o) l=attuale ;; 4[89]|50|riaggancio*) l=$1 ;; *) l=nuovo ;; esac; cp "$W/winemac-$l.so" "$W/motore/$D/winemac.nuovo"; mv -f "$W/motore/$D/winemac.nuovo" "$W/motore/$D/winemac.so"; }
 [ -d "$WINEPREFIX" ] || { cp -R "$W/motore/template" "$WINEPREFIX"; "$W/motore/bin/wine" reg add 'HKCU\Software\Wine\Mac Driver' /v AllowSoftwareRendering /d y /f >/dev/null 2>&1; }
 D=lib/wine/x86_64-unix; spegni; metti nuovo; "$W/motore/bin/wineserver" -p60
 for v in $(cat "$W/giro.txt"); do
   IFS=: read -r m r q c <<X
 $v
 X
-  CONTA=$c; case $r in o|4[89]|50) k=$r ;; *) k=n ;; esac; [ "$k" = "$prima" ] || { spegni; winemac $r; prima=$k; "$W/motore/bin/wineserver" -p60; }
+  CONTA=$c; case $r in o|4[89]|50|riaggancio*) k=$r ;; *) k=n ;; esac; [ "$k" = "$prima" ] || { spegni; winemac $r; prima=$k; "$W/motore/bin/wineserver" -p60; }
   j=0; while [ $j -lt $q ]; do j=$((j + 1)); blocco $m $r $j; done
 done
 sort "$R/blocco.txt" | uniq -c | sed 's/^/HMLB TOTALE/'; spegni

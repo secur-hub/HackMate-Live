@@ -1,0 +1,143 @@
+Titolo:  riaggancio-winemac
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack e le patch 48, 49 e 50 di tools/office-patch, che vanno prima
+Che cosa fa:
+  Un disegno solo, fatto subito dopo che la finestra cambia misura o si mostra, si perdeva quasi sempre: la finestra restava vuota fino al
+  disegno seguente. Quando la vista ricompare Wine le riaggancia il contesto OpenGL, e così dimentica la misura della superficie: alla
+  presentazione la trovava cambiata e rifaceva la superficie, vuota, dopo il disegno e prima di mostrarlo. Ora il riaggancio la conserva,
+  e se arriva quando il disegno è già fatto prima lo mostra. È un difetto di Wine, non della 48. Da ricompilare è winemac.so.
+
+--- a/dlls/winemac.drv/cocoa_opengl.h
++++ b/dlls/winemac.drv/cocoa_opengl.h
+@@ -26,11 +26,13 @@
+     NSView* latentView;
+     BOOL needsUpdate;
+     BOOL needsReattach;
++    BOOL frameDrawn;
+ 
+     GLint backing_size[2];
+ }
+ 
+ @property BOOL needsUpdate;
+ @property BOOL needsReattach;
++@property BOOL frameDrawn;
+ 
+ @end
+--- a/dlls/winemac.drv/cocoa_opengl.m
++++ b/dlls/winemac.drv/cocoa_opengl.m
+@@ -35,13 +35,14 @@
+ 
+     + (NSView*) dummyView;
+     - (void) wine_updateBackingSize:(const CGSize*)size;
++    - (void) reattachView;
+ 
+ @end
+ 
+ 
+ @implementation WineOpenGLContext
+ @dynamic view;
+-@synthesize latentView, needsUpdate, needsReattach;
++@synthesize latentView, needsUpdate, needsReattach, frameDrawn;
+ 
+     - (void) dealloc
+     {
+@@ -196,6 +197,20 @@
+         [self clearDrawable];
+     }
+ 
++    /* Clearing the drawable forgets the backing size.  Set it again before
++       attaching the view.  Otherwise the next flush would find it changed and
++       recreate the surface, after the frame has been drawn and before it's
++       shown, and the window would stay empty until the next frame. */
++    - (void) reattachView
++    {
++        NSView* view = [[[self view] retain] autorelease];
++        CGSize size = CGSizeMake(backing_size[0], backing_size[1]);
++
++        [self clearDrawableLeavingSurfaceOnScreen];
++        [self wine_updateBackingSize:&size];
++        [self setView:view];
++    }
++
+     - (void) removeFromViews:(BOOL)removeViews
+     {
+         if ([self view])
+@@ -341,9 +356,14 @@
+         {
+             if (reattach)
+             {
+-                NSView* view = [[context.view retain] autorelease];
+-                [context clearDrawableLeavingSurfaceOnScreen];
+-                context.view = view;
++                /* The surface is about to be detached, with the frame that has
++                   just been drawn to it. Show it first. */
++                if (context.frameDrawn)
++                {
++                    context.frameDrawn = FALSE;
++                    [context flushBuffer];
++                }
++                [context reattachView];
+             }
+             else OnMainThread(^{
+                 [context update];
+@@ -368,3 +388,33 @@
+     [context flushBuffer];
+ }
+ }
++
++/***********************************************************************
++ *              macdrv_begin_opengl_swap
++ *
++ * Tells that a whole frame has been drawn, and has to be shown before
++ * anything that would lose it.  macdrv_end_opengl_swap() must follow.
++ */
++void macdrv_begin_opengl_swap(WineOpenGLContext *context)
++{
++    context.frameDrawn = TRUE;
++}
++
++/***********************************************************************
++ *              macdrv_end_opengl_swap
++ *
++ * Shows the frame, unless it has been shown since
++ * macdrv_begin_opengl_swap().
++ */
++void macdrv_end_opengl_swap(WineOpenGLContext *context)
++{
++@autoreleasepool
++{
++    macdrv_update_opengl_context(context);
++    if (context.frameDrawn)
++    {
++        context.frameDrawn = FALSE;
++        [context flushBuffer];
++    }
++}
++}
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -537,6 +537,8 @@
+ extern void macdrv_update_opengl_context(WineOpenGLContext *context);
+ extern void macdrv_clear_opengl_backing_size(WineOpenGLContext *context);
+ extern void macdrv_flush_opengl_context(WineOpenGLContext *context);
++extern void macdrv_begin_opengl_swap(WineOpenGLContext *context);
++extern void macdrv_end_opengl_swap(WineOpenGLContext *context);
+ 
+ 
+ /* systray / status item */
+--- a/dlls/winemac.drv/opengl.c
++++ b/dlls/winemac.drv/opengl.c
+@@ -2246,8 +2246,9 @@
+ 
+     if (context)
+     {
++        macdrv_begin_opengl_swap(context->context);
+         macdrv_context_select_drawable(context, base);
+-        macdrv_flush_opengl_context(context->context);
++        macdrv_end_opengl_swap(context->context);
+     }
+     client_surface_present(base->client);
+     return TRUE;
