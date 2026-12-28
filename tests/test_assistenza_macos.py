@@ -439,7 +439,7 @@ class Dialogo(Base):
         self.dice(tipo="ferma-comando")
         self.assertIn("Fermato", self.esito("l")["testo"])
         m = self.aspetta(lambda m: m.get("stato") == "comandi" and m["attivo"] is False)        # la finestra non si vede più
-        self.assertIn("visibile", m["motivo"])
+        self.assertIn("non si vede bene", m["motivo"])
         self.assertFalse(self.sleep_vivi())
         registro = (self.casa / "Library/Logs/HackMate/assistenza.log").read_text(encoding="utf-8")
         self.assertIn("$ echo ciao", registro)
