@@ -18,5 +18,15 @@ int main(int c, char **v) { @autoreleasepool {
     printf("misura %s: %zux%zu, colori %zu, punti diversi dal colore piu comune %.1f%%\n", v[3], w, h, colori, 100.0 * (w * h - piu) / (w * h));
     VNRecognizeTextRequest *t = [VNRecognizeTextRequest new]; t.recognitionLanguages = @[@"it-IT", @"en-US"]; NSError *e;
     [[[VNImageRequestHandler alloc] initWithCGImage:p options:@{}] performRequests:@[t] error:&e]; if (e) printf("  lettura: %s\n", e.localizedDescription.UTF8String);
-    int m = 0; for (VNRecognizedTextObservation *o in t.results) { NSString *l = [o topCandidates:1].firstObject.string; if (l.length && l.length <= 48 && m++ < 45) printf("  [%s]", l.UTF8String); }
-    printf("\n  righe di testo lette: %lu\n", (unsigned long)t.results.count); return 0; } }
+    // Delle finestre di dialogo le scritte corte (servono le scelte che offre); delle altre solo le parole attese e le larghezze delle nostre righe
+    BOOL dialogo = strstr(v[3], "NUIDialog") != NULL; NSMutableSet *viste = [NSMutableSet set]; int m = 0;
+    for (VNRecognizedTextObservation *o in t.results) { NSString *l = [o topCandidates:1].firstObject.string; if (!l.length) continue;
+        for (NSString *z in [l.lowercaseString componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet]) if (z.length) [viste addObject:z];
+        if (dialogo && l.length <= 90 && m++ < 45) printf("  [%s]\n", l.UTF8String);
+        if ([l hasPrefix:@"Modello"]) printf("  larga %.0f: %s\n", o.boundingBox.size.width * w / k, l.UTF8String); }
+    NSArray *gruppi = @[@[@"schede", @"file home inserisci disegno progettazione layout riferimenti lettere revisione visualizza guida formule dati transizioni animazioni presentazione registra"],
+                        @[@"documento", @"prova hackmate documento nostro modello misura larga nome numero uno due"]];
+    for (NSArray *g in gruppi) { int trovate = 0; NSMutableString *q2 = [NSMutableString string]; NSArray *p2 = [g[1] componentsSeparatedByString:@" "];
+        for (NSString *z in p2) if ([viste containsObject:z]) { trovate++; [q2 appendFormat:@" %@", z]; }
+        printf("  %s: %d parole su %lu:%s\n", [g[0] UTF8String], trovate, (unsigned long)p2.count, q2.UTF8String); }
+    printf("  righe di testo lette: %lu\n", (unsigned long)t.results.count); return 0; } }

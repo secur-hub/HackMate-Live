@@ -1,4 +1,5 @@
-/* Le finestre di Windows che si vedono: programma, tipo, titolo e misure. Di quelle dentro, le prime 25. */
+/* Le finestre di Windows che si vedono: programma, tipo, titolo e misure. Di quelle dentro, le prime 25.
+   finestre.exe scosta: porta le finestre di dialogo di Office sul bordo destro, senza rispondere e senza chiuderle. */
 #include <windows.h>
 #include <stdio.h>
 #include <wchar.h>
@@ -31,4 +32,21 @@ static BOOL CALLBACK una( HWND h, LPARAM l )
     stampa( "  ", h, e ); ++*(int *)l; EnumChildWindows( h, figlia, (LPARAM)&k );
     return TRUE;
 }
-int main( void ) { int n = 0; EnumWindows( una, (LPARAM)&n ); printf( "finestre di Windows: %d, schermo %d\n", n, GetSystemMetrics( SM_CXSCREEN ) ); return 0; }
+static BOOL CALLBACK scosta( HWND h, LPARAM l )
+{
+    WCHAR c[80] = L"";
+    GetClassNameW( h, c, 80 );
+    if (IsWindowVisible( h ) && !lstrcmpW( c, L"NUIDialog" ))
+    {
+        SetWindowPos( h, 0, GetSystemMetrics( SM_CXSCREEN ) - 60, 60, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS );
+        ++*(int *)l;
+    }
+    return TRUE;
+}
+int main( int c, char **v )
+{
+    int n = 0;
+    if (c > 1) { EnumWindows( scosta, (LPARAM)&n ); printf( "scostate: %d\n", n ); return 0; }
+    EnumWindows( una, (LPARAM)&n ); printf( "finestre di Windows: %d, schermo %d\n", n, GetSystemMetrics( SM_CXSCREEN ) );
+    return 0;
+}

@@ -4,6 +4,8 @@
 set -uo pipefail
 Q=$(cd "$(dirname "$0")" && pwd); W=${LAVORO:?}; R=$W/registri; mkdir -p "$R"; cd "$W" || exit 1
 WIN=$1; export WINEPREFIX=$W/pfx WINEMSYNC=${MSYNC:-1} WINEDLLOVERRIDES='winemenubuilder.exe=d' WINEDEBUG=err+all,fixme+all
+# Direct3D di Wine invece di DXMT, per l'installazione e per ogni avvio
+export WINEDLLPATH_FIRST=$W/run/lib/wine-wined3d
 TRACCIA=err+all,fixme+all,+timestamp,+tid,+process
 C="$WINEPREFIX/drive_c"
 # I Mac di GitHub non hanno scheda grafica: opengl-processore fa disegnare il processore
@@ -38,7 +40,7 @@ misura() {
   if [ -n "${SENZA_PYTHON:-}" ]; then echo "MISURA $1"; sleep 45; return; fi
   local l s f="$R/schermo.png"; s=$(sed -nE 's/^finestre di Windows: .*schermo ([0-9]+)$/\1/p' "$R/finestre.txt")
   screencapture -x "$f" 2>&1 | head -2; [ -s "$f" ] || { echo "misura: foto dello schermo non riuscita"; return; }
-  grep -E '^  [A-Za-z]+\.(EXE|exe) \[(OpusApp|XLMAIN|PPTFrameClass|NUIDialog|Notepad)\]' "$R/finestre.txt" | while read -r l; do
+  grep -E '^  [A-Za-z]+\.(EXE|exe) \[(OpusApp|XLMAIN|PPTFrameClass|NUIDialog|Notepad|MsoSplash)\]' "$R/finestre.txt" | while read -r l; do
     entro 60 "$W/misura" "$f" "$s" $(echo "$l" | sed -nE 's/^([A-Za-z]+)\.(EXE|exe) \[([A-Za-z]+)\].* ([0-9]+)x([0-9]+) @(-?[0-9]+),(-?[0-9]+)$/\1-\3 \6 \7 \4 \5/p'); done
   rm -f "$f"
 }
@@ -47,7 +49,7 @@ echo "== Windows: $WIN"; sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_stri
 cp -cR "$W/run/template" "$WINEPREFIX"
 passo versione 240 wine winecfg -v "$WIN"; passo ver 120 wine cmd /c ver; tr -d '\r' < "$R/ver.log" | grep -i windows
 for a in x86_64 x86; do passo "gecko-$a" 240 wine msiexec /i "Z:$W/wine-gecko-2.47.4-$a.msi" /qn; done
-# Diagnostica e esperienze connesse spente (criteri documentati da Microsoft), disegno senza scheda grafica
+# Diagnostica e esperienze connesse spente (criteri documentati da Microsoft), disegno affidato a Direct3D: spento, Word non crea nemmeno le immagini delle finestre e restano vuote
 cat > "$W/scelte.reg" <<'X'
 REGEDIT4
 
@@ -64,10 +66,10 @@ REGEDIT4
 [HKEY_CURRENT_USER\Software\Wine\Mac Driver]
 "AllowSoftwareRendering"="y"
 [HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Common\Graphics]
-"DisableHardwareAcceleration"=dword:00000001
+"DisableHardwareAcceleration"=dword:00000000
 X
-passo scelte 120 wine regedit /S "Z:$W/scelte.reg"
-if [ -f "$W/pezzi/office.reg" ]; then passo scelte-motore 120 wine regedit /S "Z:$W/pezzi/office.reg"; fi
+passo scelte-motore 120 wine regedit /S "Z:$W/pezzi/office.reg"; passo scelte 120 wine regedit /S "Z:$W/scelte.reg"
+spegni; "$W/run/bin/wineserver" -w 2>/dev/null   # il servizio di sicurezza parte per primo dal prossimo avvio
 for s in RpcSs SamSs Schedule; do passo "servizio-$s" 60 wine net start $s; done
 mkdir -p "$C/registri"; mv "$W/sorgente" "$C/office"
 cat > "$C/office/prova.xml" <<X
@@ -99,36 +101,33 @@ echo "RISULTATO $WIN: installazione uscita $esito"
 [ -f "$O/WINWORD.EXE" ] || { spegni; exit 1; }
 spegni; sicurezza; entro 90 wine net start ClickToRunSvc 2>/dev/null | tr -d '\r' | tail -3
 for f in "$T"/Appv*64.dll "$T"/C2R64.dll; do [ -f "$f" ] && [ ! -e "$O/$(basename "$f")" ] && cp "$f" "$O/"; done
-printf '{\\rtf1\\ansi Prova di HackMate: documento nostro.\\par Seconda riga.}' > "$C/prova.rtf"; printf 'nome;numero\nuno;1\ndue;2\n' > "$C/prova.csv"
-TRACCIATO=
+# Il nostro documento: la stessa frase con dieci caratteri diversi (la cifra dice quale), per confrontarne la larghezza
+K=(Calibri Carlito 'Calibri Light' Cambria Aptos 'Open Sans' 'Segoe UI Semilight' Consolas 'Arial Narrow' 'Carattere Inesistente')
+{ printf '{\\rtf1\\ansi\\deff10\\margt400\\margl1000{\\fonttbl'; for i in ${!K[@]}; do printf '{\\f%s\\fnil %s;}' $i "${K[$i]}"; done; printf '{\\f10\\fswiss Arial;}}\\pard\\f10\\fs32 Prova di HackMate: documento nostro\\par'
+  for i in ${!K[@]}; do printf '\\f%s\\fs36 Modello %s misura larga\\par' $i $i; done; printf '}'; } > "$C/prova.rtf"
+printf 'nome;numero\nuno;1\ndue;2\n' > "$C/prova.csv"
 apri() { # nome programma [documento]; ATTESE = secondi, e dopo ogni attesa oltre i 90 si misura di nuovo
   local n=$1 e=$2 s t=0; shift 2; echo "== avvio $n"
   if [ "$e" = notepad ]; then wine notepad.exe "$@" > "$R/$n.log" 2>&1 < /dev/null &
   else wine "C:\\Program Files\\Microsoft Office\\root\\Office16\\$e.EXE" "$@" > "$R/$n.log" 2>&1 < /dev/null & fi; local pid=$!
-  for s in ${ATTESE:-20 25 45}; do
+  for s in ${ATTESE:-20 25 45 120}; do
     sleep $s; t=$((t + s)); echo "-- dopo $t s: $(kill -0 $pid 2>/dev/null && echo acceso || echo chiuso)"; finestre; [ $t -lt 90 ] && [ "$e" != notepad ] || misura "$n-$t"; done
+  # la finestra della privacy copre tutto: si sposta di lato, senza rispondere, e si misura quello che c'è sotto
+  if grep -q 'NUIDialog' "$R/finestre.txt"; then entro 40 wine "$W/finestre.exe" scosta 2>/dev/null | tr -d '\r'; sleep 8; echo "-- finestra della privacy spostata"; finestre; misura "$n-sotto"; fi
   processi | grep -i -E 'office16|clicktorun' | cut -c1-120
   kill -0 $pid 2>/dev/null && echo "AVVIO $n: acceso dopo $t s" || { wait $pid; echo "AVVIO $n: chiuso, uscita $?"; }
   riassunto wine "$R/$n.log" 25; pkill -9 -f "$e.EXE"; pkill -9 -f "$e.exe"; sleep 3
 }
-echo "== caratteri"; F="$C/Program Files/Microsoft Office/root/vfs/Fonts/private"; K='HKLM\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
-wine reg query "$K" 2>/dev/null | tr -d '\r' > "$R/caratteri.txt"; echo "nel registro $(grep -c REG_SZ "$R/caratteri.txt"), di Office $(ls "$F" 2>/dev/null | wc -l)"
-grep -iE 'tahoma|segoe|aptos|calibri|arial' "$R/caratteri.txt" | sed 's/REG_SZ//' | cut -c1-150 | head -20; ls "$F" 2>/dev/null | grep -iE '^(tahoma|segoe|segui|aptos|calibri|arial)' | tr '\n' ' ' | cut -c1-900; echo
+echo "== caratteri installati da Office"; F="$C/Program Files/Microsoft Office/root/vfs/Fonts/private"
+echo "nella cartella di Office: $(ls "$F" 2>/dev/null | wc -l | tr -d ' ')"; ls "$F" 2>/dev/null | tr '\n' ' '; echo
+echo "in tutto Windows:"; (cd "$C" && find . -path ./office -prune -o -type f \( -iname 'calibri*' -o -iname 'cambria*' -o -iname 'aptos*' -o -iname 'segoe*' -o -iname 'consola*' \) -print) | cut -c1-160 | head -60
 # Il controllo: testo disegnato con GDI. Se la misura non lo legge, a sbagliare è la misura
-printf 'CONTROLLO HackMate documento di prova\r\nuno due tre\r\n' > "$C/controllo.txt"
+printf 'Prova di HackMate documento nostro\r\nuno due\r\n' > "$C/controllo.txt"
 ATTESE=20 apri controllo notepad 'C:\controllo.txt'
-WINEDEBUG=err+all,fixme+all,warn+d2d,warn+dwrite,warn+dxgi,warn+d3d11,+dxgi ATTESE='20 25 45 120' apri word-documento WINWORD 'C:\prova.rtf'
-riassunto disegno "$R/word-documento.log"
-# I caratteri che Office installa per sé, detti anche a DirectWrite: restano dove li ha messi Office
-{ printf 'REGEDIT4\n\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts]\n'
-  ls "$F" 2>/dev/null | grep -iE '^(tahoma|segoe|segui|aptos|calibri|cambria|arial|times|cour|consola|verdana|wingding|symbol|webding)[^.]*\.tt[fc]$' | while read -r x; do
-    printf '"HML %s (TrueType)"="C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\vfs\\\\Fonts\\\\private\\\\%s"\n' "$x" "$x"; done; } > "$W/caratteri.reg"
-echo "caratteri di Office aggiunti: $(grep -c '^"HML' "$W/caratteri.reg")"; sed -n 4p "$W/caratteri.reg"; passo caratteri 120 wine regedit /S "Z:$W/caratteri.reg"; spegni
-sicurezza; entro 90 wine net start ClickToRunSvc > /dev/null 2>&1
-apri word-caratteri WINWORD 'C:\prova.rtf'
-# Con la composizione di Office affidata alla scheda grafica
-wine reg add 'HKCU\Software\Microsoft\Office\16.0\Common\Graphics' /v DisableHardwareAcceleration /t REG_DWORD /d 0 /f > /dev/null 2>&1
-WINEDEBUG=err+all,fixme+all,warn+d2d,warn+dwrite,warn+dxgi,warn+d3d11,+dxgi apri word-scheda WINWORD 'C:\prova.rtf'; riassunto disegno "$R/word-scheda.log"
-wine reg add 'HKCU\Software\Microsoft\Office\16.0\Common\Graphics' /v DisableHardwareAcceleration /t REG_DWORD /d 1 /f > /dev/null 2>&1
-apri excel-documento EXCEL 'C:\prova.csv'; apri powerpoint POWERPNT
+for g in 1 2; do
+  WINEDEBUG=err+all,fixme+all,warn+d2d,warn+dwrite,warn+dxgi,warn+d3d11 apri word-$g WINWORD 'C:\prova.rtf'; riassunto disegno "$R/word-$g.log"
+  apri excel-$g EXCEL 'C:\prova.csv'; apri powerpoint-$g POWERPNT
+  if [ $g = 1 ]; then echo "== caratteri di Office detti a Windows"; spegni; passo caratteri 180 bash "$Q/caratteri.sh" "$W/run" "$WINEPREFIX"; cat "$R/caratteri.log" | grep -v fixme | head -5
+    sicurezza; entro 90 wine net start ClickToRunSvc > /dev/null 2>&1; fi
+done
 riassunto office "$C/users" "$C/windows/temp" | tail -40; spegni
