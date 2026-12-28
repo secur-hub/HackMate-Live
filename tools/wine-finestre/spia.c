@@ -1,0 +1,80 @@
+/* Solo per le prove. Segna in che ordine Cocoa cambia, ridisegna e riempie la superficie OpenGL di Wine, e prova due rimedi senza ricompilare
+ * winemac.so. Si carica con DYLD_INSERT_LIBRARIES; HMF_SPIA=1 scrive gli eventi, HMF_R=1 o 2 sceglie il rimedio. Nessun file di Apple serve per compilarla.
+ *   V setView  C clearDrawable  U update  F/f presenta, inizio e fine  S misura della vista  N da ridisegnare  W viewWillDraw  L updateLayer  H nascosta */
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+typedef void *id; typedef const char *SEL; typedef void (*IMP)(void);
+typedef struct { double w, h; } Misura; typedef struct { double x, y, w, h; } Riquadro;
+static id (*classe)(const char *); static SEL (*sel)(const char *); static id (*msg)(void);
+static void *(*metodo)(id, SEL); static IMP (*codice)(void *); static const char *(*tipo)(void *);
+static IMP (*metti)(id, SEL, IMP, const char *); static void *(*ivar)(id, const char *, void **);
+static int spia, rimedio;
+#define M0(r, o, s) ((r (*)(id, SEL))msg)(o, sel(s))
+static void segna(char c)
+{
+    char b[48]; struct timespec t; if (!spia) return; clock_gettime(CLOCK_MONOTONIC, &t);
+    write(2, b, snprintf(b, sizeof(b), "HMLV %.1f %c %c\n", t.tv_sec % 100000 * 1e3 + t.tv_nsec / 1e6, c, pthread_main_np() ? 'p' : 'd'));
+}
+static int cliente(id v) { id w = M0(id, v, "window"); return !w || M0(id, w, "contentView") != v; }   /* la vista di OpenGL, non quella di tutta la finestra */
+static IMP i_view, i_clear, i_update, i_flush, i_size, i_need, i_will, i_layer, i_hide, i_init, i_back;
+static void n_view(id s, SEL c, id v) { segna('V'); ((void (*)(id, SEL, id))i_view)(s, c, v); }
+static void n_clear(id s, SEL c) { segna('C'); ((void (*)(id, SEL))i_clear)(s, c); }
+static void n_update(id s, SEL c) { segna('U'); ((void (*)(id, SEL))i_update)(s, c); }
+static void n_flush(id s, SEL c) { segna('F'); ((void (*)(id, SEL))i_flush)(s, c); segna('f'); }
+static void n_size(id s, SEL c, Misura m) { if (cliente(s)) segna('S'); ((void (*)(id, SEL, Misura))i_size)(s, c, m); }
+static void n_will(id s, SEL c) { if (cliente(s)) segna('W'); ((void (*)(id, SEL))i_will)(s, c); }
+static void n_layer(id s, SEL c) { if (cliente(s)) segna('L'); ((void (*)(id, SEL))i_layer)(s, c); }
+static void n_hide(id s, SEL c, signed char h) { if (cliente(s)) segna(h ? 'H' : 'h'); ((void (*)(id, SEL, signed char))i_hide)(s, c, h); }
+static void n_need(id s, SEL c, signed char y)
+{
+    /* rimedio 1: una vista già disegnata da OpenGL non ha niente di suo da ridisegnare */
+    if (rimedio == 1 && y && cliente(s) && M0(signed char, s, "everHadGLContext"))
+    {
+        void *attesa = NULL; ivar(s, "pendingGlContexts", &attesa);
+        if (!attesa || !M0(unsigned long, attesa, "count")) { segna('n'); return; }
+    }
+    if (cliente(s)) segna('N'); ((void (*)(id, SEL, signed char))i_need)(s, c, y);
+}
+static id n_init(id s, SEL c, Riquadro r)
+{
+    id v = ((id (*)(id, SEL, Riquadro))i_init)(s, c, r);
+    if (rimedio == 1 && v) ((void (*)(id, SEL, long))msg)(v, sel("setLayerContentsRedrawPolicy:"), 1);   /* solo quando lo si chiede, non a ogni cambio di misura */
+    return v;
+}
+static void n_back(id s, SEL c, const void *m)
+{
+    ((void (*)(id, SEL, const void *))i_back)(s, c, m);
+    /* rimedio 2: chiudi il ridisegno della finestra prima di lasciar disegnare l'altro filo */
+    if (rimedio == 2 && m && pthread_main_np() && M0(id, s, "view"))
+    {
+        id w = M0(id, M0(id, s, "view"), "window"); if (w) M0(void, w, "displayIfNeeded");
+        M0(void, classe("CATransaction"), "flush"); segna('R');
+    }
+}
+static IMP cambia(id k, const char *n, void *nuovo)
+{
+    void *m = metodo(k, sel(n)); IMP v; if (!m) { fprintf(stderr, "HMLV manca %s\n", n); return NULL; }
+    v = codice(m); metti(k, sel(n), (IMP)nuovo, tipo(m)); return v;
+}
+static void *cerca(void *x)
+{
+    id k, g, v; (void)x;
+    for (;;) { usleep(2000); if ((classe = dlsym(RTLD_DEFAULT, "objc_getClass")) && (k = classe("WineOpenGLContext")) && (v = classe("WineContentView")) && (g = classe("NSOpenGLContext"))) break; }
+    sel = dlsym(RTLD_DEFAULT, "sel_registerName"); msg = dlsym(RTLD_DEFAULT, "objc_msgSend"); metodo = dlsym(RTLD_DEFAULT, "class_getInstanceMethod");
+    codice = dlsym(RTLD_DEFAULT, "method_getImplementation"); tipo = dlsym(RTLD_DEFAULT, "method_getTypeEncoding"); metti = dlsym(RTLD_DEFAULT, "class_replaceMethod"); ivar = dlsym(RTLD_DEFAULT, "object_getInstanceVariable");
+#define X(i, k, n, f) i = codice(metodo(k, sel(n))); cambia(k, n, f)
+    X(i_view, g, "setView:", n_view); X(i_clear, g, "clearDrawable", n_clear); X(i_update, g, "update", n_update); X(i_flush, g, "flushBuffer", n_flush);
+    X(i_size, v, "setFrameSize:", n_size); X(i_need, v, "setNeedsDisplay:", n_need); X(i_will, v, "viewWillDraw", n_will); X(i_layer, v, "updateLayer", n_layer);
+    X(i_hide, v, "setHidden:", n_hide); X(i_init, v, "initWithFrame:", n_init); X(i_back, k, "wine_updateBackingSize:", n_back);
+    fprintf(stderr, "HMLV pronta, rimedio %d\n", rimedio); return NULL;
+}
+__attribute__((constructor)) static void avvia(void)
+{
+    pthread_t t; spia = getenv("HMF_SPIA") != NULL; rimedio = getenv("HMF_R") ? atoi(getenv("HMF_R")) : 0;
+    if (spia || rimedio) { pthread_create(&t, NULL, cerca, NULL); pthread_detach(t); }
+}

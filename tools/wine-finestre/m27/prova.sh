@@ -32,5 +32,5 @@ mkdir -p "$W/chiedi"; chown 501 "$W/chiedi"
     rm -f "$W/chiedi/grezzo"; touch "$W/chiedi/fatto"
   done; done ) & pile=$!
 launchctl asuser 501 sudo -u "$U" -H /bin/sh "$W/utente.sh" 2>&1
-kill $pile; tar czf "$W/registri.tgz" -C "$W" registri 2>/dev/null; dd if="$W/registri.tgz" of="$D" bs=1048576 seek=3072 2>/dev/null; sync
+kill $pile; tar czf "$W/registri.tgz" -C "$W" registri 2>/dev/null; dd if="$W/registri.tgz" of="$D" bs=1048576 seek=3072 conv=sync 2>/dev/null; sync
 d "SPENGERE $(date -u +%H:%M:%S)"

@@ -121,6 +121,26 @@ static void m_vista() {
     }
     aspetta(&h, 1);
 }
+/* un solo disegno subito dopo il cambio di misura, HML_CASI volte: «semplice», «mostra» (prima nascosta e rimostrata), «raffica» (altre quattro misure appena prima) */
+static void m_singolo() {
+    static const int mw[] = {800, 640, 720, 560}, mh[] = {600, 480, 540, 420}; static const char *const nomi[] = {"magenta", "blu", "giallo", "verde"}, *const generi[] = {"semplice", "mostra", "raffica"};
+    static int casi = getenv("HML_CASI") ? atoi(getenv("HML_CASI")) : 20; W1 = finestra(60, 60, 600, 400, WS_POPUP | WS_VISIBLE); smaltisci(); v_posata = CreateEventW(0, 0, 0, 0); v_fatto = CreateEventW(0, 0, 0, 0);
+    HANDLE h = parti([](void *) -> DWORD { sono("disegno"); Dis s; dispositivo(s); IDXGISwapChain1 *x = catena(s, W1); Tempi t = {}; presenta(s, x, 0, 0, t); SetEvent(v_fatto);
+        for (int g = 0; g < casi; g++) {
+            io->che = "riposo"; WaitForSingleObject(v_posata, INFINITE); double a = ora(); FA("disegno"); ID3D11Texture2D *b; ID3D11RenderTargetView *v; BENE(x->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&b)); BENE(s.d->CreateRenderTargetView(b, NULL, &v));
+            float c[4] = {g % 4 == 0 || g % 4 == 2 ? 1.f : 0.f, g % 4 > 1 ? 1.f : 0.f, g % 4 < 2 ? 1.f : 0.f, 1}; s.c->ClearRenderTargetView(v, c); v->Release(); b->Release(); FA("Present"); x->Present(0, 0); FA("Flush"); s.c->Flush(); segna(t, a); io->che = "riposo"; SetEvent(v_fatto);
+        } scrivi("disegno", t); return 0; }, NULL);
+    auto attendi = [](HANDLE e) { io->che = "riposo"; while (MsgWaitForMultipleObjects(1, &e, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0) smaltisci(); }; attendi(v_fatto);
+    for (int g = 0; g < casi; g++) {
+        for (double a = ora(); ora() - a < 400;) { io->che = "riposo"; smaltisci(); Sleep(20); }
+        fprintf(stderr, "CASO %d %s\n", g, generi[g % 3]); fflush(stderr); int k = (g + g / 4) % 4; FA("SetWindowPos");
+        if (g % 3 == 1) { ShowWindow(W1, SW_HIDE); smaltisci(); ShowWindow(W1, SW_SHOW); smaltisci(); }
+        if (g % 3 == 2) for (int i = 0; i < 4; i++) SetWindowPos(W1, NULL, 60 + i * 7, 60, 500 + i * 60, 380 + i * 30, SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(W1, NULL, 60, 60, mw[k], mh[k], SWP_NOZORDER | SWP_NOACTIVATE); SetEvent(v_posata); attendi(v_fatto);
+        printf("HMLU %d %s %d %d %s\n", g, generi[g % 3], mw[k], mh[k], nomi[g % 4]); for (double a = ora(); ora() - a < 6000;) { io->che = "riposo"; smaltisci(); Sleep(20); }
+    }
+    aspetta(&h, 1);
+}
 static void m_distrugge() {
     static HWND w; static HANDLE pronta = CreateEventW(NULL, FALSE, FALSE, NULL), chiudi = CreateEventW(NULL, FALSE, FALSE, NULL); dispositivo(S);
     HANDLE h = parti([](void *) -> DWORD { sono("disegno"); Tempi t = {}; for (int g = 0; g < 20; g++) { FA("attesa finestra"); WaitForSingleObject(pronta, INFINITE); IDXGISwapChain1 *x = catena(S, w); for (int i = 0; i < 4; i++) { if (i == 2) SetEvent(chiudi); presenta(S, x, i, 0, t); } FA("Release catena"); x->Release(); } scrivi("disegno", t); return 0; }, NULL);
@@ -141,7 +161,7 @@ static void m_molti() {     // sei fili con il loro dispositivo, creato e distru
     for (int i = 1; i < 7; i++) h[i] = parti([](void *) -> DWORD { sono("altro"); Tempi t = {}; for (int i = 0; i < 6; i++) { double a = ora(); Dis s; dispositivo(s); ID3D11Texture2D *x = tela(s, 700, 400, 0); for (int j = 0; j < 5; j++) { FA("disegno"); riempi(s, x, j); leggi(s, x); } FA("Release"); x->Release(); s.v->Release(); s.p->Release(); s.b->Release(); s.c->Release(); s.d->Release(); segna(t, a); } FA("finito"); scrivi("altro", t); return 0; }, NULL);
     aspetta(h, 7);
 }
-static const struct { const char *n; void (*f)(); } modi[] = {{"letture", m_letture}, {"shader", m_shader}, {"uno", m_uno}, {"uno-attesa", m_uno_attesa}, {"filo", m_filo}, {"filo-attesa", m_filo_attesa}, {"avvio", m_avvio}, {"due", m_due}, {"occupata", m_occupata}, {"muove", m_muove}, {"vista", m_vista}, {"distrugge", m_distrugge}, {"scambio", m_scambio}, {"molti", m_molti}};
+static const struct { const char *n; void (*f)(); } modi[] = {{"letture", m_letture}, {"shader", m_shader}, {"uno", m_uno}, {"uno-attesa", m_uno_attesa}, {"filo", m_filo}, {"filo-attesa", m_filo_attesa}, {"avvio", m_avvio}, {"due", m_due}, {"occupata", m_occupata}, {"muove", m_muove}, {"vista", m_vista}, {"singolo", m_singolo}, {"distrugge", m_distrugge}, {"scambio", m_scambio}, {"molti", m_molti}};
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX); QueryPerformanceFrequency(&freq);
     if (argc < 2) { for (auto &m : modi) printf("%s\n", m.n); return 0; }
