@@ -89,7 +89,8 @@ Verificato in macchina virtuale:
   chiavetta come destinazione). Sotto i 2 GB il download di macOS (700 MB,
   tenuto in RAM) può non starci.
 - **Nessuna persistenza**: tutto vive in RAM. Allo spegnimento si perde
-  ogni cosa tranne ciò che è stato scritto sulla chiavetta di destinazione.
+  ogni cosa tranne ciò che è stato scritto sulla chiavetta di destinazione (e
+  le copie della partizione EFI sulla chiavetta completa).
   È una scelta: nessuno stato da corrompere, nessun dato lasciato in giro.
 - **Secure Boot**: la ISO non è firmata. Va disattivato nel BIOS (per
   macOS va disattivato comunque).
@@ -331,6 +332,11 @@ non lo sostituisce e non lo modifica.
   su un Ryzen. Su un computer mai provato macOS 27 può bloccarsi, restare con lo
   schermo nero o riavviarsi: si torna a un processore con F9 → «macOS 27 non
   parte? Torna a un processore». Se il problema era un altro, non basta.
+- **Partizione di avvio (EFI) rovinata: si ripara solo se è certo com'era.** La
+  copia di prima va sulla chiavetta completa (cartella `copie-efi`): senza quella
+  chiavetta collegata, o senza posto, non si ripara. Se il posto è poco la copia
+  tiene solo settori di avvio, FAT e cartella principale. [Come si
+  rimette](come-usare.md#rimettere-la-partizione-di-avvio-comera).
 - **Chiavette per scambiare file.** Con macOS 27 e Anathema sono provate FAT32 ed
   exFAT: dagli autori di Anathema in un computer simulato, non da noi.
 - **OpenGL accelerato Intel: solo nel simulatore.** Non ancora riprovato con

@@ -719,6 +719,24 @@ della tabella: la guida propone da sola quello del PC, senza scaricare niente.
 La chiavetta resta com'è: con la stessa si può installare di nuovo.
 Contiene software Apple: è solo per uso personale.
 
+## Rimettere la partizione di avvio com'era
+
+Quando F9 → «macOS 27 non parte? Torna a un processore» trova la partizione di
+avvio (EFI) rovinata, prima di scrivere ne salva una copia sulla chiavetta
+completa, nella cartella `copie-efi`. La copia resta lì anche a computer spento.
+Per annullare la riparazione: avvia da quella chiavetta con il disco collegato,
+menu **F9** → «Apri una shell di root», e scrivi
+
+```sh
+hml-rimetti-efi              # elenca le copie
+hml-rimetti-efi NOME         # rimette quella, dopo una conferma
+```
+
+Scrive solo sulla partizione da cui viene la copia, dopo avere controllato che la
+copia sia intatta, e alla fine rilegge. La partizione torna rovinata com'era:
+serve a chi vuole provare un'altra strada. Non dare quelle copie ad altri:
+possono contenere la password del Wi-Fi e file di Apple.
+
 ## Comandi per le prove (dalla shell di root)
 
 Due comandi della live servono a raccogliere dati per le prove di macOS 27 sul

@@ -720,6 +720,24 @@ downloads nothing. The stick stays
 as it is: the same stick can install again. It holds Apple software: it is for
 personal use only.
 
+## Putting the boot partition back as it was
+
+When F9 → "macOS 27 does not start? Go back to one processor" finds the boot
+partition (EFI) damaged, before writing it saves a copy of it on the complete
+stick, in the `copie-efi` folder. The copy stays there with the computer off. To
+undo the repair: start from that stick with the disk connected, **F9** menu →
+"Open a root shell", and type
+
+```sh
+hml-rimetti-efi              # lists the copies
+hml-rimetti-efi NAME         # puts that one back, after asking
+```
+
+It writes only on the partition the copy came from, after checking that the copy
+is intact, and reads it again at the end. The partition is damaged again as it
+was: this is for trying another way. Do not give those copies away: they may hold
+the Wi-Fi password and Apple files.
+
 ## Commands for trials (from the root shell)
 
 Two commands of the live system collect data for macOS 27 trials on your own

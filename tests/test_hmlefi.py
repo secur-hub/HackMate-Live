@@ -1,8 +1,11 @@
 """La partizione EFI rovinata da un blocco: si scrive solo quello che è certo."""
 
+import json
+import os
 import struct
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -52,13 +55,15 @@ def value(disk: bytearray, fat: int, cluster: int, new: int) -> None:
     struct.pack_into("<I", disk, where(fat, cluster), new)
 
 
-class Damaged(unittest.TestCase):
+class _Esp(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.dev = self.tmp / "esp.img"
         saved, hs.log = hs.log, lambda msg: None
         self.addCleanup(setattr, hs, "log", saved)
 
+
+class Damaged(_Esp):
     def look(self, disk) -> dict:
         self.dev.write_bytes(disk)
         got = hmlefi.look(str(self.dev))
@@ -142,6 +147,93 @@ class Damaged(unittest.TestCase):
             self.assertFalse(self.look(disk)["loader"])
         self.assertEqual(self.look(bytes(65536)), {})
         self.assertEqual(hmlefi.look("/non/esiste"), {})
+
+
+class Copies(_Esp):
+    """The copy on the stick: made before any writing, read again, put back byte by byte."""
+
+    def setUp(self):
+        super().setUp()
+        self.stick = self.tmp / "copie-efi"
+        self.stick.mkdir()
+        self.disk = fat32((2, 9, 6), sectors=4096)          # 2 MB
+        self.disk[1 << 20:(1 << 20) + 4096] = os.urandom(4096)
+        value(self.disk, 0, 9, 0)
+        self.dev.write_bytes(self.disk)
+        self.head = hmlefi.look(str(self.dev))["head"]
+
+    def free(self, size: int) -> None:
+        saved, hmlefi.shutil = hmlefi.shutil, types.SimpleNamespace(disk_usage=lambda p: types.SimpleNamespace(free=size))
+        self.addCleanup(setattr, hmlefi, "shutil", saved)
+
+    def save(self) -> str:
+        return hmlefi.save(str(self.dev), self.head, self.stick, {"partuuid": "abc", "model": "Disco"})
+
+    def spoil(self) -> None:
+        raw = bytearray(self.disk)
+        raw[:200000] = b"\xaa" * 200000
+        raw[-4096:] = b"\xbb" * 4096
+        self.dev.write_bytes(raw)
+
+    def test_whole_copy_goes_back_identical(self):
+        self.free(1 << 30)
+        name = self.save()
+        self.assertEqual(self.dev.read_bytes(), bytes(self.disk), "copying does not write on the disk")
+        self.assertEqual(sorted(p.name for p in self.stick.iterdir()),
+                         sorted([hmlefi.README, f"{name}.gz", f"{name}.json"]))
+        self.assertIn("hml-rimetti-efi", (self.stick / hmlefi.README).read_text(encoding="utf-8"))
+        self.assertTrue(hmlefi.copies(self.stick)[name]["whole"])
+        self.spoil()
+        ok, msg = hmlefi.restore(self.stick, name, str(self.dev), "abc")
+        self.assertTrue(ok, msg)
+        self.assertEqual(self.dev.read_bytes(), bytes(self.disk))
+        self.assertNotEqual(self.save(), name, "a second copy does not replace the first")
+        self.assertEqual(len(hmlefi.copies(self.stick)), 2)
+
+    def test_little_room_keeps_reserved_sectors_fats_and_root_folder(self):
+        self.free(40 << 20)
+        name = self.save()
+        self.assertTrue(name.endswith("-ridotta"), name)
+        info = hmlefi.copies(self.stick)[name]
+        self.assertEqual((info["whole"], info["bytes"]), (False, (DATA + 9 - 1) * 512))
+        raw = bytearray(self.disk)
+        raw[:self.head] = b"\0" * self.head
+        self.dev.write_bytes(raw)
+        ok, msg = hmlefi.restore(self.stick, name, str(self.dev), "abc")
+        self.assertTrue(ok, msg)
+        self.assertIn("ridotta", msg)
+        self.assertEqual(self.dev.read_bytes(), bytes(self.disk))
+
+    def test_no_room_no_copy(self):
+        self.free(1 << 20)
+        self.assertEqual(self.save(), "")
+        self.assertEqual(list(self.stick.iterdir()), [])
+        self.assertEqual(hmlefi.save(str(self.dev), self.head, self.stick / "manca"), "")
+
+    def test_a_copy_that_reads_back_different_is_not_a_copy(self):
+        self.free(1 << 30)
+        saved, hmlefi._digest = hmlefi._digest, lambda path: ("altro", 1)
+        self.addCleanup(setattr, hmlefi, "_digest", saved)
+        self.assertEqual(self.save(), "")
+        self.assertEqual(list(self.stick.iterdir()), [])
+
+    def test_never_put_back_elsewhere_or_from_a_bad_copy(self):
+        self.free(1 << 30)
+        name = self.save()
+        self.spoil()
+        before = self.dev.read_bytes()
+        gz = self.stick / f"{name}.gz"
+        self.assertFalse(hmlefi.restore(self.stick, name, str(self.dev), "un'altra")[0])
+        self.assertFalse(hmlefi.restore(self.stick, "efi-mai", str(self.dev), "abc")[0])
+        good = gz.read_bytes()
+        for bad in (good[:-2000], good[:3000] + bytes(255 - b for b in good[3000:3004]) + good[3004:]):
+            gz.write_bytes(bad)
+            self.assertFalse(hmlefi.restore(self.stick, name, str(self.dev), "abc")[0])
+        gz.write_bytes(good)
+        card = self.stick / f"{name}.json"
+        card.write_text(json.dumps(dict(json.loads(card.read_text(encoding="utf-8")), size=5)), encoding="utf-8")
+        self.assertFalse(hmlefi.restore(self.stick, name, str(self.dev), "abc")[0])
+        self.assertEqual(self.dev.read_bytes(), before)
 
 
 if __name__ == "__main__":

@@ -86,7 +86,8 @@ Verified in a virtual machine:
   boot stick must stay plugged in (a second stick is needed as the target).
   Below 2 GB the macOS download (700 MB, kept in RAM) may not fit.
 - **No persistence**: everything lives in RAM. At power-off everything is
-  lost except what was written to the target stick. This is a choice: no
+  lost except what was written to the target stick (and the copies of the EFI
+  partition on the complete stick). This is a choice: no
   state to corrupt, no data left behind.
 - **Secure Boot**: the ISO is not signed. It must be turned off in the BIOS
   (for macOS it has to be off anyway).
@@ -322,6 +323,11 @@ it neither replaces nor modifies it.
   a Ryzen. On a computer never tried macOS 27 may hang, stay with a black screen
   or restart: go back to one processor with F9 → "macOS 27 does not start? Go
   back to one processor". If the problem was something else, that is not enough.
+- **Damaged boot partition (EFI): repaired only if it is certain how it was.** The
+  copy of the state before goes on the complete stick (`copie-efi` folder):
+  without that stick connected, or without room, nothing is repaired. With little
+  room the copy holds only boot sectors, FATs and root folder. [How to put it
+  back](how-to-use.md#putting-the-boot-partition-back-as-it-was).
 - **USB sticks for exchanging files.** With macOS 27 and Anathema, FAT32 and exFAT
   have been tried: by Anathema's authors in a simulated computer, not by us.
 - **Accelerated Intel OpenGL: simulator only.** Not yet tried again with

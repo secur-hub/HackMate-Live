@@ -49,6 +49,7 @@ import signal
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import hmlefi
@@ -162,7 +163,7 @@ def requirements(online: bool | None = None) -> list[dict]:
 # --------------------------------------------------------------------------
 # Partizioni per l'area di lavoro
 def _lsblk() -> list[dict]:
-    rc, out = hs.run(["lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT,TRAN,MODEL,PKNAME,PARTTYPE"],
+    rc, out = hs.run(["lsblk", "-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT,TRAN,MODEL,PKNAME,PARTTYPE,PARTUUID"],
                      timeout=10)
     if rc != 0:
         return []
@@ -1420,6 +1421,37 @@ def _write_file(path: Path, text: str) -> None:
         raise OSError(f"{path.name} riletto diverso")
 
 
+@contextmanager
+def stick_copies():
+    """La cartella «copie-efi» sulla partizione HML-MACOS27 della chiavetta completa: resta anche dopo lo spegnimento, la
+    live invece vive in memoria. None se non c'è o non si scrive. All'uscita è tutto sulla chiavetta."""
+    part, mnt, folder = stick_copy_part(), hs.RUN / "chiavetta-copie", None
+    if part:
+        mnt.mkdir(parents=True, exist_ok=True)
+        rc, out = hs.run(["mount", "-t", "ext4", "-o", "rw", part, str(mnt)], timeout=60)
+        if rc != 0:
+            hs.log(f"copie efi {part}: {out.strip()}")
+        else:
+            folder = mnt / "copie-efi"
+            try:
+                folder.mkdir(mode=0o700, exist_ok=True)
+            except OSError as exc:
+                hs.log(f"copie efi {part}: {exc}")
+                folder = None
+    try:
+        yield folder
+    finally:
+        if part and rc == 0:
+            os.sync()
+            hs.run(["umount", str(mnt)], timeout=120)
+
+
+def part_by_uuid(uuid: str) -> str:
+    """Il dispositivo della partizione con quel codice (PARTUUID), "" se non è collegata o ce n'è più di una."""
+    found = [p for p in _lsblk() if uuid and p.get("type") == "part" and p.get("partuuid") == uuid]
+    return (found[0].get("path") or f"/dev/{found[0].get('name')}") if len(found) == 1 else ""
+
+
 # la guida e la voce del menu F9 guardano gli stessi dischi: uno alla volta, le cartelle di montaggio sono le stesse
 _ESP_LOCK = threading.RLock()
 
@@ -1431,8 +1463,8 @@ class _Refused(Exception):
 def _esp_change(dev: str, change) -> tuple[bool, str]:
     """Monta la partizione EFI di dev in scrittura, chiama change(cartella anathema, stato) -> messaggio, smonta. Dopo un
     blocco la partizione può essere rimasta a metà e Linux rifiutarla o tenerla in sola lettura: allora, solo se
-    dentro c'è il caricatore di Anathema ed è certo com'era, si rimette quello che manca, fsck.fat fa il resto (solo su
-    quella) e si riprova una volta. Chi chiama lo dice prima, nella domanda di conferma (repair_note)."""
+    dentro c'è il caricatore di Anathema ed è certo com'era, se ne salva una copia sulla chiavetta (senza copia non si
+    ripara), si rimette quello che manca, fsck.fat fa il resto (solo su quella) e si riprova una volta. Chi chiama lo dice prima, nella domanda di conferma (repair_note)."""
     if running():
         return False, L("Una costruzione o un'installazione è in corso: aspetta che finisca.",
                         "A build or an installation is running: wait until it is done.")
@@ -1447,6 +1479,19 @@ def _esp_change(dev: str, change) -> tuple[bool, str]:
                     "niente: serve l'assistenza (F9 → Modalità assistita) o installare di nuovo macOS 27.",
                     "I do not repair it: from what is left it is not certain how it was, and trying could lose more. I wrote "
                     "nothing: get remote help (F9 → Assisted mode) or install macOS 27 again.")
+            part = next((p for p in _lsblk() if (p.get("path") or f"/dev/{p.get('name')}") == dev), {})
+            with stick_copies() as folder:
+                saved = hmlefi.save(dev, look["head"], folder, {
+                    "partuuid": part.get("partuuid") or "",
+                    "model": " ".join(str((part.get("_disk") or {}).get("model") or "").split())}) if folder else ""
+            if not saved:
+                return False, msg + " " + L(
+                    "Si potrebbe riparare, ma prima devo salvarne una copia sulla chiavetta e non ci riesco: serve la "
+                    "chiavetta completa di HackMate-Live (quella con macOS 27 dentro), collegata e con un po' di posto libero. Non ho "
+                    "scritto niente su quel disco.",
+                    "It could be repaired, but first I must save a copy of it on the stick and I cannot: the complete "
+                    "HackMate-Live stick is needed (the one with macOS 27 inside), connected and with some free space. I wrote nothing on "
+                    "that disk.")
             try:
                 hmlefi.write(dev, look["writes"])
             except OSError as exc:
@@ -1455,22 +1500,24 @@ def _esp_change(dev: str, change) -> tuple[bool, str]:
             hs.log(f"anathema processori {dev}: fsck.fat {rc}: {out.strip()[-300:]}")
             ok, msg, broken = _esp_once(dev, change)
             if not broken:
-                msg = L("La partizione EFI era rimasta a metà: l'ho riparata. ",
-                        "The EFI partition had been left half-written: I repaired it. ") + msg
+                msg = L(f"La partizione EFI era rimasta a metà: l'ho riparata. Com'era prima è nella copia {saved} sulla "
+                        "chiavetta (per rimetterla: hml-rimetti-efi nella shell). ",
+                        f"The EFI partition had been left half-written: I repaired it. How it was before is in the copy "
+                        f"{saved} on the stick (to put it back: hml-rimetti-efi in the shell). ") + msg
             else:
                 msg += " " + L("Ho provato anche a ripararla, senza riuscirci: serve l'assistenza (F9 → Modalità assistita) "
-                               "o installare di nuovo macOS 27.",
+                               f"o installare di nuovo macOS 27. Com'era prima è nella copia {saved} sulla chiavetta.",
                                "I also tried to repair it, without success: get remote help (F9 → Assisted mode) or "
-                               "install macOS 27 again.")
+                               f"install macOS 27 again. How it was before is in the copy {saved} on the stick.")
     return ok, msg
 
 
 def repair_note() -> str:
     """Da dire prima di cambiare i processori di un disco: che cosa si fa se la sua partizione EFI non si apre."""
-    return L("Se dopo un blocco la partizione di avvio (EFI) di quel disco è rovinata, prima la riparo con fsck.fat: solo "
-             "quella partizione, non i tuoi file.",
-             "If a hang left that disk's boot partition (EFI) damaged, I repair it first with fsck.fat: only that "
-             "partition, not your files.")
+    return L("Se dopo un blocco la partizione di avvio (EFI) di quel disco è rovinata, prima ne salvo una copia sulla "
+             "chiavetta e poi la riparo, con le mie correzioni e fsck.fat: solo quella partizione, non i tuoi file.",
+             "If a hang left that disk's boot partition (EFI) damaged, I first save a copy of it on the stick and then "
+             "repair it, with my own fixes and fsck.fat: only that partition, not your files.")
 
 
 def _esp_once(dev: str, change) -> tuple[bool, str, bool]:
