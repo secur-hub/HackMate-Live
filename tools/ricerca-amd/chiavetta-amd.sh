@@ -4,6 +4,7 @@
 # gruppo di kext AMD. Il sistema (il disco con macOS 27) non cambia. Si esegue come root in alpine:3.25, con:
 #   /hml          rootfs-overlay/usr/local/lib/hackmate-live/anathema (le nostre patch al codice ufficiale)
 #   /ricerca-amd  tools/ricerca-amd
+#   /ricerca      tools/ricerca-igpu (solo collezione-anathema.py, per le copie fatte con Anathema d7a1104 in poi)
 #   /work/m27     la copia aperta (costruisci-in-alpine.sh importa): stick/stick.img e target_uuid
 # Variabili:
 #   LICENZE_APPLE=AGREE  si scaricano i KDK e le intestazioni del kernel dall'SDK di Apple
@@ -86,8 +87,33 @@ log "passo 70 con i kext AMD"
 M=$W/m27
 mkdir -p "$M/deb"
 cp /work/m27/target_uuid "$M/target_uuid"
-mcopy -n -i /work/m27/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI "$W/BOOTX64.EFI"
+ORIG=/work/m27/stick/stick.img
+[ -f /work/m27/stick/stick.img.originale ] && ORIG=/work/m27/stick/stick.img.originale
+mcopy -n -i "$ORIG" ::/EFI/BOOT/BOOTX64.EFI "$W/BOOTX64.EFI"
 P=tools/m27/r273/pipeline
+# Anathema dal main d7a1104 in poi (la versione della chiavetta 1.12): la collezione porta dentro la lista dei programmi
+# di sistema del disco installato, e caricatore e collezione vanno in coppia. Stesse regole di
+# tools/ricerca-igpu/chiavetta-intel.sh; le versioni di prima (beta1) non hanno stick_list_args e restano come prima.
+NUOVA=0
+grep -q 'stick_list_args' "$P/70-stick-portable.sh" && NUOVA=1
+caricatore_nuovo=0; grep -aq 'anx_no_trust_list' "$W/BOOTX64.EFI" && caricatore_nuovo=1
+[ $NUOVA = $caricatore_nuovo ] || { echo "il caricatore della copia non è della stessa versione di Anathema ($REV): coppia mai provata, ci si ferma"; exit 6; }
+if [ $NUOVA = 1 ]; then
+	log "lista dei programmi di sistema (Anathema nuovo)"
+	mcopy -n -i "$ORIG" ::/anathema/xkc.bin "$W/installata.bin"
+	rm -f "$M/trustcache.bin"
+	python3 -I /ricerca/collezione-anathema.py lista "$W/installata.bin" "$M/trustcache.bin" \
+		|| { echo "la collezione della copia non ha la lista dei programmi di sistema: ci si ferma"; exit 6; }
+	"$AM" trust-cache-info "$M/trustcache.bin" --uuid "$(head -n1 "$M/target_uuid" | tr -d '[:space:]')" \
+		|| { echo "la lista non è di questo disco (target_uuid): ci si ferma"; exit 6; }
+	# elenco dei driver (plist del prelink): posto per 1 MB invece di 512 KB, come per portatili e Wi-Fi (F24)
+	if [ -n "$RADICI" ]; then
+		grep -qx '    PLIST_RESERVE = 0x80000' tools/kcbuild.py \
+			&& grep -qx '    STUB_VA\[0\] = cur + PLIST_RESERVE + 0x1000 + 0x800' tools/kcbuild.py \
+			|| { echo "kcbuild.py di questa versione non ha la riserva dell'elenco attesa"; exit 4; }
+		sed -i 's/^    PLIST_RESERVE = 0x80000$/    PLIST_RESERVE = 0x100000/' tools/kcbuild.py
+	fi
+fi
 if [ -n "$RADICI" ]; then
 	sed -i -e 's|--ext "$S/ext_ana" --ext "$KDK273/Extensions"|--ext "$S/ext_ana" --ext "$AMD_EXT" --ext "$KDK273/Extensions"|' \
 		-e "s|com.apple.AppleGraphicsDeviceControl net.summyt.anathema.accel|com.apple.AppleGraphicsDeviceControl $RADICI net.summyt.anathema.accel|" \
@@ -100,6 +126,14 @@ export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sd
 (cd "$P" && ./70-stick-portable.sh)
 cp "$M/stick/kcbuild.log" /work/kcbuild-amd.log
 awk '{print $1, $2, $3}' "$M/stick/xkc_raw.bin.map" > /work/mappa-amd.txt
+if [ $NUOVA = 1 ]; then
+	python3 -I /ricerca/collezione-anathema.py confronta "$W/installata.bin" "$M/stick/xkc.bin" \
+		|| { echo "alla collezione con i kext AMD mancano kext della copia: ci si ferma"; exit 7; }
+	python3 -I /ricerca/collezione-anathema.py lista "$M/stick/xkc.bin" "$W/lista-nuova.bin" >/dev/null \
+		&& cmp -s "$W/lista-nuova.bin" "$M/trustcache.bin" \
+		|| { echo "la lista dei programmi di sistema non è arrivata intera nella collezione nuova"; exit 7; }
+	echo "la lista dei programmi di sistema della copia è nella collezione nuova"
+fi
 n=$(stat -c %s "$M/stick/xkc.bin")
 echo "collezione: $n byte ($((n / 1048576)) MB), kext AMD nella mappa: $(grep -c -E '\.(AMD|ATI)' /work/mappa-amd.txt || true)"
 python3 -I -c 'import sys

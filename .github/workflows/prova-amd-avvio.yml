@@ -16,9 +16,9 @@ on:
         type: string
         default: ""
       copia_da:
-        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale"
+        description: "Numero della prova anathema-prova con il file PERSONALE-cifrato-anathema-risultato-finale: 51586887077 = Anathema d7a1104 con la lista di fiducia, la base della chiavetta 1.12; 50842167900 = v0.1.0-beta1, le prove di A7-A31"
         type: string
-        default: "50842167900"
+        default: "51586887077"
       gruppo:
         description: "Kext AMD nella collezione: nessuno = controllo; navi21 (RX 6800/6900), navi10, polaris10, vega10 = con la sola HWLibs (polaris10-fb = polaris10 più AMDFramebuffer, che prende gli AtiFbStub del controller) scelta per le schede da PC (X6000/X4000/X5000); navi-tutte = famiglia Navi con tutte le HWLibs (142 MB, oltre l'area dei registri)"
         type: choice
@@ -37,9 +37,9 @@ on:
         type: string
         default: "20"
       scheda:
-        description: "Scheda AMD finta in QEMU: nessuna (come prima), 73bf (Navi 21, RX 6800 XT, tools/simulatore-amd, senza ROM) o 73bf-rom (con una ROM minima scritta da noi: intestazioni ATOM e tabelle inventate firmwareinfo, umc_info, vram_info GDDR6; crea-rom.py); 67df / 67df-rom = Polaris RX 580 (hml-amd modello=rx580; ROM ATOM v1.1 di crea-rom.py --polaris), 570-rom = RX 570"
+        description: "Scheda AMD finta in QEMU: nessuna (come prima), 73bf (Navi 21, RX 6800 XT, tools/simulatore-amd, senza ROM) o 73bf-rom (con una ROM minima scritta da noi: intestazioni ATOM e tabelle inventate firmwareinfo, umc_info, vram_info GDDR6; crea-rom.py); 67df / 67df-rom = Polaris RX 580 (hml-amd modello=rx580; ROM ATOM v1.1 di crea-rom.py --polaris), 570-rom = RX 570; 570-hdmi = la scheda da imitare: ASUS RX 570 da 8 GB (1043:0519, revisione EF) con un monitor HDMI acceso"
         type: choice
-        options: [nessuna, 73bf, 73bf-rom, 67df, 67df-rom, 570-rom]
+        options: [nessuna, 73bf, 73bf-rom, 67df, 67df-rom, 570-rom, 570-hdmi]
         default: nessuna
       argomenti:
         description: "Argomenti di avvio di macOS in più"
@@ -63,7 +63,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
-      ANATHEMA_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
+      # la versione di Anathema con cui è fatta la copia: caricatore, strumenti e collezione vanno in coppia
+      ANATHEMA_REV: ${{ github.event.inputs.copia_da == '51586887077' && 'd7a1104c9a0aab6875da7c0f14e9742f0544db77' || '9a5310c95e9ec7d8efaacf913426f472496748a1' }}
       COPIA_DA: ${{ github.event.inputs.copia_da }}
       MINUTI: ${{ github.event.inputs.minuti }}
       GRUPPO: ${{ github.event.inputs.gruppo || 'navi21' }}
@@ -139,9 +140,14 @@ jobs:
         if: env.SCHEDA != 'nessuna'
         run: |
           [ "$SCHEDA" != 73bf-rom ] || python3 -I tools/simulatore-amd/crea-rom.py /work/hml-amd.rom 73BF
-          case $SCHEDA in 67df-rom|570-rom) python3 -I tools/simulatore-amd/crea-rom.py /work/hml-amd.rom 67DF --polaris ;; esac
+          case $SCHEDA in
+            67df-rom|570-rom) python3 -I tools/simulatore-amd/crea-rom.py /work/hml-amd.rom 67DF --polaris ;;
+            570-hdmi) python3 -I tools/simulatore-amd/crea-rom.py /work/hml-amd.rom 67DF --polaris --hdmi --sottosistema=1043:0519 ;;
+          esac
           sudo docker build -q -t hml-qemu-amd tools/simulatore-amd
           sudo docker run --rm hml-qemu-amd sh -c 'qemu-system-x86_64 --version | head -1; qemu-system-x86_64 -device help | grep hml-amd'
+          echo "== prova della scheda finta senza macOS (qtest)"
+          sudo docker run --rm -v "$PWD/tools/simulatore-amd:/amd:ro" hml-qemu-amd python3 -I /amd/prova-qtest.py
 
       - name: Copia personale cifrata
         env:
@@ -173,7 +179,7 @@ jobs:
           sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" \
             -e HML_AMD_RADICI="$HML_AMD_RADICI" -e HML_HWLIBS="$HML_HWLIBS" -e HML_AMD_ENTITLEMENT="$HML_AMD_ENTITLEMENT" -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-amd:/ricerca-amd:ro" \
-            alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca-amd/chiavetta-amd.sh' 2>&1 | tail -40
+            -v "$PWD/tools/ricerca-igpu:/ricerca:ro" alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca-amd/chiavetta-amd.sh' 2>&1 | tail -40
           grep -A8 '^UNRESOLVED' /work/kcbuild-amd.log || true
 
       - name: Disco con macOS 27 (scritto come fa la live)
@@ -181,7 +187,7 @@ jobs:
           set -o pipefail
           truncate -s 40G /work/usb.raw
           loop=$(sudo losetup --find --show /work/usb.raw)
-          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+          sudo docker run --rm --privileged -v /dev:/dev -e ANATHEMA_REV="$ANATHEMA_REV" -e HML_DISCO_INTERO=0 -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop" | tail -8
           sudo losetup -d "$loop"
@@ -225,7 +231,8 @@ jobs:
           if [ "$SCHEDA" != nessuna ]; then
             IMG=hml-qemu-amd; AMD="-device hml-amd,id=amd,addr=05.0,bar64=off"
             case $SCHEDA in 67df*) AMD="$AMD,modello=rx580" ;; 570*) AMD="$AMD,modello=rx570" ;; esac
-            case $SCHEDA in *-rom) AMD="$AMD,vbios=/work/hml-amd.rom" ;; esac
+            case $SCHEDA in *-rom|*-hdmi) AMD="$AMD,vbios=/work/hml-amd.rom" ;; esac
+            [ "$SCHEDA" != 570-hdmi ] || AMD="$AMD,memsize-mb=8192,sub-vendor=0x1043,sub-id=0x0519,revisione=0xEF,monitor=1"
             [ -z "$OPZIONI_SCHEDA" ] || AMD="$AMD,$OPZIONI_SCHEDA"
           fi
           # ponti=si: dispositivi noti dietro porte PCIe (pcie-root-port) come sui PC veri. rp1 con l'hotplug nativo
@@ -285,14 +292,14 @@ jobs:
           grep -aiE "kext collection|LOG AREA|log area|kernel log moved|kprintf (copied|hook)|xmark|load area|overlaps|boot data:|jumping|exiting boot services|fail" serial.log | awk '!s[$0]++' | cut -c1-220 | head -40
           echo "== andamento (righe della seriale e schermo, ogni minuto)"; cat andamento.txt 2>/dev/null
           echo "== kernel: kext AMD (avvio, matching, errori)"
-          grep -aiE "AMD[0-9A-Za-z]*(Controller|Radeon|Support|Framebuffer|HWServices|HWLibs)|ATIRadeon|com\.apple\.kext\.AMD|Radeon|X6000|X4000|HWServices|HWLibs|LoadPlugIn|Navi|Polaris|Ellesmere|Baffin|ATY,|Ati[A-Z]|ATI[A-Z ]|AtiFbStub|\[AMD|AMD[ :]|1002|73bf|67df|VBIOS|atom|CAIL|SMU|SMC|PowerPlay" serial.log | grep -v "amd_vanilla" | awk '!s[$0]++' | cut -c1-240 | head -300
+          grep -aiE "AMD[0-9A-Za-z]*(Controller|Radeon|Support|Framebuffer|HWServices|HWLibs)|ATIRadeon|com\.apple\.kext\.AMD|Radeon|X6000|X4000|HWServices|HWLibs|LoadPlugIn|Navi|Polaris|Ellesmere|Baffin|ATY,|Ati[A-Z]|ATI[A-Z ]|AtiFbStub|\[AMD|AMD[ :]|1002|73bf|67df|VBIOS|atom|CAIL|SMU|SMC|PowerPlay|EDID" serial.log | grep -v "amd_vanilla" | awk '!s[$0]++' | cut -c1-240 | head -300
           if [ "$SCHEDA" != nessuna ]; then
             echo "== kernel: la scheda nel registro di IOKit (display, pci1002; con argomenti io=... anche attach/probe/start)"
-            grep -aiE "display|pci1002|73bf|67df|::probe\(|::start\(" serial.log | grep -aiE "display|pci1002|73bf|67df|AMD|ATI|Radeon" | awk '!s[$0]++' | cut -c1-240 | head -80
+            grep -aiE "display|pci1002|73bf|67df|::probe\(|::start\(|::attach\(" serial.log | grep -aiE "display|pci1002|73bf|67df|AMD|ATI|Radeon" | awk '!s[$0]++' | cut -c1-240 | head -80
             echo "== kernel: radice PCI di Anathema e ponti"
             grep -aiE "AnathemaPCIRoot|pci-bridge|IOPCI2PCIBridge|00:05\.0" serial.log | awk '!s[$0]++' | cut -c1-240 | head -40
             echo "== finta Navi 21: dispositivo, spazio PCI, SMU, doorbell"
-            grep -a "hml-amd: \(1002\|pci\|SMU\|SMC\|doorbell\)" qemu.log | head -300
+            grep -a "hml-amd: \(1002\|pci\|SMU\|SMC\|doorbell\|monitor\)" qemu.log | head -300
             echo "== finta Navi 21: ROM d'espansione (conteggi; letture una per una solo dopo quelle del firmware)"
             grep -a "hml-amd: rom" qemu.log | awk '/nuova serie/{f=1} f || /rom: [0-9]/' | head -700
             echo "== finta Navi 21: riepiloghi ogni 30 s (registri più letti e scritti, ultimi accessi)"
