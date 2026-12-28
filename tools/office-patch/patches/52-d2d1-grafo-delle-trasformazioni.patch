@@ -1,0 +1,1175 @@
+Titolo:  52-d2d1-grafo-delle-trasformazioni
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Gli effetti scritti da un programma e fatti di più trasformazioni ora si disegnano: fusione, spostamento, bordo, limiti, un effetto dentro
+  un altro (CreateTransformNodeFromEffect, che prima rispondeva «non disponibile») e il passaggio diretto. Un nodo può servirne più di uno.
+  SetOutputBuffer ora risponde «va bene» ma si lavora sempre a 8 bit per colore: quella parte resta una risposta vuota.
+
+diff --git a/dlls/d2d1/d2d1_private.h b/dlls/d2d1/d2d1_private.h
+index e74a192eccb5cde826ffbe488dca6ef679f580ae..ece47059c0a60a45684df4a904b4c73836b3c7b2 100644
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -800,10 +800,20 @@ HRESULT d2d_effect_property_get_uint32_value(const struct d2d_effect_properties
+ HRESULT d2d_device_init(struct d2d_device *device, ID2D1Factory1 *factory, IDXGIDevice *dxgi_device,
+         bool allow_get_dxgi_device);
+ 
++enum d2d_transform_type
++{
++    D2D_TRANSFORM_OFFSET,
++    D2D_TRANSFORM_BLEND,
++    D2D_TRANSFORM_BORDER,
++    D2D_TRANSFORM_BOUNDS_ADJUSTMENT,
++    D2D_TRANSFORM_EFFECT,
++};
++
+ struct d2d_transform
+ {
+     ID2D1TransformNode ID2D1TransformNode_iface;
+     LONG refcount;
++    enum d2d_transform_type type;
+ 
+     union
+     {
+@@ -815,11 +825,15 @@ struct d2d_transform
+             D2D1_EXTEND_MODE mode_y;
+         } border;
+         D2D1_RECT_L bounds;
++        struct d2d_effect *effect;
+     };
+ 
+     UINT32 input_count;
+ };
+ 
++/* NULL for the transforms implemented by the application. */
++struct d2d_transform *unsafe_impl_from_ID2D1TransformNode(ID2D1TransformNode *iface);
++
+ enum d2d_render_info_mask
+ {
+     D2D_RENDER_INFO_PIXEL_SHADER = 0x1,
+@@ -838,18 +852,16 @@ struct d2d_render_info
+ 
+ struct d2d_transform_node
+ {
++    /* Only used while drawing, to give the output of a node to the effect of another node. */
++    ID2D1Image ID2D1Image_iface;
+     struct list entry;
++    struct d2d_transform_graph *graph;
+     ID2D1TransformNode *object;
+     struct d2d_render_info *render_info;
++    /* Each input is connected to a node or to an input of the effect, stored as index + 1. */
+     struct d2d_transform_node **inputs;
++    unsigned int *effect_inputs;
+     unsigned int input_count;
+-    struct d2d_transform_node *output;
+-};
+-
+-struct d2d_transform_node_connection
+-{
+-    struct d2d_transform_node *node;
+-    unsigned int index;
+ };
+ 
+ struct d2d_transform_graph
+@@ -857,7 +869,7 @@ struct d2d_transform_graph
+     ID2D1TransformGraph ID2D1TransformGraph_iface;
+     LONG refcount;
+ 
+-    struct d2d_transform_node_connection *inputs;
++    struct d2d_effect *effect;
+     unsigned int input_count;
+ 
+     struct d2d_transform_node *output;
+@@ -886,6 +898,10 @@ struct d2d_effect
+ HRESULT d2d_effect_create(struct d2d_device_context *context, const CLSID *effect_id,
+         ID2D1Effect **effect);
+ struct d2d_effect *d2d_effect_from_image(ID2D1Image *image);
++struct d2d_transform_node *d2d_transform_node_from_image(ID2D1Image *image);
++ID2D1Image *d2d_transform_node_get_input(const struct d2d_transform_node *node, unsigned int index);
++ID2D1Image *d2d_effect_get_graph_output(struct d2d_effect *effect);
++void d2d_effect_prepare_graph(struct d2d_effect *effect, const D2D1_RECT_L *rect);
+ bool d2d_effect_get_property(struct d2d_effect *effect, UINT32 index, void *value, UINT32 size);
+ struct d2d_render_info *d2d_effect_prepare_render_info(struct d2d_effect *effect, const D2D1_RECT_L *rect);
+ void d2d_effect_init_properties(struct d2d_effect *effect, struct d2d_effect_properties *properties);
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index 4b4398bc2ac699b7b4dca23252ce02b2ee09f3a1..17a6724a94bff5bc4c997aafe4478c145706df3d 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2996,20 +2996,65 @@ static bool d2d_effect_get_transform(struct d2d_effect *effect, const CLSID *cls
+     return true;
+ }
+ 
++/* While an effect is used as a transform node, its inputs are the ones of the node. */
++static void d2d_transform_node_bind(struct d2d_transform_node *node, struct d2d_effect *effect, ID2D1Image **saved)
++{
++    unsigned int i, count = min(min(effect->input_count, node->input_count), 8);
++    ID2D1Image *input;
++
++    for (i = 0; i < count; ++i)
++    {
++        saved[i] = effect->inputs[i];
++        if ((input = d2d_transform_node_get_input(node, i)))
++            effect->inputs[i] = input;
++    }
++}
++
++static void d2d_transform_node_unbind(struct d2d_transform_node *node, struct d2d_effect *effect, ID2D1Image **saved)
++{
++    unsigned int i, count = min(min(effect->input_count, node->input_count), 8);
++
++    for (i = 0; i < count; ++i)
++        effect->inputs[i] = saved[i];
++}
++
+ static float d2d_effect_get_margin(struct d2d_device_context *context, ID2D1Image *image,
+         const D2D1_MATRIX_3X2_F *transform, unsigned int depth)
+ {
++    struct d2d_transform_node *node = d2d_transform_node_from_image(image);
+     struct d2d_effect *effect = d2d_effect_from_image(image);
+     D2D1_MATRIX_3X2_F m = *transform, t;
+     float margin = 0.0f, deviation;
++    ID2D1Image *output, *input;
+     unsigned int i;
+     CLSID clsid;
+ 
++    if (node && depth <= 32)
++    {
++        struct d2d_transform *node_transform = unsafe_impl_from_ID2D1TransformNode(node->object);
++        ID2D1Image *saved[8];
++
++        if (node_transform && node_transform->type == D2D_TRANSFORM_EFFECT)
++        {
++            d2d_transform_node_bind(node, node_transform->effect, saved);
++            margin = d2d_effect_get_margin(context, &node_transform->effect->ID2D1Image_iface, transform, depth + 1);
++            d2d_transform_node_unbind(node, node_transform->effect, saved);
++            return margin;
++        }
++        for (i = 0; i < node->input_count; ++i)
++        {
++            if ((input = d2d_transform_node_get_input(node, i)))
++                margin = max(margin, d2d_effect_get_margin(context, input, transform, depth + 1));
++        }
++        return margin;
++    }
+     if (!effect || depth > 32 || !d2d_effect_get_property(effect, D2D1_PROPERTY_CLSID, &clsid, sizeof(clsid)))
+         return 0.0f;
+     /* The tile is evaluated on its own, with its own margin. */
+     if (IsEqualGUID(&clsid, &CLSID_D2D1Tile))
+         return 0.0f;
++    if ((output = d2d_effect_get_graph_output(effect)))
++        return d2d_effect_get_margin(context, output, transform, depth + 1);
+     if (d2d_effect_get_transform(effect, &clsid, &t))
+     {
+         d2d_matrix_multiply(&t, &m);
+@@ -3431,13 +3476,260 @@ done:
+ static bool d2d_effect_evaluate(struct d2d_device_context *context, ID2D1Image *image,
+         const D2D1_MATRIX_3X2_F *transform, D2D1_SIZE_U size, struct d2d_effect_buffer *buffer, unsigned int depth);
+ 
++/* The pixels covered by a rectangle of an image. */
++static void d2d_effect_get_target_rect(const struct d2d_device_context *context, const D2D1_RECT_F *rect,
++        const D2D1_MATRIX_3X2_F *m, D2D1_RECT_F *bounds)
++{
++    float scale = context->drawing_state.unitMode == D2D1_UNIT_MODE_PIXELS ? 1.0f : context->desc.dpiX / 96.0f;
++    unsigned int i;
++
++    d2d_rect_set(bounds, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
++    for (i = 0; i < 4; ++i)
++    {
++        float x = (i & 1) ? rect->right : rect->left, y = (i & 2) ? rect->bottom : rect->top;
++
++        d2d_rect_expand(bounds, &(D2D1_POINT_2F){(x * m->_11 + y * m->_21 + m->_31) * scale,
++                (x * m->_12 + y * m->_22 + m->_32) * scale});
++    }
++}
++
++static void d2d_effect_buffer_crop(const struct d2d_device_context *context, struct d2d_effect_buffer *buffer,
++        const D2D1_RECT_F *rect, const D2D1_MATRIX_3X2_F *m)
++{
++    D2D1_RECT_F bounds;
++    unsigned int x, y;
++
++    d2d_effect_get_target_rect(context, rect, m, &bounds);
++    for (y = 0; y < buffer->size.height; ++y)
++    {
++        for (x = 0; x < buffer->size.width; ++x)
++        {
++            if (x + 0.5f < bounds.left || x + 0.5f >= bounds.right
++                    || y + 0.5f < bounds.top || y + 0.5f >= bounds.bottom)
++                memset(&buffer->data[((size_t)y * buffer->size.width + x) * 4], 0, 4);
++        }
++    }
++}
++
++static float d2d_effect_blend_factor(D2D1_BLEND blend, float s, float sa, float d, float da, float factor)
++{
++    switch (blend)
++    {
++        case D2D1_BLEND_ZERO: return 0.0f;
++        case D2D1_BLEND_ONE: return 1.0f;
++        case D2D1_BLEND_SRC_COLOR: return s;
++        case D2D1_BLEND_INV_SRC_COLOR: return 1.0f - s;
++        case D2D1_BLEND_SRC_ALPHA: return sa;
++        case D2D1_BLEND_INV_SRC_ALPHA: return 1.0f - sa;
++        case D2D1_BLEND_DEST_ALPHA: return da;
++        case D2D1_BLEND_INV_DEST_ALPHA: return 1.0f - da;
++        case D2D1_BLEND_DEST_COLOR: return d;
++        case D2D1_BLEND_INV_DEST_COLOR: return 1.0f - d;
++        case D2D1_BLEND_SRC_ALPHA_SAT: return min(sa, 1.0f - da);
++        case D2D1_BLEND_BLEND_FACTOR: return factor;
++        case D2D1_BLEND_INV_BLEND_FACTOR: return 1.0f - factor;
++        default: return 1.0f;
++    }
++}
++
++/* Draw an image over another one, only where the first one exists. */
++static void d2d_effect_buffer_blend(struct d2d_effect_buffer *dst, const struct d2d_effect_buffer *src,
++        const D2D1_BLEND_DESCRIPTION *desc, const D2D1_RECT_F *bounds)
++{
++    /* The factors are RGBA, the pixels are BGRA. */
++    static const unsigned int factor_index[] = {2, 1, 0, 3};
++    unsigned int x, y, c, a8, v;
++    bool source_over;
++
++    /* The usual blending of images with premultiplied alpha. */
++    source_over = desc->sourceBlend == D2D1_BLEND_ONE && desc->destinationBlend == D2D1_BLEND_INV_SRC_ALPHA
++            && desc->blendOperation == D2D1_BLEND_OPERATION_ADD && desc->sourceBlendAlpha == D2D1_BLEND_ONE
++            && desc->destinationBlendAlpha == D2D1_BLEND_INV_SRC_ALPHA
++            && desc->blendOperationAlpha == D2D1_BLEND_OPERATION_ADD;
++
++    for (y = 0; y < dst->size.height; ++y)
++    {
++        const BYTE *s = src->data + (size_t)y * dst->size.width * 4;
++        BYTE *d = dst->data + (size_t)y * dst->size.width * 4;
++
++        if (bounds && (y + 0.5f < bounds->top || y + 0.5f >= bounds->bottom))
++            continue;
++        for (x = 0; x < dst->size.width; ++x, s += 4, d += 4)
++        {
++            float sa = s[3] / 255.0f, da = d[3] / 255.0f;
++
++            if (bounds && (x + 0.5f < bounds->left || x + 0.5f >= bounds->right))
++                continue;
++            if (source_over)
++            {
++                if (!(a8 = 255 - s[3]))
++                {
++                    memcpy(d, s, 4);
++                    continue;
++                }
++                for (c = 0; c < 4; ++c)
++                {
++                    v = s[c] + (d[c] * a8 + 127) / 255;
++                    d[c] = min(v, 255);
++                }
++                continue;
++            }
++            for (c = 0; c < 4; ++c)
++            {
++                float sc = s[c] / 255.0f, dc = d[c] / 255.0f, factor = desc->blendFactor[factor_index[c]];
++                D2D1_BLEND_OPERATION op = c == 3 ? desc->blendOperationAlpha : desc->blendOperation;
++                D2D1_BLEND sb = c == 3 ? desc->sourceBlendAlpha : desc->sourceBlend;
++                D2D1_BLEND db = c == 3 ? desc->destinationBlendAlpha : desc->destinationBlend;
++                float a, b;
++
++                /* For the alpha channel this factor is always 1. */
++                a = c == 3 && sb == D2D1_BLEND_SRC_ALPHA_SAT ? sc
++                        : sc * d2d_effect_blend_factor(sb, sc, sa, dc, da, factor);
++                b = c == 3 && db == D2D1_BLEND_SRC_ALPHA_SAT ? dc
++                        : dc * d2d_effect_blend_factor(db, sc, sa, dc, da, factor);
++                switch (op)
++                {
++                    case D2D1_BLEND_OPERATION_SUBTRACT: a -= b; break;
++                    case D2D1_BLEND_OPERATION_REV_SUBTRACT: a = b - a; break;
++                    case D2D1_BLEND_OPERATION_MIN: a = min(sc, dc); break;
++                    case D2D1_BLEND_OPERATION_MAX: a = max(sc, dc); break;
++                    default: a += b; break;
++                }
++                d[c] = d2d_effect_to_byte(a);
++            }
++        }
++    }
++}
++
++/* The bounds of an image, in its own space. It fails when they're infinite or not known. */
++static bool d2d_effect_get_bounds(struct d2d_device_context *context, ID2D1Image *image,
++        D2D1_RECT_F *bounds, unsigned int depth)
++{
++    float scale = context->drawing_state.unitMode == D2D1_UNIT_MODE_PIXELS ? 1.0f : context->desc.dpiX / 96.0f;
++    struct d2d_transform_node *node = d2d_transform_node_from_image(image);
++    struct d2d_effect *effect = d2d_effect_from_image(image);
++    D2D1_MATRIX_3X2_F t;
++    D2D1_RECT_F rect, r;
++    unsigned int i;
++    CLSID clsid;
++    bool ret;
++
++    if (depth > 32)
++        return false;
++
++    if (node)
++    {
++        struct d2d_transform *transform = unsafe_impl_from_ID2D1TransformNode(node->object);
++        ID2D1Image *saved[8], *input = d2d_transform_node_get_input(node, 0);
++
++        if (!transform || !input)
++            return false;
++        switch (transform->type)
++        {
++            case D2D_TRANSFORM_EFFECT:
++                d2d_transform_node_bind(node, transform->effect, saved);
++                ret = d2d_effect_get_bounds(context, &transform->effect->ID2D1Image_iface, bounds, depth + 1);
++                d2d_transform_node_unbind(node, transform->effect, saved);
++                return ret;
++
++            case D2D_TRANSFORM_OFFSET:
++                if (!d2d_effect_get_bounds(context, input, &r, depth + 1))
++                    return false;
++                d2d_rect_set(bounds, r.left + transform->offset.x / scale, r.top + transform->offset.y / scale,
++                        r.right + transform->offset.x / scale, r.bottom + transform->offset.y / scale);
++                return true;
++
++            case D2D_TRANSFORM_BOUNDS_ADJUSTMENT:
++                d2d_rect_set(bounds, transform->bounds.left / scale, transform->bounds.top / scale,
++                        transform->bounds.right / scale, transform->bounds.bottom / scale);
++                return true;
++
++            case D2D_TRANSFORM_BLEND:
++                if (!d2d_effect_get_bounds(context, input, bounds, depth + 1))
++                    return false;
++                for (i = 1; i < node->input_count; ++i)
++                {
++                    if (!(input = d2d_transform_node_get_input(node, i)))
++                        continue;
++                    if (!d2d_effect_get_bounds(context, input, &r, depth + 1))
++                        return false;
++                    d2d_rect_set(bounds, min(bounds->left, r.left), min(bounds->top, r.top),
++                            max(bounds->right, r.right), max(bounds->bottom, r.bottom));
++                }
++                return true;
++
++            default:
++                return false;
++        }
++    }
++
++    if (!effect)
++    {
++        ID2D1Bitmap *bitmap;
++
++        if (FAILED(ID2D1Image_QueryInterface(image, &IID_ID2D1Bitmap, (void **)&bitmap)))
++            return false;
++        ID2D1Bitmap_Release(bitmap);
++        return SUCCEEDED(ID2D1DeviceContext6_GetImageLocalBounds(&context->ID2D1DeviceContext6_iface, image, bounds));
++    }
++
++    if ((image = d2d_effect_get_graph_output(effect)))
++        return d2d_effect_get_bounds(context, image, bounds, depth + 1);
++    if (!effect->input_count || !effect->inputs[0]
++            || !d2d_effect_get_property(effect, D2D1_PROPERTY_CLSID, &clsid, sizeof(clsid)))
++        return false;
++    if (IsEqualGUID(&clsid, &CLSID_D2D1Crop) || IsEqualGUID(&clsid, &CLSID_D2D1Atlas))
++    {
++        if (!d2d_effect_get_bounds(context, effect->inputs[0], &r, depth + 1)
++                || !d2d_effect_get_input_rect(effect, &rect))
++            return false;
++        d2d_rect_intersect(&r, &rect);
++    }
++    else if (IsEqualGUID(&clsid, &CLSID_D2D1ColorMatrix) || IsEqualGUID(&clsid, &CLSID_D2D12DAffineTransform))
++    {
++        if (!d2d_effect_get_bounds(context, effect->inputs[0], &r, depth + 1))
++            return false;
++    }
++    else
++    {
++        return false;
++    }
++    *bounds = r;
++    if (d2d_effect_get_transform(effect, &clsid, &t))
++    {
++        d2d_rect_set(bounds, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
++        for (i = 0; i < 4; ++i)
++        {
++            D2D1_POINT_2F point;
++
++            d2d_point_transform(&point, &t, (i & 1) ? r.right : r.left, (i & 2) ? r.bottom : r.top);
++            d2d_rect_expand(bounds, &point);
++        }
++    }
++    return true;
++}
++
+ /* Find the two pixels of a tile, and their weight, for a position along one of its axes. */
+-static float d2d_effect_tile_position(double v, double length, unsigned int pixel_length, unsigned int *index)
++static float d2d_effect_tile_position(double v, double length, unsigned int pixel_length,
++        D2D1_EXTEND_MODE mode, unsigned int *index)
+ {
+     double f;
+     int i;
+ 
+-    v -= length * floor(v / length);
++    if (mode == D2D1_EXTEND_MODE_WRAP)
++    {
++        v -= length * floor(v / length);
++    }
++    else if (mode == D2D1_EXTEND_MODE_MIRROR)
++    {
++        v -= 2.0 * length * floor(v / (2.0 * length));
++        if (v > length)
++            v = 2.0 * length - v;
++    }
++    else
++    {
++        v = min(max(v, 0.0), length);
++    }
+     f = v - 0.5;
+     i = (int)floor(f);
+     f -= i;
+@@ -3449,15 +3741,22 @@ static float d2d_effect_tile_position(double v, double length, unsigned int pixe
+         f = 0.0;
+         ++i;
+     }
++    if (mode != D2D1_EXTEND_MODE_WRAP)
++    {
++        index[0] = min(max(i, 0), (int)pixel_length - 1);
++        index[1] = min(max(i + 1, 0), (int)pixel_length - 1);
++        return f;
++    }
+     index[0] = i < 0 ? pixel_length - 1 : i >= pixel_length ? 0 : i;
+     index[1] = index[0] + 1 == pixel_length ? 0 : index[0] + 1;
+     return f;
+ }
+ 
+-/* Repeat a rectangle of the input over the whole output. The rectangle is evaluated once, at the
++/* Extend a rectangle of the input over the whole output. The rectangle is evaluated once, at the
+  * scale of the output, and then sampled. */
+-static bool d2d_effect_evaluate_tile(struct d2d_device_context *context, struct d2d_effect *effect,
+-        const D2D1_MATRIX_3X2_F *transform, D2D1_SIZE_U size, struct d2d_effect_buffer *buffer, unsigned int depth)
++static bool d2d_effect_evaluate_tile(struct d2d_device_context *context, ID2D1Image *input, D2D1_RECT_F rect,
++        D2D1_EXTEND_MODE mode_x, D2D1_EXTEND_MODE mode_y, const D2D1_MATRIX_3X2_F *transform,
++        D2D1_SIZE_U size, struct d2d_effect_buffer *buffer, unsigned int depth)
+ {
+     static const float max_size = 8192.0f;
+ 
+@@ -3471,15 +3770,13 @@ static bool d2d_effect_evaluate_tile(struct d2d_device_context *context, struct
+     D2D1_SIZE_U tile_size;
+     bool aligned, ret = false;
+     unsigned int rows[2];
+-    D2D1_RECT_F rect;
+     BYTE *dst;
+ 
+     if (!(buffer->data = calloc((size_t)size.width * size.height, 4)))
+         return false;
+     buffer->size = size;
+ 
+-    if (!effect->input_count || !effect->inputs[0] || !d2d_effect_get_input_rect(effect, &rect)
+-            || !(rect.left < rect.right) || !(rect.top < rect.bottom) || !d2d_matrix_invert(&inverse, transform))
++    if (!input || !(rect.left < rect.right) || !(rect.top < rect.bottom) || !d2d_matrix_invert(&inverse, transform))
+         return true;
+ 
+     TRACE("tile %s.\n", debug_d2d_rect_f(&rect));
+@@ -3495,12 +3792,12 @@ static bool d2d_effect_evaluate_tile(struct d2d_device_context *context, struct
+ 
+     m._11 = x_scale / unit_scale;
+     m._22 = y_scale / unit_scale;
+-    margin = min(d2d_effect_get_margin(context, effect->inputs[0], &m, depth + 1) + 1.0f, 256.0f);
++    margin = min(d2d_effect_get_margin(context, input, &m, depth + 1) + 1.0f, 256.0f);
+     m._31 = margin / unit_scale - rect.left * m._11;
+     m._32 = margin / unit_scale - rect.top * m._22;
+     tile_size.width = width + 2 * margin;
+     tile_size.height = height + 2 * margin;
+-    if (!d2d_effect_evaluate(context, effect->inputs[0], &m, tile_size, &tile, depth + 1))
++    if (!d2d_effect_evaluate(context, input, &m, tile_size, &tile, depth + 1))
+         return true;
+ 
+     /* Without rotation the columns are the same for each row. */
+@@ -3512,7 +3809,7 @@ static bool d2d_effect_evaluate_tile(struct d2d_device_context *context, struct
+         for (x = 0; x < size.width; ++x)
+         {
+             u = ((x + 0.5) / unit_scale * inverse._11 + inverse._31 - rect.left) * x_scale;
+-            weights[x] = d2d_effect_tile_position(u, tile_width, width, &columns[x * 2]);
++            weights[x] = d2d_effect_tile_position(u, tile_width, width, mode_x, &columns[x * 2]);
+         }
+     }
+ 
+@@ -3524,7 +3821,7 @@ static bool d2d_effect_evaluate_tile(struct d2d_device_context *context, struct
+         if (aligned)
+         {
+             v = ((y + 0.5) / unit_scale * inverse._22 + inverse._32 - rect.top) * y_scale;
+-            fy = d2d_effect_tile_position(v, tile_height, height, rows);
++            fy = d2d_effect_tile_position(v, tile_height, height, mode_y, rows);
+             row0 = tile.data + ((size_t)(rows[0] + margin) * tile_size.width + margin) * 4;
+             row1 = tile.data + ((size_t)(rows[1] + margin) * tile_size.width + margin) * 4;
+         }
+@@ -3543,8 +3840,8 @@ static bool d2d_effect_evaluate_tile(struct d2d_device_context *context, struct
+ 
+                 u = (px * inverse._11 + py * inverse._21 + inverse._31 - rect.left) * x_scale;
+                 v = (px * inverse._12 + py * inverse._22 + inverse._32 - rect.top) * y_scale;
+-                fx = d2d_effect_tile_position(u, tile_width, width, position);
+-                fy = d2d_effect_tile_position(v, tile_height, height, rows);
++                fx = d2d_effect_tile_position(u, tile_width, width, mode_x, position);
++                fy = d2d_effect_tile_position(v, tile_height, height, mode_y, rows);
+                 row0 = tile.data + ((size_t)(rows[0] + margin) * tile_size.width + margin) * 4;
+                 row1 = tile.data + ((size_t)(rows[1] + margin) * tile_size.width + margin) * 4;
+             }
+@@ -3577,19 +3874,126 @@ done:
+     return ret;
+ }
+ 
++/* Evaluate a node of the transform graph of an effect. */
++static bool d2d_transform_node_evaluate(struct d2d_device_context *context, struct d2d_transform_node *node,
++        const D2D1_MATRIX_3X2_F *transform, D2D1_SIZE_U size, struct d2d_effect_buffer *buffer, unsigned int depth)
++{
++    float scale = context->drawing_state.unitMode == D2D1_UNIT_MODE_PIXELS ? 1.0f : context->desc.dpiX / 96.0f;
++    struct d2d_transform *node_transform = unsafe_impl_from_ID2D1TransformNode(node->object);
++    struct d2d_effect_buffer inputs[8] = {{{0}}}, output;
++    size_t count = (size_t)size.width * size.height;
++    ID2D1Image *saved[8], *input;
++    D2D1_MATRIX_3X2_F m = *transform;
++    unsigned int i, input_count;
++    D2D1_RECT_F rect, bounds;
++    bool ret = false;
++
++    if (depth > 32)
++        return false;
++
++    TRACE("depth %u, node %p, type %d.\n", depth, node, node_transform ? (int)node_transform->type : -1);
++
++    if (node_transform && node_transform->type == D2D_TRANSFORM_EFFECT)
++    {
++        d2d_transform_node_bind(node, node_transform->effect, saved);
++        ret = d2d_effect_evaluate(context, &node_transform->effect->ID2D1Image_iface, transform, size, buffer, depth + 1);
++        d2d_transform_node_unbind(node, node_transform->effect, saved);
++        return ret;
++    }
++
++    input = d2d_transform_node_get_input(node, 0);
++    if (node_transform && node_transform->type == D2D_TRANSFORM_BORDER
++            && input && d2d_effect_get_bounds(context, input, &rect, depth + 1))
++        return d2d_effect_evaluate_tile(context, input, rect, node_transform->border.mode_x,
++                node_transform->border.mode_y, transform, size, buffer, depth + 1);
++
++    if (node_transform && node_transform->type == D2D_TRANSFORM_OFFSET)
++    {
++        float x = node_transform->offset.x / scale, y = node_transform->offset.y / scale;
++
++        m._31 += x * m._11 + y * m._21;
++        m._32 += x * m._12 + y * m._22;
++    }
++
++    if ((input_count = node->input_count) > ARRAY_SIZE(inputs))
++    {
++        FIXME("Ignoring %u inputs.\n", input_count - (unsigned int)ARRAY_SIZE(inputs));
++        input_count = ARRAY_SIZE(inputs);
++    }
++    for (i = 0; i < max(input_count, 1); ++i)
++    {
++        if (!(input = d2d_transform_node_get_input(node, i))
++                || !d2d_effect_evaluate(context, input, &m, size, &inputs[i], depth + 1))
++        {
++            if (!(inputs[i].data = calloc(count, 4)))
++                goto done;
++            inputs[i].size = size;
++        }
++    }
++    ret = true;
++
++    if (node_transform && node_transform->type == D2D_TRANSFORM_BLEND)
++    {
++        for (i = 1; i < input_count; ++i)
++        {
++            bool known;
++
++            if (!(input = d2d_transform_node_get_input(node, i)))
++                continue;
++            if ((known = d2d_effect_get_bounds(context, input, &rect, depth + 1)))
++                d2d_effect_get_target_rect(context, &rect, &m, &bounds);
++            d2d_effect_buffer_blend(&inputs[0], &inputs[i], &node_transform->blend_desc, known ? &bounds : NULL);
++        }
++    }
++    else if (node_transform && node_transform->type == D2D_TRANSFORM_BOUNDS_ADJUSTMENT)
++    {
++        d2d_rect_set(&rect, node_transform->bounds.left / scale, node_transform->bounds.top / scale,
++                node_transform->bounds.right / scale, node_transform->bounds.bottom / scale);
++        d2d_effect_buffer_crop(context, &inputs[0], &rect, &m);
++    }
++    else if (!node_transform)
++    {
++        if (node->render_info && (node->render_info->mask & D2D_RENDER_INFO_PIXEL_SHADER)
++                && d2d_effect_run_pixel_shader(context, node->graph->effect, node->render_info,
++                inputs, input_count, &output))
++        {
++            free(inputs[0].data);
++            inputs[0] = output;
++        }
++        else
++        {
++            FIXME("Transform %p is not implemented, using its input.\n", node->object);
++        }
++    }
++
++done:
++    if (ret)
++    {
++        *buffer = inputs[0];
++        inputs[0].data = NULL;
++    }
++    for (i = 0; i < ARRAY_SIZE(inputs); ++i)
++        free(inputs[i].data);
++    return ret;
++}
++
+ static bool d2d_effect_evaluate(struct d2d_device_context *context, ID2D1Image *image,
+         const D2D1_MATRIX_3X2_F *transform, D2D1_SIZE_U size, struct d2d_effect_buffer *buffer, unsigned int depth)
+ {
++    struct d2d_transform_node *node = d2d_transform_node_from_image(image);
+     struct d2d_effect *effect = d2d_effect_from_image(image);
+     size_t i, count = (size_t)size.width * size.height;
+     struct d2d_effect_buffer inputs[8] = {{{0}}};
+     struct d2d_render_info *render_info;
+     D2D1_MATRIX_3X2_F m = *transform, t;
+     unsigned int j, input_count;
++    D2D1_RECT_F crop;
+     bool ret = false;
+     float color[4];
+     CLSID clsid;
+ 
++    if (node)
++        return d2d_transform_node_evaluate(context, node, transform, size, buffer, depth);
+     if (!effect)
+         return d2d_effect_rasterize(context, image, transform, size, buffer);
+     if (depth > 32 || !d2d_effect_get_property(effect, D2D1_PROPERTY_CLSID, &clsid, sizeof(clsid)))
+@@ -3613,7 +4017,23 @@ static bool d2d_effect_evaluate(struct d2d_device_context *context, ID2D1Image *
+     }
+ 
+     if (IsEqualGUID(&clsid, &CLSID_D2D1Tile))
+-        return d2d_effect_evaluate_tile(context, effect, transform, size, buffer, depth);
++    {
++        if (!effect->input_count || !d2d_effect_get_input_rect(effect, &crop))
++            return false;
++        return d2d_effect_evaluate_tile(context, effect->inputs[0], crop, D2D1_EXTEND_MODE_WRAP,
++                D2D1_EXTEND_MODE_WRAP, transform, size, buffer, depth);
++    }
++
++    if (d2d_effect_get_graph_output(effect))
++    {
++        D2D1_RECT_L rect = {0, 0, size.width, size.height};
++
++        /* This could change the graph. */
++        d2d_effect_prepare_graph(effect, &rect);
++        if (!(image = d2d_effect_get_graph_output(effect)))
++            return false;
++        return d2d_effect_evaluate(context, image, transform, size, buffer, depth + 1);
++    }
+ 
+     if (d2d_effect_get_transform(effect, &clsid, &t))
+     {
+@@ -3676,30 +4096,10 @@ static bool d2d_effect_evaluate(struct d2d_device_context *context, ID2D1Image *
+     }
+     else if (IsEqualGUID(&clsid, &CLSID_D2D1Crop) || IsEqualGUID(&clsid, &CLSID_D2D1Atlas))
+     {
+-        float scale = context->drawing_state.unitMode == D2D1_UNIT_MODE_PIXELS ? 1.0f : context->desc.dpiX / 96.0f;
+-        D2D1_RECT_F bounds, crop;
+-        unsigned int x, y;
+-
+         if (d2d_effect_get_input_rect(effect, &crop))
+         {
+             TRACE("crop %s.\n", debug_d2d_rect_f(&crop));
+-            d2d_rect_set(&bounds, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+-            for (j = 0; j < 4; ++j)
+-            {
+-                float px = (j & 1) ? crop.right : crop.left, py = (j & 2) ? crop.bottom : crop.top;
+-
+-                d2d_rect_expand(&bounds, &(D2D1_POINT_2F){(px * m._11 + py * m._21 + m._31) * scale,
+-                        (px * m._12 + py * m._22 + m._32) * scale});
+-            }
+-            for (y = 0; y < size.height; ++y)
+-            {
+-                for (x = 0; x < size.width; ++x)
+-                {
+-                    if (x + 0.5f < bounds.left || x + 0.5f >= bounds.right
+-                            || y + 0.5f < bounds.top || y + 0.5f >= bounds.bottom)
+-                        memset(&inputs[0].data[((size_t)y * size.width + x) * 4], 0, 4);
+-                }
+-            }
++            d2d_effect_buffer_crop(context, &inputs[0], &crop, &m);
+         }
+     }
+     else if (IsEqualGUID(&clsid, &CLSID_D2D12DAffineTransform) || IsEqualGUID(&clsid, &CLSID_D2D13DTransform))
+diff --git a/dlls/d2d1/effect.c b/dlls/d2d1/effect.c
+index 212fac496ed8daa5e4c11031c89c3a375db718ef..a5c53df996b3423ca8c7edc7348fd75af7aa6b74 100644
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -216,6 +216,7 @@ static HRESULT d2d_offset_transform_create(D2D1_POINT_2L offset, ID2D1OffsetTran
+ 
+     object->ID2D1TransformNode_iface.lpVtbl = (ID2D1TransformNodeVtbl *)&d2d_offset_transform_vtbl;
+     object->refcount = 1;
++    object->type = D2D_TRANSFORM_OFFSET;
+     object->offset = offset;
+ 
+     *transform = (ID2D1OffsetTransform *)&object->ID2D1TransformNode_iface;
+@@ -278,9 +279,9 @@ static UINT32 STDMETHODCALLTYPE d2d_blend_transform_GetInputCount(ID2D1BlendTran
+ static HRESULT STDMETHODCALLTYPE d2d_blend_transform_SetOutputBuffer(ID2D1BlendTransform *iface,
+         D2D1_BUFFER_PRECISION precision, D2D1_CHANNEL_DEPTH depth)
+ {
+-    FIXME("iface %p, precision %u, depth %u stub.\n", iface, precision, depth);
++    FIXME("iface %p, precision %u, depth %u, using 8 bits per channel.\n", iface, precision, depth);
+ 
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_blend_transform_SetCached(ID2D1BlendTransform *iface,
+@@ -336,6 +337,7 @@ static HRESULT d2d_blend_transform_create(UINT32 input_count, const D2D1_BLEND_D
+ 
+     object->ID2D1TransformNode_iface.lpVtbl = (ID2D1TransformNodeVtbl *)&d2d_blend_transform_vtbl;
+     object->refcount = 1;
++    object->type = D2D_TRANSFORM_BLEND;
+     object->input_count = input_count;
+     object->blend_desc = *blend_desc;
+ 
+@@ -397,9 +399,9 @@ static UINT32 STDMETHODCALLTYPE d2d_border_transform_GetInputCount(ID2D1BorderTr
+ static HRESULT STDMETHODCALLTYPE d2d_border_transform_SetOutputBuffer(
+         ID2D1BorderTransform *iface, D2D1_BUFFER_PRECISION precision, D2D1_CHANNEL_DEPTH depth)
+ {
+-    FIXME("iface %p, precision %u, depth %u stub.\n", iface, precision, depth);
++    FIXME("iface %p, precision %u, depth %u, using 8 bits per channel.\n", iface, precision, depth);
+ 
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_border_transform_SetCached(
+@@ -492,6 +494,7 @@ static HRESULT d2d_border_transform_create(D2D1_EXTEND_MODE mode_x, D2D1_EXTEND_
+ 
+     object->ID2D1TransformNode_iface.lpVtbl = (ID2D1TransformNodeVtbl *)&d2d_border_transform_vtbl;
+     object->refcount = 1;
++    object->type = D2D_TRANSFORM_BORDER;
+     object->border.mode_x = mode_x;
+     object->border.mode_y = mode_y;
+ 
+@@ -594,6 +597,7 @@ static HRESULT d2d_bounds_adjustment_transform_create(const D2D1_RECT_L *rect,
+ 
+     object->ID2D1TransformNode_iface.lpVtbl = (ID2D1TransformNodeVtbl *)&d2d_bounds_adjustment_transform_vtbl;
+     object->refcount = 1;
++    object->type = D2D_TRANSFORM_BOUNDS_ADJUSTMENT;
+     object->bounds = *rect;
+ 
+     *transform = (ID2D1BoundsAdjustmentTransform *)&object->ID2D1TransformNode_iface;
+@@ -601,6 +605,133 @@ static HRESULT d2d_bounds_adjustment_transform_create(const D2D1_RECT_L *rect,
+     return S_OK;
+ }
+ 
++static struct d2d_transform *impl_from_ID2D1TransformNode(ID2D1TransformNode *iface)
++{
++    return CONTAINING_RECORD(iface, struct d2d_transform, ID2D1TransformNode_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_effect_transform_QueryInterface(ID2D1TransformNode *iface,
++        REFIID iid, void **out)
++{
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualGUID(iid, &IID_ID2D1TransformNode)
++            || IsEqualGUID(iid, &IID_IUnknown))
++    {
++        *out = iface;
++        ID2D1TransformNode_AddRef(iface);
++        return S_OK;
++    }
++
++    WARN("Unsupported interface %s.\n", debugstr_guid(iid));
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE d2d_effect_transform_AddRef(ID2D1TransformNode *iface)
++{
++    struct d2d_transform *transform = impl_from_ID2D1TransformNode(iface);
++    ULONG refcount = InterlockedIncrement(&transform->refcount);
++
++    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
++
++    return refcount;
++}
++
++static ULONG STDMETHODCALLTYPE d2d_effect_transform_Release(ID2D1TransformNode *iface)
++{
++    struct d2d_transform *transform = impl_from_ID2D1TransformNode(iface);
++    ULONG refcount = InterlockedDecrement(&transform->refcount);
++
++    TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
++
++    if (!refcount)
++    {
++        ID2D1Effect_Release(&transform->effect->ID2D1Effect_iface);
++        free(transform);
++    }
++
++    return refcount;
++}
++
++static UINT32 STDMETHODCALLTYPE d2d_effect_transform_GetInputCount(ID2D1TransformNode *iface)
++{
++    struct d2d_transform *transform = impl_from_ID2D1TransformNode(iface);
++
++    TRACE("iface %p.\n", iface);
++
++    return transform->effect->input_count;
++}
++
++static const ID2D1TransformNodeVtbl d2d_effect_transform_vtbl =
++{
++    d2d_effect_transform_QueryInterface,
++    d2d_effect_transform_AddRef,
++    d2d_effect_transform_Release,
++    d2d_effect_transform_GetInputCount,
++};
++
++struct d2d_transform *unsafe_impl_from_ID2D1TransformNode(ID2D1TransformNode *iface)
++{
++    const void *vtbl = iface->lpVtbl;
++
++    if (vtbl != &d2d_offset_transform_vtbl && vtbl != &d2d_blend_transform_vtbl
++            && vtbl != &d2d_border_transform_vtbl && vtbl != &d2d_bounds_adjustment_transform_vtbl
++            && vtbl != &d2d_effect_transform_vtbl)
++        return NULL;
++    return impl_from_ID2D1TransformNode(iface);
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_transform_node_image_QueryInterface(ID2D1Image *iface, REFIID iid, void **out)
++{
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE d2d_transform_node_image_AddRef(ID2D1Image *iface)
++{
++    return 2;
++}
++
++static ULONG STDMETHODCALLTYPE d2d_transform_node_image_Release(ID2D1Image *iface)
++{
++    return 1;
++}
++
++static void STDMETHODCALLTYPE d2d_transform_node_image_GetFactory(ID2D1Image *iface, ID2D1Factory **factory)
++{
++    *factory = NULL;
++}
++
++static const ID2D1ImageVtbl d2d_transform_node_image_vtbl =
++{
++    d2d_transform_node_image_QueryInterface,
++    d2d_transform_node_image_AddRef,
++    d2d_transform_node_image_Release,
++    d2d_transform_node_image_GetFactory,
++};
++
++struct d2d_transform_node *d2d_transform_node_from_image(ID2D1Image *image)
++{
++    if (image->lpVtbl != &d2d_transform_node_image_vtbl)
++        return NULL;
++    return CONTAINING_RECORD(image, struct d2d_transform_node, ID2D1Image_iface);
++}
++
++ID2D1Image *d2d_transform_node_get_input(const struct d2d_transform_node *node, unsigned int index)
++{
++    const struct d2d_effect *effect = node->graph->effect;
++    unsigned int effect_input;
++
++    if (index >= node->input_count)
++        return NULL;
++    if (node->inputs[index])
++        return &node->inputs[index]->ID2D1Image_iface;
++    if (!(effect_input = node->effect_inputs[index]) || !effect || effect_input > effect->input_count)
++        return NULL;
++    return effect->inputs[effect_input - 1];
++}
++
+ static struct d2d_transform_node * d2d_transform_graph_get_node(const struct d2d_transform_graph *graph,
+         ID2D1TransformNode *object)
+ {
+@@ -623,6 +754,9 @@ static HRESULT d2d_effect_transform_graph_node_set_render_info(struct d2d_transf
+     IUnknown *object = NULL;
+     HRESULT hr = S_OK;
+ 
++    if (unsafe_impl_from_ID2D1TransformNode(node->object))
++        return S_OK;
++
+     if (SUCCEEDED(ID2D1TransformNode_QueryInterface(node->object, &IID_ID2D1DrawTransform,
+             (void **)&draw_transform)))
+     {
+@@ -662,12 +796,18 @@ static HRESULT d2d_transform_graph_add_node(struct d2d_transform_graph *graph,
+     if (!(node = calloc(1, sizeof(*node))))
+         return E_OUTOFMEMORY;
+     node->input_count = ID2D1TransformNode_GetInputCount(object);
+-    if (!(node->inputs = calloc(node->input_count, sizeof(*node->inputs))))
++    node->inputs = calloc(node->input_count, sizeof(*node->inputs));
++    node->effect_inputs = calloc(node->input_count, sizeof(*node->effect_inputs));
++    if (node->input_count && (!node->inputs || !node->effect_inputs))
+     {
++        free(node->inputs);
++        free(node->effect_inputs);
+         free(node);
+         return E_OUTOFMEMORY;
+     }
+ 
++    node->ID2D1Image_iface.lpVtbl = &d2d_transform_node_image_vtbl;
++    node->graph = graph;
+     node->object = object;
+     ID2D1TransformNode_AddRef(node->object);
+     if (SUCCEEDED(hr = d2d_effect_transform_graph_node_set_render_info(node)))
+@@ -678,42 +818,30 @@ static HRESULT d2d_transform_graph_add_node(struct d2d_transform_graph *graph,
+     {
+         ID2D1TransformNode_Release(node->object);
+         free(node->inputs);
++        free(node->effect_inputs);
+         free(node);
+     }
+ 
+     return hr;
+ }
+ 
+-static void d2d_transform_node_disconnect(struct d2d_transform_node *node)
+-{
+-    struct d2d_transform_node *output = node->output;
+-    unsigned int i;
+-
+-    if (!output)
+-        return;
+-
+-    for (i = 0; i < output->input_count; ++i)
+-    {
+-        if (output->inputs[i] == node)
+-        {
+-            output->inputs[i] = NULL;
+-            break;
+-        }
+-    }
+-}
+-
+ static void d2d_transform_graph_delete_node(struct d2d_transform_graph *graph,
+         struct d2d_transform_node *node)
+ {
++    struct d2d_transform_node *other;
+     unsigned int i;
+ 
+     list_remove(&node->entry);
+     ID2D1TransformNode_Release(node->object);
+ 
+-    for (i = 0; i < graph->input_count; ++i)
++    /* The output of a node could be connected to any number of inputs. */
++    LIST_FOR_EACH_ENTRY(other, &graph->nodes, struct d2d_transform_node, entry)
+     {
+-        if (graph->inputs[i].node == node)
+-            memset(&graph->inputs[i].node, 0, sizeof(graph->inputs[i].node));
++        for (i = 0; i < other->input_count; ++i)
++        {
++            if (other->inputs[i] == node)
++                other->inputs[i] = NULL;
++        }
+     }
+ 
+     if (graph->output == node)
+@@ -722,9 +850,8 @@ static void d2d_transform_graph_delete_node(struct d2d_transform_graph *graph,
+     if (node->render_info)
+         ID2D1DrawInfo_Release(&node->render_info->ID2D1DrawInfo_iface);
+ 
+-    d2d_transform_node_disconnect(node);
+-
+     free(node->inputs);
++    free(node->effect_inputs);
+     free(node);
+ }
+ 
+@@ -780,7 +907,6 @@ static ULONG STDMETHODCALLTYPE d2d_transform_graph_Release(ID2D1TransformGraph *
+     if (!refcount)
+     {
+         d2d_transform_graph_clear(graph);
+-        free(graph->inputs);
+         free(graph);
+     }
+ 
+@@ -819,8 +945,7 @@ static HRESULT STDMETHODCALLTYPE d2d_transform_graph_SetSingleTransformNode(ID2D
+ 
+     for (i = 0; i < graph->input_count; ++i)
+     {
+-        graph->inputs[i].node = node;
+-        graph->inputs[i].index = i;
++        node->effect_inputs[i] = i + 1;
+     }
+ 
+     return S_OK;
+@@ -888,9 +1013,8 @@ static HRESULT STDMETHODCALLTYPE d2d_transform_graph_ConnectNode(ID2D1TransformG
+     if (index >= to->input_count)
+         return E_INVALIDARG;
+ 
+-    d2d_transform_node_disconnect(from);
+     to->inputs[index] = from;
+-    from->output = to;
++    to->effect_inputs[index] = 0;
+ 
+     return S_OK;
+ }
+@@ -900,7 +1024,6 @@ static HRESULT STDMETHODCALLTYPE d2d_transform_graph_ConnectToEffectInput(ID2D1T
+ {
+     struct d2d_transform_graph *graph = impl_from_ID2D1TransformGraph(iface);
+     struct d2d_transform_node *node;
+-    unsigned int count;
+ 
+     TRACE("iface %p, input_index %u, object %p, node_index %u.\n", iface, input_index, object, node_index);
+ 
+@@ -910,12 +1033,11 @@ static HRESULT STDMETHODCALLTYPE d2d_transform_graph_ConnectToEffectInput(ID2D1T
+     if (input_index >= graph->input_count)
+         return E_INVALIDARG;
+ 
+-    count = ID2D1TransformNode_GetInputCount(object);
+-    if (node_index >= count)
++    if (node_index >= node->input_count)
+         return E_INVALIDARG;
+ 
+-    graph->inputs[input_index].node = node;
+-    graph->inputs[input_index].index = node_index;
++    node->inputs[node_index] = NULL;
++    node->effect_inputs[node_index] = input_index + 1;
+     graph->passthrough = false;
+ 
+     return S_OK;
+@@ -963,7 +1085,8 @@ static const ID2D1TransformGraphVtbl d2d_transform_graph_vtbl =
+     d2d_transform_graph_SetPassthroughGraph,
+ };
+ 
+-static HRESULT d2d_transform_graph_create(UINT32 input_count, struct d2d_transform_graph **graph)
++static HRESULT d2d_transform_graph_create(struct d2d_effect *effect, UINT32 input_count,
++        struct d2d_transform_graph **graph)
+ {
+     struct d2d_transform_graph *object;
+ 
+@@ -974,12 +1097,8 @@ static HRESULT d2d_transform_graph_create(UINT32 input_count, struct d2d_transfo
+     object->refcount = 1;
+     list_init(&object->nodes);
+ 
+-    if (!(object->inputs = calloc(input_count, sizeof(*object->inputs))))
+-    {
+-        free(object);
+-        return E_OUTOFMEMORY;
+-    }
+     object->input_count = input_count;
++    object->effect = effect;
+ 
+     *graph = object;
+ 
+@@ -2552,12 +2671,32 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_GetMaximumSupportedFeatureLe
+     return E_NOTIMPL;
+ }
+ 
++static const ID2D1EffectVtbl d2d_effect_vtbl;
++
+ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateTransformNodeFromEffect(ID2D1EffectContext *iface,
+         ID2D1Effect *effect, ID2D1TransformNode **node)
+ {
+-    FIXME("iface %p, effect %p, node %p stub!\n", iface, effect, node);
++    struct d2d_transform *object;
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, effect %p, node %p.\n", iface, effect, node);
++
++    *node = NULL;
++
++    if (!effect || effect->lpVtbl != &d2d_effect_vtbl)
++        return E_INVALIDARG;
++
++    if (!(object = calloc(1, sizeof(*object))))
++        return E_OUTOFMEMORY;
++
++    object->ID2D1TransformNode_iface.lpVtbl = &d2d_effect_transform_vtbl;
++    object->refcount = 1;
++    object->type = D2D_TRANSFORM_EFFECT;
++    object->effect = CONTAINING_RECORD(effect, struct d2d_effect, ID2D1Effect_iface);
++    ID2D1Effect_AddRef(effect);
++
++    *node = &object->ID2D1TransformNode_iface;
++
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateBlendTransform(ID2D1EffectContext *iface,
+@@ -3093,7 +3232,7 @@ static HRESULT d2d_effect_set_input_count(struct d2d_effect *effect, UINT32 coun
+         ID2D1TransformGraph_Release(&effect->graph->ID2D1TransformGraph_iface);
+         effect->graph = NULL;
+ 
+-        if (SUCCEEDED(hr = d2d_transform_graph_create(count, &effect->graph)))
++        if (SUCCEEDED(hr = d2d_transform_graph_create(effect, count, &effect->graph)))
+         {
+             if (FAILED(hr = ID2D1EffectImpl_SetGraph(effect->impl, &effect->graph->ID2D1TransformGraph_iface)))
+                 WARN("Failed to set a new transform graph, hr %#lx.\n", hr);
+@@ -3235,6 +3374,45 @@ bool d2d_effect_get_property(struct d2d_effect *effect, UINT32 index, void *valu
+     return SUCCEEDED(d2d_effect_get_value(effect, index, D2D1_PROPERTY_TYPE_UNKNOWN, value, size));
+ }
+ 
++/* The image to draw for an effect made of other transforms, NULL if it doesn't have any. */
++ID2D1Image *d2d_effect_get_graph_output(struct d2d_effect *effect)
++{
++    struct d2d_transform_graph *graph = effect->graph;
++
++    if (!graph)
++        return NULL;
++    if (graph->passthrough)
++        return graph->passthrough_input < effect->input_count ? effect->inputs[graph->passthrough_input] : NULL;
++    return graph->output ? &graph->output->ID2D1Image_iface : NULL;
++}
++
++void d2d_effect_prepare_graph(struct d2d_effect *effect, const D2D1_RECT_L *rect)
++{
++    D2D1_RECT_L inputs[8], opaque[8] = {{0}}, out, out_opaque;
++    struct d2d_transform_node *node;
++    ID2D1Transform *transform;
++    unsigned int i;
++
++    if (!effect->impl || !effect->graph)
++        return;
++
++    for (i = 0; i < ARRAY_SIZE(inputs); ++i)
++        inputs[i] = *rect;
++
++    LIST_FOR_EACH_ENTRY(node, &effect->graph->nodes, struct d2d_transform_node, entry)
++    {
++        if (!node->render_info || node->input_count > ARRAY_SIZE(inputs))
++            continue;
++        if (SUCCEEDED(ID2D1TransformNode_QueryInterface(node->object, &IID_ID2D1Transform, (void **)&transform)))
++        {
++            ID2D1Transform_MapInputRectsToOutputRect(transform, inputs, opaque, node->input_count, &out, &out_opaque);
++            ID2D1Transform_Release(transform);
++        }
++    }
++    /* The pixel shaders and the properties of the transforms could be set at this point. */
++    ID2D1EffectImpl_PrepareForRender(effect->impl, D2D1_CHANGE_TYPE_PROPERTIES | D2D1_CHANGE_TYPE_CONTEXT);
++}
++
+ struct d2d_render_info *d2d_effect_prepare_render_info(struct d2d_effect *effect, const D2D1_RECT_L *rect)
+ {
+     D2D1_RECT_L inputs[8], opaque[8] = {{0}}, out, out_opaque;
+@@ -3556,9 +3734,9 @@ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetInputDescription(ID2D1DrawInfo
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetOutputBuffer(ID2D1DrawInfo *iface,
+         D2D1_BUFFER_PRECISION precision, D2D1_CHANNEL_DEPTH depth)
+ {
+-    FIXME("iface %p, precision %u, depth %u stub.\n", iface, precision, depth);
++    FIXME("iface %p, precision %u, depth %u, using 8 bits per channel.\n", iface, precision, depth);
+ 
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_draw_info_SetCached(ID2D1DrawInfo *iface, BOOL is_cached)
+@@ -3702,7 +3880,7 @@ HRESULT d2d_effect_create(struct d2d_device_context *context, const CLSID *effec
+     d2d_effect_get_value(object, D2D1_PROPERTY_INPUTS, D2D1_PROPERTY_TYPE_ARRAY, (BYTE *)&input_count, sizeof(input_count));
+     d2d_effect_set_input_count(object, input_count);
+ 
+-    if (FAILED(hr = d2d_transform_graph_create(input_count, &object->graph)))
++    if (FAILED(hr = d2d_transform_graph_create(object, input_count, &object->graph)))
+     {
+         ID2D1Effect_Release(&object->ID2D1Effect_iface);
+         return hr;

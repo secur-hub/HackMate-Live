@@ -59,7 +59,7 @@ jobs:
         with: { name: registri-compila, path: "arrack/deps-office/build/*.log", retention-days: 7, if-no-files-found: ignore }
 
   prove:
-    needs: compila
+    needs: [compila, linux]      # il Mac parte solo se su Linux va tutto
     runs-on: macos-15-intel
     timeout-minutes: 60
     env: { GH_TOKEN: "${{ github.token }}" }
@@ -83,6 +83,10 @@ jobs:
           for c in x86_64 i386; do cp "$O/lib/wine/$c-windows/"{d3d11,d3d10core,dxgi}.dll "motore-prima/lib/wine/$c-windows/"; done
           cp "$O/lib/wine/x86_64-windows/"{d3d11,d3d10core,dxgi}.dll motore-prima/template/drive_c/windows/system32/
           cp "$O/lib/wine/i386-windows/"{d3d11,d3d10core,dxgi}.dll motore-prima/template/drive_c/windows/syswow64/
+          brew list bison >/dev/null 2>&1 || brew install -q bison
+          mkdir driver; bash tools/office-patch/m27/winemac.sh arrack driver tools/office-patch/patches/*-winemac-*.patch; ls -l driver
+          u=lib/wine/x86_64-unix/winemac.so      # la finestra del Mac con tutte le patch, per le prove a 64 e a 32 bit
+          for n in dopo dopo-dxmt; do cp driver/winemac-50.so "motore-$n/$u.nuovo"; mv -f "motore-$n/$u.nuovo" "motore-$n/$u"; done
           bash pezzi/monta-office.sh motore-dopo "$O"; bash pezzi/monta-office.sh motore-dopo-dxmt "$O" --dxmt
       - name: Che grafica ha questo Mac
         run: clang -w -O1 -framework OpenGL -framework CoreGraphics -o opengl tools/office-patch/opengl.c && mkdir -p registri && ./opengl | tee registri/opengl.txt

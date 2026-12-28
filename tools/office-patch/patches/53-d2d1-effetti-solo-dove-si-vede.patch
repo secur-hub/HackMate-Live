@@ -1,0 +1,57 @@
+Titolo:  53-d2d1-effetti-solo-dove-si-vede
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Un effetto si calcola solo nella parte della finestra che si sta ridisegnando, invece che su tutta la finestra.
+
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index 17a6724a94bff5bc4c997aafe4478c145706df3d..8036c8a1a24bb464314ecc50256f7ce67d2a03d7 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -4200,6 +4200,7 @@ static void d2d_device_context_draw_effect(struct d2d_device_context *context, I
+     struct d2d_bitmap *bitmap;
+     D2D1_POINT_2F offset;
+     unsigned int margin;
++    D2D1_RECT_F visible;
+     D2D1_SIZE_U size;
+     float scale;
+ 
+@@ -4225,19 +4226,29 @@ static void d2d_device_context_draw_effect(struct d2d_device_context *context, I
+         ID2D1DeviceContext6_PushAxisAlignedClip(iface, image_rect, D2D1_ANTIALIAS_MODE_ALIASED);
+     }
+ 
++    /* Evaluate only the part that could be visible. */
++    d2d_rect_set(&visible, 0.0f, 0.0f, context->pixel_size.width, context->pixel_size.height);
++    if (context->clip_stack.count)
++        d2d_rect_intersect(&visible, &context->clip_stack.stack[context->clip_stack.count - 1]);
++    visible.left = floorf(visible.left);
++    visible.top = floorf(visible.top);
++    visible.right = ceilf(visible.right);
++    visible.bottom = ceilf(visible.bottom);
++
+     margin = min(d2d_effect_get_margin(context, image, &m, 0) + 1.0f, 256.0f);
+-    size.width = context->pixel_size.width + 2 * margin;
+-    size.height = context->pixel_size.height + 2 * margin;
+-    m._31 += margin / scale;
+-    m._32 += margin / scale;
++    size.width = max(visible.right - visible.left, 0.0f) + 2 * margin;
++    size.height = max(visible.bottom - visible.top, 0.0f) + 2 * margin;
++    m._31 += (margin - visible.left) / scale;
++    m._32 += (margin - visible.top) / scale;
+ 
+-    if (d2d_effect_evaluate(context, image, &m, size, &buffer, 0))
++    if (visible.left < visible.right && visible.top < visible.bottom
++            && d2d_effect_evaluate(context, image, &m, size, &buffer, 0))
+     {
+         if ((bitmap = d2d_device_context_create_offscreen(context, size, buffer.data)))
+         {
+             memset(&context->drawing_state.transform, 0, sizeof(context->drawing_state.transform));
+             context->drawing_state.transform._11 = context->drawing_state.transform._22 = 1.0f;
+-            d2d_point_set(&offset, -(margin / scale), -(margin / scale));
++            d2d_point_set(&offset, (visible.left - margin) / scale, (visible.top - margin) / scale);
+             d2d_device_context_draw_bitmap(context, (ID2D1Bitmap *)&bitmap->ID2D1Bitmap1_iface, NULL, 1.0f,
+                     D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, NULL, &offset, NULL);
+             ID2D1Bitmap1_Release(&bitmap->ID2D1Bitmap1_iface);

@@ -1,0 +1,260 @@
+Titolo:  51-d2d1-effetto-tile
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Direct2D conosce l'effetto Tile: ripete all'infinito un rettangolo dell'immagine. Office lo chiede quando disegna senza accelerazione.
+  Il rettangolo può avere bordi non interi, ed è disegnato una volta sola alla scala giusta e poi copiato.
+
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index 2921e322d4618d7d93b7b20bea98309aa7616663..4b4398bc2ac699b7b4dca23252ce02b2ee09f3a1 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -3007,6 +3007,9 @@ static float d2d_effect_get_margin(struct d2d_device_context *context, ID2D1Imag
+ 
+     if (!effect || depth > 32 || !d2d_effect_get_property(effect, D2D1_PROPERTY_CLSID, &clsid, sizeof(clsid)))
+         return 0.0f;
++    /* The tile is evaluated on its own, with its own margin. */
++    if (IsEqualGUID(&clsid, &CLSID_D2D1Tile))
++        return 0.0f;
+     if (d2d_effect_get_transform(effect, &clsid, &t))
+     {
+         d2d_matrix_multiply(&t, &m);
+@@ -3425,6 +3428,155 @@ done:
+     return ret;
+ }
+ 
++static bool d2d_effect_evaluate(struct d2d_device_context *context, ID2D1Image *image,
++        const D2D1_MATRIX_3X2_F *transform, D2D1_SIZE_U size, struct d2d_effect_buffer *buffer, unsigned int depth);
++
++/* Find the two pixels of a tile, and their weight, for a position along one of its axes. */
++static float d2d_effect_tile_position(double v, double length, unsigned int pixel_length, unsigned int *index)
++{
++    double f;
++    int i;
++
++    v -= length * floor(v / length);
++    f = v - 0.5;
++    i = (int)floor(f);
++    f -= i;
++    /* Don't filter when the pixels are aligned. */
++    if (f < 0.002)
++        f = 0.0;
++    else if (f > 0.998)
++    {
++        f = 0.0;
++        ++i;
++    }
++    index[0] = i < 0 ? pixel_length - 1 : i >= pixel_length ? 0 : i;
++    index[1] = index[0] + 1 == pixel_length ? 0 : index[0] + 1;
++    return f;
++}
++
++/* Repeat a rectangle of the input over the whole output. The rectangle is evaluated once, at the
++ * scale of the output, and then sampled. */
++static bool d2d_effect_evaluate_tile(struct d2d_device_context *context, struct d2d_effect *effect,
++        const D2D1_MATRIX_3X2_F *transform, D2D1_SIZE_U size, struct d2d_effect_buffer *buffer, unsigned int depth)
++{
++    static const float max_size = 8192.0f;
++
++    float unit_scale = context->drawing_state.unitMode == D2D1_UNIT_MODE_PIXELS ? 1.0f : context->desc.dpiX / 96.0f;
++    unsigned int width, height, margin, x, y, i, *columns = NULL, c;
++    struct d2d_effect_buffer tile = {{0}};
++    D2D1_MATRIX_3X2_F m = {{{0}}}, inverse;
++    double tile_width, tile_height, u, v;
++    float x_scale, y_scale, fx, fy;
++    float *weights = NULL;
++    D2D1_SIZE_U tile_size;
++    bool aligned, ret = false;
++    unsigned int rows[2];
++    D2D1_RECT_F rect;
++    BYTE *dst;
++
++    if (!(buffer->data = calloc((size_t)size.width * size.height, 4)))
++        return false;
++    buffer->size = size;
++
++    if (!effect->input_count || !effect->inputs[0] || !d2d_effect_get_input_rect(effect, &rect)
++            || !(rect.left < rect.right) || !(rect.top < rect.bottom) || !d2d_matrix_invert(&inverse, transform))
++        return true;
++
++    TRACE("tile %s.\n", debug_d2d_rect_f(&rect));
++
++    x_scale = hypotf(transform->_11, transform->_12) * unit_scale;
++    y_scale = hypotf(transform->_21, transform->_22) * unit_scale;
++    x_scale = min(x_scale, max_size / (rect.right - rect.left));
++    y_scale = min(y_scale, max_size / (rect.bottom - rect.top));
++    tile_width = (double)(rect.right - rect.left) * x_scale;
++    tile_height = (double)(rect.bottom - rect.top) * y_scale;
++    width = max(1, (unsigned int)ceil(tile_width - 0.002));
++    height = max(1, (unsigned int)ceil(tile_height - 0.002));
++
++    m._11 = x_scale / unit_scale;
++    m._22 = y_scale / unit_scale;
++    margin = min(d2d_effect_get_margin(context, effect->inputs[0], &m, depth + 1) + 1.0f, 256.0f);
++    m._31 = margin / unit_scale - rect.left * m._11;
++    m._32 = margin / unit_scale - rect.top * m._22;
++    tile_size.width = width + 2 * margin;
++    tile_size.height = height + 2 * margin;
++    if (!d2d_effect_evaluate(context, effect->inputs[0], &m, tile_size, &tile, depth + 1))
++        return true;
++
++    /* Without rotation the columns are the same for each row. */
++    if ((aligned = transform->_12 == 0.0f && transform->_21 == 0.0f))
++    {
++        if (!(columns = malloc(size.width * 2 * sizeof(*columns)))
++                || !(weights = malloc(size.width * sizeof(*weights))))
++            goto done;
++        for (x = 0; x < size.width; ++x)
++        {
++            u = ((x + 0.5) / unit_scale * inverse._11 + inverse._31 - rect.left) * x_scale;
++            weights[x] = d2d_effect_tile_position(u, tile_width, width, &columns[x * 2]);
++        }
++    }
++
++    for (y = 0, dst = buffer->data; y < size.height; ++y)
++    {
++        const BYTE *row0 = NULL, *row1 = NULL;
++
++        fy = 0.0f;
++        if (aligned)
++        {
++            v = ((y + 0.5) / unit_scale * inverse._22 + inverse._32 - rect.top) * y_scale;
++            fy = d2d_effect_tile_position(v, tile_height, height, rows);
++            row0 = tile.data + ((size_t)(rows[0] + margin) * tile_size.width + margin) * 4;
++            row1 = tile.data + ((size_t)(rows[1] + margin) * tile_size.width + margin) * 4;
++        }
++        for (x = 0; x < size.width; ++x, dst += 4)
++        {
++            unsigned int position[2], *column = position;
++
++            if (aligned)
++            {
++                column = &columns[x * 2];
++                fx = weights[x];
++            }
++            else
++            {
++                double px = (x + 0.5) / unit_scale, py = (y + 0.5) / unit_scale;
++
++                u = (px * inverse._11 + py * inverse._21 + inverse._31 - rect.left) * x_scale;
++                v = (px * inverse._12 + py * inverse._22 + inverse._32 - rect.top) * y_scale;
++                fx = d2d_effect_tile_position(u, tile_width, width, position);
++                fy = d2d_effect_tile_position(v, tile_height, height, rows);
++                row0 = tile.data + ((size_t)(rows[0] + margin) * tile_size.width + margin) * 4;
++                row1 = tile.data + ((size_t)(rows[1] + margin) * tile_size.width + margin) * 4;
++            }
++            if (fx == 0.0f && fy == 0.0f)
++            {
++                memcpy(dst, &row0[column[0] * 4], 4);
++                continue;
++            }
++            for (c = 0; c < 4; ++c)
++            {
++                float t = row0[column[0] * 4 + c] * (1.0f - fx) + row0[column[1] * 4 + c] * fx;
++                float b = row1[column[0] * 4 + c] * (1.0f - fx) + row1[column[1] * 4 + c] * fx;
++
++                i = (unsigned int)(t * (1.0f - fy) + b * fy + 0.5f);
++                dst[c] = min(i, 255);
++            }
++        }
++    }
++    ret = true;
++
++done:
++    free(columns);
++    free(weights);
++    free(tile.data);
++    if (!ret)
++    {
++        free(buffer->data);
++        buffer->data = NULL;
++    }
++    return ret;
++}
++
+ static bool d2d_effect_evaluate(struct d2d_device_context *context, ID2D1Image *image,
+         const D2D1_MATRIX_3X2_F *transform, D2D1_SIZE_U size, struct d2d_effect_buffer *buffer, unsigned int depth)
+ {
+@@ -3460,6 +3612,9 @@ static bool d2d_effect_evaluate(struct d2d_device_context *context, ID2D1Image *
+         return true;
+     }
+ 
++    if (IsEqualGUID(&clsid, &CLSID_D2D1Tile))
++        return d2d_effect_evaluate_tile(context, effect, transform, size, buffer, depth);
++
+     if (d2d_effect_get_transform(effect, &clsid, &t))
+     {
+         TRACE("transform {%.8e, %.8e, %.8e, %.8e, %.8e, %.8e}.\n", t._11, t._12, t._21, t._22, t._31, t._32);
+diff --git a/dlls/d2d1/effect.c b/dlls/d2d1/effect.c
+index f07d4161d9e0da15321f96c5284da543fef5c936..212fac496ed8daa5e4c11031c89c3a375db718ef 100644
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -1376,6 +1376,40 @@ static HRESULT __stdcall atlas_factory(IUnknown **effect)
+     return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+ }
+ 
++static const WCHAR tile_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Tile'/>             \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Tile'/>             \
++    <Inputs >                                                             \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++    <Property name='Rect' type='vector4' />                               \
++  </Effect>";
++
++struct tile_properties
++{
++    D2D1_VECTOR_4F rect;
++};
++
++EFFECT_PROPERTY_RW(tile, rect, VECTOR4)
++
++static const D2D1_PROPERTY_BINDING tile_bindings[] =
++{
++    { L"Rect", BINDING_RW(tile, rect) },
++};
++
++static HRESULT __stdcall tile_factory(IUnknown **effect)
++{
++    static const struct tile_properties properties =
++    {
++        .rect = { 0.0f, 0.0f, 100.0f, 100.0f },
++    };
++    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
++}
++
+ static const WCHAR shadow_description[] =
+ L"<?xml version='1.0'?>                                                   \
+   <Effect>                                                                \
+@@ -2026,6 +2060,7 @@ void d2d_effects_init_builtins(struct d2d_factory *factory)
+         { &CLSID_D2D1Composite, X2(composite) },
+         { &CLSID_D2D1Crop, X2(crop) },
+         { &CLSID_D2D1Atlas, X2(atlas) },
++        { &CLSID_D2D1Tile, X2(tile) },
+         { &CLSID_D2D1Shadow, X2(shadow) },
+         { &CLSID_D2D1Grayscale, X(grayscale) },
+         { &CLSID_D2D1ColorMatrix, X2(color_matrix) },
+diff --git a/include/d2d1effects.idl b/include/d2d1effects.idl
+index 375840606212ed05fa3c25a9132d299355bd8e30..5070c46358d7b795c85c3b28a94f77a78ec90a3f 100644
+--- a/include/d2d1effects.idl
++++ b/include/d2d1effects.idl
+@@ -121,6 +121,12 @@ typedef enum D2D1_ATLAS_PROP
+     D2D1_ATLAS_PROP_FORCE_DWORD = 0xffffffff
+ } D2D1_ATLAS_PROP;
+ 
++typedef enum D2D1_TILE_PROP
++{
++    D2D1_TILE_PROP_RECT = 0x0,
++    D2D1_TILE_PROP_FORCE_DWORD = 0xffffffff
++} D2D1_TILE_PROP;
++
+ typedef enum D2D1_CROP_PROP
+ {
+     D2D1_CROP_PROP_RECT = 0x0,

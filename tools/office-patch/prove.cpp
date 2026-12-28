@@ -16,6 +16,7 @@
 #include <dxgi1_2.h>
 #include <d2d1_1.h>
 #include <d2d1effects.h>
+#include <d2d1effectauthor.h>
 #include <d3dcompiler.h>
 #include <math.h>
 #include <webservices.h>
@@ -396,6 +397,108 @@ static int t_atlante() {
     BENE(dc->CreateEffect(sposta, &t)); t->SetInput(0, o); D2D1_MATRIX_3X2_F m = {{{1, 0, 0, 1, 10, 0}}}; BENE(t->SetValue(2, D2D1_PROPERTY_TYPE_MATRIX_3X2, (BYTE *)&m, 24)); t->GetOutput(&q);
     BENE(disegna(q, NULL, NULL)); no |= atteso("in fila con un altro effetto", punto(15, 5), da(37, 13)) | atteso("fuori, in fila", punto(36, 5), 0xffffffff); return no;
 }
+#define BENE_H(x) do { HRESULT h_ = (x); if (FAILED(h_)) { printf("     %s: %08lx\n", #x, (long)h_); return h_; } } while (0)
+/* 51, 52 e 53: si guardano tutti i punti della tela, non qualcuno */
+static DWORD tela_px[64 * 64], da_px[64 * 64];
+static DWORD da(int x, int y) { return (DWORD)(0xff000000 | x << 18 | y << 10); }
+static bool foto() {
+    D2D1_BITMAP_PROPERTIES1 p; memset(&p, 0, sizeof(p)); p.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM; p.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED; p.dpiX = p.dpiY = 96;
+    p.bitmapOptions = (D2D1_BITMAP_OPTIONS)(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW); D2D1_SIZE_U s = {64, 64}; ID2D1Bitmap1 *c; D2D1_MAPPED_RECT m;
+    if (FAILED(dc->CreateBitmap(s, NULL, 0, &p, &c)) || FAILED(c->CopyFromBitmap(NULL, tela, NULL)) || FAILED(c->Map(D2D1_MAP_OPTIONS_READ, &m))) return false;
+    for (int y = 0; y < 64; y++) memcpy(tela_px + y * 64, m.bits + y * m.pitch, 256);
+    c->Unmap(); c->Release(); return true;
+}
+template <class F> static int tutti(const char *che, F f) {     // f(x, y) dice il colore atteso
+    if (!foto()) { printf("     %s: la tela non si legge\n", che); return 1; }
+    int n = 0; for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) { DWORD v = tela_px[y * 64 + x], a = f(x, y); if (!vicino(v, a) && !n++) printf("     %s: primo punto sbagliato %d,%d: %08lx, atteso %08lx\n", che, x, y, (long)v, (long)a); }
+    printf("     %s: %d punti sbagliati su 4096\n", che, n); return n != 0;
+}
+static HRESULT immagine(int w, int h, const DWORD *px, ID2D1Bitmap1 **b) {
+    D2D1_BITMAP_PROPERTIES1 p; memset(&p, 0, sizeof(p)); p.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM; p.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED; p.dpiX = p.dpiY = 96;
+    D2D1_SIZE_U s = {(UINT32)w, (UINT32)h}; return dc->CreateBitmap(s, px, w * 4, &p, b);
+}
+static HRESULT disegna(ID2D1Image *i, D2D1_POINT_2F *w = NULL, D2D1_RECT_F *r = NULL, D2D1_RECT_F *ritaglio = NULL) {
+    dc->BeginDraw(); pulisci(1, 1, 1, 1); if (ritaglio) dc->PushAxisAlignedClip(ritaglio, D2D1_ANTIALIAS_MODE_ALIASED);
+    dc->DrawImage(i, w, r, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_OVER); if (ritaglio) dc->PopAxisAlignedClip(); return dc->EndDraw(NULL, NULL);
+}
+static const GUID e_tile = {0xb0784138,0x3b76,0x4bc5,{0xb1,0x3b,0x0f,0xa2,0xad,0x02,0x65,0x9f}}, e_atlas = {0x913e2be4,0xfdcf,0x4fe2,{0xa5,0xf0,0x24,0x54,0xf1,0x4f,0xf4,0x08}},
+    e_crop = {0xe23f7110,0x0e9a,0x4324,{0xaf,0x47,0x6a,0x2c,0x0c,0x46,0xf3,0x5b}};
+static ID2D1Effect *effetto(const GUID &g, ID2D1Image *in, float a, float b, float c, float d) {
+    ID2D1Effect *e; HRESULT h = dc->CreateEffect(g, &e); if (FAILED(h)) { printf("     CreateEffect: %08lx\n", (long)h); return NULL; }
+    float r[4] = {a, b, c, d}; e->SetInput(0, in); if (FAILED(h = e->SetValue(0, D2D1_PROPERTY_TYPE_VECTOR4, (BYTE *)r, 16))) { printf("     SetValue: %08lx\n", (long)h); return NULL; } return e;
+}
+static ID2D1Image *uscita(ID2D1Effect *e) { ID2D1Image *i; e->GetOutput(&i); return i; }
+static int resto(int a, int b) { return (a % b + b) % b; }
+static const D2D1_MATRIX_3X2_F uguale = {{{1, 0, 0, 1, 0, 0}}};
+static int t_mattonelle() {
+    BENE(prepara()); for (int i = 0; i < 64 * 64; i++) da_px[i] = da(i % 64, i / 64); ID2D1Bitmap1 *b; BENE(immagine(64, 64, da_px, &b)); int no = 0; const DWORD bianco = 0xffffffff;
+    ID2D1Effect *e; BENE(dc->CreateEffect(e_tile, &e)); float d[4] = {9, 9, 9, 9}; BENE(e->GetValue(0, D2D1_PROPERTY_TYPE_VECTOR4, (BYTE *)d, 16)); SERVE(d[0] == 0 && d[1] == 0 && d[2] == 100 && d[3] == 100);
+    auto quadro = [](int x, int y) { return da(8 + resto(x - 8, 16), 4 + resto(y - 4, 16)); };
+    SERVE(e = effetto(e_tile, b, 8, 4, 24, 20)); ID2D1Image *o = uscita(e); BENE(disegna(o)); no |= tutti("rettangolo intero, bordi compresi", quadro);
+    D2D1_POINT_2F w = {5, 6}; D2D1_RECT_F v = {3, 2, 40, 30}, rit = {21, 17, 50, 41};
+    BENE(disegna(o, &w, &v)); no |= tutti("una parte, spostata", [&](int x, int y) { return x >= 5 && x < 42 && y >= 6 && y < 34 ? quadro(x - 2, y - 4) : bianco; });
+    BENE(disegna(o, NULL, NULL, &rit)); no |= tutti("dentro un ritaglio", [&](int x, int y) { return x >= 21 && x < 50 && y >= 17 && y < 41 ? quadro(x, y) : bianco; });
+    D2D1_MATRIX_3X2_F m = {{{1, 0, 0, 1, -7, 9}}}; dc->SetTransform(&m); BENE(disegna(o)); no |= tutti("spostato dalla trasformazione", [&](int x, int y) { return quadro(x + 7, y - 9); });
+    m = {{{2, 0, 0, 2, 0, 0}}}; dc->SetTransform(&m); BENE(disegna(o));
+    no |= atteso("scala 2, dentro", punto(40, 20), 0xff4f2700) | atteso("scala 2, mattonella dopo", punto(49, 20), 0xff212700) | atteso("scala 2, due mattonelle in basso", punto(40, 52), 0xff4f2700);
+    m = {{{0, 1, -1, 0, 64, 0}}}; dc->SetTransform(&m); BENE(disegna(o)); no |= tutti("girato di 90 gradi", [&](int x, int y) { return quadro(y, 63 - x); }); dc->SetTransform(&uguale);
+    ID2D1Effect *q; SERVE(q = effetto(e_tile, b, 8.5f, 4, 19, 20)); BENE(disegna(uscita(q)));
+    no |= atteso("largo 10,5: dentro", punto(14, 10), 0xff382800) | atteso("largo 10,5: seconda", punto(25, 10), 0xff3a2800) | atteso("largo 10,5: quarta", punto(46, 10), 0xff3a2800) | atteso("largo 10,5: in basso", punto(14, 26), 0xff382800);
+    ID2D1Effect *a; SERVE(a = effetto(e_atlas, b, 32, 8, 56, 40)); SERVE(q = effetto(e_tile, uscita(a), 0, 0, 24, 32)); auto atl = [](int x, int y) { return da(32 + resto(x, 24), 8 + resto(y, 32)); };
+    BENE(disegna(uscita(q))); no |= tutti("pezzo di Atlas ripetuto", atl);
+    SERVE(a = effetto(e_crop, uscita(q), 10, 11, 60, 47)); BENE(disegna(uscita(a))); no |= tutti("Atlas, ripetuto e ritagliato", [&](int x, int y) { return x >= 10 && x < 60 && y >= 11 && y < 47 ? atl(x, y) : bianco; });
+    SERVE(q = effetto(e_tile, b, 8, 8, 8, 20)); BENE(disegna(uscita(q))); no |= tutti("rettangolo vuoto", [&](int, int) { return bianco; }); return no;
+}
+/* 52: un effetto scritto da un programma, fatto di altre trasformazioni, come quello di Office */
+static int modo;
+struct Nostro : ID2D1EffectImpl {
+    LONG n = 1; ID2D1EffectContext *c = NULL; ID2D1BlendTransform *seconda = NULL;
+    STDMETHOD(QueryInterface)(REFIID, void **o) { *o = this; AddRef(); return S_OK; }
+    STDMETHOD_(ULONG, AddRef)() { return InterlockedIncrement(&n); }
+    STDMETHOD_(ULONG, Release)() { return InterlockedDecrement(&n); }
+    STDMETHOD(PrepareForRender)(D2D1_CHANGE_TYPE) { if (modo == 5) { D2D1_BLEND_DESCRIPTION s = sopra(); s.destinationBlend = D2D1_BLEND_ONE; seconda->SetDescription(&s); } return S_OK; }
+    STDMETHOD(SetGraph)(ID2D1TransformGraph *) { return E_NOTIMPL; }
+    static D2D1_BLEND_DESCRIPTION sopra() { return {D2D1_BLEND_ONE, D2D1_BLEND_INV_SRC_ALPHA, D2D1_BLEND_OPERATION_ADD, D2D1_BLEND_ONE, D2D1_BLEND_INV_SRC_ALPHA, D2D1_BLEND_OPERATION_ADD, {0, 0, 0, 0}}; }
+    STDMETHOD(Initialize)(ID2D1EffectContext *cc, ID2D1TransformGraph *g) {
+        c = cc; D2D1_BLEND_DESCRIPTION s = sopra();
+        if (modo == 1) return g->SetPassthroughGraph(1);
+        if (modo == 2) {
+            ID2D1OffsetTransform *o; ID2D1BoundsAdjustmentTransform *l; D2D1_RECT_L r = {8, 8, 30, 30}; D2D1_POINT_2L p = {5, -3};
+            BENE_H(c->CreateOffsetTransform(p, &o)); BENE_H(c->CreateBoundsAdjustmentTransform(&r, &l)); BENE_H(g->AddNode(o)); BENE_H(g->AddNode(l));
+            BENE_H(g->ConnectToEffectInput(0, o, 0)); BENE_H(g->ConnectNode(o, l, 0)); return g->SetOutputNode(l);
+        }
+        if (modo == 3) {
+            ID2D1BorderTransform *b; BENE_H(c->CreateBorderTransform(D2D1_EXTEND_MODE_MIRROR, D2D1_EXTEND_MODE_CLAMP, &b)); BENE_H(g->AddNode(b)); BENE_H(g->ConnectToEffectInput(1, b, 0)); return g->SetOutputNode(b);
+        }
+        ID2D1BlendTransform *a;
+        if (modo == 4 || modo == 5) {
+            if (modo == 4) { s.sourceBlend = s.sourceBlendAlpha = D2D1_BLEND_BLEND_FACTOR; s.destinationBlend = s.destinationBlendAlpha = D2D1_BLEND_ZERO; s.blendFactor[0] = 1; s.blendFactor[1] = 0.5f; s.blendFactor[2] = 0; s.blendFactor[3] = 1; }
+            BENE_H(c->CreateBlendTransform(2, &s, &seconda)); BENE_H(g->AddNode(seconda)); BENE_H(g->ConnectToEffectInput(0, seconda, 0)); BENE_H(g->ConnectToEffectInput(1, seconda, 1)); return g->SetOutputNode(seconda);
+        }
+        ID2D1Effect *t; ID2D1TransformNode *q; float r[4] = {0, 0, 8, 8}; BENE_H(c->CreateBlendTransform(2, &s, &a));
+        s.sourceBlend = D2D1_BLEND_DEST_COLOR; s.destinationBlend = D2D1_BLEND_ZERO; s.sourceBlendAlpha = D2D1_BLEND_ZERO; s.destinationBlendAlpha = D2D1_BLEND_ONE; BENE_H(c->CreateBlendTransform(2, &s, &seconda));
+        BENE_H(g->AddNode(a)); BENE_H(g->AddNode(seconda)); BENE_H(c->CreateEffect(e_tile, &t)); BENE_H(t->SetValue(0, D2D1_PROPERTY_TYPE_VECTOR4, (BYTE *)r, 16)); BENE_H(c->CreateTransformNodeFromEffect(t, &q));
+        if (q->GetInputCount() != 1) return E_UNEXPECTED;
+        BENE_H(g->AddNode(q)); t->Release(); q->Release(); BENE_H(g->ConnectToEffectInput(0, a, 0)); BENE_H(g->ConnectToEffectInput(1, q, 0));
+        BENE_H(g->ConnectNode(q, a, 1)); BENE_H(g->ConnectNode(a, seconda, 0)); BENE_H(g->ConnectNode(q, seconda, 1)); return g->SetOutputNode(seconda);
+    }
+};
+static HRESULT CALLBACK nuovo_nostro(IUnknown **u) { *u = new Nostro; return S_OK; }
+static int t_grafo() {
+    static const GUID g = {0x5b1d6b0a,0x2c7e,0x4d3b,{0x9a,0x51,0x68,0x4d,0x4c,0x52,0x00,0x52}}; BENE(prepara()); const DWORD bianco = 0xffffffff; int no = 0;
+    BENE(fab->RegisterEffectFromString(g, L"<?xml version='1.0'?><Effect><Property name='DisplayName' type='string' value='Nostro'/><Property name='Author' type='string' value='prova'/>"
+        L"<Property name='Category' type='string' value='prova'/><Property name='Description' type='string' value='prova'/><Inputs><Input name='A'/><Input name='B'/></Inputs></Effect>", NULL, 0, nuovo_nostro));
+    static DWORD px[64 * 64]; for (int i = 0; i < 64 * 64; i++) da_px[i] = da(i % 64, i / 64); ID2D1Bitmap1 *sfumata, *piena, *meta8, *piccola, *mezza;
+    BENE(immagine(64, 64, da_px, &sfumata)); for (int i = 0; i < 64 * 64; i++) px[i] = 0xff406080; BENE(immagine(64, 64, px, &piena)); for (int i = 0; i < 64; i++) px[i] = i % 8 < 4 ? 0x80400020 : 0; BENE(immagine(8, 8, px, &meta8));
+    for (int i = 0; i < 64; i++) px[i] = 0xff000000 | (i % 8) * 24 << 16 | (i / 8) * 24 << 8; BENE(immagine(8, 8, px, &piccola)); for (int i = 0; i < 256; i++) px[i] = 0xff8060c0; BENE(immagine(16, 16, px, &mezza));
+    auto fai = [&](int m, ID2D1Image *a, ID2D1Image *b) { modo = m; ID2D1Effect *e; HRESULT h = dc->CreateEffect(g, &e); if (FAILED(h)) { printf("     modo %d, CreateEffect: %08lx\n", m, (long)h); return h; } e->SetInput(0, a); e->SetInput(1, b); h = disegna(uscita(e)); e->Release(); return h; };
+    BENE(fai(0, piena, meta8)); no |= tutti("due fusioni con le mattonelle", [&](int x, int) { return x % 8 < 4 ? 0xff18000c : 0xff000000; });
+    BENE(fai(1, piena, meta8)); no |= tutti("passa un ingresso com'è", [&](int x, int y) { return x < 4 && y < 8 ? 0xffbf7f9f : bianco; });
+    BENE(fai(2, sfumata, piena)); no |= tutti("spostata e con limiti", [&](int x, int y) { return x >= 8 && x < 30 && y >= 8 && y < 30 ? da(x - 5, y + 3) : bianco; });
+    BENE(fai(3, piena, piccola)); no |= tutti("bordo a specchio e fisso", [&](int x, int y) { int c = x % 16 < 8 ? x % 16 : 15 - x % 16, r = y < 7 ? y : 7; return (DWORD)(0xff000000 | c * 24 << 16 | r * 24 << 8); });
+    BENE(fai(4, piena, mezza)); no |= tutti("fusione solo dove c'è l'immagine", [&](int x, int y) { return x < 16 && y < 16 ? 0xff803000 : 0xff406080; });
+    BENE(fai(5, piena, mezza)); no |= tutti("fusione cambiata prima del disegno", [&](int x, int y) { return x < 16 && y < 16 ? 0xffc0c0ff : 0xff406080; }); return no;
+}
 /* 45 e 47: due dispositivi che si passano una superficie, come il disegno e la composizione di Office */
 struct Lato { ID3D11Device *d; ID3D11DeviceContext *c; ID3D11Texture2D *t; IDXGIKeyedMutex *k; ID3D11RenderTargetView *v; };
 static Lato A, Z; static HANDLE manico;
@@ -556,7 +659,7 @@ static const struct { const char *n; int (*f)(); } prove[] = {
     {"08-browser", t_browser}, {"09-rete", t_rete}, {"10-disco", t_disco}, {"13-pacchetti", t_pacchetti}, {"14-accessibilita", t_accessibilita}, {"16-video", t_video}, {"18-msi", t_msi},
     {"19-documento", t_documento}, {"20-xml", t_xml}, {"22-fotocamera", t_fotocamera}, {"23-firma", t_firma}, {"25-configurazione", t_configurazione}, {"26-analisi", t_analisi}, {"27-svuota", t_svuota}, {"32-avvisi-licenza", t_avvisi}, {"33-attivita", t_attivita}, {"34-avvio-attivita", t_avvio}, {"35-fuoco", t_fuoco}, {"36-chiavi", t_chiavi}, {"36-segreto", t_segreto}, {"39-annulla", t_annulla}, {"40-tabelle", t_tabelle}, {"42-schema", t_schema}, {"43-percorsi", t_lunghi}, {"00-livello-direct3d", t_livello}, {"01-contesti-d2d", t_contesti}, {"11-bitmap-condivisa", t_condivisa},
     {"12-present1", t_present1}, {"15-livelli", t_livelli}, {"15-lista", t_lista}, {"15-ombra", t_ombra}, {"21-sfumatura", t_sfumatura}, {"28-interi-gl41", t_interi},
-    {"45-scambio", t_scambio}, {"45-scambio-d2d", t_scambio_d2d}, {"45-tempo", t_scambio_tempo}, {"46-atlante", t_atlante}, {"47-agganciata", t_agganciata}, {"47-scambio-d3d10", t_scambio10} };
+    {"45-scambio", t_scambio}, {"45-scambio-d2d", t_scambio_d2d}, {"45-tempo", t_scambio_tempo}, {"46-atlante", t_atlante}, {"51-mattonelle", t_mattonelle}, {"52-grafo", t_grafo}, {"47-agganciata", t_agganciata}, {"47-scambio-d3d10", t_scambio10} };
 
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
