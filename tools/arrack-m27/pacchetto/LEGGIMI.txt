@@ -1,8 +1,10 @@
 PROVA DEI GIOCHI WINDOWS SU MACOS (HackMate-Live)
+@VERSIONE@
 
 A che cosa serve
   Controlla se sul PC avviato dalla chiavetta di HackMate i giochi Windows possono girare:
-  scheda video, finestre, DirectX 9 e DirectX 11, e misura quanto sono veloci. Non installa giochi e non contiene Steam.
+  scheda video, finestre, DirectX 9 e DirectX 11, e misura quanto sono veloci. Usa il nostro
+  motore veloce; se le finestre non si aprono riprova da solo con quello di prima. Non installa giochi e non contiene Steam.
 
 Come si fa
   1. Copia questa cartella intera su una seconda chiavetta USB (o sul disco del Mac).
@@ -34,6 +36,9 @@ Programmi usati, licenze e sorgenti (i testi delle licenze sono in wine.tar.gz, 
   Arrack, GPL-3.0:                       https://github.com/idiazraz/arrack (commit cdfc9b1)
   Wine 11.23, LGPL-2.1, con le due correzioni di Arrack (cartella patches di Arrack):
                                          https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz
+  Motore veloce di HackMate (ntdll, win32u, dnsapi, wineserver), LGPL-2.1 o successiva, con darwin_msync.c di Arrack (GPL-3.0):
+                                         https://github.com/secur-hub/HackMate-Live, ramo prova/arrack-velocita,
+                                         tools/arrack-velocita (la modifica è anche in licenze/HackMate-veloce.patch)
   Wine per Mac costruito da Gcenx:       https://github.com/Gcenx/macOS_Wine_builds
   DXMT 0.81, con la correzione di Arrack: https://github.com/3Shain/dxmt (v0.81)
   Come è stato costruito il pacchetto:   https://github.com/secur-hub/HackMate-Live, ramo prova/arrack

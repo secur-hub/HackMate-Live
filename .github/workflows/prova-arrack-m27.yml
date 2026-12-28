@@ -20,6 +20,8 @@ concurrency:
 env:
   ARRACK_REV: cdfc9b1
   CORRETTI_DA: "52180759041"      # prova-arrack: arrack-wine-corretto e arrack-dxmt-corretto
+  VELOCE_DA: "52230743814"        # il motore veloce (ramo prova/arrack-velocita): per cambiarlo basta questo numero
+  VELOCE_REV: 2fb166e1f508ac0050d3d36aacece7a671da8bdf
   PROVA: pacchetto                # pacchetto = «Prova giochi» come lo usa una persona; completa = tutte le prove di utente.sh
   MINUTI: "55"
 
@@ -34,8 +36,11 @@ jobs:
         run: |
           for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done
           git -C arrack checkout -q "$ARRACK_REV"
-          for a in arrack-wine-corretto arrack-dxmt-corretto; do gh run download "$CORRETTI_DA" -R "$GITHUB_REPOSITORY" -n $a -D arrack/build/patched; done
-          chmod +x arrack/build/patched/bin/wineserver
+          prendi() { gh run download "$1" -R "$GITHUB_REPOSITORY" -n "$2" -D "arrack/build/$3"; }
+          prendi "$CORRETTI_DA" arrack-wine-corretto prima; prendi "$CORRETTI_DA" arrack-dxmt-corretto dxmt-corretto; prendi "$VELOCE_DA" arrack-wine-veloce veloce
+          curl -fsSL --retry 5 -o arrack/build/veloce.patch "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$VELOCE_REV/tools/arrack-velocita/veloce.patch"
+          for d in prima veloce; do chmod +x arrack/build/$d/bin/wineserver; done
+          mkdir arrack/build/patched; for d in dxmt-corretto veloce; do cp -R arrack/build/$d/ arrack/build/patched/; done; (cd arrack/build && find prima dxmt-corretto veloce patched -type f)
           cd arrack && make > make.log 2>&1 && bin/build-engine
       - run: bash tools/arrack-m27/pacco.sh arrack wine-m27.tar.gz
       - uses: actions/upload-artifact@v4
@@ -47,7 +52,14 @@ jobs:
           HML_AUTO=1 HML_FORZA=1 bash "$C/Prova giochi.command"; E="$C/Esito-prova-giochi.txt"
           echo "== esito"; cat "$E"; cmp "$E" "$HOME/Desktop/Esito-prova-giochi.txt"
           bash tools/arrack-m27/controlla-esito.sh "$E" "$(id -un)"
-          grep -q '^\[dx11-tess\] iniziata' "$E"
+          grep -q '^\[dx11-tess\] iniziata' "$E"; grep '^riuscite:' "$E" | grep -qw -- lavori-prima
+          if grep RIPIEGO "$E"; then echo "::error::il motore veloce non apre le finestre"; exit 1; fi
+      - name: Il ripiego, con il motore veloce rotto apposta
+        run: |
+          C="$RUNNER_TEMP/Prova giochi HackMate"; E="$C/Esito-prova-giochi.txt"; w=$(echo "$HOME"/HackMate-Giochi/wine-*/run/bin); [ -x "$w/wineserver" ]
+          mv "$w/wineserver" "$w/wineserver.vero"; cp /usr/bin/false "$w/wineserver"
+          HML_AUTO=1 bash "$C/Prova giochi.command"; echo "== esito"; cat "$E"; bash tools/arrack-m27/controlla-esito.sh "$E" "$(id -un)"
+          grep -q '^RIPIEGO RIUSCITO:' "$E"; for x in avvio64-prima finestra64-prima finestra32-prima lavori-m1; do grep '^riuscite:' "$E" | grep -qw -- $x; done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: registri-pacchetto-macos15, path: "~/HackMate-Giochi/prova-*/registri", retention-days: 7, if-no-files-found: ignore }
@@ -187,7 +199,8 @@ jobs:
           echo "== esito letto dal disco"; cat "$E"
           bash "$GITHUB_WORKSPACE/tools/arrack-m27/controlla-esito.sh" "$E" "$(sudo cat m27/credentials/user)"
           if sudo grep -v '^$' m27/credentials/password | grep -qFf - "$E"; then echo "::error::c'è la password nell'esito"; exit 1; fi
-          for x in avvio64 avvio32 finestra64 finestra32 lavori-m1 lavori-m0; do grep '^riuscite:' "$E" | grep -qw -- $x || { echo "::error::$x non riuscita"; exit 1; }; done
+          for x in avvio64 avvio32 finestra64 finestra32 lavori-m1 lavori-m0 lavori-prima; do grep '^riuscite:' "$E" | grep -qw -- $x || { echo "::error::$x non riuscita"; exit 1; }; done
+          if grep RIPIEGO "$E"; then echo "::error::il motore veloce non apre le finestre"; exit 1; fi; grep '^Versione: .*motore veloce' "$E"
           grep -q '^DirectX 11 SALTATO: macOS non vede nessuna scheda con Metal' "$E"
           for x in terminale file-accanto; do grep -aq "HMLWINE ESITO $x RIUSCITA" serial.log || { echo "::error::$x"; exit 1; }; done
       - uses: actions/upload-artifact@v4
@@ -220,7 +233,8 @@ jobs:
       - name: La cartella da copiare sulla chiavetta
         run: |
           C="Prova giochi HackMate"; mkdir "$C"; cp tools/arrack-m27/pacchetto/* "$C/"; mv scaricato/wine-m27.tar.gz "$C/wine.tar.gz"
+          V=$(tar xzOf "$C/wine.tar.gz" ./versione.txt); [ -n "$V" ]; sed -i "s|^@VERSIONE@$|$V|" "$C/LEGGIMI.txt"; grep '^Versione: ' "$C/LEGGIMI.txt"
           tar tzf "$C/wine.tar.gz" > elenco.txt; if grep -i lsteamclient elenco.txt; then echo "c'è il ponte con Steam"; exit 1; fi
-          grep 'licenze/.' elenco.txt; ls -l "$C"; sha256sum "$C"/*
+          grep -E 'licenze/.|motore-di-prima/.*(so|server)$' elenco.txt; ls -l "$C"; sha256sum "$C"/*
       - uses: actions/upload-artifact@v4
         with: { name: Prova-Giochi, path: "Prova giochi HackMate/", retention-days: 30, compression-level: 0, if-no-files-found: error }
