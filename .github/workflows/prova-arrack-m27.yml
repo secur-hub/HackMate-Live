@@ -92,7 +92,7 @@ jobs:
       - name: Attrezzi e copia personale cifrata
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          (sudo apt-get update -qq; sudo apt-get install -y -qq socat gdisk >/dev/null) & a=$!
+          (sudo apt-get update -qq; sudo apt-get install -y -qq socat gdisk tesseract-ocr tesseract-ocr-ita >/dev/null) & a=$!
           (A=/work/anathema; git init -q "$A"; git -C "$A" remote add origin https://github.com/summythq/anathema
            for i in 1 2 3; do git -C "$A" fetch -q --depth 1 origin "$ANATHEMA_REV" && break; sleep 20; done; git -C "$A" checkout -q FETCH_HEAD
            cd "$A" && cargo build -q --release -p anathema-media) > /work/media.log 2>&1 & b=$!
@@ -151,7 +151,7 @@ jobs:
           ( while sleep 10; do
               echo "screendump /work/s.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; sleep 1
               [ -s s.ppm ] && echo "$(( $(date +%s) - t0 )) s: $(sudo python3 -I "$GITHUB_WORKSPACE/tools/arrack-m27/schermo.py" s.ppm 2>/dev/null)"
-              if [ -z "${tasto:-}" ] && sudo grep -aq 'HMLWINE TASTO' serial.log; then tasto=1; sleep 2; echo 'sendkey ret' | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; fi
+              if sudo grep -aq 'HMLWINE TASTO' serial.log && ! sudo grep -aq 'ESITO doppio-clic' serial.log; then echo "domanda:"; sudo python3 -I "$GITHUB_WORKSPACE/tools/arrack-m27/risponde.py" s.ppm /work/qmp.sock 2>&1; fi >> risposta.log
               if sudo grep -aq 'HMLWINE CHIUSO' serial.log; then sleep 15; echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; fi
             done ) > schermo.log 2>&1 & g=$!
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
@@ -159,9 +159,9 @@ jobs:
             exec timeout "$0" qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$1" -display none -no-reboot \
               -global driver=cfi.pflash01,property=secure,value=on \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
-              -monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci \
+              -monitor unix:/work/mon.sock,server,nowait -qmp unix:/work/qmp.sock,server,nowait -device qemu-xhci,id=xhci \
               -m 10G -smp 4,sockets=1,cores=4,threads=1 -vga std -serial file:/work/serial.log -nic none \
-              -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
+              -device usb-kbd,bus=xhci.0,port=3 -device usb-tablet,bus=xhci.0,port=4 \
               -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
               -drive file=wine.raw,format=raw,if=none,id=wine -device usb-storage,bus=xhci.0,port=2,drive=wine' \
             "$((MINUTI * 60))" "$CPU_QEMU" 2> qemu.log || true
@@ -173,6 +173,7 @@ jobs:
         run: |
           cd /work 2>/dev/null || exit 0; sudo chmod a+r serial.log 2>/dev/null || exit 0
           mkdir -p rapporto/registri; dd if=wine.raw bs=1M skip=3072 count=900 status=none | tar xzf - -C rapporto/registri 2>/dev/null || true
+          echo "== domande di macOS e risposte"; cat risposta.log 2>/dev/null || true
           echo "== Wine"; grep -a 'HMLWINE' serial.log | tr -d '\r' | cut -c1-300
           echo "== schermo (magenta = finestra di prova)"; awk '{k=$0; sub(/^[0-9]+ s: /,"",k); if (k!=u) print; u=k}' schermo.log | awk '/magenta 0.0%/{if (n++%6==0) print; next} {print}' | head -80
           echo "== panic"; grep -a -m1 -A20 'panic(cpu' serial.log | cut -c1-200 || true

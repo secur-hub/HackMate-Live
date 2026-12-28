@@ -39,19 +39,15 @@ if [ "$M" = pacchetto ]; then
   H=$(eval echo "~$U"); E="$C/Esito-prova-giochi.txt"
   [ -s "$E" ] && d "ESITO file-accanto RIUSCITA" || d "ESITO file-accanto NO"
   cmp -s "$E" "$H/Desktop/Esito-prova-giochi.txt" && d "ESITO file-scrivania RIUSCITA" || d "ESITO file-scrivania NO"
-  # Il doppio clic: Terminale apre un file .command? Se dopo due minuti non è partito si guarda che cosa c'è sullo schermo,
-  # poi il computer che ospita la prova preme Invio (come per una domanda di macOS) quando legge TASTO.
+  # Il doppio clic su un .command: macOS 27 chiede conferma. Quando legge TASTO, chi ospita la prova legge la domanda sullo
+  # schermo e preme il pulsante del sì (risponde.py), come farebbe una persona.
   printf '#!/bin/bash\ntouch /Users/Shared/clic-ok\n' > /Users/Shared/clic.command; chmod 755 /Users/Shared/clic.command; chown 501 /Users/Shared/clic.command
   aspetta() { i=0; while [ ! -e /Users/Shared/clic-ok ] && [ $i -lt "$1" ]; do sleep 1; i=$((i + 1)); done; [ -e /Users/Shared/clic-ok ]; }
-  guarda() { ps -axo pid,ppid,stat,etime,comm | grep -E 'Terminal|/login|CoreServicesUIAgent|UserNotificationCenter|tccd' | grep -v grep | p processi; utente "$H"/HackMate-Giochi/wine-*/finestre | p finestre; }
   utente open /Users/Shared/clic.command | p clic
-  if aspetta 120; then d "ESITO doppio-clic RIUSCITA, $i s"
+  if aspetta 45; then d "ESITO doppio-clic RIUSCITA, $i s"
   else
-    guarda; ls -ldO /System/Applications/Utilities/Terminal.app 2>&1 | p terminale
-    log show --last 4m --style compact --predicate 'process == "Terminal" OR eventMessage CONTAINS "com.apple.Terminal" OR eventMessage CONTAINS "clic.command"' 2>/dev/null | grep -iE 'error|fail|den|refus|crash|exit|clic|alert|launch' | tail -40 | p registro
-    ls /Library/Logs/DiagnosticReports "$H/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i termin | p arresti
-    d TASTO; if aspetta 45; then d "ESITO doppio-clic RIUSCITA, dopo un Invio"
-    else utente open -a Terminal /Users/Shared/clic.command | p clic; if aspetta 60; then d "ESITO doppio-clic RIUSCITA, alla seconda volta"; else guarda; d "ESITO doppio-clic NO"; fi; fi
+    d TASTO; if aspetta 120; then d "ESITO doppio-clic RIUSCITA, dopo la conferma"
+    else utente "$H"/HackMate-Giochi/wine-*/finestre | p finestre; d "ESITO doppio-clic NO"; fi
   fi
   p rapporto < "$E"; cp "$E" "$W/registri/"; cp -R "$H"/HackMate-Giochi/prova-*/registri "$W/registri/dettagli" 2>/dev/null
   tar czf "$W/registri.tgz" -C "$W" registri 2>/dev/null; dd if="$W/registri.tgz" of="$D" bs=1048576 seek=3072 conv=sync 2>/dev/null; sync
