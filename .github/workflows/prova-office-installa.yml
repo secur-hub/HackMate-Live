@@ -64,7 +64,7 @@ jobs:
           for a in x86_64 i386; do for f in "$L/nostre/$a-windows"/*.dll; do d=$L/run/lib/wine-wined3d/$a-windows/$(basename "$f"); [ -f "$d" ]; cp "$f" "$d.n"; mv -f "$d.n" "$d"; done; done
           ls "$L"; df -h / | tail -1
           clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -fobjc-arc -framework Foundation -framework ImageIO -framework CoreGraphics -framework Vision -o "$L/misura" tools/office-installa/misura.m
-          mkdir "$L/attrezzi"; cp tools/office-installa/{prova.sh,riassunto.py,caratteri.sh} "$L/attrezzi/"; printf %s "$OFFICE_VERSIONE" > "$L/versione"
+          mkdir "$L/attrezzi"; cp tools/office-installa/{prova.sh,riassunto.py} "$L/attrezzi/"; printf %s "$OFFICE_VERSIONE" > "$L/versione"
           COPYFILE_DISABLE=1 tar czf motore.tar.gz -C "$L" run pezzi finestre.exe misura attrezzi versione wine-gecko-2.47.4-x86_64.msi wine-gecko-2.47.4-x86.msi; ls -l motore.tar.gz
           if tar tzf motore.tar.gz | grep -iE 'winword|excel|powerpnt|stream\.x64|lsteamclient'; then echo "::error::file da non caricare"; exit 1; fi
       - uses: actions/upload-artifact@v4
@@ -208,9 +208,9 @@ jobs:
           for c in user password; do sudo grep -v '^$' m27/credentials/$c | sed 's/^/::add-mask::/'; done   # mai nei registri
           echo "== prova"; grep -a 'HMLWINE' serial.log | tr -d '\r' | cut -c1-260
           mkdir -p r; dd if=office.raw bs=1M skip=8192 status=none | tar xzf - -C r 2>/dev/null || true
-          for l in installa word-1 excel-1 powerpoint-1 word-2; do [ -f r/registri/$l.log ] && { echo "== registro di Wine: $l"; python3 -I "$Q/riassunto.py" wine r/registri/$l.log 25; }; done
+          for l in installa word-1 excel-1 powerpoint-1 word-2 word-uno; do [ -f r/registri/$l.log ] && { echo "== registro di Wine: $l"; python3 -I "$Q/riassunto.py" wine r/registri/$l.log 25; }; done
           [ -f r/registri/installa.log ] && python3 -I "$Q/riassunto.py" guasti r/registri/installa.log
-          for l in word-1; do [ -f r/registri/$l.log ] && { echo "== disegno: $l"; python3 -I "$Q/riassunto.py" disegno r/registri/$l.log; }; done
+          for l in word-1 word-uno; do [ -f r/registri/$l.log ] && { echo "== disegno: $l"; python3 -I "$Q/riassunto.py" disegno r/registri/$l.log; }; done
           echo "== registri di Office"; python3 -I "$Q/riassunto.py" office r/pfx/drive_c/registri r/pfx/drive_c/users | tail -120
           echo "== disegno"; grep -v ' s: ' schermo.log || true
           echo "== schermo"; grep ' s: ' schermo.log | awk '{k=$0; sub(/^[0-9]+ s: /,"",k); if (k!=u) print; u=k}' | awk 'n++%6==0' | tail -40

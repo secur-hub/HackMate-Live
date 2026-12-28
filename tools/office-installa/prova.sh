@@ -104,8 +104,8 @@ for f in "$T"/Appv*64.dll "$T"/C2R64.dll; do [ -f "$f" ] && [ ! -e "$O/$(basenam
 # Il nostro documento: la stessa frase con dieci caratteri diversi (la cifra dice quale), per confrontarne la larghezza
 K=(Calibri Carlito 'Calibri Light' Cambria Aptos 'Open Sans' 'Segoe UI Semilight' Consolas 'Arial Narrow' 'Carattere Inesistente')
 { printf '{\\rtf1\\ansi\\deff10\\margt400\\margl1000{\\fonttbl'; for i in ${!K[@]}; do printf '{\\f%s\\fnil %s;}' $i "${K[$i]}"; done; printf '{\\f10\\fswiss Arial;}}\\pard\\f10\\fs32 Prova di HackMate: documento nostro\\par'
-  for i in ${!K[@]}; do printf '\\f%s\\fs36 Modello %s misura larga\\par' $i $i; done; printf '}'; } > "$C/prova.rtf"
-printf 'nome;numero\nuno;1\ndue;2\n' > "$C/prova.csv"
+  for i in ${!K[@]}; do printf '\\f%s\\fs32 Modello %s misura larga quanto basta per contare bene\\par' $i $i; done; printf '}'; } > "$C/prova.rtf"
+printf '{\\rtf1\\ansi Prova di HackMate: documento nostro\\par}' > "$C/scaletta.rtf"; printf 'nome;numero\nuno;1\ndue;2\n' > "$C/prova.csv"
 apri() { # nome programma [documento]; ATTESE = secondi, e dopo ogni attesa oltre i 90 si misura di nuovo
   local n=$1 e=$2 s t=0; shift 2; echo "== avvio $n"
   if [ "$e" = notepad ]; then wine notepad.exe "$@" > "$R/$n.log" 2>&1 < /dev/null &
@@ -120,14 +120,17 @@ apri() { # nome programma [documento]; ATTESE = secondi, e dopo ogni attesa oltr
 }
 echo "== caratteri installati da Office"; F="$C/Program Files/Microsoft Office/root/vfs/Fonts/private"
 echo "nella cartella di Office: $(ls "$F" 2>/dev/null | wc -l | tr -d ' ')"; ls "$F" 2>/dev/null | tr '\n' ' '; echo
-echo "in tutto Windows:"; (cd "$C" && find . -path ./office -prune -o -type f \( -iname 'calibri*' -o -iname 'cambria*' -o -iname 'aptos*' -o -iname 'segoe*' -o -iname 'consola*' \) -print) | cut -c1-160 | head -60
+wine reg query 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\Fonts' 2>/dev/null | tr -d '\r' | grep -iE '^ *(calibri|cambria|aptos|segoe|consolas)' | sed 's/^ */nel registro: /'
+echo "file ttf e ttc in tutto Windows:"; (cd "$C" && find . -path ./office -prune -o -type f \( -iname 'calibri*' -o -iname 'cambria*' -o -iname 'aptos*' -o -iname 'segoe*' -o -iname 'consola*' \) -iname '*.tt[fc]' -print) | cut -c1-160 | head -60
 # Il controllo: testo disegnato con GDI. Se la misura non lo legge, a sbagliare è la misura
 printf 'Prova di HackMate documento nostro\r\nuno due\r\n' > "$C/controllo.txt"
 ATTESE=20 apri controllo notepad 'C:\controllo.txt'
 for g in 1 2; do
   WINEDEBUG=err+all,fixme+all,warn+d2d,warn+dwrite,warn+dxgi,warn+d3d11 apri word-$g WINWORD 'C:\prova.rtf'; riassunto disegno "$R/word-$g.log"
-  apri excel-$g EXCEL 'C:\prova.csv'; apri powerpoint-$g POWERPNT
-  if [ $g = 1 ]; then echo "== caratteri di Office detti a Windows"; spegni; passo caratteri 180 bash "$Q/caratteri.sh" "$W/run" "$WINEPREFIX"; cat "$R/caratteri.log" | grep -v fixme | head -5
-    sicurezza; entro 90 wine net start ClickToRunSvc > /dev/null 2>&1; fi
+  apri excel-$g EXCEL 'C:\prova.csv'; if [ $g = 1 ]; then apri powerpoint-1 POWERPNT /B; else apri powerpoint-2 POWERPNT 'C:\scaletta.rtf'; fi   # senza documento c'è solo la pagina iniziale, senza schede
 done
+# Il confronto: con 1 Office disegna senza Direct3D e gli serve l'effetto Atlas di Direct2D
+V='HKCU\Software\Microsoft\Office\16.0\Common\Graphics'; wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 1 /f > /dev/null 2>&1
+WINEDEBUG=err+all,fixme+all,warn+d2d,warn+dwrite,warn+dxgi,warn+d3d11,+dcomp ATTESE='20 25 45' apri word-uno WINWORD 'C:\prova.rtf'; riassunto disegno "$R/word-uno.log"
+wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 0 /f > /dev/null 2>&1
 riassunto office "$C/users" "$C/windows/temp" | tail -40; spegni
