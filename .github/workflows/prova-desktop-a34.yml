@@ -180,8 +180,8 @@ jobs:
           truncate -s 64G /work/mac.raw; D=$(sudo losetup --find --show /work/mac.raw); echo "D=$D" >> "$GITHUB_ENV"
           # come la guida: modello e misura del disco scelto (il disco finto non ha modello), ricontrollati prima di scrivere
           # e una cartella di prova per l'aggancio HML_NEL_DISCO: un file e un programma da aprire in /Applications
-          N="$A/hml/nel-disco/prova/radice"; P="$N/Applications/HackMate Prova.app/Contents"; sudo mkdir -p "$N/usr/local/hml-nel" "$P/MacOS"
-          echo "messo da nel_disco" | sudo tee "$N/usr/local/hml-nel/nota.txt" >/dev/null; printf '#!/bin/sh\necho "aperto da $(/usr/bin/id -un)" > /tmp/hml-nel-aperto\nsleep 90\n' | sudo tee "$P/MacOS/avvia" >/dev/null
+          N="$A/hml/nel-disco/prova/radice"; P="$N/Applications/HackMate Prova.app/Contents"; sudo mkdir -p "$N/usr/local/hackmate-prova" "$P/MacOS"
+          echo "messo da nel_disco" | sudo tee "$N/usr/local/hackmate-prova/nota.txt" >/dev/null; printf '#!/bin/sh\necho "aperto da $(/usr/bin/id -un)" > /tmp/hml-nel-aperto\nsleep 90\n' | sudo tee "$P/MacOS/avvia" >/dev/null
           printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>avvia</string><key>CFBundleIdentifier</key><string>org.hackmate.prova</string><key>CFBundleName</key><string>HackMate Prova</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>\n' | sudo tee "$P/Info.plist" >/dev/null
           fase HML_CPUS=tutti HML_NEL_DISCO=prova HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
           sudo grep usb-controllo "$A/work/logs/riepilogo.txt"; sudo cat "$A/work/m27/scritto.txt"

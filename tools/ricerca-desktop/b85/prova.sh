@@ -58,7 +58,7 @@ if [ "${n:-0}" -ge 500 ]; then
     /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a $x 2>&1 | p "$x"
     sleep 60; vivo $x && echo "HMLB85 ESITO $x aperto e vivo dopo 60 s" || echo "HMLB85 ESITO $x NO"; done
   # il programma messo dalla live in /Applications (HML_NEL_DISCO): si apre come con un doppio clic?
-  /bin/cat /usr/local/hml-nel/nota.txt 2>&1 | p nel; /bin/ls -ld "/Applications/HackMate Prova.app/Contents/MacOS/avvia" 2>&1 | p nel
+  /bin/cat /usr/local/hackmate-prova/nota.txt 2>&1 | p nel; /bin/ls -ld "/Applications/HackMate Prova.app/Contents/MacOS/avvia" 2>&1 | p nel
   /bin/rm -f /tmp/hml-nel-aperto; /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open "/Applications/HackMate Prova.app" 2>&1 | p nel
   sleep 30; [ -s /tmp/hml-nel-aperto ] && echo "HMLB85 ESITO programma aggiunto aperto" || echo "HMLB85 ESITO programma aggiunto NON aperto"
 fi

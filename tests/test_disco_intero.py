@@ -169,9 +169,10 @@ esac; done
         self.put("usr/local/hackmate/assistenza/avvia.sh", "#!/bin/sh")
         self.put("usr/local/hackmate/assistenza/con spazio.txt", "ciao")
         self.put("Library/LaunchDaemons/org.hackmate.prova.plist", "<plist/>")
+        self.put("Library/Application Support/HackMate Prova/dati.txt", "dati")
         out = self.esegui()
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        self.assertIn("prova: 3 file nel volume M27 (disco@p2)", out.stdout)
+        self.assertIn("prova: 4 file nel volume M27 (disco@p2)", out.stdout)
         vol = self.tmp / "vol"
         self.assertEqual((vol / "usr/local/hackmate/assistenza/con spazio.txt").read_text(), "ciao")
         self.assertTrue((vol / "Library/LaunchDaemons/org.hackmate.prova.plist").is_file())
@@ -185,9 +186,14 @@ esac; done
 
     def test_system_places_and_bad_names_are_refused_before_writing(self):
         for path in ("Applications/x", "Applications/Safari.app/Contents/Info.plist", "Applications/HackMate/x",
-                     "System/Library/x", "Library/Preferences/x.plist", "usr/bin/x", "private/etc/x"):
+                     "System/Library/x", "Library/Preferences/x.plist", "usr/bin/x", "private/etc/x",
+                     "usr/local/bin/x", "usr/local/hackmate", "Library/Application Support/Altro/x",
+                     "Library/Application Support/com.apple.TCC/TCC.db", "Library/Application Support/HackMate/com.apple.x",
+                     "Library/Logs/x.log", "Library/LaunchDaemons/com.apple.x.plist", "Library/LaunchDaemons/altro.plist",
+                     "Library/LaunchAgents/org.hackmate.x/y.plist", "Library/LaunchDaemons/org.hackmate.x.sh",
+                     "Applications/HackMate.app/Contents/com.Apple.x"):
             shutil.rmtree(self.tmp / "hml", True)
-            self.put("usr/local/ok")
+            self.put("usr/local/hackmate-ok/ok")
             self.put(path)
             out = self.esegui()
             self.assertNotEqual(out.returncode, 0, path)

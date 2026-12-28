@@ -44,9 +44,10 @@ strada sperimentale che lavora sul disco fisso.
   spegne. Su questo ramo (`chiavetta/amico-z270-safari`) la versione fissata è il loro `main` d7a1104: con la lista di
   fiducia l'adattatore Metal arriva dal driver (`metal/.adattatore` = `driver`), senza `DYLD_INSERT_LIBRARIES`.
 - `nel-disco/NOME/radice/` — cartelle pronte da mettere nel macOS appena scritto (`HML_NEL_DISCO="NOME ..."`, funzione
-  `nel_disco`): ogni file va allo stesso percorso nel volume M27. Solo in `/usr/local`, `/Library/LaunchDaemons`,
-  `LaunchAgents`, `Application Support`, `Logs` e, in `/Applications`, un pacchetto `HackMate*.app`; mai sopra un file che
-  c'è già. `assistenza` non può mettere niente in `LaunchDaemons` e `LaunchAgents`: non parte mai da sola.
+  `nel_disco`): ogni file va allo stesso percorso nel volume M27. Solo roba con il nostro nome: `/usr/local/hackmate*`,
+  `/Library/Application Support/HackMate*`, `/Library/Logs/HackMate*`, `/Applications/HackMate*.app` e
+  `/Library/LaunchDaemons` o `LaunchAgents` con `org.hackmate.*.plist`; mai `com.apple.*`, mai sopra un file che c'è già.
+  `assistenza` non può mettere niente in `LaunchDaemons` e `LaunchAgents`: non parte mai da sola.
 - `m27src-b2e6c1d.Cargo.lock` — alla versione fissata il `Cargo.lock` di m27src nel codice ufficiale
   è rimasto indietro rispetto alle dipendenze di `anathema-media` (aggiornamento automatico #80) e
   la compilazione con `--locked` si ferma, anche nella loro pipeline. Questo file aggiunge solo le
