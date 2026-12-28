@@ -39,6 +39,20 @@ jobs:
         if: failure()
         with: { name: registri-compila, path: "arrack/deps-finestre/build/*.log", retention-days: 7, if-no-files-found: ignore }
 
+      - name: Il motore con dentro le prove, per il simulatore
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p arrack/engine; ln -s "$PWD/arrack/deps-finestre/mingw" arrack/engine/mingw; ln -s "$PWD/arrack/deps-finestre/originale" arrack/engine/wine
+          for i in 1 2 3; do gh run download "$CORRETTI_DA" -R "$GITHUB_REPOSITORY" -n arrack-wine-corretto -D corretti && break; rm -rf corretti; sleep 10; done
+          P=$PWD/p; mkdir p; bash tools/wine-finestre/motore.sh arrack "$P/motore" corretti; rm -f p/*.log
+          cp corretti/lib/wine/x86_64-unix/win32u.so p/win32u-attuale.so; cp uscita/lib/wine/x86_64-unix/win32u.so p/win32u-nuovo.so
+          arrack/engine/mingw/bin/x86_64-w64-mingw32-clang -O2 -o p/due-x86_64.exe tools/wine-finestre/due.c -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid
+          clang -arch x86_64 -mmacosx-version-min=15.0 -dynamiclib -Wno-deprecated-declarations -framework OpenGL -o p/opengl-processore.dylib tools/wine-finestre/opengl-processore.c
+          cp tools/wine-finestre/m27/utente.sh p/
+          COPYFILE_DISABLE=1 tar czf finestre-m27.tar.gz --uid 0 --gid 0 --uname root --gname wheel -C p .; ls -l finestre-m27.tar.gz
+      - uses: actions/upload-artifact@v4
+        with: { name: finestre-m27, path: finestre-m27.tar.gz, retention-days: 3, compression-level: 0 }
+
   # Prima e dopo sullo stesso computer
   prova:
     needs: wine
@@ -60,6 +74,7 @@ jobs:
           mkdir -p b registri; M=$PWD/arrack/engine/mingw/bin; S=tools/wine-finestre
           for a in x86_64 i686; do $M/$a-w64-mingw32-clang -O2 -Wall -o b/due-$a.exe $S/due.c -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid; done
           clang -fobjc-arc -O2 -Wno-deprecated-declarations -o b/conta $S/conta.m -framework Foundation -framework CoreGraphics -framework ImageIO
+          clang -arch x86_64 -dynamiclib -Wno-deprecated-declarations -framework OpenGL -o b/opengl-processore.dylib tools/wine-finestre/opengl-processore.c
           bash $S/motore.sh arrack "$PWD/attuale" corretti; bash $S/motore.sh arrack "$PWD/nuovo" corretti nuovi
           shasum -a 256 {attuale,nuovo}/lib/wine/x86_64-unix/win32u.so
       - name: Prima, punti visti da fuori
@@ -72,7 +87,7 @@ jobs:
         run: |
           export WINEMSYNC=1 WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml='
           for i in 1 2 3 4 5; do for m in attuale nuovo; do
-            WINEPREFIX="$PWD/$m-pfx" $m/bin/wine b/due-x86_64.exe V x | tr -d '\r' | sed "s/HMLR/HMLR $m/" | tee -a registri/velocita.txt; WINEPREFIX="$PWD/$m-pfx" $m/bin/wineserver -k || true
+            DYLD_INSERT_LIBRARIES=$PWD/b/opengl-processore.dylib WINEPREFIX="$PWD/$m-pfx" $m/bin/wine b/due-x86_64.exe V x | tr -d '\r' | sed "s/HMLR/HMLR $m/" | tee -a registri/velocita.txt; WINEPREFIX="$PWD/$m-pfx" $m/bin/wineserver -k || true
           done; done
           echo "== medie"; awk '{k=$2; for (i=3; i<NF; i++) k=k" "$i; if ($NF+0>0) {s[k]+=$NF; n[k]++}} END {for (k in s) printf "MEDIA %s %.0f (%d)\n", k, s[k]/n[k], n[k]}' registri/velocita.txt | sort | tee registri/medie.txt
       - name: Le prove di Arrack con la correzione
@@ -81,7 +96,7 @@ jobs:
           rm -rf arrack/engine/wine arrack/engine/mingw; P=arrack/build/patched; mkdir -p arrack/build
           for i in 1 2 3; do gh run download "$CORRETTI_DA" -R "$GITHUB_REPOSITORY" -n arrack-dxmt-corretto -D dxmt && break; rm -rf dxmt; sleep 10; done
           mkdir -p $P; for d in corretti dxmt nuovi; do cp -R $d/ $P/; done; chmod +x $P/bin/wineserver
-          cd arrack; make > make.log 2>&1; bin/setup-bridge-deps > ponte.log 2>&1 && JOBS=$(sysctl -n hw.ncpu) bin/build-bridge >> ponte.log 2>&1 || { tail -30 ponte.log; exit 1; }
+          cd arrack; make > make.log 2>&1; bin/build-engine; bin/setup-bridge-deps > ponte.log 2>&1 && JOBS=$(sysctl -n hw.ncpu) bin/build-bridge >> ponte.log 2>&1 || { tail -30 ponte.log; exit 1; }
           bin/build-engine; cmp build/patched/lib/wine/x86_64-unix/win32u.so engine/run/lib/wine/x86_64-unix/win32u.so
           make winsteam build/sync.exe build/bridge64.exe build/bridge32.exe build/fakesteam/steamclient.dylib build/setup.exe build/game64.exe build/game32.exe build/capture.dylib > prove.log 2>&1
           M=engine/mingw/bin/x86_64-w64-mingw32-clang
@@ -97,34 +112,8 @@ jobs:
         if: always()
         with: { name: registri-finestre, path: registri, retention-days: 14, if-no-files-found: ignore }
 
-  # Il motore con dentro le prove, per il simulatore
-  pacco:
-    needs: wine
-    runs-on: macos-15-intel
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - name: Arrack e motore
-        run: |
-          for i in 1 2 3 4 5; do git clone -q https://github.com/idiazraz/arrack && break; rm -rf arrack; sleep 15; done
-          git -C arrack checkout -q "$ARRACK_REV"; cd arrack && bin/fetch-components && mkdir -p engine/wine engine/mingw
-          tar xf downloads/wine-devel-*.tar.xz -C engine/wine; tar xf downloads/llvm-mingw-*.tar.xz -C engine/mingw --strip-components=1
-      - uses: actions/download-artifact@v4
-        with: { name: wine-finestre, path: nuovi }
-      - name: Pacchetto
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          for i in 1 2 3; do gh run download "$CORRETTI_DA" -R "$GITHUB_REPOSITORY" -n arrack-wine-corretto -D corretti && break; rm -rf corretti; sleep 10; done
-          P=$PWD/p; mkdir p; bash tools/wine-finestre/motore.sh arrack "$P/motore" corretti; rm -f p/*.log
-          cp corretti/lib/wine/x86_64-unix/win32u.so p/win32u-attuale.so; cp nuovi/lib/wine/x86_64-unix/win32u.so p/win32u-nuovo.so
-          arrack/engine/mingw/bin/x86_64-w64-mingw32-clang -O2 -o p/due-x86_64.exe tools/wine-finestre/due.c -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid
-          cp tools/wine-finestre/m27/utente.sh p/
-          COPYFILE_DISABLE=1 tar czf finestre-m27.tar.gz --uid 0 --gid 0 --uname root --gname wheel -C p .; ls -l finestre-m27.tar.gz
-      - uses: actions/upload-artifact@v4
-        with: { name: finestre-m27, path: finestre-m27.tar.gz, retention-days: 3, compression-level: 0 }
-
   macos27:
-    needs: pacco
+    needs: wine
     runs-on: ubuntu-24.04
     timeout-minutes: 130
     env:
@@ -203,7 +192,7 @@ jobs:
         run: |
           for i in $(seq 90); do
             gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n finestre-m27 -D /work/pacco 2>/dev/null && break
-            s=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[]|select(.name=="pacco").conclusion')
+            s=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[]|select(.name=="wine").conclusion')
             [ "$s" != failure ] || { echo "::error::il pacchetto non è riuscito"; exit 1; }; sleep 20
           done
           f=/work/pacco/finestre-m27.tar.gz; n=$(stat -c %s "$f"); [ "$n" -lt $((3000 * 1048576)) ]

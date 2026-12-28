@@ -11,7 +11,7 @@ index 454fb25..b7d7bff 100644
  	gdiobj.c \
  	hook.c \
 diff --git a/dlls/win32u/dce.c b/dlls/win32u/dce.c
-index 0aa02b3..7cd12e1 100644
+index 0aa02b3..fc147d8 100644
 --- a/dlls/win32u/dce.c
 +++ b/dlls/win32u/dce.c
 @@ -45,6 +45,7 @@ struct dce
@@ -65,6 +65,59 @@ index 0aa02b3..7cd12e1 100644
  
      if (set_dce_flags( dce->hdc, DCHF_VALIDATEVISRGN )) update_vis_rgn = TRUE;  /* DC was dirty */
  
+@@ -1615,7 +1628,8 @@ static HRGN send_ncpaint( HWND hwnd, HWND *child, UINT *flags )
+                 if (style & WS_VSCROLL)
+                     set_standard_scroll_painted( hwnd, SB_VERT, FALSE );
+ 
+-                send_message( hwnd, WM_NCPAINT, (WPARAM)whole_rgn, 0 );
++                /* the region is only valid in this process */
++                send_message( hwnd, WM_NCPAINT, is_current_process_window( hwnd ) ? (WPARAM)whole_rgn : 1, 0 );
+             }
+             if (whole_rgn > (HRGN)1) NtGdiDeleteObjectApp( whole_rgn );
+         }
+@@ -1624,6 +1638,28 @@ static HRGN send_ncpaint( HWND hwnd, HWND *child, UINT *flags )
+     return client_rgn;
+ }
+ 
++/***********************************************************************
++ *           return_update_region
++ *
++ * Give back the update region of a window which has to be erased by another process, as it cannot use our DC.
++ */
++static void return_update_region( HWND hwnd, HRGN client_rgn )
++{
++    struct window_rects rects;
++    UINT context;
++
++    context = set_thread_dpi_awareness_context( get_window_dpi_awareness_context( hwnd ));
++    if ((get_window_long( hwnd, GWL_EXSTYLE ) & WS_EX_LAYOUTRTL) ||
++        !get_window_rects( hwnd, COORDS_SCREEN, &rects, get_thread_dpi() ))
++        NtUserRedrawWindow( hwnd, NULL, 0, RDW_INVALIDATE | RDW_ERASE | RDW_NOCHILDREN );
++    else
++    {
++        NtGdiOffsetRgn( client_rgn, -rects.client.left, -rects.client.top );
++        NtUserRedrawWindow( hwnd, NULL, client_rgn, RDW_INVALIDATE | RDW_ERASE | RDW_NOCHILDREN );
++    }
++    set_thread_dpi_awareness_context( context );
++}
++
+ /***********************************************************************
+  *           send_erase
+  *
+@@ -1638,6 +1674,13 @@ static BOOL send_erase( HWND hwnd, UINT flags, HRGN client_rgn,
+     HDC hdc = 0;
+     RECT dummy;
+ 
++    if (!hdc_ret && (flags & UPDATE_ERASE) && client_rgn && hwnd != get_desktop_window() && !is_current_process_window( hwnd ))
++    {
++        return_update_region( hwnd, client_rgn );
++        NtGdiDeleteObjectApp( client_rgn );
++        return FALSE;
++    }
++
+     if (!clip_rect) clip_rect = &dummy;
+     if (hdc_ret || (flags & UPDATE_ERASE))
+     {
 diff --git a/dlls/win32u/foreign.c b/dlls/win32u/foreign.c
 new file mode 100644
 index 0000000..7052139

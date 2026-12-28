@@ -6,7 +6,7 @@ F=lib/wine/x86_64-unix/win32u.so
 spegni() { "$W/motore/bin/wineserver" -k 2>/dev/null; sleep 3; pkill -9 -x wineserver 2>/dev/null; }
 prova() { # motore modo
   mkdir -p "$R/$1-$2"
-  "$W/motore/bin/wine" "$W/due-x86_64.exe" A "Z:$R/$1-$2" 8 "$2" 2> "$R/$1-$2/wine.txt" < /dev/null | sed -l "s/^HML/HML-$1 HML/" & p=$!
+  DYLD_INSERT_LIBRARIES="$W/opengl-processore.dylib" "$W/motore/bin/wine" "$W/due-x86_64.exe" A "Z:$R/$1-$2" 8 "$2" 2> "$R/$1-$2/wine.txt" < /dev/null | sed -l "s/^HML/HML-$1 HML/" & p=$!
   i=0; while kill -0 $p 2>/dev/null && [ $i -lt 170 ]; do sleep 1; i=$((i + 1)); done
   [ $i -lt 170 ] || echo "HML-$1 HMLR $2 bloccata"
   spegni
@@ -18,5 +18,5 @@ for m in attuale nuovo; do
   if [ $m = attuale ]; then L="gdi gl d3d11"; else L="gdi gdi-bitblt gdi-nipote gl d3d11 d3d11-nipote"; fi
   for x in $L; do prova $m $x; done
 done
-"$W/motore/bin/wine" "$W/due-x86_64.exe" V x 2>/dev/null | tr -d '\r'
+DYLD_INSERT_LIBRARIES="$W/opengl-processore.dylib" "$W/motore/bin/wine" "$W/due-x86_64.exe" V x 2>/dev/null | tr -d '\r'
 spegni
