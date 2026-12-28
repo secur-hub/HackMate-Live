@@ -989,10 +989,15 @@ def _pairs(path: Path) -> dict:
 def intel_memory_text(plan: dict) -> str:
     """Perché con questa memoria riservata i driver Intel non si aggiungono."""
     has, need = plan.get("stolen_mb"), plan["needs_mb"]
+    alone = bool(plan.get("network") or plan.get("audio"))       # anche questi caricatori contengono i driver Intel
     return L(f"Il BIOS riserva alla grafica {has} MB e a questi driver ne servono almeno {need}: macOS si fermerebbe "
-             "all'avvio. Alza a 64 MB la voce DVMT Pre-Allocated del BIOS, se c'è, e riprova.",
+             "all'avvio. " + ("La rete e l'audio da soli non si possono mettere: i caricatori che li hanno contengono gli "
+                              "stessi driver Intel. " if alone else "") +
+             "Alza ad almeno 64 MB la voce DVMT Pre-Allocated del BIOS, se c'è, e riprova.",
              f"The BIOS reserves {has} MB for the graphics and these drivers need at least {need}: macOS would stop at "
-             "startup. Raise the BIOS entry DVMT Pre-Allocated to 64 MB, if there is one, and try again.")
+             "startup. " + ("Networking and sound cannot be added alone: the loaders that have them contain the same Intel "
+                            "drivers. " if alone else "") +
+             "Raise the BIOS entry DVMT Pre-Allocated to at least 64 MB, if there is one, and try again.")
 
 
 def clash_text(plan: dict) -> str:
@@ -1119,6 +1124,25 @@ def _intel_need(ready: bool, metal: bool, opengl: bool) -> int:
     return (READY_FREE if ready else INTEL_FREE + (METAL_FREE if metal else 0)) + (GL_FREE if opengl else 0)
 
 
+def drivers_space(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "",
+                  laptop: str | None = None, opengl: bool = False) -> str:
+    """Perché questi driver non si possono aggiungere nell'area di adesso: lo spazio non basta. '' se basta. Con il
+    caricatore già pronto bastano pochi MB; per costruirlo servono 12-22 GB, che sulla chiavetta completa non ci sono."""
+    ready = intel_ready(plan, network, metal, audio, laptop)
+    need, free = _intel_need(ready, metal, opengl), _free_bytes(area_mnt())
+    if free >= need:
+        return ""
+    need_t, free_t = hs.human_size(need), hs.human_size(free)
+    if ready:
+        return L(f"Per i driver Intel servono circa {need_t} liberi nell'area di lavoro, ce ne sono {free_t}.",
+                 f"The Intel drivers need about {need_t} free in the work area, there are {free_t}.")
+    return L(f"Questi driver non sono fra quelli già pronti: per prepararli servono circa {need_t} liberi nell'area di lavoro "
+             f"e ce ne sono {free_t}. Serve una chiavetta completa aggiornata che li contenga, oppure un'area di lavoro su "
+             "un disco.",
+             f"These drivers are not among the ready ones: preparing them needs about {need_t} free in the work area and "
+             f"there are {free_t}. You need an updated complete stick that has them, or a work area on a disk.")
+
+
 def opengl_space(plan: dict, network: bool | str = False, metal: bool = False, audio: str = "",
                  laptop: str | None = None) -> str:
     """Perché con questi driver l'OpenGL accelerato non si può aggiungere: lo spazio nell'area non basta (sulla chiavetta
@@ -1127,10 +1151,11 @@ def opengl_space(plan: dict, network: bool | str = False, metal: bool = False, a
     free = _free_bytes(area_mnt())
     if free >= need:
         return ""
+    alone = drivers_space(plan, network, metal, audio, laptop)      # non c'è posto nemmeno per gli altri
     return L(f"OpenGL accelerato: qui non si può aggiungere, servono circa {hs.human_size(need)} liberi nell'area di lavoro "
-             f"e ce ne sono {hs.human_size(free)}. Gli altri driver si aggiungono lo stesso.",
+             f"e ce ne sono {hs.human_size(free)}." + ("" if alone else " Gli altri driver si aggiungono lo stesso."),
              f"Accelerated OpenGL: it cannot be added here, about {hs.human_size(need)} free are needed in the work area and "
-             f"there are {hs.human_size(free)}. The other drivers are added all the same.")
+             f"there are {hs.human_size(free)}." + ("" if alone else " The other drivers are added all the same."))
 
 
 def intel_refused() -> str:
@@ -1185,14 +1210,9 @@ def _start_intel(plan: dict, network: bool | str, licenses: bool, metal: bool, a
     except ValueError:
         return False, L("Driver da portatile: 0 o 1.", "Laptop drivers: 0 or 1.")
     ready = intel_ready(plan, network, metal, audio, laptop)
-    free = _free_bytes(area_mnt())
-    need = _intel_need(ready, metal, opengl)
-    if free < need:
-        return False, L(f"Per i driver Intel servono circa {hs.human_size(need)} liberi nell'area di lavoro, ce ne "
-                        f"sono {hs.human_size(free)}. Sulla chiavetta completa lo spazio non basta: usa un'area di lavoro "
-                        "su un disco.",
-                        f"The Intel drivers need about {hs.human_size(need)} free in the work area, there are "
-                        f"{hs.human_size(free)}. The complete stick has too little space: use a work area on a disk.")
+    no_room = drivers_space(plan, network, metal, audio, laptop, opengl)
+    if no_room:
+        return False, no_room
     extra = {"HML_MODELLO": plan["model"], "HML_IGPU": plan["platform"], "HML_HDMI": plan["hdmi"],
              "HML_RETE": network, "HML_MEMORIA": plan.get("memory", ""), "HML_METAL": "1" if metal else "0"}
     if plan.get("without_intel"):

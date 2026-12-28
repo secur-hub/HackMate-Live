@@ -580,6 +580,30 @@ class IntelDrivers(Build):
         hana._free_bytes = lambda p: 11 * GB
         self.assertEqual(hana.opengl_space(*args), "")
 
+    def test_no_room_and_no_ready_loader_promises_nothing(self):
+        """A complete stick without this PC's loader: 1.15 GB free, 12-22 needed. Said before any license is accepted."""
+        plan = {"model": "cfl", "platform": "", "hdmi": "no", "memory": "", "needs_mb": None, "network": "anawifi",
+                "audio": "ioaudiohda", "metal": "desktop", "opengl": True, "laptop": False}
+        hana._free_bytes = lambda p: 1_150_000_000
+        args = (plan, "anawifi", True, "ioaudiohda")
+        why = hana.drivers_space(*args)
+        self.assertIn("non sono fra quelli già pronti", why)
+        self.assertIn("Serve una chiavetta completa aggiornata", why)
+        self.assertIn("22 GB", why)
+        self.assertNotIn("Gli altri driver si aggiungono lo stesso", hana.opengl_space(*args))
+        self.assertEqual(hana.start_intel(plan, "anawifi", metal=True, audio="ioaudiohda"), (False, why),
+                         "the reason is the space, not the missing AGREE")
+        self.assertEqual(hana.intel_refused(), why)
+        self.kit("cfl_base_no_intera_reteanawifi_audio-ioaudiohda.img.zst")
+        self.assertEqual(hana.drivers_space(*args), "")
+        self.assertIn("Gli altri driver si aggiungono lo stesso", hana.opengl_space(*args))
+
+    def test_low_bios_memory_text(self):
+        plan = {"needs_mb": 48, "stolen_mb": 32, "network": "re", "audio": ""}
+        self.assertIn("Alza ad almeno 64 MB la voce DVMT Pre-Allocated", hana.intel_memory_text(plan))
+        self.assertIn("La rete e l'audio da soli non si possono mettere", hana.intel_memory_text(plan))
+        self.assertNotIn("La rete e l'audio", hana.intel_memory_text(dict(plan, network=False)))
+
     def test_what_was_written_on_the_disk(self):
         self.assertEqual(hana.written_drivers(), {})
         (self.m27 / "scritto.txt").write_text("disco=/dev/sda\nmodello=cfl\nrete=anawifi\nmetal=1\nopengl=0\n")

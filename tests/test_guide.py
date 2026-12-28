@@ -1243,7 +1243,7 @@ class GuideFlow(unittest.TestCase):
     # Anathema: costruzione sul disco fisso (menu F9)
     def _hana(self, opened=False, running=False, built=False, phase="", progress=None, cands=None, copies=None,
               programs=False, login=("", ""), mem_ok=True, stick=False, stick_part="", intel=None, intel_on=None,
-              ready=False, cpu_disks=None, opencore=None, no_gl="", refused="", written=None):
+              ready=False, cpu_disks=None, opencore=None, no_gl="", refused="", written=None, no_room=""):
         hana = self.guide.hana
         calls = []
         hana.stick_copy_part = lambda: stick_part
@@ -1295,6 +1295,9 @@ class GuideFlow(unittest.TestCase):
             (True, ""))[1]
         hana.remove_intel = lambda: (calls.append(("intel-via",)), (True, "Driver Intel tolti"))[1]
         hana.opengl_space = lambda plan, network=False, metal=False, audio="", laptop=None: no_gl
+        # no_room: why, or a function of (network, metal, audio, laptop, opengl) when only some choices fit
+        hana.drivers_space = lambda plan, network=False, metal=False, audio="", laptop=None, opengl=False: (
+            no_room(network, metal, audio, laptop, opengl) if callable(no_room) else no_room)
         hana.intel_refused = lambda: refused
         hana.written_drivers = lambda: dict(written or {})
         hana.kit_outdated = lambda: False
@@ -1788,6 +1791,74 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("preparato per un altro computer", seen["asked"])
         self.assertIn(("intel-via",), calls)
         self.assertIn("Su quale disco installare macOS 27?", seen["next"])
+
+    LOW = dict(needs_mb=48, stolen_mb=32)
+    FULL = "Questi driver non sono fra quelli già pronti: per prepararli servono circa 22 GB. Serve una chiavetta completa aggiornata"
+
+    def test_low_bios_memory_is_a_clear_choice_too(self):
+        """A supported PC whose BIOS reserves 32 MB: it went straight to the disks, without a word on networking and sound."""
+        plan = dict(self.NUC, **self.LOW)
+        seen, calls = self._install(["enter"], intel=plan, stick=True)
+        self.assertEqual(seen["options"], ["Torna indietro: prima cambio il BIOS (consigliato)", "Installa senza driver"])
+        self.assertIn("mancheranno: l'accelerazione grafica, la rete, l'audio", seen["asked"])
+        self.assertIn("La rete e l'audio da soli non si possono mettere", seen["asked"])
+        self.assertIn("Alza ad almeno 64 MB la voce DVMT Pre-Allocated", seen["asked"])
+        self.assertNotIn("Su quale disco", seen["next"], "Enter goes back")
+        self.assertEqual(calls, [])
+        seen, calls = self._install(["down", "enter"], intel=plan, stick=True)
+        self.assertNotIn("Installare macOS 27 senza i driver?", seen["next"], "going on is possible")
+
+    def test_low_bios_memory_with_the_drivers_already_added(self):
+        """The BIOS was changed after adding them: macOS would stop at startup, so they are removed first."""
+        plan = dict(self.NUC, **self.LOW)
+        on = {"modello": "cfl", "rete": "anawifi", "audio": "ioaudiohda", "metal": "1"}
+        seen, calls = self._install(["down", "enter"], intel=plan, stick=True, intel_on=on)
+        self.assertIn("macOS si fermerebbe all'avvio", seen["state"])
+        self.assertIn("rimette prima il caricatore di base", seen["asked"])
+        self.assertNotIn("Nel caricatore non ci sono", seen["asked"])
+        self.assertIn(("intel-via",), calls)
+
+    def test_no_drivers_offered_when_the_stick_cannot_make_them(self):
+        """Not among the ready loaders and 1 GB free: no «recommended» way that then fails, and no licenses to accept."""
+        seen, calls = self._install(["enter"], intel=self.NUC, stick=True, no_room=self.FULL)
+        self.assertIn("Serve una chiavetta completa aggiornata", seen["state"])
+        self.assertEqual(seen["options"], ["Torna indietro: prima aggiorno la chiavetta (consigliato)",
+                                           "Installa senza driver"])
+        self.assertIn("servono circa 22 GB", seen["asked"])
+        self.assertNotIn("si scaricano da Apple", seen["asked"])
+        self.assertEqual(calls, [])
+
+    def _drivers_button(self, keys, **state):
+        seen = {}
+
+        async def steps(app, pilot):
+            await pilot.pause(0.3)
+            app.screen.query_one("#third").press()
+            await pilot.pause(0.4)
+            seen["asked"] = " ".join(self._texts(app.screen).split())
+            box = app.screen.query("#choices")
+            seen["options"] = [str(box.first().get_option_at_index(i).prompt) for i in range(box.first().option_count)] \
+                if box else []
+            await pilot.press(*keys)
+            await pilot.pause(0.4)
+            seen["next"] = " ".join(self._texts(app.screen).split())
+        return seen, self._intel(steps, **state)
+
+    def test_the_drivers_button_says_why_instead_of_asking_the_licenses(self):
+        for plan in (self.NUC, self.B85):
+            seen, calls = self._drivers_button(["escape"], intel=plan, stick=True, no_room=self.FULL)
+            self.assertEqual(seen["options"], [])
+            self.assertIn("Serve una chiavetta completa aggiornata", seen["asked"])
+            self.assertNotIn("AGREE", seen["asked"])
+            self.assertEqual(calls, [])
+
+    def test_only_the_choices_with_room_are_offered(self):
+        """The loader without Metal is ready, Metal would need 22 GB."""
+        seen, calls = self._drivers_button(["escape"], intel=self.NUC, stick=True,
+                                           no_room=lambda net, metal, audio, laptop, gl: self.FULL if metal or gl else "")
+        self.assertTrue(seen["options"])
+        self.assertFalse([o for o in seen["options"] if "con Metal" in o], seen["options"])
+        self.assertIn("servono circa 22 GB", seen["asked"], "and why Metal is missing")
 
     def test_opengl_is_not_offered_without_the_space(self):
         seen = {}
