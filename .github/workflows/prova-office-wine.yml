@@ -1,50 +1,70 @@
-name: prova-arrack-m27
+name: prova-office-wine
 
-# Wine di Arrack (corretto, dalla prova prova-arrack) dentro la nostra copia di macOS 27, nel simulatore: si avvia? apre una
-# finestra? Non si scarica niente da Apple: si usa la copia personale già salvata e cifrata. Nei registri solo testo e numeri,
-# nessuna immagine dello schermo.
+# Che cosa trova Office per Windows nel nostro Wine: piccoli programmi Windows scritti da noi chiamano le API che gli servono
+# (servizi, MSI, licenze, accesso, disegno...). Prima su macOS 15, poi, se il messaggio del commit contiene [m27], nella nostra copia
+# di macOS 27 nel simulatore. Non si scarica niente da Microsoft né da Apple; nei registri solo testo e numeri.
 on:
   push:
-    branches: [prova/arrack]
-    paths: [".github/workflows/prova-arrack-m27.yml", "tools/arrack-m27/**"]
-  workflow_dispatch:
+    branches: [prova/app-m27]
+    paths: [".github/workflows/prova-office-wine.yml", "tools/office-wine/**"]
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: prova-arrack-m27-${{ github.ref }}
+  group: prova-office-wine
   cancel-in-progress: true
 
 env:
   ARRACK_REV: cdfc9b1
-  CORRETTI_DA: "52180759041"      # prova-arrack: arrack-wine-corretto e arrack-dxmt-corretto
-  COPIA_DA: "51586887077"         # anathema-prova completa, main d7a1104, con Safari
+  WINE_DA: "52201334017"          # prova-arrack-m27: wine-m27, il nostro Wine 11.23 corretto
+  COPIA_DA: "51586887077"         # anathema-prova completa, main d7a1104
   ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
-  MINUTI: "50"
+  MINUTI: "75"
 
 jobs:
-  pacco:
+  costruisci:
     runs-on: macos-15-intel
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Arrack e motore corretto
-        env: { GH_TOKEN: "${{ github.token }}" }
+      - name: Attrezzi e prove
         run: |
+          (brew install -q msitools > brew.log 2>&1 || { tail -5 brew.log; exit 1; }) & b=$!
           for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done
-          git -C arrack checkout -q "$ARRACK_REV"
-          for a in arrack-wine-corretto arrack-dxmt-corretto; do gh run download "$CORRETTI_DA" -R "$GITHUB_REPOSITORY" -n $a -D arrack/build/patched; done
-          chmod +x arrack/build/patched/bin/wineserver
-          cd arrack && make > make.log 2>&1 && bin/build-engine
-      - run: bash tools/arrack-m27/pacco.sh arrack wine-m27.tar.gz
+          git -C arrack checkout -q "$ARRACK_REV"; (cd arrack && bin/fetch-components | tail -3); wait $b
+          bash tools/office-wine/costruisci.sh arrack prove
+          COPYFILE_DISABLE=1 tar czf prove-office.tar.gz -C prove .
       - uses: actions/upload-artifact@v4
-        with: { name: wine-m27, path: wine-m27.tar.gz, retention-days: 7, compression-level: 0 }
+        with: { name: prove-office, path: prove-office.tar.gz, retention-days: 7, compression-level: 0 }
+
+  mac15:
+    needs: costruisci
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: { bit: ["64", "32"] }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Le prove su macOS 15
+        env: { GH_TOKEN: "${{ github.token }}", BITS: "${{ matrix.bit }}" }
+        run: |
+          gh run download "$WINE_DA" -R "$GITHUB_REPOSITORY" -n wine-m27 -D w & a=$!
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n prove-office -D p; wait $a
+          mkdir motore prove; tar xzf w/wine-m27.tar.gz -C motore; tar xzf p/prove-office.tar.gz -C prove
+          bash prove/prove.sh motore/run prove uscita
+          python3 tools/office-wine/tabella.py "mac15=uscita/righe.txt" | tee uscita/tabella.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "registri-mac15-${{ matrix.bit }}", path: "uscita/*.*", retention-days: 14, if-no-files-found: ignore }
 
   macos27:
+    needs: costruisci
+    if: contains(github.event.head_commit.message, '[m27]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@v4
       - name: Computer di prova
@@ -107,31 +127,27 @@ jobs:
           $AM "$dove" --volume M27 get $L --out $T/vecchio.plist >/dev/null 2>&1 && v=$T/vecchio.plist || v=-
           sudo python3 -I tools/arrack-m27/accesso.py /work/m27/credentials $v $T/kcpassword $T/nuovo.plist
           ops=()
-          for d in /usr/local /usr/local/hml-wine; do $AM "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || ops+=(mkdir "$d" --mode 755 --owner 0:0); done
-          ops+=(put /usr/local/hml-wine/prova.sh --from tools/arrack-m27/prova.sh --mode 755 --owner 0:0
-                put /Library/LaunchDaemons/org.hackmate.wine.plist --from tools/arrack-m27/org.hackmate.wine.plist --mode 644 --owner 0:0
+          for d in /usr/local /usr/local/hml-office; do $AM "$dove" --volume M27 stat "$d" >/dev/null 2>&1 || ops+=(mkdir "$d" --mode 755 --owner 0:0); done
+          ops+=(put /usr/local/hml-office/prova.sh --from tools/office-wine/prova.sh --mode 755 --owner 0:0
+                put /Library/LaunchDaemons/org.hackmate.office.plist --from tools/office-wine/org.hackmate.office.plist --mode 644 --owner 0:0
                 put /etc/kcpassword --from $T/kcpassword --mode 600 --owner 0:0 put $L --from $T/nuovo.plist --mode 644 --owner 0:0)
           $AM "$dove" --volume M27 "${ops[@]}" | tail -5
           sudo rm -rf $T /work/m27/credentials
-      - name: Disco con Wine
+      - name: Disco con Wine e le prove
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          for i in $(seq 90); do
-            gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n wine-m27 -D /work/pacco 2>/dev/null && break
-            s=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[]|select(.name=="pacco").conclusion')
-            [ "$s" != failure ] || { echo "::error::il pacchetto di Wine non è riuscito"; exit 1; }; sleep 20
-          done
-          f=/work/pacco/wine-m27.tar.gz; n=$(stat -c %s "$f"); [ "$n" -lt $((3000 * 1048576)) ]
-          truncate -s 4G /work/wine.raw; sgdisk -n 1:2048:0 -t 1:EF00 /work/wine.raw >/dev/null   # tipo EFI: macOS non chiede di inizializzarlo
-          printf 'HMLWINE1 %s\n' "$n" | dd of=/work/wine.raw bs=1M seek=1 conv=notrunc status=none
-          dd if="$f" of=/work/wine.raw bs=1M seek=2 conv=notrunc status=none; echo "$n byte"
-      - name: macOS 27 con Wine
+          gh run download "$WINE_DA" -R "$GITHUB_REPOSITORY" -n wine-m27 -D /work/w; gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n prove-office -D /work/p
+          a=/work/w/wine-m27.tar.gz; b=/work/p/prove-office.tar.gz; n=$(stat -c %s $a); m=$(stat -c %s $b); [ "$n" -lt $((2000 * 1048576)) ] && [ "$m" -lt $((1000 * 1048576)) ]
+          truncate -s 4G /work/office.raw; sgdisk -n 1:2048:0 -t 1:EF00 /work/office.raw >/dev/null   # tipo EFI: macOS non chiede di inizializzarlo
+          printf 'HMLOFF1 %s %s\n' "$n" "$m" | dd of=/work/office.raw bs=1M seek=1 conv=notrunc status=none
+          dd if=$a of=/work/office.raw bs=1M seek=2 conv=notrunc status=none; dd if=$b of=/work/office.raw bs=1M seek=2048 conv=notrunc status=none; echo "$n e $m byte"
+      - name: macOS 27 con le prove
         run: |
           cd /work; t0=$(date +%s); touch serial.log
           ( while sleep 10; do
               echo "screendump /work/s.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; sleep 1
               [ -s s.ppm ] && echo "$(( $(date +%s) - t0 )) s: $(sudo python3 -I "$GITHUB_WORKSPACE/tools/arrack-m27/schermo.py" s.ppm 2>/dev/null)"
-              if sudo grep -aq 'HMLWINE CHIUSO' serial.log; then sleep 15; echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; fi
+              if sudo grep -aq 'HMLOFF CHIUSO' serial.log; then sleep 15; echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; fi
             done ) > schermo.log 2>&1 & g=$!
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
             apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null; cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
@@ -142,24 +158,21 @@ jobs:
               -m 10G -smp 4,sockets=1,cores=4,threads=1 -vga std -serial file:/work/serial.log -nic none \
               -device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
               -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
-              -drive file=wine.raw,format=raw,if=none,id=wine -device usb-storage,bus=xhci.0,port=2,drive=wine' \
+              -drive file=office.raw,format=raw,if=none,id=wine -device usb-storage,bus=xhci.0,port=2,drive=wine' \
             "$((MINUTI * 60))" "$CPU_QEMU" 2> qemu.log || true
           kill $g 2>/dev/null || true
           run=$(( $(date +%s) - t0 )); echo "acceso $((run / 60)) minuti e $((run % 60)) secondi"; head -5 qemu.log
           [ "$run" -ge 60 ] || { echo "::error::QEMU si è fermato subito"; exit 1; }
-      - name: Che cosa ha fatto Wine
+      - name: Che cosa è successo
         if: always()
         run: |
           cd /work 2>/dev/null || exit 0; sudo chmod a+r serial.log 2>/dev/null || exit 0
-          mkdir -p rapporto/registri; dd if=wine.raw bs=1M skip=3072 count=900 status=none | tar xzf - -C rapporto/registri 2>/dev/null || true
-          echo "== Wine"; grep -a 'HMLWINE' serial.log | tr -d '\r' | cut -c1-300
-          echo "== schermo (magenta = finestra di prova)"; awk '{k=$0; sub(/^[0-9]+ s: /,"",k); if (k!=u) print; u=k}' schermo.log | awk '/magenta 0.0%/{if (n++%6==0) print; next} {print}' | head -80
+          mkdir -p rapporto/registri; dd if=office.raw bs=1M skip=3072 status=none | tar xzf - -C rapporto/registri 2>/dev/null || true
+          echo "== andamento"; grep -a 'HMLOFF' serial.log | tr -d '\r' | cut -c1-260
+          [ ! -s rapporto/registri/righe.txt ] || python3 "$GITHUB_WORKSPACE/tools/office-wine/tabella.py" m27=rapporto/registri/righe.txt | tee rapporto/tabella.txt
           echo "== panic"; grep -a -m1 -A20 'panic(cpu' serial.log | cut -c1-200 || true
-          echo "== AMFI e rifiuti"; grep -aiE 'AnathemaAMFI|AMFI.*(kill|refus|deny|not in)|denied|code signature|cs_invalid|SIGKILL' serial.log | grep -iE 'wine|\.so|dylib|kill|refus' | awk '!s[$0]++' | cut -c1-220 | head -20
           cp serial.log qemu.log schermo.log rapporto/ 2>/dev/null || true
-          { echo '```'; grep -a 'HMLWINE ESITO' serial.log | tr -d '\r'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          n=$(grep -ac 'HMLWINE ESITO .*RIUSCITA' serial.log || true); echo "prove riuscite: $n"
-          grep -aq 'HMLWINE CHIUSO' serial.log || { echo "::error::le prove non sono arrivate alla fine"; exit 1; }
+          grep -aq 'HMLOFF CHIUSO' serial.log || { echo "::error::le prove non sono arrivate alla fine"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-arrack-m27, path: /work/rapporto/, retention-days: 14, if-no-files-found: ignore }
+        with: { name: registri-office-m27, path: /work/rapporto/, retention-days: 14, if-no-files-found: ignore }

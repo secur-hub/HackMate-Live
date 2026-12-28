@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" UpgradeCode="$(var.Codice)" Name="HackMate prova MSI" Language="1040" Version="1.0.0" Manufacturer="HackMate-Live">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+    <Media Id="1" Cabinet="prova.cab" EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir"><Directory Id="$(var.Cartella)"><Directory Id="DIR" Name="HMLProva">
+      <Component Id="File" Guid="$(var.Componente)" Win64="$(var.Win64)">
+        <File Id="Leggi" Source="leggi.txt" KeyPath="yes" />
+        <RegistryKey Root="HKLM" Key="SOFTWARE\HMLProva"><RegistryValue Name="Installato" Type="string" Value="si" /></RegistryKey>
+      </Component></Directory></Directory></Directory>
+    <Feature Id="Tutto" Level="1"><ComponentRef Id="File" /></Feature>
+  </Product>
+</Wix>
