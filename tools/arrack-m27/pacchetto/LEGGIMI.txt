@@ -9,10 +9,11 @@ Come si fa
      Servono tutti e tre i file: «Prova giochi.command», «wine.tar.gz» e questo.
   2. Avvia il PC dalla chiavetta di HackMate e aspetta la scrivania di macOS.
   3. Apri la cartella e fai doppio clic su «Prova giochi.command».
+     Se macOS chiede se Terminale può accedere alla Scrivania o alla chiavetta, premi «Consenti».
   4. Aspetta: da 10 a 30 minuti, senza usare il PC. Si aprono e si chiudono da sole alcune finestre.
   5. Alla fine manda il file «Esito-prova-giochi.txt»: è sulla Scrivania e accanto al programma.
 
-Se il doppio clic non parte
+Se il doppio clic non parte, o macOS dice che non può verificare il programma
   Apri Terminale (Applicazioni, Utility), scrivi   bash   e uno spazio, trascina nella finestra
   il file «Prova giochi.command» e premi Invio.
 

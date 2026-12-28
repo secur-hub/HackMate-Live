@@ -151,6 +151,7 @@ jobs:
           ( while sleep 10; do
               echo "screendump /work/s.ppm" | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; sleep 1
               [ -s s.ppm ] && echo "$(( $(date +%s) - t0 )) s: $(sudo python3 -I "$GITHUB_WORKSPACE/tools/arrack-m27/schermo.py" s.ppm 2>/dev/null)"
+              if [ -z "${tasto:-}" ] && sudo grep -aq 'HMLWINE TASTO' serial.log; then tasto=1; sleep 2; echo 'sendkey ret' | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; fi
               if sudo grep -aq 'HMLWINE CHIUSO' serial.log; then sleep 15; echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; fi
             done ) > schermo.log 2>&1 & g=$!
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
@@ -192,8 +193,24 @@ jobs:
         if: always()
         with: { name: "registri-arrack-m27-${{ matrix.nome }}", path: /work/rapporto/, retention-days: 14, if-no-files-found: ignore }
 
+  windows:      # i nostri programmi DirectX devono andare su un Windows vero: se falliscono sul Mac, la colpa non è loro
+    needs: pacco
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: wine-m27, path: scaricato }
+      - name: Programmi DirectX su Windows
+        run: |
+          mkdir p; tar xzf scaricato/wine-m27.tar.gz -C p --wildcards './*.exe'; cd p; ls -l; no=0
+          for x in "d3d11.exe" "velocita11.exe shader 5" "velocita11.exe disegni" "velocita11.exe triangoli" "velocita11.exe pixel" "dx9.exe" "dx9-32.exe" "dx9.exe velocita"; do
+            echo "== $x"; rc=0; timeout 90 ./$x || rc=$?; echo "uscita $rc"
+            case "$x" in velocita11*|dx9*) [ $rc = 0 ] || no=1;; esac
+          done; exit $no
+
   consegna:
-    needs: [pacco, macos27]
+    needs: [pacco, macos27, windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

@@ -35,14 +35,24 @@ if [ "$M" = pacchetto ]; then
   dd if="$D" bs=1048576 skip=2 count=$(( (B + 1048575) / 1048576 )) 2>/dev/null | head -c "$B" > "$C/wine.tar.gz"
   cp /usr/local/hml-wine/prova-giochi.command "$C/Prova giochi.command"; chmod 644 "$C/"*; chown -R 501 "$C" "$W"
   scrivania
-  # Il doppio clic: Terminale apre un file .command?
-  printf '#!/bin/bash\ntouch /Users/Shared/clic-ok\n' > /Users/Shared/clic.command; chmod 755 /Users/Shared/clic.command; chown 501 /Users/Shared/clic.command
-  utente open /Users/Shared/clic.command | p clic; i=0; while [ ! -e /Users/Shared/clic-ok ] && [ $i -lt 90 ]; do sleep 1; i=$((i + 1)); done
-  [ -e /Users/Shared/clic-ok ] && d "ESITO doppio-clic RIUSCITA, $i s" || d "ESITO doppio-clic NO"
   t0=$(date +%s); utente env HML_AUTO=1 bash "$C/Prova giochi.command" | p video; d "durata $(( $(date +%s) - t0 )) s"
   H=$(eval echo "~$U"); E="$C/Esito-prova-giochi.txt"
   [ -s "$E" ] && d "ESITO file-accanto RIUSCITA" || d "ESITO file-accanto NO"
   cmp -s "$E" "$H/Desktop/Esito-prova-giochi.txt" && d "ESITO file-scrivania RIUSCITA" || d "ESITO file-scrivania NO"
+  # Il doppio clic: Terminale apre un file .command? Se dopo due minuti non è partito si guarda che cosa c'è sullo schermo,
+  # poi il computer che ospita la prova preme Invio (come per una domanda di macOS) quando legge TASTO.
+  printf '#!/bin/bash\ntouch /Users/Shared/clic-ok\n' > /Users/Shared/clic.command; chmod 755 /Users/Shared/clic.command; chown 501 /Users/Shared/clic.command
+  aspetta() { i=0; while [ ! -e /Users/Shared/clic-ok ] && [ $i -lt "$1" ]; do sleep 1; i=$((i + 1)); done; [ -e /Users/Shared/clic-ok ]; }
+  guarda() { ps -axo pid,ppid,stat,etime,comm | grep -E 'Terminal|/login|CoreServicesUIAgent|UserNotificationCenter|tccd' | grep -v grep | p processi; utente "$H"/HackMate-Giochi/wine-*/finestre | p finestre; }
+  utente open /Users/Shared/clic.command | p clic
+  if aspetta 120; then d "ESITO doppio-clic RIUSCITA, $i s"
+  else
+    guarda; ls -ldO /System/Applications/Utilities/Terminal.app 2>&1 | p terminale
+    log show --last 4m --style compact --predicate 'process == "Terminal" OR eventMessage CONTAINS "com.apple.Terminal" OR eventMessage CONTAINS "clic.command"' 2>/dev/null | grep -iE 'error|fail|den|refus|crash|exit|clic|alert|launch' | tail -40 | p registro
+    ls /Library/Logs/DiagnosticReports "$H/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i termin | p arresti
+    d TASTO; if aspetta 45; then d "ESITO doppio-clic RIUSCITA, dopo un Invio"
+    else utente open -a Terminal /Users/Shared/clic.command | p clic; if aspetta 60; then d "ESITO doppio-clic RIUSCITA, alla seconda volta"; else guarda; d "ESITO doppio-clic NO"; fi; fi
+  fi
   p rapporto < "$E"; cp "$E" "$W/registri/"; cp -R "$H"/HackMate-Giochi/prova-*/registri "$W/registri/dettagli" 2>/dev/null
   tar czf "$W/registri.tgz" -C "$W" registri 2>/dev/null; dd if="$W/registri.tgz" of="$D" bs=1048576 seek=3072 conv=sync 2>/dev/null; sync
   d "CHIUSO $(date -u +%H:%M:%S)"; exit 0
