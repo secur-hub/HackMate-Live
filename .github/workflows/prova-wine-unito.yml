@@ -62,7 +62,8 @@ jobs:
           mkdir prove; M=$PWD/arrack/deps-unito/mingw/bin; F=altri/wine-finestre
           for a in x86_64:64 i686:32; do
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o prove/prove${a#*:}.exe altri/office-patch/prove.cpp -ld3d11 -ldxgi -ld2d1 -ldxguid -luuid -lole32 -lcrypt32 -luser32 -ladvapi32 -loleaut32
-            $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o prove/prova-minori${a#*:}.exe altri/office-minori/prova-minori.cpp -lole32 -loleaut32 -luuid -lwindowscodecs -lxmllite -lwinhttp -lshlwapi -ladvapi32 -luser32 -lshell32 -liphlpapi
+            $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o prove/prova-minori${a#*:}.exe altri/office-minori/prova-minori.cpp -lole32 -loleaut32 -luuid -lwindowscodecs -lxmllite -lwinhttp -lshlwapi -ladvapi32 -luser32 -lshell32
+            $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o prove/prova-nome${a#*:}.exe altri/office-minori/prova-nome.cpp -lws2_32
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o prove/prova-stampa${a#*:}.exe altri/office-minori/prova-stampa.cpp -lwinspool -lcomdlg32 -lgdi32 -luser32 -lshell32 -ladvapi32
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -municode -o prove/caratteri${a#*:}.exe tools/wine-unito/caratteri.cpp -ldwrite -lgdi32 -luser32 -luuid -lole32
             $M/${a%:*}-w64-mingw32-clang -O2 -Wall -o prove/due-${a%:*}.exe $F/due.c -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid
@@ -129,7 +130,7 @@ jobs:
   office:
     needs: costruisci
     runs-on: macos-15-intel
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -165,9 +166,26 @@ jobs:
           export GRAFICA="$PWD/uscita-prove/opengl-processore.dylib" WINEDLLPATH_FIRST="$PWD/motore/lib/wine-wined3d"
           bash tools/wine-unito/ripeti.sh motore uscita-prove 180 21-sfumatura 45-scambio-d2d | tee ripetute.txt; e=${PIPESTATUS[0]}
           { echo '```'; grep -vE 'Thread_|\(in ' ripetute.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      # Se una di queste due è rossa, 66, 71 e 72 escono dal motore (FUORI in compila.sh).
+      - name: Le attività partono in orario, due volte (con la 66)
+        if: always()
+        run: |
+          ls unito/patches/*66-schedsvc-rete.patch || { echo "la 66 non c'è"; exit 0; }
+          L=unito/motore/lib/wine
+          bash altri/office-minori/prova-puntuali.sh motore uscita-prove registri/puntuali $L $L con66:attivita con66-bis:attivita > puntuali.txt 2>&1 && e=0 || e=1; cat puntuali.txt
+          { echo '```'; cat puntuali.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - name: Il nome del computer e GetAdaptersAddresses, prima e dopo la 71 e la 72 (cambia nome e DNS del Mac, quindi per ultima)
+        if: always()
+        run: |
+          ls unito/patches/*71-dnsapi-nome-del-computer.patch || { echo "la 71 non c'è"; exit 0; }
+          # prima = dnsapi e wineboot di Gcenx; si prova con la dnsapi.so di Gcenx, dove l'attesa si vede, e poi con la nostra
+          O="arrack/engine/wine/Wine Devel.app/Contents/Resources/wine/lib/wine"; u=lib/wine/x86_64-unix/dnsapi.so
+          cp -cR motore motore-nome; rm -f motore-nome/$u; cp "$O/x86_64-unix/dnsapi.so" motore-nome/$u; chmod 755 motore-nome/$u
+          bash altri/office-minori/prova-nome.sh motore-nome uscita-prove registri/nome unito/motore/lib/wine "$O" "$PWD/unito/motore/$u" > nome.txt 2>&1 && e=0 || e=1; cat nome.txt
+          { echo '```'; cat nome.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-office, path: "registri/*.txt\nregistri/*.log\nregistri/minori/*.txt\nregistri/minori/*.log\nregistri/stampa/*.txt\nregistri/stampa/*.log", retention-days: 14, if-no-files-found: ignore }
+        with: { name: registri-office, path: "registri/*.txt\nregistri/*.log\nregistri/minori/*.txt\nregistri/minori/*.log\nregistri/stampa/*.txt\nregistri/stampa/*.log\nregistri/puntuali/*.txt\nregistri/puntuali/*.log\nregistri/nome/*.txt\nregistri/nome/*.diff", retention-days: 14, if-no-files-found: ignore }
 
   linux:     # le librerie Windows del motore unito sullo stesso Wine per Linux, dove la grafica la fa il processore
     needs: costruisci

@@ -20,14 +20,16 @@ for l in freetype.6 inotify.0; do ln -sf "$O/lib/lib$l.dylib" "lib/lib${l%.*}.dy
 
 echo "== correzioni, in quest'ordine"
 mkdir -p "$uscita/patches"; n=0; cambiati=""
-FUORI=" 66-schedsvc-rete.patch "      # non ancora provata
+# Qui il nome di quelle da lasciare fuori, fra spazi. Se la prova del nome o quella delle attività torna rossa escono insieme:
+# 66-schedsvc-rete.patch 71-dnsapi-nome-del-computer.patch 72-wineboot-nome-del-computer.patch
+FUORI="  "
 for p in "$arrack"/patches/wine-11.23-{darwin-msync,display-lock}.patch "$qui/../arrack-velocita/veloce.patch" "$altri/wine-finestre/wine-11.23-foreign-windows.patch" \
          "$altri"/office-patch/patches/*.patch "$altri"/office-minori/patches/*.patch "$qui/scelta-direct3d.patch" "$qui/caratteri-originali.patch" \
          "$qui/services-lsass-quando-serve.patch" "$qui/mac-ultimo-disegno.patch"; do
     case "$FUORI" in *" $(basename "$p") "*) echo "lasciata fuori: $(basename "$p")"; continue;; esac
     patch -s -d wine-11.23 -p1 --forward < "$p" || { echo "::error::$(basename "$p") non si applica"; exit 1; }
     n=$((n+1)); cp "$p" "$uscita/patches/$(printf %02d $n)-$(basename "$p")"
-    cambiati+=" $(sed -n 's#^+++ b/dlls/\([^/]*\)/.*#\1#p' "$p" | sort -u | tr '\n' ' ')"
+    cambiati+=" $(sed -n 's#^+++ b/dlls/\([^/]*\)/.*#\1#p; s#^+++ b/programs/\([^/]*\)/.*#\1.exe#p' "$p" | sort -u | tr '\n' ' ')"
 done
 echo "$n correzioni"; [ -z "$(find wine-11.23 -name '*.rej')" ]
 
@@ -35,16 +37,18 @@ UNIX="dlls/ntdll/ntdll.so dlls/win32u/win32u.so dlls/dnsapi/dnsapi.so dlls/winem
 # Le librerie Windows toccate dalle correzioni; le msvcr hanno lo stesso sorgente di msvcrt, quindi la stessa correzione.
 LIB="d2d1 user32 combase kernel32 sppc kernelbase crypt32 ieframe wininet winhttp virtdisk appxdeploymentclient uiautomationcore colorcnv evr mf msi ole32 webservices
  mfsensorgroup wintrust twinapi.appcore kerberos taskschd schedsvc ncrypt ntdll msvcrt ucrtbase xmllite msxml3 ntoskrnl.exe msvcr80 msvcr90 msvcr100 msvcr110 msvcr120
- crtdll msvcr70 msvcr71 msvcrtd services.exe slc wintypes windowscodecs localspl winspool.drv wineps.drv"
+ crtdll msvcr70 msvcr71 msvcrtd services.exe slc wintypes windowscodecs localspl winspool.drv wineps.drv dnsapi wineboot.exe"
 OFFICE="d3d11 d3d10core dxgi wined3d"
-for d in $cambiati; do case " $(echo $LIB $OFFICE) win32u dnsapi winemac.drv " in *" $d "*) ;; *) echo "::error::$d cambia ma non si compila"; exit 1;; esac; done
-arch() { case $1 in services.exe) echo x86_64;; crtdll|msvcr7*|msvcrtd) echo i386;; *) echo x86_64 i386;; esac; }
+for d in $cambiati; do case " $(echo $LIB $OFFICE) win32u winemac.drv " in *" $d "*) ;; *) echo "::error::$d cambia ma non si compila"; exit 1;; esac; done
+arch() { case $1 in services.exe|wineboot.exe) echo x86_64;; crtdll|msvcr7*|msvcrtd) echo i386;; *) echo x86_64 i386;; esac; }
 nome() { case $1 in *.exe|*.drv) echo "$1";; *) echo "$1.dll";; esac; }
-dove() { case $1 in services.exe) echo "programs/services/$2-windows/$1";; *) echo "dlls/$1/$2-windows/$(nome "$1")";; esac; }
+dove() { case $1 in services.exe|wineboot.exe) echo "programs/${1%.exe}/$2-windows/$1";; *) echo "dlls/$1/$2-windows/$(nome "$1")";; esac; }
 b=(); for l in $LIB $OFFICE; do for c in $(arch $l); do b+=("$(dove $l $c)"); done; done
 
 export PATH="$(brew --prefix bison)/bin:$PATH:$W/mingw/bin"
 mkdir -p build; cd build
+# V_NOME e la 72 tolgono la stessa attesa in due punti: con un nome in .local risponde subito V_NOME e il mezzo secondo della 72 non si usa;
+# con gli altri nomi V_NOME non fa niente e ci pensano la 71 e la 72.
 VELOCE="-DV_SEGNALI -DV_PAUSA=4000 -DV_ATTESA=20000 -DV_UNO -DV_ABB -DV_CORSIA -DV_SLEEP -DV_NOME -DV_FONT"
 FREETYPE_CFLAGS="-I$W/freetype-2.13.3/include" FREETYPE_LIBS="-L$W/lib -lfreetype" \
 INOTIFY_CFLAGS="-I$W/inc" INOTIFY_LIBS="-L$W/lib -linotify" CROSSCFLAGS='-O2' \
