@@ -21,7 +21,7 @@ env:
   COPIA_DA: "51586887077"         # copia personale cifrata di macOS 27, la stessa di prova-arrack-m27
   ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
   MOTORI_DA: "52221119716"
-  INSIEME: "-DV_SEGNALI -DV_PAUSA=4000 -DV_ATTESA=20000 -DV_UNO -DV_ABB"
+  INSIEME: "-DV_SEGNALI -DV_PAUSA=4000 -DV_ATTESA=20000 -DV_UNO -DV_ABB -DV_CORSIA -DV_SLEEP -DV_NOME -DV_FONT"
 
 jobs:
   controllo:
@@ -58,8 +58,9 @@ jobs:
       - name: Un motore per ogni modifica
         run: |
           bash tools/arrack-velocita/wine-varianti.sh arrack uscita \
-            nostro="-O3 h $INSIEME -DV_CORSIA -DV_SLEEP -DV_NOME -DV_FONT" \
-            insieme="-O2 $INSIEME" corsia="-O2 $INSIEME -DV_CORSIA" sleep="-O2 -DV_SLEEP" nome="-O2 -DV_NOME" caratteri="-O2 -DV_FONT"
+            nostro="-O2 $INSIEME" nostro-o3="-O3 h $INSIEME"
+      - uses: actions/upload-artifact@v4
+        with: { name: arrack-wine-veloce, path: uscita/nostro, retention-days: 30 }
       - uses: actions/upload-artifact@v4
         with: { name: motori, path: uscita, retention-days: 7 }
 
@@ -80,7 +81,7 @@ jobs:
         run: PRONTI=arrack bash tools/arrack-velocita/prepara.sh motori
       - name: Misure
         run: |
-          cd arrack; mkdir -p dati; m=(); for d in originale arrack insieme corsia sleep nome caratteri nostro; do [ -d banco/$d ] && m+=("$d=$PWD/banco/$d"); done
+          cd arrack; mkdir -p dati; m=(); for d in originale arrack nostro nostro-o3; do [ -d banco/$d ] && m+=("$d=$PWD/banco/$d"); done
           python3 ../tools/arrack-velocita/banco.py misura "$PWD/dati" "${m[@]}" --exe "$PWD/misure.exe" --prefisso "$PWD/pronto-arrack" --giri 9 > computer-${{ matrix.computer }}.json
           python3 ../tools/arrack-velocita/banco.py tabella computer-${{ matrix.computer }}.json --tutte
           echo "== elenco dei caratteri: deve essere lo stesso, letto da macOS (1) e dalla memoria (2, 3)"
@@ -116,6 +117,9 @@ jobs:
       - name: Prove con il nostro motore
         run: |
           bash tools/arrack/prove.sh arrack nostro
+          cd arrack; export WINEPREFIX="$PWD/build/testpfx" WINEMSYNC=1 WINEDEBUG=-all; n=0
+          for i in $(seq 30); do engine/run/bin/wine build/sync.exe > s.log 2>&1 && ! grep -q FAIL s.log && n=$((n+1)) || tail -15 s.log; done
+          engine/run/bin/wineserver -k; echo "sync.exe riuscita $n volte su 30"; [ $n = 30 ]; cd ..
           awk '!/RIUSCITA/{n++} END {exit n>0}' arrack/registri/nostro/riepilogo.txt
       - uses: actions/upload-artifact@v4
         if: always()

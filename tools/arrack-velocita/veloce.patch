@@ -223,7 +223,7 @@ index 87b644c..e17cfae 100644
                     "movl 0xb4(%rcx),%edx\n\t"      /* frame->restore_flags */
                     "testl $0x48,%edx\n\t"          /* CONTEXT_FLOATING_POINT | CONTEXT_XSTATE */
 diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
-index c5c0af0..7dc9a04 100644
+index c5c0af0..fd14f36 100644
 --- a/dlls/ntdll/unix/sync.c
 +++ b/dlls/ntdll/unix/sync.c
 @@ -453,6 +453,10 @@ static NTSTATUS linux_wait_objs( int device, DWORD count, const int *objs, WAIT_
@@ -416,34 +416,6 @@ index c5c0af0..7dc9a04 100644
          ts.tv_sec  = diff / TICKSPERSEC;
          ts.tv_nsec = (diff % TICKSPERSEC) * 100;
          while (nanosleep( &ts, &rem ) == -1 && errno == EINTR)
-@@ -3860,6 +4022,27 @@ NTSTATUS WINAPI NtWaitForAlertByThreadId( const void *address, const LARGE_INTEG
-                 end = get_absolute_timeout( timeout );
-         }
- 
-+#if defined(V_ALERT) && defined(__x86_64__)
-+        /* critical sections, SRW locks and condition variables end here: their owner is often done in no time */
-+        if (!timeout || timeout->QuadPart)
-+        {
-+            struct thread_data *data = get_thread_data();
-+            if (data->alert_miss < 8 || !(++data->alert_miss & 31))
-+            {
-+                unsigned long long start = __builtin_ia32_rdtsc();
-+                do
-+                {
-+                    if (ReadNoFence( futex ) && InterlockedExchange( futex, 0 ))
-+                    {
-+                        data->alert_miss = 0;
-+                        return STATUS_ALERTED;
-+                    }
-+                    __builtin_ia32_pause();
-+                } while (__builtin_ia32_rdtsc() - start < V_ALERT);
-+                if (data->alert_miss < 8) data->alert_miss++;
-+            }
-+        }
-+#endif
-         while (!InterlockedExchange( futex, 0 ))
-         {
-             if (timeout)
 diff --git a/dlls/ntdll/unix/syscall.c b/dlls/ntdll/unix/syscall.c
 index dea2cbb..76cbb28 100644
 --- a/dlls/ntdll/unix/syscall.c
@@ -1453,48 +1425,8 @@ index e28729a..f416033 100644
  int darwin_msync_wait(darwin_msync_t *ctx, uint32_t caller_tid,
                        uint32_t count, const uint32_t *slots, uint32_t wait_all,
                        uint32_t alert_slot, uint64_t timeout_ns, uint32_t *out_index) {
-diff --git a/server/fd.c b/server/fd.c
-index 7384cf0..e6d31cb 100644
---- a/server/fd.c
-+++ b/server/fd.c
-@@ -641,6 +641,9 @@ static inline void main_loop_epoll(void)
-     int i, ret, timeout;
-     struct timespec ts;
-     struct kevent events[128];
-+#if defined(V_GIRO) && defined(__x86_64__)
-+    unsigned int served = 0, miss = 0;
-+#endif
- 
-     if (kqueue_fd == -1) return;
- 
-@@ -651,7 +654,25 @@ static inline void main_loop_epoll(void)
-         if (!active_users) break;  /* last user removed by a timeout */
-         if (kqueue_fd == -1) break;  /* an error occurred with kqueue */
- 
-+#if defined(V_GIRO) && defined(__x86_64__)
-+        /* A thread that just got its answer often asks again within microseconds: look for that a moment
-+         * before going to sleep. After 8 useless tries in a row, only once every 32. */
-+        if (served && (miss < 8 || !(++miss & 31)))
-+        {
-+            static const struct timespec now;
-+            unsigned long long start = __builtin_ia32_rdtsc();
-+            do ret = kevent( kqueue_fd, NULL, 0, events, ARRAY_SIZE( events ), &now );
-+            while (!ret && __builtin_ia32_rdtsc() - start < V_GIRO);
-+            if (ret) miss = 0;
-+            else if (miss < 8) miss++;
-+        }
-+        else ret = 0;
-+        if (!ret)
-+#endif
-         ret = kevent( kqueue_fd, NULL, 0, events, ARRAY_SIZE( events ), timeout == -1 ? NULL : &ts );
-+#if defined(V_GIRO) && defined(__x86_64__)
-+        served = ret > 0;
-+#endif
- 
-         set_current_time();
- 
 diff --git a/server/thread.c b/server/thread.c
-index 7b3cd8e..734f681 100644
+index 7b3cd8e..9e17443 100644
 --- a/server/thread.c
 +++ b/server/thread.c
 @@ -45,6 +45,8 @@
@@ -1506,14 +1438,3 @@ index 7b3cd8e..734f681 100644
  #endif
  
  #include "ntstatus.h"
-@@ -232,6 +234,10 @@ void init_threading(void)
-         const unsigned int best_guess = 24000000U;
-         mach_ticks_per_second = best_guess;
-     }
-+#ifdef V_QOS
-+    /* every other thread waits for this one */
-+    pthread_set_qos_class_self_np( QOS_CLASS_USER_INTERACTIVE, 0 );
-+#endif
- }
- 
- static int get_mach_importance( int effective_priority )
