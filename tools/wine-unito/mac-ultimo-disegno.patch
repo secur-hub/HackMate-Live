@@ -1,0 +1,107 @@
+Titolo:  mac-ultimo-disegno
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Licenza: LGPL-2.1 o successiva (come Wine)
+Che cosa fa:
+  Sul Mac l'ultimo disegno di una finestra poteva non arrivare sullo schermo. Wine disegna a turno in due superfici e le passa al livello
+  della finestra: se due disegni arrivavano prima di un aggiornamento dello schermo, il livello riceveva la stessa superficie che aveva
+  già e non la mostrava di nuovo. Restava il disegno vecchio fino al successivo. Ora si disegna sempre in quella che non è sullo schermo.
+
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -37,6 +37,9 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(macdrv);
+ 
++/* protects shownSurface, and the bits of the surfaces while they are drawn */
++static pthread_mutex_t io_surface_mutex = PTHREAD_MUTEX_INITIALIZER;
++
+ @interface NSWindow (PrivatePreventsActivation)
+ 
+ /* Needed to ensure proper behavior after adding or removing
+@@ -413,7 +416,10 @@
+             return;
+ 
+         layer.position = surfaceRect.origin;
++        pthread_mutex_lock(&io_surface_mutex);
+         layer.contents = _ioSurface;
++        window->shownSurface = _ioSurface;
++        pthread_mutex_unlock(&io_surface_mutex);
+         [window windowDidDrawContent];
+ 
+         // If the window may be transparent, then we have to invalidate the
+@@ -3228,6 +3234,29 @@
+     OnMainThread(^{
+         [window setMacDrvParentWindow:parent];
+     });
++}
++
++
++/***********************************************************************
++ *              macdrv_window_lock_io_surface
++ *
++ * Choose the surface to draw to, the one which isn't on the screen. The layer
++ * ignores contents it already has: with the same surface again, drawn over
++ * since, the screen would keep the old pixels until the next flush.
++ */
++IOSurfaceRef macdrv_window_lock_io_surface(WineWindow *window, IOSurfaceRef first, IOSurfaceRef second)
++{
++    pthread_mutex_lock(&io_surface_mutex);
++    return window && (IOSurfaceRef)window->shownSurface == first ? second : first;
++}
++
++
++/***********************************************************************
++ *              macdrv_window_unlock_io_surface
++ */
++void macdrv_window_unlock_io_surface(void)
++{
++    pthread_mutex_unlock(&io_surface_mutex);
+ }
+ 
+ 
+--- a/dlls/winemac.drv/cocoa_window.h
++++ b/dlls/winemac.drv/cocoa_window.h
+@@ -79,6 +79,9 @@
+     BOOL fakingClose;
+ 
+     CAShapeLayer* contentViewMaskLayer;
++
++@public
++    void* shownSurface;  /* the contents of the layer, only to be compared */
+ }
+ 
+ @property (retain, readonly, nonatomic) WineEventQueue* queue;
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -473,6 +473,8 @@
+ extern void macdrv_set_cocoa_window_frame(WineWindow *window, const CGRect* new_frame);
+ extern void macdrv_get_cocoa_window_frame(WineWindow *window, CGRect* out_frame);
+ extern void macdrv_set_cocoa_parent_window(WineWindow *window, WineWindow *parent);
++extern IOSurfaceRef macdrv_window_lock_io_surface(WineWindow *window, IOSurfaceRef first, IOSurfaceRef second);
++extern void macdrv_window_unlock_io_surface(void);
+ extern void macdrv_window_set_io_surface(WineWindow *window, IOSurfaceRef s, CGRect rect, CGRect dirty);
+ extern void macdrv_window_shape_changed(WineWindow *window, bool has_shape);
+ extern void macdrv_set_window_shape(WineWindow *window, const CGRect *rects, int count);
+--- a/dlls/winemac.drv/surface.c
++++ b/dlls/winemac.drv/surface.c
+@@ -123,7 +123,7 @@
+                                  const BITMAPINFO *shape_info, const void *shape_bits)
+ {
+     struct macdrv_window_surface *surface = get_mac_surface(window_surface);
+-    IOSurfaceRef io_surface = surface->back_buffer;
++    IOSurfaceRef io_surface = macdrv_window_lock_io_surface(surface->window, surface->front_buffer, surface->back_buffer);
+     bool use_alpha = !!window_surface->alpha_mask;
+     struct macdrv_win_data *data;
+     vImage_Buffer src = {
+@@ -166,9 +166,8 @@
+         vImageClipToAlpha_BGRA8888(&dst, &dst, kvImageNoFlags);
+     }
+     IOSurfaceUnlock(io_surface, 0, NULL);
+-
+-    surface->back_buffer = surface->front_buffer;
+-    surface->front_buffer = io_surface;
++    macdrv_window_unlock_io_surface();
++
+     macdrv_window_set_io_surface(surface->window, io_surface, cgrect_from_rect(*rect), cgrect_from_rect(*dirty));
+ 
+     if (shape_changed) macdrv_window_shape_changed(surface->window, !!shape_bits);

@@ -46,7 +46,7 @@ int wmain(int argc, WCHAR **argv) {
     }
     int manca = gdi(L"Un nome che non esiste", 400, 0); printf("  larghezza con un carattere che non c'è: %d\n", manca);
     static const struct { const WCHAR *n, *s; bool dw; } P[] = { {L"Calibri", L"Carlito", true}, {L"Cambria", L"Caladea", true}, {L"Segoe UI", L"Selawik", true}, {L"Aptos", L"Open Sans", true}, {L"Aptos Narrow", L"Carlito", true},
-        {L"Aptos Display", L"Open Sans", true}, {L"Calibri Light", L"Carlito", true}, {L"Segoe UI Semibold", L"Selawik Semibold", false}, {L"Segoe UI Light", L"Selawik Light", false}, {L"Segoe UI Semilight", L"Selawik Semilight", false} };
+        {L"Aptos Display", L"Open Sans", true}, {L"Calibri Light", L"Carlito", true}, {L"Consolas", L"Inconsolata", true}, {L"Segoe UI Semibold", L"Selawik Semibold", false}, {L"Segoe UI Light", L"Selawik Light", false}, {L"Segoe UI Semilight", L"Selawik Semilight", false} };
     for (auto &p : P) {
         int n = trovati(p.n), m = trovati(p.s); snprintf(c, sizeof(c), "%ls al posto di %ls: GDI ne elenca %d e %d", p.s, p.n, m, n); dice(n > 0 && m > 0, c);
         for (int k = 0; k < 4; k++) {

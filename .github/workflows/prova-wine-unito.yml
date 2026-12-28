@@ -401,8 +401,8 @@ jobs:
           cp serial.log qemu.log punti.txt rapporto/ 2>/dev/null || true; e=0
           if [ "$TIPO" = finestre ]; then
             cat punti.txt; { echo '```'; grep -E '^(CONTA|NO|  dopo)' punti.txt; grep 'dopo-la-chiusura' righe.txt; grep '^HMLR' righe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            # sei modi, 52 fasi; poi d3d11 altre cinque volte con ogni motore, nove fasi l'una
-            grep -q 'CONTA unito: giuste 97 sbagliate 0' punti.txt || e=1
+            # sei modi, 52 fasi; poi d3d11 altre dieci volte con ogni motore, nove fasi l'una
+            grep -q 'CONTA unito: giuste 142 sbagliate 0' punti.txt || e=1
           else
             python3 "$Q/tools/wine-unito/m27/dati.py" rapporto/registri > rapporto/macos27.json && python3 "$Q/tools/arrack-velocita/banco.py" tabella rapporto/macos27.json --base veloce --tutte || true
             { echo '```'; grep ESITO righe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; ! grep 'ESITO.*NO (' righe.txt || e=1
