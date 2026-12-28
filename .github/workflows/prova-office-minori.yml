@@ -23,7 +23,7 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Attrezzi, Wine 11.23 di WineHQ e pezzi già pronti
@@ -56,14 +56,14 @@ jobs:
           motore serie pezzi & motore minori pezzi-nuovi & wait
           T=tools/office-minori; mkdir registri
           xvfb-run -a -s '-screen 0 1280x1024x24' bash tools/office-patch/prova-linux.sh pezzi-nuovi programmi registri/serie47 > registri/serie47.txt 2>&1 & a=$!
-          xvfb-run -a bash $T/prova-minori.sh serie programmi registri/minori serie solo-altre > /dev/null 2>&1 & b=$!
+          timeout -k 5 240 xvfb-run -a bash $T/prova-minori.sh serie programmi registri/minori serie solo-altre > /dev/null 2>&1 & b=$!
           xvfb-run -a bash $T/prova-minori.sh minori programmi registri/minori minori && e=0 || e=1
           wait $b; echo "---- la serie senza le nuove patch"; cat registri/minori/serie.txt
           wait $a || e=1; bash tools/office-patch/confronta.sh registri/serie47 "prima dopo prima-gl41 dopo-gl41" "dopo dopo-gl41" > confronto.txt || e=1; cat confronto.txt
           { echo '```'; cat registri/minori/minori.txt; echo ----; cat registri/minori/serie.txt; echo ----; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-linux, path: "registri/**/*.txt\nregistri/**/*.log\n!registri/**/pfx*/**", retention-days: 14, if-no-files-found: ignore }
+        with: { name: registri-linux, path: "registri/*.txt\nregistri/minori/*.txt\nregistri/minori/*.log\nregistri/serie47/*.txt\nregistri/serie47/*.log", retention-days: 14, if-no-files-found: ignore }
 
   mac:
     if: contains(github.event.head_commit.message, '[mac]')
@@ -95,4 +95,4 @@ jobs:
           { echo '```'; cat registri/minori/minori.txt confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-mac, path: "registri/**/*.txt\nregistri/**/*.log\n!registri/**/pfx*/**\nlavoro/build/*.log", retention-days: 14, if-no-files-found: ignore }
+        with: { name: registri-mac, path: "registri/minori/*.txt\nregistri/minori/*.log\nregistri/serie47/*.txt\nregistri/serie47/*.log\nlavoro/build/*.log", retention-days: 14, if-no-files-found: ignore }

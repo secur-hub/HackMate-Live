@@ -315,10 +315,10 @@ index 1e525c065064f1008a273e7f983e68b9a7f5cb0b..52094895fd78920b293c20412b226a54
      schedsvc_update_status(SERVICE_STOPPED);
 diff --git a/dlls/schedsvc/triggers.c b/dlls/schedsvc/triggers.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..3fb7aac6c0dd011f2d823cb1a97f9f292e341835
+index 0000000000000000000000000000000000000000..73119eea8419cde02db9ec6205d6397fd9e5c845
 --- /dev/null
 +++ b/dlls/schedsvc/triggers.c
-@@ -0,0 +1,1343 @@
+@@ -0,0 +1,1348 @@
 +/*
 + * Starting tasks when their triggers say so
 + *
@@ -1126,9 +1126,12 @@ index 0000000000000000000000000000000000000000..3fb7aac6c0dd011f2d823cb1a97f9f29
 +
 +    TRACE("%s: starting %s in %s\n", debugstr_w(task->path), debugstr_w(cmdline), debugstr_w(dir));
 +    if (CreateProcessW(NULL, cmdline, NULL, NULL, FALSE,
-+                       CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | get_priority_class(task->priority),
++                       CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
 +                       env, *dir ? dir : NULL, &si, &pi))
 +    {
++        /* CreateProcessW() has no eye for the priority among its flags */
++        SetPriorityClass(pi.hProcess, get_priority_class(task->priority));
++        ResumeThread(pi.hThread);
 +        CloseHandle(pi.hThread);
 +        *process = pi.hProcess;
 +        ret = ERROR_SUCCESS;
@@ -1267,7 +1270,9 @@ index 0000000000000000000000000000000000000000..3fb7aac6c0dd011f2d823cb1a97f9f29
 +                wake = min(wake, due);
 +                break;
 +            }
-+            if (now - due < ON_TIME) on_time = TRUE;
++            /* what came while the service was not there was missed, however short ago; a logon is
++             * always the one of this session */
++            if (now - due < ON_TIME && (due >= service_start || trigger->type == TRIGGER_SESSION)) on_time = TRUE;
 +            else late = TRUE;
 +            /* no need to look at each of the ones of the last month */
 +            jump = now - trigger->random_delay - trigger->delay - LOGON_DELAY - ON_TIME;

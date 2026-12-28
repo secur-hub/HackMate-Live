@@ -5,7 +5,7 @@ motore=$(cd "$1" && pwd); prog=$(cd "$2" && pwd); mkdir -p "$3"; reg=$(cd "$3" &
 w="$motore/bin/wine"; [ -x "$w" ] || w="$motore/bin/wine64"; ws="$motore/bin/wineserver"
 export WINEPREFIX="$reg/pfx-$nome" WINEDEBUG=err+all,fixme-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml='
 if [ -d "$motore/template" ]; then cp -R "$motore/template" "$WINEPREFIX"; else mkdir -p "$WINEPREFIX"; fi
-"$w" wineboot -u > "$reg/$nome-avvio.log" 2>&1 < /dev/null; "$ws" -w
+"$w" wineboot -u > "$reg/$nome-avvio.log" 2>&1 < /dev/null; "$w" reg add 'HKCU\Software\Wine\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f > /dev/null 2>&1 < /dev/null; "$ws" -w
 r="$reg/$nome.txt"; : > "$r"
 gira() { echo "== $nome: $*" >> "$r"; "$w" "$prog/$@" >> "$r" 2>> "$reg/$nome.log" < /dev/null; }
 ( WINEDEBUG=err+all,fixme+all; export WINEDEBUG; gira prova-minori64.exe altre ); gira prova-minori32.exe altre

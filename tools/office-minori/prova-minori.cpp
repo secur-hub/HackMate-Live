@@ -175,14 +175,15 @@ static int prima() {
 }
 
 static int dopo() {
-    auto r0 = leggi(registro.c_str()); ULONGLONG t0 = GetTickCount64(); wstring base = tra(0);
+    ULONGLONG t0 = GetTickCount64(); wstring base = tra(0);
     Sleep(85000 - (DWORD)(GetTickCount64() - t0));
-    auto r = leggi(registro.c_str()); vector<Riga> nuove(r.begin() + min(r0.size(), r.size()), r.end());
+    auto nuove = leggi(registro.c_str());      // tutte e due le sessioni: quelle di prima devono restare una sola volta
     auto u = di(nuove, "accesso"); int rit = u.empty() ? -1 : secondi_da(base, u[0].ora); esito("accesso", u.size() == 1 && rit >= 15, "%d volte, dopo %d s", (int)u.size(), rit);
     u = di(nuove, "accesso-ritardo"); rit = u.empty() ? -1 : secondi_da(base, u[0].ora); esito("accesso-ritardo", u.size() == 1 && rit >= 30, "%d volte, dopo %d s", (int)u.size(), rit);
-    u = di(nuove, "persa-si"); rit = u.empty() ? -1 : secondi_da(base, u[0].ora); esito("recuperata", u.size() == 1, "%d volte, dopo %d s", (int)u.size(), rit);
-    for (const char *q : {"persa-no", "orario", "giorno", "settimana", "caso", "due", "spenta", "registrata"})
-        esito((std::string("non-riparte-") + q).c_str(), di(nuove, q).empty(), "%s", ore(di(nuove, q)).c_str());
+    u = di(nuove, "persa-si"); rit = u.empty() ? -1 : secondi_da(base, u[0].ora); esito("recuperata", u.size() == 1 && rit >= 30, "%d volte, dopo %d s", (int)u.size(), rit);
+    for (const char *q : {"orario", "giorno", "settimana", "caso", "due", "registrata"})
+        esito((std::string("non-riparte-") + q).c_str(), di(nuove, q).size() == 1, "%s", ore(di(nuove, q)).c_str());
+    for (const char *q : {"persa-no", "spenta", "tolta"}) esito((std::string("non-parte-") + q).c_str(), di(nuove, q).empty(), "%s", ore(di(nuove, q)).c_str());
     IRegisteredTask *t = prendi(L"persa-no"); LONG n = -1; HRESULT hr = t ? t->get_NumberOfMissedRuns(&n) : E_FAIL; esito("quante-perse", hr == S_OK && n == 1, "%08lx, %ld", hr, n); if (t) t->Release();
     return 0;
 }
