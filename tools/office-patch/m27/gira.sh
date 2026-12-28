@@ -44,9 +44,12 @@ if [ -z "$modi" ]; then
     modi=$(w "$W/blocco.exe" 2>/dev/null < /dev/null | tr -d '\r')
 fi
 for v in $modi; do
-    IFS=: read -r m r q <<< "$v"; r=${r:-p0}; PILE=; ferma=8; max=45
-    case $r in p*) PILE=1; ferma=20; max=280; r=${r#p} ;; esac
+    IFS=: read -r m r q <<< "$v"; r=${r:-p0}; nome=$r; PILE=; subito=1; ferma=8; max=60
+    case $r in p*) PILE=1; subito=; ferma=20; max=280; r=${r#p} ;; esac
     if [ "$r" = c ]; then x=WINE_D3D_CONFIG=csmt=0; else x=HML_MAC=$r; fi
-    for i in $(seq "${q:-1}"); do una "blocco-$m-$r-$i" blocco.exe "$m" 260 "$((max + 40))" "$x" HML_FERMO=$ferma HML_MAX=$max; done
+    for i in $(seq "${q:-1}"); do una "blocco-$m-$nome-$i" blocco.exe "$m" 260 "$((max + 40))" "$x" HML_FERMO=$ferma HML_MAX=$max ${subito:+HML_SUBITO=1}; done
 done
-"$W/motore/bin/wineserver" -k; echo "GIRI FINITI"
+"$W/motore/bin/wineserver" -k; 
+# quante volte e' arrivato in fondo ogni modo con ogni rimedio
+for f in "$R"/blocco-*.txt; do n=$(basename "$f" .txt); if grep -q '^FINE' "$f"; then e=ok; elif grep -q '^SCADUTO' "$f"; then e=FERMO; else e=CHIUSO; fi; echo "${n%-*} $e"; done | sort | uniq -c | sed 's/^/CONTA/'
+echo "GIRI FINITI"

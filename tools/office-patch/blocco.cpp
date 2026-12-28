@@ -26,7 +26,7 @@ static DWORD CALLBACK guardiano(void *) {      // guarda ogni filo per conto suo
         }
         if (fermi && !inizio_fermo) { inizio_fermo = t; printf("FERMO %s:", modo); for (int i = 0; i < nvoci; i++) printf(" [%s %04lx: %s, passo %ld]", voci[i].nome, voci[i].id, voci[i].che, voci[i].passi); printf("\n"); }
         if (!fermi && inizio_fermo) { printf("RIPRESO %s dopo %.0f s\n", modo, (t - inizio_fermo) / 1000); inizio_fermo = 0; }
-        if (t - inizio > tetto) { printf("SCADUTO %s, fili fermi %d\n", modo, fermi); TerminateProcess(GetCurrentProcess(), 3); }
+        if (t - inizio > tetto || (getenv("HML_SUBITO") && inizio_fermo && t - inizio_fermo > 4000)) { printf("SCADUTO %s, fili fermi %d\n", modo, fermi); TerminateProcess(GetCurrentProcess(), 3); }
     }
 }
 static LRESULT CALLBACK procedura(HWND w, UINT m, WPARAM p, LPARAM l) { if (m == WM_ERASEBKGND) return 1; if (m == WM_PAINT) { ValidateRect(w, NULL); return 0; } return DefWindowProcW(w, m, p, l); }

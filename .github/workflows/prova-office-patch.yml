@@ -200,7 +200,7 @@ jobs:
   motore-m27:     # solo con [m27] nel messaggio: riusa i pezzi di un giro già riuscito, prepara il pacchetto e fa le stesse prove su macOS 15
     if: contains(github.event.head_commit.message, '[m27]')
     runs-on: macos-15-intel
-    timeout-minutes: 80
+    timeout-minutes: 120
     env: { GH_TOKEN: "${{ github.token }}", PEZZI: "52282007596" }
     steps:
       - uses: actions/checkout@v4
@@ -235,11 +235,11 @@ jobs:
   macos27:
     if: contains(github.event.head_commit.message, '[m27]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 210
+    timeout-minutes: 240
     env:
       COPIA_DA: "51586887077"
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
-      MINUTI: "90"
+      MINUTI: "120"
     steps:
       - uses: actions/checkout@v4
       - name: Computer di prova
