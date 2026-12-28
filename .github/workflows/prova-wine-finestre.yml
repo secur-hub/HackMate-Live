@@ -144,9 +144,8 @@ jobs:
       fail-fast: false
       matrix:     # r: rimedio di spia.c; giro e fasi: che cosa provare (utente.sh)
         include:
-          - { nome: r5-misure, r: 5, casi: 160, giro: "misure:50:1", fasi: "", guarda: guarda2.py, arco: x86_64 }
-          - { nome: r6-misure, r: 6, casi: 160, giro: "misure:50:1", fasi: "", guarda: guarda2.py, arco: x86_64 }
-          - { nome: r7-misure, r: 7, casi: 160, giro: "misure:50:1", fasi: "", guarda: guarda2.py, arco: x86_64 }
+          - { nome: r8-misure, r: 8, casi: 240, giro: "misure:50:1", fasi: "", guarda: guarda2.py, arco: x86_64 }
+          - { nome: r8-blocco, r: 8, casi: 0, giro: "muove:50:10 avvio:50:10 due:50:10 distrugge:50:10 distrugge-subito:50:10 uscite:50:10 uscite-sole:50:10 vista:50:4", fasi: "50", guarda: guarda.py, arco: x86_64 }
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:

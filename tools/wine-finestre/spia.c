@@ -1,6 +1,7 @@
 /* Solo per le prove. Segna in che ordine Cocoa cambia, ridisegna e riempie la superficie OpenGL di Wine, e prova due rimedi senza ricompilare
- * winemac.so. Si carica con DYLD_INSERT_LIBRARIES; HMF_SPIA=1 scrive gli eventi, HMF_R=1..7 sceglie il rimedio. Nessun file di Apple serve per compilarla.
- *   V setView  C clearDrawable  U update  F/f presenta, inizio e fine  S misura della vista  N da ridisegnare  W viewWillDraw  L updateLayer  H nascosta  B buffer riattaccato */
+ * winemac.so. Si carica con DYLD_INSERT_LIBRARIES; HMF_SPIA=1 scrive gli eventi, HMF_R=1..8 sceglie il rimedio. Nessun file di Apple serve per compilarla.
+ *   V setView  C clearDrawable  U update  F/f presenta, inizio e fine  S misura della vista  N da ridisegnare  W viewWillDraw  L updateLayer  H nascosta  B ritaglio, vista o buffer rimessi
+ *   Z misura della vista azzerata  T vista tolta  O altro contenuto della finestra (quello di GDI) */
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <pthread.h>
@@ -22,7 +23,7 @@ static void segna(char c)
     write(2, b, snprintf(b, sizeof(b), "HMLV %.1f %c %c\n", t.tv_sec % 100000 * 1e3 + t.tv_nsec / 1e6, c, pthread_main_np() ? 'p' : 'd'));
 }
 static int cliente(id v) { id w = M0(id, v, "window"); return !w || M0(id, w, "contentView") != v; }   /* la vista di OpenGL, non quella di tutta la finestra */
-static IMP i_view, i_clear, i_update, i_flush, i_size, i_need, i_will, i_layer, i_hide, i_init, i_back;
+static IMP i_zero, i_tolta, i_gdi, i_view, i_clear, i_update, i_flush, i_size, i_need, i_will, i_layer, i_hide, i_init, i_back;
 static volatile int cambiata;
 static void n_view(id s, SEL c, id v) { segna('V'); cambiata = 1; ((void (*)(id, SEL, id))i_view)(s, c, v); }
 static void n_clear(id s, SEL c) { segna('C'); ((void (*)(id, SEL))i_clear)(s, c); }
@@ -30,6 +31,9 @@ static void n_update(id s, SEL c) { segna('U'); ((void (*)(id, SEL))i_update)(s,
 static __thread int salta;
 static void n_flush(id s, SEL c) { if (salta) { salta = 0; segna('x'); return; } segna('F'); ((void (*)(id, SEL))i_flush)(s, c); segna('f'); }
 static void n_size(id s, SEL c, Misura m) { if (cliente(s)) segna('S'); ((void (*)(id, SEL, Misura))i_size)(s, c, m); }
+static void n_zero(id s, SEL c, const int *m) { if (!m[0]) segna('Z'); ((void (*)(id, SEL, const int *))i_zero)(s, c, m); }
+static void n_tolta(id s, SEL c) { if (cliente(s)) segna('T'); ((void (*)(id, SEL))i_tolta)(s, c); }
+static void n_gdi(id s, SEL c, id v) { segna('O'); ((void (*)(id, SEL, id))i_gdi)(s, c, v); }
 static void n_will(id s, SEL c) { if (cliente(s)) segna('W'); ((void (*)(id, SEL))i_will)(s, c); }
 static void n_layer(id s, SEL c) { if (cliente(s)) segna('L'); ((void (*)(id, SEL))i_layer)(s, c); }
 static void n_hide(id s, SEL c, signed char h) { if (cliente(s)) segna(h ? 'H' : 'h'); ((void (*)(id, SEL, signed char))i_hide)(s, c, h); }
@@ -49,8 +53,17 @@ static id n_init(id s, SEL c, Riquadro r)
     if (rimedio == 1 && v) ((void (*)(id, SEL, long))msg)(v, sel("setLayerContentsRedrawPolicy:"), 1);   /* solo quando lo si chiede, non a ogni cambio di misura */
     return v;
 }
+static int salvato, r_prima[4], v_prima[4];
+static void salva(void)     /* rimedio 8: ritaglio e vista com'erano prima del cambio di superficie; dopo, macOS li ha già portati alla misura della finestra */
+{
+    static void (*prendi)(unsigned, int *); static void *(*corrente)(void);
+    if (rimedio != 8 || pthread_main_np() || cambiata) return;
+    if (!prendi) { corrente = dlsym(RTLD_DEFAULT, "CGLGetCurrentContext"); prendi = dlsym(RTLD_DEFAULT, "glGetIntegerv"); }
+    if (corrente()) { prendi(0x0C10, r_prima); prendi(0x0BA2, v_prima); salvato = 1; }
+}
 static void n_back(id s, SEL c, const void *m)
 {
+    if (m) salva();
     ((void (*)(id, SEL, const void *))i_back)(s, c, m);
     /* rimedio 2: chiudi il ridisegno della finestra prima di lasciar disegnare l'altro filo */
     if (rimedio == 2 && m && pthread_main_np() && M0(id, s, "view"))
@@ -77,18 +90,23 @@ static void n_leave(id s, SEL c)
     if (riaggancio) ((void (*)(id, SEL, const void *))msg)(s, sel("wine_updateBackingSize:"), &m);
 }
 /* rimedi 5, 6 e 7: come il 4, e quando la superficie è cambiata mentre si disegna in un altro buffer, OpenGL ritaglia il primo disegno alla
- * misura della finestra. Prima di disegnare: 5 riattacca il buffer, 6 rimette ritaglio e vista, 7 tutti e due */
+ * misura della finestra. Prima di disegnare: 5 riattacca il buffer, 6 rimette ritaglio e vista, 7 tutti e due;
+ * nessuno basta, perché quei valori sono già sbagliati: l'8 li legge prima del cambio e li rimette dopo */
 static IMP i_make; static volatile int cambiata;
 static void n_make(id s, SEL c)
 {
     static void (*prendi)(unsigned, int *), (*attacca)(unsigned, unsigned), (*taglia)(int, int, int, int), (*vista)(int, int, int, int); static int righe; int b = 0, t[4] = {0}, v[4] = {0};
     ((void (*)(id, SEL))i_make)(s, c);
-    if (!cambiata || pthread_main_np()) return;
+    if (pthread_main_np()) return;
+    if (!cambiata) { salvato = 0; return; }
     cambiata = 0;
     if (!prendi) { attacca = dlsym(RTLD_DEFAULT, "glBindFramebuffer"); taglia = dlsym(RTLD_DEFAULT, "glScissor"); vista = dlsym(RTLD_DEFAULT, "glViewport"); prendi = dlsym(RTLD_DEFAULT, "glGetIntegerv"); }
     prendi(0x8CA6, &b); prendi(0x0C10, t); prendi(0x0BA2, v);
     if (righe++ < 40) fprintf(stderr, "HMLV misure: buffer %d, ritaglio %d %d %d %d, vista %d %d %d %d\n", b, t[0], t[1], t[2], t[3], v[0], v[1], v[2], v[3]);
-    if (rimedio < 5 || !b) return;
+    if (rimedio == 8 && salvato) { if (righe < 40) fprintf(stderr, "HMLV misure: prima ritaglio %d %d %d %d, vista %d %d %d %d\n", r_prima[0], r_prima[1], r_prima[2], r_prima[3], v_prima[0], v_prima[1], v_prima[2], v_prima[3]);
+        taglia(r_prima[0], r_prima[1], r_prima[2], r_prima[3]); vista(v_prima[0], v_prima[1], v_prima[2], v_prima[3]); segna('B'); }
+    salvato = 0;
+    if (rimedio < 5 || rimedio == 8 || !b) return;
     if (rimedio != 6) { attacca(0x8CA9, 0); attacca(0x8CA9, b); }
     if (rimedio != 5) { taglia(0, 0, 1, 1); taglia(t[0], t[1], t[2], t[3]); vista(0, 0, 1, 1); vista(v[0], v[1], v[2], v[3]); }
     segna('B');
@@ -108,6 +126,7 @@ static void *cerca(void *x)
     X(i_view, g, "setView:", n_view); X(i_clear, g, "clearDrawable", n_clear); X(i_update, g, "update", n_update); X(i_flush, g, "flushBuffer", n_flush);
     X(i_size, v, "setFrameSize:", n_size); X(i_need, v, "setNeedsDisplay:", n_need); X(i_will, v, "viewWillDraw", n_will); X(i_layer, v, "updateLayer", n_layer);
     X(i_hide, v, "setHidden:", n_hide); X(i_init, v, "initWithFrame:", n_init); X(i_back, k, "wine_updateBackingSize:", n_back); X(i_leave, k, "clearDrawableLeavingSurfaceOnScreen", n_leave);
+    X(i_zero, v, "wine_setBackingSize:", n_zero); X(i_tolta, v, "removeFromSuperview", n_tolta); X(i_gdi, v, "setIOSurface:", n_gdi);
     X(i_make, g, "makeCurrentContext", n_make);
     fprintf(stderr, "HMLV pronta, rimedio %d\n", rimedio); return NULL;
 }
