@@ -180,10 +180,12 @@ esac; done
         self.assertRegex(calls, r"put /Library/LaunchDaemons/org\.hackmate\.prova\.plist --from \S+ --mode 644 --owner 0:0")
         self.assertNotIn("mkdir /Library ", calls, "folders of macOS are left as they are")
         out = self.esegui()
-        self.assertEqual(out.returncode, 0, "again on the same disk: " + out.stdout + out.stderr)
+        self.assertNotEqual(out.returncode, 0, "what is there already is never replaced")
+        self.assertIn("c'è già nel disco", out.stdout)
 
     def test_system_places_and_bad_names_are_refused_before_writing(self):
-        for path in ("System/Library/x", "Library/Preferences/x.plist", "usr/bin/x", "private/etc/x"):
+        for path in ("Applications/x", "Applications/Safari.app/Contents/Info.plist", "Applications/HackMate/x",
+                     "System/Library/x", "Library/Preferences/x.plist", "usr/bin/x", "private/etc/x"):
             shutil.rmtree(self.tmp / "hml", True)
             self.put("usr/local/ok")
             self.put(path)
@@ -193,6 +195,29 @@ esac; done
             self.assertNotIn(" put ", (self.tmp / "chiamate").read_text())
         for name in ("../prova", "", "manca"):
             self.assertNotEqual(self.esegui(name).returncode, 0, name)
+
+    def test_a_program_of_ours_goes_into_applications_and_replaces_nothing(self):
+        (self.tmp / "vol/Applications").mkdir()
+        self.put("Applications/HackMate Assistenza.app/Contents/MacOS/avvia", "#!/bin/sh", name="assistenza")
+        self.put("Applications/HackMate Assistenza.app/Contents/Info.plist", "<plist/>", name="assistenza")
+        out = self.esegui("assistenza")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertRegex((self.tmp / "chiamate").read_text(),
+                         r"put /Applications/HackMate Assistenza\.app/Contents/MacOS/avvia --from .* --mode 755 --owner 0:0")
+        shutil.rmtree(self.tmp / "vol/Applications/HackMate Assistenza.app")
+        (self.tmp / "vol/Applications/HackMate Assistenza.app").mkdir()
+        self.assertNotEqual(self.esegui("assistenza").returncode, 0, "a program with that name is there already")
+        self.assertEqual(list((self.tmp / "vol/Applications/HackMate Assistenza.app").iterdir()), [])
+
+    def test_remote_assistance_never_starts_by_itself(self):
+        for folder in ("LaunchDaemons", "LaunchAgents"):
+            shutil.rmtree(self.tmp / "hml", True)
+            self.put("usr/local/hackmate/assistenza/avvia.sh", name="assistenza")
+            self.put(f"Library/{folder}/org.hackmate.assistenza.plist", name="assistenza")
+            out = self.esegui("assistenza")
+            self.assertNotEqual(out.returncode, 0, folder)
+            self.assertIn("non è fra le cartelle ammesse", out.stdout)
+            self.assertFalse((self.tmp / "vol/usr/local/hackmate").exists(), "nothing was written")
 
     def test_scrivi_adds_them_only_when_asked_and_goes_on_if_it_fails(self):
         text = SCRIPT.read_text(encoding="utf-8")
