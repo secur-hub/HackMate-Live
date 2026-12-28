@@ -12,5 +12,7 @@ for p in "$@"; do
     done
 done
 WINEPREFIX="$m-pfx" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml=' "$m/bin/wine" wineboot --init > "$m-avvio.log" 2>&1
+# I computer di prova non hanno una scheda video vera: senza questo Wine rifiuta l'OpenGL fatto dal processore
+WINEPREFIX="$m-pfx" WINEDEBUG=-all "$m/bin/wine" reg add 'HKCU\Software\Wine\Mac Driver' /v AllowSoftwareRendering /d y /f > /dev/null
 WINEPREFIX="$m-pfx" "$m/bin/wineserver" -w
 [ -d "$m-pfx/drive_c/windows/syswow64" ] || { tail -20 "$m-avvio.log"; exit 1; }
