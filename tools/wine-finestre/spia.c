@@ -1,7 +1,7 @@
 /* Solo per le prove. Segna in che ordine Cocoa cambia, ridisegna e riempie la superficie OpenGL di Wine, e prova due rimedi senza ricompilare
- * winemac.so. Si carica con DYLD_INSERT_LIBRARIES; HMF_SPIA=1 scrive gli eventi, HMF_R=1..8 sceglie il rimedio. Nessun file di Apple serve per compilarla.
+ * winemac.so. Si carica con DYLD_INSERT_LIBRARIES; HMF_SPIA=1 scrive gli eventi, HMF_R=1..9 sceglie il rimedio. Nessun file di Apple serve per compilarla.
  *   V setView  C clearDrawable  U update  F/f presenta, inizio e fine  S misura della vista  N da ridisegnare  W viewWillDraw  L updateLayer  H nascosta  B ritaglio, vista o buffer rimessi
- *   Z misura della vista azzerata  T vista tolta  O altro contenuto della finestra (quello di GDI) */
+ *   Z misura della vista azzerata  T vista tolta  q/Q disegno messo da parte, rimesso  O altro contenuto della finestra (quello di GDI) */
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <pthread.h>
@@ -54,16 +54,56 @@ static id n_init(id s, SEL c, Riquadro r)
     return v;
 }
 static int salvato, r_prima[4], v_prima[4];
+/* rimedio 9: 3 e 8, e se allo scambio la superficie va rifatta il disegno si copia da parte e si rimette in quella nuova (idea dell'agente «copia») */
+static int chiama(const char *);
+static int q_fbo, q_rb, q_w, q_h;
+static void quadro(id s, int rimetti)
+{
+#define G(r, n, ...) static r (*n)(__VA_ARGS__); if (!n) n = (r (*)(__VA_ARGS__))dlsym(RTLD_DEFAULT, #n)
+    G(void, glGetIntegerv, unsigned, int *); G(void, glBindFramebuffer, unsigned, unsigned); G(void, glGenFramebuffers, int, int *); G(void, glDeleteFramebuffers, int, int *); G(void, glGenRenderbuffers, int, int *);
+    G(void, glDeleteRenderbuffers, int, int *); G(void, glBindRenderbuffer, unsigned, unsigned); G(void, glRenderbufferStorage, unsigned, unsigned, int, int); G(void, glFramebufferRenderbuffer, unsigned, unsigned, unsigned, unsigned);
+    G(void, glBlitFramebuffer, int, int, int, int, int, int, int, int, unsigned, unsigned); G(void, glReadBuffer, unsigned); G(void, glDrawBuffer, unsigned); G(void, glEnable, unsigned); G(void, glDisable, unsigned);
+    G(unsigned char, glIsEnabled, unsigned); G(void, glFlush, void); G(unsigned, glGetError, void); G(unsigned, glCheckFramebufferStatus, unsigned);
+    int rb, rfb, dfb, buf, multi = 0, b[2]; void *t = NULL; unsigned stato = 0, errore; static int righe;
+    unsigned char ritaglio = glIsEnabled(0x0C11), srgb = glIsEnabled(0x8DB9);
+    glGetIntegerv(0x8CA7, &rb); glGetIntegerv(0x8CAA, &rfb); glGetIntegerv(0x8CA6, &dfb); glBindFramebuffer(0x8D40, 0); glGetIntegerv(0x80A9, &multi);
+    if (ritaglio) glDisable(0x0C11);
+    if (srgb) glDisable(0x8DB9);
+    if (!rimetti && !multi)
+    {
+        ivar(s, "backing_size", &t); memcpy(b, &t, sizeof(b)); q_w = b[0]; q_h = b[1];
+        if (q_w && q_h)
+        {
+            glGenRenderbuffers(1, &q_rb); glBindRenderbuffer(0x8D41, q_rb); glRenderbufferStorage(0x8D41, 0x8058, q_w, q_h);
+            glGenFramebuffers(1, &q_fbo); glBindFramebuffer(0x8CA9, q_fbo); glFramebufferRenderbuffer(0x8CA9, 0x8CE0, 0x8D41, q_rb); stato = glCheckFramebufferStatus(0x8CA9);
+            glGetIntegerv(0x0C02, &buf); glReadBuffer(0x0405); glBlitFramebuffer(0, 0, q_w, q_h, 0, 0, q_w, q_h, 0x4000, 0x2600); glReadBuffer(buf); segna('q');
+        }
+    }
+    else if (rimetti && q_fbo)
+    {
+        glBindFramebuffer(0x8CA8, q_fbo); glGetIntegerv(0x0C01, &buf); glDrawBuffer(0x0405); glBlitFramebuffer(0, 0, q_w, q_h, 0, 0, q_w, q_h, 0x4000, 0x2600); glDrawBuffer(buf);
+        glDeleteFramebuffers(1, &q_fbo); glDeleteRenderbuffers(1, &q_rb); q_fbo = 0; segna('Q');
+    }
+    if (ritaglio) glEnable(0x0C11);
+    if (srgb) glEnable(0x8DB9);
+    glBindRenderbuffer(0x8D41, rb); glBindFramebuffer(0x8CA8, rfb); glBindFramebuffer(0x8CA9, dfb); glFlush(); errore = glGetError();
+    if (righe++ < 20 || errore) fprintf(stderr, "HMLV misure: disegno %s %dx%d stato %x errore %x\n", rimetti ? "rimesso" : "da parte", q_w, q_h, stato, errore);
+}
 static void salva(void)     /* rimedio 8: ritaglio e vista com'erano prima del cambio di superficie; dopo, macOS li ha già portati alla misura della finestra */
 {
     static void (*prendi)(unsigned, int *); static void *(*corrente)(void);
-    if (rimedio != 8 || pthread_main_np() || cambiata) return;
+    if (rimedio < 8 || pthread_main_np() || cambiata) return;
     if (!prendi) { corrente = dlsym(RTLD_DEFAULT, "CGLGetCurrentContext"); prendi = dlsym(RTLD_DEFAULT, "glGetIntegerv"); }
     if (corrente()) { prendi(0x0C10, r_prima); prendi(0x0BA2, v_prima); salvato = 1; }
 }
 static void n_back(id s, SEL c, const void *m)
 {
     if (m) salva();
+    if (m && rimedio == 9 && !pthread_main_np() && !cambiata && !q_fbo && M0(id, s, "view"))
+    {
+        void *t = NULL; int b[2]; const Misura *z = m; ivar(s, "backing_size", &t); memcpy(b, &t, sizeof(b));
+        if ((b[0] != (int)z->w || b[1] != (int)z->h || M0(signed char, s, "needsReattach")) && z->w > 0 && z->h > 0 && chiama("macdrv_surface_swap")) quadro(s, 0);
+    }
     ((void (*)(id, SEL, const void *))i_back)(s, c, m);
     /* rimedio 2: chiudi il ridisegno della finestra prima di lasciar disegnare l'altro filo */
     if (rimedio == 2 && m && pthread_main_np() && M0(id, s, "view"))
@@ -85,7 +125,7 @@ static void n_leave(id s, SEL c)
 {
     int riaggancio = rimedio >= 3 && chiama("macdrv_update_opengl_context"); void *t = NULL; int b[2]; Misura m;
     ivar(s, "backing_size", &t); memcpy(b, &t, sizeof(b)); m.w = b[0]; m.h = b[1]; segna(riaggancio ? 'A' : 'D');
-    if (riaggancio && rimedio >= 4 && chiama("macdrv_surface_swap")) { M0(void, s, "flushBuffer"); salta = 1; }
+    if (riaggancio && rimedio >= 4 && rimedio != 9 && chiama("macdrv_surface_swap")) { M0(void, s, "flushBuffer"); salta = 1; }
     ((void (*)(id, SEL))i_leave)(s, c);
     if (riaggancio) ((void (*)(id, SEL, const void *))msg)(s, sel("wine_updateBackingSize:"), &m);
 }
@@ -98,15 +138,16 @@ static void n_make(id s, SEL c)
     static void (*prendi)(unsigned, int *), (*attacca)(unsigned, unsigned), (*taglia)(int, int, int, int), (*vista)(int, int, int, int); static int righe; int b = 0, t[4] = {0}, v[4] = {0};
     ((void (*)(id, SEL))i_make)(s, c);
     if (pthread_main_np()) return;
-    if (!cambiata) { salvato = 0; return; }
+    if (!cambiata && !q_fbo) { salvato = 0; return; }
     cambiata = 0;
     if (!prendi) { attacca = dlsym(RTLD_DEFAULT, "glBindFramebuffer"); taglia = dlsym(RTLD_DEFAULT, "glScissor"); vista = dlsym(RTLD_DEFAULT, "glViewport"); prendi = dlsym(RTLD_DEFAULT, "glGetIntegerv"); }
     prendi(0x8CA6, &b); prendi(0x0C10, t); prendi(0x0BA2, v);
     if (righe++ < 40) fprintf(stderr, "HMLV misure: buffer %d, ritaglio %d %d %d %d, vista %d %d %d %d\n", b, t[0], t[1], t[2], t[3], v[0], v[1], v[2], v[3]);
-    if (rimedio == 8 && salvato) { if (righe < 40) fprintf(stderr, "HMLV misure: prima ritaglio %d %d %d %d, vista %d %d %d %d\n", r_prima[0], r_prima[1], r_prima[2], r_prima[3], v_prima[0], v_prima[1], v_prima[2], v_prima[3]);
+    if (q_fbo) quadro(s, 1);
+    if (rimedio >= 8 && salvato) { if (righe < 40) fprintf(stderr, "HMLV misure: prima ritaglio %d %d %d %d, vista %d %d %d %d\n", r_prima[0], r_prima[1], r_prima[2], r_prima[3], v_prima[0], v_prima[1], v_prima[2], v_prima[3]);
         taglia(r_prima[0], r_prima[1], r_prima[2], r_prima[3]); vista(v_prima[0], v_prima[1], v_prima[2], v_prima[3]); segna('B'); }
     salvato = 0;
-    if (rimedio < 5 || rimedio == 8 || !b) return;
+    if (rimedio < 5 || rimedio >= 8 || !b) return;
     if (rimedio != 6) { attacca(0x8CA9, 0); attacca(0x8CA9, b); }
     if (rimedio != 5) { taglia(0, 0, 1, 1); taglia(t[0], t[1], t[2], t[3]); vista(0, 0, 1, 1); vista(v[0], v[1], v[2], v[3]); }
     segna('B');

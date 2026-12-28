@@ -27,13 +27,16 @@ blocco() { # modo rimedio numero
   ! grep -q 'in system thread' "$f.err" || e="$e-CADUTA"
   echo "HMLB $1 $2 $e n$3 $i s $(tr -d '\r' < "$f" | grep -E '^(TEMPI|FERMO|ERRORE)' | tail -1 | cut -c1-150)"; echo "$1 $2 $e" >> "$R/blocco.txt"
   # l'ordine degli eventi di ogni caso, in una riga: millesimi dal primo, lettera, filo (p principale, d disegno)
-  case $1 in singolo|copia|misure) false ;; esac || { tr -d '\r' < "$f.err" | awk '/^CASO/{if(r)print r; r="HMLO " $2 " " $3 ":"; t=0; n=0; next} /^HMLV [0-9]/{if(!r||n++>70)next; if(!t)t=$2; r=r " " int($2-t) $3 $4} END{print r}'; grep '^HMLV [mp]' "$f.err"; }
+  case $1 in singolo|copia|misure) false ;; esac || { tr -d '\r' < "$f.err" | awk '/^CASO/{if(r)print r; r="HMLO " $2 " " $3 ":"; t=0; n=0; next} /^HMLV [0-9]/{if(!r||n++>70)next; if(!t)t=$2; r=r " " int($2-t) $3 $4} END{print r}'; grep '^HMLV [mp]' "$f.err" | head -60; }
+  grep -c "experimental framebuffer" "$f.err" | sed 's/^/HMLP buffer intermedi /'
   [ -z "$CONTA" ] || grep '^HMF' "$f.err" | tail -12 | sed 's/^/HMLP /'
   [ $e = ok ] || { spegni; [ -z "$CONTA" ] || while [ -n "$chiesta" ] && [ ! -f "$W/chiedi/fatto" ]; do sleep 1; done; }
 }
 # winemac: «o» quello di Wine com'e', «48», «49» e «50» quelli di tools/office-patch, ognuno con le patch fino a quel numero, «riaggancio» la 50 con la nostra patch, un numero il nostro con quel rimedio
 winemac() { case $1 in o) l=attuale ;; 4[89]|50|riaggancio*) l=$1 ;; *) l=nuovo ;; esac; cp "$W/winemac-$l.so" "$W/motore/$D/winemac.nuovo"; mv -f "$W/motore/$D/winemac.nuovo" "$W/motore/$D/winemac.so"; }
 [ -d "$WINEPREFIX" ] || { cp -R "$W/motore/template" "$WINEPREFIX"; "$W/motore/bin/wine" reg add 'HKCU\Software\Wine\Mac Driver' /v AllowSoftwareRendering /d y /f >/dev/null 2>&1; }
+# «buffer» in reg.txt: Wine disegna in un buffer suo e lo copia nella finestra a ogni scambio (EmulateModeset, già in Wine 11.23)
+if [ "$(cat "$W/reg.txt" 2>/dev/null)" = buffer ]; then "$W/motore/bin/wine" reg add 'HKCU\Software\Wine\X11 Driver' /v EmulateModeset /d Y /f >/dev/null 2>&1; "$W/motore/bin/wine" reg query 'HKCU\Software\Wine\X11 Driver' /v EmulateModeset 2>/dev/null | tr -d '\r' | grep Emul | sed 's/^/HMLP registro/'; fi
 D=lib/wine/x86_64-unix; spegni; metti nuovo; "$W/motore/bin/wineserver" -p60
 for v in $(cat "$W/giro.txt"); do
   IFS=: read -r m r q c <<X
