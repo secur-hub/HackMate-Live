@@ -7,15 +7,15 @@
 
 int main(int c, char **v) { @autoreleasepool {
     if (c != 3) return 2;
-    int w = atoi(v[1]), h = atoi(v[2]); CGWindowID id = 0; long k[5] = {0}, tutti = 0;
+    int w = atoi(v[1]), h = atoi(v[2]); CGWindowID trovata = 0; long k[5] = {0}, tutti = 0;
     NSArray *l = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
     for (NSDictionary *d in l) {
         CGRect r; CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)d[(id)kCGWindowBounds], &r);
-        if (fabs(r.size.width - w) < 1 && fabs(r.size.height - h) < 1) { id = [d[(id)kCGWindowNumber] unsignedIntValue]; break; }
+        if (fabs(r.size.width - w) < 1 && fabs(r.size.height - h) < 1) { trovata = [d[(id)kCGWindowNumber] unsignedIntValue]; break; }
     }
-    if (!id) { puts("NIENTE"); return 0; }
+    if (!trovata) { puts("NIENTE"); return 0; }
     NSString *png = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"disegno-%d.png", getpid()]];
-    NSTask *p = [NSTask new]; p.launchPath = @"/usr/sbin/screencapture"; p.arguments = @[@"-x", @"-o", [NSString stringWithFormat:@"-l%u", id], png]; [p launch]; [p waitUntilExit];
+    NSTask *p = [NSTask new]; p.launchPath = @"/usr/sbin/screencapture"; p.arguments = @[@"-x", @"-o", [NSString stringWithFormat:@"-l%u", trovata], png]; [p launch]; [p waitUntilExit];
     CGImageSourceRef s = CGImageSourceCreateWithURL((CFURLRef)[NSURL fileURLWithPath:png], NULL); CGImageRef i = s ? CGImageSourceCreateImageAtIndex(s, 0, NULL) : NULL;
     if (i) {
         size_t iw = CGImageGetWidth(i), ih = CGImageGetHeight(i); unsigned char *b = calloc(iw * ih, 4);

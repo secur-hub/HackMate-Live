@@ -23,7 +23,8 @@ env:
   GH_TOKEN: "${{ github.token }}"
   FINESTRE_DA: "52232214411"      # wine-finestre, il motore con le sole finestre di altri processi, per confronto
   PRIMA_DA: "52348156052"         # il motore unito di prima, senza le patch per il disegno perso, per confronto
-  UNITO_DA: "52348156052"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
+  PROVE_DA: "52348156052"         # il giro da cui si prendono i programmi di prova per macOS 27
+  UNITO_DA: "52448554238"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
 
 jobs:
   costruisci:
@@ -36,10 +37,13 @@ jobs:
       - name: Il motore già costruito, senza rifarlo
         if: contains(github.event.head_commit.message, 'motore già pronto')
         run: |
-          bash tools/wine-unito/scarica.sh "$UNITO_DA" wine-unito uscita; bash tools/wine-unito/scarica.sh "$UNITO_DA" programmi-prove
+          bash tools/wine-unito/scarica.sh "$UNITO_DA" wine-unito uscita
           (cd uscita && shasum -a 256 -c SHA256.txt > ../somme.txt) || { grep -v ': OK' somme.txt; exit 1; }; echo "motore del giro $UNITO_DA, $(wc -l < somme.txt) file uguali"
           # il motore è quello; istruzioni, script e impostazioni sono quelli di questo commit
           bash tools/wine-unito/prendi.sh altri; cp tools/wine-unito/{monta.sh,office.sh,LEGGIMI.txt} uscita/; bash tools/wine-unito/office-reg.sh altri/office-patch/office.reg > uscita/office.reg
+          # i programmi di prova si rifanno: serve solo il compilatore Windows
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done
+          git -C arrack checkout -q "$ARRACK_REV"; (cd arrack && bin/fetch-components); mkdir -p arrack/deps-unito/mingw; tar xf arrack/downloads/llvm-mingw-*.tar.xz -C arrack/deps-unito/mingw --strip-components=1
       - name: Arrack, Wine originale, DXMT, compilatore Windows e pezzi degli altri rami
         if: "!contains(github.event.head_commit.message, 'motore già pronto')"
         run: |
@@ -58,7 +62,6 @@ jobs:
         if: always()
         with: { name: wine-unito, path: uscita, retention-days: 60, if-no-files-found: ignore }
       - name: Programmi di prova
-        if: "!contains(github.event.head_commit.message, 'motore già pronto')"
         run: |
           mkdir prove; M=$PWD/arrack/deps-unito/mingw/bin; F=altri/wine-finestre
           for a in x86_64:64 i686:32; do
@@ -352,7 +355,7 @@ jobs:
         run: |
           for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
           bash tools/wine-unito/prendi.sh altri
-          bash tools/wine-unito/scarica.sh "$UNITO_DA" wine-unito unito; bash tools/wine-unito/scarica.sh "$UNITO_DA" programmi-prove; tar xzf prove.tgz
+          bash tools/wine-unito/scarica.sh "$UNITO_DA" wine-unito unito; bash tools/wine-unito/scarica.sh "$PROVE_DA" programmi-prove; tar xzf prove.tgz
           for a in arrack-wine-corretto arrack-dxmt-corretto; do bash tools/wine-unito/scarica.sh "$CORRETTI_DA" $a arrack/build/patched; done
           bash tools/wine-unito/scarica.sh "$CORRETTI_DA" arrack-wine-corretto motori/arrack
           bash tools/wine-unito/scarica.sh "$VELOCE_DA" arrack-wine-veloce motori/veloce
