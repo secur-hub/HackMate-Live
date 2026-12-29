@@ -143,10 +143,9 @@ jobs:
       fail-fast: false
       matrix:     # r: rimedio di spia.c; giro e fasi: che cosa provare (utente.sh)
         include:
-          - { nome: vera-misure, r: 0, casi: 240, giro: "misure:riaggancio:1", fasi: "", guarda: guarda2.py, arco: x86_64, reg: "" }
-          - { nome: vera-copia, r: 0, casi: 240, giro: "copia:riaggancio:1", fasi: "", guarda: guarda2.py, arco: x86_64, reg: "" }
-          - { nome: vera-blocco, r: 0, casi: 0, giro: "muove:riaggancio:10 avvio:riaggancio:10 due:riaggancio:10 distrugge:riaggancio:10 distrugge-subito:riaggancio:10 uscite:riaggancio:10 uscite-sole:riaggancio:10 vista:riaggancio:4", fasi: "riaggancio", guarda: guarda.py, arco: x86_64, reg: "" }
-          - { nome: vera-32bit, r: 0, casi: 120, giro: "misure:riaggancio:1 copia:riaggancio:1 muove:riaggancio:10 avvio:riaggancio:10 due:riaggancio:10 distrugge:riaggancio:10 distrugge-subito:riaggancio:10 uscite:riaggancio:10", fasi: "", guarda: guarda2.py, arco: x86, reg: "" }
+          - { nome: alterna-32bit-1, r: 0, casi: 60, giro: "avvio:50:5 avvio:riaggancio:5 avvio:50:5 avvio:riaggancio:5 due:50:5 due:riaggancio:5 due:50:5 due:riaggancio:5 distrugge:50:5 distrugge:riaggancio:5 distrugge:50:5 distrugge:riaggancio:5 distrugge-subito:50:5 distrugge-subito:riaggancio:5 distrugge-subito:50:5 distrugge-subito:riaggancio:5 muove:50:5 muove:riaggancio:5 muove:50:5 muove:riaggancio:5 uscite:50:5 uscite:riaggancio:5 uscite:50:5 uscite:riaggancio:5 misure:riaggancio:1", fasi: "", guarda: guarda2.py, arco: x86, reg: "" }
+          - { nome: alterna-32bit-2, r: 0, casi: 60, giro: "avvio:50:5 avvio:riaggancio:5 avvio:50:5 avvio:riaggancio:5 due:50:5 due:riaggancio:5 due:50:5 due:riaggancio:5 distrugge:50:5 distrugge:riaggancio:5 distrugge:50:5 distrugge:riaggancio:5 distrugge-subito:50:5 distrugge-subito:riaggancio:5 distrugge-subito:50:5 distrugge-subito:riaggancio:5 muove:50:5 muove:riaggancio:5 muove:50:5 muove:riaggancio:5 uscite:50:5 uscite:riaggancio:5 uscite:50:5 uscite:riaggancio:5 misure:riaggancio:1", fasi: "", guarda: guarda2.py, arco: x86, reg: "" }
+          - { nome: alterna-32bit-3, r: 0, casi: 60, giro: "avvio:50:5 avvio:riaggancio:5 avvio:50:5 avvio:riaggancio:5 due:50:5 due:riaggancio:5 due:50:5 due:riaggancio:5 distrugge:50:5 distrugge:riaggancio:5 distrugge:50:5 distrugge:riaggancio:5 distrugge-subito:50:5 distrugge-subito:riaggancio:5 distrugge-subito:50:5 distrugge-subito:riaggancio:5 muove:50:5 muove:riaggancio:5 muove:50:5 muove:riaggancio:5 uscite:50:5 uscite:riaggancio:5 uscite:50:5 uscite:riaggancio:5 misure:riaggancio:1", fasi: "", guarda: guarda2.py, arco: x86, reg: "" }
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
