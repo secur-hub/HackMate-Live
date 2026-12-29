@@ -96,7 +96,9 @@ registri() { # registri NOME: che cosa resta dell'avvio fallito, letto dopo la p
 salvati() { # salvati NOME [senza]: la cartella con la data fatta da macOS nell'avvio stabile, letta dal volume a macOS spento
 	local n=$1 b=/Library/Logs/HackMate/avvii c
 	c=$(am ls $b 2>/dev/null | grep -aoE '[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}' | sort -u | tail -1)
-	se "$n" "macOS ha salvato da solo i registri (${c:-nessuna cartella})" [ -n "$c" ]; [ -n "$c" ] || return 0
+	[ "$c" != "${ULTIMA:-}" ] || c=		# la cartella di un avvio precedente non vale
+	se "$n" "macOS ha salvato da solo i registri (${c:-nessuna cartella nuova})" [ -n "$c" ]; [ -n "$c" ] || return 0
+	ULTIMA=$c
 	mkdir -p "giro/salvati-$n"; for f in kernel-prev.log report.txt boot.log; do am get "$b/$c/$f" --out "giro/salvati-$n/$f" >/dev/null 2>&1; done
 	se "$n" "boot.log salvato" [ -s "giro/salvati-$n/boot.log" ]
 	if [ "$n" = spento ]; then
