@@ -1,0 +1,332 @@
+Titolo:  58-d2d1-shader-condivisi
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Ogni disegnatore di Direct2D creava da capo i suoi sei shader, e ogni dispositivo ne rifaceva anche la traduzione dal testo. Sono sempre gli
+  stessi, ma wined3d e il compilatore OpenGL li rifacevano ogni volta. Ora i disegnatori sullo stesso dispositivo Direct3D usano gli stessi,
+  finché esiste almeno un dispositivo Direct2D che lo usa, e il testo si traduce una volta sola per programma. Il disegno non cambia.
+
+diff --git a/dlls/d2d1/d2d1_private.h b/dlls/d2d1/d2d1_private.h
+index ece47059c0a60a45684df4a904b4c73836b3c7b2..3341fe2f5ce14ee1fde49cc73f3eb365b7c30a7c 100644
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -696,6 +696,7 @@ struct d2d_device
+ 
+     ID3D10Blob *precompiled_shape_vs[D2D_SHAPE_TYPE_COUNT];
+     ID3D10Blob *precompiled_shape_ps;
++    struct d2d_shape_shaders *shape_shaders;
+ 
+     struct d2d_indexed_objects shaders;
+ };
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index 468a379630c26c2186e5f400da2977ab655168db..d5dc166bf6e4318b038f2fec8fc261e928c9f8ad 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -5852,6 +5852,155 @@ shape_info[] =
+      "curve",                       shape_vs_code_curve,          sizeof(shape_vs_code_curve) - 1},
+ };
+ 
++/* The shaders of the shapes are the same for every context, but wined3d and the OpenGL driver compile each shader
++ * object on its own, which is slow. The objects are shared by the contexts of the same Direct3D device, also when they
++ * belong to different Direct2D devices, and are kept as long as one of these Direct2D devices exists. */
++struct d2d_shape_shaders
++{
++    struct list entry;
++    unsigned int refcount;
++    ID3D11Device1 *d3d_device;
++    struct d2d_shape_resources shapes[D2D_SHAPE_TYPE_COUNT];
++    ID3D11PixelShader *ps;
++};
++
++static struct list shape_shaders_list = LIST_INIT(shape_shaders_list);
++static ID3D10Blob *shape_vs_blobs[ARRAY_SIZE(shape_info)], *shape_ps_blob;
++static CRITICAL_SECTION shape_shaders_cs;
++static CRITICAL_SECTION_DEBUG shape_shaders_cs_debug =
++{
++    0, 0, &shape_shaders_cs,
++    {&shape_shaders_cs_debug.ProcessLocksList, &shape_shaders_cs_debug.ProcessLocksList},
++    0, 0, {(DWORD_PTR)(__FILE__ ": shape_shaders_cs")}
++};
++static CRITICAL_SECTION shape_shaders_cs = {&shape_shaders_cs_debug, -1, 0, 0, 0, 0};
++
++static void d2d_shape_shaders_destroy(struct d2d_shape_shaders *shaders)
++{
++    unsigned int i;
++
++    for (i = 0; i < D2D_SHAPE_TYPE_COUNT; ++i)
++    {
++        if (shaders->shapes[i].vs)
++            ID3D11VertexShader_Release(shaders->shapes[i].vs);
++        if (shaders->shapes[i].il)
++            ID3D11InputLayout_Release(shaders->shapes[i].il);
++    }
++    if (shaders->ps)
++        ID3D11PixelShader_Release(shaders->ps);
++    ID3D11Device1_Release(shaders->d3d_device);
++    free(shaders);
++}
++
++static void d2d_shape_shaders_release(struct d2d_shape_shaders *shaders)
++{
++    bool destroy;
++
++    EnterCriticalSection(&shape_shaders_cs);
++    if ((destroy = !--shaders->refcount))
++        list_remove(&shaders->entry);
++    LeaveCriticalSection(&shape_shaders_cs);
++
++    if (destroy)
++        d2d_shape_shaders_destroy(shaders);
++}
++
++static HRESULT d2d_shape_shaders_create(struct d2d_device *device, ID3D11Device1 *d3d_device,
++        struct d2d_shape_shaders **shaders)
++{
++    struct d2d_shape_shaders *object;
++    ID3D10Blob *precompiled;
++    unsigned int i;
++    HRESULT hr;
++
++    if (!(object = calloc(1, sizeof(*object))))
++        return E_OUTOFMEMORY;
++    object->refcount = 1;
++    object->d3d_device = d3d_device;
++    ID3D11Device1_AddRef(object->d3d_device);
++
++    for (i = 0; i < ARRAY_SIZE(shape_info); ++i)
++    {
++        const struct shape_info *si = &shape_info[i];
++
++        assert(device->precompiled_shape_vs[i]);
++        precompiled = device->precompiled_shape_vs[i];
++        if (FAILED(hr = ID3D11Device1_CreateInputLayout(d3d_device, si->il_desc, si->il_element_count,
++                ID3D10Blob_GetBufferPointer(precompiled), ID3D10Blob_GetBufferSize(precompiled),
++                &object->shapes[si->shape_type].il)))
++        {
++            WARN("Failed to create input layout for shape type %#x, hr %#lx.\n", si->shape_type, hr);
++            goto err;
++        }
++
++        if (FAILED(hr = ID3D11Device1_CreateVertexShader(d3d_device,
++                ID3D10Blob_GetBufferPointer(precompiled), ID3D10Blob_GetBufferSize(precompiled),
++                NULL, &object->shapes[si->shape_type].vs)))
++        {
++            WARN("Failed to create vertex shader for shape type %#x, hr %#lx.\n", si->shape_type, hr);
++            goto err;
++        }
++    }
++
++    assert(device->precompiled_shape_ps);
++    precompiled = device->precompiled_shape_ps;
++    if (FAILED(hr = ID3D11Device1_CreatePixelShader(d3d_device,
++            ID3D10Blob_GetBufferPointer(precompiled), ID3D10Blob_GetBufferSize(precompiled), NULL, &object->ps)))
++    {
++        WARN("Failed to create pixel shader, hr %#lx.\n", hr);
++        goto err;
++    }
++
++    *shaders = object;
++    return S_OK;
++
++err:
++    d2d_shape_shaders_destroy(object);
++    return hr;
++}
++
++static HRESULT d2d_device_context_init_shape_shaders(struct d2d_device_context *context)
++{
++    struct d2d_shape_shaders *shaders, *cursor;
++    struct d2d_device *device = context->device;
++    HRESULT hr = S_OK;
++    unsigned int i;
++
++    EnterCriticalSection(&shape_shaders_cs);
++    if (!device->shape_shaders)
++    {
++        LIST_FOR_EACH_ENTRY(cursor, &shape_shaders_list, struct d2d_shape_shaders, entry)
++        {
++            if (cursor->d3d_device == context->d3d_device)
++            {
++                ++cursor->refcount;
++                device->shape_shaders = cursor;
++                break;
++            }
++        }
++    }
++    if (!device->shape_shaders && SUCCEEDED(hr = d2d_shape_shaders_create(device, context->d3d_device, &shaders)))
++    {
++        list_add_head(&shape_shaders_list, &shaders->entry);
++        device->shape_shaders = shaders;
++    }
++    LeaveCriticalSection(&shape_shaders_cs);
++    if (FAILED(hr))
++        return hr;
++
++    shaders = device->shape_shaders;
++    for (i = 0; i < D2D_SHAPE_TYPE_COUNT; ++i)
++    {
++        context->shape_resources[i] = shaders->shapes[i];
++        ID3D11InputLayout_AddRef(context->shape_resources[i].il);
++        ID3D11VertexShader_AddRef(context->shape_resources[i].vs);
++    }
++    context->ps = shaders->ps;
++    ID3D11PixelShader_AddRef(context->ps);
++
++    return S_OK;
++}
++
+ static HRESULT d2d_device_context_init(struct d2d_device_context *render_target,
+         struct d2d_device *device, IUnknown *outer_unknown, const struct d2d_device_context_ops *ops)
+ {
+@@ -5860,7 +6009,6 @@ static HRESULT d2d_device_context_init(struct d2d_device_context *render_target,
+     D3D11_RASTERIZER_DESC rs_desc;
+     D3D11_BUFFER_DESC buffer_desc;
+     struct d2d_factory *factory;
+-    ID3D10Blob *precompiled;
+     unsigned int i;
+     HRESULT hr;
+ 
+@@ -5909,28 +6057,8 @@ static HRESULT d2d_device_context_init(struct d2d_device_context *render_target,
+         goto err;
+     }
+ 
+-    for (i = 0; i < ARRAY_SIZE(shape_info); ++i)
+-    {
+-        const struct shape_info *si = &shape_info[i];
+-
+-        assert(device->precompiled_shape_vs[i]);
+-        precompiled = device->precompiled_shape_vs[i];
+-        if (FAILED(hr = ID3D11Device1_CreateInputLayout(render_target->d3d_device, si->il_desc, si->il_element_count,
+-                ID3D10Blob_GetBufferPointer(precompiled), ID3D10Blob_GetBufferSize(precompiled),
+-                &render_target->shape_resources[si->shape_type].il)))
+-        {
+-            WARN("Failed to create input layout for shape type %#x, hr %#lx.\n", si->shape_type, hr);
+-            goto err;
+-        }
+-
+-        if (FAILED(hr = ID3D11Device1_CreateVertexShader(render_target->d3d_device,
+-                ID3D10Blob_GetBufferPointer(precompiled), ID3D10Blob_GetBufferSize(precompiled),
+-                NULL, &render_target->shape_resources[si->shape_type].vs)))
+-        {
+-            WARN("Failed to create vertex shader for shape type %#x, hr %#lx.\n", si->shape_type, hr);
+-            goto err;
+-        }
+-    }
++    if (FAILED(hr = d2d_device_context_init_shape_shaders(render_target)))
++        goto err;
+ 
+     buffer_desc.ByteWidth = sizeof(struct d2d_vs_cb);
+     buffer_desc.Usage = D3D11_USAGE_DYNAMIC;
+@@ -5945,16 +6073,6 @@ static HRESULT d2d_device_context_init(struct d2d_device_context *render_target,
+         goto err;
+     }
+ 
+-    assert(device->precompiled_shape_ps);
+-    precompiled = device->precompiled_shape_ps;
+-    if (FAILED(hr = ID3D11Device1_CreatePixelShader(render_target->d3d_device,
+-            ID3D10Blob_GetBufferPointer(precompiled), ID3D10Blob_GetBufferSize(precompiled),
+-            NULL, &render_target->ps)))
+-    {
+-        WARN("Failed to create pixel shader, hr %#lx.\n", hr);
+-        goto err;
+-    }
+-
+     buffer_desc.ByteWidth = sizeof(struct d2d_ps_cb);
+     buffer_desc.Usage = D3D11_USAGE_DYNAMIC;
+     buffer_desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+@@ -6193,6 +6311,8 @@ static ULONG WINAPI d2d_device_Release(ID2D1Device6 *iface)
+ 
+     if (!refcount)
+     {
++        if (device->shape_shaders)
++            d2d_shape_shaders_release(device->shape_shaders);
+         IDXGIDevice_Release(device->dxgi_device);
+         ID2D1Factory1_Release(device->factory);
+         d2d_device_indexed_objects_clear(&device->shaders);
+@@ -6425,40 +6545,67 @@ struct d2d_device *unsafe_impl_from_ID2D1Device(ID2D1Device1 *iface)
+     return CONTAINING_RECORD(iface, struct d2d_device, ID2D1Device6_iface);
+ }
+ 
+-HRESULT d2d_device_init(struct d2d_device *device, ID2D1Factory1 *factory, IDXGIDevice *dxgi_device,
+-    bool allow_get_dxgi_device)
++/* The byte code doesn't depend on the device. It's compiled once and never freed. */
++static HRESULT d2d_compile_shape_shaders(void)
+ {
+-    HRESULT hr;
+     ID3D10Blob *compiled;
+-
+-    device->ID2D1Device6_iface.lpVtbl = &d2d_device_vtbl;
+-    device->refcount = 1;
+-    device->factory = factory;
+-    ID2D1Factory1_AddRef(device->factory);
+-    device->dxgi_device = dxgi_device;
+-    IDXGIDevice_AddRef(device->dxgi_device);
+-    device->allow_get_dxgi_device = allow_get_dxgi_device;
++    HRESULT hr;
+ 
+     for (unsigned int i = 0; i < ARRAY_SIZE(shape_info); ++i)
+     {
+         const struct shape_info *si = &shape_info[i];
+ 
++        if (shape_vs_blobs[i])
++            continue;
+         if (FAILED(hr = D3DCompile(si->vs_code, si->vs_code_size, si->name, NULL, NULL,
+                 "main", "vs_4_0", 0, 0, &compiled, NULL)))
+         {
+             WARN("Failed to compile shader for shape type %#x, hr %#lx.\n", si->shape_type, hr);
+             return hr;
+         }
+-        device->precompiled_shape_vs[i] = compiled;
++        shape_vs_blobs[i] = compiled;
+     }
+ 
+-    if (FAILED(hr = D3DCompile(shape_ps_code, sizeof(shape_ps_code) - 1, "ps", NULL, NULL,
+-            "main", "ps_4_0", 0, 0, &compiled, NULL)))
++    if (!shape_ps_blob)
+     {
+-        WARN("Failed to compile the pixel shader, hr %#lx.\n", hr);
++        if (FAILED(hr = D3DCompile(shape_ps_code, sizeof(shape_ps_code) - 1, "ps", NULL, NULL,
++                "main", "ps_4_0", 0, 0, &compiled, NULL)))
++        {
++            WARN("Failed to compile the pixel shader, hr %#lx.\n", hr);
++            return hr;
++        }
++        shape_ps_blob = compiled;
++    }
++
++    return S_OK;
++}
++
++HRESULT d2d_device_init(struct d2d_device *device, ID2D1Factory1 *factory, IDXGIDevice *dxgi_device,
++    bool allow_get_dxgi_device)
++{
++    HRESULT hr;
++
++    device->ID2D1Device6_iface.lpVtbl = &d2d_device_vtbl;
++    device->refcount = 1;
++    device->factory = factory;
++    ID2D1Factory1_AddRef(device->factory);
++    device->dxgi_device = dxgi_device;
++    IDXGIDevice_AddRef(device->dxgi_device);
++    device->allow_get_dxgi_device = allow_get_dxgi_device;
++
++    EnterCriticalSection(&shape_shaders_cs);
++    hr = d2d_compile_shape_shaders();
++    LeaveCriticalSection(&shape_shaders_cs);
++    if (FAILED(hr))
+         return hr;
++
++    for (unsigned int i = 0; i < ARRAY_SIZE(shape_info); ++i)
++    {
++        device->precompiled_shape_vs[i] = shape_vs_blobs[i];
++        ID3D10Blob_AddRef(device->precompiled_shape_vs[i]);
+     }
+-    device->precompiled_shape_ps = compiled;
++    device->precompiled_shape_ps = shape_ps_blob;
++    ID3D10Blob_AddRef(device->precompiled_shape_ps);
+ 
+     return S_OK;
+ }

@@ -20,7 +20,7 @@ env:
 
 jobs:
   compila:
-    if: "!contains(github.event.head_commit.message, '[diagnosi]') && !contains(github.event.head_commit.message, '[m27]') && !contains(github.event.head_commit.message, '[linux]') && !contains(github.event.head_commit.message, '[m15]') && !contains(github.event.head_commit.message, '[sonda]') && !contains(github.event.head_commit.message, '[ss32]')"
+    if: "!contains(github.event.head_commit.message, '[diagnosi]') && !contains(github.event.head_commit.message, '[m27]') && !contains(github.event.head_commit.message, '[linux]') && !contains(github.event.head_commit.message, '[m15]') && !contains(github.event.head_commit.message, '[sonda]') && !contains(github.event.head_commit.message, '[ss32]') && !contains(github.event.head_commit.message, '[ricompila]')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -290,6 +290,79 @@ jobs:
           clang -arch x86_64 -O1 -Wall -framework OpenGL -framework CoreGraphics -o p/sonda-gl tools/office-patch/m27/sonda-gl.c
           bash tools/office-patch/m27/sonda-gl.sh p 2>&1 | tee sonda.txt
           { echo '```'; cat sonda.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; grep -q 'SONDA FINITA' sonda.txt
+
+  pacco-ricompila:     # solo con [ricompila]: d2d1 senza le patch 51-54, con, e con gli shader condivisi. Non serve un Mac
+    if: contains(github.event.head_commit.message, '[ricompila]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Attrezzi e sorgente
+        run: |
+          sudo apt-get update -q; sudo apt-get install -qy flex bison > apt.log 2>&1 || { tail -20 apt.log; exit 1; }
+          m=llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz; w=wine-11.23.tar.xz
+          curl -fsSLO --retry 3 https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$m; curl -fsSLO --retry 3 https://dl.winehq.org/wine/source/11.x/$w
+          printf '%s  %s\n' 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be $m b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f $w | sha256sum -c -
+          mkdir mingw p; tar xf $m -C mingw --strip-components=1; tar xf $w
+          for i in 1 2 3 4; do git clone -q https://github.com/idiazraz/arrack arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
+      - name: Programma di prova
+        run: mingw/bin/x86_64-w64-mingw32-clang++ -std=c++17 -O1 -static -o p/ridisegna.exe tools/office-patch/ricompila/ridisegna.cpp -ld3d11 -ldxgi -ld2d1 -ldwrite -ldxguid -luuid -lole32 -luser32
+      - name: Le d2d1
+        run: |
+          for q in arrack/patches/wine-11.23-{darwin-msync,display-lock}.patch; do patch -s -d wine-11.23 -p1 --forward < "$q"; done
+          PATH="$PWD/mingw/bin:$PATH"; mkdir build; fatte=0
+          nomi() { llvm-readobj --coff-exports "$1" | awk '/^ *Name:/{print $2}' | sort -u; }
+          for v in 50 54 58; do
+            for q in tools/office-patch/patches/*.patch; do n=$(basename "$q" | cut -c1-2); [ "$n" -gt $fatte ] && [ "$n" -le $v ] || continue; patch -s -d wine-11.23 -p1 --forward < "$q"; done; fatte=$v
+            [ -f build/Makefile ] || (cd build && CROSSCFLAGS=-O2 ../wine-11.23/configure --enable-archs=i386,x86_64 --disable-tests --without-x --without-gstreamer --without-gnutls --without-sdl --without-freetype \
+              --without-krb5 --without-gssapi > configure.log 2>&1) || { tail -30 build/configure.log; exit 1; }
+            (cd build && make -k -j"$(nproc)" dlls/d2d1/{x86_64,i386}-windows/d2d1.dll > make.log 2>&1) || { grep -E 'error|Error [0-9]' build/make.log | grep -v -- ' -c -o ' | head -40; exit 1; }
+            grep 'd2d1.*warning:' build/make.log | sort -u | head -10 || true
+            cp build/dlls/d2d1/x86_64-windows/d2d1.dll p/d2d1-$v.dll; cp build/dlls/d2d1/i386-windows/d2d1.dll p/d2d1-$v-32.dll; m=$(comm -3 <(nomi p/d2d1-50.dll) <(nomi p/d2d1-$v.dll)); [ -z "$m" ] || { echo "funzioni diverse: $m"; exit 1; }
+          done; ls -l p
+      - uses: actions/upload-artifact@v4
+        with: { name: ricompila-d2d1, path: p, retention-days: 14 }
+
+  ricompila:     # quanto lavora il compilatore OpenGL di Apple a ogni cambio di misura, e per colpa di chi; con «disegno» le prove di disegno di sempre
+    needs: pacco-ricompila
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nome: contesti, modi: "fermo tiene contesto effetti", varianti: "50 54 58" }
+          - { nome: finestre, modi: "compatibile dxgi hwnd hwnd-nuovo finestra dispositivo", varianti: "58 54" }
+          - { nome: disegno }
+    name: ricompila (${{ matrix.nome }})
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    env: { GH_TOKEN: "${{ github.token }}", PACCHETTO: "52394976758", UNITO: "52528201098" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: ricompila-d2d1, path: d2d1 }
+      - name: Motore unito
+        run: |
+          gh run download "$PACCHETTO" -R "$GITHUB_REPOSITORY" -n patch-m27 -D scaricato; mkdir p; tar xzf scaricato/patch-m27.tar.gz -C p; rm -r scaricato; cp d2d1/* p/
+          gh run download "$UNITO" -R "$GITHUB_REPOSITORY" -n wine-unito -D unito; bash unito/monta.sh p/motore
+          export WINEPREFIX="$PWD/p/motore/template" WINEDEBUG=-all; p/motore/bin/wine regedit /S unito/office.reg; p/motore/bin/wineserver -w
+          clang -arch x86_64 -mmacosx-version-min=15.0 -O1 -Wall -dynamiclib -framework OpenGL -o p/conta-gl.dylib tools/office-patch/ricompila/conta-gl.c
+      - name: Giri di finestra
+        if: matrix.nome != 'disegno'
+        run: |
+          bash tools/office-patch/ricompila/prova.sh p registri "${{ matrix.varianti }}" "${{ matrix.modi }}" 10 2>&1 | tee giri.txt
+          { echo '```'; cat giri.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; grep -q 'PROVE FINITE' giri.txt
+      - name: Prove di disegno, prima e dopo gli shader condivisi
+        if: matrix.nome == 'disegno'
+        run: |
+          gh run download "$PACCHETTO" -R "$GITHUB_REPOSITORY" -n programmi-prove-office -D uscita-prove; export GRAFICA="$PWD/p/opengl-processore.dylib" WINEDLLPATH_FIRST="$PWD/p/motore/lib/wine-wined3d"; M=p/motore
+          for v in 54 58; do
+            for c in x86_64:system32: i386:syswow64:-32; do IFS=: read -r a s x <<< "$c"; for d in "$M/lib/wine/$a-windows" "$M/template/drive_c/windows/$s"; do cp "p/d2d1-$v$x.dll" "$d/d2d1.nuovo"; mv -f "$d/d2d1.nuovo" "$d/d2d1.dll"; done; done
+            bash tools/office-patch/prova.sh $M d$v registri
+          done
+          bash tools/office-patch/confronta.sh registri "d54 d58" d58 > confronto.txt && e=0 || e=1; cat confronto.txt; { echo '```'; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "registri-ricompila-${{ matrix.nome }}", path: "registri/*.txt\nregistri/*.log", retention-days: 14, if-no-files-found: ignore }
 
   pacco-ss32:     # solo con [ss32]: motore già pronto, Wine di Gcenx com'è e wow64cpu.dll con e senza la patch 57. Non serve un Mac
     if: contains(github.event.head_commit.message, '[ss32]')
