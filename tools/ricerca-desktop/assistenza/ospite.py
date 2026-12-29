@@ -193,6 +193,9 @@ def pulsante(che: str, p) -> tuple:
     una volta è stato letto «Lit them in» (run 52535739743). Se il clic ha preso lo dice la console, non la parola letta."""
     buone = sorted((y, x, t) for t, _r, x, y in p if re.fullmatch(che, t))
     no = sorted((y, x) for t, _r, x, y in p if re.fullmatch("Refuse|Rifiuta", t))
+    if "Let" in che:                                        # in italiano «entrare» è anche nel titolo, «Qualcuno chiede di entrare» (52566877379)
+        titolo = {r for t, r, _x, _y in p if re.fullmatch("(?i)chiede|asks", t)}
+        buone = sorted((y, x, t) for t, r, x, y in p if re.fullmatch(che, t) and r not in titolo)
     if "Let" in che and not buone and no:
         buone = sorted((y, x, t) for t, _r, x, y in p if abs(y - no[-1][0]) < 12 and no[-1][1] - 180 < x < no[-1][1] - 40)
     if "Accept" in che:
