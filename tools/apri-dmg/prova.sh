@@ -23,7 +23,8 @@ prova rotto.dmg; esito "file rotto rifiutato" "$(grep -c montato o.txt)" 0
 echo "== app: due insieme, poi doppio clic"; lim 30 open -a "$A" apfs.dmg bz.dmg; aspetta 40 '[ -d /Volumes/ProvaAPFS ] && [ -d /Volumes/ProvaBZ ]'; esito "due insieme" "$(ls /Volumes | grep -cE 'ProvaAPFS|ProvaBZ')" 2
 curl -s -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:$(lsof -nP -iTCP -sTCP:LISTEN -a -c apri-dmg | grep -oE '127.0.0.1:[0-9]+' | cut -d: -f2)/altro.dmg" > h.txt; esito "senza il nome a caso: 404" "$(cat h.txt)" 404
 esito "ascolta solo su 127.0.0.1" "$(lsof -nP -iTCP -sTCP:LISTEN -a -c apri-dmg | tail -n +2 | grep -vc 127.0.0.1)" 0
-esito "un programma copiato dal disco parte" "$(cp -R /Volumes/ProvaAPFS/Piccola.app copiata.app; xattr -dr com.apple.quarantine copiata.app 2>/dev/null; lim 20 copiata.app/Contents/MacOS/applet >/dev/null 2>&1; [ -e /tmp/piccola-partita ] && echo si)" si; sleep 2
+T=$(date +%s); lim 60 n/Piccola.app/Contents/MacOS/applet >/dev/null 2>&1; echo "== controprova, mai passato dal disco: esce $?, partito $([ -e /tmp/piccola-partita ] && echo si || echo no), $(( $(date +%s) - T )) s"; rm -f /tmp/piccola-partita
+esito "un programma copiato dal disco parte" "$(cp -R /Volumes/ProvaAPFS/Piccola.app copiata.app; xattr -dr com.apple.quarantine copiata.app 2>/dev/null; lim 60 copiata.app/Contents/MacOS/applet >/dev/null 2>&1; [ -e /tmp/piccola-partita ] && echo si)" si; sleep 2
 lim 30 diskutil eject /Volumes/ProvaAPFS >/dev/null; sleep 9; esito "resta accesa per l'altro" "$(pgrep -x apri-dmg >/dev/null && cat /Volumes/ProvaBZ/ciao.txt)" ciao
 lim 30 diskutil eject /Volumes/ProvaBZ >/dev/null; aspetta 15 '! pgrep -xq apri-dmg'; esito "si chiude da sola" "$(pgrep -x apri-dmg)" ""
 "$X" --chi; lim 40 "$X" --predefinita; "$X" --chi; echo "== (il cambio chiede conferma a chi è davanti allo schermo)"
