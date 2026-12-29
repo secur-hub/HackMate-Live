@@ -67,8 +67,10 @@ sub leggi_byte {    # la fine di un file normale, al massimo $massimo byte (0: t
     return $dati // '';
 }
 
+my $USCITA = -1;    # come è finito l'ultimo prog(), come $?; -1 se non è partito o ci ha messo troppo
 sub prog {    # prog(SECONDI, PROGRAMMA, ARGOMENTI...): quello che scrive, al massimo 2 MB. Mai attraverso una shell.
     my ($secondi, @comando) = @_;
+    $USCITA = -1;
     return '' unless -x $comando[0];
     pipe my $leggo, my $scrivo or return '';
     my $pid = fork;
@@ -94,7 +96,7 @@ sub prog {    # prog(SECONDI, PROGRAMMA, ARGOMENTI...): quello che scrive, al ma
         last if !$n || length $dati > 2_000_000;
     }
     kill 'KILL', $pid if $scaduto || length $dati > 2_000_000;
-    waitpid $pid, 0;
+    $USCITA = $? if waitpid($pid, 0) == $pid && !$scaduto;
     $dati = caratteri($dati);
     $dati .= "\n" . L("[fermato dopo $secondi secondi]", "[stopped after $secondi seconds]") . "\n" if $scaduto;
     return $dati;
@@ -213,6 +215,7 @@ sub apri {    # (numero, oggetto), o niente se il messaggio non è nostro, è st
 
 my $ANSI = qr/\x1b(?:\[[0-?]*[ -\/]*[\@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[PX^_][^\x1b]*\x1b\\|[ -\/]*[0-~])/;
 my $IPV4 = qr/(?<![\w.-])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w-]|\.\d)/;
+my $PUBBLICA = 'Hackmate2026!';    # la password proposta dalla guida: come LOGIN_BASE in hmlanathema.py
 my @PRIVATI;    # numeri di serie, nome di chi usa il Mac, nome del computer, reti Wi-Fi...
 
 sub senza_controlli {
@@ -286,7 +289,7 @@ my %COMUNI = map { $_ => 1 } qw(anathema hackmate admin administrator user utent
 
 sub valori_privati {
     my @utente = getpwuid $<;
-    my @v = ($utente[0], (split /,/, caratteri($utente[6]))[0]);
+    my @v = ($PUBBLICA, $utente[0], (split /,/, caratteri($utente[6]))[0]);
     if ($MAC) {
         push @v, prog(8, '/usr/sbin/ioreg', '-rd1', '-c', 'IOPlatformExpertDevice') =~ /"IOPlatform(?:SerialNumber|UUID)" = "([^"]+)"/g;
         for my $n ('ComputerName', 'LocalHostName', 'HostName') {
@@ -768,7 +771,7 @@ my $PERICOLO = qr{(?<![\w.-])(?:rm|rmdir|unlink|srm|dd|diskutil|gpt|fdisk|pdisk|
 # Un aiuto contro gli sbagli, non una barriera. sudo solo come prima parola: lì la password la chiede macOS.
 my $COMANDO = qr{(?:\A|[;&|(\n`\{!]|(?<![\w./-])(?:sudo|exec|command|env|nohup|time|xargs|then|do|else)\s)\s*(?:\w+=\S*\s+)*(?:/[\w/.]*/)?};
 my $VIETATO = qr{hidden\s+answer|administrator\s*privileges|osascript\b.*password|SUDO_ASKPASS|kcpassword|shadowhash
-    |(?<!\A)(?<![\w.-])sudo(?![\w.-])|\Asudo\s+(?!-v\s*\z)["']*[-\$`]
+    |(?<!\A)(?<![\w.-])sudo(?![\w.-])|\Asudo\s+(?!-v\s*\z|-u\s+\w[\w.]*\s+[\w/.])["']*[-\$`]
     |\bdscl\b.*(?:passwd|authonly|\s-[pu]\b)|\bdseditgroup\b.*\s-[pu]\b|\bsysadminctl\b.*password
     |\bsecurity\b.*(?:password|keychain|authoriz|execute-with-privileges|\s-[pw]\b)
     |$COMANDO(?:su|passwd|expect|kinit|dsenableroot|fdesetup|login)(?![\w./=-])}xis;
@@ -1083,35 +1086,36 @@ sub ricevi {
     }
 }
 
-# La password di accesso è ancora quella proposta dalla guida, che è pubblica? Allora chi assiste la conosce, e il controllo completo
-# non si accende. Si sa da due cose che cambia solo root: il file che la guida lascia sul disco (quale delle due, mai la password) e
-# la data dell'ultimo cambio tenuta da macOS. Nel dubbio vale come pubblica. Niente variabili d'ambiente qui; la password non si prova.
-my $ACCESSO = '/usr/local/hackmate/accesso.conf';
-sub di_root {    # di root, e scrivibili solo da lui
-    for (@_) { my @s = lstat; return 0 if !@s || -l _ || $s[4] != 0 || $s[2] & 022 }
-    return 1;
+# La password proposta dalla guida è pubblica: se apre ancora questo Mac chi assiste la conosce, e il controllo completo non si accende.
+# Si prova quella e nessun'altra, solo quando serve saperlo, per chi usa il Mac e per ogni amministratore. Le date di macOS non
+# bastano: possono essere scritte senza un cambio. Conta come cambiata solo se macOS dice proprio «password sbagliata».
+my $ACCESSO = '/usr/local/hackmate/accesso.conf';         # che cosa ha messo la guida (base, scelta o copia), mai la password
+sub si_apre {    # dall'uscita e dalle parole di dscl -authonly: 0 solo se la password è sbagliata, nel dubbio 1
+    my ($uscita, $testo) = @_;
+    my %codici = map { $_ => 1 } $testo =~ /(-14\d{3}|eDS\w+)/g;
+    return $uscita > 0 && $codici{-14090} && $codici{eDSAuthFailed} && keys %codici == 2 ? 0 : 1;
 }
-sub ancora_di_base {
-    my ($accesso, $regole) = @_;
-    my ($quale) = $accesso =~ /\AHML_ACCESSO='(base|scelta)'\n/;
-    return 0 if ($quale // '') eq 'scelta';
-    my ($xml) = $regole =~ /(<plist.*<\/plist>)/s;
-    my $d = $xml ? plist($xml) : {};
-    my ($nata, $cambiata) = map { ($d->{$_} // '') =~ /^(\d+)/ ? $1 : 0 } qw(creationTime passwordLastSetTime);
-    $nata ||= $quale && $accesso =~ /^HML_ACCESSO_ORA=(\d+)$/m ? $1 : 0;    # un utente messo sul disco dalla guida può non avere la data di nascita
-    return $nata && $cambiata > $nata + 60 ? 0 : 1;
-}
-sub password_pubblica {
-    return ancora_di_base(di_root('/usr/local', dirname($ACCESSO), $ACCESSO) ? leggi_byte($ACCESSO, 200) : '',
-        prog(8, '/usr/bin/dscl', '.', '-read', '/Users/' . (getpwuid $<)[0], 'accountPolicyData'));
+sub password_pubblica {    # 0 no; 1 sì, o non si sa; 2 è rimasta quella della copia, che qui non si può provare
+    return 2 if leggi_byte($ACCESSO, 200) =~ /^HML_ACCESSO='copia'$/m;
+    my ($gruppo) = prog(8, '/usr/bin/dscl', '.', '-read', '/Groups/admin', 'GroupMembership') =~ /^GroupMembership:\s*(.*\S)/ms;
+    return 1 if $USCITA != 0 || !defined $gruppo;
+    my %conti = map { $_ => 1 } grep { $_ ne 'root' && defined getpwnam $_ } split(' ', $gruppo), (getpwuid $<)[0] // return 1;
+    return 1 if !%conti || keys %conti > 12;
+    for my $conto (sort keys %conti) {
+        my $testo = prog(8, '/usr/bin/dscl', '.', '-authonly', $conto, $PUBBLICA);
+        return 1 if si_apre($USCITA, $testo);
+    }
+    return 0;
 }
 sub controllo_negato {    # l'esito per chi assiste, se il controllo completo non si può accendere; alla finestra la spiegazione
     my $r = shift;
     $blocco = password_pubblica();
     return 0 unless $blocco;
-    riga(L('Controllo completo rifiutato: prima va cambiata la password del Mac', 'Full control refused: the Mac password must be changed first'), 'male');
-    esito($r, 'errore', L('Non si accende: la password del Mac risulta ancora quella pubblica proposta dalla guida, o non si riesce a sapere se è stata cambiata. La cambia chi è davanti, in Impostazioni di Sistema, Utenti e gruppi. Controlli e rapporto funzionano',
-        'It cannot be turned on: the Mac password still appears to be the public one suggested by the guide, or it is not possible to tell if it was changed. Who is at the Mac changes it in System Settings, Users & Groups. Checks and report work'));
+    riga(L('Controllo completo rifiutato: la password del Mac non è sicura', 'Full control refused: the Mac password is not safe'), 'male');
+    esito($r, 'errore', $blocco == 2 ? L('Non si accende: su questo Mac è rimasta la password della copia, perché quella della guida non è stata scritta. Va installato di nuovo. Controlli e rapporto funzionano',
+            'It cannot be turned on: this Mac still has the password of the copy, because the one from the guide was not written. It must be installed again. Checks and report work')
+        : L('Non si accende: la password pubblica proposta dalla guida apre ancora questo Mac, o non si riesce a escluderlo. La cambia chi è davanti, in Impostazioni di Sistema, Utenti e gruppi. Controlli e rapporto funzionano',
+            'It cannot be turned on: the public password suggested by the guide still opens this Mac, or this cannot be ruled out. Who is at the Mac changes it in System Settings, Users & Groups. Checks and report work'));
     return 1;
 }
 
@@ -1216,7 +1220,7 @@ sub comando_amministratore {    # gli argomenti per osascript: la finestra della
 sub avvia_comando {
     my ($r, $t, $mostra) = @_;
     my $file = "$dir_stato/acceso-" . unpack 'H*', casuali(6);
-    my $capo = $t =~ s/\A\s*sudo\s+(?!-)//;
+    my $capo = $t =~ s/\A\s*sudo\s+(?!-)// || $t =~ /\A\s*sudo\s+-u\s/;    # «sudo -u utente ...» parte intero: da root non chiede altro
     if ($capo && open my $fh, '>', $file) { close $fh }
     riga(($capo ? '# ' : '$ ') . $t, 'comando');
     riga(L('macOS chiede la password di amministratore: scrivila solo se sei d\'accordo.', 'macOS asks for the administrator password: type it only if you agree.')) if $capo;

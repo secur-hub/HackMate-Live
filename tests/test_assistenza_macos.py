@@ -31,7 +31,13 @@ import portalino_finto  # noqa: E402
 from console_finta import Console  # noqa: E402
 
 CODICE = "ABCD-EFGH-JKMN-2345"
-ACCESSO, SCRIVE_ROOT = Path("/usr/local/hackmate/accesso.conf"), os.environ.get("HML_PROVA_ROOT") == "1"      # solo sulle macchine di GitHub
+SCRIVE_ROOT = os.environ.get("HML_PROVA_ROOT") == "1"       # solo sulle macchine di GitHub
+SBAGLIATA = "1\n<dscl_cmd> DS Error: -14090 (eDSAuthFailed)\nAuthentication for node /Local/Default failed. (-14090, eDSAuthFailed)\n"
+DSCL = """#!/bin/sh
+# finto, solo per la prova su Linux: /tmp/hml-dscl ha l'uscita nella prima riga e il testo nelle altre
+[ "$2" = -read ] && { echo "GroupMembership: root $(id -un)"; exit; }
+echo "$3" >> /tmp/hml-dscl-visti; sed 1d /tmp/hml-dscl; exit "$(head -1 /tmp/hml-dscl)"
+"""
 PERL = "/usr/bin/perl" if sys.platform == "darwin" else shutil.which("perl")
 
 # Righe nella forma vista sul NUC (28/12) e nelle uscite normali di launchd
@@ -191,33 +197,29 @@ class Registri(Base):
                   "dscl . -passwd /Users/a x y", "dscl . passwd /Users/a", "dscl . -authonly a x", "dscl -u a -P x . -read /Users/a", "dscl . -read /Users/a ShadowHashData",
                   "security unlock-keychain -p x", "security find-generic-password -w", "security dump-keychain", "security authorize -u a", "security import a.p12 -P x",
                   "sysadminctl -adminUser a -adminPassword x -addUser b", "passwd", "expect -c 'spawn sudo id'", "login a", "ls; sudo id", "sudo id; sudo ls", "echo x | /usr/bin/sudo id",
-                  "/usr/bin/sudo id", "(sudo id)", "sudo sh -c 'sudo -S id'", "env sudo id", "sudo su -", "echo x | env A=1 su root", "nohup /usr/bin/login a", "dseditgroup -o edit -u a -P x -a b admin",
+                  "/usr/bin/sudo id", "(sudo id)", "sudo -u tizio -S id", "sudo -u tizio '-S' id", "sudo -u -S id", "sudo -u tizio sudo id", "sudo -S -u tizio id", "sudo sh -c 'sudo -S id'", "env sudo id", "sudo su -", "echo x | env A=1 su root", "nohup /usr/bin/login a", "dseditgroup -o edit -u a -P x -a b admin",
                   "dseditgroup -p -o edit -a b admin", "security execute-with-privileges /usr/bin/id"):
             self.assertEqual(self.giudizi([t])[0][2], 1, t)
-        for t in ("sudo id", "sudo dmesg", "log show --last 5m", "ls /Users/Shared", "security list-smartcards", "dscl . -list /Groups", "echo resumed suspended", "cat /var/log/su.log", "pgrep loginwindow", "ps aux | grep login", "man su", "sudo -v", " sudo id", "which su", "dseditgroup -o read admin", "cat /etc/sudoers"):
+        for t in ("sudo id", "sudo dmesg", "log show --last 5m", "ls /Users/Shared", "security list-smartcards", "dscl . -list /Groups", "echo resumed suspended", "cat /var/log/su.log", "pgrep loginwindow", "ps aux | grep login", "man su", "sudo -v", " sudo id", "sudo -u tizio id", "sudo -u tizio /usr/bin/id -u", "which su", "dseditgroup -o read admin", "cat /etc/sudoers"):
             self.assertEqual(self.giudizi([t])[0][2], 0, t)
 
     def test_is_it_still_the_public_password(self):
-        """Nel dubbio sì. La sceglie la guida (file di root) e il cambio lo data macOS."""
-        def regole(nata="", cambiata=""):
-            return ("accountPolicyData:\n <?xml version=\"1.0\"?><plist version=\"1.0\"><dict>" + (f"<key>creationTime</key><real>{nata}</real>" if nata else "")
-                    + (f"<key>passwordLastSetTime</key><real>{cambiata}</real>" if cambiata else "") + "</dict></plist>")
-        base, scelta = "HML_ACCESSO='base'\nHML_ACCESSO_ORA=1000000000\n", "HML_ACCESSO='scelta'\nHML_ACCESSO_ORA=1000000000\n"
-        casi = [(base, "", 1), (base, "No such key: accountPolicyData", 1), (base, regole("1000000000.5"), 1), (base, regole("1000000000.5", "1000000003.2"), 1), (base, regole("1000000000.5", "1700000000.1"), 0),
-                (base, regole("", "1700000000.1"), 0), (base, regole("", "1000000003.2"), 1),
-                (scelta, "", 0), (scelta, regole("1000000000.5"), 0),
-                ("", "", 1), ("", regole("", "1700000000.1"), 1), ("", regole("1000000000.5", "1700000000.1"), 0), ("HML_ACCESSO='altro'\n", "", 1), ("x\n" + scelta, "", 1)]
-        out = perl("local $/; print map { ancora_di_base(@$_) } @{ JSON::PP->new->utf8->decode(<STDIN>) };", dati=json.dumps([c[:2] for c in casi]))
+        """Cambiata solo con l'errore preciso della password sbagliata: tutto il resto vale come ancora pubblica."""
+        no = "Authentication for node /Local/Default failed. (-14090, eDSAuthFailed)\n"
+        ds = "<dscl_cmd> DS Error: %s\n"
+        casi = [(23040, no + ds % "-14090 (eDSAuthFailed)", 0), (256, no, 0),
+                (0, "", 1), (0, no, 1), (-1, no, 1), (9, "", 1), (-1, "", 1), (256, "", 1), (256, "Authentication failed", 1), (256, "eDSAuthFailed", 1), (256, "(-14090)", 1),
+                (256, ds % "-14090 (eDSAuthFailed)" + ds % "-14009 (eDSUnknownNodeName)", 1), (256, ds % "-14136 (eDSRecordNotFound)", 1), (256, ds % "-14161 (eDSAuthNewPasswordRequired)", 1),
+                (256, ds % "-14162 (eDSAuthPasswordExpired)", 1), (256, ds % "-14167 (eDSAuthAccountDisabled)", 1), (256, ds % "-14100 (eDSAuthMethodNotSupported)", 1),
+                (256, "Operation failed with error: eServerNotRunning", 1), (32512, "", 1)]
+        out = perl("local $/; print map { si_apre(@$_) } @{ JSON::PP->new->utf8->decode(<STDIN>) };", dati=json.dumps([c[:2] for c in casi]))
         self.assertEqual([int(v) for v in out], [v for *_, v in casi])
 
-    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid(), "serve un utente normale")
-    def test_only_root_can_say_it_was_chosen(self):
-        mio = self.dir / "accesso.conf"
-        mio.write_text("HML_ACCESSO='scelta'\n")
-        dopo = self.dir / "collegamento"
-        dopo.symlink_to("/etc/hosts")
-        out = perl("print map { di_root($_) } @ARGV", str(mio), str(dopo), str(self.dir / "manca"), "/tmp", "/etc")
-        self.assertEqual(out, "00001" if not Path("/etc").is_symlink() else "00000")
+    def test_it_is_the_password_the_guide_suggests(self):
+        import hmlanathema
+        qui = re.search(r"^my \$PUBBLICA = '([^'\n]+)';", MOTORE.read_text(encoding="utf-8"), re.M).group(1)
+        self.assertEqual(getattr(hmlanathema, "LOGIN_BASE", qui), qui)          # LOGIN_BASE arriva con un altro ramo
+        self.assertEqual(perl("print scalar grep { $_ eq $ARGV[0] } valori_privati()", qui), "1")        # mai nel registro né nel rapporto
 
     def test_nothing_can_hide(self):
         for t in ("", "ls" + "\n" * 200 + "rm x", "ls\n\n\nrm x", "ls\n \n\t\nrm x", "ls" + " " * 40 + "; rm x", "ls\t\t\t\t; rm x", "ls \nrm x", "ls\n" * 41 + "ls", "a" * 4001,
@@ -367,8 +369,8 @@ class Indirizzo(Base):
             self.assertFalse(self.scrive(url), url)
             self.assertFalse(self.file.exists(), "quello di prima non resta")
 
-    def test_from_the_guide_to_the_window(self):
-        """La scelta della guida, il file che finisce sul disco, e che cosa ne dice il programma."""
+    def test_from_the_guide_to_the_disk(self):
+        """Quale password ha messo la guida, nel file che finisce sul disco."""
         self.ha.indirizzo = lambda: ""
         sys.modules["hmlassist"] = self.ha
         hana, avviati = self.hana, []
@@ -385,7 +387,7 @@ class Indirizzo(Base):
         self.addCleanup(setattr, subprocess, "Popen", vero)
         file = self.dir / "alpine/hml/nel-disco/accesso/radice/usr/local/hackmate/accesso.conf"
         con_password = "password" in inspect.signature(hana.start).parameters   # la domanda sulla password arriva con un altro ramo
-        for quale, pubblica in (("base", 1), ("scelta", 0), ("", None)):
+        for quale in ("base", "scelta", ""):
             for extra in ({"HML_NEL_DISCO": "assistenza"}, {}):
                 if con_password:
                     password = {"base": getattr(hana, "LOGIN_BASE", ""), "scelta": "Un'altra-9"}.get(quale, "")
@@ -396,11 +398,7 @@ class Indirizzo(Base):
                 self.assertEqual(avviati[-1].get("HML_NEL_DISCO", "").split(), [*extra.get("HML_NEL_DISCO", "").split(), *(["accesso"] if quale else [])])
                 self.assertEqual(file.exists(), bool(quale), "quello di prima non resta")
                 if quale:
-                    self.assertRegex(file.read_bytes(), rb"\AHML_ACCESSO='%s'\nHML_ACCESSO_ORA=\d+\n\Z" % quale.encode())
-                    subprocess.Popen = vero
-                    if PERL:
-                        self.assertEqual(perl("print ancora_di_base(leggi_byte(shift, 200), '')", file.as_posix()), str(pubblica))
-                    subprocess.Popen = Finto
+                    self.assertEqual(file.read_bytes(), b"HML_ACCESSO='%s'\n" % quale.encode())
 
     @unittest.skipUnless(PERL, "perl non installato")
     def test_the_program_reads_it(self):
@@ -524,20 +522,30 @@ class Dialogo(Base):
         self.assertIn("comandi", [p[0] for p in m["passi"]])
         return codice
 
+    def dscl(self, risposta):
+        Path("/tmp/hml-dscl").write_text(risposta)
+        if not os.path.exists("/usr/bin/dscl"):
+            (self.dir / "dscl").write_text(DSCL)
+            subprocess.run(["sudo", "install", "-m", "755", str(self.dir / "dscl"), "/usr/bin/dscl"], check=True)
+            self.addCleanup(subprocess.run, ["sudo", "rm", "-f", "/usr/bin/dscl"])
+
+    def rifiutato(self, id_):
+        self.manda(t="esegui", id=id_, passo="comandi")
+        m = self.esito(id_)
+        self.assertEqual((m["livello"], "pubblica" in m["testo"]), ("errore", True))
+        d = self.finche(lambda d: d["blocco"], "la spiegazione")
+        self.assertFalse(d["richiesta"] or d["comandi"])
+        self.manda(t="comando", id=id_ + "x", testo="echo no")
+        self.assertIn("spento", self.esito(id_ + "x")["testo"])
+
     def accendi(self):
-        # senza il file di root, e senza la data del cambio, la password vale come quella pubblica: niente domanda, e la finestra lo spiega
-        if perl("print password_pubblica()") == "1":                          # sui Mac di GitHub la password è stata cambiata, su Linux non si sa
-            self.manda(t="esegui", id="c0", passo="comandi")
-            m = self.esito("c0")
-            self.assertEqual((m["livello"], "pubblica" in m["testo"]), ("errore", True))
-            d = self.finche(lambda d: d["blocco"], "la spiegazione")
-            self.assertFalse(d["richiesta"] or d["comandi"])
-            self.manda(t="comando", id="c1", testo="echo no")
-            self.assertIn("spento", self.esito("c1")["testo"])
+        if perl("print password_pubblica()") != "0":                          # su Linux dscl non c'è: non si sa, quindi niente domanda
+            self.rifiutato("c0")
             if not SCRIVE_ROOT:
                 self.skipTest("serve sudo senza password (HML_PROVA_ROOT=1) per provare anche il controllo completo")
-            self.addCleanup(subprocess.run, ["sudo", "rm", "-f", str(ACCESSO)])
-            subprocess.run(["sudo", "sh", "-c", f"mkdir -p {ACCESSO.parent}; chown 0:0 /usr/local {ACCESSO.parent}; chmod go-w /usr/local {ACCESSO.parent}; printf \"HML_ACCESSO='scelta'\\n\" > {ACCESSO}; chmod 644 {ACCESSO}"], check=True)
+            self.dscl("0\n")                                                 # la password pubblica apre ancora
+            self.rifiutato("c1")
+            self.dscl(SBAGLIATA)
         self.manda(t="esegui", id="cc", passo="comandi")
         r = self.finche(lambda d: d["richiesta"])["richiesta"]
         self.assertEqual(r["parola"], "ACCETTO")
@@ -548,6 +556,23 @@ class Dialogo(Base):
         self.dice(tipo="vista")
         self.risponde(r, parola=" accetto ")
         self.aspetta(lambda m: m.get("stato") == "comandi" and m["attivo"] is True)
+
+    @unittest.skipUnless(SCRIVE_ROOT and sys.platform == "linux", "solo su Linux, con dscl finto")
+    def test_tried_again_after_the_word(self):
+        """Fra la domanda e ACCETTO la password torna quella pubblica: non si accende. E non si prova a ripetizione."""
+        self.entra()
+        self.dscl(SBAGLIATA)
+        Path("/tmp/hml-dscl-visti").unlink(missing_ok=True)
+        self.manda(t="esegui", id="cc", passo="comandi")
+        r = self.finche(lambda d: d["richiesta"])["richiesta"]
+        self.dscl("0\n")
+        self.dice(tipo="vista")
+        self.risponde(r, parola="ACCETTO")
+        self.assertEqual(self.esito("cc")["livello"], "errore")
+        self.assertFalse(self.finche(lambda d: d["blocco"])["comandi"])
+        self.assertEqual(len(Path("/tmp/hml-dscl-visti").read_text().split()), 2)
+        registro = (self.casa / "Library/Logs/HackMate/assistenza.log").read_text(encoding="utf-8")
+        self.assertNotIn("2026!", registro)
 
     def test_checks_then_commands(self):
         codice = self.entra()

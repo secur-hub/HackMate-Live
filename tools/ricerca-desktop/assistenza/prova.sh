@@ -37,12 +37,10 @@ for x in en0 en1; do /sbin/ifconfig $x up 2>/dev/null; done
 i=0; while [ $i -lt 60 ] && ! /sbin/ifconfig en0 | grep -q 'inet '; do sleep 2; i=$((i + 1)); done
 
 d "passo motore"
-A=/usr/local/hackmate/accesso.conf; cp $A $T/accesso.conf; printf "HML_ACCESSO='scelta'\n" > $A       # solo per questa parte
 export CURL_CA_BUNDLE=$T/ca.pem
 utente env CURL_CA_BUNDLE=$T/ca.pem /usr/bin/perl $T/persona.pl "$R/motore.pl" > /tmp/hml-persona & q=$!
 /usr/bin/tail -f /tmp/hml-persona 2>/dev/null | p A & z=$!
 i=0; while kill -0 $q 2>/dev/null && [ $i -lt 1800 ]; do sleep 1; i=$((i + 1)); done; kill $q 2>/dev/null; sleep 2; kill $z 2>/dev/null
-cat $T/accesso.conf > $A
 [ "$(conta '[m]otore.pl')" = 0 ] && d "ESITO motore-finito SI" || d "ESITO motore-finito NO"
 
 else d "solo la finestra: il resto è nella run 52377085773"; fi
@@ -70,13 +68,17 @@ d ATTACCA; sleep 75
 /sbin/mount | grep -q /Volumes/CALDA && d "ESITO a-caldo-montata-da-sola SI" || d "ESITO a-caldo-montata-da-sola NO"
 ls /dev/disk* | tr '\n' ' ' | p dev; /usr/sbin/diskutil list external | p dischi; usb 8
 
-# la password pubblica: che cosa ne dice macOS a chi non è amministratore, dopo un accesso vero e dopo un cambio fatto dall'utente
-regole() { utente /usr/bin/dscl . -read "/Users/$u" accountPolicyData | /usr/bin/tr -d '\n\t' | /usr/bin/grep -oE '<key>(creationTime|passwordLastSetTime)</key> *<real>[0-9]*|No such key.*' | p "regole-$1"; }
+# la password pubblica: il programma la prova con dscl da utente normale. opendirectoryd con Anathema risponde come su un Mac?
 pubblica() { utente /usr/bin/perl -e 'require shift; print password_pubblica()' "$R/motore.pl"; }
-/bin/ls -ld /usr/local /usr/local/hackmate /usr/local/hackmate/accesso.conf | p accesso; p accesso < /usr/local/hackmate/accesso.conf
+provo() { utente /usr/bin/dscl . -authonly "$u" "$1" | sed "s/$u/[utente]/g" | p "dscl-$2"; utente /usr/bin/perl -e 'exit(system("/usr/bin/dscl", ".", "-authonly", @ARGV) ? 1 : 0)' "$u" "$1" >/dev/null && d "dscl-$2: apre" || d "dscl-$2: non apre"; }
+base=$(sed -n "s/^my \$PUBBLICA = '\([^']*\)'.*/\1/p" "$R/motore.pl"); p accesso < /usr/local/hackmate/accesso.conf
+/usr/bin/dscl . -read /Groups/admin GroupMembership | sed "s/$u/[utente]/g" | p amministratori
 vecchia=$(/usr/bin/perl -e 'my @k = (0x7d, 0x89, 0x52, 0x23, 0xd2, 0xbc, 0xdd, 0xea, 0xa3, 0xb9, 0x1f); my $i = 0; local $/; for (unpack "C*", <STDIN>) { my $c = $_ ^ $k[$i++ % 11]; last unless $c; print chr $c }' < /etc/kcpassword)
-regole prima; /usr/bin/dscl . -authonly "$u" "$vecchia" >/dev/null 2>&1 && d "accesso con la password vera: riuscito" || d "accesso con la password vera: NO"; sleep 2; regole dopo-un-accesso
-[ "$(pubblica)" = 1 ] && d "ESITO risulta-pubblica-prima SI" || d "ESITO risulta-pubblica-prima NO"
+if [ "$vecchia" != "$base" ]; then      # la copia ha la sua: sbagliata per il programma; poi ci si mette quella pubblica
+  provo "$vecchia" vera; provo "$base" sbagliata; [ "$(pubblica)" = 0 ] && d "ESITO password-della-copia-non-e-pubblica SI" || d "ESITO password-della-copia-non-e-pubblica NO"
+  utente /usr/bin/dscl . -passwd "/Users/$u" "$vecchia" "$base" | p cambio; vecchia=$base; sleep 3
+fi
+provo "$base" pubblica; [ "$(pubblica)" = 1 ] && d "ESITO password-pubblica-riconosciuta SI" || d "ESITO password-pubblica-riconosciuta NO"
 
 d "passo finestra"
 # il codice serve esatto alla console finta: un modulo della prova, caricato dal perl della finestra, lo scrive in un file
@@ -98,9 +100,9 @@ cod=; i=0; while [ $i -lt 2400 ]; do
   /bin/ps -axo comm= | grep -q SecurityAgent && [ -z "$sa" ] && { sa=1; d "ESITO finestra-password VISTA"; }
   # il programma ha rifiutato il controllo completo: l'utente cambia la password, come direbbe la finestra
   if [ -z "$nuova" ] && /usr/bin/grep -qE 'Full control refused|Controllo completo rifiutato' "$(eval echo "~$u")/Library/Logs/HackMate/assistenza.log" 2>/dev/null; then
-    nuova="prova-$(/usr/bin/uuidgen)"; sleep 30; utente /usr/bin/dscl . -passwd "/Users/$u" "$vecchia" "$nuova" | p cambio; sleep 3; regole dopo-il-cambio
+    nuova="prova-$(/usr/bin/uuidgen)"; sleep 30; utente /usr/bin/dscl . -passwd "/Users/$u" "$vecchia" "$nuova" | p cambio; sleep 3; provo "$base" dopo-il-cambio
     if [ "$(pubblica)" = 0 ]; then d "ESITO cambio-della-password-visto SI"
-    else d "ESITO cambio-della-password-visto NO"; printf "HML_ACCESSO='scelta'\n" > /usr/local/hackmate/accesso.conf; fi
+    else d "ESITO cambio-della-password-visto NO"; fi
     d "PASSWORD cambiata"
   fi
   [ "$(conta '[s]leep 555')" != 0 ] && break
@@ -113,4 +115,11 @@ kill -SEGV $(/usr/bin/pgrep -x WindowServer); sleep 25; exec >/dev/console 2>&1
 f=$(ls -t /Users/Shared/HackMate/rapporto-mac-*.txt | head -1); /usr/bin/grep -qE 'END OF THE REPORT|FINE DEL RAPPORTO' "$f" && d "ESITO rapporto-resta SI $f" || d "ESITO rapporto-resta NO"
 H=$(eval echo "~$u"); /usr/bin/tail -25 "$H/Library/Logs/HackMate/assistenza.log" | p diario
 sleep 20; /usr/bin/sudo -u "$u" -H /usr/bin/perl -e 'require shift; my @r = controllo_uscite(); print "$r[0] $r[1]\n$r[2]"' "$R/motore.pl" 2>&1 | head -60 | p uscite
+# dopo la caduta c'è la schermata di accesso: si rimette la password pubblica e si entra scrivendola sulla tastiera
+/usr/bin/dscl . -passwd "/Users/$u" "$base" 2>&1 | p cambio; sleep 5
+for t in 1 2 3 4; do
+  vivo Finder && break
+  d "ACCEDI $t $base"; i=0; while [ $i -lt 24 ] && ! vivo Finder; do sleep 5; i=$((i + 1)); done; done
+exec >/dev/console 2>&1; vivo Finder && d "ESITO entrato-dalla-tastiera SI" || d "ESITO entrato-dalla-tastiera NO"; sleep 20
+[ "$(pubblica)" = 1 ] && d "ESITO dopo-l-accesso-ancora-pubblica SI" || d "ESITO dopo-l-accesso-ancora-pubblica NO"
 d CHIUSO; sync; sleep 10; /sbin/shutdown -h now

@@ -176,9 +176,12 @@ function run(argv) {
       : f === 'collegato' ? (d.comandi
         ? L('CONTROLLO COMPLETO ACCESO: può eseguire comandi come te. Si spegne se chiudi, copri o riduci questa finestra. Non scrivere mai la password in una finestra che compare da sola.',
           'FULL CONTROL IS ON: they can run commands as you. It turns off if you close, cover or minimize this window. Never type your password in a window that appears by itself.')
+        : d.blocco === 2 ? L(
+          'Il controllo completo resta spento: su questo Mac è rimasta la password della copia, perché quella scelta nella guida non è stata scritta. Va installato di nuovo. I controlli e il rapporto funzionano lo stesso.',
+          'Full control stays off: this Mac still has the password of the copy, because the one chosen in the guide was not written. It must be installed again. Checks and report work anyway.')
         : d.blocco ? L(
-          'Il controllo completo resta spento: la password di questo Mac risulta ancora quella proposta dalla guida di HackMate, che è pubblica, o non si riesce a sapere se è stata cambiata. Cambiala in Impostazioni di Sistema, Utenti e gruppi, e fallo chiedere di nuovo. I controlli e il rapporto funzionano lo stesso.',
-          'Full control stays off: the password of this Mac still appears to be the one suggested by the HackMate guide, which is public, or it is not possible to tell if it was changed. Change it in System Settings, Users & Groups, then have them ask again. Checks and report work anyway.')
+          'Il controllo completo resta spento: la password proposta dalla guida di HackMate, che è pubblica, apre ancora questo Mac o un suo amministratore, o non si riesce a escluderlo. Cambiala in Impostazioni di Sistema, Utenti e gruppi, e fallo chiedere di nuovo. I controlli e il rapporto funzionano lo stesso.',
+          'Full control stays off: the password suggested by the HackMate guide, which is public, still opens this Mac or one of its administrators, or this cannot be ruled out. Change it in System Settings, Users & Groups, then have them ask again. Checks and report work anyway.')
         : L('Può fare i controlli dell\'elenco, che leggono e basta. Chiudendo questa finestra finisce tutto.',
           'They can run the listed checks, which only read. Closing this window ends everything.'))
         : L('Di\' questo codice alla persona che ti aiuta, che lo scrive in ', 'Tell this code to the person who helps you, who types it at ') + d.portalino

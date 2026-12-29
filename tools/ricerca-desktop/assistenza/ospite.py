@@ -215,6 +215,16 @@ def finestra() -> None:
     c.manda(t="comando", id="cade", testo="sleep 555")
     m = c.aspetta(lambda m: m.get("stato") == "fine", 90)
     esito("console-avvisata-della-caduta", m)
+    for n in range(1, 5):                                   # la schermata di accesso, con la tastiera americana
+        try:
+            parola = seriale_dice(rf"HMLASSIST ACCEDI {n} (\S+)", 400 if n == 1 else 150).group(1)
+        except SystemExit:
+            break
+        time.sleep(15)
+        d(f"schermata di accesso, prova {n}:\n" + parole(schermo()[2])[:300])
+        for k in parola:
+            R.fai(qmp, *R.tasti(*(("shift", "1") if k == "!" else ("shift", k.lower()) if k.isupper() else (k,))), ("aspetta", .15))
+        R.fai(qmp, *R.tasti("ret"))
 
 
 seriale_dice(r"HMLASSIST (?:passo rapporto|solo la finestra)", 7200)

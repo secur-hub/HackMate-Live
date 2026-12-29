@@ -67,22 +67,22 @@ c.aspetta(lambda m: m.get("stato") == "collegato")
 c.manda(t="comando", id="prima", testo="echo no")
 assert "off" in c.esito("prima")["testo"]
 finche(lambda t: "Report saved" in t, "rapporto automatico", 240)
-# la password pubblica: senza la data del cambio e senza il file della guida non si accende (macchina di prova, si butta)
+# con la password pubblica non si accende, cambiata sì (macchina di prova, si butta): dscl vero, con l'utente vero
 def root(comando: str) -> str:
-    return subprocess.run(["sudo", "sh", "-c", comando], capture_output=True, text=True).stdout.strip()
+    out = subprocess.run(["sudo", "sh", "-c", comando], capture_output=True, text=True)
+    return (out.stdout + out.stderr).strip()
 
 
-UTENTE = root("echo $SUDO_USER")
-REGOLE = f"dscl . -read /Users/{UTENTE} accountPolicyData | tr -d '\\n\\t' | grep -oE '<key>(creationTime|passwordLastSetTime)</key> *<real>[0-9]*|No such key.*'"
-print("date tenute da macOS:", root(REGOLE).splitlines())
-root(f"dscl . -delete /Users/{UTENTE} accountPolicyData; rm -f /usr/local/hackmate/accesso.conf")
+UTENTE = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+PUBBLICA = re.search(r"^my \$PUBBLICA = '([^']+)'", Path(APP + "/Contents/Resources/motore.pl").read_text(encoding="utf-8"), re.M).group(1)
+print("messa la password pubblica:", root(f"dscl . -passwd /Users/{UTENTE} '{PUBBLICA}'") or "fatto")
+print("dscl con quella giusta:", root(f"dscl . -authonly {UTENTE} '{PUBBLICA}'; echo $?").replace(UTENTE, "[utente]"))
 c.manda(t="esegui", id="c0", passo="comandi")
 assert c.esito("c0")["livello"] == "errore"
 t = finche(lambda t: "Full control stays off" in t and "Users & Groups" in t, "password pubblica: spiegata, non si accende")
 assert "type ACCEPT" not in t
-root(f"dscl . -passwd /Users/{UTENTE} prova-$(uuidgen)")
-print("dopo un cambio della password:", root(REGOLE).splitlines())
-root("mkdir -p /usr/local/hackmate; chown 0:0 /usr/local /usr/local/hackmate; chmod go-w /usr/local /usr/local/hackmate; printf \"HML_ACCESSO='scelta'\\n\" > /usr/local/hackmate/accesso.conf")
+print("cambiata:", root(f"dscl . -passwd /Users/{UTENTE} prova-$(uuidgen)") or "fatto")
+print("dscl con quella sbagliata:", root(f"dscl . -authonly {UTENTE} '{PUBBLICA}'; echo $?").replace(UTENTE, "[utente]"))
 c.manda(t="esegui", id="cc", passo="comandi")
 finche(lambda t: "type ACCEPT" in t, "chiede il controllo completo")
 premi("Accept")

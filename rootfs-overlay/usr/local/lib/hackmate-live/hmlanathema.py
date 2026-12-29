@@ -1643,14 +1643,14 @@ def write_assist_conf(file: Path) -> bool:
 
 def write_access(kind: str) -> str:
     """Quale password di accesso va sul disco, 'base' (la proposta della guida, che è pubblica) o 'scelta': solo questo, mai la
-    password. Diventa un file di root nel macOS installato, e finché è 'base' HackMate Assistenza non accende il controllo
-    completo. Ritorna il nome dell'aggiunta per HML_NEL_DISCO, vuoto se non c'è niente da dire."""
+    password. Diventa un file di root nel macOS installato, solo per saperlo: HackMate Assistenza prova da sé se quella pubblica
+    apre ancora il Mac. Ritorna il nome dell'aggiunta per HML_NEL_DISCO, vuoto se non c'è niente da dire."""
     file = chroot_dir() / "hml/nel-disco/accesso/radice/usr/local/hackmate/accesso.conf"
     file.unlink(missing_ok=True)
     if kind not in ("base", "scelta"):
         return ""
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(f"HML_ACCESSO='{kind}'\nHML_ACCESSO_ORA={int(time.time())}\n", encoding="ascii", newline="\n")
+    file.write_text(f"HML_ACCESSO='{kind}'\n", encoding="ascii", newline="\n")
     return "accesso"
 
 

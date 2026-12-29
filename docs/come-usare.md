@@ -852,8 +852,8 @@ se ti fidi davvero.
   appena letto nella finestra dell'assistenza un comando che comincia con `sudo` e sei
   d'accordo.
 - Non si accende finché per entrare in macOS usi la password proposta dalla guida, che è
-  pubblica e uguale per tutti: cambiala in Impostazioni di Sistema, Utenti e gruppi. Lo
-  stesso se non si riesce a sapere se è stata cambiata. Controlli e rapporto restano.
+  pubblica e uguale per tutti: cambiala in Impostazioni di Sistema, Utenti e gruppi. Il
+  programma prova solo quella. Controlli e rapporto restano.
 - Si spegne se chiudi, copri o riduci la finestra, se lo schermo si blocca, o con «Togli il
   controllo».
 
