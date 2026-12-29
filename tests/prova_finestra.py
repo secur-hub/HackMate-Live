@@ -70,10 +70,64 @@ def clic(nome: str, come: str = "clicca") -> None:
 CODICE = r"(?:[2-9A-Z]{4}-){3}[2-9A-Z]{4}"
 
 
+def collegamenti() -> int:
+    f = Path.home() / "Library/Logs/HackMate/assistenza.log"
+    return f.read_text(encoding="utf-8").count("Connection on") if f.exists() else 0
+
+
+def riapri() -> None:
+    """Chiusa e riaperta: con il clic vero sul pulsante rosso, poi con Comando-Q. Se l'accessibilità non vede la finestra si guarda
+    se c'è davvero, chiedendolo al WindowServer, e se un clic dove stava «Connect» collega."""
+    dove, male = None, []
+    for come in ("rosso", "comando-q", "chiudi", "rosso"):
+        subprocess.run(["open", "--stderr", "/tmp/hml-err2", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
+        t = ""
+        for _ in range(15):
+            t = finestra("leggi")
+            if "Assistance is off" in t:
+                break
+            time.sleep(1)
+        else:
+            print("ACCESSIBILITÀ: niente finestra\n" + finestra("processi") + "\nWindowServer:\n" + finestra("elenco"))
+            subprocess.run(["pkill", "-x", "System Events"])
+            time.sleep(2)
+            t = finestra("leggi")
+            print("con System Events nuovo:", t[:60])
+        prima = collegamenti()
+        if "Assistance is off" in t:
+            r = finestra("clicca", "Connect")
+            dove = re.search(r"([\d.]+),([\d.]+)$", r).groups()
+        elif dove:
+            r = finestra("punto", *dove)
+        else:
+            sys.exit("::error::riaperta: mai vista")
+        time.sleep(3)
+        preso = collegamenti() > prima
+        print(f"riaperta: {r}; davanti {finestra('davanti')}; clic {'preso' if preso else 'NON preso'}", flush=True)
+        if not preso:
+            male.append(come)
+        r = finestra(come)
+        print("chiusa:", r)
+        for _ in range(15):
+            if not motori() and not subprocess.run(["pgrep", "-f", "Resources/finestra.js"], capture_output=True, text=True).stdout:
+                break
+            time.sleep(1)
+        else:
+            print(f"{come}: non si è chiusa: {motori()[:80]}")
+            male.append("chiudere con " + come)
+            subprocess.run(["pkill", "-f", "Resources/finestra.js"])
+            time.sleep(3)
+    if male:
+        sys.exit(f"::error::riaperta: {male}")
+
+
 server = portalino_finto.crea()
 url = f"http://127.0.0.1:{server.server_address[1]}/"
 conf = Path("/tmp/hml-conf")
 conf.write_text(f"HML_ASSIST_URL='{url}'\n")
+if sys.argv[1:] == ["riapri"]:
+    riapri()
+    sys.exit()
 subprocess.run(["open", "--stderr", "/tmp/hml-err", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
 finche(lambda t: "Connect" in t, "aperta, spenta")
 assert not server.sessioni, "si è collegata da sola"
@@ -188,25 +242,5 @@ c.aspetta(lambda m: m.get("stato") == "fine", 20)
 time.sleep(4)
 assert not motori(), motori()
 assert not subprocess.run(["pgrep", "-f", "sleep 1234"], capture_output=True, text=True).stdout, "il comando è rimasto acceso"
-# chiusa e riaperta: con il clic vero sul pulsante rosso, poi con Comando-Q
-for come in ("rosso", "Comando-Q"):
-    subprocess.run(["open", "--stderr", "/tmp/hml-err2", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
-    for n in range(20):
-        t = finestra("leggi")
-        if "Assistance is off" in t:
-            break
-        time.sleep(1)
-    else:
-        print(finestra("processi"))
-        print(subprocess.run("ps -axo pid,ppid,etime,stat,args | grep -E '[f]inestra.js|[m]otore.pl'; cat /tmp/hml-err2; pid=$(pgrep -f Resources/finestra.js | head -1); sample $pid 2 -mayDie 2>/dev/null | head -60",
-                             shell=True, capture_output=True, text=True).stdout)
-        sys.exit("::error::riaperta: la finestra non si vede: " + t)
-    time.sleep(2)
-    print("riaperta;", finestra("rosso") if come == "rosso" else finestra("comando-q"))
-    for n in range(15):
-        if not motori() and not subprocess.run(["pgrep", "-f", "Resources/finestra.js"], capture_output=True, text=True).stdout:
-            break
-        time.sleep(1)
-    else:
-        sys.exit(f"::error::{come}: non si è chiusa: {motori()}")
+riapri()
 print("FINESTRA: tutto riuscito")

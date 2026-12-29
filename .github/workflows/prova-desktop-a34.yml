@@ -331,9 +331,11 @@ jobs:
     if: ${{ inputs.assistenza && inputs.solo_test }}
     steps:
       - uses: actions/checkout@v4
-      - name: Sonda degli eventi
+      - name: Solo chiudere e riaprire
         if: inputs.parti == 'sonda'
-        run: bash tests/sonda.sh
+        run: |
+          sudo cp -R "rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app" /Applications/
+          python3 -u tests/prova_finestra.py riapri
       - name: Motore su un Mac vero, con il perl di macOS
         if: inputs.parti != 'sonda'
         run: sw_vers; /usr/bin/perl -v | sed -n 2p; HML_PROVA_ROOT=1 python3 -m unittest -v tests.test_assistenza_macos 2>&1 | tail -60; exit "${PIPESTATUS[0]}"

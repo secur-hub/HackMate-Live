@@ -10,7 +10,11 @@ function mouse(x, y, volte) {
   for (let n = 1; n <= volte; n++) { manda(1, n); manda(2, n); }
 }
 
-function run([cosa, che]) {
+function run([cosa, che, y]) {
+  if (cosa === 'punto') { mouse(Number(che), Number(y), 1); return `punto ${che},${y}`; }
+  if (cosa === 'elenco') {
+    return ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0))).filter((f) => f.kCGWindowLayer < 25).map((f) => `${f.kCGWindowOwnerName} ${f.kCGWindowOwnerPID} strato ${f.kCGWindowLayer} sullo schermo ${f.kCGWindowIsOnscreen || 0} ${JSON.stringify(f.kCGWindowBounds)}`).join('\n');
+  }
   const se = Application('System Events');
   if (cosa === 'davanti') return se.processes.whose({ frontmost: true })[0].name();
   if (cosa === 'attiva') { Application(che).activate(); return 'ok'; }
