@@ -7,10 +7,11 @@ Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
 Che cosa fa:
   Ogni disegnatore di Direct2D creava da capo i suoi sei shader, e ogni dispositivo ne rifaceva anche la traduzione dal testo. Sono sempre gli
   stessi, ma wined3d e il compilatore OpenGL li rifacevano ogni volta. Ora i disegnatori sullo stesso dispositivo Direct3D usano gli stessi,
-  finché esiste almeno un dispositivo Direct2D che lo usa, e il testo si traduce una volta sola per programma. Il disegno non cambia.
+  finché esiste almeno un dispositivo Direct2D che lo usa. Per i disegnatori su immagini, finestre e contesti di Windows, che nascono e
+  muoiono di continuo (così disegna Excel), li tiene la fabbrica di Direct2D. Il testo si traduce una volta sola per programma. Il disegno non cambia.
 
 diff --git a/dlls/d2d1/d2d1_private.h b/dlls/d2d1/d2d1_private.h
-index ece47059c0a60a45684df4a904b4c73836b3c7b2..3341fe2f5ce14ee1fde49cc73f3eb365b7c30a7c 100644
+index ece47059c0a60a45684df4a904b4c73836b3c7b2..3d5c7c5ce7e723d2ee896d74235dbc11e972e1a6 100644
 --- a/dlls/d2d1/d2d1_private.h
 +++ b/dlls/d2d1/d2d1_private.h
 @@ -696,6 +696,7 @@ struct d2d_device
@@ -21,17 +22,35 @@ index ece47059c0a60a45684df4a904b4c73836b3c7b2..3341fe2f5ce14ee1fde49cc73f3eb365
  
      struct d2d_indexed_objects shaders;
  };
+@@ -772,6 +773,7 @@ struct d2d_factory
+     LONG refcount;
+ 
+     ID3D10Device1 *device;
++    struct d2d_shape_shaders *shape_shaders;
+ 
+     float dpi_x;
+     float dpi_y;
+@@ -789,6 +791,7 @@ static inline struct d2d_factory *unsafe_impl_from_ID2D1Factory(ID2D1Factory *if
+ }
+ 
+ void d2d_effects_init_builtins(struct d2d_factory *factory);
++void d2d_shape_shaders_release(struct d2d_shape_shaders *shaders);
+ HRESULT d2d_factory_create_device(ID2D1Factory1 *factory, IDXGIDevice *dxgi_device,
+         bool allow_get_dxgi_device, REFIID iid, void **device);
+ struct d2d_effect_registration * d2d_factory_get_registered_effect(ID2D1Factory *factory,
 diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
-index 468a379630c26c2186e5f400da2977ab655168db..d5dc166bf6e4318b038f2fec8fc261e928c9f8ad 100644
+index 468a379630c26c2186e5f400da2977ab655168db..751d518d0dc789c7e93fc0c8cf51d346924ff684 100644
 --- a/dlls/d2d1/device.c
 +++ b/dlls/d2d1/device.c
-@@ -5852,6 +5852,155 @@ shape_info[] =
+@@ -5852,6 +5852,176 @@ shape_info[] =
       "curve",                       shape_vs_code_curve,          sizeof(shape_vs_code_curve) - 1},
  };
  
 +/* The shaders of the shapes are the same for every context, but wined3d and the OpenGL driver compile each shader
 + * object on its own, which is slow. The objects are shared by the contexts of the same Direct3D device, also when they
-+ * belong to different Direct2D devices, and are kept as long as one of these Direct2D devices exists. */
++ * belong to different Direct2D devices, and are kept as long as one of these Direct2D devices exists. The render
++ * targets for WIC bitmaps, windows and device contexts have a Direct2D device each, which goes away with them, on the
++ * Direct3D device of the factory: for that one the factory keeps the shaders too. */
 +struct d2d_shape_shaders
 +{
 +    struct list entry;
@@ -69,7 +88,7 @@ index 468a379630c26c2186e5f400da2977ab655168db..d5dc166bf6e4318b038f2fec8fc261e9
 +    free(shaders);
 +}
 +
-+static void d2d_shape_shaders_release(struct d2d_shape_shaders *shaders)
++void d2d_shape_shaders_release(struct d2d_shape_shaders *shaders)
 +{
 +    bool destroy;
 +
@@ -136,8 +155,22 @@ index 468a379630c26c2186e5f400da2977ab655168db..d5dc166bf6e4318b038f2fec8fc261e9
 +    return hr;
 +}
 +
++static bool d2d_factory_owns_device(const struct d2d_factory *factory, ID3D11Device1 *d3d_device)
++{
++    ID3D11Device1 *factory_device;
++    bool ret;
++
++    if (!factory->device || FAILED(ID3D10Device1_QueryInterface(factory->device,
++            &IID_ID3D11Device1, (void **)&factory_device)))
++        return false;
++    ret = factory_device == d3d_device;
++    ID3D11Device1_Release(factory_device);
++    return ret;
++}
++
 +static HRESULT d2d_device_context_init_shape_shaders(struct d2d_device_context *context)
 +{
++    struct d2d_factory *factory = unsafe_impl_from_ID2D1Factory((ID2D1Factory *)context->factory);
 +    struct d2d_shape_shaders *shaders, *cursor;
 +    struct d2d_device *device = context->device;
 +    HRESULT hr = S_OK;
@@ -161,6 +194,11 @@ index 468a379630c26c2186e5f400da2977ab655168db..d5dc166bf6e4318b038f2fec8fc261e9
 +        list_add_head(&shape_shaders_list, &shaders->entry);
 +        device->shape_shaders = shaders;
 +    }
++    if (device->shape_shaders && !factory->shape_shaders && d2d_factory_owns_device(factory, context->d3d_device))
++    {
++        ++device->shape_shaders->refcount;
++        factory->shape_shaders = device->shape_shaders;
++    }
 +    LeaveCriticalSection(&shape_shaders_cs);
 +    if (FAILED(hr))
 +        return hr;
@@ -181,7 +219,7 @@ index 468a379630c26c2186e5f400da2977ab655168db..d5dc166bf6e4318b038f2fec8fc261e9
  static HRESULT d2d_device_context_init(struct d2d_device_context *render_target,
          struct d2d_device *device, IUnknown *outer_unknown, const struct d2d_device_context_ops *ops)
  {
-@@ -5860,7 +6009,6 @@ static HRESULT d2d_device_context_init(struct d2d_device_context *render_target,
+@@ -5860,7 +6030,6 @@ static HRESULT d2d_device_context_init(struct d2d_device_context *render_target,
      D3D11_RASTERIZER_DESC rs_desc;
      D3D11_BUFFER_DESC buffer_desc;
      struct d2d_factory *factory;
@@ -189,7 +227,7 @@ index 468a379630c26c2186e5f400da2977ab655168db..d5dc166bf6e4318b038f2fec8fc261e9
      unsigned int i;
      HRESULT hr;
  
-@@ -5909,28 +6057,8 @@ static HRESULT d2d_device_context_init(struct d2d_device_context *render_target,
+@@ -5909,28 +6078,8 @@ static HRESULT d2d_device_context_init(struct d2d_device_context *render_target,
          goto err;
      }
  
@@ -220,7 +258,7 @@ index 468a379630c26c2186e5f400da2977ab655168db..d5dc166bf6e4318b038f2fec8fc261e9
  
      buffer_desc.ByteWidth = sizeof(struct d2d_vs_cb);
      buffer_desc.Usage = D3D11_USAGE_DYNAMIC;
-@@ -5945,16 +6073,6 @@ static HRESULT d2d_device_context_init(struct d2d_device_context *render_target,
+@@ -5945,16 +6094,6 @@ static HRESULT d2d_device_context_init(struct d2d_device_context *render_target,
          goto err;
      }
  
@@ -237,7 +275,7 @@ index 468a379630c26c2186e5f400da2977ab655168db..d5dc166bf6e4318b038f2fec8fc261e9
      buffer_desc.ByteWidth = sizeof(struct d2d_ps_cb);
      buffer_desc.Usage = D3D11_USAGE_DYNAMIC;
      buffer_desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-@@ -6193,6 +6311,8 @@ static ULONG WINAPI d2d_device_Release(ID2D1Device6 *iface)
+@@ -6193,6 +6332,8 @@ static ULONG WINAPI d2d_device_Release(ID2D1Device6 *iface)
  
      if (!refcount)
      {
@@ -246,7 +284,7 @@ index 468a379630c26c2186e5f400da2977ab655168db..d5dc166bf6e4318b038f2fec8fc261e9
          IDXGIDevice_Release(device->dxgi_device);
          ID2D1Factory1_Release(device->factory);
          d2d_device_indexed_objects_clear(&device->shaders);
-@@ -6425,40 +6545,67 @@ struct d2d_device *unsafe_impl_from_ID2D1Device(ID2D1Device1 *iface)
+@@ -6425,40 +6566,67 @@ struct d2d_device *unsafe_impl_from_ID2D1Device(ID2D1Device1 *iface)
      return CONTAINING_RECORD(iface, struct d2d_device, ID2D1Device6_iface);
  }
  
@@ -330,3 +368,16 @@ index 468a379630c26c2186e5f400da2977ab655168db..d5dc166bf6e4318b038f2fec8fc261e9
  
      return S_OK;
  }
+diff --git a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
+index c2fc0deda745a0dead670e92f2ea7378c23d35dd..1a0430ae201f1c59350df2679729aaa1ada3732f 100644
+--- a/dlls/d2d1/factory.c
++++ b/dlls/d2d1/factory.c
+@@ -150,6 +150,8 @@ static ULONG STDMETHODCALLTYPE d2d_factory_Release(ID2D1Factory7 *iface)
+ 
+     if (!refcount)
+     {
++        if (factory->shape_shaders)
++            d2d_shape_shaders_release(factory->shape_shaders);
+         if (factory->device)
+             ID3D10Device1_Release(factory->device);
+         LIST_FOR_EACH_ENTRY_SAFE(reg, reg2, &factory->effects, struct d2d_effect_registration, entry)

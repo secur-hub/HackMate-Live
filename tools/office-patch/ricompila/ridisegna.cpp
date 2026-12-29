@@ -8,6 +8,7 @@
 #include <d2d1_1.h>
 #include <d2d1effects.h>
 #include <dwrite.h>
+#include <wincodec.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -67,6 +68,12 @@ static void fine_disegno() {     // rilegge un punto: così il disegno è finito
     if (!S) return; ID3D11Texture2D *b, *x; BENE(S->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&b)); D3D11_TEXTURE2D_DESC d; b->GetDesc(&d); d.Width = d.Height = 1; d.Usage = D3D11_USAGE_STAGING; d.BindFlags = d.MiscFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     BENE(D->CreateTexture2D(&d, NULL, &x)); D3D11_BOX q = {5, 5, 0, 6, 6, 1}; C->CopySubresourceRegion(x, 0, 0, 0, 0, b, 0, &q); D3D11_MAPPED_SUBRESOURCE m; BENE(C->Map(x, 0, D3D11_MAP_READ, 0, &m)); C->Unmap(x, 0); x->Release(); b->Release();
 }
+/* come fa Excel: a ogni giro qualche immagine WIC con un disegnatore tutto suo, buttato appena finito */
+static void immagini_wic(int g) {
+    static const GUID fabbrica = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}}, pbgra = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0f}}; static IWICImagingFactory *w;
+    if (!w) BENE(CoCreateInstance(fabbrica, NULL, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), (void **)&w)); L = 300; D2D1_RENDER_TARGET_PROPERTIES p = {D2D1_RENDER_TARGET_TYPE_DEFAULT, {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}, 96, 96, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_FEATURE_LEVEL_DEFAULT};
+    for (int i = 0; i < 6; i++) { IWICBitmap *b; ID2D1RenderTarget *t; BENE(w->CreateBitmap(300, 200, pbgra, WICBitmapCacheOnDemand, &b)); BENE(F->CreateWicBitmapRenderTarget(b, &p, &t)); t->BeginDraw(); scena(t, g); BENE(t->EndDraw(NULL, NULL)); t->Release(); b->Release(); }
+}
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0); setvbuf(stderr, NULL, _IONBF, 0); QueryPerformanceFrequency(&freq); if (argc < 4) return 9; const char *modo = argv[1]; int giri = atoi(argv[2]); if (!strncmp(modo, "solo-", 5)) solo = modo + 5;
 #define E(n) (!strcmp(modo, n))
@@ -76,7 +83,7 @@ int main(int argc, char **argv) {
     for (int g = 0; g < giri; g++) {
         fprintf(stderr, "GIRO %d\n", g); double a = ora(); int w = 700 + g % 7 * 37, h = 500 + g % 5 * 23; if (E("fermo") || solo) { w = 700; h = 500; }
         SetWindowPos(H, NULL, 40 + g % 6 * 25, 60 + g % 4 * 15, w, h, SWP_NOZORDER | SWP_NOACTIVATE); smaltisci(); RECT r; GetClientRect(H, &r); D2D1_SIZE_U z = {(UINT32)r.right, (UINT32)r.bottom}; L = (float)r.right;
-        if (hwnd) {
+        if (E("wic")) immagini_wic(g); else if (hwnd) {
             if (hw && E("hwnd-nuovo")) via(hw); if (hw) BENE(hw->Resize(&z)); else { D2D1_HWND_RENDER_TARGET_PROPERTIES hp = {H, z, D2D1_PRESENT_OPTIONS_IMMEDIATELY}; BENE(F->CreateHwndRenderTarget(&rp, &hp, &hw)); }
             for (int i = 0; i < 3; i++) { hw->BeginDraw(); scena(hw, g); BENE(hw->EndDraw(NULL, NULL)); }
         } else {
