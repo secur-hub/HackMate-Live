@@ -4,7 +4,7 @@ on: { workflow_dispatch: {} }
 permissions: { contents: read }
 jobs:
   monta:
-    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-26, macos-26-intel] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-26-intel] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -13,8 +13,9 @@ jobs:
           set +e; sw_vers -productVersion; uname -m; csrutil status
           F=/System/Library/PrivateFrameworks/DiskImages2.framework/DiskImages2
           echo "== quarantena in DiskImages2"; dyld_info -imports $F 2>/dev/null | grep -oE '_qtn_[a-z_]+' | sort -u | tr '\n' ' '; echo
+          dyld_info -imports $F | grep qtn_file_init_with_fd; dyld_info -exports /usr/lib/system/libquarantine.dylib | grep -E 'init_with|re-export'
           cd tools/monta-dmg; mkdir -p u
-          clang -arch x86_64 -mmacosx-version-min=13.0 -dynamiclib -install_name @executable_path/quarantena.dylib quarantena.c -o u/quarantena.dylib -undefined dynamic_lookup || exit 1
+          clang -arch x86_64 -mmacosx-version-min=13.0 -dynamiclib -install_name @executable_path/quarantena.dylib quarantena.c libquarantine.tbd -o u/quarantena.dylib || exit 1
           clang -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -framework Foundation monta-dmg.m u/quarantena.dylib -o u/monta-dmg || exit 1
           codesign -s - -f u/quarantena.dylib u/monta-dmg; otool -L u/quarantena.dylib
           mkdir n; echo ciao > n/ciao.txt
