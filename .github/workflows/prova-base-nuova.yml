@@ -6,6 +6,7 @@
 #   dmg      copia nuova: due .dmg fatti da noi (HFS+ e FAT) con hdiutil, diskutil e doppio clic: aggancio e montaggio
 #   calda-vecchio, accesa-vecchio, dmg-vecchio   le stesse con un disco d7a1104, per confronto
 #   accesso-base, accesso-scelta   copia nuova: la password proposta dalla guida, e un'altra, scritte sulla tastiera finta
+#   accesso-base-vecchio, accesso-scelta-vecchio   lo stesso con una copia d7a1104 e la live di oggi (il record dell'utente è uguale)
 #   f9       copia nuova: la scheda del disco, F9 a un processore, avvio, F9 di nuovo a tutti, avvio
 #   vecchio  disco scritto dalla live 1.12 (Anathema d7a1104): registri, F9 e riparazione della EFI con la guida di oggi
 #   metal    chiavetta completa NUOVA (chiavetta_da): grafica Intel finta (HD 530) con Metal, e Safari con una pagina di prova (anche 3D)
@@ -30,6 +31,7 @@ env:
   VECCHIA: d7a1104c9a0aab6875da7c0f14e9742f0544db77
   CHIAVETTA_VECCHIA: "52224618671"                         # chiavetta completa 1.12, fatta con la base vecchia
   LIVE_VECCHIA: 021ea896b473f143f2be32fd746d561e0323c4b8   # la live con cui è stata fatta
+  COPIA_VECCHIA: "51586887077"                             # copia personale d7a1104, fatta da anathema-prova
   STRUMENTI_DA: "52400827431"                              # anathema-media 0.1.5, compilato da anathema-prova (strumenti)
   H7: 9db35e0f73749c2f0a1147e61425f0ac93215f30             # prova/h7: i sorgenti del simulatore
 
@@ -46,7 +48,7 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "accesa-vecchio", "dmg-vecchio", "accesso-base", "accesso-scelta", "f9", "vecchio", "metal", "secca"}, parti
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "accesa-vecchio", "dmg-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p != "secca"]))
           FINE
       - name: Chiavette finte, senza macOS
@@ -89,8 +91,9 @@ jobs:
         env: { CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}" }
         run: |
           [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
-          case $PARTE in *vecchio) R=$VECCHIA ;; *) R=$NUOVA ;; esac; echo "ANATHEMA_REV=$R" >> "$GITHUB_ENV"
-          case $PARTE in *vecchio) V=$CHIAVETTA_VECCHIA ;; metal) V=$CHIAVETTA_DA ;; *) V= ;; esac; echo "CHIAVETTA=$V" >> "$GITHUB_ENV"
+          case $PARTE in *vecchio) R=$VECCHIA ;; *) R=$NUOVA ;; esac; C=$COPIA_NUOVA; D=oggi
+          case $PARTE in accesso-*-vecchio) V=; C=$COPIA_VECCHIA ;; *vecchio) V=$CHIAVETTA_VECCHIA; D=vecchia ;; metal) V=$CHIAVETTA_DA ;; *) V= ;; esac
+          { echo "ANATHEMA_REV=$R"; echo "CHIAVETTA=$V"; echo "COPIA=$C"; echo "LIVE_USATA=$D"; } >> "$GITHUB_ENV"
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
           command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
           GB=$((1024 * 1024 * 1024)); pvs=()
@@ -117,8 +120,8 @@ jobs:
             prendi "$CHIAVETTA" PERSONALE-cifrato-chiavetta-completa /work/arc
             LC_ALL=C.UTF-8 7z x -y -p"$CHIAVE" -o/work/chiavetta /work/arc/hackmate-live-macos27.7z hackmate-live-macos27.img >/dev/null; rm -rf /work/arc
           else
-            prendi "$COPIA_NUOVA" PERSONALE-cifrato-anathema-risultato-finale /work/copia
-            f=$(ls /work/copia/*.aes); [[ $f == *"anathema-risultato-${NUOVA:0:7}."* ]] || { echo "::error::La copia non è di ${NUOVA:0:7}: $(basename "$f")"; exit 1; }
+            prendi "$COPIA" PERSONALE-cifrato-anathema-risultato-finale /work/copia
+            f=$(ls /work/copia/*.aes); [[ $f == *"anathema-risultato-${ANATHEMA_REV:0:7}."* ]] || { echo "::error::La copia non è di ${ANATHEMA_REV:0:7}: $(basename "$f")"; exit 1; }
             sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
               sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f" | tail -3
             rm -rf /work/copia
@@ -138,7 +141,7 @@ jobs:
           fi
           echo "A=$A" >> "$GITHUB_ENV"
           # gli script della live: quella di oggi, o quella che ha scritto il disco vecchio
-          if [[ $PARTE = *vecchio ]]; then
+          if [ "$LIVE_USATA" = vecchia ]; then
             git fetch -q --depth 1 origin "$LIVE_VECCHIA"; mkdir -p /work/live; git archive "$LIVE_VECCHIA" rootfs-overlay scripts tools/ricerca-igpu | tar -x -C /work/live
           else ln -s "$PWD" /work/live; fi
           sudo mkdir -p "$A/hml"; sudo cp -R /work/live/rootfs-overlay/usr/local/lib/hackmate-live/anathema/. "$A/hml/"
@@ -152,14 +155,14 @@ jobs:
         run: |
           fase() { sudo unshare -n chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin ANATHEMA_REV="$ANATHEMA_REV" "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -12 /work/fase.txt; }
           CPU=tutti; NEL=; PW=; QUALE=      # due password di prova, pubbliche; la prima è quella che propone la guida
-          case $PARTE in accesso-base) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta) QUALE=scelta PW='Scelta,2027.$%' ;; esac
+          case $PARTE in accesso-base*) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta*) QUALE=scelta PW='Scelta,2027.$%' ;; esac
           case $PARTE in
           metal) CPU=1; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=1 HML_AUDIO= bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt" ;;
           f9) NEL=prova ;;
           esac
           truncate -s 64G /work/mac.raw; D=$(sudo losetup --find --show /work/mac.raw)
           printf '%s\n' "$PW" | fase HML_ACCESSO=$QUALE HML_CPUS=$CPU HML_NEL_DISCO=$NEL HML_VERSIONE=prova HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
-          if [[ $PARTE != *vecchio ]]; then      # la live di allora non scriveva scritto.txt
+          if [ "$LIVE_USATA" = oggi ]; then      # la live di allora non scriveva scritto.txt
             sudo cat "$A/work/m27/scritto.txt"; sudo grep -qx "processori=$CPU" "$A/work/m27/scritto.txt"; sudo grep -qx installato=1 "$A/work/m27/scritto.txt"
           fi
           [ "$PARTE" != metal ] || sudo grep -qx metal=1 "$A/work/m27/scritto.txt"
