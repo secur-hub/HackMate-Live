@@ -145,12 +145,21 @@ def _perse(old: bytes, new: bytes, fixes: list[Correzione]) -> list[tuple[str, b
     return [(name, had == "corretta") for name, had, has in states if had != "originale" and has != "corretta"]
 
 
-def _solo_nostre(xkc: bytes, sha: str, fixes: list[Correzione]) -> bool:
-    """xkc.bin non è più quello della scheda, ma la differenza è solo una correzione nostra messa a mano dopo?"""
-    for c in fixes:
-        if c.originale and c.stato(xkc) == "corretta":
-            xkc = c.originale(xkc)
-            if hashlib.sha256(xkc).hexdigest() == sha:
+def _come_allora(name: str, now: bytes | None, card: dict, fixes: list[Correzione]) -> bool:
+    """Il file è ancora quello della scheda? xkc.bin può averne in più solo una correzione nostra messa a mano dopo. Con la
+    rete Wi-Fi dentro si confronta l'impronta fatta senza; dove non c'è un'impronta non si può dire, e si va avanti."""
+    if card.get("personale"):
+        if name != XKC or not card.get("sha256_senza_rete"):
+            return True
+        want, mark = card["sha256_senza_rete"], _di_anathema("installato").senza_rete
+    else:
+        want, mark = card.get("sha256"), lambda data: hashlib.sha256(data).hexdigest()
+    if now is None or mark(now) == want:
+        return now is not None
+    for c in fixes if name == XKC else ():
+        if c.originale and c.stato(now) == "corretta":
+            now = c.originale(now)
+            if mark(now) == want:
                 return True
     return False
 
@@ -367,11 +376,10 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
     canon = {n.lower(): n for n in (*known, XKC, XARGS)}
     nuovi = {canon.get(n.lower(), n.lower()): d for n, d in nuovi.items()}
     for name, f in known.items():                   # i nostri file sono ancora quelli che avevamo messo?
-        if not name.startswith(A) or f.get("personale") or name.lower() in PORTE:
+        if not name.startswith(A) or name.lower() in PORTE:
             continue
         now = fat.read(name)
-        if now is None or (hashlib.sha256(now).hexdigest() != f.get("sha256")
-                           and not (name == XKC and _solo_nostre(now, f.get("sha256") or "", correzioni))):
+        if not _come_allora(name, now, f, correzioni):
             raise Rifiuto(L(f"Il file {name} su quel disco non è più quello messo da HackMate-Live: qualcuno l'ha cambiato, e "
                             "aggiornando andrebbe perso. Non ho scritto niente.",
                             f"The file {name} on that disk is no longer the one HackMate-Live put there: somebody changed it, "
@@ -439,6 +447,7 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
                         "That macOS 27 already has this stick's start files: there is nothing to update."))
     before = _nome(str(data["hackmate_live"]), data["anathema"]["commit"], str(data["anathema"].get("correzioni") or ""))
     data["hackmate_live"], data["anathema"]["correzioni"] = live, fixes
+    data["anathema"]["patch"] = None                # quelle dei file nuovi la chiavetta non le dice; caricatore: resta il suo
     if XKC in change:
         data.update({c.chiave: c.stato(change[XKC]) for c in correzioni})
     if XARGS in change:
@@ -447,6 +456,8 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
     for name, new in change.items():
         entry = {"file": name, "personale": True} if (known.get(name) or {}).get("personale") else \
             {"file": name, "byte": len(new), "sha256": hashlib.sha256(new).hexdigest()}
+        if name == XKC and entry.get("personale"):
+            entry["sha256_senza_rete"] = _di_anathema("installato").senza_rete(new)
         known[name] = entry
     data["efi"] = [known[n] for n in sorted(known)]
     change[SCHEDA] = (json.dumps(data, ensure_ascii=False, indent=1) + "\n").encode()
@@ -674,7 +685,7 @@ def _caricatore() -> tuple[str, ...]:
     """Le correzioni al caricatore di questa versione di cui i file nuovi hanno bisogno."""
     folder = hana.script_dir() / "patches" / hana.ANATHEMA_REV[:7]
     return tuple(p.name for p in sorted(folder.glob("*.patch"))
-                 if p.name not in FACOLTATIVE and "\n+++ b/crates/anathema-xboot/" in p.read_text(encoding="utf-8"))
+                 if p.name not in FACOLTATIVE and "\n+++ b/crates/anathema-xboot/src/" in p.read_text(encoding="utf-8"))
 
 
 def _metal(path: str) -> str:

@@ -366,7 +366,24 @@ class Aggiornamento(_Disco):
         self.assertIn(b"<string>segreta123</string>", p.nuovi[ag.XKC])
         ag.driver(p.nuovi[ag.XKC])
         self.assertNotIn(b"segreta", p.nuovi[ag.SCHEDA])
-        self.assertIn({"file": ag.XKC, "personale": True}, json.loads(p.nuovi[ag.SCHEDA])["efi"])
+        entry, = (f for f in json.loads(p.nuovi[ag.SCHEDA])["efi"] if f["file"] == ag.XKC)
+        self.assertEqual(sorted(entry), ["file", "personale", "sha256_senza_rete"])
+        mark = ag._di_anathema("installato").senza_rete
+        self.assertEqual(entry["sha256_senza_rete"], mark(p.nuovi[ag.XKC]))
+        self.assertNotEqual(entry["sha256_senza_rete"], mark(old))
+
+    def test_a_wifi_disk_changed_by_somebody(self):
+        """Con itlwm l'impronta è quella senza la rete: una password diversa non conta, un driver cambiato sì."""
+        net = rete("casa", "segreta123")
+        old, new = xkc(KEXT, lista(1, 9), wifi=net), xkc(KEXT, lista(2, 7), wifi=rete("HML-nessuna-rete", "", "HML" + "-" * 200), more=ag.AMFI + b"N" + ag.SANDBOX)
+        files = nostri(old)
+        card = scheda(files, rete="wifi")
+        entry = {"file": ag.XKC, "personale": True, "sha256_senza_rete": ag._di_anathema("installato").senza_rete(old)}
+        card["efi"] = [entry if f["file"] == ag.XKC else f for f in card["efi"]]
+        self.disco({**files, ag.XKC: xkc(KEXT, lista(1, 9), wifi=rete("casa", "altra12345"))}, card)
+        self.piano(files=pronto(new))
+        self.disco({**files, ag.XKC: old.replace(b"\x90" * 9, b"\x91" * 9)}, card)
+        self.rifiuta("xkc.bin", "qualcuno", files=pronto(new))
 
 
 APPLE, NOSTRA = b"\x68\x10\x27\x00\x00" + b"wait", b"\x68\x32\x00\x00\x00" + b"wait"      # una correzione finta, stessa misura
