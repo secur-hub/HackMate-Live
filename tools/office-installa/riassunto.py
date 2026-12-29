@@ -81,7 +81,7 @@ elif sys.argv[1] == 'campione':
         if tot and k * 2 >= tot: print(f'    {k:5} {nome[:130]}'); n += 1
 elif sys.argv[1] == 'giri':
     # Per ogni riga «GIRO … da A a B» quanto hanno lavorato in quel tempo il compilatore OpenGL e Excel (righe «ora compilatore Excel»)
-    k = [tuple(map(float, l.split())) for l in leggi(sys.argv[3]) if len(l.split()) == 3]
+    k = [tuple(map(float, l.split())) for l in leggi(sys.argv[3]) if len(l.split()) >= 3]
     def a(t, c):
         p = [x for x in k if x[0] <= t]; d = [x for x in k if x[0] > t]
         if not p or not d: return (p or d or [(0, 0, 0)])[-1 if p else 0][c]
@@ -89,6 +89,43 @@ elif sys.argv[1] == 'giri':
     for l in leggi(sys.argv[2]):
         m = re.match(r'GIRO (\S+ \d+).* da ([\d.]+) a ([\d.]+)', l)
         if m: x, y = float(m[2]), float(m[3]); print(f'  {m[1]}: {y - x:.1f} s, compilatore {a(y, 1) - a(x, 1):.1f} s, Excel {a(y, 2) - a(x, 2):.1f} s')
+elif sys.argv[1] == 'pile':
+    # Dalle righe di pile.exe: librerie e funzioni in cima, prima libreria di Wine incontrata risalendo, e le pile intere (le piu' frequenti per prime)
+    r = [l for l in leggi(sys.argv[2]) if l.strip()]; off = {l.split()[3] for l in r if l.startswith('MODULO') and l.endswith(' office')}; M = lambda p: re.split(r'[+ ]', p)[0]
+    for l in r:
+        if l.startswith('PUNTI'): print('  ' + l[:900])
+    for che in ('blocco', 'normale'):
+        p = [(l.split(':', 1)[0], l.split(': ', 1)[1].split(' < ')) for l in r if l.startswith('PILA ' + che)]; print(f'-- pile, {che}: {len(p)}')
+        for nome, g in (('in cima', lambda q: q[0]), ('prima funzione fuori da Office', lambda q: next((x for x in q if M(x) not in off), '-')), ('primo punto di Office', lambda q: next((x for x in q if M(x) in off), '-'))):
+            c = collections.Counter(g(q) for _, q in p); print(f'   {nome}:', '; '.join(f'{k} {v}' for k, v in c.most_common(14)))
+        c = collections.Counter(x for _, q in p for x in set(re.sub(r'\+[0-9a-f]+\((.+)\+[0-9a-f]+\)$', r'!\1', y) for y in q)); print('   punti presenti in piu pile:', '; '.join(f'{k} {v}' for k, v in c.most_common(60)))
+        for t, q in p[:4] + p[len(p) // 2:len(p) // 2 + 3] + p[-3:] if che == 'blocco' else p[:4]: print(f'   {t}: ' + ' < '.join(q)[:3500])
+elif sys.argv[1] == 'indirizzi':
+    # Un campione del Mac: gli indirizzi senza nome diventano libreria+distanza con le basi trovate da pile.exe
+    m = sorted((int(l.split()[1], 16), int(l.split()[2], 16), l.split()[3]) for l in leggi(sys.argv[3]) if l.startswith('MODULO')); c = collections.Counter(); lib = collections.Counter(); filo = 0; tot = 0
+    for l in leggi(sys.argv[2]):
+        x = re.match(r'^([ +!:|]*)(\d+) (.*)', l)
+        if not x or l.startswith('Sort'): continue
+        if x[3].startswith('Thread_'): filo += 1; continue
+        if filo != 2 or 'unknown binary' not in x[3]: continue     # il secondo filo e' il primo di Windows, quello della finestra
+        for a in re.findall(r'0x[0-9a-f]+', x[3])[:1]:
+            a = int(a, 16); q = next((f'{n}+{a - b:x}' for b, d, n in m if b <= a < b + d), f'fuori {a:x}'); c[q] += int(x[2]); lib[re.split(r'[+ ]', q)[0]] += int(x[2])
+    print('-- campione del Mac, filo della finestra, punti senza nome:', '; '.join(f'{k} {v}' for k, v in lib.most_common(12))); print('   ', '; '.join(f'{k} {v}' for k, v in c.most_common(25)))
+elif sys.argv[1] == 'conta':
+    # Chiamate al secondo del filo della finestra: durante i blocchi e fuori, solo mentre giravano le nostre prove
+    P = leggi(sys.argv[3]); filo = [l.split()[1] for l in P if l.startswith('FILO')][-1:]; I = lambda rr: [(float(x[1]), float(x[2])) for l in rr for x in [re.search(r'^GIRO .* da ([\d.]+) a ([\d.]+)', l)] if x]
+    b = I(P); g = [x for f in sys.argv[4:] if os.path.exists(f) for x in I(leggi(f))]; dentro = lambda t, v: any(x <= t < y for x, y in v); n = [collections.Counter(), collections.Counter()]; s = [set(), set()]; altri = collections.Counter()
+    for l in leggi(sys.argv[2]):
+        q = l.split(' ', 3)
+        if len(q) < 4: continue
+        t = int(q[0]) + .5; k = 0 if dentro(t, b) else 1
+        if k and not dentro(t, g): continue
+        s[k].add(q[0])
+        if filo and q[1] == filo[0]: n[k][q[3]] += int(q[2])
+        elif not k: altri[q[1] + ' ' + q[3]] += int(q[2])
+    a, z = max(len(s[0]), 1), max(len(s[1]), 1); print(f'   filo {filo}, secondi di blocco {len(s[0])}, normali {len(s[1])}; chiamate al secondo: blocco, normale')
+    for k in [k for k, _ in (n[0] + n[1]).most_common(70)]: print(f'   {n[0][k] / a:9.1f} {n[1][k] / z:9.1f}  {k}')
+    print('   altri fili durante i blocchi:', '; '.join(f'{k} {v / a:.1f}/s' for k, v in altri.most_common(25)))
 elif sys.argv[1] == 'fili':
     q, n, tot = False, 0, 0
     for l in leggi(sys.argv[2]):

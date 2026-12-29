@@ -31,6 +31,7 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 >/dev/null; mkdir nostre
           x86_64-w64-mingw32-gcc -O2 -Wall -o nostre/finestre.exe tools/office-installa/finestre.c -luser32 -lgdi32
           x86_64-w64-mingw32-g++ -O2 -Wall -static -o nostre/uso.exe tools/office-installa/uso.cpp -lole32 -loleaut32 -luuid -lshell32 -luser32
+          x86_64-w64-mingw32-g++ -O2 -Wall -static -o nostre/pile.exe tools/office-installa/pile.cpp -lpsapi -lshell32 -luser32
       - uses: actions/upload-artifact@v4
         with: { name: office-nostre, path: nostre, retention-days: 7 }
 
@@ -82,7 +83,7 @@ jobs:
 
   installa:
     needs: motore
-    env: { PROVE: "${{ contains(github.event.head_commit.message, 'programmi finti') && 'dubbi-finto' || contains(github.event.head_commit.message, 'ultimi dubbi') && 'dubbi' || 'uso' }}" }
+    env: { PROVE: "${{ contains(github.event.head_commit.message, 'blocco di Excel') && (contains(github.event.head_commit.message, 'programmi finti') && 'blocco-finto' || 'blocco') || contains(github.event.head_commit.message, 'programmi finti') && 'dubbi-finto' || contains(github.event.head_commit.message, 'ultimi dubbi') && 'dubbi' || 'uso' }}" }
     runs-on: macos-15-intel
     timeout-minutes: 180
     steps:
@@ -93,7 +94,7 @@ jobs:
           L=$HOME/lavoro; mkdir -p "$L"; echo "LAVORO=$L" >> "$GITHUB_ENV"
           gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n office-m27-motore -D m; tar xzf m/motore.tar.gz -C "$L"; rm -rf m
           clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -fobjc-arc -framework Foundation -framework ImageIO -framework CoreGraphics -framework Vision -o "$L/misura" tools/office-installa/misura.m
-          if [ "$PROVE" = dubbi-finto ]; then   # senza Office: al posto del compilatore OpenGL un programma che lavora 40 s
+          if [ "${PROVE%-finto}" != "$PROVE" ]; then   # senza Office: al posto del compilatore OpenGL un programma che lavora 40 s
             printf '#include <time.h>\n#include <unistd.h>\nint main(void) { while (clock() < 40 * CLOCKS_PER_SEC); for (;;) sleep(60); }\n' | clang -arch x86_64 -O1 -x c -o "$L/CVMCompiler" -
           else bash tools/office-installa/scarica.sh "$L/sorgente"; fi; df -h / | tail -1
       - name: Prova
@@ -105,7 +106,7 @@ jobs:
   # la copia personale già salvata e cifrata. Office si scarica da Microsoft qui, e qui resta.
   macos27:
     needs: motore
-    if: ${{ !contains(github.event.head_commit.message, 'programmi finti') && !contains(github.event.head_commit.message, 'ultimi dubbi') }}
+    if: ${{ !contains(github.event.head_commit.message, 'programmi finti') && !contains(github.event.head_commit.message, 'ultimi dubbi') && !contains(github.event.head_commit.message, 'blocco di Excel') }}
     env:
       COPIA_DA: "51586887077"
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77

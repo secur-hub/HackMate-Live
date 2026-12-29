@@ -195,9 +195,11 @@ static BOOL CALLBACK trova(HWND h, LPARAM l)
 }
 static HWND cerca(const WCHAR *classe, int *n = NULL) { Cerca c = { classe, NULL, 0 }; EnumWindows(trova, (LPARAM)&c); if (n) *n = c.n; return c.h; }
 static bool viva(HWND h) { DWORD_PTR r; return SendMessageTimeoutW(h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 8000, &r) != 0; }
+static int limite = 200; static bool piano;      // «piano»: come una persona, che aspetta la fine di un'operazione prima di farne un'altra
+static void respiro(HWND h) { if (!piano) return; for (int i = 0; i < 24 && !viva(h); i++) Sleep(500); Sleep(700); }
 static bool aspetta(HWND h, int cosa, int x, int y, int w, int a)
 {
-    for (int i = 0; i < 200; i++, Sleep(50))
+    for (int i = 0; i < limite; i++, Sleep(50))
     {
         RECT r; GetWindowRect(h, &r);
         if (cosa == 0 && r.left == x && r.top == y && r.right - r.left == w && r.bottom - r.top == a) return true;
@@ -211,12 +213,12 @@ static int finestra(const WCHAR *classe)
 {
     HWND h = cerca(classe); if (!h) { dice("finestra trovata", false); return 1; }
     printf("finestra %s\n", IsWindowEnabled(h) ? "libera" : "bloccata dalla finestra della privacy"); int ok[5] = {}, dopo = 0;
-    static const char *che[] = { "ripristina", "sposta", "ridimensiona", "ingrandisce", "riduce", "risponde" };
+    double via = ora(); static const char *che[] = { "ripristina", "sposta", "ridimensiona", "ingrandisce", "riduce", "risponde" };
     for (int i = 0; i < 10; i++)
     {
-        double da = ora(); DWORD t = GetTickCount(), m[6]; bool r;
+        double da = ora(); DWORD t = GetTickCount(), m[6]; bool r; if (da - via > 500) { printf("TEMPO finito dopo %d giri\n", i); break; }
 #define OPERA(k) printf("OPERA %d %s\n", i + 1, che[k]); fflush(stdout); t = GetTickCount()
-#define FATTA(k) m[k] = GetTickCount() - t
+#define FATTA(k) respiro(h); m[k] = GetTickCount() - t
         OPERA(0); if (IsIconic(h)) { ShowWindowAsync(h, SW_RESTORE); for (int j = 0; j < 50 && IsIconic(h); j++) Sleep(200); }    // da ridotta torna ingrandita, com'era prima
         ShowWindowAsync(h, SW_RESTORE); r = aspetta(h, 3, 0, 0, 0, 0); ok[0] += r; FATTA(0);
         OPERA(1); SetWindowPos(h, 0, 40 + i * 20, 60 + i * 10, 1000, 600, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS); r = aspetta(h, 0, 40 + i * 20, 60 + i * 10, 1000, 600); ok[1] += r; FATTA(1);
@@ -256,14 +258,15 @@ static std::string descrivi(const std::vector<HWND> &v)
 }
 static int menu_tempi(int x, int y, const WCHAR *classe)
 {
-    int aperti = 0, chiusi = 0, primo = 0; HWND h = cerca(classe); bool guardato = false; if (!h) { dice("finestra trovata", false); return 1; }
+    int aperti = 0, chiusi = 0, primo = 0; HWND h = cerca(classe); bool guardato = piano; double via = ora(); if (!h) { dice("finestra trovata", false); return 1; }
     for (int i = 0; i < 10; i++)
     {
         if (cerca(L"NUIDialog")) { puts("FERMO: si è aperta una finestra di dialogo, non premo niente"); break; }
+        if (ora() - via > 500) { printf("TEMPO finito dopo %d giri\n", i); break; }
         std::vector<HWND> prima, v; EnumWindows(raccogli, (LPARAM)&prima); double da = ora(); DWORD t = GetTickCount(), risp, apre, chiude; long esc = 1;
-        printf("OPERA %d risponde\n", i + 1); fflush(stdout); bool viv = viva(h); risp = GetTickCount() - t;
+        printf("OPERA %d risponde\n", i + 1); fflush(stdout); respiro(h); bool viv = viva(h); risp = GetTickCount() - t;
         printf("OPERA %d apre\n", i + 1); fflush(stdout); SetCursorPos(x, y); Sleep(200); t = GetTickCount(); mouse(MOUSEEVENTF_RIGHTDOWN); mouse(MOUSEEVENTF_RIGHTUP);
-        for (int j = 0; j < 200 && (v = nuove(prima)).empty(); j++) Sleep(50);
+        for (int j = 0; j < limite && (v = nuove(prima)).empty(); j++) Sleep(50);
         apre = GetTickCount() - t; bool ap = !v.empty(); aperti += ap; Sleep(600); if (!i) printf("menu:%s\n", descrivi(nuove(prima)).c_str());
         printf("OPERA %d chiude\n", i + 1); fflush(stdout); t = GetTickCount(); tasto(VK_ESCAPE, false); tasto(VK_ESCAPE, true);
         for (int j = 0; j < 240 && !(v = nuove(prima)).empty(); j++) { if (j == 40) { tasto(VK_ESCAPE, false); tasto(VK_ESCAPE, true); esc = 2; } Sleep(50); }    // il secondo Esc dopo 2 s
@@ -317,7 +320,7 @@ static LRESULT CALLBACK finestra_finta(HWND h, UINT m, WPARAM w, LPARAM l)
     static HWND menu; static int aperture, misure;
     if (m == WM_RBUTTONUP) { aperture++; if (!menu) menu = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"Net UI Tool Window", L"menu finto", WS_POPUP | WS_BORDER, 700, 400, 200, 200, h, NULL, NULL, NULL); ShowWindow(menu, SW_SHOWNA); return 0; }
     if ((m == WM_KEYDOWN && w == VK_ESCAPE && menu && aperture != 3) || (m == WM_LBUTTONDOWN && menu)) { DestroyWindow(menu); menu = NULL; return 0; }      // il terzo menu non si chiude con Esc
-    if (m == WM_SIZE && ++misure == 9) Sleep(9000);        // e una volta la finestra e' lenta
+    if (m == WM_SIZE && (++misure == 9 || misure == 30)) for (DWORD t = GetTickCount(); GetTickCount() - t < 9000;) { RECT r; GetWindowRect(h, &r); InvalidateRect(h, &r, FALSE); }       // e due volte la finestra lavora a vuoto
     if (m == WM_DESTROY) PostQuitMessage(0);
     return DefWindowProcW(h, m, w, l);
 }
@@ -376,7 +379,7 @@ static void WINAPI servizio(DWORD, WCHAR **)
 }
 int main()
 {
-    int c = 0; WCHAR **v = CommandLineToArgvW(GetCommandLineW(), &c); std::wstring a = c > 1 ? v[1] : L""; SetProcessDPIAware();
+    int c = 0; WCHAR **v = CommandLineToArgvW(GetCommandLineW(), &c); std::wstring a = c > 1 ? v[1] : L""; if (c > 1 && !wcscmp(v[c - 1], L"piano")) { piano = true; limite = 1200; } SetProcessDPIAware();
     if (a == L"cade") { *(volatile int *)0 = 1; return 0; }     // apposta: prova del rapporto delle cadute
     if (a == L"mostra" && c > 2) return mostra(_wtoi(v[2]));
     if (a == L"servizio") { WCHAR n[] = L"provafinestre"; SERVICE_TABLE_ENTRYW t[] = { { n, servizio }, { NULL, NULL } }; return !StartServiceCtrlDispatcherW(t); }

@@ -85,7 +85,7 @@ spegni; "$W/run/bin/wineserver" -w 2>/dev/null   # il servizio di sicurezza part
 for s in RpcSs SamSs Schedule; do passo "servizio-$s" 60 wine net start $s; done
 O="$C/Program Files/Microsoft Office/root/Office16"; T="$C/Program Files/Common Files/microsoft shared/ClickToRun"
 mkdir -p "$C/registri"
-if [ "$PROVE" = dubbi-finto ]; then   # nessun Office: due programmi nostri con gli stessi nomi, e un finto compilatore che lavora 40 s
+if [ "${PROVE%-finto}" != "$PROVE" ]; then   # nessun Office: due programmi nostri con gli stessi nomi, e un finto compilatore che lavora 40 s
   mkdir -p "$O"; for e in WINWORD EXCEL POWERPNT; do cp "$W/uso.exe" "$O/$e.EXE"; done; export HMLFINTO=60; "$W/CVMCompiler" & finto=$!
 else
 mv "$W/sorgente" "$C/office"
@@ -178,7 +178,9 @@ consumo() { local a b m; a=$(ps -axo time,args | grep -i "$1" | grep -v grep | a
   echo "CONSUMO $2: memoria $m MB, processore $(awk -v a="$a" -v b="$b" 'BEGIN{printf "%.0f", (b-a)/0.6}')% di uno"; }
 # Word chiuso di forza lascia il segno «modello in uso» (~$Normal.dotm) e all'avvio dopo fa una domanda: si toglie
 chiudi_office() { pkill -9 -f 'WINWORD.EXE'; pkill -9 -f 'EXCEL.EXE'; pkill -9 -f 'POWERPNT.EXE'; sleep 4; find "$C/users" -name '~$*.dotm' -type f -print -delete 2>/dev/null | sed 's/.*/segno di modello in uso tolto/'; }
-if [ "${PROVE%-finto}" = dubbi ]; then printf 'mese;incasso\nuno;3\n' > "$C/secondo.csv"; printf '{\\rtf1\\ansi Secondo documento di prova\\par}' > "$C/secondo.rtf"; . "$Q/dubbi.sh"; [ -z "${finto:-}" ] || kill $finto; spegni; exit 0; fi
+printf '{\\rtf1\\ansi Secondo documento di prova\\par}' > "$C/secondo.rtf"; printf 'mese;incasso\nuno;3\n' > "$C/secondo.csv"
+if [ "${PROVE%-finto}" = blocco ]; then . "$Q/blocco.sh"; [ -z "${finto:-}" ] || kill $finto; spegni; exit 0; fi
+if [ "${PROVE%-finto}" = dubbi ]; then . "$Q/dubbi.sh"; [ -z "${finto:-}" ] || kill $finto; spegni; exit 0; fi
 if [ "$PROVE" = stabile ]; then
   for x in 'WINWORD OpusApp C:\prova.rtf' 'EXCEL XLMAIN C:\prova.csv' 'POWERPNT PPTFrameClass C:\scaletta.rtf'; do set -- $x; echo "== quindici minuti: $1"
     wine "C:\\Program Files\\Microsoft Office\\root\\Office16\\$1.EXE" "$3" > "$R/stabile-$1.log" 2>&1 < /dev/null & pid=$!; sleep 90; consumo "Office16.$1" "$1 all'inizio"; consumo 'bin/wineserver' "wineserver con $1 all'inizio"
