@@ -575,11 +575,18 @@ Come procede:
    tua, da 8 a 64 caratteri senza accenti. È anche la password di
    amministratore. Quella proposta è scritta qui, in un progetto pubblico, e la
    conoscono tutti: se nel Mac metti dati veri cambiala, nella guida o dopo in
-   Impostazioni di Sistema › Utenti e gruppi, e non usarla altrove. Lettere,
-   cifre e `! $ % , .` si scrivono uguali con la tastiera italiana e con quella
-   americana, che macOS dovrebbe usare di partenza; gli altri segni no, e la guida avvisa. Alla
+   Impostazioni di Sistema › Utenti e gruppi, e non usarla altrove. Se un segno
+   può cambiare tasto nella schermata di accesso, la guida avvisa. Alla
    fine la guida mostra nome utente e password di quel disco: se non è riuscita
    a mettere quella scelta, vale quella casuale della copia, e lo dice.
+   **macOS parte in italiano**, se nella guida non scegli l'inglese: lingua, paese e ora
+   italiani, e tastiera italiana se è quella scelta nella guida (F2). La
+   tastiera americana (ABC) resta di riserva: si cambia dal menu della tastiera,
+   anche nella schermata di accesso. Con la guida in inglese macOS resta in
+   inglese, con la tastiera americana. Un disco installato con una versione
+   precedente alla 1.13 usa la tastiera americana finché non aggiungi quella
+   italiana in Impostazioni di Sistema › Tastiera: lì lettere, cifre e
+   `! $ % , .` si scrivono uguali, gli altri segni no.
    **macOS prende tutto il disco.** Il sistema che Anathema prepara occupa circa
    36 GB, e Linux non sa allargare un contenitore APFS. Quando il disco scelto è
    più grande (almeno 2 GB in più), la live lascia lo spazio libero subito dopo

@@ -599,6 +599,7 @@ class AnathemaScreen(StepScreen):
         "metal-pezzi": ("driver Metal per la grafica Intel", "Metal driver for the Intel graphics"),
         "usb-metal": ("driver Metal sul disco", "Metal driver on the disk"),
         "usb-password": ("password per entrare in macOS", "password to log in to macOS"),
+        "usb-italiano": ("lingua, fuso orario e tastiera italiani", "Italian language, time zone and keyboard"),
         "usb-processori": ("processori di macOS 27 sul disco", "macOS 27 processors on the disk"),
         "usb-disco-intero": ("macOS a tutto il disco (finisce al primo avvio)",
                              "macOS on the whole disk (finished at first start)"),
@@ -1079,6 +1080,17 @@ class AnathemaScreen(StepScreen):
             line += L(". È il caricatore di base: per averli aggiungili e installa di nuovo.",
                       ". This is the basic loader: to have them, add them and install again.")
         lines = [f"{self.sym.badge('warn' if nothing else 'ok')} {line}"]
+        if on.get("lingua") == "it":
+            keys = on.get("tastiera") == "it"
+            lines.append(f"{self.sym.badge('ok')} " + L(
+                "[b]macOS 27 in italiano:[/b] lingua, paese e ora italiani" + (", tastiera italiana." if keys else "."),
+                "[b]macOS 27 in Italian:[/b] Italian language, country and time" + (", Italian keyboard." if keys else ".")))
+        elif any(step == "usb-italiano" for step, _r, _m in hana.progress().get("done", [])):
+            lines.append(f"{self.sym.badge('warn')} " + L(
+                "Lingua e tastiera italiane non si sono potute mettere: macOS 27 parte in inglese, con la tastiera "
+                "americana. Si cambiano in Impostazioni di Sistema (System Settings › General › Language & Region, e Keyboard).",
+                "The Italian language and keyboard could not be set: macOS 27 starts in English, with the American keyboard. "
+                "Change them in System Settings › General › Language & Region, and Keyboard."))
         if on.get("attesa", "corretta") != "corretta":
             lines.append(f"{self.sym.badge('warn')} " + L(
                 "La correzione per le pause dello schermo non è su questo disco: aprendo un programma può fermarsi 10 secondi.",
@@ -1176,6 +1188,10 @@ class AnathemaScreen(StepScreen):
             lines.append(f"{self.sym.badge('warn')} " + L(
                 "[b]La password scelta non si è potuta mettere su questo disco:[/b] vale quella qui sopra, della copia.",
                 "[b]The password you chose could not be put on this disk:[/b] the one above, from the copy, is valid."))
+        if hana.written_drivers().get("tastiera") != "it" and hana.login_moving_keys(password):
+            lines.append(f"{self.sym.badge('warn')} " + L(
+                "Nella schermata di accesso macOS usa la tastiera americana: alcuni segni di questa password stanno su altri tasti.",
+                "At the login window macOS uses the American keyboard: some signs of this password may be on other keys."))
         return lines
 
     def _login_later(self) -> list[str]:
@@ -1960,9 +1976,18 @@ class AnathemaScreen(StepScreen):
             if wrong:
                 self._ask_login(extra, password, wrong)
                 return
-            moving = " ".join(hana.login_moving_keys(password).replace(" ", ""))
+            italian = hana.macos_italian()["HML_MACOS_TASTIERA"] == "it"
+            moving = " ".join(hana.login_moving_keys(password, italian).replace(" ", ""))
             if not moving:
                 go(password)
+                return
+            if italian:      # la guida è in italiano e la tastiera pure: questo testo in inglese non serve
+                self.app.push_screen(ConfirmModal(
+                    "Questi segni possono cambiare posto",
+                    "macOS 27 parte con la tastiera italiana, ma nella schermata di accesso questi segni possono stare su "
+                    f"altri tasti: {escape(moving)} . Potresti non riuscire a scriverli. Tutti gli altri vanno bene.",
+                    "Usala lo stesso"),
+                    lambda ok: go(password) if ok else self._ask_login(extra, password))
                 return
             self.app.push_screen(ConfirmModal(
                 L("Questi segni cambiano posto", "These signs change place"),

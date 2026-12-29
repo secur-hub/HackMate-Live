@@ -10,6 +10,9 @@
 #   calda-vecchio, accesa-vecchio, dmg-vecchio   le stesse con un disco d7a1104, per confronto
 #   accesso-base, accesso-scelta   copia nuova: la password proposta dalla guida, e un'altra, scritte sulla tastiera finta
 #   accesso-base-vecchio, accesso-scelta-vecchio   lo stesso con una copia d7a1104 e la live di oggi (il record dell'utente è uguale)
+#   accesso-italiano, accesso-italiano-base   copia nuova con macOS 27 in italiano: la password (una con segni che cambiano tasto, e quella
+#            proposta) scritta con i tasti di una tastiera italiana; poi lingua, paese, fuso, elenco delle tastiere ed è ò à @ in una finestra
+#   accesso-inglese   lo stesso disco come lo vuole la guida in inglese: tutto com'esce dalla copia
 #   f9       copia nuova: la scheda del disco, F9 a un processore, avvio, F9 di nuovo a tutti, avvio
 #   vecchio  disco scritto dalla live 1.12 (Anathema d7a1104): registri, F9 e riparazione della EFI con la guida di oggi
 #   chiavetta-letta  chiavetta completa NUOVA (chiavetta_da), senza simulatore: caricatore, elenco dei driver, attesa e spazio di ognuno
@@ -70,7 +73,7 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -401,8 +404,9 @@ jobs:
         if: matrix.parte != 'attesa-letta'
         run: |
           fase() { sudo unshare -n chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin ANATHEMA_REV="$ANATHEMA_REV" "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -12 /work/fase.txt; }
-          CPU=tutti; NEL=; PW=; QUALE=      # due password di prova, pubbliche; la prima è quella che propone la guida
-          case $PARTE in accesso-base*) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta*) QUALE=scelta PW='Scelta,2027.$%' ;; esac
+          CPU=tutti; NEL=; PW=; QUALE=; ITA=it      # due password di prova, pubbliche; la prima è quella che propone la guida
+          case $PARTE in accesso-base*|accesso-italiano-base|accesso-inglese) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta*) QUALE=scelta PW='Scelta,2027.$%' ;; accesso-italiano) QUALE=scelta PW='Scelta-2027.@' ;; esac
+          [ $PARTE != accesso-inglese ] || ITA=no
           case $PARTE in
           metal*|attesa-*) [[ $PARTE = attesa-lunga-[24]* || $PARTE = metal-4 ]] || CPU=1; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=1 HML_AUDIO= bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt"
             # il caricatore è quello di allora: la correzione di oggi si mette nella sua immagine, prima di scrivere il disco
@@ -418,13 +422,13 @@ jobs:
             grep -q '^ESITO elenco.* SI$' /work/prova.txt
           fi
           truncate -s 64G /work/mac.raw; D=$(sudo losetup --find --show /work/mac.raw)
-          printf '%s\n' "$PW" | fase HML_ACCESSO=$QUALE HML_CPUS=$CPU HML_NEL_DISCO=$NEL HML_VERSIONE=prova HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
+          printf '%s\n' "$PW" | fase HML_MACOS_LINGUA=$ITA HML_MACOS_TASTIERA=$ITA HML_ACCESSO=$QUALE HML_CPUS=$CPU HML_NEL_DISCO=$NEL HML_VERSIONE=prova HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
           if [[ $PARTE = attesa-lunga* ]]; then      # la live di oggi corregge da sola mentre scrive: per il confronto i byte di Apple si rimettono sul disco
             v=corretta; [[ $PARTE != *senza* ]] || { v=originale; sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine togli "$D@@20480"; }
             s=$(sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine stato "$D@@20480" || true); echo "ESITO attesa sul disco: $s, processori $CPU" | tee -a /work/prova.txt; [ "$s" = $v ]
           fi
           if [ "$LIVE_USATA" = oggi ]; then      # la live di allora non scriveva scritto.txt
-            sudo cat "$A/work/m27/scritto.txt"; sudo grep -qx "processori=$CPU" "$A/work/m27/scritto.txt"; sudo grep -qx installato=1 "$A/work/m27/scritto.txt"
+            sudo cat "$A/work/m27/scritto.txt"; sudo grep -qx "processori=$CPU" "$A/work/m27/scritto.txt"; sudo grep -qx "lingua=$ITA" "$A/work/m27/scritto.txt"; sudo grep -qx "tastiera=$ITA" "$A/work/m27/scritto.txt"; sudo grep -qx installato=1 "$A/work/m27/scritto.txt"
           fi
           [[ $PARTE != metal* ]] || sudo grep -qx metal=1 "$A/work/m27/scritto.txt"
           if [ -n "$QUALE" ]; then
@@ -432,7 +436,7 @@ jobs:
             sudo grep -rqF -e "$PW" "$A/work/logs" "$A/work/m27/scritto.txt" && { echo "::error::la password è finita in un registro"; exit 1; } || echo "ESITO password in nessun registro SI" | tee -a /work/prova.txt
           fi
           # servizio di prova e, tranne nelle prove della password, accesso automatico: solo in questo disco
-          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb) echo usb ;; metal*) echo metal ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-*) echo accesso ;; attesa-lunga*) echo attesa-lunga ;; attesa-*) echo attesa ;; porte*) echo porte ;; *) echo breve ;; esac | sudo tee "$H/modo"
+          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb) echo usb ;; metal*) echo metal ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-i*) echo "accesso-${PARTE:8:8}" ;; accesso-*) echo accesso ;; attesa-lunga*) echo attesa-lunga ;; attesa-*) echo attesa ;; porte*) echo porte ;; *) echo breve ;; esac | sudo tee "$H/modo"
           : > /work/attese; case $PARTE in usb) Z=; F=crea ;; calda*|accesa*) Z=dischi; F=crea ;; dmg*) Z=; F=dmg ;; porte|porte-vecchio) Z=porte; F=crea ;; *) F= ;; esac
           if [ -n "$F" ]; then mkdir -p /work/usb; sudo GRUPPO=$Z bash $B/chiavette.sh $F /work/usb; cp /work/usb/attese /work/attese; fi
           [ "$F" != dmg ] || sudo cp /work/usb/HMLDMGH.dmg /work/usb/HMLDMGF.dmg "$H/"
@@ -475,7 +479,7 @@ jobs:
           tasti() { # tasti TENTATIVO: la password sulla tastiera finta, americana; dal secondo prima si sveglia o si pulisce il campo
             case $1 in 2) mon 'sendkey ret'; sleep 3 ;; 3) mon 'sendkey esc'; sleep 3; mon 'sendkey ret'; sleep 3 ;; 4) mon 'sendkey tab'; sleep 1 ;; esac
             [ "$1" = 1 ] || { mon 'sendkey meta_l-a'; sleep 1; mon 'sendkey backspace'; sleep 1; }
-            python3 -I "$G/$B/tasti.py" < parola 2>/dev/null | while read -r k; do mon "sendkey $k"; sleep 0.4; done; sleep 1; mon 'sendkey ret'; }
+            python3 -I "$G/$B/tasti.py" $([[ $PARTE != accesso-italiano* ]] || echo it) < parola 2>/dev/null | while read -r k; do mon "sendkey $k"; sleep 0.4; done; sleep 1; mon 'sendkey ret'; }
           avvia() { # avvia NOME MINUTI PROCESSORI: un avvio, che si spegne da solo
             local n=$1 t0 g igd=() dischi=() smp=4,sockets=1,cores=2,threads=2; t0=$(date +%s); touch "serial-$n.log"; echo "== avvio $n (al massimo $2 minuti)"
             if [[ $PARTE = metal* || $PARTE = attesa-* ]]; then [[ $PARTE = attesa-lunga-4* || $PARTE = metal-4 ]] || smp=1; [[ $PARTE != attesa-lunga-2* ]] || smp=2; igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,romfile=/work/hml-gop.rom"); else igd=(-device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080); fi
@@ -494,6 +498,8 @@ jobs:
               fine=0; date +%s > "vista-$n"; while sleep 5; do
                 [[ $PARTE != accesso-* && $PARTE != calda* ]] || for x in 1 2 3 4; do
                   if [ ! -e "scritta-$x" ] && sudo grep -aq "HMLBN PRONTO ACCESSO$x" "serial-$n.log"; then touch "scritta-$x"; tasti $x; echo "$(( $(date +%s) - t0 )) s: password scritta, tentativo $x"; fi; done
+                if [[ $PARTE = accesso-i* && ! -e tasti-scritti ]] && sudo grep -aq "HMLBN PRONTO TASTI" "serial-$n.log"; then touch tasti-scritti; sleep 4      # i tasti stampati è ò à, @ (AltGr e ò), - e < di una tastiera italiana
+                  for k in bracket_left semicolon apostrophe alt_r-semicolon slash less ret; do mon "sendkey $k"; sleep 0.6; done; echo "tasti scritti"; fi
                 # METTI IMMAGINE NUMERO e TOGLI NUMERO, sempre nella stessa porta: ogni volta un disco nuovo per QEMU, con lo stesso file
                 { sudo grep -aoE 'HMLBN (METTI HML[A-Z]+|TOGLI) [0-9]' "serial-$n.log" 2>/dev/null || true; } | awk '!v[$0]++' | while read -r _ che x y; do
                   k=$che-${y:-$x}; [ ! -e "fatto-$k" ] || continue; touch "fatto-$k"; echo "$(( $(date +%s) - t0 )) s: $che $x $y"
@@ -579,7 +585,8 @@ jobs:
             for y in HMLDMGH/diskutil HMLDMGH/doppio-clic HMLDMGF/diskutil HMLDMGF/doppio-clic HMLDMGM/hdiutil HMLDMGM/diskutil; do x=${y%/*} s=${y#*/}; for c in agganciato montato; do grep -aq "HMLBN ESITO $x $s $c SI" "serial-$PARTE.log" || { echo "::error::$x con $s: non $c"; male=1; }; done; done;      # hdiutil rifiuta i nostri (scritti a mano), apre quello fatto da macOS: 52453455049
             [ -z "${male:-}" ] ;;
           accesso-*)
-            avvia accesso 45 4
+            avvia accesso 45 4 || male=1
+            [[ $PARTE != accesso-i* ]] || for c in lingua paese 'fuso orario' 'elenco delle tastiere' 'tastiera scelta' 'tasti scritti nella finestra'; do grep -aq "HMLBN ESITO $c SI" serial-accesso.log || { echo "::error::$c"; male=1; }; done
             for c in 'nessun portachiavi prima di entrare' 'nessun accesso automatico' 'password giusta accettata' 'password sbagliata rifiutata' 'entrato con la password scritta sulla tastiera' \
               'portachiavi nato al primo accesso' 'portachiavi aperto dalla stessa password' 'sudo chiede la password'; do grep -aq "HMLBN ESITO $c SI" serial-accesso.log || { echo "::error::$c"; male=1; }; done; [ -z "${male:-}" ] ;;
           riserva*) avvia "$PARTE" 45 4; echo "ESITO macOS parte con 1 MB per l'elenco dei driver SI" | tee -a prova.txt ;;
