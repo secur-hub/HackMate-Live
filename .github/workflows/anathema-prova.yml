@@ -218,6 +218,8 @@ jobs:
           # dell'utente «anathema» creato nel sistema; dal main di Anathema (d7a1104) anche la lista di fiducia del volume
           # (trustcache.bin), che serve per rifare il caricatore con i driver Intel
           TC=; [ -f /work/m27/trustcache.bin ] && TC=trustcache.bin
+          # copia-rev: con quale versione di Anathema è fatta (la live si rifiuta di usarne un'altra)
+          [ ! -f /work/m27/copia-rev ] || TC="$TC copia-rev"
           sudo tar -C /work/m27 -cf - deb/pipe273.target.qcow2 stick/stick.img target_uuid credentials/user \
               credentials/password $TC \
             | zstd -q -T0 -3 \

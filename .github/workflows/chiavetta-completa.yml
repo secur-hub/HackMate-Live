@@ -255,7 +255,10 @@ jobs:
               echo "   Non servono Internet ne spazio sul disco fisso."
               echo "4. Riavvia e scegli «macOS 27 (Anathema)» nel menu di avvio. Per entrare in macOS 27:"
               echo "   utente:   $(cat "$M/credentials/user")"
-              echo "   password: $(cat "$M/credentials/password")"
+              echo "   password: quella che scegli nella guida quando installi; quella proposta e Hackmate2026!"
+              echo "   E scritta in un progetto pubblico, la conoscono tutti: con dati veri cambiala, nella guida o in"
+              echo "   Impostazioni di Sistema > Utenti e gruppi. La guida alla fine mostra quella giusta per quel disco."
+              echo "   Solo se la guida dice che non e riuscita a metterla vale quella della copia: $(cat "$M/credentials/password")"
             } > /work/uscita/LEGGIMI.txt
             rm -rf "$D"
             ls -ls /work/uscita'

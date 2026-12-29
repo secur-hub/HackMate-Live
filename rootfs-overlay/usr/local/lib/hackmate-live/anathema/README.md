@@ -53,6 +53,13 @@ strada sperimentale che lavora sul disco fisso.
   ([anathema-drivers](https://github.com/summythq/anathema-drivers), MIT con parti di altri autori sotto le loro licenze):
   questo script li scarica al commit che il codice principale fissa e controlla che per la nostra versione sia
   `8ed6c7a`. Con le versioni di prima non fa niente. Lo chiamano anche gli script di `intel/`.
+- `accesso-macos.py` — la password per entrare in macOS (passo `usb-password`, alla fine di `scrivi`). La copia ha
+  quella casuale di `gen_credentials.py`; con `HML_ACCESSO=base` o `scelta` lo script legge da stdin quella scelta nella
+  guida e rifà `ShadowHashData` nel record dell'utente: stesso formato e giri di Anathema, sale nuovo a ogni disco,
+  permessi e proprietario come prima, riletta e controllata. Non lo fa se in quel macOS c'è già un portachiavi. Se non
+  riesce rimette il record di prima e vale la password della copia; se non riesce nemmeno questo `scrivi` si ferma
+  (uscita 9). La password non va mai in argomenti, variabili dei programmi, registri, `scritto.txt` (che dice solo
+  `accesso=base`, `scelta` o `copia`) o `hackmate-installato.json`.
 - `installato.py` — alla fine di `scrivi` mette nella EFI `\anathema\hackmate-installato.json`: versioni, scelte, i nostri
   file della EFI con grandezza e SHA-256, gli argomenti di avvio nostri (solo nomi ammessi), che cosa abbiamo messo (con SHA-256)
   o cambiato nel volume M27, l'impronta delle nostre correzioni (`patch_impronta`). Niente password, Wi-Fi,

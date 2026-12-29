@@ -605,10 +605,74 @@ def password_file() -> Path:
     return work_dir() / "m27" / "credentials" / "password"
 
 
-def macos_login() -> tuple[str, str]:
-    """(utente, password) dell'utente creato nel macOS costruito, se l'area li ha."""
+def copy_login() -> tuple[str, str]:
+    """(utente, password) dell'utente creato nel macOS costruito, se l'area li ha: la password è quella della copia."""
     creds = work_dir() / "m27" / "credentials"
     return hs.read(str(creds / "user")).strip(), hs.read(str(password_file())).strip()
+
+
+# La password proposta per entrare in macOS 27. È scritta in un progetto pubblico, la conoscono tutti: la guida lo dice.
+LOGIN_BASE = "Hackmate2026!"
+# Caratteri con lo stesso tasto (e lo stesso Maiusc) sulla tastiera italiana e su quella americana, che macOS 27 usa
+# finché non se ne sceglie un'altra: lettere, cifre e questi.
+LOGIN_SAME_KEYS = "!$%,."
+
+
+def login_error(password: str) -> str:
+    """Perché quella password non va bene per macOS; '' se va bene (stessa regola di anathema/accesso-macos.py)."""
+    if not re.fullmatch(r"[\x20-\x7e]*", password):
+        return L("Usa solo lettere senza accenti, cifre e segni comuni.", "Use only plain letters, digits and common signs.")
+    if password != password.strip(" "):
+        return L("Niente spazi all'inizio o alla fine.", "No spaces at the start or at the end.")
+    if not 8 <= len(password) <= 64:
+        return L("Servono da 8 a 64 caratteri.", "It must be 8 to 64 characters long.")
+    return ""
+
+
+def login_moving_keys(password: str) -> str:
+    """I caratteri che sulla tastiera americana stanno su altri tasti rispetto a quella italiana ('' se nessuno)."""
+    return "".join(sorted({c for c in password if not (c.isascii() and c.isalnum()) and c not in LOGIN_SAME_KEYS}))
+
+
+def _login_run() -> Path:
+    return hs.RUN / "macos-password"
+
+
+def _login_remember(password: str) -> None:
+    """La password scelta per l'ultimo disco, solo in memoria (/run): serve alla guida per dirla alla fine."""
+    path = _login_run()
+    try:
+        path.unlink(missing_ok=True)
+        if password:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+                f.write(password)
+    except OSError as exc:
+        hs.log(f"anathema password: {type(exc).__name__}")
+
+
+def disk_login() -> tuple[str, str, str]:
+    """(utente, password, quale) per l'ultimo disco scritto. quale: 'base' (LOGIN_BASE), 'scelta' (password vuota se la
+    live è stata riavviata: resta solo nella memoria) o 'copia' (quella casuale: non si è potuta cambiare)."""
+    user, copy = copy_login()
+    kind = written_drivers().get("accesso") or "copia"
+    if kind == "base":
+        return user, LOGIN_BASE, kind
+    if kind == "scelta":
+        return user, hs.read(str(_login_run())).strip("\n"), kind
+    return user, copy, "copia"
+
+
+def password_refused() -> bool:
+    """La password scelta non è andata sull'ultimo disco: vale quella della copia."""
+    return any(step == "usb-password" and result != "OK" for step, result, _m in progress().get("done", []))
+
+
+def macos_login() -> tuple[str, str]:
+    """(utente, password) da non far uscire dal computer (hmlassist li toglie dai testi): quelli dell'ultimo disco, o
+    della copia."""
+    user, copy = copy_login()
+    return user, hs.read(str(_login_run())).strip("\n") or disk_login()[1] or copy
 
 
 def has_programs_copy() -> bool:
@@ -645,10 +709,11 @@ def live_version() -> str:
 
 
 def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
-          extra: dict | None = None, ready: bool = False) -> tuple[bool, str]:
+          extra: dict | None = None, ready: bool = False, password: str = "") -> tuple[bool, str]:
     """Avvia lo script nell'area: 'completa' (strumenti + costruzione), 'intel' (driver Intel nel caricatore),
     'scrivi DEV' o 'importa TIPO FILE'. extra: altre variabili per lo script.
-    ready: è già tutto sulla chiavetta completa, da Apple non si scarica niente."""
+    ready: è già tutto sulla chiavetta completa, da Apple non si scarica niente.
+    password (solo «scrivi»): quella per entrare in macOS; allo script arriva da stdin, mai da argomenti o variabili."""
     if running():
         return False, L("Una costruzione è già in corso.", "A build is already running.")
     if phase in ("completa", "intel") and not licenses and not ready:
@@ -661,7 +726,12 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
         hs.log(f"anathema scripts: {exc}")
         return False, L("Non riesco a preparare lo script di costruzione.", "The build script could not be prepared.")
     env = dict(_clean_env(), ANATHEMA_REV=ANATHEMA_REV, SKIP_BOOT="1",
-               LICENZE_APPLE="AGREE" if licenses else "", HML_VERSIONE=live_version(), **(extra or {}))
+               LICENZE_APPLE="AGREE" if licenses else "", **(extra or {}))
+    if phase == "scrivi":
+        env["HML_VERSIONE"] = live_version()        # va nella scheda del disco (anathema/installato.py)
+        if password:
+            env["HML_ACCESSO"] = "base" if password == LOGIN_BASE else "scelta"
+        _login_remember(password)
     if phase in ("completa", "scrivi") and "HML_CPUS" not in env:
         # la copia resta sempre a un processore: quanti ne partono si decide sul disco, per il computer che lo usa
         env["HML_CPUS"] = cpu_default() if phase == "scrivi" else "1"
@@ -670,8 +740,12 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
     log = open(log_file(phase), "ab")
     try:
         proc = subprocess.Popen(["chroot", str(chroot_dir()), "/bin/bash", "/hml/costruisci-in-alpine.sh",
-                                 phase, *args], stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 phase, *args], stdout=log, stderr=subprocess.STDOUT,
+                                stdin=subprocess.PIPE if "HML_ACCESSO" in env else subprocess.DEVNULL,
                                 env=env, start_new_session=True)
+        if "HML_ACCESSO" in env:
+            with proc.stdin as pipe:
+                pipe.write(password.encode() + b"\n")
     except OSError as exc:
         hs.log(f"anathema start: {exc}")
         return False, L("Non riesco ad avviare la costruzione.", "The build could not be started.")

@@ -569,6 +569,17 @@ How it goes:
    far it gets and send the report (F9 → "Hardware report for Anathema"). For
    now the whole disk is used: installing next to Windows on the same disk will
    come later.
+   **The password to log in to macOS** is asked by the guide before you choose
+   the disk. It suggests `Hackmate2026!`: press Enter to keep it, or type your
+   own, 8 to 64 characters without accents. It is the administrator password
+   too. The suggested one is written here, in a public project, and everybody
+   knows it: if the Mac will hold real data change it, in the guide or later in
+   System Settings › Users & Groups, and do not use it elsewhere. macOS should
+   start with the American keyboard: on an Italian one letters, digits and
+   `! $ % , .` are typed the same way, the other signs are not, and the guide
+   warns you. At the end the guide shows the user name and password of that
+   disk: if it could not put the one you chose, the random one of the copy
+   applies, and it says so.
    **macOS takes the whole disk.** The system Anathema prepares takes about
    36 GB, and Linux cannot grow an APFS container. When the chosen disk is
    larger (at least 2 GB more), the live leaves the free space right after the

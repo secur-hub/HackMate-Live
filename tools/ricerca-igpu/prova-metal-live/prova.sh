@@ -41,6 +41,7 @@ sgdisk -a 8 -n 1:40:409639 -t 1:EF00 -n 2:409640:$((409640 + BLOCCHI * 8 - 1)) -
 dd if="$W/contenitore.img" of="$D" bs=512 seek=409640 conv=notrunc,sparse status=none
 mformat -i "$D@@20480" -F -T 409600 -h 64 -s 32 ::
 qemu-img convert -O qcow2 "$D" "$M/deb/pipe273.target.qcow2"
+printf '%s\n' "$ANATHEMA_REV" >"$M/copia-rev"
 truncate -s 64M "$M/stick/stick.img"; mformat -i "$M/stick/stick.img" -F ::
 mmd -i "$M/stick/stick.img" ::/EFI ::/EFI/BOOT ::/anathema
 echo caricatore >"$W/c"; mcopy -i "$M/stick/stick.img" "$W/c" ::/EFI/BOOT/BOOTX64.EFI; mcopy -i "$M/stick/stick.img" "$W/c" ::/anathema/x

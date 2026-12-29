@@ -449,6 +449,46 @@ class PersonalCopy(Build):
         (creds / "user").write_text("anathema\n")
         (creds / "password").write_text("Xy7\n")
         self.assertEqual(hana.macos_login(), ("anathema", "Xy7"))
+        self.assertEqual(hana.disk_login(), ("anathema", "Xy7", "copia"))
+        written = hana.work_dir() / "m27/scritto.txt"
+        written.write_text("disco=/dev/sdc\naccesso=base\n")
+        self.assertEqual(hana.disk_login(), ("anathema", "Hackmate2026!", "base"))
+        self.assertEqual(hana.macos_login(), ("anathema", "Hackmate2026!"))
+        written.write_text("disco=/dev/sdc\naccesso=scelta\n")
+        self.assertEqual(hana.disk_login(), ("anathema", "", "scelta"), "after a restart of the live nobody knows it")
+
+    def test_macos_password_goes_to_the_script_from_stdin_only(self):
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        fake = subprocess.Popen
+
+        def popen(cmd, **kw):
+            proc = fake(cmd, **kw)
+            proc.stdin = os.fdopen(write, "wb")
+            return proc
+        subprocess.Popen = popen
+        ok, msg = hana.start("scrivi", "/dev/sdc", password="Segreta 2027")
+        self.assertTrue(ok, msg)
+        self.assertEqual(os.read(read, 100), b"Segreta 2027\n")
+        cmd, kw = self.popen[-1]
+        self.assertEqual(kw["stdin"], subprocess.PIPE)
+        self.assertEqual(kw["env"]["HML_ACCESSO"], "scelta")
+        self.assertNotIn("Segreta", str(cmd) + str(kw["env"]))
+        kept = hana.hs.RUN / "macos-password"
+        self.assertEqual(kept.read_text(), "Segreta 2027")
+        if os.name == "posix":
+            self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
+        self.assertEqual([str(f) for f in hana.work_dir().rglob("*") if f.is_file() and "Segreta" in f.read_text(errors="replace")],
+                         [], "nothing in the work area, which may be the stick")
+        (hana.work_dir() / "m27").mkdir(parents=True, exist_ok=True)
+        (hana.work_dir() / "m27/scritto.txt").write_text("accesso=scelta\n")
+        self.assertEqual(hana.disk_login()[1:], ("Segreta 2027", "scelta"))
+        self.assertEqual(hana.macos_login()[1], "Segreta 2027", "what the assistance removes from its texts")
+        subprocess.Popen = fake
+        hana.start("scrivi", "/dev/sdc")
+        self.assertEqual(self.popen[-1][1]["stdin"], subprocess.DEVNULL)
+        self.assertNotIn("HML_ACCESSO", self.popen[-1][1]["env"])
+        self.assertFalse(kept.exists(), "it was the password of another disk")
 
 
 class IntelDrivers(Build):
@@ -853,6 +893,7 @@ class IntelScript(unittest.TestCase):
         (self.tmp / "w/m27/stick").mkdir(parents=True)
         (self.tmp / "w/m27/stick/stick.img").write_text("prima")
         (self.tmp / "w/m27/target_uuid").write_text("UUID\n")
+        (self.tmp / "w/m27/copia-rev").write_text(hana.ANATHEMA_REV[:7] + "\n")
 
     def run_phase(self, body: str, licenses: str = "AGREE", metal: str = "", audio: str = "", phase: str = "intel",
                   gl: str | None = None, **more: str) -> subprocess.CompletedProcess:
@@ -865,8 +906,55 @@ class IntelScript(unittest.TestCase):
                    HML_MODELLO="skl", HML_IGPU="59120000", HML_HDMI="D", HML_RETE="1",
                    HML_MEMORIA="19,9", HML_AUDIO=audio, HML_GL="1" if gl is not None else "0")
         env.update(more)
-        return subprocess.run(["bash", "hml/costruisci-in-alpine.sh", phase], env=env, cwd=self.tmp,
+        return subprocess.run(["bash", "hml/costruisci-in-alpine.sh", phase, "disco-che-non-c-e"], env=env, cwd=self.tmp,
                               capture_output=True, text=True, encoding="utf-8")
+
+    def test_only_a_copy_of_this_anathema(self):
+        """copia-rev right, different or missing: with another version nothing is built, written or changed."""
+        rev = self.tmp / "w/m27/copia-rev"
+        (self.tmp / "w/m27/deb").mkdir()
+        (self.tmp / "w/m27/deb/pipe273.target.qcow2").write_text("disco")
+        for text in (hana.ANATHEMA_REV[:7] + "\n", hana.ANATHEMA_REV + "\n"):
+            rev.write_text(text)
+            out = self.run_phase("echo driver\n")
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            write = self.run_phase("echo mai\n", phase="scrivi")
+            self.assertEqual(write.returncode, 2, "the copy is fine, the disk is missing: " + write.stdout + write.stderr)
+        (self.tmp / "w/m27/intel.txt").unlink()
+        for text, it, en in (("d7a1104\n", "un'altra versione di Anathema: d7a1104", "another version of Anathema: d7a1104"),
+                             ("", "Non si sa con quale versione", "is unknown"),
+                             (None, "Non si sa con quale versione", "is unknown")):
+            rev.unlink(missing_ok=True)
+            if text is not None:
+                rev.write_text(text)
+            for phase, licenses in (("intel", "AGREE"), ("intel", ""), ("corredo", "AGREE"), ("scrivi", "")):
+                with self.subTest(rev=text, phase=phase, licenses=licenses):
+                    out = self.run_phase("echo toccato >w/toccato\n", phase=phase, licenses=licenses)
+                    self.assertEqual(out.returncode, 8, out.stdout + out.stderr)
+                    for words in (it, en, "rifai la copia", "build the copy again",
+                                  f"anathema-risultato-{hana.ANATHEMA_REV[:7]}.tar.zst.aes"):
+                        self.assertIn(words, out.stdout)
+                    self.assertFalse((self.tmp / "w/toccato").exists())
+                    self.assertFalse((self.tmp / "w/m27/intel.txt").exists())
+                    self.assertFalse((self.tmp / "w/m27/corredo").exists())
+                    self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_text(), "prima")
+        self.assertRegex((self.tmp / "w/logs/riepilogo.txt").read_text(), r"copia-versione +ERRORE 1")
+
+    def test_a_build_left_by_another_anathema_is_not_resumed(self):
+        m27 = self.tmp / "w/m27"
+        (m27 / ".fatto-81").write_text("")
+        for rev, said in (("d7a1104c9a0aab6875da7c0f14e9742f0544db77", True), (None, True), (hana.ANATHEMA_REV, False)):
+            (m27 / "lavoro-rev").unlink(missing_ok=True)
+            if rev:
+                (m27 / "lavoro-rev").write_text(rev + "\n")
+            # apk missing or failing stops the good one right after the check
+            (self.tmp / "bin").mkdir(exist_ok=True)
+            (self.tmp / "bin/apk").write_bytes(b"#!/bin/sh\nexit 1\n")
+            (self.tmp / "bin/apk").chmod(0o755)
+            out = self.run_phase("echo mai\n", phase="completa",
+                                 PATH=f"{self.tmp / 'bin'}{os.pathsep}{os.environ['PATH']}")
+            self.assertEqual("lasciata a metà" in out.stdout, said, out.stdout + out.stderr)
+            self.assertEqual(out.returncode == 8, said, out.stdout + out.stderr)
 
     def test_network_driver_reaches_the_script(self):
         out = self.run_phase('echo "rete $HML_RETE"\n', HML_RETE="re")
@@ -1283,7 +1371,8 @@ class ImportScript(unittest.TestCase):
         (src / "stick").mkdir()
         (src / "deb/pipe273.target.qcow2").write_bytes(os.urandom(100000))
         (src / "stick/stick.img").write_bytes(b"stick")
-        self.encrypt(src, ["deb/pipe273.target.qcow2", "stick/stick.img"], web / "copia.aes")
+        (src / "copia-rev").write_text(hana.ANATHEMA_REV + "\n")     # anathema-prova writes it in the copy
+        self.encrypt(src, ["deb/pipe273.target.qcow2", "stick/stick.img", "copia-rev"], web / "copia.aes")
         (web / "pagina").write_text("<!DOCTYPE html><html>Accedi</html>")
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(web))
         handler.log_message = lambda *a: None
@@ -1302,6 +1391,18 @@ class ImportScript(unittest.TestCase):
         self.assertIn("già scaricata", good.stdout, "not downloaded twice")
         self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_bytes(), b"stick")
         self.assertFalse((self.tmp / "w/scaricata/copia.aes").exists(), "the download is deleted once opened")
+        self.assertEqual((self.tmp / "w/m27/copia-rev").read_text(), hana.ANATHEMA_REV + "\n")
+        # an older copy, known from its name, and one nobody knows: refused, and the copy already there stays
+        (src / "stick/stick.img").write_bytes(b"vecchia")
+        for name, said in (("anathema-risultato-d7a1104.tar.zst.aes", "un'altra versione di Anathema: d7a1104"),
+                           ("senza-nome.aes", "Non si sa con quale versione")):
+            self.encrypt(src, ["deb/pipe273.target.qcow2", "stick/stick.img"], web / name)
+            old = self.run_import("risultato", f"{base}/{name}", self.key)
+            self.assertEqual(old.returncode, 8, old.stdout + old.stderr)
+            self.assertIn(said, old.stdout)
+            self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_bytes(), b"stick")
+            self.assertEqual((self.tmp / "w/m27/copia-rev").read_text(), hana.ANATHEMA_REV + "\n")
+            self.assertEqual(list((self.tmp / "w/scaricata").iterdir()), [], "downloaded again the next time")
 
     def test_google_drive_link(self):
         import http.server
@@ -1322,6 +1423,9 @@ class ImportScript(unittest.TestCase):
 
             def send(self, ctype, body):
                 self.send_response(200)
+                if ctype == "application/octet-stream":     # the name is only here, as on Google Drive
+                    self.send_header("Content-Disposition", 'attachment; filename="anathema-risultato-'
+                                     f'{hana.ANATHEMA_REV[:7]}.tar.zst.aes"')
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -1363,6 +1467,7 @@ class ImportScript(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_bytes(), b"stick")
         self.assertTrue(any(p.startswith("/vero?") for p in seen), "went past the warning page")
+        self.assertEqual((self.tmp / "w/m27/copia-rev").read_text(), hana.ANATHEMA_REV[:7] + "\n", "from the site's name")
         # a shortened link (tinyurl and the like) that redirects to the Drive share link
         shutil.rmtree(self.tmp / "w", ignore_errors=True)
         short = self.run_import("risultato", f"http://127.0.0.1:{server.server_port}/corto", self.key,
@@ -1815,6 +1920,8 @@ class Script(unittest.TestCase):
             self.assertIn(phase, text)
         workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/anathema-prova.yml").read_text()
         line = next(l for l in workflow.splitlines() if l.strip().startswith("ANATHEMA_REV:"))
+        self.assertIn("anathema-risultato-${ANATHEMA_REV:0:7}.tar.zst.aes", workflow, "the import reads the version there")
+        self.assertIn('TC="$TC copia-rev"', workflow)
         self.assertIn(f"'{hana.ANATHEMA_REV}'", line, "live and CI build the same version (unless «versione» is given)")
         self.assertTrue((LIB / f"anathema/m27src-{hana.ANATHEMA_REV[:7]}.Cargo.lock").is_file())
         self.assertTrue(list((LIB / f"anathema/patches/{hana.ANATHEMA_REV[:7]}").glob("*.patch")), "patches per version")
