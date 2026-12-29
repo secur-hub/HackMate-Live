@@ -25,6 +25,8 @@
  * PREPARE_FOR_CHANGE) finché risponde pronto, CDCLK_CTL con il divisore in override (Display WA #1183), frequenza
  * nuova, override tolto, poi al pcode il livello di tensione. La VCO di DPLL0 (8100 o 8640 MHz) non cambia: con 8100
  * si arriva a 675 MHz, con 8640 a 617,14; 540 c'è con tutte e due.
+ * Con l'argomento di avvio hml-ytile=1 (spento se manca): la proprietà «AAPL,GfxYTile» = 1, che la guida di WhateverGreen
+ * consiglia per le schede Skylake con i driver Kaby Lake (difetti e sfarfallii, acidanthera/bugtracker 2088).
  * Poi la ricerca dei driver riparte e quelli Intel trovano la scheda. Il driver resta attaccato (con una sua
  * categoria, senza togliere il posto a nessuno): le funzioni nuove stanno nel suo codice.
  */
@@ -317,6 +319,12 @@ IOService *HMLGraficaIntel::probe(IOService *provider, SInt32 *score)
     }
     if (!pci->getProperty("AAPL,slot-name")) {
         pci->setProperty("AAPL,slot-name", (void *)"Built In", 9);
+    }
+    UInt32 ytile = 0;
+    if (PE_parse_boot_argn("hml-ytile", &ytile, sizeof(ytile)) && ytile && !pci->getProperty("AAPL,GfxYTile")) {
+        uint32_t uno = 1;                                           // un dato di 4 byte, 01 00 00 00, come con OpenCore
+        pci->setProperty("AAPL,GfxYTile", &uno, sizeof(uno));
+        IOLog("HMLGraficaIntel: AAPL,GfxYTile = 1\n");
     }
     if (!want || gDev) {
         return this;

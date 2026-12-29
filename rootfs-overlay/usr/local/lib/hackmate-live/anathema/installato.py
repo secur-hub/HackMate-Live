@@ -39,7 +39,7 @@ SCELTE = ("modello", "piattaforma", "hdmi", "memoria", "rete", "audio", "metal",
 SI_NO = ("metal", "opengl", "portatile", "senza_intel")
 # gli argomenti di avvio che scriviamo noi o il passo 70: tutto il resto (boot-uuid, anxwifi_*, parole mai viste) resta fuori
 ARGOMENTI = frozenset("""-v keepsyms debug npci dart cpus kt_fixed_zones kt_var_heaps rd ipc_control_port_options serial anxlog dk
-    m27aot_crash_detail anacpi_events anx_no_trust_list anxcsrint anx_apple_internal hml-cdclk io""".split())
+    m27aot_crash_detail anacpi_events anx_no_trust_list anxcsrint anx_apple_internal hml-cdclk hml-ytile io""".split())
 IN_PIU = ("anathema/xargs-prima.txt", "anathema/usbmap.txt")        # li aggiunge «scrivi» dopo il caricatore
 # li scrive il caricatore a ogni avvio: mai nella scheda, o il disco sembrerebbe cambiato da qualcuno
 DEL_CARICATORE = ("anathema/boot.log", "anathema/usbseen.txt")

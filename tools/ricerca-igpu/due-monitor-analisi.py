@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Il driver dello schermo KBL vero, visto per i due monitor: solo nomi e numeri, mai il codice. Serve capstone.
 
-    due-monitor-analisi.py DRIVER
+    due-monitor-analisi.py DRIVER [ALTRO ...]
 
 Dice se due-monitor.py riconosce la funzione, chi la chiama e che cosa fa della risposta, che cosa chiama hwSetMode, e quali
 funzioni si occupano della memoria dello schermo divisa fra le uscite (DBUF, watermark) e di quando una resta senza dati.
@@ -108,4 +108,34 @@ def main(p):
         print("  ", n)
 
 
+def ytile(p):
+    """Le parole dell'eseguibile che parlano di Y-tile, e quali funzioni le leggono."""
+    d = Path(p).read_bytes()
+    codice, nomi, _ = carica(d)
+    va0, md = sorted(nomi), capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    q, sezioni = 32, []
+    for _ in range(struct.unpack_from("<I", d, 16)[0]):
+        cmd, size = struct.unpack_from("<II", d, q)
+        if cmd == 0x19:
+            for k in range(struct.unpack_from("<I", d, q + 64)[0]):
+                s = q + 72 + k * 80
+                sezioni.append((*struct.unpack_from("<QQ", d, s + 32), struct.unpack_from("<I", d, s + 48)[0]))
+        q += size
+    parole = {}
+    for m in re.finditer(rb"[ -~]*YTil[ -~]*", d):
+        for va, n, f in sezioni:
+            if f and f <= m.start() < f + n:
+                parole[va + m.start() - f] = m[0].decode()
+    print(f"\n{Path(p).name}: parole con YTile: {sorted(set(parole.values())) or 'nessuna'}")
+    for a, n, f in codice:
+        for m in re.finditer(rb"[\x48\x4c]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]", d[f:f + n]):
+            dove = a + m.start()
+            v = dove + 7 + struct.unpack_from("<i", d, f + m.start() + 3)[0]
+            if v in parole:
+                print("  ", parole[v], "letta da", corto(nomi[va0[bisect.bisect_right(va0, dove) - 1]]))
+    print("  funzioni con YTile nel nome:", ", ".join(sorted({corto(x) for x in nomi.values() if "ytile" in x.lower()})) or "nessuna")
+
+
 main(sys.argv[1])
+for altro in sys.argv[1:]:
+    ytile(altro)

@@ -111,7 +111,7 @@ jobs:
       - name: Due monitor (solo nomi e numeri)
         run: |
           set -o pipefail
-          "$LAVORO/venv/bin/python" -I tools/ricerca-igpu/due-monitor-analisi.py "$LAVORO/driver/AppleIntelKBLGraphicsFramebuffer" |
+          "$LAVORO/venv/bin/python" -I tools/ricerca-igpu/due-monitor-analisi.py "$LAVORO/driver/AppleIntelKBLGraphicsFramebuffer" "$LAVORO/driver/AppleIntelKBLGraphics" |
             tee "$LAVORO/rapporto-kernel-campo.txt"
 
       - name: Rapporto (solo testo)

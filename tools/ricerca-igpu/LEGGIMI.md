@@ -25,6 +25,8 @@ testo (nomi di file, simboli, classi, metodi, grandezze).
   di i915 (`skl_set_cdclk`): pcode «pronto», `CDCLK_CTL` con l'override del divisore, pcode con la tensione; la VCO di
   DPLL0 non cambia. Provato nel simulatore (NUC8 a 4K e 60 Hz), **mai su un PC vero**. Per leggere sul PC quanto lascia
   il BIOS c'è `hml-cdclk-info` nella live.
+- `HMLGraficaIntel/` con `hml-ytile=1` (spento se manca): mette `AAPL,GfxYTile` = 1, che la guida di WhateverGreen consiglia
+  per le schede Skylake con i driver Kaby Lake. Per lo sfarfallio con due monitor: **non ancora provato su un PC vero**.
 - `opengl-intel.sh` (con `anathema-media-x86.patch`): l'OpenGL accelerato Intel della live, parte facoltativa del
   passo «Driver Intel» (`prepara`: driver GL di Tahoe ricostruito dalla cache come in `gl-pezzi.sh`; `installa DISCO`:
   copiato nel volume di macOS 27 dopo «scrivi»). Anche questo va nella ISO; la prova della strada intera è
