@@ -781,7 +781,11 @@ sub pericoloso {    # si chiede a chi è davanti
     my $t = shift =~ s/\A\s*sudo\s+(?!-)//r;               # con sudo c'è già la richiesta di macOS
     return !si_vede_intero($t) || !legge_e_basta($t) || $t =~ $PERICOLO || semplice($t) =~ $PERICOLO ? 1 : 0;
 }
-sub vietato { my $t = shift =~ s/\A\s+//r; return $t =~ $VIETATO || semplice($t) =~ $VIETATO ? 1 : 0 }
+sub vietato {
+    my $t = shift =~ s/\A\s+//r;
+    return 1 if $t =~ /\\\n/ && semplice($t) =~ /sudo/;     # spezzato su due righe con una barra: sudo si deve leggere intero
+    return $t =~ $VIETATO || semplice($t) =~ $VIETATO ? 1 : 0
+}
 
 # pid => inizio di quello che è vivo e nato dai pid dati, compresi: i figli, e chi è rimasto nel loro gruppo anche se il padre
 # è già finito. Un pid con un altro inizio è un altro processo; un inizio non dato vuol dire «appena avviato da noi».
@@ -881,6 +885,7 @@ my ($numero, $letto, $punto, $aperta, @uscita) = (int(time * 1000), 0, 0, 0);
 my ($prossimo_giro, $pausa, $rete_occupata, $collegato_da) = (0, 1, 0, 0);
 my (%figli, @coda_lavori, $lavoro);
 my ($privati_pronti, $privati_scade, $privati_in_corso) = (0, 0, 0);
+my ($PAUSA_COMANDI, $chiesto_il) = (30, 0);               # secondi fra due richieste del controllo completo
 my $blocco = 0;                                           # chiesto il controllo completo, ma la password risulta quella pubblica
 my ($comandi, $comando, %rimasti) = (0);                  # controllo completo acceso; comando in corso; lasciati in sottofondo
 my ($vista, $guardata, $guarda_in_corso, $inviati, $acceso) = (0, 0, 0, 0, 0);
@@ -1133,7 +1138,12 @@ sub esegui {
     }
     return esito($r, 'ok', L('È già acceso', 'It is already on')) if $passo eq 'comandi' && $comandi;
     return esito($r, 'errore', L('C\'è già una richiesta che aspetta risposta', 'Another request is still waiting')) if $richiesta;
-    return if $passo eq 'comandi' && controllo_negato($r);
+    if ($passo eq 'comandi') {                             # ogni richiesta prova una password per ogni conto: mai a raffica
+        my $resta = int($chiesto_il + $PAUSA_COMANDI - time + 0.999);
+        return esito($r, 'errore', L("Troppo presto: riprova fra $resta secondi", "Too soon: try again in $resta seconds")) if $resta > 0 && $resta <= $PAUSA_COMANDI;
+        $chiesto_il = time;
+        return if controllo_negato($r);
+    }
     domanda($r, $passo eq 'comandi' ? (parola => L('ACCETTO', 'ACCEPT')) : ());
     riga(L('Chiede: ', 'Asks: ') . $r->{nome});
     esito($r, 'attesa', L('Aspetto il sì sul computer', 'Waiting for the yes on the computer'));

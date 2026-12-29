@@ -197,7 +197,7 @@ class Registri(Base):
                   "dscl . -passwd /Users/a x y", "dscl . passwd /Users/a", "dscl . -authonly a x", "dscl -u a -P x . -read /Users/a", "dscl . -read /Users/a ShadowHashData",
                   "security unlock-keychain -p x", "security find-generic-password -w", "security dump-keychain", "security authorize -u a", "security import a.p12 -P x",
                   "sysadminctl -adminUser a -adminPassword x -addUser b", "passwd", "expect -c 'spawn sudo id'", "login a", "ls; sudo id", "sudo id; sudo ls", "echo x | /usr/bin/sudo id",
-                  "/usr/bin/sudo id", "(sudo id)", "sudo -u tizio -S id", "sudo -u tizio '-S' id", "sudo -u -S id", "sudo -u tizio sudo id", "sudo -S -u tizio id", "sudo sh -c 'sudo -S id'", "env sudo id", "sudo su -", "echo x | env A=1 su root", "nohup /usr/bin/login a", "dseditgroup -o edit -u a -P x -a b admin",
+                  "/usr/bin/sudo id", "(sudo id)", "sudo -u tizio -S id", "sudo -u tizio '-S' id", "sudo -u -S id", "sudo -u tizio sudo id", "sudo -S -u tizio id", "sudo \\\n-S id", "sudo\\\n -S id", "sudo \\\nid", "su\\\ndo -S id", "sudo -u tizio \\\n-S id", "\\\nsudo id", "sudo sh -c 'sudo -S id'", "env sudo id", "sudo su -", "echo x | env A=1 su root", "nohup /usr/bin/login a", "dseditgroup -o edit -u a -P x -a b admin",
                   "dseditgroup -p -o edit -a b admin", "security execute-with-privileges /usr/bin/id"):
             self.assertEqual(self.giudizi([t])[0][2], 1, t)
         for t in ("sudo id", "sudo dmesg", "log show --last 5m", "ls /Users/Shared", "security list-smartcards", "dscl . -list /Groups", "echo resumed suspended", "cat /var/log/su.log", "pgrep loginwindow", "ps aux | grep login", "man su", "sudo -v", " sudo id", "sudo -u tizio id", "sudo -u tizio /usr/bin/id -u", "which su", "dseditgroup -o read admin", "cat /etc/sudoers"):
@@ -529,8 +529,21 @@ class Dialogo(Base):
             subprocess.run(["sudo", "install", "-m", "755", str(self.dir / "dscl"), "/usr/bin/dscl"], check=True)
             self.addCleanup(subprocess.run, ["sudo", "rm", "-f", "/usr/bin/dscl"])
 
-    def rifiutato(self, id_):
+    def chiede_controllo(self, id_):
+        """Fra due richieste ci vogliono 30 secondi: prima di allora non si prova nessuna password."""
+        resta = getattr(self, "chiesto", 0) + 31 - time.time()
+        if resta > 5:
+            visti = Path("/tmp/hml-dscl-visti")
+            prima = visti.read_text() if visti.exists() else ""
+            self.manda(t="esegui", id=id_ + "p", passo="comandi")
+            self.assertIn("Troppo presto", self.esito(id_ + "p")["testo"])
+            self.assertEqual(visti.read_text() if visti.exists() else "", prima)
+        time.sleep(max(0, resta))
         self.manda(t="esegui", id=id_, passo="comandi")
+        self.chiesto = time.time()
+
+    def rifiutato(self, id_):
+        self.chiede_controllo(id_)
         m = self.esito(id_)
         self.assertEqual((m["livello"], "pubblica" in m["testo"]), ("errore", True))
         d = self.finche(lambda d: d["blocco"], "la spiegazione")
@@ -546,7 +559,7 @@ class Dialogo(Base):
             self.dscl("0\n")                                                 # la password pubblica apre ancora
             self.rifiutato("c1")
             self.dscl(SBAGLIATA)
-        self.manda(t="esegui", id="cc", passo="comandi")
+        self.chiede_controllo("cc")
         r = self.finche(lambda d: d["richiesta"])["richiesta"]
         self.assertEqual(r["parola"], "ACCETTO")
         self.risponde(r)
