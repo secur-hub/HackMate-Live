@@ -411,7 +411,7 @@ function run(argv) {
   };
   const prova = (che) => {
     if (finita) return;
-    try { che(); if (!w.isVisible && !w.isMiniaturized && !app.isHidden) basta(); } catch (e) { guasto = e; basta(); }
+    try { che(); if (!w.isVisible && !w.isMiniaturized && !app.isHidden) basta(); } catch (e) { guasto = e; console.log('guasto: ' + e); basta(); }
   };
   evento = (e, manda) => prova(() => guardaEvento(e, manda));
   passo = () => prova(ogniTanto);
