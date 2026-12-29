@@ -43,6 +43,9 @@ def premi(nome: str) -> None:
         time.sleep(0.3)
     print(r, flush=True)
     if not r.startswith("premuto"):
+        print(finestra("leggi"))
+        print(subprocess.run("pid=$(pgrep -f Resources/finestra.js | head -1); ps -o pid,stat,time,etime -p $pid; sample $pid 3 2>/dev/null | sed -n '/Call graph/,/Total number/p' | cut -c1-210 | head -150; cat /tmp/hml-err",
+                             shell=True, capture_output=True, text=True).stdout, flush=True)
         sys.exit(f"::error::pulsante {nome}: {r}")
 
 

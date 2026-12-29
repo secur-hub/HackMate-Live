@@ -375,11 +375,11 @@ function run(argv) {
     if (tipo === 1 && !app.isActive) avanti();
     quando();
     if (d && [1, 2, 10].includes(tipo)) guarda();           // uno per volta: due clic nello stesso giro si annullerebbero
-    if (clic && !clic.finito && (tipo === 2 || (tipo === 1 && !(Number($.NSEvent.pressedMouseButtons) & 1)))) clic.finito = Date.now();
   };
   const ogniTanto = () => {
     quando();
     const adesso = Date.now();
+    if (clic && !clic.finito && !(Number($.NSEvent.pressedMouseButtons) & 1)) clic.finito = adesso;       // rilasciato
     if (d) guarda();                                        // prima di leggere: il clic era per la domanda di prima
     if (adesso - data >= 300) {
       data = adesso;
