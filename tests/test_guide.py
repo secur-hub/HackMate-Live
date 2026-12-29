@@ -209,7 +209,7 @@ class GuideFlow(unittest.TestCase):
                 self.assertEqual(app.sym.ok, "[OK]")
                 await pilot.press("f9")
                 await pilot.pause(0.3)
-                for _ in range(8):
+                for _ in range(9):
                     await pilot.press("down")
                 await pilot.press("enter")              # Apri una shell (dopo le due voci di Anathema)
                 await pilot.pause(0.3)
@@ -266,7 +266,7 @@ class GuideFlow(unittest.TestCase):
                 app = guide.Guide()
                 async with app.run_test(size=size) as pilot:
                     await pilot.pause(0.5)
-                    await pilot.press("f9", *["down"] * 9, "enter")
+                    await pilot.press("f9", *["down"] * 10, "enter")
                     await pilot.pause(0.6)
                     self.assertIsInstance(app.screen, guide.AssistScreen)
                     self.assertIn("https://esempio.it/a/", self._texts(app.screen))
@@ -1205,7 +1205,7 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.5)
                 await pilot.press("f9")
                 await pilot.pause(0.3)
-                for _ in range(5):
+                for _ in range(6):
                     await pilot.press("down")
                 await pilot.press("enter")              # Avvia subito Stambha
                 await pilot.pause(0.3)
@@ -1277,7 +1277,7 @@ class GuideFlow(unittest.TestCase):
         async def go():
             await pilot.press("f9")
             await pilot.pause(0.3)
-            for _ in range(6):
+            for _ in range(7):
                 await pilot.press("down")
             await pilot.press("enter")                  # Rapporto hardware per Anathema
             await pilot.pause(1.2)
@@ -2861,7 +2861,7 @@ class GuideFlow(unittest.TestCase):
                 await pilot.pause(0.5)
                 await pilot.press("f9")
                 await pilot.pause(0.3)
-                for _ in range(7):
+                for _ in range(8):
                     await pilot.press("down")
                 await pilot.press("enter")
                 await pilot.pause(1.5)
@@ -3008,7 +3008,7 @@ class GuideFlow(unittest.TestCase):
                 self.assertIn("Internet funziona", self._texts(app.screen))
                 await pilot.press("f9")
                 await pilot.pause(0.3)
-                await pilot.press(*["down"] * 3, "enter")    # Lingua / Language
+                await pilot.press(*["down"] * 4, "enter")    # Lingua / Language
                 await pilot.pause(0.5)
                 self.assertIsInstance(app.screen, guide.ChoiceModal)
                 await pilot.press("down", "enter")            # English
