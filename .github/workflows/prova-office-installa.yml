@@ -36,7 +36,7 @@ jobs:
 
   motore:       # Wine e i nostri pezzi montati una volta sola: nessun file di Office. Si copiano soltanto file, quindi non serve un Mac
     needs: attrezzi
-    if: ${{ !contains(github.event.head_commit.message, 'solo finestre') }}
+    if: ${{ !contains(github.event.head_commit.message, 'solo finestre') && !contains(github.event.head_commit.message, 'mai aperto') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -62,6 +62,23 @@ jobs:
           gh run download "$PROGRAMMI_DA" $G -n programmi-prove; tar xzf prove.tgz; cp "$(find . -name opengl-processore.dylib | head -1)" .
           gh run download "$GITHUB_RUN_ID" $G -n office-nostre -D nostre; chmod +x */monta.sh; ls
           bash "$GITHUB_WORKSPACE/tools/office-installa/prova-finestre.sh" "$L"
+
+  dopo-office:  # Office si installa e non si apre mai: dopo un riavvio di Wine i programmi aprono ancora le finestre? Motore nuovo e di prima
+    needs: attrezzi
+    if: contains(github.event.head_commit.message, 'mai aperto')
+    strategy: { fail-fast: false, matrix: { include: [ { quale: nuovo, unito: "52448554238" }, { quale: prima, unito: "52348156052" } ] } }
+    name: dopo-office (${{ matrix.quale }})
+    runs-on: macos-15-intel
+    timeout-minutes: 110
+    env: { GH_TOKEN: "${{ github.token }}", PRIMA_DA: "52348156052", WINEBOOT_DA: "52484337447" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          L=$HOME/lavoro; mkdir -p "$L"; echo "LAVORO=$L" >> "$GITHUB_ENV"
+          bash tools/office-installa/motore.sh "$RUNNER_TEMP/m" "${{ matrix.unito }}"; tar xzf "$RUNNER_TEMP/m/motore.tar.gz" -C "$L"; rm -rf "$RUNNER_TEMP/m"
+          bash tools/office-installa/scarica.sh "$L/sorgente"; df -h / | tail -1
+      - run: |
+          echo "== motore: ${{ matrix.quale }}"; bash "$LAVORO/attrezzi/prova.sh" win11 finestre
 
   installa:
     needs: motore

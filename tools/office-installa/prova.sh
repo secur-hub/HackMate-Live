@@ -111,6 +111,7 @@ ls -l "$C/Program Files/Microsoft Office/root/vreg" 2>/dev/null | awk 'NR>1{prin
 (cd "$C/Program Files" && find . -iname "riched20.dll" -exec ls -l {} \; | awk '{print "riched20 di Office:", $5, $9, $10, $11, $12, $13}')
 echo "RISULTATO $WIN: installazione uscita $esito"
 [ -f "$O/WINWORD.EXE" ] || { spegni; exit 1; }
+if [ "$PROVE" = finestre ]; then . "$Q/dopo-office.sh"; spegni; exit 0; fi
 spegni; sicurezza; entro 90 wine net start ClickToRunSvc 2>/dev/null | tr -d '\r' | tail -3
 for f in "$T"/Appv*64.dll "$T"/C2R64.dll; do [ -f "$f" ] && [ ! -e "$O/$(basename "$f")" ] && cp "$f" "$O/"; done
 # Il nostro documento: la stessa frase con dieci caratteri diversi (la cifra dice quale), per confrontarne la larghezza
