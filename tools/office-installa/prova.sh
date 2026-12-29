@@ -46,7 +46,14 @@ misura() {
 }
 sicurezza() { entro 40 wine net start SamSs > /dev/null 2>&1; }
 echo "== Windows: $WIN"; sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string hw.ncpu | tr '\n' ' '; df -h . | tail -1
+# Le cartelle personali di Windows dell'utente: ci sono, e dove portano? Mai il nome dell'utente
+cartelle() { local io=$(id -un) d k; echo "== cartelle dell'utente"; echo "utenti nel modello: $(ls "$W/run/template/drive_c/users" | sed "s/^$io\$/lo stesso di adesso/" | tr '\n' ' ')"
+  for d in Desktop Documents Downloads Music Pictures Videos Favorites AppData/Roaming AppData/Local Temp; do k="$C/users/$io/$d"
+    echo "  $d: $([ -L "$k" ] && echo 'collegamento, '; [ -d "$k" ] && echo "c'è" || echo manca); nel Mac: $([ -d "$HOME/$d" ] && echo "c'è" || echo manca)" | tr -s '\n' ' '; echo; done; }
 cp -cR "$W/run/template" "$WINEPREFIX"
+# Il modello ha solo le cartelle dell'utente che l'ha fatto: a un altro mancano Scrivania, Documenti e le altre, e senza Scrivania Excel non apre
+# i documenti. Il rimedio, finché non è nel motore: Wine rifà la preparazione dell'utente
+cartelle; [ -d "$C/users/$(id -un)/Desktop" ] || { passo cartelle 240 wine wineboot -u; entro 60 "$W/run/bin/wineserver" -w 2>/dev/null; cartelle; }
 passo versione 240 wine winecfg -v "$WIN"; passo ver 120 wine cmd /c ver; tr -d '\r' < "$R/ver.log" | grep -i windows
 for a in x86_64 x86; do passo "gecko-$a" 240 wine msiexec /i "Z:$W/wine-gecko-2.47.4-$a.msi" /qn; done
 # Diagnostica e esperienze connesse spente (criteri documentati da Microsoft), disegno affidato a Direct3D: spento, Word non crea nemmeno le immagini delle finestre e restano vuote
@@ -161,10 +168,7 @@ avanti() { # programma
 consumo() { local a b m; a=$(ps -axo time,args | grep -i "$1" | grep -v grep | awk '{n=split($1,t,":"); s=0; for(i=1;i<=n;i++) s=s*60+t[i]; k+=s}END{print k+0}'); sleep 60
   b=$(ps -axo time,args | grep -i "$1" | grep -v grep | awk '{n=split($1,t,":"); s=0; for(i=1;i<=n;i++) s=s*60+t[i]; k+=s}END{print k+0}'); m=$(ps -axo rss,args | grep -i "$1" | grep -v grep | awk '{k+=$1}END{printf "%.0f", k/1024}')
   echo "CONSUMO $2: memoria $m MB, processore $(awk -v a="$a" -v b="$b" 'BEGIN{printf "%.0f", (b-a)/0.6}')% di uno"; }
-# Le cartelle personali di Windows dell'utente: ci sono, e dove portano? Mai il nome dell'utente
-cartelle() { local io=$(id -un) d k; echo "== cartelle dell'utente"; echo "utenti nel modello: $(ls "$W/run/template/drive_c/users" | sed "s/^$io\$/lo stesso di adesso/" | tr '\n' ' ')"
-  for d in Desktop Documents Downloads Music Pictures Videos Favorites AppData/Roaming AppData/Local Temp; do k="$C/users/$io/$d"
-    echo "  $d: $([ -L "$k" ] && echo 'collegamento, '; [ -d "$k" ] && echo "c'è" || echo manca); nel Mac: $([ -d "$HOME/$d" ] && echo "c'è" || echo manca)" | tr -s '\n' ' '; echo; done; }
+disegno_nuovo() { local f; spegni; find "$W/run/lib" "$C/windows/system32" -name d2d1.dll -not -path '*i386*' | while read -r f; do rm -f "$f"; cp "$W/pezzi/d2d1-prova.dll" "$f"; echo "Direct2D di prova: ${f#$W/}"; done; }
 chiudi_office() { pkill -9 -f 'WINWORD.EXE'; pkill -9 -f 'EXCEL.EXE'; pkill -9 -f 'POWERPNT.EXE'; sleep 4; }
 if [ "$PROVE" = stabile ]; then
   for x in 'WINWORD OpusApp C:\prova.rtf' 'EXCEL XLMAIN C:\prova.csv' 'POWERPNT PPTFrameClass C:\scaletta.rtf'; do set -- $x; echo "== quindici minuti: $1"
@@ -211,7 +215,7 @@ if [ "$PROVE" = uso ]; then
   # Senza tracce pesanti: così i primi salvataggi arrivano prima che Office consideri scaduta la licenza, come succede a Word dopo un minuto
   prova_uso powerpoint PPTFrameClass "Secondo documento"
   # Con la libreria Direct2D nuova (patch 51-54), che non è ancora nel motore
-  spegni; find "$W/run/lib" "$C/windows/system32" -name d2d1.dll -not -path '*i386*' | while read -r f; do rm -f "$f"; cp "$W/pezzi/d2d1-prova.dll" "$f"; echo "Direct2D di prova: ${f#$W/}"; done
+  disegno_nuovo
   # Che cosa manca a Direct2D quando Office disegna senza Direct3D: solo le chiamate agli effetti, mai testo né contenuto di file
   V='HKCU\Software\Microsoft\Office\16.0\Common\Graphics'; wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 1 /f > /dev/null 2>&1
   WINEDEBUG=err+all,fixme+all,+d2d ATTESE='20 25 45' apri word-uno WINWORD 'C:\prova.rtf' | grep -E '^(==|AVVIO|--|misura|  (schede|documento))'
@@ -226,23 +230,20 @@ rm -f "$C/caduta.txt"; entro 60 wine "$W/uso.exe" cade > "$R/cade.log" 2>&1 < /d
 # Il controllo: testo disegnato con GDI. Se la misura non lo legge, a sbagliare è la misura
 printf 'Prova di HackMate documento nostro\r\nuno due\r\n' > "$C/controllo.txt"
 ATTESE=20 apri controllo notepad 'C:\controllo.txt'
-# In macOS 27 Excel dice che non può accedere al nostro file, Word apre un documento vuoto. Che cosa risponde Wine, e cambia qualcosa se il file è altrove?
+# In macOS 27: Excel apre il nostro file in C:\, e uno sulla Scrivania del Mac, che per macOS è una cartella protetta?
 perche() {
-  local io=$(id -un) f n d; cartelle
-  echo "== documenti"; mount | grep -E 'on (/|/Volumes/[A-Z]+) ' | cut -c1-160; ls -lO@e "$C/prova.csv" | cut -c1-120 | sed "s/$io/utente/g"
-  # Prima com'è, poi con le cartelle personali create: cambia solo quello
-  for n in prova prova2; do f="C:\\$n.csv"; if [ $n = prova2 ]; then cp "$C/prova.csv" "$C/prova2.csv"; spegni
-      for d in Desktop Documents Downloads Music Pictures Videos; do d="$C/users/$io/$d"; [ -d "$d" ] || { [ ! -L "$d" ] || rm "$d"; mkdir -p "$d"; }; done; cartelle; fi
-    WINEDEBUG=err+all,fixme+all,+file,+volume,+seh,+loaddll,warn+all wine 'C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE' "$f" > "$R/perche-$n.log" 2>&1 < /dev/null & sleep 60
-    echo "-- $n"; finestre | grep -E '^  EXCEL.EXE \[(XLMAIN|NUIDialog)' | cut -c1-130
-    LC_ALL=C grep -aiE "$n\\.csv|volume:" "$R/perche-$n.log" | sed -E "s/$io/utente/g; s/^([0-9a-f]{4}:)+//" | cut -c1-210 | uniq | head -14; pkill -9 -f EXCEL.EXE; sleep 4; done
+  local io=$(id -un) f n; echo "== documenti"; entro 20 cp "$C/prova.csv" "$HOME/Desktop/prova2.csv"; [ -f "$HOME/Desktop/prova2.csv" ] && echo "copia sulla Scrivania del Mac: si" || echo "copia sulla Scrivania del Mac: no"
+  for f in 'C:\prova.csv' "C:\\users\\$io\\Desktop\\prova2.csv"; do n=${f##*\\}; n=${n%.csv}; usa guarda "$f" | sed "s/$io/utente/g" | head -5
+    WINEDEBUG=err+all,fixme+all,+file,+seh,+loaddll,warn+all wine 'C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE' "$f" > "$R/perche-$n.log" 2>&1 < /dev/null & sleep 60
+    echo "-- $n"; finestre | grep -E '^  EXCEL[.]EXE \[(XLMAIN|NUIDialog)' | cut -c1-130; pkill -9 -f EXCEL.EXE; sleep 4; done; rm -f "$HOME/Desktop/prova2.csv"
 }
 [ -z "${SENZA_PYTHON:-}" ] || perche
 for g in 1 2; do
   WINEDEBUG=err+all,fixme+all,warn+d2d,warn+dwrite,warn+dxgi,warn+d3d11 apri word-$g WINWORD 'C:\prova.rtf'; riassunto disegno "$R/word-$g.log"
   apri excel-$g EXCEL 'C:\prova.csv'; if [ $g = 1 ]; then apri powerpoint-1 POWERPNT /B; else WINEDEBUG=err+all,fixme+all,warn+all,+seh,+file,+loaddll apri powerpoint-2 POWERPNT 'C:\scaletta.rtf'; fi   # senza documento c'è solo la pagina iniziale, senza schede
 done
-# Il confronto: con 1 Office disegna senza Direct3D e gli serve l'effetto Atlas di Direct2D
+# Il confronto: con 1 Office disegna senza Direct3D, con la libreria Direct2D nuova (patch 51-54)
+disegno_nuovo
 V='HKCU\Software\Microsoft\Office\16.0\Common\Graphics'; wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 1 /f > /dev/null 2>&1
 WINEDEBUG=err+all,fixme+all,warn+d2d,warn+dwrite,warn+dxgi,warn+d3d11,+dcomp ATTESE='20 25 45' apri word-uno WINWORD 'C:\prova.rtf'; riassunto disegno "$R/word-uno.log"
 wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 0 /f > /dev/null 2>&1
