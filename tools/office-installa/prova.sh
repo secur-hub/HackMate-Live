@@ -141,7 +141,8 @@ echo "file ttf e ttc in tutto Windows:"; (cd "$C" && find . -path ./office -prun
 usa() { entro "${TEMPO_USO:-60}" wine "$W/uso.exe" "$@" 2>/dev/null | tr -d '\r'; }
 dov() { CLASSI=$1 misura dove "dove:$2" | grep -E '^-?[0-9]+ -?[0-9]+ -?[0-9]+$' | head -1; }   # tipo di finestra, parola: x y inizio della riga
 # La finestra «Microsoft rispetta la tua privacy»: il proprietario ha detto di premere «Avanti», solo in queste prove. Alla pagina dopo si
-# risponde «Non inviare dati facoltativi». Davanti a qualunque altra finestra non si preme niente. Nel motore e in office.reg non cambia
+# risponde «Non inviare dati facoltativi»; la terza, «Ottimizzazione delle esperienze», è solo da leggere e si chiude con «Fatto» (anche questo
+# l'ha detto il proprietario). Davanti a qualunque altra finestra non si preme niente. Nel motore e in office.reg non cambia
 # nulla: agli utenti la finestra compare e la scelta resta loro.
 avanti() { # programma
   local i p q v b
@@ -149,7 +150,7 @@ avanti() { # programma
   for i in 1 2 3 4; do
     q=$(grep -m1 '\[NUIDialog\]' "$R/finestre.txt" | cut -c1-150); [ -n "$q" ] || { echo "-- $1: nessuna finestra di dialogo di Office"; return 0; }
     CLASSI=NUIDialog misura > "$R/pagina.txt"; echo "-- $1: pagina $i:$q"; grep '^  \[' "$R/pagina.txt"
-    case "$q" in *"'Microsoft rispetta la tua privacy"*) v='^avanti' b='Avanti' ;; *"'Come migliorare assieme'"*) v='^non inviare' b='Non inviare dati facoltativi' ;;
+    case "$q" in *"'Microsoft rispetta la tua privacy"*) v='^avanti' b='Avanti' ;; *"'Come migliorare assieme'"*) v='^non inviare' b='Non inviare dati facoltativi' ;; *"'Ottimizzazione delle esperienze'"*) v='^fatto' b='Fatto' ;;
       *) echo "FERMO $1: finestra diversa, non premo niente:$q"; return 1 ;; esac
     grep -qi "^  \[${v#^}" "$R/pagina.txt" && p=$(dov NUIDialog "$v") && [ -n "$p" ] || { echo "FERMO $1: «${b}» non si trova, non premo niente"; return 1; }
     usa attiva NUIDialog > /dev/null; usa clicca ${p% *}; echo "PREMUTO «${b}» a ${p% *} nella finestra:$q"; sleep 8; finestre > /dev/null
@@ -204,14 +205,14 @@ if [ "$PROVE" = uso ]; then
       else echo "FERMO $prog: la finestra principale è bloccata da un'altra, menu e accesso non provati"; finestre | grep -E '^  [A-Z]'; fi
       processi | cut -c1-150
     fi
-    : > "$C/fine.txt"; attesa 'USO chiusura' 90; echo "-- tutto quello che ha detto"; sed 's/\r$//' "$t"; kill -9 $pw 2>/dev/null; wait $pw 2>/dev/null
+    : > "$C/fine.txt"; attesa 'USO chiusura' 240; echo "-- tutto quello che ha detto"; sed 's/\r$//' "$t"; kill -9 $pw 2>/dev/null; wait $pw 2>/dev/null
     echo "-- componenti caricati per le pagine"; grep -oiE '(mshtml|ieframe|webview2loader|embeddedbrowserwebview|msedgewebview2|webauth[a-z]*|aad[a-z]*|oneauth|msoidcli[a-z]*|msal[a-z]*|windows\.security\.authentication[a-z.]*)\.(dll|exe)' "$R/uso-$prog.log" | tr A-Z a-z | sort | uniq -c | sort -rn | head -20
     echo "-- pagine web"; grep -iE 'mshtml|webview|urlmon|ieframe|WebAuthenticationCore|OnlineId' "$R/uso-$prog.log" | sed -E 's/^([0-9a-f]{4}:)*//; s/https?:[^ "]*/indirizzo/g; s/(0x)?[0-9a-fA-F]{8,16}/#/g' | cut -c1-190 | sort | uniq -c | sort -rn | head -25
     riassunto wine "$R/uso-$prog.log" 12 | grep -v wintypes; chiudi_office
   }
   prova_uso excel XLMAIN incasso
   prova_uso word OpusApp 'Secondo documento'
-  CANALI=err+all,fixme+all,warn+all,+seh,+opc,+storage,+debugstr,+loaddll,+d2d,+d3d11,+dxgi,+gdi,+bitmap,+dc,+file prova_uso powerpoint PPTFrameClass "Secondo documento"; for x in 'salva con nome' 'salva una copia' PDF; do riassunto tratto "$R/uso-powerpoint.log" "$x"; done
+  CANALI=err+all,fixme+all,warn+all,+seh,+opc,+storage,+debugstr,+loaddll,+d2d,+d3d11,+dxgi,+gdi,+bitmap,+dc,+file prova_uso powerpoint PPTFrameClass "Secondo documento"; for x in 'salva con nome' 'salva una copia' PDF 'alla fine'; do riassunto tratto "$R/uso-powerpoint.log" "$x"; done
   # Con la libreria Direct2D nuova (patch 51-54), che non è ancora nel motore
   spegni; find "$W/run/lib" "$C/windows/system32" -name d2d1.dll -not -path '*i386*' | while read -r f; do rm -f "$f"; cp "$W/pezzi/d2d1-prova.dll" "$f"; echo "Direct2D di prova: ${f#$W/}"; done
   # Che cosa manca a Direct2D quando Office disegna senza Direct3D: solo le chiamate agli effetti, mai testo né contenuto di file

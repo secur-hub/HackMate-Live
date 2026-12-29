@@ -128,7 +128,11 @@ static int powerpoint()
     bool ok = fai(t, L"Paste"); e = errore; dice("incolla dal Mac in PowerPoint", ok && testo(t, L"Text").find(L"scritto dal Mac") != std::wstring::npos, e);
     puts("PRONTO"); fflush(stdout); aspetta_file(L"C:\\fine.txt", 1500);
     { bool ok = fai(p, L"SaveCopyAs", Lista(1, V(L"C:\\copia2.pptx"))); creato("salva una copia alla fine", ok, L"C:\\copia2.pptx"); }
-    fai(p2, L"Close");
+    // Le pagine della privacy ormai sono chiuse: cambia qualcosa?
+    { Lista a; a.push_back(V(L"C:\\uso2.pptx")); a.push_back(V(24L)); bool ok = fai(p, L"SaveAs", a); creato("salva con nome alla fine", ok, L"C:\\uso2.pptx"); }
+    { Lista a; a.push_back(V(L"C:\\usop2.pdf")); a.push_back(V(32L)); bool ok = fai(p, L"SaveAs", a); creato("PDF alla fine", ok, L"C:\\usop2.pdf"); }
+    if (!p2) { p2 = ogg(tutte, L"Open", Lista(1, V(L"C:\\secondo.rtf"))); e = errore; dice("due documenti insieme alla fine", p2 && testo(tutte, L"Count") == L"2", e); }
+    if (p2) fai(p2, L"Close");
     fai(p, L"Close"); dice("chiusura", fai(app, L"Quit"), errore); return 0;
 }
 
