@@ -46,21 +46,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: office-m27-motore, path: motore.tar.gz, retention-days: 3, compression-level: 0 }
 
-  confronto:    # Montato su Linux o su un Mac Intel è lo stesso? Si rifà il motore di un giro precedente, montato su Intel, e si confronta
-    needs: attrezzi
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - name: Confronto
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          bash tools/office-installa/motore.sh "$RUNNER_TEMP/m" 52282155724
-          gh run download 52325091024 -R "$GITHUB_REPOSITORY" -n office-m27-motore -D "$RUNNER_TEMP/intel"
-          bash tools/office-installa/elenco.sh "$RUNNER_TEMP/m/motore.tar.gz" > qui; bash tools/office-installa/elenco.sh "$RUNNER_TEMP/intel/motore.tar.gz" > intel
-          echo "righe: qui $(wc -l < qui), Intel $(wc -l < intel)"
-          diff intel qui | head -40; cmp intel qui && echo "CONFRONTO: identici"
-
   installa:
     needs: motore
     strategy: { fail-fast: false, matrix: { prove: [uso] } }
