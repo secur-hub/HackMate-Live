@@ -310,6 +310,16 @@ if [ "$PORTATILE" = 1 ] || [ "${HML_RETE:-0}" = wifi ] || [ "${HML_RETE:-0}" = a
 	sed -i 's/^    PLIST_RESERVE = 0x80000$/    PLIST_RESERVE = 0x100000/' tools/kcbuild.py
 	log "riserva per l'elenco dei driver portata a 1 MB (kcbuild.py)"
 fi
+# fw_pins.py: da installer-v0.1.5 la costruzione di AnathemaWiFi ne ha bisogno, e cerca firmware.json quattro cartelle sopra
+# di sé. Il passo 70 però compila in una copia (kext_build: $WORK/stick/shared), dove lì sopra non c'è: la costruzione si
+# ferma con FileNotFoundError (chiavetta 52465445570). Si scrive il percorso intero.
+PINS=tools/m27/kext/shared/fw_pins.py
+if [ "${HML_RETE:-0}" = anawifi ] && [ -f "$PINS" ]; then
+	sed -i "s|\"../../../../crates/anathema-core/data/firmware.json\"|\"$PWD/crates/anathema-core/data/firmware.json\"|" "$PINS"
+	grep -qF "\"$PWD/crates/anathema-core/data/firmware.json\"" "$PINS" && [ -f crates/anathema-core/data/firmware.json ] \
+		|| { echo "fw_pins.py di questa versione non cerca firmware.json dove atteso"; exit 4; }
+	log "elenco del firmware (firmware.json) trovato anche dalla copia in cui si compila il Wi-Fi"
+fi
 # HML_AUDIO=ioaudiohda (o gfxhda): IOAudioHDA e IOAudioFamily (anche fra le radici: IOAudioHDA la aspetta in memoria)
 # con IOAudioFamily corretta per l'entitlement, come chiavetta-e4.sh. HML_AUDIO=anathemahda: M27_HDA=1, lo fa il passo 70.
 case $AUDIO in
@@ -410,7 +420,13 @@ fi
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sdk/MacOSX.sdk \
 	INTEL_EXT=$W/intel ANATHEMA_MEDIA=$AM
 if [ -n "$CARICATORE" ]; then export LOADER_EFI=$CARICATORE; else unset LOADER_EFI; fi
-(cd "$P" && ./70-stick-portable.sh)
+# il passo 70 di un driver non riuscito stampa solo le righe con «error»: qui il suo registro, com'è
+passo70=0; : >"$W/prima70"; (cd "$P" && ./70-stick-portable.sh) || passo70=$?
+if [ $passo70 != 0 ]; then
+	reg=$(find "$M/stick" -maxdepth 1 \( -name '*_build.log' -o -name kcbuild.log \) -newer "$W/prima70" -exec ls -t {} + | head -n 1) || true
+	[ -z "$reg" ] || { echo "--- ultime 80 righe di $(basename "$reg")"; tail -n 80 "$reg"; echo "---"; }
+	echo "passo 70 non riuscito ($passo70)"; exit $passo70
+fi
 cp "$M/stick/kcbuild.log" /work/kcbuild-intel.log
 grep -c AppleIntel "$M/stick/xkc_raw.bin.map" | sed 's/^/driver Intel nella collezione: /'
 python3 -I -c 'import struct, sys; h = struct.unpack("<8Q", open(sys.argv[1], "rb").read(64))
