@@ -2,6 +2,9 @@
  *   prova-avvio.exe NOME              apre una finestra, dice con quale driver e dopo quanto; esce con 0 se il driver c'è
  *   prova-avvio.exe servizio          è un servizio automatico esigente, come quello di installazione di Office: prima di dirsi pronto apre una
  *                                     finestra sulla scrivania dell'utente e registra una classe COM, che vuole RpcSs
+ *   prova-avvio.exe proprio           è un servizio automatico che, prima di ogni altra cosa, crea una finestra PROPRIA: classe sua, nel filo di
+ *                                     ServiceMain, con padre HWND_MESSAGE. Se la crea sulla scrivania dell'utente nessun programma apre più finestre
+ *   prova-avvio.exe metti-proprio     registra quello invece dell'altro
  *   prova-avvio.exe metti             registra il servizio (automatico) e non lo avvia */
 #define COBJMACROS
 #include <windows.h>
@@ -31,6 +34,29 @@ static void WINAPI comando( DWORD c )
     if (c == SERVICE_CONTROL_STOP) SetEvent( fine );
 }
 
+static BOOL solo_proprio;
+
+static LRESULT CALLBACK procedura( HWND w, UINT m, WPARAM a, LPARAM b ) { return DefWindowProcW( w, m, a, b ); }
+
+static void finestra_propria(void)
+{
+    WNDCLASSW k = { .lpfnWndProc = procedura, .hInstance = GetModuleHandleW( NULL ), .lpszClassName = L"HmlFinestraPropria" };
+    WCHAR stazione[100] = L"?", scrivania[100] = L"?";
+    DWORD n, t = GetTickCount();
+    HWND w;
+    FILE *f;
+
+    RegisterClassW( &k );
+    w = CreateWindowExW( 0, k.lpszClassName, L"propria", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, k.hInstance, NULL );
+    GetUserObjectInformationW( GetProcessWindowStation(), UOI_NAME, stazione, sizeof(stazione), &n );
+    GetUserObjectInformationW( GetThreadDesktop( GetCurrentThreadId() ), UOI_NAME, scrivania, sizeof(scrivania), &n );
+    if ((f = fopen( "C:\\hml-proprio.txt", "a" )))
+    {
+        fprintf( f, "%s proprio: finestra %s dopo %lu ms, stazione %ls, scrivania %ls\n", w ? "ok" : "NO", w ? "creata" : "no", GetTickCount() - t, stazione, scrivania );
+        fclose( f );
+    }
+}
+
 static void WINAPI servizio( DWORD n, WCHAR **v )
 {
     SERVICE_STATUS s = { SERVICE_WIN32_OWN_PROCESS, SERVICE_START_PENDING, 0, 0, 0, 1, 30000 };
@@ -45,6 +71,14 @@ static void WINAPI servizio( DWORD n, WCHAR **v )
     fine = CreateEventW( NULL, TRUE, FALSE, NULL );
     stato = RegisterServiceCtrlHandlerW( L"HmlAvvio", comando );
     SetServiceStatus( stato, &s );
+    if (solo_proprio)
+    {
+        finestra_propria();
+        s.dwCurrentState = SERVICE_RUNNING; s.dwControlsAccepted = SERVICE_ACCEPT_STOP; s.dwCheckPoint = s.dwWaitHint = 0;
+        SetServiceStatus( stato, &s );
+        WaitForSingleObject( fine, INFINITE );
+        return;
+    }
     GetModuleFileNameW( NULL, io, MAX_PATH );
     _snwprintf( riga, ARRAYSIZE(riga), L"\"%ls\" dal-servizio", io );
     si.lpDesktop = scrivania;
@@ -59,14 +93,14 @@ static void WINAPI servizio( DWORD n, WCHAR **v )
     WaitForSingleObject( fine, INFINITE );
 }
 
-static int metti(void)
+static int metti( const WCHAR *modo )
 {
     WCHAR io[MAX_PATH], riga[MAX_PATH + 20];
     SC_HANDLE m = OpenSCManagerW( NULL, NULL, SC_MANAGER_ALL_ACCESS ), s;
     DWORD e = 0;
 
     GetModuleFileNameW( NULL, io, MAX_PATH );
-    _snwprintf( riga, ARRAYSIZE(riga), L"\"%ls\" servizio", io );
+    _snwprintf( riga, ARRAYSIZE(riga), L"\"%ls\" %ls", io, modo );
     s = CreateServiceW( m, L"HmlAvvio", L"HmlAvvio", SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, riga, NULL, NULL, NULL, NULL, NULL );
     if (!s) e = GetLastError();
     printf( "servizio: %s %lu\n", s || e == ERROR_SERVICE_EXISTS ? "messo" : "NO", e );
@@ -86,7 +120,9 @@ int main( int c, char **v )
     LONG r;
 
     if (!strcmp( nome, "servizio" )) return !StartServiceCtrlDispatcherW( tabella );
-    if (!strcmp( nome, "metti" )) return metti();
+    if (!strcmp( nome, "proprio" )) { solo_proprio = TRUE; return !StartServiceCtrlDispatcherW( tabella ); }
+    if (!strcmp( nome, "metti-proprio" )) return metti( L"proprio" );
+    if (!strcmp( nome, "metti" )) return metti( L"servizio" );
     if (!strcmp( nome, "dal-servizio" )) freopen( "C:\\hml-servizio.txt", "a", stdout );   /* nessuno legge quello che scrive un servizio */
     RegisterClassA( &k );
     w = CreateWindowExA( 0, "hml-avvio", nome, WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 60, 300, 200, NULL, NULL, k.hInstance, NULL );

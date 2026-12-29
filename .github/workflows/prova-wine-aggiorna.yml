@@ -26,20 +26,59 @@ jobs:
           curl -fsSL --retry 3 -O https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz; echo "b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f  wine-11.23.tar.xz" | sha256sum -c -
           curl -fsSL --retry 3 -o m.tar.xz https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz
           mkdir mingw prove; tar xf m.tar.xz -C mingw --strip-components=1; export PATH="$PWD/mingw/bin:$PATH"
-          for v in solo72:77-cartelle-utente solo77:69-72-wineboot-nome-del-computer tutte:nessuna; do
+          for v in corretto:77-cartelle-utente solo72:77-cartelle-utente tutte:nessuna; do
             d=w-${v%%:*}; mkdir "$d"; tar xf wine-11.23.tar.xz -C "$d" --strip-components=1
             for p in unito/patches/*.patch; do [ "$(basename "$p" .patch)" != "${v#*:}" ] || { echo "$d senza $(basename "$p")"; continue; }; patch -s -d "$d" -p1 --forward < "$p"; done
+            [ $d != w-corretto ] || patch -d "$d" -p1 --forward --fuzz=0 < tools/wine-aggiorna/cartelle-utente.patch
             (mkdir "$d/b" && cd "$d/b" && ../configure --enable-archs=x86_64 --disable-tests --without-x --without-freetype CROSSCFLAGS=-O2 > c.log 2>&1 || { tail -30 c.log; exit 1; }
              make -j"$(nproc)" programs/wineboot/x86_64-windows/wineboot.exe > m.log 2>&1 || { tail -30 m.log; exit 1; })
             cp "$d/b/programs/wineboot/x86_64-windows/wineboot.exe" "prove/wineboot-${v%%:*}.exe"
           done
           # «tutte» serve da controllo: ha le stesse correzioni di quello del motore
-          ls -l prove unito/motore/lib/wine/x86_64-windows/wineboot.exe; for f in prove/*.exe unito/motore/lib/wine/x86_64-windows/wineboot.exe; do echo "$(basename "$f"): crea cartelle $(mingw/bin/llvm-objdump -p "$f" | grep -c SHGetKnownFolderPath), nome in un filo $(mingw/bin/llvm-objdump -p "$f" | grep -c CreateThread), firma $(dd if="$f" bs=1 skip=64 count=16 2> /dev/null)"; done
+          sha256sum prove/*.exe; ls -l prove unito/motore/lib/wine/x86_64-windows/wineboot.exe; for f in prove/*.exe unito/motore/lib/wine/x86_64-windows/wineboot.exe; do echo "$(basename "$f"): crea cartelle $(mingw/bin/llvm-objdump -p "$f" | grep -c SHGetKnownFolderPath), nome in un filo $(mingw/bin/llvm-objdump -p "$f" | grep -c CreateThread), firma $(dd if="$f" bs=1 skip=64 count=16 2> /dev/null)"; done
       - uses: actions/upload-artifact@v4
         with: { name: wineboot-prove, path: prove, retention-days: 14 }
 
+  # Un servizio che crea una finestra propria, come quello di Office. Con il wineboot del motore 52448554238 deve guastarsi, con quello corretto no.
+  servizio:
+    needs: wineboot
+    if: "!contains(github.event.head_commit.message, 'solo basi')"
+    strategy:
+      fail-fast: false
+      matrix: { prova: [vecchio, corretto] }
+    name: "finestra propria, wineboot ${{ matrix.prova }}"
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wineboot-prove, path: wineboot }
+      - name: Il motore finale sopra wine-m27 e i programmi di prova
+        run: |
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
+          (cd arrack && bin/fetch-components); mkdir -p mingw o prove x; tar xf arrack/downloads/llvm-mingw-*.tar.xz -C mingw --strip-components=1; tar xf arrack/downloads/wine-devel-*.tar.xz -C o
+          for a in x86_64:64 i686:32; do
+            mingw/bin/${a%:*}-w64-mingw32-clang -O1 -Wall -o prove/prova-avvio${a#*:}.exe tools/wine-aggiorna/prova-avvio.c -luser32 -ladvapi32 -lole32 -luuid
+            mingw/bin/${a%:*}-w64-mingw32-clang -O1 -Wall -Wno-parentheses -o prove/prova-cartelle${a#*:}.exe tools/wine-unito/prova-cartelle.c -lshell32 -luuid -lole32 -ladvapi32
+          done
+          bash tools/wine-unito/scarica.sh "$UNITO_DA" wine-unito unito; bash tools/wine-unito/scarica.sh "$M27_DA" wine-m27 m27; tar xzf m27/wine-m27.tar.gz -C x; mv x/run motore; bash unito/monta.sh motore
+          cp -cR motore motore-cartelle
+      - name: Con il wineboot del motore com'è, deve guastarsi
+        if: matrix.prova == 'vecchio'
+        run: |
+          bash tools/wine-aggiorna/servizio.sh motore prove registri/vecchio guasto > esito.txt 2>&1 && e=0 || e=1; cat esito.txt; { echo '```'; cat esito.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - name: Con il wineboot corretto, deve andare
+        if: matrix.prova == 'corretto'
+        run: |
+          bash tools/wine-aggiorna/servizio.sh motore prove registri/corretto bene wineboot/wineboot-corretto.exe > esito.txt 2>&1 && e=0 || e=1; cat esito.txt; { echo '```'; cat esito.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - name: Prefisso copiato da un altro utente, tutte le cartelle, con il wineboot corretto
+        if: always() && matrix.prova == 'corretto'
+        run: |
+          mkdir con; cp wineboot/wineboot-corretto.exe con/wineboot.exe
+          bash tools/wine-unito/prova-cartelle.sh motore-cartelle prove registri/cartelle con "o/Wine Devel.app/Contents/Resources/wine/lib/wine/x86_64-windows" > cartelle.txt 2>&1 && e=0 || e=1; cat cartelle.txt; exit $e
+
   base:
-    if: "!contains(github.event.head_commit.message, 'solo wineboot')"
+    if: "!contains(github.event.head_commit.message, 'solo servizio')"
     strategy:
       fail-fast: false
       matrix: { base: [m27, gcenx, arrack, prima] }
