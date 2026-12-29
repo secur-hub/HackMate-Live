@@ -298,7 +298,8 @@ accesso_disco() {  # accesso_disco DISCO: la password scelta nella guida ($ACCES
 	volume_m27 "$dev" || return 1
 	t=$(umask 077; mktemp -d /dev/shm/hml.XXXXXX 2>/dev/null || mktemp -d "$W/accesso.XXXXXX") || return 1
 	for che in cambia quale; do
-		r=0; printf '%s' "$ACCESSO" | python3 -I "$(cd "$(dirname "$0")" && pwd)/accesso-macos.py" $che "$am" "$dove" "$utente" "$t" "$W/m27/credentials/password" || r=$?
+		r=0
+		printf '%s' "$ACCESSO" | python3 -I "$(cd "$(dirname "$0")" && pwd)/accesso-macos.py" $che "$am" "$dove" "$utente" "$t" "$W/m27/credentials/password" || r=$?
 		case $r in 0|3) break ;; esac
 	done
 	rm -rf "${t:?}"; sync
