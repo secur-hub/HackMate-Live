@@ -286,15 +286,19 @@ disco_intero() {  # disco_intero DISCO: il servizio che allarga macOS al primo a
 	printf 'libero=%s\n' "$libero" >"$W/m27/disco-intero.txt"
 }
 accesso_disco() {  # accesso_disco DISCO: la password scelta nella guida ($ACCESSO) nel record dell'utente di macOS.
-	# Uscita 1 = vale ancora quella della copia, 2 = non si sa. Il record passa da /dev/shm (memoria), non dalla chiavetta.
-	local dev=$1 am dove t r=0 utente
+	# Uscita 1 = vale ancora quella della copia, 2 = non si sa. Se il programma si interrompe si rilegge il disco e si decide
+	# da quello che c'è (accesso-macos.py quale). Il record passa da /dev/shm (memoria), non dalla chiavetta.
+	local dev=$1 am dove t r utente che
 	utente=$(head -n 1 "$W/m27/credentials/user" 2>/dev/null) || utente=
 	[ -n "$utente" ] || { echo "la copia non dice come si chiama l'utente"; return 1; }
 	volume_m27 "$dev" || return 1
 	t=$(umask 077; mktemp -d /dev/shm/hml.XXXXXX 2>/dev/null || mktemp -d "$W/accesso.XXXXXX") || return 1
-	printf '%s' "$ACCESSO" | python3 -I "$(cd "$(dirname "$0")" && pwd)/accesso-macos.py" "$am" "$dove" "$utente" "$t" || r=$?
-	rm -rf "$t"; sync
-	return $r
+	for che in cambia quale; do
+		r=0; printf '%s' "$ACCESSO" | python3 -I "$(cd "$(dirname "$0")" && pwd)/accesso-macos.py" $che "$am" "$dove" "$utente" "$t" "$W/m27/credentials/password" || r=$?
+		case $r in 0|3) break ;; esac
+	done
+	rm -rf "${t:?}"; sync
+	case $r in 0) return 0 ;; 3) return 1 ;; *) return 2 ;; esac
 }
 # Il corredo della chiavetta completa: un caricatore già pronto per ogni variante di hwprobe/igpu.py tahoe_driver().
 corredo_varianti() {  # modello|piattaforma|uscite HDMI|memoria (tests/test_hmlanathema.py controlla che ci siano tutte)
@@ -607,8 +611,7 @@ if [ "$FASE" = scrivi ]; then
 	if [ -n "${HML_ACCESSO:-}" ]; then
 		esito=0; passo usb-password accesso_disco "$DEV" || esito=$?
 		ACCESSO=
-		[ $esito = 0 ] && accesso=$HML_ACCESSO
-		[ $esito != 2 ] || { echo "la password di macOS su questo disco non è certa: installa di nuovo"; exit 9; }
+		case $esito in 0) accesso=$HML_ACCESSO ;; 1) ;; *) accesso=incerta-$HML_ACCESSO ;; esac      # incerta: la guida le mostra tutte e due
 		# chi legge «base» crede che la password sia quella pubblica: se è rimasta quella casuale della copia non lo è
 		if [ $accesso = copia ]; then
 			HML_ACCESSO=scelta

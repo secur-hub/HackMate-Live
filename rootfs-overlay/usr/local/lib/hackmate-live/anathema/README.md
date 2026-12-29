@@ -57,9 +57,9 @@ strada sperimentale che lavora sul disco fisso.
   quella casuale di `gen_credentials.py`; con `HML_ACCESSO=base` o `scelta` lo script legge da stdin quella scelta nella
   guida e rifà `ShadowHashData` nel record dell'utente: stesso formato e giri di Anathema, sale nuovo a ogni disco,
   permessi e proprietario come prima, riletta e controllata. Non lo fa se in quel macOS c'è già un portachiavi. Se non
-  riesce rimette il record di prima e vale la password della copia; se non riesce nemmeno questo `scrivi` si ferma
-  (uscita 9). La password non va mai in argomenti, variabili dei programmi, registri, `scritto.txt` (che dice solo
-  `accesso=base`, `scelta` o `copia`) o `hackmate-installato.json`.
+  riesce rimette il record di prima e vale la password della copia; se si interrompe, decide l'impronta riletta dal disco; se
+  non si può sapere, la guida mostra tutte e due le password da provare. La password non va mai in argomenti, variabili dei programmi, registri, `scritto.txt` (che dice solo
+  `accesso=base`, `scelta`, `copia` o `incerta-…`) o `hackmate-installato.json`.
 - `usb-porte.py` — la mappa delle porte USB (`\anathema\usbmap.txt`, passo `usb-porte` di `scrivi`) per le schede madri in
   `SCHEDE`: MSI MS-7817 e ASUS PRIME Z270-P. Scatta solo con quella scheda e quel controllore; per le altre decide il
   caricatore. PRIME Z270-P: vista su un PC vero, due porte provate (5 e 12); il caricatore scrive «keeping 14 of 26 ports:

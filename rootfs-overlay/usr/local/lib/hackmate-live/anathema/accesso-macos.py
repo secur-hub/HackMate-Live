@@ -5,11 +5,13 @@ dell'utente, /private/var/db/dslocal/nodes/Default/users/UTENTE.plist, come la m
 plist binario con SALTED-SHA512-PBKDF2, stessi giri e stesse lunghezze, ma sale nuovo a ogni disco. Il resto del record,
 il proprietario e i permessi del file non cambiano.
 
-    accesso-macos.py ANATHEMA_MEDIA PARTIZIONE UTENTE CARTELLA     la password arriva da stdin, mai negli argomenti
+    accesso-macos.py cambia|quale ANATHEMA_MEDIA PARTIZIONE UTENTE CARTELLA PASSWORD_COPIA
+                                                                   la password nuova arriva da stdin, mai negli argomenti
 
-CARTELLA è di passaggio, solo di root: ci passa il record, che contiene l'impronta della password.
-Uscita 0: la password nuova è sul disco, riletta e controllata. 1: vale ancora quella della copia. 2: non si sa quale
-delle due vale, il disco va riscritto. La password non si stampa mai.
+CARTELLA è di passaggio, solo di root: ci passa il record, che contiene l'impronta della password. PASSWORD_COPIA è il file
+con quella della copia. «quale» non scrive: dice solo quale delle due apre il record che c'è sul disco.
+Uscita 0: la password nuova è sul disco, riletta e controllata. 3: vale ancora quella della copia. Ogni altra uscita (2, un
+programma interrotto, un errore di Python): non si sa, e chi chiama lo chiede con «quale». La password non si stampa mai.
 """
 import hashlib
 import hmac
@@ -23,6 +25,9 @@ from pathlib import Path
 
 TIPO = "SALTED-SHA512-PBKDF2"
 UTENTI = "/private/var/db/dslocal/nodes/Default/users"
+
+
+MESSA, INCERTA, COPIA = 0, 2, 3
 
 
 class NonFatto(Exception):
@@ -123,7 +128,22 @@ def mai_entrato(v: Volume, utente: str) -> None:
         raise NonFatto("quel macOS entra da solo, senza chiedere la password")
 
 
-def cambia(v: Volume, utente: str, parola: bytes) -> int:
+def quale(v: Volume, utente: str, parola: bytes, copia: bytes) -> int:
+    """Lo dice l'impronta che c'è adesso sul disco, qualunque cosa sia successa prima."""
+    try:
+        record = plistlib.loads(v.leggi(f"{UTENTI}/{utente}.plist"))
+        for prova, esito in ((parola, MESSA), (copia, COPIA)):
+            if prova and apre(record, prova):
+                print(f"password di macOS riletta dal disco: vale quella {'scelta' if esito == MESSA else 'della copia'}")
+                return esito
+        perche = "il record non si apre con nessuna delle due"
+    except Exception as e:       # qualunque errore: meglio dire che non si sa
+        perche = str(e) if isinstance(e, NonFatto) else type(e).__name__
+    print(f"password di macOS: non si sa quale vale ({perche})")
+    return INCERTA
+
+
+def cambia(v: Volume, utente: str, parola: bytes, copia: bytes = b"") -> int:
     percorso = f"{UTENTI}/{utente}.plist"
     try:
         mai_entrato(v, utente)
@@ -132,39 +152,43 @@ def cambia(v: Volume, utente: str, parola: bytes) -> int:
         if record.get("name") != [utente]:
             raise NonFatto("il record non è di quell'utente")
         nuovo = con_password(record, parola)
-    except (NonFatto, OSError, ValueError, KeyError, TypeError, plistlib.InvalidFileException) as e:
+    except Exception as e:       # non è ancora stato scritto niente
         print(f"password di macOS non cambiata: {e if isinstance(e, NonFatto) else type(e).__name__}")
-        return 1
+        return COPIA
     try:
         scritto = v.scrivi(percorso, plistlib.dumps(nuovo, fmt=plistlib.FMT_BINARY, sort_keys=False))
         riletto = plistlib.loads(v.leggi(percorso))
         if scritto and riletto == nuovo and apre(riletto, parola) and v.permessi(percorso) == permessi:
             print(f"password di macOS per «{utente}»: messa e riletta dal disco, sale nuovo, permessi come prima")
-            return 0
+            return MESSA
         perche = "riletta diversa"
-    except (NonFatto, OSError, ValueError, KeyError, TypeError, plistlib.InvalidFileException) as e:
+    except Exception as e:
         perche = str(e) if isinstance(e, NonFatto) else type(e).__name__
     try:
         if v.leggi(percorso) != prima:
             v.scrivi(percorso, prima)
         if v.leggi(percorso) == prima and v.permessi(percorso) == permessi:
             print(f"password di macOS non cambiata ({perche}): rimessa quella della copia")
-            return 1
-    except (NonFatto, OSError):
-        pass
-    print(f"password di macOS: non si sa quale vale ({perche}), il disco va riscritto")
-    return 2
+            return COPIA
+    except Exception as e:
+        perche = f"{perche}, {type(e).__name__}"
+    print(f"password di macOS: il record non è tornato com'era ({perche})")
+    return quale(v, utente, parola, copia)
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 4 or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,30}", argv[2]):
+    if len(argv) != 6 or argv[0] not in ("cambia", "quale") or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,30}", argv[3]):
         print(__doc__, file=sys.stderr)
-        return 1
+        return INCERTA
     parola = sys.stdin.buffer.read(200)
     if not valida(parola):
         print("password di macOS non cambiata: servono da 8 a 64 caratteri ASCII, senza spazi all'inizio e alla fine")
-        return 1
-    return cambia(Volume(argv[0], argv[1], Path(argv[3])), argv[2], parola)
+        return COPIA
+    try:
+        copia = Path(argv[5]).read_bytes().strip()
+    except OSError:
+        copia = b""
+    return (cambia if argv[0] == "cambia" else quale)(Volume(argv[1], argv[2], Path(argv[4])), argv[3], parola, copia)
 
 
 if __name__ == "__main__":

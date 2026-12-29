@@ -91,7 +91,7 @@ class Disco(unittest.TestCase):
         v.base = [sys.executable, "-I", str(self.tmp / "am.py"), "apfs-edit", "disco@p2", "--volume", "M27"]
         out = io.StringIO()
         with redirect_stdout(out):
-            rc = am.cambia(v, "anathema", parola)
+            rc = am.cambia(v, "anathema", parola, b"CasualeDellaCopia")
         self.assertEqual(list(self.passa.iterdir()), [], "the record does not stay behind")
         calls = (self.tmp / "chiamate").read_text(encoding="utf-8")
         self.assertNotIn(parola.decode(), out.getvalue() + calls)
@@ -121,18 +121,48 @@ class Record(Disco):
             with self.subTest(guasti):
                 self.file.write_bytes(self.prima)
                 rc, out = self.cambia(guasti=guasti)
-                self.assertEqual(rc, 1, out)
+                self.assertEqual(rc, 3, out)
                 self.assertEqual(self.file.read_bytes(), self.prima)
         rc, out = self.cambia(guasti="put-rovina put-niente")
-        self.assertEqual(rc, 2, "neither: the disk must be written again")
-        self.assertIn("va riscritto", out)
+        self.assertEqual(rc, 2, "neither of the two")
+        self.assertIn("non si sa quale vale", out)
+
+    def test_any_surprise_is_decided_by_what_is_on_the_disk(self):
+        from xml.parsers.expat import ExpatError
+        real = am.plistlib.loads
+        for when, rc_wanted in ((3, 3), (5, 3)):        # the parser gives up while reading back; the old record is put back
+            self.file.write_bytes(self.prima)
+            count = []
+
+            def loads(data, *a, **k):
+                count.append(1)
+                if len(count) == when:
+                    raise ExpatError("broken")
+                return real(data, *a, **k)
+            am.plistlib.loads = loads
+            try:
+                rc, out = self.cambia()
+            finally:
+                am.plistlib.loads = real
+            self.assertIn(rc, (0, rc_wanted), out)
+            self.assertEqual(am.apre(real(self.file.read_bytes()), BASE if rc == 0 else b"CasualeDellaCopia"), True)
+        v = am.Volume("x", "disco@p2", self.passa)
+        v.base = [sys.executable, "-I", str(self.tmp / "am.py"), "apfs-edit", "disco@p2", "--volume", "M27"]
+        with redirect_stdout(io.StringIO()):
+            self.file.write_bytes(self.prima)
+            self.assertEqual(am.quale(v, "anathema", BASE, b"CasualeDellaCopia"), 3)
+            self.assertEqual(am.quale(v, "anathema", BASE, b""), 2, "the copy's is unknown")
+            self.file.write_bytes(plistlib.dumps(am.con_password(self.record, BASE), fmt=plistlib.FMT_BINARY))
+            self.assertEqual(am.quale(v, "anathema", BASE, b"CasualeDellaCopia"), 0)
+            self.file.write_bytes(b"rovinato")
+            self.assertEqual(am.quale(v, "anathema", BASE, b"CasualeDellaCopia"), 2)
 
     def test_wrong_permissions_afterwards_are_a_failure(self):
         real = am.Volume.permessi
         seen = iter(["100600 0 0", "100644 0 0", "100600 0 0"])
         am.Volume.permessi = lambda *_a: next(seen)
         self.addCleanup(setattr, am.Volume, "permessi", real)
-        self.assertEqual(self.cambia()[0], 1)
+        self.assertEqual(self.cambia()[0], 3)
         self.assertEqual(self.file.read_bytes(), self.prima)
 
     def test_not_after_the_first_login_nor_with_autologin(self):
@@ -142,11 +172,11 @@ class Record(Disco):
         self.file.write_bytes(self.prima)
         (keys / "login.keychain-db").write_text("x")
         rc, out = self.cambia()
-        self.assertEqual((rc, self.file.read_bytes()), (1, self.prima))
+        self.assertEqual((rc, self.file.read_bytes()), (3, self.prima))
         self.assertIn("portachiavi", out)
         shutil.rmtree(keys)
         (self.vol / "private/etc/kcpassword").write_text("x")
-        self.assertEqual(self.cambia()[0], 1)
+        self.assertEqual(self.cambia()[0], 3)
         self.assertEqual(self.file.read_bytes(), self.prima)
 
     def test_unknown_records_are_left_alone(self):
@@ -154,7 +184,7 @@ class Record(Disco):
                        {"ShadowHashData": [plistlib.dumps({"SRP-RFC5054": {}}, fmt=plistlib.FMT_BINARY)]}):
             data = plistlib.dumps(dict(self.record, **change), fmt=plistlib.FMT_BINARY)
             self.file.write_bytes(data)
-            self.assertEqual(self.cambia()[0], 1, change)
+            self.assertEqual(self.cambia()[0], 3, change)
             self.assertEqual(self.file.read_bytes(), data)
 
     def test_the_rule_is_the_guide_s(self):
@@ -185,6 +215,7 @@ class Scrivi(Disco):
                        for n in ("volume_m27", "accesso_disco"))
         prog = self.tmp / "hml/prova.sh"
         prog.parent.mkdir()
+        (self.tmp / "w/m27/credentials/password").write_text("CasualeDellaCopia\n")
         shutil.copy(SCRIPT, prog.parent)
         prog.write_text("set -euo pipefail\nW=$1 SRC=/non/c-e\n" + body +
                         "IFS= read -r ACCESSO\naccesso_disco disco\n", encoding="utf-8")
@@ -195,13 +226,27 @@ class Scrivi(Disco):
         self.assertNotIn("2026", out.stdout + out.stderr + (self.tmp / "chiamate").read_text())
         self.assertEqual(sorted(p.name for p in (self.tmp / "w").iterdir()), ["m27", "metal"])
 
+    def test_a_program_that_dies_is_followed_by_a_look_at_the_disk(self):
+        text = (LIB / "anathema/costruisci-in-alpine.sh").read_text(encoding="utf-8")
+        body = text[text.index("\naccesso_disco() {") + 1:text.index("\n}\n", text.index("\naccesso_disco() {")) + 3]
+        (self.tmp / "w/m27/credentials").mkdir(parents=True)
+        (self.tmp / "w/m27/credentials/user").write_text("anathema\n")
+        prog = self.tmp / "accesso.sh"
+        for first, then, wanted in ((0, 9, 0), (3, 9, 1), (1, 0, 0), (1, 3, 1), (137, 3, 1), (137, 2, 2), (2, 1, 2)):
+            prog.write_text("set -euo pipefail\nW=$1 ACCESSO=x\nvolume_m27() { am=a dove=b; }\n"
+                            f"python3() {{ [ \"$3\" = cambia ] && return {first}; return {then}; }}\n{body}"
+                            "r=0; accesso_disco d || r=$?; echo $r\n", encoding="utf-8")
+            out = subprocess.run(["bash", str(prog), str(self.tmp / "w")], capture_output=True, text=True)
+            self.assertEqual(out.stdout.split(), [str(wanted)], (first, then, out.stderr))
+
     def test_when_it_stays_the_copy_s_nobody_says_base(self):
         """The step of «scrivi», with accesso_disco that does not manage: the additions must not call it the public one."""
         text = (LIB / "anathema/costruisci-in-alpine.sh").read_text(encoding="utf-8")
         step = text[text.index("\taccesso=copia\n"):text.index("\t# le aggiunte della live")]
         conf = self.tmp / "hml/nel-disco/assistenza/radice/usr/local/hackmate/assistenza.conf"
         conf.parent.mkdir(parents=True)
-        for esito, kind, file in ((0, "base", "base"), (1, "copia", "scelta")):
+        # not known: «base» stays, so nobody trusts a password that may be the public one
+        for esito, kind, file in ((0, "base", "base"), (1, "copia", "scelta"), (2, "incerta-base", "base")):
             conf.write_text("HML_ASSIST_URL='https://e.it/'\nHML_ACCESSO='base'\n")
             prog = self.tmp / "hml/passo.sh"
             prog.write_text(f"set -euo pipefail\npasso() {{ return {esito}; }}\nDEV=x ACCESSO=p HML_ACCESSO=base\n{step}"
