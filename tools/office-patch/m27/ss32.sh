@@ -8,7 +8,7 @@ motore() { M=$1; export WINEPREFIX="$W/$2"; [ -d "$WINEPREFIX" ] || cp -R "$W/mo
 monta() { local d; for d in "$M/lib/wine/x86_64-windows" "$WINEPREFIX/drive_c/windows/system32"; do cp "$W/wow64cpu-$1.dll" "$d/wow64cpu.nuovo" && mv -f "$d/wow64cpu.nuovo" "$d/wow64cpu.dll" && cmp -s "$W/wow64cpu-$1.dll" "$d/wow64cpu.dll" || echo "ERRORE: $1 non montata"; done; }
 passaggi() { local e; entro 90 "$M/bin/wine" "$W/$2" passaggi 20 > "$R/una.txt" 2> "$R/una.err" < /dev/null; e=$?; echo "$1 uscita $e: $(tr -d '\r' < "$R/una.txt" | head -12)"; [ $e = 0 ] || grep -a . "$R/una.err" | head -5 | cut -c1-200; }
 
-# un programma vero, con finestre e Direct3D. winemac.so è una delle varianti del pacchetto: 0 senza patch nostre, 50 con le patch da 48 a 50
+# un programma vero, con finestre e Direct3D. winemac.so Ã¨ una delle varianti del pacchetto: 0 senza patch nostre, 50 con le patch da 48 a 50
 finestre() { local d="$M/lib/wine/x86_64-unix/winemac.so"; cp "$W/winemac-$1.so" "$d.nuovo" && mv -f "$d.nuovo" "$d" && cmp -s "$W/winemac-$1.so" "$d" || echo "ERRORE: winemac $1 non montata"; }
 blocco() { local e; DYLD_INSERT_LIBRARIES="$W/opengl-processore.dylib" HML_FERMO=45 HML_MAX=90 entro 120 "$M/bin/wine" "$W/blocco32.exe" "$3" > "$R/una.txt" 2> "$R/una.err" < /dev/null; e=$?
     if grep -q '^FINE' "$R/una.txt"; then e=ok; elif grep -q SCADUTO "$R/una.txt"; then e=scaduto; else e="CADUTO, uscita $e"; fi; echo "BLOCCO winemac $2, ss $1, $3: $e" | tee -a "$R/conta-blocco.txt"
