@@ -245,14 +245,14 @@ class Scrivi(Disco):
         step = text[text.index("\taccesso=copia\n"):text.index("\t# le aggiunte della live")]
         conf = self.tmp / "hml/nel-disco/assistenza/radice/usr/local/hackmate/assistenza.conf"
         conf.parent.mkdir(parents=True)
-        # not known: «base» stays, so nobody trusts a password that may be the public one
-        for esito, kind, file in ((0, "base", "base"), (1, "copia", "scelta"), (2, "incerta-base", "base")):
+        # not known: it may be the copy's, which nobody can try from macOS
+        for esito, kind, file in ((0, "base", "base"), (1, "copia", "copia"), (2, "incerta-base", "copia")):
             conf.write_text("HML_ASSIST_URL='https://e.it/'\nHML_ACCESSO='base'\n")
             prog = self.tmp / "hml/passo.sh"
             prog.write_text(f"set -euo pipefail\npasso() {{ return {esito}; }}\nDEV=x ACCESSO=p HML_ACCESSO=base\n{step}"
-                            'echo "$accesso $HML_ACCESSO"\n', encoding="utf-8")
+                            'echo "$accesso"\n', encoding="utf-8")
             out = subprocess.run(["bash", str(prog)], capture_output=True, text=True)
-            self.assertEqual(out.stdout.split(), [kind, file], out.stderr)
+            self.assertEqual(out.stdout.split(), [kind], out.stderr)
             self.assertEqual(conf.read_text(), f"HML_ASSIST_URL='https://e.it/'\nHML_ACCESSO='{file}'\n")
 
     def test_scrivi_never_passes_it_on_the_command_line(self):
