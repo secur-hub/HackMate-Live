@@ -556,6 +556,12 @@ class _Btn:
         self.label, self.disabled, self.hidden = "...", False, True
 
 
+def assist_mac_name() -> str:
+    """La voce del menu F9 che copia il programma di assistenza per un macOS 27 già installato."""
+    return L("Assistenza per un macOS 27 già installato: copiala su una chiavetta",
+             "Assistance for an installed macOS 27: copy it to a stick")
+
+
 def cpu_rescue_name() -> str:
     """La voce del menu F9 che riporta a un processore il macOS 27 di un disco."""
     return L("macOS 27 non parte? Torna a un processore", "macOS 27 does not start? Go back to one processor")
@@ -5016,6 +5022,8 @@ class Guide(App):
             ("soloefi", L("Solo la cartella EFI di OpenCore, o controlla una EFI (per chi ha già macOS)",
                           "Only the OpenCore EFI folder, or check an EFI (if you already have macOS)")),
         ]
+        if hana.assist_available():
+            choices.append(("assist-mac", assist_mac_name()))
 
         def chosen(key: str | None) -> None:
             if key == "first":
@@ -5032,6 +5040,8 @@ class Guide(App):
                 self.start_tool(key)
             elif key == "anathema":
                 self.set_timer(0.1, lambda: self.push_screen(AnathemaModal()))
+            elif key == "assist-mac":
+                self.set_timer(0.1, self.assist_mac)
             elif key == "un-processore":
                 self.notify(L("Cerco i dischi con macOS 27…", "Looking for disks with macOS 27…"), timeout=5)
                 self.cpu_rescue()
@@ -5048,6 +5058,32 @@ class Guide(App):
                 self.ask_power(EXIT_POWEROFF)
 
         self.push_screen(ChoiceModal("Menu", choices), chosen)
+
+    # -- assistenza a distanza per un macOS 27 già installato ---------------------
+
+    def assist_mac(self) -> None:
+        """Copia HackMate Assistenza su una chiavetta FAT32/exFAT: dal macOS 27 che c'è già si trascina in Applicazioni.
+        Si potrebbe scrivere direttamente in quel disco, ma toccarlo mentre ha i dati di qualcuno è un rischio inutile."""
+        title, targets = assist_mac_name(), hs.save_targets()
+        if not targets:
+            self.push_screen(ConfirmModal(title, L(
+                "Inserisci una chiavetta USB formattata FAT32 o exFAT (non quella di HackMate-Live) e scegli di nuovo questa "
+                "voce. Non viene cancellato nulla.",
+                "Plug in a USB stick formatted FAT32 or exFAT (not the HackMate-Live one) and pick this entry again. "
+                "Nothing is erased."), L("Ho capito", "OK")))
+            return
+        kinds = {t["part"]: t.get("fstype") or "vfat" for t in targets}
+        choices = [(t["part"], f"{t['part']}  {t['label'] or t['model']}  ({hs.human_size(t['size'])})") for t in targets]
+        self.push_screen(ChoiceModal(title, choices, L(
+            f"Ci metto HackMate Assistenza, nella cartella «{hana.ASSIST_FOLDER}». Poi, da macOS 27, trascinala in Applicazioni "
+            "e aprila con un doppio clic. Sulla chiavetta non viene cancellato nulla.",
+            f'HackMate Assistenza goes in the "{hana.ASSIST_FOLDER}" folder. Then, from macOS 27, drag it into Applications and '
+            "double-click it. Nothing on the stick is erased.")), lambda part: self._assist_mac_copy(part, kinds[part]) if part else None)
+
+    @work(thread=True, exclusive=True, group="assist-mac")
+    def _assist_mac_copy(self, part: str, fstype: str) -> None:
+        ok, msg = hana.copy_assist(part, fstype)
+        self.call_from_thread(self.notify, msg, timeout=15, severity="information" if ok else "error")
 
     # -- macOS 27 non parte? torna a un processore -------------------------------
 

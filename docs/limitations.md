@@ -392,8 +392,9 @@ it neither replaces nor modifies it.
 
 ## Limits of assisted mode
 
-- **It works only while the live system is running.** When the computer restarts
-  into macOS or its installer the connection drops. Boot the live system again and
+- **The live system's assisted mode works only while the live system is running.** When the
+  computer restarts into macOS or its installer the connection drops; from the macOS 27
+  installed with Anathema use HackMate Assistenza, which must be opened by hand. Boot the live system again and
   the "boot logs" check looks in the EFI partitions for those left by OpenCore, if
   "OC file logging" was on in HackMate.
 - **Inside HackMate and Stambha the "assisted mode on" notice is not shown**, and F10

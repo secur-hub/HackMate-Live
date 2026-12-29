@@ -830,6 +830,71 @@ interruzione sicura è spegnere il computer o staccare la rete.**
 Numeri di serie, indirizzi di rete, nome del Wi-Fi e password vengono tolti dai testi
 prima di spedire; i file copiati con il controllo completo partono invece come sono. **F10** interrompe il collegamento; allo spegnimento non resta nulla.
 
+### HackMate Assistenza: aiuto a distanza da macOS 27
+
+È la stessa assistenza, ma dentro il macOS 27 installato con Anathema: serve a capire
+perché mancano grafica, audio o rete, o perché qualcosa si è chiuso, senza riavviare
+dalla chiavetta.
+
+**È spenta finché non la apri.** Non parte da sola, non lascia programmi accesi e non
+apre porte verso l'esterno. Chiudendo la finestra finisce tutto.
+
+1. Apri **Applicazioni** e fai doppio clic su **HackMate Assistenza**.
+2. Premi «Collega» e detta il **codice** a chi ti aiuta. È nuovo ogni volta. Se la
+   finestra chiede un indirizzo, te lo dà chi ti aiuta.
+3. Quando la persona chiede di entrare, premi «Fai entrare» solo se la conosci e la
+   stavi aspettando.
+
+**Che cosa vede chi ti aiuta.** Solo controlli in lettura da un elenco fisso: versione
+di macOS, processori, driver caricati, grafica e Metal, audio, rete, USB, spazio,
+programmi che si sono chiusi male e registri di sistema. Appena entra riceve un rapporto con
+queste informazioni. Numeri di serie, indirizzi di rete, nomi delle reti e nome utente
+vengono tolti prima. Non vede lo schermo né i tuoi documenti.
+
+**Il controllo completo** è a parte, e si accende solo se scrivi «ACCETTO». È come dare le
+chiavi del Mac: chi ti aiuta può vedere, cambiare e cancellare i tuoi file. Accetta solo
+se ti fidi davvero.
+
+- Partono senza chiedere solo i comandi di un elenco che legge e basta. Per ogni altro
+  comando, e per ogni copia di file, devi dire sì. I comandi compaiono nella finestra.
+- Questi avvisi aiutano contro gli sbagli, ma non fermano chi vuole fare danni.
+- **Non scrivere mai la password in una finestra che compare da sola.** Scrivila solo se hai
+  appena letto nella finestra dell'assistenza un comando che comincia con `sudo` e sei
+  d'accordo.
+- Non si accende finché per entrare in macOS usi la password proposta dalla guida, che è
+  pubblica e uguale per tutti: cambiala in Impostazioni di Sistema, Utenti e gruppi. Il
+  programma prova solo quella. Controlli e rapporto restano.
+- Si spegne se chiudi, copri o riduci la finestra, se lo schermo si blocca, o con «Togli il
+  controllo».
+
+**Una chiavetta non compare?** Con Anathema macOS 27 non avvisa se non riesce a leggerla. Il
+controllo «USB», che è anche nel rapporto, dice se è stata vista ma ha un formato che non si
+legge, e quale; se è stata vista ma macOS non l'ha aperta; oppure se non è stata vista
+affatto. Se macOS ti propone di inizializzarla,
+non farlo: cancella tutto.
+
+**Senza Internet** premi «Salva un rapporto»: il file finisce in
+`/Utenti/Condivisa/HackMate` (in inglese `/Users/Shared/HackMate`) e puoi copiarlo su
+una chiavetta.
+
+**Se macOS 27 è già installato**, l'app si aggiunge senza reinstallare. Basta che stia
+in Applicazioni:
+
+- **Con Internet.** In macOS 27 apri Terminale e incolla questa riga, che la prende da
+  questo progetto:
+
+  ```sh
+  cd /Applications && curl -fL https://github.com/secur-hub/HackMate-Live/archive/refs/tags/v1.13.tar.gz | tar -xz --strip-components 11 "*/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app"
+  ```
+
+- **Con la chiavetta di HackMate-Live.** Inseriscila con macOS 27 acceso. Se si apre il disco
+  `HACKMATE_LIVE`, trascina **HackMate Assistenza** in Applicazioni. Su qualche computer
+  potrebbe non comparire: usa uno degli altri due modi.
+- **Con un'altra chiavetta.** Avvia HackMate-Live, inserisci una seconda chiavetta FAT32 o
+  exFAT, premi **F9** → «Assistenza per un macOS 27 già installato: copiala su una
+  chiavetta». Poi, da macOS 27, apri la cartella `HackMate-macOS` e trascina
+  **HackMate Assistenza** in Applicazioni.
+
 ## Tasti utili
 
 | Tasto | Cosa fa |
@@ -838,7 +903,7 @@ prima di spedire; i file copiati con il controllo completo partono invece come s
 | Invio | confermare |
 | **F2** | cambiare tastiera |
 | **F10** | interrompe la modalità assistita |
-| **F9** | menu: modalità assistita, ricomincia, lingua, avvia subito HackMate o Stambha, rapporto per Anathema, shell, riavvia, spegni |
+| **F9** | menu: modalità assistita, copia dell'assistenza per macOS 27, ricomincia, lingua, avvia subito HackMate o Stambha, rapporto per Anathema, shell, riavvia, spegni |
 | Ctrl+Alt+F2 | una shell di root su un'altra console (Ctrl+Alt+F1 per tornare) |
 
 ## Se qualcosa non va

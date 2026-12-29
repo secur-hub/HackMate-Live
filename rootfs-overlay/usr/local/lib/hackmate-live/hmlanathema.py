@@ -726,6 +726,12 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
     (work_dir() / "logs").mkdir(parents=True, exist_ok=True)
     try:
         sync_scripts()
+        if phase == "scrivi":
+            adds = (extra or {}).get("HML_NEL_DISCO", "").split()
+            if ASSIST in adds:
+                write_assist_conf(chroot_dir() / "hml/nel-disco" / ASSIST / "radice/usr/local/hackmate/assistenza.conf")
+            if write_access((extra or {}).get("HML_ACCESSO", "")):
+                extra = dict(extra, HML_NEL_DISCO=" ".join([*adds, "accesso"]))
     except OSError as exc:
         hs.log(f"anathema scripts: {exc}")
         return False, L("Non riesco a preparare lo script di costruzione.", "The build script could not be prepared.")
@@ -1722,3 +1728,61 @@ ASSIST = "assistenza"      # anathema/nel-disco/assistenza: l'assistenza a dista
 def assist_available() -> bool:
     """La live ha il programma di assistenza a distanza da mettere nel macOS installato?"""
     return (script_dir() / "nel-disco" / ASSIST / "radice").is_dir()
+
+
+ASSIST_APP = "HackMate Assistenza.app"
+ASSIST_FOLDER = "HackMate-macOS"        # sulla chiavetta FAT32/exFAT
+_CODICE = re.compile(r"(?:[A-Za-z2-9]{4}-){3}[A-Za-z2-9]{4}|[A-Z2-9]{16}")
+
+
+def assist_address() -> str:
+    """L'indirizzo del portalino da lasciare al programma per macOS: solo https, solo caratteri che non escono dalle
+    virgolette, e mai qualcosa che somigli a un codice di collegamento. "" se non c'è o non va: lo chiede la finestra."""
+    import hmlassist
+    url = hmlassist.indirizzo()
+    m = re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)", url)
+    if not m or any(_CODICE.fullmatch(p) for p in m.group(1).split("/")):
+        return ""
+    return url
+
+
+def write_assist_conf(file: Path) -> bool:
+    """La riga che legge motore.pl. Non c'è altro: nessun codice, nessuna password. Senza un indirizzo buono niente file."""
+    file.unlink(missing_ok=True)
+    url = assist_address()
+    if not url:
+        return False
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(f"HML_ASSIST_URL='{url}'\n", encoding="ascii", newline="\n")
+    return True
+
+
+def write_access(kind: str) -> str:
+    """Quale password di accesso va sul disco, 'base' (la proposta della guida, che è pubblica) o 'scelta': solo questo, mai la
+    password. Diventa un file di root nel macOS installato, solo per saperlo: HackMate Assistenza prova da sé se quella pubblica
+    apre ancora il Mac. Ritorna il nome dell'aggiunta per HML_NEL_DISCO, vuoto se non c'è niente da dire."""
+    file = chroot_dir() / "hml/nel-disco/accesso/radice/usr/local/hackmate/accesso.conf"
+    file.unlink(missing_ok=True)
+    if kind not in ("base", "scelta"):
+        return ""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(f"HML_ACCESSO='{kind}'\n", encoding="ascii", newline="\n")
+    return "accesso"
+
+
+def copy_assist(part: str, fstype: str = "vfat") -> tuple[bool, str]:
+    """HackMate Assistenza su una chiavetta FAT32/exFAT, per un macOS 27 già installato: lì si trascina in Applicazioni.
+    I dischi con macOS non si toccano, e sulla chiavetta non si cancella niente."""
+    src = script_dir() / "nel-disco" / ASSIST / "radice/Applications" / ASSIST_APP
+    tmp = hs.RUN / "assistenza-mac"
+    try:
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.copytree(src, tmp / ASSIST_APP)
+        write_assist_conf(tmp / ASSIST_APP / "Contents/Resources/assistenza.conf")
+    except OSError as exc:
+        hs.log(f"assistenza per macOS: {exc}")
+        return False, L("Non riesco a preparare la copia.", "The copy could not be prepared.")
+    try:
+        return hs.copy_files_to_partition(part, [str(tmp / ASSIST_APP)], ASSIST_FOLDER, fstype)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)

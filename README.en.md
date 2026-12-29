@@ -78,6 +78,12 @@ a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
 - **Safer disks.** Before erasing a disk the guide warns if Windows (with
   BitLocker too) or OpenCore starts from it, and right before writing it checks
   again that it is still the disk you chose.
+- **HackMate Assistenza: remote help from macOS 27 too.** If something is wrong
+  after the installation, your helper can look for the cause without you starting
+  from the stick again. The guide puts it in Applications: it is **off until you
+  open it**, gives a new code every time and at first only allows reading. It can
+  also be added to a macOS 27 that is already installed:
+  [how to use it](docs/how-to-use.md#hackmate-assistenza-remote-help-from-macos-27).
 - **Complete sticks to be made again.** The ready loaders of a stick made with
   1.12 are no longer valid: the complete stick must be made again with this
   version.

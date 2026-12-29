@@ -10,6 +10,7 @@ conferma ogni passo.
 | Comandi e file del controllo completo | `.../hmlcomandi.py` |
 | Copia dello schermo di HackMate e Stambha | `.../hmlschermo.py`, usato da `hml-run-*` solo ad assistenza accesa |
 | Schermate e conferme | `guide.py`: `AssistScreen`, `AssistCommandsScreen`, `Guide.assist_tick` |
+| Lo stesso dal macOS 27 installato | `.../anathema/nel-disco/assistenza/` |
 | Portalino: caselle (PHP) e console (pagina web) | `portalino/` |
 
 ## Mettere il portalino su uno spazio web
@@ -52,7 +53,42 @@ Variables); senza, la guida lo chiede.
 - Chi può modificare i file del portalino può cambiare la console e leggere i codici che ci si scrivono: lo spazio web va
   protetto come un account personale.
 
+## Dal macOS installato
+
+**HackMate Assistenza**, in Applicazioni, si collega allo stesso portalino e alla stessa console con gli stessi messaggi. Sono
+solo script per programmi di macOS: `finestra.js` (`osascript`) è la finestra, `motore.pl` (`perl`) fa il resto, `curl` va in rete.
+
+- Non parte mai da sola e non lascia servizi. Il motore vive finché è aperto il suo stdin: se la finestra si chiude o cade,
+  ferma quello che ha avviato ed esce. Un processo che si stacca apposta può sfuggire.
+- Il rapporto parte da solo appena si fa entrare qualcuno e resta in `/Users/Shared/HackMate`, salvato un pezzo alla volta. Senza
+  rete lo fa il pulsante «Salva un rapporto».
+- **Il controllo completo non è una barriera.** Chi scrive ACCETTO dà le chiavi del Mac a chi lo assiste. Partono senza chiedere
+  solo i comandi di un elenco che legge e basta (`%LEGGE` in `motore.pl`); tutti gli altri aspettano un sì. I filtri aiutano contro
+  gli sbagli, non contro chi vuole fare danni: un comando accettato può fare tutto quello che può fare l'utente, anche mostrare
+  finestre finte. Per questo **la password non si scrive mai in finestre che compaiono da sole**, ma solo subito dopo aver letto
+  nella finestra dell'assistenza un comando che comincia con `sudo` e che si vuole davvero.
+- Il sì vale per il testo mostrato: ogni domanda ha un numero a caso scelto dal motore, e la finestra rimanda il testo che ha nel
+  riquadro. Se è diverso non parte niente. Lo stato va alla finestra in un tubo, non in un file che un comando potrebbe riscrivere.
+- La password di amministratore la chiede la finestra di macOS; i comandi che potrebbero chiederla o leggerla si rifiutano, come
+  quelli da amministratore troppo lunghi per leggersi tutti nella richiesta.
+- **La password proposta dalla guida è pubblica**: finché apre questo Mac il controllo completo non si accende, e restano i controlli
+  e il rapporto. Il programma prova quella e nessun'altra (`dscl . -authonly`), per chi usa il Mac e per ogni amministratore, quando
+  si chiede il controllo completo e di nuovo dopo ACCETTO. Vale come cambiata solo con `eDSAuthFailed`; ogni altra risposta blocca.
+  `/usr/local/hackmate/accesso.conf` (`hana.write_access()`) dice solo che cosa ha messo la guida; con `copia` il blocco resta,
+  perché quella password non è scritta sul Mac e non si può provare.
+- I comandi che danno una password a `su`, `osascript`, `dscl`, `security` e simili si rifiutano, e `sudo` vale solo come prima
+  parola del comando. Anche questo aiuta contro gli sbagli e non è una barriera: un testo si può sempre scrivere in un altro modo.
+- Se non si riesce a sapere se lo schermo è sbloccato, o se la finestra non si vede bene, il controllo completo si spegne.
+- `pulisci_live()` ripete le regole di `hmlassist.pulisci()` e `usciti_male()` è in tutti e due: vanno cambiate insieme.
+- Con macOS spento, dalla live, il controllo `macos` legge gli stessi registri dal suo disco con `anathema-media`, senza montarlo.
+- L'indirizzo si legge da `/usr/local/hackmate/assistenza.conf` o da `Contents/Resources/assistenza.conf` (riga
+  `HML_ASSIST_URL=...`): li scrive `hana.write_assist_conf()` durante «Installa su un disco» e nella copia su chiavetta del menu
+  F9. Senza, lo chiede la finestra.
+
 ## Prove
 
 `python3 -m unittest tests.test_hmlassist`: con PHP prova `api.php`, con node il formato della console. Per provare la console a
 mano: `python3 tests/portalino_finto.py` e poi `http://127.0.0.1:8767/`.
+
+`python3 -m unittest tests.test_assistenza_macos`: il motore per macOS contro i moduli della live (serve perl; il dialogo intero
+solo su Linux e macOS). `tests/prova_finestra.py` preme la finestra vera su un Mac di GitHub.

@@ -78,6 +78,12 @@ Come per la 1.12, tutto riguarda la strada sperimentale con Anathema ed è una
 - **Dischi più al sicuro.** Prima di cancellare un disco la guida avvisa se da lì
   si avviano Windows (anche con BitLocker) o OpenCore, e subito prima di scrivere
   ricontrolla che sia ancora il disco scelto.
+- **HackMate Assistenza: aiuto a distanza anche da macOS 27.** Se qualcosa non va
+  dopo l'installazione, chi ti aiuta può cercare la causa senza farti riavviare
+  dalla chiavetta. La guida la mette in Applicazioni: è **spenta finché non la
+  apri**, dà un codice nuovo ogni volta e all'inizio permette solo di leggere. Si
+  aggiunge anche a un macOS 27 già installato:
+  [come si usa](docs/come-usare.md#hackmate-assistenza-aiuto-a-distanza-da-macos-27).
 - **Chiavette complete da rifare.** I caricatori pronti di una chiavetta fatta
   con la 1.12 non valgono più: la chiavetta completa va rifatta con questa
   versione.

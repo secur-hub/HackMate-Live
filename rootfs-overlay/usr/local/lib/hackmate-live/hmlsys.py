@@ -760,7 +760,7 @@ def copy_files_to_partition(part: str, files: list[str], folder: str, fstype: st
         dest = mnt / folder
         dest.mkdir(exist_ok=True)
         for f in files:
-            rc, out = run(["cp", str(f), str(dest)], timeout=60)
+            rc, out = run(["cp", "-r", str(f), str(dest)], timeout=60)
             ok = ok and rc == 0
     except OSError as exc:
         log(f"save {part}: {exc}")

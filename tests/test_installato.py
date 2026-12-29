@@ -149,7 +149,8 @@ class Scheda(unittest.TestCase):
             self.assertNotIn(hashlib.sha256(strana).hexdigest(), self.testo)
 
     def test_no_report_takes_the_record(self):
-        for f in ("hmlassist.py", "hmlcomandi.py", *(f"hwprobe/{p.name}" for p in (LIB / "hwprobe").glob("*.py"))):
+        motore = "anathema/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app/Contents/Resources/motore.pl"
+        for f in ("hmlassist.py", "hmlcomandi.py", motore, *(f"hwprobe/{p.name}" for p in (LIB / "hwprobe").glob("*.py"))):
             if (LIB / f).exists():
                 text = (LIB / f).read_text(encoding="utf-8")
                 self.assertNotIn("sha256_senza_rete", text, f)

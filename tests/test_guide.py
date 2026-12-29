@@ -2188,6 +2188,33 @@ class GuideFlow(unittest.TestCase):
         self._run(go())
         return seen[1:], [c for c in calls if c[0] == "cpu"]
 
+    def test_assistance_for_an_installed_macos_goes_to_a_stick(self):
+        guide, hs, seen, copied, targets = self.guide, self.hs, [], [], []
+        hs.save_targets = lambda: list(targets)
+        guide.hana.copy_assist = lambda part, fstype: (copied.append((part, fstype)), (True, "Salvato"))[1]
+
+        async def go():
+            app = guide.Guide()
+            async with app.run_test(size=(80, 25)) as pilot:
+                await pilot.pause(0.5)
+                if isinstance(app.screen, guide.LanguageScreen):
+                    await pilot.press("enter")
+                    await pilot.pause(0.3)
+                for keys in (["enter"], ["enter"], ["escape"]):
+                    await pilot.press("f9")
+                    await pilot.pause(0.3)
+                    await pilot.press("end", "enter")
+                    await pilot.pause(0.6)
+                    seen.append(" ".join(self._texts(app.screen).split()))
+                    await pilot.press(*keys)
+                    await pilot.pause(0.6)
+                    targets[:] = [{"part": "/dev/sdb1", "label": "DATI", "fstype": "exfat", "model": "Kingston", "size": 32 * 10**9}]
+        self._run(go())
+        self.assertIn("Inserisci una chiavetta USB formattata FAT32 o exFAT", seen[0])
+        self.assertIn("trascinala in Applicazioni", seen[1])
+        self.assertIn("non viene cancellato nulla", seen[1])
+        self.assertEqual(copied, [("/dev/sdb1", "exfat")], "only after choosing the stick")
+
     def test_mac_does_not_start_go_back_to_one_processor(self):
         seen, calls = self._rescue([["enter"]], [dict(self.CPU_DISK, cpus="tutti")])
         self.assertEqual(seen[0], "macOS 27 non parte? Torna a un processore")

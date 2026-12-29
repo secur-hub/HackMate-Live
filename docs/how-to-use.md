@@ -830,6 +830,68 @@ way to stop is to power off the computer or unplug the network.**
 Serial numbers, network addresses, the Wi-Fi name and passwords are removed from texts
 before sending; files copied with full control are sent as they are. **F10** stops the connection; nothing is left after power-off.
 
+### HackMate Assistenza: remote help from macOS 27
+
+It is the same assistance, but inside the macOS 27 installed with Anathema: it helps find out
+why graphics, sound or networking are missing, or why something quit, without starting
+from the stick again.
+
+**It is off until you open it.** It does not start by itself, leaves nothing running and
+opens no ports to the outside. Closing the window ends everything.
+
+1. Open **Applications** and double-click **HackMate Assistenza**.
+2. Press "Connect" and read the **code** out to your helper. It is new every time. If the
+   window asks for an address, your helper has it.
+3. When someone asks to enter, press "Let them in" only if you know them and were
+   expecting them.
+
+**What your helper sees.** Only read-only checks from a fixed list: macOS version,
+processors, loaded drivers, graphics and Metal, sound, network, USB, space, programs that
+quit badly and system logs. On entering they receive a report with this information.
+Serial numbers, network addresses, network names and your user name are removed first.
+They do not see your screen or your documents.
+
+**Full control** is separate, and turns on only if you type "ACCEPT". It is like handing
+over the keys to the Mac: your helper can see, change and delete your files. Accept only if
+you really trust them.
+
+- Only commands from a list that just reads start without asking. Every other command, and
+  every file copy, needs your yes. Commands appear in the window.
+- These warnings help against mistakes, but they do not stop someone who means harm.
+- **Never type your password in a window that appears by itself.** Type it only if you have
+  just read, in the assistance window, a command that starts with `sudo` and you agree.
+- It does not turn on while you enter macOS with the password suggested by the guide, which
+  is public and the same for everyone: change it in System Settings, Users & Groups. The
+  program tries only that one. Checks and report still work.
+- It turns off if you close, cover or minimize the window, if the screen locks, or with
+  "Withdraw control".
+
+**A stick does not show up?** With Anathema, macOS 27 gives no warning when it cannot read one.
+The "USB" check, also in the report, says whether it was seen but has a format that cannot be
+read, and which one; was seen but macOS did not open it; or was not seen at all. If macOS offers to initialize it, do not: that
+erases everything.
+
+**Without Internet** press "Save a report": the file goes to `/Users/Shared/HackMate` and
+you can copy it to a stick.
+
+**If macOS 27 is already installed**, the app is added without reinstalling. It only needs
+to be in Applications:
+
+- **With Internet.** In macOS 27 open Terminal and paste this line, which takes it from
+  this project:
+
+  ```sh
+  cd /Applications && curl -fL https://github.com/secur-hub/HackMate-Live/archive/refs/tags/v1.13.tar.gz | tar -xz --strip-components 11 "*/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app"
+  ```
+
+- **With the HackMate-Live stick.** Plug it in while macOS 27 is running. If the
+  `HACKMATE_LIVE` disk opens, drag **HackMate Assistenza** into Applications. On some
+  computers it may not show up: use one of the other two ways.
+- **With another stick.** Start HackMate-Live, plug in a second stick formatted FAT32 or exFAT,
+  press **F9** → "Assistance for an installed macOS 27: copy it to a stick". Then, from
+  macOS 27, open the `HackMate-macOS` folder and drag **HackMate Assistenza** into
+  Applications.
+
 ## Useful keys
 
 | Key | What it does |
@@ -838,7 +900,7 @@ before sending; files copied with full control are sent as they are. **F10** sto
 | Enter | confirm |
 | **F2** | change keyboard layout |
 | **F10** | stops assisted mode |
-| **F9** | menu: assisted mode, start over, language, start HackMate or Stambha now, report for Anathema, shell, reboot, power off |
+| **F9** | menu: assisted mode, copy of the assistance for macOS 27, start over, language, start HackMate or Stambha now, report for Anathema, shell, reboot, power off |
 | Ctrl+Alt+F2 | a root shell on another console (Ctrl+Alt+F1 to go back) |
 
 ## If something goes wrong

@@ -406,8 +406,9 @@ non lo sostituisce e non lo modifica.
 
 ## Limiti della modalità assistita
 
-- **Funziona solo mentre è accesa la live.** Quando il computer riparte in macOS o
-  nel suo installatore il collegamento cade. Riavviando la live, il controllo
+- **La modalità assistita della live funziona solo mentre è accesa la live.** Quando il
+  computer riparte in macOS o nel suo installatore il collegamento cade; dal macOS 27
+  installato con Anathema si usa HackMate Assistenza, che va aperta a mano. Riavviando la live, il controllo
   «Registri di avvio» cerca nelle partizioni EFI quelli lasciati da OpenCore, se
   in HackMate era attivo «OC file logging».
 - **Dentro HackMate e Stambha l'avviso «assistenza attiva» non si vede**, e F10 non

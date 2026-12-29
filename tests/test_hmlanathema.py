@@ -207,6 +207,17 @@ class Build(Base):
         self.assertIn("licenze", msg)
         self.assertEqual(self.popen, [])
 
+    def test_scrivi_leaves_the_address_for_the_assistance_program(self):
+        import hmlassist
+        vero, hmlassist.indirizzo = hmlassist.indirizzo, lambda: "https://esempio.it/assistenza/"
+        self.addCleanup(setattr, hmlassist, "indirizzo", vero)
+        conf = hana.chroot_dir() / "hml/nel-disco/assistenza/radice/usr/local/hackmate/assistenza.conf"
+        self.assertTrue(hana.start("scrivi", "/dev/sdz", extra={"HML_NEL_DISCO": "assistenza"})[0])
+        self.assertEqual(conf.read_text(encoding="ascii"), "HML_ASSIST_URL='https://esempio.it/assistenza/'\n")
+        self.assertTrue(hana.start("scrivi", "/dev/sdz")[0])
+        self.assertFalse(conf.exists(), "not asked for: nothing is written")
+        self.assertFalse((hana.script_dir() / "nel-disco/assistenza/radice/usr").exists())
+
     def test_start_runs_the_script_in_the_area(self):
         os.environ["SSL_CERT_FILE"] = "/somewhere/host-only.pem"
         os.environ["HTTPS_PROXY"] = "http://proxy:3128"

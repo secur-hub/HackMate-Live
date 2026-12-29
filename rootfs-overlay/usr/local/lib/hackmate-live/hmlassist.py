@@ -86,6 +86,7 @@ def controlli() -> list[tuple[str, str]]:
         ("chiavetta", L("Controllo della chiavetta preparata", "Check of the prepared stick")),
         ("avvio", L("Registri di avvio di OpenCore e macOS", "OpenCore and macOS boot logs")),
         ("anathema", L("Stato di Anathema (macOS 27)", "Anathema status (macOS 27)")),
+        ("macos", L("Registri del macOS installato (spento)", "Logs of the installed macOS (off)")),
         ("kernel", L("Errori del kernel", "Kernel errors")),
         ("registri", L("Ultime righe di tutti i registri", "Last lines of every log")),
     ]
@@ -124,6 +125,7 @@ _REGOLE = [
     (re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"), "[email]"),
     (re.compile(r"(?i)\b((?:system|board|disk|chassis)?[ _-]?serial(?:[ _-]?(?:number|no|num))?|s/n|mlb|smuuid|systemuuid|"
                 r"ssid|psk|passphrase|password|passwd)(\"?\s*[:=]\s*)(\"[^\"\n]*\"|\S+)"), r"\1\2[...]"),
+    (re.compile(r"(/(?:Users|home)/)(?!Shared\b)[^/\s\"':,;)\]]+"), r"\1[utente]"),
 ]
 # Quattro numeri con i punti: un indirizzo, a meno che la riga non parli di versioni (1.0.0.8 di un kext).
 _IPV4 = re.compile(r"(?<![\w.-])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w-]|\.\d)")
@@ -460,6 +462,105 @@ def controllo_anathema() -> tuple[str, str, str]:
     return "avviso", L("Non ancora costruito", "Not built yet"), testo
 
 
+# Il macOS installato, spento: perché la grafica è caduta lo dicono launchd.log (chi è uscito male, e quando) e
+# HMLMetal.log (visto sul NUC del 28/12). macOS non deve ripartire e il suo disco non si monta: anathema-media legge
+# l'APFS da solo, aprendo la partizione in sola lettura. Gli stessi file li guarda anche HackMate Assistenza da macOS
+# (anathema/nel-disco/assistenza), con lo stesso riassunto: usciti_male() va cambiata nei due posti.
+MACOS_LAUNCHD = "/private/var/log/com.apple.xpc.launchd/launchd.log"
+MACOS_METAL = "/private/var/tmp/HMLMetal.log"
+MACOS_RAPPORTI = "/Users/Shared/HackMate"
+APFS = "7c3457ef-0000-11aa-aa11-00306543ecac"
+MACOS_BYTE = 15_000_000         # di ogni registro si guarda la fine: launchd.log cresce di circa 3 MB l'ora
+
+
+def usciti_male(righe: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """(riassunto, righe, avvii) dalle righe di launchd.log: i processi usciti per un errore, con l'ora dell'ultima volta."""
+    conta: collections.Counter = collections.Counter()
+    ultimo, viste, avvii = {}, [], []
+    for r in righe:
+        m = re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", r)
+        ora = m.group(0) if m else "?"
+        if "BOOT_TIME" in r:
+            avvii.append(ora)
+        m = re.match(r"(.*?)\bexited (?:due to|with|abnormally:?)\s+([^|,]+)", r)
+        if not m:
+            continue
+        prima, motivo = m.group(1), m.group(2).rstrip()
+        if re.search(r"\ASIG(?:TERM|KILL)\b|\bexit\(0\)|\bcode:? ?0\Z", motivo):
+            continue
+        nomi = re.findall(r"([A-Za-z][\w.-]*\w) ?\[\d+\]", prima) or re.findall(r"\((?:[^()]*/)?([\w.-]+)\)", prima)[:1]
+        chi = f"{nomi[-1] if nomi else '?'}: {motivo}"
+        conta[chi] += 1
+        ultimo[chi] = ora
+        viste.append(r)
+    return [f"{n}x  {chi}  ({L('ultima', 'last')} {ultimo[chi]})" for chi, n in sorted(conta.items(), key=lambda v: (-v[1], v[0]))], \
+        viste, avvii
+
+
+def _partizioni_apfs() -> list[str]:
+    rc, out = hs.run(["lsblk", "-J", "-o", "PATH,TYPE,FSTYPE,PARTTYPE"], timeout=15)
+    try:
+        coda_ = list(json.loads(out)["blockdevices"]) if rc == 0 else []
+    except (ValueError, KeyError, TypeError):
+        return []
+    trovate = []
+    while coda_:
+        d = coda_.pop(0)
+        coda_ += d.get("children") or []
+        percorso = str(d.get("path") or "")
+        if d.get("type") == "part" and re.fullmatch(r"/dev/\w+", percorso) and \
+                (d.get("fstype") == "apfs" or str(d.get("parttype") or "").lower() == APFS):
+            trovate.append(percorso)
+    return trovate
+
+
+def controllo_macos() -> tuple[str, str, str]:
+    import hmlanathema as hana
+    if not (hana.chroot_dir() / "etc/alpine-release").exists() and hana.stick_copy_part():
+        hana.open_stick_copy()                      # la chiavetta completa: apre la sua partizione, non i dischi del PC
+    am = next((p for p in ("/work/metal/anathema-media", "/work/kci/src/target/release/anathema-media",
+                           "/work/src/target/release/anathema-media") if (hana.chroot_dir() / p[1:]).is_file()), "")
+    if not am:
+        return "avviso", L("Prima apri la chiavetta completa o l'area di Anathema: serve anathema-media",
+                           "First open the full stick or the Anathema area: anathema-media is needed"), ""
+    temporaneo = "/work/.assistenza-macos"
+    qui = hana.chroot_dir() / temporaneo[1:]
+
+    def prendi(dev: str, percorso: str) -> list[str] | None:
+        try:
+            rc, out = hana.in_chroot(f"{am} extract {dev} {percorso} --out {temporaneo}", timeout=180)
+            if rc != 0:
+                hs.log(f"assistenza, {dev} {percorso}: {out.strip()[-300:]}")
+                return None
+            return coda(qui, 200_000, MACOS_BYTE)
+        finally:
+            qui.unlink(missing_ok=True)
+
+    parti, quanti, grave = [], 0, False
+    for dev in _partizioni_apfs():
+        launchd, metal = prendi(dev, MACOS_LAUNCHD), prendi(dev, MACOS_METAL)
+        if launchd is None and metal is None:
+            continue
+        quanti += 1
+        riassunto, righe, avvii = usciti_male(launchd or [])
+        grave = grave or any(re.search("WindowServer|loginwindow|coreaudiod|configd", r) for r in riassunto)
+        finestre = [r[:300] for r in launchd or [] if re.search(r"com\.apple\.(?:WindowServer|loginwindow)\b", r)]
+        parti += [f"######## {dev}", "== " + L("Avvii nel registro", "Boots in the log"), *avvii,
+                  "== " + L("Processi di sistema usciti male", "System processes that exited badly"), *riassunto[:80],
+                  "== " + L("Le righe, con l'ora", "The lines, with the time"), *[r[:400] for r in righe[-150:]],
+                  "== WindowServer, loginwindow", *finestre[-60:],
+                  "== HMLMetal.log", *([L("(non c'è)", "(missing)")] if metal is None else metal[:40] + ["[...]"] * (len(metal) > 340)
+                                       + metal[40:][-300:])]
+        rc, out = hana.in_chroot(f"{am} fsls {dev} {MACOS_RAPPORTI}", timeout=60)
+        rapporti = sorted(re.findall(r"rapporto-mac-[\d-]+\.txt", out)) if rc == 0 else []
+        if rapporti:                                # salvato da HackMate Assistenza prima che macOS si fermasse
+            parti += [f"== {rapporti[-1]}", *(prendi(dev, f"{MACOS_RAPPORTI}/{rapporti[-1]}") or [])]
+    if not quanti:
+        return "avviso", L("Nessun macOS installato leggibile sui dischi", "No readable installed macOS on the disks"), ""
+    return ("errore" if grave else "ok"), L("Registri letti dal disco di macOS, senza montarlo", "Logs read from the macOS disk, not mounted") \
+        + (L(": sono caduti processi principali", ": main processes crashed") if grave else ""), "\n".join(parti)
+
+
 def controllo_kernel() -> tuple[str, str, str]:
     rc, out = hs.run(["dmesg"], timeout=10)
     if rc != 0:
@@ -497,7 +598,7 @@ def controllo_registri() -> tuple[str, str, str]:
 
 
 CONTROLLI = {"hardware": controllo_hardware, "internet": controllo_internet, "dischi": controllo_dischi,
-             "chiavetta": controllo_chiavetta, "avvio": controllo_avvio, "anathema": controllo_anathema,
+             "chiavetta": controllo_chiavetta, "avvio": controllo_avvio, "anathema": controllo_anathema, "macos": controllo_macos,
              "kernel": controllo_kernel, "registri": controllo_registri}
 
 
