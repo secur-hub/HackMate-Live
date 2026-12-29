@@ -157,6 +157,15 @@ jobs:
           sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work && sudo chmod 777 /work
           sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 qemu-utils ovmf socat >/dev/null
 
+      - name: La macchina simulata si accende
+        run: |
+          printf 'FROM alpine:3.25\nRUN apk add --no-cache qemu-system-x86_64 qemu-img ovmf\n' | sudo docker build -q -t hml-qemu - >/dev/null
+          # i due processori simulati con cui macOS 27 arriva in fondo: prova-igpu-macos.yml (AMD) e prova-base-nuova.yml (Intel)
+          if grep -q AuthenticAMD /proc/cpuinfo; then cpu=EPYC-Rome,kvm=on; else cpu=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc; fi
+          echo "CPU_QEMU=$cpu" >> "$GITHUB_ENV"; grep -m1 'model name' /proc/cpuinfo; ls -l /dev/kvm
+          sudo docker run --rm -v /work:/work hml-qemu cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd; truncate -s 1G /work/vuoto.raw
+          sudo python3 -u tools/simulatore-aggiorna/prova.py /work/vuoto.raw - - "$cpu"
+
       - name: Copia personale cifrata
         env:
           GH_TOKEN: ${{ github.token }}
@@ -176,12 +185,9 @@ jobs:
           rm -f /work/copia/*.aes
           "${a[@]}" 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh scrivi "$0"' "$loop"
           sudo losetup -d "$loop"; sudo rm -rf /work/m27/deb
-          cp /work/ovmf-alpine/OVMF_VARS.fd /work/vars.fd; chmod 666 /work/vars.fd; df -h /work | tail -1
+          sudo cp /work/ovmf-alpine/OVMF_VARS.fd /work/vars.fd; sudo chmod 666 /work/vars.fd; df -h /work | tail -1
 
       - name: Aggiornare, provare, tornare indietro (solo testo)
         run: |
           sudo apt-get install -y -qq gdisk >/dev/null
-          printf 'FROM alpine:3.25\nRUN apk add --no-cache qemu-system-x86_64 qemu-img ovmf\n' | sudo docker build -q -t hml-qemu - >/dev/null
-          # i due processori simulati con cui macOS 27 arriva in fondo: prova-igpu-macos.yml (AMD) e prova-base-nuova.yml (Intel)
-          if grep -q AuthenticAMD /proc/cpuinfo; then cpu=EPYC-Rome,kvm=on; else cpu=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc; fi
-          sudo python3 -u tools/simulatore-aggiorna/prova.py /work/usb.raw /work/m27/stick/stick.img "$ANATHEMA_REV" "$cpu"
+          sudo python3 -u tools/simulatore-aggiorna/prova.py /work/usb.raw /work/m27/stick/stick.img "$ANATHEMA_REV" "$CPU_QEMU"

@@ -20,6 +20,7 @@ Anathema. Gli altri si riconoscono, si spiega perché, e non si scrive niente.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import plistlib
 import re
@@ -124,13 +125,15 @@ def driver(xkc: bytes) -> dict[str, str]:
 class Correzione:
     """Una correzione nostra a un driver di Apple, che si vede solo guardando i byte della collezione finita."""
     nome: tuple[str, str]                       # italiano, inglese
+    chiave: str                                 # dove la scheda del disco ne scrive lo stato
     stato: Callable[[bytes], str]               # "corretta", "originale" o "sconosciuta"
     originale: Callable[[bytes], bytes] | None = None   # la stessa collezione senza la correzione
 
 
-def _perse(old: bytes, new: bytes, fixes: list[Correzione]) -> list[str]:
-    """Le correzioni che il disco ha, o potrebbe avere, e la collezione nuova no."""
-    return [L(*c.nome) for c in fixes if c.stato(old) != "originale" and c.stato(new) != "corretta"]
+def _perse(old: bytes, new: bytes, fixes: list[Correzione]) -> list[tuple[str, bool]]:
+    """Le correzioni che aggiornando si perderebbero: (nome, si è sicuri che il disco le ha)."""
+    states = [(L(*c.nome), c.stato(old), c.stato(new)) for c in fixes]
+    return [(name, had == "corretta") for name, had, has in states if had != "originale" and has != "corretta"]
 
 
 def _solo_nostre(xkc: bytes, sha: str, fixes: list[Correzione]) -> bool:
@@ -390,10 +393,15 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
                 raise _reinstalla(L(f"Nella versione nuova manca, o è più vecchio, un driver che quel macOS 27 usa: {gone[0]}.",
                                     f"The new version lacks, or has an older copy of, a driver that macOS 27 uses: {gone[0]}."))
             lost = _perse(old, new, correzioni)
+            if lost and not lost[0][1]:
+                raise Rifiuto(L(f"Non riesco a capire se quel macOS 27 ha già una correzione che i file di questa chiavetta non "
+                                f"hanno: {lost[0][0]}. Nel dubbio non aggiorno. Non ho scritto niente.",
+                                f"I cannot tell whether that macOS 27 already has a correction that this stick's files do not "
+                                f"have: {lost[0][0]}. When in doubt I do not update. I wrote nothing."))
             if lost:
-                raise Rifiuto(L(f"Quel macOS 27 ha già una correzione che i file di questa chiavetta non hanno: {lost[0]}. "
+                raise Rifiuto(L(f"Quel macOS 27 ha già una correzione che i file di questa chiavetta non hanno: {lost[0][0]}. "
                                 "Aggiornando andrebbe persa. Non ho scritto niente.",
-                                f"That macOS 27 already has a correction that this stick's files do not have: {lost[0]}. "
+                                f"That macOS 27 already has a correction that this stick's files do not have: {lost[0][0]}. "
                                 "Updating would lose it. I wrote nothing."))
             news = [f"{k} {had[k]} → {v}" if k in had else f"+ {k} {v}" for k, v in sorted(has.items()) if had.get(k) != v]
         if new != now:
@@ -413,6 +421,8 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
                         "That macOS 27 already has this stick's start files: there is nothing to update."))
     before = _nome(str(data["hackmate_live"]), data["anathema"]["commit"], str(data["anathema"].get("correzioni") or ""))
     data["hackmate_live"], data["anathema"]["correzioni"] = live, fixes
+    if XKC in change:
+        data.update({c.chiave: c.stato(change[XKC]) for c in correzioni})
     if XARGS in change:
         data["argomenti"] = [w for w in words if not w.startswith("cpus=")] \
             + [w for w in data["argomenti"] if w.startswith("cpus=")]
@@ -624,13 +634,22 @@ def nuovi_file(choices: dict) -> dict[str, bytes]:
         image.unlink(missing_ok=True)
 
 
-def _installato():
-    """anathema/installato.py: le parole ammesse degli argomenti di avvio si decidono lì."""
+def _di_anathema(name: str):
+    """Un modulo della cartella anathema/: le regole stanno in un posto solo."""
     path = str(hana.script_dir())
     if path not in sys.path:
         sys.path.append(path)
-    import installato
-    return installato
+    return importlib.import_module(name)
+
+
+def _correzioni() -> list[Correzione]:
+    """Le correzioni ai driver di Apple da non perdere. Quando se ne aggiunge una alla collezione va messa anche qui."""
+    m = _di_anathema("attesa_grafica")
+
+    def stato(xkc: bytes) -> str:               # senza quel driver non c'è niente da correggere
+        return m.stato(xkc) if m.KEXT in driver(xkc) else "originale"
+    return [Correzione(("attesa della grafica accorciata (blocchi dello schermo di 10 secondi)",
+                        "shorter graphics wait (10-second screen freezes)"), "attesa_grafica", stato, m.originale)]
 
 
 def _metal(path: str) -> str:
@@ -647,7 +666,8 @@ def _piano(dev: str) -> Piano:
     files = nuovi_file(choices)
     with Fat(dev) as fat:
         fat.check()
-        return prepara(fat, files, live, commit, hana.patch_mark(), _metal, lambda line: _installato().argomenti(line, ""))
+        return prepara(fat, files, live, commit, hana.patch_mark(), _metal,
+                       lambda line: _di_anathema("installato").argomenti(line, ""), _correzioni())
 
 
 @contextmanager

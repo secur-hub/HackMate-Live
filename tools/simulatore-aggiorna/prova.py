@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Aggiornare un macOS 27 installato e tornare indietro, nel simulatore, con il caricatore vero di Anathema.
 
+    prova.py DISCO - - CPU                            solo se QEMU accetta questa macchina, con un disco vuoto
     prova.py DISCO CARICATORE VERSIONE_ANATHEMA CPU   (dal lavoro «aggiorna» di anathema-avvio-usb.yml, come root)
 
 DISCO: immagine scritta dalla live con «scrivi» (EFI a 20480); CARICATORE: lo stick.img della stessa copia. Dalla copia si fa un
@@ -19,11 +20,13 @@ from pathlib import Path
 RADICE = Path(__file__).resolve().parents[2] / "rootfs-overlay/usr/local/lib/hackmate-live"
 sys.path[:0] = [str(RADICE), str(RADICE / "anathema")]
 import hmlaggiorna as ag  # noqa: E402
+import attesa_grafica  # noqa: E402
 import installato  # noqa: E402
 from hmlfat import Fat  # noqa: E402
 
 EFI, LAVORO, MINUTI = 20480, Path("/work"), 35
 DISCO, CARICATORE, REV, CPU = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+VARS = LAVORO / "vars.fd"
 # fermo qui per 4 minuti: il kernel non parte con questo processore simulato, inutile aspettare la fine
 FERMO = "kernel copied, jumping"
 esiti: list[tuple[bool, str]] = []
@@ -87,7 +90,7 @@ def accendi(nome: str, minuti: float, fino: tuple = ()) -> tuple[str, str]:
                     "-device", "pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0",
                     "-device", "VGA,bus=peg,edid=on,xres=1920,yres=1080",
                     "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd",
-                    "-drive", "if=pflash,format=raw,file=/work/vars.fd", "-monitor", "unix:/work/mon.sock,server,nowait",
+                    "-drive", f"if=pflash,format=raw,file={VARS}", "-monitor", "unix:/work/mon.sock,server,nowait",
                     "-serial", f"file:{log}", "-no-reboot", "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0,port=3",
                     "-device", "usb-mouse,bus=xhci.0,port=4", "-drive", f"file={DISCO},format=raw,if=none,id=d2,cache=unsafe",
                     "-device", "ide-hd,drive=d2,bus=ide.2,bootindex=0"], check=True, stdout=subprocess.DEVNULL)
@@ -120,6 +123,9 @@ def accendi(nome: str, minuti: float, fino: tuple = ()) -> tuple[str, str]:
     text = log.read_text(errors="replace") if log.exists() else ""
     print(f"  [{nome}] {time.time() - start:.0f} s, seriale {len(text.splitlines())} righe, "
           + ("si è riavviato da solo" if come == "riavvio" else f"{colori} colori sullo schermo"), flush=True)
+    if come == "riavvio" and not text:
+        out = subprocess.run(["docker", "logs", "vm"], capture_output=True, text=True)
+        print("    QEMU: " + (out.stderr or out.stdout).strip()[-600:], flush=True)
     subprocess.run(["docker", "kill", "vm"], capture_output=True)
     subprocess.run(["docker", "rm", "-f", "vm"], capture_output=True)
     for line in text.splitlines():
@@ -142,6 +148,12 @@ def cambia(xkc: bytes, serial: str) -> tuple[bytes, str, str]:
             return xkc[:m.start()] + new.encode() + xkc[m.end():], text, new
     print("righe dei driver nella seriale:\n" + "\n".join("  " + r[:160] for r in serial.splitlines() if "Anathema" in r)[:3000])
     raise SystemExit("nessun messaggio dei driver adatto nella seriale")
+
+
+def fat_nuovo(fat: Fat, data: bytes) -> str:
+    """data in un file accanto a xkc.bin, da scambiare con lui."""
+    fat.create(ag.XKC + ".new", data)
+    return ag.XKC + ".new"
 
 
 class Interrotta(Exception):
@@ -187,8 +199,10 @@ def main() -> int:
     print(f"messaggio cambiato: «{prima}» → «{dopo}»")
     live = "9.0"
 
+    correzioni = ag._correzioni()
+
     def piano(fat, commit=REV):
-        return ag.prepara(fat, files, live, commit, "prova", ammessi=lambda line: installato.argomenti(line, ""))
+        return ag.prepara(fat, files, live, commit, "prova", ammessi=lambda line: installato.argomenti(line, ""), correzioni=correzioni)
 
     # 3. rifiuti: non cambia un byte del disco
     fine = p2
@@ -218,6 +232,30 @@ def main() -> int:
     def rimetti() -> None:
         with open(copia, "rb") as f, open(DISCO, "r+b") as out:
             out.write(f.read())
+    rimetti()
+
+    # la correzione dell'attesa della grafica messa a mano sul disco, su collezioni vere (si guarda soltanto, non si avvia)
+    c, buoni = correzioni[0], files[ag.XKC]
+    with efi() as fat:
+        print(f"{c.nome[0]}: disco {c.stato(fat.read(ag.XKC))}, chiavetta {c.stato(buoni)}")
+    try:
+        with efi(True) as fat:
+            mano = attesa_grafica.corretta(fat.read(ag.XKC))
+            fat.finish(fat.swap(ag.XKC, fat_nuovo(fat, mano)))
+        messa = impronta(0, fine)
+        files[ag.XKC] = attesa_grafica.originale(buoni)
+        try:
+            with efi() as fat:
+                piano(fat)
+            esito(False, "rifiuto se la collezione nuova perde la correzione")
+        except ag.Rifiuto as exc:
+            esito(c.nome[0] in str(exc) and impronta(0, fine) == messa, f"rifiuto se la collezione nuova perde la correzione: {str(exc)[:110]}…")
+        files[ag.XKC] = attesa_grafica.corretta(buoni)
+        with efi() as fat:
+            esito(c.stato(piano(fat).nuovi[ag.XKC]) == "corretta", "con la correzione anche nella nuova l'aggiornamento si può fare")
+    except (ValueError, ag.Rifiuto) as exc:
+        esito(False, f"correzione messa a mano: {str(exc)[:160]}")
+    files[ag.XKC] = buoni
     rimetti()
 
     # 4. una partenza di prova, poi da solo alla versione di prima
@@ -296,4 +334,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[3] == "-":
+        come, _s = accendi("controllo", 0.4)
+        sys.exit(come == "riavvio")
     sys.exit(main())

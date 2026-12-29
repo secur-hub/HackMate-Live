@@ -376,7 +376,7 @@ def _stato(xkc: bytes) -> str:
     return {(1, 0): "originale", (0, 1): "corretta"}.get(tuple(seen), "sconosciuta")
 
 
-CORREZIONE = ag.Correzione(("attesa della grafica accorciata", "shorter graphics wait"), _stato, lambda x: x.replace(NOSTRA, APPLE))
+CORREZIONE = ag.Correzione(("attesa della grafica accorciata", "shorter graphics wait"), "attesa_grafica", _stato, lambda x: x.replace(NOSTRA, APPLE))
 
 
 def con(piece: bytes, version: str = "1.0") -> bytes:
@@ -390,14 +390,15 @@ class Correzioni(_Disco):
         self.disco(nostri(con(NOSTRA)))
         self.rifiuta("attesa della grafica accorciata", "Non ho scritto", files=pronto(con(APPLE, "1.1")), correzioni=[CORREZIONE])
         self.rifiuta("attesa della grafica", files=pronto(con(b"altro", "1.1")), correzioni=[CORREZIONE])     # nuova, non si riconosce
-        self.disco(nostri(con(b"altro")))                                                        # sul disco non si riconosce
-        self.rifiuta("attesa della grafica", files=pronto(con(APPLE, "1.1")), correzioni=[CORREZIONE])
+        self.disco(nostri(con(b"altro")))
+        self.rifiuta("Non riesco a capire", "attesa della grafica", files=pronto(con(APPLE, "1.1")), correzioni=[CORREZIONE])
 
     def test_with_the_correction_it_goes_on(self):
         for old, new in ((NOSTRA, NOSTRA), (APPLE, NOSTRA), (APPLE, APPLE), (b"altro", NOSTRA)):
             self.disco(nostri(con(old)))
             p = self.piano(files=pronto(con(new, "1.1")), correzioni=[CORREZIONE])
             self.assertIn(new, p.nuovi[ag.XKC])
+            self.assertEqual(json.loads(p.nuovi[ag.SCHEDA])["attesa_grafica"], _stato(p.nuovi[ag.XKC]))
 
     def test_a_correction_put_there_by_hand(self):
         """xkc.bin corretto a mano dopo l'installazione, con xkc-prima.bin accanto e usbmap.txt scritto da chi usa il PC: la
@@ -424,6 +425,24 @@ class Correzioni(_Disco):
         # cambiato anche altro: non è solo la nostra correzione
         self.disco({**nostri(), ag.XKC: con(NOSTRA).replace(b"\x90" * 9, b"\x91" * 9), **mine}, scheda(nostri(con(APPLE))))
         self.rifiuta("xkc.bin", "qualcuno", files=pronto(con(NOSTRA, "1.1")), correzioni=[CORREZIONE])
+
+    def test_the_real_check_is_the_one_used(self):
+        """Il controllo di anathema/attesa_grafica.py su una collezione fatta come la vuole lui."""
+        base = 0xFFFFFF8000200000
+        wait = b"\x48\xbe" + struct.pack("<Q", 10 ** 10) + b"\x48\x89\xc7\xe8"
+
+        def vera(piece: bytes) -> bytes:
+            info = plistlib.dumps({"_PrelinkInfoDictionary": [{
+                "CFBundleIdentifier": "com.apple.iokit.IOAcceleratorFamily2", "CFBundleVersion": "1",
+                "_PrelinkExecutableLoadAddr": base, "_PrelinkExecutableSize": 64}]})
+            code = piece.ljust(64, b"\x90")
+            return struct.pack("<8Q", 0x434B58414E41, base, 0, len(code), len(info), 0, 0, 0) + code + info
+        c, = ag._correzioni()
+        apple, ours = vera(wait), vera(wait.replace(struct.pack("<Q", 10 ** 10), struct.pack("<Q", 10 ** 6)))
+        self.assertEqual([c.stato(x) for x in (apple, ours, vera(b""), DISCO)], ["originale", "corretta", "sconosciuta", "originale"])
+        self.assertEqual(c.originale(ours), apple)
+        self.assertEqual([bool(ag._perse(a, b, [c])) for a, b in ((ours, apple), (ours, ours), (apple, ours), (apple, apple))],
+                         [True, False, False, False])
 
     def test_our_drivers_do_not_go_back(self):
         self.disco(nostri(con(APPLE, "1.10")))
