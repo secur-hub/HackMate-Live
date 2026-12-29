@@ -4,10 +4,10 @@
 //     tasti CODICI | batti TESTO | davanti | attiva PROGRAMMA
 ObjC.import('Cocoa');
 
-function mouse(x, y, volte) {
+function mouse(x, y, volte, tieni) {
   const manda = (tipo, n) => { const e = $.CGEventCreateMouseEvent($(), tipo, { x, y }, 0); if (n) $.CGEventSetIntegerValueField(e, 1, n); $.CGEventPost(0, e); delay(0.06); };
   manda(5, 0); delay(0.4);
-  for (let n = 1; n <= volte; n++) { manda(1, n); manda(2, n); }
+  for (let n = 1; n <= volte; n++) { manda(1, n); if (tieni) delay(tieni); manda(2, n); }
 }
 
 function run([cosa, che, y]) {
@@ -34,14 +34,16 @@ function run([cosa, che, y]) {
     for (const f of w) {
       if (!String(f.name()).includes('HackMate')) continue;
       if (cosa === 'chiudi') { f.buttons.whose({ subrole: 'AXCloseButton' })[0].actions.byName('AXPress').perform(); return 'ok'; }
+      if (cosa === 'fuoco') { for (const e of f.uiElements()) { try { if (e.focused()) return String(e.title() || e.role()); } catch (_) { /* avanti */ } } return 'niente'; }
+      if (cosa === 'barra-e-spazio') { const [x, y] = f.position(), [l] = f.size(); mouse(x + l / 2, y + 10, 1); se.keyCode(49); return 'ok'; }
       if (cosa === 'rosso') { const b = f.buttons.whose({ subrole: 'AXCloseButton' })[0], [x, y] = b.position(), [l, a] = b.size(); mouse(x + l / 2, y + a / 2, 1); return `clic sul rosso a ${x + l / 2},${y + a / 2}`; }
       const righe = [`FINESTRA ${f.position()} ${f.size()}`];
       for (const e of f.uiElements()) {
         const r = e.role(), n = r === 'AXButton' || r === 'AXCheckBox' ? e.title() || e.name() : r === 'AXScrollArea' ? '' : e.value();
         if (cosa === 'premi' && n === che && !e.enabled()) return 'spento ' + che;
-        if ((cosa === 'clicca' || cosa === 'doppio') && n === che && (r === 'AXButton' || r === 'AXCheckBox')) {
+        if (['clicca', 'doppio', 'lungo'].includes(cosa) && n === che && (r === 'AXButton' || r === 'AXCheckBox')) {
           const [x, y] = e.position(), [l, a] = e.size();
-          mouse(x + l / 2, y + a / 2, cosa === 'doppio' ? 2 : 1);
+          mouse(x + l / 2, y + a / 2, cosa === 'doppio' ? 2 : 1, cosa === 'lungo' ? 2.5 : 0);
           return `${cosa} ${che} a ${x + l / 2},${y + a / 2}`;
         }
         if (cosa === 'premi' && n === che) { e.actions.byName('AXPress').perform(); return 'premuto ' + che; }

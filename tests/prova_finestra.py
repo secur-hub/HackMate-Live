@@ -75,14 +75,14 @@ def collegamenti() -> int:
     return f.read_text(encoding="utf-8").count("Connection on") if f.exists() else 0
 
 
-def riapri(prima_dietro: bool = False) -> None:
+def riapri(prima_dietro: bool = False, modo: str = "cura") -> None:
     """Chiusa e riaperta: con il clic vero sul pulsante rosso, poi con Comando-Q. Se l'accessibilità non vede la finestra si guarda
     se c'è davvero, chiedendolo al WindowServer, e se un clic dove stava «Connect» collega."""
     dove, male = None, []
     for come in ("rosso", "comando-q", "chiudi", "rosso"):
         Path("/tmp/hml-err2").unlink(missing_ok=True)
         print("avvisi:", finestra("avvisi").replace("\n", "; "), "| davanti", finestra("davanti"), flush=True)
-        subprocess.run(["open", "--stderr", "/tmp/hml-err2", "--env", "HML_SONDA=1", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
+        subprocess.run(["open", "--stderr", "/tmp/hml-err2", "--env", "HML_SONDA=" + modo, "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
         t = ""
         for _ in range(15):
             t = finestra("leggi")
@@ -100,6 +100,7 @@ def riapri(prima_dietro: bool = False) -> None:
             time.sleep(4)
             t = finestra("leggi")
             print("aperta di nuovo:", t[:60])
+        print("SONDE", modo, "|".join(r[6:] for r in Path("/tmp/hml-err2").read_text().splitlines() if r.startswith("SONDA"))[:1500])
         prima = collegamenti()
         if prima_dietro:
             dietro()
@@ -135,10 +136,12 @@ url = f"http://127.0.0.1:{server.server_address[1]}/"
 conf = Path("/tmp/hml-conf")
 conf.write_text(f"HML_ASSIST_URL='{url}'\n")
 if sys.argv[1:] == ["riapri"]:
-    print("--- senza il Finder")
-    riapri()
     print("--- col Finder davanti prima di ogni clic", flush=True)
-    riapri(True)
+    for modo in ("cura", "tardi"):
+        try:
+            riapri(True, modo)
+        except SystemExit as errore:
+            print(modo, errore, flush=True)
     sys.exit()
 subprocess.run(["open", "--stderr", "/tmp/hml-err", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
 finche(lambda t: "Connect" in t, "aperta, spenta")
@@ -175,7 +178,22 @@ dietro()
 clic("Let them in")                                         # un clic fatto pensando ad altro non fa entrare nessuno
 time.sleep(3)
 assert "Let them in" in finestra("leggi"), "il clic a finestra non attiva ha fatto entrare"
-clic("Let them in")
+dietro()
+clic("Let them in", "lungo")                                # premuto, tenuto 2,5 secondi, rilasciato
+time.sleep(3)
+assert "Let them in" in finestra("leggi"), "il clic lungo a finestra non attiva ha fatto entrare"
+for _ in range(8):
+    if finestra("fuoco") == "Let them in":
+        break
+    finestra("tasti", "48")
+else:
+    sys.exit("::error::con Tab non si arriva a «Let them in»: " + finestra("fuoco"))
+# scelto con la tastiera; poi un altro programma davanti, e si torna
+dietro()
+print("barra del titolo e subito Spazio:", finestra("barra-e-spazio"))
+time.sleep(3)
+assert "Let them in" in finestra("leggi"), "Spazio subito dopo l'attivazione ha fatto entrare"
+clic("Let them in", "lungo")                                # a finestra attiva il clic lungo vale
 c.aspetta(lambda m: m.get("stato") == "collegato")
 c.manda(t="comando", id="prima", testo="echo no")
 assert "off" in c.esito("prima")["testo"]
