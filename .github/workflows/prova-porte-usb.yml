@@ -1,0 +1,38 @@
+# La correzione delle porte USB del caricatore (patches/*/07-porte-usb-ricordate.patch): si applica con le altre, i test del
+# caricatore passano e il caricatore si compila per UEFI. Solo codice pubblico: niente da Apple, niente macOS.
+name: prova-porte-usb
+
+on:
+  push:
+    branches: ["prova/nuc-porte-sim"]
+    paths: ["rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/**", ".github/workflows/prova-porte-usb.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  caricatore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [070cf06ac279470e83da11e4fde85b65909a51d5, d7a1104c9a0aab6875da7c0f14e9742f0544db77]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sorgente di Anathema e correzioni
+        run: |
+          git clone -q --filter=blob:none https://github.com/summythq/anathema /tmp/a && cd /tmp/a && git checkout -q "${{ matrix.rev }}"
+          P=$GITHUB_WORKSPACE/rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches; R=$(git rev-parse HEAD); D=$P/${R:0:7}
+          [ -d "$D" ] && for p in "$D"/*.patch; do git apply "$p" && echo "applicata $(basename "$p")"; done
+          grep -q usbseen crates/anathema-xboot/src/main.rs || { git apply "$P/070cf06/07-porte-usb-ricordate.patch" && echo "applicata 07 da 070cf06"; }
+      - name: Test del caricatore
+        run: |
+          cd /tmp/a
+          cargo test -p anathema-xboot 2>&1 | tee /tmp/t | grep -E '^test result|FAILED|panicked|^error|^warning: unused' | head -60; [ "${PIPESTATUS[0]}" = 0 ]
+      - name: Caricatore per UEFI
+        run: |
+          cd /tmp/a && rustup target add x86_64-unknown-uefi >/dev/null 2>&1
+          RUSTFLAGS="-Clink-arg=/Brepro" cargo build --release --locked -p anathema-xboot --target x86_64-unknown-uefi 2>&1 | tail -30; [ "${PIPESTATUS[0]}" = 0 ]
+          python3 -c "import sys; d=open('target/x86_64-unknown-uefi/release/anathema-xboot.efi','rb').read(); print(len(d), 'byte'); sys.exit('usbseen.txt'.encode('utf-16-le') not in d)"
