@@ -810,12 +810,14 @@ and licences stay on your keyboard.
 **Full control** is a separate permission, off until you type "ACCEPT". With it your
 helper can run **any command** as administrator: copy your files, change settings,
 erase disks. Accept it only if you trust that person and have a copy of your data. A
-panel shows you every command with its answer; for those recognised as dangerous the
-guide asks again. It goes off with "Withdraw full control", with F10, when the
-connection ends and when another step is opened.
+panel shows you every command with its answer; for long ones and those recognised as
+dangerous the guide asks again. It goes off with "Withdraw full control", with F10,
+when the connection ends and when another step is opened. A command run as
+administrator can resist, though: **once you turned full control on, the only safe
+way to stop is to power off the computer or unplug the network.**
 
 Serial numbers, network addresses, the Wi-Fi name and passwords are removed from texts
-before sending; files copied with full control are sent as they are. **F10** stops it at once; nothing is left after power-off.
+before sending; files copied with full control are sent as they are. **F10** stops the connection; nothing is left after power-off.
 
 ### HackMate Assistenza: remote help from macOS 27
 
