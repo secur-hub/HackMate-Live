@@ -23,7 +23,7 @@ env:
   GH_TOKEN: "${{ github.token }}"
   FINESTRE_DA: "52232214411"      # wine-finestre, il motore con le sole finestre di altri processi, per confronto
   PRIMA_DA: "52348156052"         # il motore unito di prima, senza le patch per il disegno perso, per confronto
-  PROVE_DA: "52348156052"         # il giro da cui si prendono i programmi di prova per macOS 27
+  PROVE_DA: "52450758526"         # il giro da cui si prendono i programmi di prova per macOS 27
   UNITO_DA: "52448554238"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
 
 jobs:
