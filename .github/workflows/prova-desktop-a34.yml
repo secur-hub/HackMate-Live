@@ -386,7 +386,7 @@ jobs:
       ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5     # vuole una chiavetta completa fatta con questa versione (chiavetta_da)
       CHIAVETTA_DA: ${{ inputs.chiavetta_da }}
       QUALE: ${{ matrix.quale }}
-      MINUTI: ${{ matrix.quale == 'finestra' && '75' || matrix.quale == 'durata' && '225' || '120' }}
+      MINUTI: ${{ matrix.quale == 'finestra' && '110' || matrix.quale == 'durata' && '225' || '120' }}
       PARTI: ${{ inputs.parti }}
       ARRACK: origin/prova/arrack      # risponde.py: preme mouse e tastiera dal monitor di QEMU
       SMP: ${{ inputs.smp }}

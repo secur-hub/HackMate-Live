@@ -531,7 +531,7 @@ class Dialogo(Base):
 
     def chiede_controllo(self, id_):
         """Fra due richieste ci vogliono 30 secondi: prima di allora non si prova nessuna password."""
-        resta = getattr(self, "chiesto", 0) + 31 - time.time()
+        resta = getattr(self, "ultima_richiesta", 0) + 31 - time.time()
         if resta > 5:
             visti = Path("/tmp/hml-dscl-visti")
             prima = visti.read_text() if visti.exists() else ""
@@ -540,7 +540,7 @@ class Dialogo(Base):
             self.assertEqual(visti.read_text() if visti.exists() else "", prima)
         time.sleep(max(0, resta))
         self.manda(t="esegui", id=id_, passo="comandi")
-        self.chiesto = time.time()
+        self.ultima_richiesta = time.time()
 
     def rifiutato(self, id_):
         self.chiede_controllo(id_)
