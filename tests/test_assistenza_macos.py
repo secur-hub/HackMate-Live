@@ -87,11 +87,70 @@ class Cartella(unittest.TestCase):
         self.assertTrue((APP / "MacOS" / info["CFBundleExecutable"]).read_bytes().startswith(b"#!/bin/sh\n"))
         self.assertTrue(info["CFBundleExecutable"].endswith(".sh"))             # nel_disco dà 755 ai .sh
 
+    def test_window_runs_the_normal_event_loop(self):
+        """Il giro scritto a mano non sentiva né mouse né tastiera, poi non faceva ricomparire la finestra: solo NSApp.run."""
+        codice = "\n".join(r.split("//")[0] for r in (APP / "Resources/finestra.js").read_text(encoding="utf-8").split("*/", 1)[1].splitlines())
+        self.assertIn("\n  app.run;\n", codice)
+        for no in ("nextEvent", "NSEventMask", "makeFirstResponder(null)", "HML_SONDA", "ObjC.super(this)."):      # null è un oggetto NSNull; super può essere sé stessa (KVO)
+            self.assertNotIn(no, codice)
+
+    @unittest.skipUnless(shutil.which("node"), "node non installato")
+    def test_a_yes_needs_a_gesture_that_started_in_the_active_window(self):
+        codice = (APP / "Resources/finestra.js").read_text(encoding="utf-8")
+        regola = re.search(r"^function consenso\(ora\) \{\n.*?^\}\n", codice, re.M | re.S).group(0)
+        prova = regola + '''
+let t = 100000;
+const c = consenso(() => t), s = (o) => Object.assign({ attivaDal: 90000, pronta: 95000, acceso: true, domanda: 'q1' }, o);
+const caso = (nome, atteso, fai) => { c.vale(s()); t = 100000; const e = fai(); if (e !== atteso) { console.log(nome + ': ' + e); process.exitCode = 1; } };
+const clic = (giu, su, sopra = true, dura = 80, ritardo = 0) => { c.premuto(s(giu), sopra); t += dura; c.rilasciato(); t += ritardo; return c.vale(s(su)); };
+caso('clic buono', 'si', () => clic());
+caso('clic lungo', 'si', () => clic({}, {}, true, 4000));
+caso('nessun gesto', 'niente', () => c.vale(s()));
+caso('un gesto vale una volta', 'niente', () => { clic(); return c.vale(s()); });
+caso('da finestra non attiva', 'no', () => clic({ attivaDal: Infinity }, { attivaDal: 100000 }));
+caso('scatto in ritardo da finestra non attiva', 'niente', () => clic({ attivaDal: Infinity }, { attivaDal: 100000 }, true, 80, 1500));
+caso('scatto in ritardo di mezzo secondo', 'no', () => clic({ attivaDal: Infinity }, { attivaDal: 100000 }, true, 80, 500));
+caso('attiva da poco', 'no', () => clic({ attivaDal: 99700 }, { attivaDal: 99700 }, true, 3000));
+caso('scatto in ritardo di un clic buono', 'niente', () => clic({}, {}, true, 80, 1500));
+caso('acceso a mouse gia premuto', 'no', () => clic({ acceso: false }, {}, true, 3000));
+caso('domanda non ancora leggibile', 'no', () => clic({ pronta: 100500 }, { pronta: 100500 }, true, 3000));
+caso('spento prima dello scatto', 'no', () => clic({}, { acceso: false }));
+caso('domanda cambiata a mouse premuto', 'no', () => clic({}, { domanda: 'q2' }, true, 3000));
+caso('finestra lasciata a mouse premuto', 'no', () => clic({}, { attivaDal: 101000 }, true, 3000));
+caso('clic altrove', 'no', () => clic({}, {}, false));
+caso('spazio', 'si', () => { c.spazio(s()); return c.vale(s()); });
+caso('spazio appena attiva', 'no', () => { c.spazio(s({ attivaDal: 99800 })); return c.vale(s({ attivaDal: 99800 })); });
+caso('spazio prima del tempo', 'no', () => { c.spazio(s({ pronta: 100500 })); return c.vale(s({ pronta: 100500 })); });
+'''
+        out = subprocess.run(["node", "-e", prova], capture_output=True, text=True, timeout=60)
+        self.assertEqual((out.returncode, out.stdout + out.stderr), (0, ""))
+        # la finestra usa quella regola e nessun'altra; Spazio con Opzione o Controllo passa dalle stesse righe; niente resta sul disco
+        self.assertIn("if (come !== 'si') si.state = 0;", codice)
+        self.assertEqual(codice.count("gesti.vale("), 1)
+        self.assertIn("(k !== 49 && con &", codice)
+        self.assertIn("try { saluta(); } finally { $.exit(1); }", codice)
+        self.assertRegex(codice, r"finally \{ fm\.removeItemAtPathError\(\$\(cartella\), null\); \}")
+
     def test_no_door_left_open(self):
         for f in (MOTORE, APP / "Resources/finestra.js"):
             testo = f.read_text(encoding="utf-8")
             for no in ("LISTEN", "listen(", "sudo -S", "-k,", "--insecure", "LaunchAgents/", "LaunchDaemons/", "SMLoginItem"):
                 self.assertNotIn(no, testo, f"{f.name}: {no}")
+
+
+class EsitiObbligatori(unittest.TestCase):
+    """La prova in macOS 27 che non arriva in fondo è rossa: la 52431283664 era verde senza aver premuto un pulsante."""
+
+    def test_missing_or_refused_is_a_failure(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("esiti", Path(__file__).resolve().parent.parent / "tools/ricerca-desktop/assistenza/esiti.py")
+        esiti = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(esiti)
+        tutti = "".join(f"HMLASSIST ESITO {n} SI\r\n" for n in esiti.OBBLIGATORI)
+        self.assertEqual(esiti.mancanti(tutti), [])
+        self.assertEqual(esiti.mancanti(tutti + "ESITO collega-col-mouse NO\n"), [("collega-col-mouse", "NO")])
+        self.assertEqual(esiti.mancanti(tutti.replace("ESITO caduta-ferma-tutto SI", "")), [("caduta-ferma-tutto", "mai provato")])
+        self.assertEqual(len(esiti.mancanti("")), len(esiti.OBBLIGATORI))
 
 
 @unittest.skipUnless(PERL, "perl non installato")
@@ -545,6 +604,7 @@ class Dialogo(Base):
     def rifiutato(self, id_):
         self.chiede_controllo(id_)
         m = self.esito(id_)
+        self.ultima_richiesta = time.time()                                     # il motore conta da quando l'ha ricevuta, non da quando è partita
         self.assertEqual((m["livello"], "pubblica" in m["testo"]), ("errore", True))
         d = self.finche(lambda d: d["blocco"], "la spiegazione")
         self.assertFalse(d["richiesta"] or d["comandi"])
@@ -642,10 +702,12 @@ class Dialogo(Base):
     def test_the_yes_is_for_the_text_on_the_screen(self):
         self.entra()
         self.accendi()
+        self.dice(tipo="vista")                                                 # vale 8 secondi, e su una macchina lenta passano
         uno, due, tre = (self.dir / n for n in ("uno", "due", "tre"))
         self.manda(t="comando", id="x", testo=f"touch {uno}")
         prima = self.chiesto(f"touch {uno}")
         self.assertNotIn("x", prima["id"])
+        self.dice(tipo="vista")
         self.manda(t="comando", id="x", testo=f"touch {due}")                   # stesso numero, altro testo: una alla volta
         self.assertIn("aspetta risposta", self.aspetta(lambda m: m["t"] == "esito" and m["id"] == "x" and m["livello"] == "errore")["testo"])
         self.risponde(prima, testo=f"touch {due}")                              # la finestra mostrava altro
@@ -684,6 +746,7 @@ class Dialogo(Base):
         self.entra()
         self.aspetta(lambda m: m["t"] == "file")
         self.accendi()
+        self.dice(tipo="vista")
         self.manda(t="comando", id="l", testo="sleep 400 & sleep 400")
         self.finche(lambda d: d["in_corso"])
         time.sleep(1.5)

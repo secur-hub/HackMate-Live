@@ -3,9 +3,17 @@
  * una riga JSON per volta. Quando questa finestra si chiude, o cade, il
  * motore vede chiudersi il tubo e ferma tutto da solo.
  *
- * Il giro degli eventi è scritto a mano e i pulsanti si guardano a ogni giro: così non serve creare classi Objective-C. */
+ * Il giro degli eventi è quello normale di macOS, NSApp.run. Uno scritto a mano con nextEventMatchingMask qui non va bene: con
+ * $.NSEventMaskAny, che in JavaScript è una stringa, non arrivava nessun evento; e anche con la maschera giusta, dopo che era
+ * stata davanti un'altra app, la finestra si credeva attiva ma non compariva più (prove 52448962023 e 52465793254). Le due classi
+ * servono a guardare gli eventi prima di macOS e a battere il tempo; i pulsanti si guardano a ogni evento, senza target né action. */
 ObjC.import('Cocoa');
+ObjC.import('stdlib');
 ObjC.bindFunction('poll', ['int', ['void *', 'unsigned int', 'int']]);
+ObjC.bindFunction('sel_registerName', ['void *', ['char *']]);
+ObjC.bindFunction('objc_getClass', ['void *', ['char *']]);
+ObjC.bindFunction('class_getMethodImplementation', ['void *', ['void *', 'void *']]);
+ObjC.bindFunction('class_addMethod', ['bool', ['void *', 'void *', 'void *', 'char *']]);
 
 let IT = true;
 const L = (it, en) => (IT ? it : en);
@@ -29,10 +37,13 @@ function pulsante(vista) {
   return b;
 }
 
-function premuto(b) {
+const ultimo = new Map();
+function premuto(b) {                                       // un doppio clic vale uno: «Collega» diventa subito «Interrompi tutto»
   if (b.isHidden || Number(b.state) !== 1) return false;
   b.state = 0;
-  return true;
+  const ora = Date.now(), prima = ultimo.get(b) || 0;
+  ultimo.set(b, ora);
+  return ora - prima > 700;
 }
 
 function riquadro(vista) {                                  // testo che scorre
@@ -57,7 +68,7 @@ function menu(app) {                                        // Comando-C, Comand
     v.submenu = m;
     barra.addItem(v);
   };
-  sotto('HackMate Assistenza', [[L('Esci', 'Quit'), 'terminate:', 'q']]);
+  sotto('HackMate Assistenza', [[L('Esci', 'Quit'), 'performClose:', 'q']]);
   sotto(L('Modifica', 'Edit'), [[L('Copia', 'Copy'), 'copy:', 'c'], [L('Incolla', 'Paste'), 'paste:', 'v'], [L('Seleziona tutto', 'Select All'), 'selectAll:', 'a'],
     [L('Chiudi', 'Close'), 'performClose:', 'w']]);
   app.mainMenu = barra;
@@ -86,11 +97,39 @@ function lettore(manico) {                                  // le righe intere a
   };
 }
 
+/* Quando vale un sì («Fai entrare», «Accetta»): solo per un gesto visto cominciare, clic su quel pulsante o Spazio, a finestra già
+ * attiva da mezzo secondo, con il pulsante già acceso e la domanda già leggibile; e se fino allo scatto finestra e domanda sono
+ * rimaste quelle. Il pulsante che scatta senza un gesto così, o troppo dopo, non vale: è anche il «premi» dell'accessibilità, che
+ * non si distingue da un clic di prima arrivato in ritardo. Un gesto vale una volta. «s» è com'è la finestra adesso. */
+function consenso(ora) {
+  let gesto = null;
+  const nuovo = (s, buono, finito) => { gesto = { buono, finito, attivaDal: s.attivaDal, domanda: s.domanda }; };
+  const pronto = (s) => s.acceso && ora() >= s.pronta && ora() - s.attivaDal >= 500;
+  return {
+    premuto: (s, sopra) => nuovo(s, sopra && pronto(s), 0),
+    rilasciato: () => { if (gesto && !gesto.finito) gesto.finito = ora(); },
+    spazio: (s) => nuovo(s, pronto(s), ora()),
+    vale: (s) => {                                          // 'si', 'no', oppure 'niente' se non c'è stato nessun gesto
+      const g = gesto;
+      gesto = null;
+      if (!g || (g.finito && ora() - g.finito >= 1000)) return 'niente';
+      return g.buono && s.acceso && g.attivaDal === s.attivaDal && g.domanda === s.domanda ? 'si' : 'no';
+    },
+  };
+}
+
 function run(argv) {
   const dove = argv[0];
   const lingue = ObjC.deepUnwrap($.NSLocale.preferredLanguages) || [];
   IT = /^it/.test(lingue[0] || '');
-  const app = $.NSApplication.sharedApplication;
+  let evento = (e, manda) => manda(), passo = () => {};       // quelli veri sono in fondo, quando c'è la finestra
+  ObjC.registerSubclass({ name: 'HMLApp', superclass: 'NSApplication', methods: { 'sendEvent:': { types: ['void', ['id']], implementation: function (e) { evento(e, () => this.comeSempre(e)); } } } });
+  /* comeSempre: è il sendEvent: di NSApplication con un altro nome. ObjC.super(this) non va: quando macOS osserva l'applicazione (KVO)
+   * le cambia classe, «super» diventa HMLApp stessa e ogni evento richiama sé stesso all'infinito (prova 52474187808). */
+  if (!$.class_addMethod($.objc_getClass('HMLApp'), $.sel_registerName('comeSempre:'),
+    $.class_getMethodImplementation($.objc_getClass('NSApplication'), $.sel_registerName('sendEvent:')), 'v@:@')) throw new Error('sendEvent');
+  ObjC.registerSubclass({ name: 'HMLOrologio', superclass: 'NSObject', methods: { 'batti:': { types: ['void', ['id']], implementation: () => passo() } } });
+  const app = $.HMLApp.sharedApplication;
   app.setActivationPolicy(0);
   menu(app);
 
@@ -129,6 +168,7 @@ function run(argv) {
   const campo = $.NSTextField.alloc.initWithFrame($.NSMakeRect(0, 0, 200, 24));
   v.addSubview(campo);
   const si = pulsante(v), no = pulsante(v);
+  const avviso = etichetta(v, $.NSFont.systemFontOfSize(12), $.NSColor.systemRedColor);
   const nomeElenco = etichetta(v, $.NSFont.boldSystemFontOfSize(12), $.NSColor.secondaryLabelColor);
   const elenco = riquadro(v);
   const principale = pulsante(v), ferma = pulsante(v), togli = pulsante(v), rapporto = pulsante(v), mostra = pulsante(v);
@@ -157,7 +197,12 @@ function run(argv) {
 
   const metti = (e, t) => { if (ObjC.unwrap(e.stringValue) !== t) e.stringValue = $(t); };
   const acceso = (b, t) => { if (!!b.enabled !== t) b.enabled = t; };
-  const nome = (b, t) => { if (ObjC.unwrap(b.title) !== t) b.title = $(t); b.hidden = !t; };
+  const scelto = (p) => (p === campo ? !campo.currentEditor.isNil() : !!w.firstResponder.isEqual(p));      // è lì la tastiera
+  const nome = (b, t) => {
+    if (ObjC.unwrap(b.title) !== t) b.title = $(t);
+    if (!t && !b.isHidden && scelto(b)) w.makeFirstResponder($());      // se no macOS sceglie lui il pulsante dopo
+    b.hidden = !t;
+  };
 
   let d = null, misura = '', chiesta = '', fuoco = '', pronta = 0, letto = true;
 
@@ -171,8 +216,8 @@ function run(argv) {
         : f === 'attesa' ? L('Aspetto chi ti aiuta', 'Waiting for your helper')
           : L('Collegato: ', 'Connected: ') + d.chi);
     metti(spiega, f === 'spento' ? L(
-      'Nessuno può vedere questo Mac. «Collega» dà un codice da dire solo alla persona che ti aiuta: potrà fare controlli in lettura, e per tutto il resto chiede qui. Senza rete puoi salvare un rapporto e copiarlo su una chiavetta.',
-      'Nobody can see this Mac. "Connect" gives a code to tell only to the person who helps you: they can run read-only checks, and ask here for anything else. Without a network you can save a report and copy it to a USB stick.')
+      'Nessuno può vedere questo Mac. «Collega» dà un codice da dire solo alla persona che ti aiuta: potrà fare controlli in lettura, e per tutto il resto chiede qui. Senza rete puoi salvare un rapporto e copiarlo su una chiavetta. Senza mouse: Tab per spostarsi, Spazio per premere.',
+      'Nobody can see this Mac. "Connect" gives a code to tell only to the person who helps you: they can run read-only checks, and ask here for anything else. Without a network you can save a report and copy it to a USB stick. Without a mouse: Tab to move, Space to press.')
       : f === 'collegato' ? (d.comandi
         ? L('CONTROLLO COMPLETO ACCESO: può eseguire comandi come te. Si spegne se chiudi, copri o riduci questa finestra. Non scrivere mai la password in una finestra che compare da sola.',
           'FULL CONTROL IS ON: they can run commands as you. It turns off if you close, cover or minimize this window. Never type your password in a window that appears by itself.')
@@ -202,8 +247,10 @@ function run(argv) {
       campo.stringValue = $('');
       pronta = Date.now() + 1200;                           // un clic già partito non deve rispondere alla domanda nuova
       letto = false;
+      metti(avviso, '');
+      if (scelto(si)) w.makeFirstResponder($());           // il sì di prima non deve valere per la domanda nuova
       for (const b of [si, no]) { b.state = 0; acceso(b, false); }
-      if (id && id !== 'indirizzo') { app.activateIgnoringOtherApps(true); w.makeKeyAndOrderFront(null); }
+      if (id && id !== 'indirizzo') avanti();
     }
     if (ObjC.unwrap(chiesto.t.string) !== testo) {          // sempre quello della domanda di adesso
       chiesto.t.string = $(testo);
@@ -216,6 +263,7 @@ function run(argv) {
     fuoco = id;
     nome(si, chiede ? L('Fai entrare', 'Let them in') : q ? L('Accetta', 'Accept') : '');
     nome(no, chiede || q ? L('Rifiuta', 'Refuse') : '');
+    si.accessibilityHelp = $(L('Per dire sì: Tab fino a questo pulsante, poi Spazio.', 'To say yes: press Tab until this button, then Space.'));      // lo legge VoiceOver
     metti(nomeElenco, L('Che cosa succede', 'What is happening') + (d.rapporto ? L('   (rapporto: ', '   (report: ') + d.rapporto + ')' : ''));
     nome(principale, f === 'spento' ? L('Collega', 'Connect') : L('Interrompi tutto', 'Stop everything'));
     nome(ferma, d.in_corso ? L('Ferma il comando', 'Stop the command') : '');
@@ -249,7 +297,8 @@ function run(argv) {
       si.setFrame($.NSMakeRect(M, y, a, 32));
       no.setFrame($.NSMakeRect(M + a + 8, y, no.frame.size.width + 24, 32));
       y -= 10;
-    }
+      testo(avviso, 8);                                     // sotto i pulsanti: comparendo non li sposta
+    } else avviso.hidden = true;
     let sotto = M - 6;
     for (const fila of [[principale, rapporto, mostra], [ferma, togli]]) {      // tutti insieme non ci starebbero in larghezza
       let x = M;
@@ -294,7 +343,24 @@ function run(argv) {
     return area >= 0.9 * f.size.width * f.size.height;
   };
 
+  /* I pulsanti prendono anche il clic che porta davanti la finestra. «Accetta» e «Fai entrare» no: vedi consenso(). */
+  let attivaDal = Infinity;
+  const gesti = consenso(() => Date.now());
+  const adesso = () => ({ attivaDal, pronta, domanda: chiesta, acceso: !si.isHidden && !!si.enabled });
+  const sopra = (e) => {                                    // il clic è su «sì»?
+    if (Number(e.windowNumber) !== Number(w.windowNumber)) return false;
+    const p = e.locationInWindow, r = si.frame;
+    return p.x >= r.origin.x && p.x < r.origin.x + r.size.width && p.y >= r.origin.y && p.y < r.origin.y + r.size.height;
+  };
   function guarda() {
+    if (Number(si.state) === 1) {
+      const come = gesti.vale(adesso());
+      if (come !== 'si') si.state = 0;
+      if (come === 'niente' && !si.isHidden) {              // solo una riga: la domanda e i suoi tempi restano quelli
+        metti(avviso, L('Per dire sì usa il mouse, oppure Tab e Spazio.', 'To say yes use the mouse, or Tab and Space.'));
+        disponi();
+      }
+    }
     if (premuto(principale)) dici(d.fase === 'spento' ? { tipo: 'collega', indirizzo: campo.isHidden ? '' : ObjC.unwrap(campo.stringValue) } : { tipo: 'stacca' });
     if (premuto(rapporto)) dici({ tipo: 'rapporto' });
     if (premuto(ferma)) dici({ tipo: 'ferma-comando' });
@@ -306,24 +372,63 @@ function run(argv) {
     else if (d.richiesta) dici({ tipo: 'passo', id: d.richiesta.id, passo: d.richiesta.passo, testo: chiesto.s.isHidden ? '' : ObjC.unwrap(chiesto.t.string), ok, parola: campo.isHidden ? '' : ObjC.unwrap(campo.stringValue) });
   }
 
-  app.finishLaunching;
+  const avanti = () => {
+    app.activateIgnoringOtherApps(true);
+    w.makeKeyAndOrderFront(null);
+  };
+
+  /* Tutto anche senza mouse: Tab sceglie, Spazio preme (di suo macOS con Tab passa solo per i campi). Invio preme i pulsanti
+   * scelti, tranne «Accetta» e «Fai entrare»: per quelli serve Spazio, e nessuno dei due è mai scelto in partenza. */
+  function tasto(e) {
+    const k = Number(e.keyCode), con = Number(e.modifierFlags);
+    if (!w.isKeyWindow || (k !== 49 && con & (1 << 18 | 1 << 19 | 1 << 20))) return false;      // Control, Opzione, Comando: solo con Spazio, che macOS darebbe lo stesso al pulsante
+    if (!chiesto.s.isHidden && [116, 121, 125, 126].includes(k)) {                          // il testo da leggere fino in fondo
+      if (k === 116) chiesto.t.scrollPageUp(null); else if (k === 121) chiesto.t.scrollPageDown(null);
+      else if (k === 126) chiesto.t.scrollLineUp(null); else chiesto.t.scrollLineDown(null);
+      return true;
+    }
+    if (![48, 49, 36, 76].includes(k)) return false;
+    const fila = [campo, no, si, principale, rapporto, mostra, ferma, togli].filter((p) => !p.isHidden && p.enabled), qui = fila.findIndex(scelto);
+    if (k === 48) {
+      if (fila.length) w.makeFirstResponder(fila[con & 1 << 17 ? (qui < 0 ? fila.length : qui) - 1 : qui + 1] || fila[con & 1 << 17 ? fila.length - 1 : 0]);
+      return true;
+    }
+    if (qui < 0 || fila[qui] === campo) return false;
+    if (e.isARepeat || (fila[qui] === si && k !== 49)) return true;
+    if (fila[qui] === si) gesti.spazio(adesso());
+    fila[qui].state = 1;
+    return true;
+  }
+
   metti(titolo, L('Un momento...', 'One moment...'));
   for (const p of [si, no, principale, ferma, togli, rapporto, mostra]) nome(p, '');
   campo.hidden = chiesto.s.hidden = true;
   disponi();
-  w.makeKeyAndOrderFront(null);
-  app.activateIgnoringOtherApps(true);
+  avanti();
 
-  let vista = 0, data = 0;
-  const giro = () => {
-    for (let e = app.nextEventMatchingMaskUntilDateInModeDequeue($.NSEventMaskAny, $.NSDate.dateWithTimeIntervalSinceNow(0.2), $.NSDefaultRunLoopMode, true); !e.isNil();
-      e = app.nextEventMatchingMaskUntilDateInModeDequeue($.NSEventMaskAny, $.NSDate.distantPast, $.NSDefaultRunLoopMode, true)) {
-      app.sendEvent(e);
-    }
-    const adesso = Date.now();
+  let vista = 0, data = 0, attiva = false;
+  const quando = () => {
+    const ora = app.isActive && w.isKeyWindow;
+    if (ora && attivaDal === Infinity) { attivaDal = Date.now(); if (scelto(si)) w.makeFirstResponder($()); }      // il sì si sceglie di nuovo
+    else if (!ora) attivaDal = Infinity;
+  };
+  const nata = Date.now();
+  const guardaEvento = (e, manda) => {
+    const tipo = Number(e.type);
+    quando();
+    if (tipo === 1) gesti.premuto(adesso(), sopra(e));
+    if (tipo !== 10 || !tasto(e)) manda();                  // su macOS 15 torna quando il pulsante del mouse è rilasciato, su 26 subito
+    if (tipo === 1 && !app.isActive) avanti();
+    quando();
+    if (d && [1, 2, 10].includes(tipo)) guarda();           // uno per volta: due clic nello stesso giro si annullerebbero
+  };
+  const ogniTanto = () => {
+    quando();
+    const ora = Date.now();
+    if (!(Number($.NSEvent.pressedMouseButtons) & 1)) gesti.rilasciato();
     if (d) guarda();                                        // prima di leggere: il clic era per la domanda di prima
-    if (adesso - data >= 300) {
-      data = adesso;
+    if (ora - data >= 300) {
+      data = ora;
       const nuovi = arrivate();
       for (const n of nuovi) { d = n; IT = !!n.italiano; scrivi(n.righe); }
       if (nuovi.length) { testi(); disponi(); }
@@ -334,20 +439,43 @@ function run(argv) {
       }
     }
     if (d) abilita();
-    if (adesso - vista >= 1000) {
-      vista = adesso;
+    if (ora - vista >= 1000) {
+      vista = ora;
+      if (!attiva && ora - nata < 15000) { if (app.isActive) attiva = true; else avanti(); }      // all'apertura viene davanti da sola
       if (d && d.comandi && w.isVisible && !w.isMiniaturized) w.orderFrontRegardless;      // davanti anche alle finestre dello stesso livello
       if (siVede()) dici({ tipo: 'vista' });
     }
     const s = v.bounds.size, m = s.width + 'x' + s.height;
     if (m !== misura) { misura = m; disponi(); }
   };
-  let guasto = null;                                        // un errore qui chiude la finestra, e quindi anche il collegamento
-  try { while (w.isVisible || w.isMiniaturized || app.isHidden) giro(); } catch (e) { guasto = e; }
+  let guasto = null, finita = false, attese = 0;            // un errore qui chiude la finestra, e quindi anche il collegamento
+  const basta = () => {
+    finita = true;
+    app.stop($());                                          // vale dal prossimo evento: glielo si dà subito
+    app.postEventAtStart($.NSEvent.otherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(15, $.NSMakePoint(0, 0), 0, 0, 0, $(), 0, 0, 0), true);
+  };
+  const prova = (che) => {
+    if (finita) return;                                     // da qui in poi nessun evento e nessuna risposta
+    try { che(); if (!w.isVisible && !w.isMiniaturized && !app.isHidden) basta(); } catch (e) { guasto = e; console.log('guasto: ' + e); basta(); }
+  };
+  evento = (e, manda) => prova(() => guardaEvento(e, manda));
+  const saluta = () => {                                    // il motore ferma tutto da solo; poi si toglie la sua cartella
+    try {
+      dici({ tipo: 'fine' });
+      tubo.fileHandleForWriting.closeFile;
+      for (let i = 0; i < 80 && motore.isRunning; i++) $.NSThread.sleepForTimeInterval(0.1);
+    } finally { fm.removeItemAtPathError($(cartella), null); }
+  };
+  passo = () => {
+    if (!finita) prova(ogniTanto);
+    else if (++attese <= 10) basta();
+    else try { saluta(); } finally { $.exit(1); }           // il giro non si è fermato in due secondi: si esce lo stesso
+  };
+  const orologio = $.NSTimer.timerWithTimeIntervalTargetSelectorUserInfoRepeats(0.2, $.HMLOrologio.alloc.init, 'batti:', $(), true);
+  $.NSRunLoop.currentRunLoop.addTimerForMode(orologio, $.NSRunLoopCommonModes);
+  app.run;
+  orologio.invalidate;
 
-  dici({ tipo: 'fine' });
-  tubo.fileHandleForWriting.closeFile;
-  for (let i = 0; i < 80 && motore.isRunning; i++) $.NSThread.sleepForTimeInterval(0.1);       // il tempo di salutare
-  fm.removeItemAtPathError($(cartella), null);
+  saluta();
   if (guasto) throw guasto;
 }

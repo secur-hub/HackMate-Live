@@ -849,6 +849,14 @@ opens no ports to the outside. Closing the window ends everything.
 3. When someone asks to enter, press "Let them in" only if you know them and were
    expecting them.
 
+**If the mouse does not work**, the keyboard is enough: press Command-Space, type
+`HackMate Assistenza` and press Return to open it. In the window **Tab** moves from one
+button to the next and **Space** presses it. Page Down scrolls a long text. Saying yes
+always takes Space: Return never accepts anything. **With VoiceOver** it works the same way:
+"Let them in" and "Accept" are pressed only with the mouse or with Tab and Space, not with
+VoiceOver's own press command; the other buttons are. It has not been tested yet with
+VoiceOver turned on.
+
 **What your helper sees.** Only read-only checks from a fixed list: macOS version,
 processors, loaded drivers, graphics and Metal, sound, network, USB, space, programs that
 quit badly and system logs. On entering they receive a report with this information.
