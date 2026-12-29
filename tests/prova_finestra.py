@@ -67,7 +67,8 @@ c.aspetta(lambda m: m.get("stato") == "collegato")
 c.manda(t="comando", id="prima", testo="echo no")
 assert "off" in c.esito("prima")["testo"]
 finche(lambda t: "Report saved" in t, "rapporto automatico", 240)
-# con la password pubblica non si accende, cambiata sì (macchina di prova, si butta): dscl vero, con l'utente vero
+# con la password pubblica non si accende, cambiata sì: dscl vero. L'utente di GitHub non si può cambiare (chiede la sua password
+# di prima), quindi la password pubblica l'ha un secondo amministratore, che per il programma conta lo stesso
 def root(comando: str) -> str:
     out = subprocess.run(["sudo", "sh", "-c", comando], capture_output=True, text=True)
     return (out.stdout + out.stderr).strip()
@@ -75,14 +76,15 @@ def root(comando: str) -> str:
 
 UTENTE = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
 PUBBLICA = re.search(r"^my \$PUBBLICA = '([^']+)'", Path(APP + "/Contents/Resources/motore.pl").read_text(encoding="utf-8"), re.M).group(1)
-print("messa la password pubblica:", root(f"dscl . -passwd /Users/{UTENTE} '{PUBBLICA}'") or "fatto")
-print("dscl con quella giusta:", root(f"dscl . -authonly {UTENTE} '{PUBBLICA}'; echo $?").replace(UTENTE, "[utente]"))
+print("dscl con quella sbagliata:", root(f"dscl . -authonly {UTENTE} '{PUBBLICA}'; echo $?").replace(UTENTE, "[utente]"))
+print("secondo amministratore:", root(f"sysadminctl -addUser hmlprova -password '{PUBBLICA}' -admin; dscl . -read /Groups/admin GroupMembership").replace(UTENTE, "[utente]"))
+print("dscl con quella giusta:", root(f"dscl . -authonly hmlprova '{PUBBLICA}'; echo $?"))
 c.manda(t="esegui", id="c0", passo="comandi")
 assert c.esito("c0")["livello"] == "errore"
 t = finche(lambda t: "Full control stays off" in t and "Users & Groups" in t, "password pubblica: spiegata, non si accende")
 assert "type ACCEPT" not in t
-print("cambiata:", root(f"dscl . -passwd /Users/{UTENTE} prova-$(uuidgen)") or "fatto")
-print("dscl con quella sbagliata:", root(f"dscl . -authonly {UTENTE} '{PUBBLICA}'; echo $?").replace(UTENTE, "[utente]"))
+print("cambiata:", root(f"dscl . -passwd /Users/hmlprova '{PUBBLICA}' prova-$(uuidgen); echo $?"))
+print("dscl con quella di prima:", root(f"dscl . -authonly hmlprova '{PUBBLICA}'; echo $?"))
 c.manda(t="esegui", id="cc", passo="comandi")
 finche(lambda t: "type ACCEPT" in t, "chiede il controllo completo")
 premi("Accept")

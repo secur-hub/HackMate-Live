@@ -67,10 +67,10 @@ sub leggi_byte {    # la fine di un file normale, al massimo $massimo byte (0: t
     return $dati // '';
 }
 
-my $USCITA = -1;    # come è finito l'ultimo prog(), come $?; -1 se non è partito o ci ha messo troppo
+# Come è finito l'ultimo prog() resta in $main::USCITA: come $?, o -1 se non è partito o ci ha messo troppo.
 sub prog {    # prog(SECONDI, PROGRAMMA, ARGOMENTI...): quello che scrive, al massimo 2 MB. Mai attraverso una shell.
     my ($secondi, @comando) = @_;
-    $USCITA = -1;
+    $main::USCITA = -1;
     return '' unless -x $comando[0];
     pipe my $leggo, my $scrivo or return '';
     my $pid = fork;
@@ -96,7 +96,7 @@ sub prog {    # prog(SECONDI, PROGRAMMA, ARGOMENTI...): quello che scrive, al ma
         last if !$n || length $dati > 2_000_000;
     }
     kill 'KILL', $pid if $scaduto || length $dati > 2_000_000;
-    $USCITA = $? if waitpid($pid, 0) == $pid && !$scaduto;
+    $main::USCITA = $? if waitpid($pid, 0) == $pid && !$scaduto;
     $dati = caratteri($dati);
     $dati .= "\n" . L("[fermato dopo $secondi secondi]", "[stopped after $secondi seconds]") . "\n" if $scaduto;
     return $dati;
@@ -1098,12 +1098,12 @@ sub si_apre {    # dall'uscita e dalle parole di dscl -authonly: 0 solo se la pa
 sub password_pubblica {    # 0 no; 1 sì, o non si sa; 2 è rimasta quella della copia, che qui non si può provare
     return 2 if leggi_byte($ACCESSO, 200) =~ /^HML_ACCESSO='copia'$/m;
     my ($gruppo) = prog(8, '/usr/bin/dscl', '.', '-read', '/Groups/admin', 'GroupMembership') =~ /^GroupMembership:\s*(.*\S)/ms;
-    return 1 if $USCITA != 0 || !defined $gruppo;
+    return 1 if $main::USCITA != 0 || !defined $gruppo;
     my %conti = map { $_ => 1 } grep { $_ ne 'root' && defined getpwnam $_ } split(' ', $gruppo), (getpwuid $<)[0] // return 1;
     return 1 if !%conti || keys %conti > 12;
     for my $conto (sort keys %conti) {
         my $testo = prog(8, '/usr/bin/dscl', '.', '-authonly', $conto, $PUBBLICA);
-        return 1 if si_apre($USCITA, $testo);
+        return 1 if si_apre($main::USCITA, $testo);
     }
     return 0;
 }
