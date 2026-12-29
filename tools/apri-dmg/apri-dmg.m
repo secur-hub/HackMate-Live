@@ -95,12 +95,13 @@ static NSAttributedString *licenza(Immagine *m) {
 }
 
 // ---- diskutil
-static int esegui(NSArray *arg, NSData *ingresso, NSString **uscita) {
+static int esegui(NSArray *arg, NSData *ingresso, int secondi, NSString **uscita) {
     NSTask *t = [NSTask new]; t.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/diskutil"]; t.arguments = arg;
     NSPipe *o = [NSPipe pipe], *i = [NSPipe pipe]; t.standardOutput = o; t.standardError = o; t.standardInput = i;
     if (![t launchAndReturnError:NULL]) return -1;
     if (ingresso) [i.fileHandleForWriting writeData:ingresso error:NULL];
     [i.fileHandleForWriting closeFile];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, secondi * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ if (t.running) [t terminate]; });
     NSData *d = [o.fileHandleForReading readDataToEndOfFile]; [t waitUntilExit];
     *uscita = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @""; return t.terminationStatus;
 }
@@ -112,7 +113,7 @@ static BOOL montata(Immagine *m) {
 static NSString *aggancia(Immagine *m, NSString *password) {   // nil = riuscito
     NSMutableArray *a = [@[@"image", @"attach", @"--readOnly"] mutableCopy]; if (password) [a addObject:@"--stdinpassphrase"];
     [a addObject:[NSString stringWithFormat:@"http://127.0.0.1:%d/%@.dmg", porta, m.gettone]];
-    NSString *u; int r = esegui(a, [password dataUsingEncoding:NSUTF8StringEncoding], &u);
+    NSString *u; int r = esegui(a, [password dataUsingEncoding:NSUTF8StringEncoding], 120, &u);
     for (NSString *riga in [u componentsSeparatedByString:@"\n"]) {
         if (![riga hasPrefix:@"/dev/disk"]) continue;
         if (!m.disco) m.disco = [[riga substringFromIndex:5] componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet][0];
@@ -120,8 +121,14 @@ static NSString *aggancia(Immagine *m, NSString *password) {   // nil = riuscito
         if (!m.volume && [v hasPrefix:@"/Volumes/"]) m.volume = v;
     }
     if (r == 0 && montata(m)) return nil;
-    if (m.disco) { NSString *x; esegui(@[@"eject", m.disco], nil, &x); }
+    if (m.disco) { NSString *x; esegui(@[@"eject", m.disco], nil, 20, &x); }
     return u.length ? u : @"diskutil non ha risposto";
+}
+// alla chiusura: con le buone, poi per forza (il disco è in sola lettura, non si perde niente)
+static void smonta(Immagine *m) {
+    NSString *u; if (!montata(m)) return;
+    esegui(@[@"eject", m.volume], nil, 8, &u); if (!montata(m)) return;
+    esegui(@[@"unmount", @"force", m.volume], nil, 8, &u); if (m.disco) esegui(@[@"eject", m.disco], nil, 8, &u);
 }
 static Immagine *prepara(NSURL *u) {
     Immagine *m = [Immagine new]; struct stat s; m.percorso = u.path; m.gettone = NSUUID.UUID.UUIDString;
@@ -184,9 +191,12 @@ static void predefinita(NSURL *app, void (^poi)(NSError *)) { [NSWorkspace.share
         if (e) [self avviso:@"Non è cambiato niente" testo:e.localizedDescription tasti:@[@"OK"] vista:nil]; }); }); }
     self.aperto = YES;
 }
-- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a {   // si espelle prima di spegnere il server
-    for (Immagine *m in tutte()) if (montata(m)) { NSString *u; if (esegui(@[@"eject", m.volume], nil, &u) && montata(m)) return NSTerminateCancel; }
-    return NSTerminateNow;
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a {
+    // si smonta prima di spegnere il server, e mai nel filo principale: macOS può aspettare una risposta proprio da lui
+    if (!tutte().count) return NSTerminateNow;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ for (Immagine *m in tutte()) smonta(m);
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ [NSApp replyToApplicationShouldTerminate:YES]; }); CFRunLoopWakeUp(CFRunLoopGetMain()); });
+    return NSTerminateLater;
 }
 @end
 
