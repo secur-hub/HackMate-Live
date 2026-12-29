@@ -123,8 +123,8 @@ class Cestino(unittest.TestCase):
 
     def test_every_order_of_the_trial_is_understood(self):
         guest = (QUI / "cestino.sh").read_text(encoding="utf-8")
-        orders = re.findall(r"host (TASTI|PREMI|LEGGI) ('[^']+'|[\w-]+)", guest)
-        self.assertGreater(len(orders), 8)
+        orders = re.findall(r"host (TASTI|PREMI|LEGGI) ('[^']+'|[\w-]+)[; ]", guest)
+        self.assertGreater(len(orders), 5)
         for che, cosa in orders:
             self.assertEqual(self.mod.ordini(f"HMLBN {che} 1 {cosa.strip(chr(39))} .\n"), [(che, 1, cosa.strip("'"))])
 

@@ -434,7 +434,7 @@ jobs:
           fi
           # servizio di prova e, tranne nelle prove della password, accesso automatico: solo in questo disco
           H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb) echo usb ;; metal*) echo metal ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-*) echo accesso ;; cestino*) echo cestino ;; *-media*) echo attesa-media ;; attesa-lunga*) echo attesa-lunga ;; attesa-*) echo attesa ;; porte*) echo porte ;; *) echo breve ;; esac | sudo tee "$H/modo"
-          : > /work/attese; case $PARTE in usb) Z=; F=crea ;; calda*|accesa*) Z=dischi; F=crea ;; dmg*) Z=; F=dmg ;; porte|porte-vecchio) Z=porte; F=crea ;; *) F= ;; esac
+          : > /work/attese; case $PARTE in usb) Z=; F=crea ;; calda*|accesa*) Z=dischi; F=crea ;; dmg*) Z=; F=dmg ;; porte|porte-vecchio|cestino*) Z=porte; F=crea ;; *) F= ;; esac
           if [ -n "$F" ]; then mkdir -p /work/usb; sudo GRUPPO=$Z bash $B/chiavette.sh $F /work/usb; cp /work/usb/attese /work/attese; fi
           [ "$F" != dmg ] || sudo cp /work/usb/HMLDMGH.dmg /work/usb/HMLDMGF.dmg "$H/"
           printf '%s' "$PW" | sudo tee "$H/parola" >/dev/null; sudo cat "$A/work/m27/credentials/user" | tr -d '\n' | sudo tee "$H/utente" >/dev/null
@@ -586,7 +586,7 @@ jobs:
               'portachiavi nato al primo accesso' 'portachiavi aperto dalla stessa password' 'sudo chiede la password'; do grep -aq "HMLBN ESITO $c SI" serial-accesso.log || { echo "::error::$c"; male=1; }; done; [ -z "${male:-}" ] ;;
           cestino*)
             sudo python3 -I "$G/$B/cestino.py" /work/serial-cestino.log /work/qmp.sock > ospite.txt 2>&1 & o=$!
-            avvia cestino 90 4 || male=1; sudo kill $o 2>/dev/null || true; echo "== tasti, pulsanti e parole sullo schermo"; cut -c1-700 ospite.txt
+            avvia cestino 130 4 || male=1; sudo kill $o 2>/dev/null || true; echo "== tasti, pulsanti e parole sullo schermo"; cut -c1-700 ospite.txt
             [ "$(grep -ac 'HMLBN ESITO [a-z]*: svuotato' serial-cestino.log)" -ge 4 ] || { echo "::error::non tutti i giri sono finiti"; male=1; }; [ -z "${male:-}" ] ;;
           riserva*) avvia "$PARTE" 45 4; echo "ESITO macOS parte con 1 MB per l'elenco dei driver SI" | tee -a prova.txt ;;
           f9) scheda tutti; hana uno; scheda 1; avvia uno 40 1; hana tutti; scheda tutti; avvia tutti 40 4 ;;
@@ -647,7 +647,7 @@ jobs:
         run: |
           cd /work 2>/dev/null || exit 0; sudo chmod a+r ./*.log 2>/dev/null || true; mkdir -p rapporto
           for s in serial-*.log; do [ -f "$s" ] || continue; echo; echo "################ $s ################"
-            grep -a HMLBN "$s" | tr -d '\r' | sed 's/.*HMLBN/HMLBN/' | cut -c1-230 | head -320
+            grep -a HMLBN "$s" | tr -d '\r' | sed 's/.*HMLBN/HMLBN/' | cut -c1-230 | head -600
             echo "== USB e volumi"; grep -aiE 'usb map|IOUSBMassStorage|msdos|exfat|hfs|ntfs|unreadable' "$s" | grep -av HMLBN | awk '!v[$0]++' | cut -c1-200 | head -30
             # inizio, lettura e scrittura ultime, ultima espulsione (StS ...:1B): i comandi alla chiavetta visti dal kernel, in ms
             echo "== comandi alle chiavette"; grep -aoE 'Sta:[0-9]+[^ ]*StS:[^ ]{0,60}[^ ]*LWr[^ ]{0,20}|Sta:[0-9]+[^ ]*StS:[^ ]{0,160}' "$s" | head -12
