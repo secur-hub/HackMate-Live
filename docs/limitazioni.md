@@ -334,19 +334,20 @@ non lo sostituisce e non lo modifica.
   Gli autori di Anathema ci arrivano su altri Intel e su un Ryzen. Su un computer mai provato macOS 27 può bloccarsi, restare con lo
   schermo nero o riavviarsi: si torna a un processore con F9 → «macOS 27 non
   parte? Torna a un processore». Se il problema era un altro, non basta.
-- **Con più processori e la grafica Intel lo schermo potrebbe fermarsi.** L'immagine
-  resta ferma mentre il computer continua a lavorare. L'abbiamo visto solo nel nostro
-  simulatore, sotto carico continuo (un video, finestre aperte e chiuse, la rete):
-  succede con e senza la nostra correzione che toglie le pause di 10 secondi quando si
-  apre un programma, ma nelle poche prove fatte con la correzione è successo prima. La
-  causa non è nota e su un PC vero non l'abbiamo mai visto. Se capita aspetta
-  un minuto; se non si riprende, spegni tenendo premuto il pulsante di accensione: quello
-  che non era salvato si perde. Se capita ancora, avvia dalla chiavetta e prova prima F9 →
-  «macOS 27: lo schermo si ferma? Togli o rimetti la correzione delle pause»: le pause di
-  10 secondi tornano, ma il blocco potrebbe capitare meno; si rimette quando vuoi. Se non
-  basta, F9 → «macOS 27 non parte? Torna a un processore»: nel simulatore, con un
-  processore, lo schermo non si è fermato in un'ora, ma il computer diventa più lento e su
-  un PC vero non è bastato (la voce qui sotto).
+- **Con più processori e la grafica Intel lo schermo può fermarsi.** L'immagine resta
+  ferma mentre il computer continua a lavorare. L'abbiamo visto più volte nel nostro
+  simulatore, sotto carico o già aprendo i primi programmi, con e senza la nostra
+  correzione delle pause di 10 secondi; la causa non è nota e su un PC vero non
+  l'abbiamo confermato. Aspetta un minuto; se non si riprende, spegni tenendo premuto il
+  pulsante di accensione: quello che non era salvato si perde. Se capita ancora, avvia
+  dalla chiavetta e usa F9 → «macOS 27 non parte? Torna a un processore»: nel simulatore,
+  con un processore, lo schermo non si è mai fermato in un'ora di carico, ma il computer
+  diventa più lento e su un PC vero non è bastato (vedi «Un solo processore» qui sotto). Dopo si può
+  provare F9 → «macOS 27: lo schermo si ferma? Togli o rimetti la correzione delle pause»:
+  non è detto che basti, e le pause di 10 secondi tornano.
+- **Safari con la grafica Intel.** Nel simulatore il computer si è riavviato da solo una
+  volta mentre si usava Safari (errore nel driver grafico). Sempre nel simulatore la
+  grafica 3D delle pagine (WebGL) va, ma non è provata giusta: un colore riletto era sbagliato.
 - **Un solo processore serve per far partire macOS, non per usarlo a lungo.** Su
   quel NUC8, con un processore solo, la scrivania era molto lenta e lo schermo è
   caduto dopo circa 10 minuti.

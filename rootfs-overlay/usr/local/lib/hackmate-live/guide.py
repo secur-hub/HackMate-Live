@@ -5199,11 +5199,11 @@ class Guide(App):
             off = d["attesa"] == "corretta"
             text = L(
                 f"Il macOS 27 su {name(d)} ha la nostra correzione, che toglie le pause di 10 secondi quando apri un programma.\n\n"
-                "Se con più processori lo schermo si ferma e non riparte, prova a toglierla: le pause torneranno, ma il blocco potrebbe "
-                "capitare meno. L'abbiamo visto solo nel simulatore. Puoi rimetterla da qui quando vuoi.",
+                "Se con più processori lo schermo si ferma e non riparte, torna prima a un processore (è la voce qui sopra nel menu F9). "
+                "Togliere la correzione si può provare dopo: non è detto che basti, e le pause torneranno. Puoi rimetterla da qui quando vuoi.",
                 f"The macOS 27 on {name(d)} has our fix, which removes the 10-second pauses when you open a program.\n\n"
-                "If with more than one processor the screen stops and does not come back, try removing it: the pauses will return, but "
-                "the freeze may happen less. We have seen it only in the simulator. You can put it back from here at any time.") if off else L(
+                "If with more than one processor the screen stops and does not come back, first go back to one processor (the entry above "
+                "in the F9 menu). Removing the fix can be tried after that: it may not be enough, and the pauses will return. You can put it back from here at any time.") if off else L(
                 f"Il macOS 27 su {name(d)} non ha la nostra correzione: aprendo un programma lo schermo può fermarsi 10 secondi. "
                 "La rimetto?",
                 f"The macOS 27 on {name(d)} does not have our fix: opening a program may freeze the screen for 10 seconds. "
