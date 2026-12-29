@@ -78,6 +78,7 @@ final class Motore {
         var v = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("WINE") && !$0.key.hasPrefix("DYLD_") && !$0.key.hasPrefix("DXMT") && !$0.key.hasPrefix("ARRACK") && !$0.key.hasPrefix("HML_") }
         v["WINEPREFIX"] = prefisso.path; v["WINEMSYNC"] = "1"; v["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d"
         v["WINEDEBUG"] = risposta("debug") ?? (ambiente == .giochi ? "-all" : "fixme-all")
+        if let l = risposta("libreria"), ambiente == .programmi { v["DYLD_INSERT_LIBRARIES"] = l }   // solo nelle prove: i Mac di GitHub non hanno scheda grafica
         v["HML_AMBIENTE"] = ambiente.rawValue; if let segno { v["HML_ATTIVITA"] = segno }
         if ambiente == .programmi { v["WINEDLLPATH_FIRST"] = Self.cartella.appendingPathComponent("lib/wine-wined3d").path } else {
             v["DYLD_INSERT_LIBRARIES"] = Self.cartella.appendingPathComponent("lib/winbridge.dylib").path; v["DXMT_LOG_PATH"] = "none"
@@ -160,8 +161,7 @@ final class Motore {
     }
 
     private func creaDaZero(passo: (String) -> Void, fermati: (() -> Bool)?) throws {
-        let liberi = (try? fm.homeDirectoryForCurrentUser.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? nil
-        if let liberi, liberi > 0, liberi < 3_000_000_000 { throw Guaio(titolo: "Non c'è abbastanza spazio sul disco", consiglio: "Servono almeno 3 GB liberi. Svuota il Cestino o sposta qualche file, poi riprova.") }
+        if let liberi = spazioLibero(), liberi < 3_000_000_000 { throw Guaio(titolo: "Non c'è abbastanza spazio sul disco", consiglio: "Servono almeno 3 GB liberi. Svuota il Cestino o sposta qualche file, poi riprova.") }
         // Si costruisce in una cartella a parte e si mette al suo posto solo quando è finito: se il Mac si spegne non resta niente a metà
         let r = nuovoRegistro("Creazione di \(ambiente.nome)"), qui = Posti.preparazione.appendingPathComponent("\(ambiente.rawValue)-\(UUID().uuidString)")
         do {
@@ -292,14 +292,27 @@ final class Motore {
         return e
     }
     /// Office tiene alcune sue librerie nella cartella del servizio Click-to-Run e le aggiunge da sé solo su Windows: qui si copiano accanto ai programmi.
+    /// Si rifà quando Office si aggiorna: le librerie vecchie accanto ai programmi nuovi non andrebbero d'accordo.
     func sistemaOffice() {
         let o = prefisso.appendingPathComponent("drive_c/Program Files/Microsoft Office/root/Office16"), t = prefisso.appendingPathComponent("drive_c/Program Files/Common Files/microsoft shared/ClickToRun")
         guard fm.fileExists(atPath: o.path) else { return }
+        func data(_ u: URL) -> Date? { (try? fm.attributesOfItem(atPath: u.path)[.modificationDate]) as? Date }
         for f in (try? fm.contentsOfDirectory(at: t, includingPropertiesForKeys: nil)) ?? [] {
             let n = f.lastPathComponent, l = n.lowercased(), d = o.appendingPathComponent(n)
-            if (l.hasPrefix("appv") && l.hasSuffix("64.dll")) || l == "c2r64.dll", !fm.fileExists(atPath: d.path) { try? fm.copyItem(at: f, to: d) }
+            guard (l.hasPrefix("appv") && l.hasSuffix("64.dll")) || l == "c2r64.dll" else { continue }
+            if let q = data(d) { guard let s = data(f), s > q, !fm.contentsEqual(atPath: f.path, andPath: d.path) else { continue } }
+            let x = o.appendingPathComponent(".\(n)-\(getpid())")   // prima a parte, poi al suo posto in un colpo: un programma aperto tiene la sua
+            guard (try? fm.copyItem(at: f, to: x)) != nil else { continue }
+            if rename(x.path, d.path) == 0 { diario("libreria di Office: \(n)") } else { try? fm.removeItem(at: x) }
         }
     }
+}
+
+/// Lo spazio che macOS può dare, contando quello che sa liberare da solo. Niente se non lo dice.
+func spazioLibero() -> Int64? {
+    if let p = risposta("liberi").flatMap(Int64.init) { return p }
+    let l = (try? fm.homeDirectoryForCurrentUser.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? nil
+    return l.flatMap { $0 > 0 ? $0 : nil }
 }
 
 /// Le variabili con cui è partito un processo dell'utente.

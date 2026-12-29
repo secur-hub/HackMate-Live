@@ -2,7 +2,7 @@ name: prova-programmi-windows
 
 # L'app per macOS «Programmi Windows»: si costruisce e si prova con programmi e installatori nostri, compilati qui.
 # Nessun file di Microsoft o di Apple. Il motore Wine è quello del giro UNITO_DA, preso intero e controllato.
-# Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare.
+# Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare, «solo office» prova soltanto il finto Office.
 on:
   push:
     branches: [prova/programmi-windows]
@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Script
-        run: shellcheck -S warning -e SC2034 tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; for f in tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; do bash -n "$f"; done
+        run: shellcheck -S warning -e SC2034 tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; shellcheck -s bash -S warning -e SC2034,SC2154 tools/programmi-windows/prove/office/prova.sh
       - name: Regole e lettura degli elenchi
         if: always()
         run: swiftc -o nucleo tools/programmi-windows/app/Nucleo.swift tools/programmi-windows/prove/nucleo.swift && ./nucleo
@@ -62,7 +62,7 @@ jobs:
   prove:
     needs: app
     if: "!contains(github.event.head_commit.message, 'solo app')"
-    strategy: { fail-fast: false, matrix: { gruppo: [base, robusta, aggiorna] } }
+    strategy: { fail-fast: false, matrix: { gruppo: "${{ fromJSON(contains(github.event.head_commit.message, 'solo office') && '[\"office\"]' || '[\"base\",\"robusta\",\"aggiorna\",\"office\"]') }}" } }
     runs-on: macos-15-intel
     timeout-minutes: 60
     steps:

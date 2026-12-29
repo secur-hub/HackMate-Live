@@ -1,11 +1,11 @@
 #!/bin/bash
 # Su un Mac: prova l'app come la usa una persona, con «open» al posto del doppio clic e programmi nostri.
-#   prova.sh GRUPPO IMMAGINE.dmg NOSTRI      GRUPPO: base | robusta | aggiorna
+#   prova.sh GRUPPO IMMAGINE.dmg NOSTRI      GRUPPO: base | robusta | aggiorna | office (finto) | office-vero (vedi office/prova.sh)
 # I registri restano in ./registri. Nessuna fotografia dello schermo resta su disco: servono a contare i colori.
 set -uo pipefail
 G=$1 DMG=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") N=$(cd "$3" && pwd); Q=$(cd "$(dirname "$0")" && pwd)
 R=$PWD/registri; P=$R/prova; mkdir -p "$P"; T=$(mktemp -d); APP="/Applications/Programmi Windows.app"; B="$HOME/Library/Application Support/Programmi Windows"; AV="$HOME/Applications/Programmi Windows"; D=$P/diario.txt; : > "$D"; : > "$R/esiti.txt"
-clang -arch x86_64 -fobjc-arc -O2 -o "$T/guarda" "$Q/guarda.m" -framework Cocoa -framework UniformTypeIdentifiers || exit 1
+clang -arch x86_64 -fobjc-arc -O2 -o "$T/guarda" "$Q/guarda.m" -framework Cocoa -framework UniformTypeIdentifiers -framework Vision || exit 1
 g() { "$T/guarda" "$@"; }
 ok() { echo "ok   $1${2:+ ($2)}" | tee -a "$R/esiti.txt"; }
 no() { echo "NO   $1${2:+ ($2)}" | tee -a "$R/esiti.txt"; echo "-- diario"; tail -12 "$D"; echo "-- programmi"; ps -axo pid,etime,args | grep -iE '\.exe|wineserver|avvia|Programmi Windows' | grep -v grep | cut -c1-170 | head -20; }
@@ -145,4 +145,5 @@ aggiorna() {
   sessione "app nel Cestino"
   spegni; mkdir -p "$HOME/.Trash"; mv "$APP" "$HOME/.Trash/Programmi Windows.app"; rm -rf "$T/vecchia.app" "$T/nuova.app"; open "$AV/Prova Programma.app"; sleep 6; prova "senza l'app l'avviatore lo dice" test "$(g finestre "Prova Programma")" -ge 1; pkill -f 'Contents/MacOS/avvia'; mv "$HOME/.Trash/Programmi Windows.app" "$APP"; prova "rimessa, si riparte" apri "Prova Programma" ff00ff
 }
+. "$Q/office/prova.sh"
 "$G"

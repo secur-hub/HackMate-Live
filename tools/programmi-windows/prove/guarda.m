@@ -2,11 +2,13 @@
 //   guarda colore RRGGBB          parte (da 0 a 100) della finestra che ha più di quel colore
 //   guarda finestre PROGRAMMA     quante finestre ha sullo schermo chi si chiama così
 //   guarda elenco x              chi ha finestre sullo schermo, a che livello e quanto grandi; mai i titoli
+//   guarda leggi X,Y,W,H          che cosa c'è scritto in quella parte dello schermo: «x y testo», una riga per scritta, con il punto al centro
 //   guarda icona FILE.icns        colore al centro, RRGGBB
 //   guarda predefinita EST        l'app che apre di norma quel tipo di file
 //   guarda apri-con EST           tutte le app che lo possono aprire
 #import <Cocoa/Cocoa.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <Vision/Vision.h>
 // I colori delle prove hanno solo 0 e 255: il profilo dello schermo li sposta un po', così basta sapere da che parte stanno.
 static int netto(double x) { return x > .6 ? 255 : x < .5 ? 0 : (int)(x * 255); }
 static double quanto(CGWindowID n, int R, int G, int B) {
@@ -29,6 +31,13 @@ int main(int n, char **v) { @autoreleasepool {
         for (NSDictionary *w in l) { CGRect r; CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r); if (r.size.width < 300 || r.size.height < 200) continue; m = fmax(m, quanto([w[(id)kCGWindowNumber] unsignedIntValue], x >> 16, x >> 8 & 255, x & 255)); }
         printf("%.0f\n", m);
     } else if ([c isEqual:@"finestre"]) { int k = 0; for (NSDictionary *w in l) if ([w[(id)kCGWindowOwnerName] isEqual:a] && [w[(id)kCGWindowLayer] intValue] < 25) k++; printf("%d\n", k); }
+    else if ([c isEqual:@"leggi"]) {
+        NSString *png = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"leggi-%d.png", getpid()]]; double r[4] = {0}; sscanf(v[2], "%lf,%lf,%lf,%lf", r, r + 1, r + 2, r + 3);
+        NSTask *p = [NSTask new]; p.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"]; p.arguments = @[@"-x", @"-R", a, png]; [p launchAndReturnError:NULL]; [p waitUntilExit];
+        NSData *d = [NSData dataWithContentsOfFile:png]; [NSFileManager.defaultManager removeItemAtPath:png error:NULL]; if (!d) { puts("schermo non leggibile"); return 1; }
+        VNRecognizeTextRequest *t = [VNRecognizeTextRequest new]; t.recognitionLanguages = @[@"it-IT", @"en-US"]; [[[VNImageRequestHandler alloc] initWithData:d options:@{}] performRequests:@[t] error:NULL];
+        for (VNRecognizedTextObservation *o in t.results) { CGRect b = o.boundingBox; printf("%.0f %.0f %s\n", r[0] + CGRectGetMidX(b) * r[2], r[1] + (1 - CGRectGetMidY(b)) * r[3], [o topCandidates:1].firstObject.string.UTF8String); }
+    }
     else if ([c isEqual:@"elenco"]) for (NSDictionary *w in l) { CGRect r; CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r); printf("%s livello %d %.0fx%.0f\n", [w[(id)kCGWindowOwnerName] UTF8String], [w[(id)kCGWindowLayer] intValue], r.size.width, r.size.height); }
     else if ([c isEqual:@"icona"]) {
         CGImageSourceRef s = CGImageSourceCreateWithURL((CFURLRef)[NSURL fileURLWithPath:a], NULL); CGImageRef i = s ? CGImageSourceCreateImageAtIndex(s, 0, NULL) : NULL; if (!i) { puts("niente"); return 1; }

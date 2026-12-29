@@ -56,6 +56,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         do {
             let msi = try Centro.controlla(f), c = Centro.solo
             guard let a = scelto ?? c.ambienteNoto(f) ?? domandaAmbiente(f) else { return }
+            if !msi, let l = spazioLibero(), l < spazioOffice, installaOffice(f, (try? Data(contentsOf: f, options: .mappedIfSafe)) ?? Data()),
+               chiedi("spazio", "Per Office c'è poco spazio", "Servono circa \(spazioOffice / 1_000_000_000) GB liberi: una parte serve solo durante l'installazione. Adesso ce ne sono \(l / 1_000_000_000). Svuota il Cestino o sposta qualche file grande, poi riprova.", ["Annulla", "Continua lo stesso"]) != 1 { return }
             c.ricorda(f, a); c.apri(f, in: a, msi: msi)
         } catch { let g = error as! Guaio; _ = chiedi("guaio", g.titolo, g.consiglio, ["OK"]) }
     }
@@ -286,6 +288,11 @@ final class Tessera: NSView {
     static func rimuovi(_ p: Programma) {
         if p.disinstalla.isEmpty {
             if chiedi("togli", "Tolgo l'icona di «\(p.nome)»?", "Questo programma non ha un disinstallatore: sparisce l'icona, i suoi file restano nella cartella di «\(p.ambiente.nome)».", ["Togli l'icona", "Annulla"]) == 0 { Centro.solo.togliIcona(p) }
-        } else if chiedi("rimuovi", "Rimuovo «\(p.nome)»?", "Si apre il suo disinstallatore. I tuoi documenti restano dove sono.", ["Rimuovi", "Annulla"]) == 0 { Centro.solo.rimuovi(p) }
+            return
+        }
+        // Office e altri gruppi di programmi hanno un disinstallatore solo: va detto prima
+        let insieme = p.chiave.isEmpty ? [] : (Centro.solo.raccolte[p.ambiente]?.programmi() ?? []).filter { $0.chiave == p.chiave && $0.id != p.id }.map(\.nome)
+        let anche = insieme.isEmpty ? "" : "Insieme se ne vanno anche \(insieme.joined(separator: ", ")): hanno lo stesso disinstallatore. "
+        if chiedi("rimuovi", "Rimuovo «\(p.nome)»?", anche + "Si apre il disinstallatore. I tuoi documenti restano dove sono.", ["Rimuovi", "Annulla"]) == 0 { Centro.solo.rimuovi(p) }
     }
 }
