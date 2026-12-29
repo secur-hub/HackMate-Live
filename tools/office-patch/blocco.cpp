@@ -139,7 +139,14 @@ static void uscite(HWND w) { for (int i = 0; i < 20; i++) { HANDLE h = parti(bre
 static void m_uscite() { W1 = finestra(40, 60, 600, 400, TELAIO); smaltisci(); uscite(W1); }
 static void m_uscite_sole() { uscite(NULL); }
 static const struct { const char *n; void (*f)(); } modi[] = {{"letture", m_letture}, {"shader", m_shader}, {"uno", m_uno}, {"uno-attesa", m_uno_attesa}, {"filo", m_filo}, {"filo-attesa", m_filo_attesa}, {"avvio", m_avvio}, {"due", m_due}, {"occupata", m_occupata}, {"muove", m_muove}, {"distrugge", m_distrugge}, {"distrugge-subito", m_distrugge_subito}, {"scambio", m_scambio}, {"molti", m_molti}, {"uscite", m_uscite}, {"uscite-sole", m_uscite_sole}};
+/* una caduta: codice, dove, e che cosa stava facendo quel filo */
+static LONG WINAPI caduta(EXCEPTION_POINTERS *e) {
+    char n[MAX_PATH] = "?"; HMODULE m = NULL; void *a = e->ExceptionRecord->ExceptionAddress; GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (const char *)a, &m); if (m) GetModuleFileNameA(m, n, sizeof(n));
+    const char *b = strrchr(n, '\\'); printf("CADUTA %08lx in %s+%lx, filo %s: %s\n", (long)e->ExceptionRecord->ExceptionCode, b ? b + 1 : n, (long)((char *)a - (char *)m), io ? io->nome : "di Wine", io ? (const char *)io->che : "?");
+    TerminateProcess(GetCurrentProcess(), e->ExceptionRecord->ExceptionCode); return EXCEPTION_EXECUTE_HANDLER;
+}
 int main(int argc, char **argv) {
+    SetUnhandledExceptionFilter(caduta);
     setvbuf(stdout, NULL, _IONBF, 0); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX); QueryPerformanceFrequency(&freq);
     if (argc < 2) { for (auto &m : modi) printf("%s\n", m.n); return 0; }
     for (auto &m : modi) if (!strcmp(m.n, argv[1])) {
