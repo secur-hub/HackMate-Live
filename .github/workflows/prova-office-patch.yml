@@ -20,7 +20,7 @@ env:
 
 jobs:
   compila:
-    if: "!contains(github.event.head_commit.message, '[diagnosi]') && !contains(github.event.head_commit.message, '[m27]') && !contains(github.event.head_commit.message, '[linux]') && !contains(github.event.head_commit.message, '[m15]') && !contains(github.event.head_commit.message, '[sonda]')"
+    if: "!contains(github.event.head_commit.message, '[diagnosi]') && !contains(github.event.head_commit.message, '[m27]') && !contains(github.event.head_commit.message, '[linux]') && !contains(github.event.head_commit.message, '[m15]') && !contains(github.event.head_commit.message, '[sonda]') && !contains(github.event.head_commit.message, '[ss32]')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -291,8 +291,46 @@ jobs:
           bash tools/office-patch/m27/sonda-gl.sh p 2>&1 | tee sonda.txt
           { echo '```'; cat sonda.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; grep -q 'SONDA FINITA' sonda.txt
 
+  pacco-ss32:     # solo con [ss32]: motore già pronto, Wine di Gcenx com'è e wow64cpu.dll con e senza la patch 57. Non serve un Mac
+    if: contains(github.event.head_commit.message, '[ss32]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env: { GH_TOKEN: "${{ github.token }}", PACCHETTO: "52394976758" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Attrezzi, sorgente e motori
+        run: |
+          sudo apt-get update -q; sudo apt-get install -qy flex bison > apt.log 2>&1 || { tail -20 apt.log; exit 1; }
+          m=llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz; w=wine-11.23.tar.xz; g=wine-devel-11.23-macos-x64.tar.xz
+          curl -fsSLO --retry 3 https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$m; curl -fsSLO --retry 3 https://dl.winehq.org/wine/source/11.x/$w
+          curl -fsSLO --retry 3 https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.23/$g
+          printf '%s  %s\n' 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be $m b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f $w \
+            65b8b5c9a3efce2c9048e3f1210d2e16800266fd641b4ed608a74332fad23a40 $g | sha256sum -c -
+          mkdir -p mingw p/gcenx; tar xf $m -C mingw --strip-components=1; tar xf $w; tar xf $g -C p/gcenx
+          gh run download "$PACCHETTO" -R "$GITHUB_REPOSITORY" -n patch-m27 -D scaricato; tar xzf scaricato/patch-m27.tar.gz -C p; rm scaricato/patch-m27.tar.gz
+      - name: wow64cpu e programma di prova
+        run: |
+          PATH="$PWD/mingw/bin:$PATH"; mkdir build; cd build; d=dlls/wow64cpu/x86_64-windows/wow64cpu.dll
+          CROSSCFLAGS=-O2 ../wine-11.23/configure --enable-archs=i386,x86_64 --disable-tests --without-x --without-gstreamer --without-gnutls --without-sdl \
+            --without-freetype --without-krb5 --without-gssapi > configure.log 2>&1 || { tail -30 configure.log; exit 1; }
+          nomi() { llvm-readobj --coff-exports "$1" | awk '/^ *Name:/{print $2}' | sort -u; }
+          cp ../p/motore/lib/wine/x86_64-windows/wow64cpu.dll ../p/wow64cpu-0.dll
+          for v in base 57; do
+            [ $v = base ] || patch -d ../wine-11.23 -p1 --forward < ../tools/office-patch/patches/57-*.patch
+            make -j"$(nproc)" $d > make.log 2>&1 || { grep -E 'error|Error [0-9]' make.log | head -30; exit 1; }
+            cp $d ../p/wow64cpu-$v.dll; m=$(comm -3 <(nomi ../p/wow64cpu-0.dll) <(nomi $d)); [ -z "$m" ] || { echo "funzioni diverse: $m"; exit 1; }
+            echo "$v: ricariche di ss $(llvm-objdump -d $d | grep -cE 'mov[wl]?[[:space:]].*%ss$')"
+          done; cd ..
+          for a in i686:32 x86_64:64; do ${a%:*}-w64-mingw32-clang -O2 -Wall -Wno-format -static -o p/ss${a#*:}.exe tools/office-patch/m27/ss32.c -lws2_32 -luser32; done
+          cp tools/office-patch/m27/ss32.sh p/gira.sh; find p -type f -iname '*steamclient*' -print -delete
+          tar czf patch-m27.tar.gz --owner=0 --group=0 -C p .; ls -l patch-m27.tar.gz
+      - uses: actions/upload-artifact@v4
+        with: { name: patch-m27, path: patch-m27.tar.gz, retention-days: 3, compression-level: 0 }
+
   macos27:
-    if: contains(github.event.head_commit.message, '[m27]')
+    needs: pacco-ss32      # saltato quando non serve; con [ss32] quattro copie, perché il processore non si sceglie
+    if: "!cancelled() && ((contains(github.event.head_commit.message, '[m27]') && needs.pacco-ss32.result == 'skipped') || needs.pacco-ss32.result == 'success')"
+    strategy: { fail-fast: false, matrix: { copia: "${{ fromJSON(contains(github.event.head_commit.message, '[ss32]') && '[1,2,3,4]' || '[1]') }}" } }
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -402,9 +440,10 @@ jobs:
           for c in user password; do sudo grep -v '^$' m27/credentials/$c | sed 's/^/::add-mask::/'; done   # mai nei registri
           mkdir -p rapporto; dd if=wine.raw bs=1M skip=3072 count=500 status=none | tar xzf - -C rapporto 2>/dev/null || true
           grep -a 'HMLP' serial.log | tr -d '\r' | sed 's/^HMLP | //' | cut -c1-260 | tee rapporto/giri.txt
+          { echo; echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)"; } | tee -a rapporto/giri.txt >> "$GITHUB_STEP_SUMMARY"
           echo "== panic"; grep -a -m1 -A20 'panic(cpu' serial.log | cut -c1-200 || true
           { echo "### macOS 27"; echo '```'; grep -vE '^(DBG|MAC) ' rapporto/giri.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           grep -aq 'GIRI FINITI' serial.log || { echo "::error::le prove non sono arrivate alla fine"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-patch-m27, path: /work/rapporto/, retention-days: 14, if-no-files-found: ignore }
+        with: { name: "registri-patch-m27-${{ matrix.copia }}", path: /work/rapporto/, retention-days: 14, if-no-files-found: ignore }
