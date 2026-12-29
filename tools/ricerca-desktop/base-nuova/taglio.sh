@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # Corrente tolta mentre il caricatore scrive \anathema\usbseen.txt: la partizione EFI e tutti gli altri file devono restare
 # sani. Ogni taglio parte dalla stessa partizione in ordine. Vuole root. Solo file finti, niente macOS.
-#   taglio.sh base DISCO CARTELLA            copia la partizione EFI, la mette in ordine e ne prende le impronte
+#   taglio.sh base DISCO CARTELLA [SEEN]     (con SEEN come usbseen.txt di prima) copia la partizione EFI, la mette in ordine e ne prende le impronte
 #   taglio.sh rimetti DISCO CARTELLA         rimette nel disco la partizione di partenza
 #   taglio.sh controlla DISCO CARTELLA NOME  dopo un taglio: esce con 1 se la FAT o un altro file sono rovinati
+#   taglio.sh stato IMMAGINE CARTELLA        lo stesso controllo su una partizione sola (passi.py)
 #   taglio.sh attrezzo DISCO CARTELLA        il controllo stesso: due danni messi apposta si devono vedere
 # Possono cambiare solo usbseen.txt e i registri (*.log), che il caricatore scrive a ogni avvio. Il segno «non chiuso bene»
 # nel settore di avvio non è un danno: si dice e basta. Tutto il resto che dice fsck lo è, anche solo spazio perso.
 set -euo pipefail
 CHE=$1 D=$2 C=$3
+[ "$CHE" = stato ] || {      # l'immagine di «stato» è già la partizione
 INIZIO=$(sgdisk -i 1 "$D" | awk '/^First sector/{print $3}') QUANTI=$(sgdisk -i 1 "$D" | awk '/^Partition size/{print $3}')
 [ "$(dd if="$D" bs=512 skip="$INIZIO" count=1 status=none | od -An -tx1 -j510 | tr -d ' ')" = 55aa ] && dd if="$D" bs=512 skip="$INIZIO" count=1 status=none | grep -aq FAT32 \
   || { echo "al settore $INIZIO, l'inizio della partizione 1 nella tabella, non c'è una FAT32"; exit 1; }
+}
 prendi() { dd if="$D" of="$1" bs=1M iflag=skip_bytes,count_bytes skip=$((INIZIO * 512)) count=$((QUANTI * 512)) status=none; }
 metti() { dd if="$1" of="$D" bs=1M oflag=seek_bytes seek=$((INIZIO * 512)) conv=notrunc status=none; }
 impronte() { # impronte IMMAGINE USCITA: nome e SHA-256 di ogni file che non deve cambiare
@@ -27,8 +30,10 @@ guarda() { # guarda IMMAGINE: 0 se la FAT è sana e gli altri file sono quelli d
   else echo "  altri file: non si leggono"; male=1; fi
   return $male; }
 case $CHE in
+stato) guarda "$D" ;;
 base)
   mkdir -p "$C"; prendi "$C/base.raw"; mdel -i "$C/base.raw" ::/anathema/usbseen.txt 2>/dev/null || true
+  [ -z "${4:-}" ] || mcopy -i "$C/base.raw" "$4" ::/anathema/usbseen.txt
   fsck.vfat -a "$C/base.raw" >"$C/fsck.txt" 2>&1 || true; fsck.vfat -n "$C/base.raw" || { echo "la partizione di partenza non è in ordine"; exit 1; }
   impronte "$C/base.raw" "$C/prima.txt"; echo "partenza in ordine, $(wc -l <"$C/prima.txt") file da confrontare"; metti "$C/base.raw" ;;
 rimetti) metti "$C/base.raw" ;;
