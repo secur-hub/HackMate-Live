@@ -45,6 +45,21 @@ def _hex(tree: Tree, rel: str, width: int = 2) -> str:
     return "" if value is None else f"{value:0{width}x}"
 
 
+def _ports(tree: Tree, base: str, hub: str, names: list[str]) -> list[dict]:
+    """The ports of a root hub: number, what the firmware says (connect_type) and if something is plugged in.
+
+    Nothing about the device itself. Linux runs the ACPI tables, so "not used" is the firmware's own word."""
+    out = []
+    bus = hub[3:]
+    for name in tree.listdir(f"{base}/{hub}/{bus}-0:1.0"):
+        m = re.fullmatch(rf"{hub}-port(\d+)", name)
+        if m:
+            kind = tree.read_text(f"{base}/{hub}/{bus}-0:1.0/{name}/connect_type").strip()
+            out.append({"port": int(m[1]), "type": kind if kind in ("hotplug", "hardwired", "not used") else "unknown",
+                        "in_use": f"{bus}-{m[1]}" in names})
+    return sorted(out, key=lambda p: p["port"])
+
+
 def collect_usb(tree: Tree, usb_ids: IdDatabase) -> dict:
     base = "/sys/bus/usb/devices"
     names = tree.listdir(base)
@@ -85,6 +100,7 @@ def collect_usb(tree: Tree, usb_ids: IdDatabase) -> dict:
         if name.startswith("usb"):
             entry["ports"] = tree.read_int(f"{d}/maxchild") or 0
             entry["usb_version"] = tree.read_text(f"{d}/version").strip()
+            entry["port_list"] = _ports(tree, base, name, names)
             root_hubs.append(entry)
             continue
         # Everything a driver's personality can match on (Apple's USB matching uses bcdDevice too)

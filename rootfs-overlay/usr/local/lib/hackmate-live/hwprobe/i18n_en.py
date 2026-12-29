@@ -632,6 +632,9 @@ EN: dict[str, str] = {
         "Touchpad: {name} — {detail} (confidence: {confidence})",
     "Dispositivi PCI (indirizzo, id, classe, percorso OpenCore, nome):":
         "PCI devices (address, id, class, OpenCore path, name):",
+    "Porte USB (scheda madre: {board}):": "USB ports (motherboard: {board}):",
+    "(+ = occupata; hotplug = presa, hardwired = collegata dentro, not used = senza presa)":
+        "(+ = in use; hotplug = socket, hardwired = wired inside, not used = no socket)",
     "Codec audio HDA:": "HDA audio codecs:",
     "scheda {card} codec {address}:": "card {card} codec {address}:",
     "Tabelle ACPI: {tables}": "ACPI tables: {tables}",
