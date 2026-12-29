@@ -52,7 +52,6 @@ base() {
   lista; prova "solo le icone dei programmi, niente disinstallatori o guide" test "$(lista | grep -c '\.app$')" = 3
   prova "icona vera presa dal .exe" test "$(g icona "$AV/Prova Programma.app/Contents/Resources/icona.icns" | cut -d' ' -f1)" = ff00ff
   prova "niente .lnk lasciati sulla Scrivania del Mac" test -z "$(find "$HOME/Desktop" -name '*.lnk')"
-  prova "la finestra di installazione si è vista" grep -q 'finestra di Installa Prova Programma' "$D"
   segna; rispondi "ambiente=Annulla"; open "$HOME/Downloads/Installa Prova Gioco.exe"; aspetta 60 dopo 'finito Installa Prova Gioco'; prova "la scelta è ricordata: nessuna domanda per lo stesso file" bash -c "! tail -n +$((SEGNO + 1)) '$D' | grep -q 'domanda ambiente'"
   comando "foto $T/finestra.png"; aspetta 10 test -s "$T/finestra.png"; mkdir -p foto; cp "$T/finestra.png" foto/con-programmi.png
 
@@ -103,6 +102,8 @@ robusta() {
   sessione "Mac spento durante un'installazione"
   rispondi "ambiente=Programmi"; segna; open "$HOME/Downloads/Installa Prova Lenta.exe"; aspetta 90 test -f "$B/Programmi/drive_c/Program Files/Prova Lenta/programma.exe"; sleep 5; pkill -9 -f 'MacOS/Programmi Windows'; pkill -9 -f 'wineserver|\.exe|motore/bin/wine'; sleep 3; : > "$D"
   app; prova "l'app dice che si era interrotta" aspetta 90 grep -q 'interrotta Installa Prova Lenta' "$D"; prova "il programma di prima si apre ancora" apri "Prova Programma" ff00ff; prova "rifatta, riesce" installa "Installa Prova Lenta.exe" Programmi "Prova Lenta"
+  # con l'installatore lento: quelli piccoli si chiudono in meno di un secondo, e l'app guarda una volta al secondo
+  prova "l'app si accorge della finestra di installazione" dopo 'finestra di Installa Prova Lenta'
   sessione "percorsi difficili"; : > "$P/risposte.txt"
   local x="$HOME/Desktop/È l'ora d'aprire, perché no/Più giù"; mkdir -p "$x"; cp "$N/portatile.exe" "$x/Programma d'èsempio à.exe"; rm "$HOME/Desktop/portatile.exe"; rispondi "ambiente=Giochi"
   da() { segna; open "$1"; aspetta "${2:-90}" vede 00ff00; local e=$?; pkill -f "${3:-portatile}"; aspetta 30 nonvede 00ff00; aspetta 30 dopo 'finito '; return $e; }
