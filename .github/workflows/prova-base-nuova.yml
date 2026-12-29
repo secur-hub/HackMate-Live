@@ -308,7 +308,7 @@ jobs:
           }
           hana() { L=$(sudo losetup -P --find --show mac.raw); sudo udevadm settle || true; local rc=0      # hana TIPO: le funzioni vere della voce F9
             sudo env PYTHONPATH="$LIVE" python3 "$G/$B/f9.py" "$L" "$1" | tee -a prova.txt || rc=1; [ "${PIPESTATUS[0]}" = 0 ] || rc=1; sudo losetup -d "$L"; return $rc; }
-          scheda() { rm -rf esp; mkdir esp; sudo mcopy -s -n -i mac.raw@@20480 ::/EFI ::/anathema esp/; sudo chmod -R a+rX esp; python3 -I "$G/$B/scheda.py" esp "$1" "$ANATHEMA_REV" prova | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ]; }
+          scheda() { sudo rm -rf /work/esp; mkdir esp; sudo mcopy -s -n -i mac.raw@@20480 ::/EFI ::/anathema esp/; sudo chmod -R a+rX esp; python3 -I "$G/$B/scheda.py" esp "$1" "$ANATHEMA_REV" prova | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ]; }
           am() { sudo docker run --rm -v /work:/work alpine:3.25 /work/strumenti-015/bin/anathema-media apfs-edit /work/mac.raw@p2 --volume M27 "$@"; }
           efi() { sudo mcopy -o -i mac.raw@@20480 "$1" "$2"; }
           leggi() { echo "== $1, come l'ha lasciato l'avvio $2"; sudo mtype -i mac.raw@@20480 "::/anathema/$1" 2>/dev/null | tr -d '\r' || echo "(manca)"; }
