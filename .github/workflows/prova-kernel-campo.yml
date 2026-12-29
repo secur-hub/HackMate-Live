@@ -1,124 +1,26 @@
-# Chi calcola, nella parte kernel del driver grafico Intel di Tahoe 26.7.3 (AppleIntelKBLGraphics), un campo delle
-# capacità della scheda che il driver Metal pretende diverso da zero (hwCaps+0x14, vedi STATO-DEI-LAVORI.md, § 3.4c)?
-# Rapporto solo testo, nomi e numeri (tools/ricerca-igpu/kernel-campo.py). La prima corsa scarica il KDK di Tahoe da
-# Apple (serve AGREE) e conserva i driver solo cifrati con CHIAVE_PERSONALE; le altre li riusano indicando il numero
-# di quella corsa, senza scaricare nulla.
+# Solo in questo ramo di prova: la scheda finta si compila e parte con Linux (i915). Nessun file di Apple.
 name: prova-kernel-campo
-
-on:
-  workflow_dispatch:
-    inputs:
-      run:
-        description: "Numero di una corsa precedente da cui riusare i driver (vuoto: si scaricano da Apple)"
-        type: string
-        default: ""
-      licenze_apple:
-        description: "Solo se si scarica: scrivi AGREE se accetti la licenza software di Apple per il KDK di Tahoe 26.7.3"
-        type: string
-        default: ""
-      opzioni:
-        description: "Opzioni di kernel-campo.py, separate da punto e virgola (per esempio --segui=0x1234;--dettaglio=Classe::metodo)"
-        type: string
-        default: ""
-
-permissions:
-  contents: read
-  actions: read
-
+on: { workflow_dispatch: {} }
+permissions: { contents: read }
 jobs:
-  prova:
+  linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      ANATHEMA_TAG_REV: 9a5310c95e9ec7d8efaacf913426f472496748a1   # v0.1.0-beta1
-      LAVORO: /home/runner/lavoro
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-
-      - name: Licenza Apple e chiave
-        env:
-          LICENZE: ${{ inputs.licenze_apple }}
-          RUN: ${{ inputs.run }}
-          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+      - name: QEMU con la scheda finta
+        run: docker build -q -t hml-qemu-igd tools/simulatore-igpu
+      - name: Linux di prova
         run: |
-          [ -n "$RUN" ] || [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
-          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
-          mkdir -p "$LAVORO/driver"
-
-      - name: Strumenti e prove su driver finti (codice nostro)
+          sudo apt-get update -qq; sudo apt-get install -y -qq busybox-static kmod cpio curl socat >/dev/null
+          sh tools/simulatore-igpu/crea-sistema-prova.sh "$PWD/lx" | tail -3; ls -l lx/vmlinuz lx/initramfs-prova.gz
+      - name: HD 530 finta con i915, immagine lineare
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq clang lld zstd >/dev/null
-          python3 -m venv "$LAVORO/venv" && "$LAVORO/venv/bin/pip" install -q capstone==5.0.7
-          "$LAVORO/venv/bin/python" tools/ricerca-igpu/prova-metal-analisi/prova.py
-          "$LAVORO/venv/bin/python" tools/ricerca-igpu/prova-kernel-campo/prova.py
-
-      - name: KDK di Tahoe 26.7.3 (solo i driver grafici)
-        if: ${{ inputs.run == '' }}
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
-          git init -q "$LAVORO/anathema" && cd "$LAVORO/anathema"
-          git remote add origin https://github.com/summythq/anathema
-          git fetch -q --depth 1 origin "$ANATHEMA_TAG_REV" && git checkout -q FETCH_HEAD
-          cargo build -q --release -p anathema-media
-          AM=$LAVORO/anathema/target/release/anathema-media
-          "$AM" kdk fetch 25G342 --out "$LAVORO/kdk" 2>&1 | tail -1
-          dmg=$(ls "$LAVORO"/kdk/*_25G342.dmg)
-          "$AM" kdk extract "$dmg" "$LAVORO/kdk/file" | tail -1
-          rm -f "$dmg"
-          for k in AppleIntelKBLGraphics IOAcceleratorFamily2 AppleIntelKBLGraphicsFramebuffer; do
-            f=$(find "$LAVORO/kdk/file" -path "*/$k.kext/*" -type f -name "$k" | grep -v dSYM | head -1)
-            [ -n "$f" ] || { echo "::error::$k non trovato nel KDK"; exit 1; }
-            cp "$f" "$LAVORO/driver/$k"; stat -c '%n %s byte' "$LAVORO/driver/$k"
-          done
-          rm -rf "$LAVORO/kdk"
-
-      - name: Driver, cifrati (per le prossime corse)
-        if: ${{ inputs.run == '' }}
-        env:
-          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
-        run: |
-          set -o pipefail
-          mkdir -p "$LAVORO/cifrato"
-          tar -C "$LAVORO/driver" -cf - . | zstd -q -T0 -19 |
-            openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:CHIAVE -out "$LAVORO/cifrato/kext-intel-25G342.tar.zst.enc"
-
-      - name: Conserva i driver cifrati
-        if: ${{ inputs.run == '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: PERSONALE-cifrato-kext-intel-tahoe-schermo
-          path: /home/runner/lavoro/cifrato/
-          retention-days: 90
-
-      - name: Driver dall'artifact cifrato di una corsa precedente
-        if: ${{ inputs.run != '' }}
-        uses: actions/download-artifact@v4
-        with:
-          name: PERSONALE-cifrato-kext-intel-tahoe-schermo
-          path: /home/runner/lavoro/cifrato
-          run-id: ${{ inputs.run }}
-          github-token: ${{ github.token }}
-
-      - name: Apre i driver cifrati
-        if: ${{ inputs.run != '' }}
-        env:
-          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
-        run: |
-          set -o pipefail
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE -in "$LAVORO/cifrato/kext-intel-25G342.tar.zst.enc" |
-            zstd -dq | tar -xf - -C "$LAVORO/driver"
-
-      - name: Due monitor (solo nomi e numeri)
-        run: |
-          set -o pipefail
-          "$LAVORO/venv/bin/python" -I tools/ricerca-igpu/due-monitor-analisi.py "$LAVORO/driver/AppleIntelKBLGraphicsFramebuffer" "$LAVORO/driver/AppleIntelKBLGraphics" |
-            tee "$LAVORO/rapporto-kernel-campo.txt"
-
-      - name: Rapporto (solo testo)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rapporto-kernel-campo
-          path: /home/runner/lavoro/rapporto-kernel-campo.txt
-          if-no-files-found: ignore
-          retention-days: 30
+          sudo chmod 666 /dev/kvm || true
+          docker run --rm --device /dev/kvm -v "$PWD:/p" -w /p hml-qemu-igd timeout 150 qemu-system-x86_64 -machine q35,accel=kvm:tcg \
+            -cpu max -m 2048 -smp 2 -display none -vga none -serial file:/p/lx/serial.log -nic none \
+            -device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=B" -monitor unix:/p/lx/mon.sock,server,nowait \
+            -kernel lx/vmlinuz -initrd lx/initramfs-prova.gz -append "console=tty0 console=ttyS0,115200 fbcon=nodefer" 2> igd.log &
+          sleep 25; for n in $(seq 40); do echo "screendump /p/lx/x.ppm igd" | sudo socat - UNIX-CONNECT:lx/mon.sock >/dev/null 2>&1 || true; sleep 3; done; wait || true
+          grep -a "hml-igd" igd.log | cut -c1-330 | tail -40; grep -a "=== prova\|card.*-" lx/serial.log | tail -12
+          grep -aq "monitor: formato PLANE_CTL" igd.log
