@@ -27,7 +27,7 @@ function run([cosa, che]) {
       for (const e of f.uiElements()) {
         const r = e.role(), n = r === 'AXButton' || r === 'AXCheckBox' ? e.title() || e.name() : r === 'AXScrollArea' ? '' : e.value();
         if (cosa === 'premi' && n === che && !e.enabled()) return 'spento ' + che;
-        if ((cosa === 'clicca' || cosa === 'doppio') && r === 'AXButton' && n === che) {
+        if ((cosa === 'clicca' || cosa === 'doppio') && n === che && (r === 'AXButton' || r === 'AXCheckBox')) {
           const [x, y] = e.position(), [l, a] = e.size();
           mouse(x + l / 2, y + a / 2, cosa === 'doppio' ? 2 : 1);
           return `${cosa} ${che} a ${x + l / 2},${y + a / 2}`;
