@@ -1157,13 +1157,13 @@ def _portatile(plan: dict, laptop: str | None) -> str:
 
 
 LOADER_SOURCES = ("intel/chiavetta-intel.sh", "intel/HMLGraficaIntel/*", "intel/memoria-kbl.py",
-                  "intel/ioaudiohda-compila.sh", "intel/ioaudiohda-*.patch", "wifi-rete.py")
+                  "intel/ioaudiohda-compila.sh", "intel/ioaudiohda-*.patch", "wifi-rete.py", "attesa_grafica.py")
 
 
 def patch_mark() -> str:
     """L'impronta di quello che mettiamo noi in un caricatore, come patch_impronta() in costruisci-in-alpine.sh: le
     correzioni ad Anathema (patches/REV) e, dalla cartella intel, lo script che lo fa, HMLGraficaIntel, la correzione della
-    memoria e quelle di IOAudioHDA, più quella di itlwm. I caricatori pronti fatti con altri (per esempio il driver
+    memoria e quelle di IOAudioHDA, più quella di itlwm e l'attesa della grafica. I caricatori pronti fatti con altri (per esempio il driver
     Realtek di prima) non valgono più."""
     h = hashlib.sha256()
     base = script_dir()
@@ -1302,6 +1302,8 @@ def _start_intel(plan: dict, network: bool | str, licenses: bool, metal: bool, a
              "HML_RETE": network, "HML_MEMORIA": plan.get("memory", ""), "HML_METAL": "1" if metal else "0"}
     if plan.get("without_intel"):
         extra["HML_SENZA_INTEL"] = "1"  # solo per intel.txt: si riconosce se poi la chiavetta va su un altro PC
+    if os.environ.get("HML_ATTESA_GRAFICA") == "0":
+        extra["HML_ATTESA_GRAFICA"] = "0"   # per confronto: l'attesa di Apple (anathema/attesa_grafica.py)
     if audio:
         extra["HML_AUDIO"] = audio      # senza audio l'ambiente resta quello di prima
     if opengl:

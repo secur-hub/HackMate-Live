@@ -32,7 +32,7 @@ on:
         type: boolean
         default: false
       base_nuova:
-        description: "Al posto del PC B85, parti della prova di una base nuova: usb calda accesa dmg (anche con -vecchio) accesso-base accesso-scelta f9 vecchio metal, oppure secca (solo gli attrezzi)"
+        description: "Al posto del PC B85, parti della prova di una base nuova: usb calda accesa dmg (anche con -vecchio) accesso-base accesso-scelta f9 vecchio metal attesa-letta attesa-vecchio attesa-senza-vecchio caricatore, oppure secca (solo gli attrezzi)"
         type: string
         default: ""
       copia_nuova:

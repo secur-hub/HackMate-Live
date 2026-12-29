@@ -67,7 +67,9 @@ strada sperimentale che lavora sul disco fisso.
 - `installato.py` — alla fine di `scrivi` mette nella EFI `\anathema\hackmate-installato.json`: versioni, scelte, i nostri
   file della EFI con grandezza e SHA-256, gli argomenti di avvio nostri (solo nomi ammessi), che cosa abbiamo messo (con SHA-256)
   o cambiato nel volume M27, l'impronta delle nostre correzioni (`patch_impronta`). Niente password, Wi-Fi,
-  seriali, UUID o nomi: `xargs*.txt` (e `xkc.bin` con `itlwm`) sono solo segnati «personale». Servirà ad aggiornare senza
+  seriali, UUID o nomi: `xargs*.txt` (e `xkc.bin` con `itlwm`) sono solo segnati «personale»; di quella collezione c'è solo
+  `sha256_senza_rete`, con il blocco della rete coperto, che non va messo in nessun rapporto. `patch` e `patch_caricatore`: le
+  correzioni usate davvero (`null` se non si sa). Servirà ad aggiornare senza
   reinstallare; F9 «Processori» lo tiene aggiornato. Se non si scrive l'installazione vale lo stesso.
 - `m27src-b2e6c1d.Cargo.lock` — alla versione fissata il `Cargo.lock` di m27src nel codice ufficiale
   è rimasto indietro rispetto alle dipendenze di `anathema-media` (aggiornamento automatico #80) e
@@ -89,11 +91,20 @@ Da controllare a ogni cambio di base (nuova `ANATHEMA_REV`):
   (`usb-porte.py`). Guardare `crates/anathema-xboot/src/usbmap.rs`: `port_of` (il numero di una porta USB 3 con `_ADR`
   calcolato), `dead` (una porta senza presa si toglie solo se il suo nodo ha `_ADR` diverso da zero) e la scala `rank` nel ciclo
   `while kept.len() > MAX_PORTS` (oggi tiene le USB 3 prima delle USB 2). In 0.1.5 non lo fa ancora.
+- **Attesa della grafica:** `attesa_grafica.py` si toglie solo quando Anathema pubblica il servizio AppleMobileFileIntegrity
+  con il suo metodo (un nome senza metodo può mandare in panic IOAcceleratorFamily2). Guardare se è ancora «codeless» in
+  `crates/anathema-core/src/kc.rs` e nel passo 70, e che cosa registra AnathemaAMFI. In 0.1.5 non lo fa. Con un macOS diverso
+  da 26C62 il punto va ricontrollato: la costruzione della chiavetta completa si ferma da sola.
 
 Il workflow `.github/workflows/anathema-prova.yml` esegue la fase `strumenti` a ogni modifica di
 questa cartella; la fase `completa` si avvia a mano dalla scheda Actions. Vengono caricati solo i
 registri di testo e gli strumenti compilati: nessun file Apple.
 
+- `attesa_grafica.py` — IOAcceleratorFamily2 aspetta fino a 10 secondi un servizio che con Anathema non c'è, e intanto lo
+  schermo è fermo: succede aprendo i programmi, con ogni grafica Intel (NUC compresi). Qui il limite diventa 1 ms; la risposta
+  resta «permesso non concesso». Visto su un PC vero, HD 530: da 15 blocchi in 34 minuti a 0 nei primi 5. La applica
+  `chiavetta-intel.sh` alla collezione finale, l'unico posto che ne costruisce una con la grafica Intel; `stato()` la riconosce
+  in una collezione già fatta, e `hackmate-installato.json` lo scrive in `attesa_grafica`. `HML_ATTESA_GRAFICA=0` la spegne.
 - `patches/<versione>/` — correzioni al codice ufficiale che non sono ancora state accolte lì, una cartella per
   versione (le prime 7 cifre di `ANATHEMA_REV`). Lo script le applica dopo aver scaricato il codice; ognuna spiega
   perché e da dove viene. In `9a5310c/` (v0.1.0-beta1) resta solo la 03: la 01 e la 02 sono state risolte dagli

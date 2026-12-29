@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -61,8 +62,23 @@ class Scheda(unittest.TestCase):
     def test_versions_choices_and_files(self):
         d = self.scheda()
         self.assertEqual((d["formato"], d["hackmate_live"], d["macos"]), (1, "1.13", {"versione": "27.3", "build": "26C62"}))
-        self.assertEqual(d["anathema"], {"commit": REV, "certo": True, "driver": "8ed6c7ab9131c6e7f10e00d8c0ada2c5ffdf5a9f",
-                                         "correzioni": "0123456789abcdef"})
+        self.assertEqual(d["anathema"], {"commit": REV, "certo": True, "versione": "0.1.5",
+                                         "driver": "8ed6c7ab9131c6e7f10e00d8c0ada2c5ffdf5a9f", "correzioni": "0123456789abcdef",
+                                         "patch": None, "patch_caricatore": None}, "a copy made before does not say which patches")
+        self.metti("scritto.txt", SCRITTO + "patch=03-a.patch,07-b.patch\npatch_caricatore=\n")
+        self.assertEqual([self.scheda()["anathema"][k] for k in ("patch", "patch_caricatore")], [["03-a.patch", "07-b.patch"], []])
+        self.metti("scritto.txt", SCRITTO)
+        self.assertEqual(ins.VERSIONI[re.search(r'^ANATHEMA_REV = "([0-9a-f]{40})"', (LIB / "hmlanathema.py").read_text(encoding="utf-8"),
+                                                re.M)[1]], "0.1.5", "a new base needs its name here")
+        self.assertEqual(d["attesa_grafica"], "sconosciuta", "not a real collection")
+        self.metti("scritto.txt", SCRITTO + "caricatore=corretto\n")
+        self.assertEqual(self.scheda()["caricatore"], "corretto")
+        self.metti("scritto.txt", SCRITTO)
+        saved, ins.attesa_grafica.stato = ins.attesa_grafica.stato, lambda xkc: "corretta" if xkc == b"collezione" else "?"
+        try:
+            self.assertEqual(self.scheda()["attesa_grafica"], "corretta", "read from the disk")
+        finally:
+            ins.attesa_grafica.stato = saved
         s = d["scelte"]
         self.assertEqual((s["modello"], s["piattaforma"], s["hdmi"], s["rete"], s["audio"], s["processori"]),
                          ("skl", "59120000", "CD", "anawifi", "ioaudiohda", "tutti"))
@@ -105,7 +121,39 @@ class Scheda(unittest.TestCase):
             secret = {f["file"] for f in d["efi"] if f.get("personale")}
             self.assertEqual("anathema/xkc.bin" in secret, rete == "wifi", "itlwm: the password is in the collection")
             self.assertTrue({"anathema/xargs.txt", "anathema/xargs-prima.txt"} <= secret)
-            self.assertTrue(all(set(f) == {"file", "personale"} for f in d["efi"] if f.get("personale")), "no size, no hash")
+            self.assertTrue(all(set(f) - {"sha256_senza_rete"} == {"file", "personale"} for f in d["efi"] if f.get("personale")), "no size, no hash")
+            self.assertEqual([f["file"] for f in d["efi"] if "sha256_senza_rete" in f], ["anathema/xkc.bin"] if rete == "wifi" else [])
+
+    def test_itlwm_the_collection_is_recognised_without_its_network(self):
+        spec2 = importlib.util.spec_from_file_location("wifi_rete", LIB / "anathema/wifi-rete.py")
+        wr = importlib.util.module_from_spec(spec2)
+        spec2.loader.exec_module(wr)
+        self.assertEqual(ins.RETE.pattern, wr.BLOCCO.pattern)
+        self.metti("scritto.txt", SCRITTO.replace("rete=anawifi", "rete=wifi"))
+        vuota = (b"driver A" + plistlib.dumps({"WiFiConfig": {"WiFi_1": {"ssid": wr.NESSUNA, "password": "", "hml": wr.POSTO}}}) + b"driver B")
+
+        def voce(xkc):
+            self.esp["anathema/xkc.bin"] = xkc
+            d = self.scheda()
+            self.testo = json.dumps(d)
+            return next(f for f in d["efi"] if f["file"] == "anathema/xkc.bin")
+        una, altra = wr.con_rete(vuota, "ReteDiCasa", "gatto-nero-1"), wr.con_rete(vuota, "ReteDiCasa", "volpe-blu-22")
+        prima = voce(una)
+        for parola in ("ReteDiCasa", "gatto-nero-1", hashlib.sha256(una).hexdigest()):
+            self.assertNotIn(parola, self.testo)
+        self.assertRegex(prima["sha256_senza_rete"], "^[0-9a-f]{64}$")
+        self.assertEqual(voce(altra), prima, "the password makes no difference")
+        self.assertNotEqual(voce(una.replace(b"driver B", b"driver C")), prima, "anything else does")
+        for strana in (b"driver", una + una, una.replace(b"WiFi_1", b"WiFi_9")):
+            self.assertEqual(voce(strana), {"file": "anathema/xkc.bin", "personale": True, "sha256_senza_rete": None}, "not available")
+            self.assertNotIn(hashlib.sha256(strana).hexdigest(), self.testo)
+
+    def test_no_report_takes_the_record(self):
+        for f in ("hmlassist.py", "hmlcomandi.py", *(f"hwprobe/{p.name}" for p in (LIB / "hwprobe").glob("*.py"))):
+            if (LIB / f).exists():
+                text = (LIB / f).read_text(encoding="utf-8")
+                self.assertNotIn("sha256_senza_rete", text, f)
+                self.assertNotIn("hackmate-installato", text, f)
 
     def test_which_anathema_the_copy_is_of(self):
         (self.m27 / "copia-rev").unlink()
@@ -113,9 +161,15 @@ class Scheda(unittest.TestCase):
         old = "d7a1104" + "0" * 33
         self.metti("corredo/target_uuid", UUID + "\n")
         self.metti("corredo/anathema", old + " correzioni=0123456789abcdef")
-        self.assertEqual(self.scheda()["anathema"], {"commit": old, "certo": True, "driver": "", "correzioni": "0123456789abcdef"}, "the drivers were inside")
+        self.assertEqual(self.scheda()["anathema"], {"commit": old, "certo": True, "versione": "", "driver": "",
+                                                       "correzioni": "0123456789abcdef", "patch": None, "patch_caricatore": None}, "the drivers were inside")
         self.metti("corredo/target_uuid", "altro\n")
         self.assertFalse(self.scheda()["anathema"]["certo"], "loaders made for another copy")
+
+    def test_what_the_loader_writes_by_itself_is_not_in_the_record(self):
+        before = self.scheda()
+        self.esp.update({"anathema/usbseen.txt": b"porte", "anathema/BOOT.LOG": b"x"})
+        self.assertEqual(self.scheda(), before)
 
     def test_a_file_missing_from_the_disk_is_an_error(self):
         del self.esp["anathema/xkc.bin"]
@@ -148,9 +202,15 @@ class Scheda(unittest.TestCase):
         back = subprocess.run(["mcopy", "-n", "-i", str(img), "::/" + ins.NOME, "-"], env=env, capture_output=True, check=True)
         d = json.loads(back.stdout)
         self.assertEqual({f["file"] for f in d["efi"]}, set(self.esp))
+        self.assertEqual(next(f["sha256"] for f in d["efi"] if f["file"] == "EFI/BOOT/BOOTX64.EFI"), hashlib.sha256(b"MZ").hexdigest())
         self.assertEqual(d["argomenti"], ["-v", "debug=0x14e", "dart=0", "rd=uuid", "serial=3"])
         for pezzo in chiave.split():
             self.assertNotIn(pezzo, back.stdout.decode())
+        (self.tmp / "altro").write_bytes(b"MZ altro")       # what is on the disk counts, not the folder it was copied from
+        subprocess.run(["mcopy", "-o", "-i", str(img), str(self.tmp / "altro"), "::/EFI/BOOT/BOOTX64.EFI"], check=True, env=env)
+        subprocess.run(cmd, env=env, capture_output=True, check=True)
+        back = subprocess.run(["mcopy", "-n", "-i", str(img), "::/" + ins.NOME, "-"], env=env, capture_output=True, check=True)
+        self.assertIn(hashlib.sha256(b"MZ altro").hexdigest(), back.stdout.decode())
         subprocess.run(["mdel", "-i", str(img), "::/anathema/xkc.bin"], check=True, env=env)
         self.assertNotEqual(subprocess.run(cmd, env=env, capture_output=True).returncode, 0)
 

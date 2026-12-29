@@ -220,6 +220,7 @@ jobs:
           TC=; [ -f /work/m27/trustcache.bin ] && TC=trustcache.bin
           # copia-rev: con quale versione di Anathema è fatta (la live si rifiuta di usarne un'altra)
           [ ! -f /work/m27/copia-rev ] || TC="$TC copia-rev"
+          for f in caricatore patch; do [ ! -f /work/m27/$f ] || TC="$TC $f"; done      # con quali nostre correzioni è fatta
           sudo tar -C /work/m27 -cf - deb/pipe273.target.qcow2 stick/stick.img target_uuid credentials/user \
               credentials/password $TC \
             | zstd -q -T0 -3 \
