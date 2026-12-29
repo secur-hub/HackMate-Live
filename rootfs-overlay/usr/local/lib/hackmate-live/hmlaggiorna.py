@@ -43,6 +43,9 @@ A = "anathema/"
 PENDING, UNDO, BACK = A + "update-pending", A + "update-undo", A + "update-rolled-back"
 SCHEDA, XKC, XARGS = A + "hackmate-installato.json", A + "xkc.bin", A + "xargs.txt"
 LOADERS = ("EFI/BOOT/BOOTX64.EFI", "EFI/Anathema/BOOTX64.EFI")
+# le porte USB: usbmap.txt può essere scritto a mano, usbseen.txt lo scrive il caricatore quando trova una porta nuova. Non si
+# toccano mai, e se cambiano il disco non è «modificato»
+PORTE = (A + "usbmap.txt", A + "usbseen.txt")
 MAX_TRIES = 3                       # update.rs: a 3 il caricatore rimette i file di prima
 FORMATO, BUILD = 1, "26C62"         # come in anathema/installato.py
 MB = 1 << 20
@@ -350,7 +353,7 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
     canon = {n.lower(): n for n in (*known, XKC, XARGS)}
     nuovi = {canon.get(n.lower(), n.lower()): d for n, d in nuovi.items()}
     for name, f in known.items():                   # i nostri file sono ancora quelli che avevamo messo?
-        if not name.startswith(A) or f.get("personale") or name == A + "usbmap.txt":
+        if not name.startswith(A) or f.get("personale") or name.lower() in PORTE:
             continue
         now = fat.read(name)
         if now is None or (hashlib.sha256(now).hexdigest() != f.get("sha256")
@@ -369,7 +372,8 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
     change: dict[str, bytes] = {}
     news: list[str] = []
     for name, new in sorted(nuovi.items()):
-        if not name.startswith(A) or re.fullmatch(r"anathema/(xargs.*|usbmap\.txt|hackmate-installato\.json)", name, re.I):
+        if not name.startswith(A) or name.lower() in PORTE \
+                or re.fullmatch(r"anathema/(xargs.*|hackmate-installato\.json)", name, re.I):
             continue                                # caricatore, argomenti e porte USB: restano quelli del disco
         now = None if name in extra else fat.read(name)      # un avanzo lo toglie _pulisci()
         if now is not None and name not in known:

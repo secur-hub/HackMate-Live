@@ -426,6 +426,26 @@ class Correzioni(_Disco):
         self.disco({**nostri(), ag.XKC: con(NOSTRA).replace(b"\x90" * 9, b"\x91" * 9), **mine}, scheda(nostri(con(APPLE))))
         self.rifiuta("xkc.bin", "qualcuno", files=pronto(con(NOSTRA, "1.1")), correzioni=[CORREZIONE])
 
+    def test_the_ports_the_loader_saw(self):
+        """usbseen.txt lo scrive il caricatore a ogni partenza in cui trova una porta nuova: non conta come una modifica, e
+        aggiornamento, conferma e ritorno lasciano quello che c'è."""
+        seen = "anathema/usbseen.txt"
+        for listed in (False, True):            # anche se un giorno finisse nella scheda del disco
+            files = {**nostri(), **({seen: b"1\n"} if listed else {})}
+            card = scheda(files)
+            self.disco({**files, seen: b"1 5\n"}, card)
+            p = self.piano(files={**pronto(), seen: b"di un altro PC"})
+            self.assertNotIn(seen, p.nuovi)
+
+            def scrivi(ports):
+                self.apri(lambda fat: (fat.remove(seen), fat.create(seen, ports)))
+            for n, step in enumerate((lambda fat: ag.applica(fat, p), accendi, ag.conferma, accendi, ag.torna, accendi)):
+                self.apri(step)
+                self.assertEqual(self.apri(lambda fat: fat.read(seen)), b"1 5" + b" 9" * n + b"\n")
+                scrivi(b"1 5" + b" 9" * (n + 1) + b"\n")
+            self.assertEqual(self.apri(accendi), self.vecchi)
+            self.assertEqual(sorted(self.piano().nuovi), sorted(p.nuovi), "si può aggiornare di nuovo")
+
     def test_the_real_check_is_the_one_used(self):
         """Il controllo di anathema/attesa_grafica.py su una collezione fatta come la vuole lui."""
         base = 0xFFFFFF8000200000
