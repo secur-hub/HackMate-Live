@@ -29,6 +29,7 @@ class Scheda:
     def __init__(self, opzioni):
         self.reg = tempfile.TemporaryFile("w+")         # il registro di hml-amd (su file: una pipe piena bloccherebbe QEMU)
         self.p = subprocess.Popen([QEMU, "-machine", "q35,accel=qtest", "-display", "none", "-nodefaults", "-qtest", "stdio",
+                                   "-qtest-log", "/dev/null",   # se no QEMU ricopia su stderr i comandi, valori compresi
                                    "-device", "hml-amd,addr=05.0,bar64=off," + opzioni],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.reg, text=True)
         self.pci_w(0x24, BAR5)
@@ -298,7 +299,8 @@ s.w(0xE30 * 4, 0)
 smc(0x30000, 0x12345678)
 ok("rom-privata: la RAM della SMC si rilegge", smc(0x30000) == 0x12345678)
 reg = s.chiudi()
-ok("rom-privata: il valore non è nel registro", "12345678" not in reg and "030000" in reg)
+ok("rom-privata: il valore non è nel registro", "12345678" not in reg and "030000 cacacaca" in reg,
+   "; ".join([r for r in reg.splitlines() if "12345678" in r or " 030000 " in r][:4]))
 
 s = Scheda("modello=navi21")
 ok("Navi 21 come prima", s.pci_r(0) == 0x73BF1002 and s.r(0x378C) == 16384 and s.r(0x5818C) == 0x80000000
