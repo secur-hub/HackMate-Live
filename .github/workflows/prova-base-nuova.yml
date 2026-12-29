@@ -168,15 +168,16 @@ jobs:
         run: |
           sw_vers | head -2; cd /tmp; sta() { ioreg -l -w0 -n Root -d 1 | grep -o '"IOConsoleLocked" = [A-Za-z]*'; }
           hdiutil create -quiet -size 40m -layout MBRSPUD -fs MS-DOS -volname HMLPROVA prova.dmg
-          prova() { echo "== $1: $(sta)"; ora=$(date '+%Y-%m-%d %H:%M:%S'); prima=$(ls /dev | grep '^disk'); d=$(hdiutil attach -nomount prova.dmg | awk 'NR == 1 {print $1}'); sleep 8
-            echo "dischi nuovi dopo 8 s: $(ls /dev | grep '^disk' | grep -vxF "$prima" | tr '\n' ' ')"; [ -e "$d" ] && echo "ESITO $1: il disco resta SI" || echo "ESITO $1: il disco resta NO"
+          prova() { echo "== $1: $(sta)"; ora=$(date '+%Y-%m-%d %H:%M:%S'); prima=$(ls /dev | grep '^disk'); d=$(hdiutil attach $2 prova.dmg | awk 'NR == 1 {print $1}'); sleep 8; mount | grep -q HMLPROVA && echo "si è aperto da solo" || echo "non si è aperto da solo"
+            echo "dischi nuovi dopo 8 s: $(ls /dev | grep '^disk' | grep -vxF "$prima" | tr '\n' ' ')"; [ -n "$d" ] && [ -e "$d" ] && echo "ESITO $1: il disco resta SI" || echo "ESITO $1: il disco resta NO"
             diskutil mountDisk "$d" 2>&1 | tail -1; mount | grep -q HMLPROVA && echo "ESITO $1: si apre a richiesta SI" || echo "ESITO $1: si apre a richiesta NO"
-            sudo log show --start "$ora" --info --debug --style compact --predicate 'process == "diskarbitrationd" AND (eventMessage CONTAINS[c] "eject" OR eventMessage CONTAINS[c] "lock" OR eventMessage CONTAINS[c] "mount")' 2>/dev/null | cut -c1-200 | head -20; hdiutil detach "$d" -force >/dev/null 2>&1; }
+            sudo log show --start "$ora" --info --debug --style compact --predicate '(process == "loginwindow" AND eventMessage CONTAINS "DiskArb") OR (process == "diskarbitrationd" AND (eventMessage CONTAINS[c] "eject" OR eventMessage CONTAINS "mount approval"))' 2>/dev/null | cut -c1-230 | head -30; hdiutil detach "$d" -force >/dev/null 2>&1; }
           echo "== parole di diskarbitrationd sul blocco"; strings - /usr/libexec/diskarbitrationd | grep -iE 'lock(ed|screen)|unlock|screen|console' | sort -u | cut -c1-120 | head -30
-          prova aperto
+          echo "== parole di loginwindow sui dischi"; strings - /System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow | grep -E 'MountApproval|DiskArb|DADiskEject' | sort -u | cut -c1-160 | head -30
+          prova aperto -nomount; prova "aperto, da solo"
           python3 -c 'import ctypes; print("blocco:", ctypes.CDLL("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login").SACLockScreenImmediate())'; sleep 10
           sta | grep -q Yes || echo "ESITO lo schermo di questo Mac non si lascia bloccare: non verificabile qui"
-          prova bloccato
+          prova bloccato -nomount; prova "bloccato, da solo"
 
   dmg-mac:
     if: ${{ contains(inputs.parti, 'dmg-mac') }}

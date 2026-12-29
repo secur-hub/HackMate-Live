@@ -74,14 +74,14 @@ calda|calda-sveglia)
   inserita subito HMLMBR 1; inserita exfat HMLEXFAT 2
   while a=$(dall); [ "$a" -lt 900 ]; do sleep 30; riapri; done; inserita mezza HMLMBR 3
   while a=$(dall); [ "$a" -lt 2700 ]; do sleep 30; riapri; [ $MODO = calda-sveglia ] || ! bloccato || break; done
-  sleep 60; RESTA=1; inserita tardi HMLMBR 4; r=$?; RESTA=
-  if [ $r != 0 ] && bloccato; then      # l'host scrive la password: si apre quella rimasta infilata? e se macOS l'ha già espulsa, tolta e rimessa?
+  sleep 60; RESTA=1; inserita tardi HMLMBR 4; persa=$?; RESTA=      # non «r»: la usa anche fermo
+  if [ $persa != 0 ] && bloccato; then      # l'host scrive la password: si apre quella rimasta infilata? e se macOS l'ha già espulsa, tolta e rimessa?
     for t in 2 3 4; do echo "HMLBN PRONTO ACCESSO$t"; i=0; while [ $i -lt 40 ] && bloccato; do sleep 5; i=$((i + 5)); done; bloccato || break; riapri; done
     echo "HMLBN tardi: adesso $(come_sta)"; aspetta 90 montato HMLMBR; dico "tardi aperta dopo aver sbloccato lo schermo" montato HMLMBR
     montato HMLMBR && dico "tardi lettura dopo aver sbloccato" buono /Volumes/HMLMBR HMLMBR || perche_no tardi
     montato HMLMBR && fermo 60 /usr/sbin/diskutil eject HMLMBR 2>&1 | p tardi
   fi
-  [ $r = 0 ] || { due_volte "TOGLI 4"; sleep 15; inserita rimessa-dopo HMLMBR 5; }
+  [ $persa = 0 ] || { due_volte "TOGLI 4"; sleep 15; inserita rimessa-dopo HMLMBR 5; }
   inserita non-espulsa HMLFATSP 6 mano ;;
 accesa)
   d=; for x in $(nomi_dev | grep 's1$'); do /bin/dd if="/dev/r$x" bs=512 count=1 2>/dev/null | grep -aq HMLMBR && d=$x; done
