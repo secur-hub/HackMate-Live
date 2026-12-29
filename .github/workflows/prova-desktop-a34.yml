@@ -39,6 +39,10 @@ on:
         description: "Con assistenza: finestra, oppure tutto (anche rapporto senza rete e dialogo del motore, visti nella 52377085773)"
         type: string
         default: "finestra"
+      quali:
+        description: "Con assistenza: [\"finestra\"], oppure [\"durata\",\"guasti\"] (chiavette a caldo per ore e dopo i guasti, una macchina per una)"
+        type: string
+        default: '["finestra"]'
       tentativo:
         description: "Lo usa la prova da sola quando la macchina non è Intel"
         type: string
@@ -349,9 +353,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     if: ${{ !inputs.solo_test && inputs.assistenza }}
+    strategy: { fail-fast: false, matrix: { quale: "${{ fromJSON(inputs.quali) }}" } }
     env:
       CHIAVETTA_DA: ${{ inputs.chiavetta_da }}
-      MINUTI: "75"
+      QUALE: ${{ matrix.quale }}
+      MINUTI: ${{ matrix.quale == 'finestra' && '75' || matrix.quale == 'durata' && '225' || '120' }}
       PARTI: ${{ inputs.parti }}
       ARRACK: origin/prova/arrack      # risponde.py: preme mouse e tastiera dal monitor di QEMU
       SMP: ${{ inputs.smp }}
@@ -363,7 +369,7 @@ jobs:
           grep -q GenuineIntel /proc/cpuinfo && exit 0
           if [ "$TENTATIVO" -lt 8 ]; then
             gh workflow run prova-desktop-a34.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f chiavetta_da="$CHIAVETTA_DA" \
-              -f assistenza=true -f parti="$PARTI" -f smp="$SMP" -f tentativo=$((TENTATIVO + 1))
+              -f assistenza=true -f parti="$PARTI" -f quali="[\"$QUALE\"]" -f smp="$SMP" -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina AMD: la prova riparte da sola (tentativo $((TENTATIVO + 1)))."
           else echo "::error::Troppe macchine sbagliate di fila."; fi
           exit 1
@@ -386,7 +392,7 @@ jobs:
           mkdir -p /work/tmp; df -h /work
       - name: Attrezzi, QEMU con la rete Realtek e il codec ALC887 finti
         run: |
-          sudo apt-get update -qq; sudo apt-get install -y -qq socat mtools dosfstools gdisk p7zip-full grub-common grub-pc-bin grub-efi-amd64-bin xorriso python3-pil tesseract-ocr tesseract-ocr-ita >/dev/null; tesseract --list-langs | cat
+          sudo apt-get update -qq; sudo apt-get install -y -qq socat mtools dosfstools gdisk exfatprogs p7zip-full grub-common grub-pc-bin grub-efi-amd64-bin xorriso python3-pil tesseract-ocr tesseract-ocr-ita >/dev/null; tesseract --list-langs | cat
           git fetch -q --depth 1 origin "$H7"; git fetch -q --depth 1 origin prova/arrack:refs/remotes/origin/prova/arrack
           mkdir -p /work/sim /work/risponde; git archive "$H7" tools/ricerca-desktop/a39 tools/simulatore-igpu | tar -x -C /work/sim
           git show "$ARRACK:tools/arrack-m27/risponde.py" > /work/risponde/risponde.py
@@ -428,6 +434,9 @@ jobs:
           sudo cat "$A/hml/nel-disco/assistenza/radice/usr/local/hackmate/assistenza.conf"; sudo losetup -d "$F"
           # questa si inserisce a macchina accesa (ospite.py)
           truncate -s 100M /work/calda.raw; sgdisk -n 1:2048:0 -t 1:0700 /work/calda.raw >/dev/null; F=$(sudo losetup -P --find --show /work/calda.raw); sudo udevadm settle || true; sudo mkfs.vfat -F 32 -n CALDA "${F}p1" >/dev/null; sudo losetup -d "$F"; sudo chmod a+rw /work/calda.raw
+          # per durata.sh: MBR con una partizione, come la chiavetta del PC vero; il .dmg è un disco grezzo
+          fa() { truncate -s 100M "/work/$1"; echo ",,$2" | sfdisk -q "/work/$1"; F=$(sudo losetup -P --find --show "/work/$1"); sudo udevadm settle || true; shift 2; sudo "$@" "${F}p1" >/dev/null; sudo losetup -d "$F"; }
+          fa mbr.raw c mkfs.vfat -F 32 -n CALDA; fa esfat.raw 7 mkfs.exfat -L ESFAT; mkdir -p /work/srv; fa srv/prova.dmg c mkfs.vfat -F 32 -n IMMAGINE; sudo chmod a+rw /work/mbr.raw /work/esfat.raw /work/srv/prova.dmg
           # una ISO in piccolo fatta come la nostra (scripts/05-make-iso.sh e tools/chiavetta-completa.sh): macOS 27 la legge?
           mkdir -p /work/iso; sudo cp -R "$A/hml/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app" /work/iso/; sudo chmod -R a+rX /work/iso
           sudo grub-mkrescue --locales="" --themes="" --fonts="" -o /work/iso.raw /work/iso -- -volid HACKMATE_LIVE >/work/run/iso.log 2>&1 || { tail -5 /work/run/iso.log; exit 1; }
@@ -457,6 +466,7 @@ jobs:
         run: |
           H=$A/work/hmlprova; P=tools/ricerca-desktop/assistenza; sudo mkdir -p "$H"
           sudo cp $P/prova.sh $P/persona.pl $P/org.hackmate.prova-assistenza.plist tools/ricerca-desktop/b85/accesso.py /work/cert/ca.pem "$H/"; echo "$PARTI" | sudo tee "$H/parti"
+          [ "$QUALE" = finestra ] || { sudo cp $P/durata.sh "$H/prova.sh"; echo "$QUALE" | sudo tee "$H/parti"; }
           sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
             set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
             for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
@@ -479,7 +489,10 @@ jobs:
       - name: macOS 27 sul PC B85 finto, con chi assiste e chi è davanti
         run: |
           cd /work; sudo docker run --rm -v /work:/work hml-qemu-b85 cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd; touch serial.log schermo.log ospite.log
-          sudo python3 -u "$GITHUB_WORKSPACE/tools/ricerca-desktop/assistenza/ospite.py" /work/serial.log /work/qmp.sock /work/cert /work/risponde/risponde.py > ospite.log 2>&1 &
+          CHIAVETTE=(-drive file=fat.raw,format=raw,if=none,id=u1 -device usb-storage,bus=xhci.0,port=1,drive=u1,removable=on -drive file=iso.raw,format=raw,if=none,id=u2,snapshot=on -device usb-storage,bus=xhci.0,port=2,drive=u2,removable=on)
+          if [ "$QUALE" = finestra ]; then
+            sudo python3 -u "$GITHUB_WORKSPACE/tools/ricerca-desktop/assistenza/ospite.py" /work/serial.log /work/qmp.sock /work/cert /work/risponde/risponde.py > ospite.log 2>&1 &
+          else CHIAVETTE=(); sudo python3 -u "$GITHUB_WORKSPACE/tools/ricerca-desktop/assistenza/chiavette.py" /work/serial.log /work/qmp.sock /work > ospite.log 2>&1 & fi
           (cd /work/srv && exec python3 -m http.server 8080 --bind 127.0.0.1 >/dev/null 2>&1) &
           t0=$(date +%s)
           ( fine=0; while sleep 30; do
@@ -498,7 +511,7 @@ jobs:
             -audiodev none,id=a1 -device intel-hda,device-id=0x8c20,subsystem-vendor-id=0x1462,subsystem-device-id=0xf817,id=hda,addr=1b.0 \
             -device hml-hda-realtek,bus=hda.0,cad=0,audiodev=a1,modello=alc887 \
             -device qemu-xhci,id=xhci,p2=15,p3=6,usb2-first=on,addr=14.0 -device usb-kbd,bus=xhci.0,port=3 -device usb-tablet,bus=xhci.0,port=4 \
-            -drive file=fat.raw,format=raw,if=none,id=u1 -device usb-storage,bus=xhci.0,port=1,drive=u1,removable=on -drive file=iso.raw,format=raw,if=none,id=u2,snapshot=on -device usb-storage,bus=xhci.0,port=2,drive=u2,removable=on \
+            "${CHIAVETTE[@]}" \
             -drive file=mac.raw,format=raw,if=none,id=d2,discard=unmap -device ide-hd,drive=d2,bus=ide.2,bootindex=0 2> qemu.log || true
           kill $g 2>/dev/null || true; echo "acceso $(( ($(date +%s) - t0) / 60 )) minuti"; head -5 qemu.log; sleep 8; sudo chmod a+r ./*.log
           grep -aq 'HMLASSIST CHIUSO' serial.log || { echo "::error::la prova non è arrivata in fondo"; exit 1; }
@@ -531,4 +544,4 @@ jobs:
           { echo '```'; grep -ahoE 'ESITO .*' serial.log ospite.log spento.log | tr -d '\r'; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-assistenza, path: /work/rapporto/, retention-days: 30, if-no-files-found: ignore }
+        with: { name: "registri-assistenza-${{ matrix.quale }}", path: /work/rapporto/, retention-days: 30, if-no-files-found: ignore }
