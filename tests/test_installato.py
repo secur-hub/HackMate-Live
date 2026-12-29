@@ -123,6 +123,11 @@ class Scheda(unittest.TestCase):
         self.metti("corredo/target_uuid", "altro\n")
         self.assertFalse(self.scheda()["anathema"]["certo"], "loaders made for another copy")
 
+    def test_what_the_loader_writes_by_itself_is_not_in_the_record(self):
+        before = self.scheda()
+        self.esp.update({"anathema/usbseen.txt": b"porte", "anathema/BOOT.LOG": b"x"})
+        self.assertEqual(self.scheda(), before)
+
     def test_a_file_missing_from_the_disk_is_an_error(self):
         del self.esp["anathema/xkc.bin"]
         with self.assertRaises(SystemExit):
