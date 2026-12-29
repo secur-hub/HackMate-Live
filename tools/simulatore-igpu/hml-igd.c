@@ -86,6 +86,7 @@ enum { PORT_A, PORT_B, PORT_C, PORT_D, PORT_E };
 #define PLANE_CTL(p)       (0x70180 + 0x1000 * (p))
 #define PLANE_STRIDE(p)    (0x70188 + 0x1000 * (p))
 #define PLANE_OFFSET(p)    (0x701A4 + 0x1000 * (p))
+#define PLANE_AUX_DIST(p)  (0x701C0 + 0x1000 * (p))
 #define PLANE_SURF(p)      (0x7019C + 0x1000 * (p))
 #define PLANE_SURFLIVE(p)  (0x701AC + 0x1000 * (p))
 #define SFUSE_STRAP        0xC2014
@@ -184,6 +185,8 @@ struct HmlIgd {
     uint32_t frames[4];
     char last_status[160];
     uint32_t last_hash, img_changes;
+    uint32_t last_ctl, skip_2d, skip_3d;   /* PLANE_CTL già scritto nel registro; disegni saltati (il motore è vuoto) */
+    int64_t last_fmt;
     char last_state[256];
     DisplaySurface *ds;
     int dw, dh;
@@ -1272,6 +1275,7 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
             }
         } else if (type == 3) {                                   /* 3D / media */
             uint32_t op = h >> 16;
+            s->skip_3d += op == 0x7B00 || op == 0x7105;           /* 3DPRIMITIVE, GPGPU_WALKER */
             len = (op == 0x6904 || op == 0x780B || (h >> 27) == 0x0D) ? 1 : (h & 0xFF) + 2;
             if ((h & 0xFFFF0000) == 0x7A000000) {                 /* PIPE_CONTROL */
                 uint32_t f = d[1], op2 = (f >> 14) & 3;
@@ -1289,6 +1293,7 @@ static void gt_run(HmlIgd *s, GtCtx *c, const uint32_t *buf, uint32_t nbuf, bool
                 }
             }
         } else if (type == 2) {                                   /* 2D (copia) */
+            s->skip_2d++;
             len = (h & 0xFF) + 2;
         } else {
             gt_unknown(s, "comando", h);
@@ -1687,6 +1692,27 @@ static bool gfx_update(void *opaque)
             hash = (hash ^ (px[x] & 0xFFFFFF)) * 16777619u;
             lit += (px[x] & 0xF0F0F0) != 0;
         }
+    }
+    /* il formato, e se nella memoria c'è qualcosa: i byte come stanno, senza badare alle tessere (che sposterebbero i
+     * punti, non li azzererebbero), anche all'indirizzo 0 dove disegna il processore. «disegni saltati»: li farebbe la
+     * GPU vera, qui l'immagine resta vuota anche se tutto il resto è giusto. */
+    int64_t now = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
+    if (ctl != s->last_ctl || hash != s->last_hash || now - s->last_fmt > 60000) {
+        unsigned full[2] = { 0, 0 }, seen = 0, mapped = 0;
+        uint8_t some[64];
+        uint64_t pa;
+        for (uint64_t o = 0; o < (uint64_t)stride * h; o += 1024, seen++) {
+            mapped += ggtt_phys(s, surf + o, &pa);
+            for (int k = 0; k < 2; k++) {
+                read_gfx(s, (k ? 0 : surf) + o, some, sizeof(some));
+                full[k] += !buffer_is_zero(some, sizeof(some));
+            }
+        }
+        SAY("monitor: formato PLANE_CTL %#x (compressione %s), PLANE_AUX_DIST %#x, passo %u; pagine presenti %u%%, memoria non vuota: immagine %u%%, "
+            "indirizzo 0 %u%%; disegni saltati: 2D %u, 3D %u", ctl, ctl & (1u << 15) ? "SI" : "no", R(s, PLANE_AUX_DIST(t)),
+            stride, seen ? mapped * 100 / seen : 0, seen ? full[0] * 100 / seen : 0, seen ? full[1] * 100 / seen : 0, s->skip_2d, s->skip_3d);
+        s->last_ctl = ctl;
+        s->last_fmt = now;
     }
     if (hash != s->last_hash) {
         s->last_hash = hash;
