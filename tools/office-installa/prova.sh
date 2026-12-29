@@ -125,7 +125,8 @@ caduta() { local f="$C/caduta.txt" a=-1 b i=0; [ -f "$f" ] || return 0
   echo "-- $1: programma caduto"; tr -d '\r' < "$f" | LC_ALL=C awk '/^Unhandled exception/{print "  " substr($0,1,160)} /^Backtrace/{q=1;n=0;next} /^Modules/{q=2;next} /^Threads/{q=3;next}
     q==1&&/^ *(=>)? *[0-9]+ 0x/{if(n++<45){sub(/ *\(0x.*/,""); print "  " substr($0,1,150)};next} q==1&&/^0x/{q=0} q==2&&/^(PE|ELF|Mach-O)/{m=m " " $NF} END{print "  moduli:" substr(m,1,3000)}'
   grep -a -m3 'in system thread' "$R/$1.log" | cut -c1-200; rm -f "$f"; }
-fili_fermi() { # nome programma
+fili_fermi() { # nome programma. Prima: sta lavorando il compilatore OpenGL del Mac? Se il suo tempo cresce, il programma forse aspetta lui e poi riparte
+  local z; for z in 1 2 3 4 5 6; do echo "  tempo di processore: $(ps -axo time=,comm= | grep -E 'CVMCompiler|[Oo]ffice16' | awk '{n=split($0,a,/[\/\\]/); print $1, a[n]}' | tr '\n' ';')"; sleep 10; done
   local n=$1 q=$(pgrep -f "Office16.$2.EXE" | tail -1); entro 60 sample "$q" 4 -file "$R/$n-campione.log" > /dev/null 2>&1; sleep 10; entro 60 sample "$q" 4 -file "$R/$n-campione2.log" > /dev/null 2>&1; WINEDEBUG=-all entro 150 wine winedbg --command 'bt all' > "$R/$n-fili.log" 2>/dev/null
   riassunto campione "$R/$n-campione.log"; echo "-- dopo 10 s"; riassunto campione "$R/$n-campione2.log"; riassunto fili "$R/$n-fili.log"; }
 apri() { # nome programma [documento]; ATTESE = secondi, e dopo ogni attesa oltre i 90 si misura di nuovo
