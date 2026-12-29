@@ -1,13 +1,28 @@
 /* Una finestra si apre davvero? E se no, che cosa manca.
  *   prova-avvio.exe NOME              apre una finestra, dice con quale driver e dopo quanto; esce con 0 se il driver c'è
- *   prova-avvio.exe servizio          è un servizio automatico: appena parte apre una finestra sulla scrivania dell'utente
+ *   prova-avvio.exe servizio          è un servizio automatico esigente, come quello di installazione di Office: prima di dirsi pronto apre una
+ *                                     finestra sulla scrivania dell'utente e registra una classe COM, che vuole RpcSs
  *   prova-avvio.exe metti             registra il servizio (automatico) e non lo avvia */
+#define COBJMACROS
 #include <windows.h>
+#include <objbase.h>
 #include <stdio.h>
 #include <wchar.h>
 
 static SERVICE_STATUS_HANDLE stato;
 static HANDLE fine;
+
+/* una fabbrica che non fabbrica niente: basta per registrarsi */
+static HRESULT STDMETHODCALLTYPE fab_chiedi( IClassFactory *i, REFIID id, void **o )
+{
+    if (IsEqualGUID( id, &IID_IUnknown ) || IsEqualGUID( id, &IID_IClassFactory )) { *o = i; return S_OK; }
+    *o = NULL; return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE fab_conta( IClassFactory *i ) { return 2; }
+static HRESULT STDMETHODCALLTYPE fab_crea( IClassFactory *i, IUnknown *u, REFIID id, void **o ) { *o = NULL; return E_NOTIMPL; }
+static HRESULT STDMETHODCALLTYPE fab_blocca( IClassFactory *i, BOOL b ) { return S_OK; }
+static IClassFactoryVtbl fab_v = { fab_chiedi, fab_conta, fab_conta, fab_crea, fab_blocca };
+static IClassFactory fabbrica = { &fab_v };
 
 static void WINAPI comando( DWORD c )
 {
@@ -18,7 +33,11 @@ static void WINAPI comando( DWORD c )
 
 static void WINAPI servizio( DWORD n, WCHAR **v )
 {
-    SERVICE_STATUS s = { SERVICE_WIN32_OWN_PROCESS, SERVICE_RUNNING, SERVICE_ACCEPT_STOP };
+    SERVICE_STATUS s = { SERVICE_WIN32_OWN_PROCESS, SERVICE_START_PENDING, 0, 0, 0, 1, 30000 };
+    static const GUID classe = { 0x6f0d1c52, 0x3a7e, 0x4c1b, { 0x9d, 0x55, 0x21, 0x7e, 0x0b, 0x64, 0xa3, 0x10 } };
+    DWORD t = GetTickCount(), t1, k;
+    HRESULT h;
+    FILE *f;
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi;
     WCHAR io[MAX_PATH], riga[MAX_PATH + 40], scrivania[] = L"WinSta0\\Default";
@@ -30,6 +49,13 @@ static void WINAPI servizio( DWORD n, WCHAR **v )
     _snwprintf( riga, ARRAYSIZE(riga), L"\"%ls\" dal-servizio", io );
     si.lpDesktop = scrivania;
     if (CreateProcessW( NULL, riga, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi )) { CloseHandle( pi.hThread ); CloseHandle( pi.hProcess ); }
+    CoInitializeEx( NULL, COINIT_MULTITHREADED );
+    h = CoRegisterClassObject( &classe, (IUnknown *)&fabbrica, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, &k );
+    t1 = GetTickCount() - t;
+    CreateWindowExA( 0, "STATIC", "servizio", 0, 0, 0, 10, 10, NULL, NULL, NULL, NULL );
+    s.dwCurrentState = SERVICE_RUNNING; s.dwControlsAccepted = SERVICE_ACCEPT_STOP; s.dwCheckPoint = s.dwWaitHint = 0;
+    SetServiceStatus( stato, &s );
+    if ((f = fopen( "C:\\hml-com.txt", "a" ))) { fprintf( f, "%s servizio: classe COM registrata con %08lx dopo %lu ms, pronto dopo %lu ms\n", h ? "NO" : "ok", (unsigned long)h, t1, GetTickCount() - t ); fclose( f ); }
     WaitForSingleObject( fine, INFINITE );
 }
 
@@ -61,6 +87,7 @@ int main( int c, char **v )
 
     if (!strcmp( nome, "servizio" )) return !StartServiceCtrlDispatcherW( tabella );
     if (!strcmp( nome, "metti" )) return metti();
+    if (!strcmp( nome, "dal-servizio" )) freopen( "C:\\hml-servizio.txt", "a", stdout );   /* nessuno legge quello che scrive un servizio */
     RegisterClassA( &k );
     w = CreateWindowExA( 0, "hml-avvio", nome, WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 60, 300, 200, NULL, NULL, k.hInstance, NULL );
     t1 = GetTickCount() - t;

@@ -54,7 +54,7 @@ jobs:
           case ${{ matrix.base }} in arrack|prima) (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run base;; esac
           (cd arrack && bin/fetch-components); mkdir -p mingw o prove; tar xf arrack/downloads/llvm-mingw-*.tar.xz -C mingw --strip-components=1; tar xf arrack/downloads/wine-devel-*.tar.xz -C o
           mv "o/Wine Devel.app/Contents/Resources/wine" gcenx
-          for a in x86_64:64 i686:32; do mingw/bin/${a%:*}-w64-mingw32-clang -O1 -Wall -o prove/prova-avvio${a#*:}.exe tools/wine-aggiorna/prova-avvio.c -luser32 -ladvapi32; done
+          for a in x86_64:64 i686:32; do mingw/bin/${a%:*}-w64-mingw32-clang -O1 -Wall -o prove/prova-avvio${a#*:}.exe tools/wine-aggiorna/prova-avvio.c -luser32 -ladvapi32 -lole32 -luuid; done
           bash tools/wine-unito/scarica.sh "$UNITO_DA" wine-unito unito
           case ${{ matrix.base }} in
             gcenx) cp -cR gcenx base;;
