@@ -620,6 +620,7 @@ the loader. Do it **before** "Install on a disk".
 |---|---|---|
 | Iris Plus 655 (`3EA5`) | NUC8, not laptops | only in a simulator |
 | UHD 620 (`3EA9`) | NUC8 of the BE series, not laptops | one real PC (desktop, Metal, wired network, sound) and the simulator |
+| UHD 630 (`3E92`, `3E98`, `3E91`) | Coffee Lake desktop PCs (8th and 9th generation), not laptops | only in a simulator |
 | HD 530 (`1912`) | Skylake desktop PCs | one real PC (macOS 27 starts, reports Metal 3) and the simulator |
 | HD 630 (`5912`) | Kaby Lake desktop PCs | never |
 | HD 620 (`5916`) | Kaby Lake laptops | only in a simulator |
@@ -644,6 +645,14 @@ power adapter, lid) and the Realtek ALC225 sound with the fixed IOAudioHDA. If
 the laptop has no supported network socket the guide offers the "Wi-Fi" network
 (itlwm and USB adapters, see below). All tried only in the simulator, never on a
 real laptop.
+
+**UHD 630 of Coffee Lake desktop PCs (trial).** With the UHD 630 (for example
+office mini PCs with an i5-8500T or i7-8700T) the live system uses the Coffee
+Lake display drivers with the desktop platform `3E9B0007`, three DisplayPort
+outputs, and needs at least 64 MB of graphics memory reserved by the BIOS. These
+drivers do not turn on the motherboard's native HDMI sockets: connect the monitor
+to a **DisplayPort** (an active DisplayPort to HDMI adapter is fine too). The
+guide reminds you when the BIOS says there is an HDMI socket.
 
 It needs the Internet, about 12 GB free in the work area (the full stick has too
 little room) and accepting Apple's licenses (AGREE). On desktop PCs the live

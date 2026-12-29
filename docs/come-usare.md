@@ -620,6 +620,7 @@ caricatore. Va fatto **prima** di «Installa su un disco».
 |---|---|---|
 | Iris Plus 655 (`3EA5`) | NUC8, non portatili | solo in un simulatore |
 | UHD 620 (`3EA9`) | NUC8 della serie BE, non portatili | un PC vero (scrivania, Metal, rete col cavo, audio) e il simulatore |
+| UHD 630 (`3E92`, `3E98`, `3E91`) | PC Coffee Lake da fisso (8ª e 9ª generazione), non portatili | solo in un simulatore |
 | HD 530 (`1912`) | PC Skylake da fisso | un PC vero (macOS 27 parte, dichiara Metal 3) e il simulatore |
 | HD 630 (`5912`) | PC Kaby Lake da fisso | mai provata |
 | HD 620 (`5916`) | portatili Kaby Lake | solo in un simulatore |
@@ -644,6 +645,14 @@ batteria, alimentatore, coperchio) e l'audio Realtek ALC225 con IOAudioHDA
 corretto. Se il portatile non ha una presa di rete supportata la guida propone
 la rete «Wi-Fi» (itlwm e adattatori USB, vedi sotto). Tutto provato solo nel
 simulatore, mai su un portatile vero.
+
+**UHD 630 dei PC fissi Coffee Lake (prova).** Con la UHD 630 (per esempio i mini
+PC per ufficio con i5-8500T o i7-8700T) la live usa i driver dello schermo Coffee
+Lake con la piattaforma da fisso `3E9B0007`, tre uscite DisplayPort, e vuole
+almeno 64 MB di memoria grafica riservata dal BIOS. Questi driver non accendono le
+prese HDMI native della scheda madre: collega il monitor a una **DisplayPort**
+(va bene anche un adattatore attivo da DisplayPort a HDMI). La guida lo ricorda
+quando il BIOS dice che c'è una presa HDMI.
 
 Servono Internet, circa 12 GB liberi nell'area di lavoro (sulla chiavetta
 completa non ci stanno) e l'accettazione delle licenze Apple (AGREE). Le uscite

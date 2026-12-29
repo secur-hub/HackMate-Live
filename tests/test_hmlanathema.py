@@ -630,7 +630,7 @@ class IntelDrivers(Build):
         outputs = re.search(r"for u in ([^;]+);", body).group(1).split()
         kit |= {f"skl|59120000|{u}|" for u in outputs}
         needed = set()
-        for dev in {*igpu.CFL_NUC, *igpu.KBL_DESKTOP, *igpu.KBL_LAPTOP}:
+        for dev in {*igpu.CFL_NUC, *igpu.CFL_DESKTOP, *igpu.KBL_DESKTOP, *igpu.KBL_LAPTOP}:
             for laptop in (True, False):
                 for hdmi in ("no", "B", "C", "D", "BC", "BD", "CD", "BCD"):
                     for mb in (None, 32, 64):
@@ -956,14 +956,15 @@ class IntelScript(unittest.TestCase):
         self.assertEqual(old.returncode, 3, "made before our fixes: not used, it needs the licenses")
 
     def test_complete_stick_has_the_extra_loaders(self):
-        """corredo with HML_CORREDO_PIU: the usual 24 loaders (22 plus Wi-Fi for the two laptop ones) and the friend's
-        ones, each with its own name."""
+        """corredo with HML_CORREDO_PIU: the usual 26 loaders (24 plus Wi-Fi for the two laptop ones; F30: two for the
+        desktop UHD 630) and the friend's ones, each with its own name."""
         body = 'echo "$HML_MODELLO $HML_HDMI $HML_RETE ${HML_AUDIO:-}" >>w/fatti; cp w/m27/stick/stick.img w/m27/stick/stick.img.originale 2>/dev/null || true\n'
         out = self.run_phase(body, phase="corredo", metal="mkdir -p \"$W/metal\"\n",
                              HML_CORREDO_PIU="skl|59120000|CD||re|ioaudiohda skl|59120000|CD||re| skl|59120000|CD||0|")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         names = sorted(p.name for p in (self.tmp / "w/m27/corredo").glob("*.zst"))
-        self.assertEqual(len(names), 26, names)
+        self.assertEqual(len(names), 28, names)
+        self.assertIn("cfl_3e9b0007_no_intera_rete1.img.zst", names)
         self.assertIn("skl_59160000_no_19,9_retewifi.img.zst", names)
         self.assertIn("skl_59120000_CD_intera_retere_audio-ioaudiohda.img.zst", names)
         self.assertIn("skl_59120000_CD_intera_retere.img.zst", names)

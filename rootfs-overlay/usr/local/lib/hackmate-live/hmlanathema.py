@@ -893,9 +893,10 @@ def intel_plan() -> dict:
 
 
 # Le famiglie (prime due cifre dell'ID PCI) in cui i driver Intel dei caricatori con rete e audio conoscono almeno una
-# scheda: AppleIntelKBLGraphics Kaby Lake (59xx), Coffee e Comet Lake (3e92, 9bc8...) e 87C0, HMLGraficaIntel alcune
+# scheda: AppleIntelKBLGraphics Kaby Lake (59xx), Coffee e Comet Lake (3e9b, 9bc8...) e 87C0, HMLGraficaIntel alcune
 # Skylake (19xx). tools/ricerca-igpu/RISULTATI.md, «La UHD 620 dei NUC8». Per prudenza si esclude tutta la famiglia: non
 # ogni ID è nelle loro liste, e che cosa succede con quelli senza una variante in tahoe_driver() non è mai stato provato.
+# Le UHD 630 dei PC fissi (3e92, 3e98, 3e91) hanno la loro variante dal F30 e qui non arrivano.
 TAHOE_FAMILIES = ("19", "59", "3e", "87", "9b")
 
 

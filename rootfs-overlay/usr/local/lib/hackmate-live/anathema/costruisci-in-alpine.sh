@@ -251,7 +251,7 @@ disco_intero() {  # disco_intero DISCO: il servizio che allarga macOS al primo a
 }
 # Il corredo della chiavetta completa: un caricatore già pronto per ogni variante di hwprobe/igpu.py tahoe_driver().
 corredo_varianti() {  # modello|piattaforma|uscite HDMI|memoria (tests/test_hmlanathema.py controlla che ci siano tutte)
-	printf '%s\n' 'cfl||no|' 'skl|59160000|no|' 'skl|59160000|no|19,9'
+	printf '%s\n' 'cfl||no|' 'cfl|3e9b0007|no|' 'skl|59160000|no|' 'skl|59160000|no|19,9'
 	local u; for u in no B C D BC BD CD BCD; do printf 'skl|59120000|%s|\n' "$u"; done
 }
 audio_nome() {  # HML_AUDIO come lo intende chiavetta-intel.sh: "", ioaudiohda, anathemahda (gfxhda solo prove)

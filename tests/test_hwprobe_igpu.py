@@ -272,6 +272,77 @@ class Collect(Fixture):
         self.assertIn(str(out / "vbt.bin"), rep["files"])
 
 
+# F30: un PC fisso Coffee Lake (come un mini PC per ufficio): due DisplayPort (DP++) sulle uscite B e C, una porta
+# «flex» con la presa HDMI sull'uscita D
+DESKTOP = [child(0x60D6, 7, 0x10, hdmi=True, dp=True), child(0x60D6, 8, 0x20, hdmi=True, dp=True),
+           child(0x60D2, 3, 0x00, hdmi=True)]
+
+
+class DesktopUhd630(Fixture):
+    """F30: la UHD 630 dei PC fissi Coffee Lake (3E92, 3E98, 3E91) con la piattaforma da fisso 0x3E9B0007."""
+
+    def test_every_desktop_id_gets_the_desktop_platform(self):
+        for dev in ("0x3e92", "3E98", "3e91"):
+            plan = igpu.tahoe_driver(dev, False, "D", 64)
+            self.assertEqual((plan["model"], plan["platform"], plan["hdmi"], plan["name"], plan["needs_mb"]),
+                             ("cfl", "3e9b0007", "no", "UHD 630", 0), dev)
+            self.assertEqual(plan["hdmi_native"], "D", "the HDMI socket is only reported: Tahoe's CFL driver skips it")
+
+    def test_no_identity_change(self):
+        """3E92, 3E98 e 3E91 sono già nell'elenco dei driver di Tahoe: HMLGraficaIntel si attacca senza hml-device-id,
+        e le voci dei NUC8 restano come sono (3EA5 senza identità, 3EA9 come 3E9B, LSPCON in PCON)."""
+        import plistlib
+        plist = Path(__file__).resolve().parent.parent / "tools/ricerca-igpu/HMLGraficaIntel/Info.plist"
+        pers = plistlib.loads(plist.read_bytes())["IOKitPersonalities"]
+        desk = pers["UHD630-fisso"]
+        self.assertEqual(desk["IOPCIMatch"].split(), ["0x3E928086", "0x3E988086", "0x3E918086"])
+        for key in ("hml-device-id", "hml-lspcon-pcon", "hml-ig-platform-id"):
+            self.assertNotIn(key, desk)
+        self.assertEqual(pers["NUC8"].get("hml-lspcon-pcon"), 1)
+        self.assertEqual(pers["NUC8-UHD620"].get("hml-device-id"), 0x3E9B)
+
+    def test_nuc8_keeps_the_drivers_platform(self):
+        for dev in ("3ea5", "3ea9"):
+            self.assertEqual(igpu.tahoe_driver(dev, False, "BCD", 64)["platform"], "", dev)
+
+    def test_reserved_memory(self):
+        self.assertEqual(igpu.PLATFORM_MB["3e9b0007"], 58)
+        self.assertEqual(igpu.tahoe_driver("3e92", False, "no", 32)["needs_mb"], 58, "32 MB of DVMT: raise it to 64")
+        self.assertEqual(igpu.tahoe_driver("3e92", False, "no", 64)["needs_mb"], 0)
+
+    def test_hdmi_sockets_from_the_table(self):
+        self.assertEqual(igpu.tahoe_driver("3e92", False, "no")["hdmi_native"], "", "only DisplayPort: nothing to say")
+        self.assertEqual(igpu.tahoe_driver("3e92", False, "")["hdmi_native"], "BCD", "unreadable table")
+        self.assertEqual(igpu.hdmi_outputs(igpu.parse_vbt(vbt(DESKTOP))), "D")
+
+    def test_not_on_laptops(self):
+        self.assertEqual(igpu.tahoe_driver("3e92", True, "no"), {}, "laptops need a platform with the eDP panel")
+
+    def test_collect_reads_the_reserved_memory(self):
+        mem = self.machine(opregion(vbt(DESKTOP)))
+        dev = self.root / "sys/bus/pci/devices/0000:00:02.0"
+        (dev / "device").write_text("0x3e92\n")
+        cfg = bytearray((dev / "config").read_bytes())
+        cfg[0x51] = 2
+        (dev / "config").write_bytes(bytes(cfg))
+        doc = igpu.collect(str(self.root), mem)
+        self.assertEqual((doc["gpu"]["device"], doc["stolen_mb"], doc["hdmi_outputs"]), ("0x3e92", 64, "D"))
+        plan = igpu.tahoe_driver(doc["gpu"]["device"], False, doc["hdmi_outputs"], doc["stolen_mb"])
+        self.assertEqual((plan["platform"], plan["hdmi_native"]), ("3e9b0007", "D"))
+
+    def test_chiavetta_changes_the_default_platform(self):
+        """chiavetta-intel.sh: getPlatformID del driver CFL di Tahoe («mov eax, 0x3ea50000») diventa 0x3E9B0007 con
+        HML_IGPU=3e9b0007 (provato su un file finto con la sola istruzione)."""
+        text = (Path(__file__).resolve().parent.parent / "tools/ricerca-igpu/chiavetta-intel.sh").read_text(encoding="utf-8")
+        i = text.index('if [ -n "${HML_IGPU:-}" ] && [ "$MODELLO" = cfl ]; then')
+        code = text[text.index("<<'PYEND'\n", i) + 10:text.index("\nPYEND", i)]
+        tmp = self.root / "fb"
+        tmp.write_bytes(b"\x90" * 16 + bytes.fromhex("b80000a53ee960ffffff") + b"\x90" * 16)
+        out = subprocess.run([sys.executable, "-I", "-c", code, str(tmp), "3e9b0007"], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn(bytes.fromhex("b807009b3ee960ffffff"), tmp.read_bytes())
+
+
 class TahoeDriver(unittest.TestCase):
     """La variante dei driver Intel di Tahoe per macOS 27 (tools/ricerca-igpu)."""
 
@@ -361,17 +432,20 @@ class TahoeDriver(unittest.TestCase):
         self.assertNotIn("unbound", out.stderr)
 
     def test_nothing_for_the_others(self):
-        # Coffee Lake da fisso, Iris Xe, Haswell; e chi non è nella forma prevista (mini PC con HD 620, 3EA5 portatile)
-        for dev, laptop in (("3e92", False), ("9a49", True), ("0412", False), ("5916", False), ("3ea5", True),
+        # Coffee Lake portatile o dei Mac mini, Iris Xe, Haswell; e chi non è nella forma prevista (mini PC con HD 620,
+        # 3EA5 portatile, UHD 630 da fisso in un portatile)
+        for dev, laptop in (("3e9b", False), ("3e92", True), ("9a49", True), ("0412", False), ("5916", False), ("3ea5", True),
                             ("1912", True), ("", False)):
             self.assertEqual(igpu.tahoe_driver(dev, laptop, "B"), {}, (dev, laptop))
 
     def test_skylake_ids_are_those_of_our_kext(self):
         import plistlib
         plist = Path(__file__).resolve().parent.parent / "tools/ricerca-igpu/HMLGraficaIntel/Info.plist"
-        kext = {p["IOPCIMatch"][2:6].lower() for p in plistlib.loads(plist.read_bytes())["IOKitPersonalities"].values()}
+        kext = {m[2:6].lower() for p in plistlib.loads(plist.read_bytes())["IOKitPersonalities"].values()
+                for m in p["IOPCIMatch"].split()}
         native = {"5916", "5912"}                                      # già nell'elenco del driver di Tahoe
-        self.assertEqual(kext, (set(igpu.CFL_NUC) | set(igpu.KBL_LAPTOP) | set(igpu.KBL_DESKTOP)) - native)
+        self.assertEqual(kext, (set(igpu.CFL_NUC) | set(igpu.CFL_DESKTOP) | set(igpu.KBL_LAPTOP)
+                                | set(igpu.KBL_DESKTOP)) - native)
 
     def test_nuc8_uhd620_is_presented_as_a_mac_mini_gt2(self):
         """3EA9 (UHD 620, GT2, 24 EU) becomes 3E9B (UHD 630 GT2 of the Mac mini 2018), never 3EA5 (GT3), and its HDMI

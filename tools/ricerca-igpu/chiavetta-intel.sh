@@ -232,7 +232,9 @@ print(f"GraphicsSchedulerSelect = {sched} in {n} personalità di AppleIntelKBLGr
 PYEND
 # Piattaforma predefinita del driver dello schermo. Il caricatore mette AAPL,ig-platform-id nelle device-properties
 # EFI, ma in macOS 27 nessuno le porta più al dispositivo PCI (lo faceva AppleACPIPlatform): il driver non la vede e
-# usa la sua predefinita, 0x3EA50000 (getPlatformID: mov eax, 0x3ea50000). La si cambia lì.
+# usa la sua predefinita, 0x3EA50000 (getPlatformID: mov eax, 0x3ea50000). La si cambia lì. I NUC8 (3EA5, e la 3EA9
+# presentata come 3E9B) restano con la predefinita e l'LSPCON; la UHD 630 dei PC fissi (3E92, 3E98, 3E91) vuole
+# HML_IGPU=3e9b0007, la piattaforma da fisso con tre uscite DisplayPort (hwprobe/igpu.py, CFL_DESKTOP).
 if [ -n "${HML_IGPU:-}" ] && [ "$MODELLO" = cfl ]; then
 	python3 -I - "$W/intel/AppleIntelCFLGraphicsFramebuffer.kext/Contents/MacOS/AppleIntelCFLGraphicsFramebuffer" "$HML_IGPU" <<'PYEND'
 import struct, sys
