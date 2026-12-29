@@ -87,6 +87,13 @@ class Cartella(unittest.TestCase):
         self.assertTrue((APP / "MacOS" / info["CFBundleExecutable"]).read_bytes().startswith(b"#!/bin/sh\n"))
         self.assertTrue(info["CFBundleExecutable"].endswith(".sh"))             # nel_disco dà 755 ai .sh
 
+    def test_window_asks_for_events_with_a_number(self):
+        """$.NSEventMaskAny in JavaScript è una stringa: la finestra si disegnava ma non sentiva né mouse né tastiera."""
+        codice = "\n".join(r.split("//")[0] for r in (APP / "Resources/finestra.js").read_text(encoding="utf-8").splitlines())
+        self.assertNotIn("$.NSEventMask", codice)
+        self.assertIn("const TUTTI = Number.MAX_SAFE_INTEGER", codice)
+        self.assertEqual(codice.count("nextEventMatchingMaskUntilDateInModeDequeue(TUTTI,"), 2)
+
     def test_no_door_left_open(self):
         for f in (MOTORE, APP / "Resources/finestra.js"):
             testo = f.read_text(encoding="utf-8")

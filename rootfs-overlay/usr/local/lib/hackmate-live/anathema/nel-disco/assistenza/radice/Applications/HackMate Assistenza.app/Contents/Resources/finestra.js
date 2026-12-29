@@ -3,16 +3,15 @@
  * una riga JSON per volta. Quando questa finestra si chiude, o cade, il
  * motore vede chiudersi il tubo e ferma tutto da solo.
  *
- * Il giro degli eventi è scritto a mano e i pulsanti si guardano a ogni giro: l'unica classe Objective-C creata qui serve a
- * far valere il primo clic. */
+ * Il giro degli eventi è scritto a mano e i pulsanti si guardano a ogni giro: così non serve creare classi Objective-C. */
 ObjC.import('Cocoa');
 ObjC.bindFunction('poll', ['int', ['void *', 'unsigned int', 'int']]);
 
 let IT = true;
 const L = (it, en) => (IT ? it : en);
 const LARGO = 720, ALTO = 640, M = 20;
-// NSEventMaskAny (64 bit a uno) come numero di JavaScript diventa 2^64 e su Intel torna indietro come maschera senza eventi: né mouse
-// né tastiera. Questi sono 53 bit, esatti, e ci stanno tutti i tipi.
+// Non $.NSEventMaskAny: in JavaScript è una stringa ("9223372036854775807") e con quella non arriva nessun evento, né mouse né
+// tastiera; i pulsanti funzionavano solo con l'accessibilità (sonda 52448962023). Questi sono 53 bit a uno, e ci stanno tutti i tipi.
 const TUTTI = Number.MAX_SAFE_INTEGER;
 
 function etichetta(vista, font, colore) {
@@ -25,17 +24,8 @@ function etichetta(vista, font, colore) {
   return e;
 }
 
-// Su un Mac il primo clic su una finestra che non è quella attiva la porta solo davanti: questi pulsanti invece lo prendono.
-// Non «Accetta» e «Fai entrare»: un clic fatto pensando a un'altra finestra non deve valere come un sì.
-const SUBITO = (() => {
-  try {
-    ObjC.registerSubclass({ name: 'HMLPulsante', superclass: 'NSButton', methods: { 'acceptsFirstMouse:': { types: ['bool', ['id']], implementation: () => true } } });
-    return $.HMLPulsante;
-  } catch (_) { return $.NSButton; }
-})();
-
-function pulsante(vista, subito) {
-  const b = (subito ? SUBITO : $.NSButton).alloc.initWithFrame($.NSMakeRect(0, 0, 100, 32));
+function pulsante(vista) {
+  const b = $.NSButton.alloc.initWithFrame($.NSMakeRect(0, 0, 100, 32));
   b.setButtonType(1);                                       // resta premuto finché non lo guardiamo: vedi premuto()
   b.bezelStyle = 1;
   vista.addSubview(b);
@@ -144,10 +134,10 @@ function run(argv) {
   const nota = etichetta(v, $.NSFont.systemFontOfSize(12), $.NSColor.systemRedColor);
   const campo = $.NSTextField.alloc.initWithFrame($.NSMakeRect(0, 0, 200, 24));
   v.addSubview(campo);
-  const si = pulsante(v, false), no = pulsante(v, true);
+  const si = pulsante(v), no = pulsante(v);
   const nomeElenco = etichetta(v, $.NSFont.boldSystemFontOfSize(12), $.NSColor.secondaryLabelColor);
   const elenco = riquadro(v);
-  const [principale, ferma, togli, rapporto, mostra] = [1, 2, 3, 4, 5].map(() => pulsante(v, true));
+  const principale = pulsante(v), ferma = pulsante(v), togli = pulsante(v), rapporto = pulsante(v), mostra = pulsante(v);
 
   const TIPI = {
     comando: [mono(12, 0.4), $.NSColor.labelColor], uscita: [mono(11, 0), $.NSColor.secondaryLabelColor],
@@ -363,16 +353,21 @@ function run(argv) {
   disponi();
   avanti();
 
-  let vista = 0, data = 0, attiva = false;
+  let vista = 0, data = 0, attiva = false, attivaDal = Infinity;
+  const quando = () => { attivaDal = !(app.isActive && w.isKeyWindow) ? Infinity : attivaDal === Infinity ? Date.now() : attivaDal; };
   const nata = Date.now();
   const giro = () => {
     for (let e = app.nextEventMatchingMaskUntilDateInModeDequeue(TUTTI, $.NSDate.dateWithTimeIntervalSinceNow(0.2), $.NSDefaultRunLoopMode, true); !e.isNil();
       e = app.nextEventMatchingMaskUntilDateInModeDequeue(TUTTI, $.NSDate.distantPast, $.NSDefaultRunLoopMode, true)) {
       const tipo = Number(e.type);
+      quando();
+      const appena = Date.now() - attivaDal < 500;
       if (tipo !== 10 || !tasto(e)) app.sendEvent(e);
-      if (tipo === 1 && !app.isActive) avanti();            // dopo, non prima: se no varrebbe anche come primo clic su «Accetta»
+      // i pulsanti prendono anche il clic che porta davanti la finestra; «Accetta» e «Fai entrare» no: era per un'altra finestra
+      if (tipo === 1 && appena) { si.state = 0; if (!app.isActive) avanti(); }
       if (d && (tipo === 1 || tipo === 10)) guarda();       // uno per volta: due clic nello stesso giro si annullerebbero
     }
+    quando();
     const adesso = Date.now();
     if (d) guarda();                                        // prima di leggere: il clic era per la domanda di prima
     if (adesso - data >= 300) {
