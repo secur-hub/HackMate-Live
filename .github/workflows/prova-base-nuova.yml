@@ -226,6 +226,9 @@ jobs:
             local porte=; case $PARTE in usb) porte="FAT:1 EXFAT:2 HFS:5 NTFS:6" ;; accesa*) dischi+=(-drive file=usb/HMLMBR.raw,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,port=1,drive=u0,id=s0,removable=on) ;; esac
             local disco=(-drive file=mac.raw,format=raw,if=none,id=d2,discard=unmap)
             [ -z "${REGISTRA:-}" ] || disco=(-blockdev driver=file,node-name=dati,filename=mac.raw -blockdev "driver=file,node-name=reg,filename=$REGISTRA" -blockdev driver=blklogwrites,node-name=d2,file=dati,log=reg)
+            # porte-corrente: il firmware tiene le sue variabili nella flash finta, come un PC vero (con «secure» il nostro OVMF non ci riesce
+            # e le scrive in un file NvVars sulla EFI, prima del caricatore); e il riavvio che chiede il caricatore si fa davvero
+            local flash=on fermo=-no-reboot; case $PARTE in porte-corrente*) flash=off fermo= ;; esac
             local xhci=qemu-xhci,id=xhci,p2=6,p3=6 presa=1
             case $PARTE in porte*) xhci=qemu-xhci,id=xhci,p2=15,p3=11,usb2-first=on presa=12 ;; esac
             [ "$n" != piena ] || dischi+=(-drive file=usb/HMLFAT.raw,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,port=12,drive=u0,id=s0,removable=on)
@@ -244,8 +247,8 @@ jobs:
                 if sudo grep -aqE 'HMLBN CHIUSO|^panic\(cpu' "serial-$n.log"; then fine=$((fine + 1)); [ $fine -lt 18 ] || { mon quit; break; }; fi
               done ) & g=$!
             sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout $(($2 * 60)) qemu-system-x86_64 \
-              -machine q35,accel=kvm,smm=on -cpu Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc -smp $smp -m 8G -display none -vga none -no-reboot \
-              -global driver=cfi.pflash01,property=secure,value=on -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
+              -machine q35,accel=kvm,smm=on -cpu Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc -smp $smp -m 8G -display none -vga none $fermo \
+              -global driver=cfi.pflash01,property=secure,value=$flash -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
               -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
               -monitor unix:/work/mon.sock,server,nowait -serial file:/work/serial-$n.log "${igd[@]}" \
               -netdev user,id=n0 -device pcie-root-port,id=rp1,chassis=1,slot=1,addr=1c.0 -device rtl8168,hwrev=0x4c0,netdev=n0,bus=rp1 \
@@ -290,6 +293,7 @@ jobs:
               sed -n "s/^ESITO /ESITO $n: /p" "passi-$n.txt" >> prova.txt
               for x in $(sudo ls /work/taglio/guasti | sort -n); do      # si accende davvero da ogni tipo di guasto: il caricatore parte e rifà il file
                 sudo dd if="/work/taglio/guasti/$x" of=mac.raw bs=1M oflag=seek_bytes seek=20480 conv=notrunc status=none; TAGLIO=2; avvia "guasto-$n-${x%.raw}" 3 4; TAGLIO=
+                grep -a -m1 'half removed' "serial-guasto-$n-${x%.raw}.log" | tr -d '\r' || true
                 if grep -aq 'ports in use' "serial-guasto-$n-${x%.raw}.log" && leggi usbseen.txt "guasto $n $x" | tee /dev/stderr | grep -q ' 26 3,4$'; then echo "ESITO $n: acceso dal passo ${x%.raw}, parte e rifà il file SI"
                 else echo "::error::$n: dal passo ${x%.raw} il caricatore non riparte"; echo "ESITO $n: acceso dal passo ${x%.raw}, parte e rifà il file NO"; male=1; fi | tee -a prova.txt
                 ! grep -q "passo ${x%.raw}, parte e rifà il file NO" prova.txt || male=1
