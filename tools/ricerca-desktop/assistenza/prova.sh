@@ -2,7 +2,8 @@
 # HackMate Assistenza dentro macOS 27 simulato. Servizio di launchd messo SOLO nel disco della prova: il programma vero non ne
 # ha. Tutto sulla console (seriale), righe HMLASSIST; dall'altra parte c'è ospite.py, con il portalino finto e la console finta.
 exec >/dev/console 2>&1
-d() { exec >/dev/console 2>&1; echo "HMLASSIST $*"; }
+# il kernel scrive sulla stessa console e può spezzare una riga: gli esiti si ripetono tutti alla fine
+d() { exec >/dev/console 2>&1; echo "HMLASSIST $*"; case $1 in ESITO) echo "HMLASSIST $*" >>/var/tmp/hml-esiti ;; esac; }
 p() { while IFS= read -r l || [ -n "$l" ]; do printf 'HMLASSIST %s %.230s\n' "$1" "$l"; done; }
 vivo() { /bin/ps -axo comm 2>/dev/null | grep -q "/$1\$"; }
 conta() { /bin/ps -axo args= | grep -c "$1"; }
@@ -46,6 +47,12 @@ i=0; while kill -0 $q 2>/dev/null && [ $i -lt 1800 ]; do sleep 1; i=$((i + 1)); 
 else d "solo la finestra: il resto è nella run 52377085773"; fi
 
 d "passo chiavette e copia in Applicazioni"
+# uno sfondo tutto uguale: sulla fotografia i nomi delle icone non si leggono (run 52554812438)
+echo iVBORw0KGgoAAAANSUhEUgAAAEAAAAAoCAIAAADBrGu+AAAAOklEQVR42u3PMQ0AAAwDoPpXWDnVsHMJOCB9LgICAgICAgICAgICAgICAgICAgICAgICAgICAgICFwO8aFF41UJbNgAAAABJRU5ErkJggg== | /usr/bin/base64 -D >/Users/Shared/hml-sfondo.png; chmod 644 /Users/Shared/hml-sfondo.png
+utente /usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit"); const w = $.NSWorkspace.sharedWorkspace; "messo: " + $.NSScreen.screens.js.map(s => w.setDesktopImageURLForScreenOptionsError($.NSURL.fileURLWithPath("/Users/Shared/hml-sfondo.png"), s, $({}), null)).join()' | p sfondo
+i=0; while [ $i -lt 90 ] && ! /sbin/mount | grep -q /Volumes/CHIAVETTA; do sleep 5; i=$((i + 5)); done
+if /sbin/mount | grep -q /Volumes/CHIAVETTA; then d "ESITO chiavetta-dall-accensione-aperta-da-sola SI"
+else d "ESITO chiavetta-dall-accensione-aperta-da-sola NO"; x=$(/usr/sbin/diskutil list external | awk '/ CHIAVETTA / {print $NF; exit}'); /usr/sbin/diskutil mount "${x:-CHIAVETTA}" 2>&1 | p "montata a mano"; fi
 /sbin/mount | grep -v 'disk1s\|devfs\|autofs\|map ' | p montati
 /usr/sbin/diskutil list external | p dischi
 usb() { utente /usr/bin/perl -e 'require shift; my @r = controllo_usb(); print byte("$r[0] $r[1]\n$r[2]")' "$R/motore.pl" | head -"$1" | p usb; }
@@ -131,4 +138,4 @@ for t in 1 2 3 4; do
   d "ACCEDI $t"; i=0; while [ $i -lt 24 ] && ! vivo Finder; do sleep 5; i=$((i + 1)); done; done
 exec >/dev/console 2>&1; vivo Finder && d "ESITO entrato-dalla-tastiera SI" || d "ESITO entrato-dalla-tastiera NO"; sleep 20
 vivo Finder && [ "$(pubblica)" = 1 ] && d "ESITO dopo-l-accesso-ancora-pubblica SI" || d "ESITO dopo-l-accesso-ancora-pubblica NO"
-d CHIUSO; sync; sleep 10; /sbin/shutdown -h now
+while IFS= read -r l; do printf '\n%s\n' "$l"; done </var/tmp/hml-esiti; sleep 1; d CHIUSO; sync; sleep 10; /sbin/shutdown -h now
