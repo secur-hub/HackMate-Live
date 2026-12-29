@@ -11,6 +11,7 @@ wine-unito: un solo motore Wine 11.23 per macOS Intel, per i giochi (DXMT) e per
 Come si sceglie il Direct3D: di norma si usa DXMT. Con WINEDLLPATH_FIRST=MOTORE/lib/wine-wined3d (lo fa office.sh) Wine prende
 d3d11, d3d10core, dxgi e wined3d da quella cartella. La variabile vale per tutto ciò che si avvia da lì; il motore e il
 prefisso non cambiano. Conviene comunque tenere Office e i giochi in due prefissi diversi.
+Un prefisso si può copiare e dare a un altro utente: Wine crea le sue cartelle (Desktop, Documents...) al primo avvio.
 WINEMSYNC=1 accende la sincronizzazione veloce.
 Le attività pianificate partono da sole mentre Wine è acceso, e Wine resta acceso finché lavorano; quelle che vogliono la rete
 non partono se non c'è. Se nel Mac non c'è nessuna stampante c'è «PDF (Wine)», che scrive un PDF in Documenti; sparisce appena ce n'è una vera.

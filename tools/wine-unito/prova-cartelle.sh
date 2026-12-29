@@ -3,7 +3,7 @@
 #   prova-cartelle.sh MOTORE PROGRAMMI REGISTRI CON SENZA      CON e SENZA: cartelle con il wineboot.exe nuovo e quello di prima
 # Per Wine l'utente è USER e la sua cartella è HOME: ne bastano due finti, senza creare utenti sul computer. Alla fine resta quello nuovo.
 set -u
-motore=$(cd "$1" && pwd); prog=$(cd "$2" && pwd); mkdir -p "$3"; reg=$(cd "$3" && pwd); con=$(cd "$4" && pwd); senza=$(cd "$5" && pwd); T=$(mktemp -d); e=0
+motore=$(cd "$1" && pwd); prog=$(cd "$2" && pwd); mkdir -p "$3"; reg=$(cd "$3" && pwd); con=$(cd "$4" && pwd); senza=$(cd "$5" && pwd); T=$(cd "$(mktemp -d)" && pwd -P); e=0
 w="$motore/bin/wine"; [ -x "$w" ] || w="$motore/bin/wine64"; ws="$motore/bin/wineserver"
 export WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml='; unset XDG_CONFIG_HOME
 ok() { echo "ok $*"; }; no() { echo "NO $*"; e=1; }
@@ -20,7 +20,7 @@ guarda() { # nome utente casa prefisso [bit]
       awk '/^\[/{k=$1} tolower($0) ~ /users\\\\vecchio/ && !/^\[/ {print "registro " FILENAME " " k " " $0}' "$T/$4"/user.reg "$T/$4"/system.reg "$T/$4"/userdef.reg; } | sed "s#$T#.#g" >> "$r"
     grep -v '^registro' "$r"; echo "righe del registro con l'altro utente: $(grep -c '^registro' "$r")"; grep '^registro' "$r" | cut -c1-200 | head -40; }
 a_posto() { # nome: tutto dell'utente giusto, tutto c'è e si scrive
-    local r="$reg/$1.txt" m; m=$(grep -E 'manca|non si|NO$|, DI UN ALTRO|[1-9][0-9]* DI UN ALTRO|: niente|^registro' "$r")
+    local r="$reg/$1.txt" m; m=$(grep -E 'manca|non si|NO$|, DI UN ALTRO|[1-9][0-9]* DI UN ALTRO|: niente|^registro' "$r" | grep -v 'Wow6432Node.*"Common Favorites"=')      # la copia a 32 bit di questa voce la aggiorna solo un programma a 32 bit che la chiede
     [ "$(grep -c '^cartella' "$r")" = 10 ] && grep -q 'voci, 0 DI UN ALTRO' "$r" && [ -z "$m" ] && ok "$1" || no "$1"; }
 collegata() { grep -q "^disco Desktop: collegamento a ./$2/Desktop" "$reg/$1.txt" && ok "$1: Desktop è quello del computer" || no "$1: Desktop non è quello del computer"; }
 

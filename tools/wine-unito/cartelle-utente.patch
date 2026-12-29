@@ -18,7 +18,7 @@ Che cosa fa:
  #include <shlobj.h>
  #include <shobjidl.h>
  #include <shlwapi.h>
-@@ -1729,6 +1730,60 @@
+@@ -1729,6 +1730,61 @@
      LocalFree(sid);
  }
  
@@ -59,7 +59,8 @@ Che cosa fa:
 +    {
 +        CSIDL_PROGRAMS, CSIDL_PERSONAL, CSIDL_FAVORITES, CSIDL_APPDATA, CSIDL_STARTUP, CSIDL_RECENT, CSIDL_SENDTO,
 +        CSIDL_STARTMENU, CSIDL_MYMUSIC, CSIDL_MYVIDEO, CSIDL_DESKTOPDIRECTORY, CSIDL_NETHOOD, CSIDL_TEMPLATES, CSIDL_PRINTHOOD,
-+        CSIDL_LOCAL_APPDATA, CSIDL_INTERNET_CACHE, CSIDL_COOKIES, CSIDL_HISTORY, CSIDL_MYPICTURES, CSIDL_ADMINTOOLS
++        CSIDL_LOCAL_APPDATA, CSIDL_INTERNET_CACHE, CSIDL_COOKIES, CSIDL_HISTORY, CSIDL_MYPICTURES, CSIDL_ADMINTOOLS,
++        CSIDL_COMMON_FAVORITES  /* despite the name it's in the profile of the user */
 +    };
 +    static const KNOWNFOLDERID *more_folders[] =
 +    {
@@ -79,7 +80,7 @@ Che cosa fa:
  /* execute rundll32 on the wine.inf file if necessary */
  static void update_wineprefix( BOOL force )
  {
-@@ -1782,7 +1837,6 @@
+@@ -1782,7 +1838,6 @@
              DestroyWindow( hwnd );
          }
          install_root_pnp_devices();
@@ -87,7 +88,7 @@ Che cosa fa:
  
          TRACE( "wine: configuration in %s has been updated.\n", debugstr_w(prettyprint_configdir()) );
      }
-@@ -1987,12 +2041,16 @@
+@@ -1987,12 +2042,16 @@
      ProcessWindowsFileProtection();
      ProcessRunKeys( HKEY_LOCAL_MACHINE, L"RunServicesOnce", TRUE, FALSE );
  
