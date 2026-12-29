@@ -2,7 +2,7 @@
 # Senza rimedio (52539757147) da ogni cartella il Finder chiedeva di eliminare subito. Qui il rimedio vero (nel-disco/cestino): messo
 # dalla live, oppure, su un disco d7a1104, lanciato a mano con dei file già finiti nel posto sbagliato. Tre avvii: il primo account
 # butta da ogni cartella, rimette a posto e svuota, poi lascia due cose; un secondo account; di nuovo il primo.
-# Il nome dell'account non esce mai.
+# Il nome dell'account non esce mai. Negli ESITO che si controllano niente lettere accentate: la seriale le cambia.
 u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u"); casa=$(eval command echo "~$u"); V=/System/Volumes/Data; K=0; U=/Volumes/HMLFAT
 POSTI="$V/.Trashes/$n /.Trashes/$n $casa/.Trash $U/.Trashes/$n"
 come() { fermo 60 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" "$@"; }
@@ -49,7 +49,13 @@ svuota() { # svuota GIRO: Cmd-Maiusc-Backspace, poi l'avviso si legge e si confe
   prima=$(spazio); quante=$(restano); come /usr/bin/open -a Finder; sleep 4; [ "$(altro)" = 0 ] && x=SI || x=NO; echo "HMLBN ESITO $1: nel Cestino solo cose della prova $x"; host TASTI meta_l-shift-backspace; sleep 6; finestre_ora "$1 avviso"; host LEGGI "$1-avviso"; sleep 20
   host PREMI 'Empty|Svuota|Vuota'; con=mouse; vuoto || { con=Invio; host TASTI ret; vuoto; }; /bin/sync
   r=$(restano); [ "$quante" != 0 ] && [ "$r" = 0 ] && echo "HMLBN ESITO $1: svuotato SI ($quante cose, $con)" || { echo "HMLBN ESITO $1: svuotato NO, restano $r cose su $quante"; dentro | tr '\n' ' ' | p "$1 restano"; finestre_ora "$1 dopo"; }
-  x=0; while [ $x -lt 60 ] && [ $(($(spazio) - prima)) -lt 250 ]; do sleep 5; x=$((x + 5)); done; x=$(($(spazio) - prima)); [ $x -ge 250 ] && k=SI || k=NO; echo "HMLBN ESITO $1: spazio liberato $k ($x MB)"; host TASTI esc; }
+  x=0; while [ $x -lt 60 ] && [ $(($(spazio) - prima)) -lt 250 ]; do sleep 5; x=$((x + 5)); done; x=$(($(spazio) - prima)); [ $x -ge 250 ] && k=SI || k=NO
+  # al primo avvio macOS scrive anche lui (52569169580: 52 MB su 300): lo stesso con un file tolto senza passare dal Cestino
+  if [ $k = NO ]; then /bin/dd if=/dev/urandom of=/Users/Shared/HMLcontrollo bs=1048576 count=300 2>/dev/null; /bin/sync; sleep 20; y=$(spazio); rm /Users/Shared/HMLcontrollo; /bin/sync; sleep 60; y=$(($(spazio) - y))
+    [ $y -ge 250 ] || k="NON SI MISURA"; echo "HMLBN $1: 300 MB tolti con rm ne liberano $y"; fi
+  echo "HMLBN ESITO $1: spazio liberato $k ($x MB)"; host TASTI esc; }
+segni() { # dove il Finder si segna da dove veniva ogni cosa, per «Ripristina»: quanti segni ci sono, senza nomi
+  for c in $POSTI; do [ ! -e "$c/.DS_Store" ] || echo "$c: $(/usr/bin/stat -f %z "$c/.DS_Store") byte, posti segnati $(LC_ALL=C /usr/bin/grep -ao ptbL "$c/.DS_Store" | wc -l | tr -d ' ')"; done | pulito | p "$1 segni"; }
 vuoto() { x=0; while [ $x -lt 24 ]; do [ "$(restano)" != 0 ] || return 0; sleep 2; x=$((x + 2)); done; return 1; }
 risponde() { # risponde GIRO: il Finder deve prima buttare un file di controllo dalla chiavetta, che funziona anche senza rimedio
   for j in 1 2 3; do command echo prova >$U/HMLprov.txt; scegli "$1" $U/HMLprov.txt; host TASTI meta_l-backspace
@@ -100,17 +106,18 @@ case $AVVIO in
   collegato primo; grep -q "Finder era già aperto" /Library/Logs/HackMate/cestino.log && x=NO || x=SI; echo "HMLBN ESITO primo: collegamento fatto prima del Finder $x"
   cerca prima; giro primo; tocca primo
   for x in /.Trashes/$n/Cestino*; do [ -e "$x" ] && echo "HMLBN ESITO a mano: svuotate anche le cose di prima NO"; done
-  FILE="HMLdesk.txt HMLdown.dmg"; CARTELLE=; prepara; for x in $FILE; do butta lasciati $x; done; secondo_account; entra hmldue prova-due; cerca dopo
+  FILE="HMLdesk.txt HMLdown.dmg HMLusbf.txt"; CARTELLE=; prepara; for x in $FILE; do butta lasciati $x; done; segni lasciati; secondo_account; entra hmldue prova-due; cerca dopo; segni primo-fine
   command echo "$u" >$Q/primo; command echo "$n" >$Q/primo-n; chmod 600 $Q/primo ;;
 2)
   a=$(cat $Q/primo-n); [ "$n" != "$a" ] && echo "HMLBN ESITO secondo account entrato SI" || echo "HMLBN ESITO secondo account entrato NO"
   collegato secondo; for x in /.Trashes /.Trashes/$a $V/.Trashes/$a /.Trashes/$a/HMLdesk.txt; do come /bin/ls "$x" >/dev/null 2>&1 && echo "HMLBN ESITO secondo: legge $x SI" || echo "HMLBN ESITO secondo: legge $x NO"; done
   come /bin/rm -rf /.Trashes/$a/HMLdesk.txt >/dev/null 2>&1; apri_cestino; host LEGGI secondo-cestino; sleep 20; finestre_ora 'secondo Cestino aperto'
   FILE="HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLcasa.txt"; CARTELLE="HMLdeskv HMLdocuc HMLdownc"; giro secondo; tocca secondo
-  [ -e /.Trashes/$a/HMLdesk.txt ] && [ -e /.Trashes/$a/HMLdown.dmg ] && echo "HMLBN ESITO secondo: le cose del primo sono ancora lì SI" || echo "HMLBN ESITO secondo: le cose del primo sono ancora lì NO"
+  [ -e /.Trashes/$a/HMLdesk.txt ] && [ -e /.Trashes/$a/HMLdown.dmg ] && echo "HMLBN ESITO secondo: le cose del primo sono rimaste SI" || echo "HMLBN ESITO secondo: le cose del primo sono rimaste NO"
   entra "$(cat $Q/primo)" - ;;
 *)
   [ "$n" = "$(cat $Q/primo-n)" ] && echo "HMLBN ESITO terzo: di nuovo il primo account SI" || echo "HMLBN ESITO terzo: di nuovo il primo account NO"
-  collegato terzo; [ "$(dentro | tr '\n' ' ')" = 'HMLdesk.txt HMLdown.dmg ' ] && echo "HMLBN ESITO terzo: dopo il riavvio è ancora nel Cestino SI" || { echo "HMLBN ESITO terzo: dopo il riavvio è ancora nel Cestino NO"; cartelle terzo; }
-  if risponde terzo; then rimetti terzo HMLdesk.txt 'd e s k dot'; butta terzo HMLdesk.txt; svuota terzo; fi; cerca terzo ;;
+  collegato terzo; [ "$(dentro | tr '\n' ' ')" = 'HMLdesk.txt HMLdown.dmg HMLusbf.txt ' ] && echo "HMLBN ESITO terzo: dopo il riavvio tutto ancora nel Cestino SI" || { echo "HMLBN ESITO terzo: dopo il riavvio tutto ancora nel Cestino NO"; cartelle terzo; }
+  # la cosa buttata dalla chiavetta non passa dal rimedio: se «Ripristina» non va nemmeno per quella, non dipende da lui
+  segni terzo; if risponde terzo; then rimetti terzo HMLdesk.txt 'd e s k dot'; rimetti terzo HMLusbf.txt 'u s b f'; butta terzo HMLdesk.txt; svuota terzo; fi; cerca terzo ;;
 esac

@@ -231,6 +231,7 @@ esac; done
         self.assertLess(scrivi.index("usb-disco-intero disco_intero"), scrivi.index("${HML_NEL_DISCO:-}"))
         self.assertIn('if passo "usb-aggiunta-$nome" nel_disco', scrivi)
         self.assertIn('echo "aggiunte=$aggiunte"', scrivi)
+        self.assertIn("for nome in cestino ${HML_NEL_DISCO:-}; do", scrivi, "the Trash fix is not a choice")
 
 
 @unittest.skipUnless(shutil.which("sh"), "needs sh")

@@ -372,6 +372,11 @@ it neither replaces nor modifies it.
   message off: the stick seems not to be there. Look in Disk Utility → View → "Show
   All Devices". **Never press "Initialize"**: it erases everything. Copy the data from
   another computer.
+- **Trash in macOS 27.** With Anathema the Finder offers to delete files at once, without
+  the Trash. A macOS 27 installed with 1.13 already has the fix: in the simulator the
+  Desktop, Documents, Downloads, Applications and the home folder use the Trash from the
+  first start, with two accounts too. **Not tried on a real PC yet.** The top folder of the
+  disk is left out: a file there is deleted at once, without the Trash.
 - **While the screen is locked macOS 27 refuses new sticks**: it ejects them a second
   after seeing them. It is an Apple rule, not a fault (seen in the simulator). Unlock the
   screen before plugging them in. If yours was already in, unplug it and plug it in again.

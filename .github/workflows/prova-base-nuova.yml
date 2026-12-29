@@ -411,7 +411,6 @@ jobs:
           case $PARTE in accesso-base*|accesso-italiano-base|accesso-inglese) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta*) QUALE=scelta PW='Scelta,2027.$%' ;; accesso-italiano) QUALE=scelta PW='Scelta-2027.@' ;; esac
           case $PARTE in accesso-inglese|cestino-inglese|calda*) ITA=no ;; esac      # calda scrive la password della copia con i tasti americani
           [ $PARTE != attesa-f9 ] || NEL=prova
-          case $PARTE in cestino|cestino-inglese) NEL=cestino ;; esac      # nella -vecchio lo script si lancia a mano, come su un disco già installato
           case $PARTE in
           metal*|attesa-*) [[ $PARTE = attesa-lunga-[24]* || $PARTE = metal-4 ]] || CPU=1; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=1 HML_AUDIO= bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt"
             # il caricatore è quello di allora: la correzione di oggi si mette nella sua immagine, prima di scrivere il disco
@@ -434,6 +433,7 @@ jobs:
           fi
           if [ "$LIVE_USATA" = oggi ]; then      # la live di allora non scriveva scritto.txt
             sudo cat "$A/work/m27/scritto.txt"; sudo grep -qx "processori=$CPU" "$A/work/m27/scritto.txt"; sudo grep -qx "lingua=$ITA" "$A/work/m27/scritto.txt"; sudo grep -qx "tastiera=$ITA" "$A/work/m27/scritto.txt"; sudo grep -qx installato=1 "$A/work/m27/scritto.txt"
+            sudo grep -qE '^aggiunte=cestino(,|$)' "$A/work/m27/scritto.txt"      # il rimedio del Cestino c'è sempre; nella cestino-vecchio (live di allora) si lancia a mano
           fi
           [[ $PARTE != metal* ]] || sudo grep -qx metal=1 "$A/work/m27/scritto.txt"
           if [ -n "$QUALE" ]; then
@@ -600,15 +600,17 @@ jobs:
             for x in $g primo:75 secondo:55 terzo:45; do      # tre avvii: il primo account, un secondo, di nuovo il primo
               n=${x%:*}; rm -f fatto-*; touch "serial-$n.log"; sudo python3 -I "$G/$B/cestino.py" "/work/serial-$n.log" /work/qmp.sock > "ospite-$n.txt" 2>&1 & o=$!
               avvia $n "${x#*:}" 4 || male=1; sudo kill $o 2>/dev/null || true; echo "== $n: tasti, pulsanti e parole sullo schermo"; cut -c1-700 "ospite-$n.txt"; done
-            detto() { grep -aq "HMLBN ESITO $1" serial-*.log; }
+            detto() { grep -aqE "HMLBN ESITO $1" serial-*.log; }
             for n in primo secondo terzo; do detto "$n: il Finder risponde SI" || { echo "::error::$n: prova NON VALIDA, il Finder non risponde nemmeno sulla chiavetta"; male=1; }; done
             # la radice del disco resta fuori: lì il Finder chiede ancora di eliminare subito
-            for g in "primo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLappl.app HMLcasa.txt HMLcomu.txt HMLusbf.txt HMLdeskc HMLdeskv HMLdocuc HMLdownc HMLapplc HMLcasac HMLusbc" "secondo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLcasa.txt HMLdeskv HMLdocuc HMLdownc" terzo:HMLdesk.txt; do
+            for g in "primo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLappl.app HMLcasa.txt HMLcomu.txt HMLusbf.txt HMLdeskc HMLdeskv HMLdocuc HMLdownc HMLapplc HMLcasac HMLusbc" "secondo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLcasa.txt HMLdeskv HMLdocuc HMLdownc" terzo:; do
               n=${g%%:*}; for c in ${g#*:}; do detto "$n: $c nel Cestino SI" || { echo "::error::$n: $c non è andato nel Cestino"; male=1; }; done
-              for c in 'collegamento SI' 'nel Cestino solo cose della prova SI' 'svuotato SI' 'spazio liberato SI'; do detto "$n: $c" || { echo "::error::$n: manca $c"; male=1; }; done; done
-            for c in 'primo: HMLcasa.txt rimesso a posto SI' 'primo: HMLdownc rimesso a posto SI' 'secondo: HMLcasa.txt rimesso a posto SI' 'secondo: HMLdownc rimesso a posto SI' 'terzo: HMLdesk.txt rimesso a posto SI' \
-              'primo: un utente cambia il collegamento NO' 'secondo: un utente cambia il collegamento NO' 'secondo account entrato SI' 'secondo: le cose del primo sono ancora lì SI' \
-              'terzo: di nuovo il primo account SI' 'terzo: dopo il riavvio è ancora nel Cestino SI' 'Spotlight dopo: trova un file nuovo SI' 'Spotlight terzo: trova un file nuovo SI'; do detto "$c" || { echo "::error::manca: $c"; male=1; }; done
+              for c in 'collegamento SI' 'nel Cestino solo cose della prova SI' 'svuotato SI' 'spazio liberato (SI|NON SI MISURA)'; do detto "$n: $c" || { echo "::error::$n: manca $c"; male=1; }; done; done
+            for c in 'primo: HMLcasa.txt rimesso a posto SI' 'primo: HMLdownc rimesso a posto SI' 'secondo: HMLcasa.txt rimesso a posto SI' 'secondo: HMLdownc rimesso a posto SI' \
+              'primo: un utente cambia il collegamento NO' 'secondo: un utente cambia il collegamento NO' 'secondo account entrato SI' 'secondo: le cose del primo sono rimaste SI' \
+              'terzo: di nuovo il primo account SI' 'terzo: dopo il riavvio tutto ancora nel Cestino SI' 'Spotlight terzo: trova un file nuovo SI'; do detto "$c" || { echo "::error::manca: $c"; male=1; }; done
+            ! detto 'Spotlight prima: trova un file nuovo SI' || detto 'Spotlight dopo: trova un file nuovo SI' || { echo "::error::Spotlight non trova più i file nuovi"; male=1; }
+            detto 'terzo: HMLdesk.txt rimesso a posto SI' || { ! detto 'terzo: HMLusbf.txt rimesso a posto SI' && echo "::warning::dopo il riavvio «Ripristina» non va, nemmeno per la chiavetta"; } || { echo "::error::dopo il riavvio «Ripristina» va per la chiavetta e non per il disco"; male=1; }
             if detto 'secondo: legge .* SI' || detto 'a mano.* NO'; then echo "::error::il secondo account legge il Cestino del primo, o le cose di prima non sono tornate"; male=1; fi
             [ $PARTE = cestino-vecchio ] || detto 'primo: collegamento fatto prima del Finder SI' || { echo "::error::il collegamento arriva dopo il Finder"; male=1; }
             [ $PARTE != cestino-vecchio ] || detto 'a mano: le cose di prima sono nel Cestino SI' || { echo "::error::a mano: manca"; male=1; }

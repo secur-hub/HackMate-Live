@@ -222,7 +222,7 @@ jobs:
           printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>avvia</string><key>CFBundleIdentifier</key><string>org.hackmate.prova</string><key>CFBundleName</key><string>HackMate Prova</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>\n' | sudo tee "$P/Info.plist" >/dev/null
           fase HML_CPUS=tutti HML_NEL_DISCO=prova HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
           sudo grep usb-controllo "$A/work/logs/riepilogo.txt"; sudo cat "$A/work/m27/scritto.txt"
-          sudo grep -qx 'processori=tutti' "$A/work/m27/scritto.txt"; sudo grep -qx 'aggiunte=prova' "$A/work/m27/scritto.txt"; sudo cat "$A/work/logs/usb-aggiunta-prova.log"
+          sudo grep -qx 'processori=tutti' "$A/work/m27/scritto.txt"; sudo grep -qx 'aggiunte=cestino,prova' "$A/work/m27/scritto.txt"; sudo cat "$A/work/logs/usb-aggiunta-prova.log"
           echo "== partizione EFI"; export MTOOLS_SKIP_CHECK=1; sudo mdir -i "$D@@20480" ::/anathema | tail -20
           echo "usbmap.txt: $(sudo mcopy -n -i "$D@@20480" ::/anathema/usbmap.txt -)"
           sudo mcopy -n -i "$D@@20480" ::/anathema/usbmap.txt - | grep -qx '8086:8c31 1,2,3,4,5,6,7,9=usb3,10=usb3,11=usb3,12=usb3,16=usb3,17=usb3,20=usb3,21=usb3'
@@ -497,7 +497,7 @@ jobs:
           # come la guida: modello e misura del disco scelto (il disco finto non ha modello), ricontrollati prima di scrivere
           fase HML_CPUS=tutti HML_NEL_DISCO='assistenza accesso' HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
           sudo grep usb-controllo "$A/work/logs/riepilogo.txt"; sudo cat "$A/work/m27/scritto.txt"
-          sudo grep -q '^aggiunte=assistenza,accesso$' "$A/work/m27/scritto.txt"
+          sudo grep -q '^aggiunte=cestino,assistenza,accesso$' "$A/work/m27/scritto.txt"
           for r in lingua=it tastiera=it; do sudo grep -qx $r "$A/work/m27/scritto.txt"; done      # macOS 27 come lo avranno gli utenti
           export MTOOLS_SKIP_CHECK=1; echo "argomenti: $(sudo mcopy -n -i "$D@@20480" ::/anathema/xargs.txt -)"
       - name: Servizio di prova e accesso automatico, solo in questo disco

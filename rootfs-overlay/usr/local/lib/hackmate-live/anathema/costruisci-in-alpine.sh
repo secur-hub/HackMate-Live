@@ -715,9 +715,9 @@ if [ "$FASE" = scrivi ]; then
 			echo "impostazioni italiane non messe: macOS parte in inglese, con la tastiera americana"
 		fi
 	fi
-	# le aggiunte della live al sistema installato (HML_NEL_DISCO, vedi nel_disco)
+	# le aggiunte della live al sistema installato (HML_NEL_DISCO, vedi nel_disco); il rimedio del Cestino c'è sempre
 	aggiunte=
-	for nome in ${HML_NEL_DISCO:-}; do
+	for nome in cestino ${HML_NEL_DISCO:-}; do
 		if passo "usb-aggiunta-$nome" nel_disco "$DEV" "$nome"; then aggiunte="$aggiunte${aggiunte:+,}$nome"
 		else echo "«$nome» non messo nel disco: macOS parte lo stesso, senza"; fi
 	done

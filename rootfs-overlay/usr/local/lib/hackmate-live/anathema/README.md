@@ -48,6 +48,7 @@ strada sperimentale che lavora sul disco fisso.
   `/Library/Application Support/HackMate*`, `/Library/Logs/HackMate*`, `/Applications/HackMate*.app` e
   `/Library/LaunchDaemons` o `LaunchAgents` con `org.hackmate.*.plist`; mai `com.apple.*`, mai sopra un file che c'è già.
   `assistenza` non può mettere niente in `LaunchDaemons` e `LaunchAgents`: non parte mai da sola.
+  `cestino` si mette sempre: un servizio di root che al primo avvio fa un collegamento, perché il Finder usi il Cestino.
 - `sottomodulo.sh` — la versione fissata è **installer-v0.1.5** (`070cf06`, 28/12/2026). Da installer-v0.1.3 i driver
   non stanno più nel codice principale ma nel sottomodulo `tools/m27/kext`
   ([anathema-drivers](https://github.com/summythq/anathema-drivers), MIT con parti di altri autori sotto le loro licenze):

@@ -381,6 +381,11 @@ non lo sostituisce e non lo modifica.
   la chiavetta sembra non esserci. Guarda in Utility Disco → Vista → «Mostra tutti i
   dispositivi». **Non premere mai «Inizializza»**: cancella tutto. I dati si copiano
   da un altro computer.
+- **Cestino di macOS 27.** Con Anathema il Finder propone di eliminare subito i file, senza
+  passare dal Cestino. Un macOS 27 installato con la 1.13 ha già il rimedio: nel simulatore
+  Scrivania, Documenti, Download, Applicazioni e cartella Inizio usano il Cestino dal primo
+  avvio, anche con due account. **Su un PC vero non è ancora provato.** Resta fuori la cartella
+  principale del disco: da lì un file si elimina subito, senza Cestino.
 - **Con lo schermo bloccato macOS 27 rifiuta le chiavette nuove**: le espelle un secondo
   dopo averle viste. È una regola di Apple, non un guasto (visto nel simulatore). Sblocca
   lo schermo prima di infilarle. Se l'avevi già infilata, toglila e rimettila.
