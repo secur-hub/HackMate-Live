@@ -359,7 +359,11 @@ non lo sostituisce e non lo modifica.
 - **Chiavette e dischi USB in macOS 27.** Per scambiare file usa **FAT32 o exFAT**.
   Provati finora:
   - **nel simulatore, con la versione di Anathema della 1.13**: FAT32, exFAT e Mac OS
-    Esteso (HFS+) semplice si aprono da soli, si leggono e si scrivono;
+    Esteso (HFS+) semplice si aprono da soli, si leggono e si scrivono. Una chiavetta
+    FAT32 già inserita all'accensione però non si è aperta 2 volte su 50: si vede in
+    Utility Disco ma non nel Finder, e la causa non è nota. Meglio infilarla a macOS
+    acceso, con lo schermo sbloccato; se era già inserita, riavvia. Non premere
+    «Inizializza»: cancella tutto;
   - **su un PC vero**: non ancora con la 1.13. Con la versione prima una chiavetta era
     vista ma non si apriva da sola (a mano sì), e una in HFS+ non si è letta. Le cause
     non sono state trovate, quindi può succedere ancora;

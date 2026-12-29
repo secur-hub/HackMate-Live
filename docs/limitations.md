@@ -350,7 +350,11 @@ it neither replaces nor modifies it.
 - **USB sticks and disks in macOS 27.** To exchange files use **FAT32 or exFAT**.
   Tried so far:
   - **in the simulator, with the Anathema version of 1.13**: FAT32, exFAT and plain Mac
-    OS Extended (HFS+) open by themselves and can be read and written;
+    OS Extended (HFS+) open by themselves and can be read and written. A FAT32 stick
+    already plugged in at power-on, though, did not open 2 times out of 50: it shows up
+    in Disk Utility but not in the Finder, and the cause is not known. Better to plug it
+    in with macOS running and the screen unlocked; if it was already in, restart. Do not
+    press "Initialize": it erases everything;
   - **on a real PC**: not yet with 1.13. With the previous version a stick was seen but
     did not open by itself (by hand it did), and an HFS+ one could not be read. The
     causes were not found, so it may still happen;
