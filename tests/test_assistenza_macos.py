@@ -87,13 +87,12 @@ class Cartella(unittest.TestCase):
         self.assertTrue((APP / "MacOS" / info["CFBundleExecutable"]).read_bytes().startswith(b"#!/bin/sh\n"))
         self.assertTrue(info["CFBundleExecutable"].endswith(".sh"))             # nel_disco dà 755 ai .sh
 
-    def test_window_asks_for_events_with_a_number(self):
-        """$.NSEventMaskAny in JavaScript è una stringa: la finestra si disegnava ma non sentiva né mouse né tastiera."""
-        codice = "\n".join(r.split("//")[0] for r in (APP / "Resources/finestra.js").read_text(encoding="utf-8").splitlines())
-        self.assertNotIn("$.NSEventMask", codice)
-        self.assertIn("const TUTTI = Number.MAX_SAFE_INTEGER", codice)
-        self.assertEqual(codice.count("nextEventMatchingMaskUntilDateInModeDequeue(TUTTI,"), 2)
-        self.assertNotIn("makeFirstResponder(null)", codice)                   # null qui è un oggetto NSNull, non «niente»: errore
+    def test_window_runs_the_normal_event_loop(self):
+        """Il giro scritto a mano non sentiva né mouse né tastiera, poi non faceva ricomparire la finestra: solo NSApp.run."""
+        codice = "\n".join(r.split("//")[0] for r in (APP / "Resources/finestra.js").read_text(encoding="utf-8").split("*/", 1)[1].splitlines())
+        self.assertIn("\n  app.run;\n", codice)
+        for no in ("nextEvent", "NSEventMask", "makeFirstResponder(null)", "HML_SONDA"):      # null qui è un oggetto NSNull, non «niente»
+            self.assertNotIn(no, codice)
 
     def test_no_door_left_open(self):
         for f in (MOTORE, APP / "Resources/finestra.js"):

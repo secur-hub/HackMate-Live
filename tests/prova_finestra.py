@@ -75,122 +75,67 @@ def collegamenti() -> int:
     return f.read_text(encoding="utf-8").count("Connection on") if f.exists() else 0
 
 
-def riapri(modo: str = "") -> None:
-    """Chiusa e riaperta: con il clic vero sul pulsante rosso, poi con Comando-Q. Se l'accessibilità non vede la finestra si guarda
-    se c'è davvero, chiedendolo al WindowServer, e se un clic dove stava «Connect» collega."""
-    dove, male = None, []
-    for come in ("rosso", "comando-q", "chiudi", "rosso"):
-        Path("/tmp/hml-err2").unlink(missing_ok=True)
-        print("avvisi:", finestra("avvisi").replace("\n", "; "), "| davanti", finestra("davanti"), flush=True)
-        subprocess.run(["open", "--stderr", "/tmp/hml-err2", "--env", "HML_SONDA=" + modo, "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
-        t = ""
-        for _ in range(15):
+def sullo_schermo() -> bool:
+    """Per il WindowServer, non per la finestra: quella si credeva visibile anche quando non c'era."""
+    return any("HackMate" in r and "sullo schermo true" in r and re.search(r'"Width":[67]\d\d', r) for r in finestra("elenco").splitlines())
+
+
+def riapri() -> None:
+    """Un'altra app davanti con un clic vero, un clic sulla nostra finestra, chiudi e riapri: era lì che spariva. Due giri per ogni modo."""
+    giri = [(altra, come) for altra in ("scrivania", "Calcolatrice", "Finder") for come in ("rosso", "comando-q")]
+    for n, (altra, come) in enumerate(giri + [("niente", "chiudi")]):
+        chi = f"riaperta {n + 1} ({altra}, {come})"
+        subprocess.run(["open", "--stderr", "/tmp/hml-err2", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
+        for _ in range(30):
             t = finestra("leggi")
-            if "Assistance is off" in t:
+            if "Assistance is off" in t and sullo_schermo():
                 break
             time.sleep(1)
         else:
-            print("ACCESSIBILITÀ: niente finestra\n" + finestra("processi") + "\nWindowServer:\n" + finestra("elenco"))
-            subprocess.run(["open", "-a", "Calculator"])
-            time.sleep(6)
-            print("CONTROPROVA Calculator:", [r for r in finestra("elenco").splitlines() if "Calc" in r and "sullo schermo true" in r] or "NEMMENO LEI sullo schermo", "| davanti", finestra("davanti"))
-            subprocess.run(["pkill", "-x", "Calculator"])
-        print("SONDE", modo, "|".join(r[6:] for r in Path("/tmp/hml-err2").read_text().splitlines() if r.startswith("SONDA"))[:1500])
-        prima = collegamenti()
-        if modo == "evento":
+            sys.exit(f"::error::{chi}: non è sullo schermo\n{finestra('elenco')}\n{Path('/tmp/hml-err2').read_text()[:1000]}")
+        assert re.search("osascript|HackMate", finestra("davanti")), f"{chi}: non è davanti"
+        time.sleep(1)
+        if altra == "Finder":
             dietro()
-        if modo == "scrivania":
-            print("clic sulla scrivania:", finestra("punto", "30", "400"), "| davanti", finestra("davanti"))
+        elif altra == "Calcolatrice":
+            subprocess.run(["open", "-a", "Calculator"])
+            time.sleep(5)
+        elif altra == "scrivania":
+            print("clic sulla scrivania:", finestra("punto", "30", "400"))
+            time.sleep(2)
+            if not sullo_schermo() or finestra("leggi").splitlines()[0] != t.splitlines()[0]:
+                print("macOS ha spostato le finestre per mostrare la scrivania; un altro clic le rimette:", finestra("punto", "30", "400"))
+                time.sleep(2)
+        if altra != "niente":
+            print("davanti:", finestra("davanti"))
+            assert not re.search("osascript|HackMate", finestra("davanti")), f"{chi}: l'altra app non è andata davanti"
+        prima = collegamenti()
+        if altra == "Calcolatrice":                         # può coprire il pulsante: prima la barra del titolo
+            finestra("barra")
             time.sleep(1)
-        if "Assistance is off" in t:
-            r = finestra("clicca", "Connect")
-            dove = re.search(r"([\d.]+),([\d.]+)$", r).groups()
-        elif dove:
-            r = finestra("punto", *dove)
-        else:
-            sys.exit("::error::riaperta: mai vista")
+        clic("Connect")
         time.sleep(3)
-        preso = collegamenti() > prima
-        print(f"riaperta: {r}; davanti {finestra('davanti')}; clic {'preso' if preso else 'NON preso'}", flush=True)
-        if not preso:
-            male.append(come)
-        r = finestra(come)
-        print("chiusa:", r)
+        assert collegamenti() == prima + 1, f"{chi}: il clic non è stato preso"
+        assert sullo_schermo(), f"{chi}: dopo il clic non è sullo schermo"
+        subprocess.run(["pkill", "-x", "Calculator"])
+        print("chiusa:", finestra(come))
         for _ in range(15):
             if not motori() and not subprocess.run(["pgrep", "-f", "Resources/finestra.js"], capture_output=True, text=True).stdout:
                 break
             time.sleep(1)
         else:
-            print(f"{come}: non si è chiusa: {motori()[:80]}")
-            male.append("chiudere con " + come)
-            subprocess.run(["pkill", "-f", "Resources/finestra.js"])
-            time.sleep(3)
-    if male:
-        sys.exit(f"::error::riaperta: {male}")
-
-
-def sonda(modo: str) -> None:
-    """Una variante di finestra.js: si vede, prende il clic dopo che è stata davanti la Calcolatrice, e riaperta si vede ancora?"""
-    def apri(nome: str) -> str:
-        Path("/tmp/hml-err2").unlink(missing_ok=True)
-        subprocess.run(["open", "--stderr", "/tmp/hml-err2", "--env", "HML_SONDA=" + modo, "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
-        time.sleep(6)
-        si = any("HackMate" in r and "sullo schermo true" in r and '"Width":720' in r for r in finestra("elenco").splitlines())
-        asn = subprocess.run("lsappinfo front; lsappinfo list | grep -A6 -i hackmate | head -9", shell=True, capture_output=True, text=True).stdout
-        padrone = [r.split(" strato")[0] for r in finestra("elenco").splitlines() if '"Width":720' in r]
-        print(f"{modo} LaunchServices: " + " ; ".join(r.strip() for r in asn.splitlines()) + f" ;; finestra di {padrone}")
-        print(f"{modo} {nome}: {'SI VEDE' if si else 'NON SI VEDE'}, davanti {finestra('davanti')}", flush=True)
-        return finestra("clicca", "Connect") if si else ""
-
-    def stato() -> str:
-        return " | ".join(r[6:] for r in Path("/tmp/hml-err2").read_text().splitlines()[-2:])
-
-    def chiudi() -> None:
-        r = finestra("rosso")
-        time.sleep(6)
-        fermi = not subprocess.run(["pgrep", "-f", "Resources/finestra.js"], capture_output=True, text=True).stdout
-        print(f"{modo} chiusa col rosso: {'SI' if fermi else 'NO'} ({r[:30]})")
-        subprocess.run(["pkill", "-f", "Resources/finestra.js"])
-        time.sleep(3)
-    prima = collegamenti()
-    r = apri("prima volta")
-    time.sleep(3)
-    print(f"{modo} primo clic: {'preso' if collegamenti() > prima else 'NON preso'}; {stato()}")
-    if r:
-        x, y = re.search(r"([\d.]+),([\d.]+)$", r).groups()
-        subprocess.run(["open", "-a", "Calculator"])
-        time.sleep(5)
-        print(f"{modo} con la Calcolatrice: davanti {finestra('davanti')}; {stato()}")
-        finestra("barra")                                   # dove la Calcolatrice non copre
-        time.sleep(2)
-        print(f"{modo} dopo un clic sulla barra del titolo: davanti {finestra('davanti')}; {stato()}")
-        finestra("punto", x, y)                             # ora lì c'è «Stop everything»
-        time.sleep(4)
-        print(f"{modo} clic dopo la Calcolatrice: {'preso' if 'Assistance is off' in finestra('leggi') else 'NON preso'}; davanti {finestra('davanti')}; {stato()}")
-        subprocess.run(["pkill", "-x", "Calculator"])
-        time.sleep(1)
-    chiudi()
-    apri("riaperta")
-    chiudi()
-    finestra("attiva", "Finder")
-    time.sleep(1)
-    apri("riaperta col Finder davanti")
-    chiudi()
-    apri("riaperta ancora")
-    chiudi()
+            sys.exit(f"::error::{chi}: non si è chiusa")
+        print(f"RIAPERTURA {chi}: riuscita", flush=True)
+    caduti = subprocess.run("ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null | grep -iE 'osascript|hackmate'", shell=True, capture_output=True, text=True).stdout
+    assert not caduti, "rapporti di arresto: " + caduti
 
 
 server = portalino_finto.crea()
 url = f"http://127.0.0.1:{server.server_address[1]}/"
 conf = Path("/tmp/hml-conf")
 conf.write_text(f"HML_ASSIST_URL='{url}'\n")
-if sys.argv[1:2] == ["riapri"]:
-    print("--- col Finder davanti prima di ogni clic", flush=True)
-    for modo in sys.argv[2:] or ("R1", "R3", "V1"):
-        try:
-            sonda(modo)
-        except (SystemExit, Exception) as errore:
-            print(modo, "interrotta:", str(errore)[:300], flush=True)
+if sys.argv[1:] == ["riapri"]:
+    riapri()
     sys.exit()
 subprocess.run(["open", "--stderr", "/tmp/hml-err", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
 finche(lambda t: "Connect" in t, "aperta, spenta")

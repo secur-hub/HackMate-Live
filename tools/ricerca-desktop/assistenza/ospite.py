@@ -227,6 +227,21 @@ def finestra() -> None:
     titoli = [y for t, _r, x, y in schermo()[2] if re.search("(?i)assisten", t) and 400 < x < 880 and 25 < y < 200]
     BARRA = min(titoli, default=BARRA)
     d(f"barra del titolo a {BARRA:.0f}")
+    # un clic sulla scrivania, uno sul pulsante rosso, e riaperta dall'icona: sui Mac la finestra non compariva più
+    spenta = r"Assistance is off|Assistenza spenta"
+    w, h, _p = schermo()
+    R.fai(qmp, *R.clic(100, 560, w, h, 1), ("aspetta", 3))
+    if not visto(spenta, 8):                                # macOS può spostare le finestre per mostrare la scrivania
+        R.fai(qmp, *R.clic(100, 560, w, h, 1), ("aspetta", 3))
+    R.fai(qmp, *R.clic(w / 2, BARRA, w, h, 1), ("aspetta", 2), *R.clic((w - 720) / 2 + 14, BARRA, w, h, 1))
+    time.sleep(12)
+    chiusa = not re.search(spenta, parole(schermo()[2]))
+    for su in (45, 0, 60):
+        clicca(r"(?i)[\W_]*assisten\w*\W*", 40, 2, su)
+        if visto(spenta, 30):
+            break
+    esito("chiusa-e-riaperta-dopo-la-scrivania", chiusa and visto(spenta, 5))
+    time.sleep(3)
 
     def codice():
         m = re.findall(r"CODICE-B ([2-9A-Z-]{19})", righe())
