@@ -82,7 +82,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: programmi-prove, path: prove.tgz, retention-days: 30 }
 
-  # Con «solo blocchi e testo» nel messaggio del commit si fanno solo i lavori office, nome e misure; con «solo disegno» solo disegno, più volte, e nome.
+  # Con «solo blocchi e testo» nel messaggio del commit si fanno solo i lavori office, nome e misure; con «solo disegno» solo disegno, più volte, e nome (e solo nome, se c'è anche «solo nome»).
   # Le stesse prove di prova-arrack.yml, più la scelta fra DXMT e il Direct3D di Wine.
   giochi:
     needs: costruisci
@@ -217,7 +217,7 @@ jobs:
           # prima = dnsapi e wineboot di Gcenx; si prova con la dnsapi.so di Gcenx, dove l'attesa si vede, e poi con la nostra
           O="arrack/engine/wine/Wine Devel.app/Contents/Resources/wine/lib/wine"; u=lib/wine/x86_64-unix/dnsapi.so
           cp -cR motore motore-nome; rm -f motore-nome/$u; cp "$O/x86_64-unix/dnsapi.so" motore-nome/$u; chmod 755 motore-nome/$u
-          bash altri/office-minori/prova-nome.sh motore-nome uscita-prove registri/nome unito/motore/lib/wine "$O" "$PWD/unito/motore/$u" 2>&1 | while IFS= read -r r; do echo "$(date +%T) $r"; done | tee nome.txt; e=${PIPESTATUS[0]}
+          bash tools/wine-unito/nome-guardia.sh 8 45 nome-grezzo.txt bash altri/office-minori/prova-nome.sh motore-nome uscita-prove registri/nome unito/motore/lib/wine "$O" "$PWD/unito/motore/$u" 2>&1 | tee nome.txt; e=${PIPESTATUS[0]}
           { echo '```'; cat nome.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
@@ -296,7 +296,7 @@ jobs:
 
   disegno:     # le tre patch per il disegno perso (riaggancio-win32u, riaggancio-winemac, wined3d-misura-prima-della-copia) in macOS 15
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo')"
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo nome')"
     runs-on: macos-15-intel
     timeout-minutes: 150
     strategy:
