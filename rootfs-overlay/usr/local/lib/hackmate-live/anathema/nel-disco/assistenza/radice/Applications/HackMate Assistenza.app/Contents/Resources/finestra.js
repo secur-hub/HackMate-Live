@@ -166,7 +166,7 @@ function run(argv) {
   const scelto = (p) => (p === campo ? !campo.currentEditor.isNil() : !!w.firstResponder.isEqual(p));      // è lì la tastiera
   const nome = (b, t) => {
     if (ObjC.unwrap(b.title) !== t) b.title = $(t);
-    if (!t && !b.isHidden && scelto(b)) w.makeFirstResponder(null);      // se no macOS sceglie lui il pulsante dopo
+    if (!t && !b.isHidden && scelto(b)) w.makeFirstResponder($());      // se no macOS sceglie lui il pulsante dopo
     b.hidden = !t;
   };
 
@@ -213,7 +213,7 @@ function run(argv) {
       campo.stringValue = $('');
       pronta = Date.now() + 1200;                           // un clic già partito non deve rispondere alla domanda nuova
       letto = false;
-      if (scelto(si)) w.makeFirstResponder(null);           // il sì di prima non deve valere per la domanda nuova
+      if (scelto(si)) w.makeFirstResponder($());           // il sì di prima non deve valere per la domanda nuova
       for (const b of [si, no]) { b.state = 0; acceso(b, false); }
       if (id && id !== 'indirizzo') { app.activateIgnoringOtherApps(true); w.makeKeyAndOrderFront(null); }
     }

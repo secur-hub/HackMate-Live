@@ -93,6 +93,7 @@ class Cartella(unittest.TestCase):
         self.assertNotIn("$.NSEventMask", codice)
         self.assertIn("const TUTTI = Number.MAX_SAFE_INTEGER", codice)
         self.assertEqual(codice.count("nextEventMatchingMaskUntilDateInModeDequeue(TUTTI,"), 2)
+        self.assertNotIn("makeFirstResponder(null)", codice)                   # null qui è un oggetto NSNull, non «niente»: errore
 
     def test_no_door_left_open(self):
         for f in (MOTORE, APP / "Resources/finestra.js"):
@@ -567,6 +568,7 @@ class Dialogo(Base):
     def rifiutato(self, id_):
         self.chiede_controllo(id_)
         m = self.esito(id_)
+        self.ultima_richiesta = time.time()                                     # il motore conta da quando l'ha ricevuta, non da quando è partita
         self.assertEqual((m["livello"], "pubblica" in m["testo"]), ("errore", True))
         d = self.finche(lambda d: d["blocco"], "la spiegazione")
         self.assertFalse(d["richiesta"] or d["comandi"])
@@ -664,10 +666,12 @@ class Dialogo(Base):
     def test_the_yes_is_for_the_text_on_the_screen(self):
         self.entra()
         self.accendi()
+        self.dice(tipo="vista")                                                 # vale 8 secondi, e su una macchina lenta passano
         uno, due, tre = (self.dir / n for n in ("uno", "due", "tre"))
         self.manda(t="comando", id="x", testo=f"touch {uno}")
         prima = self.chiesto(f"touch {uno}")
         self.assertNotIn("x", prima["id"])
+        self.dice(tipo="vista")
         self.manda(t="comando", id="x", testo=f"touch {due}")                   # stesso numero, altro testo: una alla volta
         self.assertIn("aspetta risposta", self.aspetta(lambda m: m["t"] == "esito" and m["id"] == "x" and m["livello"] == "errore")["testo"])
         self.risponde(prima, testo=f"touch {due}")                              # la finestra mostrava altro
@@ -706,6 +710,7 @@ class Dialogo(Base):
         self.entra()
         self.aspetta(lambda m: m["t"] == "file")
         self.accendi()
+        self.dice(tipo="vista")
         self.manda(t="comando", id="l", testo="sleep 400 & sleep 400")
         self.finche(lambda d: d["in_corso"])
         time.sleep(1.5)
