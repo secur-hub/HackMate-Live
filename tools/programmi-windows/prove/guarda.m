@@ -6,6 +6,8 @@
 //   guarda apri-con EST           tutte le app che lo possono aprire
 #import <Cocoa/Cocoa.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+// I colori delle prove hanno solo 0 e 255: il profilo dello schermo li sposta un po', così basta sapere da che parte stanno.
+static int netto(double x) { return x > .6 ? 255 : x < .5 ? 0 : (int)(x * 255); }
 static double quanto(CGWindowID n, int R, int G, int B) {
     NSString *png = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"guarda-%d.png", getpid()]]; double q = 0;
     NSTask *p = [NSTask new]; p.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"]; p.arguments = @[@"-x", @"-o", [NSString stringWithFormat:@"-l%u", n], png]; [p launchAndReturnError:NULL]; [p waitUntilExit];
@@ -14,7 +16,7 @@ static double quanto(CGWindowID n, int R, int G, int B) {
     long k = 0, t = 0;
     for (NSInteger y = 3; y < b.pixelsHigh; y += 7) for (NSInteger x = 3; x < b.pixelsWide; x += 7) {
         NSColor *c = [[b colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace]; t++;
-        if (fabs(c.redComponent * 255 - R) < 60 && fabs(c.greenComponent * 255 - G) < 60 && fabs(c.blueComponent * 255 - B) < 60) k++; }
+        if (netto(c.redComponent) == R && netto(c.greenComponent) == G && netto(c.blueComponent) == B) k++; }
     q = t ? 100.0 * k / t : 0; return q;
 }
 int main(int n, char **v) { @autoreleasepool {
@@ -29,7 +31,7 @@ int main(int n, char **v) { @autoreleasepool {
     else if ([c isEqual:@"icona"]) {
         CGImageSourceRef s = CGImageSourceCreateWithURL((CFURLRef)[NSURL fileURLWithPath:a], NULL); CGImageRef i = s ? CGImageSourceCreateImageAtIndex(s, 0, NULL) : NULL; if (!i) { puts("niente"); return 1; }
         NSColor *q = [[[[NSBitmapImageRep alloc] initWithCGImage:i] colorAtX:CGImageGetWidth(i) / 2 y:CGImageGetHeight(i) / 2] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-        printf("%02x%02x%02x %zu\n", (int)(q.redComponent * 255 + .5), (int)(q.greenComponent * 255 + .5), (int)(q.blueComponent * 255 + .5), CGImageGetWidth(i));
+        printf("%02x%02x%02x %zu\n", netto(q.redComponent), netto(q.greenComponent), netto(q.blueComponent), CGImageGetWidth(i));
     } else { UTType *t = [UTType typeWithFilenameExtension:a]; NSWorkspace *w = NSWorkspace.sharedWorkspace;
         if ([c isEqual:@"predefinita"]) printf("%s\n", [w URLForApplicationToOpenContentType:t].lastPathComponent.UTF8String ?: "nessuna"); else for (NSURL *u in [w URLsForApplicationsToOpenContentType:t]) printf("%s\n", u.lastPathComponent.UTF8String); }
 } return 0; }

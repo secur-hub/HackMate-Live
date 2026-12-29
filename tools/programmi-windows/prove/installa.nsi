@@ -34,6 +34,7 @@ Section
   CreateShortCut "$DESKTOP\${NOME}.lnk" "$INSTDIR\programma.exe" "/avviato da qui"
 SectionEnd
 Section un.
+  SetAutoClose true
   SetShellVarContext all
   SetRegView 64
   Delete "$INSTDIR\programma.exe"

@@ -8,7 +8,10 @@ dentro ci sono pezzi di Arrack, anche loro GPL-3.0. Ogni altro pezzo tiene la su
   Wine 11.23, con le nostre correzioni                  LGPL-2.1 o successiva (LGPL-2.1-wine.txt)
       sorgenti: https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz più i file in «correzioni», nell'ordine dei numeri
       si ricompila con tools/wine-unito/compila.sh dello stesso deposito; correzioni-di-Wine.txt dice da dove viene ognuna
-  Wine per Mac, costruito da Gcenx                      LGPL-2.1; contiene anche librerie libere (FreeType, GnuTLS, SDL, MoltenVK...)
+  Wine per Mac, costruito da Gcenx                      LGPL-2.1; contiene anche librerie libere, ognuna con la sua licenza:
+      GnuTLS, Nettle, GMP, Libtasn1, libidn2, libunistring, libiconv, gettext (LGPL); FreeType (FTL); SDL2, libpng, zlib (zlib);
+      MoltenVK, Vulkan Loader (Apache-2.0); Brotli, libffi, libxml2, libxslt (MIT); ICU (Unicode); p11-kit, libpcap, zstd, lz4 (BSD);
+      bzip2 (BSD), XZ (0BSD), MacPorts Legacy Support (BSD/ISC). Sorgenti: i «port» di https://github.com/macports/macports-ports
       https://github.com/Gcenx/macOS_Wine_builds, versione 11.23
   Arrack: winbridge.dylib e la sincronizzazione veloce  GPL-3.0 (GPL-3.0-arrack.txt), correzioni a Wine LGPL-2.1
       https://github.com/idiazraz/arrack, commit cdfc9b1

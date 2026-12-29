@@ -63,7 +63,7 @@ base() {
   sessione "avvio diretto, senza l'app"
   chiudi_app; spegni; prova "l'app è chiusa" test -z "$(pgrep -f 'MacOS/Programmi Windows')"
   prova "avviatore di Programmi: finestra disegnata" apri "Prova Programma" ff00ff
-  prova "avviatore di Giochi: finestra disegnata, insieme all'altra" bash -c "open '$AV/Prova Gioco.app'"; prova "due programmi insieme" aspetta 90 eval 'vede 0000ff && vede ff00ff'
+  open "$AV/Prova Gioco.app"; prova "avviatore di Giochi: finestra disegnata, e due programmi insieme" aspetta 90 eval 'vede 0000ff && vede ff00ff'
   prova "programma a 32 bit del .msi" apri "Prova Pacchetto" ffff00
   avvii "$B/Programmi/drive_c/Program Files/Prova Programma/avvii.txt"; avvii "$B/Giochi/drive_c/Program Files/Prova Gioco/avvii.txt"
   prova "Programmi usa il Direct3D di Wine, senza winemetal" grep -q 'winemetal no|wined3d si' "$B/Programmi/drive_c/Program Files/Prova Programma/avvii.txt"
@@ -79,7 +79,7 @@ base() {
   tail -1 "$B/Programmi/drive_c/Program Files/Prova Programma/avvii.txt"
 
   sessione "ambienti separati"
-  : > "$D"; app; rispondi "chiudi=Chiudi tutto" "forza=Aspetta"; segna; comando "chiudi Giochi"; aspetta 60 dopo 'chiusura di Giochi: tutto chiuso'; prova "«Chiudi tutto» su Giochi chiude i giochi" nonvede 0000ff
+  : > "$D"; app; rispondi "chiudi=Chiudi tutto" "forza=Aspetta"; segna; comando "chiudi Giochi"; aspetta 60 dopo 'chiusura di Giochi: tutto chiuso'; prova "«Chiudi tutto» su Giochi chiude i giochi" nonvede 0000ff; sleep 3; prova "senza falsi errori degli avviatori" bash -c "! grep -q 'domanda avviatore' '$D'"
   prova "e lascia aperti i programmi" vede ff00ff; prova "niente dell'uno nell'altro" test ! -e "$B/Giochi/drive_c/Program Files/Prova Programma" -a ! -e "$B/Programmi/drive_c/Program Files/Prova Gioco"
   comando "chiudi Programmi"; aspetta 60 dopo 'chiusura di Programmi: tutto chiuso'
 
@@ -138,7 +138,7 @@ aggiorna() {
   app; prova "l'app nuova vede i programmi installati" bash -c "sleep 2; [ \$(grep -c '\"id\"' '$B/Programmi/programmi.json') = 1 ]"; prova "e ne installa altri" installa "Prova Pacchetto.msi" Programmi "Prova Pacchetto"
   sessione "app spostata"
   chiudi_app; spegni; mkdir -p "$HOME/Applications"; mv "$APP" "$HOME/Applications/Programmi Windows.app"; APP="$HOME/Applications/Programmi Windows.app"; prova "gli avviatori la trovano anche se è stata spostata" apri "Prova Programma" ff00ff
-  sessione "app tolta"
-  spegni; mv "$APP" "$T/tolta.app"; rm -rf "$T/vecchia.app" "$T/nuova.app"; open "$AV/Prova Programma.app"; sleep 6; prova "senza l'app l'avviatore lo dice" test "$(g finestre "Prova Programma")" -ge 1; pkill -f 'Contents/MacOS/avvia'; mv "$T/tolta.app" "$APP"; prova "rimessa, si riparte" apri "Prova Programma" ff00ff
+  sessione "app nel Cestino"
+  spegni; mkdir -p "$HOME/.Trash"; mv "$APP" "$HOME/.Trash/Programmi Windows.app"; rm -rf "$T/vecchia.app" "$T/nuova.app"; open "$AV/Prova Programma.app"; sleep 6; prova "senza l'app l'avviatore lo dice" test "$(g finestre "Prova Programma")" -ge 1; pkill -f 'Contents/MacOS/avvia'; mv "$HOME/.Trash/Programmi Windows.app" "$APP"; prova "rimessa, si riparte" apri "Prova Programma" ff00ff
 }
 "$G"

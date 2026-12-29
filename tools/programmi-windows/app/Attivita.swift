@@ -39,6 +39,7 @@ final class Centro {
     /// Fa un lavoro mostrando i passi. Uno alla volta per ambiente; i due ambienti non si aspettano.
     func fai(_ titolo: String, _ a: Ambiente, fermabile: Bool = false, _ lavoro: @escaping (Attivita, @escaping (String) -> Void) throws -> Void, poi: ((Attivita) -> Void)? = nil) {
         let t = Attivita(titolo, a); t.testo = "Comincio…"; t.fermabile = fermabile
+        attivita.removeAll { $0.stato == .finita }   // quello che è andato bene non serve più
         attivita.append(t); cambiato?()
         code[a]!.async {
             do { try lavoro(t, self.passo(t)); self.principale { t.fermabile = false; if t.stato == .lavora { t.stato = .finita }; poi?(t) } }

@@ -104,6 +104,8 @@ private func testo(_ s: String, _ f: NSFont, _ c: NSColor = .labelColor, righe: 
     let t = righe == 1 ? NSTextField(labelWithString: s) : NSTextField(wrappingLabelWithString: s); t.font = f; t.textColor = c; t.maximumNumberOfLines = righe; t.isSelectable = false
     t.lineBreakMode = righe == 1 ? .byTruncatingTail : .byWordWrapping; t.setContentCompressionResistancePriority(.defaultLow, for: .horizontal); return t
 }
+/// Spazio vuoto che si allarga: spinge a destra quello che viene dopo.
+private func molla() -> NSView { let v = NSView(); v.setContentHuggingPriority(.init(1), for: .horizontal); v.setContentCompressionResistancePriority(.init(1), for: .horizontal); return v }
 /// Un bottone che porta con sé che cosa fare.
 final class Bottone: NSButton {
     private var fa: (() -> Void)?
@@ -124,7 +126,7 @@ final class Finestra: NSWindow, NSWindowDelegate {
         title = "Programmi Windows"; isReleasedWhenClosed = false; minSize = NSSize(width: 640, height: 460); delegate = self; setFrameAutosaveName("principale")
         let installa = Bottone("Installa un programma…") { a.installa(nil) }; installa.keyEquivalent = "\r"; installa.controlSize = .large
         let spiega = testo("Fai doppio clic su un file .exe o .msi, trascinalo qui sotto, oppure premi il bottone.", .systemFont(ofSize: 13), .secondaryLabelColor, righe: 2); spiega.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let testa = NSStackView(views: [spiega, installa]); testa.spacing = 16; testa.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 14, right: 20)
+        let testa = NSStackView(views: [spiega, molla(), installa]); testa.spacing = 16; testa.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 14, right: 20)
         let corpo = NSStackView(views: sezioni); corpo.orientation = .vertical; corpo.alignment = .leading; corpo.spacing = 16; corpo.edgeInsets = NSEdgeInsets(top: 4, left: 20, bottom: 20, right: 20); corpo.translatesAutoresizingMaskIntoConstraints = false
         let scorri = NSScrollView(), capovolta = Capovolta(); capovolta.translatesAutoresizingMaskIntoConstraints = false; capovolta.addSubview(corpo)
         scorri.documentView = capovolta; scorri.hasVerticalScroller = true; scorri.drawsBackground = false; scorri.borderType = .noBorder
@@ -146,7 +148,7 @@ final class Finestra: NSWindow, NSWindowDelegate {
     private func aggiorna() {
         sezioni.forEach { $0.aggiorna() }
         // si rifanno solo le righe cambiate, così un bottone non sparisce sotto il dito
-        let ora = attivita.arrangedSubviews.compactMap { $0 as? RigaAttivita }, voglio = Array(c.attivita.suffix(5))
+        let ora = attivita.arrangedSubviews.compactMap { $0 as? RigaAttivita }, voglio = Array(c.attivita.suffix(4))
         if ora.map(\.t.id) != voglio.map(\.id) || ora.contains(where: \.vecchia) || (voglio.isEmpty && attivita.arrangedSubviews.isEmpty) {
             attivita.arrangedSubviews.forEach { $0.removeFromSuperview() }
             for t in voglio { let r = RigaAttivita(t, app); attivita.addArrangedSubview(r); r.widthAnchor.constraint(equalTo: attivita.widthAnchor, constant: -40).isActive = true }
@@ -168,7 +170,7 @@ final class RigaAttivita: NSStackView {
         case .finita, .guaio:
             let buono = stato == .finita, i = NSImageView(image: NSImage(systemSymbolName: buono ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", accessibilityDescription: buono ? "Fatto" : "Attenzione")!); i.contentTintColor = buono ? .systemGreen : .systemOrange; addArrangedSubview(i)
         }
-        let colonna = NSStackView(views: [sopra, sotto]); colonna.orientation = .vertical; colonna.alignment = .leading; colonna.spacing = 2; colonna.setHuggingPriority(.defaultLow, for: .horizontal); addArrangedSubview(colonna)
+        let colonna = NSStackView(views: [sopra, sotto]); colonna.orientation = .vertical; colonna.alignment = .leading; colonna.spacing = 2; addArrangedSubview(colonna); addArrangedSubview(molla())
         if fermabile { addArrangedSubview(Bottone("Interrompi") { x.interrompi() }) }
         if let p = x.nuovi.first, x.nuovi.count == 1 { addArrangedSubview(Bottone("Apri") { c.avvia(p) }) }
         if stato == .guaio {
@@ -196,7 +198,7 @@ final class Sezione: NSView {
         let titolo = testo(x.nome, .systemFont(ofSize: 20, weight: .semibold)), sotto = testo(x.spiega, .systemFont(ofSize: 12), .secondaryLabelColor)
         let nomi = NSStackView(views: [titolo, NSStackView(views: [sotto, stato])]); nomi.orientation = .vertical; nomi.alignment = .leading; nomi.spacing = 1; nomi.setHuggingPriority(.defaultLow, for: .horizontal)
         bottoni = [Bottone("Apri la cartella") { NSWorkspace.shared.open(Posti.dischi(x)) }, Bottone("Chiudi tutto") { Sezione.chiudi(x) }, Bottone("Ripara") { Sezione.ripara(x) }]
-        let testa = NSStackView(views: [nomi] + bottoni); testa.spacing = 8; testa.alignment = .centerY
+        let testa = NSStackView(views: [nomi, molla()] + bottoni); testa.spacing = 8; testa.alignment = .centerY
         scatola.boxType = .custom; scatola.cornerRadius = 10; scatola.borderWidth = 1; scatola.borderColor = .separatorColor; scatola.fillColor = .controlBackgroundColor; scatola.contentViewMargins = NSSize(width: 12, height: 12)
         let dentro = NSStackView(views: [vuoto, griglia]); dentro.orientation = .vertical; dentro.alignment = .leading; dentro.translatesAutoresizingMaskIntoConstraints = false; scatola.contentView = NSView(); scatola.contentView!.addSubview(dentro)
         let tutto = NSStackView(views: [testa, scatola]); tutto.orientation = .vertical; tutto.alignment = .leading; tutto.spacing = 10; tutto.translatesAutoresizingMaskIntoConstraints = false; addSubview(tutto); let k = scatola.contentView!
@@ -276,7 +278,7 @@ final class Tessera: NSView {
     required init?(coder: NSCoder) { nil }
     override func menu(for e: NSEvent) -> NSMenu? { let m = scelte(); m.removeItem(at: 0); return m }
     private func scelte() -> NSMenu {
-        let m = NSMenu(), p = self.p, t = NSMenuItem(); t.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Altre scelte"); m.addItem(t)   // nei menu a tendina la prima voce è il bottone
+        let m = NSMenu(), p = self.p, t = NSMenuItem(title: "", action: nil, keyEquivalent: ""); t.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Altre scelte"); m.addItem(t)   // nei menu a tendina la prima voce è il bottone
         m.addItem(VoceMenu("Apri") { Centro.solo.avvia(p) })
         m.addItem(VoceMenu("Mostra l'icona nel Finder") { if let a = Raccolta.presenti()[p.id] { NSWorkspace.shared.activateFileViewerSelecting([a]) } })
         m.addItem(.separator()); m.addItem(VoceMenu("Rimuovi…") { Tessera.rimuovi(p) }); return m

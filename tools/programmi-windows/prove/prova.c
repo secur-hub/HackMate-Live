@@ -18,7 +18,8 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
 int WINAPI wWinMain(HINSTANCE h, HINSTANCE x, PWSTR riga, int come) {
     (void)x; (void)riga; WCHAR f[32768], d[32768]; char t[65536]; int n;
     HMODULE m = LoadLibraryW(L"d3d11.dll"); HRESULT (WINAPI *crea)(void *, int, void *, UINT, void *, UINT, UINT, void **, void *, void **) = m ? (void *)GetProcAddress(m, "D3D11CreateDevice") : NULL;
-    void *disp = NULL; HRESULT e = crea ? crea(NULL, 1, NULL, 0, NULL, 0, 7, &disp, NULL, NULL) : -1;
+    // Con DXMT basta averla caricata: creare il dispositivo sulla scheda grafica finta dei Mac di GitHub ferma il programma dentro Metal.
+    void *disp = NULL; HRESULT e = crea && !GetModuleHandleW(L"winemetal.dll") ? crea(NULL, 1, NULL, 0, NULL, 0, 7, &disp, NULL, NULL) : -1;
     GetModuleFileNameW(NULL, f, 32768); WCHAR *u = wcsrchr(f, L'\\'); wcscpy(u + 1, L"avvii.txt"); GetCurrentDirectoryW(32768, d);
     static WCHAR s[65536]; _snwprintf(s, 65535, L"AVVIO|%ls|cartella %ls|winemetal %ls|wined3d %ls|d3d11 %08lx\n", GetCommandLineW(), d, GetModuleHandleW(L"winemetal.dll") ? L"si" : L"no", GetModuleHandleW(L"wined3d.dll") ? L"si" : L"no", (unsigned long)e);
     n = WideCharToMultiByte(CP_UTF8, 0, s, -1, t, sizeof t, NULL, NULL); FILE *o = _wfopen(f, L"ab"); if (o) { fwrite(t, 1, n - 1, o); fclose(o); }

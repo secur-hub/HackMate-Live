@@ -65,7 +65,8 @@ final class Avviatore: NSObject, NSApplicationDelegate {
             if let r = registri[segno], let n = (try? fm.attributesOfItem(atPath: r.path)[.size]) as? Int, n > 20_000_000 { truncate(r.path, 0) }
             guard !q.isRunning, processi(segno: segno).isEmpty else { continue }
             aperti[segno] = nil; pannello?.close(); pannello = nil; diario("chiuso \(p.nome) codice \(q.terminationStatus)")
-            if !visti.contains(segno), q.terminationStatus != 0 {
+            let fermato = q.terminationReason == .uncaughtSignal && [SIGKILL, SIGTERM].contains(q.terminationStatus)   // «Chiudi tutto» o la chiusura di Wine: non è un guasto
+            if !visti.contains(segno), q.terminationStatus != 0, !fermato {
                 mostra(Guaio(titolo: "«\(p.nome)» non si è aperto", consiglio: "Riprova. Se succede ancora, usa «Ripara»: programmi e documenti restano. (codice \(q.terminationStatus))", registro: registri[segno], riparabile: true))
             }
         }
