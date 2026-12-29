@@ -66,11 +66,11 @@ jobs:
   dopo-office:  # Office si installa e non si apre mai: dopo un riavvio di Wine i programmi aprono ancora le finestre? Motore nuovo e di prima
     needs: attrezzi
     if: contains(github.event.head_commit.message, 'mai aperto')
-    strategy: { fail-fast: false, matrix: { include: [ { quale: nuovo, unito: "52448554238" }, { quale: prima, unito: "52348156052" } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { quale: "nuovo, wineboot corretto", unito: "52448554238" } ] } }
     name: dopo-office (${{ matrix.quale }})
     runs-on: macos-15-intel
     timeout-minutes: 110
-    env: { GH_TOKEN: "${{ github.token }}", PRIMA_DA: "52348156052", WINEBOOT_DA: "52484337447" }
+    env: { GH_TOKEN: "${{ github.token }}", PRIMA_DA: "52348156052", WINEBOOT_DA: "52522372559" }
     steps:
       - uses: actions/checkout@v4
       - run: |
