@@ -170,7 +170,8 @@ avanti() { # programma
 consumo() { local a b m; a=$(ps -axo time,args | grep -i "$1" | grep -v grep | awk '{n=split($1,t,":"); s=0; for(i=1;i<=n;i++) s=s*60+t[i]; k+=s}END{print k+0}'); sleep 60
   b=$(ps -axo time,args | grep -i "$1" | grep -v grep | awk '{n=split($1,t,":"); s=0; for(i=1;i<=n;i++) s=s*60+t[i]; k+=s}END{print k+0}'); m=$(ps -axo rss,args | grep -i "$1" | grep -v grep | awk '{k+=$1}END{printf "%.0f", k/1024}')
   echo "CONSUMO $2: memoria $m MB, processore $(awk -v a="$a" -v b="$b" 'BEGIN{printf "%.0f", (b-a)/0.6}')% di uno"; }
-chiudi_office() { pkill -9 -f 'WINWORD.EXE'; pkill -9 -f 'EXCEL.EXE'; pkill -9 -f 'POWERPNT.EXE'; sleep 4; }
+# Word chiuso di forza lascia il segno «modello in uso» (~$Normal.dotm) e all'avvio dopo fa una domanda: si toglie
+chiudi_office() { pkill -9 -f 'WINWORD.EXE'; pkill -9 -f 'EXCEL.EXE'; pkill -9 -f 'POWERPNT.EXE'; sleep 4; find "$C/users" -name '~$*.dotm' -type f -print -delete 2>/dev/null | sed 's/.*/segno di modello in uso tolto/'; }
 if [ "$PROVE" = stabile ]; then
   for x in 'WINWORD OpusApp C:\prova.rtf' 'EXCEL XLMAIN C:\prova.csv' 'POWERPNT PPTFrameClass C:\scaletta.rtf'; do set -- $x; echo "== quindici minuti: $1"
     wine "C:\\Program Files\\Microsoft Office\\root\\Office16\\$1.EXE" "$3" > "$R/stabile-$1.log" 2>&1 < /dev/null & pid=$!; sleep 90; consumo "Office16.$1" "$1 all'inizio"; consumo 'bin/wineserver' "wineserver con $1 all'inizio"
@@ -192,7 +193,7 @@ if [ "$PROVE" = uso ]; then
       finestre; misura uso-pronto; avanti $prog; finestre; SCRITTE=cornice misura uso-dopo-avanti
       echo "-- finestre dieci volte"; TEMPO_USO=600 usa finestra $cl | tee "$R/dieci.txt"
       if grep -q 'risponde dopo ogni giro: no' "$R/dieci.txt"; then sleep 65; echo "-- $prog non risponde, attese di Direct3D: $(grep -c 'wined3d_cs" wait timed out' "$R/uso-$prog.log")"
-        grep 'wined3d_cs" wait timed out' "$R/uso-$prog.log" | head -3 | cut -c1-230; fili_fermi "uso-$prog" "$(case $prog in word) echo WINWORD ;; excel) echo EXCEL ;; *) echo POWERPNT ;; esac)"; fi
+        grep 'wined3d_cs" wait timed out' "$R/uso-$prog.log" | head -3 | cut -c1-230; case $prog in word) p=WINWORD ;; excel) p=EXCEL ;; *) p=POWERPNT ;; esac; fili_fermi "uso-$prog" $p; fi
       if usa attiva $cl | tee "$R/libera.txt"; grep -q libera "$R/libera.txt"; then
         echo "-- menu del tasto destro"; TEMPO_USO=120 usa menu 900 600
         echo "-- menu File"; usa attiva $cl; finestre > /dev/null; p=$(dov $cl '^file'); echo "scritta «File» a: ${p:-non trovata, uso la tastiera}"; if [ -n "$p" ]; then usa clicca ${p% *}; else usa file; fi; sleep 12; finestre | head -8; SCRITTE=cornice misura uso-file; usa esc; sleep 4; finestre > /dev/null; misura uso-file-chiuso

@@ -121,14 +121,14 @@ static int powerpoint()
 {
     IDispatch *app = avvia(L"PowerPoint.Application"), *p; if (!app) return 1;
     metti(app, L"Visible", V(-1L));
-    // Una presentazione nuova salvata subito: se riesce solo all'inizio, il rifiuto dipende dal tempo passato e non dal salvataggio
-    { IDispatch *n = ogg(ogg(app, L"Presentations"), L"Add"); Lista a; a.push_back(V(1L)); a.push_back(V(1L)); fai(ogg(n, L"Slides"), L"Add", a);
-      bool ok = fai(n, L"SaveCopyAs", Lista(1, V(L"C:\\subito.pptx"))); creato("salva subito una presentazione nuova", ok, L"C:\\subito.pptx"); if (n) fai(n, L"Close"); }
     p = ogg(ogg(app, L"Presentations"), L"Open", Lista(1, V(L"C:\\scaletta.rtf"))); dice("apri documento", p != NULL, errore);
     { Lista a; a.push_back(V(L"C:\\uso.pptx")); a.push_back(V(24L)); bool ok = fai(p, L"SaveAs", a); creato("salva con nome", ok, L"C:\\uso.pptx"); }
     { bool ok = fai(p, L"SaveCopyAs", Lista(1, V(L"C:\\copia.pptx"))); creato("salva una copia", ok, L"C:\\copia.pptx"); }
     { Lista a; a.push_back(V(L"C:\\usop.pdf")); a.push_back(V(32L)); bool ok = fai(p, L"SaveAs", a); creato("PDF", ok, L"C:\\usop.pdf"); }
     IDispatch *tutte = ogg(app, L"Presentations"), *p2 = ogg(tutte, L"Open", Lista(1, V(L"C:\\secondo.rtf"))); std::string e = errore; dice("due documenti insieme", p2 && testo(tutte, L"Count") == L"2", e);
+    // Una presentazione nuova: resta aperta se il documento non si e' aperto, cosi' il menu del tasto destro ha su che cosa aprirsi
+    { IDispatch *n = ogg(tutte, L"Add"); Lista a; a.push_back(V(1L)); a.push_back(V(1L)); fai(ogg(n, L"Slides"), L"Add", a);
+      bool ok = fai(n, L"SaveCopyAs", Lista(1, V(L"C:\\nuova.pptx"))); creato("salva una presentazione nuova", ok, L"C:\\nuova.pptx"); if (n && p2) fai(n, L"Close"); }
     IDispatch *t = ogg(ogg(ogg(ogg(ogg(p2, L"Slides"), L"Item", Lista(1, V(1L))), L"Shapes"), L"Item", Lista(1, V(1L))), L"TextFrame"); t = ogg(t, L"TextRange"); e = errore;
     dice("copia da PowerPoint", t && fai(t, L"Copy"), e + errore); puts("APPUNTI copiato"); fflush(stdout); aspetta_file(L"C:\\appunti.txt", 90);
     bool ok = fai(t, L"Paste"); e = errore; dice("incolla dal Mac in PowerPoint", ok && testo(t, L"Text").find(L"scritto dal Mac") != std::wstring::npos, e);
