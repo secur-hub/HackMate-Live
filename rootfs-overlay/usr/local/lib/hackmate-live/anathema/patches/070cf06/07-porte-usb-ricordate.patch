@@ -1,0 +1,422 @@
+Porte USB: il caricatore ricorda le porte usate, su qualunque scheda madre.
+macOS crea al massimo 15 porte per controller e il caricatore sceglie quali leggendo le tabelle del BIOS, che spesso non
+dicono quali porte arrivino a una presa. Le porte con qualcosa attaccato all'accensione le tiene già, ma all'avvio dopo se
+ne dimentica. Con questa correzione le scrive in \anathema\usbseen.txt (una riga per controller e scheda madre, al massimo
+15 porte, le ultime imparate per prime) e le tiene anche quando sono vuote: per una presa che non va basta accendere una
+volta con qualcosa inserito lì. Il file sta in un settore, si scrive solo se c'è una porta nuova, e una riga tagliata a metà
+non vale. In più una mappa scritta (usbmap.txt) non toglie più una porta in uso o già usata: una mappa sbagliata non può
+lasciare senza tastiera. Un controller con al massimo 15 porte, un file che manca o rovinato: tutto resta com'è oggi.
+
+diff --git a/crates/anathema-xboot/src/main.rs b/crates/anathema-xboot/src/main.rs
+index 93c79a71..bf1b5eb3 100755
+--- a/crates/anathema-xboot/src/main.rs
++++ b/crates/anathema-xboot/src/main.rs
+@@ -2823,6 +2823,9 @@ mod uefi_app {
+         } else if let Some((ecam, first, last)) = acpi_find(b"MCFG").and_then(xhci::mcfg_segment0) {
+             let tables: Vec<&[u8]> = fw_aml.iter().map(|t| t.1).collect();
+             let keep_text: Option<String> = fs.read(cstr16!("\\anathema\\usbmap.txt")).ok().and_then(|v| String::from_utf8(v).ok());
++            // the ports that had a device on them at earlier starts, see usbmap::parse_seen
++            let seen_path = cstr16!("\\anathema\\usbseen.txt");
++            let mut seen_text = fs.read(seen_path).ok().and_then(|v| String::from_utf8(v).ok()).unwrap_or_default();
+             for (b, d, f, cfg) in unsafe { xhci::functions(ecam, first, last) } {
+                 let pre = alloc::format!("usb map {:02x}:{:02x}.{}: ", b, d, f);
+                 let mut say = |s: &str| {
+@@ -2871,7 +2874,27 @@ mod uefi_app {
+                         k.iter().filter_map(|p| p.connector.map(|c| alloc::format!("{}={}", p.port, c))).collect();
+                     say(&alloc::format!("override from usbmap.txt: {} {}", usbmap::fmt_ports(&nums), typed.join(",")));
+                 }
+-                match usbmap::select_ports(&protos, &acpi, keep.as_deref(), &in_use, &mut say) {
++                let ports_here: usize = protos.iter().map(|r| r.count as usize).sum();
++                let max = max_ports.min(255) as u8;
++                let key = usbmap::seen_key((b, d, f), cfg, max);
++                let mut seen: Vec<u8> = Vec::new();
++                // up to 15 ports macOS creates them all: nothing to remember
++                if ports_here > usbmap::MAX_PORTS {
++                    seen = usbmap::parse_seen(&seen_text, &key, max);
++                    if !seen.is_empty() {
++                        say(&alloc::format!("ports used at earlier starts: {}", usbmap::fmt_ports(&seen)));
++                    }
++                    if let Some(new) = usbmap::update_seen(&seen_text, &key, max, &in_use) {
++                        match fs.write(seen_path, new.as_bytes()) {
++                            Ok(()) => {
++                                say("ports in use remembered for the next starts");
++                                seen_text = new
++                            }
++                            Err(e) => say(&alloc::format!("cannot remember the ports in use: {:?}", e)),
++                        }
++                    }
++                }
++                match usbmap::select_ports(&protos, &acpi, keep.as_deref(), &in_use, &seen, &mut say) {
+                     Some(ports) => usb_maps.push(((b as u32) << 16 | (d as u32) << 8 | f as u32, ports)),
+                     None => say("no change"),
+                 }
+diff --git a/crates/anathema-xboot/src/usbmap.rs b/crates/anathema-xboot/src/usbmap.rs
+index 9a14e25a..225f723f 100644
+--- a/crates/anathema-xboot/src/usbmap.rs
++++ b/crates/anathema-xboot/src/usbmap.rs
+@@ -537,13 +537,17 @@ pub struct KeepPort {
+     pub connector: Option<u8>,
+ }
+ 
+-/// Decides which ports of one xHCI to give the kernel. `keep` is an explicit list that overrides the ACPI rules.
++/// Decides which ports of one xHCI to give the kernel. `keep` is an explicit list that overrides the ACPI rules, but
++/// not a port in use or remembered: a list written for another board would otherwise take the keyboard away.
+ /// `in_use` are the ports with a device on them now: they stay whatever the tables say, as long as there is room, and
+ /// so do their companions (the other half of the same connector). One of them can be the stick macOS starts from, and
+ /// an Intel PCH that the firmware left routed to EHCI moves a USB 3 stick from its USB 2 port to its USB 3 port when
+ /// the loader routes the ports to xHCI.
+ ///
+-/// Over 15 ports it keeps, in this order: ports in use, every USB 3 port, the USB 2 halves of USB 3 connectors that
++/// `remembered` are ports that had a device on them at an earlier start (see `parse_seen`): the connector is real,
++/// whatever the tables say, so it works at the next starts too, also when it is empty then.
++///
++/// Over 15 ports it keeps, in this order: ports in use, ports remembered, every USB 3 port, the USB 2 halves of USB 3 connectors that
+ /// are not internal, other USB 2 ports that are not internal, internal ones (_UPC type 0xFF or hidden by _PLD). A USB 3
+ /// port that macOS does not create still trains its SuperSpeed link, so a USB 3 device in that connector shows up
+ /// nowhere: it does not fall back to the USB 2 half. A USB 2 port it does not create costs only USB 2 devices there.
+@@ -554,6 +558,7 @@ pub fn select_ports(
+     acpi: &[AcpiPort],
+     keep: Option<&[KeepPort]>,
+     in_use: &[u8],
++    remembered: &[u8],
+     log: &mut dyn FnMut(&str),
+ ) -> Option<Vec<MapPort>> {
+     let mut cand: BTreeMap<u8, bool> = BTreeMap::new();
+@@ -589,18 +594,54 @@ pub fn select_ports(
+     for p in held.clone() {
+         held.extend(companions(p, &all));
+     }
++    let mut known: Vec<u8> = remembered.iter().copied().filter(|p| cand.contains_key(p)).collect();
++    for p in known.clone() {
++        known.extend(companions(p, &all));
++    }
+     let mut types: BTreeMap<u8, u8> = BTreeMap::new();
+     if let Some(k) = keep {
+-        for &p in &kept {
+-            if !k.iter().any(|kp| kp.port == p) {
++        let listed = |p: u8| k.iter().any(|kp| kp.port == p);
++        // a list that names no port of this controller stays without effect, as before
++        let any_listed = kept.iter().any(|&p| listed(p));
++        kept.retain(|&p| {
++            let stays = listed(p) || any_listed && (held.contains(&p) || known.contains(&p));
++            if !stays {
+                 log(&format!("port {} dropped: not in the keep list", p));
++            } else if !listed(p) {
++                log(&format!("port {} kept: not in the keep list, but {}", p, if held.contains(&p) { "in use" } else { "used before" }));
+             }
++            stays
++        });
++        // the list alone may have more than 15 ports: then it is taken as it is, as before
++        let most = MAX_PORTS.max(kept.iter().filter(|&&p| listed(p)).count());
++        while kept.len() > most {
++            // a port somebody used is worth more than one that is only on the list; the other half of a port in use that
++            // the list leaves out goes first
++            let rank = |p: u8| {
++                if in_use.contains(&p) {
++                    5
++                } else if remembered.contains(&p) {
++                    4
++                } else if !listed(p) {
++                    0
++                } else if cand[&p] {
++                    3
++                } else if !companions(p, &kept).is_empty() {
++                    2
++                } else {
++                    1
++                }
++            };
++            let Some((&victim, _)) = kept.iter().map(|p| (p, rank(*p))).min_by_key(|&(p, r)| (r, core::cmp::Reverse(*p))) else {
++                break;
++            };
++            log(&format!("port {} dropped: no room beside the ports used, more than {} ports", victim, most));
++            kept.retain(|&p| p != victim);
+         }
+-        kept.retain(|p| k.iter().any(|kp| kp.port == *p));
+         types.extend(k.iter().filter_map(|kp| kp.connector.map(|c| (kp.port, c))));
+     } else {
+         kept.retain(|&p| {
+-            let drop = dead(p) && !held.contains(&p);
++            let drop = dead(p) && !held.contains(&p) && !known.contains(&p);
+             if drop {
+                 log(&format!("port {} dropped: _UPC says not connectable", p));
+             }
+@@ -612,6 +653,8 @@ pub fn select_ports(
+             let rank = |p: u8| {
+                 let a = info(p);
+                 if held.contains(&p) {
++                    7
++                } else if known.contains(&p) {
+                     6
+                 } else if a.is_none() && any_acpi {
+                     0
+@@ -637,6 +680,7 @@ pub fn select_ports(
+                 "USB2 only",
+                 "USB2 half of a USB3 connector",
+                 "USB3",
++                "used before",
+                 "in use",
+             ][rank(victim)];
+             log(&format!("port {} dropped: {}, more than {} ports", victim, why, MAX_PORTS));
+@@ -674,6 +718,66 @@ pub fn select_ports(
+     Some(map)
+ }
+ 
++/// One controller of one board in the file of the ports used so far (`\anathema\usbseen.txt`): its place, the first 64
++/// bytes of its config space (ids and the board maker's subsystem ids) and the number of ports, so that a disk or a
++/// stick moved to another PC does not take this one's ports along.
++pub fn seen_key(place: (u8, u8, u8), cfg: &[u8], max_ports: u8) -> String {
++    let id = |at: usize| cfg.get(at..at + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
++    let ids = (id(0), id(2), id(0x2c), id(0x2e));
++    format!("{:02x}:{:02x}.{} {:04x}:{:04x} {:04x}:{:04x} {}", place.0, place.1, place.2, ids.0, ids.1, ids.2, ids.3, max_ports)
++}
++
++/// The file never grows over one sector: about seven controllers, the latest first
++pub const SEEN_BYTES: usize = 512;
++
++/// The whole lines of the file. A line cut short by a power loss has no newline and does not count, else `9,12` cut
++/// to `9,1` would name another port. A file larger than we write is not ours.
++fn seen_lines(text: &str) -> impl Iterator<Item = &str> {
++    let text = if text.len() <= SEEN_BYTES { text } else { "" };
++    text.split_inclusive('\n').filter_map(|l| l.strip_suffix('\n')).map(str::trim)
++}
++
++/// The ports of this controller that had a device on them at earlier starts, the most recent first. Nothing for a file
++/// that is missing, damaged or about other controllers.
++pub fn parse_seen(text: &str, key: &str, max_ports: u8) -> Vec<u8> {
++    let mut out: Vec<u8> = Vec::new();
++    let line = seen_lines(text).find_map(|l| l.strip_prefix(key)?.strip_prefix(' '));
++    for p in line.unwrap_or("").split(',').filter_map(|p| p.trim().parse::<u8>().ok()) {
++        if (1..=max_ports).contains(&p) && !out.contains(&p) && out.len() < MAX_PORTS {
++            out.push(p);
++        }
++    }
++    out
++}
++
++/// The file with the ports in use now added for this controller, or None if it already has them all: the same devices
++/// in the same places never write. Ports used now come first and at most 15 stay, so when there is no room left the
++/// ones learned longest ago, and not in use now, are forgotten.
++pub fn update_seen(text: &str, key: &str, max_ports: u8, in_use: &[u8]) -> Option<String> {
++    let old = parse_seen(text, key, max_ports);
++    if in_use.iter().all(|p| old.contains(p)) {
++        return None;
++    }
++    let mut ports: Vec<u8> = Vec::new();
++    for &p in in_use.iter().chain(&old) {
++        if (1..=max_ports).contains(&p) && !ports.contains(&p) && ports.len() < MAX_PORTS {
++            ports.push(p);
++        }
++    }
++    let list: Vec<String> = ports.iter().map(|p| format!("{}", p)).collect();
++    let mut out = format!("{} {}\n", key, list.join(","));
++    // the other controllers' lines stay as long as there is room, if they look like ours
++    let same = format!("{} ", key);
++    for l in seen_lines(text) {
++        let ours = l.bytes().all(|c| c.is_ascii_graphic() || c == b' ') && l.split(' ').count() == 5;
++        if ours && !l.starts_with(same.as_str()) && out.len() + l.len() < SEEN_BYTES {
++            out.push_str(l);
++            out.push('\n');
++        }
++    }
++    (!ports.is_empty() && out != text).then_some(out)
++}
++
+ /// The ports for one controller from an override file (`\anathema\usbmap.txt`). A line names the controller by
+ /// its place (`BB:DD.F`, hex) or its ids (`VVVV:DDDD`, hex), then lists 1-based xHCI port numbers and ranges, each
+ /// with an optional connector type: `00:14.0 1-4,9=internal,17-26=usb3`. Types are UsbConnector values, decimal or
+diff --git a/crates/anathema-xboot/tests/usbmap.rs b/crates/anathema-xboot/tests/usbmap.rs
+index 6c27801e..6387ee1f 100644
+--- a/crates/anathema-xboot/tests/usbmap.rs
++++ b/crates/anathema-xboot/tests/usbmap.rs
+@@ -222,10 +222,20 @@ fn run_in_use(
+     acpi: &[AcpiPort],
+     keep: Option<&[u8]>,
+     in_use: &[u8],
++) -> (Option<Vec<MapPort>>, Vec<String>) {
++    run_seen(protos, acpi, keep, in_use, &[])
++}
++
++fn run_seen(
++    protos: &[ProtoRange],
++    acpi: &[AcpiPort],
++    keep: Option<&[u8]>,
++    in_use: &[u8],
++    seen: &[u8],
+ ) -> (Option<Vec<MapPort>>, Vec<String>) {
+     let mut log = Vec::new();
+     let keep: Option<Vec<KeepPort>> = keep.map(|k| k.iter().map(|&port| KeepPort { port, connector: None }).collect());
+-    let r = select_ports(protos, acpi, keep.as_deref(), in_use, &mut |s| log.push(s.to_string()));
++    let r = select_ports(protos, acpi, keep.as_deref(), in_use, seen, &mut |s| log.push(s.to_string()));
+     (r, log)
+ }
+ 
+@@ -360,7 +370,7 @@ fn keep_list_types_reach_the_map() {
+     let keep = [KeepPort { port: 1, connector: Some(0xff) }, KeepPort { port: 16, connector: None }];
+     let acpi = vec![ap(16, Some(true), Some(3), None)];
+     let mut log = Vec::new();
+-    let r = select_ports(&LYNX, &acpi, Some(&keep), &[], &mut |s| log.push(s.to_string())).unwrap();
++    let r = select_ports(&LYNX, &acpi, Some(&keep), &[], &[], &mut |s| log.push(s.to_string())).unwrap();
+     assert_eq!(r.iter().map(|p| (p.port, p.connector)).collect::<Vec<_>>(), vec![(1, Some(0xff)), (16, Some(3))]);
+ }
+ 
+@@ -757,6 +767,158 @@ fn real_tables_from_a_folder() {
+         );
+     }
+     let mut log = |s: &str| println!("{}", s);
+-    let r = select_ports(&protos, &acpi, None, &in_use, &mut log);
++    let r = select_ports(&protos, &acpi, None, &in_use, &[], &mut log);
+     println!("{}", if r.is_some() { "a map" } else { "no change" });
+ }
++
++// ---- ports remembered from earlier starts ----
++
++/// 100 and 200 series: USB 2 1-16, USB 3 17-26
++const SPT: [ProtoRange; 2] = [ProtoRange { major: 2, first: 1, count: 16 }, ProtoRange { major: 3, first: 17, count: 10 }];
++const AT: &str = "00:14.0 8086:a2af 1043:8694 26";
++const B85: &str = "00:14.0 8086:8c31 1462:7817 21";
++
++#[test]
++fn seen_key_names_the_board() {
++    let mut cfg = [0u8; 256];
++    cfg[..4].copy_from_slice(&[0x86, 0x80, 0xaf, 0xa2]);
++    cfg[0x2c..0x30].copy_from_slice(&[0x43, 0x10, 0x94, 0x86]);
++    assert_eq!(seen_key((0, 0x14, 0), &cfg, 26), AT);
++    seen_key((0, 0, 0), &[], 0);
++}
++
++#[test]
++fn a_port_used_once_stays_when_it_is_empty_again() {
++    // as on a Z270 board: 12 is a front connector, and nothing in the tables says so
++    assert!(!nums(&run_in_use(&SPT, &[], None, &[9, 10]).0).contains(&12));
++    let first = update_seen("", AT, 26, &[9, 10, 12]).unwrap();
++    assert_eq!(first, "00:14.0 8086:a2af 1043:8694 26 9,10,12\n");
++    let seen = parse_seen(&first, AT, 26);
++    let (r, _) = run_seen(&SPT, &[], None, &[9, 10], &seen);
++    let n = nums(&r);
++    assert_eq!(n.len(), 15);
++    assert!([9, 10, 12].iter().all(|p| n.contains(p)) && (17..=26).all(|p| n.contains(&p)), "{:?}", n);
++    // the same devices, or fewer, do not touch the file
++    assert_eq!(update_seen(&first, AT, 26, &[10, 9]), None);
++    assert_eq!(update_seen(&first, AT, 26, &[]), None);
++    assert_eq!(update_seen("", AT, 26, &[]), None);
++}
++
++#[test]
++fn ports_in_use_win_over_remembered_ones() {
++    let seen: Vec<u8> = (1..=15).collect();
++    let (r, _) = run_seen(&SPT, &[], None, &[16, 26], &seen);
++    let n = nums(&r);
++    assert!(n.len() == 15 && n.contains(&16) && n.contains(&26), "{:?}", n);
++}
++
++#[test]
++fn a_remembered_port_brings_its_other_half() {
++    let acpi = vec![
++        AcpiPort { group: Some((1, 7)), ..ap(3, Some(true), Some(3), Some(true)) },
++        AcpiPort { group: Some((1, 7)), ..ap(19, Some(true), Some(3), Some(true)) },
++    ];
++    let n = nums(&run_seen(&SPT, &acpi, None, &[], &[19]).0);
++    assert!(n.contains(&3) && n.contains(&19), "{:?}", n);
++}
++
++#[test]
++fn a_remembered_port_stays_although_the_tables_call_it_dead() {
++    let acpi = vec![ap(4, Some(false), None, None)];
++    assert!(!nums(&run_seen(&SPT, &acpi, None, &[], &[]).0).contains(&4));
++    assert!(nums(&run_seen(&SPT, &acpi, None, &[], &[4]).0).contains(&4));
++}
++
++#[test]
++fn a_list_never_takes_away_a_port_in_use() {
++    let (r, log) = run_in_use(&LYNX, &[], Some(&[2, 3, 16]), &[9]);
++    assert_eq!(nums(&r), vec![2, 3, 9, 16]);
++    assert!(log.iter().any(|l| l.contains("port 9 kept")), "{:?}", log);
++    assert_eq!(nums(&run_seen(&LYNX, &[], Some(&[2, 3, 16]), &[], &[8]).0), vec![2, 3, 8, 16]);
++    // a full list for another board: the keyboard on 13 stays, a USB 2 port nobody used goes, no USB 3 port does
++    let full: Vec<u8> = (1..=5).chain(17..=26).collect();
++    let (r, _) = run_seen(&SPT, &[], Some(&full), &[13], &[5]);
++    let mut want: Vec<u8> = vec![1, 2, 3, 5, 13];
++    want.extend(17..=26);
++    assert_eq!(nums(&r), want);
++    // a list over 15 ports is taken as it is, and one for nothing here changes nothing
++    let long: Vec<u8> = (1..=20).collect();
++    assert_eq!(nums(&run_in_use(&SPT, &[], Some(&long), &[2]).0), long);
++    assert!(run_in_use(&LYNX, &[], Some(&[99]), &[9]).0.is_none());
++}
++
++#[test]
++fn the_list_of_a_real_z270_board_is_unchanged() {
++    let list = [1, 5, 6, 7, 8, 9, 10, 11, 12, 17, 21, 22, 23, 24];
++    assert_eq!(nums(&run_seen(&SPT, &[], Some(&list), &[9, 10], &[9, 10, 12, 5]).0), list.to_vec());
++}
++
++#[test]
++fn seen_file_belongs_to_one_board() {
++    let a = update_seen("", AT, 26, &[9]).unwrap();
++    let b = update_seen(&a, B85, 21, &[3]).unwrap();
++    assert_eq!(b.lines().count(), 2);
++    assert_eq!((parse_seen(&b, AT, 26), parse_seen(&b, B85, 21)), (vec![9], vec![3]));
++    // the same chipset on another board, with another number of ports, or in another place
++    for key in ["00:14.0 8086:a2af 1462:7a68 26", "00:14.0 8086:a2af 1043:8694 2", "00:15.0 8086:a2af 1043:8694 26"] {
++        assert!(parse_seen(&b, key, 26).is_empty(), "{}", key);
++    }
++    let c = update_seen(&b, AT, 26, &[12]).unwrap();
++    assert_eq!(parse_seen(&c, AT, 26), vec![12, 9]);
++    assert_eq!((c.lines().count(), parse_seen(&c, B85, 21)), (2, vec![3]));
++}
++
++#[test]
++fn seen_file_keeps_the_latest_fifteen_in_one_sector() {
++    let old = update_seen("", AT, 26, &(1..=15).collect::<Vec<u8>>()).unwrap();
++    let new = parse_seen(&update_seen(&old, AT, 26, &[20, 21]).unwrap(), AT, 26);
++    assert_eq!(new, [vec![20, 21], (1..=13).collect()].concat());
++    let mut t = String::new();
++    for id in 0..200u16 {
++        t = update_seen(&t, &format!("00:14.0 8086:{:04x} 1043:8694 26", id), 26, &(10..=24).collect::<Vec<u8>>()).unwrap();
++        assert!(t.len() <= SEEN_BYTES);
++    }
++    assert!(t.lines().count() >= 5 && t.starts_with("00:14.0 8086:00c7 "), "{}", t);
++    // a file larger than we ever write is not ours
++    let big = format!("{}{}", old, "x".repeat(SEEN_BYTES));
++    assert!(parse_seen(&big, AT, 26).is_empty());
++    assert_eq!(update_seen(&big, AT, 26, &[9]).unwrap().lines().count(), 1);
++}
++
++#[test]
++fn power_lost_while_writing_never_names_a_wrong_port() {
++    let whole = update_seen(&update_seen("", B85, 21, &[3, 14]).unwrap(), AT, 26, &[9, 10, 12]).unwrap();
++    for cut in 0..=whole.len() {
++        // cut short, or the rest of the sector still empty
++        for t in [whole[..cut].to_string(), format!("{}{}", &whole[..cut], "\0".repeat(whole.len() - cut))] {
++            for (key, max, all) in [(AT, 26, vec![9, 10, 12]), (B85, 21, vec![3, 14])] {
++                let p = parse_seen(&t, key, max);
++                assert!(p.is_empty() || p == all, "{:?}: {:?}", t, p);
++            }
++            // the next start writes a whole file again
++            let again = update_seen(&t, AT, 26, &[9, 10, 12, 13]).unwrap();
++            assert!(parse_seen(&again, AT, 26).contains(&13) && !again.contains('\0'));
++        }
++    }
++}
++
++#[test]
++fn a_keyboard_moved_between_two_starts_works_in_both_places() {
++    // full map for another board, keyboard on 9 at the first start and on 14 at the second
++    let list: Vec<u8> = (1..=5).chain(17..=26).collect();
++    let t = update_seen("", AT, 26, &[9]).unwrap();
++    assert!(nums(&run_seen(&SPT, &[], Some(&list), &[9], &parse_seen(&t, AT, 26)).0).contains(&9));
++    let t = update_seen(&t, AT, 26, &[14]).unwrap();
++    let n = nums(&run_seen(&SPT, &[], Some(&list), &[14], &parse_seen(&t, AT, 26)).0);
++    assert!(n.len() == 15 && n.contains(&14) && n.contains(&9), "{:?}", n);
++}
++
++#[test]
++fn a_damaged_seen_file_is_harmless() {
++    for t in ["", "\0\0\0", "garbage\n", "00:14.0 8086:a2af 1043:8694 26", "00:14.0 8086:a2af 1043:8694 26 ", "00:14.0 8086:a2af 1043:8694 26 x,0,27,300,-1\n"] {
++        assert!(parse_seen(t, AT, 26).is_empty(), "{:?}", t);
++        let n = update_seen(t, AT, 26, &[9]).unwrap();
++        assert_eq!(n, "00:14.0 8086:a2af 1043:8694 26 9\n", "{:?}", t);
++    }
++    assert_eq!(parse_seen("00:14.0 8086:a2af 1043:8694 26 9,9, 10,x\r\n", AT, 26), vec![9, 10]);
++}

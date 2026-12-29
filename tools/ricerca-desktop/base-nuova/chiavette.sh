@@ -8,7 +8,7 @@
 # Se Linux qui non sa aprire HFS+, il file di partenza manca (attese non ne parla) e resta il controllo di fsck.hfsplus.
 set -uo pipefail
 C=${2:?serve la cartella}; M=$(mktemp -d); L=
-case ${GRUPPO:-pulite} in dischi) NOMI="HMLMBR HMLEXFAT HMLFATSP" ;; *) NOMI="HMLFAT HMLEXFAT HMLHFS HMLNTFS" ;; esac
+case ${GRUPPO:-pulite} in dischi) NOMI="HMLMBR HMLEXFAT HMLFATSP" ;; porte) NOMI=HMLFAT ;; *) NOMI="HMLFAT HMLEXFAT HMLHFS HMLNTFS" ;; esac
 QUI=$(cd "$(dirname "$0")" && pwd)
 fine() { mountpoint -q "$M" && umount "$M"; [ -z "$L" ] || losetup -d "$L"; L=; }
 trap 'fine; rmdir "$M"' EXIT
