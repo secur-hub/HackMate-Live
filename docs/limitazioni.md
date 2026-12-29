@@ -389,7 +389,11 @@ non lo sostituisce e non lo modifica.
   passare dal Cestino. Un macOS 27 installato con la 1.13 ha già il rimedio: nel simulatore
   Scrivania, Documenti, Download, Applicazioni e cartella Inizio usano il Cestino dal primo
   avvio, anche con due account. **Su un PC vero non è ancora provato.** Resta fuori la cartella
-  principale del disco: da lì un file si elimina subito, senza Cestino.
+  principale del disco: da lì un file si elimina subito, senza Cestino. Dopo un riavvio
+  «Ripristina» non rimette a posto quello che era già nel Cestino, nemmeno se veniva da una
+  chiavetta: il file c'è ancora, trascinalo fuori (visto nel simulatore, causa non nota).
+- **Spotlight al primo avvio di macOS 27.** Nel simulatore nei primi minuti un file appena
+  creato non si trova; dopo sì, a volte solo in un avvio successivo.
 - **Con lo schermo bloccato macOS 27 rifiuta le chiavette nuove**: le espelle un secondo
   dopo averle viste. È una regola di Apple, non un guasto (visto nel simulatore). Sblocca
   lo schermo prima di infilarle. Se l'avevi già infilata, toglila e rimettila.

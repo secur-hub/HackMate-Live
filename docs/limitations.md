@@ -380,7 +380,11 @@ it neither replaces nor modifies it.
   the Trash. A macOS 27 installed with 1.13 already has the fix: in the simulator the
   Desktop, Documents, Downloads, Applications and the home folder use the Trash from the
   first start, with two accounts too. **Not tried on a real PC yet.** The top folder of the
-  disk is left out: a file there is deleted at once, without the Trash.
+  disk is left out: a file there is deleted at once, without the Trash. After a restart
+  "Put Back" does not return what was already in the Trash, not even if it came from a
+  stick: the file is still there, drag it out (seen in the simulator, cause not known).
+- **Spotlight on the first start of macOS 27.** In the simulator a file just created is not
+  found in the first minutes; later it is, sometimes only on a following start.
 - **While the screen is locked macOS 27 refuses new sticks**: it ejects them a second
   after seeing them. It is an Apple rule, not a fault (seen in the simulator). Unlock the
   screen before plugging them in. If yours was already in, unplug it and plug it in again.
