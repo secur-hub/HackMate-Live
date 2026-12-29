@@ -567,6 +567,12 @@ def cpu_rescue_name() -> str:
     return L("macOS 27 non parte? Torna a un processore", "macOS 27 does not start? Go back to one processor")
 
 
+def wait_name() -> str:
+    """La voce del menu F9 che toglie o rimette la correzione delle pause dello schermo sul macOS 27 di un disco."""
+    return L("macOS 27: lo schermo si ferma? Togli o rimetti la correzione delle pause",
+             "macOS 27: does the screen stop? Remove or put back the fix for the pauses")
+
+
 class AnathemaScreen(StepScreen):
     """macOS 27 con Anathema, costruito dalla live su un'area di lavoro nel disco fisso (hmlanathema).
     Lo stato si legge dal disco: si può uscire e rientrare, la costruzione continua da sola."""
@@ -5010,6 +5016,7 @@ class Guide(App):
         choices = [
             ("stay", L("Torna alla guida", "Back to the guide")),
             ("un-processore", cpu_rescue_name()),
+            ("pause", wait_name()),
             ("first", L("Ricomincia la guida dal primo passo", "Restart the guide from the first step")),
             ("lang", "Lingua / Language: " + lang_name()),
             ("hackmate", L("Avvia subito HackMate (salta la guida)", "Start HackMate now (skip the guide)")),
@@ -5049,6 +5056,9 @@ class Guide(App):
             elif key == "un-processore":
                 self.notify(L("Cerco i dischi con macOS 27…", "Looking for disks with macOS 27…"), timeout=5)
                 self.cpu_rescue()
+            elif key == "pause":
+                self.notify(L("Cerco i dischi con macOS 27…", "Looking for disks with macOS 27…"), timeout=5)
+                self.wait_choice()
             elif key == "anathema-build":
                 self.set_timer(0.1, lambda: self.push_screen(AnathemaScreen()))
             elif key == "soloefi":
@@ -5170,6 +5180,58 @@ class Guide(App):
             msg += " " + L("Ora riavvia (F9 → Riavvia il computer) e togli la chiavetta.",
                            "Now restart (F9 → Reboot the computer) and unplug the stick.")
         self.call_from_thread(self.push_screen, ChoiceModal(cpu_rescue_name(), [("ok", L("Ho capito", "OK"))], escape(msg)))
+
+    # -- la correzione delle pause dello schermo, tolta o rimessa ----------------
+
+    @work(thread=True, exclusive=True, group="cpu-uno")
+    def wait_choice(self) -> None:
+        busy = hana.running()
+        self.call_from_thread(self._wait_ask, [] if busy else hana.wait_disks(), busy)
+
+    def _wait_ask(self, disks: list[dict], busy: bool) -> None:
+        title, known = wait_name(), [d for d in disks if d.get("attesa") in ("corretta", "originale")]
+
+        def name(d: dict) -> str:
+            return escape(" ".join(x for x in (d["dev"], d.get("model") or "", f"({hs.human_size(int(d['size']))})"
+                                               if d.get("size") else "") if x))
+
+        def go(d: dict) -> None:
+            off = d["attesa"] == "corretta"
+            text = L(
+                f"Il macOS 27 su {name(d)} ha la nostra correzione, che toglie le pause di 10 secondi quando apri un programma.\n\n"
+                "Se con più processori lo schermo si ferma e non riparte, prova a toglierla: le pause torneranno, ma il blocco potrebbe "
+                "capitare meno. L'abbiamo visto solo nel simulatore. Puoi rimetterla da qui quando vuoi.",
+                f"The macOS 27 on {name(d)} has our fix, which removes the 10-second pauses when you open a program.\n\n"
+                "If with more than one processor the screen stops and does not come back, try removing it: the pauses will return, but "
+                "the freeze may happen less. We have seen it only in the simulator. You can put it back from here at any time.") if off else L(
+                f"Il macOS 27 su {name(d)} non ha la nostra correzione: aprendo un programma lo schermo può fermarsi 10 secondi. "
+                "La rimetto?",
+                f"The macOS 27 on {name(d)} does not have our fix: opening a program may freeze the screen for 10 seconds. "
+                "Shall I put it back?")
+            text += "\n\n" + L("Cambio soltanto questo nella partizione di avvio: i tuoi file restano come sono. Non serve Internet.",
+                               "I change only this in the boot partition: your files stay as they are. No Internet needed.")
+            self.push_screen(ConfirmModal(title, text + "\n\n" + hana.repair_note(),
+                                          L("Togli la correzione", "Remove the fix") if off else L("Rimetti la correzione", "Put the fix back")),
+                             lambda yes: self.wait_do(d["dev"], "originale" if off else "corretta") if yes else None)
+        if len(known) == 1:
+            go(known[0])
+        elif known:
+            self.push_screen(ChoiceModal(title, [(str(i), name(d)) for i, d in enumerate(known)], L("Su quale disco?", "On which disk?")),
+                             lambda key: go(known[int(key)]) if key else None)
+        else:
+            self.push_screen(ChoiceModal(title, [("ok", L("Ho capito", "OK"))], L(
+                "Una costruzione o un'installazione è in corso: aspetta che finisca.",
+                "A build or an installation is running: wait until it is done.") if busy else L(
+                "Non trovo un macOS 27 con questa correzione da togliere o da rimettere. Non ho cambiato niente.",
+                "I find no macOS 27 with this fix to remove or to put back. I changed nothing.")))
+
+    @work(thread=True, exclusive=True, group="cpu-uno")
+    def wait_do(self, dev: str, want: str) -> None:
+        done, msg = hana.wait_set(dev, want)
+        if done:
+            msg += " " + L("Ora riavvia (F9 → Riavvia il computer) e togli la chiavetta.",
+                           "Now restart (F9 → Reboot the computer) and unplug the stick.")
+        self.call_from_thread(self.push_screen, ChoiceModal(wait_name(), [("ok", L("Ho capito", "OK"))], escape(msg)))
 
     # -- modalità assistita ----------------------------------------------------
 

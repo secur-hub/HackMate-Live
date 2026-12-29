@@ -16,7 +16,7 @@ fermo() { # fermo SECONDI COMANDO...: un comando che resta appeso non ferma la p
 vivo() { /bin/ps -axo comm 2>/dev/null | grep -q "/$1\$"; }
 impronta() { /usr/bin/shasum -a 256 "$1" 2>&1 | cut -c1-64; }
 Q=/usr/local/hml-b85; MODO=$(cat $Q/modo); rm -f $Q/esiti
-DURA=480; case $MODO in attesa-lunga) MODO=attesa DURA=3600 ;; attesa-media) MODO=attesa DURA=1500 ;; esac
+DURA=480; case $MODO in attesa-lunga) MODO=attesa DURA=3600 ;; attesa-media) MODO=attesa DURA=1500 ;; pause) MODO=attesa DURA=0 ;; esac
 echo "HMLBN inizio $MODO a $(dall) s"
 [ "$MODO" != accesso ] || . $Q/accesso.sh
 i=0; while [ $i -lt 180 ] && ! vivo Finder; do sleep 10; i=$((i + 1)); riapri; done

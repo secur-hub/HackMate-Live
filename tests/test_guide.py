@@ -1434,6 +1434,8 @@ class GuideFlow(unittest.TestCase):
         hana.disk_identity = lambda d: {}
         hana.cpu_disks = lambda: [dict(d) for d in cpu_disks or []]
         hana.cpu_damaged = lambda: [dict(d) for d in damaged or []]
+        hana.wait_disks = lambda: [dict(d) for d in cpu_disks or []]
+        hana.wait_set = lambda dev, want: (calls.append(("cpu", want, dev)), (True, f"fatto {want}"))[1]
         hana.opencore_disks = lambda: list(opencore or [])
         for name in ("try", "cancel", "keep", "back"):
             setattr(hana, f"cpu_{name}", lambda dev, *a, n=name: (calls.append(("cpu", n, dev)), (True, f"fatto {n}"))[1])
@@ -2163,7 +2165,7 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("macOS 27 parte con un solo processore, il modo più prudente", seen["state"])
         self.assertIn("Assistenza a distanza: non installata.", seen["state"])
 
-    def _rescue(self, keys, disks, **state):
+    def _rescue(self, keys, disks, entry=1, **state):
         """F9 on the first screen → the second entry; returns the texts after each group of keys and the calls."""
         calls, seen = self._hana(cpu_disks=disks, **state), []
 
@@ -2177,8 +2179,8 @@ class GuideFlow(unittest.TestCase):
                 await pilot.press("f9")
                 await pilot.pause(0.3)
                 seen.append(" ".join(self._texts(app.screen).split()))
-                seen.append(str(app.screen.query_one("#choices").get_option_at_index(1).prompt))
-                await pilot.press("down", "enter")
+                seen.append(str(app.screen.query_one("#choices").get_option_at_index(entry).prompt))
+                await pilot.press(*["down"] * entry, "enter")
                 await pilot.pause(0.6)
                 seen.append(" ".join(self._texts(app.screen).split()))
                 for k in keys:
@@ -2245,6 +2247,23 @@ class GuideFlow(unittest.TestCase):
                                    damaged=[self.DAMAGED])
         self.assertIn("Su quale disco?", seen[1])
         self.assertIn("su /dev/sdc1 SanDisk Extreme (64 GB) è rovinata", seen[2])
+
+    def test_the_fix_for_the_pauses_from_the_menu(self):
+        seen, calls = self._rescue([["enter"]], [dict(self.CPU_DISK, attesa="corretta")], entry=2)
+        self.assertIn("Togli o rimetti la correzione delle pause", seen[0])
+        self.assertIn("le pause torneranno", seen[1])
+        self.assertIn("solo nel simulatore", seen[1])
+        self.assertEqual(calls, [("cpu", "originale", "/dev/sdc1")])
+        self.assertIn("fatto originale Ora riavvia", seen[2])
+        seen, calls = self._rescue([["enter"]], [dict(self.CPU_DISK, attesa="originale")], entry=2)
+        self.assertIn("può fermarsi 10 secondi. La rimetto?", seen[1])
+        self.assertEqual(calls, [("cpu", "corretta", "/dev/sdc1")])
+        self.assertEqual(self._rescue([["escape"]], [dict(self.CPU_DISK, attesa="corretta")], entry=2)[1], [], "nothing without the confirmation")
+        seen, calls = self._rescue([["enter"]], [dict(self.CPU_DISK, attesa="sconosciuta")], entry=2)
+        self.assertEqual(("Non ho cambiato niente" in seen[1], calls), (True, []))
+        two = [dict(self.CPU_DISK, attesa="corretta"), dict(self.CPU_DISK, dev="/dev/nvme1n1p1", attesa="originale")]
+        seen, calls = self._rescue([["down", "enter"], ["enter"]], two, entry=2)
+        self.assertEqual(calls, [("cpu", "corretta", "/dev/nvme1n1p1")])
 
     def test_going_back_asks_which_disk_and_explains_when_there_is_none(self):
         other = dict(self.CPU_DISK, dev="/dev/nvme1n1p1", model="Samsung 970", cpus="tutti")

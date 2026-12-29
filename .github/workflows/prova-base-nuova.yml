@@ -70,7 +70,7 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-vecchio", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -324,7 +324,7 @@ jobs:
         run: |
           [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
           case $PARTE in *vecchio|attesa-letta) R=$VECCHIA ;; *) R=$NUOVA ;; esac; C=$COPIA_NUOVA; D=oggi
-          case $PARTE in accesso-*-vecchio|porte*-vecchio) V=; C=$COPIA_VECCHIA ;; *vecchio|attesa-letta) V=$CHIAVETTA_VECCHIA; D=vecchia ;; metal*|riserva*|attesa-lunga*) V=$CHIAVETTA_DA ;; *) V= ;; esac
+          case $PARTE in accesso-*-vecchio|porte*-vecchio) V=; C=$COPIA_VECCHIA ;; *vecchio|attesa-letta) V=$CHIAVETTA_VECCHIA; D=vecchia ;; metal*|riserva*|attesa-lunga*|attesa-f9) V=$CHIAVETTA_DA ;; *) V= ;; esac
           { echo "ANATHEMA_REV=$R"; echo "CHIAVETTA=$V"; echo "COPIA=$C"; echo "LIVE_USATA=$D"; } >> "$GITHUB_ENV"
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
           command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
@@ -381,7 +381,7 @@ jobs:
           sudo mkdir -p "$A/hml"; sudo cp -R /work/live/rootfs-overlay/usr/local/lib/hackmate-live/anathema/. "$A/hml/"
           sed -n '/^I="\$T/,/^log "Compilo la libreria/p' /work/live/scripts/03-configure-autostart.sh | sed '$d' > /work/copia.sh
           mkdir -p /work/T; T=/work/T SRC=/work/live sh -eu /work/copia.sh; sudo cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel "$A/hml/intel"
-          if [ "$PARTE" = f9 ]; then      # un'aggiunta di prova: deve comparire nella scheda con il suo SHA-256
+          if [[ $PARTE = *f9 ]]; then      # un'aggiunta di prova: deve comparire nella scheda con il suo SHA-256
             N="$A/hml/nel-disco/prova/radice/usr/local/hackmate-prova"; sudo mkdir -p "$N"; echo "messo da nel_disco" | sudo tee "$N/nota.txt" >/dev/null
           fi
           sudo mount --rbind /dev "$A/dev"; sudo mount -t proc proc "$A/proc"
@@ -404,6 +404,7 @@ jobs:
           fase() { sudo unshare -n chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin ANATHEMA_REV="$ANATHEMA_REV" "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -12 /work/fase.txt; }
           CPU=tutti; NEL=; PW=; QUALE=      # due password di prova, pubbliche; la prima è quella che propone la guida
           case $PARTE in accesso-base*) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta*) QUALE=scelta PW='Scelta,2027.$%' ;; esac
+          [ $PARTE != attesa-f9 ] || NEL=prova
           case $PARTE in
           metal*|attesa-*) [[ $PARTE = attesa-lunga-[24]* || $PARTE = metal-4 ]] || CPU=1; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=1 HML_AUDIO= bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt"
             # il caricatore è quello di allora: la correzione di oggi si mette nella sua immagine, prima di scrivere il disco
@@ -433,7 +434,7 @@ jobs:
             sudo grep -rqF -e "$PW" "$A/work/logs" "$A/work/m27/scritto.txt" && { echo "::error::la password è finita in un registro"; exit 1; } || echo "ESITO password in nessun registro SI" | tee -a /work/prova.txt
           fi
           # servizio di prova e, tranne nelle prove della password, accesso automatico: solo in questo disco
-          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb) echo usb ;; metal*) echo metal ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-*) echo accesso ;; cestino*) echo cestino ;; *-media*) echo attesa-media ;; attesa-lunga*) echo attesa-lunga ;; attesa-*) echo attesa ;; porte*) echo porte ;; *) echo breve ;; esac | sudo tee "$H/modo"
+          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb) echo usb ;; metal*) echo metal ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-*) echo accesso ;; cestino*) echo cestino ;; *-media*) echo attesa-media ;; attesa-lunga*) echo attesa-lunga ;; attesa-f9) echo pause ;; attesa-*) echo attesa ;; porte*) echo porte ;; *) echo breve ;; esac | sudo tee "$H/modo"
           : > /work/attese; case $PARTE in usb) Z=; F=crea ;; calda*|accesa*) Z=dischi; F=crea ;; dmg*) Z=; F=dmg ;; porte|porte-vecchio|cestino*) Z=porte; F=crea ;; *) F= ;; esac
           if [ -n "$F" ]; then mkdir -p /work/usb; sudo GRUPPO=$Z bash $B/chiavette.sh $F /work/usb; cp /work/usb/attese /work/attese; fi
           [ "$F" != dmg ] || sudo cp /work/usb/HMLDMGH.dmg /work/usb/HMLDMGF.dmg "$H/"
@@ -602,6 +603,13 @@ jobs:
           metal*|attesa-*)
             rustup target add x86_64-unknown-uefi >/dev/null; (cd sim/tools/simulatore-igpu/gop && cargo build -q --release)
             python3 -I sim/tools/simulatore-igpu/crea-rom.py sim/tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi hml-gop.rom 8086 1912
+            if [ $PARTE = attesa-f9 ]; then      # la voce F9: tolta, un avvio, rimessa, un avvio; la scheda del disco segue
+              attese() { grep -ao 'HMLBN ESITO blocchi dello schermo, attese da 10 secondi [0-9]*' "serial-$1.log" | grep -o '[0-9]*$' | tail -1; }
+              scheda 1; hana togli; scheda 1; avvia togli 60 1; hana rimetti; scheda 1; avvia rimetti 60 1
+              echo "ESITO attese da 10 secondi: tolta $(attese togli), rimessa $(attese rimetti)" | tee -a prova.txt
+              if grep -aq 'panic(cpu' serial-togli.log serial-rimetti.log; then echo "::error::panic"; exit 1; fi
+              [ "$(attese togli)" -gt 0 ]; [ "$(attese rimetti)" = 0 ]; exit
+            fi
             if [[ $PARTE = attesa-* ]]; then
               # il carico: una pagina con un video e un disegno in movimento, e un file da scaricare, serviti da qui
               command -v ffmpeg >/dev/null || sudo apt-get install -y -qq ffmpeg >/dev/null; mkdir -p carico; head -c 50M /dev/urandom > carico/dati

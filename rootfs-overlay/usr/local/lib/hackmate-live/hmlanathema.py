@@ -47,6 +47,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -1436,7 +1437,8 @@ def cpu_disks() -> list[dict]:
         return _cpu_disks()
 
 
-def _cpu_disks() -> list[dict]:
+def _cpu_disks(more=lambda folder: {}) -> list[dict]:
+    """more(cartella anathema): altro da leggere finché la partizione è montata."""
     boot = hs.boot_disk()
     out = []
     for p in _lsblk():
@@ -1454,7 +1456,7 @@ def _cpu_disks() -> list[dict]:
             folder = mnt / "anathema"
             if (folder / "xargs.txt").is_file() and (folder / "xkernel").is_file():
                 disk = p["_disk"]
-                out.append(dict(_esp_state(dev, folder), model=" ".join(str(disk.get("model") or "").split()),
+                out.append(dict(_esp_state(dev, folder), **more(folder), model=" ".join(str(disk.get("model") or "").split()),
                                 size=int(disk.get("size") or 0), usb=(disk.get("tran") or "").lower() == "usb"))
         finally:
             if not was_mounted:
@@ -1720,6 +1722,82 @@ def cpu_back(dev: str) -> tuple[bool, str]:
         (folder / CPU_TRY).unlink(missing_ok=True)
         return L("Fatto: macOS 27 parte di nuovo con un solo processore.", "Done: macOS 27 starts with one processor again.")
     return _esp_change(dev, change)
+
+
+def _wait_tools():
+    """anathema/attesa_grafica.py e installato.py: gli stessi controlli e gli stessi byte di chi scrive il disco."""
+    if str(script_dir()) not in sys.path:
+        sys.path.append(str(script_dir()))
+    import attesa_grafica
+    import installato
+    return attesa_grafica, installato
+
+
+def wait_disks() -> list[dict]:
+    """Come cpu_disks(), con «attesa»: com'è sul disco la correzione delle pause dello schermo (attesa_grafica.stato):
+    'corretta', 'originale' o 'sconosciuta' (niente grafica Intel, o una collezione mai vista: non si tocca)."""
+    def look(folder: Path) -> dict:
+        try:
+            return {"attesa": _wait_tools()[0].stato((folder / "xkc.bin").read_bytes())}
+        except OSError:
+            return {"attesa": "sconosciuta"}
+    with _ESP_LOCK:
+        return _cpu_disks(look)
+
+
+def wait_set(dev: str, want: str) -> tuple[bool, str]:
+    """Toglie (want='originale', i byte di Apple) o rimette ('corretta') la correzione delle pause, sul disco già installato.
+    Cambia solo gli otto byte del limite, al loro posto nel file: la partizione può non avere spazio per una seconda copia.
+    Se il punto non è esattamente quello atteso non scrive niente."""
+    def change(folder: Path, st: dict) -> str:
+        tools, record = _wait_tools()
+        path = folder / "xkc.bin"
+        before = path.read_bytes()
+        now = tools.stato(before)
+        if now == "sconosciuta":
+            raise _Refused(L("Su quel disco non riconosco il punto da cambiare: non ho scritto niente.",
+                             "On that disk I do not recognise the place to change: I wrote nothing."))
+        if now == want:
+            raise _Refused(L("Quel disco è già così: non ho scritto niente.", "That disk is already like that: I wrote nothing."))
+        after = tools.corretta(before) if want == "corretta" else tools.originale(before)
+        places = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
+        first, last = places[0], places[-1] + 1
+        with open(path, "r+b") as fh:
+            fh.seek(first)
+            fh.write(after[first:last])
+            fh.flush()
+            os.fsync(fh.fileno())
+        if path.read_bytes() != after:
+            raise OSError("xkc.bin riletto diverso")
+        _installed_wait(folder, before, after, want, record)
+        return L("Fatto: la correzione è tolta. Aprendo un programma lo schermo può di nuovo fermarsi per 10 secondi.",
+                 "Done: the fix is removed. Opening a program may freeze the screen for 10 seconds again.") if want == "originale" else \
+            L("Fatto: la correzione è di nuovo al suo posto.", "Done: the fix is back in place.")
+    return _esp_change(dev, change)
+
+
+def _installed_wait(folder: Path, before: bytes, after: bytes, want: str, record) -> None:
+    """La scheda del disco dopo wait_set(). L'impronta si aggiorna solo se era quella di prima: se il file l'aveva già
+    cambiato qualcun altro, deve continuare a vedersi. Se non si riesce, la modifica vale lo stesso."""
+    path = folder / INSTALLED
+    if not path.is_file():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["attesa_grafica"] = want
+        for f in data["efi"]:
+            if f["file"].lower() != "anathema/xkc.bin":
+                continue
+            for key, how in (("sha256", lambda b: hashlib.sha256(b).hexdigest()), ("sha256_senza_rete", record.senza_rete)):
+                if f.get(key) and f[key] == how(before):
+                    f[key] = how(after)
+        _write_file(path, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        hs.log(f"anathema {INSTALLED}: {exc}")
+        try:
+            (folder / "xargs-hml.tmp").unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 ASSIST = "assistenza"      # anathema/nel-disco/assistenza: l'assistenza a distanza per il macOS installato

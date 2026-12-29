@@ -1826,6 +1826,49 @@ class ProcessorsOnTheDisk(Build):
         self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70.replace(" cpus=1", ""))
         self.assertFalse(list(self.esp.glob("*.tmp")))
 
+    def test_the_fix_for_the_pauses_off_and_on_again(self):
+        """wait_set(): only the limit changes, in place; the record follows; anything unexpected is not written."""
+        sys.path.insert(0, str(Path(__file__).parent))
+        from test_attesa_grafica import ag, collezione
+        apple, sha = collezione(), lambda b: hana.hashlib.sha256(b).hexdigest()
+        ours, xkc, record = ag.corretta(apple), self.esp / "xkc.bin", self.esp / "hackmate-installato.json"
+        self.assertEqual(hana.wait_disks()[0]["attesa"], "sconosciuta", "no collection to look at")
+        self.assertFalse(hana.wait_set("/dev/sdc1", "originale")[0])
+        xkc.write_bytes(ours)
+        self.assertTrue(hana.wait_set("/dev/sdc1", "originale")[0], "a disk without the record")
+        self.assertFalse(record.exists())
+        xkc.write_bytes(ours)
+        self.assertEqual([(d["dev"], d["attesa"], d["cpus"]) for d in hana.wait_disks()], [("/dev/sdc1", "corretta", "1")])
+        start = {"formato": 1, "attesa_grafica": "corretta", "scelte": {"processori": "1"}, "volume": [],
+                 "efi": [{"file": "anathema/xkc.bin", "byte": len(ours), "sha256": sha(ours)}, {"file": "anathema/xkernel", "byte": 1, "sha256": "x"}]}
+        record.write_text(json.dumps(start))
+        ok, msg = hana.wait_set("/dev/sdc1", "originale")
+        self.assertTrue(ok, msg)
+        self.assertEqual(xkc.read_bytes(), apple)
+        now = json.loads(record.read_text())
+        self.assertEqual((now["attesa_grafica"], now["efi"][0]["sha256"], now["efi"][1]), ("originale", sha(apple), start["efi"][1]))
+        ok, msg = hana.wait_set("/dev/sdc1", "originale")
+        self.assertEqual((ok, "già così" in msg), (False, True))
+        self.assertTrue(hana.wait_set("/dev/sdc1", "corretta")[0])
+        self.assertEqual((xkc.read_bytes(), json.loads(record.read_text())), (ours, start), "back exactly as before")
+        self.assertEqual((self.esp / "xargs.txt").read_text(), ARGS70)
+        for strange in (b"altro", collezione(b"")):
+            xkc.write_bytes(strange)
+            ok, msg = hana.wait_set("/dev/sdc1", "corretta")
+            self.assertEqual((ok, "non ho scritto niente" in msg, xkc.read_bytes()), (False, True, strange))
+        # somebody else had changed the file: the wrong hash must go on showing it. Wi-Fi in the collection: no plain hash at all
+        xkc.write_bytes(ours)
+        start["efi"][0] = {"file": "anathema/xkc.bin", "byte": 1, "sha256": "non sua"}
+        record.write_text(json.dumps(start))
+        self.assertTrue(hana.wait_set("/dev/sdc1", "originale")[0])
+        self.assertEqual(json.loads(record.read_text())["efi"][0]["sha256"], "non sua")
+        start["efi"][0] = {"file": "anathema/xkc.bin", "personale": True, "sha256_senza_rete": None}
+        record.write_text(json.dumps(start))
+        self.assertTrue(hana.wait_set("/dev/sdc1", "corretta")[0])
+        self.assertEqual(json.loads(record.read_text())["efi"][0], start["efi"][0])
+        self.assertFalse(list(self.esp.glob("*.tmp")))
+        self.assertEqual(self.mounted, set())
+
     def test_a_new_test_forgets_the_old_one_and_can_be_cancelled(self):
         (self.esp / "xargs-tried.txt").write_text(ARGS70.replace(" cpus=1", ""))
         (self.esp / "boot-try.log").write_text("old\n")

@@ -341,9 +341,12 @@ non lo sostituisce e non lo modifica.
   apre un programma, ma nelle poche prove fatte con la correzione è successo prima. La
   causa non è nota e su un PC vero non l'abbiamo mai visto. Se capita aspetta
   un minuto; se non si riprende, spegni tenendo premuto il pulsante di accensione: quello
-  che non era salvato si perde. Se capita spesso, F9 → «macOS 27 non parte? Torna a un
-  processore»: nel simulatore, con un processore, lo schermo non si è fermato in un'ora,
-  ma il computer diventa più lento e su un PC vero non è bastato (la voce qui sotto).
+  che non era salvato si perde. Se capita ancora, avvia dalla chiavetta e prova prima F9 →
+  «macOS 27: lo schermo si ferma? Togli o rimetti la correzione delle pause»: le pause di
+  10 secondi tornano, ma il blocco potrebbe capitare meno; si rimette quando vuoi. Se non
+  basta, F9 → «macOS 27 non parte? Torna a un processore»: nel simulatore, con un
+  processore, lo schermo non si è fermato in un'ora, ma il computer diventa più lento e su
+  un PC vero non è bastato (la voce qui sotto).
 - **Un solo processore serve per far partire macOS, non per usarlo a lungo.** Su
   quel NUC8, con un processore solo, la scrivania era molto lenta e lo schermo è
   caduto dopo circa 10 minuti.

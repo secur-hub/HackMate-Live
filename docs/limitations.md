@@ -332,9 +332,12 @@ it neither replaces nor modifies it.
   opened, but in the few trials made it happened sooner with the fix. The cause is
   not known, and we have never seen it on a real PC. If it happens, wait a
   minute; if it does not recover, switch off by holding the power button: anything
-  not saved is lost. If it happens often, F9 → "macOS 27 does not start? Go back to one
-  processor": in the simulator, with one processor, the screen did not stop in an hour,
-  but the computer gets slower, and on one real PC it was not enough (next entry).
+  not saved is lost. If it happens again, start from the stick and first try F9 →
+  "macOS 27: does the screen stop? Remove or put back the fix for the pauses": the
+  10-second pauses return, but the freeze may happen less; you can put the fix back at any time. If
+  that is not enough, F9 → "macOS 27 does not start? Go back to one processor": in the
+  simulator, with one processor, the screen did not stop in an hour, but the computer gets
+  slower, and on one real PC it was not enough (next entry).
 - **One processor is for getting macOS to start, not for using it at length.** On
   that NUC8, with a single processor, the desktop was very slow and the screen went
   down after about 10 minutes.
