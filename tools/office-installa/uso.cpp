@@ -315,7 +315,7 @@ static IDispatch *finta(const WCHAR *prog)
 static LRESULT CALLBACK finestra_finta(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     static HWND menu; static int aperture, misure;
-    if (m == WM_RBUTTONUP) { aperture++; if (!menu) menu = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"Net UI Tool Window", L"menu finto", WS_POPUP | WS_VISIBLE | WS_BORDER, 700, 400, 200, 200, h, NULL, NULL, NULL); return 0; }
+    if (m == WM_RBUTTONUP) { aperture++; if (!menu) menu = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"Net UI Tool Window", L"menu finto", WS_POPUP | WS_BORDER, 700, 400, 200, 200, h, NULL, NULL, NULL); ShowWindow(menu, SW_SHOWNA); return 0; }
     if ((m == WM_KEYDOWN && w == VK_ESCAPE && menu && aperture != 3) || (m == WM_LBUTTONDOWN && menu)) { DestroyWindow(menu); menu = NULL; return 0; }      // il terzo menu non si chiude con Esc
     if (m == WM_SIZE && ++misure == 9) Sleep(9000);        // e una volta la finestra e' lenta
     if (m == WM_DESTROY) PostQuitMessage(0);
