@@ -148,6 +148,11 @@ static NSURL *diApple(void) { return [NSURL fileURLWithPath:@"/System/Library/Co
 static NSURL *attuale(void) { return [NSWorkspace.sharedWorkspace URLForApplicationToOpenContentType:tipo()]; }
 static void predefinita(NSURL *app, void (^poi)(NSError *)) { [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:app toOpenContentType:tipo() completionHandler:poi]; }
 
+// il Finder può metterci molto a rispondere: glielo si chiede senza aspettarlo, se no l'app resta ferma
+static void mostra(NSString *volume) {
+    [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:volume] configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:nil];
+}
+
 @interface App : NSObject <NSApplicationDelegate> @property int lavori; @property BOOL aperto; @property id sveglia; @end
 @implementation App
 - (NSModalResponse)avviso:(NSString *)t testo:(NSString *)s tasti:(NSArray *)b vista:(NSView *)v {
@@ -158,7 +163,7 @@ static void predefinita(NSURL *app, void (^poi)(NSError *)) { [NSWorkspace.share
 - (void)application:(NSApplication *)n openURLs:(NSArray<NSURL *> *)f { self.aperto = YES; for (NSURL *u in f) [self apri:u]; }
 - (void)apri:(NSURL *)u {
     NSString *nome = u.lastPathComponent;
-    for (Immagine *g in tutte()) if ([g.percorso isEqual:u.path] && montata(g)) { [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:g.volume]]; return; }
+    for (Immagine *g in tutte()) if ([g.percorso isEqual:u.path] && montata(g)) { mostra(g.volume); return; }
     Immagine *m = prepara(u);
     if (!m) { [self avviso:[NSString stringWithFormat:@"Non riesco a leggere «%@»", nome] testo:@"Controlla che il file ci sia ancora e che lo scaricamento sia finito." tasti:@[@"OK"] vista:nil]; return; }
     NSAttributedString *l = licenza(m);
@@ -171,7 +176,7 @@ static void predefinita(NSURL *app, void (^poi)(NSError *)) { [NSWorkspace.share
     self.lavori++;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ NSString *e = aggancia(m, pw);
         dispatch_async(dispatch_get_main_queue(), ^{ self.lavori--;
-            if (!e) { [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:m.volume]]; return; }
+            if (!e) { mostra(m.volume); return; }
             togli(m); [self avviso:[NSString stringWithFormat:@"«%@» non si apre", nome] testo:[e substringToIndex:MIN(e.length, 600)] tasti:@[@"OK"] vista:nil]; }); });
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
@@ -196,8 +201,7 @@ static void predefinita(NSURL *app, void (^poi)(NSError *)) { [NSWorkspace.share
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a {
     NSLog(@"chiusura: dischi %lu, lavori %d", (unsigned long)tutte().count, self.lavori);
-    // si smonta prima di spegnere il server. Il lavoro va in un altro filo e qui si continua a rispondere: DiskArbitration
-    // chiede il permesso di smontare anche a noi, e in attesa ferma (o con NSTerminateLater) macOS 26 aspetta a vuoto
+    // si smonta prima di spegnere il server; il lavoro va in un altro filo e qui si continua a rispondere a macOS
     NSDate *basta = [NSDate dateWithTimeIntervalSinceNow:10];
     while (self.lavori && basta.timeIntervalSinceNow > 0) [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
     __block atomic_bool finito; atomic_init(&finito, !tutte().count);
