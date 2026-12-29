@@ -6,12 +6,12 @@ Tipo:    codice vero
 Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
 Che cosa fa:
   Direct2D disegnava tutto con un solo shader grande, che contiene ogni tipo di pennello. L'OpenGL che disegna col processore lo ricompila a
-  ogni stato nuovo e spesso anche a stato uguale, e ogni volta costa molto. Per tinte unite, immagini e testo ora si usa una copia dello
-  stesso shader con solo la parte che serve, creata al primo uso e condivisa come nella 58. Le sfumature usano ancora quello grande.
+  ogni stato nuovo e spesso anche a stato uguale, e ogni volta costa molto. Ora per ogni tipo di pennello (tinta, sfumatura, immagine, testo) si usa una copia
+  dello stesso shader con solo la parte che serve, creata al primo uso e condivisa come nella 58. Quello grande resta per i casi rari.
   Il disegno non cambia.
 
 diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
-index 751d518d0dc789c7e93fc0c8cf51d346924ff684..1d6c248524f6324b1ea01eca6e7951c90029dd00 100644
+index 751d518d0dc789c7e93fc0c8cf51d346924ff684..f46ec359983d7affe5ffc006895d553fbcfef393 100644
 --- a/dlls/d2d1/device.c
 +++ b/dlls/d2d1/device.c
 @@ -117,6 +117,9 @@ static void d2d_clip_stack_pop(struct d2d_clip_stack *stack)
@@ -58,16 +58,20 @@ index 751d518d0dc789c7e93fc0c8cf51d346924ff684..1d6c248524f6324b1ea01eca6e7951c9
      "\n"
      "struct input\n"
      "{\n"
-@@ -5768,11 +5776,22 @@ static const char shape_ps_code[] =
+@@ -5768,11 +5776,26 @@ static const char shape_ps_code[] =
      "{\n"
      "    float4 colour;\n"
      "\n"
-+    "#ifndef COLOUR_BITMAP\n"
++    "#ifndef COLOUR_BRUSH\n"
      "    colour = sample_brush(colour_brush, t0, s0, b0, i.p);\n"
      "    if (opacity_brush.type < BRUSH_TYPE_COUNT)\n"
      "        colour *= sample_brush(opacity_brush, t1, s1, b1, i.p).a;\n"
 +    "#else\n"
-+    "#if COLOUR_BITMAP\n"
++    "#if COLOUR_BRUSH == BRUSH_TYPE_LINEAR\n"
++    "    colour = brush_linear(colour_brush, b0, i.p) * colour_brush.opacity;\n"
++    "#elif COLOUR_BRUSH == BRUSH_TYPE_RADIAL\n"
++    "    colour = brush_radial(colour_brush, b0, i.p) * colour_brush.opacity;\n"
++    "#elif COLOUR_BRUSH == BRUSH_TYPE_BITMAP\n"
 +    "    colour = brush_bitmap(colour_brush, t0, s0, i.p) * colour_brush.opacity;\n"
 +    "#else\n"
 +    "    colour = colour_brush.data[0] * colour_brush.opacity;\n"
@@ -82,21 +86,21 @@ index 751d518d0dc789c7e93fc0c8cf51d346924ff684..1d6c248524f6324b1ea01eca6e7951c9
      "    {\n"
      "        float2 du, dv, df;\n"
      "        float4 uv;\n"
-@@ -5852,6 +5871,13 @@ shape_info[] =
+@@ -5852,6 +5875,13 @@ shape_info[] =
       "curve",                       shape_vs_code_curve,          sizeof(shape_vs_code_curve) - 1},
  };
  
 +/* Drivers may compile the pixel shader again for each combination of render states, and the shader for every kind of
-+ * brush is large. The common draws, with solid colours and bitmaps, use a small variant of it, made on first use. */
-+#define SHAPE_PS_COLOUR_BITMAP      0x1
-+#define SHAPE_PS_OPACITY_BITMAP     0x2
-+#define SHAPE_PS_OUTLINE            0x4
-+#define SHAPE_PS_VARIANT_COUNT      0x8
++ * brush is large. The common draws use a small variant of it for their kind of brush, made on first use. */
++#define SHAPE_PS_COLOUR_BRUSH_MASK  0x3 /* enum d2d_brush_type, up to D2D_BRUSH_TYPE_BITMAP */
++#define SHAPE_PS_OPACITY_BITMAP     0x4
++#define SHAPE_PS_OUTLINE            0x8
++#define SHAPE_PS_VARIANT_COUNT      0x10
 +
  /* The shaders of the shapes are the same for every context, but wined3d and the OpenGL driver compile each shader
   * object on its own, which is slow. The objects are shared by the contexts of the same Direct3D device, also when they
   * belong to different Direct2D devices, and are kept as long as one of these Direct2D devices exists. The render
-@@ -5863,11 +5889,12 @@ struct d2d_shape_shaders
+@@ -5863,11 +5893,12 @@ struct d2d_shape_shaders
      unsigned int refcount;
      ID3D11Device1 *d3d_device;
      struct d2d_shape_resources shapes[D2D_SHAPE_TYPE_COUNT];
@@ -110,7 +114,7 @@ index 751d518d0dc789c7e93fc0c8cf51d346924ff684..1d6c248524f6324b1ea01eca6e7951c9
  static CRITICAL_SECTION shape_shaders_cs;
  static CRITICAL_SECTION_DEBUG shape_shaders_cs_debug =
  {
-@@ -5888,6 +5915,11 @@ static void d2d_shape_shaders_destroy(struct d2d_shape_shaders *shaders)
+@@ -5888,6 +5919,11 @@ static void d2d_shape_shaders_destroy(struct d2d_shape_shaders *shaders)
          if (shaders->shapes[i].il)
              ID3D11InputLayout_Release(shaders->shapes[i].il);
      }
@@ -122,15 +126,16 @@ index 751d518d0dc789c7e93fc0c8cf51d346924ff684..1d6c248524f6324b1ea01eca6e7951c9
      if (shaders->ps)
          ID3D11PixelShader_Release(shaders->ps);
      ID3D11Device1_Release(shaders->d3d_device);
-@@ -5961,6 +5993,67 @@ err:
+@@ -5961,6 +5997,67 @@ err:
      return hr;
  }
  
 +static HRESULT d2d_shape_shaders_create_ps_variant(struct d2d_shape_shaders *shaders, unsigned int variant)
 +{
++    static const char * const brush_types[] = {"0", "1", "2", "3"};
 +    const D3D_SHADER_MACRO defines[] =
 +    {
-+        {"COLOUR_BITMAP", variant & SHAPE_PS_COLOUR_BITMAP ? "1" : "0"},
++        {"COLOUR_BRUSH", brush_types[variant & SHAPE_PS_COLOUR_BRUSH_MASK]},
 +        {"OPACITY_BITMAP", variant & SHAPE_PS_OPACITY_BITMAP ? "1" : "0"},
 +        {"OUTLINE", variant & SHAPE_PS_OUTLINE ? "true" : "false"},
 +        {NULL, NULL},
@@ -155,14 +160,13 @@ index 751d518d0dc789c7e93fc0c8cf51d346924ff684..1d6c248524f6324b1ea01eca6e7951c9
 +        enum d2d_shape_type shape_type, const struct d2d_brush *brush, const struct d2d_brush *opacity_brush)
 +{
 +    struct d2d_shape_shaders *shaders = context->device->shape_shaders;
-+    unsigned int variant = 0;
++    unsigned int variant;
 +    ID3D11PixelShader *ps;
 +    HRESULT hr;
 +
 +    /* Without a brush, as in Clear(), the constant buffer has a solid colour. */
-+    if (brush && brush->type == D2D_BRUSH_TYPE_BITMAP)
-+        variant |= SHAPE_PS_COLOUR_BITMAP;
-+    else if (brush && brush->type != D2D_BRUSH_TYPE_SOLID)
++    variant = brush ? brush->type : D2D_BRUSH_TYPE_SOLID;
++    if (variant > D2D_BRUSH_TYPE_BITMAP)
 +        return context->ps;
 +
 +    if (opacity_brush && opacity_brush->type == D2D_BRUSH_TYPE_BITMAP)
