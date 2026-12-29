@@ -7,7 +7,7 @@ mkdir n big; echo ciao > n/ciao.txt; osacompile -o n/Piccola.app -e 'do shell sc
 c() { hdiutil create -quiet "$@"; }
 c -fs HFS+ -volname ProvaHFS -format UDZO -srcfolder n "hfs più spazi.dmg"; c -fs APFS -volname ProvaAPFS -format ULFO -srcfolder n apfs.dmg; c -fs HFS+ -volname ProvaBZ -format UDBZ -srcfolder n bz.dmg
 c -fs APFS -volname ProvaGrande -format UDRO -srcfolder big grande.dmg; printf 'segreta-prova' | c -encryption AES-256 -stdinpass -fs APFS -volname ProvaPW -format UDZO -srcfolder n pw.dmg
-xattr -w com.apple.quarantine '0081;00000000;Safari;' bz.dmg; head -c 200000 apfs.dmg > rotto.dmg
+xattr -w com.apple.quarantine '0081;00000000;Safari;' bz.dmg; head -c $(( $(stat -f %z apfs.dmg) / 2 )) apfs.dmg > rotto.dmg; ls -l *.dmg
 lim() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 impronta() { (cd "$1" && find . \( -name .Trashes -o -name .fseventsd -o -name .DS_Store \) -prune -o -type f -exec shasum -a 256 {} + -o -type l -exec sh -c 'echo "$1 -> $(readlink "$1")"' x {} \; 2>/dev/null | sort); }
 prova() { local f="$1"; printf '%s' "$2" | "$X" --prova "$f" > o.txt 2>&1 & P=$!; aspetta 60 'grep -q montato o.txt || ! kill -0 $P 2>/dev/null'; cat o.txt | cut -c1-200; }
