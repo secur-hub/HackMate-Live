@@ -22,9 +22,11 @@ echo "== correzioni, in quest'ordine"
 mkdir -p "$uscita/patches"; n=0; cambiati=""
 # Qui il nome di quelle da lasciare fuori, fra spazi. Se la prova del nome o quella delle attività torna rossa escono insieme:
 # 66-schedsvc-rete.patch 71-dnsapi-nome-del-computer.patch 72-wineboot-nome-del-computer.patch
-FUORI="  "
+# La 57 (programmi a 32 bit che cadono sui processori AMD) aspetta le sue prove: per metterla si toglie il suo nome da questa riga.
+FUORI=" 57-wow64cpu-stack-su-amd.patch "
 for p in "$arrack"/patches/wine-11.23-{darwin-msync,display-lock}.patch "$qui/../arrack-velocita/veloce.patch" "$altri/wine-finestre/wine-11.23-foreign-windows.patch" \
-         "$altri"/office-patch/patches/*.patch "$altri"/office-minori/patches/*.patch "$qui/scelta-direct3d.patch" "$qui/caratteri-originali.patch" \
+         "$altri"/office-patch/patches/*.patch "$altri"/office-minori/patches/*.patch \
+         "$altri"/wine-finestre/riaggancio/riaggancio-{win32u,winemac}.patch "$altri/disegno-wined3d/wined3d-misura-prima-della-copia.patch" "$qui/scelta-direct3d.patch" "$qui/caratteri-originali.patch" \
          "$qui/services-lsass-quando-serve.patch" "$qui/mac-ultimo-disegno.patch" "$qui/cartelle-utente.patch"; do
     case "$FUORI" in *" $(basename "$p") "*) echo "lasciata fuori: $(basename "$p")"; continue;; esac
     patch -s -d wine-11.23 -p1 --forward < "$p" || { echo "::error::$(basename "$p") non si applica"; exit 1; }
@@ -38,9 +40,10 @@ UNIX="dlls/ntdll/ntdll.so dlls/win32u/win32u.so dlls/dnsapi/dnsapi.so dlls/winem
 LIB="d2d1 user32 combase kernel32 sppc kernelbase crypt32 ieframe wininet winhttp virtdisk appxdeploymentclient uiautomationcore colorcnv evr mf msi ole32 webservices
  mfsensorgroup wintrust twinapi.appcore kerberos taskschd schedsvc ncrypt ntdll msvcrt ucrtbase xmllite msxml3 ntoskrnl.exe msvcr80 msvcr90 msvcr100 msvcr110 msvcr120
  crtdll msvcr70 msvcr71 msvcrtd services.exe slc wintypes windowscodecs localspl winspool.drv wineps.drv dnsapi wineboot.exe"
+case " $cambiati " in *" wow64cpu "*) LIB+=" wow64cpu";; esac     # solo con la 57
 OFFICE="d3d11 d3d10core dxgi wined3d"
 for d in $cambiati; do case " $(echo $LIB $OFFICE) win32u winemac.drv " in *" $d "*) ;; *) echo "::error::$d cambia ma non si compila"; exit 1;; esac; done
-arch() { case $1 in services.exe|wineboot.exe) echo x86_64;; crtdll|msvcr7*|msvcrtd) echo i386;; *) echo x86_64 i386;; esac; }
+arch() { case $1 in services.exe|wineboot.exe|wow64cpu) echo x86_64;; crtdll|msvcr7*|msvcrtd) echo i386;; *) echo x86_64 i386;; esac; }
 nome() { case $1 in *.exe|*.drv) echo "$1";; *) echo "$1.dll";; esac; }
 dove() { case $1 in services.exe|wineboot.exe) echo "programs/${1%.exe}/$2-windows/$1";; *) echo "dlls/$1/$2-windows/$(nome "$1")";; esac; }
 b=(); for l in $LIB $OFFICE; do for c in $(arch $l); do b+=("$(dove $l $c)"); done; done

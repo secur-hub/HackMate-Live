@@ -6,6 +6,7 @@ NOTE = {
     "wine-11.23-display-lock": ("https://github.com/idiazraz/arrack (cdfc9b1)", "LGPL-2.1 o successiva"),
     "veloce": ("https://github.com/secur-hub/HackMate-Live, tools/arrack-velocita, scritta da noi", "LGPL-2.1 o successiva"),
     "wine-11.23-foreign-windows": ("https://github.com/secur-hub/HackMate-Live, tools/wine-finestre, scritta da noi", "LGPL-2.1 o successiva"),
+    "wined3d-misura-prima-della-copia": ("https://github.com/secur-hub/HackMate-Live, tools/disegno-wined3d, scritta da noi", "LGPL-2.1 o successiva"),
 }
 print("Correzioni a Wine 11.23, nell'ordine in cui si applicano (file | origine | licenza)\n")
 for p in sorted(pathlib.Path(sys.argv[1]).glob("*.patch")):
