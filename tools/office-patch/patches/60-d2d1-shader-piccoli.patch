@@ -1,0 +1,192 @@
+Titolo:  60-d2d1-shader-piccoli
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi, sopra la 58
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23 con le due correzioni di Arrack (msync e display-lock)
+Che cosa fa:
+  Direct2D disegnava tutto con un solo shader grande, che contiene ogni tipo di pennello. L'OpenGL che disegna col processore lo ricompila a
+  ogni stato nuovo e spesso anche a stato uguale, e ogni volta costa molto. Per tinte unite, immagini e testo ora si usa una copia dello
+  stesso shader con solo la parte che serve, creata al primo uso e condivisa come nella 58. Le sfumature usano ancora quello grande.
+  Il disegno non cambia.
+
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index 751d518d0dc789c7e93fc0c8cf51d346924ff684..1d6c248524f6324b1ea01eca6e7951c90029dd00 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -117,6 +117,9 @@ static void d2d_clip_stack_pop(struct d2d_clip_stack *stack)
+     --stack->count;
+ }
+ 
++static ID3D11PixelShader *d2d_device_context_get_ps(struct d2d_device_context *context,
++        enum d2d_shape_type shape_type, const struct d2d_brush *brush, const struct d2d_brush *opacity_brush);
++
+ static void d2d_device_context_draw(struct d2d_device_context *render_target, enum d2d_shape_type shape_type,
+         ID3D11Buffer *ib, unsigned int index_count, ID3D11Buffer *vb, unsigned int vb_stride,
+         struct d2d_brush *brush, struct d2d_brush *opacity_brush)
+@@ -151,7 +154,8 @@ static void d2d_device_context_draw(struct d2d_device_context *render_target, en
+     ID3D11DeviceContext1_VSSetConstantBuffers(context, 0, 1, &vs_cb);
+     ID3D11DeviceContext1_VSSetShader(context, shape_resources->vs, NULL, 0);
+     ID3D11DeviceContext1_PSSetConstantBuffers(context, 0, 1, &ps_cb);
+-    ID3D11DeviceContext1_PSSetShader(context, render_target->ps, NULL, 0);
++    ID3D11DeviceContext1_PSSetShader(context,
++            d2d_device_context_get_ps(render_target, shape_type, brush, opacity_brush), NULL, 0);
+     ID3D11DeviceContext1_RSSetViewports(context, 1, &vp);
+     if (render_target->clip_stack.count)
+     {
+@@ -5627,6 +5631,10 @@ static const char shape_ps_code[] =
+     "#define BRUSH_TYPE_BITMAP   3\n"
+     "#define BRUSH_TYPE_COUNT    4\n"
+     "\n"
++    "#ifndef OUTLINE\n"
++    "#define OUTLINE outline\n"
++    "#endif\n"
++    "\n"
+     "bool outline;\n"
+     "bool is_arc;\n"
+     "struct brush\n"
+@@ -5636,9 +5644,9 @@ static const char shape_ps_code[] =
+     "    float4 data[3];\n"
+     "} colour_brush, opacity_brush;\n"
+     "\n"
+-    "SamplerState s0, s1;\n"
+-    "Texture2D t0, t1;\n"
+-    "Texture2D<float4> b0, b1;\n"
++    "SamplerState s0 : register(s0), s1 : register(s1);\n"
++    "Texture2D t0 : register(t0), t1 : register(t1);\n"
++    "Texture2D<float4> b0 : register(t2), b1 : register(t3);\n"
+     "\n"
+     "struct input\n"
+     "{\n"
+@@ -5768,11 +5776,22 @@ static const char shape_ps_code[] =
+     "{\n"
+     "    float4 colour;\n"
+     "\n"
++    "#ifndef COLOUR_BITMAP\n"
+     "    colour = sample_brush(colour_brush, t0, s0, b0, i.p);\n"
+     "    if (opacity_brush.type < BRUSH_TYPE_COUNT)\n"
+     "        colour *= sample_brush(opacity_brush, t1, s1, b1, i.p).a;\n"
++    "#else\n"
++    "#if COLOUR_BITMAP\n"
++    "    colour = brush_bitmap(colour_brush, t0, s0, i.p) * colour_brush.opacity;\n"
++    "#else\n"
++    "    colour = colour_brush.data[0] * colour_brush.opacity;\n"
++    "#endif\n"
++    "#if OPACITY_BITMAP\n"
++    "    colour *= (brush_bitmap(opacity_brush, t1, s1, i.p) * opacity_brush.opacity).a;\n"
++    "#endif\n"
++    "#endif\n"
+     "\n"
+-    "    if (outline)\n"
++    "    if (OUTLINE)\n"
+     "    {\n"
+     "        float2 du, dv, df;\n"
+     "        float4 uv;\n"
+@@ -5852,6 +5871,13 @@ shape_info[] =
+      "curve",                       shape_vs_code_curve,          sizeof(shape_vs_code_curve) - 1},
+ };
+ 
++/* Drivers may compile the pixel shader again for each combination of render states, and the shader for every kind of
++ * brush is large. The common draws, with solid colours and bitmaps, use a small variant of it, made on first use. */
++#define SHAPE_PS_COLOUR_BITMAP      0x1
++#define SHAPE_PS_OPACITY_BITMAP     0x2
++#define SHAPE_PS_OUTLINE            0x4
++#define SHAPE_PS_VARIANT_COUNT      0x8
++
+ /* The shaders of the shapes are the same for every context, but wined3d and the OpenGL driver compile each shader
+  * object on its own, which is slow. The objects are shared by the contexts of the same Direct3D device, also when they
+  * belong to different Direct2D devices, and are kept as long as one of these Direct2D devices exists. The render
+@@ -5863,11 +5889,12 @@ struct d2d_shape_shaders
+     unsigned int refcount;
+     ID3D11Device1 *d3d_device;
+     struct d2d_shape_resources shapes[D2D_SHAPE_TYPE_COUNT];
+-    ID3D11PixelShader *ps;
++    ID3D11PixelShader *ps, *ps_variants[SHAPE_PS_VARIANT_COUNT];
+ };
+ 
+ static struct list shape_shaders_list = LIST_INIT(shape_shaders_list);
+ static ID3D10Blob *shape_vs_blobs[ARRAY_SIZE(shape_info)], *shape_ps_blob;
++static ID3D10Blob *shape_ps_variant_blobs[SHAPE_PS_VARIANT_COUNT];
+ static CRITICAL_SECTION shape_shaders_cs;
+ static CRITICAL_SECTION_DEBUG shape_shaders_cs_debug =
+ {
+@@ -5888,6 +5915,11 @@ static void d2d_shape_shaders_destroy(struct d2d_shape_shaders *shaders)
+         if (shaders->shapes[i].il)
+             ID3D11InputLayout_Release(shaders->shapes[i].il);
+     }
++    for (i = 0; i < SHAPE_PS_VARIANT_COUNT; ++i)
++    {
++        if (shaders->ps_variants[i])
++            ID3D11PixelShader_Release(shaders->ps_variants[i]);
++    }
+     if (shaders->ps)
+         ID3D11PixelShader_Release(shaders->ps);
+     ID3D11Device1_Release(shaders->d3d_device);
+@@ -5961,6 +5993,67 @@ err:
+     return hr;
+ }
+ 
++static HRESULT d2d_shape_shaders_create_ps_variant(struct d2d_shape_shaders *shaders, unsigned int variant)
++{
++    const D3D_SHADER_MACRO defines[] =
++    {
++        {"COLOUR_BITMAP", variant & SHAPE_PS_COLOUR_BITMAP ? "1" : "0"},
++        {"OPACITY_BITMAP", variant & SHAPE_PS_OPACITY_BITMAP ? "1" : "0"},
++        {"OUTLINE", variant & SHAPE_PS_OUTLINE ? "true" : "false"},
++        {NULL, NULL},
++    };
++    ID3D10Blob *blob;
++    HRESULT hr;
++
++    if (!(blob = shape_ps_variant_blobs[variant]))
++    {
++        if (FAILED(hr = D3DCompile(shape_ps_code, sizeof(shape_ps_code) - 1, "ps", defines, NULL,
++                "main", "ps_4_0", 0, 0, &blob, NULL)))
++            return hr;
++        shape_ps_variant_blobs[variant] = blob;
++    }
++
++    return ID3D11Device1_CreatePixelShader(shaders->d3d_device, ID3D10Blob_GetBufferPointer(blob),
++            ID3D10Blob_GetBufferSize(blob), NULL, &shaders->ps_variants[variant]);
++}
++
++/* The shader stays valid as long as the device of the context. */
++static ID3D11PixelShader *d2d_device_context_get_ps(struct d2d_device_context *context,
++        enum d2d_shape_type shape_type, const struct d2d_brush *brush, const struct d2d_brush *opacity_brush)
++{
++    struct d2d_shape_shaders *shaders = context->device->shape_shaders;
++    unsigned int variant = 0;
++    ID3D11PixelShader *ps;
++    HRESULT hr;
++
++    /* Without a brush, as in Clear(), the constant buffer has a solid colour. */
++    if (brush && brush->type == D2D_BRUSH_TYPE_BITMAP)
++        variant |= SHAPE_PS_COLOUR_BITMAP;
++    else if (brush && brush->type != D2D_BRUSH_TYPE_SOLID)
++        return context->ps;
++
++    if (opacity_brush && opacity_brush->type == D2D_BRUSH_TYPE_BITMAP)
++        variant |= SHAPE_PS_OPACITY_BITMAP;
++    else if (opacity_brush)
++        return context->ps;
++
++    if (shape_type == D2D_SHAPE_TYPE_OUTLINE || shape_type == D2D_SHAPE_TYPE_BEZIER_OUTLINE
++            || shape_type == D2D_SHAPE_TYPE_ARC_OUTLINE)
++        variant |= SHAPE_PS_OUTLINE;
++
++    EnterCriticalSection(&shape_shaders_cs);
++    if (!shaders->ps_variants[variant] && FAILED(hr = d2d_shape_shaders_create_ps_variant(shaders, variant)))
++    {
++        WARN("Failed to create pixel shader variant %#x, hr %#lx.\n", variant, hr);
++        shaders->ps_variants[variant] = shaders->ps;
++        ID3D11PixelShader_AddRef(shaders->ps);
++    }
++    ps = shaders->ps_variants[variant];
++    LeaveCriticalSection(&shape_shaders_cs);
++
++    return ps;
++}
++
+ static bool d2d_factory_owns_device(const struct d2d_factory *factory, ID3D11Device1 *d3d_device)
+ {
+     ID3D11Device1 *factory_device;

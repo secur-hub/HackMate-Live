@@ -316,7 +316,7 @@ jobs:
           for q in arrack/patches/wine-11.23-{darwin-msync,display-lock}.patch; do patch -s -d wine-11.23 -p1 --forward < "$q"; done
           PATH="$PWD/mingw/bin:$PATH"; mkdir build; fatte=0
           nomi() { llvm-readobj --coff-exports "$1" | awk '/^ *Name:/{print $2}' | sort -u; }
-          for v in 50 54 58 59; do
+          for v in 50 54 58 59 60; do
             for q in tools/office-patch/patches/*.patch; do n=$(basename "$q" | cut -c1-2); [ "$n" -gt $fatte ] && [ "$n" -le $v ] || continue; patch -s -d wine-11.23 -p1 --forward < "$q"; done; fatte=$v
             [ -f build/Makefile ] || (cd build && CROSSCFLAGS=-O2 ../wine-11.23/configure --enable-archs=i386,x86_64 --disable-tests --without-x --without-gstreamer --without-gnutls --without-sdl --without-freetype \
               --without-krb5 --without-gssapi > configure.log 2>&1) || { tail -30 build/configure.log; exit 1; }
@@ -332,7 +332,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(contains(github.event.head_commit.message, '[durata]') && '[{"nome":"disegno"},{"nome":"durata"},{"nome":"immagini","giri":10,"modi":"wic hwnd-nuovo","varianti":"54 58 59"}]' || contains(github.event.head_commit.message, '[stati]') && '[{"nome":"stati"},{"nome":"disegni","giri":4,"varianti":"58","modi":"fermo solo-testo tiene","conta":"1"},{"nome":"disegni-soli","giri":4,"varianti":"58","modi":"solo-immagini solo-immagine solo-alterna hwnd","conta":"1"}]' || '[{"nome":"contesti","giri":10,"modi":"fermo tiene contesto effetti","varianti":"50 54 58"},{"nome":"finestre","giri":10,"modi":"compatibile dxgi hwnd hwnd-nuovo finestra dispositivo","varianti":"58 54"},{"nome":"disegno"}]') }}
+        include: ${{ fromJSON(contains(github.event.head_commit.message, '[piccoli]') && '[{"nome":"disegno","varianti":"59 60"},{"nome":"durata","varianti":"60"},{"nome":"piccoli-a","giri":8,"modi":"fermo tiene hwnd-nuovo wic","varianti":"59 60"},{"nome":"piccoli-b","giri":8,"modi":"fermo tiene hwnd-nuovo wic","varianti":"60 59"}]' || contains(github.event.head_commit.message, '[durata]') && '[{"nome":"disegno"},{"nome":"durata"},{"nome":"immagini","giri":10,"modi":"wic hwnd-nuovo","varianti":"54 58 59"}]' || contains(github.event.head_commit.message, '[stati]') && '[{"nome":"stati"},{"nome":"disegni","giri":4,"varianti":"58","modi":"fermo solo-testo tiene","conta":"1"},{"nome":"disegni-soli","giri":4,"varianti":"58","modi":"solo-immagini solo-immagine solo-alterna hwnd","conta":"1"}]' || '[{"nome":"contesti","giri":10,"modi":"fermo tiene contesto effetti","varianti":"50 54 58"},{"nome":"finestre","giri":10,"modi":"compatibile dxgi hwnd hwnd-nuovo finestra dispositivo","varianti":"58 54"},{"nome":"disegno"}]') }}
     name: ricompila (${{ matrix.nome }})
     runs-on: macos-15-intel
     timeout-minutes: 120
@@ -361,16 +361,16 @@ jobs:
           ./stati p/sorgenti 2>&1 | tee stati.txt; { echo '```'; cat stati.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; grep -q 'STATI FINITI' stati.txt
       - name: Disegnatori creati e buttati, memoria, chiusura, più fili
         if: matrix.nome == 'durata'
-        run: bash tools/office-patch/ricompila/durata.sh p registri "59 54" 2>&1 | tee durata.txt; e=${PIPESTATUS[0]}; { echo '```'; cat durata.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
-      - name: Prove di disegno, prima e dopo le patch 58 e 59
+        run: bash tools/office-patch/ricompila/durata.sh p registri "${{ matrix.varianti || '59 54' }}" 2>&1 | tee durata.txt; e=${PIPESTATUS[0]}; { echo '```'; cat durata.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - name: Prove di disegno, prima e dopo le patch
         if: matrix.nome == 'disegno'
         run: |
           gh run download "$PACCHETTO" -R "$GITHUB_REPOSITORY" -n programmi-prove-office -D uscita-prove; export GRAFICA="$PWD/p/opengl-processore.dylib" WINEDLLPATH_FIRST="$PWD/p/motore/lib/wine-wined3d"; M=p/motore
-          for v in 54 59; do
+          V="${{ matrix.varianti || '54 59' }}"; for v in $V; do
             for c in x86_64:system32: i386:syswow64:-32; do IFS=: read -r a s x <<< "$c"; for d in "$M/lib/wine/$a-windows" "$M/template/drive_c/windows/$s"; do cp "p/d2d1-$v$x.dll" "$d/d2d1.nuovo"; mv -f "$d/d2d1.nuovo" "$d/d2d1.dll"; done; done
             bash tools/office-patch/prova.sh $M d$v registri
           done
-          bash tools/office-patch/confronta.sh registri "d54 d59" d59 > confronto.txt && e=0 || e=1; cat confronto.txt; { echo '```'; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+          bash tools/office-patch/confronta.sh registri "d${V% *} d${V#* }" d${V#* } > confronto.txt && e=0 || e=1; cat confronto.txt; { echo '```'; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "registri-ricompila-${{ matrix.nome }}", path: "registri/*.txt\nregistri/*.log\nregistri/sorgenti/*", retention-days: 14, if-no-files-found: ignore }
