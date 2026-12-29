@@ -526,7 +526,7 @@ class Dialogo(Base):
 
     def accendi(self):
         # senza il file di root, e senza la data del cambio, la password vale come quella pubblica: niente domanda, e la finestra lo spiega
-        if not ACCESSO.exists():
+        if perl("print password_pubblica()") == "1":                          # sui Mac di GitHub la password è stata cambiata, su Linux non si sa
             self.manda(t="esegui", id="c0", passo="comandi")
             m = self.esito("c0")
             self.assertEqual((m["livello"], "pubblica" in m["testo"]), ("errore", True))
@@ -569,6 +569,7 @@ class Dialogo(Base):
         self.accendi()
         self.dice(tipo="vista")
         self.manda(t="comando", id="e", testo="echo ciao 10.1.2.3; echo /Users/tizio/x; (sleep 300) & exit 3")
+        self.risponde(self.chiesto("echo ciao 10.1.2.3; echo /Users/tizio/x; (sleep 300) & exit 3"))       # parla di /Users: chiede
         m = self.esito("e")
         self.assertEqual((m["testo"], "ciao [ip]" in m["dettagli"], "tizio" in m["dettagli"]), ("Finito, codice 3", True, False))
         self.assertTrue(any(r["tipo"] == "comando" and r["testo"].startswith("$ echo ciao") for r in self.doc()["righe"]))
