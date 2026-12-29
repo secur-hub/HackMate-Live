@@ -1112,8 +1112,8 @@ sub controllo_negato {    # l'esito per chi assiste, se il controllo completo no
     $blocco = password_pubblica();
     return 0 unless $blocco;
     riga(L('Controllo completo rifiutato: la password del Mac non è sicura', 'Full control refused: the Mac password is not safe'), 'male');
-    esito($r, 'errore', $blocco == 2 ? L('Non si accende: su questo Mac è rimasta la password della copia, perché quella della guida non è stata scritta. Va installato di nuovo. Controlli e rapporto funzionano',
-            'It cannot be turned on: this Mac still has the password of the copy, because the one from the guide was not written. It must be installed again. Checks and report work')
+    esito($r, 'errore', $blocco == 2 ? L('Controlli e rapporto funzionano. Il controllo completo non si accende: su questo Mac è rimasta la password della copia, perché quella della guida non è stata scritta. Solo per averlo, macOS va installato di nuovo',
+            'Checks and report work. Full control cannot be turned on: this Mac still has the password of the copy, because the one from the guide was not written. Only to have it, macOS must be installed again')
         : L('Non si accende: la password pubblica proposta dalla guida apre ancora questo Mac, o non si riesce a escluderlo. La cambia chi è davanti, in Impostazioni di Sistema, Utenti e gruppi. Controlli e rapporto funzionano',
             'It cannot be turned on: the public password suggested by the guide still opens this Mac, or this cannot be ruled out. Who is at the Mac changes it in System Settings, Users & Groups. Checks and report work'));
     return 1;

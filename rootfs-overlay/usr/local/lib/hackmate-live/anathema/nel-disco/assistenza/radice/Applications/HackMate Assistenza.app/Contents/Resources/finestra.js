@@ -177,8 +177,8 @@ function run(argv) {
         ? L('CONTROLLO COMPLETO ACCESO: può eseguire comandi come te. Si spegne se chiudi, copri o riduci questa finestra. Non scrivere mai la password in una finestra che compare da sola.',
           'FULL CONTROL IS ON: they can run commands as you. It turns off if you close, cover or minimize this window. Never type your password in a window that appears by itself.')
         : d.blocco === 2 ? L(
-          'Il controllo completo resta spento: su questo Mac è rimasta la password della copia, perché quella scelta nella guida non è stata scritta. Va installato di nuovo. I controlli e il rapporto funzionano lo stesso.',
-          'Full control stays off: this Mac still has the password of the copy, because the one chosen in the guide was not written. It must be installed again. Checks and report work anyway.')
+          'I controlli e il rapporto funzionano normalmente. Solo il controllo completo resta spento: su questo Mac è rimasta la password della copia, perché quella scelta nella guida non è stata scritta. Per avere anche quello, e solo per quello, macOS va installato di nuovo.',
+          'Checks and report work normally. Only full control stays off: this Mac still has the password of the copy, because the one chosen in the guide was not written. To have that too, and only for that, macOS must be installed again.')
         : d.blocco ? L(
           'Il controllo completo resta spento: la password proposta dalla guida di HackMate, che è pubblica, apre ancora questo Mac o un suo amministratore, o non si riesce a escluderlo. Cambiala in Impostazioni di Sistema, Utenti e gruppi, e fallo chiedere di nuovo. I controlli e il rapporto funzionano lo stesso.',
           'Full control stays off: the password suggested by the HackMate guide, which is public, still opens this Mac or one of its administrators, or this cannot be ruled out. Change it in System Settings, Users & Groups, then have them ask again. Checks and report work anyway.')
