@@ -41,10 +41,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: programmi-nostri, path: nostri, retention-days: 7 }
 
-  app:              # si compila e si monta per x86_64 senza avviare Wine: va bene un Mac con Apple Silicon, quelli Intel restano alle prove
+  app:              # si compila e si monta per x86_64; i Mac con Apple Silicon di GitHub il 29/12 non arrivavano mai
     needs: controlli
     if: "!contains(github.event.head_commit.message, 'solo controlli')"
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
