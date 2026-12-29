@@ -73,9 +73,10 @@ solo script per programmi di macOS: `finestra.js` (`osascript`) è la finestra, 
   quelli da amministratore troppo lunghi per leggersi tutti nella richiesta.
 - **La password proposta dalla guida è pubblica**: finché apre questo Mac il controllo completo non si accende, e restano i controlli
   e il rapporto. Il programma prova quella e nessun'altra (`dscl . -authonly`), per chi usa il Mac e per ogni amministratore, quando
-  si chiede il controllo completo e di nuovo dopo ACCETTO. Vale come cambiata solo con `eDSAuthFailed`; ogni altra risposta blocca.
+  si chiede il controllo completo (al massimo una volta ogni 30 secondi) e di nuovo dopo ACCETTO. Vale come cambiata solo con `eDSAuthFailed`; ogni altra risposta blocca.
   `/usr/local/hackmate/accesso.conf` (`hana.write_access()`) dice solo che cosa ha messo la guida; con `copia` il blocco resta,
-  perché quella password non è scritta sul Mac e non si può provare.
+  perché quella password non è scritta sul Mac e non si può provare. Non coperti: un amministratore rinominato, gli amministratori
+  dentro gruppi annidati, una password rimessa a quella pubblica mentre il controllo completo è già acceso.
 - I comandi che danno una password a `su`, `osascript`, `dscl`, `security` e simili si rifiutano, e `sudo` vale solo come prima
   parola del comando. Anche questo aiuta contro gli sbagli e non è una barriera: un testo si può sempre scrivere in un altro modo.
 - Se non si riesce a sapere se lo schermo è sbloccato, o se la finestra non si vede bene, il controllo completo si spegne.

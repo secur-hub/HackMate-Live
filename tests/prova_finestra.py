@@ -85,6 +85,9 @@ t = finche(lambda t: "Full control stays off" in t and "Users & Groups" in t, "p
 assert "type ACCEPT" not in t
 print("cambiata:", root(f"dscl . -passwd /Users/hmlprova '{PUBBLICA}' prova-$(uuidgen); echo $?"))
 print("dscl con quella di prima:", root(f"dscl . -authonly hmlprova '{PUBBLICA}'; echo $?"))
+c.manda(t="esegui", id="presto", passo="comandi")
+assert "Too soon" in c.esito("presto")["testo"]
+time.sleep(31)
 c.manda(t="esegui", id="cc", passo="comandi")
 finche(lambda t: "type ACCEPT" in t, "chiede il controllo completo")
 premi("Accept")
