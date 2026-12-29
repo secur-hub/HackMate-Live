@@ -1536,9 +1536,11 @@ class AnathemaScreen(StepScreen):
                 which_en = ("the HDMI sockets, if any, will probably stay dark" if ports == "BCD" else
                             f"the HDMI socket (output {', '.join(ports)}) will probably stay dark")
                 found.append(L(f"Schermo: con questi driver macOS usa solo le uscite DisplayPort, {which_it}. Collega il "
-                               "monitor a una presa DisplayPort (va bene anche un adattatore attivo da DisplayPort a HDMI).",
+                               "monitor a una presa DisplayPort: un monitor HDMI con un adattatore da DisplayPort "
+                               "a HDMI è a rischio.",
                                f"Display: with these drivers macOS uses only the DisplayPort outputs, {which_en}. Connect "
-                               "the monitor to a DisplayPort socket (an active DisplayPort to HDMI adapter is fine too)."))
+                               "the monitor to a DisplayPort socket: an HDMI monitor through a DisplayPort to HDMI "
+                               "adapter is at risk."))
             if plan.get("network") == "wifi" and not plan.get("wifi"):
                 found.append(L("Rete: non ho trovato una scheda Ethernet che macOS 27 sappia guidare. Aggiungo da solo gli "
                                "adattatori da USB a Ethernet con chip Realtek (RTL8153, RTL8156) o ASIX (AX88179): "
