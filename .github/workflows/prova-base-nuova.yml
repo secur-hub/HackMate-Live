@@ -4,6 +4,9 @@
 #   calda    copia nuova: FAT32 pulita appena c'è la Scrivania, exFAT, la stessa a 15 minuti e poi con lo schermo bloccato, infine una non espulsa
 #   calda-sveglia   lo stesso senza lasciar bloccare lo schermo: l'ultima dopo 45 minuti
 #   accesa   copia nuova: la stessa FAT32 già inserita all'accensione, poi tolta e rimessa
+#   accese-it-iso, accese-it, accese-en-iso, accese-en   quante volte una FAT32 già inserita all'accensione non si apre (52554812438): più accensioni,
+#            ognuna dal disco appena scritto; macOS in italiano o in inglese, con o senza una ISO nell'altra presa. Se non si apre, registri e rimedi
+#   accese-dopo   come accese-it-iso, ma sempre lo stesso disco: le accensioni dopo la prima
 #   dmg      copia nuova: due .dmg fatti da noi (HFS+ e FAT) con hdiutil, diskutil e doppio clic: aggancio e montaggio
 #   blocco-mac  su un Mac vero di GitHub: con lo schermo bloccato che cosa fa macOS a un disco nuovo (un'immagine nostra, non USB)
 #   dmg-mac  i nostri .dmg su un Mac vero di GitHub: hdiutil li accetta?
@@ -75,7 +78,7 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          assert parti and not set(parti) - {"accese-it-iso", "accese-it", "accese-en-iso", "accese-en", "accese-dopo", "usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-2", "-4", "-4-media") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-italiano", "accesso-italiano-base", "accesso-inglese", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "metal-4", "cestino", "cestino-inglese", "cestino-vecchio", "attesa-f9", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -329,7 +332,7 @@ jobs:
         run: |
           [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
           case $PARTE in *vecchio|attesa-letta) R=$VECCHIA ;; *) R=$NUOVA ;; esac; C=$COPIA_NUOVA; D=oggi
-          case $PARTE in accesso-*-vecchio|porte*-vecchio) V=; C=$COPIA_VECCHIA ;; *vecchio|attesa-letta) V=$CHIAVETTA_VECCHIA; D=vecchia ;; metal*|riserva*|attesa-lunga*|attesa-f9) V=$CHIAVETTA_DA ;; *) V= ;; esac
+          case $PARTE in accesso-*-vecchio|porte*-vecchio) V=; C=$COPIA_VECCHIA ;; *vecchio|attesa-letta) V=$CHIAVETTA_VECCHIA; D=vecchia ;; metal*|riserva*|attesa-lunga*|attesa-f9|accese*) V=$CHIAVETTA_DA ;; *) V= ;; esac
           { echo "ANATHEMA_REV=$R"; echo "CHIAVETTA=$V"; echo "COPIA=$C"; echo "LIVE_USATA=$D"; } >> "$GITHUB_ENV"
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
           command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
@@ -347,7 +350,7 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}", CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", HML_CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", TMPDIR: /work/tmp }
         run: |
           sudo apt-get update -qq; sudo apt-get install -y -qq socat mtools dosfstools gdisk p7zip-full exfatprogs hfsprogs ntfs-3g >/dev/null
-          case $PARTE in usb|calda*|accesa*|dmg*) false ;; esac || sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null || echo "senza moduli in più: exFAT e HFS+ forse non si aprono da Linux"
+          case $PARTE in usb|calda*|accesa*|accese*|dmg*) false ;; esac || sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null || echo "senza moduli in più: exFAT e HFS+ forse non si aprono da Linux"
           git fetch -q --depth 1 origin "$H7"; mkdir -p /work/sim; git archive "$H7" tools/ricerca-desktop/a39 tools/simulatore-igpu | tar -x -C /work/sim
           case $PARTE in cestino*) sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-ita python3-pil >/dev/null ;; esac
           case $PARTE in attesa-lunga*|metal*) python3 -I $B/conta-interruzioni.py /work/sim/tools/simulatore-igpu/hml-igd.c ;; esac
@@ -409,7 +412,7 @@ jobs:
           fase() { sudo unshare -n chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin ANATHEMA_REV="$ANATHEMA_REV" "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -12 /work/fase.txt; }
           CPU=tutti; NEL=; PW=; QUALE=; ITA=it      # due password di prova, pubbliche; la prima è quella che propone la guida
           case $PARTE in accesso-base*|accesso-italiano-base|accesso-inglese) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta*) QUALE=scelta PW='Scelta,2027.$%' ;; accesso-italiano) QUALE=scelta PW='Scelta-2027.@' ;; esac
-          case $PARTE in accesso-inglese|cestino-inglese|calda*) ITA=no ;; esac      # calda scrive la password della copia con i tasti americani
+          case $PARTE in accesso-inglese|cestino-inglese|calda*|accese-en*) ITA=no ;; esac      # calda scrive la password della copia con i tasti americani
           [ $PARTE != attesa-f9 ] || NEL=prova
           case $PARTE in cestino|cestino-inglese) NEL=cestino ;; esac      # nella -vecchio lo script si lancia a mano, come su un disco già installato
           case $PARTE in
@@ -441,12 +444,17 @@ jobs:
             sudo grep -rqF -e "$PW" "$A/work/logs" "$A/work/m27/scritto.txt" && { echo "::error::la password è finita in un registro"; exit 1; } || echo "ESITO password in nessun registro SI" | tee -a /work/prova.txt
           fi
           # servizio di prova e, tranne nelle prove della password, accesso automatico: solo in questo disco
-          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb) echo usb ;; metal*) echo metal ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-i*) echo "accesso-${PARTE:8:8}" ;; accesso-*) echo accesso ;; cestino*) echo cestino ;; *-media*) echo attesa-media ;; attesa-lunga*) echo attesa-lunga ;; attesa-f9) echo pause ;; attesa-*) echo attesa ;; porte*) echo porte ;; *) echo breve ;; esac | sudo tee "$H/modo"
-          : > /work/attese; case $PARTE in usb) Z=; F=crea ;; calda*|accesa*) Z=dischi; F=crea ;; dmg*) Z=; F=dmg ;; porte|porte-vecchio|cestino*) Z=porte; F=crea ;; *) F= ;; esac
+          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb) echo usb ;; accese-dopo) echo accese-dopo ;; accese*) echo accese ;; metal*) echo metal ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-i*) echo "accesso-${PARTE:8:8}" ;; accesso-*) echo accesso ;; cestino*) echo cestino ;; *-media*) echo attesa-media ;; attesa-lunga*) echo attesa-lunga ;; attesa-f9) echo pause ;; attesa-*) echo attesa ;; porte*) echo porte ;; *) echo breve ;; esac | sudo tee "$H/modo"
+          : > /work/attese; case $PARTE in usb) Z=; F=crea ;; calda*|accesa*) Z=dischi; F=crea ;; accese*) Z=accese; F=crea ;; dmg*) Z=; F=dmg ;; porte|porte-vecchio|cestino*) Z=porte; F=crea ;; *) F= ;; esac
           if [ -n "$F" ]; then mkdir -p /work/usb; sudo GRUPPO=$Z bash $B/chiavette.sh $F /work/usb; cp /work/usb/attese /work/attese; fi
+          if [[ $PARTE = accese* ]]; then      # la ISO in piccolo della prova in cui è successo: FAT, HFS+ e una partizione in più
+            sudo apt-get install -y -qq grub-common grub-pc-bin grub-efi-amd64-bin xorriso >/dev/null; mkdir -p /work/iso; echo prova > /work/iso/nota.txt; head -c 200000 /dev/urandom > /work/iso/dati
+            sudo grub-mkrescue --locales="" --themes="" --fonts="" -o /work/iso.raw /work/iso -- -volid HMLISO >/work/iso.log 2>&1 || { tail -5 /work/iso.log; exit 1; }
+            sudo chmod a+rw /work/iso.raw; truncate -s $(($(stat -c %s /work/iso.raw) + 64 * 1048576)) /work/iso.raw; sgdisk -e /work/iso.raw >/dev/null; sgdisk -n 9:0:+32M -t 9:8300 /work/iso.raw >/dev/null; sgdisk -p /work/iso.raw | tail -7
+          fi
           [ "$F" != dmg ] || sudo cp /work/usb/HMLDMGH.dmg /work/usb/HMLDMGF.dmg "$H/"
           printf '%s' "$PW" | sudo tee "$H/parola" >/dev/null; sudo cat "$A/work/m27/credentials/user" | tr -d '\n' | sudo tee "$H/utente" >/dev/null
-          sudo cp $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"; sudo cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/cestino/radice/usr/local/hackmate/cestino.sh "$H/rimedio.sh"
+          sudo cp $B/prova.sh $B/accesso.sh $B/dischi.sh $B/accese.sh $B/cestino.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"; sudo cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/cestino/radice/usr/local/hackmate/cestino.sh "$H/rimedio.sh"
           sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
             set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
             for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
@@ -458,7 +466,7 @@ jobs:
             dmg=(); for f in $H/*.dmg; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
             $AM "$dove" --volume M27 "${ops[@]}" mkdir /usr/local/hml-b85 --mode 755 --owner 0:0 \
               put /usr/local/hml-b85/prova.sh --from $H/prova.sh --mode 755 --owner 0:0 put /usr/local/hml-b85/modo --from $H/modo --mode 644 --owner 0:0 \
-              put /usr/local/hml-b85/accesso.sh --from $H/accesso.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/dischi.sh --from $H/dischi.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/cestino.sh --from $H/cestino.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/rimedio.sh --from $H/rimedio.sh --mode 644 --owner 0:0 \
+              put /usr/local/hml-b85/accesso.sh --from $H/accesso.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/dischi.sh --from $H/dischi.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/accese.sh --from $H/accese.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/cestino.sh --from $H/cestino.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/rimedio.sh --from $H/rimedio.sh --mode 644 --owner 0:0 \
               put /usr/local/hml-b85/parola --from $H/parola --mode 600 --owner 0:0 put /usr/local/hml-b85/utente --from $H/utente --mode 600 --owner 0:0 \
               put /usr/local/hml-b85/attese --from $H/attese --mode 644 --owner 0:0 \
               put /Library/LaunchDaemons/org.hackmate.b85.plist --from $H/org.hackmate.b85.plist --mode 644 --owner 0:0 "${dmg[@]}" | tail -3
@@ -488,8 +496,10 @@ jobs:
           avvia() { # avvia NOME MINUTI PROCESSORI: un avvio, che si spegne da solo
             local n=$1 t0 g igd=() dischi=() smp=4,sockets=1,cores=2,threads=2; t0=$(date +%s); touch "serial-$n.log"; echo "== avvio $n (al massimo $2 minuti)"
             if [[ $PARTE = metal* || $PARTE = attesa-* ]]; then [[ $PARTE = attesa-lunga-4* || $PARTE = metal-4 ]] || smp=1; [[ $PARTE != attesa-lunga-2* ]] || smp=2; igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,romfile=/work/hml-gop.rom"); else igd=(-device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080); fi
-            local porte=; case $PARTE in usb) porte="FAT:1 EXFAT:2 HFS:5 NTFS:6" ;; accesa*) dischi+=(-drive file=usb/HMLMBR.raw,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,port=1,drive=u0,id=s0,removable=on) ;; esac
-            local disco=(-drive file=mac.raw,format=raw,if=none,id=d2,discard=unmap)
+            local porte=; case $PARTE in usb) porte="FAT:1 EXFAT:2 HFS:5 NTFS:6" ;; accesa*) dischi+=(-drive file=usb/HMLMBR.raw,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,port=1,drive=u0,id=s0,removable=on) ;;
+              accese*) dischi+=(-drive file=usb/HMLFATG.raw,format=raw,if=none,id=u0,snapshot=on -device usb-storage,bus=xhci.0,port=1,drive=u0,id=s0,removable=on)
+                case $PARTE in *iso|accese-dopo) dischi+=(-drive file=iso.raw,format=raw,if=none,id=u9,snapshot=on -device usb-storage,bus=xhci.0,port=2,drive=u9,id=s9,removable=on) ;; esac ;; esac
+            local disco=(-drive "file=${IMMAGINE:-mac.raw},format=${FORMATO:-raw},if=none,id=d2,discard=unmap")
             [ -z "${REGISTRA:-}" ] || disco=(-blockdev driver=file,node-name=dati,filename=mac.raw -blockdev "driver=file,node-name=reg,filename=$REGISTRA" -blockdev driver=blklogwrites,node-name=d2,file=dati,log=reg)
             # porte-corrente: il firmware tiene le sue variabili nella flash finta, come un PC vero (con «secure» il nostro OVMF non ci riesce
             # e le scrive in un file NvVars sulla EFI, prima del caricatore); e il riavvio che chiede il caricatore si fa davvero
@@ -512,7 +522,7 @@ jobs:
                   if [ "$che" = TOGLI ]; then mon "device_del s$x"; else mon "drive_add 0 file=usb/$x.raw,format=raw,if=none,id=u$y"; sleep 1; mon "device_add usb-storage,bus=xhci.0,port=$presa,drive=u$y,id=s$y,removable=on"; fi; done
                 for v in $porte; do x=${v%:*}
                   if [ ! -e "messa-$x" ] && sudo grep -aq "HMLBN PRONTO HML$x" "serial-$n.log"; then touch "messa-$x"; sleep 2; mon "device_add usb-storage,bus=xhci.0,port=${v#*:},drive=u$x,id=s$x,removable=on"; echo "$(( $(date +%s) - t0 )) s: infilata HML$x"; fi; done
-                if sudo grep -aqE 'HMLBN CHIUSO|^panic\(cpu' "serial-$n.log"; then fine=$((fine + 1)); [ $fine -lt 18 ] || { mon quit; break; }; fi
+                if sudo grep -aqE 'HMLBN CHIUSO|^panic\(cpu' "serial-$n.log"; then fine=$((fine + 1)); [ $fine -lt ${GRAZIA:-18} ] || { mon quit; break; }; fi
               done ) & g=$!
             sudo docker run --rm --privileged --network host --device /dev/kvm -v /work:/work -w /work hml-qemu-b85 timeout $(($2 * 60)) qemu-system-x86_64 \
               -machine q35,accel=kvm,smm=on -cpu Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc -smp $smp -m 8G -display none -vga none $fermo \
@@ -582,6 +592,18 @@ jobs:
             for x in FAT EXFAT HFS; do for c in vista lettura scrittura; do grep -aqE "HMLBN ESITO HML$x $c (SI|\(nessun)" serial-usb.log || { echo "::error::HML$x: $c"; male=1; }; done; done
             grep -aq 'HMLBN ESITO HMLNTFS non blocca niente SI' serial-usb.log || { echo "::error::NTFS"; male=1; }
             sudo bash "$G/$B/chiavette.sh" guarda /work/usb /work/serial-usb.log | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ] && [ -z "${male:-}" ] ;;
+          accese*)
+            sudo cp vars.fd vars0.fd; mkdir -p rapporto; python3 -I "$G/$B/ricevi.py" /work/rapporto & web=$!; T0=$(date +%s); fatte=0
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+              [ $(( $(date +%s) - T0 )) -lt 5400 ] || { echo "basta così: 90 minuti"; break; }
+              rm -f fatto-*; echo "a$i" > rapporto/giro; IMMAGINE=mac.raw FORMATO=raw GRAZIA=18
+              if [ $PARTE != accese-dopo ]; then
+                sudo cp vars0.fd vars.fd; sudo rm -f giro.qcow2; sudo docker run --rm -v /work:/work -w /work hml-qemu-b85 qemu-img create -q -f qcow2 -b mac.raw -F raw giro.qcow2; IMMAGINE=giro.qcow2 FORMATO=qcow2 GRAZIA=2; fi
+              avvia "a$i" 25 4 || { echo "ESITO accensione $i NON VALIDA" | tee -a prova.txt; continue; }
+              fatte=$((fatte + 1)); r=$(grep -ao 'HMLBN ESITO rimedio .*' "serial-a$i.log" | tr -d '\r' | cut -c21- | awk '!v[$0]++' | tr '\n' ';')
+              if grep -aq 'HMLBN ESITO aperta da sola SI' "serial-a$i.log"; then echo "ESITO accensione $i: aperta da sola SI"; else echo "ESITO accensione $i: aperta da sola NO; rimedi: $r"; fi | tee -a prova.txt
+            done; kill $web 2>/dev/null || true; rm -f rapporto/giro
+            echo "ESITO $PARTE: aperta da sola $(grep -c 'aperta da sola SI' prova.txt || true) volte su $fatte" | tee -a prova.txt; [ $fatte -ge 3 ] ;;
           calda*|accesa*)
             avvia "$PARTE" 75 4 || male=1; sudo GRUPPO=dischi bash "$G/$B/chiavette.sh" guarda /work/usb | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ] || male=1
             case $PARTE in calda*) v="subito exfat mezza"; [[ $PARTE != calda-sveglia* ]] || v="$v tardi" ;; *) v="accesa rimessa" ;; esac

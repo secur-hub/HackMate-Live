@@ -5,10 +5,11 @@
 #                                                    volume; con SERIALE confronta con le righe «HMLBN IMPRONTA»
 # Con GRUPPO=dischi: HMLMBR (FAT32 pulita con tabella MBR), HMLEXFAT e HMLFATSP (FAT32 sana, con il segno di una chiavetta non espulsa).
 #   sudo chiavette.sh dmg CARTELLA                   HMLDMGH.dmg (HFS+) e HMLDMGF.dmg (FAT), compressi, con un file da leggere
+# Con GRUPPO=accese: HMLFATG (FAT32 pulita con tabella GPT, come quella della run 52554812438).
 # Se Linux qui non sa aprire HFS+, il file di partenza manca (attese non ne parla) e resta il controllo di fsck.hfsplus.
 set -uo pipefail
 C=${2:?serve la cartella}; M=$(mktemp -d); L=
-case ${GRUPPO:-pulite} in dischi) NOMI="HMLMBR HMLEXFAT HMLFATSP" ;; porte) NOMI=HMLFAT ;; *) NOMI="HMLFAT HMLEXFAT HMLHFS HMLNTFS" ;; esac
+case ${GRUPPO:-pulite} in dischi) NOMI="HMLMBR HMLEXFAT HMLFATSP" ;; porte) NOMI=HMLFAT ;; accese) NOMI=HMLFATG ;; *) NOMI="HMLFAT HMLEXFAT HMLHFS HMLNTFS" ;; esac
 QUI=$(cd "$(dirname "$0")" && pwd)
 fine() { mountpoint -q "$M" && umount "$M"; [ -z "$L" ] || losetup -d "$L"; L=; }
 trap 'fine; rmdir "$M"' EXIT

@@ -16,7 +16,7 @@ fermo() { # fermo SECONDI COMANDO...: un comando che resta appeso non ferma la p
 vivo() { /bin/ps -axo comm 2>/dev/null | grep -q "/$1\$"; }
 impronta() { /usr/bin/shasum -a 256 "$1" 2>&1 | cut -c1-64; }
 Q=/usr/local/hml-b85; MODO=$(cat $Q/modo); rm -f $Q/esiti
-DURA=480; case $MODO in attesa-lunga) MODO=attesa DURA=3600 ;; attesa-media) MODO=attesa DURA=1500 ;; pause) MODO=attesa DURA=0 ;; esac
+DURA=480; case $MODO in attesa-lunga) MODO=attesa DURA=3600 ;; attesa-media) MODO=attesa DURA=1500 ;; pause) MODO=attesa DURA=0 ;; esac; DOPO=; [ $MODO != accese-dopo ] || { MODO=accese; DOPO=1; }
 echo "HMLBN inizio $MODO a $(dall) s"
 case $MODO in accesso*) . $Q/accesso.sh ;; esac
 i=0; while [ $i -lt 180 ] && ! vivo Finder; do sleep 10; i=$((i + 1)); riapri; done
@@ -146,6 +146,7 @@ porte)      # la presa 12: la chiavetta c'è già dall'accensione, o la infila l
     else echo "HMLBN ESITO presa vista NO ($come)"; quale | p collegati; fi
   fi ;;
 calda|calda-sveglia|accesa|dmg) . $Q/dischi.sh ;;
+accese) . $Q/dischi.sh; . $Q/accese.sh ;;
 cestino) . $Q/cestino.sh ;;
 accesso) dopo_accesso ;;
 accesso-italiano|accesso-inglese) dopo_accesso; lingua ;;
@@ -184,7 +185,7 @@ riapri
 for x in /Library/Logs/DiagnosticReports/JetsamEvent*.ips; do [ -f "$x" ] || continue
   { grep -oE -m1 '"timestamp" ?: ?"[0-9: .-]*' "$x"; grep -m1 -o '"largestProcess" *: *"[^"]*"' "$x"; tr -d '\n' <"$x" | awk 'BEGIN {RS = "}"} /"reason"/ {print}' | grep -oE '"(name|reason|rpages|lifetimeMax)" *: *("[^"]*"|[0-9]+)' | head -40; } | tr '\n' ' ' | cut -c1-1500 | fold -w 210 | p memoria-finita; done
 # il servizio che allarga macOS a tutto il disco: finché non dice com'è finita non si spegne
-D=/Library/Logs/HackMate/allarga-disco.log; i=0
+D=/Library/Logs/HackMate/allarga-disco.log; i=0; [ $MODO != accese ] || [ -n "$DOPO" ] || i=60      # con «accese» il disco si butta
 while ! grep -qE 'Il servizio si toglie|riprovo al prossimo avvio' $D 2>/dev/null && [ $i -lt 60 ]; do sleep 10; i=$((i + 1)); done
 grep -q 'Fatto: macOS ora usa tutto il disco' $D 2>/dev/null && echo "HMLBN ESITO disco allargato SI" || echo "HMLBN ESITO disco allargato NO"
 echo "HMLBN ESITO processori $(/usr/sbin/sysctl -n hw.activecpu)"
