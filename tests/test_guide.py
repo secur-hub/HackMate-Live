@@ -82,7 +82,7 @@ class GuideFlow(unittest.TestCase):
         os.environ["HML_GUIDE_LOG"] = str(self.run_dir / "guide.log")
         os.environ.pop("HML_LANG", None)
         os.environ["HML_HACKMATE_HOME"] = str(self.run_dir / "hackmate")     # nessuna cronologia vera
-        for mod in ("guide", "hmlassist", "hmlanathema", "hmlaudio", "hmlcorrezioni", "hmlsys", "hmli18n"):
+        for mod in ("guide", "hmlaggiorna", "hmlassist", "hmlanathema", "hmlaudio", "hmlcorrezioni", "hmlsys", "hmli18n"):
             sys.modules.pop(mod, None)
         import hmlsys as hs
         import guide

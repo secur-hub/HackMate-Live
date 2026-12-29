@@ -4,6 +4,7 @@ rifatto qui sotto da crates/anathema-xboot/src/update.rs (letto, non eseguito)."
 
 import hashlib
 import json
+import os
 import plistlib
 import struct
 import sys
@@ -15,6 +16,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "rootfs-overlay/usr/local/lib/hackmate-live"))
+os.environ.setdefault("HML_RUN", tempfile.mkdtemp(prefix="hml-agg-"))      # come le altre prove: hmlsys si carica una volta sola
 import hmlaggiorna as ag  # noqa: E402
 import hmlefi  # noqa: E402
 import hmlfat  # noqa: E402
