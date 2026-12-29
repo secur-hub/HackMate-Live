@@ -36,6 +36,7 @@ jobs:
 
   motore:       # Wine e i nostri pezzi montati una volta sola: nessun file di Office. Si copiano soltanto file, quindi non serve un Mac
     needs: attrezzi
+    if: ${{ !contains(github.event.head_commit.message, 'solo finestre') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -45,6 +46,22 @@ jobs:
         run: bash tools/office-installa/motore.sh "$RUNNER_TEMP/m" "$UNITO_DA"; mv "$RUNNER_TEMP/m/motore.tar.gz" .
       - uses: actions/upload-artifact@v4
         with: { name: office-m27-motore, path: motore.tar.gz, retention-days: 3, compression-level: 0 }
+
+  finestre:     # senza Office: il motore montato sulla nostra base apre una finestra semplice?
+    needs: attrezzi
+    if: contains(github.event.head_commit.message, 'solo finestre')
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env: { GH_TOKEN: "${{ github.token }}", VECCHIO_DA: "52348156052" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          L=$HOME/finestre; mkdir -p "$L"; cd "$L"; G="-R $GITHUB_REPOSITORY"
+          gh run download "$MOTORE_DA" $G -n wine-m27 -D m; mv m/wine-m27.tar.gz base.tar.gz
+          gh run download "$UNITO_DA" $G -n wine-unito -D nuovo; gh run download "$VECCHIO_DA" $G -n wine-unito -D vecchio
+          gh run download "$PROGRAMMI_DA" $G -n programmi-prove; tar xzf prove.tgz; cp "$(find . -name opengl-processore.dylib | head -1)" .
+          gh run download "$GITHUB_RUN_ID" $G -n office-nostre -D nostre; chmod +x */monta.sh; ls
+          bash "$GITHUB_WORKSPACE/tools/office-installa/prova-finestre.sh" "$L"
 
   installa:
     needs: motore

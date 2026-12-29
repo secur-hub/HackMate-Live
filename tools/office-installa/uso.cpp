@@ -213,10 +213,31 @@ static int guarda(const WCHAR *f)
     SetLastError(0); b[0] = 0; o = GetVolumeNameForVolumeMountPointW(r, b, 599); er = GetLastError(); printf("  nome del volume: %d, %s, errore %lu\n", o, utf(b).c_str(), er);
     SetLastError(0); b[0] = 0; o = GetVolumePathNameW(f, b, 599); er = GetLastError(); printf("  radice: %d, %s, errore %lu\n", o, utf(b).c_str(), er); return 0;
 }
+// --- senza Office: una finestra semplice, e un servizio che ne apre una sul desktop di chi usa il computer, come fa Click-to-Run
+static int mostra(int secondi)
+{
+    HWND h = CreateWindowExW(0, L"EDIT", L"prova", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 60, 500, 300, NULL, NULL, NULL, NULL); DWORD e = GetLastError(), t = GetTickCount(); MSG m;
+    if (h) printf("finestra aperta, schermo %d\n", GetSystemMetrics(SM_CXSCREEN)); else printf("finestra non aperta, errore %lu\n", e);
+    fflush(stdout);
+    while (h && GetTickCount() - t < (DWORD)secondi * 1000) { while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m); Sleep(50); }
+    return !h;
+}
+static HANDLE smetti; static SERVICE_STATUS_HANDLE stato;
+static void di_stato(DWORD s) { SERVICE_STATUS k = { SERVICE_WIN32_OWN_PROCESS, s, SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN, 0, 0, 0, 0 }; SetServiceStatus(stato, &k); }
+static void WINAPI comando(DWORD c) { if (c == SERVICE_CONTROL_STOP || c == SERVICE_CONTROL_SHUTDOWN) SetEvent(smetti); }
+static void WINAPI servizio(DWORD, WCHAR **)
+{
+    STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi; WCHAR r[] = L"C:\\uso.exe mostra 20", d[] = L"WinSta0\\Default"; si.lpDesktop = d;
+    smetti = CreateEventW(NULL, TRUE, FALSE, NULL); stato = RegisterServiceCtrlHandlerW(L"provafinestre", comando); di_stato(SERVICE_RUNNING);
+    if (CreateProcessW(NULL, r, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+    WaitForSingleObject(smetti, INFINITE); di_stato(SERVICE_STOPPED);
+}
 int main()
 {
     int c = 0; WCHAR **v = CommandLineToArgvW(GetCommandLineW(), &c); std::wstring a = c > 1 ? v[1] : L""; SetProcessDPIAware();
     if (a == L"cade") { *(volatile int *)0 = 1; return 0; }     // apposta: prova del rapporto delle cadute
+    if (a == L"mostra" && c > 2) return mostra(_wtoi(v[2]));
+    if (a == L"servizio") { WCHAR n[] = L"provafinestre"; SERVICE_TABLE_ENTRYW t[] = { { n, servizio }, { NULL, NULL } }; return !StartServiceCtrlDispatcherW(t); }
     if (a == L"guarda" && c > 2) return guarda(v[2]);
     if (a == L"finestra" && c > 2) return finestra(v[2]);
     if (a == L"quante" && c > 2) { int n; cerca(v[2], &n); printf("finestre %s: %d\n", utf(v[2]).c_str(), n); return 0; }
