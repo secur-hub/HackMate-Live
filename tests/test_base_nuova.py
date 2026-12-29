@@ -5,6 +5,7 @@ import json
 import os
 import plistlib
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,16 @@ class Workflow(unittest.TestCase):
             self.assertIn(f'"$M/{name}"', via)
         for name in ("scritto.txt", "nel-volume.txt"):
             self.assertIn(f"! -e $M/{name}", self.prova)
+
+    def test_the_driver_list_is_measured_from_the_header(self):
+        spec = importlib.util.spec_from_file_location("letta", QUI / "chiavetta-letta.py")
+        letta = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(letta)
+        blob = bytes(0x3000 + 0x80000 + 0x2000)      # kexts, the reserved list, two spare pages: as kcbuild.py writes it
+        head = struct.pack("<8Q", letta.MAGIA, 0, 0x2f00, 0x3000, 490000, 0, 0, len(blob))
+        self.assertEqual(letta.misure(head + blob), (490000, 0x80000))
+        with self.assertRaises(ValueError):
+            letta.misure(head + blob[:-1])
 
     def test_nothing_from_apple_and_no_pictures(self):
         for word in ("LICENZE_APPLE", "licenze_apple", "swcdn", "screendump"):

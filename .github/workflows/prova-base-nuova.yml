@@ -12,6 +12,7 @@
 #   accesso-base-vecchio, accesso-scelta-vecchio   lo stesso con una copia d7a1104 e la live di oggi (il record dell'utente è uguale)
 #   f9       copia nuova: la scheda del disco, F9 a un processore, avvio, F9 di nuovo a tutti, avvio
 #   vecchio  disco scritto dalla live 1.12 (Anathema d7a1104): registri, F9 e riparazione della EFI con la guida di oggi
+#   chiavetta-letta  chiavetta completa NUOVA (chiavetta_da), senza simulatore: caricatore, elenco dei driver, attesa e spazio di ognuno
 #   metal    chiavetta completa NUOVA (chiavetta_da): grafica Intel finta (HD 530) con Metal, e Safari con una pagina di prova (anche 3D)
 #   caricatore            «costruisci-in-alpine.sh caricatore», come nella chiavetta completa: senza la correzione 07 deve dare
 #                         lo stesso BOOTX64.EFI della copia, con la 07 uno nuovo; poi messo in immagini finte e riletto
@@ -62,8 +63,8 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
-          print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto")]))
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
         if: ${{ contains(inputs.parti, 'caricatore') }}
@@ -156,6 +157,27 @@ jobs:
       - name: Registri dei passi (solo testo), se si è fermata
         if: failure()
         run: for f in $(sudo ls -t /work/logs/*.log /work/dati/alpine/work/logs/*.log 2>/dev/null | head -3); do echo "== $f"; sudo tail -40 "$f" | cut -c1-300; done; df -h /work
+
+  chiavetta-letta:
+    if: ${{ contains(inputs.parti, 'chiavetta-letta') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env: { B: tools/ricerca-desktop/base-nuova }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ogni caricatore della chiavetta, solo letto
+        env: { GH_TOKEN: "${{ github.token }}", CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}", CHIAVETTA_DA: "${{ inputs.chiavetta_da }}" }
+        run: |
+          set -o pipefail; python3 -c "import yaml" 2>/dev/null || sudo apt-get install -y -qq python3-yaml >/dev/null
+          python3 $B/passo-workflow.py .github/workflows/chiavetta-completa.yml "Spazio di lavoro" > /tmp/passo.sh; bash -e /tmp/passo.sh
+          sudo apt-get install -y -qq p7zip-full mtools zstd >/dev/null
+          for t in 1 2 3; do gh run download "$CHIAVETTA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-chiavetta-completa -D /work/arc && break; rm -rf /work/arc; sleep 20; done
+          ls -l /work/arc; LC_ALL=C.UTF-8 7z x -y -p"$CHIAVE" -o/work/chiavetta /work/arc/hackmate-live-macos27.7z >/dev/null; rm -rf /work/arc; ls -l /work/chiavetta
+          L=$(sudo losetup -P --find --show /work/chiavetta/hackmate-live-macos27.img); sudo udevadm settle || true; sudo mkdir -p /mnt/m27; sudo mount -o ro "$(sudo blkid -L HML-MACOS27)" /mnt/m27; M=/mnt/m27/alpine/work/m27
+          sudo cat $M/caricatore $M/corredo/anathema; echo; sudo cat /mnt/m27/alpine/work/metal/.adattatore; echo; df -h /mnt/m27 | tail -1
+          # il caricatore con la 07, come è uscito da corredo-finto (52459891398)
+          sudo python3 -I $B/chiavetta-letta.py $M 3d53aa1d616a808abca96f92b26b78d3ca85a52521128a701ec1112e12f2bb20 rootfs-overlay/usr/local/lib/hackmate-live/anathema | tee /tmp/letta.txt
+          grep '^ESITO' /tmp/letta.txt >> "$GITHUB_STEP_SUMMARY"
 
   blocco-mac:
     if: ${{ contains(inputs.parti, 'blocco-mac') }}
