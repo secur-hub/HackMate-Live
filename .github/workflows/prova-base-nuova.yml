@@ -610,6 +610,7 @@ jobs:
               'primo: un utente cambia il collegamento NO' 'secondo: un utente cambia il collegamento NO' 'secondo account entrato SI' 'secondo: le cose del primo sono ancora lì SI' \
               'terzo: di nuovo il primo account SI' 'terzo: dopo il riavvio è ancora nel Cestino SI' 'Spotlight dopo: trova un file nuovo SI' 'Spotlight terzo: trova un file nuovo SI'; do detto "$c" || { echo "::error::manca: $c"; male=1; }; done
             if detto 'secondo: legge .* SI' || detto 'a mano.* NO'; then echo "::error::il secondo account legge il Cestino del primo, o le cose di prima non sono tornate"; male=1; fi
+            [ $PARTE = cestino-vecchio ] || detto 'primo: collegamento fatto prima del Finder SI' || { echo "::error::il collegamento arriva dopo il Finder"; male=1; }
             [ $PARTE != cestino-vecchio ] || detto 'a mano: le cose di prima sono nel Cestino SI' || { echo "::error::a mano: manca"; male=1; }
             [ -z "${male:-}" ] ;;
           riserva*) avvia "$PARTE" 45 4; echo "ESITO macOS parte con 1 MB per l'elenco dei driver SI" | tee -a prova.txt ;;
