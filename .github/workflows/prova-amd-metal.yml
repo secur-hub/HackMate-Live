@@ -38,9 +38,9 @@ on:
         options: ["070cf06", "d7a1104"]
         default: "070cf06"
       giro:
-        description: "Giro di sicurezza invece della prova di Metal (minuti e argomenti non contano): A = collezione stabile senza e con i pezzi Metal; B = collezione AMD per un avvio, panic e attesa infinita con il watchdog; C = blocco totale, con il reset e con la corrente tolta"
+        description: "Giro di sicurezza invece della prova di Metal (minuti e argomenti non contano): A = collezione stabile senza e con i pezzi Metal; B = collezione AMD per un avvio, panic e attesa infinita con il watchdog; C = blocco totale, con il reset e con la corrente tolta; P-solo e P-breve = i crash dei programmi, tanti avvii senza e con i pezzi alternati (solo scrivania, o anche TextEdit e Safari)"
         type: choice
-        options: ["no", "A", "B", "C"]
+        options: ["no", "A", "B", "C", "P-solo", "P-breve"]
         default: "no"
       solo_scheda:
         description: "si = solo la scheda finta provata con qtest: niente macOS, niente da Apple, niente ROM (pochi minuti)"
@@ -423,7 +423,7 @@ jobs:
           for f in *.scheda; do echo "== $f"; grep -aE "GUASTO|AVVISO|error" "$f" | cut -c1-200 | head -5; done
           for f in *.seriale; do echo "== $f: $(wc -l < "$f") righe"; grep -aE "HMLBN|HMLREG|^panic\(" "$f" | awk '!s[$0]++' | cut -c1-220 | head -60; done
           # kernel-prev.log è grezzo: resta sul runner
-          mkdir -p /work/rapporto && cp ./*.seriale ./*.scheda esiti.txt /work/rapporto/; for n in panic blocco reset spento-dopo; do cp "efi-$n/report.txt" "/work/rapporto/report-$n.txt" 2>/dev/null || true; done
+          mkdir -p /work/rapporto && cp ./*.seriale ./*.scheda esiti.txt /work/rapporto/; cp pila-airplay.txt airplay.log /work/rapporto/ 2>/dev/null || true; for n in panic blocco reset spento-dopo; do cp "efi-$n/report.txt" "/work/rapporto/report-$n.txt" 2>/dev/null || true; done
 
       - name: Registri (solo testo)
         if: always() && env.GIRO == 'no'

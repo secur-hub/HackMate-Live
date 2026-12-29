@@ -13,20 +13,24 @@
 # A: senza   stabile, disco com'era: il confronto                con   stabile, più i pezzi Metal nel disco
 # B: panic   scheda con i motori fermi: panic del driver AMD     blocco  la TLB non risponde: il driver aspetta per sempre
 # C: reset   blocco totale (processore fermo) e tasto di reset   spento  blocco totale e corrente tolta
+# P-solo, P-breve: i crash dei programmi, senza e con i pezzi Metal, tante volte (al massimo COPPIE coppie, finché c'è tempo).
+#    Un avvio di preparazione, poi due dischi uguali tranne i pezzi; ogni avvio riparte dallo stesso stato (le scritture si
+#    buttano) e l'ordine si alterna. Il servizio dei registri sta in tutti e due: cambiano solo i pezzi.
 # Nel blocco totale il processore lo ferma il monitor di QEMU: niente gira più, nemmeno il watchdog. Un PC vero col reset
 # perde anche quello che era ancora nelle cache del processore: qui non si vede.
 # Esce con 0 se il giro è arrivato in fondo, anche con esiti NO: gli esiti sono le righe «GIRO».
 set -u
 cd /work; export MTOOLS_SKIP_CHECK=1
 E=usb.raw@@20480; AM=/work/polaris/anathema-media
-CPU=${CPU:?serve il processore per QEMU}; case ${PARTE:-} in A|B|C) ;; *) echo 'PARTE: A, B o C'; exit 2 ;; esac; mkdir -p giro; : > giro/esiti.txt
+CPU=${CPU:?serve il processore per QEMU}; case ${PARTE:-} in A|B|C|P-solo|P-breve) ;; *) echo 'PARTE: A, B, C, P-solo o P-breve'; exit 2 ;; esac; mkdir -p giro; : > giro/esiti.txt
 mon() { echo "$1" | socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; }
 dico() { echo "GIRO $*" | tee -a giro/esiti.txt; }
 se() { local n=$1 t=$2; shift 2; if "$@" >/dev/null 2>&1; then dico "$n: $t SI"; else dico "$n: $t NO"; fi; }
 # un fatto da riferire, non un controllo: con il blocco totale non ci si aspetta un panic, e senza corrente la RAM si perde
 fatto() { local n=$1 t=$2; shift 2; if "$@" >/dev/null 2>&1; then dico "$n: $t: presente"; else dico "$n: $t: assente"; fi; }
 partenze() { grep -ao 'anathema-xboot: start' "giro/$1.seriale" 2>/dev/null | wc -l; }
-volume() { local n; for n in 1 2 3 4 5; do "$AM" apfs-edit "usb.raw@p$n" 2>&1 | grep -a editable | grep -q M27 && { echo "usb.raw@p$n"; return 0; }; done; return 1; }
+DISCO=usb.raw; BUTTA=		# BUTTA=,snapshot=on: le scritture dell'avvio non restano
+volume() { local n; for n in 1 2 3 4 5; do "$AM" apfs-edit "$DISCO@p$n" 2>&1 | grep -a editable | grep -q M27 && { echo "$DISCO@p$n"; return 0; }; done; return 1; }
 am() { "$AM" apfs-edit "$DOVE" --volume M27 "$@"; }
 
 metti() { # metti CARTELLA: tutti i suoi file nel volume di macOS, allo stesso percorso
@@ -54,12 +58,12 @@ salva() { # salva NOME: che cosa c'è nella partizione EFI adesso (il caricatore
 avvia() { # avvia NOME MINUTI GUASTO SALVA_ALLA_PARTENZA [reset|spento]
 	local n=$1 t0 t=0 tc=0 fermato= salvato= q
 	rm -f mon.sock; : > "giro/$n.seriale"; t0=$(date +%s); echo "== avvio $n (al massimo $2 minuti, guasto $3) alle $(date -u +%H:%M)"
-	docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work hml-qemu-amd timeout $(($2 * 60)) qemu-system-x86_64 \
+	docker run --rm --privileged --device /dev/kvm -e TMPDIR=/work/tmp -v /work:/work -w /work hml-qemu-amd timeout $(($2 * 60)) qemu-system-x86_64 \
 		-machine q35,accel=kvm,smm=on -cpu "$CPU" -display none -global driver=cfi.pflash01,property=secure,value=on \
 		-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd -drive if=pflash,format=raw,file=vars.fd \
 		-monitor unix:/work/mon.sock,server,nowait -device qemu-xhci,id=xhci -m 8G -smp 1 -vga std -serial "file:/work/giro/$n.seriale" -nic none \
 		-device usb-kbd,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=4 \
-		-drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
+		-drive "file=$DISCO,format=raw,if=none,id=usb$BUTTA" -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
 		-device "hml-amd,id=amd,addr=05.0,bar64=off,modello=rx570,vbios=/work/privata/rom,rom-privata=on,memsize-mb=8192,sub-vendor=0x1043,sub-id=0x0519,revisione=0xEF,monitor=8,monitor-ddc=4,righe=2000,guasto=$3" \
 		2> "giro/$n.scheda" & q=$!
 	while kill -0 $q 2>/dev/null; do
@@ -124,7 +128,49 @@ metti giro-pezzi || exit 1; rm -rf giro-pezzi/etc giro/vecchio.plist
 # il programma di prova di Metal resta fuori: qui conta il disco come sarebbe sul PC
 rm -rf polaris/radice/usr/local/hml-polaris polaris/radice/Library/LaunchDaemons/org.hackmate.provapolaris.plist
 
-if [ $PARTE = A ]; then
+crash() { # crash NOME: i programmi andati in crash (mds a parte) e, di AirPlayUIAgent, quando e la pila
+	local f=giro/$1.seriale q pid
+	q=$(grep -aoE 'm27aot-crash\[[A-Za-z0-9 ._-]+:' "$f" | sed 's/.*\[//; s/:$//' | grep -vx mds | sort | uniq -c | awk '{n = $1; $1 = ""; printf "%s%s %d", (NR > 1 ? "," : ""), $0, n}')
+	dico "$1: crash:${q:- nessuno}"
+	for pid in $(grep -aoE 'm27aot-crash\[AirPlayUIAgent:[0-9]+' "$f" | sed 's/.*://' | sort -u); do
+		awk -v p="m27aot-crash[AirPlayUIAgent:$pid" '/HMLBN CHIUSO/ {c = 1} index($0, p) {print (c ? "allo spegnimento" : "con la scrivania aperta"); exit}' "$f" | sed "s/^/GIRO $1: AirPlayUIAgent in crash /" | tee -a giro/esiti.txt
+		grep -aE "m27aot-crash\[AirPlayUIAgent:$pid|^ *\[$pid\] (bt|sym|note|msg|exception)" "$f" | cut -c1-900 | tee -a giro/pila-airplay.txt; done; }
+
+if [ "${PARTE%-*}" = P ]; then
+	INIZIO=$(date +%s); mkdir -p tmp
+	metti registri-pezzi || exit 1
+	modo solo; avvia prepara 60 0 1; stabile prepara giro/prepara.1
+	grep -aq 'HMLBN ESITO scrivania SI' giro/prepara.1 || { echo "::error::l'avvio di preparazione non arriva alla scrivania"; exit 1; }
+	modo "${PARTE#P-}"; cp --sparse=always usb.raw usb-con.raw && cp vars.fd vars-base.fd || exit 1
+	DISCO=usb-con.raw; DOVE=$(volume) && metti polaris/radice || exit 1; df -h /work | tail -1
+	BUTTA=,snapshot=on; attesi=prepara; piu=0; k=1
+	while [ $k -le "${COPPIE:-12}" ] && [ $(($(date +%s) - INIZIO + 2 * piu)) -lt "${LIMITE:-12600}" ]; do
+		ordine="senza con"; [ $((k % 2)) = 1 ] || ordine="con senza"
+		for c in $ordine; do
+			n=$c-$(printf %02d $k); DISCO=usb.raw; [ $c = senza ] || DISCO=usb-con.raw
+			cp vars-base.fd vars.fd; t1=$(date +%s); avvia "$n" 40 0 99; t1=$(($(date +%s) - t1)); [ $t1 -le $piu ] || piu=$t1
+			stabile "$n" "giro/$n.1"; crash "$n"; attesi="$attesi $n"; done
+		k=$((k + 1)); done
+	rm -rf tmp
+	for c in senza con; do
+		dico "$c i pezzi: avvii $(ls giro/$c-*.seriale | wc -l), con AirPlayUIAgent partito $(grep -al AirPlayUIAgent giro/$c-*.seriale | wc -l), con AirPlayUIAgent in crash $(grep -al 'm27aot-crash\[AirPlayUIAgent' giro/$c-*.seriale | wc -l), con WeatherIntents in crash $(grep -al 'm27aot-crash\[WeatherIntents' giro/$c-*.seriale | wc -l)"; done
+	# «i+...» nella pila è il programma stesso: che cosa usa, e il simbolo più vicino se ce n'è. Il file resta sul runner
+	X=/System/Library/CoreServices/AirPlayUIAgent.app/Contents/MacOS/AirPlayUIAgent; DISCO=usb.raw; DOVE=$(volume)
+	if am get $X --out tmp-airplay >/dev/null 2>&1; then
+		OD=$(ls /usr/bin/llvm-objdump* 2>/dev/null | head -1); NM=$(ls /usr/bin/llvm-nm* 2>/dev/null | head -1)
+		{ echo "== librerie che AirPlayUIAgent usa"; "$OD" --macho --dylibs-used tmp-airplay 2>&1 | sed 's/ (compat.*//' | tail -n +2
+		"$NM" -n --defined-only tmp-airplay 2>/dev/null > tmp-nomi; echo "== simboli: $(wc -l < tmp-nomi)"
+		grep -aoE 'i\+[0-9a-f]+' giro/pila-airplay.txt 2>/dev/null | sort -u | python3 -I -c '
+import sys, bisect
+v = []
+for r in open("/work/tmp-nomi", errors="replace"):
+    c = r.split(None, 2)
+    if len(c) == 3: v.append((int(c[0], 16), c[2].strip()))
+for r in sys.stdin:
+    a = 0x100000000 + int(r.strip()[2:], 16); i = bisect.bisect_right(v, (a, "~")) - 1
+    print("  ", r.strip(), "%s+%#x" % (v[i][1][:160], a - v[i][0]) if i >= 0 else "nessun simbolo")'; } | tee giro/airplay.log
+	else echo "AirPlayUIAgent non letto dal volume"; fi; rm -f tmp-airplay tmp-nomi
+elif [ $PARTE = A ]; then
 	modo breve; avvia senza 60 0 1; stabile senza giro/senza.1
 	metti polaris/radice && metti registri-pezzi || exit 1
 	avvia con 60 0 1; stabile con giro/con.1
@@ -151,7 +197,7 @@ if [ $PARTE = C ]; then
 fi
 echo "== esiti"; cat giro/esiti.txt
 # rossa se un controllo è NO, o se un avvio previsto non ha lasciato il suo esito
-case $PARTE in A) attesi="senza con" ;; B) attesi="prima panic blocco" ;; C) attesi="prima reset spento" ;; esac
+case $PARTE in A) attesi="senza con" ;; B) attesi="prima panic blocco" ;; C) attesi="prima reset spento" ;; esac		# P: già elencati, un crash si riferisce e non è rosso
 r=0; for n in $attesi; do grep -q "^GIRO $n: scrivania SI$" giro/esiti.txt || { echo "::error::$n: nessuna scrivania con la collezione stabile"; r=1; }; done
 # parte A: un NO che c'è già senza i pezzi Metal (WebGL, run 52586532384) si elenca ma non è colpa dei pezzi; quello che conta
 # è «stessi esiti di prima». Gli altri NO sono rossi
