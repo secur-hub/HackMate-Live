@@ -346,7 +346,9 @@ jobs:
       - name: La finestra, premuta davvero
         if: always()
         run: |
-          python3 -u tests/prova_finestra.py; rc=$?; echo "== errori della finestra"; cat /tmp/hml-err; exit $rc
+          # la versione di prima, solo per sapere quale clic non prendeva (52431283664)
+          git fetch -q --depth 1 origin a97265abd7c04f2890f72a2fb912b75f7f8710b8 && mkdir -p /tmp/prima && git archive a97265abd7c04f2890f72a2fb912b75f7f8710b8 "rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/assistenza/radice/Applications" | tar -x -C /tmp/prima --strip-components 9
+          ls /tmp/prima; python3 -u tests/prova_finestra.py "$(ls -d /tmp/prima/*/*.app /tmp/prima/*.app 2>/dev/null | head -1)"; rc=$?; echo "== errori della finestra"; cat /tmp/hml-err; exit $rc
         shell: bash {0}
 
   assistenza:
@@ -543,6 +545,7 @@ jobs:
           echo "== arresti e panic"; grep -aE 'm27aot-crash|Crashed|SIGSEGV|SIGABRT' serial.log | awk '!v[$0]++' | cut -c1-200 | head -20; grep -a -m1 -A25 'panic(cpu' serial.log | cut -c1-200 || true
           cp serial.log qemu.log schermo.log ospite.log spento.log rapporto/ 2>/dev/null || true
           { echo '```'; grep -ahoE 'ESITO .*' serial.log ospite.log spento.log | tr -d '\r'; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$QUALE" != finestra ] || python3 -I "$GITHUB_WORKSPACE/tools/ricerca-desktop/assistenza/esiti.py" serial.log ospite.log | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "registri-assistenza-${{ matrix.quale }}", path: /work/rapporto/, retention-days: 30, if-no-files-found: ignore }

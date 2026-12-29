@@ -1,7 +1,21 @@
-// Solo prove, su un Mac di GitHub: legge e preme la finestra di HackMate Assistenza attraverso l'accessibilità.
-//   osascript -l JavaScript mac_finestra.js leggi | premi NOME | scrivi TESTO | scorri | chiudi
+// Solo prove, su un Mac di GitHub: legge e preme la finestra di HackMate Assistenza attraverso l'accessibilità, oppure con il
+// mouse e la tastiera come farebbe una persona (clicca, doppio, tasti, batti).
+//   osascript -l JavaScript mac_finestra.js leggi | premi NOME | scrivi TESTO | scorri | chiudi | clicca NOME | doppio NOME |
+//     tasti CODICI | batti TESTO | davanti | attiva PROGRAMMA
+ObjC.import('Cocoa');
+
+function mouse(x, y, volte) {
+  const manda = (tipo, n) => { const e = $.CGEventCreateMouseEvent($(), tipo, { x, y }, 0); if (n) $.CGEventSetIntegerValueField(e, 1, n); $.CGEventPost(0, e); delay(0.06); };
+  manda(5, 0); delay(0.4);
+  for (let n = 1; n <= volte; n++) { manda(1, n); manda(2, n); }
+}
+
 function run([cosa, che]) {
   const se = Application('System Events');
+  if (cosa === 'davanti') return se.processes.whose({ frontmost: true })[0].name();
+  if (cosa === 'attiva') { Application(che).activate(); return 'ok'; }
+  if (cosa === 'batti') { se.keystroke(che); return 'ok'; }
+  if (cosa === 'tasti') { for (const k of che.split(' ')) { if (k[0] === '+') se.keyCode(Number(k), { using: 'shift down' }); else se.keyCode(Number(k)); delay(0.4); } return 'ok'; }
   const p = se.processes.whose({ name: { _contains: 'osascript' } });
   for (let i = 0; i < p.length; i++) {
     let w;
@@ -13,6 +27,11 @@ function run([cosa, che]) {
       for (const e of f.uiElements()) {
         const r = e.role(), n = r === 'AXButton' || r === 'AXCheckBox' ? e.title() || e.name() : r === 'AXScrollArea' ? '' : e.value();
         if (cosa === 'premi' && n === che && !e.enabled()) return 'spento ' + che;
+        if ((cosa === 'clicca' || cosa === 'doppio') && r === 'AXButton' && n === che) {
+          const [x, y] = e.position(), [l, a] = e.size();
+          mouse(x + l / 2, y + a / 2, cosa === 'doppio' ? 2 : 1);
+          return `${cosa} ${che} a ${x + l / 2},${y + a / 2}`;
+        }
         if (cosa === 'premi' && n === che) { e.actions.byName('AXPress').perform(); return 'premuto ' + che; }
         if (cosa === 'scrivi' && r === 'AXTextField') { e.value = che; return 'scritto'; }
         if (cosa === 'scorri' && r === 'AXScrollArea') { e.scrollBars[0].value = 1; return 'in fondo'; }     // la prima: il testo da approvare

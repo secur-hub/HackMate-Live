@@ -50,19 +50,95 @@ def motori() -> str:
     return subprocess.run(["pgrep", "-fl", "motore.pl"], capture_output=True, text=True).stdout.strip()
 
 
+def dietro() -> None:
+    """Un altro programma davanti: la nostra finestra resta visibile ma non è quella attiva."""
+    finestra("attiva", "Finder")
+    for _ in range(20):
+        if finestra("davanti") == "Finder":
+            return
+        time.sleep(0.3)
+    sys.exit("::error::il Finder non viene davanti: " + finestra("davanti"))
+
+
+def clic(nome: str, come: str = "clicca") -> None:
+    r = finestra(come, nome)
+    print(f"{r}; davanti dopo: {finestra('davanti')}", flush=True)
+    if not r.startswith(come):
+        sys.exit(f"::error::{come} {nome}: {r}")
+
+
+CODICE = r"(?:[2-9A-Z]{4}-){3}[2-9A-Z]{4}"
+
+
+def codice_c_e() -> bool:
+    time.sleep(3)
+    return bool(re.search(CODICE, finestra("leggi")))
+
+
+def diagnosi(app: str) -> None:
+    """La versione di prima: quale clic non prendeva? Solo da leggere, non decide niente."""
+    subprocess.run(["open", "--env", f"HML_ASSIST_CONF={conf}", app], check=True)
+    finche(lambda t: "Connect" in t, "versione di prima")
+    print("PRIMA davanti all'apertura:", finestra("davanti"))
+    for quale, fai in (("un clic, finestra non attiva", lambda: (dietro(), clic("Connect"))), ("un clic, finestra attiva", lambda: clic("Connect")),
+                       ("doppio clic, finestra attiva", lambda: clic("Connect", "doppio"))):
+        fai()
+        preso = codice_c_e()
+        print(f"PRIMA {quale}: {'preso' if preso else 'NON preso'}", flush=True)
+        if preso:
+            premi("Stop everything")
+            finche(lambda t: "Assistance is off" in t, "di nuovo spenta")
+    print(finestra("chiudi"))
+    time.sleep(5)
+
+
 server = portalino_finto.crea()
 url = f"http://127.0.0.1:{server.server_address[1]}/"
 conf = Path("/tmp/hml-conf")
 conf.write_text(f"HML_ASSIST_URL='{url}'\n")
+if len(sys.argv) > 1:
+    try:
+        diagnosi(sys.argv[1])
+    except (SystemExit, Exception) as errore:
+        print("PRIMA interrotta:", str(errore)[:300])
+        subprocess.run(["pkill", "-f", sys.argv[1]])
+        time.sleep(3)
 subprocess.run(["open", "--stderr", "/tmp/hml-err", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
 finche(lambda t: "Connect" in t, "aperta, spenta")
 assert not server.sessioni, "si è collegata da sola"
-premi("Connect")
-t = finche(lambda t: re.search(r"(?:[2-9A-Z]{4}-){3}[2-9A-Z]{4}", t), "codice")
-c = Console(url, re.search(r"(?:[2-9A-Z]{4}-){3}[2-9A-Z]{4}", t).group(0))
+for _ in range(20):
+    if finestra("davanti") != "Finder":
+        break
+    time.sleep(0.5)
+print("davanti all'apertura:", finestra("davanti"))
+assert re.search("osascript|HackMate", finestra("davanti")), "non viene davanti da sola"
+# il primo clic vale anche con un altro programma davanti
+dietro()
+clic("Connect")
+finche(lambda t: re.search(CODICE, t), "un clic solo, finestra non attiva")
+# solo tastiera: Tab fino al primo pulsante, Spazio; poi Maiuscole-Tab, e Invio
+finestra("tasti", "48 49")
+finche(lambda t: "Assistance is off" in t, "tastiera: Tab, Spazio su «Stop everything»")
+time.sleep(1)
+finestra("tasti", "36")
+finche(lambda t: re.search(CODICE, t), "tastiera: Invio su «Connect», che era già scelto")
+time.sleep(1)
+finestra("tasti", "49")
+finche(lambda t: "Assistance is off" in t, "di nuovo spenta")
+time.sleep(1)
+# un doppio clic vale uno: non collega e subito interrompe
+clic("Connect", "doppio")
+time.sleep(3)
+t = finche(lambda t: re.search(CODICE, t), "doppio clic: resta collegata")
+c = Console(url, re.search(CODICE, t).group(0))
 c.entra("Prova")
 finche(lambda t: "Let them in" in t, "chiede di entrare")
-premi("Let them in")
+time.sleep(2)
+dietro()
+clic("Let them in")                                         # un clic fatto pensando ad altro non fa entrare nessuno
+time.sleep(3)
+assert "Let them in" in finestra("leggi"), "il clic a finestra non attiva ha fatto entrare"
+clic("Let them in")
 c.aspetta(lambda m: m.get("stato") == "collegato")
 c.manda(t="comando", id="prima", testo="echo no")
 assert "off" in c.esito("prima")["testo"]
@@ -92,8 +168,12 @@ c.manda(t="esegui", id="cc", passo="comandi")
 finche(lambda t: "type ACCEPT" in t, "chiede il controllo completo")
 premi("Accept")
 finche(lambda t: "To accept, type ACCEPT" in t, "senza la parola non si accende")
-print(finestra("scrivi", "ACCEPT"))
-premi("Accept")
+print(finestra("batti", "accept"))                          # la tastiera è già nel campo
+finestra("tasti", "36")
+finestra("tasti", "48 48 36")                               # Tab su «Refuse», Tab su «Accept», Invio: non deve bastare
+time.sleep(2)
+assert "type ACCEPT" in finestra("leggi"), "Invio ha acceso il controllo completo"
+finestra("tasti", "49")
 c.aspetta(lambda m: m.get("stato") == "comandi" and m["attivo"] is True)
 finche(lambda t: "FULL CONTROL IS ON" in t, "controllo completo")
 time.sleep(12)                                              # più di VISTA_VALE: la finestra visibile lo tiene acceso
@@ -126,6 +206,12 @@ print(c.esito("s"))
 c.manda(t="comando", id="l", testo="sleep 1234")
 finche(lambda t: "sleep 1234" in t, "comando lungo")
 print("memoria della finestra, KB:", subprocess.run("ps -axo rss=,command= | grep '[f]inestra.js'", shell=True, capture_output=True, text=True).stdout.strip()[:80])
+dietro()
+clic("Stop the command")
+print("fermato con un clic a finestra non attiva:", c.esito("l"))
+assert "Stopped" in c.esito("l")["testo"]
+c.manda(t="comando", id="l2", testo="sleep 1234")
+finche(lambda t: "Stop the command" in t, "un altro comando lungo")
 print(finestra("chiudi"))
 c.aspetta(lambda m: m.get("stato") == "fine", 20)
 time.sleep(4)

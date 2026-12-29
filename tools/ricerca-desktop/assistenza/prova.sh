@@ -95,8 +95,14 @@ i=0; while [ "$(conta '[m]otore.pl')" = 0 ] && [ $i -lt 420 ]; do sleep 1; i=$((
 if [ "$(conta '[m]otore.pl')" != 0 ]; then d "ESITO doppio-clic SI, dopo $i s"
 else d "ESITO doppio-clic NO"; utente /usr/bin/open -a "HackMate Assistenza" | p open; sleep 30; [ "$(conta '[m]otore.pl')" != 0 ] && d "ESITO open SI" || d "ESITO open NO"; fi
 /bin/ps -axo pid,ppid,user,rss,args | grep -E '[m]otore.pl|[f]inestra.js' | p processi
+# chi è davanti e dov'è il puntatore secondo macOS, a ogni cambio
+( v=; while [ "$(conta '[m]otore.pl')" != 0 ]; do
+    k=$(utente /usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit"); const p = $.NSEvent.mouseLocation, a = $.NSWorkspace.sharedWorkspace.frontmostApplication, s = $.NSScreen.mainScreen.frame.size.height; `${a.localizedName.js} ${Math.round(p.x)},${Math.round(s - p.y)}`' | tail -1)
+    [ "$k" = "$v" ] || { v=$k; d "davanti $k"; }; sleep 3; done ) &
 d "FINESTRA pronta"
 cod=; i=0; while [ $i -lt 2400 ]; do
+  # chi prova da fuori si è fermato: inutile aspettare
+  [ $((i % 10)) = 9 ] && /usr/bin/curl -fs -m 5 -o /dev/null http://10.0.2.2:8080/basta && { d "da fuori hanno finito"; break; }
   c=$(cat /private/tmp/hml-codice 2>/dev/null)
   [ -n "$c" ] && [ "$c" != "$cod" ] && { cod=$c; d "CODICE-B $c"; }
   /bin/ps -axo comm= | grep -q SecurityAgent && [ -z "$sa" ] && { sa=1; d "ESITO finestra-password VISTA"; }
@@ -107,13 +113,13 @@ cod=; i=0; while [ $i -lt 2400 ]; do
     else d "ESITO cambio-della-password-visto NO"; fi
     d "PASSWORD cambiata"
   fi
-  [ "$(conta '[s]leep 555')" != 0 ] && break
+  [ "$(conta '[s]leep 555')" != 0 ] && { sleep 8; break; }
   sleep 1; i=$((i + 1)); done
-[ "$(conta '[s]leep 555')" != 0 ] || d "ESITO controllo-completo-finestra NO"
+[ "$(conta '[s]leep 555')" != 0 ] && { cade=1; d "ESITO comando-in-corso-alla-caduta SI"; } || d "ESITO comando-in-corso-alla-caduta NO"
 /bin/ps -axo rss=,args= | grep '[f]inestra.js' | p memoria
 d "ora cade WindowServer, processi: motore $(conta '[m]otore.pl'), comando $(conta '[s]leep 555')"
 kill -SEGV $(/usr/bin/pgrep -x WindowServer); sleep 25; exec >/dev/console 2>&1
-[ "$(conta '[m]otore.pl')" = 0 ] && [ "$(conta '[s]leep 555')" = 0 ] && d "ESITO caduta-ferma-tutto SI" || { d "ESITO caduta-ferma-tutto NO"; /bin/ps -axo pid,ppid,args | grep -E '[m]otore.pl|[s]leep 555' | p rimasto; }
+[ -n "$cade" ] && [ "$(conta '[m]otore.pl')" = 0 ] && [ "$(conta '[s]leep 555')" = 0 ] && d "ESITO caduta-ferma-tutto SI" || { d "ESITO caduta-ferma-tutto NO"; /bin/ps -axo pid,ppid,args | grep -E '[m]otore.pl|[s]leep 555' | p rimasto; }
 f=$(ls -t /Users/Shared/HackMate/rapporto-mac-*.txt | head -1); /usr/bin/grep -qE 'END OF THE REPORT|FINE DEL RAPPORTO' "$f" && d "ESITO rapporto-resta SI $f" || d "ESITO rapporto-resta NO"
 H=$(eval echo "~$u"); /usr/bin/tail -25 "$H/Library/Logs/HackMate/assistenza.log" | p diario
 sleep 20; /usr/bin/sudo -u "$u" -H /usr/bin/perl -e 'require shift; my @r = controllo_uscite(); print "$r[0] $r[1]\n$r[2]"' "$R/motore.pl" 2>&1 | head -60 | p uscite
@@ -121,7 +127,7 @@ sleep 20; /usr/bin/sudo -u "$u" -H /usr/bin/perl -e 'require shift; my @r = cont
 cambia "$nuova" "$base"; sleep 5
 for t in 1 2 3 4; do
   vivo Finder && break
-  d "ACCEDI $t $base"; i=0; while [ $i -lt 24 ] && ! vivo Finder; do sleep 5; i=$((i + 1)); done; done
+  d "ACCEDI $t"; i=0; while [ $i -lt 24 ] && ! vivo Finder; do sleep 5; i=$((i + 1)); done; done
 exec >/dev/console 2>&1; vivo Finder && d "ESITO entrato-dalla-tastiera SI" || d "ESITO entrato-dalla-tastiera NO"; sleep 20
-[ "$(pubblica)" = 1 ] && d "ESITO dopo-l-accesso-ancora-pubblica SI" || d "ESITO dopo-l-accesso-ancora-pubblica NO"
+vivo Finder && [ "$(pubblica)" = 1 ] && d "ESITO dopo-l-accesso-ancora-pubblica SI" || d "ESITO dopo-l-accesso-ancora-pubblica NO"
 d CHIUSO; sync; sleep 10; /sbin/shutdown -h now

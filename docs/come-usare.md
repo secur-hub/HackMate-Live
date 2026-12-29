@@ -835,6 +835,11 @@ apre porte verso l'esterno. Chiudendo la finestra finisce tutto.
 3. Quando la persona chiede di entrare, premi «Fai entrare» solo se la conosci e la
    stavi aspettando.
 
+**Se il mouse non va**, basta la tastiera: Comando-Spazio, scrivi `HackMate Assistenza` e
+premi Invio per aprirla. Nella finestra **Tab** passa da un pulsante all'altro e **Spazio**
+lo preme. Pagina giù scorre un testo lungo. Per dire sì serve sempre Spazio: Invio non
+accetta mai niente.
+
 **Che cosa vede chi ti aiuta.** Solo controlli in lettura da un elenco fisso: versione
 di macOS, processori, driver caricati, grafica e Metal, audio, rete, USB, spazio,
 programmi che si sono chiusi male e registri di sistema. Appena entra riceve un rapporto con

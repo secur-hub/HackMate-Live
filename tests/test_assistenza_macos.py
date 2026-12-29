@@ -94,6 +94,21 @@ class Cartella(unittest.TestCase):
                 self.assertNotIn(no, testo, f"{f.name}: {no}")
 
 
+class EsitiObbligatori(unittest.TestCase):
+    """La prova in macOS 27 che non arriva in fondo è rossa: la 52431283664 era verde senza aver premuto un pulsante."""
+
+    def test_missing_or_refused_is_a_failure(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("esiti", Path(__file__).resolve().parent.parent / "tools/ricerca-desktop/assistenza/esiti.py")
+        esiti = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(esiti)
+        tutti = "".join(f"HMLASSIST ESITO {n} SI\r\n" for n in esiti.OBBLIGATORI)
+        self.assertEqual(esiti.mancanti(tutti), [])
+        self.assertEqual(esiti.mancanti(tutti + "ESITO collega-col-mouse NO\n"), [("collega-col-mouse", "NO")])
+        self.assertEqual(esiti.mancanti(tutti.replace("ESITO caduta-ferma-tutto SI", "")), [("caduta-ferma-tutto", "mai provato")])
+        self.assertEqual(len(esiti.mancanti("")), len(esiti.OBBLIGATORI))
+
+
 @unittest.skipUnless(PERL, "perl non installato")
 class Formato(Base):
     def test_same_keys_and_messages_as_python(self):

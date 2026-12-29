@@ -12,9 +12,10 @@ import threading
 import time
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 RADICE = Path(__file__).resolve().parents[3]
+MOTORE = next((RADICE / "rootfs-overlay").rglob("motore.pl"))
 sys.path.insert(0, str(RADICE / "tests"))
 import portalino_finto  # noqa: E402
 
@@ -156,27 +157,107 @@ def m_controlli(c) -> list:
     return next(m for m in c.visti if m.get("stato") == "collegato")["controlli"]
 
 
+def grigio():
+    R.fai(qmp, ("screendump", {"filename": FOTO}), ("aspetta", 1))
+    try:
+        with Image.open(FOTO) as im:
+            return im.convert("L")
+    finally:
+        Path(FOTO).unlink(missing_ok=True)
+
+
+def premi(che: str, fatto, nome: str, secondi: float = 60) -> bool:
+    """Il pulsante premuto col mouse, una volta sola; se non succede niente, prima un clic sulla barra del titolo e poi il pulsante.
+    «fatto» dice se ha preso. Il puntatore si cerca nell'immagine dello schermo: quello che cambia dove lo si porta."""
+    scade = time.time() + secondi
+    while True:
+        w, h, p = schermo()
+        buone = sorted((y, x, t) for t, _r, x, y in p if re.fullmatch(che, t))
+        if buone:
+            break
+        if time.time() > scade:
+            d(f"NON TROVO {che}; letto:\n" + parole(p)[:1500])
+            return False
+        time.sleep(3)
+    y, x, t = buone[-1]
+    R.fai(qmp, *R.clic(w / 2, h - 60, w, h, 0))
+    prima = grigio()
+    R.fai(qmp, *R.clic(x, y, w, h, 0))
+    zona = ImageChops.difference(prima, grigio()).point(lambda v: 255 if v > 60 else 0).crop((int(x) - 40, int(y) - 40, int(x) + 40, int(y) + 40)).getbbox()
+    d(f"«{t}» a {x:.0f},{y:.0f}; puntatore sullo schermo: " + (f"cambiano i punti {zona[0] + int(x) - 40},{zona[1] + int(y) - 40} - {zona[2] + int(x) - 40},{zona[3] + int(y) - 40}" if zona else "NON VISTO"))
+    for come in ("un clic", "clic sulla barra del titolo e poi sul pulsante"):
+        if come != "un clic":
+            R.fai(qmp, *R.clic(w / 2, BARRA, w, h, 1), ("aspetta", 2))
+        R.fai(qmp, *R.clic(x, y, w, h, 1))
+        fino = time.time() + 30
+        while time.time() < fino:
+            if fatto():
+                d(f"PREMUTO {nome}: {come}")
+                return True
+            time.sleep(1)
+        d(f"non preso {nome}: {come}")
+    return False
+
+
+def tasti(*nomi) -> None:
+    for n in nomi:
+        R.fai(qmp, *R.tasti(n), ("aspetta", .5))
+
+
+BARRA = 80                                                  # la barra del titolo della finestra al centro di 1280x800; si rilegge sotto
+
+
 def finestra() -> None:
+    global BARRA
     seriale_dice("HMLASSIST ATTACCA", 7200)
     R.fai(qmp, ("blockdev-add", {"node-name": "calda", "driver": "raw", "file": {"driver": "file", "filename": "/work/calda.raw"}}),
           ("device_add", {"driver": "usb-storage", "id": "calda0", "bus": "xhci.0", "port": "5", "drive": "calda", "removable": True}))
     d("chiavetta FAT32 inserita a macchina accesa")
     seriale_dice("HMLASSIST FINDER", 900)
-    for su in (45, 0, 60, 45, 0):
-        if re.search("ESITO doppio-clic", righe()):
+    for su in (45, 0, 60, 45):
+        if re.search("ESITO doppio-clic|processi .*motore.pl", righe()):
             break
-        clicca(r"(?i)hackmate|assistenza", 40, 2, su)
-        time.sleep(20)
+        clicca(r"(?i)[\W_]*assisten\w*\W*", 40, 2, su)        # il nome sotto l'icona non si legge sempre intero
+        time.sleep(25)
     seriale_dice("FINESTRA pronta", 1200)
     esito("finestra-letta", visto(r"Assistance is off|Assistenza spenta", 90))
-    clicca("Connect|Collega")
-    codice = seriale_dice(r"CODICE-B ([2-9A-Z-]{19})", 90).group(1)
-    esito("codice-sullo-schermo", visto(codice[:4], 60))
-    c = Console(URL, codice)
+    time.sleep(12)
+    visti = re.findall(r"HMLASSIST davanti (.*) \d+,\d+", righe())
+    esito("finestra-davanti-da-sola", visti and re.search("(?i)osascript|hackmate", visti[-1]))
+    titoli = [y for t, _r, x, y in schermo()[2] if re.search("(?i)assisten", t) and 400 < x < 880 and 25 < y < 200]
+    BARRA = min(titoli, default=BARRA)
+    d(f"barra del titolo a {BARRA:.0f}")
+
+    def codice():
+        m = re.findall(r"CODICE-B ([2-9A-Z-]{19})", righe())
+        return m[-1] if m else ""
+    preso = premi("Connect|Collega", codice, "Collega")
+    esito("collega-col-mouse", preso)
+    if not preso:
+        d("seconda strada: la tastiera")
+        tasti("tab", "spc")
+        time.sleep(20)
+    if not codice():
+        raise SystemExit("nessun codice, né col mouse né con la tastiera")
+    esito("codice-sullo-schermo", visto(codice()[:4], 60))
+    # la stessa cosa senza mouse: spegne e ricollega; il codice deve essere un altro
+    vecchio = codice()
+    if preso:
+        tasti("tab", "spc")
+        spenta = visto(r"Assistance is off|Assistenza spenta", 40)
+        tasti("spc")
+        time.sleep(20)
+        esito("collega-con-la-tastiera", spenta and codice() != vecchio)
+    c = Console(URL, codice())
     c.entra("Prova B")
-    clicca("Let|entrare")
-    c.aspetta(lambda m: m.get("stato") == "collegato", 90)
-    esito("fatto-entrare-col-mouse", True)
+
+    def arrivato(cosa):
+        def guarda():
+            c.leggi()
+            return any(cosa(m) for m in c.visti)
+        return guarda
+    esito("fatto-entrare-col-mouse", premi("Let|entrare", arrivato(lambda m: m.get("stato") == "collegato"), "Fai entrare"))
+    c.aspetta(lambda m: m.get("stato") == "collegato", 5)
     c.manda(t="comando", id="prima", testo="id")
     esito("finestra-comando-prima-rifiutato", c.esito("prima")["livello"] == "errore")
     c.aspetta(lambda m: m["t"] == "file", 400)
@@ -185,13 +266,23 @@ def finestra() -> None:
     d(breve(m))
     esito("password-pubblica-non-si-accende", m["livello"] == "errore" and "ubblic" in m["testo"].replace("public", "pubblic"))
     esito("password-pubblica-spiegata-nella-finestra", visto(r"(?i)stays off|resta spento", 25))
-    seriale_dice("PASSWORD cambiata", 200)
+    seriale_dice("PASSWORD cambiata", 300)
     c.manda(t="esegui", id="cc", passo="comandi")
-    visto("ACCEPT|ACCETTO", 60)
-    R.fai(qmp, *R.scrivi("accept" if visto("ACCEPT", 5) else "accetto")[:-2])
-    clicca("Accept|Accetta")
-    c.aspetta(lambda m: m.get("stato") == "comandi" and m["attivo"] is True, 90)
-    esito("accettato-con-la-parola", True)
+    inglese = visto("ACCEPT", 60)
+    time.sleep(3)
+    acceso = arrivato(lambda m: m.get("stato") == "comandi" and m["attivo"] is True)
+    R.fai(qmp, *R.scrivi("accept" if inglese else "accetto")[:-2])
+    tasti("ret")
+    time.sleep(6)
+    esito("invio-non-accetta", not acceso())
+    if not acceso():
+        tasti("tab", "tab", "spc")                          # Rifiuta, Accetta, e lo si preme
+        time.sleep(10)
+    esito("accettato-con-la-parola-e-la-tastiera", acceso())
+    if not acceso():
+        premi("Accept|Accetta", acceso, "Accetta")
+    c.aspetta(lambda m: m.get("stato") == "comandi" and m["attivo"] is True, 30)
+    esito("controllo-completo-dopo-il-cambio", True)
     time.sleep(25)
     c.manda(t="comando", id="e", testo="echo buongiorno; uname -m")
     d(breve(c.esito("e")))
@@ -199,25 +290,27 @@ def finestra() -> None:
     esito("comando-sullo-schermo", visto("buongiorno", 40))
     c.manda(t="comando", id="si", testo="touch /Users/Shared/hml-accettato")
     esito("comando-da-approvare-sullo-schermo", visto("hml-accettato", 60))
-    clicca("Accept|Accetta")
-    esito("comando-approvato-col-mouse", c.aspetta(lambda m: m["t"] == "esito" and m["id"] == "si" and m["livello"] in ("ok", "errore"), 90)["livello"] == "ok")
+    finito = arrivato(lambda m: m["t"] == "esito" and m["id"] == "si" and m["livello"] in ("ok", "errore"))
+    esito("comando-approvato-col-mouse", premi("Accept|Accetta", finito, "Accetta il comando") and c.esito("si")["livello"] == "ok")
     c.manda(t="comando", id="su", testo="sudo id")
     time.sleep(12)
     esito("password-chiesta-da-macOS", visto(r"(?i)password", 60))
     c.manda(t="ferma-comando")
     d(breve(c.esito("su")))
+    time.sleep(5)
     c.manda(t="comando", id="ferma", testo="sleep 444")
     visto("(?i)stop the command|ferma il comando", 40)
-    clicca("command|comando")                               # l'ultima in basso: il pulsante «Stop the command», non «Stop everything»
-    m = c.aspetta(lambda m: m["t"] == "esito" and m["id"] == "ferma" and m["livello"] in ("ok", "errore"), 90)
-    d(breve(m))
-    esito("comando-fermato-col-pulsante", re.search("Stopped|Fermato", m["testo"]))
+    fermo = arrivato(lambda m: m["t"] == "esito" and m["id"] == "ferma" and m["livello"] in ("ok", "errore"))
+    preso = premi("command|comando", fermo, "Ferma il comando")      # l'ultima in basso: il pulsante, non il testo sopra
+    d(breve(c.esito("ferma", 10)))
+    esito("comando-fermato-col-pulsante", preso and re.search("Stopped|Fermato", c.esito("ferma")["testo"]))
     c.manda(t="comando", id="cade", testo="sleep 555")
-    m = c.aspetta(lambda m: m.get("stato") == "fine", 90)
+    m = c.aspetta(lambda m: m.get("stato") == "fine", 120)
     esito("console-avvisata-della-caduta", m)
+    parola = re.search(r"^my \$PUBBLICA = '([^']+)'", MOTORE.read_text(encoding="utf-8"), re.M).group(1)      # mai nel registro
     for n in range(1, 5):                                   # la schermata di accesso, con la tastiera americana
         try:
-            parola = seriale_dice(rf"HMLASSIST ACCEDI {n} (\S+)", 400 if n == 1 else 150).group(1)
+            seriale_dice(rf"HMLASSIST ACCEDI {n}\b", 400 if n == 1 else 150)
         except SystemExit:
             break
         time.sleep(15)
@@ -241,3 +334,4 @@ for prova in (finestra,) if "HMLASSIST solo la finestra" in righe() else (motore
     while filo.is_alive() and "HMLASSIST CHIUSO" not in righe():
         filo.join(5)
 d("fine delle prove")
+Path("/work/srv/basta").write_text("", encoding="utf-8")      # prova.sh smette di aspettare

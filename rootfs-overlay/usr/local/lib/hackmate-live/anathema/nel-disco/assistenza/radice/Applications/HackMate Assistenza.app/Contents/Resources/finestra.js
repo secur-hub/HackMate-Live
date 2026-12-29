@@ -3,7 +3,8 @@
  * una riga JSON per volta. Quando questa finestra si chiude, o cade, il
  * motore vede chiudersi il tubo e ferma tutto da solo.
  *
- * Il giro degli eventi è scritto a mano e i pulsanti si guardano a ogni giro: così non serve creare classi Objective-C. */
+ * Il giro degli eventi è scritto a mano e i pulsanti si guardano a ogni giro: l'unica classe Objective-C creata qui serve a
+ * far valere il primo clic. */
 ObjC.import('Cocoa');
 ObjC.bindFunction('poll', ['int', ['void *', 'unsigned int', 'int']]);
 
@@ -21,18 +22,30 @@ function etichetta(vista, font, colore) {
   return e;
 }
 
-function pulsante(vista) {
-  const b = $.NSButton.alloc.initWithFrame($.NSMakeRect(0, 0, 100, 32));
+// Su un Mac il primo clic su una finestra che non è quella attiva la porta solo davanti: questi pulsanti invece lo prendono.
+// Non «Accetta» e «Fai entrare»: un clic fatto pensando a un'altra finestra non deve valere come un sì.
+const SUBITO = (() => {
+  try {
+    ObjC.registerSubclass({ name: 'HMLPulsante', superclass: 'NSButton', methods: { 'acceptsFirstMouse:': { types: ['bool', ['id']], implementation: () => true } } });
+    return $.HMLPulsante;
+  } catch (_) { return $.NSButton; }
+})();
+
+function pulsante(vista, subito) {
+  const b = (subito ? SUBITO : $.NSButton).alloc.initWithFrame($.NSMakeRect(0, 0, 100, 32));
   b.setButtonType(1);                                       // resta premuto finché non lo guardiamo: vedi premuto()
   b.bezelStyle = 1;
   vista.addSubview(b);
   return b;
 }
 
-function premuto(b) {
+const ultimo = new Map();
+function premuto(b) {                                       // un doppio clic vale uno: «Collega» diventa subito «Interrompi tutto»
   if (b.isHidden || Number(b.state) !== 1) return false;
   b.state = 0;
-  return true;
+  const ora = Date.now(), prima = ultimo.get(b) || 0;
+  ultimo.set(b, ora);
+  return ora - prima > 700;
 }
 
 function riquadro(vista) {                                  // testo che scorre
@@ -128,10 +141,10 @@ function run(argv) {
   const nota = etichetta(v, $.NSFont.systemFontOfSize(12), $.NSColor.systemRedColor);
   const campo = $.NSTextField.alloc.initWithFrame($.NSMakeRect(0, 0, 200, 24));
   v.addSubview(campo);
-  const si = pulsante(v), no = pulsante(v);
+  const si = pulsante(v, false), no = pulsante(v, true);
   const nomeElenco = etichetta(v, $.NSFont.boldSystemFontOfSize(12), $.NSColor.secondaryLabelColor);
   const elenco = riquadro(v);
-  const principale = pulsante(v), ferma = pulsante(v), togli = pulsante(v), rapporto = pulsante(v), mostra = pulsante(v);
+  const [principale, ferma, togli, rapporto, mostra] = [1, 2, 3, 4, 5].map(() => pulsante(v, true));
 
   const TIPI = {
     comando: [mono(12, 0.4), $.NSColor.labelColor], uscita: [mono(11, 0), $.NSColor.secondaryLabelColor],
@@ -157,7 +170,12 @@ function run(argv) {
 
   const metti = (e, t) => { if (ObjC.unwrap(e.stringValue) !== t) e.stringValue = $(t); };
   const acceso = (b, t) => { if (!!b.enabled !== t) b.enabled = t; };
-  const nome = (b, t) => { if (ObjC.unwrap(b.title) !== t) b.title = $(t); b.hidden = !t; };
+  const scelto = (p) => (p === campo ? !campo.currentEditor.isNil() : !!w.firstResponder.isEqual(p));      // è lì la tastiera
+  const nome = (b, t) => {
+    if (ObjC.unwrap(b.title) !== t) b.title = $(t);
+    if (!t && !b.isHidden && scelto(b)) w.makeFirstResponder(null);      // se no macOS sceglie lui il pulsante dopo
+    b.hidden = !t;
+  };
 
   let d = null, misura = '', chiesta = '', fuoco = '', pronta = 0, letto = true;
 
@@ -171,8 +189,8 @@ function run(argv) {
         : f === 'attesa' ? L('Aspetto chi ti aiuta', 'Waiting for your helper')
           : L('Collegato: ', 'Connected: ') + d.chi);
     metti(spiega, f === 'spento' ? L(
-      'Nessuno può vedere questo Mac. «Collega» dà un codice da dire solo alla persona che ti aiuta: potrà fare controlli in lettura, e per tutto il resto chiede qui. Senza rete puoi salvare un rapporto e copiarlo su una chiavetta.',
-      'Nobody can see this Mac. "Connect" gives a code to tell only to the person who helps you: they can run read-only checks, and ask here for anything else. Without a network you can save a report and copy it to a USB stick.')
+      'Nessuno può vedere questo Mac. «Collega» dà un codice da dire solo alla persona che ti aiuta: potrà fare controlli in lettura, e per tutto il resto chiede qui. Senza rete puoi salvare un rapporto e copiarlo su una chiavetta. Senza mouse: Tab per spostarsi, Spazio per premere.',
+      'Nobody can see this Mac. "Connect" gives a code to tell only to the person who helps you: they can run read-only checks, and ask here for anything else. Without a network you can save a report and copy it to a USB stick. Without a mouse: Tab to move, Space to press.')
       : f === 'collegato' ? (d.comandi
         ? L('CONTROLLO COMPLETO ACCESO: può eseguire comandi come te. Si spegne se chiudi, copri o riduci questa finestra. Non scrivere mai la password in una finestra che compare da sola.',
           'FULL CONTROL IS ON: they can run commands as you. It turns off if you close, cover or minimize this window. Never type your password in a window that appears by itself.')
@@ -202,6 +220,7 @@ function run(argv) {
       campo.stringValue = $('');
       pronta = Date.now() + 1200;                           // un clic già partito non deve rispondere alla domanda nuova
       letto = false;
+      if (scelto(si)) w.makeFirstResponder(null);           // il sì di prima non deve valere per la domanda nuova
       for (const b of [si, no]) { b.state = 0; acceso(b, false); }
       if (id && id !== 'indirizzo') { app.activateIgnoringOtherApps(true); w.makeKeyAndOrderFront(null); }
     }
@@ -306,19 +325,50 @@ function run(argv) {
     else if (d.richiesta) dici({ tipo: 'passo', id: d.richiesta.id, passo: d.richiesta.passo, testo: chiesto.s.isHidden ? '' : ObjC.unwrap(chiesto.t.string), ok, parola: campo.isHidden ? '' : ObjC.unwrap(campo.stringValue) });
   }
 
+  const avanti = () => {
+    app.activateIgnoringOtherApps(true);
+    $.NSRunningApplication.currentApplication.activateWithOptions(3);
+    w.makeKeyAndOrderFront(null);
+    w.orderFrontRegardless;
+  };
+
+  /* Tutto anche senza mouse: Tab sceglie, Spazio preme (di suo macOS con Tab passa solo per i campi). Invio preme i pulsanti
+   * scelti, tranne «Accetta» e «Fai entrare»: per quelli serve Spazio, e nessuno dei due è mai scelto in partenza. */
+  function tasto(e) {
+    const k = Number(e.keyCode), con = Number(e.modifierFlags);
+    if (!w.isKeyWindow || con & (1 << 18 | 1 << 19 | 1 << 20)) return false;                // Control, Opzione, Comando
+    if (!chiesto.s.isHidden && [116, 121, 125, 126].includes(k)) {                          // il testo da leggere fino in fondo
+      if (k === 116) chiesto.t.scrollPageUp(null); else if (k === 121) chiesto.t.scrollPageDown(null);
+      else if (k === 126) chiesto.t.scrollLineUp(null); else chiesto.t.scrollLineDown(null);
+      return true;
+    }
+    if (![48, 49, 36, 76].includes(k)) return false;
+    const fila = [campo, no, si, principale, rapporto, mostra, ferma, togli].filter((p) => !p.isHidden && p.enabled), qui = fila.findIndex(scelto);
+    if (k === 48) {
+      if (fila.length) w.makeFirstResponder(fila[con & 1 << 17 ? (qui < 0 ? fila.length : qui) - 1 : qui + 1] || fila[con & 1 << 17 ? fila.length - 1 : 0]);
+      return true;
+    }
+    if (qui < 0 || fila[qui] === campo) return false;
+    if (!e.isARepeat && !(fila[qui] === si && k !== 49)) fila[qui].state = 1;
+    return true;
+  }
+
   app.finishLaunching;
   metti(titolo, L('Un momento...', 'One moment...'));
   for (const p of [si, no, principale, ferma, togli, rapporto, mostra]) nome(p, '');
   campo.hidden = chiesto.s.hidden = true;
   disponi();
-  w.makeKeyAndOrderFront(null);
-  app.activateIgnoringOtherApps(true);
+  avanti();
 
-  let vista = 0, data = 0;
+  let vista = 0, data = 0, attiva = false;
+  const nata = Date.now();
   const giro = () => {
     for (let e = app.nextEventMatchingMaskUntilDateInModeDequeue($.NSEventMaskAny, $.NSDate.dateWithTimeIntervalSinceNow(0.2), $.NSDefaultRunLoopMode, true); !e.isNil();
       e = app.nextEventMatchingMaskUntilDateInModeDequeue($.NSEventMaskAny, $.NSDate.distantPast, $.NSDefaultRunLoopMode, true)) {
-      app.sendEvent(e);
+      const tipo = Number(e.type);
+      if (tipo !== 10 || !tasto(e)) app.sendEvent(e);
+      if (tipo === 1 && !app.isActive) avanti();            // dopo, non prima: se no varrebbe anche come primo clic su «Accetta»
+      if (d && (tipo === 1 || tipo === 10)) guarda();       // uno per volta: due clic nello stesso giro si annullerebbero
     }
     const adesso = Date.now();
     if (d) guarda();                                        // prima di leggere: il clic era per la domanda di prima
@@ -336,6 +386,7 @@ function run(argv) {
     if (d) abilita();
     if (adesso - vista >= 1000) {
       vista = adesso;
+      if (!attiva && adesso - nata < 15000) { if (app.isActive) attiva = true; else avanti(); }      // all'apertura viene davanti da sola
       if (d && d.comandi && w.isVisible && !w.isMiniaturized) w.orderFrontRegardless;      // davanti anche alle finestre dello stesso livello
       if (siVede()) dici({ tipo: 'vista' });
     }
