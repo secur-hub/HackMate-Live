@@ -4,5 +4,5 @@ targets:         [ x86_64-macos ]
 install-name:    '/usr/lib/system/libquarantine.dylib'
 exports:
   - targets:         [ x86_64-macos ]
-    symbols:         [ __qtn_file_init_with_fd ]
+    symbols:         [ __qtn_file_init_with_fd, __qtn_file_to_data, __qtn_file_apply_to_mount_point ]
 ...
