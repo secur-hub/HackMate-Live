@@ -22,7 +22,7 @@ fi
 [ -z "${WINEBOOT_DA:-}" ] || gh run download "$WINEBOOT_DA" -R "$REPO" -n wineboot-prove -D "$L/pezzi"
 bash unito/monta.sh "$L/run"
 gh run download "$GITHUB_RUN_ID" -R "$REPO" -n office-nostre -D nostre; cp nostre/*.exe "$L/"
-if [ -d nostre/d2d1 ]; then for a in x86_64 i386; do mkdir -p "$L/pezzi/d2d1-prima/$a-windows"; cp "$L/run/lib/wine/$a-windows/d2d1.dll" "$L/pezzi/d2d1-prima/$a-windows/"; cp nostre/d2d1/$a-windows/d2d1.dll "$L/run/lib/wine/$a-windows/"; done; cp -R nostre/d2d1 "$L/pezzi/"; [ ! -d nostre/d2d1-misura ] || cp -R nostre/d2d1-misura "$L/pezzi/"; fi
+if [ -d nostre/d2d1 ]; then for a in x86_64 i386; do mkdir -p "$L/pezzi/d2d1-prima/$a-windows"; cp "$L/run/lib/wine/$a-windows/d2d1.dll" "$L/pezzi/d2d1-prima/$a-windows/"; cp nostre/d2d1/$a-windows/d2d1.dll "$L/run/lib/wine/$a-windows/"; done; cp -R nostre/d2d1* "$L/pezzi/"; fi
 mkdir "$L/attrezzi"; cp "$Q"/{prova.sh,dopo-office.sh,dubbi.sh,blocco.sh,finale.sh,conta.pl,riassunto.py} "$L/attrezzi/"; printf %s "$OFFICE_VERSIONE" > "$L/versione"
 COPYFILE_DISABLE=1 tar czf motore.tar.gz -C "$L" run pezzi finestre.exe uso.exe pile.exe curve.exe curve32.exe attrezzi versione wine-gecko-2.47.4-x86_64.msi wine-gecko-2.47.4-x86.msi; ls -l motore.tar.gz
 if tar tzf motore.tar.gz | grep -iE 'winword|excel|powerpnt|stream\.x64|lsteamclient'; then echo "::error::file da non caricare"; exit 1; fi

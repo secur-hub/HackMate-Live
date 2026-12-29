@@ -1,0 +1,134 @@
+Titolo:  registra-forme
+Autore:  HackMate-Live
+Tipo:    SOLO MISURA. Non va mai nel motore né nei pacchetti.
+Per:     la d2d1 di adesso e, uguale, quella con la 59
+Che cosa fa:
+  Scrive in C:\forme.txt, soltanto in numeri, ogni forma con curve prima di calcolarla (figure, curve, coppie uguali, coppie quasi uguali
+  entro 0,05, larghezza e altezza) e quanto è durato il calcolo quando finisce. Il calcolo non cambia.
+
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -3803,2 +3803,108 @@
+ 
++/* SOLO MISURA, mai nel motore: le forme con curve, soltanto numeri, in C:\forme.txt. Una riga prima di calcolare e una
++ * dopo: se il calcolo non finisce resta la prima. */
++static LONG hml_numero;
++
++static void hml_scrivi(const char *formato, ...)
++{
++    static HANDLE file;
++    char riga[300];
++    ULARGE_INTEGER t;
++    DWORD scritti;
++    va_list args;
++    FILETIME ft;
++    HANDLE h;
++    int n;
++
++    if (!file)
++    {
++        h = CreateFileA("C:\\forme.txt", FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
++        if (h == INVALID_HANDLE_VALUE)
++            return;
++        if (InterlockedCompareExchangePointer(&file, h, NULL))
++            CloseHandle(h);
++    }
++    GetSystemTimeAsFileTime(&ft);
++    t.LowPart = ft.dwLowDateTime;
++    t.HighPart = ft.dwHighDateTime;
++    n = sprintf(riga, "%.1f %lx %lx ", (double)(t.QuadPart / 1000000) / 10.0 - 11644473600.0,
++            GetCurrentProcessId(), GetCurrentThreadId());
++    va_start(args, formato);
++    n += vsnprintf(riga + n, sizeof(riga) - n, formato, args);
++    va_end(args);
++    WriteFile(file, riga, n, &scritti, NULL);
++}
++
++static LONGLONG hml_ora(void)
++{
++    LARGE_INTEGER a, f;
++
++    QueryPerformanceCounter(&a);
++    QueryPerformanceFrequency(&f);
++    return a.QuadPart * 1000000 / f.QuadPart;
++}
++
++static BOOL hml_vicini(const D2D1_POINT_2F *a, const D2D1_POINT_2F *b, float quanto)
++{
++    return fabsf(a->x - b->x) <= quanto && fabsf(a->y - b->y) <= quanto;
++}
++
++/* Quante figure, quante curve, quante coppie di curve uguali e quante quasi uguali (entro 0,05), quanto è grande. */
++static LONG hml_prima(struct d2d_geometry *geometry)
++{
++    D2D_RECT_F r = {FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
++    const D2D1_POINT_2F *a, *b, *ca, *cb;
++    unsigned int curve = 0, giro;
++    int uguali = 0, quasi = 0;
++    struct d2d_segment_idx p, q;
++    float quanto;
++    LONG numero;
++    size_t i;
++
++    numero = InterlockedIncrement(&hml_numero);
++    if (!(numero % 500))
++        hml_scrivi("TOTALE %ld\n", (long)numero);
++    for (i = 0; i < geometry->u.path.figure_count; ++i)
++    {
++        curve += geometry->u.path.figures[i].bezier_control_count;
++        d2d_rect_union(&r, &geometry->u.path.figures[i].bounds);
++    }
++    if (!curve)
++        return 0;
++    if (curve > 800)
++        uguali = quasi = -1;
++    else if (d2d_geometry_get_first_bezier_segment_idx(geometry, &p))
++    {
++        while (d2d_geometry_get_next_bezier_segment_idx(geometry, &p))
++        {
++            a = &geometry->u.path.figures[p.figure_idx].vertices[p.vertex_idx];
++            ca = &geometry->u.path.figures[p.figure_idx].bezier_controls[p.control_idx];
++            d2d_geometry_get_first_bezier_segment_idx(geometry, &q);
++            while (q.figure_idx < p.figure_idx || q.vertex_idx < p.vertex_idx)
++            {
++                b = &geometry->u.path.figures[q.figure_idx].vertices[q.vertex_idx];
++                cb = &geometry->u.path.figures[q.figure_idx].bezier_controls[q.control_idx];
++                for (giro = 0; giro < 2; ++giro)
++                {
++                    quanto = giro ? 0.05f : 0.0f;
++                    if (hml_vicini(ca, cb, quanto) && ((hml_vicini(&a[0], &b[0], quanto) && hml_vicini(&a[1], &b[1], quanto))
++                            || (hml_vicini(&a[0], &b[1], quanto) && hml_vicini(&a[1], &b[0], quanto))))
++                    {
++                        if (giro)
++                            ++quasi;
++                        else
++                            ++uguali;
++                        break;
++                    }
++                }
++                d2d_geometry_get_next_bezier_segment_idx(geometry, &q);
++            }
++        }
++    }
++    hml_scrivi("PRIMA %ld %u %u %d %d %.0f %.0f\n", (long)numero, (unsigned int)geometry->u.path.figure_count, curve,
++            uguali, quasi, r.right - r.left, r.bottom - r.top);
++    return numero;
++}
++
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_sink_Close(ID2D1GeometrySink *iface)
+@@ -3806,2 +3912,4 @@
+     struct d2d_geometry *geometry = impl_from_ID2D1GeometrySink(iface);
++    LONGLONG hml_t = 0;
++    LONG hml_n;
+     HRESULT hr = E_FAIL;
+@@ -3820,2 +3928,4 @@
+     geometry->u.path.state = D2D_GEOMETRY_STATE_CLOSED;
++    hml_n = hml_prima(geometry);
++    hml_t = hml_ora();
+ 
+@@ -3829,2 +3939,4 @@
+ done:
++    if (hml_n)
++        hml_scrivi("DOPO %ld %ld %#lx\n", (long)hml_n, (long)(hml_ora() - hml_t), (unsigned long)hr);
+     if (FAILED(hr))

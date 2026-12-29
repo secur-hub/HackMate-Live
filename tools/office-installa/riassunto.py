@@ -131,6 +131,21 @@ elif sys.argv[1] == 'conta':
     for k, tot in nomi.most_common(25):
         T = [(int(q[0]) + .5, int(q[2])) for q in v if q[3] == k]; print(f'   nati: {k}: {tot} in tutto, nei blocchi {sum(c for t, c in T if dentro(t, b))}, per giro:', ' '.join(str(sum(c for t, c in T if x <= t < y)) for x, y in g))
     print('   altri fili durante i blocchi:', '; '.join(f'{k} {v / a:.1f}/s' for k, v in altri.most_common(25)))
+elif sys.argv[1] == 'registro':
+    # le forme con curve scritte da registra-forme.patch: ora programma filo PRIMA numero figure curve uguali quasi larghezza altezza | DOPO numero microsecondi esito
+    r = [l.split() for l in leggi(sys.argv[2])] if os.path.exists(sys.argv[2]) else []; P = {(x[1], x[4]): x for x in r if len(x) > 10 and x[3] == 'PRIMA'}; D = {(x[1], x[4]): x for x in r if len(x) > 5 and x[3] == 'DOPO'}
+    print(f'forme con curve: {len(P)}, finite {sum(k in D for k in P)}, mai finite {sum(k not in D for k in P)}; tutte le forme, almeno {max([int(x[4]) for x in r if len(x) > 4 and x[3] == "TOTALE"] or [0])}'); G = collections.defaultdict(list)
+    for k, x in P.items(): G[tuple(x[5:9])].append((float(x[0]), int(D[k][5]) / 1000 if k in D else None, x[9] + 'x' + x[10]))
+    s = {k: v for k, v in G.items() if k[2] != '0' or k[3] != '0' or any(a[1] is None or a[1] > 100 for a in v)}
+    print(f'forme sospette: {sum(map(len, s.values()))}, con curve uguali {sum(len(v) for k, v in s.items() if int(k[2]) > 0)}, solo quasi uguali {sum(len(v) for k, v in s.items() if int(k[2]) == 0 and int(k[3]) > 0)}, oltre 100 ms {sum((a[1] or 0) > 100 for v in s.values() for a in v)}, mai finite {sum(a[1] is None for v in s.values() for a in v)}')
+    for k, v in sorted(s.items(), key=lambda z: (-sum(a[1] is None for a in z[1]), -max(a[1] or 0 for a in z[1])))[:30]:
+        print(f'  SOSPETTA {k[0]} figure, {k[1]} curve, {k[2]} coppie uguali, {k[3]} quasi uguali: {len(v)} volte, mai finita {sum(a[1] is None for a in v)}, massimo {max(a[1] or 0 for a in v):.1f} ms, in tutto {sum(a[1] or 0 for a in v):.1f} ms, prima alle {v[0][0]:.1f}, grandezze {" ".join(sorted({a[2] for a in v})[:6])}')
+    for k, v in sorted(((k, v) for k, v in G.items() if k not in s), key=lambda z: -len(z[1]))[:8]: print(f'  normale: {k[0]} figure, {k[1]} curve: {len(v)} volte, massimo {max(a[1] for a in v):.1f} ms')
+    for l in leggi(sys.argv[3]):
+        m = re.match(r'GIRO blocco (\d+): da ([\d.]+) a ([\d.]+)', l)
+        if m and float(m[3]) - float(m[2]) > 20:
+            a, b = float(m[2]), float(m[3]); q = [x for x in P.values() if a - 5 <= float(x[0]) <= b]; f = [x for x in P.values() if float(x[0]) <= b and (x[1], x[4]) not in D or (x[1], x[4]) in D and float(x[0]) <= b and float(D[(x[1], x[4])][0]) >= a and int(D[(x[1], x[4])][5]) > 100000]
+            print(f'  BLOCCO LUNGO {m[1]}: {b - a:.1f} s, da {a:.1f}; forme con curve cominciate dentro {len(q)}; forme ferme o lente in quel tempo:', '; '.join(f'{x[5]} figure {x[6]} curve {x[7]} uguali {x[8]} quasi alle {x[0]}' for x in f[:4]) or 'nessuna')
 elif sys.argv[1] == 'forme':
     # le forme lente o con curve coincidenti scritte da misura-forme.patch: ora programma filo FORMA|VECCHIA microsecondi figure curve uguali quasi esito
     r = [l.split() for l in leggi(sys.argv[2])] if os.path.exists(sys.argv[2]) else []; F = collections.defaultdict(list); t = [x for x in r if len(x) > 5 and x[3] == 'TOTALE']; u = {x[1]: x for x in t}

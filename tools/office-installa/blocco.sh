@@ -6,6 +6,7 @@ guarda_blocchi() { # nome: al massimo 4 campioni del Mac, mentre il blocco dura;
   local n=$1 k=0 p; while [ $k -lt 4 ]; do sleep 2; tail -1 "$R/$n-pile.txt" 2>/dev/null | grep -qE '^(BLOCCO|PILA blocco|PUNTI blocco)' || continue
     p=$(pgrep -f 'Office16.EXCEL[.]EXE' | tail -1); [ -n "$p" ] || continue; k=$((k + 1)); entro 40 sample "$p" 2 -file "$R/$n-c$k.log" > /dev/null 2>&1; sleep 20; done; }
 comando() { # nome comando...: un comando di uso.exe, al massimo 20 minuti
+  [ -z "${scarta:-}" ] || return 0
   local n=$1; shift; echo "== $n"; TEMPO_USO=1200 usa "$@" > "$R/giri-$n.txt"; grep -v '^OPERA' "$R/giri-$n.txt"; echo "-- lavoro dei programmi in ogni giro"; riassunto giri "$R/giri-$n.txt" "$R/tempi.txt"; }
 sessione() { # nome mano|automazione piano|fitto [conta]; con MINUTI le prove si ripetono finché sono passati
   local s0=$(date +%s) giro=2 n=$1 modo=$2 come=$3 conta=${4:-} pw pc pp pg ps= i=0 t="$R/$1.txt"; echo "== sessione $n: $modo, $come ${conta:+, chiamate contate}"
@@ -20,20 +21,25 @@ sessione() { # nome mano|automazione piano|fitto [conta]; con MINUTI le prove si
   tr -d '\r' < "$t"; echo "$n: pronto dopo $i s"; [ "$primo" = si ] || local GIRI_AVANTI=1; avanti excel; primo=no
   sleep 30; echo "-- trenta secondi senza toccare niente"; usa viva XLMAIN
   if usa attiva XLMAIN | grep -q bloccata; then echo "-- la finestra della privacy è comparsa dopo"; GIRI_AVANTI=4 avanti excel; fi
+  if [ -n "${LIBRERIA:-}" ]; then i=$(usa attiva XLMAIN); echo "VERIFICA $n alle $(date +%s): $i"; case $i in *libera*) ;; *) scarta=si; echo "SCARTATO $n: la finestra di Excel non è libera, il risultato non vale e non si continua" ;; esac; fi
   usa attiva XLMAIN; comando "$n-finestre" finestra XLMAIN $come; usa attiva XLMAIN; comando "$n-menu" menutempi 900 600 XLMAIN $come
   [ "$come" = piano ] || { usa attiva XLMAIN; comando "$n-finestre2" finestra XLMAIN $come; }
-  while [ $(( $(date +%s) - s0 )) -lt $(( ${MINUTI:-0} * 60 )) ]; do giro=$((giro + 1)); usa attiva XLMAIN; comando "$n-finestre$giro" finestra XLMAIN $come; usa attiva XLMAIN; comando "$n-menu$giro" menutempi 900 600 XLMAIN $come; done
+  while [ -z "${scarta:-}" ] && [ $(( $(date +%s) - s0 )) -lt $(( ${MINUTI:-0} * 60 )) ]; do giro=$((giro + 1)); usa attiva XLMAIN; comando "$n-finestre$giro" finestra XLMAIN $come; usa attiva XLMAIN; comando "$n-menu$giro" menutempi 900 600 XLMAIN $come; done
   echo "$n: osservato per $(( $(date +%s) - s0 )) s"
   : > "$C/pile-fine.txt"; i=0; while kill -0 $pp 2>/dev/null && [ $i -lt 40 ]; do sleep 1; i=$((i + 1)); done; kill $pg $pc 2>/dev/null; kill -9 $pp 2>/dev/null
   echo "-- blocchi di $n"; tr -d '\r' < "$R/$n-pile.txt" | grep -E '^(FILO|BLOCCHI)'; riassunto giri "$R/$n-pile.txt" "$R/tempi.txt"
   riassunto pile "$R/$n-pile.txt"; for i in 1 2 3 4; do [ -s "$R/$n-c$i.log" ] && riassunto indirizzi "$R/$n-c$i.log" "$R/$n-pile.txt"; done
-  [ -n "${FINALE:-}" ] || { echo "-- forme di $n"; }; cp "$C/forme.txt" "$R/$n-forme.txt" 2>/dev/null; [ -n "${FINALE:-}" ] || riassunto forme "$R/$n-forme.txt"
+  cp "$C/forme.txt" "$R/$n-forme.txt" 2>/dev/null
+  if [ -n "${LIBRERIA:-}" ]; then echo "-- forme di $n, $LIBRERIA"; riassunto registro "$R/$n-forme.txt" "$R/$n-pile.txt"; elif [ -z "${FINALE:-}" ]; then echo "-- forme di $n"; riassunto forme "$R/$n-forme.txt"; fi
   pkill -9 -f 'uso[.]exe excel'; chiudi_office; kill -9 $pw 2>/dev/null; wait $pw $pc $pp $pg 2>/dev/null
   if [ -n "$conta" ]; then spegni; sleep 5; for i in server chiamate; do echo "-- $i: $(wc -l < "$R/$n-$i.txt" | tr -d ' ') righe"; riassunto conta "$R/$n-$i.txt" "$R/$n-pile.txt" "$R/giri-$n-finestre.txt" "$R/giri-$n-menu.txt" "$R/giri-$n-finestre2.txt"; done; wait $ps 2>/dev/null; fi; }
 # Le forme di curve.cpp con la d2d1 corretta e, nella prova senza Office, anche con quella del motore: tempo e superficie, a 64 e 32 bit
 metti_d2d1() { local a; for a in x86_64 i386; do cp "$W/pezzi/$1/$a-windows/d2d1.dll" "$W/run/lib/wine/$a-windows/d2d1.dll.n" && mv -f "$W/run/lib/wine/$a-windows/d2d1.dll.n" "$W/run/lib/wine/$a-windows/d2d1.dll"; done; echo "montata $1: $(shasum -a 256 "$W/run/lib/wine/x86_64-windows/d2d1.dll" | cut -c1-16)"; }
 curve() { local i e; for e in curve curve32; do for i in 0 1 2 3 4 5 6 7 8 9 10 11; do WINEDEBUG=-all entro 25 wine "$W/$e.exe" $i > "$R/curve.txt" 2>/dev/null; tr -d '\r' < "$R/curve.txt"; [ -s "$R/curve.txt" ] && [ -n "$(tail -c1 "$R/curve.txt")" ] && { echo 'non finito in 25 s'; pkill -9 -f "$e[.]exe"; }; done; done; }
-if [ -d "$W/pezzi/d2d1" ]; then
+if [ -n "${LIBRERIA:-}" ]; then   # confronto delle forme: una sola libreria per Mac, che registra ogni forma con curve prima di calcolarla
+  metti_d2d1 "$LIBRERIA"; rm -f "$C/forme.txt"; scarta=
+  if [ -n "${HMLFINTO:-}" ]; then for i in 0 1 2 9 11; do entro 30 wine "$W/curve.exe" $i 2>/dev/null | tr -d '\r'; echo; pkill -9 -f 'curve[.]exe'; done; riassunto registro "$C/forme.txt" /dev/null; fi; rm -f "$C/forme.txt"
+elif [ -d "$W/pezzi/d2d1" ]; then
   echo "== forme con la d2d1 corretta"; metti_d2d1 d2d1; curve
   # nella prova 52607130729 questo caso a 32 bit una volta non è finito in 25 s: calcolava o era fermo?
   echo "== lo stesso cerchio al contrario, a 32 bit, più volte"; for i in 1 2 3 4 5 6; do rm -f "$R/curva7.txt"; (WINEDEBUG=-all entro 90 wine "$W/curve32.exe" 7 > "$R/curva7.txt" 2>/dev/null) & p7=$!; sleep 20
@@ -44,7 +50,8 @@ if [ -d "$W/pezzi/d2d1" ]; then
 fi
 primo=si; [ -z "${HMLFINTO:-}" ] || { primo=no; SESSIONI="mano conta"; MINUTI=0; }
 [ -z "${FINALE:-}" ] || [ -n "${HMLFINTO:-}" ] || SESSIONI="mano automazione conta senza3d mano2 prima"
-for x in ${SESSIONI:-mano automazione conta senza3d mano2}; do case $x in
+[ -z "${LIBRERIA:-}" ] || [ -n "${HMLFINTO:-}" ] || SESSIONI="mano automazione mano2"
+for x in ${SESSIONI:-mano automazione conta senza3d mano2}; do [ -z "${scarta:-}" ] || break; case $x in
   prima) metti_d2d1 d2d1-prima; MINUTI=${MINUTI:-12} sessione prima mano piano; metti_d2d1 d2d1 ;;   # il confronto: stessa macchina, libreria del motore di adesso
   mano|mano2) MINUTI=${MINUTI:-12} sessione $x mano piano ;; automazione) sessione automazione automazione fitto ;; conta) sessione conta automazione fitto conta ;;
   senza3d) V='HKCU\Software\Microsoft\Office\16.0\Common\Graphics'; wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 1 /f > /dev/null 2>&1; sessione senza3d mano piano

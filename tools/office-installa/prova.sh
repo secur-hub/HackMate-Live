@@ -169,7 +169,7 @@ avanti() { # programma
     # nel giro 52624155561 la terza pagina è stata letta prima che fosse disegnata, ed è rimasta aperta: si aspetta che il pulsante si legga
     for k in 1 2 3 4 5 6 7 8 9 10; do CLASSI=NUIDialog misura > "$R/pagina.txt"; grep -qi "^  \[${v#^}" "$R/pagina.txt" && break; sleep 6; done; echo "-- $1: pagina $i, letta $k volte:$q"; grep '^  \[' "$R/pagina.txt"
     grep -qi "^  \[${v#^}" "$R/pagina.txt" && p=$(dov NUIDialog "$v") && [ -n "$p" ] || { echo "FERMO $1: «${b}» non si trova, non premo niente"; return 1; }
-    usa attiva NUIDialog > /dev/null; usa clicca ${p% *}; echo "PREMUTO «${b}» a ${p% *} nella finestra:$q"; sleep 8; finestre > /dev/null
+    usa attiva NUIDialog > /dev/null; usa clicca ${p% *}; echo "PREMUTO «${b}» a ${p% *} nella finestra:$q alle $(date +%s)"; sleep 8; finestre > /dev/null
   done
   echo "FERMO $1: la finestra della privacy c'è ancora"; return 1
 }
