@@ -40,7 +40,7 @@ int main(void)
     if ((q = wcsrchr(profili, '\\'))) { lstrcpyW(io, q + 1); q[1] = 0; }
     for (i = 0; i < ARRAYSIZE(c); i++)
         if (SUCCEEDED(SHGetFolderPathW(NULL, c[i].id | CSIDL_FLAG_DONT_VERIFY, NULL, SHGFP_TYPE_CURRENT, p))) guarda(c[i].nome, p);
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, KF_FLAG_DONT_VERIFY, NULL, &q))) guarda("Downloads", q);
+    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DONT_VERIFY, NULL, &q))) guarda("Downloads", q);
     for (i = 0; i < ARRAYSIZE(var); i++)
     {
         if (!GetEnvironmentVariableW(var[i], p, MAX_PATH)) { printf("variabile %ls manca\n", var[i]); continue; }
