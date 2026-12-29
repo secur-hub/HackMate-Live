@@ -50,9 +50,19 @@ d "passo chiavette e copia in Applicazioni"
 # uno sfondo tutto uguale: sulla fotografia i nomi delle icone non si leggono (run 52554812438)
 echo iVBORw0KGgoAAAANSUhEUgAAAEAAAAAoCAIAAADBrGu+AAAAOklEQVR42u3PMQ0AAAwDoPpXWDnVsHMJOCB9LgICAgICAgICAgICAgICAgICAgICAgICAgICAgICFwO8aFF41UJbNgAAAABJRU5ErkJggg== | /usr/bin/base64 -D >/Users/Shared/hml-sfondo.png; chmod 644 /Users/Shared/hml-sfondo.png
 utente /usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit"); const w = $.NSWorkspace.sharedWorkspace; "messo: " + $.NSScreen.screens.js.map(s => w.setDesktopImageURLForScreenOptionsError($.NSURL.fileURLWithPath("/Users/Shared/hml-sfondo.png"), s, $({}), null)).join()' | p sfondo
-i=0; while [ $i -lt 90 ] && ! /sbin/mount | grep -q /Volumes/CHIAVETTA; do sleep 5; i=$((i + 5)); done
-if /sbin/mount | grep -q /Volumes/CHIAVETTA; then d "ESITO chiavetta-dall-accensione-aperta-da-sola SI"
-else d "ESITO chiavetta-dall-accensione-aperta-da-sola NO"; x=$(/usr/sbin/diskutil list external | awk '/ CHIAVETTA / {print $NF; exit}'); /usr/sbin/diskutil mount "${x:-CHIAVETTA}" 2>&1 | p "montata a mano"; fi
+# la chiavetta già inserita all'accensione ogni tanto non si apre (52554812438): si salva che cosa dice macOS, poi si toglie e si rimette
+montata() { /sbin/mount | grep -q /Volumes/CHIAVETTA; }
+aperta() { i=0; while [ $i -lt "$1" ] && ! montata; do sleep 5; i=$((i + 5)); done; montata; }
+anonimo() { sed -E "s/$u/[utente]/g; s/[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27}/[id]/g; s/([Ss]erial[^:=]*[:=]).*/\1 [tolto]/"; }
+if aperta 90; then d "ESITO chiavetta-dall-accensione-aperta-da-sola SI"
+else d "ESITO chiavetta-dall-accensione-aperta-da-sola NO"
+  /sbin/mount | anonimo | p nonaperta-mount; /usr/sbin/ioreg -n Root -d 1 | grep IOConsoleLocked | p nonaperta-schermo
+  x=$(/usr/sbin/diskutil list external | awk '/ CHIAVETTA / {print $NF; exit}'); /usr/sbin/diskutil info "${x:-CHIAVETTA}" 2>&1 | grep -v '^ *$' | anonimo | p nonaperta-info
+  /usr/bin/perl -e 'alarm 150; exec @ARGV' /usr/bin/log show --last boot --style compact --predicate '(process == "diskarbitrationd" OR process BEGINSWITH "fskit" OR process == "com.apple.fskit.msdos" OR subsystem BEGINSWITH "com.apple.FSKit" OR (process == "loginwindow" AND (eventMessage CONTAINS[c] "lock" OR eventMessage CONTAINS[c] "disk" OR eventMessage CONTAINS[c] "volume")))' 2>&1 | anonimo >/var/tmp/hml-nonaperta
+  wc -l </var/tmp/hml-nonaperta | p nonaperta-righe; grep -E "${x:-disk}|CHIAVETTA|DiskArb|console user|[Ll]ocked|error|timed out" /var/tmp/hml-nonaperta | head -90 | p nonaperta
+  d RIMETTI; sleep 2; d RIMETTI; sleep 20
+  if aperta 60; then d "ESITO chiavetta-tolta-e-rimessa SI"
+  else d "ESITO chiavetta-tolta-e-rimessa NO"; x=$(/usr/sbin/diskutil list external | awk '/ CHIAVETTA / {print $NF; exit}'); /usr/sbin/diskutil mount "${x:-CHIAVETTA}" 2>&1 | p "montata a mano"; fi; fi
 /sbin/mount | grep -v 'disk1s\|devfs\|autofs\|map ' | p montati
 /usr/sbin/diskutil list external | p dischi
 usb() { utente /usr/bin/perl -e 'require shift; my @r = controllo_usb(); print byte("$r[0] $r[1]\n$r[2]")' "$R/motore.pl" | head -"$1" | p usb; }

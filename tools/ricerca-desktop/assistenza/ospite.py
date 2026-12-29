@@ -299,7 +299,12 @@ def di_lato(che: str, nome: str, preso) -> None:
 
 def finestra() -> None:
     global BARRA
-    seriale_dice("HMLASSIST ATTACCA", 7200)
+    if seriale_dice("HMLASSIST (ATTACCA|RIMETTI)", 7200).group(1) == "RIMETTI":      # quella già inserita all'accensione non si è aperta
+        R.fai(qmp, ("device_del", {"id": "s1"}), ("aspetta", 10),
+              ("blockdev-add", {"node-name": "rimessa", "driver": "raw", "file": {"driver": "file", "filename": "/work/fat.raw"}}),
+              ("device_add", {"driver": "usb-storage", "id": "rimessa0", "bus": "xhci.0", "port": "1", "drive": "rimessa", "removable": True}))
+        d("chiavetta dell'accensione tolta e rimessa")
+        seriale_dice("HMLASSIST ATTACCA", 7200)
     R.fai(qmp, ("blockdev-add", {"node-name": "calda", "driver": "raw", "file": {"driver": "file", "filename": "/work/calda.raw"}}),
           ("device_add", {"driver": "usb-storage", "id": "calda0", "bus": "xhci.0", "port": "5", "drive": "calda", "removable": True}))
     d("chiavetta FAT32 inserita a macchina accesa")

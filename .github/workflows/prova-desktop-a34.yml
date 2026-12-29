@@ -527,7 +527,7 @@ jobs:
       - name: macOS 27 sul PC B85 finto, con chi assiste e chi è davanti
         run: |
           cd /work; sudo docker run --rm -v /work:/work hml-qemu-b85 cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd; touch serial.log schermo.log ospite.log
-          CHIAVETTE=(-drive file=fat.raw,format=raw,if=none,id=u1 -device usb-storage,bus=xhci.0,port=1,drive=u1,removable=on -drive file=iso.raw,format=raw,if=none,id=u2,snapshot=on -device usb-storage,bus=xhci.0,port=2,drive=u2,removable=on)
+          CHIAVETTE=(-drive file=fat.raw,format=raw,if=none,id=u1 -device usb-storage,bus=xhci.0,port=1,drive=u1,id=s1,removable=on -drive file=iso.raw,format=raw,if=none,id=u2,snapshot=on -device usb-storage,bus=xhci.0,port=2,drive=u2,removable=on)
           if [ "$QUALE" = finestra ]; then
             sudo python3 -u "$GITHUB_WORKSPACE/tools/ricerca-desktop/assistenza/ospite.py" /work/serial.log /work/qmp.sock /work/cert /work/risponde/risponde.py > ospite.log 2>&1 &
           else CHIAVETTE=(); sudo python3 -u "$GITHUB_WORKSPACE/tools/ricerca-desktop/assistenza/chiavette.py" /work/serial.log /work/qmp.sock /work > ospite.log 2>&1 & fi
