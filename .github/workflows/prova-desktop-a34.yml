@@ -429,6 +429,7 @@ jobs:
           from pathlib import Path
           import hmlanathema as hana
           assert hana.write_assist_conf(Path(sys.argv[1]) / "hml/nel-disco/assistenza/radice/usr/local/hackmate/assistenza.conf")
+          hana.chroot_dir = lambda: Path(sys.argv[1]); assert hana.write_access("base") == "accesso"
           ok, testo = hana.copy_assist(sys.argv[2]); print(ok, testo); assert ok
           FINE
           sudo cat "$A/hml/nel-disco/assistenza/radice/usr/local/hackmate/assistenza.conf"; sudo losetup -d "$F"
@@ -458,9 +459,9 @@ jobs:
           fase "${V[@]}" bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt"
           truncate -s 64G /work/mac.raw; D=$(sudo losetup --find --show /work/mac.raw); echo "D=$D" >> "$GITHUB_ENV"
           # come la guida: modello e misura del disco scelto (il disco finto non ha modello), ricontrollati prima di scrivere
-          fase HML_CPUS=tutti HML_NEL_DISCO=assistenza HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
+          fase HML_CPUS=tutti HML_NEL_DISCO='assistenza accesso' HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
           sudo grep usb-controllo "$A/work/logs/riepilogo.txt"; sudo cat "$A/work/m27/scritto.txt"
-          sudo grep -q '^aggiunte=assistenza$' "$A/work/m27/scritto.txt"
+          sudo grep -q '^aggiunte=assistenza,accesso$' "$A/work/m27/scritto.txt"
           export MTOOLS_SKIP_CHECK=1; echo "argomenti: $(sudo mcopy -n -i "$D@@20480" ::/anathema/xargs.txt -)"
       - name: Servizio di prova e accesso automatico, solo in questo disco
         run: |
