@@ -110,7 +110,9 @@ I PC fissi Coffee Lake e Coffee Lake Refresh (per esempio i mini PC per ufficio 
 direttamente alla grafica e una eventuale HDMI è nativa. Con `modello=cfl-desktop` la finta grafica ha l'identità 3E92 e i
 fusibili di una GT2 (24 EU, come `cfl-gt2`), niente LSPCON e una tabella video finta da PC fisso: uscite B e C
 DisplayPort con il doppio modo (DP++), D solo HDMI (come la porta «flex» di molti mini PC), piedini del chipset Cannon
-Point. Il monitor è DisplayPort, sull'uscita B (con `monitor=C` sulla C). La ROM della scheda (`gop`) accetta anche
+Point. Il monitor è DisplayPort, sull'uscita B (con `monitor=C` sulla C), con un'EDID da monitor DisplayPort: solo il
+blocco base (ingresso DisplayPort, RGB 4:4:4), senza l'estensione CEA con il blocco HDMI e i formati YCbCr degli
+altri modelli (con quella il driver CFL di Tahoe sceglieva YCbCr 4:4:4 e lo rifiutava su DisplayPort). La ROM della scheda (`gop`) accetta anche
 3E92. Di base resta `cfl`. In `prova-igpu-macos` si sceglie con `modello=cfl-desktop`: la chiavetta è quella di `cfl`
 con la piattaforma da PC fisso 0x3E9B0007 (se l'input `piattaforma` è vuoto); il passo che conta gli ID nei driver di
 Tahoe conta anche 3E92, 3E98 e 3E91 e mostra i numeri delle piattaforme da fisso nel driver dello schermo.

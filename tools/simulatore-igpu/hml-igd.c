@@ -2896,6 +2896,13 @@ static void build_edid(HmlIgd *s)
         return;
     }
     qemu_edid_generate(s->edid, 128, &info);
+    if (s->desk) {
+        /* F30, monitor DisplayPort: il blocco base di QEMU (ingresso digitale DisplayPort, solo RGB 4:4:4) senza
+         * l'estensione CEA-861 con il blocco HDMI e i formati YCbCr, che sono di un monitor HDMI. Con quella il driver
+         * dello schermo CFL di Tahoe sceglie YCbCr 4:4:4 e lo rifiuta su DisplayPort («color mode = 0x100 is not RGB
+         * for DP», run 52561030674 e 52561165238). */
+        return;
+    }
     /* un'estensione CEA-861 con il blocco HDMI: senza, il monitor sarebbe DVI */
     uint8_t *c = s->edid + 128;
     memset(c, 0, 128);
