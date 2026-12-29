@@ -83,7 +83,12 @@ X
 passo scelte-motore 120 wine regedit /S "Z:$W/pezzi/office.reg"; passo scelte 120 wine regedit /S "Z:$W/scelte.reg"
 spegni; "$W/run/bin/wineserver" -w 2>/dev/null   # il servizio di sicurezza parte per primo dal prossimo avvio
 for s in RpcSs SamSs Schedule; do passo "servizio-$s" 60 wine net start $s; done
-mkdir -p "$C/registri"; mv "$W/sorgente" "$C/office"
+O="$C/Program Files/Microsoft Office/root/Office16"; T="$C/Program Files/Common Files/microsoft shared/ClickToRun"
+mkdir -p "$C/registri"
+if [ "$PROVE" = dubbi-finto ]; then   # nessun Office: due programmi nostri con gli stessi nomi, e un finto compilatore che lavora 40 s
+  mkdir -p "$O"; for e in WINWORD EXCEL POWERPNT; do cp "$W/uso.exe" "$O/$e.EXE"; done; export HMLFINTO=60; "$W/CVMCompiler" & finto=$!
+else
+mv "$W/sorgente" "$C/office"
 cat > "$C/office/prova.xml" <<X
 <Configuration>
   <Add SourcePath="C:\\office" OfficeClientEdition="64" Channel="Current" Version="$OFFICE_VERSIONE">
@@ -102,7 +107,6 @@ echo "== programmi rimasti"; processi
 echo "== registro di Wine"; riassunto wine "$R/installa.log"
 riassunto guasti "$R/installa.log"
 echo "== registri di Office"; riassunto office "$C/registri" "$C/users" "$C/windows/temp"
-O="$C/Program Files/Microsoft Office/root/Office16"; T="$C/Program Files/Common Files/microsoft shared/ClickToRun"
 echo "== installato"; du -sh "$C/Program Files/Microsoft Office" 2>/dev/null; echo "ClickToRun: $(ls "$T" 2>/dev/null | wc -l) file"
 for e in WINWORD EXCEL POWERPNT; do [ -f "$O/$e.EXE" ] && echo "c'e $e.EXE, $(wc -c < "$O/$e.EXE") byte" || echo "manca $e.EXE"; done
 wine reg query 'HKLM\Software\Microsoft\Office\ClickToRun\Configuration' 2>/dev/null | tr -d '\r' | grep -E 'VersionToReport|Virtualiz|ProductReleaseIds|InstallationPath'
@@ -110,6 +114,7 @@ wine reg query 'HKLM\Software\Microsoft\Office' /s 2>/dev/null | grep -c '^HKEY'
 ls -l "$C/Program Files/Microsoft Office/root/vreg" 2>/dev/null | awk 'NR>1{print $5, $9}' | sort -rn | head -20 | tr '\n' ';'; echo
 (cd "$C/Program Files" && find . -iname "riched20.dll" -exec ls -l {} \; | awk '{print "riched20 di Office:", $5, $9, $10, $11, $12, $13}')
 echo "RISULTATO $WIN: installazione uscita $esito"
+fi
 [ -f "$O/WINWORD.EXE" ] || { spegni; exit 1; }
 if [ "$PROVE" = finestre ]; then . "$Q/dopo-office.sh"; spegni; exit 0; fi
 spegni; sicurezza; entro 90 wine net start ClickToRunSvc 2>/dev/null | tr -d '\r' | tail -3
@@ -156,7 +161,7 @@ dov() { CLASSI=$1 misura dove "dove:$2" | grep -E '^-?[0-9]+ -?[0-9]+ -?[0-9]+$'
 # nulla: agli utenti la finestra compare e la scelta resta loro.
 avanti() { # programma
   local i p q v b
-  for i in $(seq 1 24); do finestre > /dev/null; grep -q '\[NUIDialog\]' "$R/finestre.txt" && break; sleep 5; done
+  for i in $(seq 1 ${GIRI_AVANTI:-24}); do finestre > /dev/null; grep -q '\[NUIDialog\]' "$R/finestre.txt" && break; sleep 5; done
   for i in 1 2 3 4; do
     q=$(grep -m1 '\[NUIDialog\]' "$R/finestre.txt" | cut -c1-150); [ -n "$q" ] || { echo "-- $1: nessuna finestra di dialogo di Office"; return 0; }
     CLASSI=NUIDialog misura > "$R/pagina.txt"; echo "-- $1: pagina $i:$q"; grep '^  \[' "$R/pagina.txt"
@@ -173,6 +178,7 @@ consumo() { local a b m; a=$(ps -axo time,args | grep -i "$1" | grep -v grep | a
   echo "CONSUMO $2: memoria $m MB, processore $(awk -v a="$a" -v b="$b" 'BEGIN{printf "%.0f", (b-a)/0.6}')% di uno"; }
 # Word chiuso di forza lascia il segno «modello in uso» (~$Normal.dotm) e all'avvio dopo fa una domanda: si toglie
 chiudi_office() { pkill -9 -f 'WINWORD.EXE'; pkill -9 -f 'EXCEL.EXE'; pkill -9 -f 'POWERPNT.EXE'; sleep 4; find "$C/users" -name '~$*.dotm' -type f -print -delete 2>/dev/null | sed 's/.*/segno di modello in uso tolto/'; }
+if [ "${PROVE%-finto}" = dubbi ]; then printf 'mese;incasso\nuno;3\n' > "$C/secondo.csv"; printf '{\\rtf1\\ansi Secondo documento di prova\\par}' > "$C/secondo.rtf"; . "$Q/dubbi.sh"; [ -z "${finto:-}" ] || kill $finto; spegni; exit 0; fi
 if [ "$PROVE" = stabile ]; then
   for x in 'WINWORD OpusApp C:\prova.rtf' 'EXCEL XLMAIN C:\prova.csv' 'POWERPNT PPTFrameClass C:\scaletta.rtf'; do set -- $x; echo "== quindici minuti: $1"
     wine "C:\\Program Files\\Microsoft Office\\root\\Office16\\$1.EXE" "$3" > "$R/stabile-$1.log" 2>&1 < /dev/null & pid=$!; sleep 90; consumo "Office16.$1" "$1 all'inizio"; consumo 'bin/wineserver' "wineserver con $1 all'inizio"

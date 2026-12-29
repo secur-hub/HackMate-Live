@@ -1,4 +1,4 @@
-# riassunto.py wine FILE [N] | disegno FILE | guasti FILE | tratto FILE SEGNO | eccezioni FILE | dopo FILE NOME | campione FILE | fili FILE | office CARTELLE...: dai registri solo messaggi, nomi e codici di errore, senza ripetizioni.
+# riassunto.py wine FILE [N] | disegno FILE | guasti FILE | tratto FILE SEGNO | eccezioni FILE | dopo FILE NOME | campione FILE | giri FILE TEMPI | fili FILE | office CARTELLE...: dai registri solo messaggi, nomi e codici di errore, senza ripetizioni.
 import collections, glob, os, re, sys
 def leggi(f):
     d = open(f, 'rb').read(400_000_000)
@@ -79,6 +79,16 @@ elif sys.argv[1] == 'campione':
         k = int(m[2]); nome = re.sub(r'\s*\[0x.*|\s*load address.*|0x[0-9a-f]+', '', m[3]).strip()
         if nome.startswith('Thread_'): tot = k; print('  filo', re.sub(r'^Thread_\d+:?\s*', '', nome)[:80], k); n += 1; continue
         if tot and k * 2 >= tot: print(f'    {k:5} {nome[:130]}'); n += 1
+elif sys.argv[1] == 'giri':
+    # Per ogni riga «GIRO … da A a B» quanto hanno lavorato in quel tempo il compilatore OpenGL e Excel (righe «ora compilatore Excel»)
+    k = [tuple(map(float, l.split())) for l in leggi(sys.argv[3]) if len(l.split()) == 3]
+    def a(t, c):
+        p = [x for x in k if x[0] <= t]; d = [x for x in k if x[0] > t]
+        if not p or not d: return (p or d or [(0, 0, 0)])[-1 if p else 0][c]
+        return p[-1][c] + (d[0][c] - p[-1][c]) * (t - p[-1][0]) / (d[0][0] - p[-1][0])
+    for l in leggi(sys.argv[2]):
+        m = re.match(r'GIRO (\S+ \d+).* da ([\d.]+) a ([\d.]+)', l)
+        if m: x, y = float(m[2]), float(m[3]); print(f'  {m[1]}: {y - x:.1f} s, compilatore {a(y, 1) - a(x, 1):.1f} s, Excel {a(y, 2) - a(x, 2):.1f} s')
 elif sys.argv[1] == 'fili':
     q, n, tot = False, 0, 0
     for l in leggi(sys.argv[2]):

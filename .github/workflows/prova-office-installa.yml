@@ -82,7 +82,7 @@ jobs:
 
   installa:
     needs: motore
-    strategy: { fail-fast: false, matrix: { prove: [uso] } }
+    env: { PROVE: "${{ contains(github.event.head_commit.message, 'programmi finti') && 'dubbi-finto' || contains(github.event.head_commit.message, 'ultimi dubbi') && 'dubbi' || 'uso' }}" }
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
@@ -93,16 +93,19 @@ jobs:
           L=$HOME/lavoro; mkdir -p "$L"; echo "LAVORO=$L" >> "$GITHUB_ENV"
           gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n office-m27-motore -D m; tar xzf m/motore.tar.gz -C "$L"; rm -rf m
           clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -fobjc-arc -framework Foundation -framework ImageIO -framework CoreGraphics -framework Vision -o "$L/misura" tools/office-installa/misura.m
-          bash tools/office-installa/scarica.sh "$L/sorgente"; df -h / | tail -1
+          if [ "$PROVE" = dubbi-finto ]; then   # senza Office: al posto del compilatore OpenGL un programma che lavora 40 s
+            printf '#include <time.h>\n#include <unistd.h>\nint main(void) { while (clock() < 40 * CLOCKS_PER_SEC); for (;;) sleep(60); }\n' | clang -arch x86_64 -O1 -x c -o "$L/CVMCompiler" -
+          else bash tools/office-installa/scarica.sh "$L/sorgente"; fi; df -h / | tail -1
       - name: Prova
         run: |
           echo "== motore corretto"
-          bash "$LAVORO/attrezzi/prova.sh" win11 "${{ matrix.prove }}"
+          bash "$LAVORO/attrezzi/prova.sh" win11 "$PROVE"
 
   # La stessa prova dentro la nostra copia di macOS 27, nel simulatore e senza rete. Da Apple non si scarica niente: si usa
   # la copia personale già salvata e cifrata. Office si scarica da Microsoft qui, e qui resta.
   macos27:
     needs: motore
+    if: ${{ !contains(github.event.head_commit.message, 'programmi finti') && !contains(github.event.head_commit.message, 'ultimi dubbi') }}
     env:
       COPIA_DA: "51586887077"
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
