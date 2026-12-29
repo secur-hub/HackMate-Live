@@ -1,22 +1,25 @@
 #!/bin/bash
 # Il giro di sicurezza per il «PC B85», nel simulatore: la collezione con i kext AMD si usa per UN avvio (xkc-try.bin, la
 # prova del caricatore di Anathema), quell'avvio si rompe apposta, e si guarda se macOS torna da solo alla collezione
-# stabile e che cosa resta scritto. Lo lancia prova-amd-metal.yml con giro=si, come root, da /work, con:
+# stabile e che cosa resta scritto. Tre parti indipendenti, una per run (PARTE): ognuna si prepara il suo disco. B e C
+# partono con i pezzi Metal già dentro e un avvio stabile di controllo, senza rifare A. Lo lancia prova-amd-metal.yml con
+# giro=A, B o C, come root, da /work, con:
 #   usb.raw           disco con macOS e il caricatore STABILE (senza kext AMD); partizione EFI a 20480
 #   xkc-amd.bin       la collezione con i kext AMD
 #   polaris/          pezzi Metal di Polaris (radice) e anathema-media
 #   privata/rom       ROM vera, letta solo da QEMU
 #   giro-pezzi/       prova.sh, plist, accesso automatico (prova.sh in modo «breve» apre TextEdit e Safari con una pagina)
-# Avvii: senza   stabile, disco com'era: il confronto                con   stabile, più i pezzi Metal nel disco
-#        panic   scheda con i motori fermi: panic del driver AMD     blocco  la TLB non risponde: il driver aspetta per sempre
-#        reset   blocco totale (processore fermo) e tasto di reset   spento  blocco totale e corrente tolta
+#   registri-pezzi/   il servizio che a ogni avvio salva i registri del caricatore in una cartella con la data
+# A: senza   stabile, disco com'era: il confronto                con   stabile, più i pezzi Metal nel disco
+# B: panic   scheda con i motori fermi: panic del driver AMD     blocco  la TLB non risponde: il driver aspetta per sempre
+# C: reset   blocco totale (processore fermo) e tasto di reset   spento  blocco totale e corrente tolta
 # Nel blocco totale il processore lo ferma il monitor di QEMU: niente gira più, nemmeno il watchdog. Un PC vero col reset
 # perde anche quello che era ancora nelle cache del processore: qui non si vede.
 # Esce con 0 se il giro è arrivato in fondo, anche con esiti NO: gli esiti sono le righe «GIRO».
 set -u
 cd /work; export MTOOLS_SKIP_CHECK=1
 E=usb.raw@@20480; AM=/work/polaris/anathema-media
-CPU=${CPU:?serve il processore per QEMU}; mkdir -p giro; : > giro/esiti.txt
+CPU=${CPU:?serve il processore per QEMU}; case ${PARTE:-} in A|B|C) ;; *) echo 'PARTE: A, B o C'; exit 2 ;; esac; mkdir -p giro; : > giro/esiti.txt
 mon() { echo "$1" | socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; }
 dico() { echo "GIRO $*" | tee -a giro/esiti.txt; }
 se() { local n=$1 t=$2; shift 2; if "$@" >/dev/null 2>&1; then dico "$n: $t SI"; else dico "$n: $t NO"; fi; }
@@ -87,6 +90,15 @@ registri() { # registri NOME: che cosa resta dell'avvio fallito, letto dopo la p
 	se "$1" "nel registro c'è il panic" grep -aq 'panic(' $d/kernel-prev.log
 	grep -a -m1 -o 'panic(.*' $d/kernel-prev.log 2>/dev/null | cut -c1-230 | sed "s/^/   $1: /"; }
 
+salvati() { # salvati NOME [senza]: la cartella con la data fatta da macOS nell'avvio stabile, letta dal volume a macOS spento
+	local n=$1 b=/Library/Logs/HackMate/avvii c
+	c=$(am ls $b 2>/dev/null | grep -aoE '[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}' | sort -u | tail -1)
+	se "$n" "macOS ha salvato da solo i registri (${c:-nessuna cartella})" [ -n "$c" ]; [ -n "$c" ] || return 0
+	mkdir -p "giro/salvati-$n"; for f in kernel-prev.log report.txt boot.log; do am get "$b/$c/$f" --out "giro/salvati-$n/$f" >/dev/null 2>&1; done
+	se "$n" "boot.log salvato" [ -s "giro/salvati-$n/boot.log" ]
+	[ "${2:-}" = senza ] || se "$n" "il kernel-prev.log salvato è uguale a quello nella partizione EFI" cmp -s "giro/salvati-$n/kernel-prev.log" "giro/efi-$n/kernel-prev.log"
+	[ "${2:-}" = senza ] || se "$n" "report.txt salvato" [ -s "giro/salvati-$n/report.txt" ]; }
+
 [ -s xkc-amd.bin ] && [ -s privata/rom ] || { echo "::error::mancano la collezione AMD o la ROM"; exit 1; }
 DOVE=$(volume) || { echo "::error::nessun volume M27 modificabile"; exit 1; }
 docker run --rm -v /work:/work hml-qemu-amd cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
@@ -97,18 +109,31 @@ am get $L --out giro/vecchio.plist >/dev/null 2>&1 && v=giro/vecchio.plist
 python3 -I giro-accesso.py m27/credentials $v giro-pezzi/etc/kcpassword giro-pezzi$L || exit 1
 metti giro-pezzi || exit 1; rm -rf giro-pezzi/etc giro/vecchio.plist
 
-modo breve; avvia senza 50 0 1; stabile senza giro/senza.1
 # il programma di prova di Metal resta fuori: qui conta il disco come sarebbe sul PC
 rm -rf polaris/radice/usr/local/hml-polaris polaris/radice/Library/LaunchDaemons/org.hackmate.provapolaris.plist
-metti polaris/radice || exit 1
-avvia con 50 0 1; stabile con giro/con.1
-for n in senza con; do grep -aoE 'HMLBN ESITO [^(]*(SI|NO)' "giro/$n.seriale" | sort -u | grep -vE 'disco allargato' > "giro/$n.esiti"; sed "s/^HMLBN ESITO/GIRO $n:/" "giro/$n.esiti" | tee -a giro/esiti.txt; grep -a 'HMLBN arresti' "giro/$n.seriale" | sort -u | cut -c1-200; done
-se con "stessi esiti di prima (scrivania, TextEdit, Safari, WebKit)" sh -c '[ -s giro/senza.esiti ] && cmp -s giro/senza.esiti giro/con.esiti'
 
-modo solo
-arma 900 && { avvia panic 40 1 2; giudica panic 1; registri panic; }
-arma 420 && { avvia blocco 40 2 2; giudica blocco 2; registri blocco; se blocco "il panic è quello del watchdog" grep -aq 'anathema watchdog' giro/efi-blocco/kernel-prev.log; }
-arma 1800 && { avvia reset 40 2 2 reset; giudica reset 2; registri reset; }
-arma 1800 && { avvia spento 20 2 9 spento; avvia spento-dopo 25 0 1; cp giro/efi-spento-dopo/* giro/efi-spento/ 2>/dev/null || { mkdir -p giro/efi-spento; cp giro/efi-spento-dopo/* giro/efi-spento/; }
-	giudica spento 2; stabile spento giro/spento-dopo.1; registri spento; }
+if [ $PARTE = A ]; then
+	modo breve; avvia senza 60 0 1; stabile senza giro/senza.1
+	metti polaris/radice && metti registri-pezzi || exit 1
+	avvia con 60 0 1; stabile con giro/con.1
+	for n in senza con; do
+		grep -aoE 'HMLBN ESITO [^(]*(SI|NO)' "giro/$n.seriale" | sort -u | grep -v 'disco allargato' > "giro/$n.esiti"
+		sed "s/^HMLBN ESITO/GIRO $n:/" "giro/$n.esiti" | tee -a giro/esiti.txt; grep -a 'HMLBN arresti' "giro/$n.seriale" | sort -u | cut -c1-200; done
+	se con "stessi esiti di prima (scrivania, TextEdit, Safari, WebKit)" sh -c '[ -s giro/senza.esiti ] && cmp -s giro/senza.esiti giro/con.esiti'
+else
+	metti polaris/radice && metti registri-pezzi || exit 1
+	modo solo; avvia prima 45 0 1; stabile prima giro/prima.1; salvati prima senza
+	# senza una base che funziona i guasti non dicono niente
+	grep -aq 'HMLBN ESITO scrivania SI' giro/prima.1 || { echo "::error::la collezione stabile non arriva alla scrivania: guasti non provati"; exit 1; }
+fi
+if [ $PARTE = B ]; then
+	arma 900 && { avvia panic 45 1 2; giudica panic 1; registri panic; salvati panic; }
+	arma 420 && { avvia blocco 45 2 2; giudica blocco 2; registri blocco; salvati blocco
+		se blocco "il panic è quello del watchdog" grep -aq 'anathema watchdog' giro/efi-blocco/kernel-prev.log; }
+fi
+if [ $PARTE = C ]; then
+	arma 1800 && { avvia reset 45 2 2 reset; giudica reset 2; registri reset; salvati reset; }
+	arma 1800 && { avvia spento 25 2 9 spento; avvia spento-dopo 35 0 1; mkdir -p giro/efi-spento; cp giro/efi-spento-dopo/* giro/efi-spento/
+		giudica spento 2; stabile spento giro/spento-dopo.1; registri spento; salvati spento; }
+fi
 echo "== esiti"; cat giro/esiti.txt

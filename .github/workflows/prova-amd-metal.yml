@@ -13,7 +13,7 @@
 #   4. punti accesi sul CRTC: NON attesi. Disegni e calcoli sono contati e non eseguiti: schermo nero qui non dice niente
 #      di quello vero, e un'immagine giusta si può vedere solo sul PC.
 #
-# Con giro=si, invece, la prova di sicurezza per il PC (tools/simulatore-amd/giro.sh): scrivania e Safari con la collezione
+# Con giro=A, B o C, invece, la prova di sicurezza per il PC (tools/simulatore-amd/giro.sh): scrivania e Safari con la collezione
 # stabile, senza e con i pezzi Metal nel disco; poi la collezione AMD usata per un avvio solo e rotta in quattro modi.
 #
 # Da Apple: KDK di macOS 27.3 e di Tahoe 26.7.3 (25G342), intestazioni dell'SDK, e dall'installatore di Tahoe 26.7.3 la
@@ -38,9 +38,9 @@ on:
         options: ["070cf06", "d7a1104"]
         default: "070cf06"
       giro:
-        description: "si = il giro di sicurezza (avvio di prova, guasto, ritorno alla collezione stabile, registri) invece della prova di Metal; minuti e argomenti non contano"
+        description: "Giro di sicurezza invece della prova di Metal (minuti e argomenti non contano): A = collezione stabile senza e con i pezzi Metal; B = collezione AMD per un avvio, panic e attesa infinita con il watchdog; C = blocco totale, con il reset e con la corrente tolta"
         type: choice
-        options: ["no", "si"]
+        options: ["no", "A", "B", "C"]
         default: "no"
       minuti:
         description: "Per quanti minuti far girare macOS"
@@ -67,7 +67,7 @@ jobs:
   prova:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    timeout-minutes: 280
     env:
       # caricatore, strumenti e collezione vanno in coppia con la copia; tutte e due hanno la lista di fiducia
       ANATHEMA_REV: ${{ github.event.inputs.base == 'd7a1104' && 'd7a1104c9a0aab6875da7c0f14e9742f0544db77' || '070cf06ac279470e83da11e4fde85b65909a51d5' }}
@@ -234,7 +234,7 @@ jobs:
       - name: Disco con macOS 27 (scritto come fa la live) e pezzi di Polaris
         run: |
           set -o pipefail
-          if [ "$GIRO" = si ]; then      # nel disco va il caricatore stabile; la collezione AMD resta da parte
+          if [ "$GIRO" != no ]; then      # nel disco va il caricatore stabile; la collezione AMD resta da parte
             export MTOOLS_SKIP_CHECK=1; command -v mcopy >/dev/null || sudo apt-get install -y -qq mtools
             sudo mcopy -n -i /work/m27/stick/stick.img ::/anathema/xkc.bin /work/xkc-amd.bin
             sudo cp /work/m27/stick/stick.img.originale /work/m27/stick/stick.img; ls -l /work/xkc-amd.bin
@@ -289,7 +289,7 @@ jobs:
           echo "ROM vera pronta: $(stat -c %s /work/privata/rom) byte, impronta giusta"
 
       - name: Giro di sicurezza (avvio di prova, guasti, ritorno)
-        if: env.GIRO == 'si'
+        if: env.GIRO != 'no'
         run: |
           H=/work/giro-pezzi; Q=$H/usr/local/hml-b85; mkdir -p "$Q" "$H/Library/LaunchDaemons" "$H/Library/Preferences" "$H/Library/Logs/HackMate" "$H/etc"
           cp tools/ricerca-desktop/base-nuova/prova.sh "$Q/"; chmod 755 "$Q/prova.sh"; : > "$Q/attese"; echo breve > "$Q/modo"
@@ -297,8 +297,11 @@ jobs:
           # qui il disco non si allarga (HML_DISCO_INTERO=0): senza questa riga prova.sh aspetterebbe dieci minuti per volta
           echo 'Il servizio si toglie (non usato in questa prova)' > "$H/Library/Logs/HackMate/allarga-disco.log"
           cp tools/ricerca-desktop/b85/accesso.py /work/giro-accesso.py
+          R=/work/registri-pezzi; mkdir -p $R/usr/local/hackmate $R/Library/LaunchDaemons
+          cp tools/ricerca-amd/salva-registri/salva-registri.sh $R/usr/local/hackmate/; chmod 755 $R/usr/local/hackmate/salva-registri.sh
+          cp tools/ricerca-amd/salva-registri/org.hackmate.salva-registri.plist $R/Library/LaunchDaemons/
           case $CPU_QEMU in *vendor=*) C=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc ;; *) C=$CPU_QEMU ;; esac      # macchina Intel: il processore del PC B85
-          sudo CPU="$C" bash tools/simulatore-amd/giro.sh
+          sudo CPU="$C" PARTE="$GIRO" bash tools/simulatore-amd/giro.sh
 
       - name: macOS 27 con i kext AMD (QEMU 11.1.4, schermo VGA; con scheda=73bf anche la finta Navi 21)
         if: env.GIRO == 'no'
@@ -385,18 +388,18 @@ jobs:
           [ "$run" -ge 60 ] || { sudo cat /work/qemu.log; echo "::error::QEMU si è fermato subito"; exit 1; }
 
       - name: Registri del giro (solo testo)
-        if: always() && env.GIRO == 'si'
+        if: always() && env.GIRO != 'no'
         run: |
           cd /work/giro 2>/dev/null || exit 0
           sudo chmod -R a+rX .
           [ -s /work/privata/rom ] || { echo "::error::ROM già tolta: i registri non si possono controllare, non si pubblicano"; exit 1; }
-          python3 -I "$GITHUB_WORKSPACE/tools/simulatore-amd/controlla-privata.py" /work/privata/rom ./*.seriale ./*.scheda efi-*/*.* \
+          python3 -I "$GITHUB_WORKSPACE/tools/simulatore-amd/controlla-privata.py" /work/privata/rom $(find . -name "*.seriale" -o -name "*.scheda" -o -name "*.log" -o -name "report.txt") \
             || { sudo rm -rf /work/giro /work/rapporto /work/privata; echo "::error::Nei registri c'era un pezzo della ROM vera: registri buttati."; exit 1; }
           sudo rm -rf /work/privata
           echo "== esiti"; cat esiti.txt; cp esiti.txt "$RUNNER_TEMP/esiti.txt"
-          for n in panic blocco reset spento-dopo; do echo "== rapporto del caricatore dopo «$n» (ripulito da lui)"; head -60 "efi-$n/report.txt" 2>/dev/null | cut -c1-200; done
+          for n in panic blocco reset spento-dopo; do [ -d "efi-$n" ] || continue; echo "== rapporto del caricatore dopo «$n» (ripulito da lui)"; head -60 "efi-$n/report.txt" 2>/dev/null | cut -c1-200; done
           for f in *.scheda; do echo "== $f"; grep -aE "GUASTO|AVVISO|error" "$f" | cut -c1-200 | head -5; done
-          for f in *.seriale; do echo "== $f: $(wc -l < "$f") righe"; grep -aE "HMLBN|^panic\(" "$f" | awk '!s[$0]++' | cut -c1-220 | head -60; done
+          for f in *.seriale; do echo "== $f: $(wc -l < "$f") righe"; grep -aE "HMLBN|HMLREG|^panic\(" "$f" | awk '!s[$0]++' | cut -c1-220 | head -60; done
           # kernel-prev.log è grezzo: resta sul runner
           mkdir -p /work/rapporto && cp ./*.seriale ./*.scheda esiti.txt /work/rapporto/; for n in panic blocco reset spento-dopo; do cp "efi-$n/report.txt" "/work/rapporto/report-$n.txt" 2>/dev/null || true; done
 
