@@ -1,6 +1,7 @@
 /* Un disegno solo dopo che la finestra è cambiata: arriva sullo schermo? Programma nostro, indipendente da tools/wine-finestre/blocco.cpp.
  *   disegno.exe TIPO SCENA PRIMO QUANTI RISPOSTA
- * TIPO: gl (due superfici, SwapBuffers), glr (lo stesso, ma solo un rettangolo: niente glClear, glViewport o glFlush), gl1 (una superficie, glFlush),
+ * TIPO: gl (due superfici, SwapBuffers), glr (lo stesso, ma solo un rettangolo: niente glClear, glViewport o glFlush), glv (come glr ma con glViewport),
+ *       glm (come gl, con 4 campioni per punto), gl1 (una superficie, glFlush),
  *       glf (cancella un framebuffer suo di 600x400 e lo copia sulla finestra, poi SwapBuffers), glgdi (OpenGL di un altro colore, poi GDI sopra: deve
  *       vedersi GDI), d3d9, d3d11, d3d11c (il fotogramma è una copia), d3d9s e d3d11s (buffer fisso 600x400, la finestra no), d2d, gdi (controllo).
  * SCENA: misura, misuradopo (disegna quando la finestra è ferma da 400 ms), massimizza, minimizza, nascosta, coperta, figlia, continuo,
@@ -56,16 +57,26 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
 static void gira(int ms) { DWORD t = GetTickCount(); MSG m; do { while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); } if (ms) Sleep(5); } while ((int)(GetTickCount() - t) < ms); }
 
 static void misura(void) { if (fisso) { larga = 600; alta = 400; return; } RECT r; GetClientRect(tela, &r); larga = r.right > 0 ? r.right : 1; alta = r.bottom > 0 ? r.bottom : 1; }
+static int campioni(HDC d)     /* un formato con 4 campioni: lo si può chiedere solo con un contesto già pronto, in una finestra provvisoria */
+{
+    typedef BOOL (WINAPI *scegli_t)(HDC, const int *, const FLOAT *, UINT, int *, UINT *); int f = 0; UINT n = 0;
+    const int v[] = { 0x2001, 1, 0x2010, 1, 0x2011, 1, 0x2014, 24, 0x2041, 1, 0x2042, 4, 0 };     /* finestra, OpenGL, due superfici, colore, campioni */
+    HWND h = CreateWindowA("HmlSfondo", "", WS_POPUP, 0, 0, 8, 8, NULL, NULL, GetModuleHandleA(NULL), NULL); HDC x = GetDC(h);
+    PIXELFORMATDESCRIPTOR p = { sizeof(p), 1, PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER }; p.cColorBits = 24; SetPixelFormat(x, ChoosePixelFormat(x, &p), &p);
+    HGLRC g = wglCreateContext(x); wglMakeCurrent(x, g); scegli_t s = (scegli_t)wglGetProcAddress("wglChoosePixelFormatARB");
+    if (s && (!s(d, v, NULL, 1, &f, &n) || !n)) f = 0;
+    wglMakeCurrent(NULL, NULL); wglDeleteContext(g); ReleaseDC(h, x); DestroyWindow(h); return f;
+}
 static void prepara(void)
 {
     int n = strlen(tipo); fisso = !strncmp(tipo, "d3d", 3) && tipo[n - 1] == 's'; misura();
     if (!strncmp(tipo, "gl", 2)) {
         PIXELFORMATDESCRIPTOR p = { sizeof(p), 1 }; p.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | (tipo[2] == '1' ? 0 : PFD_DOUBLEBUFFER);
-        p.cColorBits = 24; p.cDepthBits = 0; dc = GetDC(tela); int f = ChoosePixelFormat(dc, &p);
+        p.cColorBits = 24; p.cDepthBits = 0; dc = GetDC(tela); int f = tipo[2] == 'm' ? campioni(dc) : ChoosePixelFormat(dc, &p);
         if (!f || !SetPixelFormat(dc, f, &p)) muori("formato", 0);
         PIXELFORMATDESCRIPTOR q; DescribePixelFormat(dc, f, sizeof(q), &q); printf("HMDI formato %d doppia %d\n", f, !!(q.dwFlags & PFD_DOUBLEBUFFER));
         if (!(gl = wglCreateContext(dc)) || !wglMakeCurrent(dc, gl)) muori("contesto", 0);
-        printf("HMDI %s\n", (const char *)glGetString(GL_RENDERER)); glViewport(0, 0, 3000, 2000);
+        { GLint c = 0; glGetIntegerv(0x80A9, &c); printf("HMDI %s, %d campioni\n", (const char *)glGetString(GL_RENDERER), c); if (tipo[2] == 'm' && c < 2) muori("campioni", 0); } glViewport(0, 0, 3000, 2000);
         if (tipo[2] == 'f') {
             crea_t cf = (crea_t)wglGetProcAddress("glGenFramebuffers"), cr = (crea_t)wglGetProcAddress("glGenRenderbuffers"); due_t br = (due_t)wglGetProcAddress("glBindRenderbuffer");
             spazio_t sp = (spazio_t)wglGetProcAddress("glRenderbufferStorage"); attacca_t at = (attacca_t)wglGetProcAddress("glFramebufferRenderbuffer"); GLuint r;
@@ -99,13 +110,14 @@ static void fai(int c)
     int sopra = !strcmp(tipo, "glgdi");
     if (sopra) { const float *o = tinte[(c + 2) % 6]; glViewport(0, 0, larga, alta); glClearColor(o[0], o[1], o[2], 1); glClear(GL_COLOR_BUFFER_BIT); SwapBuffers(dc); }
     if (!sopra && !strncmp(tipo, "gl", 2)) {
-        if (tipo[2] == 'r') { glColor3f(t[0], t[1], t[2]); glRectf(-1, -1, 1, 1); SwapBuffers(dc); return; }
+        if (tipo[2] == 'v') glViewport(0, 0, larga, alta);
+        if (tipo[2] == 'r' || tipo[2] == 'v') { glColor3f(t[0], t[1], t[2]); glRectf(-1, -1, 1, 1); SwapBuffers(dc); return; }
         if (tipo[2] == 'f') {     /* 0x8D40 framebuffer, 0x8CA8 da leggere, 0x8CA9 da scrivere */
             usa(0x8D40, mio); glClearColor(t[0], t[1], t[2], 1); glClear(GL_COLOR_BUFFER_BIT); usa(0x8CA8, mio); usa(0x8CA9, 0);
             copia(0, 0, 600, 400, 0, 0, larga, alta, GL_COLOR_BUFFER_BIT, GL_LINEAR); if (glGetError()) muori("copia", 0); SwapBuffers(dc); return;
         }
         glViewport(0, 0, larga, alta); glClearColor(t[0], t[1], t[2], 1); glClear(GL_COLOR_BUFFER_BIT);
-        if (tipo[2]) glFlush(); else SwapBuffers(dc);
+        if (tipo[2] == '1') glFlush(); else SwapBuffers(dc);
     } else if (dev9) {
         if (nuova) { D3DPRESENT_PARAMETERS pp = {}; pp.Windowed = TRUE; pp.SwapEffect = D3DSWAPEFFECT_DISCARD; pp.hDeviceWindow = tela; pp.BackBufferWidth = larga; pp.BackBufferHeight = alta;
             pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE; ok(dev9->Reset(&pp), "reset"); }

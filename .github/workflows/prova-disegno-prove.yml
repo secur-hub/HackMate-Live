@@ -21,12 +21,9 @@ jobs:
       fail-fast: false
       matrix:     # mac: quali winemac.so (vedi utente.sh); tipi e scene: vedi disegno.cpp; numero di casi dopo i due punti
         include:
-          - { nome: vera-gl, mac: "v", tipi: "gl glr glf", scene: "misuraP:50 misura:50 massimizzaP:30 massimizza:16 minimizzaP:20 nascostaP:15 figliaP:20 misuradopo:20", arco: x86_64 }
-          - { nome: vera-d3d, mac: "v", tipi: "d3d11 d3d9 d2d d3d11c", scene: "misuraP:50 misura:40 massimizzaP:30 minimizzaP:30 nascostaP:20 figliaP:20 misuradopo:10", arco: x86_64 }
-          - { nome: vera-32bit, mac: "v", tipi: "gl glr d3d11 d2d", scene: "misuraP:50 misura:40 massimizzaP:20 minimizzaP:20", arco: x86 }
-          - { nome: vera-controlli, mac: "50 v", tipi: "gdi glgdi d3d11s gl1", scene: "misuraP:16 misura:16 massimizzaP:10 nascosta:10 coperta:10 figlia:8", arco: x86_64 }
-          - { nome: vera-velocita, mac: "50 v 50 v", tipi: "gl glr d3d11 d3d9 gdi", scene: "veloce:1 continuo:4", arco: x86_64 }
-          - { nome: vera-eventi, piano: "v:gl:misura:20 v:gl:misuraP:16 v:glr:misuraP:16 v:d2d:minimizzaP:10 v:gl:massimizza:8 v:gl1:nascosta:6 v:gl1:coperta:6", arco: x86_64 }
+          - { nome: ultimo-gl, mac: "50 v", tipi: "glv glm", scene: "misuraP:50 misura:30 massimizzaP:20 minimizzaP:12 figliaP:16", arco: x86_64 }
+          - { nome: ultimo-32bit, mac: "50 v", tipi: "d3d11 gl d2d", scene: "massimizzaP:20 minimizzaP:30", arco: x86 }
+          - { nome: ultimo-32bit-bis, mac: "v 50", tipi: "d2d d3d11 d3d9", scene: "minimizzaP:30 massimizzaP:20", arco: x86 }
     runs-on: ubuntu-24.04
     timeout-minutes: 200
     env:
@@ -151,7 +148,7 @@ jobs:
           grep -aE 'HMDX|HMDB|HMDW|HMDE|HMLO|HMDV' serial.log | tr -d '\r' | cut -c1-900 | tee righe.txt
           echo "== panic"; grep -a -m1 -A20 'panic(cpu' serial.log | cut -c1-200 || true
           cp serial.log qemu.log punti.txt rapporto/ 2>/dev/null || true
-          { echo "### ${{ matrix.nome }}"; echo '```'; grep -E '^(CONTA|ERRORE)' punti.txt; grep -v HMLO righe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### ${{ matrix.nome }}"; echo '```'; grep -E '^(CONTA|ERRORE)' punti.txt; grep -ah 'campioni' serial.log | sort | uniq -c; grep -v HMLO righe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           grep -aq 'HMDX SPENGERE' serial.log || { echo "::error::le prove non sono arrivate alla fine"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
