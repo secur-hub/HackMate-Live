@@ -344,13 +344,25 @@ non lo sostituisce e non lo modifica.
   rimette](come-usare.md#rimettere-la-partizione-di-avvio-comera).
 - **Chiavette e dischi USB in macOS 27.** Per scambiare file usa **FAT32 o exFAT**.
   Provati finora:
-  - **FAT32 ed exFAT**: si aprono, provato dagli autori di Anathema in un computer
-    simulato; non da noi, e non su un PC vero;
-  - **Mac OS Esteso (HFS+) semplice**: il driver di Apple c'è, ma nessuno l'ha
-    provato; su un PC vero una chiavetta così non si è letta, causa non ancora nota;
+  - **nel simulatore, con la versione di Anathema della 1.13**: FAT32, exFAT e Mac OS
+    Esteso (HFS+) semplice si aprono da soli, si leggono e si scrivono;
+  - **su un PC vero**: non ancora con la 1.13. Con la versione prima una chiavetta era
+    vista ma non si apriva da sola (a mano sì), e una in HFS+ non si è letta. Le cause
+    non sono state trovate, quindi può succedere ancora;
   - **non si aprono** (il driver manca): NTFS di Windows, i dischi Mac cifrati di
     vecchio tipo (CoreStorage) e le partizioni Linux, compresa quella della chiavetta di
-    HackMate-Live, che quindi non compare sulla Scrivania.
+    HackMate-Live, che quindi non compare sulla Scrivania. Nel simulatore una chiavetta
+    NTFS non blocca niente e macOS non la modifica.
+- **Prese USB che non vanno in macOS 27.** macOS usa al massimo 15 porte per ogni
+  controller USB, e il computer spesso non dice quali arrivano a una presa. Dalla 1.13 il
+  caricatore ricorda le prese usate: se una non va, spegni, inserisci lì il dispositivo e
+  accendi con quello già inserito. Basta una volta. Se le prese usate sono più di 15 sullo
+  stesso controller, le ultime imparate prendono il posto di altre. Sui computer con
+  chipset Intel serie 7 e 8 le porte che il BIOS lascia al vecchio controller USB 2.0
+  (EHCI) non si imparano. Provato nel simulatore, mai su un PC vero.
+- **File `.dmg`: si aprono nel simulatore, non ancora provati su un PC vero.** Vale per
+  un macOS 27 installato con la 1.13: su uno installato prima serve una nuova
+  installazione.
 - **macOS 27 non avvisa se un disco non è leggibile.** Anathema spegne quell'avviso:
   la chiavetta sembra non esserci. Guarda in Utility Disco → Vista → «Mostra tutti i
   dispositivi». **Non premere mai «Inizializza»**: cancella tutto. I dati si copiano

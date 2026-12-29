@@ -918,7 +918,8 @@ to be in Applications:
   there, the format is the problem. Use FAT32 or exFAT; NTFS, old-style encrypted Mac
   disks and Linux partitions (this stick's own too) do not open. **Never press
   "Initialize"**: it erases everything. If it is not there either, try another port,
-  without a hub. [The details](limitations.md).
+  without a hub, or power on the computer with the stick already plugged in there: from
+  1.13 the loader remembers that socket. [The details](limitations.md).
 - **HackMate closes with an error** → the guide comes back and offers to
   retry or to go back to the HackMate version bundled in the ISO.
 - **Stambha does not download or does not start** → a menu appears: try

@@ -335,13 +335,25 @@ it neither replaces nor modifies it.
   back](how-to-use.md#putting-the-boot-partition-back-as-it-was).
 - **USB sticks and disks in macOS 27.** To exchange files use **FAT32 or exFAT**.
   Tried so far:
-  - **FAT32 and exFAT**: they open, tried by Anathema's authors in a simulated
-    computer; not by us, and not on a real PC;
-  - **plain Mac OS Extended (HFS+)**: Apple's driver is there, but nobody tried it;
-    on a real PC such a stick could not be read, cause not known yet;
+  - **in the simulator, with the Anathema version of 1.13**: FAT32, exFAT and plain Mac
+    OS Extended (HFS+) open by themselves and can be read and written;
+  - **on a real PC**: not yet with 1.13. With the previous version a stick was seen but
+    did not open by itself (by hand it did), and an HFS+ one could not be read. The
+    causes were not found, so it may still happen;
   - **they do not open** (the driver is missing): Windows' NTFS, old-style encrypted
     Mac disks (CoreStorage) and Linux partitions, including the one on the
-    HackMate-Live stick, which is why it does not show up on the Desktop.
+    HackMate-Live stick, which is why it does not show up on the Desktop. In the
+    simulator an NTFS stick blocks nothing and macOS does not modify it.
+- **USB sockets that do not work in macOS 27.** macOS uses at most 15 ports for each USB
+  controller, and the computer often does not say which ones lead to a socket. From 1.13
+  the loader remembers the sockets that were used: if one does not work, power off, plug
+  the device in there and power on with it already plugged in. Once is enough. If more
+  than 15 sockets are used on the same controller, the last ones learned take the place of
+  others. On computers with an Intel 7 or 8 series chipset the ports that the BIOS leaves
+  to the old USB 2.0 controller (EHCI) are not learned. Tried in the simulator, never on a
+  real PC.
+- **`.dmg` files: they open in the simulator, not yet tried on a real PC.** This holds
+  for a macOS 27 installed with 1.13: one installed earlier needs a new installation.
 - **macOS 27 does not tell you when a disk is not readable.** Anathema turns that
   message off: the stick seems not to be there. Look in Disk Utility → View → "Show
   All Devices". **Never press "Initialize"**: it erases everything. Copy the data from

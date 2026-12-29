@@ -59,11 +59,17 @@ a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
 - **BE-series NUC8 with the UHD 620 (`3EA9`): tried on a real PC.** Desktop, Metal,
   wired network, sound and all the processors work, for over 15 minutes of use.
   Not tried yet: Wi-Fi, HDMI sound, sleep and OpenGL. A USB stick in Mac OS
-  Extended format could not be read: the cause is not known yet.
+  Extended format, with the Anathema version of 1.12, could not be read: the cause is not
+  known yet.
 - **Anathema 0.1.5.** macOS 27 is built with the version that has just come out,
   which fixes several security problems: apps in their sandbox, checked downloads,
   Wi-Fi. Not tried on a real PC yet. If you already installed macOS 27 you can go on
   using it; to move to the new version you reinstall.
+- **USB sticks, USB sockets and `.dmg` files in macOS 27: only in the simulator so
+  far.** FAT32, exFAT and Mac OS Extended sticks open by themselves and `.dmg` files
+  open. A USB socket that does not work can be remembered: power on once with the device
+  already plugged in there. Still to be tried on a real PC:
+  [the limits](docs/limitations.md).
 - **Desktop PCs without Intel graphics** (with an AMD card, for example). The
   guide adds networking and sound without turning on the Intel graphics drivers.
   The desktop works, but without acceleration: no Metal.

@@ -921,7 +921,9 @@ in Applicazioni:
   dispositivi»: se c'è, è il formato che non va. Usa FAT32 o exFAT; NTFS, dischi Mac
   cifrati di vecchio tipo e partizioni Linux (anche quella di questa chiavetta) non si
   aprono. **Non premere mai «Inizializza»**: cancella tutto. Se non c'è nemmeno lì,
-  prova un'altra porta, senza hub. [I dettagli](limitazioni.md).
+  prova un'altra porta, senza hub, oppure accendi il computer con la chiavetta già
+  inserita in quella presa: dalla 1.13 il caricatore se la ricorda. [I
+  dettagli](limitazioni.md).
 - **HackMate si chiude con un errore** → la guida ricompare e propone di
   riprovare o di tornare alla versione di HackMate inclusa nella ISO.
 - **Stambha non si scarica o non parte** → compare un menu: riprova

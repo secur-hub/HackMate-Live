@@ -59,11 +59,17 @@ Come per la 1.12, tutto riguarda la strada sperimentale con Anathema ed è una
 - **NUC8 BE con UHD 620 (`3EA9`): provato su un PC vero.** Vanno scrivania, Metal,
   rete col cavo, audio e tutti i processori, per oltre 15 minuti di uso. Non
   ancora provati: Wi-Fi, audio HDMI, sospensione e OpenGL. Una chiavetta in
-  formato Mac OS Esteso non si è letta: la causa non è ancora nota.
+  formato Mac OS Esteso, con la versione di Anathema della 1.12, non si è letta: la
+  causa non è ancora nota.
 - **Anathema 0.1.5.** macOS 27 si costruisce con la versione appena uscita, che
   corregge diversi problemi di sicurezza: app nel loro recinto (sandbox), download
   controllati, Wi-Fi. Non ancora provata su un PC vero. Chi ha già installato
   macOS 27 può continuare a usarlo; per passare alla nuova si reinstalla.
+- **Chiavette, prese USB e file `.dmg` in macOS 27: per ora solo nel simulatore.** Le
+  chiavette FAT32, exFAT e Mac OS Esteso si aprono da sole e i `.dmg` si aprono. Una
+  presa USB che non va si può far ricordare: accendi una volta con il dispositivo già
+  inserito lì. Su un PC vero sono ancora da provare:
+  [i limiti](docs/limitazioni.md).
 - **PC fissi senza grafica Intel** (per esempio con una scheda AMD). La guida
   aggiunge la rete e l'audio senza accendere i driver grafici Intel. La scrivania
   va, ma senza accelerazione: niente Metal.
