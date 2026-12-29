@@ -2232,7 +2232,8 @@ class GuideFlow(unittest.TestCase):
             await pilot.click("#primary")
             await pilot.pause(0.3)
             await pilot.press("enter")
-            await pilot.pause(0.3)
+            await pilot.pause(0.4)
+            await self._login_question(app, pilot)
             seen["disk"] = " ".join(self._texts(app.screen).split())
         self._intel(steps, intel=self.B85, stick=True, ready=True,
                     intel_on={"modello": "skl", "rete": "re", "audio": "ioaudiohda", "metal": "0", "opengl": "0"})

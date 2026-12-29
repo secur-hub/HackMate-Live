@@ -719,6 +719,8 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
     if phase in ("completa", "intel") and not licenses and not ready:
         return False, L("Senza l'accettazione delle licenze Apple la costruzione non parte.",
                         "Without accepting Apple's licenses the build does not start.")
+    if phase == "scrivi" and password:      # quale delle due, mai la password: serve già alle aggiunte (HML_NEL_DISCO)
+        extra = dict(extra or {}, HML_ACCESSO="base" if password == LOGIN_BASE else "scelta")
     (work_dir() / "logs").mkdir(parents=True, exist_ok=True)
     try:
         sync_scripts()
@@ -729,8 +731,6 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
                LICENZE_APPLE="AGREE" if licenses else "", **(extra or {}))
     if phase == "scrivi":
         env["HML_VERSIONE"] = live_version()        # va nella scheda del disco (anathema/installato.py)
-        if password:
-            env["HML_ACCESSO"] = "base" if password == LOGIN_BASE else "scelta"
         _login_remember(password)
     if phase in ("completa", "scrivi") and "HML_CPUS" not in env:
         # la copia resta sempre a un processore: quanti ne partono si decide sul disco, per il computer che lo usa
@@ -741,9 +741,9 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
     try:
         proc = subprocess.Popen(["chroot", str(chroot_dir()), "/bin/bash", "/hml/costruisci-in-alpine.sh",
                                  phase, *args], stdout=log, stderr=subprocess.STDOUT,
-                                stdin=subprocess.PIPE if "HML_ACCESSO" in env else subprocess.DEVNULL,
+                                stdin=subprocess.PIPE if password else subprocess.DEVNULL,
                                 env=env, start_new_session=True)
-        if "HML_ACCESSO" in env:
+        if password:
             with proc.stdin as pipe:
                 pipe.write(password.encode() + b"\n")
     except OSError as exc:

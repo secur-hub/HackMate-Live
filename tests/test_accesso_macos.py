@@ -19,6 +19,7 @@ spec = importlib.util.spec_from_file_location("accesso_macos", SCRIPT)
 am = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(am)
 sys.path.insert(0, str(LIB))
+os.environ.setdefault("HML_RUN", tempfile.mkdtemp(prefix="hml-test-"))      # as the other tests: hmlsys reads it once
 import hmlanathema as hana  # noqa: E402
 
 GIRI = 45454        # gen_credentials.py of Anathema
@@ -194,11 +195,26 @@ class Scrivi(Disco):
         self.assertNotIn("2026", out.stdout + out.stderr + (self.tmp / "chiamate").read_text())
         self.assertEqual(sorted(p.name for p in (self.tmp / "w").iterdir()), ["m27", "metal"])
 
+    def test_when_it_stays_the_copy_s_nobody_says_base(self):
+        """The step of «scrivi», with accesso_disco that does not manage: the additions must not call it the public one."""
+        text = (LIB / "anathema/costruisci-in-alpine.sh").read_text(encoding="utf-8")
+        step = text[text.index("\taccesso=copia\n"):text.index("\t# le aggiunte della live")]
+        conf = self.tmp / "hml/nel-disco/assistenza/radice/usr/local/hackmate/assistenza.conf"
+        conf.parent.mkdir(parents=True)
+        for esito, kind, file in ((0, "base", "base"), (1, "copia", "scelta")):
+            conf.write_text("HML_ASSIST_URL='https://e.it/'\nHML_ACCESSO='base'\n")
+            prog = self.tmp / "hml/passo.sh"
+            prog.write_text(f"set -euo pipefail\npasso() {{ return {esito}; }}\nDEV=x ACCESSO=p HML_ACCESSO=base\n{step}"
+                            'echo "$accesso $HML_ACCESSO"\n', encoding="utf-8")
+            out = subprocess.run(["bash", str(prog)], capture_output=True, text=True)
+            self.assertEqual(out.stdout.split(), [kind, file], out.stderr)
+            self.assertEqual(conf.read_text(), f"HML_ASSIST_URL='https://e.it/'\nHML_ACCESSO='{file}'\n")
+
     def test_scrivi_never_passes_it_on_the_command_line(self):
         text = (LIB / "anathema/costruisci-in-alpine.sh").read_text(encoding="utf-8")
         self.assertIn("ACCESSO=; export -n ACCESSO", text)
-        uses = [line.strip() for line in text.splitlines() if "$ACCESSO" in line and not line.strip().startswith("#")]
-        self.assertEqual(len(uses), 2, uses)
+        uses = [line.strip() for line in text.splitlines() if "$ACCESSO" in line.split("  # ")[0]]
+        self.assertEqual(len(uses), 1, uses)
         self.assertTrue(uses[0].startswith("printf '%s' \"$ACCESSO\" |"), uses[0])
 
 

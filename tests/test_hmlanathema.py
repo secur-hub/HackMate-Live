@@ -485,6 +485,8 @@ class PersonalCopy(Build):
         self.assertEqual(hana.disk_login()[1:], ("Segreta 2027", "scelta"))
         self.assertEqual(hana.macos_login()[1], "Segreta 2027", "what the assistance removes from its texts")
         subprocess.Popen = fake
+        self.assertTrue(hana.start("scrivi", "/dev/sdc", extra={"HML_ACCESSO": "base"})[0])
+        self.assertEqual(self.popen[-1][1]["stdin"], subprocess.DEVNULL, "without a password nothing waits for it")
         hana.start("scrivi", "/dev/sdc")
         self.assertEqual(self.popen[-1][1]["stdin"], subprocess.DEVNULL)
         self.assertNotIn("HML_ACCESSO", self.popen[-1][1]["env"])

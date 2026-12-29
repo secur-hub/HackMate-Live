@@ -459,7 +459,7 @@ PY
 			fi
 			passo importa-download tenta scarica || { echo "il download non è riuscito"; exit 4; }
 			if head -c 1024 "$FILE" | grep -qi '<html\|<!doctype'; then
-				rm -f "$FILE"; echo "il link porta a una pagina web, non direttamente al file"
+				rm -f "${FILE:?}" "${FILE:?}.testate"; echo "il link porta a una pagina web, non direttamente al file"
 				printf '%-28s %s  %4d min\n' importa-download "ERRORE 9" 0 >>"$LOGS/riepilogo.txt"; exit 4
 			fi
 			: >"$FILE.completo"
@@ -601,20 +601,28 @@ if [ "$FASE" = scrivi ]; then
 	if [ "${HML_DISCO_INTERO:-1}" != 0 ]; then
 		passo usb-disco-intero disco_intero "$DEV" || echo "disco intero non preparato: macOS parte con circa 36 GB"
 	fi
+	# la password per entrare in macOS (accesso-macos.py): se non si riesce a metterla vale quella della copia, e la guida lo dice.
+	# Prima delle aggiunte: fra loro c'è chi scrive sul disco quale password vale (HML_ACCESSO=base o scelta, mai la password)
+	accesso=copia
+	if [ -n "${HML_ACCESSO:-}" ]; then
+		esito=0; passo usb-password accesso_disco "$DEV" || esito=$?
+		ACCESSO=
+		[ $esito = 0 ] && accesso=$HML_ACCESSO
+		[ $esito != 2 ] || { echo "la password di macOS su questo disco non è certa: installa di nuovo"; exit 9; }
+		# chi legge «base» crede che la password sia quella pubblica: se è rimasta quella casuale della copia non lo è
+		if [ $accesso = copia ]; then
+			HML_ACCESSO=scelta
+			for nome in "$(dirname "$0")"/nel-disco/*/radice/usr/local/hackmate/*.conf; do
+				[ ! -f "$nome" ] || sed -i "s/^HML_ACCESSO=.*/HML_ACCESSO='scelta'/" "$nome"
+			done
+		fi
+	fi
 	# le aggiunte della live al sistema installato (HML_NEL_DISCO, vedi nel_disco)
 	aggiunte=
 	for nome in ${HML_NEL_DISCO:-}; do
 		if passo "usb-aggiunta-$nome" nel_disco "$DEV" "$nome"; then aggiunte="$aggiunte${aggiunte:+,}$nome"
 		else echo "«$nome» non messo nel disco: macOS parte lo stesso, senza"; fi
 	done
-	# la password per entrare in macOS (accesso-macos.py): se non si riesce a metterla vale quella della copia, e la guida lo dice
-	accesso=copia
-	if [ -n "$ACCESSO" ]; then
-		esito=0; passo usb-password accesso_disco "$DEV" || esito=$?
-		ACCESSO=
-		[ $esito = 0 ] && accesso=$HML_ACCESSO
-		[ $esito != 2 ] || { echo "la password di macOS su questo disco non è certa: installa di nuovo"; exit 9; }
-	fi
 	# su un disco interno (SSD, NVMe, SATA) anche una voce nel menu di avvio del PC; una chiavetta USB si avvia comunque
 	# dalla voce UEFI del disco. Se non si riesce, il disco resta avviabile dal menu di avvio del firmware.
 	if [ "$(lsblk -dno TRAN "$DEV" 2>/dev/null | tr -d ' ')" != usb ] && [ -d /sys/firmware/efi ]; then
