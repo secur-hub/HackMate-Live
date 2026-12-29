@@ -1,6 +1,8 @@
 /* Un disegno solo dopo che la finestra è cambiata: arriva sullo schermo? Programma nostro, indipendente da tools/wine-finestre/blocco.cpp.
  *   disegno.exe TIPO SCENA PRIMO QUANTI RISPOSTA
- * TIPO: gl (due superfici, SwapBuffers), gl1 (una sola, glFlush), d3d9, d3d11, d3d11c (il fotogramma è una copia), d2d, gdi (controllo).
+ * TIPO: gl (due superfici, SwapBuffers), glr (lo stesso, ma solo un rettangolo: niente glClear, glViewport o glFlush), gl1 (una superficie, glFlush),
+ *       glf (cancella un framebuffer suo di 600x400 e lo copia sulla finestra, poi SwapBuffers), glgdi (OpenGL di un altro colore, poi GDI sopra: deve
+ *       vedersi GDI), d3d9, d3d11, d3d11c (il fotogramma è una copia), d3d9s e d3d11s (buffer fisso 600x400, la finestra no), d2d, gdi (controllo).
  * SCENA: misura, misuradopo (disegna quando la finestra è ferma da 400 ms), massimizza, minimizza, nascosta, coperta, figlia, continuo,
  *        veloce (nessun caso da guardare: disegna più in fretta che può e scrive «HMDV» con i quadri al secondo).
  *        Di norma si disegna subito dopo il cambio, senza badare a WM_PAINT. Con «P» in fondo (misuraP) si disegna una volta sola dentro il primo WM_PAINT,
@@ -94,7 +96,9 @@ static void disegna(int c)
 static void fai(int c)
 {
     const float *t = tinte[c]; int w = larga, h = alta; misura(); int nuova = w != larga || h != alta;
-    if (!strncmp(tipo, "gl", 2)) {
+    int sopra = !strcmp(tipo, "glgdi");
+    if (sopra) { const float *o = tinte[(c + 2) % 6]; glViewport(0, 0, larga, alta); glClearColor(o[0], o[1], o[2], 1); glClear(GL_COLOR_BUFFER_BIT); SwapBuffers(dc); }
+    if (!sopra && !strncmp(tipo, "gl", 2)) {
         if (tipo[2] == 'r') { glColor3f(t[0], t[1], t[2]); glRectf(-1, -1, 1, 1); SwapBuffers(dc); return; }
         if (tipo[2] == 'f') {     /* 0x8D40 framebuffer, 0x8CA8 da leggere, 0x8CA9 da scrivere */
             usa(0x8D40, mio); glClearColor(t[0], t[1], t[2], 1); glClear(GL_COLOR_BUFFER_BIT); usa(0x8CA8, mio); usa(0x8CA9, 0);

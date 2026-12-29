@@ -2,6 +2,7 @@
 # Gira il piano, una riga per volta: WINEMAC TIPO SCENA QUANTI. Uguale in macOS 27 (simulatore) e su un Mac vero.
 # WINEMAC: «o» quella originale, «50» con le patch 48-50, «r3» e «r4» la 50 con i rimedi di tools/wine-finestre/spia.c, altrimenti winemac-NOME.so. Con «w» in fondo (r4w) la wined3d.dll è quella corretta
 # dell'agente «copia» (ramo prova/disegno-wined3d). Con «e» in fondo (50e, r4e) si accende il buffer intermedio di Wine, la chiave EmulateModeset.
+# «v» = le patch vere: winemac-v.so e win32u-v.so insieme, senza spia.dylib.
 W=${HML_W:-/Users/Shared/hml-disegno}; R=$W/registri; cd "$W" || exit 1; mkdir -p "$R"
 export WINEPREFIX=$W/pfx WINEMSYNC=1 WINEDEBUG=err+all,fixme-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree,mshtml='
 D=motore/lib/wine/x86_64-unix; T0=$(date +%s); LIMITE=${HML_MINUTI:-100}
@@ -13,7 +14,8 @@ wined3d() { [ "$dll" = "$1" ] && return; [ -d "wined3d-$1" ] || return; spegni; 
   cp "wined3d-$1/${c%:*}-windows/wined3d.dll" "$d/wined3d.n" && mv -f "$d/wined3d.n" "$d/wined3d.dll"; done; done; dll=$1; montata=; }
 intermedio=N
 emula() { [ "$intermedio" = "$1" ] || { motore/bin/wine reg add 'HKCU\Software\Wine\X11 Driver' /v EmulateModeset /d $1 /f >/dev/null 2>&1; intermedio=$1; spegni; motore/bin/wineserver -p60; }; }
-monta() { [ "$montata" = "$1" ] || { spegni; cp "winemac-$1.so" "$D/winemac.nuovo" && mv -f "$D/winemac.nuovo" "$D/winemac.so" && montata=$1; motore/bin/wineserver -p60; }; }   # sempre un file nuovo: macOS ricorda la firma
+monta() { [ "$montata" = "$1" ] || { spegni; cp "winemac-$1.so" "$D/winemac.nuovo" && mv -f "$D/winemac.nuovo" "$D/winemac.so" && montata=$1
+  if [ -f win32u-v.so ]; then [ -f win32u-attuale.so ] || cp "$D/win32u.so" win32u-attuale.so; [ $1 = v ] && u=v || u=attuale; cp win32u-$u.so "$D/win32u.nuovo" && mv -f "$D/win32u.nuovo" "$D/win32u.so"; fi; motore/bin/wineserver -p60; }; }   # sempre un file nuovo: macOS ricorda la firma
 while read -r m t s q x; do
   [ -n "$q" ] || continue
   [ $(( ($(date +%s) - T0) / 60 )) -lt "$LIMITE" ] || { echo "HMDX saltata $m $t $s: tempo finito"; continue; }

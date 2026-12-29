@@ -21,20 +21,12 @@ jobs:
       fail-fast: false
       matrix:     # mac: quali winemac.so (vedi utente.sh); tipi e scene: vedi disegno.cpp; numero di casi dopo i due punti
         include:
-          - { nome: eventi, piano: "r4:gl:misura:50 r4:glr:misura:20 r4:glr:misuradopo:10 r4:d3d11:massimizza:16 r4:d2d:minimizza:8 r4:gl:massimizza:8 r4:d3d11:misura:12 50:gl:misura:20 r9:gl:misura:30 r9:glr:misura:20 r9:gl:misuraP:20 r9:glr:misuraP:20 r9:gl:massimizzaP:12 r9:d3d11:massimizzaP:12 r9:d3d11:massimizza:12 r9:d2d:minimizzaP:8 r4:gl1:nascosta:6 r4:gl1:coperta:6", arco: x86_64 }
-          - { nome: paint-50, mac: "50", tipi: "gl glr d3d11 d3d9 d2d", scene: "misuraP:50 massimizzaP:30 nascostaP:20 minimizzaP:20 figliaP:20", arco: x86_64 }
-          - { nome: paint-r4, mac: "r4", tipi: "gl glr d3d11 d3d9 d2d", scene: "misuraP:50 massimizzaP:30 nascostaP:20 minimizzaP:20 figliaP:20", arco: x86_64 }
-          - { nome: paint-r9, mac: "r9", tipi: "gl glr d3d11 d3d9 d2d", scene: "misuraP:50 massimizzaP:30 nascostaP:20 minimizzaP:20 figliaP:20", arco: x86_64 }
-          - { nome: paint-originale, mac: "o", tipi: "gl glr d3d11 d3d9 d2d", scene: "misuraP:50 massimizzaP:30 nascostaP:20 minimizzaP:20 figliaP:20", arco: x86_64 }
-          - { nome: intermedio, mac: "50e r4e", tipi: "gl glr gl1 d3d11 d3d9", scene: "misuraP:24 massimizzaP:14 nascostaP:10 misura:16 massimizza:8", arco: x86_64 }
-          - { nome: velocita, mac: "50 50e r9", tipi: "gl glr gl1 d3d11 d3d9", scene: "veloce:1 continuo:4", arco: x86_64 }
-          - { nome: d3d-r4w, mac: "r4w", tipi: "d3d11 d3d11c d3d9 d2d", arco: x86_64 }
-          - { nome: r9-32bit, mac: "r9", tipi: "gl glr d3d11 d3d9", arco: x86 }
-          - { nome: 50-32bit, mac: "50", tipi: "gl d3d11 d3d9", arco: x86 }
-          - { nome: d3d-r9, mac: "r9", tipi: "d3d11 d3d11c d3d9 d2d", arco: x86_64 }
-          - { nome: gl-r9, mac: "r9", tipi: "gl glr gl1 glf", arco: x86_64 }
-          - { nome: ritaglio, mac: "o r4 r9", tipi: "glf d3d11s", scene: "misura:24 figlia:8 massimizza:8", arco: x86_64 }
-          - { nome: una-superficie, mac: "o", tipi: "gl1", arco: x86_64 }
+          - { nome: vera-gl, mac: "v", tipi: "gl glr glf", scene: "misuraP:50 misura:50 massimizzaP:30 massimizza:16 minimizzaP:20 nascostaP:15 figliaP:20 misuradopo:20", arco: x86_64 }
+          - { nome: vera-d3d, mac: "v", tipi: "d3d11 d3d9 d2d d3d11c", scene: "misuraP:50 misura:40 massimizzaP:30 minimizzaP:30 nascostaP:20 figliaP:20 misuradopo:10", arco: x86_64 }
+          - { nome: vera-32bit, mac: "v", tipi: "gl glr d3d11 d2d", scene: "misuraP:50 misura:40 massimizzaP:20 minimizzaP:20", arco: x86 }
+          - { nome: vera-controlli, mac: "50 v", tipi: "gdi glgdi d3d11s gl1", scene: "misuraP:16 misura:16 massimizzaP:10 nascosta:10 coperta:10 figlia:8", arco: x86_64 }
+          - { nome: vera-velocita, mac: "50 v 50 v", tipi: "gl glr d3d11 d3d9 gdi", scene: "veloce:1 continuo:4", arco: x86_64 }
+          - { nome: vera-eventi, piano: "v:gl:misura:20 v:gl:misuraP:16 v:glr:misuraP:16 v:d2d:minimizzaP:10 v:gl:massimizza:8 v:gl1:nascosta:6 v:gl1:coperta:6", arco: x86_64 }
     runs-on: ubuntu-24.04
     timeout-minutes: 200
     env:
@@ -45,6 +37,7 @@ jobs:
       NOSTRI_DA: "52310300464"     # winemac originale e opengl-processore.dylib
       SPIA_REV: 3e777b6             # tools/wine-finestre/spia.c con i rimedi fino al 9
       WINED3D_DA: "52387506780"     # wined3d.dll prima e dopo la correzione, ramo prova/disegno-wined3d
+      VERA_DA: "52419904045"        # winemac e win32u compilate con le patch vere, ramo prova/wine-finestre
       MOTORE_DA: "52332049149"     # il motore di tools/office-patch con winemac-50.so (patch 48, 49 e 50)
     steps:
       - uses: actions/checkout@v4
@@ -117,9 +110,9 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           cd /work; T="$GITHUB_WORKSPACE/tools"
-          for i in 1 2 3 4 5; do gh run download "$NOSTRI_DA" -R "$GITHUB_REPOSITORY" -n finestre-m27 -D a && gh run download "$MOTORE_DA" -R "$GITHUB_REPOSITORY" -n patch-m27 -D b && gh run download "$WINED3D_DA" -R "$GITHUB_REPOSITORY" -n disegno-wined3d -D w && break; rm -rf a b w; sleep 20; done
+          for i in 1 2 3 4 5; do gh run download "$NOSTRI_DA" -R "$GITHUB_REPOSITORY" -n finestre-m27 -D a && gh run download "$MOTORE_DA" -R "$GITHUB_REPOSITORY" -n patch-m27 -D b && gh run download "$WINED3D_DA" -R "$GITHUB_REPOSITORY" -n disegno-wined3d -D w && gh run download "$VERA_DA" -R "$GITHUB_REPOSITORY" -n winemac-vera -D ve && break; rm -rf a b w ve; sleep 20; done
           mkdir q pezzi vecchi; tar xzf a/finestre-m27.tar.gz -C vecchi; tar xzf b/patch-m27.tar.gz -C pezzi; mv pezzi/motore q/
-          cp vecchi/winemac-attuale.so vecchi/opengl-processore.dylib pezzi/winemac-50.so q/; mv w/prima q/wined3d-prima; mv w/dopo q/wined3d-dopo; sha256sum q/*.so
+          cp vecchi/winemac-attuale.so vecchi/opengl-processore.dylib pezzi/winemac-50.so q/; mv w/prima q/wined3d-prima; mv w/dopo q/wined3d-dopo; for x in winemac win32u; do cp $(find ve -name $x-riaggancio.so) q/$x-v.so; done; sha256sum q/*.so
           for i in 1 2 3; do python3 -m venv zig && zig/bin/pip -q install ziglang==0.17.1 && break; sleep 15; done; Z="zig/bin/python -m ziglang"
           gh api "repos/$GITHUB_REPOSITORY/contents/tools/wine-finestre/spia.c?ref=$SPIA_REV" -H 'Accept: application/vnd.github.raw' > spia.c; grep -c 'rimedio' spia.c
           $Z cc -target x86_64-macos.13.0 -O1 -dynamiclib -o q/spia.dylib spia.c
@@ -128,7 +121,7 @@ jobs:
           # il piano: WINEMAC TIPO SCENA QUANTI
           for t in ${{ matrix.tipi }}; do for s in ${{ matrix.scene || env.SCENE }}; do for m in ${{ matrix.mac }}; do echo "$m $t ${s%:*} ${s#*:}"; done; done; done > q/piano.txt
           [ -z "${{ matrix.piano }}" ] || { tr ' :' '\n ' <<< "${{ matrix.piano }}" > q/piano.txt; touch q/traccia.txt; };  wc -l q/piano.txt
-          mkdir pacco; tar czf pacco/d.tar.gz --owner=0 --group=0 -C q .; rm -rf a b w q pezzi vecchi zig
+          mkdir pacco; tar czf pacco/d.tar.gz --owner=0 --group=0 -C q .; rm -rf a b w ve q pezzi vecchi zig
           f=pacco/d.tar.gz; n=$(stat -c %s "$f"); [ "$n" -lt $((3000 * 1048576)) ]
           truncate -s 4G wine.raw; sgdisk -n 1:2048:0 -t 1:EF00 wine.raw >/dev/null
           printf 'HMLDIS1 %s\n' "$n" | dd of=wine.raw bs=1M seek=1 conv=notrunc status=none
