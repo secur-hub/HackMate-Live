@@ -6,6 +6,7 @@ L'immagine dello schermo serve solo a leggere le parole: si cancella subito, e s
 import csv
 import io
 import json
+import os
 import re
 import socket
 import subprocess
@@ -15,7 +16,7 @@ from pathlib import Path
 
 FOTO = "/work/cestino.ppm"
 ORDINE = re.compile(r"HMLBN (TASTI|PREMI|LEGGI) (\d+) ([\w|. -]+?) \.\r*(?:\n|$)")
-PARLA = re.compile(r"trash|bin\b|cestin|delet|eliminat|permanent|undo|can.t|cannot|imposs|operation|empty|svuot|cancel|annulla|error|password|HML", re.I)
+PARLA = re.compile(r"trash|bin\b|cestin|delet|eliminat|permanent|undo|can.t|cannot|imposs|operation|empty|svuot|cancel|annulla|error|password|HML|sicur|vuoi|sure|want|ripristin|elementi|items", re.I)
 
 
 def ordini(testo: str) -> list[tuple[str, int, str]]:
@@ -59,16 +60,19 @@ def parole(tsv: str) -> list[tuple[str, tuple, float, float]]:
             for r in csv.DictReader(io.StringIO(tsv), delimiter="\t", quoting=csv.QUOTE_NONE) if (r["text"] or "").strip() and float(r["conf"]) > 40]
 
 
-def schermo(q):
+def schermo(q, tutto=False):
     from PIL import Image
     q.fai("screendump", filename=FOTO)
     time.sleep(1)
     try:
         with Image.open(FOTO) as im:
             w, h = im.size
-            im.convert("L").resize((w * 2, h * 2)).save(FOTO + ".pgm")
-        r = subprocess.run(["tesseract", FOTO + ".pgm", "-", "-l", "eng", "--psm", "11", "tsv"], capture_output=True, timeout=60)
-        return w * 2, h * 2, parole(r.stdout.decode("utf-8", "replace"))
+            x, y, z = (0, 0, 2) if tutto else (int(w * .33), int(h * .1), 3)      # gli avvisi stanno in mezzo: il resto rallenta
+            pezzo = im if tutto else im.crop((x, y, int(w * .67), int(h * .8)))
+            pezzo.convert("L").resize((pezzo.width * z, pezzo.height * z)).save(FOTO + ".pgm")
+        r = subprocess.run(["tesseract", FOTO + ".pgm", "-", "-l", "eng+ita", "--psm", "11", "tsv"], capture_output=True, timeout=60,
+                           env=dict(os.environ, OMP_THREAD_LIMIT="1"))
+        return w, h, [(t, riga, a / z + x, b / z + y) for t, riga, a, b in parole(r.stdout.decode("utf-8", "replace"))]
     finally:
         Path(FOTO).unlink(missing_ok=True)
         Path(FOTO + ".pgm").unlink(missing_ok=True)
@@ -98,7 +102,7 @@ def main():
                         time.sleep(0.35)
                     print(f"{k}: tasti {cosa}", flush=True)
                     continue
-                w, h, p = schermo(q)
+                w, h, p = schermo(q, cosa.endswith("-cestino"))
                 print(f"{k}: {che.lower()} {cosa}: " + " / ".join(righe(p))[:600], flush=True)
                 if che == "PREMI":
                     buone = sorted((y, x) for t, _r, x, y in p if re.fullmatch(cosa, t))      # il pulsante sta sotto la spiegazione

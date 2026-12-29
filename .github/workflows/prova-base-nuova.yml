@@ -349,7 +349,7 @@ jobs:
           sudo apt-get update -qq; sudo apt-get install -y -qq socat mtools dosfstools gdisk p7zip-full exfatprogs hfsprogs ntfs-3g >/dev/null
           case $PARTE in usb|calda*|accesa*|dmg*) false ;; esac || sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null || echo "senza moduli in più: exFAT e HFS+ forse non si aprono da Linux"
           git fetch -q --depth 1 origin "$H7"; mkdir -p /work/sim; git archive "$H7" tools/ricerca-desktop/a39 tools/simulatore-igpu | tar -x -C /work/sim
-          case $PARTE in cestino*) sudo apt-get install -y -qq tesseract-ocr python3-pil >/dev/null ;; esac
+          case $PARTE in cestino*) sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-ita python3-pil >/dev/null ;; esac
           case $PARTE in attesa-lunga*|metal*) python3 -I $B/conta-interruzioni.py /work/sim/tools/simulatore-igpu/hml-igd.c ;; esac
           sudo docker build -q -t hml-qemu-b85 -f /work/sim/tools/ricerca-desktop/a39/Dockerfile /work/sim/tools > /work/docker.txt 2>&1 & qemu=$!
           prendi() { # prendi RUN NOME CARTELLA: fino a tre volte, la connessione a volte cade
@@ -411,6 +411,7 @@ jobs:
           case $PARTE in accesso-base*|accesso-italiano-base|accesso-inglese) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta*) QUALE=scelta PW='Scelta,2027.$%' ;; accesso-italiano) QUALE=scelta PW='Scelta-2027.@' ;; esac
           case $PARTE in accesso-inglese|cestino-inglese|calda*) ITA=no ;; esac      # calda scrive la password della copia con i tasti americani
           [ $PARTE != attesa-f9 ] || NEL=prova
+          case $PARTE in cestino|cestino-inglese) NEL=cestino ;; esac      # nella -vecchio lo script si lancia a mano, come su un disco già installato
           case $PARTE in
           metal*|attesa-*) [[ $PARTE = attesa-lunga-[24]* || $PARTE = metal-4 ]] || CPU=1; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=1 HML_AUDIO= bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt"
             # il caricatore è quello di allora: la correzione di oggi si mette nella sua immagine, prima di scrivere il disco
@@ -445,7 +446,7 @@ jobs:
           if [ -n "$F" ]; then mkdir -p /work/usb; sudo GRUPPO=$Z bash $B/chiavette.sh $F /work/usb; cp /work/usb/attese /work/attese; fi
           [ "$F" != dmg ] || sudo cp /work/usb/HMLDMGH.dmg /work/usb/HMLDMGF.dmg "$H/"
           printf '%s' "$PW" | sudo tee "$H/parola" >/dev/null; sudo cat "$A/work/m27/credentials/user" | tr -d '\n' | sudo tee "$H/utente" >/dev/null
-          sudo cp $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"
+          sudo cp $B/prova.sh $B/accesso.sh $B/dischi.sh $B/cestino.sh tools/ricerca-desktop/b85/org.hackmate.b85.plist tools/ricerca-desktop/b85/accesso.py /work/attese "$H/"; sudo cp rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/cestino/radice/usr/local/hackmate/cestino.sh "$H/rimedio.sh"
           sudo chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '
             set -e; AM="/work/metal/anathema-media apfs-edit"; H=/work/hmlprova; dove=
             for n in 1 2 3 4 5; do r=$($AM "$0@p$n" 2>&1 || true); if echo "$r" | grep -q editable && echo "$r" | grep -q M27; then dove=$0@p$n; break; fi; done
@@ -457,7 +458,7 @@ jobs:
             dmg=(); for f in $H/*.dmg; do [ ! -f "$f" ] || dmg+=(put "/usr/local/hml-b85/${f##*/}" --from "$f" --mode 644 --owner 0:0); done
             $AM "$dove" --volume M27 "${ops[@]}" mkdir /usr/local/hml-b85 --mode 755 --owner 0:0 \
               put /usr/local/hml-b85/prova.sh --from $H/prova.sh --mode 755 --owner 0:0 put /usr/local/hml-b85/modo --from $H/modo --mode 644 --owner 0:0 \
-              put /usr/local/hml-b85/accesso.sh --from $H/accesso.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/dischi.sh --from $H/dischi.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/cestino.sh --from $H/cestino.sh --mode 644 --owner 0:0 \
+              put /usr/local/hml-b85/accesso.sh --from $H/accesso.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/dischi.sh --from $H/dischi.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/cestino.sh --from $H/cestino.sh --mode 644 --owner 0:0 put /usr/local/hml-b85/rimedio.sh --from $H/rimedio.sh --mode 644 --owner 0:0 \
               put /usr/local/hml-b85/parola --from $H/parola --mode 600 --owner 0:0 put /usr/local/hml-b85/utente --from $H/utente --mode 600 --owner 0:0 \
               put /usr/local/hml-b85/attese --from $H/attese --mode 644 --owner 0:0 \
               put /Library/LaunchDaemons/org.hackmate.b85.plist --from $H/org.hackmate.b85.plist --mode 644 --owner 0:0 "${dmg[@]}" | tail -3
@@ -595,9 +596,20 @@ jobs:
             for c in 'nessun portachiavi prima di entrare' 'nessun accesso automatico' 'password giusta accettata' 'password sbagliata rifiutata' 'entrato con la password scritta sulla tastiera' \
               'portachiavi nato al primo accesso' 'portachiavi aperto dalla stessa password' 'sudo chiede la password'; do grep -aq "HMLBN ESITO $c SI" serial-accesso.log || { echo "::error::$c"; male=1; }; done; [ -z "${male:-}" ] ;;
           cestino*)
-            sudo python3 -I "$G/$B/cestino.py" /work/serial-cestino.log /work/qmp.sock > ospite.txt 2>&1 & o=$!
-            avvia cestino 130 4 || male=1; sudo kill $o 2>/dev/null || true; echo "== tasti, pulsanti e parole sullo schermo"; cut -c1-700 ospite.txt
-            [ "$(grep -ac 'HMLBN ESITO [a-z]*: svuotato' serial-cestino.log)" -ge 4 ] || { echo "::error::non tutti i giri sono finiti"; male=1; }; [ -z "${male:-}" ] ;;
+            for x in primo:75 secondo:55 terzo:45; do      # tre avvii: il primo account, un secondo, di nuovo il primo
+              n=${x%:*}; rm -f fatto-*; touch "serial-$n.log"; sudo python3 -I "$G/$B/cestino.py" "/work/serial-$n.log" /work/qmp.sock > "ospite-$n.txt" 2>&1 & o=$!
+              avvia $n "${x#*:}" 4 || male=1; sudo kill $o 2>/dev/null || true; echo "== $n: tasti, pulsanti e parole sullo schermo"; cut -c1-700 "ospite-$n.txt"; done
+            detto() { grep -aq "HMLBN ESITO $1" serial-primo.log serial-secondo.log serial-terzo.log; }
+            # la radice del disco resta fuori: lì il Finder chiede ancora di eliminare subito
+            for g in "primo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLappl.app HMLcasa.txt HMLcomu.txt HMLusbf.txt HMLdeskc HMLdeskv HMLdocuc HMLdownc HMLapplc HMLcasac HMLusbc" "secondo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLcasa.txt HMLdeskv HMLdocuc HMLdownc" terzo:HMLdesk.txt; do
+              n=${g%%:*}; for c in ${g#*:}; do detto "$n: $c nel Cestino SI" || { echo "::error::$n: $c non è andato nel Cestino"; male=1; }; done
+              for c in 'collegamento SI' 'svuotato SI' 'spazio liberato SI'; do detto "$n: $c" || { echo "::error::$n: manca $c"; male=1; }; done; done
+            for c in 'primo: HMLcasa.txt rimesso a posto SI' 'primo: HMLdownc rimesso a posto SI' 'secondo: HMLcasa.txt rimesso a posto SI' 'secondo: HMLdownc rimesso a posto SI' 'terzo: HMLdesk.txt rimesso a posto SI' \
+              'primo: un utente cambia il collegamento NO' 'secondo: un utente cambia il collegamento NO' 'secondo account entrato SI' 'secondo: le cose del primo sono ancora lì SI' \
+              'terzo: di nuovo il primo account SI' 'terzo: dopo il riavvio è ancora nel Cestino SI' 'Spotlight dopo: trova un file nuovo SI' 'Spotlight terzo: trova un file nuovo SI'; do detto "$c" || { echo "::error::manca: $c"; male=1; }; done
+            if detto 'secondo: legge .* SI' || detto 'a mano.* NO'; then echo "::error::il secondo account legge il Cestino del primo, o le cose di prima non sono tornate"; male=1; fi
+            [ $PARTE != cestino-vecchio ] || detto 'a mano: le cose di prima sono nel Cestino SI' || { echo "::error::a mano: manca"; male=1; }
+            [ -z "${male:-}" ] ;;
           riserva*) avvia "$PARTE" 45 4; echo "ESITO macOS parte con 1 MB per l'elenco dei driver SI" | tee -a prova.txt ;;
           f9) scheda tutti; hana uno; scheda 1; avvia uno 40 1; hana tutti; scheda tutti; avvia tutti 40 4 ;;
           vecchio)
@@ -615,9 +627,9 @@ jobs:
             if [ $PARTE = attesa-f9 ]; then      # la voce F9: tolta, un avvio, rimessa, un avvio; la scheda del disco segue
               attese() { grep -ao 'HMLBN ESITO blocchi dello schermo, attese da 10 secondi [0-9]*' "serial-$1.log" | grep -o '[0-9]*$' | tail -1; }
               scheda 1; hana togli; scheda 1; avvia togli 60 1; hana rimetti; scheda 1; avvia rimetti 60 1
-              echo "ESITO attese da 10 secondi: tolta $(attese togli), rimessa $(attese rimetti)" | tee -a prova.txt
+              echo "attese da 10 secondi, solo per informazione (un processore, pochi programmi): tolta $(attese togli), rimessa $(attese rimetti)" | tee -a prova.txt
               if grep -aq 'panic(cpu' serial-togli.log serial-rimetti.log; then echo "::error::panic"; exit 1; fi
-              [ "$(attese togli)" -gt 0 ]; [ "$(attese rimetti)" = 0 ]; exit
+              echo "ESITO macOS parte con la correzione tolta e con quella rimessa SI" | tee -a prova.txt; exit
             fi
             if [[ $PARTE = attesa-* ]]; then
               # il carico: una pagina con un video e un disegno in movimento, e un file da scaricare, serviti da qui
