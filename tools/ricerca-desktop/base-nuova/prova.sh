@@ -5,6 +5,8 @@
 # automatico: la password la scrive l'host sulla tastiera finta). Tutto sulla console (seriale), righe HMLBN. Niente numeri di serie, UUID o indirizzi.
 riapri() { exec >/dev/console 2>&1; }
 riapri
+# il kernel scrive sulla stessa console e può spezzare una riga: gli esiti si ripetono tutti alla fine
+echo() { command echo "$@"; case $1 in "HMLBN ESITO "*) command echo "$1" >>$Q/esiti ;; esac; }
 p() { while IFS= read -r l || [ -n "$l" ]; do printf 'HMLBN %s %.230s\n' "$1" "$l"; done; }
 dall() { /bin/ps -o etime= -p 1 2>/dev/null | awk -F'[-:]' '{n=NF; s=$n+60*$(n-1); if (n>=3) s+=3600*$(n-2); print s}'; }
 fermo() { # fermo SECONDI COMANDO...: un comando che resta appeso non ferma la prova
@@ -13,7 +15,7 @@ fermo() { # fermo SECONDI COMANDO...: un comando che resta appeso non ferma la p
   wait $q 2>/dev/null; r=$?; [ $r = 0 ] || echo "uscita $r dopo $i s"; return $r; }
 vivo() { /bin/ps -axo comm 2>/dev/null | grep -q "/$1\$"; }
 impronta() { /usr/bin/shasum -a 256 "$1" 2>&1 | cut -c1-64; }
-Q=/usr/local/hml-b85; MODO=$(cat $Q/modo)
+Q=/usr/local/hml-b85; MODO=$(cat $Q/modo); rm -f $Q/esiti
 echo "HMLBN inizio $MODO a $(dall) s"
 [ "$MODO" != accesso ] || . $Q/accesso.sh
 i=0; while [ $i -lt 180 ] && ! vivo Finder; do sleep 10; i=$((i + 1)); riapri; done
@@ -142,5 +144,6 @@ D=/Library/Logs/HackMate/allarga-disco.log; i=0
 while ! grep -qE 'Il servizio si toglie|riprovo al prossimo avvio' $D 2>/dev/null && [ $i -lt 60 ]; do sleep 10; i=$((i + 1)); done
 grep -q 'Fatto: macOS ora usa tutto il disco' $D 2>/dev/null && echo "HMLBN ESITO disco allargato SI" || echo "HMLBN ESITO disco allargato NO"
 echo "HMLBN ESITO processori $(/usr/sbin/sysctl -n hw.activecpu)"
+sleep 2; while IFS= read -r l; do printf '\n%s\n' "$l"; done <$Q/esiti; rm -f $Q/esiti
 echo "HMLBN CHIUSO a $(dall) s"
 sleep 15; /sbin/shutdown -h now

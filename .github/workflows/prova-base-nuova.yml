@@ -419,7 +419,7 @@ jobs:
             echo "== ultime righe"; tail -5 "$s" | cut -c1-180; done
           [ ! -f HMLMetal.log ] || { echo "== Metal"; head -60 HMLMetal.log | cut -c1-300; grep -a 'gt lavori schermo' qemu-metal.log | tail -5; }
           cp serial-*.log qemu-*.log prova.txt rapporto/ 2>/dev/null || true
-          { echo "**$PARTE**"; echo '```'; grep -ah 'ESITO' serial-*.log prova.txt 2>/dev/null | tr -d '\r' | sed 's/.*HMLBN //'; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "**$PARTE**"; echo '```'; grep -ah 'ESITO' serial-*.log prova.txt 2>/dev/null | tr -d '\r' | sed 's/.*HMLBN //' | awk '!v[$0]++'; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "registri-base-nuova-${{ matrix.parte }}", path: /work/rapporto/, retention-days: 30, if-no-files-found: ignore }
