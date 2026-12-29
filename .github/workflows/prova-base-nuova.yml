@@ -132,7 +132,7 @@ jobs:
           echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-), $(nproc) processori"; ls -l /dev/kvm
           grep -q GenuineIntel /proc/cpuinfo && exit 0
           case $PARTE in porte-corrente*|attesa-letta) exit 0 ;; esac      # macOS non parte: basta il caricatore
-          if [ "$TENTATIVO" -lt 8 ]; then
+          if [ "$TENTATIVO" -lt 20 ]; then
             gh workflow run prova-desktop-a34.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f base_nuova="$PARTE" \
               -f copia_nuova="$COPIA_NUOVA" -f chiavetta_da="$CHIAVETTA_DA" -f tentativo=$((TENTATIVO + 1))
             echo "::warning::Macchina AMD: «$PARTE» riparte da sola (tentativo $((TENTATIVO + 1)))."
