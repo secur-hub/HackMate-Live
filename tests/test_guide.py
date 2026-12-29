@@ -2525,9 +2525,9 @@ class GuideFlow(unittest.TestCase):
                 self.assertIsInstance(app.screen, guide.ChoiceModal)
                 await pilot.press("enter")
                 await pilot.pause(0.4)
-                await self._login_question(app, pilot, "Prova-2027.x")
-                self.assertIsInstance(app.screen, guide.ConfirmModal)    # «-» is elsewhere on the American keyboard
-                self.assertIn("cambiano posto", self._texts(app.screen))
+                await self._login_question(app, pilot, "Prova<2027.x")
+                self.assertIsInstance(app.screen, guide.ConfirmModal)    # «<» may be elsewhere on macOS's Italian keyboard
+                self.assertIn("possono cambiare posto", self._texts(app.screen))
                 app.screen.query_one("#yes").press()
                 await pilot.pause(0.4)
                 await pilot.press("enter")

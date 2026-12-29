@@ -250,7 +250,8 @@ class Scrivi(Disco):
         for esito, kind, file in ((0, "base", "base"), (1, "copia", "copia"), (2, "incerta-base", "copia")):
             conf.write_text("HML_ASSIST_URL='https://e.it/'\nHML_ACCESSO='base'\n")
             prog = self.tmp / "hml/passo.sh"
-            prog.write_text(f"set -euo pipefail\npasso() {{ return {esito}; }}\nDEV=x ACCESSO=p HML_ACCESSO=base\n{step}"
+            prog.write_text(f"set -euo pipefail\npasso() {{ return {esito}; }}\nDEV=x ACCESSO=p HML_ACCESSO=base "
+                            f"HML_MACOS_LINGUA=no HML_MACOS_TASTIERA=no\n{step}"
                             'echo "$accesso"\n', encoding="utf-8")
             out = subprocess.run(["bash", str(prog)], capture_output=True, text=True)
             self.assertEqual(out.stdout.split(), [kind], out.stderr)

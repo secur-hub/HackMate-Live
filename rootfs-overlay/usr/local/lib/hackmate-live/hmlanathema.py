@@ -55,7 +55,7 @@ from pathlib import Path
 
 import hmlefi
 import hmlsys as hs
-from hmli18n import L
+from hmli18n import L, get_lang
 
 ANATHEMA_REV = "070cf06ac279470e83da11e4fde85b65909a51d5"   # come in .github/workflows/anathema-prova.yml
 # (installer-v0.1.5 del 28/12; i driver sono nel sottomodulo anathema-drivers, che scarica anathema/sottomodulo.sh)
@@ -615,8 +615,10 @@ def copy_login() -> tuple[str, str]:
 # La password proposta per entrare in macOS 27. È scritta in un progetto pubblico, la conoscono tutti: la guida lo dice.
 LOGIN_BASE = "Hackmate2026!"
 # Caratteri con lo stesso tasto (e lo stesso Maiusc) sulla tastiera italiana e su quella americana, che macOS 27 usa
-# finché non se ne sceglie un'altra: lettere, cifre e questi.
+# se non gli si mette quella italiana (macos_italian): lettere, cifre e questi.
 LOGIN_SAME_KEYS = "!$%,."
+# Segni che la tastiera italiana di macOS può avere su un tasto diverso da quello stampato su una tastiera da PC.
+LOGIN_ODD_KEYS = "\\|<>~`{}"
 
 
 def login_error(password: str) -> str:
@@ -630,8 +632,19 @@ def login_error(password: str) -> str:
     return ""
 
 
-def login_moving_keys(password: str) -> str:
-    """I caratteri che sulla tastiera americana stanno su altri tasti rispetto a quella italiana ('' se nessuno)."""
+def macos_italian() -> dict:
+    """Le variabili di «scrivi» per la lingua di macOS 27, «it» o «no». Di base italiano: lingua, paese, fuso e tastiera.
+    Chi sceglie l'inglese nella guida trova macOS com'esce dalla copia; chi sceglie un'altra tastiera con F2, senza
+    quella italiana."""
+    lang = "no" if get_lang() == "en" else "it"
+    return {"HML_MACOS_LINGUA": lang, "HML_MACOS_TASTIERA": lang if hs.current_keymap() == "it" else "no"}
+
+
+def login_moving_keys(password: str, italian: bool = False) -> str:
+    """I caratteri che alla schermata di accesso possono stare su altri tasti rispetto a una tastiera italiana ('' se
+    nessuno). italian: macOS avrà la tastiera italiana; altrimenti è l'americana."""
+    if italian:
+        return "".join(sorted({c for c in password if c in LOGIN_ODD_KEYS}))
     return "".join(sorted({c for c in password if not (c.isascii() and c.isalnum()) and c not in LOGIN_SAME_KEYS}))
 
 
@@ -739,6 +752,7 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
     env = dict(_clean_env(), ANATHEMA_REV=ANATHEMA_REV, SKIP_BOOT="1",
                LICENZE_APPLE="AGREE" if licenses else "", **(extra or {}))
     if phase == "scrivi":
+        env = {**macos_italian(), **env}
         env["HML_VERSIONE"] = live_version()        # va nella scheda del disco (anathema/installato.py)
         _login_remember(password)
     if os.environ.get("HML_ATTESA_GRAFICA") in ("0", "1"):

@@ -18,7 +18,7 @@ impronta() { /usr/bin/shasum -a 256 "$1" 2>&1 | cut -c1-64; }
 Q=/usr/local/hml-b85; MODO=$(cat $Q/modo); rm -f $Q/esiti
 DURA=480; case $MODO in attesa-lunga) MODO=attesa DURA=3600 ;; attesa-media) MODO=attesa DURA=1500 ;; pause) MODO=attesa DURA=0 ;; esac
 echo "HMLBN inizio $MODO a $(dall) s"
-[ "$MODO" != accesso ] || . $Q/accesso.sh
+case $MODO in accesso*) . $Q/accesso.sh ;; esac
 i=0; while [ $i -lt 180 ] && ! vivo Finder; do sleep 10; i=$((i + 1)); riapri; done
 if vivo Finder; then echo "HMLBN ESITO scrivania SI a $(dall) s"; else echo "HMLBN ESITO scrivania NO dopo $(dall) s"; fi
 case $MODO in calda*) ;; *) sleep 40 ;; esac      # «calda» vuole la chiavetta appena c'è la Scrivania
@@ -148,6 +148,7 @@ porte)      # la presa 12: la chiavetta c'è già dall'accensione, o la infila l
 calda|calda-sveglia|accesa|dmg) . $Q/dischi.sh ;;
 cestino) . $Q/cestino.sh ;;
 accesso) dopo_accesso ;;
+accesso-italiano|accesso-inglese) dopo_accesso; lingua ;;
 breve) finestre; webkit ;;
 attesa)
   # quanto resta fermo lo schermo aprendo i programmi: lo scrive WindowServer nel registro di sistema

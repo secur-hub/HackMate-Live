@@ -53,6 +53,13 @@ strada sperimentale che lavora sul disco fisso.
   ([anathema-drivers](https://github.com/summythq/anathema-drivers), MIT con parti di altri autori sotto le loro licenze):
   questo script li scarica al commit che il codice principale fissa e controlla che per la nostra versione sia
   `8ed6c7a`. Con le versioni di prima non fa niente. Lo chiamano anche gli script di `intel/`.
+- `italiano-macos.py`, `italiano/` — macOS 27 in italiano (passo `usb-italiano`, dopo la password). È il
+  valore di base; `no` lascia com'è. `HML_MACOS_LINGUA=it` scrive lingua, paese e misure in `/Library/Preferences/.GlobalPreferences.plist`, e
+  `HML_MACOS_TASTIERA=it` la tastiera italiana (scelta) e ABC (di riserva) in `com.apple.HIToolbox.plist` e il menu della
+  tastiera nella schermata di accesso (`showInputMenu`). Sono le chiavi che scrive anche `anathema-rootapply`; quelle che
+  ci sono già restano. Una sola transazione di `apfs-edit`, poi riletta. Il fuso orario è un collegamento, che `apfs-edit`
+  non sa fare: lo mette al primo avvio `org.hackmate.fuso-orario`, che poi si toglie. Esito in `scritto.txt`
+  (`lingua=`, `tastiera=`, `it` oppure `no`). La guida dice `no` solo se è in inglese, e per la tastiera anche se con F2 se ne sceglie un'altra.
 - `accesso-macos.py` — la password per entrare in macOS (passo `usb-password`, alla fine di `scrivi`). La copia ha
   quella casuale di `gen_credentials.py`; con `HML_ACCESSO=base` o `scelta` lo script legge da stdin quella scelta nella
   guida e rifà `ShadowHashData` nel record dell'utente: stesso formato e giri di Anathema, sale nuovo a ogni disco,

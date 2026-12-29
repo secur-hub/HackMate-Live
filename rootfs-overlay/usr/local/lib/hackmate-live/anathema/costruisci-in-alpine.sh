@@ -305,6 +305,17 @@ accesso_disco() {  # accesso_disco DISCO: la password scelta nella guida ($ACCES
 	rm -rf "${t:?}"; sync
 	case $r in 0) return 0 ;; 3) return 1 ;; *) return 2 ;; esac
 }
+italiano_disco() {  # italiano_disco DISCO LINGUA TASTIERA: lingua, fuso e tastiera italiani nel volume M27 (HML_MACOS_LINGUA e HML_MACOS_TASTIERA: it o no)
+	local dev=$1 am dove t r=0 come f
+	volume_m27 "$dev" || return 1
+	t=$(mktemp -d "$W/italiano.XXXXXX") || return 1
+	python3 -I "$(cd "$(dirname "$0")" && pwd)/italiano-macos.py" "$am" "$dove" "$t" "$2" "$3" "$t/elenco" || r=1
+	if [ $r = 0 ]; then
+		for come in messo cambiato; do { grep "^$come	" "$t/elenco" || true; } | cut -f 2 | nel_volume italiano $come; done
+	fi
+	rm -rf "${t:?}"; sync
+	return $r
+}
 # Il corredo della chiavetta completa: un caricatore già pronto per ogni variante di hwprobe/igpu.py tahoe_driver().
 corredo_varianti() {  # modello|piattaforma|uscite HDMI|memoria (tests/test_hmlanathema.py controlla che ci siano tutte)
 	printf '%s\n' 'cfl||no|' 'skl|59160000|no|' 'skl|59160000|no|19,9'
@@ -696,6 +707,14 @@ if [ "$FASE" = scrivi ]; then
 			done
 		fi
 	fi
+	# lingua, fuso e tastiera italiani, di base: solo la guida in inglese (o un'altra tastiera) dice «no». Se non riesce
+	# macOS parte in inglese (italiano-macos.py)
+	lingua=${HML_MACOS_LINGUA:-it} tastiera=${HML_MACOS_TASTIERA:-it}
+	if [ "$lingua$tastiera" != nono ]; then
+		if ! passo usb-italiano italiano_disco "$DEV" "$lingua" "$tastiera"; then lingua=no tastiera=no
+			echo "impostazioni italiane non messe: macOS parte in inglese, con la tastiera americana"
+		fi
+	fi
 	# le aggiunte della live al sistema installato (HML_NEL_DISCO, vedi nel_disco)
 	aggiunte=
 	for nome in ${HML_NEL_DISCO:-}; do
@@ -718,7 +737,7 @@ if [ "$FASE" = scrivi ]; then
 	# che cosa c'è davvero su questo disco: la guida lo dice alla fine (hmlanathema.written_drivers)
 	{ echo "disco=$DEV"; grep -vE '^(opengl|attesa)=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"
 		attesa=$(python3 -I "$(dirname "$0")/attesa_grafica.py" immagine stato "$DEV@@20480" 2>/dev/null) || true; echo "attesa=${attesa:-sconosciuta}"      # riletta dal disco
-		echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; echo "accesso=$accesso"; echo "caricatore=$(caricatore_stato)"; patch_scritte; } >"$M/scritto.txt"
+		echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; echo "accesso=$accesso"; echo "lingua=$lingua"; echo "tastiera=$tastiera"; echo "caricatore=$(caricatore_stato)"; patch_scritte; } >"$M/scritto.txt"
 	# lo stesso, con le versioni e l'elenco dei file, resta anche sul disco: serve per aggiornarlo senza reinstallare
 	if passo usb-installato env HML_ESP="$W/esp" HML_CORREZIONI="$(patch_impronta)" python3 -I "$(cd "$(dirname "$0")" && pwd)/installato.py" scrivi "$DEV@@20480" "$M"
 	then echo "installato=1" >>"$M/scritto.txt"

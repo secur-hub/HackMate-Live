@@ -574,12 +574,16 @@ How it goes:
    own, 8 to 64 characters without accents. It is the administrator password
    too. The suggested one is written here, in a public project, and everybody
    knows it: if the Mac will hold real data change it, in the guide or later in
-   System Settings › Users & Groups, and do not use it elsewhere. macOS should
-   start with the American keyboard: on an Italian one letters, digits and
-   `! $ % , .` are typed the same way, the other signs are not, and the guide
-   warns you. At the end the guide shows the user name and password of that
+   System Settings › Users & Groups, and do not use it elsewhere. If a sign may
+   be on another key at the login window, the guide warns you. At the end the guide shows the user name and password of that
    disk: if it could not put the one you chose, the random one of the copy
    applies, and it says so.
+   **With the guide in English macOS stays in English**, with the American
+   keyboard: on an Italian one letters, digits and `! $ % , .` are typed the
+   same way, the other signs are not. With the guide in Italian macOS starts in
+   Italian: language, country, time zone and, if it is the one picked in the
+   guide (F2), the Italian keyboard, with the American one (ABC) as a spare in
+   the keyboard menu, at the login window too.
    **macOS takes the whole disk.** The system Anathema prepares takes about
    36 GB, and Linux cannot grow an APFS container. When the chosen disk is
    larger (at least 2 GB more), the live leaves the free space right after the
