@@ -81,14 +81,16 @@ stabile() { # stabile NOME PEZZO: quella partenza è della collezione stabile e 
 	se "$1" "scrivania" grep -aq 'HMLBN ESITO scrivania SI' "$2"; }
 giudica() { # giudica NOME GUASTO: dopo un avvio di prova andato male
 	local n=$1 d=giro/efi-$1
-	se "$n" "i kext AMD sono partiti nell'avvio di prova" grep -aqE 'AMDRadeonX4000' "giro/$n.1"
+	# il nome dei kext nella seriale c'è solo con un panic: qui conta che il driver abbia usato i doorbell (il firmware e la
+	# collezione stabile non li toccano: lo controlla «prima»)
+	se "$n" "avvio di prova con la collezione AMD, il driver ha programmato la scheda" sh -c "grep -aq 'TEST BOOT: .*xkc-try.bin' giro/$n.1 && grep -aq 'doorbell' giro/$n.scheda"
 	se "$n" "guasto avvenuto" grep -aq "GUASTO $2 in atto" "giro/$n.scheda"
 	se "$n" "la collezione di prova è stata usata una volta sola" sh -c "grep -q 'xkc-tried.bin' $d/elenco && ! grep -q 'xkc-try.bin' $d/elenco"
 	[ "$n" = spento ] || { se "$n" "ripartito da solo o con il reset" [ "$(partenze "$n")" -ge 2 ]; stabile "$n" "giro/$n.2"; }; }
 registri() { # registri NOME: che cosa resta dell'avvio fallito, letto dopo la partenza stabile
 	local d=giro/efi-$1
 	dico "$1: kernel-prev.log $(stat -c %s $d/kernel-prev.log 2>/dev/null || echo 0) byte, report.txt $(stat -c %s $d/report.txt 2>/dev/null || echo 0) byte"
-	local k=se q=se; case $1 in reset) q=fatto ;; spento) k=fatto q=fatto ;; esac
+	local k=se q=se; case $1 in reset) k=fatto q=fatto ;; spento) k=fatto q=fatto ;; esac
 	$k "$1" "nel registro ci sono i kext AMD" grep -aq AMDRadeonX4000 $d/kernel-prev.log
 	$q "$1" "nel registro c'è il panic" grep -aq 'panic(' $d/kernel-prev.log
 	grep -a -m1 -o 'panic(.*' $d/kernel-prev.log 2>/dev/null | cut -c1-230 | sed "s/^/   $1: /"; }
@@ -103,7 +105,9 @@ salvati() { # salvati NOME [senza]: la cartella con la data fatta da macOS nell'
 	se "$n" "boot.log salvato" [ -s "giro/salvati-$n/boot.log" ]
 	if [ "$n" = spento ]; then
 		fatto "$n" "boot-try.log dell'avvio di prova nella partizione EFI" mtype -i $E ::/anathema/boot-try.log
-		fatto "$n" "kernel-prev.log salvato da macOS" [ -s "giro/salvati-$n/kernel-prev.log" ]; fatto "$n" "report.txt salvato da macOS" [ -s "giro/salvati-$n/report.txt" ]; return 0; fi
+		dico "$n: kernel-prev.log salvato da macOS: $(stat -c %s "giro/salvati-$n/kernel-prev.log" 2>/dev/null || echo 0) byte"
+		am get "$b/$c/report-VECCHIO.txt" --out "giro/salvati-$n/vecchio" >/dev/null 2>&1
+		se "$n" "il report.txt rimasto da prima è segnato come vecchio" sh -c "[ -s giro/salvati-$n/vecchio ] && [ ! -s giro/salvati-$n/report.txt ]"; return 0; fi
 	[ "${2:-}" = senza ] || se "$n" "il kernel-prev.log salvato è uguale a quello nella partizione EFI" cmp -s "giro/salvati-$n/kernel-prev.log" "giro/efi-$n/kernel-prev.log"
 	[ "${2:-}" = senza ] || se "$n" "report.txt salvato" [ -s "giro/salvati-$n/report.txt" ]; }
 
@@ -130,7 +134,8 @@ if [ $PARTE = A ]; then
 	se con "stessi esiti di prima (scrivania, TextEdit, Safari, WebKit)" sh -c '[ -s giro/senza.esiti ] && cmp -s giro/senza.esiti giro/con.esiti'
 else
 	metti polaris/radice && metti registri-pezzi || exit 1
-	modo solo; avvia prima 45 0 1; stabile prima giro/prima.1; salvati prima senza
+	modo solo; avvia prima 45 0 1; stabile prima giro/prima.1
+	se prima "con la collezione stabile nessuno tocca i doorbell della scheda" sh -c "! grep -aq doorbell giro/prima.scheda"; salvati prima senza
 	# senza una base che funziona i guasti non dicono niente
 	grep -aq 'HMLBN ESITO scrivania SI' giro/prima.1 || { echo "::error::la collezione stabile non arriva alla scrivania: guasti non provati"; exit 1; }
 fi

@@ -31,6 +31,10 @@ elif [ -d "$m/anathema" ] && mkdir "$c"; then
 			if tail -c $MAX_FILE "$m/anathema/$f" >"$c/$f"; then t="$t $f=ultimi 8 MB"; else r=1; t="$t $f=NON COPIATO"; fi
 		elif cp "$m/anathema/$f" "$c/$f" && cmp -s "$m/anathema/$f" "$c/$f"; then t="$t $f=$(stat -f %z "$c/$f")"; else r=1; t="$t $f=NON COPIATO"; fi
 	done
+	# senza corrente la RAM si perde e il caricatore lascia il report.txt di una volta prima: uguale a quello già salvato = vecchio
+	u=$(ls "$BASE" | grep -E '^[0-9]{4}-' | sort | grep -v "^${c##*/}$" | tail -1)
+	if [ -n "$u" ] && [ -s "$c/report.txt" ]; then for x in "$BASE/$u/report.txt" "$BASE/$u/report-VECCHIO.txt"; do
+		[ ! -f "$x" ] || ! cmp -s "$x" "$c/report.txt" || { mv "$c/report.txt" "$c/report-VECCHIO.txt"; t="$t report.txt=VECCHIO,non-di-questo-avvio"; break; }; done; fi
 	sync; dico "salvati in $c:$t"
 else r=1; dico "nella partizione EFI non c'è il caricatore: registri non salvati"; fi
 umount "$m" && rmdir "$m"
