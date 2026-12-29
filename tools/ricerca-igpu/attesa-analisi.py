@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """L'attesa di IOAcceleratorFamily2, letta nella collezione vera (attesa_grafica.py ne cambia il limite).
 
-    attesa-analisi.py XKC XKERNEL        servono capstone, unicorn e llvm-nm (solo nelle prove)
+    attesa-analisi.py XKC XKERNEL        servono capstone e llvm-nm (solo nelle prove)
 
 Dice: quante volte c'è quella forma e in quali driver, quale funzione del kernel si chiama con il limite, chi chiama la
-funzione che aspetta, e che cosa succede quando il servizio non si trova: il codice vero si esegue dall'istruzione dopo la
-chiamata con risposta zero, fino al ritorno, senza eseguire le funzioni esterne. Scrive nomi, numeri e risposte, mai il codice.
+funzione che aspetta, e che cosa succede quando il servizio non si trova: si segue il codice vero dall'istruzione dopo la
+chiamata con risposta zero, fino al ritorno. Scrive nomi, numeri e risposte, mai il codice.
 """
 import bisect
 import plistlib
@@ -17,8 +17,51 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "rootfs-overlay/usr/local/lib/hackmate-live/anathema"))
 import attesa_grafica as ag  # noqa: E402
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs  # noqa: E402
-from unicorn import UC_ARCH_X86, UC_HOOK_MEM_UNMAPPED, UC_MODE_64, Uc  # noqa: E402
-from unicorn import x86_const as x  # noqa: E402
+
+FAMIGLIE = {n: r for r, nomi in {**{f"r{c}": (f"r{c}", f"e{c}", c, f"{c[0]}l") for c in ("ax", "bx", "cx", "dx", "si", "di", "bp", "sp")},
+                                 **{f"r{i}": (f"r{i}", f"r{i}d", f"r{i}w", f"r{i}b") for i in range(8, 16)}}.items() for n in nomi}
+
+
+def segui(istruzioni, da):
+    """Dal punto in cui l'attesa torna con zero (rax = 0) fino al ritorno, seguendo solo i registri di cui si sa il valore.
+    Dopo una chiamata rax non si sa: se una scelta dipende da lì ci si ferma. (risposta o None, passi a parole, com'è finita)"""
+    noti, uguale, passi, va = {"rax": 0}, None, [], da
+    for _ in range(200):
+        q = istruzioni.get(va)
+        if q is None:
+            return None, passi, "si esce dalla funzione senza un ritorno"
+        op, dove = q.mnemonic, [o.strip() for o in q.op_str.split(",")]
+        va += q.size
+        for o in dove:      # leggere o chiamare attraverso il puntatore vuoto fermerebbe il sistema
+            if "[" in o and op != "lea" and any(noti.get(FAMIGLIE.get(r)) == 0 for r in o[o.index("[") + 1:o.index("]")].replace("*", " ").split()):
+                return None, [*passi, "usa il servizio vuoto come se ci fosse"], "legge dall'indirizzo zero"
+        if op == "ret":
+            return noti.get("rax"), [*passi, "ritorno"], f"torna con risposta {noti.get('rax')}"
+        if op == "call":
+            passi.append("chiama una funzione")
+            for r in ("rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"):
+                noti.pop(r, None)
+        elif op == "test" and dove[0] == dove[1]:
+            v = noti.get(FAMIGLIE.get(dove[0]))
+            uguale = None if v is None else v == 0
+            passi.append("controlla " + ("un valore che non si sa" if v is None else f"un valore che è {v}"))
+        elif op in ("je", "jne", "jmp"):
+            if op != "jmp" and uguale is None:
+                return None, passi, "la strada dipende da un valore che non si sa"
+            salta = op == "jmp" or uguale == (op == "je")
+            passi.append("salta" if salta else "prosegue")
+            va = int(dove[0], 0) if salta else va
+        elif op == "xor" and dove[0] == dove[1]:
+            noti[FAMIGLIE[dove[0]]] = 0
+            passi.append("mette zero " + ("nella risposta" if FAMIGLIE[dove[0]] == "rax" else "in un registro"))
+        elif dove[0] in FAMIGLIE:       # scrive un registro: si sa il valore solo se è la copia intera di uno noto
+            v = noti.get(FAMIGLIE.get(dove[1])) if op == "mov" and len(dove) == 2 and dove[1] in FAMIGLIE and dove[0][0] in "re" else None
+            noti.pop(FAMIGLIE[dove[0]], None)
+            if v is not None:
+                noti[FAMIGLIE[dove[0]]] = v
+                passi.append("copia il valore " + str(v) + (" nella risposta" if FAMIGLIE[dove[0]] == "rax" else ""))
+    return None, passi, "troppi passi"
+
 
 xkc = Path(sys.argv[1]).read_bytes()
 _, base, blocco, dove, lungo = struct.unpack_from("<5Q", xkc, 0)
@@ -91,64 +134,10 @@ for _, da in chiamanti:
     print(f"  un chiamante chiede: {[s for s in stringhe(da - min(80, da - capo), 80) if s.startswith('com.apple')]}")
 
 
-def esegui(da, fino, rax):
-    """Da un punto della funzione al suo ritorno: (rax, chiamate saltate)."""
-    passo = []
-    uc, chiamate, passi = Uc(UC_ARCH_X86, UC_MODE_64), [], [0]
-    mappa = (len(xkc) + 0x4000) & ~0xFFF
-    uc.mem_map(base, mappa)
-    uc.mem_write(base, xkc[64:])
-    pila = 0x7000000000
-    uc.mem_map(pila, 0x100000)
-    ritorno = 0x6000000000
-    uc.mem_map(ritorno, 0x1000)
-    rbp = pila + 0x80000
-    uc.mem_write(rbp, struct.pack("<QQ", 0, ritorno))
-    # i registri salvati e i locali sono zeri; rsp quanto basta sotto rbp, come dopo l'ingresso nella funzione
-    spazio = salvati = 0
-    for ins in cs.disasm(xkc[64 + funzione - base:64 + da - base], funzione):
-        if ins.mnemonic == "push" and ins.address > funzione:
-            salvati += 8
-        elif ins.mnemonic == "sub" and ins.op_str.startswith("rsp,"):
-            spazio = int(ins.op_str.split(",")[1], 0)
-    uc.reg_write(x.UC_X86_REG_RBP, rbp)
-    uc.reg_write(x.UC_X86_REG_RSP, rbp - salvati - spazio)
-    uc.reg_write(x.UC_X86_REG_RAX, rax)
-    for r in (x.UC_X86_REG_RBX, x.UC_X86_REG_R12, x.UC_X86_REG_R13, x.UC_X86_REG_R14, x.UC_X86_REG_R15):
-        uc.reg_write(r, pila + 0x1000)
-
-    def vuota(uc, _, va, *__):
-        uc.mem_map(va & ~0xFFF, 0x2000)
-        return True
-    uc.hook_add(UC_HOOK_MEM_UNMAPPED, vuota)
-    # un'istruzione per volta: una chiamata non si esegue, torna zero e si passa oltre
-    va, perche = da, ""
-    while va != ritorno and passi[0] < 5000:
-        ins = next(cs.disasm(bytes(uc.mem_read(va, 15)), va), None)
-        if ins is None:
-            perche = f"istruzione non letta a {va - funzione:+#x} dall'inizio della funzione"
-            break
-        passi[0] += 1
-        dopo_di_lei = va + ins.size
-        if ins.mnemonic == "call":
-            passo.append("chiamata")
-            chiamate.append(nome(int(ins.op_str, 0)) if ins.op_str.startswith("0x") else "metodo di un oggetto")
-            uc.reg_write(x.UC_X86_REG_RAX, 0)
-            va = dopo_di_lei
-            continue
-        uc.emu_start(va, 0, count=1)
-        va = uc.reg_read(x.UC_X86_REG_RIP)
-        conosciuti = ins.op_str if ins.mnemonic in ("test", "xor", "cmp") else ""
-        passo.append(ins.mnemonic + (f" ({conosciuti})" if conosciuti else "") + ((" (salta)" if va != dopo_di_lei else " (non salta)") if ins.mnemonic.startswith("j") else ""))
-    return uc.reg_read(x.UC_X86_REG_RAX), chiamate, passi[0], va == ritorno, passo + ([perche] if perche else [])
-
-
-risposta, chiamate, passi, tornata, passo = esegui(dopo, fine, 0)
-print("  i passi dopo la chiamata, solo i nomi: " + ", ".join(passo[:60]))
-intera = list(cs.disasm(xkc[64 + funzione - base:64 + fine - base], funzione))
-print("  la funzione, solo i nomi: " + ", ".join(("[qui torna l'attesa] " if q.address == dopo else "") + q.mnemonic for q in intera[:70]))
-print(f"  servizio non trovato: torna {'SI' if tornata else 'NO'} dopo {passi} istruzioni, risposta {risposta:#x}, funzioni chiamate {chiamate}")
-print("ESITO senza servizio la risposta è zero " + ("SI" if tornata and risposta == 0 else "NO"))
+risposta, passo, perche = segui({q.address: q for q in cs.disasm(testo[funzione - a:fine - a], funzione)}, dopo)
+print("  i passi con il servizio non trovato: " + "; ".join(passo))
+print(f"  servizio non trovato: {perche}")
+print("ESITO senza servizio la risposta è zero " + ("SI" if risposta == 0 else "NO"))
 for _, da in chiamanti:     # che cosa fa con la risposta chi ha chiamato
     poi = list(cs.disasm(xkc[64 + da + 5 - base:64 + da + 45 - base], da + 5))[:8]
     print("  chi chiama, subito dopo: " + ", ".join(q.mnemonic + (f" ({q.op_str})" if q.mnemonic in ("test", "xor", "cmp") else "") for q in poi))
