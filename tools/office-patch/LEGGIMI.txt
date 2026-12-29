@@ -28,3 +28,11 @@ La patch 57 (wow64cpu.dll) serve ai computer con processore AMD: senza, i progra
 Provata in macOS 27 nel simulatore (giri 52438555777, 52445303799, 52457233643), sempre alternata sulla stessa macchina. Con programmi veri e
 winemac.so con le patch da 48 a 50: AMD 16 cadute su 40 senza e 0 su 40 con; Intel 0 su 120 in entrambi i casi. Costo non misurabile.
 Senza le patch da 48 a 50 restano altri due difetti, su ogni processore: blocchi in «avvio» e cadute (uscita 5) in «uscite».
+
+Le patch 58 e 60 (d2d1.dll) riducono il lavoro del compilatore OpenGL quando una finestra si ridisegna. La 59 (curve coincidenti, stessa
+libreria) sta nel ramo prova/office-installa, tools/office-installa (111a3a3): va messa fra le due. Provate insieme in macOS 15 su Mac di
+GitHub, senza Office, con ricompila/ (giri 52607457099, 52621124084, 52629021555). In quattro casi (finestra ferma, cambio di misura, finestra
+rifatta, disegno su immagine) il compilatore di Apple passa da 14-38 s a 1-4 s a ogni giro, e il giro da 2-10 s a 0,4-2,2 s: 58+59 contro 58+59+60.
+Le 50 prove di disegno danno gli stessi esiti a 64 e 32 bit; memoria ferma dopo i primi giri, chiusura pulita, uso da più fili a posto.
+Non verificati: Office vero, le maniglie aperte e i Mac con scheda grafica, dove il guadagno può essere molto minore o nullo.
+wined3d non è toccato: dentro Wine pos_fixup e maschera dei colori non cambiano mai (giro 52604966021).
