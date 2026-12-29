@@ -70,45 +70,10 @@ def clic(nome: str, come: str = "clicca") -> None:
 CODICE = r"(?:[2-9A-Z]{4}-){3}[2-9A-Z]{4}"
 
 
-def codice_c_e() -> bool:
-    time.sleep(3)
-    return bool(re.search(CODICE, finestra("leggi")))
-
-
-def diagnosi(app: str) -> None:
-    """La versione di prima: quale clic non prendeva? Solo da leggere, non decide niente."""
-    subprocess.run(["open", "--env", f"HML_ASSIST_CONF={conf}", app], check=True)
-    finche(lambda t: "Connect" in t, "versione di prima")
-    print("PRIMA davanti all'apertura:", finestra("davanti"))
-    for quale, fai in (("un clic, finestra non attiva", lambda: (dietro(), clic("Connect"))), ("un clic, finestra attiva", lambda: clic("Connect")),
-                       ("doppio clic, finestra attiva", lambda: clic("Connect", "doppio"))):
-        fai()
-        preso = codice_c_e()
-        print(f"PRIMA {quale}: {'preso' if preso else 'NON preso'}", flush=True)
-        if preso:
-            premi("Stop everything")
-            finche(lambda t: "Assistance is off" in t, "di nuovo spenta")
-    print(finestra("chiudi"))
-    for _ in range(20):
-        if not motori():
-            break
-        time.sleep(1)
-    print("rimasti:", subprocess.run("ps -axo pid,etime,args | grep '[f]inestra.js'", shell=True, capture_output=True, text=True).stdout.strip() or "nessuno")
-    subprocess.run(["pkill", "-f", "Resources/finestra.js"])
-    time.sleep(3)
-
-
 server = portalino_finto.crea()
 url = f"http://127.0.0.1:{server.server_address[1]}/"
 conf = Path("/tmp/hml-conf")
 conf.write_text(f"HML_ASSIST_URL='{url}'\n")
-if len(sys.argv) > 1:
-    try:
-        diagnosi(sys.argv[1])
-    except (SystemExit, Exception) as errore:
-        print("PRIMA interrotta:", str(errore)[:300])
-        subprocess.run(["pkill", "-f", "Resources/finestra.js"])
-        time.sleep(3)
 subprocess.run(["open", "--stderr", "/tmp/hml-err", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
 finche(lambda t: "Connect" in t, "aperta, spenta")
 assert not server.sessioni, "si è collegata da sola"
@@ -223,4 +188,25 @@ c.aspetta(lambda m: m.get("stato") == "fine", 20)
 time.sleep(4)
 assert not motori(), motori()
 assert not subprocess.run(["pgrep", "-f", "sleep 1234"], capture_output=True, text=True).stdout, "il comando è rimasto acceso"
+# chiusa e riaperta: con il clic vero sul pulsante rosso, poi con Comando-Q
+for come in ("rosso", "Comando-Q"):
+    subprocess.run(["open", "--stderr", "/tmp/hml-err2", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
+    for n in range(20):
+        t = finestra("leggi")
+        if "Assistance is off" in t:
+            break
+        time.sleep(1)
+    else:
+        print(finestra("processi"))
+        print(subprocess.run("ps -axo pid,ppid,etime,stat,args | grep -E '[f]inestra.js|[m]otore.pl'; cat /tmp/hml-err2; pid=$(pgrep -f Resources/finestra.js | head -1); sample $pid 2 -mayDie 2>/dev/null | head -60",
+                             shell=True, capture_output=True, text=True).stdout)
+        sys.exit("::error::riaperta: la finestra non si vede: " + t)
+    time.sleep(2)
+    print("riaperta;", finestra("rosso") if come == "rosso" else finestra("comando-q"))
+    for n in range(15):
+        if not motori() and not subprocess.run(["pgrep", "-f", "Resources/finestra.js"], capture_output=True, text=True).stdout:
+            break
+        time.sleep(1)
+    else:
+        sys.exit(f"::error::{come}: non si è chiusa: {motori()}")
 print("FINESTRA: tutto riuscito")

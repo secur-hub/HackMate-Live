@@ -16,6 +16,8 @@ function run([cosa, che]) {
   if (cosa === 'attiva') { Application(che).activate(); return 'ok'; }
   if (cosa === 'batti') { se.keystroke(che); return 'ok'; }
   if (cosa === 'tasti') { for (const k of che.split(' ')) { if (k[0] === '+') se.keyCode(Number(k), { using: 'shift down' }); else se.keyCode(Number(k)); delay(0.4); } return 'ok'; }
+  if (cosa === 'comando-q') { se.keystroke('q', { using: 'command down' }); return 'ok'; }
+  if (cosa === 'processi') return se.processes.whose({ backgroundOnly: false })().map((x) => { let n; try { n = x.windows().map((f) => f.name()).join('|'); } catch (e) { n = String(e); } return `${x.name()} ${x.unixId()} visibile ${x.visible()}: ${n}`; }).join('\n');
   const p = se.processes.whose({ name: { _contains: 'osascript' } });
   for (let i = 0; i < p.length; i++) {
     let w;
@@ -23,6 +25,7 @@ function run([cosa, che]) {
     for (const f of w) {
       if (!String(f.name()).includes('HackMate')) continue;
       if (cosa === 'chiudi') { f.buttons.whose({ subrole: 'AXCloseButton' })[0].actions.byName('AXPress').perform(); return 'ok'; }
+      if (cosa === 'rosso') { const b = f.buttons.whose({ subrole: 'AXCloseButton' })[0], [x, y] = b.position(), [l, a] = b.size(); mouse(x + l / 2, y + a / 2, 1); return `clic sul rosso a ${x + l / 2},${y + a / 2}`; }
       const righe = [`FINESTRA ${f.position()} ${f.size()}`];
       for (const e of f.uiElements()) {
         const r = e.role(), n = r === 'AXButton' || r === 'AXCheckBox' ? e.title() || e.name() : r === 'AXScrollArea' ? '' : e.value();

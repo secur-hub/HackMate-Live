@@ -350,9 +350,7 @@ jobs:
       - name: La finestra, premuta davvero
         if: ${{ always() && inputs.parti != 'sonda' }}
         run: |
-          # la versione di prima, solo per sapere quale clic non prendeva (52431283664)
-          git fetch -q --depth 1 origin a97265abd7c04f2890f72a2fb912b75f7f8710b8 && mkdir -p /tmp/prima && git archive a97265abd7c04f2890f72a2fb912b75f7f8710b8 "rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/assistenza/radice/Applications" | tar -x -C /tmp/prima --strip-components 9
-          ls /tmp/prima; python3 -u tests/prova_finestra.py "$(ls -d /tmp/prima/*/*.app /tmp/prima/*.app 2>/dev/null | head -1)"; rc=$?; echo "== errori della finestra"; cat /tmp/hml-err; exit $rc
+          python3 -u tests/prova_finestra.py; rc=$?; echo "== errori della finestra"; cat /tmp/hml-err; exit $rc
         shell: bash {0}
 
   assistenza:
