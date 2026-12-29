@@ -26,6 +26,9 @@ sessione() { # nome mano|automazione piano|fitto [conta]
   riassunto pile "$R/$n-pile.txt"; for i in 1 2 3 4; do [ -s "$R/$n-c$i.log" ] && riassunto indirizzi "$R/$n-c$i.log" "$R/$n-pile.txt"; done
   pkill -9 -f 'uso[.]exe excel'; chiudi_office; kill -9 $pw 2>/dev/null; wait $pw $pc $pp $pg 2>/dev/null
   if [ -n "$conta" ]; then spegni; sleep 5; for i in server chiamate; do echo "-- $i: $(wc -l < "$R/$n-$i.txt" | tr -d ' ') righe"; riassunto conta "$R/$n-$i.txt" "$R/$n-pile.txt" "$R/giri-$n-finestre.txt" "$R/giri-$n-menu.txt" "$R/giri-$n-finestre2.txt"; done; wait $ps 2>/dev/null; fi; }
+# La d2d1 del motore e quella provata qui, sullo stesso gruppo di forme con curve uguali: tempo e superficie riempita. Al massimo 60 s per forma
+curve() { local i; for i in 0 1 2; do WINEDEBUG=-all entro 60 wine "$W/curve.exe" $i > "$R/curve.txt" 2>/dev/null; tr -d '\r' < "$R/curve.txt"; [ -s "$R/curve.txt" ] && [ -n "$(tail -c1 "$R/curve.txt")" ] && echo 'non finito in 60 s'; pkill -9 -f 'curve[.]exe'; done; }
+if [ -d "$W/pezzi/d2d1-prima" ]; then X=$W/run/lib/wine/x86_64-windows/d2d1.dll; echo "== d2d1 corretta"; curve; cp "$X" "$R/d2d1-nuova"; cp "$W/pezzi/d2d1-prima/x86_64-windows/d2d1.dll" "$X"; echo "== d2d1 del motore"; curve; cp "$R/d2d1-nuova" "$X"; shasum -a 256 "$X" | cut -c1-16; fi
 primo=si; [ -z "${HMLFINTO:-}" ] || { primo=no; SESSIONI="mano conta"; }
 for x in ${SESSIONI:-mano automazione conta senza3d}; do case $x in
   mano) sessione mano mano piano ;; automazione) sessione automazione automazione fitto ;; conta) sessione conta automazione fitto conta ;;
