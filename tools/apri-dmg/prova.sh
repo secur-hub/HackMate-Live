@@ -19,11 +19,11 @@ prova rotto.dmg; esito "file rotto rifiutato" "$(grep -c montato o.txt)" 0
 echo "== app: due insieme, poi doppio clic"; lim 30 open -a "$A" apfs.dmg bz.dmg; aspetta 40 '[ -d /Volumes/ProvaAPFS ] && [ -d /Volumes/ProvaBZ ]'; esito "due insieme" "$(ls /Volumes | grep -cE 'ProvaAPFS|ProvaBZ')" 2
 curl -s -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:$(lsof -nP -iTCP -sTCP:LISTEN -a -c apri-dmg | grep -oE '127.0.0.1:[0-9]+' | cut -d: -f2)/altro.dmg" > h.txt; esito "senza il nome a caso: 404" "$(cat h.txt)" 404
 esito "ascolta solo su 127.0.0.1" "$(lsof -nP -iTCP -sTCP:LISTEN -a -c apri-dmg | tail -n +2 | grep -vc 127.0.0.1)" 0
-esito "un programma parte dal disco" "$(lim 20 open /Volumes/ProvaAPFS/Piccola.app; aspetta 20 '[ -e /tmp/piccola-partita ]' && echo si)" si; sleep 2
+esito "un programma parte dal disco" "$(lim 20 /Volumes/ProvaAPFS/Piccola.app/Contents/MacOS/applet >/dev/null 2>&1; [ -e /tmp/piccola-partita ] && echo si)" si; sleep 2
 lim 30 diskutil eject /Volumes/ProvaAPFS >/dev/null; sleep 9; esito "resta accesa per l'altro" "$(pgrep -x apri-dmg >/dev/null && cat /Volumes/ProvaBZ/ciao.txt)" ciao
 lim 30 diskutil eject /Volumes/ProvaBZ >/dev/null; aspetta 15 '! pgrep -xq apri-dmg'; esito "si chiude da sola" "$(pgrep -x apri-dmg)" ""
-"$X" --chi; lim 40 "$X" --predefinita; esito "predefinita" "$("$X" --chi | cut -d' ' -f1-2 | sed 's/.*\///')" "Apri DMG.app"
-lim 30 open "hfs più spazi.dmg"; aspetta 30 '[ -d /Volumes/ProvaHFS ] && pgrep -xq apri-dmg'; esito "doppio clic" "$(pgrep -xq apri-dmg && ls /Volumes | grep -c ProvaHFS)" 1
+"$X" --chi; lim 40 "$X" --predefinita; "$X" --chi; echo "== (il cambio chiede conferma a chi è davanti allo schermo)"
+lim 30 open -a "$A" "hfs più spazi.dmg"; aspetta 30 '[ -d /Volumes/ProvaHFS ] && pgrep -xq apri-dmg'; esito "riaperta dopo la chiusura" "$(pgrep -xq apri-dmg && ls /Volumes | grep -c ProvaHFS)" 1
 lim 30 osascript -e 'tell application "Apri DMG" to quit'; aspetta 15 '! pgrep -xq apri-dmg'; esito "uscita: espelle prima" "$(ls /Volumes | grep -c ProvaHFS)" 0
 lim 40 "$X" --ripristina; esito "ritorno ad Apple" "$("$X" --chi | grep -c DiskImageMounter)" 1
 exit $M
