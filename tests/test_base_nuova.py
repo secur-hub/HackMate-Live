@@ -1,11 +1,14 @@
 """The scripts of prova-base-nuova.yml (a new Anathema in the simulator), without macOS and without the simulator."""
 import hashlib
+import importlib.util
 import json
+import plistlib
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -32,13 +35,15 @@ class Workflow(unittest.TestCase):
                      "ESITO $x SI", "ESITO WebKit pagina SI", "ESITO WebKit $x SI"):
             self.assertIn(line, self.guest)
         self.assertIn("for x in WebContent GPU", self.guest)
-        entra, sporche = ((QUI / f).read_text(encoding="utf-8") for f in ("accesso.sh", "sporche.sh"))
+        entra, dischi = ((QUI / f).read_text(encoding="utf-8") for f in ("accesso.sh", "dischi.sh"))
         self.assertIn("HMLBN PRONTO ACCESSO$t", entra)
         wanted = re.search(r"for c in ('nessun portachiavi.*?); do", self.prova, re.S)[1]
         for what in re.findall("'([^']+)'", wanted):
             self.assertIn(f"HMLBN ESITO {what} SI", entra)
-        self.assertIn("HMLBN ESITO $1 aperta da sola SI", sporche)
-        self.assertIn("HMLBN PRONTO $n", sporche)
+        for line in ('dico "$1 aperta da sola"', 'dico "$s agganciato"', 'dico "$s montato"', '"METTI $2 $3"', '"TOGLI $3"',
+                     "inserita subito HMLMBR 1", "inserita exfat HMLEXFAT 2", "inserita tardi HMLMBR 3", "inserita rimessa HMLMBR 1",
+                     "guarda_chiavetta accesa", "un_dmg hdiutil", "un_dmg diskutil", "un_dmg doppio-clic"):
+            self.assertIn(line, dischi)
 
     def test_the_two_passwords_are_accepted_by_the_guide_and_can_be_typed(self):
         chosen = re.search(r"QUALE=scelta PW='([^']+)'", self.prova)[1]
@@ -51,6 +56,27 @@ class Workflow(unittest.TestCase):
     def test_started_from_the_workflow_on_main(self):
         caller = (REPO / ".github/workflows/prova-desktop-a34.yml").read_text(encoding="utf-8")
         self.assertIn("uses: ./.github/workflows/prova-base-nuova.yml", caller)
+
+
+class Dmg(unittest.TestCase):
+    def test_the_image_comes_back(self):
+        spec = importlib.util.spec_from_file_location("fai_dmg", QUI / "fai-dmg.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        raw = b"inizio" * 50000 + bytes(1 << 20) + b"fine"
+        whole = raw + bytes(-len(raw) % 512)
+        dmg = mod.fai(raw)
+        end = dmg[-512:]
+        self.assertEqual((end[:4], int.from_bytes(end[492:500], "big") * 512), (b"koly", len(whole)))
+        start, size = (int.from_bytes(end[i:i + 8], "big") for i in (216, 224))
+        table = plistlib.loads(dmg[start:start + size])["resource-fork"]["blkx"][0]["Data"]
+        out = b""
+        for i in range(204, len(table), 40):
+            kind = int.from_bytes(table[i:i + 4], "big")
+            n, at, size = (int.from_bytes(table[i + j:i + j + 8], "big") for j in (16, 24, 32))
+            out += zlib.decompress(dmg[at:at + size]) if kind == 0x80000005 else bytes(n * 512)
+        self.assertEqual(out, whole)
+        self.assertEqual(int.from_bytes(table[72:76], "big"), zlib.crc32(whole))
 
 
 class Sporca(unittest.TestCase):

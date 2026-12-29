@@ -1,7 +1,7 @@
 #!/bin/sh
 # HackMate: servizio di launchd messo solo nel disco delle prove con una base nuova di Anathema (prova-base-nuova.yml).
 # Il file «modo» accanto dice che cosa fare: breve (scrivania, TextEdit, Safari, processori), usb (chiavette finte), metal
-# (come breve, più la grafica Intel), sporche (una chiavetta già inserita, altre pulite e «non espulse»), accesso (niente accesso
+# (come breve, più la grafica Intel), calda, accesa e dmg (dischi.sh), accesso (niente accesso
 # automatico: la password la scrive l'host sulla tastiera finta). Tutto sulla console (seriale), righe HMLBN. Niente numeri di serie, UUID o indirizzi.
 riapri() { exec >/dev/console 2>&1; }
 riapri
@@ -18,7 +18,8 @@ echo "HMLBN inizio $MODO a $(dall) s"
 [ "$MODO" != accesso ] || . $Q/accesso.sh
 i=0; while [ $i -lt 180 ] && ! vivo Finder; do sleep 10; i=$((i + 1)); riapri; done
 if vivo Finder; then echo "HMLBN ESITO scrivania SI a $(dall) s"; else echo "HMLBN ESITO scrivania NO dopo $(dall) s"; fi
-sleep 40; riapri
+[ $MODO = calda ] || sleep 40      # «calda» vuole la chiavetta appena c'è la Scrivania
+riapri
 
 parte_di() { /usr/sbin/diskutil list 2>/dev/null | awk -v n="$1" '{for (i = 1; i < NF; i++) if ($i == n) {print $NF; exit}}'; }
 montato() { /sbin/mount | grep -q " on /Volumes/$1 "; }
@@ -75,7 +76,7 @@ PAGINA
   touch $f/basta; kill $s 2>/dev/null; }
 
 case $MODO in
-sporche) . $Q/sporche.sh ;;
+calda|accesa|dmg) . $Q/dischi.sh ;;
 accesso) dopo_accesso ;;
 breve) finestre; webkit ;;
 usb)

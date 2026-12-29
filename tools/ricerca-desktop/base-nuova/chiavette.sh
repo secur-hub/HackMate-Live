@@ -3,12 +3,12 @@
 #   sudo chiavette.sh crea CARTELLA                  le fa (NOME.raw) e scrive CARTELLA/attese («NOME sha256»)
 #   sudo chiavette.sh guarda CARTELLA [SERIALE]      dopo macOS: file di prima e scritto.bin riletti da Linux, controllo del
 #                                                    volume; con SERIALE confronta con le righe «HMLBN IMPRONTA»
-# Con GRUPPO=sporche altre quattro: HMLBOOT e HMLMBR (FAT32 pulite con tabella MBR), HMLFATSP (FAT32) e HMLEXSP (exFAT) con il
-# segno che lascia una chiavetta non espulsa. I file sono sani: cambia solo il segno.
+# Con GRUPPO=dischi: HMLMBR (FAT32 pulita con tabella MBR), HMLEXFAT e HMLFATSP (FAT32 sana, con il segno di una chiavetta non espulsa).
+#   sudo chiavette.sh dmg CARTELLA                   HMLDMGH.dmg (HFS+) e HMLDMGF.dmg (FAT), compressi, con un file da leggere
 # Se Linux qui non sa aprire HFS+, il file di partenza manca (attese non ne parla) e resta il controllo di fsck.hfsplus.
 set -uo pipefail
 C=${2:?serve la cartella}; M=$(mktemp -d); L=
-case ${GRUPPO:-pulite} in sporche) NOMI="HMLBOOT HMLMBR HMLFATSP HMLEXSP" ;; *) NOMI="HMLFAT HMLEXFAT HMLHFS HMLNTFS" ;; esac
+case ${GRUPPO:-pulite} in dischi) NOMI="HMLMBR HMLEXFAT HMLFATSP" ;; *) NOMI="HMLFAT HMLEXFAT HMLHFS HMLNTFS" ;; esac
 QUI=$(cd "$(dirname "$0")" && pwd)
 fine() { mountpoint -q "$M" && umount "$M"; [ -z "$L" ] || losetup -d "$L"; L=; }
 trap 'fine; rmdir "$M"' EXIT
@@ -24,11 +24,11 @@ crea)
     f=$C/$n.raw; rm -f "$f"; truncate -s 1G "$f"
     case $n in HMLHFS) tipo=af00 ;; *) tipo=0700 ;; esac
     case $n in
-    HMLBOOT|HMLMBR) echo '2048,,c' | sfdisk -q --label dos "$f" ;;
+    HMLMBR) echo '2048,,c' | sfdisk -q --label dos "$f" ;;
     *) sgdisk -n 1:2048:0 -t 1:$tipo "$f" >/dev/null ;;
     esac; apri $n || { echo "$n: la partizione non si vede"; exit 1; }
     case $n in
-    HMLEX*) mkfs.exfat -L $n "${L}p1" ;; HMLFAT*|HMLBOOT|HMLMBR) mkfs.vfat -F 32 -n $n "${L}p1" ;;
+    HMLEX*) mkfs.exfat -L $n "${L}p1" ;; HMLFAT*|HMLMBR) mkfs.vfat -F 32 -n $n "${L}p1" ;;
     HMLHFS) mkfs.hfsplus -v $n "${L}p1" ;; HMLNTFS) mkntfs -Q -q -L $n "${L}p1" ;; esac >"$C/err" 2>&1 || { cat "$C/err"; exit 1; }
     head -c 8388608 /dev/urandom >"$C/leggi.bin"
     if monta $n rw && cp "$C/leggi.bin" "$M/leggi.bin" 2>>"$C/err" && sync; then echo "$n $(sha "$C/leggi.bin")" >>"$C/attese"; echo "$n: pronta, con il file da leggere"
@@ -40,7 +40,7 @@ crea)
   [ ! -f "$C/HMLNTFS.raw" ] || sha "$C/HMLNTFS.raw" >"$C/ntfs-prima" ;;
 guarda)
   rc=0
-  if [ "${GRUPPO:-}" = sporche ]; then      # qui conta che nessuno abbia rovinato i file; il segno si dice e basta
+  if [ "${GRUPPO:-}" = dischi ]; then      # qui conta che nessuno abbia rovinato i file; il segno si dice e basta
     for n in $NOMI; do
       apri $n || { rc=1; fine; continue; }
       echo "$n dopo: $(python3 -I "$QUI/sporca.py" guarda "${L}p1")"
@@ -64,5 +64,16 @@ guarda)
   done
   [ "$(sha "$C/HMLNTFS.raw")" = "$(cat "$C/ntfs-prima")" ] && echo "ESITO HMLNTFS non toccata SI" || echo "ESITO HMLNTFS non toccata NO"
   exit $rc ;;
-*) echo "chiavette.sh crea|guarda CARTELLA (GRUPPO=sporche)"; exit 2 ;;
+dmg)
+  : >"$C/attese"; head -c 3000000 /dev/urandom >"$C/leggi.bin"
+  for n in HMLDMGH HMLDMGF; do
+    truncate -s 48M "$C/$n.volume"
+    case $n in HMLDMGH) t=hfsplus; mkfs.hfsplus -v $n "$C/$n.volume" ;; *) t=vfat; mkfs.vfat -n $n "$C/$n.volume" ;; esac >"$C/err" 2>&1 || { cat "$C/err"; exit 1; }
+    if mount -t $t -o loop,rw "$C/$n.volume" "$M" 2>"$C/err" && cp "$C/leggi.bin" "$M/leggi.bin" 2>>"$C/err" && sync; then echo "$n $(sha "$C/leggi.bin")" >>"$C/attese"
+    else echo "$n: vuoto ($(tr '\n' ' ' <"$C/err" | cut -c1-160))"; [ $t = hfsplus ] || exit 1; fi
+    ! mountpoint -q "$M" || umount "$M"
+    python3 -I "$QUI/fai-dmg.py" "$C/$n.volume" "$C/$n.dmg" || exit 1
+    echo "$n.dmg: $(stat -c %s "$C/$n.dmg") byte"
+  done ;;
+*) echo "chiavette.sh crea|guarda|dmg CARTELLA (GRUPPO=dischi)"; exit 2 ;;
 esac
