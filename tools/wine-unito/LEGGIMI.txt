@@ -16,6 +16,11 @@ WINEMSYNC=1 accende la sincronizzazione veloce.
 Le attività pianificate partono da sole mentre Wine è acceso, e Wine resta acceso finché lavorano; quelle che vogliono la rete
 non partono se non c'è. Se nel Mac non c'è nessuna stampante c'è «PDF (Wine)», che scrive un PDF in Documenti; sparisce appena ce n'è una vera.
 
+Quando una finestra cambia misura il disegno già fatto non si perde più. Limiti che restano: una finestra che cambia di nuovo a disegno
+finito, in un programma che non ridisegna; OpenGL che dopo il cambio non chiama né glClear né glViewport, se la finestra cresce (si vede
+solo una parte); OpenGL a superficie singola in una finestra coperta o nascosta, come nel Wine originale. I giochi con Direct3D 9 o
+precedenti usano il wined3d originale, senza la parte della correzione che sta lì.
+
 Dentro ci sono solo pezzi di Wine e DXMT compilati da noi o presi dalle loro pubblicazioni. Nessun programma o carattere chiuso di
 Microsoft, nessuna chiave, nessun attivatore, niente ponte con Steam (si costruisce sul proprio Mac con gli attrezzi di Arrack).
 
