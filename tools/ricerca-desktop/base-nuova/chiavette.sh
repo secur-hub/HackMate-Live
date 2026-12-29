@@ -56,8 +56,8 @@ guarda)
     if monta $n ro; then
       a=$(awk -v n=$n '$1 == n {print $2}' "$C/attese"); [ -z "$a" ] || { [ "$(sha "$M/leggi.bin")" = "$a" ] && echo "ESITO $n file di prima intatto SI" || { echo "ESITO $n file di prima intatto NO"; rc=1; }; }
       if [ -n "${3:-}" ]; then
-        a=$(tr -d '\r' <"$3" | grep -a "HMLBN IMPRONTA $n " | tail -1 | awk '{print $NF}')
-        if [ -n "$a" ] && [ "$(sha "$M/scritto.bin")" = "$a" ]; then echo "ESITO $n file di macOS letto da Linux SI"; else echo "ESITO $n file di macOS letto da Linux NO"; rc=1; fi
+        a=$(tr -d '\r' <"$3" | grep -aoE "HMLBN IMPRONTA $n [0-9a-f]{64}$" | tail -1 | awk '{print $NF}')      # intera: il kernel può spezzare la riga
+        if [ -n "$a" ] && [ "$(sha "$M/scritto.bin")" = "$a" ]; then echo "ESITO $n file di macOS letto da Linux SI"; else echo "ESITO $n file di macOS letto da Linux NO (attesa ${a:-non letta}, qui $(sha "$M/scritto.bin"))"; rc=1; fi
       fi
     else echo "$n: Linux qui non la apre, niente rilettura"; [ $n = HMLHFS ] || rc=1; fi
     fine

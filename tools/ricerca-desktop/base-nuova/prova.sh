@@ -6,7 +6,7 @@
 riapri() { exec >/dev/console 2>&1; }
 riapri
 # il kernel scrive sulla stessa console e può spezzare una riga: gli esiti si ripetono tutti alla fine
-echo() { command echo "$@"; case $1 in "HMLBN ESITO "*) command echo "$1" >>$Q/esiti ;; esac; }
+echo() { command echo "$@"; case $1 in "HMLBN ESITO "*|"HMLBN IMPRONTA "*) command echo "$1" >>$Q/esiti ;; esac; }
 p() { while IFS= read -r l || [ -n "$l" ]; do printf 'HMLBN %s %.230s\n' "$1" "$l"; done; }
 dall() { /bin/ps -o etime= -p 1 2>/dev/null | awk -F'[-:]' '{n=NF; s=$n+60*$(n-1); if (n>=3) s+=3600*$(n-2); print s}'; }
 fermo() { # fermo SECONDI COMANDO...: un comando che resta appeso non ferma la prova
