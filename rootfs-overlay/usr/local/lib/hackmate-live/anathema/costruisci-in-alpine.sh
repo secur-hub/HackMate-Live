@@ -371,6 +371,12 @@ caricatore_aggiorna() {  # se serve: compila e mette
 	local s=$W/m27/stick; set -- "$s/stick.img"; [ ! -f "$s/stick.img.originale" ] || set -- "$@" "$s/stick.img.originale"
 	tenta bash "$0" caricatore && caricatore_metti "$@"
 }
+attesa_base() {  # l'attesa della grafica anche nella collezione della copia (AMD e grafica non Intel): stesso driver, stesso posto
+	local i=$W/m27/stick/stick.img ag r=0 che=correggi; ag=$(cd "$(dirname "$0")" && pwd)/attesa_grafica.py
+	[ "${HML_ATTESA_GRAFICA:-1}" != 0 ] || che=togli
+	case "$che $(python3 -I "$ag" immagine stato "$i" 2>/dev/null || true)" in "correggi corretta"|"togli originale") return 0 ;; esac
+	cp "$i" "$i.tmp" && python3 -I "$ag" immagine $che "$i.tmp" && mv "$i.tmp" "$i" || { r=$?; rm -f "$i.tmp"; return $r; }
+}
 caricatori_uguali() {  # la copia e ogni caricatore pronto hanno lo stesso BOOTX64.EFI? Si leggono tutti
 	local f n vuole; vuole=$(caricatore_impronta "$W/m27/stick/stick.img") || { echo "il caricatore della copia non si legge"; return 1; }
 	[ "$(caricatore_stato)" != copia ] || { echo "il caricatore della copia non ha le nostre correzioni"; return 1; }
@@ -616,6 +622,7 @@ if [ "$FASE" = scrivi ]; then
 	}
 	if [ -n "${HML_DISCO_MISURA:-}" ]; then passo usb-controllo disco_giusto || exit 2; fi   # subito prima di scrivere
 	gl_scritto=0; rm -f "$M/scritto.txt" "$M/nel-volume.txt"
+	passo usb-attesa attesa_base || log "ATTENZIONE: attesa della grafica NON corretta: aprendo un programma lo schermo può fermarsi 10 secondi"
 	passo usb-disco qemu-img convert -p -O raw "$DISK" "$DEV"
 	passo usb-gpt bash -c "sgdisk -e '$DEV' && sync && blockdev --rereadpt '$DEV' || true"
 	rm -rf "$W/esp" && mkdir -p "$W/esp"
@@ -694,7 +701,9 @@ if [ "$FASE" = scrivi ]; then
 		fi
 	fi
 	# che cosa c'è davvero su questo disco: la guida lo dice alla fine (hmlanathema.written_drivers)
-	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; echo "accesso=$accesso"; echo "caricatore=$(caricatore_stato)"; patch_scritte; } >"$M/scritto.txt"
+	{ echo "disco=$DEV"; grep -vE '^(opengl|attesa)=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"
+		attesa=$(python3 -I "$(dirname "$0")/attesa_grafica.py" immagine stato "$DEV@@20480" 2>/dev/null) || true; echo "attesa=${attesa:-sconosciuta}"      # riletta dal disco
+		echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; echo "accesso=$accesso"; echo "caricatore=$(caricatore_stato)"; patch_scritte; } >"$M/scritto.txt"
 	# lo stesso, con le versioni e l'elenco dei file, resta anche sul disco: serve per aggiornarlo senza reinstallare
 	if passo usb-installato env HML_ESP="$W/esp" HML_CORREZIONI="$(patch_impronta)" python3 -I "$(cd "$(dirname "$0")" && pwd)/installato.py" scrivi "$DEV@@20480" "$M"
 	then echo "installato=1" >>"$M/scritto.txt"
@@ -746,6 +755,7 @@ if [ "$FASE" = corredo ]; then
 		zstd -q -10 -T0 "$M/stick/stick.img" -o "$D/$(corredo_nome)"
 	done
 	mv -f "$M/stick/stick.img.originale" "$M/stick/stick.img"   # la copia resta com'era: il driver si sceglie sul PC
+	passo corredo-attesa attesa_base || exit 9      # la copia serve com'è a chi non ha la grafica Intel
 	passo corredo-uguali caricatori_uguali || exit 9
 	passo metal-pezzi con_metal || exit 6
 	cp "$M/target_uuid" "$D/target_uuid"; corredo_segno >"$D/anathema"   # per ultimi: senza, il corredo non vale

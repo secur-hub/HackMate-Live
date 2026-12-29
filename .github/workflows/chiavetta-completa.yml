@@ -135,9 +135,9 @@ jobs:
             sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh corredo' 2>&1 | grep -E '^(===|corredo-|metal-|attesa della|ERR|err|manca|HML_AUDIO|IOAudioHDA)|MB|GB' | cut -c1-200 \
             || { for l in $(sudo ls -t /work/logs/*.log | head -1); do sudo tail -40 "$l"; done; exit 1; }
           sudo rm -rf /work/kci; ls -l /work/m27/corredo; df -h /work
-          # ogni caricatore pronto, riletto: la correzione dell attesa della grafica c è davvero
+          # ogni caricatore pronto e quello della copia (AMD, grafica non Intel), riletti: la correzione dell attesa della grafica c è davvero
           sudo apt-get install -y -qq mtools zstd >/dev/null
-          for f in /work/m27/corredo/*.zst; do sudo zstd -dqcf "$f" > /work/c.img
+          for f in /work/m27/corredo/*.zst /work/m27/stick/stick.img; do case $f in *.zst) sudo zstd -dqcf "$f" ;; *) sudo cat "$f" ;; esac > /work/c.img
             s=$(python3 -I /work/hml/attesa_grafica.py immagine stato /work/c.img || true); echo "$(basename "$f"): attesa della grafica $s"
             [ "$s" = corretta ] || { echo "::error::attesa della grafica $s"; exit 1; }; done; rm -f /work/c.img
 

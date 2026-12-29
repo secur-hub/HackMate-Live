@@ -184,7 +184,7 @@ jobs:
           L=$(sudo losetup -P --find --show /work/chiavetta/hackmate-live-macos27.img); sudo udevadm settle || true; echo "LC=$L" >> "$GITHUB_ENV"
           P=$(sudo blkid -L HML-MACOS27); echo "partizione $P"; sudo mkdir -p /mnt/m27 && sudo mount "$P" /mnt/m27
           A=/mnt/m27/alpine; echo "A=$A" >> "$GITHUB_ENV"; sudo ls "$A/work/m27/corredo"; df -h /mnt/m27 | tail -1
-          sudo grep -q "^$ANATHEMA_REV " "$A/work/m27/corredo/anathema" || { echo "::error::Questa chiavetta è fatta con un'altra versione di Anathema."; exit 1; }
+          sudo grep -Eq "^$ANATHEMA_REV( |$)" "$A/work/m27/corredo/anathema" || { echo "::error::Questa chiavetta è fatta con un'altra versione di Anathema."; exit 1; }
           sudo mkdir -p "$A/hml"; sudo cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema/. "$A/hml/"
           sed -n '/^I="\$T/,/^log "Compilo la libreria/p' scripts/03-configure-autostart.sh | sed '$d' > /work/copia.sh
           mkdir -p /work/T; T=/work/T SRC=$PWD sh -eu /work/copia.sh; sudo cp -R /work/T/usr/local/lib/hackmate-live/anathema/intel "$A/hml/intel"

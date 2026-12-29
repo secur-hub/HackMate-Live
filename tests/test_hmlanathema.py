@@ -1054,6 +1054,7 @@ class IntelScript(unittest.TestCase):
         """corredo with HML_CORREDO_PIU: the usual 24 loaders (22 plus Wi-Fi for the two laptop ones) and the friend's
         ones, each with its own name."""
         body = 'echo "$HML_MODELLO $HML_HDMI $HML_RETE ${HML_AUDIO:-}" >>w/fatti; cp w/m27/stick/stick.img w/m27/stick/stick.img.originale 2>/dev/null || true\n'
+        (self.tmp / "hml/attesa_grafica.py").write_text("print('corretta')\n")
         stand_in = self.tmp / "bin/mcopy"       # the images here are text: the same loader in all of them
         stand_in.parent.mkdir()
         stand_in.write_bytes(b"#!/bin/sh\necho caricatore\n")

@@ -2034,6 +2034,11 @@ class GuideFlow(unittest.TestCase):
         for state, warned in (("corretta", False), ("originale", True), ("sconosciuta", True)):
             self._intel(steps, **done, written={"disco": "/dev/sda", "modello": "cfl", "attesa": state})
             self.assertEqual("La correzione per le pause dello schermo non è su questo disco" in seen["state"], warned, state)
+        # on AMD too: the same driver is in the basic loader; and the loader of an old copy, without the USB fix
+        for on, pause, ports in (({"attesa": "originale"}, True, False), ({"caricatore": "copia"}, False, True),
+                                 ({"attesa": "corretta", "caricatore": "corretto"}, False, False), ({"caricatore": "base"}, False, False)):
+            self._intel(steps, **done, written={"disco": "/dev/sda", **on})
+            self.assertEqual(("pause dello schermo non è" in seen["state"], "delle prese USB non è" in seen["state"]), (pause, ports), on)
         self._intel(steps, **done, written={"disco": "/dev/sda", "modello": "skl", "rete": "re", "metal": "0",
                                             "audio": "ioaudiohda", "senza_intel": "1", "opengl": "0"})
         self.assertIn("grafica Intel no, Metal no, rete sì (Ethernet Realtek), audio sì", seen["state"])

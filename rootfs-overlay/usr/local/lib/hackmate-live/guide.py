@@ -1073,10 +1073,14 @@ class AnathemaScreen(StepScreen):
             line += L(". È il caricatore di base: per averli aggiungili e installa di nuovo.",
                       ". This is the basic loader: to have them, add them and install again.")
         lines = [f"{self.sym.badge('warn' if nothing else 'ok')} {line}"]
-        if graphics and on.get("attesa", "corretta") != "corretta":
+        if on.get("attesa", "corretta") != "corretta":
             lines.append(f"{self.sym.badge('warn')} " + L(
                 "La correzione per le pause dello schermo non è su questo disco: aprendo un programma può fermarsi 10 secondi.",
                 "The fix for the screen pauses is not on this disk: opening a program may freeze it for 10 seconds."))
+        if on.get("caricatore") == "copia":
+            lines.append(f"{self.sym.badge('warn')} " + L(
+                "La correzione delle prese USB non è su questo disco: una chiavetta può non comparire in qualche presa.",
+                "The USB port fix is not on this disk: a stick may not show up in some ports."))
         if hana.ASSIST in on.get("aggiunte", "").split(","):
             lines.append(f"{self.sym.badge('ok')} " + L(
                 "[b]Assistenza a distanza:[/b] installata, spenta finché non la apri.",
@@ -1086,8 +1090,8 @@ class AnathemaScreen(StepScreen):
                                                           "[b]Remote assistance:[/b] not installed."))
         if on.get("installato") == "0":
             lines.append(f"{self.sym.badge('warn')} " + L(
-                "macOS 27 è a posto, ma non sono riuscito a scrivere sul disco la scheda per gli aggiornamenti futuri.",
-                "macOS 27 is fine, but the record for future updates could not be written to the disk."))
+                "macOS 27 è a posto, ma non sono riuscito a scrivere sul disco la scheda che dice che cosa c'è installato.",
+                "macOS 27 is fine, but the record of what is installed could not be written to the disk."))
         return lines
 
     def _refused_lines(self) -> list[str]:

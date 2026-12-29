@@ -93,6 +93,7 @@ for _, da in chiamanti:
 
 def esegui(da, fino, rax):
     """Da un punto della funzione al suo ritorno: (rax, chiamate saltate)."""
+    passo, passo_dopo = [], [0]
     uc, chiamate, passi = Uc(UC_ARCH_X86, UC_MODE_64), [], [0]
     mappa = (len(xkc) + 0x4000) & ~0xFFF
     uc.mem_map(base, mappa)
@@ -122,7 +123,13 @@ def esegui(da, fino, rax):
             return
         passi[0] += 1
         ins = next(cs.disasm(bytes(uc.mem_read(va, lungo)), va))
+        if passo and passo[-1].startswith("j"):
+            passo[-1] += " (salta)" if va != passo_dopo[0] else " (non salta)"
+        passo_dopo[0] = va + lungo
+        if ins.mnemonic != "call":
+            passo.append(ins.mnemonic)
         if ins.mnemonic == "call":
+            passo.append("chiamata")
             chiamate.append(nome(int(ins.op_str, 0)) if ins.op_str.startswith("0x") else "metodo di un oggetto")
             uc.reg_write(x.UC_X86_REG_RAX, 0)
             uc.reg_write(x.UC_X86_REG_RIP, va + lungo)
@@ -133,10 +140,11 @@ def esegui(da, fino, rax):
     uc.hook_add(UC_HOOK_CODE, codice)
     uc.hook_add(UC_HOOK_MEM_UNMAPPED, vuota)
     uc.emu_start(da, ritorno, count=5000)
-    return uc.reg_read(x.UC_X86_REG_RAX), chiamate, passi[0], uc.reg_read(x.UC_X86_REG_RIP) == ritorno
+    return uc.reg_read(x.UC_X86_REG_RAX), chiamate, passi[0], uc.reg_read(x.UC_X86_REG_RIP) == ritorno, passo
 
 
-risposta, chiamate, passi, tornata = esegui(dopo, fine, 0)
+risposta, chiamate, passi, tornata, passo = esegui(dopo, fine, 0)
+print("  i passi dopo la chiamata, solo i nomi: " + ", ".join(passo[:60]))
 print(f"  servizio non trovato: torna {'SI' if tornata else 'NO'} dopo {passi} istruzioni, risposta {risposta:#x}, funzioni chiamate {chiamate}")
 print("ESITO senza servizio la risposta è zero " + ("SI" if tornata and risposta == 0 else "NO"))
 nuova = ag.corretta(xkc)

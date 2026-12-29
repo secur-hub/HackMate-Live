@@ -162,7 +162,7 @@ jobs:
           if [ -n "$CHIAVETTA" ]; then
             L=$(sudo losetup -P --find --show /work/chiavetta/hackmate-live-macos27.img); sudo udevadm settle || true
             sudo mkdir -p /mnt/m27 && sudo mount "$(sudo blkid -L HML-MACOS27)" /mnt/m27; A=/mnt/m27/alpine; echo "LC=$L" >> "$GITHUB_ENV"
-            sudo grep -q "^$ANATHEMA_REV " "$A/work/m27/corredo/anathema" || { echo "::error::La chiavetta $CHIAVETTA è fatta con un'altra versione di Anathema."; exit 1; }
+            sudo grep -Eq "^$ANATHEMA_REV( |$)" "$A/work/m27/corredo/anathema" || { echo "::error::La chiavetta $CHIAVETTA è fatta con un'altra versione di Anathema."; exit 1; }
           else      # la stessa cartella che fa chiavetta-completa, senza corredo: anathema-media viene dagli strumenti
             A=/work/dati/alpine
             sudo docker run --rm -v /work:/work alpine:3.25 sh -c 'set -e; A=/work/dati/alpine; mkdir -p "$A"
