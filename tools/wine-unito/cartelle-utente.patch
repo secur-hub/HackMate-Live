@@ -1,0 +1,106 @@
+Titolo:  cartelle-utente
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Licenza: LGPL-2.1 o successiva (come Wine)
+Che cosa fa:
+  Wine crea le cartelle dell'utente (Desktop, Documents, AppData...) soltanto quando prepara il prefisso, per l'utente che lo prepara. Chi
+  parte da un prefisso già pronto fatto da un altro restava senza Desktop e Documents, con TEMP nella cartella dell'altro e con i percorsi
+  dell'altro in «Shell Folders» e in ProfileImagePath. Ora wineboot, a ogni avvio di Wine, crea quelle che mancano e aggiorna questi valori.
+  Vale anche per i prefissi già rovinati. Non tocca le cartelle che ci sono, quelle dell'altro utente e i TEMP scelti da qualcuno.
+  Si mette dopo 72-wineboot-nome-del-computer. Da ricompilare è wineboot.exe.
+
+--- a/programs/wineboot/wineboot.c
++++ b/programs/wineboot/wineboot.c
+@@ -72,6 +72,7 @@
+ #include <wine/asm.h>
+ #include <wine/debug.h>
+ 
++#include <knownfolders.h>
+ #include <shlobj.h>
+ #include <shobjidl.h>
+ #include <shlwapi.h>
+@@ -1729,6 +1730,60 @@
+     LocalFree(sid);
+ }
+ 
++/* The prefix may be a copy of one that another user has made, for instance of a ready-made one. Then TEMP and TMP, which the
++ * registry stores in full, still point into the profile of that user. Leave any other directory alone. */
++static void update_temp_variables(void)
++{
++    static const WCHAR *names[] = { L"TEMP", L"TMP" }, *temp = L"\\AppData\\Local\\Temp";
++    WCHAR profile[MAX_PATH], value[MAX_PATH], *p;
++    DWORD i, size, len;
++    HKEY hkey;
++
++    if (FAILED( SHGetFolderPathW( NULL, CSIDL_PROFILE | CSIDL_FLAG_DONT_VERIFY, NULL, SHGFP_TYPE_DEFAULT, profile ))) return;
++    if (!(p = wcsrchr( profile, '\\' ))) return;
++    len = p + 1 - profile;
++    if (wcslen( profile ) + wcslen( temp ) >= MAX_PATH) return;
++    wcscat( profile, temp );
++
++    if (RegOpenKeyExW( HKEY_CURRENT_USER, L"Environment", 0, KEY_READ | KEY_WRITE, &hkey )) return;
++    for (i = 0; i < ARRAY_SIZE(names); i++)
++    {
++        size = sizeof(value);
++        if (RegGetValueW( hkey, NULL, names[i], RRF_RT_REG_SZ, NULL, value, &size )) continue;
++        if (wcsnicmp( value, profile, len ) || !wcsicmp( value, profile )) continue;
++        if (!(p = wcschr( value + len, '\\' )) || wcsicmp( p, temp )) continue;
++        set_reg_value( hkey, names[i], profile );
++        SetEnvironmentVariableW( names[i], profile );  /* for the processes started from here */
++    }
++    RegCloseKey( hkey );
++}
++
++/* Create the folders of the user that are missing: they are made along with the prefix, but for the user who makes it.
++ * Asking for them also updates their full paths in the registry. */
++static void create_user_folders(void)
++{
++    /* CSIDL_DESKTOPDIRECTORY and not FOLDERID_Desktop, which wouldn't link it to the one of the host */
++    static const int folders[] =
++    {
++        CSIDL_PROGRAMS, CSIDL_PERSONAL, CSIDL_FAVORITES, CSIDL_APPDATA, CSIDL_STARTUP, CSIDL_RECENT, CSIDL_SENDTO,
++        CSIDL_STARTMENU, CSIDL_MYMUSIC, CSIDL_MYVIDEO, CSIDL_DESKTOPDIRECTORY, CSIDL_NETHOOD, CSIDL_TEMPLATES, CSIDL_PRINTHOOD,
++        CSIDL_LOCAL_APPDATA, CSIDL_INTERNET_CACHE, CSIDL_COOKIES, CSIDL_HISTORY, CSIDL_MYPICTURES, CSIDL_ADMINTOOLS
++    };
++    static const KNOWNFOLDERID *more_folders[] =
++    {
++        &FOLDERID_Contacts, &FOLDERID_Downloads, &FOLDERID_Links, &FOLDERID_LocalAppDataLow, &FOLDERID_SavedGames,
++        &FOLDERID_SavedSearches
++    };
++    WCHAR path[MAX_PATH], *str;
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(folders); i++)
++        SHGetFolderPathW( NULL, folders[i] | CSIDL_FLAG_CREATE, NULL, SHGFP_TYPE_CURRENT, path );
++    for (i = 0; i < ARRAY_SIZE(more_folders); i++)
++        if (SUCCEEDED( SHGetKnownFolderPath( more_folders[i], KF_FLAG_CREATE, NULL, &str ))) SHFree( str );
++    SHGetFolderPathAndSubDirW( NULL, CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE, NULL, SHGFP_TYPE_CURRENT, L"Temp", path );
++}
++
+ /* execute rundll32 on the wine.inf file if necessary */
+ static void update_wineprefix( BOOL force )
+ {
+@@ -1782,7 +1837,6 @@
+             DestroyWindow( hwnd );
+         }
+         install_root_pnp_devices();
+-        update_user_profile();
+ 
+         TRACE( "wine: configuration in %s has been updated.\n", debugstr_w(prettyprint_configdir()) );
+     }
+@@ -1987,12 +2041,16 @@
+     ProcessWindowsFileProtection();
+     ProcessRunKeys( HKEY_LOCAL_MACHINE, L"RunServicesOnce", TRUE, FALSE );
+ 
++    update_temp_variables();
++
+     if (init || (kill && !restart))
+     {
+         ProcessRunKeys( HKEY_LOCAL_MACHINE, L"RunServices", FALSE, FALSE );
+         start_services_process();
+     }
+     if (init || update) update_wineprefix( update );
++    create_user_folders();
++    update_user_profile();
+ 
+     create_volatile_environment_registry_key();
+     create_known_dlls();

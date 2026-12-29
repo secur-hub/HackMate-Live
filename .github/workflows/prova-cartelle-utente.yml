@@ -1,0 +1,49 @@
+name: prova-cartelle-utente
+
+# Solo wineboot.exe, su Linux: le cartelle dell'utente in un prefisso copiato da quello di un altro. Il motore non si costruisce qui.
+on:
+  push:
+    branches: [prova/cartelle-utente]
+    paths: [".github/workflows/prova-cartelle-utente.yml", "tools/wine-unito/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prova-cartelle-utente
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Attrezzi, sorgente e Wine 11.23 di WineHQ
+        run: |
+          (sudo dpkg --add-architecture i386; sudo mkdir -pm755 /etc/apt/keyrings
+           curl -fsSL --retry 3 https://dl.winehq.org/wine-builds/winehq.key | sudo tee /etc/apt/keyrings/winehq-archive.key > /dev/null
+           sudo curl -fsSL --retry 3 -o /etc/apt/sources.list.d/winehq-noble.sources https://dl.winehq.org/wine-builds/ubuntu/dists/noble/winehq-noble.sources
+           sudo apt-get update -q; v=11.23~noble-1
+           sudo apt-get install -qy flex bison xvfb winehq-devel=$v wine-devel=$v wine-devel-amd64=$v wine-devel-i386:i386=$v) > apt.log 2>&1 & a=$!
+          m=llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz; w=wine-11.23.tar.xz
+          curl -fsSLO --retry 3 https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$m; curl -fsSLO --retry 3 https://dl.winehq.org/wine/source/11.x/$w
+          printf '%s  %s\n' 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be $m b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f $w | sha256sum -c -
+          mkdir mingw; tar xf $m -C mingw --strip-components=1; tar xf $w; wait $a || { tail -30 apt.log; exit 1; }
+      - name: wineboot.exe senza e con la correzione, e il programma di prova
+        run: |
+          bash tools/wine-unito/prendi.sh altri > /dev/null; PATH="$PWD/mingw/bin:$PATH"; mkdir build senza con prove; b=programs/wineboot/x86_64-windows/wineboot.exe
+          for a in x86_64:64 i686:32; do ${a%:*}-w64-mingw32-clang -O1 -Wall -Wno-parentheses -o prove/prova-cartelle${a#*:}.exe tools/wine-unito/prova-cartelle.c -lshell32 -luuid -lole32 -ladvapi32; done
+          patch -s -d wine-11.23 -p1 --forward < altri/office-minori/patches/72-wineboot-nome-del-computer.patch; cd build
+          CROSSCFLAGS=-O2 ../wine-11.23/configure --enable-archs=i386,x86_64 --disable-tests --without-x --without-gstreamer --without-gnutls --without-sdl \
+            --without-freetype --without-krb5 --without-gssapi > configure.log 2>&1 || { tail -30 configure.log; exit 1; }
+          fai() { make -j"$(nproc)" $b > make.log 2>&1 || { grep -E 'error|Error [0-9]' make.log | head -40; exit 1; }; grep 'warning:' make.log || true; cp $b "../$1/"; }
+          fai senza; patch -s -d ../wine-11.23 -p1 --forward < ../tools/wine-unito/cartelle-utente.patch; fai con; ls -l ../senza ../con
+      - name: Prove
+        run: |
+          cp -a /opt/wine-devel motore
+          timeout -k 5 1500 xvfb-run -a bash tools/wine-unito/prova-cartelle.sh motore prove registri con senza > esito.txt 2>&1 && e=0 || e=$?; cat esito.txt
+          { echo '```'; cat esito.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-cartelle, path: "registri/*.txt\nregistri/*.log\nesito.txt", retention-days: 14, if-no-files-found: ignore }
