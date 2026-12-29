@@ -319,9 +319,10 @@ jobs:
             [ $v = base ] || patch -d ../wine-11.23 -p1 --forward < ../tools/office-patch/patches/57-*.patch
             make -j"$(nproc)" $d > make.log 2>&1 || { grep -E 'error|Error [0-9]' make.log | head -30; exit 1; }
             cp $d ../p/wow64cpu-$v.dll; m=$(comm -3 <(nomi ../p/wow64cpu-0.dll) <(nomi $d)); [ -z "$m" ] || { echo "funzioni diverse: $m"; exit 1; }
-            echo "$v: ricariche di ss $(llvm-objdump -d $d | grep -cE 'mov[wl]?[[:space:]].*%ss$')"
+            echo "$v: ricariche di ss $(llvm-objdump -d $d | grep -cE 'mov[wl]?[[:space:]].*, %ss')"
           done; cd ..
           for a in i686:32 x86_64:64; do ${a%:*}-w64-mingw32-clang -O2 -Wall -Wno-format -static -o p/ss${a#*:}.exe tools/office-patch/m27/ss32.c -lws2_32 -luser32; done
+          i686-w64-mingw32-clang++ -std=c++17 -O1 -static -o p/blocco32.exe tools/office-patch/blocco.cpp -ld3d11 -ldxgi -ld3dcompiler_47 -ldxguid -luuid -luser32
           cp tools/office-patch/m27/ss32.sh p/gira.sh; find p -type f -iname '*steamclient*' -print -delete
           tar czf patch-m27.tar.gz --owner=0 --group=0 -C p .; ls -l patch-m27.tar.gz
       - uses: actions/upload-artifact@v4

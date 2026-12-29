@@ -20,3 +20,5 @@ ancora detto che sia stabile, e in macOS 27 non sono provate: lì, senza queste 
 
 I numeri 55 e 56 (dnsapi e wineboot, attesa di 5 secondi sul nome del computer) sono stati ritirati senza provarli: fanno la stessa
 cosa delle patch 71 e 72 di prova/office-minori (fd4b66b), che coprono anche i nomi senza punto. Non vanno messe insieme.
+
+La patch 57 (wow64cpu.dll) serve ai computer con processore AMD: senza, i programmi a 32 bit cadono a caso, con qualunque Wine 11.23.

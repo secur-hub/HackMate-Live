@@ -24,8 +24,8 @@ CROSSCFLAGS='-O2' ../wine-11.23/configure --enable-archs=i386,x86_64 --host=x86_
     --without-gstreamer --without-gnutls --without-sdl --without-freetype --without-krb5 --without-gssapi --enable-kerberos \
     CC='/usr/bin/clang -arch x86_64 -mmacosx-version-min=15.0' CXX='/usr/bin/clang++ -arch x86_64 -mmacosx-version-min=15.0' \
     > configure.log 2>&1 || { tail -40 configure.log; exit 1; }
-LIB="$LIB services.exe"     # i programmi di Wine esistono solo a 64 bit
-arch() { case $1 in *.exe) echo x86_64;; *) echo x86_64 i386;; esac; }
+LIB="$LIB services.exe wow64cpu"     # queste esistono solo a 64 bit
+arch() { case $1 in *.exe|wow64cpu) echo x86_64;; *) echo x86_64 i386;; esac; }
 dove() { case $1 in *.exe) echo "programs/${1%.exe}/$2-windows/$1";; *) echo "dlls/$1/$2-windows/$1.dll";; esac; }
 b=(); for l in $LIB; do for c in $(arch $l); do b+=("$(dove $l $c)"); done; done
 make -k -j"$(sysctl -n hw.ncpu)" "${b[@]}" > make.log 2>&1 || { grep -E '(error|Error [0-9]+)( |:|$)' make.log | grep -v -- ' -c -o ' | head -80; tail -20 make.log; exit 1; }

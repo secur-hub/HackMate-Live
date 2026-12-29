@@ -47,12 +47,12 @@ int main(int n, char **a) {
     }
     WSAStartup(0x202, &w);
     if (n > 1 && !strcmp(a[1], "costo")) {
-        double s = 1e9, u = 1e9, t; LARGE_INTEGER x, y; char nome[256]; int g;
+        double s = 1e9, u = 1e9, t; LARGE_INTEGER x, y; char nome[256]; int g; InitializeCriticalSection(&cs); AddVectoredExceptionHandler(1, errore);     // senza patch, su AMD cadrebbe
         for (g = 0; g < 9; g++) {
             t = ora(); for (i = 0; i < 200000; i++) chiedi(&x, &y); t = (ora() - t) * 1e9 / 200000; if (t < s) s = t;
             t = ora(); for (i = 0; i < 100000; i++) gethostname(nome, sizeof(nome)); t = (ora() - t) * 1e9 / 100000; if (t < u) u = t;
         }
-        printf("COSTO sistema %.1f ns, unix %.1f ns\n", s, u); return 0;
+        printf("COSTO sistema %.1f ns, unix %.1f ns, errori %ld\n", s, u, errori); return 0;
     }
     InitializeCriticalSection(&cs); AddVectoredExceptionHandler(1, errore);
     for (i = 0; i < 16; i++) eventi[i] = CreateEventA(NULL, FALSE, FALSE, NULL);
