@@ -1073,6 +1073,10 @@ class AnathemaScreen(StepScreen):
             line += L(". È il caricatore di base: per averli aggiungili e installa di nuovo.",
                       ". This is the basic loader: to have them, add them and install again.")
         lines = [f"{self.sym.badge('warn' if nothing else 'ok')} {line}"]
+        if graphics and on.get("attesa", "corretta") != "corretta":
+            lines.append(f"{self.sym.badge('warn')} " + L(
+                "La correzione per le pause dello schermo non è su questo disco: aprendo un programma può fermarsi 10 secondi.",
+                "The fix for the screen pauses is not on this disk: opening a program may freeze it for 10 seconds."))
         if hana.ASSIST in on.get("aggiunte", "").split(","):
             lines.append(f"{self.sym.badge('ok')} " + L(
                 "[b]Assistenza a distanza:[/b] installata, spenta finché non la apri.",

@@ -1,7 +1,7 @@
 #!/bin/sh
 # HackMate: servizio di launchd messo solo nel disco delle prove con una base nuova di Anathema (prova-base-nuova.yml).
 # Il file «modo» accanto dice che cosa fare: breve (scrivania, TextEdit, Safari, processori), usb (chiavette finte), metal
-# (come breve, più la grafica Intel), calda, accesa e dmg (dischi.sh), accesso (niente accesso
+# (come breve, più la grafica Intel), attesa (cinque programmi e i blocchi dello schermo), calda, accesa e dmg (dischi.sh), accesso (niente accesso
 # automatico: la password la scrive l'host sulla tastiera finta). Tutto sulla console (seriale), righe HMLBN. Niente numeri di serie, UUID o indirizzi.
 riapri() { exec >/dev/console 2>&1; }
 riapri
@@ -79,6 +79,18 @@ case $MODO in
 calda|accesa|dmg) . $Q/dischi.sh ;;
 accesso) dopo_accesso ;;
 breve) finestre; webkit ;;
+attesa)
+  # quanto resta fermo lo schermo aprendo i programmi: lo scrive WindowServer nel registro di sistema
+  u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null); w=$(/usr/bin/pgrep -x WindowServer)
+  for x in TextEdit Calculator Safari 'System Information' Terminal; do riapri; t=$(dall)
+    fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a "$x" 2>&1 | p "$x"; echo "HMLBN $x: open torna dopo $(($(dall) - t)) s"; sleep 40
+    vivo "$x" && echo "HMLBN ESITO $x SI" || echo "HMLBN ESITO $x NO"; done
+  [ -n "$w" ] && [ "$w" = "$(/usr/bin/pgrep -x WindowServer)" ] && echo "HMLBN ESITO WindowServer sempre lo stesso SI" || echo "HMLBN ESITO WindowServer sempre lo stesso NO"
+  fermo 600 /usr/bin/log show --last boot --style compact --predicate 'process == "WindowServer"' >/tmp/hml-ws 2>/dev/null; riapri
+  echo "HMLBN righe di WindowServer nel registro $(wc -l </tmp/hml-ws | tr -d ' ')"
+  grep -o 'callback delayed by [0-9.]*' /tmp/hml-ws | awk '$4 >= 1' >/tmp/hml-b; p blocco </tmp/hml-b
+  echo "HMLBN ESITO blocchi dello schermo $(wc -l </tmp/hml-b | tr -d ' ')"
+  for c in AppleIntelFramebuffer IntelAccelerator IOAccelerator; do echo "$c: $(/usr/sbin/ioreg -w0 -r -c $c 2>/dev/null | grep -c -- '+-o')"; done | p istanze ;;
 usb)
   for n in HMLFAT HMLEXFAT HMLHFS; do riapri; chiavetta $n; done
   # NTFS: macOS può non aprirla o aprirla in sola lettura; conta che il resto continui a rispondere

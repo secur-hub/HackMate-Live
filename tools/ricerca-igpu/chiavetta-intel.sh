@@ -477,6 +477,22 @@ if [ -n "${HML_IGPU:-}" ]; then
 	mcopy -o -i "$M/stick/stick.img" "$W/xigpu" ::/anathema/xigpu
 	echo "xigpu: $(mcopy -n -i "$M/stick/stick.img" ::/anathema/xigpu -)"
 fi
+# L'attesa di 10 s di IOAcceleratorFamily2, che ferma lo schermo quando si apre un programma (attesa_grafica.py). È l'ultima
+# cosa e si rilegge dalla chiavetta: ogni collezione con la grafica Intel passa di qui, anche quelle per aggiornare un disco.
+# Se il punto non è quello di macOS 27.3 (26C62) la collezione resta com'era e lo si dice: sul PC l'installazione prosegue;
+# con HML_ATTESA_OBBLIGATORIA=1 (chiavetta completa e prove) ci si ferma. HML_ATTESA_GRAFICA=0 la lascia com'è di Apple.
+if [ "${HML_ATTESA_GRAFICA:-1}" = 0 ]; then
+	log "attesa della grafica: lasciata a 10 secondi (HML_ATTESA_GRAFICA=0)"
+else
+	S27=$(sed -n 's/^M27_BUILD=//p' tools/m27/r273/pipeline/builds.conf 2>/dev/null) || true      # il sistema; il KDK è 26C60, stesso kernel
+	rc=4; [ "$S27" != 26C62 ] || { rc=0; python3 -I /hml/attesa_grafica.py immagine correggi "$M/stick/stick.img" || rc=$?; }
+	case $rc in
+		0) log "attesa della grafica: corretta nella collezione finale" ;;
+		4) log "ATTENZIONE: attesa della grafica NON corretta (macOS ${S27:-?}): aprendo un programma lo schermo può fermarsi 10 secondi"
+			[ "${HML_ATTESA_OBBLIGATORIA:-0}" != 1 ] || { echo "qui la correzione è obbligatoria: ci si ferma"; exit 8; } ;;
+		*) echo "collezione non riscritta nella chiavetta"; exit 5 ;;
+	esac
+fi
 # copia e poi cambio di nome: se ci si ferma qui a metà, non resta mai una chiavetta incompleta
 if [ ! -f /work/m27/stick/stick.img.originale ]; then
 	cp /work/m27/stick/stick.img /work/m27/stick/originale.tmp

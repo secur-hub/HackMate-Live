@@ -132,9 +132,14 @@ jobs:
           # corredo_piu: i caricatori in più per un PC preciso (rete Realtek o Killer, audio), con il loro nome
           sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_AUDIO="$AUDIO" -e HML_CORREDO_PIU="$PIU" \
             -v /work:/work -v /work/hml:/hml:ro alpine:3.25 \
-            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh corredo' 2>&1 | grep -E '^(===|corredo-|metal-|ERR|err|manca|HML_AUDIO|IOAudioHDA)|MB|GB' | cut -c1-200 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh corredo' 2>&1 | grep -E '^(===|corredo-|metal-|attesa della|ERR|err|manca|HML_AUDIO|IOAudioHDA)|MB|GB' | cut -c1-200 \
             || { for l in $(sudo ls -t /work/logs/*.log | head -1); do sudo tail -40 "$l"; done; exit 1; }
           sudo rm -rf /work/kci; ls -l /work/m27/corredo; df -h /work
+          # ogni caricatore pronto, riletto: la correzione dell attesa della grafica c è davvero
+          sudo apt-get install -y -qq mtools zstd >/dev/null
+          for f in /work/m27/corredo/*.zst; do sudo zstd -dqcf "$f" > /work/c.img
+            s=$(python3 -I /work/hml/attesa_grafica.py immagine stato /work/c.img || true); echo "$(basename "$f"): attesa della grafica $s"
+            [ "$s" = corretta ] || { echo "::error::attesa della grafica $s"; exit 1; }; done; rm -f /work/c.img
 
       - name: Partizione di macOS 27 (Alpine con gli attrezzi, macOS 27 e il corredo)
         run: |
@@ -199,7 +204,7 @@ jobs:
             done
             ultima=$(printf "%s\n" $PIU | tail -1)
             case $ultima in *"|59160000|"*) grep -x "portatile=1" "$M/intel.txt" ;; esac
-            cat "$M/intel.txt"
+            cat "$M/intel.txt"; grep -x "attesa=corretta" "$M/intel.txt"
             # un disco finto più grande del sistema (sparso): «scrivi» deve mettere nel volume il servizio che
             # allarga il contenitore al primo avvio (disco intero)
             truncate -s 48G /work/disco.raw; L=$(losetup -f); losetup "$L" /work/disco.raw
@@ -211,6 +216,7 @@ jobs:
             else
               fase bash /hml/costruisci-in-alpine.sh scrivi "$L"
             fi
+            chroot "$A" python3 -I /hml/attesa_grafica.py immagine stato "$L@@20480"
             chroot "$A" python3 -I /hml/intel/metal-iop.py --am /work/metal/anathema-media --img "$L" --verifica
             # con la lista di fiducia l adattatore Metal arriva dal driver (niente DYLD_INSERT_LIBRARIES)
             grep -qx driver "$A/work/metal/.adattatore"; echo "adattatore Metal: dal driver"

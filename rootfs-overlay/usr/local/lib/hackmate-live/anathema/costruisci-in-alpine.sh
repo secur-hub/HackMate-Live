@@ -322,7 +322,8 @@ corredo_nome() {  # senza audio il nome è quello di sempre; HML_PORTATILE solo 
 patch_impronta() {  # quello che mettiamo noi in un caricatore: nomi e contenuto, stessi file e ordine di patch_mark() in hmlanathema.py
 	local LC_ALL=C p b; b=$(cd "$(dirname "$0")" && pwd)
 	for p in "$b"/patches/"${ANATHEMA_REV:0:7}"/*.patch "$b"/intel/chiavetta-intel.sh "$b"/intel/HMLGraficaIntel/* \
-		"$b"/intel/memoria-kbl.py "$b"/intel/ioaudiohda-compila.sh "$b"/intel/ioaudiohda-*.patch "$b"/wifi-rete.py; do
+		"$b"/intel/memoria-kbl.py "$b"/intel/ioaudiohda-compila.sh "$b"/intel/ioaudiohda-*.patch "$b"/wifi-rete.py \
+		"$b"/attesa_grafica.py; do
 		[ -f "$p" ] || continue
 		printf '%s\n' "${p##*/}"; cat "$p"
 	done | sha256sum | cut -c1-16
@@ -663,6 +664,7 @@ if [ "$FASE" = corredo ]; then
 	rm -rf "$D"; mkdir -p "$D"
 	mapfile -t varianti < <(corredo_varianti)
 	AUDIO_CORREDO=$(audio_nome); unset HML_IOAUDIOHDA_KEXT
+	export HML_ATTESA_OBBLIGATORIA=1      # caricatori per tutti: senza la correzione dell'attesa della grafica ci si ferma
 	for v in "${varianti[@]}"; do
 		IFS='|' read -r HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA <<<"$v"
 		reti="0 1"; [ "$HML_IGPU" != 59160000 ] || reti="0 1 wifi"      # il Wi-Fi Intel solo per i portatili
@@ -737,10 +739,15 @@ if [ "$FASE" = intel ]; then
 			log "OpenGL accelerato Intel non preparato: i driver Intel nel caricatore restano"
 		fi
 	fi
+	# l'attesa della grafica (attesa_grafica.py), letta dal caricatore com'è adesso. Uno già pronto ce l'ha: con
+	# HML_ATTESA_GRAFICA=0 si rimettono i byte di Apple.
+	AG=$(cd "$(dirname "$0")" && pwd)/attesa_grafica.py
+	[ "${HML_ATTESA_GRAFICA:-1}" != 0 ] || python3 -I "$AG" immagine togli "$M/stick/stick.img" || true
+	attesa=$(python3 -I "$AG" immagine stato "$M/stick/stick.img" 2>/dev/null) || true
 	# la guida legge da qui che cosa c'è nel caricatore (e, con metal=1 e opengl=1, che cosa va nel disco)
-	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\naudio=%s\nopengl=%s\nportatile=%s\nsenza_intel=%s\n' \
+	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\naudio=%s\nopengl=%s\nportatile=%s\nsenza_intel=%s\nattesa=%s\n' \
 		"${HML_MODELLO:-cfl}" "${HML_IGPU:-}" "${HML_HDMI:-}" "${HML_RETE:-0}" "${HML_MEMORIA:-}" "$metal" "$(audio_nome)" "$gl" \
-		"$(portatile_valore)" "${HML_SENZA_INTEL:-0}" >"$M/intel.txt"
+		"$(portatile_valore)" "${HML_SENZA_INTEL:-0}" "${attesa:-sconosciuta}" >"$M/intel.txt"
 	[ $esito = 0 ] || { echo "driver Intel nel caricatore, ma Metal non è pronto"; exit $esito; }
 	log "fatto: driver Intel nel caricatore"
 	exit 0

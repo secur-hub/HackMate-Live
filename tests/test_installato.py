@@ -63,6 +63,12 @@ class Scheda(unittest.TestCase):
         self.assertEqual((d["formato"], d["hackmate_live"], d["macos"]), (1, "1.13", {"versione": "27.3", "build": "26C62"}))
         self.assertEqual(d["anathema"], {"commit": REV, "certo": True, "driver": "8ed6c7ab9131c6e7f10e00d8c0ada2c5ffdf5a9f",
                                          "correzioni": "0123456789abcdef"})
+        self.assertEqual(d["attesa_grafica"], "sconosciuta", "not a real collection")
+        saved, ins.attesa_grafica.stato = ins.attesa_grafica.stato, lambda xkc: "corretta" if xkc == b"collezione" else "?"
+        try:
+            self.assertEqual(self.scheda()["attesa_grafica"], "corretta", "read from the disk")
+        finally:
+            ins.attesa_grafica.stato = saved
         s = d["scelte"]
         self.assertEqual((s["modello"], s["piattaforma"], s["hdmi"], s["rete"], s["audio"], s["processori"]),
                          ("skl", "59120000", "CD", "anawifi", "ioaudiohda", "tutti"))
