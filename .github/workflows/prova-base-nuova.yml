@@ -204,7 +204,7 @@ jobs:
         if: ${{ startsWith(matrix.parte, 'porte') }}
         run: |
           P=$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/${ANATHEMA_REV:0:7}
-          git init -q /work/ana && cd /work/ana && git fetch -q --depth 1 https://github.com/summythq/anathema "$ANATHEMA_REV" && git checkout -q FETCH_HEAD
+          git init -q /work/ana && cd /work/ana && git fetch -q --depth 1 https://github.com/summythq/anathema "$ANATHEMA_REV" && git checkout -q FETCH_HEAD; sh "$P/../../sottomodulo.sh" /work/ana
           for p in "$P"/*.patch; do git apply "$p" && echo "applicata $(basename "$p")"; done
           grep -q usbseen crates/anathema-xboot/src/main.rs || git apply "$P/../070cf06/07-porte-usb-ricordate.patch"      # la stessa va anche su d7a1104
           rustup target add x86_64-unknown-uefi >/dev/null 2>&1; RUSTFLAGS="-Clink-arg=/Brepro" cargo build -q --release --locked -p anathema-xboot --target x86_64-unknown-uefi 2>&1 | tail -5; [ "${PIPESTATUS[0]}" = 0 ]
@@ -227,7 +227,7 @@ jobs:
             [ "$n" != piena ] || dischi+=(-drive file=usb/HMLFAT.raw,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,port=12,drive=u0,id=s0,removable=on)
             for x in $porte; do x=${x%:*}; dischi+=(-drive "file=usb/HML$x.raw,format=raw,if=none,id=u$x"); done
             ( if [ -n "${TAGLIO:-}" ]; then      # la corrente se ne va TAGLIO secondi dopo che il caricatore ha guardato le porte
-                while ! sudo grep -aq 'ports in use' "serial-$n.log"; do sleep 0.01; done; sleep "$TAGLIO"; sudo pkill -KILL -x qemu-system-x86; exit; fi
+                sudo bash -c 'while ! grep -aq "ports in use" "$0"; do sleep 0.005; done; sleep "$1"; pkill -KILL -x qemu-system-x86' "serial-$n.log" "$TAGLIO"; exit; fi
               fine=0; date +%s > "vista-$n"; while sleep 5; do
                 [[ $PARTE != accesso-* ]] || for x in 1 2 3 4; do
                   if [ ! -e "scritta-$x" ] && sudo grep -aq "HMLBN PRONTO ACCESSO$x" "serial-$n.log"; then touch "scritta-$x"; tasti $x; echo "$(( $(date +%s) - t0 )) s: password scritta, tentativo $x"; fi; done
@@ -278,12 +278,14 @@ jobs:
             printf '1b36:000d 1,2,5,16-26\n' > mappa.txt; efi mappa.txt ::/anathema/usbmap.txt; head -c 700 /dev/urandom > rotto.txt; efi rotto.txt ::/anathema/usbseen.txt
             avvia prima 35 4 || male=1; righe prima
             efi caricatore.efi ::/EFI/BOOT/BOOTX64.EFI
-            for t in 0 0.02 0.05 0.1 0.15 0.2 0.3 0.5; do
-              sudo mdel -i mac.raw@@20480 ::/anathema/usbseen.txt 2>/dev/null || true; TAGLIO=$t; avvia "taglio$t" 3 4; TAGLIO=
+            T="sudo bash $G/$B/taglio.sh"; $T base mac.raw /work/taglio; $T attrezzo mac.raw /work/taglio | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ]
+            for t in 0 0.01 0.02 0.03 0.04 0.06 0.08 0.1 0.15 0.2 0.3 0.5; do
+              $T rimetti mac.raw /work/taglio; TAGLIO=$t; avvia "taglio$t" 3 4; TAGLIO=
               grep -aq 'ports in use' "serial-taglio$t.log" || { echo "::error::taglio $t: il caricatore non è partito"; male=1; }
-              leggi usbseen.txt "taglio $t"; sudo mdir -b -i mac.raw@@20480 ::/anathema | wc -l
-              sudo dd if=mac.raw of=efi.raw bs=1M iflag=skip_bytes,count_bytes skip=20480 count=209715200 status=none; sudo fsck.vfat -n efi.raw 2>&1 | tail -4; sudo rm -f efi.raw
+              $T controlla mac.raw /work/taglio "$t" | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ] || { echo "::error::taglio $t: partizione EFI rovinata"; male=1; }
             done
+            sort /work/taglio/stati | uniq -c      # almeno un taglio prima della scrittura e uno dopo, se no non si è provato niente
+            grep -qx intero /work/taglio/stati && grep -qvx intero /work/taglio/stati && echo "ESITO tagli prima e dopo la scrittura SI" | tee -a prova.txt || { echo "::error::i tagli non cadono intorno alla scrittura"; male=1; }
             efi rotto.txt ::/anathema/usbseen.txt; avvia dopo 35 4 || male=1; righe dopo; leggi usbseen.txt dopo
             vuoi prima 'tastiera NO' 'con il caricatore di oggi la mappa sbagliata toglie la tastiera'
             vuoi dopo 'tastiera SI' 'con quello corretto la tastiera resta'; vuoi dopo 'mouse SI' 'e anche il mouse'
