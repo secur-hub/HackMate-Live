@@ -849,8 +849,9 @@ you really trust them.
 - These warnings help against mistakes, but they do not stop someone who means harm.
 - **Never type your password in a window that appears by itself.** Type it only if you have
   just read, in the assistance window, a command that starts with `sudo` and you agree.
-- If you still enter macOS with the password suggested by the guide, change it first in
-  System Settings, Users & Groups: it is public, the same for everyone.
+- It does not turn on while you enter macOS with the password suggested by the guide, which
+  is public and the same for everyone: change it in System Settings, Users & Groups. The
+  same goes if it cannot tell whether it was changed. Checks and report still work.
 - It turns off if you close, cover or minimize the window, if the screen locks, or with
   "Withdraw control".
 

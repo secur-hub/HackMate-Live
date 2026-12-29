@@ -214,9 +214,6 @@ class Build(Base):
         conf = hana.chroot_dir() / "hml/nel-disco/assistenza/radice/usr/local/hackmate/assistenza.conf"
         self.assertTrue(hana.start("scrivi", "/dev/sdz", extra={"HML_NEL_DISCO": "assistenza"})[0])
         self.assertEqual(conf.read_text(encoding="ascii"), "HML_ASSIST_URL='https://esempio.it/assistenza/'\n")
-        for scelta, resta in (("base", True), ("scelta", False)):               # si dice solo se è quella pubblica
-            self.assertTrue(hana.start("scrivi", "/dev/sdz", extra={"HML_NEL_DISCO": "assistenza", "HML_ACCESSO": scelta})[0])
-            self.assertEqual("HML_ACCESSO='base'\n" in conf.read_text(encoding="ascii"), resta)
         self.assertTrue(hana.start("scrivi", "/dev/sdz")[0])
         self.assertFalse(conf.exists(), "not asked for: nothing is written")
         self.assertFalse((hana.script_dir() / "nel-disco/assistenza/radice/usr").exists())

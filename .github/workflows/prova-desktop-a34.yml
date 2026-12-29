@@ -76,7 +76,7 @@ jobs:
           sudo losetup -d "$L"
       - name: Test mirati della guida e degli script
         run: |
-          cd tests && python3 -m unittest test_hmlefi test_pc_b85 test_confronta_dischi test_hmlassist test_assistenza_macos test_hmlsys.AnathemaHelpers test_disco_intero test_usb_porte test_nuc8_wifi test_latitude_f24 test_hwprobe_audio_m27 test_hwprobe_igpu test_hwprobe_anathema \
+          cd tests && HML_PROVA_ROOT=1 python3 -m unittest test_hmlefi test_pc_b85 test_confronta_dischi test_hmlassist test_assistenza_macos test_hmlsys.AnathemaHelpers test_disco_intero test_usb_porte test_nuc8_wifi test_latitude_f24 test_hwprobe_audio_m27 test_hwprobe_igpu test_hwprobe_anathema \
             test_hmlanathema.Candidates test_hmlanathema.Build test_hmlanathema.FullStick test_hmlanathema.IntelDrivers test_hmlanathema.IntelScript \
             test_hmlanathema.Processors test_hmlanathema.ProcessorsOnTheDisk test_hmlanathema.Script 2>&1 | tail -40
           exit "${PIPESTATUS[0]}"
@@ -332,7 +332,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Motore su un Mac vero, con il perl di macOS
-        run: sw_vers; /usr/bin/perl -v | sed -n 2p; python3 -m unittest -v tests.test_assistenza_macos 2>&1 | tail -60; exit "${PIPESTATUS[0]}"
+        run: sw_vers; /usr/bin/perl -v | sed -n 2p; HML_PROVA_ROOT=1 python3 -m unittest -v tests.test_assistenza_macos 2>&1 | tail -60; exit "${PIPESTATUS[0]}"
       - name: Rapporto vero, senza dati privati
         if: always()
         run: |

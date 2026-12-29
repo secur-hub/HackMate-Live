@@ -176,17 +176,20 @@ function run(argv) {
       : f === 'collegato' ? (d.comandi
         ? L('CONTROLLO COMPLETO ACCESO: può eseguire comandi come te. Si spegne se chiudi, copri o riduci questa finestra. Non scrivere mai la password in una finestra che compare da sola.',
           'FULL CONTROL IS ON: they can run commands as you. It turns off if you close, cover or minimize this window. Never type your password in a window that appears by itself.')
+        : d.blocco ? L(
+          'Il controllo completo resta spento: la password di questo Mac risulta ancora quella proposta dalla guida di HackMate, che è pubblica, o non si riesce a sapere se è stata cambiata. Cambiala in Impostazioni di Sistema, Utenti e gruppi, e fallo chiedere di nuovo. I controlli e il rapporto funzionano lo stesso.',
+          'Full control stays off: the password of this Mac still appears to be the one suggested by the HackMate guide, which is public, or it is not possible to tell if it was changed. Change it in System Settings, Users & Groups, then have them ask again. Checks and report work anyway.')
         : L('Può fare i controlli dell\'elenco, che leggono e basta. Chiudendo questa finestra finisce tutto.',
           'They can run the listed checks, which only read. Closing this window ends everything.'))
         : L('Di\' questo codice alla persona che ti aiuta, che lo scrive in ', 'Tell this code to the person who helps you, who types it at ') + d.portalino
           + L('  Vale solo per questa volta.', '  It works only this time.'));
-    spiega.textColor = d.comandi ? $.NSColor.systemRedColor : $.NSColor.secondaryLabelColor;
+    spiega.textColor = d.comandi || (d.blocco && f === 'collegato') ? $.NSColor.systemRedColor : $.NSColor.secondaryLabelColor;
     metti(codice, f === 'attesa' || chiede ? d.codice : '');
     metti(errore, d.errore || '');
     metti(domanda, chiede ? L(`«${d.ospite}» vuole collegarsi a questo Mac. Lo conosci e lo aspettavi?`, `"${d.ospite}" wants to connect to this Mac. Do you know them, and were you expecting them?`)
       : serve ? L('Indirizzo della console (te lo dà chi ti aiuta):', 'Console address (your helper has it):')
-        : !q ? '' : q.parola ? L(`${d.chi} chiede il controllo completo. È come dargli le chiavi del Mac: potrà vedere, cambiare e cancellare i tuoi file, e gli avvisi non bastano a fermare chi vuole fare danni. Accetta solo se ti fidi davvero.${q.consiglio ? ' ' + q.consiglio : ''} Per accettare scrivi ${q.parola}:`,
-          `${d.chi} asks for full control. It is like handing over the keys to this Mac: they can see, change and delete your files, and the warnings cannot stop someone who means harm. Accept only if you really trust them.${q.consiglio ? ' ' + q.consiglio : ''} To accept, type ${q.parola}:`)
+        : !q ? '' : q.parola ? L(`${d.chi} chiede il controllo completo. È come dargli le chiavi del Mac: potrà vedere, cambiare e cancellare i tuoi file, e gli avvisi non bastano a fermare chi vuole fare danni. Accetta solo se ti fidi davvero. Per accettare scrivi ${q.parola}:`,
+          `${d.chi} asks for full control. It is like handing over the keys to this Mac: they can see, change and delete your files, and the warnings cannot stop someone who means harm. Accept only if you really trust them. To accept, type ${q.parola}:`)
           : q.passo === 'comando' ? L(`${d.chi} vuole eseguire questo comando, che può cambiare qualcosa o toccare dati${quanto}:`, `${d.chi} wants to run this command, which may change something or touch data${quanto}:`)
             : q.passo === 'file' ? L(`${d.chi} vuole una copia di questo file:`, `${d.chi} wants a copy of this file:`)
               : L(`${d.chi} chiede: `, `${d.chi} asks: `) + q.nome);

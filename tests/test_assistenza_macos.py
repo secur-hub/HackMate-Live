@@ -5,6 +5,7 @@ Esecuzione: python3 -m unittest tests.test_assistenza_macos
 """
 
 import base64
+import inspect
 import json
 import os
 import plistlib
@@ -30,6 +31,7 @@ import portalino_finto  # noqa: E402
 from console_finta import Console  # noqa: E402
 
 CODICE = "ABCD-EFGH-JKMN-2345"
+ACCESSO, SCRIVE_ROOT = Path("/usr/local/hackmate/accesso.conf"), os.environ.get("HML_PROVA_ROOT") == "1"      # solo sulle macchine di GitHub
 PERL = "/usr/bin/perl" if sys.platform == "darwin" else shutil.which("perl")
 
 # Righe nella forma vista sul NUC (28/12) e nelle uscite normali di launchd
@@ -139,11 +141,13 @@ class Pulizia(Base):
                 "Provisioning UDID: 00008103-000A1B2C3D4E001E": "3D4E",
                 "kernel version from server 192.168.1.5": "192.168", "version 14.2 at 10.0.0.7": "10.0.0.7", "en0 a1b2c3d4e5f6 su": "a1b2c3", "mac 001122334455": "001122", "arp 0:1c:42:a:b:9 en0": "42:a",
                 "a1b2.c3d4.e5f6": "c3d4", "token=abcd": "abcd", "access_token: 'xyz9'": "xyz9", "Authorization: Basic dXNlcg==": "dXNl", "usa Bearer abc.def-123": "def-123", "SN=C02XX": "C02",
-                "SSID: Casa Rossi Bella": "Bella", "  SSID : Casa Rossi": "Rossi", "Wi-Fi Network: Bar Sport": "Sport", "Audio: iPhone di Tizio Caio": "Tizio", "Tizio\u2019s MacBook Pro": "Tizio", "AirPods Pro di Caio": "Caio", "BSSID : aa:bb:cc:dd:ee:ff": "ee:ff", "/Users/tizio/x": "tizio"}
+                "SSID: Casa Rossi Bella": "Bella", "  SSID : Casa Rossi": "Rossi", "Wi-Fi Network: Bar Sport": "Sport", "Audio: iPhone di Tizio Caio": "Tizio", "Tizio\u2019s MacBook Pro": "Tizio", "AirPods Pro di Caio": "Caio", "BSSID : aa:bb:cc:dd:ee:ff": "ee:ff",
+                "disco S/N C02ABCDEFGHJ su": "C02ABC", "Serial No. PF1ABCDE9": "PF1", "uuid 1234567890abcdef1234567890abcdef": "567890", "en0: joined network Casa Rossi 5G": "Rossi",
+                "Associated with Wi-Fi network Bar Sport": "Sport", "trovato iPhone (Tizio Caio) vicino": "Tizio", "/Users/tizio/x": "tizio"}
         out = json.loads(perl("local $/; my $j = JSON::PP->new->utf8; print $j->encode([map { pulisci($_) } @{$j->decode(<STDIN>)}]);", dati=json.dumps(list(casi))))
         for (prima, segreto), dopo in zip(casi.items(), out):
             self.assertNotIn(segreto, dopo, prima)
-        utili = ["HMLMetal: 3555 command buffer, 0 errori", "com.anathema.driver.AnathemaRE 1.0.1", "AppleIntelKBLGraphics 16.0.4.1 versione", "cpus=1 debug=0x100", "com.anathema.x version 1.0.0.8", "com.anathema.x (1.0.0.8) version", "a 0xa1b2c3d4e5f6"]
+        utili = ["HMLMetal: 3555 command buffer, 0 errori", "com.anathema.driver.AnathemaRE 1.0.1", "AppleIntelKBLGraphics 16.0.4.1 versione", "cpus=1 debug=0x100", "com.anathema.x version 1.0.0.8", "com.anathema.x (1.0.0.8) version", "a 0xa1b2c3d4e5f6", "MacBook Pro (13-inch, 2020)", "Mac mini (Late 2012)", "en0 joined the queue", "serial console attiva"]
         out = json.loads(perl("local $/; my $j = JSON::PP->new->utf8; print $j->encode([map { pulisci($_) } @{$j->decode(<STDIN>)}]);", dati=json.dumps(utili)))
         self.assertEqual(out, utili)
 
@@ -167,7 +171,7 @@ class Registri(Base):
 
     def test_what_starts_without_asking(self):
         for t in ("ls -l /Library/Logs", "sudo dmesg", "ls formato", "sw_vers; uname -a", "ps -Ao pid,comm | grep -i window | head -5", "log show --last 5m 2>/dev/null | tail",
-                  "id -u; sleep 300 &", "/usr/sbin/ioreg -l 2>&1 | grep Metal", "cat /private/var/tmp/HMLMetal.log", "sysctl hw.ncpu", "ls /Library/Logs/*.log", "ls 'è già'"):
+                  "id -u; sleep 300 &", "/usr/sbin/ioreg -l 2>&1 | grep Metal", "cat /private/var/tmp/HMLMetal.log", "sysctl hw.ncpu", "ls 'è già'", "ls -ltr /Library/Logs", "ps aux | grep login"):
             self.assertEqual(self.giudizi([t]), [[1, 0, 0]], t)
 
     def test_everything_else_asks(self):
@@ -175,7 +179,8 @@ class Registri(Base):
                   "cat ~/.zshrc", "echo a >> ~/.bash_profile", "echo a > b", "curl -T f https://e.it", "curl -F a=@f https://e.it", "curl --data @f https://e.it", "scp a b:", "nc e.it 1",
                   "echo cm0= | base64 -D | sh", "echo a | /bin/zsh", "r=r; ${r}m x", "$(echo rm) x", "`echo rm` x", "$'rm' x", "r\\m x", "/bin/r? x", "python3 -c 1", "perl -e 1", "sh x", "x() { ls; }",
                   "ls | xargs unlink", "find . -delete", "sysctl -w a=1", "sysctl a=1", "log erase", "programma-mai-visto", "PATH=/tmp ls", "ls \\\nx", "cat ~/.ssh/id", "ls\nls\nls\nls\nls\nls\nls",
-                  "echo " + "a" * 300, "sudo rm x"):
+                  "echo " + "a" * 300, "sudo rm x", "cat ~/a.txt", "ls ~", "ls /Users/Shared", "head /Users/tizio/a.txt", "ls /Library/Logs/*.log", "cat /U?ers/a", "cat /[U]sers/a",
+                  "grep -r a /Library", "grep -inR a .", "grep --recursive a .", "ls -lR /Library", "man su", "sudo -v"):
             self.assertEqual(self.giudizi([t]), [[1, 1, 0]], t)
 
     def test_no_command_carries_a_password(self):
@@ -185,19 +190,34 @@ class Registri(Base):
                   "osascript -e 'do shell script \"id\" user name \"a\" password \"x\" with administrator privileges'", "osascript -e 'do shell script \"id\"\npassword \"x\"'",
                   "dscl . -passwd /Users/a x y", "dscl . passwd /Users/a", "dscl . -authonly a x", "dscl -u a -P x . -read /Users/a", "dscl . -read /Users/a ShadowHashData",
                   "security unlock-keychain -p x", "security find-generic-password -w", "security dump-keychain", "security authorize -u a", "security import a.p12 -P x",
-                  "sysadminctl -adminUser a -adminPassword x -addUser b", "passwd", "expect -c 'spawn sudo id'", "login a"):
+                  "sysadminctl -adminUser a -adminPassword x -addUser b", "passwd", "expect -c 'spawn sudo id'", "login a", "ls; sudo id", "sudo id; sudo ls", "echo x | /usr/bin/sudo id",
+                  "/usr/bin/sudo id", "(sudo id)", "sudo sh -c 'sudo -S id'", "env sudo id", "sudo su -", "echo x | env A=1 su root", "nohup /usr/bin/login a", "dseditgroup -o edit -u a -P x -a b admin",
+                  "dseditgroup -p -o edit -a b admin", "security execute-with-privileges /usr/bin/id"):
             self.assertEqual(self.giudizi([t])[0][2], 1, t)
-        for t in ("sudo id", "sudo dmesg", "log show --last 5m", "ls /Users/Shared", "security list-smartcards", "dscl . -list /Groups", "echo resumed suspended", "cat /var/log/su.log", "pgrep loginwindow"):
+        for t in ("sudo id", "sudo dmesg", "log show --last 5m", "ls /Users/Shared", "security list-smartcards", "dscl . -list /Groups", "echo resumed suspended", "cat /var/log/su.log", "pgrep loginwindow", "ps aux | grep login", "man su", "sudo -v", " sudo id", "which su", "dseditgroup -o read admin", "cat /etc/sudoers"):
             self.assertEqual(self.giudizi([t])[0][2], 0, t)
 
-    def test_advice_about_the_public_password(self):
-        regole = "accountPolicyData:\n <?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>creationTime</key><real>1000000000.5</real>%s</dict></plist>"
-        cambio = "<key>passwordLastSetTime</key><real>%s</real>"
-        base = "HML_ASSIST_URL='https://e.it/'\nHML_ACCESSO='base'\n"
-        casi = [(base, "", 1), (base, "No such key: accountPolicyData", 1), (base, regole % "", 1), (base, regole % cambio % "1000000003.2", 1), (base, regole % cambio % "1700000000.1", 0),
-                ("HML_ASSIST_URL='https://e.it/'\n", regole % "", 0), ("", "", 0)]
+    def test_is_it_still_the_public_password(self):
+        """Nel dubbio sì. La sceglie la guida (file di root) e il cambio lo data macOS."""
+        def regole(nata="", cambiata=""):
+            return ("accountPolicyData:\n <?xml version=\"1.0\"?><plist version=\"1.0\"><dict>" + (f"<key>creationTime</key><real>{nata}</real>" if nata else "")
+                    + (f"<key>passwordLastSetTime</key><real>{cambiata}</real>" if cambiata else "") + "</dict></plist>")
+        base, scelta = "HML_ACCESSO='base'\nHML_ACCESSO_ORA=1000000000\n", "HML_ACCESSO='scelta'\nHML_ACCESSO_ORA=1000000000\n"
+        casi = [(base, "", 1), (base, "No such key: accountPolicyData", 1), (base, regole("1000000000.5"), 1), (base, regole("1000000000.5", "1000000003.2"), 1), (base, regole("1000000000.5", "1700000000.1"), 0),
+                (base, regole("", "1700000000.1"), 0), (base, regole("", "1000000003.2"), 1),
+                (scelta, "", 0), (scelta, regole("1000000000.5"), 0),
+                ("", "", 1), ("", regole("", "1700000000.1"), 1), ("", regole("1000000000.5", "1700000000.1"), 0), ("HML_ACCESSO='altro'\n", "", 1), ("x\n" + scelta, "", 1)]
         out = perl("local $/; print map { ancora_di_base(@$_) } @{ JSON::PP->new->utf8->decode(<STDIN>) };", dati=json.dumps([c[:2] for c in casi]))
         self.assertEqual([int(v) for v in out], [v for *_, v in casi])
+
+    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid(), "serve un utente normale")
+    def test_only_root_can_say_it_was_chosen(self):
+        mio = self.dir / "accesso.conf"
+        mio.write_text("HML_ACCESSO='scelta'\n")
+        dopo = self.dir / "collegamento"
+        dopo.symlink_to("/etc/hosts")
+        out = perl("print map { di_root($_) } @ARGV", str(mio), str(dopo), str(self.dir / "manca"), "/tmp", "/etc")
+        self.assertEqual(out, "00001" if not Path("/etc").is_symlink() else "00000")
 
     def test_nothing_can_hide(self):
         for t in ("", "ls" + "\n" * 200 + "rm x", "ls\n\n\nrm x", "ls\n \n\t\nrm x", "ls" + " " * 40 + "; rm x", "ls\t\t\t\t; rm x", "ls \nrm x", "ls\n" * 41 + "ls", "a" * 4001,
@@ -347,13 +367,40 @@ class Indirizzo(Base):
             self.assertFalse(self.scrive(url), url)
             self.assertFalse(self.file.exists(), "quello di prima non resta")
 
-    def test_only_the_fact_that_the_password_is_the_public_one(self):
+    def test_from_the_guide_to_the_window(self):
+        """La scelta della guida, il file che finisce sul disco, e che cosa ne dice il programma."""
         self.ha.indirizzo = lambda: ""
-        self.assertTrue(self.hana.write_assist_conf(self.file, True))
-        self.assertEqual(self.file.read_bytes(), b"HML_ACCESSO='base'\n")
-        self.ha.indirizzo = lambda: self.BUONI[0]
-        self.assertTrue(self.hana.write_assist_conf(self.file, True))
-        self.assertEqual(self.file.read_text().splitlines(), [f"HML_ASSIST_URL='{self.BUONI[0]}'", "HML_ACCESSO='base'"])
+        sys.modules["hmlassist"] = self.ha
+        hana, avviati = self.hana, []
+        hana.chroot_dir, hana.work_dir = lambda: self.dir / "alpine", lambda: self.dir / "lavoro"
+        hana.sync_scripts, hana.running, hana.save_state = lambda: None, lambda: False, lambda **k: None
+
+        class Finto:
+            pid = 1
+
+            def __init__(self, cmd, **k):
+                avviati.append(k["env"])
+                self.stdin = open(os.devnull, "wb")
+        vero, hana.subprocess.Popen = subprocess.Popen, Finto
+        self.addCleanup(setattr, subprocess, "Popen", vero)
+        file = self.dir / "alpine/hml/nel-disco/accesso/radice/usr/local/hackmate/accesso.conf"
+        con_password = "password" in inspect.signature(hana.start).parameters   # la domanda sulla password arriva con un altro ramo
+        for quale, pubblica in (("base", 1), ("scelta", 0), ("", None)):
+            for extra in ({"HML_NEL_DISCO": "assistenza"}, {}):
+                if con_password:
+                    password = {"base": getattr(hana, "LOGIN_BASE", ""), "scelta": "Un'altra-9"}.get(quale, "")
+                    self.assertTrue(hana.start("scrivi", "/dev/sdz", extra=dict(extra), password=password)[0])
+                    self.assertFalse([v for v in avviati[-1].values() if password and password in v], "la password non va nelle variabili")
+                else:
+                    self.assertTrue(hana.start("scrivi", "/dev/sdz", extra=dict(extra, **({"HML_ACCESSO": quale} if quale else {})))[0])
+                self.assertEqual(avviati[-1].get("HML_NEL_DISCO", "").split(), [*extra.get("HML_NEL_DISCO", "").split(), *(["accesso"] if quale else [])])
+                self.assertEqual(file.exists(), bool(quale), "quello di prima non resta")
+                if quale:
+                    self.assertRegex(file.read_bytes(), rb"\AHML_ACCESSO='%s'\nHML_ACCESSO_ORA=\d+\n\Z" % quale.encode())
+                    subprocess.Popen = vero
+                    if PERL:
+                        self.assertEqual(perl("print ancora_di_base(leggi_byte(shift, 200), '')", file.as_posix()), str(pubblica))
+                    subprocess.Popen = Finto
 
     @unittest.skipUnless(PERL, "perl non installato")
     def test_the_program_reads_it(self):
@@ -478,6 +525,19 @@ class Dialogo(Base):
         return codice
 
     def accendi(self):
+        # senza il file di root, e senza la data del cambio, la password vale come quella pubblica: niente domanda, e la finestra lo spiega
+        if not ACCESSO.exists():
+            self.manda(t="esegui", id="c0", passo="comandi")
+            m = self.esito("c0")
+            self.assertEqual((m["livello"], "pubblica" in m["testo"]), ("errore", True))
+            d = self.finche(lambda d: d["blocco"], "la spiegazione")
+            self.assertFalse(d["richiesta"] or d["comandi"])
+            self.manda(t="comando", id="c1", testo="echo no")
+            self.assertIn("spento", self.esito("c1")["testo"])
+            if not SCRIVE_ROOT:
+                self.skipTest("serve sudo senza password (HML_PROVA_ROOT=1) per provare anche il controllo completo")
+            self.addCleanup(subprocess.run, ["sudo", "rm", "-f", str(ACCESSO)])
+            subprocess.run(["sudo", "sh", "-c", f"mkdir -p {ACCESSO.parent}; chown 0:0 /usr/local {ACCESSO.parent}; chmod go-w /usr/local {ACCESSO.parent}; printf \"HML_ACCESSO='scelta'\\n\" > {ACCESSO}; chmod 644 {ACCESSO}"], check=True)
         self.manda(t="esegui", id="cc", passo="comandi")
         r = self.finche(lambda d: d["richiesta"])["richiesta"]
         self.assertEqual(r["parola"], "ACCETTO")

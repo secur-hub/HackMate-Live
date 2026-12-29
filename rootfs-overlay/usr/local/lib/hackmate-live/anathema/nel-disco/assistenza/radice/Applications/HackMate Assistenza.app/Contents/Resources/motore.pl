@@ -244,6 +244,10 @@ sub pulisci_mac {    # scritture che nella live non ci sono
     $t =~ s/(?<![\w.])(?=[0-9.]*[a-f])[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}(?![\w.])/[mac]/gi;
     $t =~ s/(?<![0-9A-Za-z-])(?=\d*[a-f])(?=[a-f]*\d)[0-9a-f]{12}(?![0-9A-Za-z-])/[mac]/gi;    # col trattino è un UUID, con 0x un indirizzo di memoria
     $t =~ s/(\b(?:mac|ether|address|indirizzo)\b\W{1,4})\d{12}\b/${1}[mac]/gi;
+    $t =~ s/(\b(?:S\/N|Serial(?: No\.?| Number)?)\s+)(?=[A-Z0-9]*\d)[A-Z0-9]{8,}\b/${1}[...]/gi;
+    $t =~ s/(?<![0-9A-Za-z])[0-9a-f]{32}(?![0-9A-Za-z])/[uuid]/gi;
+    $t =~ s/(\b(?:join(?:ed|ing)?|left|leaving|(?:dis)?connected (?:to|from)|associated (?:to|with)) (?:the )?(?:Wi-?Fi |wireless )?network:? )[^\n]+/${1}[...]/gi;
+    $t =~ s/\b($APPARECCHIO) \((?!\d|[^)\n]*(?:inch|pollici|Retina|Late |Early |Mid |gen))[^)\n]+\)/$1 [...]/g;
     $t =~ s/\b($APPARECCHIO) (?:di|de|von|of) [^\n"',;()]+/$1 [...]/g;
     $t =~ s/[^\s"'(]+['\x{2019}]s (?=$APPARECCHIO\b)/[...] /g;
     return join "\n", map { my $r = $_; $r =~ s/($IPV4)/ip_o_versione($`, $1, $')/ge if $r =~ /\bver(?:s\w*)?\b/i; $r } split /\n/, $t, -1;
@@ -742,11 +746,12 @@ my %LEGGE = map { $_ => 1 } qw(ls cat head tail grep egrep fgrep ps uname sw_ver
 sub legge_e_basta {
     my $t = shift;
     $t =~ s{(?:[12]?>\s*/dev/null|2>&1)(?![\w./-])}{ }g;
-    return 0 if $t =~ /[\$`\\{}>]/;
+    return 0 if $t =~ m{[\$`\\{}>~*?\[]|/Users\b};             # con ~, /Users e * si arriva ai documenti: si chiede
     for my $p (split /[;&|\n()]/, $t) {
         next if $p !~ /\S/;
-        return 0 unless $p =~ m{\A\s*(?:/(?:usr/)?s?bin/)?(\w+)(?=\s|\z)(.*)}s && $LEGGE{$1};
-        return 0 if $1 eq 'log' && $2 !~ /\A\s+(?:show|stats)\b/ || $1 eq 'sysctl' && $2 =~ /=|\s-\w*w/;
+        my ($quale, $resto) = $p =~ m{\A\s*(?:/(?:usr/)?s?bin/)?(\w+)(?=\s|\z)(.*)}s or return 0;
+        return 0 if !$LEGGE{$quale} || $quale eq 'log' && $resto !~ /\A\s+(?:show|stats)\b/ || $quale eq 'sysctl' && $resto =~ /=|\s-\w*w/
+            || $quale eq 'ls' && $resto =~ /\s-\w*R/ || $quale =~ /grep\z/ && $resto =~ /\s-(?:\w*[rR]|-\w*recurs|d\b)/;
     }
     return 1;
 }
@@ -760,17 +765,20 @@ my $PERICOLO = qr{(?<![\w.-])(?:rm|rmdir|unlink|srm|dd|diskutil|gpt|fdisk|pdisk|
     |/dev/r?disk|/(?:Documents|Desktop|Downloads|Pictures|Movies|Music|Volumes)\b|Library/(?:Mail|Messages|Safari|Keychains|Mobile|Cookies|Containers|CloudStorage)}xi;
 # Mai un comando che chiede, legge o dà una password. Quella di accesso può essere ancora la proposta della guida, che è pubblica: chi
 # assiste la conosce, quindi darla da sé a sudo, su, osascript, dscl o security vorrebbe dire diventare amministratore senza nessuno.
-my $VIETATO = qr{hidden\s+answer|administrator\s*privileges|osascript\b.*password|SUDO_ASKPASS|kcpassword|shadowhash|accountpolicydata
-    |\bsudo\s+["']*[-\$`]|(?<![\w./~-])(?:/usr/bin/)?su(?![\w./=-])
-    |\bdscl\b.*(?:passwd|authonly|\s-[pu]\b)|\bsecurity\b.*(?:password|keychain|authoriz|\s-[pw]\b)|\bsysadminctl\b.*password
-    |(?<![\w./-])(?:/usr/s?bin/)?(?:passwd|expect|kinit|dsenableroot|fdesetup|login)(?![\w./=-])}xis;
+# Un aiuto contro gli sbagli, non una barriera. sudo solo come prima parola: lì la password la chiede macOS.
+my $COMANDO = qr{(?:\A|[;&|(\n`\{!]|(?<![\w./-])(?:sudo|exec|command|env|nohup|time|xargs|then|do|else)\s)\s*(?:\w+=\S*\s+)*(?:/[\w/.]*/)?};
+my $VIETATO = qr{hidden\s+answer|administrator\s*privileges|osascript\b.*password|SUDO_ASKPASS|kcpassword|shadowhash
+    |(?<!\A)(?<![\w.-])sudo(?![\w.-])|\Asudo\s+(?!-v\s*\z)["']*[-\$`]
+    |\bdscl\b.*(?:passwd|authonly|\s-[pu]\b)|\bdseditgroup\b.*\s-[pu]\b|\bsysadminctl\b.*password
+    |\bsecurity\b.*(?:password|keychain|authoriz|execute-with-privileges|\s-[pw]\b)
+    |$COMANDO(?:su|passwd|expect|kinit|dsenableroot|fdesetup|login)(?![\w./=-])}xis;
 
 sub semplice { my $t = shift; $t =~ s/\\\n|['"\\]//g; return $t }    # r''m, "dd" e simili
 sub pericoloso {    # si chiede a chi è davanti
     my $t = shift =~ s/\A\s*sudo\s+(?!-)//r;               # con sudo c'è già la richiesta di macOS
     return !si_vede_intero($t) || !legge_e_basta($t) || $t =~ $PERICOLO || semplice($t) =~ $PERICOLO ? 1 : 0;
 }
-sub vietato { my $t = shift; return $t =~ $VIETATO || semplice($t) =~ $VIETATO ? 1 : 0 }
+sub vietato { my $t = shift =~ s/\A\s+//r; return $t =~ $VIETATO || semplice($t) =~ $VIETATO ? 1 : 0 }
 
 # pid => inizio di quello che è vivo e nato dai pid dati, compresi: i figli, e chi è rimasto nel loro gruppo anche se il padre
 # è già finito. Un pid con un altro inizio è un altro processo; un inizio non dato vuol dire «appena avviato da noi».
@@ -870,6 +878,7 @@ my ($numero, $letto, $punto, $aperta, @uscita) = (int(time * 1000), 0, 0, 0);
 my ($prossimo_giro, $pausa, $rete_occupata, $collegato_da) = (0, 1, 0, 0);
 my (%figli, @coda_lavori, $lavoro);
 my ($privati_pronti, $privati_scade, $privati_in_corso) = (0, 0, 0);
+my $blocco = 0;                                           # chiesto il controllo completo, ma la password risulta quella pubblica
 my ($comandi, $comando, %rimasti) = (0);                  # controllo completo acceso; comando in corso; lasciati in sottofondo
 my ($vista, $guardata, $guarda_in_corso, $inviati, $acceso) = (0, 0, 0, 0, 0);
 my ($rapporto_stato, $rapporto_file, $scritto, $registro) = ('', '', '');
@@ -909,8 +918,8 @@ sub scrivi_stato {
     my %doc = (
         fase => $ospite ? 'chiede' : $fase, codice => $codice, portalino => $url, chi => $chi, errore => $avviso || $errore, italiano => $ITALIANO,
         ospite => $ospite ? $ospite->{nome} : '', ospite_cid => $ospite ? $ospite->{chiave} : '', righe => \@elenco,
-        richiesta => $richiesta ? { id => $richiesta->{chiave}, map { $_ => $richiesta->{$_} } grep { defined $richiesta->{$_} } qw(passo nome testo parola consiglio) } : undef,
-        comandi => $comandi, in_corso => $comando ? 1 : 0, rapporto => $rapporto_stato, file => $rapporto_file,
+        richiesta => $richiesta ? { id => $richiesta->{chiave}, map { $_ => $richiesta->{$_} } grep { defined $richiesta->{$_} } qw(passo nome testo parola) } : undef,
+        comandi => $comandi, blocco => $blocco, in_corso => $comando ? 1 : 0, rapporto => $rapporto_stato, file => $rapporto_file,
         manca_indirizzo => indirizzo() eq '' ? 1 : 0, versione => $VERSIONE);
     return terminale_mostra(\%doc) if $terminale;
     spingi_stato();
@@ -1074,22 +1083,36 @@ sub ricevi {
     }
 }
 
-# La password di accesso è ancora quella proposta dalla guida? La guida lascia scritto se l'ha messa lei, macOS quando è stata
-# cambiata. Non si prova e non si manda niente; se non si può sapere del cambio il consiglio resta, detto con un «se».
+# La password di accesso è ancora quella proposta dalla guida, che è pubblica? Allora chi assiste la conosce, e il controllo completo
+# non si accende. Si sa da due cose che cambia solo root: il file che la guida lascia sul disco (quale delle due, mai la password) e
+# la data dell'ultimo cambio tenuta da macOS. Nel dubbio vale come pubblica. Niente variabili d'ambiente qui; la password non si prova.
+my $ACCESSO = '/usr/local/hackmate/accesso.conf';
+sub di_root {    # di root, e scrivibili solo da lui
+    for (@_) { my @s = lstat; return 0 if !@s || -l _ || $s[4] != 0 || $s[2] & 022 }
+    return 1;
+}
 sub ancora_di_base {
-    my ($conf, $regole) = @_;
-    return 0 if $conf !~ /^HML_ACCESSO=["']?base\b/m;
+    my ($accesso, $regole) = @_;
+    my ($quale) = $accesso =~ /\AHML_ACCESSO='(base|scelta)'\n/;
+    return 0 if ($quale // '') eq 'scelta';
     my ($xml) = $regole =~ /(<plist.*<\/plist>)/s;
     my $d = $xml ? plist($xml) : {};
     my ($nata, $cambiata) = map { ($d->{$_} // '') =~ /^(\d+)/ ? $1 : 0 } qw(creationTime passwordLastSetTime);
-    return $cambiata > $nata + 60 ? 0 : 1;
+    $nata ||= $quale && $accesso =~ /^HML_ACCESSO_ORA=(\d+)$/m ? $1 : 0;    # un utente messo sul disco dalla guida può non avere la data di nascita
+    return $nata && $cambiata > $nata + 60 ? 0 : 1;
 }
-
-sub consiglio_password {
-    my $conf = leggi_byte($ENV{HML_ASSIST_CONF} || '/usr/local/hackmate/assistenza.conf', 10_000);
-    return '' unless ancora_di_base($conf, $conf =~ /HML_ACCESSO/ ? prog(8, '/usr/bin/dscl', '.', '-read', '/Users/' . (getpwuid $<)[0], 'accountPolicyData') : '');
-    return L('Prima, se non l\'hai già fatto, cambia la password del Mac in Impostazioni di Sistema, Utenti e gruppi: quella proposta dalla guida è pubblica, e chi ti aiuta la conosce.',
-        'First, if you have not done it yet, change the Mac password in System Settings, Users & Groups: the one suggested by the guide is public, and your helper knows it.');
+sub password_pubblica {
+    return ancora_di_base(di_root('/usr/local', dirname($ACCESSO), $ACCESSO) ? leggi_byte($ACCESSO, 200) : '',
+        prog(8, '/usr/bin/dscl', '.', '-read', '/Users/' . (getpwuid $<)[0], 'accountPolicyData'));
+}
+sub controllo_negato {    # l'esito per chi assiste, se il controllo completo non si può accendere; alla finestra la spiegazione
+    my $r = shift;
+    $blocco = password_pubblica();
+    return 0 unless $blocco;
+    riga(L('Controllo completo rifiutato: prima va cambiata la password del Mac', 'Full control refused: the Mac password must be changed first'), 'male');
+    esito($r, 'errore', L('Non si accende: la password del Mac risulta ancora quella pubblica proposta dalla guida, o non si riesce a sapere se è stata cambiata. La cambia chi è davanti, in Impostazioni di Sistema, Utenti e gruppi. Controlli e rapporto funzionano',
+        'It cannot be turned on: the Mac password still appears to be the public one suggested by the guide, or it is not possible to tell if it was changed. Who is at the Mac changes it in System Settings, Users & Groups. Checks and report work'));
+    return 1;
 }
 
 sub esegui {
@@ -1106,7 +1129,8 @@ sub esegui {
     }
     return esito($r, 'ok', L('È già acceso', 'It is already on')) if $passo eq 'comandi' && $comandi;
     return esito($r, 'errore', L('C\'è già una richiesta che aspetta risposta', 'Another request is still waiting')) if $richiesta;
-    domanda($r, $passo eq 'comandi' ? (parola => L('ACCETTO', 'ACCEPT'), consiglio => consiglio_password()) : ());
+    return if $passo eq 'comandi' && controllo_negato($r);
+    domanda($r, $passo eq 'comandi' ? (parola => L('ACCETTO', 'ACCEPT')) : ());
     riga(L('Chiede: ', 'Asks: ') . $r->{nome});
     esito($r, 'attesa', L('Aspetto il sì sul computer', 'Waiting for the yes on the computer'));
 }
@@ -1385,6 +1409,7 @@ sub risposta {
         return esito($f, 'errore', L('Rifiutato sul computer', 'Refused on the computer'));
     }
     if ($f->{passo} eq 'comandi') {
+        return if controllo_negato($f);
         ($comandi, $acceso, $vista, $guardata) = (1, time, time, 0);
         riga(L('Controllo completo acceso per ', 'Full control on for ') . $chi);
         esito($f, 'ok', L('Controllo completo acceso', 'Full control is on'));

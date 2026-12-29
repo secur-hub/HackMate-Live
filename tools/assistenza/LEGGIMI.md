@@ -71,9 +71,12 @@ solo script per programmi di macOS: `finestra.js` (`osascript`) è la finestra, 
   riquadro. Se è diverso non parte niente. Lo stato va alla finestra in un tubo, non in un file che un comando potrebbe riscrivere.
 - La password di amministratore la chiede la finestra di macOS; i comandi che potrebbero chiederla o leggerla si rifiutano, come
   quelli da amministratore troppo lunghi per leggersi tutti nella richiesta.
-- La password proposta dalla guida è pubblica: i comandi che ne danno una a `sudo`, `su`, `osascript`, `dscl` o `security` si
-  rifiutano, e se risulta ancora quella la finestra consiglia di cambiarla prima di ACCETTO. Lo dicono `HML_ACCESSO='base'`,
-  scritto dalla guida, e la data dell'ultimo cambio tenuta da macOS; la password non si prova e non si manda mai.
+- **La password proposta dalla guida è pubblica**, quindi finché risulta quella il controllo completo non si accende: restano i
+  controlli e il rapporto. Lo dicono `/usr/local/hackmate/accesso.conf`, file di root che la guida lascia sul disco
+  (`hana.write_access()`, riga `HML_ACCESSO='base'` o `'scelta'`), e la data dell'ultimo cambio tenuta da macOS. Se manca il file, se
+  non è di root o se la data non si legge, vale come pubblica. La password non si prova e non si manda mai.
+- I comandi che danno una password a `su`, `osascript`, `dscl`, `security` e simili si rifiutano, e `sudo` vale solo come prima
+  parola del comando. Anche questo aiuta contro gli sbagli e non è una barriera: un testo si può sempre scrivere in un altro modo.
 - Se non si riesce a sapere se lo schermo è sbloccato, o se la finestra non si vede bene, il controllo completo si spegne.
 - `pulisci_live()` ripete le regole di `hmlassist.pulisci()` e `usciti_male()` è in tutti e due: vanno cambiate insieme.
 - Con macOS spento, dalla live, il controllo `macos` legge gli stessi registri dal suo disco con `anathema-media`, senza montarlo.

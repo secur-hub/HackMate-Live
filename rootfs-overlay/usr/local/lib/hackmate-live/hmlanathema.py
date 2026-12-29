@@ -652,9 +652,12 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
     (work_dir() / "logs").mkdir(parents=True, exist_ok=True)
     try:
         sync_scripts()
-        if phase == "scrivi" and ASSIST in (extra or {}).get("HML_NEL_DISCO", "").split():
-            write_assist_conf(chroot_dir() / "hml/nel-disco" / ASSIST / "radice/usr/local/hackmate/assistenza.conf",
-                              (extra or {}).get("HML_ACCESSO") == "base")
+        if phase == "scrivi":
+            adds = (extra or {}).get("HML_NEL_DISCO", "").split()
+            if ASSIST in adds:
+                write_assist_conf(chroot_dir() / "hml/nel-disco" / ASSIST / "radice/usr/local/hackmate/assistenza.conf")
+            if write_access((extra or {}).get("HML_ACCESSO", "")):
+                extra = dict(extra, HML_NEL_DISCO=" ".join([*adds, "accesso"]))
     except OSError as exc:
         hs.log(f"anathema scripts: {exc}")
         return False, L("Non riesco a preparare lo script di costruzione.", "The build script could not be prepared.")
@@ -1627,17 +1630,28 @@ def assist_address() -> str:
     return url
 
 
-def write_assist_conf(file: Path, base_password: bool = False) -> bool:
-    """Le righe che legge motore.pl: l'indirizzo, se è buono, e se la password di accesso è quella proposta dalla guida
-    (solo il fatto, per consigliare di cambiarla). Nessun codice, nessuna password. Senza niente da dire niente file."""
+def write_assist_conf(file: Path) -> bool:
+    """La riga che legge motore.pl. Non c'è altro: nessun codice, nessuna password. Senza un indirizzo buono niente file."""
     file.unlink(missing_ok=True)
     url = assist_address()
-    text = (f"HML_ASSIST_URL='{url}'\n" if url else "") + ("HML_ACCESSO='base'\n" if base_password else "")
-    if not text:
+    if not url:
         return False
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(text, encoding="ascii", newline="\n")
+    file.write_text(f"HML_ASSIST_URL='{url}'\n", encoding="ascii", newline="\n")
     return True
+
+
+def write_access(kind: str) -> str:
+    """Quale password di accesso va sul disco, 'base' (la proposta della guida, che è pubblica) o 'scelta': solo questo, mai la
+    password. Diventa un file di root nel macOS installato, e finché è 'base' HackMate Assistenza non accende il controllo
+    completo. Ritorna il nome dell'aggiunta per HML_NEL_DISCO, vuoto se non c'è niente da dire."""
+    file = chroot_dir() / "hml/nel-disco/accesso/radice/usr/local/hackmate/accesso.conf"
+    file.unlink(missing_ok=True)
+    if kind not in ("base", "scelta"):
+        return ""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(f"HML_ACCESSO='{kind}'\nHML_ACCESSO_ORA={int(time.time())}\n", encoding="ascii", newline="\n")
+    return "accesso"
 
 
 def copy_assist(part: str, fstype: str = "vfat") -> tuple[bool, str]:
