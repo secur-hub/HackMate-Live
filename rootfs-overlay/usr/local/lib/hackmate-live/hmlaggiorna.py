@@ -15,6 +15,9 @@ Come va (il lavoro lo fa il caricatore di Anathema 0.1.5, crates/anathema-xboot/
 
 Si aggiornano i dischi che hanno la nostra scheda (hackmate-installato.json, dalla 1.13), con lo stesso macOS e la stessa
 Anathema. Gli altri si riconoscono, si spiega perché, e non si scrive niente.
+
+Il caricatore resta quello del disco: non ha una partenza di prova, e uno sbagliato non fa partire più niente. Se quello della
+chiavetta è diverso si dice, e se la versione nuova ne ha bisogno (FACOLTATIVE) non si aggiorna.
 """
 
 from __future__ import annotations
@@ -46,6 +49,9 @@ LOADERS = ("EFI/BOOT/BOOTX64.EFI", "EFI/Anathema/BOOTX64.EFI")
 # le porte USB: usbmap.txt può essere scritto a mano, usbseen.txt lo scrive il caricatore quando trova una porta nuova. Non si
 # toccano mai, e se cambiano il disco non è «modificato»
 PORTE = (A + "usbmap.txt", A + "usbseen.txt")
+# Le nostre correzioni al caricatore (patches/<versione>/*.patch che toccano anathema-xboot) di cui kernel e driver nuovi NON
+# hanno bisogno: con il caricatore di prima partono lo stesso. Una che non è qui vale come necessaria e ferma l'aggiornamento
+FACOLTATIVE = ("07-porte-usb-ricordate.patch",)     # ricorda le porte usate; senza, le sceglie come prima
 MAX_TRIES = 3                       # update.rs: a 3 il caricatore rimette i file di prima
 FORMATO, BUILD = 1, "26C62"         # come in anathema/installato.py
 MB = 1 << 20
@@ -310,6 +316,7 @@ class Piano:
     version: str
     previous: str
     driver: list[str] = field(default_factory=list)     # che cosa cambia nei driver, letto dai file
+    caricatore: bool = False            # quello della chiavetta è diverso, e sul disco resta il suo
 
 
 def _nome(live: str, commit: str, fixes: str) -> str:
@@ -331,11 +338,11 @@ def _argomenti(line: str, before: list[str], after: list[str]) -> str:
 
 def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: str,
             metal: Callable[[str], str] = lambda _path: "", ammessi: Callable[[str], list] | None = None,
-            correzioni: list[Correzione] | None = None) -> Piano:
+            correzioni: list[Correzione] | None = None, caricatore: tuple[str, ...] = ()) -> Piano:
     """Che cosa cambiare. nuovi: i file del caricatore pronto con le stesse scelte ({percorso: byte}); metal: lo SHA-256 del
     pezzo di questa chiavetta che va in quel punto del volume, "" se non c'è; ammessi: le parole note degli argomenti
-    (installato.argomenti); correzioni: quelle che la collezione nuova deve avere se il disco le ha. Rifiuto se qualcosa non
-    torna. Non scrive."""
+    (installato.argomenti); correzioni: quelle che la collezione nuova deve avere se il disco le ha; caricatore: le correzioni al
+    caricatore senza cui i file nuovi non vanno. Rifiuto se qualcosa non torna. Non scrive."""
     correzioni = correzioni or []
     data = controlla_scheda(fat, live, commit)
     choices = data["scelte"]
@@ -344,6 +351,13 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
                         "aggiornamento non sarebbe sicuro. Non ho scritto niente.",
                         "macOS 27's loader on that disk is not ours or cannot go back by itself: without that an update would "
                         "not be safe. I wrote nothing."))
+    ours = next((d for n, d in nuovi.items() if n.lower() == LOADERS[0].lower()), b"")
+    other = bool(ours) and any(d != ours for d in map(fat.read, LOADERS) if _nostro(d))
+    if other and caricatore:
+        raise _reinstalla(L(f"La versione nuova ha bisogno anche del caricatore nuovo ({caricatore[0]}), e questa funzione non lo "
+                            "cambia: con quello di prima macOS 27 potrebbe non partire.",
+                            f"The new version also needs the new loader ({caricatore[0]}), and this function does not change it: "
+                            "with the old one macOS 27 might not start."))
     if fat.find(A + "xargs-try.txt"):
         raise Rifiuto(L("C'è già una prova dei processori pronta su quel disco: falla, o toglila da «Processori», poi riprova.",
                         "A processor test is already waiting on that disk: do it, or remove it from \"Processors\", then try "
@@ -436,7 +450,7 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
         known[name] = entry
     data["efi"] = [known[n] for n in sorted(known)]
     change[SCHEDA] = (json.dumps(data, ensure_ascii=False, indent=1) + "\n").encode()
-    return Piano(change, _nome(live, commit, fixes), before, news)
+    return Piano(change, _nome(live, commit, fixes), before, news, other)
 
 
 # -- scrivere ----------------------------------------------------------------------------------------------------------
@@ -656,6 +670,13 @@ def _correzioni() -> list[Correzione]:
                         "shorter graphics wait (10-second screen freezes)"), "attesa_grafica", stato, m.originale)]
 
 
+def _caricatore() -> tuple[str, ...]:
+    """Le correzioni al caricatore di questa versione di cui i file nuovi hanno bisogno."""
+    folder = hana.script_dir() / "patches" / hana.ANATHEMA_REV[:7]
+    return tuple(p.name for p in sorted(folder.glob("*.patch"))
+                 if p.name not in FACOLTATIVE and "\n+++ b/crates/anathema-xboot/" in p.read_text(encoding="utf-8"))
+
+
 def _metal(path: str) -> str:
     try:
         return hashlib.sha256((hana.work_dir() / "metal/radice" / path.lstrip("/")).read_bytes()).hexdigest()
@@ -671,7 +692,7 @@ def _piano(dev: str) -> Piano:
     with Fat(dev) as fat:
         fat.check()
         return prepara(fat, files, live, commit, hana.patch_mark(), _metal,
-                       lambda line: _di_anathema("installato").argomenti(line, ""), _correzioni())
+                       lambda line: _di_anathema("installato").argomenti(line, ""), _correzioni(), _caricatore())
 
 
 @contextmanager
@@ -751,6 +772,12 @@ def anteprima(d: dict) -> tuple[bool, str]:
             text += ["", L("Driver che cambiano:", "Drivers that change:"), *("  " + x for x in p.driver[:12])]
             if len(p.driver) > 12:
                 text.append(L(f"  e altri {len(p.driver) - 12}", f"  and {len(p.driver) - 12} more"))
+        text += ["", L("Cambiano driver, kernel e impostazioni di avvio. Il caricatore resta quello che c'è già su quel disco"
+                       + (": quello di questa chiavetta è più nuovo, ma le sue novità arrivano solo reinstallando." if p.caricatore
+                          else ", uguale a quello di questa chiavetta."),
+                       "Drivers, kernel and start settings change. The loader stays the one already on that disk"
+                       + (": this stick's is newer, but what is new in it only comes by reinstalling." if p.caricatore
+                          else ", the same as this stick's."))]
         return "\n".join(text)
     return _fai(d, do)
 

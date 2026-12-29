@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "rootfs-overlay/usr/local/lib/hackmate-live"))
 os.environ.setdefault("HML_RUN", tempfile.mkdtemp(prefix="hml-agg-"))      # come le altre prove: hmlsys si carica una volta sola
@@ -582,6 +583,25 @@ class Rifiuti(_Disco):
     def test_another_loader(self):
         self.disco({**nostri(), "EFI/BOOT/BOOTX64.EFI": b"MZ OpenCore"}, scheda(nostri()))
         self.rifiuta("caricatore")
+
+    def test_the_loader_stays_the_disks(self):
+        same = {**pronto(), "EFI/BOOT/BOOTX64.EFI": LOADER}
+        self.assertFalse(self.piano(files=same, caricatore=("08-serve.patch",)).caricatore)
+        p = self.piano()
+        self.assertTrue(p.caricatore)
+        self.assertFalse([n for n in p.nuovi if "EFI" in n])
+        self.rifiuta("08-serve.patch", "bisogno anche del caricatore", caricatore=("08-serve.patch",))
+
+    def test_a_loader_fix_nobody_looked_at_counts_as_needed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "patches" / ag.hana.ANATHEMA_REV[:7]
+            folder.mkdir(parents=True)
+            for name, path in (("03-altro.patch", "tools/x.sh"), ("08-nuova.patch", "crates/anathema-xboot/src/main.rs"),
+                               (ag.FACOLTATIVE[0], "crates/anathema-xboot/src/usbmap.rs")):
+                (folder / name).write_text(f"perché\n--- a/{path}\n+++ b/{path}\n", encoding="utf-8")
+            with mock.patch.object(ag.hana, "script_dir", lambda: Path(tmp)):
+                self.assertEqual(ag._caricatore(), ("08-nuova.patch",))
+        self.assertEqual(ag._caricatore(), (), "una correzione nuova al caricatore: i driver ne hanno bisogno? (FACOLTATIVE)")
 
     def test_a_list_that_is_not_whole(self):
         bad = bytearray(DISCO)
