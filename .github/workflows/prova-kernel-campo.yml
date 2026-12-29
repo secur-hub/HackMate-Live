@@ -1,32 +1,15 @@
-# Solo in questo ramo di prova: monta-dmg, con e senza il 150 finto della quarantena.
+# Solo in questo ramo di prova: «Apri DMG», costruzione e collaudo.
 name: prova-kernel-campo
 on: { workflow_dispatch: {} }
 permissions: { contents: read }
 jobs:
-  monta:
+  apri:
     strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-26-intel] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          set +e; sw_vers -productVersion; uname -m; csrutil status
-          F=/System/Library/PrivateFrameworks/DiskImages2.framework/DiskImages2
-          echo "== quarantena in DiskImages2"; dyld_info -imports $F 2>/dev/null | grep -oE '_qtn_[a-z_]+' | sort -u | tr '\n' ' '; echo
-          dyld_info -imports $F | grep qtn_file_init_with_fd; dyld_info -exports /usr/lib/system/libquarantine.dylib | grep -E 'init_with|re-export'
-          cd tools/monta-dmg; mkdir -p u
-          clang -arch x86_64 -mmacosx-version-min=13.0 -dynamiclib -install_name @executable_path/quarantena.dylib quarantena.c libquarantine.tbd -o u/quarantena.dylib || exit 1
-          clang -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -framework Foundation monta-dmg.m u/quarantena.dylib -o u/monta-dmg || exit 1
-          codesign -s - -f u/quarantena.dylib u/monta-dmg; otool -L u/quarantena.dylib
-          mkdir n; echo ciao > n/ciao.txt
-          hdiutil create -quiet -fs HFS+ -volname ProvaHFS -format UDZO -srcfolder n hfs.dmg; hdiutil create -quiet -fs APFS -volname ProvaAPFS -format ULFO -srcfolder n apfs.dmg
-          cp hfs.dmg segnato.dmg; xattr -w com.apple.quarantine '0081;00000000;Safari;' segnato.dmg
-          giro() { echo "--- $1: $2"; env $1 HML_PARLA=1 ./u/monta-dmg $2 > o.txt 2>&1; echo "esce $?"; cut -c1-400 o.txt; sleep 3; mount | grep /Volumes/Prova; cat /Volumes/Prova*/ciao.txt 2>/dev/null
-            d=$(grep -oE 'disk[0-9]+' o.txt | head -1); grep -q agganciato o.txt && hdiutil detach -quiet $d; }
-          HML_ELENCO=1 ./u/monta-dmg /non-esiste.dmg 2>/dev/null
-          for d in hfs apfs segnato; do giro A=1 $d.dmg; done
-          giro "HML_SIMULA=1 HML_SENZA_RIMEDIO=1" hfs.dmg
-          for d in hfs apfs segnato; do giro HML_SIMULA=1 $d.dmg; done
+      - run: sw_vers -productVersion; mkdir u && bash tools/apri-dmg/costruisci.sh u && (cd u && tar czf app.tgz 'Apri DMG.app')
       - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: "monta-${{ matrix.os }}", path: tools/monta-dmg/u }
+        with: { name: "apri-${{ matrix.os }}", path: u/app.tgz }
+      - run: bash tools/apri-dmg/prova.sh u
