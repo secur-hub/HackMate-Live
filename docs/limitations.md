@@ -360,7 +360,7 @@ it neither replaces nor modifies it.
   another computer.
 - **While the screen is locked macOS 27 refuses new sticks**: it ejects them a second
   after seeing them. It is an Apple rule, not a fault (seen in the simulator). Unlock the
-  screen before plugging them in.
+  screen before plugging them in. If yours was already in, unplug it and plug it in again.
 - **Disks in a BIOS RAID (Intel RST and the like): unplug them before starting
   macOS 27.** macOS sees each disk on its own and may write to it, so the two halves of
   a RAID are no longer the same. Anathema's own installer has a driver that prevents

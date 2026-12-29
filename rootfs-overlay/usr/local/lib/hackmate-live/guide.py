@@ -1135,10 +1135,12 @@ class AnathemaScreen(StepScreen):
         lines += ["", f"{s.badge('info')} " + L(
             "[b]Chiavette e dischi USB in macOS 27:[/b] usa FAT32 o exFAT. NTFS, dischi Mac cifrati di vecchio tipo e la parte "
             "Linux di questa chiavetta non si aprono, e macOS non avvisa. Non premere mai «Inizializza»: cancella tutto. "
-            "Con lo schermo bloccato macOS rifiuta le chiavette nuove: sbloccalo prima di infilarle.",
+            "Con lo schermo bloccato macOS rifiuta le chiavette nuove: sbloccalo prima di infilarle. Se l'avevi già "
+            "infilata, toglila e rimettila.",
             "[b]USB sticks and disks in macOS 27:[/b] use FAT32 or exFAT. NTFS, old-style encrypted Mac disks and the Linux "
             "part of this stick do not open, and macOS does not say so. Never press \"Initialize\": it erases everything. "
-            "While the screen is locked macOS refuses new sticks: unlock it before plugging them in.")]
+            "While the screen is locked macOS refuses new sticks: unlock it before plugging them in. If yours was "
+            "already in, unplug it and plug it in again.")]
         return lines
 
     def _login_lines(self) -> list[str]:
