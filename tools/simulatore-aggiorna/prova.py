@@ -83,7 +83,7 @@ def accendi(nome: str, minuti: float, fino: tuple = ()) -> tuple[str, str]:
     log.unlink(missing_ok=True)
     (LAVORO / "mon.sock").unlink(missing_ok=True)
     subprocess.run(["docker", "run", "-d", "--name", "vm", "--privileged", "--device", "/dev/kvm", "-v", "/work:/work", "hml-qemu",
-                    "qemu-system-x86_64", "-machine", "q35,accel=kvm,smm=on", "-cpu", CPU, "-m", "8G", "-smp", "1", "-vga", "none",
+                    "qemu-system-x86_64", "-machine", "q35,accel=kvm,smm=on", "-cpu", CPU, "-m", "8G", "-smp", "1", "-vga", "none", "-nic", "none",
                     "-display", "none", "-global", "driver=cfi.pflash01,property=secure,value=on",
                     # come prova-base-nuova.yml, che arriva alla scrivania: scheda video dietro una porta PCIe, disco SATA
                     "-global", "ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off",

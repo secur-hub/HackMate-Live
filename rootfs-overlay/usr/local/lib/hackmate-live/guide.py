@@ -563,8 +563,9 @@ def cpu_rescue_name() -> str:
 
 
 def update_name() -> str:
-    """La voce del menu F9 che aggiorna i file di avvio di un macOS 27 già installato."""
-    return L("Aggiorna un macOS 27 già installato, senza reinstallare", "Update an installed macOS 27, without reinstalling")
+    """La voce del menu F9 che porta driver e correzioni nuovi a un macOS 27 già installato. Non dice «aggiorna Anathema»: se
+    cambia la versione di Anathema si rifiuta (hmlaggiorna.controlla_scheda)."""
+    return L("Aggiorna le correzioni di un macOS 27 già installato", "Update the fixes of an installed macOS 27")
 
 
 class AnathemaScreen(StepScreen):
@@ -5204,9 +5205,9 @@ class Guide(App):
             if d["stato"] == "tornata":
                 choices.append(("subito", L("La prova era già andata bene: aggiorna e tieni", "The test already went well: update and keep")))
             text += "\n\n" + L(
-                "Cambio solo i file di avvio: i tuoi file, i programmi, le scelte e il Wi-Fi restano. Prima salvo una copia sulla "
+                "Aggiorno driver e correzioni di HackMate-Live, non la versione di Anathema né macOS. I tuoi file, i programmi, le scelte e il Wi-Fi restano. Prima salvo una copia sulla "
                 "chiavetta; se la corrente manca, macOS 27 torna com'era.",
-                "I change only the start files: your files, programs, choices and Wi-Fi stay. First I save a copy on the stick; if "
+                "I update HackMate-Live's drivers and fixes, not the Anathema version nor macOS. Your files, programs, choices and Wi-Fi stay. First I save a copy on the stick; if "
                 "the power goes, macOS 27 goes back to how it was.")
         if d["stato"] == "confermata":
             choices.append(("indietro", L("Torna alla versione di prima", "Go back to the previous version") + f": {d.get('prima') or '?'}"))

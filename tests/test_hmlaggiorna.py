@@ -568,7 +568,7 @@ class Rifiuti(_Disco):
     def test_other_versions(self):
         for change, word in (({"hackmate_live": "1.20"}, "più nuova"), ({"formato": 2}, "più nuova"),
                              ({"macos": {"versione": "27.4", "build": "26D10"}}, "26D10"),
-                             ({"anathema": {"commit": "f" * 40, "certo": True}}, "Anathema"),
+                             ({"anathema": {"commit": "f" * 40, "certo": True}}, "non Anathema"),
                              ({"anathema": {"commit": REV, "certo": False}}, "copia personale"), ({"efi": 3}, "rovinata")):
             with self.subTest(word):
                 self.disco(nostri(), {**scheda(nostri()), **change})

@@ -302,10 +302,10 @@ def controlla_scheda(fat: Fat, live: str, commit: str) -> dict:
                             f"The macOS on this disk is another version (build {data['macos']['build']}, here {BUILD})."))
     if data["anathema"]["commit"] != commit:
         # il caricatore, il kernel e i driver di Anathema vanno insieme: cambiare anche il caricatore non si fa ancora
-        raise _reinstalla(L("Fra quel disco e questa chiavetta è cambiata anche Anathema, con il suo caricatore: questa "
-                            "versione di HackMate-Live sa aggiornare soltanto i driver.",
-                            "Between that disk and this stick Anathema changed too, with its loader: this version of "
-                            "HackMate-Live can only update the drivers."))
+        raise _reinstalla(L("Su quel disco c'è un'altra versione di Anathema. Questa voce aggiorna le correzioni e i driver di "
+                            "HackMate-Live, non Anathema.",
+                            "That disk has another version of Anathema. This entry updates HackMate-Live's fixes and drivers, not "
+                            "Anathema."))
     return data
 
 
