@@ -64,8 +64,8 @@ webkit() { # una pagina di prova servita da qui: WebKit la carica e la disegna (
 var g=c.getContext('webgl'),n=0,ok='no',s='nessuna',t0=performance.now();
 if(g){var e=g.getExtension('WEBGL_debug_renderer_info');s=g.getParameter(e?e.UNMASKED_RENDERER_WEBGL:g.RENDERER)}
 function f(){n++;t.textContent='fotogramma '+n;if(g){g.clearColor(0,1,(n%50)/50,1);g.clear(g.COLOR_BUFFER_BIT);
-if(n==5){var b=new Uint8Array(4);g.readPixels(9,9,1,1,g.RGBA,g.UNSIGNED_BYTE,b);ok=b[0]==0&&b[1]==255?'si':'sbagliata'}}
-if(performance.now()-t0<20000)requestAnimationFrame(f);else fetch('/esito?webgl='+ok+'&fotogrammi='+n+'&scheda='+encodeURIComponent(s))}
+if(n==2){var b=new Uint8Array(4);g.readPixels(9,9,1,1,g.RGBA,g.UNSIGNED_BYTE,b);ok=b[0]==0&&b[1]==255?'si':'sbagliata'}}
+if(performance.now()-t0<150000&&n<600)requestAnimationFrame(f);else fetch('/esito?webgl='+ok+'&fotogrammi='+n+'&secondi='+Math.round((performance.now()-t0)/1000)+'&scheda='+encodeURIComponent(s))}
 f()</script>
 PAGINA
   # un processo per connessione: Safari ne apre anche di vuote, in anticipo, e con «nc», una alla volta, la pagina poteva perdersi
@@ -83,7 +83,7 @@ SERVER
   k=0; while [ $k -lt 3 ] && ! grep -q 'GET / ' $f/richieste; do k=$((k + 1))
     /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a Safari http://127.0.0.1:8099/ 2>&1 | p WebKit
     i=0; while [ $i -lt 90 ] && ! grep -q 'GET / ' $f/richieste; do sleep 5; i=$((i + 5)); done; done
-  i=0; while [ $i -lt 120 ] && grep -q 'GET / ' $f/richieste && ! grep -q 'GET /esito' $f/richieste; do sleep 5; i=$((i + 5)); done
+  i=0; while [ $i -lt 240 ] && grep -q 'GET / ' $f/richieste && ! grep -q 'GET /esito' $f/richieste; do sleep 5; i=$((i + 5)); done
   sort $f/richieste | tr -d '\r' | cut -c1-60 | uniq -c | p richieste
   grep -q 'GET / ' $f/richieste && echo "HMLBN ESITO WebKit pagina SI (apertura $k)" || { echo "HMLBN ESITO WebKit pagina NO"
     fermo 120 /usr/bin/log show --last 6m --style compact --predicate '(process == "Safari" OR process BEGINSWITH "com.apple.WebKit") AND (messageType == error OR messageType == fault)' 2>/dev/null \
@@ -113,7 +113,8 @@ memoria() { # una riga: MB del sistema, della grafica e del programma più gross
   i=$(/usr/bin/curl -s -m 5 $s/schermo); echo "HMLBN memoria $(dall) s: $v scambio $z livello $(/usr/sbin/sysctl -n kern.memorystatus_vm_pressure_level) |$g |$r | schermo ${i:-?}"; }
 schermo_fermo() { # una volta sola: che cosa sta aspettando WindowServer quando allo schermo non arriva più niente
   echo "HMLBN schermo fermo da due minuti a $(dall) s"; fermo 60 /usr/bin/sample WindowServer 2 -mayDie -file /tmp/hml-s >/dev/null 2>&1
-  sed -n '/Call graph/,/Total number/p' /tmp/hml-s | grep -v '^ *$' | cut -c1-150 | head -45 | p campione
+  # di ogni filo il nome e le tre chiamate più interne: dice che cosa aspetta
+  sed -n '/Call graph/,/Total number/p' /tmp/hml-s | awk '/ Thread_/ {f(); print; n = 0; next} NF {r[n++ % 3] = $0} END {f()} function f(j, i) {for (j = 0; j < 3 && j < n; j++) {i = r[(n - (n < 3 ? n : 3) + j) % 3]; sub(/^[ +!:|]*/, "    ", i); print i}}' | cut -c1-150 | head -90 | p campione
   fermo 120 /usr/bin/log show --last 3m --style compact --predicate 'process == "WindowServer" AND (messageType == error OR messageType == fault)' 2>/dev/null \
     | cut -c25- | sed -E 's/0x[0-9a-f]+/N/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -12 | p campione; }
 carico() { # otto minuti, un'ora con attesa-lunga: video e disegno in Safari, rete senza sosta e finestre aperte e chiuse, tutto insieme
