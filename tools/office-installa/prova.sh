@@ -127,7 +127,7 @@ apri() { # nome programma [documento]; ATTESE = secondi, e dopo ogni attesa oltr
   # la finestra della privacy copre tutto: si sposta di lato, senza rispondere, e si misura quello che c'è sotto
   if grep -q 'NUIDialog' "$R/finestre.txt"; then entro 40 wine "$W/finestre.exe" scosta 2>/dev/null | tr -d '\r'; sleep 8; echo "-- finestra della privacy spostata"; finestre; misura "$n-sotto"; fi
   # Direct3D fermo: dove si trovano i fili, visti dal Mac (solo nomi di funzioni) e da Wine
-  if grep -q 'wined3d_cs" wait timed out' "$R/$n.log" || grep -q MsoSplash "$R/finestre.txt"; then echo "-- $n: fermo"
+  if grep -q 'wined3d_cs" wait timed out' "$R/$n.log" || grep -q MsoSplash "$R/finestre.txt"; then echo "-- $n: fermo, attese di Direct3D $(grep -c 'wined3d_cs" wait timed out' "$R/$n.log"), schermata iniziale $(grep -c MsoSplash "$R/finestre.txt")"
     local q=$(pgrep -f "Office16.$e.EXE" | tail -1); entro 60 sample "$q" 4 -file "$R/$n-campione.log" > /dev/null 2>&1; sleep 10; entro 60 sample "$q" 4 -file "$R/$n-campione2.log" > /dev/null 2>&1; WINEDEBUG=-all entro 150 wine winedbg --command 'bt all' > "$R/$n-fili.log" 2>/dev/null
     riassunto campione "$R/$n-campione.log"; riassunto campione "$R/$n-campione2.log"; riassunto fili "$R/$n-fili.log"; fi
   caduta "$n"; processi | grep -i -E 'office16|clicktorun' | cut -c1-120
@@ -178,13 +178,9 @@ if [ "$PROVE" = uso ]; then
   printf '{\\rtf1\\ansi Secondo documento di prova\\par}' > "$C/secondo.rtf"; printf 'mese;incasso\nuno;3\n' > "$C/secondo.csv"
   # I Mac di GitHub non hanno stampanti: deve bastare quella di riserva del motore, «PDF (Wine)»
   lpstat -p 2>&1 | cut -c1-80; wine reg query 'HKCU\Software\Microsoft\Windows NT\CurrentVersion\Windows' /v Device 2>/dev/null | grep REG_SZ
-  # Senza rete Excel apre lo stesso il file (giro 52396499879). In macOS 27 manca la Scrivania di Windows dell'utente: è quella la causa?
-  # Qui si toglie apposta, e poi si rimette
+  # Senza la Scrivania di Windows dell'utente Excel non apre i documenti (giro 52418915416). E PowerPoint cade?
   cartelle; D="$C/users/$(id -un)/Desktop"
-  for x in con senza; do spegni; [ $x = con ] || mv "$D" "$D-via"
-    WINEDEBUG=err+all,fixme+all,+file,+volume,+seh,+loaddll,warn+all wine 'C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE' 'C:\prova.csv' > "$R/scrivania-$x.log" 2>&1 < /dev/null & sleep 75
-    echo "== Excel $x Scrivania"; finestre | grep -E '^  EXCEL.EXE \[(XLMAIN|NUIDialog)' | cut -c1-130; CLASSI=NUIDialog misura | grep '^  \['; riassunto dopo "$R/scrivania-$x.log" prova.csv | grep -E '^--|Desktop' | head -12; chiudi_office
-    WINEDEBUG=err+all,fixme+all,warn+all,+seh,+file,+loaddll ATTESE='30 45' apri powerpoint-$x POWERPNT 'C:\scaletta.rtf' | grep -E '^(==|AVVIO|--.*caduto)|Unhandled|=>|^  POWERPNT.EXE \[(PPT|NUID)'; done
+  for x in con senza; do spegni; [ $x = con ] || mv "$D" "$D-via"; ATTESE='30 45' apri powerpoint-$x POWERPNT 'C:\scaletta.rtf' > "$R/scrivania.txt"; grep -E '^(==|AVVIO|--.*caduto)|Unhandled|=>|^  POWERPNT[.]EXE \[(PPT|NUID)' "$R/scrivania.txt"; done
   spegni; [ -e "$D" ] || mv "$D-via" "$D"
   prova_uso() { # programma tipo_di_finestra testo_copiato: documenti con l'automazione, poi finestre, menu e accesso con il mouse
     local prog=$1 cl=$2 t="$R/uso-$1.txt" p s pw; echo "== uso: $prog"; rm -f "$C/appunti.txt" "$C/fine.txt"
@@ -212,7 +208,8 @@ if [ "$PROVE" = uso ]; then
   }
   prova_uso excel XLMAIN incasso
   prova_uso word OpusApp 'Secondo documento'
-  CANALI=err+all,fixme+all,warn+all,+seh,+opc,+storage,+debugstr,+loaddll,+d2d,+d3d11,+dxgi,+gdi,+bitmap,+dc,+file prova_uso powerpoint PPTFrameClass "Secondo documento"; for x in 'salva con nome' 'salva una copia' PDF 'alla fine'; do riassunto tratto "$R/uso-powerpoint.log" "$x"; done
+  # Senza tracce pesanti: così i primi salvataggi arrivano prima che Office consideri scaduta la licenza, come succede a Word dopo un minuto
+  prova_uso powerpoint PPTFrameClass "Secondo documento"
   # Con la libreria Direct2D nuova (patch 51-54), che non è ancora nel motore
   spegni; find "$W/run/lib" "$C/windows/system32" -name d2d1.dll -not -path '*i386*' | while read -r f; do rm -f "$f"; cp "$W/pezzi/d2d1-prova.dll" "$f"; echo "Direct2D di prova: ${f#$W/}"; done
   # Che cosa manca a Direct2D quando Office disegna senza Direct3D: solo le chiamate agli effetti, mai testo né contenuto di file

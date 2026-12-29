@@ -9,10 +9,10 @@
 #include <vector>
 typedef std::vector<VARIANT> Lista;
 static DWORD partenza = GetTickCount();
-// Quando non riesce dice anche dopo quanto e se in quel momento una finestra di dialogo di Office teneva fermo il programma
+// Dice sempre dopo quanto, e quando non riesce se in quel momento una finestra di dialogo di Office teneva fermo il programma
 static void dice(const char *cosa, bool ok, const std::string &nota = "")
 {
-    HWND h = ok ? NULL : FindWindowW(L"NUIDialog", NULL); char p[90] = ""; if (!ok) sprintf(p, " (dopo %lu s, finestra di dialogo %s)", (unsigned long)((GetTickCount() - partenza) / 1000), h && IsWindowVisible(h) ? "aperta" : "assente");
+    HWND h = ok ? NULL : FindWindowW(L"NUIDialog", NULL); char p[90]; sprintf(p, " (dopo %lu s%s)", (unsigned long)((GetTickCount() - partenza) / 1000), ok ? "" : h && IsWindowVisible(h) ? ", finestra di dialogo aperta" : ", finestra di dialogo assente");
     printf("USO %s: %s%s%s%s\n", cosa, ok ? "si" : "no", nota.empty() ? "" : ", ", nota.c_str(), p); fflush(stdout); OutputDebugStringA((std::string("HMLSEGNO dopo ") + cosa).c_str());
 }
 static std::string utf(const WCHAR *w) { char b[600] = ""; if (w) WideCharToMultiByte(CP_UTF8, 0, w, -1, b, 599, 0, 0); for (char *p = b; *p; p++) if (*p == '\r' || *p == '\n') *p = ' '; return b; }
@@ -97,6 +97,7 @@ static int word()
     dice("incolla dal Mac in Word", ok && t.find(L"scritto dal Mac") != std::wstring::npos, e);
     ok = fai(sel, L"TypeText", Lista(1, V(L"scrivo io"))); e = errore; t = testo(ogg(d2, L"Content"), L"Text"); dice("scrivere nel documento", ok && t.find(L"scrivo io") != std::wstring::npos, e);
     puts("PRONTO"); fflush(stdout); aspetta_file(L"C:\\fine.txt", 1500);      // adesso si provano menu e finestre con il mouse
+    { Lista a; a.push_back(V(L"C:\\uso2.docx")); a.push_back(V(12L)); ok = fai(d1, L"SaveAs2", a); creato("salva con nome alla fine", ok, L"C:\\uso2.docx"); }
     dice("chiusura", fai(app, L"Quit", Lista(1, V(0L))), errore); return 0;
 }
 static int excel()
@@ -112,6 +113,7 @@ static int excel()
     dice("copia da Excel", fai(ogg(f, L"Range", Lista(1, V(L"A1:B2"))), L"Copy"), errore); puts("APPUNTI copiato"); fflush(stdout); aspetta_file(L"C:\\appunti.txt", 90);
     puts("PRONTO"); fflush(stdout); aspetta_file(L"C:\\fine.txt", 1500);
     c = ogg(f, L"Range", Lista(1, V(L"D7"))); fai(c, L"Select"); ok = fai(f, L"Paste"); e = errore; dice("incolla dal Mac in Excel alla fine", ok && testo(c, L"Value2").find(L"scritto dal Mac") != std::wstring::npos, e);
+    { Lista a; a.push_back(V(L"C:\\uso2.xlsx")); a.push_back(V(51L)); ok = fai(l, L"SaveAs", a); creato("salva con nome alla fine", ok, L"C:\\uso2.xlsx"); }
     if (l2) fai(l2, L"Close", Lista(1, V(0L)));
     fai(l, L"Close", Lista(1, V(0L))); dice("chiusura", fai(app, L"Quit"), errore); return 0;
 }
