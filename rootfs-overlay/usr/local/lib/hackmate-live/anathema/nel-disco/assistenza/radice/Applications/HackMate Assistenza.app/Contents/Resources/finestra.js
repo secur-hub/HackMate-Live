@@ -402,7 +402,7 @@ function run(argv) {
       if (!attiva && adesso - nata < 15000) { if (app.isActive) attiva = true; else avanti(); }      // all'apertura viene davanti da sola
       if (d && d.comandi && w.isVisible && !w.isMiniaturized) w.orderFrontRegardless;      // davanti anche alle finestre dello stesso livello
       if (siVede()) dici({ tipo: 'vista' });
-      if (SONDA && !tardi && adesso - nata > 2500 && !(Number(w.occlusionState) & 2) && cura < 6) {
+      if (SONDA === 'cura' && !tardi && adesso - nata > 2500 && !(Number(w.occlusionState) & 2) && cura < 6) {
         cura++;
         if (cura === 1) w.orderFrontRegardless;
         if (cura === 2) { w.orderOut($()); w.makeKeyAndOrderFront($()); w.orderFrontRegardless; }
