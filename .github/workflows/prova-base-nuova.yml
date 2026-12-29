@@ -221,7 +221,7 @@ jobs:
             sh -c "apk add -q --no-cache bash sed >/dev/null && exec bash /repo/$B/wifi-costruzione.sh" 2>&1 | tee /tmp/uscita.txt; grep '^ESITO' /tmp/uscita.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Le prove di Anathema sui sorgenti del Wi-Fi, con la nostra patch
         run: |
-          sudo apt-get install -y -qq clang lld >/dev/null; sudo chown -R "$USER" /tmp/w; cd /tmp/w/kci/src/tools/m27/kext; git log --oneline -1
+          sudo apt-get install -y -qq clang lld >/dev/null; sudo chown -R "$USER" /tmp/w; sudo ln -s /tmp/w /work; cd /work/kci/src/tools/m27/kext; git log --oneline -1
           grep -q 'static void pctDecode' AnathemaWiFi/AnathemaWiFi.cpp
           bash shared/tests/run.sh; echo "ESITO prove dei pezzi condivisi SI" | tee -a "$GITHUB_STEP_SUMMARY"
           timeout 2400 bash AnathemaWiFi/test/run.sh 2>&1 | tail -40; [ "${PIPESTATUS[0]}" = 0 ]; echo "ESITO prove di AnathemaWiFi SI" | tee -a "$GITHUB_STEP_SUMMARY"
