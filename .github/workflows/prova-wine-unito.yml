@@ -368,6 +368,15 @@ jobs:
           for d in veloce unito so pe; do m+=("$d=$PWD/banco/$d"); done
           python3 ../tools/arrack-velocita/banco.py misura "$PWD/dati2" "${m[@]}" --exe "$PWD/misure.exe" --prefisso "$PWD/pronto-arrack" --giri 25 --gruppi gdi > computer-gdi-${{ matrix.computer }}.json
           python3 ../tools/arrack-velocita/banco.py tabella computer-gdi-${{ matrix.computer }}.json --base veloce --tutte
+      - name: Il motore di prima e questo, a turno sullo stesso computer
+        if: always()
+        run: |
+          bash tools/wine-unito/scarica.sh "$PRIMA_DA" wine-unito prima-pezzi; mv prima-pezzi/motore/lib/wine-wined3d w3d-prima
+          cd arrack; mkdir -p dati3; cp -cRp banco/originale banco/prima
+          (cd ../prima-pezzi/motore && find . -type f) | while read -r f; do mkdir -p "banco/prima/${f%/*}"; cp "../prima-pezzi/motore/$f" "banco/prima/$f.nuovo"; chmod +x "banco/prima/$f.nuovo"; mv -f "banco/prima/$f.nuovo" "banco/prima/$f"; done
+          cp -R ../w3d-prima banco/prima/lib/wine-wined3d
+          python3 ../tools/arrack-velocita/banco.py misura "$PWD/dati3" "prima=$PWD/banco/prima" "unito=$PWD/banco/unito" --exe "$PWD/misure.exe" --prefisso "$PWD/pronto-arrack" --giri 25 > computer-prima-${{ matrix.computer }}.json
+          python3 ../tools/arrack-velocita/banco.py tabella computer-prima-${{ matrix.computer }}.json --base prima --tutte
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "misure-${{ matrix.computer }}", path: "arrack/computer-*.json", retention-days: 30, if-no-files-found: ignore }
