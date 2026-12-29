@@ -74,7 +74,7 @@ secondo_account() { # un account normale, solo in questo disco finto: la passwor
   for x in com.apple.SetupAssistant .GlobalPreferences; do [ ! -f "$casa/Library/Preferences/$x.plist" ] || cp "$casa/Library/Preferences/$x.plist" $h/Library/Preferences/; done; /usr/sbin/chown -R hmldue:staff $h
   /usr/bin/id hmldue >/dev/null 2>&1 && [ -d $h/Library ] && echo "HMLBN ESITO secondo account pronto SI" || echo "HMLBN ESITO secondo account pronto NO"; }
 
-AVVIO=$(cat $Q/cestino-avvio 2>/dev/null || command echo 1); command echo $((AVVIO + 1)) >$Q/cestino-avvio
+[ -e /Library/LaunchDaemons/org.hackmate.cestino.plist ] && x=1 || x=0; AVVIO=$(cat $Q/cestino-avvio 2>/dev/null || command echo $x); command echo $((AVVIO + 1)) >$Q/cestino-avvio
 /usr/bin/sudo -u "$u" /usr/bin/defaults -currentHost write com.apple.screensaver idleTime -int 0; /usr/bin/pmset -a displaysleep 0 sleep 0 2>&1 | p energia
 /usr/bin/caffeinate -dimsu -t 20000 >/dev/null 2>&1 &
 l=$(come /usr/bin/osascript -l JavaScript -e 'ObjC.import("Foundation"); $.NSLocale.preferredLanguages.objectAtIndex(0).js' 2>/dev/null | head -1 | cut -c1-5); case $l in it*) NOME_CESTINO='c e s t' ;; *) NOME_CESTINO='t r a s' ;; esac; echo "HMLBN lingua ${l:-?}"
@@ -83,13 +83,13 @@ echo "HMLBN Finder partito da $(/bin/ps -axo etime=,comm= | awk '/Finder$/ {prin
 echo "HMLBN cestino avvio $AVVIO, account $n"
 due_volte 'METTI HMLFAT 1'; aspetta 60 montato HMLFAT || echo "HMLBN la chiavetta non si è aperta"
 case $AVVIO in
-1)
-  if [ ! -e /Library/LaunchDaemons/org.hackmate.cestino.plist ]; then      # disco già installato: due cose nel posto sbagliato, e lo script a mano
+0)    # disco già installato: due cose nel posto sbagliato, lo script a mano, e si riavvia
     [ -d $V/.Trashes ] || { mkdir -m 1311 $V/.Trashes; }; [ -d $V/.Trashes/$n ] || { mkdir -m 700 $V/.Trashes/$n; /usr/sbin/chown "$u:staff" $V/.Trashes/$n; }
     mkdir $V/.Trashes/$n/HMLvecc; for x in HMLvecc/uno.txt HMLvecc.txt; do command echo "vecchio" >"$V/.Trashes/$n/$x"; done; /usr/sbin/chown -R "$u:staff" $V/.Trashes/$n/HMLvecc*; cartelle 'a mano prima'
     /bin/sh $Q/rimedio.sh 2>&1 | p 'a mano'; x=$(/usr/bin/find /.Trashes/$n -name 'HMLvecc*' -o -name uno.txt | wc -l | tr -d ' '); [ "$x" = 3 ] && echo "HMLBN ESITO a mano: le cose di prima sono nel Cestino SI" || echo "HMLBN ESITO a mano: le cose di prima sono nel Cestino NO ($x)"
-    /usr/bin/find /.Trashes/$n -name 'HMLvecc*' -exec /bin/ls -ldn {} \; | p 'a mano'; fi
-  collegato primo
+    /usr/bin/find /.Trashes/$n -name 'HMLvecc*' -exec /bin/ls -ldn {} \; | p 'a mano'; collegato mano ;;
+1)
+  collegato primo; grep -q "Finder era già aperto" /Library/Logs/HackMate/cestino.log && x=NO || x=SI; echo "HMLBN ESITO primo: collegamento fatto prima del Finder $x"
   cerca prima; giro primo; tocca primo
   for x in /.Trashes/$n/Cestino*; do [ -e "$x" ] && echo "HMLBN ESITO a mano: svuotate anche le cose di prima NO"; done
   FILE="HMLdesk.txt HMLdown.dmg"; CARTELLE=; prepara; for x in $FILE; do butta lasciati $x; done; secondo_account; entra hmldue prova-due; cerca dopo

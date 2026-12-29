@@ -27,16 +27,24 @@ fine() { # fine USCITA TESTO: una riga nel registro, ed è finita
 }
 # una cartella vera, e del proprietario giusto
 di() { [ ! -L "$1" ] && [ -d "$1" ] && [ "$(ls -ldn "$1" | awk '{print $3}')" = "$2" ]; }
-# solo il volume finto di Anathema: con un volume Dati vero, o se non è montato, non si tocca niente
-finto() { diskutil info "$DATI" 2>/dev/null | grep -q '^ *Volume Name: *AnxData$'; }
+# Solo il volume finto di Anathema: con un volume Dati vero, o se non è montato, non si tocca niente. Il nome lo dice il kernel
+# (ioreg, come fa anathema-datavol): diskutil al primo avvio è occupato ad allargare macOS, e il collegamento arrivava quando il
+# Finder era già aperto e aveva già deciso come usare il Cestino (run 52559653908).
+finto() {
+	disco=$(mount | sed -n 's|^/dev/\(disk[0-9s]*\) on /System/Volumes/Data (apfs.*|\1|p' | tail -n 1)
+	[ -n "$disco" ] && ioreg -r -d 1 -c AppleAPFSVolume -l -w 0 | awk -v d="$disco" '
+		/^[ |]*\+-o / { n = $0; sub(/^[ |]*\+-o /, "", n); sub(/(@[0-9A-Fa-f]+)? +<class .*/, "", n) }
+		/^[ |]*"BSD Name" = "/ { split($0, f, "\""); if (f[4] == d && n == "AnxData") si = 1 }
+		END { exit !si }'
+}
 if [ -L "$FINTA" ] && [ "$(readlink "$FINTA")" = /.Trashes ] && di "$VERA" "$PADRONE"; then
 	[ ! -t 1 ] || echo "Il Cestino è già a posto."
 	exit 0
 fi
 i=0
 until finto; do
-	i=$((i + 1)); [ $i -lt 100 ] || fine 0 "il volume AnxData non c'è: niente da fare"
-	sleep "${HML_ATTESA:-3}"
+	i=$((i + 1)); [ $i -lt 300 ] || fine 0 "il volume AnxData non c'è: niente da fare"
+	sleep "${HML_ATTESA:-1}"
 done
 [ ! -L "$FINTA" ] || fine 1 "NON FATTO: .Trashes di AnxData è già un altro collegamento"
 [ ! -e "$FINTA" ] || di "$FINTA" "$PADRONE" || fine 1 "NON FATTO: .Trashes di AnxData non è una cartella di root"
@@ -71,4 +79,5 @@ for d in "$PRIMA"/[0-9]*; do
 done
 t="fatto: il Cestino di AnxData è adesso quello di /"
 [ "$spostate$restate" = 00 ] || t="$t; cose che c'erano già: $spostate spostate, $restate lasciate in ${PRIMA#"$R"}"
+! ps -axo comm= | grep -q '/Finder$' || t="$t. Il Finder era già aperto: vale dal prossimo avvio"
 fine 0 "$t"

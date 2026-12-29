@@ -596,10 +596,11 @@ jobs:
             for c in 'nessun portachiavi prima di entrare' 'nessun accesso automatico' 'password giusta accettata' 'password sbagliata rifiutata' 'entrato con la password scritta sulla tastiera' \
               'portachiavi nato al primo accesso' 'portachiavi aperto dalla stessa password' 'sudo chiede la password'; do grep -aq "HMLBN ESITO $c SI" serial-accesso.log || { echo "::error::$c"; male=1; }; done; [ -z "${male:-}" ] ;;
           cestino*)
-            for x in primo:75 secondo:55 terzo:45; do      # tre avvii: il primo account, un secondo, di nuovo il primo
+            g=; [ $PARTE != cestino-vecchio ] || g=mano:40      # un disco già installato: lo script a mano, e si riavvia
+            for x in $g primo:75 secondo:55 terzo:45; do      # tre avvii: il primo account, un secondo, di nuovo il primo
               n=${x%:*}; rm -f fatto-*; touch "serial-$n.log"; sudo python3 -I "$G/$B/cestino.py" "/work/serial-$n.log" /work/qmp.sock > "ospite-$n.txt" 2>&1 & o=$!
               avvia $n "${x#*:}" 4 || male=1; sudo kill $o 2>/dev/null || true; echo "== $n: tasti, pulsanti e parole sullo schermo"; cut -c1-700 "ospite-$n.txt"; done
-            detto() { grep -aq "HMLBN ESITO $1" serial-primo.log serial-secondo.log serial-terzo.log; }
+            detto() { grep -aq "HMLBN ESITO $1" serial-*.log; }
             for n in primo secondo terzo; do detto "$n: il Finder risponde SI" || { echo "::error::$n: prova NON VALIDA, il Finder non risponde nemmeno sulla chiavetta"; male=1; }; done
             # la radice del disco resta fuori: lì il Finder chiede ancora di eliminare subito
             for g in "primo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLappl.app HMLcasa.txt HMLcomu.txt HMLusbf.txt HMLdeskc HMLdeskv HMLdocuc HMLdownc HMLapplc HMLcasac HMLusbc" "secondo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLcasa.txt HMLdeskv HMLdocuc HMLdownc" terzo:HMLdesk.txt; do

@@ -21,7 +21,9 @@ class Cestino(unittest.TestCase):
         self.false = self.data / ".Trashes"
         bin_ = self.r / "bin"
         bin_.mkdir()
-        self.tool(bin_ / "diskutil", 'echo "   Volume Name:               ${VOLUME:-AnxData}"')
+        self.tool(bin_ / "mount", 'echo "/dev/disk1s1 on / (apfs, local)"; echo "/dev/disk1s4 on /System/Volumes/Data (apfs, local, journaled)"')
+        self.tool(bin_ / "ioreg", """printf '+-o M27@1  <class AppleAPFSVolume, id 0x1>\\n    "BSD Name" = "disk1s1"\\n+-o %s@4  <class AppleAPFSVolume, id 0x2>\\n    "BSD Name" = "disk1s4"\\n' "${VOLUME:-AnxData}" """)
+        self.tool(bin_ / "ps", 'echo "/sbin/launchd${FINDER:-}"')
         self.tool(bin_ / "sudo", 'shift 2; exec "$@"')
 
     def tool(self, where, text):
@@ -45,6 +47,9 @@ class Cestino(unittest.TestCase):
         self.assertEqual((rc, os.readlink(self.false), log.count("\n")), (0, "/.Trashes", 1))
         self.assertTrue(self.real.is_dir())
         self.assertEqual(self.run_it(), (0, log), "the next starts say and do nothing")
+
+    def test_too_late_for_this_start_is_said(self):
+        self.assertIn("prossimo avvio", self.run_it(FINDER="\n/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder")[1])
 
     def test_not_on_a_real_data_volume(self):
         rc, log = self.run_it(VOLUME="Data")
