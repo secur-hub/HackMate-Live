@@ -65,6 +65,28 @@ class Attesa(unittest.TestCase):
         self.assertIn('[ "$s" = corretta ] || { echo "::error::', completa)
         self.assertIn('grep -x "attesa=corretta"', completa)
 
+    def test_the_copy_s_collection_too(self):
+        """attesa_base: AMD and graphics other than Intel start with the copy's loader."""
+        testo = (QUI / "costruisci-in-alpine.sh").read_text(encoding="utf-8")
+        funzione = testo[testo.index("attesa_base() {"):testo.index("caricatori_uguali() {")]
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            img = t / "m27/stick/stick.img"
+            img.parent.mkdir(parents=True)
+            finto = ("python3() { local s; s=$(cat \"$5\"); case $4 in stato) echo \"$s\"; [ \"$s\" = corretta ] || return 4 ;;\n"
+                     "*) [ \"$s\" != strana ] || return 4; [ $4 = togli ] && echo originale >\"$5\" || echo corretta >\"$5\" ;; esac; }\n")
+            for prima, spenta, uscita, dopo in (("originale", "1", 0, "corretta"), ("corretta", "1", 0, "corretta"), ("strana", "1", 4, "strana"),
+                                                ("corretta", "0", 0, "originale"), ("originale", "0", 0, "originale")):
+                img.write_bytes(prima.encode() + b"\n")
+                (t / "p.sh").write_bytes(f"set -euo pipefail\nW=$PWD HML_ATTESA_GRAFICA={spenta}\n{finto}{funzione}r=0; attesa_base || r=$?; exit $r\n".encode())
+                r = subprocess.run(["bash", "p.sh"], cwd=t, capture_output=True, text=True)
+                self.assertEqual((r.returncode, img.read_text().strip()), (uscita, dopo), (prima, spenta, r.stderr))
+                self.assertEqual([p.name for p in img.parent.iterdir()], ["stick.img"])
+        corredo = testo[testo.index('if [ "$FASE" = corredo ]'):testo.index('if [ "$FASE" = intel ]')]
+        self.assertLess(corredo.index('mv -f "$M/stick/stick.img.originale"'), corredo.index("attesa_base || exit 9"))
+        scrivi = testo[testo.index('if [ "$FASE" = scrivi ]'):testo.index('if [ "$FASE" = corredo ]')]
+        self.assertLess(scrivi.index("passo usb-attesa attesa_base"), scrivi.index("passo usb-caricatore"))
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "bash")
     def test_missing_point_red_for_the_stick_but_not_on_the_pc(self):
         testo = (REPO / "tools/ricerca-igpu/chiavetta-intel.sh").read_text(encoding="utf-8")

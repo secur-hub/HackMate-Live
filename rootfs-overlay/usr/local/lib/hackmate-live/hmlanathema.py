@@ -734,6 +734,8 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
     if phase == "scrivi":
         env["HML_VERSIONE"] = live_version()        # va nella scheda del disco (anathema/installato.py)
         _login_remember(password)
+    if os.environ.get("HML_ATTESA_GRAFICA") == "0":
+        env["HML_ATTESA_GRAFICA"] = "0"     # per confronto: l'attesa di Apple (anathema/attesa_grafica.py)
     if phase in ("completa", "scrivi") and "HML_CPUS" not in env:
         # la copia resta sempre a un processore: quanti ne partono si decide sul disco, per il computer che lo usa
         env["HML_CPUS"] = cpu_default() if phase == "scrivi" else "1"
@@ -1302,8 +1304,6 @@ def _start_intel(plan: dict, network: bool | str, licenses: bool, metal: bool, a
              "HML_RETE": network, "HML_MEMORIA": plan.get("memory", ""), "HML_METAL": "1" if metal else "0"}
     if plan.get("without_intel"):
         extra["HML_SENZA_INTEL"] = "1"  # solo per intel.txt: si riconosce se poi la chiavetta va su un altro PC
-    if os.environ.get("HML_ATTESA_GRAFICA") == "0":
-        extra["HML_ATTESA_GRAFICA"] = "0"   # per confronto: l'attesa di Apple (anathema/attesa_grafica.py)
     if audio:
         extra["HML_AUDIO"] = audio      # senza audio l'ambiente resta quello di prima
     if opengl:
