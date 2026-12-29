@@ -31,16 +31,17 @@ class Workflow(unittest.TestCase):
     def test_the_trial_without_apple_runs_the_real_steps(self):
         vera = (REPO / ".github/workflows/chiavetta-completa.yml").read_text(encoding="utf-8")
         passi = re.findall(r'^ +- name: "?(.*?)"?$', vera, re.M)
-        job = self.prova[self.prova.index("  corredo-finto:\n"):self.prova.index("  dmg-mac:\n")]
+        job = self.prova[self.prova.index("  corredo-finto:\n"):self.prova.index("  corredo-rotto:\n")]
         usati = [n for riga in re.findall(r'for p in ("[^\n]*"); do fa', job) for n in re.findall(r'"([^"]+)"', riga)]
         usati += re.findall(r'^ +(?:python3.*; )?fa "([^"]+)"', job, re.M)
-        self.assertEqual(len(usati), 8)
+        self.assertEqual(len(usati), 9)
         for nome in usati:
             self.assertEqual(len([p for p in passi if p.startswith(nome)]), 1, nome)
         for f in ("chiavetta-intel.sh", "metal-pezzi.sh"):      # the only two that download from Apple
             self.assertIn(f"$B/finti/{f}", job)
             finto = (QUI / "finti" / f).read_text(encoding="utf-8")
             self.assertNotRegex(finto, r"(?m)^[^#]*(apk add|curl|https?://)")
+            self.assertNotRegex(finto.replace("HML_SOLO_STRUMENTI=1 bash", ""), r"(?m)^[^#]*bash [^\n]*vero")
             self.assertTrue((REPO / "tools/ricerca-igpu" / f).is_file())
 
     def test_the_trial_disk_leaves_nothing_on_the_stick(self):
@@ -50,6 +51,19 @@ class Workflow(unittest.TestCase):
             self.assertIn(f'"$M/{name}"', via)
         for name in ("scritto.txt", "nel-volume.txt"):
             self.assertIn(f"! -e $M/{name}", self.prova)
+
+    def test_a_stick_with_something_missing_is_never_made(self):
+        passi = re.findall(r'^ +- name: "?(.*?)"?$', (REPO / ".github/workflows/chiavetta-completa.yml").read_text(encoding="utf-8"), re.M)
+        i = passi.index("Non manca niente")
+        self.assertTrue(passi[i - 1].startswith("Collaudo senza rete"))
+        self.assertEqual(passi[i + 1], "Immagine della chiavetta")
+
+    def test_the_wifi_driver_finds_the_firmware_list(self):
+        """52465445570: fw_pins.py looks four folders up, but step 70 builds in a copy. The fix is there before step 70 runs."""
+        text = (REPO / "tools/ricerca-igpu/chiavetta-intel.sh").read_text(encoding="utf-8")
+        block = re.search(r"^PINS=.*?^fi$", text, re.S | re.M)
+        self.assertLess(block.end(), text.index("./70-stick-portable.sh)"))
+        self.assertIn('tail -n 80 "$reg"', text)
 
     def test_the_driver_list_is_measured_from_the_header(self):
         spec = importlib.util.spec_from_file_location("letta", QUI / "chiavetta-letta.py")

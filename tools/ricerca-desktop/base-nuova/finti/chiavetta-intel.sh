@@ -3,6 +3,10 @@
 # rete. Fa solo quello che gli altri passi si aspettano: un'immagine valida, diversa per ogni scheda, con il caricatore e
 # l'attesa della copia. Non installa pacchetti apposta: quello che manca deve mancare qui, non nella costruzione vera.
 set -euo pipefail
+# parte «corredo-rotto»: la rete scritta in /work/finto-rotto non si costruisce, come AnathemaWiFi nella 52465445570
+if [ -f /work/finto-rotto ] && [ "${HML_RETE:-0}" = "$(cat /work/finto-rotto)" ]; then
+	echo "--- ultime 80 righe di Finto_build.log"; seq -f 'riga %g' 1 79; echo "causa finta: manca un file"; echo "---"; exit 1
+fi
 export MTOOLS_SKIP_CHECK=1; S=/work/m27/stick; O=$S/stick.img; [ ! -f "$O.originale" ] || O=$O.originale
 cp "$O" "$S/finta.tmp"
 printf '%s\n' "${HML_MODELLO:-cfl} ${HML_IGPU:-} ${HML_HDMI:-} ${HML_MEMORIA:-} ${HML_RETE:-0} ${HML_AUDIO:-}" > /tmp/finto.txt
