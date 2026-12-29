@@ -129,18 +129,62 @@ def riapri(modo: str = "") -> None:
         sys.exit(f"::error::riaperta: {male}")
 
 
+def sonda(modo: str) -> None:
+    """Una variante di finestra.js: si vede, prende il clic dopo che è stata davanti la Calcolatrice, e riaperta si vede ancora?"""
+    def apri(nome: str) -> str:
+        Path("/tmp/hml-err2").unlink(missing_ok=True)
+        subprocess.run(["open", "--stderr", "/tmp/hml-err2", "--env", "HML_SONDA=" + modo, "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
+        time.sleep(6)
+        si = any("HackMate" in r and "sullo schermo true" in r and '"Width":720' in r for r in finestra("elenco").splitlines())
+        print(f"{modo} {nome}: {'SI VEDE' if si else 'NON SI VEDE'}, davanti {finestra('davanti')}", flush=True)
+        return finestra("clicca", "Connect") if si else ""
+
+    def stato() -> str:
+        return " | ".join(r[6:] for r in Path("/tmp/hml-err2").read_text().splitlines()[-2:])
+
+    def chiudi() -> None:
+        r = finestra("rosso")
+        time.sleep(6)
+        fermi = not subprocess.run(["pgrep", "-f", "Resources/finestra.js"], capture_output=True, text=True).stdout
+        print(f"{modo} chiusa col rosso: {'SI' if fermi else 'NO'} ({r[:30]})")
+        subprocess.run(["pkill", "-f", "Resources/finestra.js"])
+        time.sleep(3)
+    prima = collegamenti()
+    r = apri("prima volta")
+    time.sleep(3)
+    print(f"{modo} primo clic: {'preso' if collegamenti() > prima else 'NON preso'}; {stato()}")
+    if r:
+        x, y = re.search(r"([\d.]+),([\d.]+)$", r).groups()
+        subprocess.run(["open", "-a", "Calculator"])
+        time.sleep(5)
+        print(f"{modo} con la Calcolatrice: davanti {finestra('davanti')}; {stato()}")
+        finestra("punto", x, y)                             # ora lì c'è «Stop everything»
+        time.sleep(4)
+        print(f"{modo} clic dopo la Calcolatrice: {'preso' if 'Assistance is off' in finestra('leggi') else 'NON preso'}; davanti {finestra('davanti')}; {stato()}")
+        subprocess.run(["pkill", "-x", "Calculator"])
+        time.sleep(1)
+    chiudi()
+    apri("riaperta")
+    chiudi()
+    finestra("attiva", "Finder")
+    time.sleep(1)
+    apri("riaperta col Finder davanti")
+    chiudi()
+    apri("riaperta ancora")
+    chiudi()
+
+
 server = portalino_finto.crea()
 url = f"http://127.0.0.1:{server.server_address[1]}/"
 conf = Path("/tmp/hml-conf")
 conf.write_text(f"HML_ASSIST_URL='{url}'\n")
 if sys.argv[1:] == ["riapri"]:
     print("--- col Finder davanti prima di ogni clic", flush=True)
-    for modo in ("scrivania", "evento"):
-        print("=== Finder davanti con:", modo, flush=True)
+    for modo in ("V1", "V2", "V3", "V0"):
         try:
-            riapri(modo)
-        except SystemExit as errore:
-            print(modo, errore, flush=True)
+            sonda(modo)
+        except (SystemExit, Exception) as errore:
+            print(modo, "interrotta:", str(errore)[:300], flush=True)
     sys.exit()
 subprocess.run(["open", "--stderr", "/tmp/hml-err", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
 finche(lambda t: "Connect" in t, "aperta, spenta")

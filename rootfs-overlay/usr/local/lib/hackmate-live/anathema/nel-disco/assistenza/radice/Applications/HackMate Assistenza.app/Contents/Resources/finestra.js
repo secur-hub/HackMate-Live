@@ -10,6 +10,7 @@ ObjC.bindFunction('poll', ['int', ['void *', 'unsigned int', 'int']]);
 let IT = true;
 const L = (it, en) => (IT ? it : en);
 const SONDA = ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('HML_SONDA')) || '';      // da togliere
+const NATA = Date.now();
 const LARGO = 720, ALTO = 640, M = 20;
 // Non $.NSEventMaskAny: in JavaScript è una stringa ("9223372036854775807") e con quella non arriva nessun evento, né mouse né
 // tastiera; i pulsanti funzionavano solo con l'accessibilità (sonda 52448962023). Questi sono 53 bit a uno, e ci stanno tutti i tipi.
@@ -325,6 +326,9 @@ function run(argv) {
   }
 
   const avanti = () => {
+    if (SONDA === 'V1') { w.makeKeyAndOrderFront($()); return; }
+    if (SONDA === 'V2') { w.makeKeyAndOrderFront($()); w.orderFrontRegardless; if (Date.now() - NATA > 1500 && !app.isActive) app.activateIgnoringOtherApps(true); return; }
+    if (SONDA === 'V3') { app.activateIgnoringOtherApps(true); w.makeKeyAndOrderFront($()); return; }
     app.activateIgnoringOtherApps(true);
     $.NSRunningApplication.currentApplication.activateWithOptions(3);
     w.makeKeyAndOrderFront(null);
@@ -359,8 +363,7 @@ function run(argv) {
   for (const p of [si, no, principale, ferma, togli, rapporto, mostra]) nome(p, '');
   campo.hidden = chiesto.s.hidden = true;
   disponi();
-  if (SONDA !== 'tardi') avanti();
-  let cura = 0, tardi = SONDA === 'tardi';
+  avanti();
 
   let vista = 0, data = 0, attiva = false;
   const quando = () => {
@@ -396,22 +399,11 @@ function run(argv) {
       }
     }
     if (d) abilita();
-    if (tardi && adesso - nata > 500) { tardi = false; avanti(); }
     if (adesso - vista >= 1000) {
       vista = adesso;
       if (!attiva && adesso - nata < 15000) { if (app.isActive) attiva = true; else avanti(); }      // all'apertura viene davanti da sola
       if (d && d.comandi && w.isVisible && !w.isMiniaturized) w.orderFrontRegardless;      // davanti anche alle finestre dello stesso livello
       if (siVede()) dici({ tipo: 'vista' });
-      if (SONDA === 'cura' && !tardi && adesso - nata > 2500 && !(Number(w.occlusionState) & 2) && cura < 6) {
-        cura++;
-        if (cura === 1) w.orderFrontRegardless;
-        if (cura === 2) { w.orderOut($()); w.makeKeyAndOrderFront($()); w.orderFrontRegardless; }
-        if (cura === 3) { app.deactivate; avanti(); }
-        if (cura === 4) { app.hide($()); $.NSThread.sleepForTimeInterval(0.3); app.unhide($()); avanti(); }
-        if (cura === 5) { app.setActivationPolicy(1); $.NSThread.sleepForTimeInterval(0.3); app.setActivationPolicy(0); avanti(); }
-        if (cura === 6) { $.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.apple.finder').firstObject.activateWithOptions(2); $.NSThread.sleepForTimeInterval(0.5); avanti(); }
-        $.NSFileHandle.fileHandleWithStandardError.writeData($(`SONDA CURA ${cura}\n`).dataUsingEncoding(4));
-      }
       if (SONDA) $.NSFileHandle.fileHandleWithStandardError.writeData($(`SONDA ${(adesso - nata) / 1000} visibile ${w.isVisible} ridotta ${w.isMiniaturized} nascosta ${app.isHidden} attiva ${app.isActive} key ${w.isKeyWindow} occlusione ${w.occlusionState} spazio ${w.isOnActiveSpace} livello ${w.level}\n`).dataUsingEncoding(4));
     }
     const s = v.bounds.size, m = s.width + 'x' + s.height;
