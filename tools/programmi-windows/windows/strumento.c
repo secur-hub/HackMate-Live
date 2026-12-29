@@ -179,8 +179,9 @@ static WCHAR *leggi(const WCHAR *file) {
     n = (long)fread(b, 1, n, f); b[n] = 0; fclose(f); MultiByteToWideChar(CP_UTF8, 0, b, -1, w, n + 1); free(b); return w;
 }
 static int icone(const WCHAR *file) {
-    WCHAR *t = leggi(file), *r, *resto = NULL; int male = 0; if (!t) return 2;
-    for (r = wcstok(t, L"\r\n", &resto); r; r = wcstok(NULL, L"\r\n", &resto)) {
+    WCHAR *t = leggi(file), *r, *resto; int male = 0; if (!t) return 2;
+    for (r = t; r && *r; r = resto) {
+        if ((resto = wcschr(r, L'\n'))) *resto++ = 0;
         WCHAR *n = wcschr(r, L'\t'), *u = n ? wcschr(n + 1, L'\t') : NULL; if (!u) continue;
         *n++ = 0; *u++ = 0; if (icona(r, _wtoi(n), u)) male++;
     }

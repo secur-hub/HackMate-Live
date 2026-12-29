@@ -14,7 +14,7 @@ dentro ci sono pezzi di Arrack, anche loro GPL-3.0. Ogni altro pezzo tiene la su
       https://github.com/idiazraz/arrack, commit cdfc9b1
   DXMT 0.81, con la correzione di Arrack                LGPL-2.1 (LICENZA-dxmt.txt)
       https://github.com/3Shain/dxmt, versione v0.81
-  Wine Mono 11.3.0                                      MIT, LGPL-2.1, MPL e altre licenze libere: elenco nel suo deposito
+  Wine Mono 11.3.0                                      MIT, LGPL-2.1, MPL e altre licenze libere (mono.txt)
       https://github.com/wine-mono/wine-mono, versione wine-mono-11.3.0
   Wine Gecko 2.47.4                                     MPL-2.0 (MPL-2.0-gecko.txt)
       https://dl.winehq.org/wine/wine-gecko/2.47.4

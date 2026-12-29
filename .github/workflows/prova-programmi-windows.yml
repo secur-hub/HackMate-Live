@@ -2,7 +2,7 @@ name: prova-programmi-windows
 
 # L'app per macOS «Programmi Windows»: si costruisce e si prova con programmi e installatori nostri, compilati qui.
 # Nessun file di Microsoft o di Apple. Il motore Wine è quello del giro UNITO_DA, preso intero e controllato.
-# Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare, «prove con APP» usa l'app del giro APP_DA.
+# Nel messaggio del commit: «solo controlli» non usa Mac, «solo app» costruisce senza provare.
 on:
   push:
     branches: [prova/programmi-windows]
@@ -40,11 +40,43 @@ jobs:
           bash tools/programmi-windows/prove/compila.sh nostri
       - uses: actions/upload-artifact@v4
         with: { name: programmi-nostri, path: nostri, retention-days: 7 }
-      - name: Sonda
-        if: ${{ always() && contains(github.event.head_commit.message, 'sonda') }}
+
+  app:              # si compila e si monta per x86_64 senza avviare Wine: va bene un Mac con Apple Silicon, quelli Intel restano alle prove
+    needs: controlli
+    if: "!contains(github.event.head_commit.message, 'solo controlli')"
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-nostri, path: nostri }
+      - name: Il motore unito
         run: |
-          W=https://dl.winehq.org/wine
-          for u in $W/wine-mono/11.3.0/wine-mono-11.3.0-x86.tar.xz $W/wine-gecko/2.47.4/wine-gecko-2.47.4-x86_64.tar.xz $W/wine-gecko/2.47.4/wine-gecko-2.47.4-x86.tar.xz https://www.mozilla.org/media/MPL/2.0/index.txt https://raw.githubusercontent.com/wine-mono/wine-mono/wine-mono-11.3.0/COPYING; do curl -fsSL -o "x-${u##*/}" "$u" && { sha256sum "x-${u##*/}"; stat -c %s "x-${u##*/}"; } || echo "no $u"; done
-          curl -s https://api.github.com/repos/wine-mono/wine-mono/releases/tags/wine-mono-11.3.0 | grep -E '"name"|"digest"' || true
-          tar tf x-wine-mono-11.3.0-x86.tar.xz | cut -d/ -f1-2 | sort -u | head -20; tar tf x-wine-gecko-2.47.4-x86_64.tar.xz | head -5; tar tf x-wine-mono-11.3.0-x86.tar.xz | grep -iE 'copying|license' | head -20
-          curl -fsSL -o w.tar.xz https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.23/wine-devel-11.23-macos-x64.tar.xz; sha256sum w.tar.xz; mkdir w; tar xf w.tar.xz -C w; cd "w/Wine Devel.app/Contents/Resources/wine"; ls . share/wine share/wine/mono share/wine/gecko 2>&1; ls -la bin; du -sh bin lib share include 2>/dev/null; du -ch $(find . -name '*.a') | tail -1; ls -la lib | head -60; file bin/wine; grep -c . share/wine/wine.inf
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UNITO_DA/artifacts" --jq '.artifacts[]|select(.name=="wine-unito").digest')" = "sha256:$UNITO_SHA" ]
+          for i in 1 2 3 4; do gh run download "$UNITO_DA" -R "$GITHUB_REPOSITORY" -n wine-unito -D unito && break; rm -rf unito; sleep $((i * 20)); done; ls unito
+      - name: L'app
+        run: bash tools/programmi-windows/costruisci.sh unito nostri/strumento.exe "$VERSIONE" uscita
+      - uses: actions/upload-artifact@v4
+        with: { name: programmi-windows, path: uscita, retention-days: 60, compression-level: 0 }
+
+  prove:
+    needs: app
+    if: "!contains(github.event.head_commit.message, 'solo app')"
+    strategy: { fail-fast: false, matrix: { gruppo: [base, robusta, aggiorna] } }
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-nostri, path: nostri }
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-windows, path: app }
+      - name: Prove
+        run: bash tools/programmi-windows/prove/prova.sh "${{ matrix.gruppo }}" app/*.dmg nostri
+      - name: Le foto della nostra finestra, cifrate
+        if: always()
+        run: |
+          [ -d foto ] || exit 0; tar cf foto.tar foto; openssl smime -encrypt -aes256 -binary -outform DER -in foto.tar -out registri/foto.p7 tools/programmi-windows/prove/foto-cifrate.pem
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "registri-${{ matrix.gruppo }}", path: registri, retention-days: 7, if-no-files-found: ignore }
