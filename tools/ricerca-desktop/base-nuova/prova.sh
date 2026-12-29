@@ -16,6 +16,7 @@ fermo() { # fermo SECONDI COMANDO...: un comando che resta appeso non ferma la p
 vivo() { /bin/ps -axo comm 2>/dev/null | grep -q "/$1\$"; }
 impronta() { /usr/bin/shasum -a 256 "$1" 2>&1 | cut -c1-64; }
 Q=/usr/local/hml-b85; MODO=$(cat $Q/modo); rm -f $Q/esiti
+DURA=480; [ "$MODO" != attesa-lunga ] || { MODO=attesa DURA=3600; }
 echo "HMLBN inizio $MODO a $(dall) s"
 [ "$MODO" != accesso ] || . $Q/accesso.sh
 i=0; while [ $i -lt 180 ] && ! vivo Finder; do sleep 10; i=$((i + 1)); riapri; done
@@ -83,13 +84,13 @@ blocchi() { # blocchi NOME DA_QUANDO...: le volte che WindowServer dice di esser
   echo "HMLBN righe di WindowServer nel registro $(wc -l </tmp/hml-ws | tr -d ' ')"
   grep -o 'callback delayed by [0-9.]*' /tmp/hml-ws | awk '$4 >= 1' >/tmp/hml-b; sort -k4 -rn /tmp/hml-b | head -20 | p "$c"
   echo "HMLBN ESITO $c $(wc -l </tmp/hml-b | tr -d ' ')"; }
-carico() { # otto minuti: video e disegno in Safari, rete senza sosta e finestre aperte e chiuse, tutto insieme
+carico() { # otto minuti, un'ora con attesa-lunga: video e disegno in Safari, rete senza sosta e finestre aperte e chiuse, tutto insieme
   s=http://10.0.2.2:8099; f=/tmp/hml-c; rm -rf $f; mkdir -p $f; t0=$(dall)
   fermo 60 /usr/bin/curl -sf -m 50 -o /dev/null $s/ && echo "HMLBN ESITO carico rete SI" || echo "HMLBN ESITO carico rete NO"
   ( a=$(/bin/date +%s); while [ ! -e $f/basta ]; do sleep 1; b=$(/bin/date +%s); [ $((b - a)) -lt 5 ] || echo "tutto fermo $((b - a)) s" >>$f/fermi; a=$b; done ) &
   ( while [ ! -e $f/basta ]; do /usr/bin/curl -s -m 60 -o /dev/null -w '%{size_download}\n' $s/dati >>$f/rete || sleep 2; done ) 2>/dev/null &
   /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a Safari $s/ 2>&1 | p carico; g=0
-  while [ $(($(dall) - t0)) -lt 480 ]; do
+  while [ $(($(dall) - t0)) -lt $DURA ]; do
     for x in TextEdit Calculator 'System Information' Terminal; do /usr/bin/pkill -x "$x"; sleep 2; fermo 60 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a "$x" 2>&1 | p carico; sleep 6; done
     g=$((g + 1)); riapri; echo "HMLBN carico: giro $g a $(dall) s"; done
   touch $f/basta; sleep 3; : >>$f/fermi; p carico <$f/fermi

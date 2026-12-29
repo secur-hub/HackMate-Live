@@ -19,6 +19,8 @@
 #   attesa-letta          la chiavetta 1.12: attesa_grafica.py su ogni caricatore, e che cosa fa il driver senza il servizio
 #   attesa-vecchio, attesa-senza-vecchio   grafica Intel finta con un disco d7a1104 e Metal: cinque programmi, con la
 #                         correzione dell'attesa e con i byte di Apple, contando i blocchi dello schermo
+#   attesa-lunga, attesa-lunga-senza   chiavetta completa NUOVA (chiavetta_da): lo stesso carico per un'ora, un processore, con la correzione e con i
+#                         byte di Apple; attesa-lunga-4 e attesa-lunga-4-senza con quattro processori, come un PC vero; anche con -vecchio in fondo
 #   porte    controller con 26 porte: una chiavetta in una presa che macOS non crea (12), poi accesa con lei, poi di nuovo a caldo; tastiera spostata
 #   porte-mappa   la stessa macchina con una mappa scritta sbagliata: tastiera e mouse con il caricatore della copia e con quello corretto
 #   porte-corrente   solo il caricatore (va bene anche una macchina AMD): la corrente tolta a ogni scrittura sulla partizione EFI
@@ -68,7 +70,7 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "riserva", "riserva-anawifi", "riserva-vecchio", "riserva-anawifi-vecchio", *(f"attesa-lunga{q}{s}{v}" for q in ("", "-4") for s in ("", "-senza") for v in ("", "-vecchio")), "chiavetta-letta", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto", "corredo-rotto", "wifi-costruzione", "chiavetta-letta")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
@@ -297,7 +299,7 @@ jobs:
     strategy: { fail-fast: false, matrix: { parte: "${{ fromJSON(needs.piano.outputs.parti) }}" } }
     name: ${{ matrix.parte }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 170
+    timeout-minutes: 210
     env:
       PARTE: ${{ matrix.parte }}
       COPIA_NUOVA: ${{ inputs.copia_nuova }}
@@ -322,7 +324,7 @@ jobs:
         run: |
           [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
           case $PARTE in *vecchio|attesa-letta) R=$VECCHIA ;; *) R=$NUOVA ;; esac; C=$COPIA_NUOVA; D=oggi
-          case $PARTE in accesso-*-vecchio|porte*-vecchio) V=; C=$COPIA_VECCHIA ;; *vecchio|attesa-letta) V=$CHIAVETTA_VECCHIA; D=vecchia ;; metal|riserva*) V=$CHIAVETTA_DA ;; *) V= ;; esac
+          case $PARTE in accesso-*-vecchio|porte*-vecchio) V=; C=$COPIA_VECCHIA ;; *vecchio|attesa-letta) V=$CHIAVETTA_VECCHIA; D=vecchia ;; metal|riserva*|attesa-lunga*) V=$CHIAVETTA_DA ;; *) V= ;; esac
           { echo "ANATHEMA_REV=$R"; echo "CHIAVETTA=$V"; echo "COPIA=$C"; echo "LIVE_USATA=$D"; } >> "$GITHUB_ENV"
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
           command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
@@ -401,9 +403,9 @@ jobs:
           CPU=tutti; NEL=; PW=; QUALE=      # due password di prova, pubbliche; la prima è quella che propone la guida
           case $PARTE in accesso-base*) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta*) QUALE=scelta PW='Scelta,2027.$%' ;; esac
           case $PARTE in
-          metal|attesa-*) CPU=1; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=1 HML_AUDIO= bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt"
+          metal|attesa-*) [[ $PARTE = attesa-lunga-4* ]] || CPU=1; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=1 HML_AUDIO= bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt"
             # il caricatore è quello di allora: la correzione di oggi si mette nella sua immagine, prima di scrivere il disco
-            case $PARTE in attesa-*) c=correggi; [ "$PARTE" = attesa-vecchio ] || c=togli
+            case $PARTE in attesa-*) c=correggi; [[ $PARTE != *senza* ]] || c=togli
               sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine $c "$A/work/m27/stick/stick.img" ;; esac ;;
           f9) NEL=prova ;;
           riserva-anawifi*) fase HML_MODELLO=cfl HML_IGPU= HML_HDMI=no HML_MEMORIA= HML_RETE=anawifi HML_METAL=0 HML_AUDIO=ioaudiohda bash /hml/costruisci-in-alpine.sh intel ;;
@@ -416,6 +418,10 @@ jobs:
           fi
           truncate -s 64G /work/mac.raw; D=$(sudo losetup --find --show /work/mac.raw)
           printf '%s\n' "$PW" | fase HML_ACCESSO=$QUALE HML_CPUS=$CPU HML_NEL_DISCO=$NEL HML_VERSIONE=prova HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
+          if [[ $PARTE = attesa-lunga* ]]; then      # la live di oggi corregge da sola mentre scrive: per il confronto i byte di Apple si rimettono sul disco
+            v=corretta; [[ $PARTE != *senza* ]] || { v=originale; sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine togli "$D@@20480"; }
+            s=$(sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine stato "$D@@20480" || true); echo "ESITO attesa sul disco: $s, processori $CPU" | tee -a /work/prova.txt; [ "$s" = $v ]
+          fi
           if [ "$LIVE_USATA" = oggi ]; then      # la live di allora non scriveva scritto.txt
             sudo cat "$A/work/m27/scritto.txt"; sudo grep -qx "processori=$CPU" "$A/work/m27/scritto.txt"; sudo grep -qx installato=1 "$A/work/m27/scritto.txt"
           fi
@@ -425,7 +431,7 @@ jobs:
             sudo grep -rqF -e "$PW" "$A/work/logs" "$A/work/m27/scritto.txt" && { echo "::error::la password è finita in un registro"; exit 1; } || echo "ESITO password in nessun registro SI" | tee -a /work/prova.txt
           fi
           # servizio di prova e, tranne nelle prove della password, accesso automatico: solo in questo disco
-          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb|metal) echo "$PARTE" ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-*) echo accesso ;; attesa-*) echo attesa ;; porte*) echo porte ;; *) echo breve ;; esac | sudo tee "$H/modo"
+          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb|metal) echo "$PARTE" ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-*) echo accesso ;; attesa-lunga*) echo attesa-lunga ;; attesa-*) echo attesa ;; porte*) echo porte ;; *) echo breve ;; esac | sudo tee "$H/modo"
           : > /work/attese; case $PARTE in usb) Z=; F=crea ;; calda*|accesa*) Z=dischi; F=crea ;; dmg*) Z=; F=dmg ;; porte|porte-vecchio) Z=porte; F=crea ;; *) F= ;; esac
           if [ -n "$F" ]; then mkdir -p /work/usb; sudo GRUPPO=$Z bash $B/chiavette.sh $F /work/usb; cp /work/usb/attese /work/attese; fi
           [ "$F" != dmg ] || sudo cp /work/usb/HMLDMGH.dmg /work/usb/HMLDMGF.dmg "$H/"
@@ -471,7 +477,7 @@ jobs:
             python3 -I "$G/$B/tasti.py" < parola 2>/dev/null | while read -r k; do mon "sendkey $k"; sleep 0.4; done; sleep 1; mon 'sendkey ret'; }
           avvia() { # avvia NOME MINUTI PROCESSORI: un avvio, che si spegne da solo
             local n=$1 t0 g igd=() dischi=() smp=4,sockets=1,cores=2,threads=2; t0=$(date +%s); touch "serial-$n.log"; echo "== avvio $n (al massimo $2 minuti)"
-            if [[ $PARTE = metal || $PARTE = attesa-* ]]; then smp=1; igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,romfile=/work/hml-gop.rom"); else igd=(-device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080); fi
+            if [[ $PARTE = metal || $PARTE = attesa-* ]]; then [[ $PARTE = attesa-lunga-4* ]] || smp=1; igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,romfile=/work/hml-gop.rom"); else igd=(-device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080); fi
             local porte=; case $PARTE in usb) porte="FAT:1 EXFAT:2 HFS:5 NTFS:6" ;; accesa*) dischi+=(-drive file=usb/HMLMBR.raw,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,port=1,drive=u0,id=s0,removable=on) ;; esac
             local disco=(-drive file=mac.raw,format=raw,if=none,id=d2,discard=unmap)
             [ -z "${REGISTRA:-}" ] || disco=(-blockdev driver=file,node-name=dati,filename=mac.raw -blockdev "driver=file,node-name=reg,filename=$REGISTRA" -blockdev driver=blklogwrites,node-name=d2,file=dati,log=reg)
@@ -594,14 +600,15 @@ jobs:
               command -v ffmpeg >/dev/null || sudo apt-get install -y -qq ffmpeg >/dev/null; mkdir -p carico; head -c 50M /dev/urandom > carico/dati
               ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -t 60 -c:v libx264 -preset veryfast -pix_fmt yuv420p -movflags +faststart carico/video.mp4
               cp "$G/$B/carico.html" carico/index.html; python3 -m http.server 8099 -d carico >/dev/null 2>carico.log & web=$!
-              avvia attesa 100 1; kill $web; echo "la pagina del carico:"; grep -o 'GET /esito[^ ]*' carico.log | tail -4; if grep -aq 'panic(cpu' serial-attesa.log; then echo "::error::panic"; male=1; fi
+              p=1; [[ $PARTE != attesa-lunga-4* ]] || p=4; m=100; [[ $PARTE != attesa-lunga* ]] || m=125; avvia attesa $m $p || male=1; kill $web; echo "la pagina del carico:"; grep -o 'GET /esito[^ ]*' carico.log | tail -4; if grep -aq 'panic(cpu' serial-attesa.log; then echo "::error::panic"; echo "ESITO panic SI" | tee -a prova.txt; male=1; fi
+              grep -aq 'HMLBN CHIUSO' serial-attesa.log && echo "ESITO acceso fino in fondo, nessun riavvio SI" | tee -a prova.txt || { echo "ESITO acceso fino in fondo, nessun riavvio NO" | tee -a prova.txt; tail -60 serial-attesa.log | cut -c1-300; }
               grep -aqE 'righe di WindowServer nel registro [1-9][0-9]+' serial-attesa.log || { echo "::error::registro di WindowServer vuoto: i blocchi non si contano"; male=1; }
               for c in TextEdit Calculator Safari 'System Information' Terminal; do grep -aq "HMLBN ESITO $c SI" serial-attesa.log || { echo "::error::$c"; male=1; }; done
               for c in 'WindowServer sempre lo stesso' 'carico rete' 'carico finito' 'WindowServer dopo il carico' 'Safari dopo il carico'; do
                 grep -aq "HMLBN ESITO $c SI" serial-attesa.log || { echo "::error::$c"; male=1; }; done
               echo "ESITO pagina del carico: $(grep -o 'GET /esito[^ ]*' carico.log | tail -1 | cut -c12- || true)" | tee -a prova.txt; grep -aE 'HMLBN (ESITO (blocchi|carico)|carico: tutto|arresti)' serial-attesa.log || true
               b=$(grep -ao 'HMLBN ESITO blocchi dello schermo [0-9]*' serial-attesa.log | grep -o '[0-9]*$'); echo "blocchi dello schermo da 1 s in su: ${b:-?}"
-              [ "$PARTE" = attesa-senza-vecchio ] || [ "${b:-9}" = 0 ] || { echo "::error::schermo ancora fermo $b volte"; male=1; }
+              [[ $PARTE = *senza* ]] || [ "${b:-9}" = 0 ] || { echo "::error::schermo ancora fermo $b volte"; male=1; }
               [ -z "${male:-}" ]; exit
             fi
             avvia metal 60 1
