@@ -8,7 +8,7 @@ ATTESA: che cosa deve dire usbseen.txt alla fine («26 3,4»). Il criterio, deci
             nomina una porta sbagliata;
   si conta  lo spazio rimasto segnato come usato da nessuno che era di usbseen.txt, e lo stesso per i registri che il
             caricatore scrive già oggi a ogni avvio: dice se la correzione aggiunge un rischio nuovo o dello stesso tipo.
-Lascia in CARTELLA/stati/N.raw una partizione per ogni tipo di guasto, da accendere davvero. Limite: un disco vero può
+Lascia in CARTELLA/guasti/N.raw una partizione per ogni tipo di guasto, da accendere davvero. Limite: un disco vero può
 scrivere in un altro ordine o rovinare il settore in corso, e qui non si vede."""
 import array
 import collections
@@ -192,8 +192,8 @@ def main():
         # uno stato da accendere per ogni tipo che tocca usbseen.txt, più il primo di ogni guasto
         if (MIO in rotti or MIO in chi or guai or come in ("manca", "vuoto", "a metà (non vale)")) and tipo not in tipi:
             tipi[tipo] = passo
-    (c / "stati").mkdir(exist_ok=True)
-    for x in (c / "stati").glob("*.raw"):
+    (c / "guasti").mkdir(exist_ok=True)
+    for x in (c / "guasti").glob("*.raw"):
         x.unlink()
     da_salvare, img, passo = sorted(tipi.values())[:10], bytearray(base), 0
     for settore, dati in scritture:
@@ -201,8 +201,8 @@ def main():
             passo += 1
             img[(settore + k) * 512:(settore + k) * 512 + 512] = dati[k * 512:k * 512 + 512]
             if passo in da_salvare:
-                (c / "stati" / f"{passo}.raw").write_bytes(img)
-                r = subprocess.run(["bash", str(Path(__file__).with_name("taglio.sh")), "stato", str(c / "stati" / f"{passo}.raw"), str(c)], capture_output=True, text=True)
+                (c / "guasti" / f"{passo}.raw").write_bytes(img)
+                r = subprocess.run(["bash", str(Path(__file__).with_name("taglio.sh")), "stato", str(c / "guasti" / f"{passo}.raw"), str(c)], capture_output=True, text=True)
                 print(f"   passo {passo}, riletto da Linux: altri file " + ("CAMBIATI" if "altri file" in r.stdout else "uguali (SHA-256)"))
                 if "altri file" in r.stdout:
                     male["altri file cambiati per Linux"] += 1

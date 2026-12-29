@@ -287,8 +287,8 @@ jobs:
               grep -a 'usb map.*\(use\|rememb\)' "serial-corrente-$n.log" | tr -d '\r' || true
               echo "== $n"; sudo python3 -I "$G/$B/passi.py" scritture.log /work/taglio 40 "26 3,4" | tee "passi-$n.txt" | sed "s/^ESITO /ESITO $n: /"; [ "${PIPESTATUS[0]}" = 0 ] || { echo "::error::$n: un passo lascia un danno"; male=1; }
               sed -n "s/^ESITO /ESITO $n: /p" "passi-$n.txt" >> prova.txt
-              for x in $(sudo ls /work/taglio/stati | sort -n); do      # si accende davvero da ogni tipo di guasto: il caricatore parte e rifà il file
-                sudo dd if="/work/taglio/stati/$x" of=mac.raw bs=1M oflag=seek_bytes seek=20480 conv=notrunc status=none; TAGLIO=2; avvia "guasto-$n-${x%.raw}" 3 4; TAGLIO=
+              for x in $(sudo ls /work/taglio/guasti | sort -n); do      # si accende davvero da ogni tipo di guasto: il caricatore parte e rifà il file
+                sudo dd if="/work/taglio/guasti/$x" of=mac.raw bs=1M oflag=seek_bytes seek=20480 conv=notrunc status=none; TAGLIO=2; avvia "guasto-$n-${x%.raw}" 3 4; TAGLIO=
                 if grep -aq 'ports in use' "serial-guasto-$n-${x%.raw}.log" && leggi usbseen.txt "guasto $n $x" | tee /dev/stderr | grep -q ' 26 3,4$'; then echo "ESITO $n: acceso dal passo ${x%.raw}, parte e rifà il file SI"
                 else echo "::error::$n: dal passo ${x%.raw} il caricatore non riparte"; echo "ESITO $n: acceso dal passo ${x%.raw}, parte e rifà il file NO"; male=1; fi | tee -a prova.txt
                 ! grep -q "passo ${x%.raw}, parte e rifà il file NO" prova.txt || male=1
