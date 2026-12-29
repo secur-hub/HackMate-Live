@@ -4,6 +4,7 @@
 #   calda    copia nuova: FAT32 pulita appena c'è la Scrivania, exFAT, la stessa FAT32 dopo 45 minuti, infine una non espulsa
 #   accesa   copia nuova: la stessa FAT32 già inserita all'accensione, poi tolta e rimessa
 #   dmg      copia nuova: due .dmg fatti da noi (HFS+ e FAT) con hdiutil, diskutil e doppio clic: aggancio e montaggio
+#   dmg-mac  i nostri .dmg su un Mac vero di GitHub: hdiutil li accetta?
 #   calda-vecchio, accesa-vecchio, dmg-vecchio   le stesse con un disco d7a1104, per confronto
 #   accesso-base, accesso-scelta   copia nuova: la password proposta dalla guida, e un'altra, scritte sulla tastiera finta
 #   accesso-base-vecchio, accesso-scelta-vecchio   lo stesso con una copia d7a1104 e la live di oggi (il record dell'utente è uguale)
@@ -57,8 +58,8 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "accesa-vecchio", "dmg-vecchio", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
-          print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore")]))
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
         if: ${{ contains(inputs.parti, 'caricatore') }}
@@ -94,6 +95,23 @@ jobs:
           mkdir /tmp/s; sudo GRUPPO=dischi bash $D/chiavette.sh crea /tmp/s; sudo GRUPPO=dischi bash $D/chiavette.sh guarda /tmp/s | tee /tmp/s.txt
           [ "$(grep -c 'dopo: .*da controllare' /tmp/s.txt)" = 1 ]; [ "$(grep -c 'intatto SI' /tmp/s.txt)" = 3 ]
           mkdir /tmp/d; sudo bash $D/chiavette.sh dmg /tmp/d; cat /tmp/d/attese; for f in /tmp/d/*.dmg; do 7z t "$f" | tail -4; done; cd tests && python3 -m unittest test_base_nuova
+
+  dmg-mac:
+    if: ${{ contains(inputs.parti, 'dmg-mac') }}
+    strategy: { fail-fast: false, matrix: { macchina: [macos-15-intel, macos-26] } }
+    runs-on: ${{ matrix.macchina }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: I nostri .dmg e quelli di hdiutil, sullo stesso Mac
+        shell: bash {0}
+        run: |
+          sw_vers | head -2; mkdir /tmp/d; cd /tmp/d; B=$GITHUB_WORKSPACE/tools/ricerca-desktop/base-nuova; rc=0
+          for t in HFS+ MS-DOS; do n=HML${t:0:2}; hdiutil create -quiet -size 24m -layout NONE -fs "$t" -volname $n $n-a.dmg; hdiutil convert -quiet $n-a.dmg -format UDTO -o $n; python3 "$B/fai-dmg.py" $n.cdr $n-nostro.dmg
+            hdiutil convert -quiet $n-a.dmg -format UDZO -o $n-suo.dmg
+            for f in $n-nostro $n-suo; do echo "== $f"; hdiutil verify $f.dmg 2>&1 | tail -2; hdiutil imageinfo -plist $f.dmg 2>/dev/null | grep -A1 -E '>Format<|>Format Description<' | tr -d '\n\t'; echo
+              python3 -c "import plistlib,struct,sys; d=open(sys.argv[1],'rb').read(); k=d[-512:]; o,s=struct.unpack('>QQ',k[216:232]); r=plistlib.loads(d[o:o+s])['resource-fork']; print({c:[(x['Name'],x['ID'],x['Attributes'],len(x['Data'])) for x in v] for c,v in r.items()}); print(k[:64].hex(' ',4)); print(r['blkx'][0]['Data'][:72].hex(' ',4))" $f.dmg
+              if hdiutil attach -readonly -nobrowse $f.dmg; then echo "ESITO $f hdiutil attach SI"; hdiutil detach /Volumes/$n; else echo "ESITO $f hdiutil attach NO"; rc=1; fi; done; done; exit $rc
 
   parte:
     needs: piano

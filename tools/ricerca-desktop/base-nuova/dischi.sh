@@ -74,5 +74,14 @@ dmg)
     c=/Users/$U/Downloads/$f.dmg; /bin/cp $Q/$f.dmg "$c"; /usr/sbin/chown "$U" "$c"; /bin/chmod 644 "$c"
     /usr/bin/sudo -u "$U" /usr/bin/xattr -w com.apple.quarantine '0081;00000000;Safari;' "$c" 2>&1 | p "$f"
     un_dmg doppio-clic $f /bin/launchctl asuser "$N" /usr/bin/sudo -u "$U" /usr/bin/open "$c"
-  done ;;
+  done
+  # uno fatto da macOS stesso, per distinguere un difetto dei nostri .dmg da uno di hdiutil
+  riapri; f=HMLDMGM; mkdir -p /tmp/hml-m; /bin/dd if=/dev/urandom of=/tmp/hml-m/leggi.bin bs=65536 count=32 2>/dev/null
+  fermo 180 /usr/bin/hdiutil create -volname $f -fs HFS+ -format UDZO -srcfolder /tmp/hml-m $Q/$f.dmg 2>&1 | tail -3 | p "$f"
+  dico "$f creato da macOS" [ -s $Q/$f.dmg ]
+  if [ -s $Q/$f.dmg ]; then
+    fermo 120 /usr/bin/hdiutil verify $Q/$f.dmg 2>&1 | tail -2 | p "$f"
+    un_dmg hdiutil $f /usr/bin/hdiutil attach -readonly $Q/$f.dmg
+    un_dmg diskutil $f /usr/sbin/diskutil image attach $Q/$f.dmg; rm -f $Q/$f.dmg
+  fi ;;
 esac
