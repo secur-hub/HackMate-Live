@@ -37,9 +37,9 @@ on:
         type: string
         default: "20"
       scheda:
-        description: "Scheda AMD finta in QEMU: nessuna (come prima), 73bf (Navi 21, RX 6800 XT, tools/simulatore-amd, senza ROM) o 73bf-rom (con una ROM minima scritta da noi: intestazioni ATOM e tabelle inventate firmwareinfo, umc_info, vram_info GDDR6; crea-rom.py); 67df / 67df-rom = Polaris RX 580 (hml-amd modello=rx580; ROM ATOM v1.1 di crea-rom.py --polaris), 570-rom = RX 570; 570-hdmi = la scheda da imitare: ASUS RX 570 da 8 GB (1043:0519, revisione EF) con un monitor HDMI acceso"
+        description: "Scheda AMD finta in QEMU: nessuna (come prima), 73bf (Navi 21, RX 6800 XT, tools/simulatore-amd, senza ROM) o 73bf-rom (con una ROM minima scritta da noi: intestazioni ATOM e tabelle inventate firmwareinfo, umc_info, vram_info GDDR6; crea-rom.py); 67df / 67df-rom = Polaris RX 580 (hml-amd modello=rx580; ROM ATOM v1.1 di crea-rom.py --polaris), 570-rom = RX 570; 570-hdmi = la scheda da imitare: ASUS RX 570 da 8 GB (1043:0519, revisione EF) con un monitor HDMI acceso; 570-vera = la stessa scheda con la sua ROM vera, presa dal segreto ROM_RX570 (mai nei registri), monitor sulla seconda HDMI"
         type: choice
-        options: [nessuna, 73bf, 73bf-rom, 67df, 67df-rom, 570-rom, 570-hdmi]
+        options: [nessuna, 73bf, 73bf-rom, 67df, 67df-rom, 570-rom, 570-hdmi, 570-vera]
         default: nessuna
       argomenti:
         description: "Argomenti di avvio di macOS in più"
@@ -119,8 +119,10 @@ jobs:
       - name: Controlli
         env:
           CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+          ROM_PRESENTE: ${{ secrets.ROM_RX570 != '' }}
         run: |
           [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+          [ "$SCHEDA" != 570-vera ] || [ "$ROM_PRESENTE" = true ] || { echo "::error::Manca il segreto ROM_RX570 (immagine 1 della ROM, xz e base64): scheda 570-vera non si può provare."; exit 1; }
           case "$MINUTI" in ''|*[!0-9]*) echo "::error::minuti deve essere un numero"; exit 1 ;; esac
           ls -l /dev/kvm; echo "processori: $(nproc)"; free -h
 
@@ -228,6 +230,19 @@ jobs:
           sudo rm -rf /work/m27/deb /work/kca/kdk /work/kca/src/target
           ls -ls /work/usb.raw
 
+      - name: ROM vera della scheda (solo su questo runner, mai scritta nei registri)
+        if: env.SCHEDA == '570-vera'
+        env:
+          ROM_XZ64: ${{ secrets.ROM_RX570 }}
+        run: |
+          set +x
+          [ -n "$ROM_XZ64" ] || { echo "::error::Manca il segreto ROM_RX570."; exit 1; }
+          umask 077; sudo install -d -m 700 -o "$(id -u)" /work/privata
+          printf '%s' "$ROM_XZ64" | base64 -d 2>/dev/null | xz -dc 2>/dev/null > /work/privata/rom || { rm -f /work/privata/rom; echo "::error::ROM_RX570 non si apre (base64 o xz)."; exit 1; }
+          echo "0ff60ea317ce3f27454481d1d0c05229872033cfc104a7068feb1d55f5e3ecd8  /work/privata/rom" | sha256sum -c --status \
+            || { rm -f /work/privata/rom; echo "::error::ROM_RX570 non è la ROM attesa (impronta diversa)."; exit 1; }
+          echo "ROM vera pronta: $(stat -c %s /work/privata/rom) byte, impronta giusta"
+
       - name: macOS 27 con i kext AMD (QEMU 11.1.4, schermo VGA; con scheda=73bf anche la finta Navi 21)
         run: |
           cd /work
@@ -266,6 +281,8 @@ jobs:
             IMG=hml-qemu-amd; AMD="-device hml-amd,id=amd,addr=05.0,bar64=off"
             case $SCHEDA in 67df*) AMD="$AMD,modello=rx580" ;; 570*) AMD="$AMD,modello=rx570" ;; esac
             case $SCHEDA in *-rom|*-hdmi) AMD="$AMD,vbios=/work/hml-amd.rom" ;; esac
+            # 570-vera: monitor sulla seconda HDMI, come sul PC (nella ROM: HPD4, linea DDC3)
+            [ "$SCHEDA" != 570-vera ] || AMD="$AMD,vbios=/work/privata/rom,rom-privata=on,memsize-mb=8192,sub-vendor=0x1043,sub-id=0x0519,revisione=0xEF,monitor=8,monitor-ddc=4"
             [ "$SCHEDA" != 570-hdmi ] || AMD="$AMD,memsize-mb=8192,sub-vendor=0x1043,sub-id=0x0519,revisione=0xEF,monitor=1"
             [ -z "$OPZIONI_SCHEDA" ] || AMD="$AMD,$OPZIONI_SCHEDA"
           fi
@@ -309,6 +326,12 @@ jobs:
         run: |
           cd /work 2>/dev/null || exit 0
           sudo chmod a+r serial.log qemu.log kcbuild-amd.log mappa-amd.txt andamento.txt 2>/dev/null || true
+          if [ "$SCHEDA" = 570-vera ]; then
+            # nessun pezzo della ROM vera nei registri: se se ne trova uno, i registri si buttano prima di mostrarli
+            [ ! -s /work/privata/rom ] || python3 -I "$GITHUB_WORKSPACE/tools/simulatore-amd/controlla-privata.py" /work/privata/rom serial.log qemu.log \
+              || { sudo rm -rf serial.log qemu.log /work/rapporto /work/privata; echo "::error::Nei registri c'era un pezzo della ROM vera: registri buttati."; exit 1; }
+            sudo rm -rf /work/privata
+          fi
           echo "== gruppo $GRUPPO (HWLibs: ${HML_HWLIBS:-nessuna}; entitlement $HML_AMD_ENTITLEMENT)"
           echo "== collezione: kext AMD e grandezze (mappa di kcbuild)"
           python3 -I - mappa-amd.txt <<'PY' || true
@@ -333,7 +356,7 @@ jobs:
             echo "== kernel: radice PCI di Anathema e ponti"
             grep -aiE "AnathemaPCIRoot|pci-bridge|IOPCI2PCIBridge|00:05\.0" serial.log | awk '!s[$0]++' | cut -c1-240 | head -40
             echo "== finta Navi 21: dispositivo, spazio PCI, SMU, doorbell"
-            grep -a "hml-amd: \(1002\|pci\|SMU\|SMC\|doorbell\|monitor\)" qemu.log | head -300
+            grep -a "hml-amd: \(1002\|pci\|SMU\|SMC\|doorbell\|monitor\|motore\)" qemu.log | head -300
             echo "== finta Navi 21: ROM d'espansione (conteggi; letture una per una solo dopo quelle del firmware)"
             grep -a "hml-amd: rom" qemu.log | awk '/nuova serie/{f=1} f || /rom: [0-9]/' | head -700
             echo "== finta Navi 21: riepiloghi ogni 30 s (registri più letti e scritti, ultimi accessi)"
@@ -370,6 +393,10 @@ jobs:
           echo "== righe della seriale: $(wc -l < serial.log)"
           echo "== ultime righe"; tail -n 40 serial.log | cut -c1-220
           mkdir -p /work/rapporto && cp serial.log qemu.log kcbuild-amd.log mappa-amd.txt andamento.txt rapporto-funzioni.txt panic-nomi.txt /work/rapporto/ 2>/dev/null || true
+
+      - name: Via la ROM vera
+        if: always()
+        run: sudo rm -rf /work/privata
 
       - name: Carica i registri
         if: always()

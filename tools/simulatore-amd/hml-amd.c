@@ -47,8 +47,11 @@
  *   - linee DDC dei connettori (DC_GPIO_DDC1-6: MASK, A, EN, Y): il controller di Apple, dopo l'HPD, legge il monitor
  *     muovendo i pin (I2C «a mano»; nella run 51600320165 trovava Y sempre a 0, cioè linea bloccata, e rinunciava).
  *     Qui le linee stanno alte quando nessuno le tira giù e, per i connettori in `monitor`, dietro c'è un monitor
- *     finto (indirizzo 0x50) con un EDID scritto da noi: 1920x1080 a 60 Hz, HDMI. Il motore I2C (DC_I2C_*) e il canale
- *     AUX (DP_AUX*) non sono simulati: hanno solo il nome nel registro, così si vede se servono;
+ *     finto (indirizzo 0x50) con un EDID scritto da noi: 1920x1080 a 60 Hz, HDMI. Il motore I2C (DC_I2C_*: il driver
+ *     lo usa dopo il cambio di modo, run 52345316394) fa le stesse letture sulle stesse linee. Il canale
+ *     AUX (DP_AUX*) non è simulato: ha solo il nome nel registro, così si vede se serve;
+ *   - rom-privata=on: per una ROM vera data da fuori con vbios=FILE. Nel registro restano i conteggi e i nomi dei
+ *     registri, mai i valori letti dalla ROM né quelli che il driver ne ricava e copia nella RAM della SMC o in VRAM;
  *   - nessun firmware AMD, nessun byte di un VBIOS vero. Nel registro lo spazio SMC è «C».
  */
 #include "qemu/osdep.h"
@@ -120,9 +123,13 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlAmdMonitor, HML_AMD_MONITOR)
 #define P_DENTIST_DISPCLK   P_(0x124)   /* bit 19 DISPCLK_CHG_DONE, bit 20 DPREFCLK_CHG_DONE */
 #define P_DC_GPIO_HPD_Y     P_(0x488F)  /* stato dei pin HPD: HPD1 bit 0, HPD2 bit 8, HPD3 16, HPD4 24, HPD5 26, HPD6 28 */
 #define P_DC_GPIO_DDC1_MASK P_(0x4868)  /* DDC n (0-5): MASK, A, EN, Y a 0x4868 + 4n; SCL bit 0, SDA bit 8 */
-#define P_DC_I2C_CONTROL    P_(0x16D4)  /* motore I2C, fino a DC_I2C_DATA 0x16EE (non simulato) */
+#define P_DC_I2C_CONTROL    P_(0x16D4)  /* motore I2C: bit 0 = GO, bit 8-10 = linea DDC, bit 20-21 = transazioni - 1 */
+#define P_DC_I2C_SW_STATUS  P_(0x16D7)
+#define P_DC_I2C_TRANS0     P_(0x16EA)  /* 4 registri: bit 0 lettura, 8 fermati al NACK, 12 START, 13 STOP, 16-25 byte */
 #define P_DC_I2C_DATA       P_(0x16EE)
 #define P_DP_AUX0_CONTROL   P_(0x5C00)  /* canali AUX, 6 da 0x1C registri (non simulati) */
+#define P_PIPE0_DMIF        P_(0x321)   /* dce_11_2_d.h: memoria del DMIF per 6 pipe; bit 4 = assegnazione finita */
+#define P_CC_GC_SHADER_ARRAY P_(0x226F) /* gfx_8_0_d.h: CC_GC_SHADER_ARRAY_CONFIG, CU spente nei bit 16-31 */
 #define P_VGA_RENDER_CONTROL P_(0xC0)
 #define P_D1VGA_CONTROL     P_(0xCC)
 #define P_SRBM_STATUS2      P_(0x393)   /* oss_3_0_d.h */
@@ -167,6 +174,10 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlAmdMonitor, HML_AMD_MONITOR)
 #define SMC_CG_DCLK_CNTL    0xC050009Cu
 #define SMC_CG_ECLK_STATUS  0xC05000B0u
 #define SMC_UCODE_STATUS    (SMC_SOFT_REGS + 0x6C)  /* SMU74_SoftRegisters.UcodeLoadStatus */
+#define SMC_FEATURE_STATUS  0x3F010     /* ixFEATURE_STATUS: che cosa la SMC ha acceso (polaris10_is_dpm_running) */
+/* oltre ECLK: ACLK e, per la stessa regola CNTL/STATUS, una coppia a 0xC05000E4/E8 (supposto: SAMCLK) */
+#define SMC_CG_ACLK_STATUS  0xC05000E0u
+#define SMC_CG_SAMCLK_STATUS 0xC05000E8u
 #define SMC_FIRMWARE_FLAGS  0x3F000     /* ixFIRMWARE_FLAGS: bit 0 = interruzioni attive */
 #define SMC_SYSCON_RESET    0x80000000
 #define SMC_SYSCON_CLOCK0   0x80000004  /* bit 0 = ck_disable */
@@ -210,10 +221,16 @@ struct HmlAmd {
     char *modello;              /* navi21 (predefinito), polaris/rx580, rx570 */
     bool polaris;
     uint16_t device_id;
-    uint32_t hpd_mask, strap_rev;
+    uint32_t hpd_mask, ddc_mask, strap_rev;
+    bool rom_privata;
+    uint8_t i2c_buf[1024];      /* memoria del motore I2C (DC_I2C_DATA) */
+    unsigned i2c_pos;
+    uint32_t i2c_logged;
+    uint32_t sclk, mclk;        /* orologi che la SMC dichiara, in 10 kHz */
     uint32_t smc_idx[12];       /* indirizzi delle coppie SMC_IND_INDEX_n (0-7 e 11) */
     uint32_t smc_logged;
     bitbang_i2c_interface ddc[6];
+    I2CBus *ddc_bus[6];
     uint32_t ddc_logged;
 
     uint32_t *regs;             /* valori del BAR5 */
@@ -268,6 +285,9 @@ static const char *p_reg_name(int sp, uint64_t off)
         case SMC_CG_DCLK_CNTL + 16: return "CG_ECLK_CNTL";
         case SMC_CG_ECLK_STATUS: return "CG_ECLK_STATUS";
         case SMC_FIRMWARE_FLAGS: return "FIRMWARE_FLAGS";
+        case SMC_FEATURE_STATUS: return "FEATURE_STATUS";
+        case SMC_CG_ACLK_STATUS: return "CG_ACLK_STATUS";
+        case SMC_CG_SAMCLK_STATUS: return "CG_SAMCLK_STATUS?";
         case SMC_SYSCON_RESET: return "SMC_SYSCON_RESET_CNTL";
         case SMC_SYSCON_CLOCK0: return "SMC_SYSCON_CLOCK_CNTL_0";
         case SMC_PC_C: return "SMC_PC_C";
@@ -295,12 +315,16 @@ static const char *p_reg_name(int sp, uint64_t off)
         return n[(off / 4) & 3];
     }
     if (off >= P_DC_I2C_CONTROL && off <= P_DC_I2C_DATA) {
-        return "DC_I2C (motore, non simulato)";
+        return off == P_DC_I2C_CONTROL ? "DC_I2C_CONTROL" : off == P_DC_I2C_SW_STATUS ? "DC_I2C_SW_STATUS" : "DC_I2C";
     }
     if (off >= P_DP_AUX0_CONTROL && off < P_DP_AUX0_CONTROL + P_(6 * 0x1C)) {
         return "DP_AUXn (non simulato)";
     }
+    if (off >= P_PIPE0_DMIF && off < P_PIPE0_DMIF + 24) {
+        return "PIPEn_DMIF_BUFFER_CONTROL";
+    }
     switch (off) {
+    case P_CC_GC_SHADER_ARRAY: return "CC_GC_SHADER_ARRAY_CONFIG";
     case MM_INDEX: return "MM_INDEX";
     case MM_DATA: return "MM_DATA";
     case MM_INDEX_HI: return "MM_INDEX_HI";
@@ -397,11 +421,26 @@ static const char *reg_name(HmlAmd *s, int sp, uint64_t off)
     }
 }
 
+/* rom-privata: valori che vengono dalla ROM vera (letture della ROM, tabelle che il driver ne ricava e copia nella RAM
+ * della SMC, parole di VRAM): nel registro va solo l'indirizzo */
+static bool valore_privato(int sp, uint64_t off)
+{
+    if (sp == SP_SMC) {
+        return off == SMC_ROM_DATA ||
+               (off < 0x40000 && off != SMC_FIRMWARE_FLAGS && off != SMC_FEATURE_STATUS &&
+                off != SMC_UCODE_STATUS && !(off >= SMC_FW_HEADER && off < SMC_FW_HEADER + 0x80));
+    }
+    return sp == SP_MMIO && off == MM_DATA;
+}
+
 /* Conta e, a basso volume, scrive l'accesso. */
 static void note(HmlAmd *s, int sp, char rw, uint64_t off, uint32_t val)
 {
     uint64_t k = key(sp, off);
     Cnt *c = g_hash_table_lookup(s->cnt, &k);
+    if (s->rom_privata && valore_privato(sp, off)) {
+        val = 0xCACACACA;       /* segnaposto: il valore non si scrive */
+    }
     bool first = !c;
     if (!c) {
         uint64_t *kk = g_new(uint64_t, 1);
@@ -542,6 +581,7 @@ static bool reg_fixed(HmlAmd *s, int sp, uint64_t off, uint32_t *v)
 }
 
 static uint32_t store_get(HmlAmd *s, int sp, uint64_t off);
+static void store_set(HmlAmd *s, int sp, uint64_t off, uint32_t v);
 
 /* --- linee DDC e monitor finto ------------------------------------------------------------------------------ */
 /* livelli che il driver mette sulla linea n: bassa solo se il pin è suo (MASK), in uscita (EN) e a 0 (A) */
@@ -574,6 +614,52 @@ static uint32_t p_ddc_y(HmlAmd *s, int n)
     p_ddc_livelli(s, n, &scl, &sda);
     sda = bitbang_i2c_set(&s->ddc[n], BITBANG_I2C_SDA, sda);    /* stesso livello: non cambia niente, risponde la linea */
     return scl | (sda << 8);
+}
+
+/* Motore I2C del DCE (dce_i2c_hw di amdgpu): le transazioni partono con GO e finiscono subito. In memoria, per ogni
+ * transazione, il byte dell'indirizzo e poi i dati (scritti dal driver o letti dal dispositivo). */
+static void p_i2c_motore(HmlAmd *s, uint32_t v)
+{
+    unsigned linea = (v >> 8) & 7, n = ((v >> 20) & 3) + 1, p = 0;
+    uint32_t st = 0x4;                                  /* DC_I2C_SW_DONE, stato 0 = fermo */
+    if (v & 0xA) {                                      /* SOFT_RESET o SW_STATUS_RESET */
+        store_set(s, SP_MMIO, P_DC_I2C_SW_STATUS, 0);
+    }
+    if (!(v & 1)) {
+        return;
+    }
+    I2CBus *bus = linea < 6 ? s->ddc_bus[linea] : NULL;
+    for (unsigned i = 0; i < n; i++) {
+        uint32_t t = store_get(s, SP_MMIO, P_DC_I2C_TRANS0 + 4 * i);
+        unsigned quanti = (t >> 16) & 0x3FF;
+        uint8_t ind = s->i2c_buf[p++ & 1023];
+        bool nack = !bus || i2c_start_transfer(bus, ind >> 1, ind & 1);
+        for (unsigned k = 0; k < quanti; k++, p++) {
+            if (nack) {
+                continue;
+            }
+            if (ind & 1) {
+                s->i2c_buf[p & 1023] = i2c_recv(bus);
+            } else if (i2c_send(bus, s->i2c_buf[p & 1023])) {
+                nack = true;
+            }
+        }
+        if (s->i2c_logged < 60) {
+            s->i2c_logged++;
+            SAY("motore I2C: DDC%u indirizzo %#x %s, %u byte: %s", linea + 1, ind >> 1, ind & 1 ? "lettura" : "scrittura",
+                quanti, nack ? "nessuna risposta" : "ok");
+        }
+        if (nack) {
+            st |= 0x1000u << i | (t & 0x100);           /* NACKn e, se chiesto, STOPPED_ON_NACK */
+            if (t & 0x100) {
+                break;
+            }
+        }
+    }
+    if (bus) {
+        i2c_end_transfer(bus);
+    }
+    store_set(s, SP_MMIO, P_DC_I2C_SW_STATUS, st);
 }
 
 static uint8_t edid_somma(const uint8_t *b)
@@ -746,7 +832,7 @@ static uint64_t rom_read(void *opaque, hwaddr addr, unsigned size)
         SAY("rom: nuova serie di letture (%u) dopo %.1f s di pausa", s->rom_series, (now - s->rom_last_ms) / 1000.0);
     }
     s->rom_last_ms = now;
-    if (s->rom_logged < 400) {
+    if (s->rom_logged < 400 && !s->rom_privata) {
         s->rom_logged++;
         SAY("rom R %05" PRIx64 " (%u byte) = %" PRIx64 " [%.1f s]", (uint64_t)addr, size, v,
             qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) / 1000.0);
@@ -756,7 +842,7 @@ static uint64_t rom_read(void *opaque, hwaddr addr, unsigned size)
 
 static void rom_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
-    SAY("rom W %05" PRIx64 " <- %" PRIx64 " (ignorata)", (uint64_t)addr, val);
+    SAY("rom W %05" PRIx64 " (ignorata)", (uint64_t)addr);
 }
 
 static const MemoryRegionOps rom_ops = {
@@ -787,12 +873,28 @@ static void smu_message(HmlAmd *s, uint32_t msg)
 /* Polaris: messaggio alla SMC (SMU 7). Numeri di smu7_ppsmc.h di amdgpu; ogni messaggio risponde «OK» (1). */
 static void smc_message(HmlAmd *s, uint32_t msg)
 {
-    uint32_t arg = store_get(s, SP_MMIO, P_SMC_MSG_ARG_0), ret = arg;
+    uint32_t arg = store_get(s, SP_MMIO, P_SMC_MSG_ARG_0), ret = arg, fs = store_get(s, SP_SMC, SMC_FEATURE_STATUS);
+    /* FEATURE_STATUS: ogni «accendi» mette il suo bit, ogni «spegni» lo toglie (smu_7_1_3_sh_mask.h). Con 0 fisso il
+     * PowerPlay di macOS diceva «DPM is not running right now» (run 52345316394) */
+    static const struct { uint16_t acceso, spento; uint32_t bit; } f[] = {
+        { 0x109, 0x135, 0x2000 }, { 0x14E, 0x14F, 0x1 }, { 0x150, 0x151, 0x2 }, { 0x152, 0x153, 0x4 },
+        { 0x154, 0x155, 0x8 }, { 0x15A, 0x15B, 0x10 }, { 0x156, 0x157, 0x20 }, { 0x158, 0x159, 0x40 },
+        { 0x136, 0x13D, 0x80 }, { 0x169, 0x16A, 0x4000 }, { 0x53, 0x54, 0x8000 },
+    };
+    for (unsigned i = 0; i < ARRAY_SIZE(f); i++) {
+        if ((msg & 0xFFFF) == f[i].acceso) {
+            fs |= f[i].bit;
+        } else if ((msg & 0xFFFF) == f[i].spento) {
+            fs &= ~f[i].bit;
+        }
+    }
+    store_set(s, SP_SMC, SMC_FEATURE_STATUS, fs);
     switch (msg & 0xFFFF) {
-    case 0x200: ret = 134000; break;        /* API_GetSclkFrequency: 1340 MHz (in 10 kHz), come una RX 580 */
-    case 0x201: ret = 200000; break;        /* API_GetMclkFrequency: 2000 MHz */
+    case 0x200: ret = s->sclk; break;       /* API_GetSclkFrequency (in 10 kHz) */
+    case 0x201: ret = s->mclk; break;       /* API_GetMclkFrequency */
     case 0x254:                             /* LoadUcodes: i firmware chiesti (argomento) risultano caricati */
-        store_set(s, SP_SMC, SMC_UCODE_STATUS, arg ? arg : 0xFFFFFFFF);
+        store_set(s, SP_SMC, store_get(s, SP_SMC, SMC_FW_HEADER + 0x30) + 0x6C,
+                  store_get(s, SP_SMC, store_get(s, SP_SMC, SMC_FW_HEADER + 0x30) + 0x6C) | (arg ? arg : 0xFFFFFFFF));
         break;
     case 0x282: ret = 40 << 8; break;       /* GetCurrPkgPwr: 40 W (8.8) */
     }
@@ -901,15 +1003,25 @@ static uint32_t reg_read(HmlAmd *s, int sp, uint64_t off)
                 v |= 0xC0000000;                        /* TRAIN_DONE_D0 e TRAIN_DONE_D1 */
             } else if (sp == SP_MMIO && p_ddc(off) >= 0 && ((off / 4) & 3) == 3) {
                 v = p_ddc_y(s, p_ddc(off));
-            } else if (sp == SP_SMC && off > SMC_CG_DCLK_CNTL && off <= SMC_CG_ECLK_STATUS && (off & 4) == 0) {
+            } else if (sp == SP_SMC && ((off > SMC_CG_DCLK_CNTL && off <= SMC_CG_ECLK_STATUS && (off & 4) == 0) ||
+                                        off == SMC_CG_ACLK_STATUS || off == SMC_CG_SAMCLK_STATUS)) {
                 /* CG_{DCLK,VCLK,ECLK}_STATUS: orologio stabile (bit 0, lo aspetta anche vi_set_uvd_clock di amdgpu);
                  * DIR_CNTL_DONETOG (bit 1) segue DIR_CNTL_TOG (bit 9) del CNTL. Con 0 CAIL leggeva CG_VCLK_STATUS
-                 * 20891 volte, poi «CAIL_ASICSetup() failed» (run 52324911302) */
+                 * 20891 volte, poi «CAIL_ASICSetup() failed» (run 52324911302);
+                 * 0xC05000E8 25689 volte, mezzo minuto (run 52345316394) */
                 v = (v & ~3u) | 1 | ((store_get(s, SP_SMC, off - 4) >> 9 & 1) << 1);
             } else if (sp == SP_MMIO && off == P_RLC_SAFE_MODE) {
                 v &= ~1u;                               /* comando preso subito */
             } else if (sp == SP_MMIO && p_crtc_conta(s, off, &v)) {
                 ;
+            } else if (sp == SP_MMIO && off >= P_PIPE0_DMIF && off < P_PIPE0_DMIF + 24) {
+                v |= 0x10;                              /* DMIF_BUFFERS_ALLOCATION_COMPLETED (6001 letture) */
+            } else if (sp == SP_MMIO && off == P_DC_I2C_CONTROL + 4) {
+                /* DC_I2C_ARBITRATION: chiesto (bit 20) = in mano al driver (bit 2-3 = 1), finito (bit 21) = libero */
+                v = v & 0x200000 ? v & ~0x30000Cu : v & 0x100000 ? (v & ~0xCu) | 4 : v & ~0xCu;
+            } else if (sp == SP_MMIO && off == P_DC_I2C_DATA) {
+                v = (v & 1) | s->i2c_buf[s->i2c_pos & 1023] << 8 | (s->i2c_pos & 1023) << 16;
+                s->i2c_pos++;
             } else if (sp == SP_MMIO && off == P_DENTIST_DISPCLK) {
                 v |= 0x180000;  /* cambio di DISPCLK e DPREFCLK finito (il controller lo leggeva 110 volte, sempre 0) */
             }
@@ -987,6 +1099,17 @@ static void reg_write(HmlAmd *s, int sp, uint64_t off, uint32_t v)
         store_set(s, sp, off, v);
         if (sp == SP_MMIO && p_ddc(off) >= 0) {
             p_ddc_aggiorna(s, p_ddc(off));
+        }
+        if (sp == SP_MMIO && off == P_DC_I2C_DATA) {
+            if (v & 0x80000000) {
+                s->i2c_pos = (v >> 16) & 0x3FF;
+            }
+            if (!(v & 1)) {
+                s->i2c_buf[s->i2c_pos++ & 1023] = v >> 8;
+            }
+        }
+        if (sp == SP_MMIO && off == P_DC_I2C_CONTROL) {
+            p_i2c_motore(s, v);
         }
         if (sp == SP_MMIO && off == P_SMC_MESSAGE_0) {
             smc_message(s, v);
@@ -1285,8 +1408,14 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
         s->regs[P_BIOS_SCRATCH_7 / 4] = 0x200;          /* ATOM_S7_ASIC_INIT_COMPLETE */
         s->regs[P_MC_SEQ_MISC0 / 4] = 0x50000080;       /* GDDR5, addestramento finito */
         s->regs[P_MC_SEQ_SUP_CNTL / 4] = 1;             /* firmware del controller di memoria in funzione */
-        s->regs[P_MC_ARB_RAMCFG / 4] = 0x100;           /* CHANSIZE: canali da 64 bit */
-        s->regs[P_MC_SHARED_CHMAP / 4] = 2 << 12;       /* NOOFCHAN 2 = 4 canali: 256 bit */
+        s->sclk = rx570 ? 30000 : 134000;
+        s->mclk = rx570 ? 30000 : 200000;               /* RX 570: orologi d'avvio, 300 e 300 MHz */
+        s->regs[P_MC_ARB_RAMCFG / 4] = rx570 ? 0x60A2 : 0x100;  /* RX 570: 16 banchi, canali da 32 bit; 580: da 64 */
+        s->regs[P_MC_SHARED_CHMAP / 4] = (rx570 ? 3 : 2) << 12; /* NOOFCHAN 3 = 8 canali, 2 = 4: sempre 256 bit */
+        if (rx570) {
+            s->regs[P_MC_SEQ_MISC0 / 4] |= 0x600;       /* memoria Hynix */
+            s->regs[P_CC_GC_SHADER_ARRAY / 4] = 0x01000000;     /* una CU spenta su 9: 32 in tutto (4 SE da 8) */
+        }
         /* VRAM a 0xF400000000 come la mette il VBIOS (amdgpu: FB_BASE e FB_TOP in unità di 16 MB) */
         s->regs[P_MC_VM_FB_LOCATION / 4] = ((0xF400 + s->memsize_mb / 16 - 1) << 16) | 0xF400;
         s->regs[P_GB_ADDR_CONFIG / 4] = 0x22011003;     /* valore «golden» di Polaris 10 in gfx_v8_0.c */
@@ -1310,12 +1439,13 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
         store_set(s, SP_SMC, SMC_FW_HEADER + 0x60, 0x38000);            /* AvfsTable */
         store_set(s, SP_SMC, SMC_SOFT_REGS, 2700);                      /* RefClockFrequency: 27 MHz (10 kHz) */
         store_set(s, SP_SMC, SMC_CG_MULT_THERMAL, 45 << 9);             /* 45 gradi */
-        /* linee DDC: connettore n = DDC n+1 = HPD n+1; il monitor c'è dove il bit di `monitor` è acceso */
+        /* linee DDC: connettore n = HPD n+1 = DDC n+1, salvo monitor-ddc (nelle schede vere i numeri sono diversi) */
         for (int i = 0; i < 6; i++) {
             g_autofree char *nome = g_strdup_printf("hml-amd-ddc%d", i + 1);
             I2CBus *bus = i2c_init_bus(DEVICE(s), nome);
             bitbang_i2c_init(&s->ddc[i], bus);
-            if ((s->hpd_mask >> i) & 1) {
+            s->ddc_bus[i] = bus;
+            if (((s->ddc_mask ? s->ddc_mask : s->hpd_mask) >> i) & 1) {
                 I2CSlave *mon = i2c_slave_new(TYPE_HML_AMD_MONITOR, 0x50);
                 HML_AMD_MONITOR(mon)->linea = i;
                 i2c_slave_realize_and_unref(mon, bus, &error_abort);
@@ -1403,6 +1533,8 @@ static const Property hml_amd_properties[] = {
     DEFINE_PROP_UINT32("revisione", HmlAmd, revision, 0),
     DEFINE_PROP_STRING("modello", HmlAmd, modello),                  /* navi21 (predefinito), polaris = rx580, rx570 */
     DEFINE_PROP_UINT32("monitor", HmlAmd, hpd_mask, 0),              /* Polaris: connettori con un monitor acceso (bit n: HPD e EDID su DDC n+1) */
+    DEFINE_PROP_UINT32("monitor-ddc", HmlAmd, ddc_mask, 0),          /* linee DDC con il monitor, se diverse da `monitor` */
+    DEFINE_PROP_BOOL("rom-privata", HmlAmd, rom_privata, false),     /* vbios vero: nessun suo valore nel registro */
     DEFINE_PROP_UINT32("rev-interna", HmlAmd, strap_rev, 1),         /* Polaris: PCIE_EFUSE4 (rev_id di amdgpu) */
     DEFINE_PROP_BOOL("bar64", HmlAmd, bar64, true),
     DEFINE_PROP_STRING("vbios", HmlAmd, vbios_file),

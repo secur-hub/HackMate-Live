@@ -220,6 +220,62 @@ ok("monitor=5: HPD1 e HPD3", s.r(HPD_Y) == 0x10001, "%#x" % s.r(HPD_Y))
 ok("monitor=5: EDID su DDC3, non su DDC2", DDC(s, 2).edid(8) is not None and DDC(s, 1).edid(8) is None)
 s.chiudi()
 
+# come la scheda vera: monitor sulla seconda HDMI, HPD4 e linea DDC3, letto con il motore I2C (dce_i2c_hw di amdgpu)
+s = Scheda("modello=rx570,memsize-mb=8192,monitor=8,monitor-ddc=4,rom-privata=on")
+ok("monitor=8 con monitor-ddc=4: HPD4, EDID su DDC3 e non su DDC4", s.r(HPD_Y) == 1 << 24 and
+   DDC(s, 2).edid(8) is not None and DDC(s, 3).edid(8) is None, "%#x" % s.r(HPD_Y))
+CTL, ARB, SW, TR0, DAT = (x * 4 for x in (0x16D4, 0x16D5, 0x16D7, 0x16EA, 0x16EE))
+
+
+def motore(linea, *trans):
+    """trans: (indirizzo a 8 bit, byte da scrivere) o (indirizzo | 1, quanti byte leggere); torna (stato, byte letti)"""
+    s.w(ARB, 0x100000)
+    primo, pos = 0x80000000, 0
+    for i, (ind, x) in enumerate(trans):
+        dati = b"" if ind & 1 else x
+        s.w(TR0 + 4 * i, (ind & 1) | 0x100 | 0x1000 | (0x2000 if i == len(trans) - 1 else 0) |
+            (x if ind & 1 else len(x)) << 16)
+        for b in bytes([ind]) + dati:
+            s.w(DAT, primo | b << 8)
+            primo = 0
+            pos += 1
+    s.w(CTL, linea << 8 | (len(trans) - 1) << 20 | 1)
+    st, letti = s.r(SW), b""
+    if trans[-1][0] & 1:
+        s.w(DAT, 0x80000001 | pos << 16)
+        letti = bytes(s.r(DAT) >> 8 & 0xFF for _ in range(trans[-1][1]))
+    s.w(ARB, 0x200000)
+    return st, letti
+
+
+st, e = motore(2, (0xA0, b"\0"), (0xA1, 128))
+ok("motore I2C: EDID da DDC3", st & 0x1FF == 4 and e[:8] == b"\x00\xff\xff\xff\xff\xff\xff\x00" and sum(e) % 256 == 0, "%#x" % st)
+ok("motore I2C: arbitraggio libero alla fine", s.r(ARB) & 0x30000C == 0)
+ok("motore I2C: nessuno a 0x54 (SCDC): finito, con NACK", motore(2, (0xA8, b"\x01"))[0] & 0x1104 == 0x1104)
+ok("motore I2C: DDC1 vuota", motore(0, (0xA0, b"\0"))[0] & 0x1104 == 0x1104)
+
+
+def smc(a, v=None):
+    s.w(0x1AC * 4, a)
+    if v is None:
+        return s.r(0x1AD * 4)
+    s.w(0x1AD * 4, v)
+
+
+def msg(m):
+    s.w(0x94 * 4, m)
+    return s.r(0x95 * 4)
+
+
+prima = smc(0x3F010)
+ok("SMC: FEATURE_STATUS segue i messaggi", prima == 0 and msg(0x109) == 1 and msg(0x14E) == 1 and smc(0x3F010) == 0x2001 and
+   msg(0x14F) == 1 and smc(0x3F010) == 0x2000)
+ok("SMC: orologi SAMU/ACLK stabili, DMIF assegnato", smc(0xC05000E8) & 1 and smc(0xC05000E0) & 1 and s.r(0x321 * 4) & 0x10)
+smc(0x30000, 0x12345678)
+ok("rom-privata: la RAM della SMC si rilegge", smc(0x30000) == 0x12345678)
+reg = s.chiudi()
+ok("rom-privata: il valore non è nel registro", "12345678" not in reg and "030000" in reg)
+
 s = Scheda("modello=navi21")
 ok("Navi 21 come prima", s.pci_r(0) == 0x73BF1002 and s.r(0x378C) == 16384 and s.r(0x5818C) == 0x80000000
    and s.r(0x58244) == 1 and s.r(DDC1 + 12) == 0)
