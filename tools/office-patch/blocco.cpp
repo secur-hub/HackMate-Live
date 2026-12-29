@@ -15,7 +15,7 @@ static double ora() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.Qua
 struct Voce { const char *volatile che; volatile LONG passi; const char *nome; DWORD id; }; static Voce voci[16]; static LONG nvoci; static thread_local Voce *io;
 static void sono(const char *n) { io = &voci[InterlockedIncrement(&nvoci) - 1]; io->nome = n; io->id = GetCurrentThreadId(); io->che = "inizio"; }
 #define FA(c) (io->che = (c), InterlockedIncrement(&io->passi))
-static DWORD CALLBACK guardiano(void *) {      // guarda ogni filo per conto suo: uno che va avanti non deve nascondere quello fermo
+static DWORD guardiano(void *) {      // guarda ogni filo per conto suo: uno che va avanti non deve nascondere quello fermo
     double pausa = getenv("HML_FERMO") ? atof(getenv("HML_FERMO")) * 1000 : 30000, tetto = getenv("HML_MAX") ? atof(getenv("HML_MAX")) * 1000 : 200000;
     LONG visti[16]; double da[16], inizio = ora(), inizio_fermo = 0; for (int i = 0; i < 16; i++) { visti[i] = -1; da[i] = inizio; }
     for (;;) {
@@ -72,11 +72,13 @@ static void presenta(Dis &s, IDXGISwapChain1 *x, int i, UINT attesa, Tempi &t) {
     FA("Flush"); s.c->Flush(); segna(t, a);
 }
 struct Lavoro { const char *nome; HWND w; int giri; UINT attesa; bool letture; };
-static DWORD CALLBACK disegna(void *p) {
+static DWORD disegna(void *p) {
     Lavoro *l = (Lavoro *)p; sono(l->nome); Dis s; dispositivo(s); IDXGISwapChain1 *x = catena(s, l->w); Tempi t = {}; ID3D11Texture2D *b = l->letture ? tela(s, 1280, 700, 0) : NULL;
     for (int i = 0; i < l->giri; i++) { presenta(s, x, i, l->attesa, t); if (b) { riempi(s, b, i); leggi(s, b); } } FA("finito"); scrivi(l->nome, t); return 0;
 }
-static HANDLE parti(LPTHREAD_START_ROUTINE f, void *p) { return CreateThread(NULL, 0, f, p, 0, NULL); }
+struct Via { DWORD (*f)(void *); void *p; };       // a 32 bit una funzione senza nome non ha la convenzione che CreateThread vuole
+static DWORD WINAPI via(void *p) { Via v = *(Via *)p; delete (Via *)p; return v.f(v.p); }
+static HANDLE parti(DWORD (*f)(void *), void *p) { return CreateThread(NULL, 0, via, new Via{f, p}, 0, NULL); }
 /* il filo delle finestre smaltisce i messaggi finché gli altri non hanno finito */
 static void aspetta(HANDLE *h, int n, void (*intanto)(int) = NULL) {
     for (int i = 0; WaitForMultipleObjects(n, h, TRUE, 0) == WAIT_TIMEOUT; i++) { io->che = "riposo"; smaltisci(); if (intanto) intanto(i); else MsgWaitForMultipleObjects(0, NULL, FALSE, 20, QS_ALLINPUT); }
@@ -128,7 +130,7 @@ static void m_molti() {     // sei fili con il loro dispositivo, creato e distru
     aspetta(h, 7);
 }
 /* fili che nascono, usano la scheda e finiscono, come quelli di Office: con una finestra e senza */
-static DWORD CALLBACK breve(void *p) {
+static DWORD breve(void *p) {
     sono("breve"); InterlockedDecrement(&nvoci); Dis s; dispositivo(s); if (!p) { ID3D11Texture2D *t = tela(s, 256, 256, 0); riempi(s, t, 1); leggi(s, t); t->Release(); }
     else { IDXGISwapChain1 *x = catena(s, (HWND)p); Tempi t = {}; for (int i = 0; i < 3; i++) presenta(s, x, i, 0, t); s.c->ClearState(); x->Release(); }
     s.v->Release(); s.p->Release(); s.b->Release(); s.c->Release(); s.d->Release(); return 0;
