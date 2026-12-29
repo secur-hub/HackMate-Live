@@ -84,7 +84,7 @@ jobs:
     needs: motore
     env: { PROVE: "${{ contains(github.event.head_commit.message, 'programmi finti') && 'dubbi-finto' || contains(github.event.head_commit.message, 'ultimi dubbi') && 'dubbi' || 'uso' }}" }
     runs-on: macos-15-intel
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - name: Motore e Office

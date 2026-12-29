@@ -31,7 +31,7 @@ prova_excel() { # nome attesa: si, si aspetta il compilatore; no, si comincia su
   while ! grep -q '^PRONTO' "$t" && kill -0 $pw 2>/dev/null && [ $i -lt 900 ]; do sleep 1; i=$((i + 1)); done
   tr -d '\r' < "$t"; echo "$n: pronto dopo $(( $(date +%s) - s0 )) s, compilatore $(cvm) s"
   if grep -q '^PRONTO' "$t"; then
-    if [ "$2" = si ]; then avanti excel; aspetta_compilatore "${MASSIMO:-1500}"; else GIRI_AVANTI=1 avanti excel; fi
+    if [ "$2" = si ]; then avanti excel; aspetta_compilatore "${MASSIMO:-1200}"; else GIRI_AVANTI=1 avanti excel; fi
     if usa attiva XLMAIN | tee "$R/libera.txt"; grep -q libera "$R/libera.txt"; then
       for i in 1 2; do prova_giri "$n-finestre-$i" finestra XLMAIN; usa attiva XLMAIN; prova_giri "$n-menu-$i" menutempi 900 600 XLMAIN; done
       echo "compilatore alla fine: $(cvm) s; attese di Direct3D: $(grep -c 'wined3d_cs" wait timed out' "$R/$n.log")"
