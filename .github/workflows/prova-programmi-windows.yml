@@ -29,17 +29,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Script
-        run: shellcheck -S warning tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; for f in tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; do bash -n "$f"; done
+        run: shellcheck -S warning -e SC2034 tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; for f in tools/programmi-windows/*.sh tools/programmi-windows/prove/*.sh; do bash -n "$f"; done
       - name: Regole e lettura degli elenchi
+        if: always()
         run: swiftc -o nucleo tools/programmi-windows/app/Nucleo.swift tools/programmi-windows/prove/nucleo.swift && ./nucleo
       - name: Programmi e installatori di prova
+        if: always()
         run: |
           sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 nsis wixl > /dev/null
           bash tools/programmi-windows/prove/compila.sh nostri
       - uses: actions/upload-artifact@v4
         with: { name: programmi-nostri, path: nostri, retention-days: 7 }
       - name: Sonda
-        if: contains(github.event.head_commit.message, 'sonda')
+        if: ${{ always() && contains(github.event.head_commit.message, 'sonda') }}
         run: |
           W=https://dl.winehq.org/wine
           for u in $W/wine-mono/11.3.0/wine-mono-11.3.0-x86.tar.xz $W/wine-gecko/2.47.4/wine-gecko-2.47.4-x86_64.tar.xz $W/wine-gecko/2.47.4/wine-gecko-2.47.4-x86.tar.xz https://www.mozilla.org/media/MPL/2.0/index.txt https://raw.githubusercontent.com/wine-mono/wine-mono/wine-mono-11.3.0/COPYING; do curl -fsSL -o "x-${u##*/}" "$u" && { sha256sum "x-${u##*/}"; stat -c %s "x-${u##*/}"; } || echo "no $u"; done

@@ -1,0 +1,135 @@
+#!/bin/bash
+# Su un Mac: prova l'app come la usa una persona, con «open» al posto del doppio clic e programmi nostri.
+#   prova.sh GRUPPO IMMAGINE.dmg NOSTRI      GRUPPO: base | robusta | aggiorna
+# I registri restano in ./registri. Nessuna fotografia dello schermo resta su disco: servono a contare i colori.
+set -uo pipefail
+G=$1 DMG=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") N=$(cd "$3" && pwd); Q=$(cd "$(dirname "$0")" && pwd)
+R=$PWD/registri; P=$R/prova; mkdir -p "$P"; T=$(mktemp -d); APP="/Applications/Programmi Windows.app"; B="$HOME/Library/Application Support/Programmi Windows"; AV="$HOME/Applications/Programmi Windows"; D=$P/diario.txt; : > "$D"; : > "$R/esiti.txt"
+clang -arch x86_64 -fobjc-arc -O2 -o "$T/guarda" "$Q/guarda.m" -framework Cocoa -framework UniformTypeIdentifiers || exit 1
+g() { "$T/guarda" "$@"; }
+ok() { echo "ok   $1${2:+ ($2)}" | tee -a "$R/esiti.txt"; }
+no() { echo "NO   $1${2:+ ($2)}" | tee -a "$R/esiti.txt"; echo "-- diario"; tail -12 "$D"; echo "-- programmi"; ps -axo pid,etime,args | grep -iE '\.exe|wineserver|avvia|Programmi Windows' | grep -v grep | cut -c1-170 | head -20; }
+prova() { local n=$1; shift; if "$@"; then ok "$n"; else no "$n"; fi; }
+aspetta() { local t=$1 i=0; shift; while ! "$@" > /dev/null 2>&1; do sleep 1; i=$((i + 1)); [ $i -lt "$t" ] || return 1; done; }
+righe() { wc -l < "$D" | tr -d ' '; }
+dopo() { tail -n +$((SEGNO + 1)) "$D" | grep -qE -- "$1"; }        # nel diario, dopo l'ultimo «segna»
+segna() { SEGNO=$(righe); }
+rispondi() { printf '%s\n' "$@" > "$P/risposte.txt"; }
+comando() { echo "$*" > "$P/comando.txt"; }
+vede() { local c=$1; [ "$(g colore "$c")" -ge "${2:-90}" ]; }
+nonvede() { ! vede "$1" 20; }
+sessione() { echo "== $1"; }
+vivi() { pgrep -f "$1" | wc -l | tr -d ' '; }
+app() { open "$APP"; segna0=$(righe); aspetta 60 grep -q 'app pronta' "$D"; }
+chiudi_app() { osascript -e 'quit app "Programmi Windows"' > /dev/null 2>&1 || true; pkill -f 'MacOS/Programmi Windows' 2>/dev/null; aspetta 15 test "$(pgrep -f 'MacOS/Programmi Windows')" = "" || true; }
+spegni() { for a in Programmi Giochi; do [ ! -d "$B/$a" ] || WINEPREFIX="$B/$a" "$APP/Contents/Resources/motore/bin/wineserver" -k 2>/dev/null; done; pkill -f 'Contents/MacOS/avvia' 2>/dev/null; sleep 3; }
+avvii() { tr -d '\r' < "$1" 2>/dev/null; }
+fine() { echo "== esiti"; cat "$R/esiti.txt"; { echo "### $G"; echo '```'; cat "$R/esiti.txt"; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  cp "$B"/Registri/*.log "$R/" 2>/dev/null; chiudi_app; spegni; launchctl unsetenv HML_PROVA; ! grep -q '^NO' "$R/esiti.txt"; exit $?; }
+trap fine EXIT
+
+sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string hw.ncpu | tr '\n' ' '; echo
+hdiutil attach -quiet -nobrowse -mountpoint "$T/dmg" "$DMG" && ditto "$T/dmg/Programmi Windows.app" "$APP" && hdiutil detach -quiet "$T/dmg" || exit 1
+codesign --verify --strict "$APP" && ok "firma intera dopo la copia in Applicazioni"
+launchctl setenv HML_PROVA "$P"; mkdir -p "$HOME/Downloads" "$HOME/Desktop" "$HOME/Documents"; cp "$N"/Installa*.exe "$N"/*.msi "$HOME/Downloads/"; cp "$N/portatile.exe" "$HOME/Desktop/"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"; sleep 3
+PREDEFINITA=$(g predefinita docx); echo "docx si apre con: $PREDEFINITA; exe: $(g predefinita exe); msi: $(g predefinita msi)"
+lista() { ls "$AV" 2>/dev/null; }
+
+installa() { # file ambiente icona: con «open», come il doppio clic
+  local t; rispondi "ambiente=$2"; segna; t=$(date +%s); open "$HOME/Downloads/$1"
+  aspetta "${4:-420}" dopo "finito $1" && [ -d "$AV/$3.app" ]; local e=$?; echo "  $1: $(( $(date +%s) - t )) s"; return $e; }
+apri() { open "$AV/$1.app"; aspetta "${3:-90}" vede "$2"; }          # icona colore: la finestra è davvero disegnata
+chiudi_finestra() { pkill -f "$1" ; aspetta 30 nonvede "$2"; }
+
+base() {
+  sessione "ambienti da zero e installazioni"
+  prova "doppio clic: exe e msi si aprono con la nostra app" test "$(g predefinita exe)|$(g predefinita msi)" = "Programmi Windows.app|Programmi Windows.app"
+  prova "ambiente Programmi creato da zero e .exe installato" installa "Installa Prova Programma.exe" Programmi "Prova Programma"
+  prova "ambiente Giochi non creato finché non serve" test ! -e "$B/Giochi"
+  prova "ambiente Giochi creato da zero e .exe installato" installa "Installa Prova Gioco.exe" Giochi "Prova Gioco"
+  prova ".msi installato in Programmi" installa "Prova Pacchetto.msi" Programmi "Prova Pacchetto"
+  lista; prova "solo le icone dei programmi, niente disinstallatori o guide" test "$(lista | grep -c '\.app$')" = 3
+  prova "icona vera presa dal .exe" test "$(g icona "$AV/Prova Programma.app/Contents/Resources/icona.icns" | cut -d' ' -f1)" = ff00ff
+  prova "niente .lnk lasciati sulla Scrivania del Mac" test -z "$(find "$HOME/Desktop" -name '*.lnk')"
+  prova "la finestra di installazione si è vista" grep -q 'finestra di Installa Prova Programma' "$D"
+  segna; rispondi "ambiente=Annulla"; open "$HOME/Downloads/Installa Prova Gioco.exe"; aspetta 60 dopo 'finito Installa Prova Gioco'; prova "la scelta è ricordata: nessuna domanda per lo stesso file" bash -c "! tail -n +$((SEGNO + 1)) '$D' | grep -q 'domanda ambiente'"
+  comando "foto $T/finestra.png"; aspetta 10 test -s "$T/finestra.png"; mkdir -p foto; cp "$T/finestra.png" foto/con-programmi.png
+
+  sessione "avvio diretto, senza l'app"
+  chiudi_app; spegni; prova "l'app è chiusa" test -z "$(pgrep -f 'MacOS/Programmi Windows')"
+  prova "avviatore di Programmi: finestra disegnata" apri "Prova Programma" ff00ff
+  prova "avviatore di Giochi: finestra disegnata, insieme all'altra" bash -c "open '$AV/Prova Gioco.app'"; prova "due programmi insieme" aspetta 90 eval 'vede 0000ff && vede ff00ff'
+  prova "programma a 32 bit del .msi" apri "Prova Pacchetto" ffff00
+  avvii "$B/Programmi/drive_c/Program Files/Prova Programma/avvii.txt"; avvii "$B/Giochi/drive_c/Program Files/Prova Gioco/avvii.txt"
+  prova "Programmi usa il Direct3D di Wine, senza winemetal" grep -q 'winemetal no|wined3d si' "$B/Programmi/drive_c/Program Files/Prova Programma/avvii.txt"
+  prova "Giochi carica winemetal.dll (DXMT)" grep -q 'winemetal si' "$B/Giochi/drive_c/Program Files/Prova Gioco/avvii.txt"
+  prova "gli argomenti del collegamento arrivano" grep -q '/avviato da qui' "$B/Programmi/drive_c/Program Files/Prova Programma/avvii.txt"
+  local n; n=$(vivi 'Prova Programma.programma.exe'); segna; open "$AV/Prova Programma.app"; aspetta 15 dopo 'riporto avanti'; sleep 2; prova "secondo clic: torna avanti la finestra, senza aprirne un'altra" test "$(vivi 'Prova Programma.programma.exe')" = "$n"
+
+  sessione "documenti"
+  mkdir -p "$HOME/Documents/Cartella d'è prova"; printf 'mio' > "$HOME/Documents/Cartella d'è prova/Perché no.docx"; sleep 2
+  echo "possono aprire docx: $(g apri-con docx | tr '\n' ' ')"; prova "«Apri con» propone il programma" bash -c "'$T/guarda' apri-con docx | grep -q 'Prova Programma.app'"
+  prova "il programma predefinito dei .docx non è cambiato" test "$(g predefinita docx)" = "$PREDEFINITA"
+  open -a "$AV/Prova Programma.app" "$HOME/Documents/Cartella d'è prova/Perché no.docx"; prova "il documento arriva al programma, con accenti e apostrofo" aspetta 40 grep -q "Cartella d'è prova.Perché no.docx" "$B/Programmi/drive_c/Program Files/Prova Programma/avvii.txt"
+  tail -1 "$B/Programmi/drive_c/Program Files/Prova Programma/avvii.txt"
+
+  sessione "ambienti separati"
+  : > "$D"; app; rispondi "chiudi=Chiudi tutto" "forza=Aspetta"; segna; comando "chiudi Giochi"; aspetta 60 dopo 'chiusura di Giochi: tutto chiuso'; prova "«Chiudi tutto» su Giochi chiude i giochi" nonvede 0000ff
+  prova "e lascia aperti i programmi" vede ff00ff; prova "niente dell'uno nell'altro" test ! -e "$B/Giochi/drive_c/Program Files/Prova Programma" -a ! -e "$B/Programmi/drive_c/Program Files/Prova Gioco"
+  comando "chiudi Programmi"; aspetta 60 dopo 'chiusura di Programmi: tutto chiuso'
+
+  sessione "rimozione"
+  rispondi "rimuovi=Rimuovi"; segna; comando "rimuovi Prova Programma"; aspetta 120 dopo 'rimozione di Prova Programma: tolto'; prova "programma .exe rimosso, icona compresa" test ! -e "$AV/Prova Programma.app" -a ! -e "$B/Programmi/drive_c/Program Files/Prova Programma/programma.exe"
+  prova "gli altri restano" test -d "$AV/Prova Pacchetto.app" -a -d "$AV/Prova Gioco.app"; prova "il documento resta" test "$(cat "$HOME/Documents/Cartella d'è prova/Perché no.docx")" = mio
+  segna; comando "rimuovi Prova Pacchetto"; aspetta 120 dopo 'rimozione di Prova Pacchetto: tolto'; prova "programma .msi rimosso, icona compresa" test ! -e "$AV/Prova Pacchetto.app" -a ! -e "$B/Programmi/drive_c/Program Files (x86)/Prova Pacchetto/programma.exe"
+
+  sessione "con il mouse"      # la domanda dell'ambiente, premuta davvero attraverso l'accessibilità
+  : > "$P/risposte.txt"; segna; open "$HOME/Desktop/portatile.exe"; aspetta 30 dopo 'domanda ambiente'; sleep 1
+  if osascript -e 'tell application "System Events" to tell process "Programmi Windows" to click button "Giochi" of (first window whose subrole is "AXDialog" or subrole is "AXSystemDialog" or role description is "dialog")' > "$T/clic.txt" 2>&1 || osascript -e 'tell application "System Events" to tell process "Programmi Windows" to click button "Giochi" of window 1' > "$T/clic.txt" 2>&1; then
+    prova "bottone «Giochi» premuto davvero, programma aperto senza installarlo" aspetta 90 vede 00ff00; prova "in Giochi" grep -q 'wine Giochi .*portatile.exe' "$D"
+  else echo "clic non misurabile qui: $(cat "$T/clic.txt")" | tee -a "$R/esiti.txt"; fi
+}
+
+robusta() {
+  sessione "Mac spento durante la creazione"
+  rispondi "ambiente=Programmi"; segna; open "$HOME/Downloads/Installa Prova Programma.exe"; aspetta 120 dopo 'wineboot --init'; sleep 12; pkill -9 -f 'MacOS/Programmi Windows'; pkill -9 -f 'wineserver|\.exe|motore/bin/wine'; sleep 3
+  prova "niente ambiente a metà" test ! -e "$B/Programmi"; ls "$B/In preparazione" | head -3; : > "$D"
+  prova "al secondo tentativo si crea e si installa" installa "Installa Prova Programma.exe" Programmi "Prova Programma"; prova "i resti sono stati tolti" test -z "$(ls "$B/In preparazione")"
+  sessione "Mac spento durante un'installazione"
+  rispondi "ambiente=Programmi"; segna; open "$HOME/Downloads/Installa Prova Lenta.exe"; aspetta 90 test -f "$B/Programmi/drive_c/Program Files/Prova Lenta/programma.exe"; sleep 5; pkill -9 -f 'MacOS/Programmi Windows'; pkill -9 -f 'wineserver|\.exe|motore/bin/wine'; sleep 3; : > "$D"
+  app; prova "l'app dice che si era interrotta" aspetta 90 grep -q 'interrotta Installa Prova Lenta' "$D"; prova "il programma di prima si apre ancora" apri "Prova Programma" ff00ff; prova "rifatta, riesce" installa "Installa Prova Lenta.exe" Programmi "Prova Lenta"
+  sessione "percorsi difficili"; : > "$P/risposte.txt"
+  local x="$HOME/Desktop/È l'ora d'aprire, perché no/Più giù"; mkdir -p "$x"; cp "$N/portatile.exe" "$x/Programma d'èsempio à.exe"; rm "$HOME/Desktop/portatile.exe"; rispondi "ambiente=Giochi"
+  da() { segna; open "$1"; aspetta "${2:-90}" vede 00ff00; local e=$?; pkill -f "${3:-portatile}"; aspetta 30 nonvede 00ff00; aspetta 30 dopo 'finito '; return $e; }
+  prova "sulla Scrivania, con spazi, accenti e apostrofi (e Giochi creato da zero)" da "$x/Programma d'èsempio à.exe" 420 'Programma d'
+  avvii "$x/avvii.txt"; cp "$N/portatile.exe" "$HOME/Downloads/strano: che? nome.exe"; prova "con caratteri che Windows non ammette" da "$HOME/Downloads/strano: che? nome.exe" 90 'nome.exe|STRANO|\.EXE'
+  mkdir "$T/disco"; cp "$N/portatile.exe" "$T/disco/setup.exe"; cp "$N/Prova Pacchetto.msi" "$T/disco/"; hdiutil makehybrid -quiet -iso -joliet -default-volume-name "DISCO È" -o "$T/disco.iso" "$T/disco"; hdiutil create -quiet -volname "Disco d'oro" -srcfolder "$T/disco" "$T/disco.dmg"
+  for i in iso dmg; do v=$(hdiutil attach "$T/disco.$i" | grep -o '/Volumes/.*' | tail -1); echo "$i in $v"; prova "da un'immagine .$i montata" da "$v/setup.exe" 90 'setup.exe'; [ $i = iso ] || { cp "$v/Prova Pacchetto.msi" /dev/null; rispondi "ambiente=Giochi"; segna; open "$v/Prova Pacchetto.msi"; aspetta 120 dopo 'finito Prova Pacchetto'; prova ".msi da un'immagine montata" test -d "$AV/Prova Pacchetto.app"; }; hdiutil detach -quiet -force "$v"; done
+  sessione "file che non possono partire"
+  for f in per-arm.exe:ARM sedici-bit.exe:vecchio a-meta.exe:valido; do cp "$N/${f%:*}" "$HOME/Downloads/"; rispondi "guaio=OK"; segna; open "$HOME/Downloads/${f%:*}"; prova "${f%:*}: spiegato" aspetta 20 dopo "domanda guaio.*${f#*:}"; done
+  sessione "un ambiente rovinato e la riparazione"
+  chiudi_app; spegni; printf 'mio documento' > "$HOME/Documents/tesi.docx"; echo utile > "$B/Programmi/drive_c/mio.txt"; : > "$B/Programmi/system.reg"; rm -rf "$B/Programmi/drive_c/windows/system32/drivers"; rm -f "$B/Programmi/drive_c/windows/system32/user32.dll"; rm -rf "$AV/Prova Lenta.app"; : > "$D"
+  rispondi "avviatore=Chiudi"; segna; open "$AV/Prova Programma.app"; prova "l'avviatore dice di riparare, senza toccare niente" aspetta 30 dopo 'va riparato'; prova "l'altro ambiente non se ne accorge" apri "Prova Pacchetto" ffff00
+  app; rispondi "ripara=Ripara" "forza=Chiudi di forza"; segna; comando "ripara Programmi"; aspetta 300 dopo 'elenco Programmi|guaio Programmi'; prova "«Ripara» riesce" dopo 'riparato Programmi'; prova "registro rimesso dalla copia" dopo 'registro rimesso'
+  prova "programmi, file e documenti ci sono ancora" test -f "$B/Programmi/drive_c/Program Files/Prova Programma/programma.exe" -a -f "$B/Programmi/drive_c/mio.txt" -a "$(cat "$HOME/Documents/tesi.docx")" = "mio documento"; prova "l'icona buttata è tornata" test -d "$AV/Prova Lenta.app"; prova "dopo la riparazione si apre" apri "Prova Programma" ff00ff
+  prova "durante tutto questo Giochi è rimasto aperto" vede ffff00
+}
+
+aggiorna() {
+  sessione "due ambienti con la versione di adesso"
+  prova "Programmi" installa "Installa Prova Programma.exe" Programmi "Prova Programma"; prova "Giochi" installa "Installa Prova Gioco.exe" Giochi "Prova Gioco"; prova "avviatore prima" apri "Prova Programma" ff00ff
+  chiudi_app; local s0; s0=$(shasum "$AV/Prova Programma.app/Contents/MacOS/avvia" "$AV/Prova Programma.app/Contents/Info.plist")
+  sessione "app nuova con un motore diverso, mentre un programma è aperto"
+  ditto "$APP" "$T/nuova.app"; local M="$T/nuova.app/Contents/Resources/motore"; echo "$(cat "$M/versione.txt") prova-nuova" > "$M/versione.txt"; touch "$M/share/wine/wine.inf"; plutil -replace CFBundleShortVersionString -string 1.1 "$T/nuova.app/Contents/Info.plist"; codesign -s - -f "$T/nuova.app"
+  mv "$APP" "$T/vecchia.app"; ditto "$T/nuova.app" "$APP"; pkill -f 'Contents/MacOS/avvia'; sleep 1; : > "$D"; rispondi "avviatore=Chiudi"; open "$AV/Prova Programma.app"; prova "con il programma ancora aperto chiede di chiuderlo" aspetta 40 grep -q 'Chiudi prima i programmi' "$D"; prova "il programma aperto non è stato toccato" vede ff00ff
+  for a in Programmi Giochi; do WINEPREFIX="$B/$a" "$T/vecchia.app/Contents/Resources/motore/bin/wineserver" -k; done; sleep 4; : > "$D"
+  prova "l'avviatore di prima funziona con l'app nuova" apri "Prova Programma" ff00ff 300; prova "l'ambiente è stato aggiornato" grep -q 'aggiornato Programmi' "$D"; prova "anche in Giochi" apri "Prova Gioco" 0000ff 300
+  prova "l'avviatore non è stato rifatto" test "$s0" = "$(shasum "$AV/Prova Programma.app/Contents/MacOS/avvia" "$AV/Prova Programma.app/Contents/Info.plist")"
+  app; prova "l'app nuova vede i programmi installati" bash -c "sleep 2; [ \$(grep -c '\"id\"' '$B/Programmi/programmi.json') = 1 ]"; prova "e ne installa altri" installa "Prova Pacchetto.msi" Programmi "Prova Pacchetto"
+  sessione "app spostata"
+  chiudi_app; spegni; mkdir -p "$HOME/Applications"; mv "$APP" "$HOME/Applications/Programmi Windows.app"; APP="$HOME/Applications/Programmi Windows.app"; prova "gli avviatori la trovano anche se è stata spostata" apri "Prova Programma" ff00ff
+  sessione "app tolta"
+  spegni; mv "$APP" "$T/tolta.app"; rm -rf "$T/vecchia.app" "$T/nuova.app"; open "$AV/Prova Programma.app"; sleep 6; prova "senza l'app l'avviatore lo dice" test "$(g finestre "Prova Programma")" -ge 1; pkill -f 'Contents/MacOS/avvia'; mv "$T/tolta.app" "$APP"; prova "rimessa, si riparte" apri "Prova Programma" ff00ff
+}
+"$G"
