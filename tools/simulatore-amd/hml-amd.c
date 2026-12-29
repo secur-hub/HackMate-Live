@@ -134,6 +134,12 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlAmdMonitor, HML_AMD_MONITOR)
 #define P_D1VGA_CONTROL     P_(0xCC)
 #define P_SRBM_STATUS2      P_(0x393)   /* oss_3_0_d.h */
 #define P_SRBM_STATUS       P_(0x394)
+#define P_IH_RB_CNTL        P_(0xE30)   /* oss_3_0_d.h, tonga_ih.c: anello delle interruzioni in memoria del PC */
+#define P_IH_RB_BASE        P_(0xE31)   /* indirizzo fisico >> 8 */
+#define P_IH_RB_RPTR        P_(0xE32)
+#define P_IH_RB_WPTR        P_(0xE33)
+#define P_IH_RB_WPTR_HI     P_(0xE34)   /* copia in memoria del puntatore di scrittura */
+#define P_IH_RB_WPTR_LO     P_(0xE35)
 #define P_VM_INV_REQUEST    P_(0x51E)   /* gmc_8_1_d.h */
 #define P_VM_INV_RESPONSE   P_(0x51F)
 #define P_BIOS_SCRATCH_0    P_(0x5C9)   /* bif_5_0_d.h */
@@ -252,7 +258,10 @@ struct HmlAmd {
     uint64_t cfg_reads, cfg_reads_prev;
     Last last[NLAST];
     unsigned last_pos;
-    QEMUTimer *timer;
+    QEMUTimer *timer, *vblank;
+    uint8_t flip_atteso;        /* CRTC con un cambio di superficie da confermare al prossimo vblank */
+    uint32_t ih_logged;
+    uint64_t ih_eventi[256];    /* interruzioni mandate, per numero di sorgente */
     unsigned ticks;
     Notifier exit_notifier;
 };
@@ -363,7 +372,10 @@ static const char *p_reg_name(int sp, uint64_t off)
     case P_DPREFCLK_CNTL: return "DPREFCLK_CNTL";
     case P_DENTIST_DISPCLK: return "DENTIST_DISPCLK_CNTL";
     case P_DC_GPIO_HPD_Y: return "DC_GPIO_HPD_Y";
-    case P_(0xE30): return "IH_RB_CNTL";
+    case P_IH_RB_CNTL: return "IH_RB_CNTL";
+    case P_IH_RB_BASE: return "IH_RB_BASE";
+    case P_IH_RB_RPTR: return "IH_RB_RPTR";
+    case P_IH_RB_WPTR: return "IH_RB_WPTR";
     case P_(0x1AA2): return "REGAMMA_LUT_DATA";
     case P_(0x4A47): return "DIG0_DIG_BE_CNTL";
     case P_CRTC_STATUS: return "CRTC0_STATUS";
@@ -939,12 +951,110 @@ static uint32_t smc_rw(HmlAmd *s, int n, bool write, uint32_t v)
     return v;
 }
 
+static const uint16_t p_crtc[6] = { 0, 0x200, 0x400, 0x2600, 0x2800, 0x2A00 };     /* passo dei registri dei 6 CRTC */
+#define P_CRTC_NS   (1125 * 14815LL)    /* un quadro di 1080p a 60 Hz */
+
+/* Interruzione: un vettore di 16 byte nell'anello IH (tonga_ih_decode_iv) e poi MSI, o la linea INTx */
+static void p_ih_avvisa(HmlAmd *s)
+{
+    PCIDevice *d = PCI_DEVICE(s);
+    if (msi_enabled(d)) {
+        msi_notify(d, 0);
+    } else {
+        pci_set_irq(d, 1);
+    }
+}
+
+static void p_ih_evento(HmlAmd *s, uint8_t sorgente, uint32_t dato, uint32_t anello)
+{
+    uint32_t cntl = store_get(s, SP_MMIO, P_IH_RB_CNTL), wptr, dim;
+    uint32_t iv[4] = { cpu_to_le32(sorgente), cpu_to_le32(dato), cpu_to_le32(anello), 0 };
+    PCIDevice *d = PCI_DEVICE(s);
+
+    if (!(cntl & 1)) {
+        return;                 /* RB_ENABLE spento */
+    }
+    dim = 4u << ((cntl >> 1) & 31);
+    wptr = store_get(s, SP_MMIO, P_IH_RB_WPTR) & (dim - 1) & ~15u;
+    pci_dma_write(d, ((uint64_t)store_get(s, SP_MMIO, P_IH_RB_BASE) << 8) + wptr, iv, sizeof(iv));
+    wptr = (wptr + 16) & (dim - 1);
+    store_set(s, SP_MMIO, P_IH_RB_WPTR, wptr);
+    if (cntl & 0x100) {         /* WPTR_WRITEBACK_ENABLE */
+        uint32_t le = cpu_to_le32(wptr);
+        pci_dma_write(d, (uint64_t)(store_get(s, SP_MMIO, P_IH_RB_WPTR_HI) & 0xFF) << 32 |
+                      (store_get(s, SP_MMIO, P_IH_RB_WPTR_LO) & ~3u), &le, 4);
+    }
+    if (s->ih_logged < 60) {
+        s->ih_logged++;
+        SAY("interruzione %u dato %#x: vettore scritto, %s [%.1f s]", sorgente, dato,
+            !(cntl & 0x20000) ? "avvisi spenti" : msi_enabled(d) ? "MSI" : "INTx",
+            qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) / 1000.0);
+    }
+    s->ih_eventi[sorgente]++;
+    if (cntl & 0x20000) {       /* ENABLE_INTR */
+        p_ih_avvisa(s);
+    }
+}
+
+/* Inizio del vblank dei CRTC accesi: stati, conferma dei cambi di superficie e interruzioni chieste
+ * (ivsrcid_vislands30.h: 1-6 vblank e vline, 7 + 2n V_UPDATE, 8 + 2n cambio di superficie) */
+static void p_vblank(void *opaque)
+{
+    HmlAmd *s = opaque;
+    int64_t ora = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    for (int i = 0; i < 6; i++) {
+        uint32_t m, b = p_crtc[i];
+        if (!(store_get(s, SP_MMIO, P_(0x1B9C + b)) & 1)) {
+            continue;
+        }
+        m = store_get(s, SP_MMIO, P_(0x1AC8 + b));      /* LB_INTERRUPT_MASK */
+        store_set(s, SP_MMIO, P_(0x1ACB + b), 0x1001 | (m & 1) << 16);
+        if (m & 1) {
+            p_ih_evento(s, 1 + i, 0, 0);
+        }
+        if (m & 0x10) {
+            store_set(s, SP_MMIO, P_(0x1AC9 + b), 0x11001);
+            p_ih_evento(s, 1 + i, 1, 0);
+        }
+        if (store_get(s, SP_MMIO, P_(0x1BB4 + b)) & 0x10) {     /* CRTC_INTERRUPT_CONTROL: V_UPDATE */
+            p_ih_evento(s, 7 + 2 * i, 0, 0);
+        }
+        if (s->flip_atteso & (1u << i)) {
+            s->flip_atteso &= ~(1u << i);
+            store_set(s, SP_MMIO, P_(0x1A16 + b), 1);           /* GRPH_PFLIP_INT_OCCURRED */
+            if (store_get(s, SP_MMIO, P_(0x1A17 + b)) & 1) {
+                p_ih_evento(s, 8 + 2 * i, 0, 0);
+            }
+        }
+    }
+    timer_mod_ns(s->vblank, (ora / P_CRTC_NS + 1) * P_CRTC_NS + 1080 * 14815LL);
+}
+
+/* scritture nei registri dei CRTC che hanno un effetto (conferme e cambi di superficie) */
+static void p_dce_scritto(HmlAmd *s, uint64_t off, uint32_t v)
+{
+    uint32_t r = off / 4;
+    for (int i = 0; i < 6; i++) {
+        switch (r - p_crtc[i]) {
+        case 0x1ACB: case 0x1AC9:       /* LB_VBLANK_STATUS, LB_VLINE_STATUS: ACK */
+            store_set(s, SP_MMIO, off, 0);
+            return;
+        case 0x1A16:                    /* GRPH_INTERRUPT_STATUS: PFLIP_INT_CLEAR */
+            store_set(s, SP_MMIO, off, 0);
+            return;
+        case 0x1A04:                    /* GRPH_PRIMARY_SURFACE_ADDRESS: vale dal prossimo vblank */
+            s->flip_atteso |= 1u << i;
+            return;
+        }
+    }
+}
+
 /* Polaris: registri di stato del DCE, dei PLL e degli UNIPHY che le tabelle di comando di un VBIOS vero aspettano (le
  * tabelle della ROM finta sono vuote e non li leggono mai). Un bit di stato segue subito il bit di comando: sulla
  * scheda passano microsecondi. Nomi di dce_11_2_d.h; per gli UNIPHY e i PLL l'header di AMD dà solo numeri. */
 static void p_dce_stato(HmlAmd *s, uint64_t off, uint32_t *v)
 {
-    static const uint16_t passo[6] = { 0, 0x200, 0x400, 0x2600, 0x2800, 0x2A00 };
+    const uint16_t *passo = p_crtc;
     static const uint16_t phy[8] = { 0x48C0, 0x4960, 0x9A00, 0x9AA0, 0x9B40, 0x9BE0, 0x9C80, 0x9D20 };
     uint32_t r = off / 4;
 
@@ -1172,6 +1282,16 @@ static void reg_write(HmlAmd *s, int sp, uint64_t off, uint32_t v)
         store_set(s, sp, off, v);
         if (sp == SP_MMIO && p_ddc(off) >= 0) {
             p_ddc_aggiorna(s, p_ddc(off));
+        }
+        if (sp == SP_MMIO) {
+            p_dce_scritto(s, off, v);
+        }
+        if (sp == SP_MMIO && off == P_IH_RB_RPTR) {
+            if (v == store_get(s, SP_MMIO, P_IH_RB_WPTR)) {
+                pci_set_irq(PCI_DEVICE(s), 0);
+            } else if (store_get(s, SP_MMIO, P_IH_RB_CNTL) & 0x20000) {
+                p_ih_avvisa(s);                         /* RPTR_REARM: c'è ancora qualcosa da leggere */
+            }
         }
         if (sp == SP_MMIO && off == P_DC_I2C_DATA) {
             if (v & 0x80000000) {
@@ -1409,6 +1529,11 @@ static void at_exit(Notifier *n, void *data)
 {
     HmlAmd *s = container_of(n, HmlAmd, exit_notifier);
     summary(s, true, "finale (dall'avvio)");
+    for (int i = 0; i < 256; i++) {
+        if (s->ih_eventi[i]) {
+            SAY("interruzioni con sorgente %d: %" PRIu64, i, s->ih_eventi[i]);
+        }
+    }
 }
 
 /* --- spazio PCI ------------------------------------------------------------------------------------------- */
@@ -1571,6 +1696,10 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
     }
     s->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, tick, s);
     timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 30000);
+    if (s->polaris) {
+        s->vblank = timer_new_ns(QEMU_CLOCK_VIRTUAL, p_vblank, s);
+        timer_mod_ns(s->vblank, P_CRTC_NS);
+    }
     s->exit_notifier.notify = at_exit;
     qemu_add_exit_notifier(&s->exit_notifier);
     SAY("1002:%04X pronta (%s; sottosistema %04X:%04X, revisione %02X): VRAM %u MB nel BAR0 (%u MB "
@@ -1585,6 +1714,9 @@ static void hml_amd_exit(PCIDevice *dev)
 {
     HmlAmd *s = HML_AMD(dev);
     timer_free(s->timer);
+    if (s->vblank) {
+        timer_free(s->vblank);
+    }
     notifier_remove(&s->exit_notifier);
     msi_uninit(dev);
     g_free(s->regs);

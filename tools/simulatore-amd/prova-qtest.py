@@ -283,6 +283,18 @@ ok("PLL dell'UNIPHY1 (0x4960): acceso e spento", scrivi_leggi(0x4982, 0x1400) & 
    not scrivi_leggi(0x4982, 0x400) & 0x2000 and s.r(0x4980 * 4) & 0x100 and scrivi_leggi(0x49FF, 0x4000) & 0x2000)
 ok("CRTC: stato acceso e oscurato", scrivi_leggi(0x1D9C, 1) == 0x10001 and scrivi_leggi(0x1D9C, 0x10000) == 0 and
    scrivi_leggi(0x1B9D, 0x100) == 0x101 and scrivi_leggi(0x1A7F, 1) == 3)
+# interruzioni: anello IH a 1 MB (4 KB, copia del puntatore a 2 MB), CRTC2 acceso, vblank e cambio di superficie
+s.pci_w(0x04, 0x6)
+for reg, v in ((0xE31, 0x100000 >> 8), (0xE34, 0), (0xE35, 0x200000), (0xE32, 0), (0xE33, 0), (0xE30, 0x20115),
+               (0x1D9C, 1), (0x1CC8, 1), (0x1C17, 1), (0x1C04, 0x1000)):
+    s.w(reg * 4, v)
+s.cmd("clock_step 40000000")
+iv = [s.cmd("readl %#x" % (0x100000 + 16 * i)) & 0xFF for i in range(2)]
+ok("interruzioni: vblank (2) e cambio di superficie (10) del CRTC2 nell'anello", iv == [2, 10], str(iv))
+wptr = s.r(0xE33 * 4)
+ok("interruzioni: puntatore anche in memoria", wptr >= 32 and s.cmd("readl 0x200000") & 0xFFFFFFFF == wptr, "%#x" % wptr)
+s.w(0x1D9C * 4, 0)
+s.w(0xE30 * 4, 0)
 smc(0x30000, 0x12345678)
 ok("rom-privata: la RAM della SMC si rilegge", smc(0x30000) == 0x12345678)
 reg = s.chiudi()
