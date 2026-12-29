@@ -43,7 +43,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(HmlIgd, HML_IGD)
 #define APERTURE_SIZE  (256 * MiB)
 #define OPREGION_SIZE  (8 * KiB)
 #define OPREGION_OFF   0x7F0000          /* la OpRegion sta in BAR0, fra i registri e la GGTT: ASLS punta qui */
-#define STOLEN_SIZE    (64 * MiB)        /* «memoria rubata»: qui il firmware tiene l'immagine dello schermo */
+#define STOLEN_SIZE    (1 * MiB)        /* «memoria rubata»: qui il firmware tiene l'immagine dello schermo */
 #define FW_MODESET     0x1FFF00          /* registro nostro: il driver UEFI della scheda (gop/) chiede l'uscita accesa */
 #define NPORTS 5                       /* A..E */
 
