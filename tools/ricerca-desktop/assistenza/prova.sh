@@ -95,8 +95,8 @@ i=0; while [ "$(conta '[m]otore.pl')" = 0 ] && [ $i -lt 420 ]; do sleep 1; i=$((
 if [ "$(conta '[m]otore.pl')" != 0 ]; then d "ESITO doppio-clic SI, dopo $i s"
 else d "ESITO doppio-clic NO"; utente /usr/bin/open -a "HackMate Assistenza" | p open; sleep 30; [ "$(conta '[m]otore.pl')" != 0 ] && d "ESITO open SI" || d "ESITO open NO"; fi
 /bin/ps -axo pid,ppid,user,rss,args | grep -E '[m]otore.pl|[f]inestra.js' | p processi
-# chi è davanti e dov'è il puntatore secondo macOS, a ogni cambio
-( v=; while [ "$(conta '[m]otore.pl')" != 0 ]; do
+# chi è davanti e dov'è il puntatore secondo macOS, a ogni cambio; anche mentre la finestra è chiusa: poi si riapre
+( v=; while [ ! -e $T/fine-finestra ]; do
     k=$(utente /usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit"); const p = $.NSEvent.mouseLocation, a = $.NSWorkspace.sharedWorkspace.frontmostApplication, s = $.NSScreen.mainScreen.frame.size.height; `${a.localizedName.js} ${Math.round(p.x)},${Math.round(s - p.y)}`' | tail -1)
     [ "$k" = "$v" ] || { v=$k; d "davanti $k"; }; sleep 3; done ) &
 d "FINESTRA pronta"
@@ -117,7 +117,7 @@ cod=; i=0; while [ $i -lt 2400 ]; do
   sleep 1; i=$((i + 1)); done
 [ "$(conta '[s]leep 555')" != 0 ] && { cade=1; d "ESITO comando-in-corso-alla-caduta SI"; } || d "ESITO comando-in-corso-alla-caduta NO"
 /bin/ps -axo rss=,args= | grep '[f]inestra.js' | p memoria
-d "ora cade WindowServer, processi: motore $(conta '[m]otore.pl'), comando $(conta '[s]leep 555')"
+touch $T/fine-finestra; d "ora cade WindowServer, processi: motore $(conta '[m]otore.pl'), comando $(conta '[s]leep 555')"
 kill -SEGV $(/usr/bin/pgrep -x WindowServer); sleep 25; exec >/dev/console 2>&1
 [ -n "$cade" ] && [ "$(conta '[m]otore.pl')" = 0 ] && [ "$(conta '[s]leep 555')" = 0 ] && d "ESITO caduta-ferma-tutto SI" || { d "ESITO caduta-ferma-tutto NO"; /bin/ps -axo pid,ppid,args | grep -E '[m]otore.pl|[s]leep 555' | p rimasto; }
 f=$(ls -t /Users/Shared/HackMate/rapporto-mac-*.txt | head -1); /usr/bin/grep -qE 'END OF THE REPORT|FINE DEL RAPPORTO' "$f" && d "ESITO rapporto-resta SI $f" || d "ESITO rapporto-resta NO"

@@ -166,20 +166,50 @@ def grigio():
         Path(FOTO).unlink(missing_ok=True)
 
 
+def pulsante(che: str, p) -> tuple:
+    """(x, y, parola) del pulsante, o niente. «Accetta» è anche nel testo della domanda: quello vero è sulla riga di «Rifiuta», e se
+    lì non si legge sta 108 punti prima (le misure sono quelle viste con l'accessibilità sui Mac)."""
+    buone = sorted((y, x, t) for t, _r, x, y in p if re.fullmatch(che, t))
+    if "Accept" in che:
+        no = sorted((y, x) for t, _r, x, y in p if re.fullmatch("Refuse|Rifiuta", t))
+        parola = sorted((y, x) for t, _r, x, y in p if re.fullmatch("(ACCEPT|ACCETTO)\\W*", t))
+        if not no and parola:                               # sotto quella riga: 8 di spazio, il campo da 24, altri 8 e il pulsante da 32
+            return 345, parola[-1][0] + 64, "sotto la parola da scrivere"
+        if not no:
+            return ()
+        y, x = no[-1]
+        buone = [b for b in buone if abs(b[0] - y) < 12 and b[1] < x] or [(y, x - 108, "accanto a Rifiuta")]
+    return (buone[-1][1], buone[-1][0], buone[-1][2]) if buone else ()
+
+
+def davanti() -> str:
+    """L'ultimo programma attivo detto da prova.sh, che guarda ogni 3 secondi e scrive solo i cambi."""
+    return (re.findall(r"HMLASSIST davanti (.*) \d+,\d+", righe()) or ["?"])[-1]
+
+
+def aspetta_davanti(chi: str, secondi: float = 40) -> bool:
+    scade = time.time() + secondi
+    while time.time() < scade:
+        if re.search(chi, davanti()):
+            return True
+        time.sleep(1)
+    return False
+
+
 def premi(che: str, fatto, nome: str, secondi: float = 60) -> bool:
     """Il pulsante premuto col mouse, una volta sola; se non succede niente, prima un clic sulla barra del titolo e poi il pulsante.
     «fatto» dice se ha preso. Il puntatore si cerca nell'immagine dello schermo: quello che cambia dove lo si porta."""
     scade = time.time() + secondi
     while True:
         w, h, p = schermo()
-        buone = sorted((y, x, t) for t, _r, x, y in p if re.fullmatch(che, t))
-        if buone:
+        buono = pulsante(che, p)
+        if buono:
             break
         if time.time() > scade:
             d(f"NON TROVO {che}; letto:\n" + parole(p)[:1500])
             return False
         time.sleep(3)
-    y, x, t = buone[-1]
+    x, y, t = buono
     R.fai(qmp, *R.clic(w / 2, h - 60, w, h, 0))
     prima = grigio()
     R.fai(qmp, *R.clic(x, y, w, h, 0))
@@ -212,20 +242,21 @@ def di_lato(che: str, nome: str, preso) -> None:
     il secondo le rimette, e davanti resta il Finder. Senza la prova che era davanti lui, l'esito è NO."""
     w, h, _p = schermo()
     R.fai(qmp, *R.clic(100, 560, w, h, 1), ("aspetta", 4))
-    if not re.search(rf"(?m)(^|\W)({che})(\W|$)", parole(schermo()[2])):
+    if not pulsante(che, schermo()[2]):
         R.fai(qmp, *R.clic(100, 560, w, h, 1), ("aspetta", 4))
+    finder = aspetta_davanti("^Finder$")
     w, h, p = schermo()
-    buone = sorted((y, x) for t, _r, x, y in p if re.fullmatch(che, t))
-    time.sleep(4)                                           # prova.sh dice chi è davanti ogni 3 secondi
-    davanti = (re.findall(r"HMLASSIST davanti (.*) \d+,\d+", righe()) or ["?"])[-1]
-    d(f"prima del clic da finestra non attiva: davanti {davanti}, pulsante {'visto' if buone else 'NON VISTO'}")
-    if not buone or davanti != "Finder" or preso():
+    buono = pulsante(che, p)
+    d(f"prima del clic da finestra non attiva: davanti {davanti()}, pulsante {buono or 'NON VISTO'}")
+    if not buono:
+        d("sullo schermo:\n" + parole(p)[:1500])
+    if not buono or not finder or preso():
         return esito(nome, False)
-    R.fai(qmp, *R.clic(buone[-1][1], buone[-1][0], w, h, 1))
-    time.sleep(12)
-    davanti = re.findall(r"HMLASSIST davanti (.*) \d+,\d+", righe())[-1]
-    d(f"dopo il clic: davanti {davanti}")                    # il clic è arrivato alla nostra finestra: l'ha portata davanti
-    esito(nome, not preso() and re.search("(?i)osascript|hackmate", davanti))
+    R.fai(qmp, *R.clic(buono[0], buono[1], w, h, 1))
+    nostra = aspetta_davanti("(?i)osascript|hackmate")       # il clic è arrivato alla nostra finestra: l'ha portata davanti
+    time.sleep(10)
+    d(f"dopo il clic: davanti {davanti()}")
+    esito(nome, not preso() and nostra)
 
 
 def finestra() -> None:
