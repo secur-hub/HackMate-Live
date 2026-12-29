@@ -113,10 +113,11 @@ jobs:
           CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
           HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
           COPIA_DA: ${{ inputs.copia_nuova }}
-          ISO_DA: "52432690248"      # una ISO della 1.13: qui serve solo per fare l'immagine
+          ISO_DA: "52454230724"      # la ISO che va nella chiavetta vera
           AUDIO: ""
           DRIVER: "true"
-          PIU: "skl|59120000|BCD||re|ioaudiohda skl|59160000|no|19,9|wifi|ioaudiohda cfl||no||anawifi|ioaudiohda skl|59120000|CD||re|ioaudiohda"
+          # le stesse voci della chiavetta vera; per ultima, quella scritta sul disco finto, una senza Wi-Fi: con i driver finti itlwm non c'è
+          PIU: "skl|59120000|BCD||re|ioaudiohda skl|59120000|CD||re| cfl||no||1|ioaudiohda cfl||no||anawifi|ioaudiohda skl|59160000|no|19,9|wifi|ioaudiohda skl|59120000|CD||re|ioaudiohda"
         run: |
           [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
           fa() { echo "=== [$(date -u +%H:%M:%S)] PASSO $1"; python3 $B/passo-workflow.py .github/workflows/chiavetta-completa.yml "$1" > /tmp/passo.sh
@@ -131,12 +132,27 @@ jobs:
           # solo qui: i due script che scaricano da Apple diventano quelli finti, prima che i passi li copino
           cp $B/finti/chiavetta-intel.sh $B/finti/metal-pezzi.sh tools/ricerca-igpu/
           for p in "ISO di HackMate-Live" "Copia personale cifrata" "Apertura della copia" "Corredo: driver Intel"; do fa "$p"; done
-          sudo grep -q 'FINTO' /work/logs/corredo-cfl_base_no_intera_rete0.log; sudo cat /work/logs/riepilogo.txt
+          # i controlli della prova si contano e si dicono alla fine: non saltano i passi veri che restano
+          ko=0; sc() { local r=SI; "${@:2}" || { r=NO; ko=$((ko + 1)); }; echo "ESITO $1 $r" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          sudo cat /work/logs/riepilogo.txt || true
+          sc "driver finti usati" sudo grep -q 'FINTO' /work/logs/corredo-cfl_base_no_intera_rete0.img.zst.log
           for p in "Partizione di macOS 27" "Collaudo senza rete" "Immagine della chiavetta"; do fa "$p"; done
           # l'immagine finita si apre e dentro c'è tutto quello che cerca la guida
-          L=$(sudo losetup -P --find --show /work/uscita/hackmate-live-macos27.img); sudo udevadm settle || true; sudo mount -o ro "$(sudo blkid -L HML-MACOS27)" /mnt/m27; M=/mnt/m27/alpine/work/m27
-          n=$(sudo ls $M/corredo | grep -c 'img.zst$'); echo "caricatori: $n"; sudo cat $M/caricatore; sudo grep "^$ANATHEMA_REV correzioni=" $M/corredo/anathema; sudo ls -l $M $M/stick $M/deb /mnt/m27/alpine/work/metal
-          [ "$n" -ge 25 ]; [ ! -e $M/stick/stick.img.originale ]; echo "ESITO immagine finita con $n caricatori SI" | tee -a "$GITHUB_STEP_SUMMARY"
+          ls -ls /work/uscita || true; M=/mnt/m27/alpine/work/m27; P=
+          L=$(sudo losetup -P --find --show /work/uscita/hackmate-live-macos27.img) || L=; sudo udevadm settle || true
+          for p in "$L"p*; do [ "$(sudo blkid -p -s LABEL -o value "$p")" != HML-MACOS27 ] || P=$p; done
+          sc "la partizione di macOS 27 si apre" sudo mount -o ro "${P:-/dev/null}" /mnt/m27
+          sudo ls -l $M $M/stick $M/deb /mnt/m27/alpine/work/metal || true; sudo cat $M/caricatore $M/corredo/anathema || true; echo
+          n=$(sudo ls $M/corredo | grep -c 'img.zst$') || true; echo "caricatori: $n"; sc "30 caricatori pronti" [ "$n" = 30 ]
+          sc "corredo di questa versione" sudo grep -q "^$ANATHEMA_REV correzioni=" $M/corredo/anathema
+          for f in stick/stick.img deb/pipe273.target.qcow2 target_uuid copia-rev credentials/user credentials/password ../metal/.pronto ../metal/.adattatore ../metal/anathema-media; do sc "c'è $f" sudo test -s $M/$f; done
+          sc "nessun resto del collaudo" sudo test ! -e $M/stick/stick.img.originale -a ! -e $M/intel.txt -a ! -e /mnt/m27/alpine/hml
+          sudo sha256sum /work/strumenti/bin/BOOTX64.EFI | cut -c1-64 > /tmp/vuole || true; cat /tmp/vuole
+          sudo env MTOOLS_SKIP_CHECK=1 mcopy -n -i $M/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI - | sha256sum | cut -c1-64 > /tmp/trovato || true
+          sc "caricatore nuovo nell'immagine finita" bash -c '[ -s /tmp/vuole ] && cmp /tmp/vuole /tmp/trovato'
+          sc "LEGGIMI scritto" test -s /work/uscita/LEGGIMI.txt
+          sudo umount /mnt/m27 || true; [ -z "$L" ] || sudo losetup -d "$L" || true; df -h /work
+          [ "$ko" = 0 ] || { echo "::error::$ko controlli della prova non riusciti: righe «ESITO … NO»"; exit 1; }
       - name: Registri dei passi (solo testo), se si è fermata
         if: failure()
         run: for f in $(sudo ls -t /work/logs/*.log /work/dati/alpine/work/logs/*.log 2>/dev/null | head -3); do echo "== $f"; sudo tail -40 "$f" | cut -c1-300; done; df -h /work
