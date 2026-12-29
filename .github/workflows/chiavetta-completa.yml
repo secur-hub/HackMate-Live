@@ -223,8 +223,9 @@ jobs:
             cat "$A/work/logs/usb-disco-intero.log"; grep -q "servizio org.hackmate.allarga-disco nel volume M27" "$A/work/logs/usb-disco-intero.log"
             chroot "$A" sgdisk -p "$L" | tail -3; chroot "$A" sgdisk -v "$L" | tail -1
             grep -q "^libero=" "$M/disco-intero.txt"
-            # la chiavetta torna come nuova: il driver lo sceglie la guida sul PC
-            mv "$M/stick/stick.img.originale" "$M/stick/stick.img"; rm -rf "$M/intel.txt" "$M/disco-intero.txt" "$A/work/logs" "$A/work/esp" "$A/work/strumenti"
+            # la chiavetta torna come nuova: il driver lo sceglie la guida sul PC, e del disco finto non resta niente
+            mv "$M/stick/stick.img.originale" "$M/stick/stick.img"
+            rm -rf "$M/intel.txt" "$M/disco-intero.txt" "$M/scritto.txt" "$M/nel-volume.txt" "$A/work/usbmap.txt" "$A/work/logs" "$A/work/esp" "$A/work/strumenti"
             [ "$prima" = "$(sha256sum < "$M/stick/stick.img")" ]
             umount "$A/proc"; umount -l "$A/dev"; rm -rf "$A/hml"; echo "collaudo riuscito"'
           sudo rm -f /work/disco.raw; df -h /work

@@ -912,8 +912,9 @@ to be in Applications:
   page (hotels) and company networks with a user name are not supported.
 - **The stick does not show up in the list** → try another USB port (a
   rear/USB 2.0 port is best). SD cards in built-in readers cannot be used.
-- **macOS 27 (Anathema) does not show a USB stick or disk** → it does not tell you
-  when a disk is not readable. Open Disk Utility → View → "Show All Devices": if it is
+- **macOS 27 (Anathema) does not show a USB stick or disk** → while the screen is
+  locked macOS refuses new sticks: unlock it before plugging them in. Nor does it tell
+  you when a disk is not readable. Open Disk Utility → View → "Show All Devices": if it is
   there, the format is the problem. Use FAT32 or exFAT; NTFS, old-style encrypted Mac
   disks and Linux partitions (this stick's own too) do not open. **Never press
   "Initialize"**: it erases everything. If it is not there either, try another port,

@@ -915,8 +915,9 @@ in Applicazioni:
 - **La chiavetta non compare nell'elenco** → prova un'altra porta USB
   (meglio una porta posteriore/USB 2.0). Le schede SD nei lettori interni
   non sono utilizzabili.
-- **macOS 27 (Anathema) non mostra una chiavetta o un disco USB** → non avvisa
-  quando un disco non è leggibile. Apri Utility Disco → Vista → «Mostra tutti i
+- **macOS 27 (Anathema) non mostra una chiavetta o un disco USB** → con lo schermo
+  bloccato macOS rifiuta le chiavette nuove: sbloccalo prima di infilarle. Non avvisa
+  nemmeno quando un disco non è leggibile. Apri Utility Disco → Vista → «Mostra tutti i
   dispositivi»: se c'è, è il formato che non va. Usa FAT32 o exFAT; NTFS, dischi Mac
   cifrati di vecchio tipo e partizioni Linux (anche quella di questa chiavetta) non si
   aprono. **Non premere mai «Inizializza»**: cancella tutto. Se non c'è nemmeno lì,

@@ -146,7 +146,7 @@ jobs:
           n=$(sudo ls $M/corredo | grep -c 'img.zst$') || true; echo "caricatori: $n"; sc "30 caricatori pronti" [ "$n" = 30 ]
           sc "corredo di questa versione" sudo grep -q "^$ANATHEMA_REV correzioni=" $M/corredo/anathema
           for f in stick/stick.img deb/pipe273.target.qcow2 target_uuid copia-rev credentials/user credentials/password ../metal/.pronto ../metal/.adattatore ../metal/anathema-media; do sc "c'è $f" sudo test -s $M/$f; done
-          sc "nessun resto del collaudo" sudo test ! -e $M/stick/stick.img.originale -a ! -e $M/intel.txt -a ! -e /mnt/m27/alpine/hml
+          sc "nessun resto del collaudo" sudo test ! -e $M/stick/stick.img.originale -a ! -e $M/intel.txt -a ! -e $M/scritto.txt -a ! -e $M/nel-volume.txt -a ! -e /mnt/m27/alpine/hml
           sudo sha256sum /work/strumenti/bin/BOOTX64.EFI | cut -c1-64 > /tmp/vuole || true; cat /tmp/vuole
           sudo env MTOOLS_SKIP_CHECK=1 mcopy -n -i $M/stick/stick.img ::/EFI/BOOT/BOOTX64.EFI - | sha256sum | cut -c1-64 > /tmp/trovato || true
           sc "caricatore nuovo nell'immagine finita" bash -c '[ -s /tmp/vuole ] && cmp /tmp/vuole /tmp/trovato'

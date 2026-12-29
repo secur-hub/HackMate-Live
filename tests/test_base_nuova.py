@@ -42,6 +42,14 @@ class Workflow(unittest.TestCase):
             self.assertNotRegex(finto, r"(?m)^[^#]*(apk add|curl|https?://)")
             self.assertTrue((REPO / "tools/ricerca-igpu" / f).is_file())
 
+    def test_the_trial_disk_leaves_nothing_on_the_stick(self):
+        vera = (REPO / ".github/workflows/chiavetta-completa.yml").read_text(encoding="utf-8")
+        via = re.search(r'\n +rm -rf ("\$M/intel\.txt"[^\n]*)', vera)[1]
+        for name in ("scritto.txt", "nel-volume.txt", "disco-intero.txt"):      # what «scrivi» writes next to the copy
+            self.assertIn(f'"$M/{name}"', via)
+        for name in ("scritto.txt", "nel-volume.txt"):
+            self.assertIn(f"! -e $M/{name}", self.prova)
+
     def test_nothing_from_apple_and_no_pictures(self):
         for word in ("LICENZE_APPLE", "licenze_apple", "swcdn", "screendump"):
             self.assertNotIn(word, self.prova + self.guest)

@@ -355,6 +355,9 @@ non lo sostituisce e non lo modifica.
   la chiavetta sembra non esserci. Guarda in Utility Disco → Vista → «Mostra tutti i
   dispositivi». **Non premere mai «Inizializza»**: cancella tutto. I dati si copiano
   da un altro computer.
+- **Con lo schermo bloccato macOS 27 rifiuta le chiavette nuove**: le espelle un secondo
+  dopo averle viste. È una regola di Apple, non un guasto (visto nel simulatore). Sblocca
+  lo schermo prima di infilarle.
 - **Dischi in un RAID del BIOS (Intel RST e simili): scollegali prima di avviare
   macOS 27.** macOS vede ogni disco per conto suo e può scriverci, così le due metà di
   un RAID non sono più uguali. Il programma di installazione di Anathema ha un driver
