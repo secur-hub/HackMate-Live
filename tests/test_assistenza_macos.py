@@ -91,7 +91,7 @@ class Cartella(unittest.TestCase):
         """Il giro scritto a mano non sentiva né mouse né tastiera, poi non faceva ricomparire la finestra: solo NSApp.run."""
         codice = "\n".join(r.split("//")[0] for r in (APP / "Resources/finestra.js").read_text(encoding="utf-8").split("*/", 1)[1].splitlines())
         self.assertIn("\n  app.run;\n", codice)
-        for no in ("nextEvent", "NSEventMask", "makeFirstResponder(null)", "HML_SONDA"):      # null qui è un oggetto NSNull, non «niente»
+        for no in ("nextEvent", "NSEventMask", "makeFirstResponder(null)", "HML_SONDA", "ObjC.super(this)."):      # null è un oggetto NSNull; super può essere sé stessa (KVO)
             self.assertNotIn(no, codice)
 
     def test_no_door_left_open(self):
