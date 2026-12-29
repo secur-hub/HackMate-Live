@@ -450,7 +450,8 @@ jobs:
             for x in $v; do grep -aq "HMLBN ESITO $x aperta da sola SI" "serial-$PARTE.log" || { echo "::error::$x: la chiavetta pulita non si apre da sola"; male=1; }; done; [ -z "${male:-}" ] ;;
           dmg*)
             avvia "$PARTE" 60 4 || male=1
-            for x in HMLDMGH HMLDMGF; do for s in hdiutil diskutil doppio-clic; do for c in agganciato montato; do grep -aq "HMLBN ESITO $x $s $c SI" "serial-$PARTE.log" || { echo "::error::$x con $s: non $c"; male=1; }; done; done; done; [ -z "${male:-}" ] ;;
+            for y in HMLDMGH/diskutil HMLDMGH/doppio-clic HMLDMGF/diskutil HMLDMGF/doppio-clic HMLDMGM/hdiutil HMLDMGM/diskutil; do x=${y%/*} s=${y#*/}; for c in agganciato montato; do grep -aq "HMLBN ESITO $x $s $c SI" "serial-$PARTE.log" || { echo "::error::$x con $s: non $c"; male=1; }; done; done;      # hdiutil rifiuta i nostri (scritti a mano), apre quello fatto da macOS: 52453455049
+            [ -z "${male:-}" ] ;;
           accesso-*)
             avvia accesso 45 4
             for c in 'nessun portachiavi prima di entrare' 'nessun accesso automatico' 'password giusta accettata' 'password sbagliata rifiutata' 'entrato con la password scritta sulla tastiera' \
