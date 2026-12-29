@@ -37,6 +37,8 @@ SI_NO = ("metal", "opengl", "portatile", "senza_intel")
 ARGOMENTI = frozenset("""-v keepsyms debug npci dart cpus kt_fixed_zones kt_var_heaps rd ipc_control_port_options serial anxlog dk
     m27aot_crash_detail anacpi_events anx_no_trust_list anxcsrint anx_apple_internal hml-cdclk io""".split())
 IN_PIU = ("anathema/xargs-prima.txt", "anathema/usbmap.txt")        # li aggiunge «scrivi» dopo il caricatore
+# li scrive il caricatore a ogni avvio: mai nella scheda, o il disco sembrerebbe cambiato da qualcuno
+DEL_CARICATORE = ("anathema/boot.log", "anathema/usbseen.txt")
 
 
 def coppie(testo: str) -> dict:
@@ -97,7 +99,7 @@ def scheda(m27: Path, file_efi: list, legge, rev: str, live: str, correzioni: st
     scelte = {k: on.get(k, "") for k in SCELTE}
     scelte.update({k: on.get(k) == "1" for k in SI_NO}, aggiunte=[a for a in on.get("aggiunte", "").split(",") if a])
     efi, attesa = [], "sconosciuta"
-    for nome in sorted(set(file_efi) | set(IN_PIU)):
+    for nome in sorted({n for n in file_efi if n.lower() not in DEL_CARICATORE} | set(IN_PIU)):
         dati = legge(nome)
         if dati is None:
             if nome in IN_PIU:

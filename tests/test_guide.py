@@ -2031,6 +2031,10 @@ class GuideFlow(unittest.TestCase):
         self._intel(steps, **done, written={"disco": "/dev/sda", "modello": "cfl", "rete": "anawifi", "metal": "1",
                                             "audio": "ioaudiohda", "senza_intel": "0", "opengl": "0"})
         self.assertIn("grafica Intel sì, Metal sì, rete sì (Wi-Fi Intel con il driver di Anathema), audio sì", seen["state"])
+        self.assertNotIn("pause dello schermo", seen["state"], "a loader of before says nothing")
+        for state, warned in (("corretta", False), ("originale", True), ("sconosciuta", True)):
+            self._intel(steps, **done, written={"disco": "/dev/sda", "modello": "cfl", "attesa": state})
+            self.assertEqual("La correzione per le pause dello schermo non è su questo disco" in seen["state"], warned, state)
         self._intel(steps, **done, written={"disco": "/dev/sda", "modello": "skl", "rete": "re", "metal": "0",
                                             "audio": "ioaudiohda", "senza_intel": "1", "opengl": "0"})
         self.assertIn("grafica Intel no, Metal no, rete sì (Ethernet Realtek), audio sì", seen["state"])

@@ -328,6 +328,14 @@ patch_impronta() {  # quello che mettiamo noi in un caricatore: nomi e contenuto
 		printf '%s\n' "${p##*/}"; cat "$p"
 	done | sha256sum | cut -c1-16
 }
+caricatore_rifare() {  # una nostra correzione cambia il caricatore? Quello della copia può essere compilato senza
+	grep -qs '^+++ b/crates/anathema-xboot/src/' "$(cd "$(dirname "$0")" && pwd)/patches/${ANATHEMA_REV:0:7}"/*.patch
+}
+caricatore_base() {  # caricatore_base DA A: il caricatore dell'immagine DA anche nell'immagine A, riletto
+	local t; t=$(mktemp -d) && export MTOOLS_SKIP_CHECK=1 && mcopy -n -i "$1" ::/EFI/BOOT/BOOTX64.EFI "$t/nuovo" && [ -s "$t/nuovo" ] &&
+		mcopy -o -i "$2" "$t/nuovo" ::/EFI/BOOT/BOOTX64.EFI && mcopy -n -i "$2" ::/EFI/BOOT/BOOTX64.EFI "$t/riletto" &&
+		cmp "$t/nuovo" "$t/riletto" && rm -r "${t:?}" && echo "caricatore rifatto con le nostre correzioni anche nella copia"
+}
 corredo_segno() { printf '%s' "$ANATHEMA_REV correzioni=$(patch_impronta)"; }
 corredo_vale() {  # c'è il caricatore per questa scheda, fatto per questa copia e questa versione?
 	local d=$W/m27/corredo
@@ -663,6 +671,8 @@ if [ "$FASE" = corredo ]; then
 	command -v zstd >/dev/null || passo corredo-pacchetti apk add --no-cache zstd
 	rm -rf "$D"; mkdir -p "$D"
 	mapfile -t varianti < <(corredo_varianti)
+	# il caricatore si ricompila una volta, con il primo; da lì passa nella copia (per chi non ha la grafica Intel) e negli altri
+	! caricatore_rifare || export HML_CARICATORE=nuovo
 	AUDIO_CORREDO=$(audio_nome); unset HML_IOAUDIOHDA_KEXT
 	export HML_ATTESA_OBBLIGATORIA=1      # caricatori per tutti: senza la correzione dell'attesa della grafica ci si ferma
 	for v in "${varianti[@]}"; do
@@ -672,6 +682,10 @@ if [ "$FASE" = corredo ]; then
 			for HML_AUDIO in "" ${AUDIO_CORREDO}; do                     # senza audio sempre; con, se chiesto
 				export HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA HML_RETE HML_AUDIO
 				passo "corredo-$(corredo_nome)" tenta env HML_RICERCA="$INTEL" bash "$INTEL/chiavetta-intel.sh" || exit 5
+				if [ "${HML_CARICATORE:-}" = nuovo ]; then
+					passo corredo-caricatore caricatore_base "$M/stick/stick.img" "$M/stick/stick.img.originale" || exit 5
+					export HML_CARICATORE=copia
+				fi
 				zstd -q -10 -T0 "$M/stick/stick.img" -o "$D/$(corredo_nome)"
 				# IOAudioHDA si compila al primo giro; dopo si riusa (chiavetta-intel.sh lo lascia in /work/terzi)
 				[ "$HML_AUDIO" != ioaudiohda ] || export HML_IOAUDIOHDA_KEXT=/work/terzi/IOAudioHDA.kext
@@ -719,6 +733,7 @@ if [ "$FASE" = intel ]; then
 	}
 	con_driver() {  # dal corredo della chiavetta completa se c'è, altrimenti costruito qui
 		if corredo_vale; then corredo_usa; return; fi
+		! caricatore_rifare || export HML_CARICATORE=nuovo
 		con_titoli "$INTEL/chiavetta-intel.sh"
 	}
 	passo intel-driver con_driver || { echo "driver Intel non aggiunti: il caricatore resta quello di prima"; exit 5; }

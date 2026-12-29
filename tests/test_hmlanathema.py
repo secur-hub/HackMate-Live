@@ -1042,7 +1042,7 @@ class IntelScript(unittest.TestCase):
         self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_text(), "caricatore del corredo")
         self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
                          ["modello=skl", "piattaforma=59120000", "hdmi=CD", "rete=re", "memoria=", "metal=0",
-                          "audio=ioaudiohda", "opengl=0", "portatile=0", "senza_intel=0"])
+                          "audio=ioaudiohda", "opengl=0", "portatile=0", "senza_intel=0", "attesa=sconosciuta"])
         other = self.run_phase("echo mai; exit 9\n", licenses="", HML_HDMI="CD", HML_MEMORIA="", HML_RETE="re")
         self.assertEqual(other.returncode, 3, "Realtek without sound is not on the stick: it needs the licenses")
         (d / "anathema").write_text(hana.ANATHEMA_REV)
@@ -1066,6 +1066,23 @@ class IntelScript(unittest.TestCase):
         self.assertIn("skl CD re ioaudiohda", done)
         self.assertEqual(done.count("skl CD 0 "), 1, "a loader already there is not redone")
 
+    def test_a_fix_of_the_loader_reaches_every_loader(self):
+        """With a patch to anathema-xboot the loader is built once, then copied; without one the copy's is used."""
+        patches = self.tmp / "hml/patches" / hana.ANATHEMA_REV[:7]
+        patches.mkdir(parents=True)
+        (patches / "03-x.patch").write_text("+++ b/tools/x.sh\n")
+        self.assertEqual(self.run_phase('echo "caricatore ${HML_CARICATORE:-copia}"\n').returncode, 0)
+        log = self.tmp / "w/logs/intel-driver.log"
+        self.assertIn("caricatore copia", log.read_text())
+        (patches / "07-x.patch").write_text("+++ b/crates/anathema-xboot/src/main.rs\n")
+        self.assertEqual(self.run_phase('echo "caricatore ${HML_CARICATORE:-copia}"\n').returncode, 0)
+        self.assertIn("caricatore nuovo", log.read_text())
+        text = (self.tmp / "hml/costruisci-in-alpine.sh").read_text(encoding="utf-8")
+        kit = text[text.index('if [ "$FASE" = corredo ]'):text.index('if [ "$FASE" = intel ]')]
+        self.assertLess(kit.index("HML_CARICATORE=nuovo"), kit.index("caricatore_base"))
+        self.assertLess(kit.index("caricatore_base"), kit.index("HML_CARICATORE=copia"))
+        self.assertLess(kit.index("caricatore_base"), kit.index('mv -f "$M/stick/stick.img.originale"'))
+
     def test_success(self):
         out = self.run_phase('echo "=== [10:00:00] KDK di prova"; echo "dettaglio $HML_MODELLO"; '
                              'test -f "$HML_RICERCA/chiavetta-intel.sh"\n')
@@ -1076,7 +1093,7 @@ class IntelScript(unittest.TestCase):
         self.assertIn("dettaglio skl", (self.tmp / "w/logs/intel-driver.log").read_text())
         self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
                          ["modello=skl", "piattaforma=59120000", "hdmi=D", "rete=1", "memoria=19,9", "metal=0",
-                          "audio=", "opengl=0", "portatile=0", "senza_intel=0"])
+                          "audio=", "opengl=0", "portatile=0", "senza_intel=0", "attesa=sconosciuta"])
         self.assertNotIn("intel-opengl", (self.tmp / "w/logs/riepilogo.txt").read_text())
 
     def test_audio_one_driver_only(self):
