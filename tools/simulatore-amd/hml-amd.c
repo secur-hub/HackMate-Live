@@ -255,7 +255,11 @@ struct HmlAmd {
     GHashTable *ind;            /* registri oltre il BAR5 (indiretti) e SMN: chiave spazio<<48|offset -> valore */
     uint8_t *alta;              /* VRAM intera (le pagine si occupano solo se scritte); si usa oltre il BAR0 */
     uint32_t cp_rptr;           /* Polaris: anello grafico, in parole */
-    bool motore_dentro, motore_fermo[3];
+    bool motore_dentro, motore_fermo[3 + 64];
+    uint32_t hqd[65][64];       /* code di calcolo del MEC: registri 0x3240-0x327F di ognuna; 64 = nessuna coda scelta */
+    int hqd_ora, coda;          /* banco scelto da SRBM_GFX_CNTL; coda del pacchetto in corso, -1 = anello grafico */
+    uint64_t hqd_fatti[64], sdma_piastrelle;
+    uint32_t mec_logged;
     uint32_t motore_logged, vm_logged;
     uint32_t guasto;            /* prove del ritorno: 1 = motori che non eseguono (il driver va in panic), 2 = la TLB non risponde mai */
     bool guasto_detto;
@@ -1579,8 +1583,67 @@ static uint64_t p_64(uint32_t lo, uint32_t hi)
     return (uint64_t)hi << 32 | lo;
 }
 
+/* Code di calcolo (HQD). SRBM_GFX_CNTL sceglie il banco: canale nei bit 0-1, ME nei 2-3 (1 e 2 = MEC), coda negli 8-10.
+ * I registri del banco scelto stanno al loro posto nel BAR5, gli altri in s->hqd. */
+#define P_SRBM_GFX_CNTL P_(0x391)
+#define HQD_REG0        0x3240
+#define HQD_ACTIVE      0x3247
+#define HQD_DOORBELL    0x3254
+#define HQD_WPTR        0x3255
+
+static int p_hqd_numero(uint32_t srbm)
+{
+    unsigned me = srbm >> 2 & 3;
+    return me == 1 || me == 2 ? (me - 1) * 32 + (srbm & 3) * 8 + (srbm >> 8 & 7) : 64;
+}
+
+static void p_hqd_scegli(HmlAmd *s, uint32_t srbm)
+{
+    int q = p_hqd_numero(srbm);
+    if (q == s->hqd_ora) {
+        return;
+    }
+    for (int k = 0; k < 64; k++) {
+        s->hqd[s->hqd_ora][k] = store_get(s, SP_MMIO, P_(HQD_REG0 + k));
+        store_set(s, SP_MMIO, P_(HQD_REG0 + k), s->hqd[q][k]);
+    }
+    s->hqd_ora = q;
+}
+
+static uint32_t p_hqd(HmlAmd *s, int q, uint32_t reg)
+{
+    return q == s->hqd_ora ? store_get(s, SP_MMIO, P_((uint64_t)reg)) : s->hqd[q][reg - HQD_REG0];
+}
+
+static void p_hqd_metti(HmlAmd *s, int q, uint32_t reg, uint32_t v)
+{
+    if (q == s->hqd_ora) {
+        store_set(s, SP_MMIO, P_((uint64_t)reg), v);
+    } else {
+        s->hqd[q][reg - HQD_REG0] = v;
+    }
+}
+
+/* ring_id delle interruzioni (gfx_v8_0_eop_irq): canale, ME << 2, coda << 4; l'anello grafico è 0 */
+static uint32_t p_coda_id(int q)
+{
+    return q < 0 ? 0 : (q / 8 % 4) | (q / 32 + 1) << 2 | (q % 8) << 4;
+}
+
+/* CP_INT_CNTL_RING0 per la grafica, CP_MEn_PIPEm_INT_CNTL per il MEC */
+static uint32_t p_coda_avvisi(HmlAmd *s, int q)
+{
+    return store_get(s, SP_MMIO, P_((uint64_t)(q < 0 ? 0x306A : 0x3085 + q / 8)));
+}
+
 static void p_scrivi_reg(HmlAmd *s, uint32_t reg, uint32_t v)
 {
+    if (reg == 0x30B5 && s->coda >= 0) {        /* CPC_INT_STATUS: la KIQ di Linux avvisa così (GENERIC2, sorgente 178) */
+        if ((v & 0x20000000) && ((p_coda_avvisi(s, s->coda) | store_get(s, SP_MMIO, P_(0x30B4))) & 0x20000000)) {
+            p_ih_evento(s, 178, 0, p_coda_id(s->coda));
+        }
+        return;
+    }
     if (P_((uint64_t)reg) < s->mmio_kb * KiB) {
         reg_write(s, SP_MMIO, P_((uint64_t)reg), v);
     }
@@ -1600,9 +1663,42 @@ static void p_cp_fence(HmlAmd *s, unsigned vmid, uint64_t va, uint32_t sel, uint
             p_mem_w32(s, vmid, va + 4, hi);
         }
     }
-    if (interr && (store_get(s, SP_MMIO, P_(0x306A)) & 0x04000000)) {   /* CP_INT_CNTL_RING0: TIME_STAMP_INT_ENABLE */
-        p_ih_evento(s, 181, 0, vmid << 8);
+    if (interr && (p_coda_avvisi(s, s->coda) & 0x04000000)) {   /* TIME_STAMP_INT_ENABLE */
+        p_ih_evento(s, 181, 0, vmid << 8 | p_coda_id(s->coda));
     }
+}
+
+#define MEC_SAY(...) do { if (s->mec_logged < 200) { s->mec_logged++; SAY(__VA_ARGS__); } } while (0)
+
+/* MAP_QUEUES: i registri della coda si leggono dalla sua descrizione in memoria (vi_structs.h, struct vi_mqd:
+ * cp_mqd_base_addr_lo è la parola 128, poi un registro per parola fino a CP_HQD_EOP_DONES) */
+static void p_coda_metti(HmlAmd *s, unsigned vmid, uint32_t dove, uint64_t mqd, uint64_t wptr)
+{
+    int q = (dove >> 31) * 32 + (dove >> 29 & 3) * 8 + (dove >> 26 & 7);
+    for (uint32_t r = 0x3245; r <= 0x327A; r++) {
+        p_hqd_metti(s, q, r, p_mem_r32(s, vmid, mqd + (128 + r - 0x3245) * 4ull));
+    }
+    p_hqd_metti(s, q, HQD_DOORBELL, (p_hqd(s, q, HQD_DOORBELL) & ~0x7FFFFCu) | (dove & 0x7FFFFC) | 0x40000000);
+    if (wptr) {
+        p_hqd_metti(s, q, HQD_WPTR, p_mem_r32(s, vmid, wptr));
+    }
+    p_hqd_metti(s, q, HQD_ACTIVE, 1);
+    MEC_SAY("MEC: coda %d.%d.%d messa dalla KIQ: anello %#x00, controllo %#x, doorbell %#x, letto %#x, scritto %#x [%.1f s]",
+            q / 32 + 1, q / 8 % 4, q % 8, p_hqd(s, q, 0x324D), p_hqd(s, q, 0x3256), p_hqd(s, q, HQD_DOORBELL),
+            p_hqd(s, q, 0x324F), p_hqd(s, q, HQD_WPTR), qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) / 1000.0);
+}
+
+static void p_coda_togli(HmlAmd *s, unsigned vmid, int q)
+{
+    uint64_t mqd = p_64(p_hqd(s, q, 0x3245) & ~3u, p_hqd(s, q, 0x3246) & 0xFFFF);
+    p_hqd_metti(s, q, HQD_ACTIVE, 0);
+    if (mqd) {
+        p_mem_w32(s, vmid, mqd + 130 * 4, 0);
+        p_mem_w32(s, vmid, mqd + 138 * 4, p_hqd(s, q, 0x324F));
+        p_mem_w32(s, vmid, mqd + 144 * 4, p_hqd(s, q, HQD_WPTR));
+    }
+    MEC_SAY("MEC: coda %d.%d.%d tolta dalla KIQ [%.1f s]", q / 32 + 1, q / 8 % 4, q % 8,
+            qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) / 1000.0);
 }
 
 /* un pacchetto PM4 (vid.h): parole consumate, 0 = attesa non ancora vera (solo nell'anello: dentro un IB si passa) */
@@ -1759,6 +1855,45 @@ static uint32_t p_pm4(HmlAmd *s, unsigned vmid, const uint32_t *p, uint32_t n, i
         }
         break;
     }
+    case 0x22:                                  /* COND_EXEC: con 0 in memoria le parole dopo si saltano */
+        if (c >= 4) {
+            uint32_t v = 0;
+            if (p_mem(s, vmid, p_64(p[1] & ~3u, p[2] & 0xFFFF), &v, 4, false) && !v) {
+                s->cp_op[op]++;
+                return c + 1 + (p[4] & 0x3FFF);
+            }
+        }
+        break;
+    case 0xA2:                                  /* MAP_QUEUES */
+        if (s->coda < 0 || (p[1] >> 26 & 7)) {
+            MEC_SAY("MEC: MAP_QUEUES per il motore %u non simulato (coda %d)", p[1] >> 26 & 7, s->coda);
+            break;
+        }
+        for (k = 2; k + 4 <= c; k += 5) {
+            p_coda_metti(s, vmid, p[k], p_64(p[k + 1] & ~3u, p[k + 2]), p_64(p[k + 3] & ~3u, p[k + 4]));
+        }
+        break;
+    case 0xA3:                                  /* UNMAP_QUEUES: 0 = quelle con i doorbell detti, 2 e 3 = tutte */
+        if (s->coda < 0 || (p[1] >> 26 & 7) || (p[1] >> 4 & 3) == 1) {
+            MEC_SAY("MEC: UNMAP_QUEUES %#x non simulato (coda %d)", p[1], s->coda);
+            break;
+        }
+        for (int q = 0; q < 64; q++) {
+            bool questa = (p[1] >> 4 & 3) >= 2;
+            for (k = 2; !questa && k <= c && k < 2 + (p[1] >> 29); k++) {
+                questa = (p_hqd(s, q, HQD_DOORBELL) & 0x7FFFFC) == (p[k] & 0x7FFFFC);
+            }
+            if (questa && q != s->coda && (p_hqd(s, q, HQD_ACTIVE) & 1)) {
+                p_coda_togli(s, vmid, q);
+            }
+        }
+        break;
+    case 0xA4:                                  /* QUERY_STATUS: 0 = solo avviso, 1-2 = dato, 3 = tutti e due */
+        if (c >= 6) {
+            uint32_t che = p[1] >> 30;
+            p_cp_fence(s, vmid, p_64(p[3], p[4] & 0xFFFF), che ? 2 : 0, che == 0 || che == 3, p[5], p[6]);
+        }
+        break;
     case 0x15: case 0x16:
         s->disegni++;
         s->vm_calcoli[vmid & 15]++;
@@ -1792,7 +1927,73 @@ static void p_attesa_dice(HmlAmd *s, int quale, const char *chi, uint64_t dove, 
     s->motore_fermo[quale] = true;
 }
 
-static void p_cp_corri(HmlAmd *s)
+/* il pacchetto PM4 all'indice rptr di un anello di dim parole: parole lette */
+static uint32_t p_pm4_leggi(HmlAmd *s, unsigned vmid, uint64_t base, uint32_t dim, uint32_t rptr, uint32_t resto, uint32_t *p)
+{
+    uint32_t n;
+    p[0] = p_mem_r32(s, vmid, base + rptr * 4ull);
+    n = p[0] >> 30 == 3 || p[0] >> 30 == 0 ? MIN((p[0] >> 16 & 0x3FFF) + 2, resto) : 1;
+    n = MIN(n, 0x4001);
+    if (p[0] >> 30 == 3 && (p[0] >> 16 & 0x3FFF) == 0x3FFF) {
+        n = 1;
+    }
+    for (uint32_t k = 1; k < n; k++) {
+        p[k] = p_mem_r32(s, vmid, base + ((rptr + k) & (dim - 1)) * 4ull);
+    }
+    return n;
+}
+
+static bool p_coda_corri(HmlAmd *s, int q)
+{
+    uint32_t cntl = p_hqd(s, q, 0x3256), dim = 2u << MIN(cntl & 0x3F, 24), wptr, rptr, inizio, giri = 0;
+    uint64_t base = p_64(p_hqd(s, q, 0x324D), p_hqd(s, q, 0x324E) & 0xFF) << 8, dove;
+    unsigned vmid = p_hqd(s, q, 0x3248) & 15;
+    g_autoptr(GString) g = NULL;
+    g_autofree uint32_t *p = NULL;
+    char nome[24];
+
+    if (!(p_hqd(s, q, HQD_ACTIVE) & 1) || !base ||
+        (store_get(s, SP_MMIO, P_(0x208D)) & (q < 32 ? 0x40000000 : 0x10000000))) {     /* CP_MEC_CNTL: ME fermato */
+        return false;
+    }
+    wptr = p_hqd(s, q, HQD_WPTR) & (dim - 1);
+    inizio = rptr = p_hqd(s, q, 0x324F) & (dim - 1);
+    if (rptr == wptr) {
+        return false;
+    }
+    snprintf(nome, sizeof(nome), "MEC %d.%d.%d", q / 32 + 1, q / 8 % 4, q % 8);
+    g = g_string_new(NULL);
+    p = g_new0(uint32_t, 0x4001);
+    s->coda = q;
+    while (rptr != wptr && giri++ < 1000000 && (p_hqd(s, q, HQD_ACTIVE) & 1)) {
+        uint32_t resto = (wptr - rptr) & (dim - 1), n = p_pm4_leggi(s, vmid, base, dim, rptr, resto, p), fatte;
+        fatte = p_pm4(s, vmid, p, n, 0);
+        if (!fatte) {
+            p_attesa_dice(s, 3 + q, nome, p_64(p[2], p[1] & 0x10 ? p[3] & 0xFFFF : 0), p[4], p[5]);
+            break;
+        }
+        s->motore_fermo[3 + q] = false;
+        s->hqd_fatti[q]++;
+        if (g->len < 200) {
+            g_string_append_printf(g, p[0] >> 30 == 3 ? " %02x" : " t%x", p[0] >> 30 == 3 ? p[0] >> 8 & 0xFF : p[0] >> 30);
+        }
+        rptr = (rptr + MIN(fatte, resto)) & (dim - 1);
+    }
+    s->coda = -1;
+    if (rptr == inizio) {
+        return false;
+    }
+    p_hqd_metti(s, q, 0x324F, rptr);
+    dove = p_64(p_hqd(s, q, 0x3250) & ~3u, p_hqd(s, q, 0x3251) & 0xFFFF);
+    if (!(cntl & 0x08000000) && dove) {         /* NO_UPDATE_RPTR spento: copia del puntatore in memoria */
+        p_mem_w32(s, vmid, dove, rptr);
+    }
+    MEC_SAY("motore %s: da %#x a %#x, pacchetti%s [%.1f s]", nome, inizio, rptr, g->str,
+            qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) / 1000.0);
+    return true;
+}
+
+static bool p_cp_corri(HmlAmd *s)
 {
     uint32_t cntl = store_get(s, SP_MMIO, P_CP_RB0_CNTL), dim = 2u << MIN(cntl & 0x3F, 24), wptr, inizio, giri = 0;
     uint64_t base = p_64(store_get(s, SP_MMIO, P_CP_RB0_BASE), store_get(s, SP_MMIO, P_(0x30B1)) & 0xFF) << 8;
@@ -1801,27 +2002,19 @@ static void p_cp_corri(HmlAmd *s)
     g_autofree uint32_t *p = NULL;
 
     if (!base || (store_get(s, SP_MMIO, P_CP_ME_CNTL) & 0x15000000)) {
-        return;                                 /* nessun anello, o CE, PFP e ME fermati dal driver */
+        return false;                           /* nessun anello, o CE, PFP e ME fermati dal driver */
     }
     wptr = store_get(s, SP_MMIO, P_CP_RB0_WPTR) & (dim - 1);
     s->cp_rptr &= dim - 1;
     if (s->cp_rptr == wptr) {
-        return;
+        return false;
     }
     g = g_string_new(NULL);
     p = g_new0(uint32_t, 0x4001);
     inizio = s->cp_rptr;
     while (s->cp_rptr != wptr && giri++ < 1000000) {
         uint32_t resto = (wptr - s->cp_rptr) & (dim - 1), n, fatte;
-        p[0] = p_mem_r32(s, vmid, base + s->cp_rptr * 4ull);
-        n = p[0] >> 30 == 3 || p[0] >> 30 == 0 ? MIN((p[0] >> 16 & 0x3FFF) + 2, resto) : 1;
-        n = MIN(n, 0x4001);
-        if (p[0] >> 30 == 3 && (p[0] >> 16 & 0x3FFF) == 0x3FFF) {
-            n = 1;
-        }
-        for (uint32_t k = 1; k < n; k++) {
-            p[k] = p_mem_r32(s, vmid, base + ((s->cp_rptr + k) & (dim - 1)) * 4ull);
-        }
+        n = p_pm4_leggi(s, vmid, base, dim, s->cp_rptr, resto, p);
         fatte = p_pm4(s, vmid, p, n, 0);
         if (!fatte) {
             p_attesa_dice(s, 0, "CP", p_64(p[2], p[1] & 0x10 ? p[3] & 0xFFFF : 0), p[4], p[5]);
@@ -1834,7 +2027,7 @@ static void p_cp_corri(HmlAmd *s)
         s->cp_rptr = (s->cp_rptr + MIN(fatte, resto)) & (dim - 1);
     }
     if (s->cp_rptr == inizio) {
-        return;
+        return false;
     }
     store_set(s, SP_MMIO, P_CP_RB0_RPTR, s->cp_rptr);
     if (!(cntl & 0x08000000)) {                 /* RB_NO_UPDATE spento: copia del puntatore in memoria */
@@ -1844,6 +2037,7 @@ static void p_cp_corri(HmlAmd *s)
         }
     }
     p_motore_dice(s, "CP", inizio, s->cp_rptr, g);
+    return true;
 }
 
 /* un pacchetto SDMA (tonga_sdma_pkt_open.h): parole consumate, 0 = attesa non vera, UINT32_MAX = sconosciuto */
@@ -1854,7 +2048,29 @@ static uint32_t p_sdma_pacchetto(HmlAmd *s, int i, unsigned vmid, const uint32_t
     switch (op) {
     case 0:                                     /* NOP */
         return 1 + (p[0] >> 16 & 0x3FFF);
-    case 1:                                     /* COPY: solo lineare */
+    case 1:                                     /* COPY: lineare, intera o a finestra; a piastrelle contata, non eseguita */
+        if (sub == 4) {                         /* passi e misure meno uno, in elementi di 1 << ELEMENTSIZE byte */
+            unsigned e = p[0] >> 29;
+            uint64_t passo_s = (p[4] >> 16 & 0x3FFF) + 1, piano_s = (p[5] & 0x0FFFFFFF) + 1;
+            uint64_t passo_d = (p[9] >> 16 & 0x3FFF) + 1, piano_d = (p[10] & 0x0FFFFFFF) + 1;
+            uint32_t largo = (p[11] & 0x3FFF) + 1, alto = (p[11] >> 16 & 0x3FFF) + 1, fondo = (p[12] & 0x7FF) + 1;
+            for (uint32_t z = 0; z < fondo; z++) {
+                for (k = 0; k < alto; k++) {
+                    p_mem_copia(s, vmid,
+                                p_64(p[6], p[7]) + ((((p[9] & 0x7FF) + z) * piano_d + ((p[8] >> 16 & 0x3FFF) + k) * passo_d +
+                                                     (p[8] & 0x3FFF)) << e),
+                                p_64(p[1], p[2]) + ((((p[4] & 0x7FF) + z) * piano_s + ((p[3] >> 16 & 0x3FFF) + k) * passo_s +
+                                                     (p[3] & 0x3FFF)) << e), (uint64_t)largo << e);
+                }
+            }
+            return 13;
+        }
+        if (sub == 1 || sub == 5 || sub == 6) {
+            if (s->sdma_piastrelle++ < 10) {
+                SAY("motore SDMA%d: copia a piastrelle 1.%u contata e NON eseguita (contesto %u)", i, sub, vmid);
+            }
+            return sub == 1 ? 12 : sub == 5 ? 14 : 15;
+        }
         if (sub) {
             return UINT32_MAX;
         }
@@ -1959,7 +2175,7 @@ static uint32_t p_sdma_pacchetto(HmlAmd *s, int i, unsigned vmid, const uint32_t
     return UINT32_MAX;
 }
 
-static void p_sdma_corri(HmlAmd *s, int i)
+static bool p_sdma_corri(HmlAmd *s, int i)
 {
     uint64_t r = P_SDMA_RB_CNTL(i), base;
     uint32_t cntl = store_get(s, SP_MMIO, r), dim = 1u << MIN(cntl >> 1 & 31, 24), rptr, wptr, inizio, giri = 0;
@@ -1970,24 +2186,24 @@ static void p_sdma_corri(HmlAmd *s, int i)
 
     base = p_64(store_get(s, SP_MMIO, r + P_(1)), store_get(s, SP_MMIO, r + P_(2)) & 0xFFFFFF) << 8;
     if (!(cntl & 1) || (store_get(s, SP_MMIO, P_(0x3412 + i * 0x200)) & 1)) {
-        return;                                 /* anello spento o microprocessore fermo (F32_CNTL.HALT) */
+        return false;                           /* anello spento o microprocessore fermo (F32_CNTL.HALT) */
     }
     rptr = store_get(s, SP_MMIO, r + P_(3)) / 4 & (dim - 1);
     wptr = store_get(s, SP_MMIO, r + P_(4)) / 4 & (dim - 1);
     if (rptr == wptr) {
-        return;
+        return false;
     }
     g = g_string_new(NULL);
     p = g_new0(uint32_t, 0x4001);
     inizio = rptr;
     while (rptr != wptr && giri++ < 1000000) {
-        uint32_t resto = (wptr - rptr) & (dim - 1), n = MIN(resto, 10), fatte;
-        for (uint32_t k = 0; k < 10; k++) {
+        uint32_t resto = (wptr - rptr) & (dim - 1), n = MIN(resto, 16), fatte;
+        for (uint32_t k = 0; k < 16; k++) {
             p[k] = k < n ? p_mem_r32(s, vmid, base + ((rptr + k) & (dim - 1)) * 4ull) : 0;
         }
         if ((p[0] & 0xFF) == 2) {               /* WRITE: anche i dati */
             n = MIN(MIN((p[3] & 0x3FFFFF) + 4, resto), 0x4000);
-            for (uint32_t k = 10; k < n; k++) {
+            for (uint32_t k = 16; k < n; k++) {
                 p[k] = p_mem_r32(s, vmid, base + ((rptr + k) & (dim - 1)) * 4ull);
             }
         }
@@ -2008,13 +2224,14 @@ static void p_sdma_corri(HmlAmd *s, int i)
         rptr = (rptr + MIN(fatte, resto)) & (dim - 1);
     }
     if (rptr == inizio) {
-        return;
+        return false;
     }
     store_set(s, SP_MMIO, r + P_(3), rptr * 4);
     if (cntl & 0x1000) {                        /* RPTR_WRITEBACK_ENABLE */
         p_mem_w32(s, vmid, p_64(store_get(s, SP_MMIO, r + P_(9)), store_get(s, SP_MMIO, r + P_(8))), rptr * 4);
     }
     p_motore_dice(s, nome, inizio * 4, rptr * 4, g);
+    return true;
 }
 
 static void p_motori(HmlAmd *s)
@@ -2030,9 +2247,17 @@ static void p_motori(HmlAmd *s)
         return;                                 /* un pacchetto che scrive un registro dei motori */
     }
     s->motore_dentro = true;
-    p_cp_corri(s);
-    p_sdma_corri(s, 0);
-    p_sdma_corri(s, 1);
+    for (int giro = 0; giro < 16; giro++) {     /* un motore può aspettare un altro: si rifà finché qualcosa va avanti */
+        bool avanti = p_cp_corri(s);
+        avanti |= p_sdma_corri(s, 0);
+        avanti |= p_sdma_corri(s, 1);
+        for (int q = 0; q < 64; q++) {
+            avanti |= p_coda_corri(s, q);
+        }
+        if (!avanti) {
+            break;
+        }
+    }
     s->motore_dentro = false;
 }
 
@@ -2044,8 +2269,11 @@ static void p_motori_scritto(HmlAmd *s, uint64_t off, uint32_t v)
     } else if (off == P_CP_RB0_CNTL && v >> 31) {               /* RB_RPTR_WR_ENA */
         s->cp_rptr = store_get(s, SP_MMIO, P_(0x3042));
         store_set(s, SP_MMIO, P_CP_RB0_RPTR, s->cp_rptr);
-    } else if (off == P_CP_RB0_WPTR || off == P_CP_ME_CNTL) {
+    } else if (off == P_CP_RB0_WPTR || off == P_CP_ME_CNTL || off == P_(HQD_WPTR) || off == P_(HQD_ACTIVE) ||
+               off == P_(0x208D)) {                             /* anche le code di calcolo e CP_MEC_CNTL */
         p_motori(s);
+    } else if (off == P_SRBM_GFX_CNTL) {
+        p_hqd_scegli(s, v);
     }
     for (int i = 0; i < 2; i++) {
         if (off == P_SDMA_RB_CNTL(i) || off == P_SDMA_RB_CNTL(i) + P_(4) || off == P_(0x3412 + i * 0x200)) {
@@ -2138,7 +2366,15 @@ static void p_motori_riepilogo(HmlAmd *s)
         }
         SAY("motore %s, pacchetti eseguiti:%s", k ? "SDMA" : "CP", g->len ? g->str : " nessuno");
     }
-    SAY("motore CP, disegni e calcoli contati e non eseguiti: %" PRIu64, s->disegni);
+    SAY("motore CP, disegni e calcoli contati e non eseguiti: %" PRIu64 "; copie SDMA a piastrelle non eseguite: %" PRIu64,
+        s->disegni, s->sdma_piastrelle);
+    for (int q = 0; q < 64; q++) {
+        if (s->hqd_fatti[q] || (p_hqd(s, q, HQD_ACTIVE) & 1)) {
+            SAY("motore MEC %d.%d.%d: %" PRIu64 " pacchetti, %s, letto %#x, scritto %#x%s", q / 32 + 1, q / 8 % 4, q % 8,
+                s->hqd_fatti[q], p_hqd(s, q, HQD_ACTIVE) & 1 ? "accesa" : "spenta", p_hqd(s, q, 0x324F), p_hqd(s, q, HQD_WPTR),
+                s->motore_fermo[3 + q] ? ", FERMA su un'attesa" : "");
+        }
+    }
 }
 
 /* Doorbell: il driver ci scrive per dire a un motore che c'è lavoro nuovo. Si contano. */
@@ -2164,6 +2400,14 @@ static void db_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
         if ((d & 0x40000000) && addr == (d & 0x7FFFFC)) {
             store_set(s, SP_MMIO, P_CP_RB0_WPTR, val);
             p_motori(s);
+        }
+        for (int q = 0; q < 64; q++) {          /* code di calcolo e KIQ: il valore è il puntatore, in parole */
+            d = p_hqd(s, q, HQD_DOORBELL);
+            if ((p_hqd(s, q, HQD_ACTIVE) & 1) && (d & 0x40000000) && addr == (d & 0x7FFFFC)) {
+                p_hqd_metti(s, q, HQD_WPTR, val);
+                p_motori(s);
+                break;
+            }
         }
         for (int i = 0; i < 2; i++) {
             d = store_get(s, SP_MMIO, P_SDMA_RB_CNTL(i) + P_(0x12));    /* SDMAn_GFX_DOORBELL: ENABLE bit 28 */
@@ -2345,6 +2589,8 @@ static void hml_amd_realize(PCIDevice *dev, Error **errp)
     HmlAmd *s = HML_AMD(dev);
     Object *obj = OBJECT(dev);
 
+    s->hqd_ora = 64;
+    s->coda = -1;
     /* modello: i valori lasciati a 0 nelle proprietà prendono quelli del modello */
     const char *m = s->modello && *s->modello ? s->modello : "navi21";
     bool rx570 = !strcmp(m, "rx570");

@@ -332,6 +332,68 @@ s.cmd("writel 0x40080c 1")
 s.cmd("clock_step 40000000")
 ok("CP: attesa finita, registro scritto dal motore", s.r(0x21C0 * 4) == 23 and s.r(0xC040 * 4) == 0x99,
    "%#x" % s.r(0x21C0 * 4))
+# code di calcolo: la KIQ (ME1, canale 3, coda 0, doorbell 0) mette la coda 1.1.0 (doorbell 3) letta dalla sua descrizione,
+# come fanno il driver di macOS e gfx_v8_0_kiq_kcq_enable di Linux; poi la toglie. Pagine 0x103-0x107 nella memoria del PC
+for i in range(3, 8):
+    vram(0, 0x10000 + 8 * i, 0x400003 + i * 0x1000)
+KIQ, MQD, CALC, DATI = 0x403000, 0x404000, 0x405000, 0x406000
+s.pci_w(0x18, 0xE0200000)
+for reg, v in ((0x55F, 0x107), (0xE30, 0), (0xE32, 0), (0xE33, 0), (0xE30, 0x20115), (0x3088, 0x04000000), (0x3086, 0x04000000),
+               (0x391, 7), (0x324D, 0x1030), (0x324E, 0), (0x324F, 0), (0x3250, 0x106080), (0x3251, 0), (0x3254, 0x40000000),
+               (0x3255, 0), (0x3256, 9), (0x3248, 0), (0x3247, 1), (0x391, 0)):
+    s.w(reg * 4, v)
+ok("MEC: i registri di una coda si vedono solo scegliendola", s.r(0x3247 * 4) == 0 and
+   (s.w(0x391 * 4, 7), s.r(0x3247 * 4), s.r(0x324D * 4), s.w(0x391 * 4, 0))[1:3] == (1, 0x1030))
+
+
+def descrivi(reg, v):
+    s.cmd("writel %#x %#x" % (MQD + (128 + reg - 0x3245) * 4, v))
+
+
+def doorbell(dove, v):
+    s.cmd("writel %#x %#x" % (0xE0200000 + dove, v))
+
+
+def mem(a):
+    return s.cmd("readl %#x" % a) & 0xFFFFFFFF
+
+
+for reg in range(0x3245, 0x327B):
+    descrivi(reg, 0)
+for reg, v in ((0x3245, 0x104000), (0x324D, 0x1050), (0x3250, 0x106084), (0x3254, 0x4000000C), (0x3256, 9)):
+    descrivi(reg, v)
+for i in range(0, 0x200, 4):
+    s.cmd("writel %#x 0" % (DATI + i))
+anello(KIQ, 0xC006A000, 0, 0xFF, 0, 0, 0, 0, 0, 0xC005A200, 0x20000000, 0x2000000C, 0x104000, 0, 0x106100, 0,
+       0xC0054900, 0x514, 0x22000000, 0x106000, 0, 0x88, 0)
+doorbell(0, 22)
+ok("KIQ: fence scritta, puntatore copiato in memoria", (mem(DATI), mem(DATI + 0x80)) == (0x88, 22), "%#x %d" % (mem(DATI), mem(DATI + 0x80)))
+anello(CALC, 0xC0032200, 0x106180, 0, 0, 5, 0xC0033700, 0x500, 0x106008, 0, 0xBAD,         # condizione 0: scrittura saltata
+       0xC0031500, 1, 1, 1, 1, 0xC0033700, 0x500, 0x10600C, 0, 0x66, 0xC0054900, 0x514, 0x22000000, 0x106004, 0, 0x99, 0)
+doorbell(0xC, 27)
+ok("coda 1.1.0: fence, scrittura e COND_EXEC", [mem(DATI + a) for a in (4, 8, 12, 0x84)] == [0x99, 0, 0x66, 27],
+   " ".join("%#x" % mem(DATI + a) for a in (4, 8, 12, 0x84)))
+iv = [(mem(0x100000 + 16 * i) & 0xFF, mem(0x100008 + 16 * i) & 0xFF) for i in range(2)]
+ok("MEC: interruzioni di fine lavoro con ME, canale e coda", iv == [(181, 7), (181, 5)], str(iv))
+anello(KIQ + 22 * 4, 0xC004A300, 0x20000001, 0xC, 0, 0, 0, 0xC0033700, 0x500, 0x106010, 0, 0x77)
+doorbell(0, 33)
+s.w(0x391 * 4, 5)
+spenta = s.r(0x3247 * 4)
+s.w(0x391 * 4, 0)
+doorbell(0xC, 5)
+ok("KIQ: coda tolta, puntatori nella descrizione, doorbell senza effetto", (spenta, mem(DATI + 16), mem(MQD + 138 * 4),
+   mem(DATI + 0x84)) == (0, 0x77, 27, 27))
+# copia a finestra: 3x2 elementi di 4 byte da (1,1) con passo 8 a (2,1) con passo 16; la fence dopo prova la lunghezza
+for i in range(64):
+    s.cmd("writel %#x %#x" % (DATI + 0x400 + 4 * i, 0x1000 + i))
+    s.cmd("writel %#x 0xEE" % (0x407000 + 4 * i))
+anello(0x400000, 0x40000401, 0x106400, 0, 1 | 1 << 16, 7 << 16, 63, 0x107000, 0, 2 | 1 << 16, 15 << 16, 255, 2 | 1 << 16, 0,
+       5, 0x106014, 0, 0x5D)
+for reg, v in ((0x3480, 0), (0x3483, 0), (0x3484, 0), (0x3480, 1 | 10 << 1), (0x3484, 17 * 4)):
+    s.w(reg * 4, v)
+attese = {18: 0x1009, 19: 0x100A, 20: 0x100B, 34: 0x1011, 35: 0x1012, 36: 0x1013}
+ok("SDMA0: copia a finestra lineare, solo i punti giusti", mem(DATI + 0x14) == 0x5D and
+   all(mem(0x407000 + 4 * i) == attese.get(i, 0xEE) for i in range(64)))
 ok("TLB: richiesta finita, risposta con i bit chiesti", scrivi_leggi(0x51E, 3) == 0 and s.r(0x51F * 4) == 3)
 smc(0x30000, 0x12345678)
 ok("rom-privata: la RAM della SMC si rilegge", smc(0x30000) == 0x12345678)
