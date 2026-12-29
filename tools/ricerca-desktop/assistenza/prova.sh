@@ -3,7 +3,7 @@
 # ha. Tutto sulla console (seriale), righe HMLASSIST; dall'altra parte c'è ospite.py, con il portalino finto e la console finta.
 exec >/dev/console 2>&1
 # il kernel scrive sulla stessa console e può spezzare una riga: gli esiti si ripetono tutti alla fine
-d() { exec >/dev/console 2>&1; echo "HMLASSIST $*"; case $1 in ESITO) echo "HMLASSIST $*" >>/var/tmp/hml-esiti ;; esac; }
+d() { exec >/dev/console 2>&1; echo "HMLASSIST $*"; case $* in "ESITO "*) echo "HMLASSIST $*" >>/var/tmp/hml-esiti ;; esac; }
 p() { while IFS= read -r l || [ -n "$l" ]; do printf 'HMLASSIST %s %.230s\n' "$1" "$l"; done; }
 vivo() { /bin/ps -axo comm 2>/dev/null | grep -q "/$1\$"; }
 conta() { /bin/ps -axo args= | grep -c "$1"; }
