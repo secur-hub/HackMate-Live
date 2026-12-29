@@ -1,0 +1,69 @@
+name: prova-wine-aggiorna
+# Il motore già costruito messo sopra motori che ci sono già: Wine di Gcenx, Arrack, il motore unito di prima e quello usato per macOS 27.
+# Non si ricostruisce il motore. Da un'altra parte si compila solo wineboot con una correzione alla volta, per cercare un guasto.
+on:
+  push:
+    branches: [prova/wine-unito]
+    paths: ["tools/wine-aggiorna/**", ".github/workflows/prova-wine-aggiorna.yml"]
+permissions: { contents: read, actions: read }
+concurrency: { group: prova-wine-aggiorna, cancel-in-progress: true }
+env:
+  ARRACK_REV: cdfc9b1
+  UNITO_DA: "52448554238"       # il motore da provare
+  PRIMA_DA: "52348156052"       # il motore unito di prima
+  M27_DA: "52201334017"         # wine-m27, la base delle prove con Office vero
+  GH_TOKEN: "${{ github.token }}"
+jobs:
+  wineboot:
+    if: "!contains(github.event.head_commit.message, 'solo basi')"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q; sudo apt-get install -qy flex bison > /dev/null
+          bash tools/wine-unito/scarica.sh "$UNITO_DA" wine-unito unito
+          curl -fsSL --retry 3 -O https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz; echo "b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f  wine-11.23.tar.xz" | sha256sum -c -
+          curl -fsSL --retry 3 -o m.tar.xz https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz
+          mkdir mingw prove; tar xf m.tar.xz -C mingw --strip-components=1; export PATH="$PWD/mingw/bin:$PATH"
+          for v in solo72:77-cartelle-utente solo77:69-72-wineboot-nome-del-computer tutte:nessuna; do
+            d=w-${v%%:*}; mkdir "$d"; tar xf wine-11.23.tar.xz -C "$d" --strip-components=1
+            for p in unito/patches/*.patch; do [ "$(basename "$p" .patch)" != "${v#*:}" ] || { echo "$d senza $(basename "$p")"; continue; }; patch -s -d "$d" -p1 --forward < "$p"; done
+            (mkdir "$d/b" && cd "$d/b" && ../configure --enable-archs=x86_64 --disable-tests --without-x --without-freetype CROSSCFLAGS=-O2 > c.log 2>&1 || { tail -30 c.log; exit 1; }
+             make -j"$(nproc)" programs/wineboot/x86_64-windows/wineboot.exe > m.log 2>&1 || { tail -30 m.log; exit 1; })
+            cp "$d/b/programs/wineboot/x86_64-windows/wineboot.exe" "prove/wineboot-${v%%:*}.exe"
+          done
+          # «tutte» serve da controllo: ha le stesse correzioni di quello del motore
+          ls -l prove unito/motore/lib/wine/x86_64-windows/wineboot.exe; for f in prove/*.exe unito/motore/lib/wine/x86_64-windows/wineboot.exe; do echo "$(basename "$f"): crea cartelle $(mingw/bin/llvm-objdump -p "$f" | grep -c SHGetKnownFolderPath), nome in un filo $(mingw/bin/llvm-objdump -p "$f" | grep -c CreateThread), firma $(dd if="$f" bs=1 skip=64 count=16 2> /dev/null)"; done
+      - uses: actions/upload-artifact@v4
+        with: { name: wineboot-prove, path: prove, retention-days: 14 }
+
+  base:
+    if: "!contains(github.event.head_commit.message, 'solo wineboot')"
+    strategy:
+      fail-fast: false
+      matrix: { base: [m27, gcenx, arrack, prima] }
+    name: "sopra ${{ matrix.base }}"
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: La base e i programmi di prova
+        run: |
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
+          case ${{ matrix.base }} in arrack|prima) (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run base;; esac
+          (cd arrack && bin/fetch-components); mkdir -p mingw o prove; tar xf arrack/downloads/llvm-mingw-*.tar.xz -C mingw --strip-components=1; tar xf arrack/downloads/wine-devel-*.tar.xz -C o
+          mv "o/Wine Devel.app/Contents/Resources/wine" gcenx
+          for a in x86_64:64 i686:32; do mingw/bin/${a%:*}-w64-mingw32-clang -O1 -Wall -o prove/prova-avvio${a#*:}.exe tools/wine-aggiorna/prova-avvio.c -luser32 -ladvapi32; done
+          bash tools/wine-unito/scarica.sh "$UNITO_DA" wine-unito unito
+          case ${{ matrix.base }} in
+            gcenx) cp -cR gcenx base;;
+            prima) bash tools/wine-unito/scarica.sh "$PRIMA_DA" wine-unito prima; bash prima/monta.sh base;;
+            m27) bash tools/wine-unito/scarica.sh "$M27_DA" wine-m27 m27; mkdir x; tar xzf m27/wine-m27.tar.gz -C x; ls x; mv x/run base;;
+          esac
+      - name: Di che cosa della base si fida il motore nuovo
+        run: bash tools/wine-aggiorna/confronta.sh gcenx unito "${{ matrix.base }}=base"
+      - name: Montare, aggiornare il prefisso e accendere sei volte
+        run: |
+          bash tools/wine-aggiorna/aggiorna.sh base unito prove registri 2>&1 | tee esito.txt; e=${PIPESTATUS[0]}
+          { echo '```'; cat esito.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
