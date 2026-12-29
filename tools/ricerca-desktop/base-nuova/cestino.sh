@@ -16,9 +16,9 @@ dentro() { for c in $POSTI; do /bin/ls -A "$c/" 2>/dev/null; done | grep '^HML' 
 restano() { dentro | wc -l | tr -d ' '; }
 spazio() { /bin/df -k / | awk 'END {print int($4 / 1024)}'; }
 finestre_ora() { # quante finestre ha il Finder e dove: un avviso si vede qui anche senza leggerlo
-  come /usr/bin/osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.import("Foundation"); var o = []; var a = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0)));
-    a.forEach(function (w) { var b = w.kCGWindowBounds; if (w.kCGWindowOwnerName == "Finder" && b.Width < 1900) o.push(b.Width + "x" + b.Height + " livello " + w.kCGWindowLayer) }); "Finder: " + o.join(", ")' 2>&1 | p "$1"; }
-cartella_di() { case $1 in HMLdesk*) c=$casa/Desktop ;; HMLdocu*) c=$casa/Documents ;; HMLdown*) c=$casa/Downloads ;; HMLappl*) c=/Applications ;; HMLcasa*) c=$casa ;; HMLcomu*) c=/Users/Shared ;; HMLradi*) c=/ ;; HMLusb*) c=$U ;; esac; command echo "$c"; }
+  come /usr/bin/osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.import("AppKit"); var o = []; var a = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0)));
+    a.forEach(function (w) { var b = w.kCGWindowBounds; if (w.kCGWindowOwnerName == "Finder" && b.Width < 1900) o.push(b.Width + "x" + b.Height + " livello " + w.kCGWindowLayer) }); "Finder: " + o.join(", ") + "; davanti " + ObjC.unwrap($.NSWorkspace.sharedWorkspace.frontmostApplication.localizedName)' 2>&1 | p "$1"; }
+cartella_di() { case $1 in HMLdesk*) c=$casa/Desktop ;; HMLdocu*) c=$casa/Documents ;; HMLdown*) c=$casa/Downloads ;; HMLappl*) c=/Applications ;; HMLcasa*) c=$casa ;; HMLcomu*) c=/Users/Shared ;; HMLradi*) c=/ ;; HMLusb*|HMLprov*) c=$U ;; esac; command echo "$c"; }
 FILE="HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLappl.app HMLcasa.txt HMLcomu.txt HMLradi.txt HMLusbf.txt"; CARTELLE="HMLdeskc HMLdeskv HMLdocuc HMLdownc HMLapplc HMLcasac HMLusbc"      # v = vuota
 prepara() { # un file e una cartella in ogni posto, dell'account normale
   for x in $FILE $CARTELLE; do o="$(cartella_di $x)/$x"; rm -rf "$o"
@@ -38,13 +38,20 @@ rimetti() { # rimetti GIRO NOME TASTI: nella finestra del Cestino si sceglie scr
   i=0; while [ $i -lt 20 ] && ! c_era "$o"; do sleep 2; i=$((i + 2)); done
   if c_era "$o" && [ -z "$(dove "$2")" ]; then echo "HMLBN ESITO $1: $2 rimesso a posto SI"; else echo "HMLBN ESITO $1: $2 rimesso a posto NO, sta in $(dove "$2")"; finestre_ora "$1 rimetti"; host LEGGI "$1-rimetti"; sleep 25; host TASTI esc; fi; }
 svuota() { # svuota GIRO: Cmd-Maiusc-Backspace, poi l'avviso si legge e si conferma col mouse; se resta, con Invio
-  prima=$(spazio); quante=$(restano); come /usr/bin/open -a Finder; sleep 4; host TASTI meta_l-shift-backspace; sleep 6; finestre_ora "$1 avviso"; host LEGGI "$1-avviso"; sleep 20
+  prima=$(spazio); quante=$(restano); come /usr/bin/open -a Finder; sleep 4; [ "$(altro)" = 0 ] && x=SI || x=NO; echo "HMLBN ESITO $1: nel Cestino solo cose della prova $x"; host TASTI meta_l-shift-backspace; sleep 6; finestre_ora "$1 avviso"; host LEGGI "$1-avviso"; sleep 20
   host PREMI 'Empty|Svuota|Vuota'; con=mouse; vuoto || { con=Invio; host TASTI ret; vuoto; }; /bin/sync
   r=$(restano); [ "$quante" != 0 ] && [ "$r" = 0 ] && echo "HMLBN ESITO $1: svuotato SI ($quante cose, $con)" || { echo "HMLBN ESITO $1: svuotato NO, restano $r cose su $quante"; dentro | tr '\n' ' ' | p "$1 restano"; finestre_ora "$1 dopo"; }
   x=0; while [ $x -lt 60 ] && [ $(($(spazio) - prima)) -lt 250 ]; do sleep 5; x=$((x + 5)); done; x=$(($(spazio) - prima)); [ $x -ge 250 ] && k=SI || k=NO; echo "HMLBN ESITO $1: spazio liberato $k ($x MB)"; host TASTI esc; }
 vuoto() { x=0; while [ $x -lt 24 ]; do [ "$(restano)" != 0 ] || return 0; sleep 2; x=$((x + 2)); done; return 1; }
+risponde() { # risponde GIRO: il Finder deve prima buttare un file di controllo dalla chiavetta, che funziona anche senza rimedio
+  for y in 1 2 3; do command echo prova >$U/HMLprov.txt; come /usr/bin/open -R $U/HMLprov.txt 2>&1 | p "$1"; sleep 6; host TASTI meta_l-backspace
+    x=0; while [ $x -lt 20 ] && [ -e $U/HMLprov.txt ]; do sleep 2; x=$((x + 2)); done
+    if [ ! -e $U/HMLprov.txt ] && [ -e $U/.Trashes/$n/HMLprov.txt ]; then rm $U/.Trashes/$n/HMLprov.txt; echo "HMLBN ESITO $1: il Finder risponde SI (tentativo $y)"; return 0; fi
+    finestre_ora "$1 controllo $y"; host LEGGI "$1-controllo"; sleep 20; /bin/ps -axo stat=,etime=,comm= | awk '/Finder$|WindowManager$|loginwindow$/' | p "$1"; host TASTI esc; sleep 5; done
+  echo "HMLBN ESITO $1: il Finder risponde NO, prova non valida"; return 1; }
+altro() { for c in $POSTI; do /bin/ls -A "$c/" 2>/dev/null; done | sort -u | grep -v -e '^HML' -e '^\.DS_Store$' -e '^\._' -e '^Cestino di prima' | wc -l | tr -d ' '; }      # quello che non è della prova
 giro() { # giro NOME
-  riapri; g=$1; echo "HMLBN giro $g a $(dall) s"; prepara; cartelle "$g inizio"
+  riapri; g=$1; echo "HMLBN giro $g a $(dall) s"; risponde "$g" || return; prepara; cartelle "$g inizio"
   for x in $FILE $CARTELLE; do butta "$g" $x; done; cartelle "$g buttati"
   rimetti "$g" HMLcasa.txt 'c a s a dot'; rimetti "$g" HMLdownc 'd o w n c'; butta "$g" HMLcasa.txt; butta "$g" HMLdownc
   svuota "$g"; }
@@ -74,6 +81,7 @@ l=$(come /usr/bin/osascript -l JavaScript -e 'ObjC.import("Foundation"); $.NSLoc
 /sbin/mount | grep -E ' on (/|/System/Volumes/Data) ' | pulito | p volumi; /bin/ls -lden $V / | p volumi
 echo "HMLBN Finder partito da $(/bin/ps -axo etime=,comm= | awk '/Finder$/ {print $1; exit}'), macOS da $(dall) s, adesso $(/bin/date +%H:%M:%S)"
 echo "HMLBN cestino avvio $AVVIO, account $n"
+due_volte 'METTI HMLFAT 1'; aspetta 60 montato HMLFAT || echo "HMLBN la chiavetta non si è aperta"
 case $AVVIO in
 1)
   if [ ! -e /Library/LaunchDaemons/org.hackmate.cestino.plist ]; then      # disco già installato: due cose nel posto sbagliato, e lo script a mano
@@ -81,7 +89,7 @@ case $AVVIO in
     mkdir $V/.Trashes/$n/HMLvecc; for x in HMLvecc/uno.txt HMLvecc.txt; do command echo "vecchio" >"$V/.Trashes/$n/$x"; done; /usr/sbin/chown -R "$u:staff" $V/.Trashes/$n/HMLvecc*; cartelle 'a mano prima'
     /bin/sh $Q/rimedio.sh 2>&1 | p 'a mano'; x=$(/usr/bin/find /.Trashes/$n -name 'HMLvecc*' -o -name uno.txt | wc -l | tr -d ' '); [ "$x" = 3 ] && echo "HMLBN ESITO a mano: le cose di prima sono nel Cestino SI" || echo "HMLBN ESITO a mano: le cose di prima sono nel Cestino NO ($x)"
     /usr/bin/find /.Trashes/$n -name 'HMLvecc*' -exec /bin/ls -ldn {} \; | p 'a mano'; fi
-  collegato primo; due_volte 'METTI HMLFAT 1'; aspetta 60 montato HMLFAT || echo "HMLBN la chiavetta non si è aperta"
+  collegato primo
   cerca prima; giro primo; tocca primo
   for x in /.Trashes/$n/Cestino*; do [ -e "$x" ] && echo "HMLBN ESITO a mano: svuotate anche le cose di prima NO"; done
   FILE="HMLdesk.txt HMLdown.dmg"; CARTELLE=; prepara; for x in $FILE; do butta lasciati $x; done; secondo_account; entra hmldue prova-due; cerca dopo
@@ -96,5 +104,5 @@ case $AVVIO in
 *)
   [ "$n" = "$(cat $Q/primo-n)" ] && echo "HMLBN ESITO terzo: di nuovo il primo account SI" || echo "HMLBN ESITO terzo: di nuovo il primo account NO"
   collegato terzo; [ "$(dentro | tr '\n' ' ')" = 'HMLdesk.txt HMLdown.dmg ' ] && echo "HMLBN ESITO terzo: dopo il riavvio è ancora nel Cestino SI" || { echo "HMLBN ESITO terzo: dopo il riavvio è ancora nel Cestino NO"; cartelle terzo; }
-  rimetti terzo HMLdesk.txt 'd e s k dot'; butta terzo HMLdesk.txt; svuota terzo; cerca terzo ;;
+  if risponde terzo; then rimetti terzo HMLdesk.txt 'd e s k dot'; butta terzo HMLdesk.txt; svuota terzo; fi; cerca terzo ;;
 esac

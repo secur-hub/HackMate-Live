@@ -600,10 +600,11 @@ jobs:
               n=${x%:*}; rm -f fatto-*; touch "serial-$n.log"; sudo python3 -I "$G/$B/cestino.py" "/work/serial-$n.log" /work/qmp.sock > "ospite-$n.txt" 2>&1 & o=$!
               avvia $n "${x#*:}" 4 || male=1; sudo kill $o 2>/dev/null || true; echo "== $n: tasti, pulsanti e parole sullo schermo"; cut -c1-700 "ospite-$n.txt"; done
             detto() { grep -aq "HMLBN ESITO $1" serial-primo.log serial-secondo.log serial-terzo.log; }
+            for n in primo secondo terzo; do detto "$n: il Finder risponde SI" || { echo "::error::$n: prova NON VALIDA, il Finder non risponde nemmeno sulla chiavetta"; male=1; }; done
             # la radice del disco resta fuori: lì il Finder chiede ancora di eliminare subito
             for g in "primo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLappl.app HMLcasa.txt HMLcomu.txt HMLusbf.txt HMLdeskc HMLdeskv HMLdocuc HMLdownc HMLapplc HMLcasac HMLusbc" "secondo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLcasa.txt HMLdeskv HMLdocuc HMLdownc" terzo:HMLdesk.txt; do
               n=${g%%:*}; for c in ${g#*:}; do detto "$n: $c nel Cestino SI" || { echo "::error::$n: $c non è andato nel Cestino"; male=1; }; done
-              for c in 'collegamento SI' 'svuotato SI' 'spazio liberato SI'; do detto "$n: $c" || { echo "::error::$n: manca $c"; male=1; }; done; done
+              for c in 'collegamento SI' 'nel Cestino solo cose della prova SI' 'svuotato SI' 'spazio liberato SI'; do detto "$n: $c" || { echo "::error::$n: manca $c"; male=1; }; done; done
             for c in 'primo: HMLcasa.txt rimesso a posto SI' 'primo: HMLdownc rimesso a posto SI' 'secondo: HMLcasa.txt rimesso a posto SI' 'secondo: HMLdownc rimesso a posto SI' 'terzo: HMLdesk.txt rimesso a posto SI' \
               'primo: un utente cambia il collegamento NO' 'secondo: un utente cambia il collegamento NO' 'secondo account entrato SI' 'secondo: le cose del primo sono ancora lì SI' \
               'terzo: di nuovo il primo account SI' 'terzo: dopo il riavvio è ancora nel Cestino SI' 'Spotlight dopo: trova un file nuovo SI' 'Spotlight terzo: trova un file nuovo SI'; do detto "$c" || { echo "::error::manca: $c"; male=1; }; done
