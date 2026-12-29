@@ -1708,9 +1708,9 @@ static bool gfx_update(void *opaque)
                 full[k] += !buffer_is_zero(some, sizeof(some));
             }
         }
-        SAY("monitor: formato PLANE_CTL %#x (compressione %s), PLANE_AUX_DIST %#x, passo %u; pagine presenti %u%%, memoria non vuota: immagine %u%%, "
-            "indirizzo 0 %u%%; disegni saltati: 2D %u, 3D %u", ctl, ctl & (1u << 15) ? "SI" : "no", R(s, PLANE_AUX_DIST(t)),
-            stride, seen ? mapped * 100 / seen : 0, seen ? full[0] * 100 / seen : 0, seen ? full[1] * 100 / seen : 0, s->skip_2d, s->skip_3d);
+        SAY("monitor: formato PLANE_CTL %#x (compressione %s), PLANE_AUX_DIST %#x, passo %u; assaggi della memoria %u: presenti %u, "
+            "non vuoti nell'immagine %u, all'indirizzo 0 %u; disegni saltati: 2D %u, 3D %u", ctl, ctl & (1u << 15) ? "SI" : "no", R(s, PLANE_AUX_DIST(t)),
+            stride, seen, mapped, full[0], full[1], s->skip_2d, s->skip_3d);
         s->last_ctl = ctl;
         s->last_fmt = now;
     }
