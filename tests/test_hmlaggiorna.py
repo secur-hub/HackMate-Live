@@ -368,6 +368,68 @@ class Aggiornamento(_Disco):
         self.assertIn({"file": ag.XKC, "personale": True}, json.loads(p.nuovi[ag.SCHEDA])["efi"])
 
 
+APPLE, NOSTRA = b"\x68\x10\x27\x00\x00" + b"wait", b"\x68\x32\x00\x00\x00" + b"wait"      # una correzione finta, stessa misura
+
+
+def _stato(xkc: bytes) -> str:
+    seen = [xkc.count(APPLE), xkc.count(NOSTRA)]
+    return {(1, 0): "originale", (0, 1): "corretta"}.get(tuple(seen), "sconosciuta")
+
+
+CORREZIONE = ag.Correzione(("attesa della grafica accorciata", "shorter graphics wait"), _stato, lambda x: x.replace(NOSTRA, APPLE))
+
+
+def con(piece: bytes, version: str = "1.0") -> bytes:
+    return xkc({**KEXT, "org.hackmate.HMLGraficaIntel": version}, lista(1, 9), more=ag.AMFI + piece + ag.SANDBOX)
+
+
+class Correzioni(_Disco):
+    """Dopo un aggiornamento le correzioni che il disco aveva ci sono ancora."""
+
+    def test_a_new_collection_without_the_correction_is_refused_by_name(self):
+        self.disco(nostri(con(NOSTRA)))
+        self.rifiuta("attesa della grafica accorciata", "Non ho scritto", files=pronto(con(APPLE, "1.1")), correzioni=[CORREZIONE])
+        self.rifiuta("attesa della grafica", files=pronto(con(b"altro", "1.1")), correzioni=[CORREZIONE])     # nuova, non si riconosce
+        self.disco(nostri(con(b"altro")))                                                        # sul disco non si riconosce
+        self.rifiuta("attesa della grafica", files=pronto(con(APPLE, "1.1")), correzioni=[CORREZIONE])
+
+    def test_with_the_correction_it_goes_on(self):
+        for old, new in ((NOSTRA, NOSTRA), (APPLE, NOSTRA), (APPLE, APPLE), (b"altro", NOSTRA)):
+            self.disco(nostri(con(old)))
+            p = self.piano(files=pronto(con(new, "1.1")), correzioni=[CORREZIONE])
+            self.assertIn(new, p.nuovi[ag.XKC])
+
+    def test_a_correction_put_there_by_hand(self):
+        """xkc.bin corretto a mano dopo l'installazione, con xkc-prima.bin accanto e usbmap.txt scritto da chi usa il PC: la
+        correzione si riconosce, e quei file restano identici in ogni momento."""
+        mine = {"anathema/xkc-prima.bin": con(APPLE), "anathema/usbmap.txt": b"HS03 HS04\nSS01\n"}
+        for in_card in (False, True):           # usbmap.txt messo da noi e poi cambiato, oppure mai messo da noi
+            files = {**nostri(con(APPLE)), **({"anathema/usbmap.txt": b"HS01\n"} if in_card else {})}
+            card = scheda(files)
+            self.disco({**files, ag.XKC: con(NOSTRA), **mine}, card)
+            self.rifiuta("attesa della grafica", files=pronto(con(APPLE, "1.1")), correzioni=[CORREZIONE])
+            p = self.piano(files={**pronto(con(NOSTRA, "1.1")), "anathema/usbmap.txt": b"di un altro PC"}, correzioni=[CORREZIONE])
+            self.assertNotIn("anathema/usbmap.txt", p.nuovi)
+
+            def intatti(fat):
+                for n, data in mine.items():
+                    self.assertEqual(fat.read(n), data, n)
+            for step in (lambda fat: ag.applica(fat, p), accendi, ag.conferma, accendi):
+                self.apri(step)
+                self.apri(intatti)
+            self.assertEqual(_stato(self.apri(lambda fat: fat.read(ag.XKC))), "corretta")
+            self.apri(ag.torna)
+            self.apri(intatti)
+            self.assertEqual(self.apri(accendi), self.vecchi)
+        # cambiato anche altro: non è solo la nostra correzione
+        self.disco({**nostri(), ag.XKC: con(NOSTRA).replace(b"\x90" * 9, b"\x91" * 9), **mine}, scheda(nostri(con(APPLE))))
+        self.rifiuta("xkc.bin", "qualcuno", files=pronto(con(NOSTRA, "1.1")), correzioni=[CORREZIONE])
+
+    def test_our_drivers_do_not_go_back(self):
+        self.disco(nostri(con(APPLE, "1.10")))
+        self.rifiuta("HMLGraficaIntel", "più vecchio", files=pronto(con(APPLE, "1.9")))
+
+
 class Interruzioni(_Disco):
     def finisce(self, fat, *allowed) -> dict:
         """Dopo un'interruzione: la partizione è sana, i file degli altri ci sono, macOS parte con una versione intera."""
@@ -488,7 +550,7 @@ class Rifiuti(_Disco):
         self.disco(nostri(bytes(bad)))
         self.rifiuta("raccolta dei driver")
         self.disco(nostri())
-        self.rifiuta("manca un driver", files=pronto(xkc({"net.summyt.AnathemaAMFI": "0.1"}, lista(2, 7))))
+        self.rifiuta("manca, o è più vecchio", files=pronto(xkc({"net.summyt.AnathemaAMFI": "0.1"}, lista(2, 7))))
         self.rifiuta("raccolta dei driver", files=pronto(xkc(KEXT, lista(2, 2), room=200)))
 
     def test_metal_pieces_of_another_version(self):

@@ -119,6 +119,30 @@ def driver(xkc: bytes) -> dict[str, str]:
         raise Rifiuto("collezione") from None
 
 
+# -- le correzioni che il disco ha già --------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Correzione:
+    """Una correzione nostra a un driver di Apple, che si vede solo guardando i byte della collezione finita."""
+    nome: tuple[str, str]                       # italiano, inglese
+    stato: Callable[[bytes], str]               # "corretta", "originale" o "sconosciuta"
+    originale: Callable[[bytes], bytes] | None = None   # la stessa collezione senza la correzione
+
+
+def _perse(old: bytes, new: bytes, fixes: list[Correzione]) -> list[str]:
+    """Le correzioni che il disco ha, o potrebbe avere, e la collezione nuova no."""
+    return [L(*c.nome) for c in fixes if c.stato(old) != "originale" and c.stato(new) != "corretta"]
+
+
+def _solo_nostre(xkc: bytes, sha: str, fixes: list[Correzione]) -> bool:
+    """xkc.bin non è più quello della scheda, ma la differenza è solo una correzione nostra messa a mano dopo?"""
+    for c in fixes:
+        if c.originale and c.stato(xkc) == "corretta":
+            xkc = c.originale(xkc)
+            if hashlib.sha256(xkc).hexdigest() == sha:
+                return True
+    return False
+
+
 # -- riconoscere il disco ----------------------------------------------------------------------------------------------
 def _pending(raw: bytes | None) -> dict | None:
     """update-pending o update-undo come li legge il caricatore: None se manca o non è intero."""
@@ -300,10 +324,13 @@ def _argomenti(line: str, before: list[str], after: list[str]) -> str:
 
 
 def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: str,
-            metal: Callable[[str], str] = lambda _path: "", ammessi: Callable[[str], list] | None = None) -> Piano:
+            metal: Callable[[str], str] = lambda _path: "", ammessi: Callable[[str], list] | None = None,
+            correzioni: list[Correzione] | None = None) -> Piano:
     """Che cosa cambiare. nuovi: i file del caricatore pronto con le stesse scelte ({percorso: byte}); metal: lo SHA-256 del
     pezzo di questa chiavetta che va in quel punto del volume, "" se non c'è; ammessi: le parole note degli argomenti
-    (installato.argomenti). Rifiuto se qualcosa non torna. Non scrive."""
+    (installato.argomenti); correzioni: quelle che la collezione nuova deve avere se il disco le ha. Rifiuto se qualcosa non
+    torna. Non scrive."""
+    correzioni = correzioni or []
     data = controlla_scheda(fat, live, commit)
     choices = data["scelte"]
     if not any(_nostro(fat.read(p)) for p in LOADERS):
@@ -323,7 +350,8 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
         if not name.startswith(A) or f.get("personale") or name == A + "usbmap.txt":
             continue
         now = fat.read(name)
-        if now is None or hashlib.sha256(now).hexdigest() != f.get("sha256"):
+        if now is None or (hashlib.sha256(now).hexdigest() != f.get("sha256")
+                           and not (name == XKC and _solo_nostre(now, f.get("sha256") or "", correzioni))):
             raise Rifiuto(L(f"Il file {name} su quel disco non è più quello messo da HackMate-Live: qualcuno l'ha cambiato, e "
                             "aggiornando andrebbe perso. Non ho scritto niente.",
                             f"The file {name} on that disk is no longer the one HackMate-Live put there: somebody changed it, "
@@ -356,9 +384,17 @@ def prepara(fat: Fat, nuovi: dict[str, bytes], live: str, commit: str, fixes: st
                               "I cannot find where the Wi-Fi name and password are in that disk's drivers.")}.get(
                     str(exc), L("La raccolta dei driver su quel disco non è come me l'aspettavo.",
                                 "The driver collection on that disk is not as I expected."))) from None
-            if any(k not in has or (k.startswith("com.apple.") and has[k] != v) for k, v in had.items()):
-                raise _reinstalla(L("Nella versione nuova manca un driver che quel macOS 27 usa.",
-                                    "The new version lacks a driver that macOS 27 uses."))
+            gone = [k for k, v in had.items() if k not in has or (has[k] != v if k.startswith("com.apple.")
+                                                                  else _numeri(has[k]) < _numeri(v))]
+            if gone:
+                raise _reinstalla(L(f"Nella versione nuova manca, o è più vecchio, un driver che quel macOS 27 usa: {gone[0]}.",
+                                    f"The new version lacks, or has an older copy of, a driver that macOS 27 uses: {gone[0]}."))
+            lost = _perse(old, new, correzioni)
+            if lost:
+                raise Rifiuto(L(f"Quel macOS 27 ha già una correzione che i file di questa chiavetta non hanno: {lost[0]}. "
+                                "Aggiornando andrebbe persa. Non ho scritto niente.",
+                                f"That macOS 27 already has a correction that this stick's files do not have: {lost[0]}. "
+                                "Updating would lose it. I wrote nothing."))
             news = [f"{k} {had[k]} → {v}" if k in had else f"+ {k} {v}" for k, v in sorted(has.items()) if had.get(k) != v]
         if new != now:
             change[name] = new
