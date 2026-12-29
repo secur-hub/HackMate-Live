@@ -1,34 +1,31 @@
-# Solo in questo ramo di prova: i programmi escono intatti da un .dmg senza montarlo (7-Zip)? Su un Mac di GitHub, che sa
-# anche montarli, si confronta il risultato: file, permessi, collegamenti e firma.
+# Solo in questo ramo di prova: monta-dmg, con e senza il 150 finto della quarantena.
 name: prova-kernel-campo
 on: { workflow_dispatch: {} }
 permissions: { contents: read }
 jobs:
-  estrai:
-    runs-on: macos-latest
-    timeout-minutes: 25
+  monta:
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-26, macos-26-intel] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
       - run: |
-          set +e; sw_vers -productVersion; uname -m
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install -q sevenzip >/dev/null 2>&1; 7zz | head -2 | tail -1; file "$(readlink -f "$(which 7zz)")"
-          mkdir -p w && cd w
-          prendi() { curl -fsSL -m 180 -o "$1.dmg" "$2" && echo "$1 $(stat -f %z $1.dmg) byte" || echo "$1 NON SCARICATO"; }
-          prendi firefox 'https://download.mozilla.org/?product=firefox-latest&os=osx&lang=it' &
-          prendi vlc 'https://get.videolan.org/vlc/3.0.21/macosx/vlc-3.0.21-universal.dmg' &
-          prendi supremo 'https://www.nanosystems.it/public/download/Supremo.dmg' &
-          prendi dwagent 'https://www.dwservice.net/download/dwagent.dmg' &
-          prendi libreoffice 'https://download.documentfoundation.org/libreoffice/stable/' >/dev/null 2>&1 &
-          wait; rm -f libreoffice.dmg
-          # una nostra, APFS, con un programma di sistema firmato
-          mkdir nostra && cp -R /System/Applications/Calculator.app nostra/ && ln -s /Applications nostra/Applications
-          hdiutil create -quiet -fs APFS -format ULFO -srcfolder nostra nostra-apfs.dmg; hdiutil create -quiet -fs HFS+ -format UDZO -srcfolder nostra nostra-hfs.dmg
-          for d in *.dmg; do n=${d%.dmg}; echo "=== $n"
-            hdiutil imageinfo $d 2>/dev/null | grep -E '^Format:|Software License|partition-filesystems' | tr '\n' ' '; echo
-            mkdir -p e/$n m/$n; 7zz x -y -snld -oe/$n $d > e/$n.txt 2>&1; echo "7zz esce con $? ; $(grep -cE '^ERROR' e/$n.txt) errori"; grep -E '^(ERROR|Warnings|Sub items)' e/$n.txt | head -4
-            yes | hdiutil attach -quiet -nobrowse -readonly -mountpoint m/$n $d >/dev/null 2>&1 || { echo "non montato"; continue; }
-            find m/$n -maxdepth 3 \( -name '*.app' -o -name '*.pkg' \) -prune | while read -r a; do b=$(basename "$a"); x=$(find e/$n -name "$b" -prune | head -1)
-              [ -n "$x" ] || { echo "$b: NON ESTRATTO"; continue; }
-              echo "$b: file diversi $(diff -rq "$a" "$x" 2>&1 | wc -l | tr -d ' '); collegamenti $(find "$a" -type l | wc -l | tr -d ' ')/$(find "$x" -type l | wc -l | tr -d ' '); eseguibili $(find "$a" -type f -perm +111 | wc -l | tr -d ' ')/$(find "$x" -type f -perm +111 | wc -l | tr -d ' '); file in piu $(find "$x" -name '*:*' | wc -l | tr -d ' ')"
-              case $b in *.app) echo "  firma originale: $(codesign --verify --deep --strict "$a" 2>&1 | tail -1 | cut -c1-120)<"; echo "  firma estratto:  $(codesign --verify --deep --strict "$x" 2>&1 | tail -1 | cut -c1-120)<"
-                 find "$x" -name '*:*' -delete; echo "  firma, tolti i file in piu: $(codesign --verify --deep --strict "$x" 2>&1 | tail -1 | cut -c1-120)<" ;; esac; done
-            hdiutil detach -quiet m/$n; done
+          set +e; sw_vers -productVersion; uname -m; csrutil status
+          F=/System/Library/PrivateFrameworks/DiskImages2.framework/DiskImages2
+          echo "== quarantena in DiskImages2"; dyld_info -imports $F 2>/dev/null | grep -oE '_qtn_[a-z_]+' | sort -u | tr '\n' ' '; echo
+          cd tools/monta-dmg; mkdir -p u
+          clang -arch x86_64 -mmacosx-version-min=13.0 -dynamiclib -install_name @executable_path/quarantena.dylib quarantena.c -o u/quarantena.dylib -L"$(xcrun --show-sdk-path)/usr/lib/system" -lquarantine || { echo "senza lquarantine nel percorso"; clang -arch x86_64 -mmacosx-version-min=13.0 -dynamiclib -install_name @executable_path/quarantena.dylib quarantena.c -o u/quarantena.dylib -undefined dynamic_lookup; }
+          clang -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -framework Foundation monta-dmg.m u/quarantena.dylib -o u/monta-dmg || exit 1
+          codesign -s - -f u/quarantena.dylib u/monta-dmg; otool -L u/quarantena.dylib
+          mkdir n; echo ciao > n/ciao.txt
+          hdiutil create -quiet -fs HFS+ -volname ProvaHFS -format UDZO -srcfolder n hfs.dmg; hdiutil create -quiet -fs APFS -volname ProvaAPFS -format ULFO -srcfolder n apfs.dmg
+          cp hfs.dmg segnato.dmg; xattr -w com.apple.quarantine '0081;00000000;Safari;' segnato.dmg
+          giro() { echo "--- $1: $2"; env $1 HML_PARLA=1 ./u/monta-dmg $2 > o.txt 2>&1; echo "esce $?"; cut -c1-400 o.txt; sleep 3; mount | grep /Volumes/Prova; cat /Volumes/Prova*/ciao.txt 2>/dev/null
+            d=$(grep -oE 'disk[0-9]+' o.txt | head -1); grep -q agganciato o.txt && hdiutil detach -quiet $d; }
+          HML_ELENCO=1 ./u/monta-dmg /non-esiste.dmg 2>/dev/null
+          for d in hfs apfs segnato; do giro A=1 $d.dmg; done
+          giro "HML_SIMULA=1 HML_SENZA_RIMEDIO=1" hfs.dmg
+          for d in hfs apfs segnato; do giro HML_SIMULA=1 $d.dmg; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "monta-${{ matrix.os }}", path: tools/monta-dmg/u }
