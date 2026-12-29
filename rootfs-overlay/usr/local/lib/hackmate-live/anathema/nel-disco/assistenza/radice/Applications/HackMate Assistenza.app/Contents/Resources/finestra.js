@@ -8,7 +8,12 @@
  * stata davanti un'altra app, la finestra si credeva attiva ma non compariva più (prove 52448962023 e 52465793254). Le due classi
  * servono a guardare gli eventi prima di macOS e a battere il tempo; i pulsanti si guardano a ogni evento, senza target né action. */
 ObjC.import('Cocoa');
+ObjC.import('stdlib');
 ObjC.bindFunction('poll', ['int', ['void *', 'unsigned int', 'int']]);
+ObjC.bindFunction('sel_registerName', ['void *', ['char *']]);
+ObjC.bindFunction('objc_getClass', ['void *', ['char *']]);
+ObjC.bindFunction('class_getMethodImplementation', ['void *', ['void *', 'void *']]);
+ObjC.bindFunction('class_addMethod', ['bool', ['void *', 'void *', 'void *', 'char *']]);
 
 let IT = true;
 const L = (it, en) => (IT ? it : en);
@@ -97,7 +102,11 @@ function run(argv) {
   const lingue = ObjC.deepUnwrap($.NSLocale.preferredLanguages) || [];
   IT = /^it/.test(lingue[0] || '');
   let evento = (e, manda) => manda(), passo = () => {};       // quelli veri sono in fondo, quando c'è la finestra
-  ObjC.registerSubclass({ name: 'HMLApp', superclass: 'NSApplication', methods: { 'sendEvent:': { types: ['void', ['id']], implementation: function (e) { evento(e, () => ObjC.super(this).sendEvent(e)); } } } });
+  ObjC.registerSubclass({ name: 'HMLApp', superclass: 'NSApplication', methods: { 'sendEvent:': { types: ['void', ['id']], implementation: function (e) { evento(e, () => this.comeSempre(e)); } } } });
+  /* comeSempre: è il sendEvent: di NSApplication con un altro nome. ObjC.super(this) non va: quando macOS osserva l'applicazione (KVO)
+   * le cambia classe, «super» diventa HMLApp stessa e ogni evento richiama sé stesso all'infinito (prova 52474187808). */
+  if (!$.class_addMethod($.objc_getClass('HMLApp'), $.sel_registerName('comeSempre:'),
+    $.class_getMethodImplementation($.objc_getClass('NSApplication'), $.sel_registerName('sendEvent:')), 'v@:@')) throw new Error('sendEvent');
   ObjC.registerSubclass({ name: 'HMLOrologio', superclass: 'NSObject', methods: { 'batti:': { types: ['void', ['id']], implementation: () => passo() } } });
   const app = $.HMLApp.sharedApplication;
   app.setActivationPolicy(0);
@@ -402,19 +411,21 @@ function run(argv) {
     const s = v.bounds.size, m = s.width + 'x' + s.height;
     if (m !== misura) { misura = m; disponi(); }
   };
-  let guasto = null, finita = false;                        // un errore qui chiude la finestra, e quindi anche il collegamento
+  let guasto = null, finita = false, attese = 0;            // un errore qui chiude la finestra, e quindi anche il collegamento
   const basta = () => {
-    if (finita) return;
     finita = true;
     app.stop($());                                          // vale dal prossimo evento: glielo si dà subito
     app.postEventAtStart($.NSEvent.otherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(15, $.NSMakePoint(0, 0), 0, 0, 0, $(), 0, 0, 0), true);
   };
   const prova = (che) => {
-    if (finita) return;
+    if (finita) return;                                     // da qui in poi nessun evento e nessuna risposta
     try { che(); if (!w.isVisible && !w.isMiniaturized && !app.isHidden) basta(); } catch (e) { guasto = e; console.log('guasto: ' + e); basta(); }
   };
   evento = (e, manda) => prova(() => guardaEvento(e, manda));
-  passo = () => prova(ogniTanto);
+  passo = () => {
+    if (finita) { if (++attese > 10) $.exit(1); basta(); }  // il giro non si è fermato: due secondi, poi si esce lo stesso
+    else prova(ogniTanto);
+  };
   const orologio = $.NSTimer.timerWithTimeIntervalTargetSelectorUserInfoRepeats(0.2, $.HMLOrologio.alloc.init, 'batti:', $(), true);
   $.NSRunLoop.currentRunLoop.addTimerForMode(orologio, $.NSRunLoopCommonModes);
   app.run;

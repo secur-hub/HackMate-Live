@@ -334,7 +334,7 @@ jobs:
       - name: Solo la finestra
         if: inputs.parti == 'sonda'
         run: |
-          for v in libera tenuta; do osascript -l JavaScript tests/sonda_raccolta.js $v > /tmp/r-$v 2>&1 & p=$!; sleep 60; ps -o time,etime -p $p; kill $p; echo "== $v"; tail -3 /tmp/r-$v; done
+          for v in super copia; do osascript -l JavaScript tests/sonda_raccolta.js $v > /tmp/r-$v 2>&1 & p=$!; sleep 25; ps -o time,etime -p $p; kill $p; echo "== $v"; cat /tmp/r-$v; done
           sudo cp -R "rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app" /Applications/
           python3 -u tests/prova_finestra.py; rc=$?; cat /tmp/hml-err; exit $rc
         shell: bash {0}
