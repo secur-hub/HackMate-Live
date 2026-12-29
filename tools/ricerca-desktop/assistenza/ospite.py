@@ -3,6 +3,7 @@ QEMU, leggendo le parole sullo schermo). Nessuna immagine resta.   ospite.py SER
 import csv
 import importlib.util
 import io
+import itertools
 import os
 import re
 import ssl
@@ -49,11 +50,15 @@ def seriale_dice(che: str, secondi: float) -> re.Match:
     raise SystemExit(f"::error::non detto dalla macchina: {che}")
 
 
+GRANDEZZE = itertools.cycle((2, 2.5))                       # lo stesso errore di lettura non si ripete uguale a ogni tentativo
+
+
 def leggi(ppm: str):
     """Come risponde.leggi, ma veloce: con lo sfondo a colori a 5760 punti tesseract ci metteva minuti."""
+    volte = next(GRANDEZZE)
     with Image.open(ppm) as im:
         w, h = im.size
-        im.convert("L").resize((w * 2, h * 2), Image.Resampling.BICUBIC).save(FOTO + ".pgm")
+        im.convert("L").resize((int(w * volte), int(h * volte)), Image.Resampling.BICUBIC).save(FOTO + ".pgm")
     try:
         t = subprocess.run(["tesseract", FOTO + ".pgm", "-", "-l", "eng+ita", "--psm", "11", "tsv"], capture_output=True, timeout=120,
                            env=dict(os.environ, OMP_THREAD_LIMIT="1")).stdout.decode("utf-8", "replace")
@@ -62,8 +67,8 @@ def leggi(ppm: str):
         t = ""
     finally:
         Path(FOTO + ".pgm").unlink(missing_ok=True)
-    return w, h, [(r["text"].strip(), (r["block_num"], r["par_num"], r["line_num"]), (int(r["left"]) + int(r["width"]) / 2) / 2,
-                   (int(r["top"]) + int(r["height"]) / 2) / 2)
+    return w, h, [(r["text"].strip(), (r["block_num"], r["par_num"], r["line_num"]), (int(r["left"]) + int(r["width"]) / 2) / volte,
+                   (int(r["top"]) + int(r["height"]) / 2) / volte)
                   for r in csv.DictReader(io.StringIO(t), delimiter="\t", quoting=csv.QUOTE_NONE) if (r["text"] or "").strip() and float(r["conf"]) > 40]
 
 
@@ -168,10 +173,13 @@ def grigio():
 
 def pulsante(che: str, p) -> tuple:
     """(x, y, parola) del pulsante, o niente. «Accetta» è anche nel testo della domanda: quello vero è sulla riga di «Rifiuta», e se
-    lì non si legge sta 108 punti prima (le misure sono quelle viste con l'accessibilità sui Mac)."""
+    lì non si legge sta 108 punti prima (le misure sono quelle viste con l'accessibilità sui Mac). Anche «Fai entrare» è lì accanto:
+    una volta è stato letto «Lit them in» (run 52535739743). Se il clic ha preso lo dice la console, non la parola letta."""
     buone = sorted((y, x, t) for t, _r, x, y in p if re.fullmatch(che, t))
+    no = sorted((y, x) for t, _r, x, y in p if re.fullmatch("Refuse|Rifiuta", t))
+    if "Let" in che and not buone and no:
+        buone = sorted((y, x, t) for t, _r, x, y in p if abs(y - no[-1][0]) < 12 and no[-1][1] - 180 < x < no[-1][1] - 40)
     if "Accept" in che:
-        no = sorted((y, x) for t, _r, x, y in p if re.fullmatch("Refuse|Rifiuta", t))
         parola = sorted((y, x) for t, _r, x, y in p if re.fullmatch("(ACCEPT|ACCETTO)\\W*", t))
         if not no and parola:                               # sotto quella riga: 8 di spazio, il campo da 24, altri 8 e il pulsante da 32
             return 345, parola[-1][0] + 64, "sotto la parola da scrivere"
@@ -306,7 +314,8 @@ def finestra() -> None:
         time.sleep(20)
     if not codice():
         raise SystemExit("nessun codice, né col mouse né con la tastiera")
-    esito("codice-sullo-schermo", visto(codice()[:4], 60))
+    # uno qualsiasi dei quattro gruppi, letto esatto: J e 3 in quel carattere si confondono (run 52535739743)
+    esito("codice-sullo-schermo", visto("|".join(codice().split("-")), 60))
     # la stessa cosa senza mouse: spegne e ricollega; il codice deve essere un altro
     vecchio = codice()
     if preso:
