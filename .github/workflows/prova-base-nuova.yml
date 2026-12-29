@@ -285,7 +285,8 @@ jobs:
               $T base mac.raw /work/taglio $([ ! -f prima.txt ] || echo prima.txt); $T attrezzo mac.raw /work/taglio
               rm -f scritture.log; : > scritture.log; REGISTRA=scritture.log TAGLIO=4; avvia "corrente-$n" 3 4; REGISTRA= TAGLIO=
               grep -a 'usb map.*\(use\|rememb\)' "serial-corrente-$n.log" | tr -d '\r' || true
-              echo "== $n"; sudo python3 -I "$G/$B/passi.py" scritture.log /work/taglio 40 "26 3,4" | tee "passi-$n.txt" | sed "s/^ESITO /ESITO $n: /"; [ "${PIPESTATUS[0]}" = 0 ] || { echo "::error::$n: un passo lascia un danno"; male=1; }
+              echo "== $n"; sudo python3 -I "$G/$B/passi.py" scritture.log /work/taglio 40 "26 3,4" | tee "passi-$n.txt" | sed "s/^ESITO /ESITO $n: /"; [ "${PIPESTATUS[0]}" = 0 ] || male=1
+              grep -q '^ESITO' "passi-$n.txt" || echo "::error::$n: l'analisi non è arrivata in fondo, la prova non dice niente"; ! grep -q '^ESITO.* NO$' "passi-$n.txt" || echo "::error::$n: un passo lascia un danno"
               sed -n "s/^ESITO /ESITO $n: /p" "passi-$n.txt" >> prova.txt
               for x in $(sudo ls /work/taglio/guasti | sort -n); do      # si accende davvero da ogni tipo di guasto: il caricatore parte e rifà il file
                 sudo dd if="/work/taglio/guasti/$x" of=mac.raw bs=1M oflag=seek_bytes seek=20480 conv=notrunc status=none; TAGLIO=2; avvia "guasto-$n-${x%.raw}" 3 4; TAGLIO=

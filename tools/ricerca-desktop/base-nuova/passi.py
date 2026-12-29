@@ -9,7 +9,8 @@ ATTESA: che cosa deve dire usbseen.txt alla fine («26 3,4»). Il criterio, deci
   si conta  lo spazio rimasto segnato come usato da nessuno che era di usbseen.txt, e lo stesso per i registri che il
             caricatore scrive già oggi a ogni avvio: dice se la correzione aggiunge un rischio nuovo o dello stesso tipo.
 Lascia in CARTELLA/guasti/N.raw una partizione per ogni tipo di guasto, da accendere davvero. Limite: un disco vero può
-scrivere in un altro ordine o rovinare il settore in corso, e qui non si vede."""
+scrivere in un altro ordine (anche perché tiene i dati nella sua memoria finché non gli si chiede di svuotarla) o rovinare
+il settore in corso, e qui non si vede."""
 import array
 import collections
 import struct
@@ -25,7 +26,9 @@ def leggi(nome, inizio, quanti):
     """(settore nella partizione, dati) di ogni scrittura nella partizione, in ordine"""
     with open(nome, "rb") as f:
         magic, _, _, lato = struct.unpack("<QQQI", f.read(28))
-        if magic != MAGIC:
+        if not magic:      # QEMU la scrive solo quando il disco viene «svuotato» o alla chiusura: spento di colpo resta a zero
+            lato = 512
+        elif magic != MAGIC:
             raise SystemExit("il registro delle scritture non si legge")
         f.seek(lato)
         while len(testa := f.read(lato)) == lato:
