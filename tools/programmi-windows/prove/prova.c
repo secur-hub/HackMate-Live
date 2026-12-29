@@ -22,6 +22,8 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE x, PWSTR riga, int come) {
     void *disp = NULL; HRESULT e = crea && !GetModuleHandleW(L"winemetal.dll") ? crea(NULL, 1, NULL, 0, NULL, 0, 7, &disp, NULL, NULL) : -1;
     GetModuleFileNameW(NULL, f, 32768); WCHAR *u = wcsrchr(f, L'\\'); wcscpy(u + 1, L"avvii.txt"); GetCurrentDirectoryW(32768, d);
     static WCHAR s[65536]; _snwprintf(s, 65535, L"AVVIO|%ls|cartella %ls|winemetal %ls|wined3d %ls|d3d11 %08lx\n", GetCommandLineW(), d, GetModuleHandleW(L"winemetal.dll") ? L"si" : L"no", GetModuleHandleW(L"wined3d.dll") ? L"si" : L"no", (unsigned long)e);
+    int quanti; WCHAR **voci = CommandLineToArgvW(GetCommandLineW(), &quanti); n = (int)wcslen(s) - 1;
+    _snwprintf(s + n, 65535 - n, L"|ultimo argomento %ls\n", quanti > 1 && GetFileAttributesW(voci[quanti - 1]) != INVALID_FILE_ATTRIBUTES ? L"trovato" : L"non trovato");
     n = WideCharToMultiByte(CP_UTF8, 0, s, -1, t, sizeof t, NULL, NULL); FILE *o = _wfopen(f, L"ab"); if (o) { fwrite(t, 1, n - 1, o); fclose(o); }
     WNDCLASSW k = { .lpfnWndProc = proc, .hInstance = h, .lpszClassName = L"hml", .hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW), .hIcon = LoadIconW(h, MAKEINTRESOURCEW(1)) }; RegisterClassW(&k);
     HWND w = CreateWindowExW(0, L"hml", TITOLO, WS_POPUP | WS_VISIBLE | WS_SYSMENU, POSTO, 700, 450, NULL, NULL, h, NULL); if (!w) return 3;

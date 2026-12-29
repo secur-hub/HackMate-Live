@@ -75,7 +75,7 @@ base() {
   mkdir -p "$HOME/Documents/Cartella d'è prova"; printf 'mio' > "$HOME/Documents/Cartella d'è prova/Perché no.docx"; sleep 2
   echo "possono aprire docx: $(g apri-con docx | tr '\n' ' ')"; prova "«Apri con» propone il programma" bash -c "'$T/guarda' apri-con docx | grep -q 'Prova Programma.app'"
   prova "il programma predefinito dei .docx non è cambiato" test "$(g predefinita docx)" = "$PREDEFINITA"
-  open -a "$AV/Prova Programma.app" "$HOME/Documents/Cartella d'è prova/Perché no.docx"; prova "il documento arriva al programma, con accenti e apostrofo" aspetta 40 grep -q "Cartella d'è prova.Perché no.docx" "$B/Programmi/drive_c/Program Files/Prova Programma/avvii.txt"
+  open -a "$AV/Prova Programma.app" "$HOME/Documents/Cartella d'è prova/Perché no.docx"; prova "il documento arriva al programma, con accenti e apostrofo" aspetta 40 grep -q "Cartella d'è prova.Perché no.docx.*ultimo argomento trovato" "$B/Programmi/drive_c/Program Files/Prova Programma/avvii.txt"
   tail -1 "$B/Programmi/drive_c/Program Files/Prova Programma/avvii.txt"
 
   sessione "ambienti separati"
@@ -107,20 +107,22 @@ robusta() {
   local x="$HOME/Desktop/È l'ora d'aprire, perché no/Più giù"; mkdir -p "$x"; cp "$N/portatile.exe" "$x/Programma d'èsempio à.exe"; rm "$HOME/Desktop/portatile.exe"; rispondi "ambiente=Giochi"
   da() { segna; open "$1"; aspetta "${2:-90}" vede 00ff00; local e=$?; pkill -f "${3:-portatile}"; aspetta 30 nonvede 00ff00; aspetta 30 dopo 'finito '; return $e; }
   prova "sulla Scrivania, con spazi, accenti e apostrofi (e Giochi creato da zero)" da "$x/Programma d'èsempio à.exe" 420 'Programma d'
-  avvii "$x/avvii.txt"; cp "$N/portatile.exe" "$HOME/Downloads/strano: che? nome.exe"; prova "con caratteri che Windows non ammette" da "$HOME/Downloads/strano: che? nome.exe" 90 'nome.exe|STRANO|\.EXE'
+  avvii "$x/avvii.txt"; cp "$N/portatile.exe" "$HOME/Downloads/strano: che? nome.exe"; prova "con caratteri che Windows non ammette" da "$HOME/Downloads/strano: che? nome.exe" 90 'stra~'
+  printf 'mio' > "$HOME/Documents/Relazione: bozza?.docx"; open -a "$AV/Prova Programma.app" "$HOME/Documents/Relazione: bozza?.docx"; prova "e un documento con lo stesso problema" aspetta 60 grep -q 'Rela~.*|ultimo argomento trovato' "$B/Programmi/drive_c/Program Files/Prova Programma/avvii.txt"
+  cp "$N/portatile.exe" "$HOME/Downloads/a:b.exe"; rispondi "guaio=OK" "ambiente=Giochi"; segna; open "$HOME/Downloads/a:b.exe"; prova "se proprio non si può, dice di cambiare nome" aspetta 60 dopo 'ha un nome che Windows non accetta'; rispondi "ambiente=Giochi"
   mkdir "$T/disco"; cp "$N/portatile.exe" "$T/disco/setup.exe"; cp "$N/Prova Pacchetto.msi" "$T/disco/"; hdiutil makehybrid -quiet -iso -joliet -default-volume-name "DISCO È" -o "$T/disco.iso" "$T/disco"; hdiutil create -quiet -volname "Disco d'oro" -srcfolder "$T/disco" "$T/disco.dmg"
   for i in iso dmg; do v=$(hdiutil attach "$T/disco.$i" | grep -o '/Volumes/.*' | tail -1); echo "$i in $v"; prova "da un'immagine .$i montata" da "$v/setup.exe" 90 'setup.exe'; [ $i = iso ] || { cp "$v/Prova Pacchetto.msi" /dev/null; rispondi "ambiente=Giochi"; segna; open "$v/Prova Pacchetto.msi"; aspetta 120 dopo 'finito Prova Pacchetto'; prova ".msi da un'immagine montata" test -d "$AV/Prova Pacchetto.app"; }; hdiutil detach -quiet -force "$v"; done
   sessione "file che non possono partire"
   for f in per-arm.exe:ARM sedici-bit.exe:vecchio a-meta.exe:valido; do cp "$N/${f%:*}" "$HOME/Downloads/"; rispondi "guaio=OK"; segna; open "$HOME/Downloads/${f%:*}"; prova "${f%:*}: spiegato" aspetta 20 dopo "domanda guaio.*${f#*:}"; done
   sessione "un ambiente rovinato e la riparazione"
-  chiudi_app; spegni; printf 'mio documento' > "$HOME/Documents/tesi.docx"; echo utile > "$B/Programmi/drive_c/mio.txt"; : > "$B/Programmi/system.reg"; rm -rf "$B/Programmi/drive_c/windows/system32/drivers"; rm -f "$B/Programmi/drive_c/windows/system32/user32.dll"; rm -rf "$AV/Prova Lenta.app"; : > "$D"
+  chiudi_app; spegni; printf 'mio documento' > "$HOME/Documents/tesi.docx"; echo utile > "$B/Programmi/drive_c/mio.txt"; : > "$B/Programmi/system.reg"; rm -rf "$B/Programmi/drive_c/windows/system32/drivers"; rm -f "$B/Programmi/drive_c/windows/system32/user32.dll"; : > "$B/Programmi/drive_c/windows/syswow64/kernelbase.dll"; : > "$B/Programmi/drive_c/windows/system32/services.exe"; rm -rf "$AV/Prova Lenta.app"; : > "$D"
   rispondi "avviatore=Chiudi"; segna; open "$AV/Prova Programma.app"; prova "l'avviatore dice di riparare, senza toccare niente" aspetta 30 dopo 'va riparato'; prova "l'altro ambiente non se ne accorge" apri "Prova Pacchetto" ffff00
   app; rispondi "ripara=Ripara" "forza=Chiudi di forza"; segna; comando "ripara Programmi"; aspetta 300 dopo 'elenco Programmi|guaio Programmi'; prova "«Ripara» riesce" dopo 'riparato Programmi'; prova "registro rimesso dalla copia" dopo 'registro rimesso'
   prova "programmi, file e documenti ci sono ancora" test -f "$B/Programmi/drive_c/Program Files/Prova Programma/programma.exe" -a -f "$B/Programmi/drive_c/mio.txt" -a "$(cat "$HOME/Documents/tesi.docx")" = "mio documento"; prova "l'icona buttata è tornata" test -d "$AV/Prova Lenta.app"; prova "dopo la riparazione si apre" apri "Prova Programma" ff00ff
   sessione "un ambiente che non si ripara"
   chiudi_app; WINEPREFIX="$B/Programmi" "$APP/Contents/Resources/motore/bin/wineserver" -k; pkill -f 'Prova Programma.app/Contents/MacOS/avvia'; sleep 3; rm -rf "$B/Programmi/drive_c/windows" "$B/Programmi/copie"; echo rotto > "$B/Programmi/drive_c/windows"; : > "$D"
-  app; rispondi "ripara=Ripara" "forza=Chiudi di forza" "ricomincia=Annulla"; segna; comando "ripara Programmi"; prova "lo dice, senza restare fermo" aspetta 400 dopo 'guaio Programmi'; comando ricomincia; aspetta 10 dopo 'risposta ricomincia'; prova "se si annulla non succede niente" test -f "$B/Programmi/drive_c/mio.txt" -a ! -e "$B/Messi da parte/Programmi"*
-  rispondi "ricomincia=Ricomincia da capo"; segna; comando ricomincia; prova "con il sì si riparte da un ambiente nuovo" aspetta 300 dopo 'creato Programmi'; prova "quello di prima è conservato" bash -c "ls '$B/Messi da parte/'*/drive_c/mio.txt"
+  app; rispondi "ripara=Ripara" "forza=Chiudi di forza" "ricomincia=Annulla"; segna; comando "ripara Programmi"; prova "lo dice, senza restare fermo" aspetta 400 dopo 'guaio Programmi'; comando ricomincia Programmi; prova "la via d'uscita c'è, e si può dire di no" aspetta 10 dopo 'risposta ricomincia: Annulla'; prova "se si annulla non succede niente" test -f "$B/Programmi/drive_c/mio.txt" -a ! -e "$B/Messi da parte/Programmi"*
+  rispondi "ricomincia=Ricomincia da capo"; segna; comando ricomincia Programmi; prova "con il sì si riparte da un ambiente nuovo" aspetta 300 dopo 'creato Programmi'; prova "quello di prima è conservato" bash -c "ls '$B/Messi da parte/'*/drive_c/mio.txt"
   prova "e si installa di nuovo" installa "Installa Prova Programma.exe" Programmi "Prova Programma"
   prova "durante tutto questo Giochi è rimasto aperto" vede ffff00
 }

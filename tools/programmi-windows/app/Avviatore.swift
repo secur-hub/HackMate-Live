@@ -34,10 +34,10 @@ final class Avviatore: NSObject, NSApplicationDelegate {
                 }
                 try m.prepara(crea: false, passo: { s in DispatchQueue.main.async { t.testo(s) } })
                 if p.ambiente == .programmi, p.file.contains("/Microsoft Office/") { m.sistemaOffice() }
-                let r = nuovoRegistro(p.nome); var a = [p.programma] + argomenti(p.argomenti), strumento = false
-                if let documento { if let w = percorsoWindows(documento.path) { a.append(w) } else { a = [Motore.strumento.path, "apri"] + a + [documento.path]; strumento = true } }
+                let r = nuovoRegistro(p.nome); var a = [p.programma] + argomenti(p.argomenti)
+                if let documento { guard let w = percorsoWindows(documento.path) else { throw Guaio(titolo: "«\(documento.lastPathComponent)» ha un nome che Windows non accetta", consiglio: consiglioNome) }; a.append(w) }
                 let c = p.cartella.isEmpty ? m.prefisso.appendingPathComponent(p.file).deletingLastPathComponent() : cartellaMac(p.cartella)
-                let q = try m.avvia(a, in: c, segno: segno, registro: r); diario("avviato \(p.nome) \(q.processIdentifier)\(strumento ? " con strumento" : "")")
+                let q = try m.avvia(a, in: c, segno: segno, registro: r); diario("avviato \(p.nome) \(q.processIdentifier)")
                 DispatchQueue.main.async { self.aperti[segno] = q; self.inizi[segno] = adesso; self.registri[segno] = r }
             } catch { DispatchQueue.main.async { t.close(); if self.pannello === t { self.pannello = nil }; self.mostra(error as? Guaio ?? Guaio(titolo: "«\(self.p.nome)» non parte", consiglio: error.localizedDescription)) } }
         }

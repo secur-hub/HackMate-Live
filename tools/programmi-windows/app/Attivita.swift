@@ -86,10 +86,10 @@ final class Centro {
             passo("Apro «\(nome)»…"); self.principale { t.fermabile = false }
             let r = nuovoRegistro(nome), scrivania = Raccolta.sullaScrivania(), prima = racc.collegamenti()
             let voci = Set((try m.elenco(registro: r)).voci.map(\.chiave)); m.copiaRegistro()
+            let p: Process; guard let w = percorsoWindows(f.path) else { throw Guaio(titolo: "«\(nome)» ha un nome che Windows non accetta", consiglio: consiglioNome) }
             self.cambiaSospese { $0.append(Sospesa(id: t.id, file: f.path, ambiente: a, quando: Date(), pid: getpid())) }
-            let p: Process, w = percorsoWindows(f.path)
-            if msi { p = try m.avvia(w.map { ["msiexec", "/i", $0] } ?? [Motore.strumento.path, "apri", "C:\\windows\\system32\\msiexec.exe", "/i", f.path], in: f.deletingLastPathComponent(), segno: t.id, registro: r) }
-            else { p = try m.avvia([f.path], in: f.deletingLastPathComponent(), segno: t.id, registro: r) }
+            if msi { p = try m.avvia(["msiexec", "/i", w], in: f.deletingLastPathComponent(), segno: t.id, registro: r) }
+            else { p = try m.avvia([w], in: f.deletingLastPathComponent(), segno: t.id, registro: r) }
             self.principale { t.stato = .aperto; t.testo = "Sto aprendo la finestra di «\(nome)»…" }
             // da qui in poi l'ambiente è libero: si può installare o aprire altro insieme
             DispatchQueue.global().async { self.segui(t, p, f, m, racc, r, prima, voci, scrivania, msi) }

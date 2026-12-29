@@ -239,7 +239,7 @@ final class Motore {
                 diario("registro rimesso da \(u.lastPathComponent)")
             } else { malati.forEach { try? fm.moveItem(at: prefisso.appendingPathComponent($0), to: parte.appendingPathComponent($0)) } }
         }
-        passo("Rimetto i file di Windows: un minuto circa (2 di 3)")
+        passo("Rimetto i file di Windows: un minuto circa (2 di 3)"); try rimettiFile()
         try esegui(["wineboot", "--update"], entro: 900, registro: r)
         passo("Rimetto le impostazioni (3 di 3)"); try impostazioni(registro: r); server("-k"); server("-w")
         var st = archivioStato.leggi(); st.motore = Self.versione; try? archivioStato.scrivi(st); try? archivioAcceso.scrivi(Self.versione)
@@ -247,6 +247,23 @@ final class Motore {
             throw Guaio(titolo: "«\(ambiente.nome)» resta rovinato", consiglio: "Puoi metterlo da parte e ricominciare con un ambiente nuovo: la cartella di adesso resta in «Messi da parte».", registro: r)
         }
         diario("riparato \(ambiente.rawValue)")
+    }
+
+    /// I file di Windows che mancano o sono vuoti: senza user32.dll non parte nemmeno la riparazione di Wine. Quelli buoni, anche messi da un programma, non si toccano.
+    private func rimettiFile() throws {
+        var n = 0
+        for (da, a) in [("x86_64-windows", "system32"), ("i386-windows", "syswow64")] {
+            let origine = Self.cartella.appendingPathComponent("lib/wine/\(da)"), meta = prefisso.appendingPathComponent("drive_c/windows/\(a)")
+            do {
+                try fm.createDirectory(at: meta, withIntermediateDirectories: true)
+                for f in try fm.contentsOfDirectory(atPath: origine.path) where [".dll", ".exe", ".drv"].contains(where: f.hasSuffix) {
+                    let x = meta.appendingPathComponent(f)
+                    if let h = try? FileHandle(forReadingFrom: x) { let due = try? h.read(upToCount: 2); try? h.close(); if due == Data("MZ".utf8) { continue } }
+                    try? fm.removeItem(at: x); try fm.copyItem(at: origine.appendingPathComponent(f), to: x); n += 1
+                }
+            } catch { throw Guaio(titolo: "La riparazione non è riuscita", consiglio: "Non riesco a rimettere i file di Windows. Controlla lo spazio sul disco e riprova. (\(error.localizedDescription))") }
+        }
+        diario("rimessi \(n) file di Windows in \(ambiente.rawValue)")
     }
 
     /// Chiede ai programmi di chiudersi, come quando si spegne Windows. Vero se dopo non resta acceso niente.

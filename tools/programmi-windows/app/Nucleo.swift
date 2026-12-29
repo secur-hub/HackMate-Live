@@ -136,11 +136,31 @@ func nomeDiFile(_ n: String) -> String {
 
 /// Il percorso di Windows di un file del Mac. Vuoto quando il nome ha caratteri che Windows non ammette: allora ci pensa strumento.exe apri.
 func percorsoWindows(_ mac: String) -> String? {
-    let p = mac.precomposedStringWithCanonicalMapping
-    if p.contains(where: { "\\:*?\"<>|".contains($0) }) || p.unicodeScalars.contains(where: { $0.value < 32 }) { return nil }
-    if p.split(separator: "/").contains(where: { $0.hasSuffix(".") || $0.hasSuffix(" ") }) { return nil }
-    return "Z:" + p.replacingOccurrences(of: "/", with: "\\")
+    var r = "Z:"
+    for x in mac.precomposedStringWithCanonicalMapping.split(separator: "/") {
+        let buono = !x.contains(where: { "\\:*?\"<>|".contains($0) }) && !x.unicodeScalars.contains(where: { $0.value < 32 }) && !x.hasSuffix(".") && !x.hasSuffix(" ")
+        guard let n = buono ? String(x) : nomeCorto(String(x)) else { return nil }
+        r += "\\" + n
+    }
+    return r == "Z:" ? "Z:\\" : r
 }
+/// Il nome breve (8.3) con cui Wine trova un file dal nome che Windows non ammette: lo stesso conto di hash_short_file_name in ntdll.
+/// Niente se anche il nome breve verrebbe vietato: succede con «:» o «\» nelle prime quattro lettere o nell'estensione.
+func nomeCorto(_ nome: String) -> String? {
+    let w = Array(nome.utf16), l = Array(nome.lowercased().utf16); guard w.count > 1, w.count == l.count else { return nil }
+    let cifre = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ012345".utf16), punto = UInt16(46), vietati = Set("*?<>|\"+=,;[] ~.".utf16)
+    var h: UInt16 = 0xbeef
+    for i in 0..<l.count { h = (h << 3) ^ (h >> 5) ^ l[i] ^ (i + 1 < l.count ? l[i + 1] << 8 : 0) }
+    func lettera(_ c: UInt16) -> UInt16 { c > 0x7f || vietati.contains(c) ? 95 : c }
+    let inizio = (w.firstIndex { $0 != punto } ?? 0) + 1
+    let est = inizio < w.count - 1 ? (inizio..<(w.count - 1)).last { w[$0] == punto } : nil
+    var r = w[..<(est ?? w.count)].filter { $0 != punto }.prefix(4).map(lettera); while r.count < 5 { r.append(126) }
+    r += [cifre[Int(h >> 10) & 31], cifre[Int(h >> 5) & 31], cifre[Int(h) & 31]]
+    if let est { r.append(punto); r += w[(est + 1)...].prefix(3).map(lettera) }
+    return r.contains { $0 == 58 || $0 == 92 || $0 < 32 } ? nil : String(decoding: r, as: UTF16.self)
+}
+/// Il consiglio quando nemmeno il nome breve va bene.
+let consiglioNome = "Nel nome del file, o di una delle sue cartelle, ci sono segni che Windows non ammette, come «:». Cambia il nome e riprova."
 
 /// Divide una riga di argomenti come fa Windows (virgolette e barre rovesciate).
 func argomenti(_ s: String) -> [String] {

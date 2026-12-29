@@ -3,7 +3,6 @@
 //   strumento elenco USCITA.txt           una riga per cosa, campi separati da tabulazioni, UTF-8 (vedi sotto)
 //   strumento icone RICHIESTE.txt         ogni riga: file<tab>numero<tab>uscita.ico
 //   strumento esegui COMANDO.txt          avvia la riga di comando scritta nel file, aspetta e restituisce il suo codice
-//   strumento apri PROGRAMMA PERCORSO     avvia PROGRAMMA con un file del Mac dal nome che Windows non ammette
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -197,13 +196,5 @@ int wmain(int n, WCHAR **v) {
     if (n == 3 && !wcscmp(v[1], L"elenco")) return elenco(v[2]);
     if (n == 3 && !wcscmp(v[1], L"icone")) return icone(v[2]);
     if (n == 3 && !wcscmp(v[1], L"esegui")) { WCHAR *c = leggi(v[2]); return c ? avvia(c) : 2; }
-    if (n >= 4 && !wcscmp(v[1], L"apri")) {   // PROGRAMMA [ARGOMENTI] PERCORSO-DEL-MAC
-        WCHAR *(CDECL *f)(const char *) = (void *)GetProcAddress(GetModuleHandleW(L"kernel32"), "wine_get_dos_file_name"); static char u[LUNGO * 3]; static WCHAR c[LUNGO];
-        if (!f) return 2;
-        WideCharToMultiByte(CP_UTF8, 0, v[n - 1], -1, u, sizeof u, NULL, NULL); WCHAR *d = f(u); if (!d) return 3;
-        _snwprintf(c, LUNGO, L"\"%ls\"", v[2]);
-        for (int i = 3; i < n - 1; i++) { wcsncat(c, L" ", LUNGO - wcslen(c) - 1); wcsncat(c, v[i], LUNGO - wcslen(c) - 1); }
-        wcsncat(c, L" \"", LUNGO - wcslen(c) - 1); wcsncat(c, d, LUNGO - wcslen(c) - 1); wcsncat(c, L"\"", LUNGO - wcslen(c) - 1); return avvia(c);
-    }
-    fputs("strumento elenco|icone|esegui|apri\n", stderr); return 2;
+    fputs("strumento elenco|icone|esegui\n", stderr); return 2;
 }
