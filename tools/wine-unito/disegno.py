@@ -4,6 +4,7 @@ disegno.py NOME MOTORE PROVE REGISTRI VOCE...    VOCE = modo:bit:quante; per «c
 
 MOTORE è quello di motore.sh, con la sua cartella Windows accanto (MOTORE-pfx). Ogni caso è un solo disegno subito dopo il cambio di misura:
 si guarda la finestra dopo 1 e dopo 5 secondi, come guarda2.py in macOS 27. Esce con 1 se un disegno si perde o un programma si ferma.
+Il caso dura 6 secondi, poi la finestra cambia misura e colore: se la fotografia finisce più tardi non si sa quale dei due casi ha preso, ed è FUORI-TEMPO.
 """
 import collections
 import os
@@ -31,8 +32,12 @@ def server(*cosa):
 
 
 def guarda(w, h, colore):
+    """dà la parte del colore giusto e quella di tutti i colori"""
     r = subprocess.run([prove + "/disegno-conta", w, h], capture_output=True, text=True, timeout=30).stdout.split()
-    return 100 * int(r[2 + COLORI.index(colore)]) // int(r[1]) if r[:1] == ["PUNTI"] else -1
+    if r[:1] != ["PUNTI"]:
+        return -1, "finestra non trovata"
+    parti = [100 * int(x) // int(r[1]) for x in r[2:6]]
+    return parti[COLORI.index(colore)], ", ".join(f"{c} {x}%" for c, x in zip(COLORI, parti) if x) or "nessuno dei quattro colori"
 
 
 def lancia(modo, bit, casi, n):
@@ -51,17 +56,30 @@ def lancia(modo, bit, casi, n):
                 continue
             visti, t0 = len(trovati), time.time()       # se siamo in ritardo vale solo l'ultimo
             g, genere, w, h, colore = (x.decode() for x in trovati[-1])
-            punti = []
+            punti, visto = [], []
+
+            def fotografa():
+                da = time.time() - t0
+                try:
+                    x, colori = guarda(w, h, colore)
+                except (subprocess.TimeoutExpired, ValueError, IndexError):
+                    x, colori = -1, "fotografia non riuscita"
+                punti.append(x)
+                visto.append(f"{da:.2f}-{time.time() - t0:.2f} s {x}% ({colori})")
+                return time.time() - t0
+
             for dopo in (1, 5):
                 time.sleep(max(0, t0 + dopo - 0.2 - time.time()))
-                try:
-                    punti.append(guarda(w, h, colore))
-                except (subprocess.TimeoutExpired, ValueError, IndexError):
-                    punti.append(-1)
+                finita = fotografa()
             esito = "NIENTE" if min(punti) < 0 else "SI" if min(punti) >= 99 else "TARDI" if punti[1] >= 99 else "PARZIALE" if punti[1] >= 50 else "PERSO"
+            if esito != "SI" and finita > 5.9:
+                esito = "FUORI-TEMPO"
             esiti[esito] += 1
             if esito != "SI":
-                print(f"  {esito} {nome} {modo} {bit} bit, caso {g} {genere} {w}x{h} {colore}: dopo 1 s {punti[0]}%, dopo 5 s {punti[1]}%", flush=True)
+                while finita < 5.5 and len(punti) < 5:      # finché il caso dura, si riguarda: un disegno perso resta perso
+                    time.sleep(0.15)
+                    finita = fotografa()
+                print(f"  {esito} {nome} {modo} {bit} bit, caso {g} {genere} {w}x{h} {colore}: " + "; ".join(visto), flush=True)
         if p.poll() is None:
             p.kill()
             p.wait()
@@ -84,8 +102,8 @@ for v in voci:
     quante, t0 = int(quante), time.time()
     if modo in ("copia", "misure"):
         fine, e = lancia(modo, bit, quante, 1)
-        bene = fine == "ok" and e["SI"] + e["TARDI"] == quante and e["TARDI"] * 50 <= quante      # al più uno in ritardo ogni 50
-        testo = ", ".join(f"{k} {e[k]}" for k in ("SI", "TARDI", "PARZIALE", "PERSO", "NIENTE") if e[k]) + f" su {quante}, fine {fine}"
+        bene = fine == "ok" and e["SI"] + e["TARDI"] + e["FUORI-TEMPO"] == quante and e["TARDI"] * 50 <= quante and e["FUORI-TEMPO"] * 50 <= quante      # al più uno ogni 50
+        testo = ", ".join(f"{k} {e[k]}" for k in ("SI", "TARDI", "PARZIALE", "PERSO", "NIENTE", "FUORI-TEMPO") if e[k]) + f" su {quante}, fine {fine}"
     else:
         c = collections.Counter(lancia(modo, bit, 0, n + 1)[0] for n in range(quante))
         bene = c["ok"] == quante

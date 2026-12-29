@@ -82,11 +82,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: programmi-prove, path: prove.tgz, retention-days: 30 }
 
-  # Con «solo blocchi e testo» nel messaggio del commit si fanno solo i lavori office e misure.
+  # Con «solo blocchi e testo» nel messaggio del commit si fanno solo i lavori office, nome e misure; con «solo disegno» solo disegno, più volte, e nome.
   # Le stesse prove di prova-arrack.yml, più la scelta fra DXMT e il Direct3D di Wine.
   giochi:
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo')"
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -137,6 +137,7 @@ jobs:
 
   office:
     needs: costruisci
+    if: "!contains(github.event.head_commit.message, 'solo disegno')"
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
@@ -189,22 +190,42 @@ jobs:
           L=unito/motore/lib/wine
           bash altri/office-minori/prova-puntuali.sh motore uscita-prove registri/puntuali $L $L con66:attivita con66-bis:attivita > puntuali.txt 2>&1 && e=0 || e=1; cat puntuali.txt
           { echo '```'; cat puntuali.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
-      - name: Il nome del computer e GetAdaptersAddresses, prima e dopo la 71 e la 72 (cambia nome e DNS del Mac, quindi per ultima)
+      - uses: actions/upload-artifact@v4
         if: always()
+        with: { name: registri-office, path: "registri/*.txt\nregistri/*.log\nregistri/minori/*.txt\nregistri/minori/*.log\nregistri/stampa/*.txt\nregistri/stampa/*.log\nregistri/puntuali/*.txt\nregistri/puntuali/*.log\nregistri/nome/*.txt\nregistri/nome/*.diff\nregistri/cartelle/*.txt", retention-days: 14, if-no-files-found: ignore }
+
+  nome:     # un Mac tutto suo: con il DNS muto GitHub può perdere il computer, e con lui i registri di tutto il lavoro
+    needs: costruisci
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wine-unito, path: unito }
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-prove }
+      - name: Motore con monta.sh, come lo monterà chi lo usa
+        run: |
+          bash tools/wine-unito/prendi.sh altri; tar xzf prove.tgz; mv prove uscita-prove
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
+          (cd arrack && make > make.log 2>&1 && bin/build-engine); mv arrack/engine/run motore; bash unito/monta.sh motore
+      # Se è rossa per colpa del motore, 71 e 72 escono (FUORI in compila.sh).
+      - name: Il nome del computer e GetAdaptersAddresses, prima e dopo la 71 e la 72 (cambia nome e DNS del Mac)
+        timeout-minutes: 60
         run: |
           ls unito/patches/*71-dnsapi-nome-del-computer.patch || { echo "la 71 non c'è"; exit 0; }
           # prima = dnsapi e wineboot di Gcenx; si prova con la dnsapi.so di Gcenx, dove l'attesa si vede, e poi con la nostra
           O="arrack/engine/wine/Wine Devel.app/Contents/Resources/wine/lib/wine"; u=lib/wine/x86_64-unix/dnsapi.so
           cp -cR motore motore-nome; rm -f motore-nome/$u; cp "$O/x86_64-unix/dnsapi.so" motore-nome/$u; chmod 755 motore-nome/$u
-          bash altri/office-minori/prova-nome.sh motore-nome uscita-prove registri/nome unito/motore/lib/wine "$O" "$PWD/unito/motore/$u" > nome.txt 2>&1 && e=0 || e=1; cat nome.txt
+          bash altri/office-minori/prova-nome.sh motore-nome uscita-prove registri/nome unito/motore/lib/wine "$O" "$PWD/unito/motore/$u" 2>&1 | while IFS= read -r r; do echo "$(date +%T) $r"; done | tee nome.txt; e=${PIPESTATUS[0]}
           { echo '```'; cat nome.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-office, path: "registri/*.txt\nregistri/*.log\nregistri/minori/*.txt\nregistri/minori/*.log\nregistri/stampa/*.txt\nregistri/stampa/*.log\nregistri/puntuali/*.txt\nregistri/puntuali/*.log\nregistri/nome/*.txt\nregistri/nome/*.diff\nregistri/cartelle/*.txt", retention-days: 14, if-no-files-found: ignore }
+        with: { name: registri-nome, path: "nome.txt\nregistri/nome/*.txt\nregistri/nome/*.diff", retention-days: 14, if-no-files-found: ignore }
 
   linux:     # le librerie Windows del motore unito sullo stesso Wine per Linux, dove la grafica la fa il processore
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo')"
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno')"
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -237,7 +258,7 @@ jobs:
 
   finestre:
     needs: costruisci
-    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo')"
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo') && !contains(github.event.head_commit.message, 'solo disegno')"
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -278,6 +299,9 @@ jobs:
     if: "!contains(github.event.head_commit.message, 'solo blocchi e testo')"
     runs-on: macos-15-intel
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix: { computer: "${{ fromJSON(contains(github.event.head_commit.message, 'solo disegno') && '[1, 2, 3]' || '[1]') }}" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -293,23 +317,28 @@ jobs:
           for m in unito prima; do
             mv $m-pezzi/motore/lib/wine-wined3d w3d-$m; bash altri/wine-finestre/motore.sh arrack "$PWD/$m" $m-pezzi/motore; cp -R w3d-$m $m/lib/wine-wined3d
           done
+      - name: La copia, tante volte
+        if: contains(github.event.head_commit.message, 'solo disegno')
+        run: python3 tools/wine-unito/disegno.py unito unito prove registri copia:64:240 copia:32:80 | tee esito-tante.txt; exit ${PIPESTATUS[0]}
       - name: Copia, misure e blocchi, 64 bit
+        if: "!contains(github.event.head_commit.message, 'solo disegno')"
         run: python3 tools/wine-unito/disegno.py unito unito prove registri copia:64:120 misure:64:120 muove:64:10 avvio:64:10 due:64:10 distrugge:64:10 distrugge-subito:64:10 uscite:64:10 uscite-sole:64:10 | tee esito-64.txt; exit ${PIPESTATUS[0]}
       - name: Copia, misure e blocchi, 32 bit
-        if: always()
+        if: "always() && !contains(github.event.head_commit.message, 'solo disegno')"
         run: python3 tools/wine-unito/disegno.py unito unito prove registri copia:32:40 misure:32:40 muove:32:5 avvio:32:5 due:32:5 distrugge:32:5 distrugge-subito:32:5 uscite:32:5 uscite-sole:32:5 | tee esito-32.txt; exit ${PIPESTATUS[0]}
       - name: Il motore di prima, solo per confronto
-        if: always()
+        if: "always() && !contains(github.event.head_commit.message, 'solo disegno')"
         run: python3 tools/wine-unito/disegno.py prima prima prove registri copia:64:40 misure:64:40 | tee esito-prima.txt || true
       - name: Riepilogo
         if: always()
         run: "{ echo '```'; grep -hE '^(ok|NO) ' esito-*.txt; echo '```'; } | tee -a \"$GITHUB_STEP_SUMMARY\""
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-disegno, path: registri, retention-days: 14, if-no-files-found: ignore }
+        with: { name: "registri-disegno-${{ matrix.computer }}", path: registri, retention-days: 14, if-no-files-found: ignore }
 
   misure:
     needs: costruisci
+    if: "!contains(github.event.head_commit.message, 'solo disegno')"
     runs-on: macos-15-intel
     timeout-minutes: 120
     strategy:
