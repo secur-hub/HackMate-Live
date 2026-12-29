@@ -13,7 +13,7 @@ pezzo '^log "pacchetti"' '^$' "$VERO" | sed 1d > "$W/pacchetti.sh"; sh -e "$W/pa
 git init -q "$S"; git -C "$S" fetch -q --depth 1 https://github.com/summythq/anathema "$ANATHEMA_REV"
 SDK=$FINTO/sdk/System/Library/Frameworks/Kernel.framework/Headers; mkdir -p "$SDK/IOKit"
 R=$(clang -print-resource-dir)/include
-for h in stdint.h stddef.h stdbool.h stdarg.h; do cp "$R/$h" "$SDK/"; done; cp "$R"/__std* "$SDK/"; cp -R /usr/include/string.h /usr/include/features.h /usr/include/bits "$SDK/"
+for h in stdint.h stddef.h stdbool.h stdarg.h; do cp "$R/$h" "$SDK/"; done; cp "$R"/__std* "$SDK/"; cp -R /usr/include/string.h /usr/include/strings.h /usr/include/features.h /usr/include/bits "$SDK/"
 mkdir -p "$SDK/i386"; echo '/* finto: xnu_trap.h di Anathema lo vuole in ogni file */' > "$SDK/i386/trap.h"
 cat > "$FINTO/bin/clang" <<'FINE'
 #!/bin/bash
