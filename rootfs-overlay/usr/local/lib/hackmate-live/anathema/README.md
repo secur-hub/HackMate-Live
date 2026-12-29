@@ -60,6 +60,10 @@ strada sperimentale che lavora sul disco fisso.
   riesce rimette il record di prima e vale la password della copia; se non riesce nemmeno questo `scrivi` si ferma
   (uscita 9). La password non va mai in argomenti, variabili dei programmi, registri, `scritto.txt` (che dice solo
   `accesso=base`, `scelta` o `copia`) o `hackmate-installato.json`.
+- `usb-porte.py` — la mappa delle porte USB (`\anathema\usbmap.txt`, passo `usb-porte` di `scrivi`) per le schede madri in
+  `SCHEDE`: MSI MS-7817 e ASUS PRIME Z270-P. Scatta solo con quella scheda e quel controllore; per le altre decide il
+  caricatore. PRIME Z270-P: vista su un PC vero, due porte provate (5 e 12); il caricatore scrive «keeping 14 of 26 ports:
+  1,5-12,17,21-24». Resta nelle prossime versioni della chiavetta finché serve (vedi sotto, a ogni cambio di base).
 - `installato.py` — alla fine di `scrivi` mette nella EFI `\anathema\hackmate-installato.json`: versioni, scelte, i nostri
   file della EFI con grandezza e SHA-256, gli argomenti di avvio nostri (solo nomi ammessi), che cosa abbiamo messo (con SHA-256)
   o cambiato nel volume M27, l'impronta delle nostre correzioni (`patch_impronta`). Niente password, Wi-Fi,
@@ -78,6 +82,13 @@ strada sperimentale che lavora sul disco fisso.
   riga in più nell'ufficiale). `m27src-d7a1104.Cargo.lock` — per il loro `main` d7a1104: gli autori hanno tolto la riga
   (84d1791c), quindi è identico all'ufficiale e al nostro della 8083935; c'è solo per uniformità. Tutti e due provati con
   `--locked`. `m27src-070cf06.Cargo.lock` — per installer-v0.1.5: identico all'ufficiale.
+
+Da controllare a ogni cambio di base (nuova `ANATHEMA_REV`):
+
+- **Porte USB:** se il caricatore di Anathema sceglie da solo le porte con una presa, togliere la nostra mappa
+  (`usb-porte.py`). Guardare `crates/anathema-xboot/src/usbmap.rs`: `port_of` (il numero di una porta USB 3 con `_ADR`
+  calcolato), `dead` (una porta senza presa si toglie solo se il suo nodo ha `_ADR` diverso da zero) e la scala `rank` nel ciclo
+  `while kept.len() > MAX_PORTS` (oggi tiene le USB 3 prima delle USB 2). In 0.1.5 non lo fa ancora.
 
 Il workflow `.github/workflows/anathema-prova.yml` esegue la fase `strumenti` a ogni modifica di
 questa cartella; la fase `completa` si avvia a mano dalla scheda Actions. Vengono caricati solo i
