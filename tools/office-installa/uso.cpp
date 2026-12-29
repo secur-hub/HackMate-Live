@@ -120,7 +120,11 @@ static int excel()
 static int powerpoint()
 {
     IDispatch *app = avvia(L"PowerPoint.Application"), *p; if (!app) return 1;
-    metti(app, L"Visible", V(-1L)); p = ogg(ogg(app, L"Presentations"), L"Open", Lista(1, V(L"C:\\scaletta.rtf"))); dice("apri documento", p != NULL, errore);
+    metti(app, L"Visible", V(-1L));
+    // Una presentazione nuova salvata subito: se riesce solo all'inizio, il rifiuto dipende dal tempo passato e non dal salvataggio
+    { IDispatch *n = ogg(ogg(app, L"Presentations"), L"Add"); Lista a; a.push_back(V(1L)); a.push_back(V(1L)); fai(ogg(n, L"Slides"), L"Add", a);
+      bool ok = fai(n, L"SaveCopyAs", Lista(1, V(L"C:\\subito.pptx"))); creato("salva subito una presentazione nuova", ok, L"C:\\subito.pptx"); if (n) fai(n, L"Close"); }
+    p = ogg(ogg(app, L"Presentations"), L"Open", Lista(1, V(L"C:\\scaletta.rtf"))); dice("apri documento", p != NULL, errore);
     { Lista a; a.push_back(V(L"C:\\uso.pptx")); a.push_back(V(24L)); bool ok = fai(p, L"SaveAs", a); creato("salva con nome", ok, L"C:\\uso.pptx"); }
     { bool ok = fai(p, L"SaveCopyAs", Lista(1, V(L"C:\\copia.pptx"))); creato("salva una copia", ok, L"C:\\copia.pptx"); }
     { Lista a; a.push_back(V(L"C:\\usop.pdf")); a.push_back(V(32L)); bool ok = fai(p, L"SaveAs", a); creato("PDF", ok, L"C:\\usop.pdf"); }

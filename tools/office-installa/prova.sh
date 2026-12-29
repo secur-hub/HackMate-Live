@@ -125,6 +125,9 @@ caduta() { local f="$C/caduta.txt" a=-1 b i=0; [ -f "$f" ] || return 0
   echo "-- $1: programma caduto"; tr -d '\r' < "$f" | LC_ALL=C awk '/^Unhandled exception/{print "  " substr($0,1,160)} /^Backtrace/{q=1;n=0;next} /^Modules/{q=2;next} /^Threads/{q=3;next}
     q==1&&/^ *(=>)? *[0-9]+ 0x/{if(n++<45){sub(/ *\(0x.*/,""); print "  " substr($0,1,150)};next} q==1&&/^0x/{q=0} q==2&&/^(PE|ELF|Mach-O)/{m=m " " $NF} END{print "  moduli:" substr(m,1,3000)}'
   grep -a -m3 'in system thread' "$R/$1.log" | cut -c1-200; rm -f "$f"; }
+fili_fermi() { # nome programma
+  local n=$1 q=$(pgrep -f "Office16.$2.EXE" | tail -1); entro 60 sample "$q" 4 -file "$R/$n-campione.log" > /dev/null 2>&1; sleep 10; entro 60 sample "$q" 4 -file "$R/$n-campione2.log" > /dev/null 2>&1; WINEDEBUG=-all entro 150 wine winedbg --command 'bt all' > "$R/$n-fili.log" 2>/dev/null
+  riassunto campione "$R/$n-campione.log"; echo "-- dopo 10 s"; riassunto campione "$R/$n-campione2.log"; riassunto fili "$R/$n-fili.log"; }
 apri() { # nome programma [documento]; ATTESE = secondi, e dopo ogni attesa oltre i 90 si misura di nuovo
   local n=$1 e=$2 s t=0; shift 2; echo "== avvio $n"; rm -f "$C/caduta.txt"
   if [ "$e" = notepad ]; then wine notepad.exe "$@" > "$R/$n.log" 2>&1 < /dev/null &
@@ -135,8 +138,7 @@ apri() { # nome programma [documento]; ATTESE = secondi, e dopo ogni attesa oltr
   if grep -q 'NUIDialog' "$R/finestre.txt"; then entro 40 wine "$W/finestre.exe" scosta 2>/dev/null | tr -d '\r'; sleep 8; echo "-- finestra della privacy spostata"; finestre; misura "$n-sotto"; fi
   # Direct3D fermo: dove si trovano i fili, visti dal Mac (solo nomi di funzioni) e da Wine
   if grep -q 'wined3d_cs" wait timed out' "$R/$n.log" || grep -q MsoSplash "$R/finestre.txt"; then echo "-- $n: fermo, attese di Direct3D $(grep -c 'wined3d_cs" wait timed out' "$R/$n.log"), schermata iniziale $(grep -c MsoSplash "$R/finestre.txt")"
-    local q=$(pgrep -f "Office16.$e.EXE" | tail -1); entro 60 sample "$q" 4 -file "$R/$n-campione.log" > /dev/null 2>&1; sleep 10; entro 60 sample "$q" 4 -file "$R/$n-campione2.log" > /dev/null 2>&1; WINEDEBUG=-all entro 150 wine winedbg --command 'bt all' > "$R/$n-fili.log" 2>/dev/null
-    riassunto campione "$R/$n-campione.log"; riassunto campione "$R/$n-campione2.log"; riassunto fili "$R/$n-fili.log"; fi
+    fili_fermi "$n" "$e"; fi
   caduta "$n"; processi | grep -i -E 'office16|clicktorun' | cut -c1-120
   kill -0 $pid 2>/dev/null && echo "AVVIO $n: acceso dopo $t s" || { wait $pid; echo "AVVIO $n: chiuso, uscita $?"; }
   riassunto wine "$R/$n.log" 25; pkill -9 -f "$e.EXE"; pkill -9 -f "$e.exe"; pkill -9 -f winedbg; sleep 3   # anche l'avviso di un programma caduto, che resterebbe sopra alle finestre dopo
@@ -182,26 +184,24 @@ if [ "$PROVE" = uso ]; then
   printf '{\\rtf1\\ansi Secondo documento di prova\\par}' > "$C/secondo.rtf"; printf 'mese;incasso\nuno;3\n' > "$C/secondo.csv"
   # I Mac di GitHub non hanno stampanti: deve bastare quella di riserva del motore, «PDF (Wine)»
   lpstat -p 2>&1 | cut -c1-80; wine reg query 'HKCU\Software\Microsoft\Windows NT\CurrentVersion\Windows' /v Device 2>/dev/null | grep REG_SZ
-  # Senza la Scrivania di Windows dell'utente Excel non apre i documenti (giro 52418915416). E PowerPoint cade?
-  cartelle; D="$C/users/$(id -un)/Desktop"
-  for x in con senza; do spegni; [ $x = con ] || mv "$D" "$D-via"; ATTESE='30 45' apri powerpoint-$x POWERPNT 'C:\scaletta.rtf' > "$R/scrivania.txt"; grep -E '^(==|AVVIO|--.*caduto)|Unhandled|=>|^  POWERPNT[.]EXE \[(PPT|NUID)' "$R/scrivania.txt"; done
-  spegni; [ -e "$D" ] || mv "$D-via" "$D"
   prova_uso() { # programma tipo_di_finestra testo_copiato: documenti con l'automazione, poi finestre, menu e accesso con il mouse
     local prog=$1 cl=$2 t="$R/uso-$1.txt" p s pw; echo "== uso: $prog"; rm -f "$C/appunti.txt" "$C/fine.txt"
     printf 'scritto dal Mac' | pbcopy; WINEDEBUG=${CANALI:-err+all,fixme+all,+loaddll} wine "$W/uso.exe" $prog > "$t" 2> "$R/uso-$prog.log" < /dev/null & pw=$!
     attesa() { local i=0; while ! grep -q "$1" "$t" && kill -0 $pw 2>/dev/null && [ $i -lt "$2" ]; do sleep 1; i=$((i + 1)); done; grep -q "$1" "$t"; }
     if attesa 'APPUNTI copiato' 700; then sleep 4; pbpaste | grep -q "$3" && echo "USO copia da $prog verso il Mac: si" || echo "USO copia da $prog verso il Mac: no"; printf 'scritto dal Mac' | pbcopy; sleep 4; : > "$C/appunti.txt"; fi
     if attesa '^PRONTO' 300; then
-      finestre; misura uso-pronto; avanti $prog; finestre; misura uso-dopo-avanti
-      echo "-- finestre dieci volte"; TEMPO_USO=600 usa finestra $cl
+      finestre; misura uso-pronto; avanti $prog; finestre; SCRITTE=cornice misura uso-dopo-avanti
+      echo "-- finestre dieci volte"; TEMPO_USO=600 usa finestra $cl | tee "$R/dieci.txt"
+      if grep -q 'risponde dopo ogni giro: no' "$R/dieci.txt"; then sleep 65; echo "-- $prog non risponde, attese di Direct3D: $(grep -c 'wined3d_cs" wait timed out' "$R/uso-$prog.log")"
+        grep 'wined3d_cs" wait timed out' "$R/uso-$prog.log" | head -3 | cut -c1-230; fili_fermi "uso-$prog" "$(case $prog in word) echo WINWORD ;; excel) echo EXCEL ;; *) echo POWERPNT ;; esac)"; fi
       if usa attiva $cl | tee "$R/libera.txt"; grep -q libera "$R/libera.txt"; then
         echo "-- menu del tasto destro"; TEMPO_USO=120 usa menu 900 600
-        echo "-- menu File"; usa attiva $cl; usa file; sleep 8; finestre | head -8; misura uso-file; usa esc; sleep 4; finestre > /dev/null; misura uso-file-chiuso
+        echo "-- menu File"; usa attiva $cl; finestre > /dev/null; p=$(dov $cl '^file'); echo "scritta «File» a: ${p:-non trovata, uso la tastiera}"; if [ -n "$p" ]; then usa clicca ${p% *}; else usa file; fi; sleep 12; finestre | head -8; SCRITTE=cornice misura uso-file; usa esc; sleep 4; finestre > /dev/null; misura uso-file-chiuso
         # La pagina di accesso di Microsoft: si apre e si guarda. Non si scrive niente e non si conferma niente
         echo "== accesso: $prog"; usa attiva $cl; finestre > /dev/null; p=$(dov $cl accedi); echo "scritta «Accedi» a: ${p:-non trovata}"
-        if [ -z "$p" ]; then usa file; sleep 8; finestre > /dev/null; p=$(dov $cl '^account'); echo "scritta «Account» a: ${p:-non trovata}"
-          if [ -n "$p" ]; then usa clicca ${p% *}; echo "PREMUTO «Account» nel menu File di $prog"; sleep 10; finestre > /dev/null; p=$(dov $cl '^accedi'); echo "scritta «Accedi» a: ${p:-non trovata}"; fi; fi
-        if [ -n "$p" ]; then usa clicca ${p% *}; echo "PREMUTO «Accedi» nella finestra principale di $prog"; for s in 15 30 45; do sleep $s; echo "-- dopo altri $s s"; finestre; CLASSI='[^]]*' misura accesso | grep -v '^misura: '; done; fi
+        if [ -z "$p" ]; then p=$(dov $cl '^file'); if [ -n "$p" ]; then usa clicca ${p% *}; else usa file; fi; sleep 12; finestre > /dev/null; p=$(dov $cl 'account'); echo "scritta «Account» a: ${p:-non trovata}"
+          if [ -n "$p" ]; then usa clicca ${p% *}; echo "PREMUTO «Account» nel menu File di $prog"; sleep 10; finestre > /dev/null; SCRITTE=cornice misura uso-file-account; p=$(dov $cl '^accedi'); echo "scritta «Accedi» a: ${p:-non trovata}"; fi; fi
+        if [ -n "$p" ]; then usa clicca ${p% *}; echo "PREMUTO «Accedi» nella finestra principale di $prog"; for s in 15 30 45; do sleep $s; echo "-- dopo altri $s s"; finestre; SCRITTE=tutte CLASSI='[^]]*' misura accesso | grep -v '^misura: '; done; fi
       else echo "FERMO $prog: la finestra principale è bloccata da un'altra, menu e accesso non provati"; finestre | grep -E '^  [A-Z]'; fi
       processi | cut -c1-150
     fi
@@ -218,7 +218,7 @@ if [ "$PROVE" = uso ]; then
   disegno_nuovo
   # Che cosa manca a Direct2D quando Office disegna senza Direct3D: solo le chiamate agli effetti, mai testo né contenuto di file
   V='HKCU\Software\Microsoft\Office\16.0\Common\Graphics'; wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 1 /f > /dev/null 2>&1
-  WINEDEBUG=err+all,fixme+all,+d2d ATTESE='20 25 45' apri word-uno WINWORD 'C:\prova.rtf' | grep -E '^(==|AVVIO|--|misura|  (schede|documento))'
+  WINEDEBUG=err+all,fixme+all,+d2d ATTESE='20 25 45' apri word-uno WINWORD 'C:\prova.rtf' | grep -vE '^    trace:|^ +[0-9]+ trace:' | cut -c1-230
   LC_ALL=C grep -aE 'd2d_effect_|d2d_transform_graph_|d2d_effect_context_|d2d_blend_transform_|DrawImage|CreateEffect|GetImageLocalBounds|GetImageWorldBounds|PushAxisAlignedClip|(fixme|warn|err):d2d' "$R/word-uno.log" | grep -avE 'RegisterEffectFromStr' | cut -c1-260 > "$R/effetti.txt"
   echo "== effetti di Direct2D: prime 300 righe di $(wc -l < "$R/effetti.txt" | tr -d ' ')"; head -300 "$R/effetti.txt"
   echo "== effetti di Direct2D, contati"; perl -pe 's/^([0-9a-f]{4}:)+//; s/\{[0-9a-f-]{36}\}(*SKIP)(*F)|0x[0-9a-f]+|\b[0-9a-f]{8,16}\b|(?<![\w#])-?\d+(\.\d+)?(e[-+]?\d+)?\b/#/gi' "$R/effetti.txt" | LC_ALL=C sort | uniq -c | sort -rn | head -400

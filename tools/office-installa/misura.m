@@ -30,10 +30,12 @@ int main(int c, char **v) { @autoreleasepool {
     VNRecognizeTextRequest *t = [VNRecognizeTextRequest new]; t.recognitionLanguages = @[@"it-IT", @"en-US"]; NSError *e;
     [[[VNImageRequestHandler alloc] initWithCGImage:p options:@{}] performRequests:@[t] error:&e]; if (e) printf("  lettura: %s\n", e.localizedDescription.UTF8String);
     // Delle finestre di dialogo le scritte corte (servono le scelte che offre); delle altre solo le parole attese e le larghezze delle nostre righe
-    BOOL dialogo = strstr(v[3], "NUIDialog") != NULL; NSMutableSet *viste = [NSMutableSet set]; int m = 0;
+    const char *scritte = getenv("SCRITTE") ?: ""; BOOL dialogo = strstr(v[3], "NUIDialog") || !strcmp(scritte, "tutte"), cornice = !strcmp(scritte, "cornice");   // cornice: schede, avvisi e la colonna del menu File, mai il documento
+    NSMutableSet *viste = [NSMutableSet set]; int m = 0;
     for (VNRecognizedTextObservation *o in t.results) { NSString *l = [o topCandidates:1].firstObject.string; if (!l.length) continue;
         for (NSString *z in [l.lowercaseString componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet]) if (z.length) [viste addObject:z];
-        if (dialogo && l.length <= 90 && m++ < 45) printf("  [%s]\n", l.UTF8String);
+        CGRect d = o.boundingBox; BOOL bordo = cornice && (d.origin.x * w / k < 230 || (1 - d.origin.y - d.size.height) * h / k < 190);
+        if ((dialogo || bordo) && l.length <= 90 && m++ < 45) printf("  [%s]\n", l.UTF8String);
         if ([l hasPrefix:@"Modello"]) printf("  larga %.0f: %s\n", o.boundingBox.size.width * w / k, l.UTF8String); }
     NSArray *gruppi = @[@[@"schede", @"file home inserisci disegno progettazione layout riferimenti lettere revisione visualizza guida formule dati transizioni animazioni presentazione registra"],
                         @[@"documento", @"prova hackmate documento nostro modello misura larga nome numero uno due"],
