@@ -594,14 +594,15 @@ jobs:
             sudo bash "$G/$B/chiavette.sh" guarda /work/usb /work/serial-usb.log | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ] && [ -z "${male:-}" ] ;;
           accese*)
             sudo cp vars.fd vars0.fd; mkdir -p rapporto; python3 -I "$G/$B/ricevi.py" /work/rapporto & web=$!; T0=$(date +%s); fatte=0
-            for i in 1 2 3 4 5 6 7 8 9 10; do
+            for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
               [ $(( $(date +%s) - T0 )) -lt 5400 ] || { echo "basta così: 90 minuti"; break; }
               rm -f fatto-*; echo "a$i" > rapporto/giro; IMMAGINE=mac.raw FORMATO=raw GRAZIA=18
               if [ $PARTE != accese-dopo ]; then
                 sudo cp vars0.fd vars.fd; sudo rm -f giro.qcow2; sudo docker run --rm -v /work:/work -w /work hml-qemu-b85 qemu-img create -q -f qcow2 -b mac.raw -F raw giro.qcow2; IMMAGINE=giro.qcow2 FORMATO=qcow2 GRAZIA=2; fi
-              avvia "a$i" 25 4 || { echo "ESITO accensione $i NON VALIDA" | tee -a prova.txt; continue; }
+              avvia "a$i" 25 4 || grep -aqE 'HMLBN ESITO aperta da sola (SI|NO)' "serial-a$i.log" || { echo "ESITO accensione $i NON VALIDA" | tee -a prova.txt; continue; }
               fatte=$((fatte + 1)); r=$(grep -ao 'HMLBN ESITO rimedio .*' "serial-a$i.log" | tr -d '\r' | cut -c21- | awk '!v[$0]++' | tr '\n' ';')
               if grep -aq 'HMLBN ESITO aperta da sola SI' "serial-a$i.log"; then echo "ESITO accensione $i: aperta da sola SI"; else echo "ESITO accensione $i: aperta da sola NO; rimedi: $r"; fi | tee -a prova.txt
+              [ "$(grep -c 'aperta da sola NO' prova.txt)" -lt 2 ] || { echo "due guaste: basta così"; break; }
             done; kill $web 2>/dev/null || true; rm -f rapporto/giro
             echo "ESITO $PARTE: aperta da sola $(grep -c 'aperta da sola SI' prova.txt || true) volte su $fatte" | tee -a prova.txt; [ $fatte -ge 3 ] ;;
           calda*|accesa*)
@@ -700,7 +701,7 @@ jobs:
           cd /work 2>/dev/null || exit 0; sudo chmod a+r ./*.log 2>/dev/null || true; mkdir -p rapporto
           for s in serial-*.log; do [ -f "$s" ] || continue; echo; echo "################ $s ################"
             grep -a HMLBN "$s" | tr -d '\r' | sed 's/.*HMLBN/HMLBN/' | cut -c1-230 | head -600
-            echo "== USB e volumi"; grep -aiE 'usb map|IOUSBMassStorage|msdos|exfat|hfs|ntfs|unreadable' "$s" | grep -av HMLBN | awk '!v[$0]++' | cut -c1-200 | head -30
+            echo "== USB e volumi"; grep -aiE 'usb map|IOUSBMassStorage|msdos|exfat|hfs|ntfs|unreadable' "$s" | grep -avE 'HMLBN|HMLB64' | awk '!v[$0]++' | cut -c1-200 | head -30
             # inizio, lettura e scrittura ultime, ultima espulsione (StS ...:1B): i comandi alla chiavetta visti dal kernel, in ms
             echo "== comandi alle chiavette"; grep -aoE 'Sta:[0-9]+[^ ]*StS:[^ ]{0,60}[^ ]*LWr[^ ]{0,20}|Sta:[0-9]+[^ ]*StS:[^ ]{0,160}' "$s" | head -12
             echo "== arresti e panic"; grep -aE 'm27aot-crash|Crashed|SIGSEGV|SIGABRT' "$s" | awk '!v[$0]++' | cut -c1-200 | head -20; grep -a -m1 -A25 'panic(cpu' "$s" | cut -c1-200 || true
