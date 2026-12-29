@@ -8,10 +8,13 @@ Che cosa fa:
   Un gruppo di forme con due curve uguali, come due rettangoli tondi con gli stessi angoli, teneva Direct2D occupato per minuti: i triangoli
   delle curve si dividevano finché non si toccavano più, e due curve uguali si toccano sempre. Ora le curve uguali si dividono insieme e ci si
   ferma quando sono già piatte (un decimillesimo della forma, al massimo 0,1). Le forme senza curve sovrapposte, o quasi, non cambiano.
+  Non si scende mai sotto la precisione delle coordinate, e una forma con coordinate non finite resta vuota, come in Windows, invece di bloccare.
 
+diff --git a/dlls/d2d1/geometry.c b/dlls/d2d1/geometry.c
+index 5e3a511..0c265de 100644
 --- a/dlls/d2d1/geometry.c
 +++ b/dlls/d2d1/geometry.c
-@@ -2607,6 +2607,23 @@
+@@ -2663,6 +2663,23 @@ static BOOL d2d_geometry_intersect_bezier_line(struct d2d_geometry *geometry,
      return TRUE;
  }
  
@@ -35,7 +38,7 @@ Che cosa fa:
  static BOOL d2d_geometry_intersect_bezier_bezier(struct d2d_geometry *geometry,
          struct d2d_geometry_intersections *intersections,
          const struct d2d_segment_idx *idx_p, float start_p, float end_p,
-@@ -2631,6 +2648,11 @@
+@@ -2687,6 +2704,11 @@ static BOOL d2d_geometry_intersect_bezier_bezier(struct d2d_geometry *geometry,
      next = idx_q->vertex_idx + 1;
      q[2] = &figure->vertices[next];
  
@@ -47,7 +50,7 @@ Che cosa fa:
      d2d_rect_get_bezier_segment_bounds(&p_bounds, p[0], p[1], p[2], start_p, end_p);
      d2d_rect_get_bezier_segment_bounds(&q_bounds, q[0], q[1], q[2], start_q, end_q);
  
-@@ -3637,9 +3659,42 @@
+@@ -3710,9 +3732,46 @@ static BOOL d2d_geometry_split_bezier(struct d2d_geometry *geometry, const struc
      return TRUE;
  }
  
@@ -58,6 +61,7 @@ Che cosa fa:
 +{
 +    D2D_RECT_F bounds = {FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
 +    const struct d2d_figure *figure;
++    float flatness, precision;
 +    size_t i;
 +
 +    for (i = 0; i < geometry->u.path.figure_count; ++i)
@@ -68,7 +72,10 @@ Che cosa fa:
 +        d2d_rect_union(&bounds, &figure->bounds);
 +    }
 +
-+    return min(max(bounds.right - bounds.left, bounds.bottom - bounds.top) * 1e-4f, 0.1f);
++    flatness = min(max(bounds.right - bounds.left, bounds.bottom - bounds.top) * 1e-4f, 0.1f);
++    /* Splitting can't get anywhere below the precision of the coordinates. */
++    precision = max(max(fabsf(bounds.left), fabsf(bounds.right)), max(fabsf(bounds.top), fabsf(bounds.bottom))) * FLT_EPSILON;
++    return max(flatness, 2.0f * precision);
 +}
 +
 +static BOOL d2d_geometry_bezier_is_flat(struct d2d_geometry *geometry,
@@ -90,7 +97,7 @@ Che cosa fa:
      struct d2d_curve_vertex *b;
      const D2D1_POINT_2F *p[3];
      struct d2d_figure *figure;
-@@ -3648,15 +3703,27 @@
+@@ -3721,15 +3780,27 @@ static HRESULT d2d_geometry_resolve_beziers(struct d2d_geometry *geometry)
      if (!d2d_geometry_get_first_bezier_segment_idx(geometry, &idx_p))
          return S_OK;
  
@@ -120,7 +127,7 @@ Che cosa fa:
                  {
                      if (!d2d_geometry_split_bezier(geometry, &idx_q))
                          return E_OUTOFMEMORY;
-@@ -3666,11 +3733,8 @@
+@@ -3739,11 +3810,8 @@ static HRESULT d2d_geometry_resolve_beziers(struct d2d_geometry *geometry)
                          ++idx_p.control_idx;
                      }
                  }
@@ -134,3 +141,47 @@ Che cosa fa:
              }
              d2d_geometry_get_next_bezier_segment_idx(geometry, &idx_q);
          }
+@@ -3801,6 +3869,29 @@ static HRESULT d2d_geometry_resolve_beziers(struct d2d_geometry *geometry)
+     return S_OK;
+ }
+ 
++static BOOL d2d_geometry_is_finite(const struct d2d_geometry *geometry)
++{
++    const struct d2d_figure *figure;
++    size_t i, j;
++
++    for (i = 0; i < geometry->u.path.figure_count; ++i)
++    {
++        figure = &geometry->u.path.figures[i];
++        for (j = 0; j < figure->vertex_count; ++j)
++        {
++            if (!isfinite(figure->vertices[j].x) || !isfinite(figure->vertices[j].y))
++                return FALSE;
++        }
++        for (j = 0; j < figure->bezier_control_count; ++j)
++        {
++            if (!isfinite(figure->bezier_controls[j].x) || !isfinite(figure->bezier_controls[j].y))
++                return FALSE;
++        }
++    }
++
++    return TRUE;
++}
++
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_sink_Close(ID2D1GeometrySink *iface)
+ {
+     struct d2d_geometry *geometry = impl_from_ID2D1GeometrySink(iface);
+@@ -3819,6 +3910,13 @@ static HRESULT STDMETHODCALLTYPE d2d_geometry_sink_Close(ID2D1GeometrySink *ifac
+ 
+     geometry->u.path.state = D2D_GEOMETRY_STATE_CLOSED;
+ 
++    /* Native succeeds as well, there's just nothing to fill. */
++    if (!d2d_geometry_is_finite(geometry))
++    {
++        WARN("Geometry has coordinates that are not finite.\n");
++        return S_OK;
++    }
++
+     if (!d2d_geometry_intersect_self(geometry))
+         goto done;
+     if (FAILED(hr = d2d_geometry_resolve_beziers(geometry)))

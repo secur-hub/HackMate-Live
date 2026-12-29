@@ -19,7 +19,7 @@ index 3341fe2..f1e958a 100644
  
  HRESULT d2d_ellipse_geometry_init(struct d2d_geometry *geometry,
 diff --git a/dlls/d2d1/geometry.c b/dlls/d2d1/geometry.c
-index 6a0e8ce..cbc3f31 100644
+index 0c265de..c8ad85d 100644
 --- a/dlls/d2d1/geometry.c
 +++ b/dlls/d2d1/geometry.c
 @@ -2663,6 +2663,56 @@ static BOOL d2d_geometry_intersect_bezier_line(struct d2d_geometry *geometry,
@@ -88,7 +88,7 @@ index 6a0e8ce..cbc3f31 100644
          return TRUE;
  
      d2d_rect_get_bezier_segment_bounds(&p_bounds, p[0], p[1], p[2], start_p, end_p);
-@@ -3766,7 +3816,8 @@ static BOOL d2d_geometry_bezier_is_flat(struct d2d_geometry *geometry,
+@@ -3770,7 +3820,8 @@ static BOOL d2d_geometry_bezier_is_flat(struct d2d_geometry *geometry,
  static HRESULT d2d_geometry_resolve_beziers(struct d2d_geometry *geometry)
  {
      struct d2d_segment_idx idx_p, idx_q;
@@ -98,7 +98,7 @@ index 6a0e8ce..cbc3f31 100644
      float flatness;
      struct d2d_curve_vertex *b;
      const D2D1_POINT_2F *p[3];
-@@ -3777,6 +3828,7 @@ static HRESULT d2d_geometry_resolve_beziers(struct d2d_geometry *geometry)
+@@ -3781,6 +3832,7 @@ static HRESULT d2d_geometry_resolve_beziers(struct d2d_geometry *geometry)
          return S_OK;
  
      flatness = d2d_geometry_get_flatness(geometry);
@@ -106,7 +106,7 @@ index 6a0e8ce..cbc3f31 100644
  
      /* Split overlapping bezier control triangles. */
      while (d2d_geometry_get_next_bezier_segment_idx(geometry, &idx_p))
-@@ -3784,11 +3836,15 @@ static HRESULT d2d_geometry_resolve_beziers(struct d2d_geometry *geometry)
+@@ -3788,11 +3840,15 @@ static HRESULT d2d_geometry_resolve_beziers(struct d2d_geometry *geometry)
          d2d_geometry_get_first_bezier_segment_idx(geometry, &idx_q);
          while (idx_q.figure_idx < idx_p.figure_idx || idx_q.vertex_idx < idx_p.vertex_idx)
          {
@@ -125,8 +125,8 @@ index 6a0e8ce..cbc3f31 100644
                  if (p_flat && q_flat)
                      break;
  
-@@ -3865,8 +3921,48 @@ static HRESULT d2d_geometry_resolve_beziers(struct d2d_geometry *geometry)
-     return S_OK;
+@@ -3892,8 +3948,48 @@ static BOOL d2d_geometry_is_finite(const struct d2d_geometry *geometry)
+     return TRUE;
  }
  
 +static BOOL hml_vicini(const D2D1_POINT_2F *a, const D2D1_POINT_2F *b)
@@ -174,16 +174,16 @@ index 6a0e8ce..cbc3f31 100644
      struct d2d_geometry *geometry = impl_from_ID2D1GeometrySink(iface);
      HRESULT hr = E_FAIL;
  
-@@ -3883,6 +3979,8 @@ static HRESULT STDMETHODCALLTYPE d2d_geometry_sink_Close(ID2D1GeometrySink *ifac
- 
-     geometry->u.path.state = D2D_GEOMETRY_STATE_CLOSED;
+@@ -3917,6 +4013,8 @@ static HRESULT STDMETHODCALLTYPE d2d_geometry_sink_Close(ID2D1GeometrySink *ifac
+         return S_OK;
+     }
  
 +    hml_conta(geometry);
 +    hml_t = hml_ora();
      if (!d2d_geometry_intersect_self(geometry))
          goto done;
      if (FAILED(hr = d2d_geometry_resolve_beziers(geometry)))
-@@ -3891,6 +3989,17 @@ static HRESULT STDMETHODCALLTYPE d2d_geometry_sink_Close(ID2D1GeometrySink *ifac
+@@ -3925,6 +4023,17 @@ static HRESULT STDMETHODCALLTYPE d2d_geometry_sink_Close(ID2D1GeometrySink *ifac
          goto done;
  
  done:
@@ -201,7 +201,7 @@ index 6a0e8ce..cbc3f31 100644
      if (FAILED(hr))
      {
          free(geometry->fill.bezier_vertices);
-@@ -6733,6 +6842,90 @@ static const struct d2d_geometry_ops d2d_geometry_group_ops =
+@@ -6767,6 +6876,90 @@ static const struct d2d_geometry_ops d2d_geometry_group_ops =
      .stream = d2d_geometry_group_stream,
  };
  
@@ -292,7 +292,7 @@ index 6a0e8ce..cbc3f31 100644
  HRESULT d2d_geometry_group_init(struct d2d_geometry *geometry, ID2D1Factory *factory,
          D2D1_FILL_MODE fill_mode, ID2D1Geometry **geometries, unsigned int geometry_count)
  {
-@@ -6780,6 +6973,7 @@ HRESULT d2d_geometry_group_init(struct d2d_geometry *geometry, ID2D1Factory *fac
+@@ -6814,6 +7007,7 @@ HRESULT d2d_geometry_group_init(struct d2d_geometry *geometry, ID2D1Factory *fac
  
          geometry->fill = path_impl->fill;
          geometry->outline = path_impl->outline;
