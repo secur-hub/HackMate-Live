@@ -125,6 +125,11 @@ elif sys.argv[1] == 'conta':
         elif not k: altri[q[1] + ' ' + q[3]] += int(q[2])
     a, z = max(len(s[0]), 1), max(len(s[1]), 1); print(f'   filo {filo}, secondi di blocco {len(s[0])}, normali {len(s[1])}; chiamate al secondo: blocco, normale')
     for k in [k for k, _ in (n[0] + n[1]).most_common(70)]: print(f'   {n[0][k] / a:9.1f} {n[1][k] / z:9.1f}  {k}')
+    # Quanti contesti di disegno e quanti shader nascono, in tutti i fili: per giro di finestra e durante i blocchi
+    V = re.compile(r'CreateDeviceContext|CreateCompatibleRenderTarget|CreateDevice\b|Create\w*Surface\w*RenderTarget|CreateHwndRenderTarget|CreateDCRenderTarget|CreateWicBitmapRenderTarget|D3DCompile|Create(Pixel|Vertex)Shader|D3D11CreateDevice|d2d_device_context_(init|create)|d2d_device_init'); v = [l.split(' ', 3) for l in leggi(sys.argv[2]) if V.search(l)]
+    nomi = collections.Counter(); [nomi.update({q[3]: int(q[2])}) for q in v]
+    for k, tot in nomi.most_common(25):
+        T = [(int(q[0]) + .5, int(q[2])) for q in v if q[3] == k]; print(f'   nati: {k}: {tot} in tutto, nei blocchi {sum(c for t, c in T if dentro(t, b))}, per giro:', ' '.join(str(sum(c for t, c in T if x <= t < y)) for x, y in g))
     print('   altri fili durante i blocchi:', '; '.join(f'{k} {v / a:.1f}/s' for k, v in altri.most_common(25)))
 elif sys.argv[1] == 'fili':
     q, n, tot = False, 0, 0

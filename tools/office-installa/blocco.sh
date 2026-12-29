@@ -9,12 +9,12 @@ comando() { # nome comando...: un comando di uso.exe, al massimo 20 minuti
   local n=$1; shift; echo "== $n"; TEMPO_USO=1200 usa "$@" > "$R/giri-$n.txt"; grep -v '^OPERA' "$R/giri-$n.txt"; echo "-- lavoro dei programmi in ogni giro"; riassunto giri "$R/giri-$n.txt" "$R/tempi.txt"; }
 sessione() { # nome mano|automazione piano|fitto [conta]
   local n=$1 modo=$2 come=$3 conta=${4:-} pw pc pp pg ps= i=0 t="$R/$1.txt"; echo "== sessione $n: $modo, $come ${conta:+, chiamate contate}"
-  rm -f "$C/fine.txt" "$C/pila.txt" "$C/pile-fine.txt"; : > "$C/appunti.txt"; : > "$R/tempi.txt"; : > "$t"; printf 'scritto dal Mac' | pbcopy
+  rm -f "$C/fine.txt" "$C/pile-fine.txt"; : > "$C/pila.txt"; : > "$C/appunti.txt"; : > "$R/tempi.txt"; : > "$t"; printf 'scritto dal Mac' | pbcopy
   if [ -n "$conta" ]; then spegni; "$W/run/bin/wineserver" -w 2>/dev/null; ( "$W/run/bin/wineserver" -f -d1 2>&1 | perl "$Q/conta.pl" > "$R/$n-server.txt" ) & ps=$!; sleep 3; fi
   sicurezza; [ -n "${HMLFINTO:-}" ] || entro 90 wine net start ClickToRunSvc > /dev/null 2>&1
   campiona >> "$R/tempi.txt" & pc=$!; wine "$W/pile.exe" XLMAIN > "$R/$n-pile.txt" 2>/dev/null < /dev/null & pp=$!; guarda_blocchi "$n" & pg=$!
   set -- "C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE" 'C:\prova.csv'; [ -z "${HMLFINTO:-}" ] || set -- "$1" finestra-finta XLMAIN; [ "$modo" = mano ] || set -- "$W/uso.exe" excel
-  if [ -n "$conta" ]; then ( WINEDEBUG=err+all,fixme+all,+d2d,+d3d11,+dxgi,+dwrite,+gdi,+font,+win,+system wine "$@" 2>&1 > "$t" < /dev/null | perl "$Q/conta.pl" > "$R/$n-chiamate.txt" ) & pw=$!
+  if [ -n "$conta" ]; then ( WINEDEBUG=err+all,fixme+all,+d2d,+d3d11,+d3dcompiler,+dxgi,+dwrite,+gdi,+font,+win,+system wine "$@" 2>&1 > "$t" < /dev/null | perl "$Q/conta.pl" > "$R/$n-chiamate.txt" ) & pw=$!
   else WINEDEBUG=err+all,fixme+all wine "$@" > "$t" 2> "$R/$n.log" < /dev/null & pw=$!; fi
   while [ $i -lt 600 ]; do sleep 2; i=$((i + 2)); if [ "$modo" = mano ]; then grep -q '^FILO' "$R/$n-pile.txt" && [ $i -ge 40 ] && break; else grep -q '^PRONTO' "$t" && break; fi; done
   tr -d '\r' < "$t"; echo "$n: pronto dopo $i s"; [ "$primo" = si ] || local GIRI_AVANTI=1; avanti excel; primo=no
