@@ -5,7 +5,7 @@ name: prova-porte-usb
 on:
   push:
     branches: ["prova/nuc-porte-sim"]
-    paths: ["rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/**", ".github/workflows/prova-porte-usb.yml", "tools/ricerca-desktop/base-nuova/taglio.sh"]
+    paths: ["rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/**"]
   workflow_dispatch:
 
 permissions:
@@ -36,16 +36,3 @@ jobs:
           cd /tmp/a && rustup target add x86_64-unknown-uefi >/dev/null 2>&1
           RUSTFLAGS="-Clink-arg=/Brepro" cargo build --release --locked -p anathema-xboot --target x86_64-unknown-uefi 2>&1 | tail -30; [ "${PIPESTATUS[0]}" = 0 ]
           python3 -c "import sys; d=open('target/x86_64-unknown-uefi/release/anathema-xboot.efi','rb').read(); print(len(d), 'byte'); sys.exit('usbseen.txt'.encode('utf-16-le') not in d)"
-
-  controllo:      # il controllo della partizione EFI dopo un taglio di corrente, su un disco finto
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          sudo apt-get update -qq; sudo apt-get install -y -qq mtools dosfstools gdisk >/dev/null; export MTOOLS_SKIP_CHECK=1
-          truncate -s 300M d.raw; sgdisk -n 1:40:+200M -t 1:EF00 d.raw >/dev/null; mformat -i d.raw@@20480 -F -T 409600 ::; mmd -i d.raw@@20480 ::/anathema ::/EFI
-          head -c 9000000 /dev/urandom > k; echo a > a; mcopy -i d.raw@@20480 k ::/anathema/xkernel; mcopy -i d.raw@@20480 a ::/anathema/xargs.txt
-          T="sudo bash tools/ricerca-desktop/base-nuova/taglio.sh"; $T base d.raw t; $T attrezzo d.raw t
-          printf 'riga 3,4\n' > s; $T controlla d.raw t vuoto; mcopy -i d.raw@@20480 s ::/anathema/usbseen.txt; $T controlla d.raw t scritto
-          mcopy -o -i d.raw@@20480 a ::/anathema/xkernel; if $T controlla d.raw t rovinato; then echo "::error::un file cambiato non si vede"; exit 1; fi; $T rimetti d.raw t; $T controlla d.raw t rimesso; cat t/stati

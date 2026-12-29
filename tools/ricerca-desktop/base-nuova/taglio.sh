@@ -10,6 +10,8 @@
 set -euo pipefail
 CHE=$1 D=$2 C=$3
 INIZIO=$(sgdisk -i 1 "$D" | awk '/^First sector/{print $3}') QUANTI=$(sgdisk -i 1 "$D" | awk '/^Partition size/{print $3}')
+[ "$(dd if="$D" bs=512 skip="$INIZIO" count=1 status=none | od -An -tx1 -j510 | tr -d ' ')" = 55aa ] && dd if="$D" bs=512 skip="$INIZIO" count=1 status=none | grep -aq FAT32 \
+  || { echo "al settore $INIZIO, l'inizio della partizione 1 nella tabella, non c'è una FAT32"; exit 1; }
 prendi() { dd if="$D" of="$1" bs=1M iflag=skip_bytes,count_bytes skip=$((INIZIO * 512)) count=$((QUANTI * 512)) status=none; }
 metti() { dd if="$1" of="$D" bs=1M oflag=seek_bytes seek=$((INIZIO * 512)) conv=notrunc status=none; }
 impronte() { # impronte IMMAGINE USCITA: nome e SHA-256 di ogni file che non deve cambiare
