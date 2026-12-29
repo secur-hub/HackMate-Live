@@ -19,8 +19,7 @@ enum Posti {
 
 /// La cartella Contents dell'app che contiene questa libreria: vale anche quando la usa un avviatore.
 let contenuti: URL = {
-    var i = Dl_info(); let f: @convention(c) () -> Int32 = pwAvviatore
-    dladdr(unsafeBitCast(f, to: UnsafeRawPointer.self), &i)
+    var i = Dl_info(); dladdr(#dsohandle, &i)
     return URL(fileURLWithPath: String(cString: i.dli_fname)).resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
 }()
 let risorse = contenuti.appendingPathComponent("Resources")
