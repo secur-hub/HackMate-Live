@@ -38,9 +38,9 @@ on:
         options: ["070cf06", "d7a1104"]
         default: "070cf06"
       giro:
-        description: "Giro di sicurezza invece della prova di Metal (minuti e argomenti non contano): A = collezione stabile senza e con i pezzi Metal; B = collezione AMD per un avvio, panic e attesa infinita con il watchdog; C = blocco totale, con il reset e con la corrente tolta; P-solo e P-breve = i crash dei programmi, tanti avvii senza e con i pezzi alternati (solo scrivania, o anche TextEdit e Safari)"
+        description: "Giro di sicurezza invece della prova di Metal (minuti e argomenti non contano): A = collezione stabile senza e con i pezzi Metal; B = collezione AMD per un avvio, panic e attesa infinita con il watchdog; C = blocco totale, con il reset e con la corrente tolta; D = prova-rx570.sh prepara la prova da dentro macOS, avvio AMD senza guasti, guardiano, ritorno; P-solo e P-breve = i crash dei programmi, tanti avvii senza e con i pezzi alternati (solo scrivania, o anche TextEdit e Safari)"
         type: choice
-        options: ["no", "A", "B", "C", "P-solo", "P-breve"]
+        options: ["no", "A", "B", "C", "D", "P-solo", "P-breve"]
         default: "no"
       solo_scheda:
         description: "si = solo la scheda finta provata con qtest: niente macOS, niente da Apple, niente ROM (pochi minuti)"
@@ -322,6 +322,7 @@ jobs:
           R=/work/registri-pezzi; mkdir -p $R/usr/local/hackmate $R/Library/LaunchDaemons
           cp tools/ricerca-amd/salva-registri/salva-registri.sh $R/usr/local/hackmate/; chmod 755 $R/usr/local/hackmate/salva-registri.sh
           cp tools/ricerca-amd/salva-registri/org.hackmate.salva-registri.plist $R/Library/LaunchDaemons/
+          if [ "$GIRO" = D ]; then cp tools/simulatore-amd/giro-d.sh "$Q/prova.sh"; cp -R tools/ricerca-amd/pc-b85/radice /work/rx570-pezzi; chmod 755 "$Q/prova.sh" /work/rx570-pezzi/usr/local/hackmate/prova-rx570.sh; fi
           case $CPU_QEMU in *vendor=*) C=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc ;; *) C=$CPU_QEMU ;; esac      # macchina Intel: il processore del PC B85
           sudo CPU="$C" PARTE="$GIRO" bash tools/simulatore-amd/giro.sh
 

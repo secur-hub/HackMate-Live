@@ -1,0 +1,169 @@
+# Il disco USB separato per provare la RX 570 sul «PC B85»: macOS 27 già installato, con la collezione stabile della 1.13 e i
+# driver AMD da far partire a mano per UN avvio (tools/ricerca-amd/pc-b85/costruisci.sh dice che cosa c'è dentro). Non è la
+# chiavetta della 1.13, non la tocca e non va nella 1.13.
+#
+# SCRITTO E MAI LANCIATO. Prima serve un sì nuovo del proprietario: il sì del 29/12 vale solo per le prove nel simulatore.
+# Da Apple si scaricano: KDK di macOS 27.3 (26C60), KDK di Tahoe 26.7.3 (25G342), le intestazioni del kernel dall'SDK, e
+# dall'installatore di Tahoe 26.7.3 la licenza, System/Library/Extensions e la cache dyld x86_64h (circa 1,6 GB a pezzi).
+# Sono le stesse cose di prova-amd-metal, ma qui finiscono su un disco che esce dal runner, cifrato, per un PC vero.
+#
+# Esce un solo archivio 7z, cifrato con CHIAVE_PERSONALE, che resta 14 giorni. Contiene software Apple: solo per uso personale.
+# La ROM della scheda qui non serve e non c'è: il segreto ROM_RX570 non è nominato in nessun passo.
+#
+# Questo file sta fuori da main: GitHub lo mostra fra i workflow solo dopo un push che lo fa partire, quindi oggi non si può
+# lanciare nemmeno per sbaglio. Per registrarlo serve UN push senza [skip ci]: il lavoro parte comunque solo a mano.
+name: chiavetta-rx570-b85
+
+on:
+  workflow_dispatch:
+    inputs:
+      licenze_apple:
+        description: "Scrivi AGREE se il proprietario accetta le licenze Apple PER QUESTO DISCO (KDK di macOS 27.3 e di Tahoe 26.7.3, SDK, installatore di Tahoe 26.7.3)"
+        type: string
+        default: ""
+      copia_da:
+        description: "Prova anathema-prova con la copia personale fatta con Anathema 070cf06"
+        type: string
+        default: "52402174656"
+      collaudo:
+        description: "si = un avvio della collezione stabile nel simulatore prima di impacchettare (circa 25 minuti; le scritture si buttano)"
+        type: choice
+        options: ["si", "no"]
+        default: "si"
+  push:
+    branches: [prova/c7-rx570-rom]
+    paths: [.github/workflows/chiavetta-rx570-b85.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  disco:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      ANATHEMA_REV: 070cf06ac279470e83da11e4fde85b65909a51d5
+      # prossima-versione, la base della 1.13: prima di lanciare si controlla se intanto è andata avanti
+      BASE_113: b042a6b
+      HAO_REV: 63b057bdd84307c0dba9582d0945977cafe4d1f2
+      HAO_SHA_CACHE_DYLIB: f6c2f712537de58134dcdfb8d8c26362988a5252defa377b8de5a63dd8439af6
+      HAO_SHA_DSC: 724e63e109ab6aa1f3d4ad47f010c5795540ca27b49806e88ae63e7fa0e3ad77
+    steps:
+      - name: Licenza Apple e password
+        env:
+          LICENZE: ${{ github.event.inputs.licenze_apple }}
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          [ "$LICENZE" = AGREE ] || { echo "::error::Senza AGREE non si scarica nulla da Apple."; exit 1; }
+          [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
+
+      - uses: actions/checkout@v4
+
+      - name: La live 1.13 (prossima-versione), in una cartella a parte
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$BASE_113" -q .sha)
+          git fetch -q --depth 1 origin "$sha" && git worktree add -q --detach "$RUNNER_TEMP/base" "$sha"
+          git -C "$RUNNER_TEMP/base" log -1 --format='base: %h %s'
+
+      - name: Spazio di lavoro
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          sudo apt-get update -qq && sudo apt-get install -y -qq lvm2 mtools clang lld socat p7zip-full >/dev/null
+          GB=$((1024 * 1024 * 1024)); pvs=()
+          root_free=$(df --output=avail -B1 / | tail -1)
+          sudo fallocate -l $((root_free - 6 * GB)) /pv-root.img; pvs+=("$(sudo losetup --find --show /pv-root.img)")
+          if mountpoint -q /mnt; then
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            sudo fallocate -l $((mnt_free - 2 * GB)) /mnt/pv-mnt.img; pvs+=("$(sudo losetup --find --show /mnt/pv-mnt.img)")
+          fi
+          sudo pvcreate -q "${pvs[@]}" && sudo vgcreate -q lavoro "${pvs[@]}" && sudo lvcreate -q -y -l 100%FREE -n work lavoro
+          sudo mkfs.ext4 -q -m 0 /dev/lavoro/work && sudo mkdir -p /work && sudo mount /dev/lavoro/work /work
+          sudo chmod 777 /work && df -h /work
+
+      - name: Copia personale cifrata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COPIA_DA: ${{ github.event.inputs.copia_da }}
+        run: |
+          for t in 1 2 3; do
+            gh run download "$COPIA_DA" -R "$GITHUB_REPOSITORY" -n PERSONALE-cifrato-anathema-risultato-finale -D "/work/copia-$t" && break
+            [ "$t" -lt 3 ] || { echo "::error::La copia non si scarica: tre tentativi falliti."; exit 1; }
+            sleep 20
+          done
+          mv "/work/copia-$t" /work/copia
+
+      - name: Apertura della copia
+        env:
+          HML_CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          f=$(ls /work/copia/*.aes)
+          sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work \
+            -v "$RUNNER_TEMP/base/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
+            sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f"
+          rm -f /work/copia/*.aes
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Pezzi di Polaris (Metal, OpenGL e video di Tahoe 26.7.3)
+        run: |
+          set -o pipefail
+          LICENZE_APPLE=AGREE W=/work HML_POLARIS=si HML_ADATTATORE_NEL_DRIVER=1 bash tools/ricerca-amd/polaris-utente/polaris-pezzi.sh | tail -40
+          sudo rm -rf /work/polaris/tahoe /work/polaris/anathema/target /work/polaris/aot-target
+
+      - name: Collezione stabile, collezione di prova e disco
+        run: sudo env ANATHEMA_REV="$ANATHEMA_REV" LICENZE_APPLE=AGREE bash tools/ricerca-amd/pc-b85/costruisci.sh "$RUNNER_TEMP/base"
+
+      # La sola collezione stabile, senza scheda AMD: il disco deve partire e i nostri servizi pure. Le scritture si buttano.
+      # Che i driver AMD partano e che si torni indietro lo provano prova-amd-metal con giro=B, C e D, non questo passo.
+      - name: Collaudo della collezione stabile nel simulatore
+        if: github.event.inputs.collaudo == 'si'
+        run: |
+          sudo docker build -q -t hml-qemu-amd tools/simulatore-amd >/dev/null
+          mkdir -p /work/collaudo/tmp; cd /work/collaudo; : > seriale
+          case $(grep -m1 vendor_id /proc/cpuinfo) in *Intel*) C=Haswell-noTSX-IBRS,stepping=3,kvm=on,+invtsc ;; *) C=EPYC-Rome,kvm=on ;; esac
+          sudo docker run -d --name collaudo --privileged --device /dev/kvm -e TMPDIR=/work/collaudo/tmp -v /work:/work -w /work/collaudo hml-qemu-amd sh -c '
+            cp /usr/share/OVMF/OVMF_VARS.fd vars.fd; exec qemu-system-x86_64 -machine q35,accel=kvm,smm=on -cpu "$0" -display none \
+            -global driver=cfi.pflash01,property=secure,value=on -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \
+            -drive if=pflash,format=raw,file=vars.fd -device qemu-xhci,id=xhci -m 8G -smp 1 -vga std -serial file:seriale -nic none \
+            -device usb-kbd,bus=xhci.0,port=3 -drive file=/work/rx570-b85.img,format=raw,if=none,id=usb,snapshot=on \
+            -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0' "$C" >/dev/null
+          i=0; while [ $i -lt 150 ] && ! sudo grep -aqE 'HMLREG salvati|panic\(' seriale; do sleep 10; i=$((i + 1)); done; sleep 60
+          sudo docker rm -f collaudo >/dev/null; sudo chmod a+r seriale
+          ok=1; no() { echo "::error::collaudo: $1"; ok=0; }
+          ! grep -aq 'panic(' seriale || no "panic con la collezione stabile"
+          grep -aq 'HMLREG salvati' seriale || no "il servizio dei registri non è partito entro 25 minuti"
+          grep -aq WindowServer seriale || no "WindowServer non è partito"
+          ! grep -aq 'TEST BOOT' seriale || no "è partita la prova AMD da sola"
+          # niente seriale nel registro pubblico: solo le nostre righe
+          grep -aoE 'HMLREG (salvati|meno|nella|non trovo|la partizione).{0,40}' seriale | sort -u | sed 's/HMLREG salvati in.*/HMLREG salvati/'
+          cd / && sudo rm -rf /work/collaudo; [ $ok = 1 ]
+
+      - name: Archivio cifrato
+        env:
+          CHIAVE: ${{ secrets.CHIAVE_PERSONALE }}
+        run: |
+          mkdir -p /work/uscita /work/consegna; sudo mv /work/rx570-b85.img /work/uscita/; cd /work/uscita
+          cp "$GITHUB_WORKSPACE/tools/ricerca-amd/pc-b85/PER-CHI-STA-AL-PC.md" PER-CHI-STA-AL-PC.txt
+          { echo "Disco USB per la prova della RX 570 (macOS 27 con Anathema, progetto di ricerca). Uso personale, da non condividere."
+            echo; echo "1. Con balenaEtcher scrivi rx570-b85.img su un disco USB vuoto da 64 GB o più, meglio un SSD USB: viene cancellato."
+            echo "2. Leggi PER-CHI-STA-AL-PC.txt, tutto, prima di accendere."
+            echo "3. Utente di macOS: $(sudo cat /work/m27/credentials/user)"
+            echo "   Password: $(sed -n 's/^LOGIN_BASE = "\(.*\)"$/\1/p' "$RUNNER_TEMP/base/rootfs-overlay/usr/local/lib/hackmate-live/hmlanathema.py") (è pubblica: su questo disco non mettere dati veri)"; } > LEGGIMI.txt
+          sudo chown "$(id -u)" rx570-b85.img
+          LC_ALL=C.UTF-8 7z a -t7z -mx=1 -mmt=on -mhe=on -p"$CHIAVE" /work/consegna/rx570-b85.7z rx570-b85.img LEGGIMI.txt PER-CHI-STA-AL-PC.txt >/dev/null
+          LC_ALL=C.UTF-8 7z t -p"$CHIAVE" /work/consegna/rx570-b85.7z | tail -3
+          rm -f rx570-b85.img LEGGIMI.txt; ls -lh /work/consegna; sha256sum /work/consegna/*.7z
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PERSONALE-cifrato-rx570-b85
+          path: /work/consegna/
+          compression-level: 0
+          retention-days: 14

@@ -13,6 +13,8 @@
 # A: senza   stabile, disco com'era: il confronto                con   stabile, più i pezzi Metal nel disco
 # B: panic   scheda con i motori fermi: panic del driver AMD     blocco  la TLB non risponde: il driver aspetta per sempre
 # C: reset   blocco totale (processore fermo) e tasto di reset   spento  blocco totale e corrente tolta
+# D: intero  quello che farà la persona: avvio stabile, prova-rx570.sh prepara la prova da dentro macOS e riavvia, avvio con i
+#    driver AMD senza guasti, il guardiano dopo 20 minuti, ritorno alla collezione stabile
 # P-solo, P-breve: i crash dei programmi, senza e con i pezzi Metal, tante volte (al massimo COPPIE coppie, finché c'è tempo).
 #    Un avvio di preparazione, poi due dischi uguali tranne i pezzi; ogni avvio riparte dallo stesso stato (le scritture si
 #    buttano) e l'ordine si alterna. Il servizio dei registri sta in tutti e due: cambiano solo i pezzi.
@@ -22,7 +24,7 @@
 set -u
 cd /work; export MTOOLS_SKIP_CHECK=1
 E=usb.raw@@20480; AM=/work/polaris/anathema-media
-CPU=${CPU:?serve il processore per QEMU}; case ${PARTE:-} in A|B|C|P-solo|P-breve) ;; *) echo 'PARTE: A, B, C, P-solo o P-breve'; exit 2 ;; esac; mkdir -p giro; : > giro/esiti.txt
+CPU=${CPU:?serve il processore per QEMU}; case ${PARTE:-} in A|B|C|D|P-solo|P-breve) ;; *) echo 'PARTE: A, B, C, D, P-solo o P-breve'; exit 2 ;; esac; mkdir -p giro; : > giro/esiti.txt
 mon() { echo "$1" | socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; }
 dico() { echo "GIRO $*" | tee -a giro/esiti.txt; }
 se() { local n=$1 t=$2; shift 2; if "$@" >/dev/null 2>&1; then dico "$n: $t SI"; else dico "$n: $t NO"; fi; }
@@ -170,6 +172,21 @@ for r in sys.stdin:
     a = 0x100000000 + int(r.strip()[2:], 16); i = bisect.bisect_right(v, (a, "~")) - 1
     print("  ", r.strip(), "%s+%#x" % (v[i][1][:160], a - v[i][0]) if i >= 0 else "nessun simbolo")'; } | tee giro/airplay.log
 	else echo "AirPlayUIAgent non letto dal volume"; fi; rm -f tmp-airplay tmp-nomi
+elif [ $PARTE = D ]; then
+	Q=rx570-pezzi/usr/local/hackmate/rx570; mkdir -p $Q; cp xkc-amd.bin $Q/ && sha256sum xkc-amd.bin | cut -c1-64 > $Q/xkc-amd.sha256
+	metti polaris/radice && metti registri-pezzi && metti rx570-pezzi || exit 1; S=$(mcopy -n -i $E ::/anathema/xkc.bin - | sha256sum)
+	avvia intero 110 0 99; stabile intero giro/intero.1
+	se intero "la prova si prepara da dentro macOS" grep -aq 'HMLBN prova: Prova pronta' giro/intero.1
+	se intero "il secondo avvio è quello di prova" grep -aq 'TEST BOOT: .*xkc-try.bin' giro/intero.2
+	se intero "scrivania con i driver AMD" grep -aq 'HMLBN ESITO scrivania SI' giro/intero.2
+	se intero "«stato» riconosce i driver AMD" grep -aq 'HMLBN stato: Driver AMD: SI' giro/intero.2
+	se intero "il guardiano riavvia da solo" grep -aq 'anathema watchdog' giro/intero.2
+	se intero "il terzo avvio è stabile, con la scrivania" sh -c "grep -aq 'HMLBN ESITO scrivania SI' giro/intero.3 && ! grep -aq 'TEST BOOT' giro/intero.3"
+	se intero "«stato» dice che i driver AMD non ci sono più" grep -aq 'HMLBN stato: Driver AMD: NO' giro/intero.3
+	se intero "la collezione stabile non è cambiata" [ "$S" = "$(mcopy -n -i $E ::/anathema/xkc.bin - | sha256sum)" ]
+	se intero "la prova non può ripartire da sola" sh -c "mdir -b -i $E ::/anathema | grep -q xkc-tried.bin && ! mdir -b -i $E ::/anathema | grep -q xkc-try.bin"
+	salvati intero senza; se intero "nel registro salvato c'è il panic del guardiano" grep -aq 'anathema watchdog' giro/salvati-intero/kernel-prev.log
+	grep -ahE 'HMLBN (stato|prova|annulla):' giro/intero.[1-9] | cut -c1-200 | sed 's/^/   /'
 elif [ $PARTE = A ]; then
 	modo breve; avvia senza 60 0 1; stabile senza giro/senza.1
 	metti polaris/radice && metti registri-pezzi || exit 1
@@ -197,7 +214,7 @@ if [ $PARTE = C ]; then
 fi
 echo "== esiti"; cat giro/esiti.txt
 # rossa se un controllo è NO, o se un avvio previsto non ha lasciato il suo esito
-case $PARTE in A) attesi="senza con" ;; B) attesi="prima panic blocco" ;; C) attesi="prima reset spento" ;; esac		# P: già elencati, un crash si riferisce e non è rosso
+case $PARTE in A) attesi="senza con" ;; D) attesi=intero ;; B) attesi="prima panic blocco" ;; C) attesi="prima reset spento" ;; esac		# P: già elencati, un crash si riferisce e non è rosso
 r=0; for n in $attesi; do grep -q "^GIRO $n: scrivania SI$" giro/esiti.txt || { echo "::error::$n: nessuna scrivania con la collezione stabile"; r=1; }; done
 # parte A: un NO che c'è già senza i pezzi Metal (WebGL, run 52586532384) si elenca ma non è colpa dei pezzi; quello che conta
 # è «stessi esiti di prima». Gli altri NO sono rossi

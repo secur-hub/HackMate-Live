@@ -12,10 +12,14 @@
 #   HML_HWLIBS           le sole HWLibs da tenere nella copia (nomi; vuota: tutte), come in kc-con-amd.sh
 #   HML_AMD_ENTITLEMENT  1: correzione dell'entitlement negli acceleratori (amd-entitlement.py)
 #   HML_XARGS            argomenti di avvio in più
+#   HML_RETE             re: anche la rete Realtek (AnathemaRE), come chiavetta-intel.sh; vuota: nessuna rete
+#   HML_IOAUDIOHDA_KEXT  un IOAudioHDA.kext già compilato (ioaudiohda-compila.sh): anche l'audio; vuota: niente audio
 # Risultato: /work/m27/stick/stick.img sostituita (la vecchia resta in stick.img.originale), /work/kcbuild-amd.log e
 # /work/mappa-amd.txt (bundle id, indirizzo, grandezza: solo testo).
 set -euo pipefail
 REV=${ANATHEMA_REV:?serve ANATHEMA_REV}
+case ${HML_RETE:-} in ""|0|re) ;; *) echo "HML_RETE con i kext AMD: vuota o re"; exit 3 ;; esac
+[ -z "${HML_IOAUDIOHDA_KEXT:-}" ] || [ -f "$HML_IOAUDIOHDA_KEXT/Contents/MacOS/IOAudioHDA" ] || { echo "manca $HML_IOAUDIOHDA_KEXT"; exit 3; }
 [ "${LICENZE_APPLE:-}" = AGREE ] || { echo "serve LICENZE_APPLE=AGREE"; exit 3; }
 W=/work/kca
 log() { echo "=== [$(date +%H:%M:%S)] $*"; }
@@ -122,6 +126,18 @@ if [ -n "$RADICI" ]; then
 	grep -q 'AMD_EXT' "$P/70-stick-portable.sh" && grep -q "$(echo "$RADICI" | awk '{print $1}')" "$P/70-stick-portable.sh" \
 		|| { echo "il passo 70 di questa versione non ha la riga di kcbuild attesa"; exit 4; }
 fi
+# audio e rete, con le stesse righe di chiavetta-intel.sh (audio: IOAudioFamily corretta per l'entitlement, fra le radici)
+if [ -n "${HML_IOAUDIOHDA_KEXT:-}" ]; then
+	[ -n "$RADICI" ] || { echo "l'audio qui si aggiunge solo insieme ai kext AMD"; exit 3; }
+	export TERZI_EXT=$W/terzi; rm -rf "$TERZI_EXT"; mkdir -p "$TERZI_EXT"; cp -R "$HML_IOAUDIOHDA_KEXT" "$TERZI_EXT/IOAudioHDA.kext"
+	sed -i -e 's|--ext "$AMD_EXT"|--ext "$AMD_EXT" --ext "$TERZI_EXT"|' \
+		-e "s|$RADICI net.summyt.anathema.accel|$RADICI com.apple.iokit.IOAudioFamily com.chris1111.IOAudioHDA net.summyt.anathema.accel|" \
+		-e 's|$NET_OVR \\|$NET_OVR --override com.apple.iokit.IOAudioFamily=$S/ext_ovr/IOAudioFamily.kext \\|' "$P/70-stick-portable.sh"
+	grep -q 'TERZI_EXT' "$P/70-stick-portable.sh" && grep -q 'com.chris1111.IOAudioHDA' "$P/70-stick-portable.sh" \
+		&& grep -q 'IOAudioFamily=$S/ext_ovr' "$P/70-stick-portable.sh" || { echo "driver audio non messo nel passo 70"; exit 4; }
+	log "audio: IOAudioHDA e IOAudioFamily nella collezione"
+fi
+if [ "${HML_RETE:-}" = re ]; then export M27_NET=1 M27_NET_RE=1; log "rete Ethernet Realtek accesa (M27_NET=1 M27_NET_RE=1)"; fi
 export WORK=$M DEB=local DEBDIR=$M/deb KDK_DIR=$W/kdk M27_KEXT_LINUX=1 SDK=$W/sdk/MacOSX.sdk \
 	LOADER_EFI=$W/BOOTX64.EFI AMD_EXT=$W/amd ANATHEMA_MEDIA=$AM
 (cd "$P" && ./70-stick-portable.sh)
