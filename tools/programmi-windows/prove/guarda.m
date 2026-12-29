@@ -1,6 +1,7 @@
 // Guarda da fuori, per le prove. Le fotografie servono solo a contare i colori e si cancellano subito.
 //   guarda colore RRGGBB          parte (da 0 a 100) della finestra che ha più di quel colore
 //   guarda finestre PROGRAMMA     quante finestre ha sullo schermo chi si chiama così
+//   guarda elenco x              chi ha finestre sullo schermo, a che livello e quanto grandi; mai i titoli
 //   guarda icona FILE.icns        colore al centro, RRGGBB
 //   guarda predefinita EST        l'app che apre di norma quel tipo di file
 //   guarda apri-con EST           tutte le app che lo possono aprire
@@ -28,6 +29,7 @@ int main(int n, char **v) { @autoreleasepool {
         for (NSDictionary *w in l) { CGRect r; CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r); if (r.size.width < 300 || r.size.height < 200) continue; m = fmax(m, quanto([w[(id)kCGWindowNumber] unsignedIntValue], x >> 16, x >> 8 & 255, x & 255)); }
         printf("%.0f\n", m);
     } else if ([c isEqual:@"finestre"]) { int k = 0; for (NSDictionary *w in l) if ([w[(id)kCGWindowOwnerName] isEqual:a] && [w[(id)kCGWindowLayer] intValue] < 25) k++; printf("%d\n", k); }
+    else if ([c isEqual:@"elenco"]) for (NSDictionary *w in l) { CGRect r; CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r); printf("%s livello %d %.0fx%.0f\n", [w[(id)kCGWindowOwnerName] UTF8String], [w[(id)kCGWindowLayer] intValue], r.size.width, r.size.height); }
     else if ([c isEqual:@"icona"]) {
         CGImageSourceRef s = CGImageSourceCreateWithURL((CFURLRef)[NSURL fileURLWithPath:a], NULL); CGImageRef i = s ? CGImageSourceCreateImageAtIndex(s, 0, NULL) : NULL; if (!i) { puts("niente"); return 1; }
         NSColor *q = [[[[NSBitmapImageRep alloc] initWithCGImage:i] colorAtX:CGImageGetWidth(i) / 2 y:CGImageGetHeight(i) / 2] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];

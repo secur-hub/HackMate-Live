@@ -6,7 +6,7 @@ name: prova-programmi-windows
 on:
   push:
     branches: [prova/programmi-windows]
-    paths: [".github/workflows/prova-programmi-windows.yml", "tools/programmi-windows/**"]
+    paths: [".github/workflows/prova-programmi-windows.yml", "tools/programmi-windows/**", "!tools/programmi-windows/m27/**"]
 
 permissions:
   contents: read
