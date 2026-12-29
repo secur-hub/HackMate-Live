@@ -17,7 +17,7 @@ Q=/usr/local/hml-b85; MODO=$(cat $Q/modo)
 echo "HMLBN inizio $MODO a $(dall) s"
 [ "$MODO" != accesso ] || . $Q/accesso.sh
 i=0; while [ $i -lt 180 ] && ! vivo Finder; do sleep 10; i=$((i + 1)); riapri; done
-if vivo Finder; then echo "HMLBN ESITO scrivania SI a $(dall) s"; else echo "HMLBN ESITO scrivania NO dopo $(dall) s"; fi
+if vivo Finder; then E="HMLBN ESITO scrivania SI a $(dall) s"; else E="HMLBN ESITO scrivania NO dopo $(dall) s"; fi; echo "$E"
 [ $MODO = calda ] || sleep 40      # «calda» vuole la chiavetta appena c'è la Scrivania
 riapri
 
@@ -113,5 +113,6 @@ D=/Library/Logs/HackMate/allarga-disco.log; i=0
 while ! grep -qE 'Il servizio si toglie|riprovo al prossimo avvio' $D 2>/dev/null && [ $i -lt 60 ]; do sleep 10; i=$((i + 1)); done
 grep -q 'Fatto: macOS ora usa tutto il disco' $D 2>/dev/null && echo "HMLBN ESITO disco allargato SI" || echo "HMLBN ESITO disco allargato NO"
 echo "HMLBN ESITO processori $(/usr/sbin/sysctl -n hw.activecpu)"
+echo "$E"      # di nuovo: la prima può uscire mescolata con le righe del kernel
 echo "HMLBN CHIUSO a $(dall) s"
 sleep 15; /sbin/shutdown -h now
