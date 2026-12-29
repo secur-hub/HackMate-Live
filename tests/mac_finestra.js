@@ -50,6 +50,7 @@ function run([cosa, che, y]) {
         const r = e.role(), n = r === 'AXButton' || r === 'AXCheckBox' ? e.title() || e.name() : r === 'AXScrollArea' ? '' : e.value();
         if (cosa === 'premi' && n === che && !e.enabled()) return 'spento ' + che;
         if (['clicca', 'doppio', 'lungo'].includes(cosa) && n === che && (r === 'AXButton' || r === 'AXCheckBox')) {
+          if (!e.enabled()) return 'spento ' + che;
           const [x, y] = e.position(), [l, a] = e.size();
           mouse(x + l / 2, y + a / 2, cosa === 'doppio' ? 2 : 1, cosa === 'lungo' ? 2.5 : 0);
           return `${cosa} ${che} a ${x + l / 2},${y + a / 2}`;

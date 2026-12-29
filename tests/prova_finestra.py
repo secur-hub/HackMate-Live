@@ -70,6 +70,20 @@ def clic(nome: str, come: str = "clicca") -> None:
         sys.exit(f"::error::{come} {nome}: {r}")
 
 
+def accetta() -> None:
+    """«Accept» con il mouse vero: con l'accessibilità non vale."""
+    for _ in range(20):
+        r = finestra("clicca", "Accept")
+        if not r.startswith("spento"):
+            break
+        time.sleep(0.3)
+    print(r, flush=True)
+    if not r.startswith("clicca"):
+        sys.exit(f"::error::Accept: {r}\n{finestra('leggi')}")
+
+
+SOLO_MOUSE = "To say yes use the mouse, or Tab and Space."
+
 CODICE = r"(?:[2-9A-Z]{4}-){3}[2-9A-Z]{4}"
 
 
@@ -200,6 +214,11 @@ dietro()
 print("barra del titolo e subito Spazio:", finestra("barra-e-spazio"))
 time.sleep(3)
 assert "Let them in" in finestra("leggi"), "Spazio subito dopo l'attivazione ha fatto entrare"
+assert SOLO_MOUSE not in finestra("leggi"), "la riga di stato compare senza motivo"
+premi("Let them in")                                        # il «premi» dell'accessibilità non è un sì, e la finestra lo dice
+t = finche(lambda t: SOLO_MOUSE in t, "«premi» dell'accessibilità rifiutato, con la sua riga")
+time.sleep(2)
+assert "Let them in" in finestra("leggi") and not any(m.get("stato") == "collegato" for m in c.visti), "il «premi» dell'accessibilità ha fatto entrare"
 clic("Let them in", "lungo")                                # a finestra attiva il clic lungo vale
 c.aspetta(lambda m: m.get("stato") == "collegato")
 c.manda(t="comando", id="prima", testo="echo no")
@@ -228,10 +247,16 @@ assert "Too soon" in c.esito("presto")["testo"]
 time.sleep(31)
 c.manda(t="esegui", id="cc", passo="comandi")
 finche(lambda t: "type ACCEPT" in t, "chiede il controllo completo")
-premi("Accept")
+accetta()
 finche(lambda t: "To accept, type ACCEPT" in t, "senza la parola non si accende")
 print(finestra("batti", "accept"))                          # la tastiera è già nel campo
 finestra("tasti", "36")
+dietro()
+clic("Accept")                                              # con la parola già scritta, ma da finestra non attiva
+time.sleep(3)
+assert "type ACCEPT" in finestra("leggi"), "il clic a finestra non attiva ha acceso il controllo completo"
+premi("Accept")
+finche(lambda t: SOLO_MOUSE in t and "type ACCEPT" in t, "«Accept» premuto con l'accessibilità: rifiutato")
 finestra("tasti", "48 48 36")                               # Tab su «Refuse», Tab su «Accept», Invio: non deve bastare
 time.sleep(2)
 assert "type ACCEPT" in finestra("leggi"), "Invio ha acceso il controllo completo"
@@ -247,7 +272,7 @@ segni = [Path(f"/tmp/hml-segno{n}") for n in range(3)]
 for n in (0, 1):
     c.manda(t="comando", id="uguale", testo=f"touch {segni[n]}")
     finche(lambda t: f"touch {segni[n]}\n" in t.split("What is happening")[0] + "\n", f"domanda {n}")
-    premi("Refuse" if n == 0 else "Accept")
+    premi("Refuse") if n == 0 else accetta()
     c.aspetta(lambda m: m["t"] == "esito" and m["id"] == "uguale" and m["livello"] == ("errore" if n == 0 else "ok"), 30)
 assert [s.exists() for s in segni] == [False, True, False], "è partito un altro comando"
 lungo = "\n".join(f"echo riga {n}" for n in range(30)) + f"\ntouch {segni[2]}"
@@ -257,7 +282,7 @@ time.sleep(2)
 assert finestra("premi", "Accept").startswith("spento"), "si accetta senza aver letto tutto"
 print(finestra("scorri"))
 finche(lambda t: "There is more" not in t, "in fondo")
-premi("Accept")
+accetta()
 assert c.esito("lungo")["livello"] == "ok" and segni[2].exists()
 c.manda(t="comando", id="s", testo="sudo id")
 time.sleep(6)

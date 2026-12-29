@@ -97,6 +97,27 @@ function lettore(manico) {                                  // le righe intere a
   };
 }
 
+/* Quando vale un sì («Fai entrare», «Accetta»): solo per un gesto visto cominciare, clic su quel pulsante o Spazio, a finestra già
+ * attiva da mezzo secondo, con il pulsante già acceso e la domanda già leggibile; e se fino allo scatto finestra e domanda sono
+ * rimaste quelle. Il pulsante che scatta senza un gesto così, o troppo dopo, non vale: è anche il «premi» dell'accessibilità, che
+ * non si distingue da un clic di prima arrivato in ritardo. Un gesto vale una volta. «s» è com'è la finestra adesso. */
+function consenso(ora) {
+  let gesto = null;
+  const nuovo = (s, buono, finito) => { gesto = { buono, finito, attivaDal: s.attivaDal, domanda: s.domanda }; };
+  const pronto = (s) => s.acceso && ora() >= s.pronta && ora() - s.attivaDal >= 500;
+  return {
+    premuto: (s, sopra) => nuovo(s, sopra && pronto(s), 0),
+    rilasciato: () => { if (gesto && !gesto.finito) gesto.finito = ora(); },
+    spazio: (s) => nuovo(s, pronto(s), ora()),
+    vale: (s) => {                                          // 'si', 'no', oppure 'niente' se non c'è stato nessun gesto
+      const g = gesto;
+      gesto = null;
+      if (!g || (g.finito && ora() - g.finito >= 1000)) return 'niente';
+      return g.buono && s.acceso && g.attivaDal === s.attivaDal && g.domanda === s.domanda ? 'si' : 'no';
+    },
+  };
+}
+
 function run(argv) {
   const dove = argv[0];
   const lingue = ObjC.deepUnwrap($.NSLocale.preferredLanguages) || [];
@@ -147,6 +168,7 @@ function run(argv) {
   const campo = $.NSTextField.alloc.initWithFrame($.NSMakeRect(0, 0, 200, 24));
   v.addSubview(campo);
   const si = pulsante(v), no = pulsante(v);
+  const avviso = etichetta(v, $.NSFont.systemFontOfSize(12), $.NSColor.systemRedColor);
   const nomeElenco = etichetta(v, $.NSFont.boldSystemFontOfSize(12), $.NSColor.secondaryLabelColor);
   const elenco = riquadro(v);
   const principale = pulsante(v), ferma = pulsante(v), togli = pulsante(v), rapporto = pulsante(v), mostra = pulsante(v);
@@ -225,6 +247,7 @@ function run(argv) {
       campo.stringValue = $('');
       pronta = Date.now() + 1200;                           // un clic già partito non deve rispondere alla domanda nuova
       letto = false;
+      metti(avviso, '');
       if (scelto(si)) w.makeFirstResponder($());           // il sì di prima non deve valere per la domanda nuova
       for (const b of [si, no]) { b.state = 0; acceso(b, false); }
       if (id && id !== 'indirizzo') avanti();
@@ -240,6 +263,7 @@ function run(argv) {
     fuoco = id;
     nome(si, chiede ? L('Fai entrare', 'Let them in') : q ? L('Accetta', 'Accept') : '');
     nome(no, chiede || q ? L('Rifiuta', 'Refuse') : '');
+    si.accessibilityHelp = $(L('Per dire sì: Tab fino a questo pulsante, poi Spazio.', 'To say yes: press Tab until this button, then Space.'));      // lo legge VoiceOver
     metti(nomeElenco, L('Che cosa succede', 'What is happening') + (d.rapporto ? L('   (rapporto: ', '   (report: ') + d.rapporto + ')' : ''));
     nome(principale, f === 'spento' ? L('Collega', 'Connect') : L('Interrompi tutto', 'Stop everything'));
     nome(ferma, d.in_corso ? L('Ferma il comando', 'Stop the command') : '');
@@ -273,7 +297,8 @@ function run(argv) {
       si.setFrame($.NSMakeRect(M, y, a, 32));
       no.setFrame($.NSMakeRect(M + a + 8, y, no.frame.size.width + 24, 32));
       y -= 10;
-    }
+      testo(avviso, 8);                                     // sotto i pulsanti: comparendo non li sposta
+    } else avviso.hidden = true;
     let sotto = M - 6;
     for (const fila of [[principale, rapporto, mostra], [ferma, togli]]) {      // tutti insieme non ci starebbero in larghezza
       let x = M;
@@ -318,12 +343,24 @@ function run(argv) {
     return area >= 0.9 * f.size.width * f.size.height;
   };
 
-  /* I pulsanti prendono anche il clic che porta davanti la finestra. «Accetta» e «Fai entrare» no, era per un'altra finestra:
-   * il sì vale solo se quando si è premuto il mouse la finestra era attiva da almeno mezzo secondo, e se lo è rimasta fino al
-   * rilascio, e se la domanda è ancora quella (il tempo passa anche col mouse premuto). Non conta il momento in cui scatta il pulsante, che cambia con la versione di macOS. */
-  let attivaDal = Infinity, clic = null;
+  /* I pulsanti prendono anche il clic che porta davanti la finestra. «Accetta» e «Fai entrare» no: vedi consenso(). */
+  let attivaDal = Infinity;
+  const gesti = consenso(() => Date.now());
+  const adesso = () => ({ attivaDal, pronta, domanda: chiesta, acceso: !si.isHidden && !!si.enabled });
+  const sopra = (e) => {                                    // il clic è su «sì»?
+    if (Number(e.windowNumber) !== Number(w.windowNumber)) return false;
+    const p = e.locationInWindow, r = si.frame;
+    return p.x >= r.origin.x && p.x < r.origin.x + r.size.width && p.y >= r.origin.y && p.y < r.origin.y + r.size.height;
+  };
   function guarda() {
-    if (clic && (!clic.finito || Date.now() < clic.finito + 1000) && !(clic.buono && clic.attivaDal === attivaDal && clic.domanda === chiesta)) si.state = 0;
+    if (Number(si.state) === 1) {
+      const come = gesti.vale(adesso());
+      if (come !== 'si') si.state = 0;
+      if (come === 'niente' && !si.isHidden) {              // solo una riga: la domanda e i suoi tempi restano quelli
+        metti(avviso, L('Per dire sì usa il mouse, oppure Tab e Spazio.', 'To say yes use the mouse, or Tab and Space.'));
+        disponi();
+      }
+    }
     if (premuto(principale)) dici(d.fase === 'spento' ? { tipo: 'collega', indirizzo: campo.isHidden ? '' : ObjC.unwrap(campo.stringValue) } : { tipo: 'stacca' });
     if (premuto(rapporto)) dici({ tipo: 'rapporto' });
     if (premuto(ferma)) dici({ tipo: 'ferma-comando' });
@@ -344,7 +381,7 @@ function run(argv) {
    * scelti, tranne «Accetta» e «Fai entrare»: per quelli serve Spazio, e nessuno dei due è mai scelto in partenza. */
   function tasto(e) {
     const k = Number(e.keyCode), con = Number(e.modifierFlags);
-    if (!w.isKeyWindow || con & (1 << 18 | 1 << 19 | 1 << 20)) return false;                // Control, Opzione, Comando
+    if (!w.isKeyWindow || (k !== 49 && con & (1 << 18 | 1 << 19 | 1 << 20))) return false;      // Control, Opzione, Comando: solo con Spazio, che macOS darebbe lo stesso al pulsante
     if (!chiesto.s.isHidden && [116, 121, 125, 126].includes(k)) {                          // il testo da leggere fino in fondo
       if (k === 116) chiesto.t.scrollPageUp(null); else if (k === 121) chiesto.t.scrollPageDown(null);
       else if (k === 126) chiesto.t.scrollLineUp(null); else chiesto.t.scrollLineDown(null);
@@ -357,8 +394,8 @@ function run(argv) {
       return true;
     }
     if (qui < 0 || fila[qui] === campo) return false;
-    if (e.isARepeat || (fila[qui] === si && (k !== 49 || Date.now() - attivaDal < 500))) return true;
-    clic = null;
+    if (e.isARepeat || (fila[qui] === si && k !== 49)) return true;
+    if (fila[qui] === si) gesti.spazio(adesso());
     fila[qui].state = 1;
     return true;
   }
@@ -379,7 +416,7 @@ function run(argv) {
   const guardaEvento = (e, manda) => {
     const tipo = Number(e.type);
     quando();
-    if (tipo === 1) clic = { attivaDal, domanda: chiesta, buono: Date.now() - attivaDal >= 500, finito: 0 };
+    if (tipo === 1) gesti.premuto(adesso(), sopra(e));
     if (tipo !== 10 || !tasto(e)) manda();                  // su macOS 15 torna quando il pulsante del mouse è rilasciato, su 26 subito
     if (tipo === 1 && !app.isActive) avanti();
     quando();
@@ -387,11 +424,11 @@ function run(argv) {
   };
   const ogniTanto = () => {
     quando();
-    const adesso = Date.now();
-    if (clic && !clic.finito && !(Number($.NSEvent.pressedMouseButtons) & 1)) clic.finito = adesso;       // rilasciato
+    const ora = Date.now();
+    if (!(Number($.NSEvent.pressedMouseButtons) & 1)) gesti.rilasciato();
     if (d) guarda();                                        // prima di leggere: il clic era per la domanda di prima
-    if (adesso - data >= 300) {
-      data = adesso;
+    if (ora - data >= 300) {
+      data = ora;
       const nuovi = arrivate();
       for (const n of nuovi) { d = n; IT = !!n.italiano; scrivi(n.righe); }
       if (nuovi.length) { testi(); disponi(); }
@@ -402,9 +439,9 @@ function run(argv) {
       }
     }
     if (d) abilita();
-    if (adesso - vista >= 1000) {
-      vista = adesso;
-      if (!attiva && adesso - nata < 15000) { if (app.isActive) attiva = true; else avanti(); }      // all'apertura viene davanti da sola
+    if (ora - vista >= 1000) {
+      vista = ora;
+      if (!attiva && ora - nata < 15000) { if (app.isActive) attiva = true; else avanti(); }      // all'apertura viene davanti da sola
       if (d && d.comandi && w.isVisible && !w.isMiniaturized) w.orderFrontRegardless;      // davanti anche alle finestre dello stesso livello
       if (siVede()) dici({ tipo: 'vista' });
     }
@@ -422,18 +459,23 @@ function run(argv) {
     try { che(); if (!w.isVisible && !w.isMiniaturized && !app.isHidden) basta(); } catch (e) { guasto = e; console.log('guasto: ' + e); basta(); }
   };
   evento = (e, manda) => prova(() => guardaEvento(e, manda));
+  const saluta = () => {                                    // il motore ferma tutto da solo; poi si toglie la sua cartella
+    try {
+      dici({ tipo: 'fine' });
+      tubo.fileHandleForWriting.closeFile;
+      for (let i = 0; i < 80 && motore.isRunning; i++) $.NSThread.sleepForTimeInterval(0.1);
+    } finally { fm.removeItemAtPathError($(cartella), null); }
+  };
   passo = () => {
-    if (finita) { if (++attese > 10) $.exit(1); basta(); }  // il giro non si è fermato: due secondi, poi si esce lo stesso
-    else prova(ogniTanto);
+    if (!finita) prova(ogniTanto);
+    else if (++attese <= 10) basta();
+    else try { saluta(); } finally { $.exit(1); }           // il giro non si è fermato in due secondi: si esce lo stesso
   };
   const orologio = $.NSTimer.timerWithTimeIntervalTargetSelectorUserInfoRepeats(0.2, $.HMLOrologio.alloc.init, 'batti:', $(), true);
   $.NSRunLoop.currentRunLoop.addTimerForMode(orologio, $.NSRunLoopCommonModes);
   app.run;
   orologio.invalidate;
 
-  dici({ tipo: 'fine' });
-  tubo.fileHandleForWriting.closeFile;
-  for (let i = 0; i < 80 && motore.isRunning; i++) $.NSThread.sleepForTimeInterval(0.1);       // il tempo di salutare
-  fm.removeItemAtPathError($(cartella), null);
+  saluta();
   if (guasto) throw guasto;
 }

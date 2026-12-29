@@ -207,6 +207,27 @@ def tasti(*nomi) -> None:
 BARRA = 80                                                  # la barra del titolo della finestra al centro di 1280x800; si rilegge sotto
 
 
+def di_lato(che: str, nome: str, preso) -> None:
+    """Un clic su «sì» mentre è attivo un altro programma non deve valere. Due clic sulla scrivania: il primo sposta le finestre,
+    il secondo le rimette, e davanti resta il Finder. Senza la prova che era davanti lui, l'esito è NO."""
+    w, h, _p = schermo()
+    R.fai(qmp, *R.clic(100, 560, w, h, 1), ("aspetta", 4))
+    if not re.search(rf"(?m)(^|\W)({che})(\W|$)", parole(schermo()[2])):
+        R.fai(qmp, *R.clic(100, 560, w, h, 1), ("aspetta", 4))
+    w, h, p = schermo()
+    buone = sorted((y, x) for t, _r, x, y in p if re.fullmatch(che, t))
+    time.sleep(4)                                           # prova.sh dice chi è davanti ogni 3 secondi
+    davanti = (re.findall(r"HMLASSIST davanti (.*) \d+,\d+", righe()) or ["?"])[-1]
+    d(f"prima del clic da finestra non attiva: davanti {davanti}, pulsante {'visto' if buone else 'NON VISTO'}")
+    if not buone or davanti != "Finder" or preso():
+        return esito(nome, False)
+    R.fai(qmp, *R.clic(buone[-1][1], buone[-1][0], w, h, 1))
+    time.sleep(12)
+    davanti = re.findall(r"HMLASSIST davanti (.*) \d+,\d+", righe())[-1]
+    d(f"dopo il clic: davanti {davanti}")                    # il clic è arrivato alla nostra finestra: l'ha portata davanti
+    esito(nome, not preso() and re.search("(?i)osascript|hackmate", davanti))
+
+
 def finestra() -> None:
     global BARRA
     seriale_dice("HMLASSIST ATTACCA", 7200)
@@ -271,7 +292,10 @@ def finestra() -> None:
             c.leggi()
             return any(cosa(m) for m in c.visti)
         return guarda
-    esito("fatto-entrare-col-mouse", premi("Let|entrare", arrivato(lambda m: m.get("stato") == "collegato"), "Fai entrare"))
+    dentro = arrivato(lambda m: m.get("stato") == "collegato")
+    visto("(?i)let them in|fai entrare", 60)
+    di_lato("Let|entrare", "fai-entrare-da-finestra-non-attiva-non-vale", dentro)
+    esito("fatto-entrare-col-mouse", premi("Let|entrare", dentro, "Fai entrare"))
     c.aspetta(lambda m: m.get("stato") == "collegato", 5)
     c.manda(t="comando", id="prima", testo="id")
     esito("finestra-comando-prima-rifiutato", c.esito("prima")["livello"] == "errore")
@@ -290,6 +314,7 @@ def finestra() -> None:
     tasti("ret")
     time.sleep(6)
     esito("invio-non-accetta", not acceso())
+    di_lato("Accept|Accetta", "accetta-da-finestra-non-attiva-non-vale", acceso)
     if not acceso():
         tasti("tab", "tab", "spc")                          # Rifiuta, Accetta, e lo si preme
         time.sleep(10)

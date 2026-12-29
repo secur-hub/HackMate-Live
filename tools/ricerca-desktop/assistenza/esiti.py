@@ -5,7 +5,8 @@ from pathlib import Path
 
 OBBLIGATORI = """scrivania copiata-dalla-chiavetta
 password-della-copia-non-e-pubblica password-pubblica-riconosciuta
-finestra-letta finestra-davanti-da-sola chiusa-e-riaperta-dopo-la-scrivania collega-col-mouse codice-sullo-schermo collega-con-la-tastiera fatto-entrare-col-mouse
+finestra-letta finestra-davanti-da-sola chiusa-e-riaperta-dopo-la-scrivania collega-col-mouse codice-sullo-schermo collega-con-la-tastiera
+fai-entrare-da-finestra-non-attiva-non-vale accetta-da-finestra-non-attiva-non-vale fatto-entrare-col-mouse
 finestra-comando-prima-rifiutato password-pubblica-non-si-accende password-pubblica-spiegata-nella-finestra cambio-della-password-visto
 invio-non-accetta accettato-con-la-parola-e-la-tastiera controllo-completo-dopo-il-cambio resta-acceso-se-visibile comando-sullo-schermo
 comando-da-approvare-sullo-schermo comando-approvato-col-mouse comando-fermato-col-pulsante

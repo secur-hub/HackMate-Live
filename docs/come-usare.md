@@ -838,7 +838,9 @@ apre porte verso l'esterno. Chiudendo la finestra finisce tutto.
 **Se il mouse non va**, basta la tastiera: Comando-Spazio, scrivi `HackMate Assistenza` e
 premi Invio per aprirla. Nella finestra **Tab** passa da un pulsante all'altro e **Spazio**
 lo preme. Pagina giù scorre un testo lungo. Per dire sì serve sempre Spazio: Invio non
-accetta mai niente.
+accetta mai niente. **Con VoiceOver** vale la stessa strada: «Fai entrare» e «Accetta» si
+premono solo con il mouse o con Tab e Spazio, non con il comando «premi» di VoiceOver; gli
+altri pulsanti sì. Con VoiceOver acceso non è stato ancora provato.
 
 **Che cosa vede chi ti aiuta.** Solo controlli in lettura da un elenco fisso: versione
 di macOS, processori, driver caricati, grafica e Metal, audio, rete, USB, spazio,

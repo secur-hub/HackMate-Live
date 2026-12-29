@@ -94,6 +94,43 @@ class Cartella(unittest.TestCase):
         for no in ("nextEvent", "NSEventMask", "makeFirstResponder(null)", "HML_SONDA", "ObjC.super(this)."):      # null è un oggetto NSNull; super può essere sé stessa (KVO)
             self.assertNotIn(no, codice)
 
+    @unittest.skipUnless(shutil.which("node"), "node non installato")
+    def test_a_yes_needs_a_gesture_that_started_in_the_active_window(self):
+        codice = (APP / "Resources/finestra.js").read_text(encoding="utf-8")
+        regola = re.search(r"^function consenso\(ora\) \{\n.*?^\}\n", codice, re.M | re.S).group(0)
+        prova = regola + '''
+let t = 100000;
+const c = consenso(() => t), s = (o) => Object.assign({ attivaDal: 90000, pronta: 95000, acceso: true, domanda: 'q1' }, o);
+const caso = (nome, atteso, fai) => { c.vale(s()); t = 100000; const e = fai(); if (e !== atteso) { console.log(nome + ': ' + e); process.exitCode = 1; } };
+const clic = (giu, su, sopra = true, dura = 80, ritardo = 0) => { c.premuto(s(giu), sopra); t += dura; c.rilasciato(); t += ritardo; return c.vale(s(su)); };
+caso('clic buono', 'si', () => clic());
+caso('clic lungo', 'si', () => clic({}, {}, true, 4000));
+caso('nessun gesto', 'niente', () => c.vale(s()));
+caso('un gesto vale una volta', 'niente', () => { clic(); return c.vale(s()); });
+caso('da finestra non attiva', 'no', () => clic({ attivaDal: Infinity }, { attivaDal: 100000 }));
+caso('scatto in ritardo da finestra non attiva', 'niente', () => clic({ attivaDal: Infinity }, { attivaDal: 100000 }, true, 80, 1500));
+caso('scatto in ritardo di mezzo secondo', 'no', () => clic({ attivaDal: Infinity }, { attivaDal: 100000 }, true, 80, 500));
+caso('attiva da poco', 'no', () => clic({ attivaDal: 99700 }, { attivaDal: 99700 }, true, 3000));
+caso('scatto in ritardo di un clic buono', 'niente', () => clic({}, {}, true, 80, 1500));
+caso('acceso a mouse gia premuto', 'no', () => clic({ acceso: false }, {}, true, 3000));
+caso('domanda non ancora leggibile', 'no', () => clic({ pronta: 100500 }, { pronta: 100500 }, true, 3000));
+caso('spento prima dello scatto', 'no', () => clic({}, { acceso: false }));
+caso('domanda cambiata a mouse premuto', 'no', () => clic({}, { domanda: 'q2' }, true, 3000));
+caso('finestra lasciata a mouse premuto', 'no', () => clic({}, { attivaDal: 101000 }, true, 3000));
+caso('clic altrove', 'no', () => clic({}, {}, false));
+caso('spazio', 'si', () => { c.spazio(s()); return c.vale(s()); });
+caso('spazio appena attiva', 'no', () => { c.spazio(s({ attivaDal: 99800 })); return c.vale(s({ attivaDal: 99800 })); });
+caso('spazio prima del tempo', 'no', () => { c.spazio(s({ pronta: 100500 })); return c.vale(s({ pronta: 100500 })); });
+'''
+        out = subprocess.run(["node", "-e", prova], capture_output=True, text=True, timeout=60)
+        self.assertEqual((out.returncode, out.stdout + out.stderr), (0, ""))
+        # la finestra usa quella regola e nessun'altra; Spazio con Opzione o Controllo passa dalle stesse righe; niente resta sul disco
+        self.assertIn("if (come !== 'si') si.state = 0;", codice)
+        self.assertEqual(codice.count("gesti.vale("), 1)
+        self.assertIn("(k !== 49 && con &", codice)
+        self.assertIn("try { saluta(); } finally { $.exit(1); }", codice)
+        self.assertRegex(codice, r"finally \{ fm\.removeItemAtPathError\(\$\(cartella\), null\); \}")
+
     def test_no_door_left_open(self):
         for f in (MOTORE, APP / "Resources/finestra.js"):
             testo = f.read_text(encoding="utf-8")
