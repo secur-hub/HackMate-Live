@@ -19,6 +19,7 @@ sessione() { # nome mano|automazione piano|fitto [conta]; con MINUTI le prove si
   while [ $i -lt 600 ]; do sleep 2; i=$((i + 2)); if [ "$modo" = mano ]; then grep -q '^FILO' "$R/$n-pile.txt" && [ $i -ge 40 ] && break; else grep -q '^PRONTO' "$t" && break; fi; done
   tr -d '\r' < "$t"; echo "$n: pronto dopo $i s"; [ "$primo" = si ] || local GIRI_AVANTI=1; avanti excel; primo=no
   sleep 30; echo "-- trenta secondi senza toccare niente"; usa viva XLMAIN
+  if usa attiva XLMAIN | grep -q bloccata; then echo "-- la finestra della privacy è comparsa dopo"; GIRI_AVANTI=4 avanti excel; fi
   usa attiva XLMAIN; comando "$n-finestre" finestra XLMAIN $come; usa attiva XLMAIN; comando "$n-menu" menutempi 900 600 XLMAIN $come
   [ "$come" = piano ] || { usa attiva XLMAIN; comando "$n-finestre2" finestra XLMAIN $come; }
   while [ $(( $(date +%s) - s0 )) -lt $(( ${MINUTI:-0} * 60 )) ]; do giro=$((giro + 1)); usa attiva XLMAIN; comando "$n-finestre$giro" finestra XLMAIN $come; usa attiva XLMAIN; comando "$n-menu$giro" menutempi 900 600 XLMAIN $come; done
@@ -42,7 +43,9 @@ if [ -d "$W/pezzi/d2d1" ]; then
   [ ! -d "$W/pezzi/d2d1-misura" ] || metti_d2d1 d2d1-misura; [ -z "${FINALE:-}" ] || metti_d2d1 d2d1; rm -f "$C/forme.txt"; [ -z "${HMLFINTO:-}" ] || [ -n "${FINALE:-}" ] || { echo "== forme con la d2d1 di misura"; curve; sleep 25; riassunto forme "$C/forme.txt"; rm -f "$C/forme.txt"; }
 fi
 primo=si; [ -z "${HMLFINTO:-}" ] || { primo=no; SESSIONI="mano conta"; MINUTI=0; }
+[ -z "${FINALE:-}" ] || [ -n "${HMLFINTO:-}" ] || SESSIONI="mano automazione conta senza3d mano2 prima"
 for x in ${SESSIONI:-mano automazione conta senza3d mano2}; do case $x in
+  prima) metti_d2d1 d2d1-prima; MINUTI=${MINUTI:-12} sessione prima mano piano; metti_d2d1 d2d1 ;;   # il confronto: stessa macchina, libreria del motore di adesso
   mano|mano2) MINUTI=${MINUTI:-12} sessione $x mano piano ;; automazione) sessione automazione automazione fitto ;; conta) sessione conta automazione fitto conta ;;
   senza3d) V='HKCU\Software\Microsoft\Office\16.0\Common\Graphics'; wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 1 /f > /dev/null 2>&1; sessione senza3d mano piano
     wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 0 /f > /dev/null 2>&1 ;; esac; done

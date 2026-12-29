@@ -160,13 +160,14 @@ dov() { CLASSI=$1 misura dove "dove:$2" | grep -E '^-?[0-9]+ -?[0-9]+ -?[0-9]+$'
 # l'ha detto il proprietario). Davanti a qualunque altra finestra non si preme niente. Nel motore e in office.reg non cambia
 # nulla: agli utenti la finestra compare e la scelta resta loro.
 avanti() { # programma
-  local i p q v b
+  local i k p q v b
   for i in $(seq 1 ${GIRI_AVANTI:-24}); do finestre > /dev/null; grep -q '\[NUIDialog\]' "$R/finestre.txt" && break; sleep 5; done
   for i in 1 2 3 4; do
     q=$(grep -m1 '\[NUIDialog\]' "$R/finestre.txt" | cut -c1-150); [ -n "$q" ] || { echo "-- $1: nessuna finestra di dialogo di Office"; return 0; }
-    CLASSI=NUIDialog misura > "$R/pagina.txt"; echo "-- $1: pagina $i:$q"; grep '^  \[' "$R/pagina.txt"
     case "$q" in *"'Microsoft rispetta la tua privacy"*) v='^avanti' b='Avanti' ;; *"'Come migliorare assieme'"*) v='^non inviare' b='Non inviare dati facoltativi' ;; *"'Ottimizzazione delle esperienze'"*) v='^fatto' b='Fatto' ;;
-      *) echo "FERMO $1: finestra diversa, non premo niente:$q"; return 1 ;; esac
+      *) CLASSI=NUIDialog misura > "$R/pagina.txt"; echo "-- $1: pagina $i:$q"; grep '^  \[' "$R/pagina.txt"; echo "FERMO $1: finestra diversa, non premo niente:$q"; return 1 ;; esac
+    # nel giro 52624155561 la terza pagina è stata letta prima che fosse disegnata, ed è rimasta aperta: si aspetta che il pulsante si legga
+    for k in 1 2 3 4 5 6 7 8 9 10; do CLASSI=NUIDialog misura > "$R/pagina.txt"; grep -qi "^  \[${v#^}" "$R/pagina.txt" && break; sleep 6; done; echo "-- $1: pagina $i, letta $k volte:$q"; grep '^  \[' "$R/pagina.txt"
     grep -qi "^  \[${v#^}" "$R/pagina.txt" && p=$(dov NUIDialog "$v") && [ -n "$p" ] || { echo "FERMO $1: «${b}» non si trova, non premo niente"; return 1; }
     usa attiva NUIDialog > /dev/null; usa clicca ${p% *}; echo "PREMUTO «${b}» a ${p% *} nella finestra:$q"; sleep 8; finestre > /dev/null
   done
