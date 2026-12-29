@@ -5,6 +5,7 @@
 #   calda-sveglia   lo stesso senza lasciar bloccare lo schermo: l'ultima dopo 45 minuti
 #   accesa   copia nuova: la stessa FAT32 già inserita all'accensione, poi tolta e rimessa
 #   dmg      copia nuova: due .dmg fatti da noi (HFS+ e FAT) con hdiutil, diskutil e doppio clic: aggancio e montaggio
+#   blocco-mac  su un Mac vero di GitHub: con lo schermo bloccato che cosa fa macOS a un disco nuovo (un'immagine nostra, non USB)
 #   dmg-mac  i nostri .dmg su un Mac vero di GitHub: hdiutil li accetta?
 #   calda-vecchio, accesa-vecchio, dmg-vecchio   le stesse con un disco d7a1104, per confronto
 #   accesso-base, accesso-scelta   copia nuova: la password proposta dalla guida, e un'altra, scritte sulla tastiera finta
@@ -61,8 +62,8 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "corredo-finto", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
-          print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "corredo-finto")]))
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "calda-sveglia", "calda-sveglia-vecchio", "accesa-vecchio", "dmg-vecchio", "dmg-mac", "blocco-mac", "corredo-finto", "porte", "porte-mappa", "porte-vecchio", "porte-mappa-vecchio", "porte-corrente", "porte-corrente-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore", "dmg-mac", "blocco-mac", "corredo-finto")]))
           FINE
       - name: Il caricatore, ricompilato come nella chiavetta completa
         if: ${{ contains(inputs.parti, 'caricatore') }}
@@ -139,6 +140,27 @@ jobs:
       - name: Registri dei passi (solo testo), se si è fermata
         if: failure()
         run: for f in $(sudo ls -t /work/logs/*.log /work/dati/alpine/work/logs/*.log 2>/dev/null | head -3); do echo "== $f"; sudo tail -40 "$f" | cut -c1-300; done; df -h /work
+
+  blocco-mac:
+    if: ${{ contains(inputs.parti, 'blocco-mac') }}
+    strategy: { fail-fast: false, matrix: { macchina: [macos-15-intel, macos-26] } }
+    runs-on: ${{ matrix.macchina }}
+    timeout-minutes: 20
+    steps:
+      - name: Un disco nuovo a schermo aperto e a schermo bloccato
+        shell: bash {0}
+        run: |
+          sw_vers | head -2; cd /tmp; sta() { ioreg -l -w0 -n Root -d 1 | grep -o '"IOConsoleLocked" = [A-Za-z]*'; }
+          hdiutil create -quiet -size 40m -layout MBRSPUD -fs MS-DOS -volname HMLPROVA prova.dmg
+          prova() { echo "== $1: $(sta)"; ora=$(date '+%Y-%m-%d %H:%M:%S'); prima=$(ls /dev | grep '^disk'); d=$(hdiutil attach -nomount prova.dmg | awk 'NR == 1 {print $1}'); sleep 8
+            echo "dischi nuovi dopo 8 s: $(ls /dev | grep '^disk' | grep -vxF "$prima" | tr '\n' ' ')"; [ -e "$d" ] && echo "ESITO $1: il disco resta SI" || echo "ESITO $1: il disco resta NO"
+            diskutil mountDisk "$d" 2>&1 | tail -1; mount | grep -q HMLPROVA && echo "ESITO $1: si apre a richiesta SI" || echo "ESITO $1: si apre a richiesta NO"
+            sudo log show --start "$ora" --info --debug --style compact --predicate 'process == "diskarbitrationd" AND (eventMessage CONTAINS[c] "eject" OR eventMessage CONTAINS[c] "lock" OR eventMessage CONTAINS[c] "mount")' 2>/dev/null | cut -c1-200 | head -20; hdiutil detach "$d" -force >/dev/null 2>&1; }
+          echo "== parole di diskarbitrationd sul blocco"; strings - /usr/libexec/diskarbitrationd | grep -iE 'lock(ed|screen)|unlock|screen|console' | sort -u | cut -c1-120 | head -30
+          prova aperto
+          python3 -c 'import ctypes; print("blocco:", ctypes.CDLL("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login").SACLockScreenImmediate())'; sleep 10
+          sta | grep -q Yes || echo "ESITO lo schermo di questo Mac non si lascia bloccare: non verificabile qui"
+          prova bloccato
 
   dmg-mac:
     if: ${{ contains(inputs.parti, 'dmg-mac') }}
@@ -478,6 +500,8 @@ jobs:
           for s in serial-*.log; do [ -f "$s" ] || continue; echo; echo "################ $s ################"
             grep -a HMLBN "$s" | tr -d '\r' | sed 's/.*HMLBN/HMLBN/' | cut -c1-230 | head -200
             echo "== USB e volumi"; grep -aiE 'usb map|IOUSBMassStorage|msdos|exfat|hfs|ntfs|unreadable' "$s" | grep -av HMLBN | awk '!v[$0]++' | cut -c1-200 | head -30
+            # inizio, lettura e scrittura ultime, ultima espulsione (StS ...:1B): i comandi alla chiavetta visti dal kernel, in ms
+            echo "== comandi alle chiavette"; grep -aoE 'Sta:[0-9]+[^ ]*StS:[^ ]{0,60}[^ ]*LWr[^ ]{0,20}|Sta:[0-9]+[^ ]*StS:[^ ]{0,160}' "$s" | head -12
             echo "== arresti e panic"; grep -aE 'm27aot-crash|Crashed|SIGSEGV|SIGABRT' "$s" | awk '!v[$0]++' | cut -c1-200 | head -20; grep -a -m1 -A25 'panic(cpu' "$s" | cut -c1-200 || true
             echo "== ultime righe"; tail -5 "$s" | cut -c1-180; done
           [ ! -f HMLMetal.log ] || { echo "== Metal"; head -60 HMLMetal.log | cut -c1-300; grep -a 'gt lavori schermo' qemu-metal.log | tail -5; }

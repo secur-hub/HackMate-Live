@@ -13,7 +13,7 @@ registro() { # registro NOME RIGHE: diskarbitrationd da /tmp/hml-ora in poi, qua
   fermo 120 /usr/bin/log show --start "$(cat /tmp/hml-ora)" --info --debug --style compact --predicate 'process == "diskarbitrationd"' >/tmp/hml-da 2>/dev/null
   q() { grep -cE "$1" /tmp/hml-da; }
   echo "HMLBN ESITO $1 passi: creati $(q 'created disk'), letti $(q 'probed disk.*success'), peek $(q 'dispatched callback,.*disk peek'), appeared $(q 'dispatched callback,.*disk appeared'), montaggi $(q 'mounted disk')"
-  grep -E 'created disk|removed disk|probed disk|staged|FSKit check|disk peek|disk appeared|repair|mounted|unable|error' /tmp/hml-da | righe "$2" | p "$1"; }
+  grep -E 'created disk|removed disk|probed disk|staged|FSKit check|disk peek|disk appeared|repair|mounted|unable|error|eject|removed|lock|idle' /tmp/hml-da | righe "$2" | p "$1"; }
 buono() { [ "$(impronta "$1/leggi.bin")" = "$(awk -v n="$2" '$1 == n {print $2}' $Q/attese)" ]; }    # buono CARTELLA VOLUME
 
 guarda_chiavetta() { # guarda_chiavetta PROVA VOLUME PARTIZIONE
@@ -30,16 +30,23 @@ a_mano() { # a_mano PROVA VOLUME PARTIZIONE: controllo veloce di Apple e montagg
   fermo 60 /sbin/umount $m >/dev/null 2>&1; }
 bloccato() { /usr/sbin/ioreg -l -w0 -n Root -d 1 2>/dev/null | grep -q '"IOConsoleLocked" = Yes'; }      # lo schermo chiede la password
 come_sta() { bloccato && echo "schermo bloccato" || echo "schermo aperto"; }
-perche_no() { # perche_no PROVA: il kernel ha un disco e /dev no? a che punto è diskarbitrationd? (niente UUID o numeri di serie)
-  echo "/dev prima: $(tr '\n' ' ' </tmp/hml-prima)" | p "$1"; echo "/dev adesso: $(nomi_dev | tr '\n' ' ')" | p "$1"
+spia() { # /dev cinque volte al secondo finché c'è /tmp/hml-spia-va: un disco che macOS espelle subito dura poco più di un secondo
+  a=$(cat /tmp/hml-prima); while [ -e /tmp/hml-spia-va ]; do b=$(nomi_dev); [ "$b" = "$a" ] || { echo "$(/bin/date +%H:%M:%S) $(echo $b)"; a=$b; }; sleep 0.2; done >/tmp/hml-spia; }
+perche_no() { # perche_no PROVA: a che punto è diskarbitrationd e chi parla di espulsione (niente UUID o numeri di serie)
+  fermo 120 /usr/bin/log show --start "$(cat /tmp/hml-ora)" --info --debug --style compact --predicate 'process != "log" AND process != "kernel" AND eventMessage CONTAINS[c] "eject"' 2>/dev/null \
+    | righe 25 | p "$1 espulsione"
+  echo "/dev adesso: $(nomi_dev | tr '\n' ' ')" | p "$1"
   /usr/sbin/ioreg -w0 -l -r -c IOBlockStorageDriver 2>/dev/null | grep -E '\+-o |"(BSD Name|Content|Open|Size)" =' | sed 's/<class.*//' | tail -40 | cut -c1-150 | p "$1"
   /bin/ps -axo pid,stat,etime,command 2>/dev/null | grep -E '[f]sck|[f]skit|[d]iskarb' | cut -c1-150 | p "$1"
   fermo 40 /usr/sbin/diskutil list 2>&1 | grep -v -i uuid | p "$1"
   registro "$1" 40; }
 inserita() { # inserita PROVA VOLUME NUMERO [mano]: l'host infila la chiavetta quando legge METTI e la toglie quando legge TOGLI
-  riapri; nomi_dev >/tmp/hml-prima; ora; echo "HMLBN $1: a $(dall) s dall'accensione, $(come_sta)"; due_volte "METTI $2 $3"
+  riapri; nomi_dev >/tmp/hml-prima; ora; : >/tmp/hml-spia-va; spia & echo "HMLBN $1: a $(dall) s dall'accensione, $(come_sta)"; due_volte "METTI $2 $3"
   i=0; while [ $i -lt 60 ] && ! nuovi_dev | grep -q s1; do sleep 2; i=$((i + 2)); done
-  d=$(nuovi_dev | grep s1 | head -1); [ -n "$d" ] || { echo "HMLBN ESITO $1 vista dal kernel NO"; perche_no "$1"; [ -z "${RESTA:-}" ] || return 1; due_volte "TOGLI $3"; return 1; }
+  rm -f /tmp/hml-spia-va; sleep 1; p "$1 /dev" </tmp/hml-spia
+  d=$(nuovi_dev | grep s1 | head -1); [ -n "$d" ] || {
+    if grep -oE 'disk[0-9]+s1( |$)' /tmp/hml-spia | tr -d ' ' | grep -qvxFf /tmp/hml-prima; then echo "HMLBN ESITO $1 vista ma sparita da sola SI"; else echo "HMLBN ESITO $1 mai comparsa in /dev SI"; fi
+    perche_no "$1"; [ -z "${RESTA:-}" ] || return 1; due_volte "TOGLI $3"; return 1; }
   echo "HMLBN ESITO $1 vista dal kernel SI ($d)"
   guarda_chiavetta "$1" "$2" "$d"; [ -z "${4:-}" ] || a_mano "$1" "$2" "$d"
   [ -z "${RESTA:-}" ] || montato "$2" || return 1
@@ -68,14 +75,14 @@ calda|calda-sveglia)
   while a=$(dall); [ "$a" -lt 900 ]; do sleep 30; riapri; done; inserita mezza HMLMBR 3
   while a=$(dall); [ "$a" -lt 2700 ]; do sleep 30; riapri; [ $MODO = calda-sveglia ] || ! bloccato || break; done
   sleep 60; RESTA=1; inserita tardi HMLMBR 4; r=$?; RESTA=
-  if [ $r != 0 ] && bloccato; then      # la chiavetta resta infilata: l'host scrive la password, e si guarda se allora si apre da sola
+  if [ $r != 0 ] && bloccato; then      # l'host scrive la password: si apre quella rimasta infilata? e se macOS l'ha già espulsa, tolta e rimessa?
     for t in 2 3 4; do echo "HMLBN PRONTO ACCESSO$t"; i=0; while [ $i -lt 40 ] && bloccato; do sleep 5; i=$((i + 5)); done; bloccato || break; riapri; done
     echo "HMLBN tardi: adesso $(come_sta)"; aspetta 90 montato HMLMBR; dico "tardi aperta dopo aver sbloccato lo schermo" montato HMLMBR
     montato HMLMBR && dico "tardi lettura dopo aver sbloccato" buono /Volumes/HMLMBR HMLMBR || perche_no tardi
     montato HMLMBR && fermo 60 /usr/sbin/diskutil eject HMLMBR 2>&1 | p tardi
   fi
-  [ $r = 0 ] || { due_volte "TOGLI 4"; sleep 15; }
-  inserita non-espulsa HMLFATSP 5 mano ;;
+  [ $r = 0 ] || { due_volte "TOGLI 4"; sleep 15; inserita rimessa-dopo HMLMBR 5; }
+  inserita non-espulsa HMLFATSP 6 mano ;;
 accesa)
   d=; for x in $(nomi_dev | grep 's1$'); do /bin/dd if="/dev/r$x" bs=512 count=1 2>/dev/null | grep -aq HMLMBR && d=$x; done
   if [ -n "$d" ]; then
