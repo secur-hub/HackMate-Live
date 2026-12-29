@@ -22,8 +22,8 @@ echo "== correzioni, in quest'ordine"
 mkdir -p "$uscita/patches"; n=0; cambiati=""
 # Qui il nome di quelle da lasciare fuori, fra spazi. Se la prova del nome o quella delle attività torna rossa escono insieme:
 # 66-schedsvc-rete.patch 71-dnsapi-nome-del-computer.patch 72-wineboot-nome-del-computer.patch
-# La 57 (programmi a 32 bit che cadono sui processori AMD) aspetta le sue prove: per metterla si toglie il suo nome da questa riga.
-FUORI=" 57-wow64cpu-stack-su-amd.patch "
+# La 57 (programmi a 32 bit che cadono sui processori AMD) è dentro dal giro 52438555777: per toglierla si scrive qui 57-wow64cpu-stack-su-amd.patch
+FUORI="  "
 for p in "$arrack"/patches/wine-11.23-{darwin-msync,display-lock}.patch "$qui/../arrack-velocita/veloce.patch" "$altri/wine-finestre/wine-11.23-foreign-windows.patch" \
          "$altri"/office-patch/patches/*.patch "$altri"/office-minori/patches/*.patch \
          "$altri"/wine-finestre/riaggancio/riaggancio-{win32u,winemac}.patch "$altri/disegno-wined3d/wined3d-misura-prima-della-copia.patch" "$qui/scelta-direct3d.patch" "$qui/caratteri-originali.patch" \
