@@ -7,7 +7,7 @@ Per:     Wine 11.23, dopo la 15 (e la 58, se c'è)
 Che cosa fa:
   Un gruppo di forme con due curve uguali, come due rettangoli tondi con gli stessi angoli, teneva Direct2D occupato per minuti: i triangoli
   delle curve si dividevano finché non si toccavano più, e due curve uguali si toccano sempre. Ora le curve uguali si dividono insieme e ci si
-  ferma quando sono già piatte (un decimillesimo della forma, al massimo 0,1). Le forme senza curve sovrapposte non cambiano.
+  ferma quando sono già piatte (un decimillesimo della forma, al massimo 0,1). Le forme senza curve sovrapposte, o quasi, non cambiano.
 
 --- a/dlls/d2d1/geometry.c
 +++ b/dlls/d2d1/geometry.c

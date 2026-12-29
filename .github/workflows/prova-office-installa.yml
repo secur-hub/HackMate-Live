@@ -28,11 +28,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 >/dev/null; mkdir nostre
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 g++-mingw-w64-i686 >/dev/null; mkdir nostre
           x86_64-w64-mingw32-gcc -O2 -Wall -o nostre/finestre.exe tools/office-installa/finestre.c -luser32 -lgdi32
           x86_64-w64-mingw32-g++ -O2 -Wall -static -o nostre/uso.exe tools/office-installa/uso.cpp -lole32 -loleaut32 -luuid -lshell32 -luser32
           x86_64-w64-mingw32-g++ -O2 -Wall -static -o nostre/pile.exe tools/office-installa/pile.cpp -lpsapi -lshell32 -luser32
           x86_64-w64-mingw32-g++ -O2 -Wall -static -o nostre/curve.exe tools/office-installa/curve.cpp -ld2d1 -lwindowscodecs -lole32 -luuid
+          i686-w64-mingw32-g++ -O2 -Wall -static -o nostre/curve32.exe tools/office-installa/curve.cpp -ld2d1 -lwindowscodecs -lole32 -luuid
       - if: contains(github.event.head_commit.message, 'd2d1 corretta')   # la sola libreria da provare sopra il motore
         env: { PATCH_DA: "f5d89337a7ca30c39423e914e1f23754c86c6b9d" }
         run: bash tools/office-installa/d2d1.sh nostre/d2d1

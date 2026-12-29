@@ -7,9 +7,9 @@ guarda_blocchi() { # nome: al massimo 4 campioni del Mac, mentre il blocco dura;
     p=$(pgrep -f 'Office16.EXCEL[.]EXE' | tail -1); [ -n "$p" ] || continue; k=$((k + 1)); entro 40 sample "$p" 2 -file "$R/$n-c$k.log" > /dev/null 2>&1; sleep 20; done; }
 comando() { # nome comando...: un comando di uso.exe, al massimo 20 minuti
   local n=$1; shift; echo "== $n"; TEMPO_USO=1200 usa "$@" > "$R/giri-$n.txt"; grep -v '^OPERA' "$R/giri-$n.txt"; echo "-- lavoro dei programmi in ogni giro"; riassunto giri "$R/giri-$n.txt" "$R/tempi.txt"; }
-sessione() { # nome mano|automazione piano|fitto [conta]
-  local n=$1 modo=$2 come=$3 conta=${4:-} pw pc pp pg ps= i=0 t="$R/$1.txt"; echo "== sessione $n: $modo, $come ${conta:+, chiamate contate}"
-  rm -f "$C/fine.txt" "$C/pile-fine.txt"; : > "$C/pila.txt"; : > "$C/appunti.txt"; : > "$R/tempi.txt"; : > "$t"; printf 'scritto dal Mac' | pbcopy
+sessione() { # nome mano|automazione piano|fitto [conta]; con MINUTI le prove si ripetono finché sono passati
+  local s0=$(date +%s) giro=2 n=$1 modo=$2 come=$3 conta=${4:-} pw pc pp pg ps= i=0 t="$R/$1.txt"; echo "== sessione $n: $modo, $come ${conta:+, chiamate contate}"
+  rm -f "$C/fine.txt" "$C/pile-fine.txt" "$C/forme.txt"; : > "$C/pila.txt"; : > "$C/appunti.txt"; : > "$R/tempi.txt"; : > "$t"; printf 'scritto dal Mac' | pbcopy
   if [ -n "$conta" ]; then spegni; "$W/run/bin/wineserver" -w 2>/dev/null; ( "$W/run/bin/wineserver" -f -d1 2>&1 | perl "$Q/conta.pl" > "$R/$n-server.txt" ) & ps=$!; sleep 3; fi
   sicurezza; [ -n "${HMLFINTO:-}" ] || entro 90 wine net start ClickToRunSvc > /dev/null 2>&1
   campiona >> "$R/tempi.txt" & pc=$!; wine "$W/pile.exe" XLMAIN > "$R/$n-pile.txt" 2>/dev/null < /dev/null & pp=$!; guarda_blocchi "$n" & pg=$!
@@ -21,16 +21,24 @@ sessione() { # nome mano|automazione piano|fitto [conta]
   sleep 30; echo "-- trenta secondi senza toccare niente"; usa viva XLMAIN
   usa attiva XLMAIN; comando "$n-finestre" finestra XLMAIN $come; usa attiva XLMAIN; comando "$n-menu" menutempi 900 600 XLMAIN $come
   [ "$come" = piano ] || { usa attiva XLMAIN; comando "$n-finestre2" finestra XLMAIN $come; }
+  while [ $(( $(date +%s) - s0 )) -lt $(( ${MINUTI:-0} * 60 )) ]; do giro=$((giro + 1)); usa attiva XLMAIN; comando "$n-finestre$giro" finestra XLMAIN $come; usa attiva XLMAIN; comando "$n-menu$giro" menutempi 900 600 XLMAIN $come; done
+  echo "$n: osservato per $(( $(date +%s) - s0 )) s"
   : > "$C/pile-fine.txt"; i=0; while kill -0 $pp 2>/dev/null && [ $i -lt 40 ]; do sleep 1; i=$((i + 1)); done; kill $pg $pc 2>/dev/null; kill -9 $pp 2>/dev/null
   echo "-- blocchi di $n"; tr -d '\r' < "$R/$n-pile.txt" | grep -E '^(FILO|BLOCCHI)'; riassunto giri "$R/$n-pile.txt" "$R/tempi.txt"
   riassunto pile "$R/$n-pile.txt"; for i in 1 2 3 4; do [ -s "$R/$n-c$i.log" ] && riassunto indirizzi "$R/$n-c$i.log" "$R/$n-pile.txt"; done
+  echo "-- forme di $n"; cp "$C/forme.txt" "$R/$n-forme.txt" 2>/dev/null; riassunto forme "$R/$n-forme.txt"
   pkill -9 -f 'uso[.]exe excel'; chiudi_office; kill -9 $pw 2>/dev/null; wait $pw $pc $pp $pg 2>/dev/null
   if [ -n "$conta" ]; then spegni; sleep 5; for i in server chiamate; do echo "-- $i: $(wc -l < "$R/$n-$i.txt" | tr -d ' ') righe"; riassunto conta "$R/$n-$i.txt" "$R/$n-pile.txt" "$R/giri-$n-finestre.txt" "$R/giri-$n-menu.txt" "$R/giri-$n-finestre2.txt"; done; wait $ps 2>/dev/null; fi; }
-# La d2d1 del motore e quella provata qui, sullo stesso gruppo di forme con curve uguali: tempo e superficie riempita. Al massimo 60 s per forma
-curve() { local i; for i in 0 1 2; do WINEDEBUG=-all entro 60 wine "$W/curve.exe" $i > "$R/curve.txt" 2>/dev/null; tr -d '\r' < "$R/curve.txt"; [ -s "$R/curve.txt" ] && [ -n "$(tail -c1 "$R/curve.txt")" ] && echo 'non finito in 60 s'; pkill -9 -f 'curve[.]exe'; done; }
-if [ -d "$W/pezzi/d2d1-prima" ]; then X=$W/run/lib/wine/x86_64-windows/d2d1.dll; echo "== d2d1 corretta"; curve; cp "$X" "$R/d2d1-nuova"; cp "$W/pezzi/d2d1-prima/x86_64-windows/d2d1.dll" "$X"; echo "== d2d1 del motore"; curve; cp "$R/d2d1-nuova" "$X"; shasum -a 256 "$X" | cut -c1-16; fi
-primo=si; [ -z "${HMLFINTO:-}" ] || { primo=no; SESSIONI="mano conta"; }
-for x in ${SESSIONI:-mano automazione conta senza3d}; do case $x in
-  mano) sessione mano mano piano ;; automazione) sessione automazione automazione fitto ;; conta) sessione conta automazione fitto conta ;;
+# Le forme di curve.cpp con la d2d1 corretta e, nella prova senza Office, anche con quella del motore: tempo e superficie, a 64 e 32 bit
+metti_d2d1() { local a; for a in x86_64 i386; do cp "$W/pezzi/$1/$a-windows/d2d1.dll" "$W/run/lib/wine/$a-windows/d2d1.dll.n" && mv -f "$W/run/lib/wine/$a-windows/d2d1.dll.n" "$W/run/lib/wine/$a-windows/d2d1.dll"; done; echo "montata $1: $(shasum -a 256 "$W/run/lib/wine/x86_64-windows/d2d1.dll" | cut -c1-16)"; }
+curve() { local i e; for e in curve curve32; do for i in 0 1 2 3 4 5 6 7 8 9 10 11; do WINEDEBUG=-all entro 25 wine "$W/$e.exe" $i > "$R/curve.txt" 2>/dev/null; tr -d '\r' < "$R/curve.txt"; [ -s "$R/curve.txt" ] && [ -n "$(tail -c1 "$R/curve.txt")" ] && { echo 'non finito in 25 s'; pkill -9 -f "$e[.]exe"; }; done; done; }
+if [ -d "$W/pezzi/d2d1" ]; then
+  echo "== forme con la d2d1 corretta"; metti_d2d1 d2d1; curve
+  [ -z "${HMLFINTO:-}" ] || { echo "== forme con la d2d1 del motore"; metti_d2d1 d2d1-prima; curve; }
+  metti_d2d1 d2d1-misura; rm -f "$C/forme.txt"; [ -z "${HMLFINTO:-}" ] || { echo "== forme con la d2d1 di misura"; curve; sleep 25; riassunto forme "$C/forme.txt"; rm -f "$C/forme.txt"; }
+fi
+primo=si; [ -z "${HMLFINTO:-}" ] || { primo=no; SESSIONI="mano conta"; MINUTI=0; }
+for x in ${SESSIONI:-mano automazione conta senza3d mano2}; do case $x in
+  mano|mano2) MINUTI=${MINUTI:-12} sessione $x mano piano ;; automazione) sessione automazione automazione fitto ;; conta) sessione conta automazione fitto conta ;;
   senza3d) V='HKCU\Software\Microsoft\Office\16.0\Common\Graphics'; wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 1 /f > /dev/null 2>&1; sessione senza3d mano piano
     wine reg add "$V" /v DisableHardwareAcceleration /t REG_DWORD /d 0 /f > /dev/null 2>&1 ;; esac; done

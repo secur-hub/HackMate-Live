@@ -131,6 +131,15 @@ elif sys.argv[1] == 'conta':
     for k, tot in nomi.most_common(25):
         T = [(int(q[0]) + .5, int(q[2])) for q in v if q[3] == k]; print(f'   nati: {k}: {tot} in tutto, nei blocchi {sum(c for t, c in T if dentro(t, b))}, per giro:', ' '.join(str(sum(c for t, c in T if x <= t < y)) for x, y in g))
     print('   altri fili durante i blocchi:', '; '.join(f'{k} {v / a:.1f}/s' for k, v in altri.most_common(25)))
+elif sys.argv[1] == 'forme':
+    # le forme lente o con curve coincidenti scritte da misura-forme.patch: ora programma filo FORMA|VECCHIA microsecondi figure curve uguali quasi esito
+    r = [l.split() for l in leggi(sys.argv[2])] if os.path.exists(sys.argv[2]) else []; F = collections.defaultdict(list); t = [x for x in r if len(x) > 5 and x[3] == 'TOTALE']; u = {x[1]: x for x in t}
+    for x in r:
+        if len(x) > 8 and x[3] in ('FORMA', 'VECCHIA'): F[(x[3], *x[5:9])].append((float(x[0]), int(x[4]) / 1000, x[9] if len(x) > 9 else ''))
+    print('forme preparate, almeno:', '; '.join(f'programma {k}: {x[4]} in {x[5]} ms' for k, x in u.items()) or 'nessuna')
+    n = [v for k, v in F.items() if k[0] == 'FORMA']; print(f'forme sospette: {sum(map(len, n))}, con curve uguali {sum(len(v) for k, v in F.items() if k[0] == "FORMA" and int(k[3]) > 0)}, solo quasi uguali {sum(len(v) for k, v in F.items() if k[0] == "FORMA" and int(k[3]) == 0 and int(k[4]) > 0)}, oltre 100 ms {sum(a[1] > 100 for v in n for a in v)}')
+    for k, v in sorted(F.items(), key=lambda z: (z[0][0], -max(a[1] for a in z[1])))[:40]:
+        print(f'  {"regola nuova" if k[0] == "FORMA" else "REGOLA DI PRIMA"}: {k[1]} figure, {k[2]} curve, {k[3]} coppie uguali, {k[4]} quasi uguali: {len(v)} volte, massimo {max(a[1] for a in v):.1f} ms, in tutto {sum(a[1] for a in v):.1f} ms{", fermata dopo 20 s" if any("80004004" in a[2] for a in v) else ""}, prima {v[0][0]:.0f}')
 elif sys.argv[1] == 'fili':
     q, n, tot = False, 0, 0
     for l in leggi(sys.argv[2]):

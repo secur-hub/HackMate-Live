@@ -1,6 +1,6 @@
 #!/bin/bash
 # Su Linux compila la sola d2d1.dll con le correzioni per Office (ramo prova/office-patch) e, in più, la 59 provata qui. Stessa ricetta di a628.
-#   d2d1.sh CARTELLA_DI_USCITA
+#   d2d1.sh CARTELLA_DI_USCITA      in CARTELLA_DI_USCITA-misura la stessa libreria che scrive anche le misure delle forme: serve solo alla prova
 set -euo pipefail
 U=$1 Q=$(cd "$(dirname "$0")" && pwd); mkdir -p "$U" d2d1-lavoro; U=$(cd "$U" && pwd); cd d2d1-lavoro
 sudo apt-get update -qq; sudo apt-get install -qy flex bison > /dev/null
@@ -15,6 +15,8 @@ for p in arrack/patches/wine-11.23-{darwin-msync,display-lock}.patch ramo/tools/
 export PATH="$PWD/mingw/bin:$PATH"; mkdir build; cd build
 CROSSCFLAGS=-O2 ../wine-11.23/configure --enable-archs=i386,x86_64 --disable-tests --without-x --without-gstreamer --without-gnutls --without-sdl \
   --without-freetype --without-krb5 --without-gssapi > configure.log 2>&1 || { tail -30 configure.log; exit 1; }
-make -k -j"$(nproc)" dlls/d2d1/{x86_64,i386}-windows/d2d1.dll > make.log 2>&1 || { grep -E 'error|Error [0-9]' make.log | grep -v -- ' -c -o ' | head -40; exit 1; }
-grep 'warning:' make.log | sort | uniq -c | head || true
-for a in x86_64 i386; do mkdir -p "$U/$a-windows"; cp dlls/d2d1/$a-windows/d2d1.dll "$U/$a-windows/"; done; (cd "$U"; sha256sum */d2d1.dll)
+compila() { make -k -j"$(nproc)" dlls/d2d1/{x86_64,i386}-windows/d2d1.dll > make.log 2>&1 || { grep -E 'error|Error [0-9]' make.log | grep -v -- ' -c -o ' | head -40; exit 1; }
+  grep 'warning:' make.log | sort | uniq -c | head || true
+  for a in x86_64 i386; do mkdir -p "$1/$a-windows"; cp dlls/d2d1/$a-windows/d2d1.dll "$1/$a-windows/"; done; (cd "$1"; sha256sum */d2d1.dll); }
+compila "$U"
+patch -s -d ../wine-11.23 -p1 < "$Q/misura-forme.patch"; compila "$U-misura"
