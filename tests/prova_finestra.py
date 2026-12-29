@@ -75,12 +75,14 @@ def collegamenti() -> int:
     return f.read_text(encoding="utf-8").count("Connection on") if f.exists() else 0
 
 
-def riapri() -> None:
+def riapri(prima_dietro: bool = False) -> None:
     """Chiusa e riaperta: con il clic vero sul pulsante rosso, poi con Comando-Q. Se l'accessibilità non vede la finestra si guarda
     se c'è davvero, chiedendolo al WindowServer, e se un clic dove stava «Connect» collega."""
     dove, male = None, []
     for come in ("rosso", "comando-q", "chiudi", "rosso"):
-        subprocess.run(["open", "--stderr", "/tmp/hml-err2", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
+        Path("/tmp/hml-err2").unlink(missing_ok=True)
+        print("avvisi:", finestra("avvisi").replace("\n", "; "), "| davanti", finestra("davanti"), flush=True)
+        subprocess.run(["open", "--stderr", "/tmp/hml-err2", "--env", "HML_SONDA=1", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
         t = ""
         for _ in range(15):
             t = finestra("leggi")
@@ -93,7 +95,14 @@ def riapri() -> None:
             time.sleep(2)
             t = finestra("leggi")
             print("con System Events nuovo:", t[:60])
+            print("lo stato secondo la finestra:\n" + Path("/tmp/hml-err2").read_text()[:3000])
+            subprocess.run(["open", APP])                    # l'utente che ci riprova: doppio clic sull'icona, già aperta
+            time.sleep(4)
+            t = finestra("leggi")
+            print("aperta di nuovo:", t[:60])
         prima = collegamenti()
+        if prima_dietro:
+            dietro()
         if "Assistance is off" in t:
             r = finestra("clicca", "Connect")
             dove = re.search(r"([\d.]+),([\d.]+)$", r).groups()
@@ -126,7 +135,10 @@ url = f"http://127.0.0.1:{server.server_address[1]}/"
 conf = Path("/tmp/hml-conf")
 conf.write_text(f"HML_ASSIST_URL='{url}'\n")
 if sys.argv[1:] == ["riapri"]:
+    print("--- senza il Finder")
     riapri()
+    print("--- col Finder davanti prima di ogni clic", flush=True)
+    riapri(True)
     sys.exit()
 subprocess.run(["open", "--stderr", "/tmp/hml-err", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
 finche(lambda t: "Connect" in t, "aperta, spenta")

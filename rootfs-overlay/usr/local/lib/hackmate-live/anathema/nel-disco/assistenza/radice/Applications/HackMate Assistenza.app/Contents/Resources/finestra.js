@@ -9,6 +9,7 @@ ObjC.bindFunction('poll', ['int', ['void *', 'unsigned int', 'int']]);
 
 let IT = true;
 const L = (it, en) => (IT ? it : en);
+const SONDA = !$.NSProcessInfo.processInfo.environment.objectForKey('HML_SONDA').isNil();      // da togliere
 const LARGO = 720, ALTO = 640, M = 20;
 // Non $.NSEventMaskAny: in JavaScript è una stringa ("9223372036854775807") e con quella non arriva nessun evento, né mouse né
 // tastiera; i pulsanti funzionavano solo con l'accessibilità (sonda 52448962023). Questi sono 53 bit a uno, e ci stanno tutti i tipi.
@@ -306,7 +307,9 @@ function run(argv) {
     return area >= 0.9 * f.size.width * f.size.height;
   };
 
+  let attivaDal = Infinity, scarta = 0;
   function guarda() {
+    if (Date.now() < scarta) si.state = 0;                  // su macOS 26 il pulsante scatta al rilascio, su 15 quando si preme: si guarda sempre qui
     if (premuto(principale)) dici(d.fase === 'spento' ? { tipo: 'collega', indirizzo: campo.isHidden ? '' : ObjC.unwrap(campo.stringValue) } : { tipo: 'stacca' });
     if (premuto(rapporto)) dici({ tipo: 'rapporto' });
     if (premuto(ferma)) dici({ tipo: 'ferma-comando' });
@@ -353,7 +356,7 @@ function run(argv) {
   disponi();
   avanti();
 
-  let vista = 0, data = 0, attiva = false, attivaDal = Infinity;
+  let vista = 0, data = 0, attiva = false;
   const quando = () => { attivaDal = !(app.isActive && w.isKeyWindow) ? Infinity : attivaDal === Infinity ? Date.now() : attivaDal; };
   const nata = Date.now();
   const giro = () => {
@@ -361,11 +364,11 @@ function run(argv) {
       e = app.nextEventMatchingMaskUntilDateInModeDequeue(TUTTI, $.NSDate.distantPast, $.NSDefaultRunLoopMode, true)) {
       const tipo = Number(e.type);
       quando();
-      const appena = Date.now() - attivaDal < 500;
-      if (tipo !== 10 || !tasto(e)) app.sendEvent(e);
       // i pulsanti prendono anche il clic che porta davanti la finestra; «Accetta» e «Fai entrare» no: era per un'altra finestra
-      if (tipo === 1 && appena) { si.state = 0; if (!app.isActive) avanti(); }
-      if (d && (tipo === 1 || tipo === 10)) guarda();       // uno per volta: due clic nello stesso giro si annullerebbero
+      if (tipo === 1 || tipo === 10) scarta = tipo === 1 && Date.now() - attivaDal < 500 ? Date.now() + 3000 : 0;
+      if (tipo !== 10 || !tasto(e)) app.sendEvent(e);
+      if (scarta && tipo === 1 && !app.isActive) avanti();
+      if (d && [1, 2, 10].includes(tipo)) guarda();         // uno per volta: due clic nello stesso giro si annullerebbero
     }
     quando();
     const adesso = Date.now();
@@ -387,6 +390,7 @@ function run(argv) {
       if (!attiva && adesso - nata < 15000) { if (app.isActive) attiva = true; else avanti(); }      // all'apertura viene davanti da sola
       if (d && d.comandi && w.isVisible && !w.isMiniaturized) w.orderFrontRegardless;      // davanti anche alle finestre dello stesso livello
       if (siVede()) dici({ tipo: 'vista' });
+      if (SONDA) $.NSFileHandle.fileHandleWithStandardError.writeData($(`SONDA ${(adesso - nata) / 1000} visibile ${w.isVisible} ridotta ${w.isMiniaturized} nascosta ${app.isHidden} attiva ${app.isActive} key ${w.isKeyWindow} occlusione ${w.occlusionState} spazio ${w.isOnActiveSpace} livello ${w.level}\n`).dataUsingEncoding(4));
     }
     const s = v.bounds.size, m = s.width + 'x' + s.height;
     if (m !== misura) { misura = m; disponi(); }

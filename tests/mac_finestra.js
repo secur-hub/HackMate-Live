@@ -21,6 +21,11 @@ function run([cosa, che, y]) {
   if (cosa === 'batti') { se.keystroke(che); return 'ok'; }
   if (cosa === 'tasti') { for (const k of che.split(' ')) { if (k[0] === '+') se.keyCode(Number(k), { using: 'shift down' }); else se.keyCode(Number(k)); delay(0.4); } return 'ok'; }
   if (cosa === 'comando-q') { se.keystroke('q', { using: 'command down' }); return 'ok'; }
+  if (cosa === 'avvisi') {
+    return ['UserNotificationCenter', 'CoreServicesUIAgent', 'SecurityAgent', 'universalAccessAuthWarn'].map((n) => {
+      try { return n + ': ' + se.processes.byName(n).windows().map((f) => f.staticTexts().map((t) => t.value()).join(' / ') + ' [' + f.buttons().map((b) => b.name()).join('|') + ']').join(' || '); } catch (e) { return n + ': -'; }
+    }).join('\n');
+  }
   if (cosa === 'processi') return se.processes.whose({ backgroundOnly: false })().map((x) => { let n; try { n = x.windows().map((f) => f.name()).join('|'); } catch (e) { n = String(e); } return `${x.name()} ${x.unixId()} visibile ${x.visible()}: ${n}`; }).join('\n');
   const p = se.processes.whose({ name: { _contains: 'osascript' } });
   for (let i = 0; i < p.length; i++) {
