@@ -217,11 +217,17 @@ jobs:
           # prima = dnsapi e wineboot di Gcenx; si prova con la dnsapi.so di Gcenx, dove l'attesa si vede, e poi con la nostra
           O="arrack/engine/wine/Wine Devel.app/Contents/Resources/wine/lib/wine"; u=lib/wine/x86_64-unix/dnsapi.so
           cp -cR motore motore-nome; rm -f motore-nome/$u; cp "$O/x86_64-unix/dnsapi.so" motore-nome/$u; chmod 755 motore-nome/$u
-          bash tools/wine-unito/nome-guardia.sh 8 45 nome-grezzo.txt bash altri/office-minori/prova-nome.sh motore-nome uscita-prove registri/nome unito/motore/lib/wine "$O" "$PWD/unito/motore/$u" 2>&1 | tee nome.txt; e=${PIPESTATUS[0]}
+          # con il DNS muto si prova solo «dopo»: «prima» aspetta 30 secondi per ogni domanda, e in tanti minuti senza DNS GitHub dà il Mac per perso
+          N=altri/office-minori; sed 's/condizioni="normale cambiato muto"/condizioni="normale cambiato"/' $N/prova-nome.sh > $N/nome-rete.sh
+          sed 's/condizioni="normale cambiato muto"/condizioni="muto"/; s/for l in senza con; do metti/for l in con; do metti/' $N/prova-nome.sh > $N/nome-muto.sh
+          [ "$(diff $N/prova-nome.sh $N/nome-rete.sh | grep -c '^>')" = 1 ] && [ "$(diff $N/prova-nome.sh $N/nome-muto.sh | grep -c '^>')" = 3 ] || { echo "prova-nome.sh è cambiata"; exit 1; }
+          e=0; for q in rete muto; do
+            bash tools/wine-unito/nome-guardia.sh 8 25 nome-grezzo.txt bash $N/nome-$q.sh motore-nome uscita-prove registri/nome-$q unito/motore/lib/wine "$O" "$PWD/unito/motore/$u" 2>&1 | tee -a nome.txt; [ ${PIPESTATUS[0]} = 0 ] || e=1
+          done
           { echo '```'; cat nome.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: registri-nome, path: "nome.txt\nregistri/nome/*.txt\nregistri/nome/*.diff", retention-days: 14, if-no-files-found: ignore }
+        with: { name: registri-nome, path: "nome.txt\nregistri/nome-*/*.txt\nregistri/nome-*/*.diff", retention-days: 14, if-no-files-found: ignore }
 
   linux:     # le librerie Windows del motore unito sullo stesso Wine per Linux, dove la grafica la fa il processore
     needs: costruisci
