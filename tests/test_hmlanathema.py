@@ -1103,7 +1103,7 @@ class IntelScript(unittest.TestCase):
         self.assertEqual((kit / "mancanti").read_text().splitlines(),
                          ["corredo-cfl_base_no_intera_reteanawifi_audio-ioaudiohda.img.zst cfl||no||anawifi|ioaudiohda", "metal-pezzi -"])
         names = sorted(p.name for p in kit.glob("*.zst"))
-        self.assertEqual(len(names), 25, names)
+        self.assertEqual(len(names), 27, names)          # 25 più le due varianti da fisso cfl_3e9b0007 (F30)
         self.assertIn("skl_59120000_CD_intera_retere.img.zst", names, "the one after the failed one")
         self.assertIn("corredo-mancante: metal-pezzi -", out.stdout)
         self.assertIn("\n12\n", out.stdout, "80 lines of the log, not 15")
