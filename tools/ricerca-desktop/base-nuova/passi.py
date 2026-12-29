@@ -9,7 +9,8 @@ ATTESA: che cosa deve dire usbseen.txt alla fine («26 3,4»). Il criterio, deci
   si conta  lo spazio rimasto segnato come usato da nessuno che era di usbseen.txt, e lo stesso per i registri che il
             caricatore scrive già oggi a ogni avvio: dice se la correzione aggiunge un rischio nuovo o dello stesso tipo.
 Lascia in CARTELLA/guasti/N.raw una partizione per ogni tipo di guasto, da accendere davvero. Limite: un disco vero può
-scrivere in un altro ordine o rovinare il settore in corso, e qui non si vede."""
+scrivere in un altro ordine (anche perché tiene i dati nella sua memoria finché non gli si chiede di svuotarla) o rovinare
+il settore in corso, e qui non si vede."""
 import array
 import collections
 import struct
@@ -25,7 +26,9 @@ def leggi(nome, inizio, quanti):
     """(settore nella partizione, dati) di ogni scrittura nella partizione, in ordine"""
     with open(nome, "rb") as f:
         magic, _, _, lato = struct.unpack("<QQQI", f.read(28))
-        if magic != MAGIC:
+        if not magic:      # QEMU la scrive solo quando il disco viene «svuotato» o alla chiusura: spento di colpo resta a zero
+            lato = 512
+        elif magic != MAGIC:
             raise SystemExit("il registro delle scritture non si legge")
         f.seek(lato)
         while len(testa := f.read(lato)) == lato:
@@ -190,12 +193,12 @@ def main():
                   + ("; le due FAT sono diverse" if diverse else "") + ("; GUASTO: " + " | ".join(guai) if guai else ""))
         ultimo = tipo
         # uno stato da accendere per ogni tipo che tocca usbseen.txt, più il primo di ogni guasto
-        if (MIO in rotti or MIO in chi or guai or come in ("manca", "vuoto", "a metà (non vale)")) and tipo not in tipi:
-            tipi[tipo] = passo
+        if (MIO in rotti or MIO in chi or guai or rotti or come in ("manca", "vuoto", "a metà (non vale)")) and tipo not in tipi:
+            tipi[tipo] = (not (MIO in rotti or MIO in chi or guai or come in ("vuoto", "a metà (non vale)")), passo)      # prima i nostri
     (c / "guasti").mkdir(exist_ok=True)
     for x in (c / "guasti").glob("*.raw"):
         x.unlink()
-    da_salvare, img, passo = sorted(tipi.values())[:10], bytearray(base), 0
+    da_salvare, img, passo = {p for _, p in sorted(tipi.values())[:10]}, bytearray(base), 0
     for settore, dati in scritture:
         for k in range(len(dati) // 512):
             passo += 1
@@ -206,6 +209,7 @@ def main():
                 print(f"   passo {passo}, riletto da Linux: altri file " + ("CAMBIATI" if "altri file" in r.stdout else "uguali (SHA-256)"))
                 if "altri file" in r.stdout:
                     male["altri file cambiati per Linux"] += 1
+                    print("      " + "\n      ".join((c / "diff.txt").read_text(errors="replace").splitlines()[:6]))
     print(f"{passi} settori scritti, {len(storia)} stati diversi guardati")
     print("usbseen.txt negli stati: " + ", ".join(f"{k} {v}" for k, v in collections.Counter(x[3] for x in storia).items()))
     for p in sorted(massimo) or []:
