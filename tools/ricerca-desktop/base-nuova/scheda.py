@@ -18,6 +18,10 @@ def controlla(radice: Path, processori: str, rev: str, aggiunta: str = "") -> li
         male.append(f"Anathema {d['anathema']}")
     if not d["anathema"].get("correzioni"):
         male.append("mancano le correzioni")
+    if rev.startswith("070cf06") and d["anathema"].get("versione") != "0.1.5":
+        male.append("manca la versione di Anathema")
+    if "attesa_grafica" not in d or "patch" not in d["anathema"] or "patch_caricatore" not in d["anathema"]:
+        male.append("mancano attesa_grafica o le patch")
     if d["scelte"].get("processori") != processori:
         male.append(f"processori {d['scelte'].get('processori')}, attesi {processori}")
     vietate = [p for p in riga if p.startswith(("boot-uuid=", "anxwifi"))]

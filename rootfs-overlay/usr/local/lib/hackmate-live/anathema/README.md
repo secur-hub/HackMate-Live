@@ -67,7 +67,9 @@ strada sperimentale che lavora sul disco fisso.
 - `installato.py` — alla fine di `scrivi` mette nella EFI `\anathema\hackmate-installato.json`: versioni, scelte, i nostri
   file della EFI con grandezza e SHA-256, gli argomenti di avvio nostri (solo nomi ammessi), che cosa abbiamo messo (con SHA-256)
   o cambiato nel volume M27, l'impronta delle nostre correzioni (`patch_impronta`). Niente password, Wi-Fi,
-  seriali, UUID o nomi: `xargs*.txt` (e `xkc.bin` con `itlwm`) sono solo segnati «personale». Servirà ad aggiornare senza
+  seriali, UUID o nomi: `xargs*.txt` (e `xkc.bin` con `itlwm`) sono solo segnati «personale»; di quella collezione c'è solo
+  `sha256_senza_rete`, con il blocco della rete coperto, che non va messo in nessun rapporto. `patch` e `patch_caricatore`: le
+  correzioni usate davvero (`null` se non si sa). Servirà ad aggiornare senza
   reinstallare; F9 «Processori» lo tiene aggiornato. Se non si scrive l'installazione vale lo stesso.
 - `m27src-b2e6c1d.Cargo.lock` — alla versione fissata il `Cargo.lock` di m27src nel codice ufficiale
   è rimasto indietro rispetto alle dipendenze di `anathema-media` (aggiornamento automatico #80) e

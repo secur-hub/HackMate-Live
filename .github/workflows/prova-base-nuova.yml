@@ -10,6 +10,8 @@
 #   f9       copia nuova: la scheda del disco, F9 a un processore, avvio, F9 di nuovo a tutti, avvio
 #   vecchio  disco scritto dalla live 1.12 (Anathema d7a1104): registri, F9 e riparazione della EFI con la guida di oggi
 #   metal    chiavetta completa NUOVA (chiavetta_da): grafica Intel finta (HD 530) con Metal, e Safari con una pagina di prova (anche 3D)
+#   caricatore            «costruisci-in-alpine.sh caricatore», come nella chiavetta completa: senza la correzione 07 deve dare
+#                         lo stesso BOOTX64.EFI della copia, con la 07 uno nuovo; poi messo in immagini finte e riletto
 #   attesa-letta          la chiavetta 1.12: attesa_grafica.py su ogni caricatore, e che cosa fa il driver senza il servizio
 #   attesa-vecchio, attesa-senza-vecchio   grafica Intel finta con un disco d7a1104 e Metal: cinque programmi, con la
 #                         correzione dell'attesa e con i byte di Apple, contando i blocchi dello schermo
@@ -51,9 +53,34 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "accesa-vecchio", "dmg-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "secca"}, parti
-          print("parti=" + json.dumps([p for p in parti if p != "secca"]))
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "accesa-vecchio", "dmg-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "caricatore", "secca"}, parti
+          print("parti=" + json.dumps([p for p in parti if p not in ("secca", "caricatore")]))
           FINE
+      - name: Il caricatore, ricompilato come nella chiavetta completa
+        if: ${{ contains(inputs.parti, 'caricatore') }}
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -o pipefail; H=/tmp/hml; cp -R rootfs-overlay/usr/local/lib/hackmate-live/anathema $H; P=$H/patches/${NUOVA:0:7}; N=07-porte-usb-ricordate.patch
+          [ -f $P/$N ] || { git fetch -q --depth 1 origin prova/nuc-porte-sim; git show FETCH_HEAD:rootfs-overlay/usr/local/lib/hackmate-live/anathema/patches/${NUOVA:0:7}/$N > $P/$N; }
+          mv $P/$N /tmp/$N; mkdir -p /tmp/w
+          fai() { sudo docker run --rm -e ANATHEMA_REV="$NUOVA" -v /tmp/w:/work -v $H:/hml:ro alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh caricatore' | tail -4
+            I=$(sha256sum < /tmp/w/strumenti/bin/BOOTX64.EFI | cut -c1-64); }
+          fai; senza=$I
+          gh run download "$STRUMENTI_DA" -R "$GITHUB_REPOSITORY" -n "anathema-strumenti-$NUOVA" -D /tmp/strum; suo=$(sha256sum < /tmp/strum/bin/BOOTX64.EFI | cut -c1-64)
+          echo "senza la 07: $senza"; echo "quello di anathema-prova $STRUMENTI_DA: $suo"; cp /tmp/w/strumenti/bin/BOOTX64.EFI /tmp/senza.efi
+          mv /tmp/$N $P/$N; fai; con=$I; echo "con la 07: $con"
+          python3 -c "import sys; a, b = ('usbseen.txt'.encode('utf-16-le') in open(f, 'rb').read() for f in sys.argv[1:]); sys.exit(a or not b)" /tmp/senza.efi /tmp/w/strumenti/bin/BOOTX64.EFI
+          [ "$senza" = "$suo" ] || { cmp -l /tmp/senza.efi /tmp/strum/bin/BOOTX64.EFI | wc -l; ls -l /tmp/senza.efi /tmp/strum/bin/BOOTX64.EFI; echo "::error::il caricatore ricompilato è diverso da quello della copia"; exit 1; }
+          # le stesse funzioni, su immagini FAT vere: la copia, quella di prima e due del corredo
+          sudo apt-get update -qq; sudo apt-get install -y -qq mtools dosfstools zstd >/dev/null; sudo chown -R "$USER" /tmp/w; M=/tmp/w/m27; mkdir -p $M/stick $M/corredo
+          truncate -s 64M $M/stick/stick.img; mkfs.vfat -F 32 $M/stick/stick.img >/dev/null; mmd -i $M/stick/stick.img ::/EFI ::/EFI/BOOT; mcopy -i $M/stick/stick.img /tmp/senza.efi ::/EFI/BOOT/BOOTX64.EFI
+          cp $M/stick/stick.img $M/stick/stick.img.originale; zstd -q $M/stick/stick.img -o $M/corredo/vecchio.img.zst
+          { echo 'set -euo pipefail; W=/tmp/w T=/tmp/w/strumenti'; sed -n '/^patch_nomi() {/,/^corredo_segno() {/p' $H/costruisci-in-alpine.sh | sed '$d'; echo '"$@"'; } > $H/prova.sh
+          p() { ANATHEMA_REV=$NUOVA bash $H/prova.sh "$@"; }
+          [ "$(p caricatore_stato)" = copia ]; p caricatore_metti $M/stick/stick.img $M/stick/stick.img.originale; [ "$(p caricatore_stato)" = corretto ]
+          if p caricatori_uguali; then echo "::error::un caricatore vecchio nel corredo non è stato visto"; exit 1; fi
+          rm $M/corredo/vecchio.img.zst; zstd -q $M/stick/stick.img -o $M/corredo/nuovo.img.zst; p caricatori_uguali | tee /tmp/u; grep -q "$con" /tmp/u
+          echo "caricatore: senza la 07 uguale a quello della copia ($senza); con la 07 $con" >> "$GITHUB_STEP_SUMMARY"
       - name: Chiavette finte, senza macOS
         if: ${{ contains(inputs.parti, 'secca') }}
         run: |
