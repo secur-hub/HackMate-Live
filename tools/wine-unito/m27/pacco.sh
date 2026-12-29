@@ -1,6 +1,7 @@
 #!/bin/bash
-# Su un Mac: i due pacchetti per macOS 27 nel simulatore.   pacco.sh ARRACK UNITO MOTORI PROVE ALTRI USCITA
+# Su un Mac: i tre pacchetti per macOS 27 nel simulatore.   pacco.sh ARRACK UNITO MOTORI PROVE ALTRI USCITA
 #   velocita.tar.gz: Wine di Arrack con tre motori (arrack, veloce, unito) e le misure;  finestre.tar.gz: le finestre di altri processi
+#   disegno.tar.gz: il disegno dopo il cambio di misura e i blocchi, con il motore unito
 # Il ponte con Steam non c'è: la licenza dello Steamworks SDK non permette di metterlo in un file pubblico.
 set -euo pipefail
 Q=$(cd "$(dirname "$0")" && pwd); K="$Q/../../arrack-m27"; V="$Q/../../arrack-velocita"
@@ -30,4 +31,7 @@ f=$(cd "$(dirname "$(find "$G/finestre" -name win32u.so | head -1)")/../../.." &
 python3 "$Q/due-chiusa.py" "$F/due.c" > "$T/due.c"; $M/x86_64-w64-mingw32-clang -O2 -Wall -o "$P/due-x86_64.exe" "$T/due.c" -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid
 cp "$B/opengl-processore.dylib" "$P/"; cp "$Q/finestre.sh" "$P/utente.sh"
 
-for p in velocita finestre; do COPYFILE_DISABLE=1 tar czf "$U/$p.tar.gz" --uid 0 --gid 0 --uname root --gname wheel -C "$T/$p" .; done; ls -l "$U"
+P=$T/disegno; mkdir -p "$P"; for d in motore motore-pfx; do cp -cR "$T/finestre/$d" "$P/$d"; done
+cp "$B/blocco64.exe" "$P/blocco.exe"; cp "$B/opengl-processore.dylib" "$P/"; cp "$Q/disegno.sh" "$P/utente.sh"
+
+for p in velocita finestre disegno; do COPYFILE_DISABLE=1 tar czf "$U/$p.tar.gz" --uid 0 --gid 0 --uname root --gname wheel -C "$T/$p" .; done; ls -l "$U"

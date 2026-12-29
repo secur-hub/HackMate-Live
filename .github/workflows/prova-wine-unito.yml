@@ -22,6 +22,7 @@ env:
   VELOCE_DA: "52230743814"        # arrack-wine-veloce, il motore veloce da solo
   GH_TOKEN: "${{ github.token }}"
   FINESTRE_DA: "52232214411"      # wine-finestre, il motore con le sole finestre di altri processi, per confronto
+  PRIMA_DA: "52348156052"         # il motore unito di prima, senza le patch per il disegno perso, per confronto
   UNITO_DA: "52348156052"         # il giro da cui si prende il motore per macOS 27, e con «motore già pronto» nel messaggio del commit
 
 jobs:
@@ -67,9 +68,11 @@ jobs:
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o prove/prova-stampa${a#*:}.exe altri/office-minori/prova-stampa.cpp -lwinspool -lcomdlg32 -lgdi32 -luser32 -lshell32 -ladvapi32
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -municode -o prove/caratteri${a#*:}.exe tools/wine-unito/caratteri.cpp -ldwrite -lgdi32 -luser32 -luuid -lole32
             $M/${a%:*}-w64-mingw32-clang -O1 -Wall -Wno-parentheses -o prove/prova-cartelle${a#*:}.exe tools/wine-unito/prova-cartelle.c -lshell32 -luuid -lole32 -ladvapi32
+            $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -w -o prove/blocco${a#*:}.exe $F/blocco.cpp -ld3d11 -ldxgi -ld3dcompiler_47 -ldxguid -luuid -luser32
             $M/${a%:*}-w64-mingw32-clang -O2 -Wall -o prove/due-${a%:*}.exe $F/due.c -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid
           done
           clang -arch x86_64 -mmacosx-version-min=15.0 -fobjc-arc -O2 -Wno-deprecated-declarations -o prove/conta $F/conta.m -framework Foundation -framework CoreGraphics -framework ImageIO
+          clang -arch x86_64 -mmacosx-version-min=15.0 -fobjc-arc -O2 -Wno-deprecated-declarations -o prove/disegno-conta tools/wine-unito/disegno-conta.m -framework Foundation -framework CoreGraphics -framework ImageIO
           clang -arch x86_64 -mmacosx-version-min=15.0 -O1 -dynamiclib -Wno-deprecated-declarations -framework OpenGL -o prove/opengl-processore.dylib $F/opengl-processore.c
           tar czf prove.tgz prove
       - uses: actions/upload-artifact@v4
@@ -266,6 +269,41 @@ jobs:
         if: always()
         with: { name: registri-finestre, path: registri, retention-days: 14, if-no-files-found: ignore }
 
+  disegno:     # le tre patch per il disegno perso (riaggancio-win32u, riaggancio-winemac, wined3d-misura-prima-della-copia) in macOS 15
+    needs: costruisci
+    if: "!contains(github.event.head_commit.message, 'solo blocchi e testo')"
+    runs-on: macos-15-intel
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wine-unito, path: unito-pezzi }
+      - uses: actions/download-artifact@v4
+        with: { name: programmi-prove }
+      - name: Motore unito e motore unito di prima
+        run: |
+          bash tools/wine-unito/prendi.sh altri; tar xzf prove.tgz
+          for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
+          (cd arrack && bin/fetch-components && mkdir -p engine/wine && tar xf downloads/wine-devel-*.tar.xz -C engine/wine)
+          bash tools/wine-unito/scarica.sh "$PRIMA_DA" wine-unito prima-pezzi
+          for m in unito prima; do
+            mv $m-pezzi/motore/lib/wine-wined3d w3d-$m; bash altri/wine-finestre/motore.sh arrack "$PWD/$m" $m-pezzi/motore; cp -R w3d-$m $m/lib/wine-wined3d
+          done
+      - name: Copia, misure e blocchi, 64 bit
+        run: python3 tools/wine-unito/disegno.py unito unito prove registri copia:64:120 misure:64:120 muove:64:10 avvio:64:10 due:64:10 distrugge:64:10 distrugge-subito:64:10 uscite:64:10 uscite-sole:64:10 | tee esito-64.txt; exit ${PIPESTATUS[0]}
+      - name: Copia, misure e blocchi, 32 bit
+        if: always()
+        run: python3 tools/wine-unito/disegno.py unito unito prove registri copia:32:40 misure:32:40 muove:32:5 avvio:32:5 due:32:5 distrugge:32:5 distrugge-subito:32:5 uscite:32:5 uscite-sole:32:5 | tee esito-32.txt; exit ${PIPESTATUS[0]}
+      - name: Il motore di prima, solo per confronto
+        if: always()
+        run: python3 tools/wine-unito/disegno.py prima prima prove registri copia:64:40 misure:64:40 | tee esito-prima.txt || true
+      - name: Riepilogo
+        if: always()
+        run: "{ echo '```'; grep -hE '^(ok|NO) ' esito-*.txt; echo '```'; } | tee -a \"$GITHUB_STEP_SUMMARY\""
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registri-disegno, path: registri, retention-days: 14, if-no-files-found: ignore }
+
   misure:
     needs: costruisci
     runs-on: macos-15-intel
@@ -309,7 +347,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: I motori e i due pacchetti
+      - name: I motori e i tre pacchetti
         run: |
           for i in 1 2 3 4; do rm -rf arrack; git clone -q https://github.com/idiazraz/arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
           bash tools/wine-unito/prendi.sh altri
@@ -324,6 +362,8 @@ jobs:
         with: { name: m27-velocita, path: pacchi/velocita.tar.gz, retention-days: 3, compression-level: 0 }
       - uses: actions/upload-artifact@v4
         with: { name: m27-finestre, path: pacchi/finestre.tar.gz, retention-days: 3, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: m27-disegno, path: pacchi/disegno.tar.gz, retention-days: 3, compression-level: 0 }
 
   macos27:
     name: "macos27-${{ matrix.tipo }}"
@@ -336,6 +376,7 @@ jobs:
         include:
           - { tipo: velocita, cartella: hml-wine, daemon: org.hackmate.wine, da: tools/arrack-m27, segno: HMLWINE1, fine: "HMLWINE CHIUSO", minuti: 110 }
           - { tipo: finestre, cartella: hml-finestre, daemon: org.hackmate.finestre, da: altri/wine-finestre/m27, segno: HMLFIN1, fine: "HMLX SPENGERE", minuti: 90 }
+          - { tipo: disegno, cartella: hml-finestre, daemon: org.hackmate.finestre, da: altri/wine-finestre/m27, segno: HMLFIN1, fine: "HMLX SPENGERE", minuti: 130 }
     env:
       COPIA_DA: "51586887077"
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
@@ -429,7 +470,8 @@ jobs:
       - name: macOS 27 con Wine
         run: |
           Q=$PWD; cd /work; t0=$(date +%s); touch serial.log
-          if [ "$TIPO" = finestre ]; then sudo python3 -I "$Q/tools/wine-unito/m27/guarda.py" /work/serial.log /work/mon.sock /work > punti.txt 2>&1 & g=$!
+          case $TIPO in finestre) v="$Q/tools/wine-unito/m27/guarda.py";; disegno) v="$Q/altri/wine-finestre/m27/guarda2.py";; *) v=;; esac
+          if [ -n "$v" ]; then sudo python3 -I "$v" /work/serial.log /work/mon.sock /work > punti.txt 2>&1 & g=$!
           else ( while sleep 15; do sudo grep -aq "$FINE" serial.log && { sleep 15; echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1; break; }; done ) & g=$!; fi
           sudo docker run --rm --privileged --device /dev/kvm -v /work:/work -w /work alpine:3.25 sh -c '
             apk add -q --no-cache qemu-system-x86_64 ovmf >/dev/null; cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
@@ -442,7 +484,7 @@ jobs:
               -drive file=usb.raw,format=raw,if=none,id=usb -device usb-storage,bus=xhci.0,port=1,drive=usb,bootindex=0 \
               -drive file=wine.raw,format=raw,if=none,id=wine -device usb-storage,bus=xhci.0,port=2,drive=wine' \
             "$((MINUTI * 60))" "$CPU_QEMU" 2> qemu.log || true
-          sleep 3; sudo pkill -f guarda.py || true; kill $g 2>/dev/null || true
+          sleep 3; sudo pkill -f 'm27/guarda' || true; kill $g 2>/dev/null || true
           run=$(( $(date +%s) - t0 )); echo "acceso $((run / 60)) minuti e $((run % 60)) secondi"; head -5 qemu.log
           [ "$run" -ge 60 ] || { echo "::error::QEMU si è fermato subito"; exit 1; }
       - name: Risultati
@@ -450,13 +492,18 @@ jobs:
         run: |
           Q=$PWD; cd /work 2>/dev/null || exit 0; sudo chmod a+r serial.log 2>/dev/null || exit 0; sudo rm -f /work/f.ppm
           mkdir -p rapporto/registri; dd if=wine.raw bs=1M skip=3072 count=900 status=none | tar xzf - -C rapporto/registri 2>/dev/null || true
-          grep -aE 'HMLWINE|HMLX|HML-[a-z]+ HMLR|^HMLR' serial.log | tr -d '\r' | cut -c1-300 | tee righe.txt
+          grep -aE 'HMLWINE|HMLX|HMLB|HML-[a-z]+ HMLR|^HMLR' serial.log | tr -d '\r' | cut -c1-300 | tee righe.txt
           echo "== panic"; grep -a -m1 -A20 'panic(cpu' serial.log | cut -c1-200 || true
           cp serial.log qemu.log punti.txt rapporto/ 2>/dev/null || true; e=0
           if [ "$TIPO" = finestre ]; then
             cat punti.txt; { echo '```'; grep -E '^(CONTA|NO|  dopo)' punti.txt; grep 'dopo-la-chiusura' righe.txt; grep '^HMLR' righe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             # sei modi, 52 fasi; poi d3d11 altre dieci volte con ogni motore, nove fasi l'una
             grep -q 'CONTA unito: giuste 142 sbagliate 0' punti.txt || e=1
+          elif [ "$TIPO" = disegno ]; then
+            grep -v '^SI' punti.txt || true; { echo '```'; grep -v '^SI' punti.txt; awk '/^HMLB/{print $2, $3}' righe.txt | sort | uniq -c; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            # 240 casi di copia e 120 di misure, con al più uno in ritardo ogni 50; poi 70 prove dei blocchi
+            awk '/^CONTA/{if ($3=="SI") s+=$4; else if ($3=="TARDI") t+=$4; else p+=$4} END {print "disegno: giusti " s+0 ", in ritardo " t+0 ", persi " p+0; exit !(s+t==360 && p+0==0 && t<=7)}' punti.txt || e=1
+            awk '/^HMLB/{n++; if ($3!="ok") b++} END {print "prove finite bene " n-b " su " n+0; exit !(n==72 && b+0==0)}' righe.txt || e=1
           else
             python3 "$Q/tools/wine-unito/m27/dati.py" rapporto/registri > rapporto/macos27.json && python3 "$Q/tools/arrack-velocita/banco.py" tabella rapporto/macos27.json --base veloce --tutte || true
             { echo '```'; grep ESITO righe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; ! grep 'ESITO.*NO (' righe.txt || e=1
