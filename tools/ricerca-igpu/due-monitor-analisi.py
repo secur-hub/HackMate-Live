@@ -91,16 +91,17 @@ def main(p):
             if i.mnemonic in ("call", "jmp") and (b := bersaglio(i)):
                 dentro.setdefault(nomi[va], []).append(b)
                 chiamanti.setdefault(b, []).append((nomi[va], " ; ".join(j.mnemonic for j in ist[k + 1:k + 4])))
-    bersagli = [n for n in nomi.values() if "hwRegsNeedUpdate" in n]
+    funzioni = {v: n for v, n in nomi.items() if any(a <= v < a + m for a, m, _ in codice)}
+    bersagli = [n for n in funzioni.values() if "hwRegsNeedUpdate" in n]
     for n in bersagli:
-        va = next(v for v, x in nomi.items() if x == n)
+        va = next(v for v, x in funzioni.items() if x == n)
         ist, lunga = istruzioni(va)
         print(f"\n{n}\n  lunga {lunga} byte, {sum(i.mnemonic == 'ret' for i in ist)} uscite")
         print("  chiama:", ", ".join(dict.fromkeys(corto(b) for b in dentro.get(n, []))) or "nessuno per nome")
         for chi, dopo in chiamanti.get(n, []):
             print("  chiamata da", corto(chi), "| dopo:", dopo)
     for parte in ("hwSetMode", "LightUpTMDS", "hwUpdateDBuf", "AllocateDBuf", "hwSetupMemory"):
-        for n in sorted(x for x in nomi.values() if parte.lower() in x.lower()):
+        for n in sorted(x for x in funzioni.values() if parte.lower() in x.lower()):
             print(f"\n{corto(n)}\n  chiama:", ", ".join(dict.fromkeys(corto(b) for b in dentro.get(n, []))) or "-")
             print("  chiamata da:", ", ".join(dict.fromkeys(corto(c) for c, _ in chiamanti.get(n, []))) or "-")
     print("\nmemoria dello schermo, watermark, underrun, orologio:")
