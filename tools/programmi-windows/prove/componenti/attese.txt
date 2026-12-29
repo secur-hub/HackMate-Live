@@ -1,0 +1,26 @@
+# Esiti attesi dei programmi di prova dei componenti, scritti prima di provare.
+# Ogni riga: componente del catalogo, programma (dalla cartella dei programmi compilati), argomenti, esito PRIMA, esito DOPO.
+# PRIMA = ambiente appena creato, solo Wine (con Wine Mono e i caratteri liberi dell'app). DOPO = componente installato.
+# «NO» prima vuol dire: manca, oppure Wine usa la sua copia della libreria (il programma lo riconosce dall'intestazione
+# «Wine builtin DLL» in memoria), oppure gira con Wine Mono, oppure il nome «Arial» porta a un carattere libero.
+# I programmi .NET 8 si avviano con  C:\Program Files\dotnet\dotnet.exe  (la riga dice «dotnet:»).
+#
+# componente      programma               argomenti     prima  dopo
+vcrun2022         vcrun64.exe             2015          NO     ok
+vcrun2022         vcrun32.exe             2015          NO     ok
+vcrun2013         vcrun64.exe             2013          NO     ok
+vcrun2013         vcrun32.exe             2013          NO     ok
+vcrun2010         vcrun64.exe             2010          NO     ok
+vcrun2010         vcrun32.exe             2010          NO     ok
+d3dx9             directx64.exe           d3dx9         NO     ok
+d3dx9             directx32.exe           d3dx9         NO     ok
+d3dcompiler_47    directx64.exe           d3dcompiler   NO     ok
+d3dcompiler_47    directx32.exe           d3dcompiler   NO     ok
+xaudio2_7         xaudio64.exe            -             NO     ok
+xaudio2_7         xaudio32.exe            -             NO     ok
+msxml6            msxml64.exe             -             NO     ok
+msxml6            msxml32.exe             -             NO     ok
+corefonts         caratteri64.exe         -             NO     ok
+corefonts         caratteri32.exe         -             NO     ok
+dotnet48          prova-net48.exe         -             NO     ok
+dotnet8desktop    dotnet:prova-net8.dll   -             NO     ok
