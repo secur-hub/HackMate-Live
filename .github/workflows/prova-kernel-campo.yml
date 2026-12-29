@@ -14,7 +14,7 @@ jobs:
           F=/System/Library/PrivateFrameworks/DiskImages2.framework/DiskImages2
           echo "== quarantena in DiskImages2"; dyld_info -imports $F 2>/dev/null | grep -oE '_qtn_[a-z_]+' | sort -u | tr '\n' ' '; echo
           cd tools/monta-dmg; mkdir -p u
-          clang -arch x86_64 -mmacosx-version-min=13.0 -dynamiclib -install_name @executable_path/quarantena.dylib quarantena.c -o u/quarantena.dylib -L"$(xcrun --show-sdk-path)/usr/lib/system" -lquarantine || { echo "senza lquarantine nel percorso"; clang -arch x86_64 -mmacosx-version-min=13.0 -dynamiclib -install_name @executable_path/quarantena.dylib quarantena.c -o u/quarantena.dylib -undefined dynamic_lookup; }
+          clang -arch x86_64 -mmacosx-version-min=13.0 -dynamiclib -install_name @executable_path/quarantena.dylib quarantena.c -o u/quarantena.dylib -undefined dynamic_lookup || exit 1
           clang -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -framework Foundation monta-dmg.m u/quarantena.dylib -o u/monta-dmg || exit 1
           codesign -s - -f u/quarantena.dylib u/monta-dmg; otool -L u/quarantena.dylib
           mkdir n; echo ciao > n/ciao.txt
