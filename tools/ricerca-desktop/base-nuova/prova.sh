@@ -82,13 +82,32 @@ quale() { /usr/sbin/ioreg -w0 -r -c IOUSBHostDevice -d 1 2>/dev/null | grep -- '
 blocchi() { # blocchi NOME DA_QUANDO...: le volte che WindowServer dice di essere rimasto fermo da un secondo in su
   c=$1; shift; fermo 600 /usr/bin/log show "$@" --style compact --predicate 'process == "WindowServer"' >/tmp/hml-ws 2>/dev/null; riapri
   echo "HMLBN righe di WindowServer nel registro $(wc -l </tmp/hml-ws | tr -d ' ')"
-  grep -o 'callback delayed by [0-9.]*' /tmp/hml-ws | awk '$4 >= 1' >/tmp/hml-b; sort -k4 -rn /tmp/hml-b | head -20 | p "$c"
-  echo "HMLBN ESITO $c $(wc -l </tmp/hml-b | tr -d ' ')"; }
+  grep -o 'callback delayed by [0-9.]*' /tmp/hml-ws | awk '$4 >= 1' >/tmp/hml-b
+  echo "HMLBN ESITO $c $(wc -l </tmp/hml-b | tr -d ' ')"
+  # un blocco solo lascia molte righe, una per ogni lavoro rimasto in coda, scritte insieme quando finisce: dura quanto la più lunga.
+  # L'attesa di Apple è di 10 secondi (anche due o tre di fila): da 9 in su si contano a parte dagli altri ritardi
+  awk '/callback delayed by [0-9]/ {split($2, o, ":"); t = o[1] * 3600 + o[2] * 60 + o[3]; d = $0; sub(/.*callback delayed by /, "", d); d += 0; if (d < 1) next
+    if (!n || t - u > 1 || t < u) {if (n) print m, q, n; m = 0; n = 0; q = substr($2, 1, 8)} n++; u = t; if (d > m) m = d} END {if (n) print m, q, n}' /tmp/hml-ws >/tmp/hml-g
+  sort -rn /tmp/hml-g | head -12 | awk '{print "fermo " $1 " s, finito alle " $2 ", righe " $3}' | p "$c"
+  echo "HMLBN ESITO $c, attese da 10 secondi $(awk '$1 >= 9' /tmp/hml-g | wc -l | tr -d ' ')"
+  echo "HMLBN ESITO $c, ritardi più brevi $(awk '$1 < 9' /tmp/hml-g | wc -l | tr -d ' ')"; }
+memoria() { # una riga: MB del sistema, della grafica e del programma più grosso, e le immagini nuove arrivate allo schermo finto (le conta l'host)
+  v=$(/usr/bin/vm_stat | awk '/page size of/ {k = $8 / 1048576} /^Pages free/ {l = $3} /^Pages speculative/ {l += $3} /^Pages wired/ {w = $4} /occupied by compressor/ {c = $5} /^Anonymous pages/ {a = $3} END {printf "libera %d fissa %d programmi %d compressa %d", l * k, w * k, a * k, c * k}')
+  g=$(/usr/sbin/ioreg -w0 -r -c IOAccelerator -d 1 2>/dev/null | grep -o '"[A-Za-z ]*system memory[A-Za-z ()]*"=[0-9]*' | awk -F= '{gsub(/"/, "", $1); printf " %s %d", $1, $2 / 1048576}')
+  z=$(/usr/sbin/sysctl -n vm.swapusage | awk '{print $6}'); r=$(/bin/ps -axo rss=,comm= | sort -rn | head -3 | awk '{n = split($0, x, "/"); printf " %s=%d", (n > 1 ? x[n] : $2), $1 / 1024}')
+  i=$(/usr/bin/curl -s -m 5 $s/schermo); echo "HMLBN memoria $(dall) s: $v scambio $z livello $(/usr/sbin/sysctl -n kern.memorystatus_vm_pressure_level) |$g |$r | schermo ${i:-?}"; }
+schermo_fermo() { # una volta sola: che cosa sta aspettando WindowServer quando allo schermo non arriva più niente
+  echo "HMLBN schermo fermo da due minuti a $(dall) s"; fermo 60 /usr/bin/sample WindowServer 2 -mayDie -file /tmp/hml-s >/dev/null 2>&1
+  sed -n '/Call graph/,/Total number/p' /tmp/hml-s | grep -v '^ *$' | cut -c1-150 | head -45 | p campione
+  fermo 120 /usr/bin/log show --last 3m --style compact --predicate 'process == "WindowServer" AND (messageType == error OR messageType == fault)' 2>/dev/null \
+    | cut -c25- | sed -E 's/0x[0-9a-f]+/N/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -12 | p campione; }
 carico() { # otto minuti, un'ora con attesa-lunga: video e disegno in Safari, rete senza sosta e finestre aperte e chiuse, tutto insieme
   s=http://10.0.2.2:8099; f=/tmp/hml-c; rm -rf $f; mkdir -p $f; t0=$(dall)
   fermo 60 /usr/bin/curl -sf -m 50 -o /dev/null $s/ && echo "HMLBN ESITO carico rete SI" || echo "HMLBN ESITO carico rete NO"
   ( a=$(/bin/date +%s); while [ ! -e $f/basta ]; do sleep 1; b=$(/bin/date +%s); [ $((b - a)) -lt 5 ] || echo "tutto fermo $((b - a)) s" >>$f/fermi; a=$b; done ) &
-  ( while [ ! -e $f/basta ]; do /usr/bin/curl -s -m 60 -o /dev/null -w '%{size_download}\n' $s/dati >>$f/rete || sleep 2; done ) 2>/dev/null &
+  # rete sempre alla stessa velocità, se no chi ha la macchina più svelta ha anche più carico; e una riga di memoria al minuto
+  ( j=; q=0; while [ ! -e $f/basta ]; do memoria; if [ -n "$i" ] && [ "$i" = "$j" ]; then q=$((q + 1)); else q=0; fi; j=$i; [ $q != 2 ] || [ -e $f/visto ] || { touch $f/visto; schermo_fermo; }; sleep 60; done ) &
+  ( while [ ! -e $f/basta ]; do /usr/bin/curl -s -m 60 --limit-rate 5M -o /dev/null -w '%{size_download}\n' $s/dati >>$f/rete || sleep 2; done ) 2>/dev/null &
   /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a Safari $s/ 2>&1 | p carico; g=0
   while [ $(($(dall) - t0)) -lt $DURA ]; do
     for x in TextEdit Calculator 'System Information' Terminal; do /usr/bin/pkill -x "$x"; sleep 2; fermo 60 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a "$x" 2>&1 | p carico; sleep 6; done
@@ -116,6 +135,9 @@ breve) finestre; webkit ;;
 attesa)
   # quanto resta fermo lo schermo aprendo i programmi: lo scrive WindowServer nel registro di sistema
   u=$(/usr/bin/stat -f %Su /dev/console); n=$(/usr/bin/id -u "$u" 2>/dev/null); w=$(/usr/bin/pgrep -x WindowServer)
+  # nessuno tocca il mouse: senza questo dopo 20 minuti parte il salvaschermo, la sessione si blocca e il carico non si disegna più
+  /usr/bin/sudo -u "$u" /usr/bin/defaults -currentHost write com.apple.screensaver idleTime -int 0; /usr/bin/pmset -a displaysleep 0 sleep 0 | p energia
+  /usr/bin/caffeinate -dimsu -t 20000 >/dev/null 2>&1 &
   for x in TextEdit Calculator Safari 'System Information' Terminal; do riapri; t=$(dall)
     fermo 90 /bin/launchctl asuser "$n" /usr/bin/sudo -u "$u" /usr/bin/open -a "$x" 2>&1 | p "$x"; echo "HMLBN $x: open torna dopo $(($(dall) - t)) s"; sleep 40
     vivo "$x" && echo "HMLBN ESITO $x SI" || echo "HMLBN ESITO $x NO"; done
@@ -124,7 +146,10 @@ attesa)
   da=$(/bin/date '+%Y-%m-%d %H:%M:%S'); carico
   [ -n "$w" ] && [ "$w" = "$(/usr/bin/pgrep -x WindowServer)" ] && echo "HMLBN ESITO WindowServer dopo il carico SI" || echo "HMLBN ESITO WindowServer dopo il carico NO"
   blocchi 'blocchi sotto carico' --start "$da"
-  for c in AppleIntelFramebuffer IntelAccelerator IOAccelerator; do echo "$c: $(/usr/sbin/ioreg -w0 -r -c $c 2>/dev/null | grep -c -- '+-o')"; done | p istanze ;;
+  for c in AppleIntelFramebuffer IntelAccelerator IOAccelerator; do echo "$c: $(/usr/sbin/ioreg -w0 -r -c $c 2>/dev/null | grep -c -- '+-o')"; done | p istanze
+  # chi è stato chiuso per la memoria, e perché
+  for x in /Library/Logs/DiagnosticReports/JetsamEvent*.ips; do [ -f "$x" ] || continue
+    { grep -oE -m1 '"timestamp" ?: ?"[0-9: .-]*' "$x"; grep -m1 -o '"largestProcess" *: *"[^"]*"' "$x"; tr -d '\n' <"$x" | awk 'BEGIN {RS = "}"} /"reason"/ {print}' | grep -oE '"(name|reason|rpages|lifetimeMax)" *: *("[^"]*"|[0-9]+)' | head -40; } | tr '\n' ' ' | cut -c1-1500 | fold -w 210 | p memoria-finita; done ;;
 usb)
   for n in HMLFAT HMLEXFAT HMLHFS; do riapri; chiavetta $n; done
   # NTFS: macOS può non aprirla o aprirla in sola lettura; conta che il resto continui a rispondere
