@@ -1042,7 +1042,7 @@ class IntelScript(unittest.TestCase):
         self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_text(), "caricatore del corredo")
         self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
                          ["modello=skl", "piattaforma=59120000", "hdmi=CD", "rete=re", "memoria=", "metal=0",
-                          "audio=ioaudiohda", "opengl=0", "portatile=0", "senza_intel=0"])
+                          "audio=ioaudiohda", "opengl=0", "portatile=0", "senza_intel=0", "attesa=sconosciuta"])
         other = self.run_phase("echo mai; exit 9\n", licenses="", HML_HDMI="CD", HML_MEMORIA="", HML_RETE="re")
         self.assertEqual(other.returncode, 3, "Realtek without sound is not on the stick: it needs the licenses")
         (d / "anathema").write_text(hana.ANATHEMA_REV)
@@ -1076,7 +1076,7 @@ class IntelScript(unittest.TestCase):
         self.assertIn("dettaglio skl", (self.tmp / "w/logs/intel-driver.log").read_text())
         self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
                          ["modello=skl", "piattaforma=59120000", "hdmi=D", "rete=1", "memoria=19,9", "metal=0",
-                          "audio=", "opengl=0", "portatile=0", "senza_intel=0"])
+                          "audio=", "opengl=0", "portatile=0", "senza_intel=0", "attesa=sconosciuta"])
         self.assertNotIn("intel-opengl", (self.tmp / "w/logs/riepilogo.txt").read_text())
 
     def test_audio_one_driver_only(self):
