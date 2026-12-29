@@ -22,5 +22,5 @@ jobs:
             -device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=B" -monitor unix:/p/lx/mon.sock,server,nowait \
             -kernel lx/vmlinuz -initrd lx/initramfs-prova.gz -append "console=tty0 console=ttyS0,115200 fbcon=nodefer" 2> igd.log &
           sleep 25; for n in $(seq 40); do echo "screendump /p/lx/x.ppm igd" | sudo socat - UNIX-CONNECT:lx/mon.sock >/dev/null 2>&1 || true; sleep 3; done; wait || true
-          grep -a "hml-igd" igd.log | cut -c1-330 | tail -40; grep -a "=== prova\|card.*-" lx/serial.log | tail -12
+          grep -a "hml-igd" igd.log | cut -c1-330 | tail -40; grep -a "=== prova\|card.*-" lx/serial.log | tail -40
           grep -aq "monitor: formato PLANE_CTL" igd.log

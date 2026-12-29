@@ -26,7 +26,11 @@ sleep 40
 echo "=== prova: uscite" > /dev/ttyS0
 for c in /sys/class/drm/card*-*; do echo "$c $(cat $c/status) $(cat $c/enabled 2>/dev/null) $(head -c 200 $c/modes | tr '\n' ' ')" > /dev/ttyS0; done
 cat /sys/kernel/debug/dri/*/i915_display_info > /dev/ttyS0 2>&1
-dd if=/dev/urandom of=/dev/fb0 bs=64k 2>/dev/null; echo "=== prova: immagine riempita" > /dev/ttyS0
+{ echo "=== prova: fb: $(cat /proc/fb) | $(ls -l /dev/fb0 2>&1) | vt: $(cat /sys/class/vtconsole/*/name | tr '\n' ' ')"
+  dmesg | grep -iE 'fbdev|fbcon|frame buffer|Console: switching|i915.*(error|fail)|drm.*Initialized' | sed 's/^/=== prova: /'
+  if [ -c /dev/fb0 ]; then dd if=/dev/urandom of=/dev/fb0 bs=64k 2>&1 | sed 's/^/=== prova: dd /'
+    echo "=== prova: riletti dal framebuffer: $(dd if=/dev/fb0 bs=64k count=4 2>/dev/null | tr -d '\000' | wc -c) byte non zero su 262144"; fi
+} > /dev/ttyS0 2>&1
 echo "=== prova: fine" > /dev/ttyS0
 while true; do sleep 3600; done
 INITEND
