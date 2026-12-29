@@ -75,7 +75,7 @@ jobs:
           sudo apt-get update -qq; sudo apt-get install -y -qq mtools dosfstools zstd >/dev/null; sudo chown -R "$USER" /tmp/w; M=/tmp/w/m27; mkdir -p $M/stick $M/corredo
           truncate -s 64M $M/stick/stick.img; mkfs.vfat -F 32 $M/stick/stick.img >/dev/null; mmd -i $M/stick/stick.img ::/EFI ::/EFI/BOOT; mcopy -i $M/stick/stick.img /tmp/senza.efi ::/EFI/BOOT/BOOTX64.EFI
           cp $M/stick/stick.img $M/stick/stick.img.originale; zstd -q $M/stick/stick.img -o $M/corredo/vecchio.img.zst
-          { echo 'set -euo pipefail; W=/tmp/w T=/tmp/w/strumenti'; sed -n '/^caricatore_correzioni() {/,/^corredo_segno() {/p' $H/costruisci-in-alpine.sh | sed '$d'; echo '"$@"'; } > $H/prova.sh
+          { echo 'set -euo pipefail; W=/tmp/w T=/tmp/w/strumenti'; sed -n '/^patch_nomi() {/,/^corredo_segno() {/p' $H/costruisci-in-alpine.sh | sed '$d'; echo '"$@"'; } > $H/prova.sh
           p() { ANATHEMA_REV=$NUOVA bash $H/prova.sh "$@"; }
           [ "$(p caricatore_stato)" = copia ]; p caricatore_metti $M/stick/stick.img $M/stick/stick.img.originale; [ "$(p caricatore_stato)" = corretto ]
           if p caricatori_uguali; then echo "::error::un caricatore vecchio nel corredo non è stato visto"; exit 1; fi

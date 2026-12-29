@@ -1042,7 +1042,7 @@ class IntelScript(unittest.TestCase):
         self.assertEqual((self.tmp / "w/m27/stick/stick.img").read_text(), "caricatore del corredo")
         self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
                          ["modello=skl", "piattaforma=59120000", "hdmi=CD", "rete=re", "memoria=", "metal=0",
-                          "audio=ioaudiohda", "opengl=0", "portatile=0", "senza_intel=0", "attesa=sconosciuta"])
+                          "audio=ioaudiohda", "opengl=0", "portatile=0", "senza_intel=0", "attesa=sconosciuta", "patch="])
         other = self.run_phase("echo mai; exit 9\n", licenses="", HML_HDMI="CD", HML_MEMORIA="", HML_RETE="re")
         self.assertEqual(other.returncode, 3, "Realtek without sound is not on the stick: it needs the licenses")
         (d / "anathema").write_text(hana.ANATHEMA_REV)
@@ -1077,7 +1077,7 @@ class IntelScript(unittest.TestCase):
         patches.mkdir(parents=True)
         (patches / "03-x.patch").write_text("+++ b/tools/x.sh\n")
         text = (self.tmp / "hml/costruisci-in-alpine.sh").read_text(encoding="utf-8")
-        body = text[text.index("caricatore_correzioni() {"):text.index("corredo_segno() {")]
+        body = text[text.index("patch_nomi() {"):text.index("corredo_segno() {")]
         prog = ("set -euo pipefail\nexport MSYS_NO_PATHCONV=1\nW=w T=w/strumenti ANATHEMA_REV=" + hana.ANATHEMA_REV +
                 "\ntenta() { \"$@\"; }\nbash() { mkdir -p w/strumenti/bin; echo $1 $2 >>w/compilati; printf nuovo >w/strumenti/bin/BOOTX64.EFI; }\n"
                 # mtools and zstd on text files: an «image» is its loader
@@ -1096,6 +1096,12 @@ class IntelScript(unittest.TestCase):
         (stick / "stick.img.originale").write_text("prima")
         rc, out = fai("caricatore_aggiorna; caricatore_stato; caricatore_aggiorna")
         self.assertEqual((rc, out.splitlines()[-1]), (0, "corretto"), out)
+        self.assertEqual(fai("patch_scritte"), (0, "patch_caricatore=07-x.patch\n"), "the copy does not say its other patches")
+        (self.tmp / "w/m27/patch").write_text("03-x.patch\n")
+        self.assertEqual(fai("patch_scritte")[1], "patch=03-x.patch\npatch_caricatore=07-x.patch\n")
+        (self.tmp / "w/m27/intel.txt").write_text("patch=03-x.patch,07-x.patch\n")
+        self.assertEqual(fai("patch_scritte")[1], "patch_caricatore=07-x.patch\n", "intel.txt already has them")
+        self.assertEqual(fai("patch_nomi"), (0, "03-x.patch,07-x.patch\n"))
         self.assertEqual((self.tmp / "w/compilati").read_text().split(), ["hml/prog.sh", "caricatore"], "built once")
         self.assertEqual({p.name: p.read_text() for p in stick.iterdir()}, {"stick.img": "nuovo", "stick.img.originale": "nuovo"})
         kit.mkdir()
@@ -1121,7 +1127,7 @@ class IntelScript(unittest.TestCase):
         self.assertIn("dettaglio skl", (self.tmp / "w/logs/intel-driver.log").read_text())
         self.assertEqual((self.tmp / "w/m27/intel.txt").read_text().split(),
                          ["modello=skl", "piattaforma=59120000", "hdmi=D", "rete=1", "memoria=19,9", "metal=0",
-                          "audio=", "opengl=0", "portatile=0", "senza_intel=0", "attesa=sconosciuta"])
+                          "audio=", "opengl=0", "portatile=0", "senza_intel=0", "attesa=sconosciuta", "patch="])
         self.assertNotIn("intel-opengl", (self.tmp / "w/logs/riepilogo.txt").read_text())
 
     def test_audio_one_driver_only(self):

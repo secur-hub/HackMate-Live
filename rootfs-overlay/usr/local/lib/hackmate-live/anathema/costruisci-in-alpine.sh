@@ -334,13 +334,19 @@ patch_impronta() {  # quello che mettiamo noi in un caricatore: nomi e contenuto
 }
 # Il caricatore (BOOTX64.EFI) di una copia è compilato con le correzioni di quando è stata fatta. Se adesso ce n'è una che lo
 # cambia lo si ricompila e lo si mette nella copia: da lì lo prendono tutti, con o senza grafica Intel.
+patch_nomi() {  # le patch di questa versione, separate da virgole; con «caricatore» solo quelle che lo cambiano
+	local LC_ALL=C p n=; for p in "$(cd "$(dirname "$0")" && pwd)/patches/${ANATHEMA_REV:0:7}"/*.patch; do
+		[ -f "$p" ] || continue
+		[ "${1:-}" != caricatore ] || grep -qs '^+++ b/crates/anathema-xboot/src/' "$p" || continue
+		n=$n${n:+,}${p##*/}; done; printf '%s\n' "$n"
+}
 caricatore_correzioni() {  # l'impronta delle nostre correzioni al caricatore, vuota se non ce ne sono
 	local LC_ALL=C p; for p in "$(cd "$(dirname "$0")" && pwd)/patches/${ANATHEMA_REV:0:7}"/*.patch; do
 		! grep -qs '^+++ b/crates/anathema-xboot/src/' "$p" || cat "$p"; done | { grep . || true; } | sha256sum | grep -v '^e3b0c442' | cut -c1-16
 }
 caricatore_stato() {  # base = niente da correggere, corretto, copia = quello della copia, senza le correzioni di adesso
 	local c; c=$(caricatore_correzioni) || true
-	if [ -z "$c" ]; then echo base; elif [ "$(cat "$W/m27/caricatore" 2>/dev/null)" = "$c" ]; then echo corretto; else echo copia; fi
+	if [ -z "$c" ]; then echo base; elif [ "$(head -n 1 "$W/m27/caricatore" 2>/dev/null)" = "$c" ]; then echo corretto; else echo copia; fi
 }
 caricatore_impronta() { MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/EFI/BOOT/BOOTX64.EFI - | sha256sum | cut -c1-64; }      # IMMAGINE
 caricatore_metti() {  # caricatore_metti IMMAGINE...: quello appena compilato, su una copia dell'immagine e poi cambio di nome
@@ -350,7 +356,15 @@ caricatore_metti() {  # caricatore_metti IMMAGINE...: quello appena compilato, s
 			[ "$(caricatore_impronta "$i.tmp")" = "$vuole" ] && mv "$i.tmp" "$i" || { rm -f "$i.tmp"; return 1; }
 		echo "$(basename "$i"): caricatore con le nostre correzioni (${vuole:0:16})"
 	done
-	caricatore_correzioni >"$W/m27/caricatore"
+	caricatore_segna
+}
+caricatore_segna() {  # con quali correzioni è compilato il caricatore della copia: impronta e nomi
+	{ caricatore_correzioni || echo; patch_nomi caricatore; } >"$W/m27/caricatore"
+}
+patch_scritte() {  # le patch usate davvero per quello che si scrive sul disco, per la scheda; niente riga se non si sa
+	local m=$W/m27
+	if grep -qs '^patch=' "$m/intel.txt"; then :; elif [ -f "$m/patch" ]; then echo "patch=$(cat "$m/patch")"; fi
+	[ ! -f "$m/caricatore" ] || echo "patch_caricatore=$(sed -n 2p "$m/caricatore")"
 }
 caricatore_aggiorna() {  # se serve: compila e mette
 	[ "$(caricatore_stato)" = copia ] || return 0
@@ -553,7 +567,8 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 		rm -f "$M/trustcache.bin" "$M/trustcache.tsv"
 		[ -f "$N/trustcache.bin" ] && mv -f "$N/trustcache.bin" "$M/"
 		mv -f "$N/copia-rev" "$M/"
-		rm -f "$M/caricatore"; [ ! -f "$N/caricatore" ] || mv -f "$N/caricatore" "$M/"      # quali correzioni ha quello di questa copia
+		# con quali nostre correzioni è stata fatta questa copia, se lo dice
+		for f in caricatore patch; do rm -f "$M/$f"; [ ! -f "$N/$f" ] || mv -f "$N/$f" "$M/"; done
 		for f in user password; do [ -f "$N/credentials/$f" ] && mv -f "$N/credentials/$f" "$M/credentials/"; done
 		chmod 600 "$M/credentials/password" 2>/dev/null || true ;;
 	programmi)
@@ -680,7 +695,7 @@ if [ "$FASE" = scrivi ]; then
 		fi
 	fi
 	# che cosa c'è davvero su questo disco: la guida lo dice alla fine (hmlanathema.written_drivers)
-	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; echo "accesso=$accesso"; echo "caricatore=$(caricatore_stato)"; } >"$M/scritto.txt"
+	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; echo "accesso=$accesso"; echo "caricatore=$(caricatore_stato)"; patch_scritte; } >"$M/scritto.txt"
 	# lo stesso, con le versioni e l'elenco dei file, resta anche sul disco: serve per aggiornarlo senza reinstallare
 	if passo usb-installato env HML_ESP="$W/esp" HML_CORREZIONI="$(patch_impronta)" python3 -I "$(cd "$(dirname "$0")" && pwd)/installato.py" scrivi "$DEV@@20480" "$M"
 	then echo "installato=1" >>"$M/scritto.txt"
@@ -787,9 +802,9 @@ if [ "$FASE" = intel ]; then
 	[ "${HML_ATTESA_GRAFICA:-1}" != 0 ] || python3 -I "$AG" immagine togli "$M/stick/stick.img" || true
 	attesa=$(python3 -I "$AG" immagine stato "$M/stick/stick.img" 2>/dev/null) || true
 	# la guida legge da qui che cosa c'è nel caricatore (e, con metal=1 e opengl=1, che cosa va nel disco)
-	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\naudio=%s\nopengl=%s\nportatile=%s\nsenza_intel=%s\nattesa=%s\n' \
+	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\naudio=%s\nopengl=%s\nportatile=%s\nsenza_intel=%s\nattesa=%s\npatch=%s\n' \
 		"${HML_MODELLO:-cfl}" "${HML_IGPU:-}" "${HML_HDMI:-}" "${HML_RETE:-0}" "${HML_MEMORIA:-}" "$metal" "$(audio_nome)" "$gl" \
-		"$(portatile_valore)" "${HML_SENZA_INTEL:-0}" "${attesa:-sconosciuta}" >"$M/intel.txt"
+		"$(portatile_valore)" "${HML_SENZA_INTEL:-0}" "${attesa:-sconosciuta}" "$(patch_nomi)" >"$M/intel.txt"      # il corredo vale solo con le stesse patch
 	[ $esito = 0 ] || { echo "driver Intel nel caricatore, ma Metal non è pronto"; exit $esito; }
 	log "fatto: driver Intel nel caricatore"
 	exit 0
@@ -982,7 +997,7 @@ rm -rf "$M/stick/stick.img.originale" "$M/intel.txt" "$M/gl"   # il caricatore s
 CPUS=$(cpu_valore) || exit 2
 case $CPUS in ""|1) ;; *) export M27_CPUS=0; log "processori: $CPUS (M27_CPUS=0 al passo 70)" ;; esac
 passo 70-stick ./70-stick-portable.sh
-caricatore_correzioni >"$M/caricatore" || true      # il caricatore compilato qui le ha
+caricatore_segna; patch_nomi >"$M/patch"      # tutto quello che è compilato qui le ha
 case $CPUS in ""|1|tutti) ;; *) passo 70-processori cpu_caricatore "$M/stick/stick.img" || exit 7 ;; esac
 [ "${SKIP_BOOT:-0}" = 1 ] || passo 90-boot env SECS="${BOOT_SECS:-900}" ./90-boot.sh || true
 # Risultato dell'avvio: quante schermate e il testo che il caricatore lascia sulla chiavetta (niente immagini).

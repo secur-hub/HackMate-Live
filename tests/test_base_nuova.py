@@ -143,7 +143,8 @@ class Scheda(unittest.TestCase):
         (self.efi / "anathema/xkernel").write_bytes(b"kernel")
         (self.efi / "anathema/xargs.txt").write_text("-v dart=0 boot-uuid=VALORE-UNICO serial=3\n")
         self.card = {
-            "formato": 1, "anathema": {"commit": hana.ANATHEMA_REV, "certo": True, "correzioni": "abc"},
+            "formato": 1, "anathema": {"commit": hana.ANATHEMA_REV, "certo": True, "correzioni": "abc", "versione": "0.1.5",
+                                       "patch": None, "patch_caricatore": None}, "attesa_grafica": "corretta",
             "scelte": {"processori": "tutti"}, "argomenti": ["-v", "dart=0", "serial=3"],
             "efi": [{"file": "anathema/xkernel", "byte": 6, "sha256": hashlib.sha256(b"kernel").hexdigest()}],
             "volume": [{"pezzo": "prova", "come": "messo", "sha256": "0" * 64}]}
