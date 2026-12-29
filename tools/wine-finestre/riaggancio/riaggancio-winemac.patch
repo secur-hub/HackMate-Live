@@ -6,52 +6,70 @@ Tipo:    codice vero
 Per:     Wine 11.23 con le due correzioni di Arrack e le patch 48, 49 e 50 di tools/office-patch, che vanno prima
 Che cosa fa:
   Un disegno solo, fatto subito dopo che la finestra cambia misura o si mostra, si perdeva quasi sempre: la finestra restava vuota fino al
-  disegno seguente. Quando la vista ricompare Wine le riaggancia il contesto OpenGL, e così dimentica la misura della superficie: alla
-  presentazione la trovava cambiata e rifaceva la superficie, vuota, dopo il disegno e prima di mostrarlo. Ora il riaggancio la conserva,
-  e se arriva quando il disegno è già fatto prima lo mostra. È un difetto di Wine, non della 48. Da ricompilare è winemac.so.
+  disegno seguente. Wine rifà la superficie di OpenGL, vuota, quando cambia la misura o quando la vista ricompare, e il programma può aver
+  già disegnato. Ora il disegno si copia da parte e si rimette nella superficie nuova. Si rimettono anche vista e ritaglio, che macOS porta
+  alla misura della finestra anche se il programma sta disegnando in un altro buffer. Il riaggancio conserva la misura della superficie.
+  Non si conservano i buffer multicampionati. È un difetto di Wine, non della 48. Da ricompilare è winemac.so.
 
---- a/dlls/winemac.drv/cocoa_opengl.h
-+++ b/dlls/winemac.drv/cocoa_opengl.h
-@@ -26,11 +26,13 @@
-     NSView* latentView;
-     BOOL needsUpdate;
-     BOOL needsReattach;
-+    BOOL frameDrawn;
- 
-     GLint backing_size[2];
- }
- 
- @property BOOL needsUpdate;
- @property BOOL needsReattach;
-+@property BOOL frameDrawn;
- 
- @end
 --- a/dlls/winemac.drv/cocoa_opengl.m
 +++ b/dlls/winemac.drv/cocoa_opengl.m
-@@ -35,13 +35,14 @@
+@@ -29,12 +29,49 @@
+ #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
+ 
+ 
++/* macdrv.h leaves out the declarations of the functions of OpenGL.framework */
++extern void glBindFramebuffer(GLenum, GLuint);
++extern void glBindRenderbuffer(GLenum, GLuint);
++extern void glBlitFramebuffer(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
++extern void glDeleteFramebuffers(GLsizei, const GLuint*);
++extern void glDeleteRenderbuffers(GLsizei, const GLuint*);
++extern void glDisable(GLenum);
++extern void glDrawBuffer(GLenum);
++extern void glEnable(GLenum);
++extern void glFlush(void);
++extern void glFramebufferRenderbuffer(GLenum, GLenum, GLenum, GLuint);
++extern void glGenFramebuffers(GLsizei, GLuint*);
++extern void glGenRenderbuffers(GLsizei, GLuint*);
++extern void glGetIntegerv(GLenum, GLint*);
++extern GLboolean glIsEnabled(GLenum);
++extern void glReadBuffer(GLenum);
++extern void glRenderbufferStorage(GLenum, GLenum, GLsizei, GLsizei);
++extern void glScissor(GLint, GLint, GLsizei, GLsizei);
++extern void glViewport(GLint, GLint, GLsizei, GLsizei);
++
++/* What macOS loses when the surface of a context is recreated or attached again */
++struct saved_frame
++{
++    BOOL  valid;
++    GLint viewport[4];
++    GLint scissor[4];
++    GLint size[2];
++    GLint buffer;       /* GL_BACK, or GL_FRONT when there's only one */
++    GLuint framebuffer; /* 0 if the frame couldn't be saved */
++    GLuint renderbuffer;
++};
++
++
+ @interface WineOpenGLContext ()
+ @property (retain, nonatomic) NSView* latentView;
+ @property (nullable, weak) NSView *view;    /* redeclare this to avoid NSOpenGLContext's deprecation warnings */
  
      + (NSView*) dummyView;
      - (void) wine_updateBackingSize:(const CGSize*)size;
 +    - (void) reattachView;
++    - (BOOL) surfaceChangesForSize:(const CGSize*)size;
++    - (void) saveFrame:(struct saved_frame*)frame;
++    - (void) restoreFrame:(struct saved_frame*)frame;
  
  @end
  
- 
- @implementation WineOpenGLContext
- @dynamic view;
--@synthesize latentView, needsUpdate, needsReattach;
-+@synthesize latentView, needsUpdate, needsReattach, frameDrawn;
- 
-     - (void) dealloc
-     {
-@@ -196,6 +197,20 @@
+@@ -196,6 +233,126 @@
          [self clearDrawable];
      }
  
-+    /* Clearing the drawable forgets the backing size.  Set it again before
-+       attaching the view.  Otherwise the next flush would find it changed and
-+       recreate the surface, after the frame has been drawn and before it's
-+       shown, and the window would stay empty until the next frame. */
++    /* Clearing the drawable forgets the backing size. Set it again before
++       attaching the view, otherwise the next flush would find it changed and
++       recreate the surface once more. */
 +    - (void) reattachView
 +    {
 +        NSView* view = [[[self view] retain] autorelease];
@@ -62,82 +80,205 @@ Che cosa fa:
 +        [self setView:view];
 +    }
 +
++    - (BOOL) surfaceChangesForSize:(const CGSize*)size
++    {
++        int view_backing[2];
++
++        if (size && size->width && size->height &&
++            (backing_size[0] != (GLint)size->width || backing_size[1] != (GLint)size->height))
++            return TRUE;
++        return macdrv_get_view_backing_size((WineContentView *)[self view], view_backing) &&
++               (view_backing[0] != backing_size[0] || view_backing[1] != backing_size[1]);
++    }
++
++    /* The surface is recreated, empty, when its size changes or when the view
++       is shown again. The application doesn't know, and may have already drawn
++       its frame: if it's lost, the window stays empty until the next one. macOS
++       also resets the viewport and the scissor box to the size of the window,
++       even while the application is drawing to a framebuffer of its own.
++       Save them all before that; -restoreFrame: must follow. It does nothing
++       if they've been saved already, or if this isn't the thread which is
++       drawing with this context. */
++    - (void) saveFrame:(struct saved_frame*)frame
++    {
++        GLint renderbuffer, read_framebuffer, draw_framebuffer, read_buffer, samples = 0, doublebuffer = 0;
++        GLboolean scissor, srgb;
++        NSView* view = [self view];
++
++        if (frame->valid || [NSThread isMainThread] || CGLGetCurrentContext() != self.CGLContextObj) return;
++        if (!view || view == [[self class] dummyView]) return;
++
++        frame->valid = TRUE;
++        glGetIntegerv(GL_VIEWPORT, frame->viewport); /* empty until the first surface */
++        glGetIntegerv(GL_SCISSOR_BOX, frame->scissor);
++
++        frame->size[0] = backing_size[0];
++        frame->size[1] = backing_size[1];
++        if (!frame->size[0] || !frame->size[1]) return;
++
++        glGetIntegerv(GL_RENDERBUFFER_BINDING, &renderbuffer);
++        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_framebuffer);
++        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_framebuffer);
++        glBindFramebuffer(GL_FRAMEBUFFER, 0);
++        glGetIntegerv(GL_SAMPLES, &samples);
++        glGetIntegerv(GL_DOUBLEBUFFER, &doublebuffer);
++        frame->buffer = doublebuffer ? GL_BACK : GL_FRONT;
++
++        if (!samples) /* a multisampled buffer can't be put back with a blit */
++        {
++            glGenRenderbuffers(1, &frame->renderbuffer);
++            glBindRenderbuffer(GL_RENDERBUFFER, frame->renderbuffer);
++            glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, frame->size[0], frame->size[1]);
++            glGenFramebuffers(1, &frame->framebuffer);
++            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, frame->framebuffer);
++            glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, frame->renderbuffer);
++
++            if ((scissor = glIsEnabled(GL_SCISSOR_TEST))) glDisable(GL_SCISSOR_TEST);
++            if ((srgb = glIsEnabled(GL_FRAMEBUFFER_SRGB))) glDisable(GL_FRAMEBUFFER_SRGB);
++            glGetIntegerv(GL_READ_BUFFER, &read_buffer);
++            glReadBuffer(frame->buffer);
++            glBlitFramebuffer(0, 0, frame->size[0], frame->size[1], 0, 0, frame->size[0], frame->size[1],
++                              GL_COLOR_BUFFER_BIT, GL_NEAREST);
++            glReadBuffer(read_buffer);
++            if (srgb) glEnable(GL_FRAMEBUFFER_SRGB);
++            if (scissor) glEnable(GL_SCISSOR_TEST);
++        }
++
++        glBindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
++        glBindFramebuffer(GL_READ_FRAMEBUFFER, read_framebuffer);
++        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw_framebuffer);
++        glFlush();
++    }
++
++    - (void) restoreFrame:(struct saved_frame*)frame
++    {
++        GLint read_framebuffer, draw_framebuffer, draw_buffer;
++        GLboolean scissor, srgb;
++
++        if (!frame->valid) return;
++
++        [self makeCurrentContext]; /* it's current already, but this is where the new surface gets known */
++
++        if (frame->framebuffer)
++        {
++            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_framebuffer);
++            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_framebuffer);
++            glBindFramebuffer(GL_READ_FRAMEBUFFER, frame->framebuffer);
++            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
++
++            if ((scissor = glIsEnabled(GL_SCISSOR_TEST))) glDisable(GL_SCISSOR_TEST);
++            if ((srgb = glIsEnabled(GL_FRAMEBUFFER_SRGB))) glDisable(GL_FRAMEBUFFER_SRGB);
++            glGetIntegerv(GL_DRAW_BUFFER, &draw_buffer);
++            glDrawBuffer(frame->buffer);
++            glBlitFramebuffer(0, 0, frame->size[0], frame->size[1], 0, 0, frame->size[0], frame->size[1],
++                              GL_COLOR_BUFFER_BIT, GL_NEAREST);
++            glDrawBuffer(draw_buffer);
++            if (srgb) glEnable(GL_FRAMEBUFFER_SRGB);
++            if (scissor) glEnable(GL_SCISSOR_TEST);
++
++            glBindFramebuffer(GL_READ_FRAMEBUFFER, read_framebuffer);
++            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw_framebuffer);
++            glDeleteFramebuffers(1, &frame->framebuffer);
++            glDeleteRenderbuffers(1, &frame->renderbuffer);
++        }
++
++        if (!frame->viewport[2] || !frame->viewport[3]) return;
++        glViewport(frame->viewport[0], frame->viewport[1], frame->viewport[2], frame->viewport[3]);
++        glScissor(frame->scissor[0], frame->scissor[1], frame->scissor[2], frame->scissor[3]);
++    }
++
      - (void) removeFromViews:(BOOL)removeViews
      {
          if ([self view])
-@@ -341,9 +356,14 @@
+@@ -248,6 +405,40 @@
+ }
+ 
+ /***********************************************************************
++ *              update_opengl_context
++ *
++ * Apply what the main thread asked for, see macdrv_update_opengl_context().
++ */
++static void update_opengl_context(WineOpenGLContext *context, struct saved_frame *frame)
++{
++    if (context.needsUpdate)
++    {
++        BOOL reattach = context.needsReattach;
++        context.needsUpdate = FALSE;
++        context.needsReattach = FALSE;
++        if (context.latentView)
++        {
++            [context setView:context.latentView];
++            context.latentView = nil;
++
++            [context resetSurfaceIfBackingSizeChanged];
++        }
++        else
++        {
++            if (reattach)
++            {
++                [context saveFrame:frame];
++                [context reattachView];
++            }
++            else OnMainThread(^{
++                [context update];
++            });
++            [context resetSurfaceIfBackingSizeChanged];
++        }
++    }
++}
++
++/***********************************************************************
+  *              macdrv_make_context_current
+  */
+ void macdrv_make_context_current(WineOpenGLContext *context, WineContentView *view, CGRect r)
+@@ -258,8 +449,12 @@
+     {
+         if (view == (WineContentView *)[context view] || view == (WineContentView *)[context latentView])
          {
-             if (reattach)
-             {
++            struct saved_frame frame = {0};
++
++            if ([context surfaceChangesForSize:&r.size]) [context saveFrame:&frame];
+             [context wine_updateBackingSize:&r.size];
+-            macdrv_update_opengl_context(context);
++            update_opengl_context(context, &frame);
++            [context restoreFrame:&frame];
+         }
+         else
+         {
+@@ -325,32 +520,11 @@
+ {
+ @autoreleasepool
+ {
+-    if (context.needsUpdate)
+-    {
+-        BOOL reattach = context.needsReattach;
+-        context.needsUpdate = FALSE;
+-        context.needsReattach = FALSE;
+-        if (context.latentView)
+-        {
+-            [context setView:context.latentView];
+-            context.latentView = nil;
++    struct saved_frame frame = {0};
+ 
+-            [context resetSurfaceIfBackingSizeChanged];
+-        }
+-        else
+-        {
+-            if (reattach)
+-            {
 -                NSView* view = [[context.view retain] autorelease];
 -                [context clearDrawableLeavingSurfaceOnScreen];
 -                context.view = view;
-+                /* The surface is about to be detached, with the frame that has
-+                   just been drawn to it. Show it first. */
-+                if (context.frameDrawn)
-+                {
-+                    context.frameDrawn = FALSE;
-+                    [context flushBuffer];
-+                }
-+                [context reattachView];
-             }
-             else OnMainThread(^{
-                 [context update];
-@@ -368,3 +388,33 @@
-     [context flushBuffer];
+-            }
+-            else OnMainThread(^{
+-                [context update];
+-            });
+-            [context resetSurfaceIfBackingSizeChanged];
+-        }
+-    }
++    if (context.needsUpdate && [context surfaceChangesForSize:NULL]) [context saveFrame:&frame];
++    update_opengl_context(context, &frame);
++    [context restoreFrame:&frame];
  }
  }
-+
-+/***********************************************************************
-+ *              macdrv_begin_opengl_swap
-+ *
-+ * Tells that a whole frame has been drawn, and has to be shown before
-+ * anything that would lose it.  macdrv_end_opengl_swap() must follow.
-+ */
-+void macdrv_begin_opengl_swap(WineOpenGLContext *context)
-+{
-+    context.frameDrawn = TRUE;
-+}
-+
-+/***********************************************************************
-+ *              macdrv_end_opengl_swap
-+ *
-+ * Shows the frame, unless it has been shown since
-+ * macdrv_begin_opengl_swap().
-+ */
-+void macdrv_end_opengl_swap(WineOpenGLContext *context)
-+{
-+@autoreleasepool
-+{
-+    macdrv_update_opengl_context(context);
-+    if (context.frameDrawn)
-+    {
-+        context.frameDrawn = FALSE;
-+        [context flushBuffer];
-+    }
-+}
-+}
---- a/dlls/winemac.drv/macdrv_cocoa.h
-+++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -537,6 +537,8 @@
- extern void macdrv_update_opengl_context(WineOpenGLContext *context);
- extern void macdrv_clear_opengl_backing_size(WineOpenGLContext *context);
- extern void macdrv_flush_opengl_context(WineOpenGLContext *context);
-+extern void macdrv_begin_opengl_swap(WineOpenGLContext *context);
-+extern void macdrv_end_opengl_swap(WineOpenGLContext *context);
  
- 
- /* systray / status item */
---- a/dlls/winemac.drv/opengl.c
-+++ b/dlls/winemac.drv/opengl.c
-@@ -2246,8 +2246,9 @@
- 
-     if (context)
-     {
-+        macdrv_begin_opengl_swap(context->context);
-         macdrv_context_select_drawable(context, base);
--        macdrv_flush_opengl_context(context->context);
-+        macdrv_end_opengl_swap(context->context);
-     }
-     client_surface_present(base->client);
-     return TRUE;

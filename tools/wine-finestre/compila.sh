@@ -1,9 +1,10 @@
 #!/bin/bash
 # Compila win32u.so e winemac.so di Wine 11.23 con le correzioni di Arrack e le nostre.
 # Stesso metodo di tools/arrack/wine-corretto.sh; ntdll.so e wineserver restano quelli già pronti.
-#   compila.sh CARTELLA_ARRACK USCITA      (Mac Intel; prima serve bin/fetch-components)
+#   compila.sh CARTELLA_ARRACK USCITA [patch…]      (prima serve bin/fetch-components; con un elenco di patch si usano quelle, in ordine, al posto delle nostre)
 set -euo pipefail
-qui=$(cd "$(dirname "$0")" && pwd); arrack=$(cd "$1" && pwd); mkdir -p "$2"; uscita=$(cd "$2" && pwd)
+qui=$(cd "$(dirname "$0")" && pwd); arrack=$(cd "$1" && pwd); mkdir -p "$2"; uscita=$(cd "$2" && pwd); shift 2
+elenco=(); for p in "$@"; do elenco+=("$(cd "$(dirname "$p")" && pwd)/$(basename "$p")"); done; [ $# -gt 0 ] || elenco=("$qui"/wine-11.23-*.patch "$qui"/esperimento-*.patch)
 W="$arrack/deps-finestre"; mkdir -p "$W/lib" "$W/inc"; cd "$W"
 prendi() { # sha256 url
     local f=${2##*/}
@@ -29,7 +30,7 @@ ls -lL lib
 
 echo "== correzioni"
 for p in darwin-msync display-lock; do patch -d wine-11.23 -p1 --forward < "$arrack/patches/wine-11.23-$p.patch"; done
-for p in "$qui"/wine-11.23-*.patch "$qui"/esperimento-*.patch; do [ ! -f "$p" ] || { basename "$p"; patch -d wine-11.23 -p1 --forward < "$p"; }; done
+for p in "${elenco[@]}"; do [ ! -f "$p" ] || { basename "$p"; patch -d wine-11.23 -p1 --forward < "$p"; }; done
 
 command -v bison >/dev/null && bison --version | head -1
 export PATH="$(brew --prefix bison)/bin:$PATH:$W/mingw/bin"

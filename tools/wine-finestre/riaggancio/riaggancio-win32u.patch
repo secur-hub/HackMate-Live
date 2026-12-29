@@ -1,0 +1,62 @@
+Titolo:  riaggancio-win32u
+Origine: https://github.com/secur-hub/HackMate-Live, scritta da noi
+Autore:  HackMate-Live
+Licenza: LGPL-2.1 o successiva (come Wine)
+Tipo:    codice vero
+Per:     Wine 11.23, prima o dopo wine-11.23-foreign-windows.patch
+Che cosa fa:
+  Dopo un cambio di misura Wine ricopia i vecchi punti nella superficie della finestra, ma li manda allo schermo solo quando il programma
+  torna ad aspettare messaggi. Se intanto ha disegnato con OpenGL, winemac crede che quei punti siano più nuovi e nasconde la vista di
+  OpenGL fino al disegno seguente. Ora quello che è in sospeso si manda prima dello scambio. Da ricompilare è win32u.so.
+
+--- a/dlls/win32u/opengl.c
++++ b/dlls/win32u/opengl.c
+@@ -3329,6 +3329,8 @@
+ 
+     TRACE( "context %p, hwnd %p, hdc %p, interval %d\n", context, hwnd, hdc, interval );
+ 
++    flush_window_drawing( hwnd );
++
+     if (context) context_sync_drawables( context, 0, 0 );
+ 
+     if (context) opengl_drawable_add_ref( (draw = context->draw) );
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -349,6 +349,7 @@
+ extern HWND get_progman_window(void);
+ extern HWND get_taskman_window(void);
+ extern HWND get_client_surface_window( struct client_surface *surface );
++extern void flush_window_drawing( HWND hwnd );
+ extern void client_surface_update( struct client_surface *surface );
+ extern BOOL client_surface_set_color_space( struct client_surface *surface, VkColorSpaceKHR color_space );
+ extern BOOL client_surface_get_size( struct client_surface *surface, SIZE *virtual_size, SIZE *monitor_size );
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2570,6 +2570,27 @@
+     return TRUE;
+ }
+ 
++/***********************************************************************
++ *           flush_window_drawing
++ *
++ * Flush what has been drawn to the window itself, before a client surface is
++ * presented. This includes the bits copied when the window is resized. Flushed
++ * later, they would look newer than the frame, and hide it until the next one.
++ */
++void flush_window_drawing( HWND hwnd )
++{
++    struct window_surface *surface;
++    WND *win;
++
++    if (!(win = get_win_ptr( hwnd )) || win == WND_DESKTOP || win == WND_OTHER_PROCESS) return;
++    if ((surface = win->surface)) window_surface_add_ref( surface );
++    release_win_ptr( win );
++    if (!surface) return;
++
++    if (surface != &dummy_surface) window_surface_flush( surface );
++    window_surface_release( surface );
++}
++
+ 
+ /*******************************************************************
+  *           NtUserGetWindowRgnEx (win32u.@)

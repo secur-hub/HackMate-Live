@@ -33,7 +33,8 @@ blocco() { # modo rimedio numero
   [ $e = ok ] || { spegni; [ -z "$CONTA" ] || while [ -n "$chiesta" ] && [ ! -f "$W/chiedi/fatto" ]; do sleep 1; done; }
 }
 # winemac: «o» quello di Wine com'e', «48», «49» e «50» quelli di tools/office-patch, ognuno con le patch fino a quel numero, «riaggancio» la 50 con la nostra patch, un numero il nostro con quel rimedio
-winemac() { case $1 in o) l=attuale ;; 4[89]|50|riaggancio*) l=$1 ;; *) l=nuovo ;; esac; cp "$W/winemac-$l.so" "$W/motore/$D/winemac.nuovo"; mv -f "$W/motore/$D/winemac.nuovo" "$W/motore/$D/winemac.so"; }
+winemac() { case $1 in o) l=attuale ;; 4[89]|50|riaggancio*) l=$1 ;; *) l=nuovo ;; esac; cp "$W/winemac-$l.so" "$W/motore/$D/winemac.nuovo"; mv -f "$W/motore/$D/winemac.nuovo" "$W/motore/$D/winemac.so"
+  [ -f "$W/win32u-$l.so" ] || l=nuovo; cp "$W/win32u-$l.so" "$W/motore/$D/win32u.nuovo"; mv -f "$W/motore/$D/win32u.nuovo" "$W/motore/$D/win32u.so"; }
 [ -d "$WINEPREFIX" ] || { cp -R "$W/motore/template" "$WINEPREFIX"; "$W/motore/bin/wine" reg add 'HKCU\Software\Wine\Mac Driver' /v AllowSoftwareRendering /d y /f >/dev/null 2>&1; }
 # «buffer» in reg.txt: Wine disegna in un buffer suo e lo copia nella finestra a ogni scambio (EmulateModeset, già in Wine 11.23)
 if [ "$(cat "$W/reg.txt" 2>/dev/null)" = buffer ]; then "$W/motore/bin/wine" reg add 'HKCU\Software\Wine\X11 Driver' /v EmulateModeset /d Y /f >/dev/null 2>&1; "$W/motore/bin/wine" reg query 'HKCU\Software\Wine\X11 Driver' /v EmulateModeset 2>/dev/null | tr -d '\r' | grep Emul | sed 's/^/HMLP registro/'; fi

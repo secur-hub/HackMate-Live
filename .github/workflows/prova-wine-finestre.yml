@@ -115,39 +115,38 @@ jobs:
         if: always()
         with: { name: registri-finestre, path: registri, retention-days: 14, if-no-files-found: ignore }
 
-  vera:     # con «patch vera» nel messaggio: compila solo winemac.so, con le 48, 49 e 50 di tools/office-patch e poi le nostre. Non esegue Wine: va bene Apple Silicon
+  vera:     # con «patch vera» nel messaggio: compila win32u.so e winemac.so con le 48, 49 e 50 di tools/office-patch e poi le nostre. Non esegue Wine: va bene Apple Silicon
     if: ${{ contains(github.event.head_commit.message, 'patch vera') }}
     runs-on: macos-15
     timeout-minutes: 60
     env: { OFFICE: 1616c10d098683cf4043b24e25c2677a77c7092e }
     steps:
       - uses: actions/checkout@v4
-      - name: winemac.so
+      - name: win32u.so e winemac.so
         run: |
           for i in 1 2 3 4 5; do git clone -q https://github.com/idiazraz/arrack && break; rm -rf arrack; sleep 15; done
-          git -C arrack checkout -q "$ARRACK_REV"; (cd arrack && bin/fetch-components); mkdir -p arrack/engine/wine office uscita
-          tar xf arrack/downloads/wine-devel-*.tar.xz -C arrack/engine/wine
+          git -C arrack checkout -q "$ARRACK_REV"; (cd arrack && bin/fetch-components); mkdir -p office fatto uscita
           git fetch -q --depth 1 origin "$OFFICE"; git archive "$OFFICE" tools/office-patch | tar x -C office --strip-components=2
           brew list bison >/dev/null 2>&1 || brew install -q bison
-          bash office/m27/winemac.sh arrack uscita office/patches/{48,49,50}-winemac-*.patch tools/wine-finestre/riaggancio/*-winemac.patch
-          shasum -a 256 uscita/*.so; file uscita/*.so
+          Q=tools/wine-finestre; bash $Q/compila.sh arrack fatto $Q/wine-11.23-foreign-windows.patch office/patches/{48,49,50}-winemac-*.patch $Q/riaggancio/riaggancio-{win32u,winemac}.patch
+          for l in win32u winemac; do cp fatto/lib/wine/x86_64-unix/$l.so uscita/$l-riaggancio.so; done; shasum -a 256 uscita/*.so; file uscita/*.so
       - uses: actions/upload-artifact@v4
         with: { name: winemac-vera, path: uscita, retention-days: 30 }
       - uses: actions/upload-artifact@v4
         if: failure()
-        with: { name: registri-vera, path: "arrack/deps-winemac/build/*.log", retention-days: 7, if-no-files-found: ignore }
+        with: { name: registri-vera, path: "arrack/deps-finestre/build/*.log", retention-days: 7, if-no-files-found: ignore }
 
   macos27:
     needs: [wine, vera]
-    if: ${{ !cancelled() && needs.wine.result != 'failure' && needs.vera.result != 'failure' }}
+    if: ${{ !cancelled() && needs.wine.result != 'failure' && needs.vera.result != 'failure' && !contains(github.event.head_commit.message, 'solo compila') }}
     strategy:
       fail-fast: false
       matrix:     # r: rimedio di spia.c; giro e fasi: che cosa provare (utente.sh)
         include:
-          - { nome: r9-misure, r: 9, casi: 240, giro: "misure:50:1", fasi: "", guarda: guarda2.py, arco: x86_64, reg: "" }
-          - { nome: r9-copia, r: 9, casi: 240, giro: "copia:50:1", fasi: "", guarda: guarda2.py, arco: x86_64, reg: "" }
-          - { nome: r9-blocco, r: 9, casi: 0, giro: "muove:50:10 avvio:50:10 due:50:10 distrugge:50:10 distrugge-subito:50:10 uscite:50:10 uscite-sole:50:10 vista:50:4", fasi: "50", guarda: guarda.py, arco: x86_64, reg: "" }
-          - { nome: r9-32bit, r: 9, casi: 120, giro: "misure:50:1 copia:50:1 muove:50:10 avvio:50:10 due:50:10 distrugge:50:10 distrugge-subito:50:10 uscite:50:10", fasi: "", guarda: guarda2.py, arco: x86, reg: "" }
+          - { nome: vera-misure, r: 0, casi: 240, giro: "misure:riaggancio:1", fasi: "", guarda: guarda2.py, arco: x86_64, reg: "" }
+          - { nome: vera-copia, r: 0, casi: 240, giro: "copia:riaggancio:1", fasi: "", guarda: guarda2.py, arco: x86_64, reg: "" }
+          - { nome: vera-blocco, r: 0, casi: 0, giro: "muove:riaggancio:10 avvio:riaggancio:10 due:riaggancio:10 distrugge:riaggancio:10 distrugge-subito:riaggancio:10 uscite:riaggancio:10 uscite-sole:riaggancio:10 vista:riaggancio:4", fasi: "riaggancio", guarda: guarda.py, arco: x86_64, reg: "" }
+          - { nome: vera-32bit, r: 0, casi: 120, giro: "misure:riaggancio:1 copia:riaggancio:1 muove:riaggancio:10 avvio:riaggancio:10 due:riaggancio:10 distrugge:riaggancio:10 distrugge-subito:riaggancio:10 uscite:riaggancio:10", fasi: "", guarda: guarda2.py, arco: x86, reg: "" }
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -156,6 +155,7 @@ jobs:
       MINUTI: "110"
       NOSTRI_DA: "52310300464"
       MOTORE_DA: "52332049149"     # il motore di tools/office-patch, con le sue DLL e le winemac-48, -49 e -50.so
+      VERA_DA: ""     # il giro che ha compilato la patch vera, se non è questo
       SENZA_MAC: ${{ contains(github.event.head_commit.message, 'senza Mac') }}
     steps:
       - uses: actions/checkout@v4
@@ -230,7 +230,7 @@ jobs:
           if [ "$SENZA_MAC" = true ]; then
             cd /work; for i in 1 2 3 4 5; do gh run download "$NOSTRI_DA" -R "$GITHUB_REPOSITORY" -n finestre-m27 -D a && gh run download "$MOTORE_DA" -R "$GITHUB_REPOSITORY" -n patch-m27 -D b && break; rm -rf a b; sleep 20; done
             mkdir q pezzi; tar xzf a/finestre-m27.tar.gz -C q; tar xzf b/patch-m27.tar.gz -C pezzi; rm -rf q/motore q/motore-pfx; mv pezzi/motore q/
-            U=lib/wine/x86_64-unix; cp pezzi/winemac-{48,49,50}.so q/; [ "${{ needs.vera.result }}" != success ] || { gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n winemac-vera -D vera; cp vera/winemac-riaggancio*.so q/; }; [ "$(sha256sum q/winemac-*.so | cut -d' ' -f1 | sort -u | wc -l)" = "$(ls q/winemac-*.so | wc -l)" ]; ls q q/motore; sha256sum q/*.so
+            U=lib/wine/x86_64-unix; cp pezzi/winemac-{48,49,50}.so q/; [ "${{ needs.vera.result }}" != success ] || VERA_DA=$GITHUB_RUN_ID; [ -z "$VERA_DA" ] || { gh run download "$VERA_DA" -R "$GITHUB_REPOSITORY" -n winemac-vera -D vera; cp vera/*-riaggancio.so q/; }; [ "$(sha256sum q/winemac-*.so | cut -d' ' -f1 | sort -u | wc -l)" = "$(ls q/winemac-*.so | wc -l)" ]; ls q q/motore; sha256sum q/*.so
             cp "$GITHUB_WORKSPACE"/tools/wine-finestre/m27/utente.sh q/
             echo "${{ matrix.giro }}" > q/giro.txt; echo "${{ matrix.fasi }}" > q/rimedio.txt; echo ${{ matrix.r }} > q/r.txt; echo "${{ matrix.reg }}" > q/reg.txt; echo ${{ matrix.casi }} > q/casi.txt
             python3 -m venv zig; zig/bin/pip -q install ziglang==0.17.1; Z="zig/bin/python -m ziglang"; N="$GITHUB_WORKSPACE/tools/wine-finestre"
