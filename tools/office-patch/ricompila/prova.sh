@@ -13,7 +13,7 @@ una() { # VARIANTE MODO
     local n="$2-$1" v p g a b t f; v="$W/via-$n"; mkdir -p "$v"; f="$R/$n.txt"; : > "$f"; a=$(calmo); t=
     DYLD_INSERT_LIBRARIES="$W/opengl-processore.dylib:$W/conta-gl.dylib" "$M/bin/wine" "$W/ridisegna.exe" "$2" "$G" "Z:$v" > "$f" 2> "$R/$n.log" < /dev/null & p=$!
     for g in $(seq 0 $((G - 1))); do
-        for _ in $(seq 600); do grep -q "^GIRO $g " "$f" && break; kill -0 $p 2>/dev/null || break; sleep 0.2; done
+        for _ in $(seq ${ATTESA:-600}); do grep -q "^GIRO $g " "$f" && break; kill -0 $p 2>/dev/null || break; sleep 0.2; done
         grep -q "^GIRO $g " "$f" || { kill -0 $p 2>/dev/null && { echo "FERMO $n al giro $g"; "$M/bin/wineserver" -k; "$M/bin/wineserver" -p900; }; break; }
         b=$(calmo); t="$t $(awk "BEGIN{printf \"%.1f\", $b - $a}")"; a=$b; : > "$v/via-$g"
     done
@@ -26,6 +26,8 @@ una() { # VARIANTE MODO
 }
 # con SORGENTI si salvano gli shader scritti da wined3d; con CHIAMATE l'elenco delle chiamate OpenGL di un fotogramma
 [ -z "${SORGENTI:-}" ] || { mkdir -p "$SORGENTI"; HML_SORGENTI=$(cd "$SORGENTI" && pwd); export HML_SORGENTI; }
+# con CPU=segna-cpu si guarda disegno per disegno quale stato nuovo fa ripartire il compilatore di Apple
+if [ -n "${CPU:-}" ]; then "$CPU" "$W/cpu" & CP=$!; trap "kill $CP" EXIT; sleep 2; export HML_CPU="$W/cpu"; fi
 for m in $4; do for v in $3; do monta "$v"; una "$v" "$m"; done; done
 if [ -n "${CHIAMATE:-}" ]; then
     mkdir -p "$W/via-c"; : > "$W/via-c/via-0"; : > "$W/via-c/via-1"

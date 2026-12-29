@@ -38,9 +38,9 @@ int main(int argc, char **argv) {
     char *sv = leggi(argv[1], nv), *sf = leggi(argv[1], nf); if (!sv || !sf) { printf("ERRORE: nessuna coppia\n"); return 2; } printf("shader %s, %s (%zu caratteri)\n", nv, nf, grande);
     CGLPixelFormatAttribute a[] = {kCGLPFAOpenGLProfile, (CGLPixelFormatAttribute)kCGLOGLPVersion_GL4_Core, kCGLPFAColorSize, 24, 0}; CGLPixelFormatObj p; CGLContextObj x, y; GLint q; CGLError e = CGLChoosePixelFormat(a, &p, &q); if (e || !p) { a[1] = (CGLPixelFormatAttribute)kCGLOGLPVersion_3_2_Core; e = CGLChoosePixelFormat(a, &p, &q); } if (e || !p) { printf("ERRORE formato %d\n", e); return 2; }
     if (CGLCreateContext(p, NULL, &x) || CGLCreateContext(p, x, &y)) return 2; CGLSetCurrentContext(x); printf("%s, %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
-    riempi(dati, 16384, 7); GLuint vao, P = programma(sv, sf), P2 = programma(sv, sf), F = tela(L, H), B = ubo(1), T; glGenVertexArrays(1, &vao); glBindVertexArray(vao); vertici(3); aggancia_ubo(B, 0); T = tessuto(64, 64); for (int i = 7; i >= 0; i--) { glActiveTexture(GL_TEXTURE0 + i); glBindTexture(GL_TEXTURE_2D, T); }
+    riempi(dati, 16384, 7); GLuint vao, P2 = programma(sv, sf), P = programma(sv, sf), F = tela(L, H), B = ubo(1), T; glGenVertexArrays(1, &vao); glBindVertexArray(vao); vertici(3); aggancia_ubo(B, 0); T = tessuto(64, 64); { GLint l = glGetUniformLocation(P, "pos_fixup"); if (l >= 0) glUniform4f(l, 1, -1, 0, 0); } for (int i = 7; i >= 0; i--) { glActiveTexture(GL_TEXTURE0 + i); glBindTexture(GL_TEXTURE_2D, T); }
     GLuint camp[2]; glGenSamplers(2, camp); for (int i = 0; i < 2; i++) { glSamplerParameteri(camp[i], GL_TEXTURE_MIN_FILTER, i ? GL_LINEAR : GL_NEAREST); glSamplerParameteri(camp[i], GL_TEXTURE_MAG_FILTER, i ? GL_LINEAR : GL_NEAREST); }
-    static const char *casi[] = {"primo", "uguale", "uguale-finish", "ubo-dati", "ubo-nuovo", "ubo-posizione", "texture-nuova", "texture-dati", "texture-misura", "campionatore", "tela-nuova", "tela-misura", "fusione-costante", "fusione-2-stati", "ritaglio", "zona", "vertici-nuovi", "uniforme", "2-programmi", "programma-nuovo", "maschera", "altro-contesto", "uguale", "ubo-dati", "tutto-insieme", "uguale"};
+    static const char *casi[] = {"primo", "uguale", "uguale-finish", "ubo-dati", "ubo-nuovo", "ubo-posizione", "texture-nuova", "texture-dati", "texture-misura", "campionatore", "tela-nuova", "tela-misura", "fusione-costante", "fusione-2-stati", "ritaglio", "zona", "vertici-nuovi", "uniforme-stesso", "uniforme", "uniforme", "uniforme-nuovi", "formato", "formato", "scambio", "senza-texture", "ubo-mappato", "indici", "2-programmi", "programma-nuovo", "maschera", "altro-contesto", "uguale", "ubo-dati", "tutto-insieme", "uguale"};
     double prima = calmo();
     for (int k = 0; k < (int)(sizeof casi / sizeof *casi); k++) {
         const char *n = casi[k]; double t0 = ora(), max = 0; int giri = k ? N : 1, tutto = !strcmp(n, "tutto-insieme");
@@ -62,16 +62,21 @@ int main(int argc, char **argv) {
             if (E("zona")) glViewport(0, 0, 300 + i, 280 + i);
             if (E("vertici-nuovi")) vertici(300 + i);
             if (E("uniforme")) { GLint l = glGetUniformLocation(P, "pos_fixup"); if (l < 0) l = glGetUniformLocation(P, "ycorrection"); if (!i) printf("   (uniforme %d)\n", l); if (l >= 0) glUniform4f(l, 1, i % 2 ? 1 : -1, 0, 0); }
+            if (!strncmp(n, "uniforme-", 9)) { GLint l = glGetUniformLocation(P, "pos_fixup"); int j = n[9] == 'n' ? i / 4 + 1 : 0; if (l >= 0) glUniform4f(l, 1, -1, j / 700.f, j / 500.f); }
+            if (!strcmp(n, "formato")) { static float z[16384]; glActiveTexture(GL_TEXTURE0); if (i % 2) { tessuto(64, 64); glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, 64, 64, 0, GL_RED, GL_UNSIGNED_BYTE, z); } else tessuto(64, 64); }
+            if (!strcmp(n, "scambio")) { GLint z[] = {GL_ZERO, GL_ZERO, GL_ZERO, GL_RED}; glActiveTexture(GL_TEXTURE0); tessuto(64, 64); if (i % 2) glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, z); }
+            if (!strcmp(n, "senza-texture")) { glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, i % 2 ? 0 : T); }
+            if (!strcmp(n, "ubo-mappato")) { static float f[2048]; riempi(f, 2048, 300 + i); glBindBuffer(GL_UNIFORM_BUFFER, B); void *q = glMapBufferRange(GL_UNIFORM_BUFFER, 0, sizeof f, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_FLUSH_EXPLICIT_BIT); if (q) { memcpy(q, f, sizeof f); glFlushMappedBufferRange(GL_UNIFORM_BUFFER, 0, sizeof f); glUnmapBuffer(GL_UNIFORM_BUFFER); } }
             if (E("2-programmi")) glUseProgram(i % 2 ? P2 : P);
             if (!strcmp(n, "programma-nuovo")) programma(sv, sf);
             if (E("maschera")) glColorMask(1, 1, 1, i % 2);
             if (!strcmp(n, "altro-contesto") && !i) { CGLSetCurrentContext(y); GLuint w; glGenVertexArrays(1, &w); glBindVertexArray(w); vertici(3); tela(L, H); glViewport(0, 0, L, H); glUseProgram(P); aggancia_ubo(B, 0); for (int j = 7; j >= 0; j--) { glActiveTexture(GL_TEXTURE0 + j); glBindTexture(GL_TEXTURE_2D, T); } }
-            glDrawArrays(GL_TRIANGLES, 0, 60); if (strcmp(n, "uguale")) glFinish(); t = ora() - t; if (t > max) max = t;
+            if (!strcmp(n, "indici")) { static const unsigned short ix[6] = {0, 1, 2, 2, 1, 3}; GLuint z; glGenBuffers(1, &z); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, z); glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof ix, ix, GL_STATIC_DRAW); glDrawElementsBaseVertex(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, NULL, 0); } else glDrawArrays(GL_TRIANGLES, 0, 60); if (strcmp(n, "uguale")) glFinish(); t = ora() - t; if (t > max) max = t;
         }
         glFinish(); double ms = ora() - t0; GLenum er = glGetError(), st = glCheckFramebufferStatus(GL_FRAMEBUFFER); double dopo = calmo();
         printf("STATO %-17s %2d disegni, %7.0f ms, il più lungo %6.0f, compilatore %6.2f s%s\n", n, giri, ms, max, dopo - prima, er ? " (errore GL)" : st != GL_FRAMEBUFFER_COMPLETE ? " (tela incompleta)" : ""); prima = dopo;
         // si torna allo stato di partenza, con gli stessi oggetti
-        CGLSetCurrentContext(x); glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glColorMask(1, 1, 1, 1); glBindSampler(0, 0); glUseProgram(P); glBindFramebuffer(GL_FRAMEBUFFER, F); glViewport(0, 0, L, H); aggancia_ubo(B, 0); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, T); (void)P2;
+        CGLSetCurrentContext(x); glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glColorMask(1, 1, 1, 1); glBindSampler(0, 0); glUseProgram(P); glBindFramebuffer(GL_FRAMEBUFFER, F); glViewport(0, 0, L, H); aggancia_ubo(B, 0); { GLint l = glGetUniformLocation(P, "pos_fixup"); if (l >= 0) glUniform4f(l, 1, -1, 0, 0); } glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, T); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, T); (void)P2;
     }
     printf("STATI FINITI\n"); return 0;
 }

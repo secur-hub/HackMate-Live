@@ -328,7 +328,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(contains(github.event.head_commit.message, '[stati]') && '[{"nome":"stati"},{"nome":"solo","giri":4,"varianti":"58","modi":"solo-rettangolo solo-linea solo-ellisse solo-testo solo-immagine solo-immagini solo-alterna"}]' || '[{"nome":"contesti","giri":10,"modi":"fermo tiene contesto effetti","varianti":"50 54 58"},{"nome":"finestre","giri":10,"modi":"compatibile dxgi hwnd hwnd-nuovo finestra dispositivo","varianti":"58 54"},{"nome":"disegno"}]') }}
+        include: ${{ fromJSON(contains(github.event.head_commit.message, '[stati]') && '[{"nome":"stati"},{"nome":"disegni","giri":4,"varianti":"58","modi":"fermo solo-testo tiene","conta":"1"},{"nome":"disegni-soli","giri":4,"varianti":"58","modi":"solo-immagini solo-immagine solo-alterna hwnd","conta":"1"}]' || '[{"nome":"contesti","giri":10,"modi":"fermo tiene contesto effetti","varianti":"50 54 58"},{"nome":"finestre","giri":10,"modi":"compatibile dxgi hwnd hwnd-nuovo finestra dispositivo","varianti":"58 54"},{"nome":"disegno"}]') }}
     name: ricompila (${{ matrix.nome }})
     runs-on: macos-15-intel
     timeout-minutes: 120
@@ -346,6 +346,7 @@ jobs:
       - name: Giri di finestra
         if: matrix.modi
         run: |
+          if [ -n "${{ matrix.conta }}" ]; then clang -arch x86_64 -O1 -Wall -o segna-cpu tools/office-patch/ricompila/segna-cpu.c; export CPU="$PWD/segna-cpu" ATTESA=4500; fi
           bash tools/office-patch/ricompila/prova.sh p registri "${{ matrix.varianti }}" "${{ matrix.modi }}" ${{ matrix.giri }} 2>&1 | tee giri.txt
           { echo '```'; cat giri.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; grep -q 'PROVE FINITE' giri.txt
       - name: Quale cambio di stato fa ricompilare l'OpenGL di Apple, fuori da Wine
