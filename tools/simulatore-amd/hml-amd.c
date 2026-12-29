@@ -2029,6 +2029,12 @@ static void p_motori_scritto(HmlAmd *s, uint64_t off, uint32_t v)
     }
 }
 
+/* dce_11_2_d.h, numeri di registro del DIG0; gli altri a passi di 0x100 (il DIG6 a 0x5400) */
+#define P_DIG_FE        0x4a00
+#define P_DIG_BE        0x4a47
+#define P_DIG_BE_EN     0x4a48
+#define P_HDMI_CONTROL  0x4a09
+
 /* Che cosa mostrerebbe ogni CRTC acceso: misure e quanti punti accesi. Solo numeri: l'immagine non esce da qui. */
 static void p_schermo(HmlAmd *s)
 {
@@ -2064,6 +2070,14 @@ static void p_schermo(HmlAmd *s)
             store_get(s, SP_MMIO, P_(0x1B9D + b)) & 0x100 ? ", oscurato" : "", punti ? 100.0 * accesi / punti : 0,
             h == s->schermo_h[i] ? "uguale" : "cambiato", qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) / 1000.0);
         s->schermo_h[i] = h;
+    }
+    for (int i = 0; i < 7; i++) {               /* uscite digitali accese: quale CRTC prendono e il segnale */
+        uint32_t b = i < 6 ? i * 0x100 : 0xA00, en = store_get(s, SP_MMIO, P_(P_DIG_BE_EN + b));
+        if (en & 1) {
+            SAY("schermo, uscita DIG%d accesa: FE_CNTL %#x (CRTC %u), BE_CNTL %#x, BE_EN_CNTL %#x, HDMI_CONTROL %#x", i,
+                store_get(s, SP_MMIO, P_(P_DIG_FE + b)), store_get(s, SP_MMIO, P_(P_DIG_FE + b)) & 7,
+                store_get(s, SP_MMIO, P_(P_DIG_BE + b)), en, store_get(s, SP_MMIO, P_(P_HDMI_CONTROL + b)));
+        }
     }
 }
 
