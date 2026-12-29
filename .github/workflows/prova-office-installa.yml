@@ -60,7 +60,7 @@ jobs:
           gh run download "$MOTORE_DA" $G -n wine-m27 -D m; mv m/wine-m27.tar.gz base.tar.gz
           gh run download "$UNITO_DA" $G -n wine-unito -D nuovo; gh run download "$VECCHIO_DA" $G -n wine-unito -D vecchio
           gh run download "$PROGRAMMI_DA" $G -n programmi-prove; tar xzf prove.tgz; cp "$(find . -name opengl-processore.dylib | head -1)" .
-          gh run download "$GITHUB_RUN_ID" $G -n office-nostre -D nostre; chmod +x */monta.sh; ls
+          gh run download "$GITHUB_RUN_ID" $G -n office-nostre -D nostre; gh run download 52484337447 $G -n wineboot-prove -D wineboot; chmod +x */monta.sh; ls
           bash "$GITHUB_WORKSPACE/tools/office-installa/prova-finestre.sh" "$L"
 
   dopo-office:  # Office si installa e non si apre mai: dopo un riavvio di Wine i programmi aprono ancora le finestre? Motore nuovo e di prima

@@ -213,12 +213,23 @@ static int guarda(const WCHAR *f)
     SetLastError(0); b[0] = 0; o = GetVolumeNameForVolumeMountPointW(r, b, 599); er = GetLastError(); printf("  nome del volume: %d, %s, errore %lu\n", o, utf(b).c_str(), er);
     SetLastError(0); b[0] = 0; o = GetVolumePathNameW(f, b, 599); er = GetLastError(); printf("  radice: %d, %s, errore %lu\n", o, utf(b).c_str(), er); return 0;
 }
+// Il nome intero di stazione o desktop, e la finestra Desktop con il suo padrone: due programmi che vedono la stessa finestra stanno sullo stesso desktop
+static std::string intero(HANDLE h)
+{
+    typedef LONG (WINAPI *Q)(HANDLE, int, void *, ULONG, ULONG *); Q q = (Q)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryObject"); static char b[2000]; ULONG n;
+    if (!q || q(h, 1, b, sizeof(b), &n)) return "?"; struct { USHORT l, m; WCHAR *p; } *u = (decltype(u))b; return u->p ? utf(std::wstring(u->p, u->l / 2).c_str()) : "";
+}
+static void dove_sono(FILE *f, const char *chi)
+{
+    HWND d = GetDesktopWindow(); DWORD p = 0; GetWindowThreadProcessId(d, &p);
+    fprintf(f, "%s: stazione %s, desktop %s, finestra Desktop %p del programma %04lx\n", chi, intero(GetProcessWindowStation()).c_str(), intero(GetThreadDesktop(GetCurrentThreadId())).c_str(), (void *)d, p); fflush(f);
+}
 // --- senza Office: una finestra semplice, e un servizio che ne apre una sul desktop di chi usa il computer, come fa Click-to-Run
 static int mostra(int secondi)
 {
     HWND h = CreateWindowExW(0, L"EDIT", L"prova", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 60, 500, 300, NULL, NULL, NULL, NULL); DWORD e = GetLastError(), t = GetTickCount(); MSG m;
     if (h) printf("finestra aperta, schermo %d\n", GetSystemMetrics(SM_CXSCREEN)); else printf("finestra non aperta, errore %lu\n", e);
-    fflush(stdout);
+    dove_sono(stdout, "programma");
     while (h && GetTickCount() - t < (DWORD)secondi * 1000) { while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m); Sleep(50); }
     return !h;
 }
@@ -228,7 +239,9 @@ static void WINAPI comando(DWORD c) { if (c == SERVICE_CONTROL_STOP || c == SERV
 static void WINAPI servizio(DWORD, WCHAR **)
 {
     STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi; WCHAR r[] = L"C:\\uso.exe mostra 20", d[] = L"WinSta0\\Default"; si.lpDesktop = d;
-    smetti = CreateEventW(NULL, TRUE, FALSE, NULL); stato = RegisterServiceCtrlHandlerW(L"provafinestre", comando); di_stato(SERVICE_RUNNING);
+    smetti = CreateEventW(NULL, TRUE, FALSE, NULL); stato = RegisterServiceCtrlHandlerW(L"provafinestre", comando); FILE *f = _wfopen(L"C:\\servizio.txt", L"w");
+    // Il servizio stesso crea una finestra invisibile, non nel filo principale: e' quello che fanno i servizi veri con COM o con i messaggi
+    CreateWindowExW(0, L"STATIC", L"servizio", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL); if (f) { dove_sono(f, "servizio"); fclose(f); } di_stato(SERVICE_RUNNING);
     if (CreateProcessW(NULL, r, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
     WaitForSingleObject(smetti, INFINITE); di_stato(SERVICE_STOPPED);
 }

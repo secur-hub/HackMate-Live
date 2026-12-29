@@ -30,7 +30,7 @@ accendi() { local n=$1 i l e c no=0; export WINEDEBUG=$TRACCIA
   for i in 1 2 3; do l=registri/$n-$i.log; { entro 40 wine net start SamSs; } > "$l" 2>&1 < /dev/null
     wine 'C:\uso.exe' mostra 25 > "registri/$n-$i.txt" 2>> "$l" < /dev/null & sleep 18
     e=$(WINEDEBUG=$MUTO entro 30 wine 'C:\finestre.exe' 2>> "$l" < /dev/null | tr -d '\r' | tail -1); c=$(ps -axo args | grep -ci '[e]xplorer.exe /desktop'); spegni
-    echo "ESITO $n accensione $i: $(tr -d '\r' < "registri/$n-$i.txt" | tr '\n' ' '); $e; explorer accesi $c; «no driver» $(grep -c 'no driver could be loaded' "$l")"
+    echo "ESITO $n accensione $i: $(tr -d '\r' < "registri/$n-$i.txt" | tr '\n' ' '); $e; explorer accesi $c; «no driver» $(grep -c 'no driver could be loaded' "$l")"; tr -d '\r' < "$WINEPREFIX/drive_c/servizio.txt" 2>/dev/null | sed 's/^/  /'; rm -f "$WINEPREFIX/drive_c/servizio.txt"
     grep -q 'finestra aperta' "registri/$n-$i.txt" && ! grep -q 'no driver could be loaded' "$l" || { no=$((no + 1)); [ $no = 1 ] && guasto=$l; }; done
   spegni; return $no; }
 perche() { echo "-- chi ha fatto partire explorer ($1)"; LC_ALL=C grep -aE 'starting explorer|started explorer|display guid|loading graphics|desktop message loop|nodrv|boot event|timed out|wineboot.*(Operation|configuration)|CreateProcessInternal.*app|starting .*in ' "$1" | cut -c1-230 | head -90
@@ -40,9 +40,7 @@ sw_vers | tr '\n' ' '; echo; cp nuovo/office.reg . 2>/dev/null
 guasto=''; monta vecchio vecchio; giro vecchio; guasto=''; monta nuovo nuovo
 if giro nuovo; then echo "NON RIPRODOTTO: con il motore nuovo le finestre si aprono anche con servizio e attività"; perche registri/nuovo-servizio-1.log; exit 0; fi
 perche "$guasto"
-V=vecchio/motore X=lib/wine/x86_64-windows
+X=lib/wine/x86_64-windows
 monta senza-wineboot nuovo; rimetti base/run $X/wineboot.exe; giro senza-wineboot
-monta senza-dnsapi nuovo; rimetti base/run $X/dnsapi.dll lib/wine/x86_64-unix/dnsapi.so; rimetti $V $X/schedsvc.dll; giro senza-dnsapi
-monta senza-mac nuovo; rimetti $V lib/wine/x86_64-unix/winemac.so lib/wine/x86_64-unix/win32u.so; giro senza-mac
-monta senza-disegno nuovo; rimetti $V $X/d2d1.dll lib/wine-wined3d/x86_64-windows/wined3d.dll; giro senza-disegno
+for v in solo72 solo77; do mkdir -p "w-$v/$X"; cp "wineboot/wineboot-$v.exe" "w-$v/$X/wineboot.exe"; monta "$v" nuovo; rimetti "w-$v" $X/wineboot.exe; giro "$v"; done
 exit 0
