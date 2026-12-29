@@ -61,6 +61,12 @@ a **trial**: read [docs/limitations.md](docs/limitations.md) before using it.
   Not tried yet: Wi-Fi, HDMI sound, sleep and OpenGL. A USB stick in Mac OS
   Extended format, with the Anathema version of 1.12, could not be read: the cause is not
   known yet.
+- **UHD 630 of Coffee Lake desktop PCs (`3E92`, `3E98`, `3E91`)**, for example
+  office mini PCs like the HP EliteDesk 800 G4 Mini: Intel graphics drivers and a
+  ready loader on the complete stick. Metal composes the desktop in the simulator
+  (`3E92`), never tried on a real PC. Connect the monitor to a **DisplayPort**
+  socket: these drivers do not turn on the motherboard's HDMI sockets, and the
+  guide reminds you.
 - **Anathema 0.1.5.** macOS 27 is built with the version that has just come out,
   which fixes several security problems: apps in their sandbox, checked downloads,
   Wi-Fi. Not tried on a real PC yet. If you already installed macOS 27 you can go on

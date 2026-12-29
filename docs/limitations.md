@@ -314,6 +314,13 @@ it neither replaces nor modifies it.
   networks, no Bluetooth, and does **not** make USB network adapters work (those
   only work with the itlwm choice). The memory reserved by the BIOS (DVMT) must
   be at least 64 MB.
+- **UHD 630 of Coffee Lake desktop PCs (`3E92`, `3E98`, `3E91`): only in the simulator.**
+  Never tried on a real PC; in the simulator Metal composes the desktop only with the
+  `3E92` and a DisplayPort monitor. The drivers do not turn on the motherboard's HDMI
+  sockets: the monitor goes on a DisplayPort. **An HDMI monitor attached to a
+  DisplayPort through an adapter is at risk**: in the simulator, with the data of an
+  HDMI monitor (YCbCr colours), the driver rejects it on DisplayPort and WindowServer
+  stops. The memory reserved by the BIOS (DVMT) must be at least 64 MB.
 - **One processor: WindowServer sometimes stops.** With the Anathema
   version used up to 1.12 (`d7a1104`) and one processor WindowServer sometimes stops
   shortly after startup and the screen freezes: about one time in two in the

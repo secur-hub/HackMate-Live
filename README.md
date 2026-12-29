@@ -61,6 +61,12 @@ Come per la 1.12, tutto riguarda la strada sperimentale con Anathema ed è una
   ancora provati: Wi-Fi, audio HDMI, sospensione e OpenGL. Una chiavetta in
   formato Mac OS Esteso, con la versione di Anathema della 1.12, non si è letta: la
   causa non è ancora nota.
+- **UHD 630 dei PC fissi Coffee Lake (`3E92`, `3E98`, `3E91`)**, per esempio
+  i mini PC per ufficio come l'HP EliteDesk 800 G4 Mini: driver grafici Intel e
+  caricatore pronto nella chiavetta completa. Metal compone la scrivania nel
+  simulatore (`3E92`), mai provato su un PC vero. Il monitor va collegato a una
+  presa **DisplayPort**: le prese HDMI della scheda madre questi driver non le
+  accendono, e la guida lo ricorda.
 - **Anathema 0.1.5.** macOS 27 si costruisce con la versione appena uscita, che
   corregge diversi problemi di sicurezza: app nel loro recinto (sandbox), download
   controllati, Wi-Fi. Non ancora provata su un PC vero. Chi ha già installato

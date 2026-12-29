@@ -668,8 +668,9 @@ PC per ufficio con i5-8500T o i7-8700T) la live usa i driver dello schermo Coffe
 Lake con la piattaforma da fisso `3E9B0007`, tre uscite DisplayPort, e vuole
 almeno 64 MB di memoria grafica riservata dal BIOS. Questi driver non accendono le
 prese HDMI native della scheda madre: collega il monitor a una **DisplayPort**
-(va bene anche un adattatore attivo da DisplayPort a HDMI). La guida lo ricorda
-quando il BIOS dice che c'è una presa HDMI.
+(un monitor HDMI con un adattatore da DisplayPort a HDMI è a rischio:
+[i limiti](limitazioni.md)). La guida lo ricorda quando il BIOS dice che c'è una
+presa HDMI.
 
 Servono Internet, circa 12 GB liberi nell'area di lavoro (sulla chiavetta
 completa non ci stanno) e l'accettazione delle licenze Apple (AGREE). Le uscite

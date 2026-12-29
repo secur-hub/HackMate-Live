@@ -323,6 +323,13 @@ non lo sostituisce e non lo modifica.
   54 Mb/s, solo con reti WPA2 o aperte, senza Bluetooth, e **non** fa funzionare
   gli adattatori di rete USB (quelli vanno solo con la scelta itlwm). La memoria
   riservata dal BIOS (DVMT) deve essere di almeno 64 MB.
+- **UHD 630 dei PC fissi Coffee Lake (`3E92`, `3E98`, `3E91`): solo nel simulatore.**
+  Mai provata su un PC vero; nel simulatore Metal compone la scrivania solo con la
+  `3E92` e con un monitor DisplayPort. I driver non accendono le prese HDMI della
+  scheda madre: il monitor va su una DisplayPort. **Un monitor HDMI attaccato a una
+  DisplayPort con un adattatore è a rischio**: nel simulatore, con le informazioni di
+  un monitor HDMI (colori YCbCr), il driver le rifiuta su DisplayPort e WindowServer si
+  ferma. Memoria riservata dal BIOS (DVMT) di almeno 64 MB.
 - **Un solo processore: WindowServer a volte si ferma.** Con la versione
   di Anathema usata fino alla 1.12 (`d7a1104`) e un solo processore WindowServer a volte si
   ferma poco dopo l'avvio e lo schermo resta fermo: nel simulatore circa una

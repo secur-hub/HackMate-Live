@@ -666,8 +666,9 @@ office mini PCs with an i5-8500T or i7-8700T) the live system uses the Coffee
 Lake display drivers with the desktop platform `3E9B0007`, three DisplayPort
 outputs, and needs at least 64 MB of graphics memory reserved by the BIOS. These
 drivers do not turn on the motherboard's native HDMI sockets: connect the monitor
-to a **DisplayPort** (an active DisplayPort to HDMI adapter is fine too). The
-guide reminds you when the BIOS says there is an HDMI socket.
+to a **DisplayPort** (an HDMI monitor through a DisplayPort to HDMI adapter is at
+risk: [the limits](limitations.md)). The guide reminds you when the BIOS says
+there is an HDMI socket.
 
 It needs the Internet, about 12 GB free in the work area (the full stick has too
 little room) and accepting Apple's licenses (AGREE). On desktop PCs the live
