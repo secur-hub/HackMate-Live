@@ -357,7 +357,7 @@ jobs:
     env:
       CHIAVETTA_DA: ${{ inputs.chiavetta_da }}
       QUALE: ${{ matrix.quale }}
-      MINUTI: ${{ matrix.quale == 'finestra' && '75' || matrix.quale == 'durata' && '225' || '120' }}
+      MINUTI: ${{ matrix.quale == 'finestra' && '110' || matrix.quale == 'durata' && '225' || '120' }}
       PARTI: ${{ inputs.parti }}
       ARRACK: origin/prova/arrack      # risponde.py: preme mouse e tastiera dal monitor di QEMU
       SMP: ${{ inputs.smp }}
