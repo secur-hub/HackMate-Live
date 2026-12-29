@@ -137,3 +137,8 @@ if [ $PARTE = C ]; then
 		giudica spento 2; stabile spento giro/spento-dopo.1; registri spento; salvati spento; }
 fi
 echo "== esiti"; cat giro/esiti.txt
+# rossa se un controllo è NO, o se un avvio previsto non ha lasciato il suo esito
+case $PARTE in A) attesi="senza con" ;; B) attesi="prima panic blocco" ;; C) attesi="prima reset spento" ;; esac
+r=0; for n in $attesi; do grep -q "^GIRO $n: scrivania SI$" giro/esiti.txt || { echo "::error::$n: nessuna scrivania con la collezione stabile"; r=1; }; done
+! grep ' NO$' giro/esiti.txt || { echo "::error::controlli del giro non superati"; r=1; }
+exit $r
