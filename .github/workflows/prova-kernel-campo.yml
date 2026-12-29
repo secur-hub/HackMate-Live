@@ -111,8 +111,8 @@ jobs:
       - name: Il punto del panic (solo nomi e scostamenti)
         run: |
           set -o pipefail
-          "$LAVORO/venv/bin/python" -I tools/ricerca-igpu/kext-punto.py "$LAVORO/driver/AppleIntelKBLGraphics" \
-            723E1239-01BE-3CA6-B8B3-995DBE68A486 88716 0x178 "$LAVORO/driver/IOAcceleratorFamily2" |
+          "$LAVORO/venv/bin/python" -I tools/ricerca-igpu/kext-oggetto.py 723E1239-01BE-3CA6-B8B3-995DBE68A486 0x6d0 \
+            CommandQueue "$LAVORO/driver/AppleIntelKBLGraphics" "$LAVORO/driver/IOAcceleratorFamily2" |
             tee "$LAVORO/rapporto-kernel-campo.txt"
 
       - name: Rapporto (solo testo)

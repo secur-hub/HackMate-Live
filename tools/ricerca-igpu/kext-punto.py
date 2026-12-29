@@ -140,7 +140,7 @@ def main(kext, atteso, scosta, campo, *altri):
     if not mem:
         return 4
     r = reg(ist[n], mem[0].base)
-    scrive = ist[n].operands[0].type == X.X86_OP_MEM and ist[n].id not in (X.X86_INS_CMP, X.X86_INS_TEST)
+    scrive = ist[n].operands[0].type == X.X86_OP_MEM and ist[n].id not in (X.X86_INS_CMP, X.X86_INS_TEST, X.X86_INS_CALL)
     print(f"  {'scrive' if scrive else 'legge'} il campo +{mem[0].disp:#x} con il puntatore in {r}; il puntatore viene da:")
     campi = risali(k, ist, n, r)
     controlli = [f"+{i.address - inizio:#x}" for i in ist[:n] if i.id == X.X86_INS_TEST and len(i.operands) == 2
@@ -160,7 +160,7 @@ def main(kext, atteso, scosta, campo, *altri):
                 t = [x for x in tabelle if x[0] <= w]
                 print(f"  il suo indirizzo sta in {sn}, dopo {t[-1][1] if t else '?'} +{w - t[-1][0] if t else 0:#x}")
     if campi:
-        for c in dict.fromkeys(campi):
+        for c in dict.fromkeys(x for x in campi if x):
             print(f"\nchi scrive un campo +{c:#x} (di qualunque oggetto con quel posto: i nomi dicono quale):")
             for kk in [k] + [Kext(a) for a in altri]:
                 chi = {}
