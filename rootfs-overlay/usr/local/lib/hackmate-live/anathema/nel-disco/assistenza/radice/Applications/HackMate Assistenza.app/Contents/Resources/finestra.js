@@ -65,7 +65,7 @@ function menu(app) {                                        // Comando-C, Comand
     v.submenu = m;
     barra.addItem(v);
   };
-  sotto('HackMate Assistenza', [[L('Esci', 'Quit'), 'terminate:', 'q']]);
+  sotto('HackMate Assistenza', [[L('Esci', 'Quit'), 'performClose:', 'q']]);
   sotto(L('Modifica', 'Edit'), [[L('Copia', 'Copy'), 'copy:', 'c'], [L('Incolla', 'Paste'), 'paste:', 'v'], [L('Seleziona tutto', 'Select All'), 'selectAll:', 'a'],
     [L('Chiudi', 'Close'), 'performClose:', 'w']]);
   app.mainMenu = barra;
@@ -98,7 +98,14 @@ function run(argv) {
   const dove = argv[0];
   const lingue = ObjC.deepUnwrap($.NSLocale.preferredLanguages) || [];
   IT = /^it/.test(lingue[0] || '');
-  const app = $.NSApplication.sharedApplication;
+  // il giro degli eventi è quello normale di macOS (NSApp.run): qui si guarda ogni evento prima, e il resto a tempo
+  let evento = (e, avanti) => avanti(), passo = () => {};
+  const VERO = SONDA[0] === 'R';
+  if (VERO) {
+    ObjC.registerSubclass({ name: 'HMLApp', superclass: 'NSApplication', methods: { 'sendEvent:': { types: ['void', ['id']], implementation: function (e) { evento(e, () => ObjC.super(this).sendEvent(e)); } } } });
+    ObjC.registerSubclass({ name: 'HMLOrologio', superclass: 'NSObject', methods: { 'batti:': { types: ['void', ['id']], implementation: () => passo() } } });
+  }
+  const app = VERO ? $.HMLApp.sharedApplication : $.NSApplication.sharedApplication;
   app.setActivationPolicy(0);
   menu(app);
 
@@ -217,7 +224,7 @@ function run(argv) {
       letto = false;
       if (scelto(si)) w.makeFirstResponder($());           // il sì di prima non deve valere per la domanda nuova
       for (const b of [si, no]) { b.state = 0; acceso(b, false); }
-      if (id && id !== 'indirizzo') { app.activateIgnoringOtherApps(true); w.makeKeyAndOrderFront(null); }
+      if (id && id !== 'indirizzo') avanti();
     }
     if (ObjC.unwrap(chiesto.t.string) !== testo) {          // sempre quello della domanda di adesso
       chiesto.t.string = $(testo);
@@ -326,9 +333,9 @@ function run(argv) {
   }
 
   const avanti = () => {
-    if (SONDA === 'V1') { w.makeKeyAndOrderFront($()); return; }
-    if (SONDA === 'V2') { w.makeKeyAndOrderFront($()); w.orderFrontRegardless; if (Date.now() - NATA > 1500 && !app.isActive) app.activateIgnoringOtherApps(true); return; }
-    if (SONDA === 'V3') { app.activateIgnoringOtherApps(true); w.makeKeyAndOrderFront($()); return; }
+    if (SONDA[1] === '1') { w.makeKeyAndOrderFront($()); return; }
+    if (SONDA[1] === '2') { w.makeKeyAndOrderFront($()); w.orderFrontRegardless; if (Date.now() - NATA > 1500 && !app.isActive) app.activateIgnoringOtherApps(true); return; }
+    if (SONDA[1] === '3') { app.activateIgnoringOtherApps(true); w.makeKeyAndOrderFront($()); return; }
     app.activateIgnoringOtherApps(true);
     $.NSRunningApplication.currentApplication.activateWithOptions(3);
     w.makeKeyAndOrderFront(null);
@@ -358,7 +365,7 @@ function run(argv) {
     return true;
   }
 
-  app.finishLaunching;
+  if (!VERO) app.finishLaunching;                         // con NSApp.run lo fa macOS
   metti(titolo, L('Un momento...', 'One moment...'));
   for (const p of [si, no, principale, ferma, togli, rapporto, mostra]) nome(p, '');
   campo.hidden = chiesto.s.hidden = true;
@@ -372,18 +379,22 @@ function run(argv) {
     else if (!ora) attivaDal = Infinity;
   };
   const nata = Date.now();
+  evento = (e, manda) => {
+    const tipo = Number(e.type);
+    quando();
+    if (tipo === 1) clic = { attivaDal, buono: Date.now() - attivaDal >= 500, finito: 0 };
+    if (tipo !== 10 || !tasto(e)) manda();                  // su macOS 15 torna quando il pulsante del mouse è rilasciato, su 26 subito
+    if (tipo === 1 && !app.isActive) avanti();
+    quando();
+    if (d && [1, 2, 10].includes(tipo)) guarda();           // uno per volta: due clic nello stesso giro si annullerebbero
+    if (clic && !clic.finito && (tipo === 2 || (tipo === 1 && !(Number($.NSEvent.pressedMouseButtons) & 1)))) clic.finito = Date.now();
+  };
   const giro = () => {
     for (let e = app.nextEventMatchingMaskUntilDateInModeDequeue(TUTTI, $.NSDate.dateWithTimeIntervalSinceNow(0.2), $.NSDefaultRunLoopMode, true); !e.isNil();
-      e = app.nextEventMatchingMaskUntilDateInModeDequeue(TUTTI, $.NSDate.distantPast, $.NSDefaultRunLoopMode, true)) {
-      const tipo = Number(e.type);
-      quando();
-      if (tipo === 1) clic = { attivaDal, buono: Date.now() - attivaDal >= 500, finito: 0 };
-      if (tipo !== 10 || !tasto(e)) app.sendEvent(e);       // su macOS 15 torna quando il pulsante del mouse è rilasciato, su 26 subito
-      if (tipo === 1 && !app.isActive) avanti();
-      quando();
-      if (d && [1, 2, 10].includes(tipo)) guarda();         // uno per volta: due clic nello stesso giro si annullerebbero
-      if (clic && !clic.finito && (tipo === 2 || (tipo === 1 && !(Number($.NSEvent.pressedMouseButtons) & 1)))) clic.finito = Date.now();
-    }
+      e = app.nextEventMatchingMaskUntilDateInModeDequeue(TUTTI, $.NSDate.distantPast, $.NSDefaultRunLoopMode, true)) evento(e, () => app.sendEvent(e));
+    ogniTanto();
+  };
+  const ogniTanto = () => {
     quando();
     const adesso = Date.now();
     if (d) guarda();                                        // prima di leggere: il clic era per la domanda di prima
@@ -410,7 +421,25 @@ function run(argv) {
     if (m !== misura) { misura = m; disponi(); }
   };
   let guasto = null;                                        // un errore qui chiude la finestra, e quindi anche il collegamento
-  try { while (w.isVisible || w.isMiniaturized || app.isHidden) giro(); } catch (e) { guasto = e; }
+  const aperta = () => w.isVisible || w.isMiniaturized || app.isHidden;
+  if (VERO) {
+    let finita = false;
+    const basta = () => {                                   // NSApp.run torna dopo l'evento che arriva dopo stop
+      if (finita) return;
+      finita = true;
+      app.stop($());
+      app.postEventAtStart($.NSEvent.otherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(15, $.NSMakePoint(0, 0), 0, 0, 0, $(), 0, 0, 0), true);
+    };
+    const prova = (che) => { if (!finita) try { che(); if (!aperta()) basta(); } catch (e) { guasto = e; basta(); } };
+    const mio = evento;
+    evento = (e, manda) => prova(() => mio(e, manda));
+    passo = () => prova(ogniTanto);
+    const orologio = $.NSTimer.timerWithTimeIntervalTargetSelectorUserInfoRepeats(0.2, $.HMLOrologio.alloc.init, 'batti:', $(), true);
+    $.NSRunLoop.currentRunLoop.addTimerForMode(orologio, $.NSRunLoopCommonModes);
+    if (SONDA) $.NSFileHandle.fileHandleWithStandardError.writeData($(`SONDA NSApp ${ObjC.unwrap(app.className)}\n`).dataUsingEncoding(4));
+    app.run;
+    orologio.invalidate;
+  } else try { while (aperta()) giro(); } catch (e) { guasto = e; }
 
   dici({ tipo: 'fine' });
   tubo.fileHandleForWriting.closeFile;

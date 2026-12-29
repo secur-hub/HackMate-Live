@@ -35,6 +35,7 @@ function run([cosa, che, y]) {
       if (!String(f.name()).includes('HackMate')) continue;
       if (cosa === 'chiudi') { f.buttons.whose({ subrole: 'AXCloseButton' })[0].actions.byName('AXPress').perform(); return 'ok'; }
       if (cosa === 'fuoco') { for (const e of f.uiElements()) { try { if (e.focused()) return String(e.title() || e.role()); } catch (_) { /* avanti */ } } return 'niente'; }
+      if (cosa === 'barra') { const [x, y] = f.position(), [l] = f.size(); mouse(x + l - 60, y + 10, 1); return 'ok'; }
       if (cosa === 'barra-e-spazio') { const [x, y] = f.position(), [l] = f.size(); mouse(x + l / 2, y + 10, 1); se.keyCode(49); return 'ok'; }
       if (cosa === 'rosso') { const b = f.buttons.whose({ subrole: 'AXCloseButton' })[0], [x, y] = b.position(), [l, a] = b.size(); mouse(x + l / 2, y + a / 2, 1); return `clic sul rosso a ${x + l / 2},${y + a / 2}`; }
       const righe = [`FINESTRA ${f.position()} ${f.size()}`];

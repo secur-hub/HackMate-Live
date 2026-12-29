@@ -136,6 +136,9 @@ def sonda(modo: str) -> None:
         subprocess.run(["open", "--stderr", "/tmp/hml-err2", "--env", "HML_SONDA=" + modo, "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
         time.sleep(6)
         si = any("HackMate" in r and "sullo schermo true" in r and '"Width":720' in r for r in finestra("elenco").splitlines())
+        asn = subprocess.run("lsappinfo front; lsappinfo list | grep -A6 -i hackmate | head -9", shell=True, capture_output=True, text=True).stdout
+        padrone = [r.split(" strato")[0] for r in finestra("elenco").splitlines() if '"Width":720' in r]
+        print(f"{modo} LaunchServices: " + " ; ".join(r.strip() for r in asn.splitlines()) + f" ;; finestra di {padrone}")
         print(f"{modo} {nome}: {'SI VEDE' if si else 'NON SI VEDE'}, davanti {finestra('davanti')}", flush=True)
         return finestra("clicca", "Connect") if si else ""
 
@@ -158,6 +161,9 @@ def sonda(modo: str) -> None:
         subprocess.run(["open", "-a", "Calculator"])
         time.sleep(5)
         print(f"{modo} con la Calcolatrice: davanti {finestra('davanti')}; {stato()}")
+        finestra("barra")                                   # dove la Calcolatrice non copre
+        time.sleep(2)
+        print(f"{modo} dopo un clic sulla barra del titolo: davanti {finestra('davanti')}; {stato()}")
         finestra("punto", x, y)                             # ora lì c'è «Stop everything»
         time.sleep(4)
         print(f"{modo} clic dopo la Calcolatrice: {'preso' if 'Assistance is off' in finestra('leggi') else 'NON preso'}; davanti {finestra('davanti')}; {stato()}")
@@ -178,9 +184,9 @@ server = portalino_finto.crea()
 url = f"http://127.0.0.1:{server.server_address[1]}/"
 conf = Path("/tmp/hml-conf")
 conf.write_text(f"HML_ASSIST_URL='{url}'\n")
-if sys.argv[1:] == ["riapri"]:
+if sys.argv[1:2] == ["riapri"]:
     print("--- col Finder davanti prima di ogni clic", flush=True)
-    for modo in ("V1", "V2", "V3", "V0"):
+    for modo in sys.argv[2:] or ("R1", "R3", "V1"):
         try:
             sonda(modo)
         except (SystemExit, Exception) as errore:
