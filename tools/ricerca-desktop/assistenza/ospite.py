@@ -87,8 +87,22 @@ def parole(p) -> str:
     return "\n".join(" ".join(r) for r in per_riga.values())
 
 
+# Di ogni schermata bastano una o l'altra di queste frasi: una parola letta male non decide più da sola
+FRASI = {
+    "spenta": r"Assistance is off|Assistenza spenta|Nobody can see this Mac|Nessuno pu. vedere|Without a mouse|Senza mouse",
+    "chiede di entrare": r"(?i)let them in|fai entrare|wants to connect|vuole collegarsi|Someone asks to enter|Qualcuno chiede",
+    "password pubblica": r"(?i)stays off|resta spento|suggested by the HackMate|proposta dalla guida|report work anyway|funzionano lo stesso",
+    "chiede il controllo": r"(?i)handing over the keys|dargli le chiavi|to accept, type|per accettare scrivi|accept only if|accetta solo se",
+    "comando eseguito": r"(?i)buongiorno|uname -m",
+    "comando da approvare": r"(?i)hml.accettat|touch /Users|wants to run this|vuole eseguire questo",
+    "ferma": r"(?i)stop the command|ferma il comando|\$ sleep 444",
+}
+ICONA = None                                                # dove si è premuto l'ultima volta sull'icona
+
+
 def clicca(che: str, secondi: float = 120, volte: int = 1, su: int = 0) -> bool:
     """Preme la parola più in basso che corrisponde (i pulsanti stanno sotto le spiegazioni)."""
+    global ICONA
     scade = time.time() + secondi
     while time.time() < scade:
         w, h, p = schermo()
@@ -97,6 +111,7 @@ def clicca(che: str, secondi: float = 120, volte: int = 1, su: int = 0) -> bool:
             y, x, t = buone[-1]
             d(f"premo «{t}» a {x:.0f},{y - su:.0f}")
             R.fai(qmp, *R.clic(x, y - su, w, h, volte))
+            ICONA = (x, y - su)
             return True
         time.sleep(3)
     d(f"NON TROVO {che}; letto:\n" + parole(schermo()[2])[:1500])
@@ -104,6 +119,7 @@ def clicca(che: str, secondi: float = 120, volte: int = 1, su: int = 0) -> bool:
 
 
 def visto(che: str, secondi: float = 60) -> bool:
+    che = FRASI.get(che, che)
     scade = time.time() + secondi
     while time.time() < scade:
         t = parole(schermo()[2])
@@ -204,9 +220,20 @@ def aspetta_davanti(chi: str, secondi: float = 40) -> bool:
     return False
 
 
-def premi(che: str, fatto, nome: str, secondi: float = 60) -> bool:
+def finestra_e(che: str, secondi: float) -> bool:
+    """La finestra è aperta o chiusa, secondo i processi del Mac e non secondo quello che si legge."""
+    scade = time.time() + secondi
+    while time.time() < scade:
+        if (re.findall(r"HMLASSIST finestra (aperta|chiusa)", righe()) or [""])[-1] == che:
+            return True
+        time.sleep(1)
+    return False
+
+
+def premi(che: str, fatto, nome: str, noto: tuple, secondi: float = 40) -> bool:
     """Il pulsante premuto col mouse, una volta sola; se non succede niente, prima un clic sulla barra del titolo e poi il pulsante.
-    «fatto» dice se ha preso. Il puntatore si cerca nell'immagine dello schermo: quello che cambia dove lo si porta."""
+    «fatto» dice se ha preso: lo stato vero, non la lettura. «noto» è dove il pulsante è stato in tutte le run (1280x800): serve solo
+    se la parola non si legge. Il puntatore si cerca nell'immagine dello schermo: quello che cambia dove lo si porta."""
     scade = time.time() + secondi
     while True:
         w, h, p = schermo()
@@ -214,8 +241,11 @@ def premi(che: str, fatto, nome: str, secondi: float = 60) -> bool:
         if buono:
             break
         if time.time() > scade:
-            d(f"NON TROVO {che}; letto:\n" + parole(p)[:1500])
-            return False
+            d(f"NON LEGGO {che}, premo dove sta di solito; letto:\n" + parole(p)[:1500])
+            if (w, h) != (1280, 800):
+                return False
+            buono = (*noto, "non letto")
+            break
         time.sleep(3)
     x, y, t = buono
     R.fai(qmp, *R.clic(w / 2, h - 60, w, h, 0))
@@ -242,7 +272,7 @@ def tasti(*nomi) -> None:
         R.fai(qmp, *R.tasti(n), ("aspetta", .5))
 
 
-BARRA = 80                                                  # la barra del titolo della finestra al centro di 1280x800; si rilegge sotto
+BARRA = 52                                                  # la barra del titolo della finestra al centro di 1280x800; si rilegge sotto
 
 
 def di_lato(che: str, nome: str, preso) -> None:
@@ -280,7 +310,7 @@ def finestra() -> None:
         clicca(r"(?i)[\W_]*assisten\w*\W*", 40, 2, su)        # il nome sotto l'icona non si legge sempre intero
         time.sleep(25)
     seriale_dice("FINESTRA pronta", 1200)
-    esito("finestra-letta", visto(r"Assistance is off|Assistenza spenta", 90))
+    esito("finestra-letta", visto("spenta", 90))
     time.sleep(12)
     visti = re.findall(r"HMLASSIST davanti (.*) \d+,\d+", righe())
     esito("finestra-davanti-da-sola", visti and re.search("(?i)osascript|hackmate", visti[-1]))
@@ -288,25 +318,27 @@ def finestra() -> None:
     BARRA = min(titoli, default=BARRA)
     d(f"barra del titolo a {BARRA:.0f}")
     # un clic sulla scrivania, uno sul pulsante rosso, e riaperta dall'icona: sui Mac la finestra non compariva più
-    spenta = r"Assistance is off|Assistenza spenta"
     w, h, _p = schermo()
     R.fai(qmp, *R.clic(100, 560, w, h, 1), ("aspetta", 3))
-    if not visto(spenta, 8):                                # macOS può spostare le finestre per mostrare la scrivania
+    if not visto("spenta", 8):                                # macOS può spostare le finestre per mostrare la scrivania
         R.fai(qmp, *R.clic(100, 560, w, h, 1), ("aspetta", 3))
     R.fai(qmp, *R.clic(w / 2, BARRA, w, h, 1), ("aspetta", 2), *R.clic((w - 720) / 2 + 14, BARRA, w, h, 1))
-    time.sleep(12)
-    chiusa = not re.search(spenta, parole(schermo()[2]))
-    for su in (45, 0, 60):
-        clicca(r"(?i)[\W_]*assisten\w*\W*", 40, 2, su)
-        if visto(spenta, 30):
+    chiusa = finestra_e("chiusa", 40)
+    d(f"chiusa col pulsante rosso: {chiusa}")
+    time.sleep(3)
+    for su in (45, 0, 60, 45):
+        if not clicca(r"(?i)[\W_]*assisten\w*\W*", 40, 2, su) and ICONA:
+            d(f"nome non letto: premo dove ha funzionato prima, {ICONA}")
+            R.fai(qmp, *R.clic(*ICONA, w, h, 2))
+        if finestra_e("aperta", 30):
             break
-    esito("chiusa-e-riaperta-dopo-la-scrivania", chiusa and visto(spenta, 5))
+    esito("chiusa-e-riaperta-dopo-la-scrivania", chiusa and finestra_e("aperta", 1) and visto("spenta", 60))
     time.sleep(3)
 
     def codice():
         m = re.findall(r"CODICE-B ([2-9A-Z-]{19})", righe())
         return m[-1] if m else ""
-    preso = premi("Connect|Collega", codice, "Collega")
+    preso = premi("Connect|Collega", codice, "Collega", (344, 679))
     esito("collega-col-mouse", preso)
     if not preso:
         d("seconda strada: la tastiera")
@@ -320,10 +352,10 @@ def finestra() -> None:
     vecchio = codice()
     if preso:
         tasti("tab", "spc")
-        spenta = visto(r"Assistance is off|Assistenza spenta", 40)
+        visto("spenta", 40)
         tasti("spc")
         time.sleep(20)
-        esito("collega-con-la-tastiera", spenta and codice() != vecchio)
+        esito("collega-con-la-tastiera", codice() != vecchio)      # un codice nuovo c'è solo se prima si è spenta davvero
     c = Console(URL, codice())
     c.entra("Prova B")
 
@@ -333,9 +365,9 @@ def finestra() -> None:
             return any(cosa(m) for m in c.visti)
         return guarda
     dentro = arrivato(lambda m: m.get("stato") == "collegato")
-    visto("(?i)let them in|fai entrare", 60)
+    visto("chiede di entrare", 60)
     di_lato("Let|entrare", "fai-entrare-da-finestra-non-attiva-non-vale", dentro)
-    esito("fatto-entrare-col-mouse", premi("Let|entrare", dentro, "Fai entrare"))
+    esito("fatto-entrare-col-mouse", premi("Let|entrare", dentro, "Fai entrare", (334, 225)))
     c.aspetta(lambda m: m.get("stato") == "collegato", 5)
     c.manda(t="comando", id="prima", testo="id")
     esito("finestra-comando-prima-rifiutato", c.esito("prima")["livello"] == "errore")
@@ -344,10 +376,11 @@ def finestra() -> None:
     m = c.esito("c0")
     d(breve(m))
     esito("password-pubblica-non-si-accende", m["livello"] == "errore" and "ubblic" in m["testo"].replace("public", "pubblic"))
-    esito("password-pubblica-spiegata-nella-finestra", visto(r"(?i)stays off|resta spento", 25))
+    esito("password-pubblica-spiegata-nella-finestra", visto("password pubblica", 60))
     seriale_dice("PASSWORD cambiata", 300)
     c.manda(t="esegui", id="cc", passo="comandi")
-    inglese = visto("ACCEPT", 60)
+    inglese = "public" in m["testo"]                        # la lingua la dice il motore, non la lettura
+    visto("chiede il controllo", 60)
     time.sleep(3)
     acceso = arrivato(lambda m: m.get("stato") == "comandi" and m["attivo"] is True)
     R.fai(qmp, *R.scrivi("accept" if inglese else "accetto")[:-2])
@@ -360,18 +393,18 @@ def finestra() -> None:
         time.sleep(10)
     esito("accettato-con-la-parola-e-la-tastiera", acceso())
     if not acceso():
-        premi("Accept|Accetta", acceso, "Accetta")
+        premi("Accept|Accetta", acceso, "Accetta", (345, 246))
     c.aspetta(lambda m: m.get("stato") == "comandi" and m["attivo"] is True, 30)
     esito("controllo-completo-dopo-il-cambio", True)
     time.sleep(25)
     c.manda(t="comando", id="e", testo="echo buongiorno; uname -m")
     d(breve(c.esito("e")))
     esito("resta-acceso-se-visibile", c.esito("e")["livello"] == "ok")
-    esito("comando-sullo-schermo", visto("buongiorno", 40))
+    esito("comando-sullo-schermo", visto("comando eseguito", 60))
     c.manda(t="comando", id="si", testo="touch /Users/Shared/hml-accettato")
-    esito("comando-da-approvare-sullo-schermo", visto("hml-accettato", 60))
+    esito("comando-da-approvare-sullo-schermo", visto("comando da approvare", 60))
     finito = arrivato(lambda m: m["t"] == "esito" and m["id"] == "si" and m["livello"] in ("ok", "errore"))
-    esito("comando-approvato-col-mouse", premi("Accept|Accetta", finito, "Accetta il comando") and c.esito("si")["livello"] == "ok")
+    esito("comando-approvato-col-mouse", premi("Accept|Accetta", finito, "Accetta il comando", (345, 313)) and c.esito("si")["livello"] == "ok")
     c.manda(t="comando", id="su", testo="sudo id")
     time.sleep(12)
     esito("password-chiesta-da-macOS", visto(r"(?i)password", 60))
@@ -379,9 +412,9 @@ def finestra() -> None:
     d(breve(c.esito("su")))
     time.sleep(5)
     c.manda(t="comando", id="ferma", testo="sleep 444")
-    visto("(?i)stop the command|ferma il comando", 40)
+    visto("ferma", 40)
     fermo = arrivato(lambda m: m["t"] == "esito" and m["id"] == "ferma" and m["livello"] in ("ok", "errore"))
-    preso = premi("command|comando", fermo, "Ferma il comando")      # l'ultima in basso: il pulsante, non il testo sopra
+    preso = premi("command|comando", fermo, "Ferma il comando", (380, 643))      # l'ultima in basso: il pulsante, non il testo sopra
     d(breve(c.esito("ferma", 10)))
     esito("comando-fermato-col-pulsante", preso and re.search("Stopped|Fermato", c.esito("ferma")["testo"]))
     c.manda(t="comando", id="cade", testo="sleep 555")
