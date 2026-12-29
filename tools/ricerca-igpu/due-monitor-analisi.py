@@ -137,6 +137,7 @@ def ytile(p):
     print("  funzioni con YTile nel nome:", ", ".join(sorted({corto(x) for x in nomi.values() if "ytile" in x.lower()})) or "nessuna")
 
 
-main(sys.argv[1])
-for altro in sys.argv[1:]:
-    ytile(altro)
+if __name__ == "__main__":
+    main(sys.argv[1])
+    for altro in sys.argv[1:]:
+        ytile(altro)

@@ -108,10 +108,11 @@ jobs:
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHIAVE -in "$LAVORO/cifrato/kext-intel-25G342.tar.zst.enc" |
             zstd -dq | tar -xf - -C "$LAVORO/driver"
 
-      - name: Due monitor (solo nomi e numeri)
+      - name: Il punto del panic (solo nomi e scostamenti)
         run: |
           set -o pipefail
-          "$LAVORO/venv/bin/python" -I tools/ricerca-igpu/due-monitor-analisi.py "$LAVORO/driver/AppleIntelKBLGraphicsFramebuffer" "$LAVORO/driver/AppleIntelKBLGraphics" |
+          "$LAVORO/venv/bin/python" -I tools/ricerca-igpu/kext-punto.py "$LAVORO/driver/AppleIntelKBLGraphics" \
+            723E1239-01BE-3CA6-B8B3-995DBE68A486 88716 0x178 "$LAVORO/driver/IOAcceleratorFamily2" |
             tee "$LAVORO/rapporto-kernel-campo.txt"
 
       - name: Rapporto (solo testo)
