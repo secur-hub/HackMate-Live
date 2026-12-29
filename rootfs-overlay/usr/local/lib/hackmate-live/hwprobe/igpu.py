@@ -266,9 +266,10 @@ LESS_MEMORY_MB = 29
 # Metal (tools/ricerca-igpu/metal-pezzi.sh): tutte queste schede usano lo stesso driver Metal di Tahoe, quello Kaby Lake.
 # Fin dove è arrivato nel simulatore: «desktop» compone la scrivania (run 51424006639 per la 3ea5, 51638919697 e
 # 51651022935 per la 1912, 52042621690 e 52042632778 per la 5916 con 32 MB riservati e il driver corretto,
-# 52192661248 e 52192686715 per la 3ea9 presentata come 3e9b, con la copia d7a1104), «shaders» il dispositivo nasce e
+# 52192661248 e 52192686715 per la 3ea9 presentata come 3e9b, con la copia d7a1104; 52576468624 e 52589770433 per la
+# 3e92 dei PC fissi con la piattaforma 3e9b0007 e un monitor DisplayPort), «shaders» il dispositivo nasce e
 # compila (run 51217972424); per le altre «never».
-METAL_TESTED = {"3ea5": "desktop", "3ea9": "desktop", "1912": "desktop", "5916": "desktop"}
+METAL_TESTED = {"3ea5": "desktop", "3ea9": "desktop", "3e92": "desktop", "1912": "desktop", "5916": "desktop"}
 ETHERNET_EM = frozenset("""
     1533 1534 1535 157b 1539 1521 10c9 10e8 1526 150a 100e 10d3 10f6 10ea 10eb 10ef 10f0 1502 1503 153a 153b
     155a 1559 15a0 15a1 15a2 15a3 156f 1570 15b7 15b8 15b9 15d7 15d8 15e3 15d6 0d53 0d55 15bd 15be 15bb 15bc

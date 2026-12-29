@@ -701,9 +701,10 @@ an HD 530, where macOS 27 reports "Metal 3"; whether the desktop there is really
 |---|---|
 | Iris Plus 655 (`3EA5`) | macOS uses it for the desktop, 30 minutes without errors |
 | NUC8 UHD 620 (`3EA9`) | macOS uses it for the desktop, 40 minutes without errors |
+| desktop PC UHD 630 (`3E92`) | macOS uses it for the desktop, 40 minutes without errors (DisplayPort monitor) |
 | HD 530 (`1912`) | macOS uses it for the desktop, 40 minutes without errors |
 | HD 620 (`5916`) | macOS uses it for the desktop, even with 32 MB reserved |
-| all the others in the table (UHD 630 too) | never tested |
+| all the others in the table (UHD 630 `3E98` and `3E91` too) | never tested |
 
 The simulator counts the card's jobs but does not show the picture: only a real
 computer can tell whether the desktop looks right.
