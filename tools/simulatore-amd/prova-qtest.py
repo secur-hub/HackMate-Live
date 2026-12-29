@@ -271,6 +271,18 @@ prima = smc(0x3F010)
 ok("SMC: FEATURE_STATUS segue i messaggi", prima == 0 and msg(0x109) == 1 and msg(0x14E) == 1 and smc(0x3F010) == 0x2001 and
    msg(0x14F) == 1 and smc(0x3F010) == 0x2000)
 ok("SMC: orologi SAMU/ACLK stabili, DMIF assegnato", smc(0xC05000E8) & 1 and smc(0xC05000E0) & 1 and s.r(0x321 * 4) & 0x10)
+# stati che le tabelle di comando di un VBIOS vero aspettano: il bit di stato segue quello di comando
+
+
+def scrivi_leggi(reg, v):
+    s.w(reg * 4, v)
+    return s.r(reg * 4)
+
+
+ok("PLL dell'UNIPHY1 (0x4960): acceso e spento", scrivi_leggi(0x4982, 0x1400) & 0x2000 and
+   not scrivi_leggi(0x4982, 0x400) & 0x2000 and s.r(0x4980 * 4) & 0x100 and scrivi_leggi(0x49FF, 0x4000) & 0x2000)
+ok("CRTC: stato acceso e oscurato", scrivi_leggi(0x1D9C, 1) == 0x10001 and scrivi_leggi(0x1D9C, 0x10000) == 0 and
+   scrivi_leggi(0x1B9D, 0x100) == 0x101 and scrivi_leggi(0x1A7F, 1) == 3)
 smc(0x30000, 0x12345678)
 ok("rom-privata: la RAM della SMC si rilegge", smc(0x30000) == 0x12345678)
 reg = s.chiudi()

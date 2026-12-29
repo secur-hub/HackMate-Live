@@ -939,6 +939,77 @@ static uint32_t smc_rw(HmlAmd *s, int n, bool write, uint32_t v)
     return v;
 }
 
+/* Polaris: registri di stato del DCE, dei PLL e degli UNIPHY che le tabelle di comando di un VBIOS vero aspettano (le
+ * tabelle della ROM finta sono vuote e non li leggono mai). Un bit di stato segue subito il bit di comando: sulla
+ * scheda passano microsecondi. Nomi di dce_11_2_d.h; per gli UNIPHY e i PLL l'header di AMD dà solo numeri. */
+static void p_dce_stato(HmlAmd *s, uint64_t off, uint32_t *v)
+{
+    static const uint16_t passo[6] = { 0, 0x200, 0x400, 0x2600, 0x2800, 0x2A00 };
+    static const uint16_t phy[8] = { 0x48C0, 0x4960, 0x9A00, 0x9AA0, 0x9B40, 0x9BE0, 0x9C80, 0x9D20 };
+    uint32_t r = off / 4;
+
+    for (int i = 0; i < 6; i++) {
+        switch (r - passo[i]) {
+        case 0x1B9C:            /* CRTC_CONTROL: CURRENT_MASTER_EN_STATE (16) = MASTER_EN (0) */
+            *v = (*v & ~0x10000u) | (*v & 1) << 16;
+            return;
+        case 0x1B9D:            /* CRTC_BLANK_CONTROL: CURRENT_BLANK_STATE (0) = BLANK_DATA_EN (8) */
+            *v = (*v & ~1u) | (*v >> 8 & 1);
+            return;
+        case 0x1BA3: {          /* CRTC_STATUS: V_BLANK, V_ACTIVE_DISP, V_SYNC_A con il tempo di 1080p a 60 Hz */
+            uint32_t riga = ((uint64_t)qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 14815) % 1125;
+            *v = !(store_get(s, SP_MMIO, P_(0x1B9C + passo[i])) & 1) ? 0 : riga < 1080 ? 2 :
+                 1 | (riga >= 1084 && riga < 1089 ? 4 : 0);
+            return;
+        }
+        case 0x1BB6:            /* CRTC_DOUBLE_BUFFER_CONTROL: niente in sospeso */
+            *v &= ~1u;
+            return;
+        case 0x1A7F:            /* DC_LUT_AUTOFILL: DONE (1) = AUTOFILL (0) */
+            *v = (*v & ~2u) | (*v & 1) << 1;
+            return;
+        }
+    }
+    for (int i = 0; i < 8; i++) {
+        uint32_t n = r - phy[i];
+        if (n >= 0xA0) {
+            continue;
+        }
+        if (n == 0x11) {
+            *v = (*v & ~4u) | (*v & 2) << 1;
+        } else if (n >= 0x20 && n < 0x60 && (n & 15) == 0) {
+            *v |= 0x100;
+        } else if (n >= 0x20 && n < 0x60 && (n & 15) == 2) {
+            *v = (*v & ~0x2000u) | (*v & 0x1000) << 1;
+        } else if (n == 0x9F) {
+            *v = (*v & ~0x2000u) | (*v & 0x4000) >> 1;
+        }
+        return;
+    }
+    if (r >= 0x5C00 && r < 0x5C00 + 6 * 0x1C) {
+        switch ((r - 0x5C00) % 0x1C) {
+        case 0:                 /* AUX_CONTROL: RESET_DONE (5) = RESET (4) */
+            *v = (*v & ~0x20u) | (*v & 0x10) << 1;
+            break;
+        case 4:                 /* AUX_SW_STATUS: finito, nessuno risponde (non ci sono monitor DisplayPort) */
+            *v = 0x81;
+            break;
+        }
+        return;
+    }
+    switch (r) {
+    case 0x1868:                /* DCO_POWER_MANAGEMENT_CNTL */
+        *v = (*v & ~0x100u) | (*v & 1) << 8;
+        break;
+    case 0x1724: case 0x174E: case 0x1778:      /* PLL agganciato */
+        *v |= 0x200;
+        break;
+    case 0x16F6:                /* GENERIC_I2C_STATUS: DONE */
+        *v |= 0x10;
+        break;
+    }
+}
+
 /* Lettura e scrittura di un registro (diretto, indiretto o SMN) con le regole speciali. */
 /* Polaris: registri di posizione di un CRTC acceso (CRTC_CONTROL bit 0), con il tempo di 1080p a 60 Hz: 1125 righe.
  * Solo il tempo che passa: nessuna immagine. CRTC spento: 0 = resta il valore scritto. */
@@ -1024,6 +1095,8 @@ static uint32_t reg_read(HmlAmd *s, int sp, uint64_t off)
                 s->i2c_pos++;
             } else if (sp == SP_MMIO && off == P_DENTIST_DISPCLK) {
                 v |= 0x180000;  /* cambio di DISPCLK e DPREFCLK finito (il controller lo leggeva 110 volte, sempre 0) */
+            } else if (sp == SP_MMIO) {
+                p_dce_stato(s, off, &v);
             }
         }
         note(s, sp, 'R', off, v);
