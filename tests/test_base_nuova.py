@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 import plistlib
 import re
 import subprocess
@@ -14,6 +15,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 QUI = REPO / "tools/ricerca-desktop/base-nuova"
 sys.path.insert(0, str(REPO / "rootfs-overlay/usr/local/lib/hackmate-live"))
+os.environ.setdefault("HML_RUN", tempfile.mkdtemp(prefix="hml-test-"))      # as the other tests: hmlsys reads it once
 import hmlanathema as hana  # noqa: E402
 
 

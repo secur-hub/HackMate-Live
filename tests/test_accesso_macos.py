@@ -19,6 +19,7 @@ spec = importlib.util.spec_from_file_location("accesso_macos", SCRIPT)
 am = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(am)
 sys.path.insert(0, str(LIB))
+os.environ.setdefault("HML_RUN", tempfile.mkdtemp(prefix="hml-test-"))      # as the other tests: hmlsys reads it once
 import hmlanathema as hana  # noqa: E402
 
 GIRI = 45454        # gen_credentials.py of Anathema
@@ -212,8 +213,8 @@ class Scrivi(Disco):
     def test_scrivi_never_passes_it_on_the_command_line(self):
         text = (LIB / "anathema/costruisci-in-alpine.sh").read_text(encoding="utf-8")
         self.assertIn("ACCESSO=; export -n ACCESSO", text)
-        uses = [line.strip() for line in text.splitlines() if "$ACCESSO" in line and not line.strip().startswith("#")]
-        self.assertEqual(len(uses), 2, uses)
+        uses = [line.strip() for line in text.splitlines() if "$ACCESSO" in line.split("  # ")[0]]
+        self.assertEqual(len(uses), 1, uses)
         self.assertTrue(uses[0].startswith("printf '%s' \"$ACCESSO\" |"), uses[0])
 
 

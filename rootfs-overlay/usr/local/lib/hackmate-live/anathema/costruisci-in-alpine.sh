@@ -459,7 +459,7 @@ PY
 			fi
 			passo importa-download tenta scarica || { echo "il download non è riuscito"; exit 4; }
 			if head -c 1024 "$FILE" | grep -qi '<html\|<!doctype'; then
-				rm -f "$FILE"; echo "il link porta a una pagina web, non direttamente al file"
+				rm -f "${FILE:?}" "${FILE:?}.testate"; echo "il link porta a una pagina web, non direttamente al file"
 				printf '%-28s %s  %4d min\n' importa-download "ERRORE 9" 0 >>"$LOGS/riepilogo.txt"; exit 4
 			fi
 			: >"$FILE.completo"
