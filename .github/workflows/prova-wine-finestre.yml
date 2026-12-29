@@ -155,7 +155,7 @@ jobs:
       MINUTI: "110"
       NOSTRI_DA: "52310300464"
       MOTORE_DA: "52332049149"     # il motore di tools/office-patch, con le sue DLL e le winemac-48, -49 e -50.so
-      VERA_DA: ""     # il giro che ha compilato la patch vera, se non è questo
+      VERA_DA: "52419904045"     # il giro che ha compilato la patch vera, se non è questo
       SENZA_MAC: ${{ contains(github.event.head_commit.message, 'senza Mac') }}
     steps:
       - uses: actions/checkout@v4
