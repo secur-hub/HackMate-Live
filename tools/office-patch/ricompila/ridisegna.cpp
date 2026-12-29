@@ -70,7 +70,7 @@ static void fine_disegno() {     // rilegge un punto: così il disegno è finito
 }
 /* come fa Excel: a ogni giro qualche immagine WIC con un disegnatore tutto suo, buttato appena finito */
 static void immagini_wic(int g) {
-    static const GUID fabbrica = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}}, pbgra = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0f}}; static IWICImagingFactory *w;
+    static const GUID fabbrica = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}}, pbgra = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x10}}; static IWICImagingFactory *w;
     if (!w) BENE(CoCreateInstance(fabbrica, NULL, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), (void **)&w)); L = 300; D2D1_RENDER_TARGET_PROPERTIES p = {D2D1_RENDER_TARGET_TYPE_DEFAULT, {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}, 96, 96, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_FEATURE_LEVEL_DEFAULT};
     for (int i = 0; i < 6; i++) { IWICBitmap *b; ID2D1RenderTarget *t; BENE(w->CreateBitmap(300, 200, pbgra, WICBitmapCacheOnDemand, &b)); BENE(F->CreateWicBitmapRenderTarget(b, &p, &t)); t->BeginDraw(); scena(t, g); BENE(t->EndDraw(NULL, NULL)); t->Release(); b->Release(); }
 }

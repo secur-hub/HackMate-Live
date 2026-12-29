@@ -295,6 +295,7 @@ jobs:
     if: contains(github.event.head_commit.message, '[ricompila]')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env: { PATCH59: 111a3a327b66e9ce58c081442de915fc1cd9db16 }
     steps:
       - uses: actions/checkout@v4
       - name: Attrezzi e sorgente
@@ -305,14 +306,17 @@ jobs:
           printf '%s  %s\n' 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be $m b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f $w | sha256sum -c -
           mkdir mingw p; tar xf $m -C mingw --strip-components=1; tar xf $w
           for i in 1 2 3 4; do git clone -q https://github.com/idiazraz/arrack arrack && break; sleep 20; done; git -C arrack checkout -q "$ARRACK_REV"
-      - name: Programma di prova
-        run: mingw/bin/x86_64-w64-mingw32-clang++ -std=c++17 -O1 -static -o p/ridisegna.exe tools/office-patch/ricompila/ridisegna.cpp -ld3d11 -ldxgi -ld2d1 -ldwrite -ldxguid -luuid -lole32 -luser32
+      - name: Programmi di prova, e la patch 59 dal ramo di chi l'ha scritta
+        run: |
+          mingw/bin/x86_64-w64-mingw32-clang++ -std=c++17 -O1 -static -o p/ridisegna.exe tools/office-patch/ricompila/ridisegna.cpp -ld3d11 -ldxgi -ld2d1 -ldwrite -ldxguid -luuid -lole32 -luser32
+          for a in x86_64:64 i686:32; do mingw/bin/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o p/durata${a#*:}.exe tools/office-patch/ricompila/durata.cpp -ld3d11 -ldxgi -ld2d1 -ldxguid -luuid -lole32 -lpsapi; done
+          n=59-d2d1-curve-coincidenti.patch; git fetch -q --depth 1 origin $PATCH59; git show FETCH_HEAD:tools/office-installa/$n > tools/office-patch/patches/$n
       - name: Le d2d1
         run: |
           for q in arrack/patches/wine-11.23-{darwin-msync,display-lock}.patch; do patch -s -d wine-11.23 -p1 --forward < "$q"; done
           PATH="$PWD/mingw/bin:$PATH"; mkdir build; fatte=0
           nomi() { llvm-readobj --coff-exports "$1" | awk '/^ *Name:/{print $2}' | sort -u; }
-          for v in 50 54 58; do
+          for v in 50 54 58 59; do
             for q in tools/office-patch/patches/*.patch; do n=$(basename "$q" | cut -c1-2); [ "$n" -gt $fatte ] && [ "$n" -le $v ] || continue; patch -s -d wine-11.23 -p1 --forward < "$q"; done; fatte=$v
             [ -f build/Makefile ] || (cd build && CROSSCFLAGS=-O2 ../wine-11.23/configure --enable-archs=i386,x86_64 --disable-tests --without-x --without-gstreamer --without-gnutls --without-sdl --without-freetype \
               --without-krb5 --without-gssapi > configure.log 2>&1) || { tail -30 build/configure.log; exit 1; }
@@ -328,7 +332,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(contains(github.event.head_commit.message, '[stati]') && '[{"nome":"stati"},{"nome":"disegni","giri":4,"varianti":"58","modi":"fermo solo-testo tiene","conta":"1"},{"nome":"disegni-soli","giri":4,"varianti":"58","modi":"solo-immagini solo-immagine solo-alterna hwnd","conta":"1"}]' || '[{"nome":"contesti","giri":10,"modi":"fermo tiene contesto effetti","varianti":"50 54 58"},{"nome":"finestre","giri":10,"modi":"compatibile dxgi hwnd hwnd-nuovo finestra dispositivo","varianti":"58 54"},{"nome":"disegno"}]') }}
+        include: ${{ fromJSON(contains(github.event.head_commit.message, '[durata]') && '[{"nome":"disegno"},{"nome":"durata"},{"nome":"immagini","giri":10,"modi":"wic hwnd-nuovo","varianti":"54 58 59"}]' || contains(github.event.head_commit.message, '[stati]') && '[{"nome":"stati"},{"nome":"disegni","giri":4,"varianti":"58","modi":"fermo solo-testo tiene","conta":"1"},{"nome":"disegni-soli","giri":4,"varianti":"58","modi":"solo-immagini solo-immagine solo-alterna hwnd","conta":"1"}]' || '[{"nome":"contesti","giri":10,"modi":"fermo tiene contesto effetti","varianti":"50 54 58"},{"nome":"finestre","giri":10,"modi":"compatibile dxgi hwnd hwnd-nuovo finestra dispositivo","varianti":"58 54"},{"nome":"disegno"}]') }}
     name: ricompila (${{ matrix.nome }})
     runs-on: macos-15-intel
     timeout-minutes: 120
@@ -355,15 +359,18 @@ jobs:
           SORGENTI=p/sorgenti CHIAMATE=1 bash tools/office-patch/ricompila/prova.sh p registri 58 fermo 2 2>&1 | tee giri.txt; mkdir -p registri/sorgenti; cp p/sorgenti/* registri/sorgenti/
           clang -arch x86_64 -O1 -Wall -framework OpenGL -o stati tools/office-patch/ricompila/stati.c
           ./stati p/sorgenti 2>&1 | tee stati.txt; { echo '```'; cat stati.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; grep -q 'STATI FINITI' stati.txt
-      - name: Prove di disegno, prima e dopo gli shader condivisi
+      - name: Disegnatori creati e buttati, memoria, chiusura, più fili
+        if: matrix.nome == 'durata'
+        run: bash tools/office-patch/ricompila/durata.sh p registri "59 54" 2>&1 | tee durata.txt; e=${PIPESTATUS[0]}; { echo '```'; cat durata.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      - name: Prove di disegno, prima e dopo le patch 58 e 59
         if: matrix.nome == 'disegno'
         run: |
           gh run download "$PACCHETTO" -R "$GITHUB_REPOSITORY" -n programmi-prove-office -D uscita-prove; export GRAFICA="$PWD/p/opengl-processore.dylib" WINEDLLPATH_FIRST="$PWD/p/motore/lib/wine-wined3d"; M=p/motore
-          for v in 54 58; do
+          for v in 54 59; do
             for c in x86_64:system32: i386:syswow64:-32; do IFS=: read -r a s x <<< "$c"; for d in "$M/lib/wine/$a-windows" "$M/template/drive_c/windows/$s"; do cp "p/d2d1-$v$x.dll" "$d/d2d1.nuovo"; mv -f "$d/d2d1.nuovo" "$d/d2d1.dll"; done; done
             bash tools/office-patch/prova.sh $M d$v registri
           done
-          bash tools/office-patch/confronta.sh registri "d54 d58" d58 > confronto.txt && e=0 || e=1; cat confronto.txt; { echo '```'; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+          bash tools/office-patch/confronta.sh registri "d54 d59" d59 > confronto.txt && e=0 || e=1; cat confronto.txt; { echo '```'; cat confronto.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "registri-ricompila-${{ matrix.nome }}", path: "registri/*.txt\nregistri/*.log\nregistri/sorgenti/*", retention-days: 14, if-no-files-found: ignore }
