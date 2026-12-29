@@ -9,18 +9,19 @@ c -fs HFS+ -volname ProvaHFS -format UDZO -srcfolder n "hfs più spazi.dmg"; c -
 c -fs APFS -volname ProvaGrande -format UDRO -srcfolder big grande.dmg; printf 'segreta-prova' | c -encryption AES-256 -stdinpass -fs APFS -volname ProvaPW -format UDZO -srcfolder n pw.dmg
 xattr -w com.apple.quarantine '0081;00000000;Safari;' bz.dmg; head -c 200000 apfs.dmg > rotto.dmg
 lim() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+impronta() { (cd "$1" && find . \( -name .Trashes -o -name .fseventsd -o -name .DS_Store \) -prune -o -type f -exec shasum -a 256 {} + -o -type l -exec sh -c 'echo "$1 -> $(readlink "$1")"' x {} \; 2>/dev/null | sort); }
 prova() { local f="$1"; printf '%s' "$2" | "$X" --prova "$f" > o.txt 2>&1 & P=$!; aspetta 60 'grep -q montato o.txt || ! kill -0 $P 2>/dev/null'; cat o.txt | cut -c1-200; }
-for z in "hfs più spazi.dmg:ProvaHFS" apfs.dmg:ProvaAPFS bz.dmg:ProvaBZ grande.dmg:ProvaGrande; do f=${z%:*} v=/Volumes/${z#*:}; prova "$f"; c1=n; [ "$f" = grande.dmg ] && c1=big; diff -r $c1 $v 2>&1 | grep -vE 'Trashes|fseventsd|DS_Store' | head -3 > diff.txt; cat diff.txt; esito "$f montato" "$([ -d $v ] && echo si)" si; esito "$f uguale" "$(wc -l < diff.txt | tr -d ' ')" 0
- diskutil eject $v > /dev/null; aspetta 10 '! kill -0 $P 2>/dev/null'; esito "$f: espulso, processo finito" "$(tail -1 o.txt)" espulso; done 2>&1
-prova pw.dmg segreta-prova; esito "password giusta" "$([ -f /Volumes/ProvaPW/ciao.txt ] && echo si)" si; diskutil eject /Volumes/ProvaPW >/dev/null; sleep 2
+for z in "hfs più spazi.dmg:ProvaHFS" apfs.dmg:ProvaAPFS bz.dmg:ProvaBZ grande.dmg:ProvaGrande; do f=${z%:*} v=/Volumes/${z#*:}; prova "$f"; c1=n; [ "$f" = grande.dmg ] && c1=big; diff <(impronta $c1) <(impronta $v) | head -3 > diff.txt; cat diff.txt; esito "$f montato" "$([ -d $v ] && echo si)" si; esito "$f uguale" "$(wc -l < diff.txt | tr -d ' ')" 0
+ lim 30 diskutil eject $v > /dev/null; aspetta 10 '! kill -0 $P 2>/dev/null'; esito "$f: espulso, processo finito" "$(tail -1 o.txt)" espulso; done 2>&1
+prova pw.dmg segreta-prova; esito "password giusta" "$([ -f /Volumes/ProvaPW/ciao.txt ] && echo si)" si; lim 30 diskutil eject /Volumes/ProvaPW >/dev/null; sleep 2
 prova pw.dmg sbagliata; esito "password sbagliata rifiutata" "$([ -d /Volumes/ProvaPW ] && echo si)" ""
 prova rotto.dmg; esito "file rotto rifiutato" "$(grep -c montato o.txt)" 0
 echo "== app: due insieme, poi doppio clic"; lim 30 open -a "$A" apfs.dmg bz.dmg; aspetta 40 '[ -d /Volumes/ProvaAPFS ] && [ -d /Volumes/ProvaBZ ]'; esito "due insieme" "$(ls /Volumes | grep -cE 'ProvaAPFS|ProvaBZ')" 2
 curl -s -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:$(lsof -nP -iTCP -sTCP:LISTEN -a -c apri-dmg | grep -oE '127.0.0.1:[0-9]+' | cut -d: -f2)/altro.dmg" > h.txt; esito "senza il nome a caso: 404" "$(cat h.txt)" 404
 esito "ascolta solo su 127.0.0.1" "$(lsof -nP -iTCP -sTCP:LISTEN -a -c apri-dmg | tail -n +2 | grep -vc 127.0.0.1)" 0
 esito "un programma parte dal disco" "$(lim 20 open /Volumes/ProvaAPFS/Piccola.app; aspetta 20 '[ -e /tmp/piccola-partita ]' && echo si)" si; sleep 2
-diskutil eject /Volumes/ProvaAPFS >/dev/null; sleep 9; esito "resta accesa per l'altro" "$(pgrep -x apri-dmg >/dev/null && cat /Volumes/ProvaBZ/ciao.txt)" ciao
-diskutil eject /Volumes/ProvaBZ >/dev/null; aspetta 15 '! pgrep -xq apri-dmg'; esito "si chiude da sola" "$(pgrep -x apri-dmg)" ""
+lim 30 diskutil eject /Volumes/ProvaAPFS >/dev/null; sleep 9; esito "resta accesa per l'altro" "$(pgrep -x apri-dmg >/dev/null && cat /Volumes/ProvaBZ/ciao.txt)" ciao
+lim 30 diskutil eject /Volumes/ProvaBZ >/dev/null; aspetta 15 '! pgrep -xq apri-dmg'; esito "si chiude da sola" "$(pgrep -x apri-dmg)" ""
 "$X" --chi; lim 40 "$X" --predefinita; esito "predefinita" "$("$X" --chi | cut -d' ' -f1-2 | sed 's/.*\///')" "Apri DMG.app"
 lim 30 open "hfs più spazi.dmg"; aspetta 30 '[ -d /Volumes/ProvaHFS ] && pgrep -xq apri-dmg'; esito "doppio clic" "$(pgrep -xq apri-dmg && ls /Volumes | grep -c ProvaHFS)" 1
 lim 30 osascript -e 'tell application "Apri DMG" to quit'; aspetta 15 '! pgrep -xq apri-dmg'; esito "uscita: espelle prima" "$(ls /Volumes | grep -c ProvaHFS)" 0
