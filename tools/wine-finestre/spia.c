@@ -28,8 +28,8 @@ static volatile int cambiata;
 static void n_view(id s, SEL c, id v) { segna('V'); cambiata = 1; ((void (*)(id, SEL, id))i_view)(s, c, v); }
 static void n_clear(id s, SEL c) { segna('C'); ((void (*)(id, SEL))i_clear)(s, c); }
 static void n_update(id s, SEL c) { segna('U'); ((void (*)(id, SEL))i_update)(s, c); }
-static __thread int salta;
-static void n_flush(id s, SEL c) { if (salta) { salta = 0; segna('x'); return; } segna('F'); ((void (*)(id, SEL))i_flush)(s, c); segna('f'); }
+static __thread int salta; static void riprendi(id);
+static void n_flush(id s, SEL c) { riprendi(s); if (salta) { salta = 0; segna('x'); return; } segna('F'); ((void (*)(id, SEL))i_flush)(s, c); segna('f'); }
 static void n_size(id s, SEL c, Misura m) { if (cliente(s)) segna('S'); ((void (*)(id, SEL, Misura))i_size)(s, c, m); }
 static void n_zero(id s, SEL c, const int *m) { if (!m[0]) segna('Z'); ((void (*)(id, SEL, const int *))i_zero)(s, c, m); }
 static void n_tolta(id s, SEL c) { if (cliente(s)) segna('T'); ((void (*)(id, SEL))i_tolta)(s, c); }
@@ -53,10 +53,11 @@ static id n_init(id s, SEL c, Riquadro r)
     if (rimedio == 1 && v) ((void (*)(id, SEL, long))msg)(v, sel("setLayerContentsRedrawPolicy:"), 1);   /* solo quando lo si chiede, non a ogni cambio di misura */
     return v;
 }
-static int salvato, r_prima[4], v_prima[4];
+static __thread int salvato, r_prima[4], v_prima[4];
 /* rimedio 9: 3 e 8, e se allo scambio la superficie va rifatta il disegno si copia da parte e si rimette in quella nuova (idea dell'agente «copia») */
 static int chiama(const char *);
-static int q_fbo, q_rb, q_w, q_h;
+static __thread int q_fbo, q_rb, q_w, q_h;     /* un disegno da parte per ogni filo che disegna */
+#define DISEGNATO (chiama("macdrv_surface_swap") || chiama("macdrv_surface_flush"))     /* la misura cambiata si applica prima ancora dello scambio, da wglSwapBuffers */
 static void quadro(id s, int rimetti)
 {
 #define G(r, n, ...) static r (*n)(__VA_ARGS__); if (!n) n = (r (*)(__VA_ARGS__))dlsym(RTLD_DEFAULT, #n)
@@ -98,11 +99,11 @@ static void salva(void)     /* rimedio 8: ritaglio e vista com'erano prima del c
 }
 static void n_back(id s, SEL c, const void *m)
 {
-    if (m) salva();
+    if (m && M0(id, s, "view") && M0(id, M0(id, s, "class"), "dummyView") != M0(id, s, "view")) salva();     /* al primo aggancio non c'è ancora niente da conservare */
     if (m && rimedio == 9 && !pthread_main_np() && !cambiata && !q_fbo && M0(id, s, "view"))
     {
         void *t = NULL; int b[2]; const Misura *z = m; ivar(s, "backing_size", &t); memcpy(b, &t, sizeof(b));
-        if ((b[0] != (int)z->w || b[1] != (int)z->h || M0(signed char, s, "needsReattach")) && z->w > 0 && z->h > 0 && chiama("macdrv_surface_swap")) quadro(s, 0);
+        if ((b[0] != (int)z->w || b[1] != (int)z->h || M0(signed char, s, "needsReattach")) && z->w > 0 && z->h > 0 && DISEGNATO) quadro(s, 0);
     }
     ((void (*)(id, SEL, const void *))i_back)(s, c, m);
     /* rimedio 2: chiudi il ridisegno della finestra prima di lasciar disegnare l'altro filo */
@@ -126,6 +127,7 @@ static void n_leave(id s, SEL c)
     int riaggancio = rimedio >= 3 && chiama("macdrv_update_opengl_context"); void *t = NULL; int b[2]; Misura m;
     ivar(s, "backing_size", &t); memcpy(b, &t, sizeof(b)); m.w = b[0]; m.h = b[1]; segna(riaggancio ? 'A' : 'D');
     if (riaggancio && rimedio >= 4 && rimedio != 9 && chiama("macdrv_surface_swap")) { M0(void, s, "flushBuffer"); salta = 1; }
+    if (riaggancio && rimedio == 9 && !pthread_main_np() && !q_fbo && DISEGNATO) { salva(); quadro(s, 0); }     /* arrivato tardi: si rimette in n_flush */
     ((void (*)(id, SEL))i_leave)(s, c);
     if (riaggancio) ((void (*)(id, SEL, const void *))msg)(s, sel("wine_updateBackingSize:"), &m);
 }
@@ -133,6 +135,15 @@ static void n_leave(id s, SEL c)
  * misura della finestra. Prima di disegnare: 5 riattacca il buffer, 6 rimette ritaglio e vista, 7 tutti e due;
  * nessuno basta, perché quei valori sono già sbagliati: l'8 li legge prima del cambio e li rimette dopo */
 static IMP i_make; static volatile int cambiata;
+static void riprendi(id s)
+{
+    static void (*taglia)(int, int, int, int), (*vista)(int, int, int, int);
+    if (rimedio != 9 || pthread_main_np()) return;
+    if (q_fbo) quadro(s, 1);
+    if (!salvato || !cambiata) return;
+    if (!taglia) { vista = dlsym(RTLD_DEFAULT, "glViewport"); taglia = dlsym(RTLD_DEFAULT, "glScissor"); }
+    taglia(r_prima[0], r_prima[1], r_prima[2], r_prima[3]); vista(v_prima[0], v_prima[1], v_prima[2], v_prima[3]); salvato = 0; cambiata = 0; segna('B');
+}
 static void n_make(id s, SEL c)
 {
     static void (*prendi)(unsigned, int *), (*attacca)(unsigned, unsigned), (*taglia)(int, int, int, int), (*vista)(int, int, int, int); static int righe; int b = 0, t[4] = {0}, v[4] = {0};
