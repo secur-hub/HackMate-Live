@@ -96,7 +96,8 @@ if [ "$(conta '[m]otore.pl')" != 0 ]; then d "ESITO doppio-clic SI, dopo $i s"
 else d "ESITO doppio-clic NO"; utente /usr/bin/open -a "HackMate Assistenza" | p open; sleep 30; [ "$(conta '[m]otore.pl')" != 0 ] && d "ESITO open SI" || d "ESITO open NO"; fi
 /bin/ps -axo pid,ppid,user,rss,args | grep -E '[m]otore.pl|[f]inestra.js' | p processi
 # chi è davanti e dov'è il puntatore secondo macOS, a ogni cambio; anche mentre la finestra è chiusa: poi si riapre
-( v=; while [ ! -e $T/fine-finestra ]; do
+( v=; a=; while [ ! -e $T/fine-finestra ]; do
+    [ "$(conta '[m]otore.pl')" = 0 ] && b=chiusa || b=aperta; [ "$a" = $b ] || { a=$b; d "finestra $b"; }
     k=$(utente /usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit"); const p = $.NSEvent.mouseLocation, a = $.NSWorkspace.sharedWorkspace.frontmostApplication, s = $.NSScreen.mainScreen.frame.size.height; `${a.localizedName.js} ${Math.round(p.x)},${Math.round(s - p.y)}`' | tail -1)
     [ "$k" = "$v" ] || { v=$k; d "davanti $k"; }; sleep 3; done ) &
 d "FINESTRA pronta"
