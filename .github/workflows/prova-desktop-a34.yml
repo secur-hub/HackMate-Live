@@ -498,6 +498,7 @@ jobs:
           fase HML_CPUS=tutti HML_NEL_DISCO='assistenza accesso' HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
           sudo grep usb-controllo "$A/work/logs/riepilogo.txt"; sudo cat "$A/work/m27/scritto.txt"
           sudo grep -q '^aggiunte=assistenza,accesso$' "$A/work/m27/scritto.txt"
+          for r in lingua=it tastiera=it; do sudo grep -qx $r "$A/work/m27/scritto.txt"; done      # macOS 27 come lo avranno gli utenti
           export MTOOLS_SKIP_CHECK=1; echo "argomenti: $(sudo mcopy -n -i "$D@@20480" ::/anathema/xargs.txt -)"
       - name: Servizio di prova e accesso automatico, solo in questo disco
         run: |
