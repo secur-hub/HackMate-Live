@@ -6,6 +6,10 @@ Che cosa fa:
   parte da un prefisso già pronto fatto da un altro restava senza Desktop e Documents, con TEMP nella cartella dell'altro e con i percorsi
   dell'altro in «Shell Folders» e in ProfileImagePath. Ora wineboot, a ogni avvio di Wine, crea quelle che mancano e aggiorna questi valori.
   Vale anche per i prefissi già rovinati. Non tocca le cartelle che ci sono, quelle dell'altro utente e i TEMP scelti da qualcuno.
+  Prima dell'avvio dei servizi wineboot non deve chiedere niente a shell32, che carica user32: con user32 wineboot è già sulla scrivania
+  dell'utente, i servizi la ereditano, e se uno di loro crea una finestra propria (come fa quello di installazione di Office) nasce una
+  scrivania senza explorer, dove nessun programma riesce più ad aprire finestre. Per questo la cartella dell'utente, che serve per TEMP, si
+  ricava dal registro e dal nome, e le cartelle si creano solo dopo. Il motore del giro 52448554238 aveva questo difetto.
   Si mette dopo 72-wineboot-nome-del-computer. Da ricompilare è wineboot.exe.
 
 --- a/programs/wineboot/wineboot.c
@@ -18,23 +22,29 @@ Che cosa fa:
  #include <shlobj.h>
  #include <shobjidl.h>
  #include <shlwapi.h>
-@@ -1729,6 +1730,61 @@
+@@ -1729,6 +1730,67 @@
      LocalFree(sid);
  }
  
 +/* The prefix may be a copy of one that another user has made, for instance of a ready-made one. Then TEMP and TMP, which the
-+ * registry stores in full, still point into the profile of that user. Leave any other directory alone. */
++ * registry stores in full, still point into the profile of that user. Leave any other directory alone.
++ * This runs before the services are started, so it cannot use shell32: it would load user32, which connects this process to the
++ * desktop of the user. The services would inherit it, and a window made by one of them would create it without explorer.exe. */
 +static void update_temp_variables(void)
 +{
 +    static const WCHAR *names[] = { L"TEMP", L"TMP" }, *temp = L"\\AppData\\Local\\Temp";
-+    WCHAR profile[MAX_PATH], value[MAX_PATH], *p;
-+    DWORD i, size, len;
++    WCHAR profile[MAX_PATH], user[MAX_PATH], value[MAX_PATH], *p;
++    DWORD i, size, len, user_len = ARRAY_SIZE(user);
 +    HKEY hkey;
 +
-+    if (FAILED( SHGetFolderPathW( NULL, CSIDL_PROFILE | CSIDL_FLAG_DONT_VERIFY, NULL, SHGFP_TYPE_DEFAULT, profile ))) return;
-+    if (!(p = wcsrchr( profile, '\\' ))) return;
-+    len = p + 1 - profile;
-+    if (wcslen( profile ) + wcslen( temp ) >= MAX_PATH) return;
++    size = sizeof(profile);
++    if (RegGetValueW( HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList", L"ProfilesDirectory",
++                      RRF_RT_REG_SZ, NULL, profile, &size )) return;  /* this also expands it */
++    if (!GetUserNameW( user, &user_len )) return;
++    len = wcslen( profile );
++    if (!len || len + 1 + wcslen( user ) + wcslen( temp ) >= MAX_PATH) return;
++    if (profile[len - 1] != '\\') profile[len++] = '\\';
++    wcscpy( profile + len, user );
 +    wcscat( profile, temp );
 +
 +    if (RegOpenKeyExW( HKEY_CURRENT_USER, L"Environment", 0, KEY_READ | KEY_WRITE, &hkey )) return;
@@ -80,7 +90,7 @@ Che cosa fa:
  /* execute rundll32 on the wine.inf file if necessary */
  static void update_wineprefix( BOOL force )
  {
-@@ -1782,7 +1838,6 @@
+@@ -1782,7 +1844,6 @@
              DestroyWindow( hwnd );
          }
          install_root_pnp_devices();
@@ -88,7 +98,7 @@ Che cosa fa:
  
          TRACE( "wine: configuration in %s has been updated.\n", debugstr_w(prettyprint_configdir()) );
      }
-@@ -1987,12 +2042,16 @@
+@@ -1987,12 +2048,16 @@
      ProcessWindowsFileProtection();
      ProcessRunKeys( HKEY_LOCAL_MACHINE, L"RunServicesOnce", TRUE, FALSE );
  

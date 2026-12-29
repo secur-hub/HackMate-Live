@@ -1,5 +1,8 @@
 wine-unito: un solo motore Wine 11.23 per macOS Intel, per i giochi (DXMT) e per Office (Direct3D di Wine).
 
+NON USARE il motore del giro 52448554238 (77 correzioni, 29 dicembre 2026): dopo l'installazione di Office, dal riavvio di Wine in poi,
+nessun programma apre più finestre. Lo causava la correzione delle cartelle dell'utente; da qui in poi è corretta.
+
   motore/          i file da mettere sopra il Wine 11.23 di Gcenx (lo stesso di Arrack)
   monta.sh         li mette al loro posto:   monta.sh MOTORE [PREFISSO...]
   office.sh        avvia un programma con il Direct3D di Wine:   office.sh MOTORE PREFISSO programma.exe

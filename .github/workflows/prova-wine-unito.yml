@@ -71,6 +71,7 @@ jobs:
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -o prove/prova-stampa${a#*:}.exe altri/office-minori/prova-stampa.cpp -lwinspool -lcomdlg32 -lgdi32 -luser32 -lshell32 -ladvapi32
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -municode -o prove/caratteri${a#*:}.exe tools/wine-unito/caratteri.cpp -ldwrite -lgdi32 -luser32 -luuid -lole32
             $M/${a%:*}-w64-mingw32-clang -O1 -Wall -Wno-parentheses -o prove/prova-cartelle${a#*:}.exe tools/wine-unito/prova-cartelle.c -lshell32 -luuid -lole32 -ladvapi32
+            $M/${a%:*}-w64-mingw32-clang -O1 -Wall -o prove/prova-avvio${a#*:}.exe tools/wine-aggiorna/prova-avvio.c -luser32 -ladvapi32 -lole32 -luuid
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -w -o prove/blocco${a#*:}.exe $F/blocco.cpp -ld3d11 -ldxgi -ld3dcompiler_47 -ldxguid -luuid -luser32
             $M/${a%:*}-w64-mingw32-clang++ -std=c++17 -O1 -static -w -o prove/disegno${a#*:}.exe altri/disegno-prove/disegno.cpp -ld3d9 -ld3d11 -ldxgi -ld2d1 -lopengl32 -lgdi32 -luser32 -luuid -ldxguid
             $M/${a%:*}-w64-mingw32-clang -O2 -Wall -o prove/due-${a%:*}.exe $F/due.c -ld3d9 -ld3d11 -ldxgi -lopengl32 -lgdi32 -luser32 -luuid
@@ -182,6 +183,12 @@ jobs:
           cp -cR motore motore-cartelle
           bash tools/wine-unito/prova-cartelle.sh motore-cartelle uscita-prove registri/cartelle unito/motore/lib/wine/x86_64-windows "arrack/engine/wine/Wine Devel.app/Contents/Resources/wine/lib/wine/x86_64-windows" > cartelle.txt 2>&1 && e=0 || e=1
           cat cartelle.txt; { echo '```'; grep -E '^(ok|NO|==|####|senza:|con:)' cartelle.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
+      # Il difetto del motore 52448554238: dopo l'installazione di Office nessun programma apriva più finestre.
+      - name: Un servizio automatico che crea una finestra propria, con e senza le cartelle dell'utente
+        if: always()
+        run: |
+          bash tools/wine-aggiorna/servizio.sh motore uscita-prove registri/servizio bene > servizio.txt 2>&1 && e=0 || e=1
+          cat servizio.txt; { echo '```'; cat servizio.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $e
       # Se una di queste due è rossa, 66, 71 e 72 escono dal motore (FUORI in compila.sh).
       - name: Le attività partono in orario, due volte (con la 66)
         if: always()
