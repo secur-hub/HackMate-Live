@@ -1175,7 +1175,7 @@ static uint32_t reg_read(HmlAmd *s, int sp, uint64_t off)
             if (sp == SP_MMIO && n >= 0) {
                 v = s->smc_idx[n];
             } else if (sp == SP_MMIO && off == P_VM_INV_RESPONSE) {
-                v = store_get(s, SP_MMIO, P_VM_INV_REQUEST) & 0xFFFF;   /* invalidazione subito finita */
+                v &= 0xFFFF;                            /* scritta insieme alla richiesta, che è subito finita */
             } else if (sp == SP_MMIO && off == P_MC_SEQ_MISC0) {
                 v = (v & 0x0FFFFF7F) | 0x50000080;      /* GDDR5 (MT = 5), addestramento finito (bit 7) */
             } else if (sp == SP_MMIO && off == P_MC_SEQ_SUP_CNTL) {
@@ -1285,6 +1285,12 @@ static void reg_write(HmlAmd *s, int sp, uint64_t off, uint32_t v)
         }
         if (sp == SP_MMIO) {
             p_dce_scritto(s, off, v);
+        }
+        if (sp == SP_MMIO && off == P_VM_INV_REQUEST) {
+            /* finita: la risposta ha i bit chiesti e la richiesta torna 0. Con la richiesta ferma a 1 il driver di macOS
+             * la rileggeva senza scadenza, 53 milioni di volte (run 52523762160) */
+            store_set(s, SP_MMIO, P_VM_INV_RESPONSE, v);
+            store_set(s, SP_MMIO, P_VM_INV_REQUEST, 0);
         }
         if (sp == SP_MMIO && off == P_IH_RB_RPTR) {
             if (v == store_get(s, SP_MMIO, P_IH_RB_WPTR)) {
