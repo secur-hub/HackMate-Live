@@ -473,11 +473,12 @@ sub plist {    # un elenco di proprietà XML, come quello di diskutil
 sub formato {    # il tipo scritto nella tabella delle partizioni, detto in chiaro. Mai il nome del volume
     my $t = shift // '';
     return L('Mac OS esteso cifrato (CoreStorage)', 'encrypted Mac OS Extended (CoreStorage)') if $t eq 'Apple_CoreStorage';
-    return L('Mac OS esteso (HFS+)', 'Mac OS Extended (HFS+)') if $t =~ /^Apple_HFS/;
-    return L('APFS, forse cifrato', 'APFS, maybe encrypted') if $t =~ /^Apple_APFS/;
-    return L('NTFS o exFAT', 'NTFS or exFAT') if $t =~ /^(?:Windows_NTFS|Microsoft Basic Data)$/;
+    return L('Mac OS esteso (HFS+)', 'Mac OS Extended (HFS+)') if $t =~ /^(?:Apple_HFS|48465300-)/;
+    return L('APFS, forse cifrato', 'APFS, maybe encrypted') if $t =~ /^(?:Apple_APFS|7C3457EF-)/;
+    return L('FAT, exFAT o NTFS', 'FAT, exFAT or NTFS') if $t =~ /^(?:Microsoft Basic Data|EBD0A0A2-B9E5-4433-87C0-68B6B72699C7)$/i;      # nella GPT è lo stesso tipo
+    return L('NTFS o exFAT', 'NTFS or exFAT') if $t eq 'Windows_NTFS';
     return 'FAT' if $t =~ /FAT/;
-    return L('Linux, per esempio ext4', 'Linux, for example ext4') if $t =~ /^Linux/;
+    return L('Linux, per esempio ext4', 'Linux, for example ext4') if $t =~ /^(?:Linux|0FC63DAF-)/;
     return $t =~ /\A[\w ]{1,30}\z/ ? $t : L('sconosciuto', 'unknown');
 }
 
@@ -485,7 +486,7 @@ sub formato {    # il tipo scritto nella tabella delle partizioni, detto in chia
 # Dai due testi si prendono solo questi campi: seriali e nomi restano fuori.
 sub memorie_usb {
     my ($io, $elenco) = @_;
-    my (@pila, @voci, %usb, %disco);
+    my (@pila, @voci, %usb, %disco, %parte);
     for (split /\n/, $io) {
         if (/^([ |]*)\+-o .*?<class (\w+)/) {
             my ($dove, $classe) = (length $1, $2);
@@ -502,6 +503,10 @@ sub memorie_usb {
         my $u = $usb{ $d->{p}{locationID} } ||= { p => $d->{p}, dischi => {} };       # dietro un hub esce più volte
         $u->{memoria} = 1 if ($v->{p}{bInterfaceClass} // '') eq '8';
         $u->{dischi}{ $v->{p}{'BSD Name'} } = 1 if $v->{classe} eq 'IOMedia' && ($v->{p}{Whole} // '') eq 'Yes' && ($v->{p}{'BSD Name'} // '') =~ /^disk\d+$/;
+    }
+    for my $v (@voci) {                                    # le partizioni come le vede il kernel: servono se diskutil non sa niente del disco
+        next if $v->{classe} ne 'IOMedia' || ($v->{p}{Whole} // '') ne 'No' || ($v->{p}{'BSD Name'} // '') !~ /^(disk\d+)s\d+$/;
+        $parte{$1}{ $v->{p}{'BSD Name'} } = $v->{p}{Content} // '';
     }
     my $tutti = plist($elenco)->{AllDisksAndPartitions};
     $tutti = [] unless ref $tutti eq 'ARRAY';
@@ -520,9 +525,14 @@ sub memorie_usb {
             : ($p->{'Device Speed'} // '') =~ /^([0-5])$/ ? (1.5, 12, 480, 5000, 10000, 20000)[$1]
             : ($p->{USBSpeed} // '') =~ /^([1-6])$/ ? (0, 12, 1.5, 480, 5000, 10000, 20000)[$1] : 0;
         my %m = (presa => $presa || '?', veloce => $veloce ? ($veloce >= 1000 ? $veloce / 1000 . ' Gb/s' : "$veloce Mb/s") : L('velocità ignota', 'unknown speed'),
-            id => sprintf('%04x:%04x', map { /^\d+$/ ? $_ : 0 } map { $_ // 0 } @$p{qw(idVendor idProduct)}), dischi => [sort keys %{ $u->{dischi} }], monta => 0, formati => []);
+            id => sprintf('%04x:%04x', map { /^\d+$/ ? $_ : 0 } map { $_ // 0 } @$p{qw(idVendor idProduct)}), dischi => [sort keys %{ $u->{dischi} }], monta => 0, ignota => 0, formati => []);
         for my $n (@{ $m{dischi} }) {
-            my $d = $disco{$n} or next;
+            my $d = $disco{$n};
+            if (!$d) {                                     # c'è in /dev, ma il servizio che monta i dischi non l'ha mai annunciato
+                $m{ignota} = @$tutti ? 1 : 2;              # 2: diskutil non ha detto proprio niente
+                push @{ $m{formati} }, map { formato($_) } grep { !/^(?:EFI$|C12A7328-)/i } map { $parte{$n}{$_} } sort keys %{ $parte{$n} || {} };
+                next;
+            }
             my @parti = @{ $d->{Partitions} || [] };
             for my $x (@parti ? @parti : $d) {
                 $m{monta}++ if defined $x->{MountPoint} || $montato{ $x->{DeviceIdentifier} // '' };
@@ -546,6 +556,10 @@ sub verdetto_usb {    # macOS con Anathema non avvisa quando una chiavetta non s
         if ($m->{monta}) { push @r, $t . L('si legge', 'readable'); next }
         $male++;
         push @r, $t . (!@{ $m->{dischi} } ? L('vista, ma non dà nessun disco', 'seen, but it gives no disk')
+            : $m->{ignota} ? ($m->{ignota} == 2 ? L('vista, ma diskutil non risponde e non si sa se è aperta', 'seen, but diskutil does not answer and it is not known if it is open')
+                    : (grep { /^FAT$|HFS\+|^APFS/ } @{ $m->{formati} }) ? L('vista e leggibile, ma non aperta da macOS (manca in diskutil list)', 'seen and readable, but not opened by macOS (missing from diskutil list)')
+                    : L('vista, ma non aperta da macOS (manca in diskutil list)', 'seen, but not opened by macOS (missing from diskutil list)')) . L('. Formato: ', '. Format: ')
+                . (join(' + ', @{ $m->{formati} }) || L('non si ricava da qui', 'cannot be told from here'))
             : L('vista ma non leggibile, formato: ', 'seen but not readable, format: ') . (join(' + ', @{ $m->{formati} }) || L('nessuno riconosciuto', 'none recognized')));
     }
     return ($male ? 'avviso' : 'ok', join '; ', @r);
@@ -744,7 +758,12 @@ my $PERICOLO = qr{(?<![\w.-])(?:rm|rmdir|unlink|srm|dd|diskutil|gpt|fdisk|pdisk|
     |find\b[^\n;|&]*\s-(?:delete|exec))(?![\w-])
     |\|\s*(?:\S*/)?(?:ba|z|da|k|c|tc)?sh\b|\$[\{(']|`|Launch(?:Agents|Daemons)|LoginItems|StartupItems|(?<![\w.*])\.[A-Za-z]\w
     |/dev/r?disk|/(?:Documents|Desktop|Downloads|Pictures|Movies|Music|Volumes)\b|Library/(?:Mail|Messages|Safari|Keychains|Mobile|Cookies|Containers|CloudStorage)}xi;
-my $VIETATO = qr/hidden answer|administrator privileges|\bsudo\s+(?:-\w*[SAKn]|--(?:stdin|askpass))|SUDO_ASKPASS|dump-keychain|find-(?:generic|internet)-password|-authonly|kcpassword|shadowhash/i;
+# Mai un comando che chiede, legge o dà una password. Quella di accesso può essere ancora la proposta della guida, che è pubblica: chi
+# assiste la conosce, quindi darla da sé a sudo, su, osascript, dscl o security vorrebbe dire diventare amministratore senza nessuno.
+my $VIETATO = qr{hidden\s+answer|administrator\s*privileges|osascript\b.*password|SUDO_ASKPASS|kcpassword|shadowhash|accountpolicydata
+    |\bsudo\s+["']*[-\$`]|(?<![\w./~-])(?:/usr/bin/)?su(?![\w./=-])
+    |\bdscl\b.*(?:passwd|authonly|\s-[pu]\b)|\bsecurity\b.*(?:password|keychain|authoriz|\s-[pw]\b)|\bsysadminctl\b.*password
+    |(?<![\w./-])(?:/usr/s?bin/)?(?:passwd|expect|kinit|dsenableroot|fdesetup|login)(?![\w./=-])}xis;
 
 sub semplice { my $t = shift; $t =~ s/\\\n|['"\\]//g; return $t }    # r''m, "dd" e simili
 sub pericoloso {    # si chiede a chi è davanti
@@ -890,7 +909,7 @@ sub scrivi_stato {
     my %doc = (
         fase => $ospite ? 'chiede' : $fase, codice => $codice, portalino => $url, chi => $chi, errore => $avviso || $errore, italiano => $ITALIANO,
         ospite => $ospite ? $ospite->{nome} : '', ospite_cid => $ospite ? $ospite->{chiave} : '', righe => \@elenco,
-        richiesta => $richiesta ? { id => $richiesta->{chiave}, map { $_ => $richiesta->{$_} } grep { defined $richiesta->{$_} } qw(passo nome testo parola) } : undef,
+        richiesta => $richiesta ? { id => $richiesta->{chiave}, map { $_ => $richiesta->{$_} } grep { defined $richiesta->{$_} } qw(passo nome testo parola consiglio) } : undef,
         comandi => $comandi, in_corso => $comando ? 1 : 0, rapporto => $rapporto_stato, file => $rapporto_file,
         manca_indirizzo => indirizzo() eq '' ? 1 : 0, versione => $VERSIONE);
     return terminale_mostra(\%doc) if $terminale;
@@ -1055,6 +1074,24 @@ sub ricevi {
     }
 }
 
+# La password di accesso è ancora quella proposta dalla guida? La guida lascia scritto se l'ha messa lei, macOS quando è stata
+# cambiata. Non si prova e non si manda niente; se non si può sapere del cambio il consiglio resta, detto con un «se».
+sub ancora_di_base {
+    my ($conf, $regole) = @_;
+    return 0 if $conf !~ /^HML_ACCESSO=["']?base\b/m;
+    my ($xml) = $regole =~ /(<plist.*<\/plist>)/s;
+    my $d = $xml ? plist($xml) : {};
+    my ($nata, $cambiata) = map { ($d->{$_} // '') =~ /^(\d+)/ ? $1 : 0 } qw(creationTime passwordLastSetTime);
+    return $cambiata > $nata + 60 ? 0 : 1;
+}
+
+sub consiglio_password {
+    my $conf = leggi_byte($ENV{HML_ASSIST_CONF} || '/usr/local/hackmate/assistenza.conf', 10_000);
+    return '' unless ancora_di_base($conf, $conf =~ /HML_ACCESSO/ ? prog(8, '/usr/bin/dscl', '.', '-read', '/Users/' . (getpwuid $<)[0], 'accountPolicyData') : '');
+    return L('Prima, se non l\'hai già fatto, cambia la password del Mac in Impostazioni di Sistema, Utenti e gruppi: quella proposta dalla guida è pubblica, e chi ti aiuta la conosce.',
+        'First, if you have not done it yet, change the Mac password in System Settings, Users & Groups: the one suggested by the guide is public, and your helper knows it.');
+}
+
 sub esegui {
     my ($id, $passo) = @_;
     my %passi = map { @$_ } passi();
@@ -1069,7 +1106,7 @@ sub esegui {
     }
     return esito($r, 'ok', L('È già acceso', 'It is already on')) if $passo eq 'comandi' && $comandi;
     return esito($r, 'errore', L('C\'è già una richiesta che aspetta risposta', 'Another request is still waiting')) if $richiesta;
-    domanda($r, $passo eq 'comandi' ? (parola => L('ACCETTO', 'ACCEPT')) : ());
+    domanda($r, $passo eq 'comandi' ? (parola => L('ACCETTO', 'ACCEPT'), consiglio => consiglio_password()) : ());
     riga(L('Chiede: ', 'Asks: ') . $r->{nome});
     esito($r, 'attesa', L('Aspetto il sì sul computer', 'Waiting for the yes on the computer'));
 }

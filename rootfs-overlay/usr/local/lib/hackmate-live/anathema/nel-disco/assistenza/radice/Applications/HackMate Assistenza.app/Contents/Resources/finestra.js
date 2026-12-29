@@ -185,8 +185,8 @@ function run(argv) {
     metti(errore, d.errore || '');
     metti(domanda, chiede ? L(`«${d.ospite}» vuole collegarsi a questo Mac. Lo conosci e lo aspettavi?`, `"${d.ospite}" wants to connect to this Mac. Do you know them, and were you expecting them?`)
       : serve ? L('Indirizzo della console (te lo dà chi ti aiuta):', 'Console address (your helper has it):')
-        : !q ? '' : q.parola ? L(`${d.chi} chiede il controllo completo. È come dargli le chiavi del Mac: potrà vedere, cambiare e cancellare i tuoi file, e gli avvisi non bastano a fermare chi vuole fare danni. Accetta solo se ti fidi davvero. Per accettare scrivi ${q.parola}:`,
-          `${d.chi} asks for full control. It is like handing over the keys to this Mac: they can see, change and delete your files, and the warnings cannot stop someone who means harm. Accept only if you really trust them. To accept, type ${q.parola}:`)
+        : !q ? '' : q.parola ? L(`${d.chi} chiede il controllo completo. È come dargli le chiavi del Mac: potrà vedere, cambiare e cancellare i tuoi file, e gli avvisi non bastano a fermare chi vuole fare danni. Accetta solo se ti fidi davvero.${q.consiglio ? ' ' + q.consiglio : ''} Per accettare scrivi ${q.parola}:`,
+          `${d.chi} asks for full control. It is like handing over the keys to this Mac: they can see, change and delete your files, and the warnings cannot stop someone who means harm. Accept only if you really trust them.${q.consiglio ? ' ' + q.consiglio : ''} To accept, type ${q.parola}:`)
           : q.passo === 'comando' ? L(`${d.chi} vuole eseguire questo comando, che può cambiare qualcosa o toccare dati${quanto}:`, `${d.chi} wants to run this command, which may change something or touch data${quanto}:`)
             : q.passo === 'file' ? L(`${d.chi} vuole una copia di questo file:`, `${d.chi} wants a copy of this file:`)
               : L(`${d.chi} chiede: `, `${d.chi} asks: `) + q.nome);

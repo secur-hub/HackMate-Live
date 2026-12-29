@@ -653,7 +653,8 @@ def start(phase: str, *args: str, licenses: bool = False, secret: str = "",
     try:
         sync_scripts()
         if phase == "scrivi" and ASSIST in (extra or {}).get("HML_NEL_DISCO", "").split():
-            write_assist_conf(chroot_dir() / "hml/nel-disco" / ASSIST / "radice/usr/local/hackmate/assistenza.conf")
+            write_assist_conf(chroot_dir() / "hml/nel-disco" / ASSIST / "radice/usr/local/hackmate/assistenza.conf",
+                              (extra or {}).get("HML_ACCESSO") == "base")
     except OSError as exc:
         hs.log(f"anathema scripts: {exc}")
         return False, L("Non riesco a preparare lo script di costruzione.", "The build script could not be prepared.")
@@ -1626,14 +1627,16 @@ def assist_address() -> str:
     return url
 
 
-def write_assist_conf(file: Path) -> bool:
-    """La riga che legge motore.pl. Non c'è altro: nessun codice, nessuna password. Senza un indirizzo buono niente file."""
+def write_assist_conf(file: Path, base_password: bool = False) -> bool:
+    """Le righe che legge motore.pl: l'indirizzo, se è buono, e se la password di accesso è quella proposta dalla guida
+    (solo il fatto, per consigliare di cambiarla). Nessun codice, nessuna password. Senza niente da dire niente file."""
     file.unlink(missing_ok=True)
     url = assist_address()
-    if not url:
+    text = (f"HML_ASSIST_URL='{url}'\n" if url else "") + ("HML_ACCESSO='base'\n" if base_password else "")
+    if not text:
         return False
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(f"HML_ASSIST_URL='{url}'\n", encoding="ascii", newline="\n")
+    file.write_text(text, encoding="ascii", newline="\n")
     return True
 
 

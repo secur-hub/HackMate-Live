@@ -426,6 +426,8 @@ jobs:
           ok, testo = hana.copy_assist(sys.argv[2]); print(ok, testo); assert ok
           FINE
           sudo cat "$A/hml/nel-disco/assistenza/radice/usr/local/hackmate/assistenza.conf"; sudo losetup -d "$F"
+          # questa si inserisce a macchina accesa (ospite.py)
+          truncate -s 100M /work/calda.raw; sgdisk -n 1:2048:0 -t 1:0700 /work/calda.raw >/dev/null; F=$(sudo losetup -P --find --show /work/calda.raw); sudo udevadm settle || true; sudo mkfs.vfat -F 32 -n CALDA "${F}p1" >/dev/null; sudo losetup -d "$F"; sudo chmod a+rw /work/calda.raw
           # una ISO in piccolo fatta come la nostra (scripts/05-make-iso.sh e tools/chiavetta-completa.sh): macOS 27 la legge?
           mkdir -p /work/iso; sudo cp -R "$A/hml/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app" /work/iso/; sudo chmod -R a+rX /work/iso
           sudo grub-mkrescue --locales="" --themes="" --fonts="" -o /work/iso.raw /work/iso -- -volid HACKMATE_LIVE >/work/run/iso.log 2>&1 || { tail -5 /work/run/iso.log; exit 1; }

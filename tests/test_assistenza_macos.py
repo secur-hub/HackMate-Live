@@ -177,7 +177,27 @@ class Registri(Base):
                   "ls | xargs unlink", "find . -delete", "sysctl -w a=1", "sysctl a=1", "log erase", "programma-mai-visto", "PATH=/tmp ls", "ls \\\nx", "cat ~/.ssh/id", "ls\nls\nls\nls\nls\nls\nls",
                   "echo " + "a" * 300, "sudo rm x"):
             self.assertEqual(self.giudizi([t]), [[1, 1, 0]], t)
-        self.assertEqual([g[2] for g in self.giudizi(["osascript -e 'display dialog \"x\" with hidden answer'", "security find-generic-password -w", "sudo -S ls", "su''do -S ls"])], [1] * 4)
+
+    def test_no_command_carries_a_password(self):
+        """La password proposta dalla guida è pubblica: nessun comando la può dare al posto di chi è davanti."""
+        for t in ("osascript -e 'display dialog \"x\" with hidden answer'", "echo x | sudo -S id", "echo x | sudo -kS id", "echo x | sudo -p '' -S id", "echo x | sudo --stdin id", "su''do -S ls",
+                  "s=-S; echo x | sudo $s id", "echo x | sudo \"-S\" id", "sudo -A id", "echo x | su root -c id", "su", "/usr/bin/su - anathema", "id; su -", "echo x | s\\u root",
+                  "osascript -e 'do shell script \"id\" user name \"a\" password \"x\" with administrator privileges'", "osascript -e 'do shell script \"id\"\npassword \"x\"'",
+                  "dscl . -passwd /Users/a x y", "dscl . passwd /Users/a", "dscl . -authonly a x", "dscl -u a -P x . -read /Users/a", "dscl . -read /Users/a ShadowHashData",
+                  "security unlock-keychain -p x", "security find-generic-password -w", "security dump-keychain", "security authorize -u a", "security import a.p12 -P x",
+                  "sysadminctl -adminUser a -adminPassword x -addUser b", "passwd", "expect -c 'spawn sudo id'", "login a"):
+            self.assertEqual(self.giudizi([t])[0][2], 1, t)
+        for t in ("sudo id", "sudo dmesg", "log show --last 5m", "ls /Users/Shared", "security list-smartcards", "dscl . -list /Groups", "echo resumed suspended", "cat /var/log/su.log", "pgrep loginwindow"):
+            self.assertEqual(self.giudizi([t])[0][2], 0, t)
+
+    def test_advice_about_the_public_password(self):
+        regole = "accountPolicyData:\n <?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>creationTime</key><real>1000000000.5</real>%s</dict></plist>"
+        cambio = "<key>passwordLastSetTime</key><real>%s</real>"
+        base = "HML_ASSIST_URL='https://e.it/'\nHML_ACCESSO='base'\n"
+        casi = [(base, "", 1), (base, "No such key: accountPolicyData", 1), (base, regole % "", 1), (base, regole % cambio % "1000000003.2", 1), (base, regole % cambio % "1700000000.1", 0),
+                ("HML_ASSIST_URL='https://e.it/'\n", regole % "", 0), ("", "", 0)]
+        out = perl("local $/; print map { ancora_di_base(@$_) } @{ JSON::PP->new->utf8->decode(<STDIN>) };", dati=json.dumps([c[:2] for c in casi]))
+        self.assertEqual([int(v) for v in out], [v for *_, v in casi])
 
     def test_nothing_can_hide(self):
         for t in ("", "ls" + "\n" * 200 + "rm x", "ls\n\n\nrm x", "ls\n \n\t\nrm x", "ls" + " " * 40 + "; rm x", "ls\t\t\t\t; rm x", "ls \nrm x", "ls\n" * 41 + "ls", "a" * 4001,
@@ -201,14 +221,14 @@ class Registri(Base):
         self.assertEqual([bool(perl("print byte(manca_qualcuno(@ARGV));", *map(str, c))) for c in casi], [False] + [True] * 6)
 
 
-def usb(posto: int, disco: str = "", interfaccia: int = 8, velocita: str = '"Device Speed" = 3', rientro: str = "") -> str:
+def usb(posto: int, disco: str = "", interfaccia: int = 8, velocita: str = '"Device Speed" = 3', rientro: str = "", tipo: str = "Windows_FAT_32") -> str:
     """Un dispositivo come lo scrive «ioreg -l -r -c IOUSBHostDevice»."""
     r = ["+-o Chiavetta di Tizio@%08x  <class IOUSBHostDevice, id 0x100000abc, registered, matched, active, busy 0 (3 ms), retain 30>" % posto, "  {", f'    "locationID" = {posto}',
          '    "USB Serial Number" = "SEGRETO123"', '    "idVendor" = 2385', '    "idProduct" = 5734', "    " + velocita, "  }",
          "  +-o IOUSBHostInterface@0  <class IOUSBHostInterface, id 0x100000abd>", "    {", f'      "bInterfaceClass" = {interfaccia}', "    }"]
     if disco:
         r += ["    +-o Kingston Media  <class IOMedia, id 0x100000abe>", "      {", '        "Whole" = Yes', f'        "BSD Name" = "{disco}"', "      }",
-              "      +-o NOMEVOLUME@1  <class IOMedia, id 0x100000abf>", "          {", '            "Whole" = No', f'            "BSD Name" = "{disco}s1"', "          }"]
+              "      +-o NOMEVOLUME@1  <class IOMedia, id 0x100000abf>", "          {", '            "Whole" = No', f'            "BSD Name" = "{disco}s1"', f'            "Content" = "{tipo}"', "          }"]
     return "\n".join(rientro + x for x in r) + "\n"
 
 
@@ -226,7 +246,7 @@ class Usb(Base):
                 "Partitions": [{"DeviceIdentifier": f"{nome}s{n + 1}", "Content": t, "VolumeName": "NOMEVOLUME", **({"MountPoint": m} if m else {})} for n, (t, m) in enumerate(parti)]}
 
     def test_seen_but_not_readable(self):
-        for tipo, detto in (("Apple_HFS", "HFS+"), ("Apple_CoreStorage", "CoreStorage"), ("Microsoft Basic Data", "NTFS o exFAT"), ("Windows_NTFS", "NTFS o exFAT"),
+        for tipo, detto in (("Apple_HFS", "HFS+"), ("Apple_CoreStorage", "CoreStorage"), ("Microsoft Basic Data", "FAT, exFAT o NTFS"), ("Windows_NTFS", "NTFS o exFAT"),
                             ("Linux Filesystem", "ext4"), ("Apple_APFS", "APFS")):
             livello, testo = self.verdetto(usb(0x14300000, "disk4"), self.disco("disk4", ("EFI", None), (tipo, None)))
             self.assertEqual(livello, "avviso")
@@ -234,6 +254,15 @@ class Usb(Base):
             self.assertIn(detto, testo)
             self.assertNotRegex(testo, "SEGRETO|Tizio|NOMEVOLUME|EFI")
         self.assertIn("nessuno riconosciuto", self.verdetto(usb(0x14300000, "disk4"), {"DeviceIdentifier": "disk4", "Content": "", "Size": 1})[1])
+
+    def test_seen_but_not_opened_by_macos(self):
+        """Visto su un PC vero: il disco è in /dev, con una FAT32, ma diskutil list non lo elenca e nessuno lo monta."""
+        interno = self.disco("disk0", ("Apple_APFS", None))
+        for tipo, come, detto in (("Windows_FAT_32", "vista e leggibile, ma", "FAT"), ("DOS_FAT_32", "vista e leggibile, ma", "FAT"), ("Apple_HFS", "vista e leggibile, ma", "Mac OS esteso (HFS+)"),
+                                  ("EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", "vista, ma", "FAT, exFAT o NTFS"), ("Linux", "vista, ma", "Linux, per esempio ext4"), ("EFI", "vista, ma", "non si ricava da qui")):
+            self.assertEqual(self.verdetto(usb(0x14300000, "disk2", tipo=tipo), interno),
+                             ["avviso", f"Presa 3, 5 Gb/s: {come} non aperta da macOS (manca in diskutil list). Formato: {detto}"])
+        self.assertIn("diskutil non risponde", self.verdetto(usb(0x14300000, "disk2"))[1])
 
     def test_not_seen(self):
         for io in ("", usb(0x14300000, interfaccia=3)):                         # una tastiera non è una chiavetta
@@ -317,6 +346,14 @@ class Indirizzo(Base):
                     "https://e.it/a b/", "https://e.it/\\x/", "https://u:p@e.it/", "https://e.it/?c=1", "https://e.it/#x", f"https://e.it/{CODICE}/", f"https://e.it/{CODICE.replace('-', '')}/", "https://\u00e8.it/"):
             self.assertFalse(self.scrive(url), url)
             self.assertFalse(self.file.exists(), "quello di prima non resta")
+
+    def test_only_the_fact_that_the_password_is_the_public_one(self):
+        self.ha.indirizzo = lambda: ""
+        self.assertTrue(self.hana.write_assist_conf(self.file, True))
+        self.assertEqual(self.file.read_bytes(), b"HML_ACCESSO='base'\n")
+        self.ha.indirizzo = lambda: self.BUONI[0]
+        self.assertTrue(self.hana.write_assist_conf(self.file, True))
+        self.assertEqual(self.file.read_text().splitlines(), [f"HML_ASSIST_URL='{self.BUONI[0]}'", "HML_ACCESSO='base'"])
 
     @unittest.skipUnless(PERL, "perl non installato")
     def test_the_program_reads_it(self):

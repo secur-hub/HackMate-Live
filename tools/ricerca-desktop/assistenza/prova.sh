@@ -48,7 +48,8 @@ else d "solo la finestra: il resto è nella run 52377085773"; fi
 d "passo chiavette e copia in Applicazioni"
 /sbin/mount | grep -v 'disk1s\|devfs\|autofs\|map ' | p montati
 /usr/sbin/diskutil list external | p dischi
-utente /usr/bin/perl -e 'require shift; my @r = controllo_usb(); print byte("$r[0] $r[1]\n$r[2]")' "$R/motore.pl" | head -40 | p usb
+usb() { utente /usr/bin/perl -e 'require shift; my @r = controllo_usb(); print byte("$r[0] $r[1]\n$r[2]")' "$R/motore.pl" | head -"$1" | p usb; }
+usb 40
 APP="HackMate Assistenza.app"; vero=$T/vero.app; mv "/Applications/$APP" $vero; mv /usr/local/hackmate/assistenza.conf $T/   # come un macOS 27 installato prima
 uguale() { /usr/bin/diff -r -x assistenza.conf $vero "$1" 2>&1 | head -5 | p diverso; /usr/bin/diff -rq -x assistenza.conf $vero "$1" >/dev/null 2>&1; }
 v=$(ls -d /Volumes/*/"$APP" 2>/dev/null | head -1); [ -n "$v" ] && d "ESITO iso-letta-da-macOS SI $v" || d "ESITO iso-letta-da-macOS NO"
@@ -62,8 +63,20 @@ else d "ESITO copiata-dalla-chiavetta NO"; rm -rf "/Applications/$APP"; cp -R $v
 /bin/ls -lR "/Applications/$APP" | p app
 /usr/bin/xattr -lr "/Applications/$APP" | p attributi
 
+d "passo chiavetta a caldo"
+d ATTACCA; sleep 75
+/sbin/mount | grep -q /Volumes/CALDA && d "ESITO a-caldo-montata-da-sola SI" || d "ESITO a-caldo-montata-da-sola NO"
+ls /dev/disk* | tr '\n' ' ' | p dev; /usr/sbin/diskutil list external | p dischi; usb 8
+
+# il consiglio sulla password: che cosa dice macOS a chi non è amministratore, prima e dopo un cambio (password della sola prova)
+regole() { utente /usr/bin/dscl . -read "/Users/$u" accountPolicyData | /usr/bin/tr -d '\n\t' | /usr/bin/grep -oE '<key>(creationTime|passwordLastSetTime)</key> *<real>[0-9]*|No such key.*' | p "regole-$1"; }
+base() { utente /usr/bin/perl -e 'require shift; my $u = (getpwuid $<)[0]; print ancora_di_base("HML_ACCESSO=base\n", prog(8, "/usr/bin/dscl", ".", "-read", "/Users/$u", "accountPolicyData")) ? "ancora di base\n" : "cambiata\n"' "$R/motore.pl" | p "password-$1"; }
+regole prima; base prima
+/usr/bin/dscl . -passwd "/Users/$u" "prova-$(/usr/bin/uuidgen)" 2>&1 | p cambio; sleep 2; regole dopo; base dopo
+
 d "passo finestra"
 # il codice serve esatto alla console finta: un modulo della prova, caricato dal perl della finestra, lo scrive in un file
+echo "HML_ACCESSO='base'" >> "/Applications/HackMate Assistenza.app/Contents/Resources/assistenza.conf"; mkdir -p /usr/local/hackmate; cp "/Applications/HackMate Assistenza.app/Contents/Resources/assistenza.conf" /usr/local/hackmate/
 printf '%s\n' 'package HmlProva; INIT { no warnings; my $v = \&main::nuovo_codice; *main::nuovo_codice = sub { my $c = $v->(); open my $f, ">", "/private/tmp/hml-codice"; print $f $c; close $f; $c } } 1;' > $T/HmlProva.pm; chmod 644 $T/HmlProva.pm
 /bin/launchctl asuser "$n" /bin/launchctl setenv PERL5OPT "-I$T -MHmlProva"
 /usr/sbin/ioreg -n Root -d 1 | grep IOConsoleLocked | p schermo; /usr/sbin/ioreg -r -d 1 -w0 -c IOHIDSystem | grep -o '"HIDIdleTime" = [0-9]*' | p mouse

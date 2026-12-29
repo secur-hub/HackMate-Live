@@ -157,7 +157,11 @@ def m_controlli(c) -> list:
 
 
 def finestra() -> None:
-    seriale_dice("HMLASSIST FINDER", 7200)
+    seriale_dice("HMLASSIST ATTACCA", 7200)
+    R.fai(qmp, ("blockdev-add", {"node-name": "calda", "driver": "raw", "file": {"driver": "file", "filename": "/work/calda.raw"}}),
+          ("device_add", {"driver": "usb-storage", "id": "calda0", "bus": "xhci.0", "port": "5", "drive": "calda", "removable": True}))
+    d("chiavetta FAT32 inserita a macchina accesa")
+    seriale_dice("HMLASSIST FINDER", 900)
     for su in (45, 0, 60, 45, 0):
         if re.search("ESITO doppio-clic", righe()):
             break
