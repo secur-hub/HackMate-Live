@@ -687,9 +687,10 @@ composta davvero con Metal è ancora da confermare.
 |---|---|
 | Iris Plus 655 (`3EA5`) | macOS lo usa per la scrivania, 30 minuti senza errori |
 | UHD 620 dei NUC8 (`3EA9`) | macOS lo usa per la scrivania, 40 minuti senza errori |
+| UHD 630 dei PC fissi (`3E92`) | macOS lo usa per la scrivania, 40 minuti senza errori (monitor DisplayPort) |
 | HD 530 (`1912`) | macOS lo usa per la scrivania, 40 minuti senza errori |
 | HD 620 (`5916`) | macOS lo usa per la scrivania, anche con 32 MB riservati |
-| tutte le altre della tabella (anche la UHD 630) | mai provato |
+| tutte le altre della tabella (anche la UHD 630 `3E98` e `3E91`) | mai provato |
 
 Il simulatore conta i lavori della scheda ma non mostra l'immagine: che la
 scrivania si veda giusta si può sapere solo su un computer vero.

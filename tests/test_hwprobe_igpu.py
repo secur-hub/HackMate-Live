@@ -377,6 +377,8 @@ class TahoeDriver(unittest.TestCase):
         self.assertEqual(igpu.tahoe_driver("3ea5", False)["metal"], "desktop")
         self.assertEqual(igpu.tahoe_driver("3ea9", False)["metal"], "desktop", "UHD 620 of the NUC8 as 3E9B")
         self.assertEqual(igpu.tahoe_driver("1912", False)["metal"], "desktop")
+        self.assertEqual(igpu.tahoe_driver("3e92", False)["metal"], "desktop", "desktop UHD 630, DisplayPort monitor")
+        self.assertEqual(igpu.tahoe_driver("3e98", False)["metal"], "never", "same driver, never tried")
         self.assertEqual(igpu.tahoe_driver("5916", True)["metal"], "desktop")
         self.assertEqual(igpu.tahoe_driver("5916", True, "no", 32)["metal"], "desktop", "32 MB: driver corrected")
         for dev, laptop in (("5912", False), ("1916", True), ("191b", True)):
