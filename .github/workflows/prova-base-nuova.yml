@@ -603,9 +603,9 @@ jobs:
             detto() { grep -aqE "HMLBN ESITO $1" serial-*.log; }
             for n in primo secondo terzo; do detto "$n: il Finder risponde SI" || { echo "::error::$n: prova NON VALIDA, il Finder non risponde nemmeno sulla chiavetta"; male=1; }; done
             # la radice del disco resta fuori: lì il Finder chiede ancora di eliminare subito
-            for g in "primo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLappl.app HMLcasa.txt HMLcomu.txt HMLusbf.txt HMLdeskc HMLdeskv HMLdocuc HMLdownc HMLapplc HMLcasac HMLusbc" "secondo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLcasa.txt HMLdeskv HMLdocuc HMLdownc" terzo:; do
+            for g in "primo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLappl.app HMLcasa.txt HMLcomu.txt HMLusbf.txt HMLdeskc HMLdeskv HMLdocuc HMLdownc HMLapp2c HMLcasac HMLusbc" "secondo:HMLdesk.txt HMLdocu.txt HMLdown.dmg HMLcasa.txt HMLdeskv HMLdocuc HMLdownc" terzo:; do
               n=${g%%:*}; for c in ${g#*:}; do detto "$n: $c nel Cestino SI" || { echo "::error::$n: $c non è andato nel Cestino"; male=1; }; done
-              for c in 'collegamento SI' 'nel Cestino solo cose della prova SI' 'svuotato SI' 'spazio liberato (SI|NON SI MISURA)'; do detto "$n: $c" || { echo "::error::$n: manca $c"; male=1; }; done; done
+              for c in 'collegamento SI' 'nel Cestino solo cose della prova SI' 'svuotato SI' 'spazio liberato SI' 'lsof vede un file tolto e ancora aperto SI' 'il file da 300 MB non sta in nessun Cestino SI' 'nessun programma lo tiene aperto SI'; do detto "$n: $c" || { echo "::error::$n: manca $c"; male=1; }; done; done
             for c in 'primo: HMLcasa.txt rimesso a posto SI' 'primo: HMLdownc rimesso a posto SI' 'secondo: HMLcasa.txt rimesso a posto SI' 'secondo: HMLdownc rimesso a posto SI' \
               'primo: un utente cambia il collegamento NO' 'secondo: un utente cambia il collegamento NO' 'secondo account entrato SI' 'secondo: le cose del primo sono rimaste SI' \
               'terzo: di nuovo il primo account SI' 'terzo: dopo il riavvio tutto ancora nel Cestino SI' 'Spotlight terzo: trova un file nuovo SI'; do detto "$c" || { echo "::error::manca: $c"; male=1; }; done
