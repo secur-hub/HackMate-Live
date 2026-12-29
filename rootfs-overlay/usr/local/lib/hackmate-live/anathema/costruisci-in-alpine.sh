@@ -349,6 +349,11 @@ caricatore_stato() {  # base = niente da correggere, corretto, copia = quello de
 	local c; c=$(caricatore_correzioni) || true
 	if [ -z "$c" ]; then echo base; elif [ "$(head -n 1 "$W/m27/caricatore" 2>/dev/null)" = "$c" ]; then echo corretto; else echo copia; fi
 }
+attrezzi_copia() {  # quello che usano caricatore_metti, caricatore_impronta, caricatori_uguali e attesa_base: va chiamata prima di loro
+	local t; for t in mcopy zstd python3; do
+		command -v $t >/dev/null || { passo attrezzi-copia apk add --no-cache mtools zstd python3; return; }
+	done
+}
 caricatore_impronta() { MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/EFI/BOOT/BOOTX64.EFI - | sha256sum | cut -c1-64; }      # IMMAGINE
 caricatore_metti() {  # caricatore_metti IMMAGINE...: quello appena compilato, su una copia dell'immagine e poi cambio di nome
 	local i vuole; vuole=$(sha256sum <"$T/bin/BOOTX64.EFI" | cut -c1-64)
@@ -722,7 +727,7 @@ if [ "$FASE" = corredo ]; then
 	copia_ferma
 	# HML_AUDIO: un driver audio solo (lo controlla chiavetta-intel.sh: qui ci si ferma prima di cominciare)
 	case $(audio_nome) in ""|ioaudiohda|anathemahda) ;; *) echo "HML_AUDIO per il corredo: ioaudiohda, anathemahda o 1 (uno solo), oppure vuoto"; exit 3 ;; esac
-	command -v zstd >/dev/null || passo corredo-pacchetti apk add --no-cache zstd
+	attrezzi_copia || exit 9
 	rm -rf "$D"; mkdir -p "$D"
 	mapfile -t varianti < <(corredo_varianti)
 	passo corredo-caricatore caricatore_aggiorna || exit 9      # prima di tutti: ognuno prende quello della copia
@@ -787,6 +792,7 @@ if [ "$FASE" = intel ]; then
 		caricatore_aggiorna || { rm -f "$W/m27/stick"/*.tmp; log "ATTENZIONE: caricatore non rifatto, resta quello della copia" >&3; }
 		con_titoli "$INTEL/chiavetta-intel.sh"
 	}
+	attrezzi_copia || log "ATTENZIONE: mancano mtools, zstd o python3 e non si riesce a installarli"
 	passo intel-driver con_driver || { echo "driver Intel non aggiunti: il caricatore resta quello di prima"; exit 5; }
 	# Metal: i pezzi si preparano qui e restano in $W/metal finché non si scrive un disco. Se non riesce, i driver dello
 	# schermo appena aggiunti valgono lo stesso (come senza Metal).

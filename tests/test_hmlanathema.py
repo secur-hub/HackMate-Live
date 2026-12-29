@@ -1130,6 +1130,40 @@ class IntelScript(unittest.TestCase):
         self.assertLess(phase.index("caricatore_aggiorna || exit 9"), phase.index('bash "$INTEL/chiavetta-intel.sh"'))
         self.assertLess(phase.index('mv -f "$M/stick/stick.img.originale"'), phase.index("caricatori_uguali || exit 9"))
 
+    def test_the_tools_are_there_before_the_loader_is_touched(self):
+        """52450831860: in a clean Alpine mtools came only with chiavetta-intel.sh, after the first use of mcopy."""
+        text = (self.tmp / "hml/costruisci-in-alpine.sh").read_text(encoding="utf-8")
+        packages = {"mcopy": "mtools", "mdir": "mtools", "mtype": "mtools", "attesa_grafica.py": "mtools", "zstd": "zstd",
+                    "python3": "python3", "sgdisk": "sgdisk", "qemu-img": "qemu-img", "openssl": "openssl", "curl": "curl",
+                    "git": "git", "file": "file", "tar": "tar", "gawk": "gawk"}
+        users = ("caricatore_metti", "caricatore_impronta", "caricatori_uguali", "attesa_base")
+
+        def program(code):      # without comments, quoted messages and paths
+            return re.sub(r'echo "[^"]*"|(?m:(?:^|[ \t;])#.*$)', " ", code)
+
+        def used(code):
+            return {p for c, p in packages.items() if re.search(rf"(?<![\w./$-]){re.escape(c)}(?![\w-])|/{re.escape(c)}\b", program(code))}
+        need = set()
+        for name in users:
+            need |= used(re.search(rf"^{name}\(\) \{{(?:[^\n]*\}}[ \t]*(?:#[^\n]*)?$|.*?^\}})", text, re.S | re.M).group(0))
+        self.assertEqual(need, {"mtools", "zstd", "python3"})
+        tools = re.search(r"^attrezzi_copia\(\) \{.*?^\}", text, re.S | re.M).group(0)
+        self.assertLessEqual(need, set(re.search(r"apk add --no-cache (.*?);", tools).group(1).split()))
+        self.assertIn("for t in mcopy zstd python3;", tools)
+        called = re.compile(r"\b(?:" + "|".join(users + ("caricatore_aggiorna",)) + r")\b")
+        found = []
+        for phase, first in (("corredo", "attrezzi_copia || exit 9"), ("intel", "attrezzi_copia || log"),
+                             ("scrivi", "for t in qemu-img sgdisk mcopy python3 blockdev"), ("importa", None)):
+            body = text[text.index(f'if [ "$FASE" = {phase} ]; then'):]
+            body = program(body[:body.index("\n\texit 0\nfi\n")])
+            if called.search(body):
+                found.append(phase)
+                # con_driver is defined before and runs after
+                where = body.index("passo intel-driver con_driver") if phase == "intel" else called.search(body).start()
+                self.assertLess(body.index(first), where, phase)
+        self.assertEqual(found, ["corredo", "intel", "scrivi"])
+        self.assertIn("apk add --no-cache qemu-img sgdisk mtools python3", text)
+
     def test_success(self):
         out = self.run_phase('echo "=== [10:00:00] KDK di prova"; echo "dettaglio $HML_MODELLO"; '
                              'test -f "$HML_RICERCA/chiavetta-intel.sh"\n')
