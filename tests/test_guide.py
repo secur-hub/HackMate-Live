@@ -1584,6 +1584,25 @@ class GuideFlow(unittest.TestCase):
         self.assertIn("driver di Anathema", seen["choice"])
         self.assertIn(("intel", "skl", "anawifi", False, False, ""), calls)
 
+    def test_intel_desktop_uhd630_says_to_use_displayport(self):
+        """F30: la UHD 630 di un PC fisso (3E92) con una presa HDMI nativa sull'uscita D: la guida dice di collegare il
+        monitor a una DisplayPort, perché il driver CFL di Tahoe non accende le HDMI native."""
+        seen = {}
+
+        async def steps(app, pilot):
+            seen["state"] = self._texts(app.screen)
+            await pilot.click("#third")
+            await pilot.pause(0.3)
+            seen["choice"] = " ".join(self._texts(app.screen).split())
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+        desk = dict(self.INTEL, model="cfl", platform="3e9b0007", hdmi="no", name="UHD 630", hdmi_native="D",
+                    network="1", network_id="8086:15bb", metal="never")
+        self._intel(steps, intel=desk, ready=True)
+        self.assertIn("Grafica Intel UHD 630", seen["state"])
+        self.assertIn("solo le uscite DisplayPort", seen["choice"])
+        self.assertIn("uscita D", seen["choice"])
+
     def _wifi_write(self, steps, rete="wifi", seen=None):
         """«Installa su un disco» with the Wi-Fi in the loader; steps(app, pilot) answers the Wi-Fi questions."""
         guide = self.guide

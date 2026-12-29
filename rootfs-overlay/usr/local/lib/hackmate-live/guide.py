@@ -1528,6 +1528,17 @@ class AnathemaScreen(StepScreen):
             }.get(metal, L("Metal (accelerazione grafica) non c'è: vuole un processore con AVX2.",
                            "Metal (graphics acceleration) is not available: it needs a processor with AVX2."))
             found = []
+            if plan.get("hdmi_native"):
+                # F30: il driver dello schermo CFL di Tahoe non accende le prese HDMI native (UHD 630 dei PC fissi)
+                ports = plan["hdmi_native"]
+                which_it = ("le prese HDMI, se ci sono, probabilmente restano spente" if ports == "BCD" else
+                            f"la presa HDMI (uscita {', '.join(ports)}) probabilmente resta spenta")
+                which_en = ("the HDMI sockets, if any, will probably stay dark" if ports == "BCD" else
+                            f"the HDMI socket (output {', '.join(ports)}) will probably stay dark")
+                found.append(L(f"Schermo: con questi driver macOS usa solo le uscite DisplayPort, {which_it}. Collega il "
+                               "monitor a una presa DisplayPort (va bene anche un adattatore attivo da DisplayPort a HDMI).",
+                               f"Display: with these drivers macOS uses only the DisplayPort outputs, {which_en}. Connect "
+                               "the monitor to a DisplayPort socket (an active DisplayPort to HDMI adapter is fine too)."))
             if plan.get("network") == "wifi" and not plan.get("wifi"):
                 found.append(L("Rete: non ho trovato una scheda Ethernet che macOS 27 sappia guidare. Aggiungo da solo gli "
                                "adattatori da USB a Ethernet con chip Realtek (RTL8153, RTL8156) o ASIX (AX88179): "
