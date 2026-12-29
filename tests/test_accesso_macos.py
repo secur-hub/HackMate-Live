@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import plistlib
 import shutil
 import subprocess
@@ -255,12 +256,29 @@ class Scrivi(Disco):
             self.assertEqual(out.stdout.split(), [kind], out.stderr)
             self.assertEqual(conf.read_text(), f"HML_ASSIST_URL='https://e.it/'\nHML_ACCESSO='{file}'\n")
 
+
+class RigaDiComando(unittest.TestCase):
+    """The password reaches the program only on stdin, from the shell's own printf: never an argument of a program."""
+
+    @staticmethod
+    def solo_da_stdin(text: str) -> bool:
+        code = "\n".join(line.split("  # ")[0] for line in text.splitlines() if not line.lstrip().startswith("#"))
+        uses = [line.strip() for line in code.splitlines() if re.search(r"\$\{?!?ACCESSO\b", line)]
+        return ("ACCESSO=; export -n ACCESSO" in code and len(uses) == 1 and uses[0].startswith("printf '%s' \"$ACCESSO\" | python3 ")
+                and len(re.findall(r"\$\{?!?ACCESSO\b", uses[0])) == 1
+                and not re.search(r"^\s*(function\s+)?printf\s*\(\)|alias printf|export\s+(-[^n]\S*\s+)?ACCESSO|enable -n", code, re.M))
+
     def test_scrivi_never_passes_it_on_the_command_line(self):
         text = (LIB / "anathema/costruisci-in-alpine.sh").read_text(encoding="utf-8")
-        self.assertIn("ACCESSO=; export -n ACCESSO", text)
-        uses = [line.strip() for line in text.splitlines() if "$ACCESSO" in line.split("  # ")[0]]
-        self.assertEqual(len(uses), 1, uses)
-        self.assertTrue(uses[0].startswith("printf '%s' \"$ACCESSO\" |"), uses[0])
+        self.assertTrue(self.solo_da_stdin(text))
+        line = next(x for x in text.splitlines() if x.strip().startswith("printf '%s' \"$ACCESSO\""))
+        for wrong in (line.replace(" || r=$?", ' "$ACCESSO" || r=$?'),                       # also as an argument
+                      line.replace(" || r=$?", ' "${ACCESSO}" || r=$?'),
+                      line.replace("printf '%s' \"$ACCESSO\" | python3", 'python3').replace(" || r=$?", ' "$ACCESSO" || r=$?'),
+                      line.replace("printf", "/usr/bin/printf"), line.replace("printf", "env printf"),   # a program, not the shell's
+                      line + '\n\tlogger "$ACCESSO"', "\texport ACCESSO\n" + line, "printf() { /usr/bin/printf \"$@\"; }\n" + line):
+            self.assertNotEqual(wrong, line)
+            self.assertFalse(self.solo_da_stdin(text.replace(line, wrong)), wrong)
 
 
 if __name__ == "__main__":
