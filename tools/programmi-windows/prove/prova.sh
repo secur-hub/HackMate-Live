@@ -56,6 +56,10 @@ base() {
   segna; rispondi "ambiente=Annulla"; open "$HOME/Downloads/Installa Prova Gioco.exe"; aspetta 60 dopo 'finito Installa Prova Gioco'; prova "la scelta è ricordata: nessuna domanda per lo stesso file" bash -c "! tail -n +$((SEGNO + 1)) '$D' | grep -q 'domanda ambiente'"
   comando "foto $T/finestra.png"; aspetta 10 test -s "$T/finestra.png"; mkdir -p foto; cp "$T/finestra.png" foto/con-programmi.png
 
+  sessione "un programma che ne installa un altro da solo"
+  WINEPREFIX="$B/Giochi" WINEMSYNC=1 WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d' "$APP/Contents/Resources/motore/bin/wine" "$HOME/Downloads/Installa Prova Aggiunta.exe" > /dev/null 2>&1 < /dev/null
+  prova "l'icona arriva da sola" aspetta 60 test -d "$AV/Prova Aggiunta.app"; prova "e il suo .lnk non resta sulla Scrivania" aspetta 10 test ! -e "$HOME/Desktop/Prova Aggiunta.lnk"; sleep 12; prova "senza ripetersi" test "$(grep -c 'nuovi 1, tolti 0' "$D")" -le 4
+
   sessione "avvio diretto, senza l'app"
   chiudi_app; spegni; prova "l'app è chiusa" test -z "$(pgrep -f 'MacOS/Programmi Windows')"
   prova "avviatore di Programmi: finestra disegnata" apri "Prova Programma" ff00ff
@@ -113,6 +117,11 @@ robusta() {
   rispondi "avviatore=Chiudi"; segna; open "$AV/Prova Programma.app"; prova "l'avviatore dice di riparare, senza toccare niente" aspetta 30 dopo 'va riparato'; prova "l'altro ambiente non se ne accorge" apri "Prova Pacchetto" ffff00
   app; rispondi "ripara=Ripara" "forza=Chiudi di forza"; segna; comando "ripara Programmi"; aspetta 300 dopo 'elenco Programmi|guaio Programmi'; prova "«Ripara» riesce" dopo 'riparato Programmi'; prova "registro rimesso dalla copia" dopo 'registro rimesso'
   prova "programmi, file e documenti ci sono ancora" test -f "$B/Programmi/drive_c/Program Files/Prova Programma/programma.exe" -a -f "$B/Programmi/drive_c/mio.txt" -a "$(cat "$HOME/Documents/tesi.docx")" = "mio documento"; prova "l'icona buttata è tornata" test -d "$AV/Prova Lenta.app"; prova "dopo la riparazione si apre" apri "Prova Programma" ff00ff
+  sessione "un ambiente che non si ripara"
+  chiudi_app; WINEPREFIX="$B/Programmi" "$APP/Contents/Resources/motore/bin/wineserver" -k; pkill -f 'Prova Programma.app/Contents/MacOS/avvia'; sleep 3; rm -rf "$B/Programmi/drive_c/windows" "$B/Programmi/copie"; echo rotto > "$B/Programmi/drive_c/windows"; : > "$D"
+  app; rispondi "ripara=Ripara" "forza=Chiudi di forza" "ricomincia=Annulla"; segna; comando "ripara Programmi"; prova "lo dice, senza restare fermo" aspetta 400 dopo 'guaio Programmi'; comando ricomincia; aspetta 10 dopo 'risposta ricomincia'; prova "se si annulla non succede niente" test -f "$B/Programmi/drive_c/mio.txt" -a ! -e "$B/Messi da parte/Programmi"*
+  rispondi "ricomincia=Ricomincia da capo"; segna; comando ricomincia; prova "con il sì si riparte da un ambiente nuovo" aspetta 300 dopo 'creato Programmi'; prova "quello di prima è conservato" bash -c "ls '$B/Messi da parte/'*/drive_c/mio.txt"
+  prova "e si installa di nuovo" installa "Installa Prova Programma.exe" Programmi "Prova Programma"
   prova "durante tutto questo Giochi è rimasto aperto" vede ffff00
 }
 

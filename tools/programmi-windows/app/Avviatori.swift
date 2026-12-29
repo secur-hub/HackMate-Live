@@ -11,6 +11,11 @@ final class Raccolta {
     func programmi() -> [Programma] { archivio.leggi().sorted { $0.nome.localizedStandardCompare($1.nome) == .orderedAscending } }
     func file(_ p: Programma) -> URL { motore.prefisso.appendingPathComponent(p.file) }
 
+    /// Quelli visti l'ultima volta che si è fatto l'elenco: se cambiano, qualche programma ne ha installato un altro per conto suo.
+    private var archivioVisti: Archivio<[String]> { Archivio(file: motore.prefisso.appendingPathComponent("collegamenti.json"), vuoto: []) }
+    func visti() -> Set<String> { Set(archivioVisti.leggi()) }
+    static func senzaScrivania(_ s: Set<String>) -> Set<String> { s.filter { !$0.contains("/Desktop/") } }
+
     /// I collegamenti presenti adesso, guardati dal Mac: costa poco e si può fare spesso.
     func collegamenti() -> Set<String> {
         let c = Posti.dischi(ambiente), u = c.appendingPathComponent("users")
@@ -41,7 +46,8 @@ final class Raccolta {
         try archivio.scrivi(tutti)
         for p in tolti { togliAvviatore(p) }
         try creaAvviatori(tutti, registro: r)
-        if let scrivaniaPrima {
+        let primaVisti = fm.fileExists(atPath: archivioVisti.file.path) ? Set(visti().map { ultimo($0.components(separatedBy: "|")[0]) }) : nil
+        if let scrivaniaPrima = scrivaniaPrima ?? primaVisti {
             let sc = scrivania.resolvingSymlinksInPath().path, via = motore.prefisso.appendingPathComponent("Collegamenti della Scrivania")
             for c in e.collegamenti where c.dove == "scrivania" {
                 let f = scrivania.appendingPathComponent(ultimo(c.lnkNelMac))
@@ -51,6 +57,7 @@ final class Raccolta {
                 try? fm.removeItem(at: via.appendingPathComponent(f.lastPathComponent)); try? fm.moveItem(at: f, to: via.appendingPathComponent(f.lastPathComponent))
             }
         }
+        try? archivioVisti.scrivi(collegamenti().sorted())
         diario("elenco \(ambiente.rawValue): \(tutti.map(\.nome).sorted().joined(separator: ", ")); nuovi \(nuovi.count), tolti \(tolti.count)")
         return (nuovi, tolti)
     }

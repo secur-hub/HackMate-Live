@@ -130,6 +130,29 @@ final class Centro {
         DispatchQueue.global().asyncAfter(deadline: .now() + 35) { m.copiaRegistro() }
     }
 
+    /// Ogni tanto: un programma ne ha installato un altro da solo, o un servizio ha finito dopo l'installatore? Allora si fanno le icone.
+    private var ultimiVisti: [Ambiente: Set<String>] = [:], tentati: [Ambiente: Set<String>] = [:], guardando = false
+    func sorveglia() {
+        guard !guardando else { return }; guardando = true
+        let liberi = Ambiente.allCases.filter { a in !attivita.contains { $0.ambiente == a && ($0.stato == .lavora || $0.stato == .aperto) } }
+        DispatchQueue.global(qos: .utility).async {
+            var cambiati: [Ambiente] = [], ora: [Ambiente: Set<String>] = [:]
+            for a in liberi where self.motori[a]!.sano { ora[a] = Raccolta.senzaScrivania(self.raccolte[a]!.collegamenti()) }
+            for (a, s) in ora where s != Raccolta.senzaScrivania(self.raccolte[a]!.visti()) && s == self.ultimiVisti[a] { cambiati.append(a) }   // cambiati, e fermi da un giro
+            DispatchQueue.main.async {
+                self.ultimiVisti = ora; self.guardando = false
+                for a in cambiati where !self.occupato(a) && self.tentati[a] != ora[a] {
+                    self.tentati[a] = ora[a]   // se non riesce non si insiste
+                    self.fai("Nuovi programmi in «\(a.nome)»", a, { t, passo in
+                        try self.motori[a]!.prepara(crea: false, passo: passo); passo("Aggiorno le icone di «\(a.nome)»…"); if a == .programmi { self.motori[a]!.sistemaOffice() }
+                        var n: [Programma] = []; try self.codaElenchi[a]!.sync { n = try self.raccolte[a]!.aggiorna(registro: nuovoRegistro("Icone di \(a.nome)")).nuovi }
+                        self.principale { t.nuovi = n; t.testo = n.isEmpty ? "Icone aggiornate." : "Installati: " + n.map(\.nome).joined(separator: ", ") }
+                    }, poi: { t in if t.stato == .finita && t.nuovi.isEmpty { self.togli(t) } })
+                }
+            }
+        }
+    }
+
     /// All'avvio: le installazioni cominciate dall'app di prima. Se girano ancora si seguono; se no si guarda che cosa hanno lasciato,
     /// e se non hanno finito (il Mac si è spento, o sono state chiuse di forza) si propone di rifarle.
     func riprendi() {
@@ -181,7 +204,8 @@ final class Centro {
     func ripara(_ a: Ambiente) {
         let m = motori[a]!
         fai("Riparazione di «\(a.nome)»", a, { t, passo in
-            try m.ripara(passo: passo); if a == .programmi { m.sistemaOffice() }
+            do { try m.ripara(passo: passo) } catch var g as Guaio { g.perso = m.esiste; g.riparabile = true; throw g }   // riprovare, o ricominciare
+            if a == .programmi { m.sistemaOffice() }
             passo("Rifaccio le icone dei programmi"); let r = nuovoRegistro("Icone di \(a.nome)")
             try self.codaElenchi[a]!.sync { _ = try self.raccolte[a]!.aggiorna(registro: r) }
             self.principale { t.testo = "«\(a.nome)» è a posto. Programmi e documenti sono rimasti." }
@@ -197,10 +221,13 @@ final class Centro {
     /// Mette da parte un ambiente che non si ripara: niente si cancella.
     func ricomincia(_ a: Ambiente) {
         fai("Nuovo inizio per «\(a.nome)»", a, { t, passo in
-            let m = self.motori[a]!; m.server("-k"); m.server("-w"); try fm.createDirectory(at: Posti.daParte, withIntermediateDirectories: true)
+            let m = self.motori[a]!
+            guard let s = Serratura(a, esclusiva: true, aspetta: 60) else { throw Guaio(titolo: "«\(a.nome)» è occupato", consiglio: "Aspetta che finisca l'altra operazione e riprova.") }
+            m.server("-k"); m.server("-w"); try fm.createDirectory(at: Posti.daParte, withIntermediateDirectories: true)
             let d = DateFormatter(); d.locale = Locale(identifier: "en_US_POSIX"); d.dateFormat = "yyyy-MM-dd HH.mm.ss"
-            for p in self.raccolte[a]!.programmi() { if let x = Raccolta.presenti()[p.id] { try? fm.removeItem(at: x) } }
-            try fm.moveItem(at: m.prefisso, to: Posti.daParte.appendingPathComponent("\(a.nome) \(d.string(from: Date()))"))
+            let icone = self.raccolte[a]!.programmi()
+            try withExtendedLifetime(s) { try fm.moveItem(at: m.prefisso, to: Posti.daParte.appendingPathComponent("\(a.nome) \(d.string(from: Date()))")) }
+            s.lascia(); diario("messo da parte \(a.rawValue)"); let ci = Raccolta.presenti(); for p in icone { if let x = ci[p.id] { try? fm.removeItem(at: x) } }
             try m.prepara(crea: true, passo: passo); self.principale { t.testo = "«\(a.nome)» è nuovo. Quello di prima è in «Messi da parte»." }
         })
     }

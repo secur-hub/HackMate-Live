@@ -17,6 +17,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         finestra = Finestra(self); finestra!.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); pronta = true
         diario("app pronta, motore \(Motore.versione)"); Centro.solo.riprendi()
         let f = inAttesa; inAttesa = []; f.forEach(apri)
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in Centro.solo.sorveglia() }
         if let prova { Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.comandoDiProva(prova + "/comando.txt") } }
     }
     /// Solo nelle prove automatiche: gli stessi gesti dei bottoni, chiesti da un file.
@@ -26,6 +27,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         diario("comando \(c[0]) \(c[1])"); let a = Ambiente(rawValue: c[1]), p = Centro.solo.raccolte.values.flatMap { $0.programmi() }.first { $0.nome == c[1] }
         switch c[0] {
         case "ripara": a.map(Sezione.ripara)
+        case "ricomincia": Centro.solo.attivita.last { $0.guaio?.perso == true }.map(Sezione.ricomincia)
         case "chiudi": a.map(Sezione.chiudi)
         case "rimuovi": p.map(Tessera.rimuovi)
         case "avvia": p.map(Centro.solo.avvia)
@@ -172,6 +174,7 @@ final class RigaAttivita: NSStackView {
         if stato == .guaio {
             if let r = x.guaio?.registro { addArrangedSubview(Bottone("Dettagli") { NSWorkspace.shared.open(r) }) }
             if x.guaio?.riparabile == true { addArrangedSubview(Bottone("Ripara…") { c.togli(x); Sezione.ripara(x.ambiente) }) }
+            if x.guaio?.perso == true { addArrangedSubview(Bottone("Ricomincia da capo…") { Sezione.ricomincia(x) }) }
             if let r = x.riprova { addArrangedSubview(Bottone("Riprova", r)) }
         }
         if stato == .finita || stato == .guaio { addArrangedSubview(Bottone("OK") { c.togli(x) }) }
@@ -225,6 +228,12 @@ final class Sezione: NSView {
             if !bene, chiedi("forza", "Qualche programma di «\(a.nome)» non si è chiuso", "Per riparare deve essere chiuso. Se lo chiudi di forza, quello che non hai salvato va perso.", ["Aspetta", "Chiudi di forza"]) != 1 { return }
             c.ripara(a)
         }
+    }
+
+    static func ricomincia(_ x: Attivita) {
+        let a = x.ambiente
+        guard chiedi("ricomincia", "Ricomincio «\(a.nome)» da capo?", "Preparo un ambiente nuovo e vuoto: i programmi di «\(a.nome)» andranno installati di nuovo. Quello di adesso non si cancella: resta nella cartella «Messi da parte». L'altro ambiente e i tuoi documenti non cambiano.", ["Annulla", "Ricomincia da capo"]) == 1 else { return }
+        Centro.solo.togli(x); Centro.solo.ricomincia(a)
     }
 
     // MARK: trascinare un file sulla sezione ne sceglie l'ambiente

@@ -1,7 +1,7 @@
 // Wine: dove sta, come si avvia, e la vita di un ambiente (creato, aggiornato, riparato). Tutto fuori dal filo principale.
 import AppKit
 
-struct Guaio: Error { var titolo: String, consiglio: String, registro: URL? = nil, riparabile = false }
+struct Guaio: Error { var titolo: String, consiglio: String, registro: URL? = nil, riparabile = false, perso = false }
 
 let bundleApp = "org.hackmate.programmi-windows"
 let fm = FileManager.default
@@ -40,6 +40,7 @@ func risposta(_ chiave: String) -> String? {
 /// Una serratura fra l'app e gli avviatori: si apre da sola se chi la tiene muore.
 final class Serratura {
     private let f: Int32
+    func lascia() { flock(f, LOCK_UN) }
     init?(_ a: Ambiente, esclusiva: Bool, aspetta: TimeInterval = 0) {
         try? fm.createDirectory(at: Posti.base, withIntermediateDirectories: true)
         f = open(Posti.base.appendingPathComponent(".\(a.rawValue).serratura").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
