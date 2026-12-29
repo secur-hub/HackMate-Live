@@ -40,6 +40,9 @@
 #                                       HML_CORREDO_PIU: caricatori in più per combinazioni precise di rete e audio
 #                                       («modello|piattaforma|hdmi|memoria|rete|audio», rete 0, 1, re, alc, wifi o anawifi).
 #
+#   costruisci-in-alpine.sh caricatore  compila solo il caricatore (BOOTX64.EFI) con le nostre correzioni, con gli stessi
+#                                       passi di «completa»: niente di Apple. Serve a metterlo in una copia già fatta.
+#
 # Gira come root in un contenitore Alpine 3.25 con /work montato (almeno 100 GB per "completa").
 # Variabili:
 #   ANATHEMA_REV      commit del codice ufficiale (obbligatoria: la versione è sempre fissata)
@@ -58,6 +61,7 @@ set -euo pipefail
 FASE=${1:-strumenti}
 W=${ANATHEMA_W:-/work}   # cartella di lavoro (le prove automatiche ne usano una temporanea)
 SRC=$W/src
+[ "$FASE" != caricatore ] || SRC=$W/caricatore      # a parte: non tocca una costruzione in corso
 T=$W/strumenti
 LOGS=$W/logs
 : "${ANATHEMA_REV:?serve ANATHEMA_REV (commit fissato del codice ufficiale)}"
@@ -328,13 +332,39 @@ patch_impronta() {  # quello che mettiamo noi in un caricatore: nomi e contenuto
 		printf '%s\n' "${p##*/}"; cat "$p"
 	done | sha256sum | cut -c1-16
 }
-caricatore_rifare() {  # una nostra correzione cambia il caricatore? Quello della copia può essere compilato senza
-	grep -qs '^+++ b/crates/anathema-xboot/src/' "$(cd "$(dirname "$0")" && pwd)/patches/${ANATHEMA_REV:0:7}"/*.patch
+# Il caricatore (BOOTX64.EFI) di una copia è compilato con le correzioni di quando è stata fatta. Se adesso ce n'è una che lo
+# cambia lo si ricompila e lo si mette nella copia: da lì lo prendono tutti, con o senza grafica Intel.
+caricatore_correzioni() {  # l'impronta delle nostre correzioni al caricatore, vuota se non ce ne sono
+	local LC_ALL=C p; for p in "$(cd "$(dirname "$0")" && pwd)/patches/${ANATHEMA_REV:0:7}"/*.patch; do
+		! grep -qs '^+++ b/crates/anathema-xboot/src/' "$p" || cat "$p"; done | { grep . || true; } | sha256sum | grep -v '^e3b0c442' | cut -c1-16
 }
-caricatore_base() {  # caricatore_base DA A: il caricatore dell'immagine DA anche nell'immagine A, riletto
-	local t; t=$(mktemp -d) && export MTOOLS_SKIP_CHECK=1 && mcopy -n -i "$1" ::/EFI/BOOT/BOOTX64.EFI "$t/nuovo" && [ -s "$t/nuovo" ] &&
-		mcopy -o -i "$2" "$t/nuovo" ::/EFI/BOOT/BOOTX64.EFI && mcopy -n -i "$2" ::/EFI/BOOT/BOOTX64.EFI "$t/riletto" &&
-		cmp "$t/nuovo" "$t/riletto" && rm -r "${t:?}" && echo "caricatore rifatto con le nostre correzioni anche nella copia"
+caricatore_stato() {  # base = niente da correggere, corretto, copia = quello della copia, senza le correzioni di adesso
+	local c; c=$(caricatore_correzioni) || true
+	if [ -z "$c" ]; then echo base; elif [ "$(cat "$W/m27/caricatore" 2>/dev/null)" = "$c" ]; then echo corretto; else echo copia; fi
+}
+caricatore_impronta() { MTOOLS_SKIP_CHECK=1 mcopy -n -i "$1" ::/EFI/BOOT/BOOTX64.EFI - | sha256sum | cut -c1-64; }      # IMMAGINE
+caricatore_metti() {  # caricatore_metti IMMAGINE...: quello appena compilato, su una copia dell'immagine e poi cambio di nome
+	local i vuole; vuole=$(sha256sum <"$T/bin/BOOTX64.EFI" | cut -c1-64)
+	for i in "$@"; do
+		cp "$i" "$i.tmp" && MTOOLS_SKIP_CHECK=1 mcopy -o -i "$i.tmp" "$T/bin/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI &&
+			[ "$(caricatore_impronta "$i.tmp")" = "$vuole" ] && mv "$i.tmp" "$i" || { rm -f "$i.tmp"; return 1; }
+		echo "$(basename "$i"): caricatore con le nostre correzioni (${vuole:0:16})"
+	done
+	caricatore_correzioni >"$W/m27/caricatore"
+}
+caricatore_aggiorna() {  # se serve: compila e mette
+	[ "$(caricatore_stato)" = copia ] || return 0
+	local s=$W/m27/stick; set -- "$s/stick.img"; [ ! -f "$s/stick.img.originale" ] || set -- "$@" "$s/stick.img.originale"
+	tenta bash "$0" caricatore && caricatore_metti "$@"
+}
+caricatori_uguali() {  # la copia e ogni caricatore pronto hanno lo stesso BOOTX64.EFI? Si leggono tutti
+	local f n vuole; vuole=$(caricatore_impronta "$W/m27/stick/stick.img") || { echo "il caricatore della copia non si legge"; return 1; }
+	[ "$(caricatore_stato)" != copia ] || { echo "il caricatore della copia non ha le nostre correzioni"; return 1; }
+	for f in "$W/m27/corredo"/*.img.zst; do
+		zstd -dqcf "$f" >"$W/uguali.tmp" && n=$(caricatore_impronta "$W/uguali.tmp") || n=illeggibile
+		[ "$n" = "$vuole" ] || { echo "$(basename "$f"): caricatore $n, atteso $vuole"; rm -f "$W/uguali.tmp"; return 1; }
+	done
+	rm -f "$W/uguali.tmp"; echo "stesso caricatore nella copia e in tutti quelli pronti: $vuole"
 }
 corredo_segno() { printf '%s' "$ANATHEMA_REV correzioni=$(patch_impronta)"; }
 corredo_vale() {  # c'è il caricatore per questa scheda, fatto per questa copia e questa versione?
@@ -523,6 +553,7 @@ shutil.copyfileobj(z.open(n[0]), sys.stdout.buffer, 1 << 20)' "$FILE" ;;
 		rm -f "$M/trustcache.bin" "$M/trustcache.tsv"
 		[ -f "$N/trustcache.bin" ] && mv -f "$N/trustcache.bin" "$M/"
 		mv -f "$N/copia-rev" "$M/"
+		rm -f "$M/caricatore"; [ ! -f "$N/caricatore" ] || mv -f "$N/caricatore" "$M/"      # quali correzioni ha quello di questa copia
 		for f in user password; do [ -f "$N/credentials/$f" ] && mv -f "$N/credentials/$f" "$M/credentials/"; done
 		chmod 600 "$M/credentials/password" 2>/dev/null || true ;;
 	programmi)
@@ -649,7 +680,7 @@ if [ "$FASE" = scrivi ]; then
 		fi
 	fi
 	# che cosa c'è davvero su questo disco: la guida lo dice alla fine (hmlanathema.written_drivers)
-	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; echo "accesso=$accesso"; } >"$M/scritto.txt"
+	{ echo "disco=$DEV"; grep -v '^opengl=' "$M/intel.txt" 2>/dev/null || true; echo "opengl=$gl_scritto"; echo "aggiunte=$aggiunte"; echo "processori=$cpu_scritto"; echo "accesso=$accesso"; echo "caricatore=$(caricatore_stato)"; } >"$M/scritto.txt"
 	# lo stesso, con le versioni e l'elenco dei file, resta anche sul disco: serve per aggiornarlo senza reinstallare
 	if passo usb-installato env HML_ESP="$W/esp" HML_CORREZIONI="$(patch_impronta)" python3 -I "$(cd "$(dirname "$0")" && pwd)/installato.py" scrivi "$DEV@@20480" "$M"
 	then echo "installato=1" >>"$M/scritto.txt"
@@ -671,8 +702,7 @@ if [ "$FASE" = corredo ]; then
 	command -v zstd >/dev/null || passo corredo-pacchetti apk add --no-cache zstd
 	rm -rf "$D"; mkdir -p "$D"
 	mapfile -t varianti < <(corredo_varianti)
-	# il caricatore si ricompila una volta, con il primo; da lì passa nella copia (per chi non ha la grafica Intel) e negli altri
-	! caricatore_rifare || export HML_CARICATORE=nuovo
+	passo corredo-caricatore caricatore_aggiorna || exit 9      # prima di tutti: ognuno prende quello della copia
 	AUDIO_CORREDO=$(audio_nome); unset HML_IOAUDIOHDA_KEXT
 	export HML_ATTESA_OBBLIGATORIA=1      # caricatori per tutti: senza la correzione dell'attesa della grafica ci si ferma
 	for v in "${varianti[@]}"; do
@@ -682,10 +712,6 @@ if [ "$FASE" = corredo ]; then
 			for HML_AUDIO in "" ${AUDIO_CORREDO}; do                     # senza audio sempre; con, se chiesto
 				export HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA HML_RETE HML_AUDIO
 				passo "corredo-$(corredo_nome)" tenta env HML_RICERCA="$INTEL" bash "$INTEL/chiavetta-intel.sh" || exit 5
-				if [ "${HML_CARICATORE:-}" = nuovo ]; then
-					passo corredo-caricatore caricatore_base "$M/stick/stick.img" "$M/stick/stick.img.originale" || exit 5
-					export HML_CARICATORE=copia
-				fi
 				zstd -q -10 -T0 "$M/stick/stick.img" -o "$D/$(corredo_nome)"
 				# IOAudioHDA si compila al primo giro; dopo si riusa (chiavetta-intel.sh lo lascia in /work/terzi)
 				[ "$HML_AUDIO" != ioaudiohda ] || export HML_IOAUDIOHDA_KEXT=/work/terzi/IOAudioHDA.kext
@@ -706,6 +732,7 @@ if [ "$FASE" = corredo ]; then
 		zstd -q -10 -T0 "$M/stick/stick.img" -o "$D/$(corredo_nome)"
 	done
 	mv -f "$M/stick/stick.img.originale" "$M/stick/stick.img"   # la copia resta com'era: il driver si sceglie sul PC
+	passo corredo-uguali caricatori_uguali || exit 9
 	passo metal-pezzi con_metal || exit 6
 	cp "$M/target_uuid" "$D/target_uuid"; corredo_segno >"$D/anathema"   # per ultimi: senza, il corredo non vale
 	du -sh "$D"
@@ -733,7 +760,7 @@ if [ "$FASE" = intel ]; then
 	}
 	con_driver() {  # dal corredo della chiavetta completa se c'è, altrimenti costruito qui
 		if corredo_vale; then corredo_usa; return; fi
-		! caricatore_rifare || export HML_CARICATORE=nuovo
+		caricatore_aggiorna || { rm -f "$W/m27/stick"/*.tmp; log "ATTENZIONE: caricatore non rifatto, resta quello della copia" >&3; }
 		con_titoli "$INTEL/chiavetta-intel.sh"
 	}
 	passo intel-driver con_driver || { echo "driver Intel non aggiunti: il caricatore resta quello di prima"; exit 5; }
@@ -786,9 +813,16 @@ if [ "$FASE" = completa ]; then     # subito, prima di compilare gli strumenti
 	printf '%s\n' "$ANATHEMA_REV" >"$M/lavoro-rev"
 fi
 
+if [ "$FASE" = caricatore ]; then
+	passo caricatore-pacchetti apk add --no-cache bash coreutils grep sed python3 gcc clang lld musl-dev git curl rustup file
+	sorgenti() { rm -rf "${SRC:?}"; git init -q "$SRC" && git -C "$SRC" fetch -q --depth 1 https://github.com/summythq/anathema "$ANATHEMA_REV" &&
+		git -C "$SRC" -c advice.detachedHead=false checkout -q FETCH_HEAD && [ "$(git -C "$SRC" rev-parse HEAD)" = "$ANATHEMA_REV" ]; }
+	passo caricatore-sorgenti tenta sorgenti
+fi
+
 # --------------------------------------------------------------------------- 1. pacchetti
 log "Alpine $(cat /etc/alpine-release), $(nproc) processori, $(free -g | awk '/Mem:/{print $2}') GB di RAM"
-passo pacchetti apk add --no-cache bash coreutils util-linux findutils grep sed gawk procps-ng \
+[ "$FASE" = caricatore ] || passo pacchetti apk add --no-cache bash coreutils util-linux findutils grep sed gawk procps-ng \
 	python3 gcc clang lld llvm git make zstd xz tar mtools dosfstools curl musl-dev openssl-dev pkgconf \
 	e2fsprogs rustup file sgdisk qemu-system-x86_64 qemu-img ovmf socat netpbm imagemagick efibootmgr
 # la versione di Rust e il bersaglio UEFI li fissa il file rust-toolchain.toml del progetto
@@ -809,13 +843,17 @@ for pt in "$(cd "$(dirname "$0")" && pwd)"/patches/"${ANATHEMA_REV:0:7}"/*.patch
 	elif git apply --reverse --check "$pt" 2>/dev/null; then log "patch già presente: $(basename "$pt")"
 	else echo "la patch $(basename "$pt") non si applica a $ANATHEMA_REV"; exit 4; fi
 done
-passo media-kextld cargo build --release --locked -p anathema-media -p anathema-kc
+[ "$FASE" = caricatore ] || passo media-kextld cargo build --release --locked -p anathema-media -p anathema-kc
 # /Brepro: niente data di creazione nell'intestazione PE, così il caricatore è identico a ogni costruzione.
 # Dal main di Anathema (d7a1104, fdb99913) lo fa tools/build-loader.sh, con in più niente percorsi di questo computer.
 if [ -f tools/build-loader.sh ]; then
 	passo loader-uefi sh tools/build-loader.sh --locked
 else
 	passo loader-uefi env RUSTFLAGS="-Clink-arg=/Brepro" cargo build --release --locked -p anathema-xboot --target x86_64-unknown-uefi
+fi
+if [ "$FASE" = caricatore ]; then
+	cp target/x86_64-unknown-uefi/release/anathema-xboot.efi "$T/bin/BOOTX64.EFI"; cd "$W"; rm -rf "${SRC:?}"
+	log "fatto: caricatore $(sha256sum <"$T/bin/BOOTX64.EFI" | cut -c1-64)"; exit 0
 fi
 passo m27aot cargo build --release --locked --manifest-path tools/m27/aot/Cargo.toml
 # Il Cargo.lock di m27src nel codice ufficiale è rimasto indietro rispetto alle dipendenze di anathema-media
@@ -944,6 +982,7 @@ rm -rf "$M/stick/stick.img.originale" "$M/intel.txt" "$M/gl"   # il caricatore s
 CPUS=$(cpu_valore) || exit 2
 case $CPUS in ""|1) ;; *) export M27_CPUS=0; log "processori: $CPUS (M27_CPUS=0 al passo 70)" ;; esac
 passo 70-stick ./70-stick-portable.sh
+caricatore_correzioni >"$M/caricatore" || true      # il caricatore compilato qui le ha
 case $CPUS in ""|1|tutti) ;; *) passo 70-processori cpu_caricatore "$M/stick/stick.img" || exit 7 ;; esac
 [ "${SKIP_BOOT:-0}" = 1 ] || passo 90-boot env SECS="${BOOT_SECS:-900}" ./90-boot.sh || true
 # Risultato dell'avvio: quante schermate e il testo che il caricatore lascia sulla chiavetta (niente immagini).

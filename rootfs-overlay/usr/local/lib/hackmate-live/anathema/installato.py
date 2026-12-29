@@ -4,7 +4,8 @@
 Serve a una versione futura di HackMate-Live per aggiornare Anathema senza reinstallare: dice da quale versione viene il
 disco, con quali scelte è stato scritto, quali file della EFI sono nostri (con grandezza e SHA-256, così si vede se
 qualcuno li ha cambiati dopo) e che cosa abbiamo messo o cambiato nel volume di macOS. «attesa_grafica» dice com'è la
-collezione dei driver che c'è sul disco, letta da lì (attesa_grafica.stato). Oggi lo si scrive soltanto.
+collezione dei driver che c'è sul disco, letta da lì (attesa_grafica.stato), «caricatore» se quello scritto ha le nostre
+correzioni (corretto), non le ha (copia) o non ce ne sono (base). Oggi lo si scrive soltanto.
 
   installato.py scrivi DEV@@INIZIO CARTELLA   DEV@@INIZIO: la partizione EFI, come per mtools; CARTELLA: m27, con
                                               scritto.txt, nel-volume.txt e corredo/ o copia-rev
@@ -118,7 +119,7 @@ def scheda(m27: Path, file_efi: list, legge, rev: str, live: str, correzioni: st
     return {"formato": FORMATO, "hackmate_live": live,
             "anathema": {"commit": commit, "certo": certo, "driver": versione_driver(commit),
                          "correzioni": correzioni},
-            "attesa_grafica": attesa,
+            "attesa_grafica": attesa, "caricatore": on.get("caricatore", ""),
             "macos": dict(MACOS), "scelte": scelte,
             "argomenti": argomenti(riga, scelte["processori"]), "efi": efi, "volume": volume}
 

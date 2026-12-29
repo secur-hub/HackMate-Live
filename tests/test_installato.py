@@ -64,6 +64,9 @@ class Scheda(unittest.TestCase):
         self.assertEqual(d["anathema"], {"commit": REV, "certo": True, "driver": "8ed6c7ab9131c6e7f10e00d8c0ada2c5ffdf5a9f",
                                          "correzioni": "0123456789abcdef"})
         self.assertEqual(d["attesa_grafica"], "sconosciuta", "not a real collection")
+        self.metti("scritto.txt", SCRITTO + "caricatore=corretto\n")
+        self.assertEqual(self.scheda()["caricatore"], "corretto")
+        self.metti("scritto.txt", SCRITTO)
         saved, ins.attesa_grafica.stato = ins.attesa_grafica.stato, lambda xkc: "corretta" if xkc == b"collezione" else "?"
         try:
             self.assertEqual(self.scheda()["attesa_grafica"], "corretta", "read from the disk")
