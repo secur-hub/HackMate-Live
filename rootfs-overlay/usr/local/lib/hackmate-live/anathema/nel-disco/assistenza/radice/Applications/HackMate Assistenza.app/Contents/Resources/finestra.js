@@ -11,6 +11,9 @@ ObjC.bindFunction('poll', ['int', ['void *', 'unsigned int', 'int']]);
 let IT = true;
 const L = (it, en) => (IT ? it : en);
 const LARGO = 720, ALTO = 640, M = 20;
+// NSEventMaskAny (64 bit a uno) come numero di JavaScript diventa 2^64 e su Intel torna indietro come maschera senza eventi: né mouse
+// né tastiera. Questi sono 53 bit, esatti, e ci stanno tutti i tipi.
+const TUTTI = Number.MAX_SAFE_INTEGER;
 
 function etichetta(vista, font, colore) {
   const e = $.NSTextField.alloc.initWithFrame($.NSMakeRect(0, 0, 10, 10));
@@ -363,8 +366,8 @@ function run(argv) {
   let vista = 0, data = 0, attiva = false;
   const nata = Date.now();
   const giro = () => {
-    for (let e = app.nextEventMatchingMaskUntilDateInModeDequeue($.NSEventMaskAny, $.NSDate.dateWithTimeIntervalSinceNow(0.2), $.NSDefaultRunLoopMode, true); !e.isNil();
-      e = app.nextEventMatchingMaskUntilDateInModeDequeue($.NSEventMaskAny, $.NSDate.distantPast, $.NSDefaultRunLoopMode, true)) {
+    for (let e = app.nextEventMatchingMaskUntilDateInModeDequeue(TUTTI, $.NSDate.dateWithTimeIntervalSinceNow(0.2), $.NSDefaultRunLoopMode, true); !e.isNil();
+      e = app.nextEventMatchingMaskUntilDateInModeDequeue(TUTTI, $.NSDate.distantPast, $.NSDefaultRunLoopMode, true)) {
       const tipo = Number(e.type);
       if (tipo !== 10 || !tasto(e)) app.sendEvent(e);
       if (tipo === 1 && !app.isActive) avanti();            // dopo, non prima: se no varrebbe anche come primo clic su «Accetta»

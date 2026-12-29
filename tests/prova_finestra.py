@@ -89,7 +89,13 @@ def diagnosi(app: str) -> None:
             premi("Stop everything")
             finche(lambda t: "Assistance is off" in t, "di nuovo spenta")
     print(finestra("chiudi"))
-    time.sleep(5)
+    for _ in range(20):
+        if not motori():
+            break
+        time.sleep(1)
+    print("rimasti:", subprocess.run("ps -axo pid,etime,args | grep '[f]inestra.js'", shell=True, capture_output=True, text=True).stdout.strip() or "nessuno")
+    subprocess.run(["pkill", "-f", "Resources/finestra.js"])
+    time.sleep(3)
 
 
 server = portalino_finto.crea()
@@ -101,7 +107,7 @@ if len(sys.argv) > 1:
         diagnosi(sys.argv[1])
     except (SystemExit, Exception) as errore:
         print("PRIMA interrotta:", str(errore)[:300])
-        subprocess.run(["pkill", "-f", sys.argv[1]])
+        subprocess.run(["pkill", "-f", "Resources/finestra.js"])
         time.sleep(3)
 subprocess.run(["open", "--stderr", "/tmp/hml-err", "--env", f"HML_ASSIST_CONF={conf}", APP], check=True)
 finche(lambda t: "Connect" in t, "aperta, spenta")

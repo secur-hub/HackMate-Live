@@ -62,7 +62,7 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    if: inputs.tentativo == '1'
+    if: inputs.tentativo == '1' && inputs.parti != 'sonda'
     steps:
       - uses: actions/checkout@v4
       - run: pip install "textual>=8,<9" >/dev/null && sudo apt-get install -y -qq mtools dosfstools gdisk clang >/dev/null
@@ -331,10 +331,14 @@ jobs:
     if: ${{ inputs.assistenza && inputs.solo_test }}
     steps:
       - uses: actions/checkout@v4
+      - name: Sonda degli eventi
+        if: inputs.parti == 'sonda'
+        run: bash tests/sonda.sh
       - name: Motore su un Mac vero, con il perl di macOS
+        if: inputs.parti != 'sonda'
         run: sw_vers; /usr/bin/perl -v | sed -n 2p; HML_PROVA_ROOT=1 python3 -m unittest -v tests.test_assistenza_macos 2>&1 | tail -60; exit "${PIPESTATUS[0]}"
       - name: Rapporto vero, senza dati privati
-        if: always()
+        if: ${{ always() && inputs.parti != 'sonda' }}
         run: |
           app="rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/assistenza/radice/Applications/HackMate Assistenza.app"
           sudo cp -R "$app" /Applications/; ls -lR "/Applications/HackMate Assistenza.app"
@@ -344,7 +348,7 @@ jobs:
             "$(scutil --get LocalHostName)" "$(id -un)" "$(ifconfig en0 | awk '/ether/{print $2}')"; do
             [ -n "$x" ] || continue; if grep -qiwF -- "$x" "$f"; then echo "::error::un valore privato è nel rapporto"; exit 1; fi; done; echo "nessun valore privato"
       - name: La finestra, premuta davvero
-        if: always()
+        if: ${{ always() && inputs.parti != 'sonda' }}
         run: |
           # la versione di prima, solo per sapere quale clic non prendeva (52431283664)
           git fetch -q --depth 1 origin a97265abd7c04f2890f72a2fb912b75f7f8710b8 && mkdir -p /tmp/prima && git archive a97265abd7c04f2890f72a2fb912b75f7f8710b8 "rootfs-overlay/usr/local/lib/hackmate-live/anathema/nel-disco/assistenza/radice/Applications" | tar -x -C /tmp/prima --strip-components 9
