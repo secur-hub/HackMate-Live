@@ -334,6 +334,16 @@ non lo sostituisce e non lo modifica.
   Gli autori di Anathema ci arrivano su altri Intel e su un Ryzen. Su un computer mai provato macOS 27 può bloccarsi, restare con lo
   schermo nero o riavviarsi: si torna a un processore con F9 → «macOS 27 non
   parte? Torna a un processore». Se il problema era un altro, non basta.
+- **Con più processori e la grafica Intel lo schermo potrebbe fermarsi.** L'immagine
+  resta ferma mentre il computer continua a lavorare. L'abbiamo visto solo nel nostro
+  simulatore, sotto carico continuo (un video, finestre aperte e chiuse, la rete):
+  succede con e senza la nostra correzione che toglie le pause di 10 secondi quando si
+  apre un programma, ma nelle poche prove fatte con la correzione è successo prima. La
+  causa non è nota e su un PC vero non l'abbiamo mai visto. Se capita aspetta
+  un minuto; se non si riprende, spegni tenendo premuto il pulsante di accensione: quello
+  che non era salvato si perde. Se capita spesso, F9 → «macOS 27 non parte? Torna a un
+  processore»: nel simulatore, con un processore, lo schermo non si è fermato in un'ora,
+  ma il computer diventa più lento e su un PC vero non è bastato (la voce qui sotto).
 - **Un solo processore serve per far partire macOS, non per usarlo a lungo.** Su
   quel NUC8, con un processore solo, la scrivania era molto lenta e lo schermo è
   caduto dopo circa 10 minuti.

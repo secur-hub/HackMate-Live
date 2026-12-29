@@ -325,6 +325,16 @@ it neither replaces nor modifies it.
   Anathema's authors get there on other Intel PCs and on a Ryzen. On a computer never tried macOS 27 may hang, stay with a black screen
   or restart: go back to one processor with F9 → "macOS 27 does not start? Go
   back to one processor". If the problem was something else, that is not enough.
+- **With more than one processor and Intel graphics the screen may stop.** The picture
+  stays still while the computer keeps working. We have seen it only in our
+  simulator, under a constant load (a video, windows opened and closed, the network): it
+  happens with and without our fix that removes the 10-second pauses when a program is
+  opened, but in the few trials made it happened sooner with the fix. The cause is
+  not known, and we have never seen it on a real PC. If it happens, wait a
+  minute; if it does not recover, switch off by holding the power button: anything
+  not saved is lost. If it happens often, F9 → "macOS 27 does not start? Go back to one
+  processor": in the simulator, with one processor, the screen did not stop in an hour,
+  but the computer gets slower, and on one real PC it was not enough (next entry).
 - **One processor is for getting macOS to start, not for using it at length.** On
   that NUC8, with a single processor, the desktop was very slow and the screen went
   down after about 10 minutes.
