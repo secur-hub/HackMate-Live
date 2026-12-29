@@ -267,6 +267,11 @@ jobs:
               set -- $r
               [ -n "${3:-}" ] && [ "$3" != "$prima" ] && { cambi=$((cambi + 1)); prima=$3; }
               echo "[$(date -u +%H:%M)] seriale $(sudo wc -l < /work/serial.log 2>/dev/null || echo 0) righe; schermo ${1:-?} ${2:-?}% di punti accesi, cambiato $cambi volte" | sudo tee -a /work/andamento.txt
+              # fermo in un ciclo senza uscita (dieci milioni di letture uguali di fila): non si tiene occupata la macchina
+              if sudo grep -qa "AVVISO: .* letto 10 milioni" /work/qemu.log 2>/dev/null; then
+                echo "[$(date -u +%H:%M)] fermo su un registro (AVVISO in qemu.log): QEMU chiuso prima" | sudo tee -a /work/andamento.txt
+                echo quit | sudo socat - UNIX-CONNECT:/work/mon.sock >/dev/null 2>&1 || true
+              fi
               sleep 58
             done ) &
           watcher=$!
@@ -356,7 +361,7 @@ jobs:
             echo "== kernel: radice PCI di Anathema e ponti"
             grep -aiE "AnathemaPCIRoot|pci-bridge|IOPCI2PCIBridge|00:05\.0" serial.log | awk '!s[$0]++' | cut -c1-240 | head -40
             echo "== finta Navi 21: dispositivo, spazio PCI, SMU, doorbell"
-            grep -a "hml-amd: \(1002\|pci\|SMU\|SMC\|doorbell\|monitor\|motore\|interruzion\)" qemu.log | head -300
+            grep -a "hml-amd: \(1002\|pci\|SMU\|SMC\|doorbell\|monitor\|motore\|interruzion\|schermo\|VM\|AVVISO\)" qemu.log | head -300
             echo "== finta Navi 21: ROM d'espansione (conteggi; letture una per una solo dopo quelle del firmware)"
             grep -a "hml-amd: rom" qemu.log | awk '/nuova serie/{f=1} f || /rom: [0-9]/' | head -700
             echo "== finta Navi 21: riepiloghi ogni 30 s (registri più letti e scritti, ultimi accessi)"

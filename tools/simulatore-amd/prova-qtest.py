@@ -296,6 +296,42 @@ wptr = s.r(0xE33 * 4)
 ok("interruzioni: puntatore anche in memoria", wptr >= 32 and s.cmd("readl 0x200000") & 0xFFFFFFFF == wptr, "%#x" % wptr)
 s.w(0x1D9C * 4, 0)
 s.w(0xE30 * 4, 0)
+ok("ferma: GRBM_STATUS2 = 8, HDP svuotata", s.r(0x2002 * 4) == 8 and scrivi_leggi(0x1537, 0x401) == 0x401 and
+   s.r(0x1538 * 4) == 0x401)
+s.w(0x3247 * 4, 1)
+s.w(0x325D * 4, 1)
+ok("coda di calcolo tolta: CP_HQD_ACTIVE torna 0", s.r(0x3247 * 4) == 0)
+# motori: tabella del contesto 0 nella VRAM a 64 KB; pagine 0x100 e 0x102 nella memoria del PC (4 MB, 4 MB + 8 KB),
+# 0x101 nella VRAM a 128 KB
+for i, voce in enumerate((0x400003, 0x20001, 0x402003)):
+    vram(0, 0x10000 + 8 * i, voce)
+for reg, v in ((0x54F, 0xF400010), (0x557, 0x100), (0x55F, 0x102), (0x504, 1),
+               (0xE32, 0), (0xE33, 0), (0xE30, 0x20115), (0x306A, 0x04000000), (0x3404, 1)):
+    s.w(reg * 4, v)
+
+
+def anello(dove, *parole):
+    for i, v in enumerate(parole):
+        s.cmd("writel %#x %#x" % (dove + 4 * i, v))
+
+
+anello(0x400000, 5, 0x101010, 0, 0xABCD, 1, 4, 0, 0x101010, 0, 0x100800, 0, 6, 0)    # fence, copia, interruzione
+for reg, v in ((0x3481, 0x1000), (0x3482, 0), (0x3483, 0), (0x3480, 1 | 10 << 1), (0x3484, 13 * 4)):
+    s.w(reg * 4, v)
+ok("SDMA0: fence in VRAM e copia in memoria attraverso la GART", s.cmd("readl 0x400800") == 0xABCD and
+   vram(0, 0x20010) == 0xABCD and s.r(0x3483 * 4) == 52, "%#x" % s.r(0x3483 * 4))
+anello(0x402000, 0xC0033700, 0x500, 0x100804, 0, 0x55, 0xC0044700, 0x514, 0x100808, 0x22000000, 0x77, 0,
+       0xC0053C00, 0x13, 0x10080C, 0, 1, 0xFFFFFFFF, 10, 0xC0033700, 0, 0xC040, 0, 0x99)
+for reg, v in ((0x3041, 0x08000009), (0x3040, 0x1020), (0x30B1, 0), (0x3045, 23)):
+    s.w(reg * 4, v)
+ok("CP: scrittura e fence, poi fermo sull'attesa", s.cmd("readl 0x400804") == 0x55 and s.cmd("readl 0x400808") == 0x77 and
+   s.r(0x21C0 * 4) == 11, "%#x" % s.r(0x21C0 * 4))
+iv = [s.cmd("readl %#x" % (0x100000 + 16 * i)) & 0xFF for i in range(2)]
+ok("interruzioni dei motori: SDMA (224) e fine lavoro del CP (181)", iv == [224, 181], str(iv))
+s.cmd("writel 0x40080c 1")
+s.cmd("clock_step 40000000")
+ok("CP: attesa finita, registro scritto dal motore", s.r(0x21C0 * 4) == 23 and s.r(0xC040 * 4) == 0x99,
+   "%#x" % s.r(0x21C0 * 4))
 ok("TLB: richiesta finita, risposta con i bit chiesti", scrivi_leggi(0x51E, 3) == 0 and s.r(0x51F * 4) == 3)
 smc(0x30000, 0x12345678)
 ok("rom-privata: la RAM della SMC si rilegge", smc(0x30000) == 0x12345678)
