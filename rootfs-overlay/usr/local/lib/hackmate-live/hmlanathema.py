@@ -1165,7 +1165,7 @@ def _portatile(plan: dict, laptop: str | None) -> str:
     return "" if laptop == _portatile_auto(plan) else laptop
 
 
-LOADER_SOURCES = ("intel/chiavetta-intel.sh", "intel/HMLGraficaIntel/*", "intel/memoria-kbl.py",
+LOADER_SOURCES = ("intel/chiavetta-intel.sh", "intel/HMLGraficaIntel/*", "intel/memoria-kbl.py", "intel/due-monitor.py",
                   "intel/ioaudiohda-compila.sh", "intel/ioaudiohda-*.patch", "wifi-rete.py", "attesa_grafica.py")
 
 

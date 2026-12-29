@@ -47,6 +47,10 @@ Il flusso `.github/workflows/prova-driver-intel.yml` fa tutto su GitHub. Scarica
   Lo chiama `chiavetta-intel.sh` con `HML_MEMORIA=19,9`; la live lo decide da sola. macOS 27 nel simulatore con 32 MB:
   senza, panic dopo un secondo (`51271992081`); con, acceso per 25 minuti (`51272078313`). `prova-memoria-kbl/` lo prova
   su driver finti scritti da noi (flusso `prova-memoria-kbl.yml`).
+- `due-monitor.py`: nel driver dello schermo KBL la funzione `hwRegsNeedUpdate` risponde sempre «sì», così con due monitor
+  insieme ognuno si riaccende da capo (come fa WhateverGreen per gli schermi esterni). Lo chiama `chiavetta-intel.sh` con
+  `HML_DUE_MONITOR=1`, solo per i PC fissi con `HML_MODELLO=skl`. Spento di base: **non ancora provato su un PC vero**.
+  `due-monitor-analisi.py` guarda il driver vero (solo nomi e numeri), `tests/test_due_monitor.py` uno finto.
 - `HMLMetalAdattatore/`: piccola libreria x86_64 (C, compilata su Linux con clang e lld, firmata ad hoc) che rimette
   nelle classi `_MTLRenderPipelineState` e `_MTLComputePipelineState` di macOS 27 i 12 metodi
   `set*GlobalConstants{Base,Size}:` che il driver Metal Intel di Tahoe usa. `build.sh` la costruisce; `stub/` sono le

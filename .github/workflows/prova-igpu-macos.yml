@@ -91,6 +91,7 @@ jobs:
       ARGOMENTI: ${{ github.event.inputs.argomenti }}
       PIATTAFORMA: ${{ github.event.inputs.piattaforma }}
       MODELLO: ${{ github.event.inputs.modello || 'cfl' }}
+      DUE_MONITOR: ${{ github.event.inputs.modello == 'skl' && '1' || '0' }}    # solo in questo ramo: due-monitor.py
       RETE: ${{ github.event.inputs.rete == 'true' && '1' || '0' }}
       METAL: ${{ github.event.inputs.metal || 'no' }}
       # cache-dylib di hao (github.com/lythka/hao, MIT): commit e impronte fissati, come in prova-metal-intel
@@ -187,7 +188,7 @@ jobs:
       - name: Chiavetta con i driver Intel di Tahoe (solo il passo 70)
         run: |
           set -o pipefail
-          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="${{ github.event.inputs.uscita_hdmi || 'B' }}" -e HML_MODELLO="$MODELLO" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -v /work:/work \
+          sudo docker run --rm -e ANATHEMA_REV="$ANATHEMA_REV" -e LICENZE_APPLE=AGREE -e HML_XARGS="$ARGOMENTI" -e HML_DUE_MONITOR="$DUE_MONITOR" -e HML_IGPU="${PIATTAFORMA%-hdmi}" -e HML_HDMI="${{ github.event.inputs.uscita_hdmi || 'B' }}" -e HML_MODELLO="$MODELLO" -e HML_RETE="$RETE" -e HML_FB_HDMI="$(case $PIATTAFORMA in *-hdmi) echo 1;; *) echo 0;; esac)" -v /work:/work \
             -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" -v "$PWD/tools/ricerca-igpu:/ricerca:ro" \
             alpine:3.25 sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /ricerca/chiavetta-intel.sh' 2>&1 | tail -60
           grep -A6 '^UNRESOLVED' /work/kcbuild-intel.log || true

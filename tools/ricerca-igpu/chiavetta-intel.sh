@@ -207,6 +207,14 @@ if [ -n "${HML_MEMORIA:-}" ]; then
 	python3 -I "$RICERCA/memoria-kbl.py" "$W/intel/AppleIntelKBLGraphicsFramebuffer.kext/Contents/MacOS/AppleIntelKBLGraphicsFramebuffer" \
 		--stolen "${HML_MEMORIA%,*}" --fbmem "${HML_MEMORIA#*,}" 2>&1 | tee /work/memoria-kbl.txt
 fi
+# HML_DUE_MONITOR=1 (spento se manca: ancora da provare su un PC vero): con due monitor insieme ogni schermo si riaccende da capo
+# (due-monitor.py). Solo i PC fissi con il driver dello schermo KBL. Se il driver non è quello atteso ci si ferma.
+if [ "${HML_DUE_MONITOR:-0}" = 1 ]; then
+	[ "$MODELLO" = skl ] && [ "$PORTATILE" = 0 ] && [ "${HML_IGPU:-}" != 59160000 ] \
+		|| { echo "HML_DUE_MONITOR vale solo con HML_MODELLO=skl su un PC fisso"; exit 3; }
+	log "due monitor insieme"
+	python3 -I "$RICERCA/due-monitor.py" correggi "$W/intel/$FB.kext/Contents/MacOS/$FB"
+fi
 # HMLGraficaIntel: per Skylake l'identità Kaby Lake, per i NUC8 il convertitore LSPCON in PCON (HDMI 2.0)
 if [ "${HML_GRAFICA_INTEL:-1}" = 1 ]; then
 	log "HMLGraficaIntel"

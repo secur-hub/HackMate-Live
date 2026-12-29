@@ -1016,7 +1016,7 @@ class IntelScript(unittest.TestCase):
         shutil.copy(LIB / "anathema/wifi-rete.py", hml)
         shutil.copy(LIB / "anathema/attesa_grafica.py", hml)
         shutil.copytree(src / "HMLGraficaIntel", hml / "intel/HMLGraficaIntel")
-        for f in ("chiavetta-intel.sh", "memoria-kbl.py", "ioaudiohda-compila.sh", "ioaudiohda-grafica.patch",
+        for f in ("chiavetta-intel.sh", "memoria-kbl.py", "due-monitor.py", "ioaudiohda-compila.sh", "ioaudiohda-grafica.patch",
                   "ioaudiohda-hdmi-prima.patch", "ioaudiohda-realtek-coef.patch", "metal-pezzi.sh"):
             shutil.copy(src / f, hml / "intel")
         guide, script = self.marks()
@@ -1025,7 +1025,7 @@ class IntelScript(unittest.TestCase):
         patch = next((hml / f"patches/{hana.ANATHEMA_REV[:7]}").glob("*.patch"))
         for f in (patch, hml / "wifi-rete.py", hml / "attesa_grafica.py", hml / "intel/chiavetta-intel.sh", hml / "intel/memoria-kbl.py",
                   hml / "intel/HMLGraficaIntel/HMLGraficaIntel.cpp", hml / "intel/HMLGraficaIntel/Info.plist",
-                  hml / "intel/ioaudiohda-realtek-coef.patch"):
+                  hml / "intel/ioaudiohda-realtek-coef.patch", hml / "intel/due-monitor.py"):
             f.write_bytes(f.read_bytes() + b"\n")
             guide, script = self.marks()
             self.assertEqual(guide, script, f.name)

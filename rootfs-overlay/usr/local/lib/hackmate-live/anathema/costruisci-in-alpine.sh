@@ -327,7 +327,7 @@ corredo_nome() {  # senza audio il nome è quello di sempre; HML_PORTATILE solo 
 patch_impronta() {  # quello che mettiamo noi in un caricatore: nomi e contenuto, stessi file e ordine di patch_mark() in hmlanathema.py
 	local LC_ALL=C p b; b=$(cd "$(dirname "$0")" && pwd)
 	for p in "$b"/patches/"${ANATHEMA_REV:0:7}"/*.patch "$b"/intel/chiavetta-intel.sh "$b"/intel/HMLGraficaIntel/* \
-		"$b"/intel/memoria-kbl.py "$b"/intel/ioaudiohda-compila.sh "$b"/intel/ioaudiohda-*.patch "$b"/wifi-rete.py \
+		"$b"/intel/memoria-kbl.py "$b"/intel/due-monitor.py "$b"/intel/ioaudiohda-compila.sh "$b"/intel/ioaudiohda-*.patch "$b"/wifi-rete.py \
 		"$b"/attesa_grafica.py; do
 		[ -f "$p" ] || continue
 		printf '%s\n' "${p##*/}"; cat "$p"

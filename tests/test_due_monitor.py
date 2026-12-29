@@ -1,5 +1,6 @@
 """tools/ricerca-igpu/due-monitor.py: hwRegsNeedUpdate always answers yes, on drivers written here (nothing from Apple)."""
 import importlib.util
+import shutil
 import struct
 import subprocess
 import sys
@@ -75,6 +76,19 @@ class DueMonitor(unittest.TestCase):
             f.write_bytes(strano)
             self.assertEqual((lancia("correggi", f), f.read_bytes()), (4, strano))
             self.assertEqual((lancia("correggi", Path(t) / "manca"), lancia()), (1, 2))
+
+    def test_off_by_default_and_only_for_desktops(self):
+        script = (REPO / "tools/ricerca-igpu/chiavetta-intel.sh").read_text(encoding="utf-8")
+        a = script.index('if [ "${HML_DUE_MONITOR:-0}" = 1 ]; then')
+        pezzo = script[a:script.index("\nfi\n", a) + 4]
+        self.assertGreater(script.index('log "HMLGraficaIntel"'), a, "before the collection is made")
+        for chi, env, codice in (("off", {}, 0), ("desktop", {"HML_DUE_MONITOR": "1", "MODELLO": "skl", "PORTATILE": "0"}, 7),
+                                 ("nuc8", {"HML_DUE_MONITOR": "1", "MODELLO": "cfl", "PORTATILE": "0"}, 3),
+                                 ("laptop", {"HML_DUE_MONITOR": "1", "MODELLO": "skl", "PORTATILE": "1"}, 3)):
+            testa = "set -euo pipefail; log() { :; }; python3() { exit 7; }; RICERCA=r W=w FB=f\n"
+            testa += "".join(f"{k}={v}\n" for k, v in env.items())
+            r = subprocess.run([shutil.which("bash")], input=(testa + pezzo).encode(), capture_output=True)
+            self.assertEqual(r.returncode, codice, chi + r.stderr.decode(errors="replace"))
 
 
 if __name__ == "__main__":
