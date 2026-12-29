@@ -25,9 +25,17 @@ prepara() { # un file e una cartella in ogni posto, dell'account normale
     case $x in *.app) /bin/cp -R /System/Applications/Calculator.app "$o" ;; *.dmg) /bin/dd if=/dev/urandom of="$o" bs=1048576 count=300 2>/dev/null ;;
     *.txt) command echo testo >"$o" ;; *v) mkdir "$o" ;; *) mkdir -p "$o/dentro"; for y in 1 2 dentro/3; do command echo "$y" >"$o/$y"; done ;; esac
     [ -e "$o" ] || echo "HMLBN $x: non creato"; case $x in HMLusb*) ;; *) /usr/sbin/chown -R "$u:staff" "$o" ;; esac; done 2>&1 | pulito | p prepara; }
+lettere() { # il testo in nomi di tasti, con la tastiera di adesso
+  printf '%s' "$1" | /usr/bin/fold -w 1 | while read -r y || [ -n "$y" ]; do case $y in [A-Z]) command echo "shift-$y" | tr 'A-Z' 'a-z' ;; .) command echo dot ;; /) [ "$NOME_CESTINO" = 'c e s t' ] && command echo shift-7 || command echo slash ;; *) command echo "$y" ;; esac; done | tr '\n' ' '; }
+SCELTA=apri      # con l'Anathema della 1.12, nel simulatore, «open -R» non mostra niente nel Finder (52559944989): allora si fa tutto coi tasti
+scegli() { # scegli GIRO PERCORSO: la finestra della cartella, con quella cosa scelta
+  if [ $SCELTA = apri ]; then come /usr/bin/open -R "$2" 2>&1 | p "$1"; sleep 5; return; fi
+  come /usr/bin/open -a Finder; sleep 2; host TASTI 'esc meta_l-alt-w meta_l-n'; sleep 3; y=${2%/*}
+  case $y in $casa/Desktop) k=meta_l-shift-d ;; $casa/Documents) k=meta_l-shift-o ;; $casa/Downloads) k=meta_l-alt-l ;; $casa) k=meta_l-shift-h ;; /Applications) k=meta_l-shift-a ;; *) k="meta_l-shift-g $(lettere "${y:-/}")ret" ;; esac
+  host TASTI "$k"; sleep 5; host TASTI "$(lettere "${2##*/}" | sed 's/ $//')"; sleep 9; }
 butta() { # butta GIRO NOME: lo si seleziona nel Finder e Cmd-Backspace; se chiede qualcosa si legge e si risponde di no
   o="$(cartella_di "$2")/$2"; c_era "$o" || return; [ "$(restano)" = 0 ] && z=vuoto || z=pieno
-  come /usr/bin/open -R "$o" 2>&1 | p "$1"; sleep 5; host TASTI meta_l-backspace
+  scegli "$1" "$o"; host TASTI meta_l-backspace
   i=0; while [ $i -lt 12 ] && c_era "$o"; do sleep 2; i=$((i + 2)); done; sleep 1; w=$(dove "$2")
   if ! c_era "$o"; then [ -n "$w" ] && echo "HMLBN ESITO $1: $2 nel Cestino SI, sta in $w(era $z)" || echo "HMLBN ESITO $1: $2 nel Cestino NO, SPARITO (era $z)"
   else echo "HMLBN ESITO $1: $2 nel Cestino NO, è ancora al suo posto (era $z)"; finestre_ora "$1 $2"; host LEGGI "$1-$2"; sleep 20; host TASTI esc; sleep 2; fi; }
@@ -44,10 +52,10 @@ svuota() { # svuota GIRO: Cmd-Maiusc-Backspace, poi l'avviso si legge e si confe
   x=0; while [ $x -lt 60 ] && [ $(($(spazio) - prima)) -lt 250 ]; do sleep 5; x=$((x + 5)); done; x=$(($(spazio) - prima)); [ $x -ge 250 ] && k=SI || k=NO; echo "HMLBN ESITO $1: spazio liberato $k ($x MB)"; host TASTI esc; }
 vuoto() { x=0; while [ $x -lt 24 ]; do [ "$(restano)" != 0 ] || return 0; sleep 2; x=$((x + 2)); done; return 1; }
 risponde() { # risponde GIRO: il Finder deve prima buttare un file di controllo dalla chiavetta, che funziona anche senza rimedio
-  for y in 1 2 3; do command echo prova >$U/HMLprov.txt; come /usr/bin/open -R $U/HMLprov.txt 2>&1 | p "$1"; sleep 6; host TASTI meta_l-backspace
+  for j in 1 2 3; do command echo prova >$U/HMLprov.txt; scegli "$1" $U/HMLprov.txt; host TASTI meta_l-backspace
     x=0; while [ $x -lt 20 ] && [ -e $U/HMLprov.txt ]; do sleep 2; x=$((x + 2)); done
-    if [ ! -e $U/HMLprov.txt ] && [ -e $U/.Trashes/$n/HMLprov.txt ]; then rm $U/.Trashes/$n/HMLprov.txt; echo "HMLBN ESITO $1: il Finder risponde SI (tentativo $y)"; return 0; fi
-    finestre_ora "$1 controllo $y"; host LEGGI "$1-controllo"; sleep 20; /bin/ps -axo stat=,etime=,comm= | awk '/Finder$|WindowManager$|loginwindow$/' | p "$1"; host TASTI esc; sleep 5; done
+    if [ ! -e $U/HMLprov.txt ] && [ -e $U/.Trashes/$n/HMLprov.txt ]; then rm $U/.Trashes/$n/HMLprov.txt; echo "HMLBN ESITO $1: il Finder risponde SI (tentativo $j, $SCELTA)"; return 0; fi
+    finestre_ora "$1 controllo $j"; host LEGGI "$1-controllo"; sleep 20; /bin/ps -axo stat=,etime=,comm= | awk '/Finder$|WindowManager$|loginwindow$/' | p "$1"; host TASTI esc; sleep 5; SCELTA=tasti; done
   echo "HMLBN ESITO $1: il Finder risponde NO, prova non valida"; return 1; }
 altro() { for c in $POSTI; do /bin/ls -A "$c/" 2>/dev/null; done | sort -u | grep -v -e '^HML' -e '^\.DS_Store$' -e '^\._' -e '^Cestino di prima' | wc -l | tr -d ' '; }      # quello che non è della prova
 giro() { # giro NOME
