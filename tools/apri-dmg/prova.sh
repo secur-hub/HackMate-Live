@@ -10,6 +10,9 @@ c -fs APFS -volname ProvaGrande -format UDRO -srcfolder big grande.dmg; printf '
 xattr -w com.apple.quarantine '0081;00000000;Safari;' bz.dmg; head -c $(( $(stat -f %z apfs.dmg) / 2 )) apfs.dmg > rotto.dmg; ls -l *.dmg
 lim() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 chiudi() { lim 20 osascript -l JavaScript -e 'ObjC.import("AppKit"); var l = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("io.github.secur-hub.apri-dmg"); for (var i = 0; i < l.count; i++) l.objectAtIndex(i).terminate; l.count'; }
+foto() { echo "== ancora viva"; ps -axo pid,ppid,stat,etime,command | grep -E 'apri-dmg|diskutil|diskimages' | grep -v grep | cut -c1-150
+  sample apri-dmg 1 -file foto.txt >/dev/null 2>&1; sed -n '/Call graph/,/Total number/p' foto.txt | grep -E 'Thread_|apri-dmg|NSApp|DADisk|DASession|NSConcreteTask|terminate|runModal|LaunchServices|Workspace' | cut -c1-170 | head -40
+  log show --last 25s --style compact --predicate 'process == "apri-dmg" AND (eventMessage CONTAINS "chiusura" OR eventMessage CONTAINS "diskutil")' 2>/dev/null | tail -n +2 | cut -c1-200; }
 impronta() { (cd "$1" && find . \( -name .Trashes -o -name .fseventsd -o -name .DS_Store \) -prune -o -type f -exec shasum -a 256 {} + -o -type l -exec sh -c 'echo "$1 -> $(readlink "$1")"' x {} \; 2>/dev/null | sort); }
 prova() { local f="$1"; printf '%s' "$2" | "$X" --prova "$f" > o.txt 2>&1 & P=$!; aspetta 60 'grep -q montato o.txt || ! kill -0 $P 2>/dev/null'; cat o.txt | cut -c1-200; }
 for z in "hfs più spazi.dmg:ProvaHFS" apfs.dmg:ProvaAPFS bz.dmg:ProvaBZ grande.dmg:ProvaGrande; do f=${z%:*} v=/Volumes/${z#*:}; prova "$f"; c1=n; [ "$f" = grande.dmg ] && c1=big; diff <(impronta $c1) <(impronta $v) | head -3 > diff.txt; cat diff.txt; esito "$f montato" "$([ -d $v ] && echo si)" si; esito "$f uguale" "$(wc -l < diff.txt | tr -d ' ')" 0
@@ -25,7 +28,7 @@ lim 30 diskutil eject /Volumes/ProvaAPFS >/dev/null; sleep 9; esito "resta acces
 lim 30 diskutil eject /Volumes/ProvaBZ >/dev/null; aspetta 15 '! pgrep -xq apri-dmg'; esito "si chiude da sola" "$(pgrep -x apri-dmg)" ""
 "$X" --chi; lim 40 "$X" --predefinita; "$X" --chi; echo "== (il cambio chiede conferma a chi è davanti allo schermo)"
 lim 30 open -a "$A" "hfs più spazi.dmg"; aspetta 30 '[ -d /Volumes/ProvaHFS ] && pgrep -xq apri-dmg'; esito "riaperta dopo la chiusura" "$(pgrep -xq apri-dmg && ls /Volumes | grep -c ProvaHFS)" 1
-T=$(date +%s); chiudi; aspetta 40 '! pgrep -xq apri-dmg'; echo "== chiusa in $(( $(date +%s) - T )) s"; esito "uscita: espelle prima" "$(ls /Volumes | grep -c ProvaHFS)" 0
-lim 30 open -a "$A" "hfs più spazi.dmg"; aspetta 30 '[ -d /Volumes/ProvaHFS ]'; (cd /Volumes/ProvaHFS && exec sleep 60) & sleep 2; T=$(date +%s); chiudi; aspetta 40 '! pgrep -xq apri-dmg'; echo "== chiusa in $(( $(date +%s) - T )) s"; esito "uscita con il disco in uso" "$(pgrep -x apri-dmg; ls /Volumes | grep ProvaHFS)" ""
+T=$(date +%s); chiudi; aspetta 6 '! pgrep -xq apri-dmg' || foto; aspetta 40 '! pgrep -xq apri-dmg'; echo "== chiusa in $(( $(date +%s) - T )) s"; esito "uscita: espelle prima" "$(ls /Volumes | grep -c ProvaHFS)" 0
+lim 30 open -a "$A" "hfs più spazi.dmg"; aspetta 30 '[ -d /Volumes/ProvaHFS ]'; (cd /Volumes/ProvaHFS && exec sleep 60) & sleep 2; T=$(date +%s); chiudi; aspetta 6 '! pgrep -xq apri-dmg' || foto; aspetta 40 '! pgrep -xq apri-dmg'; echo "== chiusa in $(( $(date +%s) - T )) s"; esito "uscita con il disco in uso" "$(pgrep -x apri-dmg; ls /Volumes | grep ProvaHFS)" ""
 lim 40 "$X" --ripristina; esito "ritorno ad Apple" "$("$X" --chi | grep -c DiskImageMounter)" 1
 exit $M

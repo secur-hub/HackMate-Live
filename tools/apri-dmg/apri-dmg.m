@@ -9,6 +9,7 @@
 #include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <stdatomic.h>
 #include <unistd.h>
 
 @interface Immagine : NSObject
@@ -102,8 +103,10 @@ static int esegui(NSArray *arg, NSData *ingresso, int secondi, NSString **uscita
     if (ingresso) [i.fileHandleForWriting writeData:ingresso error:NULL];
     [i.fileHandleForWriting closeFile];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, secondi * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ if (t.running) [t terminate]; });
-    NSData *d = [o.fileHandleForReading readDataToEndOfFile]; [t waitUntilExit];
-    *uscita = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @""; return t.terminationStatus;
+    NSDate *via = NSDate.date; NSData *d = [o.fileHandleForReading readDataToEndOfFile]; [t waitUntilExit];
+    *uscita = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"";
+    if (via.timeIntervalSinceNow < -5) NSLog(@"diskutil %@: %.0f s, esce %d", arg[0], -via.timeIntervalSinceNow, t.terminationStatus);
+    return t.terminationStatus;
 }
 // il disco è ancora quello nostro? Si guarda da dove viene il volume, non solo il nome del disco
 static BOOL montata(Immagine *m) {
@@ -192,13 +195,14 @@ static void predefinita(NSURL *app, void (^poi)(NSError *)) { [NSWorkspace.share
     self.aperto = YES;
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a {
+    NSLog(@"chiusura: dischi %lu, lavori %d", (unsigned long)tutte().count, self.lavori);
     // si smonta prima di spegnere il server. Il lavoro va in un altro filo e qui si continua a rispondere: DiskArbitration
     // chiede il permesso di smontare anche a noi, e in attesa ferma (o con NSTerminateLater) macOS 26 aspetta a vuoto
     NSDate *basta = [NSDate dateWithTimeIntervalSinceNow:10];
     while (self.lavori && basta.timeIntervalSinceNow > 0) [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
-    __block BOOL finito = !tutte().count;
-    if (!finito) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ for (Immagine *m in tutte()) smonta(m); dispatch_async(dispatch_get_main_queue(), ^{ finito = YES; }); });
-    while (!finito) [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    __block atomic_bool finito; atomic_init(&finito, !tutte().count);
+    if (!atomic_load(&finito)) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ for (Immagine *m in tutte()) smonta(m); atomic_store(&finito, true); });
+    while (!atomic_load(&finito)) [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
     return NSTerminateNow;
 }
 @end
