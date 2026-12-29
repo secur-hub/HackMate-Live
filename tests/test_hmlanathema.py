@@ -453,7 +453,11 @@ class PersonalCopy(Build):
         written = hana.work_dir() / "m27/scritto.txt"
         written.write_text("disco=/dev/sdc\naccesso=base\n")
         self.assertEqual(hana.disk_login(), ("anathema", "Hackmate2026!", "base"))
-        self.assertEqual(hana.macos_login(), ("anathema", "Hackmate2026!"))
+        self.assertEqual(hana.macos_login(), ("anathema", "Hackmate2026!", "Xy7"), "both, for the assistance to remove")
+        written.write_text("accesso=incerta-base\n")
+        self.assertEqual(hana.disk_login(), ("anathema", "Hackmate2026!", "incerta"))
+        written.write_text("accesso=incerta-scelta\n")
+        self.assertEqual(hana.disk_login(), ("anathema", "", "incerta"))
         written.write_text("disco=/dev/sdc\naccesso=scelta\n")
         self.assertEqual(hana.disk_login(), ("anathema", "", "scelta"), "after a restart of the live nobody knows it")
 
@@ -483,7 +487,7 @@ class PersonalCopy(Build):
         (hana.work_dir() / "m27").mkdir(parents=True, exist_ok=True)
         (hana.work_dir() / "m27/scritto.txt").write_text("accesso=scelta\n")
         self.assertEqual(hana.disk_login()[1:], ("Segreta 2027", "scelta"))
-        self.assertEqual(hana.macos_login()[1], "Segreta 2027", "what the assistance removes from its texts")
+        self.assertIn("Segreta 2027", hana.macos_login(), "what the assistance removes from its texts")
         subprocess.Popen = fake
         self.assertTrue(hana.start("scrivi", "/dev/sdc", extra={"HML_ACCESSO": "base"})[0])
         self.assertEqual(self.popen[-1][1]["stdin"], subprocess.DEVNULL, "without a password nothing waits for it")
@@ -999,6 +1003,7 @@ class IntelScript(unittest.TestCase):
         hml, src = self.tmp / "hml", Path(__file__).resolve().parents[1] / "tools/ricerca-igpu"
         shutil.copytree(LIB / "anathema/patches", hml / "patches")
         shutil.copy(LIB / "anathema/wifi-rete.py", hml)
+        shutil.copy(LIB / "anathema/attesa_grafica.py", hml)
         shutil.copytree(src / "HMLGraficaIntel", hml / "intel/HMLGraficaIntel")
         for f in ("chiavetta-intel.sh", "memoria-kbl.py", "ioaudiohda-compila.sh", "ioaudiohda-grafica.patch",
                   "ioaudiohda-hdmi-prima.patch", "ioaudiohda-realtek-coef.patch", "metal-pezzi.sh"):
@@ -1007,7 +1012,7 @@ class IntelScript(unittest.TestCase):
         self.assertEqual(guide, script)
         seen = {guide}
         patch = next((hml / f"patches/{hana.ANATHEMA_REV[:7]}").glob("*.patch"))
-        for f in (patch, hml / "wifi-rete.py", hml / "intel/chiavetta-intel.sh", hml / "intel/memoria-kbl.py",
+        for f in (patch, hml / "wifi-rete.py", hml / "attesa_grafica.py", hml / "intel/chiavetta-intel.sh", hml / "intel/memoria-kbl.py",
                   hml / "intel/HMLGraficaIntel/HMLGraficaIntel.cpp", hml / "intel/HMLGraficaIntel/Info.plist",
                   hml / "intel/ioaudiohda-realtek-coef.patch"):
             f.write_bytes(f.read_bytes() + b"\n")

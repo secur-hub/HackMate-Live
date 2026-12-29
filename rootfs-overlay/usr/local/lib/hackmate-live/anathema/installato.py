@@ -3,7 +3,8 @@
 
 Serve a una versione futura di HackMate-Live per aggiornare Anathema senza reinstallare: dice da quale versione viene il
 disco, con quali scelte è stato scritto, quali file della EFI sono nostri (con grandezza e SHA-256, così si vede se
-qualcuno li ha cambiati dopo) e che cosa abbiamo messo o cambiato nel volume di macOS. Oggi lo si scrive soltanto.
+qualcuno li ha cambiati dopo) e che cosa abbiamo messo o cambiato nel volume di macOS. «attesa_grafica» dice com'è la
+collezione dei driver che c'è sul disco, letta da lì (attesa_grafica.stato). Oggi lo si scrive soltanto.
 
   installato.py scrivi DEV@@INIZIO CARTELLA   DEV@@INIZIO: la partizione EFI, come per mtools; CARTELLA: m27, con
                                               scritto.txt, nel-volume.txt e corredo/ o copia-rev
@@ -22,6 +23,9 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))        # con python3 -I la cartella dello script non c'è
+import attesa_grafica  # noqa: E402
 
 NOME = "anathema/hackmate-installato.json"
 FORMATO = 1
@@ -92,13 +96,15 @@ def scheda(m27: Path, file_efi: list, legge, rev: str, live: str, correzioni: st
     commit, certo = versione_copia(m27, rev)
     scelte = {k: on.get(k, "") for k in SCELTE}
     scelte.update({k: on.get(k) == "1" for k in SI_NO}, aggiunte=[a for a in on.get("aggiunte", "").split(",") if a])
-    efi = []
+    efi, attesa = [], "sconosciuta"
     for nome in sorted(set(file_efi) | set(IN_PIU)):
         dati = legge(nome)
         if dati is None:
             if nome in IN_PIU:
                 continue
             raise SystemExit(f"{nome} non si legge dalla partizione EFI")
+        if nome.lower() == "anathema/xkc.bin":
+            attesa = attesa_grafica.stato(dati)
         efi.append({"file": nome, "personale": True} if personale(nome, scelte["rete"]) else
                    {"file": nome, "byte": len(dati), "sha256": hashlib.sha256(dati).hexdigest()})
     volume, visti = [], set()
@@ -110,6 +116,7 @@ def scheda(m27: Path, file_efi: list, legge, rev: str, live: str, correzioni: st
     return {"formato": FORMATO, "hackmate_live": live,
             "anathema": {"commit": commit, "certo": certo, "driver": versione_driver(commit),
                          "correzioni": correzioni},
+            "attesa_grafica": attesa,
             "macos": dict(MACOS), "scelte": scelte,
             "argomenti": argomenti(riga, scelte["processori"]), "efi": efi, "volume": volume}
 

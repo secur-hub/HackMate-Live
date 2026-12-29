@@ -286,15 +286,19 @@ disco_intero() {  # disco_intero DISCO: il servizio che allarga macOS al primo a
 	printf 'libero=%s\n' "$libero" >"$W/m27/disco-intero.txt"
 }
 accesso_disco() {  # accesso_disco DISCO: la password scelta nella guida ($ACCESSO) nel record dell'utente di macOS.
-	# Uscita 1 = vale ancora quella della copia, 2 = non si sa. Il record passa da /dev/shm (memoria), non dalla chiavetta.
-	local dev=$1 am dove t r=0 utente
+	# Uscita 1 = vale ancora quella della copia, 2 = non si sa. Se il programma si interrompe si rilegge il disco e si decide
+	# da quello che c'è (accesso-macos.py quale). Il record passa da /dev/shm (memoria), non dalla chiavetta.
+	local dev=$1 am dove t r utente che
 	utente=$(head -n 1 "$W/m27/credentials/user" 2>/dev/null) || utente=
 	[ -n "$utente" ] || { echo "la copia non dice come si chiama l'utente"; return 1; }
 	volume_m27 "$dev" || return 1
 	t=$(umask 077; mktemp -d /dev/shm/hml.XXXXXX 2>/dev/null || mktemp -d "$W/accesso.XXXXXX") || return 1
-	printf '%s' "$ACCESSO" | python3 -I "$(cd "$(dirname "$0")" && pwd)/accesso-macos.py" "$am" "$dove" "$utente" "$t" || r=$?
-	rm -rf "$t"; sync
-	return $r
+	for che in cambia quale; do
+		r=0; printf '%s' "$ACCESSO" | python3 -I "$(cd "$(dirname "$0")" && pwd)/accesso-macos.py" $che "$am" "$dove" "$utente" "$t" "$W/m27/credentials/password" || r=$?
+		case $r in 0|3) break ;; esac
+	done
+	rm -rf "${t:?}"; sync
+	case $r in 0) return 0 ;; 3) return 1 ;; *) return 2 ;; esac
 }
 # Il corredo della chiavetta completa: un caricatore già pronto per ogni variante di hwprobe/igpu.py tahoe_driver().
 corredo_varianti() {  # modello|piattaforma|uscite HDMI|memoria (tests/test_hmlanathema.py controlla che ci siano tutte)
@@ -318,7 +322,8 @@ corredo_nome() {  # senza audio il nome è quello di sempre; HML_PORTATILE solo 
 patch_impronta() {  # quello che mettiamo noi in un caricatore: nomi e contenuto, stessi file e ordine di patch_mark() in hmlanathema.py
 	local LC_ALL=C p b; b=$(cd "$(dirname "$0")" && pwd)
 	for p in "$b"/patches/"${ANATHEMA_REV:0:7}"/*.patch "$b"/intel/chiavetta-intel.sh "$b"/intel/HMLGraficaIntel/* \
-		"$b"/intel/memoria-kbl.py "$b"/intel/ioaudiohda-compila.sh "$b"/intel/ioaudiohda-*.patch "$b"/wifi-rete.py; do
+		"$b"/intel/memoria-kbl.py "$b"/intel/ioaudiohda-compila.sh "$b"/intel/ioaudiohda-*.patch "$b"/wifi-rete.py \
+		"$b"/attesa_grafica.py; do
 		[ -f "$p" ] || continue
 		printf '%s\n' "${p##*/}"; cat "$p"
 	done | sha256sum | cut -c1-16
@@ -607,8 +612,7 @@ if [ "$FASE" = scrivi ]; then
 	if [ -n "${HML_ACCESSO:-}" ]; then
 		esito=0; passo usb-password accesso_disco "$DEV" || esito=$?
 		ACCESSO=
-		[ $esito = 0 ] && accesso=$HML_ACCESSO
-		[ $esito != 2 ] || { echo "la password di macOS su questo disco non è certa: installa di nuovo"; exit 9; }
+		case $esito in 0) accesso=$HML_ACCESSO ;; 1) ;; *) accesso=incerta-$HML_ACCESSO ;; esac      # incerta: la guida le mostra tutte e due
 		# chi legge «base» crede che la password sia quella pubblica: se è rimasta quella casuale della copia non lo è
 		if [ $accesso = copia ]; then
 			HML_ACCESSO=scelta
@@ -660,6 +664,7 @@ if [ "$FASE" = corredo ]; then
 	rm -rf "$D"; mkdir -p "$D"
 	mapfile -t varianti < <(corredo_varianti)
 	AUDIO_CORREDO=$(audio_nome); unset HML_IOAUDIOHDA_KEXT
+	export HML_ATTESA_OBBLIGATORIA=1      # caricatori per tutti: senza la correzione dell'attesa della grafica ci si ferma
 	for v in "${varianti[@]}"; do
 		IFS='|' read -r HML_MODELLO HML_IGPU HML_HDMI HML_MEMORIA <<<"$v"
 		reti="0 1"; [ "$HML_IGPU" != 59160000 ] || reti="0 1 wifi"      # il Wi-Fi Intel solo per i portatili
@@ -734,10 +739,15 @@ if [ "$FASE" = intel ]; then
 			log "OpenGL accelerato Intel non preparato: i driver Intel nel caricatore restano"
 		fi
 	fi
+	# l'attesa della grafica (attesa_grafica.py), letta dal caricatore com'è adesso. Uno già pronto ce l'ha: con
+	# HML_ATTESA_GRAFICA=0 si rimettono i byte di Apple.
+	AG=$(cd "$(dirname "$0")" && pwd)/attesa_grafica.py
+	[ "${HML_ATTESA_GRAFICA:-1}" != 0 ] || python3 -I "$AG" immagine togli "$M/stick/stick.img" || true
+	attesa=$(python3 -I "$AG" immagine stato "$M/stick/stick.img" 2>/dev/null) || true
 	# la guida legge da qui che cosa c'è nel caricatore (e, con metal=1 e opengl=1, che cosa va nel disco)
-	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\naudio=%s\nopengl=%s\nportatile=%s\nsenza_intel=%s\n' \
+	printf 'modello=%s\npiattaforma=%s\nhdmi=%s\nrete=%s\nmemoria=%s\nmetal=%s\naudio=%s\nopengl=%s\nportatile=%s\nsenza_intel=%s\nattesa=%s\n' \
 		"${HML_MODELLO:-cfl}" "${HML_IGPU:-}" "${HML_HDMI:-}" "${HML_RETE:-0}" "${HML_MEMORIA:-}" "$metal" "$(audio_nome)" "$gl" \
-		"$(portatile_valore)" "${HML_SENZA_INTEL:-0}" >"$M/intel.txt"
+		"$(portatile_valore)" "${HML_SENZA_INTEL:-0}" "${attesa:-sconosciuta}" >"$M/intel.txt"
 	[ $esito = 0 ] || { echo "driver Intel nel caricatore, ma Metal non è pronto"; exit $esito; }
 	log "fatto: driver Intel nel caricatore"
 	exit 0

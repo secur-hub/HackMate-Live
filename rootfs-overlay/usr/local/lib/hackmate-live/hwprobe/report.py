@@ -266,6 +266,22 @@ def summary(facts: dict, profile: dict | None = None) -> list[tuple[str, str]]:
 
 
 # --------------------------------------------------------------------------
+def _usb_ports(facts: dict) -> list[str]:
+    """Every xHCI port: macOS 27 creates 15 at most, and which ones have a socket only the firmware knows."""
+    ids = {d.get("address"): f"{d.get('vendor_id', '')}:{d.get('device_id', '')}" for d in facts.get("pci") or []
+           if d.get("prog_if") == 0x30}
+    hubs = [h for h in (facts.get("usb") or {}).get("root_hubs") or [] if h.get("controller") in ids and h.get("port_list")]
+    if not hubs:
+        return []
+    board = (facts.get("dmi") or {}).get("board_name") or "?"
+    lines = ["", _("Porte USB (scheda madre: {board}):").format(board=board),
+             "  " + _("(+ = occupata; hotplug = presa, hardwired = collegata dentro, not used = senza presa)")]
+    for h in sorted(hubs, key=lambda h: (h["controller"], float(h.get("speed_mbps") or 0))):
+        ports = ", ".join(f"{p['port']}{'+' if p['in_use'] else ''} {p['type']}" for p in h["port_list"])
+        lines.append(f"  xHCI {h['controller']} {ids[h['controller']]}  {h.get('speed_mbps') or '?'} Mb/s: {ports}")
+    return lines
+
+
 def render_text(facts: dict, profile: dict | None = None, corrections: list | None = None,
                 checks: list | None = None) -> str:
     """The plain-text report, in the current language."""
@@ -358,6 +374,7 @@ def render_text(facts: dict, profile: dict | None = None, corrections: list | No
         name = " ".join(f"{dev.get('vendor_name', '')} {dev.get('device_name', '')}".split())
         lines.append(f"  {dev.get('address', '')}  {dev.get('vendor_id', '')}:{dev.get('device_id', '')}  "
                      f"[{dev.get('class', '')}]  {dev.get('oc_path', '')}  {name}")
+    lines += _usb_ports(facts)
     codecs = (facts.get("audio") or {}).get("codecs") or []
     if codecs:
         lines += ["", _("Codec audio HDA:")]

@@ -653,12 +653,14 @@ def _login_remember(password: str) -> None:
 
 def disk_login() -> tuple[str, str, str]:
     """(utente, password, quale) per l'ultimo disco scritto. quale: 'base' (LOGIN_BASE), 'scelta' (password vuota se la
-    live è stata riavviata: resta solo nella memoria) o 'copia' (quella casuale: non si è potuta cambiare)."""
+    live è stata riavviata: resta solo nella memoria), 'copia' (quella casuale: non si è potuta cambiare) o 'incerta' (questa
+    oppure quella della copia, copy_login: vanno provate)."""
     user, copy = copy_login()
-    kind = written_drivers().get("accesso") or "copia"
-    if kind == "base":
+    written = written_drivers().get("accesso") or "copia"
+    kind = "incerta" if written.startswith("incerta") else written
+    if written.endswith("base"):
         return user, LOGIN_BASE, kind
-    if kind == "scelta":
+    if written.endswith("scelta"):
         return user, hs.read(str(_login_run())).strip("\n"), kind
     return user, copy, "copia"
 
@@ -668,11 +670,11 @@ def password_refused() -> bool:
     return any(step == "usb-password" and result != "OK" for step, result, _m in progress().get("done", []))
 
 
-def macos_login() -> tuple[str, str]:
-    """(utente, password) da non far uscire dal computer (hmlassist li toglie dai testi): quelli dell'ultimo disco, o
-    della copia."""
+def macos_login() -> tuple[str, ...]:
+    """Ciò che non deve uscire dal computer (hmlassist lo toglie dai testi): l'utente, la password scelta per l'ultimo disco e
+    quella della copia, che può valere ancora."""
     user, copy = copy_login()
-    return user, hs.read(str(_login_run())).strip("\n") or disk_login()[1] or copy
+    return tuple(dict.fromkeys(x for x in (user, hs.read(str(_login_run())).strip("\n"), disk_login()[1], copy) if x))
 
 
 def has_programs_copy() -> bool:
@@ -1155,13 +1157,13 @@ def _portatile(plan: dict, laptop: str | None) -> str:
 
 
 LOADER_SOURCES = ("intel/chiavetta-intel.sh", "intel/HMLGraficaIntel/*", "intel/memoria-kbl.py",
-                  "intel/ioaudiohda-compila.sh", "intel/ioaudiohda-*.patch", "wifi-rete.py")
+                  "intel/ioaudiohda-compila.sh", "intel/ioaudiohda-*.patch", "wifi-rete.py", "attesa_grafica.py")
 
 
 def patch_mark() -> str:
     """L'impronta di quello che mettiamo noi in un caricatore, come patch_impronta() in costruisci-in-alpine.sh: le
     correzioni ad Anathema (patches/REV) e, dalla cartella intel, lo script che lo fa, HMLGraficaIntel, la correzione della
-    memoria e quelle di IOAudioHDA, più quella di itlwm. I caricatori pronti fatti con altri (per esempio il driver
+    memoria e quelle di IOAudioHDA, più quella di itlwm e l'attesa della grafica. I caricatori pronti fatti con altri (per esempio il driver
     Realtek di prima) non valgono più."""
     h = hashlib.sha256()
     base = script_dir()
@@ -1300,6 +1302,8 @@ def _start_intel(plan: dict, network: bool | str, licenses: bool, metal: bool, a
              "HML_RETE": network, "HML_MEMORIA": plan.get("memory", ""), "HML_METAL": "1" if metal else "0"}
     if plan.get("without_intel"):
         extra["HML_SENZA_INTEL"] = "1"  # solo per intel.txt: si riconosce se poi la chiavetta va su un altro PC
+    if os.environ.get("HML_ATTESA_GRAFICA") == "0":
+        extra["HML_ATTESA_GRAFICA"] = "0"   # per confronto: l'attesa di Apple (anathema/attesa_grafica.py)
     if audio:
         extra["HML_AUDIO"] = audio      # senza audio l'ambiente resta quello di prima
     if opengl:

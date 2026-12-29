@@ -6,9 +6,13 @@
 #   dmg      copia nuova: due .dmg fatti da noi (HFS+ e FAT) con hdiutil, diskutil e doppio clic: aggancio e montaggio
 #   calda-vecchio, accesa-vecchio, dmg-vecchio   le stesse con un disco d7a1104, per confronto
 #   accesso-base, accesso-scelta   copia nuova: la password proposta dalla guida, e un'altra, scritte sulla tastiera finta
+#   accesso-base-vecchio, accesso-scelta-vecchio   lo stesso con una copia d7a1104 e la live di oggi (il record dell'utente è uguale)
 #   f9       copia nuova: la scheda del disco, F9 a un processore, avvio, F9 di nuovo a tutti, avvio
 #   vecchio  disco scritto dalla live 1.12 (Anathema d7a1104): registri, F9 e riparazione della EFI con la guida di oggi
 #   metal    chiavetta completa NUOVA (chiavetta_da): grafica Intel finta (HD 530) con Metal, e Safari con una pagina di prova (anche 3D)
+#   attesa-letta          la chiavetta 1.12: attesa_grafica.py su ogni caricatore, e che cosa fa il driver senza il servizio
+#   attesa-vecchio, attesa-senza-vecchio   grafica Intel finta con un disco d7a1104 e Metal: cinque programmi, con la
+#                         correzione dell'attesa e con i byte di Apple, contando i blocchi dello schermo
 #   secca    solo gli attrezzi (chiavette finte), senza macOS e senza copie
 # Non scarica niente da Apple. Nei registri solo testo e numeri: niente immagini dello schermo, niente file di Apple.
 name: prova-base-nuova
@@ -30,6 +34,7 @@ env:
   VECCHIA: d7a1104c9a0aab6875da7c0f14e9742f0544db77
   CHIAVETTA_VECCHIA: "52224618671"                         # chiavetta completa 1.12, fatta con la base vecchia
   LIVE_VECCHIA: 021ea896b473f143f2be32fd746d561e0323c4b8   # la live con cui è stata fatta
+  COPIA_VECCHIA: "51586887077"                             # copia personale d7a1104, fatta da anathema-prova
   STRUMENTI_DA: "52400827431"                              # anathema-media 0.1.5, compilato da anathema-prova (strumenti)
   H7: 9db35e0f73749c2f0a1147e61425f0ac93215f30             # prova/h7: i sorgenti del simulatore
 
@@ -46,7 +51,7 @@ jobs:
           python3 - <<'FINE' >> "$GITHUB_OUTPUT"
           import json, os
           parti = os.environ["PARTI"].split()
-          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "accesa-vecchio", "dmg-vecchio", "accesso-base", "accesso-scelta", "f9", "vecchio", "metal", "secca"}, parti
+          assert parti and not set(parti) - {"usb", "calda", "accesa", "dmg", "calda-vecchio", "accesa-vecchio", "dmg-vecchio", "accesso-base", "accesso-scelta", "accesso-base-vecchio", "accesso-scelta-vecchio", "f9", "vecchio", "metal", "attesa-letta", "attesa-vecchio", "attesa-senza-vecchio", "secca"}, parti
           print("parti=" + json.dumps([p for p in parti if p != "secca"]))
           FINE
       - name: Chiavette finte, senza macOS
@@ -77,7 +82,7 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}", TENTATIVO: "${{ inputs.tentativo }}" }
         run: |
           echo "processore: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-), $(nproc) processori"; ls -l /dev/kvm
-          grep -q GenuineIntel /proc/cpuinfo && exit 0
+          grep -q GenuineIntel /proc/cpuinfo && exit 0; [ "$PARTE" != attesa-letta ] || exit 0
           if [ "$TENTATIVO" -lt 8 ]; then
             gh workflow run prova-desktop-a34.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f base_nuova="$PARTE" \
               -f copia_nuova="$COPIA_NUOVA" -f chiavetta_da="$CHIAVETTA_DA" -f tentativo=$((TENTATIVO + 1))
@@ -89,8 +94,9 @@ jobs:
         env: { CHIAVE: "${{ secrets.CHIAVE_PERSONALE }}" }
         run: |
           [ "${#CHIAVE}" -ge 12 ] || { echo "::error::Manca il segreto CHIAVE_PERSONALE."; exit 1; }
-          case $PARTE in *vecchio) R=$VECCHIA ;; *) R=$NUOVA ;; esac; echo "ANATHEMA_REV=$R" >> "$GITHUB_ENV"
-          case $PARTE in *vecchio) V=$CHIAVETTA_VECCHIA ;; metal) V=$CHIAVETTA_DA ;; *) V= ;; esac; echo "CHIAVETTA=$V" >> "$GITHUB_ENV"
+          case $PARTE in *vecchio|attesa-letta) R=$VECCHIA ;; *) R=$NUOVA ;; esac; C=$COPIA_NUOVA; D=oggi
+          case $PARTE in accesso-*-vecchio) V=; C=$COPIA_VECCHIA ;; *vecchio|attesa-letta) V=$CHIAVETTA_VECCHIA; D=vecchia ;; metal) V=$CHIAVETTA_DA ;; *) V= ;; esac
+          { echo "ANATHEMA_REV=$R"; echo "CHIAVETTA=$V"; echo "COPIA=$C"; echo "LIVE_USATA=$D"; } >> "$GITHUB_ENV"
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
           command -v lvcreate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lvm2; }
           GB=$((1024 * 1024 * 1024)); pvs=()
@@ -117,8 +123,8 @@ jobs:
             prendi "$CHIAVETTA" PERSONALE-cifrato-chiavetta-completa /work/arc
             LC_ALL=C.UTF-8 7z x -y -p"$CHIAVE" -o/work/chiavetta /work/arc/hackmate-live-macos27.7z hackmate-live-macos27.img >/dev/null; rm -rf /work/arc
           else
-            prendi "$COPIA_NUOVA" PERSONALE-cifrato-anathema-risultato-finale /work/copia
-            f=$(ls /work/copia/*.aes); [[ $f == *"anathema-risultato-${NUOVA:0:7}."* ]] || { echo "::error::La copia non è di ${NUOVA:0:7}: $(basename "$f")"; exit 1; }
+            prendi "$COPIA" PERSONALE-cifrato-anathema-risultato-finale /work/copia
+            f=$(ls /work/copia/*.aes); [[ $f == *"anathema-risultato-${ANATHEMA_REV:0:7}."* ]] || { echo "::error::La copia non è di ${ANATHEMA_REV:0:7}: $(basename "$f")"; exit 1; }
             sudo --preserve-env=HML_CHIAVE docker run --rm -e HML_CHIAVE -e ANATHEMA_REV="$ANATHEMA_REV" -v /work:/work -v "$PWD/rootfs-overlay/usr/local/lib/hackmate-live/anathema:/hml:ro" alpine:3.25 \
               sh -c 'apk add -q --no-cache bash >/dev/null && exec bash /hml/costruisci-in-alpine.sh importa risultato "$0"' "$f" | tail -3
             rm -rf /work/copia
@@ -138,7 +144,7 @@ jobs:
           fi
           echo "A=$A" >> "$GITHUB_ENV"
           # gli script della live: quella di oggi, o quella che ha scritto il disco vecchio
-          if [[ $PARTE = *vecchio ]]; then
+          if [ "$LIVE_USATA" = vecchia ]; then
             git fetch -q --depth 1 origin "$LIVE_VECCHIA"; mkdir -p /work/live; git archive "$LIVE_VECCHIA" rootfs-overlay scripts tools/ricerca-igpu | tar -x -C /work/live
           else ln -s "$PWD" /work/live; fi
           sudo mkdir -p "$A/hml"; sudo cp -R /work/live/rootfs-overlay/usr/local/lib/hackmate-live/anathema/. "$A/hml/"
@@ -148,18 +154,35 @@ jobs:
             N="$A/hml/nel-disco/prova/radice/usr/local/hackmate-prova"; sudo mkdir -p "$N"; echo "messo da nel_disco" | sudo tee "$N/nota.txt" >/dev/null
           fi
           sudo mount --rbind /dev "$A/dev"; sudo mount -t proc proc "$A/proc"
+      - name: L'attesa della grafica nei caricatori della chiavetta
+        if: matrix.parte == 'attesa-letta'
+        run: |
+          sudo apt-get install -y -qq llvm zstd >/dev/null; python3 -m venv /work/v && /work/v/bin/pip install -q capstone unicorn
+          G=rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py; mkdir -p /work/rapporto; export MTOOLS_SKIP_CHECK=1
+          { for f in $(sudo find "$A/work/m27/corredo" -name '*.zst' | sort) "$A/work/m27/stick/stick.img"; do
+              case $f in *.zst) sudo zstd -dqcf "$f" ;; *) sudo cat "$f" ;; esac > /work/c.img
+              p=$(python3 -I $G immagine stato /work/c.img || true); python3 -I $G immagine correggi /work/c.img >/dev/null || { echo "ESITO $(basename "$f"): NO, $p"; continue; }
+              echo "ESITO $(basename "$f"): $p, poi $(python3 -I $G immagine stato /work/c.img || true)"; done
+            sudo zstd -dqcf "$A/work/m27/corredo/skl_59120000_CD_intera_retere.img.zst" > /work/c.img
+            for f in xkc.bin xkernel; do mcopy -o -n -i /work/c.img ::/anathema/$f /work/$f; done
+            PATH=$PATH:$(ls -d /usr/lib/llvm-*/bin | tail -1) /work/v/bin/python tools/ricerca-igpu/attesa-analisi.py /work/xkc.bin /work/xkernel; } 2>&1 | tee /work/prova.txt
+          if grep -E 'ESITO.*(NO|sconosciuta)|Traceback' /work/prova.txt; then exit 1; fi; grep -q 'ESITO senza servizio la risposta è zero SI' /work/prova.txt
       - name: «Installa su un disco», senza rete
+        if: matrix.parte != 'attesa-letta'
         run: |
           fase() { sudo unshare -n chroot "$A" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin ANATHEMA_REV="$ANATHEMA_REV" "$@" > /work/fase.txt 2>&1 || { tail -40 /work/fase.txt; exit 1; }; tail -12 /work/fase.txt; }
           CPU=tutti; NEL=; PW=; QUALE=      # due password di prova, pubbliche; la prima è quella che propone la guida
-          case $PARTE in accesso-base) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta) QUALE=scelta PW='Scelta,2027.$%' ;; esac
+          case $PARTE in accesso-base*) QUALE=base PW=$(PYTHONPATH=rootfs-overlay/usr/local/lib/hackmate-live python3 -c 'import hmlanathema as h; print(h.LOGIN_BASE)') ;; accesso-scelta*) QUALE=scelta PW='Scelta,2027.$%' ;; esac
           case $PARTE in
-          metal) CPU=1; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=1 HML_AUDIO= bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt" ;;
+          metal|attesa-*) CPU=1; fase HML_MODELLO=skl HML_IGPU=59120000 HML_HDMI=CD HML_MEMORIA= HML_RETE=re HML_METAL=1 HML_AUDIO= bash /hml/costruisci-in-alpine.sh intel; sudo cat "$A/work/m27/intel.txt"
+            # il caricatore è quello di allora: la correzione di oggi si mette nella sua immagine, prima di scrivere il disco
+            case $PARTE in attesa-*) c=correggi; [ "$PARTE" = attesa-vecchio ] || c=togli
+              sudo python3 -I rootfs-overlay/usr/local/lib/hackmate-live/anathema/attesa_grafica.py immagine $c "$A/work/m27/stick/stick.img" ;; esac ;;
           f9) NEL=prova ;;
           esac
           truncate -s 64G /work/mac.raw; D=$(sudo losetup --find --show /work/mac.raw)
           printf '%s\n' "$PW" | fase HML_ACCESSO=$QUALE HML_CPUS=$CPU HML_NEL_DISCO=$NEL HML_VERSIONE=prova HML_DISCO_MISURA=$((64 * 1024 * 1024 * 1024)) HML_DISCO_MODELLO= bash /hml/costruisci-in-alpine.sh scrivi "$D"
-          if [[ $PARTE != *vecchio ]]; then      # la live di allora non scriveva scritto.txt
+          if [ "$LIVE_USATA" = oggi ]; then      # la live di allora non scriveva scritto.txt
             sudo cat "$A/work/m27/scritto.txt"; sudo grep -qx "processori=$CPU" "$A/work/m27/scritto.txt"; sudo grep -qx installato=1 "$A/work/m27/scritto.txt"
           fi
           [ "$PARTE" != metal ] || sudo grep -qx metal=1 "$A/work/m27/scritto.txt"
@@ -168,7 +191,7 @@ jobs:
             sudo grep -rqF -e "$PW" "$A/work/logs" "$A/work/m27/scritto.txt" && { echo "::error::la password è finita in un registro"; exit 1; } || echo "ESITO password in nessun registro SI" | tee -a /work/prova.txt
           fi
           # servizio di prova e, tranne nelle prove della password, accesso automatico: solo in questo disco
-          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb|metal) echo "$PARTE" ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-*) echo accesso ;; *) echo breve ;; esac | sudo tee "$H/modo"
+          H=$A/work/hmlprova; sudo mkdir -p "$H"; case $PARTE in usb|metal) echo "$PARTE" ;; calda*|accesa*|dmg*) echo "${PARTE%-vecchio}" ;; accesso-*) echo accesso ;; attesa-*) echo attesa ;; *) echo breve ;; esac | sudo tee "$H/modo"
           : > /work/attese; case $PARTE in usb) Z=; F=crea ;; calda*|accesa*) Z=dischi; F=crea ;; dmg*) Z=; F=dmg ;; *) F= ;; esac
           if [ -n "$F" ]; then mkdir -p /work/usb; sudo GRUPPO=$Z bash $B/chiavette.sh $F /work/usb; cp /work/usb/attese /work/attese; fi
           [ "$F" != dmg ] || sudo cp /work/usb/HMLDMGH.dmg /work/usb/HMLDMGF.dmg "$H/"
@@ -195,6 +218,7 @@ jobs:
           if [ -n "$CHIAVETTA" ]; then sudo umount /mnt/m27; sudo losetup -d "$LC" || true; rm -rf /work/chiavetta; else sudo rm -rf /work/dati/alpine/work/m27; fi
           rm -rf /work/tmp; df -h /work | tail -1
       - name: macOS 27 nel simulatore
+        if: matrix.parte != 'attesa-letta'
         run: |
           export MTOOLS_SKIP_CHECK=1; G=$GITHUB_WORKSPACE; LIVE=$G/rootfs-overlay/usr/local/lib/hackmate-live; cd /work
           sudo docker run --rm -v /work:/work hml-qemu-b85 cp /usr/share/OVMF/OVMF_VARS.fd /work/vars.fd
@@ -205,7 +229,7 @@ jobs:
             python3 -I "$G/$B/tasti.py" < parola | while read -r k; do mon "sendkey $k"; sleep 0.4; done; sleep 1; mon 'sendkey ret'; }
           avvia() { # avvia NOME MINUTI PROCESSORI: un avvio, che si spegne da solo
             local n=$1 t0 g igd=() dischi=() smp=4,sockets=1,cores=2,threads=2; t0=$(date +%s); touch "serial-$n.log"; echo "== avvio $n (al massimo $2 minuti)"
-            if [ "$PARTE" = metal ]; then smp=1; igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,romfile=/work/hml-gop.rom"); else igd=(-device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080); fi
+            if [[ $PARTE = metal || $PARTE = attesa-* ]]; then smp=1; igd=(-device "hml-igd,id=igd,addr=02.0,modello=skl,monitor=C,romfile=/work/hml-gop.rom"); else igd=(-device pcie-root-port,id=peg,chassis=10,slot=10,addr=01.0 -device VGA,bus=peg,edid=on,xres=1920,yres=1080); fi
             local porte=; case $PARTE in usb) porte="FAT:1 EXFAT:2 HFS:5 NTFS:6" ;; accesa*) dischi+=(-drive file=usb/HMLMBR.raw,format=raw,if=none,id=u0 -device usb-storage,bus=xhci.0,port=1,drive=u0,id=s0,removable=on) ;; esac
             for x in $porte; do x=${x%:*}; dischi+=(-drive "file=usb/HML$x.raw,format=raw,if=none,id=u$x"); done
             ( fine=0; date +%s > "vista-$n"; while sleep 5; do
@@ -264,9 +288,18 @@ jobs:
             sudo env PYTHONPATH="$LIVE" python3 "$G/tools/ricerca-desktop/b85/efi-rovinata.py" "$L" | tail -4 | tee -a prova.txt; [ "${PIPESTATUS[0]}" = 0 ]; sudo losetup -d "$L"
             echo "ESITO partizione EFI vecchia riparata SI" | tee -a prova.txt
             avvia dopo 40 1 ;;
-          metal)
+          metal|attesa-*)
             rustup target add x86_64-unknown-uefi >/dev/null; (cd sim/tools/simulatore-igpu/gop && cargo build -q --release)
             python3 -I sim/tools/simulatore-igpu/crea-rom.py sim/tools/simulatore-igpu/gop/target/x86_64-unknown-uefi/release/hml-gop.efi hml-gop.rom 8086 1912
+            if [[ $PARTE = attesa-* ]]; then
+              avvia attesa 75 1; if grep -aq 'panic(cpu' serial-attesa.log; then echo "::error::panic"; male=1; fi
+              grep -aqE 'righe di WindowServer nel registro [1-9][0-9]+' serial-attesa.log || { echo "::error::registro di WindowServer vuoto: i blocchi non si contano"; male=1; }
+              for c in TextEdit Calculator Safari 'System Information' Terminal; do grep -aq "HMLBN ESITO $c SI" serial-attesa.log || { echo "::error::$c"; male=1; }; done
+              grep -aq 'HMLBN ESITO WindowServer sempre lo stesso SI' serial-attesa.log || { echo "::error::WindowServer ripartito"; male=1; }
+              b=$(grep -ao 'HMLBN ESITO blocchi dello schermo [0-9]*' serial-attesa.log | grep -o '[0-9]*$'); echo "blocchi dello schermo da 1 s in su: ${b:-?}"
+              [ "$PARTE" = attesa-senza-vecchio ] || [ "${b:-9}" = 0 ] || { echo "::error::schermo ancora fermo $b volte"; male=1; }
+              [ -z "${male:-}" ]; exit
+            fi
             avvia metal 60 1
             # Safari con Metal: da 0.1.5 WebKit gira nella sandbox di Apple, il disegno sta nel suo processo GPU
             for c in 'TextEdit' 'Safari' 'WebKit pagina' 'WebKit WebContent' 'WebKit GPU'; do grep -aq "HMLBN ESITO $c SI" serial-metal.log || { echo "::error::$c"; male=1; }; done

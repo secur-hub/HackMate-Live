@@ -699,9 +699,6 @@ class AnathemaScreen(StepScreen):
             cur = prog["current"]
             label = self.STEP_NAMES.get(cur, (cur, cur))[0 if get_lang() == "it" else 1]
             lines.append(f" {s.badge('wait')} [b]{escape(label)}[/b]")
-        if not prog.get("running") and last.get("usb-password", ("OK",))[0] == "ERRORE 2":
-            lines.append(L("[b]Su quel disco la password per entrare in macOS non è certa:[/b] installa di nuovo.",
-                           "[b]On that disk the password to log in to macOS is not certain:[/b] install again."))
         if not prog.get("running") and last.get("copia-versione", ("OK",))[0] != "OK":
             lines.append(L("[b]La copia di macOS 27 è di un'altra versione di Anathema, o non si sa di quale:[/b] con i "
                            "driver di questa live non va. Elimina l'area di lavoro e rifai la copia, oppure scarica di "
@@ -1082,6 +1079,10 @@ class AnathemaScreen(StepScreen):
             line += L(". È il caricatore di base: per averli aggiungili e installa di nuovo.",
                       ". This is the basic loader: to have them, add them and install again.")
         lines = [f"{self.sym.badge('warn' if nothing else 'ok')} {line}"]
+        if graphics and on.get("attesa", "corretta") != "corretta":
+            lines.append(f"{self.sym.badge('warn')} " + L(
+                "La correzione per le pause dello schermo non è su questo disco: aprendo un programma può fermarsi 10 secondi.",
+                "The fix for the screen pauses is not on this disk: opening a program may freeze it for 10 seconds."))
         if hana.ASSIST in on.get("aggiunte", "").split(","):
             lines.append(f"{self.sym.badge('ok')} " + L(
                 "[b]Assistenza a distanza:[/b] installata, spenta finché non la apri.",
@@ -1137,8 +1138,18 @@ class AnathemaScreen(StepScreen):
     def _login_lines(self) -> list[str]:
         """Dopo la scrittura: utente e password di quel disco."""
         user, password, kind = hana.disk_login()
-        if not user or not (password or kind == "scelta"):
+        if not user or not (password or kind in ("scelta", "incerta")):
             return []
+        if kind == "incerta":
+            copy = hana.copy_login()[1]
+            chosen = f"[b]{escape(password)}[/b]" if password else L("quella che hai scelto", "the one you chose")
+            return ["", f"{self.sym.badge('warn')} " + L(
+                f"Per entrare in macOS 27: utente [b]{escape(user)}[/b]. [b]Le password da provare sono due[/b], non si è "
+                f"potuto controllare quale vale: {chosen} oppure [b]{escape(copy)}[/b] (annotale). Se non va nessuna delle "
+                "due installa di nuovo.",
+                f"To log in to macOS 27: user [b]{escape(user)}[/b]. [b]There are two passwords to try[/b], it could not be "
+                f"checked which one is valid: {chosen} or [b]{escape(copy)}[/b] (write them down). If neither works install "
+                "again.")]
         if not password:
             return ["", L(f"Per entrare in macOS 27: utente [b]{escape(user)}[/b], password quella che hai scelto prima di "
                           "installare (qui non è più scritta).",

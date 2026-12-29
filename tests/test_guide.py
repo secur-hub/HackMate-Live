@@ -2537,10 +2537,11 @@ class GuideFlow(unittest.TestCase):
         self._intel(look, **failed, written={"accesso": "copia"})
         self.assertIn("non si è potuta mettere su questo disco", seen["state"])
         self.assertIn("password Casuale1", seen["state"])
-        failed["progress"]["done"] = [("usb-password", "ERRORE 2", 0)]
+        self._intel(look, **failed, written={"accesso": "incerta-scelta"}, disk_login=("anathema", "Scelta2027!", "incerta"))
+        self.assertIn("Le password da provare sono due", seen["state"])
+        self.assertIn("Scelta2027! oppure Casuale1", seen["state"])
         self._intel(look, **failed)
-        self.assertNotIn("macOS 27 è sul disco", seen["state"])
-        self.assertIn("non è certa: installa di nuovo", seen["state"])
+        self.assertNotIn("macOS 27 è sul disco", seen["state"], "stopped there: nothing says how the disk is")
 
     def test_anathema_install_on_an_internal_disk(self):
         guide = self.guide
