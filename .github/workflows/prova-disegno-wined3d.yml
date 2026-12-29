@@ -54,19 +54,19 @@ jobs:
       fail-fast: false
       matrix:     # w: wined3d prima o dopo; r: rimedio di spia.c per winemac; giro e fasi: vedi tools/wine-finestre/m27/utente.sh
         include:
-          - { nome: vera-corsa, w: prima, r: 0, casi: 140, giro: "copia:riaggancio:1", fasi: "", guarda: guarda2.py, arco: x86_64, prova: corsa }
+          - { nome: vera-copia-w, w: dopo, r: 0, casi: 240, giro: "copia:riaggancio:1", fasi: "", guarda: guarda2.py, arco: x86_64, prova: blocco }
+          - { nome: vera-32bit-w, w: dopo, r: 0, casi: 120, giro: "misure:riaggancio:1 copia:riaggancio:1 muove:riaggancio:10 avvio:riaggancio:10 due:riaggancio:10 distrugge:riaggancio:10 distrugge-subito:riaggancio:10 uscite:riaggancio:10", fasi: "", guarda: guarda2.py, arco: x86, prova: blocco }
+          - { nome: vera-blocco-w, w: dopo, r: 0, casi: 120, giro: "misure:riaggancio:1 muove:riaggancio:10 avvio:riaggancio:10 due:riaggancio:10 distrugge:riaggancio:10 distrugge-subito:riaggancio:10 uscite:riaggancio:10 uscite-sole:riaggancio:10", fasi: "riaggancio", guarda: guarda2.py, arco: x86_64, prova: blocco }
           - { nome: vera-corsa-w, w: dopo, r: 0, casi: 140, giro: "copia:riaggancio:1", fasi: "", guarda: guarda2.py, arco: x86_64, prova: corsa }
           - { nome: vera-corsa-ridisegna-w, w: dopo, r: 0, casi: 140, giro: "copia:riaggancio:1", fasi: "", guarda: guarda2.py, arco: x86_64, prova: corsa-ridisegna }
-          - { nome: vera-copia-w, w: dopo, r: 0, casi: 240, giro: "copia:riaggancio:1", fasi: "", guarda: guarda2.py, arco: x86_64, prova: blocco }
-          - { nome: vera-blocco-w, w: dopo, r: 0, casi: 120, giro: "misure:riaggancio:1 muove:riaggancio:10 avvio:riaggancio:10 due:riaggancio:10 distrugge:riaggancio:10 distrugge-subito:riaggancio:10 uscite:riaggancio:10 uscite-sole:riaggancio:10", fasi: "riaggancio", guarda: guarda2.py, arco: x86_64, prova: blocco }
-          - { nome: vera-32bit-w, w: dopo, r: 0, casi: 120, giro: "misure:riaggancio:1 copia:riaggancio:1 muove:riaggancio:10 avvio:riaggancio:10 due:riaggancio:10 distrugge:riaggancio:10 distrugge-subito:riaggancio:10 uscite:riaggancio:10", fasi: "", guarda: guarda2.py, arco: x86, prova: blocco }
+          - { nome: vera-corsa, w: prima, r: 0, casi: 140, giro: "copia:riaggancio:1", fasi: "", guarda: guarda2.py, arco: x86_64, prova: corsa }
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
       COPIA_DA: "51586887077"
       ANATHEMA_REV: d7a1104c9a0aab6875da7c0f14e9742f0544db77
       MINUTI: "110"
-      PROVE: 47e2072     # le prove di tools/wine-finestre, a questo commit di prova/wine-finestre
+      PROVE: "47e20728357ea44d8d8c1bd753e160e0234fec45"     # le prove di tools/wine-finestre, a questo commit di prova/wine-finestre
       NOSTRI_DA: "52310300464"
       VERA_DA: "52419904045"       # winemac.so e win32u.so con tools/wine-finestre/riaggancio, dallo stesso commit di PROVE
       MOTORE_DA: "52332049149"     # il motore di tools/office-patch, con le sue DLL e le winemac-48, -49 e -50.so
