@@ -15,6 +15,13 @@ function run([cosa, che, y]) {
   if (cosa === 'elenco') {
     return ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0))).filter((f) => f.kCGWindowLayer < 25).map((f) => `${f.kCGWindowOwnerName} ${f.kCGWindowOwnerPID} strato ${f.kCGWindowLayer} sullo schermo ${f.kCGWindowIsOnscreen || 0} ${JSON.stringify(f.kCGWindowBounds)}`).join('\n');
   }
+  if (cosa === 'sotto') {                                   // di chi è la finestra in quel punto, per il WindowServer
+    $.NSApplication.sharedApplication;
+    const alto = $.NSScreen.screens.objectAtIndex(0).frame.size.height;
+    const n = Number($.NSWindow.windowNumberAtPointBelowWindowWithWindowNumber($.NSMakePoint(Number(che), alto - Number(y)), 0));
+    const f = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0))).find((x) => x.kCGWindowNumber === n);
+    return f ? `${f.kCGWindowOwnerName} strato ${f.kCGWindowLayer} ${JSON.stringify(f.kCGWindowBounds)}` : 'nessuna ' + n;
+  }
   const se = Application('System Events');
   if (cosa === 'davanti') return se.processes.whose({ frontmost: true })[0].name();
   if (cosa === 'attiva') { Application(che).activate(); return 'ok'; }

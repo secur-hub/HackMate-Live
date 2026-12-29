@@ -83,6 +83,14 @@ def sullo_schermo() -> bool:
     return any("HackMate" in r and "sullo schermo true" in r and re.search(r'"Width":[67]\d\d', r) for r in finestra("elenco").splitlines())
 
 
+def sotto_al_pulsante() -> bool:
+    """Al centro di «Connect» c'è davvero la nostra finestra? L'accessibilità dà la posizione di prima anche se macOS l'ha spostata."""
+    x, y, l, a = map(int, re.search(r"^\w+ (\d+),(\d+) (\d+),(\d+) Connect$", finestra("leggi"), re.M).groups())
+    r = finestra("sotto", str(x + l // 2), str(y + a // 2))
+    print("sotto il pulsante:", r, flush=True)
+    return bool(re.match("osascript|HackMate", r))
+
+
 def riapri() -> None:
     """Un'altra app davanti con un clic vero, un clic sulla nostra finestra, chiudi e riapri: era lì che spariva. Due giri per ogni modo."""
     giri = [(altra, come) for altra in ("scrivania", "Calcolatrice", "Finder") for come in ("rosso", "comando-q")]
@@ -106,9 +114,10 @@ def riapri() -> None:
         elif altra == "scrivania":
             print("clic sulla scrivania:", finestra("punto", "30", "400"))
             time.sleep(2)
-            if not sullo_schermo() or finestra("leggi").splitlines()[0] != t.splitlines()[0]:
+            if not sotto_al_pulsante():                     # di serie il clic sulla scrivania sposta via tutte le finestre
                 print("macOS ha spostato le finestre per mostrare la scrivania; un altro clic le rimette:", finestra("punto", "30", "400"))
                 time.sleep(2)
+                assert sotto_al_pulsante(), f"{chi}: non torna al suo posto"
         if altra != "niente":
             print("davanti:", finestra("davanti"))
             assert not re.search("osascript|HackMate", finestra("davanti")), f"{chi}: l'altra app non è andata davanti"
@@ -116,6 +125,7 @@ def riapri() -> None:
         if altra == "Calcolatrice":                         # può coprire il pulsante: prima la barra del titolo
             finestra("barra")
             time.sleep(1)
+        assert sotto_al_pulsante(), f"{chi}: il pulsante è coperto"
         clic("Connect")
         time.sleep(3)
         assert collegamenti() == prima + 1, f"{chi}: il clic non è stato preso"
